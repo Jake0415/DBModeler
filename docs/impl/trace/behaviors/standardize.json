@@ -642,6 +642,36 @@
       "refs": ["U-05"],
       "states": ["standardize.html?as=kim&area=rq"],
       "verify": "e2e"
+    },
+    {
+      "id": "BH-standardize-065",
+      "where": "적용 미리보기",
+      "trigger": "미리보기 뒤 다른 사람이 대상 속성을 저장했을 때(필드 단위 비교)",
+      "expected": "배너 ‘열어 둔 사이 바뀐 대상 n건 — 재검토’ — 바뀐 대상만 ‘그사이 바뀜’(필드: <s>이전</s> → 지금)으로 기본 해제, 체크한 것만 제안대로 적용. 바뀌지 않은 대상 · 다른 항목의 저장은 그대로 적용. 지워진 대상은 ‘대상이 없어짐’",
+      "roles": "model.edit 가진 담당 시스템 모델러",
+      "refs": ["WC-02", "S-20"],
+      "states": ["standardize.html"],
+      "verify": "e2e"
+    },
+    {
+      "id": "BH-standardize-066",
+      "where": "적용",
+      "trigger": "[적용]을 누르는 순간 또 바뀐 대상이 있을 때",
+      "expected": "적용하지 않고 ‘적용하기 직전에 다시 보니 그사이 바뀐 대상 n건이 더 있습니다 — 빼 두었으니 확인하고 다시 [적용]을 누르세요’",
+      "roles": "model.edit 가진 담당 시스템 모델러",
+      "refs": ["WC-02"],
+      "states": ["standardize.html"],
+      "verify": "e2e"
+    },
+    {
+      "id": "BH-standardize-067",
+      "where": "적용 결과",
+      "trigger": "[적용] 성공",
+      "expected": "적용 직전 ‘표준 맞추기 적용 직전 · n건’ 시점을 작업본 기록에 남기고 결과 토스트에 ‘… · 적용 직전 시점을 작업본 기록에 남겼습니다’, 재검토로 남긴 수 · 적용 수 · 적용 뒤 남는 미준수 표시",
+      "roles": "model.edit 가진 담당 시스템 모델러",
+      "refs": ["W-4", "S-20"],
+      "states": ["standardize.html"],
+      "verify": "e2e"
     }
   ]
 }

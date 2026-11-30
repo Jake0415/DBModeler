@@ -37,9 +37,12 @@
       <thead><tr><th>업무 영역</th><th>상태</th><th>작업 버전</th><th>테이블</th><th>준수율</th><th>미준수</th><th>예외</th><th>담당</th><th>수정</th><th><span class="sr-only">관리</span></th></tr></thead>
       <tbody id="areas"></tbody>
     </table>
-    <details class="u-mt-16" id="arch" hidden><summary class="caption">보관함 <span class="mono" id="arch-n"></span> — 사용 중지한 업무 영역</summary>
-      <table class="tbl u-mt-8"><thead><tr><th>업무 영역</th><th>버전</th><th>사유</th><th>중지</th><th></th></tr></thead><tbody id="arch-body"></tbody></table></details>
-    <div class="caption muted u-mt-8">상태·버전·준수율은 결재 문서와 모델 판정에서 계산합니다(모델 화면과 같은 값). 준수율이 ‘—’이면 아직 그 영역을 열지 않은 것입니다. 잘못 만든 영역은 행 끝 ⋯에서 이름 · 담당을 고치거나, 다른 시스템으로 옮기거나, 사용 중지합니다.</div>
+    <!-- W-6 (Q-D2): 보관함 = 사용 중지한 영역 + 삭제된 영역(30일 보관 뒤 자동 영구 삭제) -->
+    <details class="u-mt-16" id="arch"><summary class="caption">보관함 <span class="mono" id="arch-n"></span> — 사용 중지 · 삭제한 업무 영역</summary>
+      <div class="seg u-mt-8" role="group" aria-label="보관함 보기" id="arch-f"><button type="button" data-af="all">전체<span class="n" id="af-all"></span></button><button type="button" data-af="off">사용 중지<span class="n" id="af-off"></span></button><button type="button" data-af="del">삭제된 영역<span class="n" id="af-del"></span></button></div>
+      <div id="arch-empty"></div>
+      <table class="tbl u-mt-8" id="arch-tbl"><thead><tr><th>업무 영역</th><th>상태</th><th>버전</th><th>사유</th><th>처리</th><th><span class="sr-only">관리</span></th></tr></thead><tbody id="arch-body"></tbody></table></details>
+    <div class="caption muted u-mt-8">상태·버전·준수율은 결재 문서와 모델 판정에서 계산합니다(모델 화면과 같은 값). 준수율이 ‘—’이면 아직 그 영역을 열지 않은 것입니다. 잘못 만든 영역은 행 끝 ⋯에서 이름 · 담당을 고치거나, 다른 시스템으로 옮기거나, 정리합니다 — 이력이 있으면 사용 중지, 없으면 삭제(30일 보관). 정리는 Admin이 하고, 모델러는 ⋯ › [Admin에게 요청]으로 부탁합니다.</div>
     <div class="overlay" id="mo-area" role="dialog" aria-modal="true" aria-labelledby="ma-t"><div class="modal"><div class="m-head"><h3 id="ma-t">새 업무 영역</h3></div>
       <div class="m-body"><div class="field"><label for="ma-name">이름 *</label><input class="input" id="ma-name" placeholder="예: 산출물 관리"></div><div class="caption muted">빈 영역(v1 작업 버전)을 만들고 모델 화면으로 엽니다. 테이블 설계 엑셀이 있으면 [엑셀로 만들기], 기존 DB가 있으면 [DDL로 만들기]로 시작합니다.</div></div>
       <div class="m-foot"><button class="btn" data-close="mo-area">취소</button><a class="btn" href="import-excel.html" id="ma-xls">엑셀로 만들기</a><a class="btn" href="import.html">DDL로 만들기</a><button class="btn primary" id="ma-go" data-needs="ma-name">만들기</button></div></div></div>
@@ -68,8 +71,13 @@
       <div class="m-foot"><button class="btn" data-close="mo-amove" id="am-cancel">취소</button><button class="btn primary" id="am-go">옮기기</button></div></div></div>
     <div class="overlay" id="mo-aoff" role="dialog" aria-modal="true" aria-labelledby="ao-t"><div class="modal"><div class="m-head"><h3 id="ao-t">사용 중지 · 삭제</h3></div>
       <div class="m-body"><div id="ao-body"></div>
-        <div class="field" id="ao-why-f" hidden><label for="ao-why">사유 *</label><textarea class="input" id="ao-why" rows="2" placeholder="예: 중복으로 만듦 — 인사관리 영역으로 합침"></textarea></div></div>
+        <div class="field" id="ao-why-f" hidden><label for="ao-why" id="ao-why-l">사유 *</label><textarea class="input" id="ao-why" rows="2" placeholder="예: 중복으로 만듦 — 인사관리 영역으로 합침"></textarea></div></div>
       <div class="m-foot"><button class="btn" data-close="mo-aoff" id="ao-cancel">취소</button><button class="btn primary" id="ao-go">사용 중지</button></div></div></div>
+    <!-- W-6: 삭제된 영역(30일 보관)을 기다리지 않고 지금 영구 삭제 — 창 + 확인 칸으로 두 번 확인(§6.7, Admin) -->
+    <div class="overlay" id="mo-apurge" role="dialog" aria-modal="true" aria-labelledby="ap-t"><div class="modal"><div class="m-head"><h3 id="ap-t">영구 삭제</h3></div>
+      <div class="m-body"><div id="ap-body"></div>
+        <label class="flex u-mt-8"><input type="checkbox" id="ap-ok" aria-describedby="ap-e"> 되돌릴 수 없다는 것을 확인했습니다</label><div class="caption u-danger" id="ap-e" role="alert"></div></div>
+      <div class="m-foot"><button class="btn" data-close="mo-apurge" id="ap-cancel">취소</button><button class="btn danger" id="ap-go">영구 삭제</button></div></div></div>
   </div></div>
 </div>
 </div>
@@ -82,6 +90,22 @@ window.pageInit = function () {
   const ids = Object.keys(getModels()); let T = 0, Cc = 0;
   { const s = curSys(); $('sys-name').textContent = s.name; $('sys-badge').textContent = `${s.db} · ${s.schema}`; document.title = s.name + ' · 시스템 홈 · NeoDB 목업'; }
   const esc = x => String(x == null ? '' : x).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);   // FC-03: names · descriptions people type are text, never HTML
+  /* WR-08 · W-6: 30일 보관이 끝난 삭제 영역의 자동 영구 삭제(기준일 isoToday = MOCK_TODAY, 예정일이 지난 것만).
+     공용 정리 purgeExpiredAreas(app.js — 누가 열든 페이지를 열 때 한 번, 감사 ‘시스템’)가 있으면 이미 돌았으므로 여기서는 하지 않는다 — 남은 만료 항목은
+     공용 정리가 일부러 남긴 것(결재 · 이력 · 참조가 생김)이라 보관함에 ‘기간 지남 — Admin 확인’으로 보이고 Admin이 처리한다.
+     공용 정리가 없을 때만 예전처럼 여기서 deleteArea로 지우고, 지우지 못한 만료 항목은 숨기고 되살리기도 막는다(expired) */
+  const SHARED_PURGE = typeof window.purgeExpiredAreas === 'function';
+  const pastDue = m => !!(m && m.del && m.purgeAt && String(m.purgeAt) < isoToday());
+  const expired = m => !SHARED_PURGE && pastDue(m);
+  if (!SHARED_PURGE) { const autoPurged = Object.entries(getAllModels()).filter(([, m]) => pastDue(m)).filter(([id, m]) => { const n = (areaUse(id) || {}).ents || 0;
+      return deleteArea(id, { act: '업무 영역 자동 영구 삭제', why: `삭제(30일 보관) 기간 만료 · 예정일 ${m.purgeAt} · 엔터티 ${n}개와 작업 내용 영구 삭제(자동)` }); }).map(([, m]) => m.name);
+    if (autoPurged.length) setTimeout(() => toast(`보관 기간(30일)이 지난 삭제 영역 ${autoPurged.length}개를 자동으로 영구 삭제했습니다 — ${autoPurged.map(esc).join(', ')} · 감사 로그에 기록`, 'info'), 0); }
+  /* WR2-06: 영역 정리를 실행하기 직전에 열린 탭의 ME가 아니라 저장소의 지금 계정 · 역할로 다시 판정한다(다른 탭에서 Admin을 회수했으면 막음).
+     공용 도우미(liveCan)가 생기면 그것을, 없으면 freshUser()로 canUser를 다시 본다 */
+  const liveOk = (pid, ctx) => { if (typeof window.liveCan === 'function') return !!window.liveCan(pid, ctx); if (liveRoleChanged()) return false;
+    const u = typeof window.freshUser === 'function' ? freshUser() : USERS[ME.id]; return can(pid, ctx) && !!u && canUser(u, pid, ctx); };
+  const areaWhyLive = (id, kind) => areaActWhy(id, kind) || (kind === 'info' ? (liveOk('area.info', { area: id }) ? '' : '권한이 바뀌었습니다 — 이 영역을 바꿀 권한이 없습니다. 새로고침하세요')
+    : liveOk('area.manage') ? '' : '권한이 바뀌었습니다 — 지금 계정에 Admin 역할이 없어 업무 영역을 정리할 수 없습니다. 새로고침하세요');
   const OWN = { e_tr: '한재무', e_sd: '정영업', e_mm: '한구매', e_wm: '김모델', e_pp: '오생산', e_fi: '최회계', e_hr: '박설계' };
   // counts from each area's working structure (or its submitted copy when locked) — CX12-19 · CL12-31
   const sizeOf = a => { const L = modelLock(a); const m = areaView(a).model; const ents = m.E.filter(x => !x.ref); return [ents.length, ents.reduce((n, x) => n + x.a.length, 0)]; };
@@ -90,17 +114,23 @@ window.pageInit = function () {
   // plain text, not a badge per area (one badge per row)
   $('k-final').innerHTML = ids.map(a => `${esc(getModels()[a].name)} <span class="${getOrg().finalModel[a] !== false ? '' : 'muted'}">${getOrg().finalModel[a] !== false ? '사용' : '안 함'}</span>`).join('<span class="faint">, </span>');
   $('sys-set').hidden = !can('settings');   // settings are Admin-only — no link into a 403 for everyone else
+  /* UX4-02: 지금 시스템이 사용 중지 · 삭제(30일 보관)된 시스템이면 빈 화면 대신 안내 — Admin(settings)은 [시스템 설정에서 되살리기 · 다시 사용]으로 그 시스템을 골라 연다.
+     그 밖의 역할은 안내만(R-17: 할 수 없는 버튼은 보이지 않음). 이 시스템에는 새 업무 영역을 만들지 않는다(가져오기 · [+ 업무 영역] 모두) */
+  const SYS_OFF = (() => { const s = curSys(); if (!s || !s.off) return ''; return s.del ? `삭제(30일 보관)한 시스템입니다${s.purgeAt ? ` — ${s.purgeAt}에 자동으로 영구 삭제됩니다` : ''}` : '사용 중지한 시스템입니다'; })();
+  if (SYS_OFF) { const s = curSys(), adm = can('settings');
+    document.querySelector('#content .pad').insertAdjacentHTML('afterbegin', `<div class="banner warning u-mb-12" role="status">${icon('warn')}<div class="grow"><b>${esc(s.name)}</b> — ${esc(SYS_OFF)}. 상단 시스템 목록에서 빠져 있고, 새 업무 영역을 만들 수 없습니다. ${adm ? (s.del ? '그동안은 시스템 설정에서 되살릴 수 있습니다.' : '시스템 설정에서 다시 쓸 수 있습니다.') : '되살리거나 다시 쓰려면 Admin에게 요청하세요.'}</div>${adm ? `<a class="btn sm" href="settings.html?sys=${encodeURIComponent(s.code)}#sys">${s.del ? '시스템 설정에서 되살리기' : '시스템 설정에서 다시 사용'}</a>` : ''}</div>`); }
   // creating an area is for modelers / admin; others only browse (CX12-20)
-  if (!can('area.create', { system: curSys().code })) { const b = $('add-area');
+  if (SYS_OFF && can('area.create', { system: curSys().code })) { const b = $('add-area'), w = `${SYS_OFF} — 새 업무 영역을 만들 수 없습니다`; b.setAttribute('aria-disabled', 'true'); b.title = w; b.insertAdjacentHTML('afterend', `<span class="sr-only" id="add-area-why">${esc(w)}</span>`); b.setAttribute('aria-describedby', 'add-area-why'); }
+  else if (!can('area.create', { system: curSys().code })) { const b = $('add-area');
     const roleOK = ((PERMS.find(p => p.id === 'area.create') || {}).roles || []).some(r => ME.has(r));   // A-03: the roles PERMS gives area.create (모델러 · DA · Admin)
     if (!roleOK) b.hidden = true;   // R-17: no role for it → not shown
     else { const w = `내 담당 시스템에 ${josa(curSys().name, '이/가')} 없어 업무 영역을 만들 수 없습니다`; b.setAttribute('aria-disabled', 'true'); b.title = w; b.insertAdjacentHTML('afterend', `<span class="sr-only" id="add-area-why">${esc(w)}</span>`); b.setAttribute('aria-describedby', 'add-area-why'); } }
   $('ma-xls').onclick = () => { const nm = $('ma-name').value.trim(); $('ma-xls').href = 'import-excel.html' + (nm ? `?name=${encodeURIComponent(nm)}` : ''); };   /* Z-14: the typed name goes along */
-  $('add-area').onclick = () => { if (!can('area.create', { system: curSys().code })) { if (!$('add-area').hidden) toast(esc($('add-area').title), 'info'); return; }   /* NEW-02: judged right before opening — a hidden button · #new never open it */ $('mo-area').classList.add('open'); $('ma-name').focus(); };
+  $('add-area').onclick = () => { if (curSys().off || !can('area.create', { system: curSys().code })) { if (!$('add-area').hidden) toast(esc($('add-area').title), 'info'); return; }   /* NEW-02: judged right before opening — a hidden button · #new never open it */ $('mo-area').classList.add('open'); $('ma-name').focus(); };
   // model tree [+] → system.html#new (also when already here); the hash is cleared so a reload doesn't reopen it
   const openNew = () => { if (location.hash !== '#new') return; history.replaceState(null, '', location.pathname + location.search); if (!can('area.create', { system: curSys().code })) return; setTimeout(() => $('add-area').click(), 0); };
   openNew(); window.addEventListener('hashchange', openNew);
-  $('ma-go').onclick = () => { const nm = $('ma-name').value.trim(); if (!nm) return; if (liveRoleChanged()) { staleRoleToast(); return; } if (!can('area.create', { system: curSys().code })) { toast('이 시스템에 업무 영역을 만들 권한이 없습니다', 'danger'); return; } if (!Object.values(USERS).some(u => u.status !== 'stopped' && canUser(u, 'model.edit', { system: curSys().code }))) toast(`${esc(josa(curSys().name, '을/를'))} 맡은 모델러가 없어 아무도 이 영역을 편집할 수 없습니다 — 담당 지정이 필요합니다`, 'danger'); const id = addArea(nm, { E: [], R: [], M: [] }); flash(`업무 영역 ‘${esc(nm)}’을(를) 만들었습니다 — v1 작업 버전`, 'success'); go(`model.html?area=${id}`); };
+  $('ma-go').onclick = () => { const nm = $('ma-name').value.trim(); if (!nm) return; if (liveRoleChanged()) { staleRoleToast(); return; } { let L = null; try { L = JSON.parse(localStorage.getItem('dbm-systems') || 'null'); } catch (er) {} const s1 = (Array.isArray(L) ? L : SYSLIST).find(x => x.code === curSys().code); if (!s1 || s1.off) { toast('이 시스템은 그사이 사용 중지 · 삭제됐습니다 — 새 업무 영역을 만들 수 없습니다', 'danger'); return; } }   /* WR3-05 · UX4-02: 만들기 직전 최신 목록으로 */ if (!can('area.create', { system: curSys().code })) { toast('이 시스템에 업무 영역을 만들 권한이 없습니다', 'danger'); return; } if (!Object.values(USERS).some(u => u.status !== 'stopped' && canUser(u, 'model.edit', { system: curSys().code }))) toast(`${esc(josa(curSys().name, '을/를'))} 맡은 모델러가 없어 아무도 이 영역을 편집할 수 없습니다 — 담당 지정이 필요합니다`, 'danger'); const id = addArea(nm, { E: [], R: [], M: [] }); flash(`업무 영역 ‘${esc(nm)}’을(를) 만들었습니다 — v1 작업 버전`, 'success'); go(`model.html?area=${id}`); };
   document.getElementById('areas').innerHTML = ids.map(a => {
     const L = modelLock(a), c = getComp(a);
     const st = L.state === 'review' ? `<span class="badge b-info">검토 중 · ${L.doc.id}</span>` : L.state === 'confirmed' ? '<span class="badge b-success">확정본</span>' : '<span class="badge">작업 중</span>';
@@ -113,15 +143,36 @@ window.pageInit = function () {
   const AM = getAllModels();
   const ownerOf = a => (AM[a] && AM[a].owner && USERS[AM[a].owner] ? USERS[AM[a].owner].name : null) || (a === 'rq' ? '김모델' : a === 'risk' ? '박설계' : OWN[a] || '—');
   /* A-03 · FC-14 (R-17): an item the person has no role for is not shown (move · off are Admin's; info is the modeler's or Admin's); a role blocked right now (scope · lock) is dimmed with its reason tied by aria-describedby. No item left → no ⋯ button */
+  /* W-6 (Q-D2 · Q-D3): 이력 없는 영역 ‘삭제’ = 30일 보관(삭제됨) → 보관함에서 [되살리기] · [영구 삭제]. 지우기 · 되살리기 · 영구 삭제 모두 area.manage(권한표 그대로) */
+  const HOLD = 30, DAY = 864e5;
+  const ymd = d => `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
+  const purgeDay = () => ymd(new Date(new Date(isoToday()).getTime() + HOLD * DAY));
+  const leftDays = p => Math.max(0, Math.round((new Date(p) - new Date(isoToday())) / DAY));
+  const leftTxt = p => String(p) < isoToday() ? '보관 기간 지남 — Admin 확인 필요' : leftDays(p) ? `${leftDays(p)}일 뒤 영구 삭제` : '오늘 영구 삭제';   // WR-08: 공용 정리가 일부러 남긴 만료 항목
+  const stamp = () => { const t = new Date(), d0 = window.MOCK_TODAY || t; return `${d0.getMonth() + 1}/${d0.getDate()} ${String(t.getHours()).padStart(2, '0')}:${String(t.getMinutes()).padStart(2, '0')}`; };
+  const softDelArea = (id, why) => { if (areaWhyLive(id, 'off')) return false; const all = getAllModels(), m = all[id]; if (!m || m.off) return false; const u = areaUse(id); if (areaHasHistory(u)) return false;
+    Object.assign(m, { off: true, del: true, offAt: stamp(), offBy: ME.name, offWhy: why || '', purgeAt: purgeDay() }); setModel(id, m);
+    pushAudit({ act: '업무 영역 삭제(30일 보관)', target: `${m.name} (${id})`, why: `${why ? why + ' · ' : ''}엔터티 ${u.ents}개와 함께 보관 · ${m.purgeAt} 자동 영구 삭제` }); return true; };
+  const reviveArea = id => { const w = areaWhyLive(id, 'restore'); if (w) return w; const all = getAllModels(), m = all[id]; if (!m || !m.del) return '이미 되살렸거나 영구 삭제한 영역입니다 — 새로고침하세요'; if (expired(m)) return `보관 기간(30일)이 ${m.purgeAt}에 끝나 되살릴 수 없습니다 — 자동 영구 삭제 대상입니다`;
+    if (Object.entries(all).some(([k, x]) => k !== id && !x.off && (x.system || 'RQMS') === (m.system || 'RQMS') && x.name === m.name)) return `같은 이름 ‘${m.name}’의 업무 영역이 있어 되살릴 수 없습니다 — 그 영역 이름을 먼저 바꾸세요`;
+    ['off', 'del', 'offAt', 'offBy', 'offWhy', 'purgeAt'].forEach(k => { delete m[k]; }); setModel(id, m); pushAudit({ act: '업무 영역 되살리기', target: `${m.name} (${id})`, why: '삭제(30일 보관)에서 되살림' }); return ''; };
+  const purgeArea = id => { const m = getAllModels()[id]; return !!(m && m.del) && !areaWhyLive(id, 'off') && deleteArea(id, { act: '업무 영역 영구 삭제', why: `삭제(30일 보관) 중 즉시 영구 삭제 · 예정일 ${m.purgeAt}` }); };   // deleteArea: area.manage · 결재 중 · 이력 다시 확인, 엔터티 · 작업본까지 지움
+  /* W-7: 모델러는 영역을 직접 지우지 않는다(권한표 그대로) — ⋯에 [Admin에게 요청]. 막히면 흐리게 + 이유 */
+  const reqWhy = a => liveRoleChanged() ? '권한이 바뀌었습니다 — 새로고침한 뒤 다시 하세요' : !can('model.edit', { area: a }) ? '내 담당 시스템의 영역만 정리를 요청할 수 있습니다' : modelLock(a).state === 'review' ? '결재가 진행 중입니다 — 결재함에서 회수한 뒤 요청하세요' : '';
   const amenu = a => { const nm = esc(AM[a].name); const dis = (w, k) => w ? ` aria-disabled="true" title="${esc(w)}" aria-describedby="why-${k}-${a}"` : '', why = (w, k) => w ? `<span class="sr-only" id="why-${k}-${a}">${esc(w)}</span>` : '';
-    const canInfoRole = ME.has('modeler') || ME.has('admin'), admin = can('settings'), wi = areaActWhy(a, 'info');
+    const canInfoRole = ME.has('modeler') || ME.has('admin'), admin = can('area.manage'), wi = areaActWhy(a, 'info');
+    const reqRole = !admin && ME.has('modeler');
     if (!canInfoRole && !admin) return '';
+    const hist = (admin || reqRole) && areaHasHistory(areaUse(a)), wo = admin ? areaActWhy(a, 'off') : '', wr = reqRole ? reqWhy(a) : '';
     return `<span class="u-rel"><button class="iconbtn sm" data-menu-btn aria-haspopup="true" aria-expanded="false" aria-label="${nm} 관리">${icon('more', 16)}</button><div class="menu" data-auto role="menu">
       ${canInfoRole || admin ? `<button class="mi" role="menuitem" data-aact="edit" data-area="${a}"${dis(wi, 'edit')}>${icon('edit', 14)}영역 정보 수정</button>${why(wi, 'edit')}` : ''}
       ${admin ? `<button class="mi" role="menuitem" data-aact="move" data-area="${a}">${icon('ext', 14)}다른 시스템으로 옮기기 · 복제</button>
       <div class="sep"></div>
-      <button class="mi" role="menuitem" data-aact="off" data-area="${a}">${icon('trash', 14)}사용 중지 · 삭제</button>` : ''}</div></span>`; };
-  document.querySelectorAll('#areas tr[data-href]').forEach(tr => { const a = tr.id.replace('area-', ''); const td = document.createElement('td'); td.className = 'u-tc'; td.innerHTML = amenu(a); tr.appendChild(td); const ow = tr.children[7]; if (ow) ow.textContent = ownerOf(a); });
+      <button class="mi" role="menuitem" data-aact="off" data-area="${a}"${dis(wo, 'off')}>${icon('trash', 14)}${hist ? '사용 중지…' : '삭제(30일 보관)…'}</button>${why(wo, 'off')}` : ''}
+      ${reqRole ? `<div class="sep"></div><button class="mi" role="menuitem" data-aact="req" data-area="${a}"${dis(wr, 'req')}>${icon('flag', 14)}Admin에게 ${hist ? '사용 중지' : '삭제'} 요청…</button>${why(wr, 'req')}` : ''}</div></span>`; };
+  // WC-15: 담당이 비어 있으면 ‘—’ 대신 글자로, 바꿀 수 있는 사람에게는 [지정]
+  document.querySelectorAll('#areas tr[data-href]').forEach(tr => { const a = tr.id.replace('area-', ''); const td = document.createElement('td'); td.className = 'u-tc'; td.innerHTML = amenu(a); tr.appendChild(td); const ow = tr.children[7]; if (!ow) return; const o = ownerOf(a);
+    if (o && o !== '—') ow.textContent = o; else ow.innerHTML = `<span class="muted">담당 없음</span>${(ME.has('modeler') || ME.has('admin')) && !areaActWhy(a, 'info') ? ` <button class="btn ghost sm" data-aact="edit" data-area="${a}" aria-label="${esc(AM[a].name)} 담당 지정">지정</button>` : ''}`; });
   let cur = null, opener = null;
   // X-12: a dialog remembers what opened it — Esc / [취소] returns there (app.js data-close uses _opener)
   const open = (id, f) => { $(id)._opener = opener && opener.isConnected ? opener : document.querySelector(`#area-${cur} [data-menu-btn]`); $(id).classList.add('open'); setTimeout(() => { const el = $(f); if (el) el.focus(); }, 0); };
@@ -159,21 +210,33 @@ window.pageInit = function () {
     off: a => {
       cur = a; const m = AM[a], u = areaUse(a), hist = areaHasHistory(u), w = areaActWhy(a, 'off');
       const facts = [u.confirmed ? `확정본 v${m.base}` : '', u.docs ? `결재 문서 ${u.docs}건` : '', u.refs.length ? `참조하는 영역 ${u.refs.join(', ')}` : ''].filter(Boolean);
-      $('ao-t').textContent = hist ? `‘${m.name}’ 사용 중지` : `‘${m.name}’ 삭제`;
+      $('ao-t').textContent = hist ? `‘${m.name}’ 사용 중지` : `‘${m.name}’ 삭제(30일 보관)`;
       const after = (() => { try { return JSON.parse(sessionStorage.getItem('dbm-after-copy') || 'null'); } catch (er) { return null; } })();
       if (w) blocked('ao-body', w);
       else $('ao-body').innerHTML = (after && after.area === a ? `<div class="banner info u-mb-8">${icon('check')}<div><b>${esc(after.sysName)}</b>에 복제본 ‘${esc(after.name)}’을(를) 만들었습니다. <a href="model.html?area=${after.nid}">복제본 열기<i data-ic=ext data-s=12 aria-hidden="true"></i></a><br>원본을 정리하려면 아래에서 사용 중지합니다.</div></div>` : '') + (hist ? `<div class="caption u-lh-20">이력이 있어 삭제할 수 없습니다(${esc(facts.join(' · '))}). <b>사용 중지</b>하면 트리 · 시스템 홈에서 숨고, 이력과 결재 기록은 그대로 남습니다. 아래 ‘보관함’에서 언제든 다시 쓸 수 있습니다.${u.refs.length ? `<br>참조하는 영역(${esc(u.refs.join(', '))})의 참조는 마지막 확정본 기준으로 그대로 남습니다.` : ''}</div>`
-        : `<div class="banner danger">${icon('err')}<div>확정본 · 결재 문서 · 참조가 없어 삭제할 수 있습니다. <b>엔터티 ${u.ents}개와 함께 지우며 되돌릴 수 없습니다.</b> 감사 로그에는 남습니다.</div></div>`);
-      $('ao-why-f').hidden = !hist || !!w; $('ao-why').value = after && after.area === a ? `‘${after.sysName}’ 시스템으로 복제함 — 복제본 ‘${after.name}’` : ''; $('ao-why').removeAttribute('aria-invalid');
-      $('ao-go').textContent = hist ? '사용 중지' : '삭제'; $('ao-go').className = hist ? 'btn primary' : 'btn danger'; $('ao-go').disabled = !!w;
-      open('mo-aoff', w || !hist ? 'ao-cancel' : 'ao-why'); } };   // X-05: delete / blocked dialogs start on [취소]
-  document.addEventListener('click', e => { const b = e.target.closest('[data-aact]'); if (!b) return; e.preventDefault(); const m = b.closest('.menu'); opener = m ? m.previousElementSibling : null;
+        : `<div class="banner warning">${icon('warn')}<div>확정본 · 결재 문서 · 참조가 없어 삭제할 수 있습니다. 삭제하면 트리 · 시스템 홈에서 사라지고, <b>보관함 › 삭제된 영역에 30일 동안</b> 엔터티 ${u.ents}개와 함께 남습니다. 그동안은 [되살리기]로 그대로 되돌릴 수 있고, <b>${purgeDay()}</b>에 자동으로 영구 삭제됩니다. 감사 로그에 남습니다.</div></div>`);
+      $('ao-why-f').hidden = !!w; $('ao-why-l').textContent = hist ? '사유 *' : '사유(선택)'; $('ao-why').value = after && after.area === a ? `‘${after.sysName}’ 시스템으로 복제함 — 복제본 ‘${after.name}’` : ''; $('ao-why').removeAttribute('aria-invalid');
+      $('ao-go').textContent = hist ? '사용 중지' : '삭제(30일 보관)'; $('ao-go').className = hist ? 'btn primary' : 'btn danger'; $('ao-go').disabled = !!w;
+      open('mo-aoff', w || !hist ? 'ao-cancel' : 'ao-why'); },   // X-05: delete / blocked dialogs start on [취소]
+    // W-7: 모델러 → Admin에게 정리 요청(알림 · 감사 로그). 처리는 Admin이 이 화면 ⋯에서
+    req: async a => {
+      cur = a; const m = AM[a], hist = areaHasHistory(areaUse(a)), what = hist ? '사용 중지' : '삭제';
+      const pr = askReason(`‘${esc(m.name)}’ ${what} 요청`, '요청 사유', `업무 영역 ${what}는 Admin만 할 수 있습니다. 요청을 보내면 Admin에게 알림이 가고, Admin이 이 화면에서 확인한 뒤 처리합니다.${hist ? '' : ' 삭제한 영역은 30일 동안 보관함에 남아 되살릴 수 있습니다.'}`);
+      { const ok = document.getElementById('ar-q-ok'); if (ok) ok.textContent = '요청 보내기'; }   // the shared reason dialog says what its button does
+      const r = await pr;
+      if (r == null) return; const w = reqWhy(a); if (w) { toast(esc(w), 'danger'); return; }
+      const to = Object.values(USERS).filter(x => x.status !== 'stopped' && canUser(x, 'area.manage')).map(x => x.id);
+      if (!to.length) { toast('요청을 받을 Admin이 없습니다 — 기관 Admin에게 직접 알려 주세요', 'danger'); return; }
+      pushNotif({ to, k: 'appr', t: `업무 영역 ${what} 요청 — ${m.name}`, m: `${ME.name} · ${r}`, href: `system.html?system=${encodeURIComponent(m.system || 'RQMS')}&area=${a}&act=off` });
+      pushAudit({ act: `업무 영역 ${what} 요청`, target: `${m.name} (${a})`, why: r });
+      toast(`Admin에게 ‘${esc(m.name)}’ ${what} 요청을 보냈습니다 · 감사 로그에 기록`, 'success'); } };
+  document.addEventListener('click', e => { const b = e.target.closest('[data-aact]'); if (!b) return; e.preventDefault(); const m = b.closest('.menu'); opener = m ? m.previousElementSibling : b;
     if (m) { m.classList.remove('open'); if (opener) opener.setAttribute('aria-expanded', 'false'); }   // X-12
     if (b.getAttribute('aria-disabled') === 'true') { toast(esc(b.title), 'info'); if (opener) opener.focus(); return; } actOf[b.dataset.aact](b.dataset.area); });
-  $('ae-go').onclick = () => { const w = areaActWhy(cur, 'info'); if (w) { toast(w, 'danger'); return; }
+  $('ae-go').onclick = () => { const w = areaWhyLive(cur, 'info'); if (w) { toast(w, 'danger'); return; }
     const nm = $('ae-name').value.trim(); const err = !nm ? '이름을 입력하세요' : areaNameTaken(nm, AM[cur].system || 'RQMS', cur) ? '이 시스템에 같은 이름의 업무 영역이 있습니다(보관함 포함)' : ''; $('ae-name-e').textContent = err; if (err) { $('ae-name').setAttribute('aria-invalid', 'true'); $('ae-name').focus(); return; }
     const n = saveAreaInfo(cur, { name: nm, desc: $('ae-desc').value.trim(), owner: $('ae-owner').value }); $('mo-aedit').classList.remove('open'); if (!n) { toast('바뀐 내용이 없습니다', 'info'); if (opener) opener.focus(); return; } reload(`업무 영역 정보를 바꿨습니다 · ${n}건 · 감사 로그에 기록`); };
-  $('am-go').onclick = () => { const code = $('am-sys').value; if (!code) return; const w = areaActWhy(cur, 'move'); if (w) { blocked('am-why', w); $('am-go').disabled = true; return; }
+  $('am-go').onclick = () => { const code = $('am-sys').value; if (!code) return; const w = areaWhyLive(cur, 'move'); if (w) { blocked('am-why', w); $('am-go').disabled = true; return; }
     const u = areaUse(cur), s = SYSLIST.find(x => x.code === code);
     if (u.confirmed || u.docs) { const nm = $('am-name').value.trim() || AM[cur].name;
       if (areaNameTaken(nm, code)) { $('am-name-e').textContent = `${s.name}에 같은 이름의 업무 영역이 있습니다`; $('am-name').setAttribute('aria-invalid', 'true'); $('am-name').focus(); return; }
@@ -184,20 +247,45 @@ window.pageInit = function () {
       location.replace(location.pathname + `?system=${AM[cur].system || 'RQMS'}&area=${cur}&act=off`); return; }
     const r = moveAreaToSystem(cur, code); if (!r) { toast('옮기지 못했습니다 — 이름이 겹치거나 상태가 바뀌었습니다', 'danger'); return; }
     $('mo-amove').classList.remove('open'); reload(`‘${AM[cur].name}’을(를) ${s.name}(으)로 옮겼습니다${r.converted ? ` · 컬럼 타입 ${r.converted}개 변환` : ''} · 감사 로그에 기록`); };
-  $('ao-go').onclick = () => { const w = areaActWhy(cur, 'off'); if (w) { blocked('ao-body', w); $('ao-go').disabled = true; return; }
+  $('ao-go').onclick = () => { const w = areaWhyLive(cur, 'off'); if (w) { blocked('ao-body', w); $('ao-go').disabled = true; return; }
     const u = areaUse(cur), nm = AM[cur].name;
-    if (!areaHasHistory(u)) { if (!deleteArea(cur)) { toast('삭제하지 못했습니다 — 상태가 바뀌었습니다', 'danger'); return; } $('mo-aoff').classList.remove('open'); reload(`‘${esc(nm)}’을(를) 삭제했습니다 · 감사 로그에 기록`, 'info'); return; }
+    if (!areaHasHistory(u)) { if (!softDelArea(cur, $('ao-why').value.trim())) { toast('삭제하지 못했습니다 — 상태가 바뀌었습니다', 'danger'); return; } try { sessionStorage.setItem('dbm-open-arch', 'del'); } catch (er) {}
+      $('mo-aoff').classList.remove('open'); reload(`‘${esc(nm)}’을(를) 삭제했습니다 — 보관함 › 삭제된 영역에서 ${purgeDay()}까지 되살릴 수 있습니다 · 감사 로그에 기록`, 'info'); return; }
     const why = $('ao-why').value.trim(); if (!why) { $('ao-why').setAttribute('aria-invalid', 'true'); $('ao-why').focus(); toast('사유를 입력하세요', 'danger'); return; }
     archiveArea(cur, why); try { sessionStorage.removeItem('dbm-after-copy'); sessionStorage.setItem('dbm-open-arch', '1'); } catch (er) {}
     $('mo-aoff').classList.remove('open'); reload(`‘${nm}’을(를) 사용 중지했습니다 — 아래 보관함에서 다시 쓸 수 있습니다`, 'info'); };
-  // 보관함: archived areas of this system, with [다시 사용]
-  { const off = Object.entries(AM).filter(([, m]) => m.off && (m.system || 'RQMS') === curSys().code);
-    $('arch').hidden = !off.length; $('arch-n').textContent = off.length;
-    try { if (sessionStorage.getItem('dbm-open-arch')) { $('arch').open = true; sessionStorage.removeItem('dbm-open-arch'); } } catch (er) {}   // X-15: open right after archiving
-    $('arch-body').innerHTML = off.map(([id, m]) => `<tr><td><a href="model.html?area=${id}"><b>${esc(m.name)}</b></a>${m.desc ? `<div class="caption muted">${esc(m.desc)}</div>` : ''}</td><td class="mono">v${m.ver}${m.base ? ` <span class="faint">(v${m.base} 확정)</span>` : ''}</td><td>${esc(m.offWhy || '')}</td><td class="caption">${esc(m.offBy || '')} · ${esc(m.offAt || '')}</td><td>${can('settings') ? `<button class="btn sm" data-restore="${id}">다시 사용</button>` : ''}</td></tr>`).join('');
-    $('arch-body').addEventListener('click', e => { const b = e.target.closest('[data-restore]'); if (!b) return; const id = b.dataset.restore;
-      if (!restoreArea(id)) { toast(areaActWhy(id, 'restore') || `같은 이름 ‘${esc(AM[id].name)}’의 업무 영역이 있어 다시 쓸 수 없습니다 — 그 영역 이름을 먼저 바꾸세요`, 'danger'); return; }
-      reload(`‘${AM[id].name}’을(를) 다시 씁니다`); }); }
+  // 보관함: 사용 중지한 영역 [다시 사용] + 삭제된 영역(30일 보관) [되살리기] · [영구 삭제] — 모두 area.manage(Admin), 그 밖의 역할은 조회만(R-17: 버튼 숨김)
+  { const all = Object.entries(AM).filter(([, m]) => m.off && !expired(m) && (m.system || 'RQMS') === curSys().code);   // WR-08: 만료된 삭제 영역은 보관함에 두지 않는다(Admin 세션은 위에서 이미 지움)
+    const offs = all.filter(([, m]) => !m.del), dels = all.filter(([, m]) => m.del), mg = can('area.manage');
+    let af = 'all';
+    try { const f0 = sessionStorage.getItem('dbm-open-arch'); if (f0) { $('arch').open = true; if (f0 === 'del') af = 'del'; sessionStorage.removeItem('dbm-open-arch'); } } catch (er) {}   // X-15: open right after archiving · deleting
+    $('arch-n').textContent = all.length; $('af-all').textContent = all.length; $('af-off').textContent = offs.length; $('af-del').textContent = dels.length;
+    const vers = m => `<td class="mono">v${m.ver}${m.base ? ` <span class="faint">(v${m.base} 확정)</span>` : ''}</td>`, desc = m => m.desc ? `<div class="caption muted">${esc(m.desc)}</div>` : '';
+    const row = ([id, m]) => m.del
+      ? `<tr id="arch-${id}"><td><b>${esc(m.name)}</b>${desc(m)}</td><td><span class="badge b-danger">삭제됨</span><div class="caption muted" title="${esc(m.purgeAt)}에 자동 영구 삭제">${leftTxt(m.purgeAt)} · ${esc(m.purgeAt)}</div></td>${vers(m)}<td>${esc(m.offWhy) || '<span class="faint">—</span>'}</td><td class="caption">${esc(m.offBy || '')} · ${esc(m.offAt || '')}</td><td class="u-nowrap">${mg ? `<button class="btn sm" data-revive="${id}">${icon('undo', 14)}되살리기</button> <button class="btn sm danger" data-purge="${id}">영구 삭제</button>` : ''}</td></tr>`
+      : `<tr id="arch-${id}"><td><a href="model.html?area=${id}"><b>${esc(m.name)}</b></a>${desc(m)}</td><td><span class="badge">사용 중지</span></td>${vers(m)}<td>${esc(m.offWhy || '')}</td><td class="caption">${esc(m.offBy || '')} · ${esc(m.offAt || '')}</td><td>${mg ? `<button class="btn sm" data-restore="${id}">다시 사용</button>` : ''}</td></tr>`;
+    // WC-15: 빈 보관함 — 54px 아이콘 칸 + 한 줄 설명 + 다음 행동(§6.8)
+    const EMPTY = { all: ['보관함이 비어 있습니다', '사용 중지한 영역은 여기서 다시 쓰고, 삭제한 영역은 30일 동안 여기서 되살립니다.'], off: ['사용 중지한 업무 영역이 없습니다', '확정본 · 결재 이력이 있는 영역을 사용 중지하면 여기에 이력과 함께 남습니다.'], del: ['삭제된 업무 영역이 없습니다', `이력 없는 영역을 삭제하면 여기에 ${HOLD}일 동안 남고, 그 뒤 자동으로 영구 삭제됩니다.`] };
+    const next = mg ? '영역 정리는 업무 영역 행 끝 ⋯에서 합니다.' : ME.has('modeler') ? '정리가 필요한 영역은 행 끝 ⋯ › [Admin에게 요청]으로 부탁합니다.' : '';
+    const drawArch = () => { document.querySelectorAll('#arch-f [data-af]').forEach(b => { const on = b.dataset.af === af; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
+      const list = af === 'off' ? offs : af === 'del' ? dels : all;
+      $('arch-body').innerHTML = list.map(row).join(''); $('arch-tbl').hidden = !list.length;
+      $('arch-empty').innerHTML = list.length ? (af !== 'off' && dels.length ? `<div class="caption muted u-mt-8">삭제된 영역은 ${HOLD}일 동안 보관한 뒤 자동으로 영구 삭제됩니다. 이름은 영구 삭제될 때까지 이 시스템에서 다시 쓸 수 없습니다.</div>` : '')
+        : `<div class="empty u-mt-8"><div class="ill">${icon('trash', 24)}</div><b>${EMPTY[af][0]}</b><div class="caption muted">${EMPTY[af][1]}${next ? ' ' + next : ''}</div></div>`; };
+    $('arch-f').addEventListener('click', e => { const b = e.target.closest('[data-af]'); if (!b) return; af = b.dataset.af; drawArch(); });
+    drawArch();
+    $('arch-body').addEventListener('click', e => {
+      const r = e.target.closest('[data-restore]'), v = e.target.closest('[data-revive]'), p = e.target.closest('[data-purge]');
+      if (r) { const id = r.dataset.restore, wl = areaWhyLive(id, 'restore'); if (wl) { toast(esc(wl), 'danger'); return; } if (!restoreArea(id)) { toast(areaActWhy(id, 'restore') || `같은 이름 ‘${esc(AM[id].name)}’의 업무 영역이 있어 다시 쓸 수 없습니다 — 그 영역 이름을 먼저 바꾸세요`, 'danger'); return; } reload(`‘${AM[id].name}’을(를) 다시 씁니다`); return; }
+      if (v) { const id = v.dataset.revive, w = reviveArea(id); if (w) { toast(esc(w), 'danger'); return; } reload(`‘${esc(AM[id].name)}’을(를) 되살렸습니다 — 삭제하기 전 그대로입니다 · 감사 로그에 기록`); return; }
+      if (p) { const id = p.dataset.purge, m = AM[id]; cur = id; opener = p; const w = areaActWhy(id, 'off'); $('ap-t').textContent = `‘${m.name}’ 영구 삭제`;
+        $('ap-body').innerHTML = w ? `<div class="banner warning">${icon('warn')}<div>${esc(w)}</div></div>` : `<div class="banner danger">${icon('err')}<div><b>지금 영구 삭제하면 되돌릴 수 없습니다.</b> 엔터티 ${areaUse(id).ents}개와 작업 내용이 모두 지워집니다. 기다리면 <b>${esc(m.purgeAt)}</b>(${leftDays(m.purgeAt) ? leftDays(m.purgeAt) + '일 뒤' : '오늘'})에 자동으로 영구 삭제됩니다. 감사 로그에는 남습니다.</div></div>`;
+        $('ap-ok').checked = false; $('ap-e').textContent = ''; $('ap-go').disabled = !!w; open('mo-apurge', 'ap-cancel'); } });
+    $('ap-go').onclick = () => { if (!$('ap-ok').checked) { $('ap-e').textContent = '되돌릴 수 없다는 것을 확인해 주세요'; $('ap-ok').focus(); return; }
+      const nm = (AM[cur] || {}).name; if (!purgeArea(cur)) { toast(esc(areaWhyLive(cur, 'off') || '영구 삭제하지 못했습니다 — 상태가 바뀌었습니다'), 'danger'); return; }
+      try { sessionStorage.setItem('dbm-open-arch', 'del'); } catch (er) {}
+      $('mo-apurge').classList.remove('open'); reload(`‘${esc(nm)}’을(를) 영구 삭제했습니다 · 감사 로그에 기록`, 'info'); };
+    $('ap-ok').onchange = () => { if ($('ap-ok').checked) $('ap-e').textContent = ''; }; }
   /* ---- 25 §8: [사용 중인 영역 모두 옮기기 · 복제] — the whole system in one go; referenced areas first, cycles re-linked after the run (Y-02 · 03 · 05 · 09 · 10) ---- */
   { const live = () => Object.keys(getModels());
     const order = () => { const ids = live(), seen = new Set(), out = []; const visit = a => { if (seen.has(a)) return; seen.add(a); areaUse(a).refsTo.filter(x => ids.includes(x)).forEach(visit); out.push(a); }; ids.forEach(visit); return out; };
@@ -218,7 +306,7 @@ window.pageInit = function () {
     $('bk-sys').onchange = draw;
     let ran = false;   // Y-09: closing after a run (Esc or [닫기]) redraws the page
     new MutationObserver(() => { if (ran && !$('mo-bulk').classList.contains('open')) location.reload(); }).observe($('mo-bulk'), { attributes: true, attributeFilter: ['class'] });
-    $('bk-go').onclick = () => { if (!can('settings')) { toast('Admin만 할 수 있습니다', 'danger'); return; }
+    $('bk-go').onclick = () => { if (!liveOk('settings')) { toast('Admin만 할 수 있습니다', 'danger'); return; }
       const code = $('bk-sys').value, s = SYSLIST.find(x => x.code === code), P = plan(code), todo = P.filter(p => !p.block);
       if (!$('bk-go').dataset.armed) { $('bk-go').dataset.armed = '1'; $('bk-go').textContent = `${todo.length}개 처리 확인`; $('bk-warn').innerHTML = `<b class="u-danger">한 번 더 누르면 ${todo.length}개 영역을 ${esc(s.name)}(으)로 처리합니다${todo.some(p => p.copy) ? ` — 복제한 ${todo.filter(p => p.copy).length}개는 확정 결재를 다시 받습니다` : ''}.</b>`; return; }
       const pending = new Set(todo.map(p => p.a)), map = {}, res = [];
@@ -241,8 +329,8 @@ window.pageInit = function () {
           <br><a href="system.html?system=${code}">${esc(s.name)} 시스템 홈<i data-ic=ext data-s=12 aria-hidden="true"></i></a>${!left ? `<div class="caption u-mt-4">원래 이름 ‘${esc(curSys().name)}’을 새 시스템에 쓰려면: 이 시스템을 사용 중지한 뒤 [시스템 정보]에서 ‘${esc(s.name)}’의 이름을 바꿉니다(코드는 바꾸지 않습니다).</div>` : ''}</div></div>`;
       $('bk-cancel').textContent = '닫기'; setTimeout(() => $('bk-res-t').focus(), 0); };
   }
-  // the model tree's area menu (and the copy flow) land here: ?area=…&act=edit|move|off
-  { const a = qs.get('area'), act = qs.get('act'); if (a && actOf[act] && getModels()[a]) setTimeout(() => { const b = document.querySelector(`[data-aact="${act}"][data-area="${a}"]`); opener = document.querySelector(`#area-${a} [data-menu-btn]`); if (!b) return;   /* R-17: an item not shown for this person cannot be opened from the address either */ if (b.getAttribute('aria-disabled') === 'true') toast(esc(b.title), 'info'); else actOf[act](a); }, 0); }
+  // the model tree's area menu (and the copy flow) land here: ?area=…&act=edit|move|off — W-7: a modeler arriving with act=off gets [Admin에게 요청]
+  { const a = qs.get('area'), act = qs.get('act'); if (a && actOf[act] && getModels()[a]) setTimeout(() => { const b = document.querySelector(`.mi[data-aact="${act}"][data-area="${a}"]`) || (act === 'off' ? document.querySelector(`.mi[data-aact="req"][data-area="${a}"]`) : null); opener = document.querySelector(`#area-${a} [data-menu-btn]`); if (!b) return;   /* R-17: an item not shown for this person cannot be opened from the address either */ if (b.getAttribute('aria-disabled') === 'true') toast(esc(b.title), 'info'); else actOf[b.dataset.aact](a); }, 0); }
   $('areas').addEventListener('click', e => { if (e.target.closest('a, button, input, .menu')) return; const tr = e.target.closest('tr[data-href]'); if (tr && !String(window.getSelection())) go(tr.dataset.href); });
 };
 </script>

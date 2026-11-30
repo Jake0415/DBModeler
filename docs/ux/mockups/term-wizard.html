@@ -406,8 +406,53 @@ window.pageInit = function () {
   const sigOf = c => c ? c.parts.map(p => p.w + ':' + p.kind).join('+') : '';
   // F-04 · R-04: the row identity everywhere inside the wizard (draft save · restore · ⑤ selection) — kind + id, so a table-name row and a same-named attribute never merge
   const RK = r => r.entRow ? `E:${r.e}` : `A:${r.e}.${r.a}`;
+  // ---- WC-02 동료 편집 보호 (work-cycle 01-plan P0): 분석 때 대상의 안정 id와 그때 값(wb)을 기억 → [모델에 반영] 직전 최신 작업본을 다시 읽어 id로 비교.
+  //      그사이 바뀌거나 사라진 대상은 자동 반영하지 않고 ‘그사이 바뀜’으로 표시 · 기본 해제(체크하면 반영), 바뀌지 않은 대상만 반영. 표준 위반과 상관없이 막지 않는다
+  const WC_A = [['n', '논리명'], ['p', '물리명'], ['t', '타입'], ['dom', '도메인'], ['s', '표준 상태'], ['reqDoc', '신청 문서'], ['reqNote', '신청 메모'], ['naReason', '비대상 사유'], ['cand', '후보 연결']], WC_E = [['n', '엔터티명'], ['p', '테이블명'], ['st', '용어 신청'], ['reqDoc', '신청 문서']];
+  const WC_S = { ok: '표준', ex: '예외', na: '비대상', req: '신청 중', comb: '조합 가능', unreg: '미등록' };
+  // WR-16: values in the document's own form (st · cand as stored, type = typeStr) — the same form the shared staleFields reads; the id (aid) is identity, never a compared value
+  const wcRaw = v => v == null ? '' : v;
+  const WC_FLAG = { st: 1, ex: 1, cand: 1 }, wcNorm = (k, v) => WC_FLAG[k] ? (v && v !== '0' ? '1' : '') : k === 't' && v === '—' ? '' : v == null ? '' : String(v);   // = app.js stVal (flags 있음/없음 · type '—' = 없음)
+  function wcSnap(e, a) { return !e ? null : a ? { aid: a.id || '', n: a.n || '', p: a.p || '', t: typeStr(a) || '', dom: a.dom || '', s: a.s || '', reqDoc: a.reqDoc || '', reqNote: wcRaw(a.reqNote), naReason: wcRaw(a.naReason), cand: wcRaw(a.cand) } : { n: e.n || '', p: e.p || '', st: wcRaw(e.st), reqDoc: e.reqDoc || '' }; }
+  const wcVal = (k, v) => v == null || v === '' || v === false || v === 0 ? '없음' : k === 's' ? (WC_S[v] || v) : k === 'st' ? '신청' : k === 'cand' ? '연결' : v;
+  // WR-01 · WR-16: a ⑤ row is compared ONLY on the fields it writes (+ the name and status its proposal was judged on) — a colleague's save of another field or
+  //   another item no longer sends it to review. x = an applyRows() item
+  //   WR-01 (2회차): was = EVERY field the model screen writes for that row (model.html dbm-apply) — the model compares only the keys in was, so a missing key is overwritten
+  //   비대상 → s · naReason | 용어 적용 → n · p · t · s · reqDoc · cand(지움) | 신청 중 용어로 맞춤 → … · reqDoc · reqNote · cand | 이름만 맞춤 → n · p · t | 테이블명 행 → p · st · reqDoc
+  const wcF = x => { const r = x.r; if (x.kind === 'na') return ['n', 's', 'naReason']; const proc = (x.res && x.res.proc) || '', reqd = proc.includes('용어 신청') || !!(x.res && x.res.wait), pch = x.newP !== r.cur.p;
+    if (r.entRow) return ['n'].concat(pch ? ['p'] : [], reqd ? ['st', 'reqDoc'] : []);
+    return ['n', 's'].concat(pch ? ['p'] : [], x.newT && x.newT !== r.cur.t ? ['t'] : [], reqd ? ['reqDoc', 'reqNote', 'cand'] : proc === '용어 적용' ? ['reqDoc', 'cand'] : []); };
+  const wcWas = (r, F) => Object.fromEntries(F.map(k => [k, wcRaw(r.wb[k])]));   // the analysis values of those fields only (no aid)
+  const isDelX = x => typeof window.isDel === 'function' ? window.isDel(x) : !!(x && x.del && typeof x.del === 'object');
+  const wcDiff = (m, r, F) => { const e = ((m && m.E) || []).find(x => x.id === r.e && !x.ref && !isDelX(x)); if (!e) return { gone: 1, why: '엔터티가 지워짐' };
+    const b = r.wb, A = e.a || [], a = r.entRow ? null : b.aid ? A.find(x => x.id === b.aid) : A.find(x => !x.edit && (x.orig || x.n) === r.a);
+    if (!r.entRow && (!a || isDelX(a))) return { gone: 1, why: b.aid && A.some(x => !isDelX(x) && (x.orig || x.n) === r.a) ? '속성이 지워지고 같은 이름으로 새로 만들어짐(다른 대상)' : '속성이 지워짐' };
+    const now = wcSnap(e, a), d = (r.entRow ? WC_E : WC_A).filter(([k]) => (!F || F.includes(k)) && wcNorm(k, now[k]) !== wcNorm(k, b[k])).map(([k, l]) => ({ k, l, was: b[k], now: now[k] }));
+    return d.length ? { d, name: a ? a.n : e.n } : null; };
+  const wcSig = d => !d ? '' : d.gone ? 'gone' : JSON.stringify(d.d.map(x => [x.k, x.now]));
+  const wcLatest = () => { try { return modelOf(AREA, VER); } catch (e) { return null; } };   // the working copy as saved NOW (a colleague's save included)
+  // 02-contract §6: the shared staleCheck(area, ver, baseRev, picks) is used too when the model side has it — its findings are ADDED to this page's own id comparison (never fewer)
+  const WC_LBL = Object.fromEntries(WC_A.concat(WC_E)), BASE_REV = (model && model.rev) || 0;
+  // fOf(r) → the fields that row writes — both comparisons use only those
+  const wcDiffAll = (list, fOf) => { const m = wcLatest(), out = new Map(), FF = new Map(list.map(r => [r, fOf ? fOf(r) : null])); list.forEach(r => out.set(r, r.wb ? wcDiff(m, r, FF.get(r)) : null));
+    if (typeof window.staleCheck === 'function') { try { const P = list.filter(r => r.wb && (r.entRow || r.wb.aid)).map(r => { const F = FF.get(r) || (r.entRow ? WC_E : WC_A).map(x => x[0]); return { key: r.entRow ? `E:${r.e}` : `A:${r.e}:${r.wb.aid}`, was: wcWas(r, F), name: r.a, row: r, F }; }), res = P.length ? window.staleCheck(AREA, VER, BASE_REV, P) : null;
+      if (res && !res.same) { (res.gone || []).forEach(g => { const r = g.pick && g.pick.row; if (r && !(out.get(r) || {}).gone) out.set(r, { gone: 1, why: g.why || '대상이 없어짐' }); });
+        (res.changed || []).forEach(c => { const r = c.pick && c.pick.row, ks = (c.fields || []).filter(k => c.pick.F.includes(k)); if (r && ks.length && !out.get(r)) out.set(r, { d: ks.map(k => ({ k, l: WC_LBL[k] || k, was: r.wb[k], now: c.now && c.now[k] })), now: c.now, name: (c.now && c.now.n) || r.a }); }); } } catch (e) {} }
+    return out; };
+  // WR-01: the values handed to the model (dbm-apply `was`) = what the user last saw for those fields — the analysis value, or, for a changed target the user
+  //   checked, the value it was confirmed at. The model side compares them with its latest copy right before writing
+  const wcWasOut = (x, d) => { const w = wcWas(x.r, wcF(x)); if (d && !d.gone) d.d.forEach(y => { if (y.k in w) w[y.k] = wcRaw(y.now); }); return w; };
+  // 일괄 적용 직전 자동 시점 (01-plan P2 · W-4): the shared checkpoint (02-contract) when the model side has it — otherwise skipped
+  const wcCheckpoint = label => { if (typeof window.checkpointSave !== 'function') return false; try { return window.checkpointSave(AREA, VER, { kind: '일괄 적용 직전', label, by: ME.id }) !== false; } catch (e) { return false; } };
+  let wcRev = {};   // RK → { sig, d } — targets that changed since the analysis; mSel[RK] true = the user checked it (apply anyway)
+  const wcGone = r => !!(wcRev[RK(r)] && wcRev[RK(r)].d.gone);
+  function wcCheck() { if (!wcLatest()) return 0; let fresh = 0; const L = applyRows().filter(x => x.r.wb && (mSel[RK(x.r)] || wcRev[RK(x.r)])), seen = new Set(), XM = new Map(L.map(x => [x.r, x])), D = wcDiffAll(L.map(x => x.r), r => wcF(XM.get(r)));   // WR-16: each row only on the fields it writes
+    L.forEach(x => { const r = x.r, k = RK(r); seen.add(k); const d = D.get(r); if (!d) { delete wcRev[k]; return; }
+      const sig = wcSig(d), o = wcRev[k]; if (!o || o.sig !== sig) { wcRev[k] = { sig, d }; mSel[k] = false; fresh++; } else o.d = d; });   // new or changed again → unchecked
+    Object.keys(wcRev).forEach(k => { if (!seen.has(k)) delete wcRev[k]; });
+    return fresh; }
   function wizSave() {
-    if (!rows.length || restoring || !formAt) return;
+    if (!rows.length || restoring || !formAt || applied) return;   // a finished hand-off is not saved again as a draft (pagehide) — resuming it would hand the same rows over twice
     const inc = {}, pick = {}; rows.forEach(r => { inc[RK(r)] = !!r.inc; if (r.choice) pick[RK(r)] = { sig: sigOf(r.choice), parts: r.choice.parts.map(p => ({ w: p.w, kind: p.kind, abbr: p.abbr })) }; });
     dbmStore.set(WK, JSON.stringify({ keyVer: 2, ver: VER, at: nowStr(), step, maxStep, form: formAt, newWords, inc, pick, regSel, mSel, filter, listAll, cur, lastDoc }));
   }
@@ -437,8 +482,8 @@ window.pageInit = function () {
     O = readOpt(); formAt = formGet(); const out = [];
     model.E.forEach(e => {
       if (e.ref || !O.ents.includes(e.id)) return;
-      if (O.entRows) out.push({ key: `${e.n}.${e.n}`, e: e.id, ent: e.n, a: e.n, entRow: true, cur: { n: e.n, p: e.p, t: '', dom: '', s: e.p === '—' ? 'comb' : e.st ? 'req' : 'ok', reqDoc: e.reqDoc } });
-      e.a.forEach(a => { if (a.edit) return; out.push({ key: `${e.n}.${a.orig || a.n}`, e: e.id, ent: e.n, a: a.orig || a.n, cur: { n: a.n, p: a.p, t: typeStr(a), dom: a.dom || '', s: a.s, why: a.exReason || a.naReason, reqDoc: a.reqDoc } }); });
+      if (O.entRows) out.push({ key: `${e.n}.${e.n}`, e: e.id, ent: e.n, a: e.n, entRow: true, wb: wcSnap(e), cur: { n: e.n, p: e.p, t: '', dom: '', s: e.p === '—' ? 'comb' : e.st ? 'req' : 'ok', reqDoc: e.reqDoc } });
+      e.a.forEach(a => { if (a.edit) return; out.push({ key: `${e.n}.${a.orig || a.n}`, e: e.id, ent: e.n, a: a.orig || a.n, wb: wcSnap(e, a), cur: { n: a.n, p: a.p, t: typeStr(a), dom: a.dom || '', s: a.s, why: a.exReason || a.naReason, reqDoc: a.reqDoc } }); });   // WC-02: wb = stable id + the values this analysis saw
     });
     rows = out.filter(r => O.range === 'all' || !['ok', 'ex', 'na'].includes(r.cur.s) || !!ruleOf(r, O));
     rows.forEach(r => { r.rule = r.entRow ? null : ruleOf(r, O); r.alts = altsOf(r, O); r.choice = r.alts[0] || null; judge(r); r.inc = actionable(r) && (r.st !== 'std' || r.needApply); });
@@ -483,7 +528,7 @@ window.pageInit = function () {
     $('prev').disabled = n === 1;
     $('next').hidden = n === 5;
     $('next').textContent = n === 1 ? '분석' : '다음';
-    if (n === 2) drawResult(); if (n === 3) drawWords(); if (n === 4) drawReg(); if (n === 5) drawApply();
+    if (n === 2) drawResult(); if (n === 3) drawWords(); if (n === 4) drawReg(); if (n === 5) { if (!applied && !readOnly) wcCheck(); drawApply(); }   // WC-02: entering ⑤ compares with the latest working copy
     footNote();
     if (focus) $('h-p' + n).focus();
     if (n === 2 && !ctxShown) { const tr = document.querySelector('#r-rows tr.thl'); if (tr) { ctxShown = true; setTimeout(() => tr.scrollIntoView({ block: 'center' }), 0); } }
@@ -711,15 +756,19 @@ window.pageInit = function () {
   }
   const RES_TAG = { ok: 'ok', req: 'run', unreg: 'warn', comb: 'mine', na: 'end' };
   function drawApply() {
-    const L = applyRows(); const on = L.filter(x => mSel[RK(x.r)]);
-    const n = s => on.filter(x => x.res.s === s).length;
-    $('m-sum').innerHTML = `<span><b>${on.length}</b>반영할 행</span><span><b>${n('ok')}</b>표준</span><span><b>${n('req')}</b>신청 중</span><span><b>${n('comb') + n('unreg')}</b>이름만 맞춤(미등록·신청 전)</span><span><b>${n('na')}</b>비대상</span><span><b>${L.length - on.length}</b>제외</span>`;
-    $('m-rows').innerHTML = L.map(x => { const r = x.r;
-      return `<tr class="${mSel[RK(r)] ? '' : 'row-mute'}"><td><input type="checkbox" data-m="${esc(RK(r))}" ${mSel[RK(r)] ? 'checked' : ''} ${applied ? 'disabled' : ''} aria-label="${esc(r.ent)}.${esc(r.a)} 반영"></td><td>${esc(r.ent)}${r.entRow ? ' <span class="muted">· 테이블명</span>' : ''}</td>`
-        + (x.kind === 'na' ? `<td>${esc(r.cur.n)}</td><td class="mono">${esc(r.cur.p)}</td><td class="mono">${esc(r.cur.t || '')}</td><td>${tag('end', '비대상')}<span class="sub2">${esc(x.why)}</span></td>`
-          : `<td>${two(r.cur.n, x.newN)}${r.entRow && x.r.choice.term !== r.cur.n ? `<span class="sub2">테이블 이름은 모델에서 바꿉니다(제안 ${esc(x.r.choice.term)})</span>` : ''}</td><td>${two(r.cur.p, x.newP, true)}</td><td>${two(r.cur.t, x.newT, true)}</td><td>${tag(RES_TAG[x.res.s], x.res.label)}</td>`) + '</tr>'; }).join('')
+    const L = applyRows(); const on = L.filter(x => mSel[RK(x.r)] && !wcGone(x.r));
+    const n = s => on.filter(x => x.res.s === s).length, nRev = L.filter(x => wcRev[RK(x.r)] && !on.includes(x)).length;
+    $('m-sum').innerHTML = `<span><b>${on.length}</b>반영할 행</span><span><b>${n('ok')}</b>표준</span><span><b>${n('req')}</b>신청 중</span><span><b>${n('comb') + n('unreg')}</b>이름만 맞춤(미등록·신청 전)</span><span><b>${n('na')}</b>비대상</span><span><b>${L.length - on.length - nRev}</b>제외</span>${Object.keys(wcRev).length ? `<span><b>${nRev}</b>재검토로 남김</span>` : ''}`;
+    // WC-02: targets changed since the analysis — one line above the table, and on each such row what changed (analysis → now)
+    { const nw = Object.keys(wcRev).length, el = $('m-rev'); if (el) el.remove();
+      if (nw && !applied) $('m-sum').insertAdjacentHTML('afterend', `<div class="banner warning u-mb-8" id="m-rev" role="status"><i data-ic=warn></i><div class="grow"><b>분석한 뒤에 바뀐 대상 ${nw}건 — 재검토</b> · 다른 사람이 저장한 값이 분석 때와 다릅니다. 덮어쓰지 않도록 <b>기본으로 빼 두었습니다</b> — 아래 ‘그사이 바뀜’ 행을 확인하고 체크한 것만 반영합니다. 바뀌지 않은 대상은 그대로 반영됩니다.</div></div>`); }
+    const revCell = r => { const o = wcRev[RK(r)]; if (!o) return ''; return `<span class="sub2">${tag('warn', '그사이 바뀜')} ${o.d.gone ? `<span id="wcg-${esc(RK(r))}">${esc(o.d.why)} — 반영할 수 없습니다</span>` : o.d.d.map(x => `${esc(x.l)} <s>${esc(wcVal(x.k, x.was))}</s> → <b>${esc(wcVal(x.k, x.now))}</b>`).join(' · ')}</span>`; };
+    $('m-rows').innerHTML = L.map(x => { const r = x.r, g = wcGone(r), sel = mSel[RK(r)] && !g;
+      return `<tr class="${sel ? '' : 'row-mute'}"><td><input type="checkbox" data-m="${esc(RK(r))}" ${sel ? 'checked' : ''} ${applied || g ? 'disabled' : ''}${g ? ` aria-describedby="wcg-${esc(RK(r))}"` : ''} aria-label="${esc(r.ent)}.${esc(r.a)} 반영${wcRev[RK(r)] && !g ? ' — 그사이 바뀐 값을 확인함' : ''}"></td><td>${esc(r.ent)}${r.entRow ? ' <span class="muted">· 테이블명</span>' : ''}</td>`
+        + (x.kind === 'na' ? `<td>${esc(r.cur.n)}</td><td class="mono">${esc(r.cur.p)}</td><td class="mono">${esc(r.cur.t || '')}</td><td>${tag('end', '비대상')}<span class="sub2">${esc(x.why)}</span>${revCell(r)}</td>`
+          : `<td>${two(r.cur.n, x.newN)}${r.entRow && x.r.choice.term !== r.cur.n ? `<span class="sub2">테이블 이름은 모델에서 바꿉니다(제안 ${esc(x.r.choice.term)})</span>` : ''}</td><td>${two(r.cur.p, x.newP, true)}</td><td>${two(r.cur.t, x.newT, true)}</td><td>${tag(RES_TAG[x.res.s], x.res.label)}${revCell(r)}</td>`) + '</tr>'; }).join('')
       || '<tr class="er done"><td colspan="6"><span class="et">반영할 변경이 없습니다</span>포함한 항목이 이미 모델과 같습니다. ②에서 포함할 항목을 고르세요.</td></tr>';
-    const all = [...document.querySelectorAll('#m-rows input[data-m]')]; const k = all.filter(c => c.checked).length;
+    const all = [...document.querySelectorAll('#m-rows input[data-m]:not([aria-describedby^="wcg-"])')]; const k = all.filter(c => c.checked).length;   // WC-02: a deleted target cannot be chosen
     $('m-all').disabled = !all.length || !!applied; $('m-all').checked = !!all.length && k === all.length; $('m-all').indeterminate = k > 0 && k < all.length;
     $('m-note').textContent = on.some(x => x.res.s !== 'na' && x.newP !== x.r.cur.p && x.r.cur.p !== '—') ? '물리명이 바뀌는 행은 다음 DDL 출력에서 변경분(ALTER)으로 나갑니다' : '';
     $('m-go').classList.toggle('primary', !applied);
@@ -729,25 +778,34 @@ window.pageInit = function () {
     else { setBlock($('m-go'), ''); $('m-go').disabled = !on.length; }
   }
   $('m-rows').addEventListener('change', e => { const c = e.target.closest('[data-m]'); if (!c) return; mSel[c.dataset.m] = c.checked; drawApply(); const f = document.querySelector(`#m-rows [data-m="${CSS.escape(c.dataset.m)}"]`); f && f.focus(); });
-  $('m-all').onchange = e => { applyRows().forEach(x => { mSel[RK(x.r)] = e.target.checked; }); drawApply(); $('m-all').focus(); };
+  $('m-all').onchange = e => { applyRows().forEach(x => { if (!wcGone(x.r)) mSel[RK(x.r)] = e.target.checked; }); drawApply(); $('m-all').focus(); };
   $('m-go').onclick = () => {
     if ($('m-go').disabled || !guard()) return;
     const now = modelLock(AREA);
     if (now.state !== 'edit' || now.model.ver !== VER || !can('model.edit', { area: AREA })) { toast(`지금은 반영할 수 없습니다 — ${now.doc && now.state !== 'edit' ? `${now.doc.id} ${STEP_NAME[now.doc.step]}` : `작업 버전이 v${now.model.ver}로 바뀜`}`, 'danger', { label: '새로고침', fn: () => location.reload() }); return; }
-    const on = applyRows().filter(x => mSel[RK(x.r)]); if (!on.length) return;
-    const rowsOut = on.filter(x => x.kind === 'row').map(x => ({ key: x.r.key, e: x.r.e, a: x.r.a, proc: x.res.proc, wait: x.res.wait, term: x.r.entRow ? undefined : x.newN, phys: x.newP !== x.r.cur.p ? x.newP : undefined, dom: x.r.choice.dom, t: x.newT && x.newT !== x.r.cur.t ? x.newT : undefined, entRow: !!x.r.entRow }));
-    const na = on.filter(x => x.kind === 'na').map(x => ({ key: x.r.key, e: x.r.e, a: x.r.a, why: x.why }));
-    try { sessionStorage.setItem('dbm-apply', JSON.stringify({ area: AREA, ver: VER, rows: rowsOut, ex: [], na, doc: lastDoc ? lastDoc.id : null, req: lastDoc ? lastDoc.n : 0, cand: 0, from: 'term-wizard' })); } catch (e) {}
+    // WC-02: read the latest working copy once more right before handing over — a target changed since the analysis (or since the last check) is unchecked and shown; nothing is handed over yet
+    const fresh = wcCheck();
+    if (fresh) { drawApply(); toast(`반영하기 직전에 다시 보니 분석한 뒤에 바뀐 대상 ${fresh}건이 있습니다 — 빼 두었으니 ‘그사이 바뀜’ 행을 확인하고 다시 [모델에 반영]을 누르세요`, 'info'); const f = $('m-rev'); if (f) { f.setAttribute('tabindex', '-1'); f.focus(); } return; }
+    const L0 = applyRows(), on = L0.filter(x => mSel[RK(x.r)] && !wcGone(x.r)); if (!on.length) { if (Object.keys(wcRev).length) toast(`반영할 행이 없습니다 — 분석한 뒤에 바뀐 ${Object.keys(wcRev).length}건은 재검토로 남겼습니다. 확인한 행을 체크하거나 ① 대상 선택에서 다시 분석하세요`, 'info'); return; }
+    const kept = L0.filter(x => wcRev[RK(x.r)] && !on.includes(x)).length, conf = on.filter(x => wcRev[RK(x.r)]).length;
+    // a confirmed changed target: the hand-off names it as it is NOW (a target renamed meanwhile is still found), with its stable id and the values the analysis saw
+    //   WR-01: was = only the fields this row writes, at the value the user last saw (analysis value, or the confirmed value of a changed target)
+    const idOut = x => { const r = x.r, o = wcRev[RK(r)]; return Object.assign({ key: r.key, e: r.e, a: o && !o.d.gone && o.d.name && !r.entRow ? o.d.name : r.a }, r.wb && r.wb.aid ? { aid: r.wb.aid } : {}, r.wb ? { was: wcWasOut(x, o && o.d) } : {}); };
+    const cp = wcCheckpoint(`용어 자동분석 반영 직전 · ${on.length}건`);   // 일괄 적용 직전 자동 시점
+    const rowsOut = on.filter(x => x.kind === 'row').map(x => Object.assign(idOut(x), { proc: x.res.proc, wait: x.res.wait, term: x.r.entRow ? undefined : x.newN, phys: x.newP !== x.r.cur.p ? x.newP : undefined, dom: x.r.choice.dom, t: x.newT && x.newT !== x.r.cur.t ? x.newT : undefined, entRow: !!x.r.entRow }));
+    const na = on.filter(x => x.kind === 'na').map(x => Object.assign(idOut(x), { why: x.why }));
+    try { sessionStorage.setItem('dbm-apply', JSON.stringify({ area: AREA, ver: VER, rev: (wcLatest() || {}).rev || 0, rows: rowsOut, ex: [], na, doc: lastDoc ? lastDoc.id : null, req: lastDoc ? lastDoc.n : 0, cand: 0, from: 'term-wizard', review: { kept, confirmed: conf } })); } catch (e) {}
     const c = s => on.filter(x => x.res.s === s).length;
-    applied = { ok: c('ok') + c('comb') + c('unreg'), std: c('ok'), name: c('comb') + c('unreg'), req: c('req'), na: c('na'), skip: applyRows().length - on.length };
+    applied = { ok: c('ok') + c('comb') + c('unreg'), std: c('ok'), name: c('comb') + c('unreg'), req: c('req'), na: c('na'), skip: L0.length - on.length - kept, kept, conf };
     drawApply();
+    toast(`용어 자동분석 — 반영 준비 ${on.length}건 · 재검토로 남김 ${kept}건${conf ? `(바뀐 대상 중 확인해 반영 ${conf}건)` : ''}${cp ? ' · 반영 직전 시점을 작업본 기록에 남겼습니다' : ''}`, kept ? 'info' : 'success');
     $('m-done').innerHTML = `<div class="tw-done" role="status"><div class="flex u-mb-8"><i data-ic=check></i><b>모델 반영을 준비했습니다</b></div>
-      <div class="mline"><span><b>${applied.ok}</b>반영(표준 ${applied.std} · 이름만 ${applied.name})</span><span><b>${applied.req}</b>신청 중</span><span><b>${applied.na}</b>비대상 제외</span><span><b>${applied.skip}</b>선택 안 함</span></div>
+      <div class="mline"><span><b>${applied.ok}</b>반영(표준 ${applied.std} · 이름만 ${applied.name})</span><span><b>${applied.req}</b>신청 중</span><span><b>${applied.na}</b>비대상 제외</span><span><b>${applied.skip}</b>선택 안 함</span>${kept || conf ? `<span><b>${kept}</b>재검토로 남김(그사이 바뀜)</span>` : ''}</div>
       <div class="caption muted u-mb-12">모델 화면을 열면 작업 버전 v${VER}에 한 번에 반영되고, 토스트의 [실행 취소]로 되돌릴 수 있습니다.${lastDoc ? ` 용어 신청 ${lastDoc.id}는 되돌려도 남습니다(결재함에서 회수).` : ''}</div>
       <div class="u-flex u-gap-8 u-wrap"><a class="btn primary" id="m-view" href="${backUrl}">모델에서 보기</a><a class="btn" id="m-check" href="model.html?area=${AREA}&check=1">모델 검증 열기</a><a class="btn ghost" id="m-std" href="model.html?area=${AREA}&then=std" title="모델 화면에서 반영 · 저장한 뒤 표준 맞추기(할 일)로 넘어갑니다">표준 맞추기로 돌아가기</a></div></div>`;   /* B-3: the next steps of the flow — model check (?check=1 opens its panel) · back to 표준 맞추기 */
     wizClear();   // the analysis is finished — nothing to resume
     // U-15: the model as the reserved hand-off will make it (the same edits the model screen applies) — the band shows the result, with '반영 대기 n건'
-    const sim = (() => { const m = JSON.parse(JSON.stringify(model)), fa = x => { const e = m.E.find(y => y.id === x.e); return e ? e.a.find(a => a.n === x.a || a.orig === x.a) : null; };
+    const sim = (() => { const m = JSON.parse(JSON.stringify(wcLatest() || model)), fa = x => { const e = m.E.find(y => y.id === x.e); return e ? e.a.find(a => a.n === x.a || a.orig === x.a) : null; };
       rowsOut.forEach(x => { if (x.entRow) { const e = m.E.find(y => y.id === x.e); if (e && x.phys) e.p = x.phys; if (e && (String(x.proc || '').includes('용어 신청') || x.wait)) { e.st = 1; e.reqDoc = x.wait || (lastDoc && lastDoc.id) || e.reqDoc; } return; }
         const a = fa(x); if (!a) return; if (x.term && x.term !== a.n) { a.orig = a.orig || a.n; a.n = x.term; } if (x.phys) a.p = x.phys; if (x.t) a.t = x.t;
         if (x.proc === '용어 적용') a.s = 'ok'; else if (String(x.proc || '').includes('용어 신청') && lastDoc) { a.s = 'req'; a.reqDoc = lastDoc.id; } else if (x.wait) { a.s = 'req'; a.reqDoc = x.wait; } });

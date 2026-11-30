@@ -63,6 +63,7 @@
     <div class="pane" data-pane="recovery" id="recovery">
       <div class="banner u-mb-12"><i data-ic=info></i><div>이 브라우저에만 있습니다. 다른 PC · 브라우저에서는 보이지 않습니다. 30일 또는 그 버전이 확정될 때까지 보관합니다.</div></div>
       <table class="tbl box"><thead><tr><th>업무 영역</th><th>버전</th><th>보관 시각</th><th class="num">편집</th><th>상태</th><th></th></tr></thead><tbody id="rc-body"></tbody></table>
+      <div class="caption muted u-mt-8" id="rc-purged" role="status" hidden></div>
     </div>
 
     <div class="pane set-wrap" data-pane="notify">
@@ -300,15 +301,28 @@ window.pageInit = function () {
   const stBadge = r => { const d = ST[r.state] || ['', '']; const label = r.stateLabel || (r.state === 'expired' ? `만료 — ${expWhy(r)}` : d[1] || r.state); return `<span class="badge ${d[0]}">${escR(label)}</span>`; };
   const list = async () => { try { return typeof window.recoveryList === 'function' ? ((await recoveryList()) || []) : []; } catch (e) { return []; } };   // IndexedDB may answer later
   const tsOf = at => typeof at === 'number' ? at : (Date.parse(at) || 0);
-  const draw = async () => { const L = (await list()).slice().sort((a, b) => String(a.areaName || a.area).localeCompare(String(b.areaName || b.area)) || (b.ver || 0) - (a.ver || 0) || tsOf(b.at) - tsOf(a.at)), body = $('rc-body'), n = $('rc-n'); if (!body) return;
+  /* N-06: [모델에서 열기]는 고른 사본의 키를 주소에 담는다(app.js recoveryUrl — 같은 영역 · 버전에 사본이 둘이어도 고른 것이 열림). 없으면 예전 주소 */
+  const openUrl = r => { const u = typeof window.recoveryUrl === 'function' ? recoveryUrl(r) : `model.html?area=${encodeURIComponent(r.area)}&recover=1&rkey=${encodeURIComponent(r.key)}`; return typeof window.keepUrl === 'function' ? keepUrl(u) : u; };
+  /* 사본 v3(02-contract §8): 바뀐 항목을 종류별로 센다 — 사본(data)과 시작한 서버본(base)의 항목 키(docItems)가 다른 것. 관계는 R:<관계 id> 키 하나가 관계 하나.
+     읽을 수 없으면(함수 없음 · 기준 없음) 빈칸 — 개수를 지어내지 않는다 */
+  const KIND = [['E', '엔터티'], ['A', '속성'], ['R', '관계'], ['P', '배치'], ['M', '메모'], ['V', '보기'], ['MV', '영역 이동'], ['S', '물리 반영']];
+  const brk = r => { try { if (typeof window.recoveryGet !== 'function') return ''; const v = recoveryGet(r.key); if (!v || !v.base || !v.data) return ''; const items = typeof window.docItems === 'function' ? docItems : window.recoveryItems; if (typeof items !== 'function') return '';
+      // v2 사본의 기준(base)에는 S: 키가 없다 — 그때는 물리 반영을 비교하지 않는다(모든 S: 키가 바뀐 것으로 세지 않게)
+      const cur = items(v.data), base = v.base, noS = !Object.keys(base).some(k => k.slice(0, 2) === 'S:'), c = {};
+      new Set(Object.keys(cur).concat(Object.keys(base))).forEach(k => { if (cur[k] === base[k]) return; const kd = k === 'MV' ? 'MV' : k.split(':')[0]; if (kd === 'S' && noS) return; c[kd] = (c[kd] || 0) + 1; });
+      const t = KIND.filter(([k]) => c[k]).map(([k, l]) => `${l} ${c[k]}`).join(' · '); return t ? '바뀐 항목: ' + t : ''; } catch (e) { return ''; } };
+  /* ERD-08: 목록에 들어올 때 만료 사본(30일 지남 · 그 버전 확정)을 지운다 — 내 사본만(app.js recoveryPurge, 인자 없음 = 모든 영역) */
+  let purged = false, purgedN = 0; const purge = async () => { if (purged || typeof window.recoveryPurge !== 'function') return; purged = true; try { purgedN = +(await recoveryPurge()) || 0; } catch (e) { purgedN = 0; } };
+  const draw = async () => { await purge(); const L = (await list()).slice().sort((a, b) => String(a.areaName || a.area).localeCompare(String(b.areaName || b.area)) || (b.ver || 0) - (a.ver || 0) || tsOf(b.at) - tsOf(a.at)), body = $('rc-body'), n = $('rc-n'); if (!body) return;
     const grp = r => L.filter(x => x.area === r.area && String(x.ver) === String(r.ver));   // ERD-10: copies of the same area · version
     n.hidden = !L.length; n.textContent = L.length;
-    body.innerHTML = L.length ? L.map((r, i) => { const nm = r.areaName || r.area, open = r.state !== 'expired' ? `<a class="btn sm" href="model.html?area=${encodeURIComponent(r.area)}&recover=1" aria-label="${escR(nm)} v${escR(r.ver)} 모델에서 열기">모델에서 열기</a> ` : '';
-      return `<tr><td>${escR(nm)}</td><td class="mono"${r.baseRev != null ? ` title="기준 리비전 ${escR(r.baseRev)}"` : ''}>v${escR(r.ver)}</td><td class="mono">${escR(when(r.at))}${grp(r).length > 1 ? ` <span class="caption muted">같은 버전 사본 ${grp(r).indexOf(r) + 1}/${grp(r).length}</span>` : ''}</td><td class="num">${escR(r.n)}건</td><td>${stBadge(r)}</td><td class="u-tr u-nowrap">${open}<button class="btn sm" data-rcdel="${i}" aria-label="${escR(nm)} v${escR(r.ver)} ${escR(when(r.at))} 복구 사본 지우기">지우기</button></td></tr>`; }).join('')
+    { const pe = $('rc-purged'); if (pe) { pe.hidden = !purgedN; pe.textContent = purgedN ? `만료된 복구 사본 ${purgedN}개(30일 지남 · 그 버전 확정)를 정리했습니다.` : ''; } }
+    body.innerHTML = L.length ? L.map((r, i) => { const nm = r.areaName || r.area, open = r.state !== 'expired' ? `<a class="btn sm" href="${escR(openUrl(r))}" aria-label="${escR(nm)} v${escR(r.ver)} 모델에서 열기">모델에서 열기</a> ` : '';
+      return `<tr><td>${escR(nm)}</td><td class="mono"${r.baseRev != null ? ` title="기준 리비전 ${escR(r.baseRev)}"` : ''}>v${escR(r.ver)}</td><td class="mono">${escR(when(r.at))}${grp(r).length > 1 ? ` <span class="caption muted">같은 버전 사본 ${grp(r).indexOf(r) + 1}/${grp(r).length}</span>` : ''}</td><td class="num">${escR(r.n)}건${(b => b ? `<div class="caption muted">${escR(b)}</div>` : '')(brk(r))}</td><td>${stBadge(r)}</td><td class="u-tr u-nowrap">${open}<button class="btn sm" data-rcdel="${i}" aria-label="${escR(nm)} v${escR(r.ver)} ${escR(when(r.at))} 복구 사본 지우기">지우기</button></td></tr>`; }).join('')
       : '<tr class="er none"><td colspan="6" class="caption muted u-tc u-p-24">이 브라우저에 보관된 복구 사본이 없습니다 — 서버에 저장되지 않은 편집이 생기면 여기에 보관됩니다</td></tr>';
     body.querySelectorAll('[data-rcdel]').forEach(b => b.onclick = async () => { const r = L[+b.dataset.rcdel]; if (!r) return;
       const ok = await askConfirm('복구 사본 지우기', `<b>${escR(r.areaName || r.area)} v${escR(r.ver)}</b> · ${escR(when(r.at))} 보관 · 편집 ${escR(r.n)}건의 복구 사본을 이 브라우저에서 지웁니다. 되돌릴 수 없습니다.`, '지우기', true);
-      if (!ok) return; let done = false; try { done = typeof window.recoveryDel === 'function' && (await recoveryDel(r.key)) !== false; } catch (e) { done = false; } if (!done) { toast('복구 사본을 지우지 못했습니다. 사본이 바뀌었거나 브라우저 저장소에 접근할 수 없습니다. 새로고침한 뒤 다시 하세요', 'danger'); draw(); return; }   /* the row stays */
+      if (!ok) return; let done = false; try { done = typeof window.recoveryDel === 'function' && (await recoveryDel(r.key)) !== false; } catch (e) { done = false; } if (!done) { toast('복구 사본을 지우지 못했습니다. 지금 로그인한 사람의 사본이 아니거나(다른 탭에서 계정이 바뀜) 브라우저 저장소에 접근할 수 없습니다. 새로고침한 뒤 다시 하세요', 'danger'); draw(); return; }   /* the row stays */
       draw(); toast('복구 사본을 지웠습니다', 'info'); setTimeout(() => { const nx = $('rc-body').querySelector('[data-rcdel]') || $('tab-recovery'); if (nx) nx.focus(); }, 0); }); };
   draw();
   /* #recovery (the save toast points here) opens this tab */

@@ -1974,6 +1974,90 @@
         "settings.html?as=lee#perms"
       ],
       "verify": "e2e"
+    },
+    {
+      "id": "BH-settings-144",
+      "where": "시스템 탭 · 시스템 행",
+      "trigger": "업무 영역이 없는 시스템의 [삭제(30일 보관)…]",
+      "expected": "확인 창 — 상단 시스템 목록에서 빠지고 30일 동안 보관 · <날짜>에 자동 영구 삭제 · 감사 로그에 기록. 업무 영역이 생겼으면 ‘그사이 업무 영역이 생겨 삭제할 수 없습니다…’",
+      "roles": "settings 가진 Admin",
+      "refs": [
+        "W-6"
+      ],
+      "states": [
+        "settings.html"
+      ],
+      "verify": "e2e"
+    },
+    {
+      "id": "BH-settings-145",
+      "where": "시스템 탭 · 삭제된 시스템 행",
+      "trigger": "[되살리기]",
+      "expected": "실행 직전 계정 재확인(‘권한이 바뀌었습니다…’) 후 상단 시스템 목록에 다시 나타나고 감사 ‘삭제(30일 보관)에서 되살림’. 보관 기간이 지났으면 ‘보관 기간(30일)이 <날짜>에 끝나 되살릴 수 없습니다…’",
+      "roles": "settings 가진 Admin",
+      "refs": [
+        "W-6"
+      ],
+      "states": [
+        "settings.html"
+      ],
+      "verify": "e2e"
+    },
+    {
+      "id": "BH-settings-146",
+      "where": "시스템 탭 · 삭제된 시스템 행",
+      "trigger": "[영구 삭제]",
+      "expected": "두 번 확인(‘지금 영구 삭제하면 되돌릴 수 없습니다…’ + 확인 체크) 후 코드 예약 · 담당 배정 · 사업 대상 시스템 정리 · 목록에서 뺌 · 감사 ‘시스템 영구 삭제’. 중간 실패 시 되돌리고 ‘영구 삭제하지 못했습니다…’ / ‘감사 로그를 남기지 못해 되돌렸습니다’",
+      "roles": "settings 가진 Admin",
+      "refs": [
+        "W-6"
+      ],
+      "states": [
+        "settings.html"
+      ],
+      "verify": "e2e"
+    },
+    {
+      "id": "BH-settings-147",
+      "where": "페이지 열기",
+      "trigger": "보관 기간이 끝난 삭제 시스템(업무 영역 없음)이 있을 때",
+      "expected": "자동 영구 삭제 — 감사 who ‘시스템’ · act ‘시스템 자동 영구 삭제’, 코드 예약",
+      "roles": "전체(자동)",
+      "refs": [
+        "W-6"
+      ],
+      "states": [
+        "settings.html"
+      ],
+      "verify": "e2e"
+    },
+    {
+      "id": "BH-settings-148",
+      "where": "시스템 등록",
+      "trigger": "영구 삭제한 시스템의 코드로 등록할 때",
+      "expected": "등록 막음 ‘영구 삭제한 시스템의 코드입니다…’ — 옛 담당 배정이 새 시스템으로 넘어가지 않음",
+      "roles": "settings 가진 Admin",
+      "refs": [
+        "W-6"
+      ],
+      "states": [
+        "settings.html"
+      ],
+      "verify": "e2e"
+    },
+    {
+      "id": "BH-settings-149",
+      "where": "사용자 · 담당 시스템 고르기",
+      "trigger": "삭제(30일 보관)된 시스템이 목록에 있을 때",
+      "expected": "옵션 이름 뒤 ‘(삭제됨 · n일 뒤 영구 삭제)’ 표시",
+      "roles": "users 가진 Admin",
+      "refs": [
+        "W-6"
+      ],
+      "states": [
+        "settings.html"
+      ],
+      "verify": "e2e"
     }
   ]
 }

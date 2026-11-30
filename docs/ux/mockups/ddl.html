@@ -110,9 +110,18 @@ window.pageInit = function () {
   const selVer = snapDoc ? snapDoc.ver : mode === 'conf' ? selConf : M.ver;
   // ERD-03 (저장 규칙 2 · 4): the work copy preview is drawn from the physical model at the last [물리에 반영] (app.js physicalModel — the same as the model screen's physical view);
   // confirmed · submitted copies stay as they are (a submitted copy already carries pm). Logical changes not yet reflected (syncDiff) are left out — the banner says how many
-  const workRaw = !snapHidden && !snapDoc && mode !== 'conf' ? modelOf(AREA, M.ver) : null;
-  const syncPend = workRaw && typeof window.syncDiff === 'function' ? (syncDiff(workRaw) || []) : [];
-  const src = snapHidden ? { E: [], R: [], M: [] } : snapDoc ? (snapDoc.model || getModelData(AREA, snapDoc.ver) || modelSeed(AREA)) : mode === 'conf' ? (getModelData(AREA, selConf) || (selConf === confVer ? modelSeed(AREA) : { E: [], R: [], M: [] })) : (typeof window.physicalModel === 'function' ? Object.assign({}, workRaw, physicalModel(workRaw)) : workRaw);
+  // 반복 작업 흐름 §3 (02-contract): 지운 항목(del = { at, by, grp … } 객체)은 DDL에 나오지 않는다. getModelData 기본값이 이미 뺀 문서지만, 예전 사본 · 시드도 여기서 한 번 더 거른다.
+  // 관계의 ON DELETE 규칙(r.del = 'cascade' · 'setnull' · 'none' 문자열)은 지움 표시가 아니다 — 객체일 때만 지운 항목
+  const isDel = x => !!(x && x.del && typeof x.del === 'object');
+  const liveOf = m => !m || !Array.isArray(m.E) ? m : Object.assign({}, m, { E: m.E.filter(e => !isDel(e)).map(e => (e.a || []).some(isDel) ? Object.assign({}, e, { a: e.a.filter(a => !isDel(a)) }) : e), R: (m.R || []).filter(r => !isDel(r)), M: Array.isArray(m.M) ? m.M.filter(x => !isDel(x)) : m.M });
+  const workRaw = !snapHidden && !snapDoc && mode !== 'conf' ? liveOf(modelOf(AREA, M.ver)) : null;
+  const syncPend = (() => { if (!workRaw || typeof window.syncDiff !== 'function') return []; try { return syncDiff(workRaw) || []; } catch (er) { return []; } })();
+  // N-03: 작업본 DDL = physicalModel 결과만 — 모델 물리 보기와 같은 집합(논리에서 지웠지만 아직 [물리에 반영]하지 않은 엔터티 · 관계도 남는다). 없거나 실패하면 논리 작업본(예전 동작)
+  const workPhys = !workRaw ? null : (() => { if (typeof window.physicalModel !== 'function') return workRaw; try { return Object.assign({}, workRaw, physicalModel(workRaw)); } catch (er) { return workRaw; } })();
+  const src = liveOf(snapHidden ? { E: [], R: [], M: [] } : snapDoc ? (snapDoc.model || getModelData(AREA, snapDoc.ver) || modelSeed(AREA)) : mode === 'conf' ? (getModelData(AREA, selConf) || (selConf === confVer ? modelSeed(AREA) : { E: [], R: [], M: [] })) : workPhys);
+  // 논리에서 지웠지만 물리에 반영 대기 중인 엔터티 · 관계(모델 물리 보기의 ‘삭제 대기’) — DDL 주석으로 같은 이름을 단다
+  const logE = workRaw && workPhys !== workRaw ? new Set(workRaw.E.map(e => e.id)) : null, logR = logE ? new Set((workRaw.R || []).map(r => relId(r))) : null;
+  const ghostE = e => !!logE && !logE.has(e.id), ghostR = r => !!logR && !logR.has(relId(r));
   // R2-15: the snapshot hash = sha256 of the copy's content, kept on the document at submit (d.hash = snapHash(copy)); a seed document without one is hashed here
   // from the copy this DDL is made from — the same value the approval document and the outputs audit show
   const fmtHash = h => !h ? '' : /^sha256:/.test(h) ? h : 'sha256:' + h;
@@ -160,12 +169,12 @@ window.pageInit = function () {
   if (snapHidden) setTimeout(() => toast(hidWhy, 'info'), 300);
   window.treeData = () => ({ area: AREA, E: src.E, R: src.R, mode: 'P', ver: snapDoc ? 'snap:' + snapDoc.id : 'v' + selVer, label, ro: true, snap: snapDoc ? snapDoc.id : null });
   setTimeout(() => window.dispatchEvent(new Event('dbm-tree-refresh')), 0); let scope = 'all', picked = new Set();
-  const sysCount = Object.keys(getModels()).reduce((n, a) => n + modelOf(a, getModel(a).ver).E.filter(e => !e.ref).length, 0);
+  const sysCount = Object.keys(getModels()).reduce((n, a) => n + modelOf(a, getModel(a).ver).E.filter(e => !e.ref && !isDel(e)).length, 0);
   // ALTER compares with the confirmed copy BEFORE the selected version (a snapshot compares with its own predecessor — CX14-15)
   const baseVer = snapDoc ? snapDoc.ver - 1 : mode === 'conf' ? selConf - 1 : L.model.base;
   const prevDoc0 = getDocs().find(x => x.type === 'model' && x.area === AREA && x.ver === baseVer && x.step === 'done');
   // R2-07: a confirmed version with no approval document (seed) is read the same way the default basis reads it (app.js getModelData → the confirmed seed copy)
-  const prevModel = prevDoc0 ? (prevDoc0.model || getModelData(AREA, baseVer)) : baseVer > 0 ? getModelData(AREA, baseVer) : null; const prevDoc = prevModel ? { model: prevModel } : null;
+  const prevModel = liveOf(prevDoc0 ? (prevDoc0.model || getModelData(AREA, baseVer)) : baseVer > 0 ? getModelData(AREA, baseVer) : null); const prevDoc = prevModel ? { model: prevModel } : null;
   function chips() { $('scope-chips').innerHTML = [['all', `업무 영역 전체 (${ents.length})`], ['pick', `선택한 테이블 (${picked.size})`], ['sys', `시스템 전체 (${sysCount}) · 조회`]].map(([k, l]) => `<span class="chip ${scope === k ? 'on' : ''}" data-sc="${k}">${l}</span>`).join('') + (scope === 'pick' ? ` <select class="input u-w-200" id="pick-t" multiple size="1" aria-label="테이블 선택">${ents.map(e => `<option value="${esc(e.id)}" ${picked.has(e.id) ? 'selected' : ''}>${esc(e.p !== '—' ? e.p : e.n)}</option>`).join('')}</select>` : ''); const pt = $('pick-t'); if (pt) pt.onchange = () => { picked = new Set([...pt.selectedOptions].map(o => o.value)); draw(); }; }
   const esc = s => String(s).replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]);
   // column comment: name — definition, one SQL literal (quotes doubled for the whole text), then made safe for the page
@@ -203,7 +212,8 @@ window.pageInit = function () {
     lines.push(`<span class="cm">-- ${official ? `공식 DDL · 기준 v${selVer} 확정본 · ${snapDoc ? `결재 ${snapDoc.id} · 스냅숏 ${docHashV}` : `결재 문서 기록 없음(목업 시드) · 스냅숏 ${docHashV}`}` : mode === 'review' ? `검토용 · 결재 중 제출 사본 ${snapDoc.id} · 스냅숏 ${docHashV} — 승인 전이라 운영에 반영하지 마세요` : mode === 'old' ? `${STEP_NAME[snapDoc.step] || snapDoc.step} 제출 사본 ${snapDoc.id} · 스냅숏 ${docHashV} — 공식 DDL 아님` : snapHidden ? '열람 제한 — 내용 없음' : '미리보기 — 승인 전(비공식) · 결재 문서 없음 — 운영에 반영하지 마세요'}</span>`);
     if (alter && !prevDoc) lines.push(`<span class="cm">-- 비교할 v${baseVer} 확정본 사본이 없어 전체를 CREATE로 냅니다</span>`);
     // M-7 · ALTER pairing: entity by id, then by physical name (a deleted-and-re-added entity has a new id); attribute by stable id (when both have one),
-    // then physical name, then (no ids) logical name. Same physical name with a different id = re-added → '-- 재추가' comment + gate warning
+    // then physical name, then (no ids) logical name. Same physical name with a different id = re-added → '-- 재추가' comment + gate warning.
+    // W-3: 지운 항목에서 되살리거나 다시 가져오기로 원래 id가 돌아오면 id로 짝지어져 ALTER(또는 ‘변경 없음’)가 된다 — DROP/CREATE · 재추가 경고 없음
     const RE = '<span class="cm">-- 재추가: 운영 데이터 확인 필요', pairs = new Map();
     if (alter && prevDoc) { const P = prevDoc.model.E.filter(x => !x.ref), used = new Set(), PU = x => String(x.p || '').toUpperCase();
       ents.forEach(e => { const o = P.find(x => x.id && x.id === e.id); if (o) { pairs.set(e, { o, re: false }); used.add(o); } });
@@ -240,7 +250,8 @@ window.pageInit = function () {
         TR.forEach(r => lines.push(`<span class="kw">ALTER TABLE</span> ${SCH}.${esc(r.from)} <span class="kw">RENAME TO</span> ${esc(r.to)};${r.tmp ? ' <span class="cm">-- 임시 이름</span>' : ''}`)); } }
     target.forEach(e => {
       const pr = pairs.get(e), base = pr ? pr.o : null;
-      lines.push(`<span data-e="${e.id}" hidden></span><span class="cm">-- ${esc(e.p)} ${esc(e.n)}</span>`);
+      lines.push(`<span data-e="${esc(e.id)}" hidden></span><span class="cm">-- ${esc(e.p)} ${esc(e.n)}${ghostE(e) ? ' · 논리에서 지움 — 물리에 반영 대기(반영하면 이 테이블이 빠집니다)' : ''}</span>`);
+      const n0 = lines.length;
       if (alter && base) { const AT = `<span class="kw">ALTER TABLE</span> ${SCH}.${esc(e.p)}`, DF = a => a.def ? ' <span class="kw">DEFAULT</span> ' + esc(a.def) : '';
         if (pr.re) { lines.push(`${RE} (같은 물리명 ${esc(e.p)}을(를) 지우고 다시 만든 엔터티 — 기존 테이블에 맞춰 ALTER로 냅니다)</span>`); warn.push(F(`${e.n}: 같은 테이블명으로 다시 추가됨 — 운영 데이터 확인 필요`, e, null, false)); }
         // R2-14 · N-02: table renames were all written above, before any table's statements (the operating DB still has the old names);
@@ -256,17 +267,18 @@ window.pageInit = function () {
           if (tS(o) !== tS(a)) lines.push(`${AT} <span class="kw">MODIFY</span> (${esc(a.p)} ${esc(tS(a))});`);
           if ((o.def || '') !== (a.def || '')) lines.push(`${AT} <span class="kw">MODIFY</span> (${esc(a.p)} <span class="kw">DEFAULT</span> ${a.def ? esc(a.def) : '<span class="kw">NULL</span>'});`);   // a removed default is set back to NULL
           if (cm && a.p !== '—' && (o.n !== a.n || (o.desc || '') !== (a.desc || ''))) lines.push(colComment(e, a)); });
+        if (lines.length === n0) lines.push(`<span class="cm">-- 변경 없음 — v${baseVer} 확정본과 같습니다</span>`);
         return; }
       lines.push(`<span class="kw">CREATE TABLE</span> ${SCH}.${esc(e.p)} (`);
       e.a.filter(a => !a.edit).forEach(a => { const bad = a.p === '—' || !ascii(a.p); lines.push(`<span class="${bad ? 'warn' : ''}">  ${esc(a.p)}${' '.repeat(Math.max(1, 20 - a.p.length))}${esc(tS(a))}${a.def ? ' <span class="kw">DEFAULT</span> ' + esc(a.def) : ''}${a.nn || a.pk ? ' <span class="kw">NOT NULL</span>' : ''},${bad ? ' <span class="cm">-- 오류: 물리명 없음·무효</span>' : a.s === 'ex' ? ' <span class="cm">-- <i data-ic=warn data-s=12></i> 예외: ' + esc(a.exReason || '') + '</span>' : ''}</span>`); });
-      const pk = e.a.filter(a => a.pk).map(a => a.p); lines.push(pk.length ? `  <span class="kw">CONSTRAINT</span> ${esc(e.p)}_PK <span class="kw">PRIMARY KEY</span> (${pk.join(', ')})${(e.uk || []).length ? ',' : ''}` : '  <span class="cm">-- <i data-ic=warn data-s=12></i> PK 없음</span>');
+      const pk = e.a.filter(a => a.pk).map(a => a.p); lines.push(pk.length ? `  <span class="kw">CONSTRAINT</span> ${esc(e.p)}_PK <span class="kw">PRIMARY KEY</span> (${esc(pk.join(', '))})${(e.uk || []).length ? ',' : ''}` : '  <span class="cm">-- <i data-ic=warn data-s=12></i> PK 없음</span>');
       (e.uk || []).forEach((u, i, A) => lines.push(`  <span class="kw">CONSTRAINT</span> ${esc(e.p)}_UK${i + 1} <span class="kw">UNIQUE</span> (${esc(u)})${i < A.length - 1 ? ',' : ''}`));   // UKs (1:1 relations keep theirs here)
       lines.push(');');
       if (cm) { lines.push(`<span class="kw">COMMENT ON TABLE</span> ${SCH}.${esc(e.p)} <span class="kw">IS</span> <span class="str">'${esc(e.n)}'</span>;`); e.a.filter(a => !a.edit && a.p !== '—').forEach(a => lines.push(colComment(e, a))); }
     });
     // FK from the same rule as the model tree and the right panel (12 §4.1): ok → constraint, ex → reason, miss → warning
     if (fk && !alter) src.R.forEach(r => { const p = src.E.find(x => x.id === r.f), c = ents.find(x => x.id === r.t); if (!p || !c || !target.includes(c)) return; const f = fkOf(r, src.E);
-      if (f.st === 'ok') lines.push(`<span class="kw">ALTER TABLE</span> ${SCH}.${esc(c.p)} <span class="kw">ADD CONSTRAINT</span> ${esc(f.name)} <span class="kw">FOREIGN KEY</span> (${f.cols.join(', ')}) <span class="kw">REFERENCES</span> ${SCH}.${esc(p.p)} (${f.pcols.join(', ')})${r.del === 'cascade' ? ' <span class="kw">ON DELETE CASCADE</span>' : r.del === 'setnull' ? ' <span class="kw">ON DELETE SET NULL</span>' : ''};`);   // 막기 = no clause (Oracle NO ACTION)
+      if (f.st === 'ok') lines.push(`<span class="kw">ALTER TABLE</span> ${SCH}.${esc(c.p)} <span class="kw">ADD CONSTRAINT</span> ${esc(f.name)} <span class="kw">FOREIGN KEY</span> (${esc(f.cols.join(', '))}) <span class="kw">REFERENCES</span> ${SCH}.${esc(p.p)} (${esc(f.pcols.join(', '))})${r.del === 'cascade' ? ' <span class="kw">ON DELETE CASCADE</span>' : r.del === 'setnull' ? ' <span class="kw">ON DELETE SET NULL</span>' : ''};${ghostR(r) ? ' <span class="cm">-- 논리에서 지움 — 물리에 반영 대기</span>' : ''}`);   // 막기 = no clause (Oracle NO ACTION)
       else if (f.st === 'ex') lines.push(`<span class="cm">-- FK 제외: ${esc(nm(c))} → ${esc(nm(p))} · ${esc(f.why)}</span>`);
       else if (f.st === 'miss') { lines.push(`<span class="cm">-- <i data-ic=warn data-s=12></i> FK 누락: ${esc(nm(c))} → ${esc(nm(p))} · ${esc(f.why)}</span>`); warn.push(F(`${c.n} → ${p.n}: FK 누락 · ${f.why}`, c, null, false)); } });
     $('sql').innerHTML = lines.map((l, i) => `<div class="ln ${l.includes('-- 오류:') ? 'warn' : ''}"><i>${i + 1}</i>${l}</div>`).join('');
@@ -279,7 +291,7 @@ window.pageInit = function () {
     $('gb-body').innerHTML = `<div class="mline"><span><b>${target.length}</b>테이블</span><span><b>${src.R.length}</b>관계</span><span><b>${block.length}</b>차단</span><span><b>${warn.length}</b>경고</span></div>
       <table class="tbl"><thead><tr><th>구분</th><th>항목 · 고칠 곳</th></tr></thead><tbody>${block.map(x => fRow(x, 'b-danger', '차단')).join('')}${warn.map(x => fRow(x, 'b-warning', '경고')).join('')}${!block.length && !warn.length ? '<tr class="er"><td colspan="2" class="caption muted">문제 없음</td></tr>' : ''}</tbody></table>
       <div class="caption muted u-mt-8">문법·물리명 누락은 차단, 표준 위반은 경고 + 예외 사유로 진행합니다.</div>${dlWhy() ? `<div class="caption u-mt-8" id="dl-why"><i data-ic=info data-s=12></i> 내려받기: ${esc(dlWhy())}</div>` : ''}`;
-    $('copy').disabled = !!block.length; const why = dlWhy();   // M-7: a preview can't be downloaded (dimmed + reason); copy keeps the '미리보기 — 승인 전' header line
+    $('copy').disabled = !!block.length; $('copy').title = block.length ? '차단 항목을 고쳐야 복사할 수 있습니다' : ''; const why = dlWhy();   // M-7: a preview can't be downloaded (dimmed + reason); copy keeps the '미리보기 — 승인 전' header line
     $('dl').disabled = !!block.length || !!why; $('dl').title = why || (block.length ? '차단 항목을 고쳐야 내려받을 수 있습니다' : '');
   }
   $('scope-chips').addEventListener('click', e => { const c = e.target.closest('[data-sc]'); if (!c) return; scope = c.dataset.sc; draw(); });

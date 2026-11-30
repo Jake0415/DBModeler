@@ -30,6 +30,12 @@
   .xi-rowv b { color:var(--fg); font-weight:500; }
   h2.xi-h:focus { outline:none; }
   .xi-in { max-width:360px; } .xi-foot { padding:12px 20px; } .xi-ul { padding-left:16px; } .xi-sum .xi-line { flex-basis:100%; }   /* F-012: no inline styles */
+  /* 반복 작업 흐름(26 §8): 되살리기 선택 · 파일과 다른 점 · 가져오기 이력 */
+  .xi-rv { border:0; margin:10px 0 0; padding:0; min-width:0; } .xi-rv legend { padding:0; font-size:13px; } .xi-rv label { margin-top:4px; }
+  .xi-diff { margin:6px 0 0; padding-left:16px; font-size:12px; color:var(--fg-2); line-height:20px; }
+  .ih-tbl td { vertical-align:top; } .ih-head { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:8px; } .ih-head select { max-width:260px; }
+  .iu-tbl { margin-top:8px; } .iu-wrap { max-height:320px; overflow:auto; border:1px solid var(--ds-gray-400); border-radius:var(--r-md); }
+  .iu-opt { border:0; margin:0 0 12px; padding:0; min-width:0; } .iu-opt legend { padding:0; margin-bottom:4px; }
 </style>
 </head>
 <body data-page="model">
@@ -69,6 +75,7 @@
       </div>
       <div class="banner u-mt-16" id="xi-dict"></div>
       <div class="banner u-mt-16"><i data-ic=info></i><div>순서: <b>파일 → 가져올 위치 → 검사 · 미리보기 → 완료</b>. 검사는 고른 위치를 기준으로 합니다. 업로드 때는 <b>빈 칸 · 이름 중복</b>만 막고, 참조 오류 · 타입 같은 나머지는 경고로 알린 뒤 가져옵니다. 원본 이름 · 타입은 고치지 않습니다. 표준 맞추기 · 모델 검증은 가져온 뒤 모델에서 합니다.</div></div>
+      <div class="xi-card u-mt-16" id="xi-hist" hidden></div>
     </section>
 
     <!-- ② 가져올 위치 -->
@@ -80,7 +87,7 @@
           <div class="xi-sub" id="xi-new-f"><label class="caption" for="xi-new">업무 영역 이름 *</label><input class="input xi-in" id="xi-new"  aria-describedby="xi-new-e"><div class="caption u-danger" id="xi-new-e"></div></div></div></div>
         <div class="xi-opt"><input type="radio" name="xi-dst" value="cur" id="xi-dst-cur"><div class="grow"><label for="xi-dst-cur"><b>기존 업무 영역</b></label><div class="caption muted">작업 중이고 편집 권한이 있는 영역에만 올릴 수 있습니다</div>
           <div class="xi-sub" id="xi-cur-f"><label class="caption" for="xi-area">업무 영역</label><select class="input xi-in" id="xi-area"  aria-describedby="xi-area-e"></select><div class="caption u-danger" id="xi-area-e"></div>
-            <div class="caption" id="xi-mode-add"><b>추가만</b> — 엑셀의 새 테이블만 추가합니다. 같은 시스템에 논리명 또는 물리명이 같은 테이블이 이미 있으면 그 테이블은 추가하지 않고, 기존 테이블 · 관계는 바꾸지 않습니다. 기존 테이블을 바꾸려면 모델에서 고치거나 삭제한 뒤 다시 올리세요.</div></div></div></div>
+            <div class="caption" id="xi-mode-add"><b>추가만</b> — 엑셀의 새 테이블만 추가합니다. 같은 시스템에 논리명 또는 물리명이 같은 테이블이 이미 있으면 그 테이블은 건너뛰고(파일과 다른 점은 미리보기에서 펼쳐 봅니다), 기존 테이블 · 관계는 바꾸지 않습니다. 이 영역에서 지운 테이블 · 확정본에만 있는 테이블은 원래 엔터티로 되살려 파일 값으로 채웁니다.</div></div></div></div>
       </div>
     </section>
 
@@ -90,7 +97,9 @@
       <div class="caption muted u-mb-8" id="xi-dst-line"></div>
       <div class="xi-card xi-sum" id="xi-sum" aria-live="polite"></div>
       <div class="banner u-mt-12" id="xi-std" hidden></div>
-      <div class="banner warning u-mt-12" id="xi-exist" hidden><i data-ic=warn></i><div class="grow" id="xi-exist-t"></div></div>
+      <div class="banner warning u-mt-12" id="xi-w8" hidden></div>
+      <div class="banner u-mt-12" id="xi-rev" hidden></div>
+      <div class="banner u-mt-12" id="xi-exist" hidden><i data-ic=info></i><div class="grow" id="xi-exist-t"></div></div>
       <div class="tabs u-mt-16 u-mb-12 u-p-0" role="tablist" aria-label="미리보기" id="xi-tabs"></div>
       <div role="tabpanel" id="xp-iss" aria-labelledby="xt-iss"><table class="tbl xi-tbl"><thead><tr><th>구분</th><th>시트</th><th class="num">행</th><th>열</th><th>내용</th><th></th></tr></thead><tbody id="xi-iss"></tbody></table></div>
       <div role="tabpanel" id="xp-tbl" aria-labelledby="xt-tbl" hidden><table class="tbl xi-tbl"><thead><tr><th>테이블 물리명</th><th>논리명</th><th class="num">컬럼</th><th>PK</th><th class="num">참조</th><th>점검</th></tr></thead><tbody id="xi-tbl"></tbody></table></div>
@@ -117,7 +126,31 @@ window.pageInit = function () {
   $('to-ddl').onclick = () => { location.href = 'import.html' + (FROM ? `?area=${FROM}` : ''); };
   const canImport = can('model.edit', { system: SYS.code });
   const XL = window.XLSX || null;
-  const lockWhy = id => { const L = modelLock(id); return L.state === 'review' ? '결재 중' : L.state === 'confirmed' ? '확정본 — 새 작업 버전을 먼저 시작' : !can('model.edit', { area: id }) ? '편집 권한 없음' : ''; };
+  /* WR-09: every write (import · undo) asks the stored state right now — area archived (off) or deleted (30일 보관), approval · version, the current account's role and systems (liveCanEdit) */
+  const offWhy = id => { const m = getAllModels()[id]; return !m ? '업무 영역 없음' : m.del ? '삭제됨 · 30일 보관' : m.off ? '사용 중지 · 보관 중' : ''; };
+  /* WR3-05: the system is re-read from the store too — another tab may have archived (사용 중지 · 삭제됨) or purged it after this page opened. Nothing stored = the seed list nobody changed */
+  const sysState = code => { if (typeof window.sysCodeReserved === 'function' && sysCodeReserved(code)) return 'gone'; let L = null; try { L = JSON.parse(dbmStore.get('dbm-systems', 'null')); } catch (e) { L = null; }
+    if (!Array.isArray(L)) { const s0 = SYS && SYS.code === code ? SYS : null; return s0 && s0.del ? 'del' : s0 && s0.off ? 'off' : ''; }
+    const s = L.find(x => x && x.code === code); return !s ? 'gone' : s.del ? 'del' : s.off ? 'off' : ''; };
+  const sysWhy = code => ({ gone: '시스템이 영구 삭제됨', del: '시스템이 삭제됨 · 30일 보관', off: '시스템이 사용 중지됨' })[sysState(code)] || '';
+  /* UX4-02: the current system is archived — one reason at the top (Admin: where to restore it), the import buttons dimmed with that reason, the examples answer with it */
+  /* WR5-03: the system the address asked for (?system=) is not the one this screen landed on — the app switched to another system (SYS_REDIRECT, or the address and curSys() differ).
+     Nothing is written then (new area · existing area); only [지금 시스템(…)으로 가져오기] opens this screen again for the current system */
+  const REQ_SYS = (() => { const R0 = typeof window.SYS_REDIRECT === 'object' && window.SYS_REDIRECT ? window.SYS_REDIRECT : null, q0 = new URLSearchParams(location.search).get('system');
+    const qc = q0 ? (typeof window.sysCodeOf === 'function' ? sysCodeOf(q0) || q0 : q0) : '', from = R0 && R0.from && R0.from !== SYS.code ? R0.from : qc && qc !== SYS.code ? qc : ''; if (!from) return null;
+    let L = null; try { L = JSON.parse(dbmStore.get('dbm-systems', 'null')); } catch (e) { L = null; } const s = (Array.isArray(L) ? L : (window.SYSLIST || [])).find(x => x && x.code === from), st = sysState(from);
+    const what = st === 'del' ? '삭제됨(30일 보관)' : st === 'off' ? '사용 중지됨' : st === 'gone' || !s ? '없는 시스템(영구 삭제 등)' : (R0 && R0.why) || '지금 열 수 없음(담당 · 조회 범위 밖)';
+    return { code: from, name: (s && s.name) || from, st, txt: `요청한 시스템(${(s && s.name) || from})은 ${what} — 가져올 수 없습니다. 지금 시스템은 ${SYS.name || SYS.code}입니다` }; })();
+  const SYS_OFF = REQ_SYS ? REQ_SYS.txt : (() => { const st = sysState(SYS.code); return st ? `이 시스템(${SYS.name || SYS.code})은 ${({ gone: '영구 삭제됨', del: '삭제됨(30일 보관)', off: '사용 중지됨' })[st]} — 가져올 수 없습니다` : ''; })();
+  if (REQ_SYS) { document.querySelector('.page-header').insertAdjacentHTML('afterend', `<div class="pad u-pb-0"><div class="banner danger" id="sys-req" role="alert"><i data-ic=warn></i><div class="grow"><b>${esc(REQ_SYS.txt)}</b> — 이 주소로는 아무 곳에도 쓰지 않습니다.</div>${can('area.manage') && (REQ_SYS.st === 'del' || REQ_SYS.st === 'off') ? '<a class="btn sm" href="settings.html?tab=sys">시스템 설정에서 되살리기</a>' : ''}${sysState(SYS.code) ? '' : `<button class="btn sm" id="sys-req-go">지금 시스템(${esc(SYS.name || SYS.code)})으로 가져오기</button>`}</div></div>`);
+    const b = document.getElementById('sys-req-go'); if (b) b.onclick = () => { const u = new URL(location.href); u.searchParams.delete('system'); u.searchParams.set('system', SYS.code); location.href = u.pathname.split('/').pop() + u.search; }; }   // the address names the current system from now on — the same screen again, nothing carried over
+  else if (SYS_OFF) document.querySelector('.page-header').insertAdjacentHTML('afterend', `<div class="pad u-pb-0"><div class="banner danger" id="sys-off" role="alert"><i data-ic=warn></i><div class="grow"><b>${esc(SYS_OFF)}</b>${can('area.manage') ? '' : ' — 되살리기는 Admin이 시스템 설정에서 합니다'}</div>${can('area.manage') && sysState(SYS.code) !== 'gone' ? '<a class="btn sm" href="settings.html?tab=sys">시스템 설정에서 되살리기</a>' : ''}</div></div>`);
+  const lockWhy = id => { const o = offWhy(id) || sysWhy(getAllModels()[id].system || 'RQMS'); if (o) return o; const L = modelLock(id); return L.state === 'review' ? '결재 중' : L.state === 'confirmed' ? '확정본 — 새 작업 버전을 먼저 시작' : !liveCanEdit(id) ? '편집 권한 없음' : ''; };
+  /* WR-09: the preview pins area · working version · revision — the write goes to that version only, and stops when another tab moved it (next version · save) */
+  const pinOf = area => { if (!area || !getAllModels()[area]) return null; const v = getModel(area).ver; return { area, ver: v, rev: (getModelData(area, v) || {}).rev || 0 }; };
+  const samePin = (a, b) => !!a && !!b && a.area === b.area && a.ver === b.ver && a.rev === b.rev;
+  const writeWhy = (area, ver) => { const o = lockWhy(area); if (o) return o; if (typeof window.modelWriteWhy === 'function') { try { return modelWriteWhy(area, ver) || ''; } catch (e) { return ''; } } return ''; };
+  const liveCanCreate = () => { const u = freshUser(); return !!u && canUser(u, 'area.create', { system: SYS.code }) && canUser(u, 'model.edit', { system: SYS.code }); };
 
   /* ---- template: SWS table design → '테이블 설계', 14 columns; example types follow this system's type map ---- */
   const KEYS = ['table_name', 'table_logical_name', 'table_description', 'column_name', 'column_logical_name', 'data_type', 'length', 'scale', 'pk_yn', 'required', 'default_value', 'description', 'fk_ref_table', 'fk_ref_column'];
@@ -234,7 +267,7 @@ window.pageInit = function () {
   const aT = a => a.len != null ? `${base(a.t)}(${a.len}${a.scale != null ? ',' + a.scale : ''})` : a.t;   // model attribute → display type (old 'T(n)' or new t · len · scale)
   /* M-4: entities already in this system (every area, working copy names) — R2-01: the match counts everywhere, but names · links show only when the viewer may see that copy (areaView) */
   const hiddenArea = k => { try { return !!areaView(k).hidden; } catch (e) { return true; } };
-  const sysEnts = () => { const out = []; Object.entries(getModels()).forEach(([k, m]) => { let st = null; try { st = modelOf(k, m.ver); } catch (e) {} const hid = hiddenArea(k); ((st && st.E) || []).forEach(e => { if (!e.ref) out.push({ area: k, areaName: m.name, id: e.id, n: e.n || '', orig: e.orig && e.orig !== e.n ? e.orig : '', p: e.p && e.p !== '—' ? e.p : '', hidden: hid }); }); }); return out; };
+  const sysEnts = () => { const out = []; Object.entries(getModels()).forEach(([k, m]) => { let st = null; try { st = modelOf(k, m.ver); } catch (e) {} const hid = hiddenArea(k); ((st && st.E) || []).forEach(e => { if (!e.ref) out.push({ area: k, areaName: m.name, id: e.id, n: e.n || '', orig: e.orig && e.orig !== e.n ? e.orig : '', p: e.p && e.p !== '—' ? e.p : '', hidden: hid, ent: hid ? null : e }); }); }); return out; };
   const HIDDEN_TXT = '열람 권한 밖의 업무 영역에 같은 이름이 있습니다';
   /* F-08: a confirmed copy stays valid while the next version is worked on — its table names count too. The working copy follows areaView; a confirmed copy is open to whoever sees the area */
   const sysBase = () => { const out = []; Object.entries(getModels()).forEach(([k, m]) => { if (!m.base) return; let st = null; try { st = getModelData(k, m.base) || confirmedCopy(k); } catch (e) {} ((st && st.E) || []).forEach(e => { if (!e.ref) out.push({ area: k, areaName: `${m.name} 확정본 v${m.base}`, id: e.id, n: e.n || '', orig: e.orig && e.orig !== e.n ? e.orig : '', p: e.p && e.p !== '—' ? e.p : '', hidden: false, base: true }); }); }); return out; };
@@ -244,6 +277,31 @@ window.pageInit = function () {
   const jo = (w, pair) => `‘${w}’${josa(String(w), pair).slice(String(w).length)}`;   // F-012: ‘TEXT’는 · ‘EMP_M’은 — the particle follows the word
   const rowsTxt = rs => { const sh = new Set(rs.map(r => r.sheet)).size > 1; return rs.map(r => `${sh ? r.sheet + ' ' : ''}${r.row}행`).join(' · '); };
   const NOREL = '관계 없이 컬럼만 가져옵니다(모델 검증에서 ‘관계 없는 FK 후보’로 다시 봅니다)';
+  /* ---- 반복 작업 흐름 (26 §8 · 02-contract §1 · §3): 지운 항목 표시는 객체 del: { at, by, grp } — 관계의 del: 'none' | 'cascade'는 ON DELETE 규칙이라 지운 표시가 아니다 ---- */
+  const isDel = x => !!(x && x.del && typeof x.del === 'object');
+  const tm = t => { const d = new Date(+t || 0); return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
+  const uNm = id => (USERS[id] || {}).name || id || '—';
+  /* W-3: a table deleted in this area (지운 항목) or found only in its confirmed copy — matched by physical name, newest deletion first */
+  const reviveCands = area => { const m = getModel(area), out = []; let full = null; try { full = typeof window.modelRestore === 'function' ? getModelData(area, m.ver, { del: 1 }) : null; } catch (e) { full = null; }
+    const all = full || modelOf(area, m.ver), E0 = (all && all.E) || [], live = new Set(E0.filter(e => e && !isDel(e) && e.p).map(e => low(e.p))), ids = new Set(E0.map(e => e && e.id));
+    if (full) E0.filter(e => e && isDel(e) && !e.ref && e.p && e.p !== '—' && !live.has(low(e.p))).sort((a, b) => (+b.del.at || 0) - (+a.del.at || 0)).forEach(e => { if (!out.some(x => low(x.e.p) === low(e.p))) out.push({ kind: 'del', e, at: e.del.at, by: e.del.by }); });
+    if (m.base) { let c = null; try { c = confirmedCopy(area); } catch (er) { c = null; } ((c && c.E) || []).forEach(e => { if (!e || e.ref || isDel(e) || !e.p || e.p === '—' || live.has(low(e.p)) || ids.has(e.id) || out.some(x => low(x.e.p) === low(e.p))) return; out.push({ kind: 'base', e, ver: m.base }); }); }
+    return out; };
+  /* W-3 · UX WC-07: what differs between the file's table and an entity (columns added · missing · type · length · required · PK · logical name · description) */
+  const diffOf = (t, e) => { if (!e) return []; const out = [], tx = x => String(x == null ? '' : x).trim(), A = (e.a || []).filter(a => a && !isDel(a) && a.p && a.p !== '—');
+    if (tx(t.n) !== tx(e.n) && (!e.orig || tx(t.n) !== tx(e.orig))) out.push(`테이블 논리명 ${tx(e.n) || '빈칸'} → 파일 ${tx(t.n) || '빈칸'}`);
+    if (tx(t.d) !== tx(e.desc)) out.push('테이블 설명이 다릅니다');
+    t.cols.forEach(c => { const a = A.find(x => low(x.p) === low(c.p)); if (!a) { out.push(`컬럼 추가 ${c.p}(${c.n}) — 파일에만 있음`); return; }
+      const at = aT(a), sa = String(a.scale == null ? '' : a.scale), sc = String(c.sc == null ? '' : c.sc);
+      if (base(a.t) !== base(c.tn)) out.push(`${c.p} 타입 ${at} → 파일 ${c.t}`); else if (String(lenOf(a)) !== String(c.len == null ? '' : c.len) || sa !== sc) out.push(`${c.p} 길이 ${at} → 파일 ${c.t}`);
+      if (!!a.pk !== !!c.pk) out.push(`${c.p} PK ${a.pk ? '예' : '아니오'} → 파일 ${c.pk ? '예' : '아니오'}`);
+      if (!!(a.nn || a.pk) !== !!(c.nn || c.pk)) out.push(`${c.p} 필수 ${a.nn || a.pk ? '예' : '아니오'} → 파일 ${c.nn || c.pk ? '예' : '아니오'}`);
+      if (tx(a.n) !== tx(c.n) && (!a.orig || tx(a.orig) !== tx(c.n))) out.push(`${c.p} 논리명 ${tx(a.n)} → 파일 ${tx(c.n)}`);
+      if (tx(a.desc) !== tx(c.desc)) out.push(`${c.p} 설명이 다릅니다`); });
+    A.forEach(a => { if (!t.cols.some(c => low(c.p) === low(a.p))) out.push(`컬럼 빠짐 ${a.p}(${a.n}) — 파일에 없음`); });
+    return out; };
+  const REV = new Map();   // W-3: per table — 'revive' (default) | 'new'; survives a re-check
+  let SKIPBAD = false;     // W-8: a first upload may leave out the tables with a blocking error
   function check() {
     const dst = DST(), iss = RAW.errs.concat(RAW.warns), T = new Map(), byLow = new Map(); let cur = null, curSheet = null, prevT = null;
     const isNew = dst.kind === 'new', caseDup = [];
@@ -288,19 +346,25 @@ window.pageInit = function () {
     if (isNew) { const EX = sysEnts().concat(sysBase());   // Q-F4 · F-013: table physical names are unique in a system; names of areas the viewer cannot open stay hidden (R2-01)
       T.forEach(t => { const ph = EX.filter(e => e.p && low(e.p) === low(t.p)), lg = EX.filter(e => !ph.includes(e) && (en(e.n) === fin(t) || (e.orig && en(e.orig) === fin(t))));
         const where = es => { const vis = [...new Set(es.filter(e => !e.hidden).map(e => `${e.areaName} › ${e.n}`))], hid = es.some(e => e.hidden); return vis.length ? `같은 시스템 다른 업무 영역(${vis.join(', ')}${hid ? ' 외 열람 권한 밖 영역' : ''})` : '열람 권한 밖의 업무 영역'; };
-        if (ph.length) { (t.dups = t.dups || []).push(`테이블명 ${t.p} — 같은 시스템 다른 업무 영역에 있음`); E(t.first, '테이블 물리명', `${jo(t.p, '은/는')} ${where(ph)}에 있습니다. 물리명은 시스템 안에서 유일해야 합니다`, { dup: true }); }
+        if (ph.length) { (t.dups = t.dups || []).push(`테이블명 ${t.p} — 같은 시스템 다른 업무 영역에 있음`); E(t.first, '테이블 물리명', `${jo(t.p, '은/는')} ${where(ph)}에 있습니다. 물리명은 시스템 안에서 유일해야 합니다`, { dup: true, sys: true }); }
         if (lg.length) W(t.first, '테이블 논리명', `엔터티명 ${jo(t.n, '은/는')} ${where(lg)}에도 있습니다 — 가져온 뒤 이름을 구분하세요`); }); }
     if (dst.kind === 'cur') { const EX = sysEnts();   // N-04: the file table's saved name (blank → physical) against the entity's name now and before standardizing
       const nameHit = (t, e) => en(e.n) === fin(t) ? (t.n0 ? '논리명 일치' : '논리명 일치 — 빈 논리명은 물리명으로 저장') : e.orig && en(e.orig) === fin(t) ? '원래 논리명 일치' : '';   // R2-04: the working copy name now (after standardizing) or the name it had before
       T.forEach(t => { const hit = EX.filter(e => (e.p && low(e.p) === low(t.p)) || nameHit(t, e)); if (!hit.length) return;
         t.exist = hit.map(e => Object.assign({}, e, { why: [e.p && low(e.p) === low(t.p) ? '물리명 일치' : '', nameHit(t, e)].filter(Boolean).join(' · ') }));
-        iss.push({ lv: 'skip', sheet: t.first.sheet, row: t.first.row, col: '테이블', msg: `${t.p}(${t.n}) — 이미 있음 · 추가 안 함: ${[...new Set(t.exist.map(exTxt))].join(', ')}` }); }); }
-    /* R2-06 (M-3): a first upload stops on any error; entity add leaves out only the tables with an error or a duplicate. File errors (header · no data) stop both */
+        iss.push({ lv: 'skip', sheet: t.first.sheet, row: t.first.row, col: '테이블', msg: `${t.p}(${t.n}) — 이미 있음 · 건너뜀: ${[...new Set(t.exist.map(exTxt))].join(', ')}` }); });
+      /* W-3 · UX WC-07: a skipped table shows what differs from the file (only an entity the viewer may see); a table deleted here or only in the confirmed copy comes back with its own id */
+      T.forEach(t => { if (!t.exist) return; const v = t.exist.find(e => e.ent && e.area === dst.area && e.p && low(e.p) === low(t.p)) || t.exist.find(e => e.ent); t.diff = v ? diffOf(t, v.ent) : null; });
+      const RV = reviveCands(dst.area);
+      T.forEach(t => { if (t.exist) return; const h = RV.find(x => low(x.e.p) === low(t.p)); if (!h) return; t.revive = h; t.rev = REV.get(t.p) !== 'new'; t.rdiff = diffOf(t, h.e); }); }
+    /* R2-06 · W-8 (26 §8-3): a table with an error or a duplicate is left out — on a first upload only when the user picks [막힌 테이블만 빼고 가져오기].
+       File errors (header · no data) and a table physical name already in another area of this system (시스템 테이블명 유일) stop the whole file */
     T.forEach(t => { t.err = iss.some(x => x.lv === 'err' && !x.dup && x.t === t.p); t.ok = !t.exist && !t.dups && !t.err; });
-    iss.forEach(x => { if (x.lv === 'err') x.stop = isNew || !!x.file; });
+    iss.forEach(x => { if (x.lv === 'err') x.stop = !!x.file || !!x.sys; });
+    const wide = isNew && !SKIPBAD;   // a first upload without the choice: every table counts as a parent (nothing is added while a table is blocked)
     // parents: this file (tables that are added) → the target area (existing entities, linked) → a confirmed copy of another area (Z-06)
     const tgt = dst.area ? modelOf(dst.area, getModel(dst.area).ver) : null;
-    const findParent = name => { const t = T.get(name) || [...T.values()].find(x => low(x.p) === low(name)); if (t && (t.ok || isNew)) return { kind: 'file', p: t.p, n: t.n, cols: t.cols.map(c => ({ p: c.p, t: c.t, pk: c.pk })) };
+    const findParent = name => { const t = T.get(name) || [...T.values()].find(x => low(x.p) === low(name)); if (t && (t.ok || wide)) return { kind: 'file', p: t.p, n: t.n, cols: t.cols.map(c => ({ p: c.p, t: c.t, pk: c.pk })) };
       if (tgt) { const te = tgt.E.find(e => low(e.p) === low(name)); if (te) return { kind: 'target', p: te.p, n: te.n, id: te.id, cols: te.a.map(a => ({ p: a.p, t: aT(a), pk: !!a.pk })) }; }
       let fallback = null;
       for (const [k, m] of Object.entries(getModels())) { if (k === dst.area) continue; const cc = m.base ? confirmedCopy(k) : null; const ce = cc && cc.E.find(e => !e.ref && low(e.p) === low(name));
@@ -326,12 +390,12 @@ window.pageInit = function () {
         const self = g.par.kind === 'file' && g.par.p === t.p, allPk = g.cols.every(x => x.c.pk), allNn = g.cols.every(x => x.c.nn || x.c.pk);
         const key = `${t.p}|${g.par.area || g.par.kind}|${g.par.p}|${g.cols.map(x => x.c.p).join(',')}`;
         const rel = { key, child: t.p, childN: t.n, par: g.par, cols: g.cols, k: self ? 'nonid' : allPk ? 'id' : 'nonid', self, second: gi > 0, opt: self ? 'may' : allNn ? 'must' : 'may',
-          name: self && g.cols.some(x => /^상위/.test(x.c.n)) ? '상위' : '', take: g.par.kind !== 'other' ? true : g.par.ok ? (TAKE.has(key) ? TAKE.get(key) : true) : false, status: t.ok || isNew ? 'new' : 'skip' };
+          name: self && g.cols.some(x => /^상위/.test(x.c.n)) ? '상위' : '', take: g.par.kind !== 'other' ? true : g.par.ok ? (TAKE.has(key) ? TAKE.get(key) : true) : false, status: t.ok || wide ? 'new' : 'skip' };
         if (rel.status === 'new' && g.par.kind === 'other' && !g.par.ok) { cand(g.cols.map(x => x.c)); W(g.cols[0].c.r, '참조 테이블', `${g.par.why} — ${NOREL}`); }
         else if (rel.status === 'new' && g.par.kind === 'other' && !rel.take) { cand(g.cols.map(x => x.c)); W(g.cols[0].c.r, '참조 테이블', `${g.par.areaName} › ${g.par.p}을(를) 참조로 가져오지 않습니다 — ${NOREL}`); }
         if (g.par.kind === 'target') t.link = true;
         rels.push(rel); })); });
-    return { dst, iss, T, rels, tgt, DUP };
+    return { dst, iss, T, rels, tgt, DUP, pin: dst.kind === 'cur' ? pinOf(dst.area) : null };
   }
 
   /* ---- steps ---- */
@@ -343,10 +407,12 @@ window.pageInit = function () {
     $('xi-next').textContent = n === 2 ? '다음: 검사 · 미리보기' : '가져오기'; document.querySelector('.scroll').scrollTop = 0; foot();
     if (!noFocus) setTimeout(() => { const h = document.querySelector(`section[data-step="${n}"] .xi-h`); if (h) h.focus(); }, 0); };   // Z-15
   const foot = () => { const f = $('xi-foot'); f.className = 'caption';
-    if (step === 3 && PRE) { const c = counts(), isNew = PRE.dst.kind === 'new';   // M-3: any blocking error stops the whole file (a first upload and an entity add alike); entity add only leaves out what is already there
-      const why = !canImport ? '모델러가 담당 시스템에서만 가져올 수 있습니다' : c.e ? (isNew ? `막는 오류 ${c.e}건 — 처음 올리는 파일은 하나라도 있으면 가져올 수 없습니다. 엑셀에서 고친 뒤 다시 올리세요([검사 결과 표시된 엑셀 내려받기]로 위치 확인)` : `막는 오류 ${c.e}건을 엑셀에서 고친 뒤 다시 올리세요 — [검사 결과 표시된 엑셀 내려받기]로 위치를 확인할 수 있습니다`)
+    if (step === 3 && PRE) { const c = counts(), isNew = PRE.dst.kind === 'new';   // W-8: file errors · a system-wide table name clash stop the whole file; other blocked tables are left out (a first upload: when the user picks it)
+      const sysN = [...PRE.T.values()].filter(t => PRE.iss.some(x => x.sys && x.row === t.first.row && x.sheet === t.first.sheet)).length;
+      const why = SYS_OFF ? SYS_OFF : !canImport ? '모델러가 담당 시스템에서만 가져올 수 있습니다' : c.e ? (sysN ? `같은 시스템 다른 업무 영역에 있는 테이블 물리명 ${sysN}개 — 물리명은 시스템 안에서 유일해야 해서 이 파일은 가져올 수 없습니다. 엑셀에서 물리명을 바꾼 뒤 다시 올리세요` : `막는 오류 ${c.e}건(파일 형식)을 엑셀에서 고친 뒤 다시 올리세요 — [검사 결과 표시된 엑셀 내려받기]로 위치를 확인할 수 있습니다`)
+        : c.need && !SKIPBAD ? `막는 오류가 있는 테이블 ${c.out}개${c.x && !c.out ? `(오류 ${c.x}건)` : ''} — 엑셀에서 고쳐 다시 올리거나, 위의 [막힌 테이블만 빼고 가져오기]를 고르세요`
         : !c.ok ? (isNew ? '가져올 테이블이 없습니다' : c.out ? '추가할 테이블이 없습니다 — 모두 이미 있거나 오류 · 중복으로 빠집니다' : '추가할 테이블이 없습니다 — 모두 이 시스템에 이미 있습니다') : isNew && !can('area.create', { system: SYS.code }) ? '업무 영역을 만들 권한이 없습니다' : '';
-      $('xi-next').disabled = !!why; f.textContent = why || [c.skip || c.out ? `${[c.skip ? `이미 있는 테이블 ${c.skip}개` : '', c.out ? `오류 · 중복 테이블 ${c.out}개` : ''].filter(Boolean).join(' · ')}는 빼고 ${c.ok}개를 추가합니다` : '', c.w ? `경고 ${c.w}건은 표시만 하고 가져옵니다` : ''].filter(Boolean).join(' · '); if (why) f.classList.add('u-danger'); }
+      $('xi-next').disabled = !!why; if (why) $('xi-next').setAttribute('aria-describedby', 'xi-foot'); else $('xi-next').removeAttribute('aria-describedby'); f.textContent = why || [[c.skip ? `이미 있는 테이블 ${c.skip}개는 건너뛰고` : '', c.out ? `막힌 테이블 ${c.out}개는 빼고` : ''].filter(Boolean).join(', ') + `${c.skip || c.out ? ' ' : ''}${c.ok}개를 추가합니다${c.rev ? `(그중 지운 테이블 ${c.rev}개는 원래 엔터티로 되살림)` : ''}`, c.w ? `경고 ${c.w}건은 표시만 하고 가져옵니다` : ''].filter(Boolean).join(' · '); if (why) f.classList.add('u-danger'); }
     else { f.textContent = ''; $('xi-next').disabled = false; } };
 
   /* ---- ② destination ---- */
@@ -362,9 +428,11 @@ window.pageInit = function () {
 
   /* ---- ③ preview ---- */
   let xt = 'iss';
-  const counts = () => { const ts = [...PRE.T.values()], e = PRE.iss.filter(x => x.lv === 'err' && x.stop).length;
-    return { e, x: PRE.iss.filter(x => x.lv === 'err' && !x.stop).length, out: ts.filter(t => !t.ok && !t.exist).length, w: PRE.iss.filter(x => x.lv === 'warn').length, ok: ts.filter(t => t.ok).length, no: ts.filter(t => !t.ok).length, dup: ts.filter(t => t.exist || t.dups).length, skip: ts.filter(t => t.exist).length }; };
-  const planSig = () => JSON.stringify({ add: [...PRE.T.values()].filter(t => t.ok).map(t => t.p).sort(), out: [...PRE.T.values()].filter(t => !t.ok).map(t => t.p + ':' + (t.exist ? t.exist.map(e => e.area + '/' + e.id).sort().join(',') : 'bad')).sort(), link: PRE.rels.filter(r => r.status === 'new' && r.take).map(r => r.key + '>' + (r.par.id || '')).sort() });
+  /* W-8: need = a first upload with blocked tables (or rows) and no whole-file stop → the choice [막힌 테이블만 빼고 가져오기]; stop = nothing can be added now */
+  const counts = () => { const ts = [...PRE.T.values()], e = PRE.iss.filter(x => x.lv === 'err' && x.stop).length, x = PRE.iss.filter(y => y.lv === 'err' && !y.stop).length, out = ts.filter(t => !t.ok && !t.exist).length, need = PRE.dst.kind === 'new' && !e && (out > 0 || x > 0);
+    return { e, x, out, oErr: ts.filter(t => !t.ok && !t.exist && !t.dups).length, oDup: ts.filter(t => !t.exist && t.dups).length, w: PRE.iss.filter(y => y.lv === 'warn').length, ok: ts.filter(t => t.ok).length, rev: ts.filter(t => t.ok && t.rev).length, no: ts.filter(t => !t.ok).length, skip: ts.filter(t => t.exist).length, need, stop: e > 0 || (need && !SKIPBAD) }; };
+  const planSig = () => JSON.stringify({ add: [...PRE.T.values()].filter(t => t.ok).map(t => t.p).sort(), out: [...PRE.T.values()].filter(t => !t.ok).map(t => t.p + ':' + (t.exist ? t.exist.map(e => e.area + '/' + e.id).sort().join(',') : 'bad')).sort(), link: PRE.rels.filter(r => r.status === 'new' && r.take).map(r => r.key + '>' + (r.par.id || '')).sort(),
+    rev: [...PRE.T.values()].filter(t => t.ok && t.revive).map(t => t.p + ':' + (t.rev ? t.revive.kind + '/' + t.revive.e.id : 'new')).sort() });   // W-3: the revive set is judged again too
   const TABS = () => [['iss', '문제', PRE.iss.length], ['tbl', '테이블', PRE.T.size], ['rel', '관계', PRE.rels.length]].concat(PRE.dst.kind === 'cur' ? [['plan', '추가 계획', '']] : []);
   const drawTabs = () => { $('xi-tabs').innerHTML = TABS().map(([k, l, n]) => `<button role="tab" id="xt-${k}" aria-controls="xp-${k}" aria-selected="${k === xt}" tabindex="${k === xt ? 0 : -1}" class="${k === xt ? 'on' : ''}" data-xt="${k}">${l}${n !== '' ? ` <span class="n">${n}</span>` : ''}</button>`).join('');
     ['iss', 'tbl', 'rel', 'plan'].forEach(k => { $('xp-' + k).hidden = k !== xt; }); };
@@ -373,30 +441,35 @@ window.pageInit = function () {
   function preview(openTab) {
     PRE = check();
     const c = counts(), cols = [...PRE.T.values()].filter(t => !t.exist).reduce((n, t) => n + t.cols.length, 0), others = PRE.rels.filter(r => r.par.kind === 'other' && r.status === 'new');
-    $('xi-state').innerHTML = c.e ? '<span class="badge b-danger">막는 오류 있음 — 가져올 수 없음</span>' : c.skip || c.out ? `<span class="badge b-warning">등록 불가 ${c.skip + c.out} — 빼고 추가</span>` : c.w ? '<span class="badge b-warning">경고만 있음</span>' : '<span class="badge b-success">문제 없음</span>';
+    $('xi-state').innerHTML = c.e ? '<span class="badge b-danger">막는 오류 있음 — 가져올 수 없음</span>' : c.stop ? `<span class="badge b-danger">막힌 테이블 ${c.out || c.x} — 빼고 가져오기를 고르거나 고쳐 올리기</span>` : c.out ? `<span class="badge b-warning">제외 ${c.out} — 빼고 추가</span>${c.skip ? ` <span class="badge">건너뜀 ${c.skip}</span>` : ''}` : c.skip ? `<span class="badge">건너뜀 ${c.skip} — 이미 있음</span>` : c.w ? '<span class="badge b-warning">경고만 있음</span>' : '<span class="badge b-success">문제 없음</span>';
     $('xi-dst-line').textContent = `${FILE} → ${PRE.dst.kind === 'new' ? `새 업무 영역 ‘${$('xi-new').value.trim() || '(이름 없음)'}’` : `${models[PRE.dst.area].name} · 추가만`}`;
     const made = PRE.rels.filter(r => r.take && r.status === 'new').length;
     /* M-2: '등록 가능 n · 등록 불가 n(중복 n)' / '경고 n — 가져온 뒤 모델 검증에서 다시 봅니다' */
-    const okShow = PRE.dst.kind === 'new' && c.e ? 0 : c.ok;   // F-012: a blocked first upload registers nothing
-    const blocked = PRE.dst.kind === 'new' && c.e, noShow = blocked ? PRE.T.size : c.no, noSub = blocked ? `오류 ${c.no} · 함께 막힘 ${c.ok}` : c.dup ? `중복 ${c.dup}` : '';   // U-16
-    $('xi-sum').innerHTML = [['등록 가능', okShow, '', blocked ? '전체 막힘' : ''], ['등록 불가', noShow, noShow ? 'bad' : '', noSub], ['컬럼', cols], ['만들 관계', made], ['막는 오류', c.e, c.e ? 'bad' : ''], ['경고', c.w, c.w ? 'warn' : '']].map(([k, v, cl, sub]) => `<div><div class="k">${k}</div><div class="v ${cl || ''}">${v}${sub ? ` <span class="caption">(${sub})</span>` : ''}</div></div>`).join('')
+    const blocked = c.stop, okShow = blocked ? 0 : c.ok;   // F-012: a blocked upload registers nothing
+    const noShow = blocked ? PRE.T.size - c.skip : c.out, noSub = blocked ? `오류 ${c.out} · 함께 막힘 ${c.ok}` : c.out ? `오류 ${c.oErr} · 중복 ${c.oDup}` : '';   // U-16 · 26 §8-3: ‘등록 가능 n · 제외 n(오류 n · 중복 n)’
+    $('xi-sum').innerHTML = [['등록 가능', okShow, '', blocked ? '전체 막힘' : c.rev ? `되살림 ${c.rev}` : ''], c.skip ? ['건너뜀', c.skip, '', '이미 있음'] : null, ['제외', noShow, noShow ? 'bad' : '', noSub], ['컬럼', cols], ['만들 관계', made], ['막는 오류', c.e + (blocked ? c.x : 0), c.e || blocked ? 'bad' : ''], ['경고', c.w, c.w ? 'warn' : '']].filter(Boolean).map(([k, v, cl, sub]) => `<div><div class="k">${k}</div><div class="v ${cl || ''}">${v}${sub ? ` <span class="caption">(${sub})</span>` : ''}</div></div>`).join('')
       + (others.length ? `<div class="grow"></div><button class="btn sm" id="xi-go-rel">다른 영역 참조 ${others.length} — 고르기</button>` : '')
-      + `<div class="caption xi-line">등록 가능 <b>${okShow}</b>${PRE.dst.kind === 'new' && c.e ? '(처음 업로드는 막는 오류가 있으면 전체 막힘)' : ''} · 등록 불가 <b>${noShow}</b>${noSub ? `(${noSub})` : ''}${c.w ? ` · <span class="u-warning">경고 ${c.w} — 가져온 뒤 모델 검증에서 다시 봅니다</span>` : ''}</div>`;
+      + `<div class="caption xi-line">등록 가능 <b>${okShow}</b>${blocked && !c.e ? '(막힌 테이블을 빼거나 고칠 때까지 전체 막힘)' : blocked ? '(파일 형식 · 시스템 테이블명 중복 — 전체 막힘)' : c.rev ? `(그중 원래 엔터티로 되살림 ${c.rev})` : ''}${c.skip ? ` · 건너뜀 <b>${c.skip}</b>(이미 있음)` : ''} · 제외 <b>${noShow}</b>${noSub ? `(${noSub})` : ''}${c.w ? ` · <span class="u-warning">경고 ${c.w} — 가져온 뒤 모델 검증에서 다시 봅니다</span>` : ''}</div>`;
     if ($('xi-go-rel')) $('xi-go-rel').onclick = () => { xt = 'rel'; drawTabs(); $('xt-rel').focus(); };
-    drawStd(); drawExist();
-    if (openTab) xt = openTab; else if (!c.e && others.length) xt = 'rel'; else if (!c.e && (c.skip || c.out)) xt = 'tbl';   // Z-06: the choice is not hidden behind '문제 없음'
+    drawStd(); drawW8(); drawRev(); drawExist();
+    if (openTab) xt = openTab; else if (!c.stop && others.length) xt = 'rel'; else if (!c.stop && (c.skip || c.out || c.rev)) xt = 'tbl';   // Z-06: the choice is not hidden behind '문제 없음'
     if (!TABS().some(x => x[0] === xt)) xt = 'iss'; drawTabs();
     const shRow = (s, n) => RAW.rows.find(r => r.sheet === s && r.row === n), ord = { err: 0, skip: 1, warn: 2 };
-    const LV = { err: '<span class="badge b-danger">오류</span>', out: '<span class="badge b-danger">오류 · 제외</span>', skip: '<span class="badge b-org u-danger">추가 안 함</span>', warn: '<span class="badge b-warning">경고</span>' };
+    const LV = { err: '<span class="badge b-danger">오류</span>', out: '<span class="badge b-danger">오류 · 제외</span>', skip: '<span class="badge">건너뜀</span>', warn: '<span class="badge b-warning">경고</span>' };   // W-3: ‘이미 있음’ is neutral, not an error
     $('xi-iss').innerHTML = PRE.iss.length ? PRE.iss.slice().sort((a, b) => ord[a.lv] - ord[b.lv] || a.row - b.row).map((x, i) => { const rr = shRow(x.sheet, x.row);
-      return `<tr><td>${LV[x.lv === 'err' && !x.stop ? 'out' : x.lv]}</td><td>${esc(x.sheet)}</td><td class="num mono">${x.row || '—'}</td><td>${esc(x.col)}</td><td>${esc(x.msg)}</td><td>${rr ? `<button class="btn sm ghost" data-rowv="${i}" aria-expanded="false" aria-label="${esc(x.sheet)} ${x.row}행 값 보기">행 보기</button>` : ''}</td></tr><tr hidden data-rowd="${i}"><td></td><td colspan="5"><div class="xi-rowv">${rr ? KEYS.filter(k => rr.v[k]).map(k => `<span>${LABEL[k]} <b>${esc(rr.v[k])}</b></span>`).join('') : ''}</div></td></tr>`; }).join('') : '<tr><td colspan="6" class="caption muted u-tc u-p-24">문제가 없습니다</td></tr>';
+      return `<tr><td>${LV[x.lv === 'err' && !c.stop ? 'out' : x.lv]}</td><td>${esc(x.sheet)}</td><td class="num mono">${x.row || '—'}</td><td>${esc(x.col)}</td><td>${esc(x.msg)}</td><td>${rr ? `<button class="btn sm ghost" data-rowv="${i}" aria-expanded="false" aria-label="${esc(x.sheet)} ${x.row}행 값 보기">행 보기</button>` : ''}</td></tr><tr hidden data-rowd="${i}"><td></td><td colspan="5"><div class="xi-rowv">${rr ? KEYS.filter(k => rr.v[k]).map(k => `<span>${LABEL[k]} <b>${esc(rr.v[k])}</b></span>`).join('') : ''}</div></td></tr>`; }).join('') : '<tr><td colspan="6" class="caption muted u-tc u-p-24">문제가 없습니다</td></tr>';
     $('xi-iss').onclick = ev => { const b = ev.target.closest('[data-rowv]'); if (!b) return; const d = document.querySelector(`[data-rowd="${b.dataset.rowv}"]`); d.hidden = !d.hidden; b.setAttribute('aria-expanded', !d.hidden); b.textContent = d.hidden ? '행 보기' : '접기'; };   // Z-10
-    /* M-4: '이미 있음 — 추가 안 함' (red text) + ground · '기존 부모 참조(연결)' is not a duplicate */
-    $('xi-tbl').innerHTML = [...PRE.T.values()].map(t => { const pk = t.cols.filter(c => c.pk).map(c => c.p), ri = PRE.rels.filter(r => r.child === t.p).length;
-      const st = t.exist ? `<span class="badge b-org u-danger">이미 있음 — 추가 안 함</span><div class="caption muted u-mt-4">${[...new Set(t.exist.map(e => e.hidden ? esc(HIDDEN_TXT) : `${esc(e.areaName)} › ${esc(e.n)}${e.p ? ` <span class="mono">${esc(e.p)}</span>` : ''} — ${esc(e.why)}`))].join('<br>')}</div>`
-        : t.dups ? `<span class="badge b-danger">중복 — 등록 불가</span><div class="caption muted u-mt-4">${t.dups.map(esc).join('<br>')}</div>`
-        : t.err ? '<span class="badge b-danger">오류 — 등록 불가</span>' : t.link ? '' : pk.length ? '<span class="badge b-success">정상</span>' : '<span class="badge b-warning">PK 없음</span>';
+    /* W-3 · UX WC-07: ‘건너뜀’ (neutral) + ‘파일과 다른 점 n’ to open · working copy name + (원래 이름) · ‘기존 부모 참조(연결)’ is not a duplicate */
+    const outL = c.stop ? '등록 불가' : '제외', diffUl = (id, ds) => `<ul class="xi-diff" id="${id}" hidden>${ds.map(x => `<li>${esc(x)}</li>`).join('')}</ul>`;
+    const diffBtn = (i, ds, lab) => ds.length ? ` <button class="btn sm ghost" data-dfb="xi-df-${i}" aria-expanded="false" aria-controls="xi-df-${i}">${lab} ${ds.length}</button>` : ` <span class="caption muted">${lab === '파일과 다른 점' ? '파일과 같음' : '원래와 같음'}</span>`;
+    $('xi-tbl').innerHTML = [...PRE.T.values()].map((t, i) => { const pk = t.cols.filter(c => c.pk).map(c => c.p), ri = PRE.rels.filter(r => r.child === t.p).length;
+      const st = t.exist ? `<span class="badge">건너뜀 — 이미 있음</span>${t.diff ? diffBtn(i, t.diff, '파일과 다른 점') : ''}<div class="caption muted u-mt-4">${[...new Set(t.exist.map(e => e.hidden ? esc(HIDDEN_TXT) : `${esc(e.areaName)} › ${esc(e.n)}${e.orig ? ` (원래 이름 ${esc(e.orig)})` : ''}${e.p ? ` <span class="mono">${esc(e.p)}</span>` : ''} — ${esc(e.why)}`))].join('<br>')}</div>${t.diff && t.diff.length ? diffUl(`xi-df-${i}`, t.diff) : ''}`
+        : t.dups ? `<span class="badge b-danger">중복 — ${outL}</span><div class="caption muted u-mt-4">${t.dups.map(esc).join('<br>')}</div>`
+        : t.err ? `<span class="badge b-danger">오류 — ${outL}</span>`
+        : t.revive ? (t.rev ? `<span class="badge b-info">되살림 — ${t.revive.kind === 'del' ? '지운 테이블' : `v${t.revive.ver} 확정본에 있음`}</span>${diffBtn(i, t.rdiff, '원래와 다른 점')}${t.rdiff.length ? diffUl(`xi-df-${i}`, t.rdiff) : ''}` : '<span class="badge b-warning">새로 추가 — DROP/CREATE 주의</span>')
+        : t.link ? '' : pk.length ? '<span class="badge b-success">정상</span>' : '<span class="badge b-warning">PK 없음</span>';
       return `<tr><td class="mono">${esc(t.p)}</td><td>${esc(t.n)}</td><td class="num">${t.cols.length}</td><td class="mono caption">${pk.length ? esc(pk.join(', ')) : '—'}</td><td class="num">${ri || '—'}</td><td>${st}${t.link && t.ok ? `${st ? ' ' : ''}<span class="badge b-info">기존 부모 참조(연결)</span>` : ''}</td></tr>`; }).join('') || '<tr><td colspan="6" class="caption muted u-tc u-p-24">읽은 테이블이 없습니다</td></tr>';
+    $('xi-tbl').onclick = ev => { const b = ev.target.closest('[data-dfb]'); if (!b) return; const u = $(b.dataset.dfb); if (!u) return; u.hidden = !u.hidden; b.setAttribute('aria-expanded', String(!u.hidden)); };
     $('xi-rel').innerHTML = PRE.rels.map((r, i) => { const pn = `${r.par.kind === 'other' ? r.par.areaName + ' › ' : ''}${r.par.n}`;
       const act = r.status === 'skip' ? `<span class="caption muted">${PRE.T.get(r.child).exist ? '자식 테이블이 이미 있음' : '자식 테이블이 오류 · 중복으로 빠짐'} — 만들지 않음</span>`
         : r.par.kind === 'other' ? (r.par.ok ? `<label class="flex caption"><input type="checkbox" data-take="${i}" ${r.take ? 'checked' : ''} aria-label="${esc(pn)} → ${esc(r.childN)} 참조로 가져오기"> 참조로 가져오기</label>` : `<span class="caption u-danger">${esc(r.par.why)}</span>`)
@@ -412,28 +485,48 @@ window.pageInit = function () {
   const LOW_STD = 50;
   function drawStd() {
     const box = $('xi-std');
-    if (counts().e) { box.hidden = false; box.classList.remove('warning'); box.innerHTML = '<i data-ic=info></i><div class="grow">사전 기준 표준 예상 — <b>막힘(가져올 컬럼 0개)</b>. 막는 오류를 고친 뒤 다시 올리면 계산합니다</div>'; return; }   // F-11: an error that stops the whole file (any error on a first upload · a file error on an entity add) adds nothing
+    if (counts().stop) { box.hidden = false; box.classList.remove('warning'); box.innerHTML = '<i data-ic=info></i><div class="grow">사전 기준 표준 예상 — <b>막힘(가져올 컬럼 0개)</b>. 막는 오류를 고친 뒤 다시 올리면 계산합니다</div>'; return; }   // F-11: an error that stops the whole file (any error on a first upload · a file error on an entity add) adds nothing
     const cs = [...PRE.T.values()].filter(t => t.ok).flatMap(t => t.cols); if (!cs.length) { box.hidden = true; return; }   // F-11: only what can be added
     let ok = 0, comb = 0; const unk = new Set();
     cs.forEach(c => { if (useTerms.has(c.n)) { ok++; return; } const d = window.decompose ? decompose(c.n) : { ok: false, unknown: [] }; if (d.ok) comb++; else (d.unknown || []).forEach(u => unk.add(u.w)); });
     const rate = Math.round(ok * 100 / cs.length), low = rate < LOW_STD, pend = dictDocs().length; box.hidden = false; box.classList.toggle('warning', low);
     box.innerHTML = `<i data-ic=${low ? 'warn' : 'info'}></i><div class="grow">사전 기준 <b>표준 예상 ${rate}%</b>(가져올 컬럼 ${cs.length}개 중 ${ok}개가 사전 용어) · <b>사전에 없는 용어(단어는 있음) ${comb}개</b> · <b>미등록 단어 ${unk.size}개</b>${unk.size ? `(${[...unk].slice(0, 5).map(esc).join(', ')}${unk.size > 5 ? ' …' : ''})` : ''} — 가져온 뒤 표준 맞추기 → 용어 자동분석${pend ? `<div class="caption u-mt-4">결재 중인 단어 · 용어 추가 신청 ${pend}건 — 승인 뒤 표준이 늘어납니다</div>` : ''}${low ? `<div class="u-mt-4">예상 표준률이 ${LOW_STD}% 미만입니다 — <b>사전을 먼저 채우면 표준 맞추기에서 더 많이 해결됩니다.</b></div>` : ''}</div>${low ? '<a class="btn sm" href="excel-import.html">사전 엑셀 일괄</a>' : ''}`; }
-  /* M-4: tables already in the system — how to change them instead (delete in the model, then upload again) */
+  /* M-4 · W-3: tables already in the system are skipped (neutral) — what differs is in the table tab; change them in the model */
   function drawExist() {
     const box = $('xi-exist'), ts = [...PRE.T.values()].filter(t => t.exist); box.hidden = !ts.length; if (!ts.length) { $('xi-exist-t').innerHTML = ''; return; }
     const ents = []; ts.forEach(t => t.exist.forEach(e => { if (!e.hidden && !ents.some(x => x.area === e.area && x.id === e.id)) ents.push(e); }));
-    const hid = ts.filter(t => t.exist.every(e => e.hidden)), nm = ents.map(e => e.n || e.p).join(' · ');
-    $('xi-exist-t').innerHTML = `<b>이미 있는 테이블 ${ts.length}개는 추가하지 않고, 나머지만 추가합니다.</b>${ents.length ? ` 기존 ${esc(nm)}${josa(nm, '을/를').slice(-1)} 바꾸려면 모델에서 삭제한 뒤 다시 올리세요.` : ''}${hid.length ? ` ${hid.map(t => esc(t.p)).join(' · ')} — ${HIDDEN_TXT}(이름은 보이지 않습니다). 그 영역 담당자에게 확인하세요.` : ''}
-      <div class="flex u-gap-8 u-mt-8 u-wrap">${ents.map(e => `<a class="btn sm" href="model.html?area=${encodeURIComponent(e.area)}&focus=${encodeURIComponent(e.id)}" target="_blank" rel="noopener">모델에서 ${esc(e.n || e.p)} 열기<span class="sr-only"> (새 탭)</span></a>`).join('')}<button class="btn sm" id="xi-recheck">다시 검사</button></div>
-      <div class="caption u-mt-8"><b class="u-danger">주의</b> — 삭제한 뒤 다시 추가하면 운영 DB에는 DROP/CREATE로 나갈 수 있습니다(데이터 이관이 필요할 수 있음).</div>`;
+    const hid = ts.filter(t => t.exist.every(e => e.hidden)), dn = ts.filter(t => t.diff && t.diff.length).length;
+    $('xi-exist-t').innerHTML = `<b>이미 있는 테이블 ${ts.length}개는 건너뜁니다</b> — 기존 테이블 · 컬럼 · 관계는 바꾸지 않습니다.${dn ? ` 그중 ${dn}개는 파일과 다른 점이 있습니다(테이블 탭에서 펼쳐 보기).` : ''} 바꾸려면 모델에서 고치세요.${hid.length ? ` ${hid.map(t => esc(t.p)).join(' · ')} — ${HIDDEN_TXT}(이름은 보이지 않습니다). 그 영역 담당자에게 확인하세요.` : ''}
+      <div class="flex u-gap-8 u-mt-8 u-wrap">${ents.map(e => `<a class="btn sm" href="model.html?area=${encodeURIComponent(e.area)}&focus=${encodeURIComponent(e.id)}" target="_blank" rel="noopener">모델에서 ${esc(e.n || e.p)} 열기<span class="sr-only"> (새 탭)</span></a>`).join('')}<button class="btn sm" id="xi-recheck">다시 검사</button></div>`;
     $('xi-recheck').onclick = () => { preview(xt); toast('같은 파일을 지금 모델 기준으로 다시 검사했습니다', 'info'); setTimeout(() => { const b = $('xi-recheck') || $('xi-h3'); b.focus(); }, 0); };
+  }
+  /* W-8 (26 §8-3): a first upload with blocked tables — list them with the reasons and offer to leave them out */
+  function drawW8() {
+    const box = $('xi-w8'), c = counts(); if (!c.need) { box.hidden = true; box.innerHTML = ''; return; } box.hidden = false;
+    const bad = [...PRE.T.values()].filter(t => !t.ok), loose = PRE.iss.filter(x => x.lv === 'err' && !x.stop && !x.t && !x.dup).length;
+    const why = t => [...new Set(PRE.iss.filter(x => x.lv === 'err' && x.t === t.p && !x.dup).map(x => x.msg).concat(t.dups || []))];
+    box.innerHTML = `<i data-ic=warn></i><div class="grow"><b>막는 오류가 있는 테이블 ${bad.length}개</b> — 고친 파일을 다시 올리거나, 그 테이블만 빼고 나머지 ${c.ok}개를 먼저 가져올 수 있습니다. 뺀 테이블은 완료 화면 · 가져오기 이력에 남고, 고친 파일을 이 영역에 다시 올리면 남은 것만 더합니다.
+      <ul class="caption xi-ul u-mt-8 u-mb-0">${bad.map(t => `<li><span class="mono">${esc(t.p)}</span> — ${why(t).map(esc).join(' · ') || '오류'}</li>`).join('')}${loose ? `<li>테이블에 붙지 않는 행 ${loose}개(테이블 물리명 빈칸 등)도 빠집니다</li>` : ''}</ul>
+      <label class="flex caption u-mt-8"><input type="checkbox" id="xi-skipbad"${SKIPBAD ? ' checked' : ''}${c.ok ? '' : ' disabled aria-describedby="xi-skipbad-why"'}> <b>막힌 테이블만 빼고 가져오기</b></label>${c.ok ? '' : '<div class="caption u-danger" id="xi-skipbad-why">가져올 수 있는 테이블이 없습니다 — 고친 파일을 올리세요</div>'}</div>`;
+    $('xi-skipbad').onchange = e => { SKIPBAD = e.target.checked; preview(xt); setTimeout(() => { const n = $('xi-skipbad'); if (n) n.focus(); }, 0); };
+  }
+  /* W-3 (26 §8-2): a table deleted in this area (or only in its confirmed copy) — revive the original entity (default) or add it as new (DROP/CREATE warning) */
+  function drawRev() {
+    const box = $('xi-rev'), ts = [...PRE.T.values()].filter(t => t.ok && t.revive); box.hidden = !ts.length; if (!ts.length) { box.innerHTML = ''; return; }
+    const src = t => t.revive.kind === 'del' ? `지운 테이블(${tm(t.revive.at)} ${esc(uNm(t.revive.by))} 삭제)` : `v${t.revive.ver} 확정본에 있음(작업본에서 빠짐)`;
+    box.innerHTML = `<i data-ic=info></i><div class="grow"><b>지운 테이블은 원래 엔터티로 되살립니다</b> — 같은 엔터티 id로 되살려 파일 값으로 채우므로 관계 · DDL이 이어집니다(ALTER). 속성은 물리명으로 짝지어 원래 id를 쓰고, 파일에 없는 옛 속성은 지운 상태로 남습니다.
+      ${ts.map((t, i) => `<fieldset class="xi-rv"><legend><span class="mono">${esc(t.p)}</span> ${esc(t.n)} — ${src(t)}</legend>
+        <label class="flex caption"><input type="radio" name="xi-rv-${i}" value="revive" data-rv="${esc(t.p)}"${t.rev ? ' checked' : ''}> 원래 엔터티로 되살려 파일 값으로 채우기 <span class="badge b-info">권장</span></label>
+        <label class="flex caption"><input type="radio" name="xi-rv-${i}" value="new" data-rv="${esc(t.p)}"${t.rev ? '' : ' checked'} aria-describedby="xi-rv-w-${i}"> 새로 추가(새 id)</label>
+        <div class="caption ${t.rev ? 'muted' : 'u-danger'}" id="xi-rv-w-${i}">${t.rev ? '새로 추가하면 운영 DB에는 DROP/CREATE로 나갈 수 있습니다' : '<b>주의</b> — 운영 DB에는 DROP/CREATE로 나갈 수 있습니다(데이터 이관이 필요할 수 있음). 지운 엔터티는 지운 항목에 그대로 남습니다'}</div></fieldset>`).join('')}</div>`;
+    box.querySelectorAll('[data-rv]').forEach(r => r.onchange = () => { REV.set(r.dataset.rv, r.value); const nm = r.name; preview(xt); setTimeout(() => { const n = document.querySelector(`[name="${nm}"]:checked`); if (n) n.focus(); }, 0); });
   }
   function drawPlan() {
     const box = $('xi-plan'); if (PRE.dst.kind !== 'cur') { box.innerHTML = ''; return; }
     const ts = [...PRE.T.values()], add = ts.filter(t => t.ok), skip = ts.filter(t => t.exist), out = ts.filter(t => !t.ok && !t.exist), rN = PRE.rels.filter(r => r.status === 'new' && r.take), link = rN.filter(r => r.par.kind === 'target').length;
     box.innerHTML = `<div class="xi-card"><b>추가 계획 — ${esc(getModel(PRE.dst.area).name)} v${getModel(PRE.dst.area).ver}</b><ul class="caption u-mt-8 u-mb-0 u-lh-22 xi-ul">
-        <li>추가할 테이블 <b>${add.length}</b>${add.length ? ` (${add.map(t => esc(t.p)).join(', ')})` : ''}</li>
-        <li>이미 있음 — 추가 안 함 <b>${skip.length}</b>${skip.length ? ` (${skip.map(t => `${esc(t.p)} — ${esc([...new Set(t.exist.map(e => e.hidden ? '열람 권한 밖' : e.why))].join(' · '))}`).join(', ')})` : ''}</li>${out.length ? `<li>오류 · 중복으로 빠짐 <b>${out.length}</b> (${out.map(t => esc(t.p)).join(', ')}) — 엑셀에서 고쳐 다시 올리면 추가됩니다</li>` : ''}
+        <li>추가할 테이블 <b>${add.length}</b>${add.length ? ` (${add.map(t => esc(t.p)).join(', ')})` : ''}</li>${add.some(t => t.revive) ? `<li>그중 원래 엔터티로 되살림 <b>${add.filter(t => t.rev).length}</b>${add.some(t => t.revive && !t.rev) ? ` · 같은 이름을 새로 추가 <b>${add.filter(t => t.revive && !t.rev).length}</b>(DROP/CREATE 주의)` : ''}</li>` : ''}
+        <li>이미 있음 — 건너뜀 <b>${skip.length}</b>${skip.length ? ` (${skip.map(t => `${esc(t.p)} — ${esc([...new Set(t.exist.map(e => e.hidden ? '열람 권한 밖' : e.why))].join(' · '))}${t.diff && t.diff.length ? ` · 파일과 다른 점 ${t.diff.length}` : ''}`).join(', ')})` : ''}</li>${out.length ? `<li>오류 · 중복으로 빠짐 <b>${out.length}</b> (${out.map(t => esc(t.p)).join(', ')}) — 엑셀에서 고쳐 다시 올리면 추가됩니다</li>` : ''}
         <li>관계: 새로 <b>${rN.length}</b>${link ? `(그중 기존 부모 연결 ${link})` : ''} · 기존 테이블 · 컬럼 · 관계는 바꾸지 않습니다</li></ul></div>`;
   }
 
@@ -441,83 +534,245 @@ window.pageInit = function () {
   const cls = p => /_M$/.test(p) ? 'M' : /_D$/.test(p) ? 'A' : /_R$/.test(p) ? 'R' : 'K';
   /* M-2 (with the model screen): an attribute keeps t (type name) · len · scale apart; fkCand marks a column that referred to a parent but got no relation */
   const attrOf = c => ({ id: nid('a'), n: c.n, p: c.p, t: c.tn, len: c.len, scale: c.sc, pk: c.pk ? 1 : 0, nn: c.nn || c.pk ? 1 : 0, def: c.def || undefined, desc: c.desc || undefined, s: stdOf(c.n), fkCand: c.fkCand });
-  function build(st) {   // M-4: new area or 'add only' — existing entities are never changed
-    ['E', 'R', 'M', 'V'].forEach(k => { st[k] = st[k] || []; }); const E = st.E, R = st.R;
-    const uid = () => { let id = nid('e'); while (E.some(e => e.id === id)) id = nid('e'); return id; };   // R2-13: never made from the physical name
-    const idOf = {}, added = [], fileIds = [], linked = [];
-    PRE.T.forEach(t => { if (!t.ok) return; const id = uid(); E.push({ id, n: t.n, p: t.p, c: cls(t.p), desc: t.d || undefined, a: t.cols.map(attrOf), xDiff: t.xn.size || t.xd.size ? { n: [...t.xn], d: [...t.xd] } : undefined }); idOf[t.p] = id; added.push(id); fileIds.push(id); });   // A-5: xDiff = the values not used (the first row wins) — model check lets the user pick per row
-    let gi = 0, refs = 0, made = 0, link = 0;
-    PRE.rels.forEach(r => { if (r.status !== 'new') return; const child = E.find(e => e.id === idOf[r.child]); if (!child) return;
+  /* W-3: revive one table — 'del' = the deleted entity in this working copy comes back with its id (modelRestore), 'base' = the confirmed copy's entity is added again with its id.
+     Filled with the file's values: attributes paired by physical name keep their id, a new one gets newId('a'), an old one not in the file stays deleted (modelTrash) */
+  /* WR-06 · 26 §8-2: a relation is matched by parent · child · FK column pairs (‘child column>parent column’), not by parent · child alone — two FKs between the same tables stay apart.
+     The pairs come from the child's FK marks, the marks a revived child had before its columns were refilled from the file (ofk), and the del.unfk notes */
+  const fkAttrs = (doc, x, ofk) => { const E = doc.E || [], c = E.find(e => e && e.id === x.t), out = []; if (!c) return out;
+    const par = E.find(e => e && e.id === x.f), pkP = new Set(((par && par.a) || []).filter(a => a && a.pk).map(a => low(a.p))), mine = (g, p) => x.g ? g === x.g : pkP.has(low(p));
+    const put = (a, fkg, fkp) => { if (a && a.p && !out.some(o => o.a === a.id)) out.push({ a: a.id, p: a.p, fkg: fkg || '', fkp: fkp || a.p }); };
+    (c.a || []).forEach(a => { if (!a) return; const o = ofk && ofk.get(c.id + ':' + a.id); if (o) { if (mine(o.fkg, o.fkp || a.p)) put(a, o.fkg, o.fkp); } else if (a.fk && mine(a.fkg, a.fkp || a.p)) put(a, a.fkg, a.fkp); });
+    [].concat((isDel(x) && x.del.unfk) || [], (ofk && ofk.unfk) || [], ...E.filter(e => e && e.id === x.f && isDel(e)).map(e => e.del.unfk || [])).forEach(u => { if (u && u.e === c.id && mine(u.fkg, u.fkp)) put((c.a || []).find(y => y && y.id === u.a), u.fkg, u.fkp); });
+    return out; };
+  const fkPairs = (doc, x, ofk) => new Set(fkAttrs(doc, x, ofk).map(o => low(o.p) + '>' + low(o.fkp)));
+  const pickRel = (doc, cands, want, ofk) => { const same = s => s.size === want.size && [...s].every(k => want.has(k)); return cands.find(x => same(fkPairs(doc, x, ofk))) || (cands.length === 1 && !fkPairs(doc, cands[0], ofk).size ? cands[0] : null); };   // pairs unknown (old notes gone) → only when it is the one candidate
+  /* a relation that came back with a revived entity but is not in the file: it keeps its id when its FK columns are still there (marks put back) — otherwise it goes back to 지운 항목 (no relation without FK columns) */
+  const keepBack = (st, back, reused, revIds, ofk, ents, rels, linked, linkP, src) => back.filter(id => !reused.has(id)).forEach(id => { const x = (st.R || []).find(y => y && !isDel(y) && relId(y) === id); if (!x) return;
+    if (revIds.has(x.t)) { const c = (st.E || []).find(e => e && e.id === x.t && !isDel(e)), fa = fkAttrs(st, x, ofk), at = fa.map(o => ((c && c.a) || []).find(a => a && !isDel(a) && a.id === o.a));
+      if (!fa.length || at.some(a => !a || a.fk)) { if (typeof window.modelTrash === 'function') modelTrash(st, { rels: [id] }, { by: ME.id, label: `다시 가져오기 · ${src}에 없는 관계`, fk: 'keep' }); return; }
+      at.forEach((a, i) => { a.fk = 1; if (fa[i].fkg) a.fkg = fa[i].fkg; a.fkp = fa[i].fkp; delete a.fkCand; }); }
+    rels.push(id); if (revIds.has(x.t) && !ents.includes(x.f)) { linked.push(id); if (!linkP.includes(x.f)) linkP.push(x.f); } });   // its parent outside this import = 기존 부모 연결
+  const revive = (st, t, ofk) => { const h = t.revive, E = st.E; let e = null;
+    if (h.kind === 'del') { e = E.find(x => x && x.id === h.e.id && isDel(x)); if (!e || typeof window.modelRestore !== 'function') return null;
+      if (ofk && e.del && Array.isArray(e.del.unfk)) ofk.unfk = (ofk.unfk || []).concat(e.del.unfk);   // WR-06: a parent deleted before its child keeps the child's FK pairs only in its del.unfk — kept before modelRestore uses them up (the child may still be deleted then)
+      const want = new Set(t.cols.map(c => low(c.p))), keys = ['E:' + e.id].concat((e.a || []).filter(a => a && isDel(a) && a.p && want.has(low(a.p))).map(a => `A:${e.id}:${a.id}`));
+      let rr = null; try { rr = modelRestore(st, keys, { rejudge: false }); } catch (er) { rr = null; } if (!rr || !rr.done.includes('E:' + e.id)) return null;
+      if (ofk) (e.a || []).forEach(a => { if (a && a.id && a.fk) ofk.set(e.id + ':' + a.id, { fkg: a.fkg || '', fkp: a.fkp || '' }); }); }   // WR-06: the FK marks before the columns are refilled from the file
+    else { if (E.some(x => x && x.id === h.e.id)) return null; e = JSON.parse(JSON.stringify(h.e)); e.a = (e.a || []).filter(a => a && !isDel(a)); E.push(e); }
+    const live = (e.a || []).filter(a => a && !isDel(a)), gone = (e.a || []).filter(a => a && isDel(a)), used = new Set();
+    const next = t.cols.map(c => { const a = live.find(x => !used.has(x) && x.p && low(x.p) === low(c.p)), v = attrOf(c); if (!a) return v; used.add(a); return Object.assign(v, { id: a.id }); });   // Q-D4: s = today's dictionary (attrOf)
+    const extra = h.kind === 'del' ? live.filter(a => !used.has(a)) : [];   // 'base': the old attributes were never in this working copy — they stay only in the confirmed copy
+    e.a = next.concat(extra, gone); ['orig', 'imp', 'xDiff', 'fresh'].forEach(k => { delete e[k]; });
+    Object.assign(e, { n: t.n, p: t.p, desc: t.d || undefined, xDiff: t.xn.size || t.xd.size ? { n: [...t.xn], d: [...t.xd] } : undefined }); if (!e.c) e.c = cls(t.p);
+    if (extra.length) { if (typeof window.modelTrash === 'function') modelTrash(st, { attrs: extra.map(a => ({ e: e.id, a: a.id })) }, { by: ME.id, label: `다시 가져오기 · 파일에 없는 속성 · ${t.n}`, fk: 'keep' }); else e.a = next.concat(gone); }
+    return e.id; };
+  function build(st, area) {   // M-4: new area or 'add only' — live entities are never changed · W-3: deleted / confirmed-only tables come back with their ids · ids from newId (02-contract §1)
+    ['E', 'R', 'M', 'V'].forEach(k => { st[k] = st[k] || []; }); const E = st.E, R = st.R, liveE = id => E.find(e => e && e.id === id && !isDel(e));
+    const uid = pre => { let id = nid(pre); while ((pre === 'e' ? E : R).some(x => x && (pre === 'e' ? x.id : relId(x)) === id)) id = nid(pre); return id; };   // R2-13: never made from the physical name
+    const baseDoc = (() => { if (!area || !getModel(area).base) return null; try { return confirmedCopy(area); } catch (er) { return null; } })();
+    const idOf = {}, ents = [], fileIds = [], fresh = [], linkP = [], rels = [], linked = [], revived = [], refIds = [], OFK = new Map(), live0 = new Set(R.filter(x => x && !isDel(x)).map(relId));
+    PRE.T.forEach(t => { if (!t.ok) return;
+      if (t.rev) { const id = revive(st, t, OFK); if (id) { idOf[t.p] = id; ents.push(id); fileIds.push(id); revived.push(t.p); if (liveE(id).x == null) fresh.push(id); return; } }
+      const id = uid('e'); E.push({ id, n: t.n, p: t.p, c: cls(t.p), desc: t.d || undefined, a: t.cols.map(attrOf), xDiff: t.xn.size || t.xd.size ? { n: [...t.xn], d: [...t.xd] } : undefined }); idOf[t.p] = id; ents.push(id); fileIds.push(id); fresh.push(id); });   // A-5: xDiff = the values not used (the first row wins) — model check lets the user pick per row
+    let gi = 0, refs = 0, made = 0, link = 0; const reused = new Set(), back = R.filter(x => x && !isDel(x) && !live0.has(relId(x))).map(relId), revIds = new Set(revived.map(p => idOf[p]));   // back = relations modelRestore brought along with a revived entity
+    PRE.rels.forEach(r => { if (r.status !== 'new') return; const child = liveE(idOf[r.child]); if (!child) return;
       let pid = r.par.kind === 'file' ? idOf[r.par.p] : r.par.kind === 'target' ? r.par.id : null;
       if (r.par.kind === 'other') { if (!r.take || !r.par.ok) return;
-        const ex = E.find(e => e.ref && e.refArea === r.par.area && (e.refId || e.id) === r.par.id);
-        if (ex) pid = ex.id; else { const rid = r.par.area + '_' + r.par.id, o = r.par.src; E.push({ id: rid, refId: r.par.id, n: o.n, p: o.p, c: o.c, ref: 1, refArea: r.par.area, refName: r.par.areaName, refVer: getModel(r.par.area).base, a: o.a.filter(a => a.pk || /명$/.test(a.n)).map(a => { const x = Object.assign({}, a); delete x.fk; delete x.fkg; delete x.fkp; return x; }) }); added.push(rid); refs++; pid = rid; } }   // Z-06: every PK column comes along
-      if (!pid) return; const g = 'gx' + Date.now().toString(36) + (gi++);
-      r.cols.forEach(cc => { const a = child.a.find(x => low(x.p) === low(cc.c.p)); if (a) { a.fk = 1; a.fkp = cc.pc; a.fkg = g; } });
-      R.push({ f: pid, t: child.id, k: r.k, name: r.name || '', g, card: '0n', opt: r.opt, del: 'none' }); made++; if (r.par.kind === 'target') { link++; if (!linked.includes(pid)) linked.push(pid); } });
-    // Z-13: new entities go below what is already there, parents above children; a view gathers this file's tables
-    const lvl = {}; const depth = (id, seen = new Set()) => { if (lvl[id] != null) return lvl[id]; if (seen.has(id)) return 0; seen.add(id); const ps = R.filter(x => x.t === id && x.f !== id).map(x => x.f); return (lvl[id] = ps.length ? 1 + Math.max(...ps.map(p => depth(p, seen))) : 0); };
-    const top = Math.max(0, ...E.filter(x => !added.includes(x.id) && x.y != null).map(x => x.y + 260)) || 0, cnt = {};
-    added.forEach(id => { const e = E.find(x => x.id === id), L = depth(id), k = cnt[L] = (cnt[L] || 0) + 1; e.x = 60 + (k - 1) * 380; e.y = (top ? top + 40 : 60) + L * 300; e.px = 60 + (k - 1) * 400; e.py = e.y; });
+        const ex = E.find(e => e && !isDel(e) && e.ref && e.refArea === r.par.area && (e.refId || e.id) === r.par.id);
+        if (ex) pid = ex.id; else { const rid = r.par.area + '_' + r.par.id, o = r.par.src; E.push({ id: rid, refId: r.par.id, n: o.n, p: o.p, c: o.c, ref: 1, refArea: r.par.area, refName: r.par.areaName, refVer: getModel(r.par.area).base, a: o.a.filter(a => a.pk || /명$/.test(a.n)).map(a => { const x = Object.assign({}, a); delete x.fk; delete x.fkg; delete x.fkp; return x; }) }); refIds.push(rid); fresh.push(rid); refs++; pid = rid; } }   // Z-06: every PK column comes along · WR-10: a reference entity is not this batch's (26 §8-1 — not undone with it)
+      if (!pid) return;
+      /* W-3 · WR-06 (26 §8-2): the relation with the same parent · child · FK column pairs keeps its id — one that came back with a revived entity (back) or a deleted one (restored) — else the confirmed copy's relation id */
+      let rel = null; const want = new Set(r.cols.map(cc => low(cc.c.p) + '>' + low(cc.pc)));
+      const old = pickRel(st, R.filter(x => x && x.f === pid && x.t === child.id && !reused.has(relId(x)) && (isDel(x) || back.includes(relId(x)))), want, OFK);
+      if (old && !isDel(old)) { rel = old; reused.add(relId(old)); }
+      else if (old && typeof window.modelRestore === 'function') { const k = 'R:' + relId(old); let rr = null; try { rr = modelRestore(st, [k], { rejudge: false }); } catch (er) { rr = null; } if (rr && rr.done.includes(k)) { rel = old; reused.add(relId(old)); } }
+      const g = rel && rel.g ? rel.g : 'gx' + Date.now().toString(36) + (gi++);
+      r.cols.forEach(cc => { const a = (child.a || []).find(x => x && !isDel(x) && low(x.p) === low(cc.c.p)); if (a) { a.fk = 1; a.fkp = cc.pc; a.fkg = g; delete a.fkCand; } });
+      const val = { f: pid, t: child.id, k: r.k, g, card: '0n', opt: r.opt };   // ON DELETE rule left out (= 막기) — a relation's del field is not written here
+      if (rel) Object.assign(rel, val, { name: rel.name || r.name || '' });
+      else { const bo = baseDoc && pickRel(baseDoc, (baseDoc.R || []).filter(x => x && x.f === pid && x.t === child.id && !isDel(x)), want), bid = bo ? relId(bo) : ''; rel = Object.assign({ id: bid && !R.some(x => x && relId(x) === bid) ? bid : uid('r'), name: r.name || '' }, val); R.push(rel); }
+      rels.push(relId(rel)); made++; if (r.par.kind === 'target') { link++; linked.push(relId(rel)); if (!linkP.includes(pid)) linkP.push(pid); } });
+    keepBack(st, back, reused, revIds, OFK, ents, rels, linked, linkP, '파일');
+    // Z-13: new entities go below what is already there, parents above children (a revived entity keeps its place); a view gathers this file's tables
+    const lvl = {}; const depth = (id, seen = new Set()) => { if (lvl[id] != null) return lvl[id]; if (seen.has(id)) return 0; seen.add(id); const ps = R.filter(x => !isDel(x) && x.t === id && x.f !== id).map(x => x.f); return (lvl[id] = ps.length ? 1 + Math.max(...ps.map(p => depth(p, seen))) : 0); };
+    const top = Math.max(0, ...E.filter(x => x && !isDel(x) && !fresh.includes(x.id) && x.y != null).map(x => x.y + 260)) || 0, cnt = {};
+    fresh.forEach(id => { const e = liveE(id), L = depth(id), k = cnt[L] = (cnt[L] || 0) + 1; e.x = 60 + (k - 1) * 380; e.y = (top ? top + 40 : 60) + L * 300; e.px = 60 + (k - 1) * 400; e.py = e.y; });
     if (!st.V.some(v => v.id === 'all')) st.V.unshift({ id: 'all', n: '전체' });
-    st.V.push({ id: 'vx' + Date.now().toString(36), n: `가져온 테이블 (${FILE.replace(/\.xlsx$/i, '')})`, ents: fileIds.concat(added.filter(x => !fileIds.includes(x)), linked) });
-    const ts = [...PRE.T.values()]; return { added: added.length - refs, refs, made, link, skip: ts.filter(t => t.exist).map(t => t.p), out: ts.filter(t => !t.ok && !t.exist).map(t => t.p), cand: ts.filter(t => t.ok).reduce((k, t) => k + t.cols.filter(c => c.fkCand).length, 0) };
+    const vid = nid('v'); st.V.push({ id: vid, n: `가져온 테이블 (${FILE.replace(/\.xlsx$/i, '')})`, ents: fileIds.concat(ents.filter(x => !fileIds.includes(x)), refIds, linkP.filter(x => !refIds.includes(x))) });
+    const ts = [...PRE.T.values()]; return { added: ents.length, refs, refIds, made, link, revived, skip: ts.filter(t => t.exist).map(t => t.p), out: ts.filter(t => !t.ok && !t.exist).map(t => t.p), cand: ts.filter(t => t.ok).reduce((k, t) => k + t.cols.filter(c => c.fkCand).length, 0),
+      ents, rels, views: [vid], linked, outWhy: ts.filter(t => !t.ok && !t.exist).map(t => ({ p: t.p, why: t.dups ? '중복' : '오류' })) };
   }
-
-  /* ---- model invariants (app.js modelInvariants: column physical names in an entity · table / entity names, case ignored) — run on the result just before saving; only what this import adds stops it ---- */
-  const invList = st => { if (typeof window.modelInvariants !== 'function') return []; let v; try { v = modelInvariants(st); } catch (e) { return []; } const a = Array.isArray(v) ? v : (v && (v.list || v.items || v.violations || v.errors)) || []; return a.map(x => typeof x === 'string' ? x : x.msg || x.message || JSON.stringify(x)); };
+  /* ---- 가져오기 묶음 (02-contract §4): importStart before writing (‘가져오기 직전’ 시점) → imp on what this import made → save → importDone. Without the shared functions the id is local and the old one-time undo stays ---- */
+  const HAS_IMP = ['importStart', 'importDone', 'importLog', 'importOpen', 'importPlan', 'importUndoSave'].every(f => typeof window[f] === 'function');
+  const impStart = (area, ver) => { if (HAS_IMP) { try { const id = importStart(area, ver, { kind: 'excel', file: FILE }); if (id) return id; } catch (e) {} } return nid('imp'); };
+  const impTag = (st, res, id) => { const es = new Set(res.ents), rs = new Set(res.rels), vs = new Set(res.views); st.E.forEach(e => { if (e && !isDel(e) && es.has(e.id)) { e.imp = id; (e.a || []).forEach(a => { if (a && !isDel(a)) a.imp = id; }); } }); st.R.forEach(r => { if (r && !isDel(r) && rs.has(relId(r))) r.imp = id; }); st.V.forEach(v => { if (v && vs.has(v.id)) v.imp = id; }); };   // WR-10 · 26 §8-1: entities · their attributes (the file's columns) · relations · the view carry the batch id — reference entities do not (res.ents leaves them out)
+  const impDone = (area, ver, id, res) => { if (HAS_IMP) { try { importDone(area, ver, id, { ents: res.ents, rels: res.rels, views: res.views, linked: res.linked, kind: 'excel', file: FILE, out: res.outWhy, skip: res.skip }); } catch (e) {} }
+    if (typeof window.itemWhoMark === 'function') { const st = getModelData(area, ver) || { E: [] }, keys = []; res.ents.concat(res.refIds || []).forEach(id2 => { const e = (st.E || []).find(x => x && x.id === id2); if (!e) return; keys.push('E:' + e.id, 'P:' + e.id); (e.a || []).forEach(a => { if (a && a.id) keys.push(`A:${e.id}:${a.id}`); }); }); res.rels.forEach(k => keys.push('R:' + k)); try { itemWhoMark(area, ver, keys); } catch (e) {} } };
+  /* ---- model invariants (app.js modelInvariants: column physical names in an entity · table / entity names, case ignored) — run on the result just before saving; only what this import adds stops it. Deleted items (지운 항목) are not looked at ---- */
+  const invList = st => { if (typeof window.modelInvariants !== 'function') return []; let v; try { v = modelInvariants(typeof window.liveModel === 'function' ? liveModel(st) : st); } catch (e) { return []; } const a = Array.isArray(v) ? v : (v && (v.list || v.items || v.violations || v.errors)) || []; return a.map(x => typeof x === 'string' ? x : x.msg || x.message || JSON.stringify(x)); };
   const invStop = (before, after) => { const was = new Set(invList(before)), now = invList(after).filter(m => !was.has(m)); if (!now.length) return false;
     const f = $('xi-foot'); f.className = 'caption u-danger'; f.textContent = `가져오면 모델 규칙에 어긋납니다 — ${now.slice(0, 3).join(' · ')}${now.length > 3 ? ` 외 ${now.length - 3}건` : ''}. 가져오지 않았습니다`; toast('모델 규칙(이름 중복)에 어긋나 가져오지 않았습니다 — 아래 줄의 이유를 확인하세요', 'danger'); return true; };
-  /* ---- apply · done · undo (Z-04) ---- */
+  /* ---- apply · done · undo (Z-04 · 26 §8-1) ---- */
   let UNDO = null;
+  const dropArea = id => { const all = JSON.parse(dbmStore.get('dbm-model', '{}')); delete all[id]; dbmStore.set('dbm-model', JSON.stringify(all)); try { localStorage.removeItem(`dbm-mdata-${id}-v1`); localStorage.removeItem('dbm-area-seed-' + id); } catch (e) {} };
   $('xi-next').onclick = () => {
     if (step === 2) { const d = DST();
       if (d.kind === 'new') { const nm = $('xi-new').value.trim(); const err = !nm ? '이름을 입력하세요' : areaNameTaken(nm, SYS.code) ? '이 시스템에 같은 이름의 업무 영역이 있습니다(보관함 포함)' : ''; $('xi-new-e').textContent = err; if (err) { $('xi-new').setAttribute('aria-invalid', 'true'); $('xi-new').focus(); return; } $('xi-new').removeAttribute('aria-invalid'); }
       else if (!d.area || lockWhy(d.area)) { $('xi-area-e').textContent = '이 업무 영역은 지금 올릴 수 없습니다'; $('xi-area').focus(); return; }
       show(3, true); xt = 'iss'; preview(); setTimeout(() => $('xi-h3').focus(), 0); return; }
     if (step !== 3) return;
-    if (!canImport || counts().e || !counts().ok) return;
+    if (SYS_OFF) { toast(SYS_OFF, 'danger'); return; }   // UX4-02 · WR5-03: no write while the system is archived or the address asked for another one
+    if (!canImport || counts().stop || !counts().ok) return;
     if (liveRoleChanged()) { staleRoleToast(); return; }
     const d = PRE.dst;
-    if (d.kind === 'new') { const nm = $('xi-new').value.trim(); if (!can('area.create', { system: SYS.code }) || areaNameTaken(nm, SYS.code)) { show(2); $('xi-new-e').textContent = '이름이 겹치거나 만들 권한이 없습니다'; return; }
-      { preview(xt); const c = counts(); if (c.e || !c.ok) { toast('그사이 같은 시스템의 다른 영역이 바뀌어 다시 검사했습니다 — 막는 오류를 확인하세요. 가져오지 않았습니다', 'danger'); xt = 'iss'; drawTabs(); return; } }   // F-08: the system table-name check (working + confirmed copies) runs again right before saving
-      const st = { E: [], R: [], M: [], V: [] }; const res = build(st); if (invStop({ E: [], R: [], M: [], V: [] }, st)) return; const id = addArea(nm, st, { desc: `엑셀 ‘${FILE}’에서 가져옴` });
-      const saved = getModelData(id, 1); if (!getAllModels()[id] || !saved) { const all = JSON.parse(dbmStore.get('dbm-model', '{}')); delete all[id]; dbmStore.set('dbm-model', JSON.stringify(all)); toast('저장하지 못했습니다(브라우저 저장 공간 등) — 업무 영역을 만들지 않았습니다', 'danger'); return; }
-      UNDO = { area: id, isNew: true, rev: saved.rev || 0, ver: 1 }; done(id, res); return; }
+    if (d.kind === 'new') { const nm = $('xi-new').value.trim(); { const sw = sysWhy(SYS.code); if (sw) { show(2); $('xi-new-e').textContent = `이 시스템에는 지금 새 업무 영역을 만들 수 없습니다(${sw}) — 가져오지 않았습니다`; toast(`${sw} — 새 업무 영역을 만들지 않았습니다`, 'danger'); return; } }   // WR3-05
+      if (!can('area.create', { system: SYS.code }) || !liveCanCreate() || areaNameTaken(nm, SYS.code)) { show(2); $('xi-new-e').textContent = '이름이 겹치거나 만들 권한이 없습니다'; return; }
+      { preview(xt); const c = counts(); if (c.stop || !c.ok) { toast('그사이 같은 시스템의 다른 영역이 바뀌어 다시 검사했습니다 — 막는 오류를 확인하세요. 가져오지 않았습니다', 'danger'); xt = 'iss'; drawTabs(); return; } }   // F-08: the system table-name check (working + confirmed copies) runs again right before saving
+      const st = { E: [], R: [], M: [], V: [] }; const res = build(st, null); if (invStop({ E: [], R: [], M: [], V: [] }, st)) return;
+      /* 26 §8-1 · W-7: the area starts empty (v1 rev 0) so the batch has a ‘가져오기 직전’ point; the area remembers which batch made it and its info then — 새 영역 가져오기 취소 checks both */
+      const desc = `엑셀 ‘${FILE}’에서 가져옴`, id = addArea(nm, { E: [], R: [], M: [], V: [] }, { desc }); if (!getAllModels()[id]) { toast('저장하지 못했습니다(브라우저 저장 공간 등) — 업무 영역을 만들지 않았습니다', 'danger'); return; }
+      const imp = impStart(id, 1); impTag(st, res, imp); const m0 = getModel(id); setModel(id, Object.assign({}, m0, { imported: { imp, kind: 'excel', name: m0.name, desc: m0.desc || '', owner: m0.owner || '' } }));
+      if (setModelData(id, 1, Object.assign(st, { rev: 1 }), { full: 1 }) === false || !getModelData(id, 1)) { dropArea(id); toast('저장하지 못했습니다(브라우저 저장 공간 등) — 업무 영역을 만들지 않았습니다', 'danger'); return; }
+      impDone(id, 1, imp, res); UNDO = { area: id, isNew: true, rev: 1, ver: 1, imp }; done(id, res); return; }
     if (lockWhy(d.area)) { show(2); $('xi-area-e').textContent = `이 업무 영역은 지금 올릴 수 없습니다(${lockWhy(d.area)})`; return; }
-    { const sig0 = planSig(); preview(xt); const c = counts(); if (c.e || !c.ok) return; if (planSig() !== sig0) { xt = 'plan'; drawTabs(); toast('그사이 모델이 바뀌어 추가 · 제외 대상이나 부모 연결이 달라졌습니다 — 바뀐 추가 계획을 확인한 뒤 다시 누르세요', 'info'); setTimeout(() => $('xt-plan').focus(), 0); return; } }   // M-4 · R2-07: the plan the user saw is judged again at the moment of adding
-    const ver = getModel(d.area).ver, st = modelOf(d.area, ver), before = JSON.parse(JSON.stringify(st)); const res = build(st); if (invStop(before, st)) return; const rev = (st.rev || 0) + 1;
-    if (setModelData(d.area, ver, Object.assign(st, { rev })) === false) { toast('저장하지 못했습니다 — 가져오지 않았습니다', 'danger'); return; }
-    UNDO = { area: d.area, isNew: false, ver, rev, before }; done(d.area, res);
+    { const sig0 = planSig(), pin0 = PRE && PRE.pin; preview(xt); const c = counts(); if (c.stop || !c.ok) return;
+      if (!samePin(pin0, PRE.pin)) { xt = 'plan'; drawTabs(); toast('그사이 이 업무 영역의 작업 버전이나 저장본이 바뀌어(다른 탭 · 동료) 다시 검사했습니다 — 바뀐 추가 계획을 확인한 뒤 다시 누르세요', 'info'); setTimeout(() => $('xt-plan').focus(), 0); return; }   // WR-09: the version · revision the preview was made on
+      if (planSig() !== sig0) { xt = 'plan'; drawTabs(); toast('그사이 모델이 바뀌어 추가 · 제외 · 되살릴 대상이나 부모 연결이 달라졌습니다 — 바뀐 추가 계획을 확인한 뒤 다시 누르세요', 'info'); setTimeout(() => $('xt-plan').focus(), 0); return; } }   // M-4 · R2-07: the plan the user saw is judged again at the moment of adding
+    /* 02-contract §3: the copy carries its 지운 항목 (del: 1) so a deleted table can come back with its id; saved as it is ({ full: 1 }) */
+    const ver = PRE.pin.ver; { const w = writeWhy(d.area, ver); if (w || !samePin(PRE.pin, pinOf(d.area))) { show(2); $('xi-area-e').textContent = `이 업무 영역은 지금 올릴 수 없습니다(${w || '작업 버전 · 저장본이 바뀜 — 다시 검사하세요'})`; return; } }   // WR-09: written only to the pinned version
+    const src = getModelData(d.area, ver, { del: 1 }) || modelOf(d.area, ver), st = JSON.parse(JSON.stringify(src)), before = JSON.parse(JSON.stringify(st));
+    const res = build(st, d.area); if (invStop(before, st)) return; const imp = impStart(d.area, ver); impTag(st, res, imp); const rev = (st.rev || 0) + 1;
+    if (setModelData(d.area, ver, Object.assign(st, { rev }), { full: 1 }) === false) { toast('저장하지 못했습니다 — 가져오지 않았습니다', 'danger'); return; }
+    impDone(d.area, ver, imp, res); UNDO = { area: d.area, isNew: false, ver, rev, before, imp }; done(d.area, res);
   };
-  let IMP = '';   // F-12: this import's record id
+  let IMP = '';   // F-12: this import's record id (= the batch id)
   function done(area, res) {
     const m = getModel(area), mode = UNDO.isNew ? '새 업무 영역' : '추가만', W = PRE.iss.filter(x => x.lv === 'warn').length;
-    { const ts = [...PRE.T.values()].filter(t => t.ok); IMP = nid('imp'); dbmStore.set('dbm-import-last', JSON.stringify({ id: IMP, at: nowStr(), src: 'excel', area, dst: UNDO.isNew ? 'new' : 'cur', tables: ts.length, cols: ts.reduce((n, t) => n + t.cols.length, 0), warn: PRE.iss.filter(x => x.lv === 'warn').length })); }   // A-1
-    pushAudit({ act: '모델 엑셀 가져오기', target: `${m.name} (${area})`, why: `${FILE} · ${mode} · 테이블 ${res.added}${res.skip.length ? ` · 추가 안 함 ${res.skip.length}` : ''}${res.out.length ? ` · 오류 · 중복 제외 ${res.out.length}` : ''} · 관계 ${res.made}${res.refs ? ` · 참조 엔터티 ${res.refs}` : ''}${res.cand ? ` · FK 후보 ${res.cand}` : ''}${W ? ` · 경고 ${W}` : ''}` });
+    { const ts = [...PRE.T.values()].filter(t => t.ok); IMP = UNDO.imp || nid('imp'); dbmStore.set('dbm-import-last', JSON.stringify({ id: IMP, at: nowStr(), src: 'excel', area, dst: UNDO.isNew ? 'new' : 'cur', tables: ts.length, cols: ts.reduce((n, t) => n + t.cols.length, 0), warn: PRE.iss.filter(x => x.lv === 'warn').length })); }   // A-1
+    pushAudit({ act: '모델 엑셀 가져오기', target: `${m.name} (${area})`, why: `${FILE} · ${mode} · 테이블 ${res.added}${res.revived.length ? ` · 되살림 ${res.revived.length}` : ''}${res.skip.length ? ` · 건너뜀 ${res.skip.length}` : ''}${res.out.length ? ` · 오류 · 중복 제외 ${res.out.length}` : ''} · 관계 ${res.made}${res.refs ? ` · 참조 엔터티 ${res.refs}` : ''}${res.cand ? ` · FK 후보 ${res.cand}` : ''}${W ? ` · 경고 ${W}` : ''}` });
     show(4, true);
+    const st = getModelData(area, UNDO.ver) || { E: [] }, made = res.ents.map(id => (st.E || []).find(e => e && e.id === id)).filter(e => e && !e.ref);
     $('xi-done').innerHTML = `<div class="xi-card"><h2 class="xi-h u-fs-16 u-mt-0" id="xi-done-t" tabindex="-1">가져왔습니다 — ${esc(m.name)} v${m.ver} 작업 중</h2>
-      <ul class="caption u-m-0 u-lh-22 xi-ul"><li>${mode} · 테이블 ${res.added}개 추가${res.skip.length ? ` · 이미 있어 추가 안 함 ${res.skip.length}(${res.skip.map(esc).join(', ')})` : ''}${res.out.length ? ` · 오류 · 중복으로 빠짐 ${res.out.length}(${res.out.map(esc).join(', ')})` : ''} · 만든 관계 ${res.made}${res.link ? `(기존 부모 연결 ${res.link})` : ''}${res.refs ? ` · 다른 영역 참조 엔터티 ${res.refs}` : ''} · ‘가져온 테이블’ 보기</li>${res.cand ? `<li class="u-warning">관계 없는 FK 후보 컬럼 ${res.cand}개 — 모델 검증에서 다시 보고 ERD에서 관계를 맺으세요</li>` : ''}${W ? `<li>경고 ${W}건 — 가져온 뒤 모델 검증에서 다시 봅니다</li>` : ''}<li>관계명은 비어 있습니다 — ERD 관계 패널에서 명사로 입력하세요(소속 · 담당)</li></ul>
-      <div class="caption u-mt-12">다음 순서: <b class="u-success">모델 등록 ✓</b> → <b>표준 입히기</b> → 남은 용어(용어 자동분석) → 검증 · 신청</div>
-      <div class="flex u-gap-8 u-mt-16"><a class="btn primary" href="standardize.html?area=${area}&from=import&imp=${encodeURIComponent(IMP)}">표준 맞추기</a><a class="btn" href="model.html?area=${area}">모델 열기</a><span class="grow"></span><button class="btn" id="xi-undo">가져오기 취소</button></div>
-      <div class="caption muted u-mt-8" id="xi-undo-t">가져올 때 부모가 위, 자식이 아래로 자동 배치했습니다. [가져오기 취소]는 이 화면에서 한 번, 다른 편집 전에만 됩니다.</div></div>`;
+      <ul class="caption u-m-0 u-lh-22 xi-ul"><li>${mode} · 테이블 ${res.added}개 추가${res.revived.length ? `(그중 원래 엔터티로 되살림 ${res.revived.length}: ${res.revived.map(esc).join(', ')})` : ''}${res.skip.length ? ` · 이미 있어 건너뜀 ${res.skip.length}(${res.skip.map(esc).join(', ')})` : ''}${res.out.length ? ` · 막혀서 뺀 테이블 ${res.out.length}(${res.out.map(esc).join(', ')}) — 고친 파일을 이 영역에 다시 올리면 남은 것만 더합니다` : ''} · 만든 관계 ${res.made}${res.link ? `(기존 부모 연결 ${res.link})` : ''}${res.refs ? ` · 다른 영역 참조 엔터티 ${res.refs}` : ''} · ‘가져온 테이블’ 보기</li>${res.cand ? `<li class="u-warning">관계 없는 FK 후보 컬럼 ${res.cand}개 — 모델 검증에서 다시 보고 ERD에서 관계를 맺으세요</li>` : ''}${W ? `<li>경고 ${W}건 — 가져온 뒤 모델 검증에서 다시 봅니다</li>` : ''}<li>관계명은 비어 있습니다 — ERD 관계 패널에서 명사로 입력하세요(소속 · 담당)</li></ul>
+      ${made.length ? `<details class="u-mt-8" data-live><summary class="caption">만든 엔터티 ${made.length}개</summary><ul class="caption xi-ul u-mt-4 u-mb-0 u-lh-22">${made.map(e => `<li>${esc(e.n)} <span class="mono">${esc(e.p)}</span> — <a href="model.html?area=${encodeURIComponent(area)}&focus=${encodeURIComponent(e.id)}">모델에서 보기</a></li>`).join('')}</ul></details>` : ''}
+      <div class="caption u-mt-12" data-live>다음 순서: <b class="u-success">모델 등록 ✓</b> → <b>표준 입히기</b> → 남은 용어(용어 자동분석) → 검증 · 신청</div>
+      <div class="flex u-gap-8 u-mt-16"><a class="btn primary" data-live href="standardize.html?area=${area}&from=import&imp=${encodeURIComponent(IMP)}">표준 맞추기</a><a class="btn" data-live href="model.html?area=${area}">모델 열기</a><span class="grow"></span>${canRole ? '<button class="btn" id="xi-undo">가져오기 취소</button>' : ''}</div>
+      <div class="caption muted u-mt-8" id="xi-undo-t">가져올 때 부모가 위, 자식이 아래로 자동 배치했습니다. ${HAS_IMP ? '[가져오기 취소]는 이 버전을 확정 신청하기 전이면 언제든 됩니다 — 다른 편집 뒤에도, 이 화면을 떠났다 돌아와도 아래 가져오기 이력에서 할 수 있습니다.' : '[가져오기 취소]는 이 화면에서 한 번, 다른 편집 전에만 됩니다.'}</div></div>
+      <div class="xi-card u-mt-16" id="xi-done-hist"></div>`;
     setTimeout(() => $('xi-done-t').focus(), 0);
+    const hist = () => { if (HAS_IMP) IH.render($('xi-done-hist'), area, { fixed: true }); else $('xi-done-hist').hidden = true; };
+    hist();
+    if (!$('xi-undo')) return;
+    const areaGone = () => { const mm = getAllModels()[area] || {}; $('xi-done-t').textContent = `가져오기를 취소했습니다 — 업무 영역 ‘${m.name}’은(는) 삭제됨(30일 보관)`; $('xi-done').querySelectorAll('[data-live]').forEach(n => n.remove());   // UX2-03: the area is gone — no 표준 맞추기 · 모델 열기 into it
+      const u = $('xi-undo'); if (u) { u.disabled = false; u.textContent = '이미 취소함'; u.classList.add('disabled'); u.setAttribute('aria-disabled', 'true'); u.setAttribute('aria-describedby', 'xi-undo-t'); u.onclick = () => toast('이 가져오기는 이미 영역째 취소했습니다', 'info'); }
+      $('xi-undo-t').innerHTML = `<b>업무 영역 ‘${esc(m.name)}’을(를) 삭제됨(30일 보관)으로 옮겼습니다.</b> ${mm.purgeAt ? `${esc(mm.purgeAt)}까지 ` : ''}Admin이 시스템 화면 보관함에서 되살릴 수 있고, 그 뒤 자동으로 영구 삭제됩니다.`; setTimeout(() => $('xi-done-t').focus(), 0); };
+    if (HAS_IMP) { $('xi-undo').onclick = () => IH.open(area, IMP, $('xi-undo'), r => { hist(); if (r && r.area) { areaGone(); } else if (r) { if (!importOpen(area, UNDO.ver).some(b => b.id === IMP)) $('xi-undo').disabled = true; $('xi-undo-t').innerHTML = `<b>가져오기를 취소했습니다</b> — 엔터티 ${r.n.E}개를 지운 항목으로 옮겼습니다${r.kept.length ? `(남긴 항목 ${r.kept.length})` : ''}. 모델의 ‘지운 항목’에서 같은 id로 되살릴 수 있습니다.`; } }); return; }
+    /* fallback (공용 가져오기 함수가 없을 때): the old one-time undo — same version · revision only */
     $('xi-undo').onclick = () => {
-      if (liveRoleChanged() || !liveCanEdit(area) || modelLock(area).state !== 'edit' || getDocs().some(d => d.area === area && ['da', 'final'].includes(d.step))) { $('xi-undo').disabled = true; $('xi-undo-t').innerHTML = '<b class="u-danger">권한 · 결재 상태가 바뀌어 되돌릴 수 없습니다(편집 권한 회수 · 확정 신청 · 잠금) — 모델에서 직접 고치세요.</b>'; return; }   /* R-26: re-checked at cancel time */
+      if (liveRoleChanged() || offWhy(area) || !liveCanEdit(area) || modelLock(area).state !== 'edit' || getDocs().some(d => d.area === area && ['da', 'final'].includes(d.step))) { $('xi-undo').disabled = true; $('xi-undo-t').innerHTML = '<b class="u-danger">권한 · 결재 상태가 바뀌어 되돌릴 수 없습니다(편집 권한 회수 · 확정 신청 · 잠금) — 모델에서 직접 고치세요.</b>'; return; }   /* R-26: re-checked at cancel time */
       const cur = getModelData(area, UNDO.ver); if (!cur || (cur.rev || 0) !== UNDO.rev || getModel(area).ver !== UNDO.ver) { $('xi-undo').disabled = true; $('xi-undo-t').innerHTML = '<b class="u-danger">가져온 뒤 다른 편집이 있어 되돌릴 수 없습니다 — 모델에서 직접 고치세요.</b>'; return; }
       if (!$('xi-undo').dataset.armed) { $('xi-undo').dataset.armed = '1'; $('xi-undo').textContent = '취소 확인'; $('xi-undo-t').innerHTML = `<b class="u-danger">한 번 더 누르면 ${UNDO.isNew ? `업무 영역 ‘${esc(m.name)}’을(를) 지웁니다` : '가져오기 전 상태로 돌립니다'}.</b>`; return; }
       let ok;
-      if (UNDO.isNew) { const all = JSON.parse(dbmStore.get('dbm-model', '{}')); delete all[area]; dbmStore.set('dbm-model', JSON.stringify(all)); try { localStorage.removeItem(`dbm-mdata-${area}-v1`); localStorage.removeItem('dbm-area-seed-' + area); } catch (e) {} ok = !getAllModels()[area]; }
-      else ok = setModelData(area, UNDO.ver, Object.assign(UNDO.before, { rev: UNDO.rev + 1 })) !== false;
+      if (UNDO.isNew) { dropArea(area); ok = !getAllModels()[area]; }
+      else ok = setModelData(area, UNDO.ver, Object.assign(UNDO.before, { rev: UNDO.rev + 1 }), { full: 1 }) !== false;
       if (!ok) { toast('되돌리지 못했습니다 — 모델에서 직접 고치세요', 'danger'); return; }
       pushAudit({ act: '모델 엑셀 가져오기 취소', target: `${m.name} (${area})`, why: FILE }); toast('가져오기를 취소했습니다 — 가져오기 전 상태로 돌렸습니다', 'info'); UNDO = null; RAW = null; PRE = null; show(1); };
   }
 
+  /* ---- 가져오기 이력 · 묶음 단위 취소 (26 §8-1 · 02-contract §4 · W-1 · W-7) — import.html has the same block ---- */
+  const canRole = can('model.edit', { system: SYS.code });   // R-17: no role → no undo buttons; a role blocked right now → dimmed + reason
+  const KIND = { excel: '모델 엑셀', ddl: 'DDL' };
+  const undoWhy = (area, ver) => { if (liveRoleChanged()) return '다른 탭에서 사용자가 바뀌었습니다 — 새로고침한 뒤 하세요'; const o = offWhy(area); if (o) return o === '업무 영역 없음' ? '업무 영역을 찾지 못했습니다 — 새로고침한 뒤 하세요' : `이 업무 영역은 ${o} 상태라 가져오기를 취소할 수 없습니다 — Admin이 시스템 화면 보관함에서 되살린 뒤 하세요`; const L = modelLock(area); if (L.state === 'review') return '결재 중에는 가져오기를 취소할 수 없습니다 — 신청을 회수한 뒤 하세요'; if (L.state === 'confirmed' || getModel(area).ver !== ver) return '확정된 버전의 가져오기는 취소할 수 없습니다 — 다음 작업 버전에서 지우세요'; if (!liveCanEdit(area)) return '이 업무 영역을 편집할 권한이 없습니다'; return ''; };
+  /* W-7 · W-6: 새 영역 가져오기 취소 = the area goes to ‘삭제됨(30일 보관)’ (system.html shape: off · del · offAt · offBy · offWhy · purgeAt) — only while nothing else happened to it */
+  const HOLD = 30, DAY = 864e5, ymd = d => `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`, purgeDay = () => ymd(new Date(new Date(isoToday()).getTime() + HOLD * DAY));
+  const newAreaWhy = (area, b) => { const m = getAllModels()[area]; if (!m || !m.imported || m.imported.imp !== b.id) return null;   // null = not the import that made this area
+    if (b.undone) return '이 가져오기의 항목을 이미 취소했습니다';
+    if (b.by && b.by !== ME.id && !can('area.manage')) return `이 영역을 가져온 ${uNm(b.by)}만 영역째 취소할 수 있습니다`;
+    let u = null; try { u = areaUse(area); } catch (e) { u = null; }
+    if (modelLock(area).state !== 'edit' || (u && (u.review || u.confirmed || u.docs))) return '결재 · 확정 이력이 있습니다';
+    if (u && u.refBy && u.refBy.length) return `다른 업무 영역(${u.refs.join(', ')})이 이 영역을 참조합니다`;
+    const I = m.imported; if (m.name !== I.name || (m.desc || '') !== (I.desc || '') || (m.owner || '') !== (I.owner || '')) return '가져온 뒤 영역 정보(이름 · 설명 · 담당)가 바뀌었습니다';
+    const d = getModelData(area, m.ver); if (!d || (d.rev || 0) !== (b.baseRev || 0)) return '가져온 뒤 다른 편집이 있습니다';
+    return ''; };
+  const holdArea = (area, b) => { const all = getAllModels(), m = all[area]; if (!m || m.off) return false; Object.assign(m, { off: true, del: true, offAt: nowStr(), offBy: ME.name, offWhy: `가져오기 취소 · ${b.file || b.id}`, purgeAt: purgeDay() }); setModel(area, m); return !!(getAllModels()[area] || {}).del; };
+  const IH = (() => {
+    /* a table imported again (W-3) belongs to the newer batch (its imp) — an older batch neither counts nor removes it */
+    const own = (d, b) => (d.E || []).filter(e => e && !isDel(e) && e.imp === b.id && (b.ents || []).includes(e.id)).length;
+    const list = area => { const ver = getModel(area).ver, L = importLog(area, ver), d = getModelData(area, ver) || { E: [] }, open = new Map(importOpen(area, ver).map(b => [b.id, Object.assign({}, b, { left: own(d, b) })]).filter(([, b]) => b.left > 0)); return { ver, rows: L.concat([...open.values()].filter(b => !L.some(x => x.id === b.id))), open }; };
+    function render(box, area, opt) { if (!box) return; const o = opt || {}; box.hidden = false;
+      const areas = Object.keys(getModels()).filter(k => can('model.view', { area: k })); if (!area || !getAllModels()[area]) area = areas[0];
+      const head = `<div class="ih-head"><h3 class="card-t u-m-0">가져오기 이력</h3>${o.fixed || !areas.length ? `<span class="caption muted">${area && getAllModels()[area] ? `${esc(getModel(area).name)} · v${getModel(area).ver} 작업 버전` : ''}</span>` : `<label class="caption" for="ih-area">업무 영역</label><select class="input sm" id="ih-area">${areas.map(k => `<option value="${k}"${k === area ? ' selected' : ''}>${esc(getModel(k).name)} · v${getModel(k).ver}</option>`).join('')}</select>`}</div>`;
+      if (!area || !getAllModels()[area] || getAllModels()[area].off) { box.innerHTML = head + '<div class="caption muted">이 업무 영역은 보관 중입니다 — 시스템 화면 보관함에서 확인하세요</div>'; return; }
+      const { ver, rows, open } = list(area), why = undoWhy(area, ver);
+      box.innerHTML = head + (rows.length ? `<div class="caption muted u-mb-8">그 버전을 확정 신청하기 전이면 언제든, 다른 편집 뒤에도 묶음 단위로 취소할 수 있습니다. 취소한 항목은 모델의 ‘지운 항목’에서 되살립니다.</div>
+        <table class="tbl ih-tbl"><thead><tr><th>시각</th><th>종류</th><th>파일</th><th>가져온 사람</th><th class="num">테이블</th><th>상태</th><th></th></tr></thead><tbody>${rows.map((b, i) => { const op = open.get(b.id), st = b.undone ? (op ? `<span class="badge b-warning">일부 취소</span><div class="caption muted u-mt-4">남은 엔터티 ${op.left}</div>` : `<span class="badge">취소됨</span><div class="caption muted u-mt-4">${tm(b.undone.at)} ${esc(uNm(b.undone.by))}</div>`) : op ? '<span class="badge b-success">적용</span>' : '<span class="badge">남은 항목 없음</span>';
+          const out = Array.isArray(b.out) && b.out.length ? `<div class="caption muted u-mt-4">뺀 테이블 ${b.out.length}(${b.out.map(x => esc(x.p || x)).join(', ')})</div>` : '';
+          const act = !canRole || !op ? '' : why ? `<button class="btn sm disabled" data-ihu="${esc(b.id)}" aria-disabled="true" aria-describedby="ih-why-${i}">가져오기 취소</button><div class="caption muted u-mt-4" id="ih-why-${i}">${esc(why)}</div>` : `<button class="btn sm" data-ihu="${esc(b.id)}">가져오기 취소</button>`;
+          return `<tr><td class="mono caption">${b.at ? tm(b.at) : '—'}</td><td>${KIND[b.kind] || esc(b.kind)}</td><td>${esc(b.file) || '<span class="faint">기록 없음</span>'}${out}</td><td>${esc(b.byName || uNm(b.by))}</td><td class="num">${(b.ents || []).length}</td><td>${st}</td><td>${act}</td></tr>`; }).join('')}</tbody></table>` : `<div class="caption muted">이 영역 v${ver} 작업 버전의 가져오기 이력이 없습니다.</div>`);
+      if ($('ih-area')) $('ih-area').onchange = e => { render(box, e.target.value, o); setTimeout(() => { const s = $('ih-area'); if (s) s.focus(); }, 0); };
+      box.onclick = e => { const b = e.target.closest('[data-ihu]'); if (!b) return; if (b.getAttribute('aria-disabled') === 'true') { toast(why, 'info'); return; } open1(area, b.dataset.ihu, b, () => { render(box, area, o); if (o.after) o.after(); }); }; }
+    /* the undo dialog: rows from importPlan (가져온 그대로 = 고름 · 가져온 뒤 고침 · 묶음 밖 관계 = 남김 · 이미 없음), two clicks, compared with the latest copy right before applying */
+    function open1(area, id, opener, after) {
+      const ver = getModel(area).ver, mine = x => x && x.id === id && own(getModelData(area, ver) || { E: [] }, x) > 0; let b = importOpen(area, ver).find(mine); if (!b) { toast('취소할 가져오기를 찾지 못했습니다 — 이미 취소했거나 만든 항목이 남아 있지 않습니다', 'info'); if (after) after(); return; }
+      const ownFix = p => { const d = getModelData(area, ver) || { E: [] }; p.rows.forEach(r => { if (r.kind !== 'E' || r.state === 'gone') return; const e = (d.E || []).find(x => x && x.id === r.id); if (e && e.imp && e.imp !== id) Object.assign(r, { state: 'moved', why: '다시 가져와 더 나중 가져오기에 속함', pick: false }); }); p.pickIds = p.rows.filter(r => r.kind === 'E' && r.pick).map(r => r.id); return p; }, dead = r => r.state === 'gone' || r.state === 'moved';
+      let plan = ownFix(importPlan(getModelData(area, ver), b)), pick = new Set(plan.pickIds), armed = false, msg = '', msgBad = false;
+      const naWhy = newAreaWhy(area, b); let mode = naWhy === '' ? 'area' : 'items';
+      const sig = p => p.sig || JSON.stringify(p.rows.map(r => [r.key, r.state, r.why]));   // WR-02: the shared plan signature (importPlan(…).sig — every row's key · state · reason, the relations that go along included)
+      const replan = (p2, b2, why) => { const was = new Map(plan.rows.map(r => [r.id, r.state])); pick = new Set(p2.rows.filter(r => r.kind === 'E' && !dead(r) && (was.get(r.id) === r.state ? pick.has(r.id) : r.pick)).map(r => r.id)); plan = p2; if (b2) b = b2; armed = false; say(why || '그사이 모델이 바뀌어 목록을 다시 만들었습니다 — 바뀐 항목을 확인한 뒤 다시 누르세요', true); draw(); };
+      const who = (() => eid => { let W = {}; try { W = typeof window.itemWho === 'function' ? itemWho(area, ver) || {} : {}; } catch (e) { W = {}; } { let best = null; Object.entries(W).forEach(([k, v]) => { if ((k === 'E:' + eid || k.startsWith('A:' + eid + ':')) && Array.isArray(v) && (!best || v[1] > best[1])) best = v; }); return best; }; })();
+      const ov = document.createElement('div'); ov.className = 'overlay open'; ov.setAttribute('role', 'dialog'); ov.setAttribute('aria-modal', 'true'); ov.setAttribute('aria-labelledby', 'iu-t'); ov._opener = opener;
+      const close = () => { ov.remove(); if (opener && opener.isConnected) opener.focus(); };
+      const BADGE = { same: '<span class="badge">가져온 그대로</span>', edited: '<span class="badge b-warning">가져온 뒤 고침</span>', linked: '<span class="badge b-info">묶음 밖 관계가 가리킴</span>', gone: '<span class="badge">이미 없음</span>', moved: '<span class="badge">다시 가져옴</span>' };
+      const draw = focusId => { const E = plan.rows.filter(r => r.kind === 'E'), Rr = plan.rows.filter(r => r.kind === 'R' && r.state !== 'gone'), live = E.filter(r => !dead(r));
+        const goes = Rr.filter(r => (r.ends || []).some(x => pick.has(x))).length, edN = live.filter(r => r.state === 'edited').length, keepN = live.filter(r => !pick.has(r.id)).length, goneN = E.length - live.length, m = getModel(area), w0 = undoWhy(area, ver);
+        const areaBox = naWhy === null ? '' : `<fieldset class="iu-opt"><legend class="caption"><b>새 업무 영역 ‘${esc(m.name)}’을(를) 만든 가져오기입니다</b></legend>
+          <label class="flex caption"><input type="radio" name="iu-mode" value="area"${mode === 'area' ? ' checked' : ''}${naWhy ? ' disabled aria-describedby="iu-area-why"' : ''}> 영역째 취소 — 업무 영역을 ‘삭제됨(30일 보관)’으로 옮깁니다</label>
+          ${naWhy ? `<div class="caption u-danger u-mt-4" id="iu-area-why">지금은 영역째 취소할 수 없습니다 — ${esc(naWhy)}. 가져온 항목만 지운 뒤, 영역 정리는 <a href="system.html?system=${encodeURIComponent(m.system || SYS.code)}&area=${encodeURIComponent(area)}&act=off">Admin에게 삭제 요청</a>하세요.</div>` : ''}
+          <label class="flex caption u-mt-4"><input type="radio" name="iu-mode" value="items"${mode === 'items' ? ' checked' : ''}> 가져온 항목만 지운 항목으로 옮기기(영역은 남김)</label></fieldset>`;
+        const body = mode === 'area' ? `<p class="caption u-mt-0">업무 영역 ‘${esc(m.name)}’을(를) 엔터티 ${live.length}개와 함께 ‘삭제됨(30일 보관)’으로 옮깁니다. <b>${purgeDay()}</b>까지 Admin이 시스템 화면 보관함에서 되살릴 수 있고, 그 뒤 자동으로 영구 삭제됩니다.</p>`
+          : `<p class="caption u-mt-0" id="iu-sum">지울 것 <b>${pick.size}</b> · 가져온 뒤 고친 항목 <b>${edN}</b>(기본 남김) · 남길 것 <b>${keepN}</b> · 함께 지워지는 관계 <b>${goes}</b>${goneN ? ` · 이미 없음 · 다시 가져옴 ${goneN}` : ''}</p>
+            <div class="iu-wrap"><table class="tbl iu-tbl u-m-0"><thead><tr><th><span class="sr-only">지우기</span></th><th>엔터티</th><th>상태</th><th>근거</th></tr></thead><tbody>${E.map(r => { const w = r.state === 'edited' ? who(r.id) : null;
+              return `<tr><td>${dead(r) ? '' : `<input type="checkbox" data-iu="${esc(r.id)}"${pick.has(r.id) ? ' checked' : ''} aria-label="${esc(r.name)} 지우기">`}</td><td><b>${esc(r.name)}</b></td><td>${BADGE[r.state] || ''}</td><td class="caption">${r.state === 'same' ? '' : esc(r.why)}${w ? `<div class="muted">고친 사람 ${esc(uNm(w[0]))} · ${tm(w[1])}</div>` : ''}</td></tr>`; }).join('')}</tbody></table></div>
+            <div class="caption muted u-mt-8">가져온 엔터티끼리의 관계와 기존 부모에 이은 관계는 엔터티와 함께 지워집니다. 연결한 기존 부모 · 다른 사람이 만든 항목은 대상이 아닙니다. 바로 앞 시점이 자동으로 남고, 취소한 항목은 모델의 ‘지운 항목’에서 같은 id로 되살릴 수 있습니다.</div>`;
+        const okWhy = w0 || (mode === 'items' && !pick.size ? '지울 엔터티를 하나 이상 고르세요' : '');
+        ov.innerHTML = `<div class="modal wide"><div class="m-head"><h3 id="iu-t">가져오기 취소 — ${b.at ? tm(b.at) : ''} · ${esc(b.file || KIND[b.kind] || '')}</h3></div><div class="m-body">${areaBox}${body}
+          <div class="caption u-mt-8 ${msgBad ? 'u-danger' : ''}" id="iu-msg" role="status">${esc(msg)}</div>${okWhy ? `<div class="caption muted u-mt-4" id="iu-ok-why">${esc(okWhy)}</div>` : ''}</div>
+          <div class="m-foot"><button class="btn" id="iu-no">닫기</button><span class="grow"></span><button class="btn danger${okWhy ? ' disabled' : ''}" id="iu-ok"${okWhy ? ' aria-disabled="true" aria-describedby="iu-ok-why"' : ''}>${armed ? '한 번 더 눌러 취소' : mode === 'area' ? '영역째 가져오기 취소' : '가져오기 취소'}</button></div></div>`;
+        ov.querySelector('#iu-no').onclick = close;
+        ov.querySelectorAll('[name=iu-mode]').forEach(r => r.onchange = () => { mode = r.value; armed = false; msg = ''; draw('[name=iu-mode]:checked'); });
+        ov.querySelectorAll('[data-iu]').forEach(c => c.onchange = () => { if (c.checked) pick.add(c.dataset.iu); else pick.delete(c.dataset.iu); armed = false; msg = ''; draw(`[data-iu="${c.dataset.iu}"]`); });
+        ov.querySelector('#iu-ok').onclick = go;
+        setTimeout(() => { const f = (focusId && ov.querySelector(focusId)) || ov.querySelector('#iu-ok'); if (f) f.focus(); }, 0); };
+      const say = (t, bad) => { msg = t; msgBad = !!bad; };
+      function go() {
+        const w = undoWhy(area, ver); if (w) { say(w, true); armed = false; draw(); return; }
+        if (mode === 'area') { const w2 = newAreaWhy(area, b); if (w2) { say(`영역째 취소할 수 없게 됐습니다 — ${w2}`, true); mode = 'items'; armed = false; draw(); return; }
+          if (!armed) { armed = true; say(`한 번 더 누르면 업무 영역 ‘${getModel(area).name}’을(를) 삭제됨(30일 보관)으로 옮깁니다`); draw(); return; }
+          const m = getModel(area), n = (getModelData(area, ver) || { E: [] }).E.filter(e => e && !e.ref).length; if (!holdArea(area, b)) { say('보관하지 못했습니다 — 새로고침한 뒤 다시 하세요', true); armed = false; draw(); return; }
+          pushAudit({ act: b.kind === 'ddl' ? 'DDL 가져오기 취소' : '모델 엑셀 가져오기 취소', target: `${m.name} (${area})`, why: `${b.file || b.id} · 새 영역째 취소` });
+          pushAudit({ act: '업무 영역 삭제(30일 보관)', target: `${m.name} (${area})`, why: `새 영역 가져오기 취소 · 엔터티 ${n}개와 함께 보관 · ${getAllModels()[area].purgeAt} 자동 영구 삭제` });
+          close(); toast(`업무 영역 ‘${m.name}’을(를) 삭제됨(30일 보관)으로 옮겼습니다 — ${getAllModels()[area].purgeAt}까지 Admin이 되살릴 수 있습니다`, 'info'); if (after) after({ area: true }); return; }
+        if (!pick.size) return;
+        const b2 = importOpen(area, ver).find(mine); if (!b2) { close(); toast('그사이 이 가져오기가 취소됐거나 만든 항목이 남아 있지 않습니다', 'info'); if (after) after(); return; }
+        const p2 = ownFix(importPlan(getModelData(area, ver), b2));   // 26 §8-1: compared with the latest copy right before applying — a changed list is shown and stops
+        if (sig(p2) !== sig(plan)) { replan(p2, b2); return; }
+        if (!armed) { armed = true; say(`한 번 더 누르면 엔터티 ${pick.size}개와 닿은 관계를 지운 항목으로 옮깁니다`); draw(); return; }
+        let r = null; try { r = importUndoSave(area, ver, id, [...pick], { planSig: plan.sig }); } catch (e) { r = { ok: false, why: '취소하지 못했습니다 — 새로고침한 뒤 다시 하세요' }; }   // WR-02: the shared function compares the plan shown with the latest copy's and changes nothing when they differ
+        if (r && r.stale && r.plan) { replan(ownFix(r.plan), null, r.why); return; }
+        if (!r || !r.ok) { say((r && r.why) || '취소하지 못했습니다', true); armed = false; draw(); return; }
+        pushAudit({ act: b.kind === 'ddl' ? 'DDL 가져오기 취소' : '모델 엑셀 가져오기 취소', target: `${getModel(area).name} (${area})`, why: `${b.file || id} · 엔터티 ${r.n.E} · 관계 ${r.n.R}${r.kept && r.kept.length ? ` · 남김 ${r.kept.length}` : ''}` });
+        close(); toast(`가져오기를 취소했습니다 — 엔터티 ${r.n.E}개를 지운 항목으로 옮겼습니다${r.kept && r.kept.length ? ` · 남긴 항목 ${r.kept.length}` : ''}`, 'info'); if (after) after(r); }
+      ov.addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); close(); } });
+      document.body.appendChild(ov); draw(); }
+    return { render, open: open1 };
+  })();
+  const histArea = () => FROM || Object.keys(getModels()).find(k => { try { return importLog(k, getModel(k).ver).length; } catch (e) { return false; } }) || '';
+  if (HAS_IMP) IH.render($('xi-hist'), histArea());
   /* ---- ① load ---- */
-  const loadSheets = (name, sheets) => { ferr(''); RAW = fromSheets(sheets); FILE = name; TAKE.clear();
+  const loadSheets = (name, sheets) => { if (SYS_OFF) { toast(SYS_OFF, 'danger'); return; } ferr(''); RAW = fromSheets(sheets); FILE = name; TAKE.clear(); REV.clear(); SKIPBAD = false;
     if (!$('xi-new').value || $('xi-new').dataset.auto) { $('xi-new').value = q.get('name') || name.replace(/\.xlsx$/i, '').replace(/[_-]?(양식|검사결과).*$/, '').slice(0, 40) || '엑셀 가져오기'; $('xi-new').dataset.auto = '1'; }
     $('xi-file-nm2').textContent = `— ${name}`; show(2); };
-  const readFile = f => { if (!f) return; ferr('');
+  const readFile = f => { if (!f) return; if (SYS_OFF) { toast(SYS_OFF, 'danger'); return; } ferr('');
     if (!/\.xlsx$/i.test(f.name)) { ferr(`‘${f.name}’ — .xlsx 파일만 올릴 수 있습니다. 엑셀에서 ‘Excel 통합 문서(*.xlsx)’로 저장하세요`); return; }
     if (f.size > 10 * 1024 * 1024) { ferr(`‘${f.name}’ — 10MB를 넘습니다. 불필요한 시트를 지워 주세요`); return; }
     if (!XL) { ferr('엑셀 라이브러리를 불러오지 못했습니다 — 네트워크를 확인하거나 예시로 시험하세요'); return; }
@@ -540,12 +795,12 @@ window.pageInit = function () {
   /* ---- result file: every sheet as it was, '검사 결과' added at the end of each data sheet, plus '검사 요약' (skipped on re-upload) — Z-10 ---- */
   $('xi-errx').onclick = () => {
     if (!XL) { toast('엑셀 라이브러리를 불러오지 못했습니다 — 문제 탭의 위치를 보고 고치세요', 'danger'); return; }
-    const by = {}; PRE.iss.forEach(x => { const k = x.sheet + '|' + x.row; (by[k] = by[k] || []).push(`${{ err: '[오류]', skip: '[추가 안 함]', warn: '[경고]' }[x.lv]} ${x.col ? x.col + ': ' : ''}${x.msg}`); });
+    const by = {}; PRE.iss.forEach(x => { const k = x.sheet + '|' + x.row; (by[k] = by[k] || []).push(`${{ err: '[오류]', skip: '[건너뜀]', warn: '[경고]' }[x.lv]} ${x.col ? x.col + ': ' : ''}${x.msg}`); });
     const wb = XL.utils.book_new();
     RAW.sheets.forEach(sh => { if (sh.name === '검사 요약') return; const aoa = sh.aoa.map(r => r.slice());
       if (sh.data || by[sh.name + '|1']) { const w = Math.max(...aoa.map(r => r.length)); aoa.forEach((r, i) => { while (r.length < w) r.push(''); r.push(i === 0 ? '검사 결과' + (by[sh.name + '|1'] ? ' — ' + by[sh.name + '|1'].join(' / ') : '') : (by[sh.name + '|' + (i + 1)] || []).join(' / ')); }); }
       XL.utils.book_append_sheet(wb, XL.utils.aoa_to_sheet(aoa), sh.name.slice(0, 31)); });
-    XL.utils.book_append_sheet(wb, XL.utils.aoa_to_sheet([['구분', '시트', '행', '열', '내용']].concat(PRE.iss.map(x => [{ err: '오류', skip: '추가 안 함', warn: '경고' }[x.lv], x.sheet, x.row, x.col, x.msg]))), '검사 요약');
+    XL.utils.book_append_sheet(wb, XL.utils.aoa_to_sheet([['구분', '시트', '행', '열', '내용']].concat(PRE.iss.map(x => [{ err: '오류', skip: '건너뜀', warn: '경고' }[x.lv], x.sheet, x.row, x.col, x.msg]))), '검사 요약');
     XL.writeFile(wb, FILE.replace(/\.xlsx$/i, '').replace(/_검사결과$/, '') + '_검사결과.xlsx'); toast('각 시트 끝에 ‘검사 결과’ 열을 붙인 파일을 내려받았습니다 — 고친 뒤 [다른 파일 올리기](검사 결과 열 · 요약 시트는 무시합니다)', 'success');
   };
   $('xi-again').onclick = () => { RAW = null; PRE = null; show(1); setTimeout(() => $('xi-drop').focus(), 0); };

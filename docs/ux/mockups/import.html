@@ -11,6 +11,15 @@
 <style>
   /* fixed widths live in the page style, not inline (17 §6.2) */
   #dst-area { width:220px; } #newname-f { max-width:360px; }
+  /* 반복 작업 흐름(26 §8-4): 되살리기 선택 · 파일과 다른 점 · 완료 화면 · 가져오기 이력 — import-excel.html과 같은 모양 */
+  .xi-card { border:1px solid var(--ds-gray-400); border-radius:var(--r-lg); padding:16px; background:var(--surface); }
+  .xi-ul { padding-left:16px; } .dd-done { max-width:1100px; } h2.xi-h:focus { outline:none; }
+  .xi-rv { border:0; margin:10px 0 0; padding:0; min-width:0; } .xi-rv legend { padding:0; font-size:13px; } .xi-rv label { margin-top:4px; }
+  .xi-diff { margin:6px 0 0; padding-left:16px; font-size:12px; color:var(--fg-2); line-height:20px; }
+  .ih-tbl td { vertical-align:top; } .ih-head { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:8px; } .ih-head select { max-width:260px; }
+  .iu-tbl { margin-top:8px; } .iu-wrap { max-height:320px; overflow:auto; border:1px solid var(--ds-gray-400); border-radius:var(--r-md); }
+  .iu-opt { border:0; margin:0 0 12px; padding:0; min-width:0; } .iu-opt legend { padding:0; margin-bottom:4px; }
+  #prev td { vertical-align:top; }
 </style>
 </head>
 <body data-page="model">
@@ -19,12 +28,12 @@
   <div class="page-header">
     <nav class="crumbs" aria-label="경로"><a href="system.html">요구사항관리</a><span class="sl" aria-hidden="true">/</span></nav>
     <h1>가져오기</h1>
-    
+
     <div class="actions">
       <span class="seg"><button id="src-xls" aria-pressed="false">엑셀 정의서</button><button class="on" aria-pressed="true">DDL</button></span>
     </div>
   </div>
-  <div class="page-body">
+  <div class="page-body" id="dd-body">
     <div class="main" style="flex:0 0 46%;border-right:1px solid var(--border)">
       <div class="toolbar"><b class="u-fs-14">DDL 붙여넣기 또는 파일</b><span class="grow"></span><button class="btn sm" id="pick-file">.sql 파일 선택</button><input type="file" id="sql-file" accept=".sql,.ddl,.txt,text/plain" hidden aria-label="DDL 파일 선택"><button class="btn sm ghost" id="ex-file">예시 불러오기</button><button class="btn sm" id="ex-bad">잘못된 예시</button><button class="btn sm primary" id="parse" data-busy>읽기</button></div>
       <div class="pad u-flex-1 u-flex u-col"><textarea class="input mono" id="ddl" style="flex:1;min-height:420px;font-size:12px;line-height:18px" placeholder="CREATE TABLE … 를 붙여넣으세요. 컬럼 뒤 주석(-- 한글명)을 논리명으로 씁니다." aria-label="DDL"></textarea>
@@ -33,17 +42,21 @@
     <div class="main">
       <div class="toolbar"><b class="u-fs-14">읽기 미리보기</b><span id="pstate"></span><span class="grow"></span><span class="caption muted" id="psum"></span></div>
       <div class="scroll">
-        <table class="tbl"><thead><tr><th>테이블</th><th>논리명</th><th class="num">컬럼</th><th>PK</th><th class="num">FK</th><th>점검</th></tr></thead><tbody id="prev"><tr class="er first"><td colspan="6" class="caption muted u-tc u-p-32">왼쪽에 DDL을 넣고 [파싱]을 누르세요</td></tr></tbody></table>
+        <table class="tbl"><thead><tr><th>테이블</th><th>논리명</th><th class="num">컬럼</th><th>PK</th><th class="num">FK</th><th>점검</th></tr></thead><tbody id="prev"><tr class="er first"><td colspan="6" class="caption muted u-tc u-p-32">왼쪽에 DDL을 넣고 [읽기]를 누르세요</td></tr></tbody></table>
         <div class="pad">
           <div class="field"><label>가져올 위치</label>
             <div class="flex"><label class="flex caption"><input type="radio" name="dst" value="new" checked> 새 업무 영역</label><label class="flex caption"><input type="radio" name="dst" value="cur"> 기존 업무 영역에 추가</label><select class="input" id="dst-area" aria-label="기존 업무 영역"></select></div></div>
           <div class="field" id="newname-f"><label for="newname">새 업무 영역 이름 *</label><input class="input" id="newname" value="현행 요구사항 DB"></div>
-          <div class="banner"><i data-ic=info></i><div>가져온 구조로 업무 영역(v1 작업 버전)을 만들고 <b>표준 맞추기</b>를 그 영역으로 엽니다. 이름·타입은 표준 맞추기에서 확인한 뒤에만 바뀝니다.</div></div>
+          <div class="banner" id="dd-mode"><i data-ic=info></i><div id="dd-mode-t"></div></div>
+          <div class="banner u-mt-12" id="dd-rev" hidden></div>
+          <div class="banner u-mt-12" id="dd-exist" hidden></div>
+          <div class="xi-card u-mt-16" id="dd-hist" hidden></div>
         </div>
       </div>
-      <div class="rp-foot u-bg"><span class="caption muted" id="foot-note"></span><span class="grow"></span><a class="btn" id="cancel" href="model.html">취소</a><button class="btn" id="go" data-busy disabled>가져오기</button></div>
+      <div class="rp-foot u-bg"><span class="caption muted" id="foot-note" role="status"></span><span class="grow"></span><a class="btn" id="cancel" href="model.html">취소</a><button class="btn" id="go" data-busy disabled>가져오기</button></div>
     </div>
   </div>
+  <div class="scroll" id="dd-done-wrap" hidden><div class="pad dd-done"><div id="dd-done"></div><div class="xi-card u-mt-16" id="dd-done-hist"></div></div></div>
 </div>
 </div>
 <script>
@@ -51,13 +64,14 @@ window.pageInit = function () {
   const $ = id => document.getElementById(id);
   const q = new URLSearchParams(location.search);
   const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);   // FC-02: what the DDL text says is text, never markup
+  const low = s => String(s || '').toLowerCase();
   // script-driven moves keep the review role (&audit=1&as=) like the shell does for plain links
   const go = u => { const as = q.has('audit') && q.get('as'); if (as && !/[?&]as=/.test(u)) u += (u.includes('?') ? '&' : '?') + 'audit=1&as=' + as; location.href = u; };
+  const SYS = curSys();
   // the area we came from (model ⋯ › 가져오기): the way back and the "add to existing" choice follow it
   const FROM = getModels()[q.get('area')] ? q.get('area') : null;
-  { const c = document.querySelector('.crumbs a'); if (c) c.textContent = curSys().name; }   // was a fixed ‘요구사항관리’
+  { const c = document.querySelector('.crumbs a'); if (c) { c.textContent = SYS.name; c.href = `system.html?system=${SYS.code}`; } }   // was a fixed ‘요구사항관리’
   if (FROM) $('cancel').setAttribute('href', `model.html?area=${FROM}`);
-  // the seg used to have a dead ‘엑셀 정의서’ button: say plainly it is not here yet and keep DDL selected
   $('src-xls').onclick = () => { location.href = 'import-excel.html' + (FROM ? `?area=${FROM}` : ''); };   /* 26: the Excel (table design) import lives on its own page */
   const SAMPLE = `CREATE TABLE RQMS.RQRM_D ( -- 요구사항내역
   DEMND_MATER_ID   VARCHAR2(10) NOT NULL, -- 요구사항ID
@@ -78,11 +92,36 @@ CREATE TABLE RQMS.TMP_LOG ( -- 임시로그
 );
 ALTER TABLE RQMS.RQRM_D ADD CONSTRAINT RQRM_D_FK1 FOREIGN KEY (PRJ_ID) REFERENCES RQMS.PRJ_M (PRJ_ID);`;
   // permission: only modelers import (CX12-28)
-  const canImport = can('model.edit', { system: curSys().code });
-  if (!canImport) document.querySelector('.page-header').insertAdjacentHTML('afterend', `<div class="pad u-pb-0"><div class="banner info"><i data-ic=info></i><div class="grow"><b>조회 전용</b> — ${ME.has('modeler') ? `내 담당 시스템에 ${esc(josa(curSys().name, '이/가'))} 없어 가져오기를 할 수 없습니다. <a href="mypage.html?req=sys&sys=${encodeURIComponent(curSys().name)}">담당 시스템 추가 요청</a>` : 'DDL 가져오기는 모델러 역할만 할 수 있습니다.'}</div></div></div>`);
+  const canImport = can('model.edit', { system: SYS.code });
+  if (!canImport) document.querySelector('.page-header').insertAdjacentHTML('afterend', `<div class="pad u-pb-0"><div class="banner info"><i data-ic=info></i><div class="grow"><b>조회 전용</b> — ${ME.has('modeler') ? `내 담당 시스템에 ${esc(josa(SYS.name, '이/가'))} 없어 가져오기를 할 수 없습니다. <a href="mypage.html?req=sys&sys=${encodeURIComponent(SYS.name)}">담당 시스템 추가 요청</a>` : 'DDL 가져오기는 모델러 역할만 할 수 있습니다.'}</div></div></div>`);
   const models = getModels();
-  $('dst-area').innerHTML = Object.entries(models).map(([id, m]) => { const L = modelLock(id); return `<option value="${id}" ${L.state !== 'edit' ? 'disabled' : ''}>${esc(m.name)} · v${m.ver}${L.state !== 'edit' ? ' (편집 불가)' : ''}</option>`; }).join('');
-  let parsed = null;
+  /* WR-09: every write (import · undo) asks the stored state right now — area archived (off) or deleted (30일 보관), approval · version, the current account's role and systems (liveCanEdit) */
+  const offWhy = id => { const m = getAllModels()[id]; return !m ? '업무 영역 없음' : m.del ? '삭제됨 · 30일 보관' : m.off ? '사용 중지 · 보관 중' : ''; };
+  /* WR3-05: the system is re-read from the store too — another tab may have archived (사용 중지 · 삭제됨) or purged it after this page opened. Nothing stored = the seed list nobody changed */
+  const sysState = code => { if (typeof window.sysCodeReserved === 'function' && sysCodeReserved(code)) return 'gone'; let L = null; try { L = JSON.parse(dbmStore.get('dbm-systems', 'null')); } catch (e) { L = null; }
+    if (!Array.isArray(L)) { const s0 = SYS && SYS.code === code ? SYS : null; return s0 && s0.del ? 'del' : s0 && s0.off ? 'off' : ''; }
+    const s = L.find(x => x && x.code === code); return !s ? 'gone' : s.del ? 'del' : s.off ? 'off' : ''; };
+  const sysWhy = code => ({ gone: '시스템이 영구 삭제됨', del: '시스템이 삭제됨 · 30일 보관', off: '시스템이 사용 중지됨' })[sysState(code)] || '';
+  /* UX4-02: the current system is archived — one reason at the top (Admin: where to restore it), the import buttons dimmed with that reason, the examples answer with it */
+  /* WR5-03: the system the address asked for (?system=) is not the one this screen landed on — the app switched to another system (SYS_REDIRECT, or the address and curSys() differ).
+     Nothing is written then (new area · existing area); only [지금 시스템(…)으로 가져오기] opens this screen again for the current system */
+  const REQ_SYS = (() => { const R0 = typeof window.SYS_REDIRECT === 'object' && window.SYS_REDIRECT ? window.SYS_REDIRECT : null, q0 = new URLSearchParams(location.search).get('system');
+    const qc = q0 ? (typeof window.sysCodeOf === 'function' ? sysCodeOf(q0) || q0 : q0) : '', from = R0 && R0.from && R0.from !== SYS.code ? R0.from : qc && qc !== SYS.code ? qc : ''; if (!from) return null;
+    let L = null; try { L = JSON.parse(dbmStore.get('dbm-systems', 'null')); } catch (e) { L = null; } const s = (Array.isArray(L) ? L : (window.SYSLIST || [])).find(x => x && x.code === from), st = sysState(from);
+    const what = st === 'del' ? '삭제됨(30일 보관)' : st === 'off' ? '사용 중지됨' : st === 'gone' || !s ? '없는 시스템(영구 삭제 등)' : (R0 && R0.why) || '지금 열 수 없음(담당 · 조회 범위 밖)';
+    return { code: from, name: (s && s.name) || from, st, txt: `요청한 시스템(${(s && s.name) || from})은 ${what} — 가져올 수 없습니다. 지금 시스템은 ${SYS.name || SYS.code}입니다` }; })();
+  const SYS_OFF = REQ_SYS ? REQ_SYS.txt : (() => { const st = sysState(SYS.code); return st ? `이 시스템(${SYS.name || SYS.code})은 ${({ gone: '영구 삭제됨', del: '삭제됨(30일 보관)', off: '사용 중지됨' })[st]} — 가져올 수 없습니다` : ''; })();
+  if (REQ_SYS) { document.querySelector('.page-header').insertAdjacentHTML('afterend', `<div class="pad u-pb-0"><div class="banner danger" id="sys-req" role="alert"><i data-ic=warn></i><div class="grow"><b>${esc(REQ_SYS.txt)}</b> — 이 주소로는 아무 곳에도 쓰지 않습니다.</div>${can('area.manage') && (REQ_SYS.st === 'del' || REQ_SYS.st === 'off') ? '<a class="btn sm" href="settings.html?tab=sys">시스템 설정에서 되살리기</a>' : ''}${sysState(SYS.code) ? '' : `<button class="btn sm" id="sys-req-go">지금 시스템(${esc(SYS.name || SYS.code)})으로 가져오기</button>`}</div></div>`);
+    const b = document.getElementById('sys-req-go'); if (b) b.onclick = () => { const u = new URL(location.href); u.searchParams.delete('system'); u.searchParams.set('system', SYS.code); location.href = u.pathname.split('/').pop() + u.search; }; }   // the address names the current system from now on — the same screen again, nothing carried over
+  else if (SYS_OFF) document.querySelector('.page-header').insertAdjacentHTML('afterend', `<div class="pad u-pb-0"><div class="banner danger" id="sys-off" role="alert"><i data-ic=warn></i><div class="grow"><b>${esc(SYS_OFF)}</b>${can('area.manage') ? '' : ' — 되살리기는 Admin이 시스템 설정에서 합니다'}</div>${can('area.manage') && sysState(SYS.code) !== 'gone' ? '<a class="btn sm" href="settings.html?tab=sys">시스템 설정에서 되살리기</a>' : ''}</div></div>`);
+  const lockWhy = id => { const o = offWhy(id) || sysWhy(getAllModels()[id].system || 'RQMS'); if (o) return o; const L = modelLock(id); return L.state === 'review' ? '결재 중' : L.state === 'confirmed' ? '확정본 — 새 작업 버전을 먼저 시작' : !liveCanEdit(id) ? '편집 권한 없음' : ''; };
+  /* WR-09: the preview pins area · working version · revision — the write goes to that version only, and stops when another tab moved it (next version · save) */
+  const pinOf = area => { if (!area || !getAllModels()[area]) return null; const v = getModel(area).ver; return { area, ver: v, rev: (getModelData(area, v) || {}).rev || 0 }; };
+  const samePin = (a, b) => !!a && !!b && a.area === b.area && a.ver === b.ver && a.rev === b.rev;
+  const writeWhy = (area, ver) => { const o = lockWhy(area); if (o) return o; if (typeof window.modelWriteWhy === 'function') { try { return modelWriteWhy(area, ver) || ''; } catch (e) { return ''; } } return ''; };
+  const liveCanCreate = () => { const u = freshUser(); return !!u && canUser(u, 'area.create', { system: SYS.code }) && canUser(u, 'model.edit', { system: SYS.code }); };
+  $('dst-area').innerHTML = Object.entries(models).map(([id, m]) => { const w = lockWhy(id); return `<option value="${id}" ${w ? 'disabled' : ''}>${esc(m.name)} · v${m.ver}${w ? ` (${w})` : ''}</option>`; }).join('');
+  let parsed = null, P = null, FILE = '붙여넣은 DDL';
   // a deliberately small parser: CREATE TABLE blocks, column lines with "-- 논리명", PRIMARY KEY, ALTER … FOREIGN KEY
   function parse(src) {
     const tables = [], errs = [];
@@ -96,60 +135,344 @@ ALTER TABLE RQMS.RQRM_D ADD CONSTRAINT RQRM_D_FK1 FOREIGN KEY (PRJ_ID) REFERENCE
         tb.cols.push({ p: c[1], t: c[2].toUpperCase(), nn: /NOT\s+NULL/i.test(c[3]), n: (c[4] || '').trim() || c[1] }); });
       tables.push(tb);
     }
-    const fks = []; const fre = /ALTER\s+TABLE\s+(?:\w+\.)?(\w+)\s+ADD\s+CONSTRAINT\s+\w+\s+FOREIGN\s+KEY\s*\(([^)]*)\)\s*REFERENCES\s+(?:\w+\.)?(\w+)/gi; while ((m = fre.exec(src))) fks.push({ child: m[1], cols: m[2].split(',').map(x => x.trim()), parent: m[3] });
+    const fks = []; const fre = /ALTER\s+TABLE\s+(?:\w+\.)?(\w+)\s+ADD\s+CONSTRAINT\s+\w+\s+FOREIGN\s+KEY\s*\(([^)]*)\)\s*REFERENCES\s+(?:\w+\.)?(\w+)(?:\s*\(([^)]*)\))?/gi; while ((m = fre.exec(src))) fks.push({ child: m[1], cols: m[2].split(',').map(x => x.trim()), parent: m[3], pcols: m[4] ? m[4].split(',').map(x => x.trim()) : null });
     if (!tables.length) errs.unshift('CREATE TABLE 문을 찾지 못했습니다');
     return { tables, fks, errs };
   }
   const termNames = new Set(getDict().filter(x => x.k === 'term' && x.ver > 0).map(x => x.name));
+  const stdOf = n => termNames.has(n) ? 'ok' : (window.decompose && decompose(n).ok) ? 'comb' : 'unreg';
+
+  /* ---- 26 §8-4: DDL 가져오기도 엑셀과 같은 규칙 — 추가만 · ‘건너뜀’ + 파일과 다른 점 · 지운 항목 되살리기 · 새로 생기는 위반만 막기 · 완료 화면 · 묶음 취소 · 가져오기 이력 ---- */
+  const isDel = x => !!(x && x.del && typeof x.del === 'object');   // 지운 표시 = 객체 del: { at, by, grp } — a relation's del: 'none' | 'cascade' is its ON DELETE rule
+  const tm = t => { const d = new Date(+t || 0); return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
+  const uNm = id => (USERS[id] || {}).name || id || '—';
+  const nid = pre => typeof window.newId === 'function' ? newId(pre) : `${pre}_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;   // 02-contract §1 · Codex WC-05: ids are issued, never made from a counter or the time
+  const base = t => String(t || '').replace(/\(.*$/, '').trim().toUpperCase();
+  const num = x => x === '' || x == null ? undefined : /^\d+$/.test(String(x).trim()) ? +x : String(x).trim();
+  const splitType = dt => { const m = String(dt || '').match(/^\s*([^(]+?)\s*\(\s*([^,)]*?)\s*(?:,\s*([^)]*?)\s*)?\)\s*$/); return m ? { tn: m[1], len: num(m[2]), sc: num(m[3]) } : { tn: String(dt || '').trim(), len: undefined, sc: undefined }; };
+  const lenOf = a => a.len != null ? a.len : (String(a.t || '').match(/\((\d+)/) || [])[1] || '';
+  const aT = a => a.len != null ? `${base(a.t)}(${a.len}${a.scale != null ? ',' + a.scale : ''})` : a.t;
+  const cls = p => /_M$/.test(p) ? 'M' : /_D$/.test(p) ? 'A' : /_R$/.test(p) ? 'R' : 'K';
+  const hiddenArea = k => { try { return !!areaView(k).hidden; } catch (e) { return true; } };
+  const HIDDEN_TXT = '열람 권한 밖의 업무 영역에 같은 이름이 있습니다';
+  const sysEnts = () => { const out = []; Object.entries(getModels()).forEach(([k, m]) => { let st = null; try { st = modelOf(k, m.ver); } catch (e) {} const hid = hiddenArea(k); ((st && st.E) || []).forEach(e => { if (!e.ref && !isDel(e)) out.push({ area: k, areaName: m.name, id: e.id, n: e.n || '', orig: e.orig && e.orig !== e.n ? e.orig : '', p: e.p && e.p !== '—' ? e.p : '', hidden: hid, ent: hid ? null : e }); }); }); return out; };
+  const sysBase = () => { const out = []; Object.entries(getModels()).forEach(([k, m]) => { if (!m.base) return; let st = null; try { st = getModelData(k, m.base) || confirmedCopy(k); } catch (e) {} ((st && st.E) || []).forEach(e => { if (!e.ref && !isDel(e)) out.push({ area: k, areaName: `${m.name} 확정본 v${m.base}`, id: e.id, n: e.n || '', p: e.p && e.p !== '—' ? e.p : '', hidden: false }); }); }); return out; };
+  const reviveCands = area => { const m = getModel(area), out = []; let full = null; try { full = typeof window.modelRestore === 'function' ? getModelData(area, m.ver, { del: 1 }) : null; } catch (e) { full = null; }
+    const all = full || modelOf(area, m.ver), E0 = (all && all.E) || [], live = new Set(E0.filter(e => e && !isDel(e) && e.p).map(e => low(e.p))), ids = new Set(E0.map(e => e && e.id));
+    if (full) E0.filter(e => e && isDel(e) && !e.ref && e.p && e.p !== '—' && !live.has(low(e.p))).sort((a, b) => (+b.del.at || 0) - (+a.del.at || 0)).forEach(e => { if (!out.some(x => low(x.e.p) === low(e.p))) out.push({ kind: 'del', e, at: e.del.at, by: e.del.by }); });
+    if (m.base) { let c = null; try { c = confirmedCopy(area); } catch (er) { c = null; } ((c && c.E) || []).forEach(e => { if (!e || e.ref || isDel(e) || !e.p || e.p === '—' || live.has(low(e.p)) || ids.has(e.id) || out.some(x => low(x.e.p) === low(e.p))) return; out.push({ kind: 'base', e, ver: m.base }); }); }
+    return out; };
+  const diffOf = (t, e) => { if (!e) return []; const out = [], tx = x => String(x == null ? '' : x).trim(), A = (e.a || []).filter(a => a && !isDel(a) && a.p && a.p !== '—');
+    if (t.named && tx(t.n) !== tx(e.n) && (!e.orig || tx(t.n) !== tx(e.orig))) out.push(`테이블 논리명 ${tx(e.n) || '빈칸'} → 파일 ${tx(t.n)}`);
+    t.cols.forEach(c => { const a = A.find(x => low(x.p) === low(c.p)); if (!a) { out.push(`컬럼 추가 ${c.p}(${c.n}) — 파일에만 있음`); return; }
+      const at = aT(a), sa = String(a.scale == null ? '' : a.scale), sc = String(c.sc == null ? '' : c.sc);
+      if (base(a.t) !== base(c.tn)) out.push(`${c.p} 타입 ${at} → 파일 ${c.t}`); else if (String(lenOf(a)) !== String(c.len == null ? '' : c.len) || sa !== sc) out.push(`${c.p} 길이 ${at} → 파일 ${c.t}`);
+      if (!!a.pk !== !!c.pk) out.push(`${c.p} PK ${a.pk ? '예' : '아니오'} → 파일 ${c.pk ? '예' : '아니오'}`);
+      if (!!(a.nn || a.pk) !== !!(c.nn || c.pk)) out.push(`${c.p} 필수 ${a.nn || a.pk ? '예' : '아니오'} → 파일 ${c.nn || c.pk ? '예' : '아니오'}`);
+      if (c.named && tx(a.n) !== tx(c.n) && (!a.orig || tx(a.orig) !== tx(c.n))) out.push(`${c.p} 논리명 ${tx(a.n)} → 파일 ${tx(c.n)}`); });
+    A.forEach(a => { if (!t.cols.some(c => low(c.p) === low(a.p))) out.push(`컬럼 빠짐 ${a.p}(${a.n}) — 파일에 없음`); });
+    return out; };
+  const REV = new Map();   // W-3: per table — 'revive' (default) | 'new'
+  const DST = () => { const v = document.querySelector('[name=dst]:checked').value; return { kind: v, area: v === 'cur' ? $('dst-area').value : null }; };
+  /* judge the parsed DDL against where it goes (Claude WC-05 · Codex WC-03): new area = system table names unique · existing area = add only */
+  function judge() {
+    const { tables, fks } = parsed, dst = DST(), isNew = dst.kind === 'new', warns = [];
+    const T = tables.map(tb => ({ p: tb.phys, n: tb.name, named: tb.name !== tb.phys, d: '', pk: tb.pk, errs: [], warns: [], xn: new Set(), xd: new Set(),
+      cols: tb.cols.map(c => { const ty = splitType(c.t); return { p: c.p, n: c.n, named: c.n !== c.p, tn: ty.tn, len: ty.len, sc: ty.sc, t: c.t, pk: tb.pk.some(k => low(k) === low(c.p)), nn: c.nn, desc: '' }; }) }));
+    const byP = new Map(); T.forEach(t => { const k = low(t.p); byP.set(k, (byP.get(k) || 0) + 1); });
+    T.forEach(t => { if (byP.get(low(t.p)) > 1) t.errs.push(`같은 DDL에 테이블 ${t.p}이(가) ${byP.get(low(t.p))}번 있습니다`);
+      const cs = new Map(); t.cols.forEach(c => cs.set(low(c.p), (cs.get(low(c.p)) || 0) + 1)); [...cs].filter(([, n]) => n > 1).forEach(([k]) => t.errs.push(`컬럼 ${t.cols.find(c => low(c.p) === k).p}이(가) 두 번 있습니다`));
+      t.pk.filter(k => !t.cols.some(c => low(c.p) === low(k))).forEach(k => t.warns.push(`PK 컬럼 ${k}이(가) 컬럼 목록에 없습니다`)); if (!t.cols.some(c => c.pk)) t.warns.push('PK 없음'); });
+    if (isNew) { const EX = sysEnts().concat(sysBase());   // Q-F4 · F-013: table physical names are unique in a system (working + confirmed copies); names of areas the viewer cannot open stay hidden
+      T.forEach(t => { const ph = EX.filter(e => e.p && low(e.p) === low(t.p)); if (!ph.length) return; const vis = [...new Set(ph.filter(e => !e.hidden).map(e => `${e.areaName} › ${e.n}`))]; t.sys = vis.length ? `같은 시스템 다른 업무 영역(${vis.join(', ')}${ph.some(e => e.hidden) ? ' 외 열람 권한 밖 영역' : ''})에 있습니다` : '열람 권한 밖의 업무 영역에 있습니다'; }); }
+    else if (dst.area) { const EX = sysEnts(), RV = reviveCands(dst.area);
+      T.forEach(t => { const hit = EX.filter(e => (e.p && low(e.p) === low(t.p)) || (t.named && low(e.n) === low(t.n)) || (t.named && e.orig && low(e.orig) === low(t.n)));
+        if (hit.length) { t.exist = hit.map(e => Object.assign({}, e, { why: [e.p && low(e.p) === low(t.p) ? '물리명 일치' : '', t.named && low(e.n) === low(t.n) ? '논리명 일치' : t.named && e.orig && low(e.orig) === low(t.n) ? '원래 논리명 일치' : ''].filter(Boolean).join(' · ') }));
+          const v = t.exist.find(e => e.ent && e.area === dst.area && e.p && low(e.p) === low(t.p)) || t.exist.find(e => e.ent); t.diff = v ? diffOf(t, v.ent) : null; return; }
+        const h = RV.find(x => low(x.e.p) === low(t.p)); if (h) { t.revive = h; t.rev = REV.get(t.p) !== 'new'; t.rdiff = diffOf(t, h.e); } }); }
+    T.forEach(t => { t.ok = !t.errs.length && !t.exist && !t.sys; });
+    // FK → relation: parent = a table of this DDL that is added, else a live entity of the target area (linked); otherwise the columns come without a relation (fkCand)
+    const tgt = dst.area ? modelOf(dst.area, getModel(dst.area).ver) : null, rels = [];
+    fks.forEach(f => { const t = T.find(x => low(x.p) === low(f.child)); if (!t) { warns.push(`FK ${f.child} → ${f.parent}: 자식 테이블 ${f.child}이(가) DDL에 없습니다`); return; } if (!t.ok) return;
+      const cand = why => { t.warns.push(`FK → ${f.parent}: ${why} — 관계 없이 컬럼만 가져옵니다`); f.cols.forEach(cn => { const c = t.cols.find(x => low(x.p) === low(cn)); if (c) c.fkCand = { table: f.parent, col: (f.pcols || [])[f.cols.indexOf(cn)] || '' }; }); };
+      const ft = T.find(x => low(x.p) === low(f.parent) && x.ok); let par = null;
+      if (ft) par = { kind: 'file', p: ft.p, n: ft.n, pk: ft.cols.filter(c => c.pk).map(c => c.p) };
+      else if (tgt) { const te = tgt.E.find(e => e && !isDel(e) && !e.ref && low(e.p) === low(f.parent)); if (te) par = { kind: 'target', p: te.p, n: te.n, id: te.id, pk: (te.a || []).filter(a => a && !isDel(a) && a.pk).map(a => a.p) }; }
+      if (!par) { cand(`부모 테이블 ${f.parent}이(가) 이 DDL에도${dst.area ? ' 대상 영역에도' : ''} 없습니다`); return; }
+      const pcols = f.pcols && f.pcols.length ? f.pcols : par.pk; if (!par.pk.length || pcols.length !== f.cols.length || pcols.some(x => !par.pk.some(k => low(k) === low(x))) || par.pk.length !== pcols.length) { cand(`부모 ${par.p}의 PK 전체를 참조하지 않습니다`); return; }
+      const cols = f.cols.map((cn, i) => ({ c: t.cols.find(x => low(x.p) === low(cn)), pc: pcols[i] })); if (cols.some(x => !x.c)) { cand('FK 컬럼이 자식 테이블에 없습니다'); return; }
+      const self = par.kind === 'file' && par.p === t.p; rels.push({ child: t.p, childN: t.n, par, cols, self, k: self ? 'nonid' : cols.every(x => x.c.pk) ? 'id' : 'nonid', opt: self ? 'may' : cols.every(x => x.c.nn || x.c.pk) ? 'must' : 'may', name: self ? '상위' : '' }); if (par.kind === 'target') t.link = true; });
+    const stop = isNew && T.some(t => t.sys);
+    return { dst, T, rels, warns, stop, isNew, pin: dst.kind === 'cur' ? pinOf(dst.area) : null };
+  }
+  const planSig = () => P ? JSON.stringify({ add: P.T.filter(t => t.ok).map(t => t.p + (t.rev ? ':' + t.revive.kind + '/' + t.revive.e.id : '')).sort(), out: P.T.filter(t => !t.ok).map(t => t.p + ':' + (t.exist ? t.exist.map(e => e.area + '/' + e.id).sort().join(',') : t.sys ? 'sys' : 'bad')).sort(), link: P.rels.map(r => r.child + '>' + (r.par.id || r.par.p)).sort(), stop: P.stop }) : '';
+  const counts = () => { const T = P ? P.T : []; return { all: T.length, ok: T.filter(t => t.ok).length, rev: T.filter(t => t.ok && t.rev).length, skip: T.filter(t => t.exist).length, out: T.filter(t => !t.ok && !t.exist && !t.sys).length, sys: T.filter(t => t.sys).length, rel: P ? P.rels.length : 0, w: T.reduce((n, t) => n + t.warns.length, 0) + (P ? P.warns.length : 0) }; };
   function preview() {
-    parsed = parse($('ddl').value);
-    const { tables, fks, errs } = parsed;
-    $('pstate').innerHTML = errs.length && !tables.length ? '<span class="badge b-danger">읽기 실패</span>' : errs.length ? '<span class="badge b-warning">일부 경고</span>' : '<span class="badge b-success">읽음</span>';
+    parsed = parse($('ddl').value); const { tables, errs } = parsed;
+    P = tables.length ? judge() : null; const c = counts(), isNew = DST().kind === 'new';
+    $('pstate').innerHTML = errs.length && !tables.length ? '<span class="badge b-danger">읽기 실패</span>' : P && P.stop ? '<span class="badge b-danger">가져올 수 없음 — 시스템 테이블명 중복</span>' : errs.length ? '<span class="badge b-warning">일부 경고</span>' : '<span class="badge b-success">읽음</span>';
     const cols = tables.reduce((n, x) => n + x.cols.length, 0);
-    $('psum').textContent = tables.length ? `테이블 ${tables.length} · 컬럼 ${cols} · PK ${tables.filter(x => x.pk.length).length} · FK ${fks.length}` : '';
-    $('prev').innerHTML = tables.map(tb => `<tr class="${tb.pk.length ? '' : 'row-warning'}"><td class="mono">${esc(tb.phys)}</td><td>${esc(tb.name)}</td><td class="num">${tb.cols.length}</td><td>${tb.pk.length ? '<i data-ic=check></i><span class="sr-only">있음</span>' : '—'}</td><td class="num">${fks.filter(f => f.child === tb.phys).length}</td><td>${tb.pk.length ? '<span class="badge b-success">정상</span>' : '<span class="badge b-warning">PK 없음</span>'}</td></tr>`).join('') + errs.map(x => `<tr class="row-danger"><td colspan="6" class="caption">${esc(x)}</td></tr>`).join('') || '<tr class="er first"><td colspan="6" class="caption muted u-tc u-p-32">결과 없음</td></tr>';
-    $('go').disabled = !tables.length || !canImport; $('go').textContent = tables.length ? `${tables.length}개 테이블 가져오기` : '가져오기';
+    $('psum').textContent = tables.length ? `테이블 ${c.all} · 추가 ${P.stop ? 0 : c.ok}${c.rev ? `(되살림 ${c.rev})` : ''}${c.skip ? ` · 건너뜀 ${c.skip}` : ''}${c.out ? ` · 제외 ${c.out}` : ''} · 컬럼 ${cols} · 관계 ${c.rel}` : '';
+    const outL = P && P.stop ? '등록 불가' : '제외', diffUl = (id, ds) => `<ul class="xi-diff" id="${id}" hidden>${ds.map(x => `<li>${esc(x)}</li>`).join('')}</ul>`;
+    const diffBtn = (i, ds, lab) => ds.length ? ` <button class="btn sm ghost" data-dfb="dd-df-${i}" aria-expanded="false" aria-controls="dd-df-${i}">${lab} ${ds.length}</button>` : ` <span class="caption muted">${lab === '파일과 다른 점' ? '파일과 같음' : '원래와 같음'}</span>`;
+    $('prev').innerHTML = (P ? P.T.map((t, i) => { const pk = t.cols.filter(x => x.pk).map(x => x.p), fkN = P.rels.filter(r => r.child === t.p).length;
+      const st = t.sys ? `<span class="badge b-danger">막힘 — 시스템 테이블명 중복</span><div class="caption muted u-mt-4">${esc(t.sys)}. 물리명은 시스템 안에서 유일해야 합니다</div>`
+        : t.errs.length ? `<span class="badge b-danger">오류 — ${outL}</span><div class="caption muted u-mt-4">${t.errs.map(esc).join('<br>')}</div>`
+        : t.exist ? `<span class="badge">건너뜀 — 이미 있음</span>${t.diff ? diffBtn(i, t.diff, '파일과 다른 점') : ''}<div class="caption muted u-mt-4">${[...new Set(t.exist.map(e => e.hidden ? esc(HIDDEN_TXT) : `${esc(e.areaName)} › ${esc(e.n)}${e.orig ? ` (원래 이름 ${esc(e.orig)})` : ''}${e.p ? ` <span class="mono">${esc(e.p)}</span>` : ''} — ${esc(e.why)}`))].join('<br>')}</div>${t.diff && t.diff.length ? diffUl(`dd-df-${i}`, t.diff) : ''}`
+        : t.revive ? (t.rev ? `<span class="badge b-info">되살림 — ${t.revive.kind === 'del' ? '지운 테이블' : `v${t.revive.ver} 확정본에 있음`}</span>${diffBtn(i, t.rdiff, '원래와 다른 점')}${t.rdiff.length ? diffUl(`dd-df-${i}`, t.rdiff) : ''}` : '<span class="badge b-warning">새로 추가 — DROP/CREATE 주의</span>')
+        : pk.length ? '<span class="badge b-success">정상</span>' : '<span class="badge b-warning">PK 없음</span>';
+      const ws = t.ok ? t.warns.filter(w => w !== 'PK 없음') : [];
+      return `<tr class="${t.ok && !pk.length ? 'row-warning' : ''}"><td class="mono">${esc(t.p)}</td><td>${esc(t.n)}</td><td class="num">${t.cols.length}</td><td>${pk.length ? '<i data-ic=check></i><span class="sr-only">있음</span>' : '—'}</td><td class="num">${fkN}</td><td>${st}${t.link && t.ok ? ' <span class="badge b-info">기존 부모 참조(연결)</span>' : ''}${ws.length ? `<div class="caption u-warning u-mt-4">${ws.map(esc).join('<br>')}</div>` : ''}</td></tr>`; }).join('') : '')
+      + errs.concat(P ? P.warns : []).map(x => `<tr class="row-danger"><td colspan="6" class="caption">${esc(x)}</td></tr>`).join('') || '<tr class="er first"><td colspan="6" class="caption muted u-tc u-p-32">결과 없음</td></tr>';
+    $('prev').onclick = ev => { const b = ev.target.closest('[data-dfb]'); if (!b) return; const u = $(b.dataset.dfb); if (!u) return; u.hidden = !u.hidden; b.setAttribute('aria-expanded', String(!u.hidden)); };
+    drawRev(); drawExist();
+    const why = SYS_OFF ? SYS_OFF : !canImport ? '' : !P ? '' : P.stop ? `같은 시스템 다른 업무 영역에 있는 테이블 물리명 ${c.sys}개 — 물리명은 시스템 안에서 유일해야 해서 이 DDL은 새 영역으로 가져올 수 없습니다` : !c.ok ? (c.skip ? '추가할 테이블이 없습니다 — 모두 이 시스템에 이미 있거나 오류로 빠집니다' : '가져올 테이블이 없습니다') : isNew && !can('area.create', { system: SYS.code }) ? '업무 영역을 만들 권한이 없습니다' : DST().kind === 'cur' && (!DST().area || lockWhy(DST().area)) ? `이 업무 영역은 지금 올릴 수 없습니다${DST().area ? `(${lockWhy(DST().area)})` : ''}` : '';
+    $('go').disabled = !P || !c.ok || !!why || !canImport; if (why) $('go').setAttribute('aria-describedby', 'foot-note'); else $('go').removeAttribute('aria-describedby'); $('go').textContent = P && c.ok && !P.stop ? `${c.ok}개 테이블 가져오기` : '가져오기';
     // one primary per screen (01 v2 §1-2): the step you are on — parse first, then import
     $('go').classList.toggle('primary', !$('go').disabled); $('parse').classList.toggle('primary', $('go').disabled);
-    $('foot-note').textContent = tables.filter(x => !x.pk.length).length ? `PK 없는 테이블 ${tables.filter(x => !x.pk.length).length}개는 경고와 함께 가져옵니다` : '';
+    const fn = $('foot-note'); fn.className = why ? 'caption u-danger' : 'caption muted';
+    fn.textContent = why || (P ? [[c.skip ? `이미 있는 테이블 ${c.skip}개는 건너뛰고` : '', c.out ? `오류 테이블 ${c.out}개는 빼고` : ''].filter(Boolean).join(', ') + `${c.skip || c.out ? ' ' : ''}${c.ok}개를 추가합니다${c.rev ? `(그중 지운 테이블 ${c.rev}개는 원래 엔터티로 되살림)` : ''}`, P.T.filter(t => t.ok && !t.cols.some(x => x.pk)).length ? `PK 없는 테이블 ${P.T.filter(t => t.ok && !t.cols.some(x => x.pk)).length}개는 경고와 함께 가져옵니다` : ''].filter(Boolean).join(' · ') : '');
   }
-  // structure for the model: attribute status from the dictionary as it is now
-  function toModel() {
-    const E = [], R = []; const idOf = {};
-    parsed.tables.forEach((tb, i) => { const id = 'i' + i; idOf[tb.phys] = id;
-      E.push({ id, n: tb.name, p: tb.phys, c: tb.phys.endsWith('_M') ? 'M' : tb.phys.endsWith('_D') ? 'A' : 'K', x: 60 + (i % 3) * 380, y: 60 + Math.floor(i / 3) * 300, px: 60 + (i % 3) * 400, py: 60 + Math.floor(i / 3) * 320,
-        a: tb.cols.map(c => ({ n: c.n, p: c.p, t: c.t, pk: tb.pk.includes(c.p) ? 1 : 0, nn: c.nn ? 1 : 0, s: termNames.has(c.n) ? 'ok' : decompose(c.n).ok ? 'comb' : 'unreg' })) }); });
-    parsed.fks.forEach(f => { const c = E.find(x => x.id === idOf[f.child]); if (!c || !idOf[f.parent]) return; R.push({ f: idOf[f.parent], t: idOf[f.child], k: 'nonid', name: '' }); c.a.forEach(a => { if (f.cols.includes(a.p)) a.fk = 1; }); });
-    return { E, R, M: [] };
+  function drawRev() {
+    const box = $('dd-rev'), ts = P ? P.T.filter(t => t.ok && t.revive) : []; box.hidden = !ts.length; if (!ts.length) { box.innerHTML = ''; return; }
+    const src = t => t.revive.kind === 'del' ? `지운 테이블(${tm(t.revive.at)} ${esc(uNm(t.revive.by))} 삭제)` : `v${t.revive.ver} 확정본에 있음(작업본에서 빠짐)`;
+    box.innerHTML = `<i data-ic=info></i><div class="grow"><b>지운 테이블은 원래 엔터티로 되살립니다</b> — 같은 엔터티 id로 되살려 DDL 값으로 채우므로 관계 · DDL이 이어집니다(ALTER). 속성은 물리명으로 짝지어 원래 id를 쓰고, DDL에 없는 옛 속성은 지운 상태로 남습니다.
+      ${ts.map((t, i) => `<fieldset class="xi-rv"><legend><span class="mono">${esc(t.p)}</span> ${esc(t.n)} — ${src(t)}</legend>
+        <label class="flex caption"><input type="radio" name="dd-rv-${i}" value="revive" data-rv="${esc(t.p)}"${t.rev ? ' checked' : ''}> 원래 엔터티로 되살려 DDL 값으로 채우기 <span class="badge b-info">권장</span></label>
+        <label class="flex caption"><input type="radio" name="dd-rv-${i}" value="new" data-rv="${esc(t.p)}"${t.rev ? '' : ' checked'} aria-describedby="dd-rv-w-${i}"> 새로 추가(새 id)</label>
+        <div class="caption ${t.rev ? 'muted' : 'u-danger'}" id="dd-rv-w-${i}">${t.rev ? '새로 추가하면 운영 DB에는 DROP/CREATE로 나갈 수 있습니다' : '<b>주의</b> — 운영 DB에는 DROP/CREATE로 나갈 수 있습니다(데이터 이관이 필요할 수 있음). 지운 엔터티는 지운 항목에 그대로 남습니다'}</div></fieldset>`).join('')}</div>`;
+    box.querySelectorAll('[data-rv]').forEach(r => r.onchange = () => { REV.set(r.dataset.rv, r.value); const nm = r.name; preview(); setTimeout(() => { const n = document.querySelector(`[name="${nm}"]:checked`); if (n) n.focus(); }, 0); });
   }
-  $('ex-file').onclick = () => { cancelRead(); $('ddl').value = SAMPLE; preview(); };
+  function drawExist() {
+    const box = $('dd-exist'), ts = P ? P.T.filter(t => t.exist) : []; box.hidden = !ts.length; if (!ts.length) { box.innerHTML = ''; return; }
+    const ents = [], dn = ts.filter(t => t.diff && t.diff.length).length; ts.forEach(t => t.exist.forEach(e => { if (!e.hidden && !ents.some(x => x.area === e.area && x.id === e.id)) ents.push(e); }));
+    box.innerHTML = `<i data-ic=info></i><div class="grow"><b>이미 있는 테이블 ${ts.length}개는 건너뜁니다</b> — 기존 테이블 · 컬럼 · 관계는 바꾸지 않습니다.${dn ? ` 그중 ${dn}개는 DDL과 다른 점이 있습니다(미리보기에서 펼쳐 보기).` : ''} 바꾸려면 모델에서 고치세요.
+      <div class="flex u-gap-8 u-mt-8 u-wrap">${ents.map(e => `<a class="btn sm" href="model.html?area=${encodeURIComponent(e.area)}&focus=${encodeURIComponent(e.id)}" target="_blank" rel="noopener">모델에서 ${esc(e.n || e.p)} 열기<span class="sr-only"> (새 탭)</span></a>`).join('')}</div></div>`;
+  }
+  /* ---- build — ids from newId (엔터티 · 속성 · 관계 · 보기), a deleted / confirmed-only table comes back with its id (W-3) ---- */
+  const attrOf = c => ({ id: nid('a'), n: c.n, p: c.p, t: c.tn, len: c.len, scale: c.sc, pk: c.pk ? 1 : 0, nn: c.nn || c.pk ? 1 : 0, s: stdOf(c.n), fkCand: c.fkCand });
+  /* WR-06 · 26 §8-2 · §8-4: a relation is matched by parent · child · FK column pairs (‘child column>parent column’), not by parent · child alone — two FKs between the same tables stay apart.
+     The pairs come from the child's FK marks, the marks a revived child had before its columns were refilled from the DDL (ofk), and the del.unfk notes — import-excel.html has the same helpers */
+  const fkAttrs = (doc, x, ofk) => { const E = doc.E || [], c = E.find(e => e && e.id === x.t), out = []; if (!c) return out;
+    const par = E.find(e => e && e.id === x.f), pkP = new Set(((par && par.a) || []).filter(a => a && a.pk).map(a => low(a.p))), mine = (g, p) => x.g ? g === x.g : pkP.has(low(p));
+    const put = (a, fkg, fkp) => { if (a && a.p && !out.some(o => o.a === a.id)) out.push({ a: a.id, p: a.p, fkg: fkg || '', fkp: fkp || a.p }); };
+    (c.a || []).forEach(a => { if (!a) return; const o = ofk && ofk.get(c.id + ':' + a.id); if (o) { if (mine(o.fkg, o.fkp || a.p)) put(a, o.fkg, o.fkp); } else if (a.fk && mine(a.fkg, a.fkp || a.p)) put(a, a.fkg, a.fkp); });
+    [].concat((isDel(x) && x.del.unfk) || [], (ofk && ofk.unfk) || [], ...E.filter(e => e && e.id === x.f && isDel(e)).map(e => e.del.unfk || [])).forEach(u => { if (u && u.e === c.id && mine(u.fkg, u.fkp)) put((c.a || []).find(y => y && y.id === u.a), u.fkg, u.fkp); });
+    return out; };
+  const fkPairs = (doc, x, ofk) => new Set(fkAttrs(doc, x, ofk).map(o => low(o.p) + '>' + low(o.fkp)));
+  const pickRel = (doc, cands, want, ofk) => { const same = s => s.size === want.size && [...s].every(k => want.has(k)); return cands.find(x => same(fkPairs(doc, x, ofk))) || (cands.length === 1 && !fkPairs(doc, cands[0], ofk).size ? cands[0] : null); };   // pairs unknown (old notes gone) → only when it is the one candidate
+  /* a relation that came back with a revived entity but is not in the DDL: it keeps its id when its FK columns are still there (marks put back) — otherwise it goes back to 지운 항목 (no relation without FK columns) */
+  const keepBack = (st, back, reused, revIds, ofk, ents, rels, linked, linkP, src) => back.filter(id => !reused.has(id)).forEach(id => { const x = (st.R || []).find(y => y && !isDel(y) && relId(y) === id); if (!x) return;
+    if (revIds.has(x.t)) { const c = (st.E || []).find(e => e && e.id === x.t && !isDel(e)), fa = fkAttrs(st, x, ofk), at = fa.map(o => ((c && c.a) || []).find(a => a && !isDel(a) && a.id === o.a));
+      if (!fa.length || at.some(a => !a || a.fk)) { if (typeof window.modelTrash === 'function') modelTrash(st, { rels: [id] }, { by: ME.id, label: `다시 가져오기 · ${src}에 없는 관계`, fk: 'keep' }); return; }
+      at.forEach((a, i) => { a.fk = 1; if (fa[i].fkg) a.fkg = fa[i].fkg; a.fkp = fa[i].fkp; delete a.fkCand; }); }
+    rels.push(id); if (revIds.has(x.t) && !ents.includes(x.f)) { linked.push(id); if (!linkP.includes(x.f)) linkP.push(x.f); } });   // its parent outside this import = 기존 부모 연결
+  const revive = (st, t, ofk) => { const h = t.revive, E = st.E; let e = null;
+    if (h.kind === 'del') { e = E.find(x => x && x.id === h.e.id && isDel(x)); if (!e || typeof window.modelRestore !== 'function') return null;
+      if (ofk && e.del && Array.isArray(e.del.unfk)) ofk.unfk = (ofk.unfk || []).concat(e.del.unfk);   // WR-06: a parent deleted before its child keeps the child's FK pairs only in its del.unfk — kept before modelRestore uses them up (the child may still be deleted then)
+      const want = new Set(t.cols.map(c => low(c.p))), keys = ['E:' + e.id].concat((e.a || []).filter(a => a && isDel(a) && a.p && want.has(low(a.p))).map(a => `A:${e.id}:${a.id}`));
+      let rr = null; try { rr = modelRestore(st, keys, { rejudge: false }); } catch (er) { rr = null; } if (!rr || !rr.done.includes('E:' + e.id)) return null;
+      if (ofk) (e.a || []).forEach(a => { if (a && a.id && a.fk) ofk.set(e.id + ':' + a.id, { fkg: a.fkg || '', fkp: a.fkp || '' }); }); }   // WR-06: the FK marks before the columns are refilled from the DDL
+    else { if (E.some(x => x && x.id === h.e.id)) return null; e = JSON.parse(JSON.stringify(h.e)); e.a = (e.a || []).filter(a => a && !isDel(a)); E.push(e); }
+    const live = (e.a || []).filter(a => a && !isDel(a)), gone = (e.a || []).filter(a => a && isDel(a)), used = new Set();
+    const next = t.cols.map(c => { const a = live.find(x => !used.has(x) && x.p && low(x.p) === low(c.p)), v = attrOf(c); if (!a) return v; used.add(a); if (!c.named && a.n) v.n = a.n; if (a.desc) v.desc = a.desc; v.s = stdOf(v.n); return Object.assign(v, { id: a.id }); });   // DDL without a comment keeps the attribute's name · Q-D4: s = today's dictionary
+    const extra = h.kind === 'del' ? live.filter(a => !used.has(a)) : [];
+    e.a = next.concat(extra, gone); ['orig', 'imp', 'fresh'].forEach(k => { delete e[k]; }); e.p = t.p; if (t.named) e.n = t.n; if (!e.c) e.c = cls(t.p);
+    if (extra.length) { if (typeof window.modelTrash === 'function') modelTrash(st, { attrs: extra.map(a => ({ e: e.id, a: a.id })) }, { by: ME.id, label: `다시 가져오기 · DDL에 없는 속성 · ${e.n}`, fk: 'keep' }); else e.a = next.concat(gone); }
+    return e.id; };
+  function build(st, area) {
+    ['E', 'R', 'M', 'V'].forEach(k => { st[k] = st[k] || []; }); const E = st.E, R = st.R, liveE = id => E.find(e => e && e.id === id && !isDel(e));
+    const uid = pre => { let id = nid(pre); while ((pre === 'e' ? E : R).some(x => x && (pre === 'e' ? x.id : relId(x)) === id)) id = nid(pre); return id; };   // Codex WC-05: never the same id as another entity
+    const baseDoc = (() => { if (!area || !getModel(area).base) return null; try { return confirmedCopy(area); } catch (er) { return null; } })();
+    const idOf = {}, ents = [], fresh = [], linkP = [], rels = [], linked = [], revived = [], OFK = new Map(), live0 = new Set(R.filter(x => x && !isDel(x)).map(relId));
+    P.T.forEach(t => { if (!t.ok) return;
+      if (t.rev) { const id = revive(st, t, OFK); if (id) { idOf[t.p] = id; ents.push(id); revived.push(t.p); if (liveE(id).x == null) fresh.push(id); return; } }
+      const id = uid('e'); E.push({ id, n: t.n, p: t.p, c: cls(t.p), a: t.cols.map(attrOf) }); idOf[t.p] = id; ents.push(id); fresh.push(id); });
+    let gi = 0, made = 0, link = 0; const reused = new Set(), back = R.filter(x => x && !isDel(x) && !live0.has(relId(x))).map(relId), revIds = new Set(revived.map(p => idOf[p]));   // back = relations modelRestore brought along with a revived entity
+    P.rels.forEach(r => { const child = liveE(idOf[r.child]); if (!child) return; const pid = r.par.kind === 'file' ? idOf[r.par.p] : r.par.id; if (!pid) return;
+      /* W-3 · WR-06 (26 §8-2): the relation with the same parent · child · FK column pairs keeps its id — one that came back with a revived entity (back) or a deleted one (restored) — else the confirmed copy's relation id */
+      let rel = null; const want = new Set(r.cols.map(cc => low(cc.c.p) + '>' + low(cc.pc)));
+      const old = pickRel(st, R.filter(x => x && x.f === pid && x.t === child.id && !reused.has(relId(x)) && (isDel(x) || back.includes(relId(x)))), want, OFK);
+      if (old && !isDel(old)) { rel = old; reused.add(relId(old)); }
+      else if (old && typeof window.modelRestore === 'function') { const k = 'R:' + relId(old); let rr = null; try { rr = modelRestore(st, [k], { rejudge: false }); } catch (er) { rr = null; } if (rr && rr.done.includes(k)) { rel = old; reused.add(relId(old)); } }
+      const g = rel && rel.g ? rel.g : 'gd' + Date.now().toString(36) + (gi++);
+      r.cols.forEach(cc => { const a = (child.a || []).find(x => x && !isDel(x) && low(x.p) === low(cc.c.p)); if (a) { a.fk = 1; a.fkp = cc.pc; a.fkg = g; delete a.fkCand; } });
+      const val = { f: pid, t: child.id, k: r.k, g, card: '0n', opt: r.opt };   // ON DELETE rule left out (= 막기)
+      if (rel) Object.assign(rel, val, { name: rel.name || r.name || '' });
+      else { const bo = baseDoc && pickRel(baseDoc, (baseDoc.R || []).filter(x => x && x.f === pid && x.t === child.id && !isDel(x)), want), bid = bo ? relId(bo) : ''; rel = Object.assign({ id: bid && !R.some(x => x && relId(x) === bid) ? bid : uid('r'), name: r.name || '' }, val); R.push(rel); }
+      rels.push(relId(rel)); made++; if (r.par.kind === 'target') { link++; linked.push(relId(rel)); if (!linkP.includes(pid)) linkP.push(pid); } });
+    keepBack(st, back, reused, revIds, OFK, ents, rels, linked, linkP, 'DDL');
+    const lvl = {}; const depth = (id, seen = new Set()) => { if (lvl[id] != null) return lvl[id]; if (seen.has(id)) return 0; seen.add(id); const ps = R.filter(x => !isDel(x) && x.t === id && x.f !== id).map(x => x.f); return (lvl[id] = ps.length ? 1 + Math.max(...ps.map(p => depth(p, seen))) : 0); };
+    const top = Math.max(0, ...E.filter(x => x && !isDel(x) && !fresh.includes(x.id) && x.y != null).map(x => x.y + 260)) || 0, cnt = {};
+    fresh.forEach(id => { const e = liveE(id), L = depth(id), k = cnt[L] = (cnt[L] || 0) + 1; e.x = 60 + (k - 1) * 380; e.y = (top ? top + 40 : 60) + L * 300; e.px = 60 + (k - 1) * 400; e.py = e.y; });
+    if (!st.V.some(v => v.id === 'all')) st.V.unshift({ id: 'all', n: '전체' });
+    const vid = nid('v'); st.V.push({ id: vid, n: `가져온 테이블 (DDL${FILE && FILE !== '붙여넣은 DDL' ? ' ' + FILE.replace(/\.(sql|ddl|txt)$/i, '') : ''})`, ents: ents.concat(linkP) });
+    return { added: ents.length, made, link, revived, ents, rels, views: [vid], linked, skip: P.T.filter(t => t.exist).map(t => ({ p: t.p, n: (t.diff || []).length })), out: P.T.filter(t => !t.ok && !t.exist).map(t => ({ p: t.p, why: t.errs.join(' · ') || t.sys || '' })), cand: P.T.filter(t => t.ok).reduce((k, t) => k + t.cols.filter(c => c.fkCand).length, 0) };
+  }
+  /* 02-contract §4: importStart before writing → imp on what this import made → save → importDone (fallback: a local id, no batch undo) */
+  const HAS_IMP = ['importStart', 'importDone', 'importLog', 'importOpen', 'importPlan', 'importUndoSave'].every(f => typeof window[f] === 'function');
+  const impStart = (area, ver) => { if (HAS_IMP) { try { const id = importStart(area, ver, { kind: 'ddl', file: FILE }); if (id) return id; } catch (e) {} } return nid('imp'); };
+  const impTag = (st, res, id) => { const es = new Set(res.ents), rs = new Set(res.rels), vs = new Set(res.views); st.E.forEach(e => { if (e && !isDel(e) && es.has(e.id)) { e.imp = id; (e.a || []).forEach(a => { if (a && !isDel(a)) a.imp = id; }); } }); st.R.forEach(r => { if (r && !isDel(r) && rs.has(relId(r))) r.imp = id; }); st.V.forEach(v => { if (v && vs.has(v.id)) v.imp = id; }); };   // WR-10 · 26 §8-1: entities · their attributes (the DDL's columns) · relations · the view carry the batch id
+  const impDone = (area, ver, id, res) => { if (HAS_IMP) { try { importDone(area, ver, id, { ents: res.ents, rels: res.rels, views: res.views, linked: res.linked, kind: 'ddl', file: FILE, out: res.out, skip: res.skip.map(x => x.p) }); } catch (e) {} }
+    if (typeof window.itemWhoMark === 'function') { const st = getModelData(area, ver) || { E: [] }, keys = []; res.ents.forEach(id2 => { const e = (st.E || []).find(x => x && x.id === id2); if (!e) return; keys.push('E:' + e.id, 'P:' + e.id); (e.a || []).forEach(a => { if (a && a.id) keys.push(`A:${e.id}:${a.id}`); }); }); res.rels.forEach(k => keys.push('R:' + k)); try { itemWhoMark(area, ver, keys); } catch (e) {} } };
+  const invList = st => { if (typeof window.modelInvariants !== 'function') return []; let v; try { v = modelInvariants(typeof window.liveModel === 'function' ? liveModel(st) : st); } catch (e) { return []; } const a = Array.isArray(v) ? v : (v && (v.list || v.items || v.violations || v.errors)) || []; return a.map(x => typeof x === 'string' ? x : x.msg || x.message || JSON.stringify(x)); };
+  const invStop = (before, after) => { const was = new Set(invList(before)), now = invList(after).filter(m => !was.has(m)); if (!now.length) return false;   // only what this import adds stops it
+    const f = $('foot-note'); f.className = 'caption u-danger'; f.textContent = `가져오면 모델 규칙에 어긋납니다 — ${now.slice(0, 3).join(' · ')}${now.length > 3 ? ` 외 ${now.length - 3}건` : ''}. 가져오지 않았습니다`; toast('모델 규칙(이름 중복)에 어긋나 가져오지 않았습니다 — 아래 줄의 이유를 확인하세요', 'danger'); return true; };
+  const dropArea = id => { const all = JSON.parse(dbmStore.get('dbm-model', '{}')); delete all[id]; dbmStore.set('dbm-model', JSON.stringify(all)); try { localStorage.removeItem(`dbm-mdata-${id}-v1`); localStorage.removeItem('dbm-area-seed-' + id); } catch (e) {} };
+
+  $('ex-file').onclick = () => { cancelRead(); $('ddl').value = SAMPLE; FILE = '예시 DDL'; preview(); };
   // FC-11: choose a .sql file → its text fills the box and the same preview runs; a file that cannot be read (too big · not text · read error) shows ‘파일 읽기 실패’ and keeps the box as it was
   $('pick-file').onclick = () => $('sql-file').click();
   // NEW-03: every read gets a number — only the latest read may fill the box; any other way of filling it (예시 · 읽기) cancels a read still running; [가져오기] waits
   let readTok = 0, reading = false; const cancelRead = () => { readTok++; reading = false; };
   $('sql-file').onchange = () => { const f = $('sql-file').files && $('sql-file').files[0]; if (!f) return; $('sql-file').value = '';
     const tok = ++readTok; reading = true; $('go').disabled = true; $('go').classList.remove('primary'); $('pstate').innerHTML = '<span class="badge">읽는 중</span>';
-    const fail = why => { if (tok !== readTok) return; reading = false; $('pstate').innerHTML = '<span class="badge b-danger">파일 읽기 실패</span>'; $('psum').textContent = ''; $('prev').innerHTML = `<tr class="row-danger"><td colspan="6" class="caption">${esc(f.name)} — ${esc(why)}</td></tr>`; parsed = null; $('go').disabled = true; $('go').classList.remove('primary'); $('parse').classList.add('primary'); toast(`‘${esc(f.name)}’을(를) 읽지 못했습니다 — ${esc(why)}`, 'danger'); };
+    const fail = why => { if (tok !== readTok) return; reading = false; $('pstate').innerHTML = '<span class="badge b-danger">파일 읽기 실패</span>'; $('psum').textContent = ''; $('prev').innerHTML = `<tr class="row-danger"><td colspan="6" class="caption">${esc(f.name)} — ${esc(why)}</td></tr>`; parsed = null; P = null; $('go').disabled = true; $('go').classList.remove('primary'); $('parse').classList.add('primary'); toast(`‘${f.name}’을(를) 읽지 못했습니다 — ${why}`, 'danger'); };
     if (f.size > 2 * 1024 * 1024) { fail('2MB를 넘는 파일은 읽지 않습니다'); return; }
-    const rd = new FileReader(); rd.onerror = () => fail('파일을 읽는 중 오류가 났습니다'); rd.onload = () => { if (tok !== readTok) return; reading = false; const t = String(rd.result || ''); if (/\u0000/.test(t)) { fail('텍스트(.sql) 파일이 아닙니다'); return; } $('ddl').value = t; preview(); toast(`‘${esc(f.name)}’을(를) 읽었습니다 — 미리보기를 확인하세요`, 'info'); }; rd.readAsText(f, 'utf-8'); };
-  $('ex-bad').onclick = () => { cancelRead(); $('ddl').value = 'SELECT * FROM RQMS.RQRM_D;'; preview(); };
+    const rd = new FileReader(); rd.onerror = () => fail('파일을 읽는 중 오류가 났습니다'); rd.onload = () => { if (tok !== readTok) return; reading = false; const t = String(rd.result || ''); if (/\u0000/.test(t)) { fail('텍스트(.sql) 파일이 아닙니다'); return; } $('ddl').value = t; FILE = f.name; preview(); toast(`‘${f.name}’을(를) 읽었습니다 — 미리보기를 확인하세요`, 'info'); }; rd.readAsText(f, 'utf-8'); };
+  $('ex-bad').onclick = () => { cancelRead(); $('ddl').value = 'SELECT * FROM RQMS.RQRM_D;'; FILE = '붙여넣은 DDL'; preview(); };
+  $('ddl').addEventListener('input', () => { FILE = '붙여넣은 DDL'; });
   $('parse').onclick = () => { cancelRead(); preview(); };
   // the area list only matters for "기존 업무 영역에 추가" — greyed out otherwise; the area we came from is preselected when it can take edits
-  const syncDst = () => { const v = document.querySelector('[name=dst]:checked').value; $('newname-f').style.display = v === 'new' ? '' : 'none'; $('dst-area').disabled = v !== 'cur'; };
-  if (FROM && modelLock(FROM).state === 'edit') $('dst-area').value = FROM;
-  document.querySelectorAll('[name=dst]').forEach(r => r.onchange = syncDst); syncDst();
+  const syncDst = () => { const v = document.querySelector('[name=dst]:checked').value; $('newname-f').style.display = v === 'new' ? '' : 'none'; $('dst-area').disabled = v !== 'cur';
+    $('dd-mode-t').innerHTML = v === 'new' ? '가져온 구조로 업무 영역(v1 작업 버전)을 만듭니다. 같은 시스템 다른 영역에 같은 테이블 물리명이 있으면 가져올 수 없습니다. 이름 · 타입은 표준 맞추기에서 확인한 뒤에만 바뀝니다.'
+      : '<b>추가만</b> — DDL의 새 테이블만 추가합니다. 같은 시스템에 물리명 또는 논리명이 같은 테이블이 이미 있으면 건너뛰고(다른 점 표시), 이 영역에서 지운 테이블 · 확정본에만 있는 테이블은 원래 엔터티로 되살립니다. 기존 테이블 · 관계는 바꾸지 않습니다.'; };
+  { const ok = [...$('dst-area').options].find(o => !o.disabled && o.value === FROM) || [...$('dst-area').options].find(o => !o.disabled); if (ok) $('dst-area').value = ok.value; if (FROM && ok && ok.value === FROM) document.querySelector('[name=dst][value=cur]').checked = true; }
+  document.querySelectorAll('[name=dst]').forEach(r => r.onchange = () => { syncDst(); if (parsed) preview(); }); $('dst-area').onchange = () => { if (parsed) preview(); if (HAS_IMP && DST().kind === 'cur') IH.render($('dd-hist'), $('dst-area').value); }; syncDst();
   $('go').onclick = () => {
-    if (!parsed || !parsed.tables.length || !canImport || reading) return;   // NEW-03: not while a file is still being read
+    if (SYS_OFF) { toast(SYS_OFF, 'danger'); return; }   // UX4-02 · WR5-03: no write while the system is archived or the address asked for another one
+    if (!parsed || !P || reading || !canImport) return;   // NEW-03: not while a file is still being read
     if (liveRoleChanged()) { staleRoleToast(); return; }
-    const dst = document.querySelector('[name=dst]:checked').value; const st = toModel(); let area;
-    if (dst === 'new') { const nm = $('newname').value.trim(); if (!nm) { toast('새 업무 영역 이름을 입력하세요', 'danger'); $('newname').focus(); return; } area = addArea(nm, st); }
-    else { area = $('dst-area').value; const L = modelLock(area); if (L.state !== 'edit') { toast('그 업무 영역은 지금 편집할 수 없습니다', 'danger'); return; } const cur = modelOf(area, L.model.ver); const base = cur.E.length; st.E.forEach((x, i) => { x.id = 'imp' + Date.now() % 10000 + i; x.x += 900; x.px += 900; }); const map = {}; parsed.tables.forEach((tb, i) => { map['i' + i] = st.E[i].id; }); st.R.forEach(r => { r.f = map[r.f]; r.t = map[r.t]; }); const old = getModelData(area, L.model.ver); setModelData(area, L.model.ver, Object.assign({}, cur, { E: cur.E.concat(st.E), R: cur.R.concat(st.R), rev: ((old && old.rev) || 0) + 1 })); }
-    // F-017: the record names itself (id · ISO time · source) and the link to 표준 맞추기 carries its id — that screen uses it once, matched by id
-    const IMP = typeof window.newId === 'function' ? newId('imp') : 'imp_' + Date.now().toString(36);
-    dbmStore.set('dbm-import-last', JSON.stringify({ id: IMP, at: new Date().toISOString(), src: 'ddl', area, dst, tables: parsed.tables.length, cols: parsed.tables.reduce((n, x) => n + x.cols.length, 0) }));
-    go(`standardize.html?area=${area}&from=import&imp=${encodeURIComponent(IMP)}`);
+    { const sig0 = planSig(), pin0 = P.pin; preview(); if (!P || P.stop || !counts().ok || $('go').disabled) return;
+      if (P.dst.kind === 'cur' && !samePin(pin0, P.pin)) { toast('그사이 이 업무 영역의 작업 버전이나 저장본이 바뀌어(다른 탭 · 동료) 다시 검사했습니다 — 미리보기를 확인한 뒤 다시 누르세요', 'info'); return; }   // WR-09: the version · revision the preview was made on
+      if (planSig() !== sig0) { toast('그사이 모델이 바뀌어 추가 · 건너뜀 · 되살릴 대상이 달라졌습니다 — 미리보기를 확인한 뒤 다시 누르세요', 'info'); return; } }   // R2-07: judged again at the moment of adding
+    const d = P.dst;
+    if (d.kind === 'new') { const nm = $('newname').value.trim(); if (!nm) { toast('새 업무 영역 이름을 입력하세요', 'danger'); $('newname').focus(); return; } { const sw = sysWhy(SYS.code); if (sw) { toast(`이 시스템에는 지금 새 업무 영역을 만들 수 없습니다(${sw}) — 가져오지 않았습니다`, 'danger'); return; } }   // WR3-05
+      if (!liveCanCreate()) { toast('업무 영역을 만들 권한이 없습니다(권한 · 담당 시스템이 바뀜) — 가져오지 않았습니다', 'danger'); return; } if (areaNameTaken(nm, SYS.code)) { toast('이 시스템에 같은 이름의 업무 영역이 있습니다(보관함 포함)', 'danger'); $('newname').focus(); return; }
+      const st = { E: [], R: [], M: [], V: [] }, res = build(st, null); if (invStop({ E: [], R: [], M: [], V: [] }, st)) return;
+      const desc = `DDL ‘${FILE}’에서 가져옴`, id = addArea(nm, { E: [], R: [], M: [], V: [] }, { desc }); if (!getAllModels()[id]) { toast('저장하지 못했습니다 — 업무 영역을 만들지 않았습니다', 'danger'); return; }
+      const imp = impStart(id, 1); impTag(st, res, imp); const m0 = getModel(id); setModel(id, Object.assign({}, m0, { imported: { imp, kind: 'ddl', name: m0.name, desc: m0.desc || '', owner: m0.owner || '' } }));   // W-7: 새 영역 가져오기 취소 checks this
+      if (setModelData(id, 1, Object.assign(st, { rev: 1 }), { full: 1 }) === false || !getModelData(id, 1)) { dropArea(id); toast('저장하지 못했습니다(브라우저 저장 공간 등) — 업무 영역을 만들지 않았습니다', 'danger'); return; }
+      impDone(id, 1, imp, res); done(id, 1, res, imp, true); return; }
+    const area = d.area, lw = lockWhy(area); if (lw) { toast(`그 업무 영역은 지금 편집할 수 없습니다(${lw}) — 가져오지 않았습니다`, 'danger'); preview(); return; }   // WR-09: 보관 · 삭제됨 · 결재 · 권한 at the moment of writing
+    const ver = P.pin.ver; { const w = writeWhy(area, ver); if (w || !samePin(P.pin, pinOf(area))) { toast(`그 업무 영역은 지금 편집할 수 없습니다(${w || '작업 버전 · 저장본이 바뀜'}) — 가져오지 않았습니다`, 'danger'); preview(); return; } }   // WR-09: written only to the pinned version
+    const src = getModelData(area, ver, { del: 1 }) || modelOf(area, ver), st = JSON.parse(JSON.stringify(src)), before = JSON.parse(JSON.stringify(st));
+    const res = build(st, area); if (invStop(before, st)) return; const imp = impStart(area, ver); impTag(st, res, imp);
+    if (setModelData(area, ver, Object.assign(st, { rev: (st.rev || 0) + 1 }), { full: 1 }) === false) { toast('저장하지 못했습니다 — 가져오지 않았습니다', 'danger'); return; }   // Codex WC-05: the done screen only after the save landed
+    impDone(area, ver, imp, res); done(area, ver, res, imp, false);
   };
-  $('ddl').value = SAMPLE; preview();
+  /* 26 §8-4 · UX WC-05: 완료 화면 — what was made (with [모델에서 보기]), skipped · revived · left out, then 표준 맞추기 · 가져오기 취소 · 이력 */
+  function done(area, ver, res, imp, isNew) {
+    const m = getModel(area), st = getModelData(area, ver) || { E: [] }, made = res.ents.map(id => (st.E || []).find(e => e && e.id === id)).filter(Boolean);
+    // F-017: the record names itself (id · ISO time · source) and the link to 표준 맞추기 carries its id — that screen uses it once, matched by id
+    dbmStore.set('dbm-import-last', JSON.stringify({ id: imp, at: new Date().toISOString(), src: 'ddl', area, dst: isNew ? 'new' : 'cur', tables: res.added, cols: made.reduce((n, e) => n + (e.a || []).filter(a => a && !isDel(a)).length, 0) }));
+    pushAudit({ act: 'DDL 가져오기', target: `${m.name} (${area})`, why: `${FILE} · ${isNew ? '새 업무 영역' : '추가만'} · 테이블 ${res.added}${res.revived.length ? ` · 되살림 ${res.revived.length}` : ''}${res.skip.length ? ` · 건너뜀 ${res.skip.length}` : ''}${res.out.length ? ` · 제외 ${res.out.length}` : ''} · 관계 ${res.made}` });
+    $('dd-body').hidden = true; $('dd-done-wrap').hidden = false;
+    $('dd-done').innerHTML = `<div class="xi-card"><h2 class="xi-h u-fs-16 u-mt-0" id="dd-done-t" tabindex="-1">가져왔습니다 — ${esc(m.name)} v${m.ver} 작업 중</h2>
+      <ul class="caption u-m-0 u-lh-22 xi-ul"><li>${isNew ? '새 업무 영역' : '추가만'} · 테이블 ${res.added}개 추가${res.revived.length ? `(그중 원래 엔터티로 되살림 ${res.revived.length}: ${res.revived.map(esc).join(', ')})` : ''} · 만든 관계 ${res.made}${res.link ? `(기존 부모 연결 ${res.link})` : ''} · ‘가져온 테이블’ 보기</li>
+        ${res.skip.length ? `<li>이미 있어 건너뜀 ${res.skip.length} — ${res.skip.map(x => `${esc(x.p)}${x.n ? `(다른 점 ${x.n})` : ''}`).join(', ')} · 바꾸려면 모델에서 고치세요</li>` : ''}${res.out.length ? `<li class="u-warning">오류로 뺀 테이블 ${res.out.length} — ${res.out.map(x => `${esc(x.p)}(${esc(x.why)})`).join(', ')} · 고친 DDL을 이 영역에 다시 가져오면 남은 것만 더합니다</li>` : ''}${res.cand ? `<li class="u-warning">관계 없는 FK 후보 컬럼 ${res.cand}개 — 모델 검증에서 다시 보고 ERD에서 관계를 맺으세요</li>` : ''}<li>관계명은 비어 있습니다 — ERD 관계 패널에서 명사로 입력하세요(소속 · 담당)</li></ul>
+      <table class="tbl u-mt-12"><thead><tr><th>만든 엔터티</th><th>물리명</th><th class="num">속성</th><th></th></tr></thead><tbody>${made.map(e => `<tr><td>${esc(e.n)}${res.revived.includes(e.p) ? ' <span class="badge b-info">되살림</span>' : ''}</td><td class="mono">${esc(e.p)}</td><td class="num">${(e.a || []).filter(a => a && !isDel(a)).length}</td><td><a class="btn sm ghost" data-live href="model.html?area=${encodeURIComponent(area)}&focus=${encodeURIComponent(e.id)}">모델에서 보기</a></td></tr>`).join('')}</tbody></table>
+      <div class="caption u-mt-12" data-live>다음 순서: <b class="u-success">모델 등록 ✓</b> → <b>표준 입히기</b> → 남은 용어(용어 자동분석) → 검증 · 신청</div>
+      <div class="flex u-gap-8 u-mt-16"><a class="btn primary" data-live href="standardize.html?area=${area}&from=import&imp=${encodeURIComponent(imp)}">표준 맞추기</a><a class="btn" data-live href="model.html?area=${area}">모델 열기</a><button class="btn" id="dd-again">다른 DDL 가져오기</button><span class="grow"></span>${canRole && HAS_IMP ? '<button class="btn" id="dd-undo">가져오기 취소</button>' : ''}</div>
+      <div class="caption muted u-mt-8" id="dd-undo-t">${HAS_IMP ? '[가져오기 취소]는 이 버전을 확정 신청하기 전이면 언제든 됩니다 — 다른 편집 뒤에도, 이 화면을 떠났다 돌아와도 가져오기 이력에서 할 수 있습니다.' : ''}</div></div>`;
+    setTimeout(() => $('dd-done-t').focus(), 0);
+    $('dd-again').onclick = () => go(`import.html?area=${encodeURIComponent(getAllModels()[area] && !getAllModels()[area].off ? area : (FROM || ''))}`);
+    const hist = () => { if (HAS_IMP) IH.render($('dd-done-hist'), area, { fixed: true }); else $('dd-done-hist').hidden = true; }; hist();
+    const areaGone = () => { const mm = getAllModels()[area] || {}; $('dd-done-t').textContent = `가져오기를 취소했습니다 — 업무 영역 ‘${m.name}’은(는) 삭제됨(30일 보관)`; $('dd-done').querySelectorAll('[data-live]').forEach(n => n.remove());   // UX2-03: the area is gone — no 표준 맞추기 · 모델 열기 into it
+      const u = $('dd-undo'); if (u) { u.disabled = false; u.textContent = '이미 취소함'; u.classList.add('disabled'); u.setAttribute('aria-disabled', 'true'); u.setAttribute('aria-describedby', 'dd-undo-t'); u.onclick = () => toast('이 가져오기는 이미 영역째 취소했습니다', 'info'); }
+      $('dd-undo-t').innerHTML = `<b>업무 영역 ‘${esc(m.name)}’을(를) 삭제됨(30일 보관)으로 옮겼습니다.</b> ${mm.purgeAt ? `${esc(mm.purgeAt)}까지 ` : ''}Admin이 시스템 화면 보관함에서 되살릴 수 있고, 그 뒤 자동으로 영구 삭제됩니다.`; setTimeout(() => $('dd-done-t').focus(), 0); };
+    if ($('dd-undo')) $('dd-undo').onclick = () => IH.open(area, imp, $('dd-undo'), r => { hist(); if (r && r.area) { areaGone(); } else if (r) { if (!importOpen(area, ver).some(b => b.id === imp)) $('dd-undo').disabled = true; $('dd-undo-t').innerHTML = `<b>가져오기를 취소했습니다</b> — 엔터티 ${r.n.E}개를 지운 항목으로 옮겼습니다${r.kept.length ? `(남긴 항목 ${r.kept.length})` : ''}. 모델의 ‘지운 항목’에서 같은 id로 되살릴 수 있습니다.`; } });
+  }
+
+  /* ---- 가져오기 이력 · 묶음 단위 취소 (26 §8-1 · 02-contract §4 · W-1 · W-7) — import-excel.html has the same block ---- */
+  const canRole = can('model.edit', { system: SYS.code });   // R-17: no role → no undo buttons; a role blocked right now → dimmed + reason
+  const KIND = { excel: '모델 엑셀', ddl: 'DDL' };
+  const undoWhy = (area, ver) => { if (liveRoleChanged()) return '다른 탭에서 사용자가 바뀌었습니다 — 새로고침한 뒤 하세요'; const o = offWhy(area); if (o) return o === '업무 영역 없음' ? '업무 영역을 찾지 못했습니다 — 새로고침한 뒤 하세요' : `이 업무 영역은 ${o} 상태라 가져오기를 취소할 수 없습니다 — Admin이 시스템 화면 보관함에서 되살린 뒤 하세요`; const L = modelLock(area); if (L.state === 'review') return '결재 중에는 가져오기를 취소할 수 없습니다 — 신청을 회수한 뒤 하세요'; if (L.state === 'confirmed' || getModel(area).ver !== ver) return '확정된 버전의 가져오기는 취소할 수 없습니다 — 다음 작업 버전에서 지우세요'; if (!liveCanEdit(area)) return '이 업무 영역을 편집할 권한이 없습니다'; return ''; };
+  /* W-7 · W-6: 새 영역 가져오기 취소 = the area goes to ‘삭제됨(30일 보관)’ (system.html shape: off · del · offAt · offBy · offWhy · purgeAt) — only while nothing else happened to it */
+  const HOLD = 30, DAY = 864e5, ymd = d => `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`, purgeDay = () => ymd(new Date(new Date(isoToday()).getTime() + HOLD * DAY));
+  const newAreaWhy = (area, b) => { const m = getAllModels()[area]; if (!m || !m.imported || m.imported.imp !== b.id) return null;   // null = not the import that made this area
+    if (b.undone) return '이 가져오기의 항목을 이미 취소했습니다';
+    if (b.by && b.by !== ME.id && !can('area.manage')) return `이 영역을 가져온 ${uNm(b.by)}만 영역째 취소할 수 있습니다`;
+    let u = null; try { u = areaUse(area); } catch (e) { u = null; }
+    if (modelLock(area).state !== 'edit' || (u && (u.review || u.confirmed || u.docs))) return '결재 · 확정 이력이 있습니다';
+    if (u && u.refBy && u.refBy.length) return `다른 업무 영역(${u.refs.join(', ')})이 이 영역을 참조합니다`;
+    const I = m.imported; if (m.name !== I.name || (m.desc || '') !== (I.desc || '') || (m.owner || '') !== (I.owner || '')) return '가져온 뒤 영역 정보(이름 · 설명 · 담당)가 바뀌었습니다';
+    const d = getModelData(area, m.ver); if (!d || (d.rev || 0) !== (b.baseRev || 0)) return '가져온 뒤 다른 편집이 있습니다';
+    return ''; };
+  const holdArea = (area, b) => { const all = getAllModels(), m = all[area]; if (!m || m.off) return false; Object.assign(m, { off: true, del: true, offAt: nowStr(), offBy: ME.name, offWhy: `가져오기 취소 · ${b.file || b.id}`, purgeAt: purgeDay() }); setModel(area, m); return !!(getAllModels()[area] || {}).del; };
+  const IH = (() => {
+    /* a table imported again (W-3) belongs to the newer batch (its imp) — an older batch neither counts nor removes it */
+    const own = (d, b) => (d.E || []).filter(e => e && !isDel(e) && e.imp === b.id && (b.ents || []).includes(e.id)).length;
+    const list = area => { const ver = getModel(area).ver, L = importLog(area, ver), d = getModelData(area, ver) || { E: [] }, open = new Map(importOpen(area, ver).map(b => [b.id, Object.assign({}, b, { left: own(d, b) })]).filter(([, b]) => b.left > 0)); return { ver, rows: L.concat([...open.values()].filter(b => !L.some(x => x.id === b.id))), open }; };
+    function render(box, area, opt) { if (!box) return; const o = opt || {}; box.hidden = false;
+      const areas = Object.keys(getModels()).filter(k => can('model.view', { area: k })); if (!area || !getAllModels()[area]) area = areas[0];
+      const head = `<div class="ih-head"><h3 class="card-t u-m-0">가져오기 이력</h3>${o.fixed || !areas.length ? `<span class="caption muted">${area && getAllModels()[area] ? `${esc(getModel(area).name)} · v${getModel(area).ver} 작업 버전` : ''}</span>` : `<label class="caption" for="ih-area">업무 영역</label><select class="input sm" id="ih-area">${areas.map(k => `<option value="${k}"${k === area ? ' selected' : ''}>${esc(getModel(k).name)} · v${getModel(k).ver}</option>`).join('')}</select>`}</div>`;
+      if (!area || !getAllModels()[area] || getAllModels()[area].off) { box.innerHTML = head + '<div class="caption muted">이 업무 영역은 보관 중입니다 — 시스템 화면 보관함에서 확인하세요</div>'; return; }
+      const { ver, rows, open } = list(area), why = undoWhy(area, ver);
+      box.innerHTML = head + (rows.length ? `<div class="caption muted u-mb-8">그 버전을 확정 신청하기 전이면 언제든, 다른 편집 뒤에도 묶음 단위로 취소할 수 있습니다. 취소한 항목은 모델의 ‘지운 항목’에서 되살립니다.</div>
+        <table class="tbl ih-tbl"><thead><tr><th>시각</th><th>종류</th><th>파일</th><th>가져온 사람</th><th class="num">테이블</th><th>상태</th><th></th></tr></thead><tbody>${rows.map((b, i) => { const op = open.get(b.id), st = b.undone ? (op ? `<span class="badge b-warning">일부 취소</span><div class="caption muted u-mt-4">남은 엔터티 ${op.left}</div>` : `<span class="badge">취소됨</span><div class="caption muted u-mt-4">${tm(b.undone.at)} ${esc(uNm(b.undone.by))}</div>`) : op ? '<span class="badge b-success">적용</span>' : '<span class="badge">남은 항목 없음</span>';
+          const out = Array.isArray(b.out) && b.out.length ? `<div class="caption muted u-mt-4">뺀 테이블 ${b.out.length}(${b.out.map(x => esc(x.p || x)).join(', ')})</div>` : '';
+          const act = !canRole || !op ? '' : why ? `<button class="btn sm disabled" data-ihu="${esc(b.id)}" aria-disabled="true" aria-describedby="ih-why-${i}">가져오기 취소</button><div class="caption muted u-mt-4" id="ih-why-${i}">${esc(why)}</div>` : `<button class="btn sm" data-ihu="${esc(b.id)}">가져오기 취소</button>`;
+          return `<tr><td class="mono caption">${b.at ? tm(b.at) : '—'}</td><td>${KIND[b.kind] || esc(b.kind)}</td><td>${esc(b.file) || '<span class="faint">기록 없음</span>'}${out}</td><td>${esc(b.byName || uNm(b.by))}</td><td class="num">${(b.ents || []).length}</td><td>${st}</td><td>${act}</td></tr>`; }).join('')}</tbody></table>` : `<div class="caption muted">이 영역 v${ver} 작업 버전의 가져오기 이력이 없습니다.</div>`);
+      if ($('ih-area')) $('ih-area').onchange = e => { render(box, e.target.value, o); setTimeout(() => { const s = $('ih-area'); if (s) s.focus(); }, 0); };
+      box.onclick = e => { const b = e.target.closest('[data-ihu]'); if (!b) return; if (b.getAttribute('aria-disabled') === 'true') { toast(why, 'info'); return; } open1(area, b.dataset.ihu, b, () => { render(box, area, o); if (o.after) o.after(); }); }; }
+    /* the undo dialog: rows from importPlan (가져온 그대로 = 고름 · 가져온 뒤 고침 · 묶음 밖 관계 = 남김 · 이미 없음), two clicks, compared with the latest copy right before applying */
+    function open1(area, id, opener, after) {
+      const ver = getModel(area).ver, mine = x => x && x.id === id && own(getModelData(area, ver) || { E: [] }, x) > 0; let b = importOpen(area, ver).find(mine); if (!b) { toast('취소할 가져오기를 찾지 못했습니다 — 이미 취소했거나 만든 항목이 남아 있지 않습니다', 'info'); if (after) after(); return; }
+      const ownFix = p => { const d = getModelData(area, ver) || { E: [] }; p.rows.forEach(r => { if (r.kind !== 'E' || r.state === 'gone') return; const e = (d.E || []).find(x => x && x.id === r.id); if (e && e.imp && e.imp !== id) Object.assign(r, { state: 'moved', why: '다시 가져와 더 나중 가져오기에 속함', pick: false }); }); p.pickIds = p.rows.filter(r => r.kind === 'E' && r.pick).map(r => r.id); return p; }, dead = r => r.state === 'gone' || r.state === 'moved';
+      let plan = ownFix(importPlan(getModelData(area, ver), b)), pick = new Set(plan.pickIds), armed = false, msg = '', msgBad = false;
+      const naWhy = newAreaWhy(area, b); let mode = naWhy === '' ? 'area' : 'items';
+      const sig = p => p.sig || JSON.stringify(p.rows.map(r => [r.key, r.state, r.why]));   // WR-02: the shared plan signature (importPlan(…).sig — every row's key · state · reason, the relations that go along included)
+      const replan = (p2, b2, why) => { const was = new Map(plan.rows.map(r => [r.id, r.state])); pick = new Set(p2.rows.filter(r => r.kind === 'E' && !dead(r) && (was.get(r.id) === r.state ? pick.has(r.id) : r.pick)).map(r => r.id)); plan = p2; if (b2) b = b2; armed = false; say(why || '그사이 모델이 바뀌어 목록을 다시 만들었습니다 — 바뀐 항목을 확인한 뒤 다시 누르세요', true); draw(); };
+      const who = (() => eid => { let W = {}; try { W = typeof window.itemWho === 'function' ? itemWho(area, ver) || {} : {}; } catch (e) { W = {}; } { let best = null; Object.entries(W).forEach(([k, v]) => { if ((k === 'E:' + eid || k.startsWith('A:' + eid + ':')) && Array.isArray(v) && (!best || v[1] > best[1])) best = v; }); return best; }; })();
+      const ov = document.createElement('div'); ov.className = 'overlay open'; ov.setAttribute('role', 'dialog'); ov.setAttribute('aria-modal', 'true'); ov.setAttribute('aria-labelledby', 'iu-t'); ov._opener = opener;
+      const close = () => { ov.remove(); if (opener && opener.isConnected) opener.focus(); };
+      const BADGE = { same: '<span class="badge">가져온 그대로</span>', edited: '<span class="badge b-warning">가져온 뒤 고침</span>', linked: '<span class="badge b-info">묶음 밖 관계가 가리킴</span>', gone: '<span class="badge">이미 없음</span>', moved: '<span class="badge">다시 가져옴</span>' };
+      const draw = focusId => { const E = plan.rows.filter(r => r.kind === 'E'), Rr = plan.rows.filter(r => r.kind === 'R' && r.state !== 'gone'), live = E.filter(r => !dead(r));
+        const goes = Rr.filter(r => (r.ends || []).some(x => pick.has(x))).length, edN = live.filter(r => r.state === 'edited').length, keepN = live.filter(r => !pick.has(r.id)).length, goneN = E.length - live.length, m = getModel(area), w0 = undoWhy(area, ver);
+        const areaBox = naWhy === null ? '' : `<fieldset class="iu-opt"><legend class="caption"><b>새 업무 영역 ‘${esc(m.name)}’을(를) 만든 가져오기입니다</b></legend>
+          <label class="flex caption"><input type="radio" name="iu-mode" value="area"${mode === 'area' ? ' checked' : ''}${naWhy ? ' disabled aria-describedby="iu-area-why"' : ''}> 영역째 취소 — 업무 영역을 ‘삭제됨(30일 보관)’으로 옮깁니다</label>
+          ${naWhy ? `<div class="caption u-danger u-mt-4" id="iu-area-why">지금은 영역째 취소할 수 없습니다 — ${esc(naWhy)}. 가져온 항목만 지운 뒤, 영역 정리는 <a href="system.html?system=${encodeURIComponent(m.system || SYS.code)}&area=${encodeURIComponent(area)}&act=off">Admin에게 삭제 요청</a>하세요.</div>` : ''}
+          <label class="flex caption u-mt-4"><input type="radio" name="iu-mode" value="items"${mode === 'items' ? ' checked' : ''}> 가져온 항목만 지운 항목으로 옮기기(영역은 남김)</label></fieldset>`;
+        const body = mode === 'area' ? `<p class="caption u-mt-0">업무 영역 ‘${esc(m.name)}’을(를) 엔터티 ${live.length}개와 함께 ‘삭제됨(30일 보관)’으로 옮깁니다. <b>${purgeDay()}</b>까지 Admin이 시스템 화면 보관함에서 되살릴 수 있고, 그 뒤 자동으로 영구 삭제됩니다.</p>`
+          : `<p class="caption u-mt-0" id="iu-sum">지울 것 <b>${pick.size}</b> · 가져온 뒤 고친 항목 <b>${edN}</b>(기본 남김) · 남길 것 <b>${keepN}</b> · 함께 지워지는 관계 <b>${goes}</b>${goneN ? ` · 이미 없음 · 다시 가져옴 ${goneN}` : ''}</p>
+            <div class="iu-wrap"><table class="tbl iu-tbl u-m-0"><thead><tr><th><span class="sr-only">지우기</span></th><th>엔터티</th><th>상태</th><th>근거</th></tr></thead><tbody>${E.map(r => { const w = r.state === 'edited' ? who(r.id) : null;
+              return `<tr><td>${dead(r) ? '' : `<input type="checkbox" data-iu="${esc(r.id)}"${pick.has(r.id) ? ' checked' : ''} aria-label="${esc(r.name)} 지우기">`}</td><td><b>${esc(r.name)}</b></td><td>${BADGE[r.state] || ''}</td><td class="caption">${r.state === 'same' ? '' : esc(r.why)}${w ? `<div class="muted">고친 사람 ${esc(uNm(w[0]))} · ${tm(w[1])}</div>` : ''}</td></tr>`; }).join('')}</tbody></table></div>
+            <div class="caption muted u-mt-8">가져온 엔터티끼리의 관계와 기존 부모에 이은 관계는 엔터티와 함께 지워집니다. 연결한 기존 부모 · 다른 사람이 만든 항목은 대상이 아닙니다. 바로 앞 시점이 자동으로 남고, 취소한 항목은 모델의 ‘지운 항목’에서 같은 id로 되살릴 수 있습니다.</div>`;
+        const okWhy = w0 || (mode === 'items' && !pick.size ? '지울 엔터티를 하나 이상 고르세요' : '');
+        ov.innerHTML = `<div class="modal wide"><div class="m-head"><h3 id="iu-t">가져오기 취소 — ${b.at ? tm(b.at) : ''} · ${esc(b.file || KIND[b.kind] || '')}</h3></div><div class="m-body">${areaBox}${body}
+          <div class="caption u-mt-8 ${msgBad ? 'u-danger' : ''}" id="iu-msg" role="status">${esc(msg)}</div>${okWhy ? `<div class="caption muted u-mt-4" id="iu-ok-why">${esc(okWhy)}</div>` : ''}</div>
+          <div class="m-foot"><button class="btn" id="iu-no">닫기</button><span class="grow"></span><button class="btn danger${okWhy ? ' disabled' : ''}" id="iu-ok"${okWhy ? ' aria-disabled="true" aria-describedby="iu-ok-why"' : ''}>${armed ? '한 번 더 눌러 취소' : mode === 'area' ? '영역째 가져오기 취소' : '가져오기 취소'}</button></div></div>`;
+        ov.querySelector('#iu-no').onclick = close;
+        ov.querySelectorAll('[name=iu-mode]').forEach(r => r.onchange = () => { mode = r.value; armed = false; msg = ''; draw('[name=iu-mode]:checked'); });
+        ov.querySelectorAll('[data-iu]').forEach(c => c.onchange = () => { if (c.checked) pick.add(c.dataset.iu); else pick.delete(c.dataset.iu); armed = false; msg = ''; draw(`[data-iu="${c.dataset.iu}"]`); });
+        ov.querySelector('#iu-ok').onclick = go;
+        setTimeout(() => { const f = (focusId && ov.querySelector(focusId)) || ov.querySelector('#iu-ok'); if (f) f.focus(); }, 0); };
+      const say = (t, bad) => { msg = t; msgBad = !!bad; };
+      function go() {
+        const w = undoWhy(area, ver); if (w) { say(w, true); armed = false; draw(); return; }
+        if (mode === 'area') { const w2 = newAreaWhy(area, b); if (w2) { say(`영역째 취소할 수 없게 됐습니다 — ${w2}`, true); mode = 'items'; armed = false; draw(); return; }
+          if (!armed) { armed = true; say(`한 번 더 누르면 업무 영역 ‘${getModel(area).name}’을(를) 삭제됨(30일 보관)으로 옮깁니다`); draw(); return; }
+          const m = getModel(area), n = (getModelData(area, ver) || { E: [] }).E.filter(e => e && !e.ref).length; if (!holdArea(area, b)) { say('보관하지 못했습니다 — 새로고침한 뒤 다시 하세요', true); armed = false; draw(); return; }
+          pushAudit({ act: b.kind === 'ddl' ? 'DDL 가져오기 취소' : '모델 엑셀 가져오기 취소', target: `${m.name} (${area})`, why: `${b.file || b.id} · 새 영역째 취소` });
+          pushAudit({ act: '업무 영역 삭제(30일 보관)', target: `${m.name} (${area})`, why: `새 영역 가져오기 취소 · 엔터티 ${n}개와 함께 보관 · ${getAllModels()[area].purgeAt} 자동 영구 삭제` });
+          close(); toast(`업무 영역 ‘${m.name}’을(를) 삭제됨(30일 보관)으로 옮겼습니다 — ${getAllModels()[area].purgeAt}까지 Admin이 되살릴 수 있습니다`, 'info'); if (after) after({ area: true }); return; }
+        if (!pick.size) return;
+        const b2 = importOpen(area, ver).find(mine); if (!b2) { close(); toast('그사이 이 가져오기가 취소됐거나 만든 항목이 남아 있지 않습니다', 'info'); if (after) after(); return; }
+        const p2 = ownFix(importPlan(getModelData(area, ver), b2));   // 26 §8-1: compared with the latest copy right before applying — a changed list is shown and stops
+        if (sig(p2) !== sig(plan)) { replan(p2, b2); return; }
+        if (!armed) { armed = true; say(`한 번 더 누르면 엔터티 ${pick.size}개와 닿은 관계를 지운 항목으로 옮깁니다`); draw(); return; }
+        let r = null; try { r = importUndoSave(area, ver, id, [...pick], { planSig: plan.sig }); } catch (e) { r = { ok: false, why: '취소하지 못했습니다 — 새로고침한 뒤 다시 하세요' }; }   // WR-02: the shared function compares the plan shown with the latest copy's and changes nothing when they differ
+        if (r && r.stale && r.plan) { replan(ownFix(r.plan), null, r.why); return; }
+        if (!r || !r.ok) { say((r && r.why) || '취소하지 못했습니다', true); armed = false; draw(); return; }
+        pushAudit({ act: b.kind === 'ddl' ? 'DDL 가져오기 취소' : '모델 엑셀 가져오기 취소', target: `${getModel(area).name} (${area})`, why: `${b.file || id} · 엔터티 ${r.n.E} · 관계 ${r.n.R}${r.kept && r.kept.length ? ` · 남김 ${r.kept.length}` : ''}` });
+        close(); toast(`가져오기를 취소했습니다 — 엔터티 ${r.n.E}개를 지운 항목으로 옮겼습니다${r.kept && r.kept.length ? ` · 남긴 항목 ${r.kept.length}` : ''}`, 'info'); if (after) after(r); }
+      ov.addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); close(); } });
+      document.body.appendChild(ov); draw(); }
+    return { render, open: open1 };
+  })();
+  if (HAS_IMP) IH.render($('dd-hist'), FROM || (DST().kind === 'cur' ? $('dst-area').value : '') || Object.keys(getModels()).find(k => { try { return importLog(k, getModel(k).ver).length; } catch (e) { return false; } }) || '');
+  $('ddl').value = SAMPLE; FILE = '예시 DDL'; preview();
 };
 </script>
 </body>

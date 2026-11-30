@@ -2208,6 +2208,36 @@
       "refs": ["R-01"],
       "states": ["approvals.html?as=lee&doc=REQ-2026-0016"],
       "verify": "unit"
+    },
+    {
+      "id": "BH-approvals-165",
+      "where": "모델 확정 신청 상세 · 재검사",
+      "trigger": "상세를 열 때",
+      "expected": "제출 사본 · 재검사(막음 · 경고 · 동기화) · 항목 표는 지운 항목을 보지 않음(관계의 ON DELETE 규칙과 구분)",
+      "roles": "appr.da · appr.final 가진 결재자 · 신청자",
+      "refs": ["W-2", "S-20"],
+      "states": ["approvals.html"],
+      "verify": "e2e"
+    },
+    {
+      "id": "BH-approvals-166",
+      "where": "모델 확정 신청 상세 · 확정본 비교",
+      "trigger": "비교 표를 그릴 때",
+      "expected": "모델 머리 줄과 같은 공용 규칙(안정 id로만 짝짓기) — 같은 물리명을 지우고 다시 만든 테이블은 ‘같은 테이블명을 지우고 다시 만듦 — 운영 데이터 확인 필요’, 컬럼은 ‘재추가’ 배지. 되살린 같은 id는 변경으로만 보임",
+      "roles": "appr.da · appr.final 가진 결재자 · 신청자",
+      "refs": ["W-3", "S-20"],
+      "states": ["approvals.html"],
+      "verify": "e2e"
+    },
+    {
+      "id": "BH-approvals-167",
+      "where": "모델 확정 신청 상세",
+      "trigger": "결재 중일 때",
+      "expected": "안내 ‘결재 중에는 이 업무 영역의 편집 · 가져오기 취소 · 작업본 되돌리기가 막힙니다. 회수 · 반려되면 다시 할 수 있습니다.’",
+      "roles": "전체",
+      "refs": ["W-5", "W-1"],
+      "states": ["approvals.html"],
+      "verify": "e2e"
     }
   ]
 }

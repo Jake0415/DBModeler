@@ -426,6 +426,36 @@
       "refs": ["ERD-03", "D-1"],
       "states": ["ddl.html?area=rq&src=work"],
       "verify": "e2e"
+    },
+    {
+      "id": "BH-ddl-043",
+      "where": "작업본 DDL",
+      "trigger": "모델에 지운 항목이 있을 때",
+      "expected": "지운 엔터티 · 관계(제자리 지움)는 DDL에 나오지 않음 — 관계의 ON DELETE CASCADE · SET NULL은 그대로 나옴",
+      "roles": "model.view",
+      "refs": ["W-2", "S-20"],
+      "states": ["ddl.html"],
+      "verify": "e2e"
+    },
+    {
+      "id": "BH-ddl-044",
+      "where": "작업본 DDL",
+      "trigger": "논리에서 지웠지만 아직 [물리에 반영]하지 않은 엔터티 · 관계",
+      "expected": "모델 물리 보기와 같은 집합으로 남고 주석 ‘-- 논리에서 지움 — 물리에 반영 대기(반영하면 이 테이블이 빠집니다)’ · FK 줄 끝 ‘-- 논리에서 지움 — 물리에 반영 대기’",
+      "roles": "model.view",
+      "refs": ["W-2"],
+      "states": ["ddl.html"],
+      "verify": "e2e"
+    },
+    {
+      "id": "BH-ddl-045",
+      "where": "변경분 DDL",
+      "trigger": "지운 항목에서 되살리거나 다시 가져오기로 원래 id가 돌아왔을 때",
+      "expected": "id로 짝지어 DROP/CREATE · 재추가 경고 없이 ALTER 또는 ‘-- 변경 없음 — v<n> 확정본과 같습니다’. id가 다르고 물리명만 같으면 ‘-- 재추가’ 주석 + 게이트 경고",
+      "roles": "model.view",
+      "refs": ["W-3", "S-20"],
+      "states": ["ddl.html"],
+      "verify": "e2e"
     }
   ]
 }

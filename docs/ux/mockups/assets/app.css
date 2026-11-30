@@ -228,6 +228,9 @@ body.dict-in-tree .side-tab, body.dict-in-tree #side [data-toggle="side"] { disp
    guide; no ink / strong-blue fill (that would read as the screen's primary action). Contrast: name 16.5:1 · DB info 7.7:1 · icon 4.9:1 (dark 13.5 · 6.1 · 6.3) */
 .tsys { position:relative; display:flex; align-items:center; gap:0; height:32px; margin:0 0 8px; }
 .tsys .tmw { position:static; }
+/* 수정 4회차 (UX4-02): 지금 시스템이 삭제(30일 보관) · 사용 중지된 시스템일 때 트리 머리 아래의 안내 */
+.tgone { margin:0 0 8px; padding:8px 10px; border-radius:var(--r-md); background:var(--ds-gray-100); color:var(--fg-2); font-size:12px; line-height:1.5; }
+.tgone a { font-weight:600; }
 .tsys-a { flex:1; min-width:0; display:flex; flex-direction:row; align-items:center; gap:6px; height:32px; padding:0 10px 0 8px; border-radius:var(--r-lg) 0 0 var(--r-lg); background:var(--ds-blue-200); box-shadow:inset 0 0 0 1px var(--ds-blue-400); color:var(--fg); text-decoration:none; white-space:nowrap; }
 .tsys-a .ic { flex:none; color:var(--info); }
 .tsys-a:hover { text-decoration:none; background:var(--ds-blue-300); box-shadow:inset 0 0 0 1px var(--ds-blue-400); }
@@ -953,3 +956,6 @@ body.scr-on #content { margin-right:380px; }
 .flowband .fb-c { font-size:12px; color:var(--fg-3); font-weight:400; }
 .flowband .btn.sm { height:28px; }
 .flowband .btn.disabled { pointer-events:auto; cursor:not-allowed; }
+/* R-17 (2026-11-30): 지금 막혀 있는 메뉴 항목은 흐리게 — 이유는 title · aria-describedby로(역할이 없으면 항목 자체를 그리지 않는다) */
+.menu .mi[aria-disabled="true"] { color:var(--fg-3); cursor:not-allowed; }
+.menu .mi[aria-disabled="true"]:hover { background:transparent; }

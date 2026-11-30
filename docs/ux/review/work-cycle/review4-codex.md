@@ -1,0 +1,33 @@
+# Codex 검증 — 수정 3회차 (GPT-6.2 Sol · high, 2026-11-30)
+
+### ① 기존 지적 판정
+
+| ID | 판정 | 근거 |
+|---|---|---|
+| WR-12 | 해결 | 서버에서 물리 테이블을 지우면 보관본의 테이블명·컬럼 변경 행이 비활성화됐습니다. 새 물리 테이블에서 PK 컬럼을 빼면 적용도 차단됐습니다. [model.html:2309](/D:/project/DBModeler/docs/ux/mockups/model.html:2309) · [model.html:2347](/D:/project/DBModeler/docs/ux/mockups/model.html:2347) |
+| WR-17 | 해결 | 한쪽에만 관계 ID가 있고 FK 묶음이 같은 사본을 비교했습니다. 비교 표와 `.count.total`이 모두 0이었습니다. [app.js:1513](/D:/project/DBModeler/docs/ux/mockups/assets/app.js:1513) · [app.js:2000](/D:/project/DBModeler/docs/ux/mockups/assets/app.js:2000) |
+| WR2-02 | 해결 | `R:chg`를 기본 선택으로 적용하자 시점의 자식 컬럼에 FK가 연결됐고, 이전에 FK를 담당하던 컬럼의 표시는 해제됐습니다. 동료가 고친 설명도 유지됐습니다. 연결을 다시 맞추는 과정에서 생긴 별도 회귀는 WR4-03에 기록했습니다. [app.js:2080](/D:/project/DBModeler/docs/ux/mockups/assets/app.js:2080) · [app.js:2134](/D:/project/DBModeler/docs/ux/mockups/assets/app.js:2134) |
+| WR2-07 | 해결 | 영역 ID 예약과 목록 제거 직후 중단된 상태를 재현했습니다. 감사 쓰기에 실패하면 작업본이 남았고, 다음 시도에서 감사 1건을 남긴 뒤 해당 작업본만 지웠습니다. [app.js:292](/D:/project/DBModeler/docs/ux/mockups/assets/app.js:292) · [app.js:299](/D:/project/DBModeler/docs/ux/mockups/assets/app.js:299) |
+| UX-04 | 해결 | 공용 가져오기 취소에서 작업본 쓰기를 실패시키자 `ok: false`가 반환됐고 직전 시점은 0건이었습니다. 재시도에 성공한 뒤 `before_restore` 1건이 생겼습니다. [app.js:2247](/D:/project/DBModeler/docs/ux/mockups/assets/app.js:2247) |
+| UX2-01 | 해결 | 관계 값과 FK 담당 컬럼을 함께 되돌리는 기존 재현에서 FK가 시점의 컬럼으로 연결됐습니다. 관계 행을 빼면 FK 표시가 바뀌는 속성 행도 선택에서 빠집니다. [app.js:2084](/D:/project/DBModeler/docs/ux/mockups/assets/app.js:2084) · [app.js:2112](/D:/project/DBModeler/docs/ux/mockups/assets/app.js:2112) |
+| UX2-02 | 해결 | 복구 비교에서 동료가 이름을 바꾼 부모의 삭제 행이 기본 해제됐고, 연결 관계·자식 FK·보기 행도 선택에서 빠졌습니다. 기본 적용 뒤 서버 이름과 보기 배치가 유지됐습니다. [model.html:2282](/D:/project/DBModeler/docs/ux/mockups/model.html:2282) · [model.html:2295](/D:/project/DBModeler/docs/ux/mockups/model.html:2295) |
+| WR3-01 | 해결 | 동료가 설명을 고친 기존 속성은 기본 해제됐습니다. 관계만 되살리자 FK 연결이 복원됐고 설명은 동료가 저장한 값으로 남았습니다. [app.js:2084](/D:/project/DBModeler/docs/ux/mockups/assets/app.js:2084) · [app.js:2137](/D:/project/DBModeler/docs/ux/mockups/assets/app.js:2137) |
+| WR3-02 | 부분 | 자동 삭제 중 `dbm-users` 쓰기에 실패하면 시스템이 남고 성공 감사도 생기지 않습니다. 그러나 수동 삭제에서 같은 실패가 나면 옛 담당 코드가 남습니다. 이후 코드 `NEW`, 이름 `ZZZ`인 시스템을 등록하고 다시 열자 초기화가 옛 담당 코드 `ZZZ`를 `NEW`로 바꿔 저장했고, 기존 담당자의 `model.edit`가 허용됐습니다. [app.js:113](/D:/project/DBModeler/docs/ux/mockups/assets/app.js:113) · [app.js:218](/D:/project/DBModeler/docs/ux/mockups/assets/app.js:218) · [settings.html:258](/D:/project/DBModeler/docs/ux/mockups/settings.html:258) |
+| WR3-03 | 부분 | 수동 삭제의 목록·감사 쓰기 실패를 각각 주입했을 때 시스템과 담당 배정이 유지됐습니다. 다만 수동 화면은 공용 `sysPurge`를 거치지 않습니다. 담당 배정 쓰기만 실패하면 시스템을 제거하고 성공 감사를 남기며, 재시도 기록은 없습니다. [settings.html:244](/D:/project/DBModeler/docs/ux/mockups/settings.html:244) · [settings.html:375](/D:/project/DBModeler/docs/ux/mockups/settings.html:375) · [계약 §8-1](/D:/project/DBModeler/docs/ux/review/work-cycle/02-contract.md:197) |
+| WR3-04 | 해결 | 탭을 연 뒤 저장소에서 계정을 지웠습니다. 수동·자동 삭제 모두 메모리의 옛 계정을 제거했고, 뒤이어 `saveUsers()`를 호출해도 계정이 생기지 않았습니다. [settings.html:231](/D:/project/DBModeler/docs/ux/mockups/settings.html:231) · [app.js:325](/D:/project/DBModeler/docs/ux/mockups/assets/app.js:325) · [app.js:1295](/D:/project/DBModeler/docs/ux/mockups/assets/app.js:1295) |
+| WR3-05 | 해결 | DDL·엑셀 모두 새 영역 생성 직전에 저장소의 시스템 보관 상태를 확인해 차단합니다. 소속 영역이 생긴 경우 수동·자동 영구 삭제도 모두 차단됐습니다. [import.html:335](/D:/project/DBModeler/docs/ux/mockups/import.html:335) · [import-excel.html:613](/D:/project/DBModeler/docs/ux/mockups/import-excel.html:613) · [settings.html:247](/D:/project/DBModeler/docs/ux/mockups/settings.html:247) · [app.js:337](/D:/project/DBModeler/docs/ux/mockups/assets/app.js:337) |
+| UX3-01 | 부분 | 기존 재현의 연결 엔터티·자기 참조 관계·보기는 함께 선택에서 빠졌고, 관계 행을 직접 골랐을 때만 `lone`으로 남았습니다. 긴 관계 사슬에서는 전파가 끝나기 전에 중단됩니다. WR4-04에서 재현했습니다. [app.js:2113](/D:/project/DBModeler/docs/ux/mockups/assets/app.js:2113) · [model.html:2518](/D:/project/DBModeler/docs/ux/mockups/model.html:2518) |
+| UX3-02 | 해결 | 두 자식 FK와 보기 행이 기본 해제·비활성화됐습니다. 별도의 속성 변경을 기본 선택으로 적용한 뒤에도 보기 배치가 유지됐고 모델 검증의 ‘관계의 FK 누락’은 0건이었습니다. [model.html:2301](/D:/project/DBModeler/docs/ux/mockups/model.html:2301) · [model.html:2360](/D:/project/DBModeler/docs/ux/mockups/model.html:2360) |
+
+### ② 새 발견
+
+| ID | 심각도 | 파일·줄 | 내용 | 재현 | 고칠 방법 |
+|---|---|---|---|---|---|
+| WR4-01 | 치명 | [app.js:331](/D:/project/DBModeler/docs/ux/mockups/assets/app.js:331) · [app.js:340](/D:/project/DBModeler/docs/ux/mockups/assets/app.js:340) | 자동 영구 삭제가 실패를 반환해도 이미 지운 사용자 담당 배정과 사업 대상 시스템을 복원하지 않습니다. 첫 시도에서는 할 일 기록도 제거합니다. 여러 키에 걸친 쓰기가 실패하면 되돌린다는 계약을 위반합니다. [계약 서두](/D:/project/DBModeler/docs/ux/review/work-cycle/02-contract.md:7) | 만료 시스템의 자동 삭제 중 `dbm-audit` 쓰기만 실패시켰습니다. 시스템은 목록에 복원됐지만 사용자·사업의 배정은 빈 배열이 됐고, 할 일 기록도 사라졌습니다. | 실패 시 이미 적용한 배정과 예약을 되돌립니다. 복원이 끝나지 않은 경우 할 일 기록을 보존해 다음 실행에서 복원을 이어갑니다. |
+| WR4-02 | 치명 | [app.js:293](/D:/project/DBModeler/docs/ux/mockups/assets/app.js:293) · [app.js:311](/D:/project/DBModeler/docs/ux/mockups/assets/app.js:311) · [system.html:150](/D:/project/DBModeler/docs/ux/mockups/system.html:150) | 영구 삭제 재개가 영역의 현재 상태를 확인하지 않아, Admin이 되살린 영역과 작업본을 다음 페이지 초기화가 지웁니다. 보관 기간 중 되살리기를 보장하는 W-6 위반입니다. [01-plan.md §4](/D:/project/DBModeler/docs/ux/review/work-cycle/01-plan.md:49) | 수동 영구 삭제가 할 일 기록 직후 중단된 상태를 만들었습니다. 이미 열린 Admin 탭의 되살리기를 실행하자 보관 표시가 지워졌습니다. 다음 페이지 초기화에서는 영역과 작업본이 모두 삭제됐습니다. | 재개 전에 할 일 기록이 처음 대상으로 삼은 삭제 상태가 여전히 유효한지 확인합니다. 되살리기와 영구 삭제 재개가 같은 영역에서 경합하면 한쪽만 완료되게 처리합니다. |
+| WR4-03 | 치명 | [app.js:2134](/D:/project/DBModeler/docs/ux/mockups/assets/app.js:2134) · [app.js:2152](/D:/project/DBModeler/docs/ux/mockups/assets/app.js:2152) | 관계 행만 기본 적용해도 FK 동기화가 선택에서 뺀 동료의 연결 값을 덮습니다. 동료가 변경한 부모 키나 다른 관계에 연결한 FK를 깨뜨려 확정 신청을 막습니다. [01-plan.md §4](/D:/project/DBModeler/docs/ux/review/work-cycle/01-plan.md:48) | 동료가 부모 키 물리명을 `OLD_ID`에서 `NEW_ID`로 바꾸고 자식 FK도 맞췄습니다. 기본 선택된 관계 행만 되돌리자 부모는 `NEW_ID`인데 자식 `fkp`는 `OLD_ID`가 됐습니다. 모델 검증의 FK 누락이 0건에서 1건으로 늘었습니다. | FK를 쓰기 전에 현재 부모 키와 컬럼을 사용하는 관계를 확인합니다. 선택하지 않은 동료 변경과 충돌하면 관계 행을 기본 선택에서 빼고 필요한 항목을 함께 확인받습니다. |
+| WR4-04 | 높음 | [app.js:2113](/D:/project/DBModeler/docs/ux/mockups/assets/app.js:2113) · [model.html:2511](/D:/project/DBModeler/docs/ux/mockups/model.html:2511) · [model.html:2530](/D:/project/DBModeler/docs/ux/mockups/model.html:2530) | 선택 전파가 60회에서 중단되면 비교 창과 실제 적용 범위가 달라집니다. 더 빠질 행이 없을 때까지 전파해야 한다는 계약을 위반합니다. [계약 §5](/D:/project/DBModeler/docs/ux/review/work-cycle/02-contract.md:130) | 시점 이후 추가한 엔터티 150개를 직렬로 연결하고 끝 엔터티 하나를 해제했습니다. 비교 창에서는 89개 엔터티가 선택돼 있었고, 적용 시에는 그중 29개가 지운 항목으로 갔습니다. 계약에 따르면 150개가 모두 남아야 합니다. | 선택 변경이 멈출 때까지 전파하고, 화면 표시와 적용 직전에 같은 규칙으로 최종 선택을 계산합니다. |
+
+파일 수정 없이 검증했습니다. 목업 서버 응답 11개가 작업 트리와 일치했고, 스크립트 구문 검사와 `git diff --check`를 통과했습니다. 화면 로직과 저장 실패는 Node 메모리 DOM 및 저장소에서 재현했습니다.
+
+**해결 11 · 부분 3 · 미해결 0 / 새 치명 3 · 높음 1**

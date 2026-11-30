@@ -18,6 +18,8 @@
 #ap-sum tr.grp td{background:var(--surface-2)}
   /* fixed widths live in the page style, not inline (17 §6.2) */
 .sd-more{width:200px;top:auto;bottom:36px}#mo-apply .modal{width:620px}.sd-proc{width:170px}
+/* WC-02: 그사이 바뀐 대상 재검토 표 */
+#ap-rev .tbl{width:100%;table-layout:fixed}#ap-rev .tbl td{vertical-align:top;white-space:normal;overflow-wrap:anywhere}#ap-rev .tbl th:first-child,#ap-rev .tbl td:first-child{width:36px}#ap-rev s{color:var(--fg-3)}
 </style>
 </head>
 <body data-page="model">
@@ -78,6 +80,7 @@
   <div class="overlay" id="mo-apply" role="dialog" aria-modal="true" aria-labelledby="ap-t"><div class="modal"><div class="m-head"><h3 id="ap-t">표준 맞추기 적용</h3></div>
     <div class="m-body">
       <table class="tbl" id="ap-sum"></table>
+      <div class="u-mt-12" id="ap-rev" hidden></div>
       <div class="banner warning u-mt-12" id="ap-phys"><i data-ic=warn></i><div><b>물리명 변경은 운영 DB에 영향</b>이 있습니다. 모델에는 바로 반영되고, 운영 DB는 다음 DDL 출력에서 <b>변경분(ALTER)</b>으로 바뀝니다.</div></div>
       <div class="field u-mt-12" id="ap-reqf"><label for="ap-why">용어 신청 사유 * <span class="faint">신청 묶음이 새 결재 문서 1건으로 만들어집니다(번호는 제출할 때 부여)</span></label><textarea class="input" id="ap-why" rows="2"></textarea></div>
       <div class="field" id="ap-exf"><label for="ap-exwhy">‘예외로 유지’ 행의 사유 * <span class="faint" id="ap-exlist"></span></label><textarea class="input" id="ap-exwhy" rows="2"></textarea></div>
@@ -187,6 +190,56 @@ window.pageInit = function () {
       const e = model.E.find(x => x.id === j.e) || {}, have = j.entRow ? dict.find(x => ['term', 'entity'].includes(x.k) && x.name === e.n && x.ver > 0 && x.st === '사용') : null;
       return { key: j.key, e: j.e, ent: j.ent, a: j.a, entRow: !!j.entRow, cur: e.p || '—', st: j.st, code: j.code, pr: { term: e.n, phys: have ? have.abbr : (e.p && e.p !== '—' ? e.p : ''), dom: '엔터티' }, have, dx: [j.code, (j.code === 'T-DONE' && e.reqDoc ? e.reqDoc + ' ' : '') + (DXT[j.code] || j.code)] }; });
     rows.length = 0; rows.push(...out, ...own.values()); } catch (e) {} }
+  // ---- WC-02 동료 편집 보호 (work-cycle 01-plan P0): 각 행은 대상의 안정 id와 이 분석(미리보기) 당시 값을 기억한다(wb). [적용] 직전 최신 작업본을 다시 읽어
+  //      id로 비교하고(이름 짝짓기 아님), 그사이 바뀌거나 사라진 대상은 자동 적용하지 않고 ‘바뀐 대상만 재검토’(기본 해제)로 보여 준다. 바뀌지 않은 대상만 적용.
+  //      표준 위반 여부와는 상관없다 — 작업 중에는 막지 않는다(원칙 §2-1). 남의 편집은 기본으로 지킨다(원칙 §2-3)
+  const WC_A = [['n', '논리명'], ['p', '물리명'], ['t', '타입'], ['dom', '도메인'], ['s', '표준 상태'], ['reqDoc', '신청 문서'], ['reqNote', '신청 메모'], ['exReason', '예외 사유'], ['naReason', '비대상 사유'], ['cand', '후보 연결']],
+    WC_E = [['n', '엔터티명'], ['p', '테이블명'], ['st', '용어 신청'], ['reqDoc', '신청 문서'], ['ex', '예외'], ['exReason', '예외 사유']];
+  const WC_S = { ok: '표준', ex: '예외', na: '비대상', req: '신청 중', comb: '조합 가능', unreg: '미등록' };
+  // WR-16: values in the document's own form (st · ex · cand as stored, type = typeStr) — the same form the shared staleFields reads; the id (aid) is identity, never a compared value
+  const wcRaw = v => v == null ? '' : v;
+  const WC_FLAG = { st: 1, ex: 1, cand: 1 }, wcNorm = (k, v) => WC_FLAG[k] ? (v && v !== '0' ? '1' : '') : k === 't' && v === '—' ? '' : v == null ? '' : String(v);   // = app.js stVal (flags 있음/없음 · type '—' = 없음)
+  const wcSnap = (e, a) => !e ? null : a ? { aid: a.id || '', n: a.n || '', p: a.p || '', t: typeStr(a) || '', dom: a.dom || '', s: a.s || '', reqDoc: a.reqDoc || '', reqNote: wcRaw(a.reqNote), exReason: wcRaw(a.exReason), naReason: wcRaw(a.naReason), cand: wcRaw(a.cand) }
+    : { n: e.n || '', p: e.p || '', st: wcRaw(e.st), reqDoc: e.reqDoc || '', ex: wcRaw(e.ex), exReason: wcRaw(e.exReason) };
+  const wcVal = (k, v) => v == null || v === '' || v === false || v === 0 ? '없음' : k === 's' ? (WC_S[v] || v) : k === 'st' ? '신청' : k === 'ex' ? '예외' : k === 'cand' ? '연결' : v;
+  const wcK = r => r.entRow ? `E|${r.e}` : `A|${r.e}|${(r.wb && r.wb.aid) || r.a}`;   // the target's identity: entity id (+ attribute id; an old copy without ids falls back to its name)
+  // WR-01 · WR-16: a row is compared ONLY on the fields its handling writes (+ the name and status its proposal was judged on) — a colleague's save of another
+  //   field or another item no longer sends it to review. p = the handling (예외로 유지 · 비대상 지정 · 용어 적용 …); bare = a row that sends no term · phys · type (승인된 용어 반영)
+  const WC_NOW = ['예외로 유지', '비대상 지정', '후보 등록', '선행 승인 대기', '결재 대기 유지'];
+  //   WR-01 (2회차): was = EVERY field the model screen writes for that handling (model.html dbm-apply) — the model compares only the keys in was, so a missing key is overwritten
+  //   예외로 유지 → s · exReason · cand(지움) | 비대상 → s · naReason | 후보 등록 · 선행 승인 대기 → cand | 용어 적용 · 신청 → n · p · t · s · reqDoc · reqNote · cand
+  //   테이블명 행: 예외 → ex · exReason | 그 밖 → p · st · reqDoc
+  const wcF = (r, p, bare) => { const pr = r.pr || {}, reqd = String(p || '').includes('용어 신청') || !!r.wait;
+    if (r.entRow) return p === '예외로 유지' ? ['n', 'ex', 'exReason'] : ['n'].concat(!bare && pr.phys ? ['p'] : [], reqd ? ['st', 'reqDoc'] : []);
+    if (p === '예외로 유지') return ['n', 's', 'exReason', 'cand'];
+    if (p === '비대상 지정') return ['n', 's', 'naReason'];
+    if (p === '후보 등록' || p === '선행 승인 대기') return ['n', 's', 'cand'];
+    if (WC_NOW.includes(p)) return ['n', 's'];   // 결재 대기 유지 — writes nothing
+    return ['n', 's'].concat(!bare && pr.phys ? ['p'] : [], !bare && DOMT[pr.dom] ? ['t'] : [], ['reqDoc', 'cand'], reqd ? ['reqNote'] : []); };
+  const wcWas = (r, F) => Object.fromEntries(F.map(k => [k, wcRaw(r.wb[k])]));   // the preview values of those fields only (no aid)
+  const isDelX = x => typeof window.isDel === 'function' ? window.isDel(x) : !!(x && x.del && typeof x.del === 'object');
+  const wcDiff = (m, r, F) => { const e = ((m && m.E) || []).find(x => x.id === r.e && !x.ref && !isDelX(x)); if (!e) return { gone: 1, why: '엔터티가 지워짐' };
+    const b = r.wb, A = e.a || [], a = r.entRow ? null : b.aid ? A.find(x => x.id === b.aid) : A.find(x => !x.edit && (x.orig || x.n) === r.a);
+    if (!r.entRow && (!a || isDelX(a))) return { gone: 1, why: b.aid && A.some(x => !isDelX(x) && (x.orig || x.n) === r.a) ? '속성이 지워지고 같은 이름으로 새로 만들어짐(다른 대상)' : '속성이 지워짐' };
+    const now = wcSnap(e, a), d = (r.entRow ? WC_E : WC_A).filter(([k]) => (!F || F.includes(k)) && wcNorm(k, now[k]) !== wcNorm(k, b[k])).map(([k, l]) => ({ k, l, was: b[k], now: now[k] }));
+    return d.length ? { d, now, name: a ? a.n : e.n } : null; };
+  const wcSig = d => !d ? '' : d.gone ? 'gone' : JSON.stringify(d.d.map(x => [x.k, x.now]));
+  const wcLatest = () => { try { return modelOf(AREA, VER); } catch (e) { return null; } };   // the working copy as saved NOW (a colleague's save included)
+  // 02-contract §6: the shared staleCheck(area, ver, baseRev, picks) is used too when the model side has it — its findings are ADDED to this page's own id comparison (never fewer)
+  const WC_LBL = Object.fromEntries(WC_A.concat(WC_E)), BASE_REV = (model && model.rev) || 0;
+  // fOf(r) → the fields that row writes (wcF) — both comparisons use only those
+  const wcDiffAll = (list, fOf) => { const m = wcLatest(), out = new Map(), FF = new Map(list.map(r => [r, fOf ? fOf(r) : null])); list.forEach(r => out.set(r, r.wb ? wcDiff(m, r, FF.get(r)) : null));
+    if (typeof window.staleCheck === 'function') { try { const P = list.filter(r => r.wb && (r.entRow || r.wb.aid)).map(r => { const F = FF.get(r) || (r.entRow ? WC_E : WC_A).map(x => x[0]); return { key: r.entRow ? `E:${r.e}` : `A:${r.e}:${r.wb.aid}`, was: wcWas(r, F), name: r.a, row: r, F }; }), res = P.length ? window.staleCheck(AREA, VER, BASE_REV, P) : null;
+      if (res && !res.same) { (res.gone || []).forEach(g => { const r = g.pick && g.pick.row; if (r && !(out.get(r) || {}).gone) out.set(r, { gone: 1, why: g.why || '대상이 없어짐' }); });
+        (res.changed || []).forEach(c => { const r = c.pick && c.pick.row, ks = (c.fields || []).filter(k => c.pick.F.includes(k)); if (r && ks.length && !out.get(r)) out.set(r, { d: ks.map(k => ({ k, l: WC_LBL[k] || k, was: r.wb[k], now: c.now && c.now[k] })), now: c.now, name: (c.now && c.now.n) || r.a }); }); } } catch (e) {} }
+    return out; };
+  // WR-01: the values handed to the model (dbm-apply `was`) = what the user last saw for those fields — the preview value, or, for a changed target the user
+  //   checked (‘확인함’), the value it was confirmed at. The model side compares them with its latest copy right before writing
+  const wcWasOut = (r, p, bare, d) => { const w = wcWas(r, wcF(r, p, bare)); if (d && !d.gone) d.d.forEach(x => { if (x.k in w) w[x.k] = wcRaw(x.now); }); return w; };
+  // 일괄 적용 직전 자동 시점 (01-plan P2 · W-4): the shared checkpoint (02-contract) when the model side has it — otherwise skipped
+  const wcCheckpoint = label => { if (typeof window.checkpointSave !== 'function') return false; try { return window.checkpointSave(AREA, VER, { kind: '일괄 적용 직전', label, by: ME.id }) !== false; } catch (e) { return false; } };
+  rows.forEach(r => { if (r.wb) return; const e = model.E.find(x => x.id === r.e); if (!e) return; const a = r.entRow ? null : (e.a || []).find(x => !x.edit && (x.orig || x.n) === r.a); if (!r.entRow && !a) return; r.wb = wcSnap(e, a); });
+  let wcRev = {};   // key → { sig, ok (the user checked it: apply anyway), d (what changed), r (row), proc }
   // local decisions made on this screen (예외·비대상) before [적용] — undoable, then handed to the model
   const local = {}; const handoff = { ex: [], na: [] };
   const ST = { ok: ['b-success', '표준', 'ok', 'row-success'], okapply: ['b-success', '사전에 있음', 'apply', 'row-success'], comb: ['b-info', '조합 가능', 'comb', 'row-info'], req: ['b-info', '신청 중', 'req', 'row-info'], unreg: ['b-warning', '미등록 단어', 'unreg', 'row-warning'], ex: ['b-ex', '<i data-ic=flag data-s=12></i>예외', 'ex', ''], na: ['', '비대상', 'na', 'row-mute'], rule: ['b-danger', '검수 기준 위반', 'rule', 'row-warning'] };
@@ -253,19 +306,21 @@ window.pageInit = function () {
   const procOf = tr => { const s = tr.querySelector('select'); return s ? s.value : (procOpts(rowOf(tr))[0] || ''); };
   const checked = () => trs().filter(tr => { const c = tr.querySelector('input[type=checkbox]'); return c && c.checked && !c.disabled && visible(tr); });
   const hiddenChecked = () => trs().filter(tr => { const c = tr.querySelector('input[type=checkbox]'); return c && c.checked && !c.disabled && !visible(tr); }).length;
-  function summary() {
-    const C = checked(); const P = C.map(tr => [rowOf(tr), procOf(tr)]);
+  function summary(skip) {   // skip: target keys (wcK) left for re-review — they are not applied and stay unresolved (WC-02)
+    const C = checked(); const P = C.map(tr => [rowOf(tr), procOf(tr)]).filter(([r]) => !skip || !skip.has(wcK(r)));
+    const hoEx = handoff.ex.filter(h => !skip || !skip.has(hoKey(h))), hoNa = handoff.na.filter(h => !skip || !skip.has(hoKey(h)));
     const req = P.filter(([, p]) => p.includes('용어 신청')), cand = P.filter(([, p]) => p === '후보 등록'), keepEx = P.filter(([, p]) => p === '예외로 유지'), apply = P.filter(([, p]) => p === '용어 적용'), wait = P.filter(([, p]) => p === '신청 중 용어로 맞춤');
-    const phys = P.filter(([r, p]) => !['예외로 유지', '후보 등록', '선행 승인 대기'].includes(p) && r.pr && r.pr.phys && r.pr.phys !== r.cur && r.cur !== '—').length;
+    const curP = r => { const o = wcRev[wcK(r)]; return o && o.d.now && o.d.now.p != null ? o.d.now.p : r.cur; };   // WC-02: a confirmed changed target counts against its value NOW
+    const phys = P.filter(([r, p]) => !['예외로 유지', '후보 등록', '선행 승인 대기'].includes(p) && r.pr && r.pr.phys && r.pr.phys !== curP(r) && curP(r) !== '—').length;
     // remaining = unresolved rows not selected + selected rows whose handling leaves them unresolved (후보 등록 / 선행 승인 대기) — CX12-27
     const pending = rows.map(effective).filter(r => ['okapply', 'comb', 'unreg', 'rule'].includes(r.st));   // F-05: the same range as 할 일
     const resolved = new Set(P.filter(([, p]) => ['용어 신청 묶음', '분해 확인 후 용어 신청', '예외로 유지', '용어 적용', '신청 중 용어로 맞춤'].includes(p)).map(([r]) => r.key));
     const left = pending.filter(r => !resolved.has(r.key)).length;
     const leftNoDict = pending.filter(r => !resolved.has(r.key) && NODICT.includes(r.st)).length;   // A-4: of what is left, the part the dictionary does not have (→ wizard)
     // 모델 변경 = rows whose attribute/table changes in the working model (incl. 예외·비대상 records); 결재 신청·후보 등록 are counted apart
-    const ho = handoff.ex.length + handoff.na.length;
+    const ho = hoEx.length + hoNa.length;
     const mod = apply.length + req.length + wait.length + keepEx.length + ho;
-    return { C, P, req, cand, keepEx, apply, wait, phys, left, leftNoDict, ho, mod };
+    return { C, P, req, cand, keepEx, apply, wait, phys, left, leftNoDict, ho, hoEx, hoNa, mod };
   }
   function sum() {
     const s = summary();
@@ -301,31 +356,51 @@ window.pageInit = function () {
   const listHtml = C => C.map(tr => `<span class="badge">${esc(rowOf(tr).ent)}.${esc(rowOf(tr).a)}</span>`).join(' ');
   $('sd-ex').addEventListener('click', () => { const C = summary().C; $('sx-t').textContent = `예외로 유지 (선택 ${C.length}건)`; $('sx-list').innerHTML = listHtml(C); });
   $('sd-na').addEventListener('click', () => { const C = summary().C; $('na-t').textContent = `비대상으로 지정 (선택 ${C.length}건)`; $('na-list').innerHTML = listHtml(C); });
-  const idOf = r => ({ key: r.key, e: r.e, a: r.a });
+  // WC-02: the hand-off also carries the target's stable id (aid) and its values (was) — the model side can match by id and check once more
+  //   WR-01: was = only the fields this handling (p) writes, at the value the user last saw (wcWasOut: preview value, or the confirmed value of a changed target)
+  const idOf = (r, p, bare, d) => Object.assign({ key: r.key, e: r.e, a: r.a }, r.entRow ? { entRow: true } : {}, r.wb && r.wb.aid ? { aid: r.wb.aid } : {}, r.wb ? { was: wcWasOut(r, p, bare, d) } : {});
+  const hoRow = h => rows.find(r => r.key === h.key && r.e === h.e && !!r.entRow === !!h.entRow), hoKey = h => { const r = hoRow(h); return r ? wcK(r) : `?|${h.key}`; };
   // F-05: the model after this apply, made the way the model screen applies a hand-off, judged by stdJudge → { todo, noDict, have, rule, req, next }
   // next: 'std' (사전에 있음 남음 → 표준 맞추기) · 'wiz' (사전에 없음 → 용어 자동분석) · 'check' (없음 → 모델 검증)
-  function leftAfter(rowsOut, docId) { const m = JSON.parse(JSON.stringify(model)), fa = x => { const e = m.E.find(y => y.id === x.e); return e ? e.a.find(a => a.n === x.a || a.orig === x.a) : null; };
+  function leftAfter(rowsOut, docId, base, ho) { ho = ho || handoff; const m = JSON.parse(JSON.stringify(base || model)), fa = x => { const e = m.E.find(y => y.id === x.e); return e ? e.a.find(a => a.n === x.a || a.orig === x.a) : null; };
     rowsOut.forEach(x => { if (x.entRow) { const e = m.E.find(y => y.id === x.e); if (e && x.phys) e.p = x.phys; if (e && (String(x.proc).includes('용어 신청') || x.wait)) { e.st = 1; e.reqDoc = String(x.proc).includes('용어 신청') && docId ? docId : x.wait || e.reqDoc; } return; }
       const a = fa(x); if (!a) return; if (x.proc === '예외로 유지') { a.s = 'ex'; return; } if (x.proc === '후보 등록' || x.proc === '선행 승인 대기') { a.cand = 1; return; }
       if (x.term && x.term !== a.n) { a.orig = a.orig || a.n; a.n = x.term; } if (x.phys) a.p = x.phys; if (x.t) a.t = x.t;
       if (x.proc === '용어 적용') a.s = 'ok'; else if (String(x.proc).includes('용어 신청') && docId) { a.s = 'req'; a.reqDoc = docId; } else if (x.wait) { a.s = 'req'; a.reqDoc = x.wait; } });
-    handoff.ex.forEach(x => { const a = fa(x); if (a) a.s = 'ex'; }); handoff.na.forEach(x => { const a = fa(x); if (a) a.s = 'na'; });
+    ho.ex.forEach(x => { const a = fa(x); if (a) a.s = 'ex'; }); ho.na.forEach(x => { const a = fa(x); if (a) a.s = 'na'; });
     let J = null; try { J = typeof window.stdJudge === 'function' ? window.stdJudge(m, PROPOSAL) : null; } catch (e) { J = null; }
     if (!J) { const s0 = summary(); return { todo: s0.left, noDict: s0.leftNoDict, have: 0, rule: 0, req: 0, next: s0.leftNoDict ? 'wiz' : s0.left ? 'std' : 'check' }; }
     const n = st => J.filter(r => r.st === st).length, have = n('okapply'), noDict = n('comb') + n('unreg'), rule = n('rule'), req = n('req');
     return { todo: have + noDict + rule, noDict, have, rule, req, next: have ? 'std' : noDict ? 'wiz' : rule ? 'rule' : 'check' }; }   // F-05: only 검수 기준 위반 left → 'rule' (fix the names or keep them as exceptions — not the wizard)
-  const mark = (kind, why) => { const C = summary().C; const keys = C.map(tr => rowOf(tr)); keys.forEach(r => { local[r.key] = { st: kind, why }; handoff[kind].push(Object.assign(idOf(r), { why })); });
+  const mark = (kind, why) => { const C = summary().C; const keys = C.map(tr => rowOf(tr)); keys.forEach(r => { local[r.key] = { st: kind, why }; handoff[kind].push(Object.assign(idOf(r, kind === 'ex' ? '예외로 유지' : '비대상 지정'), { why })); });
     draw(); setTimeout(() => { const b = $('sd-apply'); if (b && !b.disabled) b.focus(); }, 0); toast(`${keys.length}건을 ${kind === 'ex' ? '예외로 기록' : '비대상으로 지정'}했습니다. 아래 줄의 [적용]을 누르면 사유와 함께 모델에 반영됩니다`, 'violet', { label: '실행 취소', fn: () => { keys.forEach(r => { delete local[r.key]; handoff[kind] = handoff[kind].filter(x => x.key !== r.key); }); draw(); toast(`${keys.length}건을 되돌렸습니다`, 'info'); } }); };
   $('sx-go').onclick = () => { const w = $('sx-why').value.trim(); $('mo-ex').classList.remove('open'); $('sx-why').value = ''; mark('ex', w); };
   $('na-go').onclick = () => { const w = $('na-why').value.trim(), rule = $('na-rule').checked; $('mo-na').classList.remove('open'); $('na-why').value = ''; $('na-rule').checked = false;
     const kind = $('na-kind').value; mark('na', `${kind} · ${w}`);
     if (rule) setTimeout(() => toast('같은 이름 패턴의 표준 제외 규칙 추가도 함께 신청했습니다 — DA가 [설정 › 표준 제외 규칙]에서 검토합니다', 'info'), 400); };   // the checkbox and 구분 were read by nothing before
-  $('sd-apply').addEventListener('click', () => {
-    const s = summary();
+  // WC-02: compare every target of this apply (selected rows + 예외 · 비대상 records) with the latest working copy — returns how many changes are NEW (not yet shown for review)
+  const wcTargets = () => { const s = summary(), out = new Map(); s.P.forEach(([r, p]) => out.set(wcK(r), [r, p])); handoff.ex.forEach(h => { const r = hoRow(h); if (r && !out.has(wcK(r))) out.set(wcK(r), [r, '예외로 유지']); }); handoff.na.forEach(h => { const r = hoRow(h); if (r && !out.has(wcK(r))) out.set(wcK(r), [r, '비대상 지정']); }); return out; };
+  function wcCheck() { const T = wcTargets(); if (!wcLatest()) return 0; let fresh = 0; const PM = new Map([...T.values()]), D = wcDiffAll([...PM.keys()], r => wcF(r, PM.get(r)));   // WR-16: each target only on the fields its handling writes
+    T.forEach(([r, p], k) => { if (!r.wb) return; const d = D.get(r); if (!d) { delete wcRev[k]; return; }   // back to the preview value → nothing to review
+      const sig = wcSig(d), o = wcRev[k]; if (!o || o.sig !== sig) { wcRev[k] = { sig, ok: false, d, r, proc: p }; fresh++; } else Object.assign(o, { d, r, proc: p }); });
+    Object.keys(wcRev).forEach(k => { if (!T.has(k)) delete wcRev[k]; });   // no longer part of this apply
+    return fresh; }
+  const wcSkip = () => new Set(Object.keys(wcRev).filter(k => !wcRev[k].ok || wcRev[k].d.gone));
+  function drawRev() { const box = $('ap-rev'), L = Object.entries(wcRev); box.hidden = !L.length; if (!L.length) { box.innerHTML = ''; return; }
+    const kept = L.filter(([, o]) => !o.ok || o.d.gone).length, prop = o => { const pr = o.r.pr || {}; return ['예외로 유지', '비대상 지정', '후보 등록', '선행 승인 대기'].includes(o.proc) ? o.proc : [o.proc, pr.term, pr.phys].filter(Boolean).join(' · '); };
+    box.innerHTML = `<div class="banner warning" role="status"><i data-ic=warn></i><div><b>열어 둔 사이 바뀐 대상 ${L.length}건 — 재검토</b> · 미리보기 뒤에 다른 사람이 저장한 값이 있습니다. 덮어쓰지 않도록 <b>기본으로 빼 두었습니다</b> — 확인하고 체크한 것만 제안대로 적용합니다. 바뀌지 않은 대상은 그대로 적용됩니다.</div></div>`
+      + `<table class="tbl u-mt-8"><thead><tr><th><span class="sr-only">그래도 적용</span></th><th>대상</th><th>그사이 바뀐 값 (미리보기 → 지금)</th><th>제안</th></tr></thead><tbody>${L.map(([k, o], i) => { const r = o.r, g = !!o.d.gone, on = o.ok && !g;
+        return `<tr class="${on ? '' : 'row-mute'}"><td><input type="checkbox" data-wc="${esc(k)}" ${on ? 'checked' : ''} ${g ? `disabled aria-describedby="wcg-${i}"` : ''} aria-label="${esc(r.ent)}.${esc(r.a)} 바뀐 값을 확인했고 제안대로 적용"></td><td>${esc(r.ent)}${r.entRow ? ' <span class="muted">· 테이블명</span>' : '.' + esc(r.a)}${!g && o.d.name && o.d.name !== (r.now || r.a) ? `<div class="caption muted">지금 이름 ${esc(o.d.name)}</div>` : ''}</td>`
+          + `<td class="caption">${g ? `<span id="wcg-${i}">${esc(o.d.why)} — 적용할 수 없습니다</span>` : o.d.d.map(x => `${esc(x.l)} <s>${esc(wcVal(x.k, x.was))}</s> → <b>${esc(wcVal(x.k, x.now))}</b>`).join('<br>')}</td><td class="caption">${esc(prop(o))}</td></tr>`; }).join('')}</tbody></table>`
+      + `<div class="caption muted u-mt-4">재검토로 남김 <b>${kept}</b>건 · 남긴 대상은 [다시 분석]하면 지금 값으로 다시 판정됩니다</div>`; }
+  $('ap-rev').addEventListener('change', ev => { const c = ev.target.closest('[data-wc]'); if (!c || !wcRev[c.dataset.wc]) return; wcRev[c.dataset.wc].ok = c.checked; const k = c.dataset.wc; drawApplyModal(); const f = [...document.querySelectorAll('#ap-rev [data-wc]')].find(x => x.dataset.wc === k); if (f) f.focus(); });
+  $('sd-apply').addEventListener('click', () => { wcCheck(); drawApplyModal(); });
+  function drawApplyModal() {
+    const s = summary(wcSkip()); drawRev();
     const R = (l, n) => `<tr><td>　${l}</td><td class="num mono">${n}</td></tr>`;
-    $('ap-sum').innerHTML = `<tbody><tr class="grp"><td><b>모델 변경 ${s.mod}건</b></td><td class="num mono"><b>${s.mod}</b></td></tr>${R('용어 적용 (사전에 있는 용어로 이름·물리명·타입)', s.apply.length)}${R('신청할 용어로 이름 맞춤', s.req.length)}${R('결재 대기 중인 용어로 맞춤(신청 재사용)', s.wait.length)}${R('예외로 유지', s.keepEx.length + handoff.ex.length)}${R('비대상 지정', handoff.na.length)}${R('└ 물리명 변경 (운영 DB 영향)', s.phys)}`
+    $('ap-sum').innerHTML = `<tbody><tr class="grp"><td><b>모델 변경 ${s.mod}건</b></td><td class="num mono"><b>${s.mod}</b></td></tr>${R('용어 적용 (사전에 있는 용어로 이름·물리명·타입)', s.apply.length)}${R('신청할 용어로 이름 맞춤', s.req.length)}${R('결재 대기 중인 용어로 맞춤(신청 재사용)', s.wait.length)}${R('예외로 유지', s.keepEx.length + s.hoEx.length)}${R('비대상 지정', s.hoNa.length)}${R('└ 물리명 변경 (운영 DB 영향)', s.phys)}`
       + `<tr class="grp"><td><b>결재 신청 ${s.req.length ? 1 : 0}건(용어 ${s.req.length}) · 후보 등록 ${s.cand.length}건</b></td><td class="num mono"><b>${(s.req.length ? 1 : 0) + s.cand.length}</b></td></tr>${R(`용어 신청 묶음 → 결재 문서 ${s.req.length ? 1 : 0}건`, s.req.length)}${R('후보 큐 등록 (속성은 미등록으로 남음)', s.cand.length)}`
-      + `<tr><td><b>적용 뒤 남는 미준수</b></td><td class="num mono"><b>${s.left}</b></td></tr></tbody>`;
+      + `<tr><td><b>적용 뒤 남는 미준수</b></td><td class="num mono"><b>${s.left}</b></td></tr>${wcSkip().size ? `<tr><td><b>재검토로 남김</b> <span class="caption muted">(그사이 바뀌어 빼 둔 대상)</span></td><td class="num mono"><b>${wcSkip().size}</b></td></tr>` : ''}</tbody>`;
     $('ap-phys').style.display = s.phys ? 'flex' : 'none';
     $('ap-reqf').style.display = s.req.length ? '' : 'none';
     $('ap-exf').style.display = s.keepEx.length ? '' : 'none';
@@ -333,14 +408,25 @@ window.pageInit = function () {
     $('ap-go').dataset.needs = [s.req.length ? 'ap-why' : '', s.keepEx.length ? 'ap-exwhy' : ''].filter(Boolean).join(' ');
     $('ap-go').dataset.needsMsg = '용어 신청 사유·예외 사유를 입력해야 합니다';
     updateNeeds();
-  });
+    const nGo = s.P.length + s.ho; $('ap-go').textContent = Object.keys(wcRev).length ? `적용 ${nGo}건` : '적용';
+  }
   $('ap-go').onclick = () => {
     if ($('ap-go').disabled) return;
     if (liveRoleChanged()) { staleRoleToast(); return; }
     const now = modelLock(AREA);
     if (now.state !== 'edit' || now.model.ver !== VER || !can('model.edit', { area: AREA })) { $('mo-apply').classList.remove('open'); toast(`지금은 적용할 수 없습니다 — ${now.doc && now.state !== 'edit' ? `${now.doc.id} ${STEP_NAME[now.doc.step]}` : `작업 버전이 v${now.model.ver}로 바뀜`}. 선택은 그대로 두었습니다`, 'danger', { label: '새로고침', fn: () => location.reload() }); return; }
-    const s = summary(); const exWhy = $('ap-exwhy').value.trim();
-    const rowsOut = s.P.map(([r, p]) => Object.assign(idOf(r), { proc: p, why: p === '예외로 유지' ? exWhy : undefined, wait: r.wait, term: r.pr && r.pr.term, phys: r.pr && r.pr.phys, dom: r.pr && r.pr.dom, t: r.pr && DOMT[r.pr.dom], entRow: !!r.entRow, word: r.word }));
+    // WC-02: read the latest working copy once more right before applying — anything that changed since the modal opened is shown for review (unchecked) and nothing is applied yet
+    const fresh = wcCheck();
+    if (fresh) { drawApplyModal(); toast(`적용하기 직전에 다시 보니 그사이 바뀐 대상 ${fresh}건이 더 있습니다 — 빼 두었으니 확인하고 다시 [적용]을 누르세요`, 'info'); const f = document.querySelector('#ap-rev [data-wc]:not(:disabled)') || $('ap-go'); f.focus(); return; }
+    const skip = wcSkip(), s = summary(skip); const exWhy = $('ap-exwhy').value.trim();
+    if (!s.P.length && !s.ho) { toast(`적용할 대상이 없습니다 — 고른 ${skip.size}건 모두 그사이 바뀌어 재검토로 남겼습니다. 확인한 것을 체크하거나 [다시 분석]하세요`, 'info'); return; }
+    const latest = wcLatest(), conf = Object.keys(wcRev).filter(k => !skip.has(k)).length;
+    // a confirmed changed target: the hand-off names it as it is NOW (so a target renamed meanwhile is still found), with its id
+    const nowName = r => { const o = wcRev[wcK(r)]; return o && !o.d.gone && o.d.name && !r.entRow ? o.d.name : r.a; };
+    const cp = wcCheckpoint(`표준 맞추기 적용 직전 · ${s.P.length + s.ho}건`);   // 일괄 적용 직전 자동 시점 — before anything below changes the model
+    const conD = r => { const o = wcRev[wcK(r)]; return o && o.ok && !o.d.gone ? o.d : null; };   // WR-01: a changed target the user checked — hand over the value it was confirmed at
+    const rowsOut = s.P.map(([r, p]) => Object.assign(idOf(r, p, false, conD(r)), { a: nowName(r), proc: p, why: p === '예외로 유지' ? exWhy : undefined, wait: r.wait, term: r.pr && r.pr.term, phys: r.pr && r.pr.phys, dom: r.pr && r.pr.dom, t: r.pr && DOMT[r.pr.dom], entRow: !!r.entRow, word: r.word }));
+    const hoOut = { ex: s.hoEx.map(h => { const r = hoRow(h); return r ? Object.assign({}, h, { a: nowName(r) }, r.wb ? { was: wcWasOut(r, '예외로 유지', false, conD(r)) } : {}) : h; }), na: s.hoNa.map(h => { const r = hoRow(h); return r ? Object.assign({}, h, { a: nowName(r) }, r.wb ? { was: wcWasOut(r, '비대상 지정', false, conD(r)) } : {}) : h; }) };
     let docId = null;
     if (s.req.length) {
       const seenT = new Map(); s.req.forEach(([r]) => { const k = r.pr.term + '|' + r.pr.phys; const at = `${r.ent}.${r.a}`; if (seenT.has(k)) seenT.get(k).from += ` · ${at}`; else seenT.set(k, { k: 'term', name: r.pr.term, abbr: r.pr.phys, dom: r.pr.dom, act: '추가', from: `${LK.model.name} v${VER} · ${at}` }); });
@@ -351,7 +437,9 @@ window.pageInit = function () {
     }
     // candidates are registered for real, with their location (CX13-03)
     s.cand.forEach(([r]) => addCandidate({ t: '단어', name: r.word, abbr: '' }, { area: AREA, e: r.e, ent: r.ent, attr: r.a }));
-    try { sessionStorage.setItem('dbm-apply', JSON.stringify({ area: AREA, ver: VER, rows: rowsOut, ex: handoff.ex, na: handoff.na, doc: docId, req: s.req.length, cand: s.cand.length, left: leftAfter(rowsOut, docId) })); } catch (e) {}   // A-4: what is left after this apply (the model screen's return note uses it)
+    try { sessionStorage.setItem('dbm-apply', JSON.stringify({ area: AREA, ver: VER, rev: (latest && latest.rev) || 0, rows: rowsOut, ex: hoOut.ex, na: hoOut.na, doc: docId, req: s.req.length, cand: s.cand.length, left: leftAfter(rowsOut, docId, latest, hoOut), review: { kept: skip.size, confirmed: conf } })); } catch (e) {}   // A-4: what is left after this apply (the model screen's return note uses it) · WC-02 review counts
+    // 3: the result in numbers on the next screen — 적용 n · 재검토로 남김 m (the model screen's own toast then says what it changed)
+    if (typeof window.flash === 'function') flash(`표준 맞추기 — 적용 ${rowsOut.length + hoOut.ex.length + hoOut.na.length}건 · 재검토로 남김 ${skip.size}건${conf ? `(바뀐 대상 중 확인해 적용 ${conf}건)` : ''}${cp ? ' · 적용 직전 시점을 작업본 기록에 남겼습니다' : ''}`, skip.size ? 'info' : 'success', skip.size ? { label: '표준 맞추기 다시 열기', href: `standardize.html?area=${encodeURIComponent(AREA)}&f=todo` } : null);
     go(backUrl);
   };
   draw();
@@ -361,9 +449,23 @@ window.pageInit = function () {
     if (D.length && !readOnly) { $('done-band').hidden = false; $('done-band-t').innerHTML = `<b>승인된 용어 ${D.length}건 반영 가능</b> — 신청한 용어가 결재를 마쳤습니다. 모델에 반영하면 표준이 됩니다.`;
       $('done-apply').onclick = () => { if (liveRoleChanged()) { staleRoleToast(); return; } const now = modelLock(AREA);
         if (now.state !== 'edit' || now.model.ver !== VER || !can('model.edit', { area: AREA })) { toast(`지금은 반영할 수 없습니다 — ${now.doc && now.state !== 'edit' ? `${now.doc.id} ${STEP_NAME[now.doc.step]}` : `작업 버전이 v${now.model.ver}로 바뀜`}`, 'danger', { label: '새로고침', fn: () => location.reload() }); return; }
-        const todoN = rows.filter(r => TODO.includes(ST[effective(r).st][2])).length;
-        try { sessionStorage.setItem('dbm-apply', JSON.stringify({ area: AREA, ver: VER, rows: D.map(r => Object.assign(idOf(r), { proc: '용어 적용', entRow: !!r.entRow })), ex: [], na: [], doc: null, req: 0, cand: 0, left: leftAfter(D.map(r => Object.assign(idOf(r), { proc: '용어 적용', entRow: !!r.entRow })), null) })); } catch (e) {}
-        go(backUrl); }; } }
+        // WC-02: the same check — a target changed since this analysis is not applied unless the user says so; a deleted one never
+        // WR-16: compared only on what ‘용어 적용’ writes (name · status · request doc — no term · phys · type is sent from here)
+        const fOf = r => wcF(r, '용어 적용', true), m = wcLatest(), dif = wcDiffAll(D, fOf), chg = D.filter(r => dif.get(r)), gone = chg.filter(r => dif.get(r).gone), keep = D.filter(r => !dif.get(r));
+        // late = chosen from the toast (any time later): the lock and the latest values are read once more — anything that moved since the toast is not sent
+        const send = (list, late) => { if (late) { if (liveRoleChanged()) { staleRoleToast(); return; } const n2 = modelLock(AREA);
+            if (n2.state !== 'edit' || n2.model.ver !== VER || !can('model.edit', { area: AREA })) { toast(`지금은 반영할 수 없습니다 — ${n2.doc && n2.state !== 'edit' ? `${n2.doc.id} ${STEP_NAME[n2.doc.step]}` : `작업 버전이 v${n2.model.ver}로 바뀜`}`, 'danger', { label: '새로고침', fn: () => location.reload() }); return; }
+            const d2 = wcDiffAll(list, fOf), moved = list.filter(r => wcSig(d2.get(r)) !== wcSig(dif.get(r)));
+            if (moved.length) { toast(`반영하기 직전에 다시 보니 그사이 또 바뀐 대상 ${moved.length}건이 있습니다 — 아무것도 반영하지 않았습니다. 다시 확인하세요`, 'info', { label: '다시 확인', fn: () => $('done-apply').onclick() }); return; } }
+          const out = list.map(r => Object.assign(idOf(r, '용어 적용', true, dif.get(r)), { a: !r.entRow && dif.get(r) && dif.get(r).name ? dif.get(r).name : r.a, proc: '용어 적용', entRow: !!r.entRow })), kept = D.length - list.length;
+          const cp = wcCheckpoint(`승인된 용어 반영 직전 · ${out.length}건`);
+          try { sessionStorage.setItem('dbm-apply', JSON.stringify({ area: AREA, ver: VER, rev: ((late ? wcLatest() : m) || {}).rev || 0, rows: out, ex: [], na: [], doc: null, req: 0, cand: 0, left: leftAfter(out, null, m, { ex: [], na: [] }), review: { kept, confirmed: list.filter(r => dif.get(r)).length } })); } catch (e) {}
+          if (typeof window.flash === 'function') flash(`승인된 용어 — 적용 ${out.length}건 · 재검토로 남김 ${kept}건${cp ? ' · 적용 직전 시점을 작업본 기록에 남겼습니다' : ''}`, kept ? 'info' : 'success', kept ? { label: '표준 맞추기 다시 열기', href: `standardize.html?area=${encodeURIComponent(AREA)}` } : null);
+          go(backUrl); };
+        if (!chg.length) { send(D); return; }
+        const what = chg.slice(0, 3).map(r => `${r.ent}${r.entRow ? '' : '.' + r.a}(${dif.get(r).gone ? dif.get(r).why : dif.get(r).d.map(x => x.l).join(' · ') + ' 바뀜'})`).join(', ') + (chg.length > 3 ? ` 외 ${chg.length - 3}건` : '');
+        const acts = [keep.length ? { label: `바뀌지 않은 ${keep.length}건만 반영`, fn: () => send(keep, true) } : null, chg.length > gone.length ? { label: '확인함 — 바뀐 것도 반영', fn: () => send(D.filter(r => !gone.includes(r)), true) } : null].filter(Boolean);
+        toast(`승인된 용어 ${D.length}건 중 ${chg.length}건은 이 분석 뒤에 다른 사람이 바꿨습니다 — ${what}. 기본은 바뀌지 않은 것만 반영합니다${gone.length ? ` · 지워진 ${gone.length}건은 반영할 수 없습니다` : ''}`, 'info', acts.length ? acts : { label: '다시 분석', fn: () => location.reload() }); }; } }
   syncBand(true);   // U-07 · U-F6: [반영] or an enabled primary [선택 적용] on screen → the band's buttons are secondary
   // ?f= opens a filter (D1): f=todo with no to-do rows falls back to 전체 and says so
   const F = q.get('f');

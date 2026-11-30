@@ -904,6 +904,36 @@
         "mypage.html#recovery"
       ],
       "verify": "e2e"
+    },
+    {
+      "id": "BH-mypage-071",
+      "where": "복구 사본 목록",
+      "trigger": "[모델에서 열기]",
+      "expected": "고른 사본의 키를 주소에 담아 연다 — 같은 영역 · 버전에 사본이 둘이어도 고른 것이 열림(‘같은 버전 사본 i/n’ 표시) · 행에 ‘바뀐 항목: 엔터티 n · 속성 n …’",
+      "roles": "모델러",
+      "refs": ["ERD-08"],
+      "states": ["mypage.html"],
+      "verify": "e2e"
+    },
+    {
+      "id": "BH-mypage-072",
+      "where": "복구 사본 목록",
+      "trigger": "목록에 들어올 때",
+      "expected": "내 만료 사본(30일 지남 · 그 버전 확정)을 정리하고 ‘만료된 복구 사본 n개(30일 지남 · 그 버전 확정)를 정리했습니다.’",
+      "roles": "모델러",
+      "refs": ["ERD-08"],
+      "states": ["mypage.html"],
+      "verify": "e2e"
+    },
+    {
+      "id": "BH-mypage-073",
+      "where": "복구 사본 목록",
+      "trigger": "[지우기] — 지금 로그인한 사람의 사본이 아닐 때(다른 탭에서 계정이 바뀜)",
+      "expected": "지우지 않고 ‘복구 사본을 지우지 못했습니다. 지금 로그인한 사람의 사본이 아니거나… 새로고침한 뒤 다시 하세요’ · 행 유지",
+      "roles": "모델러",
+      "refs": ["ERD-08"],
+      "states": ["mypage.html"],
+      "verify": "e2e"
     }
   ]
 }

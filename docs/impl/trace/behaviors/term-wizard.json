@@ -832,6 +832,36 @@
       "refs": ["N-04", "R-04"],
       "states": ["term-wizard.html?as=kim&area=rq&resume=1"],
       "verify": "unit"
+    },
+    {
+      "id": "BH-term-wizard-084",
+      "where": "분석 결과",
+      "trigger": "분석한 뒤 다른 사람이 대상 속성을 저장했을 때(필드 단위 비교)",
+      "expected": "배너 ‘분석한 뒤에 바뀐 대상 n건 — 재검토’ — 해당 행은 ‘그사이 바뀜’(이전 → 지금) 표시 · 기본 해제, 체크한 것만 반영. 바뀌지 않은 대상은 그대로 반영. 요약에 ‘재검토로 남김 n’",
+      "roles": "model.edit 가진 담당 시스템 모델러(작업 중 버전)",
+      "refs": ["WC-02"],
+      "states": ["term-wizard.html"],
+      "verify": "e2e"
+    },
+    {
+      "id": "BH-term-wizard-085",
+      "where": "모델에 반영",
+      "trigger": "[모델에 반영]을 누르는 순간 또 바뀐 대상이 있을 때",
+      "expected": "반영하지 않고 ‘반영하기 직전에 다시 보니 분석한 뒤에 바뀐 대상 n건이 있습니다 — 빼 두었으니 ‘그사이 바뀜’ 행을 확인하고 다시 [모델에 반영]을 누르세요’",
+      "roles": "model.edit 가진 담당 시스템 모델러(작업 중 버전)",
+      "refs": ["WC-02"],
+      "states": ["term-wizard.html"],
+      "verify": "e2e"
+    },
+    {
+      "id": "BH-term-wizard-086",
+      "where": "반영 결과",
+      "trigger": "[모델에 반영] 성공",
+      "expected": "‘용어 자동분석 반영 직전 · n건’ 시점을 남기고 ‘… · 반영 직전 시점을 작업본 기록에 남겼습니다’, 결과 숫자(반영 · 신청 중 · 비대상 · 재검토로 남김)",
+      "roles": "model.edit 가진 담당 시스템 모델러(작업 중 버전)",
+      "refs": ["W-4"],
+      "states": ["term-wizard.html"],
+      "verify": "e2e"
     }
   ]
 }

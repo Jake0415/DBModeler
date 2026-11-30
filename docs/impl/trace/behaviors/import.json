@@ -233,6 +233,56 @@
       "refs": ["FC-02", "A-01"],
       "states": ["import.html"],
       "verify": "unit"
+    },
+    {
+      "id": "BH-import-024",
+      "where": "DDL 미리보기 · 테이블 줄",
+      "trigger": "지운 테이블과 물리명이 같을 때",
+      "expected": "‘지운 테이블은 원래 엔터티로 되살립니다’ 안내 + 라디오 ‘원래 엔터티로 되살려 DDL 값으로 채우기 · 권장’(기본, 같은 엔터티 id → ALTER) / 새로 추가(‘DROP/CREATE 주의’ 경고)",
+      "roles": "model.edit 가진 담당 시스템 모델러",
+      "refs": ["W-3", "S-20"],
+      "states": ["import.html"],
+      "verify": "e2e"
+    },
+    {
+      "id": "BH-import-025",
+      "where": "DDL 미리보기 · 테이블 줄",
+      "trigger": "같은 물리명 테이블이 이미 있을 때",
+      "expected": "‘건너뜀 — 이미 있음’ + [파일과 다른 점 n] — 추가만 하고 기존 테이블은 바꾸지 않음. 새로 생기는 위반만 막음",
+      "roles": "model.edit 가진 담당 시스템 모델러",
+      "refs": ["W-3", "S-20"],
+      "states": ["import.html"],
+      "verify": "e2e"
+    },
+    {
+      "id": "BH-import-026",
+      "where": "DDL 가져오기 완료 화면 · 가져오기 이력",
+      "trigger": "[가져오기]",
+      "expected": "엑셀과 같은 규칙 — ‘가져오기 직전’ 시점 · 묶음 id · 완료 화면(추가 · 되살림 · 건너뜀 · 제외 · 컬럼 · 관계 수) · 가져오기 이력에 한 건",
+      "roles": "model.edit 가진 담당 시스템 모델러",
+      "refs": ["W-1", "S-20"],
+      "states": ["import.html"],
+      "verify": "e2e"
+    },
+    {
+      "id": "BH-import-027",
+      "where": "DDL 가져오기 완료 화면 · 가져오기 이력",
+      "trigger": "[가져오기 취소]",
+      "expected": "그 묶음이 만든 것만 지운 항목으로(확정 전 언제든 · 다른 편집 뒤에도), 감사 ‘DDL 가져오기 취소’. 새 영역이면 [새 영역 가져오기 취소] = 영역째 30일 보관",
+      "roles": "model.edit 가진 담당 시스템 모델러",
+      "refs": ["W-1", "W-7", "S-20"],
+      "states": ["import.html"],
+      "verify": "e2e"
+    },
+    {
+      "id": "BH-import-028",
+      "where": "대상 시스템",
+      "trigger": "삭제 · 사용 중지된 시스템이거나 요청한 시스템과 다른 시스템으로 열렸을 때",
+      "expected": "가져오기 · 가져오기 취소 막음 + ‘요청한 시스템(X)은 … — 가져올 수 없습니다. 지금 시스템은 Y입니다’",
+      "roles": "전체",
+      "refs": ["W-6"],
+      "states": ["import.html"],
+      "verify": "e2e"
     }
   ]
 }
