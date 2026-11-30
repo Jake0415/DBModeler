@@ -350,6 +350,17 @@
        그 시스템에 업무 영역이 남아 있으면 하지 않는다. 수동일 때 권한은 부르는 화면이 liveCan('settings')로 먼저 본다
      purgeExpiredSystems() → 끝까지 마친 시스템 이름 목록(s.del && s.purgeAt < isoToday() + 지난번에 멈춘 것) — 페이지를 열 때 영역 정리 바로 뒤에 한 번 */
   window.sysCodeReserved = code => { const L = J('dbm-sys-del', []); return Array.isArray(L) && L.includes(code); };
+  /* F-032 (사람 확인 2026-12-01 — 권장안): 영구 삭제한 시스템 코드는 기본으로 예약(다시 등록 불가)이지만, Admin이 확인하면 예약을 풀 수 있다.
+     sysCodeRelease(code) → { ok, why? } — 실행 직전 다시 본다: ① 예약돼 있나 ② 같은 코드의 시스템이 목록에 없나 ③ 그 코드의 영구 삭제가 끝났나(할 일 기록 dbm-purge-todo에 없음)
+       ④ 그 코드를 가리키는 담당 배정(사용자 담당 시스템 · 사업 대상 시스템)이 하나도 없나 — 남아 있으면 풀지 않는다(옛 담당자 권한이 새 시스템으로 넘어가지 않게).
+     예약을 지우고 다시 읽어 확인 → 감사(시스템 코드 예약 해제). 감사를 남기지 못하면 예약을 도로 넣고 ok: false. 권한(settings)은 부르는 화면이 liveCan으로 먼저 본다 */
+  window.sysCodeRelease = code => { if (!sysCodeReserved(code)) return { why: '이미 예약이 풀렸습니다 — 새로고침하세요' };
+    if (sysInList(code)) return { why: '같은 코드의 시스템이 목록에 있습니다 — 영구 삭제가 끝난 코드만 풀 수 있습니다' };
+    if (todoGet().some(x => x.kind === 'sys' && x.id === code)) return { why: '이 코드의 영구 삭제가 아직 끝나지 않았습니다 — 페이지를 다시 연 뒤 시도하세요' };
+    const d = sysRefsClean({ code, name: code }, true); if (d.users || d.projects) return { why: `이 코드를 가리키는 담당 배정이 남아 있습니다(사용자 ${d.users}명 · 사업 ${d.projects}건) — 배정을 먼저 정리하세요` };
+    if (!sysResvOff(code)) return { why: '예약을 풀지 못했습니다(저장 실패) — 아무것도 바꾸지 않았습니다' };
+    if (pushAudit({ act: '시스템 코드 예약 해제', target: code, why: '영구 삭제한 시스템의 코드를 다시 쓸 수 있게 함(Admin 확인) · 남은 담당 배정 없음 확인' }) === false) { sysResvPut(code); return { why: '감사 로그를 남기지 못해 예약을 되돌렸습니다 — 저장 공간을 확인하세요' }; }
+    return { ok: true }; };
   window.sysRefsClean = (s, dry) => { const hit = x => x === s.code || x === s.name, who = [], removed = { users: {}, projects: [] }; let ok = true, pj = 0, db = null;
     try { reloadUsers(); } catch (er) {} try { db = JSON.parse(store.get('dbm-users', 'null')); } catch (er) { db = null; }
     const stored = !!(db && typeof db === 'object'), src = stored ? db : clone(USERS), ch = {};   // 저장된 목록(다른 탭의 삭제 · 변경까지) — 없으면 지금 목록의 사본

@@ -121,6 +121,7 @@
     <h3 class="set-sec">결재 · 업무 영역</h3>
     <div class="set-row"><div class="l"><b>모델 확정 최종 승인</b><span>이 시스템의 업무 영역별 모델 확정에 기관 담당자 승인 추가</span></div><div id="fin-model"></div><div class="aside"><span class="lastchg" data-last="결재선"></span><span>저장하면 다음 확정 신청부터 적용됩니다.</span></div></div>
     <div class="set-row"><div class="l"><b>업무 영역</b><span>새 영역은 시스템 홈에서 만듭니다</span></div><div class="flex u-wrap"><span id="sys-areas" class="flex u-wrap"></span><a class="btn ghost sm" id="sys-area-add" href="system.html#new"><i data-ic=plus></i>추가</a><span class="caption muted" id="sys-area-hint"></span></div></div>
+    <div class="set-row" id="resv-row"><div class="l"><b>영구 삭제한 시스템 코드</b><span>모든 시스템 공통 · 다시 등록할 수 없게 예약됨</span></div><div class="flex u-wrap" id="resv-list"></div><div class="aside"><span>예약을 풀면 같은 코드로 새 시스템을 등록할 수 있습니다. 담당 배정은 영구 삭제 때 이미 정리됐고, 남아 있으면 풀지 않습니다. 감사 로그에 남습니다.</span></div></div>
     <!-- the DBMS / naming warning moved next to its row (보조 칸) — no warning strip at the end of the tab -->
   </div>
 
@@ -302,6 +303,16 @@ window.pageInit = function () {
     $('sys-area-add').hidden = !here; $('sys-area-hint').textContent = here ? '' : `상단 바에서 ${josa(s.name, '을/를')} 고른 뒤 시스템 홈에서 추가합니다`;
   };
   $('sys-pick').onchange = drawSys; drawSys();
+  /* F-032 (사람 확인 2026-12-01): 영구 삭제한 시스템 코드 목록 + Admin [예약 풀기] — 확인 창 → 실행 직전 권한(liveOk) · 상태 다시 확인(app.js sysCodeRelease) → 감사.
+     settings 권한이 없으면 버튼을 숨긴다(R-17: 역할이 없으면 숨김). 예약이 없으면 줄 자체를 숨긴다 */
+  const drawResv = () => { const L = sysDelList(), row = $('resv-row'); if (!row) return; row.hidden = !L.length;
+    $('resv-list').innerHTML = L.map(c => `<span class="badge mono">${escS(c)}</span>${can('settings') && typeof window.sysCodeRelease === 'function' ? `<button class="btn ghost sm" data-resv="${escS(c)}" aria-label="코드 ${escS(c)} 예약 풀기">예약 풀기</button>` : ''}`).join(' '); };
+  drawResv();
+  $('resv-list').addEventListener('click', async e => { const b = e.target.closest('[data-resv]'); if (!b) return; const c = b.dataset.resv;
+    const ok = await askConfirm(`코드 ${c} 예약 풀기`, `영구 삭제한 시스템의 코드 ${c}을(를) 다시 쓸 수 있게 합니다. 같은 코드로 새 시스템을 등록하면 옛 시스템과는 다른 시스템입니다 — 옛 담당 배정은 넘어가지 않습니다(남아 있으면 풀지 않음). 감사 로그에 남습니다.`, '예약 풀기');
+    if (!ok) return; if (!liveOk('settings')) { toast(LIVE_NO, 'danger'); return; }
+    const r = sysCodeRelease(c); if (!r.ok) { toast(r.why, 'danger'); drawResv(); return; }
+    drawResv(); toast(`코드 ${c}의 예약을 풀었습니다 — 이제 [시스템 등록]에서 쓸 수 있습니다 · 감사 로그에 기록`, 'success'); });
   /* ---- 25 C-3: [시스템 등록] · [시스템 정보] — DBMS fixed at registration; version · schema · name · description editable; archive / delete when no area is left ---- */
   { const esc3 = x => String(x == null ? '' : x).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
     const dbmsOf = s => s.dbms || String(s.db || 'Oracle').split(' ')[0];
@@ -315,7 +326,7 @@ window.pageInit = function () {
     $('sr-code').addEventListener('input', () => { $('sr-code').value = $('sr-code').value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10); });
     $('sr-go').onclick = () => { const v = i => $(i).value.trim(), P = [];
       if (!v('sr-name')) P.push(['sr-name', '시스템 이름을 입력하세요']); else if (SYSLIST.some(s => !s.off && s.name === v('sr-name'))) P.push(['sr-name', '사용 중인 시스템에 같은 이름이 있습니다']); else if (SYSLIST.some(s => s.code === v('sr-name'))) P.push(['sr-name', '다른 시스템의 코드와 같은 이름은 쓸 수 없습니다']);
-      if (!/^[A-Z][A-Z0-9]{1,9}$/.test(v('sr-code'))) P.push(['sr-code', '코드는 영문 대문자로 시작하는 2~10자입니다']); else if (sysCodeGone(v('sr-code'))) P.push(['sr-code', '영구 삭제한 시스템의 코드입니다 — 코드는 다시 쓸 수 없습니다(옛 담당 · 권한 배정과 섞이지 않게)']); else if (SYSLIST.some(s => s.code === v('sr-code'))) P.push(['sr-code', '같은 코드의 시스템이 있습니다(사용 중지한 시스템 포함 — 코드는 다시 쓸 수 없습니다)']); else if (SYSLIST.some(s => s.name === v('sr-code'))) P.push(['sr-code', '다른 시스템의 이름과 같은 코드는 쓸 수 없습니다']);
+      if (!/^[A-Z][A-Z0-9]{1,9}$/.test(v('sr-code'))) P.push(['sr-code', '코드는 영문 대문자로 시작하는 2~10자입니다']); else if (sysCodeGone(v('sr-code'))) P.push(['sr-code', '영구 삭제한 시스템의 코드입니다 — 다시 쓰려면 Admin이 [영구 삭제한 시스템 코드]에서 예약을 먼저 풉니다']); else if (SYSLIST.some(s => s.code === v('sr-code'))) P.push(['sr-code', '같은 코드의 시스템이 있습니다(사용 중지한 시스템 포함 — 코드는 다시 쓸 수 없습니다)']); else if (SYSLIST.some(s => s.name === v('sr-code'))) P.push(['sr-code', '다른 시스템의 이름과 같은 코드는 쓸 수 없습니다']);
       if (!v('sr-schema')) P.push(['sr-schema', '기본 스키마를 입력하세요']);
       if (!$('sr-ok').checked) P.push(['sr-ok', 'DBMS를 바꿀 수 없다는 것을 확인해 주세요']);
       sum('sr-sum', P); if (P.length) return;
@@ -378,7 +389,7 @@ window.pageInit = function () {
         /* WR3-02 · WR3-03: 공용 sysPurge(app.js — 예약 · 담당 배정 정리 · 목록 · 감사를 저장 확인하며 한 절차로, 영역이 남아 있으면 막음)를 부르고 r.ok일 때만 성공 안내.
            감사 · 배정 정리는 그 안에서 하므로 여기서 다시 하지 않는다. purgeSysSafe는 sysPurge가 없을 때만 쓰는 대체 경로 */
         const r = typeof window.sysPurge === 'function' ? window.sysPurge(code) : purgeSysSafe(code, false); if (!r || !r.ok) { close(); fillPick(SYSLIST.some(x => x.code === code) ? code : curSys().code); toast(escS((r && r.why) || '영구 삭제하지 못했습니다 — 다시 열어 확인하세요'), 'danger'); return; }
-        close(); fillPick(curSys().code); toast(`‘${escS(s.name)}’ 시스템을 영구 삭제했습니다 · 감사 로그에 기록${r.warn ? ' — 담당 배정 정리 일부를 저장하지 못했습니다(코드가 예약돼 있어 권한은 넘어가지 않습니다) · 다시 열어 확인하세요' : ''}`, r.warn ? 'danger' : 'info'); return; }
+        close(); fillPick(curSys().code); if (typeof drawResv === 'function') drawResv(); toast(`‘${escS(s.name)}’ 시스템을 영구 삭제했습니다 · 감사 로그에 기록${r.warn ? ' — 담당 배정 정리 일부를 저장하지 못했습니다(코드가 예약돼 있어 권한은 넘어가지 않습니다) · 다시 열어 확인하세요' : ''}`, r.warn ? 'danger' : 'info'); return; }
       if (kind === 'del') { if (all.length) { close(); toast('그사이 업무 영역이 생겨 삭제할 수 없습니다 — 다시 열어 확인하세요', 'danger'); return; }
         const pd = purgeDay(); if (!updateSystems(list => { const x = list.find(y => y.code === code); if (!x || x.off) return false; Object.assign(x, { off: true, del: true, delAt: `${isoToday()} ${today2().slice(11)}`, delBy: ME.name, purgeAt: pd }); })) { close(); toast('삭제하지 못했습니다 — 상태가 바뀌었습니다', 'danger'); return; }
         pushAudit({ act: '시스템 삭제(30일 보관)', target: `${s.name} (${code})`, why: `업무 영역 없음 · ${pd} 자동 영구 삭제` }); close(); fillPick(code);

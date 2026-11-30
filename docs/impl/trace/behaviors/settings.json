@@ -2058,6 +2058,62 @@
         "settings.html"
       ],
       "verify": "e2e"
+    },
+    {
+      "id": "BH-settings-150",
+      "where": "시스템 › 영구 삭제한 시스템 코드",
+      "trigger": "예약된 코드(dbm-sys-del)가 있을 때 / 없을 때",
+      "expected": "있으면 줄에 코드 배지 + [예약 풀기]가 보이고, 없으면 줄 자체를 숨김",
+      "roles": "settings 가진 Admin",
+      "refs": [
+        "F-032"
+      ],
+      "states": [
+        "settings.html"
+      ],
+      "verify": "e2e"
+    },
+    {
+      "id": "BH-settings-151",
+      "where": "시스템 › [예약 풀기]",
+      "trigger": "누르고 확인 창에서 [예약 풀기]",
+      "expected": "실행 직전 권한(liveCan) · 상태 다시 확인 → 예약을 지우고 다시 읽어 확인 → 감사 ‘시스템 코드 예약 해제’ → 성공 안내, 그 코드로 [시스템 등록] 가능",
+      "roles": "settings 가진 Admin",
+      "refs": [
+        "F-032"
+      ],
+      "states": [
+        "settings.html"
+      ],
+      "verify": "e2e"
+    },
+    {
+      "id": "BH-settings-152",
+      "where": "시스템 › [예약 풀기]",
+      "trigger": "그 코드를 가리키는 담당 배정(사용자 담당 시스템 · 사업 대상 시스템)이 남아 있을 때 · 영구 삭제 할 일 기록이 남아 있을 때 · 같은 코드의 시스템이 목록에 있을 때",
+      "expected": "풀지 않고 이유 안내(예약 · 감사 변화 없음)",
+      "roles": "settings 가진 Admin",
+      "refs": [
+        "F-032"
+      ],
+      "states": [
+        "settings.html"
+      ],
+      "verify": "e2e"
+    },
+    {
+      "id": "BH-settings-153",
+      "where": "시스템 등록 › 코드",
+      "trigger": "영구 삭제해 예약된 코드를 입력",
+      "expected": "‘영구 삭제한 시스템의 코드입니다 — 다시 쓰려면 Admin이 [영구 삭제한 시스템 코드]에서 예약을 먼저 풉니다’ 오류로 저장 막음",
+      "roles": "settings 가진 Admin",
+      "refs": [
+        "F-032"
+      ],
+      "states": [
+        "settings.html"
+      ],
+      "verify": "e2e"
     }
   ]
 }
