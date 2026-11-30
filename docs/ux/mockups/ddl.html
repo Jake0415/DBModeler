@@ -42,6 +42,7 @@
     <div class="main">
       <div class="pad" style="padding-bottom:8px">
         <div class="banner warning u-mb-8" id="src-banner" role="status" hidden><i data-ic=info></i><div class="grow"></div><div class="bx"></div></div>
+        <div class="banner warning u-mb-8" id="sync-banner" role="status" hidden><i data-ic=warn></i><div class="grow"></div><div class="bx"></div></div>
         <div class="banner warning" id="gb-banner"><i data-ic=warn></i><div class="grow" id="gb-text"></div></div>
       </div>
       <div class="scroll" style="padding:0 20px 20px">
@@ -107,7 +108,11 @@ window.pageInit = function () {
   else { snapDoc = reviewDoc; mode = 'hidden'; }
   const official = mode === 'conf', snapHidden = mode === 'hidden';
   const selVer = snapDoc ? snapDoc.ver : mode === 'conf' ? selConf : M.ver;
-  const src = snapHidden ? { E: [], R: [], M: [] } : snapDoc ? (snapDoc.model || getModelData(AREA, snapDoc.ver) || modelSeed(AREA)) : mode === 'conf' ? (getModelData(AREA, selConf) || (selConf === confVer ? modelSeed(AREA) : { E: [], R: [], M: [] })) : modelOf(AREA, M.ver);
+  // ERD-03 (저장 규칙 2 · 4): the work copy preview is drawn from the physical model at the last [물리에 반영] (app.js physicalModel — the same as the model screen's physical view);
+  // confirmed · submitted copies stay as they are (a submitted copy already carries pm). Logical changes not yet reflected (syncDiff) are left out — the banner says how many
+  const workRaw = !snapHidden && !snapDoc && mode !== 'conf' ? modelOf(AREA, M.ver) : null;
+  const syncPend = workRaw && typeof window.syncDiff === 'function' ? (syncDiff(workRaw) || []) : [];
+  const src = snapHidden ? { E: [], R: [], M: [] } : snapDoc ? (snapDoc.model || getModelData(AREA, snapDoc.ver) || modelSeed(AREA)) : mode === 'conf' ? (getModelData(AREA, selConf) || (selConf === confVer ? modelSeed(AREA) : { E: [], R: [], M: [] })) : (typeof window.physicalModel === 'function' ? Object.assign({}, workRaw, physicalModel(workRaw)) : workRaw);
   // R2-15: the snapshot hash = sha256 of the copy's content, kept on the document at submit (d.hash = snapHash(copy)); a seed document without one is hashed here
   // from the copy this DDL is made from — the same value the approval document and the outputs audit show
   const fmtHash = h => !h ? '' : /^sha256:/.test(h) ? h : 'sha256:' + h;
@@ -133,6 +138,8 @@ window.pageInit = function () {
       : mode === 'old' ? `<b>${STEP_NAME[snapDoc.step] || snapDoc.step} 제출 사본(${snapDoc.id}) — 공식 DDL이 아닙니다.</b> 미리보기만 할 수 있습니다.`
       : snapHidden ? `<b>${snapDoc ? snapDoc.id + ' ' : ''}${endedHidden ? (STEP_NAME[snapDoc.step] || snapDoc.step) : '결재 중'} · 열람 제한.</b> ${hidWhy}.` : '';
     if (msg) { b.hidden = false; b.className = 'banner ' + (mode === 'review' ? 'info' : 'warning'); b.querySelector('.grow').innerHTML = msg; b.querySelector('.bx').innerHTML = mode === 'conf' ? '' : conf; } }
+  { const b = $('sync-banner'), n = syncPend.length; b.hidden = !n;
+    if (n) { b.querySelector('.grow').innerHTML = `<b>논리 변경 ${n}건이 물리에 반영되지 않았습니다</b> — 이 DDL에는 빠져 있습니다`; b.querySelector('.bx').innerHTML = can('model.edit', { area: AREA }) ? `<a class="btn sm" href="${keepUrl(`model.html?area=${AREA}&mode=P`)}">모델에서 반영</a>` : ''; } }   /* ERD-03: [모델에서 반영] opens the physical view, whose band has [변경 보기] · [물리에 반영] — only for whoever can edit */
   // why the download is not allowed (dimmed + reason): source first, then the export role (R-14 · UI-13)
   const dlWhy = () => mode === 'work' ? '승인된 확정본만 내려받을 수 있습니다' : snapHidden ? (endedHidden ? '그 결재 문서를 볼 수 있는 사람만 내려받을 수 있습니다' : '결재 중인 제출 사본은 신청자와 결재 담당자만 내려받을 수 있습니다') : mode === 'old' ? '반려 · 회수된 제출 사본은 내려받을 수 없습니다 — 미리보기만'
     : !can('out.export', { area: AREA }) ? (ME.has('modeler') ? '담당 시스템의 DDL만 내려받을 수 있습니다' : '조회 전용 — 내려받기는 모델러 · DA · 기관 담당자 · 감리') : '';
@@ -191,6 +198,7 @@ window.pageInit = function () {
     if (!target.length && scope !== 'sys') block.push(F('출력할 테이블이 없습니다 — 범위를 고르세요'));
     const lines = [];
     lines.push(`<span class="cm">-- NeoDB · ${esc(curSys().name)} / ${esc(L.model.name)} · ${esc(label)} · ${alter ? `변경분(ALTER) — v${baseVer} 확정본 대비` : '신규 생성(CREATE)'}</span>`);
+    if (syncPend.length) lines.push(`<span class="cm">-- 논리 변경 ${syncPend.length}건이 물리에 반영되지 않았습니다 — 이 DDL에는 빠져 있습니다(마지막 [물리에 반영] 기준)</span>`);   /* ERD-03 */
     // M-7: the file says which copy it came from — official (approval document · snapshot hash) or not
     lines.push(`<span class="cm">-- ${official ? `공식 DDL · 기준 v${selVer} 확정본 · ${snapDoc ? `결재 ${snapDoc.id} · 스냅숏 ${docHashV}` : `결재 문서 기록 없음(목업 시드) · 스냅숏 ${docHashV}`}` : mode === 'review' ? `검토용 · 결재 중 제출 사본 ${snapDoc.id} · 스냅숏 ${docHashV} — 승인 전이라 운영에 반영하지 마세요` : mode === 'old' ? `${STEP_NAME[snapDoc.step] || snapDoc.step} 제출 사본 ${snapDoc.id} · 스냅숏 ${docHashV} — 공식 DDL 아님` : snapHidden ? '열람 제한 — 내용 없음' : '미리보기 — 승인 전(비공식) · 결재 문서 없음 — 운영에 반영하지 마세요'}</span>`);
     if (alter && !prevDoc) lines.push(`<span class="cm">-- 비교할 v${baseVer} 확정본 사본이 없어 전체를 CREATE로 냅니다</span>`);

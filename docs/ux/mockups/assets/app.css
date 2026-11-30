@@ -528,6 +528,7 @@ input[type=checkbox]:focus-visible, input[type=radio]:focus-visible { outline:2p
 .dot-i { width:8px; height:8px; border-radius:50%; display:inline-block; }
 .sdot { display:inline-block; width:10px; height:10px; border-radius:50%; background:var(--ds-gray-500); vertical-align:0; margin-right:6px; }
 .sdot.run { background:#f5a623; } .sdot.err { background:#ee0000; } .sdot.ok { background:#50e3c2; }
+.sdot.kept { background:transparent; box-shadow:inset 0 0 0 2px #f5a623; }   /* 브라우저에 보관됨 — 저장 중(채운 호박색)과 구분되는 빈 원 */
 .role-tag { display:inline-flex; gap:4px; flex-wrap:wrap; }
 
 /* ============ 9. table ============ */
@@ -706,6 +707,8 @@ input[type=checkbox]:focus-visible, input[type=radio]:focus-visible { outline:2p
 .savest { display:inline-flex; align-items:center; gap:6px; font-size:12px; color:var(--fg-2); white-space:nowrap; }
 .savest .sdot { margin:0; width:8px; height:8px; }
 .savest.err { color:var(--danger-deep); }
+.savest.kept { color:var(--ds-amber-900); }   /* 저장 규칙 3: 브라우저에 보관됨(서버 미저장) */
+.page-header > .savest.kept { flex-shrink:0; }
 
 /* ============ 12. components ============ */
 .card { background:var(--surface); border:1px solid var(--ds-gray-400); border-radius:var(--r-lg); box-shadow:none; padding:16px; }

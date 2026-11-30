@@ -811,6 +811,99 @@
         "mypage.html"
       ],
       "verify": "e2e"
+    },
+    {
+      "id": "BH-mypage-065",
+      "where": "탭 · 복구 사본",
+      "trigger": "탭 클릭 또는 주소 #recovery로 열기(저장 실패 토스트가 이 위치를 가리킴)",
+      "expected": "‘복구 사본’ 탭이 열린다. 탭 이름 옆에 보관된 사본 수 배지(0이면 숨김). 위에 안내 ‘이 브라우저에만 있습니다. 다른 PC · 브라우저에서는 보이지 않습니다. 30일 또는 그 버전이 확정될 때까지 보관합니다.’",
+      "roles": "전체",
+      "refs": [
+        "C-5",
+        "Q-S2"
+      ],
+      "states": [
+        "mypage.html#recovery"
+      ],
+      "verify": "e2e"
+    },
+    {
+      "id": "BH-mypage-066",
+      "where": "복구 사본 · 표",
+      "trigger": "탭 열기(recoveryList()에 사본이 있을 때)",
+      "expected": "표 ‘업무 영역 · 버전 · 보관 시각(YYYY-MM-DD HH:mm) · 편집 n건 · 상태’. 기준 리비전은 버전 칸 툴팁(‘기준 리비전 n’). 같은 영역 · 버전의 사본이 여럿이면(탭 · 항목 단위 사본) 최신 순으로 놓고 보관 시각 옆에 ‘같은 버전 사본 i/n’. 상태 배지 글자는 recoveryList의 stateLabel을 그대로 쓰고(없으면 보관 중 / 서버 작업본이 바뀜 — 모델에서 비교 / 적용 불가 — 새 버전에서 비교 / 만료 — 30일 지남 · 만료 — 버전 확정), 색은 보관 중 = info, 바뀜 · 적용 불가 = warning, 만료 = 기본. 업무 영역 이름 등 저장 값은 글자로만 보인다",
+      "roles": "전체",
+      "refs": [
+        "C-5",
+        "Q-S2",
+        "ERD-10",
+        "U-06",
+        "U-17"
+      ],
+      "states": [
+        "mypage.html#recovery"
+      ],
+      "verify": "e2e"
+    },
+    {
+      "id": "BH-mypage-067",
+      "where": "복구 사본 · 빈 상태",
+      "trigger": "보관된 사본이 없을 때",
+      "expected": "‘이 브라우저에 보관된 복구 사본이 없습니다 — 서버에 저장되지 않은 편집이 생기면 여기에 보관됩니다’",
+      "roles": "전체",
+      "refs": [
+        "C-5"
+      ],
+      "states": [
+        "mypage.html#recovery"
+      ],
+      "verify": "e2e"
+    },
+    {
+      "id": "BH-mypage-068",
+      "where": "복구 사본 · 행",
+      "trigger": "[모델에서 열기] 클릭(보관 중 · 적용 불가 행)",
+      "expected": "model.html?area={영역}&recover=1로 이동 — 모델 화면이 사본을 적용하거나(보관 중) 새 버전과 비교(적용 불가)한다. 만료 행에는 이 단추가 없다. 단추 이름(aria-label)은 ‘{영역} v{버전} 모델에서 열기’",
+      "roles": "전체",
+      "refs": [
+        "C-5",
+        "Q-S2",
+        "U-17"
+      ],
+      "states": [
+        "mypage.html#recovery"
+      ],
+      "verify": "e2e"
+    },
+    {
+      "id": "BH-mypage-069",
+      "where": "복구 사본 · 행",
+      "trigger": "[지우기] 클릭",
+      "expected": "확인 창 ‘복구 사본 지우기’ — ‘{영역} v{버전} · {보관 시각} 보관 · 편집 n건의 복구 사본을 이 브라우저에서 지웁니다. 되돌릴 수 없습니다.’ + [취소] · [지우기]. 확정하면 recoveryDel(key)로 지운다. 성공하면 표를 다시 그린 뒤 토스트 ‘복구 사본을 지웠습니다’, 다음 [지우기](없으면 탭)로 초점. recoveryDel이 false를 돌려주거나 오류가 나면 행을 남기고(표를 다시 읽음) 토스트 ‘복구 사본을 지우지 못했습니다. 사본이 바뀌었거나 브라우저 저장소에 접근할 수 없습니다. 새로고침한 뒤 다시 하세요’. 지우기 단추 이름에 보관 시각을 넣어 같은 버전 사본을 구분",
+      "roles": "전체",
+      "refs": [
+        "C-5",
+        "Q-S2",
+        "ERD-10"
+      ],
+      "states": [
+        "mypage.html#recovery"
+      ],
+      "verify": "e2e"
+    },
+    {
+      "id": "BH-mypage-070",
+      "where": "복구 사본",
+      "trigger": "다른 탭에서 사본이 생기거나 지워진 뒤 이 창으로 돌아옴",
+      "expected": "창에 초점이 오면 목록을 다시 읽는다",
+      "roles": "전체",
+      "refs": [
+        "C-5"
+      ],
+      "states": [
+        "mypage.html#recovery"
+      ],
+      "verify": "e2e"
     }
   ]
 }

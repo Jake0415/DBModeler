@@ -27,6 +27,7 @@
     <button class="on" data-tab="profile">프로필<span class="tabdot" aria-hidden="true"></span></button>
     <button data-tab="mine">내 신청</button>
     <button data-tab="work">내 작업</button>
+    <button data-tab="recovery" id="tab-recovery">복구 사본 <span class="badge" id="rc-n" hidden></span></button>
     <button data-tab="notify">알림 설정<span class="tabdot" aria-hidden="true"></span></button>
     <button data-tab="security">보안</button>
     <button data-tab="env">환경</button>
@@ -56,6 +57,12 @@
     <div class="pane" data-pane="work">
       <div class="caption muted u-mb-8">내가 만든 결재 문서·엑셀 묶음·후보 등록·설정 변경을 시간순으로 모았습니다. 지금 내 차례인 결재는 <a href="approvals.html">결재함</a>에 있습니다.</div>
       <table class="tbl"><thead><tr><th>일시</th><th>구분</th><th>작업</th><th>상태</th><th></th></tr></thead><tbody id="work-body"></tbody></table>
+    </div>
+
+    <!-- C-5 (Q-S2): edits the server has not confirmed are kept in this browser (IndexedDB) — open in the model to apply · compare, or delete -->
+    <div class="pane" data-pane="recovery" id="recovery">
+      <div class="banner u-mb-12"><i data-ic=info></i><div>이 브라우저에만 있습니다. 다른 PC · 브라우저에서는 보이지 않습니다. 30일 또는 그 버전이 확정될 때까지 보관합니다.</div></div>
+      <table class="tbl box"><thead><tr><th>업무 영역</th><th>버전</th><th>보관 시각</th><th class="num">편집</th><th>상태</th><th></th></tr></thead><tbody id="rc-body"></tbody></table>
     </div>
 
     <div class="pane set-wrap" data-pane="notify">
@@ -280,6 +287,35 @@ window.pageInit = function () {
       me.deleg = { to, from: f, until: u }; saveUsers(); pushAudit({ act: '결재 위임', target: `${me.name} → ${USERS[to].name}`, why: `${f} ~ ${u}` }); pushNotif({ to: [to], k: 'sys', t: `결재 위임 — ${me.name}`, m: `${f} ~ ${u} · 이 기간에 ${me.name}님 차례의 결재를 대신 처리합니다(본인 신청은 제외)`, href: 'approvals.html?box=queue' }); draw(); toast(`${USERS[to].name}님에게 ${f} ~ ${u} 결재를 위임했습니다 · 이력에 ‘대리’로 남습니다`, 'success'); };
     const e = $('dg-end'); if (e) e.onclick = () => { pushAudit({ act: '결재 위임 끝', target: `${me.name} → ${(USERS[me.deleg.to] || {}).name || ''}`, why: '' }); delete me.deleg; saveUsers(); draw(); toast('위임을 끝냈습니다', 'info'); }; };
   draw();
+})();
+</script>
+<script>
+/* C-5 (Q-S2) · arch §13.1 client recovery copies: listed from app.js recoveryList() — open in the model (apply · compare) or delete */
+(() => {
+  const $ = id => document.getElementById(id), escR = x => String(x == null ? '' : x).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+  const pad = n => String(n).padStart(2, '0'), when = at => { const d = typeof at === 'number' ? new Date(at) : null; return d && !isNaN(d) ? `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}` : String(at || '—'); };
+  /* U-06: the label comes from recoveryList() (stateLabel); this table only fills in when it is missing. ok = info, changed · locked = warning, expired = plain with its reason */
+  const ST = { ok: ['b-info', '보관 중'], changed: ['b-warning', '서버 작업본이 바뀜 — 모델에서 비교'], locked: ['b-warning', '적용 불가 — 새 버전에서 비교'], expired: ['', '만료'] };
+  const expWhy = r => /confirm|확정|ver/i.test(String(r.expireReason || r.expiredBy || r.reason || '')) ? '버전 확정' : '30일 지남';
+  const stBadge = r => { const d = ST[r.state] || ['', '']; const label = r.stateLabel || (r.state === 'expired' ? `만료 — ${expWhy(r)}` : d[1] || r.state); return `<span class="badge ${d[0]}">${escR(label)}</span>`; };
+  const list = async () => { try { return typeof window.recoveryList === 'function' ? ((await recoveryList()) || []) : []; } catch (e) { return []; } };   // IndexedDB may answer later
+  const tsOf = at => typeof at === 'number' ? at : (Date.parse(at) || 0);
+  const draw = async () => { const L = (await list()).slice().sort((a, b) => String(a.areaName || a.area).localeCompare(String(b.areaName || b.area)) || (b.ver || 0) - (a.ver || 0) || tsOf(b.at) - tsOf(a.at)), body = $('rc-body'), n = $('rc-n'); if (!body) return;
+    const grp = r => L.filter(x => x.area === r.area && String(x.ver) === String(r.ver));   // ERD-10: copies of the same area · version
+    n.hidden = !L.length; n.textContent = L.length;
+    body.innerHTML = L.length ? L.map((r, i) => { const nm = r.areaName || r.area, open = r.state !== 'expired' ? `<a class="btn sm" href="model.html?area=${encodeURIComponent(r.area)}&recover=1" aria-label="${escR(nm)} v${escR(r.ver)} 모델에서 열기">모델에서 열기</a> ` : '';
+      return `<tr><td>${escR(nm)}</td><td class="mono"${r.baseRev != null ? ` title="기준 리비전 ${escR(r.baseRev)}"` : ''}>v${escR(r.ver)}</td><td class="mono">${escR(when(r.at))}${grp(r).length > 1 ? ` <span class="caption muted">같은 버전 사본 ${grp(r).indexOf(r) + 1}/${grp(r).length}</span>` : ''}</td><td class="num">${escR(r.n)}건</td><td>${stBadge(r)}</td><td class="u-tr u-nowrap">${open}<button class="btn sm" data-rcdel="${i}" aria-label="${escR(nm)} v${escR(r.ver)} ${escR(when(r.at))} 복구 사본 지우기">지우기</button></td></tr>`; }).join('')
+      : '<tr class="er none"><td colspan="6" class="caption muted u-tc u-p-24">이 브라우저에 보관된 복구 사본이 없습니다 — 서버에 저장되지 않은 편집이 생기면 여기에 보관됩니다</td></tr>';
+    body.querySelectorAll('[data-rcdel]').forEach(b => b.onclick = async () => { const r = L[+b.dataset.rcdel]; if (!r) return;
+      const ok = await askConfirm('복구 사본 지우기', `<b>${escR(r.areaName || r.area)} v${escR(r.ver)}</b> · ${escR(when(r.at))} 보관 · 편집 ${escR(r.n)}건의 복구 사본을 이 브라우저에서 지웁니다. 되돌릴 수 없습니다.`, '지우기', true);
+      if (!ok) return; let done = false; try { done = typeof window.recoveryDel === 'function' && (await recoveryDel(r.key)) !== false; } catch (e) { done = false; } if (!done) { toast('복구 사본을 지우지 못했습니다. 사본이 바뀌었거나 브라우저 저장소에 접근할 수 없습니다. 새로고침한 뒤 다시 하세요', 'danger'); draw(); return; }   /* the row stays */
+      draw(); toast('복구 사본을 지웠습니다', 'info'); setTimeout(() => { const nx = $('rc-body').querySelector('[data-rcdel]') || $('tab-recovery'); if (nx) nx.focus(); }, 0); }); };
+  draw();
+  /* #recovery (the save toast points here) opens this tab */
+  const go = () => { if (location.hash !== '#recovery') return; const t = $('tab-recovery'); if (t && !t.classList.contains('on')) t.click(); draw(); };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => setTimeout(go, 0)); else setTimeout(go, 0);
+  window.addEventListener('hashchange', go);
+  window.addEventListener('focus', draw);   // another tab may have kept or cleared a copy
 })();
 </script>
 </body>

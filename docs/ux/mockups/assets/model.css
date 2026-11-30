@@ -357,3 +357,6 @@ body:has(#cv.panning) { user-select:none; -webkit-user-select:none; }
 #mini { cursor:pointer; touch-action:none; display:block; }
 #mini.on-frame { cursor:grab; } #mini.grabbing { cursor:grabbing; }
 #mini:focus-visible { outline:2px solid var(--focus); outline-offset:2px; border-radius:var(--r-sm, 4px); }
+/* ERD 저장 규칙 · 리뷰 1회차 (2026-11-30) — 물리 보기는 마지막 [물리에 반영] 모델: 논리에서 지운 컬럼은 흐리게 · 바뀐 컬럼은 왼쪽 호박색 줄 */
+.node .ar.ghost { opacity:.5; text-decoration:line-through; cursor:default; }
+.node .ar.pend { box-shadow:inset 3px 0 0 #f5a623; }

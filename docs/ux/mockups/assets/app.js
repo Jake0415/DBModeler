@@ -1548,7 +1548,7 @@
     // 흐름 리뷰 F-01: the same visibility judgement as every other screen (areaView → canSeeDoc) — a submitted copy the viewer may not see is never counted
     let av = null; try { av = areaView(area); } catch (e) {} if (av && av.hidden) return { hidden: true, state: lk.state, ver: m.ver, base: m.base || 0 };
     const md = model || (av && av.model) || { E: [], R: [] };
-    const rows = stdJudge(md), n = st => rows.filter(r => r.st === st).length, own = (md.E || []).filter(e => !e.ref); let mc = { block: 0, warn: 0 }; try { mc = modelCheck(md); } catch (e) {}
+    const rows = stdJudge(md), n = st => rows.filter(r => r.st === st).length, own = (md.E || []).filter(e => !e.ref); let mc = { block: 0, warn: 0 }; try { mc = modelCheck(Object.assign({}, md, { editing: true })); } catch (e) {}   // ERD-09: the same check as the model screen's panel (편집 중 동기화 = 경고)
     const c = { ents: own.length, attrs: own.reduce((k, e) => k + (e.a || []).filter(a => !a.edit).length, 0), apply: n('okapply'), unreg: n('unreg'), comb: n('comb'), req: n('req'), rule: n('rule'), done: rows.filter(r => r.code === 'T-DONE').length, block: mc.block, warn: mc.warn, state: lk.state, ver: m.ver, base: m.base || 0 };
     c.left = c.unreg + c.comb + c.rule; return c; };
   const flowKey = () => 'dbm-flow-off-' + ((window.ME && ME.id) || 'kim'), flowOffMap = () => J(flowKey(), {});
@@ -1603,9 +1603,89 @@
     E.forEach(e => { if (e.p && e.p !== '—') { const k = up(e.p); if (byP.has(k)) out.push({ code: 'dupTable', e: e.id, en: e.n, a: null, ai: null, msg: `테이블 물리명 ${e.p} — ‘${byP.get(k).n}’과 같음(대소문자 무시)` }); else byP.set(k, e); }
       const n = String(e.n || '').trim(); if (n) { if (byN.has(n)) out.push({ code: 'dupEnt', e: e.id, en: e.n, a: null, ai: null, msg: '같은 이름의 엔터티가 이 영역에 또 있음' }); else byN.set(n, e); } });
     return out; };
-  window.MODEL_CHECK_GROUPS = { std: '표준', name: '이름 · 설명', struct: '구조' };
+  window.MODEL_CHECK_GROUPS = { std: '표준', name: '이름 · 설명', struct: '구조', sync: '논리 · 물리 동기화' };
+  /* ---- 논리 · 물리 동기화 (ERD 저장 규칙 2 · 4 — docs/ux/review/erd-save-rules/01-check.md B, 2026-11-27 · 리뷰 1회차 2026-11-30) ----
+     model.pm = the physical model as it was at the last [물리에 반영] ({ E, R } copy, saved with the working copy and the submitted copy) — 물리 보기 · 작업본 DDL draw THIS.
+     syncSig(model) → { key: value } — every logical value that decides the physical model (DDL):
+       'E:<entity id>' → [n] · 'A:<entity id>:<attribute id>' → [n, type, pk, nn, fk, fkg, fkp, entity name] · 'R:<group or f>t>name>' → [f, t, k, opt, card, del, uk, from name, to name]
+     syncDiff(model) → [{ key, op: 'add'|'del'|'chg', kind: 'E'|'A'|'R', e, en, a, ai, msg }] — the changes since model.pm (model.pb = an older copy's signature). No pm/pb → nothing pending.
+     physicalModel(model) → { E, R } the physical model to draw / generate from: model.pm values for every key the logical side changed, the rest as it is now.
+     modelCheck puts them in grp 'sync' — 'warn' while editing (model.editing — Q-S1), 'block' at submit · approval re-check (no flag). */
+  const SIG_A = ['n', 'p', 't', 'len', 'scale', 'pk', 'nn', 'fk', 'fkg', 'fkp'];
+  window.syncSig = model => { const out = {}, E = (model && model.E) || [], nm = id => (E.find(x => x.id === id) || {}).n || id;
+    E.forEach(e => { if (!e || e.ref || e.fresh) return; out['E:' + e.id] = JSON.stringify([e.n || '', e.p || '']);
+      (e.a || []).forEach(a => { if (!a) return; let x = a; if (a.edit) { if (!a.orig) return; try { x = Object.assign({}, a, JSON.parse(a.orig)); } catch (er) { return; } }   // a row being typed counts as it was before the typing
+        out['A:' + e.id + ':' + (x.id || x.p || x.n)] = JSON.stringify([x.n || '', typeStr(x) || '', x.pk ? 1 : 0, x.nn || x.pk ? 1 : 0, x.fk ? 1 : 0, x.fkg || '', x.fkp || '', e.n || '', x.p || '']); }); });
+    ((model && model.R) || []).forEach(r => { out['R:' + (r.g || `${r.f}>${r.t}>${r.name || ''}`)] = JSON.stringify([r.f, r.t, r.k, r.k === 'id' ? 'must' : r.opt || '', r.card || '', r.del || 'none', r.uk || '', nm(r.f), nm(r.t)]); });
+    return out; };
+  const baseSig = model => model && model.pm && typeof model.pm === 'object' && Array.isArray(model.pm.E) ? syncSig(model.pm) : model && model.pb && typeof model.pb === 'object' ? model.pb : null;
+  window.syncDiff = model => { const pb = baseSig(model); if (!pb) return []; const cur = syncSig(model), out = [], E = model.E || [];
+    const P = k => { try { return JSON.parse(k); } catch (e) { return []; } }, KN = { nonid: '1:N 비식별', id: '1:N 식별', one: '1:1', mn: 'M:N' };
+    new Set(Object.keys(pb).concat(Object.keys(cur))).forEach(key => { const was = key in pb ? P(pb[key]) : null, now = key in cur ? P(cur[key]) : null; if (was && now && pb[key] === cur[key]) return;
+      const op = !was ? 'add' : !now ? 'del' : 'chg', kind = key[0], parts = key.split(':'), eid = parts[1], e = E.find(x => x.id === eid);
+      if (kind === 'E') { const n = (now || was)[0]; out.push({ key, op, kind, e: eid, en: n, a: null, ai: null, msg: op === 'add' ? '엔터티 추가 — 물리에 반영 대기' : op === 'del' ? '엔터티 삭제 — 물리에 반영 대기' : [was[0] !== now[0] ? `엔터티명 ${was[0]} → ${now[0]}` : '', was[1] !== now[1] ? `테이블명 ${was[1] || '없음'} → ${now[1] || '없음'}` : ''].filter(Boolean).join(' · ') + ' — 물리에 반영 대기' }); return; }
+      if (kind === 'A') { const v = now || was, ai = e ? e.a.findIndex(x => (x.id || x.p || x.n) === parts.slice(2).join(':')) : -1;
+        const what = op === 'add' ? '속성 추가' : op === 'del' ? '속성 삭제' : [was[0] !== now[0] ? `논리명 ${was[0]} → ${now[0]}` : '', was[1] !== now[1] ? `타입 ${was[1] || '없음'} → ${now[1] || '없음'}` : '', was[2] !== now[2] ? (now[2] ? '식별자(PK)로 지정' : '식별자(PK)에서 뺌') : '', was[3] !== now[3] ? (now[3] ? '필수로' : '필수 해제') : '', was[4] !== now[4] || was[5] !== now[5] || was[6] !== now[6] ? 'FK · FK 짝 변경' : '', (was[8] || '') !== (now[8] || '') ? `컬럼명 ${was[8] || '없음'} → ${now[8] || '없음'}` : ''].filter(Boolean).join(' · ');
+        if (!what) return; out.push({ key, op, kind, e: eid, en: e ? e.n : v[7], a: v[0], ai: ai >= 0 ? ai : null, msg: `${what} — 물리에 반영 대기` }); return; }
+      const v = now || was, CN = { '0n': '0개 이상', '1n': '1개 이상', '01': '0~1개', '1': '정확히 1개' };
+      const what = op === 'add' ? '추가' : op === 'del' ? '삭제' : [was[2] !== now[2] ? `유형 ${KN[was[2]] || was[2]} → ${KN[now[2]] || now[2]}` : '', was[3] !== now[3] ? `부모 쪽 ${was[3] === 'may' ? '없어도 됨' : '반드시'} → ${now[3] === 'may' ? '없어도 됨' : '반드시'}(FK 필수)` : '', was[4] !== now[4] ? `자식 쪽 개수 ${CN[was[4]] || '—'} → ${CN[now[4]] || '—'}` : '', was[5] !== now[5] ? `부모 행 삭제 시 ${was[5]} → ${now[5]}` : '', was[6] !== now[6] ? '보장 UK 변경' : ''].filter(Boolean).join(' · ') || '관계 변경';
+      out.push({ key, op, kind: 'R', e: v[1], en: (E.find(x => x.id === v[1]) || {}).n || v[8], a: null, ai: null, msg: `관계 ${v[7]} → ${v[8]} ${what} — 물리에 반영 대기` }); });
+    return out; };
+  // one physical entity: the last-reflected values for what the logical side changed (SIG_A fields · entity name), the current values for the rest (물리명 · 정의 · 위치 …)
+  //   attributes come in the physical order; one deleted on the logical side stays (ghost: 물리에 남아 있음), one added on the logical side is not there yet. Each keeps its real index (_ri, -1 = ghost)
+  window.physEntity = (e, pe) => { if (!pe) return e; const a = (pe.a || []).map(pa => { const ri = (e.a || []).findIndex(x => x.id && x.id === pa.id); if (ri < 0) return Object.assign({}, pa, { _ri: -1, ghost: 1 }); const cur = e.a[ri], o = Object.assign({}, cur, { _ri: ri }); SIG_A.forEach(k => { if (k in pa) o[k] = pa[k]; else delete o[k]; }); return o; });
+    return Object.assign({}, e, { n: pe.n, p: pe.p, a, phys: 1 }); };
+  window.physicalModel = model => { if (!model || !model.pm || !Array.isArray(model.pm.E)) return { E: (model && model.E) || [], R: (model && model.R) || [] };
+    const E = model.E || [], pE = new Map(model.pm.E.map(e => [e.id, e])), rk = r => r.g || `${r.f}>${r.t}>${r.name || ''}`, pR = new Map((model.pm.R || []).map(r => [rk(r), r]));
+    const outE = E.filter(e => e.ref || pE.has(e.id)).map(e => e.ref ? e : physEntity(e, pE.get(e.id))).map(x => Object.assign({}, x, { a: x.a.map(a => { const c = Object.assign({}, a); delete c._ri; delete c.ghost; return c; }) }));
+    model.pm.E.forEach(pe => { if (!E.some(e => e.id === pe.id)) outE.push(JSON.parse(JSON.stringify(pe))); });   // deleted on the logical side, still in the physical model until reflected
+    const outR = (model.R || []).filter(r => pR.has(rk(r))).map(r => Object.assign({}, r, pR.get(rk(r)))); pR.forEach((r, k) => { if (!(model.R || []).some(x => rk(x) === k)) outR.push(JSON.parse(JSON.stringify(r))); });
+    return { E: outE, R: outR }; };
+  window.physSnapshot = model => JSON.parse(JSON.stringify({ E: ((model && model.E) || []).filter(e => !e.ref && !e.fresh).map(e => Object.assign({}, e, { a: (e.a || []).filter(a => !(a.edit && !a.orig)).map(a => { let x = a; if (a.edit && a.orig) { try { x = Object.assign({}, a, JSON.parse(a.orig)); } catch (er) {} } const c = Object.assign({}, x); delete c.edit; delete c.orig; return c; }) })), R: (model && model.R) || [] }));
+  /* ---- 클라이언트 복구 사본 (ERD 저장 규칙 3 · 설계 §13.1 · Q-S2 — 리뷰 1회차 2026-11-30) ----
+     One copy per page load (같은 사용자 · 영역 · 버전에 탭이 여럿이어도 서로 덮지 않음):
+     key   = 'dbm-recover:<user id>:<area>:v<ver>:<load id>'   (목업 localStorage — 구현은 IndexedDB)
+     value = { v: 2, user, area, areaName, ver, baseRev, at (ms), n (편집 수), reason, base: { <item key>: json } (the server copy the edits started from), data: { E, R, M, V, moves, pm, pb } }
+     items (recoveryItems): 'E:<id>' entity values (위치 · 속성 제외) · 'A:<entity>:<attr>' one attribute · 'P:<id>' position · 'R:<key>' relation · 'M:<id>' memo · 'V:<id>' view · 'MV' move log.
+     A copy changes an item when data's value differs from base — only those are compared (with the latest server copy: 3자 비교) and only the chosen ones are applied;
+     an applied item that the server then confirms is taken out of the copy (recoveryRebase), the rest stays. The copy is read only by the user who made it, in the session that is signed in now.
+     recoverySave(area, ver, data, meta{ baseRev, n, reason, base }) → true · recoveryGet(key) → value | null · recoveryDel(key) → true | false · recoveryRebase(key, keys) → items left (0 = deleted)
+     recoveryList() → [{ key, area, areaName, ver, baseRev, at, n, reason, state, stateLabel, expireReason }]
+       state: 'ok' 적용 가능 · 'changed' 서버본 바뀜(비교 먼저) · 'locked' 결재 중 · 잠김(비교만) · 'expired' 만료 — expireReason 'confirmed'(그 버전 확정) | 'age'(30일 지남)
+     recoveryPurge(area?) → expired copies removed (모델을 열 때 그 영역, 목록 화면은 전체) */
+  const RECOVER_DAYS = 30, liveUser = () => (AUDIT_RUN ? meId : store.get('dbm-role', 'kim')), recPre = () => `dbm-recover:${(window.ME && ME.id) || 'kim'}:`;
+  const LOAD_ID = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  window.recoveryKey = (area, ver) => `${recPre()}${area}:v${ver}:${LOAD_ID}`;
+  window.recoveryItems = model => { const out = {}, J2 = o => JSON.stringify(o), m = model || {}, rk = r => r.g || `${r.f}>${r.t}>${r.name || ''}`;
+    (m.E || []).forEach(e => { if (!e || e.fresh) return; const c = Object.assign({}, e); ['a', 'x', 'y', 'px', 'py', 'edit', 'renaming'].forEach(k => delete c[k]); out['E:' + e.id] = J2(c); out['P:' + e.id] = J2({ x: e.x, y: e.y, px: e.px, py: e.py });
+      (e.a || []).forEach(a => { if (!a || (a.edit && !a.orig)) return; let x = a; if (a.edit && a.orig) { try { x = Object.assign({}, a, JSON.parse(a.orig)); } catch (er) {} } const c = Object.assign({}, x); delete c.edit; delete c.orig; if (c.t != null) { c.t = typeStr(c); delete c.len; delete c.scale; } out['A:' + e.id + ':' + (c.id || c.p || c.n)] = J2(c); }); });
+    (m.R || []).forEach(r => { out['R:' + rk(r)] = J2(r); }); (m.M || []).forEach(x => { out['M:' + x.id] = J2(x); }); (m.V || []).forEach(v => { out['V:' + v.id] = J2(v); }); out.MV = J2(m.moves || []);
+    return out; };
+  const okRec = v => !!v && typeof v === 'object' && typeof v.area === 'string' && /^[\w-]+$/.test(v.area) && Number.isInteger(+v.ver) && +v.ver > 0 && Number.isFinite(+v.at) && v.data && Array.isArray(v.data.E) && Array.isArray(v.data.R) && (!v.base || typeof v.base === 'object');
+  window.recoverySave = (area, ver, data, meta) => { if (window.__failRecover) return false; const m = meta || {};
+    try { const key = recoveryKey(area, ver), v = { v: 2, user: (window.ME && ME.id) || '', area, areaName: ((getAllModels()[area] || {}).name) || area, ver, baseRev: +m.baseRev || 0, at: Date.now(), n: Math.max(1, +m.n || 1), reason: String(m.reason || ''), base: m.base || null, data: JSON.parse(JSON.stringify(data || {})) };
+      localStorage.setItem(key, JSON.stringify(v)); return localStorage.getItem(key) !== null; } catch (e) { return false; } };
+  // only the user who made it, and only while that user is the one signed in now (다른 탭에서 계정을 바꾸면 이 탭도 읽지 못함)
+  window.recoveryGet = key => { if (!key || !String(key).startsWith(recPre()) || liveUser() !== ((window.ME && ME.id) || '')) return null; try { const v = JSON.parse(localStorage.getItem(key) || 'null'); return okRec(v) && v.user === ME.id ? v : null; } catch (e) { return null; } };
+  window.recoveryDel = key => { if (!key || !String(key).startsWith(recPre()) || liveUser() !== ((window.ME && ME.id) || '')) return false; try { localStorage.removeItem(key); return localStorage.getItem(key) === null; } catch (e) { return false; } };
+  // the server confirmed these items: the copy no longer differs there — returns how many changed items are left (0 → the copy is removed)
+  window.recoveryRebase = (key, keys) => { const v = recoveryGet(key); if (!v) return 0; const cur = recoveryItems(v.data), base = Object.assign({}, v.base || {}); (keys || []).forEach(k => { if (k in cur) base[k] = cur[k]; else delete base[k]; });
+    const left = Object.keys(cur).concat(Object.keys(base)).filter((k, i, A) => A.indexOf(k) === i && cur[k] !== base[k]).length; if (!left) { recoveryDel(key); return 0; }
+    try { v.base = base; v.n = left; localStorage.setItem(key, JSON.stringify(v)); } catch (e) {} return left; };
+  const recState = v => { const m = getAllModels()[v.area]; if (!m) return ['expired', '만료 — 영역 없음', 'confirmed'];
+    const docs = getDocs().filter(d => d.type === 'model' && d.area === v.area && d.ver === +v.ver);
+    if (docs.some(d => d.step === 'done') || (m.base || 0) >= +v.ver) return ['expired', '만료 — 버전 확정', 'confirmed'];
+    if (Date.now() - (+v.at || 0) > RECOVER_DAYS * 864e5) return ['expired', '만료 — 30일 지남', 'age'];
+    const L = modelLock(v.area); if (docs.some(d => ['da', 'final'].includes(d.step)) || m.ver !== +v.ver || L.state !== 'edit') return ['locked', '결재 중 · 잠김 — 비교만(새 버전에서 비교)', ''];
+    const saved = getModelData(v.area, +v.ver); if (saved && (saved.rev || 0) !== (+v.baseRev || 0)) return ['changed', '서버본 바뀜 — 비교 먼저', ''];
+    return ['ok', '적용 가능', '']; };
+  window.recoveryState = v => recState(v);
+  window.recoveryList = () => { const pre = recPre(), out = []; try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (!k || !k.startsWith(pre)) continue; const v = recoveryGet(k); if (!v) continue; const [state, stateLabel, expireReason] = recState(v);
+      out.push({ key: k, area: v.area, areaName: ((getAllModels()[v.area] || {}).name) || v.areaName || v.area, ver: +v.ver, baseRev: +v.baseRev || 0, at: +v.at || 0, n: Math.max(0, parseInt(v.n, 10) || 0), reason: String(v.reason || ''), state, stateLabel, expireReason: expireReason || undefined }); } } catch (e) {}
+    return out.sort((a, b) => b.at - a.at); };
+  window.recoveryPurge = area => { let n = 0; recoveryList().forEach(x => { if (x.state === 'expired' && (!area || x.area === area) && recoveryDel(x.key)) n++; }); return n; };
   window.MODEL_CHECK_CODES = { entPhys: '테이블명 미정', entRule: '엔터티 이름 규칙', attrStd: '표준이 아닌 속성', attrRule: '속성 이름 규칙', xtype: '표준 외 타입',
-    entDef: '엔터티 정의 없음', entDefShort: '엔터티 정의 부족', attrDef: '속성 설명 없음', attrDefShort: '속성 설명 부족', nameDup: '명칭 중복 · 같은 이름 다른 엔터티',
+    entDef: '엔터티 정의 없음', entDefShort: '엔터티 정의 부족', attrDef: '속성 설명 없음', attrDefShort: '속성 설명 부족', nameDup: '명칭 중복 · 같은 이름 다른 엔터티', syncPend: '물리에 반영 대기',
     dupEnt: '엔터티명 중복', dupTable: '테이블 물리명 중복', dupCol: '컬럼 물리명 중복', noPk: '식별자 없음', pkNn: 'PK 필수 꺼짐', fkMiss: '관계의 FK 누락', mn: 'M:N 미해소', fkType: 'FK 타입이 부모 키와 다름', xDiff: '엑셀 논리명 · 설명 불일치', fkCand: '관계 없는 FK 후보 컬럼', phys: '물리 정보 · 미매핑 · 타입 미정', noRel: '관계 없는 엔터티' };
   window.modelCheck = (model, policy) => {
     // policy: nothing (today's rules) · { defEmpty, defShort, minLen } · or a whole policy object (its modelInput + its naming rules — the approval re-check passes getPolicy() / policyAt(ver))
@@ -1646,6 +1726,8 @@
       f.ca.forEach((x, j) => { const k = f.pa[j], tk = k && typeStr(k); if (x && tk && tk !== '—' && typeStr(x) !== tk) add('struct', 'fkType', 'warn', c, x, `${typeStr(x) || '타입 없음'} — 부모 키 ${josaAlt(`${p.n}.${k.n}`, '은/는')} ${tk}`, { rel: i, pk: k.p, pki: p.a.indexOf(k) }); }); });   // 흐름 리뷰2 F-03: the column objects fkOf paired (ca · pa), not a second look-up by physical name
     R.forEach((r, i) => { if (r.k !== 'mn') return; const p = E.find(x => x.id === r.f), c = E.find(x => x.id === r.t); if (p && c) add('struct', 'mn', 'warn', p, null, `${p.n} ↔ ${c.n} — 교차 엔터티 필요`, { rel: i }); });
     modelInvariants({ E }).forEach(v => items.push({ grp: 'struct', code: v.code, lvl: 'block', e: v.e, en: v.en, a: v.a, ai: v.ai, msg: v.msg }));   // 설계 §13.1 불변식 — 게이트 B(DDL)도 같은 함수
+    // 저장 규칙 2 · 4 (2026-11-27, Q-S1): 논리 · 물리 동기화 — logical changes not yet reflected to the physical model block the submission (DDL would be wrong); saving is never blocked
+    syncDiff(model).forEach(d => items.push({ grp: 'sync', code: 'syncPend', lvl: model && model.editing ? 'warn' : 'block', e: d.e, en: d.en, a: d.a, ai: d.ai, msg: d.msg, sync: d.key }));
     const block = items.filter(x => x.lvl === 'block').length;
     return { items, block, warn: items.length - block, ok: block === 0, rules: ir };
   };
@@ -1661,7 +1743,14 @@
   // review mode (&audit=1&as=…) keeps its role on script moves too: navKeep(url) for pages, keepUrl(url) for building links
   function keepUrl(h) { const q0 = new URLSearchParams(location.search); if (!q0.has('audit') || !q0.get('as') || !/^[a-z-]+\.html/.test(h) || /[?&]as=/.test(h)) return h;
     const [p, hash] = h.split('#'); return p + (p.includes('?') ? '&' : '?') + 'audit=1&as=' + encodeURIComponent(q0.get('as')) + (hash ? '#' + hash : ''); }
-  window.keepUrl = keepUrl; window.navKeep = h => { location.href = keepUrl(h); };
+  // ERD-07: every in-app move goes through one door — a screen with unsaved work sets window.beforeLeave(url) → true (go) | false (it asks / stays)
+  window.beforeLeave = null;
+  window.navGo = h => { const u = keepUrl(h); if (typeof window.beforeLeave === 'function' && !window.beforeLeave(u)) return; location.href = u; };
+  window.keepUrl = keepUrl; window.navKeep = h => navGo(h);
+  // links anywhere (트리 · 왼쪽 칸 · 영역 메뉴 · 사용자 메뉴 · 본문) — checked in the capture phase, so a handler that stops the click cannot skip it
+  window.addEventListener('click', ev => { if (typeof window.beforeLeave !== 'function' || ev.defaultPrevented || ev.button !== 0 || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return; const a = ev.target && ev.target.closest && ev.target.closest('a[href]'); if (!a || a.target === '_blank' || a.hasAttribute('download')) return;
+    const h = a.getAttribute('href') || ''; if (!h || h[0] === '#' || /^javascript:/i.test(h)) return; let u; try { u = new URL(a.href, location.href); } catch (e) { return; } if (u.origin !== location.origin || (u.pathname === location.pathname && u.search === location.search)) return;
+    if (!window.beforeLeave(a.href)) { ev.preventDefault(); ev.stopPropagation(); } }, true);
   /* M-7 follow-up (2026-11-25): a seeded area's confirmed base version has no stored copy. It used to be read as the working seed — whose unmapped items
      (테이블명 없는 엔터티 · 물리명/타입 없는 속성) could never have been confirmed and blocked the official DDL. The base version is now read as the seed
      WITHOUT those items (and without pending entity-term marks): 공식 DDL(확정본 기준) · 확정본 대비 비교 · 결재 비교 read this copy. A stored copy always wins. */
@@ -2080,7 +2169,7 @@
         let g0 = ''; list.innerHTML = !v ? '<div class="caption muted gs-empty">검색어를 입력하세요. 최근 연 화면·문서는 여기에 보입니다(실제 제품).</div>' : items.length ? items.map((x, i) => { const h = x.g !== g0 ? `<div class="gs-g">${x.g}</div>` : ''; g0 = x.g; return h + `<a class="gs-it${i === sel ? ' on' : ''}" role="option" aria-selected="${i === sel}" href="${x.href}" data-i="${i}"><span>${x.t}</span><span class="caption muted">${x.s}</span></a>`; }).join('') : `<div class="caption muted gs-empty">‘${esc(v)}’ 결과가 없습니다. 사전에 없는 단어면 모델에서 <b>후보 등록</b>을 하세요.</div>`;
       };
       q.oninput = () => { sel = 0; draw(); };
-      q.onkeydown = e => { if (e.key === 'ArrowDown') { sel = Math.min(sel + 1, items.length - 1); draw(); e.preventDefault(); } else if (e.key === 'ArrowUp') { sel = Math.max(sel - 1, 0); draw(); e.preventDefault(); } else if (e.key === 'Enter' && items[sel]) { location.href = items[sel].href; } else if (e.key === 'Escape') close(); };
+      q.onkeydown = e => { if (e.key === 'ArrowDown') { sel = Math.min(sel + 1, items.length - 1); draw(); e.preventDefault(); } else if (e.key === 'ArrowUp') { sel = Math.max(sel - 1, 0); draw(); e.preventDefault(); } else if (e.key === 'Enter' && items[sel]) { navGo(items[sel].href); } else if (e.key === 'Escape') close(); };
       ov.addEventListener('click', e => { if (e.target === ov) close(); });
     }
     ov.classList.add('open'); const q = ov.querySelector('#gs-q'); q.value = ''; q.dispatchEvent(new Event('input')); q.focus();
@@ -2860,7 +2949,7 @@
       const pause = () => { clearTimeout(tm); left -= Date.now() - at; }, resume = () => { at = Date.now(); tm = setTimeout(() => t.remove(), Math.max(left, 1500)); };
       t.addEventListener('mouseenter', pause); t.addEventListener('mouseleave', resume); t.addEventListener('focusin', pause); t.addEventListener('focusout', resume); }
   };
-  window.flash = (msg, type) => { try { sessionStorage.setItem('dbm-flash', JSON.stringify([msg, type])); } catch (e) {} };
+  window.flash = (msg, type, link) => { try { sessionStorage.setItem('dbm-flash', JSON.stringify([msg, type, link && link.href ? { label: String(link.label || '열기'), href: String(link.href) } : null])); } catch (e) {} };   // link: { label, href } — a same-site page shown as the toast's button
 
   /* ---- one submit-condition function (S3):
      <button data-needs="id1 id2"> stays disabled while any field is empty (whitespace = empty);
@@ -3049,7 +3138,7 @@
       const cols = Math.min(6, (tb.tHead && tb.tHead.rows[0] ? tb.tHead.rows[0].cells.length : 4));
       ov.innerHTML = Array.from({ length: 6 }, (_, r) => `<div class="skel-r">${Array.from({ length: cols }, (_, c) => `<span class="skel" style="width:${[40, 70, 55, 85, 60, 45][(r + c) % 6]}%"></span>`).join('')}</div>`).join('');
       sc.style.position = sc.style.position || 'relative'; sc.appendChild(ov); setTimeout(() => { ov.classList.add('out'); setTimeout(() => ov.remove(), 200); }, 320); });
-    try { const f = JSON.parse(sessionStorage.getItem('dbm-flash') || 'null'); if (f) { sessionStorage.removeItem('dbm-flash'); setTimeout(() => toast(f[0], f[1]), 100); } } catch (e) {}
+    try { const f = JSON.parse(sessionStorage.getItem('dbm-flash') || 'null'); if (f) { sessionStorage.removeItem('dbm-flash'); const L = f[2] && /^[a-z-]+\.html([?#][^"'<>]*)?$/.test(f[2].href) ? { label: f[2].label, fn: () => navGo(f[2].href) } : null; setTimeout(() => toast(f[0], f[1], L), 100); } } catch (e) {}
   });
 })();
 /* UX-33 · 퍼블리싱 2차: 버튼으로 만든 밑줄 탭에 탭 역할을 붙인다 (role · aria-selected · 좌우 화살표) */

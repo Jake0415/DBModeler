@@ -98,10 +98,11 @@
         <div class="banner info" id="ban-lock"><i data-ic=info></i><div class="grow" id="ban-lock-t"></div><a class="btn sm" id="ban-lock-a" href="approvals.html">결재 보기</a></div>
         <div class="banner warning" id="ban-left"><i data-ic=warn></i><div class="grow" id="ban-left-t"></div><a class="btn sm" id="ban-left-b" href="candidates.html">후보 보기</a></div>
         <div class="banner" id="ban-view"><i data-ic=info></i><div class="grow"><b>조회 전용</b> — 모델 편집은 <b>모델러</b> 역할만 할 수 있습니다. 지금 역할: <span id="ban-view-r"></span></div></div>
-        <div class="banner danger" id="ban-off"><i data-ic=warn></i><div class="grow"><b>연결 끊김</b> — 편집 내용은 이 브라우저에 보관하고, 다시 연결되면 병합합니다.</div><button class="btn sm" id="b-reconnect">다시 연결</button></div>
+        <div class="banner danger" id="ban-off"><i data-ic=warn></i><div class="grow"><b>연결 끊김</b> — 서버에 저장되지 않은 편집은 이 브라우저에 복구 사본으로 보관합니다(마이페이지 › 복구 사본). 다시 연결되면 서버본이 그대로일 때 바로 저장하고, 그 사이 바뀌었으면 비교해서 고르게 합니다.</div><button class="btn sm" id="b-reconnect">다시 연결</button></div>
+        <div class="banner warning" id="ban-rec" style="display:none" role="status"><i data-ic=warn></i><div class="grow" id="ban-rec-t"></div><button class="btn sm" id="rec-cmp">비교</button><button class="btn sm" id="rec-apply">적용</button><button class="btn sm ghost" id="rec-del">버리기</button><button class="btn sm ghost" id="rec-view">복구 사본 보기</button></div>
+        <div class="banner info" id="ban-sync" style="display:none"><i data-ic=info></i><div class="grow" id="ban-sync-t"></div><button class="btn sm" id="sync-view">변경 보기</button><button class="btn sm" id="sync-go">물리에 반영</button></div>
         <div class="banner warning" id="ban-gate"><i data-ic=warn></i><div class="grow" id="ban-gate-t"></div><button class="btn sm" id="b-nextum" hidden>다음 미매핑으로</button><button class="btn sm ghost" id="b-pmemo" hidden></button><button class="btn sm" id="b-gate">점검 보기</button></div>
         <div class="banner warning" id="ban-big" style="display:none"><i data-ic=warn></i><div class="grow" id="ban-big-t"></div></div>
-        <div class="banner info" id="ban-sync"><i data-ic=info></i><div class="grow"><b>논리 변경 2건 대기</b> — 물리에 자동 반영하지 않습니다.</div><button class="btn sm" data-toast="논리 변경 2건을 물리에 반영했습니다 · 컬럼 +2" data-toast-type="info">미리보기 · 반영</button></div>
       </div>
       <div id="world"><svg id="edges" width="2400" height="1600">
         <defs>
@@ -185,7 +186,7 @@ window.pageInit = function () {
   // 흐름 리뷰3 N-01: every toast on this screen carries model names (엔터티 · 속성 · 관계 · 메모 …) — the message is text; only <b> · </b> stay markup
   const toast = (m, type, action) => window.toast(String(m == null ? '' : m).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]).replace(/&lt;(\/?)b&gt;/g, '<$1b>'), type, action);
   // script-driven moves keep the review role (&audit=1&as=) the same way the shared shell keeps it on plain links
-  const go = u => { const as = q.has('audit') && q.get('as'); if (as && !/[?&]as=/.test(u)) { const [p, h] = u.split('#'); u = p + (p.includes('?') ? '&' : '?') + 'audit=1&as=' + as + (h ? '#' + h : ''); } location.href = u; };
+  const go = u => { const as = q.has('audit') && q.get('as'); if (as && !/[?&]as=/.test(u)) { const [p, h] = u.split('#'); u = p + (p.includes('?') ? '&' : '?') + 'audit=1&as=' + as + (h ? '#' + h : ''); } if (!leaveTo(u)) return; location.href = u; };   // 저장 규칙 3: leaving checks the server save / browser copy first
   window.__go = go;
   /* 27: domain → physical type by the area's system map (표준 사전 › 데이터 타입 · 축약명), no fixed table */
   const MSYS = (() => { const a = new URLSearchParams(location.search).get('area'); return (a && sysCodeOfArea(a)) || (getModels()[defArea()] || {}).system || curSys().code; })();
@@ -236,11 +237,12 @@ window.pageInit = function () {
   const E = _seed.E, R = _seed.R, M = _seed.M;
   // views (12 §3 · T3): part of the area's model data — positions per view, which entities are placed, hidden relation lines
   const V = viewsOf(AREA);
+  let PB = null, PM = null, lastSig = null, sigReset = false;   /* ERD-03: PM = the physical model at the last [물리에 반영] (물리 보기 · 작업본 DDL draw it — app.js physicalModel) */   /* 저장 규칙 2 · 4: the logical signature at the last [물리에 반영] (app.js syncSig) — saved with the working copy and the submitted copy */
   const MOVES = [];   /* 25 §7: entity moves of this version travel with the working copy and the submitted copy (not a global log) */
   let curView = q.get('view') || dbmStore.get('dbm-view-' + AREA, 'all');
   const vCur = () => V.find(v => v.id === curView) || V[0];
   const inView = e => curView === 'all' || ((vCur() || {}).ents || []).includes(e.id);
-  const VE = () => E.filter(inView);
+  const VE = () => E.filter(e => inView(e) && !(mode === 'P' && PM && !e.ref && !PM.E.some(x => x.id === e.id)));   // ERD-03: the physical view draws the last-reflected model — an entity added on the logical side is not there yet
   const cv = $('cv'), world = $('world'), nodes = $('nodes'), eg = $('eg'), preview = $('preview');
   let lodTimer = null, lodHinted = false;
   let SX = 1, SY = 1, LW = 240, LH = 220, spreadBusy = false, needSpread = true, needL = true, aKey = '', lKey = '';
@@ -296,28 +298,50 @@ window.pageInit = function () {
   const canEdit = () => !(confirmed || review || viewOnly || DEMO || revConflict || cv.dataset.sys === '1') && modelLock(AREA).state === LOCK.state && getModel(AREA).ver === VER && !liveRoleChanged() && liveCanEdit(AREA);   // silent check for drag/memo (R5)
   // optimistic revision per area+version: a tab that loaded an older revision may not overwrite a newer save (CL9-03)
   let myRev = 0, revConflict = false, holdSave = false, savePending = false;   // savePending: a save was asked for while the 중복 속성 해소 창 held it
-  function saveData() {
-    if (locked || viewOnly || DEMO || !dataReady || revConflict) return;
-    if (holdSave) { savePending = true; setSave('run', '저장 대기 · 중복 속성 확인 중'); return; }   // M-1: nothing is written while the 중복 속성 해소 창 is open — 확정 saves everything at once
+  // ---- 저장 규칙 1 · 3 (2026-11-27): every edit is saved as it ends, errors or not. Whatever the server has NOT confirmed is kept in this browser (app.js recoverySave).
+  //   unsaved = edits since the last confirmed server save · kept = they are in the browser recovery copy · the save mark shows one of 4 states:
+  //   저장됨(서버) · 저장 중 · 브라우저에 보관됨(서버 미저장) · 저장 안 됨
+  let unsaved = 0, kept = false, keepWhy = '', keptNoted = false, quietSave = false, srvItems = null;   // srvItems: the server copy (as items) the unsaved run started from — the browser copy keeps it for the 3-way comparison
+  const RKEY = recoveryKey(AREA, VER);   // this page load's own copy (another tab · an earlier visit has its own key — 리뷰 ERD-01)
+  const docCopy = () => ({ E: E.filter(e => !e.fresh).map(e => Object.assign({}, e, { a: e.a.filter(a => !(a.edit && !a.n)).map(a => { const c = Object.assign({}, a); delete c.edit; delete c.orig; return typeSplit(c); }) })), R: JSON.parse(JSON.stringify(R)), M: JSON.parse(JSON.stringify(M)), V: JSON.parse(JSON.stringify(V)), moves: JSON.parse(JSON.stringify(MOVES)), pm: PM ? JSON.parse(JSON.stringify(PM)) : null, pb: PB ? JSON.parse(JSON.stringify(PB)) : null });
+  const serverPending = () => !SNAP && !DEMO && !PERF && (savePending || (unsaved > 0 && (saveFailed || revConflict || offline)));   // a normal edit is saved as it ends — only these states leave edits the server has not confirmed
+  const recLink = { label: '복구 사본 보기', fn: () => navGo('mypage.html#recovery') };   // U-09
+  const keptMsg = () => kept ? '이 브라우저에 복구 사본으로 보관했습니다(마이페이지 › 복구 사본)' : '이 브라우저에도 보관하지 못했습니다 — 편집은 이 화면에만 있습니다';   // ERD-10: the message follows the real result
+  // keep what the server has not confirmed — true when the copy is in the browser (or nothing needed keeping). The place it is kept is said right away (ERD-07)
+  function keepLocal(why, silent) { if (!serverPending()) return true; keepWhy = why || keepWhy || '서버 미저장';
+    kept = recoverySave(AREA, VER, docCopy(), { baseRev: myRev, n: Math.max(unsaved, 1), reason: keepWhy, base: srvItems });
+    if (kept) setSave('kept', `브라우저에 보관됨 · ${keepWhy}`, saveFailed && !revConflict); else setSave('err', `저장 안 됨 · ${keepWhy} · 브라우저 보관도 실패`, saveFailed && !revConflict);
+    if (!silent && !quietSave && !keptNoted) { keptNoted = true; const k = kept; setTimeout(() => toast(k ? `서버에 저장되지 않은 편집을 이 브라우저에 보관했습니다(${keepWhy}) — 보관 위치: 마이페이지 › 복구 사본` : `서버에 저장하지 못했고 이 브라우저에도 보관하지 못했습니다(${keepWhy}) — 편집은 이 화면에만 있습니다`, k ? 'info' : 'danger', k ? recLink : null), 60); }
+    return kept; }
+  const failToast = (msg, why) => { keepLocal(why, true); if (quietSave) return; keptNoted = true; toast(`${msg} — ${keptMsg()}`, 'danger', [{ label: '새로고침', fn: () => location.reload() }].concat(kept ? [recLink] : [])); };
+  function saveData(retry) {
+    if (locked || viewOnly || DEMO || !dataReady) return;
+    if (!retry) unsaved++;   // U-16: one call = one edit that ended (render after a change) — a retry · reconnect is not a new edit
+    if (revConflict) { keepLocal(keepWhy || '서버 저장 불가'); return; }
+    if (holdSave) { savePending = true; if (!keepLocal('중복 속성 확인 중', true)) setSave('run', '저장 대기 · 중복 속성 확인 중'); return; }   // M-1: nothing is written while the 중복 속성 해소 창 is open — 확정 saves everything at once
     if (PERF) { setSave('run', '속도 측정 · 저장 안 함'); return; }   // the role box saves everything at once when it closes
-    if (!liveCanEdit(AREA)) { revConflict = true; setSave('err', '저장 안 됨 · 권한 변경'); toast('편집 권한이 회수되어 이 탭의 편집은 저장하지 않았습니다 — 새로고침하세요', 'danger', { label: '새로고침', fn: () => location.reload() }); return; }
+    if (!liveCanEdit(AREA)) { revConflict = true; failToast('편집 권한이 회수되어 이 탭의 편집은 서버에 저장하지 않았습니다', '권한 변경'); return; }
     // this version may have been submitted / confirmed in another tab meanwhile — never write into it then (CL11-01)
-    if (!getAllModels()[AREA] || getAllModels()[AREA].off) { revConflict = true; setSave('err', '저장 안 됨 · 영역 정리됨'); toast('이 업무 영역이 다른 곳에서 삭제되거나 사용 중지되어 저장하지 않았습니다', 'danger'); return; }
-    const lk = modelLock(AREA); if (lk.state !== 'edit' || lk.model.ver !== VER) { revConflict = true; toast(`v${VER}은 다른 탭에서 ${lk.state === 'edit' ? `확정되고 v${lk.model.ver} 작업이 시작됐습니다` : lk.state === 'review' ? '확정 신청됐습니다' : '확정됐습니다'} — 이 탭의 편집은 저장하지 않았습니다`, 'danger', { label: '새로고침', fn: () => location.reload() }); return; }
+    if (!getAllModels()[AREA] || getAllModels()[AREA].off) { revConflict = true; failToast('이 업무 영역이 다른 곳에서 삭제되거나 사용 중지되어 서버에 저장하지 않았습니다', '영역 정리됨'); return; }
+    const lk = modelLock(AREA); if (lk.state !== 'edit' || lk.model.ver !== VER) { revConflict = true; failToast(`v${VER}은 다른 탭에서 ${lk.state === 'edit' ? `확정되고 v${lk.model.ver} 작업이 시작됐습니다` : lk.state === 'review' ? '확정 신청됐습니다' : '확정됐습니다'} — 이 탭의 편집은 서버에 저장하지 않았습니다`, '버전 잠김'); return; }
+    if (offline) { keepLocal('연결 끊김'); return; }   // 저장 규칙 3: no server while disconnected — the browser copy holds the edits until reconnect
     const cur = getModelData(AREA, VER);
-    if (cur && (cur.rev || 0) !== myRev) { revConflict = true; setSave('err', '저장 안 됨 · 최신본 확인'); toast('다른 탭에서 이 버전을 먼저 저장했습니다 — 이 탭의 편집은 저장하지 않았습니다. 새로고침해서 최신 내용으로 이어가세요', 'danger', { label: '새로고침', fn: () => location.reload() }); return; }
+    if (cur && (cur.rev || 0) !== myRev) { revConflict = true; failToast('다른 탭에서 이 버전을 먼저 저장해 이 탭의 편집은 서버에 저장하지 않았습니다 — 새로고침하면 [비교]로 골라 적용할 수 있습니다', '다른 탭 저장과 충돌'); return; }
     // the saved copy never carries an open inline edit: no edit/orig marks, no unnamed new attribute, no unnamed new entity (other screens read it)
-    const E2 = E.filter(e => !e.fresh).map(e => Object.assign({}, e, { a: e.a.filter(a => !(a.edit && !a.n)).map(a => { const c = Object.assign({}, a); delete c.edit; delete c.orig; return typeSplit(c); }) }));   // R2-12: the saved copy keeps t = type name only, len · scale apart (this screen edits the joined string in memory)
-    // ERD P1-7: the revision and '저장됨' move only after the write landed — a failed write keeps the edit on screen and offers a retry
-    const wrote = !window.__failSave && setModelData(AREA, VER, { E: E2, R, M, V, moves: MOVES, rev: myRev + 1 });
-    if (!wrote) { saveFailed = true; setSave('err', '저장 안 됨', true); agLive('저장하지 못했습니다'); if (!saveFailToast) { saveFailToast = true; toast('저장하지 못했습니다(브라우저 저장 공간 부족 등) — 편집 내용은 화면에 남아 있습니다. [다시 시도]를 누르세요', 'danger', { label: '다시 시도', fn: retrySave }); } return; }
-    myRev++; saveFailed = false; saveFailToast = false;
-    const n = new Date(); setSave('ok', `저장됨 · ${String(n.getHours()).padStart(2, '0')}:${String(n.getMinutes()).padStart(2, '0')}`);
+    const D = docCopy();   // R2-12: the saved copy keeps t = type name only, len · scale apart (this screen edits the joined string in memory)
+    setSave('run', '저장 중');
+    // ERD P1-7: the revision and '저장됨' move only after the write landed — a failed write keeps the edit on screen, keeps it in the browser and offers a retry
+    const wrote = !window.__failSave && setModelData(AREA, VER, { E: D.E, R, M, V, moves: MOVES, pm: PM, pb: PB, rev: myRev + 1 });
+    if (!wrote) { saveFailed = true; keepLocal('서버 저장 실패', true); agLive('서버에 저장하지 못했습니다'); if (!saveFailToast && !quietSave) { saveFailToast = true; keptNoted = true; toast(`서버에 저장하지 못했습니다 — 편집은 화면에 있고 ${keptMsg()}. [다시 시도]를 누르세요`, 'danger', [{ label: '다시 시도', fn: retrySave }].concat(kept ? [recLink] : [])); } return; }
+    myRev++; saveFailed = false; saveFailToast = false; unsaved = 0; savePending = false; keepWhy = ''; keptNoted = false; srvItems = recoveryItems(D);
+    if (kept) { recoveryDel(RKEY); kept = false; }   // this load's copy — the server has every edit in it now. Copies from other tabs · earlier visits stay until applied or dropped (ERD-01)
+    const n = new Date(); setSave('ok', `저장됨(서버) · ${String(n.getHours()).padStart(2, '0')}:${String(n.getMinutes()).padStart(2, '0')}${recOthers().length ? ' · 보관본 있음' : ''}`);
   }
   let saveFailed = false, saveFailToast = false;
   window.__failSave = q.has('failsave');   // ?failsave=1 — mockup switch: every model write fails (shows the retry state; set it false in the console to let a retry succeed)
-  function retrySave() { saveFailToast = false; saveData(); if (!saveFailed) toast('저장했습니다', 'success'); }
-  function setSave(kind, text, retry) { const s = $('savest'); if (!s) return; s.className = 'savest' + (kind === 'err' ? ' err' : ''); s.title = text; s.innerHTML = `<span class="sdot ${kind === 'err' ? 'err' : kind === 'run' ? 'run' : 'ok'}"></span>${text}${retry ? ' <button type="button" class="btn sm" id="save-retry">다시 시도</button>' : ''}`; const rb = $('save-retry'); if (rb) rb.onclick = retrySave; }
+  window.__failRecover = q.has('failrecover');   // ?failrecover=1 — mockup switch: the browser copy cannot be written either (이동 전 확인 창)
+  function retrySave() { saveFailToast = false; saveData(true); if (!saveFailed) toast('저장했습니다', 'success'); }
+  function setSave(kind, text, retry) { const s = $('savest'); if (!s) return; s.className = 'savest' + (kind === 'err' ? ' err' : kind === 'kept' ? ' kept' : ''); s.title = text; s.dataset.state = kind; s.innerHTML = `<span class="sdot ${kind === 'err' ? 'err' : kind === 'run' ? 'run' : kind === 'kept' ? 'kept' : 'ok'}"></span>${hx(text)}${retry ? ' <button type="button" class="btn sm" id="save-retry">다시 시도</button>' : ''}`; const rb = $('save-retry'); if (rb) rb.onclick = retrySave; }
   // undo bound to one action: if something else happened after it, say so instead of undoing the wrong thing (R6)
   // each history entry has its own id — the toast undoes ITS edit only, never whatever happens to be last (the 50-entry cap keeps the length unchanged)
   const undoAction = () => { const id = histIds[histIds.length - 1]; return { label: '실행 취소', fn: () => { if (!id || histIds[histIds.length - 1] !== id) { toast('이후에 다른 편집이 있어 이 작업만 따로 되돌릴 수 없습니다 — Ctrl+Z로 차례대로 되돌리세요', 'info'); return; } undo(); } }; };
@@ -372,7 +396,7 @@ window.pageInit = function () {
     const mc = mcRun(), blk = mc.block; $('c-rev').textContent = blk; $('c-warn').textContent = ` · 경고 ${mc.warn}`;
     $('b-review').setAttribute('aria-label', `모델 검증 열기 — 막음 ${blk}건 · 경고 ${mc.warn}건`);
     if ($('pn-check').classList.contains('open')) drawCheck();
-    if (!SNAP && flowBandShown(AREA)) flowBand(AREA, 'model', $('flowband'), { model: { E, R }, onClose: () => { relayout(); updateComp(); const t = document.querySelector('.cv-toolbar .tb'); if (t) t.focus(); } });   // U-05: after [닫기] the focus goes on to the toolbar   // A-2: counted from what is on screen now
+    if (!SNAP && flowBandShown(AREA)) flowBand(AREA, 'model', $('flowband'), { model: { E, R, pm: PM }, onClose: () => { relayout(); updateComp(); const t = document.querySelector('.cv-toolbar .tb'); if (t) t.focus(); } });   // U-05: after [닫기] the focus goes on to the toolbar   // A-2: counted from what is on screen now
     if (locked) return;
     if (DEMO) { b.classList.add('disabled', 'has-tip'); b.classList.remove('primary'); b.dataset.tip = '예시 화면에서는 확정 신청할 수 없습니다'; b.setAttribute('aria-disabled', 'true'); b.onclick = () => toast(b.dataset.tip, 'info'); return; }
     // ERD P2-10 → M-6: the goal action is always [확정 신청] in the same place — with 막음 left it carries their count and opens 모델 검증
@@ -384,7 +408,8 @@ window.pageInit = function () {
     if (viewOnly) { b.setAttribute('aria-disabled', 'true'); b.setAttribute('aria-label', '확정 신청 (불가: ' + b.dataset.tip + ')'); }
     else { b.removeAttribute('aria-disabled'); b.setAttribute('aria-label', fix ? `확정 신청 — 먼저 풀 막음 ${blk}건, 모델 검증 열기` : '확정 신청'); }
     b.title = fix ? `확정 전에 풀어야 할 막음 ${blk}건 — 눌러서 모델 검증을 엽니다` : '';
-    b.onclick = () => { if (viewOnly) { toast(b.dataset.tip, 'info'); return; } if (mcLast.block > 0) { openCheck(); return; } fillConfirm(); openPanel('pn-confirm'); };
+    b.onclick = () => { if (viewOnly) { toast(b.dataset.tip, 'info'); return; } const hold = submitHold(); if (hold) { toast(hold, 'info', /물리에 반영/.test(hold) ? { label: '변경 보기', fn: () => $('sync-view').click() } : /보관본/.test(hold) ? { label: '비교', fn: () => { const x = recOwn(); if (x) recCompare(x); } } : null); return; } if (mcLast.block > 0) { openCheck(); return; } fillConfirm(); openPanel('pn-confirm'); };
+    { const hold = !viewOnly && E.some(e => !e.ref) ? submitHold() : ''; if (hold) { b.classList.add('disabled', 'has-tip'); b.classList.remove('primary'); b.dataset.tip = hold; b.setAttribute('aria-disabled', 'true'); b.setAttribute('aria-label', '확정 신청 (지금은 보류: ' + hold + ')'); b.title = hold; } }   // ERD-05 · U-07: 흐리게 + 이유
     if (!viewOnly && !E.some(e => !e.ref)) { b.innerHTML = '확정 신청'; b.classList.add('disabled', 'has-tip'); b.classList.remove('primary'); b.dataset.tip = '엔터티가 없어 확정 신청할 수 없습니다 — 먼저 모델을 등록하세요'; b.setAttribute('aria-disabled', 'true'); b.setAttribute('aria-label', '확정 신청 (불가: ' + b.dataset.tip + ')'); b.title = ''; b.onclick = () => toast(b.dataset.tip, 'info'); }   // 흐름 리뷰 F-10: an empty model — dimmed with the reason
     // remaining-unregistered banner from the current attributes and the candidate's real state (CX12-22)
     // ERD P1-4: the strip names only attributes that wait on a word candidate, grouped by that word — each one gets its own reason (no blanket exception);
@@ -419,21 +444,22 @@ window.pageInit = function () {
 
   // ---- undo / redo (my edits only)
   const hist = [], redo = [], histIds = [], redoIds = []; let histSeq = 0;
-  const state = () => JSON.stringify({ E, R, M, V });
-  const restore = s => { E.splice(0, E.length, ...s.E); R.splice(0, R.length, ...s.R); M.splice(0, M.length, ...s.M); if (s.V) { V.splice(0, V.length, ...s.V); if (!V.some(v => v.id === curView)) curView = 'all'; } };
+  const state = () => JSON.stringify({ E, R, M, V, PB, PM });
+  const restore = s => { E.splice(0, E.length, ...s.E); R.splice(0, R.length, ...s.R); M.splice(0, M.length, ...s.M); if ('PB' in s) PB = s.PB; if ('PM' in s) PM = s.PM; if (s.V) { V.splice(0, V.length, ...s.V); if (!V.some(v => v.id === curView)) curView = 'all'; } };
   let dirty = false;
   const snap = () => { hist.push(state()); histIds.push(++histSeq); if (hist.length > 50) { hist.shift(); histIds.shift(); } redo.length = 0; redoIds.length = 0; dirty = true; return histSeq; };
+  const snapOpen = () => { const id = snap(); dirty = false; return id; };   // U-01: an undo entry for an input that is only being opened — nothing is saved until it is confirmed
   // drop one entry only if it is still the last one (an input that ends with nothing changed)
   const dropHist = id => { if (id && histIds[histIds.length - 1] === id) { hist.pop(); histIds.pop(); return true; } return false; };
   function undo() {
     if (guard()) return;
     if (!hist.length) { toast('되돌릴 내 편집이 없습니다', 'info'); return; }
-    redo.push(state()); redoIds.push(histIds.pop()); restore(JSON.parse(hist.pop())); sel = null; dirty = true; mcBulk = []; render(); toast('내 편집 1건을 되돌렸습니다 · 다른 사람의 편집은 그대로입니다', 'info');
+    redo.push(state()); redoIds.push(histIds.pop()); restore(JSON.parse(hist.pop())); sigReset = true; sel = null; dirty = true; mcBulk = []; render(); toast('내 편집 1건을 되돌렸습니다 · 다른 사람의 편집은 그대로입니다', 'info');
   }
   function redoFn() {
     if (guard()) return;
     if (!redo.length) { toast('다시 실행할 편집이 없습니다', 'info'); return; }
-    hist.push(state()); histIds.push(redoIds.pop() || ++histSeq); restore(JSON.parse(redo.pop())); sel = null; dirty = true; mcBulk = []; render(); toast('되돌린 편집을 다시 실행했습니다', 'info');
+    hist.push(state()); histIds.push(redoIds.pop() || ++histSeq); restore(JSON.parse(redo.pop())); sigReset = true; sel = null; dirty = true; mcBulk = []; render(); toast('되돌린 편집을 다시 실행했습니다', 'info');
   }
   function remoteApply(fn) {
     fn(E); dirty = true;
@@ -441,15 +467,17 @@ window.pageInit = function () {
   }
 
   function nodeHTML(e) {
+    const e0 = e; if (mode === 'P' && PM && !e.ref) { const pe = PM.E.find(x => x.id === e.id); if (pe) e = physEntity(e, pe); }   // ERD-03: last-reflected values · a column deleted on the logical side stays (흐리게) until [물리에 반영]
     const pk = e.a.filter(a => a.pk), rest = e.a.filter(a => !a.pk), TBL = mode === 'P';
     const row = a => {
-      const idx = e.a.indexOf(a);
+      if (a.ghost) { const tg = typeParts(a.t); return `<div class="ar ghost${a.pk ? ' pkr' : ''}" title="논리 모델에서 삭제됨 — [물리에 반영]하면 물리에서도 빠집니다"><span class="dot-i s-na"></span>${a.pk ? '<span class="kc">PK</span>' : '<span class="kc"></span>'}<span class="n">${hx(a.p)}</span><span class="c3">${hx(tg.t)}</span><span class="c4">${hx(tg.len)}</span><span class="c5">${hx(tg.scale)}</span><span class="c6"><span class="ln">${hx(a.n)}</span> · 삭제 대기</span></div>`; }
+      const idx = a._ri != null ? a._ri : e.a.indexOf(a), pend = a._ri != null && e0.a[a._ri] && ['n', 'p', 't', 'pk', 'nn', 'fkg', 'fkp'].some(k => String(e0.a[a._ri][k] == null ? '' : e0.a[a._ri][k]) !== String(a[k] == null ? '' : a[k]));
       const name = mode !== 'P' ? a.n : a.p, right = mode === 'L' ? a.p : a.t;
       if (a.edit) return `<div class="ar"><span class="dot-i s-na"></span><input data-e="${e.id}" data-i="${idx}" class="attr-in" placeholder="속성명 입력 · Enter" value="${hx(a.n)}">${mode === 'A' ? `<span class="pv mono" aria-live="polite">${a.n ? '물리 → ' + hx(decompose(a.n).abbr) : '물리명은 이름에서 만듭니다'}</span>` : ''}</div>`;   /* 28 §7-2: the canvas name is the logical name — the physical one is previewed */
       const um = a.s !== 'na' && a.p === '—', tm = a.s !== 'na' && a.t === '—';
       const mid = mode === 'A' ? `<span class="pp${um ? ' um' : ''}" title="${um ? '물리명 없음' : hx(a.p)}"><span class="sr-only">물리 </span>${um ? '— 미매핑' : hx(a.p)}</span>` : '', rt = mode === 'A' ? (tm ? '<span class="um">— 타입 미정</span>' : hx(right)) : hx(right);
       // M-8: the key column says 'PK' in small mono letters (the Barker '#' is gone) — the table ERD also says 'FK' there
-      const head = `<div class="ar ${a.pk ? 'pkr' : ''} ${a.fk ? 'fk' : ''} ${a.remote ? 'new' : ''} ${a.s === 'na' ? 'excl' : ''}" data-e="${e.id}" data-i="${idx}"><span class="dot-i s-${a.s}" title="${({ ok: '표준', comb: '조합 가능', unreg: '미등록 단어', ex: '예외', na: '비대상', req: '용어 신청 중' })[a.s]}"></span><span class="kc"${a.pk ? ' title="식별자(Primary Key)"' : a.fk && TBL ? ' title="외래 키(Foreign Key)"' : ''}>${a.pk ? 'PK' : a.fk && TBL ? 'FK' : ''}</span>`;
+      const head = `<div class="ar ${pend ? 'pend ' : ''}${a.pk ? 'pkr' : ''} ${a.fk ? 'fk' : ''} ${a.remote ? 'new' : ''} ${a.s === 'na' ? 'excl' : ''}" data-e="${e.id}" data-i="${idx}"><span class="dot-i s-${a.s}" title="${({ ok: '표준', comb: '조합 가능', unreg: '미등록 단어', ex: '예외', na: '비대상', req: '용어 신청 중' })[a.s]}"></span><span class="kc"${a.pk ? ' title="식별자(Primary Key)"' : a.fk && TBL ? ' title="외래 키(Foreign Key)"' : ''}>${a.pk ? 'PK' : a.fk && TBL ? 'FK' : ''}</span>`;
       const stw = ['comb', 'unreg', 'ex', 'req'].includes(a.s) ? `<span class="stw ${a.s}">${({ comb: '조합', unreg: '미등록', ex: '예외', req: '신청 중' })[a.s]}</span>` : '';
       // M-8 테이블 ERD (물리): PK/FK │ 컬럼명 │ 타입 │ 길이 │ 소수점 │ 속성명 — the type is read in parts (app.js typeParts)
       if (TBL) { const tp = typeParts(a.t); return `${head}<span class="n" title="${hx(a.p)}">${hx(a.p)}${a.fk ? ' (FK)' : ''}</span><span class="c3" title="타입">${hx(tp.t)}</span><span class="c4" title="길이">${hx(tp.len)}</span><span class="c5" title="소수점">${hx(tp.scale)}</span><span class="c6" title="속성명 ${hx(a.n)}"><span class="ln">${hx(a.n)}</span>${stw}${a.sec ? LOCKI : ''}</span></div>`; }
@@ -516,7 +544,9 @@ window.pageInit = function () {
       if (old) old.replaceWith(el); else nodes.appendChild(el);
     });
     have.forEach(el => el.remove());   // entities gone (or not in this view)
-    renderMemos(); drawEdges(); mini(); panel(); autoPanel(); updateComp();
+    // 저장 규칙 2 · 4: an edit made in the physical / integrated view is a physical edit — its keys move the baseline (PB) with it; a logical edit waits for [물리에 반영]
+    { const cur = syncSig({ E, R }); if (dirty && PM && lastSig && !sigReset && mode !== 'L') { const ks = [...new Set(Object.keys(cur).concat(Object.keys(lastSig)))].filter(k => cur[k] !== lastSig[k]); if (ks.length) { pmTake(ks); PB = syncSig(PM); } } lastSig = cur; sigReset = false; }
+    renderMemos(); drawEdges(); mini(); panel(); autoPanel(); updateComp(); drawSync();
     if (dirty) { dirty = false; saveData(); }   // edits persist per area+version (S5) — only when something changed
     if (kbNode) { kbNode = false; const n = $('n-' + sel); if (n) n.focus({ preventScroll: true }); }   // a keyboard move keeps focus on the (redrawn) node
     const inp = nodes.querySelector('.attr-in'); if (inp) { inp.focus(); inp.select(); showAC(inp); const dk = inp.dataset.e + ':' + inp.dataset.i; if (window.openDictTab && dictAutoFor !== dk) { dictAutoFor = dk; openDictTab(null, false); } } else dictAutoFor = '';
@@ -564,9 +594,10 @@ window.pageInit = function () {
   }
   function drawEdges() {
     let s = ''; const groups = {};
-    const hid = (vCur() || {}).hide || [];
+    const hid = (vCur() || {}).hide || [], prk = r => r.g || `${r.f}>${r.t}>${r.name || ''}`, pmR = mode === 'P' && PM ? new Set((PM.R || []).map(prk)) : null;
     R.forEach((r, i) => {
       if (!$('n-' + r.f) || !$('n-' + r.t)) return;
+      if (pmR && !pmR.has(prk(r))) return;   // ERD-03: a relation added on the logical side is not in the physical model yet
       if (hid.includes(relKey(r))) return;   // a line hidden in this view: the relation (and its FK) still exists
       let p;
       if (r.f === r.t) { const a = box(r.f); p = { d: `M${a.x + a.w},${a.y + 30} H${a.x + a.w + 30} V${a.y - 20} H${a.x + a.w - 30} V${a.y}`, lx: a.x + a.w + 34, ly: a.y - 8 }; }
@@ -977,7 +1008,7 @@ window.pageInit = function () {
   }
   function agRename(e, ai) {
     const a = e && e.a[ai]; if (!a || guard() || refGuard(e)) return;
-    editHid = snap(); a.orig = JSON.stringify(a); a.edit = 1; focusEnt(e.id);   // one place to type a name: the canvas input with the term suggestions
+    editHid = snapOpen(); a.orig = JSON.stringify(a); a.edit = 1; focusEnt(e.id);   // one place to type a name: the canvas input with the term suggestions
   }
   const rpb = $('rp-body');
   rpb.addEventListener('click', ev => {
@@ -1101,7 +1132,7 @@ window.pageInit = function () {
   // ---- M-6 (고객 모델 요청 2026-11-25): 모델 검증 — one panel for 표준 · 이름/설명 · 구조 (was 모델 검토 PN-39 · 확정 전 점검 · 게이트 A PN-35).
   //      The judgement is app.js modelCheck({ E, R }) with 정책 › 모델 입력 규칙 — the same call the submit re-check and the approval re-check use.
   let mcLast = { items: [], block: 0, warn: 0, rules: getModelInputRules() }, mcFlt = 'all', mcGate = false, mcEdit = null;   // mcEdit = { e, ai, v } — the one definition being typed in the list
-  const mcRun = () => (mcLast = modelCheck({ E, R }));
+  const mcRun = () => (mcLast = modelCheck({ E, R, pm: PM, pb: PB, editing: true }));   // ERD-09: 편집 중 동기화 = 경고 — the submit re-check (cf-go) runs without editing → 막음
   const LVL = { block: ['b-danger', '막음'], warn: ['b-warning', '경고'] };
   const MC_DEF = ['entDef', 'entDefShort', 'attrDef', 'attrDefShort'], MC_STD = ['entPhys', 'entRule', 'attrStd', 'attrRule'];
   const mcEditing = x => !!mcEdit && MC_DEF.includes(x.code) && mcEdit.e === x.e && mcEdit.ai === x.ai;
@@ -1121,8 +1152,9 @@ window.pageInit = function () {
       return `<tr class="mc-edit"><td colspan="3"><div class="mc-in"><input class="input" type="text" id="mc-def" aria-label="${hx(x.en)}${x.a ? '.' + hx(x.a) : ''} ${what}" placeholder="${x.a ? '예: 이 자금이 들어오거나 나간 날짜' : '예: 프로젝트의 기본 정보를 관리한다'}" value="${hx(mcEdit.v != null ? mcEdit.v : (o || {}).desc || '')}"><button type="button" class="btn sm primary" data-cksave="${x.i}">저장</button></div><div class="caption muted">Enter 저장 · Esc 취소 · ${ir.minLen}자 이상, 이름과 다르게 — 테이블 정의서와 주석(COMMENT)에 들어갑니다</div></td></tr>`; };
     const grp = g => { const GI = L.filter(x => x.grp === g), all = mc.items.filter(x => x.grp === g), nb = all.filter(x => x.lvl === 'block').length, nw = all.length - nb;
       const ORD = Object.keys(MODEL_CHECK_CODES), codes = [...new Set(GI.map(x => x.code))].sort((p, q) => (GI.find(x => x.code === p).lvl === 'block' ? 0 : 1) - (GI.find(x => x.code === q).lvl === 'block' ? 0 : 1) || ORD.indexOf(p) - ORD.indexOf(q));   // 막음 first, then the fixed order
-      return `<details class="mc-g" data-g="${g}" open><summary>${MODEL_CHECK_GROUPS[g]} <span class="badge${nb ? ' b-danger' : ''}">막음 ${nb}</span><span class="badge${nw ? ' b-warning' : ''}">경고 ${nw}</span></summary>${bulkBar(g)}
+      return `<details class="mc-g" data-g="${g}" open><summary>${MODEL_CHECK_GROUPS[g]} <span class="badge${nb ? ' b-danger' : ''}">막음 ${nb}</span><span class="badge${nw ? ' b-warning' : ''}">경고 ${nw}</span>${g === 'sync' ? '<span class="badge b-danger" title="편집 중에는 경고로 보이고, 확정 신청 · 승인 재검사에서는 막음입니다">신청 때 막음</span>' : ''}</summary>${bulkBar(g)}
         ${g === 'std' && nb ? `<div class="caption"><a href="standardize.html?area=${AREA}&f=todo">표준 맞추기에서 한꺼번에</a></div>` : ''}
+        ${g === 'sync' ? `<div class="caption muted">${all.length ? '물리 보기 · 작업본 DDL은 마지막 [물리에 반영] 모델입니다 — 반영하기 전에는 논리 변경이 DDL에 없습니다. 편집 중에는 경고, 확정 신청 · 승인에서는 막음이며 편집 · 저장은 막지 않습니다.' : '논리 모델과 물리 모델이 같습니다.'}</div>` : ''}
         ${codes.length ? codes.map(c => { const R1 = GI.filter(x => x.code === c), show = R1.slice(0, 50), lv = LVL[R1[0].lvl];
           return `<div class="mc-c"><span class="badge ${lv[0]}">${lv[1]}</span>${MODEL_CHECK_CODES[c] || c} <span class="faint">${R1.length}</span></div><table class="tbl ck-tbl" aria-label="${MODEL_CHECK_CODES[c] || c}"><tbody>${show.map(x => `<tr><td>${nm(x)}</td><td class="caption">${hx(x.msg)}</td><td class="ck-act">${act(x)}</td></tr>${editRow(x)}`).join('')}</tbody></table>${R1.length > show.length ? `<div class="caption muted">외 ${R1.length - show.length}건 — 위 항목을 풀면 이어서 보입니다</div>` : ''}`; }).join('') : `<div class="caption faint">${all.length ? '이 등급에는 항목이 없습니다' : '문제 없음'}</div>`}
         ${g === 'struct' && (mcGate || mode !== 'L') ? `<div class="caption muted u-mt-8">물리 반영 때 시스템 컬럼 4개(<span class="mono">REG_DT · REGR_ID · MDFCN_DT · MDFR_ID</span>)가 모든 테이블에 붙습니다 — <a href="settings.html#sys">시스템 설정</a></div>` : ''}</details>`; };
@@ -1130,11 +1162,11 @@ window.pageInit = function () {
     $('ck-body').innerHTML = `${mcGate ? `<div class="banner ${gn ? 'warning' : 'success'} u-mb-8"><i data-ic=${gn ? 'warn' : 'check'}></i><div class="grow"><b>물리 반영 전 점검(게이트 A)</b> — ${gn ? `테이블명 · 미매핑 · 타입 미정 경고 ${gn}건이 아래 표준 · 구조에 있습니다. 진행은 막지 않습니다.` : '남은 경고가 없습니다.'}</div></div>` : ''}
       <div class="mc-flt" role="group" aria-label="등급 거르기">${[['all', '전체', mc.items.length], ['block', '막음', mc.block], ['warn', '경고', mc.warn]].map(([k, l, n]) => `<button type="button" class="chip${mcFlt === k ? ' on' : ''}" data-mcf="${k}" aria-pressed="${mcFlt === k}">${l} <span class="n">${n}</span></button>`).join('')}<span class="grow"></span><button type="button" class="btn sm ghost" id="rev-run">다시 검사</button></div>
       ${!mc.block ? '<div class="banner success u-mt-8"><i data-ic=check></i><div><b>막음이 없습니다</b> — 확정 신청을 이어서 할 수 있습니다.</div></div>' : ''}
-      ${['std', 'name', 'struct'].map(grp).join('')}
-      <div class="caption muted u-mt-12">정의 · 설명 기준: 비어 있음 = <b>${LVL[ir.defEmpty][1]}</b> · 이름과 같음 · ${ir.minLen}자 미만 = <b>${ir.defShort === 'off' ? '검사 안 함' : LVL[ir.defShort][1]}</b> — <a href="rules.html#model-input">정책 › 모델 입력 규칙</a>에서 기관이 정합니다. [고치기]는 표준 맞추기의 그 항목으로 갑니다. 예외는 건마다 사유를 남기고 확정 결재에서 DA가 검토합니다.</div>`;
+      ${['std', 'name', 'struct', 'sync'].map(grp).join('')}
+      <div class="caption muted u-mt-12">논리 · 물리 동기화: 물리에 반영하지 않은 논리 변경은 편집 중 경고, 확정 신청 · 승인 재검사에서 막음. 정의 · 설명 기준: 비어 있음 = <b>${LVL[ir.defEmpty][1]}</b> · 이름과 같음 · ${ir.minLen}자 미만 = <b>${ir.defShort === 'off' ? '검사 안 함' : LVL[ir.defShort][1]}</b> — <a href="rules.html#model-input">정책 › 모델 입력 규칙</a>에서 기관이 정합니다. [고치기]는 표준 맞추기의 그 항목으로 갑니다. 예외는 건마다 사유를 남기고 확정 결재에서 DA가 검토합니다.</div>`;
     // R2-17 · U-4 (29 R-17): no 확정 신청 role → the button is not there; a modeler who only can't right now sees it dimmed with the reason tied to it (aria-describedby)
     const go = $('ck-go'), gw = $('ck-go-why'), noRole = !can('model.submit', { area: AREA }) || AREA_OFF;
-    const why = mc.block ? `막음 ${mc.block}건이 남아 있습니다 — 모두 풀면 신청할 수 있습니다` : review ? '검토 중이라 다시 신청할 수 없습니다' : confirmed ? '확정본입니다 — 다음 작업 버전에서 신청합니다' : DEMO ? '예시 화면에서는 확정 신청할 수 없습니다' : ro ? '지금은 이 영역을 편집할 수 없습니다' : '';
+    const why = mc.block ? `막음 ${mc.block}건이 남아 있습니다 — 모두 풀면 신청할 수 있습니다` : !ro && !DEMO && submitHold() ? submitHold() : review ? '검토 중이라 다시 신청할 수 없습니다' : confirmed ? '확정본입니다 — 다음 작업 버전에서 신청합니다' : DEMO ? '예시 화면에서는 확정 신청할 수 없습니다' : ro ? '지금은 이 영역을 편집할 수 없습니다' : '';
     go.hidden = mcGate || noRole; go.disabled = false; go.classList.toggle('disabled', !!why); go.textContent = mc.block ? `확정 신청 계속 (막음 ${mc.block}건)` : '확정 신청 계속';
     if (why) { go.setAttribute('aria-disabled', 'true'); go.setAttribute('aria-describedby', 'ck-go-why'); } else { go.removeAttribute('aria-disabled'); go.removeAttribute('aria-describedby'); }
     gw.textContent = why; gw.hidden = go.hidden || !why;
@@ -1150,9 +1182,9 @@ window.pageInit = function () {
   const ckFocus = () => { if ($('pn-check').classList.contains('open')) { const t = $('ck-t'); t.tabIndex = -1; t.focus(); } };   // U-05: after a bulk run the focus is on the panel's title, not lost
   // 흐름 리뷰 F-10: no editing role → the tools are not there; a modeler who only can't right now (검토 중 · 확정본) sees them dimmed with the reason
   const bulkWhy = () => canEdit() ? '' : review ? '검토 중이라 지금은 처리할 수 없습니다' : confirmed ? '확정본입니다 — 다음 작업 버전에서 처리합니다' : '지금은 이 영역을 편집할 수 없습니다';
-  const bulkBar = g => { if (viewOnly || DEMO) return ''; const why = bulkWhy(), n = c => mcLast.items.filter(x => c.includes(x.code)).length, nFk = n(['fkCand']), nTy = n(['fkType']), nDef = n(MC_DEF), nX = n(['xDiff']);
+  const bulkBar = g => { if (viewOnly || DEMO) return ''; const why = bulkWhy(), n = c => mcLast.items.filter(x => c.includes(x.code)).length, nFk = n(['fkCand']), nTy = n(['fkType']), nDef = n(MC_DEF), nX = n(['xDiff']), nSy = n(['syncPend']);
     const one = (k, t, b) => k ? `<span class="mc-b1"><span>${t} <b>${k}</b>건</span><button type="button" class="btn sm${why ? ' disabled' : ''}" data-mcb="${b[0]}"${why ? ` aria-disabled="true" aria-describedby="mcb-why-${g}"` : ''}>${b[1]}</button></span>` : '';
-    const h = g === 'struct' ? one(nFk, 'FK 후보', ['fk', '관계 한 번에 만들기']) + one(nTy, 'FK 타입 불일치', ['type', '부모 키 타입으로 맞추기']) : g === 'name' ? one(nDef, '정의 · 설명', ['def', '표로 한 번에 입력']) + one(nX, '엑셀 논리명 · 설명 불일치', ['xdiff', '값 고르기']) : '';
+    const h = g === 'struct' ? one(nFk, 'FK 후보', ['fk', '관계 한 번에 만들기']) + one(nTy, 'FK 타입 불일치', ['type', '부모 키 타입으로 맞추기']) : g === 'name' ? one(nDef, '정의 · 설명', ['def', '표로 한 번에 입력']) + one(nX, '엑셀 논리명 · 설명 불일치', ['xdiff', '값 고르기']) : g === 'sync' ? one(nSy, '물리에 반영 대기', ['sync', '물리에 반영']) : '';
     return (h ? `<div class="mc-bulk" role="group" aria-label="한 번에 처리">${h}${why ? `<span class="caption muted" id="mcb-why-${g}">${why}</span>` : ''}</div>` : '') + (g === 'struct' && mcBulk.length ? `<ul class="caption mc-miss" aria-label="처리하지 못한 FK 후보 ${mcBulk.length}건">${mcBulk.map(t => `<li>${hx(t)}</li>`).join('')}</ul>` : ''); };
   // ① FK 후보 → relations. The parent table and its key are found by PHYSICAL name only (a.fkCand = { table, col } — 논리명으로 넘겨짚지 않는다).
   //   One relation per full set of parent keys: a child that points at the same parent twice (역할) gets a relation per candidate; a self reference becomes a recursive relation.
@@ -1310,7 +1342,7 @@ window.pageInit = function () {
         if (nd !== (o.desc || '')) { if (nd) o.desc = nd; else delete o.desc; } delete o.xDiff; });
       close(); render(); ckFocus(); toast(`엑셀 불일치 ${plan.length}건을 고른 값으로 정리했습니다 — 논리명을 바꾼 속성은 표준 상태를 다시 판정했습니다`, 'success', undoAction()); };
     setTimeout(() => { const f = ov.querySelector('input[type=radio]'); if (f) f.focus(); }, 0); }
-  $('ck-body').addEventListener('click', ev => { const b = ev.target.closest('[data-mcb]'); if (!b) return; if (b.getAttribute('aria-disabled') === 'true') { toast(bulkWhy(), 'info'); return; } ({ fk: bulkFk, type: bulkType, def: defTable, xdiff: xdiffPick })[b.dataset.mcb](); });
+  $('ck-body').addEventListener('click', ev => { const b = ev.target.closest('[data-mcb]'); if (!b) return; if (b.getAttribute('aria-disabled') === 'true') { toast(bulkWhy(), 'info'); return; } ({ fk: bulkFk, type: bulkType, def: defTable, xdiff: xdiffPick, sync: () => syncApply() })[b.dataset.mcb](); });
   $('ck-body').addEventListener('click', ev => {
     const t = ev.target.closest('[data-mcf],[data-ckgo],[data-ckex],[data-ckin],[data-cksave],[data-ckrel],#rev-run'); if (!t) return;
     if (t.dataset.mcf) { mcFlt = t.dataset.mcf; mcEdit = null; drawCheck(); const b = $('ck-body').querySelector(`[data-mcf="${mcFlt}"]`); if (b) b.focus(); return; }
@@ -1334,7 +1366,8 @@ window.pageInit = function () {
     const f = $('ck-body').querySelector('.ck-tbl button, .ck-tbl a') || $('ck-body').querySelector('[data-mcf]'); if (f) f.focus({ preventScroll: !!g }); }
   $('b-review').onclick = ev => { ev.preventDefault(); openCheck(); };
   $('flowband').addEventListener('click', ev => { const a = ev.target.closest('[data-flow-act="check"]'); if (a) { ev.preventDefault(); openCheck(); } });   // A-2: step ④ on this screen opens the panel in place
-  if (q.get('check') === '1') setTimeout(() => openCheck(), 250);   // …and from the other screens the same link arrives as ?check=1
+  if (q.get('check') === '1') setTimeout(() => openCheck(), 250);
+  setTimeout(() => drawRecover(q.get('recover') === '1'), 200);   // 저장 규칙 3 (C-4): a browser copy of this area shows its band on open — ?recover=1 (마이페이지 › 복구 사본) puts the focus there   // …and from the other screens the same link arrives as ?check=1
   $('ck-x').onclick = () => { mcGate = false; mcEdit = null; if (narrowW() && !sel && !selRel) { openPanel(null); relayout(); } else showRP(); };   // below 1920 with nothing selected, closing leaves the canvas wide (P2-12)
   $('ck-go').onclick = () => { mcRun(); drawCheck(); const g = $('ck-go'); if (g.getAttribute('aria-disabled') === 'true') { toast($('ck-go-why').textContent, 'info'); return; } if (viewOnly) return; fillConfirm(); openPanel('pn-confirm'); };
   // ERD P1-4: one attribute, one reason — the strip's attribute names open the single-exception dialog (the blanket 'n건 예외로 유지' is gone)
@@ -1351,6 +1384,8 @@ window.pageInit = function () {
   $('cf-go').onclick = () => {
     if (guard()) return;
     updateComp();
+    { const hold = submitHold(); if (hold) { toast(`확정 신청을 보류했습니다 — ${hold}`, 'danger'); return; } }   // ERD-05: never from an edit the server has not confirmed
+    { const sub = modelCheck({ E, R, pm: PM, pb: PB }); if (sub.block > 0 && !mcLast.block) { toast(`제출 직전 재검사: 신청 때 막는 항목 ${sub.block}건(논리 · 물리 동기화 포함) — 모델 검증에서 확인하세요`, 'danger', { label: '모델 검증 열기', fn: () => openCheck() }); return; } }
     if (mcLast.block > 0) { toast(`제출 직전 재검사: 막음 ${mcLast.block}건${lastComp.bad ? `(미준수 ${lastComp.bad}건 포함)` : ''} — 확정 신청할 수 없습니다. 모델 검증에서 확인하세요`, 'danger', { label: '모델 검증 열기', fn: () => openCheck() }); return; }   // re-check at submit (R4) — M-6: the same modelCheck as the panel
     // the copy being submitted must be the latest saved revision — an older tab may not submit over newer work (CX11-05)
     const saved = getModelData(AREA, VER);
@@ -1362,8 +1397,9 @@ window.pageInit = function () {
     { const gaps = lineGaps({ type: 'model', area: AREA, req: ME.id }); if (gaps.length) { toast(`${sysOfArea(AREA)} 모델을 처리할 ${gaps.map(s => STEP_NAME[s]).join(' · ')} 담당자가 없습니다 — 신청하면 결재가 멈춥니다. Admin에게 담당 지정을 요청하세요`, 'danger'); return; } }
     // always a NEW document (requester = current user); same area+version in progress → no duplicate (R2)
     // R2-10 · R2-12 · R2-15: the document keeps the copy in the stored shape (t = type name), the shared check result as it was at submit, and the hash of the copy
-    const copy = JSON.parse(JSON.stringify({ E, R, M, V, moves: MOVES })); copy.E.forEach(e => e.a.forEach(typeSplit));
-    const r = createDoc({ type: 'model', area: AREA, ver: VER, title: `${curSys().name} › ${LOCK.model.name} v${VER} 확정`, n: E.length, reason: $('cf-why').value.trim(), cc: ccList.slice(), key: `model:${AREA}:v${VER}`, snap: lastComp, inputRules: mcLast.rules, check: { block: mcLast.block, warn: mcLast.warn, rulesVer: getPolicy().ver }, hash: snapHash(copy), model: copy, sysAt: { code: curSys().code, db: curSys().db, schema: curSys().schema } });   // the document keeps the model as submitted
+    // ERD-05: the submitted copy is the revision the server confirmed (내구 저장 확인된 리비전) — not what happens to be on screen
+    const srv = getModelData(AREA, VER), copy = JSON.parse(JSON.stringify(srv && (srv.rev || 0) === myRev ? { E: srv.E, R: srv.R, M: srv.M || [], V: srv.V || V, moves: srv.moves || [], pm: srv.pm || PM, pb: srv.pb || PB } : { E, R, M, V, moves: MOVES, pm: PM, pb: PB })); copy.E.forEach(e => e.a.forEach(typeSplit));
+    const r = createDoc({ type: 'model', area: AREA, ver: VER, title: `${curSys().name} › ${LOCK.model.name} v${VER} 확정`, n: E.length, reason: $('cf-why').value.trim(), cc: ccList.slice(), key: `model:${AREA}:v${VER}`, snap: lastComp, inputRules: mcLast.rules, check: (() => { const sc = modelCheck(copy); return Object.assign({ block: sc.block, warn: sc.warn, rulesVer: getPolicy().ver }, ...['struct', 'std', 'name', 'sync'].map(g => { const L = sc.items.filter(x => x.grp === g), b = L.filter(x => x.lvl === 'block').length; return { [g]: { block: b, warn: L.length - b } }; })); })(), hash: snapHash(copy), model: copy, sysAt: { code: curSys().code, db: curSys().db, schema: curSys().schema } });   // the document keeps the model as submitted
     flash(r.dup ? `이미 진행 중인 확정 신청 ${r.doc.id}이 있습니다` : `확정 신청 ${r.doc.id} — 1단계 담당 ${approversFor(r.doc, 'da').length}명에게 알렸습니다. 결재가 끝날 때까지 이 업무 영역은 조회 전용입니다`, 'info');
     go(`model.html?area=${AREA}`);
   };
@@ -1493,7 +1529,7 @@ window.pageInit = function () {
   function focusEnt(id) { viewTouched = true; if (ent(id) && !inView(ent(id))) { curView = 'all'; dbmStore.set('dbm-view-' + AREA, 'all'); toast('지금 보기에 없어 전체 보기로 바꿨습니다', 'info'); } sel = id; showRP(); render(); const b = box(id); panX = cv.clientWidth / 2 - (b.x + b.w / 2) * zoom; panY = cv.clientHeight / 2 - (b.y + b.h / 2) * zoom; applyView(); }
   function addAttr() {
     if (!sel || guard()) return; const e = ent(sel); if (refGuard(e)) return;
-    e.a.forEach(a => delete a.edit); editHid = snap(); e.a.push({ n: '', p: '—', t: '—', s: 'na', edit: 1 }); render();
+    e.a.forEach(a => delete a.edit); editHid = snapOpen(); e.a.push({ n: '', p: '—', t: '—', s: 'na', edit: 1 }); render();
   }
   let acEl = null, acIdx = 0, acSim = false;
   function showAC(inp) {
@@ -1538,6 +1574,7 @@ window.pageInit = function () {
     if (reach.length && (a.p !== oldP || a.t !== old.t)) { reach.forEach(([, x]) => { x.fkp = a.p; if (x.p === oldP) x.p = a.p; else if (x.p === 'ORG_' + oldP) x.p = 'ORG_' + a.p; x.t = a.t; x.dom = domOf(a); }); setTimeout(() => toast(`자식 FK ${reach.length}개도 ${a.p}(으)로 맞췄습니다`, 'info'), 50); }
     const ss = o => JSON.stringify(Object.keys(o).filter(k => o[k] !== undefined).sort().map(k => [k, o[k]]));
     if (old && e.a.includes(a) && ss(a) === ss(old)) dropHist(editHid);   // nothing changed → no undo entry
+    else dirty = true;   // U-01: the confirmed name is an edit — saved (and kept in the browser copy when the server does not confirm it)
     editHid = null; if (acEl) { acEl.remove(); acEl = null; } render();
   }
   function commitRename(inp, ok) {
@@ -1574,7 +1611,12 @@ window.pageInit = function () {
     offline = v; document.body.classList.toggle('offline', v); $('ban-off').style.display = v ? 'flex' : 'none';
     if (v) { $('avcap').textContent = '연결 끊김 · 로컬 보관 중'; $('avs').title = '연결 끊김 · 로컬 보관 중'; } else drawParticipants();
     $('cur-hong').style.display = $('cur-park').style.display = v ? 'none' : 'block';
-    render(); if (!v) toast('다시 연결했습니다 — 끊긴 동안의 내 편집 0건, 다른 사람 편집 1건을 병합했습니다', 'info');
+    // 저장 규칙 3: what the disconnected tab edited is in the browser copy; on reconnect it is saved when the server copy did not move meanwhile, else kept for [비교]
+    if (v) { if (serverPending()) keepLocal('연결 끊김'); render(); return; }
+    const n0 = unsaved; render(); if (!n0) { toast('다시 연결했습니다 — 끊긴 동안 내 편집이 없어 그대로입니다', 'info'); return; }
+    dirty = false; quietSave = true; saveData(true); quietSave = false;   // ERD-10: one message, from the real result
+    if (!unsaved) toast(`다시 연결했습니다 — 끊긴 동안의 내 편집 ${n0}건을 서버에 저장하고 이 탭의 브라우저 보관본은 지웠습니다`, 'success');
+    else toast(`다시 연결했지만 서버에 저장하지 못했습니다(${keepWhy || '서버 미저장'}) — 편집 ${unsaved}건은 ${keptMsg()}. 새로고침하면 [비교]로 골라 적용합니다`, 'danger', kept ? recLink : null);
   }
   function demoConflict() {
     // the sample conflict uses an entity this area really has (산출물기본 in 요구사항, else the co-editor's entity)
@@ -1729,7 +1771,7 @@ window.pageInit = function () {
     const title = ev.target.closest('.title');
     if (title) { if (guard() || refGuard(ent(title.dataset.e))) return; renaming = title.dataset.e; render(); return; }
     const row = ev.target.closest('.ar[data-i]');
-    if (row) { const e = ent(row.dataset.e); if (guard() || refGuard(e)) return; editHid = snap(); const a = e.a[+row.dataset.i]; a.orig = JSON.stringify(a); a.edit = 1; sel = e.id; render(); return; }
+    if (row) { const e = ent(row.dataset.e); if (guard() || refGuard(e)) return; editHid = snapOpen(); const a = e.a[+row.dataset.i]; a.orig = JSON.stringify(a); a.edit = 1; sel = e.id; render(); return; }
     if (!ev.target.closest('.node,' + CV_UI) && tool === 'select' && !locked) { setTool('entity'); cv.dispatchEvent(new MouseEvent('click', { clientX: ev.clientX, clientY: ev.clientY, bubbles: true })); }
   });
   cv.addEventListener('input', ev => {
@@ -2024,7 +2066,7 @@ window.pageInit = function () {
     mode = v; document.querySelectorAll('#lp button').forEach(b => { b.classList.toggle('on', b.dataset.v === v); b.setAttribute('aria-pressed', b.dataset.v === v); });
     try { dbmStore.set(`dbm-mode-${ME.id}-${AREA}`, v); } catch (er) {}
     $('world').classList.toggle('int', v === 'A'); $('lg-int').hidden = v !== 'A' || cv.dataset.sys === '1'; $('lg-phys').hidden = v !== 'P' || cv.dataset.sys === '1'; $('b-nextum').hidden = v !== 'A';   // ERD P3-21 groundwork: pressed state is announced
-    $('ban-gate').style.display = $('ban-sync').style.display = v !== 'L' ? 'flex' : 'none'; if (v !== 'L') drawGate();
+    $('ban-gate').style.display = v !== 'L' ? 'flex' : 'none'; if (v !== 'L') drawGate(); drawSync();
     sel = keep; showRP(); render();
     if (keep && b0 && $('n-' + keep)) { const b1 = $('n-' + keep).getBoundingClientRect(); panX += b0.left + b0.width / 2 - b1.left - b1.width / 2; panY += b0.top + b0.height / 2 - b1.top - b1.height / 2; applyView(); setTimeout(() => { const d = $('n-' + keep); if (!d) return; const b2 = d.getBoundingClientRect(); panX += b0.left + b0.width / 2 - b2.left - b2.width / 2; panY += b0.top + b0.height / 2 - b2.top - b2.height / 2; applyView(); }, 30); }   /* screen centre — the banner stack differs per view and settles a moment later */
     else if (was !== 'P' && v !== 'P') { const k1x = v === 'A' ? SX : 1, k1y = v === 'A' ? SY : 1; panX = scx - lc.x * k1x * zoom; panY = (vr.top + vr.bottom) / 2 - world.offsetTop - lc.y * k1y * zoom; applyView(); }
@@ -2044,6 +2086,123 @@ window.pageInit = function () {
         if (um || tn) rows.push([e, a, [um ? '미매핑' : '', tn ? '타입 미정' : ''].filter(Boolean).join('·') + (a.s === 'ex' ? ' (예외)' : a.s === 'unreg' ? ' · 미등록' : ''), a.s === 'unreg' || a.s === 'ex' ? 'ex' : 'std']); }); });
     return rows;
   }
+  function submitHold() { if (serverPending()) return `서버에 저장되지 않은 편집이 있습니다(${keepWhy || '저장 대기'}) — 서버 저장이 확인된 뒤 신청하세요`;
+    const rc = recOthers().filter(x => x.ver === VER); if (rc.length) return `이 버전의 브라우저 보관본 ${rc.length}개가 있습니다 — [비교]로 옮기거나 버린 뒤 신청하세요`;
+    const sn = syncList().length; if (sn) return `물리에 반영하지 않은 논리 변경 ${sn}건이 있습니다 — [물리에 반영] 뒤 신청하세요(신청 때 막음)`; return ''; }
+  // ---- 저장 규칙 3 (C-3 · 리뷰 ERD-07): every in-app move (링크 · 트리 · 왼쪽 칸 · 영역 메뉴 · 사용자 메뉴 · 전체 검색 · 화면 안 이동) comes through app.js navGo / its capture click → window.beforeLeave.
+  //      server save confirmed → go · browser copy confirmed → go + the next screen says where it is · neither → ask. Structure / standard errors never hold anyone here.
+  //      Closing the tab · going back: the browser's own question (the copy is made first; where it is was shown when it was made).
+  let leaving = false, asking = false;
+  const placeTxt = () => `${LOCK.model.name} · v${VER}`;
+  function leaveTo(u) { if (dirty) { dirty = false; saveData(); } if (leaving || !serverPending()) return true;
+    if (keepLocal(keepWhy || '이동 전 보관', true)) { leaving = true; flash(`서버에 저장되지 않은 편집 ${Math.max(unsaved, 1)}건을 이 브라우저에 보관했습니다 — 보관 위치: 마이페이지 › 복구 사본(${placeTxt()})`, 'info', { label: '복구 사본 보기', href: 'mypage.html#recovery' }); return true; }
+    leaveAsk(u); return false; }
+  window.beforeLeave = u => leaveTo(u);
+  const destName = u => { try { const x = new URL(u, location.href), f = x.pathname.split('/').pop(), a = x.searchParams.get('area'); const S = (SCREENS_NAME || {})[f] || f; return a && getAllModels()[a] ? `${S} · ${getAllModels()[a].name}` : S; } catch (e) { return '다른 화면'; } };
+  const SCREENS_NAME = { 'model.html': '모델', 'ddl.html': 'DDL', 'outputs.html': '산출물', 'standardize.html': '표준 맞추기', 'term-wizard.html': '용어 자동분석', 'home.html': '홈', 'mypage.html': '마이페이지', 'approvals.html': '결재함', 'dictionary.html': '표준 사전', 'system.html': '시스템 홈' };
+  // U-02 · U-15: one dialog at a time, focus kept inside, [다시 시도] first-class
+  function leaveAsk(u) { if (asking) return; asking = true; const opener = document.activeElement, ov = document.createElement('div'); ov.className = 'overlay open'; ov.setAttribute('role', 'alertdialog'); ov.setAttribute('aria-modal', 'true'); ov.setAttribute('aria-labelledby', 'lv-t'); ov.setAttribute('aria-describedby', 'lv-d');
+    ov.innerHTML = `<div class="modal"><div class="m-head"><h3 id="lv-t">저장 안 된 편집을 두고 이동</h3></div><div class="m-body"><p id="lv-d"><b>${hx(destName(u))}</b>(으)로 가려고 합니다. 서버에 저장하지 못했고 이 브라우저에도 보관하지 못했습니다(${hx(keepWhy || '서버 미저장')}). 지금 떠나면 이 화면의 편집 <b>${Math.max(unsaved, 1)}건</b>이 사라집니다.</p><div class="caption muted">[다시 시도]로 서버 저장 · 브라우저 보관을 다시 해 보거나, 머물러서 편집을 지키세요.</div><div class="caption u-danger u-mt-4" id="lv-msg" role="status" aria-live="polite"></div></div>
+      <div class="m-foot"><button type="button" class="btn danger" id="lv-go">버리고 이동</button><span class="grow"></span><button type="button" class="btn" id="lv-retry">다시 시도</button><button type="button" class="btn primary" id="lv-stay">머무르기</button></div></div>`;
+    document.body.appendChild(ov); const close = () => { asking = false; ov.remove(); if (opener && opener.isConnected) opener.focus(); };
+    const btns = () => [...ov.querySelectorAll('button')];
+    ov.addEventListener('keydown', ev => { ev.stopPropagation(); if (ev.key === 'Escape') { close(); return; } if (ev.key === 'Tab') { const L = btns(), i = L.indexOf(document.activeElement); ev.preventDefault(); L[(i + (ev.shiftKey ? L.length - 1 : 1) + L.length) % L.length].focus(); } });
+    ov.querySelector('#lv-stay').onclick = close;
+    ov.querySelector('#lv-retry').onclick = () => { saveFailToast = true; quietSave = true; saveData(true); if (serverPending()) keepLocal(keepWhy, true); quietSave = false;
+      if (!serverPending() || kept) { asking = false; ov.remove(); if (leaveTo(u)) { leaving = true; location.href = u; } return; } $('lv-msg').textContent = '다시 해 봤지만 서버 저장도 브라우저 보관도 되지 않았습니다'; ov.querySelector('#lv-stay').focus(); };
+    ov.querySelector('#lv-go').onclick = () => { leaving = true; pushAudit({ act: '저장 안 된 편집 버리고 이동', target: `${sysOfArea(AREA)} · ${LOCK.model.name} v${VER}`, why: `편집 ${Math.max(unsaved, 1)}건 · ${keepWhy || '서버 미저장'}` }); location.href = u; };
+    setTimeout(() => ov.querySelector('#lv-stay').focus(), 0); }
+  window.addEventListener('beforeunload', ev => { if (dirty && !leaving) { dirty = false; saveData(); } if (leaving || !serverPending()) return; keepLocal(keepWhy || '탭 닫기 전 보관', true); ev.preventDefault(); ev.returnValue = ''; });
+
+  // ---- 저장 규칙 3 (C-4 · Q-S3 · 리뷰 ERD-01 · 02 · 08 · 11): browser copies of this area — [비교] · [적용] · [버리기]
+  //      3자 비교: base (the server copy the edits started from) ↔ copy ↔ the server copy now. Only what the copy changed is listed, item by item
+  //      (엔터티 값 · 속성 · 배치 · 관계 · 메모 · 보기 · 이동 이력); an item the server also changed is marked ‘양쪽 다 바뀜’ and not chosen by default. Only chosen items are applied.
+  //      ?recover=1 (마이페이지 › 복구 사본 [모델에서 열기]) opens with the band in focus — a locked copy goes straight to the comparison.
+  function recOthers() { return (SNAP || DEMO || PERF) ? [] : recoveryList().filter(x => x.area === AREA && x.key !== RKEY && x.state !== 'expired'); }
+  function recOwn() { const L = recOthers(); return L.find(x => x.ver === VER) || L[0] || null; }
+  function fmtAt(t) { const d = new Date(+t || 0); return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; }
+  function drawRecover(focus) { const b = $('ban-rec'); if (!b) return null; const x = cv.dataset.sys === '1' ? null : recOwn(), more = x ? recOthers().length - 1 : 0; b.style.display = x ? 'flex' : 'none'; { const sv = $('savest'); if (sv && sv.dataset.state === 'ok') { const t0 = (sv.title || '').replace(/ · 보관본 있음$/, ''); setSave('ok', t0 + (recOthers().length ? ' · 보관본 있음' : '')); } } /* U-10 */ if (!x) return null;
+    const editable = canEdit(), sameVer = x.ver === VER, applyOk = editable && sameVer && x.state === 'ok';
+    $('ban-rec-t').innerHTML = `<b>서버에 저장되지 않은 편집이 이 브라우저에 있습니다</b>(${hx(fmtAt(x.at))} · ${+x.n || 0}건${sameVer ? '' : ` · v${+x.ver || 0} 보관본`}${x.reason ? ` · ${hx(x.reason)}` : ''}${more > 0 ? ` · 보관본 ${more}개 더` : ''}) — ${x.state === 'locked' || !sameVer ? `v${+x.ver || 0}은 결재 중이거나 잠겨 적용할 수 없습니다 — 지금 버전(v${VER})과 비교해 항목별로 옮길 수 있습니다` : x.state === 'changed' ? '그 사이 서버본이 바뀌어 바로 적용하지 않습니다 — [비교]에서 항목을 골라 적용하세요' : editable ? '[적용]하면 그 편집으로 이어집니다' : '지금은 이 영역을 편집할 수 없어 비교만 할 수 있습니다'}`;
+    $('rec-apply').hidden = !applyOk; $('rec-cmp').classList.remove('primary'); $('rec-apply').classList.remove('primary');   // U-03: the band's buttons are secondary — one primary per screen
+    $('rec-cmp').onclick = () => recCompare(x); $('rec-apply').onclick = () => recApplyAll(x); $('rec-del').onclick = () => recDrop(x); const rv = $('rec-view'); if (rv) rv.onclick = () => navGo('mypage.html#recovery');
+    if (focus) setTimeout(() => { b.scrollIntoView({ block: 'nearest' }); (applyOk ? $('rec-apply') : $('rec-cmp')).focus(); if (x.state === 'locked' || !sameVer) recCompare(x); }, 300);
+    return x; }
+  function recDrop(x) { const v = recoveryGet(x.key); if (!recoveryDel(x.key)) { toast('보관본을 지우지 못했습니다 — 브라우저 저장소를 확인하세요', 'danger'); return; } drawRecover(); updateComp();
+    toast(`브라우저에 보관한 편집(${fmtAt(x.at)} · ${+x.n || 0}건)을 버렸습니다`, 'info', v ? { label: '되살리기', fn: () => { try { localStorage.setItem(x.key, JSON.stringify(v)); } catch (e) {} drawRecover(); updateComp(); } } : null); }
+  const loadCopy = d => { E.splice(0, E.length, ...(d.E || [])); R.splice(0, R.length, ...(d.R || [])); M.splice(0, M.length, ...(d.M || [])); if (d.V && d.V.length) V.splice(0, V.length, ...d.V); MOVES.splice(0, MOVES.length, ...(d.moves || [])); if (d.pm) PM = d.pm; if (d.pb || d.pm) PB = d.pm ? syncSig(d.pm) : d.pb;
+    E.forEach(e => e.a.forEach(a => { if (a.t != null) { a.t = typeStr(a); typeSync(a); } })); };
+  function recApplyAll(x) { if (guard()) return; const v = recoveryGet(x.key); if (!v) { drawRecover(); return; } const saved = getModelData(AREA, VER);
+    if (+v.ver !== VER || (saved && (saved.rev || 0) !== (+v.baseRev || 0))) { toast('서버본이 그 사이 바뀌어 바로 적용하지 않습니다 — [비교]에서 골라 적용하세요', 'info'); recCompare(x); return; }
+    snap(); loadCopy(JSON.parse(JSON.stringify(v.data))); sigReset = true; sel = null; render();   // 배치 · 메모 · 보기 · 이동 이력까지 그대로 (ERD-02)
+    if (!serverPending()) { const gone = recoveryDel(x.key); drawRecover(); updateComp(); toast(`보관한 편집 ${+v.n || 0}건을 적용해 서버에 저장했습니다${gone ? '' : ' — 보관본은 지우지 못했습니다'}`, gone ? 'success' : 'danger', undoAction()); }
+    else { drawRecover(); toast(`보관한 편집을 적용했지만 아직 서버에 저장하지 못했습니다 — 보관본은 그대로 둡니다`, 'danger'); } }
+  // the live model as items, and how to put one item back (copy value → server)
+  const rk = r => r.g || `${r.f}>${r.t}>${r.name || ''}`;
+  function recSet(key, val) { const kind = key === 'MV' ? 'MV' : key[0], parts = key.split(':'), id = parts[1], v = val == null ? null : JSON.parse(val);
+    if (kind === 'MV') { MOVES.splice(0, MOVES.length, ...(v || [])); return; }
+    if (kind === 'E') { const i = E.findIndex(e => e.id === id); if (!v) { if (i >= 0) E.splice(i, 1); for (let j = R.length - 1; j >= 0; j--) if (R[j].f === id || R[j].t === id) R.splice(j, 1); return; }
+      if (i >= 0) { const keep = { a: E[i].a, x: E[i].x, y: E[i].y, px: E[i].px, py: E[i].py }; E[i] = Object.assign({}, v, keep); } else E.push(Object.assign({ x: 60, y: 60, px: 60, py: 60 }, v, { a: [] })); return; }
+    if (kind === 'P') { const e = E.find(x => x.id === id); if (e && v) Object.assign(e, { x: v.x, y: v.y, px: v.px, py: v.py }); return; }
+    if (kind === 'A') { const e = E.find(x => x.id === id); if (!e) return; const aid = parts.slice(2).join(':'), j = e.a.findIndex(a => (a.id || a.p || a.n) === aid); if (!v) { if (j >= 0) e.a.splice(j, 1); return; } const a = Object.assign({}, v); if (a.t != null) { a.t = typeStr(a); typeSync(a); } if (j >= 0) e.a[j] = a; else e.a.push(a); return; }
+    const L = kind === 'R' ? R : kind === 'M' ? M : V, k2 = key.slice(2), j = L.findIndex(y => (kind === 'R' ? rk(y) : y.id) === k2); if (!v) { if (j >= 0) L.splice(j, 1); } else if (j >= 0) L[j] = v; else L.push(v); }
+  function recCompare(x) { const v = recoveryGet(x.key); if (!v) { drawRecover(); return; } const editable = canEdit(), opener = document.activeElement;
+    const cI = recoveryItems(v.data), sI = recoveryItems(docCopy()), bI = v.base || sI, P = s2 => { try { return JSON.parse(s2); } catch (e) { return null; } };
+    const nm = id => { const f = L => ((L || []).find(e => e.id === id) || {}).n; return f(v.data.E) || f(E) || id; };
+    const KIND = { E: '엔터티', A: '속성', P: '배치', R: '관계', M: '메모', V: '보기', MV: '이동 이력' }, rows = [], sameKeys = [];   // sameKeys: changed by the copy but the server already has that value — done
+    new Set(Object.keys(cI).concat(Object.keys(bI))).forEach(k => { if (cI[k] === bI[k]) return; const kind = k === 'MV' ? 'MV' : k[0], parts = k.split(':'), c = cI[k], b = bI[k], s = sI[k];
+      const op = b == null ? 'add' : c == null ? 'del' : 'chg', both = s !== b && s !== c, same = s === c;   // both: the server also changed it since · same: the server already has it
+      if (same) { sameKeys.push(k); return; } const cv2 = P(c), bv = P(b);
+      const name = kind === 'E' || kind === 'P' ? nm(parts[1]) : kind === 'A' ? `${nm(parts[1])}.${(cv2 || bv || {}).n || parts[2]}` : kind === 'R' ? `${nm((cv2 || bv || {}).f)} → ${nm((cv2 || bv || {}).t)}` : kind === 'M' ? String((cv2 || bv || {}).text || '메모').slice(0, 30) : kind === 'V' ? (cv2 || bv || {}).n || parts[1] : '이 버전의 엔터티 영역 이동';
+      const det = op === 'add' ? '보관본에서 추가' : op === 'del' ? '보관본에서 삭제' : kind === 'A' ? Object.keys(Object.assign({}, cv2, bv)).filter(f => JSON.stringify((cv2 || {})[f]) !== JSON.stringify((bv || {})[f])).slice(0, 4).map(f => `${({ n: '논리명', p: '물리명', t: '타입', pk: 'PK', nn: '필수', desc: '설명', s: '표준 상태', dom: '도메인' })[f] || f}: ${(bv || {})[f] == null ? '—' : (bv || {})[f]} → ${(cv2 || {})[f] == null ? '—' : (cv2 || {})[f]}`).join(' · ') : kind === 'P' ? '위치 이동' : kind === 'E' ? Object.keys(Object.assign({}, cv2, bv)).filter(f => JSON.stringify((cv2 || {})[f]) !== JSON.stringify((bv || {})[f])).slice(0, 3).map(f => ({ n: '엔터티명', p: '테이블명', desc: '정의', c: '분류' })[f] || f).join(' · ') + ' 바뀜' : '값 바뀜';
+      rows.push({ k, kind, op, both, name, det }); });
+    const ORD = ['E', 'A', 'R', 'P', 'M', 'V', 'MV']; rows.sort((p, q) => ORD.indexOf(p.kind) - ORD.indexOf(q.kind));
+    const cnt = ORD.map(kd => [kd, rows.filter(r => r.kind === kd).length]).filter(([, n]) => n).map(([kd, n]) => `${KIND[kd]} ${n}`).join(' · '), canApply = editable && rows.length;
+    const ov = document.createElement('div'); ov.className = 'overlay open'; ov.setAttribute('role', 'dialog'); ov.setAttribute('aria-modal', 'true'); ov.setAttribute('aria-labelledby', 'rc-t');
+    ov.innerHTML = `<div class="modal xwide"><div class="m-head"><h3 id="rc-t">보관본 비교 — ${hx(fmtAt(v.at))} · v${+v.ver || 0} 보관본 ↔ 지금 서버본 v${VER}</h3></div><div class="m-body">
+      <div class="caption muted u-mb-8">보관본이 바꾼 것만 보입니다(서버에 이미 같은 값은 뺌)${cnt ? ` — ${hx(cnt)}` : ''}. ${v.base ? '' : '이 보관본에는 시작 시점 기록이 없어 지금 서버본과 비교합니다. '}<b>양쪽 다 바뀜</b>은 보관 뒤 서버에서도 바뀐 항목이라 기본으로 고르지 않습니다. 고른 값만 옮기고, 고르지 않은 값(위치 · 다른 속성 등)은 그대로 둡니다.${editable ? '' : ' <b>지금은 이 영역을 편집할 수 없어 비교만 합니다.</b>'}</div>
+      ${rows.length ? `<div class="dt-wrap"><table class="tbl box"><thead><tr><th>${canApply ? '<input type="checkbox" id="rc-all" aria-label="모두 고르기">' : ''}</th><th>구분</th><th>항목</th><th>보관본이 바꾼 것</th></tr></thead><tbody>${rows.map((r, i) => `<tr><td>${canApply ? `<input type="checkbox" data-rc="${i}"${r.both ? '' : ' checked'} aria-label="${hx(r.name)} 옮기기">` : ''}</td><td><span class="badge${r.op === 'del' ? ' b-danger' : r.op === 'add' ? ' b-info' : ''}">${KIND[r.kind]}</span>${r.both ? ' <span class="badge b-warning">양쪽 다 바뀜</span>' : ''}</td><td>${hx(r.name)}</td><td class="caption">${hx(r.det)}</td></tr>`).join('')}</tbody></table></div>` : '<div class="banner success"><i data-ic=check></i><div>보관본이 바꾼 것이 모두 서버에 이미 있습니다 — 보관본을 버려도 됩니다.</div></div>'}
+      <div class="caption u-mt-8" id="rc-msg" role="status" aria-live="polite"></div></div>
+      <div class="m-foot"><button type="button" class="btn" id="rc-no">닫기 (Esc)</button><span class="grow"></span>${rows.length ? '' : '<button type="button" class="btn" id="rc-drop">보관본 버리기</button>'}${canApply ? '<button type="button" class="btn primary" id="rc-ok">고른 항목 적용</button>' : ''}</div></div>`;
+    document.body.appendChild(ov); const close = () => { ov.remove(); if (opener && opener.isConnected) opener.focus(); }; ov.querySelector('#rc-no').onclick = close; ov.addEventListener('keydown', ev => { ev.stopPropagation(); if (ev.key === 'Escape') close(); });
+    const all = ov.querySelector('#rc-all'); if (all) all.onchange = () => ov.querySelectorAll('[data-rc]').forEach(c => { c.checked = all.checked; });
+    const dr = ov.querySelector('#rc-drop'); if (dr) dr.onclick = () => { close(); recDrop(x); };
+    const ok = ov.querySelector('#rc-ok'); if (ok) ok.onclick = () => { if (guard()) return; const pick = [...ov.querySelectorAll('[data-rc]:checked')].map(c => rows[+c.dataset.rc]); if (!pick.length) { $('rc-msg').textContent = '옮길 항목을 고르세요'; return; }
+      // 함께 골라야 하는 항목 (참조 무결성): a new attribute's entity · a relation's ends · an entity deleted while a relation still points at it
+      const pk = new Set(pick.map(r => r.k)), has = id => E.some(e => e.id === id), need = [];
+      pick.forEach(r => { const val = P(cI[r.k]);
+        if (r.kind === 'A' && val && !has(r.k.split(':')[1]) && !pk.has('E:' + r.k.split(':')[1])) need.push(`속성 ‘${r.name}’ → 엔터티 ‘${nm(r.k.split(':')[1])}’`);
+        if (r.kind === 'R' && val) [val.f, val.t].forEach(id => { if (!has(id) && !pk.has('E:' + id)) need.push(`관계 ‘${r.name}’ → 엔터티 ‘${nm(id)}’`); });
+        if (r.kind === 'E' && r.op === 'del') R.forEach(y => { if ((y.f === r.k.slice(2) || y.t === r.k.slice(2)) && !pk.has('R:' + rk(y))) need.push(`엔터티 삭제 ‘${r.name}’ → 관계 ‘${nm(y.f)} → ${nm(y.t)}’ 삭제`); }); });
+      if (need.length) { $('rc-msg').textContent = `함께 골라야 하는 항목이 있습니다: ${need.slice(0, 4).join(' · ')}${need.length > 4 ? ` 외 ${need.length - 4}` : ''}`; return; }
+      snap(); const ordered = pick.slice().sort((p, q) => ['E', 'P', 'A', 'R', 'M', 'V', 'MV'].indexOf(p.kind) - ['E', 'P', 'A', 'R', 'M', 'V', 'MV'].indexOf(q.kind));
+      ordered.forEach(r => { recSet(r.k, cI[r.k] == null ? null : cI[r.k]); if (r.kind === 'E' && r.op === 'add' && cI['P:' + r.k.slice(2)] && !pk.has('P:' + r.k.slice(2))) recSet('P:' + r.k.slice(2), cI['P:' + r.k.slice(2)]); });
+      sigReset = true; sel = null; render(); close();
+      if (serverPending()) { drawRecover(); toast(`보관본에서 ${pick.length}개 항목을 옮겼지만 아직 서버에 저장하지 못했습니다 — 보관본은 그대로 둡니다`, 'danger', undoAction()); return; }
+      const left = recoveryRebase(x.key, pick.map(r => r.k).concat(sameKeys)); drawRecover(); updateComp();   // ERD-01: only what the server confirmed leaves the copy
+      toast(`보관본에서 ${pick.length}개 항목을 옮겨 서버에 저장했습니다${left ? ` — 남은 ${left}개 항목은 보관본에 그대로 있습니다` : ' — 보관본은 지웠습니다'}`, 'success', undoAction()); };
+    setTimeout(() => { const f = ov.querySelector('[data-rc], #rc-drop, #rc-no'); if (f) f.focus(); }, 0); }
+  // 저장 규칙 2 · 4 (B-2): the physical view's band counts the real logical changes waiting (app.js syncDiff) — [물리에 반영] moves the baseline (one undo), [변경 보기] opens 모델 검증 › 논리 · 물리 동기화
+  // ERD-03: an edit made in the physical / integrated view is a physical edit — the changed keys are copied into PM as they are now
+  function pmTake(keys) { if (!PM) return; const rk = r => r.g || `${r.f}>${r.t}>${r.name || ''}`; PM.R = PM.R || [];
+    keys.forEach(k => { const parts = k.split(':'), kind = k[0], eid = parts[1];
+      if (kind === 'E') { const e = E.find(x => x.id === eid && !x.ref), i = PM.E.findIndex(x => x.id === eid); if (!e) { if (i >= 0) PM.E.splice(i, 1); return; }
+        const snapE = physSnapshot({ E: [e], R: [] }).E[0]; if (i < 0) PM.E.push(snapE); else PM.E[i] = Object.assign(snapE, { a: PM.E[i].a }); return; }
+      if (kind === 'A') { const pe = PM.E.find(x => x.id === eid); if (!pe) return; const aid = parts.slice(2).join(':'), e = E.find(x => x.id === eid), a = e && e.a.find(x => (x.id || x.p || x.n) === aid && !(x.edit && !x.orig)), j = pe.a.findIndex(x => (x.id || x.p || x.n) === aid);
+        if (!a) { if (j >= 0) pe.a.splice(j, 1); return; } const c = physSnapshot({ E: [{ id: eid, a: [a] }], R: [] }).E[0].a[0]; if (j >= 0) pe.a[j] = c; else pe.a.splice(Math.min(e.a.indexOf(a), pe.a.length), 0, c); return; }
+      if (kind === 'R') { const key = k.slice(2), r = R.find(x => rk(x) === key), j = PM.R.findIndex(x => rk(x) === key); if (!r) { if (j >= 0) PM.R.splice(j, 1); } else if (j >= 0) PM.R[j] = JSON.parse(JSON.stringify(r)); else PM.R.push(JSON.parse(JSON.stringify(r))); } }); }
+  function syncList() { return PM || PB ? syncDiff({ E, R, pm: PM, pb: PB }) : []; }
+  function drawSync() { const b = $('ban-sync'); if (!b) return; const L = mode === 'L' || cv.dataset.sys === '1' || SNAP ? [] : syncList(), n = L.length;
+    b.style.display = n ? 'flex' : 'none'; if (!n) return;
+    const kinds = { E: 0, A: 0, R: 0 }; L.forEach(d => { kinds[d.kind]++; });
+    $('ban-sync-t').innerHTML = `<b>논리 변경 ${n}건 대기</b> — 물리에 자동 반영하지 않습니다(${[kinds.E ? `엔터티 ${kinds.E}` : '', kinds.A ? `속성 ${kinds.A}` : '', kinds.R ? `관계 ${kinds.R}` : ''].filter(Boolean).join(' · ')}). 반영 전에는 확정 신청이 막힙니다.`;
+    const go = $('sync-go'), why = canEdit() ? '' : '지금은 이 영역을 편집할 수 없습니다'; go.classList.toggle('disabled', !!why); if (why) { go.setAttribute('aria-disabled', 'true'); go.title = why; } else { go.removeAttribute('aria-disabled'); go.title = ''; } }
+  function syncApply() { const n = syncList().length; if (!n) { toast('물리에 반영할 논리 변경이 없습니다', 'info'); return; } if (guard()) return;
+    const inBand = $('ban-sync').contains(document.activeElement); snap(); PM = physSnapshot({ E, R }); PB = syncSig(PM); sigReset = true; render(); if (mcLast && $('pn-check').classList.contains('open')) { mcRun(); drawCheck(); }
+    if (inBand || document.activeElement === document.body) { const t = $('pn-check').classList.contains('open') ? $('ck-body').querySelector('.mc-g[data-g="sync"] summary') : document.querySelector('#lp button.on'); if (t) t.focus(); }
+    toast(`논리 변경 ${n}건을 물리에 반영했습니다 — 물리 보기 · DDL이 지금 논리 모델과 같습니다`, 'success', undoAction()); }
+  $('sync-go').onclick = () => { if ($('sync-go').getAttribute('aria-disabled') === 'true') { toast($('sync-go').title, 'info'); return; } syncApply(); };
+  $('sync-view').onclick = () => { openCheck(); const g = $('ck-body').querySelector('.mc-g[data-g="sync"]'); if (g) { g.open = true; g.scrollIntoView({ block: 'start' }); const f = g.querySelector('summary'); if (f) f.focus({ preventScroll: true }); } };
   function drawGate() {
     const rows = gateRows(), um = rows.filter(r => r[2].includes('미매핑') || r[2].includes('테이블명')).length, tn = rows.filter(r => r[2].includes('타입')).length;
     $('ban-gate-t').innerHTML = rows.length ? `<b>게이트 A · 경고 ${rows.length}</b> — 미매핑 ${um} · 타입 미정 ${tn}. ${mode === 'A' ? '물리에 반영하기 전에 고칠 항목입니다 — [다음 미매핑으로]로 차례로 보세요.' : '진행은 막지 않습니다.'}` : '<b>게이트 A · 통과</b> — 물리 반영 전 점검에서 남은 경고가 없습니다.';
@@ -2063,7 +2222,7 @@ window.pageInit = function () {
   document.addEventListener('click', ev => { if (!ev.target.closest('#moremenu, #b-more')) setMore(false); if (!ev.target.closest('#relmenu, #relbtn')) $('relmenu').classList.remove('open'); });
   $('mi-export').onclick = ev => { ev.stopPropagation(); setMore(false); $('expmenu').classList.add('open'); };
   // D2: one strip under the toolbar — folded = the top guidance on one line; [펼치기] = every guidance in full. Remembered per user (dbm-model-hint)
-  { const BAN = ['ban-off', 'ban-lock', 'ban-view', 'ban-gate', 'ban-left', 'ban-big', 'ban-sync']; const box = document.querySelector('.cv-banner');
+  { const BAN = ['ban-off', 'ban-rec', 'ban-lock', 'ban-view', 'ban-sync', 'ban-gate', 'ban-left', 'ban-big']; const box = document.querySelector('.cv-banner');
     const HK = 'dbm-model-hint', hintMap = () => { try { return JSON.parse(dbmStore.get(HK, '{}')) || {}; } catch (x) { return {}; } };
     let all = hintMap()[ME.id] === 'open';
     const ctl = document.createElement('span'); ctl.className = 'ban-ctl'; const tg = document.createElement('button'); tg.className = 'btn sm ghost'; tg.id = 'ban-toggle'; ctl.appendChild(tg); box.appendChild(ctl);
@@ -2125,7 +2284,7 @@ window.pageInit = function () {
   const RECIP_WHY = '‘수령자’ 단어 후보(REQ-2026-0012) 승인 전까지 임시 유지';
   // data source (S5): ?state= preset (demo, not saved) → document snapshot (review/confirmed/snap) → saved working data → seed
   const loadData = d => { if (!d) return false; MOVES.splice(0, MOVES.length, ...JSON.parse(JSON.stringify(d.moves || []))); E.splice(0, E.length, ...JSON.parse(JSON.stringify(d.E))); R.splice(0, R.length, ...JSON.parse(JSON.stringify(d.R))); M.splice(0, M.length, ...JSON.parse(JSON.stringify(d.M || [])));
-    if (d.V && d.V.length) V.splice(0, V.length, ...JSON.parse(JSON.stringify(d.V))); return true; };   // a copy without views keeps the seed views
+    if (d.V && d.V.length) V.splice(0, V.length, ...JSON.parse(JSON.stringify(d.V))); PB = d.pb && typeof d.pb === 'object' ? JSON.parse(JSON.stringify(d.pb)) : null; PM = d.pm && Array.isArray(d.pm.E) ? JSON.parse(JSON.stringify(d.pm)) : null; return true; };   // a copy without views keeps the seed views
   const snapDoc = SNAP ? SNAPDOC : (locked ? LOCK.doc : null);
   const REVIEW_HIDDEN = !SNAP && LOCK.state === 'review' && LOCK.doc && !canSeeDoc(LOCK.doc);
   if (SNAP_HIDDEN) { E.splice(0, E.length); R.splice(0, R.length); M.splice(0, M.length); }
@@ -2159,6 +2318,14 @@ window.pageInit = function () {
     { const sd = new Map(modelSeed(AREA).E.map(e => [e.id, e]));   // 안정 ID: an old copy without ids takes the seed's fixed id where it is the same attribute (so it pairs with the confirmed copy), else a new one — kept from here on
       E.forEach(e => { const o = sd.get(e.id); e.a.forEach(a => { if (a.id) return; const y = o && (o.a.find(z => z.n === a.n) || o.a.find(z => a.p !== '—' && z.p === a.p)); a.id = y && y.id && !e.a.some(z => z.id === y.id) ? y.id : newId('a'); chg++; }); }); }
     if (chg && edit) dirty = true; }
+  // 저장 규칙 2 · 4: a copy without a physical baseline starts in sync (나중의 논리 편집부터 ‘물리 반영 대기’로 센다)
+  if (!PM && !SNAP_HIDDEN && !SNAP_BAD) PM = physSnapshot({ E, R });   // an older copy without its physical model starts in sync
+  if (PM) PB = syncSig(PM);
+  srvItems = recoveryItems(docCopy());   // the server copy this page starts from — a browser copy made later keeps it as its base (3자 비교)
+  if (!SNAP && !DEMO) recoveryPurge(AREA);
+  if (!SNAP && !DEMO && !PERF && !locked && !viewOnly) { const n0 = new Date(); setSave('ok', `저장됨(서버) · ${String(n0.getHours()).padStart(2, '0')}:${String(n0.getMinutes()).padStart(2, '0')}${recOthers().length ? ' · 보관본 있음' : ''}`); }   // U-10: from the first paint
+  cv.addEventListener('scroll', () => { if (cv.scrollLeft || cv.scrollTop) { cv.scrollLeft = 0; cv.scrollTop = 0; } });   // U-12: the canvas pans by transform — a focus that scrolled the box sideways (bands cut off) is put back   // ERD-08: copies of this area that expired (그 버전 확정 · 30일) are cleared when the model opens
+  lastSig = syncSig({ E, R });   // edits made in the physical / integrated view are physical edits: they move the baseline with them (render)
   // a half-typed attribute left by a closed tab is not part of the model: a new row is dropped, a renamed one gets its old value back
   E.forEach(e => { for (let i = e.a.length - 1; i >= 0; i--) { const a = e.a[i]; if (!a.edit) continue; if (a.orig) { const o = JSON.parse(a.orig); Object.keys(a).forEach(k => delete a[k]); Object.assign(a, o); delete a.edit; delete a.orig; } else e.a.splice(i, 1); if (!locked && !DEMO && !viewOnly) dirty = true; } });
   // term requests made from standardize: once the document ends, the attribute follows it (approved → standard, rejected → back to unresolved)
@@ -2684,7 +2851,7 @@ window.pageInit = function () {
     const close = () => { ov.remove(); (opener && opener.isConnected ? opener : cv).focus(); };
     $('em-no').onclick = close; ov.addEventListener('keydown', ev => { if (ev.key === 'Escape') close(); }); setTimeout(() => ($('em-go').disabled ? $('em-no') : $('em-to')).focus(), 0);
     $('em-go').onclick = () => {
-      const t = $('em-to').value; const w = !t ? '대상 영역을 고르세요' : guard() ? '이 영역을 지금 편집할 수 없습니다' : why(t); if (w) { $('em-why').textContent = w; $('em-go').disabled = true; return; }
+      const t = $('em-to').value; const w = !t ? '대상 영역을 고르세요' : guard() ? '이 영역을 지금 편집할 수 없습니다' : offline || serverPending() ? '연결이 끊겼거나 서버에 저장되지 않은 편집이 있어 지금은 옮길 수 없습니다 — 서버 저장이 확인된 뒤 옮기세요' : why(t); /* ERD-06 */ if (w) { $('em-why').textContent = w; $('em-go').disabled = true; return; }
       const p = plan();   // the model may have changed since the dialog opened
       const backup = JSON.parse(JSON.stringify({ E, R, V }));
       const restore = () => { E.splice(0, E.length, ...backup.E); R.splice(0, R.length, ...backup.R); V.splice(0, V.length, ...backup.V); };
@@ -2695,7 +2862,7 @@ window.pageInit = function () {
       V.forEach(v => { if (v.ents) v.ents = v.ents.filter(x => x !== id); if (v.pos) delete v.pos[id]; });
       MOVES.push({ id, n: e.n, p: e.p, to: t, toName: getModel(t).name, at: nowStr(), by: ME.name });
       dirty = true; saveData();
-      if (saveFailed || revConflict) { restore(); MOVES.pop(); dirty = false; render(); toast('이 영역을 저장하지 못해 옮기지 않았습니다 — 새로고침한 뒤 다시 하세요', 'danger'); close(); return; }
+      if (saveFailed || revConflict || offline || serverPending()) { restore(); MOVES.pop(); dirty = false; render(); if (serverPending()) keepLocal(keepWhy, true); toast('이 영역의 원본 저장이 확인되지 않아 옮기지 않았습니다 — 대상 영역에도 쓰지 않았습니다', 'danger'); close(); return; }   // ERD-06: the target is written only after the source save is confirmed
       // 2) target
       const tv = getModel(t).ver, td = modelOf(t, tv); ['E', 'R', 'M', 'V'].forEach(k => { td[k] = td[k] || []; });
       let nid = id; const refHere = td.E.find(x => x.ref && x.refArea === AREA && (x.refId || x.id) === id);
