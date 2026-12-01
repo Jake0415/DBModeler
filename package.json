@@ -25,10 +25,13 @@
     "db:migrate": "npm run migrate -w @neodb/db",
     "db:seed": "npm run seed -w @neodb/db",
     "db:seed:test": "npm run seed:test -w @neodb/db",
-    "dev:api": "npm run dev -w @neodb/api"
+    "dev:api": "npm run dev -w @neodb/api",
+    "test:coverage": "vitest run --coverage"
   },
   "devDependencies": {
+    "@playwright/cli": "0.1.25",
     "@types/node": "^26.6.11",
+    "@vitest/coverage-v8": "5.1.2",
     "typescript": "~6.0.3",
     "vitest": "^5.1.2"
   }

@@ -8,6 +8,7 @@
 - 금지: `apps/api`(BE와 같이 맡는 작업은 조정자가 BE 몫을 별도 작업으로 나눈다 — 내부 RPC 계약은 `packages/model-doc` 또는 계약 담당 작업으로) · 그 밖의 `packages/*` · `apps/web` · `docs/*`
 
 ## 하는 일
+0. **TDD**: 제품 코드 변경은 스킬 `tdd-workflow`(‘NeoDB 적용 규칙’)로 — 실패하는 시험을 먼저 실행해 RED 확인 → 최소 구현 → 같은 시험 GREEN → 리팩터링 → **바꾼 파일 줄 커버리지 80%**(`npx vitest run --coverage --coverage.include=<바꾼 파일>`) → 완료 보고에 ‘TDD 증거’ 절(실행 명령 · RED/GREEN 출력 발췌 · 커버리지).
 1. 버전별 쓰기 주인은 collab 하나. 갱신은 증가 순번으로 내구 저장(`ydoc_updates`) · 체크포인트 · 재시작은 체크포인트 + 재생.
 2. 저장 ACK: 내구 저장한 순번을 클라이언트에 돌려준다(목업의 저장 상태 표시).
 3. 쓰기 검증: 적용 전에 구조 · 참조 무결성을 검사해 거부. 갱신 크기 · 빈도 상한.

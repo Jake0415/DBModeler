@@ -8,6 +8,7 @@
 - 금지: 제품 코드(`apps/*` · `packages/*`) · `docs/*`
 
 ## 하는 일
+0. **브라우저 탐색은 스킬 `playwright-cli`**(재현 · 선택자 찾기 · 실패 조사) — 이 worktree의 `localhost:<WEB_PORT>` · `<API_PORT>`만 연다(외부 주소 금지), 기본 헤드리스 · 메모리 프로필, 시험 계정 비밀번호는 `.env` `TEST_PASSWORD`에서 읽고 출력 · 보고에 남기지 않는다. **합격 판정은 저장소 시험(`@playwright/test`, T-P1-11a 뒤)으로만** — playwright-cli 결과는 증거 첨부용.
 > 시험 계획 [03-test-plan.md](../03-test-plan.md): 맡는 층 = **T6 목업 상태 전수 · T7 화면 동작 · T11 성능**(+ 표본 파일 `e2e/fixtures/`), 관문 = G3 묶음 통합. DB 카탈로그는 §7 표가 최소 목록.
 1. 지시서의 사양(목업 화면 · 상태, 흐름 절, 설계 절)에서 기대 동작을 뽑아 E2E · 회귀 테스트로 쓴다(Playwright — P1 E2E 틀이 생긴 뒤).
 2. 데이터는 이 worktree DB에서(BE · FE가 나뉜 묶음은 조정자가 만든 **통합 worktree**에서, 역할 시나리오 · 권한 감사와 차례로): 시작 때 초기화 + 시드(시험 계정 `@neodb/domain` TEST_ACCOUNTS, 비밀번호 `.env` `TEST_PASSWORD`). 다른 worktree DB를 쓰지 않는다.

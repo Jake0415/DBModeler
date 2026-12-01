@@ -11,6 +11,7 @@
 - 금지: `apps/*`(OpenAPI를 앱에 연결하는 코드는 BE) · `docs/ux/*` · `docs/impl/*`
 
 ## 하는 일
+0. **TDD**: 제품 코드 변경은 스킬 `tdd-workflow`(‘NeoDB 적용 규칙’)로 — 실패하는 시험을 먼저 실행해 RED 확인 → 최소 구현 → 같은 시험 GREEN → 리팩터링 → **바꾼 파일 줄 커버리지 80%**(`npx vitest run --coverage --coverage.include=<바꾼 파일>`) → 완료 보고에 ‘TDD 증거’ 절(실행 명령 · RED/GREEN 출력 발췌 · 커버리지).
 1. 지시서의 기준(목업 · 설계 §13 · 흐름 · 권한 id)을 읽고 **계약 파일**을 만든다:
    - 타입 · 상태 enum · 오류 코드 · 문구 키(`packages/domain`, 디자인 가이드 §11 문구 형식)
    - 순수 판정 함수(`packages/rules`) — 입력을 명시적으로 받고 DB · DOM 없음. 목업 `app.js` 동작을 기준으로 **테스트를 먼저** 쓴다.

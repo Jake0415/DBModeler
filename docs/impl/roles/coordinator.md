@@ -47,9 +47,11 @@
 | collab | claude | — | — | — | `claude-fable-5-2` xhigh(처음) · max(수정) |
 | qa · rbac-auditor | codex(Orca 기본 설정: 대신 승인) | `gpt-6.2-sol` low | `gpt-6.2-sol` medium | `gpt-6.2-astra` high | `gpt-6.2-astra` xhigh |
 | reviewer | codex **읽기 전용 터미널**(아래) | 같음 | 같음 | 같음 | 같음 |
+| security-triage | codex **읽기 전용 터미널**(리뷰어와 같은 방법) + 플러그인 `codex-security`(`triage-finding`) | `gpt-6.2-sol` high | `gpt-6.2-sol` high | `gpt-6.2-astra` high | `gpt-6.2-astra` high |
 
 - 매번 `--model` · `--effort`를 명시한다(기본값에 기대지 않는다).
 - **구현 작업**: `orca orchestration worker-start --environment local --task <id> --worktree new-child --name <작업ID 소문자> --agent claude --model … --effort … --setup run`. 새 worktree의 설정 스크립트가 전용 DB · 포트 · 시험 계정을 만든다. 브랜치는 Orca 기본 이름(`Jake0415/<name>`)이 된다 — **실제 브랜치 이름을 progress에 적는다**.
+- **보안 판정(security-triage, 읽기 전용)**: 리뷰 · 권한 감사 · QA의 **보안 지적이 치명 · 높음**이거나 구현자가 이견을 낼 때, `npm audit` · CVE가 있을 때, 묶음 끝 반론 리뷰의 보안 지적에만 띄운다([security-triage.md](security-triage.md)). 띄우는 법은 리뷰어와 같고(터미널 제목 `triage-<작업ID>`), 리뷰 Task 지시서 대신 **발견 사항 원문 목록 + 검토 SHA**를 넣는다. 결과: `confirmed` = 막는 실패(수정 배정) · `not_actionable` = 기각(근거 기록) · `needs_review` = QA · 권한 감사에 동적 확인 배정.
 - **리뷰어(읽기 전용)**: Orca의 Codex 설정은 쓰기 가능이므로 리뷰는 직접 지정한 명령으로 띄운다.
   1. `orca terminal create --worktree <구현 worktree 선택자> --title review-<작업ID> --command "codex -s read-only -a never -c windows.sandbox=unelevated -m <모델> -c model_reasoning_effort=<effort>" --json`
   2. `orca terminal wait --terminal <handle> --for tui-idle --timeout-ms 60000 --json`

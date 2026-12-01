@@ -39,8 +39,8 @@
 
 | 관문 | 누가 · 어디서 | 돌리는 것 | 통과해야 다음으로 |
 |---|---|---|---|
-| **G1 작업 제출** | 구현자 · 자기 worktree | T1(`npm run build` · 앱별 빌드 · `npm run lint`*) · T2(`npm test`) · T4(BE 작업) · T5(API가 바뀐 작업) · 지시서 완료 기준 · T3(권한 영향이 있으면) | 제출(`worker_done`). 자체 시도 3번 · 30분. 건너뛴 시험이 남아 있으면 제출하지 않는다(T6 미래 단계 MS fixme만 예외) |
-| **G2 작업 검증** | 리뷰어(읽기 전용) ‖ UX 담당(화면 작업) | diff 리뷰(사양 · 권한 가드 + 서비스 재검사 · 트랜잭션 · 감사 · 보안 · **시험 누락 · 추적 ID 누락**) ‖ T10 | 치명 · 높음 0 · UX 큰 불일치 0 |
+| **G1 작업 제출** | 구현자 · 자기 worktree | T1(`npm run build` · 앱별 빌드 · `npm run lint`*) · T2(`npm test`) · T4(BE 작업) · T5(API가 바뀐 작업) · 지시서 완료 기준 · T3(권한 영향이 있으면) · **TDD 증거**(스킬 `tdd-workflow`: RED → GREEN 실행 기록 · **바꾼 파일 줄 커버리지 80%** — `npx vitest run --coverage --coverage.include=<바꾼 파일>`) | 제출(`worker_done`). 자체 시도 3번 · 30분. 건너뛴 시험이 남아 있으면 제출하지 않는다(T6 미래 단계 MS fixme만 예외) |
+| **G2 작업 검증** | 리뷰어(읽기 전용) ‖ UX 담당(화면 작업) | diff 리뷰(사양 · 권한 가드 + 서비스 재검사 · 트랜잭션 · 감사 · 보안 · **시험 누락 · 추적 ID 누락 · TDD 증거 · 커버리지**) ‖ T10. 보안 지적이 치명 · 높음이거나 이견이 있으면 **보안 판정**(security-triage, Codex Security `triage-finding` — confirmed만 막는 실패) | 치명 · 높음 0 · UX 큰 불일치 0 · 보안 confirmed 0 |
 | **G3 묶음 통합** | 조정자가 만든 통합 worktree(`bundle-<묶음>`) | T6 · T7(그 묶음 행) → T8(그 묶음 시나리오) → T9(그 묶음 권한 + **앞 묶음 전체 권한 회귀**) — 차례로. 조정자가 지시서의 **필수 사례 목록**(§0-6)과 보고를 대조 | 실패 0 · 빠진 사례 0 · 권한 미실행 0 |
 | **G4 병합 직전** | 조정자 · main | `git diff --stat main...<브랜치> -- e2e/rbac/perm-matrix.json docs/impl/rbac-matrix.md` 비어 있음(승인된 변경 제외) → `git merge --no-ff` → `npm run build` · `npm run lint`(P1 T-P1-01 뒤) · `npm test` | 빌드 · 린트 · 시험 통과, 실패면 병합 되돌림 |
 | **G5 묶음 끝** | 리뷰어 · 조정자 | 반론 리뷰(읽기 전용) · 그 묶음 followups 정리 · T11(성능 기준이 있는 묶음 — §3-1 표의 합격값) | 반론 리뷰 치명 · 높음 0 · 그 묶음 성능 항목 합격(미측정 = 실패) |

@@ -21,3 +21,5 @@ e2e/baseline/
 
 # 추적표 검사용 테스트 실행 결과 — npm run trace:test
 .trace/
+# Playwright CLI output (may contain credentials)
+.playwright-cli/

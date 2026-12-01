@@ -45,6 +45,7 @@
 | **리뷰어** | Sol → Astra (읽기 전용) | 작업 diff 리뷰(사양 · 권한 · 트랜잭션 · 보안 · 테스트), 기능 묶음 끝에 반론 리뷰 | 없음 | 수정 |
 | **QA** | Sol → Astra | 사양(목업 · 설계)을 보고 E2E · 회귀 테스트 작성 · 실행. 구현 코드를 보고 테스트를 맞추지 않는다 | `e2e/`(scenarios · rbac 제외), 테스트 데이터 | 제품 코드 |
 | **권한 감사관** | Sol → Astra | PERMS × 역할 × 범위 표 자동 검사: 화면(숨김 · 흐리게+이유), **API 직접 호출 403**, 범위 밖 주소, 단축키 · 오른쪽 클릭, 권한 회수 시 세션 종료 | `e2e/rbac/`, 감사 보고서 | 제품 코드 |
+| **보안 판정** | Sol high → Astra high (읽기 전용) | 리뷰 · 권한 감사 · QA의 보안 지적(치명 · 높음 · 이견)과 `npm audit` · CVE를 Codex Security `triage-finding`으로 판정(confirmed · not_actionable · needs_review) — 기준 = 루트 SECURITY.md, 역할 [security-triage.md](roles/security-triage.md) | 없음(보고만) | 새 취약점 찾기 · 수정 · 시험 실행 |
 
 원칙
 - **공용 패키지는 계약 담당 한 명만 쓴다.** 다른 에이전트가 필요하면 조정자에게 계약 변경 작업을 요청한다.

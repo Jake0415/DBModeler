@@ -9,6 +9,7 @@
 3. 자기 worktree에 있는지 확인한다: `git rev-parse --abbrev-ref HEAD`가 `main`이면 멈추고 묻는다.
 4. worktree 준비는 Orca 설정 스크립트가 이미 했다(`scripts/worktree-env.ps1 -Seed -TestAccounts`). `.env`에 `neodb_` DB와 `API_PORT`가 있는지 확인하고, 없거나 DB 연결이 안 되면 `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/worktree-env.ps1 -Seed -TestAccounts`를 한 번 실행한다. **`npm run db:up`은 실행하지 않는다**(개발 DB 컨테이너는 main에서만).
 5. 기준 문서는 **지시서가 가리킨 절만** 읽는다. 저장소 전체를 훑지 않는다(토큰).
+6. **저장소 스킬**(worktree에 함께 들어옴 — Claude는 `.claude/skills`, Codex는 `.agents/skills`): `tdd-workflow`(구현 역할 — 맨 앞 ‘NeoDB 적용 규칙’이 원문보다 우선) · `playwright-cli`(브라우저 탐색 · 재현 — 이 worktree의 `localhost` 포트만, 세션은 `-s=<작업ID>-<계정>`, 끝나면 `playwright-cli close-all`). Codex 보안 판정은 사용자 플러그인 `codex-security`의 `triage-finding`(역할 [security-triage.md](security-triage.md)). 지시서 · 역할 지시서가 스킬보다 우선한다.
 
 ## 2. 작업하는 동안
 - **쓰기 범위 밖 파일은 고치지 않는다.** 필요하면 조정자에게 묻는다. 특히 `packages/*`(계약 담당 전용) · `docs/ux/mockups`(UX 담당 전용) · `docs/impl/*`(조정자 전용).

@@ -42,6 +42,7 @@
 | 3-1 | 버전 기준선 | [백엔드 01 §14](../arch/01-backend-architecture-v1.md) — 구축 시작 때 규칙 1(최신 안정 · LTS)로 다시 확인하고 표를 갱신 · 커밋, 적용은 T-P0-04 | 표 날짜가 구축 시작 주 |
 | 4 | Claude Code 버전 | `claude --version` | 2.1.332 이상. 업데이트는 모든 CLI 세션을 닫고 `--allow-scripts`로(§7 첫 줄) |
 | 5 | Codex 버전 · 샌드박스 | `codex --version` · Orca Codex 인수 | 0.171.0 이상 · 인수 `-c windows.sandbox=unelevated`(npm 업데이트 뒤 다시 적용) |
+| 5-1 | Codex Security 플러그인 | `$null | codex plugin list`(PowerShell)에서 `codex-security@openai-curated-remote` | `installed` · 0.1.33 이상(없으면 `codex plugin add codex-security@openai-curated-remote`) — 보안 판정 역할(security-triage)의 `triage-finding` |
 | 6 | 모델 4종 실제 응답 | `claude -p --model claude-opus-5-5 --output-format json "ping"` · `--model claude-fable-5-2` · `codex exec -m gpt-6.2-sol --sandbox read-only "ping"` · `-m gpt-6.2-astra` | 응답 모델 이름이 같고 경고 없음(‘Model metadata not found’면 중단) |
 | 7 | 에이전트 권한 | Settings → Agents → Agent Permissions | Claude 전체 액세스 · Codex ‘대신 승인’. **리뷰어만** 읽기 전용 터미널로 띄움(coordinator §4). 권한 감사관 · QA는 `e2e/` 시험 코드를 쓰고 커밋하므로 쓰기 가능 Codex(기준 파일 `perm-matrix.json`은 고치지 않음) |
 | 8 | 저장소 설정 스크립트 | Orca → DBModeler 저장소 설정 | 설정 `scripts/worktree-env.ps1 -Seed -TestAccounts` · 아카이브 `worktree-env.ps1 -Drop` · 설정 완료 뒤 에이전트 시작 · 기준 `origin/main` |
@@ -49,6 +50,7 @@
 | 10 | main 상태 | `git status --short` · `git log origin/main -1` | **완전히 깨끗함** · 로컬 = origin. `trace:test`는 추적되지 않는 파일도 거부하므로 사람 개인 파일(예: 목업 zip · 루트 `model.html`)은 저장소 밖으로 옮기거나 `.git/info/exclude`(커밋되지 않는 로컬 제외 목록)에 적는다 |
 | 11 | 목업 기준 스크린샷 · 상태 목록 | main에서 `node scripts/mockup-baseline.mjs --shots` | `e2e/baseline/mockups/*.png`(저장소 제외 — 조정자가 지시서에 절대 경로) · `screen-manifest.json` 갱신(추적 입력이라 **다음 줄보다 먼저**) |
 | 12 | 기본 검사 | main에서 `npm ci` → `npm run build` → `npm test` → `npm run trace:extract` → (바뀐 파일 커밋 · push) → `npm run trace:check -- --phase P1 --gate start` | 모두 통과 |
+| 12-1 | 저장소 스킬 · 브라우저 도구 | `npx playwright-cli --version` · `.claude/skills` · `.agents/skills`에 `tdd-workflow` · `playwright-cli` | 0.1.25 · 두 폴더에 같은 내용(playwright-cli를 올리면 `npx playwright-cli install --skills` · `--skills=agents`로 다시 만들고 커밋) |
 | 13 | 사용량 | Orca 사용량 표시 | 80% 미만(넘으면 새 배정 중지) |
 
 ## 3. 실행할 때마다

@@ -8,6 +8,7 @@
 - 금지: `docs/ux/mockups`(UX 담당 전용) · `packages/*` · `apps/api` · `docs/*`
 
 ## 하는 일
+0. **TDD**: 제품 코드 변경은 스킬 `tdd-workflow`(‘NeoDB 적용 규칙’)로 — 실패하는 시험을 먼저 실행해 RED 확인 → 최소 구현 → 같은 시험 GREEN → 리팩터링 → **바꾼 파일 줄 커버리지 80%**(`npx vitest run --coverage --coverage.include=<바꾼 파일>`) → 완료 보고에 ‘TDD 증거’ 절(실행 명령 · RED/GREEN 출력 발췌 · 커버리지). 화면 컴포넌트는 E2E 사례 목록으로 대신할 수 있다(보고에 적음).
 1. 지시서의 목업 파일 · 상태(예: `approvals.html?doc=REQ-2026-0016`)와 `docs/ux/mockups/assets/app.js`의 해당 동작을 읽는다. 디자인 기준: `docs/ux/01-design-guide.md` · `styleguide.html`.
 2. 목업 기준 스크린샷: 지시서의 **절대 경로**(`D:\project\DBModeler\e2e\baseline\mockups\…` — 저장소 제외 파일이라 worktree에는 없다). 없으면 직접 만들지 말고 조정자에게. 목록: `docs/impl/screen-manifest.json`.
 3. API는 `packages/api-client`로만 부른다(계약 밖 엔드포인트를 만들지 않는다).

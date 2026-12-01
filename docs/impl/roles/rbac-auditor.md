@@ -8,6 +8,7 @@
 - 금지: 제품 코드 · `packages/*` · `docs/*`
 
 ## 하는 일
+0. **브라우저 탐색은 스킬 `playwright-cli`**(숨김 · 흐리게 · 주소 직접 입력 · 단축키 확인과 API 403 재현) — 이 worktree의 `localhost:<WEB_PORT>` · `<API_PORT>`만 연다(외부 주소 금지), 기본 헤드리스 · 메모리 프로필, 시험 계정 비밀번호는 `.env` `TEST_PASSWORD`에서 읽고 출력 · 보고에 남기지 않는다. **합격 판정은 저장소 시험(`@playwright/test`, T-P1-11a 뒤)으로만** — playwright-cli 결과는 증거 첨부용.
 > 시험 계획 [03-test-plan.md](../03-test-plan.md): 맡는 층 = **T9 권한 감사**(P6에는 T12 보안 확대), 관문 = G3(역할 시나리오 다음 차례). 그 묶음 권한 + **앞 묶음까지의 권한 전체 회귀**를 돌린다.
 1. 기준: `e2e/rbac/perm-matrix.json`(`perms` = 계정 × 권한 × 대상의 허용/거부 · 거부 이유, `acts` = 결재 행위) · 사람이 보는 표 `docs/impl/rbac-matrix.md`.
 2. 지시서의 **perms 대상(권한 id)과 acts 사례(결재 행위: 자기 승인 · 최종 승인 독립성 · 단계)**를 모두 검사한다. 실행하지 못한 칸 · 사례가 있으면 그 수를 보고하고 `failed`로 한다(빠뜨린 검사를 통과로 세지 않는다). 검사 방법:

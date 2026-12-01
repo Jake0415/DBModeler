@@ -56,7 +56,7 @@
 | F-050 | FB-11 이름 · 부서 수정 승인 | 결정 D-004(F11-06) | 높음 | settings.html 수정 요청 승인 | 프로필 변경과 요청 완료를 한 트랜잭션으로 저장 — 목업은 이중 실패 때 경고만 | 구현(apps/api 사용자 · 요청) | 열림 |
 | F-051 | FB-4 행 안 용어 고르기 | 결정 D-005(F4-05) | 높음 | standardize.html · model.html 표준 맞추기 반영 | 다시 연결 행의 도메인 · 타입도 동료 편집 검사(WR-01) · was에 포함 — 서버 리비전 대조 | 구현(apps/web · apps/api 모델 저장) | 열림 |
 | F-052 | FB-4 행 안 용어 고르기 | 결정 D-005(F4-05-N2) | 높음 | model.html 표준 맞추기 반영 | PK를 다른 도메인 용어로 다시 연결하면 자식 FK 타입 · 도메인을 함께 맞춤(기존 용어 적용 전파와 같게) | 구현(apps/web) | 열림 |
-| F-053 | 의존성 보안 | T-P0-04 npm audit | 중간 | package-lock(drizzle-kit → @esbuild-kit/*) | npm audit 보통 4건 — 개발 도구 drizzle-kit의 구형 esbuild-kit. drizzle-kit 새 판(1.0) 때 다시 확인, 운영 묶음에는 들어가지 않음 | 계약(infra) · 분기 갱신(01 §14.1 규칙 4) | 열림 |
+| F-053 | 의존성 보안 | T-P0-04 npm audit | 중간 | package-lock(drizzle-kit → @esbuild-kit/*) | npm audit 보통 4건 — 개발 도구 drizzle-kit의 구형 esbuild-kit. drizzle-kit 새 판(1.0) 때 다시 확인, 운영 묶음에는 들어가지 않음 | 계약(infra) · 분기 갱신(01 §14.1 규칙 4) | 판정 not_actionable(2026-12-02 보안 판정 triage-finding 시험: esbuild 0.18.20 개발 서버를 저장소 경로가 띄우지 않음 · 운영 묶음 밖) — drizzle-kit 갱신 때 재확인 |
 | F-054 | 백엔드 구성 검토 | 2026-12-02 검토 중간 | 중간 | packages/db migrate · seed 스크립트, db/src/index.ts | migrate · seed가 `.env`를 읽지 않아 worktree에서 직접 실행하면 main DB에 적용 — seed:test처럼 `--env-file-if-exists`, 운영에서 DATABASE_URL 없으면 실패(기본 주소 제거) | T-P1-17(같은 파일) | 열림 |
 | F-055 | 백엔드 구성 검토 | 2026-12-02 검토 중간 | 중간 | apps/api auth.controller · session.service | 비밀번호 변경 → 세션 회수 → 새 세션 → 감사를 한 트랜잭션으로, `sess_rev` · 로그인 실패 횟수는 원자적 증가(`= x + 1` 한 문장) | T-P1-04 지시서에 포함 | 열림 |
 | F-056 | 백엔드 구성 검토 | 2026-12-02 검토 중간 | 중간 | apps/api app.module · auth.controller | 설계 01 §3 모듈 틀(iam · audit NestJS 모듈 · 폴더 규칙)을 T-P1-05 · 06 착수 전에 정함(두 작업이 같은 파일 충돌) | T-P1-02(API 계약 규칙)에 포함 | 열림 |

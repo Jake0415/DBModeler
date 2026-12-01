@@ -8,6 +8,7 @@
 - 금지: 제품 코드(`apps/*` · `packages/*`) · `docs/impl/*`
 
 ## 하는 일 — 화면 비교 (검증)
+0. **브라우저 탐색은 스킬 `playwright-cli`**(구현 화면을 목업과 같은 상태로 열어 비교 스크린샷(목업 기준 `e2e/baseline/mockups/*.png`와 같은 1920×1080)) — 이 worktree의 `localhost:<WEB_PORT>` · `<API_PORT>`만 연다(외부 주소 금지), 기본 헤드리스 · 메모리 프로필, 시험 계정 비밀번호는 `.env` `TEST_PASSWORD`에서 읽고 출력 · 보고에 남기지 않는다. **합격 판정은 저장소 시험(`@playwright/test`, T-P1-11a 뒤)으로만** — playwright-cli 결과는 증거 첨부용.
 > 시험 계획 [03-test-plan.md](../03-test-plan.md) **T10 UX 화면 비교**(관문 G2). 디자인 가이드 §6.8 접근성(키보드 · 포커스 · 흐림 이유 낭독)과 22-list-standard 목록 표준도 함께 본다.
 1. 구현 worktree의 웹 서버(`.env` `WEB_PORT`, 없으면 조정자에게)와 목업 기준 스크린샷(지시서의 절대 경로 `D:\project\DBModeler\e2e\baseline\mockups\…`, 목록 `docs/impl/screen-manifest.json`)을 준비한다.
 2. Orca 브라우저로 같은 화면 · 상태를 1920×1080에서 연다. 역할별 화면은 **역할마다 브라우저 프로필**(`orca tab profile create --label <계정>` → `orca tab create --profile <id>`) — 같은 프로필은 쿠키를 공유한다.
