@@ -365,7 +365,7 @@ window.pageInit = function () {
   const commonCode = d => d && d.k === 'code' && d.src === '공통';
   const editable = d => d.src === '기관' && d.ver > 0 && !d.pending && d.st !== '삭제 보관' && KEDIT.includes(kindKey(d));
   function editRowOf(d) { const k = kindKey(d), orig = {}; (EDIT_FIELDS[k] || []).forEach(l => { orig[l] = curVal(d, l); });
-    const r = { rid: nid(), id: d.id, k, oname: d.name, use: d.use || 0, orig, cur: Object.assign({}, orig) };
+    const r = { rid: nid(), id: d.id, k, oname: d.name, use: usageOf(d).n, orig, cur: Object.assign({}, orig) };
     if (k === 'code') Object.assign(r, { vals: valRows(d.vals), dom: d.dom || '', abbr: d.abbr || '', sys: d.sys || '', ctype: d.ctype || '자체' });
     return r; }
   const vsync = r => { if (r.orig) r.cur['코드값'] = JSON.stringify(normVals(r.vals)); };   // an edit row's value list is compared as normalized JSON
@@ -488,7 +488,7 @@ window.pageInit = function () {
     const on = isBk(); $('bk-banner').hidden = !on; if (!on) return;
     const B = S.bk, nN = KINDS.reduce((n, k) => n + B.rows[k].filter(r => r.bkey).length, 0), nE = B.edit.filter(r => r.bkey).length;
     $('bk-t').innerHTML = (B.keys.length ? `<b>바구니 ${B.keys.length}건을 표로 열었습니다</b> — 고친 뒤 [바구니에 반영]` : '<b>바구니가 비어 있습니다</b> — 표에 새로 쓴 뒤 [바구니에 반영]하면 담깁니다')
-      + (B.skip ? ` · 표에 보이지 않는 ${B.skip}건(미사용 · 삭제 · 자동 연쇄 용어 변경 등)은 그대로 둡니다` : '');
+      + (B.skip ? ` · 표에 보이지 않는 ${B.skip}건(사용 중지 · 삭제 · 자동 연쇄 용어 변경 등)은 그대로 둡니다` : '');
     document.querySelectorAll('#bview button').forEach(b => { const on2 = b.dataset.v === B.view; b.classList.toggle('on', on2); b.setAttribute('aria-pressed', on2); b.textContent = (b.dataset.v === 'new' ? '추가 항목 ' + nN : '변경 항목 ' + nE); });
   }
   function render() {
@@ -943,7 +943,7 @@ window.pageInit = function () {
     const ALL = getDict().filter(d => hit(d) && (editable(d) || (commonCode(d) && (kk === 'code' || q)))), CAPP = 50, L = ALL.slice(0, CAPP);
     liveCount(`${ALL.length}건${ALL.length > CAPP ? `, 앞 ${CAPP}건 표시` : ''}`);
     $('eres').innerHTML = (L.length ? L.map(d => { const ro = !editable(d), added = E().some(r => r.id === d.id); if (added) picked.delete(d.id);
-      return `<tr><td class="ck"><input type="checkbox" data-pick="${d.id}" aria-label="${esc(d.name)} 선택"${added || picked.has(d.id) ? ' checked' : ''}${added || RO || ro ? ' disabled' : ''}></td><td class="mono">${d.id}</td><td>${KN[kindKey(d)]}</td><td>${esc(d.name)}</td><td class="mono">${esc(d.abbr || '')}</td><td class="num">${d.use || 0}</td><td>${ro ? `${tag('end', '조회 전용')} <span class="caption muted">${COMMON_RO}</span>` : added ? tag('mine', '추가됨') : d.st !== '사용' ? tag('end', d.st) : ''}</td></tr>`; }).join('')
+      return `<tr><td class="ck"><input type="checkbox" data-pick="${d.id}" aria-label="${esc(d.name)} 선택"${added || picked.has(d.id) ? ' checked' : ''}${added || RO || ro ? ' disabled' : ''}></td><td class="mono">${d.id}</td><td>${KN[kindKey(d)]}</td><td>${esc(d.name)}</td><td class="mono">${esc(d.abbr || '')}</td><td class="num">${usageOf(d).n}</td><td>${ro ? `${tag('end', '조회 전용')} <span class="caption muted">${COMMON_RO}</span>` : added ? tag('mine', '추가됨') : d.st !== '사용' ? tag('end', d.st) : ''}</td></tr>`; }).join('')
       : `<tr class="er none"><td colspan="7">${q || kk ? '필터에 맞는' : ''} 고칠 수 있는 항목이 없습니다 (신청 중 · 공통 · 삭제 보관 제외)</td></tr>`)
       + (ALL.length > CAPP ? `<tr class="er-more"><td colspan="7" class="caption u-warning u-tc">${ALL.length.toLocaleString()}건 중 앞 ${CAPP}건만 보여 줍니다 — 이름 · 약어를 더 입력하거나 종류로 좁히세요</td></tr>` : '');
     pickBtn();

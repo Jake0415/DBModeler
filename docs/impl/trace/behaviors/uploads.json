@@ -217,7 +217,7 @@
       "id": "BH-uploads-022",
       "where": "상세 패널",
       "trigger": "신청한 묶음 선택",
-      "expected": "‘신청한 내용’ — ‘신규 n · 변경 n · 후보 n · 미사용 n — 보류 n · 제외 n’",
+      "expected": "‘신청한 내용’ — ‘신규 n · 변경 n · 후보 n · 사용 중지 n — 보류 n · 제외 n’",
       "roles": "전체",
       "refs": [],
       "states": ["uploads.html?b=UP-2026-0007"],

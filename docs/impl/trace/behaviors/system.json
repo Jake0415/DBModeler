@@ -1061,6 +1061,37 @@
         "system.html?system=RQMS&as=kim"
       ],
       "verify": "e2e"
+    },
+    {
+      "id": "BH-system-076",
+      "where": "업무 영역 표",
+      "trigger": "시스템 홈을 열 때",
+      "expected": "‘상태’ 열이 작성 상태와 결재 상태를 한 배지로: 작업 전 · 작업 중 · 작업 완료 · 결재 전 · 검토 중({단계}) · 확정 v{n}, 검토 중이면 문서 번호, 아래에 ‘시작 {월-일} · 완료 {월-일}’",
+      "roles": "전체",
+      "refs": [
+        "model.view",
+        "FB-3"
+      ],
+      "states": [
+        "system.html?system=RQMS"
+      ],
+      "verify": "e2e"
+    },
+    {
+      "id": "BH-system-077",
+      "where": "업무 영역 표",
+      "trigger": "작성 상태 칩(전체 · 작업 전 · 작업 중 · 작업 완료 · 결재 전 · 검토 중 · 확정) 클릭 · 주소 ?ws=",
+      "expected": "그 상태의 영역만 보이고 칩 옆에 ‘{n}개’. ?ws=todo|doing|done|review|confirmed 로 열면 그 칩이 켜진 채",
+      "roles": "전체",
+      "refs": [
+        "model.view",
+        "FB-3"
+      ],
+      "states": [
+        "system.html?system=RQMS",
+        "system.html?system=RQMS&ws=review"
+      ],
+      "verify": "e2e"
     }
   ]
 }

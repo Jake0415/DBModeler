@@ -159,6 +159,7 @@ window.pageInit = function () {
       const key = `${e.n}.${a.orig || a.n}`, base = { key, e: e.id, ent: e.n, a: a.orig || a.n, now: a.n, cur: a.p, curT: typeStr(a), pk: a.pk };   /* R2-12: stored t = type name only */
       if (a.s === 'ok' || a.s === 'req') { const rp = attrRuleProblems(a).filter(p => p.lvl === 'block');   /* 31 · Codex-1: a stored 'ok' is judged again by the policy (검수 기준) */
         if (rp.length) { rows.push(Object.assign(base, { st: 'rule', rp, dx: ['P-RULE', rp[0].msg] })); return; } }
+      if (a.s === 'ok' && goneTerms().has(a.n)) { const gt = getDict().find(x => x.k === 'term' && x.name === a.n && x.st === '삭제 보관') || {}; rows.push(Object.assign(base, { st: 'comb', pr: { term: a.n, phys: gt.abbr && gt.abbr !== '—' ? gt.abbr : a.p, dom: gt.dom || domFor(a.n) || '' }, gone: 1, dx: ['T-GONE', `표준 연결 끊김 — 사전에서 삭제된 용어 ‘${a.n}’(재검토) · 다른 용어로 다시 연결하거나 예외로`] })); return; }   // FB-4
       if (a.s === 'ok') { rows.push(Object.assign(base, { st: 'ok', dx: ['OK', '표준'] })); return; }
       if (a.s === 'ex') { rows.push(Object.assign(base, { st: 'ex', why: a.exReason, dx: ['X-EX', '예외 — 사유 기록'] })); return; }
       if (a.s === 'na') { rows.push(Object.assign(base, { st: 'na', why: a.naReason, dx: ['X-NA', '비대상'] })); return; }
@@ -183,7 +184,7 @@ window.pageInit = function () {
   // 02-flow-plan · F-06: ONE status judgement — each row's state comes from app.js stdJudge (the same function as the progress band · flowCounts); this screen keeps
   // its own detail (진단 문구 · 제안값 · 대기 문서). Rows pair by key (+ table-name row); a row only the shared judgement makes (an entity term row) is added from it, in its order
   if (typeof window.stdJudge === 'function') { try { const J = window.stdJudge(model, PROPOSAL), K = r => (r.entRow ? 'E|' : 'A|') + r.key, own = new Map(rows.map(r => [K(r), r]));
-    const DXT = { 'T-DONE': '승인 완료 — 모델에 반영하면 표준', 'T-HAVE': '사전에 있음', 'T-ENDED': '신청이 반려 · 회수됨 — 다시 맞추기', 'X-NA-RULE': '비대상 규칙 일치 — 표준 대상에서 뺌', 'T-WAIT': '용어 신청 진행 중', 'E-NAME': '테이블명 미정 — 엔터티 용어 신청', 'T-COMB': '단어 조합 가능 — 용어 신청', 'OK': '표준' };
+    const DXT = { 'T-GONE': '표준 연결 끊김 — 삭제된 용어(재검토)', 'T-DONE': '승인 완료 — 모델에 반영하면 표준', 'T-HAVE': '사전에 있음', 'T-ENDED': '신청이 반려 · 회수됨 — 다시 맞추기', 'X-NA-RULE': '비대상 규칙 일치 — 표준 대상에서 뺌', 'T-WAIT': '용어 신청 진행 중', 'E-NAME': '테이블명 미정 — 엔터티 용어 신청', 'T-COMB': '단어 조합 가능 — 용어 신청', 'OK': '표준' };
     const out = J.map(j => { const r = own.get(K(j)); if (r) { own.delete(K(j)); if (r.st !== j.st) { r.stOwn = r.st; r.st = j.st; if (!r.dx || r.dx[0] !== j.code) r.dx = [j.code, DXT[j.code] || j.code]; }
         if (j.entRow && j.code === 'T-HAVE') { const hv = dict.find(x => ['term', 'entity'].includes(x.k) && x.name === ((r.pr && r.pr.term) || r.ent) && x.ver > 0 && x.st === '사용'); if (hv) { r.have = hv; r.pr = Object.assign({}, r.pr, { phys: hv.abbr }); r.dx = ['T-HAVE', `사전에 있음 ${hv.id}`]; } }   // an entity term the dictionary has: its abbreviation becomes the table name
         r.code = j.code; return r; }
@@ -430,6 +431,7 @@ window.pageInit = function () {
     let docId = null;
     if (s.req.length) {
       const seenT = new Map(); s.req.forEach(([r]) => { const k = r.pr.term + '|' + r.pr.phys; const at = `${r.ent}.${r.a}`; if (seenT.has(k)) seenT.get(k).from += ` · ${at}`; else seenT.set(k, { k: 'term', name: r.pr.term, abbr: r.pr.phys, dom: r.pr.dom, act: '추가', from: `${LK.model.name} v${VER} · ${at}` }); });
+      { const empty = [...seenT.values()].filter(i => !String(i.name || '').trim() || !String(i.abbr || '').trim() || !String(i.dom || '').trim()); if (empty.length) { $('mo-apply').classList.remove('open'); toast(`이름 · 약어 · 도메인이 빈 용어 신청 ${empty.length}건이 있어 올리지 않았습니다 — 그 행은 제안값을 채우거나 예외로 두세요`, 'danger'); return; } }   // F4-05: 빈 신청은 저장 전에 막음
       const items = [...seenT.values()];   // U-13: the same term (name + abbreviation) once — its places joined
       const res = createDoc({ type: 'dict', kind: 'std', area: AREA, ver: VER, title: `표준 맞추기 용어 신청 ${items.length}건 (${LK.model.name})`, n: items.length, reason: $('ap-why').value.trim(), cc: [], items, key: `std:${AREA}:v${VER}:${items.map(i => i.name).join(',')}` });
       if (res.conflict) { $('mo-apply').classList.remove('open'); toast(`이미 진행 중인 신청과 겹칩니다 — ${esc(res.conflict.join(', '))}. 그 행은 선택에서 빼고 다시 적용하세요`, 'danger'); return; }

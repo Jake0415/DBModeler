@@ -2139,6 +2139,51 @@
       "refs": ["users", "appr.biz"],
       "states": ["settings.html?as=lee"],
       "verify": "e2e"
+    },
+    {
+      "id": "BH-settings-156",
+      "where": "사용자 상세",
+      "trigger": "이름 · 부서 수정 요청이 있는 사용자를 Admin으로 열 때",
+      "expected": "‘이름 · 부서 수정 요청 — {바뀌는 것} · {시각} · 사유’ 배너와 [거절] [승인]. 본인 요청이면 버튼 대신 ‘본인 요청은 다른 Admin이 처리합니다’",
+      "roles": "users(Admin)",
+      "refs": [
+        "users",
+        "FB-11"
+      ],
+      "states": [
+        "settings.html?as=lee&user=park"
+      ],
+      "verify": "e2e"
+    },
+    {
+      "id": "BH-settings-157",
+      "where": "사용자 상세",
+      "trigger": "[승인] → 확인 창 [승인]",
+      "expected": "실행 직전 Admin 권한 · 요청 · 지금 값을 다시 확인. 요청 뒤 이름 · 부서가 이미 바뀌었으면 적용하지 않고 요청을 지우며 신청자에게 ‘적용 안 함’ 알림 · 감사. 아니면 이름 · 부서를 바꾸고 요청을 지움, 신청자 알림 ‘이름 · 부서 수정 승인’, 감사 ‘이름 · 부서 수정(본인 요청 승인)’. 결재 문서 · 감사의 예전 이름은 그대로",
+      "roles": "users(Admin)",
+      "refs": [
+        "users",
+        "FB-11"
+      ],
+      "states": [
+        "settings.html?as=lee&user=park"
+      ],
+      "verify": "e2e"
+    },
+    {
+      "id": "BH-settings-158",
+      "where": "사용자 상세",
+      "trigger": "[거절] → 사유 입력",
+      "expected": "요청을 지우고 신청자에게 ‘이름 · 부서 수정 요청 거절 — {바뀌는 것}’ 알림(사유), 감사 ‘이름 · 부서 수정 요청 거절’",
+      "roles": "users(Admin)",
+      "refs": [
+        "users",
+        "FB-11"
+      ],
+      "states": [
+        "settings.html?as=lee&user=park"
+      ],
+      "verify": "e2e"
     }
   ]
 }

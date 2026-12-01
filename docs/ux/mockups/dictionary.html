@@ -75,6 +75,7 @@
             <div class="frow"><span class="fl">상태</span><span class="fv"><button class="chip" data-st="신청 중">신청 중</button><button class="chip" data-st="내 신청 중">내 신청 중</button><button class="chip" data-st="보완 필요">보완 필요</button><button class="chip" data-st="미사용">사용 중지</button><button class="chip" data-st="안 씀">안 씀(모델에서)</button></span></div>
             <div class="frow"><label class="fl" for="dg">도메인 그룹</label><select class="input" id="dg"><option value="">전체</option></select></div>
             <div class="frow"><label class="fl" for="fscope">적용 범위</label><select class="input" id="fscope"><option value="">전체</option></select></div>
+            <div class="frow"><label class="fl" for="fcha">제정 차수</label><select class="input" id="fcha"><option value="">전체</option></select></div>   <!-- FB-6: n차에 제정된 항목 -->
             <div class="frow"><label class="fl" for="since">변경일</label><select class="input" id="since"><option value="">전체</option><option value="7">최근 7일</option><option value="30">최근 30일</option></select></div>
             <div class="frow"><label class="fl" for="flen">길이</label><select class="input" id="flen"><option value="">전체</option><option value="0-10">10 이하</option><option value="11-100">11~100</option><option value="101-99999">101 이상</option></select></div>
             <div class="frow"><label class="fl" for="fdom">도메인 연결</label><select class="input" id="fdom"><option value="">전체</option><option value="y">연결됨</option><option value="n">연결 없음·사전에 없음</option></select></div>
@@ -232,11 +233,14 @@ window.pageInit = function () {
   if (EMPTY) document.querySelector('.page-header').insertAdjacentHTML('afterend', `<div class="pad u-pb-0"><div class="banner info"><i data-ic=info></i><div class="grow"><b>기관 사전이 비어 있습니다</b> — 설치 직후 상태(예시 · 저장 안 함). 공통표준 ${getCommonVer().ver} 전체 ${I.length.toLocaleString()}건(단어 · 용어 · 도메인 · 행정표준코드)은 바로 검색해 쓸 수 있습니다. 기관 단어·용어는 엑셀 초기 적재나 등록 신청으로 시작하세요.</div><a class="btn sm primary" href="excel-import.html?mode=init">엑셀로 초기 적재</a><a class="btn sm" href="dictionary.html">실제 사전으로</a></div></div>`);   // v6: items come from the shared state layer (approvals update versions/pending) — the literal below is only the old seed
   $('dg').insertAdjacentHTML('beforeend', getGroups().groups.map(g => `<option>${ex(g.name)}</option>`).join(''));   // groups come from the group store (domain-groups.html)
   // decision Q3: '기관 공통' items + the items of one system
+  /* FB-6: 제정 차수 — 공통은 원본의 ‘n차’, 기관은 공표 차수(숫자). ‘(폐기)’ 등 숫자가 없으면 거르지 않음 */
+  const chaN = it => { const m = String(it.cha == null ? '' : it.cha).match(/^(\d+)/); return m ? +m[1] : 0; };
+  { const ns = [...new Set(getDict().map(chaN).filter(Boolean))].sort((a, b) => a - b); $('fcha').insertAdjacentHTML('beforeend', ns.map(k => `<option value="${k}">${k}차에 제정</option>`).join('')); }
   $('fscope').insertAdjacentHTML('beforeend', SYSLIST.map(s => `<option value="${ex(s.code)}">${ex(s.name)} 전용 + 기관 공통</option>`).join('') + '<option value="only-sys">시스템 전용만</option>');
   $('rq-scope').innerHTML = SCOPES().map(([v, t]) => `<option value="${v}">${t}</option>`).join('');
   const scopeOk = it => { const f = $('fscope').value; if (!f) return true; const s = it.k === 'code' ? (it.scope === '시스템' ? it.sys : '공통') : (it.scope || '공통'); return f === 'only-sys' ? s !== '공통' : (s === '공통' || s === f); };
   const pub = getPub();
-  $('dictver').textContent = `공통표준 ${getCommonVer().ver} · 기관 사전 제정 ${pub.cha}차 (${pub.at.slice(5, 10).replace('-', '/')} 공표)`;   // usability E1: one source for the edition
+  $('dictver').textContent = `공통표준 ${commonVerLabel(getCommonVer())} · 기관 사전 제정 ${pub.cha}차 (${pub.at.slice(5, 10).replace('-', '/')} 공표)`;   // usability E1: one source for the edition
   // Korean initial-consonant search
   const CHO = 'ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ';
   const cho = s => [...s].map(c => { const n = c.charCodeAt(0) - 0xac00; return n >= 0 && n < 11172 ? CHO[Math.floor(n / 588)] : c; }).join('');
@@ -273,14 +277,14 @@ window.pageInit = function () {
   const picked = new Set();
   // empty search with no condition = 'recent changes'; the source chips and 원본 폐기 포함 are conditions too (공통 only used to show 0 rows)
   const TODAY = new Date(window.MOCK_TODAY || new Date()); TODAY.setHours(23, 59, 59);   // the mockup's today (app.js) — was a fixed 2026-11-18
-  const isRecent = () => !$('q').value.trim() && !showAll && !kind && srcs.size === 2 && !stFilter && !$('fdisc').checked && !['dg', 'since', 'flen', 'fdom', 'fscope'].some(id => $(id).value);
+  const isRecent = () => !$('q').value.trim() && !showAll && !kind && srcs.size === 2 && !stFilter && !$('fdisc').checked && !['dg', 'since', 'flen', 'fdom', 'fscope', 'fcha'].some(id => $(id).value);
   const lenOf = it => { const m = String(it.dom || '').match(/(\d+)/); return m ? +m[1] : null; };
   function list() {
-    const qs = $('q').value.trim(), dg = $('dg').value, since = +$('since').value, flen = $('flen').value, fdom = $('fdom').value, disc = $('fdisc').checked;
+    const qs = $('q').value.trim(), dg = $('dg').value, since = +$('since').value, flen = $('flen').value, fdom = $('fdom').value, disc = $('fdisc').checked, fcha = +$('fcha').value || 0;
     const kd = knownDomains();
     let L = I.map(it => ({ it, m: isShort(qs) ? (it.name.startsWith(qs) || it.abbr.toUpperCase().startsWith(qs.toUpperCase()) ? { t: it.name.startsWith(qs) ? '' : '약어' } : null) : match(it, qs) }))
       .filter(x => x.m && (!kind || x.it.k === kind) && srcs.has(x.it.src) && (!stFilter || (stFilter === '신청 중' ? (x.it.st === '신청 중' || x.it.pending) : stFilter === '내 신청 중' ? myPend(x.it) : stFilter === '안 씀' ? (x.it.st === '사용' && usageOf(x.it).n === 0) : x.it.st === stFilter))   /* FB-5: 유효인데 모델에서 안 씀 */ && (!dg || x.it.dg === dg) && (!since || (TODAY - new Date(x.it.dt)) / 864e5 <= since)
-        && (!flen || (lenOf(x.it) != null && lenOf(x.it) >= +flen.split('-')[0] && lenOf(x.it) <= +flen.split('-')[1])) && (!fdom || (x.it.k === 'term' && (fdom === 'y' ? kd.has(x.it.dom) : !kd.has(x.it.dom)))) && (disc || !x.it.disc) && scopeOk(x.it) && (x.it.st !== '삭제 보관' || stFilter === '삭제 보관' || qs));
+        && (!flen || (lenOf(x.it) != null && lenOf(x.it) >= +flen.split('-')[0] && lenOf(x.it) <= +flen.split('-')[1])) && (!fdom || (x.it.k === 'term' && (fdom === 'y' ? kd.has(x.it.dom) : !kd.has(x.it.dom)))) && (disc || !x.it.disc) && scopeOk(x.it) && (!fcha || chaN(x.it) === fcha) && (x.it.st !== '삭제 보관' || stFilter === '삭제 보관' || qs));
     if (isRecent()) L = L.filter(x => x.it.src === '기관').sort((a, b) => b.it.dt.localeCompare(a.it.dt)).slice(0, 8);   // empty search = recent changes
     // forbidden-word hits go to the top with the standard to use instead
     // then exact name/abbr → prefix → contains (same rank: shorter name first), so the wanted item never falls behind the 500-row cap
@@ -296,12 +300,12 @@ window.pageInit = function () {
     const kc = { '': I.length, word: 0, term: 0, domain: 0, code: 0 }; I.forEach(i => kc[i.k]++);
     $('kind-chips').innerHTML = [['', '전체'], ['word', '단어'], ['term', '용어'], ['domain', '도메인'], ['code', '코드']].map(([k, l]) => `<button class="${kind === k ? 'on' : ''}" data-kind="${k}" aria-pressed="${kind === k}">${l} <span class="num muted">${kc[k]}</span></button>`).join('');
     // applied conditions: count on the filter button + removable chips in the result line
-    const LBL = { dg: '도메인그룹', since: '변경일', flen: '길이', fdom: '도메인 연결', fscope: '적용 범위' };
+    const LBL = { dg: '도메인그룹', since: '변경일', flen: '길이', fdom: '도메인 연결', fscope: '적용 범위', fcha: '제정 차수' };
     const act = [];
     if (qs) act.push(['q', '검색: ' + qs.replace(/[<>&"]/g, '')]);   // L-1 · L-4: the search term is an applied filter chip too
     if (srcs.size < 2) act.push(['src', '출처: ' + [...srcs][0]]);
-    if (stFilter) act.push(['st', '상태: ' + stFilter]);
-    ['dg', 'since', 'flen', 'fdom', 'fscope'].forEach(id => { const el = $(id); if (el.value) act.push([id, LBL[id] + ': ' + el.options[el.selectedIndex].text]); });
+    if (stFilter) act.push(['st', '상태: ' + (stFilter === '안 씀' ? '안 씀(모델에서)' : stLabel(stFilter))]);
+    ['dg', 'since', 'flen', 'fdom', 'fscope', 'fcha'].forEach(id => { const el = $(id); if (el.value) act.push([id, LBL[id] + ': ' + el.options[el.selectedIndex].text]); });
     if ($('fdisc').checked) act.push(['fdisc', '원본 폐기 포함']);
     const fnN = act.filter(a => a[0] !== 'q').length; $('f-n').hidden = !fnN; $('f-n').textContent = fnN;
     const chipsHtml = act.length ? `<span class="fchips">${act.map(([k, l]) => `<button class="fchip" data-clear="${k}" aria-label="${ex(l)} 필터 지우기">${ex(l)}<i data-ic=x data-s=12></i></button>`).join('')}<button class="btn ghost sm" data-clear="all">모두 지우기</button></span>` : '';
@@ -329,21 +333,21 @@ window.pageInit = function () {
     const ca = $('ck-all'); ca.checked = vis.length > 0 && vis.every(x => picked.has(x.id)); ca.indeterminate = !ca.checked && vis.some(x => picked.has(x.id)); ca.disabled = !vis.length;
     // all drawn rows picked but the filter matches more → offer the whole filtered set as a separate action
     const more = $('bk-allf'); if (more) { const rest = allP.filter(x => !picked.has(x.id)).length; more.hidden = !(ca.checked && rest > 0); more.textContent = `필터에 맞는 전체 ${allP.length.toLocaleString()}건 고르기`; }
-    const inUse = [...picked].map(id => I.find(x => x.id === id)).filter(x => x && usageOf(x).n > 0);
-    $('bk-del').disabled = !can('dict.request') || (inUse.length === picked.size && picked.size > 0); $('bk-del').title = inUse.length ? `모델에서 쓰는 ${inUse.length}건은 삭제할 수 없어 빠집니다(미사용을 쓰세요)` : '';
+    const inUse = [...picked].map(id => I.find(x => x.id === id)).filter(x => x && delBlock(x));   // FB-4: 용어는 막지 않음 · 단어 · 도메인 · 코드는 참조가 있으면 빠짐
+    $('bk-del').disabled = !can('dict.request') || (inUse.length === picked.size && picked.size > 0); $('bk-del').title = inUse.length ? `참조가 남은 단어 · 도메인 · 코드 ${inUse.length}건은 삭제할 수 없어 빠집니다(사용 중지를 쓰세요)` : '';
   }
   // DX-20: the search conditions live in the URL — reload, back and a shared link reopen the same list
-  function condState() { const o = {}; const qs = $('q').value.trim(); if (qs) o.q = qs; if (kind) o.kind = kind; if (srcs.size < 2) o.src = [...srcs][0]; if (stFilter) o.st = stFilter; ['dg', 'since', 'flen', 'fdom', 'fscope'].forEach(id => { if ($(id).value) o[id] = $(id).value; }); if ($('fdisc').checked) o.disc = '1'; if (showAll) o.all = '1'; return o; }
+  function condState() { const o = {}; const qs = $('q').value.trim(); if (qs) o.q = qs; if (kind) o.kind = kind; if (srcs.size < 2) o.src = [...srcs][0]; if (stFilter) o.st = stFilter; ['dg', 'since', 'flen', 'fdom', 'fscope', 'fcha'].forEach(id => { if ($(id).value) o[id] = $(id).value; }); if ($('fdisc').checked) o.disc = '1'; if (showAll) o.all = '1'; return o; }
   // L-3: only the keys this list owns are rewritten — review-mode (as · audit), way-back (ret) and other keys stay in the address
-  const OWN = ['q', 'kind', 'src', 'st', 'dg', 'since', 'flen', 'fdom', 'fscope', 'disc', 'all', 'sel'];
+  const OWN = ['q', 'kind', 'src', 'st', 'dg', 'since', 'flen', 'fdom', 'fscope', 'fcha', 'disc', 'all', 'sel'];
   function syncUrl() { urlSync(OWN, Object.assign(condState(), { sel: sel || '' })); }
   function applyCond(o) { $('q').value = o.q || ''; kind = o.kind || ''; srcs = new Set(o.src ? [o.src] : ['공통', '기관']); document.querySelectorAll('[data-src]').forEach(x => x.classList.toggle('on', srcs.has(x.dataset.src)));
-    stFilter = o.st || ''; document.querySelectorAll('[data-st]').forEach(x => x.classList.toggle('on', x.dataset.st === stFilter)); ['dg', 'since', 'flen', 'fdom', 'fscope'].forEach(id => { $(id).value = o[id] || ''; }); $('fdisc').checked = o.disc === '1'; showAll = o.all === '1'; }
+    stFilter = o.st || ''; document.querySelectorAll('[data-st]').forEach(x => x.classList.toggle('on', x.dataset.st === stFilter)); ['dg', 'since', 'flen', 'fdom', 'fscope', 'fcha'].forEach(id => { $(id).value = o[id] || ''; }); $('fdisc').checked = o.disc === '1'; showAll = o.all === '1'; }
   // usage = attributes of saved working models that carry this item's name/abbr (mock index); otherwise the count is shown as a sample
   function usageHtml(it) {
-    const hits = []; Object.keys(getModels()).forEach(a => { const m = getModels()[a]; const md = modelOf(a, m.ver); md.E.forEach(e => e.a.forEach(x => { if (x.n === it.name || (it.abbr && x.p && x.p.split('_').includes(it.abbr)) || x.p === it.abbr) hits.push([a, m.name, e, x]); })); });
+    const hits = usageOf(it).hits;   // F5-03: 목록 ‘사용 여부’ · 삭제 판정과 같은 계산
     if (hits.length) return `<table class="tbl"><thead><tr><th>위치</th><th>컬럼</th></tr></thead><tbody>${hits.slice(0, 8).map(([a, n, e, x]) => `<tr><td class="wrap"><a href="model.html?area=${encodeURIComponent(a)}&focus=${encodeURIComponent(e.id)}">${ex(n)}</a> › ${ex(e.n)}</td><td class="mono">${ex(x.p)}</td></tr>`).join('')}</tbody></table>${hits.length > 8 ? `<div class="caption muted">… ${hits.length - 8}곳 더</div>` : ''}`;
-    return it.use ? `<div class="caption muted">사용처 ${it.use}곳(목업: 시드 숫자 — 작업 중인 모델에서는 찾지 못했습니다)</div>` : '<div class="caption muted">모델에서 쓰지 않습니다.</div>';
+    return '<div class="caption muted">저장된 작업 모델에서 쓰지 않습니다(안 씀).</div>';
   }
   // DX-13: related items with a re-review reason (word → terms using it · domain → terms · term → its words and domain · code → terms with its domain)
   function related(it) {
@@ -370,27 +374,27 @@ window.pageInit = function () {
   function detail() {
     const it = I.find(x => x.id === sel); const p = $('pn-detail'); if (!it) { p.innerHTML = ''; p.classList.remove('open'); return; }
     const common = it.src === '공통', REL = related(it);   // computed once per draw (count + table)
-    const hist = it.hist.length ? `<div class="tl">${it.hist.map(h => `<div class="ev"><div class="flex"><b>${ex(h.v)}</b><span class="badge">${ex(h.act)}</span><span class="grow"></span><span class="caption mono">${ex(h.at)}</span></div><div class="caption muted">${ex(h.by)}${h.doc !== '—' ? ` · <a href="approvals.html?doc=${encodeURIComponent(h.doc)}">${ex(h.doc)}</a>` : ''}${h.why ? ' · 사유: ' + ex(h.why) : ''}</div>${h.diff.length ? `<table class="tbl u-mt-4"><thead><tr><th>칸</th><th>이전</th><th>이후</th></tr></thead><tbody>${h.diff.map(d => `<tr><td>${ex(d[0])}</td><td><span class="old-v">${d[1] === '' ? '(빈 문자열)' : d[1] == null ? '(NULL)' : ex(d[1])}</span></td><td>${ex(d[2])}</td></tr>`).join('')}</tbody></table>` : ''}<button class="btn ghost sm" data-toast="${ex(it.name)}_${ex(h.v)}.xlsx — 그 버전의 값" data-toast-type="info">이 버전 엑셀</button></div>`).join('')}</div>` : '<div class="caption muted">이력이 없습니다.</div>';
-    p.innerHTML = `<div class="rp-head"><div class="t"><span class="badge ${common ? 'b-common' : 'b-org'}">${it.src}</span>${policyExempt(it) && itemRuleProblems(Object.assign({}, it, { k: it.kn === '엔터티 용어' ? 'term' : it.k })).some(p => p.lvl === 'block') ? `<span class="badge" title="${String(itemRuleProblems(Object.assign({}, it, { k: it.kn === '엔터티 용어' ? 'term' : it.k })).filter(p => p.lvl === 'block').map(p => p.msg).join(' / ')).replace(/["<>&]/g, '')}">기관 기준 예외</span>` : ''}<span class="badge">${it.kn}</span><span class="badge ${it.st === '사용' ? 'b-success' : it.st === '신청 중' ? 'b-info' : ''}">${it.st}</span><button class="iconbtn close u-w-28 u-h-28" data-close="pn-detail" aria-label="상세 닫기 — 항목은 그대로" title="상세 닫기 — 항목은 그대로"><i data-ic=x></i></button></div>
+    const hist = it.hist.length ? `<div class="tl">${it.hist.map(h => `<div class="ev"><div class="flex"><b>${ex(h.v)}</b><span class="badge">${ex(String(h.act).replace('미사용', '사용 중지'))}</span><span class="grow"></span><span class="caption mono">${ex(h.at)}</span></div><div class="caption muted">${ex(h.by)}${h.doc !== '—' ? ` · <a href="approvals.html?doc=${encodeURIComponent(h.doc)}">${ex(h.doc)}</a>` : ''}${h.why ? ' · 사유: ' + ex(h.why) : ''}</div>${h.diff.length ? `<table class="tbl u-mt-4"><thead><tr><th>칸</th><th>이전</th><th>이후</th></tr></thead><tbody>${h.diff.map(d => `<tr><td>${ex(d[0])}</td><td><span class="old-v">${d[1] === '' ? '(빈 문자열)' : d[1] == null ? '(NULL)' : ex(d[1])}</span></td><td>${ex(d[2])}</td></tr>`).join('')}</tbody></table>` : ''}<button class="btn ghost sm" data-toast="${ex(it.name)}_${ex(h.v)}.xlsx — 그 버전의 값" data-toast-type="info">이 버전 엑셀</button></div>`).join('')}</div>` : '<div class="caption muted">이력이 없습니다.</div>';
+    p.innerHTML = `<div class="rp-head"><div class="t"><span class="badge ${common ? 'b-common' : 'b-org'}">${it.src}</span>${policyExempt(it) && itemRuleProblems(Object.assign({}, it, { k: it.kn === '엔터티 용어' ? 'term' : it.k })).some(p => p.lvl === 'block') ? `<span class="badge" title="${String(itemRuleProblems(Object.assign({}, it, { k: it.kn === '엔터티 용어' ? 'term' : it.k })).filter(p => p.lvl === 'block').map(p => p.msg).join(' / ')).replace(/["<>&]/g, '')}">기관 기준 예외</span>` : ''}<span class="badge">${it.kn}</span><span class="badge ${it.st === '사용' ? 'b-success' : it.st === '신청 중' ? 'b-info' : ''}">${ex(stLabel(it.st))}</span><button class="iconbtn close u-w-28 u-h-28" data-close="pn-detail" aria-label="상세 닫기 — 항목은 그대로" title="상세 닫기 — 항목은 그대로"><i data-ic=x></i></button></div>
         <h2 class="u-mt-8">${ex(it.name)}</h2><div class="rp-sub">${ex([it.abbr, it.eng].filter(x => x && x !== '—').join(' · '))} · <span class="mono">${it.id}</span></div></div>
       <div class="rp-body">
         ${common ? '<div class="banner u-mb-12"><i data-ic=info></i><div><b>공통 표준</b> — 조회 전용입니다. 기관에서 바꿀 수 없습니다.</div></div>' : ''}
         <dl class="kv"><dt>영문약어명</dt><dd class="mono">${ex(it.abbr)}</dd><dt>도메인 / 형식</dt><dd class="mono">${ex(it.dom)}</dd>${it.allow ? `<dt>허용 값</dt><dd class="mono">${ex(it.allow)}</dd>` : ''}<dt>이음동의어</dt><dd>${ex(it.syn.join(', ')) || '—'}</dd><dt>금칙어</dt><dd>${ex(it.forbid.join(', ')) || '—'}</dd>${it.old.length ? `<dt>과거 이름</dt><dd>${ex(it.old.join(', '))}</dd>` : ''}<dt>설명</dt><dd>${ex(it.desc || it.eng || '—')}</dd>
           <dt>항목 버전</dt><dd class="mono">${it.ver ? 'V' + it.ver : '— (미승인)'}</dd><dt>제정차수</dt><dd class="mono">${it.cha ? String(it.cha) + (/차/.test(String(it.cha)) ? '' : '차') + (common ? ' (공통 원문)' : '') : '—'}</dd><dt>변경일</dt><dd class="mono">${it.dt}</dd></dl>
         ${it.k === 'code' && it.ctype === '행정표준' ? `<div class="banner${it.partial ? ' warning' : ''} u-mb-8"><i data-ic=${it.partial ? 'warn' : 'info'}></i><div class="grow"><b>행정표준코드</b> · 소관기관 ${ex(it.org || '—')} · 제정 ${it.cha || '—'}${it.partial ? '<div class="caption">원문 일부 — 공통표준 원문(허용값)이 코드값을 일부만 싣습니다. 소관기관 원본으로 보완하려면 공통표준 · 행정표준코드 화면에서 새 판 신청으로 올립니다.</div>' : ''}<div class="caption muted">연결 용어 ${(it.terms || []).map(t => `<a href="dictionary.html?q=${encodeURIComponent(t.name)}">${t.name}</a>`).join(', ') || '—'}</div></div><a class="btn sm" href="std-common.html?code=${it.id}">원문 보기</a></div>` : ''}${it.k === 'code' ? `<div class="section-t">코드값 <span class="badge">${(it.vals || []).length}</span>${it.partial ? ' <span class="badge b-warning">원문 일부</span>' : ''} <span class="caption muted">${it.scope || '공통'}${it.sys ? ' · ' + it.sys : ''} · ${it.ctype || '자체'} 코드</span></div><table class="tbl box u-mb-12"><thead><tr><th>값</th><th>이름</th><th class="num">순서</th><th>상태</th></tr></thead><tbody>${(it.vals || []).map(v => `<tr><td class="mono">${v.v}</td><td>${v.nm}</td><td class="num">${v.ord || ''}</td><td>${v.st === '미사용' ? '<span class="badge">미사용</span>' : '<span class="badge b-success">사용</span>'}</td></tr>`).join('') || '<tr class="er"><td colspan="4" class="caption muted">코드값이 없습니다</td></tr>'}</tbody></table>` : ''}
-        <div class="tabs"><button class="on" data-tab="hist">이력 <span class="n">${it.hist.length}</span></button><button data-tab="rel">연관 <span class="n">${REL.length}</span></button><button data-tab="use">사용처 <span class="n">${it.use}</span></button><button data-tab="req">진행 중 신청 <span class="n">${it.pending ? 1 : 0}</span></button></div>
+        <div class="tabs"><button class="on" data-tab="hist">이력 <span class="n">${it.hist.length}</span></button><button data-tab="rel">연관 <span class="n">${REL.length}</span></button><button data-tab="use">사용처 <span class="n">${usageOf(it).n}</span></button><button data-tab="req">진행 중 신청 <span class="n">${it.pending ? 1 : 0}</span></button></div>
         <div class="pane on" data-pane="hist">${hist}</div>
         <div class="pane" data-pane="rel">${relHtml(it, REL)}</div>
         <div class="pane" data-pane="use">${usageHtml(it)}</div>
         <div class="pane" data-pane="req">${it.pending ? `<div class="banner info"><i data-ic=info></i><div class="grow"><b>${it.pending}</b> 진행 중 — 같은 항목의 새 신청은 막힙니다(MD-10). 신청 내용은 누구나 읽을 수 있습니다.</div><a class="btn sm" href="approvals.html?doc=${it.pending}">신청 내용 보기</a></div>` : '<div class="caption muted">진행 중 신청이 없습니다.</div>'}</div>
       </div>
-      <div class="rp-foot">${!can('dict.request') && it.st !== '삭제 보관' ? '<span class="caption muted">조회 전용 — 사전 품의(변경 · 미사용 · 삭제 · 복사해서 신규)는 모델러 · DA만 올릴 수 있습니다</span>'   // review: the footer actions used to stay live for read-only roles
+      <div class="rp-foot">${!can('dict.request') && it.st !== '삭제 보관' ? '<span class="caption muted">조회 전용 — 사전 품의(변경 · 사용 중지 · 삭제 · 복사해서 신규)는 모델러 · DA만 올릴 수 있습니다</span>'   // review: the footer actions used to stay live for read-only roles
         : common ? `<span class="caption muted">공통 표준은 신청할 수 없습니다</span><span class="grow"></span><button class="btn sm" id="copy-new" title="이 항목 값으로 새 기관 항목 신청을 시작합니다"><i data-ic=copy data-s=12></i>복사해서 신규</button>`
         : it.st === '삭제 보관' ? (can('dict.purge') ? `<span class="caption muted">V0 삭제 보관 — 복원 없음</span><span class="grow"></span><button class="btn sm danger" id="purge">영구 삭제</button>` : '<span class="caption muted">V0 삭제 보관 — 영구 삭제는 DA만</span>')
         : it.pending ? `<span class="caption muted">${it.pending} 진행 중이라 새 신청 불가</span><span class="grow"></span><button class="btn sm" id="copy-new"><i data-ic=copy data-s=12></i>복사해서 신규</button>`
-        : `<button class="btn sm" id="del-req"${usageOf(it).n > 0 ? ` disabled title="모델 ${usageOf(it).n}곳에서 쓰는 중 — 삭제할 수 없습니다(사용 중지를 쓰세요)"` : ''}>삭제 담기</button><button class="btn sm" id="copy-new"><i data-ic=copy data-s=12></i>복사해서 신규</button><span class="grow"></span>${it.st === '사용' ? '<button class="btn sm" id="unuse-req">사용 중지 담기</button>' : ''}<button class="btn primary sm" id="chg-req">변경 담기</button>`}</div>`;
+        : `<button class="btn sm" id="del-req"${delBlock(it) ? ` disabled title="${ex(delBlock(it))}"` : it.k === 'term' && usageOf(it).n ? ` title="모델에서 쓰는 용어 — 담기 전에 영향(작업본 · 결재 중 · 확정본)을 확인합니다"` : ''}>삭제 담기</button><button class="btn sm" id="copy-new"><i data-ic=copy data-s=12></i>복사해서 신규</button><span class="grow"></span>${it.st === '사용' ? '<button class="btn sm" id="unuse-req">사용 중지 담기</button>' : ''}<button class="btn primary sm" id="chg-req">변경 담기</button>`}</div>`;
     const ur = $('unuse-req'); if (ur) ur.onclick = () => basketAct([it], '미사용');
-    const dr = $('del-req'); if (dr) dr.onclick = () => basketAct([it], '삭제');
+    const dr = $('del-req'); if (dr) dr.onclick = async () => { if (it.k === 'term') { const im = termImpact(it); if (im.work.length || im.review.length || im.conf.length) { if (!(await askConfirm('모델에서 쓰는 용어 삭제', termImpactHtml(it, im), '경고를 확인하고 담기', true))) return; } } basketAct([it], '삭제'); };   // FB-4: 용어는 경고 후 삭제
     const cr = $('chg-req'); if (cr) cr.onclick = () => openChg(it);
     const cn = $('copy-new'); if (cn) cn.onclick = () => copyNew(it);
     const rd = $('rel-diag'); if (rd) rd.onclick = () => { const L = related(it), bad = L.filter(r => r.why); toast(`재진단했습니다 — 연관 ${L.length}건 중 재검토 ${bad.length}건`, bad.length ? 'info' : 'success'); detail(); document.querySelector('#pn-detail [data-tab="rel"]').click(); };
@@ -398,7 +402,7 @@ window.pageInit = function () {
     const pg = $('purge'); if (pg) pg.onclick = () => purge(it);
     p.classList.add('open');
   }
-  const clearAll = () => { srcs = new Set(['공통', '기관']); document.querySelectorAll('[data-src]').forEach(x => x.classList.add('on')); stFilter = ''; document.querySelectorAll('[data-st]').forEach(x => x.classList.remove('on')); ['dg', 'since', 'flen', 'fdom', 'fscope'].forEach(id => $(id).value = ''); $('fdisc').checked = false; };
+  const clearAll = () => { srcs = new Set(['공통', '기관']); document.querySelectorAll('[data-src]').forEach(x => x.classList.add('on')); stFilter = ''; document.querySelectorAll('[data-st]').forEach(x => x.classList.remove('on')); ['dg', 'since', 'flen', 'fdom', 'fscope', 'fcha'].forEach(id => $(id).value = ''); $('fdisc').checked = false; };
   const fpop = $('f-pop'), fbtn = $('f-btn');
   const setPop = on => { fpop.classList.toggle('open', on); fbtn.setAttribute('aria-expanded', on); if (on) { const f = fpop.querySelector('button, select, input'); f && f.focus(); } };
   fbtn.onclick = () => setPop(!fpop.classList.contains('open'));
@@ -414,7 +418,7 @@ window.pageInit = function () {
   $('q-help-b').onclick = () => toast($('q-help-b').title, 'info');   // the help button used to do nothing on click (title only)
   // the result line promises ↑↓ · Enter: from the search box ↓ moves into the list, Enter opens the first row
   $('q').addEventListener('keydown', e => { const r = $('rows').querySelector('tr[data-id]'); if (!r) return; if (e.key === 'ArrowDown') { e.preventDefault(); r.focus(); } else if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); r.click(); } });
-  ['dg', 'since', 'flen', 'fdom', 'fscope', 'fdisc'].forEach(id => $(id).onchange = () => { sel = null; draw(); });
+  ['dg', 'since', 'flen', 'fdom', 'fscope', 'fcha', 'fdisc'].forEach(id => $(id).onchange = () => { sel = null; draw(); });
   document.querySelector('.toolbar').addEventListener('click', e => {
     const k = e.target.closest('[data-kind]'); if (k) { kind = k.dataset.kind; sel = null; draw(); const nb = document.querySelector(`#kind-chips [data-kind="${kind}"]`); if (nb) nb.focus(); return; }
     const s = e.target.closest('[data-src]'); if (s) { s.classList.toggle('on'); srcs.has(s.dataset.src) ? srcs.delete(s.dataset.src) : srcs.add(s.dataset.src); if (!srcs.size) { srcs.add(s.dataset.src); s.classList.add('on'); toast('출처는 하나 이상 골라야 합니다', 'info'); } sel = null; draw(); return; }
@@ -482,7 +486,7 @@ window.pageInit = function () {
   const similar = it => it.k === 'word' && opOf(it) === '추가' && I.some(x => x.k === 'word' && x.abbr !== it.abbr && (x.abbr.startsWith((it.abbr || '').slice(0, 4)) || (it.abbr || '').startsWith(x.abbr.slice(0, 4))));
   let formDirty = false, warnSeen = '', lastKind = 'term';
   const persist = () => saveBasket({ items: queue, reason: $('rq-why').value, dupWhy });
-  const fmtV = v => Array.isArray(v) ? v.map(y => typeof y === 'object' ? `${y.v} ${y.nm}${y.st === '미사용' ? ' (사용 중지)' : ''}` : y).join(', ') : (v == null || v === '' ? '(빈 값)' : String(v));
+  const fmtV = v => Array.isArray(v) ? v.map(y => typeof y === 'object' ? `${y.v} ${y.nm}${y.st === '미사용' ? ' (미사용)' : ''}` : y).join(', ') : (v == null || v === '' ? '(빈 값)' : String(v));
   function drawQueue() {
     { const b = syncCascade({ items: queue.slice() }); queue.splice(0, queue.length, ...b.items); }   // decision Q1: word changes bring their term changes along
     const ord = orderItems(queue); queue.splice(0, queue.length, ...ord);
@@ -494,8 +498,8 @@ window.pageInit = function () {
     const rows = queue.map((it, i) => {
       const op = opOf(it), del = ic('data-del', i, it.name, '바구니에서 빼기', 'x'), d = I.find(x => x.id === it.id) || {};
       const back = it.back ? `<div class="caption u-danger">반려되어 돌아옴 · ${hx(it.back)}</div>` : '';
-      if (op === '미사용' || op === '삭제') return R(i, `${op} · ${d.kn || ''}`, it.name, `<input class="input u-mt-4" data-why="${i}" aria-label="${hx(it.name)} ${op} 사유" value="${hx(it.why || '')}" placeholder="${op} 사유 *">${back}`,
-        op === '삭제' && usageOf(d).n > 0 ? `<span class="badge b-danger">사용처 ${usageOf(d).n} · 삭제 불가</span>` : `<span class="caption muted">사용처 ${usageOf(d).n}곳</span>`, del);
+      if (op === '미사용' || op === '삭제') return R(i, `${actLabel(op)} · ${d.kn || ''}`, it.name, `<input class="input u-mt-4" data-why="${i}" aria-label="${hx(it.name)} ${actLabel(op)} 사유" value="${hx(it.why || '')}" placeholder="${actLabel(op)} 사유 *">${back}`,
+        op === '삭제' && delBlock(d) ? `<span class="badge b-danger" title="${ex(delBlock(d))}">삭제 불가</span>` : op === '삭제' && d.k === 'term' && usageOf(d).n ? `<span class="badge b-warning" title="${ex(termImpact(d).text)} — 작업본은 표준 연결 끊김(재검토)으로 바뀌고 확정본은 그대로">연결 끊김 경고 · ${ex(termImpact(d).text)}</span>` : `<span class="caption muted">사용처 ${usageOf(d).n}곳</span>`, del);   // FB-4
       if (op === '변경') { const ks = Object.keys(it.chg || {}), diff = ks.length ? ks.map(k => `<div class="caption"><b>${k}</b> <span class="old-v">${hx(fmtV(it.chg[k][0]))}</span> → ${hx(fmtV(it.chg[k][1]))}</div>`).join('') : '<span class="caption u-warning">바꾼 칸이 없습니다 — [고치기]</span>';
         if (it.auto) return R(i, '변경 · 자동', it.name, `<div class="caption muted">${hx(it.from || '단어 변경에 따름')}</div>${diff}`, d.pending ? `<span class="badge b-warning">${d.pending} 진행 중</span>` : '<span class="badge b-info">함께 반영</span>', '<span class="caption muted" title="단어 행을 빼면 함께 빠집니다">자동</span>', 'u-bg2');
         return R(i, `변경 · ${d.kn || ''}`, it.name, diff + back, ks.length ? `<span class="badge b-success">칸 ${ks.length}</span>` : '<span class="badge b-warning">확인</span>', ic('data-edit', i, it.name, '고치기', 'edit') + del); }
@@ -511,17 +515,20 @@ window.pageInit = function () {
     persist(); const b = getBasket(); $('bk-saved').textContent = queue.length ? `자동 저장됨 · ${(b.at || '').slice(5)} · 다른 화면에서 담은 항목도 여기 모입니다` : '바구니가 비어 있습니다';
     $('dr-n').textContent = getDrafts().length || '';
   }
-  const queueBlock = () => !queue.length ? '바구니가 비어 있습니다' : queue.some(it => opOf(it) === '변경' && !Object.keys(it.chg || {}).length) ? '변경 행에 바꾼 칸이 없습니다 — [고치기]로 값을 바꾸세요' : queue.some(it => ['미사용', '삭제'].includes(opOf(it)) && !(it.why || '').trim()) ? '미사용 · 삭제 사유를 입력하세요' : queue.some(it => opOf(it) === '삭제' && (I.find(x => x.id === it.id) || {}).use > 0) ? '모델에서 쓰는 항목은 삭제할 수 없습니다 — 미사용으로 바꾸세요' : '';
+  const queueBlock = () => !queue.length ? '바구니가 비어 있습니다' : queue.some(it => opOf(it) === '변경' && !Object.keys(it.chg || {}).length) ? '변경 행에 바꾼 칸이 없습니다 — [고치기]로 값을 바꾸세요' : queue.some(it => ['미사용', '삭제'].includes(opOf(it)) && !(it.why || '').trim()) ? '사용 중지 · 삭제 사유를 입력하세요' : queue.some(it => opOf(it) === '삭제' && delBlock(I.find(x => x.id === it.id))) ? '참조가 남은 단어 · 도메인 · 코드는 삭제할 수 없습니다 — 사용 중지로 바꾸세요' : '';
   const openPanel = () => { $('pn-detail').classList.remove('open'); $('pn-request').classList.add('open'); };
   // DX-02 · DX-04: unuse / delete for one or many items
+  /* FB-4: 용어 삭제 영향(작업본 · 결재 중 · 확정본) */
+  function termImpactHtml(it, im) { const li = (t, L, f) => L.length ? `<div class="u-mt-4"><b>${t} ${L.length}</b> — ${L.slice(0, 5).map(f).join(', ')}${L.length > 5 ? ` 외 ${L.length - 5}` : ''}</div>` : `<div class="u-mt-4 muted">${t} 0</div>`;
+    return `<div>용어 ‘${ex(it.name)}’${jo(it.name, '을/를')} 모델에서 씁니다. 삭제가 승인되면:</div>${li('작업본', im.work, w => ex(`${w.name} › ${w.ent}`))}${li('결재 중', im.review, ex)}${li('확정본', im.conf, ex)}<div class="caption muted u-mt-8">작업본은 일괄로 고치지 않고 <b>표준 연결 끊김(재검토)</b>으로 판정됩니다 — 표준 맞추기에서 다른 용어로 다시 연결하거나 예외로 둡니다. 결재 중 문서는 결재함에 경고가 뜨고, 확정본은 당시 표준 그대로 남습니다.</div>`; }
   function basketAct(items, act) {
-    const ok = items.filter(d => pickable(d) && !(act === '삭제' && usageOf(d).n > 0));
+    const ok = items.filter(d => pickable(d) && !(act === '삭제' && delBlock(d)));   // FB-4
     const [a, s] = addToBasket(ok.map(d => ({ k: kindKey(d), id: d.id, name: d.name, act, why: '' })));
     queue.splice(0, queue.length, ...getBasket().items); drawQueue(); openPanel();
-    toast(`${act} ${a}건을 바구니에 담았습니다${s ? ` · 이미 담긴 ${s}건 제외` : ''}${items.length - ok.length ? ` · 담을 수 없는 ${items.length - ok.length}건 제외(사용 중 · 공통 · 진행 중)` : ''} — 사유를 적으세요`, 'info');
+    toast(`${actLabel(act)} ${a}건을 바구니에 담았습니다${s ? ` · 이미 담긴 ${s}건 제외` : ''}${items.length - ok.length ? ` · 담을 수 없는 ${items.length - ok.length}건 제외(사용 중 · 공통 · 진행 중)` : ''} — 사유를 적으세요`, 'info');
   }
   const parseVals = s => s.split(/\n+/).map(l => l.trim()).filter(Boolean).map((l, i) => { const st = /\(미사용\)\s*$/.test(l) ? '미사용' : '사용'; const t = l.replace(/\(미사용\)\s*$/, '').trim(); const m = t.match(/^(\S+)\s+(.+)$/); return { v: m ? m[1] : t, nm: m ? m[2] : '', ord: i + 1, st }; });
-  const fmtLines = a => (a || []).map(y => `${y.v} ${y.nm}${y.st === '미사용' ? ' (사용 중지)' : ''}`).join('\n');
+  const fmtLines = a => (a || []).map(y => `${y.v} ${y.nm}${y.st === '미사용' ? ' (미사용)' : ''}`).join('\n');
   // DX-01: the change form — every editable field of the item with its current value; changed fields are highlighted and only they go into the request
   function openChg(d, row) {
     if (!d) return; const kk = kindKey(d), F = EDIT_FIELDS[kk] || ['설명'];
@@ -542,7 +549,7 @@ window.pageInit = function () {
         const casc = d.k === 'word' ? wordCascade(d, { 단어명: [d.name, v] }) : [];
         return clash ? `'${v}'은 이미 있습니다` : rule.length ? rule.join(' · ') : `‘${d.name}’${jo(d.name, '은/는')} 과거 이름으로 남아 검색됩니다${usageOf(d).n ? ` · 사용처 ${usageOf(d).n}곳은 재검토 대상(모델은 자동으로 바뀌지 않음)` : ''}${casc.length ? ` · 이 단어를 쓰는 용어 ${casc.length}건(${casc.slice(0, 3).map(c => c.name).join(', ')}${casc.length > 3 ? ' …' : ''})의 이름도 같은 신청에 함께 담깁니다` : ''}`; }
       if (l === '영문약어명' && d.k === 'word') { const casc = wordCascade(d, { 영문약어명: [d.abbr, v] }); return casc.length ? `이 단어를 쓰는 용어 ${casc.length}건의 영문약어명도 같은 신청에 함께 담깁니다 — 예: ${casc.slice(0, 2).map(c => `${c.chg['영문약어명'] ? c.chg['영문약어명'][0] + ' → ' + c.chg['영문약어명'][1] : c.name}`).join(', ')}` : ''; }
-      if (l === '물리 타입' || l === '도메인') return d.use ? `사용처 ${d.use}곳의 타입이 바뀝니다 — 승인 뒤 모델에서 재검토` : '';
+      if (l === '물리 타입' || l === '도메인') return usageOf(d).n ? `사용처 ${usageOf(d).n}곳의 타입이 바뀝니다 — 승인 뒤 모델에서 재검토` : '';
       if (l === '형식단어') return v === 'Y' ? '형식단어가 되면 도메인분류와 연결할 수 있습니다(도메인 그룹 · 분류 화면)' : '형식단어를 해제하면 이 단어로 끝나는 용어는 ‘형식단어로 끝나지 않음’ 경고를 받습니다';
       return ''; };
     const mark = () => { let n = 0; F.forEach((l, i) => { const v = $('cf-' + i).value.trim(), m = v !== cur(l).trim(); $('chg-body').querySelector(`[data-l="${l}"]`).classList.toggle('mod', m); $('chg-body').querySelector(`[data-msg="${i}"]`).textContent = m ? note(l, v) : ''; if (m) n++; }); $('cf-n').textContent = n ? `바뀐 칸 ${n}개` : '바뀐 칸 없음'; formDirty = n > 0; return n; };
@@ -554,7 +561,7 @@ window.pageInit = function () {
       if (!Object.keys(chg).length) { toast('바뀐 칸이 없습니다', 'info'); return; }
       if (chg['코드값']) { const p = chg['코드값'][1], dup = p.map(x => x.v).filter((x, i, a) => a.indexOf(x) !== i); if (dup.length) { toast(`코드값 중복: ${[...new Set(dup)].join(', ')}`, 'danger'); return; } }
       const rowNow = queue.find(x => x.id === d.id && opOf(x) === '변경');
-      if (rowNow) rowNow.chg = chg; else { const other = queue.find(x => x.id === d.id); if (other) { toast(`‘${ex(d.name)}’${jo(d.name, '은/는')} 이미 바구니에 ${opOf(other)}(으)로 있습니다 — 먼저 빼세요`, 'info'); return; } queue.push({ key: 'b' + Date.now().toString(36), k: kk, id: d.id, name: d.name, act: '변경', chg }); }
+      if (rowNow) rowNow.chg = chg; else { const other = queue.find(x => x.id === d.id); if (other) { toast(`‘${ex(d.name)}’${jo(d.name, '은/는')} 이미 바구니에 ${josa(actLabel(opOf(other)), '으로/로')} 있습니다 — 먼저 빼세요`, 'info'); return; } queue.push({ key: 'b' + Date.now().toString(36), k: kk, id: d.id, name: d.name, act: '변경', chg }); }
       const nCasc = d.k === 'word' ? wordCascade(d, chg).length : 0;
       formDirty = false; drawQueue(); show(lastKind); toast(`‘${ex(d.name)}’ 변경 — 칸 ${Object.keys(chg).length}개를 바구니에 반영했습니다${nCasc ? ` · 이 단어를 쓰는 용어 ${nCasc}건도 함께 담김` : ''}`);
     };
@@ -691,6 +698,7 @@ window.pageInit = function () {
     const kinds = [...new Set(items.map(q => ({ word: '단어', term: '용어', domain: '도메인', code: '코드', entity: '엔터티 용어', class: '분류' })[q.k] || '항목'))].join('·');
     const title = `${kinds} ${items[0].name}${items.length > 1 ? ` 외 ${items.length - 1}건` : ''} ${items.every(q => opOf(q) === '변경') ? '변경' : items.every(q => opOf(q) === '추가') ? '등록' : '등록 · 변경'}`;   // usability B6: kinds first (단어·분류 연월 외 1건 등록)
     const r = createDoc({ type: 'dict', title, n: items.length, reason: $('rq-why').value.trim(), cc: [], items, warnAtSubmit: warns.length ? warns.map(([name, m]) => ({ name, problems: m })) : undefined });
+    if (r.conflict && r.why === 'delete') { toast(`삭제할 수 없는 항목이 있어 신청하지 않았습니다 — ${ex(r.conflict.join(', '))}`, 'danger'); drawQueue(); return; }   // F4-09
     if (r.conflict) { toast(`다른 신청이 먼저 들어왔습니다 — ${ex(r.conflict.join(', '))}. 그 항목을 바구니에서 빼고 다시 신청하세요`, 'danger'); return; }
     if (candId) { const all = getCands(); const c = all.find(x => x.id === candId); if (c) { c.doc = r.doc.id; delete c.closed; saveCands(all); } }   // the candidate follows the document it was converted into
     queue.length = 0; dupWhy = ''; $('rq-why').value = ''; formDirty = false; saveBasket({ items: [], reason: '' });
@@ -729,6 +737,8 @@ window.pageInit = function () {
   $('bk-clear').onclick = () => { picked.clear(); draw(); };
   $('bk-unuse').onclick = () => { basketAct(pickedItems().filter(x => x.st === '사용'), '미사용'); picked.clear(); draw(); };
   $('bk-del').onclick = () => { basketAct(pickedItems(), '삭제'); picked.clear(); draw(); };
+  /* F4-06: 일괄 [삭제 담기]도 모델에서 쓰는 용어가 있으면 영향 확인 */
+  { const bd = $('bk-del'); if (bd) { const old = bd.onclick; bd.onclick = async ev => { const terms = pickedItems().filter(x => x.k === 'term' && !delBlock(x)).map(x => [x, termImpact(x)]).filter(([, im]) => im.work.length || im.review.length || im.conf.length); if (terms.length && !(await askConfirm('모델에서 쓰는 용어 삭제', `<div>고른 용어 중 <b>${terms.length}개</b>를 모델에서 씁니다.</div><ul class="caption u-mt-4">${terms.slice(0, 8).map(([x, im]) => `<li>${ex(x.name)} — ${ex(im.text)}</li>`).join('')}${terms.length > 8 ? `<li>외 ${terms.length - 8}개</li>` : ''}</ul><div class="caption muted u-mt-8">작업본은 표준 연결 끊김(재검토)으로 판정되고, 결재 중 문서는 결재함 경고, 확정본은 당시 표준 그대로 남습니다.</div>`, '경고를 확인하고 담기', true))) return; if (old) return old.call(bd, ev); }; } }
   $('bk-chg').onclick = () => { const L = pickedItems(); if (L.length === 1) { openChg(L[0]); return; }
     if (L.length > 1) { location.href = 'dict-grid.html?mode=edit&ids=' + L.map(d => d.id).join(','); return; }   // review: different values for many items → the screen grid, not n empty rows
     const [a, s] = addToBasket(L.map(d => ({ k: kindKey(d), id: d.id, name: d.name, act: '변경', chg: {} }))); queue.splice(0, queue.length, ...getBasket().items); drawQueue(); openPanel(); picked.clear(); draw();
@@ -749,7 +759,7 @@ window.pageInit = function () {
   ['same-f', 'same-m', 'same-v', 'same-find'].forEach(id => { $(id).addEventListener('input', samePrev); $(id).addEventListener('change', samePrev); });
   $('same-go').onclick = () => { if ($('same-go').disabled) return; const f = $('same-f').value, rows = samePrev(); let n = 0, skip = 0;
     rows.forEach(([d, a, b]) => { const ex = queue.find(x => x.id === d.id); if (ex && opOf(ex) !== '변경') { skip++; return; } if (ex) ex.chg = Object.assign({}, ex.chg, { [f]: [a, b] }); else queue.push({ key: 'b' + Date.now().toString(36) + n, k: kindKey(d), id: d.id, name: d.name, act: '변경', chg: { [f]: [a, b] } }); n++; });
-    $('mo-same').classList.remove('open'); picked.clear(); drawQueue(); draw(); openPanel(); toast(`${f}${jo(f, '을/를')} ${n}건 바꾸는 변경을 바구니에 담았습니다${skip ? ` · 미사용 · 삭제로 담긴 ${skip}건 제외` : ''}`, 'success'); };
+    $('mo-same').classList.remove('open'); picked.clear(); drawQueue(); draw(); openPanel(); toast(`${f}${jo(f, '을/를')} ${n}건 바꾸는 변경을 바구니에 담았습니다${skip ? ` · 사용 중지 · 삭제로 담긴 ${skip}건 제외` : ''}`, 'success'); };
   // DX-20: saved searches (per user)
   const ssKey = 'dbm-saved-search-' + ME.id, getSS = () => { try { return JSON.parse(dbmStore.get(ssKey, '[]')); } catch (e) { return []; } }, setSS = v => dbmStore.set(ssKey, JSON.stringify(v));
   const ssMenu = open => { $('ss-menu').classList.toggle('open', open); $('ss-btn').setAttribute('aria-expanded', open); };
@@ -841,13 +851,15 @@ window.pageInit = function () {
   // V0 permanent delete (30 v1.2 ⑦): DA only (15-rbac dict.purge), references block it, the exact name and a reason confirm it, a separate log records it
   function purge(it) {
     if (liveRoleChanged()) { staleRoleToast(); return; }
-    if (it.use > 0) { toast(`‘${ex(it.name)}’${jo(it.name, '은/는')} 아직 ${it.use}곳에서 참조 중이라 영구 삭제할 수 없습니다 — 참조를 먼저 정리하세요`, 'danger'); return; }
+    if (it.k !== 'term' && (usageOf(it, { fresh: 1 }).n > 0 || dictDeps(it).n)) { const dp = dictDeps(it), u = usageOf(it, { fresh: 1 }).n; toast(`‘${ex(it.name)}’${jo(it.name, '은/는')} 아직 ${[u ? `모델 ${u}곳` : '', dp.text].filter(Boolean).join(' · ')}에서 참조 중이라 영구 삭제할 수 없습니다 — 참조를 먼저 정리하세요`, 'danger'); return; }   // FB-4: 용어는 참조가 남아도 영구 삭제 가능(확정본은 사본을 가짐)
     const box = document.createElement('div'); box.className = 'banner danger'; box.style.margin = '8px 0';
-    box.innerHTML = `<i data-ic=warn></i><div class="grow"><b>영구 삭제 — 되돌릴 수 없습니다.</b> 항목과 개별 이력이 지워지고, 결재 기록과 삭제 로그만 남습니다.<div class="field u-mt-8"><label for="pg-name">확인하려면 이름 ‘${ex(it.name)}’${jo(it.name, '을/를')} 그대로 입력하세요</label><input class="input" id="pg-name"></div><div class="field"><label for="pg-why">사유 *</label><input class="input" id="pg-why"></div><div class="flex"><span class="grow"></span><button class="btn sm danger" id="pg-go" disabled>영구 삭제</button></div></div>`;
+    box.innerHTML = `<i data-ic=warn></i><div class="grow"><b>영구 삭제 — 되돌릴 수 없습니다.</b> 항목과 개별 이력이 지워지고, 결재 기록과 삭제 로그만 남습니다.${it.k === 'term' && usageOf(it).n ? ` 이 용어는 아직 ${ex(termImpact(it).text)}에서 씁니다 — 작업본은 표준 연결 끊김(재검토)으로 남고, 확정본은 당시 표준 그대로입니다.` : ''}<div class="field u-mt-8"><label for="pg-name">확인하려면 이름 ‘${ex(it.name)}’${jo(it.name, '을/를')} 그대로 입력하세요</label><input class="input" id="pg-name"></div><div class="field"><label for="pg-why">사유 *</label><input class="input" id="pg-why"></div><div class="flex"><span class="grow"></span><button class="btn sm danger" id="pg-go" disabled>영구 삭제</button></div></div>`;
     $('pn-detail').querySelector('.rp-body').prepend(box);
     const chk = () => { $('pg-go').disabled = !($('pg-name').value === it.name && $('pg-why').value.trim()); };
     $('pg-name').oninput = chk; $('pg-why').oninput = chk;
-    $('pg-go').onclick = () => { const dict = getDict(); const i = dict.findIndex(x => x.id === it.id); if (i < 0) return; dict.splice(i, 1); saveDict(dict);
+    $('pg-go').onclick = () => { if (liveRoleChanged() || !liveCan('dict.purge')) { toast('영구 삭제 권한이 없거나 바뀌었습니다 — 새로고침하세요', 'danger'); box.remove(); return; } { const c0 = getDict().find(x => x.id === it.id); if (!c0 || c0.st !== '삭제 보관') { toast('그사이 항목 상태가 바뀌어 영구 삭제하지 않았습니다 — 새로고침하세요', 'danger'); box.remove(); return; } } if ($('pg-name').value !== it.name || !$('pg-why').value.trim()) return;   // F4-02: 실행 직전 권한 · 상태 · 입력
+      if (it.k !== 'term' && (usageOf(it, { fresh: 1 }).n > 0 || dictDeps(it).n)) { toast(`‘${ex(it.name)}’${jo(it.name, '은/는')} 그사이 참조가 생겨 영구 삭제하지 않았습니다 — 참조를 먼저 정리하세요`, 'danger'); box.remove(); return; }   // F5-N003: 실행 직전 최신 참조
+      const dict = getDict(); const i = dict.findIndex(x => x.id === it.id); if (i < 0) return; dict.splice(i, 1); saveDict(dict);
       const log = JSON.parse(dbmStore.get('dbm-purge', '[]')); const ld = new Date(); log.unshift({ at: `${ld.getFullYear()}-${String(ld.getMonth() + 1).padStart(2, '0')}-${String(ld.getDate()).padStart(2, '0')} ${String(ld.getHours()).padStart(2, '0')}:${String(ld.getMinutes()).padStart(2, '0')}`, id: it.id, name: it.name, kind: it.kn, who: ME.name, why: $('pg-why').value.trim(), doc: it.delDoc || '—' }); dbmStore.set('dbm-purge', JSON.stringify(log));
       pushAudit({ act: '영구 삭제', target: `${it.name} (${it.id})`, why: $('pg-why').value.trim(), doc: it.delDoc });
       flash(`‘${it.name}’${jo(it.name, '을/를')} 영구 삭제했습니다 — 삭제 로그와 감사 로그에 기록`, 'success'); location.reload(); };

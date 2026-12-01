@@ -1,0 +1,9 @@
+| ID | 심각도 | 판정 | 파일:줄 | 내용 | 고칠 방법 |
+|---|---|---|---|---|---|
+| F3-06 | 높음 | 남음 | [model.html:339](/D:/project/DBModeler/docs/ux/mockups/model.html:339) · [assets/app.js:710](/D:/project/DBModeler/docs/ux/mockups/assets/app.js:710) | 기록된 `작업 중` 상태에서 확인 창을 열고, 다른 탭에서 `작업 완료 → 작업 중`으로 바꾸면 작성 상태와 모델 리비전이 처음과 같아진다. 먼저 열어 둔 창에서 완료를 기록할 수 있다. 계약 §6·§7. | 작성 상태를 바꿀 때마다 증가하는 리비전을 저장하고, 확인 창을 열 때와 실행 직전에 비교한다. |
+| F3-10 | 높음 | 고침 | [assets/app.js:693](/D:/project/DBModeler/docs/ux/mockups/assets/app.js:693) · [model.html:343](/D:/project/DBModeler/docs/ux/mockups/model.html:343) · [system.html:150](/D:/project/DBModeler/docs/ux/mockups/system.html:150) | 시스템 홈과 완료 알림이 같은 담당자 정보를 사용한다. `e_tr`의 한재무처럼 계정이 없는 담당자는 알림을 보내지 못한 이유를 완료 메시지에 표시한다. 계약 §7. | — |
+| F3-N001 | 높음 | 고침 | [model.html:3332](/D:/project/DBModeler/docs/ux/mockups/model.html:3332) · [model.html:3270](/D:/project/DBModeler/docs/ux/mockups/model.html:3270) | 원본이 작업 완료 상태여도 옮기기 창이 열린다. 실행 직전에 원본·대상 중 하나라도 작업 완료 상태면 이유를 표시하고 이동을 막는다. 계약 §7. | — |
+| F3-N002 | 높음 | 남음 | [model.html:407](/D:/project/DBModeler/docs/ux/mockups/model.html:407) · [model.html:410](/D:/project/DBModeler/docs/ux/mockups/model.html:410) | 정상 저장에서는 작업 중으로 전환하고 감사와 안내를 남긴다. 편집 저장 성공 뒤 상태 저장만 실패하면, 편집이 반영된 버전이 작업 완료로 남고 화면은 `저장됨(서버)`을 표시한다. 계약 §7. | 편집 저장과 작성 상태 전환을 함께 성공하거나 함께 실패하도록 처리한다. 실패하면 편집을 복구 사본에 보관하고 재시도를 안내한다. |
+| F3-N003 | 높음 | 고침 | [model.html:3296](/D:/project/DBModeler/docs/ux/mockups/model.html:3296) · [model.html:3302](/D:/project/DBModeler/docs/ux/mockups/model.html:3302) | 작업 완료 상태인 제3 영역은 참조 갱신을 건너뛰고, 이동 결과에 갱신을 미룬 영역으로 표시한다. 계약 §7. | — |
+| 검증 범위 | — | — | — | 작업 트리의 FB-3 변경분을 검토하고 Node에서 관련 분기를 확인했다. 브라우저 E2E는 미실행이다. | — |
+| **요약** | **치명 0 · 높음 2 · 중간 0 · 낮음 0** | | | | |

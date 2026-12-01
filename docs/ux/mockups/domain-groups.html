@@ -66,7 +66,7 @@
         </div>
         <!-- list standard L-1: these only shrink the rows → chips, not segments -->
         <span class="flex u-gap-8" id="f-src" role="group" aria-label="출처"><button class="chip on" data-v="">전체</button><button class="chip" data-v="공통">공통</button><button class="chip" data-v="기관">기관</button></span>
-        <span class="flex u-gap-8" id="f-st" role="group" aria-label="상태"><button class="chip on" data-v="">전체 상태</button><button class="chip" data-v="사용">사용</button><button class="chip" data-v="미사용">미사용</button><button class="chip" data-v="신청">신청 중 · 바구니</button></span>
+        <span class="flex u-gap-8" id="f-st" role="group" aria-label="상태"><button class="chip on" data-v="">전체 상태</button><button class="chip" data-v="사용">유효</button><button class="chip" data-v="미사용">사용 중지</button><button class="chip" data-v="신청">신청 중 · 바구니</button></span>
         <span class="grow"></span>
         <button class="btn ghost sm" id="x-open">모두 펼치기</button>
         <button class="btn ghost sm" id="x-close">모두 접기</button>
@@ -96,7 +96,7 @@
 
   <!-- group unuse / reuse -->
   <div class="overlay" id="mo-gst" role="dialog" aria-modal="true" aria-labelledby="ms-t"><div class="modal u-w-560">
-    <div class="m-head"><h3 id="ms-t">그룹 미사용</h3></div>
+    <div class="m-head"><h3 id="ms-t">그룹 사용 중지</h3></div>
     <div class="m-body">
       <div id="ms-sum" class="u-mb-12"></div>
       <div class="field"><label for="s-why">변경 사유 *</label><input class="input" id="s-why"></div>
@@ -158,10 +158,10 @@ window.pageInit = function () {
     return { g, byClass, byGroup, pend, chgOf };
   }
   const srcTag = s => `<span class="badge ${s === '공통' ? 'b-common' : 'b-org'}">${esc(s)}</span>`;
-  const stTag = s => s === '사용' ? tag('ok', '사용') : tag('end', s);
+  const stTag = s => s === '사용' ? tag('ok', stLabel(s)) : tag('end', stLabel(s));   // FB-5
   const pendTag = p => p.src === 'basket' ? '<span class="badge b-info">바구니</span>' : tag('run', '신청 중');
   // a change / unuse of an existing class: in my basket, or in an open request
-  const chgTag = x => !x ? '' : (x.open ? ` ${tag('run', '신청 중')} <span class="caption muted mono">${esc(x.open.doc)} · ${esc(opOf(x.open.it))}</span>` : '') + (x.bk ? ` <span class="badge b-info">바구니</span> <span class="caption muted">${esc(opOf(x.bk))}</span>` : '');
+  const chgTag = x => !x ? '' : (x.open ? ` ${tag('run', '신청 중')} <span class="caption muted mono">${esc(x.open.doc)} · ${esc(actLabel(opOf(x.open.it)))}</span>` : '') + (x.bk ? ` <span class="badge b-info">바구니</span> <span class="caption muted">${esc(actLabel(opOf(x.bk)))}</span>` : '');
 
   /* ---- tree table ---- */
   function hit(s) { return !q || String(s || '').toLowerCase().includes(q); }
@@ -203,7 +203,7 @@ window.pageInit = function () {
     const SRCN = { 공통: '공통', 기관: '기관' }, STN = { 사용: '유효', 미사용: '사용 중지', 신청: '신청 중 · 바구니' }   /* FB-5 */;
     const act = [q && ['q', '검색: ' + esc(q)], fSrc && ['src', '출처: ' + SRCN[fSrc]], fSt && ['st', '상태: ' + STN[fSt]]].filter(Boolean);
     $('lh').innerHTML = (act.length ? `<b class="u-fg">그룹 ${nG}개 · 분류 ${nC}개</b> (전체 그룹 ${tg} · 분류 ${tc}) <span class="fchips">${act.map(([k, l]) => `<button class="fchip" data-gclr="${k}" aria-label="${l} 필터 지우기">${l}<i data-ic=x data-s=12></i></button>`).join('')}<button class="btn ghost sm" data-gclr="all">모두 지우기</button></span>`
-      : `<b class="u-fg">그룹 ${tg}개 · 분류 ${tc}개</b>${M.pend.length ? ` · 신청 중 · 바구니 분류 ${M.pend.length}개` : ''}${Object.keys(M.chgOf).length ? ` · 변경 · 미사용 신청 중 · 바구니 ${Object.keys(M.chgOf).length}개` : ''}`) + ' · 그룹 순';
+      : `<b class="u-fg">그룹 ${tg}개 · 분류 ${tc}개</b>${M.pend.length ? ` · 신청 중 · 바구니 분류 ${M.pend.length}개` : ''}${Object.keys(M.chgOf).length ? ` · 변경 · 사용 중지 신청 중 · 바구니 ${Object.keys(M.chgOf).length}개` : ''}`) + ' · 그룹 순';
     liveCount(`그룹 ${nG}개, 분류 ${nC}개`);
     syncUrl();
     $('sum').textContent = `공통 그룹 ${M.g.groups.filter(x => x.src === '공통').length} · 기관 그룹 ${M.g.groups.filter(x => x.src === '기관').length}`;
@@ -213,7 +213,7 @@ window.pageInit = function () {
 
   /* ---- detail panel ---- */
   const domList = (names, items, none) => names.length ? `<div class="dlist">${names.map(n => { const it = items.find(d => d.name === n); return it ? `<a href="dictionary.html?sel=${it.id}" title="사전에서 ${esc(n)} 열기">${esc(n)}</a>` : `<span class="d" title="목업 시드 이름 — 사전 항목으로 연결되어 있지 않습니다">${esc(n)}</span>`; }).join('')}</div>${names.some(n => !items.find(d => d.name === n)) ? '<div class="caption faint u-mt-4">흐린 이름은 목업 시드의 도메인 이름 목록에만 있는 항목입니다(사전 상세 없음).</div>' : ''}` : `<div class="caption muted">${none}</div>`;
-  const logList = list => list.length ? `<ul class="logl">${list.map(e => `<li><b>${esc(e.act)}</b> · ${esc(e.target)}<div>${esc(e.why || '—')}</div><div class="meta">${esc(e.at)} · ${esc(e.who)}</div></li>`).join('')}</ul>` : '<div class="caption muted">변경 기록이 없습니다.</div>';
+  const logList = list => list.length ? `<ul class="logl">${list.map(e => `<li><b>${esc((a => String(a || '').replace('미사용', '사용 중지'))(e.act))}</b> · ${esc(e.target)}<div>${esc(e.why || '—')}</div><div class="meta">${esc(e.at)} · ${esc(e.who)}</div></li>`).join('')}</ul>` : '<div class="caption muted">변경 기록이 없습니다.</div>';
   const head = (badges, title, sub) => `<div class="rp-head"><div class="t">${badges}<button class="iconbtn close u-w-28 u-h-28" data-close="pn-detail" aria-label="상세 닫기 — 그룹 · 분류는 그대로" title="상세 닫기 — 그룹 · 분류는 그대로"><i data-ic=x></i></button></div><h2 class="u-mt-8">${esc(title)}</h2>${sub ? `<div class="caption muted">${sub}</div>` : ''}</div>`;
 
   function groupBlock(gr, B) {   // why a group action is not possible (null = allowed)
@@ -222,7 +222,7 @@ window.pageInit = function () {
     else if (gr.src === '공통') { r.edit = r.unuse = COMMON_RO; }
     if (B.classes.length || B.doms.length) r.name = `분류 ${B.classes.length}개 · 도메인 ${B.doms.length}개가 이 그룹 이름으로 묶여 있어 이름은 바꿀 수 없습니다(도메인의 도메인 그룹 값이 이름으로 저장됨) — 설명만 고칠 수 있습니다`;
     if (!r.unuse && gr.st === '사용') {
-      if (B.live.length) r.unuse = `사용 중인 분류 ${B.live.length}개(${B.live.map(c => c.name).join(', ')})가 있어 미사용으로 바꿀 수 없습니다 — 분류를 먼저 정리하세요`;
+      if (B.live.length) r.unuse = `사용 중인 분류 ${B.live.length}개(${B.live.map(c => c.name).join(', ')})가 있어 사용 중지로 바꿀 수 없습니다 — 분류를 먼저 정리하세요`;
       else if (B.pend.length) r.unuse = `신청 중 · 바구니 분류 ${B.pend.length}개(${B.pend.map(p => p.it.name).join(', ')})가 이 그룹을 가리킵니다`;
     }
     return r;
@@ -235,7 +235,7 @@ window.pageInit = function () {
       const log = (M.g.log || []).filter(e => e.gid === gr.id || e.target === gr.name || String(e.target).split(' → ').includes(gr.name));
       p.innerHTML = head(`${srcTag(gr.src)}<span class="badge">도메인 그룹</span>${stTag(gr.st)}`, gr.name, gr.id) + `<div class="rp-body">
         ${gr.src === '공통' ? `<div class="banner u-mb-12"><i data-ic=info></i><div><b>공통 표준(행안부)</b> — 그룹 자체는 조회 전용입니다. 이 그룹 아래에 기관 분류는 신청할 수 있습니다(정책).</div></div>` : ''}
-        <dl class="kv"><dt>설명</dt><dd>${esc(gr.desc)}</dd><dt>분류</dt><dd>${B.classes.length}개 (사용 ${B.live.length})</dd><dt>도메인</dt><dd>${B.doms.length}개</dd><dt>용어</dt><dd>${B.terms.length}개</dd></dl>
+        <dl class="kv"><dt>설명</dt><dd>${esc(gr.desc)}</dd><dt>분류</dt><dd>${B.classes.length}개 (유효 ${B.live.length})</dd><dt>도메인</dt><dd>${B.doms.length}개</dd><dt>용어</dt><dd>${B.terms.length}개</dd></dl>
         <div class="section-t">분류 <span class="badge">${B.classes.length + B.pend.length}</span></div>
         ${B.classes.length || B.pend.length ? `<ul class="logl">${B.classes.map(c => `<li><b>${esc(c.name)}</b> <span class="caption muted">↔ 형식단어</span> <span class="mono">${esc(c.fw)}</span> ${srcTag(c.src)} ${c.st !== '사용' ? stTag(c.st) : ''}${chgTag(M.chgOf[c.id])}</li>`).join('')}${B.pend.map(x => `<li><b>${esc(x.it.name)}</b> <span class="caption muted">↔ 형식단어</span> <span class="mono">${esc(x.it.fw)}</span> ${pendTag(x)}</li>`).join('')}</ul>` : '<div class="caption muted">분류가 없습니다.</div>'}
         <div class="section-t">도메인 <span class="badge">${B.doms.length}</span></div>${domList(B.doms, B.items, '이 그룹에 속한 도메인이 아직 없습니다.')}
@@ -244,7 +244,7 @@ window.pageInit = function () {
       <div class="rp-foot">${!CAN_GROUP ? '<span class="caption muted grow">조회 전용 — 도메인 그룹 직접 관리는 DA만 할 수 있습니다</span>'   // 29 R-17: 역할이 없으면 버튼을 숨긴다
         : `${blk.edit || blk.unuse ? `<span class="why grow">${esc(blk.edit || blk.unuse)}</span>` : '<span class="grow"></span>'}
         <span title="${esc(blk.edit || '')}"><button class="btn sm" id="g-edit"${blk.edit ? ' disabled' : ''}><i data-ic=pen data-s=12></i>수정</button></span>
-        ${gr.st === '사용' ? `<span title="${esc(blk.unuse || '')}"><button class="btn sm danger" id="g-unuse"${blk.unuse ? ' disabled' : ''}>미사용</button></span>` : `<span title="${esc(blk.edit || '')}"><button class="btn sm" id="g-reuse"${blk.edit ? ' disabled' : ''}>다시 사용</button></span>`}`}</div>`;
+        ${gr.st === '사용' ? `<span title="${esc(blk.unuse || '')}"><button class="btn sm danger" id="g-unuse"${blk.unuse ? ' disabled' : ''}>사용 중지</button></span>` : `<span title="${esc(blk.edit || '')}"><button class="btn sm" id="g-reuse"${blk.edit ? ' disabled' : ''}>다시 사용</button></span>`}`}</div>`;
       const e = $('g-edit'); if (e) e.onclick = () => openGroup(gr);
       const u = $('g-unuse'); if (u) u.onclick = () => openGst(gr, '미사용');
       const r = $('g-reuse'); if (r) r.onclick = () => openGst(gr, '사용');
@@ -255,7 +255,7 @@ window.pageInit = function () {
       const gr = M.g.groups.find(g => g.id === x.it.group) || { name: x.it.group };
       p.innerHTML = head(`${srcTag('기관')}<span class="badge">도메인분류</span>${pendTag(x)}`, x.it.name, x.src === 'basket' ? '내 바구니에 담김 — 아직 신청 전' : `${esc(x.doc)} 결재 중`) + `<div class="rp-body">
         <dl class="kv"><dt>도메인 그룹</dt><dd>${esc(gr.name)}</dd><dt>연결 형식단어</dt><dd class="mono">${esc(x.it.fw || '—')}</dd><dt>설명</dt><dd>${esc(x.it.desc || '—')}</dd><dt>작업</dt><dd>${esc(x.it.act || '추가')}</dd></dl>
-        <div class="banner info"><i data-ic=info></i><div>${x.src === 'basket' ? '도메인 신청과 함께 결재하면 분류 → 도메인 순서대로 반영됩니다. 같은 이름의 분류는 다시 담을 수 없습니다.' : '최종 승인되면 분류가 등록되고 이 그룹 아래 ‘사용’으로 바뀝니다. 진행 중에는 같은 이름의 새 신청이 막힙니다.'}</div></div>
+        <div class="banner info"><i data-ic=info></i><div>${x.src === 'basket' ? '도메인 신청과 함께 결재하면 분류 → 도메인 순서대로 반영됩니다. 같은 이름의 분류는 다시 담을 수 없습니다.' : '최종 승인되면 분류가 등록되고 이 그룹 아래 ‘유효’로 바뀝니다. 진행 중에는 같은 이름의 새 신청이 막힙니다.'}</div></div>
       </div>
       <div class="rp-foot"><span class="grow"></span>${x.src === 'basket' ? '<a class="btn sm" href="dictionary.html?basket=1"><i data-ic=basket data-s=12></i>바구니 열기</a>' : `<a class="btn sm" href="approvals.html?doc=${esc(x.doc)}">신청 내용 보기</a>`}</div>`;
     }
@@ -267,11 +267,11 @@ window.pageInit = function () {
   function classState(M, c) {   // why each class action is not possible ('' = allowed)
     const C = M.byClass[c.id], X = M.chgOf[c.id];
     const domsTxt = `도메인 ${C.doms.length}개(${C.doms.slice(0, 4).join(', ')}${C.doms.length > 4 ? ' 외' : ''})`;
-    const base = c.src === '공통' ? COMMON_CLS : !CAN_REQ ? NO_REQ : c.st !== '사용' ? '미사용 분류입니다 — 변경 · 미사용을 담을 수 없습니다'
-      : X && X.open ? `${X.open.doc}에서 이 분류를 신청 중(${opOf(X.open.it)}) — 결재가 끝난 뒤 다시 담으세요` : '';
-    const chg = base || (X && X.bk && opOf(X.bk) === '미사용' ? '바구니에 미사용으로 담겨 있습니다 — 바구니에서 빼야 변경을 담을 수 있습니다' : '');
-    const unuse = base || (C.doms.length ? `${domsTxt}가 이 분류를 써서 미사용으로 바꿀 수 없습니다`
-      : X && X.bk ? (opOf(X.bk) === '미사용' ? '이미 바구니에 미사용으로 담겨 있습니다' : '바구니에 변경으로 담겨 있습니다 — 바구니에서 빼야 미사용을 담을 수 있습니다') : '');
+    const base = c.src === '공통' ? COMMON_CLS : !CAN_REQ ? NO_REQ : c.st !== '사용' ? '사용 중지된 분류입니다 — 변경 · 사용 중지를 담을 수 없습니다'
+      : X && X.open ? `${X.open.doc}에서 이 분류를 신청 중(${actLabel(opOf(X.open.it))}) — 결재가 끝난 뒤 다시 담으세요` : '';
+    const chg = base || (X && X.bk && opOf(X.bk) === '미사용' ? '바구니에 사용 중지로 담겨 있습니다 — 바구니에서 빼야 변경을 담을 수 있습니다' : '');
+    const unuse = base || (C.doms.length ? `${domsTxt}가 이 분류를 써서 사용 중지로 바꿀 수 없습니다`
+      : X && X.bk ? (opOf(X.bk) === '미사용' ? '이미 바구니에 사용 중지로 담겨 있습니다' : '바구니에 변경으로 담겨 있습니다 — 바구니에서 빼야 사용 중지를 담을 수 있습니다') : '');
     const nameLock = C.doms.length ? `${domsTxt}의 이름이 분류명으로 시작해 분류명은 바꿀 수 없습니다(연결 형식단어 · 도메인 그룹 · 설명만)` : '';
     return { C, X, chg, unuse, nameLock };
   }
@@ -289,9 +289,9 @@ window.pageInit = function () {
     const hist = c.hist || [];
     const diffHtml = d => (d || []).map(x => `${esc(x[0])}: <span class="diff-old">${esc(show(x[0], x[1]) || '(빈 값)')}</span> → <span class="diff-new">${esc(show(x[0], x[2]) || '(빈 값)')}</span>`).join('<br>');
     const bkDiff = X && X.bk && X.bk.chg ? Object.entries(X.bk.chg).map(([l, v]) => [l, v[0], v[1]]) : [];
-    const pendBanner = !X ? '' : (X.open ? `<div class="banner info u-mb-12"><i data-ic=info></i><div><b>신청 중</b> — <a href="approvals.html?doc=${esc(X.open.doc)}">${esc(X.open.doc)}</a>에서 ${esc(opOf(X.open.it))} 결재 중입니다. 결재가 끝날 때까지 새로 담을 수 없습니다.</div></div>` : '')
-      + (X.bk ? `<div class="banner info u-mb-12"><i data-ic=basket></i><div><b>바구니에 ${esc(opOf(X.bk))}으로 담김</b> — 아직 신청 전${opOf(X.bk) === '미사용' ? ` · 사유: ${esc(X.bk.why || '—')}` : bkDiff.length ? `<div class="hist"><div class="diff">${diffHtml(bkDiff)}</div></div>` : ''}${opOf(X.bk) === '변경' ? '<div class="caption muted u-mt-4">[변경 담기]로 다시 고치면 바구니의 변경 내용이 바뀝니다.</div>' : ''}</div></div>` : '');
-    const histHtml = hist.length ? `<div class="section-t">변경 이력 <span class="badge">${hist.length}</span></div><ul class="logl hist">${hist.map(h => `<li><b>${esc(h.v)}</b> · ${esc(h.act)}${h.doc ? ` · <a href="approvals.html?doc=${esc(h.doc)}">${esc(h.doc)}</a>` : ''}<div class="diff">${diffHtml(h.diff)}</div><div class="meta">${esc(h.at)} · ${esc(h.by)}${h.why ? ` · ${esc(h.why)}` : ''}</div></li>`).join('')}</ul>` : '';
+    const pendBanner = !X ? '' : (X.open ? `<div class="banner info u-mb-12"><i data-ic=info></i><div><b>신청 중</b> — <a href="approvals.html?doc=${esc(X.open.doc)}">${esc(X.open.doc)}</a>에서 ${esc(actLabel(opOf(X.open.it)))} 결재 중입니다. 결재가 끝날 때까지 새로 담을 수 없습니다.</div></div>` : '')
+      + (X.bk ? `<div class="banner info u-mb-12"><i data-ic=basket></i><div><b>바구니에 ${esc(josa(actLabel(opOf(X.bk)), '으로/로'))} 담김</b> — 아직 신청 전${opOf(X.bk) === '미사용' ? ` · 사유: ${esc(X.bk.why || '—')}` : bkDiff.length ? `<div class="hist"><div class="diff">${diffHtml(bkDiff)}</div></div>` : ''}${opOf(X.bk) === '변경' ? '<div class="caption muted u-mt-4">[변경 담기]로 다시 고치면 바구니의 변경 내용이 바뀝니다.</div>' : ''}</div></div>` : '');
+    const histHtml = hist.length ? `<div class="section-t">변경 이력 <span class="badge">${hist.length}</span></div><ul class="logl hist">${hist.map(h => `<li><b>${esc(h.v)}</b> · ${esc((a => String(a || '').replace('미사용', '사용 중지'))(h.act))}${h.doc ? ` · <a href="approvals.html?doc=${esc(h.doc)}">${esc(h.doc)}</a>` : ''}<div class="diff">${diffHtml(h.diff)}</div><div class="meta">${esc(h.at)} · ${esc(h.by)}${h.why ? ` · ${esc(h.why)}` : ''}</div></li>`).join('')}</ul>` : '';
     let form = '', foot = '';
     if (cMode === 'chg') {
       const o = cfOrig(c), cur = Object.assign({}, o);
@@ -304,29 +304,29 @@ window.pageInit = function () {
         <div class="field" data-f="분류명"><label for="cf-name">분류명 *<span class="chg-mark">바뀜</span></label><input class="input" id="cf-name" maxlength="20" value="${esc(cur['분류명'])}"${S.nameLock ? ' disabled' : ''}>
           <span class="help${S.nameLock ? ' lock' : ''}" id="cf-name-h">${esc(S.nameLock || '도메인명 = 분류명 + 타입 + 길이')}</span></div>
         <div class="field" data-f="연결 형식단어"><label for="cf-fw">연결 형식단어 *<span class="chg-mark">바뀜</span></label><select class="input" id="cf-fw"></select><span class="help" id="cf-fw-h"></span></div>
-        <div class="field" data-f="도메인그룹"><label for="cf-group">도메인 그룹 *<span class="chg-mark">바뀜</span></label><select class="input" id="cf-group">${live.map(x => `<option value="${esc(x.id)}"${x.id === cur['도메인그룹'] ? ' selected' : ''}>${esc(x.name)}${x.src === '공통' ? ' (공통)' : ''}${x.st !== '사용' ? ' (미사용)' : ''}</option>`).join('')}</select><span class="help">공통 그룹으로도 옮길 수 있습니다(정책)</span></div>
+        <div class="field" data-f="도메인그룹"><label for="cf-group">도메인 그룹 *<span class="chg-mark">바뀜</span></label><select class="input" id="cf-group">${live.map(x => `<option value="${esc(x.id)}"${x.id === cur['도메인그룹'] ? ' selected' : ''}>${esc(x.name)}${x.src === '공통' ? ' (공통)' : ''}${x.st !== '사용' ? ' (사용 중지)' : ''}</option>`).join('')}</select><span class="help">공통 그룹으로도 옮길 수 있습니다(정책)</span></div>
         <div class="field" data-f="설명"><label for="cf-desc">설명<span class="chg-mark">바뀜</span></label><textarea class="input" id="cf-desc" rows="2">${esc(cur['설명'])}</textarea></div>
         <ul class="probs" id="cf-probs" aria-live="polite"></ul></div>`;
       foot = `<span class="grow"></span><button class="btn sm" id="cf-x">취소</button><button class="btn sm primary" id="cf-go"><i data-ic=basket data-s=12></i>바구니에 담기</button>`;
     } else if (cMode === 'unuse') {
       form = `<div class="cform u-mt-16" id="cf" data-id="${esc(c.id)}" data-mode="unuse">
-        <div class="section-t">분류 미사용 — 바구니에 담기</div>
+        <div class="section-t">분류 사용 중지 — 바구니에 담기</div>
         <div class="banner warning u-mb-12"><i data-ic=warn></i><div>반영되면 이 분류로 새 도메인을 만들 수 없고, 형식단어 <b>${esc(c.fw)}</b>는 연결 안 된 상태가 됩니다. 결재(DA → 최종 승인)를 거쳐 반영됩니다.</div></div>
-        <div class="field"><label for="cu-why">미사용 사유 *</label><textarea class="input" id="cu-why" rows="2" placeholder="예: 쓰지 않는 분류 정리 — 도메인 없음 확인">${esc(keep ? keep.why || '' : '')}</textarea></div>
+        <div class="field"><label for="cu-why">사용 중지 사유 *</label><textarea class="input" id="cu-why" rows="2" placeholder="예: 쓰지 않는 분류 정리 — 도메인 없음 확인">${esc(keep ? keep.why || '' : '')}</textarea></div>
         <ul class="probs" id="cu-probs" aria-live="polite"></ul></div>`;
-      foot = `<span class="grow"></span><button class="btn sm" id="cf-x">취소</button><button class="btn sm danger" id="cu-go" data-needs="cu-why" data-needs-msg="미사용 사유를 입력해야 담을 수 있습니다"><i data-ic=basket data-s=12></i>미사용 담기</button>`;
+      foot = `<span class="grow"></span><button class="btn sm" id="cf-x">취소</button><button class="btn sm danger" id="cu-go" data-needs="cu-why" data-needs-msg="사용 중지 사유를 입력해야 담을 수 있습니다"><i data-ic=basket data-s=12></i>사용 중지 담기</button>`;
     } else if (c.src === '공통') {
       foot = `<span class="why grow">${esc(COMMON_CLS)}</span>`;
     } else if (!CAN_REQ) {   // 29 R-17: 역할이 없으면 버튼을 숨긴다
-      foot = '<span class="caption muted grow">조회 전용 — 분류 변경 · 미사용 신청은 모델러 · DA만 할 수 있습니다</span>';
+      foot = '<span class="caption muted grow">조회 전용 — 분류 변경 · 사용 중지 신청은 모델러 · DA만 할 수 있습니다</span>';
     } else {
-      const why = S.chg || (S.unuse ? `미사용: ${S.unuse}` : '');
+      const why = S.chg || (S.unuse ? `사용 중지: ${S.unuse}` : '');
       foot = `<span class="why grow">${esc(why || '')}</span>
         <span title="${esc(S.chg)}"><button class="btn sm" id="c-chg"${S.chg ? ' disabled' : ''}><i data-ic=pen data-s=12></i>변경 담기</button></span>
-        <span title="${esc(S.unuse)}"><button class="btn sm danger" id="c-unuse"${S.unuse ? ' disabled' : ''}>미사용 담기</button></span>`;
+        <span title="${esc(S.unuse)}"><button class="btn sm danger" id="c-unuse"${S.unuse ? ' disabled' : ''}>사용 중지 담기</button></span>`;
     }
     p.innerHTML = head(`${srcTag(c.src)}<span class="badge">도메인분류</span>${stTag(c.st)}${chgTag(X)}`, c.name, `${esc(gr.name)} 그룹 · ${c.id} · V${c.ver || 1}`) + `<div class="rp-body">
-      ${c.src === '공통' ? `<div class="banner u-mb-12"><i data-ic=info></i><div><b>공통표준 원문(행안부)</b> — 기관에서 바꾸거나 미사용으로 돌릴 수 없습니다. 바꾸려면 공통표준 관리에서 새 판으로 신청합니다.</div></div>` : ''}
+      ${c.src === '공통' ? `<div class="banner u-mb-12"><i data-ic=info></i><div><b>공통표준 원문(행안부)</b> — 기관에서 바꾸거나 사용 중지로 돌릴 수 없습니다. 바꾸려면 공통표준 관리에서 새 판으로 신청합니다.</div></div>` : ''}
       ${pendBanner}
       <dl class="kv"><dt>도메인 그룹</dt><dd>${esc(gr.name)}${gr.src === '공통' && c.src === '기관' ? ' <span class="caption muted">(공통 그룹 아래 기관 분류)</span>' : ''}</dd><dt>연결 형식단어</dt><dd class="mono">${esc(c.fw)}</dd><dt>도메인명 규칙</dt><dd>분류명 + 타입 + 길이 <span class="caption muted mono">예: ${esc(c.name)}C8 · ${esc(c.name)}V100</span></dd><dt>설명</dt><dd>${esc(c.desc || '—')}</dd><dt>버전</dt><dd>V${c.ver || 1}</dd>${c.doc ? `<dt>최근 문서</dt><dd><a href="approvals.html?doc=${esc(c.doc)}">${esc(c.doc)}</a></dd>` : ''}</dl>
       ${form}
@@ -420,7 +420,7 @@ window.pageInit = function () {
       const x = it(); if (!x.why || docProblems(x).length) return;
       cMode = null; const [a] = addToBasket([x]);
       if (!a) { toast(`분류 ${jo(c2.name, '은/는')} 이미 바구니에 담겨 있습니다`, 'info'); draw(); return; }
-      toast(`분류 ‘${esc(c2.name)}’의 미사용을 바구니에 담았습니다 — 결재가 끝나면 반영됩니다`, 'success', { label: '바구니 열기', fn: () => { location.href = 'dictionary.html?basket=1'; } });
+      toast(`분류 ‘${esc(c2.name)}’의 사용 중지를 바구니에 담았습니다 — 결재가 끝나면 반영됩니다`, 'success', { label: '바구니 열기', fn: () => { location.href = 'dictionary.html?basket=1'; } });
       draw();
     };
   }
@@ -478,16 +478,16 @@ window.pageInit = function () {
   let gSt = null;
   function openGst(gr, to) {
     gSt = { id: gr.id, to };
-    $('ms-t').textContent = to === '미사용' ? `그룹 미사용 — ${gr.name}` : `그룹 다시 사용 — ${gr.name}`;
-    $('ms-sum').innerHTML = to === '미사용' ? `<div class="banner warning"><i data-ic=warn></i><div>미사용 그룹에는 새 분류를 신청할 수 없습니다. 분류가 없는 그룹만 미사용으로 바꿀 수 있습니다.</div></div>` : '<div class="caption muted">다시 사용하면 이 그룹에 분류를 신청할 수 있습니다.</div>';
+    $('ms-t').textContent = to === '미사용' ? `그룹 사용 중지 — ${gr.name}` : `그룹 다시 사용 — ${gr.name}`;
+    $('ms-sum').innerHTML = to === '미사용' ? `<div class="banner warning"><i data-ic=warn></i><div>사용 중지된 그룹에는 새 분류를 신청할 수 없습니다. 분류가 없는 그룹만 사용 중지할 수 있습니다.</div></div>` : '<div class="caption muted">다시 사용하면 이 그룹에 분류를 신청할 수 있습니다.</div>';
     $('s-why').value = ''; $('mo-gst').classList.add('open'); setTimeout(() => $('s-why').focus(), 0); updateNeeds();
   }
   $('s-go').onclick = () => {
     if (!guardDA() || !gSt) return;
     const g = getGroups(), gr = g.groups.find(x => x.id === gSt.id), why = $('s-why').value.trim(); if (!gr || !why) return;
     if (gSt.to === '미사용') { const blk = groupBlock(gr, model().byGroup[gr.id]).unuse; if (blk) { toast(esc(blk), 'danger'); $('mo-gst').classList.remove('open'); draw(); return; } }   // re-check at execution time
-    gr.st = gSt.to; record(g, gSt.to === '미사용' ? '그룹 미사용' : '그룹 다시 사용', gr.name, why, gr.id);
-    toast(`도메인 그룹 ‘${esc(gr.name)}’ → ${gSt.to}`); $('mo-gst').classList.remove('open'); draw();
+    gr.st = gSt.to; record(g, gSt.to === '미사용' ? '그룹 미사용' : '그룹 다시 사용', gr.name, why, gr.id);   // F5-04: 저장 값 그대로 — 화면 표시에서 ‘사용 중지’
+    toast(`도메인 그룹 ‘${esc(gr.name)}’ → ${stLabel(gSt.to)}`); $('mo-gst').classList.remove('open'); draw();
   };
 
   /* ---- class request → basket ---- */

@@ -18,7 +18,7 @@
     {
       "id": "BH-home-002",
       "where": "머리 · 오른쪽",
-      "trigger": "링크 ‘공통표준 {판}’ 클릭",
+      "trigger": "링크 ‘공통표준 {n}차({판})’ 클릭",
       "expected": "std-common.html로 이동(툴팁 ‘공통표준 · 행정표준코드 화면 열기’). 판은 공통표준 화면과 같은 값",
       "roles": "전체",
       "refs": [
@@ -696,6 +696,21 @@
       ],
       "states": [
         "home.html?as=hyun"
+      ],
+      "verify": "e2e"
+    },
+    {
+      "id": "BH-home-053",
+      "where": "할 일 카드(Admin)",
+      "trigger": "다른 사용자의 이름 · 부서 수정 요청이 있을 때",
+      "expected": "‘이름 · 부서 수정 요청 {n}’ 카드, 바로가기는 첫 요청자의 설정 › 사용자 상세",
+      "roles": "Admin",
+      "refs": [
+        "users",
+        "FB-11"
+      ],
+      "states": [
+        "home.html?as=lee"
       ],
       "verify": "e2e"
     }

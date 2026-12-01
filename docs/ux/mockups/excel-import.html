@@ -486,9 +486,9 @@ window.pageInit = function () {
     ROWS = (vDoc.items || []).map((it, i) => {
       const d = it.id ? dict.find(x => x.id === it.id) : dict.find(x => x.name === it.name && (!it.k || x.k === it.k) && x.ver > 0);
       const expect = it.act === '미사용' ? { st: '미사용' } : it.chg ? Object.fromEntries(Object.entries(it.chg).map(([l, v]) => [KEY[l] || l, v[1]])) : { name: it.name, abbr: it.abbr, dom: it.dom, desc: it.desc };
-      const diff = !d ? ['사전에 없음'] : Object.entries(expect).filter(([k, v]) => v != null && v !== '' && String(d[k] == null ? '' : d[k]) !== String(v)).map(([k, v]) => `${({ name: '용어명', abbr: '영문약어명', dom: '도메인', desc: '설명', st: '사용상태', allow: '허용 값' })[k] || k}: 반영본 ${v} · 현재 ${d[k] == null ? '(빈 값)' : d[k]}`);
+      const diff = !d ? ['사전에 없음'] : Object.entries(expect).filter(([k, v]) => v != null && v !== '' && String(d[k] == null ? '' : d[k]) !== String(v)).map(([k, v]) => `${({ name: '용어명', abbr: '영문약어명', dom: '도메인', desc: '설명', st: '사용상태', allow: '허용 값' })[k] || k}: 반영본 ${k === 'st' ? stLabel(v) : v} · 현재 ${d[k] == null ? '(빈 값)' : k === 'st' ? stLabel(d[k]) : d[k]}`);   // F5-10: 비교는 저장 값, 표시는 화면 이름
       const base = { r: it.row || i + 2, id: d ? d.id : (it.id || '—'), name: it.name, abbr: d ? d.abbr : (it.abbr || ''), dom: d ? d.dom : (it.dom || ''), desc: d ? (d.desc || d.eng || '') : (it.desc || '') };
-      return diff.length ? Object.assign(base, { st: 'chg', why: `반영본과 다름 — ${diff.join(' / ')}` }) : Object.assign(base, { st: 'same', why: `반영본과 같음 · ${vDoc.id}${it.act === '미사용' ? ' (미사용)' : ''}` });
+      return diff.length ? Object.assign(base, { st: 'chg', why: `반영본과 다름 — ${diff.join(' / ')}` }) : Object.assign(base, { st: 'same', why: `반영본과 같음 · ${vDoc.id}${it.act === '미사용' ? ' (사용 중지)' : ''}` });
     });
     verifySame = ROWS.every(r => r.st === 'same');
   }
@@ -680,7 +680,7 @@ window.pageInit = function () {
       ${r.rule === 'X-DUPID' ? '<div class="flex u-mt-8"><span class="grow"></span><button class="btn sm" id="as-new">ID 지우고 새 항목으로</button></div>' : ''}
       ${r.rule === 'X-NAMEDUP' && r.dupOf && !r.id ? `<div class="flex u-mt-8"><span class="grow"></span><button class="btn sm" id="as-chg">기존 항목(${r.dupOf}) 변경으로</button></div>` : ''}`;
     }
-    if (r.st === 'missing') body += `<div class="section-t">처리</div><label class="flex"><input type="radio" name="ms" value="ignore" ${r.choice !== 'unuse' ? 'checked' : ''}> 무시 <span class="caption faint">(기본 · 사전 그대로)</span></label><label class="flex"><input type="radio" name="ms" value="unuse" ${r.choice === 'unuse' ? 'checked' : ''}> 미사용 신청 — 사용처 모델 컬럼 2개 영향</label>${r.choice === 'unuse' ? `<div class="field u-mt-8"><label for="ms-why">미사용 사유 *</label><input class="input" id="ms-why" value="${esc5(r.why2 || '')}"></div>` : ''}<div class="caption muted">삭제(V0)는 W2 — 여기서는 하지 않습니다.</div>`;
+    if (r.st === 'missing') body += `<div class="section-t">처리</div><label class="flex"><input type="radio" name="ms" value="ignore" ${r.choice !== 'unuse' ? 'checked' : ''}> 무시 <span class="caption faint">(기본 · 사전 그대로)</span></label><label class="flex"><input type="radio" name="ms" value="unuse" ${r.choice === 'unuse' ? 'checked' : ''}> 사용 중지 신청 — 사용처 모델 컬럼 2개 영향</label>${r.choice === 'unuse' ? `<div class="field u-mt-8"><label for="ms-why">사용 중지 사유 *</label><input class="input" id="ms-why" value="${esc5(r.why2 || '')}"></div>` : ''}<div class="caption muted">삭제(V0)는 W2 — 여기서는 하지 않습니다.</div>`;
     if (r.warn) body += `<div class="banner warning u-mt-12"><span><i data-ic=warn data-s=12></i></span><div>${esc5(r.warn)}${r.rule && GUIDE[r.rule] && r.st !== 'err' ? `<br>${GUIDE[r.rule]}` : ''}</div></div>`;
     if (!canWrite) body += `<div class="banner info u-mt-12"><i data-ic=info></i><div>조회 전용 — ${roReason}. 고치기·선택은 할 수 없습니다.</div></div>`;
     $('pn-row').innerHTML = `<div class="rp-head"><div class="t"><h2>${r.r}행 · ${esc5(r.name)}</h2></div><div class="rp-sub"><span class="badge ${s[1]}">${s[0]}</span> · 처리: ${s[3]}</div></div><div class="rp-body">${body}</div>`;
@@ -955,7 +955,7 @@ window.pageInit = function () {
     const p = plan(), nm = rs => rs.map(r => `${r.r}행 ${esc5(r.name)}`).join(', ') || '—';
     const subN = kind === '코드' ? `<b>${p.sub.length}</b>행` : `<b>${p.sub.length}</b>`;
     $('sum6').innerHTML = `<tbody><tr><td><b>신청 대상</b> (등록·변경)${kind === '코드' ? `<div class="sum6-sub">결재 항목 ${groupsOf(p.sub)}건 — 코드 그룹 하나가 결재 항목 하나</div>` : ''}</td><td class="num mono">${subN}</td><td class="caption">${nm(p.sub)}</td></tr>
-      <tr><td>미사용 신청</td><td class="num mono">${p.unuse.length}</td><td class="caption">${nm(p.unuse)}</td></tr>
+      <tr><td>사용 중지 신청</td><td class="num mono">${p.unuse.length}</td><td class="caption">${nm(p.unuse)}</td></tr>
       <tr><td>보류 <div class="sum6-sub">다른 신청이 끝난 뒤 업로드 이력에서 다시 검증</div></td><td class="num mono">${p.hold.length}</td><td class="caption">${nm(p.hold)}</td></tr>
       <tr><td>오류로 제외 <div class="sum6-sub">결과 검토에서 고치면 신청에 들어감</div></td><td class="num mono">${p.errR.length}</td><td class="caption">${nm(p.errR)}</td></tr>
       ${p.pickR.length ? `<tr><td>후보 미선택으로 제외</td><td class="num mono">${p.pickR.length}</td><td class="caption">${nm(p.pickR)}</td></tr>` : ''}
@@ -994,7 +994,7 @@ window.pageInit = function () {
       drawSubmit();
       // one submit-condition function: reason field + page blocks (never overridden by the reason rule — S3)
       nx.setAttribute('data-needs', 'why6');
-      const blk = () => stale ? '검증 뒤 기준이 바뀌었습니다 — [다시 검증] 후 신청하세요' : p.unuseNoWhy ? '미사용 신청 행의 사유를 입력하세요(결과 검토 단계)' : (p.sub.length + p.unuse.length) === 0 ? '신청할 행이 없습니다' : (p.sub.some(r => r.warn) && !$('ack6').checked) ? '경고 행을 확인했다고 표시하세요' : '';
+      const blk = () => stale ? '검증 뒤 기준이 바뀌었습니다 — [다시 검증] 후 신청하세요' : p.unuseNoWhy ? '사용 중지 신청 행의 사유를 입력하세요(결과 검토 단계)' : (p.sub.length + p.unuse.length) === 0 ? '신청할 행이 없습니다' : (p.sub.some(r => r.warn) && !$('ack6').checked) ? '경고 행을 확인했다고 표시하세요' : '';
       setBlock(nx, blk());
       $('ack6').onchange = () => setBlock(nx, blk());
     } else { $('ack6-w').hidden = true; }

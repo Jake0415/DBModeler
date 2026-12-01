@@ -672,6 +672,22 @@
       "refs": ["W-4", "S-20"],
       "states": ["standardize.html"],
       "verify": "e2e"
+    },
+    {
+      "id": "BH-standardize-068",
+      "where": "표준 맞추기 표",
+      "trigger": "작업본의 표준 속성이 사전에서 삭제된(삭제 보관 · 영구 삭제) 용어를 쓸 때",
+      "expected": "그 행이 ‘조합 가능’ 상태 · 진단 ‘T-GONE 표준 연결 끊김 — 사전에서 삭제된 용어 ‘{이름}’(재검토) · 다른 용어로 다시 연결하거나 예외로’로 보이고 미준수로 셈. 저장된 작업본은 바뀌지 않음(읽을 때 판정)",
+      "roles": "전체",
+      "refs": [
+        "model.view",
+        "FB-4",
+        "MD-51"
+      ],
+      "states": [
+        "standardize.html?area=rq&as=kim"
+      ],
+      "verify": "e2e"
     }
   ]
 }

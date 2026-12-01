@@ -69,7 +69,7 @@ window.pageInit = function () {
   const T0 = MOCK_TODAY;
   $('today').textContent = `${T0.getMonth() + 1}/${T0.getDate()}(${'일월화수목금토'[T0.getDay()]})`;
   // one source for the common-standard edition (E1): getCommonVer() — the same value std-common.html shows
-  $('dictver').innerHTML = `<a href="std-common.html" title="공통표준 · 행정표준코드 화면 열기">공통표준 ${getCommonVer().ver}</a> · <a href="dict-history.html">기관 사전 제정 ${getPub().cha}차</a>`;
+  $('dictver').innerHTML = `<a href="std-common.html" title="공통표준 · 행정표준코드 화면 열기">공통표준 ${commonVerLabel(getCommonVer())}</a> · <a href="dict-history.html">기관 사전 제정 ${getPub().cha}차</a>`;
   const days = (a, b) => Math.max(0, Math.round(((b || T0) - a) / 864e5));
   const live = docs.filter(d => LIVE_STEPS.includes(d.step));
   const lead = ME.has('admin') ? 'admin' : ME.has('da') ? 'da' : ME.has('owner') ? 'owner' : 'modeler';
@@ -103,6 +103,7 @@ window.pageInit = function () {
   }
   if (ME.has('admin')) {
     const rq = Object.values(USERS).map(u => { try { const r = JSON.parse(dbmStore.get('dbm-rolereq-' + u.id) || 'null'); return r ? Object.assign({ u }, r) : null; } catch (e) { return null; } }).filter(Boolean);
+    { const pq = Object.values(USERS).filter(u => u.id !== ME.id && profReqOf(u.id)); if (pq.length) T.push({ w: 92, t: '이름 · 부서 수정 요청', n: pq.length, old: null, st: '', go: [pq[0].name, `settings.html?user=${pq[0].id}`] }); }   // FB-11
     T.push({ w: 92, t: '역할 요청', n: rq.length, old: null, st: '', go: rq.length ? [rq[0].u.name, `settings.html?user=${rq[0].u.id}`] : ['사용자·역할', 'settings.html'] });
     const soon = Object.values(USERS).filter(u => u.status !== 'stopped' && daysLeft(u) !== null && daysLeft(u) >= 0 && daysLeft(u) <= 7); T.push({ w: 93, t: '7일 안 만료 계정', n: soon.length, old: null, st: soon.length ? tag('warn', soon.map(u => `${u.name} D-${daysLeft(u)}`).join(' · ')) : '', go: ['사용자 · 역할', 'settings.html?tab=users'] });
     const myAR = getAdminReqs().filter(r => r.status === 'wait' && r.req === ME.id); if (myAR.length) T.push({ w: 91, t: '기관 담당자 확인 대기 · 내 신청', n: myAR.length, old: null, st: '', go: ['확인 요청', 'approvals.html?box=confirm'] });

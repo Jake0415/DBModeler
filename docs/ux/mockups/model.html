@@ -41,6 +41,7 @@
           <div class="caption muted u-mb-12">테이블 정의서·준수검사 엑셀은 <a href="outputs.html">[산출물]</a>에서 만듭니다.</div>
           <div class="flex"><span class="grow"></span><button class="btn sm" id="ex-cancel">취소</button><button class="btn sm primary" id="ex-go">내보내기</button></div>
         </div></span>
+      <button class="btn" id="work-done" hidden>작업 완료 표시</button>   <!-- FB-3: 작성 상태 — 모델러 표시(강제 아님) -->
       <button class="btn primary" id="confirm-btn">확정 신청</button>
     </div>
   </div>
@@ -285,6 +286,7 @@ window.pageInit = function () {
   const DEMO = (!!STATE || q.has('big')) && !SNAP; if (DEMO) setTimeout(() => setSave('run', '예시 화면 · 저장 안 함'), 0);   // ?big=1 → 300+ entity sample to show the size warning (read-only)
   const confirmed = LOCK.state === 'confirmed' && !SNAP, review = LOCK.state === 'review' || !!SNAP;
   const locked = review || confirmed;
+  const GONE0 = (() => { try { return goneTerms(); } catch (er) { return new Set(); } })();   // FB-4: 이 화면을 연 때의 삭제된 용어
   const VER = LOCK.model.ver, BASE = LOCK.model.base;
   if (!can('model.view', { area: AREA })) { location.replace('error.html?code=403&need=' + encodeURIComponent('이 시스템 조회 범위(내 담당 시스템)') + '&what=' + encodeURIComponent(sysOfArea(AREA) + ' 모델')); return; }   /* R-11: 외주 · 감리는 담당 시스템만 */
   const viewOnly = !can('model.edit', { area: AREA }) || AREA_OFF;   // modeler AND this system is one of theirs (15)
@@ -301,7 +303,7 @@ window.pageInit = function () {
     if (mode !== 'P') { e.x = x; e.y = y; } else { e.px = x; e.py = y; } };
   const ent = id => E.find(x => x.id === id);
   const bad = e => e.a.filter(a => a.s === 'comb' || a.s === 'unreg').length;
-  const guard = () => {
+  const guard = opt => {
     // execution-time re-check (S4): another tab may have submitted/approved, or the viewer switched role
     // state AND version: v5 confirmed + v6 started elsewhere also reads as "edit" — the version tells them apart (CL11-01)
     if (!SNAP) { const fresh = modelLock(AREA); if (fresh.state !== LOCK.state || fresh.model.ver !== VER || (fresh.doc && LOCK.doc && fresh.doc.step !== LOCK.doc.step)) { toast(`이 업무 영역의 상태가 바뀌었습니다(${fresh.model.ver !== VER ? `v${VER}은 확정됨 · 지금 v${fresh.model.ver} 작업 중` : fresh.doc ? fresh.doc.id + ' ' + STEP_NAME[fresh.doc.step] : '편집 가능'}) — 최신 상태로 다시 여세요`, 'danger', { label: '새로고침', fn: () => location.reload() }); return true; } }
@@ -313,8 +315,32 @@ window.pageInit = function () {
     if (review) { toast('검토 중이라 편집할 수 없습니다 — 회수하거나 결재가 끝난 뒤 다음 작업 버전에서 편집하세요', 'info'); return true; }
     if (viewOnly) { toast(outOfScope ? `담당 시스템에 ${josa(sysOfArea(AREA), '이/가')} 없어 조회만 할 수 있습니다` : '모델 편집은 모델러 역할만 할 수 있습니다', 'info'); return true; }
     if (cv.dataset.sys === '1') { toast('시스템 전체 ERD는 조회 전용입니다 — 업무 영역으로 돌아가 편집하세요', 'info'); return true; }
+    if (!(opt && opt.noWork) && workAsk()) return true;   // FB-3: 작업 완료로 표시한 버전을 고치려면 먼저 작업 중으로 돌린다(확인)
     return false;
   };
+  /* FB-3 (01-plan §A1-3): 작성 상태 — 작업 완료 뒤 편집은 확인을 거쳐 작업 중으로 돌아간다. 하려던 편집은 막고, 돌린 뒤 다시 하게 한다(편집 경로가 많아 이어서 실행하지 않음) */
+  let workAsking = false;
+  const workAsk = () => { if (SNAP || DEMO) return false; let w = null; try { w = workState(AREA); } catch (er) { return false; } if (!w || w.lock !== 'edit' || w.st !== 'done') return false;
+    if (!workAsking) { workAsking = true; askConfirm('작업 완료를 풀까요?', `v${VER} 작업은 <b>작업 완료</b>로 표시돼 있습니다${w.doneAt ? `(${hx(w.doneAt)})` : ''}. 고치면 작업 완료를 풀고 <b>작업 중</b>으로 돌아갑니다.`, '작업 중으로 돌리기').then(ok => { workAsking = false; if (!ok || guard({ noWork: 1 })) return; if (workSet(AREA, 'doing')) { pushAudit({ act: '작업 완료 풀기', target: `${LOCK.model.name} v${VER}`, why: '편집하려고 작업 중으로 돌림(FB-3)' }); drawWorkBar(); toast('작업 중으로 돌렸습니다 — 하려던 편집을 다시 하세요', 'info'); } else toast('작성 상태를 바꾸지 못했습니다 — 새로고침한 뒤 다시 하세요', 'danger'); }); }
+    return true; };
+  /* 머리 배지 하나로: ‘v5 · 작업 전 / 작업 중 / 작업 완료 · 결재 전’(작업 버전일 때). 결재 중 · 확정은 아래 잠금 분기가 그대로 쓴다 */
+  function drawWorkBar() { const vb = $('ver'), btn = $('work-done'); let w = null, L = null; try { w = workState(AREA); L = workLabel(AREA); } catch (er) {}
+    if (!w || !L || SNAP || DEMO || locked || w.lock !== 'edit' || cv.dataset.sys === '1') { if (btn) btn.hidden = true; return; }   // F3-11: 시스템 전체 ERD는 조회 전용
+    vb.textContent = `v${VER} · ${L.t}`; vb.className = 'badge mono ' + (L.cls || ''); vb.title = [BASE ? `v${BASE} 확정본 기준` : '확정본 없음 — 첫 작업 버전', w.startAt ? `작업 시작 ${w.startAt}` : '', w.doneAt ? `작업 완료 ${w.doneAt}` : ''].filter(Boolean).join(' · ');
+    if (btn) { btn.hidden = viewOnly; btn.dataset.st = w.st; btn.textContent = w.st === 'done' ? '작업 완료 풀기' : '작업 완료 표시'; btn.title = w.st === 'done' ? '작업 중으로 돌립니다' : '확정 신청 전에 작업을 끝냈다고 표시합니다 — DA · 담당에게 알림(강제 아님: 확정 신청하면 자동으로 작업 완료)'; } }
+  $('work-done').onclick = async () => { if (guard({ noWork: 1 })) return; const w = workState(AREA);
+    if ((w.st === 'done') !== ($('work-done').dataset.st === 'done')) { drawWorkBar(); toast('다른 곳에서 작성 상태가 바뀌었습니다 — 화면을 새로 맞췄습니다. 다시 확인하세요', 'info'); return; }   // F3-07: 보이는 버튼과 최신 상태가 다르면 실행하지 않음
+    if (w.st === 'done') { if (workSet(AREA, 'doing')) { pushAudit({ act: '작업 완료 풀기', target: `${LOCK.model.name} v${VER}`, why: '작업 중으로 돌림(FB-3)' }); drawWorkBar(); toast('작업 중으로 돌렸습니다', 'info'); } else toast('작성 상태를 저장하지 못했습니다 — 새로고침한 뒤 다시 하세요', 'danger'); return; }
+    if (serverPending()) { toast('서버에 저장되지 않은 편집이 있습니다 — 저장된 뒤 작업 완료로 표시하세요', 'danger'); return; }
+    updateComp(); const ck = modelCheck({ E, R, pm: PM, pb: PB }); const ents = E.filter(e => !e.ref).length, rev0 = myRev, ws0 = JSON.stringify(workState(AREA));
+    const sum = `<div class="mline"><span><b>${ents}</b>엔터티</span><span><b>${lastComp.rate != null ? lastComp.rate + '%' : '—'}</b>준수율</span><span><b class="${lastComp.bad ? 'u-warning' : ''}">${lastComp.bad || 0}</b>미준수</span><span><b class="${ck.block ? 'u-danger' : ''}">${ck.block || 0}</b>확정 신청 때 막는 항목</span></div>`;
+    if (!(await askConfirm('작업 완료 표시', `${sum}<div class="caption muted u-mt-8">v${VER} 작업을 끝냈다고 표시하고 DA · 영역 담당에게 알립니다. 결재는 시작되지 않습니다 — [확정 신청]을 따로 하세요.${ck.block ? ' 막는 항목이 남아 있어 지금은 확정 신청이 되지 않습니다.' : ''} 나중에 고치면 작업 중으로 돌아갑니다.</div>`, '작업 완료 표시'))) return;
+    if (guard({ noWork: 1 })) return;
+    { const cur = getModelData(AREA, VER); if (myRev !== rev0 || serverPending() || (cur && (cur.rev || 0) !== myRev) || JSON.stringify(workState(AREA)) !== ws0) { toast('확인 창을 연 뒤 모델이나 작성 상태가 바뀌었습니다 — 최신 요약으로 다시 표시하세요', 'info'); drawWorkBar(); return; } }   // F3-06
+    if (!workSet(AREA, 'done')) { toast('작성 상태를 저장하지 못했습니다 — 새로고침한 뒤 다시 하세요', 'danger'); return; }
+    pushAudit({ act: '작업 완료 표시', target: `${LOCK.model.name} v${VER}`, why: `엔터티 ${ents} · 미준수 ${lastComp.bad || 0} · 막는 항목 ${ck.block || 0}(FB-3)` });
+    { const to = new Set(approversFor({ type: 'model', area: AREA, ver: VER, req: ME.id, step: 'da' }, 'da').map(u => u.id)); const ow = areaOwnerId(AREA); if (ow) to.add(ow); to.delete(ME.id);   /* F3-10: 시스템 홈과 같은 담당 판정 */ if (to.size) pushNotif({ to: [...to], k: 'cc', t: `${LOCK.model.name} v${VER} 작업 완료 — 확정 신청 전`, m: `${ME.name} · 미준수 ${lastComp.bad || 0} · 막는 항목 ${ck.block || 0}`, href: `model.html?area=${AREA}` }); }
+    { const ow = areaOwnerId(AREA), on = areaOwnerName(AREA); drawWorkBar(); toast(`v${VER} 작업을 작업 완료로 표시했습니다 — 확정 신청은 따로 합니다${!ow && on !== '—' ? ` · 영역 담당 ‘${hx(on)}’은(는) 계정이 없어 알림을 보내지 않았습니다` : ''}`, 'success'); } };   // F3-10
   const canEdit = () => !(confirmed || review || viewOnly || DEMO || revConflict || cv.dataset.sys === '1') && modelLock(AREA).state === LOCK.state && getModel(AREA).ver === VER && !liveRoleChanged() && liveCanEdit(AREA);   // silent check for drag/memo (R5)
   // optimistic revision per area+version: a tab that loaded an older revision may not overwrite a newer save (CL9-03)
   let myRev = 0, revConflict = false, holdSave = false, savePending = false;   // savePending: a save was asked for while the 중복 속성 해소 창 held it
@@ -378,9 +404,11 @@ window.pageInit = function () {
     setSave('run', '저장 중');
     // ERD P1-7: the revision and '저장됨' move only after the write landed — a failed write keeps the edit on screen, keeps it in the browser and offers a retry
     if (!window.__failSave) { try { checkpointDaily(AREA, VER); } catch (er) {} }   // 작업본 시점(W-4): 하루 첫 저장 직전의 저장본을 자동으로 남긴다
+    { let wd = null; try { wd = workState(AREA); } catch (er) {} if (wd && wd.lock === 'edit' && wd.st === 'done') { if (!workSet(AREA, 'doing')) { saveFailed = true; keepLocal('작성 상태 저장 실패', true); setSave('err', '저장 안 됨 · 작성 상태(작업 완료)를 풀지 못함', true); if (!quietSave) toast('다른 곳에서 작업 완료로 표시돼 작업 중으로 돌리려 했지만 저장하지 못했습니다 — 편집은 이 브라우저에 보관했습니다. [다시 시도]하세요', 'danger'); return; } pushAudit({ act: '작업 완료 풀기', target: `${LOCK.model.name} v${VER}`, why: '작업 완료로 표시된 뒤 편집이 저장돼 작업 중으로 돌림(FB-3 · F3-N002)' }); if (!quietSave) toast('다른 곳에서 작업 완료로 표시됐지만 이 편집을 저장하려고 작업 중으로 돌렸습니다', 'info'); } }   // F3-N002: 상태를 먼저 — 실패하면 편집도 쓰지 않음
     const wrote = !window.__failSave && setModelData(AREA, VER, { E: D.E, R: D.R, M: D.M, V: D.V, moves: MOVES, pm: PM, pb: PB, rev: myRev + 1 }, { full: 1 });   // 02-contract §3: 지운 항목은 제자리 del 표시로 함께 저장
     if (!wrote) { saveFailed = true; keepLocal('서버 저장 실패', true); agLive('서버에 저장하지 못했습니다'); if (!saveFailToast && !quietSave) { saveFailToast = true; keptNoted = true; toast(`서버에 저장하지 못했습니다 — 편집은 화면에 있고 ${keptMsg()}. [다시 시도]를 누르세요`, 'danger', [{ label: '다시 시도', fn: retrySave }].concat(kept ? [recLink] : [])); } return; }
     myRev++; saveFailed = false; saveFailToast = false; unsaved = 0; savePending = false; keepWhy = ''; keptNoted = false;
+    try { if (workTouch(AREA)) drawWorkBar(); else drawWorkBar(); } catch (er) {}   // FB-3 · F3-04: 첫 저장 = 작업 중(시작일)   // FB-3 · F3-04: 첫 저장 = 작업 중(시작일) — 새로 기록하면 배지 · 툴팁 갱신
     { const ni = recoveryItems(D); try { const ch = itemsChanged(srvItems || {}, ni), mine = ch.filter(k => !remoteKeys.has(k)), theirs = ch.filter(k => remoteKeys.has(k)); itemWhoMark(AREA, VER, mine); if (theirs.length) itemWhoMark(AREA, VER, theirs, 'hong'); remoteKeys.clear(); } catch (er) {} srvItems = ni; }   // 02-contract §5: 항목별 마지막 변경자 — ‘이 시점으로 되돌리기’가 남이 바꾼 항목을 가린다
     if (kept) { lastRecDel = recoveryDel(RKEY); kept = false; }   // ERD-10: whether the copy really went is remembered — the reconnect message says so. this load's copy — the server has every edit in it now. Copies from other tabs · earlier visits stay until applied or dropped (ERD-01)
     const n = new Date(); setSave('ok', `저장됨(서버) · ${String(n.getHours()).padStart(2, '0')}:${String(n.getMinutes()).padStart(2, '0')}${recOthers().length ? ' · 보관본 있음' : ''}`);
@@ -428,7 +456,7 @@ window.pageInit = function () {
     const pol = getPolicy(), RB = ps => ps.some(p => p.lvl === 'block');   /* Q2 (31): same counting as compOf — items stay in the denominator, judged by the rules that are on */
     E.forEach(e => { if (e.ref) return; tot++; if (e.p === '—' || RB(entRuleProblems(e, pol))) bad++; else okc++;
       e.a.forEach(a => { if (a.edit) return; if (a.s === 'na') { nac++; return; } tot++;
-        if ((a.s === 'ok' || a.s === 'req') && RB(attrRuleProblems(a, pol))) bad++; else if (a.s === 'ok') okc++; else if (a.s === 'ex') { okc++; exc++; } else if (a.s === 'req') { okc++; reqc++; } else bad++; }); });
+        if ((a.s === 'ok' || a.s === 'req') && RB(attrRuleProblems(a, pol))) bad++; else if (a.s === 'ok' && goneTerms().has(a.n)) bad++; /* FB-4: 연결 끊김 = 미준수(compOf와 같게) */ else if (a.s === 'ok') okc++; else if (a.s === 'ex') { okc++; exc++; } else if (a.s === 'req') { okc++; reqc++; } else bad++; }); });
     const rate = tot ? Math.floor(okc / tot * 100) : 0;
     if (tot) $('rate').textContent = rate + '%'; else $('rate').innerHTML = '<span class="badge b-warning" title="엔터티 · 속성이 없어 준수율을 계산하지 않았습니다">미산정</span>';   /* F-016: 빈 영역은 0%가 아니라 미산정(홈과 같은 말) */ { let o = $('rate-off'); if (!o) { $('rate').insertAdjacentHTML('afterend', '<span id="rate-off"></span>'); o = $('rate-off'); } o.innerHTML = offRulesHtml(pol) ? ' · ' + offRulesHtml(pol) : ''; } $('c-bad').textContent = bad; $('c-ex').textContent = exc; $('c-na').textContent = nac;
     const exList = []; E.forEach(e => e.a.forEach(a => { if (a.s === 'ex') exList.push([e.p !== '—' ? e.p : e.n, a.p !== '—' ? a.p : a.n, a.exReason || '—']); }));
@@ -546,7 +574,8 @@ window.pageInit = function () {
       const mid = mode === 'A' ? `<span class="pp${um ? ' um' : ''}" title="${um ? '물리명 없음' : hx(a.p)}"><span class="sr-only">물리 </span>${um ? '— 미매핑' : hx(a.p)}</span>` : '', rt = mode === 'A' ? (tm ? '<span class="um">— 타입 미정</span>' : hx(right)) : hx(right);
       // M-8: the key column says 'PK' in small mono letters (the Barker '#' is gone) — the table ERD also says 'FK' there
       const head = `<div class="ar ${pend ? 'pend ' : ''}${a.pk ? 'pkr' : ''} ${a.fk ? 'fk' : ''} ${a.remote ? 'new' : ''} ${a.s === 'na' ? 'excl' : ''}" data-e="${e.id}" data-i="${idx}"><span class="dot-i s-${a.s}" title="${({ ok: '표준', comb: '조합 가능', unreg: '미등록 단어', ex: '예외', na: '비대상', req: '용어 신청 중' })[a.s]}"></span><span class="kc"${a.pk ? ' title="식별자(Primary Key)"' : a.fk && TBL ? ' title="외래 키(Foreign Key)"' : ''}>${a.pk ? 'PK' : a.fk && TBL ? 'FK' : ''}</span>`;
-      const stw = ['comb', 'unreg', 'ex', 'req'].includes(a.s) ? `<span class="stw ${a.s}">${({ comb: '조합', unreg: '미등록', ex: '예외', req: '신청 중' })[a.s]}</span>` : '';
+      const gn = a.s === 'ok' && goneTerms().has(a.n);   // F4-08: 최신 판정   // FB-4: 사전에서 삭제된 용어 — 작업본은 연결 끊김, 확정본 · 제출 사본은 당시 표준
+      const stw = gn ? `<span class="stw comb" title="${locked ? '확정 · 제출 당시의 표준 용어 — 지금 사전에서는 삭제됨' : '표준 연결 끊김(재검토) — 사전에서 삭제된 용어'}">${locked ? '당시 표준 · 지금 삭제됨' : '연결 끊김'}</span>` : ['comb', 'unreg', 'ex', 'req'].includes(a.s) ? `<span class="stw ${a.s}">${({ comb: '조합', unreg: '미등록', ex: '예외', req: '신청 중' })[a.s]}</span>` : '';
       // M-8 테이블 ERD (물리): PK/FK │ 컬럼명 │ 타입 │ 길이 │ 소수점 │ 속성명 — the type is read in parts (app.js typeParts)
       if (TBL) { const tp = typeParts(a.t); return `${head}<span class="n" title="${hx(a.p)}">${hx(a.p)}${a.fk ? ' (FK)' : ''}</span><span class="c3" title="타입">${hx(tp.t)}</span><span class="c4" title="길이">${hx(tp.len)}</span><span class="c5" title="소수점">${hx(tp.scale)}</span><span class="c6" title="속성명 ${hx(a.n)}"><span class="ln">${hx(a.n)}</span>${stw}${a.sec ? LOCKI : ''}</span></div>`; }
       return `${head}<span class="n">${hx(name)}${a.fk ? ' (FK)' : ''}</span>${stw}${a.sec ? LOCKI : ''}${mid}<span class="p">${rt}</span></div>`;
@@ -996,7 +1025,7 @@ window.pageInit = function () {
     const keys = ro ? '<div class="ag-keys">조회 전용입니다 — 행을 고르면 상세를 볼 수 있습니다. <kbd>↑</kbd><kbd>↓</kbd> 행 이동 · <kbd>Enter</kbd> 상세로 (순서 · 이름 · PK · 삭제 단축키는 편집할 때만 씁니다)</div>' : `<div class="ag-keys">행을 고르면 순서 · 이름 · 정의를 고칠 수 있습니다. <kbd>↑</kbd><kbd>↓</kbd> 행 이동 · <kbd>Alt</kbd>+<kbd>↑↓</kbd> 순서 · <kbd>Space</kbd> PK · <kbd>N</kbd> 필수 · <kbd>Enter</kbd> 상세로 · <kbd>F2</kbd> 이름 · <kbd>Delete</kbd> 삭제 · <kbd>Alt</kbd>+<kbd>Enter</kbd> 추가</div>`;
     if (!a || gPend) return a ? '' : keys;
     const L = mode !== 'P', grp = e.a.filter(x => !!x.pk === !!a.pk), gi = grp.indexOf(a), tp = typeParts(a.t), dash = '<span class="faint">—</span>';
-    const st = a.s === 'ok' ? '사전의 표준 용어와 같습니다' : a.s === 'req' ? `용어 신청 중${a.reqDoc ? ` — <a class="mono" href="approvals.html?doc=${a.reqDoc}">${a.reqDoc}</a>` : ''}` : a.s === 'ex' ? `예외 — ${hx(a.exReason || '사유 없음')}` : a.s === 'na' ? `표준 비대상${a.naReason ? ' — ' + hx(a.naReason) : ''}` : a.s === 'comb' ? '단어를 조합하면 표준이 됩니다 — 용어로 등록하거나 맞추세요' : '사전에 없는 단어가 있습니다 — 후보로 올리거나 예외로 남기세요';
+    const st = a.s === 'ok' && goneTerms().has(a.n) ? (locked ? '확정 · 제출 당시의 표준 용어 — 지금 사전에서는 삭제됨' : '표준 연결 끊김(재검토) — 사전에서 삭제된 용어입니다. 표준 맞추기에서 다른 용어로 다시 연결하거나 예외로 둡니다') : a.s === 'ok' ? '사전의 표준 용어와 같습니다' : a.s === 'req' ? `용어 신청 중${a.reqDoc ? ` — <a class="mono" href="approvals.html?doc=${a.reqDoc}">${a.reqDoc}</a>` : ''}` : a.s === 'ex' ? `예외 — ${hx(a.exReason || '사유 없음')}` : a.s === 'na' ? `표준 비대상${a.naReason ? ' — ' + hx(a.naReason) : ''}` : a.s === 'comb' ? '단어를 조합하면 표준이 됩니다 — 용어로 등록하거나 맞추세요' : '사전에 없는 단어가 있습니다 — 후보로 올리거나 예외로 남기세요';
     const fix = !ro && (a.s === 'unreg' || a.s === 'comb') ? `<div class="flex u-gap-8 u-mt-4 u-wrap"><a class="btn sm" href="${stdUrl(e, a)}">표준 맞추기</a><a class="btn sm ghost" href="${wizUrl(e, a)}">용어 자동분석</a><button class="btn sm ghost" data-f="ex">예외로 유지</button></div>` : '';
     const field = (id, f, lab, ph, tag) => ro ? (a[f] ? `<dt>${lab}</dt><dd>${hx(a[f])}</dd>` : '')
       : `<div class="field"><label for="${id}">${lab}</label>${tag === 'ta' ? `<textarea class="input" id="${id}" data-f="${f}" rows="2" placeholder="${ph}">${hx(a[f] || '')}</textarea>` : `<input class="input mono" id="${id}" data-f="${f}" placeholder="${ph}" value="${hx(a[f] || '')}">`}</div>`;
@@ -1470,7 +1499,7 @@ window.pageInit = function () {
   $('cf-ccl').onclick = ev => { const c = ev.target.closest('[data-cc]'); if (!c) return; ccList.splice(ccList.indexOf(c.dataset.cc), 1); drawCc(); };
   drawCc();
   $('cf-go').onclick = () => {
-    if (guard()) return;
+    if (guard({ noWork: 1 })) return;   // FB-3: 확정 신청은 작업 완료가 아니어도 됨(신청 = 자동 작업 완료)
     updateComp();
     { const hold = submitHold(); if (hold) { toast(`확정 신청을 보류했습니다 — ${hold}`, 'danger'); return; } }   // ERD-05: never from an edit the server has not confirmed
     { const sub = modelCheck({ E, R, pm: PM, pb: PB }); if (sub.block > 0 && !mcLast.block) { toast(`제출 직전 재검사: 신청 때 막는 항목 ${sub.block}건(논리 · 물리 동기화 포함) — 모델 검증에서 확인하세요`, 'danger', { label: '모델 검증 열기', fn: () => openCheck() }); return; } }
@@ -1791,7 +1820,7 @@ window.pageInit = function () {
   });
   window.addEventListener('mousemove', ev => {
     if (drag) {
-      if (!drag.moved) { snap(); drag.moved = true; } const w = toWorld(ev);
+      if (!drag.moved) { if (workAsk()) { drag = null; return; } snap(); drag.moved = true; } const w = toWorld(ev);   // F3-02: 작업 완료면 첫 이동에서 확인
       if (drag.memo) { const sx = mode === 'A' && drag.memo.mode === 'L' ? SX : 1, sy = mode === 'A' && drag.memo.mode === 'L' ? SY : 1; drag.memo.x = Math.round((w.x - drag.dx) / sx); drag.memo.y = Math.round((w.y - drag.dy) / sy); const el = $('m-' + drag.memo.id); el.style.left = memoXY(drag.memo).x + 'px'; el.style.top = memoXY(drag.memo).y + 'px'; return; }
       setPos(drag.e, Math.round((w.x - drag.dx) / 8) * 8, Math.round((w.y - drag.dy) / 8) * 8); const d = $('n-' + drag.e.id); const p = pos(drag.e); d.style.left = p.x + 'px'; d.style.top = p.y + 'px'; dragDraw();
     }
@@ -1874,7 +1903,8 @@ window.pageInit = function () {
   // memo: the undo entry is taken on the first real change, and leaving the memo is a save boundary (ERD P1-7)
   let memoHid = null, memoBefore = null;
   cv.addEventListener('focusin', ev => { if (ev.target.classList && ev.target.classList.contains('mb')) { memoHid = null; memoBefore = ev.target.textContent; } });
-  cv.addEventListener('beforeinput', ev => { if (ev.target.classList && ev.target.classList.contains('mb') && memoHid == null) memoHid = snap(); });
+  cv.addEventListener('beforeinput', ev => { if (!(ev.target.classList && ev.target.classList.contains('mb'))) return; if (workAsk()) { ev.preventDefault(); return; }   // F3-02: 메모 본문도 작업 완료면 확인
+    if (memoHid == null) memoHid = snap(); });
   cv.addEventListener('focusout', ev => { if (!(ev.target.classList && ev.target.classList.contains('mb'))) return; if (memoHid != null && ev.target.textContent !== memoBefore) { dirty = false; saveData(); } else if (memoHid != null) dropHist(memoHid); memoHid = null; });
   cv.addEventListener('keydown', ev => {
     if (ev.isComposing || ev.keyCode === 229) return;   // ERD P1-5: Enter / Esc while a Hangul syllable is being composed belongs to the IME, not to the name input
@@ -2641,7 +2671,7 @@ window.pageInit = function () {
   $('b-sys').onclick = () => {
     const sv = $('sysview'); const on = sv.style.display !== 'block';
     sv.style.display = on ? 'block' : 'none'; world.style.display = on ? 'none' : 'block';
-    $('b-sys').classList.toggle('on', on); cv.dataset.sys = on ? '1' : '';
+    $('b-sys').classList.toggle('on', on); cv.dataset.sys = on ? '1' : ''; try { drawWorkBar(); } catch (er) {}   // F3-11
     if (on) { sel = null; relSrc = null; setTool('select'); closeGrid(); }
     const has = id => !!ent(id);
     // the legend says what the system view shows; leaving it brings the status legend back
@@ -2767,6 +2797,7 @@ window.pageInit = function () {
   const bdoc = getDocs().find(x => x.type === 'model' && x.area === AREA && x.ver === BASE && x.step === 'done');
   // base version lives in the ⋯ menu and the version badge tooltip (header keeps one line)
   $('ver').title = BASE ? `v${BASE} 확정본 기준` : '확정본 없음 — 첫 작업 버전';
+  drawWorkBar();   // FB-3: 작업 버전이면 ‘v5 · 작업 중’처럼 작성 상태를 함께
   { const im = $('moremenu').querySelector('a[href="import.html"]'); if (im) im.setAttribute('href', `import.html?area=${AREA}`); const ix = $('moremenu').querySelector('a[href="import-excel.html"]'); if (ix) ix.setAttribute('href', `import-excel.html?area=${AREA}`); }   // import keeps the area: its [취소] comes back here, "add to existing" preselects it
   { const mm = $('moremenu'); const cmp =mm.querySelector('[data-toast*="확정본 대비"]'); if (cmp) { if (BASE) { cmp.lastChild.textContent = `v${BASE} 확정본과 비교`;
       // the counts come from this area's base copy at click time (was a fixed ‘v4 · +2 · +6 · 5’ on every area)
@@ -2801,7 +2832,7 @@ window.pageInit = function () {
       $('ban-lock-a').href = 'approvals.html'; $('ban-lock-a').textContent = '결재함';
     } else if (review) {
       const isDone = SNAP && D && D.step === 'done';
-      $('ver').textContent = SNAP ? `v${D.ver} ${isDone ? '확정본' : '제출 사본'}` : `v${VER} 검토 중`;
+      $('ver').textContent = SNAP ? `v${D.ver} ${isDone ? '확정본' : '제출 사본'}` : `v${VER} · ${workLabel(AREA).t}`;   // F3-09: 시스템 홈과 같은 배지 이름
       $('ban-lock-t').innerHTML = SNAP ? `<b>${did} · v${D.ver} ${isDone ? '확정본' : `제출 사본 (${STEP_NAME[D.step]})`}</b> — ${D.model ? '신청 시점에 저장된 사본 그대로' : '제출 사본이 없는 목업 시드 문서라 이 영역의 기본 구조를'} 조회 전용으로 보여 줍니다.${D.ver !== VER ? ` 지금 작업 버전은 v${VER}입니다.` : ''}`
         : `<b>검토 중 · ${did}</b> (${D ? STEP_NAME[D.step] : ''}) — 확정 신청으로 이 업무 영역은 모든 접속자에게 조회 전용입니다.`;
       if (!SNAP && D && D.req === ME.id) { b.textContent = '회수'; b.onclick = () => { $('wd-t').textContent = `확정 신청 회수 · ${did}`; $('wd-desc').textContent = `${did} 결재가 취소되고, 이 업무 영역의 잠금이 풀려 모든 접속자가 다시 편집할 수 있습니다.`; $('mo-wd').classList.add('open'); }; }
@@ -2810,7 +2841,7 @@ window.pageInit = function () {
       else if (isDone && D.ver < VER) { b.textContent = `v${VER} 작업 버전 열기`; b.onclick = () => { go(`model.html?area=${AREA}`); }; }
       else b.style.display = 'none';
     } else {
-      $('ver').textContent = `v${VER} 확정본`;
+      $('ver').textContent = workLabel(AREA).t;   // F3-09: ‘확정 v{n}’
       $('ban-lock-t').innerHTML = `<b>v${VER} 확정본 · ${did}</b> — 확정된 모델은 고칠 수 없습니다. 이어서 작업하려면 다음 작업 버전을 여세요.`;
       $('ban-lock-a').textContent = '결재 이력';
       nextBtn();
@@ -3236,7 +3267,8 @@ window.pageInit = function () {
     const close = () => { ov.remove(); (opener && opener.isConnected ? opener : cv).focus(); };
     $('em-no').onclick = close; ov.addEventListener('keydown', ev => { if (ev.key === 'Escape') close(); }); setTimeout(() => ($('em-go').disabled ? $('em-no') : $('em-to')).focus(), 0);
     $('em-go').onclick = () => {
-      const t = $('em-to').value; const w = !t ? '대상 영역을 고르세요' : guard() ? '이 영역을 지금 편집할 수 없습니다' : offline || serverPending() ? '연결이 끊겼거나 서버에 저장되지 않은 편집이 있어 지금은 옮길 수 없습니다 — 서버 저장이 확인된 뒤 옮기세요' : why(t); /* ERD-06 */ if (w) { $('em-why').textContent = w; $('em-go').disabled = true; return; }
+      const t = $('em-to').value; const w = !t ? '대상 영역을 고르세요' : guard({ noWork: 1 }) ? '이 영역을 지금 편집할 수 없습니다' : offline || serverPending() ? '연결이 끊겼거나 서버에 저장되지 않은 편집이 있어 지금은 옮길 수 없습니다 — 서버 저장이 확인된 뒤 옮기세요' : why(t); /* ERD-06 */ if (w) { $('em-why').textContent = w; $('em-go').disabled = true; return; }
+      { const ws = workState(AREA).st, wt = workState(t).st; if (ws === 'done' || wt === 'done') { $('em-why').textContent = ws === 'done' ? '이 영역이 작업 완료로 표시돼 있습니다 — [작업 완료 풀기] 뒤 다시 옮기세요' : `대상 영역 ‘${getModel(t).name}’이(가) 작업 완료로 표시돼 있습니다 — 그 영역에서 작업 완료를 푼 뒤 다시 옮기세요`; $('em-go').disabled = true; return; } }   // F3-03
       const p = plan();   // the model may have changed since the dialog opened
       const backup = JSON.parse(JSON.stringify({ E, R, V }));
       const restore = () => { E.splice(0, E.length, ...backup.E); R.splice(0, R.length, ...backup.R); V.splice(0, V.length, ...backup.V); };
@@ -3262,7 +3294,7 @@ window.pageInit = function () {
       // 3) references in other editable areas follow the new source
       const followed = [], later = [];
       Object.entries(getAllModels()).filter(([k]) => k !== AREA && k !== t).forEach(([k, m]) => { let st = null; try { st = modelOf(k, m.ver); } catch (er) {} if (!st) return; const rs = (st.E || []).filter(x => x.ref && x.refArea === AREA && (x.refId || x.id) === id); if (!rs.length) return;
-        if (modelLock(k).state !== 'edit') { later.push(m.name); return; } rs.forEach(x => { x.refArea = t; x.refId = nid; x.refName = getModel(t).name; x.refMoved = 1; }); if (setModelData(k, m.ver, Object.assign(st, { rev: (st.rev || 0) + 1 }))) followed.push(m.name); else later.push(m.name); });
+        if (modelLock(k).state !== 'edit' || workState(k).st === 'done') { later.push(m.name); return; }   /* F3-N003: 작업 완료 영역도 다음에 */ rs.forEach(x => { x.refArea = t; x.refId = nid; x.refName = getModel(t).name; x.refMoved = 1; }); if (setModelData(k, m.ver, Object.assign(st, { rev: (st.rev || 0) + 1 }))) followed.push(m.name); else later.push(m.name); });
       const tn = getModel(t).name, sn = getModel(AREA).name;
       pushMove({ id, n: e.n, from: AREA, to: t, nid });
       pushAudit({ act: '엔터티 영역 이동', target: `${e.n} (${e.p})`, why: `${sn} → ${tn}${p.cut.length ? ` · 끊긴 관계 ${p.cut.length}` : ''}${p.fkCut.length ? ` · FK → 일반 속성 ${p.fkCut.length}` : ''}${followed.length ? ` · 참조 따라감: ${followed.join(', ')}` : ''}${later.length ? ` · 참조 다음 버전: ${later.join(', ')}` : ''}` });
@@ -3298,7 +3330,7 @@ window.pageInit = function () {
       case 'rename': if (attr) { pickEnt(); agRename(e, d.ai); return; } if (guard() || refGuard(e)) return; closeGrid(); focusEnt(e.id); renaming = e.id; render(); return;
       case 'addattr': if (guard() || refGuard(e)) return; closeGrid(); focusEnt(e.id); addAttr(); return;
       case 'delete': if (attr) { pickEnt(); agDelAsk(e, d.ai); return; } if (guard()) return; closeGrid(); focusEnt(e.id); askDelete(e.id); return;
-      case 'moveto': if (guard() || refGuard(e)) return; closeGrid(); askMove(e.id); return;   /* 25 §3-4 */
+      case 'moveto': if (guard({ noWork: 1 }) || refGuard(e)) return; closeGrid(); askMove(e.id); return;   // F3-N001: 창은 열고, 실행 직전에 원본 · 대상 작성 상태 검사   /* 25 §3-4 */
       case 'up': case 'down': pickEnt(); agMove(e, d.ai, d.cmd === 'up' ? -1 : 1); return;
       case 'pk': pickEnt(); agEdit(e, d.ai, 'pk', !attr.pk); return;
       case 'place': placeIn(e.id); return;

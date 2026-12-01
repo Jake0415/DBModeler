@@ -1,0 +1,5 @@
+| ID | 심각도 | 판정 | 파일:줄 | 내용 | 고칠 방법 |
+|---|---|---|---|---|---|
+| F5-N003 | 치명 | 고침 | [app.js:1243](/D:/project/DBModeler/docs/ux/mockups/assets/app.js:1243), [app.js:1313](/D:/project/DBModeler/docs/ux/mockups/assets/app.js:1313), [app.js:2517](/D:/project/DBModeler/docs/ux/mockups/assets/app.js:2517), [dictionary.html:847](/D:/project/DBModeler/docs/ux/mockups/dictionary.html:847), [dictionary.html:853](/D:/project/DBModeler/docs/ux/mockups/dictionary.html:853) | 격리 실행에서 사용처 0건을 캐시한 뒤 다른 탭이 참조를 저장하자 `C-0005`의 삭제 담기와 사전 검사가 차단됐다. `W-0096`은 확인창을 열기 전과 연 뒤에 각각 참조를 추가했을 때 모두 영구 삭제가 차단됐다. 같은 탭에서 모델을 저장하면 색인이 즉시 갱신되는 것도 확인했다. 브라우저 E2E는 실행하지 않았다. | — |
+| F5-N004 | 중간 | 새로 | [app.js:676](/D:/project/DBModeler/docs/ux/mockups/assets/app.js:676), [dictionary.html:332](/D:/project/DBModeler/docs/ux/mockups/dictionary.html:332) | 일괄 선택 표시를 갱신할 때 선택한 코드마다 `delBlock`이 전체 모델 색인을 다시 만든다. 격리 실행에서 코드 12건을 선택한 경우 화면 갱신 한 번에 전체 모델을 12회 읽었다. | 화면 표시에는 캐시된 색인을 재사용하고, 삭제 담기·신청·승인·영구 삭제를 실행할 때 최신 참조를 검사한다. |
+| **요약** | **치명 0 · 높음 0 · 중간 1 · 낮음 0** | | | | |

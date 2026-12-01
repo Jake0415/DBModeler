@@ -44,6 +44,7 @@
   window.stLabel = st => ST_LABEL[st] || st || '';
   window.ACT_LABEL = { 미사용: '사용 중지' };   /* 신청 종류 표시 — 저장 값 ‘미사용’ */
   window.actLabel = a => ACT_LABEL[a] || a;
+  window.docTitle = d => String((d && d.title) || '').replace(/ 미사용$/, ' 사용 중지');   /* F5-08 */
   window.LIVE_STEPS = ['da', 'biz', 'final'];   /* 결재 진행 중 단계 — FB-7로 업무 검토(biz) 단계가 생김 */
   window.STEP_ROLE = { da: 'DA', biz: '업무 담당자', final: '기관 담당자' };   /* 단계 → 처리 역할 이름 */
   const STEP_ROLE_ID = { da: 'da', biz: 'biz', final: 'owner' };   /* 단계 → 대리할 수 있는 같은 역할 */   /* R-12: 감리 = 조회 전용 + 끝난 결재 · 감사 로그 · 산출물 */
@@ -198,7 +199,7 @@
     // past documents referenced by dictionary history (so every history link opens a real document)
     { id: 'REQ-2026-0008', type: 'dict', title: "용어 '수주금액' 설명 변경", req: 'lee', step: 'done', n: 1, date: '11/16 14:40', cc: [], reason: '부가세 포함 명시', applied: { applied: 1, failed: [] }, hist: [{ at: '11/16 15:00', who: '김모델', act: 'DA 승인', step: 'da' }, { at: '11/16 15:10', who: '이현업', act: '최종 승인', step: 'final' }], items: [{ k: 'term', id: 'T-0201', name: '수주금액', act: '변경', chg: { 설명: ['수주한 금액', '계약 수주 금액(부가세 포함)'] } }] },
     { id: 'REQ-2026-0007', type: 'dict', title: "단어 '산출물' 외 용어 2건 등록", req: 'kim', step: 'done', n: 3, date: '11/17 11:40', cc: [], reason: '산출물 테이블 표준화', applied: { applied: 3, failed: [] }, hist: [{ at: '11/17 11:58', who: '김모델', act: 'DA 승인', step: 'da', self: true, why: '겸임 DA — 산출물 테이블 착수 일정' }, { at: '11/17 11:58', who: '시스템', act: '최종 승인 생략(기관 설정: 사전 최종 승인 끔 당시)', step: 'final' }], items: [{ k: 'word', name: '산출물', abbr: 'DLVRBL', act: '추가' }, { k: 'term', name: '산출물ID', abbr: 'DLVRBL_ID', dom: 'ID V10', act: '추가' }, { k: 'term', name: '산출물명', abbr: 'DLVRBL_NM', dom: '명V100', act: '추가' }] },
-    { id: 'REQ-2026-0001', type: 'dict', title: "단어 '산출서' 미사용", req: 'lee', step: 'done', n: 1, date: '10/02 13:50', cc: [], reason: '산출물로 통합', applied: { applied: 1, failed: [] }, hist: [{ at: '10/02 14:00', who: '이데이터', act: 'DA 승인', step: 'da', self: true, why: '통합 결정 회의(10/01) 반영' }, { at: '10/02 14:20', who: '이현업', act: '최종 승인', step: 'final' }], items: [{ k: 'word', id: 'W-0099', name: '산출서', act: '미사용', why: '산출물로 통합' }] }
+    { id: 'REQ-2026-0001', type: 'dict', title: "단어 '산출서' 사용 중지", req: 'lee', step: 'done', n: 1, date: '10/02 13:50', cc: [], reason: '산출물로 통합', applied: { applied: 1, failed: [] }, hist: [{ at: '10/02 14:00', who: '이데이터', act: 'DA 승인', step: 'da', self: true, why: '통합 결정 회의(10/01) 반영' }, { at: '10/02 14:20', who: '이현업', act: '최종 승인', step: 'final' }], items: [{ k: 'word', id: 'W-0099', name: '산출서', act: '미사용', why: '산출물로 통합' }] }
   ];
   // seed documents written before the full common standard: an open REQ-2026-0014 is brought in line with it (제출 = SBMSN; 검수 is a common word)
   const fixDocs = L => { (L || []).forEach(d => { if (d.id === 'REQ-2026-0014' && !['done', 'rejected'].includes(d.step)) (d.items || []).forEach(it => { if (it.abbr === 'DLVRBL_SBMT_DATE') { it.abbr = 'DLVRBL_SBMSN_YMD'; it.from = '구성 단어: 산출물 · 제출(공통 SBMSN) · 일자'; } if (it.k === 'word' && it.name === '검수' && it.abbr === 'INSPCT') Object.assign(it, { name: '품질검토', abbr: 'QLTRVW', eng: 'quality review', why: '업무 고유 복합어 — 품질 · 검토를 따로 쓰지 않고 감리 산출물의 품질검토를 한 단어로 관리' }); }); }); return L; };
@@ -218,6 +219,7 @@
       const openNames = openItems().filter(x => opOf(x.it) === '추가');
       const nameBusy = o.items.filter(it => opOf(it) === '추가').map(it => openNames.find(x => x.it.name === it.name)).filter(Boolean);
       if (busy.length || nameBusy.length) return { doc: null, conflict: busy.map(d => `${d.name}(${d.pending})`).concat(nameBusy.map(x => `${x.it.name}(${x.doc})`)) };
+      if (o.type === 'dict' && o.items.some(it => opOf(it) === '삭제')) { let bad = []; try { bad = checkDictDoc({ id: '(작성 중)', items: o.items, kind: o.kind }).filter(r => r.op === '삭제' && r.problems.length); } catch (er) {} if (bad.length) return { doc: null, conflict: bad.map(r => `${r.name}(${r.problems[0]})`), why: 'delete' }; }   // F4-09: 삭제 규칙은 문서를 만들기 전에
     }
     // the approval line and the validation-policy version are frozen into the document when it is created
     const doc = Object.assign({ id: nextDocId(docs), req: ME.id, step: 'da', date: now(), cc: [], hist: [], n: 1, line: lineFor(o.type, o.area), policyVer: getPolicy().ver, submittedAt: today() + ' ' + now().split(' ')[1] }, o.type === 'model' ? { sys: sysOfArea(o.area) } : {}, o);
@@ -662,6 +664,58 @@
     if (d && d.step === 'done') return { state: 'confirmed', doc: d, model: m };
     return { state: 'edit', doc: d || null, model: m };
   };
+  /* FB-3 (사용자 2026-12-01, 01-plan §A1-3): 작성 상태 — 모델러가 표시하는 축(작업 전 · 작업 중 · 작업 완료)과 결재 상태(modelLock, 계산)를 나눈다.
+     저장: 영역 기록 m.work = { ver, st: 'doing'|'done', startAt, doneAt, by } — 지금 작업 버전(m.ver)의 기록만 유효(새 버전이면 다시 작업 전).
+     작업 전 = 기록 없음 + 엔터티 0 · 작업 중 = 첫 저장 때 자동(시작일) · 작업 완료 = [작업 완료 표시]. 강제하지 않음 — 확정 신청하면 작업 완료로 친다(자동). 권한 = model.edit(새 권한 없음) */
+  /* FB-4 (사용자 2026-12-01, 01-plan §A2-2 · 계약 09): 삭제 규칙 · 용어 삭제 영향 · 연결 끊김 판정
+     goneTerms(): 삭제 보관(V0)된 용어 이름 중 같은 이름의 유효 용어가 없는 것 — 그 이름의 표준 속성(s: ok)은 읽을 때 ‘표준 연결 끊김(재검토)’(미준수).
+     저장된 작업본은 일괄로 고치지 않는다(충돌 없음). 확정본 · 제출 사본은 그대로(조회 화면에 ‘당시 표준 · 지금 삭제됨’) */
+  let GONE = null, GONE_AT = 0;
+  window.goneTerms = () => { const t = Date.now(); if (GONE && t - GONE_AT < 500) return GONE; const D = getDict(), live = new Set(D.filter(x => (x.k === 'term') && x.ver > 0 && x.st !== '삭제 보관').map(x => x.name));
+    GONE = new Set(D.filter(x => x.k === 'term' && x.st === '삭제 보관' && !live.has(x.name)).map(x => x.name)); J('dbm-purge', []).forEach(p => { if (/용어/.test(p.kind || '') && p.name && !live.has(p.name)) GONE.add(p.name); }); GONE_AT = t; return GONE; };   // 영구 삭제한 용어도(삭제 로그)
+  /* 삭제 담기를 막는 이유(없으면 ''): 용어는 막지 않음 · 단어 · 도메인은 사전 안 참조 · 코드는 모델 사용처 */
+  window.delBlock = d => { if (!d) return ''; if (d.k === 'term') return ''; if (d.k === 'code') { const u = usageOf(d, { fresh: 1 }).n; return u ? `모델 ${u}곳에서 쓰는 중 — 삭제할 수 없습니다(사용 중지를 쓰세요)` : ''; } const dp = dictDeps(d); return dp.n ? `${dp.text}가 이 ${d.kn}${josa(d.kn, '을/를').slice(-1)} 써서 삭제할 수 없습니다(사용 중지를 쓰세요)` : ''; };
+  window.termGone = (a, G) => !!a && a.s === 'ok' && (G || goneTerms()).has(a.n);
+  /* 삭제를 막는 사전 안 참조: 단어 → 그 단어를 쓰는 용어 · 도메인(분류어), 도메인 → 그 도메인의 용어 · 코드 */
+  window.dictDeps = d => { const out = { terms: [], doms: [], codes: [] }; if (!d) return out; const D = getDict().filter(x => x.ver > 0 && x.st !== '삭제 보관' && x.id !== d.id);
+    if (d.k === 'word') { out.terms = D.filter(x => x.k === 'term' && String(x.name).includes(d.name) && decompose(x.name).parts.some(p => p.w === d.name)); out.doms = D.filter(x => x.k === 'domain' && (parseDomName(x.name) || {}).cls === d.name); }
+    if (d.k === 'domain') { out.terms = D.filter(x => x.k === 'term' && x.dom === d.name); out.codes = D.filter(x => x.k === 'code' && x.dom === d.name); }
+    out.n = out.terms.length + out.doms.length + out.codes.length; out.text = [out.terms.length ? `용어 ${out.terms.length}개` : '', out.doms.length ? `도메인 ${out.doms.length}개` : '', out.codes.length ? `코드 ${out.codes.length}개` : ''].filter(Boolean).join(' · '); return out; };
+  /* 용어 삭제 영향: 작업본(편집 중 버전) n곳 · 결재 중 모델 문서 n건 · 확정본 n버전 — 이름 기준(속성 id 연결은 구현 때 MD-50/51 attr_idx) */
+  window.termImpact = d => { const r = { work: [], review: [], conf: [] }; if (!d) return r; const has = md => ((md && md.E) || []).some(e => e && !e.del && !e.ref && (e.a || []).some(a => a && !a.del && a.n === d.name));
+    const ms = getAllModels(); Object.keys(ms).filter(a => ms[a] && !ms[a].del).forEach(a => { if (modelLock(a).state !== 'edit') return; let md = null; try { md = modelOf(a, ms[a].ver); } catch (er) {} ((md && md.E) || []).forEach(e => { if (!e || e.del || e.ref) return; (e.a || []).forEach(x => { if (x && !x.del && x.n === d.name) r.work.push({ area: a, name: ms[a].name, ent: e.n, attr: x.n }); }); }); });
+    getDocs().filter(x => x.type === 'model' && x.model).forEach(x => { if (!has(x.model)) return; if (LIVE_STEPS.includes(x.step)) r.review.push(x.id); else if (x.step === 'done') r.conf.push(`${(ms[x.area] || {}).name || x.area} v${x.ver}`); });
+    r.text = `작업본 ${r.work.length}곳 · 결재 중 ${r.review.length}건 · 확정본 ${r.conf.length}버전`; return r; };
+  /* FB-11 (사용자 2026-12-01, 01-plan §U1): 이름 · 부서는 본인이 [수정 요청] → Admin 승인. 요청은 한 사람당 하나(dbm-profreq-<id>), 처리하면 지움.
+     승인 직전 지금 값이 요청 때 값(before)과 같은지 본다(그사이 Admin이 바꿨으면 적용하지 않음). 초기 비밀번호는 지금처럼 자동 생성(바꾸지 않음) */
+  window.profReqOf = id => { try { return JSON.parse(dbmStore.get('dbm-profreq-' + id, 'null')); } catch (e) { return null; } };
+  window.profReqText = r => !r ? '' : [r.name !== r.before.name ? `이름 ${r.before.name || '—'} → ${r.name}` : '', r.org !== r.before.org ? `부서 ${r.before.org || '—'} → ${r.org}` : ''].filter(Boolean).join(' · ');
+  window.WORK_NAME = { todo: '작업 전', doing: '작업 중', done: '작업 완료' };
+  /* F3-08: 문서의 신청일 → YYYY-MM-DD (새 문서 submittedAt, 시드 date ‘MM/DD hh:mm’) */
+  const docDay = d => { if (!d) return ''; const s = String(d.submittedAt || d.date || d.at || ''); const m1 = s.match(/^(\d{4})-(\d{2})-(\d{2})/); if (m1) return m1[0]; const m2 = s.match(/^(\d{1,2})\/(\d{1,2})/); return m2 ? `${isoToday().slice(0, 4)}-${m2[1].padStart(2, '0')}-${m2[2].padStart(2, '0')}` : ''; };
+  /* F3-10: 영역 담당 — 기록(m.owner)이 없으면 시드 담당 이름 → 사용자 id. 시스템 홈 표시와 작업 완료 알림이 같은 판정을 쓴다 */
+  const AREA_OWNER_SEED = { rq: '김모델', risk: '박설계', e_tr: '한재무', e_sd: '정영업', e_mm: '한구매', e_wm: '김모델', e_pp: '오생산', e_fi: '최회계', e_hr: '박설계' };
+  window.areaOwnerName = a => { const m = getAllModels()[a] || {}; return (m.owner && USERS[m.owner] ? USERS[m.owner].name : null) || AREA_OWNER_SEED[a] || '—'; };
+  window.areaOwnerId = a => { const m = getAllModels()[a] || {}; if (m.owner && USERS[m.owner]) return m.owner; const nm = AREA_OWNER_SEED[a]; const u = nm && Object.values(USERS).find(x => x.name === nm); return u ? u.id : null; };
+  window.workState = area => {
+    const m = getAllModels()[area]; if (!m) return { st: 'todo', lock: 'edit' };
+    const L = modelLock(area), w = m.work && m.work.ver === m.ver ? m.work : null;
+    if (L.state !== 'edit') return { st: 'done', auto: !(w && w.st === 'done'), startAt: (w && w.startAt) || '', doneAt: (w && w.st === 'done' && w.doneAt) || docDay(L.doc), by: w && w.by, lock: L.state, doc: L.doc };
+    if (w && (w.st === 'done' || w.st === 'doing')) return Object.assign({}, w, { lock: 'edit' });
+    let ents = 0; try { ents = ((modelOf(area, m.ver) || {}).E || []).filter(e => !e.ref && !e.del).length; } catch (er) {}
+    return { st: ents ? 'doing' : 'todo', startAt: '', lock: 'edit', seed: !!ents };   // 기록 없이 엔터티가 있으면(가져오기 · 시드) 작업 중
+  };
+  /* 한 배지로 합친 이름: 작업 전 · 작업 중 · 작업 완료 · 결재 전 · 검토 중(DA 승인 단계) · 확정 v3 */
+  window.workLabel = area => { const w = workState(area), m = getAllModels()[area] || {};
+    if (w.lock === 'review') return { t: `검토 중(${STEP_NAME[w.doc.step] || ''})`, cls: 'b-info', st: 'review' };
+    if (w.lock === 'confirmed') return { t: `확정 v${m.ver}`, cls: 'b-success', st: 'confirmed' };
+    return w.st === 'done' ? { t: '작업 완료 · 결재 전', cls: 'b-violet', st: 'done' } : w.st === 'doing' ? { t: '작업 중', cls: '', st: 'doing' } : { t: '작업 전', cls: 'b-warning', st: 'todo' }; };
+  window.workSet = (area, st) => { const all = getAllModels(), m = all[area]; if (!m || m.off || m.del || modelLock(area).state !== 'edit') return false;   // F3-01: 보관 · 삭제 · 잠긴 영역은 바꾸지 않음
+    const w0 = m.work && m.work.ver === m.ver ? m.work : { ver: m.ver }, today = isoToday(), w = Object.assign({}, w0, { ver: m.ver, st, rev: (w0.rev || 0) + 1 });   // F3-06: 바뀔 때마다 리비전
+    if (!w.startAt) w.startAt = today; if (st === 'done') { w.doneAt = today; w.by = ME.id; } else { delete w.doneAt; delete w.by; }
+    return !!setModel(area, Object.assign({}, m, { work: w })); };   // F3-05: 저장 실패면 false
+  /* 저장이 끝날 때마다(model.html saveData): 기록이 없으면 작업 중 + 시작일. 작업 완료는 편집 전에 확인을 거쳐 이미 작업 중으로 돌아와 있다 */
+  window.workTouch = area => { const m = getAllModels()[area]; if (!m || modelLock(area).state !== 'edit') return; const w = m.work && m.work.ver === m.ver ? m.work : null; return !w && workSet(area, 'doing'); };   // F3-04: 새로 기록했으면 true
   /* expectVer: the confirmed version the user was looking at — a second click (another tab, double click) must not start yet another version */
   window.startNextVersion = (area, expectVer) => {
     const m = getModel(area);
@@ -785,7 +839,7 @@
         ['loc', '저장위치기본', '위치코드*,위치명,적재가능수량', 'M'],
         ['lot', '로트기본', '로트번호*,제조일자,유효종료일자,로트상태코드', 'M'],
         ['stck', '재고기본', '재고수량,할당수량,가용수량,최종입고일자'],
-        ['wrhs', '입고기본', '입고번호*,입고일자,입고유형코드,입고수량'],
+        ['wrhs', '입고기본', '입고번호*,입고일자,입고유형코드,입고수량,결과물품'],
         ['rls', '출고기본', '출고번호*,출고일자,출고유형코드,출고수량'],
         ['mv', '재고이동내역', '이동번호*,이동일자,이동수량'],
         ['cnt', '재고실사기본', '실사번호*,실사일자,장부수량,실사수량,차이수량,조정여부'],
@@ -1025,10 +1079,14 @@
     if (!C.view || C.view.raw !== raw) { const ids = new Set(d.map(x => x.id)), names = new Set(d.map(x => x.k + '|' + x.name));
       C.view = { raw, list: C.list.filter(x => !ids.has(x.id) && !names.has(x.k + '|' + x.name)) }; }   // a stored item with the same name (older seed) wins
     return d.concat(C.view.list); };
-  window.getCommonVer = () => J('dbm-common-ver', { ver: '2025.11', at: '2025-11-30', words: SC_().W.length || 3284, terms: SC_().T.length || 13176, domains: SC_().D.length || 129, codes: (window.STD_CODES || []).length, doc: '—' });
+  /* FB-6 (사용자 2026-12-01, 01-plan §A2-3): 판 = 제정 차수 표기 ‘8차(2025.11)’ · 반영 때 이전 판을 읽기 전용으로 보관(dbm-common-hist) */
+  window.commonVerLabel = cv => cv ? (cv.round ? `${cv.round}차(${cv.ver})` : String(cv.ver || '')) : '';
+  window.getCommonHist = () => J('dbm-common-hist', []);
+  window.getCommonVer = () => J('dbm-common-ver', { ver: '2025.11', round: 8, at: '2025-11-30', words: SC_().W.length || 3284, terms: SC_().T.length || 13176, domains: SC_().D.length || 129, codes: (window.STD_CODES || []).length, doc: '—' });
   window.saveCommonVer = v => S('dbm-common-ver', v);
   // a common item is stored only when it differs from the workbook row (changed by a common-edition request, or used/flagged)
-  window.saveDict = d => S('dbm-dict', d.filter(x => { const c = CREF(x.id); return !c || !SC_()[c[0]][c[1]] || JSON.stringify(x) !== JSON.stringify(expandCommon(c[0], c[1])); }));
+  window.saveDict = d => { GONE = null; return saveDict0(d); };   // FB-4: 사전 저장 때 연결 끊김 캐시 비움
+  const saveDict0 = d => S('dbm-dict', d.filter(x => { const c = CREF(x.id); return !c || !SC_()[c[0]][c[1]] || JSON.stringify(x) !== JSON.stringify(expandCommon(c[0], c[1])); }));
   const today = () => { const t = window.MOCK_TODAY || new Date(); return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`; };   // the mockup's "today", same as the home date
   /* ---- v7: dictionary apply is exact (S2) ----
      item operation is explicit: 추가 (new) · 변경 (existing id) · 미사용 (existing id).
@@ -1187,10 +1245,14 @@
   // the item as it would be after a change (labels → fields; list fields from comma text)
   window.mergedOf = (d, it) => { const m = JSON.parse(JSON.stringify(d)); Object.entries(it.chg || {}).forEach(([l, v]) => { const key = FIELD[l] || l; m[key] = Array.isArray(d[key]) && typeof v[1] === 'string' ? v[1].split(/\s*,\s*/).filter(Boolean) : v[1]; }); return m; };
   /* one usage lookup for the detail panel, delete checks and rename warnings: columns of saved working models that carry the item (by name or abbreviation part) + the seeded count */
-  window.usageOf = d => { const hits = []; if (!d) return { n: 0, hits }; try { const ms = getModels(); Object.keys(ms).forEach(a => { const md = modelOf(a, ms[a].ver); (md.E || []).forEach(e => (e.a || []).forEach(x => {
-      const byName = x.n === d.name, byAbbr = d.k !== 'domain' && d.abbr && d.abbr !== '—' && x.p && (x.p === d.abbr || (d.k === 'word' && x.p.split('_').includes(d.abbr))), byDom = d.k === 'domain' && x.dom === d.name;
-      if (byName || byAbbr || byDom) hits.push([a, ms[a].name, e, x]); })); }); } catch (e) {}
-    return { n: Math.max(hits.length, d.use || 0), hits, seed: d.use || 0 }; };
+  /* F5-02 (FB-5 · 01-plan §A2-1): 사용처 = 저장된 작업 모델 계산값 하나 — 목록 · 필터 · 상세 · 삭제 판정이 모두 이 값(시드 숫자는 쓰지 않음).
+     F5-N001: 기관 사전은 기관 공용 — 지금 시스템이 아니라 모든 시스템의 영역(영구 삭제 대기 del 제외)을 본다. 목록이 행마다 부르므로 속성 색인을 잠깐(0.5초) 재사용 */
+  let USE_IDX = null, USE_AT = 0;
+  const useIdx = fresh => { const t = Date.now(); if (!fresh && USE_IDX && t - USE_AT < 500) return USE_IDX; const out = []; try { const ms = getAllModels(); Object.keys(ms).filter(a => ms[a] && !ms[a].del).forEach(a => { let md = null; try { md = modelOf(a, ms[a].ver); } catch (er) {} ((md && md.E) || []).forEach(e => { if (!e || e.del) return; (e.a || []).forEach(x => { if (x && !x.del) out.push([a, ms[a].name, e, x]); }); }); }); } catch (er) {} USE_IDX = out; USE_AT = t; return out; };
+  window.usageOf = (d, opt) => { const hits = []; if (!d) return { n: 0, hits };   // opt.fresh: 삭제 · 영구 삭제 판정은 캐시 없이 최신 모델로(F5-N003)
+    useIdx(opt && opt.fresh).forEach(h => { const x = h[3]; const byName = x.n === d.name, byAbbr = d.k !== 'domain' && d.abbr && d.abbr !== '—' && x.p && (x.p === d.abbr || (d.k === 'word' && x.p.split('_').includes(d.abbr))), byDom = d.k === 'domain' && x.dom === d.name;
+      if (byName || byAbbr || byDom) hits.push(h); });
+    return { n: hits.length, hits, seed: d.use || 0 }; };
   /* named drafts: park a basket, start another, come back later (DX-03) */
   const dKey = () => 'dbm-drafts-' + (window.ME ? ME.id : 'kim');
   window.getDrafts = () => J(dKey(), [{ id: 'dr1', name: '리스크 영역 용어 정리(작성 중)', at: '2026-11-18 17:40', reason: '리스크 관리 화면 개편', items: [{ key: 'bs1', k: 'term', name: '리스크대응완료일자', abbr: 'RISK_RSPNS_CMPTN_YMD', dom: '연월일C8', act: '추가' }, { key: 'bs2', k: 'word', name: '완화', abbr: 'MTGT', eng: 'mitigation', act: '추가' }] }]);
@@ -1233,7 +1295,7 @@
       }
       if (op === '추가') {
         if (k === 'word' && !(it.abbr || '').trim()) res.problems.push('영문약어명이 비어 있음');
-        const same = dict.find(x => x.name === name && (!k || x.k === k) && x.ver > 0);
+        const same = dict.find(x => x.name === name && (!k || x.k === k) && x.ver > 0 && !(x.k === 'term' && x.st === '삭제 보관'));   // F4-04: 삭제 보관 용어는 같은 이름으로 다시 등록 가능
         if (same) res.problems.push(`같은 이름의 ${same.kn}${josa(same.kn, '이/가').slice(-1)} 이미 있음(${same.id} · ${same.src}) — 변경 신청으로`);
         const o = open.find(x => x.it.name === name && (!x.it.k || !k || x.it.k === k) && opOf(x.it) === '추가');
         if (o) res.problems.push(`${o.doc}에서 같은 이름을 신청 중`);
@@ -1243,7 +1305,7 @@
         if (!c) res.problems.push(`대상 분류 ${it.id}가 없음`);
         else { if (c.src === '공통' && doc.kind !== 'common') res.problems.push('공통 분류는 기관에서 바꿀 수 없음');
           const doms = [...knownDomains()].filter(n => { const p = parseDomName(n); return p && p.cls === c.name; });   // 'ID V10' (a space in older names) counts too · 27: any registered abbreviation
-          if (op === '미사용' && doms.length) res.problems.push(`도메인 ${doms.length}개(${doms.slice(0, 3).join(', ')})가 쓰는 분류 — 미사용으로 바꿀 수 없음`);
+          if (op === '미사용' && doms.length) res.problems.push(`도메인 ${doms.length}개(${doms.slice(0, 3).join(', ')})가 쓰는 분류 — 사용 중지로 바꿀 수 없음`);
           const nn = it.chg && it.chg['분류명']; if (nn && doms.length) res.problems.push('도메인이 쓰는 분류는 이름을 바꿀 수 없음(도메인명이 분류명으로 시작)');
           const fw = it.chg && it.chg['연결 형식단어']; if (fw && !formatWords().includes(String(fw[1])) && !(doc.items || []).some(o => o.k === 'word' && o.name === fw[1] && o.fmt === 'Y')) res.problems.push(`'${fw[1]}'은 형식단어가 아님`);
           const gr = it.chg && it.chg['도메인그룹']; if (gr && !g.groups.some(x => x.id === gr[1] && x.st === '사용')) res.problems.push('사용 중인 도메인 그룹을 고르세요'); }
@@ -1254,9 +1316,11 @@
           if (d.src === '공통' && doc.kind !== 'common') res.problems.push('공통 표준은 기관에서 바꿀 수 없음(공통표준 새 판은 공통표준 관리에서 신청)');
           if (d.pending && d.pending !== doc.id && getDocs().some(x => x.id === d.pending && LIVE_STEPS.includes(x.step))) res.problems.push(`${d.pending}에서 같은 항목을 신청 중`);
           if (op === '변경' && !Object.keys(it.chg || {}).length && !Object.keys(it.set || {}).length) res.problems.push('바뀌는 칸이 없음');
-          if (op === '미사용' && d.st === '미사용') res.problems.push('이미 미사용');
-          if (op === '삭제') { const u = usageOf(d).n; if (u > 0) res.problems.push(`모델 ${u}곳에서 쓰는 중 — 삭제할 수 없음(사용 중지를 쓰세요)`); }
-          if (op === '삭제' && d.k === 'domain' && dict.some(x => x.k === 'term' && x.dom === d.name && x.ver > 0 && x.st !== '삭제 보관')) res.problems.push('이 도메인을 쓰는 용어가 있어 삭제할 수 없음');
+          if (op === '미사용' && d.st === '미사용') res.problems.push('이미 사용 중지');
+          /* FB-4: 용어는 경고 후 삭제(막지 않음) · 단어는 쓰는 용어 · 도메인, 도메인은 쓰는 용어 · 코드가 있으면 막음 · 코드는 모델 사용처로 막음 */
+          if (op === '삭제' && d.k === 'code') { const u = usageOf(d, { fresh: 1 }).n; if (u > 0) res.problems.push(`모델 ${u}곳에서 쓰는 중 — 삭제할 수 없음(사용 중지를 쓰세요)`); }
+          if (op === '삭제' && (d.k === 'word' || d.k === 'domain')) { const inDoc = (doc.items || []).filter(o => o !== it && !['삭제', '미사용'].includes(opOf(o)) && (d.k === 'domain' ? (o.dom === d.name || (o.chg && o.chg['도메인'] && o.chg['도메인'][1] === d.name)) : (['term', 'entity'].includes(o.k) && String(o.name || '').includes(d.name) && decompose(o.name).parts.some(p => p.w === d.name)))).map(o => o.name); if (inDoc.length) res.problems.push(`같은 신청의 ${inDoc.slice(0, 3).join(', ')}${inDoc.length > 3 ? ` 외 ${inDoc.length - 3}` : ''}이(가) 이 ${d.kn}${josa(d.kn, '을/를').slice(-1)} 써서 삭제할 수 없음(F4-01)`);   /* F4-01: 같은 문서에서 새로 생기는 참조 */
+            const dp = dictDeps(d); if (dp.n) res.problems.push(`이 ${d.kn}${josa(d.kn, '을/를').slice(-1)} 쓰는 ${dp.text}가 있어 삭제할 수 없음(사용 중지를 쓰세요)`); }
           if (op === '삭제' && d.st === '삭제 보관') res.problems.push('이미 삭제 보관');
           // G5: a renamed item must not collide; a domain rename re-checks the naming rule
           const nn = it.chg && Object.entries(it.chg).find(([l]) => FIELD[l] === 'name');
@@ -1324,7 +1388,7 @@
       } else {
         // a placeholder created by the document itself (e.g. 엔터티 용어 '신청 중', ver 0) becomes V1; anything else with the same name is a conflict
         const ph = dict.find(x => x.name === it.name && x.k === k && x.ver === 0 && (!x.pending || x.pending === doc.id));
-        const clash = dict.find(x => x.name === it.name && x.k === k && x.ver > 0);
+        const clash = dict.find(x => x.name === it.name && x.k === k && x.ver > 0 && !(x.k === 'term' && x.st === '삭제 보관'));   // F4-04
         if (clash) { failed.push([it.name, `같은 이름 ${clash.id} 이미 있음`]); return; }
         if (ph) { d = ph; d.ver = 1; d.st = '사용'; }
         else { d = { id: (() => { const pre = k === 'word' ? 'W-' : k === 'domain' ? 'D-' : k === 'code' ? 'C-' : 'T-'; const seq = Math.max(+store.get('dbm-idseq', '500'), ...dict.map(x => +String(x.id).slice(2) || 0)) + 1; store.set('dbm-idseq', String(seq)); return pre + (doc.kind === 'common' ? 'CN' : '') + String(seq).padStart(4, '0'); })(),   /* a common item added by a new edition: X-CN#### (X-C#### are the workbook rows) */ k, kn: KIND_NAME[k0] || '용어', src: doc.kind === 'common' ? '공통' : '기관', st: '사용', name: it.name, abbr: it.abbr || '—', scope: it.scope || '공통', dom: k0 === 'entity' ? '엔터티 용어' : it.dom || '—', dg: it.dg, allow: it.allow, sec: it.sec, fmt: it.fmt, eng: it.eng || '', desc: it.desc || '', ver: 1, cha: doc.kind === 'common' ? doc.commonVer : null, dt: today(), use: 0, syn: it.syn || [], forbid: it.forbid || [], old: [], hist: [] };
@@ -1338,7 +1402,8 @@
     });
     saveDict(dict); saveChanges(ch);
     // decision Q2: a new common-standard edition is applied through a normal request — the edition becomes current when it is approved
-    if (doc.kind === 'common' && doc.commonVer) { const cv = getCommonVer(); saveCommonVer(Object.assign({}, cv, { ver: doc.commonVer, at, doc: doc.id, prev: cv.ver })); }
+    if (doc.kind === 'common' && doc.commonVer) { const cv = getCommonVer(), r0 = cv.round || 8; S('dbm-common-hist', [Object.assign({}, cv, { round: r0, until: at, next: doc.commonVer, nextDoc: doc.id })].concat(getCommonHist()).slice(0, 30));   // FB-6: 이전 판 보관(읽기 전용)
+      saveCommonVer(Object.assign({}, cv, { ver: doc.commonVer, round: doc.commonRound || r0 + 1, at, doc: doc.id, prev: cv.ver, prevRound: r0 })); }
     return { applied: applied.length, failed };
   };
   /* reject / withdraw: release every pending marker that belongs to this document (MD-10 lifecycle) */
@@ -1714,7 +1779,7 @@
     m.E.forEach(e => { if (!e.st || !e.reqDoc) return; const d = docs.find(x => x.id === e.reqDoc); if (d && ['rejected', 'withdrawn'].includes(d.step)) out.push(`${e.n} 엔터티 용어(${d.id} ${STEP_NAME[d.step]})`); }); return out; };
   /* compliance of a model copy — the model screen, system ERD and outputs use this one formula (CX15-04/05) */
   /* Q2 (31): compliance counts items — the denominator stays; each item is judged by the rules that are ON (an 'off' rule neither passes nor fails it) */
-  window.compOf = m => { m = liveModel(m); let tot = 0, ok = 0, bad = 0, ex = 0, na = 0, req = 0, rule = 0; const pol = getPolicy(), RB = ps => ps.some(p => p.lvl === 'block'); (m ? m.E : []).forEach(e => { if (e.ref) return; tot++; if (e.p === '—') bad++; else if (RB(entRuleProblems(e, pol))) { bad++; rule++; } else ok++; e.a.forEach(a => { if (a.edit) return; if (a.s === 'na') { na++; return; } tot++; if ((a.s === 'ok' || a.s === 'req') && RB(attrRuleProblems(a, pol))) { bad++; rule++; } else if (a.s === 'ok') ok++; else if (a.s === 'ex') { ok++; ex++; } else if (a.s === 'req') { ok++; req++; } else bad++; }); }); return { rate: tot ? Math.floor(ok / tot * 100) : 0, bad, ex, na, req, tot, rule, off: offRules(pol).length }; };
+  window.compOf = m => { m = liveModel(m); let tot = 0, ok = 0, bad = 0, ex = 0, na = 0, req = 0, rule = 0, gone = 0; const G = goneTerms(), pol = getPolicy(), RB = ps => ps.some(p => p.lvl === 'block'); (m ? m.E : []).forEach(e => { if (e.ref) return; tot++; if (e.p === '—') bad++; else if (RB(entRuleProblems(e, pol))) { bad++; rule++; } else ok++; e.a.forEach(a => { if (a.edit) return; if (a.s === 'na') { na++; return; } tot++; if ((a.s === 'ok' || a.s === 'req') && RB(attrRuleProblems(a, pol))) { bad++; rule++; } else if (a.s === 'ok' && G.has(a.n)) { bad++; gone++; } else if (a.s === 'ok') ok++; else if (a.s === 'ex') { ok++; ex++; } else if (a.s === 'req') { ok++; req++; } else bad++; }); }); return { rate: tot ? Math.floor(ok / tot * 100) : 0, bad, ex, na, req, tot, rule, gone, off: offRules(pol).length }; };   // FB-4: 연결 끊김 = 미준수
   /* '영역 화면' menu (resolution-tree-menu): the one place to move between the area's four screens — next to the path in the page head.
      links (navigation, not toggles) with icon + label; the current screen is shown pressed + aria-current="page"; the 미준수 badge counts the
      WORK COPY (the 표준 맞추기 target) and hides at 0; snapshots keep &snap= on 모델 · DDL · 산출물 */
@@ -1768,7 +1833,7 @@
      STD_NA_RULES = 기본 목록 · stdNaMatch(attr, rules?) → 맞는 규칙(없으면 null) · stdJudge(model, proposal?, naRules?) — naRules에 []를 주면 규칙 없이 판정 */
   window.STD_NA_RULES = ['*_TMP', 'FILLER*', 'REG_DT', 'REG_ID', 'MDFCN_DT', 'MDFCN_ID', '등록일시', '수정일시'];
   window.stdNaMatch = (a, rules) => { const hit = v => (rules || STD_NA_RULES).find(r => { const p = String(r || '').trim(); if (!p) return false; const re = new RegExp('^' + p.split('*').map(x => x.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*') + '$', 'i'); return re.test(String(v == null ? '' : v).trim()); }); return (a && (hit(a.p) || hit(a.n))) || null; };
-  window.stdJudge = (model, proposal, naRules) => { model = liveModel(model); const P = proposal || STD_PROPOSAL, NR = naRules || STD_NA_RULES, dict = getDict(), open = openItems(), rows = [];
+  window.stdJudge = (model, proposal, naRules) => { model = liveModel(model); const P = proposal || STD_PROPOSAL, NR = naRules || STD_NA_RULES, dict = getDict(), open = openItems(), rows = [], G = goneTerms();   // FB-4: T-GONE
     const termIn = name => dict.find(x => x.k === 'term' && x.name === name && x.ver > 0 && x.st === '사용'), openTerm = name => open.find(x => x.it.name === name && (x.it.act || '추가') === '추가');
     ((model && model.E) || []).forEach(e => { if (e.ref) return; const push = (o, a) => rows.push(Object.assign({ e: e.id, ent: e.n }, o, a ? { key: `${e.n}.${a.orig || a.n}`, a: a.orig || a.n } : { key: `${e.n}.${e.n}`, a: e.n, entRow: true }));
       { const pr = P[`${e.n}.${e.n}`] || { term: e.n }, L = e.st && e.reqDoc ? linkState(e.reqDoc, e.n) : null;   // 흐름 리뷰 F-06: the entity name is judged like an attribute — its own request first, then the dictionary, then a request in flight
@@ -1777,7 +1842,7 @@
         else if (e.p === '—') push(termIn(pr.term) ? { st: 'okapply', code: 'T-HAVE' } : openTerm(pr.term) ? { st: 'req', code: 'T-WAIT' } : { st: 'comb', code: 'E-NAME' }); }
       (e.a || []).forEach(a => { if (a.edit) return;
         if ((a.s === 'ok' || a.s === 'req') && attrRuleProblems(a).some(p => p.lvl === 'block')) { push({ st: 'rule', code: 'P-RULE' }, a); return; }
-        if (a.s === 'ok') { push({ st: 'ok', code: 'OK' }, a); return; } if (a.s === 'ex') { push({ st: 'ex', code: 'X-EX' }, a); return; } if (a.s === 'na') { push({ st: 'na', code: 'X-NA' }, a); return; }
+        if (a.s === 'ok') { push(G.has(a.n) ? { st: 'comb', code: 'T-GONE' } : { st: 'ok', code: 'OK' }, a); return; } if (a.s === 'ex') { push({ st: 'ex', code: 'X-EX' }, a); return; } if (a.s === 'na') { push({ st: 'na', code: 'X-NA' }, a); return; }
         if (a.s === 'req') { const L = linkState(a.reqDoc, a.n); push(L.s === 'done' ? { st: 'ok', code: 'T-DONE' } : L.s === 'ended' ? { st: 'comb', code: 'T-ENDED' } : { st: 'req', code: 'T-WAIT' }, a); return; }
         if (stdNaMatch(a, NR)) { push({ st: 'na', code: 'X-NA-RULE' }, a); return; }   // 비대상 규칙에 맞는 미준수 속성
         const dc = decompose(a.n), pr = P[`${e.n}.${a.orig || a.n}`] || { term: a.n };
@@ -1971,6 +2036,7 @@
         // 흐름 리뷰2 U-04 · R-05: the same 비대상 rule stdJudge uses (stdNaMatch — *_TMP · FILLER* · REG_DT …) — a matching 미준수 attribute is 비대상 here too, so ③ of the band, 표준 맞추기 and this check agree
         const naR = (a.s === 'comb' || a.s === 'unreg') && window.stdNaMatch ? stdNaMatch(a) : null;
         if ((a.s === 'comb' || a.s === 'unreg') && !naR) add('std', 'attrStd', 'block', e, a, a.s === 'comb' ? '조합 가능 — 용어 신청' : a.cand ? `단어 ‘${a.candWord || (/수령자/.test(a.n) ? '수령자' : a.n)}’ 승인 대기` : '미등록 단어');
+        else if (a.s === 'ok' && goneTerms().has(a.n)) add('std', 'attrStd', 'block', e, a, `표준 연결 끊김 — 사전에서 삭제된 용어 ‘${a.n}’ · 다른 용어로 다시 연결하거나 예외로`);   // FB-4
         else if (a.s === 'ok' || a.s === 'req') { const rp = RB(attrRuleProblems(a, pol)); if (rp) add('std', 'attrRule', 'block', e, a, rp.msg); }
         if (a.xt) add('std', 'xtype', 'warn', e, a, `${a.xt} · ${typeStr(a)} — 위반 아님 · 검수 보고서에서 따로 셈`);
         const ad = defOf(a, a.n);
@@ -2458,7 +2524,8 @@
     if ((old.V || []).some(v => v && isDel(v))) { d.V = (data.V || []).slice(); const vs = new Set(d.V.map(v => v && v.id)); old.V.forEach(v => { if (v && isDel(v) && !vs.has(v.id)) d.V.push(v); }); }
     return d; };
   /* setModelData(area, ver, data, { full }) — returns false when the write did not land. full: 1 = the copy already carries its 지운 항목 (모델 화면 · 공용 되돌리기 함수) */
-  window.setModelData = (area, ver, data, opt) => { let d = typeNorm(data); if (!(opt && opt.full)) { const old = J(`dbm-mdata-${area}-v${ver}`, null); if (old) d = keepDel(d, old); } return S(`dbm-mdata-${area}-v${ver}`, d); };
+  window.setModelData = (area, ver, data, opt) => { USE_IDX = null;   // F5-N003: 저장하면 사용처 색인을 비움
+ let d = typeNorm(data); if (!(opt && opt.full)) { const old = J(`dbm-mdata-${area}-v${ver}`, null); if (old) d = keepDel(d, old); } return S(`dbm-mdata-${area}-v${ver}`, d); };
 
   /* ---- notifications: addressed to people, created by events ---- */
   window.NOTIFY_KINDS = [['appr', '결재 요청 (내 차례)', 'must'], ['res', '내 신청 결과 (승인·반려·회수)', 'opt'], ['cc', '참조', ''], ['cand', '후보 등록·처리 결과', ''], ['job', '긴 작업 완료 (엑셀 검증·산출물)', ''], ['rev', '표준 재검토 가능 · 공동 편집 충돌', '']];
@@ -2641,7 +2708,7 @@
       when: '모델의 미준수 단어 · 용어를 정리할 때', who: '처리는 DA, 모델러는 내가 올린 후보의 상태 확인', note: '같은 이름을 이미 신청 중이면 새 신청 대신 [REQ-… 에 연결]이 나옵니다', l: [['dictionary.html', '비슷한 표준어 → 통합 검색']],
       v: [{ if: () => !can('cand.decide'), s: ['내가 올린 후보의 상태를 봅니다', '\'기존 표준어 안내\'면 안내된 표준어로 모델 속성을 고칩니다', '\'등록 완료\'면 모델에서 그 표준어를 그대로 씁니다'], who: '처리는 DA — 이 화면에서는 상태만 확인' }] },
     'dict-history.html': { n: '변경 내역', d: '결재로 사전에 반영된 변경 기록입니다. 누가 · 언제 · 무엇을 바꿨는지 봅니다.',
-      s: ['작업(추가 · 변경 · 미사용 · 공표)과 기간으로 거르거나 신청번호로 찾습니다', '행을 열어 바뀌기 전 · 후를 비교하고 신청 문서로 갑니다', '기간을 \'직전 공표 이후\'로 두면 다음 공표에 묶일 변경이 보입니다'],
+      s: ['작업(추가 · 변경 · 사용 중지 · 공표)과 기간으로 거르거나 신청번호로 찾습니다', '행을 열어 바뀌기 전 · 후를 비교하고 신청 문서로 갑니다', '기간을 \'직전 공표 이후\'로 두면 다음 공표에 묶일 변경이 보입니다'],
       when: '변경 이유를 추적하거나 공표를 준비할 때', who: '[공표]는 DA만 — 기관 사전의 제정 차수를 올립니다', l: [['approvals.html', '진행 중인 신청 → 결재함']] },
     'domain-groups.html': { n: '도메인 그룹 · 분류', d: '도메인을 묶는 상위 체계(도메인 그룹 → 도메인분류)를 관리합니다. 사전을 만들 때 가장 먼저 정합니다.',
       s: ['[그룹 추가]로 도메인 그룹을 만듭니다 — 결재 없이 사유만 남깁니다', '그룹 아래 [분류 추가 신청]으로 도메인분류를 신청합니다', '이어서 직접 등록에서 단어 → 도메인 → 용어 순서로 씁니다'],
@@ -2659,7 +2726,7 @@
       v: [{ if: () => !can('type.add'), s: ['쓸 수 있는 논리 타입과 시스템별 물리 타입을 봅니다', '맞는 타입이 없으면 [타입 추가 요청]을 보냅니다', '등록되면 알림이 오고, 모델의 도메인 칸 목록에 나타납니다'], who: '보기 · 요청만 — 등록은 DA · Admin', l: [] }] },
     'std-common.html': { n: '공통표준 · 행정표준코드', d: '행안부 공통표준 판과 행정표준코드를 봅니다. 원문은 못 고치고, 새 판은 신청으로 반영합니다.',
       s: ['[행정표준코드] 탭에서 코드와 코드값을 찾아봅니다', '새 판이 나오면 [새 판 반영]에서 원본을 올려 지금 판과 비교합니다', '반영할 차이를 골라 신청을 올립니다 — 최종 승인 뒤 반영됩니다'],
-      when: '행안부가 새 판을 배포했을 때 · 공통 코드값을 확인할 때', who: '새 판 신청은 DA · Admin만', note: '기관 항목과 충돌하면 DA가 따로 정리 · 폐기 항목은 지우지 않고 미사용으로', l: [['dict-history.html', '반영 결과 → 변경 내역']] },
+      when: '행안부가 새 판을 배포했을 때 · 공통 코드값을 확인할 때', who: '새 판 신청은 DA · Admin만', note: '기관 항목과 충돌하면 DA가 따로 정리 · 폐기 항목은 지우지 않고 사용 중지로', l: [['dict-history.html', '반영 결과 → 변경 내역']] },
     'approvals.html': { n: '결재함', d: '표준 사전 신청 · 모델 확정 같은 결재 문서를 처리하고, 내가 올린 신청이 어디까지 갔는지 봅니다.',
       s: ['[대기함]에서 지금 내 차례인 문서를 엽니다(기한을 넘기면 일수가 빨갛게)', '내용 · 비교를 확인하고 [승인]하거나 의견을 남겨 [반려]합니다', '내가 올린 문서는 [내 신청]에서 보고, 결재가 끝나기 전이면 [회수]합니다'],
       x: [{ h: '함 구분', items: [['대기함', 'DA · 기관 담당자의 지금 차례 문서'], ['내 신청', '내가 올린 문서 — 단계 · 결과 확인, 회수'], ['참조함', '참조자로 지정된 문서 — 읽기만'], ['집계', '처리 건수 · 기간(권한 있는 사람만)']] },
@@ -2854,7 +2921,7 @@
           const KN = { word: '단어', term: '용어', domain: '도메인', code: '코드' };
           // 16,000+ items with the common standard: exact name first, then names starting with the query, then the rest
           const U = v.toUpperCase(), rank = x => x.name === v || (x.abbr || '').toUpperCase() === U ? 0 : x.name.startsWith(v) || (x.abbr || '').toUpperCase().startsWith(U) ? 1 : 2;
-          getDict().filter(x => (m(x.name) || m(x.abbr)) && x.st !== '삭제 보관').sort((a, b) => rank(a) - rank(b) || a.name.length - b.name.length).slice(0, 6).forEach(x => items.push({ g: '표준 사전', t: `${esc(x.name)} <span class="mono caption">${esc(x.abbr || '')}</span>`, s: `${esc(KN[x.k] || x.k)} · ${esc(x.id)}${x.st === '미사용' ? ' · 미사용' : ''}`, href: `dictionary.html?q=${encodeURIComponent(x.name)}&sel=${x.id}` }));
+          getDict().filter(x => (m(x.name) || m(x.abbr)) && x.st !== '삭제 보관').sort((a, b) => rank(a) - rank(b) || a.name.length - b.name.length).slice(0, 6).forEach(x => items.push({ g: '표준 사전', t: `${esc(x.name)} <span class="mono caption">${esc(x.abbr || '')}</span>`, s: `${esc(KN[x.k] || x.k)} · ${esc(x.id)}${x.st === '미사용' ? ' · 사용 중지' : ''}`, href: `dictionary.html?q=${encodeURIComponent(x.name)}&sel=${x.id}` }));
           getDocs().filter(d => canSeeDoc(d) && (m(d.id) || m(d.title))).slice(0, 5).forEach(d => items.push({ g: '결재 문서', t: `<span class="mono">${esc(d.id)}</span> ${esc(d.title)}`, s: esc(STEP_NAME[d.step] || d.step), href: `approvals.html?doc=${d.id}` }));
           Object.entries(getModels()).forEach(([id, md]) => { const mo = modelOf(id, md.ver); (mo.E || []).filter(e => !e.ref).forEach(e => { if (m(e.n) || m(e.p)) items.push({ g: '모델', t: esc(e.n) + ` <span class="mono caption">${esc(e.p || '')}</span>`, s: esc(md.name) + ' · 엔터티', href: `model.html?area=${id}&focus=${e.id}` }); (e.a || []).forEach(a => { if (m(a.n) || m(a.p)) items.push({ g: '모델', t: `${esc(e.n)}.${esc(a.n)}`, s: esc(md.name) + ' · 속성', href: `model.html?area=${id}&focus=${e.id}` }); }); }); });
           items = items.filter((x, i) => x.g !== '모델' || items.filter(y => y.g === '모델').indexOf(x) < 8);
@@ -3498,7 +3565,7 @@
       <div class="overlay" id="mo-about" role="dialog" aria-modal="true" aria-labelledby="about-t"><div class="modal" style="width:520px">
         <div class="m-head"><div class="flex">${MARK(28)}<h3 id="about-t">제품 정보</h3><span class="grow"></span><button class="iconbtn" data-close="mo-about" aria-label="닫기" style="width:28px;height:28px">${ICON.x}</button></div></div>
         <div class="m-body">
-          <dl class="kv"><dt>제품</dt><dd><b>${PRODUCT.name}</b> — 웹 데이터 모델러 · 데이터 표준 사전</dd><dt>버전</dt><dd class="mono">${PRODUCT.version}</dd><dt>빌드</dt><dd class="mono">${PRODUCT.build} · ${PRODUCT.released}</dd><dt>배포 환경</dt><dd>${PRODUCT.env} <span class="badge b-success">최신 버전</span></dd><dt>사전 기준</dt><dd>공통표준 ${getCommonVer().ver} · 기관 사전 제정 ${getPub().cha}차</dd><dt>기관</dt><dd>한국데이터진흥원</dd></dl>
+          <dl class="kv"><dt>제품</dt><dd><b>${PRODUCT.name}</b> — 웹 데이터 모델러 · 데이터 표준 사전</dd><dt>버전</dt><dd class="mono">${PRODUCT.version}</dd><dt>빌드</dt><dd class="mono">${PRODUCT.build} · ${PRODUCT.released}</dd><dt>배포 환경</dt><dd>${PRODUCT.env} <span class="badge b-success">최신 버전</span></dd><dt>사전 기준</dt><dd>공통표준 ${commonVerLabel(getCommonVer())} · 기관 사전 제정 ${getPub().cha}차</dd><dt>기관</dt><dd>한국데이터진흥원</dd></dl>
           <div class="section-t">릴리스 노트 · ${PRODUCT.version}</div>
           <ul class="caption" style="margin:0;padding-left:18px;line-height:22px"><li>산출물 화면: 테이블 정의서·준수검사·개인정보 컬럼 목록</li><li>모델: 표 보기(일괄편집·찾기/바꾸기), 모델 검토, 제약·인덱스, 서브타입·배타 관계</li><li>실시간 공동 편집, 내 편집만 되돌리기</li><li>DBMS 비교: DB 카탈로그에 파일로 수집한 판 기준(운영 DB 접속 수집은 다음 버전)</li></ul>
           <div class="section-t">오픈소스 라이선스</div>
