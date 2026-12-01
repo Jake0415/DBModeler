@@ -48,7 +48,7 @@
 | 9 | Docker · 개발 DB | Docker Desktop 실행 → main에서 `npm run db:up` → `docker ps` | `neodb-dev-postgres` 실행 중 |
 | 10 | main 상태 | `git status --short` · `git log origin/main -1` | **완전히 깨끗함** · 로컬 = origin. `trace:test`는 추적되지 않는 파일도 거부하므로 사람 개인 파일(예: 목업 zip · 루트 `model.html`)은 저장소 밖으로 옮기거나 `.git/info/exclude`(커밋되지 않는 로컬 제외 목록)에 적는다 |
 | 11 | 목업 기준 스크린샷 · 상태 목록 | main에서 `node scripts/mockup-baseline.mjs --shots` | `e2e/baseline/mockups/*.png`(저장소 제외 — 조정자가 지시서에 절대 경로) · `screen-manifest.json` 갱신(추적 입력이라 **다음 줄보다 먼저**) |
-| 12 | 기본 검사 | main에서 `npm install` → `npm run build` → `npm test` → `npm run trace:extract` → (바뀐 파일 커밋 · push) → `npm run trace:check -- --phase P1 --gate start` | 모두 통과 |
+| 12 | 기본 검사 | main에서 `npm ci` → `npm run build` → `npm test` → `npm run trace:extract` → (바뀐 파일 커밋 · push) → `npm run trace:check -- --phase P1 --gate start` | 모두 통과 |
 | 13 | 사용량 | Orca 사용량 표시 | 80% 미만(넘으면 새 배정 중지) |
 
 ## 3. 실행할 때마다

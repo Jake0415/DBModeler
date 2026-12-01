@@ -25,7 +25,7 @@
 | T5 | API 계약 | OpenAPI 문서 ↔ `api-client` 생성 타입 · 오류 코드 · 권한 id | 생성 스크립트(T-P1-02 · 02c) + 타입 검사 — **API가 바뀐 작업은 필수**: 문서 내보내기 → 클라이언트 재생성 → `git diff --exit-code packages/api-client` | 계약 · BE | 생성 차이 없음 · 타입 오류 0 |
 | T6 | 목업 상태 전수 E2E | `screen-manifest.json`의 상태(MS-*, 지금 79개) × 시험 계정 — 열림 · 콘솔 오류 0 · 핵심 요소 · 권한별 숨김/흐리게 · 기준 스크린샷 차이 | Playwright `e2e/states/`(T-P1-16) — 기대 계정 파일 `e2e/states/expected-roles.json`(trace-check가 읽음) · 시험 제목 `[MS-…] … @<계정>` | QA | 모든 MS 행이 기대 계정 전부로 통과. 아직 안 만든 화면의 MS는 **배정 단계 전까지만** fixme, 배정 단계 끝에는 활성 · 통과 |
 | T7 | 화면 동작 E2E | 동작 목록(BH-*)의 `verify: e2e` 행 | Playwright `e2e/`(화면별 폴더) | QA | 배정된 BH 행 모두 통과 |
-| T8 | 다중 계정 시나리오 | 01-task-list §2 S-01 ~ S-22(허용 + 거부 경로) | Playwright `e2e/scenarios/` · 역할별 storageState | 역할 시나리오 QA | 단계별 확인(화면 · API · 감사 행 · 다른 계정 가시성) 모두 통과 |
+| T8 | 다중 계정 시나리오 | 01-task-list §2 S-01 ~ S-25(허용 + 거부 경로, 시나리오마다 배정 단계에서) | Playwright `e2e/scenarios/` · 역할별 storageState | 역할 시나리오 QA | 단계별 확인(화면 · API · 감사 행 · 다른 계정 가시성) 모두 통과 |
 | T9 | 권한 감사 | perm-matrix의 perms(계정 × 권한 × 대상) · acts(결재 행위) — API 직접 403 + 이유 · 화면 숨김/흐리게 + `aria-disabled` · 범위 밖 주소 · 단축키 · 오른쪽 클릭 · 회수 시 세션 종료 | Playwright + API 호출 `e2e/rbac/` | 권한 감사관 | 불일치 0 · **미실행 0** |
 | T10 | UX 화면 비교 | 목업 ↔ 구현 스크린샷(역할별 브라우저 프로필) · 정보 구조 · 문구 · 역할별 표시 · 키보드 · 포커스 · 접근성(디자인 가이드 §6.8 · 22-list-standard) | Orca 브라우저 + `e2e/baseline/mockups/*.png` | UX 담당 | 큰 불일치 0(작은 것은 followups) |
 | T11 | 성능 | [23-performance-spike §6](../spec/da-feature-spec/23-performance-spike.md) 확정 숫자 — 사전 검색(trigram · 2글자 앞부분 · 1,000건 캡), 300 엔터티 캔버스 · 1,000 엔터티 LOD, 가상화 표(약 40행 그림), 엑셀 20MB/10만 행, 자동 배치 Worker, DB 카탈로그 컬럼 50만 행 · 100MB(C1 계약) | Playwright 측정 · 서버 측정 스크립트 `e2e/perf/` | QA | 기준선 이하, 측정값을 보고 · progress에 기록 |
@@ -53,7 +53,7 @@
 
 | 단계 | 반드시 덮을 것 | 시나리오 | 성능 · 보안 · 운영 |
 |---|---|---|---|
-| **P0 준비** | 추적표 최신(`trace:extract` 결과 커밋) · 목업 기준 스크린샷(`node scripts/mockup-baseline.mjs --shots`, main) · 시험 계정 시드(13개) 확인 · 권한표 기준 파일 일치(`npm test`) | — | — |
+| **P0 준비** | 추적표 최신(`trace:extract` 결과 커밋) · 목업 기준 스크린샷(`node scripts/mockup-baseline.mjs --shots`, main) · 시험 계정 시드(14개 — tbiz 포함) 확인 · 권한표 기준 파일 일치(`npm test`) | — | — |
 | **P1 기반** | iam · RBAC 가드 · 감사 조회 · web 셸 · 로그인 · 오류 화면 · E2E 틀 · **MS 전수 틀(T-P1-16, 미구현 화면은 fixme → 해당 단계 끝에 통과해야 함)** · 권한 감사 틀 | S-01 · S-09 · S-13 | T13 오프라인 설치 · 복원 리허설(T-P1-15) · 세션 회수 전파(L4) |
 | **P2 W1 완주** | 묶음 ① ~ ⑦의 BH · MS · API 행 전부 · 게이트 A/B · 확정 신청 고정 | S-14 · S-02 · S-03 · S-04 · S-15 · S-05 · S-19 · S-20 · S-07 · S-16 · S-06 · S-08 · **S-18(한 데이터로 S0 ~ S6 완주)** | T11 사전 검색 기준선(①) · 300 엔터티(④) · 엑셀 정의서 스트리밍(③) |
 | **P3 W1 마무리** | 사전 엑셀 일괄 왕복 · 후보 큐 · 공표 · 도메인 그룹 · 검수 기준 · 데이터 타입 · 공식 ERD · 산출물 · 알림 · 코드 | **S-23 · S-24**(01-task-list §2) + P3 시작 때 조정자가 묶음별로 더함(새 S-번호를 01-task-list에 적고 `trace:extract` · assign) | T11 10만 행 · 헤드리스 Chromium 한글 글꼴 |

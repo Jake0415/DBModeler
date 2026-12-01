@@ -86,8 +86,9 @@ orca orchestration run-create --objective "NeoDB P2 묶음 ② 사전 신청 →
 orca orchestration task-create --task-title "T-B1-021 approval 전이표" --spec "<작업 정의 §11>" --json
 # 구현 (L3)
 orca orchestration worker-start --task <taskId> --worktree new-child --name t-b1-021 --agent claude --model claude-fable-5-2 --effort high --setup run --json
-# 리뷰 (L3, 읽기 전용 — Agent Permissions에서 Codex 샌드박스를 read-only로)
-orca orchestration worker-start --task <reviewTaskId> --worktree current --agent codex --model gpt-6.2-astra --effort high --json
+# 리뷰 (L3, 읽기 전용 터미널 — 2026-12-02 사람 확인: 리뷰어는 이 방식 하나, 세부는 roles/coordinator.md)
+orca terminal create --worktree <구현 worktree> --title review-<작업ID> --command "codex -s read-only -a never -c windows.sandbox=unelevated -m gpt-6.2-astra -c model_reasoning_effort=high" --json
+orca orchestration worker-start --environment local --task <reviewTaskId> --terminal <handle> --json
 # 결과 대기 (기다리는 동안 토큰을 쓰지 않는다)
 orca orchestration check --wait --types worker_done,escalation,question --timeout-ms 900000 --json
 ```
