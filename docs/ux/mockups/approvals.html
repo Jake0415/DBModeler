@@ -894,6 +894,7 @@ window.pageInit = function () {
       // dictionary documents: same checks before the final step applies anything
       if (d.type === 'dict' && allRejected(d)) { toast('모든 항목이 반려돼 승인할 수 없습니다. 문서 반려로 처리하세요', 'danger'); panel(); return; }
       if (d.type === 'dict' && LIVE_STEPS.includes(d.step)) { const bad = checkDictDoc(withMarks(d)).filter(r => r.problems.length); if (bad.length) { addHist(d, { act: '재검사 실패. 승인 취소', why: bad.map(r => `${r.name}: ${r.problems[0]}`).join(' · '), step: d.step }); saveDocs(docs); toast(`재검사 실패 ${bad.length}건. 사전에 반영하지 않았습니다. [검사 결과] 탭과 이력을 확인하고 반려하세요`, 'danger'); drawRows(); panel(); return; } }
+      if (d.type === 'dict' && nextStep(d) === 'done') { const st = dictDocStale(d); if (st) { addHist(d, { act: '재검사 실패. 승인 취소', why: st, step: d.step }); saveDocs(docs); toast(`승인하지 않았습니다 — ${st}. 이력에 남겼습니다`, 'danger'); drawRows(); panel(); return; } }   /* F6-03: 결재 상태 · 승인 이력 저장 전에 차수 검사 */
       if (box === 'queue') captureToast();
       // DX-12: marked items are written to the document as rejected (with reason · who · step) before the approval itself
       const back = d.type === 'dict' ? markRejected(d) : [];

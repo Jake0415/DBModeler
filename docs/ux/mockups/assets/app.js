@@ -1321,7 +1321,9 @@
           if (op === '미사용' && d.st === '미사용') res.problems.push('이미 사용 중지');
           /* FB-4: 용어는 경고 후 삭제(막지 않음) · 단어는 쓰는 용어 · 도메인, 도메인은 쓰는 용어 · 코드가 있으면 막음 · 코드는 모델 사용처로 막음 */
           if (op === '삭제' && d.k === 'code') { const u = usageOf(d, { fresh: 1 }).n; if (u > 0) res.problems.push(`모델 ${u}곳에서 쓰는 중 — 삭제할 수 없음(사용 중지를 쓰세요)`); }
-          if (op === '삭제' && (d.k === 'word' || d.k === 'domain')) { const inDoc = (doc.items || []).filter(o => o !== it && !['삭제', '미사용'].includes(opOf(o)) && (d.k === 'domain' ? (o.dom === d.name || (o.chg && o.chg['도메인'] && o.chg['도메인'][1] === d.name)) : (() => { const nm = String(((o.chg && (o.chg['용어명'] || o.chg['도메인명'] || o.chg['이름'])) || [])[1] || o.name || ''); return (['term', 'entity'].includes(o.k) && nm.includes(d.name) && decompose(nm).parts.some(p => p.w === d.name)) || (o.k === 'domain' && (parseDomName(nm) || {}).cls === d.name); })())).map(o => o.name);   /* F4-01: 최종 이름(변경 포함) 기준 */   /* F4-01: 단어 → 같은 신청의 용어 · 도메인 */ if (inDoc.length) res.problems.push(`같은 신청의 ${inDoc.slice(0, 3).join(', ')}${inDoc.length > 3 ? ` 외 ${inDoc.length - 3}` : ''}이(가) 이 ${d.kn}${josa(d.kn, '을/를').slice(-1)} 써서 삭제할 수 없음(F4-01)`);   /* F4-01: 같은 문서에서 새로 생기는 참조 */
+          if (op === '삭제' && (d.k === 'word' || d.k === 'domain')) { const finOf = (o, f, lbl) => { const e = o.chg && Object.entries(o.chg).find(([l]) => FIELD[l] === f && (!lbl || l === lbl)); return e ? String(e[1][1] == null ? '' : e[1][1]).trim() : String(o[f] || '').trim(); },   /* F4-01: 반영(applyDictDoc)과 같은 FIELD 매핑으로 최종 값 */
+              kOf = o => kindOf(o) || ((dict.find(x => x.id === o.id) || {}).k) || '';
+            const inDoc = (doc.items || []).filter(o => o !== it && !o.rej && !['삭제', '미사용'].includes(opOf(o)) && (d.k === 'domain' ? (['term', 'entity', 'code'].includes(kOf(o)) && finOf(o, 'dom', '도메인') === d.name) : (() => { const nm = finOf(o, 'name'), ko = kOf(o); return (['term', 'entity'].includes(ko) && nm.includes(d.name) && decompose(nm).parts.some(p => p.w === d.name)) || (ko === 'domain' && (parseDomName(nm) || {}).cls === d.name); })())).map(o => o.name);   /* F4-N03: 항목 반려(rej)는 참조로 세지 않음 */   /* F4-01: 최종 이름(변경 포함) 기준 */   /* F4-01: 단어 → 같은 신청의 용어 · 도메인 */ if (inDoc.length) res.problems.push(`같은 신청의 ${inDoc.slice(0, 3).join(', ')}${inDoc.length > 3 ? ` 외 ${inDoc.length - 3}` : ''}이(가) 이 ${d.kn}${josa(d.kn, '을/를').slice(-1)} 써서 삭제할 수 없음(F4-01)`);   /* F4-01: 같은 문서에서 새로 생기는 참조 */
             const dp = dictDeps(d); if (dp.n) res.problems.push(`이 ${d.kn}${josa(d.kn, '을/를').slice(-1)} 쓰는 ${dp.text}가 있어 삭제할 수 없음(사용 중지를 쓰세요)`); }
           if (op === '삭제' && d.st === '삭제 보관') res.problems.push('이미 삭제 보관');
           // G5: a renamed item must not collide; a domain rename re-checks the naming rule
@@ -1341,8 +1343,10 @@
     });
     return out;
   };
+  /* F6-03: 공통표준 새 판 문서가 이미 반영됐거나 지난 차수면 이유(문자열), 아니면 null — 결재함은 승인 저장 전에, 반영 함수는 항목 반영 전에 같은 검사 */
+  window.dictDocStale = doc => (doc.kind === 'common' && doc.commonVer && (getCommonVer().doc === doc.id || (doc.commonRound && doc.commonRound <= (getCommonVer().round || 8)))) ? `이미 반영했거나 지금(${commonVerLabel(getCommonVer())})보다 지난 차수 — 반영하지 않음` : null;
   window.applyDictDoc = doc => {
-    if (doc.kind === 'common' && doc.commonVer && (getCommonVer().doc === doc.id || (doc.commonRound && doc.commonRound <= (getCommonVer().round || 8)))) return { applied: 0, failed: [[doc.title || doc.id, `이미 반영했거나 지금(${commonVerLabel(getCommonVer())})보다 지난 차수 — 반영하지 않음`]] };   // F6-03: 항목 반영 전에
+    { const st = dictDocStale(doc); if (st) return { applied: 0, failed: [[doc.title || doc.id, st]] }; }   // F6-03: 항목 반영 전에
     const dict = getDict(), ch = getChanges(), at = today() + ' ' + now().split(' ')[1];
     const items = doc.items || [], applied = [], failed = [];
     items.forEach(it => {
