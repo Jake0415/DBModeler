@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Actor, ApprovalDoc } from '@neodb/domain';
-import { approversFor, canUser, canUserAct, canUserSeeDoc, lineGaps, type RulesCtx } from '../src';
+import { approversFor, canUser, canUserAct, canUserSeeDoc, lineFor, lineGaps, nextStep, type RulesCtx } from '../src';
 
 /** 목업 시드와 같은 사람들 (docs/ux/mockups/assets/app.js) + 29 시험 계정 */
 const U = (o: Partial<Actor> & Pick<Actor, 'id' | 'roles'>): Actor => ({ name: o.id, systems: ['전체'], status: 'active', ...o });
@@ -12,7 +12,7 @@ const tmod = U({ id: 'tmod', roles: ['modeler'], systems: ['ERP'], kind: 'out', 
 const taud = U({ id: 'taud', roles: ['auditor'], systems: ['ERP'], kind: 'aud', until: '2026-12-15' });
 const tview = U({ id: 'tview', roles: [] });
 
-const AREA_SYS: Record<string, string> = { rq: 'RQMS', risk: 'RQMS', e_hr: 'ERP' };
+const AREA_SYS: Record<string, string> = { rq: 'RQMS', risk: 'RQMS', e_hr: 'ERP', e_tr: 'ERP' };
 const ctx = (users: Actor[], org: Partial<RulesCtx['org']> = {}, today = '2026-11-25'): RulesCtx => ({
   today,
   org: { finalDict: true, finalModel: {}, ...org },
@@ -111,5 +111,68 @@ describe('canUserSeeDoc — 결재 중 열람 범위', () => {
   it('끝난 문서: 감리는 조회 범위 안만', () => {
     expect(canUserSeeDoc(c, taud, model('done'))).toBe(false); // RQMS — 감리 담당은 ERP
     expect(canUserSeeDoc(c, taud, { ...model('done'), area: 'e_hr', sysAt: { code: 'ERP' } })).toBe(true);
+  });
+});
+
+describe('업무 검토 단계 (FB-7)', () => {
+  const jung = U({ id: 'jung', roles: ['biz'], systems: ['ERP'], areas: ['e_hr'] });
+  const tda = U({ id: 'tda', roles: ['da'], systems: ['ERP'] });
+  const town = U({ id: 'town', roles: ['owner'], systems: ['ERP'] });
+  const users = [jung, tda, town, tmod];
+  it('업무 담당자가 할당된 영역의 모델 문서만 결재선에 업무 검토가 들어간다', () => {
+    expect(lineFor(ctx(users), 'model', 'e_hr')).toEqual(['da', 'biz', 'final']);
+    expect(lineFor(ctx(users), 'model', 'rq')).toEqual(['da', 'final']);
+    expect(lineFor(ctx(users), 'dict')).toEqual(['da', 'final']);
+    expect(lineFor(ctx(users, { finalModel: { ERP: false } }), 'model', 'e_hr')).toEqual(['da', 'biz']);
+  });
+  it('다음 단계: DA → 업무 검토 → 최종 → 완료', () => {
+    const d = (step: ApprovalDoc['step'], line: ApprovalDoc['line']): ApprovalDoc => ({ id: 'd', type: 'model', step, req: 'tmod', line, area: 'e_hr' });
+    expect(nextStep(d('da', ['da', 'biz', 'final']))).toBe('biz');
+    expect(nextStep(d('biz', ['da', 'biz', 'final']))).toBe('final');
+    expect(nextStep(d('biz', ['da', 'biz']))).toBe('done');
+    expect(nextStep(d('da', ['da', 'final']))).toBe('final');
+  });
+  it('업무 검토할 사람이 없으면 결재선 빈칸으로 알린다', () => {
+    const doc = { type: 'model' as const, req: 'tmod', area: 'e_hr', line: ['da', 'biz', 'final'] as ApprovalDoc['line'] };
+    expect(lineGaps(ctx(users), doc)).toEqual([]);
+    expect(lineGaps(ctx([tda, town, tmod]), doc)).toEqual(['biz']);
+  });
+  it('업무 검토 중인 문서는 할당된 업무 담당자에게 보인다', () => {
+    const d: ApprovalDoc = { id: 'd', type: 'model', step: 'biz', req: 'tmod', line: ['da', 'biz', 'final'], area: 'e_hr', sysAt: { code: 'ERP' }, hist: [{ step: 'da', act: 'DA 승인', whoId: 'tda' }] };
+    expect(canUserSeeDoc(ctx(users), jung, d)).toBe(true);
+    expect(canUserAct(ctx(users), jung, d, 'biz')).toBe(true);
+    expect(canUserAct(ctx(users), town, d, 'biz')).toBe(false);
+  });
+});
+
+describe('업무 검토 — 1회차 검토 반영 (F7-02 · 04 · 07 · 08 · 10)', () => {
+  const jung = U({ id: 'jung', roles: ['biz'], systems: ['ERP'], areas: ['e_hr'] });
+  const jung2 = U({ id: 'jung2', roles: ['biz'], systems: ['ERP'], areas: ['e_tr'] });
+  const tda = U({ id: 'tda', roles: ['da'], systems: ['ERP'] });
+  const town = U({ id: 'town', roles: ['owner'], systems: ['ERP'] });
+  const doc = (area: string, extra: Partial<ApprovalDoc> = {}): ApprovalDoc => ({ id: 'd', type: 'model', step: 'biz', req: 'tmod', line: ['da', 'biz', 'final'], area, sysAt: { code: AREA_SYS[area]! }, hist: [{ step: 'da', act: 'DA 승인', whoId: 'tda' }], ...extra });
+  it('같은 시스템의 할당 밖 영역: 수정은 되고 업무 검토는 안 된다', () => {
+    const c = ctx([jung, tda, town]);
+    expect(canUser(c, jung, 'model.edit', { area: 'e_tr' })).toBe(true);
+    expect(canUser(c, jung, 'appr.biz', { doc: doc('e_tr') })).toBe(false);
+  });
+  it('위임받아도 대리인에게 그 영역 할당이 없으면 업무 검토를 못 한다', () => {
+    const away = { ...jung, deleg: { to: 'jung2', from: '2026-11-01', until: '2026-12-31' } };
+    expect(canUserAct(ctx([away, jung2, tda, town]), jung2, doc('e_hr'), 'biz')).toBe(false);
+  });
+  it('할당이 남아 있어도 담당 시스템 밖(영역 이동 뒤)이면 안 된다', () => {
+    expect(canUser(ctx([jung]), jung, 'appr.biz', { doc: doc('e_hr', { sysAt: { code: 'RQMS' } }) })).toBe(false);
+  });
+  it('사전 문서는 영역이 붙어 있어도 업무 검토 권한이 없다', () => {
+    expect(canUser(ctx([jung]), jung, 'appr.biz', { doc: { ...doc('e_hr'), type: 'dict' } })).toBe(false);
+  });
+  it('임시 비밀번호인 할당자뿐이면 결재선에 업무 검토를 넣지 않는다', () => {
+    expect(lineFor(ctx([{ ...jung, pwTemp: true }, tda, town]), 'model', 'e_hr')).toEqual(['da', 'final']);
+  });
+  it('업무 검토와 최종 후보가 같은 한 사람뿐이면 결재선 빈칸(최종)', () => {
+    const bo = U({ id: 'bo', roles: ['biz', 'owner'], systems: ['ERP'], areas: ['e_hr'] });
+    const d = { type: 'model' as const, req: 'tmod', area: 'e_hr', line: ['da', 'biz', 'final'] as ApprovalDoc['line'] };
+    expect(lineGaps(ctx([bo, tda, tmod]), d)).toEqual(['final']);
+    expect(lineGaps(ctx([bo, tda, town, tmod]), d)).toEqual([]);
   });
 });

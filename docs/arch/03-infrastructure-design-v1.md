@@ -51,7 +51,7 @@
                 └──┬───────┬──┘   └────┬──────┘     │ (헤드리스 Chromium)   │
                    │       │           │            └───┬───────────┬────┘
                    │  ┌────▼───────────▼────────────────▼──┐        │
-                   │  │ neodb-postgres (PostgreSQL 16)       │        │
+                   │  │ neodb-postgres (PostgreSQL 18)       │        │
                    │  │ 업무 · Yjs 갱신 · 스냅샷 · 큐 · 세션 · 감사 │        │
                    │  └────────────────┬───────────────────┘        │
                    │                   │ WAL 보관 · 전체 백업           │
@@ -125,7 +125,7 @@
 | 3 | `neodb-api-2` | `neodb/api` | 업무 API 두 번째(한쪽 재시작 · 장애에도 이어짐) | ● |
 | 4 | `neodb-erd-collab` | `neodb/erd-collab` | **ERD 실시간 공동 편집** — 동시 편집 · 변경 즉시 저장 · 조회 전용 연결 · 확정 신청 때 쓰기 고정 | ● |
 | 5 | `neodb-job-worker` | `neodb/job-worker` | **뒤에서 도는 작업** — 엑셀 10만 행 검사 · DDL · 산출물 · 공식 ERD 렌더(Chromium · 한글 글꼴) · 메일 · 만료 처리 | ● |
-| 6 | `neodb-postgres` | `neodb/postgres` | **데이터베이스** — PostgreSQL 16 + pg_trgm + 역할 · 초기 설정(공식 이미지에 NeoDB 초기화만 더함) | ● |
+| 6 | `neodb-postgres` | `neodb/postgres` | **데이터베이스** — PostgreSQL 18 + pg_trgm + 역할 · 초기 설정(공식 이미지에 NeoDB 초기화만 더함) | ● |
 | 7 | `neodb-db-migrate` | `neodb/api` | **DB 구조 올리기** — 배포 때 한 번 실행하고 끝(구조 변경 계정은 이것만) | 일시 |
 | 8 | `neodb-backup` | `neodb/backup` | **백업** — 예약 시간에 DB(전체 · 차등 · WAL) · 파일 스냅샷을 백업 저장소로 보내고 끝(pgBackRest · rsync) | 일시 |
 
@@ -148,11 +148,11 @@
 
 | 컨테이너 | 이미지(고정 버전 · 다이제스트) | 자원 제한 | 볼륨 | 상태 확인 | 재시작 |
 |---|---|---|---|---|---|
-| `neodb-web` | `neodb/web` (nginx:1.27-alpine + 화면 빌드) | 0.5 CPU · 256MB | 인증서(ro) | `/healthz` 프록시 | always |
+| `neodb-web` | `neodb/web` (nginx:1.30-alpine stable + 화면 빌드 — 판은 백엔드 01 §14) | 0.5 CPU · 256MB | 인증서(ro) | `/healthz` 프록시 | always |
 | `neodb-api-1` · `-2` | `neodb/api` (node:26-slim 기반, 비루트) | 1 CPU · 1GB 각 | 파일(rw: 업로드 저장), 비밀(ro) | `/readyz` | always |
 | `neodb-erd-collab` | `neodb/erd-collab` | 1 CPU · 2GB | 비밀(ro) | `/healthz` | always |
 | `neodb-job-worker` | `neodb/job-worker` (Chromium · 한글 글꼴 포함) | 2 CPU · 4GB | 파일(rw), 비밀(ro), `/tmp` tmpfs | 하트비트 | always |
-| `neodb-postgres` | `neodb/postgres` (postgres:16 + pg_trgm · 초기화) | 3 CPU · 12GB | `/data/pg`, WAL 보관 경로 | `pg_isready` | always |
+| `neodb-postgres` | `neodb/postgres` (postgres:18 + pg_trgm · 초기화 — 판은 백엔드 01 §14) | 3 CPU · 12GB | `/data/pg`, WAL 보관 경로 | `pg_isready` | always |
 | `neodb-db-migrate` (일회성) | `neodb/api` `node dist/migrate` | — | 비밀(ro) | 종료 코드 | no |
 | `neodb-backup` (예약) | `neodb/backup` (pgBackRest · rsync) | 1 CPU · 1GB | `/data/pg`(ro) · 파일(ro) · 백업 대상 | 마지막 성공 시각 | 예약 실행 |
 

@@ -511,43 +511,46 @@ window.pageInit = function () {
   const qU = new URLSearchParams(location.search).get('user'); let selU = qU && USERS[qU] ? qU : (list().find(u => u.id !== ME.id) || list()[0]).id, mode = 'view', uq = '', ust = '', delAsk = false;
   if (qU && USERS[qU]) setTimeout(() => { const tb = document.querySelector('[data-tab="users"]'); if (tb) tb.click(); }, 0);
   const reqOf = id => { try { return JSON.parse(dbmStore.get('dbm-rolereq-' + id, 'null')); } catch (e) { return null; } };
-  const RD = { modeler: '모델 편집·사전 신청', da: '1단계 승인·후보 큐', owner: '최종 승인', admin: '설정·사용자' };
+  const RD = { modeler: '모델 편집·사전 신청', biz: '할당 영역 업무 검토·담당 시스템 모델 수정·사전 신청', da: '1단계 승인·후보 큐', owner: '최종 승인', admin: '설정·사용자' };
   const SYSOPT = [['전체', '전체']].concat(SYSLIST.filter(s => !s.off).map(s => [s.code, s.name]));   /* 25 §7: value = system code, label = name */
   const lastOf = u => u.last || ({ kim: '방금', park: '11/17 18:20', lee: '11/18 08:40', hyun: '11/17 09:10', choi: '11/12 14:02' })[u.id] || '—';
   const stBadge = u => expiredUser(u) ? '<span class="badge b-danger">기한 만료</span>' : (daysLeft(u) !== null && daysLeft(u) <= 30 && u.status !== 'stopped' ? `<span class="badge b-warning" title="사용 기한 ${escS(u.until)}">D-${daysLeft(u)}</span> ` : '') + (u.status === 'stopped' ? '<span class="badge">사용 중지</span>' : u.status === 'locked' ? '<span class="badge b-warning">잠김</span>' : '<span class="badge b-success">사용</span>');
   /* R-03 · R-16: high roles wait for a 기관 담당자; the save shows what changes first */
   let previewOk = false, riskyWhy = '', acctNoteOk = false;
   const confirmersOf = target => ownersActive().filter(x => x.id !== ME.id && x.id !== target && !x.pwTemp);
-  function gateHigh(u, roles, systems) {
+  function gateHigh(u, roles, systems, areas) {
+    areas = areas || []; const prevAr = u ? (u.areas || []) : [];
     const prev = u ? (u.roles || []) : [], prevSys = u ? (u.systems || []).map(sysCodeOf) : [];
     const add = roles.filter(r => HIGH_ROLES.includes(r) && !prev.includes(r));
     const sysAdd = u ? systems.filter(c => !prevSys.includes(c) && !prevSys.includes('전체')) : [];
-    const widen = !!u && roles.some(r => HIGH_ROLES.includes(r) && prev.includes(r)) && sysAdd.length > 0;
-    if (!add.length && !widen) return { roles, systems };
-    if (ownersActive().length === 0 && add.length === 1 && add[0] === 'owner' && !widen) return { roles, systems, boot: true };   // N-01: the very first 기관 담당자
-    return { roles: roles.filter(r => !add.includes(r)), systems: widen ? systems.filter(c => !sysAdd.includes(c)) : systems, req: { add, widen, sysAdd, roles, systems } };
+    const areaAdd = roles.includes('biz') ? areas.filter(a => !prevAr.includes(a)) : [];   /* F7-01: 할당 영역 넓히기 = 업무 검토 권한 넓히기 */
+    const widen = !!u && ((roles.some(r => HIGH_ROLES.includes(r) && prev.includes(r)) && sysAdd.length > 0) || (prev.includes('biz') && areaAdd.length > 0));
+    const areasNow = roles.includes('biz') ? areas.filter(a => prevAr.includes(a)) : [];   /* 확인 전에는 줄이기만 바로 */
+    if (!add.length && !widen) return { roles, systems, areas: roles.includes('biz') ? areas : [] };
+    if (ownersActive().length === 0 && add.length === 1 && add[0] === 'owner' && !widen) return { roles, systems, areas: roles.includes('biz') ? areas : [], boot: true };   // N-01: the very first 기관 담당자
+    return { roles: roles.filter(r => !add.includes(r)), systems: widen ? systems.filter(c => !sysAdd.includes(c)) : systems, areas: areasNow, req: { add, widen, sysAdd, areaAdd, roles, systems, areas: roles.includes('biz') ? areas : [] } };
   }
   const riskyCombo = roles => { const h = r => roles.includes(r); return h('admin') && h('da') ? 'Admin + DA — 설정을 바꾸는 사람이 결재도 합니다' : h('admin') && h('owner') ? 'Admin + 기관 담당자 — 설정을 바꾸는 사람이 최종 승인도 합니다' : h('da') && h('owner') ? 'DA + 기관 담당자 — 한 문서의 두 단계를 같은 사람이 맡을 수 없어 결재선이 좁아집니다' : ''; };
   function previewHtml(u, roles, systems, gate, risky) {
     const prev = u ? (u.roles || []) : [], prevSys = u ? (u.systems || []).map(sysCodeOf) : [];
-    if (u && prev.slice().sort().join() === roles.slice().sort().join() && prevSys.slice().sort().join() === systems.slice().sort().join() && !risky) return '';
+    if (u && prev.slice().sort().join() === roles.slice().sort().join() && prevSys.slice().sort().join() === systems.slice().sort().join() && !risky && !gate.req) return '';   /* F7-01: 할당 영역만 넓혀도 미리보기 · 확인 요청 */
     if (!u && !gate.req && !risky) return '';
     const fake = r => Object.assign({}, u || {}, { roles: r, systems, status: 'active', pwTemp: false, until: undefined });
     const P0 = u ? PERMS.filter(p => !p.roles.includes('*') && canUser(fake(prev), p.id)) : [], P1 = PERMS.filter(p => !p.roles.includes('*') && canUser(fake(roles), p.id));
     const plus = P1.filter(p => !P0.includes(p)), minus = P0.filter(p => !P1.includes(p));
-    const lost = u ? getDocs().filter(d => ['da', 'final'].includes(d.step) && canUserAct(u, d, d.step) && !canUserAct(fake(roles), d, d.step)) : [];
+    const lost = u ? getDocs().filter(d => LIVE_STEPS.includes(d.step) && canUserAct(u, d, d.step) && !canUserAct(fake(roles), d, d.step)) : [];
     return `<div class="banner info u-mb-8"><i data-ic=info></i><div class="grow caption"><b>저장하면 이렇게 바뀝니다</b>
       ${plus.length ? `<div class="u-mt-4">늘어나는 일: ${plus.map(p => esc(p.n)).join(' · ')}</div>` : ''}${minus.length ? `<div class="u-mt-4">줄어드는 일: ${minus.map(p => esc(p.n)).join(' · ')}</div>` : ''}
       ${prevSys.join() !== systems.join() && u ? `<div class="u-mt-4">담당 시스템: ${esc(sysNames(prevSys) || '—')} → ${esc(sysNames(systems) || '—')}</div>` : ''}
       ${lost.length ? `<div class="u-mt-4 u-warning">처리하던 결재 ${lost.length}건에서 빠집니다 — ${lost.map(d => d.id).join(', ')}${lost.some(d => !approversFor(d, d.step).some(x => x.id !== u.id)) ? ' · <b>그중 다른 처리자가 없는 문서가 있습니다</b>' : ''}</div>` : ''}
-      ${gate.req ? `<div class="u-mt-4"><b>기관 담당자 확인 대기</b>: ${gate.req.add.map(r => ROLE_NAME[r]).join(' · ')}${gate.req.widen ? ` · 담당 시스템 넓히기(${esc(sysNames(gate.req.sysAdd))})` : ''} — 확인 전에는 나머지 역할로 일합니다</div>` : ''}
+      ${gate.req ? `<div class="u-mt-4"><b>기관 담당자 확인 대기</b>: ${[gate.req.add.map(r => ROLE_NAME[r]).join(' · '), gate.req.widen && gate.req.sysAdd.length ? `담당 시스템 넓히기(${esc(sysNames(gate.req.sysAdd))})` : '', (gate.req.areaAdd || []).length ? `할당 업무 영역 넓히기(${esc(gate.req.areaAdd.map(a => (getAllModels()[a] || {}).name || a).join(', '))})` : ''].filter(Boolean).join(' · ')} — 확인 전에는 나머지 역할로 일합니다</div>` : ''}
       ${gate.boot ? '<div class="u-mt-4">기관 담당자가 아무도 없어 첫 1명은 바로 지정합니다(감사 로그 · 알림).</div>' : ''}
       ${risky ? `<div class="u-mt-4 u-warning"><b>위험한 겸임</b> — ${esc(risky)}</div>` : ''}${risky || gate.req || gate.boot ? `<label class="u-mt-4" for="pv-why">${risky ? '겸임 · 부여 사유' : '부여 사유'} <b>*</b></label><input class="input" id="pv-why" placeholder="예: 2단계 사업 DA · 소규모 기관 — DA 1명">` : ''}
       <div class="flex u-mt-8"><button class="btn sm" id="pv-no">취소</button><span class="grow"></span><button class="btn sm primary" id="pv-yes">이대로 저장</button></div></div></div>`;
   }
-  function askHigh(u, gate) { const r = gate.req; const after = { roles: r.roles.slice(), systems: r.systems.slice() };
-    createAdminReq({ kind: 'role', target: u.id, title: `역할 부여 — ${u.name}: ${r.add.map(x => ROLE_NAME[x]).join(' · ')}${r.widen ? ' · 담당 시스템 넓히기' : ''}`, before: { roles: (u.roles || []).slice(), systems: (u.systems || []).slice() }, after, why: riskyWhy || '계정 등록 · 수정', impact: `${ACCT_KIND[u.kind || 'in']}${u.until ? ' · 기한 ' + u.until : ''} · 담당 ${sysNames(r.systems) || '—'}` });
-    toast(`${escS(u.name)}: ${r.add.map(x => ROLE_NAME[x]).join(' · ') || '담당 시스템 넓히기'}는 기관 담당자 확인 뒤 적용됩니다`, 'info'); }
+  function askHigh(u, gate) { const r = gate.req; const after = { roles: r.roles.slice(), systems: r.systems.slice(), areas: (r.areas || []).slice() };   /* F7-05: 확인하면 할당 영역도 함께 */
+    createAdminReq({ kind: 'role', target: u.id, title: `역할 부여 — ${u.name}: ${[r.add.map(x => ROLE_NAME[x]).join(' · '), r.sysAdd && r.sysAdd.length ? '담당 시스템 넓히기' : '', (r.areaAdd || []).length ? '할당 업무 영역 넓히기' : ''].filter(Boolean).join(' · ')}`, before: { roles: (u.roles || []).slice(), systems: (u.systems || []).slice(), areas: (u.areas || []).slice() }, after, why: riskyWhy || '계정 등록 · 수정', impact: `${ACCT_KIND[u.kind || 'in']}${u.until ? ' · 기한 ' + u.until : ''} · 담당 ${sysNames(r.systems) || '—'}` });
+    toast(`${escS(u.name)}: ${[r.add.map(x => ROLE_NAME[x]).join(' · '), r.sysAdd && r.sysAdd.length ? '담당 시스템 넓히기' : '', (r.areaAdd || []).length ? '할당 업무 영역 넓히기' : ''].filter(Boolean).join(' · ')}는 기관 담당자 확인 뒤 적용됩니다`, 'info'); }
   const adminCount = () => list().filter(u => u.status !== 'stopped' && (u.roles || []).includes('admin')).length;
   // a user with documents, approvals, uploads, candidates or audit entries keeps the record → stop instead of delete
   const historyOf = u => { const n = []; const d = getDocs().filter(x => x.req === u.id || (x.hist || []).some(h => h.who === u.name)).length; if (d) n.push(`결재 문서 ${d}`); const b = getBatches().filter(x => x.by === u.id).length; if (b) n.push(`엑셀 묶음 ${b}`); const a = JSON.parse(dbmStore.get('dbm-audit', '[]')).filter(x => (x.whoId === u.id || x.who === u.name) && !/비밀번호|잠김|잠금|사용자 등록|계정|연락처/.test(x.act || '')).length; /* account events (login · password) are not business history */ if (a) n.push(`감사 기록 ${a}`); const c = getCands().filter(x => (x.loc || []).some(l => l.by === u.id)).length; if (c) n.push(`후보 ${c}`); return n; };
@@ -594,6 +597,9 @@ window.pageInit = function () {
     }
     if (!document.querySelectorAll('#pn-acct [data-role]:checked').length && !$('uf-viewonly').checked) P.roles = '역할을 하나 이상 고르거나 [조회만]을 고르세요';
     if (!document.querySelectorAll('#pn-acct [data-sys]:checked').length) P.systems = '담당 시스템을 하나 이상 고르세요';
+    { const rs = [...document.querySelectorAll('#pn-acct [data-role]:checked')].map(x => x.dataset.role), sysC = [...document.querySelectorAll('#pn-acct [data-sys]:checked')].map(x => x.dataset.sys), ar = [...document.querySelectorAll('#pn-acct [data-area]:checked')].map(x => x.dataset.area);   /* FB-7 */
+      if (ar.length && !rs.includes('biz')) P.areas = '할당 업무 영역은 업무 담당자 역할에만 둡니다';
+      else { const out = ar.filter(a => { const c = (getAllModels()[a] || {}).system || 'RQMS'; return !sysC.includes(c) && !sysC.includes('전체'); }); if (out.length) P.areas = `담당 시스템 밖 업무 영역은 할당할 수 없습니다 — ${out.map(a => (getAllModels()[a] || {}).name || a).join(', ')}`; } }
     if ($('uf-kind') && $('uf-kind').value !== 'in' && !v('until')) P.until = '외주 · 감리 계정은 사용 기한이 필요합니다';
     if ($('uf-scx') && $('uf-scx').checked && !v('scwhy').trim()) P.scwhy = '조회 범위 예외의 사유를 적으세요';
     if ($('uf-kind') && $('uf-kind').value !== 'in' && document.querySelector('#pn-acct [data-sys="전체"]:checked') && !acctNoteOk) { P.systems = '외주 · 감리에게 담당 ‘전체’를 주면 앞으로 등록되는 시스템도 포함됩니다 — 다시 [저장]을 누르면 그대로 저장합니다'; acctNoteOk = true; }
@@ -622,7 +628,10 @@ window.pageInit = function () {
       <div class="section-t">담당 시스템</div>
       <div class="flex" style="flex-wrap:wrap;gap:4px 14px" role="group" aria-label="담당 시스템" aria-describedby="ue-systems">${SYSOPT.map(([c, n]) => `<label class="flex caption"><input type="checkbox" data-sys="${esc(c)}" data-nodirty ${u ? ((u.systems || []).map(sysCodeOf).includes(c) ? 'checked' : '') : (c === curSys().code ? 'checked' : '')} ${ME.has('admin') && !(u && u.id === ME.id) ? '' : 'disabled'}> ${esc(n)}</label>`).join('')}</div>
       ${u && (u.systems || []).map(sysCodeOf).some(c => (SYSLIST.find(x => x.code === c) || {}).off) ? `<div class="caption muted">사용 중지한 시스템: ${esc(sysNames((u.systems || []).map(sysCodeOf).filter(c => (SYSLIST.find(x => x.code === c) || {}).off)))} — 담당은 그대로 남습니다</div>` : ''}
-      <div class="err" id="ue-systems"></div>`;
+      <div class="err" id="ue-systems"></div>
+      <div class="section-t">할당 업무 영역 <span class="caption muted">업무 담당자만 — 업무 검토 결재를 하는 영역(수정은 담당 시스템 안 모든 영역)</span></div>
+      <div class="flex" style="flex-wrap:wrap;gap:4px 14px" role="group" aria-label="할당 업무 영역" aria-describedby="ue-areas">${Object.entries(getAllModels()).filter(([, m]) => !m.off).map(([id, m]) => `<label class="flex caption"><input type="checkbox" data-area="${esc(id)}" data-nodirty ${u && (u.areas || []).includes(id) ? 'checked' : ''} ${ME.has('admin') && !(u && u.id === ME.id) ? '' : 'disabled'}> ${esc(((SYSLIST.find(x => x.code === (m.system || 'RQMS')) || {}).name || '') + ' › ' + m.name)}</label>`).join('')}</div>
+      <div class="err" id="ue-areas"></div>`;   /* FB-7: 업무 담당자 할당 영역 */
   }
   function draw() {
     drawList();
@@ -670,32 +679,33 @@ window.pageInit = function () {
       const v = id => $('uf-' + id).value.trim();
       let roles = [...document.querySelectorAll('#pn-acct [data-role]:checked')].map(c => c.dataset.role), systems = [...document.querySelectorAll('#pn-acct [data-sys]:checked')].map(c => c.dataset.sys);
       const kindV = $('uf-kind') ? $('uf-kind').value : 'in', acct = { kind: kindV === 'in' ? undefined : kindV, project: ($('uf-proj') || {}).value || undefined, until: ($('uf-until') || {}).value || undefined, viewScope: $('uf-scx') && $('uf-scx').checked ? (kindV === 'in' ? 'sys' : 'org') : undefined, viewWhy: $('uf-scx') && $('uf-scx').checked ? $('uf-scwhy').value.trim() : undefined };
-      const tgt = isNew ? null : USERS[selU], gate = gateHigh(tgt, roles, systems);
+      const areasSel = [...document.querySelectorAll('#pn-acct [data-area]:checked')].map(x => x.dataset.area), tgt = isNew ? null : USERS[selU], gate = gateHigh(tgt, roles, systems, areasSel);
       if (gate.req && !confirmersOf(isNew ? (($('uf-id') || {}).value || '').trim().toLowerCase() : selU).length) { $('uf-sum').innerHTML = '<div class="banner danger"><i data-ic=err></i><div class="caption"><b>확인할 기관 담당자가 없습니다</b> — DA · 기관 담당자 · Admin · 감리를 주려면 신청자(나)와 받는 사람이 아닌 기관 담당자가 확인한 뒤 적용됩니다. 기관 담당자가 아무도 없을 때만 Admin이 첫 1명을 바로 지정할 수 있습니다.</div></div>'; return; }
       const risky = riskyCombo(roles);
       if (!previewOk) { const html = previewHtml(tgt, roles, systems, gate, risky); if (html) { $('uf-sum').innerHTML = html; const no = $('pv-no'), yes = $('pv-yes'); no.onclick = () => { $('uf-sum').innerHTML = ''; }; yes.onclick = () => { const pw0 = $('pv-why'); if (pw0 && !pw0.value.trim()) { pw0.focus(); pw0.setAttribute('aria-invalid', 'true'); return; } riskyWhy = pw0 ? pw0.value.trim() : ''; previewOk = true; $('uf-save').click(); }; ($('pv-why') || yes).focus(); return; } }
       previewOk = false; roles = gate.roles; systems = gate.systems;
       if (isNew) {
         const id = v('id').toLowerCase(); const sso = getAuth().mode === 'sso'; const pw = sso ? null : tempPassword();
-        USERS[id] = { id, name: v('name'), company: v('company'), org: v('org'), phone: v('phone'), mail: v('mail').toLowerCase(), roles, systems, status: 'active', auth: sso ? 'sso' : 'local', pwHash: pw ? pwHash(id, pw) : null, pwAt: today2().slice(0, 10), pwTemp: !!pw, tempUntil: pw ? Date.now() + 24 * 3600 * 1000 : undefined, fails: 0, created: today2().slice(0, 10), last: '' };
+        USERS[id] = { id, name: v('name'), company: v('company'), org: v('org'), phone: v('phone'), mail: v('mail').toLowerCase(), roles, systems, areas: gate.areas || [], status: 'active', auth: sso ? 'sso' : 'local', pwHash: pw ? pwHash(id, pw) : null, pwAt: today2().slice(0, 10), pwTemp: !!pw, tempUntil: pw ? Date.now() + 24 * 3600 * 1000 : undefined, fails: 0, created: today2().slice(0, 10), last: '' };
         Object.assign(USERS[id], acct); saveUsers(); pushAudit({ act: '사용자 등록', target: `${v('name')} (${id})`, why: `${v('company')} · ${v('org')} · ${ACCT_KIND[kindV]}${acct.until ? ' · 기한 ' + acct.until : ''} · 역할 ${roles.map(r => ROLE_NAME[r]).join('·') || '조회만'} · 담당 ${systems.join(', ')}${riskyWhy ? ' · 겸임 사유: ' + riskyWhy : ''}` });
         if (gate.req) askHigh(USERS[id], gate, systems); if (gate.boot) { pushAudit({ act: '첫 기관 담당자 지정', target: `${v('name')} (${id})`, why: `기관 담당자가 0명이라 Admin이 바로 지정(N-01) · ${riskyWhy}` }); pushNotif({ to: Object.values(USERS).filter(x => (x.roles || []).includes('admin') && x.id !== ME.id).map(x => x.id).concat([id]), k: 'sys', t: '첫 기관 담당자 지정', m: `${v('name')} · ${riskyWhy}`, href: 'audit.html' }); }
         selU = id; mode = 'view'; draw(); toast(`${escS(v('name'))}(${escS(id)}) 계정을 만들었습니다 · 감사 로그에 기록`, 'success'); if (pw) showTemp(pw, null); return;
       }
-      const u = USERS[selU], self = u.id === ME.id, before = JSON.stringify([u.company, u.org, u.name, u.phone, u.mail, u.roles, u.systems]), beforeAcct = JSON.stringify([u.kind, u.project, u.until, u.viewScope]), sys0 = (u.systems || []).map(sysCodeOf).join(', ');
+      const u = USERS[selU], self = u.id === ME.id, before = JSON.stringify([u.company, u.org, u.name, u.phone, u.mail, u.roles, u.systems, u.areas || []]), beforeAcct = JSON.stringify([u.kind, u.project, u.until, u.viewScope]), sys0 = (u.systems || []).map(sysCodeOf).join(', ');
       if (!self && ME.has('admin') && u.roles.includes('admin') && !roles.includes('admin') && adminCount() <= 1) { toast('마지막 Admin의 Admin 역할은 뺄 수 없습니다 — 다른 사용자에게 먼저 주세요', 'danger'); return; }
       const prevRoles = u.roles.slice();
       Object.assign(u, { company: v('company'), org: v('org'), name: v('name'), phone: v('phone'), mail: v('mail').toLowerCase() });
       const prevSys = (u.systems || []).map(sysCodeOf);
-      if (!self && can('users')) { u.roles = roles; u.systems = systems.concat(prevSys.filter(c => (SYSLIST.find(x => x.code === c) || {}).off && !systems.includes(c))); Object.keys(acct).forEach(k => { if (acct[k] === undefined) delete u[k]; else u[k] = acct[k]; }); }   /* Y-08 */
-      if (prevSys.some(s => !u.systems.includes(s) && !u.systems.includes('전체'))) { revokeSessions(u); saveUsers(); }
+      const prevAreas = (u.areas || []).slice();
+      if (!self && can('users')) { u.areas = gate.areas || []; u.roles = roles; u.systems = systems.concat(prevSys.filter(c => (SYSLIST.find(x => x.code === c) || {}).off && !systems.includes(c))); Object.keys(acct).forEach(k => { if (acct[k] === undefined) delete u[k]; else u[k] = acct[k]; }); }   /* Y-08 */
+      if (prevSys.some(s => !u.systems.includes(s) && !u.systems.includes('전체')) || prevAreas.some(a => !(u.areas || []).includes(a))) { revokeSessions(u); saveUsers(); }   /* F7-03: 할당 영역을 줄이면 열린 세션 종료 */
       const acctChg = !self && JSON.stringify([acct.kind, acct.project, acct.until, acct.viewScope]) !== beforeAcct;
-      if (JSON.stringify([u.company, u.org, u.name, u.phone, u.mail, u.roles, u.systems]) === before && !acctChg && !gate.req) { toast('바뀐 내용이 없습니다', 'info'); return; }
+      if (JSON.stringify([u.company, u.org, u.name, u.phone, u.mail, u.roles, u.systems, u.areas || []]) === before && !acctChg && !gate.req) { toast('바뀐 내용이 없습니다', 'info'); return; }
       saveUsers(); const ov = JSON.parse(dbmStore.get('dbm-user-roles', '{}')); delete ov[u.id]; dbmStore.set('dbm-user-roles', JSON.stringify(ov));
       const roleChg = prevRoles.join() !== u.roles.join();
       if (roleChg && prevRoles.some(r => !u.roles.includes(r))) { revokeSessions(u); saveUsers(); }   // a role taken away ends that person's open sessions
       const sys1 = (u.systems || []).map(sysCodeOf).join(', ');
-      pushAudit({ act: roleChg ? '역할 변경' : sys0 !== sys1 ? '담당 시스템 변경' : acctChg ? '소속 · 기한 · 조회 범위 변경' : '사용자 정보 수정', target: `${u.name} (${u.id})`, why: [roleChg ? `역할 ${prevRoles.map(r => ROLE_NAME[r]).join('·') || '조회만'} → ${u.roles.map(r => ROLE_NAME[r]).join('·') || '조회만'}` : '', sys0 !== sys1 ? `담당 ${sys0 || '—'} → ${sys1 || '—'}` : '', acctChg ? `${ACCT_KIND[u.kind || 'in']}${u.until ? ' · 기한 ' + u.until : ''} · 조회 ${viewScopeOf(u) === 'org' ? '기관 전체' : '담당 시스템'}${u.viewWhy ? '(예외: ' + u.viewWhy + ')' : ''}` : '', riskyWhy ? '겸임 사유: ' + riskyWhy : ''].filter(Boolean).join(' · ') || '회사 · 부서 · 이름 · 연락처' });
+      pushAudit({ act: roleChg ? '역할 변경' : sys0 !== sys1 ? '담당 시스템 변경' : acctChg ? '소속 · 기한 · 조회 범위 변경' : '사용자 정보 수정', target: `${u.name} (${u.id})`, why: [roleChg ? `역할 ${prevRoles.map(r => ROLE_NAME[r]).join('·') || '조회만'} → ${u.roles.map(r => ROLE_NAME[r]).join('·') || '조회만'}` : '', sys0 !== sys1 ? `담당 ${sys0 || '—'} → ${sys1 || '—'}` : '', JSON.stringify(prevAreas) !== JSON.stringify(u.areas || []) ? `할당 업무 영역 ${prevAreas.join(', ') || '—'} → ${(u.areas || []).join(', ') || '—'}` : '', acctChg ? `${ACCT_KIND[u.kind || 'in']}${u.until ? ' · 기한 ' + u.until : ''} · 조회 ${viewScopeOf(u) === 'org' ? '기관 전체' : '담당 시스템'}${u.viewWhy ? '(예외: ' + u.viewWhy + ')' : ''}` : '', riskyWhy ? '겸임 사유: ' + riskyWhy : ''].filter(Boolean).join(' · ') || '회사 · 부서 · 이름 · 연락처' });
       if (gate.req) askHigh(u, gate, null); if (gate.boot) { pushAudit({ act: '첫 기관 담당자 지정', target: `${u.name} (${u.id})`, why: `기관 담당자가 0명이라 Admin이 바로 지정(N-01) · ${riskyWhy}` }); pushNotif({ to: [u.id], k: 'sys', t: '기관 담당자로 지정되었습니다', m: riskyWhy, href: 'approvals.html' }); } riskyWhy = ''; acctNoteOk = false;
       const rq0 = reqOf(u.id), sysMet = !!(rq0 && rq0.key && rq0.key.startsWith('sys:') && (u.systems || []).map(sysCodeOf).includes(sysCodeOf(rq0.key.slice(4))));
       if ((roleChg && !(rq0 && rq0.key && rq0.key.startsWith('sys:'))) || sysMet) { const rq = rq0; if (rq) { dbmStore.set('dbm-rolereq-' + u.id, 'null'); pushNotif({ to: [u.id], k: 'res', t: `역할 변경 요청 처리됨 — ${u.roles.map(r => ROLE_NAME[r]).join('·')}`, m: `${ME.name} · 요청: ${rq.role}`, href: 'mypage.html' }); } }
@@ -720,7 +730,7 @@ window.pageInit = function () {
   }
   // after account changes: any system whose model documents nobody could approve any more?
   function warnGaps() { const g = []; SYSLIST.forEach(s => { const area = Object.keys(getAllModels()).find(a => (getAllModels()[a].system || 'RQMS') === s.code); if (!area) return; const gaps = lineGaps({ type: 'model', area, req: '_none' }); if (gaps.length) g.push(`${escS(s.name)}: ${gaps.map(x => STEP_NAME[x]).join(' · ')}`); }); if (g.length) setTimeout(() => toast(`결재 담당자가 없는 시스템이 생겼습니다 — ${g.join(' / ')}. 모델 확정 결재가 멈춥니다. 담당 시스템을 지정하세요`, 'danger'), 400); }
-  const myQueueOf = u => getDocs().filter(d => ['da', 'final'].includes(d.step) && canUserAct(u, d, d.step) && !approversFor(d, d.step).some(x => x.id !== u.id));   /* SC-20: only what nobody else could take */
+  const myQueueOf = u => getDocs().filter(d => LIVE_STEPS.includes(d.step) && canUserAct(u, d, d.step) && !approversFor(d, d.step).some(x => x.id !== u.id));   /* SC-20: only what nobody else could take */
   function showTemp(pw, id) { $('pw-v').textContent = pw; $('pw-t').textContent = id ? `임시 비밀번호 · ${USERS[id].name}` : `임시 비밀번호 · ${USERS[selU].name}`; $('mo-pw').classList.add('open'); $('mo-pw')._opener = null; setTimeout(() => $('pw-copy').focus(), 0); }
   new MutationObserver(() => { if (!$('mo-pw').classList.contains('open')) { $('pw-v').textContent = ''; const b = $('ua-reset') || $('uf-save'); if (b) b.focus(); } }).observe($('mo-pw'), { attributes: true, attributeFilter: ['class'] });
   $('pw-copy').onclick = () => { const v = $('pw-v').textContent; (navigator.clipboard ? navigator.clipboard.writeText(v) : Promise.reject()).then(() => toast('임시 비밀번호를 복사했습니다', 'info'), () => toast('직접 선택해서 복사하세요', 'info')); };
@@ -756,7 +766,7 @@ window.pageInit = function () {
   function openPjEnd(pid) {
     const p = getProjects().find(x => x.id === pid); if (!p) return;
     const us0 = list().filter(u => u.project === pid && u.status !== 'stopped'), us = us0.filter(u => u.kind && u.id !== ME.id), inner = us0.filter(u => !u.kind || u.id === ME.id);
-    const ids = us.map(u => u.id), docs = getDocs().filter(d => ['da', 'final'].includes(d.step) && ids.includes(d.req));
+    const ids = us.map(u => u.id), docs = getDocs().filter(d => LIVE_STEPS.includes(d.step) && ids.includes(d.req));
     const areas = Object.entries(getAllModels()).filter(([, m]) => ids.includes(m.owner)), bats = getBatches().filter(b => ids.includes(b.by) && !/반영됨|취소/.test(b.status || ''));
     const heirs = list().filter(u => u.status !== 'stopped' && !expiredUser(u) && !u.pwTemp && !ids.includes(u.id) && (u.kind || 'in') === 'in' && (u.roles || []).includes('modeler') && p.systems.every(c => inScope(u, c)));   /* CI-13: the heir can edit the project's systems */
     $('pje-t').textContent = `사업 종료 — ${p.name}`;
@@ -770,11 +780,11 @@ window.pageInit = function () {
       const pick = [...document.querySelectorAll('[data-pje-u]:checked')].map(c => c.dataset.pjeU), to = ($('pje-to') || {}).value, why = $('pje-why').value.trim();
       if (!pick.length) { toast('중지할 계정을 고르세요', 'danger'); return; } if (!why) { $('pje-why').focus(); return; }
       const mode = 'hand'; reloadUsers();
-      const pd = getDocs().filter(d => ['da', 'final'].includes(d.step) && pick.includes(d.req)), pa = Object.values(getAllModels()).filter(m => pick.includes(m.owner)), pb = getBatches().filter(b => pick.includes(b.by) && !/반영됨|취소/.test(b.status || ''));
+      const pd = getDocs().filter(d => LIVE_STEPS.includes(d.step) && pick.includes(d.req)), pa = Object.values(getAllModels()).filter(m => pick.includes(m.owner)), pb = getBatches().filter(b => pick.includes(b.by) && !/반영됨|취소/.test(b.status || ''));
       if ((pd.length || pa.length || pb.length) && !to) { toast('인계할 일이 있습니다 — 인수자를 고르세요', 'danger'); return; }
       if (pick.some(id => (USERS[id].roles || []).includes('admin')) && adminCount() - pick.filter(id => (USERS[id].roles || []).includes('admin')).length < 1) { toast('마지막 Admin은 중지할 수 없습니다', 'danger'); return; }
       const clash = pd.filter(d => daIds(d).includes(to) || canUserAct(USERS[to], d, d.step)); if (clash.length) { toast(`인수자가 결재선에 있는 문서가 있습니다(${clash.map(d => d.id).join(', ')}) — 신청자가 되면 직무 분리가 깨집니다. 다른 인수자를 고르세요`, 'danger'); return; }   /* CI-14 */
-      const D = getDocs(); let nd = 0; D.forEach(d => { if (!['da', 'final'].includes(d.step) || !pick.includes(d.req)) return; nd++;
+      const D = getDocs(); let nd = 0; D.forEach(d => { if (!LIVE_STEPS.includes(d.step) || !pick.includes(d.req)) return; nd++;
         if (mode === 'hand') { addHist(d, { act: '인계', why: `${USERS[d.req].name} → ${USERS[to].name} (${why})` }); d.reqFrom = d.reqFrom || d.req; d.req = to; }
         else { addHist(d, { act: '대리 회수', why: `사업 종료 — ${why} (신청자 ${USERS[d.req].name})` }); d.step = 'withdrawn'; releaseDoc(d); } }); saveDocs(D);
       const all = getAllModels(); let na = 0; Object.values(all).forEach(m => { if (pick.includes(m.owner)) { m.owner = to; na++; } }); if (na) dbmStore.set('dbm-model', JSON.stringify(all));

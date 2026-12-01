@@ -406,9 +406,9 @@
                                           ]
                             },
                  "LG-R10":  {
-                                "phase":  "P5",
+                                "phase":  "P3",
                                 "tasks":  [
-                                              "P5:모델링 완성도(W2)"
+                                              "P3:개인정보 보호조치(R5)"
                                           ]
                             },
                  "OUT-R03":  {
@@ -1432,6 +1432,48 @@
                               "phase":  "P3",
                               "tasks":  [
                                             "P3:사전 엑셀 일괄"
+                                        ]
+                          },
+                 "S-25":  {
+                              "phase":  "P2",
+                              "tasks":  [
+                                            "T-P2-606"
+                                        ]
+                          },
+                 "BH-approvals-168":  {
+                              "phase":  "P2",
+                              "tasks":  [
+                                            "T-P2-605"
+                                        ]
+                          },
+                 "BH-approvals-169":  {
+                              "phase":  "P2",
+                              "tasks":  [
+                                            "T-P2-605"
+                                        ]
+                          },
+                 "BH-approvals-170":  {
+                              "phase":  "P2",
+                              "tasks":  [
+                                            "T-P2-605"
+                                        ]
+                          },
+                 "BH-approvals-171":  {
+                              "phase":  "P2",
+                              "tasks":  [
+                                            "T-P2-605"
+                                        ]
+                          },
+                 "BH-approvals-172":  {
+                              "phase":  "P2",
+                              "tasks":  [
+                                            "T-P2-605"
+                                        ]
+                          },
+                 "BH-settings-155":  {
+                              "phase":  "P2",
+                              "tasks":  [
+                                            "T-P2-605"
                                         ]
                           },
                  "S-24":  {

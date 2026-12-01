@@ -2238,6 +2238,56 @@
       "refs": ["W-5", "W-1"],
       "states": ["approvals.html"],
       "verify": "e2e"
+    },
+    {
+      "id": "BH-approvals-168",
+      "where": "결재선",
+      "trigger": "업무 담당자가 할당된 업무 영역(인사관리)의 모델 확정 문서",
+      "expected": "결재선 4칸: 신청 · DA 승인 · 업무 검토(업무 담당자) · 최종 승인. 목록 미니 스테퍼도 4칸(‘4단계 중 n단계’), 범례 ‘신청 → DA 승인 → (업무 검토) → 최종 승인’ (FB-7)",
+      "roles": "전체",
+      "refs": ["appr.biz", "S-25"],
+      "states": ["approvals.html?as=jung"],
+      "verify": "e2e"
+    },
+    {
+      "id": "BH-approvals-169",
+      "where": "승인 창",
+      "trigger": "DA가 업무 검토 단계가 있는 문서를 승인",
+      "expected": "창 문구 ‘승인하면 다음 단계 ‘업무 검토’(업무 담당자)로 넘어갑니다’ → 업무 검토로, 할당된 업무 담당자에게 알림 ‘업무 검토 차례’, 신청자에게 ‘DA 승인됨. 업무 검토 대기’. 할당자가 없으면 ‘업무 검토 담당자 없음 — 할당 필요’ 이력 + 멈춤 안내 (FB-7)",
+      "roles": "da",
+      "refs": ["appr.da", "appr.biz"],
+      "states": ["approvals.html?as=lee"],
+      "verify": "e2e"
+    },
+    {
+      "id": "BH-approvals-170",
+      "where": "대기함",
+      "trigger": "업무 담당자(정업무)가 결재함 열기",
+      "expected": "할당 영역(인사관리)의 업무 검토 차례 문서가 대기함에 ‘내 차례’로, [승인] → 최종 승인으로 넘어가고 기관 담당자에게 알림. 할당 밖 영역 문서는 처리 불가 (FB-7)",
+      "roles": "biz",
+      "refs": ["appr.biz"],
+      "states": ["approvals.html?as=jung"],
+      "verify": "e2e"
+    },
+    {
+      "id": "BH-approvals-171",
+      "where": "독립성",
+      "trigger": "업무 검토를 승인한 사람이 기관 담당자도 겸할 때 같은 문서의 최종 승인",
+      "expected": "처리 불가(신청자 · DA 승인자 · 업무 검토 승인자는 최종 승인할 수 없음) (FB-7)",
+      "roles": "biz · owner",
+      "refs": ["appr.final"],
+      "states": ["approvals.html"],
+      "verify": "unit"
+    },
+    {
+      "id": "BH-approvals-172",
+      "where": "통계",
+      "trigger": "결재 통계 열기",
+      "expected": "단계별 대기에 ‘업무 검토 대기’(업무 검토가 있는 문서가 있을 때), 대기 일수는 업무 검토 = DA 승인부터 · 최종 = 앞 단계 승인부터 (FB-7)",
+      "roles": "da · owner",
+      "refs": ["appr.biz"],
+      "states": ["approvals.html?as=lee"],
+      "verify": "e2e"
     }
   ]
 }

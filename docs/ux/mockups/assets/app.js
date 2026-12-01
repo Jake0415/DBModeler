@@ -30,6 +30,7 @@
     park: { id: 'park', name: '박설계', company: '(주)한빛정보', org: '정보화사업팀', phone: '010-3456-2202', mail: 'park@hanbit.co.kr', roles: ['modeler'], systems: ['요구사항관리', '통합ERP'], kind: 'out', project: 'PJ-01', until: '2026-12-31', viewScope: 'org', viewWhy: '요구사항관리 · 통합ERP 연계 설계 — 두 시스템 모두 담당' },
     lee: { id: 'lee', name: '이데이터', company: '한국데이터진흥원', org: '데이터정책팀', phone: '010-4567-3303', mail: 'lee@kda.go.kr', roles: ['da', 'admin'], systems: ['전체'] },
     hyun: { id: 'hyun', name: '이현업', company: '한국데이터진흥원', org: '기획조정실', phone: '010-5678-4404', mail: 'hyun@kda.go.kr', roles: ['owner'], systems: ['전체'] },
+    jung: { id: 'jung', name: '정업무', company: '한국데이터진흥원', org: '인사팀', phone: '010-7890-6606', mail: 'jung@kda.go.kr', roles: ['biz'], systems: ['통합ERP'], areas: ['e_hr'] },   /* FB-7: 업무 담당자 — 통합ERP 담당(수정 범위), 인사관리(e_hr) 할당(업무 검토 결재 범위) */
     choi: { id: 'choi', name: '최담당', company: '한국데이터진흥원', org: '재무회계팀', phone: '010-6789-5505', mail: 'choi@kda.go.kr', roles: ['owner', 'modeler'], systems: ['통합ERP'] }
   };
   /* accounts (14): the intranet runs its own ID/PW accounts; SSO is an option. Passwords are never kept as text —
@@ -37,8 +38,11 @@
   window.pwHash = (id, pw) => { let h = 2166136261; const s = String(id).toLowerCase() + ':' + pw + ':neodb-mock-salt'; for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619); return 'm1$' + (h >>> 0).toString(16); };
   const SEED_PW = 'Neodb!2026';   // mock only — every seeded account uses it; new accounts get the password the admin types
   Object.values(USERS).forEach(u => Object.assign(u, { status: 'active', auth: 'local', pwHash: pwHash(u.id, SEED_PW), pwAt: '2026-10-01', pwTemp: false, fails: 0, created: '2026-09-01', last: '' }));
-  const ROLE_NAME = { modeler: '모델러', da: 'DA', owner: '기관 담당자', admin: 'Admin', auditor: '감리' };   /* R-12: 감리 = 조회 전용 + 끝난 결재 · 감사 로그 · 산출물 */
-  window.HIGH_ROLES = ['da', 'owner', 'admin', 'auditor'];   /* R-03: giving these needs 기관 담당자 확인 */
+  const ROLE_NAME = { modeler: '모델러', biz: '업무 담당자', da: 'DA', owner: '기관 담당자', admin: 'Admin', auditor: '감리' };   /* FB-7 (사용자 2026-12-01): 업무 담당자 = 할당 업무 영역의 업무 검토 결재 + 담당 시스템 안 모든 업무 영역 모델 수정 · 사전 신청(모델러와 같게) */
+  window.LIVE_STEPS = ['da', 'biz', 'final'];   /* 결재 진행 중 단계 — FB-7로 업무 검토(biz) 단계가 생김 */
+  window.STEP_ROLE = { da: 'DA', biz: '업무 담당자', final: '기관 담당자' };   /* 단계 → 처리 역할 이름 */
+  const STEP_ROLE_ID = { da: 'da', biz: 'biz', final: 'owner' };   /* 단계 → 대리할 수 있는 같은 역할 */   /* R-12: 감리 = 조회 전용 + 끝난 결재 · 감사 로그 · 산출물 */
+  window.HIGH_ROLES = ['biz', 'da', 'owner', 'admin', 'auditor'];   /* FB-7: 업무 담당자도 결재 권한이라 부여 · 담당 넓히기에 기관 담당자 확인 */   /* R-03: giving these needs 기관 담당자 확인 */
   window.USERS = USERS; window.ROLE_NAME = ROLE_NAME;
   // roles changed in settings (SC-42) apply to everyone — the mock "server" copy of user roles
   try { const ov = JSON.parse(store.get('dbm-user-roles', 'null')); if (ov) Object.entries(ov).forEach(([id, r]) => { if (USERS[id]) USERS[id].roles = r; }); } catch (e) {}
@@ -69,17 +73,17 @@
      'org' = the whole agency (기관 사전 · 설정), 'own' = what the user made. Viewers (no role) only read. */
   const PERMS = [
     { id: 'model.view', g: '모델', n: '모델 · DDL · 산출물 보기', roles: ['*'], scope: 'view', note: '계정의 조회 범위대로 — 내부는 기관 전체, 외주 · 감리는 담당 시스템만 (R-11)' },
-    { id: 'model.edit', g: '모델', n: '모델 편집 · 표준 맞추기 · DDL 가져오기', roles: ['modeler'], scope: 'sys' },
+    { id: 'model.edit', g: '모델', n: '모델 편집 · 표준 맞추기 · DDL 가져오기', roles: ['modeler', 'biz'], scope: 'sys', note: '업무 담당자는 담당 시스템 안 모든 업무 영역(할당 밖 포함) — FB-7a' },
     { id: 'area.create', g: '모델', n: '업무 영역 만들기', roles: ['modeler', 'da', 'admin'], scope: 'sys', adminAll: true, note: 'DA는 주제 영역 체계를 먼저 잡는다 (R-19)' },
     { id: 'area.info', g: '모델', n: '업무 영역 이름 · 설명 · 담당 바꾸기', roles: ['modeler', 'admin'], scope: 'sys', adminAll: true, note: '결재 없이 감사 로그 (25)' },
     { id: 'area.manage', g: '모델', n: '업무 영역 옮기기 · 복제 · 사용 중지 · 삭제', roles: ['admin'], scope: 'org', note: '결재 중인 영역은 회수 뒤 (25)' },
     { id: 'model.submit', g: '모델', n: '모델 확정 신청', roles: ['modeler'], scope: 'sys', note: '회수는 신청한 사람만 — 사업 종료 인계 때는 인수자 · DA' },
     { id: 'out.export', g: '모델', n: 'DDL · ERD · 산출물 내려받기', roles: ['modeler', 'da', 'owner', 'auditor'], scope: 'view', note: '모델러는 담당 시스템 · 내려받을 때마다 감사 로그 · 개인정보 컬럼 목록은 DA · 기관 담당자 · 감리만, 사유 (R-14)' },
-    { id: 'dbcat.view', g: 'DB 카탈로그', n: 'DB 카탈로그 보기', roles: ['modeler', 'da', 'owner', 'admin', 'auditor'], scope: 'view', note: '계정의 조회 범위대로 · 구조 정보만 (사용자 승인 2026-12-01, 고객 피드백 FB-8)' },
+    { id: 'dbcat.view', g: 'DB 카탈로그', n: 'DB 카탈로그 보기', roles: ['modeler', 'biz', 'da', 'owner', 'admin', 'auditor'], scope: 'view', note: '계정의 조회 범위대로 · 구조 정보만 (사용자 승인 2026-12-01, 고객 피드백 FB-8)' },
     { id: 'dbcat.collect', g: 'DB 카탈로그', n: '추출 SQL 내려받기 · 카탈로그 파일 올리기 · 판 저장', roles: ['modeler', 'da', 'admin'], scope: 'sys', adminAll: true, note: 'DA · Admin · 그 시스템 담당 모델러 (CAT-4)' },
     { id: 'dbcat.source', g: 'DB 카탈로그', n: 'DB 카탈로그 수집 원천 관리', roles: ['admin'], scope: 'org', note: '접속 정보(C4)도 Admin만' },
     { id: 'dict.view', g: '표준 사전', n: '표준 사전 · 변경 내역 보기', roles: ['*'], scope: 'org' },
-    { id: 'dict.request', g: '표준 사전', n: '사전 신청 · 사전 엑셀 일괄 · 후보 등록', roles: ['modeler', 'da'], scope: 'org' },
+    { id: 'dict.request', g: '표준 사전', n: '사전 신청 · 사전 엑셀 일괄 · 후보 등록', roles: ['modeler', 'biz', 'da'], scope: 'org' },
     { id: 'cand.decide', g: '표준 사전', n: '후보 큐 판단', roles: ['da'], scope: 'org' },
     { id: 'dict.publish', g: '표준 사전', n: '사전 공표', roles: ['da'], scope: 'org' },
     { id: 'dict.purge', g: '표준 사전', n: '삭제 보관 항목 영구 삭제', roles: ['da'], scope: 'org', note: 'Admin은 표준 내용을 바꾸지 않는다 (R-04)' },
@@ -91,6 +95,7 @@
     { id: 'type.map', g: '표준 사전', n: '시스템별 데이터타입 매핑 수정', roles: ['da'], scope: 'sys', note: '담당 시스템만 · 시스템을 등록하면 기본 매핑이 자동으로 생긴다' },
     { id: 'type.request', g: '표준 사전', n: '타입 추가 요청', roles: ['modeler'], scope: 'sys', note: '등록은 DA' },
     { id: 'appr.da', g: '결재', n: '1단계(DA) 승인 · 반려', roles: ['da'], scope: 'sys', note: '사전 신청은 기관 전체, 모델 확정은 담당 시스템만' },
+    { id: 'appr.biz', g: '결재', n: '업무 검토 승인 · 반려', roles: ['biz'], scope: 'area', note: '할당된 업무 영역의 모델 확정 문서만 — 할당 밖 영역은 수정만, 승인 불가(FB-7a) · 신청자 · DA 승인자는 할 수 없음' },
     { id: 'appr.final', g: '결재', n: '최종 승인 · 반려', roles: ['owner'], scope: 'sys', note: '사전 신청은 기관 전체, 모델 확정은 담당 시스템만 · 신청자와 1단계 승인자는 최종 승인할 수 없다' },
     { id: 'appr.viewall', g: '결재', n: '끝난 결재 문서 보기', roles: ['da', 'owner', 'auditor'], scope: 'view', note: '결재 중 문서는 신청자 · 결재선만 · 감리는 조회 범위 안 · 나머지는 자기 신청 · 참조 문서만' },
     { id: 'admin.confirm', g: '결재', n: '관리 변경 확인 — 느슨해지는 결재 정책 · 높은 역할 부여', roles: ['owner'], scope: 'org', note: '신청자 · 역할을 받는 사람은 확인할 수 없다 · 7일 지나면 자동 취소 (R-01 · R-03)' },
@@ -111,7 +116,7 @@
   window.isoToday = () => { const t = window.MOCK_TODAY || new Date(); return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`; };
   window.expiredUser = u => !!(u && u.until && u.until < isoToday());
   window.daysLeft = u => u && u.until ? Math.round((new Date(u.until) - new Date(isoToday())) / 86400000) : null;
-  const APPR_PERMS = ['appr.da', 'appr.final', 'admin.confirm', 'cand.decide', 'dict.publish'];   // R-05: opened only after the person changed the temporary password
+  const APPR_PERMS = ['appr.da', 'appr.biz', 'appr.final', 'admin.confirm', 'cand.decide', 'dict.publish'];   // R-05: opened only after the person changed the temporary password
   { const me1 = USERS[ME.id], pgx = location.pathname; if (me1 && expiredUser(me1) && !/login\.html|error\.html/.test(pgx)) location.replace('login.html?expired=1'); }
   window.inScope = (u, sys) => { const s = u.systems || []; if (s.includes('전체')) return true; const c = sysCodeOf(sys);
     // WR3-02: a stored assignment that is a code of a permanently deleted system (dbm-sys-del) is never read again as a system NAME — a new system that happens to carry that name does not inherit the old assignee
@@ -125,6 +130,7 @@
     if (!roleOk) return false;
     if (p.scope === 'view') { if (pid === 'out.export' && ctx && !roles.some(r => ['da', 'owner', 'auditor'].includes(r))) return !!(ctx.system || ctx.area) && inScope(u, ctx.system ? sysCodeOf(ctx.system) : sysCodeOfArea(ctx.area));
       if (!ctx || viewScopeOf(u) === 'org' || (ctx.doc && ctx.doc.type === 'dict')) return true; const sk = ctx.system ? sysCodeOf(ctx.system) : ctx.area ? sysCodeOfArea(ctx.area) : ctx.doc ? ((ctx.doc.sysAt && ctx.doc.sysAt.code) || sysCodeOfArea(ctx.doc.area) || (ctx.doc.sys && sysCodeOf(ctx.doc.sys))) : null; return !!sk && inScope(u, sk); }   /* R-11: 사전 문서는 기관 전체 · 시스템을 모르면 막는다 */
+    if (p.scope === 'area') { if (!ctx) return true; if (ctx.doc && ctx.doc.type !== 'model') return false; const ar = ctx.area || (ctx.doc && ctx.doc.area); const sk = ar ? ((ctx.doc && ctx.doc.sysAt && ctx.doc.sysAt.code) || sysCodeOfArea(ar)) : null; return !!ar && (u.areas || []).includes(ar) && !!sk && inScope(u, sk); }   /* FB-7: 할당 업무 영역 · 담당 시스템 안(영역 이동 뒤 남은 할당 무효, F7-04) · 모델 문서만(F7-10) */
     if (p.scope !== 'sys' || !ctx) return true;
     if (p.adminAll && roles.includes('admin')) return true;
     const d = ctx.doc; if (d && d.type === 'dict') return true;   // dictionary requests are agency-wide
@@ -136,23 +142,31 @@
   const daApprover = d => { const h = (d.hist || []).filter(x => x.step === 'da' && /승인/.test(x.act || '') && !/취소|실패/.test(x.act || '')).slice(-1)[0]; return h ? (h.whoId || (Object.values(USERS).find(u => u.name === h.who) || {}).id) : null; };
   const daIds = d => { const h = (d.hist || []).filter(x => x.step === 'da' && /승인/.test(x.act || '') && !/취소|실패/.test(x.act || '')).slice(-1)[0]; return h ? [h.whoId || (Object.values(USERS).find(u => u.name === h.who) || {}).id, h.forId].filter(Boolean) : []; };   /* the DA step's actual approver and whom they stood in for */
   window.daIds = daIds;
-  const actSelf = (u, d, step) => { if (!u || !d) return false; if (step === 'da') return canUser(u, 'appr.da', { doc: d }) && (d.req !== u.id || getOrg().selfAppr !== false); if (step === 'final') return canUser(u, 'appr.final', { doc: d }) && d.req !== u.id && !daIds(d).includes(u.id); return false; };   /* R-06: 자기 승인 비허용이면 자기 신청은 내 차례가 아니다 */
+  const bizIds = d => { const h = (d.hist || []).filter(x => x.step === 'biz' && /승인/.test(x.act || '') && !/취소|실패/.test(x.act || '')).slice(-1)[0]; return h ? [h.whoId || (Object.values(USERS).find(u => u.name === h.who) || {}).id, h.forId].filter(Boolean) : []; };   /* FB-7: 업무 검토 실제 승인자(대리면 원 담당자도) */
+  window.bizIds = bizIds;
+  const actSelf = (u, d, step) => { if (!u || !d) return false; if (step === 'da') return canUser(u, 'appr.da', { doc: d }) && (d.req !== u.id || getOrg().selfAppr !== false); if (step === 'biz') return canUser(u, 'appr.biz', { doc: d }) && d.req !== u.id && !daIds(d).includes(u.id); if (step === 'final') return canUser(u, 'appr.final', { doc: d }) && d.req !== u.id && !daIds(d).includes(u.id) && !bizIds(d).includes(u.id); return false; };   /* R-06: 자기 승인 비허용이면 자기 신청은 내 차례가 아니다 */
   // R-08: 결재 위임 — someone away names a stand-in for a period; checked at run time, no re-delegation, the stand-in never approves their own request
   window.delegActive = x => !!(x && x.deleg && x.deleg.to && x.deleg.from <= isoToday() && isoToday() <= x.deleg.until && x.status !== 'stopped' && !expiredUser(x));
   window.delegFor = u => Object.values(USERS).filter(x => x.id !== u.id && delegActive(x) && x.deleg.to === u.id);
   window.canUserAct = (u, d, step) => { if (!u || !d || u.status === 'stopped' || expiredUser(u)) return false; if (actSelf(u, d, step)) return true;
-    if (u.pwTemp || !(u.roles || []).includes(step === 'da' ? 'da' : 'owner')) return false;   // R-08: the stand-in has the same role
-    return delegFor(u).some(x => actSelf(x, d, step) && d.req !== u.id && (step !== 'final' || !daIds(d).includes(u.id))); };
+    if (u.pwTemp || !(u.roles || []).includes(STEP_ROLE_ID[step])) return false;   // R-08: the stand-in has the same role
+    if (step === 'biz' && !canUser(u, 'appr.biz', { doc: d })) return false;   /* F7-02: 업무 검토는 대리인도 그 영역 할당이 있어야 */
+    return delegFor(u).some(x => actSelf(x, d, step) && d.req !== u.id && (step === 'da' || !daIds(d).includes(u.id)) && (step !== 'final' || !bizIds(d).includes(u.id))); };
   window.actingFor = (u, d, step) => actSelf(u, d, step) ? null : (canUserAct(u, d, step) ? delegFor(u).find(x => actSelf(x, d, step)) || null : null);
-  window.delegCandidates = me => Object.values(USERS).filter(u => u.id !== me.id && u.status !== 'stopped' && !expiredUser(u) && !u.pwTemp && (u.kind || 'in') === 'in' && (me.roles || []).filter(r => ['da', 'owner'].includes(r)).some(r => (u.roles || []).includes(r)));
-  window.canActOn = d => !!d && ['da', 'final'].includes(d.step) && canUserAct(USERS[ME.id] || ME, d, d.step);
+  window.delegCandidates = me => Object.values(USERS).filter(u => u.id !== me.id && u.status !== 'stopped' && !expiredUser(u) && !u.pwTemp && (u.kind || 'in') === 'in' && (me.roles || []).filter(r => ['da', 'biz', 'owner'].includes(r)).some(r => (u.roles || []).includes(r)));
+  window.canActOn = d => !!d && LIVE_STEPS.includes(d.step) && canUserAct(USERS[ME.id] || ME, d, d.step);
+  /* FB-7: 결재선 다음 단계 · 지난 단계 — 단계가 셋(DA → 업무 검토 → 최종)이 될 수 있다 */
+  window.nextStep = d => { const L = d.line || ['da', 'final'], i = L.indexOf(d.step); return i >= 0 && i < L.length - 1 ? L[i + 1] : 'done'; };
+  window.stepPassed = (d, s) => { const O = ['da', 'biz', 'final', 'done'], a = O.indexOf(d.step), b = O.indexOf(s); return a >= 0 && b >= 0 && a > b; };
   // who can take a step (active accounts only) — also the notification list
   window.approversFor = (d, step) => Object.values(USERS).filter(u => u.status !== 'stopped' && canUserAct(u, d, step));
   // steps of the line nobody could take (checked before submitting and after account changes)
   window.lineGaps = d => { const line = d.line || lineFor(d.type, d.area), d0 = Object.assign({ hist: [] }, d); const das = approversFor(d0, 'da'); if (!das.length) return line.slice();
     const needFinal = c => line.includes('final') || c.id === d.req;   // 자기 승인 adds a final step
-    const ok = das.some(c => !needFinal(c) || approversFor(Object.assign({}, d0, { line: ['da', 'final'], hist: [{ step: 'da', act: 'DA 승인', whoId: c.id }] }), 'final').some(f => f.id !== d.req && f.id !== c.id));
-    return ok ? [] : ['final']; };   /* R-06: a working DA → final pair, not just a head count per step */
+    const bizOf = c => line.includes('biz') ? approversFor(Object.assign({}, d0, { step: 'biz', hist: [{ step: 'da', act: 'DA 승인', whoId: c.id }] }), 'biz').filter(b => b.id !== d.req && b.id !== c.id) : [null];   /* F7-07: 세 단계를 서로 다른 사람이 끝까지 */
+    const finOK = (c, b) => approversFor(Object.assign({}, d0, { line: line.includes('final') ? line : line.concat(['final']), hist: [{ step: 'da', act: 'DA 승인', whoId: c.id }].concat(b ? [{ step: 'biz', act: '업무 검토 승인', whoId: b.id }] : []) }), 'final').some(f => f.id !== d.req && f.id !== c.id && (!b || f.id !== b.id));
+    const ok = das.some(c => bizOf(c).some(b => !needFinal(c) || finOK(c, b)));
+    if (ok) return []; return line.includes('biz') && !das.some(c => bizOf(c).length) ? ['biz'] : ['final']; };   /* R-06: a working DA → final pair, not just a head count per step */
   window.roleBadges = u => u.roles.map(r => `<span class="badge">${ROLE_NAME[r]}</span>`).join(' ');
 
   /* ================= v5 shared state layer =================
@@ -186,15 +200,15 @@
   window.getDocs = () => fixDocs(J('dbm-docs', clone(DOCS0)));
   window.saveDocs = d => { S('dbm-docs', d); if (window.refreshTop) window.refreshTop(); };
   window.myQueue = (docs) => docs.filter(d => canActOn(d));
-  window.STEP_NAME = { da: 'DA 승인', final: '최종 승인', done: '완료', withdrawn: '회수됨', rejected: '반려됨' };
+  window.STEP_NAME = { da: 'DA 승인', biz: '업무 검토', final: '최종 승인', done: '완료', withdrawn: '회수됨', rejected: '반려됨' };
   window.nextDocId = docs => 'REQ-2026-' + String(Math.max(...docs.map(d => +d.id.slice(-4))) + 1).padStart(4, '0');
   /* createDoc: requester = current user, fresh ID; same `key` while still in progress returns the existing doc (idempotent submit) */
   window.createDoc = o => {
     const docs = getDocs();
-    if (o.key) { const ex = docs.find(d => d.key === o.key && ['da', 'final'].includes(d.step)); if (ex) return { doc: ex, dup: true }; }
+    if (o.key) { const ex = docs.find(d => d.key === o.key && LIVE_STEPS.includes(d.step)); if (ex) return { doc: ex, dup: true }; }
     // MD-10: an item already in an open request cannot be requested again (checked at write time, not only on screen)
     if (o.items) {
-      const dict = getDict(), live = id => docs.some(x => x.id === id && ['da', 'final'].includes(x.step));
+      const dict = getDict(), live = id => docs.some(x => x.id === id && LIVE_STEPS.includes(x.step));
       const busy = o.items.map(it => it.id && dict.find(x => x.id === it.id)).filter(d => d && d.pending && live(d.pending));
       const openNames = openItems().filter(x => opOf(x.it) === '추가');
       const nameBusy = o.items.filter(it => opOf(it) === '추가').map(it => openNames.find(x => x.it.name === it.name)).filter(Boolean);
@@ -593,6 +607,7 @@
   window.moveAreaToSystem = (id, code) => {
     if (areaActWhy(id, 'move')) return false;
     const all = getAllModels(), m = all[id], from = m.system || 'RQMS', u = areaUse(id); if (u.confirmed || u.docs || areaNameTaken(m.name, code, id)) return false;
+    { let ch = 0; Object.values(USERS).forEach(x => { if (Array.isArray(x.areas) && x.areas.includes(id)) { x.areas = x.areas.filter(a => a !== id); ch++; } }); if (ch) { saveUsers(); pushAudit({ act: '업무 담당자 할당 정리', target: m.name, why: `영역을 다른 시스템으로 옮겨 할당 ${ch}건을 지움(FB-7, F7-04)` }); } }
     const st = modelOf(id, m.ver), n = convertStructure(st, from, code);
     const copies = Object.fromEntries(Object.entries(all).filter(([, x]) => (x.system || 'RQMS') === code && x.copiedFrom && !x.off).map(([k, x]) => [x.copiedFrom, k])); let relinked = 0;
     (st.E || []).forEach(e => { if (e.ref && copies[e.refArea]) { e.refArea = copies[e.refArea]; e.refName = (all[e.refArea] || {}).name || e.refName; e.refVer = 0; e.refWait = 1; relinked++; } });   /* Y-03: the copy has no confirmed version yet */
@@ -638,7 +653,7 @@
   window.modelLock = area => {
     const m = getModel(area);
     const d = getDocs().filter(x => x.type === 'model' && x.area === area && x.ver === m.ver).sort((a, b) => b.id.localeCompare(a.id))[0];
-    if (d && ['da', 'final'].includes(d.step)) return { state: 'review', doc: d, model: m };
+    if (d && LIVE_STEPS.includes(d.step)) return { state: 'review', doc: d, model: m };
     if (d && d.step === 'done') return { state: 'confirmed', doc: d, model: m };
     return { state: 'edit', doc: d || null, model: m };
   };
@@ -1183,7 +1198,7 @@
     return out; };
   const kindOf = it => it.k && it.k !== 'chg' ? it.k : null;
   /* items currently in an open (DA/final) document — used for duplicate checks before a doc exists in the dictionary */
-  window.openItems = (exceptDoc) => getDocs().filter(d => d.type === 'dict' && ['da', 'final'].includes(d.step) && d.id !== exceptDoc).flatMap(d => (d.items || []).filter(it => !it.rej).map(it => ({ doc: d.id, it })));   // an item the approver rejected (DX-12) went back to the basket and no longer blocks a new request
+  window.openItems = (exceptDoc) => getDocs().filter(d => d.type === 'dict' && LIVE_STEPS.includes(d.step) && d.id !== exceptDoc).flatMap(d => (d.items || []).filter(it => !it.rej).map(it => ({ doc: d.id, it })));   // an item the approver rejected (DX-12) went back to the basket and no longer blocks a new request
   /* checkDictDoc: the same judgement for the approval screen's check tab, the final-approval re-check, and submit */
   window.checkDictDoc = doc => {
     const dict = getDict(), out = [];
@@ -1232,7 +1247,7 @@
         if (!d) res.problems.push(`대상 항목 ${it.id}가 사전에 없음`);
         else {
           if (d.src === '공통' && doc.kind !== 'common') res.problems.push('공통 표준은 기관에서 바꿀 수 없음(공통표준 새 판은 공통표준 관리에서 신청)');
-          if (d.pending && d.pending !== doc.id && getDocs().some(x => x.id === d.pending && ['da', 'final'].includes(x.step))) res.problems.push(`${d.pending}에서 같은 항목을 신청 중`);
+          if (d.pending && d.pending !== doc.id && getDocs().some(x => x.id === d.pending && LIVE_STEPS.includes(x.step))) res.problems.push(`${d.pending}에서 같은 항목을 신청 중`);
           if (op === '변경' && !Object.keys(it.chg || {}).length && !Object.keys(it.set || {}).length) res.problems.push('바뀌는 칸이 없음');
           if (op === '미사용' && d.st === '미사용') res.problems.push('이미 미사용');
           if (op === '삭제') { const u = usageOf(d).n; if (u > 0) res.problems.push(`모델 ${u}곳에서 쓰는 중 — 삭제할 수 없음(미사용을 쓰세요)`); }
@@ -1339,7 +1354,7 @@
     const docs = getDocs(); const d = (b.docs || []).map(id => docs.find(x => x.id === id)).filter(Boolean).slice(-1)[0];
     if (d && ['rejected', 'withdrawn'].includes(d.step)) return '보완';
     if (d && d.step === 'done') return '반영됨';
-    if (d && ['da', 'final'].includes(d.step)) return '신청됨';
+    if (d && LIVE_STEPS.includes(d.step)) return '신청됨';
     return b.status;
   };
   window.batchStateLabel = s => s === '보완' ? '반려·회수 — 보완 필요' : s;
@@ -1347,13 +1362,16 @@
   window.batchHoldLeft = b => { const c = b.counts || {}; const n = (c.waitDiff || 0) + (c.pre || 0); return n && !b.holdNext && !['임시 저장', '취소'].includes(batchState(b)) ? n : 0; };
   window.batchHoldBadge = b => { const n = batchHoldLeft(b); return n ? ` <span class="badge b-warning" title="앞선 신청이 끝나면 업로드 이력에서 [보류 행 다시 검증]으로 이어서 신청">보류 ${n} 남음</span>` : ''; };
   /* one classification for "my requests" everywhere (user menu, mypage, approvals): live · fix (rejected/withdrawn) · done */
-  window.docGroup = d => ['da', 'final'].includes(d.step) ? 'live' : ['rejected', 'withdrawn'].includes(d.step) ? 'fix' : 'done';
+  window.docGroup = d => LIVE_STEPS.includes(d.step) ? 'live' : ['rejected', 'withdrawn'].includes(d.step) ? 'fix' : 'done';
   window.DOC_GROUP_NAME = { live: '진행 중', fix: '보완 필요', done: '완료' };
 
   /* ---- organisation settings (SC-40/41): approval line — the final (기관 담당자) step is a setting, snapshotted into each document ---- */
   window.getOrg = () => J('dbm-org', { finalDict: true, finalModel: { rq: true, risk: true }, mail: '결재 요청은 지금 차례인 결재자에게, 결과는 신청자에게 앱 알림 · 메일은 결재선 담당자에게만' });
   window.saveOrg = o => S('dbm-org', o);
-  window.lineFor = (type, area) => { const o = getOrg(); const fin = type === 'model' ? (o.finalModel[area] !== false) : o.finalDict; return fin ? ['da', 'final'] : ['da']; };
+  window.lineFor = (type, area) => { const o = getOrg(); const fin = type === 'model' ? (o.finalModel[area] !== false) : o.finalDict;
+    const biz = type === 'model' && !!area && Object.values(USERS).some(u => u.status !== 'stopped' && !expiredUser(u) && !u.pwTemp && canUser(u, 'appr.biz', { area }));   /* FB-7: 그 업무 영역에 지금 결재할 수 있는 업무 담당자가 있으면 업무 검토 단계(임시 비밀번호 · 담당 시스템 밖은 빼고 — F7-08 · F7-04) */
+    return ['da'].concat(biz ? ['biz'] : [], fin ? ['final'] : []); };
+  window.hasBiz = d => (d.line || []).includes('biz');
   window.hasFinal = d => (d.line || ['da', 'final']).includes('final');
 
   /* ---- audit events: one append-only source written by actions (settings, publish, purge, role change); audit screen merges it with document history ---- */
@@ -1373,7 +1391,7 @@
     pushAudit({ act: '관리 변경 확인 요청', target: r.title, why: r.why }); const to = confirmersFor(r).map(u => u.id); if (to.length) pushNotif({ to, k: 'appr', t: `${id} 확인 요청 — ${r.title}`, m: `${ME.name} · ${r.why}`, href: `approvals.html?box=confirm&ar=${id}` }); return r; };
   // re-checked just before it applies: the value it starts from must still be the current one (Codex R-01)
   window.arStale = r => { reloadUsers(); if (r.kind === 'policy') { const o = getOrg(); return Object.keys(r.after).some(k => k === 'finalModel' ? Object.keys(r.after.finalModel).filter(a => r.after.finalModel[a] === false).some(a => (o.finalModel || {})[a] === false) : k === 'selfAppr' ? (o.selfAppr !== false) !== (r.before.selfAppr !== false) : JSON.stringify(o[k]) !== JSON.stringify(r.before[k])); }
-    const u = USERS[r.target], N = L => JSON.stringify((L || []).map(x => sysCodeOf(x)).sort()); return !u || u.status === 'stopped' || expiredUser(u) || JSON.stringify((u.roles || []).slice().sort()) !== JSON.stringify((r.before.roles || []).slice().sort()) || N(u.systems) !== N(r.before.systems); };
+    const u = USERS[r.target], N = L => JSON.stringify((L || []).map(x => sysCodeOf(x)).sort()); return !u || u.status === 'stopped' || expiredUser(u) || JSON.stringify((u.roles || []).slice().sort()) !== JSON.stringify((r.before.roles || []).slice().sort()) || N(u.systems) !== N(r.before.systems) || (r.before.areas !== undefined && JSON.stringify((u.areas || []).slice().sort()) !== JSON.stringify((r.before.areas || []).slice().sort())); };   /* F7-N01: 할당 업무 영역도 신청 때와 같아야 적용 */
   window.askConfirm = (title, body, okLabel, danger) => new Promise(res => { const back = document.activeElement; const ov = document.createElement('div'); ov.className = 'overlay open'; ov.setAttribute('role', 'dialog'); ov.setAttribute('aria-modal', 'true'); ov.setAttribute('aria-labelledby', 'ac-t');
     ov.innerHTML = `<div class="modal"><div class="m-head"><h3 id="ac-t">${title}</h3></div><div class="m-body"><p class="u-mt-0">${body}</p></div><div class="m-foot"><button class="btn" id="ac-no">취소</button><span class="grow"></span><button class="btn ${danger ? 'danger' : 'primary'}" id="ac-ok">${okLabel}</button></div></div>`;
     document.body.appendChild(ov); const done = v => { ov.remove(); res(v); if (back && back.isConnected) back.focus(); }; ov.querySelector('#ac-no').onclick = () => done(false); ov.querySelector('#ac-ok').onclick = () => done(true); ov.addEventListener('keydown', e => { if (e.key === 'Escape') done(false); }); setTimeout(() => ov.querySelector('#ac-ok').focus(), 0); });   /* PC-10 · UX-28 */
@@ -1384,7 +1402,7 @@
     ov.querySelector('#ar-q-ok').onclick = () => { const v = inp.value.trim(); if (!v) { ov.querySelector('#ar-q-e').textContent = label + '을(를) 적어 주세요'; inp.setAttribute('aria-invalid', 'true'); inp.focus(); return; } done(v); }; });
   window.reloadUsers = () => { try { const db = JSON.parse(store.get('dbm-users', 'null')); if (db && typeof db === 'object') { Object.keys(USERS).forEach(k => { if (!db[k]) delete USERS[k]; });   // WR3-04: 다른 탭에서 지운 계정은 이 탭에서도 지운다 — 다음 saveUsers가 되살리지 않게(페이지를 열 때와 같은 규칙)
       Object.entries(db).forEach(([k, u]) => { USERS[k] = Object.assign(USERS[k] || {}, u); }); } } catch (e) {} };
-  window.applyAdminReq = r => { if (r.kind === 'policy') { const o = getOrg(); Object.entries(r.after).forEach(([k, v]) => { if (k === 'finalModel') { o.finalModel = Object.assign({}, o.finalModel); Object.keys(v).filter(a => v[a] === false).forEach(a => { o.finalModel[a] = false; }); } else o[k] = v; }); saveOrg(o); return; } reloadUsers(); const u = USERS[r.target]; if (!u) return; u.roles = r.after.roles.slice(); if (r.after.systems) u.systems = r.after.systems.slice(); saveUsers(); };
+  window.applyAdminReq = r => { if (r.kind === 'policy') { const o = getOrg(); Object.entries(r.after).forEach(([k, v]) => { if (k === 'finalModel') { o.finalModel = Object.assign({}, o.finalModel); Object.keys(v).filter(a => v[a] === false).forEach(a => { o.finalModel[a] = false; }); } else o[k] = v; }); saveOrg(o); return; } reloadUsers(); const u = USERS[r.target]; if (!u) return; u.roles = r.after.roles.slice(); if (r.after.systems) u.systems = r.after.systems.slice(); if (r.after.areas) u.areas = r.after.areas.slice(); saveUsers(); };
 
   /* ---- N-03: 사업 — the unit outside accounts belong to (기간 · 대상 시스템 · 용역사); 사업 종료 stops them together after a hand-over ---- */
   const PROJ0 = [
@@ -1565,7 +1583,7 @@
     if (c.closed) return c.closed;   // 반려 · 기존 표준어 안내 (DA decision on the candidate itself)
     const d = c.doc && getDocs().find(x => x.id === c.doc);
     if (!d) return '대기';
-    if (['da', 'final'].includes(d.step)) return '신청 전환';
+    if (LIVE_STEPS.includes(d.step)) return '신청 전환';
     if (d.step === 'done') return '등록 완료';
     return '대기';   // conversion rejected/withdrawn → open again
   };
@@ -1580,8 +1598,8 @@
     return c;
   };
   /* one visibility rule for lists, deep links and file actions */
-  window.inReview = d => !!d && ['da', 'final'].includes(d.step);
-  window.onLine = (u, d) => !!u && u.status !== 'stopped' && (canUserAct(u, d, d.step) || canUser(u, 'appr.da', { doc: d }) || ((d.line || ['da', 'final']).includes('final') && canUser(u, 'appr.final', { doc: d })) || (d.hist || []).some(h => h.whoId === u.id));
+  window.inReview = d => !!d && LIVE_STEPS.includes(d.step);
+  window.onLine = (u, d) => !!u && u.status !== 'stopped' && (canUserAct(u, d, d.step) || canUser(u, 'appr.da', { doc: d }) || ((d.line || ['da', 'final']).includes('final') && canUser(u, 'appr.final', { doc: d })) || ((d.line || []).includes('biz') && canUser(u, 'appr.biz', { doc: d })) || (d.hist || []).some(h => h.whoId === u.id));
   window.canUserSeeDoc = (u, d) => !!d && !!u && (d.req === u.id || (inReview(d) ? onLine(u, d) : (canUser(u, 'appr.viewall', { doc: d }) || (d.cc || []).includes(u.id) || onLine(u, d))));
   window.canSeeDoc = d => canUserSeeDoc(USERS[ME.id] || ME, d);
   // 최종 점검 FC-09: a model document's submitted copy (제출 사본) — an approved one follows the model view scope; one in review · rejected · withdrawn follows the document rule (canSeeDoc). Read it only after this says yes (모델 · DDL · 산출물 같은 판정)
@@ -1914,7 +1932,7 @@
     const docs = getDocs().filter(d => d.type === 'model' && d.area === v.area && d.ver === +v.ver);
     if (docs.some(d => d.step === 'done') || (m.base || 0) >= +v.ver) return ['expired', '만료 — 버전 확정', 'confirmed'];
     if (Date.now() - (+v.at || 0) > RECOVER_DAYS * 864e5) return ['expired', '만료 — 30일 지남', 'age'];
-    const L = modelLock(v.area); if (docs.some(d => ['da', 'final'].includes(d.step)) || m.ver !== +v.ver || L.state !== 'edit') return ['locked', '결재 중 · 잠김 — 비교만(새 버전에서 비교)', ''];
+    const L = modelLock(v.area); if (docs.some(d => LIVE_STEPS.includes(d.step)) || m.ver !== +v.ver || L.state !== 'edit') return ['locked', '결재 중 · 잠김 — 비교만(새 버전에서 비교)', ''];
     const saved = getModelData(v.area, +v.ver); if (saved && (saved.rev || 0) !== (+v.baseRev || 0)) return ['changed', '서버본 바뀜 — 비교 먼저', ''];
     return ['ok', '적용 가능', '']; };
   window.recoveryState = v => recState(v);
@@ -2551,9 +2569,9 @@
   const toDay = s => { if (!s) return null; let m = /(\d{4})-(\d{2})-(\d{2})/.exec(s); if (m) return new Date(+m[1], m[2] - 1, +m[3]); m = /(\d{1,2})\/(\d{1,2})/.exec(s); return m ? new Date(2026, m[1] - 1, +m[2]) : null; };
   window.toDay = toDay;
   /* days in the current step: DA waits from submission, final waits from the DA approval — failed re-checks do not restart the clock */
-  window.docAge = d => { let from = d.date; if (d.step === 'final') { const a = (d.hist || []).filter(x => x.step === 'da' && /승인/.test(x.act || '') && !/실패|취소/.test(x.act || '')).pop(); if (a) from = a.at; }
+  window.docAge = d => { let from = d.date; const prev = d.step === 'biz' ? 'da' : d.step === 'final' ? (hasBiz(d) ? 'biz' : 'da') : null; if (prev) { const a = (d.hist || []).filter(x => x.step === prev && /승인/.test(x.act || '') && !/실패|취소/.test(x.act || '')).pop(); if (a) from = a.at; }   /* FB-7: 업무 검토는 DA 승인부터, 최종은 앞 단계 승인부터 */
     const t = toDay(from) || MOCK_TODAY; return Math.max(0, Math.round((MOCK_TODAY - t) / 864e5)); };
-  window.docLate = d => ['da', 'final'].includes(d.step) && docAge(d) >= ((getOrg && getOrg().sla) || 3);
+  window.docLate = d => LIVE_STEPS.includes(d.step) && docAge(d) >= ((getOrg && getOrg().sla) || 3);
   /* document state as a tag: in progress = outline (accent when it is my turn), late = error, rejected = error, done = ok, withdrawn = faint */
   window.docTag = d => { const mineTurn = canActOn(d);
     if (d.step === 'rejected') return tag('err', STEP_NAME[d.step]);
@@ -2568,13 +2586,14 @@
     const h = d.hist || [], rj = h.filter(x => /반려/.test(x.act || '') && !/취소/.test(x.act || '')).pop();
     const okS = s => h.some(x => x.step === s && /승인/.test(x.act || '') && !/실패|취소|생략/.test(x.act || ''));
     const noLine = !hasFinal(d), skipped = !noLine && h.some(x => x.step === 'final' && /생략/.test(x.act || ''));
-    const doneS = s => okS(s) || (s === 'da' && ['final', 'done'].includes(d.step)) || (s === 'final' && d.step === 'done');
-    const rejAt = d.step === 'rejected' ? (rj && rj.step) || (doneS('da') ? 'final' : 'da') : null;
-    const haltAt = d.step === 'withdrawn' ? (doneS('da') && !noLine && !skipped ? 'final' : 'da') : null;
+    const doneS = s => okS(s) || stepPassed(d, s);
+    const firstOpen = () => ['da'].concat(hasBiz(d) ? ['biz'] : [], noLine || skipped ? [] : ['final']).find(s => !okS(s)) || 'da';   /* FB-7: 반려 · 회수가 멈춘 단계 = 아직 승인 안 된 첫 단계 */
+    const rejAt = d.step === 'rejected' ? (rj && rj.step) || firstOpen() : null;
+    const haltAt = d.step === 'withdrawn' ? firstOpen() : null;
     const st = s => { if (s === 'final' && noLine) return 'none'; if (s === 'final' && skipped) return 'skip';
       if (rejAt === s) return 'rej'; if (haltAt === s) return 'halt'; if (d.step === s) return 'cur'; if (doneS(s)) return 'done';
       return rejAt || haltAt ? 'skip' : 'wait'; };
-    const S3 = [['신청', 'done'], ['DA 승인', st('da')], ['최종 승인', st('final')]], total = noLine ? 2 : 3;
+    const S3 = [['신청', 'done'], ['DA 승인', st('da')]].concat(hasBiz(d) ? [['업무 검토', st('biz')]] : [], [['최종 승인', st('final')]]), total = S3.length - (noLine ? 1 : 0);
     const at = S3.findIndex(x => ['cur', 'rej', 'halt'].includes(x[1]));
     const sr = at >= 0 ? `${total}단계 중 ${at + 1}단계, ` : d.step === 'done' ? `${total}단계 모두 완료, ` : '';
     return `<span class="mstep" aria-hidden="true">${S3.map((x, i) => `${i ? `<i class="ms-ln${S3[i - 1][1] === 'done' && ['done', 'cur', 'rej', 'halt'].includes(x[1]) ? ' done' : ''}${x[1] === 'none' ? ' none' : ''}"></i>` : ''}<i class="ms-dot ${x[1]}"></i>`).join('')}</span><span class="sr-only">${sr}</span>${skipped && d.step === 'done' ? tag('ok', '완료 · 최종 승인 생략') : docTag(d)}`;
@@ -2639,9 +2658,9 @@
     'approvals.html': { n: '결재함', d: '표준 사전 신청 · 모델 확정 같은 결재 문서를 처리하고, 내가 올린 신청이 어디까지 갔는지 봅니다.',
       s: ['[대기함]에서 지금 내 차례인 문서를 엽니다(기한을 넘기면 일수가 빨갛게)', '내용 · 비교를 확인하고 [승인]하거나 의견을 남겨 [반려]합니다', '내가 올린 문서는 [내 신청]에서 보고, 결재가 끝나기 전이면 [회수]합니다'],
       x: [{ h: '함 구분', items: [['대기함', 'DA · 기관 담당자의 지금 차례 문서'], ['내 신청', '내가 올린 문서 — 단계 · 결과 확인, 회수'], ['참조함', '참조자로 지정된 문서 — 읽기만'], ['집계', '처리 건수 · 기간(권한 있는 사람만)']] },
-        { h: '결재 흐름', items: [['DA 승인', '표준 검토 — 모든 문서에 필수'], ['최종 승인', '기관 담당자 — 설정에서 켠 문서만'], ['승인할 때 재검사', '미준수가 다시 생겼으면 승인되지 않고 이력에 남습니다'], ['반려 · 회수', '반려는 의견 필수, 회수는 사유 필수'], ['목록의 단계 점', '신청 → DA 승인 → 최종 승인 — 채운 점 완료 · 파란 고리 지금 · 빈 고리 대기 · ✕ 반려 · 짧은 막대 진행 안 함 · 회색 굵은 고리 회수로 멈춤']] }],
+        { h: '결재 흐름', items: [['DA 승인', '표준 검토 — 모든 문서에 필수'], ['업무 검토', '업무 담당자 — 그 업무 영역에 할당된 사람이 있을 때 모델 확정 문서만'], ['최종 승인', '기관 담당자 — 설정에서 켠 문서만'], ['승인할 때 재검사', '미준수가 다시 생겼으면 승인되지 않고 이력에 남습니다'], ['반려 · 회수', '반려는 의견 필수, 회수는 사유 필수'], ['목록의 단계 점', '신청 → DA 승인 → (업무 검토) → 최종 승인 — 채운 점 완료 · 파란 고리 지금 · 빈 고리 대기 · ✕ 반려 · 짧은 막대 진행 안 함 · 회색 굵은 고리 회수로 멈춤']] }],
       when: '결재 알림을 받았거나 내 신청이 어디까지 갔는지 볼 때', who: '승인 · 반려는 그 단계 결재자, 회수는 신청자', l: [['dict-history.html', '반영된 결과 → 표준 사전 변경 내역']],
-      v: [{ if: () => !(ME.has('da') || ME.has('owner')), s: ['[내 신청]에서 올린 문서의 단계를 봅니다', '반려되면 의견을 보고 고쳐서 다시 신청합니다', '결재가 끝나기 전이면 [회수]로 거둘 수 있습니다'], who: '결재 역할이 없어 [내 신청] · [참조함]만 봅니다' }] },
+      v: [{ if: () => !(ME.has('da') || ME.has('owner') || ME.has('biz')), s: ['[내 신청]에서 올린 문서의 단계를 봅니다', '반려되면 의견을 보고 고쳐서 다시 신청합니다', '결재가 끝나기 전이면 [회수]로 거둘 수 있습니다'], who: '결재 역할이 없어 [내 신청] · [참조함]만 봅니다' }] },
     'settings.html': { n: '설정', d: '기관 · 사업 · 시스템 · 사용자 역할 · 권한을 정합니다. 검수 기준 · 데이터 타입은 표준 사전에서 관리합니다. 바꾼 내용은 감사 로그에 남습니다.',
       s: ['위 탭에서 고칠 곳을 고릅니다', '값을 바꾸면 탭에 점이 붙고 아래 [저장] 막대가 나타납니다 — [변경 보기]로 무엇이 바뀌었는지 봅니다', '[저장](Ctrl+S)으로 반영하거나 [되돌리기]로 마지막 저장값으로 돌립니다'],
       when: '처음 도입할 때 · 사람이나 결재선이 바뀔 때', who: 'Admin만 — 다른 역할은 이 화면을 열 수 없습니다', l: [['audit.html', '바꾼 기록 → 감사 로그']],

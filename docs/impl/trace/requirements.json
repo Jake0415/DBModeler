@@ -1,6 +1,6 @@
 {
  "note": "자동 생성 — node scripts/trace-extract.mjs. 직접 고치지 말고 출처 문서 · assign.json · behaviors/*.json 을 고친다.",
- "inputsHash": "4aa74b73f8f0b3c5eb4ad7daec6828673a2d8c7a31c4b1369e5082236b442702",
+ "inputsHash": "c9d7b1e160fff6fa4b01400e2b087be9f30551ad164d6fa363756b132d0fe500",
  "rows": [
   {
    "id": "DG-R01",
@@ -194,9 +194,9 @@
    "stage": "논리",
    "wave": "W2",
    "source": "docs/spec/da-feature-spec/20-priority.md",
-   "phase": "P5",
+   "phase": "P3",
    "tasks": [
-    "P5:모델링 완성도(W2)"
+    "P3:개인정보 보호조치(R5)"
    ],
    "verify": "test"
   },
@@ -2624,6 +2624,19 @@
    "phase": "P3",
    "tasks": [
     "P3:후보 큐 · 공표"
+   ],
+   "verify": "test"
+  },
+  {
+   "id": "S-25",
+   "kind": "SCN",
+   "title": "업무 검토 결재(FB-7): 모델러가 인사관리(e_hr) 확정 신청 → DA 승인 → 업무 담당자 업무 검토 → 기관 담당자 최종 승인 → 확정본 / 거부: 할당 밖 영역(rq) 업무 검토 불가 · 업무 검토 승인자는 같은 문서 최종 승인 불가 · 업무 담당자가 할당되지 않은 영역은 업무 검토 단계 없음 · 업무 담당자는 수정만 · 확정 신청 불가",
+   "accounts": "tmod · tda · tbiz · town",
+   "phaseHint": "P2⑥",
+   "source": "docs/impl/01-task-list.md",
+   "phase": "P2",
+   "tasks": [
+    "T-P2-606"
    ],
    "verify": "test"
   },
@@ -9372,6 +9385,103 @@
    "tasks": [
     "T-P2-205",
     "T-P2-603"
+   ]
+  },
+  {
+   "id": "BH-approvals-168",
+   "kind": "BH",
+   "title": "결재선 · 업무 담당자가 할당된 업무 영역(인사관리)의 모델 확정 문서 → 결재선 4칸: 신청 · DA 승인 · 업무 검토(업무 담당자) · 최종 승인. 목록 미니 스테퍼도 4칸(‘4단계 중 n단계’), 범례 ‘신청 → DA 승인 → (업무 검토) → 최종 승인’ (FB-7)",
+   "screen": "approvals.html",
+   "roles": "전체",
+   "refs": [
+    "appr.biz",
+    "S-25"
+   ],
+   "states": [
+    "approvals.html?as=jung"
+   ],
+   "verify": "e2e",
+   "source": "docs/impl/trace/behaviors/approvals.json",
+   "phase": "P2",
+   "tasks": [
+    "T-P2-605"
+   ]
+  },
+  {
+   "id": "BH-approvals-169",
+   "kind": "BH",
+   "title": "승인 창 · DA가 업무 검토 단계가 있는 문서를 승인 → 창 문구 ‘승인하면 다음 단계 ‘업무 검토’(업무 담당자)로 넘어갑니다’ → 업무 검토로, 할당된 업무 담당자에게 알림 ‘업무 검토 차례’, 신청자에게 ‘DA 승인됨. 업무 검토 대기’. 할당자가 없으면 ‘업무 검토 담당자 없음 — 할당 필요’ 이력 + 멈춤 안내 (FB-7)",
+   "screen": "approvals.html",
+   "roles": "da",
+   "refs": [
+    "appr.da",
+    "appr.biz"
+   ],
+   "states": [
+    "approvals.html?as=lee"
+   ],
+   "verify": "e2e",
+   "source": "docs/impl/trace/behaviors/approvals.json",
+   "phase": "P2",
+   "tasks": [
+    "T-P2-605"
+   ]
+  },
+  {
+   "id": "BH-approvals-170",
+   "kind": "BH",
+   "title": "대기함 · 업무 담당자(정업무)가 결재함 열기 → 할당 영역(인사관리)의 업무 검토 차례 문서가 대기함에 ‘내 차례’로, [승인] → 최종 승인으로 넘어가고 기관 담당자에게 알림. 할당 밖 영역 문서는 처리 불가 (FB-7)",
+   "screen": "approvals.html",
+   "roles": "biz",
+   "refs": [
+    "appr.biz"
+   ],
+   "states": [
+    "approvals.html?as=jung"
+   ],
+   "verify": "e2e",
+   "source": "docs/impl/trace/behaviors/approvals.json",
+   "phase": "P2",
+   "tasks": [
+    "T-P2-605"
+   ]
+  },
+  {
+   "id": "BH-approvals-171",
+   "kind": "BH",
+   "title": "독립성 · 업무 검토를 승인한 사람이 기관 담당자도 겸할 때 같은 문서의 최종 승인 → 처리 불가(신청자 · DA 승인자 · 업무 검토 승인자는 최종 승인할 수 없음) (FB-7)",
+   "screen": "approvals.html",
+   "roles": "biz · owner",
+   "refs": [
+    "appr.final"
+   ],
+   "states": [
+    "approvals.html"
+   ],
+   "verify": "unit",
+   "source": "docs/impl/trace/behaviors/approvals.json",
+   "phase": "P2",
+   "tasks": [
+    "T-P2-605"
+   ]
+  },
+  {
+   "id": "BH-approvals-172",
+   "kind": "BH",
+   "title": "통계 · 결재 통계 열기 → 단계별 대기에 ‘업무 검토 대기’(업무 검토가 있는 문서가 있을 때), 대기 일수는 업무 검토 = DA 승인부터 · 최종 = 앞 단계 승인부터 (FB-7)",
+   "screen": "approvals.html",
+   "roles": "da · owner",
+   "refs": [
+    "appr.biz"
+   ],
+   "states": [
+    "approvals.html?as=lee"
+   ],
+   "verify": "e2e",
+   "source": "docs/impl/trace/behaviors/approvals.json",
+   "phase": "P2",
+   "tasks": [
+    "T-P2-605"
    ]
   },
   {
@@ -32604,14 +32714,14 @@
    ],
    "verify": "e2e",
    "source": "docs/impl/trace/behaviors/model.json",
-   "phase": "P5",
+   "phase": "P3",
    "tasks": [
     "T-P2-406",
     "T-P2-504",
     "T-P2-603",
-    "P5:모델링 완성도(W2)"
+    "P3:개인정보 보호조치(R5)"
    ],
-   "note": "단계를 LG-R10(P5)에 맞춤"
+   "note": "단계를 LG-R10(P3)에 맞춤"
   },
   {
    "id": "BH-model-166",
@@ -35337,14 +35447,14 @@
    ],
    "verify": "e2e",
    "source": "docs/impl/trace/behaviors/model.json",
-   "phase": "P5",
+   "phase": "P3",
    "tasks": [
     "T-P2-406",
     "T-P2-504",
     "T-P2-603",
-    "P5:모델링 완성도(W2)"
+    "P3:개인정보 보호조치(R5)"
    ],
-   "note": "단계를 LG-R10(P5)에 맞춤"
+   "note": "단계를 LG-R10(P3)에 맞춤"
   },
   {
    "id": "BH-model-296",
@@ -35979,14 +36089,14 @@
    ],
    "verify": "e2e",
    "source": "docs/impl/trace/behaviors/model.json",
-   "phase": "P5",
+   "phase": "P3",
    "tasks": [
     "T-P2-406",
     "T-P2-504",
     "T-P2-603",
-    "P5:모델링 완성도(W2)"
+    "P3:개인정보 보호조치(R5)"
    ],
-   "note": "단계를 LG-R10(P5)에 맞춤"
+   "note": "단계를 LG-R10(P3)에 맞춤"
   },
   {
    "id": "BH-model-326",
@@ -37066,14 +37176,14 @@
    ],
    "verify": "e2e",
    "source": "docs/impl/trace/behaviors/model.json",
-   "phase": "P5",
+   "phase": "P3",
    "tasks": [
     "T-P2-406",
     "T-P2-504",
     "T-P2-603",
-    "P5:모델링 완성도(W2)"
+    "P3:개인정보 보호조치(R5)"
    ],
-   "note": "단계를 LG-R10(P5)에 맞춤"
+   "note": "단계를 LG-R10(P3)에 맞춤"
   },
   {
    "id": "BH-model-381",
@@ -43951,12 +44061,10 @@
    ],
    "verify": "e2e",
    "source": "docs/impl/trace/behaviors/rules.json",
-   "phase": "P5",
+   "phase": "P3",
    "tasks": [
-    "P3:도메인 그룹 · 검수 기준",
-    "P5:모델링 완성도(W2)"
-   ],
-   "note": "단계를 LG-R10(P5)에 맞춤"
+    "P3:도메인 그룹 · 검수 기준"
+   ]
   },
   {
    "id": "BH-rules-051",
@@ -47413,6 +47521,26 @@
     "P5:DB 카탈로그"
    ],
    "note": "카탈로그 원천이 남은 코드 예약 해제 막음 — CAT-9(P5)"
+  },
+  {
+   "id": "BH-settings-155",
+   "kind": "BH",
+   "title": "사용자 › 편집 · 역할에 ‘업무 담당자’를 고르고 할당 업무 영역 체크 → 역할 설명 ‘할당 영역 업무 검토·담당 시스템 모델 수정·사전 신청’, 할당 업무 영역 체크(시스템 › 영역). 업무 담당자가 아니면서 영역을 고르면 ‘할당 업무 영역은 업무 담당자 역할에만 둡니다’, 담당 시스템 밖 영역이면 ‘담당 시스템 밖 업무 영역은 할당할 수 없습니다 — …’. 부여는 기관 담당자 확인(높은 역할) (FB-7)",
+   "screen": "settings.html",
+   "roles": "admin",
+   "refs": [
+    "users",
+    "appr.biz"
+   ],
+   "states": [
+    "settings.html?as=lee"
+   ],
+   "verify": "e2e",
+   "source": "docs/impl/trace/behaviors/settings.json",
+   "phase": "P2",
+   "tasks": [
+    "T-P2-605"
+   ]
   },
   {
    "id": "BH-standardize-001",

@@ -92,7 +92,7 @@ window.pageInit = function () {
     const rows = (b.draft || []).filter(r => ['waitDiff', 'pre'].includes(r.st)).map(r => Object.assign({}, r));
     let ready = 0;
     rows.forEach(r => {
-      if (r.st === 'waitDiff') { const d = all.find(x => x.id === r.doc); if (!d || !['da', 'final'].includes(d.step)) {
+      if (r.st === 'waitDiff') { const d = all.find(x => x.id === r.doc); if (!d || !LIVE_STEPS.includes(d.step)) {
         const cur = dict.find(x => x.id === r.id); const f = Object.keys(r.old || { desc: 1 })[0]; const now = cur ? String(cur[f] == null ? '' : cur[f]) : null;
         if (now === String(r[f])) { r.st = 'same'; r.why = `${r.doc} ${d ? STEP_NAME[d.step] : '종료'} — 지금 사전 값과 같음(신청 불필요)`; }
         else if (d && d.step === 'done' && now !== String((r.old || {})[f])) { r.st = 'conflict'; r.three = { field: '설명', base: (r.old || {})[f], cur: now, file: r[f] }; r.why = `${r.doc} 반영으로 값이 바뀜 — 3방향 비교에서 선택`; ready++; }

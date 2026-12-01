@@ -1,4 +1,4 @@
-import { ALL_SYSTEMS, type Actor, type ApprovalDoc, type OrgPolicy, type Step, type ViewScope } from '@neodb/domain';
+import { ALL_SYSTEMS, type Actor, type ApprovalDoc, type LineStep, type OrgPolicy, type Step, type ViewScope } from '@neodb/domain';
 import { APPROVAL_PERMS, permOf, type PermId } from './perms';
 
 /**
@@ -53,6 +53,13 @@ export function canUser(ctx: RulesCtx, u: Actor | undefined, pid: PermId, t?: Ta
     const sk = targetSystem(ctx, t);
     return !!sk && inScope(u, sk); // 시스템을 모르면 막는다
   }
+  if (p.scope === 'area') {
+    if (!t) return true;
+    if (t.doc && t.doc.type !== 'model') return false; // 업무 검토는 모델 문서만 (F7-10)
+    const ar = t.area ?? t.doc?.area;
+    const sk = targetSystem(ctx, t);
+    return !!ar && (u.areas ?? []).includes(ar) && !!sk && inScope(u, sk); // 할당 업무 영역 · 담당 시스템 안 (FB-7, F7-04)
+  }
   if (p.scope !== 'sys' || !t) return true;
   if (p.adminAll && u.roles.includes('admin')) return true;
   if (t.doc?.type === 'dict') return true; // 사전 신청은 기관 전체
@@ -66,11 +73,21 @@ export function daIds(d: ApprovalDoc): string[] {
   return h ? [h.whoId, h.forId].filter((x): x is string => !!x) : [];
 }
 
+/** 업무 검토 단계의 실제 승인자와 (대리였다면) 원 담당자 — FB-7 */
+export function bizIds(d: ApprovalDoc): string[] {
+  const h = (d.hist ?? []).filter((x) => x.step === 'biz' && /승인/.test(x.act) && !/취소|실패/.test(x.act)).slice(-1)[0];
+  return h ? [h.whoId, h.forId].filter((x): x is string => !!x) : [];
+}
+
 function actSelf(ctx: RulesCtx, u: Actor, d: ApprovalDoc, step: Step): boolean {
   if (step === 'da') return canUser(ctx, u, 'appr.da', { doc: d }) && (d.req !== u.id || ctx.org.selfAppr !== false);
-  if (step === 'final') return canUser(ctx, u, 'appr.final', { doc: d }) && d.req !== u.id && !daIds(d).includes(u.id);
+  if (step === 'biz') return canUser(ctx, u, 'appr.biz', { doc: d }) && d.req !== u.id && !daIds(d).includes(u.id);
+  if (step === 'final') return canUser(ctx, u, 'appr.final', { doc: d }) && d.req !== u.id && !daIds(d).includes(u.id) && !bizIds(d).includes(u.id);
   return false;
 }
+
+/** 단계 → 대리할 수 있는 같은 역할 */
+const STEP_ROLE = { da: 'da', biz: 'biz', final: 'owner' } as const;
 
 export const delegActive = (x: Actor, today: string): boolean =>
   !!x.deleg && x.deleg.from <= today && today <= x.deleg.until && usable(x, today);
@@ -84,8 +101,12 @@ export function canUserAct(ctx: RulesCtx, u: Actor | undefined, d: ApprovalDoc, 
   if (!usable(u, ctx.today)) return false;
   if (actSelf(ctx, u, d, step)) return true;
   // 대리: 같은 결재 역할 · 임시 비밀번호 아님 · 자기 신청 아님 · 최종 단계 독립성
-  if (u.pwTemp || !u.roles.includes(step === 'da' ? 'da' : 'owner')) return false;
-  return delegatorsOf(ctx, u).some((x) => actSelf(ctx, x, d, step) && d.req !== u.id && (step !== 'final' || !daIds(d).includes(u.id)));
+  const role = (STEP_ROLE as Record<string, 'da' | 'biz' | 'owner' | undefined>)[step];
+  if (u.pwTemp || !role || !u.roles.includes(role)) return false;
+  if (step === 'biz' && !canUser(ctx, u, 'appr.biz', { doc: d })) return false; // 업무 검토 대리인도 그 영역 할당 (F7-02)
+  return delegatorsOf(ctx, u).some(
+    (x) => actSelf(ctx, x, d, step) && d.req !== u.id && (step === 'da' || !daIds(d).includes(u.id)) && (step !== 'final' || !bizIds(d).includes(u.id)),
+  );
 }
 
 /** 대리로 처리하면 원 담당자, 직접이면 null */
@@ -98,27 +119,41 @@ export function actingFor(ctx: RulesCtx, u: Actor, d: ApprovalDoc, step: Step): 
 export const approversFor = (ctx: RulesCtx, d: ApprovalDoc, step: Step): Actor[] =>
   ctx.users.filter((u) => usable(u, ctx.today) && canUserAct(ctx, u, d, step));
 
-/** 결재선 — 사전은 기관 설정, 모델은 시스템 설정(최종 승인 사용) */
-export function lineFor(ctx: RulesCtx, type: ApprovalDoc['type'], area?: string): Array<'da' | 'final'> {
+/** 결재선 — 사전은 기관 설정, 모델은 시스템 설정(최종 승인 사용). 모델은 그 영역에 업무 담당자가 할당돼 있으면 업무 검토 단계(FB-7) */
+export function lineFor(ctx: RulesCtx, type: ApprovalDoc['type'], area?: string): LineStep[] {
   const fin = type === 'model' ? ctx.org.finalModel[(area && ctx.systemOfArea(area)) || ''] !== false : ctx.org.finalDict;
-  return fin ? ['da', 'final'] : ['da'];
+  const biz = type === 'model' && !!area && ctx.users.some((u) => usable(u, ctx.today) && !u.pwTemp && canUser(ctx, u, 'appr.biz', { area })); // 지금 결재할 수 있는 할당자 (F7-08)
+  return ['da', ...(biz ? (['biz'] as const) : []), ...(fin ? (['final'] as const) : [])];
+}
+
+/** 결재선 다음 단계 */
+export function nextStep(d: ApprovalDoc): Step {
+  const L = d.line ?? ['da', 'final'];
+  const i = L.indexOf(d.step as LineStep);
+  return i >= 0 && i < L.length - 1 ? L[i + 1]! : 'done';
 }
 
 /**
  * 처리할 사람이 없는 단계 — 단계별 머릿수가 아니라 실제 DA → 최종 조합으로 본다.
  * 한 사람이 두 단계를 채울 수 없고, 자기 승인은 최종 승인자가 있어야 한다.
  */
-export function lineGaps(ctx: RulesCtx, d: Omit<ApprovalDoc, 'id' | 'step'> & { id?: string }): Array<'da' | 'final'> {
+export function lineGaps(ctx: RulesCtx, d: Omit<ApprovalDoc, 'id' | 'step'> & { id?: string }): LineStep[] {
   const line = d.line ?? lineFor(ctx, d.type, d.area);
   const d0: ApprovalDoc = { id: d.id ?? '_new', step: 'da', ...d, hist: [] };
   const das = approversFor(ctx, d0, 'da');
   if (!das.length) return [...line];
   const needFinal = (c: Actor) => line.includes('final') || c.id === d.req;
-  const ok = das.some((c) => !needFinal(c) || approversFor(ctx, { ...d0, line: ['da', 'final'], hist: [{ step: 'da', act: 'DA 승인', whoId: c.id }] }, 'final').some((f) => f.id !== d.req && f.id !== c.id));
-  return ok ? [] : ['final'];
+  // DA → 업무 검토 → 최종을 서로 다른 사람이 끝까지 처리할 수 있는 조합이 있어야 한다 (FB-7, F7-07)
+  const bizOf = (c: Actor): Array<Actor | null> =>
+    line.includes('biz') ? approversFor(ctx, { ...d0, step: 'biz', hist: [{ step: 'da', act: 'DA 승인', whoId: c.id }] }, 'biz').filter((b) => b.id !== d.req && b.id !== c.id) : [null];
+  const finOK = (c: Actor, b: Actor | null): boolean =>
+    approversFor(ctx, { ...d0, line: line.includes('final') ? line : [...line, 'final'], hist: [{ step: 'da', act: 'DA 승인', whoId: c.id }, ...(b ? [{ step: 'biz' as const, act: '업무 검토 승인', whoId: b.id }] : [])] }, 'final').some((f) => f.id !== d.req && f.id !== c.id && (!b || f.id !== b.id));
+  const ok = das.some((c) => bizOf(c).some((b) => !needFinal(c) || finOK(c, b)));
+  if (ok) return [];
+  return line.includes('biz') && !das.some((c) => bizOf(c).length) ? ['biz'] : ['final'];
 }
 
-export const inReview = (d: ApprovalDoc): boolean => d.step === 'da' || d.step === 'final';
+export const inReview = (d: ApprovalDoc): boolean => d.step === 'da' || d.step === 'biz' || d.step === 'final';
 
 /** 결재선 위의 사람인가 (지금 처리할 수 있거나 이미 처리했거나) */
 export function onLine(ctx: RulesCtx, u: Actor, d: ApprovalDoc): boolean {
@@ -126,6 +161,7 @@ export function onLine(ctx: RulesCtx, u: Actor, d: ApprovalDoc): boolean {
   if (inReview(d) && canUserAct(ctx, u, d, d.step)) return true;
   if (canUser(ctx, u, 'appr.da', { doc: d })) return true;
   if ((d.line ?? ['da', 'final']).includes('final') && canUser(ctx, u, 'appr.final', { doc: d })) return true;
+  if ((d.line ?? []).includes('biz') && canUser(ctx, u, 'appr.biz', { doc: d })) return true;
   return (d.hist ?? []).some((h) => h.whoId === u.id);
 }
 

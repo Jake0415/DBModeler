@@ -3,14 +3,14 @@
 > 백엔드 구성안: [01-backend-architecture-v1.md](01-backend-architecture-v1.md). 이 문서는 지금 동작하는 것만 적는다.
 
 ## 준비물
-- Node 26 LTS(`.nvmrc`), npm 11 — pnpm은 쓰지 않는다(npm 워크스페이스)
+- Node 26 LTS(`.nvmrc`), npm 11 — pnpm은 쓰지 않는다(npm 워크스페이스). 버전 기준선 · 갱신 절차는 [01 §14](01-backend-architecture-v1.md)
 - Docker(개발용 PostgreSQL)
 
 ## 처음 한 번
 ```
 npm install
 cp .env.example .env          # 개발 기본값
-npm run db:up                 # PostgreSQL 16 → localhost:55432 (infra/data/pg에 저장)
+npm run db:up                 # PostgreSQL(지금 16 — 기준선 18로 올리는 것은 T-P0-04, 개발 DB를 새로 만들어야 해서 사람 확인 뒤) → localhost:55432 (infra/data/pg에 저장)
 npm run db:migrate            # packages/db/migrations 적용
 npm run db:seed               # 최초 관리자(admin) — 임시 비밀번호를 한 번만 출력, 24시간
 ```

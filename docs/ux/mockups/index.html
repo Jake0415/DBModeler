@@ -70,8 +70,8 @@
     // 최종 점검 B-08: who may open the audit log is read from the permission table (PERMS audit.view) and role names (ROLE_NAME) — never written by hand
     { const pm = (window.PERMS || []).find(p => p.id === 'audit.view'), el = document.getElementById('audit-roles'); if (pm && el) { el.textContent = pm.roles.map(r => ROLE_NAME[r] || r).join(' · '); const nt = document.getElementById('audit-note'); if (nt && pm.note) nt.textContent = ' (' + pm.note.replace(/\s*\([^)]*\)\s*$/, '') + ')'; } }
     // E2: the role guide is drawn from USERS, so it can never say a user is Admin when the seed says otherwise
-    { const ORDER = ['admin', 'owner', 'da', 'modeler'], LBL = { admin: '관리자', owner: '기관 담당자', da: 'DA', modeler: '모델러' };
-      const DOES = { admin: '설정 · 사용자 · 감사 로그', owner: '최종 승인', da: '1단계 승인 · 공표', modeler: '모델 편집 · 사전 신청' };
+    { const ORDER = ['admin', 'owner', 'da', 'biz', 'modeler'], LBL = { admin: '관리자', owner: '기관 담당자', da: 'DA', biz: '업무 담당자', modeler: '모델러' };
+      const DOES = { admin: '설정 · 사용자 · 감사 로그', owner: '최종 승인', da: '1단계 승인 · 공표', biz: '할당 영역 업무 검토 · 모델 수정', modeler: '모델 편집 · 사전 신청' };
       const E = s => (window.escHtml ? escHtml(s) : String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]));   // 최종 검증 2회차: user names · ids are text
       const label = u => { const r = ORDER.filter(x => (u.roles || []).includes(x)); if (!r.length) return `조회만 ${E(u.name)}`; return `${LBL[r[0]]}${r.length > 1 ? `(겸 ${r.slice(1).map(x => LBL[x]).join(' · ')})` : ''} ${E(u.name)}`; };
       document.getElementById('role-links').innerHTML = Object.values(USERS).slice().sort((a, b) => ORDER.findIndex(x => (a.roles || []).includes(x)) - ORDER.findIndex(x => (b.roles || []).includes(x))).map(u => { const r = ORDER.filter(x => (u.roles || []).includes(x)); return `<a href="home.html?as=${encodeURIComponent(u.id)}" title="${E(`${r.map(x => DOES[x]).join(' · ') || '조회만'} — 담당 시스템: ${sysNames(u.systems)}`)}">${label(u)} <span class="mono faint">${E(u.id)}</span></a>`; }).join(''); }

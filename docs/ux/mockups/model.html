@@ -1494,7 +1494,7 @@ window.pageInit = function () {
   $('wd-go').onclick = () => {
     if (liveRoleChanged()) { staleRoleToast(); return; }
     const docs = getDocs(); const d = docs.find(x => x.id === (LOCK.doc && LOCK.doc.id));
-    if (!d || !['da', 'final'].includes(d.step) || d.req !== ME.id) { toast('회수할 수 있는 신청이 아닙니다 — 상태가 바뀌었을 수 있습니다', 'danger'); return; }
+    if (!d || !LIVE_STEPS.includes(d.step) || d.req !== ME.id) { toast('회수할 수 있는 신청이 아닙니다 — 상태가 바뀌었을 수 있습니다', 'danger'); return; }
     addHist(d, { act: '회수', why: $('wd-why').value.trim() }); d.step = 'withdrawn'; saveDocs(docs);   // history is appended, never removed
     flash(`${d.id} 확정 신청을 회수했습니다 — 다시 편집할 수 있습니다`, 'info');
     go(`model.html?area=${AREA}`);

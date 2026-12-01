@@ -82,6 +82,20 @@ describe('권한 검사 표 — 문서 기대값 (15-rbac §2 · §3)', () => {
     deny('tda', 'dbcat.source', 'role');
     deny('tmodin', 'dbcat.source', 'role');
   });
+  it('업무 담당자(FB-7, 사용자 승인 2026-12-01): 담당 시스템 안 모든 영역 수정 · 사전 신청 · 카탈로그 보기, 업무 검토는 할당 영역만, 확정 신청은 못 함', () => {
+    allow('tbiz', 'model.edit', 'sys:ERP');
+    deny('tbiz', 'model.edit', 'scope', 'sys:RQMS');
+    deny('tbiz', 'model.submit', 'role', 'sys:ERP');
+    allow('tbiz', 'dict.request');
+    allow('tbiz', 'dbcat.view', 'sys:ERP');
+    deny('tbiz', 'dbcat.collect', 'role', 'sys:ERP');
+    allow('tbiz', 'appr.biz', 'doc:model:ERP');
+    deny('tbiz', 'appr.biz', 'scope', 'doc:model:RQMS');
+    deny('tbiz', 'appr.biz', 'scope', 'doc:dict');
+    deny('tda', 'appr.biz', 'role', 'doc:model:ERP');
+    deny('tbiz', 'appr.da', 'role', 'doc:model:ERP');
+    deny('tbiz', 'users', 'role');
+  });
   it('업무 영역 만들기: Admin은 모든 시스템', () => {
     allow('tadm', 'area.create', 'sys:RQMS');
     deny('tda', 'area.create', 'scope', 'sys:RQMS');
@@ -161,6 +175,27 @@ describe('결재 행위 표 — 자기 승인 · 최종 승인 독립성 (15-rba
     expect(act('town', 'final:dict:req=town2,da=tda')).toBe(true);
     expect(act('town2', 'final:dict:req=town2,da=tda')).toBe(false);
     expect(act('town', 'final:model:RQMS:req=tmodin,da=tda2')).toBe(false);
+  });
+  it('업무 검토(FB-7): 할당 영역의 업무 담당자만, 할당 밖 영역 · 다른 역할은 안 된다', () => {
+    expect(act('tbiz', 'biz:model:ERP:req=tmod,da=tda')).toBe(true);
+    expect(act('tbiz', 'biz:model:RQMS:req=tmodin,da=tda2')).toBe(false);
+    expect(act('tda', 'biz:model:ERP:req=tmod,da=tda')).toBe(false);
+    expect(act('town', 'biz:model:ERP:req=tmod,da=tda')).toBe(false);
+    expect(act('tmod', 'biz:model:ERP:req=tmod,da=tda')).toBe(false);
+  });
+  it('업무 검토 승인자는 최종 승인을 겸해도 그 문서의 최종 승인을 할 수 없다(FB-7)', () => {
+    const xbo: TestAccount = { id: 'xbo', name: '업무 담당자+기관 담당자 겸임', roles: ['biz', 'owner'], systems: ['ERP'], areas: ['e_hr'], note: '표 검사 전용' };
+    const base = ACT_CASES.find((c) => c.key === 'final:model:ERP:req=tmod,da=tda')!;
+    const line = ['da', 'biz', 'final'] as const;
+    const cases = [
+      { ...base, key: 'final:biz=xbo', doc: { ...base.doc, id: 'X3', line: [...line], hist: [{ step: 'da' as const, act: 'DA 승인', whoId: 'tda' }, { step: 'biz' as const, act: '업무 담당자 승인', whoId: 'xbo' }] } },
+      { ...base, key: 'final:biz=tbiz', doc: { ...base.doc, id: 'X4', line: [...line], hist: [{ step: 'da' as const, act: 'DA 승인', whoId: 'tda' }, { step: 'biz' as const, act: '업무 담당자 승인', whoId: 'tbiz' }] } },
+    ];
+    const r = buildActMatrix([...TEST_ACCOUNTS, xbo], undefined, cases);
+    const a2 = (a: string, c: string) => r.find((x) => x.account === a && x.case === c)?.allow;
+    expect(a2('xbo', 'final:biz=xbo')).toBe(false);
+    expect(a2('xbo', 'final:biz=tbiz')).toBe(true);
+    expect(a2('town', 'final:biz=xbo')).toBe(true);
   });
   it('1단계 승인자는 최종 승인을 겸해도 그 문서의 최종 승인을 할 수 없다', () => {
     const xdo: TestAccount = { id: 'xdo', name: 'DA+기관 담당자 겸임', roles: ['da', 'owner'], systems: ['ERP'], note: '표 검사 전용' };

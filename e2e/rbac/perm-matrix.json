@@ -82,6 +82,12 @@
    "allow": true
   },
   {
+   "account": "tbiz",
+   "perm": "model.view",
+   "target": "-",
+   "allow": true
+  },
+  {
    "account": "tadm",
    "perm": "model.view",
    "target": "sys:ERP",
@@ -162,6 +168,12 @@
    "allow": true
   },
   {
+   "account": "tbiz",
+   "perm": "model.view",
+   "target": "sys:ERP",
+   "allow": true
+  },
+  {
    "account": "tadm",
    "perm": "model.view",
    "target": "sys:RQMS",
@@ -244,6 +256,12 @@
    "allow": true
   },
   {
+   "account": "tbiz",
+   "perm": "model.view",
+   "target": "sys:RQMS",
+   "allow": true
+  },
+  {
    "account": "tadm",
    "perm": "model.edit",
    "target": "-",
@@ -332,6 +350,12 @@
    "allow": true
   },
   {
+   "account": "tbiz",
+   "perm": "model.edit",
+   "target": "-",
+   "allow": true
+  },
+  {
    "account": "tadm",
    "perm": "model.edit",
    "target": "sys:ERP",
@@ -420,6 +444,12 @@
    "allow": true
   },
   {
+   "account": "tbiz",
+   "perm": "model.edit",
+   "target": "sys:ERP",
+   "allow": true
+  },
+  {
    "account": "tadm",
    "perm": "model.edit",
    "target": "sys:RQMS",
@@ -511,6 +541,13 @@
    "reason": "scope"
   },
   {
+   "account": "tbiz",
+   "perm": "model.edit",
+   "target": "sys:RQMS",
+   "allow": false,
+   "reason": "scope"
+  },
+  {
    "account": "tadm",
    "perm": "area.create",
    "target": "-",
@@ -595,6 +632,13 @@
    "allow": true
   },
   {
+   "account": "tbiz",
+   "perm": "area.create",
+   "target": "-",
+   "allow": false,
+   "reason": "role"
+  },
+  {
    "account": "tadm",
    "perm": "area.create",
    "target": "sys:ERP",
@@ -680,6 +724,13 @@
    "allow": true
   },
   {
+   "account": "tbiz",
+   "perm": "area.create",
+   "target": "sys:ERP",
+   "allow": false,
+   "reason": "role"
+  },
+  {
    "account": "tadm",
    "perm": "area.create",
    "target": "sys:RQMS",
@@ -769,6 +820,13 @@
    "reason": "scope"
   },
   {
+   "account": "tbiz",
+   "perm": "area.create",
+   "target": "sys:RQMS",
+   "allow": false,
+   "reason": "role"
+  },
+  {
    "account": "tadm",
    "perm": "area.info",
    "target": "-",
@@ -856,6 +914,13 @@
    "allow": true
   },
   {
+   "account": "tbiz",
+   "perm": "area.info",
+   "target": "-",
+   "allow": false,
+   "reason": "role"
+  },
+  {
    "account": "tadm",
    "perm": "area.info",
    "target": "sys:ERP",
@@ -941,6 +1006,13 @@
    "perm": "area.info",
    "target": "sys:ERP",
    "allow": true
+  },
+  {
+   "account": "tbiz",
+   "perm": "area.info",
+   "target": "sys:ERP",
+   "allow": false,
+   "reason": "role"
   },
   {
    "account": "tadm",
@@ -1031,6 +1103,13 @@
    "target": "sys:RQMS",
    "allow": false,
    "reason": "scope"
+  },
+  {
+   "account": "tbiz",
+   "perm": "area.info",
+   "target": "sys:RQMS",
+   "allow": false,
+   "reason": "role"
   },
   {
    "account": "tadm",
@@ -1123,6 +1202,13 @@
    "reason": "role"
   },
   {
+   "account": "tbiz",
+   "perm": "area.manage",
+   "target": "-",
+   "allow": false,
+   "reason": "role"
+  },
+  {
    "account": "tadm",
    "perm": "model.submit",
    "target": "-",
@@ -1211,6 +1297,13 @@
    "allow": true
   },
   {
+   "account": "tbiz",
+   "perm": "model.submit",
+   "target": "-",
+   "allow": false,
+   "reason": "role"
+  },
+  {
    "account": "tadm",
    "perm": "model.submit",
    "target": "sys:ERP",
@@ -1299,6 +1392,13 @@
    "allow": true
   },
   {
+   "account": "tbiz",
+   "perm": "model.submit",
+   "target": "sys:ERP",
+   "allow": false,
+   "reason": "role"
+  },
+  {
    "account": "tadm",
    "perm": "model.submit",
    "target": "sys:RQMS",
@@ -1390,6 +1490,13 @@
    "reason": "scope"
   },
   {
+   "account": "tbiz",
+   "perm": "model.submit",
+   "target": "sys:RQMS",
+   "allow": false,
+   "reason": "role"
+  },
+  {
    "account": "tadm",
    "perm": "out.export",
    "target": "-",
@@ -1472,6 +1579,13 @@
    "allow": true
   },
   {
+   "account": "tbiz",
+   "perm": "out.export",
+   "target": "-",
+   "allow": false,
+   "reason": "role"
+  },
+  {
    "account": "tadm",
    "perm": "out.export",
    "target": "sys:ERP",
@@ -1554,6 +1668,13 @@
    "allow": true
   },
   {
+   "account": "tbiz",
+   "perm": "out.export",
+   "target": "sys:ERP",
+   "allow": false,
+   "reason": "role"
+  },
+  {
    "account": "tadm",
    "perm": "out.export",
    "target": "sys:RQMS",
@@ -1639,6 +1760,13 @@
    "allow": true
   },
   {
+   "account": "tbiz",
+   "perm": "out.export",
+   "target": "sys:RQMS",
+   "allow": false,
+   "reason": "role"
+  },
+  {
    "account": "tadm",
    "perm": "dbcat.view",
    "target": "-",
@@ -1720,6 +1848,12 @@
    "allow": true
   },
   {
+   "account": "tbiz",
+   "perm": "dbcat.view",
+   "target": "-",
+   "allow": true
+  },
+  {
    "account": "tadm",
    "perm": "dbcat.view",
    "target": "sys:ERP",
@@ -1801,6 +1935,12 @@
    "allow": true
   },
   {
+   "account": "tbiz",
+   "perm": "dbcat.view",
+   "target": "sys:ERP",
+   "allow": true
+  },
+  {
    "account": "tadm",
    "perm": "dbcat.view",
    "target": "sys:RQMS",
@@ -1884,6 +2024,12 @@
    "allow": true
   },
   {
+   "account": "tbiz",
+   "perm": "dbcat.view",
+   "target": "sys:RQMS",
+   "allow": true
+  },
+  {
    "account": "tadm",
    "perm": "dbcat.collect",
    "target": "-",
@@ -1968,6 +2114,13 @@
    "allow": true
   },
   {
+   "account": "tbiz",
+   "perm": "dbcat.collect",
+   "target": "-",
+   "allow": false,
+   "reason": "role"
+  },
+  {
    "account": "tadm",
    "perm": "dbcat.collect",
    "target": "sys:ERP",
@@ -2053,6 +2206,13 @@
    "allow": true
   },
   {
+   "account": "tbiz",
+   "perm": "dbcat.collect",
+   "target": "sys:ERP",
+   "allow": false,
+   "reason": "role"
+  },
+  {
    "account": "tadm",
    "perm": "dbcat.collect",
    "target": "sys:RQMS",
@@ -2140,6 +2300,13 @@
    "target": "sys:RQMS",
    "allow": false,
    "reason": "scope"
+  },
+  {
+   "account": "tbiz",
+   "perm": "dbcat.collect",
+   "target": "sys:RQMS",
+   "allow": false,
+   "reason": "role"
   },
   {
    "account": "tadm",
@@ -2226,6 +2393,13 @@
   },
   {
    "account": "tmulti",
+   "perm": "dbcat.source",
+   "target": "-",
+   "allow": false,
+   "reason": "role"
+  },
+  {
+   "account": "tbiz",
    "perm": "dbcat.source",
    "target": "-",
    "allow": false,
@@ -2307,6 +2481,12 @@
   },
   {
    "account": "tmulti",
+   "perm": "dict.view",
+   "target": "-",
+   "allow": true
+  },
+  {
+   "account": "tbiz",
    "perm": "dict.view",
    "target": "-",
    "allow": true
@@ -2392,6 +2572,12 @@
   },
   {
    "account": "tmulti",
+   "perm": "dict.request",
+   "target": "-",
+   "allow": true
+  },
+  {
+   "account": "tbiz",
    "perm": "dict.request",
    "target": "-",
    "allow": true
@@ -2485,6 +2671,13 @@
    "allow": true
   },
   {
+   "account": "tbiz",
+   "perm": "cand.decide",
+   "target": "-",
+   "allow": false,
+   "reason": "role"
+  },
+  {
    "account": "tadm",
    "perm": "dict.publish",
    "target": "-",
@@ -2573,6 +2766,13 @@
    "allow": true
   },
   {
+   "account": "tbiz",
+   "perm": "dict.publish",
+   "target": "-",
+   "allow": false,
+   "reason": "role"
+  },
+  {
    "account": "tadm",
    "perm": "dict.purge",
    "target": "-",
@@ -2660,6 +2860,13 @@
    "allow": true
   },
   {
+   "account": "tbiz",
+   "perm": "dict.purge",
+   "target": "-",
+   "allow": false,
+   "reason": "role"
+  },
+  {
    "account": "tadm",
    "perm": "dict.group",
    "target": "-",
@@ -2747,6 +2954,13 @@
    "allow": true
   },
   {
+   "account": "tbiz",
+   "perm": "dict.group",
+   "target": "-",
+   "allow": false,
+   "reason": "role"
+  },
+  {
    "account": "tadm",
    "perm": "dict.common",
    "target": "-",
@@ -2833,6 +3047,13 @@
    "allow": true
   },
   {
+   "account": "tbiz",
+   "perm": "dict.common",
+   "target": "-",
+   "allow": false,
+   "reason": "role"
+  },
+  {
    "account": "tadm",
    "perm": "excel.viewall",
    "target": "-",
@@ -2920,6 +3141,13 @@
    "allow": true
   },
   {
+   "account": "tbiz",
+   "perm": "excel.viewall",
+   "target": "-",
+   "allow": false,
+   "reason": "role"
+  },
+  {
    "account": "tadm",
    "perm": "type.std",
    "target": "-",
@@ -3007,6 +3235,13 @@
    "allow": true
   },
   {
+   "account": "tbiz",
+   "perm": "type.std",
+   "target": "-",
+   "allow": false,
+   "reason": "role"
+  },
+  {
    "account": "tadm",
    "perm": "type.add",
    "target": "-",
@@ -3094,6 +3329,13 @@
    "allow": true
   },
   {
+   "account": "tbiz",
+   "perm": "type.add",
+   "target": "-",
+   "allow": false,
+   "reason": "role"
+  },
+  {
    "account": "tadm",
    "perm": "type.map",
    "target": "-",
@@ -3179,6 +3421,13 @@
    "perm": "type.map",
    "target": "-",
    "allow": true
+  },
+  {
+   "account": "tbiz",
+   "perm": "type.map",
+   "target": "-",
+   "allow": false,
+   "reason": "role"
   },
   {
    "account": "tadm",
@@ -3269,6 +3518,13 @@
    "allow": true
   },
   {
+   "account": "tbiz",
+   "perm": "type.map",
+   "target": "sys:ERP",
+   "allow": false,
+   "reason": "role"
+  },
+  {
    "account": "tadm",
    "perm": "type.map",
    "target": "sys:RQMS",
@@ -3359,6 +3615,13 @@
    "reason": "scope"
   },
   {
+   "account": "tbiz",
+   "perm": "type.map",
+   "target": "sys:RQMS",
+   "allow": false,
+   "reason": "role"
+  },
+  {
    "account": "tadm",
    "perm": "type.request",
    "target": "-",
@@ -3447,6 +3710,13 @@
    "allow": true
   },
   {
+   "account": "tbiz",
+   "perm": "type.request",
+   "target": "-",
+   "allow": false,
+   "reason": "role"
+  },
+  {
    "account": "tadm",
    "perm": "type.request",
    "target": "sys:ERP",
@@ -3533,6 +3803,13 @@
    "perm": "type.request",
    "target": "sys:ERP",
    "allow": true
+  },
+  {
+   "account": "tbiz",
+   "perm": "type.request",
+   "target": "sys:ERP",
+   "allow": false,
+   "reason": "role"
   },
   {
    "account": "tadm",
@@ -3624,6 +3901,13 @@
    "target": "sys:RQMS",
    "allow": false,
    "reason": "scope"
+  },
+  {
+   "account": "tbiz",
+   "perm": "type.request",
+   "target": "sys:RQMS",
+   "allow": false,
+   "reason": "role"
   },
   {
    "account": "tadm",
@@ -3714,6 +3998,13 @@
    "allow": true
   },
   {
+   "account": "tbiz",
+   "perm": "appr.da",
+   "target": "doc:dict",
+   "allow": false,
+   "reason": "role"
+  },
+  {
    "account": "tadm",
    "perm": "appr.da",
    "target": "doc:model:ERP",
@@ -3803,6 +4094,13 @@
    "allow": true
   },
   {
+   "account": "tbiz",
+   "perm": "appr.da",
+   "target": "doc:model:ERP",
+   "allow": false,
+   "reason": "role"
+  },
+  {
    "account": "tadm",
    "perm": "appr.da",
    "target": "doc:model:RQMS",
@@ -3893,6 +4191,306 @@
    "reason": "scope"
   },
   {
+   "account": "tbiz",
+   "perm": "appr.da",
+   "target": "doc:model:RQMS",
+   "allow": false,
+   "reason": "role"
+  },
+  {
+   "account": "tadm",
+   "perm": "appr.biz",
+   "target": "doc:dict",
+   "allow": false,
+   "reason": "role"
+  },
+  {
+   "account": "tda",
+   "perm": "appr.biz",
+   "target": "doc:dict",
+   "allow": false,
+   "reason": "role"
+  },
+  {
+   "account": "tda2",
+   "perm": "appr.biz",
+   "target": "doc:dict",
+   "allow": false,
+   "reason": "role"
+  },
+  {
+   "account": "tmod",
+   "perm": "appr.biz",
+   "target": "doc:dict",
+   "allow": false,
+   "reason": "role"
+  },
+  {
+   "account": "tmodin",
+   "perm": "appr.biz",
+   "target": "doc:dict",
+   "allow": false,
+   "reason": "role"
+  },
+  {
+   "account": "town",
+   "perm": "appr.biz",
+   "target": "doc:dict",
+   "allow": false,
+   "reason": "role"
+  },
+  {
+   "account": "town2",
+   "perm": "appr.biz",
+   "target": "doc:dict",
+   "allow": false,
+   "reason": "role"
+  },
+  {
+   "account": "taud",
+   "perm": "appr.biz",
+   "target": "doc:dict",
+   "allow": false,
+   "reason": "role"
+  },
+  {
+   "account": "tview",
+   "perm": "appr.biz",
+   "target": "doc:dict",
+   "allow": false,
+   "reason": "role"
+  },
+  {
+   "account": "texp",
+   "perm": "appr.biz",
+   "target": "doc:dict",
+   "allow": false,
+   "reason": "expired"
+  },
+  {
+   "account": "tdatmp",
+   "perm": "appr.biz",
+   "target": "doc:dict",
+   "allow": false,
+   "reason": "role"
+  },
+  {
+   "account": "tstop",
+   "perm": "appr.biz",
+   "target": "doc:dict",
+   "allow": false,
+   "reason": "stopped"
+  },
+  {
+   "account": "tmulti",
+   "perm": "appr.biz",
+   "target": "doc:dict",
+   "allow": false,
+   "reason": "role"
+  },
+  {
+   "account": "tbiz",
+   "perm": "appr.biz",
+   "target": "doc:dict",
+   "allow": false,
+   "reason": "scope"
+  },
+  {
+   "account": "tadm",
+   "perm": "appr.biz",
+   "target": "doc:model:ERP",
+   "allow": false,
+   "reason": "role"
+  },
+  {
+   "account": "tda",
+   "perm": "appr.biz",
+   "target": "doc:model:ERP",
+   "allow": false,
+   "reason": "role"
+  },
+  {
+   "account": "tda2",
+   "perm": "appr.biz",
+   "target": "doc:model:ERP",
+   "allow": false,
+   "reason": "role"
+  },
+  {
+   "account": "tmod",
+   "perm": "appr.biz",
+   "target": "doc:model:ERP",
+   "allow": false,
+   "reason": "role"
+  },
+  {
+   "account": "tmodin",
+   "perm": "appr.biz",
+   "target": "doc:model:ERP",
+   "allow": false,
+   "reason": "role"
+  },
+  {
+   "account": "town",
+   "perm": "appr.biz",
+   "target": "doc:model:ERP",
+   "allow": false,
+   "reason": "role"
+  },
+  {
+   "account": "town2",
+   "perm": "appr.biz",
+   "target": "doc:model:ERP",
+   "allow": false,
+   "reason": "role"
+  },
+  {
+   "account": "taud",
+   "perm": "appr.biz",
+   "target": "doc:model:ERP",
+   "allow": false,
+   "reason": "role"
+  },
+  {
+   "account": "tview",
+   "perm": "appr.biz",
+   "target": "doc:model:ERP",
+   "allow": false,
+   "reason": "role"
+  },
+  {
+   "account": "texp",
+   "perm": "appr.biz",
+   "target": "doc:model:ERP",
+   "allow": false,
+   "reason": "expired"
+  },
+  {
+   "account": "tdatmp",
+   "perm": "appr.biz",
+   "target": "doc:model:ERP",
+   "allow": false,
+   "reason": "role"
+  },
+  {
+   "account": "tstop",
+   "perm": "appr.biz",
+   "target": "doc:model:ERP",
+   "allow": false,
+   "reason": "stopped"
+  },
+  {
+   "account": "tmulti",
+   "perm": "appr.biz",
+   "target": "doc:model:ERP",
+   "allow": false,
+   "reason": "role"
+  },
+  {
+   "account": "tbiz",
+   "perm": "appr.biz",
+   "target": "doc:model:ERP",
+   "allow": true
+  },
+  {
+   "account": "tadm",
+   "perm": "appr.biz",
+   "target": "doc:model:RQMS",
+   "allow": false,
+   "reason": "role"
+  },
+  {
+   "account": "tda",
+   "perm": "appr.biz",
+   "target": "doc:model:RQMS",
+   "allow": false,
+   "reason": "role"
+  },
+  {
+   "account": "tda2",
+   "perm": "appr.biz",
+   "target": "doc:model:RQMS",
+   "allow": false,
+   "reason": "role"
+  },
+  {
+   "account": "tmod",
+   "perm": "appr.biz",
+   "target": "doc:model:RQMS",
+   "allow": false,
+   "reason": "role"
+  },
+  {
+   "account": "tmodin",
+   "perm": "appr.biz",
+   "target": "doc:model:RQMS",
+   "allow": false,
+   "reason": "role"
+  },
+  {
+   "account": "town",
+   "perm": "appr.biz",
+   "target": "doc:model:RQMS",
+   "allow": false,
+   "reason": "role"
+  },
+  {
+   "account": "town2",
+   "perm": "appr.biz",
+   "target": "doc:model:RQMS",
+   "allow": false,
+   "reason": "role"
+  },
+  {
+   "account": "taud",
+   "perm": "appr.biz",
+   "target": "doc:model:RQMS",
+   "allow": false,
+   "reason": "role"
+  },
+  {
+   "account": "tview",
+   "perm": "appr.biz",
+   "target": "doc:model:RQMS",
+   "allow": false,
+   "reason": "role"
+  },
+  {
+   "account": "texp",
+   "perm": "appr.biz",
+   "target": "doc:model:RQMS",
+   "allow": false,
+   "reason": "expired"
+  },
+  {
+   "account": "tdatmp",
+   "perm": "appr.biz",
+   "target": "doc:model:RQMS",
+   "allow": false,
+   "reason": "role"
+  },
+  {
+   "account": "tstop",
+   "perm": "appr.biz",
+   "target": "doc:model:RQMS",
+   "allow": false,
+   "reason": "stopped"
+  },
+  {
+   "account": "tmulti",
+   "perm": "appr.biz",
+   "target": "doc:model:RQMS",
+   "allow": false,
+   "reason": "role"
+  },
+  {
+   "account": "tbiz",
+   "perm": "appr.biz",
+   "target": "doc:model:RQMS",
+   "allow": false,
+   "reason": "scope"
+  },
+  {
    "account": "tadm",
    "perm": "appr.final",
    "target": "doc:dict",
@@ -3982,6 +4580,13 @@
    "reason": "role"
   },
   {
+   "account": "tbiz",
+   "perm": "appr.final",
+   "target": "doc:dict",
+   "allow": false,
+   "reason": "role"
+  },
+  {
    "account": "tadm",
    "perm": "appr.final",
    "target": "doc:model:ERP",
@@ -4065,6 +4670,13 @@
   },
   {
    "account": "tmulti",
+   "perm": "appr.final",
+   "target": "doc:model:ERP",
+   "allow": false,
+   "reason": "role"
+  },
+  {
+   "account": "tbiz",
    "perm": "appr.final",
    "target": "doc:model:ERP",
    "allow": false,
@@ -4162,6 +4774,13 @@
    "reason": "role"
   },
   {
+   "account": "tbiz",
+   "perm": "appr.final",
+   "target": "doc:model:RQMS",
+   "allow": false,
+   "reason": "role"
+  },
+  {
    "account": "tadm",
    "perm": "appr.viewall",
    "target": "done:dict",
@@ -4246,6 +4865,13 @@
    "allow": true
   },
   {
+   "account": "tbiz",
+   "perm": "appr.viewall",
+   "target": "done:dict",
+   "allow": false,
+   "reason": "role"
+  },
+  {
    "account": "tadm",
    "perm": "appr.viewall",
    "target": "done:model:ERP",
@@ -4328,6 +4954,13 @@
    "perm": "appr.viewall",
    "target": "done:model:ERP",
    "allow": true
+  },
+  {
+   "account": "tbiz",
+   "perm": "appr.viewall",
+   "target": "done:model:ERP",
+   "allow": false,
+   "reason": "role"
   },
   {
    "account": "tadm",
@@ -4415,6 +5048,13 @@
    "allow": true
   },
   {
+   "account": "tbiz",
+   "perm": "appr.viewall",
+   "target": "done:model:RQMS",
+   "allow": false,
+   "reason": "role"
+  },
+  {
    "account": "tadm",
    "perm": "admin.confirm",
    "target": "-",
@@ -4504,6 +5144,13 @@
    "reason": "role"
   },
   {
+   "account": "tbiz",
+   "perm": "admin.confirm",
+   "target": "-",
+   "allow": false,
+   "reason": "role"
+  },
+  {
    "account": "tadm",
    "perm": "audit.view",
    "target": "-",
@@ -4587,6 +5234,13 @@
    "allow": true
   },
   {
+   "account": "tbiz",
+   "perm": "audit.view",
+   "target": "-",
+   "allow": false,
+   "reason": "role"
+  },
+  {
    "account": "tadm",
    "perm": "settings",
    "target": "-",
@@ -4677,6 +5331,13 @@
    "reason": "role"
   },
   {
+   "account": "tbiz",
+   "perm": "settings",
+   "target": "-",
+   "allow": false,
+   "reason": "role"
+  },
+  {
    "account": "tadm",
    "perm": "rules.edit",
    "target": "-",
@@ -4763,6 +5424,13 @@
    "allow": true
   },
   {
+   "account": "tbiz",
+   "perm": "rules.edit",
+   "target": "-",
+   "allow": false,
+   "reason": "role"
+  },
+  {
    "account": "tadm",
    "perm": "users",
    "target": "-",
@@ -4847,6 +5515,13 @@
   },
   {
    "account": "tmulti",
+   "perm": "users",
+   "target": "-",
+   "allow": false,
+   "reason": "role"
+  },
+  {
+   "account": "tbiz",
    "perm": "users",
    "target": "-",
    "allow": false,
@@ -4920,6 +5595,11 @@
    "allow": true
   },
   {
+   "account": "tbiz",
+   "case": "da:model:ERP:req=tmod",
+   "allow": false
+  },
+  {
    "account": "tadm",
    "case": "da:model:ERP:req=tmulti",
    "allow": false
@@ -4985,6 +5665,11 @@
    "allow": true
   },
   {
+   "account": "tbiz",
+   "case": "da:model:ERP:req=tmulti",
+   "allow": false
+  },
+  {
    "account": "tadm",
    "case": "da:model:ERP:req=tmulti:selfOff",
    "allow": false
@@ -5050,6 +5735,11 @@
    "allow": false
   },
   {
+   "account": "tbiz",
+   "case": "da:model:ERP:req=tmulti:selfOff",
+   "allow": false
+  },
+  {
    "account": "tadm",
    "case": "final:model:ERP:req=tmod,da=tda",
    "allow": false
@@ -5115,6 +5805,11 @@
    "allow": false
   },
   {
+   "account": "tbiz",
+   "case": "final:model:ERP:req=tmod,da=tda",
+   "allow": false
+  },
+  {
    "account": "tadm",
    "case": "final:dict:req=town2,da=tda",
    "allow": false
@@ -5180,6 +5875,151 @@
    "allow": false
   },
   {
+   "account": "tbiz",
+   "case": "final:dict:req=town2,da=tda",
+   "allow": false
+  },
+  {
+   "account": "tadm",
+   "case": "biz:model:ERP:req=tmod,da=tda",
+   "allow": false
+  },
+  {
+   "account": "tda",
+   "case": "biz:model:ERP:req=tmod,da=tda",
+   "allow": false
+  },
+  {
+   "account": "tda2",
+   "case": "biz:model:ERP:req=tmod,da=tda",
+   "allow": false
+  },
+  {
+   "account": "tmod",
+   "case": "biz:model:ERP:req=tmod,da=tda",
+   "allow": false
+  },
+  {
+   "account": "tmodin",
+   "case": "biz:model:ERP:req=tmod,da=tda",
+   "allow": false
+  },
+  {
+   "account": "town",
+   "case": "biz:model:ERP:req=tmod,da=tda",
+   "allow": false
+  },
+  {
+   "account": "town2",
+   "case": "biz:model:ERP:req=tmod,da=tda",
+   "allow": false
+  },
+  {
+   "account": "taud",
+   "case": "biz:model:ERP:req=tmod,da=tda",
+   "allow": false
+  },
+  {
+   "account": "tview",
+   "case": "biz:model:ERP:req=tmod,da=tda",
+   "allow": false
+  },
+  {
+   "account": "texp",
+   "case": "biz:model:ERP:req=tmod,da=tda",
+   "allow": false
+  },
+  {
+   "account": "tdatmp",
+   "case": "biz:model:ERP:req=tmod,da=tda",
+   "allow": false
+  },
+  {
+   "account": "tstop",
+   "case": "biz:model:ERP:req=tmod,da=tda",
+   "allow": false
+  },
+  {
+   "account": "tmulti",
+   "case": "biz:model:ERP:req=tmod,da=tda",
+   "allow": false
+  },
+  {
+   "account": "tbiz",
+   "case": "biz:model:ERP:req=tmod,da=tda",
+   "allow": true
+  },
+  {
+   "account": "tadm",
+   "case": "biz:model:RQMS:req=tmodin,da=tda2",
+   "allow": false
+  },
+  {
+   "account": "tda",
+   "case": "biz:model:RQMS:req=tmodin,da=tda2",
+   "allow": false
+  },
+  {
+   "account": "tda2",
+   "case": "biz:model:RQMS:req=tmodin,da=tda2",
+   "allow": false
+  },
+  {
+   "account": "tmod",
+   "case": "biz:model:RQMS:req=tmodin,da=tda2",
+   "allow": false
+  },
+  {
+   "account": "tmodin",
+   "case": "biz:model:RQMS:req=tmodin,da=tda2",
+   "allow": false
+  },
+  {
+   "account": "town",
+   "case": "biz:model:RQMS:req=tmodin,da=tda2",
+   "allow": false
+  },
+  {
+   "account": "town2",
+   "case": "biz:model:RQMS:req=tmodin,da=tda2",
+   "allow": false
+  },
+  {
+   "account": "taud",
+   "case": "biz:model:RQMS:req=tmodin,da=tda2",
+   "allow": false
+  },
+  {
+   "account": "tview",
+   "case": "biz:model:RQMS:req=tmodin,da=tda2",
+   "allow": false
+  },
+  {
+   "account": "texp",
+   "case": "biz:model:RQMS:req=tmodin,da=tda2",
+   "allow": false
+  },
+  {
+   "account": "tdatmp",
+   "case": "biz:model:RQMS:req=tmodin,da=tda2",
+   "allow": false
+  },
+  {
+   "account": "tstop",
+   "case": "biz:model:RQMS:req=tmodin,da=tda2",
+   "allow": false
+  },
+  {
+   "account": "tmulti",
+   "case": "biz:model:RQMS:req=tmodin,da=tda2",
+   "allow": false
+  },
+  {
+   "account": "tbiz",
+   "case": "biz:model:RQMS:req=tmodin,da=tda2",
+   "allow": false
+  },
+  {
    "account": "tadm",
    "case": "final:model:RQMS:req=tmodin,da=tda2",
    "allow": false
@@ -5241,6 +6081,11 @@
   },
   {
    "account": "tmulti",
+   "case": "final:model:RQMS:req=tmodin,da=tda2",
+   "allow": false
+  },
+  {
+   "account": "tbiz",
    "case": "final:model:RQMS:req=tmodin,da=tda2",
    "allow": false
   }

@@ -11,6 +11,8 @@ export interface TestAccount {
   name: string;
   roles: Role[];
   systems: string[];
+  /** 업무 담당자: 할당 업무 영역 */
+  areas?: string[];
   kind?: AccountKind;
   /** 오늘 기준 사용 기한(일). 음수 = 이미 지남 */
   untilDays?: number;
@@ -34,4 +36,5 @@ export const TEST_ACCOUNTS: readonly TestAccount[] = [
   { id: 'tdatmp', name: '시험 DA(임시 비밀번호)', roles: ['da'], systems: ['ERP'], pwTemp: true, note: '비밀번호를 바꾸기 전 결재 잠김' },
   { id: 'tstop', name: '시험 사용 중지', roles: ['modeler'], systems: ['ERP'], status: 'stopped', note: '사용 중지 — 권한 없음' },
   { id: 'tmulti', name: '시험 겸임(모델러+DA)', roles: ['modeler', 'da'], systems: ['ERP'], note: '자기 승인 규칙' },
+  { id: 'tbiz', name: '시험 업무 담당자', roles: ['biz'], systems: ['ERP'], areas: ['e_hr'], note: '할당 영역(인사관리) 업무 검토 · 통합ERP 모든 영역 수정 · 사전 신청 (FB-7)' },
 ];

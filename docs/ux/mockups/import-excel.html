@@ -211,7 +211,7 @@ window.pageInit = function () {
         row(memo, `${par.n}메모내역`, '', 'MEMO_CN', '메모내용', tV, 1000, '', '', '', '', '', '', '')]); };
   if (!ADDX) { $('xi-ex-add').disabled = true; $('xi-ex-add').title = '편집할 수 있는 업무 영역이 없습니다'; }
   { const D = getDict().filter(x => x.st === '사용'), W0 = D.filter(x => x.k === 'word'), T0 = D.filter(x => x.k === 'term'), f = n => n.toLocaleString('ko-KR');   // B-2 · U-11: numbers only — the advice waits for the file (③)
-    const pend = getDocs().filter(d => d.type === 'dict' && ['da', 'final'].includes(d.step) && (d.items || []).some(i => ['word', 'term'].includes(i.k) && (i.act ? i.act === '추가' : !i.id))).length;
+    const pend = getDocs().filter(d => d.type === 'dict' && LIVE_STEPS.includes(d.step) && (d.items || []).some(i => ['word', 'term'].includes(i.k) && (i.act ? i.act === '추가' : !i.id))).length;
     $('xi-dict').innerHTML = `<i data-ic=info></i><div class="grow">사전(공통표준 + 기관): 단어 <b>${f(W0.length)}</b>(기관 ${f(W0.filter(x => x.src === '기관').length)}) · 용어 <b>${f(T0.length)}</b>(기관 ${f(T0.filter(x => x.src === '기관').length)}) · 결재 중인 단어 · 용어 추가 <b>${pend}</b></div>`; }
   $('xi-tpl-note').textContent = `예시 타입: ${SYS.db} 매핑(${tV} · ${tN} · ${tT})`;
   $('xi-tpl').onclick = () => {
@@ -480,7 +480,7 @@ window.pageInit = function () {
     drawPlan(); foot();
   }
   /* B-1: what the dictionary would make of the columns (a rough count — 예상) */
-  const dictDocs = () => getDocs().filter(d => d.type === 'dict' && ['da', 'final'].includes(d.step) && (d.items || []).some(i => ['word', 'term'].includes(i.k) && (i.act ? i.act === '추가' : !i.id)));   // U-23: word · term additions only
+  const dictDocs = () => getDocs().filter(d => d.type === 'dict' && LIVE_STEPS.includes(d.step) && (d.items || []).some(i => ['word', 'term'].includes(i.k) && (i.act ? i.act === '추가' : !i.id)));   // U-23: word · term additions only
   const useTerms = new Set(getDict().filter(x => x.k === 'term' && x.st === '사용').map(x => x.name));   // F-11: terms in use only
   const LOW_STD = 50;
   function drawStd() {
@@ -669,7 +669,7 @@ window.pageInit = function () {
     if (HAS_IMP) { $('xi-undo').onclick = () => IH.open(area, IMP, $('xi-undo'), r => { hist(); if (r && r.area) { areaGone(); } else if (r) { if (!importOpen(area, UNDO.ver).some(b => b.id === IMP)) $('xi-undo').disabled = true; $('xi-undo-t').innerHTML = `<b>가져오기를 취소했습니다</b> — 엔터티 ${r.n.E}개를 지운 항목으로 옮겼습니다${r.kept.length ? `(남긴 항목 ${r.kept.length})` : ''}. 모델의 ‘지운 항목’에서 같은 id로 되살릴 수 있습니다.`; } }); return; }
     /* fallback (공용 가져오기 함수가 없을 때): the old one-time undo — same version · revision only */
     $('xi-undo').onclick = () => {
-      if (liveRoleChanged() || offWhy(area) || !liveCanEdit(area) || modelLock(area).state !== 'edit' || getDocs().some(d => d.area === area && ['da', 'final'].includes(d.step))) { $('xi-undo').disabled = true; $('xi-undo-t').innerHTML = '<b class="u-danger">권한 · 결재 상태가 바뀌어 되돌릴 수 없습니다(편집 권한 회수 · 확정 신청 · 잠금) — 모델에서 직접 고치세요.</b>'; return; }   /* R-26: re-checked at cancel time */
+      if (liveRoleChanged() || offWhy(area) || !liveCanEdit(area) || modelLock(area).state !== 'edit' || getDocs().some(d => d.area === area && LIVE_STEPS.includes(d.step))) { $('xi-undo').disabled = true; $('xi-undo-t').innerHTML = '<b class="u-danger">권한 · 결재 상태가 바뀌어 되돌릴 수 없습니다(편집 권한 회수 · 확정 신청 · 잠금) — 모델에서 직접 고치세요.</b>'; return; }   /* R-26: re-checked at cancel time */
       const cur = getModelData(area, UNDO.ver); if (!cur || (cur.rev || 0) !== UNDO.rev || getModel(area).ver !== UNDO.ver) { $('xi-undo').disabled = true; $('xi-undo-t').innerHTML = '<b class="u-danger">가져온 뒤 다른 편집이 있어 되돌릴 수 없습니다 — 모델에서 직접 고치세요.</b>'; return; }
       if (!$('xi-undo').dataset.armed) { $('xi-undo').dataset.armed = '1'; $('xi-undo').textContent = '취소 확인'; $('xi-undo-t').innerHTML = `<b class="u-danger">한 번 더 누르면 ${UNDO.isNew ? `업무 영역 ‘${esc(m.name)}’을(를) 지웁니다` : '가져오기 전 상태로 돌립니다'}.</b>`; return; }
       let ok;

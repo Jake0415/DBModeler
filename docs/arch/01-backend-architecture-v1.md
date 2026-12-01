@@ -8,10 +8,10 @@
 | 항목 | 1차안 |
 |---|---|
 | 배포 | 기관 **내부망 단일 서버(온프레미스)**, Docker Compose. 동시 사용 6~20명. 외부 인터넷 의존 없음 |
-| 언어 · 런타임 | **TypeScript(Node 26 LTS)** 한 언어 — **확정** — 프런트(React · React Flow · Yjs)와 규칙 코드를 함께 쓴다(§2) |
+| 언어 · 런타임 | **TypeScript(Node 26 LTS — 버전 기준선 §14)** 한 언어 — **확정** — 프런트(React · React Flow · Yjs)와 규칙 코드를 함께 쓴다(§2) |
 | API 서버 | **NestJS(Fastify 어댑터)** — 모듈 경계 · DI · 가드(RBAC) · OpenAPI 자동 |
 | 공동 편집 | **Hocuspocus(Yjs)** — API 서버와 같은 저장소의 별도 프로세스, 인증 · 권한은 API와 같은 코드 |
-| DB | **PostgreSQL 16** 하나(업무 데이터 · Yjs 문서 · 작업 큐 · 세션) + `pg_trgm` 검색 색인 |
+| DB | **PostgreSQL 18**(§14 — 2026-12-01 갱신, 기존 16) 하나(업무 데이터 · Yjs 문서 · 작업 큐 · 세션) + `pg_trgm` 검색 색인 |
 | 작업 큐 | **pg-boss**(PostgreSQL 기반) — 엑셀 읽기 · 산출물 · 공식 ERD 렌더 · 만료 처리. Redis 없이 시작 |
 | 파일 | 업로드 원본 · 산출물은 **로컬 볼륨**(기본) 또는 S3 호환(MinIO, 선택) |
 | ORM · 마이그레이션 | **Drizzle ORM** + SQL 마이그레이션(검토 가능한 SQL 파일) |
@@ -73,7 +73,7 @@
 ```
 neodb/
 ├ apps/
-│  ├ web/            React 18 · Vite · TS · TanStack Query · Zustand · React Flow · Yjs (목업 → 제품)
+│  ├ web/            React 19 · Vite 8 · TS · TanStack Query · Zustand · React Flow(@xyflow/react 13) · Yjs (목업 → 제품, 판은 §14)
 │  ├ api/            NestJS(Fastify) — REST /api/v1, 인증 · RBAC · 업무 모듈, OpenAPI
 │  ├ collab/         Hocuspocus — Yjs WebSocket /collab, 인증 · 잠금 확인 · 저장 훅
 │  └ worker/         pg-boss 작업 처리 — 엑셀 · 산출물 · 공식 ERD(헤드리스 Chromium) · 만료 · 메일
@@ -218,7 +218,7 @@ web ──POST /areas/e_hr/versions/5/submit──▶ api
               ├─ /api/v1/events (SSE)
               └─ /collab      → collab (Node, 1 프로세스, WebSocket)
 worker (Node, 1 프로세스 + 헤드리스 Chromium)
-PostgreSQL 16 (pg_trgm) ─ 일일 전체 백업 + WAL 보관(PITR)
+PostgreSQL 18 (pg_trgm) ─ 일일 전체 백업 + WAL 보관(PITR)
 /data/files (업로드 · 산출물 볼륨)
 ```
 - Docker Compose 한 벌, 외부 CDN 없음(글꼴 · 라이브러리 자체 호스팅 — 디자인 가이드 §10).
@@ -365,3 +365,46 @@ PostgreSQL 16 (pg_trgm) ─ 일일 전체 백업 + WAL 보관(PITR)
 | **B4 W2** | DDL 가져오기 · 영역 이동 · 통합 보기 고도화 등 W2 | 20 W2 |
 | **B5 운영 준비** (1~2주) | 성능 회귀 · 보안 점검 · 복구 리허설 · 설치 문서 | 내부망 인수 시험 |
 - 일정은 **개발 2~3명 · 기관 환경(망 분리 서버 · IdP) 접근 가능**을 가정한 대략값이다. 인력 · 접근 조건이 정해지면 다시 잡는다.
+
+## 14. 버전 기준선 · 갱신 절차 (2026-12-01)
+> 사용자 요구: **백엔드(Node · API 서버 등)는 설치 시점의 최신 버전으로**. 조사: 2026-12-01 공식 출처(nodejs.org 릴리스 일정 · npm 레지스트리 · postgresql.org versioning · nginx.org · 각 프로젝트 releases). 이 표가 앞 절의 버전 표기보다 우선한다.
+
+### 14.1 규칙
+1. **구축 시작(B0 · Orca P0) 때 한 번 기준선을 정한다** — 그 시점의 **최신 안정판**. LTS · 지원 주기가 있는 것(Node · PostgreSQL · OS)은 **지원 중인 최신 LTS · 주 버전의 최신 수정판**.
+2. 예외 두 가지만 둔다: ① **나온 지 한 달이 안 된 주 버전의 첫 판(.0)** 은 첫 수정판(.1)이 나올 때까지 직전 주 버전의 최신 수정판 ② **서로의 peer · engines가 맞지 않는 최신**은 맞는 가장 새 조합(예: TypeScript 7은 typescript-eslint가 아직 지원하지 않음). 예외는 이 표에 이유를 적는다.
+3. 정한 판은 **고정**한다 — `.nvmrc` · `engines` · `packageManager`에 정확한 판, `package-lock.json` 커밋 + `npm ci`, 이미지는 `태그@sha256` 다이제스트, 오프라인 묶음 `release-manifest.json`에 이미지 다이제스트 · npm 잠금 해시 · Chromium · 글꼴 판(설계 §13.7 · 인프라 §17). 내부망 설치는 언제나 같은 비트.
+4. **갱신**: 분기마다(Node · PostgreSQL은 수정판이 나올 때) 망 밖 빌드 서버에서 의존성 · 기반 이미지를 갱신 → `npm audit` · tsc · lint · vitest · E2E(시험 계획 G6) · 오프라인 설치 리허설을 통과해야 다음 묶음. **주 버전 올림**(PostgreSQL 19 · TypeScript 7 · Node 28 LTS 등)은 결정 기록을 거쳐 따로 계획. **보안 수정판은 주기와 상관없이 바로**.
+
+### 14.2 기준선 (2026-12-01 조사 — 구축 시작 때 규칙 1로 다시 확인)
+| 항목 | 지금 저장소 | 기준선 | 지원 · 이유 |
+|---|---|---|---|
+| Node.js | `.nvmrc` 26 · engines `>=24` | **26.14.x**(Active LTS) | 2029-04-30까지. engines `>=26 <27` · `.nvmrc` 정확한 판 |
+| npm | 11.20 | Node 동봉 **11.21.x** | `packageManager`로 고정(npm 12는 Node 동봉 아님) |
+| TypeScript | 5.9 | **6.0.x** | 예외 ②: 7.0은 typescript-eslint 8.x peer(<6.1) 미지원 |
+| @types/node | 24 | **26** | 런타임과 맞춤 |
+| NestJS(core · common · platform-fastify) | 11 | **12.x** | 구현 전이라 주 버전 변경 비용이 가장 적음 |
+| @nestjs/swagger | 미정 | **12.x** | Nest 12 짝 · OpenAPI 3.1 |
+| Fastify | 5.12 | 5.x 최신 | 같음 |
+| Drizzle ORM · drizzle-kit | 0.44 · 0.31 | **0.45.x** · 0.31.x | 0.x는 `^`가 부 버전을 넘지 않아 명시적으로 올림, 1.0 정식 때 재검토 |
+| pg · @node-rs/argon2 | 8.23 · 2.x | 최신 수정판 | 같음 |
+| pg-boss | 미설치 | **12.x** | node ≥22.12 |
+| Vitest · Vite | 3.2 · (7) | **Vitest 5 · Vite 8** | 짝 |
+| React · plugin-react | 문서 18 | **React 19 · plugin-react 6** | 18은 낡은 표기 |
+| @xyflow/react · elkjs | 스파이크 12 · 0.9 | **13.x · 0.12.x** | 스파이크 재검증 필요(깨지는 변화) |
+| TanStack Query · Zustand | 미정 | 5.x · 5.x | — |
+| Yjs · Hocuspocus | 스파이크 13.6 · 2.15 | **Yjs 13.6.x · Hocuspocus 4.x** | 2 → 4 API 변화 — collab 스파이크(T-P1-14)에서 재검증 |
+| exceljs | 4.4.0 | 4.4.0 | 마지막 배포 2023-10 — **위험 기록**(대안 검토는 T-P2-702) |
+| Playwright(+ Chromium) | 미설치 | **1.65.x**(Chromium 159) | worker 렌더러 · E2E가 같은 판, 글꼴 함께 고정 |
+| ESLint · typescript-eslint | 미설치 | **10.x · 8.x** | TS 6.0과 맞는 조합 |
+| Testcontainers | 미설치 | **12.x** | — |
+| OpenAPI 클라이언트 생성기 | 미정 | **결정 필요** — openapi-typescript 7 · @hey-api/openapi-ts · orval 중 하나(T-P1-02) | — |
+| PostgreSQL | 개발 compose `postgres:16` | **18.x**(2030-11-14까지) | 예외 ①: 19.0은 2026-11-19 출시 첫 판 — 19.1이 나오면 구축 시작 때 19로 |
+| nginx | 문서 `nginx:1.27-alpine` | **1.30.x-alpine(stable)** | 1.27은 지원 끝난 mainline |
+| Docker Engine · Compose | 미정 | Engine 29.x · Compose v5.x 이상(최소 지원 판으로 명시) | — |
+| 기반 OS | RHEL 9 계열 · Ubuntu 22.04/24.04 | **+ Ubuntu 26.04 LTS** | — |
+| Node 기반 이미지(api · collab · worker) | 없음 | `node:26.14-<배포판>@sha256` | Dockerfile 작성 때(T-P1-15) |
+
+### 14.3 적용 작업
+- **T-P0-04**(계약 · infra): 기준선 적용 — `.nvmrc` · engines · `packageManager` · 의존성 올림(Nest 12 · TS 6 · Vitest 5 · Drizzle 0.45 · @types/node 26) · `npm run build` · `npm test` 통과. **개발 DB 컨테이너 PostgreSQL 16 → 18은 데이터 디렉터리를 새로 만들어야 한다(주 버전 업그레이드 = 기존 개발 · worktree DB를 지움 또는 덤프 · 복원)** — 데이터를 지우는 변경이라 사람 확인 뒤(progress ‘확인 필요’). PostgreSQL 18 공식 이미지의 데이터 경로(PGDATA) 변경 여부는 그 작업에서 이미지 문서로 확인.
+- 스파이크(`spikes/*`) 재검증: Hocuspocus 4 · React Flow 13 · Vite 8로 측정을 다시 — T-P1-14(collab) · T-P2-406(캔버스) 시작 전.
+

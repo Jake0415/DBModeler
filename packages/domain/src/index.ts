@@ -3,12 +3,13 @@
  * 화면(목업 docs/ux/mockups)과 서버가 같은 이름을 쓴다. 기준어는 디자인 가이드 §11.
  */
 
-export const ROLES = ['modeler', 'da', 'owner', 'admin', 'auditor'] as const;
+export const ROLES = ['modeler', 'biz', 'da', 'owner', 'admin', 'auditor'] as const;
 export type Role = (typeof ROLES)[number];
 
 /** 화면에 보이는 역할 이름 (ROLE_NAME — 목업 app.js와 같음) */
 export const ROLE_NAME: Record<Role, string> = {
   modeler: '모델러',
+  biz: '업무 담당자',
   da: 'DA',
   owner: '기관 담당자',
   admin: 'Admin',
@@ -16,7 +17,7 @@ export const ROLE_NAME: Record<Role, string> = {
 };
 
 /** 새로 주거나 담당을 넓히면 기관 담당자 확인이 필요한 역할 (29 R-03) */
-export const HIGH_ROLES: readonly Role[] = ['da', 'owner', 'admin', 'auditor'];
+export const HIGH_ROLES: readonly Role[] = ['biz', 'da', 'owner', 'admin', 'auditor'];
 
 /** 소속 — 내부 · 외주 · 감리 (29 R-09) */
 export type AccountKind = 'in' | 'out' | 'aud';
@@ -43,6 +44,8 @@ export interface Actor {
   roles: Role[];
   /** 시스템 코드 목록 또는 ['전체'] */
   systems: string[];
+  /** 업무 담당자(biz): 할당된 업무 영역 — 업무 검토 결재 범위 (FB-7) */
+  areas?: string[];
   status: UserStatus;
   kind?: AccountKind;
   until?: string; // YYYY-MM-DD 사용 기한
@@ -52,7 +55,9 @@ export interface Actor {
 }
 
 /** 결재 단계 */
-export type Step = 'da' | 'final' | 'done' | 'rejected' | 'withdrawn';
+export type Step = 'da' | 'biz' | 'final' | 'done' | 'rejected' | 'withdrawn';
+/** 결재선에 올 수 있는 단계 — DA → (업무 검토) → (최종) */
+export type LineStep = 'da' | 'biz' | 'final';
 export type DocType = 'dict' | 'model';
 
 export interface DocHistoryEntry {
@@ -72,7 +77,7 @@ export interface ApprovalDoc {
   req: string;
   cc?: string[];
   /** 신청 당시 결재선 스냅샷 */
-  line?: Array<'da' | 'final'>;
+  line?: LineStep[];
   /** 모델 문서: 업무 영역 · 신청 당시 시스템 코드 */
   area?: string;
   sysAt?: { code: string };

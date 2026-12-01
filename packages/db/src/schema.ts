@@ -41,7 +41,7 @@ export const userRoles = iam.table(
   'user_roles',
   {
     userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
-    role: text('role', { enum: ['modeler', 'da', 'owner', 'admin', 'auditor'] }).notNull(),
+    role: text('role', { enum: ['modeler', 'biz', 'da', 'owner', 'admin', 'auditor'] }).notNull(),
   },
   (t) => [primaryKey({ columns: [t.userId, t.role] })],
 );

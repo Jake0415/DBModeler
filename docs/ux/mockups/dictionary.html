@@ -266,7 +266,7 @@ window.pageInit = function () {
   // short queries (2 characters or fewer, not initial consonants) use prefix match; long substring results count up to 1,000 (23 §6-1)
   const isShort = qs => qs && qs.length <= 2 && !isCho(qs) && !/\s/.test(qs);
   // DX-22: items in an open request I made (a pending marker on the item, or a new name in my open document)
-  const MYDOCS = getDocs().filter(d => d.type === 'dict' && d.req === ME.id && ['da', 'final'].includes(d.step));
+  const MYDOCS = getDocs().filter(d => d.type === 'dict' && d.req === ME.id && LIVE_STEPS.includes(d.step));
   const myPend = it => MYDOCS.some(d => d.id === it.pending || (d.items || []).some(x => !x.id && x.name === it.name));
   // DX-02: rows that can go into a bulk action — organisation items, not common, not already in an open request, not V0
   const pickable = it => it.src === '기관' && !it.pending && it.st !== '삭제 보관' && it.ver > 0;

@@ -198,7 +198,7 @@ window.pageInit = function () {
 
   const codes = () => getDict().filter(x => x.k === 'code' && x.ctype === '행정표준' && x.src === '공통');
   const valsTxt = vs => (vs || []).map(v => `${v.v} ${v.nm}`).join(', ');
-  const openCommon = () => getDocs().filter(d => d.type === 'dict' && d.kind === 'common' && ['da', 'final'].includes(d.step));
+  const openCommon = () => getDocs().filter(d => d.type === 'dict' && d.kind === 'common' && LIVE_STEPS.includes(d.step));
 
   /* ---- header: current edition ---- */
   function drawHead() {

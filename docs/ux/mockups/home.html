@@ -71,7 +71,7 @@ window.pageInit = function () {
   // one source for the common-standard edition (E1): getCommonVer() — the same value std-common.html shows
   $('dictver').innerHTML = `<a href="std-common.html" title="공통표준 · 행정표준코드 화면 열기">공통표준 ${getCommonVer().ver}</a> · <a href="dict-history.html">기관 사전 제정 ${getPub().cha}차</a>`;
   const days = (a, b) => Math.max(0, Math.round(((b || T0) - a) / 864e5));
-  const live = docs.filter(d => ['da', 'final'].includes(d.step));
+  const live = docs.filter(d => LIVE_STEPS.includes(d.step));
   const lead = ME.has('admin') ? 'admin' : ME.has('da') ? 'da' : ME.has('owner') ? 'owner' : 'modeler';
   const showStats = lead !== 'modeler';
 
@@ -109,7 +109,7 @@ window.pageInit = function () {
     const gaps = SYSLIST.filter(s => !s.off).map(s => { const a = Object.keys(getAllModels()).find(k => (getAllModels()[k].system || 'RQMS') === s.code); return a && lineGaps({ type: 'model', area: a, req: '_none' }).length ? escH(s.name) : null; }).filter(Boolean); if (gaps.length) T.push({ w: 96, t: '결재 공백 — 처리할 사람이 없는 시스템', n: gaps.length, old: null, st: tag('err', gaps.join(' · ')), go: ['사용자 · 역할', 'settings.html?tab=users'] });
     const al = live.filter(docLate); T.push({ w: 80 + al.length, t: '기한 넘긴 결재 · 기관 전체', n: al.length, old: oldest(al), st: al.length ? tag('err', `${SLA}일 넘김`) : '', go: ['오래 머무는 결재', '#stale'] });
   }
-  { const me0 = USERS[ME.id] || ME; if (me0.until && daysLeft(me0) !== null && daysLeft(me0) <= 14) { const mine0 = docs.filter(d => ['da', 'final'].includes(d.step) && d.req === ME.id).length; T.push({ w: 120, t: `내 계정 사용 기한 D-${daysLeft(me0)} (${me0.until})`, n: mine0, old: null, st: tag('warn', '남은 일: 진행 중 신청'), go: ['내 신청', 'approvals.html?box=mine'] }); } }   /* N-04 */
+  { const me0 = USERS[ME.id] || ME; if (me0.until && daysLeft(me0) !== null && daysLeft(me0) <= 14) { const mine0 = docs.filter(d => LIVE_STEPS.includes(d.step) && d.req === ME.id).length; T.push({ w: 120, t: `내 계정 사용 기한 D-${daysLeft(me0)} (${me0.until})`, n: mine0, old: null, st: tag('warn', '남은 일: 진행 중 신청'), go: ['내 신청', 'approvals.html?box=mine'] }); } }   /* N-04 */
   if (!ME.roles.length || (ME.roles.length === 1 && ME.has('auditor'))) { T.push({ w: 50, t: ME.has('auditor') ? '감리 — 끝난 결재 문서' : '조회 — 표준 사전', n: ME.has('auditor') ? docs.filter(d => d.step === 'done' && canSeeDoc(d)).length : getDict().length, old: null, st: '', go: ME.has('auditor') ? ['결재함 전체', 'approvals.html?box=all'] : ['표준 사전', 'dictionary.html'] }); if (ME.has('auditor')) T.push({ w: 49, t: '감리 — 감사 로그 · 산출물', n: null, old: null, st: '', go: ['감사 로그', 'audit.html'] }); }   /* R-23 */
   if (ME.has('modeler')) {
     const bad = myAreas.filter(a => a.L.state === 'edit' && a.C.bad > 0); const nb = bad.reduce((n, a) => n + a.C.bad, 0);
@@ -181,9 +181,9 @@ window.pageInit = function () {
   /* ---- statistics (DA · owner · Admin) ---- */
   let stats = '', staleS = '', weeksS = '';
   if (showStats) {
-    const F = [['DA 승인 대기', 'da'], ['최종 승인 대기', 'final']].map(([l, s]) => { const x = docs.filter(d => d.step === s); return { l, n: x.length, a: x.length ? x.reduce((n, d) => n + docAge(d), 0) / x.length : 0 }; });
+    const F = [['DA 승인 대기', 'da'], ['업무 검토 대기', 'biz'], ['최종 승인 대기', 'final']].filter(x => x[1] !== 'biz' || docs.some(d => d.step === 'biz')).map(([l, s]) => { const x = docs.filter(d => d.step === s); return { l, n: x.length, a: x.length ? x.reduce((n, d) => n + docAge(d), 0) / x.length : 0 }; });
     F.push({ l: '완료', n: docs.filter(d => d.step === 'done').length, a: null }, { l: '반려·회수', n: docs.filter(d => docGroup(d) === 'fix').length, a: null });
-    const fmax = Math.max(...F.map(f => f.n), 1); const worst0 = F.slice(0, 2).filter(f => f.n).sort((a, b) => b.a - a.a)[0]; const worst = worst0 && worst0.a >= SLA ? worst0 : null;
+    const fmax = Math.max(...F.map(f => f.n), 1); const worst0 = F.filter(f => f.a != null).filter(f => f.n).sort((a, b) => b.a - a.a)[0]; const worst = worst0 && worst0.a >= SLA ? worst0 : null;
     // reasons are grouped by pattern for counting, but each line shows the real text (actual domain · term names) and its document (E8 · CL24)
     const R = new Map(); const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]); const add = (t, id) => { const k = String(t).replace(/['‘’][^'‘’]*['‘’]/g, '‘…’').replace(/\([^)]*\)/g, '').replace(/[A-Z]{1,3}-\d{4}(-\d{4})?/g, '…').replace(/\d+자/g, 'N자').trim(); if (!R.has(k)) R.set(k, new Map()); const g = R.get(k), key = t + '|' + id; if (!g.has(key)) g.set(key, { t: String(t), id }); };
     docs.forEach(d => (d.hist || []).forEach(h => { if (/반려|재검사 실패/.test(h.act || '') && h.why) add(h.why, d.id); }));

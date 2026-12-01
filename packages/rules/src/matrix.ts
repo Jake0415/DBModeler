@@ -61,7 +61,7 @@ const DONE_DOCS: MatrixTarget[] = [
 
 /** 권한마다 검사할 대상 */
 export function targetsFor(p: Perm): MatrixTarget[] {
-  if (p.id === 'appr.da' || p.id === 'appr.final') return REVIEW_DOCS;
+  if (p.id === 'appr.da' || p.id === 'appr.final' || p.id === 'appr.biz') return REVIEW_DOCS;
   if (p.id === 'appr.viewall') return DONE_DOCS;
   return p.scope === 'org' ? [NONE] : SYS_TARGETS;
 }
@@ -75,7 +75,7 @@ const addDays = (ymd: string, days: number): string => {
 /** 시험 계정 정의 → 판정용 사용자 */
 export function actorOf(a: TestAccount, today = MATRIX_TODAY): Actor {
   return {
-    id: a.id, name: a.name, roles: [...a.roles], systems: [...a.systems], status: a.status ?? 'active',
+    id: a.id, name: a.name, roles: [...a.roles], systems: [...a.systems], ...(a.areas ? { areas: [...a.areas] } : {}), status: a.status ?? 'active',
     kind: a.kind ?? 'in', ...(a.untilDays === undefined ? {} : { until: addDays(today, a.untilDays) }), pwTemp: a.pwTemp ?? false,
   };
 }
@@ -126,6 +126,8 @@ export const ACT_CASES: readonly ActCase[] = [
   { key: 'da:model:ERP:req=tmulti:selfOff', label: '1단계 · 모델 통합ERP · 신청 tmulti(자기 승인 비허용)', step: 'da', selfAppr: false, doc: doc('A3', 'model', 'da', 'e_hr', { req: 'tmulti' }) },
   { key: 'final:model:ERP:req=tmod,da=tda', label: '최종 · 모델 통합ERP · 신청 tmod · 1단계 tda', step: 'final', doc: doc('A4', 'model', 'final', 'e_hr', { req: 'tmod', hist: [{ step: 'da', act: 'DA 승인', whoId: 'tda' }] }) },
   { key: 'final:dict:req=town2,da=tda', label: '최종 · 사전 · 신청 town2 · 1단계 tda', step: 'final', doc: doc('A5', 'dict', 'final', undefined, { req: 'town2', hist: [{ step: 'da', act: 'DA 승인', whoId: 'tda' }] }) },
+  { key: 'biz:model:ERP:req=tmod,da=tda', label: '업무 검토 · 모델 통합ERP(인사관리) · 신청 tmod · 1단계 tda', step: 'biz', doc: doc('A7', 'model', 'biz', 'e_hr', { req: 'tmod', line: ['da', 'biz', 'final'], hist: [{ step: 'da', act: 'DA 승인', whoId: 'tda' }] }) },
+  { key: 'biz:model:RQMS:req=tmodin,da=tda2', label: '업무 검토 · 모델 요구사항관리(할당 밖) · 신청 tmodin · 1단계 tda2', step: 'biz', doc: doc('A8', 'model', 'biz', 'rq', { req: 'tmodin', line: ['da', 'biz', 'final'], hist: [{ step: 'da', act: 'DA 승인', whoId: 'tda2' }] }) },
   { key: 'final:model:RQMS:req=tmodin,da=tda2', label: '최종 · 모델 요구사항관리 · 신청 tmodin · 1단계 tda2', step: 'final', doc: doc('A6', 'model', 'final', 'rq', { req: 'tmodin', hist: [{ step: 'da', act: 'DA 승인', whoId: 'tda2' }] }) },
 ];
 
