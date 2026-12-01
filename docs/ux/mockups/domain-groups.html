@@ -200,7 +200,7 @@ window.pageInit = function () {
     // L-6: the shared empty row (header hides) with a way back
     $('rows').innerHTML = rows.join('') || `<tr class="er none"><td colspan="8" class="caption muted u-tc u-p-32"><span class="et">필터에 맞는 그룹 · 분류가 없습니다</span><button class="btn sm ghost" data-gclr="all">모두 지우기</button></td></tr>`;
     const tg = M.g.groups.length, tc = M.g.classes.length;
-    const SRCN = { 공통: '공통', 기관: '기관' }, STN = { 사용: '사용', 미사용: '미사용', 신청: '신청 중 · 바구니' };
+    const SRCN = { 공통: '공통', 기관: '기관' }, STN = { 사용: '유효', 미사용: '사용 중지', 신청: '신청 중 · 바구니' }   /* FB-5 */;
     const act = [q && ['q', '검색: ' + esc(q)], fSrc && ['src', '출처: ' + SRCN[fSrc]], fSt && ['st', '상태: ' + STN[fSt]]].filter(Boolean);
     $('lh').innerHTML = (act.length ? `<b class="u-fg">그룹 ${nG}개 · 분류 ${nC}개</b> (전체 그룹 ${tg} · 분류 ${tc}) <span class="fchips">${act.map(([k, l]) => `<button class="fchip" data-gclr="${k}" aria-label="${l} 필터 지우기">${l}<i data-ic=x data-s=12></i></button>`).join('')}<button class="btn ghost sm" data-gclr="all">모두 지우기</button></span>`
       : `<b class="u-fg">그룹 ${tg}개 · 분류 ${tc}개</b>${M.pend.length ? ` · 신청 중 · 바구니 분류 ${M.pend.length}개` : ''}${Object.keys(M.chgOf).length ? ` · 변경 · 미사용 신청 중 · 바구니 ${Object.keys(M.chgOf).length}개` : ''}`) + ' · 그룹 순';

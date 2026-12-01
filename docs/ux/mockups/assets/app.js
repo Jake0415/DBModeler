@@ -39,6 +39,11 @@
   const SEED_PW = 'Neodb!2026';   // mock only — every seeded account uses it; new accounts get the password the admin types
   Object.values(USERS).forEach(u => Object.assign(u, { status: 'active', auth: 'local', pwHash: pwHash(u.id, SEED_PW), pwAt: '2026-10-01', pwTemp: false, fails: 0, created: '2026-09-01', last: '' }));
   const ROLE_NAME = { modeler: '모델러', biz: '업무 담당자', da: 'DA', owner: '기관 담당자', admin: 'Admin', auditor: '감리' };   /* FB-7 (사용자 2026-12-01): 업무 담당자 = 할당 업무 영역의 업무 검토 결재 + 담당 시스템 안 모든 업무 영역 모델 수정 · 사전 신청(모델러와 같게) */
+  /* FB-5 (사용자 2026-12-01): 사전 항목 생애 상태 표시 이름 — 저장 값(사용 · 미사용)은 그대로, 화면은 ‘유효 · 사용 중지’. 모델에서 쓰는지는 ‘사용 여부’로 따로 */
+  window.ST_LABEL = { 사용: '유효', 미사용: '사용 중지', '신청 중': '신청 중', '보완 필요': '보완 필요', '삭제 보관': 'V0 삭제 보관' };
+  window.stLabel = st => ST_LABEL[st] || st || '';
+  window.ACT_LABEL = { 미사용: '사용 중지' };   /* 신청 종류 표시 — 저장 값 ‘미사용’ */
+  window.actLabel = a => ACT_LABEL[a] || a;
   window.LIVE_STEPS = ['da', 'biz', 'final'];   /* 결재 진행 중 단계 — FB-7로 업무 검토(biz) 단계가 생김 */
   window.STEP_ROLE = { da: 'DA', biz: '업무 담당자', final: '기관 담당자' };   /* 단계 → 처리 역할 이름 */
   const STEP_ROLE_ID = { da: 'da', biz: 'biz', final: 'owner' };   /* 단계 → 대리할 수 있는 같은 역할 */   /* R-12: 감리 = 조회 전용 + 끝난 결재 · 감사 로그 · 산출물 */
@@ -1250,7 +1255,7 @@
           if (d.pending && d.pending !== doc.id && getDocs().some(x => x.id === d.pending && LIVE_STEPS.includes(x.step))) res.problems.push(`${d.pending}에서 같은 항목을 신청 중`);
           if (op === '변경' && !Object.keys(it.chg || {}).length && !Object.keys(it.set || {}).length) res.problems.push('바뀌는 칸이 없음');
           if (op === '미사용' && d.st === '미사용') res.problems.push('이미 미사용');
-          if (op === '삭제') { const u = usageOf(d).n; if (u > 0) res.problems.push(`모델 ${u}곳에서 쓰는 중 — 삭제할 수 없음(미사용을 쓰세요)`); }
+          if (op === '삭제') { const u = usageOf(d).n; if (u > 0) res.problems.push(`모델 ${u}곳에서 쓰는 중 — 삭제할 수 없음(사용 중지를 쓰세요)`); }
           if (op === '삭제' && d.k === 'domain' && dict.some(x => x.k === 'term' && x.dom === d.name && x.ver > 0 && x.st !== '삭제 보관')) res.problems.push('이 도메인을 쓰는 용어가 있어 삭제할 수 없음');
           if (op === '삭제' && d.st === '삭제 보관') res.problems.push('이미 삭제 보관');
           // G5: a renamed item must not collide; a domain rename re-checks the naming rule
