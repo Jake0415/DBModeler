@@ -431,7 +431,7 @@ window.pageInit = function () {
     let docId = null;
     if (s.req.length) {
       const seenT = new Map(); s.req.forEach(([r]) => { const k = r.pr.term + '|' + r.pr.phys; const at = `${r.ent}.${r.a}`; if (seenT.has(k)) seenT.get(k).from += ` · ${at}`; else seenT.set(k, { k: 'term', name: r.pr.term, abbr: r.pr.phys, dom: r.pr.dom, act: '추가', from: `${LK.model.name} v${VER} · ${at}` }); });
-      { const empty = [...seenT.values()].filter(i => !String(i.name || '').trim() || !String(i.abbr || '').trim() || !String(i.dom || '').trim()); if (empty.length) { $('mo-apply').classList.remove('open'); toast(`이름 · 약어 · 도메인이 빈 용어 신청 ${empty.length}건이 있어 올리지 않았습니다 — 그 행은 제안값을 채우거나 예외로 두세요`, 'danger'); return; } }   // F4-05: 빈 신청은 저장 전에 막음
+      { const blank = v => !String(v || '').trim() || String(v).trim() === '—'; const empty = [...seenT.values()].filter(i => blank(i.name) || blank(i.abbr) || blank(i.dom));   /* F4-05: ‘—’도 빈 값 */ if (empty.length) { $('mo-apply').classList.remove('open'); toast(`이름 · 약어 · 도메인이 빈 용어 신청 ${empty.length}건이 있어 올리지 않았습니다 — 그 행은 제안값을 채우거나 예외로 두세요`, 'danger'); return; } }   // F4-05: 빈 신청은 저장 전에 막음
       const items = [...seenT.values()];   // U-13: the same term (name + abbreviation) once — its places joined
       const res = createDoc({ type: 'dict', kind: 'std', area: AREA, ver: VER, title: `표준 맞추기 용어 신청 ${items.length}건 (${LK.model.name})`, n: items.length, reason: $('ap-why').value.trim(), cc: [], items, key: `std:${AREA}:v${VER}:${items.map(i => i.name).join(',')}` });
       if (res.conflict) { $('mo-apply').classList.remove('open'); toast(`이미 진행 중인 신청과 겹칩니다 — ${esc(res.conflict.join(', '))}. 그 행은 선택에서 빼고 다시 적용하세요`, 'danger'); return; }

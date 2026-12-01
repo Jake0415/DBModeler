@@ -311,7 +311,7 @@ window.pageInit = function () {
     src.forEach(s => {
       if (s.g === '신규') {
         if (dict.some(x => x.k === s.k && x.name === s.name && x.src === '공통' && live(x))) return;   // already applied
-        const org = dict.find(x => x.k === s.k && x.name === s.name && x.src !== '공통' && live(x));
+        const org0 = dict.find(x => x.k === s.k && x.name === s.name && x.src !== '공통' && live(x)), org = org0 && (org0.abbr !== s.abbr || (s.k === 'term' && org0.dom !== s.dom)) ? org0 : null; if (org0 && !org) return;   /* F6-04: 값까지 같으면 이미 충족 — 신청에서 뺌 */   // F6-04: 약어 · 도메인이 다를 때만 ①
         const now = s.k === 'term' ? `${s.abbr} · ${s.dom}` : s.k === 'domain' ? `${s.dom}` : s.abbr;
         rows.push({ key: '신규:' + s.k + ':' + s.name, g: '신규', k: s.k, name: s.name, s, org, cur: '—', next: esc(now),
           item: Object.assign({ k: s.k, name: s.name, abbr: s.abbr, eng: s.eng, desc: s.desc, act: '추가', src: '공통' }, s.dom && s.k !== 'domain' ? { dom: s.dom } : {}, s.k === 'domain' ? { dom: s.dom, dg: s.dg } : {}) });
@@ -481,6 +481,7 @@ window.pageInit = function () {
     if (k === 'all' || k === 'q') { q = ''; $('q').value = ''; } if (k === 'all' || k === 'org') { fOrg = ''; $('f-org').value = ''; } if (k === 'all' || k === 'part') setPart('');
     drawCodes(); const nc = document.querySelector('#lh [data-sclr]'); (nc || $('q')).focus(); });
   $('b-pick').onclick = () => { const bw = blockedWhy(); if (bw && bw.kind !== 'ro') return; const again = loaded; loaded = true; picked = null; drawNew(); toast(again ? '원본을 다시 읽었습니다 — 고른 항목을 처음 상태로 되돌렸습니다' : `${NEW_FILE} — 머리글 검사 통과 · 판 비교를 만들었습니다`, 'success'); };
+  document.addEventListener('input', e => { if (e.target.id !== 'nv-round') return; const v = +e.target.value; roundIn = Number.isInteger(v) && v > (getCommonVer().round || 8) ? v : null; const s2 = $('st2-sub'); if (s2 && loaded) s2.textContent = s2.textContent.replace(/→ \d+차/, `→ ${newRound()}차`); });   // F6-02
   $('st2-body').addEventListener('click', e => {
     if (e.target.closest('#cf-report')) { const rows = buildRows(), q = v => { let s = String(v == null ? '' : v); if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; return '"' + s.replace(/"/g, '""') + '"'; };   // FB-6: 충돌 검토 보고서 — 수식 주입 막음
       const L = [['번호', '수준', '구분', '종류', '이름', '항목 ID', '내용'].map(q).join(',')].concat(rows.flatMap(r => r.issues.map(i => [i.t, i.lvl === 'block' ? '막음' : '경고', r.g, KN[r.k], r.name, r.d ? r.d.id : '', i.msg].map(q).join(','))));

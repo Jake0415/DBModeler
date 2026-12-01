@@ -29,11 +29,12 @@
 
 - **고객 피드백 반영 — 목업 반영 끝, 리뷰 마무리 남음**(결정: [01-plan §7.2](../ux/review/customer-feedback-1201/01-plan.md), 계약 07 ~ 11)
   1. FB-5 상태 이름 — **닫음**(수정 3회, [07](../ux/review/customer-feedback-1201/07-fb5-contract.md)). 사용처 = 모든 시스템 작업 모델 계산값 하나(`usageOf`, 시드 숫자 제거 · 삭제 판정은 fresh).
-  2. FB-3 작성 상태 — 수정 3회([08](../ux/review/customer-feedback-1201/08-fb3-contract.md)). **4차 재확인 결과 확인 필요**: `verify3-fb3-codex.md`.
-  3. FB-4 용어 삭제 · 연결 끊김 — 수정 1회([09](../ux/review/customer-feedback-1201/09-fb4-contract.md)). **2차 재확인 결과 확인 필요**: `verify-fb4-codex.md`.
-  4. FB-11 이름 · 부서 수정 요청 — [10](../ux/review/customer-feedback-1201/10-fb11-contract.md). **1차 리뷰 결과 확인 필요**: `review-fb11-codex.md`.
-  5. FB-6 제정 차수 · 이전 판 보관 · 충돌 검토 — [11](../ux/review/customer-feedback-1201/11-fb6-contract.md). **1차 리뷰 결과 확인 필요**: `review-fb6-codex.md`.
-  - 리뷰 결과 파일이 비어 있으면 그 지시(`_verify3-fb3-prompt.md` · `_verify-fb4-prompt.md` · `_review-fb11-prompt.md` · `_review-fb6-prompt.md`)로 `codex exec -s read-only`를 다시 돌린다. 막는 것(치명 · 높음)만 고치고(회차 상한 5), 중간 · 낮음은 followups(F-045 ~ 048에 이어서).
+  2. FB-3 작성 상태 — 수정 5회(한도), **조정자 결정 채택** [D-003](decisions/D-003-fb3-work-state.md)(F3-N002 이중 실패 → 구현 때 한 트랜잭션, F-049). 닫음.
+  3. FB-4 용어 삭제 · 연결 끊김 — 수정 2회. **남음**: F4-01 치명(엔터티 이름 변경 시 화면이 보내는 바뀐 이름을 `checkItem`이 안 읽음) · F4-N03 높음(항목 반려된 도메인 이름 변경을 참조로 셈). **F4-05 사람 확인 대기**(행 안 용어 고르기 vs 모델에서 속성 이름 바꿔 다시 연결 — 범위 축소안, 계약 09 §7).
+  4. FB-11 이름 · 부서 수정 요청 — 수정 2회. **남음**: F11-06 높음(요청 정리 저장 실패 뒤에도 알림 · 감사 · 성공 안내) · F11-N01 높음(저장된 `dbm-users`가 없는 첫 목업에서 시드 계정이 ‘삭제됨’ — 2회차 F11-04 수정이 만든 것, `USERS` 시드로 대체 필요). F11-07(E2E) 기각.
+  5. FB-6 제정 차수 · 이전 판 보관 · 충돌 검토 — 수정 2회. **남음**: F6-03 높음(결재함이 `applyDictDoc` 검사 전에 문서를 승인 완료로 저장 · ‘반영됨’ 알림 — approvals.html 반영 순서).
+  - 최신 결과: [verify2-all-codex.md](../ux/review/customer-feedback-1201/verify2-all-codex.md)(고침 20 · 남음 4 · 새로 2). 다음 재확인 지시는 `_verify2-all-prompt.md`를 바꿔 `codex exec -s read-only`. 막는 것만 고치고(남은 회차: FB-4 · FB-11 · FB-6 각 3회) 중간 · 낮음은 followups.
+  - 편집 주의: 줄 중간에 `//` 주석 금지(뒤 코드를 삼킴) → `/* */`. 고친 뒤 인라인 스크립트 전부 `new Function` 문법 검사.
   - 다 닫히면 커밋 · 푸시, 이 절 갱신. 추적 관문 P1 · P2 통과(BH 2524행). P3 관문 실패는 기존 묶음 미분해(작업 ID) 문제 — 이번 변경과 무관.
 - **사람 확인 대기**: 백엔드 01 §14 버전 기준선 예외 2개 · 개발 DB PostgreSQL 16 → 18(데이터 재생성) — 위 ‘확인 필요’ 표.
 - **최근 끝난 것**: DB 카탈로그 C1(1216b19) · C2(77a9856), Orca 일괄 구축 문서 · 시험 계획 03-test-plan(ad89909), Q-3 결정(e5f4635), FB-7 업무 담당자 · FB-10 · 버전 기준선(420efa4).

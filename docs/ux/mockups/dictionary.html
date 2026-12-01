@@ -471,7 +471,7 @@ window.pageInit = function () {
     const nowSet = getChanges().filter(c => !c.pub && c.act !== '공표').map(c => c.at + '|' + c.item + '|' + c.doc).join('\n');
     if (nowSet !== pubTarget) { toast('확인한 뒤에 공표 대상이 바뀌었습니다(새 승인 반영) — 요약을 다시 보여 드립니다', 'danger'); $('b-pub').click(); return; }
     const ch = getChanges(); const np = { cha: pub.cha + 1, at: '2026-' + nowStr().replace('/', '-'), by: ME.name, why: $('pub-why').value.trim() };
-    const dict = getDict(); ch.forEach(c => { if (!c.pub && c.act !== '공표') { c.pub = np.cha; const d = dict.find(x => x.id === c.itemId); if (d) d.cha = np.cha; } }); saveDict(dict); ch.unshift({ at: np.at, item: `제정 ${np.cha}차 공표`, kind: '사전', act: '공표', ver: '—', doc: '—', by: ME.name, diff: np.why, pub: np.cha });
+    const dict = getDict(); ch.forEach(c => { if (!c.pub && c.act !== '공표') { c.pub = np.cha; const d = dict.find(x => x.id === c.itemId); if (d && d.src !== '공통') d.cha = np.cha;   /* F6-01: 공통 항목 차수는 공통표준 차수 */ } }); saveDict(dict); ch.unshift({ at: np.at, item: `제정 ${np.cha}차 공표`, kind: '사전', act: '공표', ver: '—', doc: '—', by: ME.name, diff: np.why, pub: np.cha });
     saveChanges(ch); savePub(np); $('mo-pub').classList.remove('open');
     pushNotif({ to: Object.keys(USERS).filter(u => u !== ME.id), k: 'sys', t: `기관 사전 제정 ${np.cha}차 공표`, m: np.why, href: 'dict-history.html' });
     flash(`제정 ${np.cha}차를 공표했습니다 — 기준 시각 ${np.at} · 감사 로그와 변경 내역에 기록`, 'success'); location.reload();

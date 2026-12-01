@@ -539,6 +539,7 @@ window.pageInit = function () {
       const L = Array.isArray(r) ? r : r.items || r.list || null; return Array.isArray(L) ? L.filter(x => x && (x.lvl || x.level) === 'block').length : null; } catch (e) { return null; } };
   const subBad = m => { if (!m) return null; const b = mcBlocks(m); return b != null ? b : modelBad(liveM(m)); };
   /* FB-4 · F4-03: 제출 사본에서 신청 뒤 사전에서 삭제된 용어를 쓰는 표준 속성 — 결재 중에는 경고만(승인하면 확정본에 그대로) */
+  const goneBlocks = m => { try { const r = modelCheck(liveM(m)); return ((r && r.items) || []).filter(i => i.lvl === 'block' && i.code === 'attrGone').length; } catch (er) { return 0; } };   // F4-N01
   const goneOf = m => { const G = goneTerms(), L = []; ((liveM(m) || {}).E || []).forEach(e => { if (!e || e.ref) return; (e.a || []).forEach(a => { if (a && a.s === 'ok' && G.has(a.n)) L.push(`${e.n}.${a.n}`); }); }); return L; };
   const goneBan = d => { if (d.type !== 'model' || !LIVE_STEPS.includes(d.step) || !d.model) return ''; const L = goneOf(d.model); return L.length ? `<div class="banner warning u-mb-8" role="status">${icon('warn')}<div><b>신청 뒤 삭제된 표준 ${L.length}건</b> — ${esc(L.slice(0, 5).join(', '))}${L.length > 5 ? ` 외 ${L.length - 5}건` : ''}. 지금 기준으로 표준 연결 끊김입니다 — 반려해 다시 맞추게 하거나, 승인하면 확정본에 그대로 남습니다.</div></div>` : ''; };
   const subWarn = m => { if (!m || typeof window.modelCheck !== 'function') return null; try { const r = window.modelCheck(liveM(m)); return r && typeof r.warn === 'number' ? r.warn : r && Array.isArray(r.items) ? r.items.filter(x => x.lvl === 'warn').length : null; } catch (e) { return null; } };
@@ -887,7 +888,7 @@ window.pageInit = function () {
         if (!(self ? $('self-ack') : $('apr-ack')).checked) { toast('진행 중인 연결 용어 신청을 확인했다고 표시해야 승인할 수 있습니다', 'danger'); return; }
       }
       // re-check the SUBMITTED snapshot (not the area's shared cache) before approving a model confirmation (MD-20)
-      if (d.type === 'model') { const bad = Math.max(0, (d.model ? subBad(d.model) - goneOf(d.model).length : (d.snap ? d.snap.bad : 0))) + reqEnded(liveM(d.model)).length;   /* F4-03: 신청 뒤 삭제된 용어는 막지 않음(경고) */   /* M-6: modelCheck 'block' when available */ const syncN = ((d.model && mcGroups(d.model)) || {}).sync || 0;   /* D-1: the same submitted copy re-checked by today's rules incl. 논리 · 물리 동기화 — DA and final alike */
+      if (d.type === 'model') { const bad = Math.max(0, (d.model ? subBad(d.model) - goneBlocks(d.model) : (d.snap ? d.snap.bad : 0))) + reqEnded(liveM(d.model)).length;   /* F4-03: 신청 뒤 삭제된 용어는 막지 않음(경고) */   /* M-6: modelCheck 'block' when available */ const syncN = ((d.model && mcGroups(d.model)) || {}).sync || 0;   /* D-1: the same submitted copy re-checked by today's rules incl. 논리 · 물리 동기화 — DA and final alike */
         if (bad > 0) { const nsN = Math.max(0, bad - syncN), why = [nsN ? `미준수 ${nsN}건` : '', syncN ? `논리 · 물리 미동기화 ${syncN}건` : ''].filter(Boolean).join(' · ');   /* U-13: 동기화 막음 apart from 미준수 — the toast and the history say the same */
           addHist(d, { act: '재검사 실패. 승인 취소', why: `제출 모델 ${why}`, step: d.step }); saveDocs(docs); toast(`재검사 실패. 제출된 모델에 ${why}이 있어 승인하지 않았습니다. 이력에 남겼습니다`, 'danger'); drawRows(); panel(); return; } }
       // dictionary documents: same checks before the final step applies anything

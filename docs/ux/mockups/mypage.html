@@ -190,14 +190,16 @@ window.pageInit = function () {
   $('rr-role').innerHTML = RQ.map(([r, n]) => `<option value="${r}">${n}</option>`).join('');
   const q = new URLSearchParams(location.search);
   /* FB-11: 이름 · 부서 수정 요청 — 하나만, 요청 중이면 상태 · [요청 취소] */
-  const drawPR = () => { const r = profReqOf(ME.id); $('pr-state').innerHTML = r ? `<span class="badge b-info">요청 중</span> ${hx(profReqText(r))} · ${hx(r.at)} · 관리자 확인 대기 <a href="#" id="pr-cancel">요청 취소</a>` : '이름 · 부서는 관리자(Admin)가 승인해야 바뀝니다.'; $('pr-open').disabled = !!r; $('pr-open').title = r ? '처리 중인 요청이 있습니다 — 취소한 뒤 다시 요청하세요' : '';
-    const c = $('pr-cancel'); if (c) c.onclick = ev => { ev.preventDefault(); const r1 = profReqOf(ME.id); if (!r1) { drawPR(); return; } dbmStore.set('dbm-profreq-' + ME.id, 'null'); pushAudit({ act: '이름 · 부서 수정 요청 취소', target: `${ME.name} (${ME.id})`, why: profReqText(r1) }); drawPR(); toast('이름 · 부서 수정 요청을 취소했습니다', 'info'); }; };
+  let prShown = null;   /* F11-05: 화면에 보인 요청 */
+  const drawPR = () => { const r = profReqOf(ME.id); prShown = r ? (r.rid || r.at) : null; $('pr-state').innerHTML = r ? `<span class="badge b-info">요청 중</span> ${hx(profReqText(r))} · ${hx(r.at)} · 관리자 확인 대기 <a href="#" id="pr-cancel">요청 취소</a>` : '이름 · 부서는 관리자(Admin)가 승인해야 바뀝니다.'; $('pr-open').disabled = !!r; $('pr-open').title = r ? '처리 중인 요청이 있습니다 — 취소한 뒤 다시 요청하세요' : '';
+    const c = $('pr-cancel'); if (c) c.onclick = ev => { ev.preventDefault(); if (liveRoleChanged() || !freshUser()) { staleRoleToast(); return; } const r1 = profReqOf(ME.id);   /* F11-03 */ if (!r1 || (r1.rid || r1.at) !== prShown) { drawPR(); toast('요청이 그사이 바뀌었습니다 — 화면을 새로 맞췄습니다', 'info'); return; } if (!dbmStore.set('dbm-profreq-' + ME.id, 'null')) { toast('요청을 취소하지 못했습니다 — 다시 하세요', 'danger'); return; }   /* F11-05 · 06 */ pushAudit({ act: '이름 · 부서 수정 요청 취소', target: `${ME.name} (${ME.id})`, why: profReqText(r1) }); drawPR(); toast('이름 · 부서 수정 요청을 취소했습니다', 'info'); }; };
   drawPR();
   $('pr-open').onclick = () => { if (profReqOf(ME.id)) { drawPR(); return; } const u = USERS[ME.id] || ME; $('pr-name').value = u.name || ''; $('pr-org').value = u.org || ''; $('pr-why').value = ''; $('pr-err').textContent = ''; $('mo-profreq').classList.add('open'); setTimeout(() => $('pr-name').focus(), 0); };
-  $('pr-go').onclick = () => { const u = USERS[ME.id] || ME, nm = $('pr-name').value.trim(), og = $('pr-org').value.trim(), why = $('pr-why').value.trim();
+  $('pr-go').onclick = () => { if (liveRoleChanged() || !freshUser()) { staleRoleToast(); return; }   /* F11-03: 세션이 바뀌었으면 막음 */
+    const u = freshUser() || USERS[ME.id] || ME, nm = $('pr-name').value.trim(), og = $('pr-org').value.trim(), why = $('pr-why').value.trim();
     const err = !nm ? '이름을 입력하세요' : !og ? '부서명을 입력하세요' : nm === (u.name || '') && og === (u.org || '') ? '바뀐 내용이 없습니다 — 이름이나 부서명을 고치세요' : !why ? '사유를 입력하세요' : profReqOf(ME.id) ? '처리 중인 요청이 이미 있습니다' : '';
     $('pr-err').textContent = err; if (err) return;
-    const r = { name: nm, org: og, why, at: nowStr(), before: { name: u.name || '', org: u.org || '' } }; dbmStore.set('dbm-profreq-' + ME.id, JSON.stringify(r));
+    const r = { rid: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), name: nm, org: og, why, at: nowStr(), before: { name: u.name || '', org: u.org || '' } }; if (!dbmStore.set('dbm-profreq-' + ME.id, JSON.stringify(r))) { $('pr-err').textContent = '요청을 저장하지 못했습니다 — 다시 하세요'; return; }   /* F11-05 · 06 */
     const to = Object.values(USERS).filter(x => x.status !== 'stopped' && x.id !== ME.id && canUser(x, 'users')).map(x => x.id); if (to.length) pushNotif({ to, k: 'sys', t: `이름 · 부서 수정 요청 — ${ME.name}: ${profReqText(r)}`, m: why, href: `settings.html?user=${ME.id}` });
     pushAudit({ act: '이름 · 부서 수정 요청', target: `${u.name} (${ME.id})`, why: `${profReqText(r)} · ${why}` });
     $('mo-profreq').classList.remove('open'); drawPR(); toast(to.length ? '관리자에게 이름 · 부서 수정을 요청했습니다 — 처리되면 알림으로 알려 드립니다' : '요청을 남겼지만 처리할 다른 관리자가 없습니다 — 관리자 지정이 필요합니다', to.length ? 'success' : 'danger'); };

@@ -286,6 +286,7 @@ window.pageInit = function () {
   const DEMO = (!!STATE || q.has('big')) && !SNAP; if (DEMO) setTimeout(() => setSave('run', '예시 화면 · 저장 안 함'), 0);   // ?big=1 → 300+ entity sample to show the size warning (read-only)
   const confirmed = LOCK.state === 'confirmed' && !SNAP, review = LOCK.state === 'review' || !!SNAP;
   const locked = review || confirmed;
+  window.addEventListener('storage', e => { if (e.key === 'dbm-dict' || e.key === 'dbm-purge') { goneReset(); try { render(); updateComp(); } catch (er) {} } });   // F4-08: 배지 · 상세 · 준수율을 최신 판정으로
   const GONE0 = (() => { try { return goneTerms(); } catch (er) { return new Set(); } })();   // FB-4: 이 화면을 연 때의 삭제된 용어
   const VER = LOCK.model.ver, BASE = LOCK.model.base;
   if (!can('model.view', { area: AREA })) { location.replace('error.html?code=403&need=' + encodeURIComponent('이 시스템 조회 범위(내 담당 시스템)') + '&what=' + encodeURIComponent(sysOfArea(AREA) + ' 모델')); return; }   /* R-11: 외주 · 감리는 담당 시스템만 */
@@ -404,8 +405,10 @@ window.pageInit = function () {
     setSave('run', '저장 중');
     // ERD P1-7: the revision and '저장됨' move only after the write landed — a failed write keeps the edit on screen, keeps it in the browser and offers a retry
     if (!window.__failSave) { try { checkpointDaily(AREA, VER); } catch (er) {} }   // 작업본 시점(W-4): 하루 첫 저장 직전의 저장본을 자동으로 남긴다
-    { let wd = null; try { wd = workState(AREA); } catch (er) {} if (wd && wd.lock === 'edit' && wd.st === 'done') { if (!workSet(AREA, 'doing')) { saveFailed = true; keepLocal('작성 상태 저장 실패', true); setSave('err', '저장 안 됨 · 작성 상태(작업 완료)를 풀지 못함', true); if (!quietSave) toast('다른 곳에서 작업 완료로 표시돼 작업 중으로 돌리려 했지만 저장하지 못했습니다 — 편집은 이 브라우저에 보관했습니다. [다시 시도]하세요', 'danger'); return; } pushAudit({ act: '작업 완료 풀기', target: `${LOCK.model.name} v${VER}`, why: '작업 완료로 표시된 뒤 편집이 저장돼 작업 중으로 돌림(FB-3 · F3-N002)' }); if (!quietSave) toast('다른 곳에서 작업 완료로 표시됐지만 이 편집을 저장하려고 작업 중으로 돌렸습니다', 'info'); } }   // F3-N002: 상태를 먼저 — 실패하면 편집도 쓰지 않음
+    let wsPrev = null;   /* F3-N002 */
+    { let wd = null; try { wd = workState(AREA); } catch (er) {} if (wd && wd.lock === 'edit' && wd.st === 'done') { wsPrev = JSON.parse(JSON.stringify(getAllModels()[AREA])); if (!workSet(AREA, 'doing')) { saveFailed = true; keepLocal('작성 상태 저장 실패', true); setSave('err', '저장 안 됨 · 작성 상태(작업 완료)를 풀지 못함', true); if (!quietSave) toast('다른 곳에서 작업 완료로 표시돼 작업 중으로 돌리려 했지만 저장하지 못했습니다 — 편집은 이 브라우저에 보관했습니다. [다시 시도]하세요', 'danger'); return; } } }   // F3-N002: 상태를 먼저 — 실패하면 편집도 쓰지 않음
     const wrote = !window.__failSave && setModelData(AREA, VER, { E: D.E, R: D.R, M: D.M, V: D.V, moves: MOVES, pm: PM, pb: PB, rev: myRev + 1 }, { full: 1 });   // 02-contract §3: 지운 항목은 제자리 del 표시로 함께 저장
+    if (wsPrev) { if (!wrote) { if (!setModel(AREA, wsPrev)) toast('편집 저장에 실패했고 작성 상태(작업 완료)도 되돌리지 못했습니다 — 새로고침한 뒤 작성 상태를 확인하세요', 'danger'); } else { pushAudit({ act: '작업 완료 풀기', target: `${LOCK.model.name} v${VER}`, why: '작업 완료로 표시된 뒤 편집이 저장돼 작업 중으로 돌림(FB-3 · F3-N002)' }); if (!quietSave) toast('다른 곳에서 작업 완료로 표시됐지만 이 편집을 저장하려고 작업 중으로 돌렸습니다', 'info'); } }   // F3-N002: 편집 저장 실패면 상태도 되돌림
     if (!wrote) { saveFailed = true; keepLocal('서버 저장 실패', true); agLive('서버에 저장하지 못했습니다'); if (!saveFailToast && !quietSave) { saveFailToast = true; keptNoted = true; toast(`서버에 저장하지 못했습니다 — 편집은 화면에 있고 ${keptMsg()}. [다시 시도]를 누르세요`, 'danger', [{ label: '다시 시도', fn: retrySave }].concat(kept ? [recLink] : [])); } return; }
     myRev++; saveFailed = false; saveFailToast = false; unsaved = 0; savePending = false; keepWhy = ''; keptNoted = false;
     try { if (workTouch(AREA)) drawWorkBar(); else drawWorkBar(); } catch (er) {}   // FB-3 · F3-04: 첫 저장 = 작업 중(시작일)   // FB-3 · F3-04: 첫 저장 = 작업 중(시작일) — 새로 기록하면 배지 · 툴팁 갱신
@@ -1499,7 +1502,7 @@ window.pageInit = function () {
   $('cf-ccl').onclick = ev => { const c = ev.target.closest('[data-cc]'); if (!c) return; ccList.splice(ccList.indexOf(c.dataset.cc), 1); drawCc(); };
   drawCc();
   $('cf-go').onclick = () => {
-    if (guard({ noWork: 1 })) return;   // FB-3: 확정 신청은 작업 완료가 아니어도 됨(신청 = 자동 작업 완료)
+    if (guard({ noWork: 1 })) return; goneReset();   // F4-N02: 최신 사전으로 검사   // FB-3: 확정 신청은 작업 완료가 아니어도 됨(신청 = 자동 작업 완료)
     updateComp();
     { const hold = submitHold(); if (hold) { toast(`확정 신청을 보류했습니다 — ${hold}`, 'danger'); return; } }   // ERD-05: never from an edit the server has not confirmed
     { const sub = modelCheck({ E, R, pm: PM, pb: PB }); if (sub.block > 0 && !mcLast.block) { toast(`제출 직전 재검사: 신청 때 막는 항목 ${sub.block}건(논리 · 물리 동기화 포함) — 모델 검증에서 확인하세요`, 'danger', { label: '모델 검증 열기', fn: () => openCheck() }); return; } }
