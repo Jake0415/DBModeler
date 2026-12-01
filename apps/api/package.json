@@ -2,6 +2,7 @@
   "name": "@neodb/api",
   "version": "0.1.0",
   "private": true,
+  "type": "module",
   "main": "dist/main.js",
   "scripts": {
     "build": "tsc -b",
@@ -10,14 +11,14 @@
   },
   "dependencies": {
     "@fastify/cookie": "^11.0.2",
-    "@nestjs/common": "^11.1.6",
-    "@nestjs/core": "^11.1.6",
-    "@nestjs/platform-fastify": "^11.1.6",
+    "@nestjs/common": "^12.6.3",
+    "@nestjs/core": "^12.6.3",
+    "@nestjs/platform-fastify": "^12.6.3",
     "@neodb/db": "0.1.0",
     "@neodb/domain": "0.1.0",
     "@neodb/rules": "0.1.0",
     "@node-rs/argon2": "^2.0.2",
-    "drizzle-orm": "^0.44.7",
+    "drizzle-orm": "^0.45.4",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.2"
   }

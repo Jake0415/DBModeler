@@ -1,5 +1,5 @@
 import { ALL_SYSTEMS, type Actor, type ApprovalDoc, type LineStep, type OrgPolicy, type Step, type ViewScope } from '@neodb/domain';
-import { APPROVAL_PERMS, permOf, type PermId } from './perms';
+import { APPROVAL_PERMS, permOf, type PermId } from './perms.js';
 
 /**
  * 권한 · 결재 판정 — 목업 assets/app.js의 canUser · canUserAct · lineGaps · canUserSeeDoc을

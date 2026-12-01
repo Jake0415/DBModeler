@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { TEST_ACCOUNTS, type TestAccount } from '@neodb/domain';
-import { ACT_CASES, buildActMatrix, buildPermMatrix, PERMS, renderPermMatrixMarkdown, targetsFor, type MatrixRow } from '../src';
+import { ACT_CASES, buildActMatrix, buildPermMatrix, PERMS, renderPermMatrixMarkdown, targetsFor, type MatrixRow } from '../src/index.js';
 
 /**
  * 권한 검사 표 (계획 §9.3).

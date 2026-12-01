@@ -5,11 +5,11 @@ import { desc, eq } from 'drizzle-orm';
 import { schema } from '@neodb/db';
 import { ROLE_NAME, type Actor } from '@neodb/domain';
 import { PERMS, canUser } from '@neodb/rules';
-import { AuditService } from '../common/audit.service';
-import { InjectDb, type Db } from '../common/db.provider';
-import { bad, unauth } from '../common/errors';
-import { Can, CurrentActor, Public, PwChangeAllowed, baseCtx } from './guards';
-import { SESSION_COOKIE, SessionService, todayStr } from './session.service';
+import { AuditService } from '../common/audit.service.js';
+import { InjectDb, type Db } from '../common/db.provider.js';
+import { bad, unauth } from '../common/errors.js';
+import { Can, CurrentActor, Public, PwChangeAllowed, baseCtx } from './guards.js';
+import { SESSION_COOKIE, SessionService, todayStr } from './session.service.js';
 
 const LOCK_FAILS = 5, LOCK_MIN = 10;
 const cookieOpts = { path: '/', httpOnly: true, sameSite: 'lax' as const, secure: process.env.NODE_ENV === 'production' };

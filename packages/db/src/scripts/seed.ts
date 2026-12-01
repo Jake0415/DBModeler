@@ -1,8 +1,8 @@
 import { randomBytes } from 'node:crypto';
 import { hash } from '@node-rs/argon2';
 import { eq } from 'drizzle-orm';
-import { createDb } from '../index';
-import { users, userRoles, userSystems, auditEvents } from '../schema';
+import { createDb } from '../index.js';
+import { users, userRoles, userSystems, auditEvents } from '../schema.js';
 
 /**
  * 최초 관리자 한 명만 만든다 — 운영 설치에서 목업 계정은 만들지 않는다 (§13.6).

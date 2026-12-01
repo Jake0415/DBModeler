@@ -1,8 +1,8 @@
 import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { Pool } from 'pg';
-import * as schema from './schema';
+import * as schema from './schema.js';
 
-export * as schema from './schema';
+export * as schema from './schema.js';
 export type Db = NodePgDatabase<typeof schema>;
 
 export const DEFAULT_DATABASE_URL = 'postgres://neodb:neodb-dev@localhost:55432/neodb';

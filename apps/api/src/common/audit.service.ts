@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { schema } from '@neodb/db';
-import { InjectDb, type Db } from './db.provider';
+import { InjectDb, type Db } from './db.provider.js';
 
 export interface AuditEntry {
   actorId?: string | null;

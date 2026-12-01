@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Actor, ApprovalDoc } from '@neodb/domain';
-import { approversFor, canUser, canUserAct, canUserSeeDoc, lineFor, lineGaps, nextStep, type RulesCtx } from '../src';
+import { approversFor, canUser, canUserAct, canUserSeeDoc, lineFor, lineGaps, nextStep, type RulesCtx } from '../src/index.js';
 
 /** 목업 시드와 같은 사람들 (docs/ux/mockups/assets/app.js) + 29 시험 계정 */
 const U = (o: Partial<Actor> & Pick<Actor, 'id' | 'roles'>): Actor => ({ name: o.id, systems: ['전체'], status: 'active', ...o });

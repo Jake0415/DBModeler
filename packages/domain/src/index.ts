@@ -94,4 +94,4 @@ export interface OrgPolicy {
   selfAppr?: boolean;
 }
 
-export * from './test-accounts';
+export * from './test-accounts.js';

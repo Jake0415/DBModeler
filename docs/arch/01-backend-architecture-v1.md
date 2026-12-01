@@ -378,17 +378,17 @@ PostgreSQL 18 (pg_trgm) ─ 일일 전체 백업 + WAL 보관(PITR)
 ### 14.2 기준선 (2026-12-01 조사 — 구축 시작 때 규칙 1로 다시 확인)
 | 항목 | 지금 저장소 | 기준선 | 지원 · 이유 |
 |---|---|---|---|
-| Node.js | `.nvmrc` 26 · engines `>=24` | **26.14.x**(Active LTS) | 2029-04-30까지. engines `>=26 <27` · `.nvmrc` 정확한 판 |
-| npm | 11.20 | Node 동봉 **11.21.x** | `packageManager`로 고정(npm 12는 Node 동봉 아님) |
-| TypeScript | 5.9 | **6.0.x** | 예외 ②: 7.0은 typescript-eslint 8.x peer(<6.1) 미지원 |
-| @types/node | 24 | **26** | 런타임과 맞춤 |
-| NestJS(core · common · platform-fastify) | 11 | **12.x** | 구현 전이라 주 버전 변경 비용이 가장 적음 |
+| Node.js | `.nvmrc` 26.14.0 · engines `>=26 <27`(T-P0-04) | **26.14.x**(Active LTS) | 2029-04-30까지. engines `>=26 <27` · `.nvmrc` 정확한 판 |
+| npm | `packageManager` npm@11.21.3(T-P0-04) | Node 동봉 **11.21.x** | `packageManager`로 고정(npm 12는 Node 동봉 아님) |
+| TypeScript | ~6.0.3(T-P0-04) | **6.0.x** | 예외 ②: 7.0은 typescript-eslint 8.x peer(<6.1) 미지원 |
+| @types/node | 26(T-P0-04) | **26** | 런타임과 맞춤 |
+| NestJS(core · common · platform-fastify) | 12.6(T-P0-04) — **ESM 전용** → workspace `"type": "module"` | **12.x** | 구현 전이라 주 버전 변경 비용이 가장 적음 |
 | @nestjs/swagger | 미정 | **12.x** | Nest 12 짝 · OpenAPI 3.1 |
 | Fastify | 5.12 | 5.x 최신 | 같음 |
-| Drizzle ORM · drizzle-kit | 0.44 · 0.31 | **0.45.x** · 0.31.x | 0.x는 `^`가 부 버전을 넘지 않아 명시적으로 올림, 1.0 정식 때 재검토 |
+| Drizzle ORM · drizzle-kit | 0.45 · 0.31(T-P0-04) | **0.45.x** · 0.31.x | 0.x는 `^`가 부 버전을 넘지 않아 명시적으로 올림, 1.0 정식 때 재검토 |
 | pg · @node-rs/argon2 | 8.23 · 2.x | 최신 수정판 | 같음 |
 | pg-boss | 미설치 | **12.x** | node ≥22.12 |
-| Vitest · Vite | 3.2 · (7) | **Vitest 5 · Vite 8** | 짝 |
+| Vitest · Vite | 5.1 · 8(T-P0-04) | **Vitest 5 · Vite 8** | 짝 |
 | React · plugin-react | 문서 18 | **React 19 · plugin-react 6** | 18은 낡은 표기 |
 | @xyflow/react · elkjs | 스파이크 12 · 0.9 | **13.x · 0.12.x** | 스파이크 재검증 필요(깨지는 변화) |
 | TanStack Query · Zustand | 미정 | 5.x · 5.x | — |
@@ -398,7 +398,7 @@ PostgreSQL 18 (pg_trgm) ─ 일일 전체 백업 + WAL 보관(PITR)
 | ESLint · typescript-eslint | 미설치 | **10.x · 8.x** | TS 6.0과 맞는 조합 |
 | Testcontainers | 미설치 | **12.x** | — |
 | OpenAPI 클라이언트 생성기 | 미정 | **결정 필요** — openapi-typescript 7 · @hey-api/openapi-ts · orval 중 하나(T-P1-02) | — |
-| PostgreSQL | 개발 compose `postgres:16` | **18.x**(2030-11-14까지) | 예외 ①: 19.0은 2026-11-19 출시 첫 판 — 19.1이 나오면 구축 시작 때 19로 |
+| PostgreSQL | 개발 compose `postgres:18.7@sha256`(T-P0-04) | **18.x**(2030-11-14까지) | 예외 ①: 19.0은 2026-11-19 출시 첫 판 — 19.1이 나오면 구축 시작 때 19로 |
 | nginx | 문서 `nginx:1.27-alpine` | **1.30.x-alpine(stable)** | 1.27은 지원 끝난 mainline |
 | Docker Engine · Compose | 미정 | Engine 29.x · Compose v5.x 이상(최소 지원 판으로 명시) | — |
 | 기반 OS | RHEL 9 계열 · Ubuntu 22.04/24.04 | **+ Ubuntu 26.04 LTS** | — |
@@ -406,5 +406,6 @@ PostgreSQL 18 (pg_trgm) ─ 일일 전체 백업 + WAL 보관(PITR)
 
 ### 14.3 적용 작업
 - **T-P0-04**(계약 · infra): 기준선 적용 — `.nvmrc` · engines · `packageManager` · 의존성 올림(Nest 12 · TS 6 · Vitest 5 · Drizzle 0.45 · @types/node 26) · `npm run build` · `npm test` 통과. **개발 DB 컨테이너 PostgreSQL 16 → 18은 데이터 디렉터리를 새로 만들어야 한다(주 버전 업그레이드 = 기존 개발 · worktree DB를 지움 또는 덤프 · 복원)** — 데이터를 지우는 변경이라 사람 확인 뒤(progress ‘확인 필요’). PostgreSQL 18 공식 이미지의 데이터 경로(PGDATA) 변경 여부는 그 작업에서 이미지 문서로 확인.
+- **T-P0-04 적용 결과(2026-12-02)**: 위 판으로 올림 · `npm ci` · build · typecheck(실제 `tsc -b`) · vitest · 마이그레이션 · 시드 · API 로그인 · 권한 403 확인. **NestJS 12가 ESM 전용**이라 모든 workspace 패키지를 ESM으로 바꿨다 — `"type": "module"` · tsconfig `module`/`moduleResolution` = `nodenext` · 상대 import에 `.js` · `__dirname` 대신 `import.meta.url`. **새 패키지 · 앱(web · collab · worker · model-doc · api-client)도 같은 규칙.** 개발 DB 16 데이터는 `infra/data/pg16-backup-20261202`로 옮겨 둠(지워도 됨).
 - 스파이크(`spikes/*`) 재검증: Hocuspocus 4 · React Flow 13 · Vite 8로 측정을 다시 — T-P1-14(collab) · T-P2-406(캔버스) 시작 전.
 

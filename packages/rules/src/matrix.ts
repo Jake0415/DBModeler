@@ -1,6 +1,6 @@
 import { TEST_ACCOUNTS, type Actor, type ApprovalDoc, type Step, type TestAccount } from '@neodb/domain';
-import { canUser, canUserAct, expired, type RulesCtx, type Target } from './access';
-import { APPROVAL_PERMS, PERMS, type Perm, type PermId } from './perms';
+import { canUser, canUserAct, expired, type RulesCtx, type Target } from './access.js';
+import { APPROVAL_PERMS, PERMS, type Perm, type PermId } from './perms.js';
 
 /**
  * 권한 검사 표 — 시험 계정 × 권한 × 대상마다 허용 · 거부와 거부 이유 (docs/impl/00-orchestration-plan.md §9.3).

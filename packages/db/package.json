@@ -2,6 +2,7 @@
   "name": "@neodb/db",
   "version": "0.1.0",
   "private": true,
+  "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "scripts": {
@@ -14,7 +15,7 @@
   "dependencies": {
     "@neodb/domain": "0.1.0",
     "@node-rs/argon2": "^2.0.2",
-    "drizzle-orm": "^0.44.7",
+    "drizzle-orm": "^0.45.4",
     "pg": "^8.16.3"
   },
   "devDependencies": {

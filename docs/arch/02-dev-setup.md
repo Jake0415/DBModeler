@@ -3,17 +3,25 @@
 > 백엔드 구성안: [01-backend-architecture-v1.md](01-backend-architecture-v1.md). 이 문서는 지금 동작하는 것만 적는다.
 
 ## 준비물
-- Node 26 LTS(`.nvmrc`), npm 11 — pnpm은 쓰지 않는다(npm 워크스페이스). 버전 기준선 · 갱신 절차는 [01 §14](01-backend-architecture-v1.md)
+- Node 26 LTS(`.nvmrc` 26.14.0), npm 11.21(`packageManager`) — pnpm은 쓰지 않는다(npm 워크스페이스). 설치는 `npm ci`(lock 기준).
+- **모든 workspace 패키지는 ESM**(`"type": "module"`, tsconfig `nodenext`) — NestJS 12가 ESM 전용. 상대 import는 `./x.js`처럼 확장자를 붙이고, `__dirname` 대신 `import.meta.url`을 쓴다. 버전 기준선 · 갱신 절차는 [01 §14](01-backend-architecture-v1.md)
 - Docker(개발용 PostgreSQL)
 
 ## 처음 한 번
 ```
-npm install
+npm ci                        # lock 기준 설치(01 §14.1)
 cp .env.example .env          # 개발 기본값
-npm run db:up                 # PostgreSQL(지금 16 — 기준선 18로 올리는 것은 T-P0-04, 개발 DB를 새로 만들어야 해서 사람 확인 뒤) → localhost:55432 (infra/data/pg에 저장)
+npm run db:up                 # PostgreSQL 18.7(T-P0-04, 2026-12-02) → localhost:55432 (infra/data/pg에 저장)
 npm run db:migrate            # packages/db/migrations 적용
 npm run db:seed               # 최초 관리자(admin) — 임시 비밀번호를 한 번만 출력, 24시간
 ```
+
+### PostgreSQL 16 → 18 전환(16으로 쓰던 체크아웃 한 번)
+18 이미지는 16 데이터 폴더를 읽지 못하고 초기화를 멈춘다. 주 버전 업그레이드라 데이터 폴더를 새로 만든다.
+1. `npm run db:down` — 16 컨테이너를 내린다(`docker rm neodb-dev-postgres`).
+2. `infra/data/pg`를 백업 이름(예: `infra/data/pg16-backup-<날짜>`)으로 옮긴다. 필요한 데이터가 있으면 먼저 `pg_dump`.
+3. `npm run db:up` → `npm run db:migrate` → `npm run db:seed`(시험 계정은 `npm run db:seed:test`).
+4. worktree DB는 각 worktree에서 `scripts/worktree-env.ps1 -Reset -Seed`로 다시 만든다.
 
 ## 날마다
 ```

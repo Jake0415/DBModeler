@@ -1,11 +1,11 @@
 import { Module } from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
-import { AuditController, AuthController } from './auth/auth.controller';
-import { AppGuard } from './auth/guards';
-import { SessionService } from './auth/session.service';
-import { AuditService } from './common/audit.service';
-import { DbModule } from './common/db.provider';
-import { HealthController } from './health.controller';
+import { AuditController, AuthController } from './auth/auth.controller.js';
+import { AppGuard } from './auth/guards.js';
+import { SessionService } from './auth/session.service.js';
+import { AuditService } from './common/audit.service.js';
+import { DbModule } from './common/db.provider.js';
+import { HealthController } from './health.controller.js';
 
 @Module({
   imports: [DbModule],

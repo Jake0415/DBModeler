@@ -56,5 +56,6 @@
 | F-050 | FB-11 이름 · 부서 수정 승인 | 결정 D-004(F11-06) | 높음 | settings.html 수정 요청 승인 | 프로필 변경과 요청 완료를 한 트랜잭션으로 저장 — 목업은 이중 실패 때 경고만 | 구현(apps/api 사용자 · 요청) | 열림 |
 | F-051 | FB-4 행 안 용어 고르기 | 결정 D-005(F4-05) | 높음 | standardize.html · model.html 표준 맞추기 반영 | 다시 연결 행의 도메인 · 타입도 동료 편집 검사(WR-01) · was에 포함 — 서버 리비전 대조 | 구현(apps/web · apps/api 모델 저장) | 열림 |
 | F-052 | FB-4 행 안 용어 고르기 | 결정 D-005(F4-05-N2) | 높음 | model.html 표준 맞추기 반영 | PK를 다른 도메인 용어로 다시 연결하면 자식 FK 타입 · 도메인을 함께 맞춤(기존 용어 적용 전파와 같게) | 구현(apps/web) | 열림 |
+| F-053 | 의존성 보안 | T-P0-04 npm audit | 중간 | package-lock(drizzle-kit → @esbuild-kit/*) | npm audit 보통 4건 — 개발 도구 drizzle-kit의 구형 esbuild-kit. drizzle-kit 새 판(1.0) 때 다시 확인, 운영 묶음에는 들어가지 않음 | 계약(infra) · 분기 갱신(01 §14.1 규칙 4) | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).

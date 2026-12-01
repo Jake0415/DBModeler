@@ -3,7 +3,7 @@ import { Injectable } from '@nestjs/common';
 import { and, eq } from 'drizzle-orm';
 import { schema } from '@neodb/db';
 import type { Actor, Role } from '@neodb/domain';
-import { InjectDb, type Db } from '../common/db.provider';
+import { InjectDb, type Db } from '../common/db.provider.js';
 
 export const SESSION_COOKIE = 'neodb_sid';
 const IDLE_MIN = Number(process.env.SESSION_IDLE_MIN ?? 30);

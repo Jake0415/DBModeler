@@ -1,7 +1,8 @@
 # 개발용 PostgreSQL (운영 구성은 B0 후반에 infra/compose.prod.yml로)
 services:
   db:
-    image: postgres:16
+    # 버전 기준선(백엔드 01 §14): PostgreSQL 18 — 태그@sha256 고정(T-P0-04, 2026-12-02)
+    image: postgres:18.7@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
     container_name: neodb-dev-postgres
     environment:
       POSTGRES_DB: neodb
@@ -10,7 +11,8 @@ services:
     ports:
       - "55432:5432"
     volumes:
-      - ./data/pg:/var/lib/postgresql/data
+      # 18 이미지는 PGDATA=/var/lib/postgresql/18/docker — 상위 폴더를 마운트(주 버전 업그레이드는 데이터 폴더 새로 만듦)
+      - ./data/pg:/var/lib/postgresql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U neodb -d neodb"]
       interval: 5s

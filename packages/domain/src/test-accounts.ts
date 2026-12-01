@@ -1,4 +1,4 @@
-import type { AccountKind, Role, UserStatus } from './index';
+import type { AccountKind, Role, UserStatus } from './index.js';
 
 /**
  * 개발 · 시험 전용 계정 정의 (docs/impl/00-orchestration-plan.md §9.1) — 계정 하나에 역할 하나가 원칙.

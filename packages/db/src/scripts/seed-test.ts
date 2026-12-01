@@ -1,8 +1,8 @@
 import { hash } from '@node-rs/argon2';
 import { TEST_ACCOUNTS } from '@neodb/domain';
 import { and, inArray, sql } from 'drizzle-orm';
-import { createDb, DEFAULT_DATABASE_URL } from '../index';
-import { users, userRoles, userSystems, sessions, auditEvents } from '../schema';
+import { createDb, DEFAULT_DATABASE_URL } from '../index.js';
+import { users, userRoles, userSystems, sessions, auditEvents } from '../schema.js';
 
 /**
  * 개발 · 시험 전용 계정을 만든다 — 계정 정의는 @neodb/domain TEST_ACCOUNTS (docs/impl/00-orchestration-plan.md §9.1).

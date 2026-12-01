@@ -1,6 +1,6 @@
 import { Controller, Get, Inject, ServiceUnavailableException } from '@nestjs/common';
 import type { Pool } from 'pg';
-import { POOL } from './common/db.provider';
+import { POOL } from './common/db.provider.js';
 
 @Controller()
 export class HealthController {

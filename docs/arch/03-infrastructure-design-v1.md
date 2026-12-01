@@ -10,7 +10,7 @@
 |---|---|
 | 운영 형태 | 기관 **내부망 온프레미스**, 인터넷 차단 전제. 사용자 6~20명 동시, 업무 시간 상시 |
 | 서버 | 운영 **1대(앱 + DB)** 기본, 백업은 **별도 저장소(NAS · 백업 서버)**. 확장 시 앱/DB 2대 → DB 이중화(§13) |
-| 서비스 | nginx(TLS · 정적 · 프록시) · api(NestJS) · collab(Hocuspocus) · worker(작업 · 렌더) · PostgreSQL 16 |
+| 서비스 | nginx(TLS · 정적 · 프록시) · api(NestJS) · collab(Hocuspocus) · worker(작업 · 렌더) · PostgreSQL 18 |
 | 컨테이너 | Docker Engine + Compose, 이미지 버전 · 다이제스트 고정, 비루트 실행 |
 | 저장 | PostgreSQL(업무 · Yjs · 큐 · 세션 · 감사) + 파일 볼륨(업로드 · 산출물, 불변 키 · 체크섬) |
 | 백업 | DB 전체 백업 + WAL 연속 보관(시점 복구) + 파일 스냅샷 → 별도 장애 영역, 암호화. **RPO 15분 · RTO 4시간(제안)** |

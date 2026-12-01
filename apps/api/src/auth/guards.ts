@@ -3,8 +3,8 @@ import { Reflector } from '@nestjs/core';
 import type { FastifyRequest } from 'fastify';
 import { ROLE_NAME, type Actor } from '@neodb/domain';
 import { canUser, permOf, type PermId, type RulesCtx } from '@neodb/rules';
-import { denied, unauth } from '../common/errors';
-import { SESSION_COOKIE, SessionService, todayStr, type SessionInfo } from './session.service';
+import { denied, unauth } from '../common/errors.js';
+import { SESSION_COOKIE, SessionService, todayStr, type SessionInfo } from './session.service.js';
 
 declare module 'fastify' {
   interface FastifyRequest { session?: SessionInfo | null }

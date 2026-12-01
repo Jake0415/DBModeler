@@ -1,3 +1,3 @@
-export * from './perms';
-export * from './access';
-export * from './matrix';
+export * from './perms.js';
+export * from './access.js';
+export * from './matrix.js';

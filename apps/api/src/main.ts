@@ -2,9 +2,9 @@ import 'reflect-metadata';
 import cookie from '@fastify/cookie';
 import { NestFactory } from '@nestjs/core';
 import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
-import { AppModule } from './app.module';
-import { Public } from './auth/guards';
-import { HealthController } from './health.controller';
+import { AppModule } from './app.module.js';
+import { Public } from './auth/guards.js';
+import { HealthController } from './health.controller.js';
 
 // 상태 확인은 로그인 없이
 Public()(HealthController);
