@@ -8,6 +8,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500&display=swap">
 <link rel="stylesheet" href="assets/app.css">
 <script src="assets/app.js"></script>
+<script src="assets/dbcat.js"></script>
 <style>
   .ocards { display:grid; grid-template-columns:repeat(auto-fill, minmax(260px, 1fr)); gap:12px; }
   .ocard { border:1px solid var(--border); border-radius:var(--r-lg); background:var(--surface); padding:14px; cursor:pointer; display:flex; flex-direction:column; gap:6px; }
@@ -45,6 +46,12 @@
         <button type="button" class="ocard" data-k="chg" aria-pressed="false"><b>변경 이력</b><div class="caption muted">버전 간 엔터티·속성·관계 변경 내역 (v4 → v5)</div><div class="f"><span class="badge">xlsx</span><span class="badge">html</span></div></button>
         <div class="ocard" data-k="ddl"><b>DDL 스크립트</b><div class="caption muted">출력 전 점검을 통과한 스크립트 — DDL 화면에서 .sql 파일로 내려받습니다</div><div class="f"><a class="badge" href="ddl.html">DDL 화면</a></div></div>
       </div>
+      <div id="catout" hidden>   <!-- DB 카탈로그 C2 (05-c2-contract §7): 시스템 단위 산출물 — DB 카탈로그 화면에서 내려받는다 -->
+      <div class="section-t">DB 카탈로그 산출물 <span class="caption muted">시스템 단위 · 수집한 판 기준</span></div>
+      <div class="ocards">
+        <div class="ocard" data-k="catm"><b>모델-DB 일치 검증 결과</b><div class="caption muted" id="catm-c">모델과 실제 DB 구조의 일치율 · 업무 영역별 · 다름/모델에만/DB에만 목록, ALTER 초안</div><div class="f"><span class="badge">csv(엑셀)</span><span class="badge">sql</span><a class="badge" id="catm-a" href="db-catalog.html">DB 카탈로그 › 모델 비교</a></div></div>
+        <div class="ocard" data-k="catc"><b>DB 표준 준수 진단</b><div class="caption muted" id="catc-c">실제 컬럼명을 표준 사전에 대어 판정 — 전체 사전(공통 + 기관) · 그중 공통표준 준수율, 미등록 단어 목록</div><div class="f"><span class="badge">csv(엑셀)</span><a class="badge" id="catc-a" href="db-catalog.html">DB 카탈로그 › 표준 준수</a></div></div>
+      </div></div>
       <div class="section-t">최근 만든 산출물</div>
       <div class="caption muted u-mb-8">목업이라 [내려받기 시연]은 파일 이름만 보여 주고 실제 파일은 내려받지 않습니다.</div>
       <table class="tbl" ><thead><tr><th>일시</th><th>산출물</th><th>범위 · 기준</th><th>만든 사람</th><th></th></tr></thead><tbody id="recent">
@@ -92,7 +99,10 @@ window.pageInit = function () {
   $('crumb-area').textContent = L.model.name; { const cl = document.getElementById('crumb-link'); if (cl) cl.href = `model.html?area=${AREA}`; }
   areaNav(AREA, 'out', { snap: qp.get('snap') || '' });   // the head's '영역 화면' menu (resolution-tree-menu)
   { const c = document.querySelector('.crumbs a'); if (c) c.textContent = sysOfArea(AREA) || curSys().name; }   // the area's own system (markup had a fixed ‘요구사항관리’)
-  { const dl = document.querySelector('.ocard[data-k="ddl"] a'); if (dl) dl.setAttribute('href', `ddl.html?area=${AREA}`); }   // the DDL card keeps the area (it opened the default area before)
+  { const dl = document.querySelector('.ocard[data-k="ddl"] a'); if (dl) dl.setAttribute('href', `ddl.html?area=${AREA}`); }
+  { const c0 = curSys().code; if (window.dbcatSysSummary && can('dbcat.view', { system: c0 })) { const S0 = dbcatSysSummary(c0), u = 'db-catalog.html?system=' + encodeURIComponent(c0); $('catout').hidden = false; const u2 = u + (S0.src ? '&src=' + encodeURIComponent(S0.src.id) : '') + (S0.snap ? '&snap=' + encodeURIComponent(S0.snap.id) : ''); $('catm-a').href = u2 + '&tab=match'; $('catc-a').href = u2 + '&tab=conform';   /* C2: 시스템 단위 산출물 — 볼 권한이 있을 때만 */
+    if (S0.snap) { $('catm-c').textContent = `판 ${S0.snap.id}(${S0.day}) · 일치율 ${S0.match && S0.match.sys.rate != null ? Number(S0.match.sys.rate).toFixed(1) + '%' : '—'}(확정본) · 업무 영역별 · 다름/모델에만/DB에만 목록, ALTER 초안`; $('catc-c').textContent = `판 ${S0.snap.id}(${S0.day}) · 전체 사전(공통 + 기관) 기준 ${S0.conf && S0.conf.rate.org != null ? Number(S0.conf.rate.org).toFixed(1) + '%' : '—'} · 그중 공통표준 ${S0.conf && S0.conf.rate.common != null ? Number(S0.conf.rate.common).toFixed(1) + '%' : '—'} · 미등록 단어 목록`; }
+    else { ['catm-c', 'catc-c'].forEach(id => { $(id).textContent = '아직 수집한 판이 없습니다 — DB 카탈로그에서 판을 저장하면 만들 수 있습니다'; }); } } }   // the DDL card keeps the area (it opened the default area before)
   // ‘최근 만든 산출물’ sample rows belong to 요구사항 · 프로젝트 — other areas start empty
   if (AREA !== 'rq') $('recent').innerHTML = '<tr class="er first"><td colspan="5" class="caption muted u-tc">이 업무 영역에서 만든 산출물이 아직 없습니다 — 왼쪽 카드를 고르고 [만들기(시연)]을 누르세요</td></tr>';
   // ‘내려받기 시연’ is a toast only — never jump the page to ‘#’

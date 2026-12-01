@@ -26,6 +26,11 @@
   select.input.u-w-auto { width:auto; min-width:180px; flex:none; }
   #dc-pane .toolbar { border-bottom:0; background:none; }
   .page-header .actions label { white-space:nowrap; }
+  .dc-big { font-size:28px; font-weight:600; font-variant-numeric:tabular-nums; margin-right:8px; }
+  .dc-kpi { display:flex; align-items:baseline; gap:16px; flex-wrap:wrap; }
+  .dc-kpi span b { font-variant-numeric:tabular-nums; margin-right:4px; }
+  .dc-sub { margin-top:6px; }
+  #dc-pane .tbl td.it { white-space:normal; }
 </style>
 </head>
 <body data-page="db-catalog">
@@ -67,7 +72,9 @@ window.pageInit = function () {
   const REDIR = window.SYS_REDIRECT ? `요청한 시스템 ‘${SYS_REDIRECT.fromName}’은(는) ${SYS_REDIRECT.why === 'deleted' ? '삭제됨(30일 보관)' : '사용 중지됨'} — 지금 보는 것은 ‘${SYS_REDIRECT.toName}’입니다. ‘${SYS_REDIRECT.toName}’에 수집하려면 시스템 홈에서 다시 여세요` : '';
   const sysOff = () => REDIR || dbcatSysOff(sysCode);
   const ctx = { system: sysCode };
-  let tab = ['collect', 'hist', 'tables'].includes(q0.get('tab')) ? q0.get('tab') : 'collect';
+  let tab = ['collect', 'hist', 'tables', 'match', 'conform'].includes(q0.get('tab')) ? q0.get('tab') : 'collect';
+  // C2 (05-c2-contract §7): 모델 비교 기준 · 비교 필터 · 준수 필터 · 두 탭의 찾기
+  let basis = q0.get('basis') === 'work' ? 'work' : 'conf', mf = q0.get('mf') || '', cf = q0.get('cf') || '', mq = q0.get('mq') || '', cq = q0.get('cq') || '';
   let srcId = q0.get('src') || '', snapId = q0.get('snap') || '', tq = q0.get('q') || '', sel = q0.get('sel') || '', tf = q0.get('f') || '';
   let draft = null, draftFiles = [], cmpA = '', cmpB = '', readSeq = 0;
   // R-04: 미리보기는 만든 원천 · 스키마에 묶인다 — 원천을 바꾸거나 고치면 지운다
@@ -85,11 +92,11 @@ window.pageInit = function () {
 
   const srcs = () => dbcatSources(sysCode);
   const curSrc = () => srcs().find(x => x.id === srcId) || null;
-  const fixSrc = () => { const L = srcs(); if (!L.some(x => x.id === srcId)) srcId = (L.find(x => x.st === '사용') || L[0] || {}).id || ''; };
+  const fixSrc = () => { const L = srcs(); if (!L.some(x => x.id === srcId)) srcId = ((window.dbcatPickSrc && dbcatPickSrc(sysCode)) || L.find(x => x.st === '사용') || L[0] || {}).id || ''; };   // C2 1회차 (C2X-12): 시스템 홈 · ddl.html과 같은 규칙
   const drawSrcSel = () => { fixSrc(); const L = srcs(); $('dc-src').innerHTML = L.length ? L.map(x => `<option value="${x.id}"${x.id === srcId ? ' selected' : ''}>${hx(x.env)} · ${hx(x.schemas.join(', '))}${x.st === '중지' ? ' (수집 중지)' : ''}</option>`).join('') : '<option value="">원천 없음</option>'; $('dc-src').disabled = !L.length; };
   $('dc-src').onchange = () => { srcId = $('dc-src').value; clearDraft(); snapId = ''; sel = ''; cmpA = cmpB = ''; draw(); };
 
-  const TABS = () => { const s = curSrc(), n = s ? dbcatSnaps(s.id).length : 0; return [['collect', '수집', ''], ['hist', '수집 이력', n], ['tables', '테이블 · 컬럼', '']]; };
+  const TABS = () => { const s = curSrc(), n = s ? dbcatSnaps(s.id).length : 0; return [['collect', '수집', ''], ['hist', '수집 이력', n], ['tables', '테이블 · 컬럼', ''], ['match', '모델 비교', ''], ['conform', '표준 준수', '']]; };
   const drawTabs = () => { $('dc-tabs').innerHTML = TABS().map(([k, l, n]) => `<button role="tab" id="dt-${k}" aria-controls="dc-pane" aria-selected="${k === tab}" tabindex="${k === tab ? 0 : -1}" class="${k === tab ? 'on' : ''}" data-dt="${k}">${l}${n !== '' ? ` <span class="n">${n}</span>` : ''}</button>`).join(''); $('dc-pane').setAttribute('aria-labelledby', 'dt-' + tab); };
   $('dc-tabs').addEventListener('click', e => { const b = e.target.closest('[data-dt]'); if (b) { tab = b.dataset.dt; closePanel(); draw(); } });
   $('dc-tabs').addEventListener('keydown', e => { if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return; const ks = TABS().map(x => x[0]); let i = ks.indexOf(tab); i = e.key === 'Home' ? 0 : e.key === 'End' ? ks.length - 1 : (i + (e.key === 'ArrowRight' ? 1 : -1) + ks.length) % ks.length; tab = ks[i]; closePanel(); draw(); $('dt-' + tab).focus(); e.preventDefault(); });
@@ -97,16 +104,16 @@ window.pageInit = function () {
   const closePanel = () => { $('pn-dc').classList.remove('open'); $('pn-dc').innerHTML = ''; if (tab !== 'tables') sel = ''; };
   const who = id => hx(USERS[id] ? USERS[id].name : id || '—');
   const dis = (ok, why) => ok ? '' : ` disabled aria-disabled="true" title="${hx(why)}"`;
-  const NEXT = '<div class="caption muted dc-next">모델과 비교(일치율) · DB 기준 표준 준수는 다음 단계에서 열립니다. 접속 수집(서버가 직접 조회)도 다음 단계입니다.</div>';
+  const NEXT = '<div class="caption muted dc-next">DB에만 있는 테이블을 모델로 가져오기는 다음 단계(C3)에서, 접속 수집(서버가 직접 조회)은 그 뒤(C4)에 열립니다.</div>';
 
   function draw() {
     drawSrcSel(); drawTabs();
     { const w = sysOff(); $('dc-sysw').innerHTML = w ? `<div class="banner warning" style="margin:8px 16px 0" role="status"><i data-ic=alert></i><div class="caption">${hx(w)}</div></div>` : ''; if (w && window.drawIcons) drawIcons($('dc-sysw')); }   // 2회차 (V1-07)
-    urlSync(['system', 'src', 'tab', 'snap', 'q', 'sel', 'f'], { system: window.SYS_REDIRECT ? SYS_REDIRECT.from : sysCode,   // 3회차 (UV-02)
-      src: srcId, tab, snap: snapId, q: tq, sel, f: tf });
+    urlSync(['system', 'src', 'tab', 'snap', 'q', 'sel', 'f', 'basis', 'mf', 'cf', 'mq', 'cq'], { system: window.SYS_REDIRECT ? SYS_REDIRECT.from : sysCode,   // 3회차 (UV-02)
+      src: srcId, tab, snap: snapId, q: tq, sel, f: tf, basis: tab === 'match' && basis === 'work' ? 'work' : '', mf: tab === 'match' ? mf : '', cf: tab === 'conform' ? cf : '', mq: tab === 'match' ? mq : '', cq: tab === 'conform' ? cq : '' });
     const s = curSrc();
     if (!s) { $('dc-pane').innerHTML = `<div class="empty u-p-32 u-tc u-mt-16"><span class="et">수집 원천이 없습니다</span><div class="caption muted">원천(시스템 · 환경 · 대상 스키마)을 먼저 만들어야 수집할 수 있습니다. ${canSource() ? '' : '원천은 Admin이 만듭니다.'}</div>${canSource() ? `<button class="btn primary u-mt-12" data-act="srcnew"${dis(!sysOff(), sysOff())}>원천 만들기</button>` : ''}</div>`; return; }
-    if (tab === 'collect') drawCollect(s); else if (tab === 'hist') drawHist(s); else drawTables(s);
+    if (tab === 'collect') drawCollect(s); else if (tab === 'hist') drawHist(s); else if (tab === 'match') drawMatch(s); else if (tab === 'conform') drawConform(s); else drawTables(s);
   }
 
   /* ① 수집 */
@@ -152,6 +159,66 @@ window.pageInit = function () {
       $('dc-cmp').innerHTML = !d.total ? '<div class="caption muted">두 판의 구조가 같습니다</div>' : `<div class="caption u-mb-8"><b>${hx(dbcatDiffText(d))}</b></div><table class="tbl"><thead><tr><th>구분</th><th>대상</th><th>이전</th><th>이후</th></tr></thead><tbody>
         ${d.tAdd.map(k => row('테이블 추가', 'b-info', k)).join('')}${d.tDel.map(k => row('테이블 삭제', 'b-danger', k)).join('')}${d.cAdd.map(k => row('컬럼 추가', 'b-info', k)).join('')}${d.cDel.map(k => row('컬럼 삭제', 'b-danger', k)).join('')}${d.cChg.map(x => row('컬럼 변경', 'b-warning', x.key, x.from, x.to)).join('')}</tbody></table>`; };
     $('dc-ca').onchange = cmp; $('dc-cb').onchange = cmp; cmp();
+  }
+
+  /* C2 공통 — 판 고르기 · 내려받기 · 빈 상태 */
+  const noSnap = () => `<div class="empty u-p-32 u-tc u-mt-16"><span class="et">아직 수집한 판이 없습니다</span><div class="caption muted">판을 저장하면 모델과 비교하고 DB 기준 표준 준수를 진단할 수 있습니다.</div><button class="btn sm u-mt-12" data-goto="collect">수집으로</button></div>` + NEXT;
+  const snapSel = L => { if (!L.some(x => x.id === snapId)) snapId = L[0].id; return `<label class="caption" for="dc-snap">판</label><select class="input u-w-auto" id="dc-snap">${L.map(x => `<option value="${x.id}"${x.id === snapId ? ' selected' : ''}>${hx(x.id)} · ${hx(x.at)}${x === L[0] ? ' (최신)' : ''}</option>`).join('')}</select>`; };
+  const bindSnap = () => { const el = $('dc-snap'); if (el) el.onchange = () => { snapId = el.value; sel = ''; closePanel(); draw(); }; };
+  const dl = (name, text, type) => { const url = URL.createObjectURL(new Blob([text], { type })), el = document.createElement('a'); el.href = url; el.download = name; document.body.appendChild(el); el.click(); el.remove(); setTimeout(() => URL.revokeObjectURL(url), 2000); };
+  const pct = v => v == null ? '—' : Number(v).toFixed(1) + '%';   // C2U-15: 소수 한 자리로 맞춤
+  const bindSearch = (id, set) => { let tm; const el = $(id); if (!el) return; el.oninput = () => { clearTimeout(tm); tm = setTimeout(() => { if (!$(id)) return; set(el.value); draw(); const e2 = $(id); if (e2) { e2.focus(); e2.setSelectionRange(e2.value.length, e2.value.length); } }, 250); }; };
+  const MK = { same: ['일치', 'b-success'], diff: ['다름', 'b-warning'], model: ['모델에만', 'b-info'], db: ['DB에만', ''], ex: ['제외', ''] };
+  const CK = { ok: ['표준', 'b-success'], dom: ['도메인 다름', 'b-warning'], term: ['용어 미등록', 'b-info'], word: ['단어 미등록', 'b-danger'], ex: ['제외', ''] };
+  let lastMatch = null, lastConf = null;
+
+  /* ④ 모델 비교 (05-c2-contract §3 · §4 · §5 · §7) */
+  function drawMatch(s) {
+    const L = dbcatSnaps(s.id); if (!L.length) { $('dc-pane').innerHTML = noSnap(); lastMatch = null; return; }
+    const sh = snapSel(L), snap = dbcatSnap(snapId), M = dbcatMatch(snap, sysCode, { basis }); lastMatch = M;
+    const q = mq.trim().toUpperCase(), F = mf && MK[mf] ? mf : '';
+    const R = M.rows.filter(r => (!F || r.kind === F) && (!q || r.t.toUpperCase().includes(q) || r.c.toUpperCase().includes(q)));
+    const ex = M.ex, exN = ex.tables.length + ex.views.length, rule = ex.rules;
+    const cnt = k => M.rows.filter(r => r.kind === k).length;
+    $('dc-pane').innerHTML = `<div class="toolbar u-px-0">${sh}
+        <label class="caption" for="dc-basis">기준 모델</label><select class="input u-w-auto" id="dc-basis"><option value="conf"${basis === 'conf' ? ' selected' : ''}>확정본</option><option value="work"${basis === 'work' ? ' selected' : ''}>작업본</option></select>
+        <span class="grow"></span><button class="btn sm" data-act="mcsv">결과 내려받기</button><button class="btn sm" data-act="alter" title="모델 기준으로 DB를 맞추는 글 — DB에 실행하지 않습니다">ALTER 초안 내려받기</button></div>
+      <div class="dc-box"><div class="dc-kpi"><span><span class="dc-big">${pct(M.sys.rate)}</span>일치율</span><span><b>${M.sys.same}</b>/ ${M.sys.total} 컬럼 일치</span><span><b>${M.counts.diff}</b>다름</span><span><b>${M.counts.model}</b>모델에만</span><span><b>${M.counts.db}</b>DB에만</span><span class="caption muted">제외 컬럼 ${ex.cols} (테이블 ${ex.tables.length} · 뷰 ${ex.views.length})</span></div>
+        <div class="caption muted dc-sub">판 <span class="mono">${hx(snap.id)}</span> ↔ ${M.used.map(u => `${hx(u.name)} ${hx(u.label || 'v' + u.ver)}`).join(' · ') || '—'} · 짝 = 물리 테이블명 · 컬럼명(대소문자 무시) · 비교 = 타입 · 길이 · 소수점 · NULL · PK · FK (단위는 모델에 없어 보지 않음)</div>
+        ${M.noConf.length ? `<div class="caption dc-sub">확정본이 없어 뺀 업무 영역: ${M.noConf.map(hx).join(', ')} — [기준 모델]을 작업본으로 바꾸면 함께 비교합니다</div>` : ''}
+        ${M.dup.length ? `<div class="caption dc-sub">같은 물리 테이블이 두 업무 영역에 있어 앞 영역으로 비교: ${M.dup.map(x => `<span class="mono">${hx(x.t)}</span> — ‘${hx(x.keep)}’로 비교, ‘${hx(x.skip)}’ 것은 뺌`).join(' / ')}</div>` : ''}
+        ${M.dbDup.length ? `<div class="caption dc-sub">같은 이름의 테이블이 여러 스키마에 있어 원천의 첫 스키마와 짝지음(나머지는 DB에만): <span class="mono">${M.dbDup.map(hx).join(' / ')}</span></div>` : ''}
+        <div class="caption dc-sub">비교 제외 규칙 — 테이블 <span class="mono">${hx(rule.tables.join(', ') || '없음')}</span> · 시스템 컬럼 <span class="mono">${hx(rule.cols.join(', ') || '없음')}</span> · 뷰 ${rule.views ? '제외' : '포함'}${ex.isDefault ? '' : ' <span class="badge b-warning">기본값과 다름</span>'}${canSource() ? ` <button class="btn sm ghost" data-act="exedit"${dis(!sysOff(), sysOff())}>바꾸기</button>` : ' <span class="muted">(Admin이 원천 관리에서 바꿉니다)</span>'}</div></div>
+      <table class="tbl u-mb-16"><thead><tr><th>업무 영역</th><th class="num">테이블</th><th class="num">컬럼</th><th class="num">일치</th><th class="num">일치율</th></tr></thead><tbody>
+        ${M.areas.map(a => `<tr><td>${a.area ? hx(a.name) + ` <span class="caption muted">v${a.ver}</span>` : '<span class="muted">영역 미배정</span> <span class="caption muted">DB에만 있는 테이블</span>'}</td><td class="num">${a.tables}</td><td class="num">${a.total}</td><td class="num">${a.same}</td><td class="num">${pct(a.rate)}</td></tr>`).join('') || '<tr class="er none"><td colspan="5" class="caption muted u-tc">비교할 업무 영역이 없습니다</td></tr>'}</tbody></table>
+      <div class="toolbar u-px-0"><div class="search" style="flex-basis:260px"><input class="input" id="dc-mq" placeholder="테이블 · 컬럼 찾기" aria-label="테이블, 컬럼 찾기" value="${hx(mq)}"></div>
+        <span role="group" aria-label="구분 필터" class="flex u-gap-8"><button class="chip${!F ? ' on' : ''}" aria-pressed="${!F}" data-mf="">전체 <span class="n">${M.rows.length}</span></button>${['diff', 'model', 'db', 'same', 'ex'].map(k => `<button class="chip${F === k ? ' on' : ''}" aria-pressed="${F === k}" data-mf="${k}">${MK[k][0]} <span class="n">${cnt(k)}</span></button>`).join('')}</span></div>
+      <div class="listhead">${R.length === M.rows.length ? `<b class="u-fg">${R.length}개</b>` : `<b class="u-fg">${M.rows.length}개 중 ${R.length}개</b>`} · 컬럼 단위${R.length > 500 ? ' · 앞 500개만 표시(전체는 내려받기)' : ''}</div>
+      <table class="tbl"><thead><tr><th>업무 영역</th><th>테이블</th><th>컬럼</th><th>구분</th><th>모델</th><th>DB</th><th>다른 항목 · 사유</th></tr></thead><tbody>
+      ${R.slice(0, 500).map(r => `<tr><td class="caption">${r.area ? hx(r.areaName) : '<span class="muted">영역 미배정</span>'}</td><td class="mono">${hx(r.t)}</td><td class="mono">${hx(r.c)}</td><td><span class="badge ${MK[r.kind][1]}">${MK[r.kind][0]}</span></td><td class="mono caption">${r.mt ? hx(r.mt) : '<span class="faint">없음</span>'}</td><td class="mono caption">${r.dt ? hx(r.dt) : '<span class="faint">없음</span>'}</td><td class="caption it">${r.kind === 'ex' ? hx(r.why) : r.items.length ? r.items.map(x => `<span class="badge b-warning">${x}</span>`).join(' ') : r.kind === 'db' && !r.area ? '모델로 가져오기는 다음 단계(C3)' : ''}</td></tr>`).join('') || `<tr class="er none"><td colspan="7" class="caption muted u-tc u-p-32"><span class="et">조건에 맞는 컬럼이 없습니다</span><button class="btn sm ghost" data-mclr="1">필터 지우기</button></td></tr>`}</tbody></table>` + NEXT;
+    liveCount(`${R.length}개`); bindSnap();
+    $('dc-basis').onchange = () => { basis = $('dc-basis').value === 'work' ? 'work' : 'conf'; draw(); };
+    bindSearch('dc-mq', v => { mq = v; });
+  }
+
+  /* ⑤ 표준 준수 (05-c2-contract §6 · §7) */
+  function drawConform(s) {
+    const L = dbcatSnaps(s.id); if (!L.length) { $('dc-pane').innerHTML = noSnap(); lastConf = null; return; }
+    const sh = snapSel(L), snap = dbcatSnap(snapId), C = dbcatConform(snap, sysCode); lastConf = C;
+    const q = cq.trim().toUpperCase(), F = cf && CK[cf] ? cf : '';
+    const R = C.rows.filter(r => (!F || r.st === F) && (!q || r.t.toUpperCase().includes(q) || r.c.toUpperCase().includes(q) || (r.cm || '').toUpperCase().includes(q)));
+    const k = C.counts;
+    $('dc-pane').innerHTML = `<div class="toolbar u-px-0">${sh}<span class="grow"></span><button class="btn sm" data-act="ccsv">결과 내려받기</button></div>
+      <div class="dc-box"><div class="dc-kpi"><span><span class="dc-big">${pct(C.rate.org)}</span>전체 사전 기준(공통 + 기관) <span class="caption muted">표준 ${k.ok} / 판정 ${C.judged}</span></span><span class="caption">그중 공통표준 <b>${pct(C.rate.common)}</b> <span class="muted">표준 ${C.okCommon} / 판정 ${C.judged}</span></span><span class="caption muted">제외 ${k.ex}</span></div>
+        <div class="caption muted dc-sub">실제 컬럼명을 사용 중인 표준 사전(공통 + 기관)에 대어 판정합니다 — 이름이 표준 용어의 영문약어와 같고 타입 · 길이가 그 용어 도메인과 같으면 ‘표준’. 공통표준 기준은 공통 용어로 표준인 컬럼만 셉니다. 모델이 없어도 판만으로 진단합니다.</div>
+        <div class="caption muted dc-sub">제외 규칙은 모델 비교와 같습니다(테이블 패턴 · 시스템 컬럼 · 뷰).</div></div>
+      <div class="toolbar u-px-0"><div class="search" style="flex-basis:260px"><input class="input" id="dc-cq" placeholder="테이블 · 컬럼 · 코멘트 찾기" aria-label="테이블, 컬럼, 코멘트 찾기" value="${hx(cq)}"></div>
+        <span role="group" aria-label="판정 필터" class="flex u-gap-8"><button class="chip${!F ? ' on' : ''}" aria-pressed="${!F}" data-cf="">전체 <span class="n">${C.rows.length}</span></button>${['ok', 'dom', 'term', 'word', 'ex'].map(x => `<button class="chip${F === x ? ' on' : ''}" aria-pressed="${F === x}" data-cf="${x}">${CK[x][0]} <span class="n">${k[x]}</span></button>`).join('')}</span></div>
+      <div class="listhead">${R.length === C.rows.length ? `<b class="u-fg">${R.length}개</b>` : `<b class="u-fg">${C.rows.length}개 중 ${R.length}개</b>`} · 판 <span class="mono">${hx(snap.id)}</span> 기준${R.length > 500 ? ' · 앞 500개만 표시(전체는 내려받기)' : ''}</div>
+      <table class="tbl"><thead><tr><th>테이블</th><th>컬럼</th><th>DB 타입</th><th>판정</th><th>표준 용어 · 도메인 타입</th><th>단서 · 없는 단어</th></tr></thead><tbody>
+      ${R.slice(0, 500).map(r => `<tr><td class="mono">${hx(r.t)}</td><td class="mono">${hx(r.c)}</td><td class="mono caption">${hx(r.type)}</td><td><span class="badge ${CK[r.st][1]}">${CK[r.st][0]}</span></td><td class="caption it">${r.term ? `${hx(r.term.name)} <span class="caption muted">${hx(r.term.src)}</span> · <span class="mono">${hx(r.termType || '—')}</span>` : r.st === 'term' ? '단어는 모두 표준 — 용어로 신청할 후보' : r.st === 'ex' ? hx(r.why) : ''}</td><td class="caption it">${r.miss ? `없는 단어 <span class="mono">${hx(r.miss.join(' · '))}</span>` : ''}${r.cm ? `${r.miss ? ' · ' : ''}코멘트 ‘${hx(r.cm)}’${r.cmHit ? ' <span class="badge b-success">코멘트 일치</span>' : ''}` : ''}</td></tr>`).join('') || `<tr class="er none"><td colspan="6" class="caption muted u-tc u-p-32"><span class="et">조건에 맞는 컬럼이 없습니다</span><button class="btn sm ghost" data-cclr="1">필터 지우기</button></td></tr>`}</tbody></table>` + NEXT;
+    liveCount(`${R.length}개`); bindSnap();
+    bindSearch('dc-cq', v => { cq = v; });
   }
 
   /* ③ 테이블 · 컬럼 */
@@ -204,6 +271,9 @@ window.pageInit = function () {
         <div class="field"><label for="sf-env">환경</label>${s ? `<input class="input" id="sf-env" value="${hx(s.env)}" disabled>` : `<select class="input" id="sf-env"${lock}>${envs.map(e => `<option>${e}</option>`).join('')}</select>`}</div>
         <div class="field"><label for="sf-sch">대상 스키마 <span class="caption muted">(쉼표로 여러 개)</span></label><input class="input mono" id="sf-sch"${lock} value="${hx(s ? s.schemas.join(', ') : SYS.schema || '')}"><div class="caption muted">시스템 스키마(SYS · SYSTEM · pg_catalog 등)는 추출 SQL에서 뺍니다.</div></div>
         ${s ? `<div class="field"><label for="sf-st">상태</label><select class="input" id="sf-st"${lock}><option${s.st !== '중지' ? ' selected' : ''}>사용</option><option${s.st === '중지' ? ' selected' : ''}>중지</option></select><div class="caption muted">중지해도 이미 저장한 판은 그대로 보입니다.</div></div>` : ''}
+        ${s ? (() => { const E = dbcatExRules(s); return `<div class="field"><label for="sf-ext">비교 제외 — 테이블 패턴 <span class="caption muted">(쉼표 · * = 아무 글자 · YYYYMMDD = 숫자 8자리)</span></label><input class="input mono" id="sf-ext"${lock} value="${hx(E.tables.join(', '))}"></div>
+        <div class="field"><label for="sf-exc">비교 제외 — 시스템 컬럼 <span class="caption muted">(쉼표)</span></label><input class="input mono" id="sf-exc"${lock} value="${hx(E.cols.join(', '))}"></div>
+        <div class="field"><label class="caption"><input type="checkbox" id="sf-exv"${E.views ? ' checked' : ''}${lock}> 뷰 · 구체화 뷰는 모델 비교 · 표준 준수에서 뺍니다</label></div>`; })() : ''}
         <div class="field"><label>수집 방식</label><div class="caption">파일 수집 <span class="badge b-info">지금</span> · 접속 수집 <span class="badge">다음 단계</span></div></div>
         <div class="caption err" id="sf-err" role="alert"></div>
       </div>
@@ -237,23 +307,45 @@ window.pageInit = function () {
   };
 
   document.addEventListener('click', async e => {
-    const t = e.target.closest('[data-act],[data-goto],[data-view],[data-tf],[data-clr],[data-close-pn],[data-srcedit],tr[data-t]'); if (!t || !$('content').contains(t)) return;
+    const t = e.target.closest('[data-act],[data-goto],[data-view],[data-tf],[data-clr],[data-mf],[data-cf],[data-mclr],[data-cclr],[data-close-pn],[data-srcedit],tr[data-t]'); if (!t || !$('content').contains(t)) return;
     if (t.matches('[data-close-pn]')) { sel = ''; closePanel(); if (tab === 'tables') draw(); return; }
     if (t.dataset.goto) { tab = t.dataset.goto; draw(); return; }
     if (t.dataset.view) { snapId = t.dataset.view; tab = 'tables'; sel = ''; draw(); return; }
     if (t.dataset.tf != null && t.matches('[data-tf]')) { tf = t.dataset.tf; sel = ''; draw(); return; }
     if (t.dataset.clr) { tf = ''; tq = ''; draw(); return; }
+    if (t.matches('[data-mf]')) { mf = t.dataset.mf; draw(); return; }
+    if (t.matches('[data-cf]')) { cf = t.dataset.cf; draw(); return; }
+    if (t.dataset.mclr) { mf = ''; mq = ''; draw(); return; }
+    if (t.dataset.cclr) { cf = ''; cq = ''; draw(); return; }
     if (t.matches('tr[data-t]')) { sel = t.dataset.t; draw(); return; }
     if (t.dataset.srcedit) { if (srcId !== t.dataset.srcedit) clearDraft(); srcId = t.dataset.srcedit; draw(); srcPanel(true); return; }
     const a = t.dataset.act, s = curSrc();
     if (a === 'srcnew') { srcPanel(false); return; }
     if (a === 'srcsave') {
       if (!liveCan('dbcat.source')) { toast(LIVE_NO, 'danger'); return; }
-      const id = t.dataset.id, r = dbcatSourceSave(id ? { id, schemas: $('sf-sch').value.split(','), st: $('sf-st').value } : { sys: sysCode, env: $('sf-env').value, schemas: $('sf-sch').value.split(',') });
+      const id = t.dataset.id;
+      if (id && $('sf-ext')) {   // C2: 비교 제외 규칙이 바뀌었으면 먼저 저장(따로 감사)
+        const ex = { tables: $('sf-ext').value.split(','), cols: $('sf-exc').value.split(','), views: $('sf-exv').checked }, cur = dbcatExRules(curSrc()), nz = a2 => [...new Set(a2.map(x => String(x).trim().toUpperCase()).filter(Boolean))].join('|');
+        const exCh = nz(ex.tables) !== nz(cur.tables) || nz(ex.cols) !== nz(cur.cols) || ex.views !== cur.views;
+        if (exCh) { const c0 = dbcatExCheck(ex); if (!c0.ok) { $('sf-err').textContent = c0.why; return; } }   // C2 1회차 (C2X-11): 저장하기 전에 둘 다 검사
+        const old = curSrc(), nv = v => old && /Oracle|Tibero/.test(old.dbms) ? v.toUpperCase() : v, same = old && nv($('sf-sch').value.split(',').map(x => x.trim()).filter(Boolean).join('|')) === old.schemas.join('|') && $('sf-st').value === old.st;
+        if (!same) { const r1 = dbcatSourceSave({ id, schemas: $('sf-sch').value.split(','), st: $('sf-st').value }); if (!r1.ok) { $('sf-err').textContent = r1.why; return; } clearDraft(); }
+        if (exCh) { const r0 = dbcatSourceExSave(id, ex); if (!r0.ok) { $('sf-err').textContent = (same ? '' : '스키마 · 상태는 저장했지만 ') + r0.why; if (!same) draw(); return; } }
+        closePanel(); draw(); toast(exCh && !same ? '원천과 비교 제외 규칙을 저장했습니다 — 감사 로그에 남았습니다' : exCh ? '비교 제외 규칙을 바꿨습니다 — 감사 로그에 남았습니다' : same ? '바뀐 것이 없습니다' : `원천 ${id}을(를) 저장했습니다 — 감사 로그에 남았습니다`, same && !exCh ? 'info' : 'success'); return;
+      }
+      const r = dbcatSourceSave(id ? { id, schemas: $('sf-sch').value.split(','), st: $('sf-st').value } : { sys: sysCode, env: $('sf-env').value, schemas: $('sf-sch').value.split(',') });
       if (!r.ok) { $('sf-err').textContent = r.why; return; }
       clearDraft(); srcId = r.src.id; closePanel(); draw(); toast(id ? `원천 ${r.src.id}을(를) 저장했습니다 — 감사 로그에 남았습니다` : `원천 ${r.src.id}을(를) 만들었습니다 — 이제 추출 SQL을 내려받을 수 있습니다`, 'success'); return;
     }
     if (!s) return;
+    if (a === 'exedit') { srcPanel(true); const el = $('sf-ext'); if (el) el.focus(); return; }
+    if (a === 'mcsv' || a === 'alter' || a === 'ccsv') {   // C2 내려받기 — 보기 권한(dbcat.view)으로, 글만 만든다
+      if (!liveCan('dbcat.view', ctx)) { toast(LIVE_NO, 'danger'); return; }
+      if (a === 'ccsv') { const C = lastConf; if (!C) return; dl(`neodb-db-conform-${C.snap}.csv`, dbcatCsv(['테이블', '컬럼', 'DB 타입', '판정', '표준 용어', '용어 영문약어', '공통/기관', '도메인 타입', '없는 단어', '코멘트', '코멘트 일치', '제외 사유'], C.rows.map(r => [r.t, r.c, r.type, CK[r.st][0], r.term ? r.term.name : '', r.term ? r.term.abbr : '', r.term ? r.term.src : '', r.termType || '', (r.miss || []).join(' '), r.cm, r.cmHit ? 'Y' : '', r.why || ''])), 'text/csv;charset=utf-8'); toast('DB 표준 준수 진단 결과(CSV)를 내려받았습니다 — 엑셀에서 열 수 있습니다', 'info'); return; }
+      const M = lastMatch; if (!M) return;
+      if (a === 'mcsv') { dl(`neodb-model-db-match-${M.snap}-${M.basis === 'work' ? 'work' : 'conf'}.csv`, dbcatCsv(['업무 영역', '테이블', '컬럼', '구분', '모델', 'DB', '다른 항목', '제외 사유'], M.rows.map(r => [r.area ? r.areaName : '영역 미배정', r.t, r.c, MK[r.kind][0], r.mt, r.dt, r.items.join(' '), r.why || ''])), 'text/csv;charset=utf-8'); toast('모델-DB 일치 검증 결과(CSV)를 내려받았습니다 — 엑셀에서 열 수 있습니다', 'info'); return; }
+      dl(`neodb-alter-${M.snap}.sql`, dbcatAlter(M, s.dbms), 'application/sql;charset=utf-8'); toast('ALTER 초안을 내려받았습니다 — DBA가 검토한 뒤 실행하세요(지우는 문장은 주석)', 'info'); return;
+    }
     if (a === 'sql') {
       if (!liveCan('dbcat.collect', ctx)) { toast(LIVE_NO, 'danger'); return; }
       const url = URL.createObjectURL(new Blob([dbcatSql(s)], { type: 'application/sql;charset=utf-8' })), el = document.createElement('a');

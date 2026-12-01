@@ -64,27 +64,28 @@
   const T = (t, ty, cm, rows) => ({ s: 'RQMS', t, ty: ty || 'TABLE', cm: cm || '', rows: rows == null ? null : rows, an: '2026-11-04', pt: 'N' });
   const C = (t, i, c, dt, len, cu, p, sc, nl, cm) => ({ s: 'RQMS', t, i, c, dt, len: len == null ? null : len, cu: cu || '', p: p == null ? null : p, sc: sc == null ? null : sc, nl: nl || 'Y', df: '', cm: cm || '' });
   const K = (t, k, ty, c, pos, rt, rc) => ({ s: 'RQMS', t, k, ty, c, pos: pos || 1, rt: rt || '', rc: rc || '', dr: ty === 'R' ? 'NO ACTION' : '' });
+  /* C2 시드 조정 (05-c2-contract §8): 실제 RQMS 모델(rq · risk)과 거의 같게 — 다름 · 모델에만 · DB에만 · 제외가 모두 보이게 */
   const BASE = () => ({
     tables: [T('PRJ_M', 0, '프로젝트', 412), T('RQRM_D', 0, '요구사항', 15890), T('EMP_M', 0, '사원', 640), T('PRJ_MBR_D', 0, '프로젝트 참여자', 3021), T('CD_M', 0, '공통코드', 1288), T('RQRM_D_BAK', 0, '', 15022), T('V_PRJ_SUMM', 'VIEW', '프로젝트 요약 뷰', null)],
     columns: [
-      C('PRJ_M', 1, 'PRJ_ID', 'VARCHAR2', 20, 'B', null, null, 'N', '프로젝트ID'), C('PRJ_M', 2, 'PRJ_NM', 'VARCHAR2', 200, 'B', null, null, 'N', '프로젝트명'), C('PRJ_M', 3, 'WINCON_AMT', 'NUMBER', null, '', 12, 0, 'Y', '수주금액'), C('PRJ_M', 4, 'STRT_DT', 'VARCHAR2', 8, 'B', null, null, 'Y', '시작일자'), C('PRJ_M', 5, 'END_DT', 'VARCHAR2', 8, 'B', null, null, 'Y', '종료일자'),
-      C('RQRM_D', 1, 'RQRM_ID', 'VARCHAR2', 20, 'B', null, null, 'N', '요구사항ID'), C('RQRM_D', 2, 'PRJ_ID', 'VARCHAR2', 20, 'B', null, null, 'N', '프로젝트ID'), C('RQRM_D', 3, 'RQRM_NM', 'VARCHAR2', 300, 'B', null, null, 'N', '요구사항명'), C('RQRM_D', 4, 'RQRM_CN', 'CLOB', null, '', null, null, 'Y', '요구사항내용'), C('RQRM_D', 5, 'RGST_DT', 'DATE', null, '', null, null, 'Y', ''),
-      C('EMP_M', 1, 'EMP_NO', 'VARCHAR2', 10, 'B', null, null, 'N', '사원번호'), C('EMP_M', 2, 'EMP_NM', 'VARCHAR2', 100, 'B', null, null, 'N', '사원명'), C('EMP_M', 3, 'DEPT_CD', 'VARCHAR2', 10, 'B', null, null, 'Y', '부서코드'),
-      C('PRJ_MBR_D', 1, 'PRJ_ID', 'VARCHAR2', 20, 'B', null, null, 'N', '프로젝트ID'), C('PRJ_MBR_D', 2, 'EMP_NO', 'VARCHAR2', 10, 'B', null, null, 'N', '사원번호'), C('PRJ_MBR_D', 3, 'ROLE_CD', 'VARCHAR2', 10, 'B', null, null, 'Y', '역할코드'),
-      C('CD_M', 1, 'CD_GRP', 'VARCHAR2', 20, 'B', null, null, 'N', '코드그룹'), C('CD_M', 2, 'CD', 'VARCHAR2', 20, 'B', null, null, 'N', '코드'), C('CD_M', 3, 'CD_NM', 'VARCHAR2', 200, 'B', null, null, 'N', '코드명'),
-      C('RQRM_D_BAK', 1, 'RQRM_ID', 'VARCHAR2', 20, 'B', null, null, 'Y', ''), C('RQRM_D_BAK', 2, 'RQRM_NM', 'VARCHAR2', 300, 'B', null, null, 'Y', ''),
-      C('V_PRJ_SUMM', 1, 'PRJ_ID', 'VARCHAR2', 20, 'B', null, null, 'N', ''), C('V_PRJ_SUMM', 2, 'RQRM_CNT', 'NUMBER', null, '', null, null, 'Y', '')
+      C('PRJ_M', 1, 'PRJ_ID', 'VARCHAR2', 10, 'B', null, null, 'N', '프로젝트ID'), C('PRJ_M', 2, 'PRJ_NM', 'VARCHAR2', 100, 'B', null, null, 'N', '프로젝트명'), C('PRJ_M', 3, 'ORDR_OFC_NM', 'VARCHAR2', 100, 'B', null, null, 'Y', '발주기관명'), C('PRJ_M', 4, 'PRJ_ENDDD', 'CHAR', 8, 'B', null, null, 'Y', '프로젝트종료일'), C('PRJ_M', 5, 'WINCON_AMT', 'NUMBER', null, '', 12, 0, 'Y', '수주금액'), C('PRJ_M', 6, 'REG_DT', 'DATE', null, '', null, null, 'Y', '등록일시'), C('PRJ_M', 7, 'REGR_ID', 'VARCHAR2', 20, 'B', null, null, 'Y', '등록자ID'),
+      C('RQRM_D', 1, 'DEMND_MATER_ID', 'VARCHAR2', 10, 'B', null, null, 'N', '요구사항ID'), C('RQRM_D', 2, 'DEMND_MATER_NM', 'VARCHAR2', 200, 'B', null, null, 'N', '요구사항명'), C('RQRM_D', 3, 'DEMND_MATER_CN', 'CLOB', null, '', null, null, 'Y', '요구사항내용'), C('RQRM_D', 4, 'PRJ_ID', 'VARCHAR2', 10, 'B', null, null, 'Y', '프로젝트ID'), C('RQRM_D', 5, 'REG_DT', 'DATE', null, '', null, null, 'Y', ''),
+      C('EMP_M', 1, 'EMP_NO', 'NUMBER', null, '', 6, 0, 'N', '사원번호'), C('EMP_M', 2, 'EMP_NM', 'VARCHAR2', 100, 'B', null, null, 'N', '사원명'), C('EMP_M', 3, 'MBTL_NO', 'VARCHAR2', 20, 'B', null, null, 'Y', '휴대전화번호'), C('EMP_M', 4, 'DEPT_CD', 'VARCHAR2', 10, 'B', null, null, 'Y', '부서코드'),
+      C('PRJ_MBR_D', 1, 'PRJ_ID', 'VARCHAR2', 10, 'B', null, null, 'N', '프로젝트ID'), C('PRJ_MBR_D', 2, 'TMBR_EMP_NO', 'NUMBER', null, '', 6, 0, 'N', '팀원사원번호'), C('PRJ_MBR_D', 3, 'INPT_BEGIN_YMD', 'CHAR', 8, 'B', null, null, 'Y', '투입시작일자'), C('PRJ_MBR_D', 4, 'ROLE_SE_CD', 'CHAR', 1, 'B', null, null, 'Y', '역할구분코드'),
+      C('CD_M', 1, 'CD_GRP', 'VARCHAR2', 20, 'B', null, null, 'N', '코드그룹'), C('CD_M', 2, 'CD', 'VARCHAR2', 20, 'B', null, null, 'N', '코드'), C('CD_M', 3, 'CD_NM', 'VARCHAR2', 100, 'B', null, null, 'N', '코드명'),
+      C('RQRM_D_BAK', 1, 'DEMND_MATER_ID', 'VARCHAR2', 10, 'B', null, null, 'Y', ''), C('RQRM_D_BAK', 2, 'DEMND_MATER_NM', 'VARCHAR2', 200, 'B', null, null, 'Y', ''),
+      C('V_PRJ_SUMM', 1, 'PRJ_ID', 'VARCHAR2', 10, 'B', null, null, 'N', ''), C('V_PRJ_SUMM', 2, 'RQRM_CNT', 'NUMBER', null, '', null, null, 'Y', '')
     ],
-    cons: [K('PRJ_M', 'PRJ_M_PK', 'P', 'PRJ_ID'), K('RQRM_D', 'RQRM_D_PK', 'P', 'RQRM_ID'), K('RQRM_D', 'RQRM_D_FK1', 'R', 'PRJ_ID', 1, 'PRJ_M', 'PRJ_ID'), K('EMP_M', 'EMP_M_PK', 'P', 'EMP_NO'),
-      K('PRJ_MBR_D', 'PRJ_MBR_D_PK', 'P', 'PRJ_ID', 1), K('PRJ_MBR_D', 'PRJ_MBR_D_PK', 'P', 'EMP_NO', 2), K('PRJ_MBR_D', 'PRJ_MBR_D_FK1', 'R', 'PRJ_ID', 1, 'PRJ_M', 'PRJ_ID'), K('PRJ_MBR_D', 'PRJ_MBR_D_FK2', 'R', 'EMP_NO', 1, 'EMP_M', 'EMP_NO'),
+    cons: [K('PRJ_M', 'PRJ_M_PK', 'P', 'PRJ_ID'), K('RQRM_D', 'RQRM_D_PK', 'P', 'DEMND_MATER_ID'), K('RQRM_D', 'RQRM_D_PRJ_M_FK', 'R', 'PRJ_ID', 1, 'PRJ_M', 'PRJ_ID'), K('EMP_M', 'EMP_M_PK', 'P', 'EMP_NO'),
+      K('PRJ_MBR_D', 'PRJ_MBR_D_PK', 'P', 'PRJ_ID', 1), K('PRJ_MBR_D', 'PRJ_MBR_D_PK', 'P', 'TMBR_EMP_NO', 2), K('PRJ_MBR_D', 'PRJ_MBR_D_PRJ_M_FK', 'R', 'PRJ_ID', 1, 'PRJ_M', 'PRJ_ID'), K('PRJ_MBR_D', 'PRJ_MBR_D_EMP_M_FK', 'R', 'TMBR_EMP_NO', 1, 'EMP_M', 'EMP_NO'),
       K('CD_M', 'CD_M_PK', 'P', 'CD_GRP', 1), K('CD_M', 'CD_M_PK', 'P', 'CD', 2)]
   });
   const counts = d => ({ t: d.tables.length, c: d.columns.length, k: new Set(d.cons.map(x => x.s + '.' + x.t + '.' + x.k)).size });
   const seedSnaps = () => {
     const a = BASE(), b = BASE();
     // 11/17 판: 산출물 테이블 추가 · 수주금액 NUMBER(12) → NUMBER(15) · 백업 테이블 그대로
-    b.tables.push(T('DLVRBL_M', 0, '산출물', 88)); b.columns.push(C('DLVRBL_M', 1, 'DLVRBL_ID', 'VARCHAR2', 20, 'B', null, null, 'N', '산출물ID'), C('DLVRBL_M', 2, 'PRJ_ID', 'VARCHAR2', 20, 'B', null, null, 'N', '프로젝트ID'), C('DLVRBL_M', 3, 'DLVRBL_NM', 'VARCHAR2', 200, 'B', null, null, 'N', '산출물명'));
-    b.cons.push(K('DLVRBL_M', 'DLVRBL_M_PK', 'P', 'DLVRBL_ID'), K('DLVRBL_M', 'DLVRBL_M_FK1', 'R', 'PRJ_ID', 1, 'PRJ_M', 'PRJ_ID'));
+    b.tables.push(T('DLVRBL_M', 0, '산출물', 88)); b.columns.push(C('DLVRBL_M', 1, 'DLVRBL_ID', 'VARCHAR2', 10, 'B', null, null, 'N', '산출물ID'), C('DLVRBL_M', 2, 'DLVRBL_NM', 'VARCHAR2', 100, 'B', null, null, 'N', '산출물명'), C('DLVRBL_M', 3, 'DEMND_MATER_ID', 'VARCHAR2', 10, 'B', null, null, 'Y', '요구사항ID'));
+    b.cons.push(K('DLVRBL_M', 'DLVRBL_M_PK', 'P', 'DLVRBL_ID'), K('DLVRBL_M', 'DLVRBL_M_RQRM_D_FK', 'R', 'DEMND_MATER_ID', 1, 'RQRM_D', 'DEMND_MATER_ID'));
     b.columns.find(x => x.t === 'PRJ_M' && x.c === 'WINCON_AMT').p = 15;
     b.tables.forEach(x => { x.an = '2026-11-16'; });
     const w = ['PK 없는 테이블 1건 — RQRM_D_BAK', '코멘트 없는 테이블 1건 — RQRM_D_BAK'];
@@ -435,4 +436,179 @@ SELECT k.OWNER AS SCHEMA_NAME, k.TABLE_NAME, k.CONSTRAINT_NAME, k.CONSTRAINT_TYP
       f('constraints.csv', FMT.cons.cols, cons.map(x => line([x.s, x.t, x.k, x.ty, x.c, x.pos, x.rs, x.rt, x.rc, x.dr])))
     ];
   };
+
+  /* ================= C2 — 모델 비교 · DB 기준 표준 준수 (05-c2-contract) =================
+     1회차 (review-c2 C2X-01 ~ 13 · C2U-01 · 02): 작업본은 열람 제한을 따름(areaView) · DB 객체는 스키마까지 · 뷰 제외는 모델과 짝이어도 ·
+     타입 인수 보존 · 도메인 매핑 없음은 표준 아님 · CSV 수식 무력화 · ALTER 식별자 인용 · 스키마 · 원래 타입 · LOB 실행문 없음 · 신규 테이블은 모델 전체 컬럼 ·
+     원천 · 판 고르기 하나로(dbcatPickSrc) */
+  const DEF_EX = { tables: ['*_BAK', '*_TMP', 'TMP_*', '*_YYYYMMDD'], cols: ['REG_DT', 'REGR_ID', 'MDFCN_DT', 'MDFR_ID'], views: true };
+  window.DBCAT_EX0 = DEF_EX;
+  window.dbcatExRules = src => { const e = (src && src.ex) || {}; return { tables: Array.isArray(e.tables) ? e.tables.slice() : DEF_EX.tables.slice(), cols: Array.isArray(e.cols) ? e.cols.slice() : DEF_EX.cols.slice(), views: typeof e.views === 'boolean' ? e.views : DEF_EX.views }; };
+  window.dbcatExIsDefault = ex => ex.tables.join('|') === DEF_EX.tables.join('|') && ex.cols.join('|') === DEF_EX.cols.join('|') && ex.views === DEF_EX.views;
+  const patRe = p => new RegExp('^' + String(p).replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/YYYYMMDD/gi, '\\d{8}').replace(/\*/g, '.*') + '$', 'i');
+  const exMatcher = ex => { const tr = ex.tables.map(p => [p, patRe(p)]), cs = new Set(ex.cols.map(x => String(x).toUpperCase()));
+    return { table: t => { const h = tr.find(([, r]) => r.test(t)); return h ? `테이블 패턴 ${h[0]}` : ''; }, col: c => cs.has(String(c).toUpperCase()) ? '시스템 컬럼' : '' }; };
+
+  /* 비교 제외 규칙 — 검사만(저장 전에 화면이 먼저 부른다, C2X-11) */
+  const exClean = ex => { const clean = a => [...new Set((a || []).map(x => String(x).trim().toUpperCase()).filter(Boolean))]; return { tables: clean(ex.tables), cols: clean(ex.cols), views: !!ex.views }; };
+  window.dbcatExCheck = ex => { const e = exClean(ex);
+    const badT = e.tables.filter(x => !/^[A-Z0-9_$#*]{1,128}$/.test(x)); if (badT.length) return { ok: false, why: `테이블 패턴은 영문 · 숫자 · _ $ # 와 * 만 씁니다 — ${badT.join(', ')}` };
+    const badC = e.cols.filter(x => !/^[A-Z0-9_$#]{1,128}$/.test(x)); if (badC.length) return { ok: false, why: `시스템 컬럼은 이름을 그대로 씁니다(영문 · 숫자 · _ $ #) — ${badC.join(', ')}` };
+    return { ok: true, ex: e }; };
+  /* 비교 제외 규칙 저장 (§4) — Admin. 권한 · 시스템 상태 재확인, 감사 실패면 되돌림 */
+  window.dbcatSourceExSave = (srcId, ex) => {
+    if (window.liveCan && !liveCan('dbcat.source')) return { ok: false, why: LIVE_NO };
+    const L = allSrc(), old = L.find(x => x.id === srcId); if (!old) return { ok: false, why: '원천을 찾지 못했습니다 — 화면을 새로 고치세요' };
+    const off = dbcatSysOff(old.sys); if (off) return { ok: false, why: off };
+    const chk = dbcatExCheck(ex); if (!chk.ok) return chk;
+    const prev = dbcatExRules(old), rec = Object.assign({}, old, { ex: chk.ex });
+    const before = J(K_SRC, null); if (!S(K_SRC, L.map(x => x.id === srcId ? rec : x))) return { ok: false, why: '저장하지 못했습니다(저장 공간)' };
+    const txt = e => `테이블 ${e.tables.join(', ') || '없음'} · 컬럼 ${e.cols.join(', ') || '없음'} · 뷰 ${e.views ? '제외' : '포함'}`;
+    if (window.pushAudit && !pushAudit({ act: 'DB 카탈로그 비교 제외 규칙 변경', target: srcId, why: `${txt(prev)} → ${txt(rec.ex)}`, kind: '관리', sys: old.sys })) { if (before == null) localStorage.removeItem(K_SRC); else S(K_SRC, before); return { ok: false, why: '감사 기록에 실패해 저장을 되돌렸습니다' }; }
+    return { ok: true, src: rec };
+  };
+
+  /* 타입 (§3) — 비교 정규형과 원래 글을 따로 둔다(C2X-08). 인수는 타입마다 보존(C2X-04) */
+  const ALIAS = { 'CHARACTER VARYING': 'VARCHAR', CHARACTER: 'CHAR', 'TIMESTAMP WITHOUT TIME ZONE': 'TIMESTAMP', NUMERIC: 'NUMBER', DECIMAL: 'NUMBER', INTEGER: 'INT', 'DOUBLE PRECISION': 'DOUBLE' };
+  const normDt = dt => { const x = String(dt || '').trim().toUpperCase().replace(/\s+/g, ' '); return ALIAS[x] || x; };
+  const isNumT = dt => /^(NUMBER|FLOAT|DOUBLE|REAL)$/.test(dt), isCharT = dt => /CHAR|BINARY|RAW|BIT/.test(dt);
+  const parseType = s => { const m = /^\s*([A-Za-z][A-Za-z0-9 ]*?)\s*(?:\(\s*(\d+|\*)\s*(?:,\s*(-?\d+)\s*)?(?:BYTE|CHAR)?\s*\))?(\s+[A-Za-z][A-Za-z ]*)?\s*$/.exec(String(s || ''));
+    if (!m) return { dt: normDt(s), len: null, sc: null };
+    const tail = (m[4] || '').trim();   // TIMESTAMP(6) WITH TIME ZONE 같은 꼬리
+    return { dt: normDt(m[1] + (tail ? ' ' + tail : '')), len: m[2] && m[2] !== '*' ? +m[2] : null, sc: m[3] != null ? +m[3] : null }; };
+  /* 비교용 모양 { dt, len, sc } — 숫자 = 정밀도 · 소수점(정밀도가 있으면 소수점 없음 = 0), 그 밖 = 인수 그대로 */
+  const shape = (dt, len, sc) => { dt = normDt(dt); const L = len == null ? null : +len, C = sc == null ? null : +sc;
+    if (isNumT(dt)) return { dt, len: L, sc: L == null && C == null ? null : (C || 0) }; return { dt, len: L, sc: isCharT(dt) ? null : C }; };
+  const shapeText = x => x.len == null ? x.dt : `${x.dt}(${x.len}${x.sc ? ',' + x.sc : ''})`;
+  /* 판 컬럼 — DATA_TYPE에 인수가 들어 있으면(TIMESTAMP(6)) 그것을, 아니면 숫자 = 정밀도 · 소수점, 문자 = 길이. 날짜 등의 DATA_LENGTH(내부 바이트)는 쓰지 않는다 */
+  const dbShape = c => { const pt = parseType(c.dt); if (pt.len != null || /\(/.test(String(c.dt || ''))) return shape(pt.dt, pt.len, pt.sc);
+    return isNumT(pt.dt) ? shape(pt.dt, c.p, c.sc) : isCharT(pt.dt) ? shape(pt.dt, c.len, null) : shape(pt.dt, null, null); };
+
+  /* 원천 · 판 고르기 — 시스템 홈 · ddl.html · 산출물 · 카탈로그 기본값이 같은 규칙(C2X-12): 판이 있는 운영 사용 → 판이 있는 사용 → 판이 있는 것 → 사용 → 첫 원천 */
+  window.dbcatPickSrc = sys => { const L = dbcatSources(sys), has = x => dbcatSnaps(x.id).length > 0;
+    return L.find(x => x.env === '운영' && x.st === '사용' && has(x)) || L.find(x => x.st === '사용' && has(x)) || L.find(has) || L.find(x => x.st === '사용') || L[0] || null; };
+
+  /* 모델 테이블 (§3) — 사용 중인 업무 영역 · 확정본(기본) 또는 작업본. 작업본은 열람 제한을 따른다(areaView — 결재 중 열람 제한이면 확정본으로, C2X-01) */
+  const modelTables = (sys, basis) => {
+    const all = window.getAllModels ? getAllModels() : {}, ids = Object.keys(all).filter(id => all[id] && (all[id].system || 'RQMS') === sys && !all[id].off);
+    const out = new Map(), dup = [], noConf = [], used = [], del = x => window.isDel && isDel(x);
+    ids.forEach(id => { const m = all[id]; let doc = null, ver, label;
+      if (basis === 'work') { const v = window.areaView ? areaView(id) : null; doc = v ? v.model : (window.modelOf ? modelOf(id, m.ver) : null); ver = v ? v.ver : m.ver; label = v && v.label ? v.label + (v.hidden ? ' — 결재 중 사본은 열람 제한이라 확정본으로 비교' : '') : `v${ver} ${v && v.hidden ? '확정본' : '작업본'}`; }   // C2X-01: 대체 사유
+      else { doc = window.confirmedCopy ? confirmedCopy(id) : null; ver = m.base; label = `v${m.base} 확정본`; if (!doc) { noConf.push(m.name || id); return; } }
+      if (!doc) return; used.push({ area: id, name: m.name || id, ver, label });
+      (doc.E || []).forEach(e => { if (!e || del(e) || e.ref || e.refArea) return; const p = String(e.p || '').trim(); if (!p || p === '—') return; const key = p.toUpperCase();
+        if (out.has(key)) { dup.push({ t: p, keep: out.get(key).areaName, skip: m.name || id }); return; }
+        const cols = (e.a || []).filter(a => a && !del(a) && a.p && String(a.p).trim() !== '—').map(a => { const raw = window.typeStr ? typeStr(a) : a.t, ty = parseType(raw); return Object.assign({ c: String(a.p).trim(), n: a.n || '', raw: String(raw || '').trim(), nl: a.pk || a.nn ? 'N' : 'Y', pk: !!a.pk, fk: !!a.fk }, shape(ty.dt, ty.len, ty.sc)); });
+        out.set(key, { area: id, areaName: m.name || id, ver, t: p, n: e.n || '', cols }); }); });
+    return { tables: out, dup, noConf, used };
+  };
+  const colText = x => !x ? '' : `${x.raw || shapeText(x)}${x.nl === 'N' ? ' NOT NULL' : ''}${x.pk ? ' PK' : ''}${x.fk ? ' FK' : ''}`;
+
+  /* 모델-DB 비교 (§3) — opt = { basis: 'conf' | 'work' } */
+  window.dbcatMatch = (snap, sys, opt) => {
+    opt = opt || {}; const src = allSrc().find(x => x.id === snap.src) || {}, ex = dbcatExRules(src), X = exMatcher(ex);
+    const M = modelTables(sys, opt.basis === 'work' ? 'work' : 'conf'), D = snap.data, schOrder = (src.schemas || []).map(String);
+    /* DB 객체는 스키마까지(C2X-02). 모델(스키마 없음)과 짝지을 때 같은 이름이 여러 스키마에 있으면 원천 스키마 순서의 첫 스키마와 짝짓고 나머지는 DB에만 */
+    const tk = (s, t) => s + SEP + t, ck = (s, t, c) => s + SEP + t + SEP + String(c).toUpperCase();
+    const pkS = new Set(), fkS = new Set(); D.cons.forEach(k => { if (k.ty === 'P') pkS.add(ck(k.s, k.t, k.c)); if (k.ty === 'R') fkS.add(ck(k.s, k.t, k.c)); });
+    const dbCols = new Map(); D.columns.forEach(c => { const k = tk(c.s, c.t); if (!dbCols.has(k)) dbCols.set(k, []); dbCols.get(k).push(Object.assign({ c: c.c, cm: c.cm || '', raw: dbcatTypeText(c), nl: c.nl === 'N' ? 'N' : 'Y', pk: pkS.has(ck(c.s, c.t, c.c)), fk: fkS.has(ck(c.s, c.t, c.c)) }, dbShape(c))); });
+    const byName = new Map(); D.tables.forEach(t => { const n = t.t.toUpperCase(); if (!byName.has(n)) byName.set(n, []); byName.get(n).push(t); });
+    const rank = s => { const i = schOrder.indexOf(s); return i < 0 ? 999 : i; }, dbDup = [];
+    const pairs = [];   // { mt, dt, multi }
+    const names = [...new Set([...M.tables.keys(), ...byName.keys()])].sort();
+    names.forEach(n => { const mt = M.tables.get(n), L = (byName.get(n) || []).slice().sort((a, b) => rank(a.s) - rank(b.s) || (a.s < b.s ? -1 : a.s > b.s ? 1 : 0) || (a.t < b.t ? -1 : a.t > b.t ? 1 : 0));   // C2 2회차: 같은 스키마의 T · t도 고정 순서
+      if (L.length > 1) dbDup.push(`${n} — ${L.map(t => t.s).join(' · ')}`);
+      if (mt) { pairs.push({ mt, dt: L[0] || null, multi: L.length > 1 }); L.slice(1).forEach(dt => pairs.push({ mt: null, dt, multi: true })); }
+      else L.forEach(dt => pairs.push({ mt: null, dt, multi: L.length > 1 })); });
+    const rows = [], tables = [], counts = { same: 0, diff: 0, model: 0, db: 0, ex: 0 }, exT = [], views = []; let exCols = 0;
+    pairs.forEach(({ mt, dt, multi }) => { const name = mt ? mt.t : (multi ? `${dt.s}.${dt.t}` : dt.t), area = mt ? mt.area : null, areaName = mt ? mt.areaName : '영역 미배정';
+      const tWhy = X.table(mt ? mt.t : dt.t) || (ex.views && dt && dt.ty !== 'TABLE' ? (dt.ty === 'VIEW' ? '뷰' : '구체화 뷰') : '');   // C2X-03: 모델과 짝이어도 뷰는 제외
+      const side = mt && dt ? 'both' : mt ? 'model' : 'db', tr = { area, areaName, t: name, s: dt ? dt.s : (schOrder[0] || ''), dbt: dt ? dt.t : (mt ? mt.t : name), side, same: 0, total: 0, ex: tWhy, mcols: mt ? mt.cols : [] };
+      const mc = new Map(((mt && mt.cols) || []).map(x => [x.c.toUpperCase(), x])), dc = new Map(((dt && dbCols.get(tk(dt.s, dt.t))) || []).map(x => [x.c.toUpperCase(), x]));
+      [...new Set([...mc.keys(), ...dc.keys()])].forEach(c => { const m = mc.get(c), d = dc.get(c), col = m ? m.c : d.c, why = tWhy || X.col(col);
+        const r = { area, areaName, t: name, s: tr.s, c: col, m: m || null, d: d || null, mt: colText(m), dt: colText(d), items: [], kind: '' };
+        if (why) { r.kind = 'ex'; r.why = why; counts.ex++; exCols++; rows.push(r); return; }
+        if (!m) r.kind = 'db'; else if (!d) r.kind = 'model';
+        else { if (m.dt !== d.dt) r.items.push('타입'); else { if (m.len !== d.len) r.items.push(isNumT(m.dt) ? '정밀도' : '길이'); if (m.sc !== d.sc) r.items.push('소수점'); }
+          if (m.nl !== d.nl) r.items.push('NULL'); if (m.pk !== d.pk) r.items.push('PK'); if (m.fk !== d.fk) r.items.push('FK'); r.kind = r.items.length ? 'diff' : 'same'; }
+        counts[r.kind]++; tr.total++; if (r.kind === 'same') tr.same++; rows.push(r); });
+      if (tWhy) { if (/뷰/.test(tWhy)) views.push(name); else exT.push(`${name}(${tWhy})`); }
+      tr.rate = tr.total ? +(tr.same / tr.total * 100).toFixed(1) : null; tables.push(tr); });
+    const areaMap = new Map(); M.used.forEach(u => areaMap.set(u.area, { area: u.area, name: u.name, ver: u.ver, label: u.label, tables: 0, same: 0, total: 0 }));
+    const un = { area: null, name: '영역 미배정', tables: 0, same: 0, total: 0 };
+    tables.forEach(t => { if (t.ex) return; const a = t.area ? areaMap.get(t.area) : un; if (!a) return; a.tables++; a.same += t.same; a.total += t.total; });
+    const areas = [...areaMap.values(), ...(un.tables ? [un] : [])].map(a => Object.assign(a, { rate: a.total ? +(a.same / a.total * 100).toFixed(1) : null }));
+    const same = counts.same, total = counts.same + counts.diff + counts.model + counts.db;
+    return { rows, tables, areas, sys: { same, total, rate: total ? +(same / total * 100).toFixed(1) : null }, counts, ex: { tables: exT, cols: exCols, views, rules: ex, isDefault: dbcatExIsDefault(ex) }, noConf: M.noConf, dup: M.dup, dbDup, basis: opt.basis === 'work' ? 'work' : 'conf', used: M.used, snap: snap.id, src: src.id, dbms: src.dbms || 'Oracle' };
+  };
+
+  /* ALTER 초안 (§5) — 모델 기준. 식별자 인용 · 스키마 붙임(C2X-07), 모델 타입 글 그대로(C2X-08), 바꿀 수 없는 변환은 주석만(C2X-09), 신규 테이블은 모델 전체 컬럼(C2X-10) */
+  const oneLine = v => String(v == null ? '' : v).replace(/[\r\n]+/g, ' ');
+  window.dbcatAlter = (res, dbms) => {
+    const d = dbms || res.dbms || 'Oracle', ora = d === 'Oracle' || d === 'Tibero', now = (window.isoToday ? isoToday() : '');
+    const plain = ora ? /^[A-Z][A-Z0-9_$#]{0,127}$/ : /^$/;   // C2 3회차 (C2V-03): PostgreSQL · MySQL은 늘 인용(판의 원래 철자 그대로 — 예약어 걱정 없음)   // C2 2회차: MySQL은 늘 백틱(예약어 목록 차이 C2X-07)
+    const rsv = s => { if (!ora) return false; try { return !!(window.isReserved && isReserved(s.toUpperCase())); } catch (e) { return false; } };
+    const q = x => { const s = String(x); return plain.test(s) && !rsv(s) ? s : d === 'MySQL' ? '`' + s.replace(/`/g, '``') + '`' : '"' + s.replace(/"/g, '""') + '"'; };
+    const tn = t => (t.s ? q(t.s) + '.' : '') + q(t.dbt);   // C2 2회차 (C2V-01): 판의 원래 이름 그대로 — 자르거나 바꾸지 않음
+    const ty = m => m.raw || shapeText(m), nn = m => m.nl === 'N' ? ' NOT NULL' : '';
+    const L = [`-- NeoDB DB 카탈로그 ALTER 초안 — 모델 기준으로 DB를 맞추는 글 (실행 전 DBA 검토 필수)`, `-- 원천 ${oneLine(res.src)} · 판 ${oneLine(res.snap)} · 기준 모델 ${oneLine(res.used.map(u => `${u.name} ${u.label || 'v' + u.ver}`).join(', '))} · ${now}`, `-- DBMS ${d}${ora ? '' : ' — 모델 타입 글을 그대로 썼습니다. 이 DBMS의 타입인지 확인하세요'}`, `-- 지우는 문장(DROP)과 바로 바꿀 수 없는 변환은 만들지 않고 주석으로만 남깁니다.`, ''];
+    const C = s => L.push('-- ' + oneLine(s));
+    const byT = new Map(); res.rows.forEach(r => { if (r.kind === 'ex' || r.kind === 'same') return; const k = r.t; if (!byT.has(k)) byT.set(k, []); byT.get(k).push(r); });
+    res.tables.filter(t => !t.ex && (byT.has(t.t) || t.side === 'model')).forEach(t => { const R = byT.get(t.t) || [], T = tn(t);   // C2 2회차 (C2X-10): 컬럼이 모두 제외여도 신규 테이블은 만든다
+      if (t.side === 'model') { const cols = t.mcols, pk = cols.filter(c => c.pk).map(c => q(c.c));
+        C(`모델에만 있는 테이블 (${t.areaName}) — 제외 규칙과 상관없이 모델의 모든 컬럼`);
+        L.push(`CREATE TABLE ${T} (`, cols.map((c, i) => `  ${q(c.c)} ${ty(c)}${nn(c)}${i < cols.length - 1 || pk.length ? ',' : ''}`).join('\n') + (pk.length ? `\n  CONSTRAINT ${q(String(t.t).split('.').pop() + '_PK')} PRIMARY KEY (${pk.join(', ')})` : ''), ');', ''); return; }
+      if (t.side === 'db') { C(`검토: DB에만 있는 테이블 ${t.t}(영역 미배정) — 모델로 가져오거나 쓰지 않으면 DROP을 검토`); C(`DROP TABLE ${T};`); L.push(''); return; }
+      C(`${t.t} (${t.areaName})`);
+      R.forEach(r => { const m = r.m, dd = r.d, c = q(dd ? dd.c : m.c);   // C2V-01: 기존 컬럼은 판의 이름
+        if (r.kind === 'model') { L.push(ora ? `ALTER TABLE ${T} ADD (${c} ${ty(m)}${nn(m)});` : `ALTER TABLE ${T} ADD COLUMN ${c} ${ty(m)}${nn(m)};`); return; }
+        if (r.kind === 'db') { C(`검토: DB에만 있는 컬럼 ${r.c} — ALTER TABLE ${T} DROP COLUMN ${c};`); return; }
+        const tyCh = r.items.some(x => /타입|길이|정밀도|소수점/.test(x)), nlCh = r.items.includes('NULL');
+        const isL = x => /LOB$|^LONG/.test(x), lob = ora && tyCh && isL(dd.dt) !== isL(m.dt);   // C2 2회차: Oracle · Tibero만, 양쪽 방향(PostgreSQL TEXT ↔ VARCHAR는 바로 바뀜 — C2V-02)
+        if (lob) C(`주의: ${r.c} ${dd.raw} → ${ty(m)} — LOB · LONG과 다른 타입 사이는 MODIFY로 바꿀 수 없습니다. 새 컬럼을 만들어 옮긴 뒤 바꾸세요(실행문을 만들지 않음)`);
+        else {
+          if (tyCh && m.dt !== dd.dt) C(`주의: ${r.c} 타입을 ${dd.raw} → ${ty(m)}로 바꿈 — 기존 데이터가 바뀌는지 먼저 확인하세요`);
+          else if (tyCh && ((m.len != null && dd.len != null && m.len < dd.len) || (m.sc != null && dd.sc != null && m.sc < dd.sc))) C(`주의: ${r.c} 길이 · 정밀도 · 소수점을 줄임(${dd.raw} → ${ty(m)}) — 기존 데이터가 들어가는지 먼저 확인하세요`);
+          if (tyCh || nlCh) { if (ora) L.push(`ALTER TABLE ${T} MODIFY (${c}${tyCh ? ' ' + ty(m) : ''}${nlCh ? (m.nl === 'N' ? ' NOT NULL' : ' NULL') : ''});`);
+            else if (d === 'PostgreSQL') { if (tyCh) L.push(`ALTER TABLE ${T} ALTER COLUMN ${c} TYPE ${ty(m)};`); if (nlCh) L.push(`ALTER TABLE ${T} ALTER COLUMN ${c} ${m.nl === 'N' ? 'SET' : 'DROP'} NOT NULL;`); }
+            else L.push(`ALTER TABLE ${T} MODIFY COLUMN ${c} ${ty(m)}${nn(m)};`); } }
+        r.items.filter(x => x === 'PK' || x === 'FK').forEach(x => C(`검토: ${r.c}의 ${x}가 모델(${m[x.toLowerCase()] ? '있음' : '없음'})과 DB(${dd[x.toLowerCase()] ? '있음' : '없음'})에서 다름 — 제약을 손으로 맞추세요`)); });
+      L.push(''); });
+    if (byT.size === 0) C('모델과 DB가 같습니다(제외 빼고). 바꿀 것이 없습니다.');
+    return L.join('\n') + '\n';
+  };
+
+  /* DB 기준 표준 준수 (§6) */
+  const dictIdx = () => { const D = (window.getDict ? getDict() : []).filter(x => x && x.ver > 0 && x.st === '사용'), terms = new Map(), words = new Set();
+    D.filter(x => x.k === 'term').sort((a, b) => (a.src === '기관' ? 0 : 1) - (b.src === '기관' ? 0 : 1)).forEach(x => { const a = String(x.abbr || '').toUpperCase(); if (a && !terms.has(a)) terms.set(a, x); });
+    D.forEach(x => { if (x.k === 'word' && x.abbr) words.add(String(x.abbr).toUpperCase()); }); return { terms, words }; };
+  window.dbcatConform = (snap, sys) => {
+    const src = allSrc().find(x => x.id === snap.src) || {}, ex = dbcatExRules(src), X = exMatcher(ex), I = dictIdx(), D = snap.data;
+    const tty = new Map(D.tables.map(t => [t.s + SEP + t.t, t.ty])), rows = [], counts = { ok: 0, dom: 0, term: 0, word: 0, ex: 0 }, tab = new Map();
+    D.columns.forEach(c => { const ty = tty.get(c.s + SEP + c.t) || 'TABLE', C = String(c.c).toUpperCase(), r = { s: c.s, t: c.t, c: c.c, type: dbcatTypeText(c), cm: c.cm || '', st: '' };
+      const why = X.table(c.t) || (ex.views && ty !== 'TABLE' ? (ty === 'VIEW' ? '뷰' : '구체화 뷰') : '') || X.col(c.c);
+      if (why) { r.st = 'ex'; r.why = why; }
+      else { const term = I.terms.get(C);
+        if (term) { const ph = window.domPhys ? domPhys(term.dom, sys) : null, want = ph && ph.t ? parseType(ph.t) : null, ws = want ? shape(want.dt, want.len, want.sc) : null, have = dbShape(c);
+          r.term = { name: term.name, abbr: term.abbr, src: term.src, dom: term.dom }; r.termType = ws ? shapeText(ws) : '';
+          if (!ws) { r.st = 'dom'; r.nomap = true; r.termType = '도메인 타입을 알 수 없음'; }   // C2X-05: 매핑을 못 구하면 표준으로 세지 않는다
+          else r.st = ws.dt === have.dt && ws.len === have.len && ws.sc === have.sc ? 'ok' : 'dom';
+          r.cmHit = !!r.cm && r.cm.replace(/\s/g, '') === String(term.name).replace(/\s/g, ''); }
+        else { const parts = C.split('_').filter(Boolean), miss = parts.filter(p => !I.words.has(p)); r.st = miss.length ? 'word' : 'term'; if (miss.length) r.miss = miss; } }
+      counts[r.st]++; rows.push(r);
+      if (r.st !== 'ex') { const k = r.s + SEP + r.t; if (!tab.has(k)) tab.set(k, { s: r.s, t: r.t, ok: 0, n: 0 }); const tb = tab.get(k); tb.n++; if (r.st === 'ok') tb.ok++; } });
+    const judged = counts.ok + counts.dom + counts.term + counts.word, okC = rows.filter(r => r.st === 'ok' && r.term && r.term.src === '공통').length;
+    const pct = (a, b) => b ? +(a / b * 100).toFixed(1) : null;
+    return { rows, counts, judged, okCommon: okC, rate: { org: pct(counts.ok, judged), common: pct(okC, judged) }, tables: [...tab.values()].map(t => Object.assign(t, { rate: pct(t.ok, t.n) })), rules: ex, snap: snap.id, src: src.id };
+  };
+
+  /* 내려받기 글 — CSV(엑셀용 BOM). 수식으로 읽힐 수 있는 칸(= + - @ 탭 · CR로 시작)은 앞에 ' 를 붙여 글자로 둔다(C2X-06) */
+  window.dbcatCsv = (head, rows) => '\uFEFF' + [head].concat(rows).map(r => r.map(v => { let s = v == null ? '' : String(v); if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; }).join(',')).join('\r\n') + '\r\n';
+
+  /* 시스템 요약 (§7) — dbcatPickSrc 와 같은 원천의 최신 판 */
+  window.dbcatSysSummary = sys => { const src = dbcatPickSrc(sys);
+    if (!src) return { src: null }; const snap = dbcatSnaps(src.id)[0]; if (!snap) return { src, snap: null };
+    const day = String(snap.at).slice(0, 10), today = window.isoToday ? isoToday() : day, days = Math.round((new Date(today) - new Date(day)) / 86400000);
+    let match = null, conf = null; try { match = dbcatMatch(snap, sys, { basis: 'conf' }); } catch (e) {} try { conf = dbcatConform(snap, sys); } catch (e) {}
+    return { src, snap, day, days, match, conf }; };
 })();

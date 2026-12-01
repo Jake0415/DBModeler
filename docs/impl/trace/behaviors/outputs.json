@@ -323,6 +323,16 @@
       "refs": ["FC-04"],
       "states": ["outputs.html"],
       "verify": "unit"
+    },
+    {
+      "id": "BH-outputs-033",
+      "where": "산출물 카드",
+      "trigger": "산출물 화면 열기(dbcat.view 있음)",
+      "expected": "‘DB 카탈로그 산출물 — 시스템 단위 · 수집한 판 기준’ 묶음에 ‘모델-DB 일치 검증 결과’(판 · 일치율) · ‘DB 표준 준수 진단’(판 · 기관/공통 기준) 카드와 DB 카탈로그 모델 비교 · 표준 준수 링크. 판이 없으면 ‘아직 수집한 판이 없습니다 …’, 볼 권한이 없으면 묶음을 숨김 (C2)",
+      "roles": "전체",
+      "refs": ["dbcat.view"],
+      "states": ["outputs.html?area=rq&as=kim"],
+      "verify": "e2e"
     }
   ]
 }

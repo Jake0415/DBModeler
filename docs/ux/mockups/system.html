@@ -8,6 +8,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500&display=swap">
 <link rel="stylesheet" href="assets/app.css">
 <script src="assets/app.js"></script>
+<script src="assets/dbcat.js"></script>
 <style>
   /* fixed widths live in the page style, not inline (17 §6.2) */
   .sys-kv { max-width:720px; margin-bottom:24px; }
@@ -32,6 +33,7 @@
       <dt title="작업본 기준">테이블 · 컬럼</dt><dd class="num" id="k-tc" title="작업본 기준(잠긴 영역은 제출 사본)">—</dd>
       <dt>명명 템플릿</dt><dd class="mono">%(EntityStdName)%(ClassSuffix)</dd>
       <dt>모델 확정 최종 승인</dt><dd id="k-final"></dd>
+      <dt id="k-cat-t" hidden title="운영 원천의 최신 판 기준 — 일치율은 확정본과 비교, 준수율은 전체 사전(공통 + 기관) 기준">DB 카탈로그</dt><dd id="k-cat" hidden></dd>
     </dl>
     <div class="section-t">업무 영역</div>
     <table class="tbl" >
@@ -115,6 +117,9 @@ window.pageInit = function () {
   // plain text, not a badge per area (one badge per row)
   $('k-final').innerHTML = ids.map(a => `${esc(getModels()[a].name)} <span class="${getOrg().finalModel[a] !== false ? '' : 'muted'}">${getOrg().finalModel[a] !== false ? '사용' : '안 함'}</span>`).join('<span class="faint">, </span>');
   { const c0 = curSys().code; $('sys-cat').hidden = !can('dbcat.view', { system: c0 }); $('sys-cat').href = 'db-catalog.html?system=' + c0; }   /* 고객 피드백 C1: DB 카탈로그 — 볼 권한이 있을 때만 */
+  /* DB 카탈로그 C2 (05-c2-contract §7): 운영 원천 최신 판의 수집일 · 일치율(확정본) · DB 기준 준수율(기관) — 볼 권한이 없으면 숨김 */
+  { const c0 = curSys().code; if (window.dbcatSysSummary && can('dbcat.view', { system: c0 })) { const S0 = dbcatSysSummary(c0), cat = 'db-catalog.html?system=' + c0 + (S0.src ? '&src=' + encodeURIComponent(S0.src.id) : '') + (S0.snap ? '&snap=' + encodeURIComponent(S0.snap.id) : ''), e = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]); $('k-cat-t').hidden = false; $('k-cat').hidden = false;
+    $('k-cat').innerHTML = !S0.src ? '<span class="muted">수집 원천 없음</span>' : !S0.snap ? `<span class="muted">수집 없음</span> · <a href="${cat}">DB 카탈로그에서 시작</a>` : `일치율 <b>${S0.match && S0.match.sys.rate != null ? Number(S0.match.sys.rate).toFixed(1) + '%' : '—'}</b> · DB 준수(전체 사전) <b>${S0.conf && S0.conf.rate.org != null ? Number(S0.conf.rate.org).toFixed(1) + '%' : '—'}</b> · <span class="caption">${e(S0.src.env)} 판 ${e(S0.day)}${S0.days > 14 ? ` <span class="badge b-warning">수집 ${S0.days}일 지남</span>` : ''}</span> · <a href="${cat}&tab=match">비교</a> · <a href="${cat}&tab=conform">준수</a>`; } }
   $('sys-set').hidden = !can('settings');   // settings are Admin-only — no link into a 403 for everyone else
   /* UX4-02: 지금 시스템이 사용 중지 · 삭제(30일 보관)된 시스템이면 빈 화면 대신 안내 — Admin(settings)은 [시스템 설정에서 되살리기 · 다시 사용]으로 그 시스템을 골라 연다.
      그 밖의 역할은 안내만(R-17: 할 수 없는 버튼은 보이지 않음). 이 시스템에는 새 업무 영역을 만들지 않는다(가져오기 · [+ 업무 영역] 모두) */

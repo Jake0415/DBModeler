@@ -1,6 +1,6 @@
 {
  "note": "자동 생성 — node scripts/trace-extract.mjs. 직접 고치지 말고 출처 문서 · assign.json · behaviors/*.json 을 고친다.",
- "inputsHash": "3284dc448b206b450d5ebe7ec89e2937ae80120f3d0548a6d7aaa319deb077f0",
+ "inputsHash": "6a1bae48281285b22777a4f5ca8aeae55f98d7f2f0fe37553bf3b9b2660f091e",
  "rows": [
   {
    "id": "DG-R01",
@@ -12661,7 +12661,7 @@
   {
    "id": "BH-db-catalog-033",
    "kind": "BH",
-   "title": "하단 · 어느 탭이든 → 안내 한 줄 ‘모델과 비교(일치율) · DB 기준 표준 준수는 다음 단계에서 열립니다. 접속 수집(서버가 직접 조회)도 다음 단계입니다.’",
+   "title": "하단 · 어느 탭이든 → 안내 한 줄 ‘DB에만 있는 테이블을 모델로 가져오기는 다음 단계(C3)에서, 접속 수집(서버가 직접 조회)은 그 뒤(C4)에 열립니다.’ (C2)",
    "screen": "db-catalog.html",
    "roles": "전체",
    "refs": [],
@@ -12827,6 +12827,281 @@
    ],
    "states": [
     "db-catalog.html?system=RQMS&as=kim"
+   ],
+   "verify": "e2e",
+   "source": "docs/impl/trace/behaviors/db-catalog.json",
+   "phase": "P5",
+   "tasks": [
+    "P5:DB 카탈로그"
+   ]
+  },
+  {
+   "id": "BH-db-catalog-042",
+   "kind": "BH",
+   "title": "탭 · 탭 줄 보기 → 탭 다섯 개 — 수집 · 수집 이력 · 테이블 · 컬럼 · 모델 비교 · 표준 준수. 주소 tab=match · conform (C2)",
+   "screen": "db-catalog.html",
+   "roles": "전체",
+   "refs": [
+    "dbcat.view"
+   ],
+   "states": [
+    "db-catalog.html?system=RQMS&as=kim"
+   ],
+   "verify": "e2e",
+   "source": "docs/impl/trace/behaviors/db-catalog.json",
+   "phase": "P5",
+   "tasks": [
+    "P5:DB 카탈로그"
+   ]
+  },
+  {
+   "id": "BH-db-catalog-043",
+   "kind": "BH",
+   "title": "모델 비교 · 탭 열기(판 있음) → 판 고르기(기본 최신) · 기준 모델(확정본 기본 · 작업본) · [결과 내려받기] · [ALTER 초안 내려받기], 요약(일치율 % · 일치/대상 컬럼 · 다름 · 모델에만 · DB에만 · 제외 컬럼(테이블 · 뷰)), 비교 기준 설명 한 줄. RQMS 시드 = 56.7% · 17/30 (C2)",
+   "screen": "db-catalog.html",
+   "roles": "전체",
+   "refs": [
+    "dbcat.view",
+    "CAT-11",
+    "CAT-13"
+   ],
+   "states": [
+    "db-catalog.html?system=RQMS&as=kim&tab=match"
+   ],
+   "verify": "e2e",
+   "source": "docs/impl/trace/behaviors/db-catalog.json",
+   "phase": "P5",
+   "tasks": [
+    "P5:DB 카탈로그"
+   ]
+  },
+  {
+   "id": "BH-db-catalog-044",
+   "kind": "BH",
+   "title": "모델 비교 · 짝 맞추기 · 항목 비교 → 테이블 = 물리 테이블명, 컬럼 = 물리 컬럼명(대소문자 무시). 다른 항목 배지 = 타입 · 길이 · 정밀도 · 소수점 · NULL · PK · FK, 단위는 보지 않음. 예: RQRM_D.DEMND_MATER_NM 길이(100 ↔ 200), DEMND_MATER_CN 타입(VARCHAR2(1000) ↔ CLOB) (C2)",
+   "screen": "db-catalog.html",
+   "roles": "전체",
+   "refs": [
+    "dbcat.view"
+   ],
+   "states": [
+    "db-catalog.html?system=RQMS&as=kim&tab=match&mf=diff"
+   ],
+   "verify": "unit",
+   "source": "docs/impl/trace/behaviors/db-catalog.json",
+   "phase": "P5",
+   "tasks": [
+    "P5:DB 카탈로그"
+   ]
+  },
+  {
+   "id": "BH-db-catalog-045",
+   "kind": "BH",
+   "title": "모델 비교 · 업무 영역 표 → 영역 · 테이블 · 컬럼 · 일치 · 일치율(영역 버전 표시), 마지막 줄 ‘영역 미배정 — DB에만 있는 테이블’(CD_M) (C2)",
+   "screen": "db-catalog.html",
+   "roles": "전체",
+   "refs": [
+    "dbcat.view",
+    "CAT-13"
+   ],
+   "states": [
+    "db-catalog.html?system=RQMS&as=kim&tab=match"
+   ],
+   "verify": "e2e",
+   "source": "docs/impl/trace/behaviors/db-catalog.json",
+   "phase": "P5",
+   "tasks": [
+    "P5:DB 카탈로그"
+   ]
+  },
+  {
+   "id": "BH-db-catalog-046",
+   "kind": "BH",
+   "title": "모델 비교 · 필터 칩(전체 · 다름 · 모델에만 · DB에만 · 일치 · 제외) · 찾기 → 컬럼 목록을 거르고 건수 표시, 주소 mf · mq. 맞는 것이 없으면 ‘조건에 맞는 컬럼이 없습니다’ + [필터 지우기]. DB에만 있는 테이블 행은 ‘모델로 가져오기는 다음 단계(C3)’ (C2)",
+   "screen": "db-catalog.html",
+   "roles": "전체",
+   "refs": [
+    "dbcat.view"
+   ],
+   "states": [
+    "db-catalog.html?system=RQMS&as=kim&tab=match"
+   ],
+   "verify": "e2e",
+   "source": "docs/impl/trace/behaviors/db-catalog.json",
+   "phase": "P5",
+   "tasks": [
+    "P5:DB 카탈로그"
+   ]
+  },
+  {
+   "id": "BH-db-catalog-047",
+   "kind": "BH",
+   "title": "모델 비교 · [기준 모델] 작업본으로 바꾸기 / 확정본이 없는 영역 → 작업본 기준으로 다시 계산(주소 basis=work). 확정본 기준에서 확정본이 없는 영역은 ‘확정본이 없어 뺀 업무 영역: …’ 안내. 같은 물리 테이블이 두 영역에 있으면 ‘… — ‘<앞 영역>’로 비교, ‘<뒤 영역>’ 것은 뺌’, 같은 이름이 여러 스키마에 있으면 원천 첫 스키마와 짝짓고 나머지는 DB에만(스키마.테이블). 작업본 기준은 열람 제한을 따름(결재 중 열람 제한 영역은 확정본, 실제 기준을 표시) — (C2 1회차) (C2)",
+   "screen": "db-catalog.html",
+   "roles": "전체",
+   "refs": [
+    "dbcat.view",
+    "CAT-11"
+   ],
+   "states": [
+    "db-catalog.html?system=RQMS&as=kim&tab=match&basis=work"
+   ],
+   "verify": "e2e",
+   "source": "docs/impl/trace/behaviors/db-catalog.json",
+   "phase": "P5",
+   "tasks": [
+    "P5:DB 카탈로그"
+   ]
+  },
+  {
+   "id": "BH-db-catalog-048",
+   "kind": "BH",
+   "title": "모델 비교 · 제외 규칙 줄 → ‘비교 제외 규칙 — 테이블 *_BAK, *_TMP, TMP_*, *_YYYYMMDD · 시스템 컬럼 REG_DT, REGR_ID, MDFCN_DT, MDFR_ID · 뷰 제외’. Admin은 [바꾸기](원천 관리 패널), 다른 역할은 ‘(Admin이 원천 관리에서 바꿉니다)’. 기본값과 다르면 ‘기본값과 다름’ 배지((C2 1회차)). 뷰는 모델과 짝이어도 제외. 제외된 것은 구분 ‘제외’ + 사유(테이블 패턴 · 시스템 컬럼 · 뷰), 일치율 분모에서 빠짐 (C2)",
+   "screen": "db-catalog.html",
+   "roles": "전체",
+   "refs": [
+    "dbcat.view",
+    "dbcat.source",
+    "CAT-12"
+   ],
+   "states": [
+    "db-catalog.html?system=RQMS&as=kim&tab=match&mf=ex"
+   ],
+   "verify": "e2e",
+   "source": "docs/impl/trace/behaviors/db-catalog.json",
+   "phase": "P5",
+   "tasks": [
+    "P5:DB 카탈로그"
+   ]
+  },
+  {
+   "id": "BH-db-catalog-049",
+   "kind": "BH",
+   "title": "모델 비교 · [결과 내려받기] → CSV(엑셀용 BOM) neodb-model-db-match-<판>-<conf|work>.csv — 업무 영역 · 테이블 · 컬럼 · 구분 · 모델 · DB · 다른 항목 · 제외 사유. 토스트 ‘모델-DB 일치 검증 결과(CSV)를 내려받았습니다’ (C2)",
+   "screen": "db-catalog.html",
+   "roles": "전체",
+   "refs": [
+    "dbcat.view"
+   ],
+   "states": [
+    "db-catalog.html?system=RQMS&as=kim&tab=match"
+   ],
+   "verify": "e2e",
+   "source": "docs/impl/trace/behaviors/db-catalog.json",
+   "phase": "P5",
+   "tasks": [
+    "P5:DB 카탈로그"
+   ]
+  },
+  {
+   "id": "BH-db-catalog-050",
+   "kind": "BH",
+   "title": "모델 비교 · [ALTER 초안 내려받기] → neodb-alter-<판>.sql(BOM 없음) — 머리(원천 · 판 · 기준 모델 · 실행 전 DBA 검토), 모델에만 테이블 = CREATE TABLE(PK), 모델에만 컬럼 = ADD, 다름 = MODIFY(원천 DBMS 문법), DB에만 = 주석(-- 검토 … DROP), 식별자 DBMS 인용 · 스키마 붙임 · 모델 타입 글 그대로, 신규 테이블은 모델 전체 컬럼 · PK, LOB → 문자는 실행문 없이 주의 주석, 타입 변경 · 길이 줄임은 주의 주석 (C2 1회차), PK",
+   "screen": "db-catalog.html",
+   "roles": "전체",
+   "refs": [
+    "dbcat.view",
+    "CAT-14"
+   ],
+   "states": [
+    "db-catalog.html?system=RQMS&as=kim&tab=match"
+   ],
+   "verify": "unit",
+   "source": "docs/impl/trace/behaviors/db-catalog.json",
+   "phase": "P5",
+   "tasks": [
+    "P5:DB 카탈로그"
+   ]
+  },
+  {
+   "id": "BH-db-catalog-051",
+   "kind": "BH",
+   "title": "표준 준수 · 탭 열기(판 있음) → 판 고르기 · [결과 내려받기], 요약(전체 사전 기준(공통 + 기관) % + 표준 n / 판정 n · 그중 공통표준 % (n / n) · 제외), 판정 설명. RQMS 시드 = 30.4%(7 / 23) · 8.7%(2 / 23) — (C2 1회차) 이름 바꿈 (C2)",
+   "screen": "db-catalog.html",
+   "roles": "전체",
+   "refs": [
+    "dbcat.view",
+    "CAT-15"
+   ],
+   "states": [
+    "db-catalog.html?system=RQMS&as=kim&tab=conform"
+   ],
+   "verify": "e2e",
+   "source": "docs/impl/trace/behaviors/db-catalog.json",
+   "phase": "P5",
+   "tasks": [
+    "P5:DB 카탈로그"
+   ]
+  },
+  {
+   "id": "BH-db-catalog-052",
+   "kind": "BH",
+   "title": "표준 준수 · 컬럼 판정 → 표준(용어 영문약어와 같고 타입 · 길이가 도메인과 같음) · 도메인 다름(EMP_M.EMP_NO NUMBER(6) ↔ VARCHAR2(20)) · 용어 미등록(조각이 모두 표준 단어 — ‘용어로 신청할 후보’) · 단어 미등록(없는 단어 PRJ 등) · 제외. 코멘트가 용어 이름과 같으면 ‘코멘트 일치’ (C2)",
+   "screen": "db-catalog.html",
+   "roles": "전체",
+   "refs": [
+    "dbcat.view"
+   ],
+   "states": [
+    "db-catalog.html?system=RQMS&as=kim&tab=conform"
+   ],
+   "verify": "unit",
+   "source": "docs/impl/trace/behaviors/db-catalog.json",
+   "phase": "P5",
+   "tasks": [
+    "P5:DB 카탈로그"
+   ]
+  },
+  {
+   "id": "BH-db-catalog-053",
+   "kind": "BH",
+   "title": "표준 준수 · 필터 칩 · 찾기 · [결과 내려받기] → 판정별 칩 + 건수, 찾기(테이블 · 컬럼 · 코멘트), 주소 cf · cq. CSV neodb-db-conform-<판>.csv(용어 · 영문약어 · 공통/기관 · 도메인 타입 · 없는 단어 · 코멘트 · 제외 사유) (C2)",
+   "screen": "db-catalog.html",
+   "roles": "전체",
+   "refs": [
+    "dbcat.view"
+   ],
+   "states": [
+    "db-catalog.html?system=RQMS&as=kim&tab=conform"
+   ],
+   "verify": "e2e",
+   "source": "docs/impl/trace/behaviors/db-catalog.json",
+   "phase": "P5",
+   "tasks": [
+    "P5:DB 카탈로그"
+   ]
+  },
+  {
+   "id": "BH-db-catalog-054",
+   "kind": "BH",
+   "title": "모델 비교 · 표준 준수 · 판이 없는 원천(ERP) → ‘아직 수집한 판이 없습니다 — 판을 저장하면 모델과 비교하고 DB 기준 표준 준수를 진단할 수 있습니다’ + [수집으로] (C2)",
+   "screen": "db-catalog.html",
+   "roles": "전체",
+   "refs": [
+    "dbcat.view"
+   ],
+   "states": [
+    "db-catalog.html?system=ERP&as=kim&tab=match"
+   ],
+   "verify": "e2e",
+   "source": "docs/impl/trace/behaviors/db-catalog.json",
+   "phase": "P5",
+   "tasks": [
+    "P5:DB 카탈로그"
+   ]
+  },
+  {
+   "id": "BH-db-catalog-055",
+   "kind": "BH",
+   "title": "원천 관리 패널 · Admin이 비교 제외 규칙(테이블 패턴 · 시스템 컬럼 · 뷰 체크)을 바꿔 [저장] → 규칙을 저장하고 감사 ‘DB 카탈로그 비교 제외 규칙 변경’(이전 → 이후), 토스트 ‘비교 제외 규칙을 바꿨습니다 — 감사 로그에 남았습니다’. 패턴에 영문 · 숫자 · _ $ # * 외 글자가 있으면 폼 오류. 스키마 · 상태가 그대로면 원천 변경 감사는 남기지 않음. 사용 중지 시스템이면 칸이 흐림 (C2)",
+   "screen": "db-catalog.html",
+   "roles": "admin",
+   "refs": [
+    "dbcat.source",
+    "CAT-12"
+   ],
+   "states": [
+    "db-catalog.html?system=RQMS&as=lee"
    ],
    "verify": "e2e",
    "source": "docs/impl/trace/behaviors/db-catalog.json",
@@ -13387,7 +13662,7 @@
   {
    "id": "BH-ddl-028",
    "kind": "BH",
-   "title": "머리 · DBMS 비교 · ‘DBMS 비교’ 클릭 / 패널의 닫기(×) 클릭 → DBMS 비교 패널이 열리며 출력 전 점검 패널이 닫힘. 닫기를 누르면 점검 패널로 돌아간다. 패널 배지 ‘후속 차수 · 접속 필요’, 비교 대상 · 기준 모델 선택은 이 시스템 스키마 · 버전으로 채움",
+   "title": "머리 · DBMS 비교 · ‘DBMS 비교’ 클릭 / 패널의 닫기(×) 클릭 → DBMS 비교 패널이 열리며 출력 전 점검 패널이 닫힘. 닫기를 누르면 점검 패널로 돌아간다. 패널 배지 ‘DB 카탈로그 판 기준’, 비교 대상 = 이 시스템의 판이 있는 원천(‘<환경> · 판 <id> (<시각>)’), 기준 모델 = 확정본(없으면 흐림) · 작업본 (C2)",
    "screen": "ddl.html",
    "roles": "model.view",
    "refs": [
@@ -13407,7 +13682,7 @@
   {
    "id": "BH-ddl-029",
    "kind": "BH",
-   "title": "DBMS 비교 패널 · 요구사항 영역(rq)에서 열 때 / 다른 영역에서 열 때 → rq는 예시 차이 표(모델에만 2 · DB에만 1 · 다름 3). 다른 영역은 ‘<스키마> 운영 DB 접속이 아직 등록되지 않아 비교 결과가 없습니다 — Admin이 [시스템 설정]에서 접속 정보를 등록하면 비교합니다.’ + [엑셀] · [ALTER 스크립트 만들기] 흐리게",
+   "title": "DBMS 비교 패널 · 판이 있는 시스템에서 열 때 / 판이 없거나 DB 카탈로그 보기 권한이 없을 때 (C2) → 이 업무 영역을 그 판과 비교 — ‘이 영역 일치율’ · 모델에만 · DB에만 · 다름 건수와 차이 앞 6행(객체 · 모델 · DB(판) · 구분 + 다른 항목), 더 있으면 ‘외 n건’, 영역 미배정 컬럼 수 안내. 확정본이 없는 영역은 ‘확정본이 없어 비교에서 빠졌습니다’. 판이 없으면 ‘<시스템>은(는) 아직 수집한 판이 없습니다 — DB 카탈로그에서 …’, 권한이 없으면 ‘DB 카탈로그를 볼 권한이 없어 …’ ",
    "screen": "ddl.html",
    "roles": "model.view",
    "refs": [
@@ -13427,7 +13702,7 @@
   {
    "id": "BH-ddl-030",
    "kind": "BH",
-   "title": "DBMS 비교 패널 · 아래 · ‘ALTER 스크립트 만들기’ 클릭(rq) → 프리셋이 ‘변경분 (ALTER)’로 바뀌고 점검 패널로 돌아가며 토스트 ‘변경분(ALTER) 프리셋으로 바꿨습니다 — 미리보기에서 확인하고 내려받으세요’",
+   "title": "DBMS 비교 패널 · 아래 · ‘모델 변경분 ALTER(버전 사이)’ 클릭(판 있음) — 버튼 이름 · 안내가 DB가 아닌 모델 버전 사이 변경분임을 밝힘 (C2 1회차) → 프리셋이 ‘변경분 (ALTER)’로 바뀌고 점검 패널로 돌아가며 토스트 ‘변경분(ALTER) 프리셋으로 바꿨습니다 — 미리보기에서 확인하고 내려받으세요’",
    "screen": "ddl.html",
    "roles": "model.view",
    "refs": [
@@ -13447,7 +13722,7 @@
   {
    "id": "BH-ddl-031",
    "kind": "BH",
-   "title": "DBMS 비교 패널 · 아래 · ‘엑셀’ 클릭(rq) → 토스트 ‘비교 결과를 엑셀로 내려받았습니다’(파일 없음)",
+   "title": "DBMS 비교 패널 · 아래 · ‘DB 카탈로그에서 자세히’ 클릭 (C2) → db-catalog.html?system=<시스템>&src=<원천>&tab=match(작업본이면 &basis=work)로 이동 (C2)",
    "screen": "ddl.html",
    "roles": "model.view",
    "refs": [
@@ -42644,6 +42919,26 @@
    ]
   },
   {
+   "id": "BH-outputs-033",
+   "kind": "BH",
+   "title": "산출물 카드 · 산출물 화면 열기(dbcat.view 있음) → ‘DB 카탈로그 산출물 — 시스템 단위 · 수집한 판 기준’ 묶음에 ‘모델-DB 일치 검증 결과’(판 · 일치율) · ‘DB 표준 준수 진단’(판 · 기관/공통 기준) 카드와 DB 카탈로그 모델 비교 · 표준 준수 링크. 판이 없으면 ‘아직 수집한 판이 없습니다 …’, 볼 권한이 없으면 묶음을 숨김 (C2)",
+   "screen": "outputs.html",
+   "roles": "전체",
+   "refs": [
+    "dbcat.view"
+   ],
+   "states": [
+    "outputs.html?area=rq&as=kim"
+   ],
+   "verify": "e2e",
+   "source": "docs/impl/trace/behaviors/outputs.json",
+   "phase": "P3",
+   "tasks": [
+    "T-P2-703",
+    "P3:공식 ERD · 나머지 산출물"
+   ]
+  },
+  {
    "id": "BH-rules-001",
    "kind": "BH",
    "title": "머리 · 화면 열기 → 버전 배지 ‘v{n}’ 과 ‘적용 {시각} · {변경자}’",
@@ -50798,6 +51093,25 @@
     "P5:DB 카탈로그"
    ],
    "note": "단계를 SC-50(P5)에 맞춤"
+  },
+  {
+   "id": "BH-system-075",
+   "kind": "BH",
+   "title": "머리 요약 · 시스템 홈 열기(dbcat.view 있음) → 요약에 ‘DB 카탈로그’ 칸 — 운영 원천 최신 판 기준 ‘일치율 n%(확정본) · DB 준수(전체 사전) n% · <환경> 판 <일자>’ + [비교] · [준수] 링크(원천 · 판을 넘김), 14일 넘으면 ‘수집 n일 지남’. 판이 없으면 ‘수집 없음 · DB 카탈로그에서 시작’, 원천이 없으면 ‘수집 원천 없음’, 볼 권한이 없으면 칸을 숨김 (C2)",
+   "screen": "system.html",
+   "roles": "전체",
+   "refs": [
+    "dbcat.view"
+   ],
+   "states": [
+    "system.html?system=RQMS&as=kim"
+   ],
+   "verify": "e2e",
+   "source": "docs/impl/trace/behaviors/system.json",
+   "phase": "P2",
+   "tasks": [
+    "T-P2-405"
+   ]
   },
   {
    "id": "BH-term-wizard-001",

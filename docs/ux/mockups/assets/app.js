@@ -2598,9 +2598,9 @@
       when: '수십 ~ 수천 건을 한 번에 올리거나 고칠 때', note: '올린 파일은 30일 보관', l: [['uploads.html', '지난 업로드 → 업로드 이력'], ['dict-grid.html', '몇 건뿐 → 직접 등록']],
       v: [{ if: () => !can('dict.request'), d: '엑셀 파일을 올려 사전 등록 전 자동 검사 결과를 봅니다.', s: ['(1~2단계) 방식 · 종류를 고르고 파일을 올립니다', '(3~5단계) 자동 검사 결과와 오류를 봅니다', '고치기 · 신청은 모델러 · DA에게 요청합니다'], who: '검사 결과 보기까지만 — 고치기 · 신청은 모델러 · DA', ro: 1, l: [['uploads.html', '지난 업로드 → 업로드 이력']] }] },
     'db-catalog.html': { n: 'DB 카탈로그', d: '운영 · 개발 DB의 구조 정보(테이블 · 컬럼 · 키 · 코멘트)를 파일로 모아 판으로 보관하고, 판끼리 비교합니다.',
-      s: ['[수집] 탭에서 추출 SQL을 내려받아 DBA에게 전달합니다', 'DBA가 실행해 만든 CSV 3개(테이블 · 컬럼 · 제약)를 올리고 미리보기에서 막는 문제 · 경고를 확인합니다', '[판으로 저장]하면 [수집 이력]에서 이전 판과 비교하고 [테이블 · 컬럼]에서 찾아봅니다'],
-      when: '운영 DB가 실제로 어떻게 생겼는지 확인하거나, 구조 변경을 추적할 때', note: '구조 정보만 모읍니다(데이터 값 없음) · 판은 저장 뒤 바뀌지 않음 · 저장은 감사 로그에 남음', l: [['system.html', '시스템 홈으로']],
-      v: [{ if: () => !can('dbcat.collect', { system: (!window.SYS_REDIRECT && qs.get('system')) || curSys().code }), d: '수집한 DB 구조(판)와 판 사이 변경을 봅니다.', who: '보기만 — 수집은 Admin · 그 시스템 담당 DA · 담당 모델러', ro: 1 }] },
+      s: ['[수집] 탭에서 추출 SQL을 내려받아 DBA에게 전달합니다', 'DBA가 실행해 만든 CSV 3개(테이블 · 컬럼 · 제약)를 올리고 미리보기에서 막는 문제 · 경고를 확인합니다', '[판으로 저장]하면 [수집 이력]에서 이전 판과 비교하고 [테이블 · 컬럼]에서 찾아봅니다', '[모델 비교]에서 모델(확정본 · 작업본)과의 일치율 · 다른 항목을 보고 ALTER 초안을, [표준 준수]에서 실제 컬럼명의 표준 준수 진단을 내려받습니다'],
+      when: '운영 DB가 실제로 어떻게 생겼는지 확인하거나, 구조 변경 · 모델과의 차이 · 현행 DB의 표준 준수를 진단할 때', note: '구조 정보만 모읍니다(데이터 값 없음) · 판은 저장 뒤 바뀌지 않음 · 저장은 감사 로그에 남음', l: [['system.html', '시스템 홈으로']],
+      v: [{ if: () => !can('dbcat.collect', { system: (!window.SYS_REDIRECT && qs.get('system')) || curSys().code }), d: '수집한 DB 구조(판) · 판 사이 변경 · 모델과의 일치율 · DB 기준 표준 준수를 봅니다.', who: '보기만 — 수집은 Admin · 그 시스템 담당 DA · 담당 모델러', ro: 1 }] },
     'uploads.html': { n: '업로드 이력', d: '내가 올린 엑셀 묶음의 검사 · 신청 · 반영 상태를 보고, 멈춘 작업을 이어 갑니다.',
       s: ['상태(임시 저장 · 신청됨 · 반영됨 …)로 묶음을 거릅니다', '임시 저장 묶음은 [이어서 작업]으로 멈춘 단계부터 합니다', '반영된 묶음은 [반영본 다시 올려 확인]으로 사전과 맞춰 봅니다'],
       when: '올린 파일이 어디까지 갔는지 확인할 때', note: '파일은 30일 보관 · 원본은 올린 사람과 DA만 열람', l: [['excel-import.html', '새 파일 → 사전 엑셀 일괄']],
@@ -3476,7 +3476,7 @@
         <div class="m-body">
           <dl class="kv"><dt>제품</dt><dd><b>${PRODUCT.name}</b> — 웹 데이터 모델러 · 데이터 표준 사전</dd><dt>버전</dt><dd class="mono">${PRODUCT.version}</dd><dt>빌드</dt><dd class="mono">${PRODUCT.build} · ${PRODUCT.released}</dd><dt>배포 환경</dt><dd>${PRODUCT.env} <span class="badge b-success">최신 버전</span></dd><dt>사전 기준</dt><dd>공통표준 ${getCommonVer().ver} · 기관 사전 제정 ${getPub().cha}차</dd><dt>기관</dt><dd>한국데이터진흥원</dd></dl>
           <div class="section-t">릴리스 노트 · ${PRODUCT.version}</div>
-          <ul class="caption" style="margin:0;padding-left:18px;line-height:22px"><li>산출물 화면: 테이블 정의서·준수검사·개인정보 컬럼 목록</li><li>모델: 표 보기(일괄편집·찾기/바꾸기), 모델 검토, 제약·인덱스, 서브타입·배타 관계</li><li>실시간 공동 편집, 내 편집만 되돌리기</li><li>알려진 제한: DBMS 비교(운영 DB 접속)는 다음 버전</li></ul>
+          <ul class="caption" style="margin:0;padding-left:18px;line-height:22px"><li>산출물 화면: 테이블 정의서·준수검사·개인정보 컬럼 목록</li><li>모델: 표 보기(일괄편집·찾기/바꾸기), 모델 검토, 제약·인덱스, 서브타입·배타 관계</li><li>실시간 공동 편집, 내 편집만 되돌리기</li><li>DBMS 비교: DB 카탈로그에 파일로 수집한 판 기준(운영 DB 접속 수집은 다음 버전)</li></ul>
           <div class="section-t">오픈소스 라이선스</div>
           <div class="caption" style="line-height:20px">React Flow (MIT) · Yjs (MIT) · elkjs (EPL-2.0) · Pretendard (OFL-1.1) · Geist Mono (OFL-1.1) <a href="#" data-toast="라이선스 전문을 엽니다(목업)" data-toast-type="info">전문 보기</a></div>
           <div class="section-t">지원</div>

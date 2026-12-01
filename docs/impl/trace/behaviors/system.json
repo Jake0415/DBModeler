@@ -1047,6 +1047,20 @@
         "system.html"
       ],
       "verify": "e2e"
+    },
+    {
+      "id": "BH-system-075",
+      "where": "머리 요약",
+      "trigger": "시스템 홈 열기(dbcat.view 있음)",
+      "expected": "요약에 ‘DB 카탈로그’ 칸 — 운영 원천 최신 판 기준 ‘일치율 n%(확정본) · DB 준수(전체 사전) n% · <환경> 판 <일자>’ + [비교] · [준수] 링크(원천 · 판을 넘김), 14일 넘으면 ‘수집 n일 지남’. 판이 없으면 ‘수집 없음 · DB 카탈로그에서 시작’, 원천이 없으면 ‘수집 원천 없음’, 볼 권한이 없으면 칸을 숨김 (C2)",
+      "roles": "전체",
+      "refs": [
+        "dbcat.view"
+      ],
+      "states": [
+        "system.html?system=RQMS&as=kim"
+      ],
+      "verify": "e2e"
     }
   ]
 }
