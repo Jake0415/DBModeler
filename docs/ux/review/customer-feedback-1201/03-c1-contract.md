@@ -3,6 +3,8 @@
 > 상위: [02-db-catalog-plan.md](02-db-catalog-plan.md) §8 C1 · §10.1(사용자 결정 CAT-2 · 4 · 8 · 권한 승인).
 > 구현 위치: 공용 함수 `docs/ux/mockups/assets/dbcat.js`, 화면 `docs/ux/mockups/db-catalog.html`, 권한 `assets/app.js` PERMS + `packages/rules/src/perms.ts`.
 > 상태: 초안. 남은 결정 CAT-1 · 3 · 5 · 6 · 7은 **권장안으로 적용**했다(§8) — 계약 확인 때 바꿀 수 있다.
+> **(1회차, 2026-12-01)** 1차 검토([04-review1-summary.md](04-review1-summary.md)) 막는 지적 R-01 ~ R-17을 반영했다. 사용자 결정: CAT-9 · CAT-10 · §4 변경 = 권장안. 바뀐 곳에 ‘(1회차)’를 붙였다.
+> **(2회차, 2026-12-01)** 1회차 검증(verify1-codex V1-01 ~ V1-10 · verify1-ux UV-01 · UV-02)을 반영했다 — ‘(2회차)’ 표시. **(3회차)** verify2-codex 반영 — 아래 ‘(3회차)’.
 
 ## 0. 범위
 | 넣음(C1) | 뺌(다음 단계) |
@@ -19,8 +21,9 @@
 | `dbcat.source` | 수집 원천 관리 | admin | `org` |
 
 - `dbcat.annotate`(R6 · R7) · `dbcat.import`(C3)는 쓰는 화면이 생길 때 넣는다(승인 범위 안). `업무 담당자` 역할은 FB-7 구현 때 `dbcat.view` · `dbcat.annotate`에 더한다.
-- 화면 규칙: `dbcat.view`가 없으면 화면 대신 ‘볼 권한 없음’ 안내. `dbcat.collect`가 없으면 [추출 SQL] · [파일 올리기] · [판으로 저장]을 흐리게 + 이유(‘DA · Admin · 이 시스템 담당 모델러만’). `dbcat.source`가 없으면 [원천 관리]를 숨긴다.
-- 쓰기 직전 `liveCan`으로 다시 확인(역할이 바뀌었으면 막고 안내).
+- 화면 규칙: `dbcat.view`가 없으면 화면 대신 ‘볼 권한 없음’ 안내. `dbcat.collect`가 없으면 [추출 SQL] · [파일 올리기] · [판으로 저장]을 흐리게 + 이유(‘Admin · 이 시스템 담당 DA · 담당 모델러만’ — (1회차) CAT-10: DA도 담당 시스템만, 문구를 맞춤). `dbcat.source`가 없으면 [원천 관리]를 숨긴다.
+- 쓰기 직전 `liveCan`으로 다시 확인(역할이 바뀌었으면 막고 안내). **(1회차)** 화면만이 아니라 공용 저장 함수(`dbcatSave` · `dbcatSourceSave`) 안에서도 본다. 파일을 비동기로 읽는 사이 권한이 회수되면 읽은 결과를 버린다.
+- **(1회차) 시스템 상태(R-14)**: 화면은 공용 규칙(`curSys` · `SYS_REDIRECT`)으로 시스템을 정한다. 사용 중지 · 삭제(30일 보관)한 시스템은 설정 권한이 있을 때만 그대로 열리고, 그때도 추출 SQL · 파일 고르기 · 판 저장 · 원천 변경을 흐리게 + 이유로 막는다. 원천 관리 패널의 입력 · [저장] · [새 원천]도 흐리게 + 경고 띠(UV-01). 설정 권한이 없어 다른 시스템으로 바뀌어 열리면(`SYS_REDIRECT`) 그 시스템에서도 쓰기를 막고, (3회차) 주소의 system은 요청한 시스템으로 둬 새로 고쳐도 같은 경고 · 잠금(WR5-03 규칙, UV-02). 저장 함수가 저장 직전 저장소의 시스템 목록으로 다시 본다(`dbcatSysOff`).
 
 ## 2. 저장 키
 | 키 | 모양 |
@@ -29,42 +32,51 @@
 | `dbm-dbcat-snap` | `[{ id, src, seq, at, by, method: 'file', fmt: 'v1', files: [{ name, size, hash }], counts: { t, c, k }, warns: [..], data: { tables, columns, cons } }]` — `id` = `CAT-<원천 id 꼬리>-<seq>`. **불변**(고치기 · 지우기 없음) |
 
 - `dbms`는 원천을 만들 때 시스템 DBMS에서 정해지고 바꾸지 않는다. 같은 시스템 · 환경의 원천은 하나.
+- **(1회차) 이름은 원래 철자로 보관(R-05)** — 스키마 · 테이블 · 컬럼 · 제약 이름을 대문자로 바꾸지 않는다. **(2회차) V1-03**: 앞뒤 공백도 자르지 않는다(필수 값이 공백뿐이면 빈 값으로 본다). 같은지 판단도 원래 철자(대소문자만 다른 `Foo` · `foo`는 다른 객체). 모델과 맞출 때(C2) 쓰는 대문자 비교 키는 그때 만든다 — 대소문자만 다른 이름은 미리보기에서 경고한다.
+- **(1회차) 원천 스키마 규칙(R-05 · R-10)**: Oracle · Tibero = 영문 시작, 영문 · 숫자 · `_ $ #`, 128자, **대문자로 저장**. PostgreSQL = 영문 또는 `_` 시작, 영문 · 숫자 · `_ $ -`, 63자, 대소문자 그대로. MySQL = 영문 · 숫자 · `_ $ -`, 64자, 숫자만은 안 됨, 대소문자 그대로(파일 행과 비교할 때만 대소문자 무시). **(2회차) V1-06**: MySQL 파일에 대소문자만 다른 스키마(`Sales` · `sales`)가 함께 들어오면 서버 설정(lower_case_table_names)을 알 수 없어 막는다. **(3회차)** 원천과 대소문자만 다른 스키마 하나만 들어오면 막지 않고 ‘원천과 대소문자가 다른 스키마 — 확인 필요’ 경고. DBMS별 시스템 스키마(Oracle SYS · SYSTEM …, Tibero SYS · SYSCAT …, PostgreSQL `pg_catalog` · `information_schema` · `pg_`로 시작, MySQL `mysql` · `information_schema` · `performance_schema` · `sys`)는 원천에 넣지 못하고, 추출 SQL에서도 뺀다.
+- **(1회차) CAT-9**: 시스템을 영구 삭제해도 그 시스템의 원천 · 판은 지우지 않는다(보관). 그 코드의 원천이 남아 있으면 `sysCodeRelease`가 코드 예약을 풀지 않는다(옛 판이 같은 코드의 새 시스템에 붙지 않게). 보관된 카탈로그를 Admin · 감리가 보는 화면은 C3에서 만든다(followups).
 
 ## 3. 파일 형식 v1 (CSV, UTF-8 또는 CP949, 첫 줄 = 열 이름)
 | 파일(종류) | 열(순서 무관, 대소문자 무관) | 필수 열 |
 |---|---|---|
 | 테이블 `tables` | `SCHEMA_NAME, TABLE_NAME, TABLE_TYPE(TABLE·VIEW·MVIEW), COMMENTS, NUM_ROWS, LAST_ANALYZED, PARTITIONED(Y·N)` | SCHEMA_NAME · TABLE_NAME |
 | 컬럼 `columns` | `SCHEMA_NAME, TABLE_NAME, COLUMN_ID, COLUMN_NAME, DATA_TYPE, DATA_LENGTH, CHAR_USED(B·C), DATA_PRECISION, DATA_SCALE, NULLABLE(Y·N), DATA_DEFAULT, COMMENTS` | SCHEMA_NAME · TABLE_NAME · COLUMN_NAME · DATA_TYPE |
-| 제약 `cons` | `SCHEMA_NAME, TABLE_NAME, CONSTRAINT_NAME, CONSTRAINT_TYPE(P·U·R·C), COLUMN_NAME, POSITION, R_TABLE_NAME, R_COLUMN_NAME, DELETE_RULE` | SCHEMA_NAME · TABLE_NAME · CONSTRAINT_NAME · CONSTRAINT_TYPE · COLUMN_NAME |
+| 제약 `cons` | `SCHEMA_NAME, TABLE_NAME, CONSTRAINT_NAME, CONSTRAINT_TYPE(P·U·R·C — PRIMARY KEY · UNIQUE · FOREIGN KEY · CHECK · F도 받음), COLUMN_NAME, POSITION, R_SCHEMA_NAME(1회차 선택 열), R_TABLE_NAME, R_COLUMN_NAME, DELETE_RULE` | SCHEMA_NAME · TABLE_NAME · CONSTRAINT_NAME · CONSTRAINT_TYPE · COLUMN_NAME |
 
 - 파일 종류는 **열 구성으로 판별**한다(파일 이름 무관). 형식 버전은 열 구성으로 판별 — v1. 모르는 열은 무시하고 경고 1줄.
+  - **(1회차) R-06**: 종류마다 **필수 열이 모두 있는지**로 정한다. 컬럼 · 제약 필수 열이 둘 다 있으면 막는다. 둘 다 아니면서 그 종류에만 있는 열(컬럼: COLUMN_ID · DATA_TYPE · DATA_LENGTH …, 제약: CONSTRAINT_NAME · CONSTRAINT_TYPE · POSITION …)이 보이면 ‘그 파일로 보이지만 필수 열 없음 — 빠진 열’로 막는다. 그 밖에 SCHEMA_NAME · TABLE_NAME이 있으면 테이블 파일(다른 열은 모르는 열 경고).
 - 세 종류가 다 있어야 저장할 수 있다. 같은 종류 파일이 둘이면 막는다.
+- **(1회차) CSV 문법(R-01)** = RFC 4180: 따옴표는 칸 첫 글자일 때만 묶음, 칸 중간 `"`는 글자, `""`는 따옴표 하나, 닫는 따옴표 뒤에는 쉼표 · 줄바꿈만. 첫 줄의 같은 열 이름 두 번 · 닫히지 않은 따옴표 · 머리와 칸 수가 다른 행은 파일 · 행 번호와 함께 막는다. 빈 줄은 건너뛴다. **(2회차) V1-01**: 건너뛰는 것은 칸이 하나뿐인 빈 줄만 — 쉼표가 있는 빈 레코드(`,`)와 (3회차) 따옴표로 쓴 빈 칸(`""`)만 있는 레코드는 칸 수 · 원본 행 수 · 필수 값 검사를 거친다.
+- **(1회차) 인코딩(R-12)**: 바이트를 엄격한 UTF-8로 풀고(BOM 허용), 안 되면 엄격한 CP949(EUC-KR). 둘 다 안 되거나 읽기 오류 · 중단이면 그 파일을 ‘읽지 못했습니다 — 이유’로 막는다.
 - 엑셀(.xlsx) · zip은 실제 제품에서 받는다(CAT-1). 목업은 CSV만 실제로 읽고, .xlsx · .zip을 고르면 “목업은 CSV만 읽습니다” 안내.
-- 상한(CAT-5): 파일 합계 100MB · 컬럼 50만 행. 넘으면 막는다.
+- 상한(CAT-5): 파일 합계 100MB · 컬럼 50만 행. 넘으면 막는다. **(1회차) R-08**: 100MB는 **읽기 전에** 크기로 보고 넘으면 읽지 않는다. 행 상한은 파일마다 **원본 데이터 행 수**(빼기 전)로 본다(세 종류 모두 50만).
 
 ## 4. 검증 — 막음 / 경고
 | 구분 | 내용 |
 |---|---|
-| 막음 | 종류를 알 수 없는 파일 · 필수 열 없음 · 같은 종류 둘 · 세 종류 중 빠짐 · 상한 초과 · 데이터 행 0 · 원천 스키마 밖 행만 있음 |
-| 경고(저장 가능) | 원천 스키마 밖 행(빼고 저장) · 같은 행 중복(하나만) · 테이블 목록에 없는 테이블의 컬럼 · 제약(빼고 저장) · PK 없는 테이블 · 참조 테이블이 없는 FK · 코멘트 없는 테이블 · 모르는 열 |
+| 막음 | 종류를 알 수 없는 파일 · 필수 열 없음 · 같은 종류 둘 · 세 종류 중 빠짐 · 상한 초과 · 테이블 · 컬럼 파일 데이터 행 0 · 원천 스키마 밖 행만 있음 · **(1회차)** 읽지 못한 파일(인코딩 · 읽기 오류) · CSV 형식 오류(R-01) · 첫 줄 열 이름 중복 · 칸 수가 다른 행 · **같은 키(테이블 = 스키마.테이블, 컬럼 = +컬럼, 제약 = +제약 이름 · 컬럼)에 내용이 다른 행**(R-03, 행 번호 쌍 — (2회차) V1-02: 변환 전 **원본 칸 값**으로 비교 · (3회차) 모르는 제약 종류 행도 충돌 검사 뒤에 뺀다) · (2회차) MySQL 대소문자만 다른 스키마 · 빼고 나니 저장할 행이 없음(R-02) · 고아를 빼고 나니 컬럼 0(R-07) |
+| 경고(저장 가능) | 원천 스키마 밖 행(빼고 저장) · **똑같은** 행 중복(하나만) · 테이블 목록에 없는 테이블의 컬럼 · 제약(빼고 저장) · PK 없는 테이블 · 참조 테이블이 없는 FK · 코멘트 없는 테이블 · 모르는 열 · **(1회차)** 필수 값이 빈 행(빼고 저장, R-02) · 모르는 제약 종류 행(빼고 저장) · **제약 파일 데이터 행 0 = ‘제약이 하나도 없음’**(막음에서 바꿈 — 사용자 결정 2026-12-01, PK 없는 레거시 DB도 진단) · 대소문자만 다른 이름 · 참조 테이블 이름이 빈 FK · 다른 스키마를 참조하는 FK(R_SCHEMA_NAME) |
 
-- 경고는 종류별로 묶어 건수와 앞 5건을 보여 준다.
+- 경고는 종류별로 묶어 건수와 앞 5건을 보여 준다. **(1회차)** 건수는 실제 행 · 항목 수(CL-10), 행 경고의 예시는 ‘파일 행 번호’. **(2회차) V1-09**: 예시는 종류별로 앞 5건, 나머지는 ‘외 n’.
 
 ## 5. 공용 함수 (`assets/dbcat.js`, 모두 `window.`)
 | 함수 | 하는 일 · 반환 |
 |---|---|
 | `dbcatSources(sys?)` | 원천 목록(시스템 주면 그 시스템만) |
-| `dbcatSourceSave(src)` | 추가 · 수정(환경 · DBMS는 처음만) → `{ ok, src }` 또는 `{ ok: false, why }`. 감사 `DB 카탈로그 원천 등록 · 변경` |
+| `dbcatSourceSave(src)` | 추가 · 수정(환경 · DBMS는 처음만) → `{ ok, src }` 또는 `{ ok: false, why }`. 감사 `DB 카탈로그 원천 등록 · 변경`. (1회차) 안에서 `liveCan('dbcat.source')` · 시스템 상태 · DBMS별 이름 규칙 · 시스템 스키마를 본다 |
+| `dbcatSysOff(code)` | (1회차) 저장소의 지금 시스템 목록으로 사용 중지 · 삭제면 이유 글, 쓸 수 있으면 `''` |
 | `dbcatSnaps(srcId)` | 그 원천의 판 목록(최신 먼저) |
-| `dbcatSql(src)` | 추출 SQL 글(그 원천 DBMS · 스키마가 들어감, 출력 열 = 형식 v1 별칭) |
-| `dbcatParse(files, src)` | `files = [{ name, size, text }]` → `{ ok, blocks: [..], warns: [{ k, n, sample }], counts, data, kinds }` — 저장하지 않는다 |
-| `dbcatSave(src, parsed, files)` | 판 저장 → `{ ok, snap, diff }` 또는 `{ ok: false, why }`. 감사가 실패하면 저장을 되돌린다. 감사 `DB 카탈로그 판 저장` |
-| `dbcatDiff(a, b)` | 판 a → b: `{ tAdd: [..], tDel: [..], cAdd: [..], cDel: [..], cChg: [{ key, from, to }], total }` — 비교 키 = 스키마 · 테이블 · 컬럼 대문자. 변경 = 타입 · 길이(단위) · 정밀도 · 소수점 · NULL |
+| `dbcatSql(src)` | 추출 SQL 글(그 원천 DBMS · 스키마가 들어감, 출력 열 = 형식 v1 별칭). **(1회차) R-09 · R-10**: PostgreSQL = `pg_catalog`(조회 권한 없는 객체의 구조도 보임) · 구체화 뷰 포함 · 파티션 자식 제외 · 미수집 행 수(−1) = NULL · 제약은 테이블 oid로 연결 · (2회차 V1-05) 음수 소수 자릿수(PostgreSQL 15+)는 낮은 11비트를 부호 확장, Oracle · Tibero = 구체화 뷰를 한 번만(같은 이름 저장 테이블 제외) · PARTITIONED Y/N, MySQL = 스키마 대소문자 무시 · 통계 일자 비움(UPDATE_TIME 안 씀), 네 DBMS 모두 `R_SCHEMA_NAME` · 시스템 스키마 제외. 내려받는 파일에 BOM 없음 |
+| `dbcatCsvRows(text)` | (1회차) RFC 4180 → `{ rows: [{ n: 시작 줄, v: [칸] }], err }` |
+| `dbcatParse(files, src)` | `files = [{ name, size, text, err? }]` → `{ ok, blocks: [..], warns: [{ k, n, sample }], counts, data, kinds, bind }` — 저장하지 않는다. (1회차) `n`이 `null`이면 건수 없는 경고, `bind = { src, sch }` = 미리보기를 만든 원천 id · 스키마 지문 |
+| `dbcatSave(src, parsed, files)` | 판 저장 → `{ ok, snap, diff }` 또는 `{ ok: false, why }`. 감사가 실패하면 저장을 되돌린다. 감사 `DB 카탈로그 판 저장`. **(1회차) R-04 · R-13 · R-14**: 저장소의 지금 원천과 `parsed.bind`(원천 id · 스키마)가 다르면, 원천 수집 중지 · 시스템 사용 중지/삭제 · `liveCan('dbcat.collect')` 실패면 막는다 |
+| `dbcatDiff(a, b)` | 판 a → b: `{ tAdd: [..], tDel: [..], cAdd: [..], cDel: [..], cChg: [{ key, from, to, fields }], total }` — **(1회차)** 비교 키 = 스키마 · 테이블 · 컬럼 **원래 철자**. 변경 = 타입 · 길이 · 단위 · 정밀도 · 소수점 · NULL을 **필드별로** 비교(R-11), 표시 글이 같으면 바뀐 필드 값을 덧붙임 |
 | `dbcatTypeText(col)` | 표시용 타입 글(`VARCHAR2(100 BYTE)`, `NUMBER(15,2)`) |
 
 ## 6. 화면 `db-catalog.html` (SC-50 ‘DB 카탈로그’, 메뉴: 모델 › 시스템 홈 [DB 카탈로그])
-- 머리: 시스템 이름 · DBMS 배지 · 원천 고르기(환경) · [원천 관리](Admin).
-- 탭 ① **수집**: 순서 안내 3단계(추출 SQL 내려받기 → DBA 실행 · CSV 3개 저장 → 올리기) · [파일 고르기](여러 개) · 미리보기(테이블 · 컬럼 · 제약 수, 막음 · 경고 목록, 이전 판 대비 변경 요약) · [판으로 저장] · [취소]. 원천이 없으면 “수집 원천이 없습니다” + Admin에게 [원천 관리].
+- 머리: 시스템 이름 · DBMS 배지 · 원천 고르기(환경) · [원천 관리](Admin) · **(1회차)** [화면 안내](공통 pageGuide, R-16).
+- 탭 ① **수집**: 순서 안내 3단계(추출 SQL 내려받기 → DBA 실행 · CSV 3개 저장 → 올리기) · [파일 고르기](여러 개 — (1회차) 미리보기가 있으면 보조 버튼 [파일 다시 고르기], 주 버튼은 [판으로 저장] 하나 R-17) · 미리보기(테이블 · 컬럼 · 제약 수, 막음 · 경고 목록, 이전 판 대비 변경 요약) · [판으로 저장] · [취소]. 원천이 없으면 “수집 원천이 없습니다” + Admin에게 [원천 관리]. **(1회차) R-04**: 미리보기는 만든 원천 · 스키마에 묶인다 — 원천을 바꾸거나(고르기 · 원천 관리에서 다른 원천 · 원천 저장) 스키마가 바뀌면 미리보기를 지운다. 파일을 읽는 사이 원천이 바뀌면 읽은 결과를 버린다. **(2회차) V1-04**: 새로 고를 때마다(상한 초과로 읽지 않는 경우 · (3회차) 엑셀만 고른 경우 · 예시로 채운 경우도) 앞선 읽기를 무효화하고, 읽기 시작 때의 원천 id · 스키마를 끝날 때 다시 대조한다.
+- **(2회차)** 사용 중지 · 삭제 · 대체 시스템 경고 띠는 탭과 상관없이 머리 아래 공통 자리에 둔다(V1-07). 테이블 상세의 키 표는 다른 스키마 참조면 ‘스키마.테이블(컬럼)’(V1-10), 제약 이름이 무엇이든(`__proto__` 등) 열린다(V1-08).
 - 탭 ② **수집 이력**: 판 목록(판 · 수집 시각 · 수집자 · 방식 · 파일 · 테이블/컬럼/제약 수 · 경고 수) · 두 판 골라 [비교] → 변경 목록(테이블 추가/삭제 · 컬럼 추가/삭제/변경).
 - 탭 ③ **테이블 · 컬럼**: 판 고르기(기본 최신) · 검색(테이블 · 컬럼 · 코멘트) · 필터 칩(PK 없음 · 코멘트 없음 · 뷰) · 테이블 목록(테이블 · 종류 · 코멘트 · 컬럼 수 · 행 수 · PK) → 오른쪽 패널(컬럼 · 키 · FK).
 - 탭 이하 다음 단계 안내 한 줄: “모델과 비교(일치율) · DB 기준 표준 준수는 다음 단계에서 열립니다.”

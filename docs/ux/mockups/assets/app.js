@@ -361,6 +361,10 @@
     if (sysInList(code)) return { why: '같은 코드의 시스템이 목록에 있습니다 — 영구 삭제가 끝난 코드만 풀 수 있습니다' };
     if (todoGet().some(x => x.kind === 'sys' && x.id === code)) return { why: '이 코드의 영구 삭제가 아직 끝나지 않았습니다 — 페이지를 다시 연 뒤 시도하세요' };
     const d = sysRefsClean({ code, name: code }, true); if (d.users || d.projects) return { why: `이 코드를 가리키는 담당 배정이 남아 있습니다(사용자 ${d.users}명 · 사업 ${d.projects}건) — 배정을 먼저 정리하세요` };
+    /* DB 카탈로그 1회차 (R-15 · CAT-9 사람 확인 2026-12-01 — 권장안): 영구 삭제한 시스템의 카탈로그 원천 · 판은 지우지 않고 보관한다. 그 코드의 원천이 남아 있으면 예약을 풀지 않는다
+       (옛 판이 같은 코드의 새 시스템에 붙지 않게). 키가 없으면 dbcat.js의 시드 원천(RQMS · ERP 운영)으로 본다 */
+    { let cs = null; try { cs = JSON.parse(store.get('dbm-dbcat-src', 'null')); } catch (er) { cs = null; } const n = (Array.isArray(cs) ? cs : [{ sys: 'RQMS' }, { sys: 'ERP' }]).filter(x => x && x.sys === code).length;
+      if (n) return { why: `이 코드의 DB 카탈로그 원천 ${n}개가 남아 있습니다 — 영구 삭제한 시스템의 카탈로그는 보관하므로 이 코드는 다시 쓸 수 없습니다` }; }
     if (!sysResvOff(code)) return { why: '예약을 풀지 못했습니다(저장 실패) — 아무것도 바꾸지 않았습니다' };
     if (pushAudit({ act: '시스템 코드 예약 해제', target: code, why: '영구 삭제한 시스템의 코드를 다시 쓸 수 있게 함(Admin 확인) · 남은 담당 배정 없음 확인' }) === false) { sysResvPut(code); return { why: '감사 로그를 남기지 못해 예약을 되돌렸습니다 — 저장 공간을 확인하세요' }; }
     return { ok: true }; };
@@ -2596,7 +2600,7 @@
     'db-catalog.html': { n: 'DB 카탈로그', d: '운영 · 개발 DB의 구조 정보(테이블 · 컬럼 · 키 · 코멘트)를 파일로 모아 판으로 보관하고, 판끼리 비교합니다.',
       s: ['[수집] 탭에서 추출 SQL을 내려받아 DBA에게 전달합니다', 'DBA가 실행해 만든 CSV 3개(테이블 · 컬럼 · 제약)를 올리고 미리보기에서 막는 문제 · 경고를 확인합니다', '[판으로 저장]하면 [수집 이력]에서 이전 판과 비교하고 [테이블 · 컬럼]에서 찾아봅니다'],
       when: '운영 DB가 실제로 어떻게 생겼는지 확인하거나, 구조 변경을 추적할 때', note: '구조 정보만 모읍니다(데이터 값 없음) · 판은 저장 뒤 바뀌지 않음 · 저장은 감사 로그에 남음', l: [['system.html', '시스템 홈으로']],
-      v: [{ if: () => !can('dbcat.collect', { system: curSys().code }), d: '수집한 DB 구조(판)와 판 사이 변경을 봅니다.', who: '보기만 — 수집은 DA · Admin · 그 시스템 담당 모델러', ro: 1 }] },
+      v: [{ if: () => !can('dbcat.collect', { system: (!window.SYS_REDIRECT && qs.get('system')) || curSys().code }), d: '수집한 DB 구조(판)와 판 사이 변경을 봅니다.', who: '보기만 — 수집은 Admin · 그 시스템 담당 DA · 담당 모델러', ro: 1 }] },
     'uploads.html': { n: '업로드 이력', d: '내가 올린 엑셀 묶음의 검사 · 신청 · 반영 상태를 보고, 멈춘 작업을 이어 갑니다.',
       s: ['상태(임시 저장 · 신청됨 · 반영됨 …)로 묶음을 거릅니다', '임시 저장 묶음은 [이어서 작업]으로 멈춘 단계부터 합니다', '반영된 묶음은 [반영본 다시 올려 확인]으로 사전과 맞춰 봅니다'],
       when: '올린 파일이 어디까지 갔는지 확인할 때', note: '파일은 30일 보관 · 원본은 올린 사람과 DA만 열람', l: [['excel-import.html', '새 파일 → 사전 엑셀 일괄']],
@@ -3459,7 +3463,7 @@
       if (ph) pageGuide(document.querySelector('.dtabs'));
       // 결재함 · 설정 · 감사 로그: same guide — button at the end of the page head, panel under the head (설정: under its tab row)
       const ph2 = document.querySelector('#content .page-header'), f2 = curFile();
-      if (ph2 && ['approvals.html', 'audit.html', 'settings.html', 'mypage.html'].includes(f2)) { const nx = ph2.nextElementSibling; const tabRow = nx && nx.matches('.tabs') ? nx : null; pageGuide(tabRow || ph2, tabRow || ph2); /* a tab row gets the button at its right end (24 guide) */ } }
+      if (ph2 && ['approvals.html', 'audit.html', 'settings.html', 'mypage.html', 'db-catalog.html'].includes(f2)) { const nx = ph2.nextElementSibling; const tabRow = nx && nx.matches('.tabs') ? nx : null; pageGuide(tabRow || ph2, tabRow || ph2); /* a tab row gets the button at its right end (24 guide) */ } }
     drawTree(nav);
     const toasts = document.createElement('div');
     toasts.className = 'toasts'; toasts.id = 'toasts';

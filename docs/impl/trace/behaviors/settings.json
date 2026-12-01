@@ -2114,6 +2114,21 @@
         "settings.html"
       ],
       "verify": "e2e"
+    },
+    {
+      "id": "BH-settings-154",
+      "where": "시스템 › [예약 풀기]",
+      "trigger": "그 코드의 DB 카탈로그 원천이 남아 있을 때 [예약 풀기]",
+      "expected": "풀지 않고 이유 ‘이 코드의 DB 카탈로그 원천 n개가 남아 있습니다 — 영구 삭제한 시스템의 카탈로그는 보관하므로 이 코드는 다시 쓸 수 없습니다’(CAT-9 — DB 카탈로그 C1 1회차)",
+      "roles": "settings 가진 Admin",
+      "refs": [
+        "F-032",
+        "CAT-9"
+      ],
+      "states": [
+        "settings.html"
+      ],
+      "verify": "unit"
     }
   ]
 }

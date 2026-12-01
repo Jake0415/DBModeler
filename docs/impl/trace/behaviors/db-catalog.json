@@ -120,7 +120,7 @@
       "id": "BH-db-catalog-009",
       "where": "수집 탭",
       "trigger": "[추출 SQL 내려받기] 클릭",
-      "expected": "그 원천의 DBMS(Oracle · Tibero = ALL_* 뷰, PostgreSQL · MySQL = information_schema)와 스키마가 들어간 SQL 파일(neodb-catalog-<원천>-<dbms>.sql)을 내려받고 ‘DBA에게 전달해 실행하세요’ 안내. 출력 열 이름 = 형식 v1",
+      "expected": "그 원천의 DBMS(Oracle · Tibero = ALL_* 뷰 · 구체화 뷰 한 번만, PostgreSQL = pg_catalog · 파티션 자식 제외, MySQL = information_schema · 스키마 대소문자 무시)와 스키마가 들어간 SQL 파일(neodb-catalog-<원천>-<dbms>.sql, BOM 없음)을 내려받고 ‘DBA에게 전달해 실행하세요’ 안내. 출력 열 이름 = 형식 v1(+ R_SCHEMA_NAME), 시스템 스키마는 조건에서 뺌 (1회차)",
       "roles": "dbcat.collect(DA · Admin · 담당 모델러)",
       "refs": [
         "dbcat.collect",
@@ -135,7 +135,7 @@
       "id": "BH-db-catalog-010",
       "where": "수집 탭",
       "trigger": "dbcat.collect가 없는 계정(기관 담당자 · 감리 · 담당 밖 모델러)이 열기",
-      "expected": "[추출 SQL 내려받기] · [파일 고르기] · [예시 파일로 채우기]가 흐리게 + 이유 ‘DA · Admin · 이 시스템 담당 모델러만 할 수 있습니다’, 아래에 같은 안내 문구",
+      "expected": "[추출 SQL 내려받기] · [파일 고르기] · [예시 파일로 채우기]가 흐리게 + 이유 ‘Admin · 이 시스템 담당 DA · 담당 모델러만 할 수 있습니다’, 아래에 같은 안내 문구 (1회차)",
       "roles": "owner · auditor · 담당 밖",
       "refs": [
         "dbcat.collect",
@@ -150,7 +150,7 @@
       "id": "BH-db-catalog-011",
       "where": "수집 탭",
       "trigger": "원천이 수집 중지일 때",
-      "expected": "경고 띠 ‘이 원천은 수집 중지 상태입니다 — 원천 관리에서 다시 사용으로 바꾸세요’, [파일 고르기] · [예시 파일로 채우기] 흐리게(이유 같음)",
+      "expected": "경고 띠 ‘이 원천은 수집 중지 상태입니다 — 원천 관리에서 다시 사용으로 바꾸세요’, [추출 SQL 내려받기] · [파일 고르기] · [예시 파일로 채우기] 흐리게(이유 같음) (1회차)",
       "roles": "dbcat.collect",
       "refs": [
         "dbcat.collect"
@@ -164,7 +164,7 @@
       "id": "BH-db-catalog-012",
       "where": "수집 탭",
       "trigger": "[파일 고르기] → CSV 여러 개 고르기",
-      "expected": "UTF-8로 읽고 깨지면 CP949로 다시 읽어 미리보기를 그림(저장하지 않음). .xlsx · .zip은 ‘목업은 CSV만 읽습니다’ 안내(실제 제품은 받음)",
+      "expected": "바이트를 엄격한 UTF-8로 풀고, 안 되면 엄격한 CP949로 풀어 미리보기를 그림(저장하지 않음). 둘 다 안 되거나 읽기 오류면 그 파일을 ‘읽지 못했습니다 — 이유’로 막음. 합계 100MB를 넘으면 읽지 않고 막음. .xlsx · .zip은 ‘목업은 CSV만 읽습니다’ 안내(실제 제품은 받음) (1회차)",
       "roles": "dbcat.collect",
       "refs": [
         "dbcat.collect",
@@ -205,7 +205,7 @@
     {
       "id": "BH-db-catalog-015",
       "where": "수집 탭 · 미리보기",
-      "trigger": "막는 문제가 있을 때 — 종류를 알 수 없는 파일 · 필수 열 없음 · 같은 종류 둘 · 세 종류 중 빠짐 · 100MB 초과 · 컬럼 50만 행 초과 · 데이터 행 없음 · 모든 행이 원천 스키마 밖",
+      "trigger": "막는 문제가 있을 때 — 종류를 알 수 없는 파일 · 필수 열 없음 · 같은 종류 둘 · 세 종류 중 빠짐 · 100MB 초과 · 파일 데이터 행 50만 초과 · 테이블/컬럼 데이터 행 없음 · 모든 행이 원천 스키마 밖 · CSV 형식 오류(닫히지 않은 따옴표 · 닫는 따옴표 뒤 글자) · 첫 줄 열 이름 중복 · 칸 수가 다른 행 · 같은 키에 내용이 다른 행 · 빼고 나니 저장할 행 없음 · 고아를 빼고 나니 컬럼 0 (1회차)",
       "expected": "빨간 띠 ‘저장할 수 없습니다 — 막는 문제 n건’과 목록, [판으로 저장] 흐리게(이유 ‘막는 문제를 먼저 해결하세요’)",
       "roles": "dbcat.collect",
       "refs": [
@@ -219,8 +219,8 @@
     {
       "id": "BH-db-catalog-016",
       "where": "수집 탭 · 미리보기",
-      "trigger": "경고가 있을 때 — 스키마 밖 행 · 중복 행 · 목록에 없는 테이블의 컬럼/제약 · PK 없는 테이블 · 참조 테이블 없는 FK · 코멘트 없는 테이블 · 모르는 열",
-      "expected": "노란 띠 ‘경고 n종 — 저장할 수 있습니다’, 종류별 건수와 앞 5건. 스키마 밖 · 중복 · 목록에 없는 테이블 행은 빼고 저장",
+      "trigger": "경고가 있을 때 — 스키마 밖 행 · 똑같은 행 중복 · 목록에 없는 테이블의 컬럼/제약 · PK 없는 테이블 · 참조 테이블 없는 FK · 코멘트 없는 테이블 · 모르는 열 · 필수 값이 빈 행 · 모르는 제약 종류 행 · 제약이 하나도 없음 · 대소문자만 다른 이름 · 참조 테이블 이름이 빈 FK · 다른 스키마 참조 FK (1회차)",
+      "expected": "노란 띠 ‘경고 n종 — 저장할 수 있습니다’, 종류별 실제 건수와 앞 5건(행 경고는 ‘파일 행 번호’). 스키마 밖 · 중복 · 목록에 없는 테이블 · 필수 값 빈 · 모르는 제약 종류 행은 빼고 저장 (1회차)",
       "roles": "dbcat.collect",
       "refs": [],
       "states": [
@@ -401,8 +401,8 @@
     {
       "id": "BH-db-catalog-030",
       "where": "원천 관리 패널",
-      "trigger": "스키마를 비우거나 형식이 틀린 채 저장",
-      "expected": "폼 아래 오류 ‘대상 스키마를 하나 이상 입력하세요’ 또는 ‘스키마 이름은 영문으로 시작하고 영문 · 숫자 · _ $ #만 씁니다’, 저장 안 함",
+      "trigger": "스키마를 비우거나 DBMS 이름 규칙에 어긋나거나 시스템 스키마(SYS · pg_catalog …)를 넣고 저장 (1회차)",
+      "expected": "폼 아래 오류 ‘대상 스키마를 하나 이상 입력하세요’ · ‘스키마 이름 규칙(<DBMS>)에 맞지 않습니다 — …’ · ‘시스템 스키마는 수집 대상이 될 수 없습니다 — …’, 저장 안 함. Oracle · Tibero는 대문자로, PostgreSQL · MySQL은 입력한 대소문자 그대로 저장 (1회차)",
       "roles": "admin",
       "refs": [
         "dbcat.source"
@@ -449,6 +449,126 @@
       "refs": [],
       "states": [
         "db-catalog.html?system=RQMS"
+      ],
+      "verify": "e2e"
+    },
+    {
+      "id": "BH-db-catalog-034",
+      "where": "수집 › 미리보기",
+      "trigger": "같은 테이블 이름이 대소문자만 다르게 둘(Foo · foo) 들어온 파일",
+      "expected": "둘 다 따로 저장(이름은 원래 철자 그대로), 경고 ‘대소문자만 다른 이름(따로 저장 — 모델 비교에서는 구분되지 않을 수 있음)’ (1회차)",
+      "roles": "modeler · da · admin",
+      "refs": [
+        "dbcat.collect",
+        "R-05"
+      ],
+      "states": [
+        "db-catalog.html?system=RQMS&as=kim"
+      ],
+      "verify": "unit"
+    },
+    {
+      "id": "BH-db-catalog-035",
+      "where": "수집 › 미리보기",
+      "trigger": "테이블 파일에 모르는 열 COLUMN_NAME이 더 있음 / 컬럼 고유 열(COLUMN_ID 등)은 있는데 DATA_TYPE이 없는 파일",
+      "expected": "앞은 테이블 파일로 읽고 ‘모르는 열(무시)’ 경고, 뒤는 ‘컬럼 파일로 보이지만 필수 열이 없습니다 — DATA_TYPE’으로 막음(‘컬럼 파일이 없습니다’를 겹쳐 내지 않음) (1회차)",
+      "roles": "modeler · da · admin",
+      "refs": [
+        "dbcat.collect",
+        "R-06"
+      ],
+      "states": [
+        "db-catalog.html?system=RQMS&as=kim"
+      ],
+      "verify": "unit"
+    },
+    {
+      "id": "BH-db-catalog-036",
+      "where": "수집 › 미리보기",
+      "trigger": "미리보기가 열린 상태",
+      "expected": "주 버튼은 [판으로 저장] 하나, 3단계 카드의 버튼은 보조 [파일 다시 고르기]로 바뀜 (1회차)",
+      "roles": "modeler · da · admin",
+      "refs": [
+        "dbcat.collect",
+        "R-17"
+      ],
+      "states": [
+        "db-catalog.html?system=RQMS&as=kim"
+      ],
+      "verify": "e2e"
+    },
+    {
+      "id": "BH-db-catalog-037",
+      "where": "수집 › 미리보기",
+      "trigger": "미리보기를 만든 뒤 원천을 바꿈(원천 고르기 · 원천 관리에서 다른 원천 고치기 · 원천 저장) / 파일을 읽는 사이 원천이 바뀜",
+      "expected": "미리보기를 지움 / 읽은 결과를 버리고 ‘읽는 사이 원천이 바뀌어 읽은 파일을 버렸습니다’ 안내. 저장 함수도 원천 id · 스키마가 미리보기와 다르면 ‘미리보기를 만든 뒤 원천이나 대상 스키마가 바뀌었습니다 …’로 막음 (1회차)",
+      "roles": "modeler · da · admin",
+      "refs": [
+        "dbcat.collect",
+        "R-04"
+      ],
+      "states": [
+        "db-catalog.html?system=RQMS&as=kim"
+      ],
+      "verify": "e2e"
+    },
+    {
+      "id": "BH-db-catalog-038",
+      "where": "수집 › [판으로 저장]",
+      "trigger": "확인 창을 연 사이 권한이 회수되거나 원천이 수집 중지 · 시스템이 사용 중지됨",
+      "expected": "저장 함수가 다시 보고 막음 — 권한 ‘권한이 바뀌어 이 작업을 할 수 없습니다 …’ · 원천 ‘이 원천은 수집 중지 상태입니다 — 저장하지 않았습니다’ · 시스템 ‘사용 중지한 시스템입니다 …’ (1회차)",
+      "roles": "modeler · da · admin",
+      "refs": [
+        "dbcat.collect",
+        "R-13",
+        "R-14"
+      ],
+      "states": [
+        "db-catalog.html?system=RQMS&as=kim"
+      ],
+      "verify": "e2e"
+    },
+    {
+      "id": "BH-db-catalog-039",
+      "where": "화면 전체",
+      "trigger": "사용 중지 · 삭제(30일 보관)한 시스템 주소를 설정 권한이 있는 Admin이 열기",
+      "expected": "그 시스템이 그대로 열리지만 경고 띠 ‘사용 중지한 시스템입니다 — 수집 · 원천 변경을 할 수 없습니다’(삭제면 ‘삭제한 시스템(30일 보관)…’), [추출 SQL 내려받기] · [파일 고르기] · [예시 파일로 채우기] 흐리게(이유 같음), 원천 관리 패널의 입력 · [저장] · [새 원천]도 흐리게 + 같은 경고 띠(UV-01) (1회차)",
+      "roles": "admin",
+      "refs": [
+        "dbcat.collect",
+        "R-14"
+      ],
+      "states": [
+        "db-catalog.html?system=RQMS&as=lee"
+      ],
+      "verify": "e2e"
+    },
+    {
+      "id": "BH-db-catalog-040",
+      "where": "화면 전체",
+      "trigger": "사용 중지 · 삭제한 시스템 주소를 설정 권한이 없는 계정이 열기",
+      "expected": "공용 규칙대로 볼 수 있는 다른 시스템을 열고 ‘요청한 시스템 … — 지금은 …을(를) 엽니다’ 안내(주소의 system도 바뀜). 바뀐 시스템에서도 쓰기(추출 SQL · 파일 고르기 · 판 저장)를 흐리게 + 이유 ‘요청한 시스템 … — 지금 보는 것은 …입니다’(WR5-03 규칙, UV-02) (1회차)",
+      "roles": "modeler · da · owner",
+      "refs": [
+        "dbcat.view",
+        "R-14"
+      ],
+      "states": [
+        "db-catalog.html?system=RQMS&as=kim"
+      ],
+      "verify": "e2e"
+    },
+    {
+      "id": "BH-db-catalog-041",
+      "where": "머리",
+      "trigger": "화면 열기 · [화면 안내] 누르기",
+      "expected": "머리 오른쪽에 [화면 안내] 버튼, 펼치면 하는 일 · 순서 · 언제 · 참고. 수집 권한이 없으면 ‘보기만 — 수집은 Admin · 그 시스템 담당 DA · 담당 모델러’ (1회차)",
+      "roles": "전체",
+      "refs": [
+        "R-16"
+      ],
+      "states": [
+        "db-catalog.html?system=RQMS&as=kim"
       ],
       "verify": "e2e"
     }
