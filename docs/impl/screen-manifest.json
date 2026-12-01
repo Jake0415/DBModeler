@@ -250,7 +250,7 @@
   {
    "file": "db-catalog.html",
    "ids": "SC-50",
-   "name": "DB 카탈로그(파일 수집 · 수집 이력 · 테이블/컬럼)",
+   "name": "DB 카탈로그(파일 수집 · 수집 이력 · 테이블/컬럼 · 모델 비교 · 표준 준수)",
    "menu": "시스템",
    "states": [
     {
@@ -276,6 +276,18 @@
     {
      "label": "판 없음(통합ERP)",
      "url": "db-catalog.html?system=ERP"
+    },
+    {
+     "label": "모델 비교(확정본)",
+     "url": "db-catalog.html?system=RQMS&tab=match"
+    },
+    {
+     "label": "모델 비교(작업본 · 다름만)",
+     "url": "db-catalog.html?system=RQMS&tab=match&basis=work&mf=diff"
+    },
+    {
+     "label": "표준 준수",
+     "url": "db-catalog.html?system=RQMS&tab=conform"
     }
    ]
   },

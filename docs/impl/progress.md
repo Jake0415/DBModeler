@@ -8,8 +8,9 @@
 | 결정 | 작업 | 결정 종류 | W1 경로 막음 | 상태 | 응답 |
 |---|---|---|---|---|---|
 | [고객 피드백 FB-1 ~ FB-12](../ux/review/customer-feedback-1201/01-plan.md) | 고객 피드백(2026-12-01) 17항목 분석 · 수정 플랜 — 모델 이동 취소 · 작성/승인 상태 · 사전 사용/삭제 규칙 · 차수 · 결재 읽음 · 현업 역할 · DB 카탈로그 · 연계 등 | 목업 동작 변경 · 권한표 변경(FB-7) · 사용자 결정 변경(FB-8) · 범위 | 아니오 | 확인 필요 | 2026-12-01 FB-1 · FB-7(업무 담당자 할당 + 다른 업무 영역 수정 — 세부 FB-7a 남음) · FB-8(카탈로그 수집 넣음 → [02-db-catalog-plan](../ux/review/customer-feedback-1201/02-db-catalog-plan.md), 결정 CAT-1 ~ CAT-8 중 CAT-2 접속 수집 허용 · CAT-4 파일 수집 = DA · Admin · 담당 모델러 · CAT-8 권장안 · `dbcat.*` 권한 승인 2026-12-01, CAT-1 · 3 · 5 · 6 · 7은 C1 계약 때) · FB-12(막는 검사 없음) 확인됨. 나머지 FB-2 ~ 6 · 9 ~ 11 (대기). **C1 목업 1차 구현**(2026-12-01): 계약 [03-c1-contract](../ux/review/customer-feedback-1201/03-c1-contract.md) · db-catalog.html(SC-50) · assets/dbcat.js · 권한 dbcat.view/collect/source(PERMS · rbac:matrix 갱신 — 승인됨) · 동작 BH-db-catalog-001 ~ 033 · 추적 RV-R05 → P5. **1차 검토**(Codex · Claude · UX) → 결정 CAT-9 · CAT-10 · 계약 §4 = 권장안(2026-12-01) → **수정 2회차까지**(R-01 ~ R-17, 검증 V1 · UV 반영 — [04-review1-summary](../ux/review/customer-feedback-1201/04-review1-summary.md) §5), 넘긴 것 F-036 ~ F-042. **C2 목업 1차**(2026-12-01): 계약 [05-c2-contract](../ux/review/customer-feedback-1201/05-c2-contract.md) — 모델 비교 · 일치율 · 제외 규칙 · ALTER 초안 · DB 기준 표준 준수(탭 ④ · ⑤) · 시스템 홈 · ddl.html 비교 패널 · outputs 산출물 2종, 권한표 변경 없음, CAT-11 ~ 15 권장안 적용, 동작 BH-db-catalog-042 ~ 055 · ddl-028 ~ 031 갱신 |
+| [01-task-list §6 Q-3](01-task-list.md) | 고객 피드백 미결(FB-2 ~ 6 · FB-9 ~ 11 · FB-7a) · **FB-7 업무 담당자 권한표 변경 승인**(PERMS · 시험 계정 tbiz 미반영) | 사람 결정 · 권한표 변경 | 아니오(걸린 작업만 보류) — P2 시작 전 권장 | 대기 | |
 | [01-task-list §6 Q-1](01-task-list.md) | DDL 가져오기(SC-36) W1/W2 | 문서 충돌 — 우선순위 20 §2.0(W1) ↔ 백엔드 설계 §13.9(W2). 지금은 P5(W2) | 아니오(엑셀 정의서 경로로 W1 완주 가능) | 확인됨 | 확인 — W2(P5) 유지 (사용자 2026-11-25) |
-| [01-task-list §6 Q-2](01-task-list.md) | W3 요구 3개(PH-R06 · RV-R04 · RV-R05) | 계획 밖 — 추적표에서 제외(사유 기록) | 아니오 | 확인됨 | 제외 확정 — 이번 계획에서 만들지 않음 (사용자 2026-11-25) |
+| [01-task-list §6 Q-2](01-task-list.md) | W3 요구 3개(PH-R06 · RV-R04 · RV-R05) — **2026-12-01 변경: RV-R05는 DB 카탈로그로 범위에 넣음(C1 ~ C3 = P5, C4 = W3 이후)** | 계획 밖 — PH-R06 · RV-R04는 추적표에서 제외(사유 기록), RV-R05는 P5 배정 | 아니오 | 확인됨 | 제외 확정(사용자 2026-11-25) → **RV-R05만 범위에 다시 넣음**(사용자 2026-12-01, FB-8 · CAT-8) |
 | [처음 표준화 흐름 Q-F1 ~ Q-F5](../ux/review/model-requests/02-flow-plan.md) | SC-34 ↔ SC-35 역할 · 진행 띠 · 모델 검증 일괄 처리 · 시스템 전체 테이블명 유일(F-013) · 범위 A+B | 목업 동작 변경 | 아니오 | 확인됨 | 확인 — 5개 모두 권장안대로 (사용자 2026-11-26) |
 | 권한표 이름 변경 | dict.request 이름 ‘사전 신청 · 엑셀 가져오기 · 후보 등록’ → ‘사전 신청 · 사전 엑셀 일괄 · 후보 등록’(역할 · 범위 변경 없음) | 권한표 변경 | 아니오 | 확인됨 | 확인 — 바꿔줘 (사용자 2026-11-26), rbac:matrix 실행 |
 | [D-002](decisions/D-002-work-cycle-mockup.md) | 반복 작업 흐름 목업 — 수정 5회 뒤 남은 탭 경합 2 · 좁은 조합 3(F-033 · F-034) | 목업 동작 보류 · 구현에서 처리 | 아니오 | 확인됨 | 확인 — 권장안대로, 5건은 구현 · E2E에서 처리 (사용자 2026-12-01) |
@@ -23,7 +24,7 @@
 | [고객 모델 요청 M-1 ~ M-9](../ux/review/model-requests/01-summary.md) | 중복 속성 해소 · 엑셀 최소 검증 · ‘추가만’ · PK 삭제 · 모델 검증 · 승인본 DDL · 표기 · 우선순위(LG-R07 · LG-R05 → W1) | 목업 동작 변경 + 26 §6-1 · 6-2 결정 변경 + 우선순위 변경 | 아니오 | 확인됨 | 확인 — 9개 모두 권장안대로, 목업 반영 지시 (사용자 2026-11-25) |
 
 ## 현재 단계
-- 단계: **P0 준비**
+- 단계: **P0 준비** — 일괄 구축 문서 갱신(2026-12-01): 설정 점검 [runbook §2-1](02-orca-runbook.md) · 일괄 구축 순서 runbook §9 · 시험 계획 [03-test-plan.md](03-test-plan.md) · 킥오프 ‘단계 사이’
 - 실행 중: —
 - 사용량: —
 
@@ -85,7 +86,7 @@
 - [x] worktree 준비 스크립트(DB 이름 · API 포트) — `scripts/worktree-env.ps1`, Codex Sol 리뷰 4회(수정 3회 + 후속 2건 반영, 기각 1건: `-Drop` 뒤 기록 저장 실패 시 기록 잔존 — 다음 실행이 DB를 다시 만들 뿐 해가 없음)
 - [x] 시험 계정 시드 · DB 초기화 — `npm run db:seed:test` · `scripts/worktree-env.ps1 -Reset -Seed -TestAccounts`, 13개 계정(계획 §9.1). API 로그인 확인: 정상 4 · 임시 비밀번호 변경 요구(tdatmp) · 기한 만료(texp) · 사용 중지(tstop) 401 + 이유. Codex Sol 리뷰 3회(R-01~07: 수정 2회, 후속 F-001 · F-002, 기각 1건 — 빈 `?`/`#` 주소는 접속지가 같아 해 없음)
 - [ ] 역할별 로그인 상태 저장 틀(Playwright storageState) — web · E2E 틀이 생기는 P1로 이동. 시나리오별 빠른 초기화(시드가 끝난 DB를 TEMPLATE으로 복제)도 P1 E2E 틀에서
-- [x] PERMS → 권한 검사 표 생성기 — `packages/rules/src/matrix.ts`(권한 판정 637칸 + 결재 행위 6사례), 기준 파일 [rbac-matrix.md](rbac-matrix.md) · `e2e/rbac/perm-matrix.json`, 갱신 `npm run rbac:matrix`(사람 승인 뒤). 시험 계정 정의를 `@neodb/domain` TEST_ACCOUNTS로 옮겨 시드와 같이 씀. 문서 기대값 테스트 22개. Codex Sol 리뷰 3회(RBAC-01~07: 수정 2회, 보류 → 후속 F-003 감리 감사 로그 범위)
+- [x] PERMS → 권한 검사 표 생성기 — `packages/rules/src/matrix.ts`(권한 판정 637칸 + 결재 행위 6사례 — **2026-12-01 기준 728칸 · 결재 행위 6종 × 13계정 = 78행**, dbcat 권한 추가 뒤), 기준 파일 [rbac-matrix.md](rbac-matrix.md) · `e2e/rbac/perm-matrix.json`, 갱신 `npm run rbac:matrix`(사람 승인 뒤). 시험 계정 정의를 `@neodb/domain` TEST_ACCOUNTS로 옮겨 시드와 같이 씀. 문서 기대값 테스트 22개. Codex Sol 리뷰 3회(RBAC-01~07: 수정 2회, 보류 → 후속 F-003 감리 감사 로그 범위)
 - [x] 작업 목록(기능 → 목업 → API → 테스트 대응표) — [01-task-list.md](01-task-list.md) v1.1: 화면 26개 대응표 · 다중 계정 시나리오 17개 · P1 작업 15개 · P2 묶음 7개(작업 35개, 의존 열) · P3 ~ P6 묶음. Codex Sol 리뷰 2회(REV-01 ~ 15 반영, Q-1 사람 확인)
 - [x] 목업 기준 스크린샷 — `node scripts/mockup-baseline.mjs --shots`: 화면 목록 [screen-manifest.json](screen-manifest.json)(26개 · 상태 70개) + 상태별 · 목업 사용자 5명별 1920×1080, `e2e/baseline/mockups/`(저장소 제외, 목업에서 다시 만듦). 후속 F-004
 - [x] Orca 브라우저 탭 쿠키 공유 여부, `--effort max` 전달 여부 확인 — 위 두 항목

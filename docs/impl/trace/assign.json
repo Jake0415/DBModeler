@@ -1428,6 +1428,86 @@
                                             "P4:위임 · 조회 범위 · 감리"
                                         ]
                           },
+                 "S-23":  {
+                              "phase":  "P3",
+                              "tasks":  [
+                                            "P3:사전 엑셀 일괄"
+                                        ]
+                          },
+                 "S-24":  {
+                              "phase":  "P3",
+                              "tasks":  [
+                                            "P3:후보 큐 · 공표"
+                                        ]
+                          },
+                 "S-21":  {
+                              "phase":  "P5",
+                              "tasks":  [
+                                            "P5:DB 카탈로그"
+                                        ]
+                          },
+                 "S-22":  {
+                              "phase":  "P5",
+                              "tasks":  [
+                                            "P5:DB 카탈로그"
+                                        ]
+                          },
+                 "BH-system-074":  {
+                              "phase":  "P5",
+                              "tasks":  [
+                                            "P5:DB 카탈로그"
+                                        ],
+                              "note":  "DB 카탈로그 버튼 — 카탈로그(P5)에 걸림"
+                          },
+                 "BH-system-075":  {
+                              "phase":  "P5",
+                              "tasks":  [
+                                            "P5:DB 카탈로그"
+                                        ],
+                              "note":  "시스템 홈 DB 카탈로그 칸 — C2(P5)"
+                          },
+                 "BH-outputs-033":  {
+                              "phase":  "P5",
+                              "tasks":  [
+                                            "P5:DB 카탈로그"
+                                        ],
+                              "note":  "카탈로그 산출물 카드 — C2(P5)"
+                          },
+                 "BH-settings-154":  {
+                              "phase":  "P5",
+                              "tasks":  [
+                                            "P5:DB 카탈로그"
+                                        ],
+                              "note":  "카탈로그 원천이 남은 코드 예약 해제 막음 — CAT-9(P5)"
+                          },
+                 "BH-ddl-028":  {
+                              "phase":  "P5",
+                              "tasks":  [
+                                            "P5:DB 카탈로그"
+                                        ],
+                              "note":  "DBMS 비교 패널 — 카탈로그 판 기준(P5)"
+                          },
+                 "BH-ddl-029":  {
+                              "phase":  "P5",
+                              "tasks":  [
+                                            "P5:DB 카탈로그"
+                                        ],
+                              "note":  "DBMS 비교 패널 결과 — C2(P5)"
+                          },
+                 "BH-ddl-030":  {
+                              "phase":  "P5",
+                              "tasks":  [
+                                            "P5:DB 카탈로그"
+                                        ],
+                              "note":  "DBMS 비교 패널 버튼 — C2(P5)"
+                          },
+                 "BH-ddl-031":  {
+                              "phase":  "P5",
+                              "tasks":  [
+                                            "P5:DB 카탈로그"
+                                        ],
+                              "note":  "DBMS 비교 패널 링크 — C2(P5)"
+                          },
                  "BH-model-136":  {
                                       "phase":  "P5",
                                       "tasks":  [

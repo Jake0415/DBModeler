@@ -16,18 +16,20 @@
 | 회차 | 처음 구현 + **수정 최대 5회**, **막는 실패만** 회차로 셈, 수정 3회 뒤 원인 점검 |
 | 5회 뒤 | 조정자 자체 결정(채택 · 기각 · 범위 축소 · 보류) → 결정 기록 `docs/impl/decisions/` |
 | 동시 실행 | 전체 3~4개, Fable · Astra 동시 2개, 사용량 80%에서 새 배정 중지 |
+| 시험 | [03-test-plan.md](03-test-plan.md) — 시험 층 T1 ~ T13 · 관문 G1 ~ G7 · 단계별 범위. **실행하지 않은 · 건너뛴 시험은 통과가 아니다** |
 
 ## 1. 시작 전 확인 (P0)
 
 | # | 항목 | 할 일 |
 |---|---|---|
-| 1 | Orca 에이전트 권한 | Orca는 기본으로 Claude `--dangerously-skip-permissions`, Codex `--dangerously-bypass-approvals-and-sandbox`를 붙여 실행한다. Settings → Agents → Agent Permissions를 확인하고, **리뷰어 · 권한 감사관은 읽기 전용 샌드박스**로 띄운다(§3 실행 예). |
+| 1 | Orca 에이전트 권한 | Orca는 기본으로 Claude `--dangerously-skip-permissions`, Codex `--dangerously-bypass-approvals-and-sandbox`를 붙여 실행한다. Settings → Agents → Agent Permissions를 확인하고, **리뷰어는 읽기 전용 샌드박스**로 띄운다(§3 실행 예 · coordinator §4). 권한 감사관 · QA는 `e2e/` 시험 코드를 쓰고 커밋하므로 쓰기 가능 Codex로 띄우되, 쓰기 범위(`e2e/rbac/` · `e2e/` · 기준 파일 `perm-matrix.json` 금지)는 역할 지시서대로(2026-12-01 정정). |
 | 2 | Orca 오케스트레이션 | 실험 기능 — Settings → Experimental에서 Orchestration · CLI를 켜고 `orca status --json`으로 확인. Windows는 `orca serve` · supervisor 미지원 → 조정자가 멈추면 사람이 다시 띄우고 `progress.md`로 이어 간다. 스킬: `orca skills install --skill orca-cli --skill orchestration`. |
 | 3 | Heartbeat | Settings → Agent Orchestration → 15분(기본 5분 — 토큰 절약). |
 | 4 | Codex CLI | `gpt-6.2-sol` · `gpt-6.2-astra`는 **Codex CLI 0.171.0 이상**. 업데이트(`npm i -g @openai/codex`) 뒤 Windows 샌드박스 셔임(`-c windows.sandbox=unelevated`)을 다시 적용한다. DBModeler를 Codex 신뢰 프로젝트로 등록해야 `.codex/config.toml`이 읽힌다. |
 | 5 | 미커밋 정리 | worktree는 커밋된 상태에서 시작한다. 목업 · 검토 문서 변경을 먼저 커밋한다. |
 | 6 | DB · 포트 분리 | `scripts/worktree-env.ps1`(작업 worktree에서 실행): DB `neodb_<작업>_<해시 12자리>` · `API_PORT` 4400~4899 · `WEB_PORT` = API+1000을 배정하고 `.env`를 맞춘 뒤 마이그레이션(`-Seed` · `-Reset` · `-Drop` · `-Adopt`). 배정 기록은 `.git/neodb-worktrees.json`, 동시 실행은 파일 잠금. 기본 체크아웃에서는 실행되지 않는다. 개발 DB 컨테이너는 main 체크아웃에서만 `npm run db:up`. 마이그레이션 파일은 계약 담당만 만든다. |
 | 7 | 모델 확인 | §3.3 절차를 통과해야 첫 작업을 배정한다. |
+| 8 | 설정 점검 | 일괄 구축을 시작하기 전 · CLI를 올린 뒤 [02-orca-runbook.md](02-orca-runbook.md) §2-1 점검표 13항목(2026-12-01 추가). |
 
 ## 2. 에이전트 구성
 
@@ -102,7 +104,7 @@ orca orchestration check --wait --types worker_done,escalation,question --timeou
  → ④ 리뷰(Codex) ‖ UX 화면 비교(화면 작업만)
  → ⑤ 조정자 판정 — 지적마다 채택 · 후속 · 기각 + 이유
  → ⑥ 막는 실패가 있으면 수정(회차 +1) → ④로, 최대 5회(§5)
- → ⑦ E2E: QA ‖ 역할 시나리오 QA ‖ 권한 감사관
+ → ⑦ E2E: QA → 역할 시나리오 QA → 권한 감사관(통합 worktree에서 차례로 — 시험 계획 G3)
  → ⑧ 조정자 병합(main) + progress.md 갱신
 ```
 - **권한 영향**: 작업 정의에 관련 권한 id(`model.submit` · `appr.da` …)와 역할별 기대(허용 · 숨김 · 흐리게+이유 · 403)를 적는다. BE는 가드 + 서비스 재검사, FE는 숨김 · 흐리게 · 이유.
@@ -233,7 +235,7 @@ orca orchestration check --wait --types worker_done,escalation,question --timeou
 | 단계 | 범위 | 병렬 | 끝나는 기준 |
 |---|---|---|---|
 | **P0 준비** | §1 확인 전부, worktree 준비 스크립트(DB · 포트), 시험 계정 시드 · 역할별 로그인 저장 틀 · DB 초기화, PERMS → 검사 표 생성기, 작업 목록(기능 → 목업 → API → 테스트 대응표), 목업 기준 스크린샷 | 1 | 첫 작업을 에이전트가 문서만 보고 시작할 수 있다 |
-| **P1 기반** (설계 B0) | iam 완성(세션 · 역할 · 회수 전파), RBAC 가드, 감사, OpenAPI → `api-client`, **web 셸**(목업 레이아웃 · 디자인 토큰 · 내비게이션 · 권한별 메뉴), E2E 틀, CI, collab 고정 · 제출 스파이크 | 2 | 역할별 로그인 → 메뉴 · 403이 목업과 같다(시험 계정 9개) |
+| **P1 기반** (설계 B0) | iam 완성(세션 · 역할 · 회수 전파), RBAC 가드, 감사, OpenAPI → `api-client`, **web 셸**(목업 레이아웃 · 디자인 토큰 · 내비게이션 · 권한별 메뉴), E2E 틀, CI, collab 고정 · 제출 스파이크 | 2 | 계정별 로그인 기대(시험 계획 §4 — 13개: 10개 메뉴 · tdatmp 비밀번호 변경 · texp · tstop 로그인 거부) · 메뉴 · 403이 목업과 같다 |
 | **P2 W1 수직 완주** (B1) | S0→S6 순서로 묶음 7개: ① 공통표준 적재 + 사전 검색 · 상세 ② 사전 신청 → DA → 최종 → 반영 → 변경 내역 ③ 엑셀 정의서 가져오기 ④ 모델 공동 편집 ⑤ 표준 맞추기 ⑥ 확정 신청 · 승인 · 스냅샷 · 잠금 ⑦ DDL · 정의서 · 준수율 + 게이트 B | 묶음마다 3~4 | 한 데이터로 S0~S6 끝까지, 묶음마다 다중 계정 시나리오 1개 이상 |
 | **P3 W1 마무리** (B2) | 사전 엑셀 일괄(10만 행) · 후보 큐 · 공표 · 공식 ERD · 데이터 타입 · 검수 기준 · 나머지 산출물 | 3~4 | 목업 W1 화면 전체 |
 | **P4 관리** (B3) | 사업 · 두 사람 확인 · 위임 · 조회 범위 · 감리 · SSO · 메일 · 기한 만료 · 권한 회수 시 세션 종료 | 2~3 | 29 RBAC 시나리오 전체 |
@@ -252,7 +254,7 @@ ID: T-<단계>-<번호>   제목:
 범위(쓰기 허용 경로):
 의존 작업:
 권한 영향: 권한 id · 역할별 기대(허용 · 숨김 · 흐리게+이유 · 403)
-완료 기준: 테스트 · 화면 · 시나리오
+완료 기준: 테스트 · 화면 · 시나리오 — 시험 계획 03-test-plan §2 관문(G1 · G2 · G3)의 명령
 금지: 범위 밖 파일 · 공용 패키지(계약 담당 제외) · 목업(UX 제외)
 ```
 
@@ -272,6 +274,7 @@ ID: T-<단계>-<번호>   제목:
 - 보류 브랜치는 지우지 않는다(결정 기록에 브랜치 이름).
 
 ## 15. 요구사항 추적 · 완전성 (빠지면 실패)
+- 시험 층 · 관문 · 단계별 범위 · 실패 처리 · 보고 숫자는 [03-test-plan.md](03-test-plan.md)(2026-12-01). 아래는 추적표 규칙.
 - **추적표**: `docs/impl/trace/requirements.json`(자동 생성 `npm run trace:extract`) — 출처 문서의 기능 행 전부: 우선순위 요구(REQ) · 화면/패널(UI) · 메타 규칙(META) · RBAC 2차(RBAC) · 백엔드 §13(ARCH) · 다중 계정 시나리오(SCN) · 목업 상태(MS) · **화면 동작(BH, `trace/behaviors/*.json`)**. 배정(단계 · 작업)은 `trace/assign.json`(사람 · 조정자), 동작 목록 규칙은 `trace/behaviors/_schema.md`.
 - **출처**(추가): RBAC 최종 합의표 `docs/ux/review/resolution-rbac-r2.md`, 우선순위 §2.2 공통 UI 규칙(ID 없음 → `UIR-01~09`).
 - **연결**: **테스트 제목(`it`/`test`의 첫 인자) 자체**에 행 ID를 `[ID]`로 넣는다(예: `test('[ST-R08][BH-model-041] 준수율 …')`). describe 제목 · 주석의 ID는 세지 않는다. 작업 지시서의 ‘추적 ID’에 그 작업이 덮어야 할 행을 적는다.

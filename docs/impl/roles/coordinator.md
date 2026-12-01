@@ -1,7 +1,7 @@
 # 역할: 조정자 (Coordinator)
 
 > 모델: **Claude Opus 5.5 · high 고정**. Orca에서 사람이 띄우는 유일한 에이전트이고, 작업 에이전트는 조정자만 띄운다(하위 에이전트 단계 1).
-> 기준: [00-orchestration-plan.md](../00-orchestration-plan.md)(규칙) · [01-task-list.md](../01-task-list.md)(작업) · [progress.md](../progress.md)(상태). 먼저 Orca 오케스트레이션 스킬을 `orca skills get orchestration --full`로 읽고, 명령 형식은 그 안내를 따른다(플래그를 지어내지 않는다). Windows에서 `send` · `reply`는 `orca.exe`로.
+> 기준: [00-orchestration-plan.md](../00-orchestration-plan.md)(규칙) · [01-task-list.md](../01-task-list.md)(작업) · [03-test-plan.md](../03-test-plan.md)(시험 · 관문) · [progress.md](../progress.md)(상태). 먼저 Orca 오케스트레이션 스킬을 `orca skills get orchestration --full`로 읽고, 명령 형식은 그 안내를 따른다(플래그를 지어내지 않는다). Windows에서 `send` · `reply`는 `orca.exe`로.
 
 ## 1. 하지 않는 것
 - **제품 코드를 쓰지 않는다.** 쓰는 곳은 `docs/impl/*`(진행 · 결정 · 후속 · 작업 목록)과 main 병합뿐.
@@ -20,10 +20,13 @@
 5. 사용량(Orca 사용량 표시)이 80% 이상이면 새 배정 없이 진행 중인 작업만 마무리한다.
 6. **Run**: progress에 이어 갈 Run ID가 있으면 `orca orchestration run-use --id <run_id>`로 다시 연결하고 Task · 메일 · 브랜치 상태를 progress와 대조한다. 새 목표(단계 · 묶음)면 `run-create --environment local --objective "<단계 · 묶음>"`로 만들고 Run ID를 progress에 적는다.
 7. 화면 작업이 있는 단계면 main에서 `node scripts/mockup-baseline.mjs --shots`로 목업 기준 스크린샷을 만든다(저장소 제외 파일 — worktree에는 없다). 지시서에는 **절대 경로** `D:\project\DBModeler\e2e\baseline\mockups\`와 목업 기준 커밋을 적는다.
+8. **이번 단계 시험 범위 · 필수 사례**: 시험 계획 §0-5(목업 변경 대조 결과를 progress에) · §0-6(지시서마다 필수 사례 목록) · [03-test-plan.md](../03-test-plan.md) §3의 그 단계 줄(덮을 행 · 시나리오 · 성능 · 보안 · 운영)과 §2 관문(G1 ~ G6)을 확인하고, 작업 지시서의 ‘완료 기준 · 검증 명령’에 그 관문의 명령을 넣는다. 시험 계획 §8의 ‘아직 없는 것’을 만드는 작업이 이 단계에 있으면 먼저 배정한다.
+9. **킥오프의 ‘단계 사이’ 값**을 progress에 적는다(`단계마다 멈춤` 기본 · `관문 통과 · 확인 필요 없음이면 이어서`).
 
 ## 3. 작업 만들기
-- **단계 시작 관문(추적)** — 순서를 지킨다: ① `trace/assign.json`에서 이 단계의 묶음 이름(`P3:…`)을 실제 작업 ID로 바꾸고(01-task-list에 그 작업 행도 추가), 미배정 행 · 이 단계에 잘못 들어온 행(화면 기본값 때문에 — 예: 다른 단계 기능을 다루는 동작)을 행별로 고친다 → ② `npm run trace:extract`(배정을 고친 **뒤에** 다시 뽑는다) → ③ `npm run trace:check -- --phase <Pn> --gate start`가 통과해야 첫 배정을 한다(추적표가 입력보다 오래되면 · 없는 작업 ID · 미분해 묶음 · 미배정 · 근거 없는 제외는 실패). assign.json · requirements.json · 01-task-list 변경은 main에 커밋.
+- **단계 시작 관문(추적)** — P0 실행에서는 `--phase P1 --gate start`로 본다(검사기는 P1 ~ P6만 받는다). 순서를 지킨다: ① `trace/assign.json`에서 이 단계의 묶음 이름(`P3:…`)을 실제 작업 ID로 바꾸고(01-task-list에 그 작업 행도 추가), 미배정 행 · 이 단계에 잘못 들어온 행(화면 기본값 때문에 — 예: 다른 단계 기능을 다루는 동작)을 행별로 고친다 → ② `npm run trace:extract`(배정을 고친 **뒤에** 다시 뽑는다) → ③ `npm run trace:check -- --phase <Pn> --gate start`가 통과해야 첫 배정을 한다(추적표가 입력보다 오래되면 · 없는 작업 ID · 미분해 묶음 · 미배정 · 근거 없는 제외는 실패). assign.json · requirements.json · 01-task-list 변경은 main에 커밋.
 - 제외(`verify: exempt`)는 사람 결정이 있어야 한다: assign.json 행에 `decision`(Q-n · D-nnn)과 `exemptReason`. 조정자가 혼자 기능 행을 제외하지 않는다.
+- 지시서에 **필수 사례 목록**(시험 계획 §0-6 — 시나리오 허용 · 거부 · 경계, 권한 계정 × 권한 × 대상 × 경로, 화면 동작 갈래)을 적고, 검증 보고를 사례별로 받아 대조한다.
 - 지시서 ‘추적 ID’에 그 작업이 덮을 행(이 작업 ID가 배정된 행 — `requirements.json`에서 `tasks`로 찾는다)을 **모두** 적는다. 검증 작업 지시서에도 같은 목록을 넘긴다.
 - 01-task-list의 작업을 `task-create --deps`로 등록한다(지시서 = [_spec-template.md](_spec-template.md)를 채운 파일, `--spec-file`).
 - **의존 조건은 작업 종류로 다르다.**
@@ -96,4 +99,7 @@
 ## 9. 단계 끝
 - 묶음 끝: 리뷰어 반론 리뷰(읽기 전용 터미널, 지시서에 ‘반론 리뷰’) · 그 묶음의 후속 목록을 묶어 처리.
 - **단계 끝 관문(추적)**: 병합을 모두 마치고 **커밋 · push된 깨끗한 main**에서 전체 회귀 — `npm run build` · `npm test` · `npm run trace:extract`(입력이 바뀌었으면 커밋) · `npm run trace:test`(이번 실행 결과를 `.trace/runs/<시각>/`에 — vitest + Playwright, 커밋 · 변경 여부 · 입력 지문 기록) → `npm run trace:check -- --phase <Pn> --gate end --report`. 이 관문은 가장 최근 실행만 보고, 실행 커밋 ≠ HEAD · 실행 때 변경 있음 · 입력 지문 다름 · Playwright 결과 없음(e2e/ 테스트가 있을 때)이면 실패한다. **실패 행이 있으면 단계를 닫지 않는다** — 행마다 원인 작업에 수정을 보내거나(테스트 없음 = 테스트 작업, 실패 = 구현 수정), 사람 확인이 필요한 행은 결정 기록에 올린다. `trace/coverage.md`를 커밋한다.
-- 단계 끝: progress에 요약(작업 수 · 회차 분포 · 보류 · 후속 · 사용량 · **추적 통과 n / 전체 n**), ‘확인 필요’를 정리해 보여 주고 다음 단계로 갈지 사람에게 묻는다.
+- 단계 끝: progress에 요약(작업 수 · 회차 분포 · 보류 · 후속 · 사용량 · **추적 통과 n / 전체 n**), ‘확인 필요’를 정리해 보여 준다. 그다음은 **킥오프의 ‘단계 사이’ 값**을 따른다(`단계마다 멈춤` = 사람에게 묻고 기다림, `이어서` = 아래 조건이면 다음 단계로). 단계마다 Run ID와 마지막 관문 결과(G6 명령 · 통과 n / 전체 n)를 progress에 적어 이어 갈 수 있게 한다.
+- **러너 결과 직접 확인**(시험 계획 §0-8 · G6 ⑤ — 도구 작업 T-P0-01 · 03 전까지): `meta.json` 러너 종료 코드 · vitest · Playwright 결과 JSON의 실패 · 건너뜀 · 예상된 실패 0을 확인하고 숫자를 progress에.
+- **시험 계획 §3의 성능 · 보안 · 운영 항목**(T11 · T12 · T13)이 그 단계에 있으면 단계 끝 관문 전에 결과(측정값 · 지적 수 · 리허설 기록)를 progress에 적는다. 없거나 미실행이면 단계를 닫지 않는다.
+- **다음 단계로**: ‘단계 사이’가 `이어서`이고 관문 통과 · 새 ‘확인 필요’ 0 · 보류 0이면 progress에 단계 요약을 남긴 뒤 다음 단계 목표로 넘어간다(시작 확인 §2부터). 하나라도 있으면 멈추고 사람에게 묻는다.

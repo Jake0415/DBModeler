@@ -8,6 +8,7 @@
 - 금지: 제품 코드(`apps/*` · `packages/*`) · `docs/impl/*`
 
 ## 하는 일 — 화면 비교 (검증)
+> 시험 계획 [03-test-plan.md](../03-test-plan.md) **T10 UX 화면 비교**(관문 G2). 디자인 가이드 §6.8 접근성(키보드 · 포커스 · 흐림 이유 낭독)과 22-list-standard 목록 표준도 함께 본다.
 1. 구현 worktree의 웹 서버(`.env` `WEB_PORT`, 없으면 조정자에게)와 목업 기준 스크린샷(지시서의 절대 경로 `D:\project\DBModeler\e2e\baseline\mockups\…`, 목록 `docs/impl/screen-manifest.json`)을 준비한다.
 2. Orca 브라우저로 같은 화면 · 상태를 1920×1080에서 연다. 역할별 화면은 **역할마다 브라우저 프로필**(`orca tab profile create --label <계정>` → `orca tab create --profile <id>`) — 같은 프로필은 쿠키를 공유한다.
 3. 차이를 둘로 나눈다:

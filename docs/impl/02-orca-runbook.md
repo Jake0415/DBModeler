@@ -1,6 +1,7 @@
 # Orca 실행 안내 (Runbook)
 
-> 2026-11-25 · 규칙: [00-orchestration-plan.md](00-orchestration-plan.md) · 작업: [01-task-list.md](01-task-list.md) · 진행: [progress.md](progress.md)
+> 2026-11-25 · 2026-12-01 일괄 구축용 갱신(§2-1 설정 점검 · §9 일괄 구축 시나리오 · 시험 [03-test-plan.md](03-test-plan.md))
+> 규칙: [00-orchestration-plan.md](00-orchestration-plan.md) · 작업: [01-task-list.md](01-task-list.md) · 시험: [03-test-plan.md](03-test-plan.md) · 진행: [progress.md](progress.md)
 
 ## 1. 구조
 - Orca에는 역할별 에이전트를 미리 등록하는 기능이 없다. 등록된 것은 **에이전트 종류**(Claude · Codex)뿐이고, **역할은 작업 지시서(spec)**로 정한다.
@@ -30,6 +31,25 @@
 | DBModeler 저장소 | 설정 스크립트 `worktree-env.ps1 -Seed -TestAccounts` · 아카이브 스크립트 `worktree-env.ps1 -Drop` · 설정 완료 뒤 에이전트 시작 · 기준 `origin/main` |
 | CLI | Claude Code 2.1.332 · Codex 0.172.0 · `orca` 사용자 PATH |
 
+## 2-1. 설정 점검 (일괄 구축을 시작하기 전 · 버전을 올린 뒤 매번)
+2026-11-25에 한 번 맞춘 설정이 그대로인지 사람이 확인한다. 하나라도 다르면 고친 뒤 시작한다(조정자도 시작할 때 일부를 다시 본다 — coordinator §2).
+
+| # | 확인 | 명령 · 위치 | 기대 |
+|---|---|---|---|
+| 1 | Orca 실행 · CLI | `orca status --json` | `app.running: true` |
+| 2 | 오케스트레이션 · 스킬 | Settings → Experimental(Orchestration · CLI 켜짐), `orca skills get orchestration --full` | 안내가 나온다(없으면 `orca skills install --skill orca-cli --skill orchestration`) |
+| 3 | 하위 에이전트 단계 · Heartbeat | Settings → Agent Orchestration | 최대 단계 1 · Heartbeat 15분 |
+| 4 | Claude Code 버전 | `claude --version` | 2.1.332 이상. 업데이트는 모든 CLI 세션을 닫고 `--allow-scripts`로(§7 첫 줄) |
+| 5 | Codex 버전 · 샌드박스 | `codex --version` · Orca Codex 인수 | 0.171.0 이상 · 인수 `-c windows.sandbox=unelevated`(npm 업데이트 뒤 다시 적용) |
+| 6 | 모델 4종 실제 응답 | `claude -p --model claude-opus-5-5 --output-format json "ping"` · `--model claude-fable-5-2` · `codex exec -m gpt-6.2-sol --sandbox read-only "ping"` · `-m gpt-6.2-astra` | 응답 모델 이름이 같고 경고 없음(‘Model metadata not found’면 중단) |
+| 7 | 에이전트 권한 | Settings → Agents → Agent Permissions | Claude 전체 액세스 · Codex ‘대신 승인’. **리뷰어만** 읽기 전용 터미널로 띄움(coordinator §4). 권한 감사관 · QA는 `e2e/` 시험 코드를 쓰고 커밋하므로 쓰기 가능 Codex(기준 파일 `perm-matrix.json`은 고치지 않음) |
+| 8 | 저장소 설정 스크립트 | Orca → DBModeler 저장소 설정 | 설정 `scripts/worktree-env.ps1 -Seed -TestAccounts` · 아카이브 `worktree-env.ps1 -Drop` · 설정 완료 뒤 에이전트 시작 · 기준 `origin/main` |
+| 9 | Docker · 개발 DB | Docker Desktop 실행 → main에서 `npm run db:up` → `docker ps` | `neodb-dev-postgres` 실행 중 |
+| 10 | main 상태 | `git status --short` · `git log origin/main -1` | **완전히 깨끗함** · 로컬 = origin. `trace:test`는 추적되지 않는 파일도 거부하므로 사람 개인 파일(예: 목업 zip · 루트 `model.html`)은 저장소 밖으로 옮기거나 `.git/info/exclude`(커밋되지 않는 로컬 제외 목록)에 적는다 |
+| 11 | 목업 기준 스크린샷 · 상태 목록 | main에서 `node scripts/mockup-baseline.mjs --shots` | `e2e/baseline/mockups/*.png`(저장소 제외 — 조정자가 지시서에 절대 경로) · `screen-manifest.json` 갱신(추적 입력이라 **다음 줄보다 먼저**) |
+| 12 | 기본 검사 | main에서 `npm install` → `npm run build` → `npm test` → `npm run trace:extract` → (바뀐 파일 커밋 · push) → `npm run trace:check -- --phase P1 --gate start` | 모두 통과 |
+| 13 | 사용량 | Orca 사용량 표시 | 80% 미만(넘으면 새 배정 중지) |
+
 ## 3. 실행할 때마다
 0. **지시서가 main에 커밋 · push됐는지**: 새 worktree는 `origin/main`에서 만들어진다. `docs/impl/*`를 고쳤으면 먼저 커밋 · push(조정자도 시작할 때 확인한다).
 1. **개발 DB 컨테이너**: main 체크아웃(`D:\project\DBModeler`)에서 `npm run db:up` (Docker Desktop 실행 중이어야 함). worktree에서는 실행하지 않는다.
@@ -38,7 +58,8 @@
 4. [coordinator-kickoff.md](coordinator-kickoff.md)의 프롬프트를 붙여 넣는다(‘이번 실행 목표’만 바꿈).
 5. 조정자가 시작 전 확인(모델 · 버전 · DB · 사용량)을 보고하고 Run을 만든 뒤 작업 에이전트들을 띄운다. 사이드바에 작업별 worktree가 생긴다.
 
-## 3-1. 빠짐없이 — 요구사항 추적 (계획 §15)
+## 3-1. 빠짐없이 — 시험 · 요구사항 추적 (계획 §15 · [03-test-plan.md](03-test-plan.md))
+- 시험 층(T1 정적 ~ T13 운영) · 관문(G1 작업 제출 ~ G7 최종 인수) · 단계별 범위 · 실패 처리는 [03-test-plan.md](03-test-plan.md)가 기준이다. **실행하지 않은 시험 · 건너뛴 시험 · 예상된 실패는 통과가 아니다.**
 - 모든 기능 행(요구 · 화면 · 메타 규칙 · RBAC · 시나리오 · 목업 상태 · 화면 동작)이 `docs/impl/trace/requirements.json`에 있고, 테스트 이름의 `[ID]`로 연결된다.
 - 조정자는 **단계 시작**에 `npm run trace:check -- --phase Pn --gate start`(전부 배정), **단계 끝**에 `npm run trace:test` → `npm run trace:check -- --phase Pn --gate end --report`(전부 통과)를 통과해야 넘어간다.
 - 현황: `docs/impl/trace/coverage.md`(단계 끝마다 갱신).
@@ -74,3 +95,22 @@ orca worktree create --name try-be --no-parent --agent claude --model claude-opu
 - `orca agent launch`가 `--model` · `--effort`를 그대로 넘김(Claude Opus 5.5 max · Fable 5.2 high, Codex GPT-6.2-Sol 확인).
 - 같은 브라우저 프로필의 탭은 쿠키 · 저장소를 공유, 프로필을 나누면 분리.
 - `orca worktree rm --run-hooks --delete-branch`: 아카이브 스크립트가 돌아 전용 DB · 배정 기록 · 브랜치 · 폴더가 모두 정리됨. `--run-hooks` 없이 지우면 아카이브 스크립트가 돌지 않아 DB가 남음.
+
+## 9. 일괄 구축 시나리오 (P0 → P6)
+사람은 단계마다 조정자를 한 번 띄우고(또는 이어서 진행을 허용하고), 단계 끝 관문 보고를 확인한다. 각 단계의 작업 · 시나리오는 [01-task-list.md](01-task-list.md), 시험은 [03-test-plan.md](03-test-plan.md) §3.
+
+| 순서 | 사람이 할 일 | 조정자 목표(킥오프 ‘이번 실행 목표’) | 멈추는 곳 · 확인 |
+|---|---|---|---|
+| 0 | §2-1 설정 점검 13항목 · progress ‘확인 필요’에 응답이 필요한 것이 없는지(아래 ‘시작 전 사람 결정’) | — | 점검 통과 |
+| 1 | 조정자 띄우기(§3) | **P0 준비** — 시험 계획 §3 P0 줄(추적표 · 기준 스크린샷 · 시험 계정 · 권한표 기준 일치) 확인 · **도구 작업 T-P0-01 ~ 03**(러너 실패 · 목업 지문 · 태그 없는 실패) 배정 · 병합 · P1 작업을 01-task-list §3대로 Run에 만듦 | P0 끝 보고 |
+| 2 | — | **P1 기반 — T-P1-01 ~ T-P1-16**(T-P1-01b · 11a 포함) | 관문 G6(P1) 통과 · 역할별 로그인 → 메뉴 · 403이 목업과 같음 · 오프라인 설치 · 복원 리허설 |
+| 3 | 묶음마다 결과 확인(선택) | **P2 W1 완주 — 묶음 ① → ② → ④-계약 → ③ → ④ → ⑤ → ⑥ → ⑦** | 관문 G6(P2) · S-18 한 데이터 완주 |
+| 4 | — | **P3 W1 마무리** — 단계 시작 때 묶음을 작업으로 나눠 01-task-list를 갱신한 뒤 배정 | 관문 G6(P3) |
+| 5 | — | **P4 관리 · 외부 계정** | 관문 G6(P4) · 29-rbac 시나리오 전체 |
+| 6 | P5 시작 전: DB 카탈로그 C3 계약 · FB 미결 항목 결정 | **P5 W2** — DDL 가져오기 · 영역 이동 · 통합 보기 · DB 카탈로그 C1 ~ C3 등 | 관문 G6(P5) · S-21 · S-22 · 추출 SQL 실제 DBMS 실행 |
+| 7 | 최종 인수 체크리스트(시험 계획 §6) 확인 | **P6 운영 준비** | 관문 G7 최종 인수 |
+
+- **단계 사이 진행**: 킥오프의 ‘단계 사이’를 `단계마다 멈춤`(기본)으로 두면 조정자가 단계 끝 관문 뒤 요약을 보고하고 기다린다. `관문 통과 · 확인 필요 없음이면 이어서`로 두면 관문을 통과하고 새 ‘확인 필요’가 없을 때 다음 단계 목표로 스스로 넘어간다(관문 실패 · 보류 · 사람 결정이 생기면 멈춘다).
+- **시작 전 사람 결정(progress ‘확인 필요’)**: 해당 단계 전에 답해야 하는 것 — 고객 피드백 FB-2 ~ FB-6 · FB-9 ~ FB-11 · FB-7a(업무 담당자 세부)와 FB-7의 권한표 변경 승인(P2 시작 전 권장 — 모델 상태 · 결재 화면에 걸림), DB 카탈로그 C3 계약(P5 전). 답이 없으면 조정자는 그 항목에 걸린 작업을 보류하고 나머지를 진행한다.
+- **중간에 멈췄을 때**: §5. 조정자는 progress.md의 Run ID · 작업 표에서 이어 간다.
+- **시험 결과 보기**: 단계 끝마다 `docs/impl/trace/coverage.md`(추적 통과 n / 전체 n) · progress 단계 요약 · `.trace/runs/<시각>/`(실행 결과 원본).

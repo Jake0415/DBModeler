@@ -281,8 +281,7 @@
       "roles": "model.view",
       "refs": ["SC-37"],
       "states": ["ddl.html"],
-      "verify": "exempt",
-      "exemptReason": "후속 차수 범위 — 패널 배지 ‘후속 차수 · 접속 필요’(운영 DB 접속 필요, 예시 값)"
+      "verify": "e2e"
     },
     {
       "id": "BH-ddl-029",
@@ -292,8 +291,7 @@
       "roles": "model.view",
       "refs": ["SC-37"],
       "states": ["ddl.html"],
-      "verify": "exempt",
-      "exemptReason": "후속 차수 범위 — DBMS 비교(예시 데이터)"
+      "verify": "e2e"
     },
     {
       "id": "BH-ddl-030",
@@ -303,8 +301,7 @@
       "roles": "model.view",
       "refs": ["SC-37"],
       "states": ["ddl.html"],
-      "verify": "exempt",
-      "exemptReason": "후속 차수 범위 — DBMS 비교"
+      "verify": "e2e"
     },
     {
       "id": "BH-ddl-031",
@@ -314,8 +311,7 @@
       "roles": "model.view",
       "refs": ["SC-37"],
       "states": ["ddl.html"],
-      "verify": "exempt",
-      "exemptReason": "후속 차수 범위 — DBMS 비교(토스트만 있는 시연)"
+      "verify": "e2e"
     },
     {
       "id": "BH-ddl-032",

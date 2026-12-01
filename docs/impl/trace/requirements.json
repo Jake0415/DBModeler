@@ -1,6 +1,6 @@
 {
  "note": "자동 생성 — node scripts/trace-extract.mjs. 직접 고치지 말고 출처 문서 · assign.json · behaviors/*.json 을 고친다.",
- "inputsHash": "6a1bae48281285b22777a4f5ca8aeae55f98d7f2f0fe37553bf3b9b2660f091e",
+ "inputsHash": "4aa74b73f8f0b3c5eb4ad7daec6828673a2d8c7a31c4b1369e5082236b442702",
  "rows": [
   {
    "id": "DG-R01",
@@ -1166,7 +1166,7 @@
   {
    "id": "SC-50",
    "kind": "UI",
-   "title": "DB 카탈로그(파일 수집 · 수집 이력 · 테이블/컬럼)",
+   "title": "DB 카탈로그(파일 수집 · 수집 이력 · 테이블/컬럼 · 모델 비교 · 표준 준수)",
    "screen": "db-catalog.html",
    "source": "docs/impl/screen-manifest.json",
    "phase": "P5",
@@ -2576,6 +2576,58 @@
    "verify": "test"
   },
   {
+   "id": "S-21",
+   "kind": "SCN",
+   "title": "DB 카탈로그 수집 → 비교 → 진단: Admin이 원천(환경 · 스키마 · 비교 제외 규칙) 등록 → 담당 모델러가 추출 SQL 내려받기 → CSV 3개 올리기 → 미리보기(막음 · 경고) → 판 저장(감사) → 이전 판 비교 → 모델 비교(확정본 · 작업본, 일치율 · 영역 미배정) → ALTER 초안 · 결과 CSV 내려받기 → 표준 준수 진단 → 시스템 홈 · ddl.html 패널 · 산출물 카드 숫자가 같음 / 거부: 깨진 CSV · 같은 키 다른 내용은 막힘, 원천 바뀌면 미리보기 저장 막힘",
+   "accounts": "tadm · tmod · tda · tview",
+   "phaseHint": "P5",
+   "source": "docs/impl/01-task-list.md",
+   "phase": "P5",
+   "tasks": [
+    "P5:DB 카탈로그"
+   ],
+   "verify": "test"
+  },
+  {
+   "id": "S-22",
+   "kind": "SCN",
+   "title": "DB 카탈로그 권한 · 상태: 볼 권한 없음(tview)은 화면 대신 ‘볼 권한 없음’ · API 403, 보기만(taud — 담당 범위 안)은 수집 버튼 흐리게 + 이유(숨김 아님, C1 계약 §1) · 수집 API 403, 담당 밖 DA(tda2)는 수집 불가(CAT-10), 원천 관리 · 제외 규칙은 Admin만, 수집 중지 원천 · 사용 중지/삭제 시스템은 쓰기 막힘, 설정 권한 없는 계정은 대체 시스템으로 열리고 쓰기 막힘, 카탈로그 원천이 남은 시스템 코드는 예약 해제 불가(CAT-9)",
+   "accounts": "tview · taud · tda2 · tadm · tmod",
+   "phaseHint": "P5",
+   "source": "docs/impl/01-task-list.md",
+   "phase": "P5",
+   "tasks": [
+    "P5:DB 카탈로그"
+   ],
+   "verify": "test"
+  },
+  {
+   "id": "S-23",
+   "kind": "SCN",
+   "title": "사전 엑셀 일괄 왕복(10만 행): 헤더 매핑 미리보기 → 신규/동일/충돌 분류 → 비동기 진행률 → 보정 → 이어서 작업(업로드 이력) → 신청 → 결재 → 반영, 보류 · 재검증(입력이 바뀌면) / 거부: 20MB · 10만 행 초과, 조회만은 신청 불가",
+   "accounts": "tmodin · tda · town · tview",
+   "phaseHint": "P3",
+   "source": "docs/impl/01-task-list.md",
+   "phase": "P3",
+   "tasks": [
+    "P3:사전 엑셀 일괄"
+   ],
+   "verify": "test"
+  },
+  {
+   "id": "S-24",
+   "kind": "SCN",
+   "title": "후보 큐 → 공표(제정차수): 후보 등록 → DA 결정(채택 · 보류 · 기각) → 공표 차수 만들기 → 변경 내역에 차수 / 거부: 결정 권한 없는 계정, 공표는 DA만",
+   "accounts": "tmod · tda · tview",
+   "phaseHint": "P3",
+   "source": "docs/impl/01-task-list.md",
+   "phase": "P3",
+   "tasks": [
+    "P3:후보 큐 · 공표"
+   ],
+   "verify": "test"
+  },
+  {
    "id": "MS-approvals-1",
    "kind": "MS",
    "title": "결재함 · 문서 상세 · 자기 승인 · 반려 — 대기함(김모델)",
@@ -2741,7 +2793,7 @@
   {
    "id": "MS-db-catalog-1",
    "kind": "MS",
-   "title": "DB 카탈로그(파일 수집 · 수집 이력 · 테이블/컬럼) — 수집(모델러 김모델)",
+   "title": "DB 카탈로그(파일 수집 · 수집 이력 · 테이블/컬럼 · 모델 비교 · 표준 준수) — 수집(모델러 김모델)",
    "screen": "db-catalog.html",
    "url": "db-catalog.html?system=RQMS",
    "source": "docs/impl/screen-manifest.json",
@@ -2755,7 +2807,7 @@
   {
    "id": "MS-db-catalog-2",
    "kind": "MS",
-   "title": "DB 카탈로그(파일 수집 · 수집 이력 · 테이블/컬럼) — 수집 이력",
+   "title": "DB 카탈로그(파일 수집 · 수집 이력 · 테이블/컬럼 · 모델 비교 · 표준 준수) — 수집 이력",
    "screen": "db-catalog.html",
    "url": "db-catalog.html?system=RQMS&tab=hist",
    "source": "docs/impl/screen-manifest.json",
@@ -2769,7 +2821,7 @@
   {
    "id": "MS-db-catalog-3",
    "kind": "MS",
-   "title": "DB 카탈로그(파일 수집 · 수집 이력 · 테이블/컬럼) — 테이블 · 컬럼",
+   "title": "DB 카탈로그(파일 수집 · 수집 이력 · 테이블/컬럼 · 모델 비교 · 표준 준수) — 테이블 · 컬럼",
    "screen": "db-catalog.html",
    "url": "db-catalog.html?system=RQMS&tab=tables",
    "source": "docs/impl/screen-manifest.json",
@@ -2783,7 +2835,7 @@
   {
    "id": "MS-db-catalog-4",
    "kind": "MS",
-   "title": "DB 카탈로그(파일 수집 · 수집 이력 · 테이블/컬럼) — Admin(이데이터) — 원천 관리",
+   "title": "DB 카탈로그(파일 수집 · 수집 이력 · 테이블/컬럼 · 모델 비교 · 표준 준수) — Admin(이데이터) — 원천 관리",
    "screen": "db-catalog.html",
    "url": "db-catalog.html?system=RQMS&as=lee",
    "source": "docs/impl/screen-manifest.json",
@@ -2797,7 +2849,7 @@
   {
    "id": "MS-db-catalog-5",
    "kind": "MS",
-   "title": "DB 카탈로그(파일 수집 · 수집 이력 · 테이블/컬럼) — 기관 담당자(이현업) — 보기만",
+   "title": "DB 카탈로그(파일 수집 · 수집 이력 · 테이블/컬럼 · 모델 비교 · 표준 준수) — 기관 담당자(이현업) — 보기만",
    "screen": "db-catalog.html",
    "url": "db-catalog.html?system=RQMS&as=hyun",
    "source": "docs/impl/screen-manifest.json",
@@ -2811,9 +2863,51 @@
   {
    "id": "MS-db-catalog-6",
    "kind": "MS",
-   "title": "DB 카탈로그(파일 수집 · 수집 이력 · 테이블/컬럼) — 판 없음(통합ERP)",
+   "title": "DB 카탈로그(파일 수집 · 수집 이력 · 테이블/컬럼 · 모델 비교 · 표준 준수) — 판 없음(통합ERP)",
    "screen": "db-catalog.html",
    "url": "db-catalog.html?system=ERP",
+   "source": "docs/impl/screen-manifest.json",
+   "phase": "P5",
+   "tasks": [
+    "P5:DB 카탈로그",
+    "T-P1-16"
+   ],
+   "verify": "test"
+  },
+  {
+   "id": "MS-db-catalog-7",
+   "kind": "MS",
+   "title": "DB 카탈로그(파일 수집 · 수집 이력 · 테이블/컬럼 · 모델 비교 · 표준 준수) — 모델 비교(확정본)",
+   "screen": "db-catalog.html",
+   "url": "db-catalog.html?system=RQMS&tab=match",
+   "source": "docs/impl/screen-manifest.json",
+   "phase": "P5",
+   "tasks": [
+    "P5:DB 카탈로그",
+    "T-P1-16"
+   ],
+   "verify": "test"
+  },
+  {
+   "id": "MS-db-catalog-8",
+   "kind": "MS",
+   "title": "DB 카탈로그(파일 수집 · 수집 이력 · 테이블/컬럼 · 모델 비교 · 표준 준수) — 모델 비교(작업본 · 다름만)",
+   "screen": "db-catalog.html",
+   "url": "db-catalog.html?system=RQMS&tab=match&basis=work&mf=diff",
+   "source": "docs/impl/screen-manifest.json",
+   "phase": "P5",
+   "tasks": [
+    "P5:DB 카탈로그",
+    "T-P1-16"
+   ],
+   "verify": "test"
+  },
+  {
+   "id": "MS-db-catalog-9",
+   "kind": "MS",
+   "title": "DB 카탈로그(파일 수집 · 수집 이력 · 테이블/컬럼 · 모델 비교 · 표준 준수) — 표준 준수",
+   "screen": "db-catalog.html",
+   "url": "db-catalog.html?system=RQMS&tab=conform",
    "source": "docs/impl/screen-manifest.json",
    "phase": "P5",
    "tasks": [
@@ -13671,13 +13765,13 @@
    "states": [
     "ddl.html"
    ],
-   "verify": "test",
+   "verify": "e2e",
    "source": "docs/impl/trace/behaviors/ddl.json",
    "phase": "P5",
    "tasks": [
-    "P5:모델링 완성도(W2)"
+    "P5:DB 카탈로그"
    ],
-   "note": "W2 범위 → P5 (원래 제외 사유: 후속 차수 범위 — 패널 배지 ‘후속 차수 · 접속 필요’(운영 DB 접속 필요, 예시 값))"
+   "note": "DBMS 비교 패널 — 카탈로그 판 기준(P5)"
   },
   {
    "id": "BH-ddl-029",
@@ -13691,13 +13785,13 @@
    "states": [
     "ddl.html"
    ],
-   "verify": "test",
+   "verify": "e2e",
    "source": "docs/impl/trace/behaviors/ddl.json",
    "phase": "P5",
    "tasks": [
-    "P5:모델링 완성도(W2)"
+    "P5:DB 카탈로그"
    ],
-   "note": "W2 범위 → P5 (원래 제외 사유: 후속 차수 범위 — DBMS 비교(예시 데이터))"
+   "note": "DBMS 비교 패널 결과 — C2(P5)"
   },
   {
    "id": "BH-ddl-030",
@@ -13711,13 +13805,13 @@
    "states": [
     "ddl.html"
    ],
-   "verify": "test",
+   "verify": "e2e",
    "source": "docs/impl/trace/behaviors/ddl.json",
    "phase": "P5",
    "tasks": [
-    "P5:모델링 완성도(W2)"
+    "P5:DB 카탈로그"
    ],
-   "note": "W2 범위 → P5 (원래 제외 사유: 후속 차수 범위 — DBMS 비교)"
+   "note": "DBMS 비교 패널 버튼 — C2(P5)"
   },
   {
    "id": "BH-ddl-031",
@@ -13731,13 +13825,13 @@
    "states": [
     "ddl.html"
    ],
-   "verify": "test",
+   "verify": "e2e",
    "source": "docs/impl/trace/behaviors/ddl.json",
    "phase": "P5",
    "tasks": [
-    "P5:모델링 완성도(W2)"
+    "P5:DB 카탈로그"
    ],
-   "note": "W2 범위 → P5 (원래 제외 사유: 후속 차수 범위 — DBMS 비교(토스트만 있는 시연))"
+   "note": "DBMS 비교 패널 링크 — C2(P5)"
   },
   {
    "id": "BH-ddl-032",
@@ -42932,11 +43026,11 @@
    ],
    "verify": "e2e",
    "source": "docs/impl/trace/behaviors/outputs.json",
-   "phase": "P3",
+   "phase": "P5",
    "tasks": [
-    "T-P2-703",
-    "P3:공식 ERD · 나머지 산출물"
-   ]
+    "P5:DB 카탈로그"
+   ],
+   "note": "카탈로그 산출물 카드 — C2(P5)"
   },
   {
    "id": "BH-rules-001",
@@ -47314,13 +47408,11 @@
    ],
    "verify": "unit",
    "source": "docs/impl/trace/behaviors/settings.json",
-   "phase": "P4",
+   "phase": "P5",
    "tasks": [
-    "T-P1-09",
-    "T-P2-205",
-    "T-P2-405",
-    "P4:사업 · 두 사람 확인"
-   ]
+    "P5:DB 카탈로그"
+   ],
+   "note": "카탈로그 원천이 남은 코드 예약 해제 막음 — CAT-9(P5)"
   },
   {
    "id": "BH-standardize-001",
@@ -51089,10 +51181,9 @@
    "source": "docs/impl/trace/behaviors/system.json",
    "phase": "P5",
    "tasks": [
-    "T-P2-405",
     "P5:DB 카탈로그"
    ],
-   "note": "단계를 SC-50(P5)에 맞춤"
+   "note": "DB 카탈로그 버튼 — 카탈로그(P5)에 걸림"
   },
   {
    "id": "BH-system-075",
@@ -51108,10 +51199,11 @@
    ],
    "verify": "e2e",
    "source": "docs/impl/trace/behaviors/system.json",
-   "phase": "P2",
+   "phase": "P5",
    "tasks": [
-    "T-P2-405"
-   ]
+    "P5:DB 카탈로그"
+   ],
+   "note": "시스템 홈 DB 카탈로그 칸 — C2(P5)"
   },
   {
    "id": "BH-term-wizard-001",
