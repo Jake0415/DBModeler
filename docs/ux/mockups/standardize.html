@@ -246,7 +246,11 @@ window.pageInit = function () {
   const ST = { ok: ['b-success', '표준', 'ok', 'row-success'], okapply: ['b-success', '사전에 있음', 'apply', 'row-success'], comb: ['b-info', '조합 가능', 'comb', 'row-info'], req: ['b-info', '신청 중', 'req', 'row-info'], unreg: ['b-warning', '미등록 단어', 'unreg', 'row-warning'], ex: ['b-ex', '<i data-ic=flag data-s=12></i>예외', 'ex', ''], na: ['', '비대상', 'na', 'row-mute'], rule: ['b-danger', '검수 기준 위반', 'rule', 'row-warning'] };
   const TODO = ['apply', 'comb', 'unreg', 'rule'];   // F-13: 할 일 = 사전에 있음 · 조합 가능 · 미등록 단어 · 검수 기준 위반 (신청 중은 제외 — 마법사 ① 미준수 · 진행 띠와 같은 범위)   // F-13: each shared state has its own chip (사전에 있음 · 검수 기준 위반 no longer folded into 조합 가능 · 미등록 단어)
   const effective = r => local[r.key] ? Object.assign({}, r, local[r.key]) : r;
-  const procOpts = r => r.st === 'comb' ? (r.sus ? ['분해 확인 후 용어 신청', '예외로 유지'] : ['용어 신청 묶음', '예외로 유지']) : r.st === 'okapply' ? ['용어 적용'] : r.st === 'unreg' ? (r.dx[0] === 'W-PEND' ? ['선행 승인 대기', '예외로 유지'] : ['후보 등록', '예외로 유지']) : r.st === 'req' ? (r.toWait ? ['신청 중 용어로 맞춤', '예외로 유지'] : []) : r.st === 'rule' ? ['예외로 유지'] : [];
+  /* F4-05(사람 확인 2026-12-02 ‘행 안 용어 고르기’): 연결 끊김(T-GONE) 행은 다른 유효 용어를 행에서 골라 다시 연결 · 같은 이름 재등록 신청 · 예외 */
+  const RELINK = '다른 용어로 연결';
+  const liveTerms = () => getDict().filter(x => x.k === 'term' && x.ver > 0 && x.st === '사용');
+  const pickBox = (r0, i) => `<input class="input sd-term u-mt-4" list="sd-terms" data-pick="${i}" placeholder="연결할 유효 용어" aria-label="${esc(r0.ent)}.${esc(r0.a)} 연결할 용어" value="${r0.pick ? esc(r0.pick.name) : ''}">`;
+  const procOpts = r => r.gone ? [RELINK, '용어 신청 묶음', '예외로 유지'] : r.st === 'comb' ? (r.sus ? ['분해 확인 후 용어 신청', '예외로 유지'] : ['용어 신청 묶음', '예외로 유지']) : r.st === 'okapply' ? ['용어 적용'] : r.st === 'unreg' ? (r.dx[0] === 'W-PEND' ? ['선행 승인 대기', '예외로 유지'] : ['후보 등록', '예외로 유지']) : r.st === 'req' ? (r.toWait ? ['신청 중 용어로 맞춤', '예외로 유지'] : []) : r.st === 'rule' ? ['예외로 유지'] : [];
   const selectable = r => ['comb', 'okapply', 'unreg', 'rule'].includes(r.st) || (r.st === 'req' && r.toWait);
   /* A-3 (Q-F1): SC-34 = put on what the dictionary has. What it does not have (조합 가능 = no such term · 미등록 단어) goes to the wizard as the main path —
      the rows chosen here (or, with none chosen, the rows the current filter shows) become the wizard's ① target: ents = their entities, rows = their keys (same key form) */
@@ -281,14 +285,15 @@ window.pageInit = function () {
   function draw() {
     const prev = {}; document.querySelectorAll('#rows tr[data-i]').forEach(tr => { const c = tr.querySelector('input[type=checkbox]'), s = tr.querySelector('select'); prev[tr.dataset.i] = { c: c ? c.checked : null, s: s ? s.value : null }; });
     $('rows').innerHTML = rows.map((r0, i) => { const r = effective(r0); const s = ST[r.st]; const can = selectable(r) && !readOnly; const opts = can ? procOpts(r) : [];
-      return `<tr class="${s[3]}" data-f="${s[2]}${TODO.includes(s[2]) ? ' todo' : ''}" data-i="${i}"><td><input type="checkbox" ${can ? (r.st === 'okapply' || (r.st === 'req' && r.toWait) ? 'checked' : '') : 'disabled'} aria-label="${esc(r.ent)}.${esc(r.a)} 선택"></td><td><span class="badge ${s[0]}">${s[1]}</span></td><td>${esc(r.ent)}${r.entRow ? ' <span class="muted">· 테이블명</span>' : ''}</td><td${r.now && r.now !== r.a ? ` title="원래 이름 ${esc(r.a)}"` : ''}>${two(r.now || r.a, r.pr && r.pr.term, r.st === 'unreg' ? `<span class="faint">‘${esc(r.word)}’ 미등록</span>` : '')}</td><td class="mono">${two(r.cur, r.pr && r.pr.phys)}</td><td class="mono">${r.pr && r.pr.dom ? esc(r.pr.dom) : ''}</td><td>${opts.length > 1 ? `<select class="input sd-proc" aria-label="처리 방법">${opts.map(o => `<option>${o}</option>`).join('')}</select>` : opts.length ? `<span class="caption">${opts[0]}${r.st === 'rule' ? ` · <a href="model.html?area=${AREA}">모델에서 이름 고치기</a> · ${ruleLink(r.rp[0])}` : ''}${r.wait ? ` · <a href="approvals.html?doc=${r.wait}">${r.wait}</a>` : ''}</span>` : r.why ? `<span class="caption">사유: ${esc(r.why)}</span>` : '<span class="caption muted">변경 없음</span>'}</td><td class="dx"><b>${esc(r.dx[0])}</b> ${esc(r.dx[1])}</td></tr>`; }).join('') || `<tr class="er first"><td colspan="8" class="caption muted" style="text-align:center;padding:40px">${HIDDEN ? '결재 중인 버전이라 열람이 제한됩니다.' : '이 업무 영역에 분석할 속성이 없습니다.'}</td></tr>`;
+      return `<tr class="${s[3]}" data-f="${s[2]}${TODO.includes(s[2]) ? ' todo' : ''}" data-i="${i}"><td><input type="checkbox" ${can ? (r.st === 'okapply' || (r.st === 'req' && r.toWait) ? 'checked' : '') : 'disabled'} aria-label="${esc(r.ent)}.${esc(r.a)} 선택"></td><td><span class="badge ${s[0]}">${s[1]}</span></td><td>${esc(r.ent)}${r.entRow ? ' <span class="muted">· 테이블명</span>' : ''}</td><td${r.now && r.now !== r.a ? ` title="원래 이름 ${esc(r.a)}"` : ''}>${two(r.now || r.a, r.pr && r.pr.term, r.st === 'unreg' ? `<span class="faint">‘${esc(r.word)}’ 미등록</span>` : '')}</td><td class="mono">${two(r.cur, r.pr && r.pr.phys)}</td><td class="mono">${r.pr && r.pr.dom ? esc(r.pr.dom) : ''}</td><td>${opts.length > 1 ? `<select class="input sd-proc" aria-label="처리 방법">${opts.map(o => `<option>${o}</option>`).join('')}</select>${r.gone && !readOnly ? pickBox(r0, i) : ''}` : opts.length ? `<span class="caption">${opts[0]}${r.st === 'rule' ? ` · <a href="model.html?area=${AREA}">모델에서 이름 고치기</a> · ${ruleLink(r.rp[0])}` : ''}${r.wait ? ` · <a href="approvals.html?doc=${r.wait}">${r.wait}</a>` : ''}</span>` : r.why ? `<span class="caption">사유: ${esc(r.why)}</span>` : '<span class="caption muted">변경 없음</span>'}</td><td class="dx"><b>${esc(r.dx[0])}</b> ${esc(r.dx[1])}</td></tr>`; }).join('') || `<tr class="er first"><td colspan="8" class="caption muted" style="text-align:center;padding:40px">${HIDDEN ? '결재 중인 버전이라 열람이 제한됩니다.' : '이 업무 영역에 분석할 속성이 없습니다.'}</td></tr>`;
     // chip counts from the same rows (CL12-40)
     const cnt = k => rows.filter(r => ST[effective(r).st][2] === k).length;
     const cur = (document.querySelector('#chips .chip.on') || {}).dataset;
     $('chips').innerHTML = '<span class="flex u-gap-8" role="group" aria-label="판정 상태">' + [['', '전체', rows.length], ['todo', '할 일(미준수)', TODO.reduce((n, k) => n + cnt(k), 0)], ['ok', '표준', cnt('ok')], ['apply', '사전에 있음', cnt('apply')], ['comb', '조합 가능', cnt('comb')], ['req', '신청 중', cnt('req')], ['unreg', '미등록 단어', cnt('unreg')], ['rule', '검수 기준 위반', cnt('rule')], ['ex', '예외', cnt('ex')], ['na', '비대상', cnt('na')]].map(([k, l, n]) => `<button class="chip ${(cur ? cur.filter : '') === k ? 'on' : ''}" data-group="s" data-filter="${k}">${l} <span class="n">${n}</span></button>`).join('') + `</span>${!noDictN() && ruleN() && !readOnly ? `<span class="u-flex u-gap-8 u-ai-c u-ml-8" id="ruleleft"><span class="caption">검수 기준 위반 <b>${ruleN()}</b>건 — 이름을 고치거나 예외로</span><button type="button" class="btn sm" id="to-rule">행 보기</button></span>` : ''}${noDictN() && !readOnly ? `<span class="u-flex u-gap-8 u-ai-c u-ml-8" id="nodict"><span class="caption">사전에 없는 단어 · 용어 <b>${noDictN()}</b>건 —</span><button type="button" class="btn sm" id="to-wiz2" title="지금 고른 행(없으면 지금 필터의 행)을 용어 자동분석 ① 대상으로 넘깁니다">용어 자동분석으로 한 번에</button></span>` : ""}<span class="grow"></span><span class="caption muted" id="analyzed" title="작업본·사전·진행 중 신청으로 계산 · 상태별로 골라 한 번에 처리">${ANALYZED}</span>`;
     // what the user had chosen stays chosen (only rows whose state changed are re-decided)
     document.querySelectorAll('#rows tr[data-i]').forEach(tr => { const p = prev[tr.dataset.i]; if (!p) return; const c = tr.querySelector('input[type=checkbox]'), s = tr.querySelector('select'); if (c && !c.disabled && p.c != null) c.checked = p.c; if (s && p.s != null && [...s.options].some(o => o.value === p.s)) s.value = p.s; });
-    if (cur && cur.filter) filterRows('s', cur.filter);   // shared: also shows 'er none' + 모두 지우기 when the state has no rows
+    if (cur && cur.filter) filterRows('s', cur.filter);
+    document.querySelectorAll('#rows .sd-term').forEach(b => { const sel = b.closest('tr').querySelector('.sd-proc'); b.hidden = !!sel && sel.value !== RELINK; });   /* F4-05 */   // shared: also shows 'er none' + 모두 지우기 when the state has no rows
     $('scope').textContent = `범위: 영역 전체 · 테이블 ${model.E.filter(e => !e.ref).length}개 · 속성 ${model.E.reduce((n, e) => n + (e.ref ? 0 : e.a.length), 0)}개`;
     sum();
   }
@@ -308,7 +313,10 @@ window.pageInit = function () {
   const checked = () => trs().filter(tr => { const c = tr.querySelector('input[type=checkbox]'); return c && c.checked && !c.disabled && visible(tr); });
   const hiddenChecked = () => trs().filter(tr => { const c = tr.querySelector('input[type=checkbox]'); return c && c.checked && !c.disabled && !visible(tr); }).length;
   function summary(skip) {   // skip: target keys (wcK) left for re-review — they are not applied and stay unresolved (WC-02)
-    const C = checked(); const P = C.map(tr => [rowOf(tr), procOf(tr)]).filter(([r]) => !skip || !skip.has(wcK(r)));
+    const C = checked(); const P0 = C.map(tr => [rowOf(tr), procOf(tr), rows[+tr.dataset.i]]), LT = P0.some(([, p]) => p === RELINK) ? new Map(liveTerms().map(x => [x.id, x])) : new Map(),
+      pickOk = k => { const t = k && LT.get(k.id); return !!t && t.name === k.name && t.abbr === k.abbr && (t.dom || '') === (k.dom || ''); },   /* F4-05-N1: 최신 사전과 이름 · 약어 · 도메인까지 대조 — 그사이 바뀌면 고르지 않은 것으로 */
+      nopick = P0.filter(([, p, r0]) => p === RELINK && !pickOk(r0.pick)).map(([r]) => r);
+    const P = P0.filter(([r]) => !nopick.includes(r)).map(([r, p, r0]) => p === RELINK ? [Object.assign({}, r, { pr: { term: r0.pick.name, phys: r0.pick.abbr, dom: r0.pick.dom || '' }, relink: r0.pick.id }), '용어 적용'] : [r, p]).filter(([r]) => !skip || !skip.has(wcK(r)));
     const hoEx = handoff.ex.filter(h => !skip || !skip.has(hoKey(h))), hoNa = handoff.na.filter(h => !skip || !skip.has(hoKey(h)));
     const req = P.filter(([, p]) => p.includes('용어 신청')), cand = P.filter(([, p]) => p === '후보 등록'), keepEx = P.filter(([, p]) => p === '예외로 유지'), apply = P.filter(([, p]) => p === '용어 적용'), wait = P.filter(([, p]) => p === '신청 중 용어로 맞춤');
     const curP = r => { const o = wcRev[wcK(r)]; return o && o.d.now && o.d.now.p != null ? o.d.now.p : r.cur; };   // WC-02: a confirmed changed target counts against its value NOW
@@ -321,7 +329,7 @@ window.pageInit = function () {
     // 모델 변경 = rows whose attribute/table changes in the working model (incl. 예외·비대상 records); 결재 신청·후보 등록 are counted apart
     const ho = hoEx.length + hoNa.length;
     const mod = apply.length + req.length + wait.length + keepEx.length + ho;
-    return { C, P, req, cand, keepEx, apply, wait, phys, left, leftNoDict, ho, hoEx, hoNa, mod };
+    return { C, P, req, cand, keepEx, apply, wait, phys, left, leftNoDict, ho, hoEx, hoNa, mod, nopick };
   }
   function sum() {
     const s = summary();
@@ -350,6 +358,16 @@ window.pageInit = function () {
     syncBand();   // U-F6: while this screen shows its own primary button, the band's buttons are secondary — redrawn when that changes
   }
   document.querySelector('#rows').addEventListener('change', sum);
+  document.body.insertAdjacentHTML('beforeend', `<datalist id="sd-terms">${liveTerms().map(t => `<option value="${esc(t.name)}">${esc(t.abbr)} · ${esc(t.dom || '')}</option>`).join('')}</datalist>`);   /* F4-05 */
+  document.querySelector('#rows').addEventListener('change', ev => {   /* F4-05: 행 안 용어 고르기 — 유효 용어만, 처리 방법이 다른 용어로 연결일 때만 칸이 보임 */
+    const tr = ev.target.closest('tr[data-i]'); if (!tr) return; const r0 = rows[+tr.dataset.i], box = tr.querySelector('.sd-term'); if (!box) return;
+    if (ev.target.classList.contains('sd-proc')) { box.hidden = ev.target.value !== RELINK; return; }
+    if (ev.target !== box) return; const v = box.value.trim(), t = liveTerms().find(x => x.name === v);
+    if (!v) { delete r0.pick; sum(); return; }
+    if (!t) { delete r0.pick; box.value = ''; toast(`‘${v}’은 사전의 유효 용어가 아닙니다 — 목록에서 고르세요`, 'danger'); sum(); return; }
+    if (t.name === r0.a) { delete r0.pick; box.value = ''; toast('삭제된 용어와 같은 이름입니다 — 다른 용어를 고르거나 ‘용어 신청 묶음’으로 다시 등록하세요', 'danger'); sum(); return; }
+    r0.pick = { id: t.id, name: t.name, abbr: t.abbr, dom: t.dom }; const c = tr.querySelector('input[type=checkbox]'); if (c && !c.disabled) c.checked = true; sum();
+  });
   $('chips').addEventListener('click', () => setTimeout(sum, 0));
   $('sd-all').onchange = e => { trs().filter(visible).forEach(tr => { const c = tr.querySelector('input[type=checkbox]'); if (c && !c.disabled) c.checked = e.target.checked; }); sum(); };
   $('sd-clear').onclick = () => { trs().forEach(tr => { const c = tr.querySelector('input[type=checkbox]'); if (c && !c.disabled) c.checked = false; }); sum(); };
@@ -412,6 +430,7 @@ window.pageInit = function () {
     const nGo = s.P.length + s.ho; $('ap-go').textContent = Object.keys(wcRev).length ? `적용 ${nGo}건` : '적용';
   }
   $('ap-go').onclick = () => {
+    { const np = summary().nopick; if (np.length) { toast(`‘${RELINK}’ 행 ${np.length}건에 연결할 용어를 고르지 않았거나 고른 용어가 그사이 바뀌었습니다 — ${np.slice(0, 3).map(r => r.ent + '.' + r.a).join(', ')}. 용어를 고르거나 처리 방법을 바꾸세요`, 'danger'); return; } }   /* F4-05 */
     if ($('ap-go').disabled) return;
     if (liveRoleChanged()) { staleRoleToast(); return; }
     const now = modelLock(AREA);
@@ -426,7 +445,7 @@ window.pageInit = function () {
     const nowName = r => { const o = wcRev[wcK(r)]; return o && !o.d.gone && o.d.name && !r.entRow ? o.d.name : r.a; };
     const cp = wcCheckpoint(`표준 맞추기 적용 직전 · ${s.P.length + s.ho}건`);   // 일괄 적용 직전 자동 시점 — before anything below changes the model
     const conD = r => { const o = wcRev[wcK(r)]; return o && o.ok && !o.d.gone ? o.d : null; };   // WR-01: a changed target the user checked — hand over the value it was confirmed at
-    const rowsOut = s.P.map(([r, p]) => Object.assign(idOf(r, p, false, conD(r)), { a: nowName(r), proc: p, why: p === '예외로 유지' ? exWhy : undefined, wait: r.wait, term: r.pr && r.pr.term, phys: r.pr && r.pr.phys, dom: r.pr && r.pr.dom, t: r.pr && DOMT[r.pr.dom], entRow: !!r.entRow, word: r.word }));
+    const rowsOut = s.P.map(([r, p]) => Object.assign(idOf(r, p, false, conD(r)), { a: nowName(r), proc: p, why: p === '예외로 유지' ? exWhy : undefined, wait: r.wait, term: r.pr && r.pr.term, phys: r.pr && r.pr.phys, dom: r.pr && r.pr.dom, t: r.pr && DOMT[r.pr.dom], entRow: !!r.entRow, word: r.word, relink: r.relink }));
     const hoOut = { ex: s.hoEx.map(h => { const r = hoRow(h); return r ? Object.assign({}, h, { a: nowName(r) }, r.wb ? { was: wcWasOut(r, '예외로 유지', false, conD(r)) } : {}) : h; }), na: s.hoNa.map(h => { const r = hoRow(h); return r ? Object.assign({}, h, { a: nowName(r) }, r.wb ? { was: wcWasOut(r, '비대상 지정', false, conD(r)) } : {}) : h; }) };
     let docId = null;
     if (s.req.length) {

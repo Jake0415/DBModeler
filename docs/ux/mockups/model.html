@@ -2776,6 +2776,7 @@ window.pageInit = function () {
       if (x.proc === '결재 대기 유지') { done.push(x.key); return; }
       if (x.term && x.term !== a.n) { a.orig = a.orig || a.n; a.n = x.term; }
       if (x.phys) a.p = x.phys; if (x.t) a.t = x.t;
+      if (x.relink && x.dom) { const r = typeof domPhys === 'function' ? domPhys(x.dom, MSYS) : {}; a.dom = x.dom; delete a.d; delete a.xt; delete a.xlen; if (r.t) a.t = r.t; }   /* F4-05: 다른 용어로 다시 연결 — 고른 용어의 도메인과 시스템별 타입 */
       if (x.proc === '용어 적용') { a.s = 'ok'; delete a.reqDoc; delete a.cand; }
       else if (x.proc.includes('용어 신청') && applied.doc) { a.s = 'req'; a.reqDoc = applied.doc; delete a.reqNote; delete a.cand; }
       else if (x.wait) { a.s = 'req'; a.reqDoc = x.wait; delete a.reqNote; delete a.cand; }   // waits on the request that already covers this term
