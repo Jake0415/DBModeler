@@ -1,0 +1,456 @@
+{
+  "screen": "db-catalog.html",
+  "ids": "SC-50",
+  "source": "docs/ux/mockups/db-catalog.html",
+  "behaviors": [
+    {
+      "id": "BH-db-catalog-001",
+      "where": "머리",
+      "trigger": "주소 열기(system=)",
+      "expected": "제목 ‘DB 카탈로그’, 옆 배지 ‘<시스템 이름> · <DBMS>’, 수집 원천 고르기에 그 시스템의 원천(‘<환경> · <스키마>’, 중지면 ‘(수집 중지)’)이 보이고 사용 중인 첫 원천이 골라짐. 주소에 system · src · tab이 남음",
+      "roles": "전체(dbcat.view)",
+      "refs": [
+        "SC-50",
+        "dbcat.view"
+      ],
+      "states": [
+        "db-catalog.html?system=RQMS"
+      ],
+      "verify": "e2e"
+    },
+    {
+      "id": "BH-db-catalog-002",
+      "where": "화면",
+      "trigger": "dbcat.view가 없는 계정(역할 없음 · 조회 범위 밖 외주 · 감리)이 열기",
+      "expected": "탭 · 목록 대신 ‘DB 카탈로그를 볼 권한이 없습니다’ 안내와 이유 문구, 머리의 원천 고르기 · 버튼 숨김",
+      "roles": "역할 없음 · 조회 범위 밖",
+      "refs": [
+        "dbcat.view",
+        "R-11"
+      ],
+      "states": [
+        "db-catalog.html?system=RQMS"
+      ],
+      "verify": "e2e"
+    },
+    {
+      "id": "BH-db-catalog-003",
+      "where": "머리",
+      "trigger": "원천 고르기 바꾸기",
+      "expected": "그 원천으로 다시 그리고 미리보기 · 고른 판 · 선택 테이블이 풀림",
+      "roles": "전체",
+      "refs": [
+        "dbcat.view"
+      ],
+      "states": [
+        "db-catalog.html?system=RQMS"
+      ],
+      "verify": "e2e"
+    },
+    {
+      "id": "BH-db-catalog-004",
+      "where": "머리",
+      "trigger": "[원천 관리] 표시",
+      "expected": "dbcat.source가 있으면(Admin) 보이고, 없으면 숨김",
+      "roles": "admin",
+      "refs": [
+        "dbcat.source"
+      ],
+      "states": [
+        "db-catalog.html?system=RQMS&as=lee",
+        "db-catalog.html?system=RQMS&as=hyun"
+      ],
+      "verify": "e2e"
+    },
+    {
+      "id": "BH-db-catalog-005",
+      "where": "머리",
+      "trigger": "[시스템 홈] 클릭",
+      "expected": "system.html?system=<시스템>으로 이동",
+      "roles": "전체",
+      "refs": [
+        "SC-30"
+      ],
+      "states": [
+        "db-catalog.html?system=RQMS"
+      ],
+      "verify": "e2e"
+    },
+    {
+      "id": "BH-db-catalog-006",
+      "where": "탭",
+      "trigger": "탭 클릭 · ←/→/Home/End",
+      "expected": "수집 · 수집 이력(판 수) · 테이블 · 컬럼 사이를 옮기고 주소 tab=이 바뀜, 열린 패널은 닫힘",
+      "roles": "전체",
+      "refs": [],
+      "states": [
+        "db-catalog.html?system=RQMS"
+      ],
+      "verify": "e2e"
+    },
+    {
+      "id": "BH-db-catalog-007",
+      "where": "원천 없음",
+      "trigger": "그 시스템에 원천이 없을 때",
+      "expected": "‘수집 원천이 없습니다’ 안내. Admin이면 [원천 만들기], 아니면 ‘원천은 Admin이 만듭니다’",
+      "roles": "전체",
+      "refs": [
+        "dbcat.source"
+      ],
+      "states": [
+        "db-catalog.html?system=RQMS"
+      ],
+      "verify": "e2e"
+    },
+    {
+      "id": "BH-db-catalog-008",
+      "where": "수집 탭",
+      "trigger": "화면 열기",
+      "expected": "원천 요약(환경 · DBMS · 스키마 · 마지막 판)과 3단계 카드(추출 SQL 내려받기 → DBA 실행 · CSV 3개 저장 → 파일 올리기 · 미리보기 · 판 저장)",
+      "roles": "전체",
+      "refs": [
+        "SC-50"
+      ],
+      "states": [
+        "db-catalog.html?system=RQMS"
+      ],
+      "verify": "e2e"
+    },
+    {
+      "id": "BH-db-catalog-009",
+      "where": "수집 탭",
+      "trigger": "[추출 SQL 내려받기] 클릭",
+      "expected": "그 원천의 DBMS(Oracle · Tibero = ALL_* 뷰, PostgreSQL · MySQL = information_schema)와 스키마가 들어간 SQL 파일(neodb-catalog-<원천>-<dbms>.sql)을 내려받고 ‘DBA에게 전달해 실행하세요’ 안내. 출력 열 이름 = 형식 v1",
+      "roles": "dbcat.collect(DA · Admin · 담당 모델러)",
+      "refs": [
+        "dbcat.collect",
+        "CAT-3"
+      ],
+      "states": [
+        "db-catalog.html?system=RQMS"
+      ],
+      "verify": "e2e"
+    },
+    {
+      "id": "BH-db-catalog-010",
+      "where": "수집 탭",
+      "trigger": "dbcat.collect가 없는 계정(기관 담당자 · 감리 · 담당 밖 모델러)이 열기",
+      "expected": "[추출 SQL 내려받기] · [파일 고르기] · [예시 파일로 채우기]가 흐리게 + 이유 ‘DA · Admin · 이 시스템 담당 모델러만 할 수 있습니다’, 아래에 같은 안내 문구",
+      "roles": "owner · auditor · 담당 밖",
+      "refs": [
+        "dbcat.collect",
+        "CAT-4"
+      ],
+      "states": [
+        "db-catalog.html?system=RQMS&as=hyun"
+      ],
+      "verify": "e2e"
+    },
+    {
+      "id": "BH-db-catalog-011",
+      "where": "수집 탭",
+      "trigger": "원천이 수집 중지일 때",
+      "expected": "경고 띠 ‘이 원천은 수집 중지 상태입니다 — 원천 관리에서 다시 사용으로 바꾸세요’, [파일 고르기] · [예시 파일로 채우기] 흐리게(이유 같음)",
+      "roles": "dbcat.collect",
+      "refs": [
+        "dbcat.collect"
+      ],
+      "states": [
+        "db-catalog.html?system=RQMS&as=lee"
+      ],
+      "verify": "e2e"
+    },
+    {
+      "id": "BH-db-catalog-012",
+      "where": "수집 탭",
+      "trigger": "[파일 고르기] → CSV 여러 개 고르기",
+      "expected": "UTF-8로 읽고 깨지면 CP949로 다시 읽어 미리보기를 그림(저장하지 않음). .xlsx · .zip은 ‘목업은 CSV만 읽습니다’ 안내(실제 제품은 받음)",
+      "roles": "dbcat.collect",
+      "refs": [
+        "dbcat.collect",
+        "CAT-1"
+      ],
+      "states": [
+        "db-catalog.html?system=RQMS"
+      ],
+      "verify": "e2e"
+    },
+    {
+      "id": "BH-db-catalog-013",
+      "where": "수집 탭",
+      "trigger": "[예시 파일로 채우기] 클릭",
+      "expected": "최신 판 + 테이블 1개를 더한 예시 CSV 3개로 미리보기",
+      "roles": "dbcat.collect",
+      "refs": [],
+      "states": [
+        "db-catalog.html?system=RQMS"
+      ],
+      "verify": "exempt",
+      "exemptReason": "목업 전용 데모 기능(예시 파일)"
+    },
+    {
+      "id": "BH-db-catalog-014",
+      "where": "수집 탭 · 미리보기",
+      "trigger": "파일을 읽은 뒤",
+      "expected": "‘미리보기 — 아직 저장하지 않았습니다’, 파일 이름 · 크기, 테이블 · 컬럼 · 제약 수, 이전 판 대비 변경 요약(없으면 ‘첫 판입니다’)",
+      "roles": "dbcat.collect",
+      "refs": [
+        "SC-50"
+      ],
+      "states": [
+        "db-catalog.html?system=RQMS"
+      ],
+      "verify": "e2e"
+    },
+    {
+      "id": "BH-db-catalog-015",
+      "where": "수집 탭 · 미리보기",
+      "trigger": "막는 문제가 있을 때 — 종류를 알 수 없는 파일 · 필수 열 없음 · 같은 종류 둘 · 세 종류 중 빠짐 · 100MB 초과 · 컬럼 50만 행 초과 · 데이터 행 없음 · 모든 행이 원천 스키마 밖",
+      "expected": "빨간 띠 ‘저장할 수 없습니다 — 막는 문제 n건’과 목록, [판으로 저장] 흐리게(이유 ‘막는 문제를 먼저 해결하세요’)",
+      "roles": "dbcat.collect",
+      "refs": [
+        "CAT-5"
+      ],
+      "states": [
+        "db-catalog.html?system=RQMS"
+      ],
+      "verify": "unit"
+    },
+    {
+      "id": "BH-db-catalog-016",
+      "where": "수집 탭 · 미리보기",
+      "trigger": "경고가 있을 때 — 스키마 밖 행 · 중복 행 · 목록에 없는 테이블의 컬럼/제약 · PK 없는 테이블 · 참조 테이블 없는 FK · 코멘트 없는 테이블 · 모르는 열",
+      "expected": "노란 띠 ‘경고 n종 — 저장할 수 있습니다’, 종류별 건수와 앞 5건. 스키마 밖 · 중복 · 목록에 없는 테이블 행은 빼고 저장",
+      "roles": "dbcat.collect",
+      "refs": [],
+      "states": [
+        "db-catalog.html?system=RQMS"
+      ],
+      "verify": "unit"
+    },
+    {
+      "id": "BH-db-catalog-017",
+      "where": "수집 탭 · 미리보기",
+      "trigger": "[판으로 저장] → 확인 창 [판으로 저장]",
+      "expected": "실행 직전 권한 · 원천 상태를 다시 확인하고 새 판(CAT-<원천>-<순번>)을 저장, 감사 로그 ‘DB 카탈로그 판 저장’, 수집 이력 탭으로 옮겨 ‘판 … 저장했습니다 — 이전 판 대비 …’ 안내. 감사 기록이 실패하면 저장을 되돌리고 오류 안내",
+      "roles": "dbcat.collect",
+      "refs": [
+        "dbcat.collect"
+      ],
+      "states": [
+        "db-catalog.html?system=RQMS"
+      ],
+      "verify": "e2e"
+    },
+    {
+      "id": "BH-db-catalog-018",
+      "where": "수집 탭 · 미리보기",
+      "trigger": "[취소] 클릭",
+      "expected": "미리보기를 지우고 아무것도 저장하지 않음",
+      "roles": "dbcat.collect",
+      "refs": [],
+      "states": [
+        "db-catalog.html?system=RQMS"
+      ],
+      "verify": "e2e"
+    },
+    {
+      "id": "BH-db-catalog-019",
+      "where": "수집 이력 탭",
+      "trigger": "화면 열기",
+      "expected": "판 목록(판 · 수집 시각 · 수집자 · 방식 · 파일 · 테이블/컬럼/제약 수 · 경고 종 수) 최근 순, ‘판은 저장 뒤 바뀌지 않습니다’. 고치기 · 지우기 버튼 없음",
+      "roles": "전체",
+      "refs": [
+        "SC-50",
+        "CAT-5"
+      ],
+      "states": [
+        "db-catalog.html?system=RQMS&tab=hist"
+      ],
+      "verify": "e2e"
+    },
+    {
+      "id": "BH-db-catalog-020",
+      "where": "수집 이력 탭",
+      "trigger": "판이 없을 때",
+      "expected": "‘아직 수집한 판이 없습니다’ + [수집으로]",
+      "roles": "전체",
+      "refs": [],
+      "states": [
+        "db-catalog.html?system=ERP&tab=hist"
+      ],
+      "verify": "e2e"
+    },
+    {
+      "id": "BH-db-catalog-021",
+      "where": "수집 이력 탭",
+      "trigger": "행의 [테이블 보기] 클릭",
+      "expected": "테이블 · 컬럼 탭으로 옮기고 그 판을 고름",
+      "roles": "전체",
+      "refs": [],
+      "states": [
+        "db-catalog.html?system=RQMS&tab=hist"
+      ],
+      "verify": "e2e"
+    },
+    {
+      "id": "BH-db-catalog-022",
+      "where": "수집 이력 탭 · 두 판 비교",
+      "trigger": "이전 · 이후 판 고르기",
+      "expected": "바로 비교: 테이블 추가 · 삭제, 컬럼 추가 · 삭제 · 변경(타입 · 길이 단위 · 정밀도 · 소수점 · NULL — 이전 값 · 이후 값) 표와 요약(‘테이블 +1 · 컬럼 변경 1’). 같은 판이면 ‘서로 다른 두 판을 고르세요’, 차이 없으면 ‘두 판의 구조가 같습니다’",
+      "roles": "전체",
+      "refs": [
+        "SC-50"
+      ],
+      "states": [
+        "db-catalog.html?system=RQMS&tab=hist"
+      ],
+      "verify": "unit"
+    },
+    {
+      "id": "BH-db-catalog-023",
+      "where": "테이블 · 컬럼 탭",
+      "trigger": "화면 열기",
+      "expected": "판 고르기(기본 최신, ‘(최신)’ 표시) · 검색 · 필터 칩(전체 · PK 없음 · 코멘트 없음 · 뷰, 칩마다 개수) · 테이블 목록(테이블 · 종류 · 코멘트 · 컬럼 수 · 행 수(추정) · PK)",
+      "roles": "전체",
+      "refs": [
+        "SC-50",
+        "CAT-6"
+      ],
+      "states": [
+        "db-catalog.html?system=RQMS&tab=tables"
+      ],
+      "verify": "e2e"
+    },
+    {
+      "id": "BH-db-catalog-024",
+      "where": "테이블 · 컬럼 탭",
+      "trigger": "검색창 입력",
+      "expected": "테이블명 · 테이블 코멘트 · 컬럼명 · 컬럼 코멘트로 걸러지고 주소 q=가 바뀜, 개수 ‘n개 중 m개’",
+      "roles": "전체",
+      "refs": [],
+      "states": [
+        "db-catalog.html?system=RQMS&tab=tables"
+      ],
+      "verify": "e2e"
+    },
+    {
+      "id": "BH-db-catalog-025",
+      "where": "테이블 · 컬럼 탭",
+      "trigger": "필터 칩 클릭",
+      "expected": "조건(PK 없음 = 테이블 종류 중 PK 제약 없음, 코멘트 없음, 뷰 = 뷰 · 구체화 뷰)으로 거르고 주소 f=가 바뀜. 결과가 없으면 ‘조건에 맞는 테이블이 없습니다’ + [필터 지우기]",
+      "roles": "전체",
+      "refs": [],
+      "states": [
+        "db-catalog.html?system=RQMS&tab=tables"
+      ],
+      "verify": "e2e"
+    },
+    {
+      "id": "BH-db-catalog-026",
+      "where": "테이블 · 컬럼 탭",
+      "trigger": "테이블 행 클릭 · Enter",
+      "expected": "오른쪽 패널: 테이블 이름 · 스키마 · 종류 · 코멘트 · 행 수(추정, 통계 일자), 컬럼 표(순서 · 이름(PK 굵게 + 배지) · 타입(예: VARCHAR2(20 BYTE), NUMBER(15)) · NULL · 코멘트), 키 표(이름 · PK/UK/FK · 컬럼 · 참조 테이블(컬럼) · 삭제 규칙). 주소 sel=",
+      "roles": "전체",
+      "refs": [],
+      "states": [
+        "db-catalog.html?system=RQMS&tab=tables&sel=RQMS.PRJ_MBR_D"
+      ],
+      "verify": "e2e"
+    },
+    {
+      "id": "BH-db-catalog-027",
+      "where": "테이블 · 컬럼 탭",
+      "trigger": "판 고르기 바꾸기",
+      "expected": "그 판의 테이블로 다시 그리고 선택 패널을 닫음, 주소 snap=",
+      "roles": "전체",
+      "refs": [],
+      "states": [
+        "db-catalog.html?system=RQMS&tab=tables"
+      ],
+      "verify": "e2e"
+    },
+    {
+      "id": "BH-db-catalog-028",
+      "where": "원천 관리 패널",
+      "trigger": "[원천 관리] 클릭",
+      "expected": "그 시스템의 원천 표(원천 · 환경 · 스키마 · 상태 · [고치기])와 지금 원천 고치기 폼(환경 고정 · 대상 스키마 · 상태 사용/중지 · 수집 방식 ‘파일 수집 지금 · 접속 수집 다음 단계’). 남은 환경이 있으면 [새 원천]",
+      "roles": "admin(dbcat.source)",
+      "refs": [
+        "dbcat.source"
+      ],
+      "states": [
+        "db-catalog.html?system=RQMS&as=lee"
+      ],
+      "verify": "e2e"
+    },
+    {
+      "id": "BH-db-catalog-029",
+      "where": "원천 관리 패널",
+      "trigger": "[새 원천] → 환경 · 스키마 입력 → [원천 만들기]",
+      "expected": "환경은 아직 없는 것만 고를 수 있고 DBMS는 시스템에서 정해짐. 저장하면 원천 SRC-<시스템>-<OP|QA|DV>가 생기고 골라지며 감사 로그 ‘DB 카탈로그 원천 등록’, 안내 ‘… 만들었습니다 — 이제 추출 SQL을 내려받을 수 있습니다’",
+      "roles": "admin",
+      "refs": [
+        "dbcat.source"
+      ],
+      "states": [
+        "db-catalog.html?system=RQMS&as=lee"
+      ],
+      "verify": "e2e"
+    },
+    {
+      "id": "BH-db-catalog-030",
+      "where": "원천 관리 패널",
+      "trigger": "스키마를 비우거나 형식이 틀린 채 저장",
+      "expected": "폼 아래 오류 ‘대상 스키마를 하나 이상 입력하세요’ 또는 ‘스키마 이름은 영문으로 시작하고 영문 · 숫자 · _ $ #만 씁니다’, 저장 안 함",
+      "roles": "admin",
+      "refs": [
+        "dbcat.source"
+      ],
+      "states": [
+        "db-catalog.html?system=RQMS&as=lee"
+      ],
+      "verify": "unit"
+    },
+    {
+      "id": "BH-db-catalog-031",
+      "where": "원천 관리 패널",
+      "trigger": "고치기 폼에서 스키마 · 상태 바꿔 [저장]",
+      "expected": "저장하고 감사 로그 ‘DB 카탈로그 원천 변경’(이전 → 이후). 중지해도 저장한 판은 그대로 보임",
+      "roles": "admin",
+      "refs": [
+        "dbcat.source"
+      ],
+      "states": [
+        "db-catalog.html?system=RQMS&as=lee"
+      ],
+      "verify": "e2e"
+    },
+    {
+      "id": "BH-db-catalog-032",
+      "where": "원천 관리 패널",
+      "trigger": "모든 환경(운영 · 검증 · 개발)에 원천이 있을 때 새 원천 시도",
+      "expected": "‘이 시스템에는 운영 · 검증 · 개발 원천이 모두 있습니다’ 안내",
+      "roles": "admin",
+      "refs": [
+        "dbcat.source"
+      ],
+      "states": [
+        "db-catalog.html?system=RQMS&as=lee"
+      ],
+      "verify": "e2e"
+    },
+    {
+      "id": "BH-db-catalog-033",
+      "where": "하단",
+      "trigger": "어느 탭이든",
+      "expected": "안내 한 줄 ‘모델과 비교(일치율) · DB 기준 표준 준수는 다음 단계에서 열립니다. 접속 수집(서버가 직접 조회)도 다음 단계입니다.’",
+      "roles": "전체",
+      "refs": [],
+      "states": [
+        "db-catalog.html?system=RQMS"
+      ],
+      "verify": "e2e"
+    }
+  ]
+}

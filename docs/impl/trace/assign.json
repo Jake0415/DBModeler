@@ -167,6 +167,12 @@
                                                            "P3:용어 자동분석 · 공통표준 새 판"
                                                        ]
                                          },
+                    "db-catalog.html":  {
+                                        "phase":  "P5",
+                                        "tasks":  [
+                                                      "P5:DB 카탈로그"
+                                                  ]
+                                    },
                     "import.html":  {
                                         "phase":  "P5",
                                         "tasks":  [
@@ -460,9 +466,11 @@
                                 "decision":  "Q-2"
                             },
                  "RV-R05":  {
-                                "verify":  "exempt",
-                                "exemptReason":  "W3 — 계획 P1~P6(W1 · W2) 밖. 범위 결정은 사람(01-task-list §6 Q-2)",
-                                "decision":  "Q-2"
+                                "phase":  "P5",
+                                "tasks":  [
+                                              "P5:DB 카탈로그"
+                                          ],
+                                "note":  "01-task-list §6 Q-2 변경(사용자 2026-12-01, 고객 피드백 FB-8 · CAT-8) — DB 카탈로그 C1 · C2 · C3 = P5, C4 접속 수집 = W3 이후"
                             },
                  "SC-00":  {
                                "phase":  "P1",

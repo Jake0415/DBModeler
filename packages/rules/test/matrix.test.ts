@@ -64,6 +64,24 @@ describe('권한 검사 표 — 문서 기대값 (15-rbac §2 · §3)', () => {
     allow('taud', 'out.export', 'sys:ERP');
     deny('tadm', 'out.export', 'role', 'sys:ERP');
   });
+  it('DB 카탈로그: 보기는 역할 있는 계정 · 조회 범위, 수집은 DA · Admin · 담당 모델러, 원천은 Admin (고객 피드백 FB-8 · CAT-4, 사용자 승인 2026-12-01)', () => {
+    allow('tmodin', 'dbcat.view', 'sys:RQMS');
+    allow('town', 'dbcat.view', 'sys:RQMS');
+    allow('taud', 'dbcat.view', 'sys:ERP');
+    deny('taud', 'dbcat.view', 'scope', 'sys:RQMS');
+    deny('tmod', 'dbcat.view', 'scope', 'sys:RQMS');
+    deny('tview', 'dbcat.view', 'role', 'sys:ERP');
+    allow('tmod', 'dbcat.collect', 'sys:ERP');
+    deny('tmod', 'dbcat.collect', 'scope', 'sys:RQMS');
+    allow('tda', 'dbcat.collect', 'sys:ERP');
+    deny('tda', 'dbcat.collect', 'scope', 'sys:RQMS');
+    allow('tadm', 'dbcat.collect', 'sys:RQMS');
+    deny('town', 'dbcat.collect', 'role', 'sys:ERP');
+    deny('taud', 'dbcat.collect', 'role', 'sys:ERP');
+    allow('tadm', 'dbcat.source');
+    deny('tda', 'dbcat.source', 'role');
+    deny('tmodin', 'dbcat.source', 'role');
+  });
   it('업무 영역 만들기: Admin은 모든 시스템', () => {
     allow('tadm', 'area.create', 'sys:RQMS');
     deny('tda', 'area.create', 'scope', 'sys:RQMS');

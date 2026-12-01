@@ -1,0 +1,260 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DB 카탈로그 · NeoDB 목업</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable.min.css">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="assets/app.css">
+<script src="assets/app.js"></script>
+<script src="assets/dbcat.js"></script>
+<style>
+  .dc-steps { display:grid; grid-template-columns:repeat(3,1fr); gap:12px; margin:0 0 16px; }
+  .dc-step { border:1px solid var(--border); border-radius:8px; padding:12px 14px; background:var(--surface); }
+  .dc-step b { display:block; margin-bottom:4px; }
+  .dc-step .n { display:inline-flex; width:20px; height:20px; border-radius:50%; align-items:center; justify-content:center; font-size:12px; background:var(--ds-gray-200); margin-right:6px; }
+  .dc-box { border:1px solid var(--border); border-radius:8px; padding:14px 16px; background:var(--surface); margin-bottom:12px; }
+  .dc-box h3 { font-size:14px; margin:0 0 8px; }
+  .dc-list { margin:6px 0 0; padding-left:18px; }
+  .dc-list li { margin:2px 0; }
+  .dc-kv { display:flex; gap:20px; flex-wrap:wrap; margin:6px 0; }
+  .dc-kv span b { font-variant-numeric:tabular-nums; margin-right:4px; }
+  .dc-tabbody { padding:0 16px 16px; overflow:auto; }
+  .dc-next { margin-top:16px; }
+  #dc-tabs { margin:0; padding:0 16px; }
+  select.input.u-w-auto { width:auto; min-width:180px; flex:none; }
+  #dc-pane .toolbar { border-bottom:0; background:none; }
+  .page-header .actions label { white-space:nowrap; }
+</style>
+</head>
+<body data-page="db-catalog">
+<div id="app">
+<div id="content" class="page">
+  <div class="page-header">
+    <h1 title="운영 · 개발 DB의 구조 정보(스키마 · 테이블 · 컬럼 · 키 · 코멘트)를 모아 판으로 보관합니다 — 데이터 값은 모으지 않습니다">DB 카탈로그</h1>
+    <span class="badge" id="dc-sys"></span>
+    <div class="actions">
+      <label class="caption muted" for="dc-src">수집 원천</label>
+      <select class="input u-w-auto" id="dc-src" aria-label="수집 원천"></select>
+      <button class="btn" id="dc-srcmgr" hidden>원천 관리</button>
+      <a class="btn ghost" id="dc-back" href="system.html">시스템 홈</a>
+    </div>
+  </div>
+  <div id="dc-gate"></div>
+  <div class="page-body" id="dc-body">
+    <div class="main">
+      <div class="tabs u-mb-0" role="tablist" aria-label="DB 카탈로그" id="dc-tabs"></div>
+      <div class="dc-tabbody" id="dc-pane" role="tabpanel"></div>
+    </div>
+    <aside class="rpanel wide" id="pn-dc" aria-label="상세"></aside>
+  </div>
+  <input type="file" id="dc-file" accept=".csv,.xlsx,.zip,text/csv" multiple hidden>
+</div>
+</div>
+<script>
+window.pageInit = function () {
+  const $ = id => document.getElementById(id);
+  const hx = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+  const q0 = new URLSearchParams(location.search);
+  const LIVE_NO = '권한이 바뀌어 이 작업을 할 수 없습니다 — 화면을 새로 고치세요';
+  const NO_COLLECT = 'DA · Admin · 이 시스템 담당 모델러만 할 수 있습니다';
+  // 시스템: 주소의 system → 지금 시스템
+  const sysCode = (SYSLIST.find(s => s.code === q0.get('system')) || curSys()).code;
+  const SYS = SYSLIST.find(s => s.code === sysCode);
+  const ctx = { system: sysCode };
+  let tab = ['collect', 'hist', 'tables'].includes(q0.get('tab')) ? q0.get('tab') : 'collect';
+  let srcId = q0.get('src') || '', snapId = q0.get('snap') || '', tq = q0.get('q') || '', sel = q0.get('sel') || '', tf = q0.get('f') || '';
+  let draft = null, draftFiles = [], cmpA = '', cmpB = '';
+  $('dc-sys').textContent = `${SYS.name} · ${SYS.db}`;
+  $('dc-back').href = `system.html?system=${sysCode}`;
+
+  if (!can('dbcat.view', ctx)) {   // 계약 §1: 볼 권한이 없으면 화면 대신 안내
+    $('dc-body').hidden = true; document.querySelector('.page-header .actions').hidden = true;
+    $('dc-gate').innerHTML = `<div class="pad"><div class="empty u-p-32 u-tc"><span class="et">DB 카탈로그를 볼 권한이 없습니다</span><div class="caption muted">역할이 있는 계정(모델러 · DA · 기관 담당자 · Admin · 감리)이 조회 범위 안의 시스템만 봅니다. 필요하면 Admin에게 요청하세요.</div></div></div>`;
+    return;
+  }
+  const canCollect = () => can('dbcat.collect', ctx), canSource = () => can('dbcat.source');
+  $('dc-srcmgr').hidden = !canSource();
+
+  const srcs = () => dbcatSources(sysCode);
+  const curSrc = () => srcs().find(x => x.id === srcId) || null;
+  const fixSrc = () => { const L = srcs(); if (!L.some(x => x.id === srcId)) srcId = (L.find(x => x.st === '사용') || L[0] || {}).id || ''; };
+  const drawSrcSel = () => { fixSrc(); const L = srcs(); $('dc-src').innerHTML = L.length ? L.map(x => `<option value="${x.id}"${x.id === srcId ? ' selected' : ''}>${hx(x.env)} · ${hx(x.schemas.join(', '))}${x.st === '중지' ? ' (수집 중지)' : ''}</option>`).join('') : '<option value="">원천 없음</option>'; $('dc-src').disabled = !L.length; };
+  $('dc-src').onchange = () => { srcId = $('dc-src').value; draft = null; draftFiles = []; snapId = ''; sel = ''; cmpA = cmpB = ''; draw(); };
+
+  const TABS = () => { const s = curSrc(), n = s ? dbcatSnaps(s.id).length : 0; return [['collect', '수집', ''], ['hist', '수집 이력', n], ['tables', '테이블 · 컬럼', '']]; };
+  const drawTabs = () => { $('dc-tabs').innerHTML = TABS().map(([k, l, n]) => `<button role="tab" id="dt-${k}" aria-controls="dc-pane" aria-selected="${k === tab}" tabindex="${k === tab ? 0 : -1}" class="${k === tab ? 'on' : ''}" data-dt="${k}">${l}${n !== '' ? ` <span class="n">${n}</span>` : ''}</button>`).join(''); $('dc-pane').setAttribute('aria-labelledby', 'dt-' + tab); };
+  $('dc-tabs').addEventListener('click', e => { const b = e.target.closest('[data-dt]'); if (b) { tab = b.dataset.dt; closePanel(); draw(); } });
+  $('dc-tabs').addEventListener('keydown', e => { if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return; const ks = TABS().map(x => x[0]); let i = ks.indexOf(tab); i = e.key === 'Home' ? 0 : e.key === 'End' ? ks.length - 1 : (i + (e.key === 'ArrowRight' ? 1 : -1) + ks.length) % ks.length; tab = ks[i]; closePanel(); draw(); $('dt-' + tab).focus(); e.preventDefault(); });
+
+  const closePanel = () => { $('pn-dc').classList.remove('open'); $('pn-dc').innerHTML = ''; if (tab !== 'tables') sel = ''; };
+  const who = id => hx(USERS[id] ? USERS[id].name : id || '—');
+  const dis = (ok, why) => ok ? '' : ` disabled aria-disabled="true" title="${hx(why)}"`;
+  const NEXT = '<div class="caption muted dc-next">모델과 비교(일치율) · DB 기준 표준 준수는 다음 단계에서 열립니다. 접속 수집(서버가 직접 조회)도 다음 단계입니다.</div>';
+
+  function draw() {
+    drawSrcSel(); drawTabs();
+    urlSync(['system', 'src', 'tab', 'snap', 'q', 'sel', 'f'], { system: sysCode, src: srcId, tab, snap: snapId, q: tq, sel, f: tf });
+    const s = curSrc();
+    if (!s) { $('dc-pane').innerHTML = `<div class="empty u-p-32 u-tc u-mt-16"><span class="et">수집 원천이 없습니다</span><div class="caption muted">원천(시스템 · 환경 · 대상 스키마)을 먼저 만들어야 수집할 수 있습니다. ${canSource() ? '' : '원천은 Admin이 만듭니다.'}</div>${canSource() ? '<button class="btn primary u-mt-12" data-act="srcnew">원천 만들기</button>' : ''}</div>`; return; }
+    if (tab === 'collect') drawCollect(s); else if (tab === 'hist') drawHist(s); else drawTables(s);
+  }
+
+  /* ① 수집 */
+  function drawCollect(s) {
+    const ok = canCollect(), stop = s.st === '중지', last = dbcatSnaps(s.id)[0];
+    const why = !ok ? NO_COLLECT : stop ? '이 원천은 수집 중지 상태입니다 — 원천 관리에서 다시 사용으로 바꾸세요' : '';
+    let h = `<div class="caption muted u-mt-12 u-mb-12">${hx(s.env)} · ${hx(s.dbms)} · 스키마 ${hx(s.schemas.join(', '))} · 마지막 판 ${last ? `<span class="mono">${hx(last.id)}</span> (${hx(last.at)})` : '없음'}</div>
+      <div class="dc-steps">
+        <div class="dc-step"><b><span class="n">1</span>추출 SQL 내려받기</b><div class="caption muted">이 원천의 DBMS · 스키마가 들어간 SQL입니다. 구조 정보만 읽습니다.</div><button class="btn sm u-mt-8" data-act="sql"${dis(ok, NO_COLLECT)}>추출 SQL 내려받기</button></div>
+        <div class="dc-step"><b><span class="n">2</span>DBA가 실행해 CSV 3개로 저장</b><div class="caption muted">SQL*Plus · SQL Developer · psql · DBeaver 등에서 실행하고 결과를 tables · columns · constraints CSV(UTF-8, 첫 줄 = 열 이름)로 저장합니다.</div></div>
+        <div class="dc-step"><b><span class="n">3</span>파일 올리기 → 미리보기 → 판으로 저장</b><div class="caption muted">세 파일을 함께 고르세요. 저장하기 전에 막는 문제와 경고를 보여 줍니다.</div><div class="flex u-gap-8 u-mt-8"><button class="btn sm primary" data-act="pick"${dis(!why, why)}>파일 고르기</button><button class="btn sm ghost" data-act="sample"${dis(!why, why)} title="목업: 예시 CSV 3개로 채웁니다">예시 파일로 채우기</button></div></div>
+      </div>`;
+    if (why && ok) h += `<div class="banner warning u-mb-12"><i data-ic=alert></i><div class="caption">${hx(why)}</div></div>`;
+    if (!ok) h += `<div class="caption muted u-mb-12">수집(추출 SQL · 파일 올리기 · 판 저장)은 ${NO_COLLECT}. 지금은 수집 이력과 테이블 · 컬럼을 볼 수 있습니다.</div>`;
+    if (draft) {
+      const d = draft, prev = last, diff = d.ok && prev ? dbcatDiff(prev, { data: d.data }) : null;
+      h += `<div class="dc-box" aria-live="polite"><h3>미리보기 — 아직 저장하지 않았습니다</h3>
+        <div class="caption muted">파일: ${draftFiles.map(f => `${hx(f.name)} (${(f.size / 1024).toFixed(1)}KB)`).join(' · ')}</div>
+        <div class="dc-kv"><span><b>${d.counts.t}</b>테이블</span><span><b>${d.counts.c}</b>컬럼</span><span><b>${d.counts.k}</b>제약</span>${diff ? `<span class="caption">이전 판(${hx(prev.id)}) 대비: ${hx(dbcatDiffText(diff))}</span>` : prev ? '' : '<span class="caption">첫 판입니다</span>'}</div>
+        ${d.blocks.length ? `<div class="banner danger u-mt-8"><i data-ic=alert></i><div class="caption"><b>저장할 수 없습니다 — 막는 문제 ${d.blocks.length}건</b><ul class="dc-list">${d.blocks.map(b => `<li>${hx(b)}</li>`).join('')}</ul></div></div>` : ''}
+        ${d.warns.length ? `<div class="banner warning u-mt-8"><i data-ic=info></i><div class="caption"><b>경고 ${d.warns.length}종 — 저장할 수 있습니다</b><ul class="dc-list">${d.warns.map(w => `<li>${hx(w.k)} ${w.n}건 — <span class="mono">${hx(w.sample)}</span></li>`).join('')}</ul></div></div>` : d.ok ? '<div class="caption muted u-mt-8">경고 없음</div>' : ''}
+        <div class="flex u-gap-8 u-mt-12"><button class="btn primary" data-act="save"${dis(d.ok, '막는 문제를 먼저 해결하세요')}>판으로 저장</button><button class="btn ghost" data-act="cancel">취소</button></div></div>`;
+    }
+    $('dc-pane').innerHTML = h + NEXT;
+  }
+
+  /* ② 수집 이력 */
+  function drawHist(s) {
+    const L = dbcatSnaps(s.id);
+    if (!L.length) { $('dc-pane').innerHTML = `<div class="empty u-p-32 u-tc u-mt-16"><span class="et">아직 수집한 판이 없습니다</span><div class="caption muted">[수집] 탭에서 추출 SQL을 내려받아 시작하세요.</div><button class="btn sm u-mt-12" data-goto="collect">수집으로</button></div>` + NEXT; return; }
+    if (!L.some(x => x.id === cmpA)) cmpA = (L[1] || L[0]).id; if (!L.some(x => x.id === cmpB)) cmpB = L[0].id;
+    const opt = v => L.map(x => `<option value="${x.id}"${x.id === v ? ' selected' : ''}>${hx(x.id)} · ${hx(x.at)}</option>`).join('');
+    $('dc-pane').innerHTML = `<div class="listhead u-mt-12"><b class="u-fg">${L.length}개 판</b> · 최근 순 · 판은 저장 뒤 바뀌지 않습니다</div>
+      <table class="tbl"><thead><tr><th>판</th><th>수집 시각</th><th>수집자</th><th>방식</th><th>파일</th><th class="num">테이블</th><th class="num">컬럼</th><th class="num">제약</th><th>경고</th><th></th></tr></thead><tbody>
+      ${L.map(x => `<tr><td class="mono">${hx(x.id)}</td><td class="mono">${hx(x.at)}</td><td>${who(x.by)}</td><td>${x.method === 'file' ? '파일' : hx(x.method)}</td><td class="caption">${x.files.map(f => hx(f.name)).join('<br>')}</td><td class="num">${x.counts.t}</td><td class="num">${x.counts.c}</td><td class="num">${x.counts.k}</td><td class="caption">${x.warns.length ? `${x.warns.length}종` : '—'}</td><td><button class="btn sm ghost" data-view="${x.id}">테이블 보기</button></td></tr>`).join('')}</tbody></table>
+      <div class="dc-box u-mt-16"><h3>두 판 비교</h3>
+        <div class="flex u-gap-8 u-wrap"><label class="caption" for="dc-ca">이전</label><select class="input u-w-auto" id="dc-ca">${opt(cmpA)}</select><label class="caption" for="dc-cb">이후</label><select class="input u-w-auto" id="dc-cb">${opt(cmpB)}</select></div>
+        <div id="dc-cmp" class="u-mt-12"></div></div>` + NEXT;
+    const cmp = () => { cmpA = $('dc-ca').value; cmpB = $('dc-cb').value; const a = dbcatSnap(cmpA), b = dbcatSnap(cmpB);
+      if (cmpA === cmpB) { $('dc-cmp').innerHTML = '<div class="caption muted">서로 다른 두 판을 고르세요</div>'; return; }
+      const d = dbcatDiff(a, b), row = (k, cls, t, f, to) => `<tr><td><span class="badge ${cls}">${k}</span></td><td class="mono">${hx(t)}</td><td class="mono caption">${hx(f || '')}</td><td class="mono caption">${hx(to || '')}</td></tr>`;
+      $('dc-cmp').innerHTML = !d.total ? '<div class="caption muted">두 판의 구조가 같습니다</div>' : `<div class="caption u-mb-8"><b>${hx(dbcatDiffText(d))}</b></div><table class="tbl"><thead><tr><th>구분</th><th>대상</th><th>이전</th><th>이후</th></tr></thead><tbody>
+        ${d.tAdd.map(k => row('테이블 추가', 'b-info', k)).join('')}${d.tDel.map(k => row('테이블 삭제', 'b-danger', k)).join('')}${d.cAdd.map(k => row('컬럼 추가', 'b-info', k)).join('')}${d.cDel.map(k => row('컬럼 삭제', 'b-danger', k)).join('')}${d.cChg.map(x => row('컬럼 변경', 'b-warning', x.key, x.from, x.to)).join('')}</tbody></table>`; };
+    $('dc-ca').onchange = cmp; $('dc-cb').onchange = cmp; cmp();
+  }
+
+  /* ③ 테이블 · 컬럼 */
+  function drawTables(s) {
+    const L = dbcatSnaps(s.id);
+    if (!L.length) { $('dc-pane').innerHTML = `<div class="empty u-p-32 u-tc u-mt-16"><span class="et">아직 수집한 판이 없습니다</span><div class="caption muted">판을 저장하면 테이블 · 컬럼을 여기서 찾아볼 수 있습니다.</div><button class="btn sm u-mt-12" data-goto="collect">수집으로</button></div>` + NEXT; return; }
+    if (!L.some(x => x.id === snapId)) snapId = L[0].id;
+    const snap = dbcatSnap(snapId), D = snap.data;
+    const pk = new Set(D.cons.filter(x => x.ty === 'P').map(x => x.s + '.' + x.t));
+    const ncol = t => D.columns.filter(c => c.s === t.s && c.t === t.t).length;
+    const q = tq.trim().toUpperCase();
+    const hit = t => !q || t.t.includes(q) || (t.cm || '').toUpperCase().includes(q) || D.columns.some(c => c.s === t.s && c.t === t.t && (c.c.includes(q) || (c.cm || '').toUpperCase().includes(q)));
+    const FL = { nopk: ['PK 없음', t => t.ty === 'TABLE' && !pk.has(t.s + '.' + t.t)], nocm: ['코멘트 없음', t => !t.cm], view: ['뷰', t => t.ty !== 'TABLE'] };
+    const R = D.tables.filter(hit).filter(t => !tf || !FL[tf] || FL[tf][1](t));
+    $('dc-pane').innerHTML = `<div class="toolbar u-px-0">
+        <label class="caption" for="dc-snap">판</label><select class="input u-w-auto" id="dc-snap">${L.map(x => `<option value="${x.id}"${x.id === snapId ? ' selected' : ''}>${hx(x.id)} · ${hx(x.at)}${x === L[0] ? ' (최신)' : ''}</option>`).join('')}</select>
+        <div class="search" style="flex-basis:280px"><input class="input" id="dc-q" placeholder="테이블 · 컬럼 · 코멘트 찾기" aria-label="테이블, 컬럼, 코멘트 찾기" value="${hx(tq)}"></div>
+        <span role="group" aria-label="필터" class="flex u-gap-8"><button class="chip${!tf ? ' on' : ''}" data-tf="">전체</button>${Object.entries(FL).map(([k, v]) => `<button class="chip${tf === k ? ' on' : ''}" data-tf="${k}">${v[0]} <span class="n">${D.tables.filter(v[1]).length}</span></button>`).join('')}</span></div>
+      <div class="listhead">${R.length === D.tables.length ? `<b class="u-fg">${R.length}개</b>` : `<b class="u-fg">${D.tables.length}개 중 ${R.length}개</b>`} · 판 <span class="mono">${hx(snap.id)}</span> 기준 · 행 수는 통계 추정치</div>
+      <table class="tbl"><thead><tr><th>테이블</th><th>종류</th><th>코멘트</th><th class="num">컬럼</th><th class="num">행 수(추정)</th><th>PK</th></tr></thead><tbody>
+      ${R.map(t => { const k = t.s + '.' + t.t; return `<tr class="click${sel === k ? ' sel' : ''}" data-t="${hx(k)}" tabindex="0"><td class="mono">${hx(t.t)}</td><td>${t.ty === 'TABLE' ? '테이블' : t.ty === 'VIEW' ? '뷰' : '구체화 뷰'}</td><td>${t.cm ? hx(t.cm) : '<span class="faint">없음</span>'}</td><td class="num">${ncol(t)}</td><td class="num">${t.rows == null ? '—' : t.rows.toLocaleString()}</td><td>${t.ty !== 'TABLE' ? '<span class="faint">—</span>' : pk.has(k) ? '있음' : '<span class="badge b-warning">없음</span>'}</td></tr>`; }).join('') || `<tr class="er none"><td colspan="6" class="caption muted u-tc u-p-32"><span class="et">조건에 맞는 테이블이 없습니다</span><button class="btn sm ghost" data-clr="1">필터 지우기</button></td></tr>`}</tbody></table>` + NEXT;
+    liveCount(`${R.length}개`);
+    $('dc-snap').onchange = () => { snapId = $('dc-snap').value; sel = ''; closePanel(); draw(); };
+    let tm; $('dc-q').oninput = () => { clearTimeout(tm); tm = setTimeout(() => { tq = $('dc-q').value; draw(); const el = $('dc-q'); el.focus(); el.setSelectionRange(el.value.length, el.value.length); }, 250); };
+    if (sel) tablePanel(snap, sel); else closePanel();
+  }
+  function tablePanel(snap, key) {
+    const D = snap.data, t = D.tables.find(x => x.s + '.' + x.t === key); if (!t) { sel = ''; closePanel(); return; }
+    const cols = D.columns.filter(c => c.s === t.s && c.t === t.t).sort((a, b) => (a.i || 0) - (b.i || 0));
+    const cons = D.cons.filter(c => c.s === t.s && c.t === t.t), pkCols = cons.filter(c => c.ty === 'P').sort((a, b) => a.pos - b.pos).map(c => c.c);
+    const byK = {}; cons.forEach(c => { (byK[c.k] = byK[c.k] || { k: c.k, ty: c.ty, cols: [], rt: c.rt, rc: [], dr: c.dr }).cols.push(c.c); if (c.rc) byK[c.k].rc.push(c.rc); });
+    const TY = { P: 'PK', U: 'UK', R: 'FK', C: 'CHECK' };
+    $('pn-dc').innerHTML = `<div class="rp-head"><div class="t"><h2 class="mono">${hx(t.t)}</h2><button class="iconbtn close u-w-28 u-h-28" data-close-pn aria-label="닫기"><i data-ic=x></i></button></div><div class="caption muted">${hx(t.s)} · ${t.ty === 'TABLE' ? '테이블' : '뷰'} · ${t.cm ? hx(t.cm) : '코멘트 없음'}${t.rows != null ? ` · 행 ${t.rows.toLocaleString()}(추정, ${hx(t.an || '통계 일자 없음')})` : ''}</div></div>
+      <div class="rp-body"><h3 class="u-mb-8">컬럼 ${cols.length}</h3><table class="tbl"><thead><tr><th class="num">#</th><th>컬럼</th><th>타입</th><th>NULL</th><th>코멘트</th></tr></thead><tbody>
+        ${cols.map(c => `<tr><td class="num">${c.i == null ? '' : c.i}</td><td class="mono">${pkCols.includes(c.c) ? '<b>' + hx(c.c) + '</b> <span class="badge">PK</span>' : hx(c.c)}</td><td class="mono caption">${hx(dbcatTypeText(c))}</td><td>${c.nl === 'N' ? 'NOT NULL' : ''}</td><td class="caption">${c.cm ? hx(c.cm) : '<span class="faint">—</span>'}</td></tr>`).join('')}</tbody></table>
+        <h3 class="u-mt-16 u-mb-8">키 ${Object.keys(byK).length}</h3>${Object.keys(byK).length ? `<table class="tbl"><thead><tr><th>이름</th><th>종류</th><th>컬럼</th><th>참조</th></tr></thead><tbody>${Object.values(byK).map(k => `<tr><td class="mono caption">${hx(k.k)}</td><td>${TY[k.ty]}</td><td class="mono caption">${hx(k.cols.join(', '))}</td><td class="mono caption">${k.rt ? hx(k.rt + '(' + k.rc.join(', ') + ')') + (k.dr ? ` · ${hx(k.dr)}` : '') : ''}</td></tr>`).join('')}</tbody></table>` : '<div class="caption muted">키 없음</div>'}</div>`;
+    $('pn-dc').classList.add('open'); if (window.drawIcons) drawIcons($('pn-dc'));
+  }
+
+  /* 원천 관리 (Admin, 계약 §0 · §2) */
+  function srcPanel(edit) {
+    const s = edit ? curSrc() : null, used = new Set(srcs().map(x => x.env)), envs = DBCAT_ENVS.filter(e => !used.has(e));
+    if (!s && !envs.length) { toast('이 시스템에는 운영 · 검증 · 개발 원천이 모두 있습니다', 'info'); return; }
+    const L = srcs();
+    $('pn-dc').innerHTML = `<div class="rp-head"><div class="t"><h2>수집 원천 관리</h2><button class="iconbtn close u-w-28 u-h-28" data-close-pn aria-label="닫기"><i data-ic=x></i></button></div><div class="caption muted">${hx(SYS.name)} · DBMS ${hx(dbmsKey(SYS.db))}(시스템에서 정해지고 바꾸지 않습니다)</div></div>
+      <div class="rp-body">
+        ${L.length ? `<table class="tbl u-mb-16"><thead><tr><th>원천</th><th>환경</th><th>스키마</th><th>상태</th><th></th></tr></thead><tbody>${L.map(x => `<tr${s && s.id === x.id ? ' class="sel"' : ''}><td class="mono caption">${hx(x.id)}</td><td>${hx(x.env)}</td><td class="mono caption">${hx(x.schemas.join(', '))}</td><td>${x.st === '중지' ? '<span class="badge">수집 중지</span>' : '사용'}</td><td><button class="btn sm ghost" data-srcedit="${x.id}">고치기</button></td></tr>`).join('')}</tbody></table>` : ''}
+        <h3 class="u-mb-8">${s ? `고치기 — ${hx(s.id)}` : '새 원천'}</h3>
+        <div class="field"><label for="sf-env">환경</label>${s ? `<input class="input" id="sf-env" value="${hx(s.env)}" disabled>` : `<select class="input" id="sf-env">${envs.map(e => `<option>${e}</option>`).join('')}</select>`}</div>
+        <div class="field"><label for="sf-sch">대상 스키마 <span class="caption muted">(쉼표로 여러 개)</span></label><input class="input mono" id="sf-sch" value="${hx(s ? s.schemas.join(', ') : SYS.schema || '')}"><div class="caption muted">시스템 스키마(SYS · SYSTEM · pg_catalog 등)는 추출 SQL에서 뺍니다.</div></div>
+        ${s ? `<div class="field"><label for="sf-st">상태</label><select class="input" id="sf-st"><option${s.st !== '중지' ? ' selected' : ''}>사용</option><option${s.st === '중지' ? ' selected' : ''}>중지</option></select><div class="caption muted">중지해도 이미 저장한 판은 그대로 보입니다.</div></div>` : ''}
+        <div class="field"><label>수집 방식</label><div class="caption">파일 수집 <span class="badge b-info">지금</span> · 접속 수집 <span class="badge">다음 단계</span></div></div>
+        <div class="caption err" id="sf-err" role="alert"></div>
+      </div>
+      <div class="rp-foot"><button class="btn ghost" data-close-pn>닫기</button><span class="grow"></span>${s && envs.length ? '<button class="btn" data-act="srcnew">새 원천</button>' : ''}<button class="btn primary" data-act="srcsave" data-id="${s ? s.id : ''}">${s ? '저장' : '원천 만들기'}</button></div>`;
+    $('pn-dc').classList.add('open'); if (window.drawIcons) drawIcons($('pn-dc'));
+  }
+
+  /* 파일 읽기 — UTF-8로 읽고 깨지면 CP949(EUC-KR)로 다시 (계약 §3) */
+  const readText = f => new Promise(res => { const r = new FileReader(); r.onload = () => { const t = String(r.result || ''); if (!t.includes('�')) return res(t); const r2 = new FileReader(); r2.onload = () => res(String(r2.result || '')); r2.readAsText(f, 'euc-kr'); }; r.readAsText(f, 'utf-8'); });
+  const preview = files => { const s = curSrc(); draftFiles = files; draft = dbcatParse(files, s); tab = 'collect'; draw(); };
+  $('dc-file').onchange = async () => {
+    const fs = [...$('dc-file').files]; $('dc-file').value = ''; if (!fs.length) return;
+    const other = fs.filter(f => !/\.csv$/i.test(f.name));
+    if (other.length) { toast(`목업은 CSV만 읽습니다 — ${other.map(f => f.name).join(', ')}은(는) 실제 제품에서 엑셀 · zip으로 받습니다`, 'info'); }
+    const csv = fs.filter(f => /\.csv$/i.test(f.name)); if (!csv.length) return;
+    preview(await Promise.all(csv.map(async f => ({ name: f.name, size: f.size, text: await readText(f) }))));
+  };
+
+  document.addEventListener('click', async e => {
+    const t = e.target.closest('[data-act],[data-goto],[data-view],[data-tf],[data-clr],[data-close-pn],[data-srcedit],tr[data-t]'); if (!t || !$('content').contains(t)) return;
+    if (t.matches('[data-close-pn]')) { sel = ''; closePanel(); if (tab === 'tables') draw(); return; }
+    if (t.dataset.goto) { tab = t.dataset.goto; draw(); return; }
+    if (t.dataset.view) { snapId = t.dataset.view; tab = 'tables'; sel = ''; draw(); return; }
+    if (t.dataset.tf != null && t.matches('[data-tf]')) { tf = t.dataset.tf; sel = ''; draw(); return; }
+    if (t.dataset.clr) { tf = ''; tq = ''; draw(); return; }
+    if (t.matches('tr[data-t]')) { sel = t.dataset.t; draw(); return; }
+    if (t.dataset.srcedit) { srcId = t.dataset.srcedit; draw(); srcPanel(true); return; }
+    const a = t.dataset.act, s = curSrc();
+    if (a === 'srcnew') { srcPanel(false); return; }
+    if (a === 'srcsave') {
+      if (!liveCan('dbcat.source')) { toast(LIVE_NO, 'danger'); return; }
+      const id = t.dataset.id, r = dbcatSourceSave(id ? { id, schemas: $('sf-sch').value.split(','), st: $('sf-st').value } : { sys: sysCode, env: $('sf-env').value, schemas: $('sf-sch').value.split(',') });
+      if (!r.ok) { $('sf-err').textContent = r.why; return; }
+      srcId = r.src.id; closePanel(); draw(); toast(id ? `원천 ${r.src.id}을(를) 저장했습니다 — 감사 로그에 남았습니다` : `원천 ${r.src.id}을(를) 만들었습니다 — 이제 추출 SQL을 내려받을 수 있습니다`, 'success'); return;
+    }
+    if (!s) return;
+    if (a === 'sql') {
+      if (!liveCan('dbcat.collect', ctx)) { toast(LIVE_NO, 'danger'); return; }
+      const url = URL.createObjectURL(new Blob(['﻿' + dbcatSql(s)], { type: 'application/sql;charset=utf-8' })), el = document.createElement('a');
+      el.href = url; el.download = `neodb-catalog-${s.id}-${s.dbms.toLowerCase()}.sql`; document.body.appendChild(el); el.click(); el.remove(); setTimeout(() => URL.revokeObjectURL(url), 2000);
+      toast(`추출 SQL(${s.dbms})을 내려받았습니다 — DBA에게 전달해 실행하세요`, 'info'); return;
+    }
+    if (a === 'pick') { if (!liveCan('dbcat.collect', ctx)) { toast(LIVE_NO, 'danger'); return; } $('dc-file').click(); return; }
+    if (a === 'sample') { preview(dbcatSampleFiles(s)); return; }
+    if (a === 'cancel') { draft = null; draftFiles = []; draw(); return; }
+    if (a === 'save') {
+      if (!draft || !draft.ok) return;
+      const ok = await askConfirm('판으로 저장', `테이블 ${draft.counts.t} · 컬럼 ${draft.counts.c} · 제약 ${draft.counts.k}을(를) ${s.id}의 새 판으로 저장합니다. 판은 저장 뒤 고치거나 지울 수 없습니다.${draft.warns.length ? ` 경고 ${draft.warns.length}종은 그대로 기록됩니다.` : ''}`, '판으로 저장');
+      if (!ok) return;
+      if (!liveCan('dbcat.collect', ctx)) { toast(LIVE_NO, 'danger'); return; }
+      if (curSrc().st === '중지') { toast('그사이 원천이 수집 중지되었습니다 — 저장하지 않았습니다', 'danger'); return; }
+      const r = dbcatSave(s, draft, draftFiles);
+      if (!r.ok) { toast(r.why, 'danger'); return; }
+      draft = null; draftFiles = []; snapId = r.snap.id; tab = 'hist'; draw();
+      toast(`판 ${r.snap.id}을(를) 저장했습니다${r.diff ? ` — 이전 판 대비 ${dbcatDiffText(r.diff)}` : ' — 첫 판'} · 감사 로그에 남았습니다`, 'success'); return;
+    }
+  });
+  document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches && e.target.matches('tr[data-t]')) { sel = e.target.dataset.t; draw(); } });
+  $('dc-srcmgr').onclick = () => srcPanel(!!curSrc());
+  draw();
+};
+</script>
+</body>
+</html>

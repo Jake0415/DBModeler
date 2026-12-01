@@ -33,6 +33,9 @@
 | `area.manage` | admin | org |  |  |
 | `model.submit` | modeler | sys |  |  |
 | `out.export` | modeler, da, owner, auditor | view |  | 모델러만이면 담당 시스템 · 개인정보 컬럼 목록은 사유 |
+| `dbcat.view` | modeler, da, owner, admin, auditor | view |  | 계정의 조회 범위대로 · 구조 정보만 |
+| `dbcat.collect` | modeler, da, admin | sys | 예 |  |
+| `dbcat.source` | admin | org |  |  |
 | `dict.view` | * | org |  |  |
 | `dict.request` | modeler, da | org |  |  |
 | `cand.decide` | da | org |  |  |
@@ -78,6 +81,18 @@
 | `out.export` DDL · ERD · 산출물 내려받기 | 대상 없음 | 역할 | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | 역할 | 기한 | ✓ | 중지 | ✓ |
 | `out.export` DDL · ERD · 산출물 내려받기 | 통합ERP | 역할 | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | 역할 | 기한 | ✓ | 중지 | ✓ |
 | `out.export` DDL · ERD · 산출물 내려받기 | 요구사항관리 | 역할 | ✓ | ✓ | 범위 | 범위 | ✓ | ✓ | 범위 | 역할 | 기한 | ✓ | 중지 | ✓ |
+
+## 권한 판정 — DB 카탈로그
+
+| 권한 | 대상 | tadm | tda | tda2 | tmod | tmodin | town | town2 | taud | tview | texp | tdatmp | tstop | tmulti |
+|---|---|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|
+| `dbcat.view` DB 카탈로그 보기 | 대상 없음 | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | 역할 | 기한 | ✓ | 중지 | ✓ |
+| `dbcat.view` DB 카탈로그 보기 | 통합ERP | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | 역할 | 기한 | ✓ | 중지 | ✓ |
+| `dbcat.view` DB 카탈로그 보기 | 요구사항관리 | ✓ | ✓ | ✓ | 범위 | ✓ | ✓ | ✓ | 범위 | 역할 | 기한 | ✓ | 중지 | ✓ |
+| `dbcat.collect` 추출 SQL 내려받기 · 카탈로그 파일 올리기 · 판 저장 | 대상 없음 | ✓ | ✓ | ✓ | ✓ | ✓ | 역할 | 역할 | 역할 | 역할 | 기한 | ✓ | 중지 | ✓ |
+| `dbcat.collect` 추출 SQL 내려받기 · 카탈로그 파일 올리기 · 판 저장 | 통합ERP | ✓ | ✓ | 범위 | ✓ | ✓ | 역할 | 역할 | 역할 | 역할 | 기한 | ✓ | 중지 | ✓ |
+| `dbcat.collect` 추출 SQL 내려받기 · 카탈로그 파일 올리기 · 판 저장 | 요구사항관리 | ✓ | 범위 | ✓ | 범위 | 범위 | 역할 | 역할 | 역할 | 역할 | 기한 | 범위 | 중지 | 범위 |
+| `dbcat.source` DB 카탈로그 수집 원천 관리 | 대상 없음 | ✓ | 역할 | 역할 | 역할 | 역할 | 역할 | 역할 | 역할 | 역할 | 기한 | 역할 | 중지 | 역할 |
 
 ## 권한 판정 — 표준 사전
 

@@ -21,6 +21,7 @@
     <h1 id="sys-name">요구사항관리</h1>
     <span class="badge" id="sys-badge">Oracle 19c · RQMS</span>
     <div class="actions">
+      <a class="btn" href="db-catalog.html" id="sys-cat">DB 카탈로그</a>
       <a class="btn" href="settings.html#sys" id="sys-set">시스템 설정</a>
       <button class="btn" id="bulk-btn" hidden>사용 중인 영역 모두 옮기기 · 복제</button><a class="btn" href="model.html?sys=1">시스템 전체 ERD</a><button class="btn primary" id="add-area"><i data-ic=plus></i>업무 영역</button>
     </div>
@@ -113,6 +114,7 @@ window.pageInit = function () {
   $('k-areas').textContent = ids.length; $('k-tc').textContent = `${T} · ${Cc}`;
   // plain text, not a badge per area (one badge per row)
   $('k-final').innerHTML = ids.map(a => `${esc(getModels()[a].name)} <span class="${getOrg().finalModel[a] !== false ? '' : 'muted'}">${getOrg().finalModel[a] !== false ? '사용' : '안 함'}</span>`).join('<span class="faint">, </span>');
+  { const c0 = curSys().code; $('sys-cat').hidden = !can('dbcat.view', { system: c0 }); $('sys-cat').href = 'db-catalog.html?system=' + c0; }   /* 고객 피드백 C1: DB 카탈로그 — 볼 권한이 있을 때만 */
   $('sys-set').hidden = !can('settings');   // settings are Admin-only — no link into a 403 for everyone else
   /* UX4-02: 지금 시스템이 사용 중지 · 삭제(30일 보관)된 시스템이면 빈 화면 대신 안내 — Admin(settings)은 [시스템 설정에서 되살리기 · 다시 사용]으로 그 시스템을 골라 연다.
      그 밖의 역할은 안내만(R-17: 할 수 없는 버튼은 보이지 않음). 이 시스템에는 새 업무 영역을 만들지 않는다(가져오기 · [+ 업무 영역] 모두) */

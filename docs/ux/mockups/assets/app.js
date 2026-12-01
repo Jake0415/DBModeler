@@ -75,6 +75,9 @@
     { id: 'area.manage', g: '모델', n: '업무 영역 옮기기 · 복제 · 사용 중지 · 삭제', roles: ['admin'], scope: 'org', note: '결재 중인 영역은 회수 뒤 (25)' },
     { id: 'model.submit', g: '모델', n: '모델 확정 신청', roles: ['modeler'], scope: 'sys', note: '회수는 신청한 사람만 — 사업 종료 인계 때는 인수자 · DA' },
     { id: 'out.export', g: '모델', n: 'DDL · ERD · 산출물 내려받기', roles: ['modeler', 'da', 'owner', 'auditor'], scope: 'view', note: '모델러는 담당 시스템 · 내려받을 때마다 감사 로그 · 개인정보 컬럼 목록은 DA · 기관 담당자 · 감리만, 사유 (R-14)' },
+    { id: 'dbcat.view', g: 'DB 카탈로그', n: 'DB 카탈로그 보기', roles: ['modeler', 'da', 'owner', 'admin', 'auditor'], scope: 'view', note: '계정의 조회 범위대로 · 구조 정보만 (사용자 승인 2026-12-01, 고객 피드백 FB-8)' },
+    { id: 'dbcat.collect', g: 'DB 카탈로그', n: '추출 SQL 내려받기 · 카탈로그 파일 올리기 · 판 저장', roles: ['modeler', 'da', 'admin'], scope: 'sys', adminAll: true, note: 'DA · Admin · 그 시스템 담당 모델러 (CAT-4)' },
+    { id: 'dbcat.source', g: 'DB 카탈로그', n: 'DB 카탈로그 수집 원천 관리', roles: ['admin'], scope: 'org', note: '접속 정보(C4)도 Admin만' },
     { id: 'dict.view', g: '표준 사전', n: '표준 사전 · 변경 내역 보기', roles: ['*'], scope: 'org' },
     { id: 'dict.request', g: '표준 사전', n: '사전 신청 · 사전 엑셀 일괄 · 후보 등록', roles: ['modeler', 'da'], scope: 'org' },
     { id: 'cand.decide', g: '표준 사전', n: '후보 큐 판단', roles: ['da'], scope: 'org' },
@@ -2590,6 +2593,10 @@
       s: ['(1~2단계) 방식 · 종류를 고르고 파일을 올립니다', '(3~5단계) 자동 검사 결과에서 오류 행을 고칩니다', '(6단계) 정상 행을 [신청]하거나 [바구니로 보내기]로 묶습니다'],
       when: '수십 ~ 수천 건을 한 번에 올리거나 고칠 때', note: '올린 파일은 30일 보관', l: [['uploads.html', '지난 업로드 → 업로드 이력'], ['dict-grid.html', '몇 건뿐 → 직접 등록']],
       v: [{ if: () => !can('dict.request'), d: '엑셀 파일을 올려 사전 등록 전 자동 검사 결과를 봅니다.', s: ['(1~2단계) 방식 · 종류를 고르고 파일을 올립니다', '(3~5단계) 자동 검사 결과와 오류를 봅니다', '고치기 · 신청은 모델러 · DA에게 요청합니다'], who: '검사 결과 보기까지만 — 고치기 · 신청은 모델러 · DA', ro: 1, l: [['uploads.html', '지난 업로드 → 업로드 이력']] }] },
+    'db-catalog.html': { n: 'DB 카탈로그', d: '운영 · 개발 DB의 구조 정보(테이블 · 컬럼 · 키 · 코멘트)를 파일로 모아 판으로 보관하고, 판끼리 비교합니다.',
+      s: ['[수집] 탭에서 추출 SQL을 내려받아 DBA에게 전달합니다', 'DBA가 실행해 만든 CSV 3개(테이블 · 컬럼 · 제약)를 올리고 미리보기에서 막는 문제 · 경고를 확인합니다', '[판으로 저장]하면 [수집 이력]에서 이전 판과 비교하고 [테이블 · 컬럼]에서 찾아봅니다'],
+      when: '운영 DB가 실제로 어떻게 생겼는지 확인하거나, 구조 변경을 추적할 때', note: '구조 정보만 모읍니다(데이터 값 없음) · 판은 저장 뒤 바뀌지 않음 · 저장은 감사 로그에 남음', l: [['system.html', '시스템 홈으로']],
+      v: [{ if: () => !can('dbcat.collect', { system: curSys().code }), d: '수집한 DB 구조(판)와 판 사이 변경을 봅니다.', who: '보기만 — 수집은 DA · Admin · 그 시스템 담당 모델러', ro: 1 }] },
     'uploads.html': { n: '업로드 이력', d: '내가 올린 엑셀 묶음의 검사 · 신청 · 반영 상태를 보고, 멈춘 작업을 이어 갑니다.',
       s: ['상태(임시 저장 · 신청됨 · 반영됨 …)로 묶음을 거릅니다', '임시 저장 묶음은 [이어서 작업]으로 멈춘 단계부터 합니다', '반영된 묶음은 [반영본 다시 올려 확인]으로 사전과 맞춰 봅니다'],
       when: '올린 파일이 어디까지 갔는지 확인할 때', note: '파일은 30일 보관 · 원본은 올린 사람과 DA만 열람', l: [['excel-import.html', '새 파일 → 사전 엑셀 일괄']],
@@ -2733,6 +2740,7 @@
     { file: 'uploads.html', ids: 'SC-15', name: '업로드 이력', menu: '표준 사전', docs: [['07 E4', D.excel]], states: [['전체', 'uploads.html'], ['UP-2026-0007', 'uploads.html?b=UP-2026-0007']] },
     { file: 'candidates.html', ids: 'SC-14', name: '후보 큐', menu: '표준 사전', docs: [['02 §3.4', D.flows], ['30 MD-42·43', D.meta]], states: [['DA로 보기', 'candidates.html?as=lee'], ['모델러로 보기', 'candidates.html?as=park']] },
     { file: 'approvals.html', ids: 'SC-20 · PN-21 · MO-22 · MO-23', name: '결재함 · 문서 상세 · 자기 승인 · 반려', menu: '결재', docs: [['02 §4 결재 흐름', D.flows], ['30 MD-20~27', D.meta]], states: [['대기함(김모델)', 'approvals.html'], ['엑셀 문서', 'approvals.html?doc=REQ-2026-0016'], ['모델 확정(리스크 v2)', 'approvals.html?doc=REQ-2026-0011'], ['최종 승인 차례(이현업)', 'approvals.html?doc=REQ-2026-0010&as=hyun'], ['완료 문서', 'approvals.html?doc=REQ-2026-0007']] },
+    { file: 'db-catalog.html', ids: 'SC-50', name: 'DB 카탈로그(파일 수집 · 수집 이력 · 테이블/컬럼)', menu: '시스템', docs: [['고객 피드백 C1 계약', '../review/customer-feedback-1201/03-c1-contract.md'], ['수집 방식 플랜', '../review/customer-feedback-1201/02-db-catalog-plan.md']], states: [['수집(모델러 김모델)', 'db-catalog.html?system=RQMS'], ['수집 이력', 'db-catalog.html?system=RQMS&tab=hist'], ['테이블 · 컬럼', 'db-catalog.html?system=RQMS&tab=tables'], ['Admin(이데이터) — 원천 관리', 'db-catalog.html?system=RQMS&as=lee'], ['기관 담당자(이현업) — 보기만', 'db-catalog.html?system=RQMS&as=hyun'], ['판 없음(통합ERP)', 'db-catalog.html?system=ERP']] },
     { file: 'system.html', ids: 'SC-30', name: '시스템 홈', menu: '시스템', docs: [['02 §1', D.flows]], states: [['요구사항관리', 'system.html']] },
     { file: 'model.html', ids: 'SC-31 · PN-32 · PN-33 · PN-31G · PN-39 · PN-35 · PN-38', name: '모델(ERD 캔버스 · 사전 패널 · 엔터티 패널 · 표 보기 · 모델 검토 · 게이트 A · 확정 신청)', menu: '시스템', docs: [['03 ERD 편집기', D.erd], ['02 §5.1~5.4·5.7', D.flows], ['22 §6 SWS 비교 결정', D.sws], ['23 §6-2·5·6 캔버스 숫자', D.perf]], states: [['요구사항·프로젝트(편집)', 'model.html'], ['리스크(검토 중)', 'model.html?area=risk'], ['v4 확정본 사본', 'model.html?area=rq&snap=REQ-2026-0003'], ['예시: 미준수 해결 후(조회 전용)', 'model.html?state=resolved']] },
     { file: 'standardize.html', ids: 'SC-34', name: '표준 맞추기', menu: '시스템', docs: [['02 §5.3', D.flows], ['30 MD-42·50~55', D.meta]], states: [['요구사항·프로젝트', 'standardize.html'], ['예외만', 'standardize.html?f=ex'], ['DDL 가져오기 직후', 'standardize.html?from=import'], ['리스크(대상 없음)', 'standardize.html?area=risk']] },
@@ -3407,7 +3415,7 @@
     const nUnread = unread();
     const page = document.body.dataset.page;
     // v17 (11 §2.1): top menu = global moves; the active tab follows the screen family
-    const TAB = { system: 'model', model: 'model', dictionary: 'dict', excel: 'dict', candidates: 'dict', 'dict-grid': 'dict', 'domain-groups': 'dict', datatypes: 'dict', rules: 'dict', 'std-common': 'dict', approvals: 'appr', settings: 'admin', audit: 'admin', 'ops-status': 'admin' }[page] || '';
+    const TAB = { system: 'model', model: 'model', 'db-catalog': 'model', dictionary: 'dict', excel: 'dict', candidates: 'dict', 'dict-grid': 'dict', 'domain-groups': 'dict', datatypes: 'dict', rules: 'dict', 'std-common': 'dict', approvals: 'appr', settings: 'admin', audit: 'admin', 'ops-status': 'admin' }[page] || '';
     const here = f => curFile() === f ? ' on" aria-current="page' : '';
     const cur = (on, f) => on ? (curFile() === f ? ' aria-current="page"' : ' aria-current="true"') : '';
     const qn0 = queueCount(), late = myQueue(getDocs()).some(d => docLate(d)), cq = candOpenCount();

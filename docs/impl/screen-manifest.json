@@ -248,6 +248,38 @@
    ]
   },
   {
+   "file": "db-catalog.html",
+   "ids": "SC-50",
+   "name": "DB 카탈로그(파일 수집 · 수집 이력 · 테이블/컬럼)",
+   "menu": "시스템",
+   "states": [
+    {
+     "label": "수집(모델러 김모델)",
+     "url": "db-catalog.html?system=RQMS"
+    },
+    {
+     "label": "수집 이력",
+     "url": "db-catalog.html?system=RQMS&tab=hist"
+    },
+    {
+     "label": "테이블 · 컬럼",
+     "url": "db-catalog.html?system=RQMS&tab=tables"
+    },
+    {
+     "label": "Admin(이데이터) — 원천 관리",
+     "url": "db-catalog.html?system=RQMS&as=lee"
+    },
+    {
+     "label": "기관 담당자(이현업) — 보기만",
+     "url": "db-catalog.html?system=RQMS&as=hyun"
+    },
+    {
+     "label": "판 없음(통합ERP)",
+     "url": "db-catalog.html?system=ERP"
+    }
+   ]
+  },
+  {
    "file": "system.html",
    "ids": "SC-30",
    "name": "시스템 홈",

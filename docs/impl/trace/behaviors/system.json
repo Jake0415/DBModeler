@@ -1032,6 +1032,21 @@
         "system.html"
       ],
       "verify": "e2e"
+    },
+    {
+      "id": "BH-system-074",
+      "where": "머리",
+      "trigger": "버튼 ‘DB 카탈로그’ 클릭",
+      "expected": "db-catalog.html?system=<지금 시스템>으로 이동. dbcat.view가 없으면 버튼이 보이지 않음",
+      "roles": "전체(dbcat.view)",
+      "refs": [
+        "SC-50",
+        "dbcat.view"
+      ],
+      "states": [
+        "system.html"
+      ],
+      "verify": "e2e"
     }
   ]
 }
