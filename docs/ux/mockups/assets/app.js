@@ -3451,21 +3451,21 @@
     const modelish = page === 'model';   // model family screens (model · standardize · DDL · outputs · import)
     const maxW = () => { if (!modelish) return 400; const rp = modelish ? [...document.querySelectorAll('.rpanel.open')].reduce((w, p) => w + p.getBoundingClientRect().width, 0) : 0; return Math.max(240, modelish ? app.clientWidth - rp - 760 : 400); };
     let curW = 0;
+    /* fixed tree width (12 §4.6 결정 #4 개정, 2026-12-02): 1920 = 380px(요구사항관리의 ‘영역 · 판 · 작성 상태’ 줄이 잘리지 않는 폭), 1600~1919 = 280px(ERD P2-12 캔버스 몫) */
+    const TREE_W = () => document.documentElement.classList.contains('frame-1600') || window.innerWidth < 1900 ? 280 : 380;
     const setW = w => { if (minned()) return; curW = Math.round(Math.min(Math.max(w, 240), maxW())); app.style.setProperty('--nav', curW + 'px'); const rs = nav.querySelector('#tr-rs'); rs.setAttribute('aria-valuenow', curW); rs.setAttribute('aria-valuemin', 240); rs.setAttribute('aria-valuemax', maxW()); };
     const needW = () => { tree.classList.add('measure'); const w = [...tree.querySelectorAll('.trow2, .tlinks')].reduce((m, el) => Math.max(m, el.scrollWidth), 0); tree.classList.remove('measure'); return w + 24; };
     function fit() {
       if (minned()) return;
-      if (!modelish) { setW(Math.max(curW, needW(), 240)); return; }   // home · system home: content fit up to 400px (ERP names need it)
+      if (!modelish) { setW(ST.manual ? (curW || ST.w || TREE_W()) : TREE_W()); return; }   // home · system home: the same fixed width (2026-12-02 — no jump between screens or systems)
       if (modelish && app.clientWidth - [...document.querySelectorAll('.rpanel.open')].reduce((w, p) => w + p.getBoundingClientRect().width, 0) - 760 < 240) { app.classList.add('treemin'); syncMin(); return; }   // not even 240px fits → the tree folds first (not remembered)
-      if (ST.manual) { setW(curW || ST.w || 264); return; }
-      // ERD P2-12: below 1920 the content-fit width stops at 280 (long ERP names end in … with a tooltip) — the canvas keeps its room
-      const cap = document.documentElement.classList.contains('frame-1600') || window.innerWidth < 1900 ? 280 : 1e4;
-      setW(Math.min(Math.max(curW, needW(), 240), cap));
+      if (ST.manual) { setW(curW || ST.w || TREE_W()); return; }
+      setW(TREE_W());   // 2026-12-02 사용자 피드백: 폭은 시스템 · 내용과 상관없이 고정(12 §4.6 결정 #4 개정) — 긴 이름은 말줄임 + 툴팁
     }
     window.addEventListener('resize', () => { if (!minned()) { const c = curW; curW = 0; setW(c || ST.w || 264); fit(); } });
     const rs = nav.querySelector('#tr-rs');
     rs.addEventListener('pointerdown', e => { if (minned()) return; e.preventDefault(); rs.setPointerCapture(e.pointerId); const x0 = e.clientX, w0 = curW; const mv = ev => setW(w0 + ev.clientX - x0); const up = () => { rs.removeEventListener('pointermove', mv); rs.removeEventListener('pointerup', up); ST.manual = true; ST.w = curW; save(); window.dispatchEvent(new Event('resize')); }; rs.addEventListener('pointermove', mv); rs.addEventListener('pointerup', up); });
-    rs.addEventListener('dblclick', () => { ST.manual = false; ST.w = 0; save(); curW = 0; setW(needW()); toast(`트리 폭을 내용에 맞췄습니다 · ${curW}px`, 'info'); window.dispatchEvent(new Event('resize')); });
+    rs.addEventListener('dblclick', () => { ST.manual = false; ST.w = 0; save(); curW = 0; setW(TREE_W()); toast(`트리 폭을 기본 폭으로 되돌렸습니다 · ${curW}px`, 'info'); window.dispatchEvent(new Event('resize')); });
     rs.addEventListener('keydown', e => { if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return; e.preventDefault(); setW(curW + (e.key === 'ArrowRight' ? 16 : -16)); ST.manual = true; ST.w = curW; save(); window.dispatchEvent(new Event('resize')); });
     // ---- collapse to the 56px icon column
     const btn = nav.querySelector('#tr-min');

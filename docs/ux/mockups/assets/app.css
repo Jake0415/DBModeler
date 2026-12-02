@@ -226,21 +226,22 @@ body.dict-in-tree .side-tab, body.dict-in-tree #side [data-toggle="side"] { disp
 /* system: ONE line, fixed 32px — the name never shrinks first; the DB info gives way (ellipsis), the full text is in the tooltip.
    Emphasis (UX review 2026-11-23): the selector and its ▾ form ONE light-blue "current context" segment — blue = selection in the
    guide; no ink / strong-blue fill (that would read as the screen's primary action). Contrast: name 16.5:1 · DB info 7.7:1 · icon 4.9:1 (dark 13.5 · 6.1 · 6.3) */
-.tsys { position:relative; display:flex; align-items:center; gap:0; height:32px; margin:0 0 8px; }
+.tsys { position:relative; display:flex; align-items:center; gap:0; height:32px; margin:0 0 8px; --C:var(--ds-blue-400); }
+.tsys:has(.tsys-a.on) { --C:var(--ds-blue-700); }   /* 2026-12-02 사용자 피드백: 이름 · ▾ 두 부분을 한 덩어리 테두리로 — 가운데 세로선(한쪽에만 보이던 파란 선) 없앰, 선택 표시도 양쪽 같이 */
 .tsys .tmw { position:static; }
 /* 수정 4회차 (UX4-02): 지금 시스템이 삭제(30일 보관) · 사용 중지된 시스템일 때 트리 머리 아래의 안내 */
 .tgone { margin:0 0 8px; padding:8px 10px; border-radius:var(--r-md); background:var(--ds-gray-100); color:var(--fg-2); font-size:12px; line-height:1.5; }
 .tgone a { font-weight:600; }
-.tsys-a { flex:1; min-width:0; display:flex; flex-direction:row; align-items:center; gap:6px; height:32px; padding:0 10px 0 8px; border-radius:var(--r-lg) 0 0 var(--r-lg); background:var(--ds-blue-200); box-shadow:inset 0 0 0 1px var(--ds-blue-400); color:var(--fg); text-decoration:none; white-space:nowrap; }
+.tsys-a { flex:1; min-width:0; display:flex; flex-direction:row; align-items:center; gap:6px; height:32px; padding:0 10px 0 8px; border-radius:var(--r-lg) 0 0 var(--r-lg); background:var(--ds-blue-200); box-shadow:inset 1px 0 0 var(--C), inset 0 1px 0 var(--C), inset 0 -1px 0 var(--C); color:var(--fg); text-decoration:none; white-space:nowrap; }
 .tsys-a .ic { flex:none; color:var(--info); }
-.tsys-a:hover { text-decoration:none; background:var(--ds-blue-300); box-shadow:inset 0 0 0 1px var(--ds-blue-400); }
-.tsys-a.on { box-shadow:inset 0 0 0 1px var(--ds-blue-700); }
+.tsys-a:hover { text-decoration:none; background:var(--ds-blue-300); }
+
 .tsys-a:focus-visible { outline:2px solid var(--focus); outline-offset:2px; position:relative; z-index:1; }
 .tsys-a b { flex:0 0 auto; max-width:100%; font-weight:600; font-size:14px; line-height:18px; color:var(--fg); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .tsys-a span { flex:1 1 0; min-width:0; font-size:12px; line-height:16px; color:var(--fg-2); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .tsys-a span::before { content:'· '; }
 .tsys .tmw > .menu[data-auto] { left:0; right:0; top:36px; min-width:0; }
-.tsys .tmw .tsw { width:28px; height:32px; flex:0 0 28px; margin-left:-1px; border:0; border-radius:0 var(--r-lg) var(--r-lg) 0; background:var(--ds-blue-200); box-shadow:inset 0 0 0 1px var(--ds-blue-400); color:var(--info); display:grid; place-items:center; cursor:pointer; }
+.tsys .tmw .tsw { width:28px; height:32px; flex:0 0 28px; margin-left:0; border:0; border-radius:0 var(--r-lg) var(--r-lg) 0; background:var(--ds-blue-200); box-shadow:inset -1px 0 0 var(--C), inset 0 1px 0 var(--C), inset 0 -1px 0 var(--C); color:var(--info); display:grid; place-items:center; cursor:pointer; }
 .tsys .tmw .tsw:hover, .tsys .tmw .tsw[aria-expanded="true"] { background:var(--ds-blue-300); color:var(--fg); }
 .tsys .tmw .tsw:focus-visible { outline:2px solid var(--focus); outline-offset:2px; position:relative; z-index:1; }
 .tsys > .tcol { margin-left:6px; }/* tree row density: follows 마이페이지 › 표 밀도 unless set in the tree's filter menu */
