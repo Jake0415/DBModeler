@@ -233,7 +233,7 @@ export function renderSummaryMd(s) {
   const L = [
     `# 시험 실행 요약 — ${s.task ?? s.phase} · ${s.gate} · ${roundText(s.round)}`,
     '',
-    `> \`npm run test:record\`가 \`.trace/runs/${s.run}/\`에서 만든 파일이다. 손으로 고치지 않는다. 기준: [시험 계획 §6-1](../../03-test-plan.md)`,
+    `> \`npm run test:record\`가 \`.trace/runs/${s.run}/\`에서 만든 파일이다. 손으로 고치지 않는다. 기준: [시험 계획 §6-1](../03-test-plan.md)`,
     '',
     `- 판정: **${s.verdict}**`,
     `- 실행: \`${s.run}\` · 시작 ${localTime(s.at)} · 소요 ${s.durationSec ?? '—'}초`,
@@ -290,3 +290,14 @@ export const allureConfig = ({ historyPath, name }) => ({
   appendHistory: true,
   plugins: { awesome: { options: { singleFile: true, reportLanguage: 'ko', reportName: name } } },
 });
+
+/**
+ * Allure awesome 보고서가 고정으로 넣는 Google 분석(gtag) 로더 · 설정 스크립트를 지운다 — 보고서를 열 때 외부 전송이 없게(시험 계획 §6-1).
+ * 설정으로 끌 수 없다(@allurereport/plugin-awesome generators.js 의 analyticsEnable: true). 나머지 스크립트는 그대로 둔다.
+ */
+export const stripAnalytics = (html) => String(html)
+  .replace(/[ \t]*<script\b[^>]*\bsrc=["']https?:\/\/www\.googletagmanager\.com\/[^"']*["'][^>]*>\s*<\/script>[ \t]*\r?\n?/gi, '')
+  .replace(/[ \t]*<script>\s*window\.dataLayer\s*=\s*window\.dataLayer\s*\|\|\s*\[\];(?:(?!<\/script>)[\s\S])*<\/script>[ \t]*\r?\n?/g, '');
+
+/** 태그 속성(src · href)에 든 http(s) 주소 — 보고서를 열 때 자동으로 불러올 수 있는 외부 자원. 글(JSON · 스크립트 본문) 안의 주소는 세지 않는다. */
+export const externalRefs = (html) => [...String(html).matchAll(/<[a-z][^>]*?\s(?:src|href)\s*=\s*["'](https?:\/\/[^"']+)["']/gi)].map((m) => m[1]);

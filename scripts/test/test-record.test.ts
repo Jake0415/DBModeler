@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
   allureConfig,
   buildSummary,
+  externalRefs,
   formatStamp,
   parseRecordArgs,
   pickLatestRun,
@@ -15,6 +16,7 @@ import {
   renderIndex,
   renderSummaryMd,
   secretValuesFromEnv,
+  stripAnalytics,
   summaryBaseName,
   traceIds,
   vitestOutcome,
@@ -308,6 +310,8 @@ describe('renderSummaryMd — 같은 이름 .md', () => {
     const s = buildSummary({ runId: 'r1', meta: meta({ runners: { vitest: 1 }, runnersOk: false }), results: { vitest: v }, args, secrets: [], root: ROOT });
     const md = renderSummaryMd(s);
     expect(md).toMatch(/^# 시험 실행 요약 — T-P0-05 · G1 · 처음/);
+    // 요약은 docs/impl/test-runs/ 에 놓인다 — 시험 계획(docs/impl/03-test-plan.md)은 한 단계 위
+    expect(md).toContain('](../03-test-plan.md)');
     expect(md).toContain('| vitest | 1 | 있음 | 0 | 1 | 0 | 0 |');
     expect(md).toContain('판정: **실패**');
     expect(md).toContain('| vitest | 묶음 › [R-07] 막힘 \\| 파이프 | R-07 | a.test.ts | Error: boom |');
@@ -359,5 +363,35 @@ describe('writeNewFile 로 만든 요약은 JSON 으로 다시 읽힌다', () =>
       writeFileSync(join(dir, 'other.txt'), 'x');
       expect(JSON.parse(readFileSync(p, 'utf8')).verdict).toBe('통과');
     } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+});
+
+describe('stripAnalytics · externalRefs — 보고서를 열 때 외부 전송 없음(Allure awesome 의 gtag 고정 삽입 제거)', () => {
+  const gtag = [
+    '    <script async src="https://www.googletagmanager.com/gtag/js?id=G-LNDJ3J7WT0"></script>',
+    '    <script>',
+    '        window.dataLayer = window.dataLayer || [];',
+    '        function gtag(){dataLayer.push(arguments);}',
+    "        gtag('js', new Date());",
+    "        gtag('config', 'G-LNDJ3J7WT0', { \"report\": \"awesome\" });",
+    '    </script>',
+  ].join('\n');
+  const page = (mid: string) => `<html><head><link rel="icon" href="data:image/svg+xml,x"></head><body><script>window.allure = {};</script>\n${mid}\n<script id="d" type="application/json">{"u":"https://github.com/allure"}</script></body></html>`;
+  it('gtag 로더 · 설정 스크립트를 지우고 나머지 스크립트는 남긴다', () => {
+    const out = stripAnalytics(page(gtag));
+    expect(out).not.toMatch(/googletagmanager|dataLayer|gtag\(/);
+    expect(out).toContain('<script>window.allure = {};</script>');
+    expect(out).toContain('<script id="d" type="application/json">');
+  });
+  it('gtag 가 없으면 그대로', () => {
+    expect(stripAnalytics(page(''))).toBe(page(''));
+  });
+  it('externalRefs — 태그 속성(src · href)의 http(s) 주소만 찾는다(data: · JSON 글 안의 주소는 제외)', () => {
+    expect(externalRefs(page(gtag))).toEqual(['https://www.googletagmanager.com/gtag/js?id=G-LNDJ3J7WT0']);
+    expect(externalRefs(page(''))).toEqual([]);
+    expect(externalRefs("<img src='http://x.test/a.png'><link href=\"https://cdn.test/a.css\">")).toEqual(['http://x.test/a.png', 'https://cdn.test/a.css']);
+  });
+  it('지운 뒤에는 외부 주소가 없다', () => {
+    expect(externalRefs(stripAnalytics(page(gtag)))).toEqual([]);
   });
 });
