@@ -9,12 +9,13 @@
 // - 상태: passed · failed · skipped · not-run · no-e2e · no-test · unassigned · bad-task · exempt · exempt-no-decision
 // - 관문:
 //   --gate start --phase Pn : 추적표 최신 · Pn 행이 모두 배정 · Pn 행의 작업이 01-task-list 의 실제 ID(묶음 이름 'Pn:…' 금지) · 제외 근거
-//   --gate end   --phase Pn : 위 + P1~Pn 행이 모두 passed/exempt · 최근 실행의 커밋 = HEAD · 변경 없음 · 지문 일치 · 필수 러너 결과
+//   --gate end   --phase Pn : 위 + P1~Pn 행이 모두 passed/exempt · 최근 실행의 커밋 = HEAD · 변경 없음 · 지문 일치 · 필수 러너 결과 · 러너 종료 코드 모두 0(runnersOk)
 //   종료 코드: 통과 0, 실패 1, 인수 오류 2. --report 는 docs/impl/trace/coverage.md 를 쓴다.
 import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { decisionStatus, inputsHash, PHASES, pIdx, root, taskIds } from './trace-lib.mjs';
+import { metaRunnerProblems } from './trace-runner.mjs';
 
 /* 인수 */
 const args = process.argv.slice(2);
@@ -240,6 +241,7 @@ if (gate) {
       if (meta.commit !== head) runProblems.push(`최근 실행의 커밋(${String(meta.commit).slice(0, 8)})이 HEAD(${head.slice(0, 8)})와 다르다`);
       if (meta.dirty) runProblems.push('최근 실행 때 작업 트리에 커밋하지 않은 변경이 있었다');
       if (meta.inputsHash !== currentHash) runProblems.push('최근 실행 뒤 추적표 입력이 바뀌었다');
+      runProblems.push(...metaRunnerProblems(meta)); // 러너 종료 코드 ≠ 0 · runnersOk = false(예전 meta 는 runners 값으로)
       if (!runnerFiles.includes('vitest.json')) runProblems.push('vitest 결과 없음');
       if (e2eFileCount > 0 && !runnerFiles.includes('playwright.json')) {
         if (!meta.playwrightConfig) runProblems.push('e2e/ 테스트가 있는데 Playwright 설정이 없다(T-P1-11)');

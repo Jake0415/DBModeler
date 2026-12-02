@@ -4,12 +4,14 @@
 // 실행마다 .trace/runs/<시각>/ 에 결과를 따로 남긴다:
 //   vitest.json      vitest --reporter=json (packages · apps · e2e 의 vitest 테스트)
 //   playwright.json  Playwright --reporter=json (playwright.config.* 가 있을 때만 — T-P1-11 이후)
-//   meta.json        커밋 · 작업 트리 변경 여부 · 입력 지문 · 러너별 종료 코드 · 시각
-// trace:check 는 가장 최근 실행만 읽고, end 관문은 meta(커밋 = HEAD · 변경 없음 · 지문 일치 · 필수 러너)를 확인한다.
+//   meta.json        커밋 · 작업 트리 변경 여부 · 입력 지문 · 러너별 종료 코드(runners) · 결과 파일 유무(runnerResults) · 러너 판정(runnersOk) · 시각
+// trace:check 는 가장 최근 실행만 읽고, end 관문은 meta(커밋 = HEAD · 변경 없음 · 지문 일치 · 필수 러너 · 러너 종료 코드)를 확인한다.
+// 러너 하나라도 종료 코드 ≠ 0(-1 = 실행 실패)이거나 결과 파일이 없으면 이 명령도 0 이 아닌 종료 코드로 끝난다(시험 계획 §0-8).
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, watch, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { inputsHash, root } from './trace-lib.mjs';
+import { runnerVerdict } from './trace-runner.mjs';
 
 const git = (...a) => spawnSync('git', a, { cwd: root, encoding: 'utf8' }).stdout.trim();
 // 끝 관문에 쓸 실행은 커밋된 깨끗한 작업 트리에서 — 변경이 있으면 거부(--allow-dirty 로 시험용 실행만 허용, meta 에 dirty 로 남아 끝 관문은 실패)
@@ -52,6 +54,8 @@ if (candidates.length) {
   changedFiles = candidates.filter((f) => !ignored.has(f) && !/(^|\/)node_modules\//.test(f));
 }
 const afterCommit = git('rev-parse', 'HEAD');
+const runnerResults = Object.fromEntries(Object.keys(runners).map((k) => [k, existsSync(join(dir, `${k}.json`))]));
+const verdict = runnerVerdict(runners, runnerResults);
 const meta = {
   ...before,
   state: 'done',
@@ -61,10 +65,14 @@ const meta = {
   changedFiles: changedFiles.slice(0, 50),
   playwrightConfig: pwConfig ?? null,
   runners,
+  runnerResults,
+  runnersOk: verdict.ok,
 };
 writeFileSync(join(dir, 'meta.json'), JSON.stringify(meta, null, 1) + '\n');
 console.log(`추적 실행 결과: ${dir}`);
 console.log(`러너 종료 코드: ${Object.entries(runners).map(([k, v]) => `${k}=${v}`).join(' · ')}${pwConfig ? '' : ' (Playwright 설정 없음 — T-P1-11 이후 추가)'}`);
-// 테스트 실패는 trace:check 가 행별로 판정한다 — 여기서는 러너가 결과를 못 만든 경우만 실패로
-const missing = Object.keys(runners).filter((k) => !existsSync(join(dir, `${k}.json`)));
-if (missing.length) { console.error(`결과 파일을 만들지 못한 러너: ${missing.join(', ')}`); process.exitCode = 1; }
+// 결과(state = done)를 쓴 뒤 종료 코드를 정한다 — 러너 실패 · 결과 파일 없음이면 실패. 행별 판정은 trace:check 가 한다.
+if (!verdict.ok) {
+  console.error(`러너 실패 — trace:test 실패: ${verdict.problems.join(' · ')}`);
+  process.exitCode = 1;
+}
