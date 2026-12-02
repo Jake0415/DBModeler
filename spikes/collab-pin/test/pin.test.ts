@@ -137,6 +137,8 @@ describe('고정(확정 신청) — 고정 → 순번 · 해시 → 실패 시 �
     expect(p1.replay).toBe(false);
     expect(p1.seq).toBe(3);
     expect(p1.hash).toMatch(/^[0-9a-f]{64}$/);
+    // 해시는 반영된 내용만 본다 — 그래서 고정은 문서에 보류(pending)가 없을 때만 성립하고, 응답이 그것을 밝힌다
+    expect(p1.pending).toEqual({ structs: 0, ds: 0 });
     // 고정 응답 시점에 대기 중이던 갱신은 모두 내구 저장돼 있다
     expect(await api.updateRows(doc)).toEqual({ count: 3, minSeq: 1, maxSeq: 3, gaps: 0 });
     expect(stateHash((await api.replay(doc, p1.seq)).ydoc)).toBe(p1.hash);
@@ -262,6 +264,8 @@ describe('고정(확정 신청) — 고정 → 순번 · 해시 → 실패 시 �
     const st = await status(doc);
     expect(st.status).toBe('edit');
     expect(st.stats?.leakedWrites).toBe(0);
+    // 시도 중의 쓰기는 서버가 pinning 상태(문 닫음 ~ DB 커밋 전)에서 처리한 것으로 따로 세어진다
+    expect(st.stats?.rejected).toMatchObject({ pinned: 1, whilePinning: 1 });
     expect(markKeys((await api.replay(doc)).ydoc).sort()).toEqual(['after-failed-pin', 'm1']);
     // 풀린 뒤 다시 고정할 수 있다
     const p = await pin(doc, 'submit-2');

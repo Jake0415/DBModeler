@@ -2,12 +2,13 @@
 // 스파이크 시험이라 추적 ID 태그는 달지 않는다(행 판정은 T-P2-602 제품 시험에서).
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'vitest';
 import type pg from 'pg';
-import { SpikeClient, sleep, waitFor, waitForAsync } from '../src/client.ts';
+import { SpikeClient, sleep } from '../src/client.ts';
 import { makePool } from '../src/db.ts';
 import { Api, docName, startServer } from '../src/harness.ts';
 import type { ServerHandle } from '../src/harness.ts';
-import { markKeys, stateHash } from '../src/model.ts';
+import { stateHash } from '../src/model.ts';
 import type { PinBody, StatusBody } from '../src/protocol.ts';
+import { runCrashRound } from '../src/scenario.ts';
 
 let pool: pg.Pool;
 let api: Api;
@@ -66,6 +67,7 @@ describe('재시작 복구', () => {
     expect(st.pinKey).toBe('submit-1');
     expect(st.lastSeq).toBe(180);
     expect(st.hash).toBe(pinned.body.hash); // 체크포인트 + 재생으로 다시 만든 문서가 고정 해시와 같다
+    expect(st.pending).toEqual({ structs: 0, ds: 0 }); // 다시 만든 문서에 보류(pending)가 없다
     console.log(`[재시작 · 고정] 기동 ${s2.bootMs.toFixed(0)}ms · 문서 적재 ${st.load?.ms.toFixed(1)}ms(체크포인트 순번 ${st.load?.checkpointSeq} + 재생 ${st.load?.replayed}건)`);
 
     // 재시작 뒤에도 편집 권한 연결이 읽기 전용이고 쓰기가 거부된다
@@ -90,71 +92,37 @@ describe('재시작 복구', () => {
     expect(d.ackedSeq).toBe(181);
   });
 
-  test('편집 도중 강제 종료 → 재시작: 저장 ACK를 받은 갱신은 하나도 잃지 않고, 재접속 동기화로 모두 수렴한다', async () => {
-    const doc = docName('restart-crash');
-    const N = 5;
-    const KILL_AT_ACKED = 100; // 저장 ACK가 이만큼 쌓이면 서버를 죽인다 — 그때도 편집은 계속 흐르고 있다
-    const OFFLINE_EDITS = 20; // 서버가 죽어 있는 동안 클라이언트마다 더 하는 편집
-    await api.seedDoc(doc, 50);
-    const tokens: string[] = [];
-    for (let i = 0; i < N; i++) tokens.push(await api.editor(`user${i}`, doc));
-    const s1 = await boot();
-    const cs = await Promise.all(tokens.map((t) => open(s1, doc, t)));
-
-    let written = 0;
-    let dead = false;
-    let killed: Promise<void> | null = null;
-    let ackedAtKill: string[] = [];
-    const writers = cs.map(async (c, i) => {
-      let j = 0;
-      const write = () => {
-        c.mark(`c${i}:${j++}`);
-        written++;
-      };
-      while (!dead) {
-        write();
-        if (killed === null && cs.reduce((s, x) => s + x.ackedKeys.length, 0) >= KILL_AT_ACKED) {
-          killed = s1.kill().then(() => {
-            // 서버가 죽은 시점까지 ACK로 확인된 표식 — 이것들은 반드시 DB에 있어야 한다
-            ackedAtKill = cs.flatMap((x) => x.ackedKeys);
-            dead = true;
-          });
-        }
-        await sleep(1);
-        if (j > 5_000) throw new Error('ACK가 쌓이지 않는다');
-      }
-      for (let k = 0; k < OFFLINE_EDITS; k++) write();
-    });
-    await Promise.all(writers);
-    await killed;
-    expect(ackedAtKill.length).toBeGreaterThanOrEqual(KILL_AT_ACKED);
-    expect(ackedAtKill.length).toBeLessThan(written); // 편집이 흐르는 도중에 죽었다(ACK 못 받은 편집이 있다)
-
-    // 죽은 직후의 DB: ACK 받은 갱신 손실 0 · 순번 빈 칸 0
-    const afterCrash = await api.replay(doc);
-    const durable = new Set(markKeys(afterCrash.ydoc));
-    expect(ackedAtKill.filter((k) => !durable.has(k))).toEqual([]);
-    expect((await api.updateRows(doc)).gaps).toBe(0);
-
-    // 같은 포트로 다시 띄운다 → provider가 다시 붙고 동기화가 서버에 없는 편집을 채운다
-    const s2 = await boot({ wsPort: s1.wsPort });
-    await waitFor(() => cs.every((c) => c.socketCloses >= 1 && c.synced), 20_000, '재접속 · 동기화');
-    await Promise.all(cs.map((c) => c.saved(20_000)));
-    let st = await status(s2, doc);
-    await waitForAsync(
-      async () => {
-        st = await status(s2, doc);
-        return cs.every((c) => c.hash() === st.hash);
-      },
-      10_000,
-      '모든 클라이언트 · 서버 수렴',
+  test('편집 도중 강제 종료 → 재시작: 저장 ACK를 받은 갱신은 하나도 잃지 않고, 종료 전에 보냈지만 저장되지 못한 편집과 오프라인 편집이 각각 모두 복구된다', async () => {
+    // 종료 요청과 같은 틱에 클라이언트마다 5건을 더 보낸다 — 가는 중(또는 메모리에만 있는 채)에 서버가 죽는 편집을 만든다
+    const r = await runCrashRound(api, { clients: 5, entities: 50, killAtAcked: 100, burst: 5, offlineEdits: 20 });
+    console.log(
+      `[재시작 · 편집 도중] 종료 전 전송 ${r.sentBeforeKill}(ACK ${r.ackedBeforeKill} · 미확인 ${r.unackedAtKill}) · 종료 직후 로그 ${r.durableAfterCrash}(ACK 받은 것 손실 ${r.ackedLost} · ACK 없이 저장 ${r.durableButUnacked})` +
+        ` · 종료 전 미저장 ${r.notDurableAtCrash} → 복구 ${r.recoveredPreKill} · 오프라인 ${r.offlineWritten} → 복구 ${r.recoveredOffline} · 기동 ${r.bootMs.toFixed(0)}ms · 적재 ${r.loadMs.toFixed(1)}ms · 재동기화 ${r.resyncMs.toFixed(0)}ms`,
     );
-    expect(new Set(cs.map((c) => c.hash()))).toEqual(new Set([st.hash]));
-    const final = await api.replay(doc);
-    expect(markKeys(final.ydoc)).toHaveLength(written); // 쓴 편집이 모두 있다(ACK 전에 끊긴 것 · 서버가 죽어 있던 동안의 것 포함)
-    expect(stateHash(final.ydoc)).toBe(st.hash);
-    expect(st.stats?.leakedWrites).toBe(0);
-    console.log(`[재시작 · 편집 도중] ACK 받은 ${ackedAtKill.length}건 손실 0 · 재시작 뒤 전체 ${written}건 수렴 · 기동 ${s2.bootMs.toFixed(0)}ms · 적재 ${st.load?.ms.toFixed(1)}ms`);
+    expect(r.violations).toEqual([]);
+    // ── 종료 요청 직전: 편집이 흐르는 도중이었다(보냈지만 ACK를 못 받은 것이 있다)
+    expect(r.ackedBeforeKill).toBeGreaterThanOrEqual(100);
+    expect(r.unackedAtKill).toBe(r.sentBeforeKill - r.ackedBeforeKill);
+    expect(r.unackedAtKill).toBeGreaterThanOrEqual(1);
+    // ── 종료 직후의 DB: ACK 받은 갱신 손실 0 · 순번 빈 칸 0
+    expect(r.ackedLost).toBe(0);
+    expect(r.seqGapsAfterCrash).toBe(0);
+    expect(r.durableAfterCrash + r.notDurableAtCrash).toBe(r.sentBeforeKill);
+    // ── 종료 전에 보냈는데 종료 직후 DB에 없던 편집: 실제로 있었고(1건 이상), 재접속 뒤 전부 DB에 들어왔다 — 오프라인 편집과 따로 센다
+    expect(r.notDurableAtCrash).toBeGreaterThanOrEqual(1);
+    expect(r.recoveredPreKill).toBe(r.notDurableAtCrash);
+    // ── 서버가 죽어 있는 동안의 편집: 그동안 선에 실린 프레임 0 · 재시작 뒤 전부 DB에 들어왔다
+    expect(r.offlineWritten).toBe(5 * 20);
+    expect(r.offlineFramesBeforeRestart).toBe(0);
+    expect(r.recoveredOffline).toBe(r.offlineWritten);
+    // ── 최종: 종료 전 전송분 + 오프라인분이 빠짐 · 군더더기 없이 로그에 있고, 모든 클라이언트 · 서버 · 로그 재생이 같은 상태다
+    expect(r.finalMarks).toBe(r.sentBeforeKill + r.offlineWritten);
+    expect(r.unexpectedMarks).toBe(0);
+    expect(r.seqGapsFinal).toBe(0);
+    expect(r.clientsMatchingServer).toBe(5);
+    expect(r.replayHashEqual).toBe(true);
+    expect(r.serverLeakedWrites).toBe(0);
+    expect(r.serverPending).toBe(0);
   });
 
   test('정상 종료 → 재시작: 체크포인트 + 그 뒤 갱신 재생으로 같은 상태가 된다', async () => {

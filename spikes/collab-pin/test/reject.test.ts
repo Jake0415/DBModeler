@@ -9,6 +9,7 @@ import { makePool } from '../src/db.ts';
 import { Api, docName, startServer } from '../src/harness.ts';
 import type { ServerHandle } from '../src/harness.ts';
 import type { PinBody, StatusBody } from '../src/protocol.ts';
+import { measureRevoke } from '../src/scenario.ts';
 
 const MAX_UPDATE_BYTES = 16_384;
 
@@ -69,12 +70,57 @@ describe('접속 거부 — 세션 · 열람 범위', () => {
     expect(await tryOpen(doc, token)).toBe('session-revoked');
   });
 
-  test('열람 범위 밖 문서는 접속이 거부되고 존재를 알리지 않는다(not-found)', async () => {
-    const doc = docName('scope');
-    const other = docName('scope-other');
-    const token = await api.editor('kim', doc);
-    expect(await tryOpen(other, token)).toBe('not-found');
-    expect(await tryOpen(doc, token)).toBeNull();
+  test('열람 범위 밖 문서는 실제로 있어도 없는 문서와 똑같이 거부된다 — 존재를 알리지 않는다(§13.2)', async () => {
+    // 다른 사용자(park)만 열 수 있는 문서를 실제로 만든다: 심은 문서 + 접속 · 편집 · 저장(서버 메모리에도 올라와 있다)
+    const secret = docName('scope-secret');
+    await api.seedDoc(secret, 20);
+    const park = await open(secret, await api.editor('park', secret));
+    park.mark('park-only');
+    await park.saved();
+    expect((await api.docState(secret))?.status).toBe('edit');
+    expect((await api.updateRows(secret)).count).toBe(1);
+    expect((await status(secret)).connections).toBe(1);
+    // 어디에도 없는 문서
+    const missing = docName('scope-missing');
+    expect(await api.docState(missing)).toBeNull();
+    // kim: 유효한 세션 · 자기 문서에는 편집 권한이 있다. 위 두 문서에는 열람 범위가 없다
+    const own = docName('scope-own');
+    const kim = await api.editor('kim', own);
+    const deniedBefore = (await status(own)).server.denied['not-found'] ?? 0;
+
+    const seen = async (doc: string) => {
+      const { client, denied } = await SpikeClient.tryOpen({ url: server.wsUrl, doc, token: kim });
+      clients.push(client);
+      await sleep(150); // 거부 뒤에 뭔가 더 온다면 받을 시간
+      return {
+        denied,
+        scope: client.scope,
+        state: client.state,
+        synced: client.synced,
+        closeReasons: client.closeReasons,
+        verdicts: [client.statusTrue, client.statusFalse],
+        notices: client.rejectNotices,
+        marks: [...client.doc.getMap('marks').keys()],
+        entities: client.doc.getMap('entities').size,
+        docBytes: Y.encodeStateAsUpdate(client.doc).byteLength,
+      };
+    };
+    const toSecret = await seen(secret);
+    const toMissing = await seen(missing);
+    // 같은 거부 사유 — 그리고 거부된 쪽에서 볼 수 있는 것이 전부 같다(있는 문서라고 해서 더 오는 것이 없다)
+    expect(toSecret.denied).toBe('not-found');
+    expect(toMissing.denied).toBe('not-found');
+    expect(toSecret).toEqual(toMissing);
+    expect(toSecret).toMatchObject({ scope: null, state: null, synced: false, marks: [], entities: 0 });
+    // 서버도 둘을 같은 사유로 센다 · 거부된 접속은 문서를 만들지도, 있는 문서의 연결 수를 바꾸지도 않는다
+    expect(((await status(own)).server.denied['not-found'] ?? 0) - deniedBefore).toBe(2);
+    expect(await api.docState(missing)).toBeNull();
+    expect((await status(secret)).connections).toBe(1);
+    // 대조군: 같은 토큰으로 자기 문서는 열리고, park은 계속 쓴다
+    expect(await tryOpen(own, kim)).toBeNull();
+    park.mark('still-ok');
+    await park.saved();
+    expect(park.ackedKeys).toEqual(['park-only', 'still-ok']);
   });
 });
 
@@ -146,6 +192,37 @@ describe('회수 전파 — 갱신 수신마다 자격 확인(§13.6)', () => {
   });
 });
 
+describe('회수 지연 측정 — 잰 구간의 이름대로', () => {
+  test('요청 시작 → 커밋 전송 → 클라이언트가 끊김을 알아챈 순간을 따로 재고, 값의 이름이 잰 구간을 말한다', async () => {
+    const sweep = await startServer({ maxUpdateBytes: MAX_UPDATE_BYTES, revokeSweep: true });
+    try {
+      const m = await measureRevoke(api, sweep, 5);
+      expect(m.samples).toBe(5);
+      expect(m.perSample).toHaveLength(5);
+      // 구간을 밝히지 않은 이름(ms)은 쓰지 않는다
+      expect(Object.keys(m).sort()).toEqual(
+        ['closeObservedBy', 'commitAckToCloseObservedMs', 'commitSentToCloseObservedMs', 'perSample', 'requestStartToCloseObservedMs', 'requestStartToCommitAckMs', 'samples'].sort(),
+      );
+      expect(m.closeObservedBy).toBe('event');
+      for (const s of m.perSample) {
+        // 끊김은 커밋을 보낸 뒤에만 관측된다(NOTIFY는 커밋 때 나간다) → 커밋 전송부터 잰 값은 0 이상이고 전파 지연의 상한이다
+        expect(s.commitSentToCloseObservedMs).toBeGreaterThanOrEqual(0);
+        // 요청 시작부터 잰 값은 그 앞의 연결 획득 · BEGIN · UPDATE · NOTIFY만큼 더 길다
+        expect(s.requestStartToCloseObservedMs).toBeGreaterThan(s.commitSentToCloseObservedMs);
+        // 커밋 응답을 받은 뒤부터 잰 값은 하한이다(응답보다 끊김을 먼저 알아채면 음수)
+        expect(s.commitAckToCloseObservedMs).toBeLessThanOrEqual(s.commitSentToCloseObservedMs);
+        expect(s.requestStartToCommitAckMs).toBeGreaterThan(0);
+        expect(s.requestStartToCloseObservedMs).toBeLessThan(2_000);
+      }
+      for (const d of [m.requestStartToCloseObservedMs, m.commitSentToCloseObservedMs, m.commitAckToCloseObservedMs, m.requestStartToCommitAckMs]) {
+        expect(Object.keys(d)).toEqual(['p50', 'p95', 'max']);
+      }
+    } finally {
+      await sweep.kill();
+    }
+  });
+});
+
 describe('쓰기 거부 — 읽기 전용 · 고정 중 · 크기 상한', () => {
   test('조회 범위(view) 연결은 읽기 전용이고, 그 쓰기는 반영 · 방송 · 저장되지 않는다', async () => {
     const doc = docName('readonly');
@@ -193,7 +270,8 @@ describe('쓰기 거부 — 읽기 전용 · 고정 중 · 크기 상한', () =>
     const st = await status(doc);
     expect(st.status).toBe('pinned');
     expect(st.hash).toBe(p.hash);
-    expect(st.stats?.rejected.pinned).toBe(2);
+    // 고정 응답(DB 커밋) 뒤에 온 쓰기다 — pinning 상태에서 처리한 것으로 세지 않는다
+    expect(st.stats?.rejected).toMatchObject({ pinned: 2, whilePinning: 0 });
     expect(st.stats?.leakedWrites).toBe(0);
     expect(await api.rowsAfter(doc, p.seq)).toBe(0);
   });

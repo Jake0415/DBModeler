@@ -214,3 +214,22 @@ export function percentile(values: number[], p: number): number {
   const s = [...values].sort((a, b) => a - b);
   return +s[Math.min(s.length - 1, Math.floor(s.length * p))].toFixed(1);
 }
+
+export interface CrashRoundOptions {
+  clients: number;
+  entities: number;
+  /** 저장 ACK가 이만큼 쌓이면 서버를 강제 종료한다 — 그때도 편집은 계속 흐르고 있다 */
+  killAtAcked: number;
+  /** 종료 요청과 같은 틱에 클라이언트마다 더 보내는 편집(가는 중에 서버가 죽는다) */
+  burst: number;
+  /** 서버가 죽어 있는 동안 클라이언트마다 더 하는 편집 */
+  offlineEdits: number;
+}
+
+export async function runCrashRound(_api: Api, _o: CrashRoundOptions): Promise<never> {
+  throw new Error('미구현: runCrashRound');
+}
+
+export async function measureRevoke(_api: Api, _server: ServerHandle, _samples: number): Promise<never> {
+  throw new Error('미구현: measureRevoke');
+}

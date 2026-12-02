@@ -5,6 +5,7 @@
 // SyncStatus(반영함 · 반영 안 함)를 하나씩 돌려준다. 그래서 보낸 순서 = 판정 순서(FIFO)로 짝지을 수 있다.
 import { HocuspocusProvider, HocuspocusProviderWebsocket } from '@hocuspocus/provider';
 import * as decoding from 'lib0/decoding';
+import * as encoding from 'lib0/encoding';
 import * as Y from 'yjs';
 import { stateHash } from './model.ts';
 
@@ -26,6 +27,11 @@ export interface RejectNotice {
 interface Pending {
   kind: 'step2' | 'update';
   key: string | null;
+}
+/** 서버가 받지 않은 편집을 문서에서 떼어 둔 것(설계 §13.1 ‘클라이언트 복구 사본’ 흉내) */
+export interface RecoveryCopy {
+  keys: string[];
+  updates: Uint8Array[];
 }
 export interface ClientOptions {
   url: string;
@@ -61,6 +67,15 @@ export class SpikeClient {
   /** 보냈고 아직 판정(SyncStatus)을 못 받은 쓰기 메시지 */
   private pending: Pending[] = [];
   private nextKey: string | null = null;
+  private readonly options: ClientOptions;
+  /** 표식마다 그 편집의 갱신(이진) — 서버가 받지 않으면 복구 사본으로 옮길 내용 */
+  private readonly localUpdates = new Map<string, Uint8Array>();
+
+  /** 프레임이 선에 실리는 순간의 꼬리표(시나리오가 '고정 요청 전 · 응답 대기 중 · 응답 뒤'를 나눌 때 쓴다) */
+  wireTag: (() => string) | null = null;
+  sentTags = new Map<string, string>();
+  /** 선에 실린 Update 프레임 수(표식 없는 것 포함 — 재접속 때 밀려 나간 대기 메시지도 센다) */
+  updateFrames = 0;
 
   /** 표식(mark) 갱신: 보낸 수 · 서버가 반영했다고 답한 것 · 반영하지 않았다고 답한 것 · 판정 전에 끊긴 것 */
   sentKeys: string[] = [];
@@ -79,6 +94,8 @@ export class SpikeClient {
   rejectNotices: RejectNotice[] = [];
   /** 서버가 문서 연결을 끊으며 보낸 사유(CLOSE 메시지) + 소켓 종료 사유 */
   closeReasons: string[] = [];
+  /** closeReasons와 같은 차례 — 끊김을 알아챈 시각(performance.now(), 사건이 일어난 그 자리에서 잰다) */
+  closeAt: number[] = [];
   authFailure: string | null = null;
   scope: string | null = null;
   state: ServerState | null = null;
@@ -86,7 +103,12 @@ export class SpikeClient {
   socketCloses = 0;
 
   private constructor(o: ClientOptions) {
+    this.options = o;
     this.doc = o.ydoc ?? new Y.Doc();
+    // mark()가 만든 트랜잭션의 갱신을 표식별로 보관한다(원격 갱신은 mark() 밖에서 오므로 nextKey가 null)
+    this.doc.on('update', (update: Uint8Array) => {
+      if (this.nextKey !== null) this.localUpdates.set(this.nextKey, update);
+    });
     const self = this;
     // 실제로 소켓에 실린 프레임만 센다(재접속 전 큐에 쌓였다 버려진 메시지는 세지 않음).
     const Tap = class extends WebSocket {
@@ -120,6 +142,7 @@ export class SpikeClient {
       },
       onStateless: ({ payload }) => this.onStateless(payload),
       onClose: ({ event }) => {
+        this.closeAt.push(performance.now());
         this.closeReasons.push(event?.reason ?? '');
         this.dropPending();
       },
@@ -167,11 +190,12 @@ export class SpikeClient {
       const type = decoding.readVarUint(d);
       if (type !== MSG_SYNC && type !== MSG_SYNC_REPLY) return;
       const sub = decoding.readVarUint(d);
-      if (sub === SYNC_STEP2) this.pending.push({ kind: 'step2', key: null });
-      else if (sub === SYNC_UPDATE) {
-        this.pending.push({ kind: 'update', key: this.nextKey });
-        if (this.nextKey !== null) this.sentKeys.push(this.nextKey);
-      }
+      if (sub !== SYNC_STEP2 && sub !== SYNC_UPDATE) return;
+      if (sub === SYNC_UPDATE) this.updateFrames++;
+      this.pending.push({ kind: sub === SYNC_STEP2 ? 'step2' : 'update', key: this.nextKey });
+      if (this.nextKey === null) return;
+      this.sentKeys.push(this.nextKey);
+      if (this.wireTag !== null) this.sentTags.set(this.nextKey, this.wireTag());
     } catch {
       // 읽을 수 없는 프레임은 세지 않는다
     }
@@ -214,6 +238,35 @@ export class SpikeClient {
     } finally {
       this.nextKey = null;
     }
+  }
+
+  /**
+   * 손으로 만든 갱신을 그대로 선에 싣는다(이 클라이언트의 문서는 거치지 않는다).
+   * 게이트가 '일부만 반영되는 갱신'처럼 provider가 스스로는 만들지 않는 메시지를 견디는지 볼 때 쓴다.
+   */
+  sendRaw(kind: 'update' | 'step2', key: string, update: Uint8Array): void {
+    const e = encoding.createEncoder();
+    encoding.writeVarString(e, this.options.doc);
+    encoding.writeVarUint(e, MSG_SYNC);
+    encoding.writeVarUint(e, kind === 'update' ? SYNC_UPDATE : SYNC_STEP2);
+    encoding.writeVarUint8Array(e, update);
+    this.nextKey = key;
+    try {
+      this.socket.send(encoding.toUint8Array(e));
+    } finally {
+      this.nextKey = null;
+    }
+  }
+
+  /** 서버가 받지 않은(거부 · 판정 전에 끊긴) 내 편집을 문서에서 떼어 낸 복구 사본 */
+  recoveryCopy(): RecoveryCopy {
+    const keys = [...this.rejectedKeys, ...this.unknownKeys];
+    return { keys, updates: keys.flatMap((k) => this.localUpdates.get(k) ?? []) };
+  }
+
+  /** 같은 세션으로 문서를 새로 받는다(빈 문서 → 서버본). 받지 않은 편집이 섞인 문서를 버리고 다시 받는 참가자 흐름. */
+  reopen(): Promise<SpikeClient> {
+    return SpikeClient.open({ url: this.options.url, doc: this.options.doc, token: this.options.token, timeoutMs: this.options.timeoutMs });
   }
 
   /** 보낸 쓰기 메시지가 모두 판정을 받을 때까지 */
