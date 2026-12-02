@@ -1,4 +1,4 @@
-// T-P0-02 — 추적 입력 지문(inputsHash)에 목업 파일(docs/ux/mockups/**)이 들어가는지
+// T-P0-02 — 추적 입력 지문(inputsHash)에 목업 파일(docs/ux/mockups/**)이 들어가는지 · 수정 1: git 목록 조회 실패 시 폴더 순회로 대신하지 않는다
 import { afterEach, describe, expect, it } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -10,8 +10,9 @@ import { decisionStatus, inputFiles, inputsHash, isApproval, MOCKUP_DIR, taskIds
 const made: string[] = [];
 afterEach(() => { for (const d of made.splice(0)) rmSync(d, { recursive: true, force: true }); });
 
-/** 추적 입력 최소 구성 — 원본 문서 1 · 행동 목록 1 · 목업(html · 하위 폴더 js · 이진 png) */
-function fixture(files: Record<string, string | Buffer> = {}) {
+/** 추적 입력 최소 구성 — 원본 문서 1 · 행동 목록 1 · 목업(html · 하위 폴더 js · 이진 png).
+ *  기본은 git 저장소(`git init`만 — 목업 목록은 git 기준이라 커밋 전 새 파일도 들어간다). git: false = 저장소가 아닌 폴더 */
+function fixture(files: Record<string, string | Buffer> = {}, { git: repo = true } = {}) {
   const base = mkdtempSync(join(tmpdir(), 'trace-lib-'));
   made.push(base);
   const all: Record<string, string | Buffer> = {
@@ -23,6 +24,7 @@ function fixture(files: Record<string, string | Buffer> = {}) {
     ...files,
   };
   for (const [p, c] of Object.entries(all)) write(base, p, c);
+  if (repo) git(base, 'init', '-q');
   return base;
 }
 const write = (base: string, p: string, c: string | Buffer) => { mkdirSync(dirname(join(base, p)), { recursive: true }); writeFileSync(join(base, p), c); };
@@ -80,7 +82,6 @@ describe('추적 입력 지문 — 목업 포함', () => {
 
   it('git 저장소에서는 git이 무시하는 목업 폴더 파일이 지문에 들어가지 않는다(커밋 전 새 파일은 들어간다)', () => {
     const base = fixture({ '.gitignore': 'docs/ux/mockups/**/*.tmp\n' });
-    git(base, 'init', '-q');
     const before = inputsHash(base);
     write(base, 'docs/ux/mockups/assets/scratch.tmp', '무시');
     expect(inputFiles(base)).not.toContain('docs/ux/mockups/assets/scratch.tmp');
@@ -92,7 +93,6 @@ describe('추적 입력 지문 — 목업 포함', () => {
 
   it('git 기록에는 있지만 작업 폴더에서 지운 목업 파일은 목록에서 빠진다', () => {
     const base = fixture();
-    git(base, 'init', '-q');
     git(base, 'add', '-A');
     rmSync(join(base, 'docs/ux/mockups/home.html'));
     expect(inputFiles(base)).not.toContain('docs/ux/mockups/home.html');
@@ -104,6 +104,51 @@ describe('추적 입력 지문 — 목업 포함', () => {
     expect(mock.length).toBeGreaterThanOrEqual(41);
     expect(mock).toContain('docs/ux/mockups/assets/neodb-mark.svg');
     expect(mock.every((f) => !f.includes('\\'))).toBe(true);
+  });
+});
+
+// [TP002-01] 회귀 — 저장소에서 git 목록 조회가 실패하면 예전에는 오류를 숨기고 폴더 순회로 바꿔 git이 무시하는 파일까지 지문에 넣었다
+describe('[TP002-01] git 목록 조회 실패 — 폴더 순회로 대신하지 않고 지문 계산을 실패시킨다', () => {
+  const IGNORED = 'docs/ux/mockups/assets/scratch.tmp';
+  /** git이 무시하는 임시 파일이 목업 폴더에 있는 기준 폴더 */
+  const withIgnored = (opts?: { git?: boolean }) => fixture({ '.gitignore': 'docs/ux/mockups/**/*.tmp\n', [IGNORED]: '무시' }, opts);
+  const failure = (fn: () => unknown) => { try { fn(); } catch (e) { return e as Error; } throw new Error('실패하지 않고 값을 돌려줬다'); };
+
+  it('[TP002-01] 저장소인데 git 실행이 실패하면(잘못된 .git) 무시 대상 파일이 든 지문을 만들지 않고 명령 · 종료 코드 · stderr를 보여 준다', () => {
+    const base = withIgnored({ git: false });
+    writeFileSync(join(base, '.git'), `gitdir: ${join(base, '없는-git-디렉터리')}\n`);
+    const e = failure(() => inputsHash(base));
+    expect(e.message).toContain('git -C');
+    expect(e.message).toContain('ls-files -z -co --exclude-standard -- docs/ux/mockups');
+    expect(e.message).toMatch(/종료 코드: 128/);
+    expect(e.message).toMatch(/stderr: fatal: not a git repository/);
+    expect(e.message).toContain('폴더 순회로 대신하지 않는다');
+    expect(() => inputFiles(base)).toThrow(/목업 목록을 git으로 읽지 못해/);
+  });
+
+  it('[TP002-01] git 실행 파일을 찾지 못하면(실행 실패) 종료 코드 없음 · 원인과 함께 실패한다', () => {
+    const base = withIgnored();
+    const saved = process.env.PATH;
+    process.env.PATH = join(base, '없는-경로');
+    let e: Error;
+    try { e = failure(() => inputsHash(base)); } finally { process.env.PATH = saved; }
+    expect(e.message).toMatch(/목업 목록을 git으로 읽지 못해/);
+    expect(e.message).toMatch(/종료 코드: 없음\(실행 실패 — ENOENT\)/);
+  });
+
+  it('[TP002-01] git 저장소가 아닌 기준 폴더(.git 없음)도 폴더 순회 없이 실패한다', () => {
+    const base = withIgnored({ git: false });
+    expect(() => inputsHash(base)).toThrow(/git 저장소 최상위가 아니다\(\.git 없음\)/);
+    expect(() => inputFiles(base)).toThrow(/\.git 없음/);
+  });
+
+  it('[TP002-01] 정상 git 경로는 그대로 — 무시 파일은 빠지고, 같은 입력이면 같은 지문', () => {
+    const base = withIgnored();
+    expect(inputFiles(base)).not.toContain(IGNORED);
+    expect(inputsHash(base)).toMatch(/^[0-9a-f]{64}$/);
+    expect(inputsHash(base)).toBe(inputsHash(base));
+    rmSync(join(base, IGNORED));
+    expect(inputsHash(base)).toBe(inputsHash(withIgnored()));
   });
 });
 
