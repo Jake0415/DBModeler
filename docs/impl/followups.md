@@ -71,5 +71,6 @@
 | F-065 | T-P0-05 리뷰 05 | 2026-12-02 리뷰(Codex) | 중간 | test-record.mjs:50 — JSON을 쓴 뒤 MD 쓰기 실패 시 JSON만 남고 재실행은 ‘이미 있음’으로 거부 | 두 번째 쓰기 실패 때 이번 호출이 만든 파일만 정리 · 재실행 성공 시험 | 열림 |
 | F-066 | T-P0-05 리뷰 06 | 2026-12-02 리뷰(Codex) | 중간 | trace-test.mjs:40 — Allure 리포터 초기화 · 쓰기 오류가 vitest로 전파되어 meta만으로 시험 실패와 Allure 실패를 구분하기 어려움 | 러너 실패 차단은 유지하고 리포터 오류 원인을 meta에 기록 · 실패 경로 시험 | 열림 |
 | F-067 | T-P0-05 구현 관찰 | 2026-12-02 조정자 | 낮음 | 작업 worktree에서 npm install을 하면 Orca가 만든 루트 node_modules 접합이 worktree 전용 실제 폴더로 바뀜(main 공유 아님) — contract.md ‘설치는 main의 node_modules를 바꾼다’ 문구와 다름 | contract.md · 02-dev-setup 문구 정정(조정자 · 계약) | 열림 |
+| F-068 | T-P0-03 리뷰 TP003-03 | 2026-12-02 리뷰(Codex) | 중간 | trace-lib.mjs:152 — 같은 파일의 다른 describe에 같은 제목의 시험이 둘 다 미통과여도 한 건으로 보고 | 시험 식별자 · 전체 스위트 경로로 구분, 정적 선언과 실행 결과 합칠 때 중복 제거 | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
