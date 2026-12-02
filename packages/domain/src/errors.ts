@@ -52,7 +52,7 @@ export const ERROR_DEFS = [
   // 충돌 — 409
   { code: 'CONFLICT_STALE_REVISION', area: 'conflict', status: 409, key: 'error.conflict.staleRevision', basis: `${ARCH} §6 188줄(낙관적 잠금 If-Match: rev)` },
   { code: 'CONFLICT_DUPLICATE', area: 'conflict', status: 409, key: 'error.conflict.duplicate', basis: 'ux/14 사용자 등록(ID 중복) · mockups app.js 중복 검사' },
-  { code: 'CONFLICT_STATE', area: 'conflict', status: 409, key: 'error.conflict.state', basis: `mockups/assets/app.js 3770줄(‘다른 탭에서 상태가 바뀌었습니다 — 최신 상태로 다시 불러오세요’) · ${ARCH} §13.4 결재 전이표` },
+  { code: 'CONFLICT_STATE', area: 'conflict', status: 409, key: 'error.conflict.state', basis: `${ARCH} §6 189줄(오류 응답 · message = §11.2 실패 형식) · §13.4 결재 전이표(실패 결과 · 승인 · 회수 경쟁은 문서 리비전 비교)` },
   // 잠금(고정 중) — 409: 설계 §6 오류 상태에 423이 없다 → 충돌 계열 HTTP, 코드 LOCK_HELD로 구분(조정자 방향 TP103-04)
   { code: 'LOCK_HELD', area: 'lock', status: 409, key: 'error.lock.held', basis: `mockups/assets/app.js 3278줄(‘결재 중이라 편집할 수 없습니다 — 회수하거나 결재가 끝난 뒤 편집하세요’) · ${ARCH} §6` },
   // 서버
