@@ -12,3 +12,4 @@ export function createDb(url = process.env.DATABASE_URL ?? DEFAULT_DATABASE_URL,
   const pool = new Pool({ connectionString: url, max });
   return { db: drizzle(pool, { schema }), pool };
 }
+export * from './audit.js';

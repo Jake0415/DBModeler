@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { bigint, bigserial, boolean, date, index, integer, pgSchema, primaryKey, text, timestamp, uniqueIndex } from 'drizzle-orm/pg-core';
+import { bigint, bigserial, boolean, date, index, integer, jsonb, pgSchema, primaryKey, text, timestamp, uniqueIndex } from 'drizzle-orm/pg-core';
 
 /**
  * B0 스키마 — 계정 · 역할 · 담당 시스템 · 세션 · 감사.
@@ -79,11 +79,21 @@ export const sessions = iam.table(
   (t) => [index('sessions_user_idx').on(t.userId)],
 );
 
-/** 추가만 하는 감사 로그 — 운영 DB 계정은 INSERT · SELECT만 (B5에서 권한 분리 · 월 파티션) */
+/** 전후 값 jsonb 모양 — @neodb/domain AuditValues와 같은 구조(worktree 접합 때문에 import 없이 구조 타입으로 둔다) */
+export type AuditJson = string | number | boolean | null | AuditJson[] | { [key: string]: AuditJson };
+export type AuditJsonObject = { [key: string]: AuditJson };
+
+/**
+ * 추가만 하는 감사 로그 — 운영 DB 계정은 INSERT · SELECT만(B0 — 권한 회수는 T-P1-17), 5년 보관(백엔드 구성안 §4.1).
+ * **월 단위 범위 파티션**(PARTITION BY RANGE (at), 파티션 이름 events_yYYYYmMM, UTC 월 경계) — 파티션 표 · 파티션 · 미리
+ * 만들기 함수(audit.ensure_events_partitions)는 마이그레이션 0001이 SQL로 만든다(drizzle은 파티션을 모른다).
+ * 기본 키는 파티션 열을 포함해야 해서 (id, at). 파티션이 없는 달의 행 쓰기는 실패한다(기본 파티션 없음 — audit.ts).
+ * 쓰기는 업무 변경과 같은 트랜잭션(§13.5 — @neodb/domain AuditWriteInput → auditRow).
+ */
 export const auditEvents = audit.table(
   'events',
   {
-    id: bigserial('id', { mode: 'number' }).primaryKey(),
+    id: bigserial('id', { mode: 'number' }).notNull(), // 순번 — 옛 표(events_legacy)의 시퀀스를 이어 쓴다
     at: timestamp('at', { withTimezone: true }).notNull().defaultNow(),
     actorId: text('actor_id'), // 불변 실행자 키
     actorName: text('actor_name'), // 당시 이름
@@ -95,6 +105,14 @@ export const auditEvents = audit.table(
     kind: text('kind', { enum: ['admin', 'work'] }).notNull().default('work'),
     result: text('result', { enum: ['ok', 'denied', 'failed'] }).notNull().default('ok'),
     ip: text('ip'),
+    /** 바뀐 칸의 이전 값(새로 만들기면 null) — @neodb/domain auditDiff로 만든다 */
+    before: jsonb('before').$type<AuditJsonObject>(),
+    /** 바뀐 칸의 새 값(지우기면 null) */
+    after: jsonb('after').$type<AuditJsonObject>(),
   },
-  (t) => [index('events_at_idx').on(t.at), index('events_actor_idx').on(t.actorId)],
+  (t) => [
+    primaryKey({ name: 'events_pkey', columns: [t.id, t.at] }),
+    index('events_at_idx').on(t.at),
+    index('events_actor_idx').on(t.actorId),
+  ],
 );
