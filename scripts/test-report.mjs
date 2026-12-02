@@ -7,6 +7,7 @@
 // 같은 실행으로 두 번 만들지 않는다(이력이 겹치지 않게) — 보고서 폴더가 이미 있으면 실패.
 // 게시(publishReport): 임시 폴더에서 생성 · 외부 주소 검증 · 이 실행의 이력 한 행 추가를 확인한 뒤 최종 위치로 옮긴다.
 // 하나라도 실패하면 reports/<시각> · history.jsonl 을 남기지 않는다 — 고친 뒤 같은 실행을 다시 처리할 수 있다.
+// 게시가 끝난 뒤의 임시 폴더 정리 실패는 게시 실패가 아니다 — 경고만 알리고 성공(종료 코드 0)으로 끝낸다.
 import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -35,3 +36,4 @@ let r;
 try { r = publishReport({ hist, runId, name, generate }); } catch (e) { fail(`${e.message} — 보고서 · 이력을 남기지 않았다(고친 뒤 다시 실행)`); }
 console.log(`보고서: .test-history/reports/${runId}/index.html (${r.size} 바이트) · 외부 주소 0 — 파일로 연다(서버 없음)`);
 console.log(`이력: .test-history/history.jsonl ${r.before} → ${r.after}줄`);
+for (const w of r.warnings) console.warn(`test:report 경고 — ${w} · 보고서와 이력은 게시됐다(다시 실행하지 않는다)`);

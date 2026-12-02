@@ -3,8 +3,9 @@
 // 실행 요약 파일(docs/impl/test-runs/<YYYYMMDD-HHmm>_<작업 ID 또는 단계-관문>_<회차>.json · .md)은 실행마다 새 파일이다.
 // 요약에는 비밀번호 · 토큰 · 쿠키 · 개인정보를 넣지 않는다(redact) — 시험 계정 이름(tadm 등)은 남긴다. 첨부 · 스택은 넣지 않는다.
 // 파일은 저장소 기준 상대 경로만(repoFile), 메시지의 홈 · 절대 경로는 가린다(scrubPaths) — 요약은 커밋된다.
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+// 가릴 값은 secretValues 한 곳에서 정한다(.env + 프로세스 환경 변수) — 제목 · [ID] · 메시지 · 문제 · 파일 이름 모두에 적용(buildSummary).
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
 import { parseEnv } from 'node:util';
 import { metaRunnerProblems } from './trace-runner.mjs';
 
@@ -65,35 +66,64 @@ export function writeNewFile(path, content) {
 /** 시험 제목의 [ID] 추적 태그(순서대로 · 중복 없이). */
 export const traceIds = (title) => [...new Set([...String(title).matchAll(TAG)].map((m) => m[1]))];
 
-const SECRET_NAME = /PASS|PWD|SECRET|TOKEN|KEY|CREDENTIAL|PRIVATE/i;
+// 비밀 이름 규칙(대소문자 무시) — 이 조각이 이름에 든 변수의 값은 가린다. .env · 프로세스 환경 변수 모두(수정 2 보안 판정).
+const SECRET_NAME = /PASSWORD|PASSWD|SECRET|TOKEN|API[_-]?KEY|PRIVATE[_-]?KEY|COOKIE|SESSION/i;
+// .env 는 이 저장소가 정한 파일이라 수정 1 의 넓은 조각(DB_PASS · SIGNING_KEY 등)도 그대로 가린다.
+// 프로세스 환경 변수에는 쓰지 않는다 — PWD(현재 폴더) · SSH_ASKPASS 같은 값으로 글을 지우지 않게.
+const ENV_FILE_NAME = /PASS|PWD|KEY|CREDENTIAL|PRIVATE/i;
 const URL_PASSWORD = /[a-z][a-z0-9+.-]*:\/\/[^\s/@:]*:([^\s/@]+)@/gi;
+const SECRET_MIN = 4;
 
-/**
- * .env 글에서 가릴 값(4자 이상) — 비밀 이름(PASSWORD · SECRET · TOKEN · KEY 등) 변수의 값 + 모든 값 안 URL 의 비밀번호.
- * 값은 Node 가 읽는 그대로(util.parseEnv = node --env-file — apps/api · packages/db 가 .env 를 이렇게 읽는다: 인라인 주석 · 따옴표 · 공백 · CRLF · 여러 줄).
- * 다른 도구가 줄을 글자 그대로 읽는 경우까지 줄의 원래 값(따옴표만 벗김)도 더한다 — 더 가리는 것은 안전하다.
- * 여러 줄 값은 줄마다도 더한다(실패 메시지는 첫 줄만 남기므로).
- */
-export function secretValuesFromEnv(text) {
-  const src = String(text);
-  const out = new Set();
+/** 가릴 값 모으기 — 4자 이상만(짧은 값으로 글 전체를 지우지 않게). 여러 줄 값은 줄마다도(실패 메시지는 첫 줄만 남기므로). */
+const collector = (out = new Set()) => {
   const add = (v) => {
     const val = String(v ?? '');
-    if (val.length >= 4) out.add(val);
-    if (val.includes('\n')) for (const l of val.split(/\r?\n/)) if (l.trim().length >= 4) out.add(l.trim());
+    if (val.length >= SECRET_MIN) out.add(val);
+    if (val.includes('\n')) for (const l of val.split(/\r?\n/)) if (l.trim().length >= SECRET_MIN) out.add(l.trim());
   };
-  let parsed = {};
-  try { parsed = parseEnv(src); } catch { /* 해석 실패 — 아래 줄 단위 값만 */ }
-  for (const [k, v] of Object.entries(parsed)) {
-    if (SECRET_NAME.test(k)) add(v);
-    for (const m of String(v).matchAll(URL_PASSWORD)) {
+  const addUrlPasswords = (v) => {
+    for (const m of String(v ?? '').matchAll(URL_PASSWORD)) {
       add(m[1]);
       try { add(decodeURIComponent(m[1])); } catch { /* 잘못된 % 인코딩 — 원래 값만 */ }
     }
+  };
+  return { out, add, addUrlPasswords };
+};
+
+/**
+ * .env 글에서 가릴 값(4자 이상) — 비밀 이름(SECRET_NAME + .env 전용 넓은 조각) 변수의 값 + 모든 값 안 URL 의 비밀번호.
+ * 값은 Node 가 읽는 그대로(util.parseEnv = node --env-file — apps/api · packages/db 가 .env 를 이렇게 읽는다: 인라인 주석 · 따옴표 · 공백 · CRLF · 여러 줄).
+ * 다른 도구가 줄을 글자 그대로 읽는 경우까지 줄의 원래 값(따옴표만 벗김)도 더한다 — 더 가리는 것은 안전하다.
+ */
+export function secretValuesFromEnv(text) {
+  const src = String(text ?? '');
+  const { out, add, addUrlPasswords } = collector();
+  const secretName = (k) => SECRET_NAME.test(k) || ENV_FILE_NAME.test(k);
+  let parsed = {};
+  try { parsed = parseEnv(src); } catch { /* 해석 실패 — 아래 줄 단위 값만 */ }
+  for (const [k, v] of Object.entries(parsed)) {
+    if (secretName(k)) add(v);
+    addUrlPasswords(v);
   }
   for (const line of src.split(/\r?\n/)) {
     const m = /^\s*(?:export\s+)?([\w.-]+)\s*=\s*(.*)$/.exec(line);
-    if (m && SECRET_NAME.test(m[1])) add(m[2].trim().replace(/^(['"`])(.*)\1$/, '$2'));
+    if (m && secretName(m[1])) add(m[2].trim().replace(/^(['"`])(.*)\1$/, '$2'));
+  }
+  return [...out];
+}
+
+/**
+ * 요약에서 가릴 값 — 한 곳에서 정한다(test:record 가 이 목록을 buildSummary 에 넘긴다).
+ *  ① .env 값(secretValuesFromEnv) ② 프로세스 환경 변수 중 이름이 비밀 규칙(SECRET_NAME)인 변수의 값 — CI · 셸에서만 준 TEST_PASSWORD 등
+ *  ③ 두 출처의 URL 형식 값(DATABASE_URL 등)의 비밀번호 부분. 4자 미만은 뺀다.
+ * @param {{ envText?: string, env?: Record<string, string | undefined> }} [p]
+ */
+export function secretValues({ envText = '', env = {} } = {}) {
+  const { out, add, addUrlPasswords } = collector(new Set(secretValuesFromEnv(envText)));
+  for (const [k, v] of Object.entries(env ?? {})) {
+    if (typeof v !== 'string') continue;
+    if (SECRET_NAME.test(k)) add(v);
+    addUrlPasswords(v);
   }
   return [...out];
 }
@@ -125,10 +155,14 @@ const OUTSIDE = '<저장소 밖>';
  * 구분자(\\ · /) · 드라이브 대소문자 · file:// 는 가리지 않는다.
  */
 export function repoFile(name, root) {
-  let n = norm(name).trim().replace(/^file:\/\//i, '').replace(/^\/([A-Za-z]:\/)/, '$1');
+  let n = norm(name).trim();
   if (!n) return '';
   const base = n.split('/').filter(Boolean).at(-1) ?? '';
   const outside = () => (base ? `${OUTSIDE}/${base}` : OUTSIDE);
+  // file: 주소(file:/ · file:// · file:/// · file://localhost/ · file://<서버>/) → 경로. 드라이브가 아니면 뿌리(/)부터.
+  const url = /^file:\/*(?:localhost\/+)?/i.exec(n);
+  if (url) n = `/${n.slice(url[0].length)}`;
+  n = n.replace(/^\/+([A-Za-z]:\/)/, '$1');
   const r = norm(root).replace(/\/+$/, '');
   if (r && n.toLowerCase().startsWith(`${r.toLowerCase()}/`)) n = n.slice(r.length + 1);
   else if (/^(?:[A-Za-z]:|\/)/.test(n)) return outside();
@@ -139,6 +173,8 @@ export function repoFile(name, root) {
     else if (!parts.length) return outside();
     else parts.pop();
   }
+  // 드라이브 · 주소 형식(webpack: · vscode-remote: · '(C:' 등)이 마디로 남으면 저장소 상대 경로가 아니다
+  if (parts.some((seg) => seg.endsWith(':'))) return outside();
   return parts.join('/');
 }
 
@@ -148,16 +184,34 @@ const literalPath = (p) => {
   if (segs.length < 2) return null;
   return new RegExp(`${norm(p).startsWith('/') ? '[\\\\/]+' : ''}${segs.map(escapeRe).join('[\\\\/]+')}(?![\\w.-])`, 'gi');
 };
+const ABS = '<절대 경로>';
 const WIN_HOME = /\b[A-Za-z]:[\\/]+(?:Users|Documents and Settings)[\\/]+[^\\/\r\n'"`<>|]+/gi;
 const POSIX_HOME = /\/(?:home|Users)\/[^/\s'"`<>|)\],;]+/g;
-const UNC_PATH = /(?<![\w\\])\\\\[^\s\\'"`<>|]+\\[^\s'"`<>|*?]*/g;
-const WIN_ABS = /(?<![A-Za-z0-9])[A-Za-z]:[\\/][^\s'"`<>|*?]*/g;
-// POSIX 는 파일 시스템 뿌리로 시작하는 것만 — /api/v1/models 같은 주소 경로 · /정규식/ 은 남긴다
-const POSIX_ABS = /(?<![\w.~:/<>-])\/(?:tmp|var|private|opt|usr|root|mnt|media|srv|etc|Volumes|workspaces?|builds|runner|github)(?:\/[^\s'"`<>|)\],;]*)?/g;
+// Windows 경로의 뒷부분 — 공백 · 따옴표 · <>|*? 가 아닌 글자. 공백은 그 뒤 낱말 셋 안에 구분자(\\ · /)가 이어질 때만 경로로 본다:
+// 'D:\Client Work\Acme Corp\a.ts failed' 는 a.ts 까지, 'C:\Program Files (x86)\x' 는 끝까지. 바로 뒤 낱말이 확장자로 끝나면(‘my report.xlsx’) 그것도 경로다.
+// 따옴표 안이면 닫는 따옴표까지(WIN_QUOTED).
+const WIN_WORD = '[^\\s\'"`<>|*?\\\\/]';
+const WIN_TAIL = `(?:[^\\s'"\`<>|*?]|[ ](?=(?:${WIN_WORD}+[ ]){0,2}${WIN_WORD}*[\\\\/])|[ ](?=${WIN_WORD}+\\.[A-Za-z0-9]{1,8}(?![\\w.-])))*`;
+const WIN_QUOTED = /(['"`])[A-Za-z]:[\\/][^'"`\r\n]*?\1/g;
+const UNC_PATH = new RegExp(`(?<![\\w\\\\])\\\\\\\\[^\\s\\\\'"\`<>|]+\\\\${WIN_TAIL}`, 'g');
+const UNC_SLASH = /(?<![\w:/\\.])\/\/[^\s/'"`<>|]+\/[^\s'"`<>|*?]*/g;
+const WIN_ABS = new RegExp(`(?<![A-Za-z0-9])[A-Za-z]:[\\\\/]${WIN_TAIL}`, 'g');
+// file:// 주소의 POSIX 경로는 뿌리 이름과 상관없이 절대 경로다. 드라이브 경로는 WIN_ABS 가 바꾼 뒤 앞의 file:/// 만 뗀다(FILE_PREFIX).
+const FILE_URL_POSIX = /file:\/\/(?:localhost)?\/(?![A-Za-z]:[\\/])[^\s'"`<>|)\],;]+/gi;
+const FILE_PREFIX = /file:\/\/(?:localhost)?\/+(?=<절대 경로>)/gi;
+// POSIX 는 파일 시스템 뿌리(FHS · macOS · CI 작업 폴더 · Git Bash/cygwin 드라이브 /c/…)로 시작하는 것 — /api/v1/models 같은 주소 경로 · /정규식/ 은 남긴다.
+// 뿌리 이름 뒤는 마디 경계여야 한다(/variable · /system 을 /var · /sys 로 자르지 않게).
+const POSIX_ROOTS = '(?:tmp|var|private|opt|usr|root|mnt|media|srv|etc|bin|sbin|boot|dev|lib|lib32|lib64|libexec|proc|run|sys|nix|snap|Volumes|cygdrive|workspaces?|builds|runner|github|__w|__e|__t|[A-Za-z](?=\\/[^\\s/]))(?![\\w.-])';
+const POSIX_QUOTED = new RegExp(`(['"\`])\\/${POSIX_ROOTS}(?:\\/[^'"\`\\r\\n]*?)?\\1`, 'g');
+const POSIX_ABS = new RegExp(`(?<![\\w.~/<>@*-])\\/${POSIX_ROOTS}(?:\\/[^\\s'"\`<>|)\\],;]*)?`, 'g');
+// 그 밖의 뿌리(/data/… 등)는 주소 경로와 구분할 수 없으므로 파일 모양(마디 둘 이상 + 확장자, 뒤의 :줄:칸 포함)일 때만 가린다. /api/… 는 남긴다.
+const POSIX_SEG = '[^\\s/\'"`<>|()\\[\\],;:*?=&#%]+';
+const POSIX_FILE = new RegExp(`(?<![\\w.~:/<>@*-])\\/(?!api\\/)${POSIX_SEG}(?:\\/${POSIX_SEG})+\\.[A-Za-z0-9]{1,8}(?::\\d+){0,2}(?![\\w/.-])`, 'g');
 
 /**
  * 메시지의 경로 가리기 — 저장소 경로 → '<저장소>', 홈(주어진 값 · C:\\Users\\<이름> · /home/<이름> · /Users/<이름>) → '<홈>',
- * 그 밖의 절대 경로(다른 드라이브 · UNC · /tmp 등) → '<절대 경로>'. 저장소가 홈 아래일 수 있으므로 저장소를 먼저 바꾼다.
+ * 그 밖의 절대 경로(다른 드라이브 · 공백 든 경로 · UNC(\\\\ · //) · file:// · /tmp 등 POSIX 뿌리 · 파일 모양 POSIX 경로) → '<절대 경로>'.
+ * 저장소가 홈 아래일 수 있으므로 저장소를 먼저 바꾼다.
  * @param {string} text
  * @param {{ root?: string, homes?: string[] }} ctx
  */
@@ -166,7 +220,12 @@ export function scrubPaths(text, { root = '', homes = [] } = {}) {
   const lit = (p, to) => { const re = literalPath(p); if (re) s = s.replace(re, to); };
   lit(root, '<저장소>');
   for (const h of [...homes].filter(Boolean).sort((a, b) => b.length - a.length)) lit(h, '<홈>');
-  return s.replace(WIN_HOME, '<홈>').replace(POSIX_HOME, '<홈>').replace(UNC_PATH, '<절대 경로>').replace(WIN_ABS, '<절대 경로>').replace(POSIX_ABS, '<절대 경로>');
+  return s
+    .replace(WIN_HOME, '<홈>').replace(POSIX_HOME, '<홈>')
+    .replace(FILE_URL_POSIX, ABS)
+    .replace(WIN_QUOTED, `$1${ABS}$1`).replace(UNC_PATH, ABS).replace(UNC_SLASH, ABS).replace(WIN_ABS, ABS)
+    .replace(FILE_PREFIX, '')
+    .replace(POSIX_QUOTED, `$1${ABS}$1`).replace(POSIX_ABS, ABS).replace(POSIX_FILE, ABS);
 }
 
 /**
@@ -255,8 +314,11 @@ export function buildSummary({ runId, meta, results, args, secrets, root, homes 
   const failures = [];
   const flakyAttempts = [];
   const totals = { passed: 0, failed: 0, skipped: 0, notRun: 0, flaky: 0 };
+  // 커밋되는 글은 모두 이 두 함수를 거친다 — 글(제목 · 메시지 · 문제 · 상태)은 clean, 파일은 저장소 상대 경로로 줄인 뒤 이름에 든 값까지 가린다.
+  // [ID] 는 시험 제목에서 뽑은 글이라 가릴 값이 들었으면 뺀다(제목에는 [***] 로 남는다).
   const clean = (s) => scrubPaths(redact(s, secrets), { root, homes });
-  const safe = (f) => ({ title: clean(f.title), ids: f.ids, file: repoFile(f.file, root) });
+  const safeFile = (f) => redact(repoFile(f, root), secrets);
+  const safe = (f) => ({ title: clean(f.title), ids: (f.ids ?? []).filter((id) => redact(id, secrets) === id), file: safeFile(f.file) });
   for (const name of names) {
     const val = results[name];
     const exitCode = meta.runners?.[name] ?? null;
@@ -271,7 +333,7 @@ export function buildSummary({ runId, meta, results, args, secrets, root, homes 
     if (!o) continue;
     for (const k of KEYS) totals[k] += o[k];
     for (const f of o.failures) failures.push({ runner: name, ...safe(f), message: clean(f.message).slice(0, MESSAGE_MAX) });
-    for (const f of o.flakyAttempts ?? []) flakyAttempts.push({ runner: name, ...safe(f), attempt: f.attempt, status: f.status, message: clean(f.message).slice(0, MESSAGE_MAX) });
+    for (const f of o.flakyAttempts ?? []) flakyAttempts.push({ runner: name, ...safe(f), attempt: f.attempt, status: clean(f.status), message: clean(f.message).slice(0, MESSAGE_MAX) });
   }
   if (totals.failed) problems.push(`실패 시험 ${totals.failed}`);
   if (totals.skipped) problems.push(`건너뛴 시험 ${totals.skipped}`);
@@ -302,7 +364,7 @@ export function buildSummary({ runId, meta, results, args, secrets, root, homes 
     runners,
     failures,
     flakyAttempts,
-    problems,
+    problems: problems.map(clean),
   };
 }
 
@@ -416,16 +478,29 @@ export function historyAppendProblem(before, after, name) {
  * test:report 게시 — 보고서와 이력을 임시 폴더(.test-history/.tmp-<실행>-*)에서 만든 뒤 검증하고 최종 위치로 옮긴다.
  * 검증: generate 종료 코드 0 · index.html 있음 · gtag 지운 뒤 외부 주소 0 · 이 실행의 이력 한 행 추가(historyAppendProblem).
  * 하나라도 실패하면 reports/<실행> · history.jsonl 을 건드리지 않고(이력 옮기기가 실패하면 옮긴 보고서를 되돌림) 임시 폴더를 지운다 — 같은 실행을 다시 처리할 수 있다.
- * @param {{ hist: string, runId: string, name: string, generate: (p: { config: string, output: string }) => number | null }} p
+ * 게시에 필요한 조회(크기 · 줄 수 · 외부 주소)는 옮기기 전에 끝낸다. 두 산출물을 옮긴 뒤(게시 완료)의 임시 폴더 정리 실패는 게시 실패가 아니다 —
+ * 던지지 않고 warnings 로 돌려준다(남은 .tmp-* 폴더는 다음 실행을 막지 않는다). 게시 전 실패 때의 정리 실패는 원래 실패 이유에 덧붙인다.
+ * @param {{ hist: string, runId: string, name: string, generate: (p: { config: string, output: string }) => number | null,
+ *   fsOps?: { rename?: (from: string, to: string) => void, remove?: (path: string, opt: object) => void } }} p
  *   generate = Allure 3 generate 실행(설정 파일 · 출력 폴더를 받아 종료 코드를 돌려준다)
+ *   fsOps = 최종 이동 · 지우기 함수(기본 renameSync · rmSync) — 이동 · 정리 실패 경로를 시험하려고 주입한다
+ * @returns {{ out: string, index: string, size: number, before: number, after: number, warnings: string[] }}
  */
-export function publishReport({ hist, runId, name, generate }) {
+export function publishReport({ hist, runId, name, generate, fsOps = {} }) {
+  const rename = fsOps.rename ?? renameSync;
+  const remove = fsOps.remove ?? rmSync;
   const out = join(hist, 'reports', runId);
   if (existsSync(out)) throw new Error(`이미 보고서가 있다(같은 실행을 두 번 이력에 넣지 않는다): .test-history/reports/${runId}`);
   const historyPath = join(hist, 'history.jsonl');
   const before = existsSync(historyPath) ? readFileSync(historyPath, 'utf8') : '';
   mkdirSync(join(hist, 'reports'), { recursive: true });
   const tmp = mkdtempSync(join(hist, `.tmp-${runId}-`));
+  const reason = (e) => String(e?.message ?? e).split(hist).join('.test-history');
+  // 임시 폴더 정리 — 던지지 않는다. 못 지웠으면 알릴 글을 돌려준다.
+  const cleanup = () => {
+    try { remove(tmp, { recursive: true, force: true }); return null; } catch (e) { return `임시 폴더를 지우지 못했다(.test-history/${basename(tmp)} — 직접 지워도 된다): ${reason(e)}`; }
+  };
+  let result;
   try {
     const tmpHistory = join(tmp, 'history.jsonl');
     if (before) writeFileSync(tmpHistory, before);
@@ -443,11 +518,23 @@ export function publishReport({ hist, runId, name, generate }) {
     const after = existsSync(tmpHistory) ? readFileSync(tmpHistory, 'utf8') : '';
     const problem = historyAppendProblem(before, after, name);
     if (problem) throw new Error(`이력 확인 실패 — ${problem}`);
-    renameSync(output, out);
-    try { renameSync(tmpHistory, historyPath); } catch (e) { rmSync(out, { recursive: true, force: true }); throw e; }
     const count = (t) => t.split(/\r?\n/).filter(Boolean).length;
-    return { out, index: join(out, 'index.html'), size: statSync(join(out, 'index.html')).size, before: count(before), after: count(after) };
-  } finally {
-    rmSync(tmp, { recursive: true, force: true });
+    result = { out, index: join(out, 'index.html'), size: Buffer.byteLength(html), before: count(before), after: count(after) };
+    // 게시 — 보고서 폴더, 이력 차례로 옮긴다. 이력을 못 옮기면 옮긴 보고서를 되돌린다(임시 폴더로 다시 옮기고, 그것도 안 되면 지운다).
+    rename(output, out);
+    try { rename(tmpHistory, historyPath); } catch (e) {
+      let undone = true;
+      try { rename(out, output); } catch {
+        try { remove(out, { recursive: true, force: true }); } catch { undone = false; }
+      }
+      if (!undone) throw new Error(`이력을 옮기지 못했고(${reason(e)}) 옮긴 보고서도 되돌리지 못했다 — .test-history/reports/${runId} 를 지운 뒤 다시 실행한다`, { cause: e });
+      throw e;
+    }
+  } catch (e) {
+    const left = cleanup();
+    if (left && e instanceof Error) e.message = `${e.message} (${left})`;
+    throw e;
   }
+  const left = cleanup();
+  return { ...result, warnings: left ? [left] : [] };
 }

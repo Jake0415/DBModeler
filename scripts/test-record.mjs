@@ -9,7 +9,7 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { buildSummary, parseRecordArgs, pickLatestRun, renderIndex, renderSummaryMd, secretValuesFromEnv, writeNewFile } from './test-record-lib.mjs';
+import { buildSummary, parseRecordArgs, pickLatestRun, renderIndex, renderSummaryMd, secretValues, writeNewFile } from './test-record-lib.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const OUT = join(root, 'docs', 'impl', 'test-runs');
@@ -41,7 +41,8 @@ const results = Object.fromEntries(names.map((k) => {
   return [k, existsSync(p) ? readJson(p) : null];
 }));
 const envPath = join(root, '.env');
-const secrets = secretValuesFromEnv(existsSync(envPath) ? readFileSync(envPath, 'utf8') : '');
+// 가릴 값 — .env 와 이 프로세스의 환경 변수(CI · 셸에서만 준 TEST_PASSWORD 등) 둘 다에서(규칙은 secretValues 한 곳)
+const secrets = secretValues({ envText: existsSync(envPath) ? readFileSync(envPath, 'utf8') : '', env: process.env });
 // 메시지에서 가릴 홈 경로 — %USERPROFILE% · HOME(Git Bash 의 /c/Users/<이름> 포함) · os.homedir()
 const homes = [homedir(), process.env.USERPROFILE, process.env.HOME].filter(Boolean);
 
