@@ -20,6 +20,11 @@ describe('통합: 세션 회수 전파 — 인스턴스 두 개', () => {
   });
   afterAll(async () => { await B?.close(); await A?.close(); await proxy?.close(); await pg?.stop(); });
 
+  /** 앞 시험이 어떻게 끝났든 B의 수신 연결이 붙어 있는 상태에서 시작한다 */
+  const bListening = async () => {
+    proxy.allow();
+    await until(() => B.revs.status().state === 'listening', 'B 수신 연결 붙음');
+  };
   const pct = (sorted: number[], p: number) => sorted[Math.min(sorted.length - 1, Math.ceil((p / 100) * sorted.length) - 1)]!;
 
   it('[ARCH-13.6] 두 인스턴스가 각자 전용 수신 연결 하나로 LISTEN 중이다', async () => {
@@ -104,6 +109,66 @@ describe('통합: 세션 회수 전파 — 인스턴스 두 개', () => {
     const { result, hits } = await B.dbHits(() => B.me(c));
     expect(result.status).toBe(200); // 세션은 계속 유효
     expect(hits).toBeGreaterThan(0);
+    expect((await A.me(c)).status).toBe(200);
+  });
+
+  it('[ARCH-13.6] 지어낸 NOTIFY와 확인 질의 실패(수신 연결 끊김)가 겹쳐도 멀쩡한 세션은 200 — 다시 붙은 뒤 표는 DB 값과 같다', async () => {
+    await bListening();
+    const id = await addUser(pg.db, { id: 'forged-cut' });
+    const c = (await A.login(id, PW)).cookie!;
+    expect((await B.me(c)).status).toBe(200); // B가 이 세션을 처리해 봤다(빠른 거부 대상)
+    expect(B.revs.latest(id)).toBe(0);
+    const lostAt = B.revs.status().reconnects;
+    const trappedAt = proxy.trapped;
+
+    // B의 수신 연결이 확인 질의를 보내는 순간 끊는다 — 질의는 서버에 닿지 않고 오류로 끝난다
+    proxy.trapConfirm('cut');
+    await pg.pool.query('select pg_notify($1, $2)', ['iam_sess_rev', JSON.stringify({ userId: id, rev: 999 })]);
+    await until(() => B.revs.status().reconnects > lostAt, 'B 수신 연결 끊김(확인 질의 실패)');
+    expect(proxy.trapped).toBe(trappedAt + 1);
+
+    // 다시 붙기 전: 지어낸 rev는 표에 들어가지 않았다 — 세션은 DB 검사로 200
+    expect(B.revs.latest(id)).toBe(0);
+    const gap = await B.dbHits(() => B.me(c));
+    expect(gap.result.status).toBe(200);
+    expect(gap.hits).toBeGreaterThan(0);
+
+    // 다시 붙은 뒤: 표 = DB 값, 세션은 계속 200
+    proxy.allow();
+    await until(() => B.revs.status().state === 'listening', 'B 수신 연결 다시 붙음');
+    expect(B.revs.latest(id)).toBe((await userRow(pg.db, id)).sessRev);
+    expect((await B.me(c)).status).toBe(200);
+    expect((await A.me(c)).status).toBe(200);
+
+    // 그 뒤의 진짜 회수는 그대로 전파된다(빠른 거부가 되살아났다)
+    const heard = B.heard(id, 1);
+    expect(await A.sessions.revokeAll(id)).toBe(1);
+    await heard;
+    const after = await B.dbHits(() => B.me(c));
+    expect(after.result.status).toBe(401);
+    expect(after.hits).toBe(0);
+  });
+
+  it('[ARCH-13.6] 지어낸 NOTIFY의 확인 질의에 응답이 없어도(시간 초과) 멀쩡한 세션은 200 — 다시 붙은 뒤 표는 DB 값과 같다', async () => {
+    await bListening();
+    const id = await addUser(pg.db, { id: 'forged-hang' });
+    const c = (await A.login(id, PW)).cookie!;
+    expect((await B.me(c)).status).toBe(200);
+    const lostAt = B.revs.status().reconnects;
+    const trappedAt = proxy.trapped;
+
+    // B의 수신 연결이 보내는 확인 질의를 서버에 전하지 않는다 — 응답 상한(5초)이 지나야 끝난다
+    proxy.trapConfirm('swallow');
+    await pg.pool.query('select pg_notify($1, $2)', ['iam_sess_rev', JSON.stringify({ userId: id, rev: 999 })]);
+    await until(() => B.revs.latest(id) !== 0 || B.revs.status().reconnects > lostAt, 'B의 확인 질의 시간 초과', 40_000);
+    expect(proxy.trapped).toBe(trappedAt + 1);
+    expect(B.revs.latest(id)).toBe(0); // 시간 초과가 나도 지어낸 rev를 받아들이지 않는다
+    expect((await B.me(c)).status).toBe(200);
+
+    // 응답 없는 연결은 버리고 다시 붙는다 — 다시 읽은 뒤 표 = DB 값
+    await until(() => B.revs.status().state === 'listening', 'B 수신 연결 다시 붙음');
+    expect(B.revs.latest(id)).toBe((await userRow(pg.db, id)).sessRev);
+    expect((await B.me(c)).status).toBe(200);
     expect((await A.me(c)).status).toBe(200);
   });
 

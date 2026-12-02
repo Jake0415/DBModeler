@@ -75,3 +75,43 @@ describe('SessionService.revokeAll — 보내는 문장', () => {
     expect(at(/pg_notify/i)).toBeLessThan(at(/^commit$/i));
   });
 });
+
+describe('SessionService.revokeExpired — 상태 기반 회수(중지 · 기한 지남)가 보내는 문장', () => {
+  /** 대상 조회에는 kim(rev 3) 한 명, 조건부 UPDATE의 returning에는 bumped를 돌려준다 */
+  const sweep = (bumped: unknown[][]) => setup((text) => {
+    if (/^select /i.test(text) && /from "iam"\."users"/i.test(text)) return [['kim', '3']];
+    if (/returning/i.test(text)) return bumped;
+    return [];
+  });
+
+  it('[ARCH-13.6] 대상을 고른 뒤 사용자마다 조건부 UPDATE로 올린다 — 본 rev 그대로이고 지금도 중지 · 기한 지남일 때만', async () => {
+    const { rec, svc, at } = sweep([['4']]);
+    expect(await svc.revokeExpired('2026-12-02')).toEqual(['kim']);
+
+    // 대상: 중지이거나 기한이 지났고 세션이 남아 있는 사용자 — 그때의 rev를 함께 읽는다
+    const sel = rec.log[at(/^select .* from "iam"\."users"/i)]!;
+    expect(sel.text).toMatch(/"sess_rev"/i);
+    expect(sel.text).toMatch(/exists \(select 1 from "iam"\."sessions"/i);
+    expect(sel.params).toEqual(['stopped', '2026-12-02']);
+
+    // 회수: 사용자 행을 잠그는 UPDATE가 조건을 다시 본다(본 rev · 지금 상태 · 기한) — 읽고 나서 무조건 올리지 않는다
+    const upd = rec.log[at(/^update "iam"\."users"/i)]!;
+    expect(upd.text).toMatch(/set "sess_rev" = \S*"sess_rev" \+ 1 /i);
+    expect(upd.text).toMatch(/"id" = \$1 and \S*"sess_rev" = \$2 and \(\S*"status" = \$3 or \S*"until" < \$4\)/i);
+    expect(upd.params).toEqual(['kim', 3, 'stopped', '2026-12-02']);
+    expect(rec.log[at(/pg_notify/i)]!.params).toEqual(['iam_sess_rev', '{"userId":"kim","rev":4}']);
+    expect(rec.log[at(/^delete from "iam"\."sessions"/i)]!.params).toEqual(['kim']);
+    // 순서: 대상 조회 < begin < 조건부 증가 < 알림 < 세션 삭제 < commit
+    const order = [at(/^select .* from "iam"\."users"/i), at(/^begin$/i), at(/^update "iam"\."users"/i), at(/pg_notify/i), at(/^delete from "iam"\."sessions"/i), at(/^commit$/i)];
+    expect(order.every((n) => n >= 0)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+  });
+
+  it('[ARCH-13.6] 그 사이 조건이 바뀌었으면(조건부 UPDATE 0행) 알림도 세션 삭제도 없고, 회수한 사용자로 세지 않는다', async () => {
+    const { svc, at } = sweep([]);
+    expect(await svc.revokeExpired('2026-12-02')).toEqual([]);
+    expect(at(/^update "iam"\."users"/i)).toBeGreaterThan(-1);
+    expect(at(/pg_notify/i)).toBe(-1);
+    expect(at(/^delete from "iam"\."sessions"/i)).toBe(-1);
+  });
+});

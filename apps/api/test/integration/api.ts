@@ -7,7 +7,7 @@ import { hash } from '@node-rs/argon2';
 import { eq } from 'drizzle-orm';
 import { schema, type Db } from '@neodb/db';
 import type { Role } from '@neodb/domain';
-import type { Pool } from 'pg';
+import type { Pool, PoolClient } from 'pg';
 import { AppModule } from '../../src/app.module.js';
 import { Public } from '../../src/auth/guards.js';
 import { SESSION_COOKIE, SessionService } from '../../src/auth/session.service.js';
@@ -16,6 +16,8 @@ import { SessRevListener, type SessRevEvent } from '../../src/common/sess-rev.li
 import { HealthController } from '../../src/health.controller.js';
 
 export interface Reply { status: number; body: Record<string, unknown>; cookie: string | null }
+/** 끼어들기 한 번 — fired: 그 지점을 지났는가 */
+export interface Interleave { readonly fired: boolean; off(): void }
 
 /** API 앱 인스턴스 하나 = 프로세스 하나 흉내. 자기 요청 풀 · 자기 수신 연결을 가진다 */
 export interface TestApi {
@@ -30,6 +32,11 @@ export interface TestApi {
   dbHits<T>(fn: () => Promise<T>): Promise<{ result: T; hits: number }>;
   /** 이 인스턴스의 표가 그 사용자의 rev ≥ min 을 알게 될 때까지 — 알게 된 시각(performance.now) */
   heard(userId: string, min: number, ms?: number): Promise<number>;
+  /**
+   * 끼어들기 — 이 인스턴스의 요청 풀이 DB에 보내는 문장 가운데 match에 맞는 **첫 문장** 바로 앞(before) 또는 응답 직후(after)에 fn을 한 번 실행한다.
+   * ‘두 문장 사이에 다른 트랜잭션이 커밋되는 경우’를 제품 코드에 시험용 분기를 두지 않고, 시점에 기대지 않고 만든다.
+   */
+  interleave(when: 'before' | 'after', match: RegExp, fn: () => Promise<unknown>): Interleave;
   close(): Promise<void>;
 }
 
@@ -81,8 +88,50 @@ export async function startApi(databaseUrl: string): Promise<TestApi> {
         });
       });
     },
+    interleave: (when, match, fn) => interleave(pool, when, match, fn),
     close: () => app.close(),
   };
+}
+
+type AnyFn = (...a: unknown[]) => unknown;
+interface Hook { when: 'before' | 'after'; match: RegExp; fn: () => Promise<unknown>; fired: boolean }
+const slots = new WeakMap<Pool, { hook: Hook | null }>();
+
+/** 풀에서 꺼내는 연결마다 query를 한 번 감싸 둔다 — 걸어 둔 끼어들기가 없으면 그대로 지나간다 */
+function tap(pool: Pool): { hook: Hook | null } {
+  const had = slots.get(pool);
+  if (had) return had;
+  const slot: { hook: Hook | null } = { hook: null };
+  slots.set(pool, slot);
+  const wrapped = new WeakSet<PoolClient>();
+  pool.on('acquire', (client) => {
+    if (wrapped.has(client)) return;
+    wrapped.add(client);
+    const real = (client.query as unknown as AnyFn).bind(client);
+    (client as unknown as { query: AnyFn }).query = (...args: unknown[]) => {
+      const h = slot.hook;
+      const q = args[0] as string | { text?: string };
+      const text = typeof q === 'string' ? q : (q?.text ?? '');
+      if (!h || !h.match.test(text)) return real(...args);
+      slot.hook = null; // 한 번만 — fn 안에서 같은 인스턴스를 불러도 다시 걸리지 않는다
+      h.fired = true;
+      const cb = typeof args.at(-1) === 'function' ? (args.at(-1) as AnyFn) : null; // pool.query는 콜백으로 부른다
+      if (h.when === 'before') return h.fn().then(() => real(...args), (e) => { if (cb) cb(e); else throw e; });
+      if (cb) {
+        args[args.length - 1] = (err: unknown, res: unknown) => { if (err) cb(err); else h.fn().then(() => cb(undefined, res), (e) => cb(e)); };
+        return real(...args);
+      }
+      return (real(...args) as Promise<unknown>).then(async (r) => { await h.fn(); return r; });
+    };
+  });
+  return slot;
+}
+
+export function interleave(pool: Pool, when: 'before' | 'after', match: RegExp, fn: () => Promise<unknown>): Interleave {
+  const slot = tap(pool);
+  const hook: Hook = { when, match, fn, fired: false };
+  slot.hook = hook;
+  return { get fired() { return hook.fired; }, off() { if (slot.hook === hook) slot.hook = null; } };
 }
 
 export const UNAUTH = { code: 'unauthenticated', message: '로그인이 필요합니다' };

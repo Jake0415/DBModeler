@@ -103,6 +103,20 @@ describe('메모리 표(userId → 최신 rev)', () => {
     expect(t.get('lee')).toBeUndefined();
   });
 
+  it('[ARCH-13.6] DB에서 다시 읽은 값으로 맞출 때(set)는 낮아질 수도 있다 — raise는 그대로 큰 값만 받는다', () => {
+    const t = new SessRevTable();
+    t.raise('kim', 9);
+    t.set('kim', 3); // 다시 읽은 DB 값이 표보다 작다 = 표가 앞서 있었다
+    expect(t.get('kim')).toBe(3);
+    expect(t.isRevoked('kim', 3)).toBe(false);
+    expect(t.isRevoked('kim', 2)).toBe(true);
+    expect(t.raise('kim', 2)).toBe(false);
+    expect(t.raise('kim', 4)).toBe(true);
+    t.set('lee', 1); // 없던 사용자도 넣는다
+    expect(t.get('lee')).toBe(1);
+    expect(t.size).toBe(2);
+  });
+
   it('[ARCH-13.6] 거부 판정 — 표의 rev가 세션 rev보다 클 때만 회수로 본다(같음 · 모름 · 표가 뒤처짐은 DB 검사로)', () => {
     const t = new SessRevTable();
     t.raise('kim', 5);
@@ -219,15 +233,84 @@ describe('회수 알림 수신기(LISTEN iam_sess_rev)', () => {
     expect(l.status().users).toBe(0);
   });
 
-  it('[ARCH-13.6] 확인 질의가 실패하면 닫는 쪽으로 — 알림의 rev를 받아들인다(회수를 놓치지 않는다)', async () => {
+  it('[ARCH-13.6] 확인 질의가 실패하면 알림을 믿지 않는다 — 지어낸 rev가 표 · 구독자에 들어가지 않고, 다시 붙어 DB에서 다시 읽는다', async () => {
     await l.start();
     l.observe('kim', 3);
     server.revs.set('kim', 3);
+    const got: SessRevEvent[] = [];
+    l.subscribe((e) => got.push(e));
+    // 지어낸 알림(실제 rev 3인데 999)과 확인 질의 실패가 겹친다
     server.last.failConfirm = true;
-    expect(server.revoke('kim')).toBe(4);
+    server.notify(SESS_REV_CHANNEL, JSON.stringify({ userId: 'kim', rev: 999 }));
     await flush();
-    expect(l.isRevoked('kim', 3)).toBe(true);
+    expect(l.latest('kim')).toBe(3); // payload의 rev는 표에 들어가지 않는다
+    expect(l.isRevoked('kim', 3)).toBe(false); // 멀쩡한 세션은 거부되지 않는다 — 세션 검사는 DB로 간다
+    expect(got).toEqual([]);
+    // 확인하지 못한 알림은 ‘다시 읽어라’로만 받는다 — 수신 연결을 새로 붙여 추적하던 사용자를 DB에서 다시 읽는다
+    expect(l.status().state).toBe('reconnecting');
+    expect(l.status().lastError).toContain('확인하지 못했습니다');
+    await vi.advanceTimersByTimeAsync(OPTS.retryMinMs);
+    expect(l.status()).toMatchObject({ state: 'listening', lastError: null });
+    expect(server.conns).toHaveLength(2);
+    expect(l.latest('kim')).toBe(3); // 다시 붙은 뒤 표 = DB 값
+    expect(l.isRevoked('kim', 3)).toBe(false);
+    expect(got).toEqual([]);
+  });
+
+  it('[ARCH-13.6] 확인 질의가 돌아오지 않아도(시간 초과) 지어낸 알림을 믿지 않는다 — 다시 붙은 뒤 표는 DB 값과 같다', async () => {
+    await l.start();
+    l.observe('kim', 3);
+    server.revs.set('kim', 3);
+    const got: SessRevEvent[] = [];
+    l.subscribe((e) => got.push(e));
+    server.last.hang = true; // 확인 질의에 응답이 없다
+    server.notify(SESS_REV_CHANNEL, JSON.stringify({ userId: 'kim', rev: 999 }));
+    await vi.advanceTimersByTimeAsync(OPTS.queryTimeoutMs);
+    expect(l.latest('kim')).toBe(3);
+    expect(l.isRevoked('kim', 3)).toBe(false);
+    expect(got).toEqual([]);
+    expect(l.status().state).toBe('reconnecting'); // 응답 없는 연결은 버리고 다시 붙는다
+    await vi.advanceTimersByTimeAsync(OPTS.retryMinMs);
     expect(l.status().state).toBe('listening');
+    expect(server.conns).toHaveLength(2);
+    expect(server.conns[0]!.closed).toBe(true);
+    expect(l.latest('kim')).toBe(3);
+    expect(got).toEqual([]);
+  });
+
+  it('[ARCH-13.6] 확인 질의가 실패한 진짜 회수는 놓치지 않는다 — 알림의 rev를 믿는 대신 다시 붙어 읽은 DB 값으로 반영한다', async () => {
+    await l.start();
+    l.observe('kim', 3);
+    server.revs.set('kim', 3);
+    const got: SessRevEvent[] = [];
+    l.subscribe((e) => got.push(e));
+    server.last.failConfirm = true;
+    expect(server.revoke('kim')).toBe(4); // 다른 프로세스가 커밋한 진짜 회수 — 확인 질의만 실패한다
+    await flush();
+    expect(l.latest('kim')).toBe(3); // 확인 전에는 올리지 않는다(그 사이 세션 검사는 DB가 한다 — 통과시키는 창 없음)
+    expect(got).toEqual([]);
+    await vi.advanceTimersByTimeAsync(OPTS.retryMinMs);
+    expect(l.status().state).toBe('listening');
+    expect(l.latest('kim')).toBe(4);
+    expect(l.isRevoked('kim', 3)).toBe(true);
+    expect(got).toEqual([{ userId: 'kim', rev: 4 }]);
+  });
+
+  it('[ARCH-13.6] 다시 붙으면 표를 DB 값으로 맞춘다 — 표가 DB보다 앞서 있었으면 낮춘다(표는 DB의 사본이지 최댓값이 아니다)', async () => {
+    await l.start();
+    server.revs.set('kim', 3); server.revs.set('lee', 5);
+    l.observe('kim', 999); // 어떤 이유로든 표가 DB보다 앞서 있다(지어낸 값이 들어갔던 경우 · 되돌린 DB)
+    l.observe('lee', 5);
+    expect(l.isRevoked('kim', 3)).toBe(true); // 이대로면 멀쩡한 세션(rev 3)이 계속 거부된다
+    const got: SessRevEvent[] = [];
+    l.subscribe((e) => got.push(e));
+    server.last.drop();
+    await vi.advanceTimersByTimeAsync(OPTS.retryMinMs);
+    expect(l.status().state).toBe('listening');
+    expect(l.latest('kim')).toBe(3); // DB 값으로 되돌아왔다
+    expect(l.isRevoked('kim', 3)).toBe(false);
+    expect(l.latest('lee')).toBe(5);
+    expect(got).toEqual([]); // 낮추는 것은 회수가 아니다 — 구독자에게 알리지 않는다
   });
 
   it('[ARCH-13.6] 구독자는 표가 오를 때마다 한 번 통지받고, 해지하면 더 받지 않는다 — 구독자 오류가 수신을 막지 않는다', async () => {
