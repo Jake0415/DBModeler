@@ -1,0 +1,35 @@
+// 화면 시험 도우미 — 실제 App을 메모리 라우터로 그린다. API는 가짜 서버(fetch 함수)로 응답만 정한다.
+import { render } from '@testing-library/react';
+import { QueryClient } from '@tanstack/react-query';
+import { createApiClient } from '@neodb/api-client';
+import { MemoryRouter, useLocation } from 'react-router';
+import { AppProviders, AppRoutes } from '../src/App';
+
+export type Responder = (url: string, init: RequestInit) => { status: number; body?: unknown };
+
+/** 지금 주소를 시험에서 읽을 수 있게 숨은 칸에 적는다 */
+function LocationProbe() {
+  const l = useLocation();
+  return <output data-testid="location">{l.pathname + l.search}</output>;
+}
+
+export function renderApp(path: string, responder: Responder, today = '2026-12-03') {
+  const calls: Array<{ url: string; method: string }> = [];
+  const fetchFn: typeof fetch = async (input, init = {}) => {
+    const url = String(input);
+    calls.push({ url, method: init.method ?? 'GET' });
+    const r = responder(url, init);
+    return new Response(r.body === undefined ? null : JSON.stringify(r.body), { status: r.status, headers: { 'content-type': 'application/json' } });
+  };
+  const api = createApiClient({ fetch: fetchFn });
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const view = render(
+    <AppProviders api={api} queryClient={queryClient} today={() => today}>
+      <MemoryRouter initialEntries={[path]}>
+        <AppRoutes />
+        <LocationProbe />
+      </MemoryRouter>
+    </AppProviders>,
+  );
+  return { ...view, calls };
+}

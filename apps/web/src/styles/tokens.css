@@ -1,0 +1,59 @@
+/* NeoDB 디자인 토큰 — 목업 docs/ux/mockups/assets/app.css 13~68줄(1. tokens · 다크 · 밀도)을 값 그대로 옮김 (T-P1-07).
+   기준: docs/ux/01-design-guide.md §2~4. 값을 바꿀 때는 목업(UX 담당)이 먼저 바뀐다 — 여기서 따로 고치지 않는다.
+   - 65줄 :root.frame-1600 은 목업 미리보기 틀이라 뺐다(제품은 창 맞춤 frame-fit — 01 §5).
+   - 글꼴 이름 · 대체 순서는 목업 그대로. 글꼴 파일 번들은 T-P1-15(지금은 설치된 글꼴 → 대체 글꼴). */
+/* ============ 1. tokens ============ */
+:root {
+  --ds-background-100:#ffffff; --ds-background-200:#fafafa;
+  --ds-gray-100:#f2f2f2; --ds-gray-200:#ebebeb; --ds-gray-300:#e6e6e6; --ds-gray-400:#ebebeb; --ds-gray-500:#c9c9c9; --ds-gray-600:#a8a8a8;
+  --ds-gray-700:#8f8f8f; --ds-gray-800:#7d7d7d; --ds-gray-900:#4d4d4d; --ds-gray-1000:#171717;
+  --ds-blue-100:#f0f7ff; --ds-blue-200:#ebf5ff; --ds-blue-300:#e0f0ff; --ds-blue-400:#cce6ff; --ds-blue-700:#0072f5; --ds-blue-800:#0062d1; --ds-blue-900:#0068d6;
+  --ds-green-100:#effbef; --ds-green-200:#ebfaeb; --ds-green-400:#c6f1c7; --ds-green-700:#45a557; --ds-green-900:#297a3a;
+  --ds-red-100:#fff0f0; --ds-red-200:#ffebeb; --ds-red-400:#fdd8d8; --ds-red-700:#e5484d; --ds-red-800:#da2f35; --ds-red-900:#cb2a2f;
+  --ds-amber-100:#fff6e6; --ds-amber-200:#fff4d6; --ds-amber-400:#ffdd8f; --ds-amber-700:#ffb224; --ds-amber-800:#ff990a; --ds-amber-900:#a35200;
+  /* names the screens use */
+  --bg:var(--ds-background-100); --surface:var(--ds-background-100); --surface-2:var(--ds-gray-100);
+  --nav-bg:var(--ds-background-200); --nav-hover:var(--ds-gray-100); --nav-on:var(--ds-background-100); --nav-line:var(--ds-gray-400);
+  --border:var(--ds-gray-400); --border-strong:var(--ds-gray-500);
+  --fg:var(--ds-gray-1000); --fg-2:var(--ds-gray-900); --fg-3:#666666; /* tertiary text 5.7:1 (Geist 700/800 are icon-only) */
+  --ink:var(--ds-gray-1000); --on-ink:#fff; --focus:var(--ds-blue-700); --focus-halo:rgba(0,0,0,.08); --overlay:rgba(0,0,0,.24);
+  --accent:var(--ds-blue-900); --accent-fill:var(--ds-blue-700); --accent-hover:var(--ds-blue-800); --accent-soft:var(--ds-blue-200);
+  --info:var(--ds-blue-900); --info-soft:var(--ds-blue-200); --info-deep:var(--ds-blue-900);
+  --success:var(--ds-green-700); --success-soft:var(--ds-green-200); --success-deep:var(--ds-green-900);
+  --warning:var(--ds-amber-700); --warning-soft:var(--ds-amber-200); --warning-deep:var(--ds-amber-900);
+  --danger:var(--ds-red-700); --danger-soft:var(--ds-red-200); --danger-deep:var(--ds-red-900);
+  --violet:var(--ds-gray-900); --violet-soft:var(--ds-gray-100); --violet-deep:var(--ds-gray-900);
+  /* presence colours for co-editors (cursor · remote selection · avatar) — p-1 first other editor, p-2 second (17 §6.2) */
+  --p-1:#de1d8d; --p-2:#0a72ef;
+  --r-sm:4px; --r-md:6px; --r-lg:8px; --r-xl:12px; --r-full:9999px;
+  --row:36px; --control:32px; --th-bg:var(--ds-gray-100); --topbar:48px; --nav:264px; --panel:420px; --dictpanel:280px;
+  --frame-w:1920px; --frame-h:1080px;
+  --ring:0 0 0 1px rgba(0,0,0,.08);
+  --shadow-4:0 2px 2px rgba(0,0,0,.04),0 8px 16px -4px rgba(0,0,0,.04),0 0 0 1px rgba(0,0,0,.08);
+  --shadow-5:0 1px 1px rgba(0,0,0,.02),0 8px 16px -4px rgba(0,0,0,.04),0 24px 32px -8px rgba(0,0,0,.06),0 0 0 1px rgba(0,0,0,.08);
+  --menu-shadow:0 0 0 1px rgba(0,0,0,.08),0 1px 1px rgba(0,0,0,.02),0 4px 8px -4px rgba(0,0,0,.04),0 16px 24px -8px rgba(0,0,0,.06);
+  --modal-shadow:0 0 0 1px rgba(0,0,0,.08),0 32px 72px -12px rgba(0,0,0,.06),0 8px 32px -12px rgba(0,0,0,.08);
+  --outside:#e9e9e9; --count-bg:#c4282e;   /* white text 5.1:1 */
+  /* Geist for Latin and figures, Pretendard for Hangul (Geist has no Korean glyphs) */
+  --font-sans:"Geist","Pretendard Variable",Pretendard,-apple-system,"Apple SD Gothic Neo","Malgun Gothic",system-ui,sans-serif;
+  --font-mono:"Geist Mono",ui-monospace,SFMono-Regular,Consolas,"Pretendard Variable",Pretendard,"Apple SD Gothic Neo","Malgun Gothic",monospace;
+  color-scheme:light;
+}
+:root[data-theme="dark"] {
+  --ds-background-100:#0a0a0a; --ds-background-200:#000000;
+  --ds-gray-100:#1a1a1a; --ds-gray-200:#1f1f1f; --ds-gray-300:#292929; --ds-gray-400:#2e2e2e; --ds-gray-500:#454545; --ds-gray-600:#878787;
+  --ds-gray-700:#8f8f8f; --ds-gray-800:#7d7d7d; --ds-gray-900:#a1a1a1; --ds-gray-1000:#ededed;
+  --ds-blue-100:#0f1c2e; --ds-blue-200:#10233d; --ds-blue-300:#0f2f57; --ds-blue-400:#0d3868; --ds-blue-700:#0072f5; --ds-blue-800:#0062d1; --ds-blue-900:#52a8ff;
+  --ds-green-100:#0b2212; --ds-green-200:#0f2e18; --ds-green-400:#0c451b; --ds-green-700:#45a557; --ds-green-900:#62c073;
+  --ds-red-100:#2a1314; --ds-red-200:#3c1618; --ds-red-400:#671e21; --ds-red-700:#e5484d; --ds-red-800:#d93036; --ds-red-900:#ff6166;
+  --ds-amber-100:#291800; --ds-amber-200:#331b00; --ds-amber-400:#573300; --ds-amber-700:#ffb224; --ds-amber-800:#ff990a; --ds-amber-900:#f2a20d;
+  --fg-3:#8f8f8f; --on-ink:#0a0a0a; --focus-halo:rgba(255,255,255,.16); --overlay:rgba(0,0,0,.62);
+  --ring:0 0 0 1px rgba(255,255,255,.14);
+  --shadow-4:0 0 0 1px #2e2e2e; --shadow-5:0 0 0 1px #454545,0 16px 32px rgba(0,0,0,.5);
+  --menu-shadow:0 0 0 1px #2e2e2e,0 16px 24px -8px rgba(0,0,0,.5); --modal-shadow:0 0 0 1px #2e2e2e,0 32px 72px -12px rgba(0,0,0,.6);
+  --outside:#000;
+  color-scheme:dark;
+}
+/* display density (01 v2 §6.4, D1): 기본 36 · 촘촘 32 · 넓게 44 — 마이페이지 › 화면 */
+:root[data-density="compact"] { --row:32px; }
+:root[data-density="comfy"] { --row:44px; }

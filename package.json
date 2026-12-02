@@ -12,7 +12,7 @@
   },
   "packageManager": "npm@11.21.3",
   "scripts": {
-    "build": "tsc -b packages/domain packages/rules packages/db packages/api-client apps/api",
+    "build": "tsc -b packages/domain packages/rules packages/db packages/api-client apps/api && npm run build -w @neodb/web",
     "test": "vitest run",
     "test:integration": "vitest run -c vitest.integration.config.ts",
     "lint": "eslint packages apps scripts \"*.config.ts\" \"*.config.mjs\"",
@@ -31,6 +31,7 @@
     "db:seed": "npm run seed -w @neodb/db",
     "db:seed:test": "npm run seed:test -w @neodb/db",
     "dev:api": "npm run dev -w @neodb/api",
+    "dev:web": "npm run dev -w @neodb/web",
     "test:coverage": "vitest run --coverage",
     "api:generate": "tsc -b packages/api-client && node packages/api-client/dist/cli/generate.js",
     "api:check": "tsc -b packages/api-client && node packages/api-client/dist/cli/check.js",
