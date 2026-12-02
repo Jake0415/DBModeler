@@ -42,7 +42,6 @@ describe('목업 문구와 글자 단위 비교(TP103-01)', () => {
       'error.auth.tempPasswordExpired',
       'error.permission.changed',
       'error.permission.selfRoleChange',
-      'error.conflict.state',
       'error.lock.held',
       'error.server.auditFailed',
     ] as const;
@@ -58,10 +57,19 @@ describe('목업 문구와 글자 단위 비교(TP103-01)', () => {
     ['error.permission.selfRoleChange', 'assets/app.js', 2776, '자기 역할은 스스로 바꿀 수 없습니다'],
     ['error.lock.held', 'assets/app.js', 3278, '결재 중이라 편집할 수 없습니다 — 회수하거나 결재가 끝난 뒤 편집하세요'],
     ['error.permission.changed', 'assets/app.js', 288, '권한이 바뀌었습니다 — 새로고침한 뒤 다시 하세요'],
-    ['error.conflict.state', 'assets/app.js', 3770, '다른 탭에서 상태가 바뀌었습니다 — 최신 상태로 다시 불러오세요'],
   ] as const)('[TP103-01] %s = 목업 %s %i줄 문구 그대로', (key, file, line, text) => {
     expect(formatMessage(key)).toBe(text);
     expect(lineOf(file, line)).toContain(text);
+  });
+
+  it('[TP103-01] 목업 3770줄 ‘다른 탭에서 …’는 브라우저 storage 이벤트 알림 — 서버 오류 문구로 쓰지 않는다', () => {
+    // 목업: 3765줄 storage 이벤트 처리 안의 3770줄 토스트(다른 탭 알림). 서버가 거절하는 상황(설계 §6 · §13.4)과 다르다
+    expect(lineOf('assets/app.js', 3765)).toContain("addEventListener('storage'");
+    expect(lineOf('assets/app.js', 3770)).toContain('다른 탭에서 상태가 바뀌었습니다 — 최신 상태로 다시 불러오세요');
+    for (const [k, m] of entries) {
+      expect(m.text, k).not.toContain('다른 탭');
+      expect(m.mockup?.file === 'assets/app.js' && m.mockup.line === 3770, k).toBe(false);
+    }
   });
 
   it('[TP103-01] 감사 로그 실패 되돌림 = 목업 450줄 문장 구조, 값만 채움', () => {

@@ -14,6 +14,7 @@ import {
   isErrorCode,
   placeholdersOf,
   type ErrorCode,
+  type MessageDef,
   type MessageKey,
 } from '../src/index.js';
 
@@ -252,5 +253,37 @@ describe('오류 응답 apiError', () => {
 
   it('거부: 빠진 값이 있으면 예외', () => {
     expect(() => apiError('FORBIDDEN')).toThrow(MessageParamError);
+  });
+
+  it('[TP103-01] 상태 충돌(CONFLICT_STATE 409)은 실패 형식 세 문장 — 실패한 동작 · 원인 · 다음 행동, ‘다른 탭’은 없다', () => {
+    const def: MessageDef = MESSAGES['error.conflict.state'];
+    expect(def.kind).toBe('failure');
+    expect(def.mockup).toBeUndefined();
+    expect(checkMessage('error.conflict.state')).toEqual([]);
+    expect(placeholdersOf(def.text)).toEqual(['action']);
+    expect(httpStatusOf('CONFLICT_STATE')).toBe(409);
+    for (const action of ['승인', '확정 신청을 회수']) {
+      const { code, message } = apiError('CONFLICT_STATE', { action });
+      expect(code).toBe('CONFLICT_STATE');
+      expect(checkMessageForm(message, 'failure'), message).toEqual([]);
+      expect(message.split('. '), message).toHaveLength(3);
+      expect(message.startsWith(`${action}하지 않았습니다. `), message).toBe(true);
+      expect(message).not.toContain('다른 탭');
+    }
+    expect(apiError('CONFLICT_STATE', { action: '승인' }).message).toBe(
+      '승인하지 않았습니다. 그사이 상태가 바뀌었습니다. 최신 상태로 다시 불러온 뒤 다시 하세요',
+    );
+  });
+
+  it('[TP103-01] 거부: 상태 충돌에 실패한 동작(action)을 주지 않으면 예외', () => {
+    expect(() => apiError('CONFLICT_STATE')).toThrow(MessageParamError);
+  });
+
+  it('[TP103-01] 상태 충돌의 근거는 설계 §6 · §13.4 — 목업 다른 탭 알림(app.js 3770줄)이 아니다', () => {
+    const { basis } = ERRORS.CONFLICT_STATE;
+    expect(basis).toContain('§6');
+    expect(basis).toContain('§13.4');
+    expect(basis).not.toContain('3770');
+    expect(basis).not.toContain('다른 탭');
   });
 });
