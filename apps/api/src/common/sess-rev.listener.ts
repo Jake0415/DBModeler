@@ -5,6 +5,7 @@ import { Inject, Injectable, Logger, Optional, type OnApplicationShutdown, type 
  *
  * - 보내는 쪽: 회수 트랜잭션이 `pg_notify('iam_sess_rev', {userId, rev})`를 같이 실행한다(커밋될 때만 전달 — SessionService).
  * - 받는 쪽(이 파일): 프로세스마다 전용 연결 하나로 LISTEN → 메모리 표(userId → 최신 rev).
+ *   알림은 ‘이 사용자를 다시 읽어라’는 신호로 쓰고, 표에는 DB에서 확인한(커밋된) rev를 넣는다.
  *
  * 표는 **거부에만** 쓴다. `isRevoked`가 false면 ‘회수 아님’이 아니라 ‘모름’이고, 그때 세션 검사는 DB로 간다(DB가 최종 판정).
  * 그래서 연결이 끊겨 알림을 놓쳐도 회수된 세션을 통과시키는 창이 없다 — 늦어지는 것은 ‘DB를 읽지 않는 빠른 거부’뿐이다.
@@ -76,7 +77,7 @@ export interface SessRevStatus {
   lastError: string | null;
   /** 표에 든 사용자 수 */
   users: number;
-  /** 형식이 맞지 않아 버린 알림 수 */
+  /** 버린 알림 수 — 형식이 맞지 않거나 DB의 값과 맞지 않음(없는 사용자 · 실제보다 큰 rev) */
   ignored: number;
 }
 
@@ -158,19 +159,40 @@ export class SessRevListener implements OnModuleInit, OnApplicationShutdown {
     this.since = new Date();
   }
 
-  private raise(userId: string, rev: number) {
-    if (!this.table.raise(userId, rev)) return;
+  private raise(userId: string, rev: number): boolean {
+    if (!this.table.raise(userId, rev)) return false;
     for (const cb of [...this.subs]) {
       try { cb({ userId, rev }); } catch (e) { this.log.warn(`회수 구독자 오류: ${toError(e).message}`); }
     }
+    return true;
   }
 
-  private onNotification(channel: string, payload: string | undefined) {
+  private onNotification(conn: SessRevConn, channel: string, payload: string | undefined) {
     if (channel !== SESS_REV_CHANNEL) return;
     const e = decodeSessRev(payload);
     if (!e) { this.ignored++; return; }
-    this.log.log(`회수 알림 수신 — 표 갱신(rev ${e.rev})`);
-    this.raise(e.userId, e.rev);
+    if ((this.table.get(e.userId) ?? -1) >= e.rev) return; // 이미 아는 값(늦게 온 알림)
+    void this.confirm(conn, e);
+  }
+
+  /**
+   * 알림을 받으면 그 사용자의 rev를 DB에서 확인해 **그 값**을 표에 넣는다.
+   * NOTIFY는 그 DB에 붙을 수 있으면 권한 없이 누구나 보낼 수 있다 — payload의 rev를 그대로 믿으면
+   * 지어낸 알림(실제보다 큰 rev)으로 멀쩡한 세션을 계속 거부시킬 수 있다. 확인하면 표는 언제나 ‘실제 rev 이하’다.
+   * 확인 질의가 실패하면(연결 끊김 · 응답 없음) 닫는 쪽으로: 알림의 rev를 받아들인다 — 회수를 놓치는 것보다 낫다.
+   */
+  private async confirm(conn: SessRevConn, e: SessRevEvent): Promise<void> {
+    let rev: number;
+    try {
+      const { rows } = await this.timed(conn.query<{ rev: string | number }>('SELECT sess_rev AS rev FROM iam.users WHERE id = $1', [e.userId]), '회수 확인', this.o.queryTimeoutMs);
+      if (!rows[0]) { this.ignored++; return; } // 없는 사용자
+      rev = Number(rows[0].rev);
+      if (!Number.isSafeInteger(rev)) { this.ignored++; return; }
+      if (rev < e.rev) this.ignored++; // 실제보다 큰 rev를 알렸다 — DB의 값만 쓴다
+    } catch {
+      rev = e.rev;
+    }
+    if (this.raise(e.userId, rev)) this.log.log(`회수 알림 반영 — 표 갱신(rev ${rev})`);
   }
 
   /** 연결 유지 — stop()까지: 붙기 → LISTEN → 다시 읽기 → 지켜보기 → (끊기면) 기다렸다 다시 */
@@ -183,7 +205,7 @@ export class SessRevListener implements OnModuleInit, OnApplicationShutdown {
         conn = await this.dial();
         const c = conn;
         const lost = new Promise<Error>((res) => c.onClose((e) => res(e ?? new Error('수신 연결이 닫혔습니다'))));
-        c.onNotification((ch, p) => this.onNotification(ch, p));
+        c.onNotification((ch, p) => this.onNotification(c, ch, p));
         await this.settle(c.query(`LISTEN ${SESS_REV_CHANNEL}`), lost, 'LISTEN');
         // LISTEN 뒤에 읽는다 — 이 읽기보다 늦게 커밋된 회수는 알림으로 오므로 빈틈이 없다
         await this.settle(this.resync(c), lost, '다시 읽기');

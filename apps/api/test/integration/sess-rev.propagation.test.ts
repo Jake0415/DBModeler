@@ -90,6 +90,23 @@ describe('통합: 세션 회수 전파 — 인스턴스 두 개', () => {
     expect((await A.me(c)).status).toBe(200);
   });
 
+  it('[ARCH-13.6] 지어낸 NOTIFY로는 다른 사람의 세션을 끊지 못한다 — 표에는 DB에서 확인한 rev만 들어간다', async () => {
+    const id = await addUser(pg.db, { id: 'forged' }), sentinel = await addUser(pg.db, { id: 'forged-sentinel' });
+    const c = (await A.login(id, PW)).cookie!;
+    expect((await B.me(c)).status).toBe(200);
+    // NOTIFY는 권한 없이 보낼 수 있다 — 실제 rev는 0인데 999로 올랐다고 알린다
+    await pg.pool.query('select pg_notify($1, $2)', ['iam_sess_rev', JSON.stringify({ userId: id, rev: 999 })]);
+    await A.sessions.revokeAll(sentinel); // 뒤에 커밋한 표지 — 수신 연결은 알림을 차례로 처리한다
+    await Promise.all([A.heard(sentinel, 1), B.heard(sentinel, 1)]);
+    expect(B.revs.latest(id)).toBe(0);
+    expect(A.revs.latest(id)).toBe(0);
+    expect(B.revs.status().ignored).toBeGreaterThan(0);
+    const { result, hits } = await B.dbHits(() => B.me(c));
+    expect(result.status).toBe(200); // 세션은 계속 유효
+    expect(hits).toBeGreaterThan(0);
+    expect((await A.me(c)).status).toBe(200);
+  });
+
   it('[ARCH-13.6] readyz가 수신 연결 상태를 한 줄로 알린다 — 사용자 정보는 싣지 않는다', async () => {
     const r = await A.call('GET', '/readyz');
     expect(r.status).toBe(200);
