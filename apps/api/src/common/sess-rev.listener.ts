@@ -11,6 +11,10 @@ import { Inject, Injectable, Logger, Optional, type OnApplicationShutdown, type 
  * 그래서 연결이 끊겨 알림을 놓쳐도 회수된 세션을 통과시키는 창이 없다 — 늦어지는 것은 ‘DB를 읽지 않는 빠른 거부’뿐이다.
  * 거꾸로 표가 DB보다 앞서면 멀쩡한 세션이 거부된다. 그래서 확인하지 못한 알림은 버리고(그 사용자는 요청마다 DB 검사),
  * 다시 붙으면 LISTEN을 건 뒤 추적하던 사용자의 rev를 DB에서 다시 읽어 표를 **DB 값으로 맞춘다**(놓친 회수는 올리고, 앞서 있던 값은 낮춘다).
+ *
+ * 다시 붙은 직후의 표 값은 옛 연결 때 것이다. 그 연결에서 DB로 다시 확인하기 전에는 **알림과 비교하지 않는다** —
+ * 표가 DB보다 앞서 있으면(백업 복원 · 장애 조치로 DB가 되돌아간 경우) 진짜 회수를 ‘이미 아는 값’으로 버리게 된다.
+ * 그런 사용자에게 온 알림은 언제나 DB에서 확인하고, 확인한 값이 표와 다르면 낮아지는 경우에도 표를 맞추고 구독자에게 알린다.
  */
 export const SESS_REV_CHANNEL = 'iam_sess_rev';
 /** pg_stat_activity에서 수신 연결을 알아보는 이름 */
@@ -115,8 +119,17 @@ interface Link {
   conn: SessRevConn;
   /** 이 연결을 끊긴 것으로 친다 → 닫고 다시 붙어 다시 읽는다. 이미 끊겼으면 아무 일도 없다 */
   kick(why: Error): void;
-  /** 다시 읽기를 보낸 뒤 표의 값이 오른 사용자 — 그 값은 다시 읽은 값보다 새것일 수 있다(다시 읽기 중이 아니면 null) */
-  touched: Set<string> | null;
+  /**
+   * 이 연결에서 아직 DB로 다시 확인하지 않은 사용자 — 표의 값이 옛 연결 때 것이다(DB보다 뒤처졌을 수도, 앞서 있을 수도 있다).
+   * 연결을 만들 때 표에 있던 사용자로 시작해, 다시 읽기 · 확인 질의 · 요청 경로가 DB에서 읽은 값을 넣으면 빠진다.
+   * 여기 있는 동안 그 사용자의 표 값은 알림과 비교하지 않고(언제나 확인 질의), 처음 확인한 DB 값으로 맞춘다(낮아질 수 있다).
+   */
+  stale: Set<string>;
+  /**
+   * 확인 질의가 나가 있는 사용자 → 건수. 한 연결의 질의는 보낸 순서대로 처리되므로,
+   * 다시 읽기 응답이 왔을 때 아직 나가 있는 확인 질의는 그 스냅샷보다 **뒤에** 읽는다(더 새 값).
+   */
+  asking: Map<string, number>;
 }
 
 @Injectable()
@@ -171,8 +184,9 @@ export class SessRevListener implements OnModuleInit, OnApplicationShutdown {
   /** DB에서 읽은(커밋된) rev를 표에 반영 — 다시 붙을 때 이 사용자들을 다시 읽는다. 커밋 전 값은 넣지 않는다(롤백되면 표가 앞서 간다) */
   observe(userId: string, rev: number): void { this.raise(userId, rev); }
   /**
-   * 표가 오를 때마다 불린다(SSE · WS가 그 사용자의 연결을 끊을 때 쓴다 — 자기 세션의 rev가 e.rev보다 작으면 끝난 세션).
-   * 보던 사용자가 삭제되면 gone: true로 한 번 불린다. 돌려준 함수로 해지
+   * 표가 DB에서 확인한 새 값으로 바뀔 때마다 불린다(SSE · WS가 그 사용자의 연결을 끊을 때 쓴다 — 자기 세션의 rev가 e.rev보다 작으면 끝난 세션).
+   * 대개는 오를 때다. 다시 붙어 보니 표가 DB보다 앞서 있어 낮출 때도 그 DB 값으로 불린다 — e.rev는 언제나 DB에서 확인한 값이라
+   * 위 규칙(작으면 끝난 세션)은 그대로 안전하다. 보던 사용자가 삭제되면 gone: true로 한 번 불린다. 돌려준 함수로 해지
    */
   subscribe(cb: (e: SessRevEvent) => void): () => void {
     this.subs.add(cb);
@@ -188,23 +202,36 @@ export class SessRevListener implements OnModuleInit, OnApplicationShutdown {
     this.since = new Date();
   }
 
+  /** 더 큰 값만 받는다. 올랐으면 구독자에게 알리고 true */
   private raise(userId: string, rev: number): boolean {
     if (!this.table.raise(userId, rev)) return false;
-    this.link?.touched?.add(userId);
+    this.link?.stale.delete(userId); // DB에서 읽은 더 큰 값이 들어왔다 — 더는 옛 연결 때 값이 아니다
     this.emit({ userId, rev });
     return true;
   }
 
   /**
-   * 다시 읽은 DB 값으로 표를 맞춘다. 표는 DB의 사본이다 — 표가 더 크면(DB보다 앞서 있으면) 낮춘다.
-   * 앞선 값을 그대로 두면 그 사용자의 멀쩡한 세션이 계속 거부된다. 오른 경우만 구독자에게 알린다(낮추는 것은 회수가 아니다).
+   * 이 연결에서 처음 확인한 DB 값으로 표를 맞춘다. 표는 DB의 사본이다 — 표가 더 크면(DB보다 앞서 있으면) 낮춘다.
+   * 앞선 값을 그대로 두면 그 사용자의 멀쩡한 세션이 계속 거부된다.
+   * 값이 달라졌으면 **낮아진 경우에도** 그 DB 값을 구독자에게 알린다 — 표가 앞서 있던 동안에는 진짜 회수 알림을 ‘이미 아는 값’으로
+   * 버렸을 수 있고, 끊긴 동안의 회수도 낮아진 값 뒤에 숨는다. DB에서 확인한 값을 알리는 것은 언제나 안전하다
+   * (그보다 작은 rev의 세션은 DB에서도 끝난 세션이다). 표가 바뀌었으면 true
    */
-  private align(userId: string, rev: number): void {
+  private align(userId: string, rev: number): boolean {
     const cur = this.table.get(userId);
-    if (cur === rev) return;
+    if (cur === rev) return false;
     this.table.set(userId, rev);
-    if (cur === undefined || rev > cur) this.emit({ userId, rev });
-    else this.log.warn(`표의 rev가 DB보다 앞서 있어 DB 값으로 되돌렸습니다(${cur} → ${rev})`);
+    if (cur !== undefined && cur > rev) this.log.warn(`표의 rev가 DB보다 앞서 있어 DB 값으로 되돌렸습니다(${cur} → ${rev})`);
+    this.emit({ userId, rev });
+    return true;
+  }
+
+  /**
+   * DB에서 읽은 값을 표에 반영한다. 이 연결에서 그 사용자를 처음 확인하는 것이면 그 값으로 맞추고(align — 낮아질 수 있다),
+   * 이미 확인한 사용자면 더 큰 값만 받는다(raise — 늦게 도착한 옛 읽기가 새 값을 덮지 않게). 표가 바뀌었으면 true
+   */
+  private learn(link: Link, userId: string, rev: number): boolean {
+    return link.stale.delete(userId) ? this.align(userId, rev) : this.raise(userId, rev);
   }
 
   /**
@@ -212,6 +239,7 @@ export class SessRevListener implements OnModuleInit, OnApplicationShutdown {
    * (세션 행도 함께 지워졌으니 세션 검사는 DB가 거부한다). 모르는 ID면 아무것도 하지 않는다(false) — 지어낸 ID로 표를 채우지 못한다.
    */
   private dropUser(userId: string): boolean {
+    this.link?.stale.delete(userId);
     if (!this.table.forget(userId)) return false;
     this.emit({ userId, rev: Number.MAX_SAFE_INTEGER, gone: true });
     return true;
@@ -227,7 +255,9 @@ export class SessRevListener implements OnModuleInit, OnApplicationShutdown {
     if (channel !== SESS_REV_CHANNEL || this.link !== link) return;
     const e = decodeSessRev(payload);
     if (!e) { this.ignored++; return; }
-    if ((this.table.get(e.userId) ?? -1) >= e.rev) return; // 이미 아는 값(늦게 온 알림)
+    // 이미 아는 값(늦게 온 알림)은 넘긴다 — 단, 표의 값을 이 연결에서 확인한 사용자만이다.
+    // 다시 붙은 뒤 아직 확인하지 않은 값은 DB보다 앞서 있을 수 있어서, 그것과 비교하면 진짜 회수를 버린다(그 사용자는 언제나 확인한다)
+    if (!link.stale.has(e.userId) && (this.table.get(e.userId) ?? -1) >= e.rev) return;
     void this.confirm(link, e);
   }
 
@@ -239,14 +269,22 @@ export class SessRevListener implements OnModuleInit, OnApplicationShutdown {
    * 확인 질의가 실패하거나 응답이 없으면 **표도 구독자도 건드리지 않는다**(payload를 받아들이지 않는다) —
    * 그 사용자의 세션 검사는 그대로 DB로 가므로 진짜 회수였어도 통과시키는 창은 없다.
    * 대신 이 연결을 끊긴 것으로 치고 새로 붙어, 추적하던 사용자를 DB에서 다시 읽는다(진짜 회수였다면 거기서 반영된다).
+   *
+   * 다시 붙은 뒤 아직 확인하지 않은 사용자(link.stale)면 이 응답이 그 사용자의 첫 확인이다 — 표를 그 값으로 맞춘다(learn).
+   * 질의가 나가 있는 동안에는 link.asking에 올려, 먼저 도착하는 다시 읽기 스냅샷(더 옛 값)이 그 사용자를 건드리지 않게 한다.
    */
   private async confirm(link: Link, e: SessRevEvent): Promise<void> {
     let rows: Array<{ rev: string | number }>;
+    link.asking.set(e.userId, (link.asking.get(e.userId) ?? 0) + 1);
     try {
       ({ rows } = await this.timed(link.conn.query<{ rev: string | number }>('SELECT sess_rev AS rev FROM iam.users WHERE id = $1', [e.userId]), '회수 확인', this.o.queryTimeoutMs));
     } catch (err) {
       if (this.link === link) link.kick(new Error(`회수 알림을 확인하지 못했습니다 — 다시 붙어 DB에서 다시 읽습니다(${toError(err).message})`));
       return;
+    } finally {
+      const left = (link.asking.get(e.userId) ?? 1) - 1;
+      if (left > 0) link.asking.set(e.userId, left);
+      else link.asking.delete(e.userId);
     }
     if (this.link !== link) return; // 연결이 바뀐 뒤에 온 응답 — 새 연결의 다시 읽기가 메운다
     const row = rows[0];
@@ -258,7 +296,7 @@ export class SessRevListener implements OnModuleInit, OnApplicationShutdown {
     const rev = Number(row.rev);
     if (!Number.isSafeInteger(rev)) { this.ignored++; return; }
     if (rev < e.rev) this.ignored++; // 실제보다 큰 rev를 알렸다 — DB의 값만 쓴다
-    if (this.raise(e.userId, rev)) this.log.log(`회수 알림 반영 — 표 갱신(rev ${rev})`);
+    if (this.learn(link, e.userId, rev)) this.log.log(`회수 알림 반영 — 표 갱신(rev ${rev})`);
   }
 
   /** 연결 유지 — stop()까지: 붙기 → LISTEN → 다시 읽기 → 지켜보기 → (끊기면) 기다렸다 다시 */
@@ -271,7 +309,8 @@ export class SessRevListener implements OnModuleInit, OnApplicationShutdown {
         const c = await this.dial();
         let kick!: (why: Error) => void;
         const lost = new Promise<Error>((res) => { kick = res; });
-        const mine: Link = { conn: c, kick, touched: null };
+        // 지금 표에 있는 값은 모두 옛 연결 때 것이다 — 이 연결에서 다시 확인할 때까지 믿지 않는다
+        const mine: Link = { conn: c, kick, stale: new Set(this.table.userIds()), asking: new Map() };
         link = mine;
         this.link = mine;
         c.onClose((e) => kick(e ?? new Error('수신 연결이 닫혔습니다')));
@@ -323,29 +362,26 @@ export class SessRevListener implements OnModuleInit, OnApplicationShutdown {
   }
 
   /**
-   * 추적하던 사용자(표에 있는)의 rev를 DB에서 다시 읽어 표를 **DB 값으로 맞춘다** — 끊긴 동안 놓친 회수는 올리고, DB보다 앞서 있던 값은 낮춘다.
-   * 다만 이 읽기를 보낸 뒤에 오른 값(같은 연결의 더 늦은 확인 질의 · 요청 경로가 읽은 값)은 이 읽기보다 새것일 수 있으니 큰 쪽을 남긴다.
+   * 추적하던 사용자(표에 있는)의 rev를 DB에서 다시 읽어 표를 **DB 값으로 맞춘다** — 끊긴 동안 놓친 회수는 올리고, DB보다 앞서 있던 값은 낮춘다
+   * (어느 쪽이든 값이 달라졌으면 구독자에게 알린다).
+   * - 이 연결에서 이미 새 값을 받은 사용자(요청 경로가 읽은 값 · 먼저 끝난 확인 질의)는 이 읽기보다 새것일 수 있으니 큰 쪽을 남긴다.
+   * - 이 읽기를 보낸 뒤 알림이 와서 확인 질의가 나가 있는 사용자는 건너뛴다 — 그 응답이 이 스냅샷보다 뒤에 읽은 값이라 그 값으로 한 번에 맞춘다.
+   *   스냅샷으로 먼저 맞추면 그 알림이 알린 회수보다 옛 값이 표에 들어가고, 구독자는 옛 값을 한 번 더 통지받는다.
    */
   private async resync(link: Link): Promise<void> {
     const ids = this.table.userIds();
     if (!ids.length) return;
-    const touched = new Set<string>();
-    link.touched = touched;
-    try {
-      const { rows } = await link.conn.query<{ id: string; rev: string | number }>('SELECT id, sess_rev AS rev FROM iam.users WHERE id = ANY($1::text[])', [ids]);
-      if (this.link !== link) return; // 그 사이 연결이 바뀌었다 — 옛 연결의 읽기로 표를 덮어쓰지 않는다
-      const found = new Set<string>();
-      for (const r of rows) {
-        found.add(r.id);
-        const rev = Number(r.rev);
-        if (!Number.isSafeInteger(rev)) continue;
-        if (touched.has(r.id)) this.raise(r.id, rev);
-        else this.align(r.id, rev);
-      }
-      for (const id of ids) if (!found.has(id)) this.dropUser(id); // 끊긴 동안 삭제된 사용자
-    } finally {
-      if (link.touched === touched) link.touched = null;
+    const { rows } = await link.conn.query<{ id: string; rev: string | number }>('SELECT id, sess_rev AS rev FROM iam.users WHERE id = ANY($1::text[])', [ids]);
+    if (this.link !== link) return; // 그 사이 연결이 바뀌었다 — 옛 연결의 읽기로 표를 덮어쓰지 않는다
+    const found = new Set<string>();
+    for (const r of rows) {
+      found.add(r.id);
+      if (link.asking.has(r.id)) continue; // 뒤따르는 확인 질의가 판정한다
+      const rev = Number(r.rev);
+      if (!Number.isSafeInteger(rev)) continue;
+      this.learn(link, r.id, rev);
     }
+    for (const id of ids) if (!found.has(id) && !link.asking.has(id)) this.dropUser(id); // 끊긴 동안 삭제된 사용자
   }
 
   private async dial(): Promise<SessRevConn> {

@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { PW, UNAUTH, addUser, sessionCount, startApi, until, userRow, type TestApi } from './api.js';
 import { startMigratedPg, type TestPg } from './pg.js';
 import { PgProxy } from './tcp-proxy.js';
+import type { SessRevEvent } from '../../src/common/sess-rev.listener.js';
 
 // T-P1-04 통합 — 회수 전파(설계 §13.6): API 앱 인스턴스 두 개(A · B)가 같은 DB를 보고, 각자 수신 연결을 가진다.
 // B의 DB 연결은 시험용 중계(PgProxy)를 지나므로 B의 수신 연결만 끊을 수 있다.
@@ -229,6 +230,52 @@ describe('통합: 세션 회수 전파 — 인스턴스 두 개', () => {
     await A.sessions.revokeAll(id);
     await heard;
     expect((await B.me(c3)).status).toBe(401);
+  });
+
+  it('[ARCH-13.6] (TP104-23) B의 표가 DB보다 앞선 채 다시 붙어, 다시 읽은 스냅샷(3) 바로 뒤에 A의 회수(4) 알림이 도착해도 — B의 표 = 4 · 구독자 통지 1', async () => {
+    await bListening();
+    const id = await addUser(pg.db, { id: 'ahead' });
+    const c0 = (await A.login(id, PW)).cookie!;
+    expect((await B.me(c0)).status).toBe(200); // B가 이 사용자를 추적한다
+    // 회수 9번 → DB · B의 표 모두 9
+    const nine = B.heard(id, 9);
+    for (let i = 0; i < 9; i++) await A.sessions.revokeAll(id);
+    await nine;
+    expect(B.revs.latest(id)).toBe(9);
+    // DB가 되돌아갔다(백업 복원 · 장애 조치를 흉내 — 알림 없이 3으로). B의 표는 9 그대로 = DB보다 앞서 있다
+    await pg.pool.query('update iam.users set sess_rev = 3 where id = $1', [id]);
+    const c3 = (await A.login(id, PW)).cookie!; // rev 3으로 만든 멀쩡한 세션
+    expect((await B.me(c3)).status).toBe(200); // B가 처음 보는 세션은 DB 검사로 통과한다 — 이제 B가 이 세션을 안다
+    expect(B.revs.latest(id)).toBe(9);
+    expect(B.revs.isRevoked(id, 3)).toBe(true); // B의 표는 9 그대로다 — 다시 붙어 다시 읽어야 DB 값으로 돌아온다
+    const got: SessRevEvent[] = [];
+    const off = B.revs.subscribe((e) => { if (e.userId === id) got.push(e); });
+    try {
+      // B의 수신 연결을 끊고, 다시 붙어 보내는 다시 읽기의 응답을 중계가 붙잡게 한다
+      proxy.cutListeners();
+      await until(() => B.revs.status().state === 'reconnecting', 'B 수신 연결 끊김 감지');
+      const hold = proxy.holdResync();
+      proxy.allow();
+      await until(() => hold.holding, 'B가 다시 붙어 다시 읽기를 보냄 — 스냅샷(rev 3)은 읽혔고 응답은 중계에 있다');
+      expect(B.revs.latest(id)).toBe(9);
+
+      // 스냅샷을 적용하기 전에 A가 진짜로 회수한다(rev 4) — 알림이 스냅샷 응답 뒤에 줄을 선다
+      expect(await A.sessions.revokeAll(id)).toBe(4);
+      await until(() => hold.includes('iam_sess_rev'), '회수 알림이 중계에 도착');
+      hold.release(); // 스냅샷 응답과 알림이 한 번에 B에 도착한다 — 알림 처리가 스냅샷 적용보다 먼저다
+
+      await until(() => B.revs.status().state === 'listening' && B.revs.latest(id) === 4, 'B의 표 = DB 값(4)');
+      expect(got).toEqual([{ userId: id, rev: 4 }]); // 9 → 3 → 4가 아니라, 확인한 값 4를 한 번
+    } finally { off(); proxy.allow(); }
+
+    // 회수된 세션(rev 3)은 DB를 읽지 않고 401, 새 세션(rev 4)은 200 — 앞선 표로 생긴 거짓 거부도 풀렸다
+    const after = await B.dbHits(() => B.me(c3));
+    expect(after.result.status).toBe(401);
+    expect(after.hits).toBe(0);
+    const c4 = (await A.login(id, PW)).cookie!;
+    expect((await B.me(c4)).status).toBe(200);
+    expect((await B.me(c4)).status).toBe(200); // B가 아는 세션이 된 뒤에도 그대로 — 표가 DB를 앞서지 않는다
+    expect((await B.call('GET', '/readyz')).body).toEqual({ ok: true, db: 'up', sessRev: 'listening' });
   });
 
   it('[ARCH-13.6] DB 연결이 모두 끊기면 readyz는 503이고 세션 요청은 통과하지 않는다(닫는 쪽으로 실패) — 돌아오면 다시 된다', async () => {
