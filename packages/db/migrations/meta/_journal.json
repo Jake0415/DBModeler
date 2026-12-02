@@ -15,6 +15,13 @@
       "when": 1796198280770,
       "tag": "0001_audit_partition",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796209528505,
+      "tag": "0002_db_roles",
+      "breakpoints": true
     }
   ]
 }

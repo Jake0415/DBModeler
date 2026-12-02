@@ -10,7 +10,8 @@
     "generate": "drizzle-kit generate --config drizzle.config.ts",
     "migrate": "tsc -b && node --env-file-if-exists=../../.env dist/scripts/migrate.js",
     "seed": "tsc -b && node --env-file-if-exists=../../.env dist/scripts/seed.js",
-    "seed:test": "tsc -b && node --env-file-if-exists=../../.env dist/scripts/seed-test.js --test-accounts"
+    "seed:test": "tsc -b && node --env-file-if-exists=../../.env dist/scripts/seed-test.js --test-accounts",
+    "roles": "tsc -b && node --env-file-if-exists=../../.env dist/scripts/roles.js"
   },
   "dependencies": {
     "@neodb/domain": "0.1.0",
