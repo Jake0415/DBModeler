@@ -121,6 +121,9 @@ describe('재시작 복구', () => {
     expect(r.seqGapsFinal).toBe(0);
     expect(r.clientsMatchingServer).toBe(5);
     expect(r.replayHashEqual).toBe(true);
+    // 재시작한 서버의 작업용 사본(적재 때 만들고, 재접속 동기화 묶음을 먼저 적용해 본 사본)도 같은 상태다
+    expect(r.shadowHashEqual).toBe(true);
+    expect(r.serverShadowDrift).toBe(0);
     expect(r.serverLeakedWrites).toBe(0);
     expect(r.serverPending).toBe(0);
   });

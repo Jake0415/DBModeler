@@ -62,15 +62,18 @@ export interface PinFacts {
   serverStashed: number;
   /** 서버 문서에 남아 있는 보류(pending) 구조체 · 삭제 범위 수 */
   serverPending: number;
+  /** 서버의 작업용 사본(쓰기를 실제 문서에 적용하기 전에 통째로 적용해 보는 사본)이 실제 문서와 어긋난 것을 알아챈 수 — 0이어야 한다 */
+  serverShadowDrift: number;
   /** 저장 ACK로 확인된 쓰기 메시지 수 · 서버가 반영했다고 답한 쓰기 메시지 수(동기화 악수 포함) */
   ackedMessages: number;
   acceptedMessages: number;
   maxAckedSeq: number;
 
   pinHash: string;
-  /** 갱신 로그만 고정 순번까지 재생한 상태 · 서버 메모리 문서 · submit 체크포인트의 해시 */
+  /** 갱신 로그만 고정 순번까지 재생한 상태 · 서버 메모리 문서 · 서버의 작업용 사본 · submit 체크포인트의 해시 */
   replayHash: string;
   serverHash: string;
+  serverShadowHash: string;
   submitCheckpointHash: string;
 
   /** 편집 참가자(= clients) · 그 가운데 서버가 받지 않은 편집이 있던 참가자 */
@@ -82,7 +85,15 @@ export interface PinFacts {
   liveDocsMatchingPinBeforeRecovery: number;
   /** 복구 사본으로 떼어 낸 편집 수 */
   recoveryCopyKeys: number;
-  /** 참가자의 활성 문서 해시 — 받지 않은 편집을 복구 사본으로 떼어 내고 서버본을 다시 받은 뒤. 참가자마다 하나 */
+  /**
+   * 참가자마다 열려 있는 연결 수 — 받지 않은 편집이 있던 참가자가 복구 사본을 보관하고 편집하던 연결을 닫은 뒤 새로 받은 다음에 센다.
+   * activeConnections = 클라이언트 쪽에서 닫지 않은 연결 수, serverConnections = 같은 때 서버가 본 그 사용자의 연결 수. 둘 다 참가자마다 정확히 1이어야
+   * '교체'다(편집하던 연결을 닫지 않고 새로 열기만 하면 2). serverConnectionsAtSwap = 그때 서버가 본 문서의 연결 수 — 참가자 수와 같아야 한다.
+   */
+  activeConnectionsPerParticipant: number[];
+  serverConnectionsPerParticipant: number[];
+  serverConnectionsAtSwap: number;
+  /** 참가자의 활성 문서 해시 — 그 하나 남은 연결의 문서(받지 않은 편집을 복구 사본으로 떼어 내고 서버본을 다시 받은 뒤). 참가자마다 하나 */
   activeDocHashes: string[];
   activeDocsMatchingPin: number;
   /** 활성 문서에 남아 있는 거부 편집 수 */
@@ -129,8 +140,11 @@ export interface CrashFacts {
   seqGapsFinal: number;
   clientsMatchingServer: number;
   replayHashEqual: boolean;
+  /** 재시작한 서버의 작업용 사본 해시 = 서버 문서 해시 · 사본이 어긋난 것을 알아챈 수(0이어야 한다) */
+  shadowHashEqual: boolean;
   serverLeakedWrites: number;
   serverPending: number;
+  serverShadowDrift: number;
   bootMs: number;
   loadMs: number;
   /** 재시작한 서버가 준비된 뒤 모든 클라이언트가 다시 붙어 저장 ACK까지 받을 때까지 */
@@ -200,6 +214,7 @@ export function checkPinRound(r: PinFacts): string[] {
   if (r.serverLeakedWrites !== 0) bad('server-leak', `문이 닫힌 뒤 문서에 반영된 갱신 ${r.serverLeakedWrites}`);
   if (r.serverStashed !== 0) bad('server-stashed', `받기로 한 쓰기가 보류를 남김 ${r.serverStashed}`);
   if (r.serverPending !== 0) bad('server-pending', `서버 문서에 남은 보류 ${r.serverPending}`);
+  if (r.serverShadowDrift !== 0) bad('server-shadow-drift', `작업용 사본이 실제 문서와 어긋남 ${r.serverShadowDrift}`);
   if (r.ackedMessages !== r.acceptedMessages || (r.accepted > 0 && r.maxAckedSeq !== r.pinSeq)) {
     bad('ack', `반영 메시지 ${r.acceptedMessages} · 저장 ACK ${r.ackedMessages} · 마지막 ACK 순번 ${r.maxAckedSeq}(고정 순번 ${r.pinSeq})`);
   }
@@ -207,6 +222,7 @@ export function checkPinRound(r: PinFacts): string[] {
   // ── 상태 해시
   if (r.replayHash !== r.pinHash) bad('hash-replay', '갱신 로그 재생 해시 ≠ 고정 해시');
   if (r.serverHash !== r.pinHash) bad('hash-server', '서버 문서 해시 ≠ 고정 해시');
+  if (r.serverShadowHash !== r.pinHash) bad('hash-shadow', '서버의 작업용 사본 해시 ≠ 고정 해시');
   if (r.submitCheckpointHash !== r.pinHash) bad('hash-submit', 'submit 체크포인트 해시 ≠ 고정 해시');
 
   // ── 편집 참가자 문서
@@ -215,6 +231,14 @@ export function checkPinRound(r: PinFacts): string[] {
     bad('live-docs', `편집하던 문서가 '고정 상태 + 자기 거부 편집'인 참가자 ${r.liveDocsExact}/${r.participants} · 그대로 고정 해시와 같은 참가자 ${r.liveDocsMatchingPinBeforeRecovery}(거부 없는 참가자 ${r.participants - r.participantsWithRejected})`);
   }
   if (r.recoveryCopyKeys !== r.rejected + r.unknown) bad('recovery-copy', `복구 사본 ${r.recoveryCopyKeys}건 ≠ 받지 않은 편집 ${r.rejected + r.unknown}건`);
+  // 활성 문서는 '교체된 연결'의 것이어야 한다: 참가자마다 열린 연결이 정확히 하나(클라이언트 쪽 · 서버가 본 수), 서버의 문서 연결 수 = 참가자 수
+  const oneEach = (counts: number[]): boolean => counts.length === r.participants && counts.every((n) => n === 1);
+  if (!oneEach(r.activeConnectionsPerParticipant) || !oneEach(r.serverConnectionsPerParticipant) || r.serverConnectionsAtSwap !== r.participants) {
+    bad(
+      'active-connections',
+      `참가자당 열린 연결이 하나가 아니다 — 클라이언트 쪽 [${r.activeConnectionsPerParticipant.join(', ')}] · 서버가 본 수 [${r.serverConnectionsPerParticipant.join(', ')}] · 서버의 문서 연결 ${r.serverConnectionsAtSwap}(참가자 ${r.participants})`,
+    );
+  }
   if (r.activeDocHashes.length !== r.participants || r.activeDocsMatchingPin !== r.participants || r.activeDocHashes.some((h) => h !== r.pinHash)) {
     bad('active-docs', `활성 문서가 고정 해시와 같은 참가자 ${r.activeDocsMatchingPin}/${r.participants}(해시 ${r.activeDocHashes.length}개)`);
   }
@@ -262,8 +286,10 @@ export function checkCrashRound(r: CrashFacts): string[] {
   if (r.seqGapsAfterCrash !== 0 || r.seqGapsFinal !== 0) bad('seq-gaps', `순번 빈 칸: 종료 직후 ${r.seqGapsAfterCrash} · 최종 ${r.seqGapsFinal}`);
   if (r.clientsMatchingServer !== r.clients) bad('clients-diverged', `서버와 같은 상태인 클라이언트 ${r.clientsMatchingServer}/${r.clients}`);
   if (!r.replayHashEqual) bad('replay-hash', '갱신 로그 재생 해시 ≠ 서버 문서 해시');
+  if (!r.shadowHashEqual) bad('shadow-hash', '서버의 작업용 사본 해시 ≠ 서버 문서 해시');
   if (r.serverLeakedWrites !== 0) bad('server-leak', `문이 닫힌 뒤 문서에 반영된 갱신 ${r.serverLeakedWrites}`);
   if (r.serverPending !== 0) bad('server-pending', `서버 문서에 남은 보류 ${r.serverPending}`);
+  if (r.serverShadowDrift !== 0) bad('server-shadow-drift', `작업용 사본이 실제 문서와 어긋남 ${r.serverShadowDrift}`);
   return v;
 }
 
@@ -278,7 +304,9 @@ const failing = (checks: string[][]): { round: number; what: string[] }[] => che
 export function summarizePinRounds(rs: PinFacts[]) {
   const checks = rs.map(checkPinRound);
   const hashOk = (r: PinFacts) =>
-    r.replayHash === r.pinHash && r.serverHash === r.pinHash && r.submitCheckpointHash === r.pinHash && [...r.activeDocHashes, ...r.freshHashes].every((h) => h === r.pinHash);
+    r.replayHash === r.pinHash && r.serverHash === r.pinHash && r.serverShadowHash === r.pinHash && r.submitCheckpointHash === r.pinHash && [...r.activeDocHashes, ...r.freshHashes].every((h) => h === r.pinHash);
+  /** 열린 연결이 정확히 하나인 참가자 수 — 클라이언트 쪽에서 센 수와 서버가 본 수가 둘 다 1 */
+  const oneConnection = (r: PinFacts): number => r.activeConnectionsPerParticipant.filter((n, i) => n === 1 && r.serverConnectionsPerParticipant[i] === 1).length;
   return {
     clients: rs[0].clients,
     updatesPerClient: rs[0].updatesPerClient,
@@ -319,6 +347,7 @@ export function summarizePinRounds(rs: PinFacts[]) {
     serverLeakedWrites: total(rs, (r) => r.serverLeakedWrites),
     serverStashed: total(rs, (r) => r.serverStashed),
     serverPending: total(rs, (r) => r.serverPending),
+    serverShadowDrift: total(rs, (r) => r.serverShadowDrift),
     seqGaps: total(rs, (r) => r.seqGaps),
     nonMonotoneClients: total(rs, (r) => r.nonMonotoneClients),
     /** 회차별로 따로 본 차이 — 어긋난 회차 수와 절댓값의 합 */
@@ -327,7 +356,7 @@ export function summarizePinRounds(rs: PinFacts[]) {
     rejectCountAbsDiff: total(rs, (r) => Math.abs(r.serverRejectedPinned - r.rejected)),
     roundsWithUnackedAccepted: rs.filter((r) => r.acceptedMessages !== r.ackedMessages).length,
     unackedAcceptedAbs: total(rs, (r) => Math.abs(r.acceptedMessages - r.ackedMessages)),
-    /** 해시가 하나라도 어긋난 회차(로그 재생 · 서버 문서 · submit 체크포인트 · 참가자 활성 문서 · 새 연결) */
+    /** 해시가 하나라도 어긋난 회차(로그 재생 · 서버 문서 · 서버의 작업용 사본 · submit 체크포인트 · 참가자 활성 문서 · 새 연결) */
     hashMismatchRounds: rs.filter((r) => !hashOk(r)).length,
     /** 편집 참가자 문서 */
     participants: total(rs, (r) => r.participants),
@@ -336,6 +365,8 @@ export function summarizePinRounds(rs: PinFacts[]) {
     liveDocsMatchingPinBeforeRecovery: total(rs, (r) => r.liveDocsMatchingPinBeforeRecovery),
     recoveryCopyKeys: total(rs, (r) => r.recoveryCopyKeys),
     activeDocsMatchingPin: total(rs, (r) => r.activeDocsMatchingPin),
+    /** 연결 교체 뒤 열린 연결이 정확히 하나인 참가자(클라이언트 쪽 · 서버가 본 수 모두) — 참가자 수와 같아야 한다 */
+    participantsWithOneActiveConnection: total(rs, oneConnection),
     rejectedKeysInActiveDocs: total(rs, (r) => r.rejectedKeysInActiveDocs),
     freshConnections: total(rs, (r) => r.freshHashes.length),
     freshMatchingPin: total(rs, (r) => r.freshHashes.filter((h) => h === r.pinHash).length),
@@ -368,6 +399,7 @@ export function summarizePinRounds(rs: PinFacts[]) {
       lost: r.lostAccepted,
       leaked: r.leakedRejected,
       activeDocsMatchingPin: r.activeDocsMatchingPin,
+      participantsWithOneActiveConnection: oneConnection(r),
       pinMs: +r.pinRoundTripMs.toFixed(1),
     })),
   };
@@ -398,6 +430,8 @@ export function summarizeCrashRounds(rs: CrashFacts[]) {
     seqGaps: total(rs, (r) => r.seqGapsAfterCrash + r.seqGapsFinal),
     clientsMatchingServer: total(rs, (r) => r.clientsMatchingServer),
     replayHashMismatchRounds: rs.filter((r) => !r.replayHashEqual).length,
+    shadowHashMismatchRounds: rs.filter((r) => !r.shadowHashEqual).length,
+    serverShadowDrift: total(rs, (r) => r.serverShadowDrift),
     violationRounds: checks.filter((c) => c.length > 0).length,
     violations: failing(checks),
     bootMs: dist(rs.map((r) => r.bootMs)),

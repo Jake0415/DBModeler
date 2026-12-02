@@ -23,8 +23,6 @@ export interface ServerState {
 export interface RejectNotice {
   reason: string;
   seq: number;
-  /** 직전에 '반영함'으로 답한 메시지를 뒤집는 알림(서버의 사후 자체 검사) */
-  late?: true;
 }
 interface Pending {
   kind: 'step2' | 'update';
@@ -84,8 +82,6 @@ export class SpikeClient {
   acceptedKeys: string[] = [];
   rejectedKeys: string[] = [];
   unknownKeys: string[] = [];
-  /** 서버가 '반영함'으로 답한 뒤 곧바로 뒤집은 것(late 거부) — 저장 ACK가 오지 않는다 */
-  revokedKeys: string[] = [];
   /** 쓰기 메시지 전체(동기화 악수 SyncStep2 포함)의 판정 수 */
   statusTrue = 0;
   statusFalse = 0;
@@ -105,6 +101,8 @@ export class SpikeClient {
   state: ServerState | null = null;
   synced = false;
   socketCloses = 0;
+  /** 이 클라이언트를 닫았는가(destroy) — 닫지 않은 것이 그 참가자의 열린 연결이다 */
+  closed = false;
 
   private constructor(o: ClientOptions) {
     this.options = o;
@@ -225,16 +223,8 @@ export class SpikeClient {
       this.ackedSeq = Math.max(this.ackedSeq, m.seq as number);
       for (const key of this.unacked.splice(0, m.n as number)) if (key !== null) this.ackedKeys.push(key);
     } else if (m.t === 'reject') {
-      if (m.late !== true) {
-        this.rejectNotices.push({ reason: m.reason as string, seq: m.seq as number });
-        return;
-      }
-      this.rejectNotices.push({ reason: m.reason as string, seq: m.seq as number, late: true });
-      // 이 알림은 같은 연결에서 그 메시지의 SyncStatus(true) 바로 뒤에 온다 — 가장 최근에 '저장 중'으로 올린 것이 그 메시지다
-      const key = this.unacked.pop();
-      if (key === undefined || key === null) return;
-      this.acceptedKeys = this.acceptedKeys.filter((k) => k !== key);
-      this.revokedKeys.push(key);
+      // 거부는 언제나 적용 전에 정해진다 — 그 메시지의 판정(SyncStatus 반영 안 함)이 바로 뒤따른다
+      this.rejectNotices.push({ reason: m.reason as string, seq: m.seq as number });
     } else if (m.t === 'state') {
       this.state = { status: m.status as ServerState['status'], pinSeq: (m.pinSeq as number | null) ?? null, pinHash: (m.pinHash as string | null) ?? null };
     }
@@ -277,9 +267,19 @@ export class SpikeClient {
     return { keys, updates: keys.flatMap((k) => this.localUpdates.get(k) ?? []) };
   }
 
-  /** 같은 세션으로 문서를 새로 받는다(빈 문서 → 서버본). 받지 않은 편집이 섞인 문서를 버리고 다시 받는 참가자 흐름. */
+  /** 같은 세션으로 연결을 하나 더 열어 문서를 새로 받는다(빈 문서 → 서버본). 이 클라이언트의 연결은 그대로 둔다 — 다른 탭을 여는 것과 같다. */
   reopen(): Promise<SpikeClient> {
     return SpikeClient.open({ url: this.options.url, doc: this.options.doc, token: this.options.token, timeoutMs: this.options.timeoutMs });
+  }
+
+  /**
+   * 활성 연결 교체 — 받지 않은 편집이 섞인 문서를 버리고 서버본을 다시 받는 참가자 흐름(설계 §13.1 ‘거부의 뜻’ 2).
+   * 복구 사본(recoveryCopy)은 부르기 전에 보관한다. 편집하던 연결(provider · 소켓)을 **닫은 뒤** 같은 세션으로 새 연결을 연다 —
+   * 끝나면 이 참가자의 열린 연결은 돌려준 클라이언트 하나뿐이다.
+   */
+  replace(): Promise<SpikeClient> {
+    this.destroy();
+    return this.reopen();
   }
 
   /** 보낸 쓰기 메시지가 모두 판정을 받을 때까지 */
@@ -316,7 +316,51 @@ export class SpikeClient {
   }
 
   destroy(): void {
+    this.closed = true;
     this.provider.destroy();
     this.socket.destroy();
   }
+}
+
+/**
+ * 작성자 1001 · 1002의 첫 편집 하나씩을 손으로 인코딩한다(Yjs v1 갱신 형식). 정상 클라이언트는 만들 수 없는 모양이다 — sendRaw로 싣는다.
+ *  · cyclic: 서로 기댄다(1001의 편집은 1002의 편집 뒤에, 1002의 편집은 1001의 편집 뒤에). 의존이 모두 '이 갱신 안'에 있어 구조체별
+ *    사전 검사를 통과하지만, Yjs는 어느 쪽도 먼저 반영하지 못해 둘 다 보류한다.
+ *  · chain: 1002의 편집만 1001의 편집에 기댄다(1001의 편집은 marks.y = 1 — 누구에게도 기대지 않는다). 기대는 쪽을 먼저 실어도
+ *    Yjs가 의존 순서대로 둘 다 반영한다(대조군 — cyclic과 다른 것은 의존의 방향뿐이다).
+ * withIndependent면 누구에게도 기대지 않는 편집(작성자 1003, marks.x = 1)을 함께 싣는다 — 그 편집은 혼자서는 반영될 수 있다.
+ */
+export function handUpdate(shape: 'cyclic' | 'chain', withIndependent: boolean): Uint8Array {
+  const ANY = 8; // ContentAny
+  const e = encoding.createEncoder();
+  /** 최상위 맵 marks의 키 하나에 1을 쓰는 구조체(기대는 것 없음) */
+  const rootMark = (client: number, key: string) => {
+    encoding.writeVarUint(e, 1); // 구조체 수
+    encoding.writeVarUint(e, client);
+    encoding.writeVarUint(e, 0); // 시작 clock
+    encoding.writeUint8(e, ANY | 32); // 기준 위치 없음 · 맵 키 있음
+    encoding.writeVarUint(e, 1); // 부모 = 이름 있는 최상위 형
+    encoding.writeVarString(e, 'marks');
+    encoding.writeVarString(e, key);
+    encoding.writeVarUint(e, 1);
+    encoding.writeAny(e, 1);
+  };
+  /** other의 첫 편집 바로 뒤에 놓이는 구조체(other의 그 편집에 기댄다) */
+  const after = (client: number, other: number) => {
+    encoding.writeVarUint(e, 1);
+    encoding.writeVarUint(e, client);
+    encoding.writeVarUint(e, 0);
+    encoding.writeUint8(e, ANY | 128); // 왼쪽 기준 위치 있음
+    encoding.writeVarUint(e, other);
+    encoding.writeVarUint(e, 0);
+    encoding.writeVarUint(e, 1);
+    encoding.writeAny(e, 1);
+  };
+  encoding.writeVarUint(e, withIndependent ? 3 : 2); // 작성자 수
+  if (withIndependent) rootMark(1003, 'x');
+  after(1002, 1001);
+  if (shape === 'cyclic') after(1001, 1002);
+  else rootMark(1001, 'y');
+  encoding.writeVarUint(e, 0); // 삭제 없음
+  return encoding.toUint8Array(e);
 }

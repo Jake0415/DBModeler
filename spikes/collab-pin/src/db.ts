@@ -19,19 +19,22 @@ type Conn = Pick<pg.PoolClient, 'query'>;
 /**
  * 이 연결이 붙은 DB가 이 worktree에 배정된 DB인지 확인한다. 다르면 던진다 — DDL · 쓰기 전에 부른다.
  * .env에서 만든 연결이라도 붙은 곳은 직접 물어 본다(URL에 DB 이름이 없으면 PGDATABASE로 붙는 것처럼, 주소와 실제가 다를 수 있다).
+ * 대조할 이름은 **여기서** 배정 기록(.env · neodb-worktrees.json)을 읽어 정한다 — 호출자가 넘길 수 없다(넘겨도 쓰지 않는다).
+ * 배정을 판정하지 못하면(기록 없음 · .env와 다름 · worktree 전용 DB가 아님) 연결에 묻기도 전에 던진다.
  */
-export async function assertAssignedDatabase(c: Conn, expectedDb: string = assignment().db): Promise<void> {
+export async function assertAssignedDatabase(c: Conn): Promise<void> {
+  const assigned = assignment().db;
   const r = await c.query('SELECT current_database() AS db');
   const actual: unknown = r.rows[0]?.db;
-  if (actual !== expectedDb) throw new Error(`이 연결은 이 worktree에 배정된 DB가 아니다: current_database() = ${String(actual)}, 배정 = ${expectedDb} — 아무것도 바꾸지 않았다`);
+  if (actual !== assigned) throw new Error(`이 연결은 이 worktree에 배정된 DB가 아니다: current_database() = ${String(actual)}, 배정 = ${assigned} — 아무것도 바꾸지 않았다`);
 }
 
-/** DDL 묶음: 한 연결 · 한 트랜잭션에서 먼저 DB를 확인하고 실행한다. 중간에 멈추면 모두 되돌린다. */
-async function ddl(pool: pg.Pool, expectedDb: string, run: (c: Conn) => Promise<void>): Promise<void> {
+/** DDL 묶음: 한 연결 · 한 트랜잭션에서 먼저 DB를 확인하고(배정 기록과 대조) 실행한다. 중간에 멈추면 모두 되돌린다. */
+async function ddl(pool: pg.Pool, run: (c: Conn) => Promise<void>): Promise<void> {
   const c = await pool.connect();
   try {
     await c.query('BEGIN');
-    await assertAssignedDatabase(c, expectedDb);
+    await assertAssignedDatabase(c);
     await run(c);
     await c.query('COMMIT');
   } catch (e) {
@@ -46,8 +49,8 @@ async function ddl(pool: pg.Pool, expectedDb: string, run: (c: Conn) => Promise<
  * 정리 — 스파이크가 만든 표를 하나씩 지운 뒤 빈 스키마를 지운다. 모두 RESTRICT:
  * 다른 스키마의 개체가 기대고 있거나 스파이크가 만들지 않은 개체가 스키마 안에 있으면 멈추고 아무것도 지우지 않는다(CASCADE를 쓰지 않는다).
  */
-export async function dropSchema(pool: pg.Pool, expectedDb: string = assignment().db): Promise<void> {
-  await ddl(pool, expectedDb, async (c) => {
+export async function dropSchema(pool: pg.Pool): Promise<void> {
+  await ddl(pool, async (c) => {
     const exists = await c.query('SELECT 1 FROM information_schema.schemata WHERE schema_name = $1', [SCHEMA]);
     if (exists.rowCount !== 1) return;
     try {
@@ -62,9 +65,9 @@ export async function dropSchema(pool: pg.Pool, expectedDb: string = assignment(
   });
 }
 
-export async function createSchema(pool: pg.Pool, expectedDb: string = assignment().db): Promise<void> {
-  await dropSchema(pool, expectedDb);
-  await ddl(pool, expectedDb, async (c) => {
+export async function createSchema(pool: pg.Pool): Promise<void> {
+  await dropSchema(pool);
+  await ddl(pool, async (c) => {
     await c.query(`
     CREATE SCHEMA ${SCHEMA};
     -- 모든 갱신: 문서(업무 영역 · 버전)마다 증가 순번. PK가 순번 중복(쓰기 주인 둘)을 막는다.

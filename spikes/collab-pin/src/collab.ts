@@ -8,9 +8,12 @@
 //    Hocuspocus는 훅이 끝난 뒤 같은 틱에서 readOnly 검사 → 적용을 하므로(MessageReceiver.readSyncMessage),
 //    고정이 문을 닫은(sweep) 뒤로는 어떤 쓰기도 문서에 들어가지 않는다.
 //  · 고정(확정 신청): 문 닫기 → 대기 갱신 저장 → 고정 순번 · 상태 해시 → DB 커밋. 실패하면 문을 다시 연다.
-//  · 통째 반영: 쓰기 메시지는 빠짐없이 반영될 수 있을 때만 받는다(적용 전에 의존을 검사 — incomplete). 일부만 반영되고 나머지가
-//    Yjs 보류 칸(pendingStructs · pendingDs)에 남는 갱신은 통째로 거부한다. 사전 검사가 못 보는 경우(서로 기대는 구조체)는
-//    적용 뒤 자체 검사가 잡아 저장 ACK를 막고 보류를 버린다 — 저장 ACK · 상태 해시 · 체크포인트가 가리키는 것은 언제나 '보류 없는 문서'다.
+//  · 통째 반영: 쓰기 메시지는 빠짐없이 반영될 수 있을 때만 받는다 — 실제 문서에 적용하기 **전에** 묶음 전체를 검증한다.
+//    일부만 반영되고 나머지가 Yjs 보류 칸(pendingStructs · pendingDs)에 남는 갱신은 통째로 거부한다: 그 묶음에서 반영 0 · 저장 0 · 방송 0 · ACK 0
+//    (설계 §13.1 ‘거부의 뜻’ 1). 검증은 두 단계다 — (1) 사전 검사(incomplete): 서버에 없는 편집에 기댄 갱신을 구조체 · 삭제 범위별로 걸러 낸다
+//    (2) 작업용 사본(DocCtl.shadow — 실제 문서와 언제나 같은 상태인 문서 사본)에 통째로 적용해 본다(trial): 사전 검사가 못 보는 경우
+//    (묶음 안에서 서로 기대는 구조체)까지 Yjs 자신이 판정한다. 사본에서 보류가 남으면 거부하고 사본을 실제 문서에서 다시 만든다.
+//    저장 ACK · 상태 해시 · 체크포인트가 가리키는 것은 언제나 '보류 없는 문서'다.
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { Server, isTransactionOrigin } from '@hocuspocus/server';
@@ -73,7 +76,8 @@ const ok = (body: object): Reply => ({ code: 200, body });
  *  · 삭제 대상이 문서에 있거나 이 갱신 안에 있어야 한다
  * 하나라도 어긋나면 Yjs는 그 부분을 보류 칸에 쌓고 나머지만 반영한다 — 그런 갱신은 통째로 받지 않는다.
  * 보지 않는 것: 구조체끼리 서로 기대는 경우(순환 — 정상 클라이언트는 만들지 않는다). 조건을 각각 통과하지만 Yjs는 어느 것도
- * 먼저 반영하지 못해 보류한다. 그 경우는 적용 뒤 자체 검사(afterHandleMessage)가 잡는다.
+ * 먼저 반영하지 못해 보류한다. 그 경우는 이 검사 다음에 작업용 사본에 적용해 보는 단계(DocCtl.trial)가 잡는다 — 역시 실제 문서에 적용하기 전이다.
+ * 이 검사를 먼저 두는 이유: 흔한 경우(거부된 편집 위에 계속 쓰는 클라이언트)를 사본을 건드리지 않고 걸러, 사본을 다시 만드는 일을 드물게 한다.
  */
 function incomplete(doc: Y.Doc, update: Uint8Array): string | null {
   const { structs, ds } = Y.decodeUpdate(update);
@@ -111,6 +115,10 @@ function pendingOf(doc: Y.Doc): PendingCount {
   };
 }
 const hasPending = (doc: Y.Doc): boolean => doc.store.pendingStructs !== null || doc.store.pendingDs !== null;
+
+/** 작업용 사본에 적용하는 트랜잭션의 출처 표시(사본은 이 서버만 쓴다) */
+const TRIAL = 'trial';
+const MIRROR = 'mirror';
 
 /** 세션 흉내 — 접속 때는 DB를 읽고, 메시지마다는 메모리만 본다(게이트는 동기여야 한다). 회수는 NOTIFY로 들어온다. */
 class Sessions {
@@ -178,8 +186,17 @@ class DocCtl {
   readonly queue: Entry[] = [];
   private flushing: Promise<void> | null = null;
   private flushError: Error | null = null;
-  /** 지금 처리 중인 "받기로 한 쓰기 메시지" — 연결마다 메시지는 차례로 처리된다. entry = 그 메시지가 대기열에 넣은 갱신 */
-  readonly current = new WeakMap<Conn, { entry: Entry | null }>();
+  /**
+   * 지금 처리 중인 "받기로 한 쓰기 메시지" — 연결마다 메시지는 차례로 처리된다.
+   * entry = 그 메시지가 실제 문서에 반영돼 대기열에 넣은 갱신, changed = 작업용 사본에 적용해 봤을 때 사본이 바뀌었는가(새 내용이 있었는가)
+   */
+  readonly current = new WeakMap<Conn, { entry: Entry | null; changed: boolean }>();
+  /**
+   * 작업용 사본 — 쓰기 메시지를 실제 문서에 적용하기 전에 통째로 적용해 보는 문서. 실제 문서와 언제나 같은 상태다:
+   * 적재가 끝난 때 실제 문서에서 만들고(initShadow), 그 뒤 실제 문서에 반영된 갱신을 그대로 따라 적용한다(onUpdate).
+   * 적용해 본 묶음이 보류를 남기면 그 흔적을 지우려고 실제 문서에서 다시 만든다.
+   */
+  private shadow = new Y.Doc();
 
   readonly stats: DocStats = {
     stored: 0,
@@ -187,6 +204,7 @@ class DocCtl {
     leakedWrites: 0,
     rejected: { pinned: 0, whilePinning: 0, review: 0, readOnly: 0, tooLarge: 0, outOfSync: 0 },
     stashed: 0,
+    shadow: { trials: 0, rejected: 0, rebuilds: 0, rebuildMs: 0, rebuildMaxMs: 0, drift: 0 },
     closed: { session: 0, review: 0 },
     checkpoints: 0,
   };
@@ -238,12 +256,81 @@ class DocCtl {
     const conn = isTransactionOrigin(origin) && origin.source === 'connection' ? (origin.connection as Conn) : null;
     // 자체 검사: 문이 닫힌 뒤에 반영된 갱신이 있으면 게이트가 샌 것이다
     if (this.pinning || this.status !== 'edit') this.stats.leakedWrites++;
-    // 이 갱신을 낳은 메시지가 보류를 남겼으면(적용 뒤 자체 검사 — afterHandleMessage가 세고 알린다) 반영된 부분은 저장하되
-    // 저장 ACK 대상에서 뺀다. 보류 여부는 이 이벤트가 날 때 이미 정해져 있다(같은 트랜잭션 안에서 쌓인다).
+    // 작업용 사본도 같은 갱신을 받는다. 쓰기 메시지에서 온 갱신은 사본이 이미 갖고 있어(적용해 봤다) 바뀌는 것이 없고,
+    // 그 밖의 경로로 반영된 갱신은 여기서 사본에 들어간다 — 사본은 실제 문서보다 뒤처지지 않는다.
+    Y.applyUpdate(this.shadow, update, MIRROR);
+    if (hasPending(this.shadow)) this.drifted(); // 자체 검사: 실제 문서에 반영된 갱신이 사본에는 다 얹히지 않았다
+    // 자체 검사(일어나면 안 된다): 이 갱신을 낳은 메시지가 실제 문서에 보류를 남겼으면(afterHandleMessage가 세고 연결을 끊는다)
+    // 반영된 부분은 저장하되 저장 ACK 대상에서 뺀다. 보류 여부는 이 이벤트가 날 때 이미 정해져 있다(같은 트랜잭션 안에서 쌓인다).
     const entry: Entry = { update, conn: conn !== null && hasPending(this.doc) ? null : conn, userId: conn ? conn.context.userId : null };
     const cur = conn ? this.current.get(conn) : undefined;
     if (cur) cur.entry = entry;
     this.enqueue(entry);
+  }
+
+  /** 작업용 사본을 실제 문서의 지금 상태로 (다시) 만든다 — 문서 크기에 비례한다. 걸린 시간(ms)을 돌려준다. 실제 문서에는 보류가 없어야 한다. */
+  private cloneShadow(): number {
+    const t0 = performance.now();
+    const next = new Y.Doc();
+    Y.applyUpdate(next, Y.encodeStateAsUpdate(this.doc), MIRROR);
+    this.shadow.destroy();
+    this.shadow = next;
+    return performance.now() - t0;
+  }
+
+  /** 적재가 끝난 문서에서 작업용 사본을 처음 만든다 — 이 뒤로 실제 문서에 반영되는 갱신은 onUpdate가 사본에도 적용한다 */
+  initShadow(): number {
+    return this.cloneShadow();
+  }
+
+  private rebuildShadow(): void {
+    const ms = this.cloneShadow();
+    const s = this.stats.shadow;
+    s.rebuilds++;
+    s.rebuildMs += ms;
+    s.rebuildMaxMs = Math.max(s.rebuildMaxMs, ms);
+  }
+
+  /** 자체 검사에 걸렸다: 작업용 사본이 실제 문서와 어긋났다 — 센 뒤 실제 문서에서 다시 만든다 */
+  drifted(): void {
+    this.stats.shadow.drift++;
+    this.rebuildShadow();
+  }
+
+  /**
+   * 쓰기 메시지를 작업용 사본에 통째로 적용해 본다 — 실제 문서에 적용하기 전에(동기).
+   *  · 빠짐없이 반영되면 { ok: true, changed }: 사본은 그 갱신을 가진 채 남는다(실제 문서가 같은 틱에 같은 갱신을 받는다). changed = 새 내용이 있었는가
+   *  · 일부라도 보류로 남으면 { ok: false }: 받지 않는다. 사본에 남은 흔적(반영된 일부 · 보류분)은 실제 문서에서 다시 만들어 지운다
+   * 판정하는 것은 Yjs 자신이다(사본과 실제 문서가 같은 상태이므로 실제 문서에 적용했을 때와 같은 결과가 난다).
+   */
+  trial(update: Uint8Array): { ok: boolean; changed: boolean } {
+    this.stats.shadow.trials++;
+    let changed = false;
+    const seen = (): void => {
+      changed = true;
+    };
+    this.shadow.on('update', seen);
+    try {
+      Y.applyUpdate(this.shadow, update, TRIAL);
+    } catch (e) {
+      // 읽히기는 하지만 적용 도중 던지는 갱신 — 사본이 어디까지 바뀌었는지 모르므로 다시 만들고, 던진다(이 연결은 끊긴다)
+      this.shadow.off('update', seen);
+      this.rebuildShadow();
+      throw e;
+    }
+    this.shadow.off('update', seen);
+    if (!hasPending(this.shadow)) return { ok: true, changed };
+    this.stats.shadow.rejected++;
+    this.rebuildShadow();
+    return { ok: false, changed: false };
+  }
+
+  shadowHash(): string {
+    return stateHash(this.shadow);
+  }
+
+  dispose(): void {
+    this.shadow.destroy();
   }
 
   enqueue(e: Entry): void {
@@ -428,17 +515,22 @@ export async function startCollab(opts: CollabOptions): Promise<{ wsPort: number
         ctl.pinnedAt = (state.row.pinned_at as Date).toISOString();
       }
       ctls.set(documentName, ctl);
-      loads.set(documentName, { ms: 0, fetchMs: t1 - t0, applyMs: t2 - t1, checkpointSeq, checkpointBytes, replayed: ups.rows.length, replayedBytes });
+      loads.set(documentName, { ms: 0, fetchMs: t1 - t0, applyMs: t2 - t1, checkpointSeq, checkpointBytes, replayed: ups.rows.length, replayedBytes, shadowMs: 0 });
       loadStarted.set(documentName, t0);
     },
 
     async afterLoadDocument({ document, documentName }) {
-      // 적재 시간 = onLoadDocument 시작 → 여기(Hocuspocus가 적재분을 방송 버퍼에서 비운 뒤)
       const info = loads.get(documentName);
-      if (info) info.ms = performance.now() - (loadStarted.get(documentName) ?? performance.now());
-      // 적재(재생)가 끝난 뒤부터의 갱신만 저장 대상이다
       const ctl = ctls.get(documentName);
-      if (ctl) document.on('update', (update: Uint8Array, origin: unknown) => ctl.onUpdate(update, origin));
+      if (ctl) {
+        // 작업용 사본을 만들고, 같은 틱에 갱신 수신을 건다 — 이 사이에 문서가 바뀔 틈이 없다(아직 붙은 연결이 없다).
+        // 적재(재생)가 끝난 뒤부터의 갱신만 저장 대상이고, 그 갱신은 사본에도 적용된다.
+        const shadowMs = ctl.initShadow();
+        if (info) info.shadowMs = shadowMs;
+        document.on('update', (update: Uint8Array, origin: unknown) => ctl.onUpdate(update, origin));
+      }
+      // 적재 시간 = onLoadDocument 시작 → 여기(Hocuspocus가 적재분을 방송 버퍼에서 비우고 · 작업용 사본을 만든 뒤)
+      if (info) info.ms = performance.now() - (loadStarted.get(documentName) ?? performance.now());
     },
 
     async connected({ connection, documentName }) {
@@ -467,19 +559,25 @@ export async function startCollab(opts: CollabOptions): Promise<{ wsPort: number
         connection.sendStateless(notice({ t: 'reject', reason: 'too-large', seq: ctl.lastSeq }));
         throw { code: 4413, reason: 'update-too-large' satisfies DenyReason };
       }
-      // 통째로 반영될 수 없는 갱신(Update · 재접속 동기화 묶음 SyncStep2)은 통째로 받지 않는다
-      if (why === null && incomplete(document, payload) !== null) {
-        why = 'out-of-sync';
-        connection.readOnly = true; // 이 메시지만 — 다음 메시지에서 다시 판정한다
+      // 통째로 반영될 수 없는 갱신(Update · 재접속 동기화 묶음 SyncStep2)은 통째로 받지 않는다 — 실제 문서에 적용하기 전에 묶음 전체를 본다:
+      // 사전 검사(서버에 없는 편집에 기댄 갱신)를 통과하면 작업용 사본에 통째로 적용해 본다(묶음 안에서 서로 기대는 구조체까지 Yjs가 판정).
+      let changed = false;
+      if (why === null) {
+        const tried = incomplete(document, payload) === null ? ctl.trial(payload) : null;
+        if (tried?.ok) changed = tried.changed;
+        else {
+          why = 'out-of-sync';
+          connection.readOnly = true; // 이 메시지만 — 다음 메시지에서 다시 판정한다
+        }
       }
       if (why !== null) {
         // 새 내용이 없는 동기화 응답(SyncStep2)은 쓰기가 아니다
         if (type === SYNC_STEP2 && Y.snapshotContainsUpdate(Y.snapshot(document), payload)) return;
         ctl.countReject(why);
         connection.sendStateless(notice({ t: 'reject', reason: why, seq: ctl.lastSeq }));
-        return; // readOnly라서 Hocuspocus가 반영하지 않고 SyncStatus(false)를 돌려준다. 방송도 없다.
+        return; // readOnly라서 Hocuspocus가 반영하지 않고 SyncStatus(false)를 돌려준다. 저장 · 방송 · 저장 ACK도 없다.
       }
-      ctl.current.set(connection, { entry: null });
+      ctl.current.set(connection, { entry: null, changed });
     },
 
     async afterHandleMessage({ connection, context, document, documentName }) {
@@ -488,18 +586,23 @@ export async function startCollab(opts: CollabOptions): Promise<{ wsPort: number
       if (!ctl || !cur) return;
       ctl.current.delete(connection);
       if (hasPending(document)) {
-        // 자체 검사: 사전 검사(incomplete)를 통과한 쓰기가 그래도 보류를 남겼다 — 일어나면 안 된다.
-        // 반영된 부분은 이미 문서 · 대기열에 있으므로 저장은 하되(onUpdate가 ACK 대상에서 뺐다), 이 메시지는 '저장됨'으로 알리지 않고
-        // 보류분은 버린다 — 남겨 두면 체크포인트 · 동기화 응답에 섞여 나가고, 뒤에 오는 남의 메시지가 '보류가 있다'로 잘못 걸린다.
-        // 반영 여부와 상관없이(일부라도 반영됐든 아니든) 같은 검사를 한다.
+        // 자체 검사(일어나면 안 된다): 작업용 사본에서는 빠짐없이 반영된 묶음이 실제 문서에는 보류를 남겼다 — 사본이 문서와 달랐다는 뜻이다.
+        // 반영된 부분은 이미 문서 · 대기열에 있다(되돌릴 수 없다 — 저장되고 방송된다). 저장 ACK는 보내지 않고(onUpdate가 뺐다),
+        // 보류분은 버리고(남겨 두면 체크포인트 · 동기화 응답에 섞여 나간다), 사본을 다시 만들고, 이 연결을 끊어 클라이언트가 다시 맞추게 한다.
         ctl.stats.stashed++;
         document.store.pendingStructs = null;
         document.store.pendingDs = null;
-        // Hocuspocus는 적용 직후 이미 '반영함'으로 답했다 — 그 답을 뒤집는 알림(late)을 보낸다
-        connection.sendStateless(notice({ t: 'reject', reason: 'out-of-sync', seq: ctl.lastSeq, late: true }));
+        ctl.drifted();
+        connection.close({ code: 4500, reason: 'partial-apply' });
         return;
       }
       if (cur.entry !== null) return; // 반영됨 — 대기열에 들어갔고 저장 뒤 ACK가 나간다
+      if (cur.changed) {
+        // 자체 검사(일어나면 안 된다): 사본은 새 내용을 받았는데 실제 문서에는 반영되지 않았다(판정과 적용 사이에 문이 닫혔다) — 사본이 앞서 있다.
+        // Hocuspocus가 '반영 안 함'으로 답했으므로 저장 ACK는 보내지 않는다. 사본을 실제 문서에서 다시 만든다.
+        ctl.drifted();
+        return;
+      }
       // 서버가 이미 가진 내용(중복 · 빈 동기화 응답): 앞선 갱신이 저장된 뒤 ACK만 보낸다
       ctl.enqueue({ update: null, conn: connection, userId: context.userId });
     },
@@ -510,6 +613,7 @@ export async function startCollab(opts: CollabOptions): Promise<{ wsPort: number
     },
 
     async afterUnloadDocument({ documentName }) {
+      ctls.get(documentName)?.dispose();
       ctls.delete(documentName);
     },
   });
@@ -693,7 +797,9 @@ export async function startCollab(opts: CollabOptions): Promise<{ wsPort: number
   async function status(doc: string, load: boolean, withHash: boolean): Promise<Reply> {
     const serverInfo = { revokedSessions: sessions.revokedCount, denied };
     const body = (ctl: DocCtl): StatusBody => {
-      const conns = ctl.doc.getConnections();
+      const conns = ctl.doc.getConnections() as Conn[];
+      const connectionsByUser: Record<string, number> = {};
+      for (const c of conns) connectionsByUser[c.context.userId] = (connectionsByUser[c.context.userId] ?? 0) + 1;
       return {
         doc,
         loaded: true,
@@ -704,8 +810,10 @@ export async function startCollab(opts: CollabOptions): Promise<{ wsPort: number
         lastSeq: ctl.lastSeq + ctl.queue.filter((e) => e.update !== null).length,
         durableSeq: ctl.lastSeq,
         hash: withHash ? stateHash(ctl.doc) : null,
+        shadowHash: withHash ? ctl.shadowHash() : null,
         pending: pendingOf(ctl.doc),
         connections: conns.length,
+        connectionsByUser,
         readOnlyConnections: conns.filter((c) => c.readOnly).length,
         stats: ctl.stats,
         load: loads.get(doc) ?? null,
@@ -727,8 +835,10 @@ export async function startCollab(opts: CollabOptions): Promise<{ wsPort: number
       lastSeq: seq.rows[0].seq,
       durableSeq: seq.rows[0].seq,
       hash: null,
+      shadowHash: null,
       pending: null,
       connections: 0,
+      connectionsByUser: {},
       readOnlyConnections: 0,
       stats: null,
       load: loads.get(doc) ?? null,

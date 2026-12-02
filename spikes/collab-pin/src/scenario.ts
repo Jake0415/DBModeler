@@ -197,17 +197,32 @@ export async function runPinRound(server: ServerHandle, api: Api, o: PinRoundOpt
       if (live === expected) liveDocsExact++;
       if (live === pinHash) liveDocsMatchingPinBeforeRecovery++;
     }
-    // (나) 활성 문서: 받지 않은 편집을 복구 사본(copies)으로 떼어 내고 서버본을 다시 받는다.
-    //      거부 편집이 섞인 Yjs 문서는 그 편집을 잊을 수 없으므로 문서째 버리고 새로 받는다(설계 §13.1 ‘거부의 뜻’ 2).
-    //      받지 않은 편집이 없는 참가자는 편집하던 문서가 그대로 활성 문서다.
+    // (나) 활성 연결 교체: 받지 않은 편집이 있는 참가자는 복구 사본(copies — 위에서 보관했다)을 남기고, **편집하던 연결을 닫은 뒤**
+    //      같은 세션으로 서버본을 새로 받는다(replace). 거부 편집이 섞인 Yjs 문서는 그 편집을 잊을 수 없으므로 문서째 버린다
+    //      (설계 §13.1 ‘거부의 뜻’ 2). 받지 않은 편집이 없는 참가자는 편집하던 연결이 그대로 활성 연결이다.
     const active = await Promise.all(
       clients.map(async (c, i) => {
         if (copies[i].keys.length === 0) return c;
-        const again = await c.reopen();
+        const again = await c.replace();
         extra.push(again);
         return again;
       }),
     );
+    // 참가자마다 열린 연결이 정확히 하나인가 — 클라이언트 쪽에서 닫지 않은 연결 수와, 서버가 본 그 사용자의 연결 수로 따로 센다.
+    // 닫은 연결이 서버에서 빠질 때까지 기다린 뒤 한 번 읽는다(끝내 맞지 않으면 그대로 적는다 — 검산이 잡는다). 보조 연결은 이 뒤에 연다.
+    const users = clients.map((_, i) => `user${i}`);
+    let swapped = await statusOf(server, doc);
+    await waitForAsync(
+      async () => {
+        swapped = await statusOf(server, doc);
+        return swapped.connections === clients.length && users.every((u) => swapped.connectionsByUser[u] === 1);
+      },
+      5_000,
+      '참가자마다 서버 연결 하나',
+    ).catch(() => undefined);
+    const activeConnectionsPerParticipant = clients.map((c, i) => [...new Set([c, active[i]])].filter((x) => !x.closed).length);
+    const serverConnectionsPerParticipant = users.map((u) => swapped.connectionsByUser[u] ?? 0);
+    // 그 하나 남은 연결의 문서 해시
     const activeDocHashes = active.map((c) => c.hash());
     // 보조: 편집에 참가하지 않은 새 연결(조회 권한)
     const observer = await SpikeClient.open({ url: server.wsUrl, doc, token: await api.viewer('observer', doc) });
@@ -249,18 +264,23 @@ export async function runPinRound(server: ServerHandle, api: Api, o: PinRoundOpt
       serverLeakedWrites: st.stats?.leakedWrites ?? -1,
       serverStashed: st.stats?.stashed ?? -1,
       serverPending: st.pending ? st.pending.structs + st.pending.ds : -1,
+      serverShadowDrift: st.stats?.shadow.drift ?? -1,
       ackedMessages: clients.reduce((s, c) => s + c.ackedCount, 0),
       acceptedMessages: clients.reduce((s, c) => s + c.statusTrue, 0),
       maxAckedSeq: Math.max(...clients.map((c) => c.ackedSeq)),
       pinHash,
       replayHash: stateHash(log.ydoc),
       serverHash: st.hash ?? '',
+      serverShadowHash: st.shadowHash ?? '',
       submitCheckpointHash: submit.rows[0] ? stateHash(submitDoc) : '',
       participants: clients.length,
       participantsWithRejected: copies.filter((c) => c.keys.length > 0).length,
       liveDocsExact,
       liveDocsMatchingPinBeforeRecovery,
       recoveryCopyKeys: copies.reduce((s, c) => s + c.keys.length, 0),
+      activeConnectionsPerParticipant,
+      serverConnectionsPerParticipant,
+      serverConnectionsAtSwap: swapped.connections,
       activeDocHashes,
       activeDocsMatchingPin: activeDocHashes.filter((h) => h === pinHash).length,
       rejectedKeysInActiveDocs: active.reduce((s, c, i) => s + copies[i].keys.filter((k) => c.hasMark(k)).length, 0),
@@ -393,8 +413,10 @@ export async function runCrashRound(api: Api, o: CrashRoundOptions): Promise<Cra
       seqGapsFinal: (await api.updateRows(doc)).gaps,
       clientsMatchingServer: cs.filter((c) => c.hash() === st.hash).length,
       replayHashEqual: stateHash(final.ydoc) === st.hash,
+      shadowHashEqual: st.shadowHash !== null && st.shadowHash === st.hash,
       serverLeakedWrites: st.stats?.leakedWrites ?? -1,
       serverPending: st.pending ? st.pending.structs + st.pending.ds : -1,
+      serverShadowDrift: st.stats?.shadow.drift ?? -1,
       bootMs: s2.bootMs,
       loadMs: st.load?.ms ?? -1,
       resyncMs,
