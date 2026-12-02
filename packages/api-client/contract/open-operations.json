@@ -1,6 +1,9 @@
 {
-  "$comment": "공개(@public) · 세션 전용(@session) operation 허용 목록 — 규칙 docs/arch/05-api-contract.md §1-1. 항목마다 operationId · method · path가 문서의 operation과 같아야 하고(§3 C10), operationId 순으로 적고, 바꾸면 보고에 ‘권한 영향 있음’. 지금은 시험용 조각(test/fixtures/sample.openapi.json) 기준 — T-P1-02c가 실제 문서 기준으로 바꾼다.",
+  "$comment": "공개(@public) · 세션 전용(@session) operation 허용 목록 — 규칙 docs/arch/05-api-contract.md §1-1. 항목마다 operationId · method · path가 문서의 operation과 같아야 하고(§3 C10), operationId 순으로 적고, 바꾸면 보고에 ‘권한 영향 있음’. 실제 문서(apps/api/openapi/openapi.json, T-P1-02b) 기준 — T-P1-02c.",
   "operations": [
-    { "operationId": "authLogin", "method": "POST", "path": "/api/v1/auth/login", "perm": "@public", "reason": "로그인 전 흐름 — 로그인(아이디 · 비밀번호로 세션을 만든다)" }
+    { "operationId": "authChangePassword", "method": "POST", "path": "/api/v1/auth/password", "perm": "@session", "reason": "자기 자신 대상 — 내 비밀번호 바꾸기(대상은 세션 사용자 하나, 경로 · 쿼리 값 없음 · 본문은 지금 · 새 비밀번호만)" },
+    { "operationId": "authGetMe", "method": "GET", "path": "/api/v1/auth/me", "perm": "@session", "reason": "자기 자신 대상 — 내 정보 · 역할 · 할 수 있는 일 읽기(세션 사용자만, 경로 · 쿼리 · 본문 없음)" },
+    { "operationId": "authLogin", "method": "POST", "path": "/api/v1/auth/login", "perm": "@public", "reason": "로그인 전 흐름 — 로그인(아이디 · 비밀번호로 세션을 만든다)" },
+    { "operationId": "authLogout", "method": "POST", "path": "/api/v1/auth/logout", "perm": "@session", "reason": "자기 자신 대상 — 로그아웃(요청한 세션 쿠키의 세션만 끝낸다, 경로 · 쿼리 · 본문 없음)" }
   ]
 }

@@ -16,7 +16,7 @@
     "test": "vitest run",
     "test:integration": "vitest run -c vitest.integration.config.ts",
     "lint": "eslint packages apps scripts \"*.config.ts\" \"*.config.mjs\"",
-    "ci": "npm run build && npm run lint && npm test && npm run test:integration",
+    "ci": "npm run build && npm run api:verify && npm run lint && npm test && npm run test:integration",
     "rbac:matrix": "node scripts/rbac-matrix.mjs",
     "trace:extract": "node scripts/trace-extract.mjs",
     "trace:test": "node scripts/trace-test.mjs",
@@ -34,7 +34,8 @@
     "test:coverage": "vitest run --coverage",
     "api:generate": "tsc -b packages/api-client && node packages/api-client/dist/cli/generate.js",
     "api:check": "tsc -b packages/api-client && node packages/api-client/dist/cli/check.js",
-    "api:export": "tsc -b apps/api && node apps/api/dist/openapi/export.js"
+    "api:export": "tsc -b apps/api && node apps/api/dist/openapi/export.js",
+    "api:verify": "npm run api:export && npm run api:generate && git diff --exit-code -- apps/api/openapi packages/api-client"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",
