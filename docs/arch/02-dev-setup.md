@@ -27,9 +27,13 @@ npm run db:seed               # 최초 관리자(admin) — 임시 비밀번호�
 ```
 npm run build                 # tsc -b (domain → rules → db → api)
 npm test                      # vitest — packages/rules 권한 · 결재 판정
+npm run lint                  # ESLint 9(flat, typescript-eslint 권장) — 오류 0이어야 한다
+npm run test:integration      # 통합 시험(Testcontainers Postgres — Docker 필요, 없으면 실패)
+npm run ci                    # build → lint → test → test:integration 차례로, 하나라도 실패하면 멈춤
 npm run dev:api               # http://localhost:4310/api/v1  (healthz · readyz는 /healthz · /readyz)
 ```
 - 스키마를 바꾸면 `packages/db/src/schema.ts` 수정 → `npm run db:generate`(SQL 생성, 검토 후 커밋) → `npm run db:migrate`.
+- 통합 시험(`apps/*/test/integration`)은 `npm test`에 들어가지 않는다. 컨테이너 이미지는 `infra/docker-compose.dev.yml`의 고정값(`postgres:…@sha256:…`)을 그대로 읽는다 — 이미지를 바꾸면 그 파일 한 곳만.
 - 끝낼 때 `npm run db:down`(데이터는 `infra/data/pg`에 남는다).
 
 ## worktree (Orca 작업)

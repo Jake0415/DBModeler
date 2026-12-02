@@ -1,0 +1,48 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { sql } from 'drizzle-orm';
+import { schema } from '@neodb/db';
+import { pinnedPostgresImage, startMigratedPg, type TestPg } from './pg.js';
+
+// 연기 시험 — 새 DB에 마이그레이션 up · 주요 스키마 존재 · 트랜잭션 롤백 경로 (T-P1-01)
+describe('통합 연기 시험: 마이그레이션 · 트랜잭션', () => {
+  let pg: TestPg;
+  beforeAll(async () => { pg = await startMigratedPg(); });
+  afterAll(async () => { await pg?.stop(); });
+
+  it('개발 DB와 같은 고정 이미지(sha256)로 컨테이너를 띄운다', async () => {
+    const image = pinnedPostgresImage();
+    expect(image).toMatch(/^postgres:18\.\d+@sha256:[0-9a-f]{64}$/);
+    const { rows } = await pg.pool.query<{ v: string }>("select current_setting('server_version') as v");
+    expect(rows[0].v).toMatch(/^18\./);
+  });
+
+  it('마이그레이션 up 뒤 iam · audit 스키마와 주요 테이블이 있다', async () => {
+    const { rows } = await pg.pool.query<{ t: string }>(
+      `select table_schema || '.' || table_name as t from information_schema.tables
+        where table_schema in ('iam','audit') order by 1`);
+    expect(rows.map((r) => r.t)).toEqual([
+      'audit.events', 'iam.reserved_ids', 'iam.sessions', 'iam.user_roles', 'iam.user_systems', 'iam.users',
+    ]);
+    const applied = await pg.pool.query('select count(*)::int as n from drizzle.__drizzle_migrations');
+    expect(applied.rows[0].n).toBeGreaterThanOrEqual(1);
+  });
+
+  it('트랜잭션 안에서 오류가 나면 쓴 행이 모두 되돌려진다(롤백 경로)', async () => {
+    const id = `it-rollback-${Date.now()}`;
+    await expect(pg.db.transaction(async (tx) => {
+      await tx.insert(schema.reservedIds).values({ id });
+      const inside = await tx.execute(sql`select count(*)::int as n from iam.reserved_ids where id = ${id}`);
+      expect(inside.rows[0].n).toBe(1);
+      throw new Error('의도한 실패');
+    })).rejects.toThrow('의도한 실패');
+    const after = await pg.pool.query('select count(*)::int as n from iam.reserved_ids where id = $1', [id]);
+    expect(after.rows[0].n).toBe(0);
+  });
+
+  it('커밋한 트랜잭션은 남는다(대조)', async () => {
+    const id = `it-commit-${Date.now()}`;
+    await pg.db.transaction(async (tx) => { await tx.insert(schema.reservedIds).values({ id }); });
+    const after = await pg.pool.query('select count(*)::int as n from iam.reserved_ids where id = $1', [id]);
+    expect(after.rows[0].n).toBe(1);
+  });
+});
