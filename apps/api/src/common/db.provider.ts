@@ -5,19 +5,14 @@ import { SESS_REV_APP_NAME, SESS_REV_CONNECT, type SessRevConn, type SessRevConn
 
 export const DB = Symbol('DB');
 export const POOL = Symbol('POOL');
-const CONN = Symbol('DB_CONN');
+const CONN = Symbol('CONN');
 export const InjectDb = () => Inject(DB);
 
 const log = new Logger('Db');
-/**
- * 앱이 붙을 주소 — 앱 계정(neodb_app)의 DATABASE_URL만이다. 없으면 이유를 보이며 멈춘다(개발 DB 슈퍼유저 기본값으로 넘어가지 않는다 — T-P1-17 TP117-01).
- * 제공자를 만들 때(앱이 실제로 뜰 때) 읽는다 — 모듈을 불러오는 것만으로는 읽지 않아, DB에 붙지 않는 문서 내보내기(preview)는 주소 없이 돈다.
- */
-const databaseUrl = () => appDbUrl();
 
-/** 요청용 연결 풀 — 앱 인스턴스마다 하나(만드는 순간의 DATABASE_URL) */
+/** 요청용 연결 풀 — 앱 인스턴스마다 하나. 주소는 createDb()가 만드는 순간의 DATABASE_URL에서 읽는다 */
 function openPool() {
-  const conn = createDb(databaseUrl());
+  const conn = createDb();
   // 쉬는 연결이 끊기면(DB 재시작 · 네트워크) 풀이 'error'를 낸다 — 듣는 곳이 없으면 프로세스가 죽는다. 풀은 다음 요청 때 새로 붙는다
   conn.pool.on('error', (e) => log.warn(`쉬는 DB 연결이 끊겼습니다: ${e.message}`));
   return conn;
@@ -26,8 +21,9 @@ function openPool() {
 /**
  * 회수 알림 수신 전용 연결(pg Client 하나)을 만드는 함수 — 요청 풀과 따로 둔다(LISTEN은 연결을 계속 붙잡는다).
  * 끊김('error' · 'end')은 onClose로 한 번 알린다 — 다시 붙기는 SessRevListener가 한다.
+ * 주소 규칙은 요청 풀과 같다 — 앱 계정의 DATABASE_URL만(appDbUrl), 없으면 같은 이유로 멈춘다(리뷰 TP117-01).
  */
-export function pgSessRevConnect(url: string = databaseUrl()): SessRevConnect {
+export function pgSessRevConnect(url: string = appDbUrl()): SessRevConnect {
   return async (): Promise<SessRevConn> => {
     const client = new Client({ connectionString: url, application_name: SESS_REV_APP_NAME, connectionTimeoutMillis: 5_000, keepAlive: true });
     let gone: { err?: Error } | null = null;
@@ -61,14 +57,18 @@ export function pgSessRevConnect(url: string = databaseUrl()): SessRevConnect {
   };
 }
 
-type Conn = ReturnType<typeof openPool>;
-
+/**
+ * 연결은 앱이 실제로 뜰 때(제공자를 만들 때) 만든다 — 모듈을 불러오기만 해서는 만들지 않는다.
+ * 문서 내보내기(openapi/document.ts, preview 모드)는 제공자를 만들지 않으므로 DB에 붙지 않는다(T-P1-17b).
+ * DATABASE_URL이 없으면 createDb()가 기본값 없이 멈춘다(리뷰 TP117-01) — 앱 시작이 같은 이유로 실패한다.
+ * 요청 풀(CONN)과 회수 알림 수신 연결을 만드는 함수(SESS_REV_CONNECT)는 앱 인스턴스마다 하나다(T-P1-04) — 둘 다 같은 주소 규칙.
+ */
 @Global()
 @Module({
   providers: [
     { provide: CONN, useFactory: openPool },
-    { provide: DB, useFactory: (c: Conn) => c.db, inject: [CONN] },
-    { provide: POOL, useFactory: (c: Conn) => c.pool, inject: [CONN] },
+    { provide: DB, useFactory: (c: ReturnType<typeof createDb>) => c.db, inject: [CONN] },
+    { provide: POOL, useFactory: (c: ReturnType<typeof createDb>) => c.pool, inject: [CONN] },
     { provide: SESS_REV_CONNECT, useFactory: () => pgSessRevConnect() },
   ],
   exports: [DB, POOL, SESS_REV_CONNECT],
