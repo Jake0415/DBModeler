@@ -142,5 +142,6 @@
 | F-136 | T-P1-17 리뷰 | 2026-12-02 리뷰(Codex) TP117-07 | 중간 | packages/db/test/integration/db-roles.integration.ts:165 | USAGE 집계가 권한 있는 스키마만 · 파티션 직접 TRUNCATE · 새 함수 PUBLIC EXECUTE 단언 없음 | 새 업무 스키마 첫 작업 전 | 열림 |
 | F-137 | T-P1-17 리뷰 | 2026-12-02 리뷰(Codex) TP117-08 | 중간 | packages/db/migrations/0002_db_roles.sql:70 | 앱이 부르는 SECURITY DEFINER 파티션 함수에 시각 · 개월 수 상한 없음(과다 파티션 · DDL 잠금) | T-P1-11 감사 작업 때 | 열림 |
 | F-138 | T-P1-02b | 2026-12-02 구현자 보고 | 높음 | apps/api/src/**(errors) | apps/api가 실제로 보내는 오류 code가 소문자(forbidden · unauthenticated · wrong_password …)라 OpenAPI x-errors(domain 코드)와 다름 — 05 §2 메모. FE가 생성 클라이언트로 code를 분기하기 전에 BE가 domain 코드로 옮겨야 함 | T-P1-04 병합 뒤 BE 작업(T-P1-05 전) | 열림 |
+| F-139 | T-P1-02b 재리뷰 1 | 2026-12-02 리뷰(Codex) TP102b-04 — 높음 → 조정자 중간 하향 | 중간 | apps/api/src/openapi/routes.ts:187 | 같은 경로에 GET이 있으면 HEAD를 일괄 제외 — Nest 밖에서 Fastify에 직접 등록한 HEAD가 문서에서 빠져도 통과(Nest @Head는 collectRoutes 대조가 잡음 · 지금 명시 HEAD 없음) | 자동 HEAD만 구분해 제외 — 다음 apps/api 계약 작업 때 | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
