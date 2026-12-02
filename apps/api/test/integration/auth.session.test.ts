@@ -186,13 +186,13 @@ describe('통합: 로그인 · 비밀번호 변경 · 회수 경로', () => {
       const snap = await userRow(pg.db, id); // 옛 임시 비밀번호를 검증한 시점의 행
       await pg.db.update(schema.users).set({ pwHash: 'reissued-hash' }).where(eq(schema.users.id, id)); // 관리자가 다시 발급
       await api.sessions.revokeAll(id);
-      expect(await pg.db.transaction((tx) => api.sessions.changePassword(tx, snap, 'user-chosen-hash', {}))).toBeNull();
+      expect(await pg.db.transaction((tx) => api.sessions.changePassword(tx, snap, 'user-chosen-hash', {}))).toEqual({ refused: 'stale' });
       expect(await userRow(pg.db, id)).toMatchObject({ pwHash: 'reissued-hash', pwTemp: true, sessRev: 1 });
       expect(await sessionCount(pg.db, id)).toBe(0);
 
       // 해시는 같아도 그 사이 회수(rev)가 있었으면 바꾸지 못한다
       const snap2 = { ...(await userRow(pg.db, id)), sessRev: 0 };
-      expect(await pg.db.transaction((tx) => api.sessions.changePassword(tx, snap2, 'user-chosen-hash', {}))).toBeNull();
+      expect(await pg.db.transaction((tx) => api.sessions.changePassword(tx, snap2, 'user-chosen-hash', {}))).toEqual({ refused: 'stale' });
       expect((await userRow(pg.db, id)).pwHash).toBe('reissued-hash');
     });
 
