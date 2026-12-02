@@ -1,5 +1,7 @@
 // ESLint 9 flat config — 타입 정보 없는 권장 규칙(빠르게). T-P1-01
-// 대상: packages/*/{src,test} · apps/*/{src,test} · scripts/**/*.mjs (apps/web이 생기면 자동 포함)
+// 대상: packages/*/{src,test} · apps/*/{src,test} · scripts/** · 루트 *.config.{ts,mjs} (apps/web이 생기면 자동 포함)
+// 훑는 경로는 package.json `lint` 스크립트가 packages · apps · scripts · 루트 설정 파일로 고정한다(F-090) —
+// git에 없는 로컬 폴더(목업 사본 등)는 보지 않는다. `eslint .`로 직접 돌리면 그 폴더까지 훑으니 `npm run lint`를 쓴다.
 import js from '@eslint/js';
 import tseslint from 'typescript-eslint';
 import globals from 'globals';
