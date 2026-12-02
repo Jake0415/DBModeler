@@ -43,8 +43,8 @@
 - **백엔드 검토 높음 정리 끝(2026-12-02)**: 작업 목록 v1.3 — T-P1-03b 감사 테이블 계약 · T-P1-17 DB 역할(I-03) · T-P1-18 운영 compose · 이미지(I-01 · I-04) · T-P1-19 nginx(I-02) · T-P2-200 worker 틀, 중간 · 낮음 → F-054 ~ F-058.
 - **Orca 실행 전 정리(2026-12-02)**: 루트 로컬 자료(zip 2 · 폴더 · 빈 model.html)는 지우지 않고 `.git/info/exclude`(작업 트리 깨끗), 문서 어긋남 정리(시험 계정 14 · 시나리오 S-25 · npm ci · 리뷰어 방식), T-P1-11a에 Playwright Test Agents(판 고정 커밋 · healer skip 금지), `_common.md` 실행 증거 · 시험 안티패턴 · QA 화면 시험 순서. 플러그인 설치는 하지 않음(superpowers · playwright-mcp · 커뮤니티 모음 = 받지 않음).
 - **시험 · 보안 도구 구성(2026-12-02, 사용자 지시)**: ① Microsoft playwright-cli 0.1.25(루트 devDependency 고정, 스킬 `.claude/skills` · `.agents/skills`, 기본 Chrome · 헤드리스 · 메모리 프로필) → QA · UX · 역할 시나리오 · 권한 감사의 브라우저 탐색 · 재현(합격 판정은 @playwright/test) ② ECC tdd-workflow(MIT, commit 998f25d) + ‘NeoDB 적용 규칙’(npm · Vitest 고정, RED/GREEN 필수, 바꾼 파일 줄 커버리지 80%, 체크포인트 커밋 우리 형식, 증거는 완료 보고) → 계약 · BE · FE · 공동 편집, @vitest/coverage-v8 5.1.2 · `npm run test:coverage` ③ Codex Security 0.1.33(사용자 `~/.codex` 플러그인, Proprietary라 저장소 복사 안 함) `triage-finding` → 새 역할 **보안 판정**([security-triage.md](roles/security-triage.md), 읽기 전용 Codex), 판정 기준 루트 `SECURITY.md`. 시험 계획 G1(TDD 증거 · 커버리지) · G2(보안 confirmed 0), runbook 점검 5-1 · 12-1.
-- **다음: Orca 일괄 구축 P1(runbook §2-1 설정 점검 → §9).** 로컬 Node 26.13.1 → 26.14.0 설치 권장(사용자).
-- **사람 확인 대기**: 없음(2026-12-02 D-004 · D-005 · 버전 기준선 확인). 남은 일: FB-9 양식 원본 대기.
+- **P0 끝(2026-12-02, f724540)**: 도구 작업 T-P0-01 · 02 · 03 · 05 · 06 병합, 요약은 아래 ‘현재 단계’. **다음 = P1 — 단계 사이 ‘단계마다 멈춤’이므로 사람이 P1 시작을 승인하기 전에는 Run을 만들거나 배정하지 않는다.** 승인 뒤 할 일은 ‘현재 단계’의 ‘P1 시작 준비(사람 확인 뒤)’ 5항목.
+- **사람 확인 대기**: ① P1 시작 승인 ② Q-4 목업 장치 제외 38행(trace/mockup-device-exempt.md, P1 끝 전 필요). 그 밖에 FB-9 양식 원본 대기. 자동 정리 뒤 이어 갈 때도 이 두 항목은 사람 답 없이 진행하지 않는다.
 - **최근 끝난 것**: DB 카탈로그 C1(1216b19) · C2(77a9856), Orca 일괄 구축 문서 · 시험 계획 03-test-plan(ad89909), Q-3 결정(e5f4635), FB-7 업무 담당자 · FB-10 · 버전 기준선(420efa4).
 
 ## 현재 단계
