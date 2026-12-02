@@ -5,11 +5,12 @@ import { Inject, Injectable, Logger, Optional, type OnApplicationShutdown, type 
  *
  * - 보내는 쪽: 회수 트랜잭션이 `pg_notify('iam_sess_rev', {userId, rev})`를 같이 실행한다(커밋될 때만 전달 — SessionService).
  * - 받는 쪽(이 파일): 프로세스마다 전용 연결 하나로 LISTEN → 메모리 표(userId → 최신 rev).
- *   알림은 ‘이 사용자를 다시 읽어라’는 신호로 쓰고, 표에는 DB에서 확인한(커밋된) rev를 넣는다.
+ *   알림은 ‘이 사용자를 다시 읽어라’는 신호로만 쓰고, 표에는 **DB에서 확인한(커밋된) rev만** 넣는다 — payload의 rev는 어떤 경우에도 넣지 않는다.
  *
  * 표는 **거부에만** 쓴다. `isRevoked`가 false면 ‘회수 아님’이 아니라 ‘모름’이고, 그때 세션 검사는 DB로 간다(DB가 최종 판정).
  * 그래서 연결이 끊겨 알림을 놓쳐도 회수된 세션을 통과시키는 창이 없다 — 늦어지는 것은 ‘DB를 읽지 않는 빠른 거부’뿐이다.
- * 다시 붙으면 LISTEN을 건 뒤 추적하던 사용자의 rev를 DB에서 다시 읽어 놓친 회수를 메운다.
+ * 거꾸로 표가 DB보다 앞서면 멀쩡한 세션이 거부된다. 그래서 확인하지 못한 알림은 버리고(그 사용자는 요청마다 DB 검사),
+ * 다시 붙으면 LISTEN을 건 뒤 추적하던 사용자의 rev를 DB에서 다시 읽어 표를 **DB 값으로 맞춘다**(놓친 회수는 올리고, 앞서 있던 값은 낮춘다).
  */
 export const SESS_REV_CHANNEL = 'iam_sess_rev';
 /** pg_stat_activity에서 수신 연결을 알아보는 이름 */
@@ -48,7 +49,10 @@ export interface SessRevConn {
 }
 export type SessRevConnect = () => Promise<SessRevConn>;
 
-/** 메모리 표: userId → 지금까지 본 가장 큰 sess_rev. rev는 오르기만 하므로 표의 값은 항상 ‘실제 rev 이하’다 */
+/**
+ * 메모리 표: userId → DB에서 확인한 sess_rev. DB의 사본이다(최댓값 모음이 아니다) —
+ * 평소에는 더 큰 값만 받고(raise), 다시 붙어 다시 읽을 때는 DB 값으로 맞춘다(set — 낮아질 수 있다).
+ */
 export class SessRevTable {
   private readonly revs = new Map<string, number>();
   constructor(private readonly max = 50_000) {}
@@ -57,10 +61,14 @@ export class SessRevTable {
   raise(userId: string, rev: number): boolean {
     const cur = this.revs.get(userId);
     if (cur !== undefined && cur >= rev) return false;
-    this.revs.delete(userId); // 다시 넣어 맨 뒤로(최근에 오른 사용자)
+    this.set(userId, rev);
+    return true;
+  }
+  /** 그 값으로 둔다 — 지금 값보다 작아도. 다시 읽은 DB 값으로 표를 맞출 때 쓴다 */
+  set(userId: string, rev: number): void {
+    this.revs.delete(userId); // 다시 넣어 맨 뒤로(최근에 건드린 사용자)
     this.revs.set(userId, rev);
     if (this.revs.size > this.max) this.revs.delete(this.revs.keys().next().value as string); // 버려도 그 사용자는 DB 검사로 돌아갈 뿐
-    return true;
   }
   get(userId: string): number | undefined { return this.revs.get(userId); }
   /** 표에서 잊는다(삭제된 사용자). 있었으면 true */
@@ -102,6 +110,15 @@ const DEFAULTS: Required<SessRevOptions> = { retryMinMs: 200, retryMaxMs: 5_000,
 
 const toError = (e: unknown): Error => (e instanceof Error ? e : new Error(String(e)));
 
+/** 수신 연결 하나의 수명. 연결이 바뀐 뒤 옛 연결에서 늦게 온 응답은 버린다 */
+interface Link {
+  conn: SessRevConn;
+  /** 이 연결을 끊긴 것으로 친다 → 닫고 다시 붙어 다시 읽는다. 이미 끊겼으면 아무 일도 없다 */
+  kick(why: Error): void;
+  /** 다시 읽기를 보낸 뒤 표의 값이 오른 사용자 — 그 값은 다시 읽은 값보다 새것일 수 있다(다시 읽기 중이 아니면 null) */
+  touched: Set<string> | null;
+}
+
 @Injectable()
 export class SessRevListener implements OnModuleInit, OnApplicationShutdown {
   private readonly log = new Logger('SessRev');
@@ -109,6 +126,8 @@ export class SessRevListener implements OnModuleInit, OnApplicationShutdown {
   private readonly table = new SessRevTable();
   private readonly subs = new Set<(e: SessRevEvent) => void>();
   private readonly sleeping = new Set<() => void>();
+  /** 지금 쓰는 수신 연결(없으면 null) */
+  private link: Link | null = null;
   private state: SessRevState = 'idle';
   private since = new Date();
   private reconnects = 0;
@@ -171,8 +190,21 @@ export class SessRevListener implements OnModuleInit, OnApplicationShutdown {
 
   private raise(userId: string, rev: number): boolean {
     if (!this.table.raise(userId, rev)) return false;
+    this.link?.touched?.add(userId);
     this.emit({ userId, rev });
     return true;
+  }
+
+  /**
+   * 다시 읽은 DB 값으로 표를 맞춘다. 표는 DB의 사본이다 — 표가 더 크면(DB보다 앞서 있으면) 낮춘다.
+   * 앞선 값을 그대로 두면 그 사용자의 멀쩡한 세션이 계속 거부된다. 오른 경우만 구독자에게 알린다(낮추는 것은 회수가 아니다).
+   */
+  private align(userId: string, rev: number): void {
+    const cur = this.table.get(userId);
+    if (cur === rev) return;
+    this.table.set(userId, rev);
+    if (cur === undefined || rev > cur) this.emit({ userId, rev });
+    else this.log.warn(`표의 rev가 DB보다 앞서 있어 DB 값으로 되돌렸습니다(${cur} → ${rev})`);
   }
 
   /**
@@ -191,35 +223,41 @@ export class SessRevListener implements OnModuleInit, OnApplicationShutdown {
     }
   }
 
-  private onNotification(conn: SessRevConn, channel: string, payload: string | undefined) {
-    if (channel !== SESS_REV_CHANNEL) return;
+  private onNotification(link: Link, channel: string, payload: string | undefined) {
+    if (channel !== SESS_REV_CHANNEL || this.link !== link) return;
     const e = decodeSessRev(payload);
     if (!e) { this.ignored++; return; }
     if ((this.table.get(e.userId) ?? -1) >= e.rev) return; // 이미 아는 값(늦게 온 알림)
-    void this.confirm(conn, e);
+    void this.confirm(link, e);
   }
 
   /**
    * 알림을 받으면 그 사용자의 rev를 DB에서 확인해 **그 값**을 표에 넣는다.
    * NOTIFY는 그 DB에 붙을 수 있으면 권한 없이 누구나 보낼 수 있다 — payload의 rev를 그대로 믿으면
-   * 지어낸 알림(실제보다 큰 rev)으로 멀쩡한 세션을 계속 거부시킬 수 있다. 확인하면 표는 언제나 ‘실제 rev 이하’다.
-   * 확인 질의가 실패하면(연결 끊김 · 응답 없음) 닫는 쪽으로: 알림의 rev를 받아들인다 — 회수를 놓치는 것보다 낫다.
+   * 지어낸 알림(실제보다 큰 rev)으로 멀쩡한 세션을 계속 거부시킬 수 있다. 확인한 값만 넣으면 표는 언제나 ‘실제 rev 이하’다.
+   *
+   * 확인 질의가 실패하거나 응답이 없으면 **표도 구독자도 건드리지 않는다**(payload를 받아들이지 않는다) —
+   * 그 사용자의 세션 검사는 그대로 DB로 가므로 진짜 회수였어도 통과시키는 창은 없다.
+   * 대신 이 연결을 끊긴 것으로 치고 새로 붙어, 추적하던 사용자를 DB에서 다시 읽는다(진짜 회수였다면 거기서 반영된다).
    */
-  private async confirm(conn: SessRevConn, e: SessRevEvent): Promise<void> {
-    let rev: number;
+  private async confirm(link: Link, e: SessRevEvent): Promise<void> {
+    let rows: Array<{ rev: string | number }>;
     try {
-      const { rows } = await this.timed(conn.query<{ rev: string | number }>('SELECT sess_rev AS rev FROM iam.users WHERE id = $1', [e.userId]), '회수 확인', this.o.queryTimeoutMs);
-      if (!rows[0]) { // 행이 없다 — 보던 사용자면 삭제된 것, 모르는 ID면 버린다
-        if (this.dropUser(e.userId)) this.log.log('회수 알림 반영 — 삭제된 사용자');
-        else this.ignored++;
-        return;
-      }
-      rev = Number(rows[0].rev);
-      if (!Number.isSafeInteger(rev)) { this.ignored++; return; }
-      if (rev < e.rev) this.ignored++; // 실제보다 큰 rev를 알렸다 — DB의 값만 쓴다
-    } catch {
-      rev = e.rev;
+      ({ rows } = await this.timed(link.conn.query<{ rev: string | number }>('SELECT sess_rev AS rev FROM iam.users WHERE id = $1', [e.userId]), '회수 확인', this.o.queryTimeoutMs));
+    } catch (err) {
+      if (this.link === link) link.kick(new Error(`회수 알림을 확인하지 못했습니다 — 다시 붙어 DB에서 다시 읽습니다(${toError(err).message})`));
+      return;
     }
+    if (this.link !== link) return; // 연결이 바뀐 뒤에 온 응답 — 새 연결의 다시 읽기가 메운다
+    const row = rows[0];
+    if (!row) { // 행이 없다 — 보던 사용자면 삭제된 것, 모르는 ID면 버린다
+      if (this.dropUser(e.userId)) this.log.log('회수 알림 반영 — 삭제된 사용자');
+      else this.ignored++;
+      return;
+    }
+    const rev = Number(row.rev);
+    if (!Number.isSafeInteger(rev)) { this.ignored++; return; }
+    if (rev < e.rev) this.ignored++; // 실제보다 큰 rev를 알렸다 — DB의 값만 쓴다
     if (this.raise(e.userId, rev)) this.log.log(`회수 알림 반영 — 표 갱신(rev ${rev})`);
   }
 
@@ -228,15 +266,19 @@ export class SessRevListener implements OnModuleInit, OnApplicationShutdown {
     let attempt = 0;
     this.setState('connecting');
     while (!this.stopping) {
-      let conn: SessRevConn | null = null;
+      let link: Link | null = null;
       try {
-        conn = await this.dial();
-        const c = conn;
-        const lost = new Promise<Error>((res) => c.onClose((e) => res(e ?? new Error('수신 연결이 닫혔습니다'))));
-        c.onNotification((ch, p) => this.onNotification(c, ch, p));
+        const c = await this.dial();
+        let kick!: (why: Error) => void;
+        const lost = new Promise<Error>((res) => { kick = res; });
+        const mine: Link = { conn: c, kick, touched: null };
+        link = mine;
+        this.link = mine;
+        c.onClose((e) => kick(e ?? new Error('수신 연결이 닫혔습니다')));
+        c.onNotification((ch, p) => this.onNotification(mine, ch, p));
         await this.settle(c.query(`LISTEN ${SESS_REV_CHANNEL}`), lost, 'LISTEN');
         // LISTEN 뒤에 읽는다 — 이 읽기보다 늦게 커밋된 회수는 알림으로 오므로 빈틈이 없다
-        await this.settle(this.resync(c), lost, '다시 읽기');
+        await this.settle(this.resync(mine), lost, '다시 읽기');
         if (!this.stopping) {
           attempt = 0;
           this.lastError = null;
@@ -249,7 +291,10 @@ export class SessRevListener implements OnModuleInit, OnApplicationShutdown {
       } catch (e) {
         this.lastError = toError(e).message;
       } finally {
-        if (conn) await conn.close().catch(() => {});
+        if (link) {
+          if (this.link === link) this.link = null; // 이 연결에서 늦게 오는 응답은 버린다
+          await link.conn.close().catch(() => {});
+        }
       }
       if (this.stopping) break;
       this.reconnects++;
@@ -277,18 +322,30 @@ export class SessRevListener implements OnModuleInit, OnApplicationShutdown {
     return st.gone;
   }
 
-  /** 추적하던 사용자(표에 있는)의 rev를 DB에서 다시 읽는다 — 끊긴 동안 놓친 회수 메우기 */
-  private async resync(conn: SessRevConn): Promise<void> {
+  /**
+   * 추적하던 사용자(표에 있는)의 rev를 DB에서 다시 읽어 표를 **DB 값으로 맞춘다** — 끊긴 동안 놓친 회수는 올리고, DB보다 앞서 있던 값은 낮춘다.
+   * 다만 이 읽기를 보낸 뒤에 오른 값(같은 연결의 더 늦은 확인 질의 · 요청 경로가 읽은 값)은 이 읽기보다 새것일 수 있으니 큰 쪽을 남긴다.
+   */
+  private async resync(link: Link): Promise<void> {
     const ids = this.table.userIds();
     if (!ids.length) return;
-    const { rows } = await conn.query<{ id: string; rev: string | number }>('SELECT id, sess_rev AS rev FROM iam.users WHERE id = ANY($1::text[])', [ids]);
-    const found = new Set<string>();
-    for (const r of rows) {
-      found.add(r.id);
-      const rev = Number(r.rev);
-      if (Number.isSafeInteger(rev)) this.raise(r.id, rev);
+    const touched = new Set<string>();
+    link.touched = touched;
+    try {
+      const { rows } = await link.conn.query<{ id: string; rev: string | number }>('SELECT id, sess_rev AS rev FROM iam.users WHERE id = ANY($1::text[])', [ids]);
+      if (this.link !== link) return; // 그 사이 연결이 바뀌었다 — 옛 연결의 읽기로 표를 덮어쓰지 않는다
+      const found = new Set<string>();
+      for (const r of rows) {
+        found.add(r.id);
+        const rev = Number(r.rev);
+        if (!Number.isSafeInteger(rev)) continue;
+        if (touched.has(r.id)) this.raise(r.id, rev);
+        else this.align(r.id, rev);
+      }
+      for (const id of ids) if (!found.has(id)) this.dropUser(id); // 끊긴 동안 삭제된 사용자
+    } finally {
+      if (link.touched === touched) link.touched = null;
     }
-    for (const id of ids) if (!found.has(id)) this.dropUser(id); // 끊긴 동안 삭제된 사용자
   }
 
   private async dial(): Promise<SessRevConn> {

@@ -383,6 +383,46 @@ describe('회수 알림 수신기(LISTEN iam_sess_rev)', () => {
     expect(l.latest('kim')).toBe(7);
   });
 
+  it('[ARCH-13.6] 다시 읽는 도중 요청 경로가 읽은 더 새 값(observe)은 지키고, 그 사이 건드리지 않은 사용자만 DB 값으로 맞춘다', async () => {
+    await l.start();
+    server.revs.set('kim', 3); server.revs.set('lee', 2);
+    l.observe('kim', 3);
+    l.observe('lee', 9); // lee는 표가 DB보다 앞서 있다
+    server.last.drop();
+    let open!: () => void;
+    server.resyncGate = new Promise<void>((r) => { open = r; });
+    await vi.advanceTimersByTimeAsync(OPTS.retryMinMs); // 다시 읽기(kim 3 · lee 2 스냅샷)는 문 앞에서 대기
+    l.observe('kim', 4); // 그 사이 요청 경로가 DB에서 kim의 새 rev를 읽었다 — 다시 읽기보다 새 값
+    open();
+    await flush();
+    expect(l.status().state).toBe('listening');
+    expect(l.latest('kim')).toBe(4); // 큰 쪽이 남는다
+    expect(l.latest('lee')).toBe(2); // 건드리지 않은 사용자는 DB 값으로
+  });
+
+  it('[ARCH-13.6] 옛 연결에서 늦게 돌아온 다시 읽기 결과로 표를 덮어쓰지 않는다', async () => {
+    await l.start();
+    l.observe('kim', 3);
+    server.revs.set('kim', 3);
+    server.last.drop();
+    let open!: () => void;
+    server.resyncGate = new Promise<void>((r) => { open = r; });
+    await vi.advanceTimersByTimeAsync(OPTS.retryMinMs); // 2번째 연결: LISTEN 끝, 다시 읽기(kim 3 스냅샷)는 문 앞에서 대기
+    const second = server.last;
+    expect(second.listening).toBe(true);
+    server.revs.set('kim', 5); // 그 사이 회수가 커밋됐다(2번째 연결이 곧 끊겨 알림은 오지 않는다)
+    second.drop(); // 다시 읽기 응답이 오기 전에 2번째 연결도 끊긴다
+    server.resyncGate = null; // 3번째 연결의 다시 읽기는 바로 돌아온다
+    await vi.advanceTimersByTimeAsync(OPTS.retryMinMs * 2);
+    expect(server.conns).toHaveLength(3);
+    expect(l.status().state).toBe('listening');
+    expect(l.latest('kim')).toBe(5);
+    open(); // 2번째 연결의 오래된 결과(kim 3)가 이제야 돌아온다
+    await flush();
+    expect(l.latest('kim')).toBe(5); // 버린다 — 표는 지금 연결이 읽은 값
+    expect(l.isRevoked('kim', 3)).toBe(true);
+  });
+
   it('[ARCH-13.6] 다시 붙기가 계속 실패하면 간격을 두 배씩(상한까지) 늘리며 시도하고, 되면 listening으로 돌아온다', async () => {
     await l.start();
     server.refuse = true;
