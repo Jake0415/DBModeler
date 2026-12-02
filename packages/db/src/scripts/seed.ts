@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { hash } from '@node-rs/argon2';
 import { eq } from 'drizzle-orm';
-import { createDb } from '../index.js';
+import { createDb, describeDbTarget, formatDbError } from '../index.js';
 import { users, userRoles, userSystems, auditEvents } from '../schema.js';
 
 /**
@@ -9,6 +9,7 @@ import { users, userRoles, userSystems, auditEvents } from '../schema.js';
  * 임시 비밀번호는 한 번만 출력하고, 첫 로그인에서 바꾸기 전에는 비밀번호 변경만 할 수 있다.
  */
 async function main() {
+  console.log(describeDbTarget());
   const id = (process.env.SEED_ADMIN_ID ?? 'admin').toLowerCase();
   const name = process.env.SEED_ADMIN_NAME ?? '시스템 관리자';
   const { db, pool } = createDb(undefined, 1);
@@ -24,4 +25,4 @@ async function main() {
   await pool.end();
   console.log(`최초 관리자 ${id}를 만들었습니다. 임시 비밀번호(24시간, 한 번만 표시): ${temp}`);
 }
-main().catch((e) => { console.error(e); process.exit(1); });
+main().catch((e) => { console.error(formatDbError(e)); process.exit(1); });

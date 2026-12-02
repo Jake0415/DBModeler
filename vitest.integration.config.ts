@@ -6,7 +6,7 @@ const src = (p: string) => fileURLToPath(new URL(`./packages/${p}/src/index.ts`,
 export default defineConfig({
   resolve: { alias: { '@neodb/domain': src('domain'), '@neodb/rules': src('rules'), '@neodb/db': src('db') } },
   test: {
-    include: ['apps/*/test/integration/**/*.test.ts'],
+    include: ['apps/*/test/integration/**/*.test.ts', 'packages/*/test/integration/**/*.integration.ts'],
     environment: 'node',
     // 판정 리포터: 건너뜀 · todo · 실행 안 함 · 시험 0건이 1건이라도 있으면 종료 코드 1 + 이유(T-P1-01 수정 1 — vitest는 모두 건너뜀이어도 0)
     reporters: ['default', './scripts/integration-verdict.mjs'],
