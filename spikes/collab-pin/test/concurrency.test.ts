@@ -89,6 +89,14 @@ describe('편집 도중 고정', () => {
     expect(new Set(r.activeDocHashes)).toEqual(new Set([r.pinHash]));
     expect(r.activeDocsMatchingPin).toBe(n);
     expect(r.rejectedKeysInActiveDocs).toBe(0);
+    // 그 활성 문서는 '교체된 연결'의 것이다: 복구 사본을 보관한 뒤 편집하던 연결을 닫았으므로 참가자마다 열린 연결이 정확히 하나 —
+    // 클라이언트 쪽에서 세어도, 서버가 본 그 사용자의 연결 수로도. 서버가 본 문서 연결 수 = 참가자 수(남은 옛 연결 없음)
+    expect(r.activeConnectionsPerParticipant).toEqual(Array(n).fill(1));
+    expect(r.serverConnectionsPerParticipant).toEqual(Array(n).fill(1));
+    expect(r.serverConnectionsAtSwap).toBe(n);
+    // 서버의 작업용 사본도 같은 상태다(어긋난 적 없음)
+    expect(r.serverShadowHash).toBe(r.pinHash);
+    expect(r.serverShadowDrift).toBe(0);
     // 보조: 편집에 참가하지 않은 새 연결도 같은 상태를 받는다
     expect(new Set(r.freshHashes)).toEqual(new Set([r.pinHash]));
   });
@@ -108,6 +116,7 @@ describe('편집 도중 고정', () => {
     expect(r.rejectedAfterPinResponse).toBe(r.sentAfterPinResponse);
     expect(r.lostAccepted).toBe(0);
     expect(r.activeDocsMatchingPin).toBe(10);
+    expect(r.serverConnectionsPerParticipant).toEqual(Array(10).fill(1));
   });
 });
 
@@ -133,5 +142,9 @@ describe('편집이 모두 저장된 뒤 고정', () => {
     expect(r.liveDocsExact).toBe(n);
     expect(r.activeDocsMatchingPin).toBe(n);
     expect(new Set(r.activeDocHashes)).toEqual(new Set([r.pinHash]));
+    // 교체할 것이 없다 — 편집하던 연결 하나가 그대로 활성 연결이다
+    expect(r.activeConnectionsPerParticipant).toEqual(Array(n).fill(1));
+    expect(r.serverConnectionsPerParticipant).toEqual(Array(n).fill(1));
+    expect(r.serverConnectionsAtSwap).toBe(n);
   });
 });

@@ -3,7 +3,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'vitest';
 import type pg from 'pg';
 import * as Y from 'yjs';
-import { SpikeClient, sleep, waitFor } from '../src/client.ts';
+import { SpikeClient, sleep, waitFor, waitForAsync } from '../src/client.ts';
 import { makePool } from '../src/db.ts';
 import { SCHEMA } from '../src/env.ts';
 import { Api, docName, startServer } from '../src/harness.ts';
@@ -209,6 +209,40 @@ describe('고정(확정 신청) — 고정 → 순번 · 해시 → 실패 시 �
     const again = await server.rpc<{ released: boolean }>('POST', '/release', { doc, key: 'submit-1' });
     expect(again.status).toBe(200);
     expect(again.body.released).toBe(false);
+  });
+
+  test('거부 편집이 있는 참가자의 연결 교체: 복구 사본을 보관한 뒤 편집하던 연결을 닫고 서버본을 새로 받는다 — 그 참가자의 활성 연결은 정확히 하나', async () => {
+    const doc = docName('pin-replace');
+    const a = await open(doc, await api.editor('kim', doc));
+    const b = await open(doc, await api.editor('park', doc));
+    a.mark('m1');
+    await a.saved();
+    const p = await pin(doc, 'submit-1');
+    a.mark('a-rejected');
+    b.mark('b-rejected');
+    await Promise.all([a.settled(), b.settled()]);
+    expect([a.rejectedKeys, b.rejectedKeys]).toEqual([['a-rejected'], ['b-rejected']]);
+    expect((await status(doc)).connectionsByUser).toEqual({ kim: 1, park: 1 });
+
+    // a: 복구 사본을 보관하고 → 편집하던 연결을 닫고 → 같은 세션으로 서버본을 새로 받는다
+    const copy = a.recoveryCopy();
+    const a2 = await a.replace();
+    clients.push(a2);
+    expect(copy.keys).toEqual(['a-rejected']);
+    expect([a.closed, a2.closed]).toEqual([true, false]);
+    await waitForAsync(async () => (await status(doc)).connectionsByUser?.kim === 1, 5_000, '닫은 연결이 서버에서 빠짐');
+    let st = await status(doc);
+    expect({ byUser: st.connectionsByUser, connections: st.connections }).toEqual({ byUser: { kim: 1, park: 1 }, connections: 2 });
+    // 하나 남은 그 연결의 문서 = 고정 상태(거부 편집 없음)
+    expect({ hash: a2.hash(), hasRejected: a2.hasMark('a-rejected') }).toEqual({ hash: p.hash, hasRejected: false });
+
+    // 변형(닫지 않고 새로 열기): b의 옛 연결이 살아 있어 서버에는 그 참가자의 연결이 둘이다 — '교체'가 아니다
+    const b2 = await b.reopen();
+    clients.push(b2);
+    st = await status(doc);
+    expect({ byUser: st.connectionsByUser, connections: st.connections, closed: [b.closed, b2.closed] }).toEqual({ byUser: { kim: 1, park: 2 }, connections: 3, closed: [false, false] });
+    // 새 연결의 해시만 보면 이 차이가 보이지 않는다(그래서 연결 수를 따로 센다) — 옛 문서에는 거부 편집이 그대로 있다
+    expect({ hash: b2.hash(), oldHasRejected: b.hasMark('b-rejected'), oldHash: b.hash() === p.hash }).toEqual({ hash: p.hash, oldHasRejected: true, oldHash: false });
   });
 
   test('해제 뒤 같은 문서로 재접속하면 동기화가 막혔던 편집을 다시 보내 반영된다(클라이언트 정책의 근거)', async () => {
