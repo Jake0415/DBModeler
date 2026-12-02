@@ -213,7 +213,7 @@ export type AuthChangePasswordErrors = {
      */
     400: ApiError;
     /**
-     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     * 오류 — AUTH_REQUIRED · AUTH_TEMP_PASSWORD_EXPIRED · SESSION_EXPIRED · SESSION_REVOKED
      */
     401: ApiError;
     /**
