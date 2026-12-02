@@ -1,8 +1,10 @@
 // T-P0-05 — 시험 결과 기록(scripts/test-record-lib.mjs): 요약 만들기 · 이름 규칙 · 같은 이름 실패 · 목록 정렬 · 비밀 값 가리기 · [ID] 뽑기 · meta 처리
+// 수정 1: .env 를 Node 해석대로 읽기 · 요약의 경로 누출 차단(보안 [01]) · flaky 첫 실패 기록(리뷰 [03]) · test:report 임시 경로 생성 뒤 게시(리뷰 [04])
 // 기준: docs/impl/03-test-plan.md §6-1. 실제 vitest · Allure 를 띄우지 않는다(재귀 실행 금지) — 순수 함수와 임시 폴더 쓰기만.
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { parseEnv } from 'node:util';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   allureConfig,
@@ -12,9 +14,12 @@ import {
   parseRecordArgs,
   pickLatestRun,
   playwrightOutcome,
+  publishReport,
   redact,
   renderIndex,
   renderSummaryMd,
+  repoFile,
+  scrubPaths,
   secretValuesFromEnv,
   stripAnalytics,
   summaryBaseName,
@@ -204,9 +209,9 @@ describe('playwrightOutcome — Playwright 결과 JSON 세기(T-P1-11 대비)', 
       { title: '끊김', file: 'e2e/a.spec.ts', tests: [{ expectedStatus: 'passed', status: 'unexpected', results: [{ status: 'interrupted' }] }] },
     ] }] }],
   };
-  it('expected · flaky = 통과, unexpected = 실패, skipped · test.fail = 건너뜀, interrupted = 미실행', () => {
+  it('expected = 통과, flaky = 불안정(통과로 세지 않음), unexpected = 실패, skipped · test.fail = 건너뜀, interrupted = 미실행', () => {
     const o = playwrightOutcome(pw);
-    expect(o).toMatchObject({ passed: 2, failed: 1, skipped: 2, notRun: 1 });
+    expect(o).toMatchObject({ passed: 1, failed: 1, skipped: 2, notRun: 1, flaky: 1 });
     expect(o.failures).toEqual([{ title: '로그인 › [S-02] 실패', ids: ['S-02'], file: 'e2e/a.spec.ts', message: 'expect(locator).toBeVisible() failed' }]);
   });
   it('모양이 틀린 JSON 은 거부', () => {
@@ -231,7 +236,7 @@ describe('buildSummary — 실행 요약', () => {
   it('깨끗한 통과 실행 — 필드 전부 · 판정 통과', () => {
     const s = build();
     expect(s).toMatchObject({
-      schema: 1, run: '2026-12-02T06-30-00-000Z', at: '2026-12-02T06:30:00.000Z', finishedAt: '2026-12-02T06:30:42.500Z', durationSec: 42.5,
+      schema: 2, run: '2026-12-02T06-30-00-000Z', at: '2026-12-02T06:30:00.000Z', finishedAt: '2026-12-02T06:30:42.500Z', durationSec: 42.5,
       commit: 'abc1234def5678', dirty: false, changedDuringRun: false, inputsHash: 'h-123',
       gate: 'G1', task: 'T-P0-05', phase: null, round: '처음', model: 'claude-opus-5-5 · high',
       runners: { vitest: { exitCode: 0, result: true, passed: 2, failed: 0, skipped: 0, notRun: 0 } },
@@ -249,7 +254,7 @@ describe('buildSummary — 실행 요약', () => {
   });
   it('결과 파일이 없으면 그 러너는 미실행(수 = null) · 판정 실패', () => {
     const s = build({ meta: meta({ runnerResults: { vitest: false }, runnersOk: false }), results: { vitest: null } });
-    expect(s.runners.vitest).toEqual({ exitCode: 0, result: false, passed: null, failed: null, skipped: null, notRun: null });
+    expect(s.runners.vitest).toEqual({ exitCode: 0, result: false, passed: null, failed: null, skipped: null, notRun: null, flaky: null });
     expect(s.problems).toContain('vitest 결과 없음 — 미실행');
     expect(s.verdict).toBe('실패');
   });
@@ -393,5 +398,227 @@ describe('stripAnalytics · externalRefs — 보고서를 열 때 외부 전송 
   });
   it('지운 뒤에는 외부 주소가 없다', () => {
     expect(externalRefs(stripAnalytics(page(gtag)))).toEqual([]);
+  });
+});
+
+// ── 수정 1 ──────────────────────────────────────────────────────────────────────────────
+
+describe('secretValuesFromEnv — Node --env-file 해석과 같게(보안 [01]: 인라인 주석 · 따옴표 · 공백)', () => {
+  // apps/api · packages/db 는 node --env-file-if-exists 로 .env 를 읽는다 — 그 해석(util.parseEnv)이 실제 비밀번호다
+  const env = [
+    'TEST_PASSWORD=S3cret!pw-unq # 시험 계정 비밀번호',
+    'SEED_PASSWORD = "Chk-Pw#1234 xyz" # 따옴표 안의 # 은 값',
+    "API_TOKEN='tok en-5678'   # 홑따옴표 · 공백",
+    'export JWT_SECRET=`bt-secret-9`',
+    'DB_PASSWORD="line1-abc\\nline2-long"',
+    'CRLF_KEY=crlf-value-1\r',
+    'HASH_KEY=abcd#efgh',
+    'API_PORT=3001 # 비밀 아님',
+  ].join('\n');
+  it('비밀 이름의 값은 Node parseEnv 가 읽은 값 그대로 들어 있다', () => {
+    const node = parseEnv(env);
+    const got = secretValuesFromEnv(env);
+    for (const k of ['TEST_PASSWORD', 'SEED_PASSWORD', 'API_TOKEN', 'JWT_SECRET', 'DB_PASSWORD', 'CRLF_KEY', 'HASH_KEY']) expect(got).toContain(node[k]);
+    expect(got).toEqual(expect.arrayContaining(['S3cret!pw-unq', 'Chk-Pw#1234 xyz', 'tok en-5678', 'bt-secret-9', 'crlf-value-1', 'abcd']));
+    expect(got).not.toContain('3001');
+  });
+  it('여러 줄 값은 줄마다도 가릴 값(실패 메시지는 첫 줄만 남기므로)', () => {
+    expect(secretValuesFromEnv(env)).toEqual(expect.arrayContaining(['line1-abc', 'line2-long']));
+  });
+  it('URL 안의 비밀번호(DATABASE_URL — 이름이 비밀이 아니어도)', () => {
+    const got = secretValuesFromEnv('DATABASE_URL=postgres://neodb:db%40pw-1234@localhost:5432/neodb');
+    expect(got).toEqual(expect.arrayContaining(['db%40pw-1234', 'db@pw-1234']));
+  });
+});
+
+describe('repoFile — 요약의 파일은 저장소 기준 상대 경로만(보안 [01])', () => {
+  it('저장소 안 — 구분자 · 대소문자 · file:// 무관하게 상대 경로', () => {
+    expect(repoFile('C:/repo/scripts/a.test.ts', 'C:\\repo')).toBe('scripts/a.test.ts');
+    expect(repoFile('c:\\REPO\\x\\b.ts', 'C:/repo')).toBe('x/b.ts');
+    expect(repoFile('file:///C:/repo/a.ts', 'C:/repo')).toBe('a.ts');
+  });
+  it('저장소 밖 절대 경로 — <저장소 밖>/이름만', () => {
+    expect(repoFile('C:/Users/kim/elsewhere/x.test.ts', 'C:/repo')).toBe('<저장소 밖>/x.test.ts');
+    expect(repoFile('C:/repo-other/a.ts', 'C:/repo')).toBe('<저장소 밖>/a.ts');
+    expect(repoFile('/home/kim/x.spec.ts', '/srv/repo')).toBe('<저장소 밖>/x.spec.ts');
+  });
+  it('상대 경로는 정리하되 저장소 위로 나가면 <저장소 밖>', () => {
+    expect(repoFile('e2e/a.spec.ts', ROOT)).toBe('e2e/a.spec.ts');
+    expect(repoFile('./e2e/../e2e/a.spec.ts', ROOT)).toBe('e2e/a.spec.ts');
+    expect(repoFile('../../Users/kim/a.ts', ROOT)).toBe('<저장소 밖>/a.ts');
+    expect(repoFile('', ROOT)).toBe('');
+  });
+});
+
+describe('scrubPaths — 메시지의 홈 · 절대 경로 가림(보안 [01])', () => {
+  const ctx = { root: 'C:/Users/kim/repo', homes: ['C:\\Users\\kim'] };
+  it('저장소 경로는 <저장소>, 홈은 <홈>(저장소가 홈 아래여도)', () => {
+    expect(scrubPaths('at C:\\Users\\kim\\repo\\scripts\\a.ts:3 · C:/Users/kim/other/b.json', ctx)).toBe('at <저장소>\\scripts\\a.ts:3 · <홈>/other/b.json');
+  });
+  it('%USERPROFILE% 값(공백 든 이름) — 글자 그대로 가림', () => {
+    expect(scrubPaths("ENOENT open 'C:\\Users\\Kim Lee\\AppData\\x.json'", { root: ROOT, homes: ['C:\\Users\\Kim Lee'] })).toBe("ENOENT open '<홈>\\AppData\\x.json'");
+  });
+  it('다른 사용자 홈(C:\\Users\\<이름> · /home/<이름> · /Users/<이름>)', () => {
+    expect(scrubPaths('at C:/Users/park/proj/a.ts:1', { root: ROOT, homes: [] })).toBe('at <홈>/proj/a.ts:1');
+    expect(scrubPaths('read /home/park/x.txt and /Users/lee/y', { root: ROOT, homes: [] })).toBe('read <홈>/x.txt and <홈>/y');
+  });
+  it('그 밖의 절대 경로(다른 드라이브 · UNC · /tmp 등)는 <절대 경로>', () => {
+    expect(scrubPaths('open D:\\project\\DBModeler\\node_modules\\x.js', { root: ROOT, homes: [] })).toBe('open <절대 경로>');
+    expect(scrubPaths('copy \\\\srv\\share\\a.txt', { root: ROOT, homes: [] })).toBe('copy <절대 경로>');
+    expect(scrubPaths("open '/tmp/neodb-x/a.json'", { root: ROOT, homes: [] })).toBe("open '<절대 경로>'");
+  });
+  it('주소 · API 경로 · 정규식 · 상대 경로는 그대로', () => {
+    const t = 'GET http://localhost:3001/api/models → 403 · POST /api/v1/models · to match /abc/ · 1/2 · scripts/test/a.ts';
+    expect(scrubPaths(t, { root: ROOT, homes: [] })).toBe(t);
+  });
+  it('빈 값 · / · 드라이브만 같은 홈 · 저장소 값으로 글 전체를 지우지 않는다', () => {
+    expect(scrubPaths('abc def', { root: '/', homes: ['', '/', 'C:\\'] })).toBe('abc def');
+  });
+});
+
+describe('buildSummary · renderSummaryMd — 요약 두 형식에 비밀 값 · 경로 누출 없음(보안 [01] 회귀)', () => {
+  const root = 'C:/Users/kim/repo';
+  const envText = 'TEST_PASSWORD="Chk-Pw#1234 xyz" # 시험 계정 공통 비밀번호\n';
+  const v = vitestJson([
+    { name: 'C:/Users/kim/elsewhere/out.test.ts', status: 'failed', tests: [assertion('로그인', 'failed', ['묶음'], ["Error: tadm 로그인 Chk-Pw#1234 xyz 실패 — open 'C:\\Users\\kim\\AppData\\Local\\Temp\\x.json'"])] },
+    { name: `${root}/scripts/in.test.ts`, status: 'failed', tests: [assertion('안', 'failed', ['묶음'], ['Error: at C:/Users/kim/repo/scripts/in.test.ts:4 · /home/kim/y'])] },
+  ]);
+  const s = buildSummary({ runId: 'r1', meta: meta({ runners: { vitest: 1 }, runnersOk: false }), results: { vitest: v }, args, secrets: secretValuesFromEnv(envText), root, homes: ['C:\\Users\\kim'] });
+  const outputs = { json: JSON.stringify(s, null, 1), md: renderSummaryMd(s) };
+  it.each(Object.keys(outputs))('%s — 비밀번호 · 사용자 이름 · 홈 · 절대 경로가 없다', (k) => {
+    const text = outputs[k as keyof typeof outputs];
+    expect(text).not.toMatch(/Chk-Pw|1234 xyz|kim|Users|AppData|\/home\/|[A-Za-z]:[\\/]/i);
+  });
+  it('남는 것 — 시험 계정 이름 · 저장소 상대 경로 · 가림 표시', () => {
+    expect(s.failures.map((f: { file: string }) => f.file)).toEqual(['<저장소 밖>/out.test.ts', 'scripts/in.test.ts']);
+    expect(s.failures[0].message).toBe("Error: tadm 로그인 *** 실패 — open '<홈>\\AppData\\Local\\Temp\\x.json'");
+    expect(s.failures[1].message).toBe('Error: at <저장소>/scripts/in.test.ts:4 · <홈>/y');
+  });
+});
+
+describe('Playwright 불안정(flaky) — 첫 실패를 지우지 않는다(리뷰 [03])', () => {
+  const pwFlaky = (extra: unknown[] = []) => ({
+    suites: [{ title: 'a.spec.ts', file: 'e2e/a.spec.ts', specs: [], suites: [{ title: '로그인', specs: [
+      { title: '[S-01] 통과', file: 'e2e/a.spec.ts', tests: [{ expectedStatus: 'passed', status: 'expected', results: [{ retry: 0, status: 'passed' }] }] },
+      { title: '[S-09][R-02] 불안정', file: 'e2e/a.spec.ts', tests: [{ expectedStatus: 'passed', status: 'flaky', results: [
+        { retry: 0, status: 'failed', error: { message: 'expect(locator).toBeVisible() failed\nCall log' } },
+        { retry: 1, status: 'timedOut', error: { message: 'Test timeout of 5000ms exceeded.' } },
+        { retry: 2, status: 'passed' },
+      ] }] },
+      ...extra,
+    ] }] }],
+  });
+  const build = (pw: unknown) => buildSummary({
+    runId: 'r1', meta: meta({ runners: { vitest: 0, playwright: 0 }, runnerResults: { vitest: true, playwright: true } }),
+    results: { vitest: { testResults: [] }, playwright: pw }, args, secrets: [], root: ROOT,
+  });
+  it('flaky 수와 실패했던 시도(제목 · [ID] · 시도 번호 · 상태 · 메시지)를 남긴다', () => {
+    const o = playwrightOutcome(pwFlaky());
+    expect(o).toMatchObject({ passed: 1, flaky: 1, failed: 0 });
+    expect(o.flakyAttempts).toEqual([
+      { title: '로그인 › [S-09][R-02] 불안정', ids: ['S-09', 'R-02'], file: 'e2e/a.spec.ts', attempt: 1, status: 'failed', message: 'expect(locator).toBeVisible() failed' },
+      { title: '로그인 › [S-09][R-02] 불안정', ids: ['S-09', 'R-02'], file: 'e2e/a.spec.ts', attempt: 2, status: 'timedOut', message: 'Test timeout of 5000ms exceeded.' },
+    ]);
+  });
+  it('재시도 성공만으로는 판정 ‘통과’가 아니다 — 불안정 — 확인 필요 · 실패 시도 기록', () => {
+    const s = build(pwFlaky());
+    expect(s.verdict).toBe('불안정 — 확인 필요');
+    expect(s.totals).toMatchObject({ passed: 1, failed: 0, flaky: 1 });
+    expect(s.runners.playwright).toMatchObject({ passed: 1, flaky: 1 });
+    expect(s.flakyAttempts[0]).toEqual({ runner: 'playwright', title: '로그인 › [S-09][R-02] 불안정', ids: ['S-09', 'R-02'], file: 'e2e/a.spec.ts', attempt: 1, status: 'failed', message: 'expect(locator).toBeVisible() failed' });
+    expect(s.problems.some((p: string) => /불안정 시험 1/.test(p))).toBe(true);
+  });
+  it('불안정과 실패가 함께면 판정 실패', () => {
+    const fail = { title: '[S-10] 실패', file: 'e2e/a.spec.ts', tests: [{ expectedStatus: 'passed', status: 'unexpected', results: [{ status: 'failed', error: { message: 'x' } }] }] };
+    expect(build(pwFlaky([fail])).verdict).toBe('실패');
+  });
+  it('불안정 시도 메시지도 비밀 값 · 경로를 가린다', () => {
+    const pw = pwFlaky();
+    (pw.suites[0].suites[0].specs[1].tests[0].results[0] as { error: { message: string } }).error.message = 'Bearer abc.def at C:/Users/kim/x.ts';
+    expect(build(pw).flakyAttempts[0].message).toBe('Bearer *** at <홈>/x.ts');
+  });
+  it('요약 .md — 불안정 절에 시도마다 한 줄 · 목록에 불안정 수', () => {
+    const s = build(pwFlaky());
+    const md = renderSummaryMd(s);
+    expect(md).toContain('판정: **불안정 — 확인 필요**');
+    expect(md).toContain('| playwright | 로그인 › [S-09][R-02] 불안정 | S-09 · R-02 | e2e/a.spec.ts | 1 | failed | expect(locator).toBeVisible() failed |');
+    expect(md).toContain('| playwright | 로그인 › [S-09][R-02] 불안정 | S-09 · R-02 | e2e/a.spec.ts | 2 | timedOut |');
+    const idx = renderIndex([{ ...s, file: 'f1' }]);
+    expect(idx).toContain('| 불안정 |');
+    expect(idx).toMatch(/\| 1 \| 0 \| 0 \| 0 \| 1 \| 불안정 — 확인 필요 \|/);
+  });
+  it('불안정이 없으면 .md 에 ‘불안정 시험: 없음’', () => {
+    const s = buildSummary({ runId: 'r1', meta: meta(), results: { vitest: { testResults: [] } }, args, secrets: [], root: ROOT });
+    expect(renderSummaryMd(s)).toContain('불안정 시험: 없음');
+    expect(s.flakyAttempts).toEqual([]);
+  });
+});
+
+describe('publishReport — 임시 경로에서 만들고 검증한 뒤 게시(리뷰 [04])', () => {
+  let hist = '';
+  afterEach(() => { if (hist) rmSync(hist, { recursive: true, force: true }); hist = ''; });
+  const GTAG = '<script async src="https://www.googletagmanager.com/gtag/js?id=G-X"></script>\n';
+  // Allure 3 generate 를 흉내 — 설정 파일의 historyPath 를 읽고 output 에 index.html 을 쓴다
+  type Gen = { config: string; output: string };
+  const allureLike = (o: { status?: number; html?: string | null; history?: 'append' | 'none' | 'rewrite' | 'garbage' | 'other' } = {}) => ({ config, output }: Gen) => {
+    const c = JSON.parse(readFileSync(config, 'utf8'));
+    if (o.html !== null) {
+      mkdirSync(output, { recursive: true });
+      writeFileSync(join(output, 'index.html'), o.html ?? `<html><head>${GTAG}</head><body>ok</body></html>`);
+    }
+    const prev = existsSync(c.historyPath) ? readFileSync(c.historyPath, 'utf8') : '';
+    const h = o.history ?? 'append';
+    if (h === 'append') writeFileSync(c.historyPath, `${prev}${JSON.stringify({ uuid: 'u', name: c.name })}\n`);
+    if (h === 'rewrite') writeFileSync(c.historyPath, `${JSON.stringify({ uuid: 'z', name: '바뀐 이전 행' })}\n${JSON.stringify({ uuid: 'u', name: c.name })}\n`);
+    if (h === 'garbage') writeFileSync(c.historyPath, `${prev}not json\n`);
+    if (h === 'other') writeFileSync(c.historyPath, `${prev}${JSON.stringify({ uuid: 'u', name: '다른 실행' })}\n`);
+    return o.status ?? 0;
+  };
+  const PREV = `${JSON.stringify({ uuid: 'p', name: '이전 실행' })}\n`;
+  const setup = () => {
+    hist = mkdtempSync(join(tmpdir(), 'neodb-hist-'));
+    writeFileSync(join(hist, 'history.jsonl'), PREV);
+    return { hist, runId: 'r1', name: 'NeoDB 시험 r1' };
+  };
+  const leftovers = (h: string) => readdirSync(h).filter((n) => n !== 'history.jsonl' && n !== 'reports');
+
+  it('성공 — 최종 폴더에 보고서(gtag 지움) · 이력 한 행 추가 · 임시 폴더 없음', () => {
+    const p = setup();
+    const r = publishReport({ ...p, generate: allureLike() });
+    expect(r).toMatchObject({ before: 1, after: 2 });
+    const html = readFileSync(join(hist, 'reports', 'r1', 'index.html'), 'utf8');
+    expect(html).not.toMatch(/googletagmanager/);
+    expect(readFileSync(join(hist, 'history.jsonl'), 'utf8').split('\n').filter(Boolean)).toHaveLength(2);
+    expect(leftovers(hist)).toEqual([]);
+  });
+  it('이력이 처음이어도(history.jsonl 없음) 한 행으로 시작', () => {
+    const p = setup();
+    rmSync(join(hist, 'history.jsonl'));
+    expect(publishReport({ ...p, generate: allureLike() })).toMatchObject({ before: 0, after: 1 });
+  });
+  it.each([
+    ['generate 종료 코드 ≠ 0', { status: 1 }, /종료 코드 1/],
+    ['보고서 없음', { html: null }, /보고서가 생기지 않았다/],
+    ['외부 주소가 남음', { html: '<html><script src="https://cdn.example.test/x.js"></script></html>' }, /외부 주소/],
+    ['이력 행을 못 더함(오류를 출력하고 0 으로 끝남)', { history: 'none' }, /이력/],
+    ['이전 이력 행이 바뀜', { history: 'rewrite' }, /이전 이력/],
+    ['새 이력 행이 JSON 이 아님', { history: 'garbage' }, /JSON/],
+    ['새 이력 행이 다른 실행의 것', { history: 'other' }, /이 실행/],
+  ] as const)('실패: %s → 최종 폴더 · 이력을 남기지 않고, 다시 실행하면 성공', (_n, opt, msg) => {
+    const p = setup();
+    expect(() => publishReport({ ...p, generate: allureLike(opt as Parameters<typeof allureLike>[0]) })).toThrow(msg);
+    expect(existsSync(join(hist, 'reports', 'r1'))).toBe(false);
+    expect(readFileSync(join(hist, 'history.jsonl'), 'utf8')).toBe(PREV);
+    expect(leftovers(hist)).toEqual([]);
+    expect(publishReport({ ...p, generate: allureLike() })).toMatchObject({ before: 1, after: 2 });
+    expect(existsSync(join(hist, 'reports', 'r1', 'index.html'))).toBe(true);
+  });
+  it('같은 실행의 보고서가 이미 게시됐으면 만들지 않고 실패(이력 겹침 방지)', () => {
+    const p = setup();
+    mkdirSync(join(hist, 'reports', 'r1'), { recursive: true });
+    let ran = false;
+    expect(() => publishReport({ ...p, generate: () => { ran = true; return 0; } })).toThrow(/이미/);
+    expect(ran).toBe(false);
+    expect(readFileSync(join(hist, 'history.jsonl'), 'utf8')).toBe(PREV);
   });
 });
