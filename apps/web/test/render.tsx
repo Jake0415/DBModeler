@@ -5,6 +5,7 @@ import { createApiClient } from '@neodb/api-client';
 import { MemoryRouter, useLocation } from 'react-router';
 import { AppProviders, AppRoutes } from '../src/App';
 
+/** 가짜 서버 응답 — 던지면 fetch가 거부된 것(네트워크 실패)으로 본다 */
 export type Responder = (url: string, init: RequestInit) => { status: number; body?: unknown };
 
 /** 지금 주소를 시험에서 읽을 수 있게 숨은 칸에 적는다 */
@@ -31,5 +32,5 @@ export function renderApp(path: string, responder: Responder, today = '2026-12-0
       </MemoryRouter>
     </AppProviders>,
   );
-  return { ...view, calls };
+  return { ...view, calls, queryClient };
 }
