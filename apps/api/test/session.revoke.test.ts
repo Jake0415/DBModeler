@@ -58,7 +58,7 @@ describe('SessionService.revokeAll — 보내는 문장', () => {
   });
 
   it('[ARCH-13.6] 없는 사용자를 회수하면 null — 알림도 세션 삭제도 보내지 않는다', async () => {
-    const { rec, svc, at } = setup(() => []);
+    const { svc, at } = setup(() => []);
     expect(await svc.revokeAll('ghost')).toBeNull();
     expect(at(/pg_notify/i)).toBe(-1);
     expect(at(/^delete from "iam"\."sessions"/i)).toBe(-1);

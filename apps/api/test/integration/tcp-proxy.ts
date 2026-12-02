@@ -12,25 +12,27 @@ export class PgProxy {
   private constructor(private readonly server: net.Server, readonly port: number) {}
 
   static async start(targetHost: string, targetPort: number): Promise<PgProxy> {
-    const marker = Buffer.from(SESS_REV_APP_NAME);
-    let self!: PgProxy;
-    const server = net.createServer((client) => {
-      client.on('error', () => {});
-      client.once('data', (first) => {
-        const listener = first.includes(marker);
-        if (listener && self.blocked) { client.destroy(); return; }
-        const upstream = net.connect(targetPort, targetHost);
-        const pair = { client, upstream, listener };
-        self.pairs.add(pair);
-        const drop = () => { client.destroy(); upstream.destroy(); self.pairs.delete(pair); };
-        upstream.on('error', drop); upstream.on('close', drop); client.on('close', drop);
-        upstream.write(first);
-        client.pipe(upstream); upstream.pipe(client);
-      });
-    });
+    const server = net.createServer();
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-    self = new PgProxy(server, (server.address() as net.AddressInfo).port);
+    const self = new PgProxy(server, (server.address() as net.AddressInfo).port);
+    server.on('connection', (client) => self.accept(client, targetHost, targetPort));
     return self;
+  }
+
+  private accept(client: net.Socket, targetHost: string, targetPort: number) {
+    const marker = Buffer.from(SESS_REV_APP_NAME);
+    client.on('error', () => {});
+    client.once('data', (first) => {
+      const listener = first.includes(marker);
+      if (listener && this.blocked) { client.destroy(); return; }
+      const upstream = net.connect(targetPort, targetHost);
+      const pair = { client, upstream, listener };
+      this.pairs.add(pair);
+      const drop = () => { client.destroy(); upstream.destroy(); this.pairs.delete(pair); };
+      upstream.on('error', drop); upstream.on('close', drop); client.on('close', drop);
+      upstream.write(first);
+      client.pipe(upstream); upstream.pipe(client);
+    });
   }
 
   /** 접속 문자열의 호스트 · 포트를 이 중계로 바꾼다 */
