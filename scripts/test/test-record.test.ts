@@ -41,8 +41,8 @@ const meta = (over: Record<string, unknown> = {}) => ({
   dirty: false,
   inputsHash: 'h-123',
   changedDuringRun: false,
-  runners: { vitest: 0 },
-  runnerResults: { vitest: true },
+  runners: { vitest: 0, integration: 0 },
+  runnerResults: { vitest: true, integration: true },
   runnersOk: true,
   ...over,
 });
@@ -234,7 +234,7 @@ describe('pickLatestRun — 가장 최근 실행 폴더', () => {
 
 describe('buildSummary — 실행 요약', () => {
   const okVitest = vitestJson([{ name: `${ROOT}/a.test.ts`, tests: [assertion('가', 'passed'), assertion('나', 'passed')] }]);
-  const build = (over: Record<string, unknown> = {}) => buildSummary({ runId: '2026-12-02T06-30-00-000Z', meta: meta(), results: { vitest: okVitest }, args, secrets: [], root: ROOT, ...over });
+  const build = (over: Record<string, unknown> = {}) => buildSummary({ runId: '2026-12-02T06-30-00-000Z', meta: meta(), results: { vitest: okVitest, integration: okVitest }, args, secrets: [], root: ROOT, ...over });
 
   it('깨끗한 통과 실행 — 필드 전부 · 판정 통과', () => {
     const s = build();
@@ -243,7 +243,7 @@ describe('buildSummary — 실행 요약', () => {
       commit: 'abc1234def5678', dirty: false, changedDuringRun: false, inputsHash: 'h-123',
       gate: 'G1', task: 'T-P0-05', phase: null, round: '처음', model: 'claude-opus-5-5 · high',
       runners: { vitest: { exitCode: 0, result: true, passed: 2, failed: 0, skipped: 0, notRun: 0 } },
-      totals: { passed: 2, failed: 0, skipped: 0, notRun: 0 }, failures: [], problems: [], verdict: '통과',
+      totals: { passed: 4, failed: 0, skipped: 0, notRun: 0 }, failures: [], problems: [], verdict: '통과',
     });
   });
   it('러너 종료 코드 ≠ 0 · 실패 시험이 있으면 기록은 하되 판정 실패 · 실패 제목과 ID', () => {
@@ -326,7 +326,7 @@ describe('renderSummaryMd — 같은 이름 .md', () => {
     expect(md).toContain('- 러너 실패 — vitest 종료 코드 1');
   });
   it('통과면 실패 표 대신 ‘없음’', () => {
-    const s = buildSummary({ runId: 'r1', meta: meta(), results: { vitest: { testResults: [] } }, args, secrets: [], root: ROOT });
+    const s = buildSummary({ runId: 'r1', meta: meta(), results: { vitest: { testResults: [] }, integration: { testResults: [] } }, args, secrets: [], root: ROOT });
     const md = renderSummaryMd(s);
     expect(md).toContain('판정: **통과**');
     expect(md).toContain('실패 시험: 없음');
@@ -365,7 +365,7 @@ describe('writeNewFile 로 만든 요약은 JSON 으로 다시 읽힌다', () =>
   it('왕복', () => {
     const dir = mkdtempSync(join(tmpdir(), 'neodb-rec-'));
     try {
-      const s = buildSummary({ runId: 'r1', meta: meta(), results: { vitest: { testResults: [] } }, args, secrets: [], root: ROOT });
+      const s = buildSummary({ runId: 'r1', meta: meta(), results: { vitest: { testResults: [] }, integration: { testResults: [] } }, args, secrets: [], root: ROOT });
       const p = join(dir, 's.json');
       writeNewFile(p, JSON.stringify(s));
       writeFileSync(join(dir, 'other.txt'), 'x');
@@ -512,8 +512,8 @@ describe('Playwright 불안정(flaky) — 첫 실패를 지우지 않는다(리�
     ] }] }],
   });
   const build = (pw: unknown) => buildSummary({
-    runId: 'r1', meta: meta({ runners: { vitest: 0, playwright: 0 }, runnerResults: { vitest: true, playwright: true } }),
-    results: { vitest: { testResults: [] }, playwright: pw }, args, secrets: [], root: ROOT,
+    runId: 'r1', meta: meta({ runners: { vitest: 0, integration: 0, playwright: 0 }, runnerResults: { vitest: true, integration: true, playwright: true } }),
+    results: { vitest: { testResults: [] }, integration: { testResults: [] }, playwright: pw }, args, secrets: [], root: ROOT,
   });
   it('flaky 수와 실패했던 시도(제목 · [ID] · 시도 번호 · 상태 · 메시지)를 남긴다', () => {
     const o = playwrightOutcome(pwFlaky());
