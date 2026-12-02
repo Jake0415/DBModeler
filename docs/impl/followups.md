@@ -62,7 +62,7 @@
 | F-056 | 백엔드 구성 검토 | 2026-12-02 검토 중간 | 중간 | apps/api app.module · auth.controller | 설계 01 §3 모듈 틀(iam · audit NestJS 모듈 · 폴더 규칙)을 T-P1-05 · 06 착수 전에 정함(두 작업이 같은 파일 충돌) | T-P1-02(API 계약 규칙)에 포함 | 열림 |
 | F-057 | 백엔드 구성 검토 | 2026-12-02 검토 중간 | 중간 | apps/api/test(비어 있음) | 로그인 · 가드 · 403 자동 시험 0건 — T-P1-01 test:integration 때 함께 | T-P1-01 지시서에 포함 | 열림 |
 | F-058 | 백엔드 구성 검토 | 2026-12-02 검토 낮음 | 낮음 | guards.ts Origin · 시간대 · drizzle schemaFilter · .env.example · 문서 충돌(03 §6.1 · §6.2 ↔ 01 §13.1 · 03 §17.5) | Origin 이상값 500 → 403, 기관 시간대 설정 하나, 새 스키마는 schemaFilter에, 앱별 env 키, T-P1-14 지시서에 01 §13.1 기준 명시 | 해당 작업 · I-10 보안 점검표 | 열림 |
-| F-059 | T-P0-06(환경) | 2026-12-02 구현 보고 | 중간 | apps/api/node_modules 미호이스팅 — Nest 12가 tslib 2.9.1 · find-my-way 9.10.2 · light-my-request 6.8.1 · file-type 22.3.0을 고정, 루트는 tslib 2.8.1(rxjs) · find-my-way 9.10.0 · light-my-request 6.6.0(fastify) | T-P0-05 병합 뒤 계약 작업: main에서 `npm dedupe` 또는 루트 버전을 Nest 고정 버전으로 맞춰 lock 재생성 → apps/api/node_modules 없애기. worktree-env.ps1 접합은 안전망으로 유지 | 열림 |
+| F-059 | T-P0-06(환경) | 2026-12-02 구현 보고 | 중간 | apps/api/node_modules 미호이스팅 — Nest 12가 tslib 2.9.1 · find-my-way 9.10.2 · light-my-request 6.8.1 · file-type 22.3.0을 고정, 루트는 tslib 2.8.1(rxjs) · find-my-way 9.10.0 · light-my-request 6.6.0(fastify) | T-P0-05 병합 뒤 계약 작업: main에서 `npm dedupe` 또는 루트 버전을 Nest 고정 버전으로 맞춰 lock 재생성 → apps/api/node_modules 없애기. worktree-env.ps1 접합은 안전망으로 유지 | 배정(T-P1-F059) |
 | F-060 | T-P0-02 보고 | 2026-12-02 | 낮음 | trace-check.mjs ‘추적표가 오래됨’ 문구가 ‘입력(출처 · assign · behaviors)’ — 목업이 빠짐 | T-P0-03 지시서에 넣음 | 열림 |
 | F-061 | T-P0-02 수정 1 보고 | 2026-12-02 | 낮음 | trace-test.mjs가 .trace/runs/<시각>/ 폴더를 만든 뒤 inputsHash()를 부름 — 지문 계산 실패 시 meta 없는 빈 실행 폴더가 남음(trace-check는 실패 쪽이라 안전) | 지문 계산을 폴더 생성 앞으로 — T-P0-05 병합 뒤 trace-test.mjs를 고치는 다음 작업에서 | 열림 |
 | F-062 | T-P0-06 리뷰 R03 | 2026-12-02 리뷰(Codex) | 중간 | worktree-env.ps1 — 속성 조회 실패를 경로 없음으로 처리, 개별 접합 해제 예외 때 뒤쪽 접합 미시도 → 접합이 남은 채 후크가 지나갈 수 있음 | 경로 없음과 조회 실패 구분 · 모든 후보 해제 시도 뒤 하나라도 실패면 후크 실패 | 처리됨(T-P0-06 수정 1 — 재리뷰 해결 확인) |
@@ -93,5 +93,6 @@
 | F-087 | T-P1-01 재리뷰 1 TP101-01 남은 부분 | 2026-12-02 리뷰(Codex) | 중간(조정자가 높음 → 중간) | vitest.integration.config.ts:11 — `npm run test:integration -- --reporter=default`처럼 리포터를 바꾸면 판정 리포터가 빠져 건너뜀이 exit 0 가능. 관문 · ci는 인자 없이 고정 실행이라 절차 밖 경로 | 판정을 출력 리포터와 분리(스크립트 뒤 판정 · 판정 리포터 없으면 실패) | 열림 |
 | F-088 | T-P1-03 재리뷰 1 TP103-06 | 2026-12-02 리뷰(Codex) | 중간 | packages/domain/src/messages.ts:127 — auditFailed 자리표시가 action → verb(동사 줄기)로 바뀜, { action }으로 부르면 MessageParamError | BE가 감사 실패 응답을 만들 때(T-P1-05 · 06) 인자 계약 명시 · apiError 수준 시험 | 열림 |
 | F-089 | T-P1-03 재리뷰 1 TP103-07 | 2026-12-02 리뷰(Codex) | 중간 | messages.ts:183 — 원인 자리에 실패 결과를 반복(‘저장하지 않았습니다. 저장하지 않았습니다. …’)해도 형식 검사 통과 | 반복 거부 회귀 시험 | 열림 |
+| F-090 | T-P1-01 병합 검사 | 2026-12-02 조정자 | 중간 | `npm run lint`(`eslint .`)가 main 체크아웃의 git 제외 로컬 폴더 `NeoDB-mockups-20261120/`(목업 사본 app.js 1227줄 `/* global */`)까지 훑어 main에서 `npm run ci` exit 1 — worktree에는 그 폴더가 없어 리뷰 · 수정에서 안 보임 | lint 대상을 지시 경로로만 고정 — T-P1-F059에 포함. 그 전까지 병합 검사는 사본 폴더를 빼고 실행 | 배정(T-P1-F059) |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
