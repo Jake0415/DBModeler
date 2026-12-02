@@ -2,8 +2,10 @@
 //
 // 실행 요약 파일(docs/impl/test-runs/<YYYYMMDD-HHmm>_<작업 ID 또는 단계-관문>_<회차>.json · .md)은 실행마다 새 파일이다.
 // 요약에는 비밀번호 · 토큰 · 쿠키 · 개인정보를 넣지 않는다(redact) — 시험 계정 이름(tadm 등)은 남긴다. 첨부 · 스택은 넣지 않는다.
-import { mkdirSync, writeFileSync } from 'node:fs';
-import { dirname } from 'node:path';
+// 파일은 저장소 기준 상대 경로만(repoFile), 메시지의 홈 · 절대 경로는 가린다(scrubPaths) — 요약은 커밋된다.
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { parseEnv } from 'node:util';
 import { metaRunnerProblems } from './trace-runner.mjs';
 
 export const GATES = ['G1', 'G5', 'G6'];
@@ -63,16 +65,37 @@ export function writeNewFile(path, content) {
 /** 시험 제목의 [ID] 추적 태그(순서대로 · 중복 없이). */
 export const traceIds = (title) => [...new Set([...String(title).matchAll(TAG)].map((m) => m[1]))];
 
-/** .env 글에서 가릴 값 — 이름에 PASSWORD · SECRET · TOKEN · KEY 가 든 변수의 값(4자 이상). */
+const SECRET_NAME = /PASS|PWD|SECRET|TOKEN|KEY|CREDENTIAL|PRIVATE/i;
+const URL_PASSWORD = /[a-z][a-z0-9+.-]*:\/\/[^\s/@:]*:([^\s/@]+)@/gi;
+
+/**
+ * .env 글에서 가릴 값(4자 이상) — 비밀 이름(PASSWORD · SECRET · TOKEN · KEY 등) 변수의 값 + 모든 값 안 URL 의 비밀번호.
+ * 값은 Node 가 읽는 그대로(util.parseEnv = node --env-file — apps/api · packages/db 가 .env 를 이렇게 읽는다: 인라인 주석 · 따옴표 · 공백 · CRLF · 여러 줄).
+ * 다른 도구가 줄을 글자 그대로 읽는 경우까지 줄의 원래 값(따옴표만 벗김)도 더한다 — 더 가리는 것은 안전하다.
+ * 여러 줄 값은 줄마다도 더한다(실패 메시지는 첫 줄만 남기므로).
+ */
 export function secretValuesFromEnv(text) {
-  const out = [];
-  for (const line of String(text).split(/\r?\n/)) {
-    const m = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/.exec(line);
-    if (!m || !/PASSWORD|SECRET|TOKEN|KEY/i.test(m[1])) continue;
-    const val = m[2].trim().replace(/^(['"])(.*)\1$/, '$2');
-    if (val.length >= 4) out.push(val);
+  const src = String(text);
+  const out = new Set();
+  const add = (v) => {
+    const val = String(v ?? '');
+    if (val.length >= 4) out.add(val);
+    if (val.includes('\n')) for (const l of val.split(/\r?\n/)) if (l.trim().length >= 4) out.add(l.trim());
+  };
+  let parsed = {};
+  try { parsed = parseEnv(src); } catch { /* 해석 실패 — 아래 줄 단위 값만 */ }
+  for (const [k, v] of Object.entries(parsed)) {
+    if (SECRET_NAME.test(k)) add(v);
+    for (const m of String(v).matchAll(URL_PASSWORD)) {
+      add(m[1]);
+      try { add(decodeURIComponent(m[1])); } catch { /* 잘못된 % 인코딩 — 원래 값만 */ }
+    }
   }
-  return out;
+  for (const line of src.split(/\r?\n/)) {
+    const m = /^\s*(?:export\s+)?([\w.-]+)\s*=\s*(.*)$/.exec(line);
+    if (m && SECRET_NAME.test(m[1])) add(m[2].trim().replace(/^(['"`])(.*)\1$/, '$2'));
+  }
+  return [...out];
 }
 
 /**
@@ -93,11 +116,58 @@ export function redact(text, secrets) {
 
 // eslint-disable-next-line no-control-regex
 const firstLine = (m) => String(m ?? '').replace(/\x1b\[[0-9;]*m/g, '').split(/\r?\n/).map((l) => l.trim()).find(Boolean) ?? '';
-const relPath = (name, root) => {
-  const n = String(name).replace(/\\/g, '/');
-  const r = String(root).replace(/\\/g, '/').replace(/\/$/, '');
-  return n.toLowerCase().startsWith(`${r.toLowerCase()}/`) ? n.slice(r.length + 1) : n;
+const norm = (p) => String(p ?? '').replace(/\\/g, '/');
+const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const OUTSIDE = '<저장소 밖>';
+
+/**
+ * 요약에 쓰는 시험 파일 경로 — 저장소 기준 상대 경로만. 저장소 밖(절대 경로 · 위로 나가는 상대 경로)이면 '<저장소 밖>/<이름>'.
+ * 구분자(\\ · /) · 드라이브 대소문자 · file:// 는 가리지 않는다.
+ */
+export function repoFile(name, root) {
+  let n = norm(name).trim().replace(/^file:\/\//i, '').replace(/^\/([A-Za-z]:\/)/, '$1');
+  if (!n) return '';
+  const base = n.split('/').filter(Boolean).at(-1) ?? '';
+  const outside = () => (base ? `${OUTSIDE}/${base}` : OUTSIDE);
+  const r = norm(root).replace(/\/+$/, '');
+  if (r && n.toLowerCase().startsWith(`${r.toLowerCase()}/`)) n = n.slice(r.length + 1);
+  else if (/^(?:[A-Za-z]:|\/)/.test(n)) return outside();
+  const parts = [];
+  for (const seg of n.split('/')) {
+    if (!seg || seg === '.') continue;
+    if (seg !== '..') parts.push(seg);
+    else if (!parts.length) return outside();
+    else parts.pop();
+  }
+  return parts.join('/');
+}
+
+/** 경로를 글자 그대로(구분자 \\ · / 무관 · 대소문자 무시) 찾는 식 — 마디가 둘 이상일 때만(빈 값 · '/' · 'C:\\' 로 글 전체를 지우지 않게). */
+const literalPath = (p) => {
+  const segs = norm(p).split('/').filter(Boolean);
+  if (segs.length < 2) return null;
+  return new RegExp(`${norm(p).startsWith('/') ? '[\\\\/]+' : ''}${segs.map(escapeRe).join('[\\\\/]+')}(?![\\w.-])`, 'gi');
 };
+const WIN_HOME = /\b[A-Za-z]:[\\/]+(?:Users|Documents and Settings)[\\/]+[^\\/\r\n'"`<>|]+/gi;
+const POSIX_HOME = /\/(?:home|Users)\/[^/\s'"`<>|)\],;]+/g;
+const UNC_PATH = /(?<![\w\\])\\\\[^\s\\'"`<>|]+\\[^\s'"`<>|*?]*/g;
+const WIN_ABS = /(?<![A-Za-z0-9])[A-Za-z]:[\\/][^\s'"`<>|*?]*/g;
+// POSIX 는 파일 시스템 뿌리로 시작하는 것만 — /api/v1/models 같은 주소 경로 · /정규식/ 은 남긴다
+const POSIX_ABS = /(?<![\w.~:/<>-])\/(?:tmp|var|private|opt|usr|root|mnt|media|srv|etc|Volumes|workspaces?|builds|runner|github)(?:\/[^\s'"`<>|)\],;]*)?/g;
+
+/**
+ * 메시지의 경로 가리기 — 저장소 경로 → '<저장소>', 홈(주어진 값 · C:\\Users\\<이름> · /home/<이름> · /Users/<이름>) → '<홈>',
+ * 그 밖의 절대 경로(다른 드라이브 · UNC · /tmp 등) → '<절대 경로>'. 저장소가 홈 아래일 수 있으므로 저장소를 먼저 바꾼다.
+ * @param {string} text
+ * @param {{ root?: string, homes?: string[] }} ctx
+ */
+export function scrubPaths(text, { root = '', homes = [] } = {}) {
+  let s = String(text);
+  const lit = (p, to) => { const re = literalPath(p); if (re) s = s.replace(re, to); };
+  lit(root, '<저장소>');
+  for (const h of [...homes].filter(Boolean).sort((a, b) => b.length - a.length)) lit(h, '<홈>');
+  return s.replace(WIN_HOME, '<홈>').replace(POSIX_HOME, '<홈>').replace(UNC_PATH, '<절대 경로>').replace(WIN_ABS, '<절대 경로>').replace(POSIX_ABS, '<절대 경로>');
+}
 
 /**
  * vitest --reporter=json 결과를 센다. 통과 · 실패 · 건너뜀(skip · pending · disabled) · 미실행(todo).
@@ -105,9 +175,9 @@ const relPath = (name, root) => {
  */
 export function vitestOutcome(json, root) {
   if (!Array.isArray(json?.testResults)) throw new Error('vitest 결과 JSON 모양이 아니다(testResults 없음)');
-  const o = { passed: 0, failed: 0, skipped: 0, notRun: 0, failures: [] };
+  const o = { passed: 0, failed: 0, skipped: 0, notRun: 0, flaky: 0, failures: [], flakyAttempts: [] };
   for (const f of json.testResults) {
-    const file = relPath(f.name, root);
+    const file = repoFile(f.name, root);
     const tests = Array.isArray(f.assertionResults) ? f.assertionResults : [];
     for (const t of tests) {
       if (t.status === 'passed') o.passed++;
@@ -126,25 +196,33 @@ export function vitestOutcome(json, root) {
 }
 
 /**
- * Playwright --reporter=json 결과를 센다(T-P1-11 이후). expected · flaky = 통과, unexpected = 실패(마지막 결과가 interrupted 면 미실행),
+ * Playwright --reporter=json 결과를 센다(T-P1-11 이후). expected = 통과, flaky(재시도 뒤 통과) = 불안정 — 통과로 세지 않고
+ * 실패했던 시도마다 제목 · [ID] · 시도 번호 · 상태 · 메시지를 남긴다(시험 계획 §2 G6 ⑤ · §5). unexpected = 실패(마지막 결과가 interrupted 면 미실행),
  * skipped · test.fail(expectedStatus = failed) = 건너뜀. 맨 위 suite(파일)의 제목은 제목 경로에서 뺀다.
  */
 export function playwrightOutcome(json) {
   if (!Array.isArray(json?.suites)) throw new Error('Playwright 결과 JSON 모양이 아니다(suites 없음)');
-  const o = { passed: 0, failed: 0, skipped: 0, notRun: 0, failures: [] };
+  const o = { passed: 0, failed: 0, skipped: 0, notRun: 0, flaky: 0, failures: [], flakyAttempts: [] };
+  const errorLine = (r) => firstLine(r?.error?.message ?? r?.errors?.[0]?.message);
   const walk = (suite, path, file) => {
     for (const spec of suite.specs ?? []) {
+      const title = [...path, spec.title].join(' › ');
+      const ids = traceIds(spec.title);
+      const specFile = spec.file ?? file ?? '';
       for (const t of spec.tests ?? []) {
         const results = t.results ?? [];
         if (t.expectedStatus === 'failed' || t.status === 'skipped') o.skipped++;
-        else if (t.status === 'expected' || t.status === 'flaky') o.passed++;
-        else if (results.at(-1)?.status === 'interrupted') o.notRun++;
+        else if (t.status === 'expected') o.passed++;
+        else if (t.status === 'flaky') {
+          o.flaky++;
+          results.forEach((r, i) => {
+            if (r.status === 'passed' || r.status === 'skipped') return;
+            o.flakyAttempts.push({ title, ids, file: specFile, attempt: (Number.isInteger(r.retry) ? r.retry : i) + 1, status: String(r.status ?? '(없음)'), message: errorLine(r) });
+          });
+        } else if (results.at(-1)?.status === 'interrupted') o.notRun++;
         else {
           o.failed++;
-          o.failures.push({
-            title: [...path, spec.title].join(' › '), ids: traceIds(spec.title), file: spec.file ?? file ?? '',
-            message: firstLine(results.filter((r) => r.error).at(-1)?.error?.message),
-          });
+          o.failures.push({ title, ids, file: specFile, message: errorLine(results.filter((r) => r.error || r.errors?.length).at(-1)) });
         }
       }
     }
@@ -158,22 +236,27 @@ export function playwrightOutcome(json) {
 export const pickLatestRun = (names) => names.filter((n) => RUN_DIR.test(n)).sort().at(-1) ?? null;
 
 const OUTCOME = { vitest: (j, root) => vitestOutcome(j, root), playwright: (j) => playwrightOutcome(j) };
-const KEYS = ['passed', 'failed', 'skipped', 'notRun'];
+const KEYS = ['passed', 'failed', 'skipped', 'notRun', 'flaky'];
+export const VERDICT = { pass: '통과', fail: '실패', flaky: '불안정 — 확인 필요' };
 
 /**
  * 실행 요약. results[러너] = 읽은 JSON | null(결과 파일 없음) | Error(읽기 실패).
  * 러너 실패 · 결과 없음이어도 기록은 한다(판정 = 실패). meta 가 없거나 끝나지 않은 실행은 거부.
- * @param {{ runId: string, meta: any, results: Record<string, any>, args: { task: string|null, phase: string|null, gate: string, round: string, model: string }, secrets: string[], root: string }} p
+ * 판정: 문제가 있으면 '실패', 문제 없이 불안정(flaky)만 있으면 '불안정 — 확인 필요', 둘 다 없을 때만 '통과'.
+ * 커밋되는 글(제목 · 메시지 · 문제)은 비밀 값을 가리고(redact) 홈 · 절대 경로를 가린다(scrubPaths) — 파일은 저장소 상대 경로만(repoFile).
+ * @param {{ runId: string, meta: any, results: Record<string, any>, args: { task: string|null, phase: string|null, gate: string, round: string, model: string }, secrets: string[], root: string, homes?: string[] }} p
  */
-export function buildSummary({ runId, meta, results, args, secrets, root }) {
+export function buildSummary({ runId, meta, results, args, secrets, root, homes = [] }) {
   if (!meta || typeof meta !== 'object') throw new Error('meta.json 이 없다 — npm run trace:test 를 먼저 실행한다');
   if (meta.state !== 'done') throw new Error(`실행이 끝나지 않았다(state = ${meta.state}) — 끝난 trace:test 실행만 기록한다`);
   const problems = metaRunnerProblems(meta);
   const names = [...new Set([...Object.keys(meta.runners ?? {}), ...Object.keys(results).filter((k) => results[k] !== undefined)])];
   const runners = {};
   const failures = [];
-  const totals = { passed: 0, failed: 0, skipped: 0, notRun: 0 };
-  const clean = (s) => redact(s, secrets);
+  const flakyAttempts = [];
+  const totals = { passed: 0, failed: 0, skipped: 0, notRun: 0, flaky: 0 };
+  const clean = (s) => scrubPaths(redact(s, secrets), { root, homes });
+  const safe = (f) => ({ title: clean(f.title), ids: f.ids, file: repoFile(f.file, root) });
   for (const name of names) {
     const val = results[name];
     const exitCode = meta.runners?.[name] ?? null;
@@ -187,16 +270,19 @@ export function buildSummary({ runId, meta, results, args, secrets, root }) {
     runners[name] = { exitCode, result, ...Object.fromEntries(KEYS.map((k) => [k, o ? o[k] : null])) };
     if (!o) continue;
     for (const k of KEYS) totals[k] += o[k];
-    for (const f of o.failures) failures.push({ runner: name, title: clean(f.title), ids: f.ids, file: f.file, message: clean(f.message).slice(0, MESSAGE_MAX) });
+    for (const f of o.failures) failures.push({ runner: name, ...safe(f), message: clean(f.message).slice(0, MESSAGE_MAX) });
+    for (const f of o.flakyAttempts ?? []) flakyAttempts.push({ runner: name, ...safe(f), attempt: f.attempt, status: f.status, message: clean(f.message).slice(0, MESSAGE_MAX) });
   }
   if (totals.failed) problems.push(`실패 시험 ${totals.failed}`);
   if (totals.skipped) problems.push(`건너뛴 시험 ${totals.skipped}`);
   if (totals.notRun) problems.push(`미실행 시험 ${totals.notRun}`);
   if (meta.dirty) problems.push('작업 트리에 커밋하지 않은 변경(dirty)');
   if (meta.changedDuringRun) problems.push('실행 중 입력 · 커밋 변경(changedDuringRun)');
+  const verdict = problems.length ? VERDICT.fail : totals.flaky ? VERDICT.flaky : VERDICT.pass;
+  if (totals.flaky) problems.push(`불안정 시험 ${totals.flaky} — 재시도 뒤 통과, 통과로 세지 않음(실패했던 시도 ${flakyAttempts.length} — ‘불안정 시험’ 절)`);
   const ms = Date.parse(meta.finishedAt) - Date.parse(meta.at);
   return {
-    schema: 1,
+    schema: 2,
     file: summaryBaseName({ date: new Date(meta.at), ...args }),
     run: runId,
     at: meta.at,
@@ -211,10 +297,11 @@ export function buildSummary({ runId, meta, results, args, secrets, root }) {
     phase: args.phase,
     round: args.round,
     model: args.model,
-    verdict: problems.length ? '실패' : '통과',
+    verdict,
     totals,
     runners,
     failures,
+    flakyAttempts,
     problems,
   };
 }
@@ -243,10 +330,10 @@ export function renderSummaryMd(s) {
     '',
     '## 러너별 결과',
     '',
-    '| 러너 | 종료 코드 | 결과 파일 | 통과 | 실패 | 건너뜀 | 미실행 |',
-    '|---|---|---|---|---|---|---|',
-    ...Object.entries(s.runners).map(([k, r]) => `| ${k} | ${r.exitCode ?? '없음'} | ${yesNo(r.result)} | ${num(r.passed)} | ${num(r.failed)} | ${num(r.skipped)} | ${num(r.notRun)} |`),
-    `| 합계 | | | ${s.totals.passed} | ${s.totals.failed} | ${s.totals.skipped} | ${s.totals.notRun} |`,
+    '| 러너 | 종료 코드 | 결과 파일 | 통과 | 실패 | 건너뜀 | 미실행 | 불안정 |',
+    '|---|---|---|---|---|---|---|---|',
+    ...Object.entries(s.runners).map(([k, r]) => `| ${k} | ${r.exitCode ?? '없음'} | ${yesNo(r.result)} | ${num(r.passed)} | ${num(r.failed)} | ${num(r.skipped)} | ${num(r.notRun)} | ${num(r.flaky)} |`),
+    `| 합계 | | | ${s.totals.passed} | ${s.totals.failed} | ${s.totals.skipped} | ${s.totals.notRun} | ${num(s.totals.flaky)} |`,
     '',
     '## 실패 시험',
     '',
@@ -255,6 +342,12 @@ export function renderSummaryMd(s) {
   else {
     L.push('| 러너 | 제목 | 추적 ID | 파일 | 메시지 |', '|---|---|---|---|---|');
     for (const f of s.failures) L.push(`| ${f.runner} | ${cell(f.title)} | ${cell(f.ids.join(' · ') || '—')} | ${cell(f.file)} | ${cell(f.message)} |`);
+  }
+  L.push('', '## 불안정 시험 (재시도 뒤 통과 — 통과로 세지 않음, 실패했던 시도)', '');
+  if (!s.flakyAttempts?.length) L.push('불안정 시험: 없음');
+  else {
+    L.push('| 러너 | 제목 | 추적 ID | 파일 | 시도 | 상태 | 메시지 |', '|---|---|---|---|---|---|---|');
+    for (const f of s.flakyAttempts) L.push(`| ${f.runner} | ${cell(f.title)} | ${cell(f.ids.join(' · ') || '—')} | ${cell(f.file)} | ${f.attempt} | ${cell(f.status)} | ${cell(f.message)} |`);
   }
   L.push('', '## 문제', '');
   if (!s.problems.length) L.push('문제: 없음');
@@ -274,10 +367,10 @@ export function renderIndex(list) {
   ];
   if (!rows.length) L.push('기록 없음');
   else {
-    L.push(`기록 ${rows.length}건 (최근 것이 위)`, '', '| 시각 | 작업 · 단계 | 관문 | 회차 | 모델 | 커밋 | 통과 | 실패 | 건너뜀 | 미실행 | 판정 | 요약 |', '|---|---|---|---|---|---|---|---|---|---|---|---|');
+    L.push(`기록 ${rows.length}건 (최근 것이 위)`, '', '| 시각 | 작업 · 단계 | 관문 | 회차 | 모델 | 커밋 | 통과 | 실패 | 건너뜀 | 미실행 | 불안정 | 판정 | 요약 |', '|---|---|---|---|---|---|---|---|---|---|---|---|---|');
     for (const s of rows) {
       const t = s.totals ?? {};
-      L.push(`| ${localTime(s.at)} | ${cell(s.task ?? s.phase)} | ${cell(s.gate)} | ${roundText(s.round)} | ${cell(s.model || '—')} | ${String(s.commit ?? '—').slice(0, 7)} | ${num(t.passed)} | ${num(t.failed)} | ${num(t.skipped)} | ${num(t.notRun)} | ${cell(s.verdict)} | [md](${s.file}.md) · [json](${s.file}.json) |`);
+      L.push(`| ${localTime(s.at)} | ${cell(s.task ?? s.phase)} | ${cell(s.gate)} | ${roundText(s.round)} | ${cell(s.model || '—')} | ${String(s.commit ?? '—').slice(0, 7)} | ${num(t.passed)} | ${num(t.failed)} | ${num(t.skipped)} | ${num(t.notRun)} | ${num(t.flaky)} | ${cell(s.verdict)} | [md](${s.file}.md) · [json](${s.file}.json) |`);
     }
   }
   return `${L.join('\n')}\n`;
@@ -301,3 +394,60 @@ export const stripAnalytics = (html) => String(html)
 
 /** 태그 속성(src · href)에 든 http(s) 주소 — 보고서를 열 때 자동으로 불러올 수 있는 외부 자원. 글(JSON · 스크립트 본문) 안의 주소는 세지 않는다. */
 export const externalRefs = (html) => [...String(html).matchAll(/<[a-z][^>]*?\s(?:src|href)\s*=\s*["'](https?:\/\/[^"']+)["']/gi)].map((m) => m[1]);
+
+/**
+ * 새 이력 행 확인 — 이전 행은 그대로이고 정확히 한 행이 늘었으며, 그 행이 JSON 이고 이 실행의 이름이어야 한다. 문제가 없으면 null.
+ * @param {string} before
+ * @param {string} after
+ * @param {string} name
+ */
+export function historyAppendProblem(before, after, name) {
+  const b = String(before ?? '').split(/\r?\n/).filter(Boolean);
+  const a = String(after ?? '').split(/\r?\n/).filter(Boolean);
+  if (b.some((l, i) => a[i] !== l)) return '이전 이력 행이 바뀌었다';
+  if (a.length !== b.length + 1) return `이력 행이 ${a.length - b.length}개 늘었다(이 실행의 한 행이어야 한다 — Allure 가 이력 추가에 실패했을 수 있다)`;
+  let e;
+  try { e = JSON.parse(a.at(-1)); } catch { return '새 이력 행이 JSON 이 아니다'; }
+  if (e?.name !== name) return `새 이력 행이 이 실행의 것이 아니다(name = ${e?.name ?? '없음'})`;
+  return null;
+}
+
+/**
+ * test:report 게시 — 보고서와 이력을 임시 폴더(.test-history/.tmp-<실행>-*)에서 만든 뒤 검증하고 최종 위치로 옮긴다.
+ * 검증: generate 종료 코드 0 · index.html 있음 · gtag 지운 뒤 외부 주소 0 · 이 실행의 이력 한 행 추가(historyAppendProblem).
+ * 하나라도 실패하면 reports/<실행> · history.jsonl 을 건드리지 않고(이력 옮기기가 실패하면 옮긴 보고서를 되돌림) 임시 폴더를 지운다 — 같은 실행을 다시 처리할 수 있다.
+ * @param {{ hist: string, runId: string, name: string, generate: (p: { config: string, output: string }) => number | null }} p
+ *   generate = Allure 3 generate 실행(설정 파일 · 출력 폴더를 받아 종료 코드를 돌려준다)
+ */
+export function publishReport({ hist, runId, name, generate }) {
+  const out = join(hist, 'reports', runId);
+  if (existsSync(out)) throw new Error(`이미 보고서가 있다(같은 실행을 두 번 이력에 넣지 않는다): .test-history/reports/${runId}`);
+  const historyPath = join(hist, 'history.jsonl');
+  const before = existsSync(historyPath) ? readFileSync(historyPath, 'utf8') : '';
+  mkdirSync(join(hist, 'reports'), { recursive: true });
+  const tmp = mkdtempSync(join(hist, `.tmp-${runId}-`));
+  try {
+    const tmpHistory = join(tmp, 'history.jsonl');
+    if (before) writeFileSync(tmpHistory, before);
+    const config = join(tmp, 'allurerc.json');
+    writeFileSync(config, `${JSON.stringify(allureConfig({ historyPath: tmpHistory, name }), null, 1)}\n`);
+    const output = join(tmp, 'report');
+    const status = generate({ config, output });
+    if (status !== 0) throw new Error(`allure generate 종료 코드 ${status}`);
+    const index = join(output, 'index.html');
+    if (!existsSync(index)) throw new Error('보고서가 생기지 않았다(index.html 없음)');
+    const html = stripAnalytics(readFileSync(index, 'utf8'));
+    writeFileSync(index, html);
+    const ext = externalRefs(html);
+    if (ext.length) throw new Error(`보고서에 외부 주소가 남았다(열 때 외부 전송): ${ext.join(' · ')}`);
+    const after = existsSync(tmpHistory) ? readFileSync(tmpHistory, 'utf8') : '';
+    const problem = historyAppendProblem(before, after, name);
+    if (problem) throw new Error(`이력 확인 실패 — ${problem}`);
+    renameSync(output, out);
+    try { renameSync(tmpHistory, historyPath); } catch (e) { rmSync(out, { recursive: true, force: true }); throw e; }
+    const count = (t) => t.split(/\r?\n/).filter(Boolean).length;
+    return { out, index: join(out, 'index.html'), size: statSync(join(out, 'index.html')).size, before: count(before), after: count(after) };
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+}

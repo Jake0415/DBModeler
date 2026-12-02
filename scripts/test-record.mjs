@@ -6,6 +6,7 @@
 // 새 파일로 만든다(같은 이름이 있으면 실패). --index 는 그 폴더의 요약 JSON 에서 README.md 목록을 다시 만든다.
 // 러너가 실패했거나 결과 파일이 없어도 기록은 한다(판정 = 실패). 판정은 trace:check 가 한다 — 요약은 이력 · 증거용.
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildSummary, parseRecordArgs, pickLatestRun, renderIndex, renderSummaryMd, secretValuesFromEnv, writeNewFile } from './test-record-lib.mjs';
@@ -41,9 +42,11 @@ const results = Object.fromEntries(names.map((k) => {
 }));
 const envPath = join(root, '.env');
 const secrets = secretValuesFromEnv(existsSync(envPath) ? readFileSync(envPath, 'utf8') : '');
+// 메시지에서 가릴 홈 경로 — %USERPROFILE% · HOME(Git Bash 의 /c/Users/<이름> 포함) · os.homedir()
+const homes = [homedir(), process.env.USERPROFILE, process.env.HOME].filter(Boolean);
 
 let summary;
-try { summary = buildSummary({ runId, meta, results, args, secrets, root }); } catch (e) { fail(e.message); }
+try { summary = buildSummary({ runId, meta, results, args, secrets, root, homes }); } catch (e) { fail(e.message); }
 const base = join(OUT, summary.file);
 for (const ext of ['.json', '.md']) if (existsSync(base + ext)) fail(`이미 있다 — 덮어쓰지 않는다: docs/impl/test-runs/${summary.file}${ext}`);
 try {
@@ -52,5 +55,5 @@ try {
 } catch (e) { fail(e.message); }
 const t = summary.totals;
 console.log(`요약 만듦: docs/impl/test-runs/${summary.file}.json · .md`);
-console.log(`실행 ${runId} · 커밋 ${String(summary.commit).slice(0, 7)} · 통과 ${t.passed} · 실패 ${t.failed} · 건너뜀 ${t.skipped} · 미실행 ${t.notRun} · 판정 ${summary.verdict}`);
+console.log(`실행 ${runId} · 커밋 ${String(summary.commit).slice(0, 7)} · 통과 ${t.passed} · 실패 ${t.failed} · 건너뜀 ${t.skipped} · 미실행 ${t.notRun} · 불안정 ${t.flaky} · 판정 ${summary.verdict}`);
 for (const p of summary.problems) console.log(`  문제: ${p}`);

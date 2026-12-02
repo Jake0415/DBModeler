@@ -5,11 +5,13 @@
 // 네트워크 호출 없음: 보고서를 여는 서버를 띄우지 않고(generate 만, --open 없음) 업데이트 확인을 끈다. 보고서는 한 파일(singleFile) — 파일로 연다.
 // Allure awesome 이 고정으로 넣는 Google 분석(gtag)은 생성 뒤 지우고, 태그 속성에 외부 주소가 남으면 실패한다(열 때 외부 전송 없음).
 // 같은 실행으로 두 번 만들지 않는다(이력이 겹치지 않게) — 보고서 폴더가 이미 있으면 실패.
+// 게시(publishReport): 임시 폴더에서 생성 · 외부 주소 검증 · 이 실행의 이력 한 행 추가를 확인한 뒤 최종 위치로 옮긴다.
+// 하나라도 실패하면 reports/<시각> · history.jsonl 을 남기지 않는다 — 고친 뒤 같은 실행을 다시 처리할 수 있다.
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { allureConfig, externalRefs, pickLatestRun, stripAnalytics } from './test-record-lib.mjs';
+import { pickLatestRun, publishReport } from './test-record-lib.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const fail = (msg) => { console.error(`test:report 실패 — ${msg}`); process.exit(1); };
@@ -22,26 +24,14 @@ let commit = '';
 try { commit = String(JSON.parse(readFileSync(join(runsDir, runId, 'meta.json'), 'utf8')).commit ?? '').slice(0, 7); } catch { /* meta 없음 — 이름에서 뺀다 */ }
 
 const hist = join(root, '.test-history');
-const out = join(hist, 'reports', runId);
-if (existsSync(out)) fail(`이미 보고서가 있다(같은 실행을 두 번 이력에 넣지 않는다): .test-history/reports/${runId}`);
-mkdirSync(join(hist, 'reports'), { recursive: true });
-const historyPath = join(hist, 'history.jsonl');
-const lines = () => (existsSync(historyPath) ? readFileSync(historyPath, 'utf8').split('\n').filter(Boolean).length : 0);
-const before = lines();
 const name = `NeoDB 시험 ${runId}${commit ? ` · ${commit}` : ''}`;
-const cfg = join(hist, 'allurerc.json');
-writeFileSync(cfg, `${JSON.stringify(allureConfig({ historyPath, name }), null, 1)}\n`);
-
 const cli = join(root, 'node_modules', 'allure', 'cli.js');
 if (!existsSync(cli)) fail('Allure 3 CLI(node_modules/allure)가 없다 — npm install');
 const env = { ...process.env, NO_UPDATE_NOTIFIER: '1' };
-const r = spawnSync(process.execPath, [cli, 'generate', results, '--config', cfg, '--output', out, '--no-update-notifier'], { cwd: root, stdio: 'inherit', env });
-if (r.status !== 0) fail(`allure generate 종료 코드 ${r.status}`);
-const index = join(out, 'index.html');
-if (!existsSync(index)) fail(`보고서가 생기지 않았다: ${index}`);
-const html = stripAnalytics(readFileSync(index, 'utf8'));
-writeFileSync(index, html);
-const ext = externalRefs(html);
-if (ext.length) fail(`보고서에 외부 주소가 남았다(열 때 외부 전송): ${ext.join(' · ')}`);
-console.log(`보고서: .test-history/reports/${runId}/index.html (${statSync(index).size} 바이트) · 외부 주소 0 — 파일로 연다(서버 없음)`);
-console.log(`이력: .test-history/history.jsonl ${before} → ${lines()}줄`);
+const generate = ({ config, output }) =>
+  spawnSync(process.execPath, [cli, 'generate', results, '--config', config, '--output', output, '--no-update-notifier'], { cwd: root, stdio: 'inherit', env }).status;
+
+let r;
+try { r = publishReport({ hist, runId, name, generate }); } catch (e) { fail(`${e.message} — 보고서 · 이력을 남기지 않았다(고친 뒤 다시 실행)`); }
+console.log(`보고서: .test-history/reports/${runId}/index.html (${r.size} 바이트) · 외부 주소 0 — 파일로 연다(서버 없음)`);
+console.log(`이력: .test-history/history.jsonl ${r.before} → ${r.after}줄`);

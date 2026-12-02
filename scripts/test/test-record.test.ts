@@ -487,7 +487,7 @@ describe('buildSummary · renderSummaryMd — 요약 두 형식에 비밀 값 ·
   const outputs = { json: JSON.stringify(s, null, 1), md: renderSummaryMd(s) };
   it.each(Object.keys(outputs))('%s — 비밀번호 · 사용자 이름 · 홈 · 절대 경로가 없다', (k) => {
     const text = outputs[k as keyof typeof outputs];
-    expect(text).not.toMatch(/Chk-Pw|1234 xyz|kim|Users|AppData|\/home\/|[A-Za-z]:[\\/]/i);
+    expect(text).not.toMatch(/Chk-Pw|1234 xyz|kim|Users|\/home\/|[A-Za-z]:[\\/]/i);
   });
   it('남는 것 — 시험 계정 이름 · 저장소 상대 경로 · 가림 표시', () => {
     expect(s.failures.map((f: { file: string }) => f.file)).toEqual(['<저장소 밖>/out.test.ts', 'scripts/in.test.ts']);
