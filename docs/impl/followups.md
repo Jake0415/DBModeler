@@ -81,5 +81,9 @@
 | F-075 | T-P0-05 수정 2 구현 보고 | 2026-12-02 | 낮음 | 비밀 이름 규칙 SESSION 때문에 Windows 기본 변수 SESSIONNAME 값(Console)까지 요약에서 *** 로 가려짐 — 누출 아님, 읽기 손실 | 알려진 비밀 아닌 변수(SESSIONNAME 등) 예외 목록 | 열림 |
 | F-076 | T-P0-05 재리뷰 2 [01](높음 → 조정자 기각 · 중간) | 2026-12-02 리뷰(Codex) | 중간 | test-record-lib.mjs:320 — 파일 칸은 Windows 구분자를 바꾼 뒤 원래 비밀 값과 비교해 ``가 든 비밀 값은 못 가릴 수 있음(파일 칸 = 이미 커밋된 저장소 안 시험 파일 이름이라 새 노출은 없음) | 정규화 전 · 후 둘 다 가림 비교 | 열림 |
 | F-077 | T-P0-05 재리뷰 2 [09] | 2026-12-02 리뷰(Codex) | 중간 | test-record-lib.mjs:194 — 따옴표 없는 Windows 경로 뒤 ‘expected fixtures/reference.csv’ 같은 문구까지 경로 가림이 삼킬 수 있음 | 경로 끝에서 가림을 멈추고 회귀 시험 | 열림 |
+| F-078 | T-P0-03 재리뷰 2 TP003-07(높음 — 지금 닿지 않음) | 2026-12-02 리뷰(Codex) | 높음(T-P1-11 필수) | Playwright `.only`가 같은 파일의 test.fail을 결과 JSON에서 빼면 남은 시험만으로 그 파일을 실행 사실 있음으로 보고 정적 보조를 건너뜀 → end 거짓 통과 가능. 지금은 Playwright 설정이 없어 닿지 않음 | **T-P1-11 지시서 필수**: trace-test의 Playwright 실행에 `--forbid-only` + .only 사례 시험(F-069와 함께) | 열림 |
+| F-079 | T-P0-03 재리뷰 2 TP003-08(높음 → 중간) | 2026-12-02 리뷰(Codex) | 중간 | trace-check.mjs:105 — vitest-tasks.json 경로가 있지만 읽을 수 없으면(폴더 등) readFileSync 예외로 start까지 멈춤(종료 코드 ≠ 0이라 실패 쪽 · 거짓 통과 아님) | 읽기 예외를 기록 오류로 바꿔 end 실패 이유로 표시, start는 기존 규칙 | 열림 |
+| F-080 | T-P0-03 재리뷰 2 TP003-09 | 2026-12-02 리뷰(Codex) | 중간 | trace-lib.mjs:286 — 러너가 수집하지 않는 fixture · 도우미도 이름이 .test.* · .spec.*이면 ‘실행 사실 없음’으로 end를 막음(지금 해당 0) | 파일별 누락 검사에 vitest include · Playwright testMatch/testIgnore 반영 | 열림 |
+| F-081 | T-P0-03 재리뷰 2 TP003-10 | 2026-12-02 리뷰(Codex) | 중간 | trace-lib.mjs:392 — vitest.json에 testResults 배열이 없으면 파일별 시험 수 대조를 건너뜀 | testResults 필수 확인 · 형식 다르면 관문 실패 이유 | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).

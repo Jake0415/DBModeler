@@ -1,0 +1,39 @@
+{
+ "schema": 2,
+ "file": "20261202-1607_P0-G6_처음",
+ "run": "2026-12-02T07-07-01-270Z",
+ "at": "2026-12-02T07:07:01.271Z",
+ "finishedAt": "2026-12-02T07:07:08.382Z",
+ "durationSec": 7.1,
+ "commit": "f2fdf48818f9d34d3ce5c1f6523955cc42381e89",
+ "dirty": false,
+ "changedDuringRun": false,
+ "inputsHash": "dbba8931075eaf29203b29b57c6dbd28315b1343f18441b00a0b816e33010e77",
+ "gate": "G6",
+ "task": null,
+ "phase": "P0",
+ "round": "처음",
+ "model": "조정자 claude-opus-5-5 · high",
+ "verdict": "통과",
+ "totals": {
+  "passed": 299,
+  "failed": 0,
+  "skipped": 0,
+  "notRun": 0,
+  "flaky": 0
+ },
+ "runners": {
+  "vitest": {
+   "exitCode": 0,
+   "result": true,
+   "passed": 299,
+   "failed": 0,
+   "skipped": 0,
+   "notRun": 0,
+   "flaky": 0
+  }
+ },
+ "failures": [],
+ "flakyAttempts": [],
+ "problems": []
+}
