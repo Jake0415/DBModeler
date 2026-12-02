@@ -146,5 +146,6 @@
 | F-140 | T-P1-04 재리뷰 1 | 2026-12-03 리뷰(Codex) TP104-24 | 중간 | apps/api/src/common/sess-rev.listener.ts:248 | 단건 확인 질의 오류도 수신 연결 전체를 다시 붙이고, 재연결 성공 때 시도 횟수를 초기화해 200ms마다 전체 재조회가 반복될 수 있음 | F-120(대기열 상한)과 함께 | 열림 |
 | F-141 | T-P1-04 재리뷰 1 | 2026-12-03 리뷰(Codex) TP104-25 | 중간 | apps/api/test/integration/session.race.test.ts:113 | 기한 시험이 BEGIN 전에 만료시켜, 잠금 대기 중 기한이 지나는 회귀(now() 사용)를 잡지 못함 | 다음 iam 작업 때 | 열림 |
 | F-142 | T-P1-04 재리뷰 1 | 2026-12-03 리뷰(Codex) TP104-26 | 중간 | apps/api/test/integration/tcp-proxy.ts:43 | trapConfirm이 TCP 청크 단위로 SQL을 찾고 청크 전체를 버림 — 메시지 경계로 식별 · 재접속 원인 단언 필요 | 다음 iam 작업 때 | 열림 |
+| F-143 | T-P1-02c | 2026-12-03 구현자 보고 | 낮음 | docs/arch/05-api-contract.md:127 · :145 | ‘지금 커밋된 생성물 · 허용 목록은 시험용 조각 기준’ 문장이 02c 뒤 낡음 | 다음 계약 작업 때 | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
