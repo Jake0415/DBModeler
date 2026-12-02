@@ -40,8 +40,8 @@ export const ERROR_DEFS = [
   // 권한 — 403
   { code: 'FORBIDDEN', area: 'permission', status: 403, key: 'error.permission.forbidden', basis: `${ARCH} 190줄 · 디자인 가이드 §11.2 권한 거부 · apps/api guards.ts 54줄` },
   { code: 'FORBIDDEN_SCOPE', area: 'permission', status: 403, key: 'error.permission.scope', basis: `${ARCH} 190줄(범위 밖 대상은 404가 아닌 403)` },
-  { code: 'FORBIDDEN_STALE_PERMISSION', area: 'permission', status: 403, key: 'error.permission.changed', basis: 'mockups app.js staleRoleToast(‘권한이 바뀌었으면 새로고침하세요’) · ux/29 R-13' },
-  { code: 'FORBIDDEN_SELF_ROLE_CHANGE', area: 'permission', status: 403, key: 'error.permission.selfRoleChange', basis: 'mockups app.js 사용자 관리(‘자기 역할은 스스로 바꿀 수 없습니다’)' },
+  { code: 'FORBIDDEN_STALE_PERMISSION', area: 'permission', status: 403, key: 'error.permission.changed', basis: 'mockups/assets/app.js 288줄(‘권한이 바뀌었습니다 — 새로고침한 뒤 다시 하세요’) · ux/29 R-13' },
+  { code: 'FORBIDDEN_SELF_ROLE_CHANGE', area: 'permission', status: 403, key: 'error.permission.selfRoleChange', basis: 'mockups/assets/app.js 2776줄 사용자 관리(‘자기 역할은 스스로 바꿀 수 없습니다’)' },
   // 입력 검증 — 400
   { code: 'VALIDATION_REQUIRED_INPUT', area: 'validation', status: 400, key: 'error.validation.requiredInput', basis: '디자인 가이드 §11.2 필수 값 안내 · mockups/login.html(ID를 입력하세요)' },
   { code: 'VALIDATION_REQUIRED_SELECT', area: 'validation', status: 400, key: 'error.validation.requiredSelect', basis: '디자인 가이드 §11.2 필수 값 안내(목록 · 날짜는 고르세요)' },
@@ -52,13 +52,13 @@ export const ERROR_DEFS = [
   // 충돌 — 409
   { code: 'CONFLICT_STALE_REVISION', area: 'conflict', status: 409, key: 'error.conflict.staleRevision', basis: `${ARCH} §6 188줄(낙관적 잠금 If-Match: rev)` },
   { code: 'CONFLICT_DUPLICATE', area: 'conflict', status: 409, key: 'error.conflict.duplicate', basis: 'ux/14 사용자 등록(ID 중복) · mockups app.js 중복 검사' },
-  { code: 'CONFLICT_STATE', area: 'conflict', status: 409, key: 'error.conflict.state', basis: `mockups app.js(‘다른 탭에서 상태가 바뀌었습니다 — 최신 상태로 다시 불러오세요’) · ${ARCH} §13.4 결재 전이표` },
-  // 잠금(고정 중) — 423
-  { code: 'LOCK_HELD', area: 'lock', status: 423, key: 'error.lock.held', basis: 'mockups app.js(‘결재 중이라 편집할 수 없습니다 — 회수하거나 결재가 끝난 뒤 편집하세요’)' },
+  { code: 'CONFLICT_STATE', area: 'conflict', status: 409, key: 'error.conflict.state', basis: `mockups/assets/app.js 3770줄(‘다른 탭에서 상태가 바뀌었습니다 — 최신 상태로 다시 불러오세요’) · ${ARCH} §13.4 결재 전이표` },
+  // 잠금(고정 중) — 409: 설계 §6 오류 상태에 423이 없다 → 충돌 계열 HTTP, 코드 LOCK_HELD로 구분(조정자 방향 TP103-04)
+  { code: 'LOCK_HELD', area: 'lock', status: 409, key: 'error.lock.held', basis: `mockups/assets/app.js 3278줄(‘결재 중이라 편집할 수 없습니다 — 회수하거나 결재가 끝난 뒤 편집하세요’) · ${ARCH} §6` },
   // 서버
   { code: 'SERVER_INTERNAL', area: 'server', status: 500, key: 'error.server.internal', basis: 'mockups/error.html 40줄(500)' },
   { code: 'SERVER_UNAVAILABLE', area: 'server', status: 503, key: 'error.server.unavailable', basis: "apps/api health.controller.ts 17줄 'db_down'" },
-  { code: 'SERVER_AUDIT_FAILED', area: 'server', status: 500, key: 'error.server.auditFailed', basis: `${ARCH} §13.6 감사 통제 · mockups app.js(‘감사 로그를 남기지 못했습니다 — 지우지 않았습니다’)` },
+  { code: 'SERVER_AUDIT_FAILED', area: 'server', status: 500, key: 'error.server.auditFailed', basis: `${ARCH} §13.6 감사 통제 · mockups/assets/app.js 450줄(‘감사 로그를 남기지 못했습니다 — 지우지 않았습니다(원래대로 되돌렸습니다)’)` },
 ] as const satisfies readonly ErrorDef[];
 
 export type ErrorCode = (typeof ERROR_DEFS)[number]['code'];

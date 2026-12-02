@@ -6,6 +6,8 @@ import {
   MESSAGES,
   MessageParamError,
   apiError,
+  FAILURE_COULD_NOT,
+  checkMessage,
   checkMessageForm,
   formatMessage,
   httpStatusOf,
@@ -63,7 +65,7 @@ describe('코드 → HTTP 상태', () => {
     ['NOT_FOUND', 404],
     ['CONFLICT_STALE_REVISION', 409],
     ['CONFLICT_DUPLICATE', 409],
-    ['LOCK_HELD', 423],
+    ['LOCK_HELD', 409],
     ['SERVER_INTERNAL', 500],
     ['SERVER_UNAVAILABLE', 503],
   ])('%s → %i', (code, status) => {
@@ -72,6 +74,12 @@ describe('코드 → HTTP 상태', () => {
 
   it('권한 영역 코드는 모두 403이다', () => {
     for (const c of ERROR_CODES.filter((x) => ERRORS[x].area === 'permission')) expect(httpStatusOf(c), c).toBe(403);
+  });
+
+  it('[TP103-04] 잠금(LOCK_HELD)은 409 — 설계 §6에 423이 없어 충돌 계열, 코드로 구분한다', () => {
+    expect(httpStatusOf('LOCK_HELD')).toBe(409);
+    expect(ERRORS.LOCK_HELD.area).toBe('lock');
+    expect(ERROR_CODES.some((c) => ERRORS[c].status === 423)).toBe(false);
   });
 
   it('모르는 코드는 500으로 본다', () => {
@@ -83,15 +91,51 @@ describe('코드 → HTTP 상태', () => {
 
 describe('문구 형식 검사(디자인 가이드 §11.2 · §11.1)', () => {
   it('등록된 모든 문구가 자기 종류의 형식을 지킨다', () => {
-    for (const [k, m] of Object.entries(MESSAGES)) expect(checkMessageForm(m.text, m.kind), k).toEqual([]);
+    for (const k of Object.keys(MESSAGES) as MessageKey[]) expect(checkMessage(k), k).toEqual([]);
+  });
+
+  it('[TP103-02] 비밀번호 규칙 문구(passwordWeak)는 세 문장 — 동작 · 원인(목업 ‘비밀번호 규칙: …’) · 다음 행동', () => {
+    const m = MESSAGES['error.auth.passwordWeak'];
+    expect(m.kind).toBe('failure');
+    expect(checkMessageForm(m.text, 'failure')).toEqual([]);
+    expect(formatMessage('error.auth.passwordWeak', { problems: '12자 이상 · 숫자 포함' })).toBe(
+      '비밀번호를 바꾸지 않았습니다. 새 비밀번호가 규칙에 맞지 않습니다(비밀번호 규칙: 12자 이상 · 숫자 포함). 규칙에 맞는 새 비밀번호를 입력하세요',
+    );
+  });
+
+  it('[TP103-02] ‘못했습니다’ 예외는 이름 붙인 목록(목업 500 화면 근거)에만 있다', () => {
+    expect(Object.keys(FAILURE_COULD_NOT).sort()).toEqual(['error.server.internal', 'error.server.unavailable']);
+    for (const why of Object.values(FAILURE_COULD_NOT)) expect(why).toContain('error.html');
+    for (const [k, m] of Object.entries(MESSAGES)) {
+      if (m.kind === 'failure' && !(k in FAILURE_COULD_NOT)) expect(m.text.split('. ')[0], k).toMatch(/지 않았습니다$/);
+    }
   });
 
   describe('실패(failure) — {동작}하지 않았습니다. {원인}. {다음 행동}', () => {
     it('허용: 세 문장 형식', () => {
       expect(checkMessageForm('저장하지 않았습니다. 그사이 다른 사람이 바꿨습니다. 다시 불러오세요', 'failure')).toEqual([]);
     });
-    it('허용: 목업의 ‘못했습니다’', () => {
-      expect(checkMessageForm('요청을 처리하지 못했습니다. 일시적인 오류입니다. 잠시 후 다시 시도하세요', 'failure')).toEqual([]);
+    it('허용: 이름 붙인 예외(목업 500 화면)의 ‘못했습니다’', () => {
+      expect(checkMessageForm('요청을 처리하지 못했습니다. 일시적인 오류입니다. 잠시 후 다시 시도하세요', 'failure', { couldNot: true })).toEqual([]);
+    });
+    it('[TP103-02] 거부: 예외로 이름 붙이지 않은 ‘못했습니다’', () => {
+      expect(checkMessageForm('저장하지 못했습니다. 일시적인 오류입니다. 잠시 후 다시 시도하세요', 'failure')).not.toEqual([]);
+    });
+    it('[TP103-02] 거부: 원인 없는 두 문장', () => {
+      expect(checkMessageForm('저장하지 않았습니다. 다시 불러오세요', 'failure')).not.toEqual([]);
+    });
+    it('[TP103-02] 거부: 네 문장', () => {
+      expect(checkMessageForm('저장하지 않았습니다. 그사이 바뀌었습니다. 다른 사람이 고쳤습니다. 다시 불러오세요', 'failure')).not.toEqual([]);
+    });
+    it('[TP103-02] 거부: 첫 문장 중간에 실패 구절(동작이 둘 · 이어 붙인 절)', () => {
+      expect(checkMessageForm('저장하지 않았습니다 그리고 기록하지 않았습니다. 그사이 바뀌었습니다. 다시 불러오세요', 'failure')).not.toEqual([]);
+      expect(checkMessageForm('저장하지 않았습니다 — 그사이 바뀌었습니다. 다른 사람이 고쳤습니다. 다시 불러오세요', 'failure')).not.toEqual([]);
+    });
+    it('[TP103-02] 거부: 원인 자리에 지시', () => {
+      expect(checkMessageForm('저장하지 않았습니다. 새로고침하세요. 다시 불러오세요', 'failure')).not.toEqual([]);
+    });
+    it('[TP103-02] 거부: 세 문장인데 끝 문장에 지시가 없음', () => {
+      expect(checkMessageForm('저장하지 않았습니다. 그사이 바뀌었습니다. 다른 사람이 고쳤습니다', 'failure')).not.toEqual([]);
     });
     it('거부: 첫 문장이 ‘않았습니다’로 끝나지 않음', () => {
       expect(checkMessageForm('저장 실패. 다시 하세요', 'failure')).not.toEqual([]);
