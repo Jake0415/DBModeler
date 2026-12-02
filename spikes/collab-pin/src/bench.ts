@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import * as Y from 'yjs';
-import { SpikeClient } from './client.ts';
+import { SpikeClient, handUpdate, waitFor } from './client.ts';
 import { createSchema, dropSchema, makePool, schemaExists } from './db.ts';
 import { SCHEMA, SPIKE_DIR } from './env.ts';
 import { Api, docName, startServer } from './harness.ts';
@@ -77,6 +77,8 @@ async function restartCase(api: Api, checkpointEvery: number, pinBeforeKill: boo
     loadCheckpointBytes: after.load?.checkpointBytes ?? -1,
     loadReplayedUpdates: after.load?.replayed ?? -1,
     loadReplayedBytes: after.load?.replayedBytes ?? -1,
+    /** 적재한 문서에서 작업용 사본을 만드는 데 든 시간(loadMs 안에 들어 있다) */
+    loadShadowMs: round1(after.load?.shadowMs ?? -1),
     /** 준비된 서버에 첫 클라이언트가 접속 · 인증 · 적재 · 동기화를 마칠 때까지 */
     firstClientSyncMs: round1(firstSyncMs),
     /** 재시작 복구 = 기동 + 첫 클라이언트 동기화 */
@@ -136,9 +138,94 @@ async function replayScale(api: Api, updates: number) {
     loadMs: round1(st.load?.ms ?? -1),
     loadFetchMs: round1(st.load?.fetchMs ?? -1),
     loadApplyMs: round1(st.load?.applyMs ?? -1),
+    /** 적재한 문서에서 작업용 사본을 만드는 데 든 시간(loadMs 안에 들어 있다) */
+    loadShadowMs: round1(st.load?.shadowMs ?? -1),
     replayed: st.load?.replayed ?? -1,
     hashEqual: st.hash === stateHash(editors[0]),
+    shadowHashEqual: st.shadowHash === st.hash,
+    /** 쓰기 한 건을 받는 데 드는 Yjs 적용 시간(µs, 이 프로세스에서 같은 갱신 로그로 잰 것): 실제 문서에만 적용 · 사본에 먼저 적용해 보고 → 실제 문서 → 사본이 따라 적용 */
+    applyUsPerUpdate: applyCost(seedState, log),
   };
+}
+
+/**
+ * 작업용 사본이 쓰기 경로에 더하는 CPU 비용 — 서버 · 소켓 · DB 없이 Yjs 적용만 잰다(같은 갱신 로그, 3번 가운데 가장 빠른 값).
+ *  plain = 실제 문서에만 적용 · withShadow = 서버가 하는 순서대로(사본에 통째로 적용해 보고 → 실제 문서에 적용 → 그 갱신을 사본이 따라 적용)
+ */
+function applyCost(seedState: Uint8Array, log: Uint8Array[]): { plain: number; withShadow: number } {
+  const run = (shadowed: boolean): number => {
+    const real = new Y.Doc();
+    Y.applyUpdate(real, seedState);
+    const shadow = new Y.Doc();
+    if (shadowed) {
+      Y.applyUpdate(shadow, seedState);
+      real.on('update', (u: Uint8Array) => Y.applyUpdate(shadow, u));
+    }
+    const t0 = performance.now();
+    for (const u of log) {
+      if (shadowed) Y.applyUpdate(shadow, u);
+      Y.applyUpdate(real, u);
+    }
+    return ((performance.now() - t0) * 1000) / log.length;
+  };
+  const best = (shadowed: boolean): number => +Math.min(run(shadowed), run(shadowed), run(shadowed)).toFixed(2);
+  return { plain: best(false), withShadow: best(true) };
+}
+
+/**
+ * 사본에서 걸리는 묶음(서로 기대는 구조체 + 혼자서는 반영될 수 있는 독립 편집)을 n번 보낸다 — 300 엔터티 문서.
+ * 잰다: 거부마다 사본을 다시 만드는 시간. 확인한다: 그 묶음들이 저장 · 방송 · 저장 ACK를 하나도 남기지 않았는가(어긋나면 violations).
+ */
+async function shadowRejects(server: ServerHandle, api: Api, n: number) {
+  const doc = docName('bench-shadow');
+  await api.seedDoc(doc, ENTITIES);
+  const a = await SpikeClient.open({ url: server.wsUrl, doc, token: await api.editor('kim', doc) });
+  const b = await SpikeClient.open({ url: server.wsUrl, doc, token: await api.editor('park', doc) });
+  try {
+    a.mark('before');
+    await a.saved();
+    const rowsBefore = (await api.updateRows(doc)).count;
+    const acksBefore = a.ackedCount;
+    for (let i = 0; i < n; i++) {
+      a.sendRaw('update', `cyclic+x:${i}`, handUpdate('cyclic', true));
+      await a.settled();
+    }
+    // 뒤따르는 평소 쓰기가 다른 연결에 도착한 때까지 — 서버는 연결마다 차례로 보내므로, 그때 x가 없으면 방송되지 않은 것이다
+    a.mark('after');
+    await a.saved();
+    await waitFor(() => b.hasMark('after'), 5_000, '뒤따르는 쓰기가 다른 연결에 전달');
+    const st = await status(server, doc);
+    const sh = st.stats?.shadow ?? { trials: -1, rejected: -1, rebuilds: -1, rebuildMs: -1, rebuildMaxMs: -1, drift: -1 };
+    const out = {
+      entities: ENTITIES,
+      bundles: n,
+      /** 적용하기 전에 거부한 수(SyncStatus '반영 안 함' + out-of-sync 알림) */
+      rejectedBeforeApply: a.rejectedKeys.length,
+      rejectNotices: a.rejectNotices.filter((x) => x.reason === 'out-of-sync').length,
+      /** 그 묶음들이 남긴 저장 행 · 저장 ACK · 다른 참가자가 받은 독립 편집 — 모두 0이어야 한다 */
+      rowsFromBundles: (await api.updateRows(doc)).count - rowsBefore - 1,
+      acksFromBundles: a.ackedCount - acksBefore - 1,
+      broadcastToOther: b.hasMark('x') ? 1 : 0,
+      trials: sh.trials,
+      trialRejected: sh.rejected,
+      rebuilds: sh.rebuilds,
+      /** 사본을 실제 문서에서 다시 만드는 시간(거부 한 번마다) */
+      rebuildMsAvg: +(sh.rebuildMs / Math.max(1, sh.rebuilds)).toFixed(2),
+      rebuildMsMax: +sh.rebuildMaxMs.toFixed(2),
+      drift: sh.drift,
+      stashed: st.stats?.stashed ?? -1,
+      shadowHashEqual: st.shadowHash === st.hash,
+      replayHashEqual: stateHash((await api.replay(doc)).ydoc) === st.hash,
+    };
+    const violations: string[] = [];
+    if (out.rejectedBeforeApply !== n || out.rejectNotices !== n || out.trialRejected !== n || out.rebuilds !== n) violations.push(`거부 ${out.rejectedBeforeApply} · 알림 ${out.rejectNotices} · 사본에서 걸림 ${out.trialRejected} · 다시 만듦 ${out.rebuilds} ≠ 보낸 묶음 ${n}`);
+    if (out.rowsFromBundles !== 0 || out.acksFromBundles !== 0 || out.broadcastToOther !== 0) violations.push(`거부한 묶음이 남긴 것: 저장 ${out.rowsFromBundles}행 · ACK ${out.acksFromBundles} · 방송 ${out.broadcastToOther}`);
+    if (out.drift !== 0 || out.stashed !== 0 || !out.shadowHashEqual || !out.replayHashEqual) violations.push(`자체 검사: drift ${out.drift} · stashed ${out.stashed} · 사본 해시 같음 ${out.shadowHashEqual} · 로그 재생 해시 같음 ${out.replayHashEqual}`);
+    return { ...out, violations };
+  } finally {
+    a.destroy();
+    b.destroy();
+  }
 }
 
 const pool = makePool(4);
@@ -153,7 +240,7 @@ try {
     console.log(
       `${name} × ${s.rounds}회: 보냄 ${s.sent} = 요청 전 ${s.sentBeforePinRequest} + 대기 중 ${s.sentDuringPin} + 응답 뒤 ${s.sentAfterPinResponse}` +
         ` · 반영 ${s.accepted} · 거부 ${s.rejected}(대기 중 ${s.rejectedDuringPin} · 응답 뒤 ${s.rejectedAfterPinResponse}) · 서버 pinning 중 처리 ${s.serverRejectedWhilePinning}(회차 최소 ${s.minServerRejectedWhilePinning})` +
-        ` · 손실 ${s.lost} · 샘 ${s.leaked} · 참가자 활성 문서 일치 ${s.activeDocsMatchingPin}/${s.participants} · 어긋난 회차 ${s.violationRounds}` +
+        ` · 손실 ${s.lost} · 샘 ${s.leaked} · 참가자 활성 문서 일치 ${s.activeDocsMatchingPin}/${s.participants}(열린 연결 하나 ${s.participantsWithOneActiveConnection}/${s.participants}) · 어긋난 회차 ${s.violationRounds}` +
         ` · 고정 지연 p50 ${s.pinMs.p50} p95 ${s.pinMs.p95}ms · 실제 전송 p50 초당 ${Math.round(s.achievedSendRatePerSec.p50)}건`,
     );
   const concurrency = [];
@@ -167,6 +254,12 @@ try {
   line('사람 속도 10×40(50ms 간격)', humanPace);
   const quiesced = await pinRounds(server, api, HALF, { clients: 10, updates: UPDATES, entities: ENTITIES, pinAt: 'after' });
   line(`저장 뒤 고정 10×${UPDATES}`, quiesced);
+  // 사본에서 걸리는 묶음: 거부마다 사본을 다시 만드는 시간 + 그 묶음이 저장 · 방송 · ACK를 남기지 않았는지
+  const shadow = await shadowRejects(server, api, 20);
+  console.log(
+    `작업용 사본 — 걸리는 묶음 ${shadow.bundles}건: 적용 전 거부 ${shadow.rejectedBeforeApply} · 저장 ${shadow.rowsFromBundles}행 · ACK ${shadow.acksFromBundles} · 방송 ${shadow.broadcastToOther}` +
+      ` · 사본 다시 만들기 평균 ${shadow.rebuildMsAvg}ms 최대 ${shadow.rebuildMsMax}ms · drift ${shadow.drift} · 어긋남 ${shadow.violations.length}`,
+  );
   const revoke = await measureRevoke(api, server, 20);
   console.log(
     `회수: 요청 시작 → 클라이언트가 끊김을 알아챔 p50 ${revoke.requestStartToCloseObservedMs.p50} p95 ${revoke.requestStartToCloseObservedMs.p95}ms` +
@@ -191,14 +284,14 @@ try {
   };
   for (const [k, v] of Object.entries(restart)) console.log(`재시작(${k}): 복구 ${v.recoveryMs}ms = 기동 ${v.bootMs} + 첫 동기화 ${v.firstClientSyncMs} · 적재 ${v.loadMs}ms(재생 ${v.loadReplayedUpdates}건) · 해시 같음 ${v.hashEqual} · 상태 같음 ${v.statusEqual}`);
   const scale = [await replayScale(api, 2_000), await replayScale(api, 20_000)];
-  for (const s of scale) console.log(`재생 ${s.updates}건: 적재 ${s.loadMs}ms · 로그 ${s.updateLogBytes}B · 해시 같음 ${s.hashEqual}`);
+  for (const s of scale) console.log(`재생 ${s.updates}건: 적재 ${s.loadMs}ms(사본 만들기 ${s.loadShadowMs}ms) · 로그 ${s.updateLogBytes}B · 해시 같음 ${s.hashEqual} · 쓰기 한 건 적용 ${s.applyUsPerUpdate.plain}µs → 사본 포함 ${s.applyUsPerUpdate.withShadow}µs`);
 
   const pinSets = [...concurrency, humanPace, quiesced];
-  failed = pinSets.reduce((n, s) => n + s.violationRounds, 0) + crash.violationRounds;
+  failed = pinSets.reduce((n, s) => n + s.violationRounds, 0) + crash.violationRounds + (shadow.violations.length > 0 ? 1 : 0);
   const model = new Y.Doc();
   buildModel(model, ENTITIES);
   const result = {
-    task: 'T-P1-14 collab 고정 · 제출 스파이크 (수정 1)',
+    task: 'T-P1-14 collab 고정 · 제출 스파이크 (수정 2)',
     measuredAt: new Date().toISOString(),
     environment: {
       node: process.version,
@@ -214,7 +307,7 @@ try {
       relations: model.getMap('relations').size,
       stateBytes: Y.encodeStateAsUpdate(model).byteLength,
     },
-    /** 검산에 걸린 회차 수(동시성 · 강제 종료 전부) — 0이어야 한다. 0이 아니면 npm run bench가 종료 코드 1로 끝난다 */
+    /** 검산에 걸린 회차 수(동시성 · 강제 종료 전부 + 작업용 사본 거부 측정) — 0이어야 한다. 0이 아니면 npm run bench가 종료 코드 1로 끝난다 */
     violationRounds: failed,
     // 지시서가 요구한 값(클라이언트 수 · 갱신 수 · 손실 수 · 거부 수 · 고정 지연 p50/p95 · 재시작 복구 ms) + 수정 1에서 더한 입증 항목
     summary: concurrency.map((c) => ({
@@ -239,6 +332,8 @@ try {
       afterResponseRejectedEqualsSentInEveryRound: c.roundsWhereAfterResponseNotAllRejected === 0,
       /** 참가자 활성 문서(받지 않은 편집을 떼어 내고 서버본을 다시 받은 뒤)가 고정 해시와 같은 수 / 참가자 수 */
       activeDocsMatchingPin: c.activeDocsMatchingPin,
+      /** 연결 교체 뒤 열린 연결이 정확히 하나인 참가자 수(클라이언트 쪽 · 서버가 본 수 모두) / 참가자 수 */
+      participantsWithOneActiveConnection: c.participantsWithOneActiveConnection,
       participants: c.participants,
       hashMismatchRounds: c.hashMismatchRounds,
       violationRounds: c.violationRounds,
@@ -259,6 +354,8 @@ try {
     concurrency,
     humanPace,
     quiesced,
+    /** 작업용 사본에서 걸리는 묶음 20건: 저장 · 방송 · ACK 0 확인 + 거부마다 사본을 다시 만드는 시간 */
+    shadow,
     /** 세션 회수 → 연결 끊김. 값의 이름이 잰 구간이다(시험 프로세스의 한 시계로 잰 시각의 차) */
     revoke,
     crash,
