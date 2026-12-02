@@ -17,7 +17,12 @@ export const SESS_REV_APP_NAME = 'neodb-api:sess-rev';
 export const SESS_REV_CONNECT = Symbol('SESS_REV_CONNECT');
 export const SESS_REV_OPTIONS = Symbol('SESS_REV_OPTIONS');
 
-export interface SessRevEvent { userId: string; rev: number }
+export interface SessRevEvent {
+  userId: string;
+  rev: number;
+  /** 사용자가 삭제됐다 — 그 사람의 세션은 rev와 상관없이 모두 끝났다(rev는 Number.MAX_SAFE_INTEGER). 구독자 통지에만 실린다 */
+  gone?: true;
+}
 
 export const encodeSessRev = (e: SessRevEvent): string => JSON.stringify({ userId: e.userId, rev: e.rev });
 
@@ -58,6 +63,8 @@ export class SessRevTable {
     return true;
   }
   get(userId: string): number | undefined { return this.revs.get(userId); }
+  /** 표에서 잊는다(삭제된 사용자). 있었으면 true */
+  forget(userId: string): boolean { return this.revs.delete(userId); }
   /** 그 rev로 만든 세션이 회수됐다고 **확실히** 아는가. false = 모름(DB 검사로) */
   isRevoked(userId: string, rev: number): boolean {
     const latest = this.revs.get(userId);
@@ -144,7 +151,10 @@ export class SessRevListener implements OnModuleInit, OnApplicationShutdown {
   latest(userId: string): number | undefined { return this.table.get(userId); }
   /** DB에서 읽은(커밋된) rev를 표에 반영 — 다시 붙을 때 이 사용자들을 다시 읽는다. 커밋 전 값은 넣지 않는다(롤백되면 표가 앞서 간다) */
   observe(userId: string, rev: number): void { this.raise(userId, rev); }
-  /** 표가 오를 때마다 불린다(SSE · WS가 그 사용자의 연결을 끊을 때 쓴다). 돌려준 함수로 해지 */
+  /**
+   * 표가 오를 때마다 불린다(SSE · WS가 그 사용자의 연결을 끊을 때 쓴다 — 자기 세션의 rev가 e.rev보다 작으면 끝난 세션).
+   * 보던 사용자가 삭제되면 gone: true로 한 번 불린다. 돌려준 함수로 해지
+   */
   subscribe(cb: (e: SessRevEvent) => void): () => void {
     this.subs.add(cb);
     return () => { this.subs.delete(cb); };
@@ -161,10 +171,24 @@ export class SessRevListener implements OnModuleInit, OnApplicationShutdown {
 
   private raise(userId: string, rev: number): boolean {
     if (!this.table.raise(userId, rev)) return false;
-    for (const cb of [...this.subs]) {
-      try { cb({ userId, rev }); } catch (e) { this.log.warn(`회수 구독자 오류: ${toError(e).message}`); }
-    }
+    this.emit({ userId, rev });
     return true;
+  }
+
+  /**
+   * DB에 그 사용자의 행이 없다 = 삭제됐다. 이 프로세스가 보던 사용자면 구독자에게 ‘모두 끝남’을 알리고 표에서 잊는다
+   * (세션 행도 함께 지워졌으니 세션 검사는 DB가 거부한다). 모르는 ID면 아무것도 하지 않는다(false) — 지어낸 ID로 표를 채우지 못한다.
+   */
+  private dropUser(userId: string): boolean {
+    if (!this.table.forget(userId)) return false;
+    this.emit({ userId, rev: Number.MAX_SAFE_INTEGER, gone: true });
+    return true;
+  }
+
+  private emit(e: SessRevEvent) {
+    for (const cb of [...this.subs]) {
+      try { cb(e); } catch (err) { this.log.warn(`회수 구독자 오류: ${toError(err).message}`); }
+    }
   }
 
   private onNotification(conn: SessRevConn, channel: string, payload: string | undefined) {
@@ -185,7 +209,11 @@ export class SessRevListener implements OnModuleInit, OnApplicationShutdown {
     let rev: number;
     try {
       const { rows } = await this.timed(conn.query<{ rev: string | number }>('SELECT sess_rev AS rev FROM iam.users WHERE id = $1', [e.userId]), '회수 확인', this.o.queryTimeoutMs);
-      if (!rows[0]) { this.ignored++; return; } // 없는 사용자
+      if (!rows[0]) { // 행이 없다 — 보던 사용자면 삭제된 것, 모르는 ID면 버린다
+        if (this.dropUser(e.userId)) this.log.log('회수 알림 반영 — 삭제된 사용자');
+        else this.ignored++;
+        return;
+      }
       rev = Number(rows[0].rev);
       if (!Number.isSafeInteger(rev)) { this.ignored++; return; }
       if (rev < e.rev) this.ignored++; // 실제보다 큰 rev를 알렸다 — DB의 값만 쓴다
@@ -254,10 +282,13 @@ export class SessRevListener implements OnModuleInit, OnApplicationShutdown {
     const ids = this.table.userIds();
     if (!ids.length) return;
     const { rows } = await conn.query<{ id: string; rev: string | number }>('SELECT id, sess_rev AS rev FROM iam.users WHERE id = ANY($1::text[])', [ids]);
+    const found = new Set<string>();
     for (const r of rows) {
+      found.add(r.id);
       const rev = Number(r.rev);
       if (Number.isSafeInteger(rev)) this.raise(r.id, rev);
     }
+    for (const id of ids) if (!found.has(id)) this.dropUser(id); // 끊긴 동안 삭제된 사용자
   }
 
   private async dial(): Promise<SessRevConn> {
