@@ -137,11 +137,11 @@ await api.call('approvalsApprove', { path: { id }, ifMatch: rev, idempotencyKey:
   3. 공개 · 세션 표시가 붙은 라우트는 §1-1 조건(로그인 전 흐름 · 자기 자신 대상)에 맞아야 한다. 허용 목록(§1-1-1)에 없는 것이 있으면 BE는 목록을 고치지 않고(계약 파일) 그 operation(operationId · 메서드 · 경로 · 표시 · 이유)을 보고 → 조정자가 계약 담당에게 목록 변경을 맡긴다(‘권한 영향 있음’).
 - 완료 확인: 2의 대조 시험 통과 + `npm run api:check`(기본 입력) 종료 코드 0(목록 변경을 기다리는 동안은 남은 위반이 3의 허용 목록 항목뿐임을 보고).
 
-### 4-2. T-P1-02c(계약)가 이어받을 것
-- 02b 문서로 `npm run api:check` → `npm run api:generate` → 생성물 커밋, `tsc -b` 타입 오류 0.
-- T5 명령을 루트 스크립트에 잇는다(예 `api:verify` = 문서 내보내기 → `api:generate` → `git diff --exit-code packages/api-client`) · `ci`에 넣을지 조정자와 정한다.
-- 시험용 조각 · 시험(`packages/api-client/test`)은 그대로 둔다(생성기 · 검사 회귀용). `fetch.test.ts`의 `call('authLogin')`이 실제 문서에도 맞는지 본다.
-- 허용 목록 `contract/open-operations.json`을 02b 문서 기준으로 바꾼다(지금은 시험용 조각 기준 `authLogin` 하나) — 항목마다 §1-1 조건 · 이유 한 줄, 보고에 ‘권한 영향 있음’과 목록 diff. 시험은 `test/fixtures/sample.open-operations.json`을 쓰므로 그대로다.
+### 4-2. T-P1-02c(계약)가 이어받을 것 — 완료(2026-12-03)
+- 02b 문서로 `npm run api:check` → `npm run api:generate` → 생성물 커밋(operation 5개 — `auditListEvents` · `authLogin` · `authLogout` · `authGetMe` · `authChangePassword`), `tsc -b` 타입 오류 0.
+- **`npm run api:verify`**(T5) = `api:export` → `api:generate` → `git diff --exit-code -- apps/api/openapi packages/api-client`. **`ci`에 잇는다** — `build` 바로 뒤(`build && api:verify && lint && test && test:integration`): 몇 초 걸리는 검사라 오래 걸리는 시험 앞에서 문서 · 생성물 낡음을 먼저 잡고, `build`가 만든 출력을 다시 쓴다. Windows `core.autocrlf=true` 체크아웃에서도 git이 줄바꿈을 맞춰 비교해 거짓 실패가 없다(내보내기 · 생성은 LF로 쓴다). 새로 생긴 추적 안 된 파일은 `git diff`가 보지 않는다.
+- 시험용 조각 · 시험(`packages/api-client/test`)은 그대로 둔다(생성기 · 검사 회귀용). 실제 문서 대조는 `test/real-contract.test.ts` — 허용 목록 = 문서의 공개 · 세션 operation · 생성물 = 문서 · 생성 타입(`authLogin` 본문 `{ id, password }` · 응답 `LoginResult` — 조각의 `loginId`는 실제 문서에 없다).
+- 허용 목록 `contract/open-operations.json`을 02b 문서 기준으로 바꿨다 — `authLogin`(@public) + `authChangePassword` · `authGetMe` · `authLogout`(@session, 자기 자신 대상: 경로 · 쿼리 값 없음, 핸들러는 세션 사용자 · 세션 쿠키만 본다). 권한 영향 있음(PERMS · `rbac-matrix` · `perm-matrix.json`은 그대로).
 
 ## 5. 생성기 선택 — `@hey-api/openapi-ts` **0.99.0**(정확한 판, 루트 devDependencies)
 
@@ -165,3 +165,4 @@ await api.call('approvalsApprove', { path: { id }, ifMatch: rev, idempotencyKey:
 - 2026-12-02 T-P1-02 수정 1(리뷰 TP102-01 ~ 03): `$ref` 끝까지 풀기 · 못 푸는 참조 위반(§1 참조 행 · C11 · C12) · 오류 예시 `code` 필수 · 범위 상태 계열 · `default` 검사(C9) · 공개 · 세션 표시 조건과 허용 목록(§1-1 · §1-1-1 · C10) · 02b x-perm 대조 절차(§4-1) · 02c 목록 갱신(§4-2).
 - 2026-12-02 T-P1-02 수정 2(재리뷰 TP102-04 · 05): Path Item 참조 연쇄의 모든 자리에서 `$ref` + operation 병기 위반(§1 참조 행 · C12) · 하위를 거쳐 돌아오는 순환(재귀 스키마)도 순환으로 위반(§1 참조 행 · C11) — 재귀 스키마는 허용하지 않는다(기존 ‘순환 금지’ 그대로, 뜻만 분명히).
 - 2026-12-02 T-P1-F114(F-114 · F-112): 허용 목록 항목에 `method` · `path` 필수 — operationId · 메서드 · 경로 · 표시 넷을 대조(§1-1-1 · C10, 목록 모양 · 예시 갱신) · `webhooks` · `callbacks`가 있으면 ‘지원 전’으로 위반(C13 신설). 허용 목록 내용은 그대로(`authLogin` `@public` 하나, `POST /api/v1/auth/login`).
+- 2026-12-03 T-P1-02c: 허용 목록을 실제 문서 기준으로(@session 3건 추가 — 권한 영향 있음) · 실제 문서로 생성물 커밋 · `api:verify`(T5)를 루트 스크립트와 `ci`(build 뒤)에 이음(§4-2).
