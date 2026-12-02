@@ -85,5 +85,8 @@
 | F-079 | T-P0-03 재리뷰 2 TP003-08(높음 → 중간) | 2026-12-02 리뷰(Codex) | 중간 | trace-check.mjs:105 — vitest-tasks.json 경로가 있지만 읽을 수 없으면(폴더 등) readFileSync 예외로 start까지 멈춤(종료 코드 ≠ 0이라 실패 쪽 · 거짓 통과 아님) | 읽기 예외를 기록 오류로 바꿔 end 실패 이유로 표시, start는 기존 규칙 | 열림 |
 | F-080 | T-P0-03 재리뷰 2 TP003-09 | 2026-12-02 리뷰(Codex) | 중간 | trace-lib.mjs:286 — 러너가 수집하지 않는 fixture · 도우미도 이름이 .test.* · .spec.*이면 ‘실행 사실 없음’으로 end를 막음(지금 해당 0) | 파일별 누락 검사에 vitest include · Playwright testMatch/testIgnore 반영 | 열림 |
 | F-081 | T-P0-03 재리뷰 2 TP003-10 | 2026-12-02 리뷰(Codex) | 중간 | trace-lib.mjs:392 — vitest.json에 testResults 배열이 없으면 파일별 시험 수 대조를 건너뜀 | testResults 필수 확인 · 형식 다르면 관문 실패 이유 | 열림 |
+| F-082 | T-P1-01 리뷰 TP101-02 | 2026-12-02 리뷰(Codex) | 중간 | apps/api/test/integration/pg.ts:26 — 마이그레이션 실패 때 컨테이너 정리 안 됨 · pool.end() 실패 때 container.stop() 미도달 | 초기화 실패 경로 정리 · finally에서 stop | 열림 |
+| F-083 | T-P1-01 구현 보고 | 2026-12-02 조정자 | 중간 | trace:test는 기본 vitest 설정만 돌려 `test:integration` 결과가 실행 기록 · test:record 요약에 안 들어감 | **P1 끝(G6) 전**: trace-test.mjs에 통합 시험 러너 추가(러너 판정 · vitest-tasks · allure 연결) — 그 전까지 G6에서 조정자가 `npm run test:integration`을 따로 돌리고 결과를 progress에 | 열림 |
+| F-084 | T-P1-01 환경 사고 | 2026-12-02 조정자 | 높음(환경) | 작업 worktree에서 npm install → 안쪽 접합(apps/api/node_modules → main)을 따라 main의 @nestjs/common · core · platform-fastify · @fastify/* · file-type · find-my-way 폴더가 비워짐(16:27) → 다른 worktree build TS2307. 조정자가 main `npm install`로 복구(build exit 0) | 근본 = F-059(lock dedupe로 apps/api/node_modules 없애기). 그 전까지 contract.md 규칙 3(설치 전 안쪽 접합 떼기) · 지시서에 ‘npm install 금지/접합 먼저 떼기’ | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).

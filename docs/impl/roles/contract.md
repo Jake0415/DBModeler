@@ -18,7 +18,8 @@
    - DB 스키마 + `npm run db:generate`로 만든 SQL 마이그레이션(검토 가능한 SQL). 데이터를 지우는 마이그레이션은 만들지 않는다(필요하면 조정자에게).
    - API 계약: 엔드포인트 · 요청/응답 타입 · 오류 코드 · 권한 id(OpenAPI · `packages/api-client`).
 2. 권한표(PERMS)는 바꾸지 않는다. 바꿔야 하면 조정자에게 묻는다(사람 승인 필요). `docs/impl/rbac-matrix.md` · `e2e/rbac/perm-matrix.json`이 바뀌는 변경은 권한표 변경이다. **예외: 지시서에 `권한표 변경 승인: D-<번호>`가 있을 때만** 그 내용대로 고치고 `npm run rbac:matrix`로 기준 파일을 갱신한 뒤, 표의 차이(바뀐 칸 목록)를 보고에 붙인다.
-3. 의존성: `npm install <패키지> -w <워크스페이스>`로 추가하고 `package-lock.json`을 커밋한다. worktree의 `node_modules`는 main과 공유되므로(접합 지점) 설치는 main의 `node_modules`를 바꾼다 — 보고에 추가한 패키지를 적어 조정자가 병합 뒤 main에서 `npm install`로 맞추게 한다.
+3. 의존성: `npm install <패키지> -w <워크스페이스>`로 추가하고 `package-lock.json`을 커밋한다. **작업 worktree에서 설치하기 전에 안쪽 접합을 먼저 뗀다** — `cmd /c rmdir appsapi
+ode_modules`(접합만 지움, 대상은 그대로. 다른 `apps/*` · `packages/*` 안쪽 접합도 같은 식). 떼지 않고 설치하면 npm이 접합을 따라가 **main의 패키지를 지운다**(2026-12-02 T-P1-01에서 main `apps/api/node_modules/@nestjs/*`가 비워짐, F-084). 루트 `node_modules` 접합은 설치 때 worktree 전용 폴더로 바뀐다(F-067 — main은 바뀌지 않음). 보고에 추가한 패키지를 적어 조정자가 병합 뒤 main에서 `npm install`로 맞추게 한다.
 4. 시드는 개발 · 시험 전용과 운영 시드를 섞지 않는다(시험 계정 = `@neodb/domain` TEST_ACCOUNTS).
 
 ## 완료 기준
