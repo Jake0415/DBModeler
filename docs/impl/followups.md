@@ -121,5 +121,10 @@
 | F-115 | T-P1-02 재리뷰 1 | 2026-12-02 리뷰(Codex) TP102-07 | 중간 | cli/shared.ts:45 — 허용 목록 변경 = ‘권한 영향 있음’ 보고를 검사가 강제하지 않음(문서 규칙뿐) | 제출 관문(G1 · 조정자 판정)에서 목록 diff ↔ 보고 대조 — 조정자 판정 점검표에 넣기 | 열림 |
 | F-116 | T-P1-03b 수정 2 | 2026-12-02 구현자 보고 | 중간 | packages/db describeDbTarget이 주소의 호스트 · 포트만 보지만 pg-connection-string은 쿼리 `host` · `port` · `user`를 우선 — `?host=다른서버`면 ‘대상 DB’ 알림이 실제 접속 대상과 다름(F-092 같은 사고 방지 장치의 정확도) | describeDbTarget을 pg-connection-string 해석 결과로 | 열림 |
 | F-117 | T-P1-03b 수정 2 | 2026-12-02 구현자 보고 | 낮음 | packages/db scripts/seed-test.ts:89가 formatDbError 없이 `e.message` 출력 | 한 줄 — formatDbError 사용 | 열림 |
+| F-118 | T-P1-04 리뷰 | 2026-12-02 리뷰(Codex) TP104-05 | 중간 | session.service.ts:163 — sweeper 두 개가 동시에 돌면 rev 증가 · 통지가 중복될 수 있음(순차 재실행만 시험) | 후보 행 잠금 뒤 새 문장으로 확인 + 동시 실행 시험 | 열림 |
+| F-119 | T-P1-04 리뷰 | 2026-12-02 리뷰(Codex) TP104-06 | 중간 | sess-rev.listener.ts:183 — 5만 건 상한으로 표에서 밀린 사용자는 구독자가 있어도 dropUser 삭제 통지 생략 · 재접속 때 표에 남은 ID만 조회 | 구독자 추적을 표 퇴출과 분리 | 열림 |
+| F-120 | T-P1-04 리뷰 | 2026-12-02 리뷰(Codex) TP104-07 | 중간 | sess-rev.listener.ts:199 — 알림마다 단일 수신 연결에 확인 쿼리 · 타이머 — 대기열 상한 없음 · 하트비트 밀림 | 사용자별 확인 합치기 · 상한 · 넘치면 DB 재동기화 | 열림 |
+| F-121 | T-P1-04 리뷰 | 2026-12-02 리뷰(Codex) TP104-08 | 중간 | sess-rev.listener.ts:305 — 하트비트마다 같은 lost Promise에 콜백 추가 — 장수 연결에서 누적(메모리 누수) | 종료 통지 한 번 등록 · 질의 완료 때 해제 | 열림 |
+| F-122 | T-P1-04 리뷰 | 2026-12-02 리뷰(Codex) TP104-09 | 중간 | test/integration/api.ts:71 — dbHits()가 풀 전체 acquire를 셈 — sweeper와 겹치면 hits === 0 단언 흔들림 | 요청별 계측 또는 sweeper 시점 제어 | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
