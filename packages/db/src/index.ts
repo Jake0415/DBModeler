@@ -31,18 +31,40 @@ function parseDbUrl(raw: string): URL {
   }
 }
 
-/** 로그용 DB 주소 — 비밀번호를 ***로 (호스트 · 포트 · DB 이름 · 사용자는 남긴다) */
+/**
+ * 주소 쿼리에서 값을 가릴 키 — 이름에 pass · secret · token이 들어간 키(대소문자 무관).
+ * 근거(pg 8.23 · pg-connection-string 2.14): 쿼리 값을 모두 연결 설정으로 옮기고 `config.password = 쿼리 password || 사용자 정보 칸` —
+ * 쿼리 password가 연결 비밀번호이고 사용자 정보 칸보다 우선한다. sslpassword(libpq의 개인 키 암호)는 pg가 쓰지 않지만 libpq 꼴 주소에 적힐 수 있어 함께 가린다.
+ * 가리지 않는 키: sslkey · sslcert · sslrootcert(파일 경로 — 내용은 주소에 없고, 경로를 가리면 ‘파일 없음’ 오류를 읽을 수 없다) · user · host · port · options.
+ */
+const SECRET_QUERY_KEY = /pass|secret|token/i;
+
+/** 쿼리 글자(? 뒤)를 훑어 비밀 키의 값만 ***로 바꾼 쿼리와, 가린 값(주소에 적힌 그대로)을 돌려준다 */
+function maskQuery(query: string): { masked: string; secrets: string[] } {
+  const secrets: string[] = [];
+  const masked = query.split('&').map((pair) => {
+    const eq = pair.indexOf('=');
+    if (eq < 1 || !SECRET_QUERY_KEY.test(safeDecode(pair.slice(0, eq)))) return pair;
+    secrets.push(pair.slice(eq + 1));
+    return `${pair.slice(0, eq)}=***`;
+  }).join('&');
+  return { masked, secrets };
+}
+
+/** 로그용 DB 주소 — 사용자 정보 칸 비밀번호와 쿼리의 비밀 값을 ***로 (호스트 · 포트 · DB 이름 · 사용자 · 다른 쿼리 값은 남긴다) */
 function maskDbUrl(u: URL): string {
   const m = new URL(u.href);
   if (m.password) m.password = '***';
+  if (m.search) m.search = maskQuery(m.search.slice(1)).masked;
   return m.href;
 }
 
 /**
  * migrate · seed 같은 스크립트의 실패 로그 — 오류(원인 사슬 포함)의 이름 · 메시지 · 코드 · 상세 · 스택만 글자로 모으고,
- * 그 안의 DATABASE_URL 원문은 가린 주소(비밀번호 ***)로, 비밀번호 글자는 ***로 바꾼다. 오류의 다른 속성(input 등)은 찍지 않는다.
+ * 그 안의 DATABASE_URL 원문은 가린 주소(비밀번호 ***)로, 비밀번호 글자(사용자 정보 칸 · 쿼리 · PGPASSWORD)는 ***로 바꾼다.
+ * 오류의 다른 속성(input 등)은 찍지 않는다.
  */
-export function formatDbError(e: unknown, env: { DATABASE_URL?: string } = process.env): string {
+export function formatDbError(e: unknown, env: { DATABASE_URL?: string; PGPASSWORD?: string } = process.env): string {
   const lines: string[] = [];
   let cur: unknown = e;
   for (let depth = 0; cur !== undefined && cur !== null && depth < 5; depth++) {
@@ -59,25 +81,42 @@ export function formatDbError(e: unknown, env: { DATABASE_URL?: string } = proce
       cur = undefined;
     }
   }
-  return scrubDbSecrets(lines.join('\n'), env.DATABASE_URL);
+  return scrubDbSecrets(lines.join('\n'), env);
 }
 
-function scrubDbSecrets(text: string, raw: string | undefined): string {
-  if (!raw) return text;
+function scrubDbSecrets(text: string, env: { DATABASE_URL?: string; PGPASSWORD?: string }): string {
+  const raw = env.DATABASE_URL;
   let out = text;
-  let secrets: string[];
-  try {
-    const u = new URL(raw);
-    out = out.split(raw).join(maskDbUrl(u));
-    secrets = [u.password, safeDecode(u.password)];
-  } catch {
-    out = out.split(raw).join('(DATABASE_URL — 표시하지 않음)');
-    // 형식이 틀린 주소에서도 '//사용자:비밀번호@' 모양이면 비밀번호를 찾아 가린다
-    const pw = /^[^:]+:\/\/[^:/@]*:(.*)@/.exec(raw)?.[1] ?? '';
-    secrets = [pw, safeDecode(pw)];
+  const secrets: string[] = env.PGPASSWORD ? [env.PGPASSWORD] : []; // pg는 주소에 비밀번호가 없으면 PGPASSWORD를 쓴다
+  if (raw) {
+    // 쿼리 비밀 값 — 주소가 해석되든 안 되든 원문에서 직접 찾는다(? 뒤 ~ # 앞)
+    const q = raw.indexOf('?');
+    if (q >= 0) secrets.push(...maskQuery(raw.slice(q + 1).split('#')[0] ?? '').secrets.flatMap(secretForms));
+    try {
+      const u = new URL(raw);
+      const masked = maskDbUrl(u);
+      out = out.split(raw).join(masked).split(u.href).join(masked); // 원문 꼴 · 정규화된 꼴 둘 다
+      secrets.push(...secretForms(u.password), ...maskQuery(u.search.slice(1)).secrets.flatMap(secretForms));
+    } catch {
+      out = out.split(raw).join('(DATABASE_URL — 표시하지 않음)');
+      // 형식이 틀린 주소에서도 '//사용자:비밀번호@' 모양이면 비밀번호를 찾아 가린다
+      secrets.push(...secretForms(/^[^:]+:\/\/[^:/@]*:(.*)@/.exec(raw)?.[1] ?? ''));
+    }
   }
-  for (const s of secrets) if (s) out = out.split(s).join('***');
-  return out;
+  // 긴 값부터 — 한 비밀번호가 다른 비밀번호의 일부일 때 나머지 글자가 남지 않게
+  for (const s of [...new Set(secrets)].filter(Boolean).sort((a, b) => b.length - a.length)) out = out.split(s).join('***');
+  // DATABASE_URL과 다른 주소가 섞여 있어도 주소 모양(scheme://사용자:비밀번호@ · ?비밀키=값)의 비밀 값은 가린다
+  return out
+    .replace(/(?<![a-z0-9+.-])([a-z][a-z0-9+.-]*:\/\/[^\s:/@]*):[^\s/@]+@/gi, '$1:***@')
+    .replace(/([?&][^\s=&#]*(?:pass|secret|token)[^\s=&#]*=)[^\s&#]*/gi, '$1***');
+}
+
+/** 비밀 값 하나가 글에 나타날 수 있는 꼴 — 주소에 적힌 그대로 · 퍼센트를 푼 값 · +를 빈칸으로 푼 값(pg가 쿼리를 읽는 방식) · 다시 퍼센트로 적은 값 */
+function secretForms(v: string): string[] {
+  if (!v) return [];
+  const plain = safeDecode(v);
+  const form = safeDecode(v.replace(/\+/g, ' '));
+  return [v, plain, form, encodeURIComponent(plain), encodeURIComponent(form)];
 }
 
 function safeDecode(s: string): string {
