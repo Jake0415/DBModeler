@@ -1,0 +1,344 @@
+{
+ "task": "T-P1-14 collab 고정 · 제출 스파이크",
+ "measuredAt": "2026-12-02T08:05:37.073Z",
+ "environment": {
+  "node": "v26.13.1",
+  "os": "Windows_NT 10.0.26300",
+  "cpu": "AMD Ryzen 5 5600X 6-Core Processor × 12",
+  "postgres": "18.7 (Debian 18.7-1.pgdg13+5)",
+  "packages": {
+   "@hocuspocus/server": "4.9.0",
+   "@hocuspocus/provider": "4.9.0",
+   "yjs": "13.6.33",
+   "pg": "8.23.1"
+  },
+  "note": "서버(자식 프로세스) · 클라이언트(시험 프로세스) · PostgreSQL(도커)이 한 PC에서 돈다"
+ },
+ "document": {
+  "entities": 300,
+  "attrs": 3600,
+  "relations": 500,
+  "stateBytes": 531502
+ },
+ "summary": [
+  {
+   "clients": 5,
+   "updatesPerClient": 200,
+   "rounds": 10,
+   "updatesSent": 10000,
+   "lost": 0,
+   "rejected": 4958,
+   "rejectedEqualsSentAfterPin": true,
+   "hashMismatchRounds": 0,
+   "pinMsP50": 87.1,
+   "pinMsP95": 132
+  },
+  {
+   "clients": 10,
+   "updatesPerClient": 200,
+   "rounds": 10,
+   "updatesSent": 20000,
+   "lost": 0,
+   "rejected": 9594,
+   "rejectedEqualsSentAfterPin": true,
+   "hashMismatchRounds": 0,
+   "pinMsP50": 125.5,
+   "pinMsP95": 161.9
+  }
+ ],
+ "restartRecoveryMs": {
+  "replayOnly": 407.3,
+  "withCheckpoints": 389.6,
+  "pinned": 358.9
+ },
+ "concurrency": [
+  {
+   "clients": 5,
+   "updatesPerClient": 200,
+   "entities": 300,
+   "rounds": 10,
+   "sent": 10000,
+   "accepted": 5042,
+   "rejected": 4958,
+   "rejectedInFlight": 3958,
+   "rejectedAfterPinResponse": 1000,
+   "unknown": 0,
+   "lost": 0,
+   "leaked": 0,
+   "rowsAfterPin": 0,
+   "serverLeakedWrites": 0,
+   "serverStashed": 0,
+   "seqGaps": 0,
+   "rejectCountDiff": 0,
+   "unackedAccepted": 0,
+   "hashMismatchRounds": 0,
+   "pinMs": {
+    "p50": 87.1,
+    "p95": 132,
+    "max": 132
+   },
+   "pinServerMs": {
+    "total": {
+     "p50": 84.5,
+     "p95": 126.2,
+     "max": 126.2
+    },
+    "flush": {
+     "p50": 2.1,
+     "p95": 36.4,
+     "max": 36.4
+    },
+    "hash": {
+     "p50": 19,
+     "p95": 28,
+     "max": 28
+    },
+    "commit": {
+     "p50": 65.5,
+     "p95": 79.7,
+     "max": 79.7
+    }
+   },
+   "updateLogBytesPerRound": 25763
+  },
+  {
+   "clients": 10,
+   "updatesPerClient": 200,
+   "entities": 300,
+   "rounds": 10,
+   "sent": 20000,
+   "accepted": 10406,
+   "rejected": 9594,
+   "rejectedInFlight": 7594,
+   "rejectedAfterPinResponse": 2000,
+   "unknown": 0,
+   "lost": 0,
+   "leaked": 0,
+   "rowsAfterPin": 0,
+   "serverLeakedWrites": 0,
+   "serverStashed": 0,
+   "seqGaps": 0,
+   "rejectCountDiff": 0,
+   "unackedAccepted": 0,
+   "hashMismatchRounds": 0,
+   "pinMs": {
+    "p50": 125.5,
+    "p95": 161.9,
+    "max": 161.9
+   },
+   "pinServerMs": {
+    "total": {
+     "p50": 113.9,
+     "p95": 135.9,
+     "max": 135.9
+    },
+    "flush": {
+     "p50": 51.6,
+     "p95": 76.4,
+     "max": 76.4
+    },
+    "hash": {
+     "p50": 17.7,
+     "p95": 31.2,
+     "max": 31.2
+    },
+    "commit": {
+     "p50": 30.1,
+     "p95": 82.2,
+     "max": 82.2
+    }
+   },
+   "updateLogBytesPerRound": 53735
+  }
+ ],
+ "humanPace": {
+  "paceMs": 50,
+  "clients": 10,
+  "updatesPerClient": 40,
+  "entities": 300,
+  "rounds": 5,
+  "sent": 2000,
+  "accepted": 1000,
+  "rejected": 1000,
+  "rejectedInFlight": 800,
+  "rejectedAfterPinResponse": 200,
+  "unknown": 0,
+  "lost": 0,
+  "leaked": 0,
+  "rowsAfterPin": 0,
+  "serverLeakedWrites": 0,
+  "serverStashed": 0,
+  "seqGaps": 0,
+  "rejectCountDiff": 0,
+  "unackedAccepted": 0,
+  "hashMismatchRounds": 0,
+  "pinMs": {
+   "p50": 55.5,
+   "p95": 130.9,
+   "max": 130.9
+  },
+  "pinServerMs": {
+   "total": {
+    "p50": 52.7,
+    "p95": 117.2,
+    "max": 117.2
+   },
+   "flush": {
+    "p50": 1.9,
+    "p95": 3.3,
+    "max": 3.3
+   },
+   "hash": {
+    "p50": 26.8,
+    "p95": 33.4,
+    "max": 33.4
+   },
+   "commit": {
+    "p50": 20.5,
+    "p95": 83.8,
+    "max": 83.8
+   }
+  },
+  "updateLogBytesPerRound": 10068
+ },
+ "quiesced": {
+  "clients": 10,
+  "updatesPerClient": 200,
+  "entities": 300,
+  "rounds": 5,
+  "sent": 10000,
+  "accepted": 10000,
+  "rejected": 0,
+  "rejectedInFlight": 0,
+  "rejectedAfterPinResponse": 0,
+  "unknown": 0,
+  "lost": 0,
+  "leaked": 0,
+  "rowsAfterPin": 0,
+  "serverLeakedWrites": 0,
+  "serverStashed": 0,
+  "seqGaps": 0,
+  "rejectCountDiff": 0,
+  "unackedAccepted": 0,
+  "hashMismatchRounds": 0,
+  "pinMs": {
+   "p50": 38.1,
+   "p95": 64.1,
+   "max": 64.1
+  },
+  "pinServerMs": {
+   "total": {
+    "p50": 36.1,
+    "p95": 60.3,
+    "max": 60.3
+   },
+   "flush": {
+    "p50": 0,
+    "p95": 0,
+    "max": 0
+   },
+   "hash": {
+    "p50": 18.7,
+    "p95": 21.9,
+    "max": 21.9
+   },
+   "commit": {
+    "p50": 17.6,
+    "p95": 38.4,
+    "max": 38.4
+   }
+  },
+  "updateLogBytesPerRound": 105778,
+  "liveDocsMatchingPinHash": 50,
+  "liveDocs": 50
+ },
+ "revoke": {
+  "samples": 20,
+  "ms": {
+   "p50": 15.6,
+   "p95": 22.3,
+   "max": 22.3
+  }
+ },
+ "restart": {
+  "replayOnly": {
+   "checkpointEvery": 1000000,
+   "pinnedBeforeKill": false,
+   "updatesInLog": 2000,
+   "bootMs": 247.3,
+   "loadMs": 83.9,
+   "loadFetchMs": 12.8,
+   "loadApplyMs": 70.8,
+   "loadCheckpointSeq": 0,
+   "loadCheckpointBytes": 508401,
+   "loadReplayedUpdates": 2000,
+   "loadReplayedBytes": 53420,
+   "firstClientSyncMs": 160,
+   "recoveryMs": 407.3,
+   "hashEqual": true,
+   "statusEqual": true,
+   "pinHashEqual": null
+  },
+  "withCheckpoints": {
+   "checkpointEvery": 500,
+   "pinnedBeforeKill": false,
+   "updatesInLog": 2000,
+   "bootMs": 242.5,
+   "loadMs": 63.1,
+   "loadFetchMs": 10.8,
+   "loadApplyMs": 52.1,
+   "loadCheckpointSeq": 1800,
+   "loadCheckpointBytes": 562881,
+   "loadReplayedUpdates": 200,
+   "loadReplayedBytes": 5580,
+   "firstClientSyncMs": 147.1,
+   "recoveryMs": 389.6,
+   "hashEqual": true,
+   "statusEqual": true,
+   "pinHashEqual": null
+  },
+  "pinned": {
+   "checkpointEvery": 500,
+   "pinnedBeforeKill": true,
+   "updatesInLog": 2000,
+   "bootMs": 234.4,
+   "loadMs": 57.2,
+   "loadFetchMs": 8.9,
+   "loadApplyMs": 48,
+   "loadCheckpointSeq": 2000,
+   "loadCheckpointBytes": 566479,
+   "loadReplayedUpdates": 0,
+   "loadReplayedBytes": 0,
+   "firstClientSyncMs": 124.4,
+   "recoveryMs": 358.9,
+   "hashEqual": true,
+   "statusEqual": true,
+   "pinHashEqual": true
+  }
+ },
+ "replayScale": [
+  {
+   "updates": 2000,
+   "updateLogBytes": 111206,
+   "seedStateBytes": 531502,
+   "finalStateBytes": 587854,
+   "loadMs": 104.7,
+   "loadFetchMs": 43.1,
+   "loadApplyMs": 61.4,
+   "replayed": 2000,
+   "hashEqual": true
+  },
+  {
+   "updates": 20000,
+   "updateLogBytes": 1135848,
+   "seedStateBytes": 508401,
+   "finalStateBytes": 1091349,
+   "loadMs": 277.5,
+   "loadFetchMs": 83,
+   "loadApplyMs": 194.4,
+   "replayed": 20000,
+   "hashEqual": true
+  }
+ ],
+ "benchSeconds": 59.4
+}
