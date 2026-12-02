@@ -65,8 +65,19 @@
 | F-059 | T-P0-06(환경) | 2026-12-02 구현 보고 | 중간 | apps/api/node_modules 미호이스팅 — Nest 12가 tslib 2.9.1 · find-my-way 9.10.2 · light-my-request 6.8.1 · file-type 22.3.0을 고정, 루트는 tslib 2.8.1(rxjs) · find-my-way 9.10.0 · light-my-request 6.6.0(fastify) | T-P0-05 병합 뒤 계약 작업: main에서 `npm dedupe` 또는 루트 버전을 Nest 고정 버전으로 맞춰 lock 재생성 → apps/api/node_modules 없애기. worktree-env.ps1 접합은 안전망으로 유지 | 열림 |
 | F-060 | T-P0-02 보고 | 2026-12-02 | 낮음 | trace-check.mjs ‘추적표가 오래됨’ 문구가 ‘입력(출처 · assign · behaviors)’ — 목업이 빠짐 | T-P0-03 지시서에 넣음 | 열림 |
 | F-061 | T-P0-02 수정 1 보고 | 2026-12-02 | 낮음 | trace-test.mjs가 .trace/runs/<시각>/ 폴더를 만든 뒤 inputsHash()를 부름 — 지문 계산 실패 시 meta 없는 빈 실행 폴더가 남음(trace-check는 실패 쪽이라 안전) | 지문 계산을 폴더 생성 앞으로 — T-P0-05 병합 뒤 trace-test.mjs를 고치는 다음 작업에서 | 열림 |
-| F-062 | T-P0-06 리뷰 R03 | 2026-12-02 리뷰(Codex) | 중간 | worktree-env.ps1 — 속성 조회 실패를 경로 없음으로 처리, 개별 접합 해제 예외 때 뒤쪽 접합 미시도 → 접합이 남은 채 후크가 지나갈 수 있음 | 경로 없음과 조회 실패 구분 · 모든 후보 해제 시도 뒤 하나라도 실패면 후크 실패 | 열림 |
+| F-062 | T-P0-06 리뷰 R03 | 2026-12-02 리뷰(Codex) | 중간 | worktree-env.ps1 — 속성 조회 실패를 경로 없음으로 처리, 개별 접합 해제 예외 때 뒤쪽 접합 미시도 → 접합이 남은 채 후크가 지나갈 수 있음 | 경로 없음과 조회 실패 구분 · 모든 후보 해제 시도 뒤 하나라도 실패면 후크 실패 | 처리됨(T-P0-06 수정 1 — 재리뷰 해결 확인) |
 | F-063 | T-P0-02 재리뷰 TP002-02 | 2026-12-02 리뷰(Codex) | 중간 | trace-lib.mjs:40 — 중첩 폴더의 빈 .git 디렉터리가 존재 검사를 통과하면 git이 상위 저장소로 지문을 계산할 수 있음 | git rev-parse --show-toplevel을 기준 폴더와 대조 | 열림 |
 | F-064 | T-P0-02 재리뷰 TP002-03 | 2026-12-02 리뷰(Codex) | 중간 | trace-lib.mjs:48 — 예외 cause에 원본 git 오류(stdout · stderr 전체)가 남아 CLI 로그에 출력될 수 있음 | cause 제거, stderr 앞부분만 · 민감 값 점검 | 열림 |
+| F-065 | T-P0-05 리뷰 05 | 2026-12-02 리뷰(Codex) | 중간 | test-record.mjs:50 — JSON을 쓴 뒤 MD 쓰기 실패 시 JSON만 남고 재실행은 ‘이미 있음’으로 거부 | 두 번째 쓰기 실패 때 이번 호출이 만든 파일만 정리 · 재실행 성공 시험 | 열림 |
+| F-066 | T-P0-05 리뷰 06 | 2026-12-02 리뷰(Codex) | 중간 | trace-test.mjs:40 — Allure 리포터 초기화 · 쓰기 오류가 vitest로 전파되어 meta만으로 시험 실패와 Allure 실패를 구분하기 어려움 | 러너 실패 차단은 유지하고 리포터 오류 원인을 meta에 기록 · 실패 경로 시험 | 열림 |
+| F-067 | T-P0-05 구현 관찰 | 2026-12-02 조정자 | 낮음 | 작업 worktree에서 npm install을 하면 Orca가 만든 루트 node_modules 접합이 worktree 전용 실제 폴더로 바뀜(main 공유 아님) — contract.md ‘설치는 main의 node_modules를 바꾼다’ 문구와 다름 | contract.md · 02-dev-setup 문구 정정(조정자 · 계약) | 열림 |
+| F-068 | T-P0-03 리뷰 TP003-03 | 2026-12-02 리뷰(Codex) | 중간 | trace-lib.mjs:152 — 같은 파일의 다른 describe에 같은 제목의 시험이 둘 다 미통과여도 한 건으로 보고 | 시험 식별자 · 전체 스위트 경로로 구분, 정적 선언과 실행 결과 합칠 때 중복 제거 | 열림 — 메모(T-P0-03 수정 1): vitest includeTaskLocation을 켜면 파일:줄 키로 풀림 · 실행 결과로 예상 실패를 알려면 사용자 리포터 필요(trace-test · vitest.config 소유 작업에서) |
+| F-069 | T-P0-05 보안 판정 02(needs_review) | 2026-12-02 보안 판정(Codex Security) | 높음(판정 대기) | Allure Awesome 3.33.0 보고서의 Playwright trace 열기 버튼이 trace.playwright.dev를 열고 trace Blob을 postMessage로 외부 출처에 넘김 — HTML src · href 검사로 못 잡음. 지금(vitest만)은 닿지 않고 T-P1-11에서 Playwright trace 첨부가 연결되면 활성화 | **T-P1-11 지시서 필수**: 보고서에서 외부 뷰어 연결 제거 · 로컬 열기/내려받기 유지 + QA 동적 확인(버튼 클릭 시 외부 요청 · 출처 간 전달 0) → 보안 판정 다시 | 열림 |
+| F-070 | T-P0-06 재리뷰 R04(높음 → 조정자 기각 · 낮음) | 2026-12-02 리뷰(Codex) | 낮음 | worktree-env.ps1:193 — apps/api 같은 워크스페이스 폴더 자체가 다른 worktree를 가리키는 접합이면 -Drop이 그쪽 node_modules 접합을 풀 수 있음(마지막 항목만 검사) | 해제 경로의 상위(apps · packages · 패키지 폴더)가 재분석 지점이거나 worktree 밖이면 후크 중단 | 열림 |
+| F-071 | T-P0-06 재리뷰 R05 | 2026-12-02 리뷰(Codex) | 중간 | worktree-env.ps1:141 — 대상 비교를 소문자로 해 대소문자 구분 폴더에서 NODE_MODULES와 node_modules를 같게 봄 | 파일시스템 대소문자 구분 반영 비교 | 열림 |
+| F-072 | T-P0-06 재리뷰 R06 | 2026-12-02 리뷰(Codex) | 중간 | 02-dev-setup.md:39 · 오류 메시지의 rmdir 안내가 셸을 안 밝힘(PowerShell rmdir = Remove-Item 별칭) · 파일 링크 · 조회 오류 절차 없음 | CMD `rmdir "<경로>"`(비재귀) 명시 · 링크 유형별 절차 | 열림 |
+| F-073 | T-P0-05 재리뷰 07(높음 → 조정자 기각 · 낮음) | 2026-12-02 리뷰(Codex) | 낮음 | test:report 두 실행이 같은 이력을 읽고 동시에 게시하면 나중 것이 먼저 것의 이력 행을 지움 — 운영 절차상 조정자가 main에서 한 번만 실행 | 이력 읽기 ~ 게시 잠금 파일 | 열림 |
+| F-074 | T-P0-05 재리뷰 08 | 2026-12-02 리뷰(Codex) | 중간 | test-record-lib.mjs:151 — 알려진 홈 목록에 없는 Windows 사용자 홈 뒤의 진단 문구까지 가려질 수 있음 | 경로 끝 구분 · 인접 문구 보존 시험 | 열림 |
+| F-075 | T-P0-05 수정 2 구현 보고 | 2026-12-02 | 낮음 | 비밀 이름 규칙 SESSION 때문에 Windows 기본 변수 SESSIONNAME 값(Console)까지 요약에서 *** 로 가려짐 — 누출 아님, 읽기 손실 | 알려진 비밀 아닌 변수(SESSIONNAME 등) 예외 목록 | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).

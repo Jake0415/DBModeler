@@ -18,6 +18,8 @@
     "trace:extract": "node scripts/trace-extract.mjs",
     "trace:test": "node scripts/trace-test.mjs",
     "trace:check": "node scripts/trace-check.mjs",
+    "test:record": "node scripts/test-record.mjs",
+    "test:report": "node scripts/test-report.mjs",
     "typecheck": "tsc -b packages/domain packages/rules packages/db apps/api",
     "db:up": "docker compose -f infra/docker-compose.dev.yml up -d",
     "db:down": "docker compose -f infra/docker-compose.dev.yml down",
@@ -32,6 +34,8 @@
     "@playwright/cli": "0.1.25",
     "@types/node": "^26.6.11",
     "@vitest/coverage-v8": "5.1.2",
+    "allure": "3.33.0",
+    "allure-vitest": "3.15.0",
     "typescript": "~6.0.3",
     "vitest": "^5.1.2"
   }
