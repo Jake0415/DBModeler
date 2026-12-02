@@ -23,3 +23,6 @@ e2e/baseline/
 .trace/
 # Playwright CLI output (may contain credentials)
 .playwright-cli/
+
+# 시험 이력 보고서(Allure 3) — npm run test:report (docs/impl/03-test-plan.md §6-1)
+.test-history/
