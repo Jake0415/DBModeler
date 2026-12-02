@@ -53,7 +53,7 @@
 - 단계 사이: **단계마다 멈춤**(킥오프 값이 비어 기본값 — 사용자가 조정자에게 맡김 2026-12-02)
 - 멈출 지점: P0 확인 · 도구 작업 병합 뒤 요약 보고
 - 시작 확인(2026-12-02): 기준 커밋 main = origin/main `d2a5bda` 깨끗함 · Codex 0.173.0 · Claude Code 2.1.334 · 모델 4종 실제 응답 일치(gpt-6.2-sol · gpt-6.2-astra `model:` 줄, claude-opus-5-5 · claude-fable-5-2 `modelUsage`) · 개발 DB `neodb-dev-postgres`(postgres:18.7)가 꺼져 있어(Exited 255) 조정자가 `npm run db:up`으로 올림(healthy, 사용자 위임) · 사용량(`orca account list`) Claude 세션 1% · 주간 0% · Fable 주간 0%, Codex 주간 1% · `trace:check --phase P1 --gate start` 통과(2821행, P1 97행 = 테스트 없음 96 · 제외 1)
-- P0 확인(시험 계획 §3 P0 줄): 추적표 최신(`trace:extract` 변화 없음) · 목업 기준 스크린샷 = 12-02 09:48 촬영(마지막 목업 커밋 ef695af 09:12 뒤, 그 뒤 목업 · 동작 · 화면 목록 커밋 없음 → 다시 찍지 않음) · 시험 계정 14개(TEST_ACCOUNTS — tbiz 포함, DB 시드는 첫 worktree 설정 스크립트 `-TestAccounts`에서 확인) · 권한표 기준 파일 일치(`npm test` 51 통과 · 실패 0)
+- P0 확인(시험 계획 §3 P0 줄): 추적표 최신(`trace:extract` 변화 없음) · 목업 기준 스크린샷 = 12-02 09:48 촬영(마지막 목업 커밋 ef695af 09:12 뒤, 그 뒤 목업 · 동작 · 화면 목록 커밋 없음 → 다시 찍지 않음) · 시험 계정 14개(TEST_ACCOUNTS — tbiz 포함, worktree t-p0-01 DB에 시험 계정 14개 시드 확인 — tadm ~ tbiz) · 권한표 기준 파일 일치(`npm test` 51 통과 · 실패 0)
 - 목업 변경 대조(§0-5): 직전 단계 끝 커밋 없음(P0) — 12-02 재촬영 · 재추출 뒤 바뀐 화면 없음
 - 목업 장치 제외(§0-7): 38행 목록 [trace/mockup-device-exempt.md](trace/mockup-device-exempt.md) → ‘확인 필요’
 - 지시서: [specs/](specs/)
@@ -68,8 +68,8 @@
 ## 작업
 | ID | 제목 | 단계 · 묶음 | 담당 | 난이도 | 상태 | 회차(수정) | 모델 | 결과 · 링크 |
 |---|---|---|---|---|---|---|---|---|
-| T-P0-01 | trace:test 러너 실패 = 실패 | P0 도구 | 계약 | L2 | 구현 | 0 | claude-opus-5-5 · high | [지시서](specs/T-P0-01.md) |
-| T-P0-02 | 입력 지문에 목업 파일 | P0 도구 | 계약 | L2 | 구현 | 0 | claude-opus-5-5 · high | [지시서](specs/T-P0-02.md) |
+| T-P0-01 | trace:test 러너 실패 = 실패 | P0 도구 | 계약 | L2 | 구현 | 0 | claude-opus-5-5 · high | [지시서](specs/T-P0-01.md) · Task task_8c113e0df9fc · Dispatch ctx_65bda5e47892 · worktree t-p0-01 · 브랜치 Jake0415/t-p0-01 (기준 fbc2f7a) |
+| T-P0-02 | 입력 지문에 목업 파일 | P0 도구 | 계약 | L2 | 구현 | 0 | claude-opus-5-5 · high | [지시서](specs/T-P0-02.md) · Task task_203a7c5e5795 · Dispatch ctx_7d980ccc2094 · worktree t-p0-02 · 브랜치 Jake0415/t-p0-02 (기준 fbc2f7a) |
 | T-P0-03 | trace:check 태그 없는 실패 · 제외 근거 | P0 도구 | 계약 | L2 | 대기(T-P0-01 병합) | — | — | — |
 | T-P0-05 | 시험 결과 기록(Allure) | P0 도구 | 계약 | L2 | 대기(T-P0-01 병합) | — | — | — |
 
