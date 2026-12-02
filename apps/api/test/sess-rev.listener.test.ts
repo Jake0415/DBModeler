@@ -491,6 +491,20 @@ describe('회수 알림 수신기(LISTEN iam_sess_rev)', () => {
     await l2.stop();
   });
 
+  it('[ARCH-13.6] 멈춘 뒤에 끝난 확인 질의(시간 초과 · 늦은 응답)는 표를 바꾸지도, 다시 붙게 하지도 않는다', async () => {
+    await l.start();
+    l.observe('kim', 3);
+    server.revs.set('kim', 3);
+    server.last.hang = true;
+    server.notify(SESS_REV_CHANNEL, JSON.stringify({ userId: 'kim', rev: 999 })); // 확인 질의가 대기 중일 때
+    await flush();
+    await l.stop(); // 앱이 내려간다
+    await vi.advanceTimersByTimeAsync(OPTS.queryTimeoutMs + OPTS.retryMaxMs); // 그 뒤에 확인 질의의 응답 상한이 지난다
+    expect(l.status().state).toBe('stopped');
+    expect(server.conns).toHaveLength(1);
+    expect(l.latest('kim')).toBe(3);
+  });
+
   it('[ARCH-13.6] 멈추면 연결을 닫고 다시 붙지 않는다 — 표는 남아 거부 판정은 계속 된다', async () => {
     await l.start();
     server.revoke('kim');

@@ -7,7 +7,8 @@ export const SESSION_SWEEP_MS = 60_000;
 /**
  * 사용 기한은 시간이 흘러 지나는 것이라 그 순간 DB에 바뀌는 것이 없다 — 요청이 올 때만 보면
  * 요청 없이 열려 있는 연결(SSE · WS)은 모른다. 그래서 주기적으로 훑어 회수(sess_rev 증가 + 알림)로 바꾼다(설계 §13.6).
- * 프로세스마다 돌아도 된다: 세션이 남은 사람만 올리므로 먼저 훑은 쪽이 지우면 다른 쪽은 할 일이 없다.
+ * 프로세스마다 돌아도 된다: 회수는 ‘본 rev 그대로이고 지금도 중지 · 기한 지남일 때만’ 오르는 조건부 UPDATE라(SessionService.revokeIfStill)
+ * 여러 프로세스가 같은 사람을 동시에 훑어도 한 번만 오르고, 훑는 사이 재활성화 · 기한 연장된 사람은 건드리지 않는다.
  */
 @Injectable()
 export class SessionSweeper implements OnModuleInit, OnApplicationShutdown {
