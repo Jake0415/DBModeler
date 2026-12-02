@@ -96,7 +96,7 @@ export class AuthController {
    */
   @PwChangeAllowed()
   @SessionOnly()
-  @Errors('AUTH_PASSWORD_MISMATCH', 'AUTH_PASSWORD_WEAK', 'AUTH_PASSWORD_SAME')
+  @Errors('AUTH_TEMP_PASSWORD_EXPIRED', 'AUTH_PASSWORD_MISMATCH', 'AUTH_PASSWORD_WEAK', 'AUTH_PASSWORD_SAME')
   @ApiBody({ schema: ref('ChangePasswordRequest') })
   @ApiOkResponse({ description: '비밀번호를 바꿈 — 다른 세션은 끝나고 새 세션 쿠키를 보낸다', schema: ref('Ok') })
   @Post('password')

@@ -679,6 +679,12 @@
                       "message": "요청을 처리하지 않았습니다. 로그인이 필요합니다. 로그인한 뒤 다시 시도하세요"
                     }
                   },
+                  "AUTH_TEMP_PASSWORD_EXPIRED": {
+                    "value": {
+                      "code": "AUTH_TEMP_PASSWORD_EXPIRED",
+                      "message": "임시 비밀번호의 사용 기한(24시간)이 지났습니다. 관리자에게 다시 발급을 요청하세요"
+                    }
+                  },
                   "SESSION_EXPIRED": {
                     "value": {
                       "code": "SESSION_EXPIRED",
@@ -697,7 +703,7 @@
                 }
               }
             },
-            "description": "오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED"
+            "description": "오류 — AUTH_REQUIRED · AUTH_TEMP_PASSWORD_EXPIRED · SESSION_EXPIRED · SESSION_REVOKED"
           },
           "403": {
             "content": {
@@ -723,6 +729,7 @@
         ],
         "x-errors": [
           "AUTH_REQUIRED",
+          "AUTH_TEMP_PASSWORD_EXPIRED",
           "AUTH_PASSWORD_MISMATCH",
           "AUTH_PASSWORD_WEAK",
           "AUTH_PASSWORD_SAME",
