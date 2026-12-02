@@ -1,0 +1,304 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  SESS_REV_CHANNEL, SessRevListener, SessRevTable, decodeSessRev, encodeSessRev,
+  type SessRevConn, type SessRevConnect, type SessRevEvent,
+} from '../src/common/sess-rev.listener.js';
+
+// T-P1-04 회수 전파 — 수신기 · 메모리 표 · payload (설계 §13.6). DB 없이 가짜 연결로 수명 주기를 본다.
+// 실제 PostgreSQL LISTEN/NOTIFY는 통합 시험(test/integration/sess-rev.propagation.test.ts)이 확인한다.
+
+/** 가짜 DB 서버 — 사용자별 rev와 붙어 있는 수신 연결. 끊긴 연결에는 알림이 가지 않는다(실제와 같다) */
+class FakeServer {
+  revs = new Map<string, number>();
+  conns: FakeConn[] = [];
+  refuse = false;
+  attempts = 0;
+  /** 다시 읽기(resync) 응답을 붙잡아 두는 문 */
+  resyncGate: Promise<void> | null = null;
+
+  connect: SessRevConnect = async () => {
+    this.attempts++;
+    if (this.refuse) throw new Error('connect ECONNREFUSED');
+    const c = new FakeConn(this);
+    this.conns.push(c);
+    return c;
+  };
+
+  /** 커밋된 회수 — rev를 올리고 붙어 있는 연결에만 알린다 */
+  revoke(userId: string): number {
+    const rev = (this.revs.get(userId) ?? 0) + 1;
+    this.revs.set(userId, rev);
+    this.notify(SESS_REV_CHANNEL, JSON.stringify({ userId, rev }));
+    return rev;
+  }
+  notify(channel: string, payload: string | undefined) { for (const c of this.conns) c.emit(channel, payload); }
+  get live() { return this.conns.filter((c) => !c.closed); }
+  get last() { return this.conns[this.conns.length - 1]!; }
+}
+
+class FakeConn implements SessRevConn {
+  queries: Array<{ text: string; params?: unknown[] }> = [];
+  listening = false;
+  closed = false;
+  /** true면 질의가 영영 돌아오지 않는다(죽은 연결) */
+  hang = false;
+  private notif: Array<(channel: string, payload: string | undefined) => void> = [];
+  private closeCbs: Array<(err?: Error) => void> = [];
+  constructor(private readonly server: FakeServer) {}
+
+  async query<R = unknown>(text: string, params?: unknown[]): Promise<{ rows: R[] }> {
+    if (this.closed) throw new Error('연결이 닫혔습니다');
+    this.queries.push({ text, params });
+    if (this.hang) return new Promise(() => {});
+    if (/^LISTEN /i.test(text)) { this.listening = true; return { rows: [] }; }
+    if (/sess_rev/i.test(text)) {
+      if (this.server.resyncGate) await this.server.resyncGate;
+      const ids = (params?.[0] ?? []) as string[];
+      // bigint 열은 pg가 문자열로 준다
+      return { rows: ids.filter((id) => this.server.revs.has(id)).map((id) => ({ id, rev: String(this.server.revs.get(id)) })) as R[] };
+    }
+    return { rows: [] };
+  }
+  onNotification(cb: (channel: string, payload: string | undefined) => void) { this.notif.push(cb); }
+  onClose(cb: (err?: Error) => void) { this.closeCbs.push(cb); }
+  async close() { this.closed = true; this.listening = false; }
+  emit(channel: string, payload: string | undefined) { if (this.listening && !this.closed) for (const cb of this.notif) cb(channel, payload); }
+  /** 서버 · 네트워크가 끊음 */
+  drop(err = new Error('server closed the connection unexpectedly')) {
+    this.closed = true; this.listening = false;
+    for (const cb of this.closeCbs) cb(err);
+  }
+}
+
+const OPTS = { retryMinMs: 200, retryMaxMs: 1_600, heartbeatMs: 10_000, queryTimeoutMs: 1_000 };
+
+describe('회수 알림 payload', () => {
+  it('[ARCH-13.6] 사용자와 rev를 JSON으로 싣고 그대로 읽는다', () => {
+    const text = encodeSessRev({ userId: 'kim', rev: 4 });
+    expect(JSON.parse(text)).toEqual({ userId: 'kim', rev: 4 });
+    expect(decodeSessRev(text)).toEqual({ userId: 'kim', rev: 4 });
+  });
+
+  it('[ARCH-13.6] 형식이 맞지 않는 payload는 버린다(null)', () => {
+    const bad = [undefined, '', 'revoke:abc', '{', '[]', 'null', '{"userId":"kim"}', '{"rev":3}', '{"userId":"","rev":3}',
+      '{"userId":7,"rev":3}', '{"userId":"kim","rev":"3"}', '{"userId":"kim","rev":-1}', '{"userId":"kim","rev":1.5}', '{"userId":"kim","rev":1e400}'];
+    for (const p of bad) expect(decodeSessRev(p), String(p)).toBeNull();
+  });
+});
+
+describe('메모리 표(userId → 최신 rev)', () => {
+  it('[ARCH-13.6] 더 큰 rev만 받아들인다 — 뒤로 가지 않는다', () => {
+    const t = new SessRevTable();
+    expect(t.raise('kim', 3)).toBe(true);
+    expect(t.raise('kim', 3)).toBe(false);
+    expect(t.raise('kim', 2)).toBe(false);
+    expect(t.get('kim')).toBe(3);
+    expect(t.raise('kim', 5)).toBe(true);
+    expect(t.get('kim')).toBe(5);
+    expect(t.get('lee')).toBeUndefined();
+  });
+
+  it('[ARCH-13.6] 거부 판정 — 표의 rev가 세션 rev보다 클 때만 회수로 본다(같음 · 모름 · 표가 뒤처짐은 DB 검사로)', () => {
+    const t = new SessRevTable();
+    t.raise('kim', 5);
+    expect(t.isRevoked('kim', 4)).toBe(true); // 거부: 세션이 만들어진 뒤 회수됨
+    expect(t.isRevoked('kim', 0)).toBe(true);
+    expect(t.isRevoked('kim', 5)).toBe(false); // 경계: 같으면 회수 아님 — DB 검사가 판정
+    expect(t.isRevoked('kim', 6)).toBe(false); // 표가 뒤처짐 — DB 검사가 판정
+    expect(t.isRevoked('lee', 0)).toBe(false); // 모르는 사용자 — DB 검사가 판정
+  });
+
+  it('[ARCH-13.6] 상한을 넘으면 오래 건드리지 않은 사용자부터 버린다 — 버려진 사용자는 모름(DB 검사)으로 돌아간다', () => {
+    const t = new SessRevTable(2);
+    t.raise('a', 1); t.raise('b', 1); t.raise('a', 2); t.raise('c', 1);
+    expect(t.size).toBe(2);
+    expect(t.userIds().sort()).toEqual(['a', 'c']);
+    expect(t.isRevoked('b', 0)).toBe(false);
+    expect(t.isRevoked('a', 1)).toBe(true);
+  });
+});
+
+describe('회수 알림 수신기(LISTEN iam_sess_rev)', () => {
+  let server: FakeServer;
+  let l: SessRevListener;
+  beforeEach(() => { vi.useFakeTimers(); server = new FakeServer(); l = new SessRevListener(server.connect, OPTS); });
+  afterEach(async () => { await l.stop(); vi.useRealTimers(); });
+
+  it('[ARCH-13.6] 시작하면 전용 연결 하나로 LISTEN iam_sess_rev 를 걸고 상태가 listening이 된다', async () => {
+    expect(l.status().state).toBe('idle');
+    await l.start();
+    expect(server.conns).toHaveLength(1);
+    expect(server.last.queries[0]!.text).toBe('LISTEN iam_sess_rev');
+    expect(l.status()).toMatchObject({ state: 'listening', reconnects: 0, lastError: null });
+    await l.start(); // 두 번 불러도 연결은 하나
+    expect(server.conns).toHaveLength(1);
+  });
+
+  it('[ARCH-13.6] 알림을 받으면 표가 오르고, 그 전에 만든 세션은 DB를 읽지 않고도 회수로 판정한다', async () => {
+    await l.start();
+    l.observe('kim', 3); // 요청 처리 때 DB에서 읽은 값
+    expect(l.isRevoked('kim', 3)).toBe(false);
+    const rev = server.revoke('kim'); // 다른 프로세스가 커밋한 회수(1) — 표는 큰 쪽(3)을 지킨다
+    expect(rev).toBe(1);
+    expect(l.latest('kim')).toBe(3);
+    server.revs.set('kim', 3);
+    expect(server.revoke('kim')).toBe(4);
+    expect(l.latest('kim')).toBe(4);
+    expect(l.isRevoked('kim', 3)).toBe(true);
+    expect(l.isRevoked('kim', 4)).toBe(false);
+    expect(l.isRevoked('lee', 0)).toBe(false);
+  });
+
+  it('[ARCH-13.6] 다른 채널 · 깨진 payload는 무시하고 죽지 않는다(버린 수만 센다)', async () => {
+    await l.start();
+    server.notify('other_channel', JSON.stringify({ userId: 'kim', rev: 9 }));
+    server.notify(SESS_REV_CHANNEL, 'revoke:kim');
+    server.notify(SESS_REV_CHANNEL, undefined);
+    expect(l.latest('kim')).toBeUndefined();
+    expect(l.status()).toMatchObject({ state: 'listening', ignored: 2, users: 0 });
+    server.revoke('kim');
+    expect(l.latest('kim')).toBe(1);
+  });
+
+  it('[ARCH-13.6] 구독자는 표가 오를 때마다 한 번 통지받고, 해지하면 더 받지 않는다 — 구독자 오류가 수신을 막지 않는다', async () => {
+    await l.start();
+    const got: SessRevEvent[] = [];
+    l.subscribe(() => { throw new Error('구독자 오류'); });
+    const off = l.subscribe((e) => got.push(e));
+    server.revoke('kim');
+    server.notify(SESS_REV_CHANNEL, JSON.stringify({ userId: 'kim', rev: 1 })); // 같은 rev 다시 — 오르지 않음
+    server.revoke('kim');
+    expect(got).toEqual([{ userId: 'kim', rev: 1 }, { userId: 'kim', rev: 2 }]);
+    off();
+    server.revoke('kim');
+    expect(got).toHaveLength(2);
+    expect(l.latest('kim')).toBe(3);
+  });
+
+  it('[ARCH-13.6] 끊긴 동안 놓친 회수를 유효로 답하지 않는다 — 다시 붙기 전에는 모름(DB 검사), 붙으면 LISTEN 뒤 DB에서 다시 읽어 메운다', async () => {
+    await l.start();
+    l.observe('kim', 3); l.observe('lee', 1);
+    server.revs.set('kim', 3); server.revs.set('lee', 1);
+    const got: SessRevEvent[] = [];
+    l.subscribe((e) => got.push(e));
+
+    server.last.drop();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(l.status()).toMatchObject({ state: 'reconnecting', reconnects: 1 });
+    expect(l.status().lastError).toContain('server closed the connection');
+
+    // 끊긴 동안 다른 프로세스가 kim을 회수 — 알림은 이 프로세스에 오지 않는다
+    expect(server.revoke('kim')).toBe(4);
+    expect(l.latest('kim')).toBe(3);
+    expect(l.isRevoked('kim', 3)).toBe(false); // ‘회수 아님’이 아니라 ‘모름’ — 세션 검사는 DB로 간다(통과시키는 창 없음)
+
+    await vi.advanceTimersByTimeAsync(OPTS.retryMinMs);
+    expect(l.status()).toMatchObject({ state: 'listening', reconnects: 1, lastError: null });
+    expect(server.conns).toHaveLength(2);
+    // 순서: LISTEN 먼저, 그다음 추적하던 사용자의 rev 다시 읽기(그 사이 커밋은 알림으로 온다 — 빈틈 없음)
+    const q = server.last.queries;
+    expect(q[0]!.text).toBe('LISTEN iam_sess_rev');
+    expect(q[1]!.text).toMatch(/select .*sess_rev.* from iam\.users/i);
+    expect([...(q[1]!.params![0] as string[])].sort()).toEqual(['kim', 'lee']);
+    expect(l.isRevoked('kim', 3)).toBe(true);
+    expect(l.isRevoked('lee', 1)).toBe(false);
+    expect(got).toEqual([{ userId: 'kim', rev: 4 }]);
+  });
+
+  it('[ARCH-13.6] 다시 읽는 도중에 온 알림과 다시 읽은 값 가운데 큰 쪽이 남는다', async () => {
+    await l.start();
+    l.observe('kim', 3);
+    server.revs.set('kim', 3);
+    server.last.drop();
+    let open!: () => void;
+    server.resyncGate = new Promise<void>((r) => { open = r; });
+    await vi.advanceTimersByTimeAsync(OPTS.retryMinMs); // 다시 붙음 — LISTEN 끝, 다시 읽기는 문 앞에서 대기
+    expect(server.last.listening).toBe(true);
+    expect(l.status().state).toBe('reconnecting'); // 다시 읽기가 끝나야 listening
+    server.notify(SESS_REV_CHANNEL, JSON.stringify({ userId: 'kim', rev: 7 })); // 다시 읽기보다 먼저 도착한 더 새 알림
+    server.revs.set('kim', 6); // 다시 읽기는 그보다 오래된 값을 돌려준다
+    open();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(l.status().state).toBe('listening');
+    expect(l.latest('kim')).toBe(7);
+  });
+
+  it('[ARCH-13.6] 다시 붙기가 계속 실패하면 간격을 두 배씩(상한까지) 늘리며 시도하고, 되면 listening으로 돌아온다', async () => {
+    await l.start();
+    server.refuse = true;
+    server.last.drop();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(server.attempts).toBe(1);
+    await vi.advanceTimersByTimeAsync(200); // 200ms 뒤 1번째
+    expect(server.attempts).toBe(2);
+    expect(l.status()).toMatchObject({ state: 'reconnecting', reconnects: 2, lastError: 'connect ECONNREFUSED' });
+    await vi.advanceTimersByTimeAsync(399);
+    expect(server.attempts).toBe(2);
+    await vi.advanceTimersByTimeAsync(1); // 400ms 뒤 2번째
+    expect(server.attempts).toBe(3);
+    await vi.advanceTimersByTimeAsync(800); // 800ms 뒤 3번째
+    expect(server.attempts).toBe(4);
+    await vi.advanceTimersByTimeAsync(1_600); // 1600ms(상한)
+    expect(server.attempts).toBe(5);
+    await vi.advanceTimersByTimeAsync(1_600); // 상한에서 더 늘지 않는다
+    expect(server.attempts).toBe(6);
+    server.refuse = false;
+    await vi.advanceTimersByTimeAsync(1_600);
+    expect(l.status()).toMatchObject({ state: 'listening', lastError: null });
+    expect(server.live).toHaveLength(1);
+  });
+
+  it('[ARCH-13.6] 처음 연결에 실패해도 시작은 끝나고(프로세스를 막지 않음) 뒤에서 다시 시도한다', async () => {
+    server.refuse = true;
+    await l.start();
+    expect(l.status()).toMatchObject({ state: 'reconnecting', reconnects: 1, lastError: 'connect ECONNREFUSED' });
+    expect(l.isRevoked('kim', 0)).toBe(false);
+    server.refuse = false;
+    await vi.advanceTimersByTimeAsync(OPTS.retryMinMs);
+    expect(l.status().state).toBe('listening');
+  });
+
+  it('[ARCH-13.6] 하트비트 질의가 돌아오지 않으면 죽은 연결로 보고 닫은 뒤 다시 붙는다', async () => {
+    await l.start();
+    const first = server.last;
+    await vi.advanceTimersByTimeAsync(OPTS.heartbeatMs);
+    expect(first.queries.at(-1)!.text).toBe('SELECT 1'); // 살아 있으면 그대로
+    expect(l.status().state).toBe('listening');
+    first.hang = true;
+    await vi.advanceTimersByTimeAsync(OPTS.heartbeatMs + OPTS.queryTimeoutMs);
+    expect(first.closed).toBe(true);
+    expect(l.status().state).toBe('reconnecting');
+    expect(l.status().lastError).toContain('응답 없음');
+    await vi.advanceTimersByTimeAsync(OPTS.retryMinMs);
+    expect(l.status().state).toBe('listening');
+    expect(server.conns).toHaveLength(2);
+  });
+
+  it('[ARCH-13.6] LISTEN이 실패한 연결은 닫고 다시 시도한다(반쯤 붙은 연결을 남기지 않는다)', async () => {
+    const real = server.connect;
+    let failListen = true;
+    const l2 = new SessRevListener(async () => {
+      const c = (await real()) as FakeConn;
+      if (failListen) c.query = async () => { throw new Error('permission denied'); };
+      return c;
+    }, OPTS);
+    await l2.start();
+    expect(l2.status()).toMatchObject({ state: 'reconnecting', lastError: 'permission denied' });
+    expect(server.conns[0]!.closed).toBe(true);
+    failListen = false;
+    await vi.advanceTimersByTimeAsync(OPTS.retryMinMs);
+    expect(l2.status().state).toBe('listening');
+    await l2.stop();
+  });
+
+  it('[ARCH-13.6] 멈추면 연결을 닫고 다시 붙지 않는다 — 표는 남아 거부 판정은 계속 된다', async () => {
+    await l.start();
+    server.revoke('kim');
+    await l.stop();
+    expect(l.status().state).toBe('stopped');
+    expect(server.last.closed).toBe(true);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(server.conns).toHaveLength(1);
+    expect(l.isRevoked('kim', 0)).toBe(true);
+  });
+});
