@@ -64,5 +64,6 @@
 | F-058 | 백엔드 구성 검토 | 2026-12-02 검토 낮음 | 낮음 | guards.ts Origin · 시간대 · drizzle schemaFilter · .env.example · 문서 충돌(03 §6.1 · §6.2 ↔ 01 §13.1 · 03 §17.5) | Origin 이상값 500 → 403, 기관 시간대 설정 하나, 새 스키마는 schemaFilter에, 앱별 env 키, T-P1-14 지시서에 01 §13.1 기준 명시 | 해당 작업 · I-10 보안 점검표 | 열림 |
 | F-059 | T-P0-06(환경) | 2026-12-02 구현 보고 | 중간 | apps/api/node_modules 미호이스팅 — Nest 12가 tslib 2.9.1 · find-my-way 9.10.2 · light-my-request 6.8.1 · file-type 22.3.0을 고정, 루트는 tslib 2.8.1(rxjs) · find-my-way 9.10.0 · light-my-request 6.6.0(fastify) | T-P0-05 병합 뒤 계약 작업: main에서 `npm dedupe` 또는 루트 버전을 Nest 고정 버전으로 맞춰 lock 재생성 → apps/api/node_modules 없애기. worktree-env.ps1 접합은 안전망으로 유지 | 열림 |
 | F-060 | T-P0-02 보고 | 2026-12-02 | 낮음 | trace-check.mjs ‘추적표가 오래됨’ 문구가 ‘입력(출처 · assign · behaviors)’ — 목업이 빠짐 | T-P0-03 지시서에 넣음 | 열림 |
+| F-061 | T-P0-02 수정 1 보고 | 2026-12-02 | 낮음 | trace-test.mjs가 .trace/runs/<시각>/ 폴더를 만든 뒤 inputsHash()를 부름 — 지문 계산 실패 시 meta 없는 빈 실행 폴더가 남음(trace-check는 실패 쪽이라 안전) | 지문 계산을 폴더 생성 앞으로 — T-P0-05 병합 뒤 trace-test.mjs를 고치는 다음 작업에서 | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
