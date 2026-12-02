@@ -9,17 +9,19 @@
 // - 상태: passed · failed · skipped · not-run · no-e2e · no-test · unassigned · bad-task · exempt · exempt-pending · exempt-no-decision
 //   제외: 결정 ID 가 있으면 그 결정 상태(승인 → exempt · 대기 → exempt-pending · 없음 → exempt-no-decision).
 //   결정 ID 없는 목업 장치(BH · 사유 '목업')만 exempt — 보고서에 '목업 장치 제외' 목록과 수(사람 확인 Q-4 대상)
-// - 관문:
-//   --gate start --phase Pn : 추적표 최신 · Pn 행이 모두 배정 · Pn 행의 작업이 01-task-list 의 실제 ID(묶음 이름 'Pn:…' 금지) · 제외 근거
-//   --gate end   --phase Pn : 위 + P1~Pn 행이 모두 passed/exempt(승인 대기 · 근거 없는 제외는 실패 — 단계 없는 행은 P6 끝에서)
+// - 관문(행 판정 = trace-lib gateVerdict 한 곳 — 이 파일은 그 결과만 쓴다):
+//   어느 관문 · 단계든 : 미배정 · 근거 없는 제외(exempt-no-decision) · 없는 작업 ID 는 실패
+//   --gate start --phase Pn : 추적표 최신 · Pn 행의 작업이 01-task-list 의 실제 ID(묶음 이름 'Pn:…' 금지). 승인 대기는 막지 않는다
+//   --gate end   --phase Pn : 위 + P1~Pn 행이 모두 passed/exempt(승인 대기는 범위 P1~Pn 안이면 실패 · 밖이면 무시 · 단계 없는 행은 P6)
 //                             · 최근 실행의 커밋 = HEAD · 변경 없음 · 지문 일치 · 필수 러너 결과 · 러너 종료 코드 모두 0(runnersOk)
 //                             · 태그 없는 시험(추적표 행 ID 태그가 없는 시험)의 실패 · 건너뜀(skip · todo · fixme) · 예상된 실패(fails · test.fail) 0
-//                               — 최근 실행의 vitest.json · playwright.json + 테스트 파일의 정적 선언(vitest JSON 은 it.fails 를 passed 로 남긴다)
+//                               — 최근 실행의 vitest.json · playwright.json + 테스트 파일의 정적 선언(scanTestFiles). vitest JSON 은 it.fails 가
+//                               예상대로 실패하면 passed 로 남기고 fails 표시도 없어, 제목을 정적으로 알 수 없는 .fails/.fail 선언은 '제목 확인 불가'로 실패
 //   종료 코드: 통과 0, 실패 1, 인수 오류 2. --report 는 docs/impl/trace/coverage.md 를 쓴다.
 import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
-import { exemptEndGateRows, exemptStatus, inputsHash, mockupExemptRows, NON_PASSING, PHASES, pIdx, root, TAG, taskIds, untaggedNonPassing } from './trace-lib.mjs';
+import { exemptStatus, gateVerdict, inputsHash, mockupExemptRows, NON_PASSING, PHASES, pIdx, root, scanTestFiles, TAG, taskIds, untaggedNonPassing } from './trace-lib.mjs';
 import { metaRunnerProblems } from './trace-runner.mjs';
 
 /* 인수 */
@@ -50,70 +52,23 @@ const currentHash = inputsHash();
 const tableStale = req.inputsHash !== currentHash;
 
 /* 1) 정적: 테스트 파일에서 it/test 제목의 [ID] (파일별) */
-const TEST_DIRS = ['packages', 'apps', 'e2e'];
-const isTestFile = (p) => /\.(test|spec)\.(ts|tsx|js|mjs)$/.test(p);
-const walk = (dir, out = []) => {
-  if (!existsSync(dir)) return out;
-  for (const n of readdirSync(dir)) {
-    if (n === 'node_modules' || n === 'dist' || n.startsWith('.')) continue;
-    const p = join(dir, n);
-    if (statSync(p).isDirectory()) walk(p, out); else if (isTestFile(p)) out.push(p);
-  }
-  return out;
-};
-// ID 형식(TAG)은 trace-lib — 예: ST-R08 · ARCH-13.1 · BH-_shell-001 · MS-dict-grid-2
-// it/test 다음의 수식어 사슬(.skip · .fails.each · .concurrent.only …)을 모두 잡는다
-const TEST_CALL = /\b(?:it|test)((?:\.[A-Za-z]+)*)\s*(?:\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\))?\s*\(\s*(['"`])((?:\\.|(?!\2).)*)\2/g;
+// 수집은 trace-lib scanTestFiles 하나로 — 주석 · 문자열 · 템플릿 · 정규식 안의 글은 선언이 아니고, 수식어 사슬(.skip · .fails.each ·
+// 줄을 넘는 .concurrent …)을 모두 잡는다. ID 형식(TAG)도 trace-lib — 예: ST-R08 · ARCH-13.1 · BH-_shell-001 · MS-dict-grid-2
 // skipIf · runIf 는 조건에 따라 다르므로 정적 검사가 아니라 러너 결과(건너뜀 · 통과)로 판정한다 — NON_PASSING(skip · todo · fixme · fails · fail)은 trace-lib
-// 주석을 지운다 — 문자열 · 템플릿 · 정규식 리터럴 안의 '//' · '/*' · 따옴표는 보존(간단한 상태 기계)
-const stripComments = (s) => {
-  let out = '';
-  let q = null;
-  for (let i = 0; i < s.length; i++) {
-    const c = s[i];
-    const n = s[i + 1];
-    if (q) { out += c; if (c === '\\') { out += n ?? ''; i++; } else if (c === q) q = null; continue; }
-    if (c === '"' || c === "'" || c === '`') { q = c; out += c; continue; }
-    // 정규식 리터럴: '/' 앞(공백 제외)이 연산자 · 여는 괄호 · 줄 시작 · return 이면 정규식으로 보고 끝 '/'까지 그대로 복사
-    if (c === '/' && n !== '/' && n !== '*' && /(^|[(,=:[!&|?{};+\-*%<>~^]|\breturn|\btypeof)\s*$/.test(out.slice(-20))) {
-      let cls = false;
-      out += c;
-      for (i++; i < s.length && s[i] !== '\n'; i++) {
-        const d = s[i];
-        out += d;
-        if (d === '\\') { out += s[i + 1] ?? ''; i++; continue; }
-        if (d === '[') cls = true; else if (d === ']') cls = false; else if (d === '/' && !cls) break;
-      }
-      continue;
-    }
-    if (c === '/' && n === '/') { while (i < s.length && s[i] !== '\n') i++; out += '\n'; continue; }
-    if (c === '/' && n === '*') { i += 2; while (i < s.length && !(s[i] === '*' && s[i + 1] === '/')) i++; i++; continue; }
-    out += c;
-  }
-  return out;
-};
+const TEST_DIRS = ['packages', 'apps', 'e2e'];
+// scripts/ 의 도구 시험(vitest 가 함께 돌린다)은 태그 없는 시험 검사에만 쓴다(행 태그를 달지 않는다)
+const { files: testFiles, decls } = scanTestFiles(root, [...TEST_DIRS, 'scripts']);
+const e2eFileCount = testFiles.filter((f) => f.startsWith('e2e/')).length;
 const staticTags = new Map(); // id -> Set(파일)
 const nonPassingTags = new Set(); // skip · todo · fixme · 예상 실패(fails/fail)로 선언된 테스트의 ID
 const unknownTags = new Map();
-const decls = []; // 모든 it/test 선언 { file, title, mods } — 태그 없는 시험의 skip · todo · fixme · fails 를 찾는다
-let e2eFileCount = 0;
-// scripts/ 의 도구 시험(vitest 가 함께 돌린다)은 태그 없는 시험 검사에만 쓴다(행 태그를 달지 않는다)
-for (const d of [...TEST_DIRS, 'scripts']) {
-  for (const f of walk(join(root, d))) {
-    const rel = relative(root, f).replace(/\\/g, '/');
-    if (rel.startsWith('e2e/')) e2eFileCount++;
-    const text = stripComments(readFileSync(f, 'utf8'));
-    for (const call of text.matchAll(TEST_CALL)) {
-      const mods = (call[1] ?? '').split('.').filter(Boolean);
-      decls.push({ file: rel, title: call[3], mods });
-      if (d === 'scripts') continue;
-      for (const m of call[3].matchAll(TAG)) {
-        if (mods.some((x) => NON_PASSING.has(x))) nonPassingTags.add(m[1]);
-        const target = ids.has(m[1]) ? staticTags : unknownTags;
-        if (!target.has(m[1])) target.set(m[1], new Set());
-        target.get(m[1]).add(rel);
-      }
-    }
+for (const d of decls) {
+  if (d.file.startsWith('scripts/') || d.title == null) continue;
+  for (const m of d.title.matchAll(TAG)) {
+    if (d.mods.some((x) => NON_PASSING.has(x))) nonPassingTags.add(m[1]);
+    const target = ids.has(m[1]) ? staticTags : unknownTags;
+    if (!target.has(m[1])) target.set(m[1], new Set());
+    target.get(m[1]).add(d.file);
   }
 }
 // 상태 전수 E2E(T-P1-16)가 남기는 기대 역할: e2e/states/expected-roles.json = { "MS-…": ["tadm", "tda", …] }
@@ -219,27 +174,20 @@ const LABEL = {
   'missing-role': '역할 일부 미검증', 'no-test': '테스트 없음', unassigned: '미배정', 'bad-task': '작업 ID 문제',
   exempt: '제외', 'exempt-pending': '제외(사람 결정 대기)', 'exempt-no-decision': '제외(근거 없음)',
 };
-const upTo = (r, p) => r.phase && pIdx(r.phase) >= 1 && pIdx(r.phase) <= pIdx(p);
 // 태그 없는 시험 중 통과하지 않은 것(최근 실행 결과 + 정적 선언) · 목업 장치 제외(결정 ID 없음 + 사유 '목업')
 const untagged = untaggedNonPassing({ results: runnerResults, decls, ids, base: root });
-const UNTAGGED_LABEL = { failed: '실패', skipped: '건너뜀', todo: 'todo', fixme: 'fixme', pending: '미완료', timedOut: '시간 초과', interrupted: '중단', 'expected-fail': '예상된 실패', 'file-failed': '파일 실패' };
+const UNTAGGED_LABEL = { failed: '실패', skipped: '건너뜀', todo: 'todo', fixme: 'fixme', pending: '미완료', timedOut: '시간 초과', interrupted: '중단', 'expected-fail': '예상된 실패', 'unknown-title': '제목 확인 불가(예상된 실패 선언)', 'file-failed': '파일 실패' };
+const where = (x) => (x.line ? `${x.file}:${x.line}` : x.file);
 const untaggedSummary = Object.entries(Object.groupBy(untagged, (x) => x.status)).map(([k, v]) => `${UNTAGGED_LABEL[k] ?? k} ${v.length}`).join(' · ');
 const mockupExempt = mockupExemptRows(all);
 
-let scope = all;
-const bad = [];
+// 범위 · 관문을 막는 행은 trace-lib gateVerdict 하나로(근거 없는 제외는 단계 무관 실패 · 승인 대기는 end 범위 판정) — 시험 계획 §0-7
+const { scope, bad: uniq } = gateVerdict(all, { gate, phase });
 const runProblems = [];
 if (gate) {
   if (tableStale) runProblems.push('추적표가 오래됨 — 입력(출처 · assign · behaviors · 목업)이 바뀌었다. npm run trace:extract 를 다시 실행');
-  const always = all.filter((r) => ['unassigned', 'exempt-no-decision'].includes(r.status) || (r.status === 'bad-task' && /없는 작업 ID/.test(r.problem ?? '')));
-  if (gate === 'start') {
-    scope = all.filter((r) => r.phase === phase);
-    bad.push(...always, ...scope.filter((r) => r.status === 'bad-task'));
-  } else {
-    scope = all.filter((r) => upTo(r, phase));
-    // 승인 대기 · 근거 없는 제외는 그 단계 끝에서 막는다(범위 P1 ~ Pn, 단계 없는 행은 P6 끝) — 시험 계획 §0-7
-    bad.push(...always, ...exemptEndGateRows(all, phase), ...scope.filter((r) => !['passed', 'exempt'].includes(r.status)));
-    // 태그 없는 시험의 실패 · 건너뜀 · 예상된 실패 — 시험 계획 §0-2 · §2 G6 ⑤
+  if (gate === 'end') {
+    // 태그 없는 시험의 실패 · 건너뜀 · 예상된 실패(제목 확인 불가 포함) — 시험 계획 §0-2 · §2 G6 ⑤
     if (untagged.length) runProblems.push(`태그 없는 시험 ${untagged.length}개가 통과하지 않음(${untaggedSummary}) — 아래 목록 · --report`);
     if (!meta) runProblems.push('실행 결과 없음 — npm run trace:test');
     else if (!runComplete) runProblems.push(`최근 실행(${relative(root, runDir)})이 끝나지 않았다(meta ${meta.state}) — 다시 실행`);
@@ -257,9 +205,8 @@ if (gate) {
       }
     }
   }
-} else if (phase) scope = all.filter((r) => upTo(r, phase));
+}
 
-const uniq = [...new Map(bad.map((r) => [r.id, r])).values()];
 const tally = (list) => Object.fromEntries(Object.keys(LABEL).map((k) => [k, list.filter((r) => r.status === k).length]));
 const t = tally(scope);
 console.log(`추적표 ${all.length}행${phase ? ` · 범위 ${gate === 'start' ? phase : `P1~${phase}`} ${scope.length}행` : ''} — ` + Object.entries(t).filter(([, n]) => n).map(([k, n]) => `${LABEL[k]} ${n}`).join(' · '));
@@ -277,7 +224,7 @@ if (gate) {
     console.log(`관문(${gate} ${phase}) 실패`);
     for (const p of runProblems) console.log(`  - ${p}`);
     if (gate === 'end') {
-      for (const x of untagged.slice(0, 20)) console.log(`    · [${UNTAGGED_LABEL[x.status] ?? x.status}] ${x.file} — ${String(x.title).slice(0, 70)} (${x.runner})`);
+      for (const x of untagged.slice(0, 20)) console.log(`    · [${UNTAGGED_LABEL[x.status] ?? x.status}] ${where(x)} — ${String(x.title).slice(0, 70)} (${x.runner})`);
       if (untagged.length > 20) console.log(`    … 외 ${untagged.length - 20}개 (--report 로 전체)`);
     }
     for (const r of uniq.slice(0, 40)) console.log(`  ${r.id} [${LABEL[r.status]}${r.problem ? ` · ${r.problem}` : ''}] ${r.title?.slice(0, 70) ?? ''}`);
@@ -312,10 +259,10 @@ if (writeReport) {
     lines.push('', `## 참고: 'unit'으로 둔 화면 동작 중 화면 표현이 있는 행 (${unitScreen.length})`, '', '> e2e 로 검증해야 하면 assign.json 행에 verify: e2e 를 적는다.', '');
     for (const r of unitScreen) lines.push(`- ${r.id} — ${(r.title ?? '').slice(0, 100)}`);
   }
-  lines.push('', `## 태그 없는 시험 중 통과하지 않은 것 (${untagged.length})`, '', '> 추적표 행 ID 태그가 없는 시험의 실패 · 건너뜀 · 예상된 실패 — 끝 관문 실패. 결과: 최근 실행 + 테스트 파일의 정적 선언(static).', '');
+  lines.push('', `## 태그 없는 시험 중 통과하지 않은 것 (${untagged.length})`, '', '> 추적표 행 ID 태그가 없는 시험의 실패 · 건너뜀 · 예상된 실패 — 끝 관문 실패. 결과: 최근 실행 + 테스트 파일의 정적 선언(static). 제목을 정적으로 알 수 없는 .fails/.fail 선언은 태그를 확인할 수 없어 ‘제목 확인 불가’로 실패(파일:줄).', '');
   if (untagged.length) {
     lines.push(`수: ${untaggedSummary}`, '', '| 상태 | 파일 | 제목 | 러너 |', '|---|---|---|---|');
-    for (const x of untagged) lines.push(`| ${UNTAGGED_LABEL[x.status] ?? x.status} | ${x.file} | ${String(x.title).replace(/\|/g, '/').slice(0, 90)} | ${x.runner} |`);
+    for (const x of untagged) lines.push(`| ${UNTAGGED_LABEL[x.status] ?? x.status} | ${where(x)} | ${String(x.title).replace(/\|/g, '/').slice(0, 90)} | ${x.runner} |`);
   } else lines.push('없음');
   lines.push('', `## 목업 장치 제외 ${mockupExempt.length}행`, '', "> 결정 ID 없이 사유('목업')로 제외한 화면 동작 — 계획 §15 · 시험 계획 §0-7. 사람 확인(Q-4)을 받으면 assign.json 에 decision 이 붙고 그 결정 상태로 판정한다.", '');
   if (mockupExempt.length) {
