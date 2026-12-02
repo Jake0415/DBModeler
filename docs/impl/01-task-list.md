@@ -76,6 +76,7 @@
 | T-P0-02 | **추적 입력 지문에 목업 파일**(`docs/ux/mockups/**`) 포함 — 목업만 바뀌어도 단계 끝 관문이 다시 돌게(§0-5) | 계약(infra) | L2 | — |
 | T-P0-03 | **trace:check가 태그 없는 시험의 실패 · 건너뜀 · 예상된 실패도 실패로** · **승인 대기 제외 · 근거(결정 ID) 없는 제외를 그 단계 끝 관문에서 실패로** · 보고서에 목업 장치 제외 목록 · 사례 수(시험 계획 §0-7) | 계약(infra) | L2 | T-P0-01 |
 | T-P0-04 | **버전 기준선 적용**(백엔드 [01 §14](../arch/01-backend-architecture-v1.md)) — `.nvmrc` · engines · `packageManager` · 의존성 올림(Nest 12 · TS 6 · Vitest 5 · Drizzle 0.45 · @types/node 26) · 빌드 · 시험 통과. 개발 DB PostgreSQL 16 → 18은 **데이터 디렉터리 재생성 = 사람 확인 뒤** | 계약(infra) | L2 | — |
+| T-P0-05 | **시험 결과 기록**([시험 계획 §6-1](03-test-plan.md)) — `allure-vitest` 리포터 · `trace:test`가 실행 폴더에 `allure-results` · `npm run test:record`(요약 JSON · MD를 `docs/impl/test-runs/`에, `--index`로 목록) · `npm run test:report`(Allure 3 정적 HTML + `.test-history/history.jsonl`) · `.gitignore`에 `.test-history/` · 비밀 값이 요약에 안 들어가는지 단위 시험. Playwright Allure 리포터는 T-P1-11이 연결 | 계약(infra) | L2 | T-P0-01 |
 | T-P1-01 | CI · 검사 명령 — 빌드(웹 포함 앱별) · 단위 테스트 · 권한 검사 표 비교 · **lint(ESLint 도입, 루트 `npm run lint`)** · **`npm run test:integration`**(Testcontainers). 이 작업이 병합된 뒤부터 lint는 모든 작업의 검증 명령에 들어간다 | 계약 | L1 | — |
 | T-P1-01b | **CI에 E2E 연결** — CI에서 Playwright 결과(JSON)가 실제로 생기는지 확인 | 계약 | L1 | T-P1-11 |
 | T-P1-02 | **API 계약 규칙**(기능마다 계약 작업이 엔드포인트 · 요청/응답 · 오류 코드 · 권한 id를 먼저 확정) + `packages/api-client` 틀과 생성 스크립트(입력 = OpenAPI 문서 파일) | 계약 | L2 | — |
@@ -190,3 +191,4 @@
 - v1.1(2026-11-25): Codex 리뷰 REV-01 ~ 13 — P1 오프라인 설치 · 복원 리허설(T-P1-15) · 감사 로그 화면(T-P1-10), P2 의존 열 · 기능별 API 계약, ④ 계약(401 계약 · 402 공동 편집)을 ③ 앞으로, 최소 결재 정책 · 열람 판정(201) · 최소 타입 규칙(401), 관계 · FK · 명명 템플릿 · 물리 전환(406) · 표준 맞추기 적용(503), P3 사전 엑셀 끝나는 기준, W2 항목(PN-37 · SC-16 시점 비교 · SC-38 부록)을 P5로, 시나리오 S-14 ~ 17 · S-10/S-11 거부 경로, T-P1-04 → L4, Q-1. 2회차 REV-15: 표준 맞추기로 이어지는 검증을 S-15(③)에서 S-16(⑤)으로. 3회차 REV-16: 완료 화면 버튼 연결을 T-P2-504에.
 - v1.2(2026-12-01): Orca 일괄 구축 준비 — 시험 계획 03-test-plan(시험 층 T1 ~ T13 · 관문 G1 ~ G7) 연결, 화면 27개(DB 카탈로그 SC-50), 시나리오 S-21 · S-22(DB 카탈로그), P5 DB 카탈로그 범위 · 계약 · 시험 기준, 확인 필요 Q-3(고객 피드백 미결 · FB-7 권한표).
 - v1.3(2026-12-02): 백엔드 구성 검토(설계 01 §13 · 인프라 03 §14 · §17.9 대비) 높음 반영 — T-P1-03b 감사 테이블 계약(전후 값 · 월 파티션 · 같은 트랜잭션, 데이터 보존 마이그레이션) · T-P1-17 DB 역할(I-03) · T-P1-18 운영 compose · 이미지(I-01 · I-04) · T-P1-19 nginx(I-02) · T-P2-200 worker 틀, P1 끝나는 기준에 I-01 ~ 03. typecheck 거짓 통과는 T-P0-04에서 고침.
+- v1.4(2026-12-02): T-P0-05 시험 결과 기록(폴더 기록 + Allure, 사람 결정) 추가.

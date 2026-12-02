@@ -108,6 +108,21 @@
 - 단계 끝(progress): 작업 수 · 회차 분포 · 보류 · 후속 · 사용량 · **추적 통과 n / 전체 n** · 성능 측정값 · 보안 지적 수.
 - **최종 인수 사람 확인 체크리스트(G7)**: ① 계정별 로그인 기대(§4 표 — 14개) ② S-18 한 데이터 완주 ③ 사전 엑셀 10만 행 왕복(S-23) ④ 권한 감사 826칸 · 112행 미실행 0 · 불일치 0 ⑤ 성능 표(§3-1) 전 항목 합격 ⑥ 보안 사례(§3-2) 전부 실행 · 치명 · 높음 0 ⑦ 운영 검증(§3-3) — RPO · RTO 안 복구 · 세션 무효화 · 파일 대조 · 큐 재개 · 투영 재구축 기록 ⑧ 추적 통과 = 전체(제외 목록 §0-7) ⑨ followups 남은 것과 처리 단계.
 
+### 6-1. 시험 결과 기록 (2026-12-02 사람 결정 — 폴더 기록 + Allure)
+보고 글만으로는 회차 · 단계에 걸친 이력이 남지 않고, `.trace/runs/`는 git 제외라 worktree를 지우면 사라진다. 그래서 실행 결과를 세 층으로 쌓는다. 외부 서버 · 외부 전송은 없다(오프라인 설치 대상과 같은 조건).
+
+| 층 | 위치 | git | 내용 | 누가 · 언제 |
+|---|---|---|---|---|
+| 원본 결과 | `.trace/runs/<시각>/` + 그 안의 `allure-results/` | 제외 | 러너 JSON · meta · Allure 원본(첨부: Playwright 스크린샷 · trace · 영상) | `npm run trace:test`가 실행마다. worktree를 지우면 함께 사라진다 |
+| 실행 요약 | `docs/impl/test-runs/<YYYYMMDD-HHmm>_<작업 ID 또는 단계-관문>_<회차>.json` + 같은 이름 `.md` | **커밋** | 커밋 · 관문 · 작업 ID · 회차 · 모델 · 러너별 종료 코드 · 통과 / 실패 / 건너뜀 / 미실행 수 · 실패 시험 제목과 추적 ID · 소요 시간 · 입력 지문 | G1(구현자, 자기 브랜치) · G5 · G6(조정자, main) — `npm run test:record -- --task <ID> --gate <G> --round <n>` |
+| 이력 보고서 | main 체크아웃의 `.test-history/`(`history.jsonl` · `reports/<시각>/index.html`) | 제외 | Allure 3 정적 HTML — 추이 · 불안정 시험 · 실패 이력 · 첨부 | 조정자가 G6 뒤 `npm run test:report`. 사람은 `index.html`을 연다 |
+
+- 요약 파일은 **실행마다 새 파일**이다. 같은 파일에 덧붙이지 않는다(병렬 브랜치 병합 충돌 방지). 목록 `docs/impl/test-runs/README.md`는 조정자가 main에서 `npm run test:record -- --index`로 다시 만든다.
+- 요약에는 비밀번호 · 토큰 · 쿠키 · 개인정보를 넣지 않는다(시험 계정 이름만). 첨부(스크린샷 · trace)는 커밋하지 않는다.
+- 작업 보고(`worker_done`)에 요약 파일 경로를 붙인다. T-P0-05 병합 뒤에는 요약 파일 없는 ‘통과’ 보고는 G1 미통과다.
+- 관문 판정은 계속 `trace:check`(최신 실행)가 한다. 요약 · 보고서는 이력 · 증거용이며 판정을 대신하지 않는다.
+- Allure 첨부가 남도록 Playwright 설정은 실패 때 스크린샷 · trace를 남긴다(`retain-on-failure`) — T-P1-11.
+
 ## 7. DB 카탈로그 (P5) 시험 기준 — C1 · C2 계약에서
 목업 단계에서 검토 · 수정한 경계 사례를 구현 시험의 최소 목록으로 쓴다(계약: [03-c1-contract](../ux/review/customer-feedback-1201/03-c1-contract.md) · [05-c2-contract](../ux/review/customer-feedback-1201/05-c2-contract.md), 검토 기록: 같은 폴더 `04-review1-summary.md` · `review-c2-*.md` · `verify*.md`).
 
@@ -130,6 +145,7 @@
 | **trace:test가 러너 실패를 실패로**(결과 파일이 있어도 러너 종료 코드 ≠ 0이면 실패) | **T-P0-01**(계약 · infra) |
 | **입력 지문에 목업 파일**(`docs/ux/mockups/**`)을 넣어 목업만 바뀌어도 관문이 다시 돌게 | **T-P0-02** |
 | **trace:check가 태그 없는 시험의 실패 · 건너뜀도 실패로** · 목업 장치 제외 목록을 보고서에 | **T-P0-03** |
+| **시험 결과 기록**(§6-1) — Allure 리포터(vitest) · `trace:test`가 `allure-results`를 남김 · `test:record` · `test:report` · `docs/impl/test-runs/` · `.test-history/` git 제외 | **T-P0-05**(계약 · infra, T-P0-01 뒤). Playwright 리포터 연결은 T-P1-11 |
 | `npm run lint` · CI · `npm run test:integration` | T-P1-01 |
 | Playwright 의존성 · 브라우저 설치 · 루트 스크립트(`e2e`, `e2e:db:prepare`) — 루트 package.json은 계약 담당 소유 | **T-P1-11a**(계약) → T-P1-11(QA) |
 | CI에 E2E 연결 · CI에서 Playwright 결과가 생기는지 확인 | **T-P1-01b**(계약, T-P1-11 뒤) |
@@ -143,3 +159,4 @@
 ## 9. 변경 기록
 - 2026-12-01: 처음 작성 — Orca 일괄 구축(P0 → P6)용 시험 층 · 관문 · 단계별 범위 · 데이터 · 실패 처리 · 보고 · DB 카탈로그 기준.
 - 2026-12-01 Codex 검토(DOC-01 ~ 19) 반영: 러너 결과 직접 확인 · 필수 사례 목록 · 목업 변경 대조 · 제외 규칙 · 도구 작업 T-P0-01 ~ 03 · T-P1-11a · T-P1-01b · main 관문 DB · 실제 컴파일 · lint · T4 · T5 관문 · 성능 합격값 · 보안 사례 · 운영 검증 · 계정별 기대 · 권한 감사 분모 728 · 78 · S-23 · S-24 · RBAC 35행 · C3 독립 행 · DB 카탈로그 표시 규칙.
+- 2026-12-02: §6-1 시험 결과 기록 추가(사람 결정 — 폴더 기록 + Allure 3, 외부 서버 없음) · §8에 T-P0-05.
