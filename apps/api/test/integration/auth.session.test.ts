@@ -296,6 +296,26 @@ describe('통합: 로그인 · 비밀번호 변경 · 회수 경로', () => {
       expect((await api.sessions.revokeExpired()).filter((id) => id.startsWith('sw-'))).toEqual([]); // 다시 훑어도 더 오르지 않는다
     });
 
+    it('[ARCH-13.6] 사용자를 삭제하면(회수 뒤 행 삭제) 옛 세션은 401이고, 수신기 구독자에게 ‘모두 끝남’이 전해진다', async () => {
+      const id = await addUser(pg.db, { id: 'deleted' });
+      const c = (await api.login(id, PW)).cookie!;
+      expect((await api.me(c)).status).toBe(200); // 이 프로세스가 보던 사용자
+      const gone = new Promise<{ userId: string; rev: number; gone?: true }>((resolve, reject) => {
+        const t = setTimeout(() => { off(); reject(new Error('삭제 통지가 10초 안에 오지 않았습니다')); }, 10_000);
+        const off = api.revs.subscribe((e) => { if (e.userId === id && e.gone) { clearTimeout(t); off(); resolve(e); } });
+      });
+      gone.catch(() => {}); // 아래 await에서 다시 던진다
+      await pg.db.transaction(async (tx) => {
+        await api.sessions.revokeAll(id, tx); // 삭제 경로도 회수(증가 + 알림)를 거친다
+        await tx.delete(schema.users).where(eq(schema.users.id, id));
+      });
+      expect(await gone).toEqual({ userId: id, rev: Number.MAX_SAFE_INTEGER, gone: true });
+      expect(api.revs.latest(id)).toBeUndefined();
+      const r = await api.me(c);
+      expect(r.status).toBe(401);
+      expect(r.body).toEqual(UNAUTH);
+    });
+
     it('[ARCH-13.6] 유휴 · 절대 만료는 그 세션만 끝낸다 — 그 사람의 다른 세션과 rev는 그대로', async () => {
       const id = await addUser(pg.db, { id: 'idle' });
       const c1 = (await api.login(id, PW)).cookie!, c2 = (await api.login(id, PW)).cookie!, c3 = (await api.login(id, PW)).cookie!;

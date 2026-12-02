@@ -194,6 +194,31 @@ describe('회수 알림 수신기(LISTEN iam_sess_rev)', () => {
     expect(got).toEqual([{ userId: 'kim', rev: 8 }]);
   });
 
+  it('[ARCH-13.6] 보던 사용자가 삭제되면(행 없음) 구독자에게 ‘모두 끝남’을 알리고 표에서 잊는다 — 알림으로도, 다시 붙을 때도', async () => {
+    await l.start();
+    server.revs.set('kim', 3); server.revs.set('lee', 1);
+    l.observe('kim', 3); l.observe('lee', 1);
+    const got: SessRevEvent[] = [];
+    l.subscribe((e) => got.push(e));
+
+    // 1) 알림: 삭제 트랜잭션이 회수(rev 4)를 알리고 행을 지웠다 — 확인 질의에 행이 없다
+    server.revs.delete('kim');
+    server.notify(SESS_REV_CHANNEL, JSON.stringify({ userId: 'kim', rev: 4 }));
+    await flush();
+    expect(got).toEqual([{ userId: 'kim', rev: Number.MAX_SAFE_INTEGER, gone: true }]);
+    expect(l.latest('kim')).toBeUndefined();
+    expect(l.isRevoked('kim', 3)).toBe(false); // 표는 잊는다 — 세션 검사는 DB가(세션 행도 없다)
+    expect(l.status().ignored).toBe(0);
+
+    // 2) 끊긴 동안 삭제: 다시 붙어 다시 읽었는데 보던 사용자의 행이 없다
+    server.last.drop();
+    server.revs.delete('lee');
+    await vi.advanceTimersByTimeAsync(OPTS.retryMinMs);
+    expect(l.status().state).toBe('listening');
+    expect(got).toEqual([{ userId: 'kim', rev: Number.MAX_SAFE_INTEGER, gone: true }, { userId: 'lee', rev: Number.MAX_SAFE_INTEGER, gone: true }]);
+    expect(l.status().users).toBe(0);
+  });
+
   it('[ARCH-13.6] 확인 질의가 실패하면 닫는 쪽으로 — 알림의 rev를 받아들인다(회수를 놓치지 않는다)', async () => {
     await l.start();
     l.observe('kim', 3);
