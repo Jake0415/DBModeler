@@ -2,10 +2,17 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { ERROR_CODES, httpStatusOf } from '@neodb/domain';
 import { PERM_IDS } from '@neodb/rules';
-import { checkContract, formatViolations, listOperations, type ContractContext } from '../src/contract-check.js';
+import { checkContract, formatViolations, listOperations, parseOpenOperations, type ContractContext } from '../src/contract-check.js';
 
-const ctx: ContractContext = { permIds: PERM_IDS, errorCodes: ERROR_CODES, statusOf: httpStatusOf };
+/** 공개 · 세션 전용 허용 목록이 빈 기본 문맥 */
+const ctx: ContractContext = { permIds: PERM_IDS, errorCodes: ERROR_CODES, statusOf: httpStatusOf, openOperations: [] };
+type Open = ContractContext['openOperations'][number];
+const entry = (operationId: string, perm: '@public' | '@session', reason = '시험'): Open => ({ operationId, perm, reason });
+const withOpen = (...entries: Open[]): ContractContext => ({ ...ctx, openOperations: entries });
+/** 시험용 조각의 허용 목록(test/fixtures/sample.open-operations.json과 같은 내용) */
+const FIXTURE_OPEN = [entry('authLogin', '@public', '로그인 전 흐름 — 로그인')];
 const fixture = () => JSON.parse(readFileSync(new URL('./fixtures/sample.openapi.json', import.meta.url), 'utf8'));
+const json = (example: unknown) => ({ description: 'e', content: { 'application/json': { example } } });
 
 /** 최소 문서 — operation 하나 */
 function doc(op: Record<string, unknown>, path = '/api/v1/things', method = 'get') {
@@ -20,12 +27,12 @@ const reasons = (d: unknown) => checkContract(d, ctx).map((v) => `${v.where} | $
 
 describe('checkContract — 계약 검사(api:check)', () => {
   it('시험용 조각(로그인 · 목록)은 위반 0건이다', () => {
-    expect(checkContract(fixture(), ctx)).toEqual([]);
+    expect(checkContract(fixture(), withOpen(...FIXTURE_OPEN))).toEqual([]);
   });
 
-  it('공개 표시(@public) · 로그인만(@session) · 권한 id 배열은 허용한다', () => {
-    expect(checkContract(doc({ ...ok, 'x-perm': '@public' }), ctx)).toEqual([]);
-    expect(checkContract(doc({ ...ok, 'x-perm': '@session' }), ctx)).toEqual([]);
+  it('공개 표시(@public) · 로그인만(@session)은 허용 목록에 있으면, 권한 id 배열은 그대로 허용한다', () => {
+    expect(checkContract(doc({ ...ok, 'x-perm': '@public' }), withOpen(entry('thingsList', '@public')))).toEqual([]);
+    expect(checkContract(doc({ ...ok, 'x-perm': '@session' }), withOpen(entry('thingsList', '@session')))).toEqual([]);
     expect(checkContract(doc({ ...ok, 'x-perm': ['appr.da', 'appr.biz'] }), ctx)).toEqual([]);
   });
 
@@ -89,7 +96,6 @@ describe('checkContract — 계약 검사(api:check)', () => {
   });
 
   it('오류 응답 예시의 code가 domain에 없거나 · 상태가 다르거나 · x-errors에 없으면 거부한다($ref 응답도 따라간다)', () => {
-    const json = (example: unknown) => ({ description: 'e', content: { 'application/json': { example } } });
     const bad = doc({ ...ok, 'x-errors': ['FORBIDDEN'], responses: { '200': { description: 'ok' }, '403': json({ code: 'NOPE', message: 'm' }) } });
     expect(reasons(bad)[0]).toContain('예시 code 「NOPE」');
     const wrongStatus = doc({ ...ok, 'x-errors': ['FORBIDDEN', 'NOT_FOUND'], responses: { '200': { description: 'ok' }, '403': json({ code: 'FORBIDDEN' }), '404': json({ code: 'FORBIDDEN' }) } });
@@ -119,6 +125,228 @@ describe('checkContract — 계약 검사(api:check)', () => {
   it('위반이 여럿이면 모두 모아 알린다', () => {
     const r = reasons(doc({ operationId: 'Bad Name', 'x-perm': 'nope', 'x-errors': ['NOPE'] }));
     expect(r).toHaveLength(3);
+  });
+});
+
+type AnyDoc = { paths: Record<string, unknown>; components?: Record<string, unknown> };
+/** operation 하나(x-errors 기본 FORBIDDEN) + 덧붙일 응답 · components */
+function errDoc(responses: Record<string, unknown>, components?: Record<string, unknown>, errors = ['FORBIDDEN']): AnyDoc {
+  const d: AnyDoc = doc({ ...ok, 'x-errors': errors, responses: { '200': { description: 'ok' }, ...responses } });
+  if (components) d.components = components;
+  return d;
+}
+const R = (name: string) => ({ $ref: `#/components/responses/${name}` });
+const OP = 'GET /api/v1/things (thingsList) | ';
+const AT = (status: string) => `참조 #/paths/~1api~1v1~1things/get/responses/${status} | `;
+
+describe('[TP102-01] $ref — 문서 안 참조를 끝까지 풀고, 못 푸는 참조는 위반', () => {
+  it('[TP102-01] 2단 연쇄 응답 참조 안의 없는 오류 코드를 거부한다', () => {
+    const d = errDoc({ '403': R('A') }, { responses: { A: R('B'), B: json({ code: 'NOPE', message: 'm' }) } });
+    expect(reasons(d)).toEqual([`${OP}403 응답 예시 code 「NOPE」는 packages/domain 오류 코드가 아닙니다`]);
+  });
+
+  it('[TP102-01] 2단 연쇄 예시 참조(examples → components/examples) 안의 상태가 다른 코드를 거부한다', () => {
+    const media = { description: 'e', content: { 'application/json': { examples: { a: { $ref: '#/components/examples/X' } } } } };
+    const d = errDoc({ '403': media, '404': { description: 'e' } }, { examples: { X: { $ref: '#/components/examples/Y' }, Y: { value: { code: 'NOT_FOUND' } } } }, ['FORBIDDEN', 'NOT_FOUND']);
+    expect(reasons(d)).toEqual([`${OP}403 응답 예시 code 「NOT_FOUND」의 HTTP 상태는 404입니다`]);
+  });
+
+  it('[TP102-01] Path Item 참조 안 operation의 없는 x-perm을 거부한다 — 그 operation도 검사 · 생성 대상으로 센다', () => {
+    const d: AnyDoc = doc(ok);
+    d.paths['/api/v1/others'] = { $ref: '#/components/pathItems/Other' };
+    d.components = { pathItems: { Other: { post: { ...ok, operationId: 'othersCreate', 'x-perm': 'dict.fly', responses: { '201': { description: 'ok' } } } } } };
+    expect(reasons(d)).toEqual(['POST /api/v1/others (othersCreate) | x-perm 「dict.fly」은 packages/rules PERMS에 없는 권한 id입니다']);
+    expect(listOperations(d).map((o) => `${o.method} ${o.path}`)).toEqual(['GET /api/v1/things', 'POST /api/v1/others']);
+  });
+
+  it('[TP102-01] 연쇄 참조가 모두 풀리면 통과한다 — Path Item 2단 · 응답 2단 · 스키마', () => {
+    const d: AnyDoc = doc(ok);
+    d.paths['/api/v1/others'] = { $ref: '#/components/pathItems/A' };
+    d.components = {
+      pathItems: { A: { $ref: '#/components/pathItems/B' }, B: { post: { ...ok, operationId: 'othersCreate', 'x-errors': ['FORBIDDEN'], responses: { '201': { description: 'ok' }, '403': R('E1') } } } },
+      responses: { E1: R('E2'), E2: { description: 'e', content: { 'application/json': { schema: { $ref: '#/components/schemas/ApiError' }, example: { code: 'FORBIDDEN', message: 'm' } } } } },
+      schemas: { ApiError: { type: 'object', properties: { code: { type: 'string' } } } },
+    };
+    expect(checkContract(d, ctx)).toEqual([]);
+    expect(listOperations(d)).toHaveLength(2);
+  });
+
+  it('[TP102-01] 순환 참조는 멈추지 않고 위반으로 알린다 — 응답 2단 순환 · 자기 자신 · Path Item', () => {
+    const d = errDoc({ '403': R('A'), '404': R('Self') }, { responses: { A: R('B'), B: R('A'), Self: R('Self') } });
+    d.paths['/api/v1/loop'] = { $ref: '#/paths/~1api~1v1~1loop' };
+    const r = reasons(d);
+    expect(r).toContain(`${AT('403')}$ref 「#/components/responses/A」가 순환합니다(#/components/responses/A → #/components/responses/B → #/components/responses/A)`);
+    expect(r).toContain('참조 #/paths/~1api~1v1~1loop | $ref 「#/paths/~1api~1v1~1loop」가 순환합니다(#/paths/~1api~1v1~1loop → #/paths/~1api~1v1~1loop)');
+    expect(r.filter((x) => x.includes('순환합니다'))).toHaveLength(6); // 403 · 404 · A · B · Self · loop
+  });
+
+  it('[TP102-01] 가리키는 곳이 없는 참조(바로 · 연쇄 중간 · 스키마 · 예시)를 거부한다', () => {
+    const d = errDoc(
+      { '403': R('Missing'), '404': R('Mid'), '409': { $ref: '#/components/responses/%E0%A4%A' } },
+      { responses: { Mid: R('Gone') }, examples: { E: { $ref: '#/components/examples/None' } }, schemas: { T: { type: 'object', properties: { x: { $ref: '#/components/schemas/Nope' } } } } },
+    );
+    const r = reasons(d);
+    expect(r).toContain(`${AT('403')}$ref 「#/components/responses/Missing」가 가리키는 곳이 문서에 없습니다`);
+    expect(r).toContain(`${AT('404')}$ref 「#/components/responses/Mid」를 따라가다 「#/components/responses/Gone」가 가리키는 곳이 문서에 없습니다`);
+    expect(r).toContain(`${AT('409')}$ref 「#/components/responses/%E0%A4%A」가 가리키는 곳이 문서에 없습니다`); // 깨진 % 인코딩
+    expect(r).toContain('참조 #/components/schemas/T/properties/x | $ref 「#/components/schemas/Nope」가 가리키는 곳이 문서에 없습니다');
+    expect(r).toContain('참조 #/components/examples/E | $ref 「#/components/examples/None」가 가리키는 곳이 문서에 없습니다');
+  });
+
+  it('[TP102-01] 문서 밖 참조(외부 파일 · URL) · JSON 포인터가 아닌 참조 · 문자열이 아닌 $ref를 거부한다', () => {
+    const d = errDoc({ '403': { $ref: 'errors.json#/Denied' }, '404': { $ref: 'https://example.com/e.json' }, '409': { $ref: '#Denied' }, '500': { $ref: 5 } });
+    const r = reasons(d);
+    expect(r).toContain(`${AT('403')}$ref 「errors.json#/Denied」는 문서 밖 참조입니다 — 문서 안 참조(#/…)만 씁니다(외부 파일 · URL 금지)`);
+    expect(r).toContain(`${AT('404')}$ref 「https://example.com/e.json」는 문서 밖 참조입니다 — 문서 안 참조(#/…)만 씁니다(외부 파일 · URL 금지)`);
+    expect(r).toContain(`${AT('409')}$ref 「#Denied」는 JSON 포인터(#/…)가 아닙니다`);
+    expect(r).toContain(`${AT('500')}$ref 값이 문자열이 아닙니다`);
+  });
+
+  it('[TP102-01] 예시 값 · 기본값처럼 글자 그대로의 데이터 안 $ref는 참조로 보지 않고, 이름 표(properties 등) 안은 참조로 본다', () => {
+    const d = errDoc(
+      { '403': json({ code: 'FORBIDDEN', message: 'm', detail: { $ref: 'https://not-a-ref' } }) },
+      { schemas: { T: { type: 'object', default: { $ref: 'x.json' }, enum: [{ $ref: 'y.json' }], properties: { value: { $ref: '#/components/schemas/Missing' }, example: { $ref: '#/components/schemas/T' } } } } },
+    );
+    expect(reasons(d)).toEqual(['참조 #/components/schemas/T/properties/value | $ref 「#/components/schemas/Missing」가 가리키는 곳이 문서에 없습니다']);
+  });
+
+  it('[TP102-01] JSON 포인터의 ~1 · ~0 · % 인코딩을 풀어 따라간다', () => {
+    const d = errDoc(
+      { '403': { $ref: '#/components/responses/a~1b~0c' }, '409': { $ref: '#/components/responses/My%20Err' } },
+      { responses: { 'a/b~c': json({ code: 'NOPE' }), 'My Err': json({ code: 'NOPE2' }) } },
+      ['FORBIDDEN', 'CONFLICT_STATE'],
+    );
+    expect(reasons(d)).toEqual([`${OP}403 응답 예시 code 「NOPE」는 packages/domain 오류 코드가 아닙니다`, `${OP}409 응답 예시 code 「NOPE2」는 packages/domain 오류 코드가 아닙니다`]);
+  });
+
+  it('[TP102-01] Path Item $ref와 같은 자리에 operation을 함께 적으면 거부한다', () => {
+    const d: AnyDoc = doc(ok, '/api/v1/a');
+    d.paths['/api/v1/b'] = { $ref: '#/components/pathItems/B', post: { ...ok, operationId: 'bCreate', responses: { '201': { description: 'ok' } } } };
+    d.components = { pathItems: { B: { get: { ...ok, operationId: 'bList', responses: { '200': { description: 'ok' } } } } } };
+    expect(reasons(d)).toEqual(['경로 /api/v1/b | Path Item $ref와 같은 자리에 operation(post)을 함께 적었습니다 — OpenAPI에서 동작이 정해지지 않습니다. 한 곳에만 적습니다']);
+  });
+
+  it('[TP102-01] Path Item · 응답이 객체가 아니면(참조가 가리킨 값 포함) 거부한다', () => {
+    const d = errDoc({ '403': { $ref: '#/info/title' } });
+    d.paths['/api/v1/junk'] = 'junk';
+    expect(reasons(d)).toEqual(['경로 /api/v1/junk | Path Item이 객체가 아닙니다', `${OP}403 응답이 객체가 아닙니다`]);
+  });
+});
+
+describe('[TP102-02] 오류 응답 예시 — code 필수 · 상태 계열', () => {
+  const both = ['FORBIDDEN', 'SERVER_INTERNAL'];
+
+  it('[TP102-02] 4XX 예시의 5xx 코드 · 5XX 예시의 4xx 코드를 거부하고, 같은 계열은 허용한다', () => {
+    const bad = errDoc({ '4XX': json({ code: 'SERVER_INTERNAL' }), '5XX': json({ code: 'FORBIDDEN' }) }, undefined, both);
+    expect(reasons(bad)).toEqual([
+      `${OP}4XX 응답 예시 code 「SERVER_INTERNAL」의 HTTP 상태(500)가 4XX 계열이 아닙니다`,
+      `${OP}5XX 응답 예시 code 「FORBIDDEN」의 HTTP 상태(403)가 5XX 계열이 아닙니다`,
+    ]);
+    const good = errDoc({ '4XX': json({ code: 'FORBIDDEN' }), '5XX': json({ code: 'SERVER_INTERNAL' }) }, undefined, both);
+    expect(checkContract(good, ctx)).toEqual([]);
+  });
+
+  it('[TP102-02] default 예시는 4xx · 5xx 코드만 허용한다', () => {
+    const odd: ContractContext = { ...ctx, errorCodes: [...ERROR_CODES, 'ODD_REDIRECT'], statusOf: (c) => (c === 'ODD_REDIRECT' ? 302 : httpStatusOf(c)) };
+    const bad = errDoc({ default: json({ code: 'ODD_REDIRECT' }) }, undefined, ['ODD_REDIRECT']);
+    expect(checkContract(bad, odd).map((x) => x.reason)).toEqual(['default 응답 예시 code 「ODD_REDIRECT」의 HTTP 상태(302)가 4xx · 5xx가 아닙니다']);
+    expect(checkContract(errDoc({ default: json({ code: 'FORBIDDEN' }) }), odd)).toEqual([]);
+    expect(checkContract(errDoc({ default: json({ code: 'SERVER_UNAVAILABLE' }) }, undefined, ['SERVER_UNAVAILABLE']), odd)).toEqual([]);
+  });
+
+  it('[TP102-02] 오류 예시에 code가 없거나 문자열이 아니면 거부한다 — example · examples.value · externalValue', () => {
+    const noCode = (label: string) => `${OP}403 응답 예시(application/json ${label})에 code 문자열이 없습니다 — 오류 예시는 { code, message } 모양입니다`;
+    expect(reasons(errDoc({ '403': json({ message: 'm' }) }))).toEqual([noCode('example')]);
+    expect(reasons(errDoc({ '403': json({ code: 403 }) }))).toEqual([noCode('example')]);
+    expect(reasons(errDoc({ '403': json('권한 없음') }))).toEqual([noCode('example')]);
+    expect(reasons(errDoc({ '403': json(null) }))).toEqual([noCode('example')]);
+    const external = { description: 'e', content: { 'application/json': { examples: { a: { externalValue: 'https://example.com/e.json' } } } } };
+    expect(reasons(errDoc({ '403': external }))).toEqual([noCode('examples.a')]);
+    const arr = { description: 'e', content: { 'application/json': { examples: [{ code: 'NOPE' }] } } };
+    expect(reasons(errDoc({ '403': arr }))).toEqual([`${OP}403 응답(application/json)의 examples는 이름 → 예시 객체 표여야 합니다`]);
+  });
+
+  it('[TP102-02] 예시가 없는 오류 응답 · 성공 응답 예시는 code를 요구하지 않는다', () => {
+    expect(checkContract(errDoc({ '403': { description: 'e' } }), ctx)).toEqual([]);
+    expect(checkContract(doc({ ...ok, responses: { '200': json({ items: [] }) } }), ctx)).toEqual([]);
+  });
+});
+
+describe('[TP102-03] 공개 · 세션 전용 표시 — 허용 목록에 있는 operation만', () => {
+  const notListed = (perm: string) =>
+    `x-perm 「${perm}」은 공개 · 세션 전용 허용 목록(packages/api-client/contract/open-operations.json)에 있는 operation만 씁니다 — 공개는 로그인 전 흐름, 세션은 자기 자신 대상만. 목록에 넣으면 보고에 ‘권한 영향 있음’`;
+  const with_ = (d: unknown, c: ContractContext) => checkContract(d, c).map((x) => `${x.where} | ${x.reason}`);
+
+  it('[TP102-03] 목록 밖 operation의 @public · @session을 거부한다', () => {
+    expect(reasons(doc({ ...ok, 'x-perm': '@public' }))).toEqual([`${OP}${notListed('@public')}`]);
+    expect(reasons(doc({ ...ok, 'x-perm': '@session' }))).toEqual([`${OP}${notListed('@session')}`]);
+    expect(reasons(fixture())).toEqual([`POST /api/v1/auth/login (authLogin) | ${notListed('@public')}`]);
+  });
+
+  it('[TP102-03] 목록 안 operation은 통과한다(시험용 조각 + 그 목록 포함)', () => {
+    expect(checkContract(doc({ ...ok, 'x-perm': '@public' }), withOpen(entry('thingsList', '@public')))).toEqual([]);
+    expect(checkContract(fixture(), withOpen(...FIXTURE_OPEN))).toEqual([]);
+  });
+
+  it('[TP102-03] 목록의 표시와 다르면 거부한다(@session 목록 ↔ @public 문서)', () => {
+    expect(with_(doc({ ...ok, 'x-perm': '@public' }), withOpen(entry('thingsList', '@session')))).toEqual([`${OP}x-perm 「@public」이 허용 목록의 「@session」과 다릅니다`]);
+  });
+
+  it('[TP102-03] 목록에 있는데 문서 x-perm이 권한 id면 거부한다(목록이 낡음)', () => {
+    expect(with_(doc(ok), withOpen(entry('thingsList', '@public')))).toEqual([`${OP}허용 목록에는 「@public」으로 있는데 x-perm이 권한 id입니다 — 목록에서 빼거나 표시를 맞춥니다`]);
+  });
+
+  it('[TP102-03] 목록 항목인데 문서에 없는 operation은 실패다 — 남겨 두면 같은 이름의 새 operation이 목록 변경 없이 공개된다', () => {
+    expect(with_(doc(ok), withOpen(entry('authLogout', '@session')))).toEqual([
+      '허용 목록 | 「authLogout」(@session)는 문서에 없는 operation입니다 — 지운 operation이면 목록에서도 뺍니다(남겨 두면 같은 이름의 새 operation이 목록 변경 없이 공개됩니다)',
+    ]);
+  });
+
+  it('[TP102-03] operationId 없는 operation의 @public도 거부한다', () => {
+    const { operationId: _o, ...noId } = ok;
+    const r = checkContract(doc({ ...noId, 'x-perm': '@public' }), ctx).map((x) => x.reason);
+    expect(r).toEqual(['operationId가 없습니다', notListed('@public')]);
+  });
+});
+
+describe('[TP102-03] parseOpenOperations — 허용 목록 파일', () => {
+  it('[TP102-03] 맞는 모양이면 항목을 돌려주고 위반 0', () => {
+    const r = parseOpenOperations({ $comment: 'x', operations: [entry('authLogin', '@public', '로그인'), entry('authMe', '@session', '내 정보')] });
+    expect(r.violations).toEqual([]);
+    expect(r.entries.map((e) => `${e.operationId}:${e.perm}`)).toEqual(['authLogin:@public', 'authMe:@session']);
+  });
+
+  it('[TP102-03] 모양이 틀리면 항목마다 위반으로 알리고 그 항목은 쓰지 않는다', () => {
+    expect(parseOpenOperations([]).violations).toEqual([{ where: '허용 목록', reason: '{ "operations": [ … ] } 모양이 아닙니다' }]);
+    expect(parseOpenOperations({ operations: {} }).violations).toHaveLength(1);
+    const r = parseOpenOperations({
+      operations: [
+        'authLogin',
+        { perm: '@public', reason: 'r' },
+        { operationId: 'Auth_Login', perm: '@public', reason: 'r' },
+        { operationId: 'authA', perm: '@admin', reason: 'r' },
+        { operationId: 'authB', perm: '@public', reason: '  ' },
+        { operationId: 'authC', perm: '@public', reason: 'r' },
+        { operationId: 'authC', perm: '@session', reason: 'r' },
+      ],
+    });
+    expect(r.violations.map((x) => x.reason)).toEqual([
+      '1번째 항목: { operationId, perm, reason } 객체가 아닙니다',
+      '2번째 항목: operationId가 이름 규칙에 맞는 문자열이 아닙니다',
+      '3번째 항목: operationId가 이름 규칙에 맞는 문자열이 아닙니다',
+      '4번째 항목(authA): perm은 "@public" · "@session" 중 하나입니다',
+      '5번째 항목(authB): reason(이유 한 줄)이 비었습니다',
+      '7번째 항목(authC): operationId가 목록에 이미 있습니다',
+    ]);
+    expect(r.entries.map((e) => e.operationId)).toEqual(['authC']);
+  });
+
+  it('[TP102-03] 저장소의 허용 목록 파일 · 시험용 조각의 목록 파일은 모양이 맞다', () => {
+    for (const rel of ['../contract/open-operations.json', './fixtures/sample.open-operations.json']) {
+      const r = parseOpenOperations(JSON.parse(readFileSync(new URL(rel, import.meta.url), 'utf8')));
+      expect(r.violations).toEqual([]);
+      expect(r.entries.length).toBeGreaterThan(0);
+    }
   });
 });
 

@@ -4,12 +4,13 @@
  */
 import { relative } from 'node:path';
 import { generateClient } from '../codegen.js';
-import { checkContract, formatViolations, listOperations } from '../contract-check.js';
-import { defaultContext, GENERATED_DIR, isEntry, readDoc, REPO_ROOT, resolveInput, USAGE } from './shared.js';
+import { formatViolations, listOperations } from '../contract-check.js';
+import { GENERATED_DIR, isEntry, readDoc, REPO_ROOT, resolveInput, runCheck, USAGE } from './shared.js';
 
 export { DEFAULT_INPUT, resolveInput } from './shared.js';
 
-export async function main(args: readonly string[], opts: { outDir?: string } = {}): Promise<number> {
+/** opts.outDir — 출력 폴더(비우면 src/generated) · opts.openOperationsFile — 허용 목록 파일(비우면 저장소 목록) */
+export async function main(args: readonly string[], opts: { outDir?: string; openOperationsFile?: string } = {}): Promise<number> {
   if (args.length > 1) {
     console.error(USAGE('api:generate'));
     return 2;
@@ -20,9 +21,13 @@ export async function main(args: readonly string[], opts: { outDir?: string } = 
     console.error(read.message);
     return 2;
   }
-  const violations = checkContract(read.doc, defaultContext());
-  if (violations.length > 0) {
-    console.error(`${formatViolations(violations)}\n문서: ${file}\n생성하지 않았습니다.`);
+  const run = runCheck(read.doc, opts.openOperationsFile);
+  if (!run.ok) {
+    console.error(run.message);
+    return 2;
+  }
+  if (run.violations.length > 0) {
+    console.error(`${formatViolations(run.violations)}\n문서: ${file}\n허용 목록: ${run.openFile}\n생성하지 않았습니다.`);
     return 1;
   }
   const outDir = opts.outDir ?? GENERATED_DIR;

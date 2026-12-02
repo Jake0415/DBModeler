@@ -1,20 +1,20 @@
-/** api:check · api:generate 공통 — 문서 파일 읽기 · 기본 검사 문맥 · 경로 */
+/** api:check · api:generate 공통 — 문서 · 허용 목록 파일 읽기 · 계약 검사 실행 · 경로 */
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { isAbsolute, resolve } from 'node:path';
 import { ERROR_CODES, httpStatusOf } from '@neodb/domain';
 import { PERM_IDS } from '@neodb/rules';
-import type { ContractContext } from '../contract-check.js';
+import { checkContract, parseOpenOperations, type ContractContext, type ContractViolation } from '../contract-check.js';
 
 /** packages/api-client (src/cli · dist/cli 어디서 돌아도 같은 곳) */
 export const PACKAGE_ROOT = fileURLToPath(new URL('../../', import.meta.url));
 export const REPO_ROOT = resolve(PACKAGE_ROOT, '../..');
 /** 기본 입력 — T-P1-02b가 apps/api에서 내보낼 문서 파일 */
 export const DEFAULT_INPUT = resolve(REPO_ROOT, 'apps/api/openapi/openapi.json');
+/** 공개 · 세션 전용 operation 허용 목록(계약 파일) — docs/arch/05-api-contract.md §1-1 */
+export const OPEN_OPERATIONS_FILE = resolve(PACKAGE_ROOT, 'contract/open-operations.json');
 /** 생성 출력 */
 export const GENERATED_DIR = resolve(PACKAGE_ROOT, 'src/generated');
-
-export const defaultContext = (): ContractContext => ({ permIds: PERM_IDS, errorCodes: ERROR_CODES, statusOf: httpStatusOf });
 
 /** 인자 → 문서 파일 경로. 상대 경로는 npm을 부른 폴더(INIT_CWD) 기준 */
 export function resolveInput(args: readonly string[], cwd = process.env.INIT_CWD ?? process.cwd()): string {
@@ -25,16 +25,29 @@ export function resolveInput(args: readonly string[], cwd = process.env.INIT_CWD
 
 export type ReadResult = { ok: true; doc: unknown } | { ok: false; message: string };
 
-export function readDoc(file: string): ReadResult {
-  if (!existsSync(file)) {
-    const hint = file === DEFAULT_INPUT ? ' — apps/api가 문서를 내보내기 전이면(T-P1-02b) 문서 파일 경로를 인자로 주세요' : '';
-    return { ok: false, message: `문서 파일이 없습니다: ${file}${hint}` };
-  }
+function readJson(file: string, label: string, hint = ''): ReadResult {
+  if (!existsSync(file)) return { ok: false, message: `${label}이 없습니다: ${file}${hint}` };
   try {
     return { ok: true, doc: JSON.parse(readFileSync(file, 'utf8')) };
   } catch (e) {
-    return { ok: false, message: `문서 파일을 JSON으로 읽지 못했습니다: ${file} (${(e as Error).message})` };
+    return { ok: false, message: `${label}을 JSON으로 읽지 못했습니다: ${file} (${(e as Error).message})` };
   }
+}
+
+export const readDoc = (file: string): ReadResult =>
+  readJson(file, '문서 파일', file === DEFAULT_INPUT ? ' — apps/api가 문서를 내보내기 전이면(T-P1-02b) 문서 파일 경로를 인자로 주세요' : '');
+
+export type CheckRun =
+  | { ok: true; violations: ContractViolation[]; openCount: number; openFile: string }
+  | { ok: false; message: string };
+
+/** 허용 목록 파일을 읽어 문맥에 넣고 계약 검사 — 목록 파일이 없거나 JSON이 아니면 ok: false(종료 코드 2), 목록 모양 위반은 violations */
+export function runCheck(doc: unknown, openFile = OPEN_OPERATIONS_FILE): CheckRun {
+  const read = readJson(openFile, '허용 목록 파일');
+  if (!read.ok) return read;
+  const list = parseOpenOperations(read.doc);
+  const ctx: ContractContext = { permIds: PERM_IDS, errorCodes: ERROR_CODES, statusOf: httpStatusOf, openOperations: list.entries };
+  return { ok: true, violations: [...list.violations, ...checkContract(doc, ctx)], openCount: list.entries.length, openFile };
 }
 
 export const USAGE = (cmd: string) => `쓰는 법: npm run ${cmd} -- [OpenAPI 문서 파일(JSON)] — 비우면 ${DEFAULT_INPUT}`;

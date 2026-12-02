@@ -5,8 +5,12 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { main as checkMain } from '../src/cli/check.js';
 import { DEFAULT_INPUT, main as generateMain, resolveInput } from '../src/cli/generate.js';
+import { OPEN_OPERATIONS_FILE } from '../src/cli/shared.js';
 
 const fixturePath = fileURLToPath(new URL('./fixtures/sample.openapi.json', import.meta.url));
+/** 시험용 조각의 공개 · 세션 전용 허용 목록 — 저장소 목록(contract/open-operations.json)이 실제 문서 기준으로 바뀌어도 시험은 그대로 */
+const fixtureOpenPath = fileURLToPath(new URL('./fixtures/sample.open-operations.json', import.meta.url));
+const open = { openOperationsFile: fixtureOpenPath };
 const temps: string[] = [];
 const tempDir = () => {
   const d = mkdtempSync(join(tmpdir(), 'neodb-api-cli-'));
@@ -25,7 +29,7 @@ function capture() {
 }
 
 /** fixture 사본에 손을 대 임시 파일로 쓴다 */
-type Doc = { paths: Record<string, Record<string, Record<string, unknown>>> };
+type Doc = { paths: Record<string, Record<string, Record<string, unknown>>>; components: Record<string, Record<string, unknown>> };
 function variant(change: (d: Doc) => void): string {
   const d = JSON.parse(readFileSync(fixturePath, 'utf8'));
   change(d);
@@ -37,10 +41,57 @@ function variant(change: (d: Doc) => void): string {
 describe('api:check 명령', () => {
   it('fixture는 종료 코드 0 · 통과 문구', async () => {
     const c = capture();
-    const code = await checkMain([fixturePath]);
+    const code = await checkMain([fixturePath], open);
     c.restore();
     expect(code).toBe(0);
-    expect(c.out.join('\n')).toContain('계약 검사 통과 — operation 2개');
+    expect(c.out.join('\n')).toContain('계약 검사 통과 — operation 2개 · 공개 · 세션 전용 1개(허용 목록과 같음)');
+  });
+
+  it('[TP102-01] 2단 연쇄 응답 참조 안에 없는 오류 코드를 넣은 사본은 종료 코드 1', async () => {
+    const p = variant((d) => {
+      const get = d.paths['/api/v1/dictionary/terms']!.get!;
+      get.responses = { ...(get.responses as object), '401': { $ref: '#/components/responses/Chain' } };
+      d.components.responses = {
+        ...d.components.responses,
+        Chain: { $ref: '#/components/responses/Bad' },
+        Bad: { description: 'e', content: { 'application/json': { example: { code: 'NOPE', message: 'm' } } } },
+      };
+    });
+    const c = capture();
+    const code = await checkMain([p], open);
+    c.restore();
+    expect(code).toBe(1);
+    expect(c.err.join('\n')).toContain('- GET /api/v1/dictionary/terms (dictionaryListTerms): 401 응답 예시 code 「NOPE」는 packages/domain 오류 코드가 아닙니다');
+  });
+
+  it('[TP102-03] 허용 목록 밖 operation에 @public을 붙인 사본은 종료 코드 1', async () => {
+    const p = variant((d) => (d.paths['/api/v1/dictionary/terms']!.get!['x-perm'] = '@public'));
+    const c = capture();
+    const code = await checkMain([p], open);
+    c.restore();
+    expect(code).toBe(1);
+    expect(c.err.join('\n')).toContain('- GET /api/v1/dictionary/terms (dictionaryListTerms): x-perm 「@public」은 공개 · 세션 전용 허용 목록');
+  });
+
+  it('[TP102-03] 허용 목록 파일이 없거나 JSON이 아니면 종료 코드 2, 모양이 틀리면 종료 코드 1', async () => {
+    const none = join(tempDir(), 'none.json');
+    const bad = join(tempDir(), 'bad.json');
+    writeFileSync(bad, '[');
+    const wrong = join(tempDir(), 'wrong.json');
+    writeFileSync(wrong, JSON.stringify({ operations: [{ operationId: 'authLogin', perm: '@admin', reason: 'r' }] }));
+    const c = capture();
+    expect(await checkMain([fixturePath], { openOperationsFile: none })).toBe(2);
+    expect(await checkMain([fixturePath], { openOperationsFile: bad })).toBe(2);
+    expect(await checkMain([fixturePath], { openOperationsFile: wrong })).toBe(1);
+    c.restore();
+    expect(c.err[0]).toContain('허용 목록 파일이 없습니다');
+    expect(c.err[1]).toContain('허용 목록 파일을 JSON으로 읽지 못했습니다');
+    expect(c.err[2]).toContain('- 허용 목록: 1번째 항목(authLogin): perm은 "@public" · "@session" 중 하나입니다');
+    expect(c.err[2]).toContain('- POST /api/v1/auth/login (authLogin): x-perm 「@public」은 공개 · 세션 전용 허용 목록');
+  });
+
+  it('[TP102-03] 허용 목록을 주지 않으면 저장소 목록 packages/api-client/contract/open-operations.json을 쓴다', () => {
+    expect(OPEN_OPERATIONS_FILE.replaceAll('\\', '/')).toMatch(/packages\/api-client\/contract\/open-operations\.json$/);
   });
 
   it('PERMS에 없는 권한 id를 넣은 사본은 종료 코드 1 · 어느 operation인지 한국어로', async () => {
@@ -75,7 +126,7 @@ describe('api:generate 명령', () => {
   it('검사를 통과한 문서를 생성해 종료 코드 0', async () => {
     const out = tempDir();
     const c = capture();
-    const code = await generateMain([fixturePath], { outDir: out });
+    const code = await generateMain([fixturePath], { outDir: out, ...open });
     c.restore();
     expect(code).toBe(0);
     expect(readdirSync(out).sort()).toEqual(['index.ts', 'operations.gen.ts', 'types.gen.ts']);
@@ -91,6 +142,20 @@ describe('api:generate 명령', () => {
     expect(code).toBe(1);
     expect(readdirSync(out)).toEqual([]);
     expect(c.err.join('\n')).toContain('operationId가 없습니다');
+  });
+
+  it('[TP102-03] 허용 목록 밖 @public이 있으면 생성하지 않고 종료 코드 1, 목록 파일이 없으면 종료 코드 2', async () => {
+    const p = variant((d) => (d.paths['/api/v1/dictionary/terms']!.get!['x-perm'] = '@public'));
+    const out = tempDir();
+    const c = capture();
+    const code = await generateMain([p], { outDir: out, ...open });
+    const missing = await generateMain([fixturePath], { outDir: out, openOperationsFile: join(tempDir(), 'none.json') });
+    c.restore();
+    expect(code).toBe(1);
+    expect(missing).toBe(2);
+    expect(readdirSync(out)).toEqual([]);
+    expect(c.err[0]).toContain('x-perm 「@public」은 공개 · 세션 전용 허용 목록');
+    expect(c.err[1]).toContain('허용 목록 파일이 없습니다');
   });
 
   it('인자가 둘 이상이거나 파일이 없으면 생성하지 않고 종료 코드 2', async () => {
