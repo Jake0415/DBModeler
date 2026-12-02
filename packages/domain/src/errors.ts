@@ -1,0 +1,98 @@
+/**
+ * 오류 코드 목록 · 오류 응답 모양 — 설계 docs/arch/01-backend-architecture-v1.md 82줄(domain = 오류 코드 · 문구 키) · §6(189줄):
+ * 오류는 `{ code, message, field?, detail? }`, code = 이 목록, message = 디자인 가이드 §11.2 형식(문구는 messages.ts).
+ * 근거(basis)는 코드마다 문서 · 줄로 남긴다. 추측으로 늘리지 않는다 — 새 코드는 근거와 함께 계약 담당이 더한다.
+ */
+import { formatMessage, type MessageKey, type MessageParams } from './messages.js';
+
+/** 영역 — 인증 · 세션 · 권한 · 입력 검증 · 찾을 수 없음 · 충돌 · 잠금(고정 중) · 서버 */
+export const ERROR_AREAS = ['auth', 'session', 'permission', 'validation', 'not_found', 'conflict', 'lock', 'server'] as const;
+export type ErrorArea = (typeof ERROR_AREAS)[number];
+
+export interface ErrorDef {
+  code: string;
+  area: ErrorArea;
+  /** 기본 HTTP 상태 */
+  status: number;
+  key: MessageKey;
+  /** 근거 문서 · 줄 */
+  basis: string;
+}
+
+const ARCH = 'arch/01-backend-architecture-v1';
+
+export const ERROR_DEFS = [
+  // 인증 — 401 (지금 apps/api는 소문자 코드 'unauthenticated' 하나 — BE가 이 목록으로 옮긴다)
+  { code: 'AUTH_REQUIRED', area: 'auth', status: 401, key: 'error.auth.required', basis: 'apps/api common/errors.ts unauth · guards.ts 48줄' },
+  { code: 'AUTH_INVALID_CREDENTIALS', area: 'auth', status: 401, key: 'error.auth.invalidCredentials', basis: 'mockups/login.html 74줄 · ux/14 80줄(계정 상태를 드러내지 않음)' },
+  { code: 'AUTH_ACCOUNT_LOCKED', area: 'auth', status: 401, key: 'error.auth.accountLocked', basis: 'mockups/login.html 90줄 · ux/14 20줄(5회 실패 10분 잠김)' },
+  { code: 'AUTH_ACCOUNT_STOPPED', area: 'auth', status: 401, key: 'error.auth.accountStopped', basis: 'mockups/login.html 88줄 · ux/14 60줄' },
+  { code: 'AUTH_ACCOUNT_EXPIRED', area: 'auth', status: 401, key: 'error.auth.accountExpired', basis: 'mockups/login.html 89줄 · ux/29 R-09(사용 기한)' },
+  { code: 'AUTH_TEMP_PASSWORD_EXPIRED', area: 'auth', status: 401, key: 'error.auth.tempPasswordExpired', basis: `mockups/login.html 92줄 · ${ARCH} §13.6(임시 비밀번호 24시간)` },
+  { code: 'AUTH_PASSWORD_MISMATCH', area: 'auth', status: 400, key: 'error.auth.passwordMismatch', basis: "apps/api auth.controller.ts 79줄 'wrong_password'" },
+  { code: 'AUTH_PASSWORD_WEAK', area: 'auth', status: 400, key: 'error.auth.passwordWeak', basis: "apps/api auth.controller.ts 82줄 'weak_password'" },
+  { code: 'AUTH_PASSWORD_SAME', area: 'auth', status: 400, key: 'error.auth.passwordSame', basis: "apps/api auth.controller.ts 83줄 'same_password'" },
+  // 세션
+  { code: 'SESSION_EXPIRED', area: 'session', status: 401, key: 'error.session.expired', basis: `${ARCH} §13.6(유휴 · 절대 만료) · mockups 세션 만료 안내(login.html 59줄)` },
+  { code: 'SESSION_REVOKED', area: 'session', status: 401, key: 'error.session.revoked', basis: `${ARCH} §13.6(회수 · 중지 · 기한 만료 · 초기화 전파) · mypage 세션 로그아웃` },
+  { code: 'SESSION_PASSWORD_CHANGE_REQUIRED', area: 'session', status: 403, key: 'error.session.passwordChangeRequired', basis: `${ARCH} §13.6(변경 전용 세션) · apps/api guards.ts 49줄` },
+  { code: 'SESSION_ORIGIN_MISMATCH', area: 'session', status: 403, key: 'error.session.originMismatch', basis: `${ARCH} §13.6(CSRF · Origin 검사) · apps/api guards.ts 43줄` },
+  // 권한 — 403
+  { code: 'FORBIDDEN', area: 'permission', status: 403, key: 'error.permission.forbidden', basis: `${ARCH} 190줄 · 디자인 가이드 §11.2 권한 거부 · apps/api guards.ts 54줄` },
+  { code: 'FORBIDDEN_SCOPE', area: 'permission', status: 403, key: 'error.permission.scope', basis: `${ARCH} 190줄(범위 밖 대상은 404가 아닌 403)` },
+  { code: 'FORBIDDEN_STALE_PERMISSION', area: 'permission', status: 403, key: 'error.permission.changed', basis: 'mockups app.js staleRoleToast(‘권한이 바뀌었으면 새로고침하세요’) · ux/29 R-13' },
+  { code: 'FORBIDDEN_SELF_ROLE_CHANGE', area: 'permission', status: 403, key: 'error.permission.selfRoleChange', basis: 'mockups app.js 사용자 관리(‘자기 역할은 스스로 바꿀 수 없습니다’)' },
+  // 입력 검증 — 400
+  { code: 'VALIDATION_REQUIRED_INPUT', area: 'validation', status: 400, key: 'error.validation.requiredInput', basis: '디자인 가이드 §11.2 필수 값 안내 · mockups/login.html(ID를 입력하세요)' },
+  { code: 'VALIDATION_REQUIRED_SELECT', area: 'validation', status: 400, key: 'error.validation.requiredSelect', basis: '디자인 가이드 §11.2 필수 값 안내(목록 · 날짜는 고르세요)' },
+  { code: 'VALIDATION_FORMAT', area: 'validation', status: 400, key: 'error.validation.format', basis: 'ux/14 31줄(형식이 틀리면 막는다) · apps/api common/errors.ts bad()' },
+  { code: 'VALIDATION_MALFORMED', area: 'validation', status: 400, key: 'error.validation.malformed', basis: `${ARCH} §6 REST JSON(요청 본문 형식)` },
+  // 찾을 수 없음 — 404
+  { code: 'NOT_FOUND', area: 'not_found', status: 404, key: 'error.notFound', basis: 'mockups/error.html 37줄(404)' },
+  // 충돌 — 409
+  { code: 'CONFLICT_STALE_REVISION', area: 'conflict', status: 409, key: 'error.conflict.staleRevision', basis: `${ARCH} §6 188줄(낙관적 잠금 If-Match: rev)` },
+  { code: 'CONFLICT_DUPLICATE', area: 'conflict', status: 409, key: 'error.conflict.duplicate', basis: 'ux/14 사용자 등록(ID 중복) · mockups app.js 중복 검사' },
+  { code: 'CONFLICT_STATE', area: 'conflict', status: 409, key: 'error.conflict.state', basis: `mockups app.js(‘다른 탭에서 상태가 바뀌었습니다 — 최신 상태로 다시 불러오세요’) · ${ARCH} §13.4 결재 전이표` },
+  // 잠금(고정 중) — 423
+  { code: 'LOCK_HELD', area: 'lock', status: 423, key: 'error.lock.held', basis: 'mockups app.js(‘결재 중이라 편집할 수 없습니다 — 회수하거나 결재가 끝난 뒤 편집하세요’)' },
+  // 서버
+  { code: 'SERVER_INTERNAL', area: 'server', status: 500, key: 'error.server.internal', basis: 'mockups/error.html 40줄(500)' },
+  { code: 'SERVER_UNAVAILABLE', area: 'server', status: 503, key: 'error.server.unavailable', basis: "apps/api health.controller.ts 17줄 'db_down'" },
+  { code: 'SERVER_AUDIT_FAILED', area: 'server', status: 500, key: 'error.server.auditFailed', basis: `${ARCH} §13.6 감사 통제 · mockups app.js(‘감사 로그를 남기지 못했습니다 — 지우지 않았습니다’)` },
+] as const satisfies readonly ErrorDef[];
+
+export type ErrorCode = (typeof ERROR_DEFS)[number]['code'];
+
+export const ERROR_CODES: readonly ErrorCode[] = ERROR_DEFS.map((d) => d.code);
+
+export const ERRORS: Readonly<Record<ErrorCode, ErrorDef>> = Object.fromEntries(ERROR_DEFS.map((d) => [d.code, d])) as Record<
+  ErrorCode,
+  ErrorDef
+>;
+
+export function isErrorCode(code: string): code is ErrorCode {
+  return Object.hasOwn(ERRORS, code);
+}
+
+/** 코드 → 기본 HTTP 상태. 모르는 코드는 500 */
+export function httpStatusOf(code: string): number {
+  return isErrorCode(code) ? ERRORS[code].status : 500;
+}
+
+/** 오류 응답 본문 — 설계 §6 */
+export interface ApiError {
+  code: ErrorCode;
+  message: string;
+  /** 입력 검증일 때 문제 칸 이름 */
+  field?: string;
+  /** 추가 정보(화면이 쓰는 값) — 개인정보 · 내부 경로를 넣지 않는다 */
+  detail?: unknown;
+}
+
+/** 코드와 자리표시 값으로 오류 응답을 만든다. 빠진 값은 MessageParamError */
+export function apiError(code: ErrorCode, params?: MessageParams, extra: { field?: string; detail?: unknown } = {}): ApiError {
+  const out: ApiError = { code, message: formatMessage(ERRORS[code].key, params) };
+  if (extra.field !== undefined) out.field = extra.field;
+  if (extra.detail !== undefined) out.detail = extra.detail;
+  return out;
+}
