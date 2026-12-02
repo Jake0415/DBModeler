@@ -32,6 +32,12 @@ npm run dev:api               # http://localhost:4310/api/v1  (healthz · readyz
 - 스키마를 바꾸면 `packages/db/src/schema.ts` 수정 → `npm run db:generate`(SQL 생성, 검토 후 커밋) → `npm run db:migrate`.
 - 끝낼 때 `npm run db:down`(데이터는 `infra/data/pg`에 남는다).
 
+## worktree (Orca 작업)
+- 준비: `scripts/worktree-env.ps1`(Orca 설정 스크립트 `-Seed -TestAccounts`) — worktree 전용 DB · 포트 · `.env`와 **의존성 접합**. main 체크아웃에서는 실행되지 않는다.
+- 의존성: Orca는 루트 `node_modules`만 main 체크아웃으로 접합한다. 스크립트가 main에 있는 `apps/*/node_modules` · `packages/*/node_modules`(루트로 끌어올려지지 않은 의존성 — 지금은 `apps/api`의 `@nestjs/*` 등)를 같은 경로에 접합(Junction)으로 만든다. 다시 실행해도 그대로(멱등)이고, 실제 폴더 · 다른 곳을 가리키는 접합은 건드리지 않고 경고만 낸다. DB · `.env`는 두고 접합만 맞추려면 `-ModulesOnly`.
+- main에 새 워크스페이스 안쪽 `node_modules`가 생기면(main에서 `npm install` 뒤) worktree에서 `-ModulesOnly`를 다시 실행한다.
+- `-Drop`(아카이브 후크 — `orca worktree rm --run-hooks`)은 DB를 지우기 전에 이 접합부터 떼어 낸다. 비재귀 삭제라 접합 대상(main 쪽 폴더)은 지워지지 않는다. 접합을 손으로 지울 때도 `rmdir <경로>`(`/s` 없이)로.
+
 ## 구성 (B0 지금)
 | 위치 | 내용 |
 |---|---|

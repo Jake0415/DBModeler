@@ -11,11 +11,15 @@
   - 기본 체크아웃(main 폴더)에서는 실행하지 않는다 — main 은 기본 DB 'neodb' 와 .env 그대로.
   - 개발 PostgreSQL 컨테이너는 main 체크아웃에서 `npm run db:up` 으로 띄운다. worktree에서 db:up 을 실행하지 않는다
     (compose 의 ./data/pg 경로가 worktree 폴더로 바뀌어 같은 이름의 컨테이너를 다시 만든다).
+  - 의존성: main 체크아웃에 있는 apps/*/node_modules · packages/*/node_modules 를 이 worktree의 같은 경로에
+    접합(Junction)으로 만든다(루트 node_modules 는 Orca 가 접합). 이미 맞는 접합은 그대로, 실제 폴더 · 다른 곳을 가리키는
+    접합은 건드리지 않고 경고. -Drop 은 DB 를 지우기 전에 이 접합들을 먼저 떼어 낸다(대상 폴더는 지우지 않는다).
 
 .EXAMPLE
   powershell -NoProfile -ExecutionPolicy Bypass -File scripts/worktree-env.ps1
   powershell -NoProfile -ExecutionPolicy Bypass -File scripts/worktree-env.ps1 -Reset -Seed
   powershell -NoProfile -ExecutionPolicy Bypass -File scripts/worktree-env.ps1 -Drop
+  powershell -NoProfile -ExecutionPolicy Bypass -File scripts/worktree-env.ps1 -ModulesOnly
 #>
 param(
   [string]$Name,          # 작업 이름을 직접 지정 (기본: 현재 브랜치)
@@ -25,7 +29,8 @@ param(
   [switch]$Drop,          # 이 worktree의 DB와 배정 기록을 지우고 끝낸다 (worktree 정리 때)
   [switch]$Adopt,         # 배정 기록 없이 남아 있는 같은 이름의 DB를 이 worktree가 넘겨받는다
   [switch]$TestAccounts,  # 시험 계정(계획 §9.1)도 다시 만든다 — npm run db:seed:test
-  [switch]$Prune,         # (어느 체크아웃에서든) -Target 으로 지정한, 폴더가 이미 사라진 worktree 하나의 DB와 배정 기록을 지운다
+  [switch]$ModulesOnly,   # 워크스페이스 안쪽 node_modules 접합만 맞추고 끝낸다 (DB · .env · Docker 를 건드리지 않음)
+  [switch]$Prune,       # (어느 체크아웃에서든) -Target 으로 지정한, 폴더가 이미 사라진 worktree 하나의 DB와 배정 기록을 지운다
   [string]$Target         # -Prune 대상 worktree 경로 (orca worktree rm --run-hooks 가 실패했을 때의 예비 수단)
 )
 
@@ -77,6 +82,74 @@ $commonDir = $r.Out
 if (-not [System.IO.Path]::IsPathRooted($commonDir)) { $commonDir = Join-Path $root $commonDir }
 $registryPath = Join-Path $commonDir 'neodb-worktrees.json'
 $rootKey = Get-NormPath $root
+
+# --- 워크스페이스 안쪽 node_modules 접합 (T-P0-06)
+#   Orca 새 worktree는 루트 node_modules 만 main 체크아웃으로 접합한다. 루트로 끌어올려지지 않은 의존성
+#   (예: apps/api/node_modules 의 @nestjs/* — 고정 버전 tslib 2.9.1 등이 루트 버전과 달라 안쪽에 설치됨)은
+#   main 의 같은 경로를 접합(Junction)해서 쓴다.
+#   떼어 낼 때는 재분석 지점(접합)만 비재귀 삭제로 지운다 — 접합 대상(main 쪽 폴더)은 절대 건드리지 않는다.
+$WorkspaceDirs = @('apps', 'packages')   # 루트 package.json workspaces = apps/* · packages/*
+function Test-AnyEntry([string]$p) { try { [System.IO.File]::GetAttributes($p) | Out-Null; return $true } catch { return $false } }
+function Test-ReparsePoint([string]$p) {
+  # 대상이 사라진 접합도 잡는다(Test-Path 대신 속성으로 판단)
+  try { return (([System.IO.File]::GetAttributes($p) -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) } catch { return $false }
+}
+function Sync-WorkspaceModules([string]$main, [string]$wt) {
+  $made = 0; $kept = 0; $warned = 0
+  foreach ($ws in $WorkspaceDirs) {
+    $dir = Join-Path $main $ws
+    if (-not (Test-Path -LiteralPath $dir -PathType Container)) { continue }
+    foreach ($pkg in @(Get-ChildItem -LiteralPath $dir -Directory)) {
+      $src = Join-Path $pkg.FullName 'node_modules'
+      if (-not (Test-Path -LiteralPath $src -PathType Container) -or (Test-ReparsePoint $src)) { continue }
+      $rel = "$ws\$($pkg.Name)\node_modules"
+      $wsDir = Join-Path $wt "$ws\$($pkg.Name)"
+      if (-not (Test-Path -LiteralPath (Join-Path $wsDir 'package.json') -PathType Leaf)) {
+        Write-Host "  건너뜀  : $rel — 이 브랜치에 그 워크스페이스가 없습니다"
+        continue
+      }
+      $dst = Join-Path $wsDir 'node_modules'
+      if (Test-ReparsePoint $dst) {
+        $t = @((Get-Item -LiteralPath $dst -Force).Target) | Select-Object -First 1
+        if ($t -and (Get-NormPath $t) -eq (Get-NormPath $src)) { $kept++ }
+        else { Write-Warning "접합이 다른 곳을 가리켜 그대로 둡니다: $dst → $t (기대: $src)"; $warned++ }
+      } elseif (Test-AnyEntry $dst) {
+        Write-Warning "실제 폴더가 있어 건드리지 않습니다: $dst (main 것을 쓰려면 이 폴더를 직접 지운 뒤 다시 실행)"
+        $warned++
+      } else {
+        New-Item -ItemType Junction -Path $dst -Target $src | Out-Null
+        Write-Host "  접합    : $rel → $src"
+        $made++
+      }
+    }
+  }
+  Write-Host "의존성 접합: 새로 $made · 그대로 $kept · 경고 $warned"
+}
+function Remove-WorkspaceModuleLinks([string]$wt) {
+  $removed = 0
+  foreach ($ws in $WorkspaceDirs) {
+    $dir = Join-Path $wt $ws
+    if (-not (Test-Path -LiteralPath $dir -PathType Container)) { continue }
+    foreach ($pkg in @(Get-ChildItem -LiteralPath $dir -Directory)) {
+      $p = Join-Path $pkg.FullName 'node_modules'
+      if (-not (Test-ReparsePoint $p)) { continue }   # 실제 폴더는 worktree 것이므로 그대로(폴더와 함께 지워진다)
+      # 비재귀 삭제 = 재분석 지점만 제거(RemoveDirectory). Remove-Item -Recurse 는 쓰지 않는다.
+      [System.IO.Directory]::Delete($p, $false)
+      if (Test-AnyEntry $p) { throw "접합을 떼어 내지 못했습니다: $p" }
+      Write-Host "  접합 해제: $p"
+      $removed++
+    }
+  }
+  Write-Host "의존성 접합 해제: $removed"
+}
+$mainFull = [System.IO.Path]::GetFullPath($mainPath)
+if ($Drop) {
+  # 아카이브 후크(orca worktree rm --run-hooks): 폴더가 지워지기 전에 접합부터 떼어 낸다 — DB · Docker 상태와 상관없이 먼저
+  Remove-WorkspaceModuleLinks $root
+} elseif (-not $Prune) {
+  Sync-WorkspaceModules $mainFull $root
+  if ($ModulesOnly) { return }
+}
 
 if (-not $Name -and -not $Prune) {
   $r = Invoke-Native 'git' @('rev-parse', '--abbrev-ref', 'HEAD')
