@@ -27,15 +27,17 @@ npm run db:seed               # 최초 관리자(admin) — 임시 비밀번호�
 | `neodb_backup` | `REPLICATION` · 설정 읽기 · 체크포인트 · 백업 함수 실행(업무 표 읽기 없음) | 백업(I-06) |
 
 - `DATABASE_OWNER_URL`이 없으면 migrate · seed · seed:test는 **실패**한다(`DATABASE_URL`로 넘어가지 않는다). 대상 알림은 `대상 DB: <DB> (<호스트>, DATABASE_OWNER_URL · 사용자 neodb_owner)` — 비밀번호 없이.
+- `DATABASE_URL`이 없으면 앱(api · worker · collab — `createDb()`)도 **시작하지 않는다**: 기본값(개발 DB 슈퍼유저)으로 넘어가지 않고 `DATABASE_URL이 없습니다 — …` 이유를 보이며 멈춘다(T-P1-17 수정 1).
 - 비밀번호는 파일에 쓰지 않는다: 개발 = `infra/docker-compose.dev.yml`의 `NEODB_*_PASSWORD`(개발 전용 값, `.env.example` 주소 · `worktree-env.ps1`과 같음), 운영 = 비밀 파일을 읽어 같은 이름의 환경 변수로 초기화 psql에만 넘긴다(I-05).
-- 만드는 곳: 새 볼륨은 `infra/postgres/initdb`(`10-roles.sql` 역할 → `20-database.sql` DB 소유 · 접속 · 기존 개체 소유 이전)가 자동으로. 업무 표 권한 · 기본 권한 · 파티션 함수 `SECURITY DEFINER`(F-099) · `pg_trgm`은 마이그레이션 `0002`(소유 계정으로만 — 역할이 없거나, 다른 계정이거나, 소유가 안 옮겨진 DB면 이유를 보이며 멈춘다).
+- 역할은 클러스터 공용(main · 모든 worktree가 같이 쓴다)이라 **넘긴 비밀번호는 새로 만드는 역할에만** 쓴다. 있는 역할의 비밀번호는 `npm run db:roles -- --reset-passwords` · `scripts/worktree-env.ps1 -ResetRolePasswords`(환경 변수 `NEODB_RESET_ROLE_PASSWORDS=1`)일 때만 바꾼다. 비밀번호를 다루는 세션은 서버 로그를 끄고(`log_statement` · `log_min_duration_statement` 등, 그 세션만) 오류를 한 줄로만 보인다 — 스크립트 실패 출력에서도 역할 비밀번호 값은 `***`.
+- 만드는 곳: 새 볼륨은 `infra/postgres/initdb`(`10-roles.sql` 역할 → `20-database.sql` DB 소유 · 접속 · 기존 개체 소유 이전)가 자동으로. 업무 표 권한 · 기본 권한 · 파티션 함수 `SECURITY DEFINER`(F-099) · `pg_trgm`은 마이그레이션 `0002`(소유 계정으로만 — 역할이 없거나, 다른 계정이거나, 소유가 안 옮겨진 DB거나, 업무 역할이 다른 역할을 물려받았으면 이유를 보이며 멈춘다). 0002는 업무 스키마의 기존 권한(직접 · PUBLIC · 열 · 기본 권한)을 먼저 모두 회수한 뒤 허용분만 주고, 끝에 허용 표 밖 권한이 남았는지 점검한다(남으면 전체 되돌림).
 - 설정 파일: 운영 `infra/postgres/postgresql.conf`(§6.1 값), 개발 `infra/postgres/postgresql.dev.conf`(같은 키 · 낮춘 값 · WAL 보관 끔) — compose가 `config_file`로 넣는다. 통합 시험 컨테이너도 같은 SQL · 개발 설정으로 뜬다(`apps/api/test/integration/pg.ts` `startRolePg`), 앱 시험 연결은 `neodb_app`.
 - 새 업무 스키마를 만드는 마이그레이션은 같은 마이그레이션에서 `GRANT USAGE ON SCHEMA <s> TO neodb_app, neodb_ro` + `ALTER DEFAULT PRIVILEGES FOR ROLE neodb_owner IN SCHEMA <s> …`를 준다(스키마 단위로만 — 전역 기본 권한은 `audit`에도 UPDATE · DELETE를 연다).
 
 ### 이미 있는 개발 볼륨에 역할 맞추기(한 번 — 초기화 SQL은 새 볼륨에서만 돈다)
 1. `.env`에 두 주소(`.env.example` 참고): `DATABASE_URL=postgres://neodb_app:…/neodb`, `DATABASE_OWNER_URL=postgres://neodb_owner:…/neodb`.
 2. `npm run db:up` — compose가 바뀌었으면 컨테이너를 다시 만든다(볼륨 · 행은 그대로, 설정 파일 · 환경 변수 반영).
-3. `npm run db:roles` — 슈퍼유저 `neodb`로 같은 SQL을 `DATABASE_OWNER_URL`의 DB(또는 `-- --db <이름>`)에 실행: 역할 만들기 · 속성 다시 맞춤 · 개체 소유를 `neodb_owner`로(행은 건드리지 않음). 다시 실행해도 안전하다.
+3. `npm run db:roles` — 슈퍼유저 `neodb`로 같은 SQL을 `DATABASE_OWNER_URL`의 DB(또는 `-- --db <이름>`)에 실행: 역할 만들기 · 속성 · 소속 다시 맞춤 · 개체 소유를 `neodb_owner`로(행은 건드리지 않음). 다시 실행해도 안전하다. 첫 SQL 전에 대상을 대조한다 — 주소가 이 컨테이너(호스트 localhost · 포트 = 컨테이너 공개 포트, 개발 55432)를 가리키는지, DB가 컨테이너에 있는지, 시스템 DB(`postgres` · `template0` · `template1`)가 아닌지. 어긋나면 아무것도 바꾸지 않고 멈춘다. 있는 역할의 비밀번호까지 다시 맞추려면 `-- --reset-passwords`.
 4. `npm run db:migrate` — 0002가 업무 표 권한을 맞춘다.
 - 되돌리기: `.env`의 `DATABASE_URL`을 다시 슈퍼유저 주소로 바꾸면 앱은 예전처럼 돈다(권한 · 소유 변경은 남아도 슈퍼유저에는 영향 없음).
 

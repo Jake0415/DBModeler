@@ -1,7 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { inspect } from 'node:util';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { DEFAULT_DATABASE_URL, createDb, describeDbTarget, formatDbError } from '../src/index.js';
+import * as dbIndex from '../src/index.js';
+import { appDbUrl, createDb, describeDbTarget, formatDbError } from '../src/index.js';
+import { runSeedTest } from '../src/test-accounts.js';
 
 // T-P1-03b 재발 방지 — migrate · seed가 .env를 읽지 않아 개발 DB(neodb)에 붙은 사고. 추적 ID 없음
 describe('마이그레이션 · 시드 대상 DB 알림', () => {
@@ -11,10 +13,9 @@ describe('마이그레이션 · 시드 대상 DB 알림', () => {
     expect(line).not.toContain('secret-pw');
   });
 
-  it('DATABASE_URL이 없으면 기본값(개발 DB neodb)에 붙는다고 경고한다', () => {
-    expect(DEFAULT_DATABASE_URL.endsWith('/neodb')).toBe(true);
-    expect(describeDbTarget({})).toBe(
-      '대상 DB: neodb (localhost:55432, DATABASE_URL 없음 — 기본값인 개발 DB입니다. 작업 worktree라면 .env를 확인하세요)');
+  it('DATABASE_URL이 없으면 기본값(개발 DB 슈퍼유저)으로 넘어가지 않고 이유를 보이며 멈춘다(리뷰 TP117-01)', () => {
+    expect('DEFAULT_DATABASE_URL' in dbIndex).toBe(false);
+    expect(() => describeDbTarget({})).toThrow(/DATABASE_URL이 없습니다/);
   });
 
   it('migrate · seed 스크립트는 루트 .env를 읽는다(seed:test와 같은 방식)', () => {
@@ -22,6 +23,36 @@ describe('마이그레이션 · 시드 대상 DB 알림', () => {
     for (const name of ['migrate', 'seed', 'seed:test']) {
       expect(pkg.scripts[name], name).toMatch(/node --env-file-if-exists=\.\.\/\.\.\/\.env dist\/scripts\//);
     }
+  });
+});
+
+// 리뷰 TP117-01 — createDb()가 DATABASE_URL 없이 불리면 개발 DB 슈퍼유저(neodb) 기본값으로 붙어 감사 행 수정 · 삭제 방지(I-03) 밖에서 돌았다.
+// 앱(api · worker · collab)은 createDb()를 인자 없이 부른다(apps/api/src/common/db.provider.ts) — 그 경로 그대로 본다.
+describe('앱 연결 주소 — 없으면 슈퍼유저 기본값으로 넘어가지 않고 멈춘다(리뷰 TP117-01)', () => {
+  afterEach(() => { vi.unstubAllEnvs(); });
+
+  it('createDb(): DATABASE_URL이 없거나 비면 연결 풀을 만들지 않고 한국어 이유로 멈춘다', () => {
+    vi.stubEnv('DATABASE_URL', undefined);
+    expect(() => createDb()).toThrow(/DATABASE_URL이 없습니다 — 앱\(api · worker · collab\)은 앱 계정\(neodb_app\) 주소로만 붙습니다/);
+    expect(() => createDb()).toThrow(/슈퍼유저 기본값으로 넘어가지 않습니다/);
+    vi.stubEnv('DATABASE_URL', '   ');
+    expect(() => createDb()).toThrow(/DATABASE_URL이 없습니다/);
+  });
+
+  it('createDb(): DATABASE_URL이 있으면 그 주소로 풀을 만든다(연결은 첫 질의 때)', async () => {
+    const url = 'postgres://neodb_app:app-pw-9@localhost:55432/neodb_wt_x';
+    vi.stubEnv('DATABASE_URL', url);
+    const { pool } = createDb();
+    try { expect(pool.options.connectionString).toBe(url); } finally { await pool.end(); }
+  });
+
+  it('appDbUrl: 있으면 그 주소, 없으면 이유, 형식이 틀리면 원문 없이 실패한다', () => {
+    expect(appDbUrl({ DATABASE_URL: ' postgres://neodb_app:p@localhost:55432/neodb ' })).toBe('postgres://neodb_app:p@localhost:55432/neodb');
+    expect(() => appDbUrl({})).toThrow(/worktree-env\.ps1/);
+    let msg = '';
+    try { appDbUrl({ DATABASE_URL: 'postgres://neodb_app:bad pw%%@/x' }); } catch (e) { msg = (e as Error).message; }
+    expect(msg).toMatch(/DATABASE_URL 형식이 올바르지 않습니다/);
+    expect(msg).not.toContain('bad pw');
   });
 });
 
@@ -115,8 +146,8 @@ function restoreEnv(saved: { u?: string; o?: string }) {
   if (saved.o === undefined) delete process.env.DATABASE_OWNER_URL; else process.env.DATABASE_OWNER_URL = saved.o;
 }
 
-// T-P1-17: seed:test도 소유 주소만 — 성공 경로는 개발 DB 보호(localhost:55432 · neodb_*) 때문에 시험 컨테이너로 돌릴 수 없어
-// worktree-env.ps1 -TestAccounts 실행으로 확인하고, 여기서는 소유 주소 없음 · 개발 DB가 아님 두 실패 경로를 본다.
+// T-P1-17: seed:test도 소유 주소만. 스크립트(src/scripts/seed-test.ts)는 runSeedTest를 부르기만 한다 — 여기서는 스크립트를 실제로 불러
+// 실패 경로를 보고, 판정(runSeedTest)은 함수로 직접 본다. 성공 경로(트랜잭션 본문)는 통합 시험 test/integration/seed-test.integration.ts(리뷰 TP117-06).
 describe('seed:test 스크립트 — 소유 주소만', () => {
   async function runSeedTest(env: Record<string, string | undefined>) {
     const keys = ['DATABASE_URL', 'DATABASE_OWNER_URL', 'TEST_PASSWORD', 'NODE_ENV'];
@@ -150,5 +181,43 @@ describe('seed:test 스크립트 — 소유 주소만', () => {
     expect(text).toMatch(/대상 DB: prod \(db\.example:5432, DATABASE_OWNER_URL · 사용자 neodb_owner\)/);
     expect(text).toMatch(/개발 DB가 아닙니다/);
     expect(text).not.toContain('o-pw-7');
+  });
+});
+
+describe('시험 계정 시드 판정(runSeedTest) — 운영 · 인자 · 비밀번호 · 소유 주소 · 개발 DB(리뷰 TP117-06)', () => {
+  const PW = 'Long-enough-pw-1';
+  const OWNER_DEV = 'postgres://neodb_owner:o-pw-8@localhost:55432/neodb_wt_seed';
+  const argv = ['node', 'seed-test.js', '--test-accounts'];
+  const run = (a: string[], env: Record<string, string | undefined>, logs: string[] = []) => runSeedTest(a, env, (l) => { logs.push(l); });
+
+  it('운영(NODE_ENV=production)이면 만들지 않는다', async () => {
+    await expect(run(argv, { NODE_ENV: 'production', DATABASE_OWNER_URL: OWNER_DEV, TEST_PASSWORD: PW })).rejects.toThrow(/운영\(NODE_ENV=production\)에서는 시험 계정을 만들지 않습니다/);
+  });
+
+  it('--test-accounts 인자가 없으면 만들지 않는다', async () => {
+    await expect(run(['node', 'seed-test.js'], { DATABASE_OWNER_URL: OWNER_DEV, TEST_PASSWORD: PW })).rejects.toThrow(/--test-accounts 인자가 있어야/);
+  });
+
+  it('TEST_PASSWORD가 없거나 12자 미만이면 만들지 않는다', async () => {
+    await expect(run(argv, { DATABASE_OWNER_URL: OWNER_DEV })).rejects.toThrow(/TEST_PASSWORD\(12자 이상\)/);
+    await expect(run(argv, { DATABASE_OWNER_URL: OWNER_DEV, TEST_PASSWORD: 'short-pw' })).rejects.toThrow(/TEST_PASSWORD\(12자 이상\)/);
+  });
+
+  it('소유 주소가 없으면 DATABASE_URL로 넘어가지 않는다', async () => {
+    await expect(run(argv, { DATABASE_URL: 'postgres://neodb_app:a@localhost:55432/neodb_x', TEST_PASSWORD: PW })).rejects.toThrow(/DATABASE_OWNER_URL이 없습니다/);
+  });
+
+  it('개발 DB가 아니면(호스트 · 포트 · DB 이름 · 쿼리) 붙기 전에 멈추고, 대상은 비밀번호 없이 먼저 알린다', async () => {
+    for (const url of [
+      'postgres://neodb_owner:o-pw-8@db.example:55432/neodb_wt_seed',
+      'postgres://neodb_owner:o-pw-8@localhost:5432/neodb_wt_seed',
+      'postgres://neodb_owner:o-pw-8@localhost:55432/prod',
+      'postgres://neodb_owner:o-pw-8@localhost:55432/neodb_wt_seed?host=db.example',
+    ]) {
+      const logs: string[] = [];
+      await expect(run(argv, { DATABASE_OWNER_URL: url, TEST_PASSWORD: PW }, logs), url).rejects.toThrow(/개발 DB가 아닙니다|쿼리 매개변수가 없는 개발 DB 주소만/);
+      expect(logs.join('\n')).toMatch(/대상 DB: .*DATABASE_OWNER_URL · 사용자 neodb_owner/);
+      expect(logs.join('\n')).not.toContain('o-pw-8');
+    }
   });
 });

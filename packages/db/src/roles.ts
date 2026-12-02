@@ -31,13 +31,20 @@ export interface RolesPlan {
   container: string;
   /** 초기화 SQL을 실행할 슈퍼유저(기본 neodb = compose POSTGRES_USER) */
   superuser: string;
-  /** docker 프로세스 환경으로 넘길 비밀번호(환경 변수 이름 → 값). 명령 인자에는 이름만 쓴다 */
+  /** docker 프로세스 환경으로 넘길 비밀번호(환경 변수 이름 → 값). 명령 인자에는 이름만 쓴다. 새로 만드는 역할에만 쓰인다 */
   passwords: Record<string, string>;
+  /** 있는 역할의 비밀번호도 다시 맞출지(--reset-passwords, 리뷰 TP117-02) — 기본은 있는 역할의 비밀번호를 건드리지 않는다 */
+  resetPasswords: boolean;
+  /** 대상 DB를 어디서 정했는지 — 주소에서 읽었으면 그 호스트 · 포트(첫 SQL 전에 컨테이너 공개 포트와 대조한다, 리뷰 TP117-03) */
+  target: { from: '--db' } | { from: 'DATABASE_OWNER_URL'; host: string; port: string };
   /** 컨테이너 안 SQL 파일 하나를 실행하는 docker 인자 */
   psqlArgs(fileInContainer: string): string[];
 }
 
 const DB_NAME = /^[A-Za-z0-9_]+$/;
+/** 역할 맞추기 대상이 될 수 없는 DB — 20-database.sql도 거부하지만 그 전에 10-roles.sql이 돌므로 첫 SQL 전에 막는다(리뷰 TP117-03) */
+const SYSTEM_DBS = ['postgres', 'template0', 'template1'];
+const LOCAL_HOSTS = ['localhost', '127.0.0.1', '::1'];
 
 /** 주소의 사용자가 그 역할일 때만 비밀번호를 꺼낸다(슈퍼유저 주소의 비밀번호를 역할에 넣지 않게) */
 function passwordFrom(url: string | undefined, role: DbRole): string | undefined {
@@ -51,23 +58,35 @@ function passwordFrom(url: string | undefined, role: DbRole): string | undefined
 /**
  * npm run db:roles 의 계획 — 대상 DB: `--db <이름>` > DATABASE_OWNER_URL의 DB. 둘 다 없으면 실패(DATABASE_URL로 짐작하지 않는다).
  * 비밀번호: NEODB_*_PASSWORD 환경 변수 > (owner) DATABASE_OWNER_URL · (app) DATABASE_URL 의 비밀번호(주소 사용자가 그 역할일 때만).
- * 없는 역할 비밀번호는 넘기지 않는다 — SQL이 있는 역할의 비밀번호는 그대로 두고, 새 역할은 비밀번호 없이(로그인 불가) 만든다.
+ * 비밀번호는 새로 만드는 역할에만 쓴다 — 있는 역할(클러스터 공용: main · 모든 worktree가 같이 쓴다)의 비밀번호는 `--reset-passwords`일 때만 바꾼다(리뷰 TP117-02).
+ * 없는 역할 비밀번호는 넘기지 않는다 — 새 역할은 비밀번호 없이(로그인 불가) 만든다.
  */
 export function planRoles(argv: readonly string[], env: RolesEnv): RolesPlan {
   let db: string | undefined;
+  let resetPasswords = false;
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--db') {
       db = argv[++i];
       if (!db) throw new Error('--db 뒤에 DB 이름을 주세요(예: npm run db:roles -- --db neodb)');
+    } else if (argv[i] === '--reset-passwords') {
+      resetPasswords = true;
     } else {
-      throw new Error(`알 수 없는 인자입니다: ${argv[i]} (쓸 수 있는 것: --db <이름>)`);
+      throw new Error(`알 수 없는 인자입니다: ${argv[i]} (쓸 수 있는 것: --db <이름> · --reset-passwords)`);
     }
   }
+  let target: RolesPlan['target'] = { from: '--db' };
   if (!db && env.DATABASE_OWNER_URL) {
-    try { db = decodeURIComponent(new URL(env.DATABASE_OWNER_URL).pathname.replace(/^\//, '')); } catch { /* 아래에서 실패 */ }
+    try {
+      const u = new URL(env.DATABASE_OWNER_URL);
+      db = decodeURIComponent(u.pathname.replace(/^\//, ''));
+      target = { from: 'DATABASE_OWNER_URL', host: u.hostname.replace(/^\[|\]$/g, ''), port: u.port || '5432' };
+    } catch { /* 아래에서 실패 */ }
   }
   if (!db) throw new Error('대상 DB를 정할 수 없습니다 — --db <이름>을 주거나 .env에 DATABASE_OWNER_URL을 넣으세요(DATABASE_URL로 짐작하지 않습니다)');
   if (!DB_NAME.test(db)) throw new Error(`DB 이름이 올바르지 않습니다: ${db} (영문 · 숫자 · _ 만)`);
+  if (SYSTEM_DBS.includes(db.toLowerCase())) {
+    throw new Error(`시스템 DB(${db})는 대상이 될 수 없습니다 — 아무것도 바꾸지 않았습니다. 업무 DB 이름을 주세요(예: --db neodb)`);
+  }
 
   const passwords: Record<string, string> = {};
   for (const role of DB_ROLES) {
@@ -79,14 +98,37 @@ export function planRoles(argv: readonly string[], env: RolesEnv): RolesPlan {
   }
   const container = env.NEODB_PG_CONTAINER || 'neodb-dev-postgres';
   const superuser = env.NEODB_PG_SUPERUSER || 'neodb';
-  const target = db;
+  const name = db;
   return {
-    db: target, container, superuser, passwords,
+    db: name, container, superuser, passwords, resetPasswords, target,
     psqlArgs: (file) => [
       'exec', '-e', 'PGCLIENTENCODING=UTF8', ...Object.keys(passwords).flatMap((k) => ['-e', k]),
-      container, 'psql', '-X', '-q', '-v', 'ON_ERROR_STOP=1', '-U', superuser, '-d', target, '-f', file,
+      ...(resetPasswords ? ['-e', 'NEODB_RESET_ROLE_PASSWORDS=1'] : []),
+      container, 'psql', '-X', '-q', '-v', 'ON_ERROR_STOP=1', '-U', superuser, '-d', name, '-f', file,
     ],
   };
+}
+
+/**
+ * db:roles 대상 대조 — 첫 SQL(10-roles.sql) 전에 부른다(리뷰 TP117-03). 어긋나면 아무것도 바꾸지 않고 멈춘다.
+ *  - 대상 DB를 DATABASE_OWNER_URL에서 읽었으면 그 주소가 이 컨테이너를 가리켜야 한다: 호스트가 이 PC(localhost · 127.0.0.1 · ::1)이고
+ *    포트가 컨테이너의 5432 공개 포트(`docker port` — 개발 compose는 55432) 중 하나. 다른 서버를 가리키는 주소로 로컬 컨테이너의 같은 이름 DB를 바꾸지 않는다.
+ *  - `--db`는 컨테이너 안 DB를 직접 고른 것이라 주소 대조는 하지 않는다.
+ *  - DB가 컨테이너에 실제로 있어야 한다.
+ * @param found.published `docker port <컨테이너> 5432/tcp` 줄(예 0.0.0.0:55432 · [::]:55432)
+ */
+export function checkRolesTarget(plan: Pick<RolesPlan, 'db' | 'container' | 'target'>, found: { published: readonly string[]; dbExists: boolean }): void {
+  const stop = (why: string): never => { throw new Error(`${why} — 아무것도 바꾸지 않았습니다`); };
+  if (plan.target.from === 'DATABASE_OWNER_URL') {
+    const { host, port } = plan.target;
+    const ports = [...new Set(found.published.map((b) => /:(\d+)\s*$/.exec(b)?.[1]).filter((p): p is string => Boolean(p)))];
+    if (!LOCAL_HOSTS.includes(host) || !ports.includes(port)) {
+      const shown = ports.length ? ports.map((p) => `localhost:${p}`).join(' · ') : '공개 포트 없음';
+      stop(`DATABASE_OWNER_URL이 가리키는 서버(${host}:${port})가 개발 컨테이너 ${plan.container}(${shown})가 아닙니다. `
+        + '다른 서버의 역할 · 권한은 이 스크립트로 바꾸지 않습니다 — 컨테이너 안 DB를 직접 고르려면 --db <이름>');
+    }
+  }
+  if (!found.dbExists) stop(`DB ${plan.db}이(가) 컨테이너 ${plan.container}에 없습니다 — 이름을 확인하세요(worktree DB는 scripts/worktree-env.ps1이 만든다)`);
 }
 
 /** 사전 점검 질의가 읽는 최소 모양(pg Pool · PoolClient 둘 다) */

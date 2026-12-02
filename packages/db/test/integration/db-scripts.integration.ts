@@ -71,20 +71,25 @@ describe('migrate · seed · db:roles 스크립트 — 실제 DB(역할 컨테�
     } finally { process.env.DATABASE_OWNER_URL = pg.uri('neodb_owner'); }
   }, 60_000);
 
-  it('db:roles: 시험 컨테이너에 두 번 실행해도 안전하다(있는 역할은 건너뜀) · 비밀번호는 로그 · 명령 인자에 없다', async () => {
+  it('db:roles: 시험 컨테이너에 두 번 실행해도 안전하다(있는 역할은 건너뜀 · 비밀번호 그대로) · --reset-passwords일 때만 다시 맞춘다 · 비밀번호는 로그 · 명령 인자에 없다', async () => {
     process.env.NEODB_PG_CONTAINER = pg.name;
     process.env.NEODB_PG_SUPERUSER = IT_SUPERUSER.user;
     for (let i = 0; i < 2; i++) {
       const exit = await run('roles');
       expect(exit, text()).not.toHaveBeenCalled();
       expect(text()).toMatch(/역할 맞추기 대상: DB neodb_scripts/);
-      expect(text()).toMatch(/역할 neodb_owner: 이미 있음 — 속성 다시 맞춤 · 비밀번호 맞춤/);
-      expect(text()).toMatch(/역할 neodb_ro: 이미 있음 — 속성 다시 맞춤 · 비밀번호 맞춤/); // 컨테이너 환경 변수(compose와 같은 방식)
+      expect(text()).toMatch(/역할 neodb_owner: 이미 있음 — 속성 다시 맞춤 · 비밀번호 그대로/); // 리뷰 TP117-02 — 넘긴 값이 있어도
+      expect(text()).toMatch(/역할 neodb_ro: 이미 있음 — 속성 다시 맞춤 · 비밀번호 그대로/);
       expect(text()).not.toMatch(/already been granted/); // 다시 실행해도 잡음 없이
       expect(text()).toMatch(/DB neodb_scripts: 소유 neodb_owner · 업무 역할 CONNECT만 · 소유를 옮긴 개체 0개/);
       expect(text()).toMatch(/역할 · 소유 · 접속 권한을 맞췄습니다\(DB neodb_scripts\)/);
       for (const s of SECRETS) expect(text()).not.toContain(s);
     }
+    const reset = await run('roles', ['--reset-passwords']);
+    expect(reset, text()).not.toHaveBeenCalled();
+    expect(text()).toMatch(/역할 neodb_owner: 이미 있음 — 속성 다시 맞춤 · 비밀번호 다시 맞춤/);
+    expect(text()).toMatch(/역할 neodb_ro: 이미 있음 — 속성 다시 맞춤 · 비밀번호 다시 맞춤/); // 컨테이너 환경 변수(compose와 같은 방식)
+    for (const s of SECRETS) expect(text()).not.toContain(s);
     const app = createDb(pg.uri('neodb_app'), 1); // 앱 비밀번호가 주소 값 그대로 맞춰져 붙는다
     try { expect((await app.pool.query('select current_user as u')).rows[0].u).toBe('neodb_app'); } finally { await app.pool.end(); }
   }, 120_000);
@@ -98,4 +103,38 @@ describe('migrate · seed · db:roles 스크립트 — 실제 DB(역할 컨테�
       expect(text()).toMatch(/대상 DB를 정할 수 없습니다/);
     } finally { process.env.DATABASE_OWNER_URL = keep; }
   });
+
+  it('db:roles: 주소가 개발 컨테이너가 아닌 서버 · 컨테이너에 없는 DB · 시스템 DB를 가리키면 첫 SQL 전에 멈춘다 — 역할이 그대로(리뷰 TP117-03)', async () => {
+    process.env.NEODB_PG_CONTAINER = pg.name;
+    process.env.NEODB_PG_SUPERUSER = IT_SUPERUSER.user;
+    const su = createDb(pg.superUri(), 1);
+    const keep = process.env.DATABASE_OWNER_URL;
+    const u = new URL(pg.uri('neodb_owner'));
+    const at = (host: string, port: string, db: string) => `postgres://neodb_owner:${IT_ROLE_PASSWORDS.neodb_owner}@${host}:${port}/${db}`;
+    const otherPort = String(Number(u.port) >= 65535 ? 65534 : Number(u.port) + 1);
+    const cases: Array<{ url: string; args?: string[]; why: RegExp }> = [
+      { url: at(u.hostname, otherPort, 'neodb_scripts'), why: new RegExp(`서버\\(${u.hostname}:${otherPort}\\)가 개발 컨테이너 ${pg.name}`) },
+      { url: at('db.example', u.port, 'neodb_scripts'), why: /서버\(db\.example:\d+\)가 개발 컨테이너/ },
+      { url: at(u.hostname, u.port, 'neodb_nope'), why: /DB neodb_nope이\(가\) 컨테이너 .*에 없습니다/ },
+      { url: keep!, args: ['--db', 'template1'], why: /시스템 DB\(.*\)는 대상이 될 수 없습니다/ },
+    ];
+    try {
+      await su.pool.query('alter role neodb_backup createdb'); // 10-roles.sql이 돌면 NOCREATEDB로 되돌린다 — 첫 SQL이 돌지 않았다는 표시
+      for (const c of cases) {
+        process.env.DATABASE_OWNER_URL = c.url;
+        const exit = await run('roles', c.args);
+        expect(exit, text()).toHaveBeenCalledWith(1);
+        expect(text()).toMatch(c.why);
+        expect(text()).toMatch(/아무것도 바꾸지 않았습니다/);
+        expect(text()).not.toMatch(/— 10-roles.sql/);
+        for (const s of SECRETS) expect(text()).not.toContain(s);
+        const r = await su.pool.query<{ c: boolean }>("select rolcreatedb as c from pg_roles where rolname = 'neodb_backup'");
+        expect(r.rows[0]!.c, c.url).toBe(true);
+      }
+    } finally {
+      process.env.DATABASE_OWNER_URL = keep;
+      await su.pool.query('alter role neodb_backup nocreatedb');
+      await su.pool.end();
+    }
+  }, 60_000);
 });

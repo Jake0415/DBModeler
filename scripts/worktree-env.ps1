@@ -6,7 +6,8 @@
   - 작업 이름 = 현재 브랜치에서 'impl/' 를 뺀 것(또는 -Name).
   - DB 이름: neodb_<정리한 이름 앞 40자>_<원래 이름 해시 12자리> — 이름이 비슷해도 겹치지 않는다.
     이미 배정된 worktree는 기록된 DB 이름을 그대로 쓴다.
-  - DB 역할(인프라 03 §6.1, T-P1-17): 역할 4개를 infra/postgres/initdb/10-roles.sql로 맞추고(클러스터 단위 · 다시 실행 안전),
+  - DB 역할(인프라 03 §6.1, T-P1-17): 역할 4개를 infra/postgres/initdb/10-roles.sql로 맞추고(클러스터 단위 · 다시 실행 안전 —
+    비밀번호는 새로 만드는 역할에만 개발 값으로, 있는 공용 역할의 비밀번호는 그대로. 다시 맞추려면 -ResetRolePasswords),
     새 DB는 neodb_owner 소유로 만든 뒤 20-database.sql로 접속 · 소유를 맞춘다(기존 DB도 — 슈퍼유저 소유 개체를 neodb_owner로, 행은 그대로).
     .env 에는 주소 두 개: DATABASE_URL = 앱 계정 neodb_app, DATABASE_OWNER_URL = 소유 계정 neodb_owner(마이그레이션 · 시드).
   - API_PORT: 4400 ~ 4899, WEB_PORT = API_PORT + 1000. 다른 worktree에 배정된 포트와 사용 중인 포트는 피한다.
@@ -36,6 +37,7 @@ param(
   [switch]$Drop,          # 이 worktree의 DB와 배정 기록을 지우고 끝낸다 (worktree 정리 때)
   [switch]$Adopt,         # 배정 기록 없이 남아 있는 같은 이름의 DB를 이 worktree가 넘겨받는다
   [switch]$TestAccounts,  # 시험 계정(계획 §9.1)도 다시 만든다 — npm run db:seed:test
+  [switch]$ResetRolePasswords, # 있는 DB 역할(클러스터 공용 — main · 모든 worktree)의 비밀번호도 개발 값으로 다시 맞춘다(기본: 새 역할에만 씀)
   [switch]$ModulesOnly,   # 워크스페이스 안쪽 node_modules 접합만 맞추고 끝낸다 (DB · .env · Docker 를 건드리지 않음)
   [switch]$Prune,       # (어느 체크아웃에서든) -Target 으로 지정한, 폴더가 이미 사라진 worktree 하나의 DB와 배정 기록을 지운다
   [string]$Target         # -Prune 대상 worktree 경로 (orca worktree rm --run-hooks 가 실패했을 때의 예비 수단)
@@ -45,7 +47,7 @@ $ErrorActionPreference = 'Stop'
 
 # --- 스위치 조합 확인 — 아무것도 바꾸기 전에(git · 접합 · Docker · 잠금 · .env 보다 먼저) 거부한다 (T-P0-06 수정 1)
 #   모드는 하나만: 기본(DB 준비) · -ModulesOnly(접합만) · -Drop(이 worktree 정리) · -Prune(지운 worktree 하나 정리)
-#   -Reset -Seed -NoMigrate -Adopt -TestAccounts = 기본에서만 / -Name = 기본 · -Drop / -Target = -Prune 에서만(필수)
+#   -Reset -Seed -NoMigrate -Adopt -TestAccounts -ResetRolePasswords = 기본에서만 / -Name = 기본 · -Drop / -Target = -Prune 에서만(필수)
 function Stop-BadSwitches([string]$why) { throw "스위치 조합이 맞지 않습니다 — $why. 아무것도 바꾸지 않았습니다." }
 $modeArgs = @()
 if ($ModulesOnly) { $modeArgs += '-ModulesOnly' }
@@ -58,6 +60,7 @@ if ($Seed) { $setupArgs += '-Seed' }
 if ($NoMigrate) { $setupArgs += '-NoMigrate' }
 if ($Adopt) { $setupArgs += '-Adopt' }
 if ($TestAccounts) { $setupArgs += '-TestAccounts' }
+if ($ResetRolePasswords) { $setupArgs += '-ResetRolePasswords' }
 if ($modeArgs.Count -and $setupArgs.Count) { Stop-BadSwitches "$($setupArgs -join ' · ') 는 기본 실행(DB 준비)에서만 씁니다 — $($modeArgs[0]) 와 함께 줄 수 없습니다" }
 if ($PSBoundParameters.ContainsKey('Name') -and ($ModulesOnly -or $Prune)) { Stop-BadSwitches "-Name 은 기본 실행과 -Drop 에서만 씁니다" }
 if ($PSBoundParameters.ContainsKey('Target') -and -not $Prune) { Stop-BadSwitches "-Target 은 -Prune 과 함께만 씁니다(-Drop 은 언제나 지금 worktree 를 정리합니다)" }
@@ -105,7 +108,14 @@ function Invoke-Psql([string]$sql) {
 }
 # 초기화 SQL(infra/postgres/initdb/<파일>)을 컨테이너에 복사해 슈퍼유저 psql로 실행한다 — 개발 compose 초기화 · npm run db:roles 와 같은 SQL.
 # 역할 비밀번호는 docker exec -e <이름>으로만 넘긴다(값은 이 프로세스 환경에서 잠깐 — 명령 줄에 쓰지 않는다). NOTICE 줄만 보여 준다.
-function Invoke-PsqlFile([string]$file, [string]$dbName) {
+# 넘긴 비밀번호는 새로 만드는 역할에만 쓰인다 — $resetPw(-ResetRolePasswords)일 때만 있는 역할의 비밀번호도 다시 맞춘다(리뷰 TP117-02).
+# 오류 · 알림 출력에서 역할 비밀번호 값을 가린다(리뷰 TP117-05 — psql 오류 문맥에 ALTER ROLE … PASSWORD 문장이 섞일 수 있다).
+function Hide-RoleSecrets([string]$text) {
+  $out = "$text"
+  foreach ($v in $RolePasswords.Values) { if ($v) { $out = $out.Replace($v, '***') } }
+  return $out
+}
+function Invoke-PsqlFile([string]$file, [string]$dbName, [bool]$resetPw = $false) {
   $src = Join-Path $root "infra\postgres\initdb\$file"
   if (-not (Test-Path -LiteralPath $src -PathType Leaf)) { throw "초기화 SQL이 없습니다: $src" }
   $dst = "/tmp/neodb-wt-$PID-$file"
@@ -113,6 +123,7 @@ function Invoke-PsqlFile([string]$file, [string]$dbName) {
   if ($r.Code -ne 0) { throw "docker cp 실패($file): $($r.Err)" }
   $argv = @('exec', '-e', 'PGCLIENTENCODING=UTF8')
   foreach ($k in $RolePasswords.Keys) { $argv += @('-e', $k) }
+  if ($resetPw) { $argv += @('-e', 'NEODB_RESET_ROLE_PASSWORDS=1') }
   $argv += @($Container, 'psql', '-X', '-q', '-v', 'ON_ERROR_STOP=1', '-U', $PgUser, '-d', $dbName, '-f', $dst)
   $prevEnc = [Console]::OutputEncoding
   try {
@@ -124,8 +135,8 @@ function Invoke-PsqlFile([string]$file, [string]$dbName) {
     foreach ($k in $RolePasswords.Keys) { Remove-Item -Path "Env:$k" -ErrorAction SilentlyContinue }
     Invoke-Native 'docker' @('exec', $Container, 'rm', '-f', $dst) | Out-Null
   }
-  if ($r.Code -ne 0) { throw "초기화 SQL 실패($file, DB $dbName, 종료 코드 $($r.Code)): $($r.Err)" }
-  foreach ($l in ("$($r.Out)`n$($r.Err)" -split "`r?`n")) { if ($l -match 'NOTICE:\s*(.*)$') { Write-Host "  $($Matches[1])" } }
+  if ($r.Code -ne 0) { throw "초기화 SQL 실패($file, DB $dbName, 종료 코드 $($r.Code)): $(Hide-RoleSecrets $r.Err)" }
+  foreach ($l in ("$($r.Out)`n$($r.Err)" -split "`r?`n")) { if ($l -match 'NOTICE:\s*(.*)$') { Write-Host "  $(Hide-RoleSecrets $Matches[1])" } }
 }
 function Get-NormPath([string]$p) { return [System.IO.Path]::GetFullPath($p).TrimEnd('\', '/').ToLowerInvariant() }
 function Test-SamePath([string]$a, [string]$b) { try { return (Get-NormPath $a) -eq (Get-NormPath $b) } catch { return $false } }
@@ -415,7 +426,8 @@ try {
   $created = $false
   try {
     # 역할(클러스터 단위 — 모든 worktree · main이 같이 쓴다, 다시 실행 안전). 잠금 안에서 돌려 동시 실행의 CREATE ROLE 충돌을 막는다
-    Invoke-PsqlFile '10-roles.sql' 'postgres'
+    # 있는 역할의 비밀번호는 건드리지 않는다 — -ResetRolePasswords일 때만 다시 맞춘다(리뷰 TP117-02)
+    Invoke-PsqlFile '10-roles.sql' 'postgres' $ResetRolePasswords.IsPresent
     if ($Reset -and $exists -eq '1') { Invoke-Psql "DROP DATABASE IF EXISTS `"$db`" WITH (FORCE)" | Out-Null; $exists = '' }
     if ($exists -ne '1') { Invoke-Psql "CREATE DATABASE `"$db`" OWNER neodb_owner" | Out-Null; $created = $true }
     # DB 소유 · 접속 · 기존 개체 소유 이전(슈퍼유저로 마이그레이션된 기존 worktree DB도 — 행은 그대로)

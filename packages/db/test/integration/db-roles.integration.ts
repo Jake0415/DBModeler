@@ -1,4 +1,6 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { spawnSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -208,9 +210,9 @@ describe('DB 역할 · 권한 — 초기화 SQL로 역할을 만든 컨테이너
     for (const [i, f] of ['10-roles.sql', '20-database.sql'].entries()) {
       const body = readFileSync(fileURLToPath(new URL(`../../../../infra/postgres/initdb/${f}`, import.meta.url)), 'utf8').replace(/\r?\n/g, '\r\n');
       await pg.container.copyContentToContainer([{ content: body, target: `/tmp/crlf-${f}` }]);
-      const r = await pg.psqlFile(`/tmp/crlf-${f}`);
+      const r = await pg.psqlFile(`/tmp/crlf-${f}`, undefined, { NEODB_RESET_ROLE_PASSWORDS: '1' });
       expect(r.exitCode, r.output).toBe(0);
-      expect(r.output).toMatch(i === 0 ? /역할 neodb_app: 이미 있음 — 속성 다시 맞춤 · 비밀번호 맞춤/ : /소유 neodb_owner · 업무 역할 CONNECT만/);
+      expect(r.output).toMatch(i === 0 ? /역할 neodb_app: 이미 있음 — 속성 다시 맞춤 · 비밀번호 다시 맞춤/ : /소유 neodb_owner · 업무 역할 CONNECT만/);
     }
     const c = createDb(pg.uri('neodb_app'), 1); // \getenv 값 끝에 CR이 붙었다면 비밀번호가 달라져 붙지 못한다
     try { expect((await c.pool.query('select current_user as u')).rows[0].u).toBe('neodb_app'); } finally { await c.pool.end(); }
@@ -271,6 +273,172 @@ describe('DB 역할 · 권한 — 초기화 SQL로 역할을 만든 컨테이너
       rmSync(dir, { recursive: true, force: true });
       await mOwner.pool.end(); await mSu.pool.end();
     }
+  });
+
+  // ── 수정 1(리뷰 TP117-02 · 04 · 05) — 클러스터 상태(역할 비밀번호 · 소속 · 서버 설정)를 잠깐 바꾸므로 맨 뒤에서, finally로 되돌린다 ──
+
+  /** 새 업무 DB(소유 neodb_owner · 20-database.sql)에 앞 n개 마이그레이션까지 소유 계정으로 — 그 DB의 소유 · 슈퍼유저 연결 */
+  async function freshDb(name: string, n: number) {
+    await su.pool.query(`create database ${name} owner neodb_owner`);
+    const r = await pg.psqlFile(INITDB_SQL[1], name);
+    expect(r.exitCode, r.output).toBe(0);
+    const o = createDb(pg.uri('neodb_owner', name), 1);
+    const s = createDb(pg.superUri(name), 1);
+    const dir = firstMigrations(n);
+    try { await migrate(o.db, { migrationsFolder: dir }); } finally { rmSync(dir, { recursive: true, force: true }); }
+    return { o, s, async end() { await o.pool.end(); await s.pool.end(); } };
+  }
+  const applied = async (c: Conn) => (await c.pool.query<{ n: number }>('select count(*)::int as n from drizzle.__drizzle_migrations')).rows[0]!.n;
+  const firstPartition = async (c: Conn) => (await c.pool.query<{ p: string }>(
+    `select c.oid::regclass::text as p from pg_inherits i join pg_class c on c.oid = i.inhrelid where i.inhparent = 'audit.events'::regclass order by 1 limit 1`)).rows[0]!.p;
+  /** 그 주소로 새로 붙어 본 사용자 — 비밀번호가 맞는지 */
+  const whoAt = async (url: string) => { const c = createDb(url, 1); try { return (await c.pool.query<{ u: string }>('select current_user as u')).rows[0]!.u; } finally { await c.pool.end(); } };
+  const withPw = (role: 'neodb_app' | 'neodb_ro', pw: string) => pg.uri(role).replace(`:${IT_ROLE_PASSWORDS[role]}@`, `:${pw}@`);
+
+  it('있는 역할의 비밀번호는 그대로 — worktree 준비처럼 비밀번호 값을 넘겨도 바꾸지 않고, NEODB_RESET_ROLE_PASSWORDS=1일 때만 다시 맞춘다(리뷰 TP117-02)', async () => {
+    const other = 'ro-other-pw-7';
+    await su.pool.query(`alter role neodb_ro password '${other}'`); // 누가 다른 값으로 바꿔 둔 공용 역할
+    try {
+      // scripts/worktree-env.ps1은 개발 비밀번호 4개를 docker exec -e로 넘긴다 — 같은 모양으로 실행
+      const dev = { NEODB_OWNER_PASSWORD: 'neodb-owner-dev', NEODB_APP_PASSWORD: 'neodb-app-dev', NEODB_RO_PASSWORD: 'neodb-ro-dev', NEODB_BACKUP_PASSWORD: 'neodb-backup-dev' };
+      const r = await pg.psqlFile(INITDB_SQL[0], undefined, dev);
+      expect(r.exitCode, r.output).toBe(0);
+      for (const role of ['neodb_owner', 'neodb_app', 'neodb_ro', 'neodb_backup']) {
+        expect(r.output).toMatch(new RegExp(`역할 ${role}: 이미 있음 — 속성 다시 맞춤 · 비밀번호 그대로`));
+      }
+      expect(await whoAt(withPw('neodb_ro', other))).toBe('neodb_ro');
+      await expect(whoAt(withPw('neodb_ro', 'neodb-ro-dev'))).rejects.toMatchObject({ code: '28P01' });
+      expect(await whoAt(pg.uri('neodb_app'))).toBe('neodb_app'); // 앱 역할도 개발 값으로 바뀌지 않았다
+      // 명시적 다시 맞춤 — 컨테이너 환경 변수(시험 값)로
+      const reset = await pg.psqlFile(INITDB_SQL[0], undefined, { NEODB_RESET_ROLE_PASSWORDS: '1' });
+      expect(reset.exitCode, reset.output).toBe(0);
+      expect(reset.output).toMatch(/역할 neodb_ro: 이미 있음 — 속성 다시 맞춤 · 비밀번호 다시 맞춤/);
+      expect(await whoAt(pg.uri('neodb_ro'))).toBe('neodb_ro');
+    } finally {
+      await su.pool.query(`alter role neodb_ro password '${IT_ROLE_PASSWORDS.neodb_ro}'`);
+    }
+  });
+
+  it('역할 비밀번호를 다시 맞춰도 서버 로그(컨테이너 로그)에 비밀번호 글자가 남지 않는다 — 모든 문장을 기록하는 서버에서도(리뷰 TP117-05)', async () => {
+    const secret = `Role-Secret-${randomUUID()}`;
+    const probe = `log-probe-${randomUUID()}`;
+    const logs = () => { const r = spawnSync('docker', ['logs', pg.name], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 }); return `${r.stdout ?? ''}${r.stderr ?? ''}`; };
+    await su.pool.query("alter system set log_statement = 'all'");
+    await su.pool.query('alter system set log_min_duration_statement = 0');
+    await su.pool.query('select pg_reload_conf()');
+    try {
+      // 기록이 실제로 켜졌는지 먼저 — 새 세션의 문장이 로그에 나와야 이 시험이 뜻을 갖는다
+      await vi.waitFor(async () => {
+        await pg.container.exec(['psql', '-X', '-q', '-U', 'neodb', '-d', pg.database, '-c', `select '${probe}'`]);
+        expect(logs()).toContain(probe);
+      }, { timeout: 20_000, interval: 500 });
+      const r = await pg.psqlFile(INITDB_SQL[0], undefined, { NEODB_APP_PASSWORD: secret, NEODB_RESET_ROLE_PASSWORDS: '1' });
+      expect(r.exitCode, r.output).toBe(0);
+      expect(r.output).toMatch(/역할 neodb_app: 이미 있음 — 속성 다시 맞춤 · 비밀번호 다시 맞춤/);
+      expect(r.output).not.toContain(secret);
+      expect(await whoAt(withPw('neodb_app', secret))).toBe('neodb_app'); // 비밀번호 설정 경로가 실제로 돌았다
+      expect(logs()).not.toContain(secret);
+    } finally {
+      await su.pool.query('alter system reset log_statement');
+      await su.pool.query('alter system reset log_min_duration_statement');
+      await su.pool.query('select pg_reload_conf()');
+      const back = await pg.psqlFile(INITDB_SQL[0], undefined, { NEODB_RESET_ROLE_PASSWORDS: '1' });
+      expect(back.exitCode, back.output).toBe(0);
+    }
+  });
+
+  it('0002는 미리 준 초과 권한(직접 · PUBLIC · 파티션 · 열 · 스키마 CREATE · 기본 권한 · 마이그레이션 기록 · 백업 역할)을 회수하고 허용분만 준다 — 행은 그대로(리뷰 TP117-04)', async () => {
+    const d = await freshDb('neodb_overgrant', 2);
+    try {
+      await d.o.db.transaction((tx) => insertAudit(tx, { act: '초과 권한 전 행' }));
+      await d.o.pool.query("insert into iam.reserved_ids (id) values ('og-1')");
+      const part = await firstPartition(d.s);
+      // 0002 전에 누군가 준 초과 권한(슈퍼유저가 준 것은 소유 계정 이름으로 기록된다)
+      await d.s.pool.query(`grant update, delete, truncate on audit.events to neodb_app;
+        grant update, delete, truncate on ${part} to neodb_app;
+        grant update, delete on all tables in schema audit to public;
+        grant update (why) on audit.events to neodb_ro;
+        grant update (act) on ${part} to neodb_app;
+        grant create on schema audit to neodb_app;
+        grant all on schema iam to public;
+        grant update, delete on drizzle.__drizzle_migrations to neodb_app;
+        grant select on all tables in schema iam to neodb_backup`);
+      await d.o.pool.query(`alter default privileges for role neodb_owner in schema audit grant update, delete, truncate on tables to neodb_app;
+        alter default privileges for role neodb_owner grant all on tables to neodb_app, public`);
+
+      await migrate(d.o.db, { migrationsFolder: migrations });
+      expect(await applied(d.o)).toBe(3);
+      const a = createDb(pg.uri('neodb_app', 'neodb_overgrant'), 1);
+      try {
+        await a.db.transaction((tx) => insertAudit(tx, { act: '0002 뒤 앱 행' }));
+        await denied(a.pool.query("update audit.events set why = 'x'"));
+        await denied(a.pool.query('delete from audit.events'));
+        await denied(a.pool.query('truncate audit.events'));
+        await denied(a.pool.query(`update ${part} set act = 'x'`)); // 열 권한도 회수
+        await denied(a.pool.query(`delete from ${part}`));
+        await denied(a.pool.query(`truncate ${part}`)); // 파티션 직접 TRUNCATE
+        await denied(a.pool.query('create table audit.og_x (a int)'));
+        await denied(a.pool.query('create table iam.og_x (a int)'));
+        await denied(a.pool.query('update drizzle.__drizzle_migrations set created_at = 0'));
+        // 기본 권한 — 0002 뒤 새로 만드는 달 파티션 · 표 · 함수에도 초과 권한이 붙지 않는다
+        const future = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth() + 5, 15));
+        const [made] = await ensureAuditPartitions(a.db, future, 1);
+        await denied(a.pool.query(`update audit.${made} set why = 'x'`));
+        await denied(a.pool.query(`delete from audit.${made}`));
+        await d.o.pool.query('create table iam.og_new (a int); create function audit.og_fn() returns int language sql as $$select 1$$');
+        const p = (await d.s.pool.query(`select
+            has_table_privilege('neodb_app', 'iam.og_new', 'UPDATE') as app_upd,
+            has_table_privilege('neodb_app', 'iam.og_new', 'TRUNCATE') as app_trunc,
+            has_function_privilege('neodb_app', 'audit.og_fn()', 'EXECUTE') as app_fn,
+            has_function_privilege('neodb_ro', 'audit.og_fn()', 'EXECUTE') as ro_fn,
+            has_column_privilege('neodb_ro', 'audit.events', 'why', 'UPDATE') as ro_col,
+            has_table_privilege('neodb_backup', 'iam.users', 'SELECT') as bk_sel,
+            has_schema_privilege('neodb_app', 'audit', 'CREATE') as app_create,
+            (select count(*)::int from pg_class c join pg_namespace n on n.oid = c.relnamespace, aclexplode(c.relacl) x
+              where n.nspname in ('iam', 'audit', 'drizzle') and x.grantee = 0) as public_grants`)).rows[0];
+        expect(p).toEqual({ app_upd: true, app_trunc: false, app_fn: false, ro_fn: false, ro_col: false, bk_sel: false, app_create: false, public_grants: 0 });
+        const rows = (await d.o.pool.query("select (select count(*) from audit.events)::int as a, (select count(*) from iam.reserved_ids where id = 'og-1')::int as r")).rows[0];
+        expect(rows).toEqual({ a: 2, r: 1 }); // 행은 그대로(0002 전 1 + 뒤 1)
+      } finally { await a.pool.end(); }
+    } finally { await d.end(); }
+  });
+
+  it('업무 역할이 다른 역할을 물려받으면(pg_write_all_data) 0002가 바꾸기 전에 이유를 보이며 멈추고, 초기화 SQL이 그 소속을 회수한다(리뷰 TP117-04)', async () => {
+    const d = await freshDb('neodb_member', 2);
+    try {
+      await su.pool.query('grant pg_write_all_data to neodb_app');
+      await expect(failText(migrate(d.o.db, { migrationsFolder: migrations })))
+        .resolves.toMatch(/업무 역할이 다른 역할에 속해 있습니다\(neodb_app\(pg_write_all_data 소속\)\) — .*npm run db:roles/);
+      expect(await applied(d.o)).toBe(2); // 한 트랜잭션 — 아무것도 바뀌지 않았다
+      const r = await pg.psqlFile(INITDB_SQL[0]);
+      expect(r.exitCode, r.output).toBe(0);
+      expect(r.output).toMatch(/역할 소속 회수: pg_write_all_data ← neodb_app/);
+      await migrate(d.o.db, { migrationsFolder: migrations });
+      expect(await applied(d.o)).toBe(3);
+    } finally {
+      await su.pool.query("do $$ begin if exists (select 1 from pg_auth_members where roleid = 'pg_write_all_data'::regrole and member = 'neodb_app'::regrole) then revoke pg_write_all_data from neodb_app; end if; end $$");
+      await d.end();
+    }
+  });
+
+  it('다른 역할이 준 초과 권한(소유 계정이 회수할 수 없는 것)이 남으면 0002가 끝 상태 점검에서 이유를 보이며 멈춘다 — 전부 되돌아간다(리뷰 TP117-04)', async () => {
+    const d = await freshDb('neodb_chain', 2);
+    try {
+      await su.pool.query("do $$ begin if not exists (select 1 from pg_roles where rolname = 'neodb_it_eve') then create role neodb_it_eve nologin; end if; end $$");
+      await d.o.pool.query('grant usage on schema audit to neodb_it_eve; grant update on audit.events to neodb_it_eve with grant option');
+      const c = await d.s.pool.connect();
+      try {
+        await c.query('begin');
+        await c.query('set local role neodb_it_eve');
+        await c.query('grant update on audit.events to neodb_app'); // 준 역할 = neodb_it_eve
+        await c.query('commit');
+      } finally { c.release(); }
+      await expect(failText(migrate(d.o.db, { migrationsFolder: migrations })))
+        .resolves.toMatch(/허용 표 밖 권한이 남아 있습니다\(audit\.events: neodb_app UPDATE\(준 역할 neodb_it_eve\)\)/);
+      expect(await applied(d.o)).toBe(2);
+      const back = (await d.s.pool.query("select has_schema_privilege('neodb_app', 'audit', 'USAGE') as usage")).rows[0];
+      expect(back).toEqual({ usage: false }); // 0002의 GRANT도 되돌아갔다
+    } finally { await d.end(); }
   });
 });
 

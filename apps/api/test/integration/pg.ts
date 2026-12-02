@@ -36,8 +36,8 @@ export interface RolePg {
   superUri(database?: string): string;
   /** 역할 주소 */
   uri(role: ItRole, database?: string): string;
-  /** 컨테이너 안에서 슈퍼유저 psql로 SQL 파일을 실행한다 — 종료 코드 · 출력 */
-  psqlFile(file: string, database?: string): Promise<{ exitCode: number; output: string }>;
+  /** 컨테이너 안에서 슈퍼유저 psql로 SQL 파일을 실행한다 — 종료 코드 · 출력. env는 그 실행에만 더하는 환경 변수(docker exec -e와 같다) */
+  psqlFile(file: string, database?: string, env?: Record<string, string>): Promise<{ exitCode: number; output: string }>;
 }
 
 /**
@@ -68,8 +68,9 @@ export async function startRolePg(database = 'neodb_it'): Promise<RolePg> {
     name: container.getName().replace(/^\//, ''),
     superUri: (d = database) => at(IT_SUPERUSER.user, IT_SUPERUSER.password, d),
     uri: (role, d = database) => at(role, IT_ROLE_PASSWORDS[role], d),
-    async psqlFile(file, d = database) {
-      const r = await container.exec(['psql', '-X', '-q', '-v', 'ON_ERROR_STOP=1', '-U', IT_SUPERUSER.user, '-d', d, '-f', file]);
+    async psqlFile(file, d = database, env = {}) {
+      const vars = Object.entries(env).map(([k, v]) => `${k}=${v}`);
+      const r = await container.exec([...(vars.length ? ['env', ...vars] : []), 'psql', '-X', '-q', '-v', 'ON_ERROR_STOP=1', '-U', IT_SUPERUSER.user, '-d', d, '-f', file]);
       return { exitCode: r.exitCode, output: r.output };
     },
   };

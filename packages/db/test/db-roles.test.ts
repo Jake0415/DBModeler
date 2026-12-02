@@ -2,7 +2,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { describeDbTarget, formatDbError, ownerDbUrl } from '../src/index.js';
-import { DB_ROLES, ROLE_PASSWORD_ENV, planRoles } from '../src/roles.js';
+import { DB_ROLES, ROLE_PASSWORD_ENV, checkRolesTarget, planRoles } from '../src/roles.js';
 
 // T-P1-17 DB 역할 · 설정(인프라 03 §6.1 · §14 I-03) 단위 시험 — 추적 ID 없음(01-task-list T-P1-17 행에 ID 없음)
 // 실제 권한(거부 · 허용)은 통합 시험 test/integration/db-roles.integration.ts가 본다.
@@ -50,12 +50,24 @@ describe('소유 주소 고르기 — 마이그레이션 · 시드는 DATABASE_O
   });
 
   it('migrate · seed · seed:test 스크립트는 소유 주소를 쓴다(DATABASE_URL 기본값으로 붙지 않는다)', () => {
-    for (const f of ['migrate', 'seed', 'seed-test']) {
-      const src = read(`packages/db/src/scripts/${f}.ts`);
-      expect(src, f).toMatch(/ownerDbUrl\(\)/);
-      expect(src, f).toMatch(/describeDbTarget\(process\.env, 'DATABASE_OWNER_URL'\)/);
+    // seed:test 판정 · 본문은 src/test-accounts.ts(리뷰 TP117-06 — 스크립트는 runSeedTest를 부르기만 한다)
+    for (const f of ['scripts/migrate', 'scripts/seed', 'test-accounts']) {
+      const src = read(`packages/db/src/${f}.ts`);
+      expect(src, f).toMatch(/ownerDbUrl\((env)?\)/);
+      expect(src, f).toMatch(/describeDbTarget\((process\.env|env), 'DATABASE_OWNER_URL'\)/);
       expect(src, f).not.toMatch(/createDb\(undefined/);
     }
+    expect(read('packages/db/src/scripts/seed-test.ts')).toMatch(/runSeedTest\(process\.argv, process\.env\)/);
+  });
+
+  it('실패 로그는 역할 비밀번호 변수 4개(NEODB_*_PASSWORD)의 값도 가린다(리뷰 TP117-05)', () => {
+    const env = { NEODB_OWNER_PASSWORD: 'own-Secret-1', NEODB_APP_PASSWORD: 'app-Secret-2', NEODB_RO_PASSWORD: 'ro-Secret-3', NEODB_BACKUP_PASSWORD: 'bk-Secret-4' };
+    const e = new Error('docker exec 실패(종료 코드 3): ERROR:  x\nCONTEXT:  SQL statement "ALTER ROLE neodb_app PASSWORD \'app-Secret-2\'"', {
+      cause: new Error('own-Secret-1 · ro-Secret-3 · bk-Secret-4'),
+    });
+    const out = formatDbError(e, env);
+    for (const v of Object.values(env)) expect(out).not.toContain(v);
+    expect(out).toContain("ALTER ROLE neodb_app PASSWORD '***'");
   });
 });
 
@@ -99,6 +111,46 @@ describe('역할 맞추기 스크립트(db:roles) 계획', () => {
     expect(() => planRoles(['--db', 'x;drop'], env)).toThrow(/DB 이름이 올바르지 않습니다/);
     expect(() => planRoles(['--what'], env)).toThrow(/알 수 없는 인자/);
   });
+
+  it('있는 역할의 비밀번호는 바꾸지 않는다 — --reset-passwords일 때만 다시 맞춤 변수를 넘긴다(리뷰 TP117-02)', () => {
+    const p = planRoles([], env);
+    expect(p.resetPasswords).toBe(false);
+    expect(p.psqlArgs('/x').join(' ')).not.toContain('NEODB_RESET_ROLE_PASSWORDS');
+    const r = planRoles(['--reset-passwords', '--db', 'neodb'], env);
+    expect(r.resetPasswords).toBe(true);
+    const args = r.psqlArgs('/x');
+    expect(args.slice(0, args.indexOf('neodb-dev-postgres'))).toContain('NEODB_RESET_ROLE_PASSWORDS=1');
+  });
+
+  it('시스템 DB(postgres · template0 · template1)는 대상이 될 수 없다 — 첫 SQL 전에 멈춘다(리뷰 TP117-03)', () => {
+    for (const d of ['postgres', 'template0', 'template1', 'Postgres']) {
+      expect(() => planRoles(['--db', d], env), d).toThrow(/시스템 DB\(.*\)는 대상이 될 수 없습니다 — 아무것도 바꾸지 않았습니다/);
+    }
+    expect(() => planRoles([], { DATABASE_OWNER_URL: 'postgres://neodb_owner:x@localhost:55432/template1' })).toThrow(/시스템 DB/);
+  });
+
+  it('주소에서 DB를 읽었으면 그 호스트 · 포트가 개발 컨테이너의 공개 포트와 같고 DB가 있어야 한다(리뷰 TP117-03)', () => {
+    const ok = { published: ['0.0.0.0:55432', '[::]:55432'], dbExists: true };
+    const p = planRoles([], env);
+    expect(p.target).toEqual({ from: 'DATABASE_OWNER_URL', host: 'localhost', port: '55432' });
+    expect(() => checkRolesTarget(p, ok)).not.toThrow();
+    expect(() => checkRolesTarget(planRoles([], { DATABASE_OWNER_URL: 'postgres://neodb_owner:x@127.0.0.1:55432/neodb_wt_1' }), ok)).not.toThrow();
+    expect(() => checkRolesTarget(planRoles([], { DATABASE_OWNER_URL: 'postgres://neodb_owner:x@[::1]:55432/neodb_wt_1' }), ok)).not.toThrow();
+
+    const remote = planRoles([], { DATABASE_OWNER_URL: 'postgres://neodb_owner:x@db.example:55432/neodb_wt_1' });
+    expect(() => checkRolesTarget(remote, ok)).toThrow(/DATABASE_OWNER_URL이 가리키는 서버\(db\.example:55432\)가 개발 컨테이너 neodb-dev-postgres\(localhost:55432\)가 아닙니다.*아무것도 바꾸지 않았습니다/);
+    const otherPort = planRoles([], { DATABASE_OWNER_URL: 'postgres://neodb_owner:x@localhost/neodb_wt_1' });
+    expect(otherPort.target).toEqual({ from: 'DATABASE_OWNER_URL', host: 'localhost', port: '5432' });
+    expect(() => checkRolesTarget(otherPort, ok)).toThrow(/서버\(localhost:5432\)가 개발 컨테이너/);
+    expect(() => checkRolesTarget(p, { published: [], dbExists: true })).toThrow(/개발 컨테이너 neodb-dev-postgres\(공개 포트 없음\)/);
+    expect(() => checkRolesTarget(p, { published: ['0.0.0.0:55432'], dbExists: false })).toThrow(/DB neodb_wt_1이\(가\) 컨테이너 neodb-dev-postgres에 없습니다.*아무것도 바꾸지 않았습니다/);
+
+    // --db는 컨테이너 안 DB를 직접 고른 것 — 주소 대조는 없고, DB가 있는지만 본다
+    const byArg = planRoles(['--db', 'neodb'], { DATABASE_OWNER_URL: 'postgres://neodb_owner:x@db.example:5432/prod' });
+    expect(byArg.target).toEqual({ from: '--db' });
+    expect(() => checkRolesTarget(byArg, { published: [], dbExists: true })).not.toThrow();
+    expect(() => checkRolesTarget(byArg, { published: [], dbExists: false })).toThrow(/DB neodb이\(가\) 컨테이너/);
+  });
 });
 
 describe('개발 환경 설정 — 같은 역할 · 같은 값(한 곳이 바뀌면 다른 곳도)', () => {
@@ -123,6 +175,16 @@ describe('개발 환경 설정 — 같은 역할 · 같은 값(한 곳이 바뀌
     expect(new URL(owner).password).toBe(pw('NEODB_OWNER_PASSWORD'));
   });
 
+  // ps1은 시험 도구 밖이라 글로 본다 — 실제 동작(넘긴 값이 있는 역할 비밀번호를 바꾸지 않음)은 같은 SQL을 통합 시험이 본다
+  it('worktree-env.ps1: 있는 역할 비밀번호는 그대로 — -ResetRolePasswords일 때만 다시 맞춤 변수를 넘기고, 오류 출력에서 역할 비밀번호를 가린다(리뷰 TP117-02 · 05)', () => {
+    expect(ps1).toMatch(/\[switch\]\$ResetRolePasswords/);
+    expect(ps1).toMatch(/if \(\$ResetRolePasswords\) \{ \$setupArgs \+= '-ResetRolePasswords' \}/);
+    expect(ps1).toMatch(/if \(\$resetPw\) \{ \$argv \+= @\('-e', 'NEODB_RESET_ROLE_PASSWORDS=1'\) \}/);
+    expect(ps1).toMatch(/Invoke-PsqlFile '10-roles\.sql' 'postgres' \$ResetRolePasswords/);
+    expect(ps1).toMatch(/Invoke-PsqlFile '20-database\.sql' \$db\s*$/m);
+    expect(ps1).toMatch(/throw "초기화 SQL 실패\(.*\): \$\(Hide-RoleSecrets \$r\.Err\)"/);
+  });
+
   it('worktree-env.ps1: 같은 비밀번호 · 두 주소 · 초기화 SQL 두 개 · 새 DB 소유 neodb_owner', () => {
     for (const [role, v] of Object.entries(ROLE_PASSWORD_ENV)) {
       expect(ps1, role).toContain(`'${v}' = '${pw(v)}'`);
@@ -134,9 +196,10 @@ describe('개발 환경 설정 — 같은 역할 · 같은 값(한 곳이 바뀌
     expect(ps1).toMatch(/CREATE DATABASE `"\$db`" OWNER neodb_owner/);
   });
 
-  it('루트 package.json에 db:roles 스크립트가 있다', () => {
+  it('루트 package.json에 db:roles 스크립트가 있고, 인자(--db · --reset-passwords)를 스크립트까지 넘긴다', () => {
     const pkg = JSON.parse(read('package.json')) as { scripts: Record<string, string> };
-    expect(pkg.scripts['db:roles']).toBe('npm run roles -w @neodb/db');
+    // 끝의 `--`가 없으면 `npm run db:roles -- --reset-passwords`의 인자를 안쪽 npm이 자기 설정으로 삼켜 스크립트에 닿지 않는다(수정 1에서 발견)
+    expect(pkg.scripts['db:roles']).toBe('npm run roles -w @neodb/db --');
     const dbPkg = JSON.parse(read('packages/db/package.json')) as { scripts: Record<string, string> };
     expect(dbPkg.scripts.roles).toMatch(/node --env-file-if-exists=\.\.\/\.\.\/\.env dist\/scripts\/roles\.js/);
   });
