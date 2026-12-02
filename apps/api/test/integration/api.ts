@@ -14,6 +14,7 @@ import { SESSION_COOKIE, SessionService } from '../../src/auth/session.service.j
 import { POOL } from '../../src/common/db.provider.js';
 import { SessRevListener, type SessRevEvent } from '../../src/common/sess-rev.listener.js';
 import { HealthController } from '../../src/health.controller.js';
+import { IT_ROLE_PASSWORDS, type TestPg } from './pg.js';
 
 export interface Reply { status: number; body: Record<string, unknown>; cookie: string | null }
 /** 끼어들기 한 번 — fired: 그 지점을 지났는가 */
@@ -133,6 +134,10 @@ export function interleave(pool: Pool, when: 'before' | 'after', match: RegExp, 
   slot.hook = hook;
   return { get fired() { return hook.fired; }, off() { if (slot.hook === hook) slot.hook = null; } };
 }
+
+/** 시험 컨테이너의 앱 계정(neodb_app) 주소 — API 인스턴스 · 시험용 귀는 운영처럼 앱 계정으로 붙는다(T-P1-17: 슈퍼유저로 붙지 않는다) */
+export const appUrl = (pg: TestPg) =>
+  `postgres://neodb_app:${IT_ROLE_PASSWORDS.neodb_app}@${pg.container.getHost()}:${pg.container.getPort()}/${pg.container.getDatabase()}`;
 
 export const UNAUTH = { code: 'unauthenticated', message: '로그인이 필요합니다' };
 /** 시험 전용 비밀번호(규칙: 9자 이상 · 영문 · 숫자 · 특수문자) */

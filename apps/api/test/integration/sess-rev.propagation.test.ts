@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { PW, UNAUTH, addUser, sessionCount, startApi, until, userRow, type TestApi } from './api.js';
+import { PW, UNAUTH, addUser, appUrl, sessionCount, startApi, until, userRow, type TestApi } from './api.js';
 import { startMigratedPg, type TestPg } from './pg.js';
 import { PgProxy } from './tcp-proxy.js';
 import type { SessRevEvent } from '../../src/common/sess-rev.listener.js';
@@ -14,7 +14,7 @@ describe('통합: 세션 회수 전파 — 인스턴스 두 개', () => {
 
   beforeAll(async () => {
     pg = await startMigratedPg();
-    const direct = pg.container.getConnectionUri();
+    const direct = appUrl(pg);
     proxy = await PgProxy.start(pg.container.getHost(), pg.container.getPort());
     A = await startApi(direct);
     B = await startApi(proxy.urlFor(direct));

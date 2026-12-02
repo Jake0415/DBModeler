@@ -4,7 +4,7 @@ import { eq } from 'drizzle-orm';
 import { schema } from '@neodb/db';
 import { todayStr } from '../../src/auth/session.service.js';
 import { SessionSweeper } from '../../src/auth/session.sweeper.js';
-import { PW, PW2, UNAUTH, addUser, sessionCount, startApi, until, userRow, type TestApi } from './api.js';
+import { PW, PW2, UNAUTH, addUser, appUrl, sessionCount, startApi, until, userRow, type TestApi } from './api.js';
 import { Ear } from './ear.js';
 import { startMigratedPg, type TestPg } from './pg.js';
 
@@ -28,8 +28,8 @@ describe('통합: 끼어드는 변경 — 세션과 권한 · 임시 비밀번�
 
   beforeAll(async () => {
     pg = await startMigratedPg();
-    api = await startApi(pg.container.getConnectionUri());
-    ear = await Ear.open(pg.container.getConnectionUri());
+    api = await startApi(appUrl(pg));
+    ear = await Ear.open(appUrl(pg));
     await addUser(pg.db, { id: 'sentinel' });
     // 주기 훑기가 끼어들기 지점(begin)을 가로채지 않게 이 파일에서는 타이머를 멈춘다 — 훑기는 시험이 직접 부른다
     api.app.get(SessionSweeper).onApplicationShutdown();

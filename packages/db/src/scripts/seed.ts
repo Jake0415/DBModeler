@@ -1,7 +1,8 @@
 import { randomBytes } from 'node:crypto';
 import { hash } from '@node-rs/argon2';
 import { eq } from 'drizzle-orm';
-import { createDb, describeDbTarget, formatDbError } from '../index.js';
+import { createDb, describeDbTarget, formatDbError, ownerDbUrl } from '../index.js';
+import { ownerPreflight } from '../roles.js';
 import { users, userRoles, userSystems, auditEvents } from '../schema.js';
 
 /**
@@ -9,10 +10,12 @@ import { users, userRoles, userSystems, auditEvents } from '../schema.js';
  * 임시 비밀번호는 한 번만 출력하고, 첫 로그인에서 바꾸기 전에는 비밀번호 변경만 할 수 있다.
  */
 async function main() {
-  console.log(describeDbTarget());
+  const url = ownerDbUrl(); // 소유 계정 주소만 — 없으면 이유를 보이며 실패(T-P1-17)
+  console.log(describeDbTarget(process.env, 'DATABASE_OWNER_URL'));
   const id = (process.env.SEED_ADMIN_ID ?? 'admin').toLowerCase();
   const name = process.env.SEED_ADMIN_NAME ?? '시스템 관리자';
-  const { db, pool } = createDb(undefined, 1);
+  const { db, pool } = createDb(url, 1);
+  await ownerPreflight(pool);
   const exists = await db.select({ id: users.id }).from(users).where(eq(users.id, id));
   if (exists.length) { console.log(`이미 있습니다: ${id} — 아무것도 바꾸지 않았습니다`); await pool.end(); return; }
   const temp = randomBytes(9).toString('base64url') + '!7';

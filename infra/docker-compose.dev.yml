@@ -1,18 +1,32 @@
 # 개발용 PostgreSQL (운영 구성은 B0 후반에 infra/compose.prod.yml로)
+# DB 역할 · 설정(인프라 03 §6.1 · §14 I-03, T-P1-17): 새 볼륨이면 initdb SQL이 역할 4개 · DB 소유를 만든다.
+#   이미 있는 볼륨(./data/pg)에는 초기화가 돌지 않는다 — main 체크아웃에서 `npm run db:roles` 한 번(다시 실행 안전) 뒤 `npm run db:migrate`.
 services:
   db:
     # 버전 기준선(백엔드 01 §14): PostgreSQL 18 — 태그@sha256 고정(T-P0-04, 2026-12-02)
     image: postgres:18.7@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
     container_name: neodb-dev-postgres
+    # 설정 파일: 운영 값은 postgres/postgresql.conf(§6.1), 개발은 같은 키에 낮춘 값(postgres/postgresql.dev.conf)
+    command: ["postgres", "-c", "config_file=/etc/postgresql/postgresql.conf"]
     environment:
       POSTGRES_DB: neodb
       POSTGRES_USER: neodb
       POSTGRES_PASSWORD: neodb-dev
+      # 새 볼륨의 인코딩 · 정렬(§6.1 — UTF-8, 정렬 C, 한글 정렬은 질의에서 ICU ko-KR)
+      POSTGRES_INITDB_ARGS: "--encoding=UTF8 --locale=C"
+      # 역할 비밀번호 — 개발 전용 값(.env.example 주소 · scripts/worktree-env.ps1과 같아야 한다). 운영은 비밀 파일(I-05).
+      NEODB_OWNER_PASSWORD: neodb-owner-dev
+      NEODB_APP_PASSWORD: neodb-app-dev
+      NEODB_RO_PASSWORD: neodb-ro-dev
+      NEODB_BACKUP_PASSWORD: neodb-backup-dev
     ports:
       - "55432:5432"
     volumes:
       # 18 이미지는 PGDATA=/var/lib/postgresql/18/docker — 상위 폴더를 마운트(주 버전 업그레이드는 데이터 폴더 새로 만듦)
       - ./data/pg:/var/lib/postgresql
+      # 초기화 SQL(새 볼륨에서만 이름순 실행: 10-roles → 20-database)
+      - ./postgres/initdb:/docker-entrypoint-initdb.d:ro
+      - ./postgres/postgresql.dev.conf:/etc/postgresql/postgresql.conf:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U neodb -d neodb"]
       interval: 5s

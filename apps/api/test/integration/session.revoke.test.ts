@@ -3,6 +3,7 @@ import { eq } from 'drizzle-orm';
 import { schema } from '@neodb/db';
 import { SessionService } from '../../src/auth/session.service.js';
 import { SessRevListener } from '../../src/common/sess-rev.listener.js';
+import { appUrl } from './api.js';
 import { Ear } from './ear.js';
 import { startMigratedPg, type TestPg } from './pg.js';
 
@@ -23,7 +24,7 @@ describe('통합: 세션 회수 — 원자적 증가와 알림', () => {
 
   beforeAll(async () => {
     pg = await startMigratedPg();
-    ear = await Ear.open(pg.container.getConnectionUri());
+    ear = await Ear.open(appUrl(pg));
     // 수신기는 시작하지 않는다 — 이 파일은 보내는 쪽(DB 동작)만 본다
     svc = new SessionService(pg.db, new SessRevListener(async () => { throw new Error('수신 안 함'); }));
   });

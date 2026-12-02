@@ -1,5 +1,5 @@
 import { Global, Inject, Logger, Module, type OnApplicationShutdown } from '@nestjs/common';
-import { DEFAULT_DATABASE_URL, createDb, type Db } from '@neodb/db';
+import { appDbUrl, createDb, type Db } from '@neodb/db';
 import { Client, type Pool } from 'pg';
 import { SESS_REV_APP_NAME, SESS_REV_CONNECT, type SessRevConn, type SessRevConnect } from './sess-rev.listener.js';
 
@@ -9,7 +9,11 @@ const CONN = Symbol('DB_CONN');
 export const InjectDb = () => Inject(DB);
 
 const log = new Logger('Db');
-const databaseUrl = () => process.env.DATABASE_URL ?? DEFAULT_DATABASE_URL;
+/**
+ * 앱이 붙을 주소 — 앱 계정(neodb_app)의 DATABASE_URL만이다. 없으면 이유를 보이며 멈춘다(개발 DB 슈퍼유저 기본값으로 넘어가지 않는다 — T-P1-17 TP117-01).
+ * 제공자를 만들 때(앱이 실제로 뜰 때) 읽는다 — 모듈을 불러오는 것만으로는 읽지 않아, DB에 붙지 않는 문서 내보내기(preview)는 주소 없이 돈다.
+ */
+const databaseUrl = () => appDbUrl();
 
 /** 요청용 연결 풀 — 앱 인스턴스마다 하나(만드는 순간의 DATABASE_URL) */
 function openPool() {

@@ -3,7 +3,7 @@ import { verify } from '@node-rs/argon2';
 import { and, eq } from 'drizzle-orm';
 import { schema } from '@neodb/db';
 import { todayStr } from '../../src/auth/session.service.js';
-import { PW, PW2, UNAUTH, addUser, sessionCount, sid, startApi, userRow, type TestApi } from './api.js';
+import { PW, PW2, UNAUTH, addUser, appUrl, sessionCount, sid, startApi, userRow, type TestApi } from './api.js';
 import { Ear } from './ear.js';
 import { startMigratedPg, type TestPg } from './pg.js';
 
@@ -24,8 +24,8 @@ describe('통합: 로그인 · 비밀번호 변경 · 회수 경로', () => {
 
   beforeAll(async () => {
     pg = await startMigratedPg();
-    api = await startApi(pg.container.getConnectionUri());
-    ear = await Ear.open(pg.container.getConnectionUri());
+    api = await startApi(appUrl(pg));
+    ear = await Ear.open(appUrl(pg));
     await addUser(pg.db, { id: 'sentinel' });
   });
   afterAll(async () => { await ear?.close(); await api?.close(); await pg?.stop(); });
@@ -198,7 +198,8 @@ describe('통합: 로그인 · 비밀번호 변경 · 회수 경로', () => {
 
     it('[ARCH-13.6] 변경 도중 실패하면 전부 되돌린다 — 비밀번호 · rev · 세션 그대로, 알림 없음', async () => {
       const id = await addUser(pg.db, { id: 'boom' });
-      await pg.pool.query(`
+      // 시험용 트리거는 소유 계정으로 만든다 — 앱 계정(neodb_app)은 DDL 권한이 없다(T-P1-17). 트리거는 앱 계정의 INSERT에서 그대로 터진다
+      await pg.owner.pool.query(`
         create function audit.it_fail() returns trigger language plpgsql as $$
         begin
           if new.actor_id = 'boom' and new.act = '비밀번호 변경' then raise exception '감사 쓰기 실패(시험)'; end if;
