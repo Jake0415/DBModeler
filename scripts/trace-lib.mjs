@@ -2,7 +2,7 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { extname, join, resolve, dirname } from 'node:path';
+import { extname, join, relative, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -124,4 +124,84 @@ export function decisionStatus(decision, base = root) {
 export function isApproval(answer) {
   if (!/^(확인|승인|제외)/.test(answer)) return false;
   return !/대기|미확인|보류|뒤집|방향 제시|\(확인 · 뒤집기/.test(answer);
+}
+
+/* ── trace:check 판정 (T-P0-03) — 순수 함수: 입력을 인자로 받고 파일을 읽지 않는다 ── */
+
+// 행 ID 태그 형식: 대문자로 시작 + '-'로 이은 조각들(영문 · 숫자 · '.' · '_') — 예: ST-R08 · ARCH-13.1 · BH-_shell-001 · MS-dict-grid-2
+export const TAG = /\[([A-Z][A-Za-z0-9]*(?:-[A-Za-z0-9._]+)+)\]/g;
+// 통과로 세지 않는 시험 수식어 → 태그 없는 시험 목록의 상태
+const STATIC_NON_PASSING = { skip: 'skipped', todo: 'todo', fixme: 'fixme', fails: 'expected-fail', fail: 'expected-fail' };
+export const NON_PASSING = new Set(Object.keys(STATIC_NON_PASSING));
+
+/** 제목에 추적표 행 ID 태그가 하나라도 있는가(추적표에 없는 태그 — 예: 리뷰 ID — 는 세지 않는다) */
+const hasRowTag = (title, ids) => [...String(title).matchAll(TAG)].some((m) => ids.has(m[1]));
+
+/**
+ * 태그 없는 시험 중 통과하지 않은 것 — 행 판정이 보지 않는 시험의 실패 · 건너뜀 · 예상된 실패를 끝 관문이 잡게 한다.
+ * - results: [{ name, json }] — 최근 실행의 러너 결과(vitest JSON: testResults · Playwright JSON: suites)
+ * - decls: [{ file, title, mods }] — 테스트 파일의 정적 선언(it/test 수식어). vitest JSON 은 it.fails 가 예상대로 실패하면
+ *   'passed' 로 남기므로 fails · fail 은 정적 선언으로만 잡힌다. 같은 시험(파일 · 제목)은 실행 결과를 앞세워 한 번만 센다.
+ * - ids: 추적표 행 ID 집합 — 이 ID 를 태그한 시험은 행 판정 대상이라 빠진다(배정 단계가 뒤인 MS fixme 포함)
+ * 반환: [{ runner, file, title, status }] — status: failed · skipped · todo · fixme · pending · timedOut · interrupted · expected-fail · file-failed
+ */
+export function untaggedNonPassing({ results = [], decls = [], ids, base = root }) {
+  const out = [];
+  const seen = new Set();
+  const add = (runner, file, title, status) => {
+    const key = `${file}\0${title}`;
+    if (hasRowTag(title, ids) || seen.has(key)) return;
+    seen.add(key);
+    out.push({ runner, file, title, status });
+  };
+  const rel = (p) => relative(base, p).replace(/\\/g, '/');
+  for (const { name, json } of results) {
+    const runner = String(name).replace(/\.json$/, '');
+    for (const tr of json.testResults ?? []) {
+      const file = rel(tr.name ?? '');
+      const tests = tr.assertionResults ?? [];
+      for (const a of tests) if (a.status !== 'passed') add(runner, file, a.title, a.status);
+      if (tr.status === 'failed' && !tests.some((a) => a.status === 'failed')) add(runner, file, `(파일 실패) ${tr.message ?? ''}`.trim(), 'file-failed');
+    }
+    const pwRoot = json.config?.rootDir ?? base;
+    const visit = (suite) => {
+      for (const sp of suite.specs ?? []) {
+        const file = sp.file ? rel(join(pwRoot, sp.file)) : '';
+        for (const t of sp.tests ?? []) {
+          const last = (t.results ?? []).slice(-1)[0];
+          const status = t.expectedStatus === 'failed' ? 'expected-fail'
+            : (t.annotations ?? []).some((a) => a.type === 'fixme') ? 'fixme'
+            : !last ? 'skipped'
+            : last.status === 'passed' && t.expectedStatus === 'passed' ? null : last.status;
+          if (status) add(runner, file, sp.title, status);
+        }
+      }
+      for (const s of suite.suites ?? []) visit(s);
+    };
+    for (const s of json.suites ?? []) visit(s);
+  }
+  for (const d of decls) {
+    const m = (d.mods ?? []).find((x) => NON_PASSING.has(x));
+    if (m) add('static', d.file, d.title, STATIC_NON_PASSING[m]);
+  }
+  return out;
+}
+
+/** 목업 장치 제외 — 화면 동작(BH) · 결정 ID 없음 · 사유에 '목업'. 계획 §15 · 시험 계획 §0-7: 사유로 충분, 사람 확인(Q-4) 뒤 결정 ID 가 붙는다 */
+export const isMockupDeviceExempt = (r) => r.kind === 'BH' && r.verify === 'exempt' && !r.decision && /목업/.test(r.exemptReason ?? '');
+export const mockupExemptRows = (rows) => rows.filter(isMockupDeviceExempt);
+
+/** 제외 행의 상태 — 결정이 붙으면(목업 장치 행 포함) 그 결정 상태로: approved → exempt · pending → exempt-pending · 그 밖 → exempt-no-decision */
+export function exemptStatus(r, decisionOf = decisionStatus) {
+  if (r.verify === 'exempt-no-decision') return 'exempt-no-decision';
+  if (!r.decision) return isMockupDeviceExempt(r) ? 'exempt' : 'exempt-no-decision';
+  const d = decisionOf(r.decision);
+  return d === 'approved' ? 'exempt' : d === 'pending' ? 'exempt-pending' : 'exempt-no-decision';
+}
+
+/** 끝 관문(--phase Pn)에서 막는 제외 — 범위(P1 ~ Pn) 행의 승인 대기 · 근거 없음. 단계 없는 행은 마지막 단계(P6) 끝에서 */
+export function exemptEndGateRows(rows, phase) {
+  const n = pIdx(phase);
+  return rows.filter((r) => ['exempt-pending', 'exempt-no-decision'].includes(r.status)
+    && (r.phase ? pIdx(r.phase) >= 1 && pIdx(r.phase) <= n : n === PHASES.length - 1));
 }
