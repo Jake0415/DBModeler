@@ -68,10 +68,11 @@
 ## 작업
 | ID | 제목 | 단계 · 묶음 | 담당 | 난이도 | 상태 | 회차(수정) | 모델 | 결과 · 링크 |
 |---|---|---|---|---|---|---|---|---|
-| T-P0-01 | trace:test 러너 실패 = 실패 | P0 도구 | 계약 | L2 | 구현 | 0 | claude-opus-5-5 · high | [지시서](specs/T-P0-01.md) · Task task_8c113e0df9fc · Dispatch ctx_65bda5e47892 · worktree t-p0-01 · 브랜치 Jake0415/t-p0-01 (기준 fbc2f7a) |
-| T-P0-02 | 입력 지문에 목업 파일 | P0 도구 | 계약 | L2 | 구현 | 0 | claude-opus-5-5 · high | [지시서](specs/T-P0-02.md) · Task task_203a7c5e5795 · Dispatch ctx_7d980ccc2094 · worktree t-p0-02 · 브랜치 Jake0415/t-p0-02 (기준 fbc2f7a) |
-| T-P0-03 | trace:check 태그 없는 실패 · 제외 근거 | P0 도구 | 계약 | L2 | 대기(T-P0-01 병합) | — | — | — |
-| T-P0-05 | 시험 결과 기록(Allure) | P0 도구 | 계약 | L2 | 대기(T-P0-01 병합) | — | — | — |
+| T-P0-01 | trace:test 러너 실패 = 실패 | P0 도구 | 계약 | L2 | **병합됨** ba7d1a9 | 0 | claude-opus-5-5 · high | [지시서](specs/T-P0-01.md) · 리뷰 Sol medium 통과(치명 · 높음 · 중간 · 낮음 0, 보고 = 출력에서 읽음) · G4 build 0 · test 67 통과 · worktree · 브랜치 · DB 삭제(--run-hooks) |
+| T-P0-02 | 입력 지문에 목업 파일 | P0 도구 | 계약 | L2 | 수정 | 1 | 처음 opus-5-5 · high → 수정 1 opus-5-5 · xhigh | [지시서](specs/T-P0-02.md) · Task task_203a7c5e5795 · 브랜치 Jake0415/t-p0-02 · 리뷰 Sol medium: 높음 1 [TP002-01] git 목록 실패 시 조용한 폴더 순회 → 채택 · [수정 1](specs/T-P0-02-fix1.md) Task task_cbe09bd34d61 · Dispatch ctx_f2edfdcf3b70 (직전 검토 SHA 6a17f93) |
+| T-P0-03 | trace:check 태그 없는 실패 · 제외 근거 | P0 도구 | 계약 | L2 | 대기(T-P0-02 병합 — trace-lib.mjs 겹침) | — | — | 지시서에 넣을 것: ‘추적표가 오래됨’ 문구에 목업 추가(T-P0-02 보고) |
+| T-P0-05 | 시험 결과 기록(Allure) | P0 도구 | 계약 | L2 | 구현 | 0 | claude-opus-5-5 · high | [지시서](specs/T-P0-05.md) · Task task_a986f9a69f07 · Dispatch ctx_36dfb41b437f · worktree t-p0-05 · 브랜치 Jake0415/t-p0-05 |
+| T-P0-06 | (환경) worktree 안쪽 node_modules 공유 | P0 환경 | 계약 | L2 | 구현 | 0 | claude-opus-5-5 · high | [지시서](specs/T-P0-06.md) · Task task_0e4a6563448d · Dispatch ctx_0d7fd57ec386 · worktree t-p0-06 · 브랜치 Jake0415/t-p0-06 · 원인: Orca는 루트 node_modules만 접합, main의 apps/api/node_modules(@nestjs 등 미호이스팅) 미공유 → 새 worktree build TS2307. 01-task-list 행은 T-P0-02 병합 뒤 추가(입력 지문 충돌 피함) |
 
 상태: 준비됨 · 계약 · 구현 · 리뷰 · 수정 · E2E · 병합됨 · 보류 · 대기(의존)
 
