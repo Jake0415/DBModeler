@@ -62,5 +62,7 @@
 | F-056 | 백엔드 구성 검토 | 2026-12-02 검토 중간 | 중간 | apps/api app.module · auth.controller | 설계 01 §3 모듈 틀(iam · audit NestJS 모듈 · 폴더 규칙)을 T-P1-05 · 06 착수 전에 정함(두 작업이 같은 파일 충돌) | T-P1-02(API 계약 규칙)에 포함 | 열림 |
 | F-057 | 백엔드 구성 검토 | 2026-12-02 검토 중간 | 중간 | apps/api/test(비어 있음) | 로그인 · 가드 · 403 자동 시험 0건 — T-P1-01 test:integration 때 함께 | T-P1-01 지시서에 포함 | 열림 |
 | F-058 | 백엔드 구성 검토 | 2026-12-02 검토 낮음 | 낮음 | guards.ts Origin · 시간대 · drizzle schemaFilter · .env.example · 문서 충돌(03 §6.1 · §6.2 ↔ 01 §13.1 · 03 §17.5) | Origin 이상값 500 → 403, 기관 시간대 설정 하나, 새 스키마는 schemaFilter에, 앱별 env 키, T-P1-14 지시서에 01 §13.1 기준 명시 | 해당 작업 · I-10 보안 점검표 | 열림 |
+| F-059 | T-P0-06(환경) | 2026-12-02 구현 보고 | 중간 | apps/api/node_modules 미호이스팅 — Nest 12가 tslib 2.9.1 · find-my-way 9.10.2 · light-my-request 6.8.1 · file-type 22.3.0을 고정, 루트는 tslib 2.8.1(rxjs) · find-my-way 9.10.0 · light-my-request 6.6.0(fastify) | T-P0-05 병합 뒤 계약 작업: main에서 `npm dedupe` 또는 루트 버전을 Nest 고정 버전으로 맞춰 lock 재생성 → apps/api/node_modules 없애기. worktree-env.ps1 접합은 안전망으로 유지 | 열림 |
+| F-060 | T-P0-02 보고 | 2026-12-02 | 낮음 | trace-check.mjs ‘추적표가 오래됨’ 문구가 ‘입력(출처 · assign · behaviors)’ — 목업이 빠짐 | T-P0-03 지시서에 넣음 | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
