@@ -115,7 +115,7 @@
 | F-109 | T-P1-03b 재리뷰 1 | 2026-12-02 리뷰(Codex) TP103b-09 | 중간 | packages/db/src/audit.ts:116 · packages/domain/src/audit.ts:102 — 가림 재귀 복사에서 JSON 자체 속성 `__proto__`가 빠짐 | 자체 속성 보존 복사(Object.defineProperty) + 시험 | 열림 |
 | F-110 | T-P1-04 구현 | 2026-12-02 구현자 보고 | 중간 | apps/api가 `pg`를 런타임에 직접 불러오지만 apps/api/package.json에 선언 없음(루트 호이스팅에 기댐) | 계약 담당 — 다음 lock 작업 때 apps/api 의존성 선언 | 열림 |
 | F-111 | T-P1-04 구현 | 2026-12-02 구현자 보고(범위 밖 발견) | 높음 | 로그인 실패 횟수 `fails`를 읽고 +1 쓰기 — 병렬 로그인 시도로 잠금(5회) 우회 가능 | BE — 원자적 증가(`fails = fails + 1 RETURNING`) + 동시 시도 통합 시험. T-P1-04 병합 뒤 별도 작업으로 배정(P1 안) | 열림 |
-| F-112 | T-P1-02 수정 1 | 2026-12-02 구현자 보고 | 낮음 | api:check가 OpenAPI `webhooks` 안 operation을 검사하지 않음(지금 webhooks 없음) | webhooks를 쓰게 되면 검사 확장 | 열림 |
+| F-112 | T-P1-02 수정 1 | 2026-12-02 구현자 보고 | 중간 | api:check가 OpenAPI `webhooks` 안 operation을 검사하지 않음(지금 webhooks 없음) | **확장(2026-12-02 TP102-08 하향 흡수)**: webhooks · callbacks 아래 Path Item은 병기 검사(C12)도 안 됨 → api:check가 webhooks · callbacks가 있으면 ‘지원 전’ 이유로 실패하게 — **T-P1-02c 전에** | 열림 |
 | F-113 | T-P1-02 수정 1 | 2026-12-02 구현자 보고 | 중간 | 02b 지시서 완료 기준에 x-perm ↔ 가드 메타데이터 · open-operations.json 대조 시험 넣기 | 조정자 — T-P1-02b 지시서 쓸 때 | 열림 |
 | F-114 | T-P1-02 재리뷰 1 | 2026-12-02 리뷰(Codex) TP102-06 | 중간 | contract-check.ts:279 — 공개 · 세션 operation의 operationId · 표시를 유지한 채 메서드 · 경로를 바꾸면 허용 목록 변경 없이 통과 | 허용 목록에 메서드 · 경로도 적고 대조 — **T-P1-02b 전에**(공개 범위가 넓어지는 통로) | 열림 |
 | F-115 | T-P1-02 재리뷰 1 | 2026-12-02 리뷰(Codex) TP102-07 | 중간 | cli/shared.ts:45 — 허용 목록 변경 = ‘권한 영향 있음’ 보고를 검사가 강제하지 않음(문서 규칙뿐) | 제출 관문(G1 · 조정자 판정)에서 목록 diff ↔ 보고 대조 — 조정자 판정 점검표에 넣기 | 열림 |
@@ -131,5 +131,6 @@
 | F-125 | T-P1-03b 재리뷰 2 | 2026-12-02 리뷰(Codex) TP103b-11 | 중간 | index.ts:111 — DATABASE_URL과 다른 주소의 퍼센트 인코딩된 `password` 키 값이 남음 | 키를 푼 뒤 비밀 키 판정 | 열림 |
 | F-126 | T-P1-03b 재리뷰 2 | 2026-12-02 리뷰(Codex) TP103b-12 | 중간 | index.ts:115 — 사용자 정보 칸 비밀번호가 `+` 하나면 공백까지 가림 | `+` → 공백은 쿼리에만 | 열림 |
 | F-127 | T-P1-03b 병합 | 2026-12-02 조정자 | 중간 | Windows 체크아웃(core.autocrlf)에서 마이그레이션 SQL이 CRLF라 drizzle 기록 해시가 LF와 다름 — main neodb에 0001이 52f5d2cb…(CRLF)로 기록, rollback/0001-down.sql 해시 점검(19e0064a · 7daf666f)과 안 맞음. 적용 판정은 시각 기준이라 동작 지장 없음 | `.gitattributes`에 `packages/db/migrations/** text eol=lf` + 체크아웃 다시 · neodb 기록 해시 정정(계약 담당, T-P1-17과 함께) | 열림 |
+| F-128 | T-P1-02 재리뷰 2 | 2026-12-02 리뷰(Codex) TP102-09 | 중간 | contract-check.ts:173 — 같은 대상을 가리키는 참조가 많으면 대상 하위 구간을 매번 훑어 Θ(N²) | 포함 관계 · $ref 간선을 직접 탐색 — 실제 문서(02c) 크기에서 시간 재 보고 필요할 때 | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
