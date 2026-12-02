@@ -12,9 +12,14 @@ export interface PinRoundOptions {
   clients: number;
   updates: number;
   entities: number;
-  /** 전체 갱신의 이 비율을 보냈을 때 고정을 요청한다(0 ~ 1). 'after' = 모두 저장된 뒤 고정 */
+  /** 전체 갱신의 이 비율을 보냈을 때 고정을 요청한다(0 ~ 0.9). 'after' = 모두 저장된 뒤 고정 */
   pinAt: number | 'after';
+  /** 클라이언트 하나가 갱신을 보내는 간격(ms). 기본 = 클라이언트 수 × 0.2(전체 초당 약 5천 건 — 시험 프로세스가 버티는 부하) */
+  paceMs?: number;
 }
+
+/** 편집 도중 고정에서, 클라이언트마다 마지막 이 비율은 고정 응답을 받은 뒤에 보낸다 — 반드시 거부돼야 하는 몫 */
+const TAIL = 0.1;
 
 export interface PinRound {
   clients: number;
@@ -26,6 +31,9 @@ export interface PinRound {
   rejected: number;
   unknown: number;
   sentBeforePinRequest: number;
+  /** 고정 응답 뒤에 보낸 수(반드시 거부) · 고정이 진행되는 동안 겨루다 거부된 수 */
+  sentAfterPinResponse: number;
+  rejectedInFlight: number;
   baseSeq: number;
   pinSeq: number;
   /** ydoc_updates: 고정 순번까지 · 고정 순번 뒤 · 순번 빈 칸 */
@@ -82,31 +90,52 @@ export async function runPinRound(server: ServerHandle, api: Api, o: PinRoundOpt
     if (base.status !== 200) throw new Error(`status RPC ${base.status}: ${JSON.stringify(base.body)}`);
     const baseSeq = base.body.lastSeq;
 
+    type Pinned = { status: number; body: PinBody; ms: number };
+    const midFlight = o.pinAt !== 'after';
     const total = o.clients * o.updates;
-    const threshold = o.pinAt === 'after' ? Infinity : Math.max(1, Math.floor(total * o.pinAt));
+    const tail = midFlight ? Math.max(1, Math.floor(o.updates * TAIL)) : 0;
+    const threshold = midFlight ? Math.max(1, Math.floor(total * (o.pinAt as number))) : Infinity;
+    const paceMs = o.paceMs ?? o.clients * 0.2;
     let sent = 0;
     let sentBeforePinRequest = 0;
-    let pinning: Promise<{ status: number; body: PinBody; ms: number }> | null = null;
-    const firePin = () => {
+    let sentAfterPinResponse = 0;
+    let pinning: Promise<Pinned> | null = null;
+    const firePin = (): Promise<Pinned> => {
       sentBeforePinRequest = sent;
       const t0 = performance.now();
       pinning = server.rpc<PinBody>('POST', '/pin', { doc, key: 'submit-1' }).then((r) => ({ ...r, ms: performance.now() - t0 }));
+      return pinning;
     };
+    const start = performance.now();
     await Promise.all(
       clients.map(async (c, i) => {
-        for (let j = 0; j < o.updates; j++) {
+        const send = (j: number) => {
           c.mark(`c${i}:${j}`, (d) => editAttr(d, i, j, o.entities));
           sent++;
-          if (pinning === null && sent >= threshold) firePin();
+        };
+        // 일정한 속도로 보낸다 — 고정 요청은 이 흐름 한가운데에 들어간다
+        for (let j = 0; j < o.updates - tail; j++) {
+          send(j);
+          if (pinning === null && sent >= threshold) void firePin();
+          const due = start + (j + 1) * paceMs;
+          do await tick();
+          while (performance.now() < due);
+        }
+        if (!midFlight) return;
+        // 마지막 몫은 고정 응답을 받은 뒤에 — 고정된 뒤의 쓰기는 보낸 만큼 거부돼야 한다
+        await (pinning ?? firePin());
+        for (let j = o.updates - tail; j < o.updates; j++) {
+          send(j);
+          sentAfterPinResponse++;
           await tick();
         }
       }),
     );
-    if (pinning === null) {
+    if (!midFlight) {
       await Promise.all(clients.map((c) => c.saved(30_000)));
-      firePin();
+      void firePin();
     }
-    const pin = await (pinning as unknown as Promise<{ status: number; body: PinBody; ms: number }>);
+    const pin = await (pinning as unknown as Promise<Pinned>);
     if (pin.status !== 200) throw new Error(`pin RPC ${pin.status}: ${JSON.stringify(pin.body)}`);
     await Promise.all(clients.map((c) => c.saved(30_000)));
 
@@ -149,6 +178,8 @@ export async function runPinRound(server: ServerHandle, api: Api, o: PinRoundOpt
       rejected: rejected.size,
       unknown,
       sentBeforePinRequest,
+      sentAfterPinResponse,
+      rejectedInFlight: rejected.size - sentAfterPinResponse,
       baseSeq,
       pinSeq: pin.body.seq,
       rowsUpToPin: pinned.rows,

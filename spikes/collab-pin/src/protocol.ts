@@ -40,7 +40,10 @@ export interface DocStats {
 }
 
 export interface LoadInfo {
+  /** 적재 전체(읽기 + 적용 + Hocuspocus 적재 뒤 처리) · DB 읽기 · 문서에 적용 */
   ms: number;
+  fetchMs: number;
+  applyMs: number;
   checkpointSeq: number;
   checkpointBytes: number;
   replayed: number;

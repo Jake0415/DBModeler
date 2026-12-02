@@ -94,6 +94,38 @@ describe('내구 저장 · 저장 ACK', () => {
   });
 });
 
+describe('쓰기 주인은 하나(§13.1)', () => {
+  test('쓰기 주인이 둘이면 두 번째 프로세스의 저장은 순번 충돌로 멈춘다 — 저장 ACK가 나가지 않고 로그는 상하지 않는다', async () => {
+    const doc = docName('two-owners');
+    const second = await startServer();
+    try {
+      const a = await open(doc, await api.editor('kim', doc)); // 첫 프로세스에 붙은 편집자
+      const b = await SpikeClient.open({ url: second.wsUrl, doc, token: await api.editor('park', doc) }); // 두 번째 프로세스
+      clients.push(b);
+      a.mark('owner-1');
+      await a.saved();
+      expect(a.ackedSeq).toBe(1);
+
+      // 두 번째 프로세스는 자기 메모리 문서에는 반영하지만(SyncStatus), 같은 순번을 쓰려다 PK(doc, seq)에 막힌다
+      b.mark('owner-2');
+      await b.settled();
+      expect(b.acceptedKeys).toEqual(['owner-2']);
+      await sleep(700); // 다시 시도해도 계속 막힌다
+      expect(b.ackedKeys).toEqual([]);
+      expect(b.unackedCount).toBe(1); // 화면에서는 계속 '저장 중'
+      expect(await api.updateRows(doc)).toEqual({ count: 1, minSeq: 1, maxSeq: 1, gaps: 0 });
+      expect(markKeys((await api.replay(doc)).ydoc)).toEqual(['owner-1']);
+      // 대기 갱신을 저장하지 못하므로 그 프로세스에서는 고정도 실패하고 풀린다
+      const p = await second.rpc<ErrorBody>('POST', '/pin', { doc, key: 'submit-1' });
+      expect(p.status).toBe(500);
+      expect(p.body.released).toBe(true);
+      expect((await api.docState(doc))?.status).toBe('edit');
+    } finally {
+      await second.kill();
+    }
+  });
+});
+
 describe('고정(확정 신청) — 고정 → 순번 · 해시 → 실패 시 해제', () => {
   test('고정은 고정 순번 · 상태 해시를 돌려주고 DB에 남는다. 같은 멱등 키는 같은 결과, 다른 키는 409', async () => {
     const doc = docName('pin');

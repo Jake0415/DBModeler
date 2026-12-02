@@ -1,28 +1,729 @@
-// (RED 단계 골격) 게이트가 하나도 없는 Hocuspocus 서버 — 인증 · readOnly · 저장 · 고정이 아직 없다.
-// 시험을 먼저 쓰고 이 골격에서 실패(RED)를 확인한 뒤 구현으로 바꾼다.
+// collab 서버(스파이크) — Hocuspocus 4 + Yjs. 설계 §13.1 · §13.2 · §13.6을 흉내 낸다.
+//
+//  · 내구 저장: 문서에 반영된 갱신을 차례대로 증가 순번(seq)으로 ydoc_updates에 넣는다(문서마다 쓰는 흐름 하나).
+//  · 저장 ACK: 커밋된 뒤에만 그 연결에 { ack, seq, n }을 보낸다.
+//  · 체크포인트: 대기 갱신이 0인 순간의 상태 = 정확히 그 순번까지의 상태. 재시작 = 체크포인트 + 이후 갱신 재생.
+//  · 접속 판정: 세션 유효 × 열람 범위 × 검토 상태. 세션은 메시지마다 다시 본다(회수 · 만료).
+//  · 쓰기 게이트: beforeSync 훅에서 동기로 판정하고 connection.readOnly로 반영을 막는다.
+//    Hocuspocus는 훅이 끝난 뒤 같은 틱에서 readOnly 검사 → 적용을 하므로(MessageReceiver.readSyncMessage),
+//    고정이 문을 닫은(sweep) 뒤로는 어떤 쓰기도 문서에 들어가지 않는다.
+//  · 고정(확정 신청): 문 닫기 → 대기 갱신 저장 → 고정 순번 · 상태 해시 → DB 커밋. 실패하면 문을 다시 연다.
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { Server } from '@hocuspocus/server';
+import { Server, isTransactionOrigin } from '@hocuspocus/server';
+import type { Connection, Document } from '@hocuspocus/server';
+import pg from 'pg';
+import * as Y from 'yjs';
+import { makePool } from './db.ts';
+import { SCHEMA, SESSION_CHANNEL, databaseUrl } from './env.ts';
+import { SCHEMA_VER, stateHash } from './model.ts';
+import type { DenyReason, DocStats, DocStatus, ErrorBody, LoadInfo, PinBody, RejectReason, ServerNotice, StatusBody } from './protocol.ts';
 
 export interface CollabOptions {
   wsPort: number;
   rpcPort: number;
+  /** 갱신 하나(SyncStep2 · Update)의 크기 상한(바이트) */
   maxUpdateBytes: number;
+  /** 마지막 체크포인트 뒤 이만큼 쌓이고 조용해지면 주기 체크포인트 */
   checkpointEvery: number;
+  /** 회수 알림을 받으면 그 세션의 연결을 바로 끊는다 */
   revokeSweep: boolean;
 }
 
+type Scope = 'view' | 'edit';
+/** 연결 문맥 — onAuthenticate가 정한다 */
+interface Ctx {
+  token: string;
+  userId: string;
+  scope: Scope;
+}
+type Conn = Connection<Ctx>;
+/** 저장 대기 항목. update가 null이면 "내용이 이미 있던 쓰기 메시지"(ACK만 필요). */
+interface Entry {
+  update: Uint8Array | null;
+  conn: Conn | null;
+  userId: string | null;
+}
+interface Session {
+  userId: string;
+  expiresAt: number;
+  revoked: boolean;
+}
+interface Reply {
+  code: number;
+  body: object;
+}
+
+const SYNC_STEP1 = 0;
+const SYNC_STEP2 = 1;
+const SYNC_UPDATE = 2;
+const MAX_BATCH = 500;
+
+const notice = (n: ServerNotice): string => JSON.stringify(n);
+const ok = (body: object): Reply => ({ code: 200, body });
+
+/** 같은 클라이언트의 앞선 편집을 서버가 갖고 있지 않은 갱신인가 — 받으면 보류(pending)에 쌓여 조용히 저장되지 않는다. */
+function hasGap(doc: Y.Doc, update: Uint8Array): boolean {
+  const { from } = Y.parseUpdateMeta(update);
+  for (const [client, clock] of from) if (clock > Y.getState(doc.store, client)) return true;
+  return false;
+}
+
+/** 세션 흉내 — 접속 때는 DB를 읽고, 메시지마다는 메모리만 본다(게이트는 동기여야 한다). 회수는 NOTIFY로 들어온다. */
+class Sessions {
+  private readonly pool: pg.Pool;
+  private readonly cache = new Map<string, Session>();
+  private readonly revokedTokens = new Set<string>();
+
+  constructor(pool: pg.Pool) {
+    this.pool = pool;
+  }
+
+  get revokedCount(): number {
+    return this.revokedTokens.size;
+  }
+
+  async load(token: string): Promise<Session | null> {
+    const r = await this.pool.query(`SELECT user_id, expires_at, revoked_at FROM ${SCHEMA}.sessions WHERE token = $1`, [token]);
+    const row = r.rows[0];
+    if (!row) return null;
+    // 읽는 사이에 회수 알림이 먼저 왔을 수 있다 — 회수는 되돌아가지 않는다
+    const s: Session = {
+      userId: row.user_id,
+      expiresAt: (row.expires_at as Date).getTime(),
+      revoked: row.revoked_at !== null || this.revokedTokens.has(token),
+    };
+    this.cache.set(token, s);
+    return s;
+  }
+
+  invalid(token: string): DenyReason | null {
+    const s = this.cache.get(token);
+    if (!s) return 'session-invalid';
+    if (s.revoked) return 'session-revoked';
+    if (s.expiresAt <= Date.now()) return 'session-expired';
+    return null;
+  }
+
+  markRevoked(token: string): void {
+    this.revokedTokens.add(token);
+    const s = this.cache.get(token);
+    if (s) s.revoked = true;
+  }
+}
+
+/** 문서(업무 영역 · 버전) 하나의 쓰기 주인 */
+class DocCtl {
+  readonly name: string;
+  readonly doc: Document;
+  private readonly pool: pg.Pool;
+  private readonly checkpointEvery: number;
+
+  status: DocStatus = 'edit';
+  /** 고정 절차가 도는 중(아직 DB에 pinned로 남기 전) — 이때부터 쓰기를 받지 않는다 */
+  pinning = false;
+  pinSeq: number | null = null;
+  pinHash: string | null = null;
+  pinKey: string | null = null;
+  pinnedAt: string | null = null;
+  applicant: string | null = null;
+  approvers: string[] = [];
+
+  /** 내구 저장된 마지막 순번 */
+  lastSeq = 0;
+  checkpointSeq = 0;
+  readonly queue: Entry[] = [];
+  private flushing: Promise<void> | null = null;
+  private flushError: Error | null = null;
+  /** 지금 처리 중인 "받기로 한 쓰기 메시지" — 연결마다 메시지는 차례로 처리된다 */
+  readonly current = new WeakMap<Conn, { produced: boolean }>();
+
+  readonly stats: DocStats = {
+    stored: 0,
+    acks: 0,
+    leakedWrites: 0,
+    rejected: { pinned: 0, review: 0, readOnly: 0, tooLarge: 0, outOfSync: 0 },
+    stashed: 0,
+    closed: { session: 0, review: 0 },
+    checkpoints: 0,
+  };
+
+  constructor(name: string, doc: Document, pool: pg.Pool, checkpointEvery: number) {
+    this.name = name;
+    this.doc = doc;
+    this.pool = pool;
+    this.checkpointEvery = checkpointEvery;
+  }
+
+  /** 이 연결이 지금 쓸 수 없는 이유(쓸 수 있으면 null) */
+  blockReason(ctx: Ctx): 'pinned' | 'review' | 'read-only' | null {
+    if (this.pinning || this.status === 'pinned') return 'pinned';
+    if (this.status === 'review') return 'review';
+    return ctx.scope === 'edit' ? null : 'read-only';
+  }
+
+  /** 붙어 있는 모든 연결의 읽기 전용 여부를 지금 상태로 맞춘다 — 동기 */
+  sweep(): void {
+    for (const c of this.doc.getConnections() as Conn[]) c.readOnly = this.blockReason(c.context) !== null;
+  }
+
+  onLine(userId: string): boolean {
+    return userId === this.applicant || this.approvers.includes(userId);
+  }
+
+  countReject(why: RejectReason): void {
+    if (why === 'pinned') this.stats.rejected.pinned++;
+    else if (why === 'review') this.stats.rejected.review++;
+    else if (why === 'read-only') this.stats.rejected.readOnly++;
+    else if (why === 'too-large') this.stats.rejected.tooLarge++;
+    else this.stats.rejected.outOfSync++;
+  }
+
+  stateNotice(): ServerNotice {
+    return { t: 'state', status: this.pinning ? 'pinned' : this.status, pinSeq: this.pinSeq, pinHash: this.pinHash };
+  }
+
+  broadcast(n: ServerNotice): void {
+    this.doc.broadcastStateless(notice(n));
+  }
+
+  /** 문서에 반영된 갱신(Y 'update' 이벤트) — 동기로 대기열에 넣는다 */
+  onUpdate(update: Uint8Array, origin: unknown): void {
+    const conn = isTransactionOrigin(origin) && origin.source === 'connection' ? (origin.connection as Conn) : null;
+    // 자체 검사: 문이 닫힌 뒤에 반영된 갱신이 있으면 게이트가 샌 것이다
+    if (this.pinning || this.status !== 'edit') this.stats.leakedWrites++;
+    if (conn) {
+      const cur = this.current.get(conn);
+      if (cur) cur.produced = true;
+    }
+    this.enqueue({ update, conn, userId: conn ? conn.context.userId : null });
+  }
+
+  enqueue(e: Entry): void {
+    this.queue.push(e);
+    this.kick();
+  }
+
+  private kick(): void {
+    if (this.flushing !== null || this.queue.length === 0) return;
+    this.flushing = this.run().finally(() => {
+      this.flushing = null;
+    });
+  }
+
+  /** 대기열을 차례대로 저장한다. 문서마다 한 번에 하나만 돈다(순번 = 반영 순서). 실패해도 던지지 않고 다시 시도한다. */
+  private async run(): Promise<void> {
+    while (this.queue.length > 0) {
+      const batch = this.queue.splice(0, MAX_BATCH);
+      const rows = batch.filter((e) => e.update !== null);
+      if (rows.length > 0) {
+        const first = this.lastSeq + 1;
+        try {
+          await this.pool.query(
+            `INSERT INTO ${SCHEMA}.ydoc_updates (doc, seq, user_id, update)
+             SELECT $1, t.seq, t.user_id, t.update
+             FROM unnest($2::bigint[], $3::text[], $4::bytea[]) AS t(seq, user_id, update)`,
+            [this.name, rows.map((_, i) => first + i), rows.map((e) => e.userId), rows.map((e) => Buffer.from(e.update as Uint8Array))],
+          );
+        } catch (e) {
+          // 저장 실패: 순서를 지켜 되돌려 놓고 잠시 뒤 다시. 그동안 ACK는 나가지 않는다('저장 중'으로 남는다).
+          this.queue.unshift(...batch);
+          this.flushError = e as Error;
+          setTimeout(() => this.kick(), 250).unref();
+          return;
+        }
+        this.lastSeq = first + rows.length - 1;
+        this.stats.stored += rows.length;
+      }
+      this.flushError = null;
+      // 저장 ACK — 커밋된 뒤에만
+      const per = new Map<Conn, number>();
+      for (const e of batch) if (e.conn) per.set(e.conn, (per.get(e.conn) ?? 0) + 1);
+      for (const [conn, n] of per) {
+        this.stats.acks += n;
+        if (this.doc.hasConnection(conn)) conn.sendStateless(notice({ t: 'ack', seq: this.lastSeq, n }));
+      }
+      // 체크포인트 쓰기는 저장 흐름을 막지 않는다(기다리면 그동안 고정의 '대기 갱신 저장'도 같이 밀린다 — 측정으로 확인)
+      // 고정 중에는 건너뛴다 — 곧 같은 순번의 submit 체크포인트가 찍힌다.
+      if (!this.pinning && this.queue.length === 0 && this.lastSeq - this.checkpointSeq >= this.checkpointEvery) void this.checkpoint();
+    }
+  }
+
+  /** 지금까지 반영된 갱신이 모두 내구 저장될 때까지. 저장이 실패하고 있으면 던진다. */
+  async flush(): Promise<void> {
+    for (;;) {
+      if (this.flushing !== null) await this.flushing;
+      if (this.flushError !== null) throw this.flushError;
+      if (this.queue.length === 0) return;
+      this.kick();
+    }
+  }
+
+  /**
+   * 주기 체크포인트. 대기열이 빈 것을 확인한 바로 그 틱에 상태를 뜨므로(첫 await 전) state는 정확히 lastSeq까지의 상태다.
+   * 실패해도 편집 저장을 막지 않는다(다음 기회에 다시). 던지지 않는다.
+   */
+  private async checkpoint(): Promise<void> {
+    const seq = this.lastSeq;
+    const state = Buffer.from(Y.encodeStateAsUpdate(this.doc));
+    this.checkpointSeq = seq;
+    try {
+      await this.pool.query(
+        `INSERT INTO ${SCHEMA}.ydoc_checkpoints (doc, seq, kind, state, schema_ver) VALUES ($1, $2, 'periodic', $3, $4) ON CONFLICT DO NOTHING`,
+        [this.name, seq, state, SCHEMA_VER],
+      );
+      this.stats.checkpoints++;
+    } catch {
+      // 다음 주기에 다시
+    }
+  }
+}
+
 export async function startCollab(opts: CollabOptions): Promise<{ wsPort: number; rpcPort: number }> {
-  const server = new Server({ port: opts.wsPort, address: '127.0.0.1', quiet: true, stopOnSignals: false });
+  const pool = makePool(6);
+  const sessions = new Sessions(pool);
+  const ctls = new Map<string, DocCtl>();
+  const loads = new Map<string, LoadInfo>();
+  const loadStarted = new Map<string, number>();
+  const denied: Record<string, number> = {};
+
+  // ── 회수 전파: LISTEN/NOTIFY(§13.6) ────────────────────────────────────────
+  const listener = new pg.Client({ connectionString: databaseUrl() });
+  await listener.connect();
+  await listener.query(`LISTEN ${SESSION_CHANNEL}`);
+  listener.on('notification', (m) => {
+    if (!m.payload?.startsWith('revoke:')) return;
+    const token = m.payload.slice('revoke:'.length);
+    sessions.markRevoked(token);
+    if (!opts.revokeSweep) return; // 끄면 그 연결의 다음 메시지 수신 때 끊긴다(beforeHandleMessage)
+    for (const ctl of ctls.values()) {
+      for (const c of ctl.doc.getConnections() as Conn[]) {
+        if (c.context.token !== token) continue;
+        ctl.stats.closed.session++;
+        c.close({ code: 4401, reason: 'session-revoked' satisfies DenyReason });
+      }
+    }
+  });
+  listener.on('error', (e) => console.error('[listener]', e.message));
+
+  async function readDocState(doc: string): Promise<{ status: DocStatus; applicant: string | null; approvers: string[]; row: Record<string, unknown> | null }> {
+    const r = await pool.query(`SELECT * FROM ${SCHEMA}.doc_state WHERE doc = $1`, [doc]);
+    const row = r.rows[0] ?? null;
+    return { status: row?.status ?? 'edit', applicant: row?.applicant ?? null, approvers: row?.approvers ?? [], row };
+  }
+
+  const server = new Server<Ctx>({
+    port: opts.wsPort,
+    address: '127.0.0.1',
+    quiet: true,
+    stopOnSignals: false,
+    debounce: 200,
+    maxDebounce: 1000,
+    // 전송 단계의 굳은 상한(인증 전에도 적용). 갱신 크기 상한은 아래 beforeSync에서 사유를 붙여 거부한다.
+    websocketOptions: { maxPayload: Math.max(opts.maxUpdateBytes * 4, 1 << 20) },
+
+    // ── 접속 판정 = 세션 유효 × 열람 범위 × 검토 상태(§13.2) ─────────────────
+    async onAuthenticate({ token, documentName, connectionConfig }) {
+      const fail: (reason: DenyReason) => never = (reason) => {
+        denied[reason] = (denied[reason] ?? 0) + 1;
+        throw { reason };
+      };
+      const s = await sessions.load(token);
+      if (s === null) return fail('session-invalid');
+      if (s.revoked) return fail('session-revoked');
+      if (s.expiresAt <= Date.now()) return fail('session-expired');
+      const acc = await pool.query(`SELECT scope FROM ${SCHEMA}.access WHERE user_id = $1 AND doc = $2`, [s.userId, documentName]);
+      if (acc.rowCount !== 1) return fail('not-found'); // 열람 범위 밖 — 없는 문서와 같은 답
+      const scope = acc.rows[0].scope as Scope;
+      const ctl = ctls.get(documentName);
+      const state = ctl ? { status: ctl.status, applicant: ctl.applicant, approvers: ctl.approvers } : await readDocState(documentName);
+      if (state.status === 'review' && s.userId !== state.applicant && !state.approvers.includes(s.userId)) return fail('review-not-on-line');
+      // 여기서 정한 값은 접속 시점의 안내일 뿐이다 — 쓰기 여부는 메시지마다 beforeSync가 다시 판정한다.
+      connectionConfig.readOnly = !(scope === 'edit' && state.status === 'edit' && !(ctl?.pinning ?? false));
+      return { token, userId: s.userId, scope } satisfies Ctx;
+    },
+
+    // ── 적재: 가장 가까운 체크포인트 + 이후 갱신 재생. 고정 여부는 doc_state로 복구 ─────
+    async onLoadDocument({ document, documentName }) {
+      const t0 = performance.now();
+      await pool.query(`INSERT INTO ${SCHEMA}.doc_state (doc) VALUES ($1) ON CONFLICT (doc) DO NOTHING`, [documentName]);
+      const state = await readDocState(documentName);
+      const cp = await pool.query(`SELECT seq, state FROM ${SCHEMA}.ydoc_checkpoints WHERE doc = $1 ORDER BY seq DESC LIMIT 1`, [documentName]);
+      const checkpointSeq: number = cp.rows[0]?.seq ?? 0;
+      const checkpointBytes: number = cp.rows[0]?.state.byteLength ?? 0;
+      const ups = await pool.query(`SELECT seq, update FROM ${SCHEMA}.ydoc_updates WHERE doc = $1 AND seq > $2 ORDER BY seq`, [documentName, checkpointSeq]);
+      const t1 = performance.now();
+      let lastSeq = checkpointSeq;
+      let replayedBytes = 0;
+      // 한 트랜잭션으로 재생한다. 하나씩 적용하면 갱신마다 'update' 이벤트가 나고 Hocuspocus가 그것을 방송 버퍼에 모아
+      // 적재 끝에 mergeUpdates로 합친다 — 갱신 2만 건에서 초 단위가 된다(측정). 한 트랜잭션이면 이벤트는 한 번이다.
+      document.transact(() => {
+        if (cp.rows[0]) Y.applyUpdate(document, cp.rows[0].state);
+        for (const r of ups.rows) {
+          Y.applyUpdate(document, r.update);
+          lastSeq = r.seq;
+          replayedBytes += r.update.byteLength;
+        }
+      }, 'load');
+      const t2 = performance.now();
+      const ctl = new DocCtl(documentName, document, pool, opts.checkpointEvery);
+      ctl.lastSeq = lastSeq;
+      ctl.checkpointSeq = checkpointSeq;
+      ctl.status = state.status;
+      ctl.applicant = state.applicant;
+      ctl.approvers = state.approvers;
+      if (state.row && state.status !== 'edit') {
+        ctl.pinSeq = state.row.pin_seq as number;
+        ctl.pinHash = state.row.pin_hash as string;
+        ctl.pinKey = state.row.pin_key as string;
+        ctl.pinnedAt = (state.row.pinned_at as Date).toISOString();
+      }
+      ctls.set(documentName, ctl);
+      loads.set(documentName, { ms: 0, fetchMs: t1 - t0, applyMs: t2 - t1, checkpointSeq, checkpointBytes, replayed: ups.rows.length, replayedBytes });
+      loadStarted.set(documentName, t0);
+    },
+
+    async afterLoadDocument({ document, documentName }) {
+      // 적재 시간 = onLoadDocument 시작 → 여기(Hocuspocus가 적재분을 방송 버퍼에서 비운 뒤)
+      const info = loads.get(documentName);
+      if (info) info.ms = performance.now() - (loadStarted.get(documentName) ?? performance.now());
+      // 적재(재생)가 끝난 뒤부터의 갱신만 저장 대상이다
+      const ctl = ctls.get(documentName);
+      if (ctl) document.on('update', (update: Uint8Array, origin: unknown) => ctl.onUpdate(update, origin));
+    },
+
+    async connected({ connection, documentName }) {
+      const ctl = ctls.get(documentName);
+      if (ctl) connection.sendStateless(notice(ctl.stateNotice()));
+    },
+
+    // ── 메시지 수신마다 자격 확인(§13.6) — 동기(메모리만 본다) ────────────────
+    async beforeHandleMessage({ context, documentName }) {
+      const why = sessions.invalid(context.token);
+      if (why === null) return;
+      const ctl = ctls.get(documentName);
+      if (ctl) ctl.stats.closed.session++;
+      throw { code: 4401, reason: why }; // Hocuspocus가 이 사유로 문서 연결을 끊는다
+    },
+
+    // ── 쓰기 게이트 — 반드시 동기(await 없음). 판정과 적용 사이에 다른 작업이 끼어들면 안 된다 ──
+    async beforeSync({ connection, context, document, documentName, type, payload }) {
+      const ctl = ctls.get(documentName);
+      if (!ctl) throw { code: 4500, reason: 'doc-not-loaded' };
+      let why: RejectReason | null = ctl.blockReason(context);
+      connection.readOnly = why !== null;
+      if (type === SYNC_STEP1) return; // 읽기
+      if (payload.byteLength > opts.maxUpdateBytes) {
+        ctl.countReject('too-large');
+        connection.sendStateless(notice({ t: 'reject', reason: 'too-large', seq: ctl.lastSeq }));
+        throw { code: 4413, reason: 'update-too-large' satisfies DenyReason };
+      }
+      if (why === null && type === SYNC_UPDATE && hasGap(document, payload)) {
+        why = 'out-of-sync';
+        connection.readOnly = true; // 이 메시지만 — 다음 메시지에서 다시 판정한다
+      }
+      if (why !== null) {
+        // 새 내용이 없는 동기화 응답(SyncStep2)은 쓰기가 아니다
+        if (type === SYNC_STEP2 && Y.snapshotContainsUpdate(Y.snapshot(document), payload)) return;
+        ctl.countReject(why);
+        connection.sendStateless(notice({ t: 'reject', reason: why, seq: ctl.lastSeq }));
+        return; // readOnly라서 Hocuspocus가 반영하지 않고 SyncStatus(false)를 돌려준다. 방송도 없다.
+      }
+      ctl.current.set(connection, { produced: false });
+    },
+
+    async afterHandleMessage({ connection, context, document, documentName }) {
+      const ctl = ctls.get(documentName);
+      const cur = ctl?.current.get(connection);
+      if (!ctl || !cur) return;
+      ctl.current.delete(connection);
+      if (cur.produced) return; // 반영됨 — 대기열에 들어갔고 저장 뒤 ACK가 나간다
+      if (document.store.pendingStructs !== null || document.store.pendingDs !== null) {
+        // 자체 검사: 받기로 한 쓰기가 의존 누락으로 보류에 쌓였다 — 저장된 것이 아니므로 ACK하지 않는다
+        ctl.stats.stashed++;
+        connection.sendStateless(notice({ t: 'reject', reason: 'out-of-sync', seq: ctl.lastSeq }));
+        return;
+      }
+      // 서버가 이미 가진 내용(중복 · 빈 동기화 응답): 앞선 갱신이 저장된 뒤 ACK만 보낸다
+      ctl.enqueue({ update: null, conn: connection, userId: context.userId });
+    },
+
+    async beforeUnloadDocument({ documentName }) {
+      // 내려가기 전에 대기 갱신을 모두 저장한다. 실패하면 던져서 문서를 메모리에 남긴다.
+      await ctls.get(documentName)?.flush();
+    },
+
+    async afterUnloadDocument({ documentName }) {
+      ctls.delete(documentName);
+    },
+  });
   await server.listen();
 
-  const rpc = http.createServer((req, res) => {
-    if (req.method === 'POST' && req.url === '/shutdown') {
-      res.writeHead(200, { 'content-type': 'application/json' }).end('{}');
-      void server.destroy().then(() => process.exit(0));
-      return;
+  // ── 내부 RPC(API → collab) ───────────────────────────────────────────────
+  const chains = new Map<string, Promise<unknown>>();
+  /** 문서마다 고정 · 해제 · review 전환을 차례로 */
+  function exclusive<T>(doc: string, fn: () => Promise<T>): Promise<T> {
+    const next = (chains.get(doc) ?? Promise.resolve()).then(fn, fn);
+    chains.set(
+      doc,
+      next.catch(() => undefined),
+    );
+    return next;
+  }
+  /** 문서를 적재해 두고(접속이 없어도) 일한다 */
+  async function withDoc<T>(doc: string, fn: (ctl: DocCtl) => Promise<T>): Promise<T> {
+    const direct = await server.hocuspocus.openDirectConnection(doc);
+    try {
+      const ctl = ctls.get(doc);
+      if (!ctl) throw new Error('doc-not-loaded');
+      return await fn(ctl);
+    } finally {
+      await direct.disconnect();
     }
-    res.writeHead(501, { 'content-type': 'application/json' }).end(JSON.stringify({ error: 'not-implemented' }));
+  }
+  async function tx<T>(fn: (c: pg.PoolClient) => Promise<T>): Promise<T> {
+    const c = await pool.connect();
+    try {
+      await c.query('BEGIN');
+      const out = await fn(c);
+      await c.query('COMMIT');
+      return out;
+    } catch (e) {
+      await c.query('ROLLBACK').catch(() => undefined);
+      throw e;
+    } finally {
+      c.release();
+    }
+  }
+
+  /** 고정(확정 신청 1단계): 새 쓰기 거부 → 대기 갱신 저장 → 고정 순번 · 상태 해시 → DB 커밋. 실패하면 해제. */
+  function pin(doc: string, key: string): Promise<Reply> {
+    return exclusive(doc, () =>
+      withDoc(doc, async (ctl) => {
+        if (ctl.status !== 'edit') {
+          if (ctl.pinKey !== key) return { code: 409, body: { error: `already-${ctl.status}` } satisfies ErrorBody };
+          // 같은 멱등 키 — 응답을 못 받은 API의 재요청. 같은 결과를 돌려준다.
+          return ok({ seq: ctl.pinSeq as number, hash: ctl.pinHash as string, at: ctl.pinnedAt as string, replay: true, ms: { flush: 0, hash: 0, commit: 0, total: 0 } } satisfies PinBody);
+        }
+        const t0 = performance.now();
+        // 1) 문을 닫는다 — 동기. 이 뒤로 문서에 반영되는 쓰기는 없다(새로 붙는 연결도 beforeSync에서 막힌다).
+        ctl.pinning = true;
+        ctl.sweep();
+        try {
+          // 2) 문이 닫히기 전에 반영된 갱신을 모두 내구 저장한다
+          await ctl.flush();
+          const t1 = performance.now();
+          const seq = ctl.lastSeq;
+          // 3) 고정 순번의 상태 해시 · 제출 체크포인트 — 문이 닫혀 있으므로 메모리 문서 = 순번 seq까지의 상태
+          const hash = stateHash(ctl.doc);
+          const state = Buffer.from(Y.encodeStateAsUpdate(ctl.doc));
+          const t2 = performance.now();
+          // 4) 고정을 DB에 남긴다(재시작 안전) — 한 트랜잭션
+          const at = await tx(async (c) => {
+            const r = await c.query(
+              `UPDATE ${SCHEMA}.doc_state SET status = 'pinned', pin_seq = $2, pin_hash = $3, pin_key = $4, pinned_at = now()
+               WHERE doc = $1 AND status = 'edit' RETURNING pinned_at`,
+              [doc, seq, hash, key],
+            );
+            if (r.rowCount !== 1) throw new Error('doc_state가 edit이 아니다');
+            await c.query(
+              `INSERT INTO ${SCHEMA}.ydoc_checkpoints (doc, seq, kind, state, schema_ver) VALUES ($1, $2, 'submit', $3, $4) ON CONFLICT DO NOTHING`,
+              [doc, seq, state, SCHEMA_VER],
+            );
+            return (r.rows[0].pinned_at as Date).toISOString();
+          });
+          const t3 = performance.now();
+          // 자체 검사: 문을 닫은 뒤로 대기열에 들어온 것이 없어야 한다
+          if (ctl.queue.length > 0 || ctl.lastSeq !== seq) ctl.stats.leakedWrites += Math.max(1, ctl.queue.length);
+          ctl.status = 'pinned';
+          ctl.pinSeq = seq;
+          ctl.pinHash = hash;
+          ctl.pinKey = key;
+          ctl.pinnedAt = at;
+          ctl.checkpointSeq = seq;
+          ctl.pinning = false;
+          ctl.broadcast(ctl.stateNotice());
+          return ok({ seq, hash, at, replay: false, ms: { flush: t1 - t0, hash: t2 - t1, commit: t3 - t2, total: t3 - t0 } } satisfies PinBody);
+        } catch (e) {
+          // 5) 실패 → 해제. 커밋 결과를 모를 수 있으므로(응답 유실) DB를 다시 읽어 정한다.
+          try {
+            const now = await readDocState(doc);
+            if (now.status === 'pinned' && now.row?.pin_key === key) {
+              ctl.status = 'pinned';
+              ctl.pinSeq = now.row.pin_seq as number;
+              ctl.pinHash = now.row.pin_hash as string;
+              ctl.pinKey = key;
+              ctl.pinnedAt = (now.row.pinned_at as Date).toISOString();
+              ctl.pinning = false;
+              ctl.broadcast(ctl.stateNotice());
+              return ok({ seq: ctl.pinSeq, hash: ctl.pinHash, at: ctl.pinnedAt, replay: true, ms: { flush: 0, hash: 0, commit: 0, total: performance.now() - t0 } } satisfies PinBody);
+            }
+          } catch {
+            // DB 상태를 확인하지 못했다 — 문을 닫은 채 둔다(열어 두는 쪽이 더 위험하다). 다음 고정 · 해제 요청이 다시 정한다.
+            return { code: 500, body: { error: `pin-failed-state-unknown: ${(e as Error).message}`, released: false } satisfies ErrorBody };
+          }
+          ctl.pinning = false;
+          ctl.sweep();
+          ctl.broadcast(ctl.stateNotice());
+          return { code: 500, body: { error: `pin-failed: ${(e as Error).message}`, released: true } satisfies ErrorBody };
+        }
+      }),
+    );
+  }
+
+  /** 해제(검증 · 커밋 실패): 편집을 재개한다 */
+  function release(doc: string, key: string): Promise<Reply> {
+    return exclusive(doc, () =>
+      withDoc(doc, async (ctl) => {
+        if (ctl.pinning) {
+          // 앞선 고정이 DB 상태를 확인하지 못하고 문을 닫아 둔 경우 — DB가 edit이면 문을 연다
+          const now = await readDocState(doc);
+          if (now.status !== 'edit') return { code: 409, body: { error: `state-${now.status}` } satisfies ErrorBody };
+          ctl.pinning = false;
+          ctl.sweep();
+          ctl.broadcast(ctl.stateNotice());
+          return ok({ released: true });
+        }
+        if (ctl.status === 'edit') return ok({ released: false });
+        if (ctl.status !== 'pinned' || ctl.pinKey !== key) return { code: 409, body: { error: `not-pinned-by-key(${ctl.status})` } satisfies ErrorBody };
+        const r = await pool.query(
+          `UPDATE ${SCHEMA}.doc_state SET status = 'edit', pin_seq = NULL, pin_hash = NULL, pin_key = NULL, pinned_at = NULL
+           WHERE doc = $1 AND status = 'pinned' AND pin_key = $2`,
+          [doc, key],
+        );
+        if (r.rowCount !== 1) return { code: 409, body: { error: 'doc_state가 이 키로 고정돼 있지 않다' } satisfies ErrorBody };
+        ctl.status = 'edit';
+        ctl.pinSeq = ctl.pinHash = ctl.pinKey = ctl.pinnedAt = null;
+        ctl.sweep();
+        ctl.broadcast(ctl.stateNotice());
+        return ok({ released: true });
+      }),
+    );
+  }
+
+  /** 커밋 성공(버전 상태 review): 결재선 · 신청자가 아닌 연결을 끊는다(§13.2). 남은 연결은 읽기 전용. */
+  function review(doc: string, key: string, applicant: string, approvers: string[]): Promise<Reply> {
+    return exclusive(doc, () =>
+      withDoc(doc, async (ctl) => {
+        if (ctl.status === 'review' && ctl.pinKey === key) return ok({ closed: 0 });
+        if (ctl.status !== 'pinned' || ctl.pinKey !== key) return { code: 409, body: { error: `not-pinned-by-key(${ctl.status})` } satisfies ErrorBody };
+        const r = await pool.query(
+          `UPDATE ${SCHEMA}.doc_state SET status = 'review', applicant = $3, approvers = $4 WHERE doc = $1 AND status = 'pinned' AND pin_key = $2`,
+          [doc, key, applicant, approvers],
+        );
+        if (r.rowCount !== 1) return { code: 409, body: { error: 'doc_state가 이 키로 고정돼 있지 않다' } satisfies ErrorBody };
+        ctl.status = 'review';
+        ctl.applicant = applicant;
+        ctl.approvers = approvers;
+        let closed = 0;
+        for (const c of ctl.doc.getConnections() as Conn[]) {
+          if (ctl.onLine(c.context.userId)) {
+            c.readOnly = true;
+            continue;
+          }
+          c.close({ code: 4403, reason: 'review-not-on-line' satisfies DenyReason });
+          ctl.stats.closed.review++;
+          closed++;
+        }
+        ctl.broadcast(ctl.stateNotice());
+        return ok({ closed });
+      }),
+    );
+  }
+
+  async function status(doc: string, load: boolean, withHash: boolean): Promise<Reply> {
+    const serverInfo = { revokedSessions: sessions.revokedCount, denied };
+    const body = (ctl: DocCtl): StatusBody => {
+      const conns = ctl.doc.getConnections();
+      return {
+        doc,
+        loaded: true,
+        status: ctl.status,
+        pinSeq: ctl.pinSeq,
+        pinHash: ctl.pinHash,
+        pinKey: ctl.pinKey,
+        lastSeq: ctl.lastSeq + ctl.queue.filter((e) => e.update !== null).length,
+        durableSeq: ctl.lastSeq,
+        hash: withHash ? stateHash(ctl.doc) : null,
+        connections: conns.length,
+        readOnlyConnections: conns.filter((c) => c.readOnly).length,
+        stats: ctl.stats,
+        load: loads.get(doc) ?? null,
+        server: serverInfo,
+      };
+    };
+    const loaded = ctls.get(doc);
+    if (loaded) return ok(body(loaded));
+    if (load) return ok(await withDoc(doc, async (ctl) => body(ctl)));
+    const st = await readDocState(doc);
+    const seq = await pool.query(`SELECT coalesce(max(seq), 0) AS seq FROM ${SCHEMA}.ydoc_updates WHERE doc = $1`, [doc]);
+    return ok({
+      doc,
+      loaded: false,
+      status: st.status,
+      pinSeq: (st.row?.pin_seq as number | null) ?? null,
+      pinHash: (st.row?.pin_hash as string | null) ?? null,
+      pinKey: (st.row?.pin_key as string | null) ?? null,
+      lastSeq: seq.rows[0].seq,
+      durableSeq: seq.rows[0].seq,
+      hash: null,
+      connections: 0,
+      readOnlyConnections: 0,
+      stats: null,
+      load: loads.get(doc) ?? null,
+      server: serverInfo,
+    } satisfies StatusBody);
+  }
+
+  async function shutdown(): Promise<void> {
+    // 정상 종료: 연결을 닫으면 문서가 내려가면서(beforeUnloadDocument) 대기 갱신을 저장한다
+    await Promise.race([server.destroy(), new Promise((r) => setTimeout(r, 5_000))]);
+    await Promise.all([...ctls.values()].map((c) => c.flush().catch(() => undefined)));
+    await listener.end().catch(() => undefined);
+    await pool.end().catch(() => undefined);
+    process.exit(0);
+  }
+
+  const readJson = (req: http.IncomingMessage): Promise<Record<string, unknown>> =>
+    new Promise((resolve, reject) => {
+      let raw = '';
+      req.setEncoding('utf8');
+      req.on('data', (s: string) => (raw += s));
+      req.on('end', () => {
+        try {
+          resolve(raw ? JSON.parse(raw) : {});
+        } catch (e) {
+          reject(e);
+        }
+      });
+      req.on('error', reject);
+    });
+
+  async function route(req: http.IncomingMessage): Promise<Reply> {
+    const url = new URL(req.url ?? '/', 'http://collab.internal');
+    const b = req.method === 'POST' ? await readJson(req) : {};
+    const doc = String(b.doc ?? url.searchParams.get('doc') ?? '');
+    switch (`${req.method} ${url.pathname}`) {
+      case 'GET /status':
+        return status(doc, url.searchParams.get('load') === '1', url.searchParams.get('hash') === '1');
+      case 'POST /pin':
+        return pin(doc, String(b.key));
+      case 'POST /release':
+        return release(doc, String(b.key));
+      case 'POST /review':
+        return review(doc, String(b.key), String(b.applicant), (b.approvers as string[]) ?? []);
+      case 'POST /shutdown':
+        setImmediate(() => void shutdown());
+        return ok({});
+      default:
+        return { code: 404, body: { error: 'not-found' } satisfies ErrorBody };
+    }
+  }
+
+  const rpc = http.createServer((req, res) => {
+    route(req)
+      .catch((e: unknown): Reply => ({ code: 500, body: { error: (e as Error)?.message ?? String(e) } satisfies ErrorBody }))
+      .then((r) => res.writeHead(r.code, { 'content-type': 'application/json' }).end(JSON.stringify(r.body)));
   });
   await new Promise<void>((resolve) => rpc.listen(opts.rpcPort, '127.0.0.1', resolve));
 

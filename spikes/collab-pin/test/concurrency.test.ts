@@ -32,6 +32,9 @@ describe('편집 도중 고정', () => {
       `[동시성 ${n}×${UPDATES}] 보냄 ${r.sent} · 반영 ${r.accepted} · 거부 ${r.rejected} · 손실 ${r.lostAccepted} · 샘 ${r.leakedRejected}` +
         ` · 고정 순번 ${r.pinSeq} · 고정 지연 ${r.pinRoundTripMs.toFixed(1)}ms(서버 ${r.pinServerMs.total.toFixed(1)}ms)`,
     );
+    // 고정 응답 뒤에 보낸 몫은 모두 거부됐고, 고정이 진행되는 동안 겨루던 쓰기도 반영 아니면 거부로 갈렸다
+    expect(r.sentAfterPinResponse).toBe(n * (UPDATES / 10));
+    expect(r.rejectedInFlight).toBeGreaterThanOrEqual(0);
     // 보낸 것은 모두 판정을 받았다
     expect(r.sent).toBe(n * UPDATES);
     expect(r.unknown).toBe(0);

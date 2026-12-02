@@ -93,33 +93,42 @@ describe('재시작 복구', () => {
   test('편집 도중 강제 종료 → 재시작: 저장 ACK를 받은 갱신은 하나도 잃지 않고, 재접속 동기화로 모두 수렴한다', async () => {
     const doc = docName('restart-crash');
     const N = 5;
-    const M = 100;
+    const KILL_AT_ACKED = 100; // 저장 ACK가 이만큼 쌓이면 서버를 죽인다 — 그때도 편집은 계속 흐르고 있다
+    const OFFLINE_EDITS = 20; // 서버가 죽어 있는 동안 클라이언트마다 더 하는 편집
     await api.seedDoc(doc, 50);
     const tokens: string[] = [];
     for (let i = 0; i < N; i++) tokens.push(await api.editor(`user${i}`, doc));
     const s1 = await boot();
     const cs = await Promise.all(tokens.map((t) => open(s1, doc, t)));
 
-    let sent = 0;
+    let written = 0;
+    let dead = false;
     let killed: Promise<void> | null = null;
     let ackedAtKill: string[] = [];
     const writers = cs.map(async (c, i) => {
-      for (let j = 0; j < M; j++) {
-        c.mark(`c${i}:${j}`);
-        sent++;
-        if (killed === null && sent >= (N * M) / 2) {
+      let j = 0;
+      const write = () => {
+        c.mark(`c${i}:${j++}`);
+        written++;
+      };
+      while (!dead) {
+        write();
+        if (killed === null && cs.reduce((s, x) => s + x.ackedKeys.length, 0) >= KILL_AT_ACKED) {
           killed = s1.kill().then(() => {
             // 서버가 죽은 시점까지 ACK로 확인된 표식 — 이것들은 반드시 DB에 있어야 한다
             ackedAtKill = cs.flatMap((x) => x.ackedKeys);
+            dead = true;
           });
         }
         await sleep(1);
+        if (j > 5_000) throw new Error('ACK가 쌓이지 않는다');
       }
+      for (let k = 0; k < OFFLINE_EDITS; k++) write();
     });
     await Promise.all(writers);
     await killed;
-    expect(ackedAtKill.length).toBeGreaterThan(0);
-    expect(ackedAtKill.length).toBeLessThan(N * M); // 정말 도중에 죽었다
+    expect(ackedAtKill.length).toBeGreaterThanOrEqual(KILL_AT_ACKED);
+    expect(ackedAtKill.length).toBeLessThan(written); // 편집이 흐르는 도중에 죽었다(ACK 못 받은 편집이 있다)
 
     // 죽은 직후의 DB: ACK 받은 갱신 손실 0 · 순번 빈 칸 0
     const afterCrash = await api.replay(doc);
@@ -142,10 +151,10 @@ describe('재시작 복구', () => {
     );
     expect(new Set(cs.map((c) => c.hash()))).toEqual(new Set([st.hash]));
     const final = await api.replay(doc);
-    expect(markKeys(final.ydoc)).toHaveLength(N * M); // 보낸 500건이 모두 있다(서버가 죽어 있던 동안의 편집 포함)
+    expect(markKeys(final.ydoc)).toHaveLength(written); // 쓴 편집이 모두 있다(ACK 전에 끊긴 것 · 서버가 죽어 있던 동안의 것 포함)
     expect(stateHash(final.ydoc)).toBe(st.hash);
     expect(st.stats?.leakedWrites).toBe(0);
-    console.log(`[재시작 · 편집 도중] ACK 받은 ${ackedAtKill.length}건 손실 0 · 재시작 뒤 전체 ${N * M}건 수렴 · 기동 ${s2.bootMs.toFixed(0)}ms · 적재 ${st.load?.ms.toFixed(1)}ms`);
+    console.log(`[재시작 · 편집 도중] ACK 받은 ${ackedAtKill.length}건 손실 0 · 재시작 뒤 전체 ${written}건 수렴 · 기동 ${s2.bootMs.toFixed(0)}ms · 적재 ${st.load?.ms.toFixed(1)}ms`);
   });
 
   test('정상 종료 → 재시작: 체크포인트 + 그 뒤 갱신 재생으로 같은 상태가 된다', async () => {
