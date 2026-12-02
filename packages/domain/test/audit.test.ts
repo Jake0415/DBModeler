@@ -1,11 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import {
   AUDIT_KINDS,
+  AUDIT_REDACT_KEYS,
   AUDIT_REDACTED,
   AUDIT_RESULTS,
   AUDIT_TX_RULE,
   auditDiff,
+  auditRedact,
   auditTxFor,
+  isAuditSecretKey,
   type AuditWriteInput,
   type AuditWriter,
 } from '../src/audit.js';
@@ -105,5 +108,54 @@ describe('auditDiff — 바뀐 칸만 담는다', () => {
       .toEqual({ before: { pwHash: AUDIT_REDACTED, pwTemp: false }, after: { pwHash: AUDIT_REDACTED, pwTemp: true } });
     expect(auditDiff({ pw_hash: 'h', token: 't' }, { pw_hash: 'h', token: 't' })).toBeNull();
     expect(auditDiff(null, { password: 'p' })).toEqual({ before: null, after: { password: AUDIT_REDACTED } });
+  });
+});
+
+// 리뷰 TP103b-03 — 최상위 칸만 가리던 것을 깊이 · 배열 · 키 변형까지
+describe('민감 칸 가림 — 깊이 · 배열 · 키 변형', () => {
+  it('민감 키는 대소문자 · _ · - 변형과 접미(accessToken · clientSecret · newPassword)까지 알아본다', () => {
+    expect(AUDIT_REDACT_KEYS).toEqual(['pwHash', 'password', 'passwordHash', 'token', 'secret']);
+    for (const k of ['pwHash', 'pw_hash', 'PW_HASH', 'PwHash', 'password', 'Password', 'PASSWORD', 'passwordHash', 'password_hash',
+      'token', 'Token', 'accessToken', 'refresh_token', 'secret', 'clientSecret', 'api-secret', 'newPassword']) {
+      expect(isAuditSecretKey(k), k).toBe(true);
+    }
+    for (const k of ['pwTemp', 'pwAt', 'name', 'tokenExpiresAt', 'secretary', 'roles', 'hash', '']) {
+      expect(isAuditSecretKey(k), k).toBe(false);
+    }
+  });
+
+  it('auditRedact는 깊이 상관없이 · 배열 안 객체까지 가리고 입력은 바꾸지 않는다', () => {
+    const v = {
+      name: '김',
+      profile: { pwHash: 'h', nested: { Token: 't', ok: 1 } },
+      sessions: [{ id: 's1', token: 'a' }, { id: 's2', refresh_token: 'b' }],
+      list: [[{ secret: 'x' }], 'plain'],
+      password: { old: 'p1', new: 'p2' },
+    };
+    const copy = structuredClone(v);
+    expect(auditRedact(v)).toEqual({
+      name: '김',
+      profile: { pwHash: AUDIT_REDACTED, nested: { Token: AUDIT_REDACTED, ok: 1 } },
+      sessions: [{ id: 's1', token: AUDIT_REDACTED }, { id: 's2', refresh_token: AUDIT_REDACTED }],
+      list: [[{ secret: AUDIT_REDACTED }], 'plain'],
+      password: AUDIT_REDACTED,
+    });
+    expect(v).toEqual(copy);
+    expect([auditRedact(null), auditRedact('token'), auditRedact(3)]).toEqual([null, 'token', 3]);
+  });
+
+  it('auditDiff는 중첩된 민감 칸도 가린다 — 만들기 · 수정 · 지우기 · 키 변형', () => {
+    expect(auditDiff(null, { id: 'kim', auth: { pwHash: 'h' } }))
+      .toEqual({ before: null, after: { id: 'kim', auth: { pwHash: AUDIT_REDACTED } } });
+    expect(auditDiff({ auth: { pwHash: 'h1', temp: true } }, { auth: { pwHash: 'h2', temp: false } }))
+      .toEqual({ before: { auth: { pwHash: AUDIT_REDACTED, temp: true } }, after: { auth: { pwHash: AUDIT_REDACTED, temp: false } } });
+    expect(auditDiff({ keys: [{ name: 'k', secret: 's' }] }, null))
+      .toEqual({ before: { keys: [{ name: 'k', secret: AUDIT_REDACTED }] }, after: null });
+    expect(auditDiff({ PW_HASH: 'a', accessToken: 'x' }, { PW_HASH: 'b', accessToken: 'y' })).toEqual({
+      before: { PW_HASH: AUDIT_REDACTED, accessToken: AUDIT_REDACTED },
+      after: { PW_HASH: AUDIT_REDACTED, accessToken: AUDIT_REDACTED },
+    });
+    // 가린 뒤 값이 같아 보여도 원래 값이 바뀌었으면 바뀐 칸으로 남는다
+    expect(auditDiff({ auth: { token: 'a' } }, { auth: { token: 'b' } })).not.toBeNull();
   });
 });

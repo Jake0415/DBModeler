@@ -148,6 +148,68 @@ describe('감사 표 파티션 마이그레이션(0001) — 옛 스키마 행 �
     } finally { c.release(); }
   });
 
+  // 리뷰 TP103b-01 — 다음 달 계산(timestamptz + 1 month)이 세션 시간대로 돌아 비UTC 세션에서 다음 UTC 달이 빠지던 것
+  it('비UTC 세션(뉴욕 · 서울)에서도 UTC 월초 · 월말 경계 시각이면 이번 달 · 다음 달을 둘 다 UTC 경계로 만든다', async () => {
+    const cases = [
+      { tz: 'America/New_York', at: '2036-03-01T00:30:00Z' }, // UTC 월초 — 뉴욕은 아직 2월 29일
+      { tz: 'America/New_York', at: '2036-01-31T02:00:00Z' }, // 뉴욕 1월 30일 + 1달 = 2월 29일 21시 = UTC 3월 1일
+      { tz: 'America/New_York', at: '2037-05-31T23:30:00Z' }, // UTC 월말
+      { tz: 'Asia/Seoul', at: '2038-01-31T23:30:00Z' }, // UTC 월말 — 서울은 이미 2월 1일
+      { tz: 'Asia/Seoul', at: '2038-04-01T00:30:00Z' }, // UTC 월초
+    ];
+    const c = await pool.connect();
+    try {
+      for (const k of cases) {
+        await c.query(`set time zone '${k.tz}'`);
+        const got = await c.query<{ name: string }>('select audit.ensure_events_partitions($1::timestamptz, 1) as name', [k.at]);
+        const want = auditPartitionsToEnsure(new Date(k.at));
+        expect(got.rows.map((r) => r.name).sort(), `${k.tz} ${k.at}`).toEqual(want.map((p) => p.name));
+        await c.query("set time zone 'UTC'");
+        const { rows } = await c.query<{ name: string; bound: string }>(
+          `select c.relname as name, pg_get_expr(c.relpartbound, c.oid) as bound from pg_class c
+            where c.relnamespace = 'audit'::regnamespace and c.relname = any($1) order by 1`, [want.map((p) => p.name)]);
+        const iso = (s: string) => new Date(s.replace(' ', 'T').replace('+00', 'Z')).toISOString();
+        expect(rows.map((r) => {
+          const m = /FROM \('([^']+)'\) TO \('([^']+)'\)/.exec(r.bound)!;
+          return { name: r.name, from: iso(m[1]!), to: iso(m[2]!) };
+        }), `${k.tz} ${k.at} 경계`).toEqual(want);
+      }
+    } finally { await c.query('reset time zone'); c.release(); }
+  });
+
+  // 리뷰 TP103b-02 — insertAudit는 트랜잭션 핸들만 받는다(타입은 audit-tx-type.test.ts). 업무와 함께 되돌아가는지 실제 DB로
+  it('업무 변경과 감사를 한 트랜잭션에 쓰고 롤백하면 감사 행도 남지 않는다', async () => {
+    const id = `it-audit-rb-${Date.now()}`;
+    await expect(db.transaction(async (tx) => {
+      await tx.insert(reservedIds).values({ id });
+      await insertAudit(tx, { act: '롤백 시험', target: id, actor: { id: 'admin', name: '관리자' }, after: { id } });
+      const seen = await tx.execute<{ n: number }>(sql`select count(*)::int as n from audit.events where target = ${id}`);
+      expect(seen.rows[0]!.n).toBe(1); // 트랜잭션 안에서는 보인다
+      tx.rollback();
+    })).rejects.toThrow(/Rollback/i);
+    const left = await pool.query<{ ids: number; audits: number }>(
+      `select (select count(*)::int from iam.reserved_ids where id = $1) as ids,
+              (select count(*)::int from audit.events where target = $1) as audits`, [id]);
+    expect(left.rows[0]).toEqual({ ids: 0, audits: 0 });
+  });
+
+  // 리뷰 TP103b-03 — 저장 경계에서 중첩 민감 칸을 가린다(auditDiff를 거치지 않은 직접 입력)
+  it('insertAudit로 저장한 전후 값에는 중첩 · 배열 안 민감 칸의 원래 값이 남지 않는다', async () => {
+    await db.transaction((tx) => insertAudit(tx, {
+      act: '가림 시험', actor: null,
+      before: { auth: { pwHash: '$argon2id$v=19$HASH-1' }, sessions: [{ id: 's1', token: 'TOKEN-1' }] },
+      after: { auth: { PW_HASH: '$argon2id$v=19$HASH-2' }, api: { clientSecret: 'SECRET-1' }, pwTemp: false },
+    }));
+    const { rows } = await pool.query<{ before: unknown; after: unknown; raw: string }>(
+      "select before, after, before::text || after::text as raw from audit.events where act = '가림 시험'");
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.raw).not.toMatch(/HASH-1|HASH-2|TOKEN-1|SECRET-1/);
+    expect(rows[0]).toMatchObject({
+      before: { auth: { pwHash: '(가림)' }, sessions: [{ id: 's1', token: '(가림)' }] },
+      after: { auth: { PW_HASH: '(가림)' }, api: { clientSecret: '(가림)' }, pwTemp: false },
+    });
+  });
+
   it('파티션이 없는 달의 행 쓰기는 실패하고, 같은 트랜잭션의 업무 변경도 함께 되돌아간다(기본 파티션 없음)', async () => {
     const id = `it-audit-nopart-${Date.now()}`;
     await expect(db.transaction(async (tx) => {

@@ -1,6 +1,12 @@
 import { sql } from 'drizzle-orm';
 import type { Db } from './index.js';
-import { auditEvents, type AuditJsonObject } from './schema.js';
+import { auditEvents, type AuditJson, type AuditJsonObject } from './schema.js';
+
+/**
+ * 업무 변경을 커밋하는 Drizzle 트랜잭션 핸들(`db.transaction(async (tx) => …)`의 tx · 저장점 tx 포함).
+ * 루트 DB(Db)는 이 타입이 아니다(rollback 등이 없다) — 감사가 업무 변경과 따로 커밋되지 않게 insertAudit가 이것만 받는다.
+ */
+export type DbTx = Parameters<Parameters<Db['transaction']>[0]>[0];
 
 /**
  * 감사 쓰기 입력 — @neodb/domain AuditWriteInput과 같은 모양(구조 타입이라 AuditWriteInput을 그대로 넘긴다).
@@ -85,7 +91,34 @@ export async function ensureAuditPartitions(
   return res.rows.map((r) => r.name);
 }
 
-/** 감사 입력(@neodb/domain AuditWriteInput = AuditRowInput) → audit.events 행. 빈 칸은 기본값으로 */
+/**
+ * 저장 경계의 민감 칸 가림 — @neodb/domain AUDIT_REDACTED · AUDIT_REDACT_KEYS · isAuditSecretKey · auditRedact와 같은 규칙.
+ * domain에서 import하지 않는 까닭은 AuditRowInput과 같다. 둘이 같은지는 packages/db/test/audit.test.ts가 확인한다.
+ * auditDiff를 거치지 않은 직접 입력도 여기서 가려진다(깊이 상관없이 · 배열 안 객체 포함).
+ */
+export const AUDIT_REDACTED = '(가림)';
+export const AUDIT_SECRET_KEYS: readonly string[] = ['pwHash', 'password', 'passwordHash', 'token', 'secret'];
+const normKey = (k: string) => k.toLowerCase().replace(/[_-]/g, '');
+const SECRET_SUFFIXES = AUDIT_SECRET_KEYS.map(normKey);
+
+/** 감사에 값을 남기지 않을 키인가 — 소문자로 바꾸고 `_` · `-`를 뺀 키가 목록과 같거나 그것으로 끝나면 */
+export function isAuditSecretKey(key: string): boolean {
+  const k = normKey(key);
+  return k.length > 0 && SECRET_SUFFIXES.some((s) => k.endsWith(s));
+}
+
+/** 민감 칸 값을 AUDIT_REDACTED로 바꾼 사본(깊이 상관없이). 입력은 바꾸지 않는다 */
+export function redactAuditJson(v: AuditJsonObject): AuditJsonObject;
+export function redactAuditJson(v: AuditJson): AuditJson;
+export function redactAuditJson(v: AuditJson): AuditJson {
+  if (v === null || typeof v !== 'object') return v;
+  if (Array.isArray(v)) return v.map((x) => redactAuditJson(x));
+  const out: AuditJsonObject = {};
+  for (const [k, x] of Object.entries(v)) if (x !== undefined) out[k] = isAuditSecretKey(k) ? AUDIT_REDACTED : redactAuditJson(x);
+  return out;
+}
+
+/** 감사 입력(@neodb/domain AuditWriteInput = AuditRowInput) → audit.events 행. 빈 칸은 기본값으로, 전후 값은 민감 칸을 가려서 */
 export function auditRow(input: AuditRowInput): typeof auditEvents.$inferInsert {
   return {
     act: input.act,
@@ -98,15 +131,16 @@ export function auditRow(input: AuditRowInput): typeof auditEvents.$inferInsert 
     forId: input.for ?? null,
     sysCode: input.sysCode ?? null,
     ip: input.ip ?? null,
-    before: input.before ?? null,
-    after: input.after ?? null,
+    before: input.before ? redactAuditJson(input.before) : null,
+    after: input.after ? redactAuditJson(input.after) : null,
   };
 }
 
 /**
- * 감사 한 행 쓰기 — tx는 업무 변경을 커밋하는 트랜잭션 핸들(기본값 없음, @neodb/domain AUDIT_TX_RULE).
+ * 감사 한 행 쓰기 — tx는 업무 변경을 커밋하는 트랜잭션 핸들(DbTx — 루트 DB는 타입 오류, 기본값 없음, @neodb/domain AUDIT_TX_RULE).
+ * 거부 · 실패를 롤백 뒤에 따로 남길 때(AUDIT_TX_RULE 'own')도 짧은 자체 트랜잭션을 열어 그 tx를 넘긴다.
  * BE AuditService.write(tx, input)가 이것을 부른다.
  */
-export async function insertAudit(tx: Pick<Db, 'insert'>, input: AuditRowInput): Promise<void> {
+export async function insertAudit(tx: DbTx, input: AuditRowInput): Promise<void> {
   await tx.insert(auditEvents).values(auditRow(input));
 }

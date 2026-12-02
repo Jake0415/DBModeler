@@ -36,11 +36,14 @@ COMMENT ON TABLE "audit"."events" IS '추가만 하는 감사 로그 — 월 단
 
 -- 3) 파티션 미리 만들기 함수 — 이미 있으면 아무것도 하지 않는다(여러 번 · 동시에 불러도 안전: 자문 잠금 후 다시 확인)
 --    반환: 새로 만든 파티션 이름, 이미 있었으면 NULL
+--    시간대: 모든 달 계산은 UTC 벽시계(timestamp without time zone)로 한다 — 세션 시간대(SET TIME ZONE) · DateStyle과 상관없다.
+--    경계 값도 'YYYY-MM-DD HH24:MI:SS+00' 글자로 넘긴다(세션 형식 · 시간대 약어로 바뀌지 않게).
 CREATE FUNCTION "audit"."ensure_events_partition"(p_at timestamp with time zone) RETURNS text
 LANGUAGE plpgsql AS $$
 DECLARE
 	v_month timestamp := date_trunc('month', p_at AT TIME ZONE 'UTC');
 	v_name text := to_char(v_month, '"events_y"YYYY"m"MM');
+	v_fmt constant text := 'YYYY-MM-DD HH24:MI:SS"+00"';
 BEGIN
 	IF p_at IS NULL THEN
 		RAISE EXCEPTION 'audit.ensure_events_partition: 시각이 비어 있습니다';
@@ -53,21 +56,24 @@ BEGIN
 		RETURN NULL;
 	END IF;
 	EXECUTE format('CREATE TABLE audit.%I PARTITION OF audit.events FOR VALUES FROM (%L) TO (%L)',
-		v_name, v_month AT TIME ZONE 'UTC', (v_month + interval '1 month') AT TIME ZONE 'UTC');
+		v_name, to_char(v_month, v_fmt), to_char(v_month + interval '1 month', v_fmt));
 	RETURN v_name;
 END
 $$;--> statement-breakpoint
 -- 이번 달 + 앞으로 p_ahead달(기본 1 = 다음 달). 반환: 새로 만든 파티션 이름들(이미 다 있으면 빈 결과)
+-- UTC 월초를 먼저 구한 뒤 달을 더한다 — timestamptz에 바로 달을 더하면 세션 시간대 달력으로 계산돼
+-- 비UTC 세션(예 America/New_York)에서 UTC 월초 직후 시각의 다음 UTC 달이 빠진다(리뷰 TP103b-01).
 CREATE FUNCTION "audit"."ensure_events_partitions"(p_now timestamp with time zone DEFAULT now(), p_ahead integer DEFAULT 1) RETURNS SETOF text
 LANGUAGE plpgsql AS $$
 DECLARE
+	v_base timestamp := date_trunc('month', p_now AT TIME ZONE 'UTC');
 	v_name text;
 BEGIN
 	IF p_ahead IS NULL OR p_ahead < 0 THEN
 		RAISE EXCEPTION 'audit.ensure_events_partitions: 앞선 개월 수는 0 이상이어야 합니다(%)', p_ahead;
 	END IF;
 	FOR i IN 0..p_ahead LOOP
-		v_name := "audit"."ensure_events_partition"(p_now + make_interval(months => i));
+		v_name := "audit"."ensure_events_partition"((v_base + make_interval(months => i)) AT TIME ZONE 'UTC');
 		IF v_name IS NOT NULL THEN
 			RETURN NEXT v_name;
 		END IF;

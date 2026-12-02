@@ -1,6 +1,6 @@
 import { fileURLToPath } from 'node:url';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
-import { createDb, describeDbTarget } from '../index.js';
+import { createDb, describeDbTarget, formatDbError } from '../index.js';
 
 /** 마이그레이션은 배포 때 한 번만 실행한다 (백엔드 구성안 §8 · §13.7) */
 async function main() {
@@ -10,4 +10,4 @@ async function main() {
   await pool.end();
   console.log('마이그레이션을 적용했습니다');
 }
-main().catch((e) => { console.error(e); process.exit(1); });
+main().catch((e) => { console.error(formatDbError(e)); process.exit(1); });

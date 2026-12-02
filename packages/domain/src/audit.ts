@@ -77,7 +77,32 @@ export function auditTxFor(result: AuditResult, opts: { businessCommits: boolean
 
 /** 민감 칸 — 바뀐 것만 알리고 값은 남기지 않는다 */
 export const AUDIT_REDACTED = '(가림)';
-export const AUDIT_REDACT_KEYS: readonly string[] = ['pwHash', 'pw_hash', 'password', 'token', 'secret'];
+/**
+ * 민감 키 — 키를 소문자로 바꾸고 `_` · `-`를 뺀 뒤, 이 목록(같은 방식으로 바꾼 것)과 같거나 그것으로 끝나면 민감 칸.
+ * 예: pw_hash · PW_HASH · password_hash · newPassword · accessToken · refresh_token · clientSecret.
+ * 저장 경계(packages/db auditRow)도 같은 규칙으로 한 번 더 가린다 — 둘이 같은지는 packages/db/test/audit.test.ts가 확인한다.
+ */
+export const AUDIT_REDACT_KEYS: readonly string[] = ['pwHash', 'password', 'passwordHash', 'token', 'secret'];
+
+const normKey = (k: string) => k.toLowerCase().replace(/[_-]/g, '');
+const SECRET_SUFFIXES = AUDIT_REDACT_KEYS.map(normKey);
+
+/** 감사에 값을 남기지 않을 키인가(대소문자 · `_` · `-` 변형, 접미 포함) */
+export function isAuditSecretKey(key: string): boolean {
+  const k = normKey(key);
+  return k.length > 0 && SECRET_SUFFIXES.some((s) => k.endsWith(s));
+}
+
+/** 깊이 상관없이(배열 안 객체 포함) 민감 칸 값을 AUDIT_REDACTED로 바꾼 사본. 입력은 바꾸지 않는다 */
+export function auditRedact(v: AuditValues): AuditValues;
+export function auditRedact(v: AuditValue): AuditValue;
+export function auditRedact(v: AuditValue): AuditValue {
+  if (v === null || typeof v !== 'object') return v;
+  if (Array.isArray(v)) return v.map((x) => auditRedact(x));
+  const out: AuditValues = {};
+  for (const [k, x] of Object.entries(v)) if (x !== undefined) out[k] = isAuditSecretKey(k) ? AUDIT_REDACTED : auditRedact(x);
+  return out;
+}
 
 function same(a: AuditValue, b: AuditValue): boolean {
   if (a === b) return true;
@@ -93,13 +118,14 @@ function same(a: AuditValue, b: AuditValue): boolean {
 
 function defined(r: AuditRecord): AuditValues {
   const out: AuditValues = {};
-  for (const [k, v] of Object.entries(r)) if (v !== undefined) out[k] = AUDIT_REDACT_KEYS.includes(k) ? AUDIT_REDACTED : v;
-  return out;
+  for (const [k, v] of Object.entries(r)) if (v !== undefined) out[k] = v;
+  return auditRedact(out);
 }
 
 /**
  * 전후 값에서 바뀐 칸만 남긴다. 같은 값 칸은 빼고, 바뀐 것이 없으면 null(전후를 담지 않는다).
- * 새로 만들기 = before null, 지우기 = after null. 민감 칸(AUDIT_REDACT_KEYS)은 값 대신 AUDIT_REDACTED.
+ * 새로 만들기 = before null, 지우기 = after null. 민감 칸(isAuditSecretKey — 깊이 · 배열 안 포함)은 값 대신 AUDIT_REDACTED.
+ * 비교는 가리기 전 값으로 한다(민감 칸만 바뀌어도 바뀐 칸으로 남는다).
  */
 export function auditDiff(
   before: AuditRecord | null,
@@ -117,9 +143,8 @@ export function auditDiff(
     if (vb === undefined && va === undefined) continue;
     if (vb !== undefined && va !== undefined && same(vb, va)) continue;
     changed = true;
-    const hide = AUDIT_REDACT_KEYS.includes(k);
-    if (vb !== undefined) b[k] = hide ? AUDIT_REDACTED : vb;
-    if (va !== undefined) a[k] = hide ? AUDIT_REDACTED : va;
+    if (vb !== undefined) b[k] = vb;
+    if (va !== undefined) a[k] = va;
   }
-  return changed ? { before: b, after: a } : null;
+  return changed ? { before: auditRedact(b), after: auditRedact(a) } : null;
 }

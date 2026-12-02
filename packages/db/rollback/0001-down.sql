@@ -1,12 +1,15 @@
 -- 0001_audit_partition 되돌리기 — 마이그레이터가 읽지 않는 파일(packages/db/migrations 밖). 사람(조정자)이 직접 실행한다.
 -- 쓰임: 리뷰 수정으로 0001 SQL이 바뀌었는데 이미 옛 0001이 적용된 DB(개발 DB neodb — 2026-12-02 T-P1-03b 사고로 적용,
 --       그때 0001 sha256 = 19e0064a195e4b75558f27a72858621e7a1f3406bfc5196160e61d4288c2f922)를 0001 전으로 돌린 뒤 새 0001을 적용할 때.
+--       받는 0001(LF 줄 끝 sha256) 두 가지 — 같은 개체(표 · 함수 이름 · 인자)를 만들어 되돌리는 방법이 같다:
+--         19e0064a195e4b75558f27a72858621e7a1f3406bfc5196160e61d4288c2f922  T-P1-03b 처음(neodb에 기록된 것)
+--         7daf666f0f6bc2088e165a263ae13c9469ec95d3e025f797856c6bf6a5383027  T-P1-03b 수정 1(UTC 다음 달 · 경계 글자)
 -- 실행: docker exec -i neodb-dev-postgres psql -U neodb -d <DB> -v ON_ERROR_STOP=1 < packages/db/rollback/0001-down.sql
 -- 모든 단계가 한 트랜잭션 — 어느 점검이든 실패하면 아무것도 바뀌지 않는다. 행은 지우지 않는다(0001 뒤에 쓰인 행은 옛 표로 옮긴다).
 --
 -- 사전 점검(실행 전에 눈으로 — 아래 트랜잭션도 같은 것을 다시 검사한다)
 --   1) 적용 기록:   select id, hash, created_at from drizzle.__drizzle_migrations order by id;
---                   → created_at 1796198280770 행이 있고 그 hash가 위 sha256과 같아야 한다(다르면 이 파일이 맞지 않는 0001 — 멈춘다)
+--                   → created_at 1796198280770 행이 있고 그 hash가 위 sha256 둘 중 하나와 같아야 한다(다르면 이 파일이 맞지 않는 0001 — 멈춘다)
 --   2) 복사 대조:   select audit.events_legacy_check();            → 예외 없이 옛 표 행 수
 --   3) 새로 쓰인 행: select count(*) from audit.events e where not exists (select 1 from audit.events_legacy l where l.id = e.id);
 --                   → 이 행들은 옛 표로 옮긴다
@@ -25,9 +28,10 @@ DECLARE
 	n_before_after bigint;
 BEGIN
 	SELECT count(*) INTO n_hash FROM "drizzle"."__drizzle_migrations"
-	 WHERE "created_at" = 1796198280770 AND "hash" = '19e0064a195e4b75558f27a72858621e7a1f3406bfc5196160e61d4288c2f922';
+	 WHERE "created_at" = 1796198280770
+	   AND "hash" IN ('19e0064a195e4b75558f27a72858621e7a1f3406bfc5196160e61d4288c2f922', '7daf666f0f6bc2088e165a263ae13c9469ec95d3e025f797856c6bf6a5383027');
 	IF n_hash <> 1 THEN
-		RAISE EXCEPTION '0001 되돌리기 중단: 적용 기록(created_at 1796198280770, sha256 19e0064a…)이 없거나 다릅니다';
+		RAISE EXCEPTION '0001 되돌리기 중단: 적용 기록(created_at 1796198280770, sha256 19e0064a… 또는 7daf666f…)이 없거나 다릅니다';
 	END IF;
 	SELECT count(*) INTO n_before_after FROM "audit"."events" WHERE "before" IS NOT NULL OR "after" IS NOT NULL;
 	IF n_before_after <> 0 THEN
@@ -76,6 +80,7 @@ ALTER SEQUENCE "audit"."events_id_seq" OWNED BY "audit"."events"."id";
 
 -- 6) 0001 적용 기록 지우기 — 다음 npm run db:migrate가 (새) 0001을 다시 적용한다
 DELETE FROM "drizzle"."__drizzle_migrations"
- WHERE "created_at" = 1796198280770 AND "hash" = '19e0064a195e4b75558f27a72858621e7a1f3406bfc5196160e61d4288c2f922';
+ WHERE "created_at" = 1796198280770
+   AND "hash" IN ('19e0064a195e4b75558f27a72858621e7a1f3406bfc5196160e61d4288c2f922', '7daf666f0f6bc2088e165a263ae13c9469ec95d3e025f797856c6bf6a5383027');
 
 COMMIT;

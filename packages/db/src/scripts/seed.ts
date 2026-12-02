@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { hash } from '@node-rs/argon2';
 import { eq } from 'drizzle-orm';
-import { createDb, describeDbTarget } from '../index.js';
+import { createDb, describeDbTarget, formatDbError } from '../index.js';
 import { users, userRoles, userSystems, auditEvents } from '../schema.js';
 
 /**
@@ -25,4 +25,4 @@ async function main() {
   await pool.end();
   console.log(`최초 관리자 ${id}를 만들었습니다. 임시 비밀번호(24시간, 한 번만 표시): ${temp}`);
 }
-main().catch((e) => { console.error(e); process.exit(1); });
+main().catch((e) => { console.error(formatDbError(e)); process.exit(1); });
