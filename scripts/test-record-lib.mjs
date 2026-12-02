@@ -478,6 +478,7 @@ export function historyAppendProblem(before, after, name) {
  * test:report 게시 — 보고서와 이력을 임시 폴더(.test-history/.tmp-<실행>-*)에서 만든 뒤 검증하고 최종 위치로 옮긴다.
  * 검증: generate 종료 코드 0 · index.html 있음 · gtag 지운 뒤 외부 주소 0 · 이 실행의 이력 한 행 추가(historyAppendProblem).
  * 하나라도 실패하면 reports/<실행> · history.jsonl 을 건드리지 않고(이력 옮기기가 실패하면 옮긴 보고서를 되돌림) 임시 폴더를 지운다 — 같은 실행을 다시 처리할 수 있다.
+ * 되돌리기까지 실패하면 남은 폴더를 알리는 오류(leftover = true)를 던진다.
  * 게시에 필요한 조회(크기 · 줄 수 · 외부 주소)는 옮기기 전에 끝낸다. 두 산출물을 옮긴 뒤(게시 완료)의 임시 폴더 정리 실패는 게시 실패가 아니다 —
  * 던지지 않고 warnings 로 돌려준다(남은 .tmp-* 폴더는 다음 실행을 막지 않는다). 게시 전 실패 때의 정리 실패는 원래 실패 이유에 덧붙인다.
  * @param {{ hist: string, runId: string, name: string, generate: (p: { config: string, output: string }) => number | null,
@@ -527,7 +528,8 @@ export function publishReport({ hist, runId, name, generate, fsOps = {} }) {
       try { rename(out, output); } catch {
         try { remove(out, { recursive: true, force: true }); } catch { undone = false; }
       }
-      if (!undone) throw new Error(`이력을 옮기지 못했고(${reason(e)}) 옮긴 보고서도 되돌리지 못했다 — .test-history/reports/${runId} 를 지운 뒤 다시 실행한다`, { cause: e });
+      // leftover = 보고서 폴더가 남았다(이력에는 없다) — 부르는 쪽이 ‘남기지 않았다’고 알리지 않게
+      if (!undone) throw Object.assign(new Error(`이력을 옮기지 못했고(${reason(e)}) 옮긴 보고서도 되돌리지 못했다 — .test-history/reports/${runId} 를 지운 뒤 다시 실행한다`, { cause: e }), { leftover: true });
       throw e;
     }
   } catch (e) {

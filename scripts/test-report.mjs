@@ -33,7 +33,7 @@ const generate = ({ config, output }) =>
   spawnSync(process.execPath, [cli, 'generate', results, '--config', config, '--output', output, '--no-update-notifier'], { cwd: root, stdio: 'inherit', env }).status;
 
 let r;
-try { r = publishReport({ hist, runId, name, generate }); } catch (e) { fail(`${e.message} — 보고서 · 이력을 남기지 않았다(고친 뒤 다시 실행)`); }
+try { r = publishReport({ hist, runId, name, generate }); } catch (e) { fail(e.leftover ? e.message : `${e.message} — 보고서 · 이력을 남기지 않았다(고친 뒤 다시 실행)`); }
 console.log(`보고서: .test-history/reports/${runId}/index.html (${r.size} 바이트) · 외부 주소 0 — 파일로 연다(서버 없음)`);
 console.log(`이력: .test-history/history.jsonl ${r.before} → ${r.after}줄`);
 for (const w of r.warnings) console.warn(`test:report 경고 — ${w} · 보고서와 이력은 게시됐다(다시 실행하지 않는다)`);

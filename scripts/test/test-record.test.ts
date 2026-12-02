@@ -834,6 +834,18 @@ describe('publishReport — 게시 뒤 정리 실패는 경고 · 최종 이동 
     expect(readFileSync(join(hist, 'history.jsonl'), 'utf8')).toBe(PREV);
     expect(tmpDirs(hist)).toEqual([]);
   });
+  it('오류의 leftover 표시 — 보고서 폴더가 남았을 때만 true(test:report 가 ‘남기지 않았다’고 잘못 알리지 않게)', () => {
+    const caught = (fsOps: object, generate = allureOk) => {
+      const p = setup();
+      try { publishReport({ ...p, generate, fsOps }); } catch (e) { return e as Error & { leftover?: boolean }; } finally { rmSync(hist, { recursive: true, force: true }); }
+      throw new Error('던지지 않았다');
+    };
+    const rename = (from: string, to: string) => { if (!isReport(to)) throw busy('rename'); renameSync(from, to); };
+    const remove = (path: string, opt: object) => { if (isReport(path)) throw busy('rmdir'); rmSync(path, opt); };
+    expect(caught({ rename, remove }).leftover).toBe(true);
+    expect(caught({ rename }).leftover).toBeUndefined();
+    expect(caught({}, allureBad).leftover).toBeUndefined();
+  });
   it('게시 전 실패 + 임시 폴더 정리 실패 → 원래 실패 이유를 그대로 알리고, 남은 임시 폴더는 다시 실행을 막지 않는다', () => {
     const p = setup();
     expect(() => publishReport({ ...p, generate: allureBad, fsOps: { remove: () => { throw busy('rmdir'); } } })).toThrow(/allure generate 종료 코드 1/);
