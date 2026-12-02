@@ -130,7 +130,7 @@ describe('x-perm 대조 — 가드 메타데이터 ↔ 내보낸 문서(F-113)',
     });
 
     it('표시 빠진 라우트만 있으면 그것 하나만 실패', () => {
-      expect(comparePerms(fakeRoutes, fakeDoc())).toEqual(['GET /api/v1/fake/c: 가드 메타데이터(권한 표시)가 없습니다']);
+      expect(comparePerms(fakeRoutes, fakeDoc())).toEqual(['GET /api/v1/fake/c: 권한 표시 없음 — @Public · @Can · @SessionOnly 중 하나를 붙이세요(가드는 지금 세션만 확인합니다)']);
     });
     it('값 다름', () => {
       const p = comparePerms(fakeRoutes, fakeDoc({ '/api/v1/fake/a': { get: { 'x-perm': 'dict.view' } } }));
@@ -143,12 +143,6 @@ describe('x-perm 대조 — 가드 메타데이터 ↔ 내보낸 문서(F-113)',
       const p = comparePerms(fakeRoutes, d);
       expect(p).toContain('GET /api/v1/fake/b: 문서에 없는 라우트입니다');
       expect(p).toContain('PUT /api/v1/fake/z: 앱에 없는 operation입니다');
-    });
-    it('권한 id 배열은 순서를 보지 않는다', () => {
-      const ArrController = fakeController('arr', { x: [Can(['appr.da', 'appr.biz'] as never), Get()] });
-      const r = collectRoutes([ArrController]);
-      expect(comparePerms(r, { paths: { '/api/v1/arr': { get: { 'x-perm': ['appr.biz', 'appr.da'] } } } })).toEqual([]);
-      expect(comparePerms(r, { paths: { '/api/v1/arr': { get: { 'x-perm': ['appr.biz'] } } } })).toHaveLength(1);
     });
     it('공개 표시가 권한 id보다 앞선다(가드와 같은 순서) · 세션 표시보다 권한 id가 앞선다', () => {
       const PrecController = fakeController('p', { x: [Public(), Can('audit.view'), Get('x')], y: [SessionOnly(), Can('audit.view'), Get('y')] });

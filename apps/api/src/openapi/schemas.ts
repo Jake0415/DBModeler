@@ -46,7 +46,7 @@ export const SCHEMAS = {
     type: 'object',
     required: ['id', 'at', 'actorId', 'actorName', 'forId', 'act', 'target', 'why', 'sysCode', 'kind', 'result', 'ip', 'before', 'after'],
     properties: {
-      id: { type: 'integer' },
+      id: { type: 'string' },
       at: { type: 'string', format: 'date-time' },
       actorId: strOrNull,
       actorName: strOrNull,

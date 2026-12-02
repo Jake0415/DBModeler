@@ -3,11 +3,11 @@ import { createRequire } from 'node:module';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { NestFactory } from '@nestjs/core';
-import { FastifyAdapter } from '@nestjs/platform-fastify';
+import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { ERRORS, MESSAGES, placeholdersOf, formatMessage, type ErrorCode } from '@neodb/domain';
 import { AppModule } from '../app.module.js';
-import { API_PREFIX, PREFIX_EXCLUDE, collectRoutes, controllersOf } from './routes.js';
+import { collectRoutes, configureApp, controllersOf } from './routes.js';
 import { SCHEMAS } from './schemas.js';
 
 /** 내보낸 문서 위치 — `npm run api:check` · `api:generate`의 기본 입력(05 §4) */
@@ -40,12 +40,12 @@ function sortKeys(v: unknown): Json {
 }
 
 /**
- * 앱 모듈에서 OpenAPI 3.1 문서를 만든다 — 포트를 열지 않고 provider도 만들지 않는다(preview).
+ * 앱 모듈에서 OpenAPI 3.1 문서를 만든다 — 포트를 열지 않고 provider도 만들지 않는다(preview). 모듈은 기본 AppModule.
  * x-perm은 가드 메타데이터(readPermMeta)에서만, x-errors · 오류 응답 칸은 가드 메타데이터 + 핸들러 @Errors에서만 붙인다(05 §4-1).
  */
-export async function buildOpenApiDocument(): Promise<Json> {
-  const app = await NestFactory.create(AppModule, new FastifyAdapter(), { preview: true, logger: false, abortOnError: false });
-  app.setGlobalPrefix(API_PREFIX, { exclude: PREFIX_EXCLUDE });
+export async function buildOpenApiDocument(module: object = AppModule): Promise<Json> {
+  const app = await NestFactory.create<NestFastifyApplication>(module, new FastifyAdapter(), { preview: true, logger: false, abortOnError: false });
+  await configureApp(app);
   const config = new DocumentBuilder()
     .setOpenAPIVersion('3.1.0')
     .setTitle('NeoDB API')
@@ -56,7 +56,7 @@ export async function buildOpenApiDocument(): Promise<Json> {
   await app.close();
 
   const paths = doc.paths as Record<string, Record<string, Record<string, unknown>>>;
-  for (const r of collectRoutes(controllersOf(AppModule))) {
+  for (const r of collectRoutes(controllersOf(module))) {
     if (r.excluded) continue;
     const op = paths[r.path]?.[r.method.toLowerCase()];
     if (!op) continue; // 문서에 없는 라우트 — 대조 시험이 잡는다

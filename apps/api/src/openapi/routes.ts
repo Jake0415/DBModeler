@@ -1,6 +1,8 @@
+import cookie from '@fastify/cookie';
 import { RequestMethod } from '@nestjs/common';
 import { MODULE_METADATA, METHOD_METADATA, PATH_METADATA } from '@nestjs/common/constants.js';
-import { Reflector } from '@nestjs/core';
+import { MetadataScanner, NestFactory, Reflector } from '@nestjs/core';
+import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
 import { ERROR_CODES, type ErrorCode } from '@neodb/domain';
 import { readPermMeta, type PermMark } from '../auth/perm-meta.js';
 import { ERRORS_META } from '../common/error-meta.js';
@@ -8,6 +10,18 @@ import { ERRORS_META } from '../common/error-meta.js';
 /** 전역 접두어 — main.ts와 문서 내보내기가 같이 쓴다. 운영 점검 경로는 접두어 없이(문서에서도 뺀다) */
 export const API_PREFIX = 'api/v1';
 export const PREFIX_EXCLUDE = ['healthz', 'readyz'];
+
+/** 앱 공통 설정(쿠키 · 전역 접두어) — main.ts · 문서 내보내기 · 등록 라우트 대조가 같이 쓴다 */
+export async function configureApp(app: NestFastifyApplication): Promise<void> {
+  await app.register(cookie);
+  app.setGlobalPrefix(API_PREFIX, { exclude: PREFIX_EXCLUDE });
+}
+
+/**
+ * Fastify에 등록되지만 문서에 넣지 않는 라우트 — 명시 목록.
+ * 1) 운영 점검(05 §0 — 접두어 없음 · ApiExcludeController) 2) GET 라우트마다 Fastify가 자동으로 만드는 HEAD(exposeHeadRoutes)
+ */
+export const UNDOCUMENTED_ROUTES: readonly string[] = ['GET /healthz', 'GET /readyz'];
 
 /** @nestjs/swagger의 제외 표시(ApiExcludeController · ApiExcludeEndpoint) 메타데이터 키 */
 const EXCLUDE_CONTROLLER = 'swagger/apiExcludeController';
@@ -34,6 +48,12 @@ export interface RouteInfo {
   excluded: boolean;
 }
 
+/** Fastify에 실제 등록된 라우트 — 경로는 문서 모양(`:id` → `{id}`) */
+export interface RegisteredRoute {
+  method: string;
+  path: string;
+}
+
 /** 모듈(과 가져온 모듈)의 컨트롤러 — 등록 순서대로 */
 export function controllersOf(root: unknown): Ctor[] {
   const out: Ctor[] = [];
@@ -52,6 +72,7 @@ export function controllersOf(root: unknown): Ctor[] {
 }
 
 const trimSlashes = (p: string) => p.replace(/^\/+|\/+$/g, '');
+const docPath = (p: string) => p.replace(/:(\w+)/g, '{$1}');
 const asList = (v: unknown): string[] => (Array.isArray(v) ? v.map(String) : [v === undefined ? '' : String(v)]);
 const errIndex = (c: ErrorCode) => ERROR_CODES.indexOf(c);
 
@@ -69,15 +90,19 @@ function guardErrors(method: string, perm: PermMark | undefined, pwChangeAllowed
   return out;
 }
 
-/** 컨트롤러들의 라우트 — 경로 · 메서드는 Nest 라우터 메타데이터, 권한 표시는 가드와 같은 읽기 함수(readPermMeta) */
+/**
+ * 컨트롤러들의 라우트 — 경로 · 메서드는 Nest 라우터 메타데이터, 권한 표시는 가드와 같은 읽기 함수(readPermMeta).
+ * 핸들러는 Nest와 같은 MetadataScanner로 찾는다(부모 클래스에서 물려받은 핸들러 포함). 경로 계산이 Nest와 어긋나지 않는지는
+ * registeredRoutes(Fastify에 실제 등록된 것) ↔ 문서 ↔ 이 목록 대조가 확인한다.
+ */
 export function collectRoutes(controllers: readonly Ctor[], reflector = new Reflector()): RouteInfo[] {
   const routes: RouteInfo[] = [];
+  const scanner = new MetadataScanner();
   for (const controller of controllers) {
     const proto = controller.prototype as Record<string, unknown>;
     const ctrlExcluded = (Reflect.getMetadata(EXCLUDE_CONTROLLER, controller) as boolean[] | undefined)?.[0] === true;
-    for (const methodKey of Object.getOwnPropertyNames(proto)) {
-      if (methodKey === 'constructor') continue;
-      const handler = Object.getOwnPropertyDescriptor(proto, methodKey)?.value as RouteInfo['handler'] | undefined;
+    for (const methodKey of scanner.getAllMethodNames(proto)) {
+      const handler = proto[methodKey] as RouteInfo['handler'] | undefined;
       if (typeof handler !== 'function' || Reflect.getMetadata(PATH_METADATA, handler) === undefined) continue;
       const method = RequestMethod[Reflect.getMetadata(METHOD_METADATA, handler) as RequestMethod] ?? 'GET';
       const { perm, pwChangeAllowed } = readPermMeta(reflector, [handler, controller as never]);
@@ -88,7 +113,7 @@ export function collectRoutes(controllers: readonly Ctor[], reflector = new Refl
         for (const hp of asList(Reflect.getMetadata(PATH_METADATA, handler))) {
           const rel = [trimSlashes(cp), trimSlashes(hp)].filter(Boolean).join('/');
           const full = PREFIX_EXCLUDE.includes(rel) ? rel : [API_PREFIX, rel].filter(Boolean).join('/');
-          routes.push({ controller, handler, methodKey, method, path: `/${full}`.replace(/:(\w+)/g, '{$1}'), perm, errors, excluded });
+          routes.push({ controller, handler, methodKey, method, path: docPath(`/${full}`), perm, errors, excluded });
         }
       }
     }
@@ -96,15 +121,10 @@ export function collectRoutes(controllers: readonly Ctor[], reflector = new Refl
   return routes;
 }
 
-const sameMark = (a: unknown, b: unknown) =>
-  Array.isArray(a) && Array.isArray(b) ? JSON.stringify([...a].sort()) === JSON.stringify([...b].sort()) : a === b;
+type DocLike = { paths?: Record<string, unknown> };
 
-/**
- * x-perm 대조 — 라우트(가드 메타데이터)와 문서 operation(메서드 + 경로)을 하나하나. 문제 줄 목록(없으면 빈 배열).
- * 표시 빠짐 · 값 다름 · 문서에 없는 라우트 · 앱에 없는 operation 모두 문제다.
- */
-export function comparePerms(routes: readonly RouteInfo[], doc: { paths?: Record<string, unknown> }): string[] {
-  const problems: string[] = [];
+/** 문서 operation — `메서드 경로` → operation */
+function docOperations(doc: DocLike): Map<string, Record<string, unknown>> {
   const ops = new Map<string, Record<string, unknown>>();
   for (const [path, item] of Object.entries(doc.paths ?? {})) {
     for (const m of HTTP_METHODS) {
@@ -112,16 +132,62 @@ export function comparePerms(routes: readonly RouteInfo[], doc: { paths?: Record
       if (op && typeof op === 'object') ops.set(`${m.toUpperCase()} ${path}`, op as Record<string, unknown>);
     }
   }
+  return ops;
+}
+
+/**
+ * x-perm 대조 — 라우트(가드 메타데이터)와 문서 operation(메서드 + 경로)을 하나하나. 문제 줄 목록(없으면 빈 배열).
+ * 권한 표시 없음 · 값 다름 · 문서에 없는 라우트 · 앱에 없는 operation 모두 문제다. x-perm은 단일 값만 같다고 본다
+ * (배열 = 05 §1-1 OR 판정은 가드가 지원하기 전).
+ */
+export function comparePerms(routes: readonly RouteInfo[], doc: DocLike): string[] {
+  const problems: string[] = [];
+  const ops = docOperations(doc);
   const matched = new Set<string>();
   for (const r of routes) {
     if (r.excluded) continue;
     const key = `${r.method} ${r.path}`;
     const op = ops.get(key);
     if (op) matched.add(key);
-    if (r.perm === undefined) problems.push(`${key}: 가드 메타데이터(권한 표시)가 없습니다`);
+    // 가드는 표시 없는 라우트를 세션만으로 판정한다(지금 동작) — 문서 계약에서는 빠진 표시라 따로 실패시킨다
+    if (r.perm === undefined) problems.push(`${key}: 권한 표시 없음 — @Public · @Can · @SessionOnly 중 하나를 붙이세요(가드는 지금 세션만 확인합니다)`);
     else if (!op) problems.push(`${key}: 문서에 없는 라우트입니다`);
-    else if (!sameMark(op['x-perm'], r.perm)) problems.push(`${key}: x-perm 「${JSON.stringify(op['x-perm'] ?? null)}」이 가드의 「${JSON.stringify(r.perm)}」과 다릅니다`);
+    else if (op['x-perm'] !== r.perm) problems.push(`${key}: x-perm 「${JSON.stringify(op['x-perm'] ?? null)}」이 가드의 「${JSON.stringify(r.perm)}」과 다릅니다`);
   }
   for (const key of ops.keys()) if (!matched.has(key)) problems.push(`${key}: 앱에 없는 operation입니다`);
+  return problems;
+}
+
+/**
+ * 앱을 포트 없이 init(preview — provider · DB 연결 없음)해 Nest가 Fastify에 실제 등록한 라우트를 모은다
+ * (상속 핸들러 · 모듈 경로 · 버전 · 전역 접두어가 모두 반영된 결과).
+ */
+export async function registeredRoutes(module: object, setup: (app: NestFastifyApplication) => unknown = configureApp): Promise<RegisteredRoute[]> {
+  const adapter = new FastifyAdapter();
+  const out: RegisteredRoute[] = [];
+  adapter.getInstance().addHook('onRoute', (o) => {
+    for (const m of [o.method].flat()) out.push({ method: String(m).toUpperCase(), path: docPath(o.url) });
+  });
+  const app = await NestFactory.create<NestFastifyApplication>(module, adapter, { preview: true, logger: false, abortOnError: false });
+  try {
+    await setup(app);
+    await app.init();
+  } finally {
+    await app.close();
+  }
+  return out;
+}
+
+/**
+ * 등록 라우트 ↔ 문서 operation(메서드 + 경로) 대조 — 문제 줄 목록(없으면 빈 배열).
+ * 제외는 UNDOCUMENTED_ROUTES와 GET이 있는 경로의 HEAD(Fastify 자동)뿐이다.
+ */
+export function compareRegistered(registered: readonly RegisteredRoute[], doc: DocLike): string[] {
+  const keys = new Set(registered.map((r) => `${r.method} ${r.path}`));
+  const documented = (k: string) => !UNDOCUMENTED_ROUTES.includes(k) && !(k.startsWith('HEAD ') && keys.has(`GET ${k.slice(5)}`));
+  const ops = docOperations(doc);
+  const problems: string[] = [];
+  for (const k of keys) if (documented(k) && !ops.has(k)) problems.push(`${k}: Fastify에 등록됐는데 문서에 없습니다`);
+  for (const k of ops.keys()) if (!keys.has(k)) problems.push(`${k}: 문서에 있는데 Fastify에 등록되지 않았습니다`);
   return problems;
 }

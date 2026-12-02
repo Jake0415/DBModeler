@@ -96,7 +96,7 @@
             ]
           },
           "id": {
-            "type": "integer"
+            "type": "string"
           },
           "ip": {
             "type": [

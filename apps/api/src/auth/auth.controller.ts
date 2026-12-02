@@ -125,6 +125,8 @@ export class AuditController {
   @ApiOkResponse({ description: '감사 로그 최근 50건', schema: { type: 'array', items: ref('AuditEvent') } })
   @Get()
   async listEvents() {
-    return this.db.select().from(schema.auditEvents).orderBy(desc(schema.auditEvents.id)).limit(50);
+    const rows = await this.db.select().from(schema.auditEvents).orderBy(desc(schema.auditEvents.id)).limit(50);
+    // JSON의 ID는 문자열(05 §1) — DB 순번(bigserial)은 숫자로 오므로 문자열로 바꿔 보낸다
+    return rows.map((r) => ({ ...r, id: String(r.id) }));
   }
 }
