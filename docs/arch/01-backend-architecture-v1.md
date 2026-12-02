@@ -397,7 +397,7 @@ PostgreSQL 18 (pg_trgm) ─ 일일 전체 백업 + WAL 보관(PITR)
 | Playwright(+ Chromium) | 미설치 | **1.65.x**(Chromium 159) | worker 렌더러 · E2E가 같은 판, 글꼴 함께 고정 |
 | ESLint · typescript-eslint | 미설치 | **10.x · 8.x** | TS 6.0과 맞는 조합 |
 | Testcontainers | 미설치 | **12.x** | — |
-| OpenAPI 클라이언트 생성기 | 미정 | **결정 필요** — openapi-typescript 7 · @hey-api/openapi-ts · orval 중 하나(T-P1-02) | — |
+| OpenAPI 클라이언트 생성기 | `@hey-api/openapi-ts` 0.99.0(T-P1-02, 정확한 판 · 타입 플러그인만) | **0.99.0** | openapi-typescript 7은 peer TS ^5(TS 6.0과 안 맞음) · orval은 의존이 큼 — 근거 · 판 올리기는 [05-api-contract.md](05-api-contract.md) §5 |
 | PostgreSQL | 개발 compose `postgres:18.7@sha256`(T-P0-04) | **18.x**(2030-11-14까지) | 예외 ①: 19.0은 2026-11-19 출시 첫 판 — 19.1이 나오면 구축 시작 때 19로 |
 | nginx | 문서 `nginx:1.27-alpine` | **1.30.x-alpine(stable)** | 1.27은 지원 끝난 mainline |
 | Docker Engine · Compose | 미정 | Engine 29.x · Compose v5.x 이상(최소 지원 판으로 명시) | — |
