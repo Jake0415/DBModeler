@@ -90,5 +90,6 @@
 | F-084 | T-P1-01 환경 사고 | 2026-12-02 조정자 | 높음(환경) | 작업 worktree에서 npm install → 안쪽 접합(apps/api/node_modules → main)을 따라 main의 @nestjs/common · core · platform-fastify · @fastify/* · file-type · find-my-way 폴더가 비워짐(16:27) → 다른 worktree build TS2307. 조정자가 main `npm install`로 복구(build exit 0) | 근본 = F-059(lock dedupe로 apps/api/node_modules 없애기). 그 전까지 contract.md 규칙 3(설치 전 안쪽 접합 떼기) · 지시서에 ‘npm install 금지/접합 먼저 떼기’ | 열림 |
 | F-085 | T-P1-03 리뷰 TP103-03 | 2026-12-02 리뷰(Codex) | 중간(조정자가 높음 → 중간) | packages/domain/src/messages.ts:100–120 — 문체 판정이 ‘다’ · ‘요’ 끝만 봐서 반말 · 해요체가 통과할 수 있음(지금 문구 중 어긴 것 없음) | 합니다체 · 세요 지시 구별, 반말 · 해요체 거부 시험 | 열림 |
 | F-086 | T-P1-03 리뷰 TP103-05 | 2026-12-02 리뷰(Codex) | 중간 | messages.ts:146–183 — 단어로 읽는 영문(email 등) 조사 틀림 · 빈 라벨이 누락으로 안 잡혀 ‘을(를) 입력하세요’ | 지원 라벨 범위 · 빈 값 = 누락 예외 · 경계 시험 | 열림 |
+| F-087 | T-P1-01 재리뷰 1 TP101-01 남은 부분 | 2026-12-02 리뷰(Codex) | 중간(조정자가 높음 → 중간) | vitest.integration.config.ts:11 — `npm run test:integration -- --reporter=default`처럼 리포터를 바꾸면 판정 리포터가 빠져 건너뜀이 exit 0 가능. 관문 · ci는 인자 없이 고정 실행이라 절차 밖 경로 | 판정을 출력 리포터와 분리(스크립트 뒤 판정 · 판정 리포터 없으면 실패) | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
