@@ -72,5 +72,6 @@
 | F-066 | T-P0-05 리뷰 06 | 2026-12-02 리뷰(Codex) | 중간 | trace-test.mjs:40 — Allure 리포터 초기화 · 쓰기 오류가 vitest로 전파되어 meta만으로 시험 실패와 Allure 실패를 구분하기 어려움 | 러너 실패 차단은 유지하고 리포터 오류 원인을 meta에 기록 · 실패 경로 시험 | 열림 |
 | F-067 | T-P0-05 구현 관찰 | 2026-12-02 조정자 | 낮음 | 작업 worktree에서 npm install을 하면 Orca가 만든 루트 node_modules 접합이 worktree 전용 실제 폴더로 바뀜(main 공유 아님) — contract.md ‘설치는 main의 node_modules를 바꾼다’ 문구와 다름 | contract.md · 02-dev-setup 문구 정정(조정자 · 계약) | 열림 |
 | F-068 | T-P0-03 리뷰 TP003-03 | 2026-12-02 리뷰(Codex) | 중간 | trace-lib.mjs:152 — 같은 파일의 다른 describe에 같은 제목의 시험이 둘 다 미통과여도 한 건으로 보고 | 시험 식별자 · 전체 스위트 경로로 구분, 정적 선언과 실행 결과 합칠 때 중복 제거 | 열림 |
+| F-069 | T-P0-05 보안 판정 02(needs_review) | 2026-12-02 보안 판정(Codex Security) | 높음(판정 대기) | Allure Awesome 3.33.0 보고서의 Playwright trace 열기 버튼이 trace.playwright.dev를 열고 trace Blob을 postMessage로 외부 출처에 넘김 — HTML src · href 검사로 못 잡음. 지금(vitest만)은 닿지 않고 T-P1-11에서 Playwright trace 첨부가 연결되면 활성화 | **T-P1-11 지시서 필수**: 보고서에서 외부 뷰어 연결 제거 · 로컬 열기/내려받기 유지 + QA 동적 확인(버튼 클릭 시 외부 요청 · 출처 간 전달 0) → 보안 판정 다시 | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
