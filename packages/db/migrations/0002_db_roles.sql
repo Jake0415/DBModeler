@@ -54,6 +54,7 @@ CREATE EXTENSION IF NOT EXISTS pg_trgm;--> statement-breakpoint
 --    대상: iam · audit · drizzle의 스키마 · 표(파티션 · 뷰 · 열 권한 포함 — 표 권한을 회수하면 열 권한도 회수된다) · 시퀀스 · 함수 · 프로시저.
 --    받는 쪽: PUBLIC · neodb_app · neodb_ro · neodb_backup. 소유 계정이 준 권한(슈퍼유저가 준 것도 소유 계정 이름으로 기록된다)만 회수되므로,
 --    다른 역할이 준 권한이 남으면 6) 끝 상태 점검이 이유를 보이며 멈춘다(마이그레이션 전체가 되돌아간다).
+--    REVOKE ALL은 권한과 함께 재부여 옵션(WITH GRANT OPTION)도 회수한다 — 아래 GRANT는 모두 재부여 옵션 없이 준다(리뷰 TP117-09).
 REVOKE ALL ON SCHEMA iam, audit, drizzle FROM PUBLIC, neodb_app, neodb_ro, neodb_backup;--> statement-breakpoint
 REVOKE ALL ON ALL TABLES IN SCHEMA iam, audit, drizzle FROM PUBLIC, neodb_app, neodb_ro, neodb_backup;--> statement-breakpoint
 REVOKE ALL ON ALL SEQUENCES IN SCHEMA iam, audit, drizzle FROM PUBLIC, neodb_app, neodb_ro, neodb_backup;--> statement-breakpoint
@@ -92,8 +93,12 @@ ALTER FUNCTION audit.ensure_events_partition(timestamp with time zone) SECURITY 
 ALTER FUNCTION audit.ensure_events_partitions(timestamp with time zone, integer) SECURITY DEFINER SET search_path = pg_catalog, audit, pg_temp;--> statement-breakpoint
 GRANT EXECUTE ON FUNCTION audit.ensure_events_partition(timestamp with time zone), audit.ensure_events_partitions(timestamp with time zone, integer) TO neodb_app;--> statement-breakpoint
 
--- 6) 끝 상태 점검(리뷰 TP117-04) — PUBLIC · neodb_app · neodb_ro · neodb_backup이 iam · audit · drizzle에 가진 권한이 허용 표와 같은지.
+-- 6) 끝 상태 점검(리뷰 TP117-04 · TP117-09) — PUBLIC · neodb_app · neodb_ro · neodb_backup이 iam · audit · drizzle에 가진 권한이 허용 표와 같은지.
 --    허용 밖 권한(다른 역할이 준 것 · 열 권한 등)이 남아 있으면 이유를 보이며 멈춘다 — 이 마이그레이션 전체가 되돌아간다(아무것도 바꾸지 않는다).
+--    허용 표의 권한은 모두 재부여 옵션(WITH GRANT OPTION) 없음이 기준이다 — 허용된 권한이라도 재부여 옵션이 남으면(받은 역할이 다른 역할에
+--    그 권한을 다시 줄 수 있다) 같이 멈춘다. 소유 계정이 준 재부여 옵션은 3) · 4)의 REVOKE ALL이 이미 회수했으므로, 남는 것은 다른 역할이 준 것뿐이다.
+--    앞으로 만들 개체의 기본 권한(ALTER DEFAULT PRIVILEGES — 표 · 시퀀스 · 함수 · 스키마)도 같은 허용 표로 본다: 소유 계정의 전역 · 세 스키마 것과,
+--    세 스키마에 다른 역할이 걸어 둔 것(소유 계정은 다른 역할의 기본 권한을 바꿀 수 없다).
 --    ACL이 비어 있으면(NULL) 기본 권한(acldefault)으로 본다 — 함수는 기본으로 PUBLIC 실행이 열려 있다.
 DO $verify$
 DECLARE
@@ -103,24 +108,34 @@ BEGIN
 		SELECT 0::oid, 'PUBLIC'
 		UNION ALL SELECT oid, rolname::text FROM pg_roles WHERE rolname IN ('neodb_app', 'neodb_ro', 'neodb_backup')
 	), got AS (
-		SELECT n.nspname::text AS sch, 'schema ' || n.nspname AS obj, 'n' AS kind, NULL::oid AS fn, a.grantee, a.grantor, a.privilege_type AS priv
+		SELECT n.nspname::text AS sch, 'schema ' || n.nspname AS obj, 'n' AS kind, NULL::oid AS fn, a.grantee, a.grantor, a.privilege_type AS priv, a.is_grantable AS regrant
 		FROM pg_namespace n, aclexplode(coalesce(n.nspacl, acldefault('n', n.nspowner))) a
 		WHERE n.nspname IN ('iam', 'audit', 'drizzle')
 		UNION ALL
-		SELECT n.nspname::text, c.oid::regclass::text, CASE WHEN c.relkind = 'S' THEN 'S' ELSE 'r' END, NULL::oid, a.grantee, a.grantor, a.privilege_type
+		SELECT n.nspname::text, c.oid::regclass::text, CASE WHEN c.relkind = 'S' THEN 'S' ELSE 'r' END, NULL::oid, a.grantee, a.grantor, a.privilege_type, a.is_grantable
 		FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace,
 		     aclexplode(coalesce(c.relacl, acldefault((CASE WHEN c.relkind = 'S' THEN 's' ELSE 'r' END)::"char", c.relowner))) a
 		WHERE n.nspname IN ('iam', 'audit', 'drizzle') AND c.relkind IN ('r', 'p', 'v', 'm', 'f', 'S')
 		UNION ALL
-		SELECT n.nspname::text, c.oid::regclass::text || '(' || att.attname || ')', 'c', NULL::oid, a.grantee, a.grantor, a.privilege_type
+		SELECT n.nspname::text, c.oid::regclass::text || '(' || att.attname || ')', 'c', NULL::oid, a.grantee, a.grantor, a.privilege_type, a.is_grantable
 		FROM pg_attribute att JOIN pg_class c ON c.oid = att.attrelid JOIN pg_namespace n ON n.oid = c.relnamespace,
 		     aclexplode(att.attacl) a
 		WHERE n.nspname IN ('iam', 'audit', 'drizzle') AND att.attacl IS NOT NULL
 		UNION ALL
-		SELECT n.nspname::text, p.oid::regprocedure::text, 'f', p.oid, a.grantee, a.grantor, a.privilege_type
+		SELECT n.nspname::text, p.oid::regprocedure::text, 'f', p.oid, a.grantee, a.grantor, a.privilege_type, a.is_grantable
 		FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace,
 		     aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
 		WHERE n.nspname IN ('iam', 'audit', 'drizzle')
+		UNION ALL
+		-- 기본 권한: 전역(스키마 없음)은 허용 표에 없는 '(전역)'으로 — 업무 역할에는 전역 기본 권한을 주지 않는다
+		SELECT coalesce(n.nspname::text, '(전역)'),
+		       format('기본 권한(만드는 역할 %s · %s · %s)', pg_get_userbyid(d.defaclrole), coalesce('스키마 ' || n.nspname, '전역'),
+		              CASE d.defaclobjtype WHEN 'r' THEN '표' WHEN 'S' THEN '시퀀스' WHEN 'f' THEN '함수' ELSE '스키마' END),
+		       d.defaclobjtype::text, NULL::oid, a.grantee, a.grantor, a.privilege_type, a.is_grantable
+		FROM pg_default_acl d LEFT JOIN pg_namespace n ON n.oid = d.defaclnamespace,
+		     aclexplode(d.defaclacl) a
+		WHERE d.defaclobjtype IN ('r', 'S', 'f', 'n')
+		  AND (n.nspname IN ('iam', 'audit', 'drizzle') OR (d.defaclnamespace = 0 AND d.defaclrole = 'neodb_owner'::regrole))
 	), allowed(sch, kind, name, priv) AS (VALUES
 		('iam', 'n', 'neodb_app', 'USAGE'), ('iam', 'n', 'neodb_ro', 'USAGE'),
 		('audit', 'n', 'neodb_app', 'USAGE'), ('audit', 'n', 'neodb_ro', 'USAGE'),
@@ -131,15 +146,18 @@ BEGIN
 		('audit', 'r', 'neodb_ro', 'SELECT'),
 		('audit', 'S', 'neodb_app', 'USAGE')
 	)
-	SELECT string_agg(format('%s: %s %s(준 역할 %s)', g.obj, e.name, g.priv, pg_get_userbyid(g.grantor)), ', ' ORDER BY g.obj, e.name, g.priv)
+	SELECT string_agg(format('%s: %s %s%s(준 역할 %s)', g.obj, e.name, g.priv, CASE WHEN g.regrant THEN ' WITH GRANT OPTION' ELSE '' END, pg_get_userbyid(g.grantor)),
+	                  ', ' ORDER BY g.obj, e.name, g.priv)
 	INTO v_extra
 	FROM got g JOIN grantee e ON e.oid = g.grantee
-	WHERE NOT EXISTS (SELECT 1 FROM allowed al WHERE al.sch = g.sch AND al.kind = g.kind AND al.name = e.name AND al.priv = g.priv)
-	  AND NOT (g.kind = 'f' AND e.name = 'neodb_app' AND g.priv = 'EXECUTE' AND g.fn IN (
+	WHERE g.regrant -- 허용된 권한이라도 재부여 옵션은 없어야 한다(리뷰 TP117-09)
+	   OR (NOT EXISTS (SELECT 1 FROM allowed al WHERE al.sch = g.sch AND al.kind = g.kind AND al.name = e.name AND al.priv = g.priv)
+	       -- 함수 실행은 파티션 함수 둘만(기본 권한 줄은 fn이 NULL — 허용되지 않는다)
+	       AND NOT (g.kind = 'f' AND e.name = 'neodb_app' AND g.priv = 'EXECUTE' AND coalesce(g.fn IN (
 		'audit.ensure_events_partition(timestamp with time zone)'::regprocedure,
-		'audit.ensure_events_partitions(timestamp with time zone, integer)'::regprocedure));
+		'audit.ensure_events_partitions(timestamp with time zone, integer)'::regprocedure), false)));
 	IF v_extra IS NOT NULL THEN
-		RAISE EXCEPTION '허용 표 밖 권한이 남아 있습니다(%) — 소유 계정이 회수할 수 없는 권한(다른 역할이 준 것)입니다. 준 역할로 회수한 뒤 다시 실행하세요(아무것도 바꾸지 않았습니다)', left(v_extra, 600);
+		RAISE EXCEPTION '허용 표 밖 권한이 남아 있습니다(%) — 소유 계정이 회수할 수 없는 권한(다른 역할이 준 것 · 재부여 옵션 WITH GRANT OPTION 포함)입니다. 준 역할로 회수한 뒤 다시 실행하세요(아무것도 바꾸지 않았습니다)', left(v_extra, 600);
 	END IF;
 END
 $verify$;

@@ -1,6 +1,7 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { Client } from 'pg';
 import { describeDbTarget, formatDbError, ownerDbUrl } from '../src/index.js';
 import { DB_ROLES, ROLE_PASSWORD_ENV, checkRolesTarget, planRoles } from '../src/roles.js';
 
@@ -150,6 +151,80 @@ describe('역할 맞추기 스크립트(db:roles) 계획', () => {
     expect(byArg.target).toEqual({ from: '--db' });
     expect(() => checkRolesTarget(byArg, { published: [], dbExists: true })).not.toThrow();
     expect(() => checkRolesTarget(byArg, { published: [], dbExists: false })).toThrow(/DB neodb이\(가\) 컨테이너/);
+  });
+
+  // ── 수정 2(리뷰 TP117-07) — 실제 연결(node-postgres)은 쿼리 매개변수 host · port와 소켓 경로를 주소 본문보다 우선한다 ──
+  const LOCAL = 'postgres://neodb_owner:o-pw@localhost:55432/neodb_wt_1';
+  const planError = (url: string): string => {
+    try { planRoles([], { DATABASE_OWNER_URL: url }); } catch (e) { return (e as Error).message; }
+    return '';
+  };
+
+  it('주소에 접속 대상 · 세션을 바꾸는 쿼리 매개변수나 소켓 경로가 있으면 계획 단계(첫 SQL · docker 호출 전)에서 멈춘다(리뷰 TP117-07)', () => {
+    const bad: Array<[string, RegExp]> = [
+      [`${LOCAL}?host=db.example`, /쿼리 매개변수\(host\)/],
+      [`${LOCAL}?port=5432`, /쿼리 매개변수\(port\)/],
+      [`${LOCAL}?hostaddr=10.0.0.9`, /쿼리 매개변수\(hostaddr\)/],
+      [`${LOCAL}?options=-c%20role%3Dneodb`, /쿼리 매개변수\(options\)/],
+      [`${LOCAL}?dbname=prod&database=prod&db=prod`, /쿼리 매개변수\(dbname · database · db\)/],
+      [`${LOCAL}?user=neodb&password=q-pw`, /쿼리 매개변수\(user · password\)/],
+      [`${LOCAL}?sslmode=disable&service=prod`, /쿼리 매개변수\(service\)/], // 모르는 것 · 허용 목록 밖은 모두
+      [`${LOCAL}?host=%2Fvar%2Frun%2Fpostgresql`, /소켓 경로/],
+      ['postgres://neodb_owner:o-pw@%2Fvar%2Frun%2Fpostgresql/neodb_wt_1', /소켓 경로/],
+      ['postgres:///neodb_wt_1?host=/var/run/postgresql', /소켓 경로/],
+      ['postgres://neodb_owner:o-pw@/neodb_wt_1?host=/var/run/postgresql', /소켓 경로/], // 호스트 칸이 빈 주소 — 드라이버만 읽는다
+      ['socket:/var/run/postgresql?db=neodb_wt_1', /소켓 경로/],
+    ];
+    for (const [url, why] of bad) {
+      const msg = planError(url);
+      expect(msg, url).toMatch(why);
+      expect(msg, url).toMatch(/^DATABASE_OWNER_URL.*아무것도 바꾸지 않았습니다.*--db <이름>/);
+      expect(msg, url).not.toMatch(/o-pw|q-pw/); // 값은 보이지 않는다(이름만)
+    }
+    // 드라이버만 읽는 주소(호스트 칸이 빔)는 쿼리를 대조할 수 없다 — 대상을 정하지 못한 것으로 멈춘다
+    expect(planError('postgres://neodb_owner:o-pw@/neodb_wt_1?host=db.example')).toMatch(/대상 DB를 정할 수 없습니다/);
+    // 대상 · 세션을 바꾸지 않는 매개변수는 받는다
+    expect(planRoles([], { DATABASE_OWNER_URL: `${LOCAL}?sslmode=disable&application_name=roles&connect_timeout=5` }).target)
+      .toEqual({ from: 'DATABASE_OWNER_URL', host: 'localhost', port: '55432' });
+    // --db는 컨테이너 안 DB를 직접 고른 것 — 주소를 대상으로 쓰지 않으므로 쿼리가 있어도 대조하지 않는다
+    expect(planRoles(['--db', 'neodb'], { DATABASE_OWNER_URL: `${LOCAL}?host=db.example` }).target).toEqual({ from: '--db' });
+  });
+
+  it('대조를 통과한 주소는 실제 연결(node-postgres)이 읽는 호스트 · 포트 · DB도 이 컨테이너다 — 같은 해석(리뷰 TP117-07)', () => {
+    const found = { published: ['0.0.0.0:55432', '[::]:55432'], dbExists: true };
+    const urls = [
+      LOCAL, 'postgres://neodb_owner:x@127.0.0.1:55432/neodb_wt_1', 'postgres://neodb_owner:x@[::1]:55432/neodb_wt_1',
+      `${LOCAL}?sslmode=disable`, 'postgresql://neodb_owner:x@localhost:55432/neodb%5Fwt_1',
+      `${LOCAL}#?host=db.example`, // # 뒤는 드라이버도 버린다 — 실제 연결도 이 컨테이너
+      `${LOCAL}?host=db.example`, `${LOCAL}?port=6000`, `${LOCAL}?host=127.0.0.1&port=6000`, `${LOCAL}?options=-c%20search_path%3Dx`,
+      `${LOCAL}?hostaddr=10.0.0.9`, `${LOCAL}?HOST=db.example`, `${LOCAL}&host=db.example`,
+      'postgres://neodb_owner:x@%2Fvar%2Frun%2Fpostgresql/neodb_wt_1', 'postgres:///neodb_wt_1?host=/var/run/postgresql',
+      'socket:/var/run/postgresql?db=neodb_wt_1', 'postgres://neodb_owner:x@db.example:55432/neodb_wt_1',
+      'postgres://neodb_owner:x@localhost:55432@db.example:55432/neodb_wt_1', 'postgres://neodb_owner:x@localhost:55432/neodb_wt_1%3Fhost=db.example',
+    ];
+    const passed: string[] = [];
+    for (const url of urls) {
+      let plan: ReturnType<typeof planRoles>;
+      try { plan = planRoles([], { DATABASE_OWNER_URL: url }); checkRolesTarget(plan, found); } catch { continue; }
+      passed.push(url);
+      const real = new Client({ connectionString: url }); // 연결하지 않는다 — 드라이버가 읽은 값만
+      expect(['localhost', '127.0.0.1', '::1'], url).toContain(real.host);
+      expect(real.port, url).toBe(55432);
+      expect(real.database, url).toBe(plan.db);
+      expect((real as unknown as { connectionParameters: { options?: string } }).connectionParameters.options, url).toBeUndefined();
+    }
+    expect(passed).toEqual(urls.slice(0, 6)); // 통과하는 것은 앞 6개뿐 — 나머지는 모두 멈춘다
+  });
+
+  describe('주소에 포트가 없을 때', () => {
+    afterEach(() => { vi.unstubAllEnvs(); });
+    it('드라이버와 같이 PGPORT → 5432 순서로 읽어 대조한다(리뷰 TP117-07)', () => {
+      const url = 'postgres://neodb_owner:x@localhost/neodb_wt_1';
+      vi.stubEnv('PGPORT', '');
+      expect(planRoles([], { DATABASE_OWNER_URL: url }).target).toEqual({ from: 'DATABASE_OWNER_URL', host: 'localhost', port: '5432' });
+      vi.stubEnv('PGPORT', '55432'); // 실제 연결은 55432로 간다
+      expect(planRoles([], { DATABASE_OWNER_URL: url }).target).toEqual({ from: 'DATABASE_OWNER_URL', host: 'localhost', port: '55432' });
+    });
   });
 });
 

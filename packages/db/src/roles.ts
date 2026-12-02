@@ -1,3 +1,5 @@
+import { Client } from 'pg';
+
 /**
  * DB 역할 4개(인프라 03 §6.1 역할 분리 표) — 초기화 SQL(infra/postgres/initdb)과 개발 스크립트(npm run db:roles)가 같은 이름을 쓴다.
  *   neodb_owner  스키마 소유 · DDL — 마이그레이션 · 시드만(DATABASE_OWNER_URL)
@@ -35,7 +37,10 @@ export interface RolesPlan {
   passwords: Record<string, string>;
   /** 있는 역할의 비밀번호도 다시 맞출지(--reset-passwords, 리뷰 TP117-02) — 기본은 있는 역할의 비밀번호를 건드리지 않는다 */
   resetPasswords: boolean;
-  /** 대상 DB를 어디서 정했는지 — 주소에서 읽었으면 그 호스트 · 포트(첫 SQL 전에 컨테이너 공개 포트와 대조한다, 리뷰 TP117-03) */
+  /**
+   * 대상 DB를 어디서 정했는지 — 주소에서 읽었으면 그 호스트 · 포트(첫 SQL 전에 컨테이너 공개 포트와 대조한다, 리뷰 TP117-03).
+   * 호스트 · 포트 · DB는 실제 연결(node-postgres)이 읽는 값이다(리뷰 TP117-07).
+   */
   target: { from: '--db' } | { from: 'DATABASE_OWNER_URL'; host: string; port: string };
   /** 컨테이너 안 SQL 파일 하나를 실행하는 docker 인자 */
   psqlArgs(fileInContainer: string): string[];
@@ -45,6 +50,36 @@ const DB_NAME = /^[A-Za-z0-9_]+$/;
 /** 역할 맞추기 대상이 될 수 없는 DB — 20-database.sql도 거부하지만 그 전에 10-roles.sql이 돌므로 첫 SQL 전에 막는다(리뷰 TP117-03) */
 const SYSTEM_DBS = ['postgres', 'template0', 'template1'];
 const LOCAL_HOSTS = ['localhost', '127.0.0.1', '::1'];
+
+/**
+ * 주소 쿼리 매개변수 가운데 접속 대상 · 세션을 바꾸지 않는 것 — 이 밖은(모르는 것도) 모두 거부한다(리뷰 TP117-07).
+ * 거부 예: host · port · hostaddr(다른 서버) · dbname · database · db(다른 DB) · user · password · options(-c role= · search_path= 등 세션 변경) · service.
+ */
+const SAFE_URL_PARAMS = ['sslmode', 'ssl', 'application_name', 'connect_timeout'];
+
+/**
+ * DATABASE_OWNER_URL이 가리키는 대상 — migrate · seed가 실제로 붙는 드라이버(node-postgres)와 같은 해석으로 읽는다(리뷰 TP117-07).
+ * node-postgres(pg-connection-string)는 쿼리 매개변수 host · port와 소켓 경로를 주소 본문보다 우선하고, 포트가 없으면 PGPORT를 쓴다 —
+ * 본문만 보고 대조하면 다른 서버를 가리키는 주소가 대조를 통과한다. 그래서 드라이버가 읽은 host · port · database를 쓰고(연결은 하지 않는다),
+ * 소켓 경로 · 허용 목록 밖 쿼리 매개변수는 이유를 보이며 거부한다. 읽지 못하는 주소는 undefined(부르는 쪽이 ‘대상 DB를 정할 수 없습니다’).
+ * 이유에는 매개변수 이름만 넣는다(값 · 주소 원문 · 비밀번호 없음).
+ */
+function ownerUrlTarget(raw: string): { db: string; host: string; port: string } | undefined {
+  const stop = (why: string): never => {
+    throw new Error(`DATABASE_OWNER_URL${why} — 아무것도 바꾸지 않았습니다. 주소를 고치거나, 컨테이너 안 DB를 직접 고르세요: --db <이름>`);
+  };
+  let real: Client;
+  try { real = new Client({ connectionString: raw }); } catch { return undefined; }
+  // 소켓 경로를 먼저 본다 — 호스트 칸이 빈 주소(…@/db?host=/소켓)는 드라이버만 읽는다(new URL은 거부)
+  if (real.host.startsWith('/')) stop('이 소켓 경로를 가리킵니다 — 개발 컨테이너의 공개 포트(localhost:<포트>)와 대조할 수 없습니다');
+  let keys: string[];
+  try { keys = [...new Set(new URL(raw).searchParams.keys())]; } catch { return undefined; }
+  const changing = keys.filter((k) => !SAFE_URL_PARAMS.includes(k));
+  if (changing.length) {
+    stop(`에 접속 대상 · 세션을 바꿀 수 있는 쿼리 매개변수(${changing.join(' · ')})가 있습니다 — 실제 연결은 쿼리 값을 주소 본문보다 우선합니다`);
+  }
+  return { db: real.database ?? '', host: real.host, port: String(real.port) };
+}
 
 /** 주소의 사용자가 그 역할일 때만 비밀번호를 꺼낸다(슈퍼유저 주소의 비밀번호를 역할에 넣지 않게) */
 function passwordFrom(url: string | undefined, role: DbRole): string | undefined {
@@ -57,6 +92,7 @@ function passwordFrom(url: string | undefined, role: DbRole): string | undefined
 
 /**
  * npm run db:roles 의 계획 — 대상 DB: `--db <이름>` > DATABASE_OWNER_URL의 DB. 둘 다 없으면 실패(DATABASE_URL로 짐작하지 않는다).
+ * 주소에서 읽을 때는 실제 연결과 같은 해석으로 읽고, 소켓 경로 · 접속 대상 · 세션을 바꾸는 쿼리 매개변수가 있으면 여기서 멈춘다(ownerUrlTarget, 리뷰 TP117-07).
  * 비밀번호: NEODB_*_PASSWORD 환경 변수 > (owner) DATABASE_OWNER_URL · (app) DATABASE_URL 의 비밀번호(주소 사용자가 그 역할일 때만).
  * 비밀번호는 새로 만드는 역할에만 쓴다 — 있는 역할(클러스터 공용: main · 모든 worktree가 같이 쓴다)의 비밀번호는 `--reset-passwords`일 때만 바꾼다(리뷰 TP117-02).
  * 없는 역할 비밀번호는 넘기지 않는다 — 새 역할은 비밀번호 없이(로그인 불가) 만든다.
@@ -76,11 +112,11 @@ export function planRoles(argv: readonly string[], env: RolesEnv): RolesPlan {
   }
   let target: RolesPlan['target'] = { from: '--db' };
   if (!db && env.DATABASE_OWNER_URL) {
-    try {
-      const u = new URL(env.DATABASE_OWNER_URL);
-      db = decodeURIComponent(u.pathname.replace(/^\//, ''));
-      target = { from: 'DATABASE_OWNER_URL', host: u.hostname.replace(/^\[|\]$/g, ''), port: u.port || '5432' };
-    } catch { /* 아래에서 실패 */ }
+    const t = ownerUrlTarget(env.DATABASE_OWNER_URL); // 읽지 못하면 아래에서 실패
+    if (t) {
+      db = t.db;
+      target = { from: 'DATABASE_OWNER_URL', host: t.host, port: t.port };
+    }
   }
   if (!db) throw new Error('대상 DB를 정할 수 없습니다 — --db <이름>을 주거나 .env에 DATABASE_OWNER_URL을 넣으세요(DATABASE_URL로 짐작하지 않습니다)');
   if (!DB_NAME.test(db)) throw new Error(`DB 이름이 올바르지 않습니다: ${db} (영문 · 숫자 · _ 만)`);
@@ -111,7 +147,7 @@ export function planRoles(argv: readonly string[], env: RolesEnv): RolesPlan {
 
 /**
  * db:roles 대상 대조 — 첫 SQL(10-roles.sql) 전에 부른다(리뷰 TP117-03). 어긋나면 아무것도 바꾸지 않고 멈춘다.
- *  - 대상 DB를 DATABASE_OWNER_URL에서 읽었으면 그 주소가 이 컨테이너를 가리켜야 한다: 호스트가 이 PC(localhost · 127.0.0.1 · ::1)이고
+ *  - 대상 DB를 DATABASE_OWNER_URL에서 읽었으면 그 주소가 이 컨테이너를 가리켜야 한다: (실제 연결이 읽는) 호스트가 이 PC(localhost · 127.0.0.1 · ::1)이고
  *    포트가 컨테이너의 5432 공개 포트(`docker port` — 개발 compose는 55432) 중 하나. 다른 서버를 가리키는 주소로 로컬 컨테이너의 같은 이름 DB를 바꾸지 않는다.
  *  - `--db`는 컨테이너 안 DB를 직접 고른 것이라 주소 대조는 하지 않는다.
  *  - DB가 컨테이너에 실제로 있어야 한다.

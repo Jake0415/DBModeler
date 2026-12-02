@@ -440,6 +440,104 @@ describe('DB 역할 · 권한 — 초기화 SQL로 역할을 만든 컨테이너
       expect(back).toEqual({ usage: false }); // 0002의 GRANT도 되돌아갔다
     } finally { await d.end(); }
   });
+
+  // ── 수정 2(리뷰 TP117-09) — 허용 표의 권한은 모두 재부여 옵션(WITH GRANT OPTION) 없음이 기준 ──
+
+  /** 업무 역할 4개(PUBLIC 포함)가 iam · audit · drizzle의 개체 · 기본 권한에 가진 재부여 옵션 수 */
+  const regrantable = async (c: Conn) => (await c.pool.query<{ n: number }>(`
+    with p(oid) as (select 0::oid union all select oid from pg_roles where rolname in ('neodb_app', 'neodb_ro', 'neodb_backup')),
+    acl(a) as (
+      select nspacl from pg_namespace where nspname in ('iam', 'audit', 'drizzle')
+      union all select c.relacl from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname in ('iam', 'audit', 'drizzle')
+      union all select att.attacl from pg_attribute att join pg_class c on c.oid = att.attrelid join pg_namespace n on n.oid = c.relnamespace where n.nspname in ('iam', 'audit', 'drizzle')
+      union all select f.proacl from pg_proc f join pg_namespace n on n.oid = f.pronamespace where n.nspname in ('iam', 'audit', 'drizzle')
+      union all select defaclacl from pg_default_acl)
+    select count(*)::int as n from acl, aclexplode(a) x where a is not null and x.is_grantable and x.grantee in (select oid from p)`)).rows[0]!.n;
+
+  it('다른 역할 · 슈퍼유저 기본 권한이 준 재부여 옵션(WITH GRANT OPTION)이 허용 권한에 남으면 0002가 끝 상태 점검에서 멈춘다 — 전부 되돌아간다(리뷰 TP117-09)', async () => {
+    const d = await freshDb('neodb_regrant', 2);
+    try {
+      await su.pool.query("do $$ begin if not exists (select 1 from pg_roles where rolname = 'neodb_it_eve') then create role neodb_it_eve nologin; end if; end $$");
+      const seq = (await d.s.pool.query<{ s: string }>("select c.oid::regclass::text as s from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = 'audit' and c.relkind = 'S' order by 1 limit 1")).rows[0]!.s;
+      const fn = 'audit.ensure_events_partition(timestamp with time zone)';
+      // 소유 계정이 다른 역할(eve)에 재부여 옵션을 주고, eve가 업무 역할에 ‘허용 표 안의 권한’을 재부여 옵션과 함께 준다 — 준 역할이 eve라 소유 계정은 회수할 수 없다
+      await d.o.pool.query(`grant usage on schema audit, iam to neodb_it_eve with grant option;
+        grant select on audit.events to neodb_it_eve with grant option;
+        grant usage on sequence ${seq} to neodb_it_eve with grant option;
+        grant execute on function ${fn} to neodb_it_eve with grant option`);
+      const asEve = async (sql: string) => {
+        const c = await d.s.pool.connect();
+        try { await c.query('begin'); await c.query('set local role neodb_it_eve'); await c.query(sql); await c.query('commit'); }
+        catch (e) { await c.query('rollback'); throw e; } finally { c.release(); }
+      };
+      const asSuper = (sql: string) => d.s.pool.query(sql);
+      const cases: Array<{ by: (sql: string) => Promise<unknown>; give: string; undo: string; why: RegExp }> = [
+        { by: asEve, give: 'grant select on audit.events to neodb_app with grant option', undo: 'revoke select on audit.events from neodb_app',
+          why: /허용 표 밖 권한이 남아 있습니다\(audit\.events: neodb_app SELECT WITH GRANT OPTION\(준 역할 neodb_it_eve\)\)/ },
+        { by: asEve, give: 'grant usage on schema iam to neodb_ro with grant option', undo: 'revoke usage on schema iam from neodb_ro',
+          why: /schema iam: neodb_ro USAGE WITH GRANT OPTION\(준 역할 neodb_it_eve\)/ },
+        { by: asEve, give: `grant usage on sequence ${seq} to neodb_app with grant option`, undo: `revoke usage on sequence ${seq} from neodb_app`,
+          why: /neodb_app USAGE WITH GRANT OPTION\(준 역할 neodb_it_eve\)/ },
+        { by: asEve, give: `grant execute on function ${fn} to neodb_app with grant option`, undo: `revoke execute on function ${fn} from neodb_app`,
+          why: /ensure_events_partition\(timestamp with time zone\): neodb_app EXECUTE WITH GRANT OPTION\(준 역할 neodb_it_eve\)/ },
+        // 슈퍼유저가 자기 이름으로 건 기본 권한 — 소유 계정은 다른 역할의 기본 권한을 바꿀 수 없다
+        { by: asSuper, give: 'alter default privileges for role neodb in schema audit grant select on tables to neodb_app with grant option',
+          undo: 'alter default privileges for role neodb in schema audit revoke all on tables from neodb_app',
+          why: /기본 권한\(만드는 역할 neodb · 스키마 audit · 표\): neodb_app SELECT WITH GRANT OPTION\(준 역할 neodb\)/ },
+        // 재부여 옵션이 없어도 허용 표 밖이면 멈춘다(기본 권한도 같은 허용 표)
+        { by: asSuper, give: 'alter default privileges for role neodb in schema audit grant update on tables to neodb_app',
+          undo: 'alter default privileges for role neodb in schema audit revoke all on tables from neodb_app',
+          why: /기본 권한\(만드는 역할 neodb · 스키마 audit · 표\): neodb_app UPDATE\(준 역할 neodb\)/ },
+      ];
+      for (const c of cases) {
+        await c.by(c.give);
+        const msg = await failText(migrate(d.o.db, { migrationsFolder: migrations }));
+        expect(msg, c.give).toMatch(c.why);
+        expect(msg, c.give).toMatch(/재부여 옵션.*아무것도 바꾸지 않았습니다/);
+        expect(await applied(d.o), c.give).toBe(2); // 한 트랜잭션 — 기록되지 않았다
+        const back = (await d.s.pool.query("select has_schema_privilege('neodb_app', 'audit', 'USAGE') as usage, has_table_privilege('neodb_app', 'audit.events', 'INSERT') as ins")).rows[0];
+        expect(back, c.give).toEqual({ usage: false, ins: false }); // 0002의 GRANT도 되돌아갔다(아무것도 안 바뀜)
+        await c.by(c.undo);
+      }
+      // 준 쪽에서 모두 회수하면 적용된다 — 허용 표와 같은 기본 권한(재부여 옵션 없는 SELECT)은 남아도 된다
+      await asSuper('alter default privileges for role neodb in schema audit grant select on tables to neodb_app');
+      await migrate(d.o.db, { migrationsFolder: migrations });
+      expect(await applied(d.o)).toBe(3);
+      expect(await regrantable(d.s)).toBe(0);
+    } finally { await d.end(); }
+  }, 120_000);
+
+  it('슈퍼유저 · 소유 계정이 준 재부여 옵션은 0002가 회수한다(소유 계정 이름으로 기록된다) — 허용분은 재부여 옵션 없이 다시 준다(리뷰 TP117-09)', async () => {
+    const d = await freshDb('neodb_regrant_own', 2);
+    try {
+      const fn = 'audit.ensure_events_partition(timestamp with time zone)';
+      await d.s.pool.query(`grant usage on schema iam, audit to neodb_app, neodb_ro with grant option;
+        grant select, insert on audit.events to neodb_app with grant option;
+        grant select on all tables in schema iam, audit to neodb_ro with grant option;
+        grant usage on all sequences in schema iam, audit to neodb_app with grant option;
+        grant select (act) on audit.events to neodb_ro with grant option;
+        grant execute on function ${fn} to neodb_app with grant option;
+        alter default privileges for role neodb_owner in schema iam, audit grant select on tables to neodb_app, neodb_ro with grant option;
+        alter default privileges for role neodb_owner in schema audit grant usage on sequences to neodb_app with grant option;
+        alter default privileges for role neodb_owner grant execute on functions to neodb_app with grant option`);
+      expect(await regrantable(d.s)).toBeGreaterThan(8); // 0002 전에는 재부여 옵션이 있다
+      await migrate(d.o.db, { migrationsFolder: migrations });
+      expect(await applied(d.o)).toBe(3);
+      expect(await regrantable(d.s)).toBe(0);
+      const p = (await d.s.pool.query(`select
+          has_table_privilege('neodb_app', 'audit.events', 'SELECT') as sel,
+          has_table_privilege('neodb_app', 'audit.events', 'SELECT WITH GRANT OPTION') as sel_regrant,
+          has_schema_privilege('neodb_ro', 'iam', 'USAGE WITH GRANT OPTION') as usage_regrant,
+          has_function_privilege('neodb_app', '${fn}', 'EXECUTE WITH GRANT OPTION') as fn_regrant`)).rows[0];
+      expect(p).toEqual({ sel: true, sel_regrant: false, usage_regrant: false, fn_regrant: false });
+      // 앱 역할은 받은 권한을 다른 역할에 다시 줄 수 없다
+      const a = createDb(pg.uri('neodb_app', 'neodb_regrant_own'), 1);
+      try {
+        await a.pool.query('grant select on audit.events to neodb_backup'); // 재부여 옵션이 없으면 경고만 나고 아무것도 주지 않는다
+        expect((await d.s.pool.query("select has_table_privilege('neodb_backup', 'audit.events', 'SELECT') as b")).rows[0]).toEqual({ b: false });
+      } finally { await a.pool.end(); }
+    } finally { await d.end(); }
+  }, 60_000);
 });
 
 describe('역할 없이 띄운 컨테이너 — 마이그레이션 0002가 이유를 보이며 멈춘다', () => {

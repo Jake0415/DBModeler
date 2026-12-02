@@ -137,4 +137,42 @@ describe('migrate · seed · db:roles 스크립트 — 실제 DB(역할 컨테�
       await su.pool.end();
     }
   }, 60_000);
+
+  it('db:roles: 주소에 host · port · options 쿼리 매개변수나 소켓 경로가 있으면 첫 SQL 전에 멈춘다(종료 코드 1) — 역할이 그대로(리뷰 TP117-07)', async () => {
+    process.env.NEODB_PG_CONTAINER = pg.name;
+    process.env.NEODB_PG_SUPERUSER = IT_SUPERUSER.user;
+    const su = createDb(pg.superUri(), 1);
+    const keep = process.env.DATABASE_OWNER_URL!; // 본문은 이 컨테이너 · 이 DB를 가리킨다 — 쿼리만 다른 곳을 가리킨다
+    const u = new URL(keep);
+    const otherPort = String(Number(u.port) >= 65535 ? 65534 : Number(u.port) + 1);
+    const pw = IT_ROLE_PASSWORDS.neodb_owner;
+    const cases: Array<{ url: string; why: RegExp }> = [
+      { url: `${keep}?host=db.example`, why: /쿼리 매개변수\(host\)/ },
+      { url: `${keep}?port=${otherPort}`, why: /쿼리 매개변수\(port\)/ },
+      { url: `${keep}?options=-c%20role%3Dneodb`, why: /쿼리 매개변수\(options\)/ },
+      { url: `postgres://neodb_owner:${pw}@%2Fvar%2Frun%2Fpostgresql/neodb_scripts`, why: /소켓 경로/ },
+      { url: `postgres://neodb_owner:${pw}@/neodb_scripts?host=/var/run/postgresql`, why: /소켓 경로/ },
+      { url: 'socket:/var/run/postgresql?db=neodb_scripts', why: /소켓 경로/ },
+    ];
+    try {
+      await su.pool.query('alter role neodb_backup createdb'); // 10-roles.sql이 돌면 NOCREATEDB로 되돌린다 — 첫 SQL이 돌지 않았다는 표시
+      const before = (await su.pool.query<{ s: string }>("select md5(string_agg(rolname || rolcreatedb::text || rolcanlogin::text || coalesce(rolpassword, ''), ',' order by rolname)) as s from pg_authid where rolname like 'neodb_%'")).rows[0]!.s;
+      for (const c of cases) {
+        process.env.DATABASE_OWNER_URL = c.url;
+        const exit = await run('roles');
+        expect(exit, text()).toHaveBeenCalledWith(1);
+        expect(text(), c.url).toMatch(c.why);
+        expect(text()).toMatch(/아무것도 바꾸지 않았습니다/);
+        expect(text()).not.toMatch(/역할 맞추기 대상:/); // 계획 단계에서 멈췄다 — docker 호출 전
+        expect(text()).not.toMatch(/— 10-roles.sql/);
+        for (const s of SECRETS) expect(text()).not.toContain(s);
+        const after = (await su.pool.query<{ s: string }>("select md5(string_agg(rolname || rolcreatedb::text || rolcanlogin::text || coalesce(rolpassword, ''), ',' order by rolname)) as s from pg_authid where rolname like 'neodb_%'")).rows[0]!.s;
+        expect(after, c.url).toBe(before); // 역할 속성 · 비밀번호 그대로(아무것도 안 바뀜)
+      }
+    } finally {
+      process.env.DATABASE_OWNER_URL = keep;
+      await su.pool.query('alter role neodb_backup nocreatedb');
+      await su.pool.end();
+    }
+  }, 60_000);
 });
