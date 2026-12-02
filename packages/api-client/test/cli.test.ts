@@ -90,6 +90,28 @@ describe('api:check 명령', () => {
     expect(c.err[2]).toContain('- POST /api/v1/auth/login (authLogin): x-perm 「@public」은 공개 · 세션 전용 허용 목록');
   });
 
+  it('[F-114] 허용 목록과 메서드가 다른 사본(로그인을 PUT으로)은 종료 코드 1', async () => {
+    const p = variant((d) => {
+      const item = d.paths['/api/v1/auth/login']!;
+      item.put = item.post!;
+      delete item.post;
+    });
+    const c = capture();
+    const code = await checkMain([p], open);
+    c.restore();
+    expect(code).toBe(1);
+    expect(c.err.join('\n')).toContain('- PUT /api/v1/auth/login (authLogin): 「@public」 operation의 메서드 · 경로(PUT /api/v1/auth/login)가 허용 목록의 「POST /api/v1/auth/login」와 다릅니다');
+  });
+
+  it('[F-112] webhooks가 있는 사본은 종료 코드 1', async () => {
+    const p = variant((d) => ((d as Record<string, unknown>).webhooks = {}));
+    const c = capture();
+    const code = await checkMain([p], open);
+    c.restore();
+    expect(code).toBe(1);
+    expect(c.err.join('\n')).toContain('- 문서: webhooks는 아직 지원하지 않습니다(지원 전)');
+  });
+
   it('[TP102-03] 허용 목록을 주지 않으면 저장소 목록 packages/api-client/contract/open-operations.json을 쓴다', () => {
     expect(OPEN_OPERATIONS_FILE.replaceAll('\\', '/')).toMatch(/packages\/api-client\/contract\/open-operations\.json$/);
   });

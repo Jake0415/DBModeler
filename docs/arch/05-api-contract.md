@@ -48,13 +48,13 @@
 표시만 붙이면 권한 검사를 피할 수 있으므로, **`"@public"` · `"@session"`을 쓸 수 있는 operation을 계약 파일 하나에 적는다.**
 
 ```json
-{ "operations": [ { "operationId": "authLogin", "perm": "@public", "reason": "로그인 전 흐름 — 로그인(아이디 · 비밀번호로 세션을 만든다)" } ] }
+{ "operations": [ { "operationId": "authLogin", "method": "POST", "path": "/api/v1/auth/login", "perm": "@public", "reason": "로그인 전 흐름 — 로그인(아이디 · 비밀번호로 세션을 만든다)" } ] }
 ```
 
-- 항목 = `operationId` · `perm`(`"@public"` · `"@session"`) · `reason`(이유 한 줄, 위 조건 중 무엇인지). operationId 순으로 적는다. 계약 담당만 바꾼다(`packages/*`).
-- **문서의 공개 · 세션 표시 operation = 목록**(표시까지 같음)이어야 `api:check`가 통과한다(§3 C10). 목록 밖 operation에 표시 → 위반, 목록과 표시가 다름 → 위반, 목록에 있는데 `x-perm`이 권한 id → 위반(목록이 낡음), **목록에 있는데 문서에 없는 operation → 위반**.
+- 항목 = `operationId` · `method`(대문자 HTTP 메서드, 예 `POST`) · `path`(문서의 경로 키, `/`로 시작) · `perm`(`"@public"` · `"@session"`) · `reason`(이유 한 줄, 위 조건 중 무엇인지) — 다섯 모두 필수. operationId 순으로 적는다. 계약 담당만 바꾼다(`packages/*`).
+- **문서의 공개 · 세션 표시 operation = 목록**(**operationId · 메서드 · 경로 · 표시 넷이 모두 같음**)이어야 `api:check`가 통과한다(§3 C10). 목록 밖 operation에 표시 → 위반, 목록과 표시가 다름 → 위반, 목록과 메서드 · 경로가 다름 → 위반(operationId · 표시는 그대로 두고 메서드 · 경로만 바꿔 공개 범위를 넓히는 통로를 막는다 — 메서드 · 경로를 바꾸면 목록도 바꾸고 ‘권한 영향 있음’), 목록에 있는데 `x-perm`이 권한 id → 위반(목록이 낡음), **목록에 있는데 문서에 없는 operation → 위반**.
   - 문서에 없는 항목을 경고가 아니라 위반으로 하는 근거: 지운 operation의 이름이 목록에 남아 있으면, 나중에 같은 이름으로 만든 operation이 **목록 변경(diff) 없이** 공개 표시를 달 수 있다. 목록이 바뀌어야만 공개 · 세션 operation이 늘어나게 하려는 것이므로 목록은 문서와 정확히 같아야 한다. 경고는 CI 출력에 묻힌다.
-- **목록 변경 = 권한 영향 있음.** 이 파일을 바꾸는 작업은 완료 보고에 ‘권한 영향 있음 — 공개/세션 operation 추가 · 삭제 · 표시 변경(operationId · 이유)’을 적는다. 리뷰와 권한 감사가 이 파일의 diff를 본다. (PERMS 권한표 변경과는 따로다 — `rbac-matrix` · `perm-matrix.json`은 바뀌지 않는다.)
+- **목록 변경 = 권한 영향 있음.** 이 파일을 바꾸는 작업은 완료 보고에 ‘권한 영향 있음 — 공개/세션 operation 추가 · 삭제 · 표시 · 메서드 · 경로 변경(operationId · 이유)’을 적는다. 리뷰와 권한 감사가 이 파일의 diff를 본다. (PERMS 권한표 변경과는 따로다 — `rbac-matrix` · `perm-matrix.json`은 바뀌지 않는다.)
 - 지금 내용은 시험용 조각 기준(`authLogin` `@public` 하나)이다. T-P1-02c가 실제 문서(02b) 기준으로 바꾼다(§4-2). api-client 시험은 시험용 조각의 목록 [sample.open-operations.json](../../packages/api-client/test/fixtures/sample.open-operations.json)을 쓴다.
 
 ### 1-2. 계약 조각 예 (시험용 조각 [sample.openapi.json](../../packages/api-client/test/fixtures/sample.openapi.json)에서)
@@ -109,9 +109,10 @@ await api.call('approvalsApprove', { path: { id }, ifMatch: rev, idempotencyKey:
 | C7 | `x-errors` 각 코드의 HTTP 상태 칸이 `responses`에 있음(정확한 값 · `4XX` · `default`) |
 | C8 | 성공 응답(2xx)이 하나 이상 |
 | C9 | 오류 응답(`4xx` · `5xx` · `4XX` · `5XX` · `default`)의 예시(`example` · `examples.*.value`)마다 `code` 문자열이 있고 · domain 코드 · 상태와 맞음(정확한 상태 = 같음, 범위 = 같은 계열, `default` = 4xx/5xx) · `x-errors`에 있음. `examples`는 이름 → 예시 표. 응답 · media · 예시 `$ref`는 끝까지 따라간다 |
-| C10 | `"@public"` · `"@session"` operation = 허용 목록(§1-1-1) — 목록 밖 표시 · 표시 다름 · 목록에 있는데 권한 id · 목록에 있는데 문서에 없음은 위반. 목록 파일 모양(`{ operations: [{ operationId, perm, reason }] }` · 이름 규칙 · 이유 비지 않음 · 겹침 없음)도 본다 |
+| C10 | `"@public"` · `"@session"` operation = 허용 목록(§1-1-1) — operationId · 메서드 · 경로 · 표시 넷이 모두 같아야 한다. 목록 밖 표시 · 표시 다름 · 메서드 · 경로 다름 · 목록에 있는데 권한 id · 목록에 있는데 문서에 없음은 위반. 목록 파일 모양(`{ operations: [{ operationId, method, path, perm, reason }] }` · 이름 규칙 · 메서드는 대문자 HTTP 메서드 · 경로는 `/`로 시작 · 이유 비지 않음 · 겹침 없음)도 본다 |
 | C11 | 문서의 모든 `$ref`가 문서 안 JSON 포인터(`#/…`)이고 끝까지 풀린다 — 문서 밖(외부 파일 · URL) · 포인터 아님(`#이름`) · 가리키는 곳 없음 · 순환 · 문자열 아님은 위반(위치 `참조 #/…`). 순환 = 참조 연쇄가 도는 것 + 가리킨 곳의 **하위를 거쳐** 그 참조로 돌아오는 것(재귀 스키마 — 방문 중인 경로를 추적해 순환을 닫는 자리에서 알리고, 검사는 자리마다 한 번만 방문해 끝난다). 글자 그대로의 데이터(`example` · `examples` 배열 · 예시 `value` · `default` · `const` · `enum` · `x-` 확장) 안의 `$ref`는 참조로 보지 않는다 |
 | C12 | Path Item `$ref`를 끝까지 풀어 그 operation도 C3 ~ C10으로 검사 · 생성한다. Path Item · 응답은 객체(참조가 가리킨 값 포함) · `$ref`가 있는 Path Item에 operation을 함께 적지 않음 — 연쇄의 모든 자리(시작 = 위치 `경로 …`, 가운데 · 끝 = `참조 #/…`)와 경로가 참조하지 않는 `components.pathItems` 항목까지. 함께 적은 operation도 C3 ~ C10 검사에 넣는다(숨기지 못하게) |
+| C13 | **지원 전**: 문서에 `webhooks`(비어 있어도) · operation 안에 `callbacks`(`$ref`로 가리킨 것 포함)가 있으면 위반 — 그 안의 operation은 C3 ~ C12 검사 · 생성 대상이 아니라 검사를 거치지 않은 operation 통로가 된다. 지원할 때 검사 · 생성 범위와 함께 이 규칙을 바꾼다 |
 
 종료 코드: 0 통과 · 1 계약 위반(허용 목록 모양 위반 포함) · 2 쓰는 법 · 문서 · 허용 목록 파일이 없음 · JSON 아님. `api:generate`도 먼저 이 검사를 돌려 **위반이 있으면 생성하지 않는다**.
 
@@ -133,7 +134,7 @@ await api.call('approvalsApprove', { path: { id }, ifMatch: rev, idempotencyKey:
 - **x-perm 대조(02b 완료 기준 — 손으로 적지 않음)**:
   1. 문서 내보내기에서 `x-perm`을 쓰는 곳은 **가드가 읽는 메타데이터(권한 id · 공개 · 세션 표시)를 옮기는 한 곳뿐**이다. 핸들러 · 컨트롤러에 `x-perm` 값을 따로 적지 않는다(`@ApiExtension('x-perm', …)` 직접 쓰기 금지).
   2. BE 시험 하나가 앱의 모든 라우트에서 가드 메타데이터를 모으고(가드와 같은 읽기 함수), 내보낸 `apps/api/openapi/openapi.json`의 같은 operation(메서드 + 경로)의 `x-perm`과 **하나하나** 비교한다 — 값이 다른 operation 0 · 문서에 없는 라우트 0 · 라우트가 없는 operation 0(권한 id 배열은 순서 무시). 이 시험이 가드와 문서가 같은 값을 본다는 증거다.
-  3. 공개 · 세션 표시가 붙은 라우트는 §1-1 조건(로그인 전 흐름 · 자기 자신 대상)에 맞아야 한다. 허용 목록(§1-1-1)에 없는 것이 있으면 BE는 목록을 고치지 않고(계약 파일) 그 operation(operationId · 표시 · 이유)을 보고 → 조정자가 계약 담당에게 목록 변경을 맡긴다(‘권한 영향 있음’).
+  3. 공개 · 세션 표시가 붙은 라우트는 §1-1 조건(로그인 전 흐름 · 자기 자신 대상)에 맞아야 한다. 허용 목록(§1-1-1)에 없는 것이 있으면 BE는 목록을 고치지 않고(계약 파일) 그 operation(operationId · 메서드 · 경로 · 표시 · 이유)을 보고 → 조정자가 계약 담당에게 목록 변경을 맡긴다(‘권한 영향 있음’).
 - 완료 확인: 2의 대조 시험 통과 + `npm run api:check`(기본 입력) 종료 코드 0(목록 변경을 기다리는 동안은 남은 위반이 3의 허용 목록 항목뿐임을 보고).
 
 ### 4-2. T-P1-02c(계약)가 이어받을 것
@@ -163,3 +164,4 @@ await api.call('approvalsApprove', { path: { id }, ifMatch: rev, idempotencyKey:
 - 2026-12-02 T-P1-02: 처음 작성 — 계약 조각 규칙 · x-perm · x-errors · api-client 구조 · 검사 규칙 C1 ~ C9 · 생성기 선택.
 - 2026-12-02 T-P1-02 수정 1(리뷰 TP102-01 ~ 03): `$ref` 끝까지 풀기 · 못 푸는 참조 위반(§1 참조 행 · C11 · C12) · 오류 예시 `code` 필수 · 범위 상태 계열 · `default` 검사(C9) · 공개 · 세션 표시 조건과 허용 목록(§1-1 · §1-1-1 · C10) · 02b x-perm 대조 절차(§4-1) · 02c 목록 갱신(§4-2).
 - 2026-12-02 T-P1-02 수정 2(재리뷰 TP102-04 · 05): Path Item 참조 연쇄의 모든 자리에서 `$ref` + operation 병기 위반(§1 참조 행 · C12) · 하위를 거쳐 돌아오는 순환(재귀 스키마)도 순환으로 위반(§1 참조 행 · C11) — 재귀 스키마는 허용하지 않는다(기존 ‘순환 금지’ 그대로, 뜻만 분명히).
+- 2026-12-02 T-P1-F114(F-114 · F-112): 허용 목록 항목에 `method` · `path` 필수 — operationId · 메서드 · 경로 · 표시 넷을 대조(§1-1-1 · C10, 목록 모양 · 예시 갱신) · `webhooks` · `callbacks`가 있으면 ‘지원 전’으로 위반(C13 신설). 허용 목록 내용은 그대로(`authLogin` `@public` 하나, `POST /api/v1/auth/login`).

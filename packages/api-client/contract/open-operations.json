@@ -1,6 +1,6 @@
 {
-  "$comment": "공개(@public) · 세션 전용(@session) operation 허용 목록 — 규칙 docs/arch/05-api-contract.md §1-1. operationId 순으로 적고, 바꾸면 보고에 ‘권한 영향 있음’. 지금은 시험용 조각(test/fixtures/sample.openapi.json) 기준 — T-P1-02c가 실제 문서 기준으로 바꾼다.",
+  "$comment": "공개(@public) · 세션 전용(@session) operation 허용 목록 — 규칙 docs/arch/05-api-contract.md §1-1. 항목마다 operationId · method · path가 문서의 operation과 같아야 하고(§3 C10), operationId 순으로 적고, 바꾸면 보고에 ‘권한 영향 있음’. 지금은 시험용 조각(test/fixtures/sample.openapi.json) 기준 — T-P1-02c가 실제 문서 기준으로 바꾼다.",
   "operations": [
-    { "operationId": "authLogin", "perm": "@public", "reason": "로그인 전 흐름 — 로그인(아이디 · 비밀번호로 세션을 만든다)" }
+    { "operationId": "authLogin", "method": "POST", "path": "/api/v1/auth/login", "perm": "@public", "reason": "로그인 전 흐름 — 로그인(아이디 · 비밀번호로 세션을 만든다)" }
   ]
 }

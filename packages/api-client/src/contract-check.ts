@@ -22,9 +22,13 @@ export const API_PREFIX = '/api/v1/';
  */
 export const OPERATION_ID_PATTERN = /^[a-z]+(?:[A-Z](?:[a-z]+|(?=[0-9]|$))|[0-9]+(?=[A-Z]|$))*$/;
 
-/** 공개 · 세션 전용 허용 목록의 한 줄 */
+/** 공개 · 세션 전용 허용 목록의 한 줄 — 문서의 operation과 operationId · 메서드 · 경로 · 표시 넷이 모두 같아야 한다 */
 export interface OpenOperation {
   readonly operationId: string;
+  /** HTTP 메서드(대문자, 예 POST) */
+  readonly method: Uppercase<HttpMethod>;
+  /** 문서의 경로 키(예 /api/v1/auth/login) */
+  readonly path: string;
   readonly perm: OpenPerm;
   /** 권한 id 없이 부르는 이유 한 줄 */
   readonly reason: string;
@@ -255,17 +259,21 @@ export function listOperations(doc: unknown): OperationEntry[] {
 
 // ── 공개 · 세션 전용 허용 목록 ─────────────────────────────
 
+const UPPER_METHODS: readonly string[] = HTTP_METHODS.map((m) => m.toUpperCase());
+
 function openEntryProblem(e: unknown, n: string, ids: ReadonlySet<string>): string | undefined {
-  if (!isObj(e)) return `${n}: { operationId, perm, reason } 객체가 아닙니다`;
+  if (!isObj(e)) return `${n}: { operationId, method, path, perm, reason } 객체가 아닙니다`;
   const id = e.operationId;
   if (typeof id !== 'string' || !OPERATION_ID_PATTERN.test(id)) return `${n}: operationId가 이름 규칙에 맞는 문자열이 아닙니다`;
   if (e.perm !== PUBLIC_PERM && e.perm !== SESSION_PERM) return `${n}(${id}): perm은 "${PUBLIC_PERM}" · "${SESSION_PERM}" 중 하나입니다`;
+  if (typeof e.method !== 'string' || !UPPER_METHODS.includes(e.method)) return `${n}(${id}): method는 ${UPPER_METHODS.join(' · ')} 중 하나(대문자)입니다`;
+  if (typeof e.path !== 'string' || !e.path.startsWith('/')) return `${n}(${id}): path는 /로 시작하는 문서 경로 문자열입니다`;
   if (typeof e.reason !== 'string' || e.reason.trim() === '') return `${n}(${id}): reason(이유 한 줄)이 비었습니다`;
   if (ids.has(id)) return `${n}(${id}): operationId가 목록에 이미 있습니다`;
   return undefined;
 }
 
-/** 허용 목록 파일 내용(`{ operations: [{ operationId, perm, reason }] }`) → 항목 · 위반. 틀린 항목은 쓰지 않는다 */
+/** 허용 목록 파일 내용(`{ operations: [{ operationId, method, path, perm, reason }] }`) → 항목 · 위반. 틀린 항목은 쓰지 않는다 */
 export function parseOpenOperations(raw: unknown): { entries: OpenOperation[]; violations: ContractViolation[] } {
   const where = '허용 목록';
   if (!isObj(raw) || !Array.isArray(raw.operations)) return { entries: [], violations: [{ where, reason: '{ "operations": [ … ] } 모양이 아닙니다' }] };
@@ -276,9 +284,9 @@ export function parseOpenOperations(raw: unknown): { entries: OpenOperation[]; v
     const problem = openEntryProblem(e, `${i + 1}번째 항목`, ids);
     if (problem !== undefined) violations.push({ where, reason: problem });
     else {
-      const ok = e as { operationId: string; perm: OpenPerm; reason: string };
+      const ok = e as unknown as OpenOperation;
       ids.add(ok.operationId);
-      entries.push({ operationId: ok.operationId, perm: ok.perm, reason: ok.reason });
+      entries.push({ operationId: ok.operationId, method: ok.method, path: ok.path, perm: ok.perm, reason: ok.reason });
     }
   });
   return { entries, violations };
@@ -322,6 +330,13 @@ function errorSamples(doc: Obj, status: string, response: Obj): { samples: [stri
   return { samples, problems };
 }
 
+/**
+ * 지원 전 구역(C13 · F-112) — webhooks · callbacks 안의 operation은 검사(C3 ~ C12) · 생성 대상이 아니라
+ * 검사를 거치지 않은 operation 통로가 된다. 지원할 때까지 있으면(비어 있어도) 위반
+ */
+const unsupported = (key: 'webhooks' | 'callbacks') =>
+  `${key}는 아직 지원하지 않습니다(지원 전) — 그 안의 operation은 검사 · 생성 대상이 아니라 검사를 거치지 않은 operation 통로가 됩니다. 지원할 때까지 문서에 적지 않습니다`;
+
 /** OpenAPI 문서를 계약 규칙으로 검사한다. 위반이 없으면 빈 배열 */
 export function checkContract(doc: unknown, ctx: ContractContext): ContractViolation[] {
   if (!isObj(doc)) return [{ where: '문서', reason: 'JSON 객체가 아닙니다' }];
@@ -334,6 +349,7 @@ export function checkContract(doc: unknown, ctx: ContractContext): ContractViola
     v.push({ where: '문서', reason: `openapi 판이 3.1.x가 아닙니다(받은 값: ${JSON.stringify(doc.openapi ?? null)})` });
   }
   v.push(...auditRefs(doc));
+  if (Object.hasOwn(doc, 'webhooks')) v.push({ where: '문서', reason: unsupported('webhooks') });
   const { ops, violations: pathViolations } = collectOperations(doc);
   v.push(...pathViolations);
   if (ops.length === 0) {
@@ -349,6 +365,7 @@ export function checkContract(doc: unknown, ctx: ContractContext): ContractViola
     const add = (reason: string) => v.push({ where, reason });
 
     if (!path.startsWith(API_PREFIX)) add(`경로가 ${API_PREFIX}로 시작하지 않습니다(운영 점검 경로는 문서에서 뺀다)`);
+    if (Object.hasOwn(op, 'callbacks')) add(unsupported('callbacks'));
 
     // operationId
     if (id === undefined) add('operationId가 없습니다');
@@ -363,7 +380,13 @@ export function checkContract(doc: unknown, ctx: ContractContext): ContractViola
     if (perm === undefined) add(`x-perm이 없습니다 — 권한 id를 적거나, 공개면 "${PUBLIC_PERM}", 로그인만 필요하면 "${SESSION_PERM}"(둘 다 허용 목록에 있는 operation만)`);
     else if (perm === PUBLIC_PERM || perm === SESSION_PERM) {
       if (listed === undefined) add(`x-perm 「${perm}」은 공개 · 세션 전용 허용 목록(${OPEN_OPERATIONS_PATH})에 있는 operation만 씁니다 — 공개는 로그인 전 흐름, 세션은 자기 자신 대상만. 목록에 넣으면 보고에 ‘권한 영향 있음’`);
-      else if (listed.perm !== perm) add(`x-perm 「${perm}」이 허용 목록의 「${listed.perm}」과 다릅니다`);
+      else {
+        if (listed.perm !== perm) add(`x-perm 「${perm}」이 허용 목록의 「${listed.perm}」과 다릅니다`);
+        // 메서드 · 경로도 대조 — operationId · 표시만 두고 메서드 · 경로를 바꿔 공개 범위를 넓히지 못하게(F-114)
+        if (listed.method !== method || listed.path !== path) {
+          add(`「${perm}」 operation의 메서드 · 경로(${method} ${path})가 허용 목록의 「${listed.method} ${listed.path}」와 다릅니다 — 공개 · 세션 operation의 메서드 · 경로를 바꾸면 허용 목록도 같이 바꿉니다(목록 변경 = 보고에 ‘권한 영향 있음’)`);
+        }
+      }
     } else {
       if (listed !== undefined) add(`허용 목록에는 「${listed.perm}」으로 있는데 x-perm이 권한 id입니다 — 목록에서 빼거나 표시를 맞춥니다`);
       if (typeof perm === 'string') {

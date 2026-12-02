@@ -1,6 +1,6 @@
 {
   "$comment": "시험용 조각(sample.openapi.json)의 공개 · 세션 전용 허용 목록 — api-client 시험 전용. 저장소 목록은 ../../contract/open-operations.json",
   "operations": [
-    { "operationId": "authLogin", "perm": "@public", "reason": "로그인 전 흐름 — 로그인" }
+    { "operationId": "authLogin", "method": "POST", "path": "/api/v1/auth/login", "perm": "@public", "reason": "로그인 전 흐름 — 로그인" }
   ]
 }
