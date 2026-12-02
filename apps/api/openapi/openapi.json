@@ -1,0 +1,739 @@
+{
+  "components": {
+    "schemas": {
+      "ApiError": {
+        "properties": {
+          "code": {
+            "description": "packages/domain ERROR_CODES 중 하나",
+            "enum": [
+              "AUTH_REQUIRED",
+              "AUTH_INVALID_CREDENTIALS",
+              "AUTH_ACCOUNT_LOCKED",
+              "AUTH_ACCOUNT_STOPPED",
+              "AUTH_ACCOUNT_EXPIRED",
+              "AUTH_TEMP_PASSWORD_EXPIRED",
+              "AUTH_PASSWORD_MISMATCH",
+              "AUTH_PASSWORD_WEAK",
+              "AUTH_PASSWORD_SAME",
+              "SESSION_EXPIRED",
+              "SESSION_REVOKED",
+              "SESSION_PASSWORD_CHANGE_REQUIRED",
+              "SESSION_ORIGIN_MISMATCH",
+              "FORBIDDEN",
+              "FORBIDDEN_SCOPE",
+              "FORBIDDEN_STALE_PERMISSION",
+              "FORBIDDEN_SELF_ROLE_CHANGE",
+              "VALIDATION_REQUIRED_INPUT",
+              "VALIDATION_REQUIRED_SELECT",
+              "VALIDATION_FORMAT",
+              "VALIDATION_MALFORMED",
+              "NOT_FOUND",
+              "CONFLICT_STALE_REVISION",
+              "CONFLICT_DUPLICATE",
+              "CONFLICT_STATE",
+              "LOCK_HELD",
+              "SERVER_INTERNAL",
+              "SERVER_UNAVAILABLE",
+              "SERVER_AUDIT_FAILED"
+            ],
+            "type": "string"
+          },
+          "detail": {
+            "description": "화면이 쓰는 추가 값(개인정보 · 내부 경로 금지)"
+          },
+          "field": {
+            "description": "입력 검증의 칸 이름",
+            "type": "string"
+          },
+          "message": {
+            "description": "디자인 가이드 §11.2 형식 문구",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ],
+        "type": "object"
+      },
+      "AuditEvent": {
+        "properties": {
+          "act": {
+            "type": "string"
+          },
+          "actorId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "actorName": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "after": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "before": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "forId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "ip": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "enum": [
+              "admin",
+              "work"
+            ],
+            "type": "string"
+          },
+          "result": {
+            "enum": [
+              "ok",
+              "denied",
+              "failed"
+            ],
+            "type": "string"
+          },
+          "sysCode": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "target": {
+            "type": "string"
+          },
+          "why": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "at",
+          "actorId",
+          "actorName",
+          "forId",
+          "act",
+          "target",
+          "why",
+          "sysCode",
+          "kind",
+          "result",
+          "ip",
+          "before",
+          "after"
+        ],
+        "type": "object"
+      },
+      "ChangePasswordRequest": {
+        "properties": {
+          "current": {
+            "type": "string"
+          },
+          "next": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "current",
+          "next"
+        ],
+        "type": "object"
+      },
+      "LoginRequest": {
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "password": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "password"
+        ],
+        "type": "object"
+      },
+      "LoginResult": {
+        "properties": {
+          "ok": {
+            "const": true
+          },
+          "pwChangeRequired": {
+            "description": "임시 비밀번호 — 바꾸기 전에는 비밀번호 변경만 된다",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "pwChangeRequired"
+        ],
+        "type": "object"
+      },
+      "Me": {
+        "properties": {
+          "can": {
+            "description": "할 수 있는 권한 id(packages/rules PERMS)",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "in",
+              "out",
+              "aud",
+              null
+            ],
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "pwChangeRequired": {
+            "type": "boolean"
+          },
+          "roleNames": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "roles": {
+            "items": {
+              "enum": [
+                "modeler",
+                "biz",
+                "da",
+                "owner",
+                "admin",
+                "auditor"
+              ],
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "systems": {
+            "description": "시스템 코드 목록 또는 [\"전체\"]",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "until": {
+            "description": "사용 기한(YYYY-MM-DD)",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "roles",
+          "roleNames",
+          "systems",
+          "kind",
+          "until",
+          "pwChangeRequired",
+          "can"
+        ],
+        "type": "object"
+      },
+      "Ok": {
+        "properties": {
+          "ok": {
+            "const": true
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "type": "object"
+      }
+    }
+  },
+  "info": {
+    "contact": {},
+    "description": "apps/api에서 내보낸 문서(npm run api:export) — 손으로 고치지 않는다. 규칙 docs/arch/05-api-contract.md",
+    "title": "NeoDB API",
+    "version": "0.1.0"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/api/v1/audit": {
+      "get": {
+        "operationId": "auditListEvents",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AuditEvent"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "감사 로그 최근 50건"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "AUTH_REQUIRED": {
+                    "value": {
+                      "code": "AUTH_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 로그인이 필요합니다. 로그인한 뒤 다시 시도하세요"
+                    }
+                  },
+                  "SESSION_EXPIRED": {
+                    "value": {
+                      "code": "SESSION_EXPIRED",
+                      "message": "요청을 처리하지 않았습니다. 세션이 만료됐습니다. 다시 로그인하세요"
+                    }
+                  },
+                  "SESSION_REVOKED": {
+                    "value": {
+                      "code": "SESSION_REVOKED",
+                      "message": "요청을 처리하지 않았습니다. 이 기기의 세션이 로그아웃됐습니다. 다시 로그인하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "FORBIDDEN": {
+                    "value": {
+                      "code": "FORBIDDEN",
+                      "message": "{roles}만 {action}할 수 있습니다"
+                    }
+                  },
+                  "SESSION_PASSWORD_CHANGE_REQUIRED": {
+                    "value": {
+                      "code": "SESSION_PASSWORD_CHANGE_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 임시 비밀번호로 로그인했습니다. 새 비밀번호를 먼저 정하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN"
+          }
+        },
+        "tags": [
+          "Audit"
+        ],
+        "x-errors": [
+          "AUTH_REQUIRED",
+          "SESSION_EXPIRED",
+          "SESSION_REVOKED",
+          "SESSION_PASSWORD_CHANGE_REQUIRED",
+          "FORBIDDEN"
+        ],
+        "x-perm": "audit.view"
+      }
+    },
+    "/api/v1/auth/login": {
+      "post": {
+        "operationId": "authLogin",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoginRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoginResult"
+                }
+              }
+            },
+            "description": "로그인함 — 세션 쿠키를 함께 보낸다"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "AUTH_ACCOUNT_EXPIRED": {
+                    "value": {
+                      "code": "AUTH_ACCOUNT_EXPIRED",
+                      "message": "사용 기한({until})이 지난 계정입니다. 사업 담당자나 관리자에게 기한 연장을 요청하세요"
+                    }
+                  },
+                  "AUTH_ACCOUNT_LOCKED": {
+                    "value": {
+                      "code": "AUTH_ACCOUNT_LOCKED",
+                      "message": "비밀번호를 여러 번 틀려 계정이 잠겼습니다. {minutes}분 뒤 다시 시도하거나 관리자에게 잠금 해제를 요청하세요"
+                    }
+                  },
+                  "AUTH_ACCOUNT_STOPPED": {
+                    "value": {
+                      "code": "AUTH_ACCOUNT_STOPPED",
+                      "message": "사용이 중지된 계정입니다. 관리자에게 문의하세요"
+                    }
+                  },
+                  "AUTH_INVALID_CREDENTIALS": {
+                    "value": {
+                      "code": "AUTH_INVALID_CREDENTIALS",
+                      "message": "ID 또는 비밀번호가 맞지 않습니다. 계속 틀리면 계정이 잠길 수 있습니다"
+                    }
+                  },
+                  "AUTH_TEMP_PASSWORD_EXPIRED": {
+                    "value": {
+                      "code": "AUTH_TEMP_PASSWORD_EXPIRED",
+                      "message": "임시 비밀번호의 사용 기한(24시간)이 지났습니다. 관리자에게 다시 발급을 요청하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — AUTH_INVALID_CREDENTIALS · AUTH_ACCOUNT_LOCKED · AUTH_ACCOUNT_STOPPED · AUTH_ACCOUNT_EXPIRED · AUTH_TEMP_PASSWORD_EXPIRED"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "SESSION_ORIGIN_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ORIGIN_MISMATCH",
+                      "message": "요청을 처리하지 않았습니다. 다른 출처에서 온 요청입니다. NeoDB 화면에서 다시 시도하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SESSION_ORIGIN_MISMATCH"
+          }
+        },
+        "tags": [
+          "Auth"
+        ],
+        "x-errors": [
+          "AUTH_INVALID_CREDENTIALS",
+          "AUTH_ACCOUNT_LOCKED",
+          "AUTH_ACCOUNT_STOPPED",
+          "AUTH_ACCOUNT_EXPIRED",
+          "AUTH_TEMP_PASSWORD_EXPIRED",
+          "SESSION_ORIGIN_MISMATCH"
+        ],
+        "x-perm": "@public"
+      }
+    },
+    "/api/v1/auth/logout": {
+      "post": {
+        "operationId": "authLogout",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok"
+                }
+              }
+            },
+            "description": "로그아웃함 — 세션 쿠키를 지운다"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "AUTH_REQUIRED": {
+                    "value": {
+                      "code": "AUTH_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 로그인이 필요합니다. 로그인한 뒤 다시 시도하세요"
+                    }
+                  },
+                  "SESSION_EXPIRED": {
+                    "value": {
+                      "code": "SESSION_EXPIRED",
+                      "message": "요청을 처리하지 않았습니다. 세션이 만료됐습니다. 다시 로그인하세요"
+                    }
+                  },
+                  "SESSION_REVOKED": {
+                    "value": {
+                      "code": "SESSION_REVOKED",
+                      "message": "요청을 처리하지 않았습니다. 이 기기의 세션이 로그아웃됐습니다. 다시 로그인하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "SESSION_ORIGIN_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ORIGIN_MISMATCH",
+                      "message": "요청을 처리하지 않았습니다. 다른 출처에서 온 요청입니다. NeoDB 화면에서 다시 시도하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SESSION_ORIGIN_MISMATCH"
+          }
+        },
+        "tags": [
+          "Auth"
+        ],
+        "x-errors": [
+          "AUTH_REQUIRED",
+          "SESSION_EXPIRED",
+          "SESSION_REVOKED",
+          "SESSION_ORIGIN_MISMATCH"
+        ],
+        "x-perm": "@session"
+      }
+    },
+    "/api/v1/auth/me": {
+      "get": {
+        "operationId": "authGetMe",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Me"
+                }
+              }
+            },
+            "description": "나 — 역할 · 담당 · 할 수 있는 일"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "AUTH_REQUIRED": {
+                    "value": {
+                      "code": "AUTH_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 로그인이 필요합니다. 로그인한 뒤 다시 시도하세요"
+                    }
+                  },
+                  "SESSION_EXPIRED": {
+                    "value": {
+                      "code": "SESSION_EXPIRED",
+                      "message": "요청을 처리하지 않았습니다. 세션이 만료됐습니다. 다시 로그인하세요"
+                    }
+                  },
+                  "SESSION_REVOKED": {
+                    "value": {
+                      "code": "SESSION_REVOKED",
+                      "message": "요청을 처리하지 않았습니다. 이 기기의 세션이 로그아웃됐습니다. 다시 로그인하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED"
+          }
+        },
+        "tags": [
+          "Auth"
+        ],
+        "x-errors": [
+          "AUTH_REQUIRED",
+          "SESSION_EXPIRED",
+          "SESSION_REVOKED"
+        ],
+        "x-perm": "@session"
+      }
+    },
+    "/api/v1/auth/password": {
+      "post": {
+        "operationId": "authChangePassword",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangePasswordRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok"
+                }
+              }
+            },
+            "description": "비밀번호를 바꿈 — 다른 세션은 끝나고 새 세션 쿠키를 보낸다"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "AUTH_PASSWORD_MISMATCH": {
+                    "value": {
+                      "code": "AUTH_PASSWORD_MISMATCH",
+                      "message": "비밀번호를 바꾸지 않았습니다. 지금 비밀번호가 맞지 않습니다. 다시 입력하세요"
+                    }
+                  },
+                  "AUTH_PASSWORD_SAME": {
+                    "value": {
+                      "code": "AUTH_PASSWORD_SAME",
+                      "message": "비밀번호를 바꾸지 않았습니다. 지금 비밀번호와 같습니다. 지금과 다른 비밀번호를 입력하세요"
+                    }
+                  },
+                  "AUTH_PASSWORD_WEAK": {
+                    "value": {
+                      "code": "AUTH_PASSWORD_WEAK",
+                      "message": "비밀번호를 바꾸지 않았습니다. 새 비밀번호가 규칙에 맞지 않습니다(비밀번호 규칙: {problems}). 규칙에 맞는 새 비밀번호를 입력하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — AUTH_PASSWORD_MISMATCH · AUTH_PASSWORD_WEAK · AUTH_PASSWORD_SAME"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "AUTH_REQUIRED": {
+                    "value": {
+                      "code": "AUTH_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 로그인이 필요합니다. 로그인한 뒤 다시 시도하세요"
+                    }
+                  },
+                  "SESSION_EXPIRED": {
+                    "value": {
+                      "code": "SESSION_EXPIRED",
+                      "message": "요청을 처리하지 않았습니다. 세션이 만료됐습니다. 다시 로그인하세요"
+                    }
+                  },
+                  "SESSION_REVOKED": {
+                    "value": {
+                      "code": "SESSION_REVOKED",
+                      "message": "요청을 처리하지 않았습니다. 이 기기의 세션이 로그아웃됐습니다. 다시 로그인하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "SESSION_ORIGIN_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ORIGIN_MISMATCH",
+                      "message": "요청을 처리하지 않았습니다. 다른 출처에서 온 요청입니다. NeoDB 화면에서 다시 시도하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SESSION_ORIGIN_MISMATCH"
+          }
+        },
+        "tags": [
+          "Auth"
+        ],
+        "x-errors": [
+          "AUTH_REQUIRED",
+          "AUTH_PASSWORD_MISMATCH",
+          "AUTH_PASSWORD_WEAK",
+          "AUTH_PASSWORD_SAME",
+          "SESSION_EXPIRED",
+          "SESSION_REVOKED",
+          "SESSION_ORIGIN_MISMATCH"
+        ],
+        "x-perm": "@session"
+      }
+    }
+  },
+  "servers": [],
+  "tags": []
+}

@@ -1,0 +1,209 @@
+import 'reflect-metadata';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { Controller, Get, HttpException, Post } from '@nestjs/common';
+import { Reflector } from '@nestjs/core';
+import { beforeAll, describe, expect, it } from 'vitest';
+import { ERROR_CODES, ERRORS, type Actor } from '@neodb/domain';
+import { runCheck } from '../../../packages/api-client/src/cli/shared.js';
+import { AppModule } from '../src/app.module.js';
+import { AppGuard, Can, Public, PwChangeAllowed } from '../src/auth/guards.js';
+import { SessionOnly, readPermMeta } from '../src/auth/perm-meta.js';
+import { Errors } from '../src/common/error-meta.js';
+import { buildOpenApiDocument, serializeDocument, writeOpenApiDocument } from '../src/openapi/document.js';
+import { collectRoutes, comparePerms, controllersOf, type RouteInfo } from '../src/openapi/routes.js';
+
+// T-P1-02b — API 앱에서 OpenAPI 문서 내보내기 · x-perm 대조(05 §4-1 · F-113). 추적 ID: 없음
+const OPENAPI_FILE = fileURLToPath(new URL('../openapi/openapi.json', import.meta.url));
+type Doc = { openapi: string; paths: Record<string, Record<string, Record<string, unknown>>>; components: Record<string, Record<string, unknown>> } & Record<string, unknown>;
+type Op = { operationId: string; 'x-perm'?: unknown; 'x-errors'?: string[]; responses: Record<string, Resp> };
+type Resp = { content?: Record<string, { schema?: unknown; examples: Record<string, { value: { code: string } }> }> };
+
+/** 시험용 가짜 컨트롤러 — 시험 파일은 tsconfig 밖이라 데코레이터 문법 대신 Reflect.decorate로 붙인다 */
+function fakeController(path: string, handlers: Record<string, MethodDecorator[]>): new () => object {
+  class Fake {}
+  for (const [name, decorators] of Object.entries(handlers)) {
+    Object.defineProperty(Fake.prototype, name, { value: function handler() {}, writable: true, configurable: true });
+    const desc = Object.getOwnPropertyDescriptor(Fake.prototype, name)!;
+    Object.defineProperty(Fake.prototype, name, (Reflect.decorate(decorators, Fake.prototype, name, desc) as PropertyDescriptor | undefined) ?? desc);
+  }
+  Reflect.decorate([Controller(path) as ClassDecorator], Fake);
+  return Fake;
+}
+
+let built: Doc;
+let routes: RouteInfo[];
+const ops = (d: Doc) => Object.entries(d.paths).flatMap(([path, item]) => Object.entries(item).map(([m, op]) => ({ method: m.toUpperCase(), path, op: op as unknown as Op })));
+const opOf = (d: Doc, method: string, path: string) => ops(d).find((o) => o.method === method && o.path === path)?.op;
+
+beforeAll(async () => {
+  built = (await buildOpenApiDocument()) as Doc;
+  routes = collectRoutes(controllersOf(AppModule));
+});
+
+describe('OpenAPI 문서 — 모양 · 이름', () => {
+  it('OpenAPI 3.1 · webhooks · callbacks 없음 · 운영 점검 경로 빠짐', () => {
+    expect(built.openapi).toMatch(/^3\.1\./);
+    expect(Object.hasOwn(built, 'webhooks')).toBe(false);
+    expect(JSON.stringify(built)).not.toContain('"callbacks"');
+    expect(Object.keys(built.paths).some((p) => /healthz|readyz/.test(p))).toBe(false);
+  });
+
+  it('operationId는 {모듈}{동사}{대상} — 지금 라우트 전부', () => {
+    const got = ops(built).map((o) => `${o.method} ${o.path} ${o.op.operationId}`).sort();
+    expect(got).toEqual([
+      'GET /api/v1/audit auditListEvents',
+      'GET /api/v1/auth/me authGetMe',
+      'POST /api/v1/auth/login authLogin',
+      'POST /api/v1/auth/logout authLogout',
+      'POST /api/v1/auth/password authChangePassword',
+    ]);
+  });
+
+  it('오류 응답은 ApiError 참조 · 예시 code는 domain 코드이고 그 상태 · x-errors와 맞다', () => {
+    expect(built.components.schemas!.ApiError).toBeDefined();
+    for (const { op } of ops(built)) {
+      const errs = op['x-errors']!;
+      expect(Array.isArray(errs)).toBe(true);
+      for (const code of errs) expect(ERROR_CODES).toContain(code);
+      const byStatus = new Map<string, string[]>();
+      for (const c of errs) byStatus.set(String(ERRORS[c as keyof typeof ERRORS].status), [...(byStatus.get(String(ERRORS[c as keyof typeof ERRORS].status)) ?? []), c]);
+      for (const [status, codes] of byStatus) {
+        const media = op.responses[status]?.content?.['application/json'];
+        expect(media?.schema).toEqual({ $ref: '#/components/schemas/ApiError' });
+        expect(Object.values(media!.examples).map((e) => e.value.code).sort()).toEqual([...codes].sort());
+      }
+      // 오류 응답 칸은 x-errors에서만 생긴다
+      const errStatuses = Object.keys(op.responses).filter((s) => /^[45]/.test(s));
+      expect(errStatuses.sort()).toEqual([...byStatus.keys()].sort());
+    }
+  });
+
+  it('x-errors는 가드 메타데이터 + 핸들러 @Errors에서 자동 — 로그인 · 감사 목록', () => {
+    expect(opOf(built, 'POST', '/api/v1/auth/login')!['x-errors']).toEqual([
+      'AUTH_INVALID_CREDENTIALS', 'AUTH_ACCOUNT_LOCKED', 'AUTH_ACCOUNT_STOPPED', 'AUTH_ACCOUNT_EXPIRED', 'AUTH_TEMP_PASSWORD_EXPIRED', 'SESSION_ORIGIN_MISMATCH',
+    ]);
+    expect(opOf(built, 'GET', '/api/v1/audit')!['x-errors']).toEqual([
+      'AUTH_REQUIRED', 'SESSION_EXPIRED', 'SESSION_REVOKED', 'SESSION_PASSWORD_CHANGE_REQUIRED', 'FORBIDDEN',
+    ]);
+    expect(opOf(built, 'GET', '/api/v1/auth/me')!['x-errors']).toEqual(['AUTH_REQUIRED', 'SESSION_EXPIRED', 'SESSION_REVOKED']);
+  });
+});
+
+describe('x-perm 대조 — 가드 메타데이터 ↔ 내보낸 문서(F-113)', () => {
+  it('커밋된 apps/api/openapi/openapi.json의 모든 operation x-perm = 가드 메타데이터(값 다름 0 · 문서에 없음 0 · 라우트 없음 0 · 표시 빠짐 0)', () => {
+    const file = JSON.parse(readFileSync(OPENAPI_FILE, 'utf8')) as Doc;
+    expect(routes.filter((r) => !r.excluded).length).toBe(5);
+    expect(comparePerms(routes, file)).toEqual([]);
+  });
+
+  it('라우트별 x-perm 값', () => {
+    const table = Object.fromEntries(routes.filter((r) => !r.excluded).map((r) => [`${r.method} ${r.path}`, r.perm]));
+    expect(table).toEqual({
+      'POST /api/v1/auth/login': '@public',
+      'POST /api/v1/auth/logout': '@session',
+      'POST /api/v1/auth/password': '@session',
+      'GET /api/v1/auth/me': '@session',
+      'GET /api/v1/audit': 'audit.view',
+    });
+    expect(routes.filter((r) => r.excluded).map((r) => r.path).sort()).toEqual(['/healthz', '/readyz']);
+  });
+
+  describe('대조가 실제로 잡는다 — 시험용 가짜 컨트롤러', () => {
+    const FakeController = fakeController('fake', {
+      a: [Can('audit.view'), Get('a')],
+      b: [SessionOnly(), Get('b')],
+      c: [Get('c')], // 권한 표시 빠짐
+      d: [Public(), Post('d/:id')],
+    });
+    const fakeRoutes = collectRoutes([FakeController]);
+    const fakeDoc = (over: Record<string, unknown> = {}) => ({
+      paths: {
+        '/api/v1/fake/a': { get: { operationId: 'fakeA', 'x-perm': 'audit.view' } },
+        '/api/v1/fake/b': { get: { operationId: 'fakeB', 'x-perm': '@session' } },
+        '/api/v1/fake/c': { get: { operationId: 'fakeC' } },
+        '/api/v1/fake/d/{id}': { post: { operationId: 'fakeD', 'x-perm': '@public' } },
+        ...over,
+      },
+    });
+
+    it('표시 빠진 라우트만 있으면 그것 하나만 실패', () => {
+      expect(comparePerms(fakeRoutes, fakeDoc())).toEqual(['GET /api/v1/fake/c: 권한 표시 없음 — @Public · @Can · @SessionOnly 중 하나를 붙이세요(가드는 지금 세션만 확인합니다)']);
+    });
+    it('값 다름', () => {
+      const p = comparePerms(fakeRoutes, fakeDoc({ '/api/v1/fake/a': { get: { 'x-perm': 'dict.view' } } }));
+      expect(p).toContain('GET /api/v1/fake/a: x-perm 「"dict.view"」이 가드의 「"audit.view"」과 다릅니다');
+    });
+    it('문서에 없음 · 라우트 없음', () => {
+      const d = fakeDoc();
+      delete (d.paths as Record<string, unknown>)['/api/v1/fake/b'];
+      (d.paths as Record<string, unknown>)['/api/v1/fake/z'] = { put: { 'x-perm': '@session' } };
+      const p = comparePerms(fakeRoutes, d);
+      expect(p).toContain('GET /api/v1/fake/b: 문서에 없는 라우트입니다');
+      expect(p).toContain('PUT /api/v1/fake/z: 앱에 없는 operation입니다');
+    });
+    it('공개 표시가 권한 id보다 앞선다(가드와 같은 순서) · 세션 표시보다 권한 id가 앞선다', () => {
+      const PrecController = fakeController('p', { x: [Public(), Can('audit.view'), Get('x')], y: [SessionOnly(), Can('audit.view'), Get('y')] });
+      expect(collectRoutes([PrecController]).map((r) => r.perm)).toEqual(['@public', 'audit.view']);
+    });
+    it('@Errors · 가드에서 x-errors를 만든다(쓰기 요청은 출처 검사 · 변경 전용 세션 허용이면 변경 요구 없음)', () => {
+      const ErrController = fakeController('e', { x: [PwChangeAllowed(), SessionOnly(), Errors('CONFLICT_STATE', 'AUTH_PASSWORD_WEAK'), Post()] });
+      expect(collectRoutes([ErrController])[0]!.errors).toEqual(['AUTH_REQUIRED', 'AUTH_PASSWORD_WEAK', 'SESSION_EXPIRED', 'SESSION_REVOKED', 'SESSION_ORIGIN_MISMATCH', 'CONFLICT_STATE']);
+    });
+  });
+
+  it('가드가 같은 메타데이터로 판정한다 — 세션 없음 → 공개만 통과 · 권한 없는 세션 → 권한 id만 403 · 변경 전용 세션 → 변경 허용만', async () => {
+    const actor = { id: 'u1', name: '시험', roles: [], systems: [], status: 'active' } as unknown as Actor;
+    const run = async (r: RouteInfo, session: unknown) => {
+      const guard = new AppGuard(new Reflector(), { resolve: async () => session } as never);
+      const req = { method: r.method, headers: {}, cookies: { neodb_sid: 't' } };
+      const ctx = { switchToHttp: () => ({ getRequest: () => req }), getHandler: () => r.handler, getClass: () => r.controller } as never;
+      try { return await guard.canActivate(ctx); } catch (e) { return (e as HttpException).getStatus(); }
+    };
+    for (const r of routes.filter((x) => !x.excluded)) {
+      expect(await run(r, null)).toBe(r.perm === '@public' ? true : 401);
+      expect(await run(r, { actor, pwChangeOnly: false, sessionId: 's' })).toBe(r.perm === '@public' || r.perm === '@session' ? true : 403);
+      const pwOk = readPermMeta(new Reflector(), [r.handler, r.controller]).pwChangeAllowed;
+      if (r.perm !== '@public') expect(await run(r, { actor, pwChangeOnly: true, sessionId: 's' })).toBe(pwOk ? (r.perm === '@session' ? true : 403) : 403);
+    }
+  });
+});
+
+describe('내보내기 · 계약 검사', () => {
+  it('같은 코드면 같은 글자 — 두 번 만들어도 같고 커밋된 파일과 같다(2칸 들여쓰기 · 끝 줄바꿈)', async () => {
+    const a = serializeDocument(built);
+    const b = serializeDocument(await buildOpenApiDocument());
+    expect(a).toBe(b);
+    expect(a.endsWith('}\n')).toBe(true);
+    expect(a).toContain('\n  "openapi"');
+    // 커밋된 파일과 같다 — Windows core.autocrlf 체크아웃의 CRLF는 git이 LF로 되돌리므로 줄바꿈만 맞춰 비교
+    expect(readFileSync(OPENAPI_FILE, 'utf8').replace(/\r\n/g, '\n')).toBe(a);
+  });
+
+  it('writeOpenApiDocument — 파일에 같은 글자를 쓰고 operation 수를 돌려준다', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'neodb-openapi-'));
+    try {
+      const file = join(dir, 'sub', 'openapi.json');
+      expect(await writeOpenApiDocument(file)).toBe(5);
+      expect(readFileSync(file, 'utf8')).toBe(serializeDocument(built));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('api:check — 남은 위반은 허용 목록(02c가 바꿈)에 없는 공개 · 세션 operation뿐', () => {
+    const file = JSON.parse(readFileSync(OPENAPI_FILE, 'utf8'));
+    const open = new Set(routes.filter((r) => r.perm === '@public' || r.perm === '@session').map((r) => `${r.method} ${r.path}`));
+    const res = runCheck(file);
+    if (!res.ok) throw new Error(res.message);
+    const violations = res.violations;
+    // 지금 허용 목록(시험용 조각 기준 authLogin 하나) — 세션 표시 3개가 남는다. 02c가 목록을 바꾸면 0이 된다
+    expect(violations.length).toBeLessThanOrEqual(open.size);
+    for (const v of violations) {
+      expect(v.reason).toContain('허용 목록');
+      expect([...open].some((k) => v.where.startsWith(k))).toBe(true);
+    }
+  });
+});

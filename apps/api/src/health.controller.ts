@@ -1,7 +1,10 @@
 import { Controller, Get, Inject, ServiceUnavailableException } from '@nestjs/common';
+import { ApiExcludeController } from '@nestjs/swagger';
 import type { Pool } from 'pg';
 import { POOL } from './common/db.provider.js';
 
+/** 운영 점검 경로 — OpenAPI 문서에서 뺀다(05 §0) */
+@ApiExcludeController()
 @Controller()
 export class HealthController {
   constructor(@Inject(POOL) private readonly pool: Pool) {}

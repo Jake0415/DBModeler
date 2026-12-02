@@ -33,7 +33,8 @@
     "dev:api": "npm run dev -w @neodb/api",
     "test:coverage": "vitest run --coverage",
     "api:generate": "tsc -b packages/api-client && node packages/api-client/dist/cli/generate.js",
-    "api:check": "tsc -b packages/api-client && node packages/api-client/dist/cli/check.js"
+    "api:check": "tsc -b packages/api-client && node packages/api-client/dist/cli/check.js",
+    "api:export": "tsc -b apps/api && node apps/api/dist/openapi/export.js"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",
