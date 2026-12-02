@@ -12,9 +12,32 @@
 npm ci                        # lock 기준 설치(01 §14.1)
 cp .env.example .env          # 개발 기본값
 npm run db:up                 # PostgreSQL 18.7(T-P0-04, 2026-12-02) → localhost:55432 (infra/data/pg에 저장)
-npm run db:migrate            # packages/db/migrations 적용
+npm run db:migrate            # packages/db/migrations 적용(소유 계정 DATABASE_OWNER_URL)
 npm run db:seed               # 최초 관리자(admin) — 임시 비밀번호를 한 번만 출력, 24시간
 ```
+
+### DB 역할 · 주소 두 개(T-P1-17 — 인프라 03 §6.1 · §14 I-03)
+개발에서도 운영과 같은 역할로 권한 분리를 시험한다.
+
+| 역할 | 권한 | 쓰는 곳 · 주소 |
+|---|---|---|
+| `neodb_owner` | DB · 스키마 · 표 · 함수 소유, DDL | `npm run db:migrate` · `db:seed` · `db:seed:test` — **`DATABASE_OWNER_URL`** |
+| `neodb_app` | `iam` SELECT/INSERT/UPDATE/DELETE, `audit` **INSERT · SELECT만**(UPDATE · DELETE · TRUNCATE 거부), 파티션 함수 실행 | api(· collab · worker) — **`DATABASE_URL`** |
+| `neodb_ro` | 두 스키마 SELECT, 기본 트랜잭션 읽기 전용 | 점검 · 보고(선택) |
+| `neodb_backup` | `REPLICATION` · 설정 읽기 · 체크포인트 · 백업 함수 실행(업무 표 읽기 없음) | 백업(I-06) |
+
+- `DATABASE_OWNER_URL`이 없으면 migrate · seed · seed:test는 **실패**한다(`DATABASE_URL`로 넘어가지 않는다). 대상 알림은 `대상 DB: <DB> (<호스트>, DATABASE_OWNER_URL · 사용자 neodb_owner)` — 비밀번호 없이.
+- 비밀번호는 파일에 쓰지 않는다: 개발 = `infra/docker-compose.dev.yml`의 `NEODB_*_PASSWORD`(개발 전용 값, `.env.example` 주소 · `worktree-env.ps1`과 같음), 운영 = 비밀 파일을 읽어 같은 이름의 환경 변수로 초기화 psql에만 넘긴다(I-05).
+- 만드는 곳: 새 볼륨은 `infra/postgres/initdb`(`10-roles.sql` 역할 → `20-database.sql` DB 소유 · 접속 · 기존 개체 소유 이전)가 자동으로. 업무 표 권한 · 기본 권한 · 파티션 함수 `SECURITY DEFINER`(F-099) · `pg_trgm`은 마이그레이션 `0002`(소유 계정으로만 — 역할이 없거나, 다른 계정이거나, 소유가 안 옮겨진 DB면 이유를 보이며 멈춘다).
+- 설정 파일: 운영 `infra/postgres/postgresql.conf`(§6.1 값), 개발 `infra/postgres/postgresql.dev.conf`(같은 키 · 낮춘 값 · WAL 보관 끔) — compose가 `config_file`로 넣는다. 통합 시험 컨테이너도 같은 SQL · 개발 설정으로 뜬다(`apps/api/test/integration/pg.ts` `startRolePg`), 앱 시험 연결은 `neodb_app`.
+- 새 업무 스키마를 만드는 마이그레이션은 같은 마이그레이션에서 `GRANT USAGE ON SCHEMA <s> TO neodb_app, neodb_ro` + `ALTER DEFAULT PRIVILEGES FOR ROLE neodb_owner IN SCHEMA <s> …`를 준다(스키마 단위로만 — 전역 기본 권한은 `audit`에도 UPDATE · DELETE를 연다).
+
+### 이미 있는 개발 볼륨에 역할 맞추기(한 번 — 초기화 SQL은 새 볼륨에서만 돈다)
+1. `.env`에 두 주소(`.env.example` 참고): `DATABASE_URL=postgres://neodb_app:…/neodb`, `DATABASE_OWNER_URL=postgres://neodb_owner:…/neodb`.
+2. `npm run db:up` — compose가 바뀌었으면 컨테이너를 다시 만든다(볼륨 · 행은 그대로, 설정 파일 · 환경 변수 반영).
+3. `npm run db:roles` — 슈퍼유저 `neodb`로 같은 SQL을 `DATABASE_OWNER_URL`의 DB(또는 `-- --db <이름>`)에 실행: 역할 만들기 · 속성 다시 맞춤 · 개체 소유를 `neodb_owner`로(행은 건드리지 않음). 다시 실행해도 안전하다.
+4. `npm run db:migrate` — 0002가 업무 표 권한을 맞춘다.
+- 되돌리기: `.env`의 `DATABASE_URL`을 다시 슈퍼유저 주소로 바꾸면 앱은 예전처럼 돈다(권한 · 소유 변경은 남아도 슈퍼유저에는 영향 없음).
 
 ### PostgreSQL 16 → 18 전환(16으로 쓰던 체크아웃 한 번)
 18 이미지는 16 데이터 폴더를 읽지 못하고 초기화를 멈춘다. 주 버전 업그레이드라 데이터 폴더를 새로 만든다.
@@ -39,6 +62,7 @@ npm run dev:api               # http://localhost:4310/api/v1  (healthz · readyz
 
 ## worktree (Orca 작업)
 - 준비: `scripts/worktree-env.ps1`(Orca 설정 스크립트 `-Seed -TestAccounts`) — worktree 전용 DB · 포트 · `.env`와 **의존성 접합**. main 체크아웃에서는 실행되지 않는다.
+- DB 역할(T-P1-17): 공용 개발 컨테이너에 역할 4개를 맞추고(`10-roles.sql`, 다시 실행 안전), worktree DB를 `neodb_owner` 소유로 만든 뒤 `20-database.sql`(기존 worktree DB면 개체 소유도 이전)을 돌린다. `.env`에 `DATABASE_URL`(neodb_app) · `DATABASE_OWNER_URL`(neodb_owner) 두 주소를 쓴다.
 - 의존성: Orca는 루트 `node_modules`만 main 체크아웃으로 접합한다. 스크립트가 main에 있는 `apps/*/node_modules` · `packages/*/node_modules`(루트로 끌어올려지지 않은 의존성 — F-059 정리 뒤 지금은 없음, 안전망으로 남김)를 같은 경로에 접합(Junction)으로 만든다. 다시 실행해도 그대로(멱등)이다. ‘main 접합’ = 접합(Junction)이고 대상이 main 체크아웃의 같은 상대 경로 `node_modules`인 것 — 만들기와 떼기가 같은 판정을 쓴다. 그 밖(실제 폴더 · 다른 곳을 가리키는 접합 · 심볼릭 링크)은 건드리지 않고 경고만 낸다. DB · `.env`는 두고 접합만 맞추려면 `-ModulesOnly`.
 - 의존성 판 정리(F-059, 2026-12-02): `npm dedupe` + lock 재생성으로 tslib 2.9.1 · find-my-way 9.10.2 · light-my-request 6.8.1 · `@nestjs/*` · file-type 22.3.0을 루트 한 판으로 맞췄다(판은 올림만). 깨끗한 `npm ci` 뒤 `apps/api/node_modules`는 생기지 않는다 — 다시 생기면 lock이 갈린 것이니 계약 담당에게 알린다.
 - main에 새 워크스페이스 안쪽 `node_modules`가 생기면(main에서 `npm install` 뒤) worktree에서 `-ModulesOnly`를 다시 실행한다.
@@ -52,7 +76,8 @@ npm run dev:api               # http://localhost:4310/api/v1  (healthz · readyz
 | `packages/rules` | 권한표 PERMS · `canUser` · `canUserAct`(자기 승인 · 위임 · 독립성) · `lineGaps` · `canUserSeeDoc` — 목업 `app.js`에서 순수 함수로 옮김, 테스트 15건 |
 | `packages/db` | Drizzle 스키마(`iam` 계정 · 역할 · 담당 · 세션 · 예약 ID, `audit.events`) · 마이그레이션 · 시드 |
 | `apps/api` | NestJS(Fastify) — `/healthz` · `/readyz` · `POST /auth/login|logout|password` · `GET /auth/me` · `GET /audit`, 전역 가드(세션 · 같은 출처 쓰기 · 임시 비밀번호 전용 세션 · `@Can` 권한) |
-| `infra/docker-compose.dev.yml` | 개발용 PostgreSQL |
+| `infra/docker-compose.dev.yml` | 개발용 PostgreSQL(역할 비밀번호 환경 변수 · 초기화 SQL · 설정 파일) |
+| `infra/postgres` | `postgresql.conf`(운영 §6.1) · `postgresql.dev.conf`(개발) · `initdb/10-roles.sql` · `initdb/20-database.sql`(역할 4개 · DB 소유 · 접속) |
 
 ## API 동작 (확인함)
 - 로그인: 비밀번호를 먼저 확인 — 틀리면 없는 ID · 잠김 · 중지와 상관없이 ‘ID 또는 비밀번호가 맞지 않습니다’. 5회 틀리면 10분 잠김.

@@ -30,6 +30,7 @@
     "db:migrate": "npm run migrate -w @neodb/db",
     "db:seed": "npm run seed -w @neodb/db",
     "db:seed:test": "npm run seed:test -w @neodb/db",
+    "db:roles": "npm run roles -w @neodb/db",
     "dev:api": "npm run dev -w @neodb/api",
     "test:coverage": "vitest run --coverage"
   },

@@ -1,13 +1,20 @@
 import { fileURLToPath } from 'node:url';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
-import { createDb, describeDbTarget, formatDbError } from '../index.js';
+import { createDb, describeDbTarget, formatDbError, ownerDbUrl } from '../index.js';
+import { ownerPreflight } from '../roles.js';
 
-/** 마이그레이션은 배포 때 한 번만 실행한다 (백엔드 구성안 §8 · §13.7) */
+/**
+ * 마이그레이션은 배포 때 한 번만 실행한다 (백엔드 구성안 §8 · §13.7).
+ * 소유 계정(neodb_owner) 주소 DATABASE_OWNER_URL로만 — 없으면 DATABASE_URL(앱 계정)로 넘어가지 않고 실패한다(T-P1-17).
+ */
 async function main() {
-  console.log(describeDbTarget());
-  const { db, pool } = createDb(undefined, 1);
-  await migrate(db, { migrationsFolder: fileURLToPath(new URL('../../migrations', import.meta.url)) });
-  await pool.end();
+  const url = ownerDbUrl();
+  console.log(describeDbTarget(process.env, 'DATABASE_OWNER_URL'));
+  const { db, pool } = createDb(url, 1);
+  try {
+    await ownerPreflight(pool);
+    await migrate(db, { migrationsFolder: fileURLToPath(new URL('../../migrations', import.meta.url)) });
+  } finally { await pool.end(); }
   console.log('마이그레이션을 적용했습니다');
 }
 main().catch((e) => { console.error(formatDbError(e)); process.exit(1); });

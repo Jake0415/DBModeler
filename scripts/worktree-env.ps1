@@ -6,6 +6,9 @@
   - 작업 이름 = 현재 브랜치에서 'impl/' 를 뺀 것(또는 -Name).
   - DB 이름: neodb_<정리한 이름 앞 40자>_<원래 이름 해시 12자리> — 이름이 비슷해도 겹치지 않는다.
     이미 배정된 worktree는 기록된 DB 이름을 그대로 쓴다.
+  - DB 역할(인프라 03 §6.1, T-P1-17): 역할 4개를 infra/postgres/initdb/10-roles.sql로 맞추고(클러스터 단위 · 다시 실행 안전),
+    새 DB는 neodb_owner 소유로 만든 뒤 20-database.sql로 접속 · 소유를 맞춘다(기존 DB도 — 슈퍼유저 소유 개체를 neodb_owner로, 행은 그대로).
+    .env 에는 주소 두 개: DATABASE_URL = 앱 계정 neodb_app, DATABASE_OWNER_URL = 소유 계정 neodb_owner(마이그레이션 · 시드).
   - API_PORT: 4400 ~ 4899, WEB_PORT = API_PORT + 1000. 다른 worktree에 배정된 포트와 사용 중인 포트는 피한다.
   - 배정 기록: <git 공용 디렉터리>/neodb-worktrees.json (모든 worktree가 같이 본다), 동시 실행은 잠금으로 막는다.
   - 기본 체크아웃(main 폴더)에서는 실행하지 않는다 — main 은 기본 DB 'neodb' 와 .env 그대로.
@@ -67,8 +70,14 @@ if ($Prune) {
 
 $Container = 'neodb-dev-postgres'
 $PgUser = 'neodb'
-$PgPass = 'neodb-dev'
 $PgHostPort = 55432
+# 역할 비밀번호 — 개발 전용 값(infra/docker-compose.dev.yml NEODB_*_PASSWORD · .env.example 주소와 같아야 한다, packages/db/test/db-roles.test.ts가 본다)
+$RolePasswords = [ordered]@{
+  'NEODB_OWNER_PASSWORD' = 'neodb-owner-dev'
+  'NEODB_APP_PASSWORD' = 'neodb-app-dev'
+  'NEODB_RO_PASSWORD' = 'neodb-ro-dev'
+  'NEODB_BACKUP_PASSWORD' = 'neodb-backup-dev'
+}
 $PortMin = 4400
 $PortSpan = 500
 
@@ -93,6 +102,30 @@ function Invoke-Psql([string]$sql) {
   $r = Invoke-Native 'docker' @('exec', '-e', 'PGOPTIONS=-c client_min_messages=warning', $Container, 'psql', '-U', $PgUser, '-d', 'postgres', '-q', '-v', 'ON_ERROR_STOP=1', '-tA', '-c', $sql)
   if ($r.Code -ne 0) { throw "psql 실패(종료 코드 $($r.Code)): $($r.Err)" }
   return $r.Out
+}
+# 초기화 SQL(infra/postgres/initdb/<파일>)을 컨테이너에 복사해 슈퍼유저 psql로 실행한다 — 개발 compose 초기화 · npm run db:roles 와 같은 SQL.
+# 역할 비밀번호는 docker exec -e <이름>으로만 넘긴다(값은 이 프로세스 환경에서 잠깐 — 명령 줄에 쓰지 않는다). NOTICE 줄만 보여 준다.
+function Invoke-PsqlFile([string]$file, [string]$dbName) {
+  $src = Join-Path $root "infra\postgres\initdb\$file"
+  if (-not (Test-Path -LiteralPath $src -PathType Leaf)) { throw "초기화 SQL이 없습니다: $src" }
+  $dst = "/tmp/neodb-wt-$PID-$file"
+  $r = Invoke-Native 'docker' @('cp', $src, "${Container}:$dst")
+  if ($r.Code -ne 0) { throw "docker cp 실패($file): $($r.Err)" }
+  $argv = @('exec', '-e', 'PGCLIENTENCODING=UTF8')
+  foreach ($k in $RolePasswords.Keys) { $argv += @('-e', $k) }
+  $argv += @($Container, 'psql', '-X', '-q', '-v', 'ON_ERROR_STOP=1', '-U', $PgUser, '-d', $dbName, '-f', $dst)
+  $prevEnc = [Console]::OutputEncoding
+  try {
+    foreach ($k in $RolePasswords.Keys) { Set-Item -Path "Env:$k" -Value $RolePasswords[$k] }
+    [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
+    $r = Invoke-Native 'docker' $argv
+  } finally {
+    [Console]::OutputEncoding = $prevEnc
+    foreach ($k in $RolePasswords.Keys) { Remove-Item -Path "Env:$k" -ErrorAction SilentlyContinue }
+    Invoke-Native 'docker' @('exec', $Container, 'rm', '-f', $dst) | Out-Null
+  }
+  if ($r.Code -ne 0) { throw "초기화 SQL 실패($file, DB $dbName, 종료 코드 $($r.Code)): $($r.Err)" }
+  foreach ($l in ("$($r.Out)`n$($r.Err)" -split "`r?`n")) { if ($l -match 'NOTICE:\s*(.*)$') { Write-Host "  $($Matches[1])" } }
 }
 function Get-NormPath([string]$p) { return [System.IO.Path]::GetFullPath($p).TrimEnd('\', '/').ToLowerInvariant() }
 function Test-SamePath([string]$a, [string]$b) { try { return (Get-NormPath $a) -eq (Get-NormPath $b) } catch { return $false } }
@@ -351,8 +384,10 @@ try {
   if (Test-Path $envPath) { $lines = [System.IO.File]::ReadAllLines($envPath, [System.Text.Encoding]::UTF8) }
   elseif (Test-Path (Join-Path $root '.env.example')) { $lines = [System.IO.File]::ReadAllLines((Join-Path $root '.env.example'), [System.Text.Encoding]::UTF8) }
   else { throw '.env 와 .env.example 이 모두 없습니다.' }
-  $url = "postgres://${PgUser}:${PgPass}@localhost:${PgHostPort}/$db"
-  $set = [ordered]@{ DATABASE_URL = $url; API_PORT = "$port"; WEB_PORT = "$webPort" }
+  # 주소 두 개(T-P1-17): 앱 = neodb_app, 마이그레이션 · 시드 = neodb_owner
+  $url = "postgres://neodb_app:$($RolePasswords['NEODB_APP_PASSWORD'])@localhost:${PgHostPort}/$db"
+  $ownerUrl = "postgres://neodb_owner:$($RolePasswords['NEODB_OWNER_PASSWORD'])@localhost:${PgHostPort}/$db"
+  $set = [ordered]@{ DATABASE_URL = $url; DATABASE_OWNER_URL = $ownerUrl; API_PORT = "$port"; WEB_PORT = "$webPort" }
   $out = New-Object System.Collections.Generic.List[string]
   $done = @{}
   foreach ($l in $lines) {
@@ -379,8 +414,12 @@ try {
   Write-Registry $reg
   $created = $false
   try {
+    # 역할(클러스터 단위 — 모든 worktree · main이 같이 쓴다, 다시 실행 안전). 잠금 안에서 돌려 동시 실행의 CREATE ROLE 충돌을 막는다
+    Invoke-PsqlFile '10-roles.sql' 'postgres'
     if ($Reset -and $exists -eq '1') { Invoke-Psql "DROP DATABASE IF EXISTS `"$db`" WITH (FORCE)" | Out-Null; $exists = '' }
-    if ($exists -ne '1') { Invoke-Psql "CREATE DATABASE `"$db`" OWNER $PgUser" | Out-Null; $created = $true }
+    if ($exists -ne '1') { Invoke-Psql "CREATE DATABASE `"$db`" OWNER neodb_owner" | Out-Null; $created = $true }
+    # DB 소유 · 접속 · 기존 개체 소유 이전(슈퍼유저로 마이그레이션된 기존 worktree DB도 — 행은 그대로)
+    Invoke-PsqlFile '20-database.sql' $db
   } catch {
     Remove-Item $tmpEnv -Force -ErrorAction SilentlyContinue
     if (-not $hadEntry) { $reg.Remove($rootKey); Write-Registry $reg }

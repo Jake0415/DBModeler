@@ -1,7 +1,8 @@
 import { hash } from '@node-rs/argon2';
 import { TEST_ACCOUNTS } from '@neodb/domain';
 import { and, inArray, sql } from 'drizzle-orm';
-import { createDb, DEFAULT_DATABASE_URL } from '../index.js';
+import { createDb, describeDbTarget, ownerDbUrl } from '../index.js';
+import { ownerPreflight } from '../roles.js';
 import { users, userRoles, userSystems, sessions, auditEvents } from '../schema.js';
 
 /**
@@ -43,10 +44,12 @@ async function main() {
   const pw = process.env.TEST_PASSWORD;
   if (!pw || pw.length < 12) throw new Error('TEST_PASSWORD(12자 이상)가 없습니다. .env.example 을 참고해 .env 에 넣으세요.');
 
-  const url = process.env.DATABASE_URL ?? DEFAULT_DATABASE_URL;
+  const url = ownerDbUrl(); // 소유 계정 주소만 — 없으면 이유를 보이며 실패(T-P1-17)
+  console.log(describeDbTarget(process.env, 'DATABASE_OWNER_URL'));
   assertDevDatabase(url);
 
   const { db, pool } = createDb(url, 1);
+  await ownerPreflight(pool);
   const ids = TEST_ACCOUNTS.map((a) => a.id);
   const pwHash = await hash(pw);
   const now = new Date();

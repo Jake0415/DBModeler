@@ -1,0 +1,118 @@
+/**
+ * DB 역할 4개(인프라 03 §6.1 역할 분리 표) — 초기화 SQL(infra/postgres/initdb)과 개발 스크립트(npm run db:roles)가 같은 이름을 쓴다.
+ *   neodb_owner  스키마 소유 · DDL — 마이그레이션 · 시드만(DATABASE_OWNER_URL)
+ *   neodb_app    업무 스키마 SELECT/INSERT/UPDATE/DELETE, audit 스키마 INSERT · SELECT만 — api · collab · worker(DATABASE_URL)
+ *   neodb_ro     읽기 전용 — 운영 점검 · 보고
+ *   neodb_backup 복제 · 백업 — 백업 컨테이너
+ */
+export const DB_ROLES = ['neodb_owner', 'neodb_app', 'neodb_ro', 'neodb_backup'] as const;
+export type DbRole = (typeof DB_ROLES)[number];
+
+/**
+ * 역할 비밀번호를 초기화 SQL(psql \getenv)에 넘기는 환경 변수 이름. 비밀번호는 파일에 쓰지 않는다:
+ * 개발은 compose 환경 변수(개발 전용 값), 운영은 비밀 파일을 읽어 이 이름의 환경 변수로 psql 한 번에만 넘긴다(값 · 배포 스크립트는 I-05).
+ */
+export const ROLE_PASSWORD_ENV: Record<DbRole, string> = {
+  neodb_owner: 'NEODB_OWNER_PASSWORD',
+  neodb_app: 'NEODB_APP_PASSWORD',
+  neodb_ro: 'NEODB_RO_PASSWORD',
+  neodb_backup: 'NEODB_BACKUP_PASSWORD',
+};
+
+/** 초기화 SQL 파일(저장소 기준 경로) — 순서대로: 클러스터 역할 → 현재 DB 소유 · 접속 */
+export const ROLE_SQL_FILES = ['infra/postgres/initdb/10-roles.sql', 'infra/postgres/initdb/20-database.sql'] as const;
+
+type RolesEnv = Record<string, string | undefined>;
+
+export interface RolesPlan {
+  /** 대상 DB 이름 */
+  db: string;
+  /** 개발 DB 컨테이너 이름(기본 neodb-dev-postgres — 시험은 NEODB_PG_CONTAINER로 바꾼다) */
+  container: string;
+  /** 초기화 SQL을 실행할 슈퍼유저(기본 neodb = compose POSTGRES_USER) */
+  superuser: string;
+  /** docker 프로세스 환경으로 넘길 비밀번호(환경 변수 이름 → 값). 명령 인자에는 이름만 쓴다 */
+  passwords: Record<string, string>;
+  /** 컨테이너 안 SQL 파일 하나를 실행하는 docker 인자 */
+  psqlArgs(fileInContainer: string): string[];
+}
+
+const DB_NAME = /^[A-Za-z0-9_]+$/;
+
+/** 주소의 사용자가 그 역할일 때만 비밀번호를 꺼낸다(슈퍼유저 주소의 비밀번호를 역할에 넣지 않게) */
+function passwordFrom(url: string | undefined, role: DbRole): string | undefined {
+  if (!url) return undefined;
+  try {
+    const u = new URL(url);
+    return decodeURIComponent(u.username) === role && u.password ? decodeURIComponent(u.password) : undefined;
+  } catch { return undefined; }
+}
+
+/**
+ * npm run db:roles 의 계획 — 대상 DB: `--db <이름>` > DATABASE_OWNER_URL의 DB. 둘 다 없으면 실패(DATABASE_URL로 짐작하지 않는다).
+ * 비밀번호: NEODB_*_PASSWORD 환경 변수 > (owner) DATABASE_OWNER_URL · (app) DATABASE_URL 의 비밀번호(주소 사용자가 그 역할일 때만).
+ * 없는 역할 비밀번호는 넘기지 않는다 — SQL이 있는 역할의 비밀번호는 그대로 두고, 새 역할은 비밀번호 없이(로그인 불가) 만든다.
+ */
+export function planRoles(argv: readonly string[], env: RolesEnv): RolesPlan {
+  let db: string | undefined;
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === '--db') {
+      db = argv[++i];
+      if (!db) throw new Error('--db 뒤에 DB 이름을 주세요(예: npm run db:roles -- --db neodb)');
+    } else {
+      throw new Error(`알 수 없는 인자입니다: ${argv[i]} (쓸 수 있는 것: --db <이름>)`);
+    }
+  }
+  if (!db && env.DATABASE_OWNER_URL) {
+    try { db = decodeURIComponent(new URL(env.DATABASE_OWNER_URL).pathname.replace(/^\//, '')); } catch { /* 아래에서 실패 */ }
+  }
+  if (!db) throw new Error('대상 DB를 정할 수 없습니다 — --db <이름>을 주거나 .env에 DATABASE_OWNER_URL을 넣으세요(DATABASE_URL로 짐작하지 않습니다)');
+  if (!DB_NAME.test(db)) throw new Error(`DB 이름이 올바르지 않습니다: ${db} (영문 · 숫자 · _ 만)`);
+
+  const passwords: Record<string, string> = {};
+  for (const role of DB_ROLES) {
+    const name = ROLE_PASSWORD_ENV[role];
+    const fromUrl = role === 'neodb_owner' ? passwordFrom(env.DATABASE_OWNER_URL, role)
+      : role === 'neodb_app' ? passwordFrom(env.DATABASE_URL, role) : undefined;
+    const v = env[name] || fromUrl;
+    if (v) passwords[name] = v;
+  }
+  const container = env.NEODB_PG_CONTAINER || 'neodb-dev-postgres';
+  const superuser = env.NEODB_PG_SUPERUSER || 'neodb';
+  const target = db;
+  return {
+    db: target, container, superuser, passwords,
+    psqlArgs: (file) => [
+      'exec', '-e', 'PGCLIENTENCODING=UTF8', ...Object.keys(passwords).flatMap((k) => ['-e', k]),
+      container, 'psql', '-X', '-q', '-v', 'ON_ERROR_STOP=1', '-U', superuser, '-d', target, '-f', file,
+    ],
+  };
+}
+
+/** 사전 점검 질의가 읽는 최소 모양(pg Pool · PoolClient 둘 다) */
+interface Queryable { query<R>(text: string): Promise<{ rows: R[] }> }
+
+/**
+ * migrate · seed · seed:test 사전 점검 — 소유 주소로 붙은 뒤, 일을 시작하기 전에 이유가 보이게 멈춘다(T-P1-17).
+ *   역할이 없는 DB(역할 없이 띄운 컨테이너) · 소유 계정이 아닌 접속 · 슈퍼유저로 마이그레이션돼 소유가 안 옮겨진 기존 DB.
+ * 마이그레이션 0002도 같은 것을 검사한다 — 이 점검은 drizzle이 자기 기록 표에 손대기 전에(권한 오류보다 먼저) 알려 준다.
+ */
+export async function ownerPreflight(db: Queryable): Promise<void> {
+  const { rows } = await db.query<{ me: string; missing: string | null; foreign: string | null }>(
+    `select current_user as me,
+       (select string_agg(x, ', ' order by i) from unnest(array['neodb_owner','neodb_app','neodb_ro','neodb_backup']) with ordinality as t(x, i)
+         where not exists (select 1 from pg_roles where rolname = x)) as missing,
+       (select string_agg(nspname, ', ' order by nspname) from pg_namespace
+         where nspname in ('drizzle','iam','audit') and nspowner <> (select oid from pg_roles where rolname = current_user)) as foreign`);
+  const r = rows[0];
+  if (!r) throw new Error('사전 점검 결과가 비었습니다');
+  if (r.missing) {
+    throw new Error(`DB 역할이 없습니다(${r.missing}) — 먼저 역할 초기화를 하세요: 개발 DB = npm run db:roles, 새 컨테이너 = infra/postgres/initdb(자동), worktree = scripts/worktree-env.ps1`);
+  }
+  if (r.me !== 'neodb_owner') {
+    throw new Error(`소유 계정 neodb_owner로 붙어야 합니다(지금 ${r.me}) — DATABASE_OWNER_URL의 사용자를 확인하세요`);
+  }
+  if (r.foreign) {
+    throw new Error(`스키마(${r.foreign})의 소유가 neodb_owner가 아닙니다 — 슈퍼유저로 마이그레이션된 기존 DB입니다. npm run db:roles로 소유를 옮긴 뒤 다시 실행하세요(행은 그대로)`);
+  }
+}

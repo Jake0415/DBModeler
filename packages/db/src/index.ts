@@ -7,27 +7,47 @@ export type Db = NodePgDatabase<typeof schema>;
 
 export const DEFAULT_DATABASE_URL = 'postgres://neodb:neodb-dev@localhost:55432/neodb';
 
+type DbUrlEnv = 'DATABASE_URL' | 'DATABASE_OWNER_URL';
+
 /**
  * 마이그레이션 · 시드가 붙을 DB를 한 줄로 알린다(비밀번호 없이). DATABASE_URL이 없으면 기본값(개발 DB)이라 경고한다.
  * 작업 worktree에서 .env를 못 읽어 개발 DB neodb에 붙은 사고(T-P1-03b)의 재발 방지.
+ * 소유 주소(DATABASE_OWNER_URL)는 기본값이 없다 — ownerDbUrl()로 먼저 확인한 뒤 부른다. 어느 계정인지 사용자 이름도 알린다.
  */
-export function describeDbTarget(env: { DATABASE_URL?: string } = process.env): string {
-  const u = parseDbUrl(env.DATABASE_URL ?? DEFAULT_DATABASE_URL);
+export function describeDbTarget(env: { DATABASE_URL?: string; DATABASE_OWNER_URL?: string } = process.env, key: DbUrlEnv = 'DATABASE_URL'): string {
+  const raw = env[key];
+  const u = parseDbUrl(raw ?? DEFAULT_DATABASE_URL, key);
   const where = `${u.hostname}:${u.port || '5432'}`;
   const db = decodeURIComponent(u.pathname.replace(/^\//, ''));
-  const how = env.DATABASE_URL ? 'DATABASE_URL' : 'DATABASE_URL 없음 — 기본값인 개발 DB입니다. 작업 worktree라면 .env를 확인하세요';
+  if (key === 'DATABASE_OWNER_URL') return `대상 DB: ${db} (${where}, DATABASE_OWNER_URL · 사용자 ${decodeURIComponent(u.username)})`;
+  const how = raw ? 'DATABASE_URL' : 'DATABASE_URL 없음 — 기본값인 개발 DB입니다. 작업 worktree라면 .env를 확인하세요';
   return `대상 DB: ${db} (${where}, ${how})`;
+}
+
+/**
+ * 마이그레이션 · 시드 · 시험 시드가 쓸 소유 계정(neodb_owner) 주소 — 앱은 DATABASE_URL(neodb_app)을 쓴다(인프라 03 §6.1, T-P1-17).
+ * 없으면 이유를 보이며 실패한다: DATABASE_URL(앱 계정)로 넘어가면 앱 계정으로 DDL을 시도하게 되므로 조용히 넘어가지 않는다.
+ */
+export function ownerDbUrl(env: { DATABASE_OWNER_URL?: string } = process.env): string {
+  const raw = env.DATABASE_OWNER_URL?.trim();
+  if (!raw) {
+    throw new Error('DATABASE_OWNER_URL이 없습니다 — 마이그레이션 · 시드는 소유 계정(neodb_owner) 주소로만 실행합니다. '
+      + 'DATABASE_URL(앱 계정)로 넘어가지 않습니다. .env에 DATABASE_OWNER_URL을 넣거나(.env.example 참고) '
+      + '작업 worktree라면 scripts/worktree-env.ps1을 다시 실행하세요');
+  }
+  parseDbUrl(raw, 'DATABASE_OWNER_URL');
+  return raw;
 }
 
 /**
  * DB 주소 해석 — 형식이 틀리면 원문 없는 오류를 던진다(리뷰 TP103b-04).
  * new URL의 ERR_INVALID_URL 오류는 input 속성에 원문(비밀번호 포함)을 담아 console.error로 그대로 찍히므로 잡아서 버린다(cause도 달지 않는다).
  */
-function parseDbUrl(raw: string): URL {
+function parseDbUrl(raw: string, key: DbUrlEnv = 'DATABASE_URL'): URL {
   try {
     return new URL(raw);
   } catch {
-    throw new Error('DATABASE_URL 형식이 올바르지 않습니다(값은 비밀번호가 담길 수 있어 표시하지 않습니다) — .env의 DATABASE_URL을 확인하세요');
+    throw new Error(`${key} 형식이 올바르지 않습니다(값은 비밀번호가 담길 수 있어 표시하지 않습니다) — .env의 ${key}를 확인하세요`);
   }
 }
 
@@ -64,7 +84,7 @@ function maskDbUrl(u: URL): string {
  * 그 안의 DATABASE_URL 원문은 가린 주소(비밀번호 ***)로, 비밀번호 글자(사용자 정보 칸 · 쿼리 · PGPASSWORD)는 ***로 바꾼다.
  * 오류의 다른 속성(input 등)은 찍지 않는다.
  */
-export function formatDbError(e: unknown, env: { DATABASE_URL?: string; PGPASSWORD?: string } = process.env): string {
+export function formatDbError(e: unknown, env: DbSecretEnv = process.env): string {
   const lines: string[] = [];
   let cur: unknown = e;
   for (let depth = 0; cur !== undefined && cur !== null && depth < 5; depth++) {
@@ -84,11 +104,14 @@ export function formatDbError(e: unknown, env: { DATABASE_URL?: string; PGPASSWO
   return scrubDbSecrets(lines.join('\n'), env);
 }
 
-function scrubDbSecrets(text: string, env: { DATABASE_URL?: string; PGPASSWORD?: string }): string {
-  const raw = env.DATABASE_URL;
+type DbSecretEnv = { DATABASE_URL?: string; DATABASE_OWNER_URL?: string; PGPASSWORD?: string };
+
+function scrubDbSecrets(text: string, env: DbSecretEnv): string {
   let out = text;
   const secrets: string[] = env.PGPASSWORD ? [env.PGPASSWORD] : []; // pg는 주소에 비밀번호가 없으면 PGPASSWORD를 쓴다
-  if (raw) {
+  for (const key of ['DATABASE_URL', 'DATABASE_OWNER_URL'] as const) {
+    const raw = env[key];
+    if (!raw) continue;
     // 쿼리 비밀 값 — 주소가 해석되든 안 되든 원문에서 직접 찾는다(? 뒤 ~ # 앞)
     const q = raw.indexOf('?');
     if (q >= 0) secrets.push(...maskQuery(raw.slice(q + 1).split('#')[0] ?? '').secrets.flatMap(secretForms));
@@ -98,7 +121,7 @@ function scrubDbSecrets(text: string, env: { DATABASE_URL?: string; PGPASSWORD?:
       out = out.split(raw).join(masked).split(u.href).join(masked); // 원문 꼴 · 정규화된 꼴 둘 다
       secrets.push(...secretForms(u.password), ...maskQuery(u.search.slice(1)).secrets.flatMap(secretForms));
     } catch {
-      out = out.split(raw).join('(DATABASE_URL — 표시하지 않음)');
+      out = out.split(raw).join(`(${key} — 표시하지 않음)`);
       // 형식이 틀린 주소에서도 '//사용자:비밀번호@' 모양이면 비밀번호를 찾아 가린다
       secrets.push(...secretForms(/^[^:]+:\/\/[^:/@]*:(.*)@/.exec(raw)?.[1] ?? ''));
     }
