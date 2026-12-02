@@ -32,13 +32,15 @@ npm run test:integration      # 통합 시험(Testcontainers Postgres — Docker
 npm run ci                    # build → lint → test → test:integration 차례로, 하나라도 실패하면 멈춤
 npm run dev:api               # http://localhost:4310/api/v1  (healthz · readyz는 /healthz · /readyz)
 ```
+- lint 대상은 `npm run lint` 스크립트가 `packages` · `apps` · `scripts` · 루트 `*.config.{ts,mjs}`로 고정한다(F-090). git에 없는 로컬 폴더(목업 사본 등)는 보지 않으니 `eslint .`이 아니라 `npm run lint`를 쓴다.
 - 스키마를 바꾸면 `packages/db/src/schema.ts` 수정 → `npm run db:generate`(SQL 생성, 검토 후 커밋) → `npm run db:migrate`.
 - 통합 시험(`apps/*/test/integration`)은 `npm test`에 들어가지 않는다. 컨테이너 이미지는 `infra/docker-compose.dev.yml`의 고정값(`postgres:…@sha256:…`)을 그대로 읽는다 — 이미지를 바꾸면 그 파일 한 곳만.
 - 끝낼 때 `npm run db:down`(데이터는 `infra/data/pg`에 남는다).
 
 ## worktree (Orca 작업)
 - 준비: `scripts/worktree-env.ps1`(Orca 설정 스크립트 `-Seed -TestAccounts`) — worktree 전용 DB · 포트 · `.env`와 **의존성 접합**. main 체크아웃에서는 실행되지 않는다.
-- 의존성: Orca는 루트 `node_modules`만 main 체크아웃으로 접합한다. 스크립트가 main에 있는 `apps/*/node_modules` · `packages/*/node_modules`(루트로 끌어올려지지 않은 의존성 — 지금은 `apps/api`의 `@nestjs/*` 등)를 같은 경로에 접합(Junction)으로 만든다. 다시 실행해도 그대로(멱등)이다. ‘main 접합’ = 접합(Junction)이고 대상이 main 체크아웃의 같은 상대 경로 `node_modules`인 것 — 만들기와 떼기가 같은 판정을 쓴다. 그 밖(실제 폴더 · 다른 곳을 가리키는 접합 · 심볼릭 링크)은 건드리지 않고 경고만 낸다. DB · `.env`는 두고 접합만 맞추려면 `-ModulesOnly`.
+- 의존성: Orca는 루트 `node_modules`만 main 체크아웃으로 접합한다. 스크립트가 main에 있는 `apps/*/node_modules` · `packages/*/node_modules`(루트로 끌어올려지지 않은 의존성 — F-059 정리 뒤 지금은 없음, 안전망으로 남김)를 같은 경로에 접합(Junction)으로 만든다. 다시 실행해도 그대로(멱등)이다. ‘main 접합’ = 접합(Junction)이고 대상이 main 체크아웃의 같은 상대 경로 `node_modules`인 것 — 만들기와 떼기가 같은 판정을 쓴다. 그 밖(실제 폴더 · 다른 곳을 가리키는 접합 · 심볼릭 링크)은 건드리지 않고 경고만 낸다. DB · `.env`는 두고 접합만 맞추려면 `-ModulesOnly`.
+- 의존성 판 정리(F-059, 2026-12-02): `npm dedupe` + lock 재생성으로 tslib 2.9.1 · find-my-way 9.10.2 · light-my-request 6.8.1 · `@nestjs/*` · file-type 22.3.0을 루트 한 판으로 맞췄다(판은 올림만). 깨끗한 `npm ci` 뒤 `apps/api/node_modules`는 생기지 않는다 — 다시 생기면 lock이 갈린 것이니 계약 담당에게 알린다.
 - main에 새 워크스페이스 안쪽 `node_modules`가 생기면(main에서 `npm install` 뒤) worktree에서 `-ModulesOnly`를 다시 실행한다.
 - `-Drop`(아카이브 후크 — `orca worktree rm --run-hooks`)은 DB를 지우기 전에 **main 접합만** 떼어 낸다. 비재귀 삭제라 접합 대상(main 쪽 폴더)은 지워지지 않는다. 실제 폴더는 경고만 하고 그대로(worktree와 함께 지워진다). 다른 곳을 가리키는 접합 · 심볼릭 링크 · 떼지 못한 접합이 남으면 **DB를 지우지 않고 실패**한다 — 후크가 실패하면 Orca가 폴더 삭제를 멈추므로 링크 대상이 지워지지 않는다. 경고에 나온 링크를 `rmdir <경로>`(`/s` 없이)로 떼어 낸 뒤 다시 지운다. 접합을 손으로 지울 때도 `rmdir <경로>`(`/s` 없이)로.
 - 스위치 조합: 모드는 하나만(기본 · `-ModulesOnly` · `-Drop` · `-Prune`). `-Reset` · `-Seed` · `-NoMigrate` · `-Adopt` · `-TestAccounts`는 기본 실행에서만, `-Name`은 기본 · `-Drop`에서만, `-Target`은 `-Prune`에서만(필수) 쓴다. 맞지 않는 조합은 아무것도 바꾸기 전에(접합 · Docker · `.env` 전) 종료 코드 1로 거부한다. main 체크아웃에서는 `-Prune`만 실행된다.
