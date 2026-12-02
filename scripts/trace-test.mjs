@@ -4,6 +4,7 @@
 // 실행마다 .trace/runs/<시각>/ 에 결과를 따로 남긴다:
 //   vitest.json      vitest --reporter=json (packages · apps · e2e 의 vitest 테스트)
 //   playwright.json  Playwright --reporter=json (playwright.config.* 가 있을 때만 — T-P1-11 이후)
+//   allure-results/  Allure 원본 결과(vitest — scripts/allure-vitest-reporter.mjs, 이 명령에서만 붙인다 · 일반 npm test 는 만들지 않음) — test:report · 시험 계획 §6-1
 //   meta.json        커밋 · 작업 트리 변경 여부 · 입력 지문 · 러너별 종료 코드(runners) · 결과 파일 유무(runnerResults) · 러너 판정(runnersOk) · 시각
 // trace:check 는 가장 최근 실행만 읽고, end 관문은 meta(커밋 = HEAD · 변경 없음 · 지문 일치 · 필수 러너 · 러너 종료 코드)를 확인한다.
 // 러너 하나라도 종료 코드 ≠ 0(-1 = 실행 실패)이거나 결과 파일이 없으면 이 명령도 0 이 아닌 종료 코드로 끝난다(시험 계획 §0-8).
@@ -36,7 +37,9 @@ const run = (cmd, args, opts = {}) => new Promise((ok) => {
 const before = { state: 'running', at: new Date().toISOString(), commit: git('rev-parse', 'HEAD'), dirty: git('status', '--porcelain').length > 0, inputsHash: inputsHash() };
 writeFileSync(join(dir, 'meta.json'), JSON.stringify(before, null, 1) + '\n');
 const runners = {};
-runners.vitest = await run('npx', ['vitest', 'run', '--reporter=default', '--reporter=json', `--outputFile.json=${join(dir, 'vitest.json')}`]);
+runners.vitest = await run('npx', ['vitest', 'run', '--reporter=default', '--reporter=json', `--outputFile.json=${join(dir, 'vitest.json')}`, '--reporter=./scripts/allure-vitest-reporter.mjs'], {
+  env: { ...process.env, NEODB_ALLURE_RESULTS: join(dir, 'allure-results') },
+});
 const pwConfig = ['playwright.config.ts', 'playwright.config.js', 'playwright.config.mjs'].find((f) => existsSync(join(root, f)));
 if (pwConfig) {
   runners.playwright = await run('npx', ['playwright', 'test', '--reporter=json'], {
@@ -67,6 +70,7 @@ const meta = {
   runners,
   runnerResults,
   runnersOk: verdict.ok,
+  allureResults: existsSync(join(dir, 'allure-results')), // 이력 보고서용(판정에는 쓰지 않는다)
 };
 writeFileSync(join(dir, 'meta.json'), JSON.stringify(meta, null, 1) + '\n');
 console.log(`추적 실행 결과: ${dir}`);
