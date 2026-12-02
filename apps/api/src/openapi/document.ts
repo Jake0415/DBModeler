@@ -1,4 +1,6 @@
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { NestFactory } from '@nestjs/core';
 import { FastifyAdapter } from '@nestjs/platform-fastify';
@@ -76,3 +78,11 @@ export async function buildOpenApiDocument(): Promise<Json> {
 
 /** JSON 2칸 들여쓰기 · 끝 줄바꿈 */
 export const serializeDocument = (doc: unknown) => `${JSON.stringify(doc, null, 2)}\n`;
+
+/** 문서를 만들어 파일에 쓴다 — operation 수를 돌려준다 */
+export async function writeOpenApiDocument(file = OPENAPI_FILE): Promise<number> {
+  const doc = await buildOpenApiDocument();
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, serializeDocument(doc));
+  return Object.values((doc as { paths: Record<string, object> }).paths).reduce<number>((n, item) => n + Object.keys(item).length, 0);
+}

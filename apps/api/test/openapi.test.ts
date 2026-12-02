@@ -1,5 +1,7 @@
 import 'reflect-metadata';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Controller, Get, HttpException, Post } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
@@ -10,7 +12,7 @@ import { AppModule } from '../src/app.module.js';
 import { AppGuard, Can, Public, PwChangeAllowed } from '../src/auth/guards.js';
 import { SessionOnly, readPermMeta } from '../src/auth/perm-meta.js';
 import { Errors } from '../src/common/error-meta.js';
-import { buildOpenApiDocument, serializeDocument } from '../src/openapi/document.js';
+import { buildOpenApiDocument, serializeDocument, writeOpenApiDocument } from '../src/openapi/document.js';
 import { collectRoutes, comparePerms, controllersOf, type RouteInfo } from '../src/openapi/routes.js';
 
 // T-P1-02b — API 앱에서 OpenAPI 문서 내보내기 · x-perm 대조(05 §4-1 · F-113). 추적 ID: 없음
@@ -182,7 +184,19 @@ describe('내보내기 · 계약 검사', () => {
     expect(a).toBe(b);
     expect(a.endsWith('}\n')).toBe(true);
     expect(a).toContain('\n  "openapi"');
-    expect(readFileSync(OPENAPI_FILE, 'utf8')).toBe(a);
+    // 커밋된 파일과 같다 — Windows core.autocrlf 체크아웃의 CRLF는 git이 LF로 되돌리므로 줄바꿈만 맞춰 비교
+    expect(readFileSync(OPENAPI_FILE, 'utf8').replace(/\r\n/g, '\n')).toBe(a);
+  });
+
+  it('writeOpenApiDocument — 파일에 같은 글자를 쓰고 operation 수를 돌려준다', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'neodb-openapi-'));
+    try {
+      const file = join(dir, 'sub', 'openapi.json');
+      expect(await writeOpenApiDocument(file)).toBe(5);
+      expect(readFileSync(file, 'utf8')).toBe(serializeDocument(built));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('api:check — 남은 위반은 허용 목록(02c가 바꿈)에 없는 공개 · 세션 operation뿐', () => {
