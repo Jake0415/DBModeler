@@ -119,5 +119,7 @@
 | F-113 | T-P1-02 수정 1 | 2026-12-02 구현자 보고 | 중간 | 02b 지시서 완료 기준에 x-perm ↔ 가드 메타데이터 · open-operations.json 대조 시험 넣기 | 조정자 — T-P1-02b 지시서 쓸 때 | 열림 |
 | F-114 | T-P1-02 재리뷰 1 | 2026-12-02 리뷰(Codex) TP102-06 | 중간 | contract-check.ts:279 — 공개 · 세션 operation의 operationId · 표시를 유지한 채 메서드 · 경로를 바꾸면 허용 목록 변경 없이 통과 | 허용 목록에 메서드 · 경로도 적고 대조 — **T-P1-02b 전에**(공개 범위가 넓어지는 통로) | 열림 |
 | F-115 | T-P1-02 재리뷰 1 | 2026-12-02 리뷰(Codex) TP102-07 | 중간 | cli/shared.ts:45 — 허용 목록 변경 = ‘권한 영향 있음’ 보고를 검사가 강제하지 않음(문서 규칙뿐) | 제출 관문(G1 · 조정자 판정)에서 목록 diff ↔ 보고 대조 — 조정자 판정 점검표에 넣기 | 열림 |
+| F-116 | T-P1-03b 수정 2 | 2026-12-02 구현자 보고 | 중간 | packages/db describeDbTarget이 주소의 호스트 · 포트만 보지만 pg-connection-string은 쿼리 `host` · `port` · `user`를 우선 — `?host=다른서버`면 ‘대상 DB’ 알림이 실제 접속 대상과 다름(F-092 같은 사고 방지 장치의 정확도) | describeDbTarget을 pg-connection-string 해석 결과로 | 열림 |
+| F-117 | T-P1-03b 수정 2 | 2026-12-02 구현자 보고 | 낮음 | packages/db scripts/seed-test.ts:89가 formatDbError 없이 `e.message` 출력 | 한 줄 — formatDbError 사용 | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
