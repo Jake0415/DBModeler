@@ -1,7 +1,7 @@
 // 내구 저장 = worktree 전용 DB의 별도 스키마 spike_collab. 스파이크가 만들고 시험 끝에 지운다.
 // 표는 설계 §13.1 표(model.ydoc_updates · ydoc_checkpoints)와 버전 상태(고정 · review)를 흉내 낸다.
 import pg from 'pg';
-import { SCHEMA, databaseUrl } from './env.ts';
+import { SCHEMA, assignment, databaseUrl } from './env.ts';
 
 // seq는 bigint — 스파이크 범위(2^53 미만)에서는 숫자로 읽는다.
 pg.types.setTypeParser(20, (v: string) => Number(v));
@@ -11,13 +11,61 @@ export function makePool(max = 4): pg.Pool {
   return new pg.Pool({ connectionString: databaseUrl(), max, options: '-c lock_timeout=1500' });
 }
 
-export async function dropSchema(pool: pg.Pool): Promise<void> {
-  await pool.query(`DROP SCHEMA IF EXISTS ${SCHEMA} CASCADE`);
+/** 스파이크가 만드는 개체 전부 — 정리할 때 이것만 하나씩 지운다 */
+export const SPIKE_TABLES = ['ydoc_updates', 'ydoc_checkpoints', 'doc_state', 'sessions', 'access'] as const;
+
+type Conn = Pick<pg.PoolClient, 'query'>;
+
+/**
+ * 이 연결이 붙은 DB가 이 worktree에 배정된 DB인지 확인한다. 다르면 던진다 — DDL · 쓰기 전에 부른다.
+ * .env에서 만든 연결이라도 붙은 곳은 직접 물어 본다(URL에 DB 이름이 없으면 PGDATABASE로 붙는 것처럼, 주소와 실제가 다를 수 있다).
+ */
+export async function assertAssignedDatabase(c: Conn, expectedDb: string = assignment().db): Promise<void> {
+  const r = await c.query('SELECT current_database() AS db');
+  const actual: unknown = r.rows[0]?.db;
+  if (actual !== expectedDb) throw new Error(`이 연결은 이 worktree에 배정된 DB가 아니다: current_database() = ${String(actual)}, 배정 = ${expectedDb} — 아무것도 바꾸지 않았다`);
 }
 
-export async function createSchema(pool: pg.Pool): Promise<void> {
-  await dropSchema(pool);
-  await pool.query(`
+/** DDL 묶음: 한 연결 · 한 트랜잭션에서 먼저 DB를 확인하고 실행한다. 중간에 멈추면 모두 되돌린다. */
+async function ddl(pool: pg.Pool, expectedDb: string, run: (c: Conn) => Promise<void>): Promise<void> {
+  const c = await pool.connect();
+  try {
+    await c.query('BEGIN');
+    await assertAssignedDatabase(c, expectedDb);
+    await run(c);
+    await c.query('COMMIT');
+  } catch (e) {
+    await c.query('ROLLBACK').catch(() => undefined);
+    throw e;
+  } finally {
+    c.release();
+  }
+}
+
+/**
+ * 정리 — 스파이크가 만든 표를 하나씩 지운 뒤 빈 스키마를 지운다. 모두 RESTRICT:
+ * 다른 스키마의 개체가 기대고 있거나 스파이크가 만들지 않은 개체가 스키마 안에 있으면 멈추고 아무것도 지우지 않는다(CASCADE를 쓰지 않는다).
+ */
+export async function dropSchema(pool: pg.Pool, expectedDb: string = assignment().db): Promise<void> {
+  await ddl(pool, expectedDb, async (c) => {
+    const exists = await c.query('SELECT 1 FROM information_schema.schemata WHERE schema_name = $1', [SCHEMA]);
+    if (exists.rowCount !== 1) return;
+    try {
+      for (const t of SPIKE_TABLES) await c.query(`DROP TABLE IF EXISTS ${SCHEMA}.${t} RESTRICT`);
+      await c.query(`DROP SCHEMA ${SCHEMA} RESTRICT`);
+    } catch (e) {
+      const pgErr = e as { code?: string; message: string; detail?: string };
+      // 2BP01 = dependent_objects_still_exist
+      if (pgErr.code === '2BP01') throw new Error(`스키마 ${SCHEMA}에 기대는 개체(또는 스파이크가 만들지 않은 개체)가 남아 있어 정리를 멈췄다 — 아무것도 지우지 않았다: ${pgErr.message} / ${pgErr.detail ?? ''}`);
+      throw e;
+    }
+  });
+}
+
+export async function createSchema(pool: pg.Pool, expectedDb: string = assignment().db): Promise<void> {
+  await dropSchema(pool, expectedDb);
+  await ddl(pool, expectedDb, async (c) => {
+    await c.query(`
     CREATE SCHEMA ${SCHEMA};
     -- 모든 갱신: 문서(업무 영역 · 버전)마다 증가 순번. PK가 순번 중복(쓰기 주인 둘)을 막는다.
     CREATE TABLE ${SCHEMA}.ydoc_updates (
@@ -47,6 +95,7 @@ export async function createSchema(pool: pg.Pool): Promise<void> {
       PRIMARY KEY (user_id, doc)
     );
   `);
+  });
 }
 
 export async function schemaExists(pool: pg.Pool): Promise<boolean> {

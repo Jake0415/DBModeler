@@ -18,6 +18,12 @@ export interface PinFacts {
   sentDuringPin: number;
   /** 고정 응답을 받은 뒤 — 전부 거부돼야 한다 */
   sentAfterPinResponse: number;
+  /**
+   * 고정 응답을 받은 순간에도 일정 속도로 보내고 있던 클라이언트 수.
+   * 전원이면 고정 요청부터 응답까지 전송이 한 번도 끊기지 않았다(경쟁 구간이 고정 구간 전체 — 대기 갱신 저장 · 해시 · DB 커밋 — 를 덮었다).
+   * 모자라면 그 클라이언트는 응답보다 먼저 전송을 끝내, 고정 구간의 끝부분에 쓰기를 보내지 않았다.
+   */
+  sendersActiveAtPinResponse: number;
 
   /** 서버가 반영했다 · 반영하지 않았다고 답한 수 · 판정을 못 받은 수 */
   accepted: number;
@@ -84,6 +90,10 @@ export interface PinFacts {
   /** 보조: 편집에 참가하지 않은 새 연결(빈 문서)의 해시 */
   freshHashes: string[];
 
+  /** 보내려던 간격(클라이언트 하나, ms) · 그 속도로 보낸 프레임 수 · 그것을 다 보내는 데 실제로 걸린 시간 — 실제 전송률 = pacedSends ÷ pacedSendMs */
+  paceMs: number;
+  pacedSends: number;
+  pacedSendMs: number;
   /** 고정 지연: 요청 → 응답(시험 쪽에서 잰 왕복) · 서버 안 구간 */
   pinRoundTripMs: number;
   pinServerMs: PinBody['ms'];
@@ -127,15 +137,283 @@ export interface CrashFacts {
   resyncMs: number;
 }
 
-/** 어긋난 것마다 '코드: 내용' 한 줄. 빈 배열이면 이 회차는 주장하는 것을 모두 입증했다. */
-export function checkPinRound(_r: PinFacts): string[] {
-  throw new Error('미구현: checkPinRound');
+export function percentile(values: number[], p: number): number {
+  const s = [...values].sort((a, b) => a - b);
+  return +s[Math.min(s.length - 1, Math.floor(s.length * p))].toFixed(1);
+}
+export interface Dist {
+  p50: number;
+  p95: number;
+  max: number;
+}
+export const dist = (v: number[]): Dist => ({ p50: percentile(v, 0.5), p95: percentile(v, 0.95), max: percentile(v, 1) });
+
+/**
+ * 동시성 한 회차의 검산. 어긋난 것마다 '코드: 내용' 한 줄 — 빈 배열이면 이 회차는 주장하는 것을 모두 입증했다.
+ * 편집 도중 고정(midFlight)에서는 '경쟁이 실제로 있었는가'도 본다: 응답 대기 중에 보낸 프레임과 서버가 pinning 상태에서 처리한 쓰기가
+ * 각각 1건 이상이어야 한다. 0건이면 나머지 숫자가 다 맞아도 실패다(경쟁을 입증하지 못한 회차).
+ */
+export function checkPinRound(r: PinFacts): string[] {
+  const v: string[] = [];
+  const bad = (code: string, what: string) => v.push(`${code}: ${what}`);
+
+  // ── 보낸 프레임: 구간 · 판정
+  if (r.sentBeforePinRequest + r.sentDuringPin + r.sentAfterPinResponse !== r.sent) {
+    bad('phase-sum', `요청 전 ${r.sentBeforePinRequest} + 대기 중 ${r.sentDuringPin} + 응답 뒤 ${r.sentAfterPinResponse} ≠ 보냄 ${r.sent}`);
+  }
+  if (r.unknown !== 0) bad('unknown', `판정을 못 받은 전송 ${r.unknown}건`);
+  if (r.accepted + r.rejected + r.unknown !== r.sent) bad('verdict-sum', `반영 ${r.accepted} + 거부 ${r.rejected} + 판정 없음 ${r.unknown} ≠ 보냄 ${r.sent}`);
+  const phases: [string, number, number, number][] = [
+    ['요청 전', r.sentBeforePinRequest, r.acceptedBeforePinRequest, r.rejectedBeforePinRequest],
+    ['대기 중', r.sentDuringPin, r.acceptedDuringPin, r.rejectedDuringPin],
+    ['응답 뒤', r.sentAfterPinResponse, r.acceptedAfterPinResponse, r.rejectedAfterPinResponse],
+  ];
+  if (r.unknown === 0) {
+    for (const [name, sent, acc, rej] of phases) if (acc + rej !== sent) bad('phase-verdict-sum', `${name}: 반영 ${acc} + 거부 ${rej} ≠ 보냄 ${sent}`);
+  }
+  if (phases.reduce((n, p) => n + p[2], 0) !== r.accepted) bad('phase-verdict-sum', `구간별 반영 수의 합 ≠ 반영 ${r.accepted}`);
+  if (r.unknown === 0 && phases.reduce((n, p) => n + p[3], 0) !== r.rejected) bad('phase-verdict-sum', `구간별 거부 수의 합 ≠ 거부 ${r.rejected}`);
+  // 응답 뒤에 보낸 것은 전부 거부
+  if (r.acceptedAfterPinResponse !== 0 || r.rejectedAfterPinResponse !== r.sentAfterPinResponse) {
+    bad('after-response-accepted', `응답 뒤 전송 ${r.sentAfterPinResponse}건 가운데 반영 ${r.acceptedAfterPinResponse} · 거부 ${r.rejectedAfterPinResponse}`);
+  }
+  if (r.nonMonotoneClients !== 0) bad('non-monotone', `거부 뒤에 다시 반영된 클라이언트 ${r.nonMonotoneClients}명`);
+
+  // ── 고정 순번 이전: 반영 키는 전부 저장
+  if (r.acceptedNotStoredUpToPin !== 0) bad('accepted-not-stored', `반영 키 ${r.acceptedNotStoredUpToPin}건이 고정 순번까지의 로그에 없다`);
+  if (r.pinSeq - r.baseSeq !== r.accepted || r.rowsUpToPin !== r.accepted || r.rowsNotAccepted !== 0) {
+    bad('rows-up-to-pin', `고정 순번 − 시작 순번 ${r.pinSeq - r.baseSeq} · 행 ${r.rowsUpToPin} · 반영 키가 아닌 행 ${r.rowsNotAccepted} (반영 ${r.accepted})`);
+  }
+  if (r.seqGaps !== 0) bad('seq-gaps', `순번 빈 칸 ${r.seqGaps}`);
+  if (r.lostAccepted !== 0) bad('lost', `반영했다고 답한 표식 ${r.lostAccepted}건이 고정 상태에 없다`);
+  if (r.marksInPinned !== r.accepted) bad('marks-in-pinned', `고정 상태의 표식 ${r.marksInPinned} ≠ 반영 ${r.accepted}`);
+  // ── 고정 순번 이후: 거부 키는 어디에도 없다
+  if (r.rejectedStored !== 0) bad('rejected-stored', `거부 키 ${r.rejectedStored}건이 로그에 있다`);
+  if (r.rowsAfterPin !== 0) bad('rows-after-pin', `고정 순번 뒤 저장 행 ${r.rowsAfterPin}`);
+  if (r.leakedRejected !== 0) bad('leaked', `거부했다고 답한 표식 ${r.leakedRejected}건이 고정 상태에 있다`);
+
+  // ── 서버 집계
+  if (r.serverRejectedPinned !== r.rejected) bad('server-reject-count', `서버가 센 거부 ${r.serverRejectedPinned} − 클라이언트가 받은 거부 ${r.rejected} = ${r.serverRejectedPinned - r.rejected}`);
+  if (r.serverRejectedWhilePinning > r.serverRejectedPinned || r.serverRejectedWhilePinning > r.rejectedBeforePinRequest + r.rejectedDuringPin) {
+    bad('server-pinning-count', `pinning 중 처리 ${r.serverRejectedWhilePinning} > 응답 전에 보낸 것의 거부 ${r.rejectedBeforePinRequest + r.rejectedDuringPin}(또는 전체 거부 ${r.serverRejectedPinned})`);
+  }
+  if (r.serverLeakedWrites !== 0) bad('server-leak', `문이 닫힌 뒤 문서에 반영된 갱신 ${r.serverLeakedWrites}`);
+  if (r.serverStashed !== 0) bad('server-stashed', `받기로 한 쓰기가 보류를 남김 ${r.serverStashed}`);
+  if (r.serverPending !== 0) bad('server-pending', `서버 문서에 남은 보류 ${r.serverPending}`);
+  if (r.ackedMessages !== r.acceptedMessages || (r.accepted > 0 && r.maxAckedSeq !== r.pinSeq)) {
+    bad('ack', `반영 메시지 ${r.acceptedMessages} · 저장 ACK ${r.ackedMessages} · 마지막 ACK 순번 ${r.maxAckedSeq}(고정 순번 ${r.pinSeq})`);
+  }
+
+  // ── 상태 해시
+  if (r.replayHash !== r.pinHash) bad('hash-replay', '갱신 로그 재생 해시 ≠ 고정 해시');
+  if (r.serverHash !== r.pinHash) bad('hash-server', '서버 문서 해시 ≠ 고정 해시');
+  if (r.submitCheckpointHash !== r.pinHash) bad('hash-submit', 'submit 체크포인트 해시 ≠ 고정 해시');
+
+  // ── 편집 참가자 문서
+  if (r.participants !== r.clients) bad('participants', `참가자 ${r.participants} ≠ 클라이언트 ${r.clients}`);
+  if (r.liveDocsExact !== r.participants || r.liveDocsMatchingPinBeforeRecovery !== r.participants - r.participantsWithRejected) {
+    bad('live-docs', `편집하던 문서가 '고정 상태 + 자기 거부 편집'인 참가자 ${r.liveDocsExact}/${r.participants} · 그대로 고정 해시와 같은 참가자 ${r.liveDocsMatchingPinBeforeRecovery}(거부 없는 참가자 ${r.participants - r.participantsWithRejected})`);
+  }
+  if (r.recoveryCopyKeys !== r.rejected + r.unknown) bad('recovery-copy', `복구 사본 ${r.recoveryCopyKeys}건 ≠ 받지 않은 편집 ${r.rejected + r.unknown}건`);
+  if (r.activeDocHashes.length !== r.participants || r.activeDocsMatchingPin !== r.participants || r.activeDocHashes.some((h) => h !== r.pinHash)) {
+    bad('active-docs', `활성 문서가 고정 해시와 같은 참가자 ${r.activeDocsMatchingPin}/${r.participants}(해시 ${r.activeDocHashes.length}개)`);
+  }
+  if (r.rejectedKeysInActiveDocs !== 0) bad('active-has-rejected', `활성 문서에 남은 거부 편집 ${r.rejectedKeysInActiveDocs}`);
+  if (r.freshHashes.some((h) => h !== r.pinHash)) bad('fresh', '참가하지 않은 새 연결의 해시 ≠ 고정 해시');
+
+  // ── 이 회차가 입증하려던 상황이 실제로 만들어졌는가
+  if (r.midFlight) {
+    if (r.accepted === 0) bad('no-accept', '고정 전에 반영된 것이 없다');
+    if (r.rejected === 0) bad('no-reject', '거부된 것이 없다');
+    if (r.sentDuringPin < 1) bad('no-overlap', '고정 요청 뒤 · 응답 전에 선에 실린 프레임이 0건 — 경쟁을 입증하지 못했다');
+    if (r.sendersActiveAtPinResponse !== r.clients) {
+      bad('window-not-covered', `고정 응답 때까지 보내고 있던 클라이언트 ${r.sendersActiveAtPinResponse}/${r.clients} — 전송이 응답보다 먼저 끝나 고정 구간의 끝부분(해시 · DB 커밋)에 들어온 쓰기가 없을 수 있다`);
+    }
+    if (r.serverRejectedWhilePinning < 1) bad('no-server-overlap', '서버가 pinning 상태에서 처리한 쓰기가 0건 — 문이 닫힌 동안 온 쓰기가 없었다');
+  } else {
+    if (r.rejected !== 0) bad('quiesced-rejected', `모두 저장된 뒤 고정했는데 거부 ${r.rejected}건`);
+    if (r.sentDuringPin !== 0 || r.sentAfterPinResponse !== 0) bad('quiesced-sent-late', `고정 요청 뒤에 보낸 것 ${r.sentDuringPin + r.sentAfterPinResponse}건`);
+  }
+  return v;
 }
 
-export function checkCrashRound(_r: CrashFacts): string[] {
-  throw new Error('미구현: checkCrashRound');
+/** 강제 종료 한 회차의 검산 — 종료 전에 보냈지만 저장되지 못한 편집과 오프라인 편집의 복구를 따로 본다. */
+export function checkCrashRound(r: CrashFacts): string[] {
+  const v: string[] = [];
+  const bad = (code: string, what: string) => v.push(`${code}: ${what}`);
+  if (
+    r.unackedAtKill !== r.sentBeforeKill - r.ackedBeforeKill ||
+    r.durableAfterCrash + r.notDurableAtCrash !== r.sentBeforeKill ||
+    r.ackedByDeath < r.ackedBeforeKill ||
+    r.ackedByDeath > r.sentBeforeKill ||
+    r.durableButUnacked !== r.durableAfterCrash - (r.ackedByDeath - r.ackedLost)
+  ) {
+    bad('accounting', `전송 ${r.sentBeforeKill} · ACK(요청 때 ${r.ackedBeforeKill} → 끝까지 ${r.ackedByDeath}) · 미확인 ${r.unackedAtKill} · 로그 ${r.durableAfterCrash} + 미저장 ${r.notDurableAtCrash} · ACK 없이 저장 ${r.durableButUnacked}`);
+  }
+  if (r.ackedLost !== 0) bad('acked-lost', `저장 ACK를 받은 표식 ${r.ackedLost}건이 종료 직후 로그에 없다`);
+  if (r.unackedAtKill < 1) bad('no-unacked-at-kill', '종료 요청 때 ACK를 못 받은 전송분이 0건 — 편집이 흐르는 도중이 아니었다');
+  if (r.notDurableAtCrash < 1) bad('no-prekill-unsaved', '종료 전에 보냈는데 종료 직후 로그에 없던 표식이 0건 — 종료 전 편집의 복구를 입증하지 못했다');
+  if (r.recoveredPreKill !== r.notDurableAtCrash) bad('prekill-not-recovered', `종료 전 미저장 ${r.notDurableAtCrash}건 가운데 복구 ${r.recoveredPreKill}건`);
+  if (r.offlineFramesBeforeRestart !== 0) bad('offline-on-wire', `서버가 죽어 있는 동안 선에 실린 프레임 ${r.offlineFramesBeforeRestart}`);
+  if (r.recoveredOffline !== r.offlineWritten) bad('offline-not-recovered', `오프라인 ${r.offlineWritten}건 가운데 복구 ${r.recoveredOffline}건`);
+  if (r.finalMarks !== r.sentBeforeKill + r.offlineWritten || r.unexpectedMarks !== 0) {
+    bad('final-marks', `최종 표식 ${r.finalMarks} ≠ 종료 전 전송 ${r.sentBeforeKill} + 오프라인 ${r.offlineWritten}(기대 밖 ${r.unexpectedMarks})`);
+  }
+  if (r.seqGapsAfterCrash !== 0 || r.seqGapsFinal !== 0) bad('seq-gaps', `순번 빈 칸: 종료 직후 ${r.seqGapsAfterCrash} · 최종 ${r.seqGapsFinal}`);
+  if (r.clientsMatchingServer !== r.clients) bad('clients-diverged', `서버와 같은 상태인 클라이언트 ${r.clientsMatchingServer}/${r.clients}`);
+  if (!r.replayHashEqual) bad('replay-hash', '갱신 로그 재생 해시 ≠ 서버 문서 해시');
+  if (r.serverLeakedWrites !== 0) bad('server-leak', `문이 닫힌 뒤 문서에 반영된 갱신 ${r.serverLeakedWrites}`);
+  if (r.serverPending !== 0) bad('server-pending', `서버 문서에 남은 보류 ${r.serverPending}`);
+  return v;
 }
 
-export function summarizePinRounds(_rs: PinFacts[]): Record<string, unknown> {
-  throw new Error('미구현: summarizePinRounds');
+const total = <T>(rs: T[], f: (r: T) => number): number => rs.reduce((s, r) => s + f(r), 0);
+const lowest = <T>(rs: T[], f: (r: T) => number): number => Math.min(...rs.map(f));
+const failing = (checks: string[][]): { round: number; what: string[] }[] => checks.flatMap((what, i) => (what.length > 0 ? [{ round: i + 1, what }] : []));
+
+/**
+ * 같은 조건으로 돌린 회차 묶음의 요약. 회차마다 먼저 검산하고(checkPinRound) 그 결과를 violations에 남긴다 —
+ * 회차별 차이는 부호를 지운 뒤에 더하므로, 한 회차의 +와 다른 회차의 −가 서로 지워지지 않는다.
+ */
+export function summarizePinRounds(rs: PinFacts[]) {
+  const checks = rs.map(checkPinRound);
+  const hashOk = (r: PinFacts) =>
+    r.replayHash === r.pinHash && r.serverHash === r.pinHash && r.submitCheckpointHash === r.pinHash && [...r.activeDocHashes, ...r.freshHashes].every((h) => h === r.pinHash);
+  return {
+    clients: rs[0].clients,
+    updatesPerClient: rs[0].updatesPerClient,
+    entities: rs[0].entities,
+    midFlight: rs[0].midFlight,
+    rounds: rs.length,
+    /** 선에 실린 프레임 — 실린 순간으로 나눈 것 */
+    sent: total(rs, (r) => r.sent),
+    sentBeforePinRequest: total(rs, (r) => r.sentBeforePinRequest),
+    sentDuringPin: total(rs, (r) => r.sentDuringPin),
+    sentAfterPinResponse: total(rs, (r) => r.sentAfterPinResponse),
+    accepted: total(rs, (r) => r.accepted),
+    acceptedBeforePinRequest: total(rs, (r) => r.acceptedBeforePinRequest),
+    acceptedDuringPin: total(rs, (r) => r.acceptedDuringPin),
+    rejected: total(rs, (r) => r.rejected),
+    rejectedBeforePinRequest: total(rs, (r) => r.rejectedBeforePinRequest),
+    rejectedDuringPin: total(rs, (r) => r.rejectedDuringPin),
+    rejectedAfterPinResponse: total(rs, (r) => r.rejectedAfterPinResponse),
+    unknown: total(rs, (r) => r.unknown),
+    /** 서버가 pinning 상태(문 닫음 ~ DB 커밋 전)에서 처리한 쓰기 · 고정이 DB에 남은 뒤에 거부한 쓰기 */
+    serverRejectedWhilePinning: total(rs, (r) => r.serverRejectedWhilePinning),
+    serverRejectedAfterCommit: total(rs, (r) => r.serverRejectedPinned - r.serverRejectedWhilePinning),
+    /** 경쟁이 실제로 있던 회차 수(응답 대기 중 전송 1건 이상 · pinning 중 처리 1건 이상)와 회차별 최솟값 */
+    roundsWithOverlap: rs.filter((r) => r.sentDuringPin >= 1).length,
+    roundsWithServerOverlap: rs.filter((r) => r.serverRejectedWhilePinning >= 1).length,
+    /** 고정 응답이 올 때까지 전송이 끊기지 않은 회차 수(경쟁 구간이 고정 구간 전체를 덮음) */
+    roundsWithWindowCovered: rs.filter((r) => r.sendersActiveAtPinResponse === r.clients).length,
+    minSentDuringPin: lowest(rs, (r) => r.sentDuringPin),
+    minServerRejectedWhilePinning: lowest(rs, (r) => r.serverRejectedWhilePinning),
+    /** 손실: 반영했다고 답했는데 고정 상태에 없는 갱신 — 합과 한 회차 최댓값 */
+    lost: total(rs, (r) => r.lostAccepted),
+    maxLostInOneRound: Math.max(...rs.map((r) => r.lostAccepted)),
+    acceptedNotStoredUpToPin: total(rs, (r) => r.acceptedNotStoredUpToPin),
+    /** 샘: 거부했다고 답했는데 고정 상태 · 로그에 있는 갱신, 고정 순번 뒤 저장 행, 문 닫힌 뒤 문서에 반영된 갱신 */
+    leaked: total(rs, (r) => r.leakedRejected),
+    rejectedStored: total(rs, (r) => r.rejectedStored),
+    rowsAfterPin: total(rs, (r) => r.rowsAfterPin),
+    serverLeakedWrites: total(rs, (r) => r.serverLeakedWrites),
+    serverStashed: total(rs, (r) => r.serverStashed),
+    serverPending: total(rs, (r) => r.serverPending),
+    seqGaps: total(rs, (r) => r.seqGaps),
+    nonMonotoneClients: total(rs, (r) => r.nonMonotoneClients),
+    /** 회차별로 따로 본 차이 — 어긋난 회차 수와 절댓값의 합 */
+    roundsWhereAfterResponseNotAllRejected: rs.filter((r) => r.acceptedAfterPinResponse !== 0 || r.rejectedAfterPinResponse !== r.sentAfterPinResponse).length,
+    roundsWithRejectCountDiff: rs.filter((r) => r.serverRejectedPinned !== r.rejected).length,
+    rejectCountAbsDiff: total(rs, (r) => Math.abs(r.serverRejectedPinned - r.rejected)),
+    roundsWithUnackedAccepted: rs.filter((r) => r.acceptedMessages !== r.ackedMessages).length,
+    unackedAcceptedAbs: total(rs, (r) => Math.abs(r.acceptedMessages - r.ackedMessages)),
+    /** 해시가 하나라도 어긋난 회차(로그 재생 · 서버 문서 · submit 체크포인트 · 참가자 활성 문서 · 새 연결) */
+    hashMismatchRounds: rs.filter((r) => !hashOk(r)).length,
+    /** 편집 참가자 문서 */
+    participants: total(rs, (r) => r.participants),
+    participantsWithRejected: total(rs, (r) => r.participantsWithRejected),
+    liveDocsExact: total(rs, (r) => r.liveDocsExact),
+    liveDocsMatchingPinBeforeRecovery: total(rs, (r) => r.liveDocsMatchingPinBeforeRecovery),
+    recoveryCopyKeys: total(rs, (r) => r.recoveryCopyKeys),
+    activeDocsMatchingPin: total(rs, (r) => r.activeDocsMatchingPin),
+    rejectedKeysInActiveDocs: total(rs, (r) => r.rejectedKeysInActiveDocs),
+    freshConnections: total(rs, (r) => r.freshHashes.length),
+    freshMatchingPin: total(rs, (r) => r.freshHashes.filter((h) => h === r.pinHash).length),
+    /** 검산에 걸린 회차 — 비어 있어야 한다 */
+    violationRounds: checks.filter((c) => c.length > 0).length,
+    violations: failing(checks),
+    /** 전송 속도(전체, 초당 프레임): 보내려던 값 · 실제로 보낸 값(회차별) */
+    targetSendRatePerSec: Math.round((rs[0].clients / rs[0].paceMs) * 1000),
+    achievedSendRatePerSec: dist(rs.map((r) => (r.pacedSends / r.pacedSendMs) * 1000)),
+    pinMs: dist(rs.map((r) => r.pinRoundTripMs)),
+    pinServerMs: {
+      total: dist(rs.map((r) => r.pinServerMs.total)),
+      flush: dist(rs.map((r) => r.pinServerMs.flush)),
+      hash: dist(rs.map((r) => r.pinServerMs.hash)),
+      commit: dist(rs.map((r) => r.pinServerMs.commit)),
+    },
+    updateLogBytesPerRound: Math.round(total(rs, (r) => r.updateBytes) / rs.length),
+    perRound: rs.map((r, i) => ({
+      round: i + 1,
+      sentBeforePinRequest: r.sentBeforePinRequest,
+      sentDuringPin: r.sentDuringPin,
+      sentAfterPinResponse: r.sentAfterPinResponse,
+      accepted: r.accepted,
+      acceptedDuringPin: r.acceptedDuringPin,
+      rejectedBeforePinRequest: r.rejectedBeforePinRequest,
+      rejectedDuringPin: r.rejectedDuringPin,
+      rejectedAfterPinResponse: r.rejectedAfterPinResponse,
+      serverRejectedWhilePinning: r.serverRejectedWhilePinning,
+      rejectCountDiff: r.serverRejectedPinned - r.rejected,
+      lost: r.lostAccepted,
+      leaked: r.leakedRejected,
+      activeDocsMatchingPin: r.activeDocsMatchingPin,
+      pinMs: +r.pinRoundTripMs.toFixed(1),
+    })),
+  };
+}
+
+export function summarizeCrashRounds(rs: CrashFacts[]) {
+  const checks = rs.map(checkCrashRound);
+  return {
+    clients: rs[0].clients,
+    rounds: rs.length,
+    sentBeforeKill: total(rs, (r) => r.sentBeforeKill),
+    ackedBeforeKill: total(rs, (r) => r.ackedBeforeKill),
+    unackedAtKill: total(rs, (r) => r.unackedAtKill),
+    /** 저장 ACK를 받았는데 종료 직후 로그에 없는 표식 — 0이어야 한다 */
+    ackedLost: total(rs, (r) => r.ackedLost),
+    durableButUnacked: total(rs, (r) => r.durableButUnacked),
+    /** 종료 전에 보냈는데 종료 직후 로그에 없던 표식 → 재접속 뒤 복구(오프라인 편집과 따로 센다) */
+    notDurableAtCrash: total(rs, (r) => r.notDurableAtCrash),
+    recoveredPreKill: total(rs, (r) => r.recoveredPreKill),
+    /** 종료 전 미저장이 0건이던 회차 — 그 회차는 종료 전 편집의 복구를 입증하지 못한다 */
+    roundsWithoutPreKillUnsaved: rs.filter((r) => r.notDurableAtCrash < 1).length,
+    minNotDurableAtCrash: lowest(rs, (r) => r.notDurableAtCrash),
+    offlineWritten: total(rs, (r) => r.offlineWritten),
+    offlineFramesBeforeRestart: total(rs, (r) => r.offlineFramesBeforeRestart),
+    recoveredOffline: total(rs, (r) => r.recoveredOffline),
+    finalMarks: total(rs, (r) => r.finalMarks),
+    unexpectedMarks: total(rs, (r) => r.unexpectedMarks),
+    seqGaps: total(rs, (r) => r.seqGapsAfterCrash + r.seqGapsFinal),
+    clientsMatchingServer: total(rs, (r) => r.clientsMatchingServer),
+    replayHashMismatchRounds: rs.filter((r) => !r.replayHashEqual).length,
+    violationRounds: checks.filter((c) => c.length > 0).length,
+    violations: failing(checks),
+    bootMs: dist(rs.map((r) => r.bootMs)),
+    loadMs: dist(rs.map((r) => r.loadMs)),
+    resyncMs: dist(rs.map((r) => r.resyncMs)),
+    perRound: rs.map((r, i) => ({
+      round: i + 1,
+      sentBeforeKill: r.sentBeforeKill,
+      ackedBeforeKill: r.ackedBeforeKill,
+      unackedAtKill: r.unackedAtKill,
+      ackedLost: r.ackedLost,
+      durableButUnacked: r.durableButUnacked,
+      notDurableAtCrash: r.notDurableAtCrash,
+      recoveredPreKill: r.recoveredPreKill,
+      offlineWritten: r.offlineWritten,
+      recoveredOffline: r.recoveredOffline,
+    })),
+  };
 }

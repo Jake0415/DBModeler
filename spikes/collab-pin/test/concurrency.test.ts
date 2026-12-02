@@ -28,7 +28,8 @@ afterAll(async () => {
 
 describe('편집 도중 고정', () => {
   test.each([5, 10])('클라이언트 %i명 × 갱신 200건: 경쟁 구간이 실제로 있고 · 고정 순번 이전 손실 0 · 응답 뒤 전송은 전부 거부 · 참가자 문서 해시 일치', async (n) => {
-    const r = await runPinRound(server, api, { clients: n, updates: UPDATES, entities: ENTITIES, pinAt: 0.5 });
+    // 30% 시점에 고정을 요청한다 — 그 뒤로도 일정 속도 전송이 이어져, 응답이 올 때까지 쓰기가 끊기지 않는다
+    const r = await runPinRound(server, api, { clients: n, updates: UPDATES, entities: ENTITIES, pinAt: 0.3 });
     console.log(
       `[동시성 ${n}×${UPDATES}] 보냄 ${r.sent} = 요청 전 ${r.sentBeforePinRequest} + 대기 중 ${r.sentDuringPin} + 응답 뒤 ${r.sentAfterPinResponse}` +
         ` · 반영 ${r.accepted}(대기 중 ${r.acceptedDuringPin}) · 거부 ${r.rejected}(요청 전 ${r.rejectedBeforePinRequest} · 대기 중 ${r.rejectedDuringPin} · 응답 뒤 ${r.rejectedAfterPinResponse})` +
@@ -41,8 +42,10 @@ describe('편집 도중 고정', () => {
     // ── 경쟁이 실제로 있었다: 고정 요청을 보낸 뒤 응답을 받기 전에 선에 실린 프레임, 서버가 pinning 상태에서 처리한 쓰기
     expect(r.sentDuringPin).toBeGreaterThanOrEqual(1);
     expect(r.serverRejectedWhilePinning).toBeGreaterThanOrEqual(1);
+    // 응답이 올 때까지 전송이 끊기지 않았다 — 고정 구간 전체(대기 갱신 저장 · 해시 · DB 커밋)에 쓰기가 들어왔다
+    expect(r.sendersActiveAtPinResponse).toBe(n);
     // 보낸 것은 모두 세 구간 가운데 하나에 있고, 모두 판정을 받았다
-    expect(r.sent).toBe(n * UPDATES);
+    expect(r.sent).toBeGreaterThanOrEqual(n * UPDATES); // 응답이 늦으면 응답이 올 때까지 더 보낸다
     expect(r.sentBeforePinRequest + r.sentDuringPin + r.sentAfterPinResponse).toBe(r.sent);
     expect(r.unknown).toBe(0);
     expect(r.accepted + r.rejected).toBe(r.sent);
@@ -99,6 +102,7 @@ describe('편집 도중 고정', () => {
     expect(r.violations).toEqual([]);
     expect(r.sentDuringPin).toBeGreaterThanOrEqual(1);
     expect(r.serverRejectedWhilePinning).toBeGreaterThanOrEqual(1);
+    expect(r.sendersActiveAtPinResponse).toBe(10);
     // 응답 대기 중에 보낸 것은 응답 뒤에 보낸 것과 섞이지 않는다 — 예정한 흐름의 대부분은 응답 뒤에 나간다
     expect(r.sentDuringPin).toBeLessThan(r.sentAfterPinResponse);
     expect(r.rejectedAfterPinResponse).toBe(r.sentAfterPinResponse);

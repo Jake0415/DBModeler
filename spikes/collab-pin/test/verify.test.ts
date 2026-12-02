@@ -20,6 +20,7 @@ function pinRound(over: Partial<PinFacts> = {}): PinFacts {
     sentBeforePinRequest: 50,
     sentDuringPin: 30,
     sentAfterPinResponse: 20,
+    sendersActiveAtPinResponse: 5,
     accepted: 55,
     rejected: 45,
     unknown: 0,
@@ -62,6 +63,9 @@ function pinRound(over: Partial<PinFacts> = {}): PinFacts {
     activeDocsMatchingPin: 5,
     rejectedKeysInActiveDocs: 0,
     freshHashes: [H],
+    paceMs: 1,
+    pacedSends: 90,
+    pacedSendMs: 18,
     pinRoundTripMs: 40,
     pinServerMs: { flush: 5, hash: 15, commit: 15, total: 35 },
     updateBytes: 5_000,
@@ -76,6 +80,7 @@ function quiescedRound(over: Partial<PinFacts> = {}): PinFacts {
     sentBeforePinRequest: 100,
     sentDuringPin: 0,
     sentAfterPinResponse: 0,
+    sendersActiveAtPinResponse: 0,
     accepted: 100,
     rejected: 0,
     acceptedBeforePinRequest: 100,
@@ -109,6 +114,11 @@ describe('동시성 회차 검산(checkPinRound)', () => {
     // 고정 요청 전에 80건을 다 보냈고(그 가운데 25건이 가는 중에 문이 닫혀 거부), 응답 대기 중에는 아무것도 보내지 않았다
     const r = pinRound({ sentBeforePinRequest: 80, sentDuringPin: 0, acceptedBeforePinRequest: 55, acceptedDuringPin: 0, rejectedBeforePinRequest: 25, rejectedDuringPin: 0 });
     expect(codes(r)).toEqual(['no-overlap']);
+  });
+
+  test('고정 응답 전에 전송을 끝낸 클라이언트가 있으면 실패다 — 고정 구간의 끝(해시 · DB 커밋)에는 들어온 쓰기가 없었을 수 있다', () => {
+    expect(codes(pinRound({ sendersActiveAtPinResponse: 4 }))).toEqual(['window-not-covered']);
+    expect(codes(pinRound({ sendersActiveAtPinResponse: 0 }))).toEqual(['window-not-covered']);
   });
 
   test('서버가 pinning 상태에서 처리한 쓰기가 0건이면 실패다 — 문이 닫힌 동안 문을 두드린 쓰기가 없었다', () => {
@@ -188,6 +198,7 @@ describe('회차 묶음 요약(summarizePinRounds) — 회차별 검사를 합�
       rejectedAfterPinResponse: 40,
       serverRejectedWhilePinning: 31,
       roundsWithOverlap: 2,
+      roundsWithWindowCovered: 2,
       minSentDuringPin: 28,
       minServerRejectedWhilePinning: 9,
       lost: 0,

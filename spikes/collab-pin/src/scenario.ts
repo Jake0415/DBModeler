@@ -1,12 +1,19 @@
-// 동시성 시나리오 — 클라이언트 N명이 갱신 M건씩 보내는 도중에 고정을 건다.
-// 시험(test/concurrency.test.ts)은 불변식을 단언하고, 측정(src/bench.ts)은 같은 시나리오를 여러 번 돌려 지연을 잰다.
+// 시나리오 — 시험(test/*.test.ts)은 불변식을 단언하고, 측정(src/bench.ts)은 같은 시나리오를 여러 번 돌려 숫자를 모은다.
+//  · runPinRound  : 클라이언트 N명이 갱신 M건씩 보내는 도중(또는 모두 저장된 뒤)에 고정을 건다
+//  · runCrashRound: 편집이 흐르는 도중 서버를 강제 종료하고 다시 띄운다
+//  · measureRevoke: 세션 회수 → 연결 끊김까지의 지연을 구간별로 잰다
+// 회차의 사실(Facts)은 여기서 모으고, 어긋남 판정은 src/verify.ts(순수 함수)가 한다.
 import * as Y from 'yjs';
-import { SpikeClient, waitFor } from './client.ts';
+import { SpikeClient, sleep, waitFor, waitForAsync } from './client.ts';
 import { SCHEMA } from './env.ts';
-import { docName } from './harness.ts';
+import { docName, startServer } from './harness.ts';
 import type { Api, ServerHandle } from './harness.ts';
 import { markKeys, stateHash } from './model.ts';
 import type { PinBody, StatusBody } from './protocol.ts';
+import { checkCrashRound, checkPinRound, dist } from './verify.ts';
+import type { CrashFacts, Dist, PinFacts } from './verify.ts';
+
+export { percentile } from './verify.ts';
 
 export interface PinRoundOptions {
   clients: number;
@@ -14,59 +21,23 @@ export interface PinRoundOptions {
   entities: number;
   /** 전체 갱신의 이 비율을 보냈을 때 고정을 요청한다(0 ~ 0.9). 'after' = 모두 저장된 뒤 고정 */
   pinAt: number | 'after';
-  /** 클라이언트 하나가 갱신을 보내는 간격(ms). 기본 = 클라이언트 수 × 0.2(전체 초당 약 5천 건 — 시험 프로세스가 버티는 부하) */
+  /**
+   * 클라이언트 하나가 갱신을 보내려는 간격(ms). 기본 2ms — 5명이면 전체 초당 2,500건, 10명이면 5,000건을 **보내려는** 속도다.
+   * 실제로 보낸 속도는 회차마다 잰다(pacedSends ÷ pacedSendMs).
+   */
   paceMs?: number;
 }
 
 /** 편집 도중 고정에서, 클라이언트마다 마지막 이 비율은 고정 응답을 받은 뒤에 보낸다 — 반드시 거부돼야 하는 몫 */
 const TAIL = 0.1;
 
-export interface PinRound {
-  clients: number;
-  updatesPerClient: number;
-  entities: number;
-  /** 선에 실린 표식 갱신 수 · 서버가 반영함/반영 안 함으로 답한 수 · 판정을 못 받은 수 */
-  sent: number;
-  accepted: number;
-  rejected: number;
-  unknown: number;
-  sentBeforePinRequest: number;
-  /** 고정 응답 뒤에 보낸 수(반드시 거부) · 고정이 진행되는 동안 겨루다 거부된 수 */
-  sentAfterPinResponse: number;
-  rejectedInFlight: number;
-  baseSeq: number;
-  pinSeq: number;
-  /** ydoc_updates: 고정 순번까지 · 고정 순번 뒤 · 순번 빈 칸 */
-  rowsUpToPin: number;
-  rowsAfterPin: number;
-  seqGaps: number;
-  /** 반영했다고 답했는데 고정 상태에 없는 표식(손실) · 거부했다고 답했는데 고정 상태에 있는 표식(샘) */
-  lostAccepted: number;
-  leakedRejected: number;
-  marksInPinned: number;
-  serverRejectedPinned: number;
-  serverLeakedWrites: number;
-  serverStashed: number;
-  /** 저장 ACK로 확인된 쓰기 메시지 수 · 서버가 반영했다고 답한 쓰기 메시지 수(동기화 악수 포함) */
-  ackedMessages: number;
-  acceptedMessages: number;
-  maxAckedSeq: number;
-  pinHash: string;
-  /** 갱신 로그만 고정 순번까지 재생한 상태 · 서버 메모리 문서 · submit 체크포인트의 해시 */
-  replayHash: string;
-  serverHash: string;
-  submitCheckpointHash: string;
-  /** 다시 받은(재동기화) 클라이언트 문서의 해시 — 클라이언트마다 하나 */
-  clientHashes: string[];
-  /** 거부가 없던 클라이언트 수 · 그중 살아 있는 문서가 고정 해시와 같은 수 */
-  liveCleanClients: number;
-  liveCleanMatch: number;
-  /** 고정 지연: 요청 → 응답(시험 쪽에서 잰 왕복) · 서버 안 구간 */
-  pinRoundTripMs: number;
-  pinServerMs: PinBody['ms'];
-  /** 갱신 로그 크기(바이트) */
-  updateBytes: number;
+export interface PinRound extends PinFacts {
+  /** 이 회차의 검산 결과(src/verify.ts checkPinRound) — 비어 있어야 한다 */
+  violations: string[];
 }
+
+/** 프레임이 선에 실린 순간의 구간: 고정 요청 전 · 요청 뒤 응답 대기 중 · 응답을 받은 뒤 */
+type Phase = 'before' | 'during' | 'after';
 
 const tick = () => new Promise<void>((r) => setImmediate(r));
 
@@ -78,55 +49,79 @@ function editAttr(d: Y.Doc, i: number, j: number, entities: number): void {
   attrs.get(j % attrs.length).set('name', `c${i}u${j}`);
 }
 
+async function statusOf(server: ServerHandle, doc: string, query = ''): Promise<StatusBody> {
+  const r = await server.rpc<StatusBody>('GET', `/status?doc=${encodeURIComponent(doc)}${query}`);
+  if (r.status !== 200) throw new Error(`status RPC ${r.status}: ${JSON.stringify(r.body)}`);
+  return r.body;
+}
+
 export async function runPinRound(server: ServerHandle, api: Api, o: PinRoundOptions): Promise<PinRound> {
   const doc = docName('conc');
   if (o.entities > 0) await api.seedDoc(doc, o.entities);
   const tokens: string[] = [];
   for (let i = 0; i < o.clients; i++) tokens.push(await api.editor(`user${i}`, doc));
   const clients = await Promise.all(tokens.map((token) => SpikeClient.open({ url: server.wsUrl, doc, token })));
-  const fresh: SpikeClient[] = [];
+  /** 서버본을 다시 받은 참가자 문서 · 보조 연결 — 끝에 닫는다 */
+  const extra: SpikeClient[] = [];
   try {
-    const base = await server.rpc<StatusBody>('GET', `/status?doc=${encodeURIComponent(doc)}`);
-    if (base.status !== 200) throw new Error(`status RPC ${base.status}: ${JSON.stringify(base.body)}`);
-    const baseSeq = base.body.lastSeq;
+    const baseSeq = (await statusOf(server, doc)).lastSeq;
+
+    // 선에 실리는 프레임마다 그 순간의 구간을 붙인다(예정이 아니라 실제로 실린 때)
+    let phase: Phase = 'before';
+    for (const c of clients) c.wireTag = () => phase;
 
     type Pinned = { status: number; body: PinBody; ms: number };
     const midFlight = o.pinAt !== 'after';
     const total = o.clients * o.updates;
     const tail = midFlight ? Math.max(1, Math.floor(o.updates * TAIL)) : 0;
     const threshold = midFlight ? Math.max(1, Math.floor(total * (o.pinAt as number))) : Infinity;
-    const paceMs = o.paceMs ?? o.clients * 0.2;
+    const paceMs = o.paceMs ?? 2;
     let sent = 0;
-    let sentBeforePinRequest = 0;
-    let sentAfterPinResponse = 0;
-    let pinning: Promise<Pinned> | null = null;
+    /** 일정 속도로 보낸 몫의 첫 · 마지막 전송 시각 — 실제 전송률을 낸다(보내려던 속도와 다를 수 있다) */
+    const paced = { sends: 0, first: 0, last: 0 };
+    /** 지금 일정 속도로 보내고 있는 클라이언트 수 · 고정 응답을 받은 순간의 그 값 */
+    const pacing = { now: 0, atPinResponse: 0 };
+    const pin: { request: Promise<Pinned> | null } = { request: null };
     const firePin = (): Promise<Pinned> => {
-      sentBeforePinRequest = sent;
+      phase = 'during'; // 이 뒤로 선에 실리는 프레임은 '응답 대기 중' — 고정과 겨룬다
       const t0 = performance.now();
-      pinning = server.rpc<PinBody>('POST', '/pin', { doc, key: 'submit-1' }).then((r) => ({ ...r, ms: performance.now() - t0 }));
-      return pinning;
+      pin.request = server.rpc<PinBody>('POST', '/pin', { doc, key: 'submit-1' }).then((r) => {
+        phase = 'after'; // 응답을 받았다 — 이 뒤로 보내는 것은 전부 거부돼야 한다
+        pacing.atPinResponse = pacing.now;
+        return { ...r, ms: performance.now() - t0 };
+      });
+      return pin.request;
     };
     const start = performance.now();
     await Promise.all(
       clients.map(async (c, i) => {
-        const send = (j: number) => {
+        let next = 0;
+        const send = () => {
+          const j = next++;
           c.mark(`c${i}:${j}`, (d) => editAttr(d, i, j, o.entities));
           sent++;
         };
-        // 일정한 속도로 보낸다 — 고정 요청은 이 흐름 한가운데에 들어간다
-        for (let j = 0; j < o.updates - tail; j++) {
-          send(j);
-          if (pinning === null && sent >= threshold) void firePin();
-          const due = start + (j + 1) * paceMs;
+        // 일정한 속도로, 클라이언트마다 조금씩 어긋나게 보낸다 — 전체로는 고르게 흐르고, 고정 요청은 그 한가운데에 들어간다.
+        // 요청 뒤에도 같은 속도로 계속 보내므로 응답을 기다리는 동안 선에 실리는 프레임이 생긴다(경쟁 구간).
+        // 예정한 몫을 다 보냈는데 아직 응답이 없으면 응답이 올 때까지 같은 속도로 더 보낸다(최대 updates건 더) —
+        // 고정 구간이 끝날 때까지 쓰기가 끊기지 않게. 그래서 보낸 수는 clients × updates보다 많을 수 있다.
+        const quota = o.updates - tail;
+        pacing.now++;
+        for (let j = 0; j < quota || (midFlight && phase === 'during' && j < quota + o.updates); j++) {
+          const due = start + (j + i / o.clients) * paceMs;
           do await tick();
           while (performance.now() < due);
+          send();
+          paced.last = performance.now();
+          if (paced.sends++ === 0) paced.first = paced.last;
+          if (pin.request === null && sent >= threshold) void firePin();
         }
+        pacing.now--;
         if (!midFlight) return;
         // 마지막 몫은 고정 응답을 받은 뒤에 — 고정된 뒤의 쓰기는 보낸 만큼 거부돼야 한다
-        await (pinning ?? firePin());
-        for (let j = o.updates - tail; j < o.updates; j++) {
-          send(j);
-          sentAfterPinResponse++;
+        await (pin.request ?? firePin());
+        for (let k = 0; k < tail; k++) {
+          send();
           await tick();
         }
       }),
@@ -135,84 +130,152 @@ export async function runPinRound(server: ServerHandle, api: Api, o: PinRoundOpt
       await Promise.all(clients.map((c) => c.saved(30_000)));
       void firePin();
     }
-    const pin = await (pinning as unknown as Promise<Pinned>);
-    if (pin.status !== 200) throw new Error(`pin RPC ${pin.status}: ${JSON.stringify(pin.body)}`);
+    const pinned = await (pin.request as unknown as Promise<Pinned>);
+    if (pinned.status !== 200) throw new Error(`pin RPC ${pinned.status}: ${JSON.stringify(pinned.body)}`);
+    const pinSeq = pinned.body.seq;
+    const pinHash = pinned.body.hash;
     await Promise.all(clients.map((c) => c.saved(30_000)));
 
+    // ── 보낸 프레임: 구간 × 판정(키 단위)
     const accepted = new Set(clients.flatMap((c) => c.acceptedKeys));
     const rejected = new Set(clients.flatMap((c) => c.rejectedKeys));
     const unknown = clients.reduce((s, c) => s + c.unknownKeys.length, 0);
+    const sentKeys = clients.flatMap((c) => c.sentKeys);
+    const phaseOf = new Map<string, Phase>();
+    for (const c of clients) for (const [key, tag] of c.sentTags) phaseOf.set(key, tag as Phase);
+    const inPhase = (keys: Iterable<string>, p: Phase): number => {
+      let n = 0;
+      for (const k of keys) if (phaseOf.get(k) === p) n++;
+      return n;
+    };
+    // 문은 한 번 닫히면 이 회차 안에서 다시 열리지 않는다 — 클라이언트마다 '반영 … 반영, 거부 … 거부' 순서여야 한다
+    const nonMonotoneClients = clients.filter((c) => {
+      let sawReject = false;
+      for (const k of c.sentKeys) {
+        if (rejected.has(k)) sawReject = true;
+        else if (sawReject && accepted.has(k)) return true;
+      }
+      return false;
+    }).length;
 
-    // collab과 독립인 검산: 갱신 로그만 고정 순번까지 재생
-    const pinned = await api.replay(doc, pin.body.seq);
-    const marks = new Set(markKeys(pinned.ydoc));
+    // ── collab과 독립인 검산: 갱신 로그만 고정 순번까지 재생한다. 행마다 어떤 표식이 들어왔는지도 본다(키 ↔ 순번)
+    const log = await api.replay(doc, pinSeq);
+    const marks = new Set(markKeys(log.ydoc));
     const rows = await api.updateRows(doc);
-    const submit = await api.pool.query(
-      `SELECT state FROM ${SCHEMA}.ydoc_checkpoints WHERE doc = $1 AND kind = 'submit' AND seq = $2`,
-      [doc, pin.body.seq],
-    );
+    const rowsAfterPin = await api.rowsAfter(doc, pinSeq);
+    const storedUpToPin = (k: string): boolean => {
+      const seq = log.markSeq.get(k);
+      return seq !== undefined && seq > baseSeq && seq <= pinSeq;
+    };
+    const rowKeys = [...log.markSeq].filter(([, seq]) => seq > baseSeq).map(([k]) => k);
+    // 거부 키가 로그 어디에든 있는가 — 고정 순번 뒤에 행이 있으면 그 행까지 읽는다
+    const whole = rowsAfterPin > 0 ? await api.replay(doc) : log;
+    const submit = await api.pool.query(`SELECT state FROM ${SCHEMA}.ydoc_checkpoints WHERE doc = $1 AND kind = 'submit' AND seq = $2`, [doc, pinSeq]);
     const submitDoc = new Y.Doc();
     if (submit.rows[0]) Y.applyUpdate(submitDoc, submit.rows[0].state);
+    const st = await statusOf(server, doc, '&hash=1');
 
-    const st = await server.rpc<StatusBody>('GET', `/status?doc=${encodeURIComponent(doc)}&hash=1`);
-    if (st.status !== 200) throw new Error(`status RPC ${st.status}`);
-
-    // 거부가 없던 클라이언트: 살아 있는 문서가 방송만으로 고정 상태에 닿는다
-    const clean = clients.filter((c) => c.rejectedKeys.length === 0 && c.unknownKeys.length === 0);
-    let liveCleanMatch = 0;
-    for (const c of clean) {
-      await waitFor(() => c.hash() === pin.body.hash, 10_000, '살아 있는 문서가 고정 상태에 닿음').then(
-        () => liveCleanMatch++,
-        () => undefined,
-      );
+    // ── 편집 참가자 문서
+    // (가) 편집하던 그 문서: 방송으로 받은 반영분 + 자기 편집 전부. 정확히 '고정 상태 + 자기가 거부당한 편집'이어야 한다
+    //      — 남의 반영 편집이 하나라도 빠졌거나 남의 거부 편집이 섞여 들어왔으면 다르다.
+    const copies = clients.map((c) => c.recoveryCopy());
+    const pinnedState = Y.encodeStateAsUpdate(log.ydoc);
+    let liveDocsExact = 0;
+    let liveDocsMatchingPinBeforeRecovery = 0;
+    // 방송이 다 도착할 때까지(표식 수로 본다). 끝내 맞지 않으면 그대로 비교한다 — 어긋남은 아래 해시 비교가 잡는다.
+    await Promise.all(clients.map((c, i) => waitFor(() => c.doc.getMap('marks').size === marks.size + copies[i].keys.length, 5_000, '참가자 문서에 반영분이 모두 도착').catch(() => undefined)));
+    for (const [i, c] of clients.entries()) {
+      const copy = copies[i];
+      let expected = pinHash;
+      if (copy.keys.length > 0) {
+        const rebuilt = new Y.Doc();
+        Y.applyUpdate(rebuilt, pinnedState);
+        for (const u of copy.updates) Y.applyUpdate(rebuilt, u);
+        expected = rebuilt.store.pendingStructs === null && rebuilt.store.pendingDs === null ? stateHash(rebuilt) : '(복구 사본이 고정 상태 위에 다 얹히지 않는다)';
+      }
+      const live = c.hash();
+      if (live === expected) liveDocsExact++;
+      if (live === pinHash) liveDocsMatchingPinBeforeRecovery++;
     }
-    // 재동기화: 새 문서로 다시 받는다(거부된 편집은 클라이언트의 복구 사본 몫 — §13.1 ‘거부의 뜻’)
-    for (const token of tokens) fresh.push(await SpikeClient.open({ url: server.wsUrl, doc, token }));
+    // (나) 활성 문서: 받지 않은 편집을 복구 사본(copies)으로 떼어 내고 서버본을 다시 받는다.
+    //      거부 편집이 섞인 Yjs 문서는 그 편집을 잊을 수 없으므로 문서째 버리고 새로 받는다(설계 §13.1 ‘거부의 뜻’ 2).
+    //      받지 않은 편집이 없는 참가자는 편집하던 문서가 그대로 활성 문서다.
+    const active = await Promise.all(
+      clients.map(async (c, i) => {
+        if (copies[i].keys.length === 0) return c;
+        const again = await c.reopen();
+        extra.push(again);
+        return again;
+      }),
+    );
+    const activeDocHashes = active.map((c) => c.hash());
+    // 보조: 편집에 참가하지 않은 새 연결(조회 권한)
+    const observer = await SpikeClient.open({ url: server.wsUrl, doc, token: await api.viewer('observer', doc) });
+    extra.push(observer);
 
-    return {
+    const facts: PinFacts = {
       clients: o.clients,
       updatesPerClient: o.updates,
       entities: o.entities,
-      sent: clients.reduce((s, c) => s + c.sentKeys.length, 0),
+      midFlight,
+      sent: sentKeys.length,
+      sentBeforePinRequest: inPhase(sentKeys, 'before'),
+      sentDuringPin: inPhase(sentKeys, 'during'),
+      sentAfterPinResponse: inPhase(sentKeys, 'after'),
+      sendersActiveAtPinResponse: pacing.atPinResponse,
       accepted: accepted.size,
       rejected: rejected.size,
       unknown,
-      sentBeforePinRequest,
-      sentAfterPinResponse,
-      rejectedInFlight: rejected.size - sentAfterPinResponse,
+      acceptedBeforePinRequest: inPhase(accepted, 'before'),
+      acceptedDuringPin: inPhase(accepted, 'during'),
+      acceptedAfterPinResponse: inPhase(accepted, 'after'),
+      rejectedBeforePinRequest: inPhase(rejected, 'before'),
+      rejectedDuringPin: inPhase(rejected, 'during'),
+      rejectedAfterPinResponse: inPhase(rejected, 'after'),
+      nonMonotoneClients,
       baseSeq,
-      pinSeq: pin.body.seq,
-      rowsUpToPin: pinned.rows,
-      rowsAfterPin: await api.rowsAfter(doc, pin.body.seq),
+      pinSeq,
+      rowsUpToPin: log.rows,
+      rowsAfterPin,
       seqGaps: rows.gaps,
+      acceptedNotStoredUpToPin: [...accepted].filter((k) => !storedUpToPin(k)).length,
+      rejectedStored: [...rejected].filter((k) => whole.markSeq.has(k)).length,
+      rowsNotAccepted: log.rowsWithoutOneMark + rowKeys.filter((k) => !accepted.has(k)).length,
       lostAccepted: [...accepted].filter((k) => !marks.has(k)).length,
       leakedRejected: [...rejected].filter((k) => marks.has(k)).length,
       marksInPinned: marks.size,
-      serverRejectedPinned: st.body.stats?.rejected.pinned ?? -1,
-      serverLeakedWrites: st.body.stats?.leakedWrites ?? -1,
-      serverStashed: st.body.stats?.stashed ?? -1,
+      serverRejectedPinned: st.stats?.rejected.pinned ?? -1,
+      serverRejectedWhilePinning: st.stats?.rejected.whilePinning ?? -1,
+      serverLeakedWrites: st.stats?.leakedWrites ?? -1,
+      serverStashed: st.stats?.stashed ?? -1,
+      serverPending: st.pending ? st.pending.structs + st.pending.ds : -1,
       ackedMessages: clients.reduce((s, c) => s + c.ackedCount, 0),
       acceptedMessages: clients.reduce((s, c) => s + c.statusTrue, 0),
       maxAckedSeq: Math.max(...clients.map((c) => c.ackedSeq)),
-      pinHash: pin.body.hash,
-      replayHash: stateHash(pinned.ydoc),
-      serverHash: st.body.hash ?? '',
+      pinHash,
+      replayHash: stateHash(log.ydoc),
+      serverHash: st.hash ?? '',
       submitCheckpointHash: submit.rows[0] ? stateHash(submitDoc) : '',
-      clientHashes: fresh.map((c) => c.hash()),
-      liveCleanClients: clean.length,
-      liveCleanMatch,
-      pinRoundTripMs: pin.ms,
-      pinServerMs: pin.body.ms,
-      updateBytes: pinned.bytes,
+      participants: clients.length,
+      participantsWithRejected: copies.filter((c) => c.keys.length > 0).length,
+      liveDocsExact,
+      liveDocsMatchingPinBeforeRecovery,
+      recoveryCopyKeys: copies.reduce((s, c) => s + c.keys.length, 0),
+      activeDocHashes,
+      activeDocsMatchingPin: activeDocHashes.filter((h) => h === pinHash).length,
+      rejectedKeysInActiveDocs: active.reduce((s, c, i) => s + copies[i].keys.filter((k) => c.hasMark(k)).length, 0),
+      freshHashes: [observer.hash()],
+      paceMs,
+      pacedSends: paced.sends,
+      pacedSendMs: paced.last - paced.first,
+      pinRoundTripMs: pinned.ms,
+      pinServerMs: pinned.body.ms,
+      updateBytes: log.bytes,
     };
+    return { ...facts, violations: checkPinRound(facts) };
   } finally {
-    for (const c of [...clients, ...fresh]) c.destroy();
+    for (const c of [...clients, ...extra]) c.destroy();
   }
-}
-
-export function percentile(values: number[], p: number): number {
-  const s = [...values].sort((a, b) => a - b);
-  return +s[Math.min(s.length - 1, Math.floor(s.length * p))].toFixed(1);
 }
 
 export interface CrashRoundOptions {
@@ -226,10 +289,171 @@ export interface CrashRoundOptions {
   offlineEdits: number;
 }
 
-export async function runCrashRound(_api: Api, _o: CrashRoundOptions): Promise<never> {
-  throw new Error('미구현: runCrashRound');
+export interface CrashRound extends CrashFacts {
+  /** 이 회차의 검산 결과(src/verify.ts checkCrashRound) — 비어 있어야 한다 */
+  violations: string[];
 }
 
-export async function measureRevoke(_api: Api, _server: ServerHandle, _samples: number): Promise<never> {
-  throw new Error('미구현: measureRevoke');
+/**
+ * 편집이 흐르는 도중 서버 프로세스를 강제 종료하고 같은 포트로 다시 띄운다.
+ * 세 가지를 따로 센다: (1) 종료 요청 전에 선에 실렸고 저장 ACK까지 받은 편집 — 종료 직후 로그에 다 있어야 한다
+ * (2) 종료 요청 전에 선에 실렸지만 종료 직후 로그에 없는 편집 — 재접속 동기화로 들어와야 한다
+ * (3) 서버가 죽어 있는 동안 한 편집(선에 실린 적 없음) — 재시작 뒤 들어와야 한다.
+ */
+export async function runCrashRound(api: Api, o: CrashRoundOptions): Promise<CrashRound> {
+  const doc = docName('crash');
+  await api.seedDoc(doc, o.entities);
+  const tokens: string[] = [];
+  for (let i = 0; i < o.clients; i++) tokens.push(await api.editor(`user${i}`, doc));
+  const servers: ServerHandle[] = [await startServer()];
+  const cs = await Promise.all(tokens.map((token) => SpikeClient.open({ url: servers[0].wsUrl, doc, token })));
+  try {
+    const written = cs.map(() => 0);
+    const write = (i: number) => cs[i].mark(`c${i}:${written[i]++}`);
+    const union = (f: (c: SpikeClient) => string[]) => new Set(cs.flatMap(f));
+    const kill: { requested: Promise<void> | null; sent: Set<string>; acked: Set<string> } = { requested: null, sent: new Set(), acked: new Set() };
+    await Promise.all(
+      cs.map(async (_, i) => {
+        while (kill.requested === null) {
+          write(i);
+          if (cs.reduce((s, c) => s + c.ackedKeys.length, 0) >= o.killAtAcked) {
+            // 종료 요청 — 한 틱 안에서: 마지막 묶음을 선에 싣고 → 그때까지의 전송 · ACK 키 집합을 보관하고 → 강제 종료한다.
+            // 묶음은 가는 중이거나 서버 메모리에만 있는 채로 서버가 죽는다(= 종료 직후 로그에 없는 종료 전 전송분).
+            for (let b = 0; b < o.burst; b++) for (let k = 0; k < cs.length; k++) write(k);
+            kill.sent = union((c) => c.sentKeys);
+            kill.acked = union((c) => c.ackedKeys);
+            kill.requested = servers[0].kill();
+            break;
+          }
+          await sleep(1);
+          if (written[i] > 5_000) throw new Error('ACK가 쌓이지 않는다');
+        }
+      }),
+    );
+    await kill.requested;
+    // 프로세스가 끝났고 모든 클라이언트가 끊김을 알아챘다 — 이 뒤의 편집은 선에 실리지 않는다
+    await waitFor(() => cs.every((c) => c.socketCloses >= 1), 10_000, '클라이언트가 끊김을 알아챔');
+    const ackedByDeath = union((c) => c.ackedKeys);
+
+    // ── 종료 직후의 DB
+    const afterCrash = await api.replay(doc);
+    const durable = new Set(markKeys(afterCrash.ydoc));
+    const seqGapsAfterCrash = (await api.updateRows(doc)).gaps;
+    const notDurable = [...kill.sent].filter((k) => !durable.has(k));
+
+    // ── 서버가 죽어 있는 동안의 편집
+    const framesBefore = cs.reduce((s, c) => s + c.updateFrames, 0);
+    const offline: string[] = [];
+    cs.forEach((c, i) => {
+      for (let k = 0; k < o.offlineEdits; k++) {
+        const key = `c${i}:off${k}`;
+        c.mark(key);
+        offline.push(key);
+      }
+    });
+    const offlineFramesBeforeRestart = cs.reduce((s, c) => s + c.updateFrames, 0) - framesBefore;
+
+    // ── 같은 포트로 다시 띄운다 → provider가 다시 붙고, 동기화가 서버에 없는 편집을 채운다
+    const s2 = await startServer({ wsPort: servers[0].wsPort });
+    servers.push(s2);
+    const t0 = performance.now();
+    await waitFor(() => cs.every((c) => c.synced), 30_000, '재접속 · 동기화');
+    await Promise.all(cs.map((c) => c.saved(30_000)));
+    const resyncMs = performance.now() - t0;
+    let st = await statusOf(s2, doc, '&load=1&hash=1');
+    await waitForAsync(
+      async () => {
+        st = await statusOf(s2, doc, '&load=1&hash=1');
+        return cs.every((c) => c.hash() === st.hash);
+      },
+      10_000,
+      '모든 클라이언트 · 서버 수렴',
+    ).catch(() => undefined);
+    const final = await api.replay(doc);
+    const finalMarks = new Set(markKeys(final.ydoc));
+    const expected = new Set([...kill.sent, ...offline]);
+
+    const facts: CrashFacts = {
+      clients: o.clients,
+      sentBeforeKill: kill.sent.size,
+      ackedBeforeKill: kill.acked.size,
+      unackedAtKill: [...kill.sent].filter((k) => !kill.acked.has(k)).length,
+      ackedByDeath: ackedByDeath.size,
+      durableAfterCrash: durable.size,
+      ackedLost: [...ackedByDeath].filter((k) => !durable.has(k)).length,
+      seqGapsAfterCrash,
+      notDurableAtCrash: notDurable.length,
+      recoveredPreKill: notDurable.filter((k) => finalMarks.has(k)).length,
+      durableButUnacked: [...durable].filter((k) => !ackedByDeath.has(k)).length,
+      offlineWritten: offline.length,
+      offlineFramesBeforeRestart,
+      recoveredOffline: offline.filter((k) => finalMarks.has(k)).length,
+      finalMarks: finalMarks.size,
+      unexpectedMarks: [...finalMarks].filter((k) => !expected.has(k)).length,
+      seqGapsFinal: (await api.updateRows(doc)).gaps,
+      clientsMatchingServer: cs.filter((c) => c.hash() === st.hash).length,
+      replayHashEqual: stateHash(final.ydoc) === st.hash,
+      serverLeakedWrites: st.stats?.leakedWrites ?? -1,
+      serverPending: st.pending ? st.pending.structs + st.pending.ds : -1,
+      bootMs: s2.bootMs,
+      loadMs: st.load?.ms ?? -1,
+      resyncMs,
+    };
+    return { ...facts, violations: checkCrashRound(facts) };
+  } finally {
+    for (const c of cs) c.destroy();
+    for (const s of servers) await s.kill();
+  }
+}
+
+export interface RevokeSample {
+  /** 회수 요청을 시작한 때(DB 연결 획득 전) → 클라이언트가 끊김을 알아챈 때 */
+  requestStartToCloseObservedMs: number;
+  /** 회수 요청을 시작한 때 → COMMIT 응답을 받은 때(API 쪽 트랜잭션: 연결 획득 · BEGIN · UPDATE · NOTIFY · COMMIT) */
+  requestStartToCommitAckMs: number;
+  /** COMMIT을 보낸 때 → 클라이언트가 끊김을 알아챈 때 — 커밋 뒤 전파 지연의 상한(커밋 실행 시간이 들어 있다) */
+  commitSentToCloseObservedMs: number;
+  /** COMMIT 응답을 받은 때 → 클라이언트가 끊김을 알아챈 때 — 하한(응답을 처리하기 전에 끊김을 먼저 알아채면 음수) */
+  commitAckToCloseObservedMs: number;
+}
+
+/**
+ * 세션 회수 → 그 세션의 연결이 끊김. 시험 프로세스의 한 시계(performance.now())로 네 시각을 찍어 구간별로 낸다.
+ * 끊김을 알아챈 때 = provider가 서버의 CLOSE 메시지를 받아 onClose를 부른 순간(폴링으로 찾지 않는다).
+ * DB가 커밋한 바로 그 순간은 밖에서 볼 수 없으므로, 커밋 뒤 전파 지연은 [COMMIT 응답 기준, COMMIT 전송 기준] 사이에 있다.
+ */
+export async function measureRevoke(
+  api: Api,
+  server: ServerHandle,
+  samples: number,
+): Promise<{ samples: number; closeObservedBy: 'event'; perSample: RevokeSample[] } & Record<keyof RevokeSample, Dist>> {
+  const doc = docName('revoke-latency');
+  const per: RevokeSample[] = [];
+  for (let i = 0; i < samples; i++) {
+    const token = await api.viewer(`viewer${i}`, doc);
+    const c = await SpikeClient.open({ url: server.wsUrl, doc, token });
+    try {
+      const t = await api.revoke(token);
+      await waitFor(() => c.closeReasons.includes('session-revoked'), 5_000, '회수 끊김');
+      const closedAt = c.closeAt[c.closeReasons.indexOf('session-revoked')];
+      per.push({
+        requestStartToCloseObservedMs: closedAt - t.startedAt,
+        requestStartToCommitAckMs: t.commitAckAt - t.startedAt,
+        commitSentToCloseObservedMs: closedAt - t.commitSentAt,
+        commitAckToCloseObservedMs: closedAt - t.commitAckAt,
+      });
+    } finally {
+      c.destroy();
+    }
+  }
+  const of = (k: keyof RevokeSample): Dist => dist(per.map((s) => s[k]));
+  return {
+    samples,
+    closeObservedBy: 'event',
+    requestStartToCloseObservedMs: of('requestStartToCloseObservedMs'),
+    requestStartToCommitAckMs: of('requestStartToCommitAckMs'),
+    commitSentToCloseObservedMs: of('commitSentToCloseObservedMs'),
+    commitAckToCloseObservedMs: of('commitAckToCloseObservedMs'),
+    perSample: per,
+  };
 }

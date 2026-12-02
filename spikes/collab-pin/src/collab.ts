@@ -8,16 +8,19 @@
 //    Hocuspocus는 훅이 끝난 뒤 같은 틱에서 readOnly 검사 → 적용을 하므로(MessageReceiver.readSyncMessage),
 //    고정이 문을 닫은(sweep) 뒤로는 어떤 쓰기도 문서에 들어가지 않는다.
 //  · 고정(확정 신청): 문 닫기 → 대기 갱신 저장 → 고정 순번 · 상태 해시 → DB 커밋. 실패하면 문을 다시 연다.
+//  · 통째 반영: 쓰기 메시지는 빠짐없이 반영될 수 있을 때만 받는다(적용 전에 의존을 검사). 일부만 반영되고 나머지가
+//    Yjs 보류 칸(pendingStructs · pendingDs)에 남는 갱신은 통째로 거부한다 — 저장 ACK · 상태 해시 · 체크포인트가 가리키는 것은
+//    언제나 '보류 없는 문서'다.
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { Server, isTransactionOrigin } from '@hocuspocus/server';
 import type { Connection, Document } from '@hocuspocus/server';
 import pg from 'pg';
 import * as Y from 'yjs';
-import { makePool } from './db.ts';
+import { assertAssignedDatabase, makePool } from './db.ts';
 import { SCHEMA, SESSION_CHANNEL, databaseUrl } from './env.ts';
 import { SCHEMA_VER, stateHash } from './model.ts';
-import type { DenyReason, DocStats, DocStatus, ErrorBody, LoadInfo, PinBody, RejectReason, ServerNotice, StatusBody } from './protocol.ts';
+import type { DenyReason, DocStats, DocStatus, ErrorBody, LoadInfo, PendingCount, PinBody, RejectReason, ServerNotice, StatusBody } from './protocol.ts';
 
 export interface CollabOptions {
   wsPort: number;
@@ -62,12 +65,50 @@ const MAX_BATCH = 500;
 const notice = (n: ServerNotice): string => JSON.stringify(n);
 const ok = (body: object): Reply => ({ code: 200, body });
 
-/** 같은 클라이언트의 앞선 편집을 서버가 갖고 있지 않은 갱신인가 — 받으면 보류(pending)에 쌓여 조용히 저장되지 않는다. */
-function hasGap(doc: Y.Doc, update: Uint8Array): boolean {
-  const { from } = Y.parseUpdateMeta(update);
-  for (const [client, clock] of from) if (clock > Y.getState(doc.store, client)) return true;
-  return false;
+/**
+ * 이 갱신을 지금 문서에 적용하면 빠짐없이 반영되는가 — 안 되면 걸리는 이유(되면 null). 적용하기 전에 본다.
+ * Yjs가 적용할 때 하는 판정(integrateStructs · readAndApplyDeleteSet)과 같은 조건이다:
+ *  · 작성자마다 clock이 문서가 가진 데서 끊김 없이 이어져야 한다(건너뜀(Skip) 구조체는 내용이 없다)
+ *  · 구조체가 기대는 것(왼쪽 · 오른쪽 기준 위치, 부모)이 문서에 있거나 이 갱신 안에 있어야 한다 — 작성자가 달라도
+ *  · 삭제 대상이 문서에 있거나 이 갱신 안에 있어야 한다
+ * 하나라도 어긋나면 Yjs는 그 부분을 보류 칸에 쌓고 나머지만 반영한다 — 그런 갱신은 통째로 받지 않는다.
+ */
+function incomplete(doc: Y.Doc, update: Uint8Array): string | null {
+  const { structs, ds } = Y.decodeUpdate(update);
+  /** 작성자별: 이 갱신까지 반영했을 때의 끝 clock */
+  const end = new Map<number, number>();
+  const stateOf = (client: number) => end.get(client) ?? Y.getState(doc.store, client);
+  for (const s of structs) {
+    if (!(s instanceof Y.Item) && !(s instanceof Y.GC)) continue; // 건너뜀 — 뒤 구조체가 이어지지 않으면 바로 아래에서 걸린다
+    const { client, clock } = s.id;
+    const have = stateOf(client);
+    if (clock > have) return `작성자 ${client}의 편집 ${have} ~ ${clock - 1}이 없다`;
+    end.set(client, Math.max(have, clock + s.length));
+  }
+  for (const s of structs) {
+    if (!(s instanceof Y.Item)) continue;
+    // 같은 작성자의 것에는 자기보다 앞선 것에만 기댈 수 있다
+    const known = (id: Y.ID | null) => id === null || (id.client === s.id.client ? id.clock < s.id.clock : id.clock < stateOf(id.client));
+    const parent: unknown = s.parent;
+    if (!known(s.origin) || !known(s.rightOrigin) || (parent instanceof Y.ID && !known(parent))) {
+      return `작성자 ${s.id.client}의 편집 ${s.id.clock}이 기대는 편집이 없다`;
+    }
+  }
+  for (const [client, ranges] of ds.clients) {
+    for (const r of ranges) if (r.clock + r.len > stateOf(client)) return `삭제 대상(작성자 ${client}의 편집 ${r.clock} ~ ${r.clock + r.len - 1})이 없다`;
+  }
+  return null;
 }
+
+/** 문서의 보류 칸에 쌓인 것 — 구조체 수 · 삭제 범위 수 */
+function pendingOf(doc: Y.Doc): PendingCount {
+  const { pendingStructs, pendingDs } = doc.store;
+  return {
+    structs: pendingStructs === null ? 0 : Y.decodeUpdateV2(pendingStructs.update).structs.filter((s) => s instanceof Y.Item || s instanceof Y.GC).length,
+    ds: pendingDs === null ? 0 : [...Y.decodeUpdateV2(pendingDs).ds.clients.values()].reduce((sum, ranges) => sum + ranges.length, 0),
+  };
+}
+const hasPending = (doc: Y.Doc): boolean => doc.store.pendingStructs !== null || doc.store.pendingDs !== null;
 
 /** 세션 흉내 — 접속 때는 DB를 읽고, 메시지마다는 메모리만 본다(게이트는 동기여야 한다). 회수는 NOTIFY로 들어온다. */
 class Sessions {
@@ -135,14 +176,14 @@ class DocCtl {
   readonly queue: Entry[] = [];
   private flushing: Promise<void> | null = null;
   private flushError: Error | null = null;
-  /** 지금 처리 중인 "받기로 한 쓰기 메시지" — 연결마다 메시지는 차례로 처리된다 */
-  readonly current = new WeakMap<Conn, { produced: boolean }>();
+  /** 지금 처리 중인 "받기로 한 쓰기 메시지" — 연결마다 메시지는 차례로 처리된다. entry = 그 메시지가 대기열에 넣은 갱신 */
+  readonly current = new WeakMap<Conn, { entry: Entry | null }>();
 
   readonly stats: DocStats = {
     stored: 0,
     acks: 0,
     leakedWrites: 0,
-    rejected: { pinned: 0, review: 0, readOnly: 0, tooLarge: 0, outOfSync: 0 },
+    rejected: { pinned: 0, whilePinning: 0, review: 0, readOnly: 0, tooLarge: 0, outOfSync: 0 },
     stashed: 0,
     closed: { session: 0, review: 0 },
     checkpoints: 0,
@@ -172,8 +213,11 @@ class DocCtl {
   }
 
   countReject(why: RejectReason): void {
-    if (why === 'pinned') this.stats.rejected.pinned++;
-    else if (why === 'review') this.stats.rejected.review++;
+    if (why === 'pinned') {
+      this.stats.rejected.pinned++;
+      // 문은 닫았지만 고정이 아직 DB에 남지 않은 동안 처리한 쓰기 — 고정과 실제로 겨룬 것
+      if (this.pinning) this.stats.rejected.whilePinning++;
+    } else if (why === 'review') this.stats.rejected.review++;
     else if (why === 'read-only') this.stats.rejected.readOnly++;
     else if (why === 'too-large') this.stats.rejected.tooLarge++;
     else this.stats.rejected.outOfSync++;
@@ -192,11 +236,10 @@ class DocCtl {
     const conn = isTransactionOrigin(origin) && origin.source === 'connection' ? (origin.connection as Conn) : null;
     // 자체 검사: 문이 닫힌 뒤에 반영된 갱신이 있으면 게이트가 샌 것이다
     if (this.pinning || this.status !== 'edit') this.stats.leakedWrites++;
-    if (conn) {
-      const cur = this.current.get(conn);
-      if (cur) cur.produced = true;
-    }
-    this.enqueue({ update, conn, userId: conn ? conn.context.userId : null });
+    const entry: Entry = { update, conn, userId: conn ? conn.context.userId : null };
+    const cur = conn ? this.current.get(conn) : undefined;
+    if (cur) cur.entry = entry;
+    this.enqueue(entry);
   }
 
   enqueue(e: Entry): void {
@@ -264,6 +307,7 @@ class DocCtl {
    * 실패해도 편집 저장을 막지 않는다(다음 기회에 다시). 던지지 않는다.
    */
   private async checkpoint(): Promise<void> {
+    if (hasPending(this.doc)) return; // 보류가 섞인 상태는 뜨지 않는다(encodeStateAsUpdate는 보류분까지 싣는다) — 자체 검사에서 걸러져 생기지 않는다
     const seq = this.lastSeq;
     const state = Buffer.from(Y.encodeStateAsUpdate(this.doc));
     this.checkpointSeq = seq;
@@ -281,6 +325,7 @@ class DocCtl {
 
 export async function startCollab(opts: CollabOptions): Promise<{ wsPort: number; rpcPort: number }> {
   const pool = makePool(6);
+  await assertAssignedDatabase(pool); // 이 worktree에 배정된 DB에 붙었는지 — 아니면 뜨지 않는다
   const sessions = new Sessions(pool);
   const ctls = new Map<string, DocCtl>();
   const loads = new Map<string, LoadInfo>();
@@ -418,7 +463,8 @@ export async function startCollab(opts: CollabOptions): Promise<{ wsPort: number
         connection.sendStateless(notice({ t: 'reject', reason: 'too-large', seq: ctl.lastSeq }));
         throw { code: 4413, reason: 'update-too-large' satisfies DenyReason };
       }
-      if (why === null && type === SYNC_UPDATE && hasGap(document, payload)) {
+      // 통째로 반영될 수 없는 갱신(Update · 재접속 동기화 묶음 SyncStep2)은 통째로 받지 않는다
+      if (why === null && incomplete(document, payload) !== null) {
         why = 'out-of-sync';
         connection.readOnly = true; // 이 메시지만 — 다음 메시지에서 다시 판정한다
       }
@@ -429,7 +475,7 @@ export async function startCollab(opts: CollabOptions): Promise<{ wsPort: number
         connection.sendStateless(notice({ t: 'reject', reason: why, seq: ctl.lastSeq }));
         return; // readOnly라서 Hocuspocus가 반영하지 않고 SyncStatus(false)를 돌려준다. 방송도 없다.
       }
-      ctl.current.set(connection, { produced: false });
+      ctl.current.set(connection, { entry: null });
     },
 
     async afterHandleMessage({ connection, context, document, documentName }) {
@@ -437,13 +483,19 @@ export async function startCollab(opts: CollabOptions): Promise<{ wsPort: number
       const cur = ctl?.current.get(connection);
       if (!ctl || !cur) return;
       ctl.current.delete(connection);
-      if (cur.produced) return; // 반영됨 — 대기열에 들어갔고 저장 뒤 ACK가 나간다
-      if (document.store.pendingStructs !== null || document.store.pendingDs !== null) {
-        // 자체 검사: 받기로 한 쓰기가 의존 누락으로 보류에 쌓였다 — 저장된 것이 아니므로 ACK하지 않는다
+      if (hasPending(document)) {
+        // 자체 검사: 사전 검사(incomplete)를 통과한 쓰기가 그래도 보류를 남겼다 — 일어나면 안 된다.
+        // 반영된 부분은 이미 문서 · 대기열에 있으므로 저장은 하되, 이 메시지는 '저장됨'으로 알리지 않고(ACK 없음) 보류분은 버린다
+        // — 남겨 두면 체크포인트 · 동기화 응답에 섞여 나가고, 뒤에 오는 남의 메시지가 '보류가 있다'로 잘못 걸린다.
+        // 반영 여부와 상관없이(일부라도 반영됐든 아니든) 같은 검사를 한다.
         ctl.stats.stashed++;
+        if (cur.entry !== null) cur.entry.conn = null;
+        document.store.pendingStructs = null;
+        document.store.pendingDs = null;
         connection.sendStateless(notice({ t: 'reject', reason: 'out-of-sync', seq: ctl.lastSeq }));
         return;
       }
+      if (cur.entry !== null) return; // 반영됨 — 대기열에 들어갔고 저장 뒤 ACK가 나간다
       // 서버가 이미 가진 내용(중복 · 빈 동기화 응답): 앞선 갱신이 저장된 뒤 ACK만 보낸다
       ctl.enqueue({ update: null, conn: connection, userId: context.userId });
     },
@@ -503,7 +555,7 @@ export async function startCollab(opts: CollabOptions): Promise<{ wsPort: number
         if (ctl.status !== 'edit') {
           if (ctl.pinKey !== key) return { code: 409, body: { error: `already-${ctl.status}` } satisfies ErrorBody };
           // 같은 멱등 키 — 응답을 못 받은 API의 재요청. 같은 결과를 돌려준다.
-          return ok({ seq: ctl.pinSeq as number, hash: ctl.pinHash as string, at: ctl.pinnedAt as string, replay: true, ms: { flush: 0, hash: 0, commit: 0, total: 0 } } satisfies PinBody);
+          return ok({ seq: ctl.pinSeq as number, hash: ctl.pinHash as string, pending: pendingOf(ctl.doc), at: ctl.pinnedAt as string, replay: true, ms: { flush: 0, hash: 0, commit: 0, total: 0 } } satisfies PinBody);
         }
         const t0 = performance.now();
         // 1) 문을 닫는다 — 동기. 이 뒤로 문서에 반영되는 쓰기는 없다(새로 붙는 연결도 beforeSync에서 막힌다).
@@ -514,7 +566,10 @@ export async function startCollab(opts: CollabOptions): Promise<{ wsPort: number
           await ctl.flush();
           const t1 = performance.now();
           const seq = ctl.lastSeq;
-          // 3) 고정 순번의 상태 해시 · 제출 체크포인트 — 문이 닫혀 있으므로 메모리 문서 = 순번 seq까지의 상태
+          // 3) 고정 순번의 상태 해시 · 제출 체크포인트 — 문이 닫혀 있으므로 메모리 문서 = 순번 seq까지의 상태.
+          //    해시는 반영된 내용만 본다. 보류가 있으면 '해시가 가리키는 상태'와 '체크포인트에 실리는 것'이 달라지므로 고정하지 않는다.
+          const pending = pendingOf(ctl.doc);
+          if (pending.structs + pending.ds > 0) throw new Error(`문서에 보류가 남아 있다(구조체 ${pending.structs} · 삭제 ${pending.ds})`);
           const hash = stateHash(ctl.doc);
           const state = Buffer.from(Y.encodeStateAsUpdate(ctl.doc));
           const t2 = performance.now();
@@ -543,7 +598,7 @@ export async function startCollab(opts: CollabOptions): Promise<{ wsPort: number
           ctl.checkpointSeq = seq;
           ctl.pinning = false;
           ctl.broadcast(ctl.stateNotice());
-          return ok({ seq, hash, at, replay: false, ms: { flush: t1 - t0, hash: t2 - t1, commit: t3 - t2, total: t3 - t0 } } satisfies PinBody);
+          return ok({ seq, hash, pending, at, replay: false, ms: { flush: t1 - t0, hash: t2 - t1, commit: t3 - t2, total: t3 - t0 } } satisfies PinBody);
         } catch (e) {
           // 5) 실패 → 해제. 커밋 결과를 모를 수 있으므로(응답 유실) DB를 다시 읽어 정한다.
           try {
@@ -556,7 +611,7 @@ export async function startCollab(opts: CollabOptions): Promise<{ wsPort: number
               ctl.pinnedAt = (now.row.pinned_at as Date).toISOString();
               ctl.pinning = false;
               ctl.broadcast(ctl.stateNotice());
-              return ok({ seq: ctl.pinSeq, hash: ctl.pinHash, at: ctl.pinnedAt, replay: true, ms: { flush: 0, hash: 0, commit: 0, total: performance.now() - t0 } } satisfies PinBody);
+              return ok({ seq: ctl.pinSeq, hash: ctl.pinHash, pending: pendingOf(ctl.doc), at: ctl.pinnedAt, replay: true, ms: { flush: 0, hash: 0, commit: 0, total: performance.now() - t0 } } satisfies PinBody);
             }
           } catch {
             // DB 상태를 확인하지 못했다 — 문을 닫은 채 둔다(열어 두는 쪽이 더 위험하다). 다음 고정 · 해제 요청이 다시 정한다.
@@ -645,6 +700,7 @@ export async function startCollab(opts: CollabOptions): Promise<{ wsPort: number
         lastSeq: ctl.lastSeq + ctl.queue.filter((e) => e.update !== null).length,
         durableSeq: ctl.lastSeq,
         hash: withHash ? stateHash(ctl.doc) : null,
+        pending: pendingOf(ctl.doc),
         connections: conns.length,
         readOnlyConnections: conns.filter((c) => c.readOnly).length,
         stats: ctl.stats,
@@ -667,6 +723,7 @@ export async function startCollab(opts: CollabOptions): Promise<{ wsPort: number
       lastSeq: seq.rows[0].seq,
       durableSeq: seq.rows[0].seq,
       hash: null,
+      pending: null,
       connections: 0,
       readOnlyConnections: 0,
       stats: null,

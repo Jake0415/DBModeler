@@ -8,7 +8,7 @@ export type RejectReason =
   | 'review' // 결재 중
   | 'read-only' // 조회 범위
   | 'too-large' // 갱신 크기 상한
-  | 'out-of-sync'; // 서버가 받지 않은 편집 위에 쌓인 갱신 — 문서를 다시 받아야 한다
+  | 'out-of-sync'; // 서버에 없는 편집에 기댄 갱신(앞선 편집 · 기준 위치 · 삭제 대상이 없다) — 통째로 받지 않는다. 문서를 다시 받아야 한다
 
 /** 접속 거부 · 연결 끊김 사유 */
 export type DenyReason =
@@ -32,8 +32,15 @@ export interface DocStats {
   acks: number;
   /** 쓰기가 막힌 상태에서 문서에 반영된 갱신 — 0이어야 한다(게이트가 샜는지 보는 자체 검사) */
   leakedWrites: number;
-  rejected: { pinned: number; review: number; readOnly: number; tooLarge: number; outOfSync: number };
-  /** 반영하겠다고 받은 쓰기가 의존 누락으로 보류(pending)에 쌓인 수 — 0이어야 한다(자체 검사) */
+  /**
+   * 거부한 쓰기 메시지 수(사유별). pinned = 고정 때문에 거부한 전체,
+   * whilePinning = 그 가운데 pinning 상태(문을 닫은 뒤 ~ 고정이 DB에 남기 전)에서 처리한 것 — 고정과 실제로 겨룬 쓰기.
+   */
+  rejected: { pinned: number; whilePinning: number; review: number; readOnly: number; tooLarge: number; outOfSync: number };
+  /**
+   * 사전 검사를 통과해 반영한 쓰기가 그래도 보류(pending)를 남긴 수 — 0이어야 한다(자체 검사).
+   * 생기면 그 메시지는 저장 ACK를 받지 못하고 보류분은 버려진다(체크포인트 · 동기화 응답에 섞이지 않게).
+   */
   stashed: number;
   closed: { session: number; review: number };
   checkpoints: number;
@@ -59,8 +66,10 @@ export interface StatusBody {
   pinKey: string | null;
   lastSeq: number;
   durableSeq: number;
-  /** ?hash=1일 때 메모리 문서의 정규화 상태 해시 */
+  /** ?hash=1일 때 메모리 문서의 정규화 상태 해시(반영된 내용만 — 보류분은 들어가지 않는다) */
   hash: string | null;
+  /** 메모리 문서에 남아 있는 보류(pending) 구조체 수 · 삭제 범위 수. 적재되지 않았으면 null. 언제나 0이어야 한다 */
+  pending: PendingCount | null;
   connections: number;
   readOnlyConnections: number;
   stats: DocStats | null;
@@ -68,9 +77,20 @@ export interface StatusBody {
   server: { revokedSessions: number; denied: Record<string, number> };
 }
 
+/** Yjs 문서의 보류 칸 — 의존(앞선 편집 · 기준 위치 · 삭제 대상)이 없어 반영하지 못하고 쌓아 둔 것 */
+export interface PendingCount {
+  structs: number;
+  ds: number;
+}
+
 export interface PinBody {
   seq: number;
+  /**
+   * 정규화 상태 해시 — 문서에 **반영된 내용만** 본다(보류분은 내용이 아니므로 해시에 들어가지 않는다).
+   * 그래서 고정은 보류가 0일 때만 성립한다: 보류가 있으면 고정은 실패하고 풀린다. 성공한 응답의 pending은 언제나 0 · 0이다.
+   */
   hash: string;
+  pending: PendingCount;
   at: string;
   /** 같은 멱등 키로 다시 온 요청(이미 고정됨) */
   replay: boolean;

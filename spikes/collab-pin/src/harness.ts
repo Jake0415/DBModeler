@@ -13,6 +13,13 @@ export interface RpcResult<T = Record<string, unknown>> {
   body: T;
 }
 
+/** 회수 한 번의 시각(performance.now()) — 요청 시작 · COMMIT을 보낸 때 · COMMIT 응답을 받은 때 */
+export interface RevokeTimes {
+  startedAt: number;
+  commitSentAt: number;
+  commitAckAt: number;
+}
+
 export interface ServerHandle {
   wsUrl: string;
   rpcUrl: string;
@@ -128,14 +135,23 @@ export class Api {
     return token;
   }
 
-  /** 세션 회수: 행 갱신과 알림을 한 트랜잭션에(NOTIFY는 커밋 때 나간다). */
-  async revoke(token: string): Promise<void> {
+  /**
+   * 세션 회수: 행 갱신과 알림을 한 트랜잭션에(NOTIFY는 커밋 때 나간다).
+   * 돌려주는 시각으로 '요청 시작부터'와 '커밋부터'를 나눠 잴 수 있다 — 요청 시작에는 DB 연결 획득 · BEGIN · UPDATE · NOTIFY가 들어 있다.
+   */
+  async revoke(token: string): Promise<RevokeTimes> {
+    const startedAt = performance.now();
     const c = await this.pool.connect();
     try {
       await c.query('BEGIN');
       await c.query(`UPDATE ${SCHEMA}.sessions SET revoked_at = now() WHERE token = $1`, [token]);
       await c.query(`SELECT pg_notify($1, $2)`, [SESSION_CHANNEL, `revoke:${token}`]);
+      const commitSentAt = performance.now();
       await c.query('COMMIT');
+      return { startedAt, commitSentAt, commitAckAt: performance.now() };
+    } catch (e) {
+      await c.query('ROLLBACK').catch(() => undefined);
+      throw e;
     } finally {
       c.release();
     }
@@ -175,21 +191,36 @@ export class Api {
   /**
    * collab과 독립인 검산: 심은 상태(순번 0) + 갱신 로그를 uptoSeq까지 새 Y.Doc에 재생한다.
    * 중간 체크포인트는 쓰지 않는다 — "갱신 로그만으로 그 순번의 상태가 나온다"를 확인하려는 것.
+   * markSeq = 표식마다 그것이 들어온 행의 순번(키 ↔ 순번 대조용), rowsWithoutOneMark = 표식을 정확히 하나 더하지 않은 행 수.
    */
-  async replay(doc: string, uptoSeq?: number): Promise<{ ydoc: Y.Doc; rows: number; lastSeq: number; bytes: number }> {
+  async replay(doc: string, uptoSeq?: number): Promise<{ ydoc: Y.Doc; rows: number; lastSeq: number; bytes: number; markSeq: Map<string, number>; rowsWithoutOneMark: number }> {
     const y = new Y.Doc();
     const seed = await this.pool.query(`SELECT state FROM ${SCHEMA}.ydoc_checkpoints WHERE doc = $1 AND seq = 0`, [doc]);
     if (seed.rows[0]) Y.applyUpdate(y, seed.rows[0].state);
+    const markSeq = new Map<string, number>();
+    let seq = 0;
+    let added = 0;
+    let rowsWithoutOneMark = 0;
+    y.getMap('marks').observe((ev) => {
+      for (const key of ev.keysChanged) {
+        if (markSeq.has(key)) continue;
+        markSeq.set(key, seq);
+        added++;
+      }
+    });
     const ups = await this.pool.query(
       `SELECT seq, update FROM ${SCHEMA}.ydoc_updates WHERE doc = $1 AND ($2::bigint IS NULL OR seq <= $2) ORDER BY seq`,
       [doc, uptoSeq ?? null],
     );
     let bytes = 0;
     for (const r of ups.rows) {
+      seq = r.seq;
+      added = 0;
       Y.applyUpdate(y, r.update);
+      if (added !== 1) rowsWithoutOneMark++;
       bytes += r.update.byteLength;
     }
-    return { ydoc: y, rows: ups.rows.length, lastSeq: ups.rows.length ? ups.rows[ups.rows.length - 1].seq : 0, bytes };
+    return { ydoc: y, rows: ups.rows.length, lastSeq: ups.rows.length ? ups.rows[ups.rows.length - 1].seq : 0, bytes, markSeq, rowsWithoutOneMark };
   }
 
   async updateRows(doc: string): Promise<{ count: number; minSeq: number | null; maxSeq: number | null; gaps: number }> {
