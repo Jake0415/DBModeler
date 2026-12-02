@@ -160,5 +160,7 @@
 | F-154 | T-P1-14 | 2026-12-03 재리뷰 2 TP114-21 | 중간 | spikes/collab-pin/test/partial.test.ts:262 | 혼합 묶음 시험에서 복구 사본의 갱신 바이트가 비어(sendRaw가 보관 안 함) README의 ‘편집 내용 복구’가 입증 안 됨 — 바이트 대조 또는 결론을 복구 키로 한정 | T-P2-602 | 열림 |
 | F-155 | T-P1-14 | 2026-12-03 재리뷰 2 TP114-22 | 중간 | spikes/collab-pin/src/bench.ts:160 | 쓰기당 추가 15µs 측정의 두 조건이 실제 문서 update 리스너 · 사본 변경 감지 유무가 달라 비교가 어긋남 — 조건 맞추거나 수치를 측정 코드 비용으로 한정 | T-P2-602 | 열림 |
 | F-156 | T-P1-14 | 2026-12-03 재리뷰 2 TP114-23 | 낮음 | spikes/collab-pin/README.md:195 | 메모리 예산에 작업용 사본 상시 비용과 재생성 때(원본 · 기존 사본 · 새 사본 · 인코딩 버퍼 겹침) 최대 사용량을 구분 | T-P2-602 | 열림 |
+| F-157 | T-P1-07 | 2026-12-03 수정 1 구현자 보고 | 낮음 | apps/web/src/shell/DropMenu.tsx · UserMenu.tsx | 같은 DropMenu를 써서 사용자 메뉴(#pu)에도 ↓ ↑ Home End · focusout 닫기가 붙음 — 목업 app.js 2959 · 2960은 .tmw · .menu[data-auto]만. 접근성에는 득. **목업 동작 차이 = 사람 확인**: 목업에 반영(UX)할지, 사용자 메뉴에서만 끌지 | P1 끝 보고 때 사람 확인 | 열림 |
+| F-158 | T-P1-07 | 2026-12-03 수정 1 구현자 보고 | 낮음 | packages/domain/src/messages.ts · apps/web/src/session/failure.ts | domain에 로그아웃 실패 문구 키가 없어 failure.ts가 서버 문구의 원인 · 다음 행동에 첫 문장 ‘로그아웃하지 않았습니다’를 붙여 조합 — 계약 담당이 `error.auth.logoutFailed` 등 키를 두고 FE가 그 키를 쓰게 | 다음 계약(domain) 작업 | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
