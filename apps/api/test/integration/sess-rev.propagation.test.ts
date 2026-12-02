@@ -94,6 +94,7 @@ describe('통합: 세션 회수 전파 — 인스턴스 두 개', () => {
     const r = await A.call('GET', '/readyz');
     expect(r.status).toBe(200);
     expect(r.body).toEqual({ ok: true, db: 'up', sessRev: 'listening' });
+    expect((await A.call('GET', '/healthz')).body).toEqual({ ok: true }); // 살아 있음 확인은 그대로
   });
 
   it('[ARCH-13.6] 수신 연결이 끊긴 동안 회수해도 다시 붙기 전 · 뒤 모두 401 — 통과시키는 창이 없다', async () => {
@@ -108,6 +109,7 @@ describe('통합: 세션 회수 전파 — 인스턴스 두 개', () => {
     proxy.cutListeners();
     await until(() => B.revs.status().state === 'reconnecting', 'B 수신 연결 끊김 감지');
     expect(proxy.listenerCount).toBe(0);
+    const lostAt = B.revs.status().reconnects;
 
     // 2) 끊긴 동안 A에서 회수 — B는 알림을 받지 못한다
     expect(await A.sessions.revokeAll(id)).toBe(before + 1);
@@ -115,7 +117,9 @@ describe('통합: 세션 회수 전파 — 인스턴스 두 개', () => {
     expect(B.revs.isRevoked(id, before)).toBe(false); // B의 표는 모른다
     expect((await B.call('GET', '/readyz')).body).toEqual({ ok: true, db: 'up', sessRev: 'reconnecting' }); // 수신 끊김은 준비 실패가 아니다
 
-    // 3) 다시 붙기 전: B의 요청은 DB 검사로 401
+    // 3) 다시 붙기 전: 다시 붙기를 시도했다가 실패하는 동안에도 B의 요청은 DB 검사로 401
+    await until(() => B.revs.status().reconnects > lostAt, 'B가 다시 붙기를 시도했다가 실패');
+    expect(B.revs.status().lastError).toBeTruthy();
     const gap = await B.dbHits(() => B.me(c1));
     expect(gap.result.status).toBe(401);
     expect(gap.result.body).toEqual(UNAUTH);
@@ -123,9 +127,9 @@ describe('통합: 세션 회수 전파 — 인스턴스 두 개', () => {
     expect(B.revs.status().state).toBe('reconnecting');
 
     // 4) 다시 붙으면 LISTEN 뒤 DB에서 다시 읽어 놓친 회수를 메운다
-    proxy.allowListeners();
+    proxy.allow();
     await until(() => B.revs.status().state === 'listening', 'B 수신 연결 다시 붙음');
-    expect(B.revs.status().reconnects).toBeGreaterThan(0);
+    expect(B.revs.status().lastError).toBeNull();
     expect(B.revs.isRevoked(id, before)).toBe(true);
 
     // 5) 다시 붙은 뒤: 끊긴 동안 한 번도 보이지 않았던 세션(c2)도 DB를 읽지 않고 401
@@ -143,5 +147,26 @@ describe('통합: 세션 회수 전파 — 인스턴스 두 개', () => {
     await A.sessions.revokeAll(id);
     await heard;
     expect((await B.me(c3)).status).toBe(401);
+  });
+
+  it('[ARCH-13.6] DB 연결이 모두 끊기면 readyz는 503이고 세션 요청은 통과하지 않는다(닫는 쪽으로 실패) — 돌아오면 다시 된다', async () => {
+    const id = await addUser(pg.db, { id: 'outage' });
+    const c = (await A.login(id, PW)).cookie!;
+    expect((await B.me(c)).status).toBe(200);
+
+    proxy.cutAll();
+    await until(() => B.revs.status().state === 'reconnecting', 'B 수신 연결 끊김 감지');
+    const down = await B.call('GET', '/readyz');
+    expect(down.status).toBe(503);
+    expect(down.body).toEqual({ code: 'db_down', message: 'DB에 연결하지 못했습니다' });
+    expect((await B.call('GET', '/healthz')).body).toEqual({ ok: true });
+    const blind = await B.me(c); // 유효한 세션이지만 DB로 확인할 수 없다 — 메모리만 믿고 통과시키지 않는다
+    expect(blind.status).toBe(500);
+    expect((await A.me(c)).status).toBe(200); // 다른 인스턴스는 영향 없음
+
+    proxy.allow();
+    await until(() => B.revs.status().state === 'listening', 'B 수신 연결 다시 붙음');
+    expect((await B.call('GET', '/readyz')).body).toEqual({ ok: true, db: 'up', sessRev: 'listening' });
+    expect((await B.me(c)).status).toBe(200);
   });
 });
