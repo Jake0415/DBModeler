@@ -134,5 +134,13 @@
 | F-128 | T-P1-02 재리뷰 2 | 2026-12-02 리뷰(Codex) TP102-09 | 중간 | contract-check.ts:173 — 같은 대상을 가리키는 참조가 많으면 대상 하위 구간을 매번 훑어 Θ(N²) | 포함 관계 · $ref 간선을 직접 탐색 — 실제 문서(02c) 크기에서 시간 재 보고 필요할 때 | 열림 |
 | F-129 | T-P1-F114 리뷰 | 2026-12-02 리뷰(Codex) TPF114-01 — 높음 → 조정자 낮음 하향 | 낮음 | packages/api-client/src/contract-check.ts | 참조되지 않는 components.callbacks 정의 안 operation을 C13이 거부하지 않음 — operation 통로가 아니라 하향(components.callbacks 판단과 일관) | 02c 이후 계약 정리 때 | 열림 |
 | F-130 | T-P1-14 수정 1 | 2026-12-02 구현자 보고 | 중간 | spikes/collab-pin/src/collab.ts · protocol.ts | 스파이크 서버의 out-of-sync 거부 범위가 ‘빠짐없이 반영되지 않는 모든 갱신’으로 넓어지고 late 거부 알림이 생김 — 제품 계약(메시지 식별자 포함)에 옮길지 판단 | T-P2-602 계약 확정 때 | 열림 |
+| F-131 | T-P1-14 재리뷰 1 | 2026-12-02 리뷰(Codex) TP114-13 | 중간 | spikes/collab-pin/src/verify.ts:225 | 공용 검산이 응답 뒤 전송 · 거부 0이어도 통과 — 최소 전송량 하한이 시험에만 | T-P2-602 이식 때 | 열림 |
+| F-132 | T-P1-14 재리뷰 1 | 2026-12-02 리뷰(Codex) TP114-14 | 중간 | spikes/collab-pin/src/bench.ts:197 | 재시작 해시 · 고정 상태 불일치 · 적재 후 보류가 bench 종료 판정에 빠짐 | T-P2-602 이식 때 | 열림 |
+| F-133 | T-P1-14 재리뷰 1 | 2026-12-02 리뷰(Codex) TP114-15 | 중간 | spikes/collab-pin/src/client.ts:276 | 늦게 거부된 키가 복구 사본에서 빠짐(§13.1 거부의 뜻 2) | T-P1-14 수정 2에서 함께 고칠 수 있음, 아니면 T-P2-602 | 열림 |
+| F-134 | T-P1-14 재리뷰 1 | 2026-12-02 리뷰(Codex) TP114-16 · 17 | 중간 | spikes/collab-pin/README.md:191 · :21 | 복구 150건 결론 범위(송신 호출 기준) · RESTRICT 보호 범위 문구가 실제보다 넓음 | T-P2-602 이식 때 | 열림 |
+| F-135 | T-P1-14 재리뷰 1 | 2026-12-02 리뷰(Codex) TP114-18 | 낮음 | spikes/collab-pin/test/db-safety.test.ts:13 | 시험용 DB 이름 · 배정 레코드에 실제 계정명 | 수정 2에서 함께 가능 | 열림 |
+| F-136 | T-P1-17 리뷰 | 2026-12-02 리뷰(Codex) TP117-07 | 중간 | packages/db/test/integration/db-roles.integration.ts:165 | USAGE 집계가 권한 있는 스키마만 · 파티션 직접 TRUNCATE · 새 함수 PUBLIC EXECUTE 단언 없음 | 새 업무 스키마 첫 작업 전 | 열림 |
+| F-137 | T-P1-17 리뷰 | 2026-12-02 리뷰(Codex) TP117-08 | 중간 | packages/db/migrations/0002_db_roles.sql:70 | 앱이 부르는 SECURITY DEFINER 파티션 함수에 시각 · 개월 수 상한 없음(과다 파티션 · DDL 잠금) | T-P1-11 감사 작업 때 | 열림 |
+| F-138 | T-P1-02b | 2026-12-02 구현자 보고 | 높음 | apps/api/src/**(errors) | apps/api가 실제로 보내는 오류 code가 소문자(forbidden · unauthenticated · wrong_password …)라 OpenAPI x-errors(domain 코드)와 다름 — 05 §2 메모. FE가 생성 클라이언트로 code를 분기하기 전에 BE가 domain 코드로 옮겨야 함 | T-P1-04 병합 뒤 BE 작업(T-P1-05 전) | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
