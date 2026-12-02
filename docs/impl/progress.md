@@ -70,9 +70,9 @@
 |---|---|---|---|---|---|---|---|---|
 | T-P0-01 | trace:test 러너 실패 = 실패 | P0 도구 | 계약 | L2 | **병합됨** ba7d1a9 | 0 | claude-opus-5-5 · high | [지시서](specs/T-P0-01.md) · 리뷰 Sol medium 통과(치명 · 높음 · 중간 · 낮음 0, 보고 = 출력에서 읽음) · G4 build 0 · test 67 통과 · worktree · 브랜치 · DB 삭제(--run-hooks) |
 | T-P0-02 | 입력 지문에 목업 파일 | P0 도구 | 계약 | L2 | **병합됨** 7fcfe38 | 1 | 처음 opus-5-5 · high → 수정 1 opus-5-5 · xhigh | [지시서](specs/T-P0-02.md) · 리뷰 높음 1 [TP002-01] 채택 → [수정 1](specs/T-P0-02-fix1.md) c710eed → 재리뷰 통과(새 중간 2 → F-063 · F-064, 보고 = 출력에서 읽음) · G4 build 0 · test 84 통과 · trace:extract 변화 없음 · worktree · 브랜치 · DB 삭제 |
-| T-P0-03 | trace:check 태그 없는 실패 · 제외 근거 | P0 도구 | 계약 | L2 | 구현 | 0 | claude-opus-5-5 · high | [지시서](specs/T-P0-03.md) (F-060 포함) |
+| T-P0-03 | trace:check 태그 없는 실패 · 제외 근거 | P0 도구 | 계약 | L2 | 구현 | 0 | claude-opus-5-5 · high | [지시서](specs/T-P0-03.md) (F-060 포함) · Task task_746d953cef2f · Dispatch ctx_bc92b82df4e6 · worktree t-p0-03 · 브랜치 Jake0415/t-p0-03 |
 | T-P0-05 | 시험 결과 기록(Allure) | P0 도구 | 계약 | L2 | 구현 | 0 | claude-opus-5-5 · high | [지시서](specs/T-P0-05.md) · Task task_a986f9a69f07 · Dispatch ctx_36dfb41b437f · worktree t-p0-05 · 브랜치 Jake0415/t-p0-05 |
-| T-P0-06 |(환경) worktree 안쪽 node_modules 공유 | P0 환경 | 계약 | L2 | 수정 | 1 | 처음 opus-5-5 · high → 수정 1 opus-5-5 · xhigh | [지시서](specs/T-P0-06.md) · Task task_0e4a6563448d · Dispatch ctx_0d7fd57ec386 · worktree t-p0-06 · 브랜치 Jake0415/t-p0-06 · 원인: Orca는 루트 node_modules만 접합, main의 apps/api/node_modules(@nestjs 등 미호이스팅) 미공유 → 새 worktree build TS2307. 01-task-list 행은 T-P0-02 병합 뒤 추가(입력 지문 충돌 피함) · 리뷰 높음 2(R01 다른 대상 링크도 해제 · R02 main에서 -Prune -Drop 조합으로 보호 우회) 채택 · 중간 R03 → F-062 → [수정 1](specs/T-P0-06-fix1.md)(직전 검토 SHA 00ba147) |
+| T-P0-06 |(환경) worktree 안쪽 node_modules 공유 | P0 환경 | 계약 | L2 | 수정 | 1 | 처음 opus-5-5 · high → 수정 1 opus-5-5 · xhigh | [지시서](specs/T-P0-06.md) · Task task_0e4a6563448d · Dispatch ctx_0d7fd57ec386 · worktree t-p0-06 · 브랜치 Jake0415/t-p0-06 · 원인: Orca는 루트 node_modules만 접합, main의 apps/api/node_modules(@nestjs 등 미호이스팅) 미공유 → 새 worktree build TS2307. 01-task-list 행은 T-P0-02 병합 뒤 추가(입력 지문 충돌 피함) · 리뷰 높음 2(R01 다른 대상 링크도 해제 · R02 main에서 -Prune -Drop 조합으로 보호 우회) 채택 · 중간 R03 → F-062 → [수정 1](specs/T-P0-06-fix1.md)(직전 검토 SHA 00ba147) Task task_32a9593b3c72 · Dispatch ctx_eb756680d9b9 |
 
 상태: 준비됨 · 계약 · 구현 · 리뷰 · 수정 · E2E · 병합됨 · 보류 · 대기(의존)
 
