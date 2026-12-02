@@ -95,5 +95,6 @@
 | F-089 | T-P1-03 재리뷰 1 TP103-07 | 2026-12-02 리뷰(Codex) | 중간 | messages.ts:183 — 원인 자리에 실패 결과를 반복(‘저장하지 않았습니다. 저장하지 않았습니다. …’)해도 형식 검사 통과 | 반복 거부 회귀 시험 | 열림 |
 | F-090 | T-P1-01 병합 검사 | 2026-12-02 조정자 | 중간 | `npm run lint`(`eslint .`)가 main 체크아웃의 git 제외 로컬 폴더 `NeoDB-mockups-20261120/`(목업 사본 app.js 1227줄 `/* global */`)까지 훑어 main에서 `npm run ci` exit 1 — worktree에는 그 폴더가 없어 리뷰 · 수정에서 안 보임 | lint 대상을 지시 경로로만 고정 — T-P1-F059에 포함. 그 전까지 병합 검사는 사본 폴더를 빼고 실행 | 처리됨(T-P1-F059, 5910b0c) |
 | F-091 | T-P1-F059 리뷰 TPF059-01 | 2026-12-02 리뷰(Codex) | 낮음 | 02-dev-setup.md:35 — ‘git 미추적 로컬 폴더는 lint에서 빠진다’로 읽힘(실제는 지정 경로 밖만 빠지고 scripts/ 안 미추적 .mjs는 검사) · 루트에 `*.config.js` · `*.config.cjs`가 생기면 lint 대상에서 빠짐 | 문구 정정 · lint 스크립트에 config js/cjs 추가(다음 계약 작업 때) | 열림 |
+| F-092 | T-P1-03b 환경 사고 | 2026-12-02 구현 보고 | 높음(환경) | packages/db `migrate`(node dist/scripts/migrate.js)가 .env를 읽지 않아 worktree에서 `npm run db:migrate` → 기본값 개발 DB `neodb`에 0001(감사 파티션) 적용. 데이터 손실 없음(6행 대조) | T-P1-03b 이번 회차에 migrate · seed `--env-file-if-exists` + 접속 DB 로그. 0001이 리뷰 수정으로 바뀌면 병합 때 조정자가 rollback 파일로 neodb 맞춤 | 배정(T-P1-03b) |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
