@@ -5,11 +5,12 @@ import { AppGuard } from './auth/guards.js';
 import { SessionService } from './auth/session.service.js';
 import { AuditService } from './common/audit.service.js';
 import { DbModule } from './common/db.provider.js';
+import { SessRevListener } from './common/sess-rev.listener.js';
 import { HealthController } from './health.controller.js';
 
 @Module({
   imports: [DbModule],
   controllers: [HealthController, AuthController, AuditController],
-  providers: [SessionService, AuditService, { provide: APP_GUARD, useClass: AppGuard }],
+  providers: [SessRevListener, SessionService, AuditService, { provide: APP_GUARD, useClass: AppGuard }],
 })
 export class AppModule {}

@@ -1,9 +1,10 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { Injectable } from '@nestjs/common';
-import { and, eq } from 'drizzle-orm';
+import { Inject, Injectable } from '@nestjs/common';
+import { and, eq, sql } from 'drizzle-orm';
 import { schema } from '@neodb/db';
 import type { Actor, Role } from '@neodb/domain';
 import { InjectDb, type Db } from '../common/db.provider.js';
+import { SESS_REV_CHANNEL, SessRevListener, encodeSessRev } from '../common/sess-rev.listener.js';
 
 export const SESSION_COOKIE = 'neodb_sid';
 const IDLE_MIN = Number(process.env.SESSION_IDLE_MIN ?? 30);
@@ -12,13 +13,18 @@ const ABS_HOURS = Number(process.env.SESSION_ABSOLUTE_HOURS ?? 12);
 const sha = (t: string) => createHash('sha256').update(t).digest('hex');
 
 export interface SessionInfo { actor: Actor; sessionId: string; pwChangeOnly: boolean }
+/** 트랜잭션 핸들 — 업무 변경과 세션 변경을 한 트랜잭션으로 묶을 때 넘긴다(설계 §13.5) */
+export type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 
 /** 기관 기준 오늘 (YYYY-MM-DD) — 서버 시간대 기준. 운영에서 기관 시간대를 설정값으로 */
 export const todayStr = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
 @Injectable()
 export class SessionService {
-  constructor(@InjectDb() private readonly db: Db) {}
+  constructor(
+    @InjectDb() private readonly db: Db,
+    @Inject(SessRevListener) private readonly revs: Pick<SessRevListener, 'isRevoked' | 'observe'>,
+  ) {}
 
   /** 로그인 성공 — 새 토큰(세션 ID 교체), 원문은 쿠키에만 */
   async create(userId: string, rev: number, opts: { pwChangeOnly?: boolean; ip?: string; ua?: string } = {}) {
@@ -62,10 +68,21 @@ export class SessionService {
     };
   }
 
-  /** 권한 회수 · 중지 · 비밀번호 초기화 — 그 사람의 열린 세션을 모두 끝낸다 */
-  async revokeAll(userId: string) {
-    const [u] = await this.db.select({ rev: schema.users.sessRev }).from(schema.users).where(eq(schema.users.id, userId));
-    await this.db.update(schema.users).set({ sessRev: (u?.rev ?? 0) + 1 }).where(eq(schema.users.id, userId));
-    await this.db.delete(schema.sessions).where(eq(schema.sessions.userId, userId));
+  /**
+   * 회수의 한 곳 — 권한 회수 · 중지 · 기한 지남 · 비밀번호 초기화/변경은 모두 여기를 거친다. 그 사람의 열린 세션이 모두 끝난다.
+   * sess_rev를 DB 안에서 +1(경쟁해도 합쳐지지 않음) → 같은 트랜잭션의 pg_notify(커밋될 때만 모든 프로세스에 전달) → 세션 행 삭제.
+   * 업무 변경과 함께 커밋 · 롤백하려면 그 트랜잭션(tx)을 넘긴다. 돌려주는 값은 새 rev(없는 사용자는 null).
+   */
+  async revokeAll(userId: string, tx?: Tx): Promise<number | null> {
+    return tx ? this.bump(tx, userId) : this.db.transaction((t) => this.bump(t, userId));
+  }
+
+  private async bump(tx: Tx, userId: string): Promise<number | null> {
+    const [row] = await tx.update(schema.users).set({ sessRev: sql`${schema.users.sessRev} + 1` })
+      .where(eq(schema.users.id, userId)).returning({ rev: schema.users.sessRev });
+    if (!row) return null;
+    await tx.execute(sql`select pg_notify(${SESS_REV_CHANNEL}, ${encodeSessRev({ userId, rev: row.rev })})`);
+    await tx.delete(schema.sessions).where(eq(schema.sessions.userId, userId));
+    return row.rev;
   }
 }
