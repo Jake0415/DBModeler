@@ -1,4 +1,5 @@
 import { Body, Controller, Get, HttpCode, Post, Req, Res } from '@nestjs/common';
+import { ApiBody, ApiOkResponse } from '@nestjs/swagger';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { hash, verify } from '@node-rs/argon2';
 import { desc, eq } from 'drizzle-orm';
@@ -7,8 +8,11 @@ import { ROLE_NAME, type Actor } from '@neodb/domain';
 import { PERMS, canUser } from '@neodb/rules';
 import { AuditService } from '../common/audit.service.js';
 import { InjectDb, type Db } from '../common/db.provider.js';
+import { Errors } from '../common/error-meta.js';
 import { bad, unauth } from '../common/errors.js';
+import { ref } from '../openapi/schemas.js';
 import { Can, CurrentActor, Public, PwChangeAllowed, baseCtx } from './guards.js';
+import { SessionOnly } from './perm-meta.js';
 import { SESSION_COOKIE, SessionService, todayStr } from './session.service.js';
 
 const LOCK_FAILS = 5, LOCK_MIN = 10;
@@ -40,6 +44,9 @@ export class AuthController {
    * 성공하면 언제나 새 세션 ID를 주고, 요청에 실려 온 옛 세션 ID는 무효로 한다(세션 고정 방지, 설계 §13.6).
    */
   @Public()
+  @Errors('AUTH_INVALID_CREDENTIALS', 'AUTH_ACCOUNT_LOCKED', 'AUTH_ACCOUNT_STOPPED', 'AUTH_ACCOUNT_EXPIRED', 'AUTH_TEMP_PASSWORD_EXPIRED')
+  @ApiBody({ schema: ref('LoginRequest') })
+  @ApiOkResponse({ description: '로그인함 — 세션 쿠키를 함께 보낸다', schema: ref('LoginResult') })
   @Post('login')
   @HttpCode(200)
   async login(@Body() body: { id?: string; password?: string }, @Req() req: FastifyRequest, @Res({ passthrough: true }) res: FastifyReply) {
@@ -72,6 +79,8 @@ export class AuthController {
   }
 
   @PwChangeAllowed()
+  @SessionOnly()
+  @ApiOkResponse({ description: '로그아웃함 — 세션 쿠키를 지운다', schema: ref('Ok') })
   @Post('logout')
   @HttpCode(200)
   async logout(@Req() req: FastifyRequest, @Res({ passthrough: true }) res: FastifyReply) {
@@ -86,6 +95,10 @@ export class AuthController {
    * 비밀번호 쓰기 · 임시 비밀번호 소비 · 회수(sess_rev 증가 + 알림) · 새 세션 · 감사는 한 트랜잭션이다(설계 §13.6).
    */
   @PwChangeAllowed()
+  @SessionOnly()
+  @Errors('AUTH_PASSWORD_MISMATCH', 'AUTH_PASSWORD_WEAK', 'AUTH_PASSWORD_SAME')
+  @ApiBody({ schema: ref('ChangePasswordRequest') })
+  @ApiOkResponse({ description: '비밀번호를 바꿈 — 다른 세션은 끝나고 새 세션 쿠키를 보낸다', schema: ref('Ok') })
   @Post('password')
   @HttpCode(200)
   async changePassword(@CurrentActor() me: Actor, @Body() body: { current?: string; next?: string }, @Req() req: FastifyRequest, @Res({ passthrough: true }) res: FastifyReply) {
@@ -113,8 +126,10 @@ export class AuthController {
 
   /** 나 — 역할 · 담당 · 할 수 있는 일(권한표 기준). 화면은 이것으로 메뉴 · 버튼을 정한다 */
   @PwChangeAllowed()
+  @SessionOnly()
+  @ApiOkResponse({ description: '나 — 역할 · 담당 · 할 수 있는 일', schema: ref('Me') })
   @Get('me')
-  me(@CurrentActor() me: Actor) {
+  getMe(@CurrentActor() me: Actor) {
     const c = baseCtx();
     return {
       id: me.id, name: me.name, roles: me.roles, roleNames: me.roles.map((r) => ROLE_NAME[r]), systems: me.systems,
@@ -129,8 +144,11 @@ export class AuthController {
 export class AuditController {
   constructor(@InjectDb() private readonly db: Db) {}
   @Can('audit.view')
+  @ApiOkResponse({ description: '감사 로그 최근 50건', schema: { type: 'array', items: ref('AuditEvent') } })
   @Get()
-  async list() {
-    return this.db.select().from(schema.auditEvents).orderBy(desc(schema.auditEvents.id)).limit(50);
+  async listEvents() {
+    const rows = await this.db.select().from(schema.auditEvents).orderBy(desc(schema.auditEvents.id)).limit(50);
+    // JSON의 ID는 문자열(05 §1) — DB 순번(bigserial)은 숫자로 오므로 문자열로 바꿔 보낸다
+    return rows.map((r) => ({ ...r, id: String(r.id) }));
   }
 }

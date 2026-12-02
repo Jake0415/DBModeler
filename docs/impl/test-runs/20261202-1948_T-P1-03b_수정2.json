@@ -1,0 +1,39 @@
+{
+ "schema": 2,
+ "file": "20261202-1948_T-P1-03b_수정2",
+ "run": "2026-12-02T10-48-58-822Z",
+ "at": "2026-12-02T10:48:58.824Z",
+ "finishedAt": "2026-12-02T10:49:09.747Z",
+ "durationSec": 10.9,
+ "commit": "dad7d03b18d1681a2d9a9421e43febe0e5c47528",
+ "dirty": false,
+ "changedDuringRun": false,
+ "inputsHash": "dbba8931075eaf29203b29b57c6dbd28315b1343f18441b00a0b816e33010e77",
+ "gate": "G1",
+ "task": "T-P1-03b",
+ "phase": null,
+ "round": "2",
+ "model": "claude-fable-5-2 · high",
+ "verdict": "통과",
+ "totals": {
+  "passed": 461,
+  "failed": 0,
+  "skipped": 0,
+  "notRun": 0,
+  "flaky": 0
+ },
+ "runners": {
+  "vitest": {
+   "exitCode": 0,
+   "result": true,
+   "passed": 461,
+   "failed": 0,
+   "skipped": 0,
+   "notRun": 0,
+   "flaky": 0
+  }
+ },
+ "failures": [],
+ "flakyAttempts": [],
+ "problems": []
+}

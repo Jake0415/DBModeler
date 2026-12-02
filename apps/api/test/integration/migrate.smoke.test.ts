@@ -18,10 +18,11 @@ describe('통합 연기 시험: 마이그레이션 · 트랜잭션', () => {
 
   it('마이그레이션 up 뒤 iam · audit 스키마와 주요 테이블이 있다', async () => {
     const { rows } = await pg.pool.query<{ t: string }>(
-      `select table_schema || '.' || table_name as t from information_schema.tables
-        where table_schema in ('iam','audit') order by 1`);
+      // 파티션 자식 표(audit.events_yYYYYmMM — 달마다 바뀜)는 빼고 본다(T-P1-03b)
+      `select n.nspname || '.' || c.relname as t from pg_class c join pg_namespace n on n.oid = c.relnamespace
+        where n.nspname in ('iam','audit') and c.relkind in ('r','p') and not c.relispartition order by 1`);
     expect(rows.map((r) => r.t)).toEqual([
-      'audit.events', 'iam.reserved_ids', 'iam.sessions', 'iam.user_roles', 'iam.user_systems', 'iam.users',
+      'audit.events', 'audit.events_legacy', 'iam.reserved_ids', 'iam.sessions', 'iam.user_roles', 'iam.user_systems', 'iam.users',
     ]);
     const applied = await pg.pool.query('select count(*)::int as n from drizzle.__drizzle_migrations');
     expect(applied.rows[0].n).toBeGreaterThanOrEqual(1);
