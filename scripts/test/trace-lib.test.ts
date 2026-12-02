@@ -121,7 +121,7 @@ describe('[TP002-01] git 목록 조회 실패 — 폴더 순회로 대신하지 
     expect(e.message).toContain('git -C');
     expect(e.message).toContain('ls-files -z -co --exclude-standard -- docs/ux/mockups');
     expect(e.message).toMatch(/종료 코드: 128/);
-    expect(e.message).toMatch(/stderr: fatal: not a git repository/);
+    expect(e.message).toMatch(/stderr: fatal: \S/); // stderr 앞부분(문구는 git 판마다 다르다 — 예: gitfile does not point to a valid repository)
     expect(e.message).toContain('폴더 순회로 대신하지 않는다');
     expect(() => inputFiles(base)).toThrow(/목업 목록을 git으로 읽지 못해/);
   });
