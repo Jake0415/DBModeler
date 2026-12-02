@@ -8,9 +8,9 @@
 //    Hocuspocus는 훅이 끝난 뒤 같은 틱에서 readOnly 검사 → 적용을 하므로(MessageReceiver.readSyncMessage),
 //    고정이 문을 닫은(sweep) 뒤로는 어떤 쓰기도 문서에 들어가지 않는다.
 //  · 고정(확정 신청): 문 닫기 → 대기 갱신 저장 → 고정 순번 · 상태 해시 → DB 커밋. 실패하면 문을 다시 연다.
-//  · 통째 반영: 쓰기 메시지는 빠짐없이 반영될 수 있을 때만 받는다(적용 전에 의존을 검사). 일부만 반영되고 나머지가
-//    Yjs 보류 칸(pendingStructs · pendingDs)에 남는 갱신은 통째로 거부한다 — 저장 ACK · 상태 해시 · 체크포인트가 가리키는 것은
-//    언제나 '보류 없는 문서'다.
+//  · 통째 반영: 쓰기 메시지는 빠짐없이 반영될 수 있을 때만 받는다(적용 전에 의존을 검사 — incomplete). 일부만 반영되고 나머지가
+//    Yjs 보류 칸(pendingStructs · pendingDs)에 남는 갱신은 통째로 거부한다. 사전 검사가 못 보는 경우(서로 기대는 구조체)는
+//    적용 뒤 자체 검사가 잡아 저장 ACK를 막고 보류를 버린다 — 저장 ACK · 상태 해시 · 체크포인트가 가리키는 것은 언제나 '보류 없는 문서'다.
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { Server, isTransactionOrigin } from '@hocuspocus/server';
@@ -67,11 +67,13 @@ const ok = (body: object): Reply => ({ code: 200, body });
 
 /**
  * 이 갱신을 지금 문서에 적용하면 빠짐없이 반영되는가 — 안 되면 걸리는 이유(되면 null). 적용하기 전에 본다.
- * Yjs가 적용할 때 하는 판정(integrateStructs · readAndApplyDeleteSet)과 같은 조건이다:
+ * Yjs가 적용할 때 보는 것(integrateStructs · readAndApplyDeleteSet)과 같은 조건을 구조체 · 삭제 범위마다 확인한다:
  *  · 작성자마다 clock이 문서가 가진 데서 끊김 없이 이어져야 한다(건너뜀(Skip) 구조체는 내용이 없다)
  *  · 구조체가 기대는 것(왼쪽 · 오른쪽 기준 위치, 부모)이 문서에 있거나 이 갱신 안에 있어야 한다 — 작성자가 달라도
  *  · 삭제 대상이 문서에 있거나 이 갱신 안에 있어야 한다
  * 하나라도 어긋나면 Yjs는 그 부분을 보류 칸에 쌓고 나머지만 반영한다 — 그런 갱신은 통째로 받지 않는다.
+ * 보지 않는 것: 구조체끼리 서로 기대는 경우(순환 — 정상 클라이언트는 만들지 않는다). 조건을 각각 통과하지만 Yjs는 어느 것도
+ * 먼저 반영하지 못해 보류한다. 그 경우는 적용 뒤 자체 검사(afterHandleMessage)가 잡는다.
  */
 function incomplete(doc: Y.Doc, update: Uint8Array): string | null {
   const { structs, ds } = Y.decodeUpdate(update);
@@ -236,7 +238,9 @@ class DocCtl {
     const conn = isTransactionOrigin(origin) && origin.source === 'connection' ? (origin.connection as Conn) : null;
     // 자체 검사: 문이 닫힌 뒤에 반영된 갱신이 있으면 게이트가 샌 것이다
     if (this.pinning || this.status !== 'edit') this.stats.leakedWrites++;
-    const entry: Entry = { update, conn, userId: conn ? conn.context.userId : null };
+    // 이 갱신을 낳은 메시지가 보류를 남겼으면(적용 뒤 자체 검사 — afterHandleMessage가 세고 알린다) 반영된 부분은 저장하되
+    // 저장 ACK 대상에서 뺀다. 보류 여부는 이 이벤트가 날 때 이미 정해져 있다(같은 트랜잭션 안에서 쌓인다).
+    const entry: Entry = { update, conn: conn !== null && hasPending(this.doc) ? null : conn, userId: conn ? conn.context.userId : null };
     const cur = conn ? this.current.get(conn) : undefined;
     if (cur) cur.entry = entry;
     this.enqueue(entry);
@@ -485,11 +489,10 @@ export async function startCollab(opts: CollabOptions): Promise<{ wsPort: number
       ctl.current.delete(connection);
       if (hasPending(document)) {
         // 자체 검사: 사전 검사(incomplete)를 통과한 쓰기가 그래도 보류를 남겼다 — 일어나면 안 된다.
-        // 반영된 부분은 이미 문서 · 대기열에 있으므로 저장은 하되, 이 메시지는 '저장됨'으로 알리지 않고(ACK 없음) 보류분은 버린다
-        // — 남겨 두면 체크포인트 · 동기화 응답에 섞여 나가고, 뒤에 오는 남의 메시지가 '보류가 있다'로 잘못 걸린다.
+        // 반영된 부분은 이미 문서 · 대기열에 있으므로 저장은 하되(onUpdate가 ACK 대상에서 뺐다), 이 메시지는 '저장됨'으로 알리지 않고
+        // 보류분은 버린다 — 남겨 두면 체크포인트 · 동기화 응답에 섞여 나가고, 뒤에 오는 남의 메시지가 '보류가 있다'로 잘못 걸린다.
         // 반영 여부와 상관없이(일부라도 반영됐든 아니든) 같은 검사를 한다.
         ctl.stats.stashed++;
-        if (cur.entry !== null) cur.entry.conn = null;
         document.store.pendingStructs = null;
         document.store.pendingDs = null;
         // Hocuspocus는 적용 직후 이미 '반영함'으로 답했다 — 그 답을 뒤집는 알림(late)을 보낸다
