@@ -7,10 +7,16 @@ import { checkContract, formatViolations, listOperations, parseOpenOperations, t
 /** 공개 · 세션 전용 허용 목록이 빈 기본 문맥 */
 const ctx: ContractContext = { permIds: PERM_IDS, errorCodes: ERROR_CODES, statusOf: httpStatusOf, openOperations: [] };
 type Open = ContractContext['openOperations'][number];
-const entry = (operationId: string, perm: '@public' | '@session', reason = '시험'): Open => ({ operationId, perm, reason });
+const entry = (operationId: string, perm: '@public' | '@session', reason = '시험', method: Open['method'] = 'GET', path = '/api/v1/things'): Open => ({
+  operationId,
+  method,
+  path,
+  perm,
+  reason,
+});
 const withOpen = (...entries: Open[]): ContractContext => ({ ...ctx, openOperations: entries });
 /** 시험용 조각의 허용 목록(test/fixtures/sample.open-operations.json과 같은 내용) */
-const FIXTURE_OPEN = [entry('authLogin', '@public', '로그인 전 흐름 — 로그인')];
+const FIXTURE_OPEN = [entry('authLogin', '@public', '로그인 전 흐름 — 로그인', 'POST', '/api/v1/auth/login')];
 const fixture = () => JSON.parse(readFileSync(new URL('./fixtures/sample.openapi.json', import.meta.url), 'utf8'));
 const json = (example: unknown) => ({ description: 'e', content: { 'application/json': { example } } });
 
@@ -420,9 +426,12 @@ describe('[TP102-03] 공개 · 세션 전용 표시 — 허용 목록에 있는 
 
 describe('[TP102-03] parseOpenOperations — 허용 목록 파일', () => {
   it('[TP102-03] 맞는 모양이면 항목을 돌려주고 위반 0', () => {
-    const r = parseOpenOperations({ $comment: 'x', operations: [entry('authLogin', '@public', '로그인'), entry('authMe', '@session', '내 정보')] });
+    const r = parseOpenOperations({
+      $comment: 'x',
+      operations: [entry('authLogin', '@public', '로그인', 'POST', '/api/v1/auth/login'), entry('authMe', '@session', '내 정보', 'GET', '/api/v1/auth/me')],
+    });
     expect(r.violations).toEqual([]);
-    expect(r.entries.map((e) => `${e.operationId}:${e.perm}`)).toEqual(['authLogin:@public', 'authMe:@session']);
+    expect(r.entries.map((e) => `${e.operationId}:${e.method} ${e.path}:${e.perm}`)).toEqual(['authLogin:POST /api/v1/auth/login:@public', 'authMe:GET /api/v1/auth/me:@session']);
   });
 
   it('[TP102-03] 모양이 틀리면 항목마다 위반으로 알리고 그 항목은 쓰지 않는다', () => {
@@ -434,13 +443,13 @@ describe('[TP102-03] parseOpenOperations — 허용 목록 파일', () => {
         { perm: '@public', reason: 'r' },
         { operationId: 'Auth_Login', perm: '@public', reason: 'r' },
         { operationId: 'authA', perm: '@admin', reason: 'r' },
-        { operationId: 'authB', perm: '@public', reason: '  ' },
-        { operationId: 'authC', perm: '@public', reason: 'r' },
-        { operationId: 'authC', perm: '@session', reason: 'r' },
+        { operationId: 'authB', method: 'GET', path: '/api/v1/b', perm: '@public', reason: '  ' },
+        { operationId: 'authC', method: 'GET', path: '/api/v1/c', perm: '@public', reason: 'r' },
+        { operationId: 'authC', method: 'GET', path: '/api/v1/c2', perm: '@session', reason: 'r' },
       ],
     });
     expect(r.violations.map((x) => x.reason)).toEqual([
-      '1번째 항목: { operationId, perm, reason } 객체가 아닙니다',
+      '1번째 항목: { operationId, method, path, perm, reason } 객체가 아닙니다',
       '2번째 항목: operationId가 이름 규칙에 맞는 문자열이 아닙니다',
       '3번째 항목: operationId가 이름 규칙에 맞는 문자열이 아닙니다',
       '4번째 항목(authA): perm은 "@public" · "@session" 중 하나입니다',
@@ -456,6 +465,86 @@ describe('[TP102-03] parseOpenOperations — 허용 목록 파일', () => {
       expect(r.violations).toEqual([]);
       expect(r.entries.length).toBeGreaterThan(0);
     }
+  });
+});
+
+describe('[F-114] 허용 목록 — operationId · 메서드 · 경로 · 표시 넷이 모두 같아야 한다', () => {
+  const differs = (perm: string, got: string, listed: string) =>
+    `「${perm}」 operation의 메서드 · 경로(${got})가 허용 목록의 「${listed}」와 다릅니다 — 공개 · 세션 operation의 메서드 · 경로를 바꾸면 허용 목록도 같이 바꿉니다(목록 변경 = 보고에 ‘권한 영향 있음’)`;
+  const pub = { ...ok, 'x-perm': '@public' };
+  const check = (d: unknown, ...e: Open[]) => checkContract(d, withOpen(...e)).map((x) => `${x.where} | ${x.reason}`);
+
+  it('[F-114] 메서드만 다르면 거부한다(목록 GET ↔ 문서 POST)', () => {
+    expect(check(doc(pub, '/api/v1/things', 'post'), entry('thingsList', '@public'))).toEqual([
+      `POST /api/v1/things (thingsList) | ${differs('@public', 'POST /api/v1/things', 'GET /api/v1/things')}`,
+    ]);
+  });
+
+  it('[F-114] 경로만 다르면 거부한다(목록 /api/v1/things ↔ 문서 /api/v1/stuff)', () => {
+    expect(check(doc({ ...ok, 'x-perm': '@session' }, '/api/v1/stuff'), entry('thingsList', '@session'))).toEqual([
+      `GET /api/v1/stuff (thingsList) | ${differs('@session', 'GET /api/v1/stuff', 'GET /api/v1/things')}`,
+    ]);
+  });
+
+  it('[F-114] 넷이 모두 같으면 통과한다 — @session · 시험용 조각 포함', () => {
+    expect(check(doc(pub), entry('thingsList', '@public'))).toEqual([]);
+    expect(check(doc({ ...ok, 'x-perm': '@session' }, '/api/v1/things', 'delete'), entry('thingsList', '@session', 'r', 'DELETE'))).toEqual([]);
+    expect(check(fixture(), ...FIXTURE_OPEN)).toEqual([]);
+  });
+
+  it('[F-114] Path Item $ref로 옮겨도 문서의 경로 키로 대조한다', () => {
+    const d = {
+      openapi: '3.1.0',
+      paths: { '/api/v1/other': { $ref: '#/components/pathItems/T' } },
+      components: { pathItems: { T: { get: { responses: { '200': { description: 'ok' } }, ...pub } } } },
+    };
+    expect(check(d, entry('thingsList', '@public'))).toEqual([`GET /api/v1/other (thingsList) | ${differs('@public', 'GET /api/v1/other', 'GET /api/v1/things')}`]);
+  });
+
+  it('[F-114] 목록 항목에 method · path가 빠지거나 틀리면 모양 위반이고 그 항목은 쓰지 않는다', () => {
+    const r = parseOpenOperations({
+      operations: [
+        { operationId: 'authA', perm: '@public', reason: 'r', path: '/api/v1/a' },
+        { operationId: 'authB', perm: '@public', reason: 'r', method: 'POST' },
+        { operationId: 'authC', perm: '@public', reason: 'r', method: 'post', path: '/api/v1/c' },
+        { operationId: 'authD', perm: '@public', reason: 'r', method: 'FETCH', path: '/api/v1/d' },
+        { operationId: 'authE', perm: '@public', reason: 'r', method: 'GET', path: 'api/v1/e' },
+        { operationId: 'authF', perm: '@public', reason: 'r', method: 'GET', path: 7 },
+        { operationId: 'authG', perm: '@public', reason: 'r', method: 'GET', path: '/api/v1/g' },
+      ],
+    });
+    const METHODS = 'GET · PUT · POST · DELETE · OPTIONS · HEAD · PATCH · TRACE';
+    expect(r.violations.map((x) => x.reason)).toEqual([
+      `1번째 항목(authA): method는 ${METHODS} 중 하나(대문자)입니다`,
+      '2번째 항목(authB): path는 /로 시작하는 문서 경로 문자열입니다',
+      `3번째 항목(authC): method는 ${METHODS} 중 하나(대문자)입니다`,
+      `4번째 항목(authD): method는 ${METHODS} 중 하나(대문자)입니다`,
+      '5번째 항목(authE): path는 /로 시작하는 문서 경로 문자열입니다',
+      '6번째 항목(authF): path는 /로 시작하는 문서 경로 문자열입니다',
+    ]);
+    expect(r.entries).toEqual([{ operationId: 'authG', method: 'GET', path: '/api/v1/g', perm: '@public', reason: 'r' }]);
+  });
+});
+
+describe('[F-112] webhooks · callbacks — 지원 전이라 있으면 실패', () => {
+  const UNSUPPORTED = (key: string) =>
+    `${key}는 아직 지원하지 않습니다(지원 전) — 그 안의 operation은 검사 · 생성 대상이 아니라 검사를 거치지 않은 operation 통로가 됩니다. 지원할 때까지 문서에 적지 않습니다`;
+  const hook = { post: { operationId: 'thingsHook', responses: { '200': { description: 'ok' } } } };
+
+  it('[F-112] 문서에 webhooks가 있으면(비어 있어도) 거부한다', () => {
+    expect(reasons({ ...doc(ok), webhooks: { thingChanged: hook } })).toEqual([`문서 | ${UNSUPPORTED('webhooks')}`]);
+    expect(reasons({ ...doc(ok), webhooks: {} })).toEqual([`문서 | ${UNSUPPORTED('webhooks')}`]);
+  });
+
+  it('[F-112] operation 안에 callbacks가 있으면 거부한다($ref로 가리킨 callbacks 포함)', () => {
+    expect(reasons(doc({ ...ok, callbacks: { onDone: { '{$request.body#/url}': hook } } }))).toEqual([`${OP}${UNSUPPORTED('callbacks')}`]);
+    const d = { ...doc({ ...ok, callbacks: { onDone: { $ref: '#/components/callbacks/Done' } } }), components: { callbacks: { Done: { '{$request.body#/url}': hook } } } };
+    expect(reasons(d)).toEqual([`${OP}${UNSUPPORTED('callbacks')}`]);
+  });
+
+  it('[F-112] webhooks · callbacks가 둘 다 없으면 통과한다', () => {
+    expect(reasons(doc(ok))).toEqual([]);
+    expect(checkContract(fixture(), withOpen(...FIXTURE_OPEN))).toEqual([]);
   });
 });
 
