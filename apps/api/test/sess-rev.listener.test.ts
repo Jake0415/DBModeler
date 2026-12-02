@@ -15,6 +15,15 @@ class FakeServer {
   attempts = 0;
   /** 다시 읽기(resync) 응답을 붙잡아 두는 문 */
   resyncGate: Promise<void> | null = null;
+  /** 알림 확인(한 명) 응답을 붙잡아 두는 문 — 값은 실행할 때 읽고 응답만 늦는다 */
+  confirmGate: Promise<void> | null = null;
+  /**
+   * true면 실제 pg Client처럼 한 연결의 질의를 보낸 순서대로 처리한다 — 앞 질의의 응답이 와야 다음 질의가 서버에서 실행된다.
+   * (기본 false: 확인 질의가 붙잡힌 다시 읽기를 앞질러 답한다 — 실제 연결에는 없는 순서도 견디는지 보는 시험이 쓴다)
+   */
+  fifo = false;
+  /** LISTEN이 걸린 바로 뒤(그 응답이 돌아가기 전)에 한 번 부른다 — LISTEN과 다시 읽기 사이에 커밋된 변경을 흉내 낸다 */
+  onListen: (() => void) | null = null;
 
   connect: SessRevConnect = async () => {
     this.attempts++;
@@ -48,18 +57,41 @@ class FakeConn implements SessRevConn {
   private closeCbs: Array<(err?: Error) => void> = [];
   constructor(private readonly server: FakeServer) {}
 
+  /** fifo일 때 앞 질의가 끝나기를 기다리는 줄 */
+  private tail: Promise<void> = Promise.resolve();
+
   async query<R = unknown>(text: string, params?: unknown[]): Promise<{ rows: R[] }> {
     if (this.closed) throw new Error('연결이 닫혔습니다');
     this.queries.push({ text, params });
     if (this.hang) return new Promise(() => {});
-    if (/^LISTEN /i.test(text)) { this.listening = true; return { rows: [] }; }
+    if (!this.server.fifo) return this.run<R>(text, params);
+    const prev = this.tail;
+    let done!: () => void;
+    this.tail = new Promise<void>((r) => { done = r; });
+    await prev;
+    try {
+      if (this.closed) throw new Error('연결이 닫혔습니다');
+      return await this.run<R>(text, params);
+    } finally { done(); }
+  }
+
+  /** 서버가 질의 하나를 실행한다 */
+  private async run<R>(text: string, params?: unknown[]): Promise<{ rows: R[] }> {
+    if (/^LISTEN /i.test(text)) {
+      this.listening = true;
+      const hook = this.server.onListen;
+      this.server.onListen = null;
+      hook?.();
+      return { rows: [] };
+    }
     if (/sess_rev/i.test(text)) {
       const many = Array.isArray(params?.[0]); // 다시 읽기(여러 명) / 알림 확인(한 명)
       if (!many && this.failConfirm) throw new Error('확인 질의 실패');
       const ids = (many ? params![0] : [params![0]]) as string[];
-      // 응답은 질의 시점의 값(스냅샷). bigint 열은 pg가 문자열로 준다
+      // 응답은 실행 시점의 값(스냅샷). bigint 열은 pg가 문자열로 준다
       const rows = ids.filter((id) => this.server.revs.has(id)).map((id) => ({ id, rev: String(this.server.revs.get(id)) })) as R[];
       if (many && this.server.resyncGate) await this.server.resyncGate;
+      if (!many && this.server.confirmGate) await this.server.confirmGate;
       return { rows };
     }
     return { rows: [] };
@@ -310,7 +342,9 @@ describe('회수 알림 수신기(LISTEN iam_sess_rev)', () => {
     expect(l.latest('kim')).toBe(3); // DB 값으로 되돌아왔다
     expect(l.isRevoked('kim', 3)).toBe(false);
     expect(l.latest('lee')).toBe(5);
-    expect(got).toEqual([]); // 낮추는 것은 회수가 아니다 — 구독자에게 알리지 않는다
+    // 낮출 때도 그 DB 값을 구독자에게 알린다(TP104-23) — 표가 앞서 있던 동안에는 진짜 회수 알림을 ‘이미 아는 값’으로 버렸을 수 있다.
+    // DB에서 확인한 값을 알리는 것은 언제나 안전하다(그보다 작은 rev의 세션은 DB에서도 끝난 세션). 값이 그대로인 lee는 알리지 않는다
+    expect(got).toEqual([{ userId: 'kim', rev: 3 }]);
   });
 
   it('[ARCH-13.6] 구독자는 표가 오를 때마다 한 번 통지받고, 해지하면 더 받지 않는다 — 구독자 오류가 수신을 막지 않는다', async () => {
@@ -421,6 +455,163 @@ describe('회수 알림 수신기(LISTEN iam_sess_rev)', () => {
     await flush();
     expect(l.latest('kim')).toBe(5); // 버린다 — 표는 지금 연결이 읽은 값
     expect(l.isRevoked('kim', 3)).toBe(true);
+  });
+
+  // ── TP104-23: 다시 붙은 직후의 표 값은 옛 연결 때 것이다 — DB로 다시 확인하기 전에는 알림과 비교하지 않는다 ──
+  // 아래 시험 가운데 fifo를 켠 것은 실제 연결처럼 질의를 차례로 처리한다: 다시 읽는 중에 나간 확인 질의의 응답은 스냅샷보다 뒤에 온다.
+
+  it('[ARCH-13.6] (TP104-23) 표가 DB보다 앞선 채 다시 붙어, 다시 읽은 스냅샷을 적용하기 직전에 온 진짜 회수 알림을 버리지 않는다 — 스냅샷 뒤에 DB에서 다시 확인해 표 = 4 · 구독자 통지 1', async () => {
+    server.fifo = true;
+    await l.start();
+    server.revs.set('kim', 3);
+    l.observe('kim', 9); // 표가 DB보다 앞서 있다(백업 복원 · 장애 조치로 되돌아간 DB)
+    const got: SessRevEvent[] = [];
+    l.subscribe((e) => got.push(e));
+    server.last.drop();
+    let open!: () => void;
+    server.resyncGate = new Promise<void>((r) => { open = r; });
+    await vi.advanceTimersByTimeAsync(OPTS.retryMinMs); // 다시 붙음 — LISTEN 끝, 다시 읽기(스냅샷 kim 3)의 응답은 아직 오지 않았다
+    expect(server.last.listening).toBe(true);
+    expect(server.revoke('kim')).toBe(4); // 그 사이 진짜 회수가 커밋되어 알림이 스냅샷 응답보다 먼저 도착한다
+    await flush();
+    expect(got).toEqual([]); // 아직 확인 전 — 확인 질의는 스냅샷 응답 뒤에야 실행된다
+    open(); // 스냅샷(kim 3) 도착 → 그 뒤 확인 질의(kim 4)
+    await flush();
+    expect(l.status().state).toBe('listening');
+    expect(l.latest('kim')).toBe(4); // 옛 값 9도, 스냅샷의 3도 아니다
+    expect(l.isRevoked('kim', 3)).toBe(true);
+    expect(l.isRevoked('kim', 4)).toBe(false);
+    expect(got).toEqual([{ userId: 'kim', rev: 4 }]); // 구독자는 그 회수를 한 번 통지받는다
+  });
+
+  it('[ARCH-13.6] (TP104-23) 다시 읽은 스냅샷이 그 회수를 이미 담고 있어도(표가 앞서 있어 값이 낮아지는 경우) 구독자는 통지받는다 — 표 = 4 · 구독자 통지 1', async () => {
+    server.fifo = true;
+    await l.start();
+    server.revs.set('kim', 3);
+    l.observe('kim', 9);
+    const got: SessRevEvent[] = [];
+    l.subscribe((e) => got.push(e));
+    server.last.drop();
+    let open!: () => void;
+    server.resyncGate = new Promise<void>((r) => { open = r; });
+    server.onListen = () => { server.revs.set('kim', 4); }; // LISTEN 뒤 · 스냅샷을 읽기 전에 회수가 커밋됐다(알림은 조금 뒤에 온다)
+    await vi.advanceTimersByTimeAsync(OPTS.retryMinMs); // 스냅샷은 kim 4를 읽었고 응답은 아직 오지 않았다
+    server.notify(SESS_REV_CHANNEL, JSON.stringify({ userId: 'kim', rev: 4 })); // 그 회수의 알림이 스냅샷 응답보다 먼저 도착
+    await flush();
+    open();
+    await flush();
+    expect(l.status().state).toBe('listening');
+    expect(l.latest('kim')).toBe(4);
+    expect(got).toEqual([{ userId: 'kim', rev: 4 }]); // 표가 9 → 4로 낮아진 것이지만 진짜 회수다
+  });
+
+  it('[ARCH-13.6] (TP104-23) LISTEN 직후 · 다시 읽기를 보내기 전에 온 회수 알림도 옛 표 값과 비교해 버리지 않는다', async () => {
+    server.fifo = true;
+    await l.start();
+    server.revs.set('kim', 3);
+    l.observe('kim', 9);
+    const got: SessRevEvent[] = [];
+    l.subscribe((e) => got.push(e));
+    server.last.drop();
+    server.onListen = () => { server.revoke('kim'); }; // LISTEN이 걸린 바로 뒤에 회수(rev 4)가 커밋된다 — 알림이 다시 읽기보다 먼저 온다
+    await vi.advanceTimersByTimeAsync(OPTS.retryMinMs);
+    expect(l.status().state).toBe('listening');
+    const q = server.last.queries;
+    expect(q[0]!.text).toBe('LISTEN iam_sess_rev');
+    expect(q[1]!.params).toEqual(['kim']); // 확인 질의(한 명)가 다시 읽기(여러 명)보다 먼저 나갔다
+    expect(Array.isArray(q[2]!.params![0])).toBe(true);
+    expect(l.latest('kim')).toBe(4);
+    expect(got).toEqual([{ userId: 'kim', rev: 4 }]);
+  });
+
+  it('[ARCH-13.6] (TP104-23) 다시 읽기가 끝난 뒤에도, 다시 확인이 끝나지 않은 사용자에게 온 다음 회수 알림은 옛 표 값과 비교하지 않는다', async () => {
+    server.fifo = true;
+    await l.start();
+    server.revs.set('kim', 3);
+    l.observe('kim', 9);
+    const got: SessRevEvent[] = [];
+    l.subscribe((e) => got.push(e));
+    server.last.drop();
+    let open!: () => void;
+    server.resyncGate = new Promise<void>((r) => { open = r; });
+    let answer!: () => void;
+    server.confirmGate = new Promise<void>((r) => { answer = r; });
+    await vi.advanceTimersByTimeAsync(OPTS.retryMinMs);
+    expect(server.revoke('kim')).toBe(4); // 다시 읽는 중에 온 회수 — 확인 질의가 줄을 선다
+    await flush();
+    open(); // 스냅샷 적용 — kim은 뒤따르는 확인 질의에 맡긴다
+    await flush();
+    expect(l.status().state).toBe('listening');
+    expect(server.revoke('kim')).toBe(5); // 확인 질의(kim 4를 읽음)의 응답이 오기 전에 또 회수된다
+    await flush();
+    answer();
+    await flush();
+    expect(l.latest('kim')).toBe(5); // 두 번째 회수도 표에 들어온다
+    expect(got.at(-1)).toEqual({ userId: 'kim', rev: 5 }); // 구독자도 안다
+    for (const e of got) expect([4, 5]).toContain(e.rev); // 알린 값은 모두 DB에서 확인한 값
+  });
+
+  it('[ARCH-13.6] (TP104-23) 다시 읽는 중에 온 회수 알림의 확인 질의가 실패해도 놓치지 않는다 — 다시 붙어 읽은 DB 값으로 표를 맞추고 구독자에게 알린다', async () => {
+    server.fifo = true;
+    await l.start();
+    server.revs.set('kim', 3);
+    l.observe('kim', 9);
+    const got: SessRevEvent[] = [];
+    l.subscribe((e) => got.push(e));
+    server.last.drop();
+    let open!: () => void;
+    server.resyncGate = new Promise<void>((r) => { open = r; });
+    await vi.advanceTimersByTimeAsync(OPTS.retryMinMs); // 2번째 연결 — 다시 읽기(스냅샷 kim 3)는 문 앞에서 대기
+    server.last.failConfirm = true; // 이 연결의 확인 질의는 실패한다
+    expect(server.revoke('kim')).toBe(4);
+    await flush();
+    server.resyncGate = null; // 3번째 연결의 다시 읽기는 바로 돌아온다
+    open();
+    await flush();
+    expect(l.status().state).toBe('reconnecting'); // 확인하지 못했다 — 다시 붙는다
+    expect(got).toEqual([]);
+    await vi.advanceTimersByTimeAsync(OPTS.retryMinMs);
+    expect(server.conns).toHaveLength(3);
+    expect(l.status().state).toBe('listening');
+    expect(l.latest('kim')).toBe(4);
+    expect(got).toEqual([{ userId: 'kim', rev: 4 }]);
+  });
+
+  it('[ARCH-13.6] (TP104-23) 끊긴 동안의 회수도 표가 앞서 있었다면 낮추면서 알린다 — 표 9 · DB 3 → 회수 4 · 다시 붙으면 표 = 4 · 구독자 통지 1', async () => {
+    await l.start();
+    server.revs.set('kim', 3);
+    l.observe('kim', 9);
+    const got: SessRevEvent[] = [];
+    l.subscribe((e) => got.push(e));
+    server.last.drop();
+    await flush();
+    expect(server.revoke('kim')).toBe(4); // 끊긴 동안의 진짜 회수 — 알림은 이 프로세스에 오지 않는다
+    await vi.advanceTimersByTimeAsync(OPTS.retryMinMs);
+    expect(l.status().state).toBe('listening');
+    expect(l.latest('kim')).toBe(4);
+    expect(got).toEqual([{ userId: 'kim', rev: 4 }]);
+  });
+
+  it('[ARCH-13.6] (TP104-23) 다시 읽는 중에 알림이 온 사용자가 그 사이 삭제됐으면 ‘모두 끝남’을 한 번 알리고, 그 알림을 버린 것으로 세지 않는다', async () => {
+    server.fifo = true;
+    await l.start();
+    server.revs.set('kim', 3);
+    l.observe('kim', 3);
+    const got: SessRevEvent[] = [];
+    l.subscribe((e) => got.push(e));
+    server.last.drop();
+    let open!: () => void;
+    server.resyncGate = new Promise<void>((r) => { open = r; });
+    server.onListen = () => { server.revs.delete('kim'); }; // LISTEN 뒤 · 스냅샷을 읽기 전에 삭제가 커밋됐다(회수 알림은 조금 뒤에 온다)
+    await vi.advanceTimersByTimeAsync(OPTS.retryMinMs);
+    server.notify(SESS_REV_CHANNEL, JSON.stringify({ userId: 'kim', rev: 4 }));
+    await flush();
+    open();
+    await flush();
+    expect(l.status().state).toBe('listening');
+    expect(got).toEqual([{ userId: 'kim', rev: Number.MAX_SAFE_INTEGER, gone: true }]);
+    expect(l.latest('kim')).toBeUndefined();
+    expect(l.status().ignored).toBe(0);
   });
 
   it('[ARCH-13.6] 다시 붙기가 계속 실패하면 간격을 두 배씩(상한까지) 늘리며 시도하고, 되면 listening으로 돌아온다', async () => {
