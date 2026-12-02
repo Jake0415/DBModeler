@@ -1,0 +1,39 @@
+{
+ "schema": 2,
+ "file": "20261203-0838_T-P1-17b_처음",
+ "run": "2026-12-02T23-38-01-782Z",
+ "at": "2026-12-02T23:38:01.784Z",
+ "finishedAt": "2026-12-02T23:38:12.872Z",
+ "durationSec": 11.1,
+ "commit": "592f53acea24f8aa470c7a29748b4e74111947b5",
+ "dirty": false,
+ "changedDuringRun": false,
+ "inputsHash": "8f861cea65c96c004031c3fe93c97ba9b2dfe8e89a6bb6da6ac6668831fe376f",
+ "gate": "G1",
+ "task": "T-P1-17b",
+ "phase": null,
+ "round": "처음",
+ "model": "claude-opus-5-5 · medium",
+ "verdict": "통과",
+ "totals": {
+  "passed": 647,
+  "failed": 0,
+  "skipped": 0,
+  "notRun": 0,
+  "flaky": 0
+ },
+ "runners": {
+  "vitest": {
+   "exitCode": 0,
+   "result": true,
+   "passed": 647,
+   "failed": 0,
+   "skipped": 0,
+   "notRun": 0,
+   "flaky": 0
+  }
+ },
+ "failures": [],
+ "flakyAttempts": [],
+ "problems": []
+}
