@@ -16,7 +16,8 @@ import { collectRoutes, comparePerms, controllersOf, type RouteInfo } from '../s
 // T-P1-02b — API 앱에서 OpenAPI 문서 내보내기 · x-perm 대조(05 §4-1 · F-113). 추적 ID: 없음
 const OPENAPI_FILE = fileURLToPath(new URL('../openapi/openapi.json', import.meta.url));
 type Doc = { openapi: string; paths: Record<string, Record<string, Record<string, unknown>>>; components: Record<string, Record<string, unknown>> } & Record<string, unknown>;
-type Op = { operationId: string; 'x-perm'?: unknown; 'x-errors'?: string[]; responses: Record<string, any> };
+type Op = { operationId: string; 'x-perm'?: unknown; 'x-errors'?: string[]; responses: Record<string, Resp> };
+type Resp = { content?: Record<string, { schema?: unknown; examples: Record<string, { value: { code: string } }> }> };
 
 /** 시험용 가짜 컨트롤러 — 시험 파일은 tsconfig 밖이라 데코레이터 문법 대신 Reflect.decorate로 붙인다 */
 function fakeController(path: string, handlers: Record<string, MethodDecorator[]>): new () => object {
@@ -70,7 +71,7 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
       for (const [status, codes] of byStatus) {
         const media = op.responses[status]?.content?.['application/json'];
         expect(media?.schema).toEqual({ $ref: '#/components/schemas/ApiError' });
-        expect(Object.values(media.examples).map((e: any) => e.value.code).sort()).toEqual([...codes].sort());
+        expect(Object.values(media!.examples).map((e) => e.value.code).sort()).toEqual([...codes].sort());
       }
       // 오류 응답 칸은 x-errors에서만 생긴다
       const errStatuses = Object.keys(op.responses).filter((s) => /^[45]/.test(s));
@@ -153,7 +154,7 @@ describe('x-perm 대조 — 가드 메타데이터 ↔ 내보낸 문서(F-113)',
     });
     it('@Errors · 가드에서 x-errors를 만든다(쓰기 요청은 출처 검사 · 변경 전용 세션 허용이면 변경 요구 없음)', () => {
       const ErrController = fakeController('e', { x: [PwChangeAllowed(), SessionOnly(), Errors('CONFLICT_STATE', 'AUTH_PASSWORD_WEAK'), Post()] });
-      expect(collectRoutes([ErrController])[0]!.errors).toEqual(['AUTH_PASSWORD_WEAK', 'AUTH_REQUIRED', 'SESSION_EXPIRED', 'SESSION_REVOKED', 'SESSION_ORIGIN_MISMATCH', 'CONFLICT_STATE']);
+      expect(collectRoutes([ErrController])[0]!.errors).toEqual(['AUTH_REQUIRED', 'AUTH_PASSWORD_WEAK', 'SESSION_EXPIRED', 'SESSION_REVOKED', 'SESSION_ORIGIN_MISMATCH', 'CONFLICT_STATE']);
     });
   });
 
@@ -186,10 +187,12 @@ describe('내보내기 · 계약 검사', () => {
 
   it('api:check — 남은 위반은 허용 목록(02c가 바꿈)에 없는 공개 · 세션 operation뿐', () => {
     const file = JSON.parse(readFileSync(OPENAPI_FILE, 'utf8'));
-    const res = runCheck(file);
-    expect(res.kind).not.toBe('error');
-    const violations = res.kind === 'violations' ? res.violations : [];
     const open = new Set(routes.filter((r) => r.perm === '@public' || r.perm === '@session').map((r) => `${r.method} ${r.path}`));
+    const res = runCheck(file);
+    if (!res.ok) throw new Error(res.message);
+    const violations = res.violations;
+    // 지금 허용 목록(시험용 조각 기준 authLogin 하나) — 세션 표시 3개가 남는다. 02c가 목록을 바꾸면 0이 된다
+    expect(violations.length).toBeLessThanOrEqual(open.size);
     for (const v of violations) {
       expect(v.reason).toContain('허용 목록');
       expect([...open].some((k) => v.where.startsWith(k))).toBe(true);

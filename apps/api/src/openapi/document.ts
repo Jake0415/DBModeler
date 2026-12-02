@@ -1,0 +1,78 @@
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+import { NestFactory } from '@nestjs/core';
+import { FastifyAdapter } from '@nestjs/platform-fastify';
+import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
+import { ERRORS, MESSAGES, placeholdersOf, formatMessage, type ErrorCode } from '@neodb/domain';
+import { AppModule } from '../app.module.js';
+import { API_PREFIX, PREFIX_EXCLUDE, collectRoutes, controllersOf } from './routes.js';
+import { SCHEMAS } from './schemas.js';
+
+/** 내보낸 문서 위치 — `npm run api:check` · `api:generate`의 기본 입력(05 §4) */
+export const OPENAPI_FILE = fileURLToPath(new URL('../../openapi/openapi.json', import.meta.url));
+
+const pkg = createRequire(import.meta.url)('../../package.json') as { version: string };
+
+const lowerFirst = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
+const upperFirst = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
+/** operationId = {모듈}{동사}{대상}(05 §1) — 모듈은 컨트롤러 이름(AuthController → auth), 동사 · 대상은 핸들러 이름(getMe → GetMe) */
+export const operationIdOf = (controllerKey: string, methodKey: string) => `${lowerFirst(controllerKey.replace(/Controller$/, ''))}${upperFirst(methodKey)}`;
+
+/** 오류 예시 — 문구는 domain 문구 그대로, 자리표시는 `{이름}`으로 남긴다(값은 상황마다 다르다) */
+function errorExample(code: ErrorCode) {
+  const key = ERRORS[code].key;
+  const params = Object.fromEntries(placeholdersOf(MESSAGES[key].text).map((n) => [n, `{${n}}`]));
+  return { value: { code, message: formatMessage(key, params) } };
+}
+
+type Json = null | boolean | number | string | Json[] | { [k: string]: Json };
+
+/** 키를 글자 순으로 — 데코레이터 · 등록 순서가 바뀌어도 같은 글자(배열 순서는 그대로) */
+function sortKeys(v: unknown): Json {
+  if (Array.isArray(v)) return v.map(sortKeys);
+  if (v && typeof v === 'object') {
+    return Object.fromEntries(Object.keys(v).sort().filter((k) => (v as Record<string, unknown>)[k] !== undefined).map((k) => [k, sortKeys((v as Record<string, unknown>)[k])]));
+  }
+  return v as Json;
+}
+
+/**
+ * 앱 모듈에서 OpenAPI 3.1 문서를 만든다 — 포트를 열지 않고 provider도 만들지 않는다(preview).
+ * x-perm은 가드 메타데이터(readPermMeta)에서만, x-errors · 오류 응답 칸은 가드 메타데이터 + 핸들러 @Errors에서만 붙인다(05 §4-1).
+ */
+export async function buildOpenApiDocument(): Promise<Json> {
+  const app = await NestFactory.create(AppModule, new FastifyAdapter(), { preview: true, logger: false, abortOnError: false });
+  app.setGlobalPrefix(API_PREFIX, { exclude: PREFIX_EXCLUDE });
+  const config = new DocumentBuilder()
+    .setOpenAPIVersion('3.1.0')
+    .setTitle('NeoDB API')
+    .setDescription('apps/api에서 내보낸 문서(npm run api:export) — 손으로 고치지 않는다. 규칙 docs/arch/05-api-contract.md')
+    .setVersion(pkg.version)
+    .build();
+  const doc = SwaggerModule.createDocument(app, config, { operationIdFactory: operationIdOf });
+  await app.close();
+
+  const paths = doc.paths as Record<string, Record<string, Record<string, unknown>>>;
+  for (const r of collectRoutes(controllersOf(AppModule))) {
+    if (r.excluded) continue;
+    const op = paths[r.path]?.[r.method.toLowerCase()];
+    if (!op) continue; // 문서에 없는 라우트 — 대조 시험이 잡는다
+    if (r.perm !== undefined) op['x-perm'] = r.perm;
+    op['x-errors'] = r.errors;
+    const responses = (op.responses ??= {}) as Record<string, unknown>;
+    const byStatus = new Map<number, ErrorCode[]>();
+    for (const c of r.errors) byStatus.set(ERRORS[c].status, [...(byStatus.get(ERRORS[c].status) ?? []), c]);
+    for (const [status, codes] of byStatus) {
+      responses[String(status)] = {
+        description: `오류 — ${codes.join(' · ')}`,
+        content: { 'application/json': { schema: { $ref: '#/components/schemas/ApiError' }, examples: Object.fromEntries(codes.map((c) => [c, errorExample(c)])) } },
+      };
+    }
+  }
+  doc.components = { ...doc.components, schemas: { ...doc.components?.schemas, ...(SCHEMAS as Record<string, object>) } };
+  return sortKeys(doc);
+}
+
+/** JSON 2칸 들여쓰기 · 끝 줄바꿈 */
+export const serializeDocument = (doc: unknown) => `${JSON.stringify(doc, null, 2)}\n`;
