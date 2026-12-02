@@ -1,0 +1,120 @@
+/**
+ * 얇은 fetch 도우미 — 런타임 의존 없음(전역 fetch · @neodb/domain 오류 코드만).
+ * - 성공: `{ ok: true, status, data, etag }` — etag는 낙관적 잠금 rev(다음 변경 요청의 If-Match)
+ * - 실패: `{ ok: false, status, error }` — error.code는 항상 packages/domain ErrorCode로 좁혀진다
+ *   (모르는 코드 · JSON이 아닌 본문 · 네트워크 실패 → SERVER_INTERNAL + detail에 받은 것)
+ * 규칙: docs/arch/05-api-contract.md §2
+ */
+import { apiError, isErrorCode, type ApiError } from '@neodb/domain';
+import { OPERATIONS, type OperationId, type OperationTypes } from './generated/operations.gen.js';
+
+export type ApiResult<T> = { ok: true; status: number; data: T; etag: string | null } | { ok: false; status: number; error: ApiError };
+
+export type HttpMethod = 'GET' | 'PUT' | 'POST' | 'DELETE' | 'OPTIONS' | 'HEAD' | 'PATCH' | 'TRACE';
+type QueryValue = string | number | boolean | null | undefined | ReadonlyArray<string | number | boolean>;
+
+export interface CallOptions {
+  /** 낙관적 잠금 — 읽을 때 받은 rev(ETag) */
+  ifMatch?: string | number;
+  /** 같은 제출 재시도를 한 번만 — 제출마다 새로 만든 키 */
+  idempotencyKey?: string;
+  headers?: Record<string, string>;
+  signal?: AbortSignal;
+}
+
+export interface RequestOptions extends CallOptions {
+  path?: Record<string, string | number>;
+  query?: Record<string, QueryValue>;
+  body?: unknown;
+}
+
+export interface ClientConfig {
+  /** 앞에 붙일 주소. 같은 출처(nginx 뒤)면 비운다 */
+  baseUrl?: string;
+  fetch?: typeof fetch;
+  /** 모든 요청에 붙일 헤더(요청 ID 등) */
+  headers?: Record<string, string>;
+}
+
+type Data<K extends OperationId> = OperationTypes[K]['data'];
+type Responses<K extends OperationId> = OperationTypes[K]['responses'];
+/** call()의 인자 — 생성된 요청 타입에서 url만 뺀 것 + If-Match 등 */
+export type CallArgs<K extends OperationId> = Omit<Data<K>, 'url'> & CallOptions;
+/** call()의 성공 본문 — 2xx 응답 본문 합집합 */
+export type CallData<K extends OperationId> = Responses<K>[keyof Responses<K>];
+
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+/** 오류 응답 본문을 domain 오류 코드로 좁힌다 */
+export function toApiError(status: number, body: unknown): ApiError {
+  if (isRecord(body) && typeof body.code === 'string' && isErrorCode(body.code) && typeof body.message === 'string') {
+    const out: ApiError = { code: body.code, message: body.message };
+    if (typeof body.field === 'string') out.field = body.field;
+    if (body.detail !== undefined) out.detail = body.detail;
+    return out;
+  }
+  const received = isRecord(body) && typeof body.code === 'string' ? body.code : undefined;
+  return apiError('SERVER_INTERNAL', undefined, { detail: received === undefined ? { status } : { status, received } });
+}
+
+/** 경로 값(`{id}`)을 채우고 쿼리를 붙인다. 빠진 경로 값은 던진다 */
+export function buildUrl(baseUrl: string, template: string, path: Record<string, string | number> = {}, query?: Record<string, QueryValue>): string {
+  const filled = template.replace(/\{([^}]+)\}/g, (_m, name: string) => {
+    const v = path[name];
+    if (v === undefined) throw new Error(`경로 값이 없습니다: ${name}`);
+    return encodeURIComponent(String(v));
+  });
+  const qs = new URLSearchParams();
+  for (const [k, v] of Object.entries(query ?? {})) {
+    if (v === undefined || v === null) continue;
+    if (Array.isArray(v)) for (const item of v) qs.append(k, String(item));
+    else qs.append(k, String(v));
+  }
+  const s = qs.toString();
+  return `${baseUrl}${filled}${s ? `?${s}` : ''}`;
+}
+
+async function readJson(res: Response): Promise<unknown> {
+  const text = await res.text();
+  if (!text) return undefined;
+  try {
+    return JSON.parse(text);
+  } catch {
+    return text;
+  }
+}
+
+export function createApiClient(config: ClientConfig = {}) {
+  const baseUrl = config.baseUrl ?? '';
+
+  async function request<T = unknown>(method: HttpMethod, url: string, opts: RequestOptions = {}): Promise<ApiResult<T>> {
+    const headers = new Headers({ accept: 'application/json', ...config.headers, ...opts.headers });
+    if (opts.body !== undefined) headers.set('content-type', 'application/json');
+    if (opts.ifMatch !== undefined) headers.set('if-match', String(opts.ifMatch));
+    if (opts.idempotencyKey !== undefined) headers.set('idempotency-key', opts.idempotencyKey);
+    const init: RequestInit = { method, headers, credentials: 'same-origin' };
+    if (opts.body !== undefined) init.body = JSON.stringify(opts.body);
+    if (opts.signal) init.signal = opts.signal;
+
+    let res: Response;
+    try {
+      res = await (config.fetch ?? globalThis.fetch)(buildUrl(baseUrl, url, opts.path, opts.query), init);
+    } catch (e) {
+      if (e instanceof Error && e.name === 'AbortError') throw e;
+      return { ok: false, status: 0, error: apiError('SERVER_INTERNAL', undefined, { detail: { reason: 'network' } }) };
+    }
+    const body = await readJson(res);
+    if (!res.ok) return { ok: false, status: res.status, error: toApiError(res.status, body) };
+    return { ok: true, status: res.status, data: body as T, etag: res.headers.get('etag') };
+  }
+
+  /** operationId로 부른다 — 메서드 · 주소는 계약(OPERATIONS)에서 */
+  function call<K extends OperationId>(id: K, args: CallArgs<K>): Promise<ApiResult<CallData<K>>> {
+    const op = OPERATIONS[id];
+    return request<CallData<K>>(op.method, op.url, args as RequestOptions);
+  }
+
+  return { request, call };
+}
+
+export type ApiClient = ReturnType<typeof createApiClient>;

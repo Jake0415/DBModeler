@@ -4,8 +4,8 @@
 
 | ID | 원래 작업 | 출처 | 심각도 | 파일:줄 | 내용 | 처리 시점 | 상태 |
 |---|---|---|---|---|---|---|---|
-| F-001 | P0 시험 계정 시드 | 리뷰(Codex R-06) | 중간 | packages/db/src/scripts/seed-test.ts | `town2` 위임 대리인 설정(원 담당자 · 대리인 · 기간)이 없다 — 위임 스키마가 없어서 | P4(위임 구현과 함께) | 열림 |
-| F-002 | P0 시험 계정 시드 | 리뷰(Codex 2회차) | 낮음 | scripts/worktree-env.ps1 | `.env.example` 쪽 키에 공백 · `export`가 붙으면 기본값을 가져오지 못한다(지금 예제 파일은 해당 없음) | P0 마무리 | 열림 |
+| F-001 | P0 시험 계정 시드 | 리뷰(Codex R-06) | 중간 | packages/db/src/scripts/seed-test.ts | `town2` 위임 대리인 설정(원 담당자 · 대리인 · 기간)이 없다 — 위임 스키마가 없어서 | P4(위임 구현과 함께) | 처리됨(T-P1-14 수정 2) |
+| F-002 | P0 시험 계정 시드 | 리뷰(Codex 2회차) | 낮음 | scripts/worktree-env.ps1 | `.env.example` 쪽 키에 공백 · `export`가 붙으면 기본값을 가져오지 못한다(지금 예제 파일은 해당 없음) | P0 마무리 | 처리됨(T-P1-14 수정 2) |
 | F-003 | P0 권한 검사 표 | 리뷰(Codex RBAC-02, 높음 → 보류) | 높음 | packages/rules/src/matrix.ts | 감리 `audit.view`의 조회 범위(담당 안 · 밖 시스템 기록)와 기관 관리 기록 제외를 표가 검사하지 못한다 — 감사 로그 필터가 아직 `rules`에 없어서. **감사 모듈 구현 작업에서 필터를 `rules`에 넣고 표 대상(담당 안 · 밖 · 기관 관리 기록)과 기대값을 함께 추가한다** | P1 감사 · P4 감리 | 열림 |
 | F-004 | P0 목업 기준 스크린샷 | 리뷰(Codex 2회차) | 중간 | scripts/mockup-baseline.mjs | 포트 검사 뒤 서버를 띄우기 전 사이에 다른 프로세스가 포트를 잡으면 그 서버를 목업으로 볼 수 있다(드묾) — 서버가 쓰는 포트를 자식 프로세스에서 확인하거나 응답에 목업 표식을 확인 | P1 E2E 틀 | 열림 |
 | F-005 | P0 요구사항 추적 체계 | 리뷰(Codex 4회차 · 수정 5회 상한) | 중간 | scripts/trace-check.mjs | 테스트 선언 찾기는 정규식 · 간단한 상태 기계라 한계가 있다(정규식 리터럴 판별은 앞 글자 기준, 괄호 3단 넘는 `each` 인수, 동적 제목). 놓치면 `테스트 없음`으로 막히는 쪽(통과로 잘못 보지 않음)이고 실행 결과의 파일 대조가 뒤를 받친다 — 문제가 나오면 TypeScript 구문 분석기로 바꾼다 | P1 E2E 틀(T-P1-11) | 열림 |
@@ -115,9 +115,9 @@
 | F-109 | T-P1-03b 재리뷰 1 | 2026-12-02 리뷰(Codex) TP103b-09 | 중간 | packages/db/src/audit.ts:116 · packages/domain/src/audit.ts:102 — 가림 재귀 복사에서 JSON 자체 속성 `__proto__`가 빠짐 | 자체 속성 보존 복사(Object.defineProperty) + 시험 | 열림 |
 | F-110 | T-P1-04 구현 | 2026-12-02 구현자 보고 | 중간 | apps/api가 `pg`를 런타임에 직접 불러오지만 apps/api/package.json에 선언 없음(루트 호이스팅에 기댐) | 계약 담당 — 다음 lock 작업 때 apps/api 의존성 선언 | 열림 |
 | F-111 | T-P1-04 구현 | 2026-12-02 구현자 보고(범위 밖 발견) | 높음 | 로그인 실패 횟수 `fails`를 읽고 +1 쓰기 — 병렬 로그인 시도로 잠금(5회) 우회 가능 | BE — 원자적 증가(`fails = fails + 1 RETURNING`) + 동시 시도 통합 시험. T-P1-04 병합 뒤 별도 작업으로 배정(P1 안) | 열림 |
-| F-112 | T-P1-02 수정 1 | 2026-12-02 구현자 보고 | 낮음 | api:check가 OpenAPI `webhooks` 안 operation을 검사하지 않음(지금 webhooks 없음) | webhooks를 쓰게 되면 검사 확장 | 열림 |
+| F-112 | T-P1-02 수정 1 | 2026-12-02 구현자 보고 | 중간 | api:check가 OpenAPI `webhooks` 안 operation을 검사하지 않음(지금 webhooks 없음) | **확장(2026-12-02 TP102-08 하향 흡수)**: webhooks · callbacks 아래 Path Item은 병기 검사(C12)도 안 됨 → api:check가 webhooks · callbacks가 있으면 ‘지원 전’ 이유로 실패하게 — **T-P1-02c 전에** | 처리됨(T-P1-F114) |
 | F-113 | T-P1-02 수정 1 | 2026-12-02 구현자 보고 | 중간 | 02b 지시서 완료 기준에 x-perm ↔ 가드 메타데이터 · open-operations.json 대조 시험 넣기 | 조정자 — T-P1-02b 지시서 쓸 때 | 열림 |
-| F-114 | T-P1-02 재리뷰 1 | 2026-12-02 리뷰(Codex) TP102-06 | 중간 | contract-check.ts:279 — 공개 · 세션 operation의 operationId · 표시를 유지한 채 메서드 · 경로를 바꾸면 허용 목록 변경 없이 통과 | 허용 목록에 메서드 · 경로도 적고 대조 — **T-P1-02b 전에**(공개 범위가 넓어지는 통로) | 열림 |
+| F-114 | T-P1-02 재리뷰 1 | 2026-12-02 리뷰(Codex) TP102-06 | 중간 | contract-check.ts:279 — 공개 · 세션 operation의 operationId · 표시를 유지한 채 메서드 · 경로를 바꾸면 허용 목록 변경 없이 통과 | 허용 목록에 메서드 · 경로도 적고 대조 — **T-P1-02b 전에**(공개 범위가 넓어지는 통로) | 처리됨(T-P1-F114) |
 | F-115 | T-P1-02 재리뷰 1 | 2026-12-02 리뷰(Codex) TP102-07 | 중간 | cli/shared.ts:45 — 허용 목록 변경 = ‘권한 영향 있음’ 보고를 검사가 강제하지 않음(문서 규칙뿐) | 제출 관문(G1 · 조정자 판정)에서 목록 diff ↔ 보고 대조 — 조정자 판정 점검표에 넣기 | 열림 |
 | F-116 | T-P1-03b 수정 2 | 2026-12-02 구현자 보고 | 중간 | packages/db describeDbTarget이 주소의 호스트 · 포트만 보지만 pg-connection-string은 쿼리 `host` · `port` · `user`를 우선 — `?host=다른서버`면 ‘대상 DB’ 알림이 실제 접속 대상과 다름(F-092 같은 사고 방지 장치의 정확도) | describeDbTarget을 pg-connection-string 해석 결과로 | 열림 |
 | F-117 | T-P1-03b 수정 2 | 2026-12-02 구현자 보고 | 낮음 | packages/db scripts/seed-test.ts:89가 formatDbError 없이 `e.message` 출력 | 한 줄 — formatDbError 사용 | 열림 |
@@ -131,5 +131,27 @@
 | F-125 | T-P1-03b 재리뷰 2 | 2026-12-02 리뷰(Codex) TP103b-11 | 중간 | index.ts:111 — DATABASE_URL과 다른 주소의 퍼센트 인코딩된 `password` 키 값이 남음 | 키를 푼 뒤 비밀 키 판정 | 열림 |
 | F-126 | T-P1-03b 재리뷰 2 | 2026-12-02 리뷰(Codex) TP103b-12 | 중간 | index.ts:115 — 사용자 정보 칸 비밀번호가 `+` 하나면 공백까지 가림 | `+` → 공백은 쿼리에만 | 열림 |
 | F-127 | T-P1-03b 병합 | 2026-12-02 조정자 | 중간 | Windows 체크아웃(core.autocrlf)에서 마이그레이션 SQL이 CRLF라 drizzle 기록 해시가 LF와 다름 — main neodb에 0001이 52f5d2cb…(CRLF)로 기록, rollback/0001-down.sql 해시 점검(19e0064a · 7daf666f)과 안 맞음. 적용 판정은 시각 기준이라 동작 지장 없음 | `.gitattributes`에 `packages/db/migrations/** text eol=lf` + 체크아웃 다시 · neodb 기록 해시 정정(계약 담당, T-P1-17과 함께) | 열림 |
+| F-128 | T-P1-02 재리뷰 2 | 2026-12-02 리뷰(Codex) TP102-09 | 중간 | contract-check.ts:173 — 같은 대상을 가리키는 참조가 많으면 대상 하위 구간을 매번 훑어 Θ(N²) | 포함 관계 · $ref 간선을 직접 탐색 — 실제 문서(02c) 크기에서 시간 재 보고 필요할 때 | 열림 |
+| F-129 | T-P1-F114 리뷰 | 2026-12-02 리뷰(Codex) TPF114-01 — 높음 → 조정자 낮음 하향 | 낮음 | packages/api-client/src/contract-check.ts | 참조되지 않는 components.callbacks 정의 안 operation을 C13이 거부하지 않음 — operation 통로가 아니라 하향(components.callbacks 판단과 일관) | 02c 이후 계약 정리 때 | 열림 |
+| F-130 | T-P1-14 수정 1 | 2026-12-02 구현자 보고 | 중간 | spikes/collab-pin/src/collab.ts · protocol.ts | 스파이크 서버의 out-of-sync 거부 범위가 ‘빠짐없이 반영되지 않는 모든 갱신’으로 넓어지고 late 거부 알림이 생김 — 제품 계약(메시지 식별자 포함)에 옮길지 판단 | T-P2-602 계약 확정 때 | 열림 |
+| F-131 | T-P1-14 재리뷰 1 | 2026-12-02 리뷰(Codex) TP114-13 | 중간 | spikes/collab-pin/src/verify.ts:225 | 공용 검산이 응답 뒤 전송 · 거부 0이어도 통과 — 최소 전송량 하한이 시험에만 | T-P2-602 이식 때 | 열림 |
+| F-132 | T-P1-14 재리뷰 1 | 2026-12-02 리뷰(Codex) TP114-14 | 중간 | spikes/collab-pin/src/bench.ts:197 | 재시작 해시 · 고정 상태 불일치 · 적재 후 보류가 bench 종료 판정에 빠짐 | T-P2-602 이식 때 | 열림 |
+| F-133 | T-P1-14 재리뷰 1 | 2026-12-02 리뷰(Codex) TP114-15 | 중간 | spikes/collab-pin/src/client.ts:276 | 늦게 거부된 키가 복구 사본에서 빠짐(§13.1 거부의 뜻 2) | T-P1-14 수정 2에서 함께 고칠 수 있음, 아니면 T-P2-602 | 열림 |
+| F-134 | T-P1-14 재리뷰 1 | 2026-12-02 리뷰(Codex) TP114-16 · 17 | 중간 | spikes/collab-pin/README.md:191 · :21 | 복구 150건 결론 범위(송신 호출 기준) · RESTRICT 보호 범위 문구가 실제보다 넓음 | T-P2-602 이식 때 | 열림 |
+| F-135 | T-P1-14 재리뷰 1 | 2026-12-02 리뷰(Codex) TP114-18 | 낮음 | spikes/collab-pin/test/db-safety.test.ts:13 | 시험용 DB 이름 · 배정 레코드에 실제 계정명 | 수정 2에서 함께 가능 | 열림 |
+| F-136 | T-P1-17 리뷰 | 2026-12-02 리뷰(Codex) TP117-07 | 중간 | packages/db/test/integration/db-roles.integration.ts:165 | USAGE 집계가 권한 있는 스키마만 · 파티션 직접 TRUNCATE · 새 함수 PUBLIC EXECUTE 단언 없음 | 새 업무 스키마 첫 작업 전 | 열림 |
+| F-137 | T-P1-17 리뷰 | 2026-12-02 리뷰(Codex) TP117-08 | 중간 | packages/db/migrations/0002_db_roles.sql:70 | 앱이 부르는 SECURITY DEFINER 파티션 함수에 시각 · 개월 수 상한 없음(과다 파티션 · DDL 잠금) | T-P1-11 감사 작업 때 | 열림 |
+| F-138 | T-P1-02b | 2026-12-02 구현자 보고 | 높음 | apps/api/src/**(errors) | apps/api가 실제로 보내는 오류 code가 소문자(forbidden · unauthenticated · wrong_password …)라 OpenAPI x-errors(domain 코드)와 다름 — 05 §2 메모. FE가 생성 클라이언트로 code를 분기하기 전에 BE가 domain 코드로 옮겨야 함 | T-P1-04 병합 뒤 BE 작업(T-P1-05 전) | 열림 |
+| F-139 | T-P1-02b 재리뷰 1 | 2026-12-02 리뷰(Codex) TP102b-04 — 높음 → 조정자 중간 하향 | 중간 | apps/api/src/openapi/routes.ts:187 | 같은 경로에 GET이 있으면 HEAD를 일괄 제외 — Nest 밖에서 Fastify에 직접 등록한 HEAD가 문서에서 빠져도 통과(Nest @Head는 collectRoutes 대조가 잡음 · 지금 명시 HEAD 없음) | 자동 HEAD만 구분해 제외 — 다음 apps/api 계약 작업 때 | 열림 |
+| F-140 | T-P1-04 재리뷰 1 | 2026-12-03 리뷰(Codex) TP104-24 | 중간 | apps/api/src/common/sess-rev.listener.ts:248 | 단건 확인 질의 오류도 수신 연결 전체를 다시 붙이고, 재연결 성공 때 시도 횟수를 초기화해 200ms마다 전체 재조회가 반복될 수 있음 | F-120(대기열 상한)과 함께 | 열림 |
+| F-141 | T-P1-04 재리뷰 1 | 2026-12-03 리뷰(Codex) TP104-25 | 중간 | apps/api/test/integration/session.race.test.ts:113 | 기한 시험이 BEGIN 전에 만료시켜, 잠금 대기 중 기한이 지나는 회귀(now() 사용)를 잡지 못함 | 다음 iam 작업 때 | 열림 |
+| F-142 | T-P1-04 재리뷰 1 | 2026-12-03 리뷰(Codex) TP104-26 | 중간 | apps/api/test/integration/tcp-proxy.ts:43 | trapConfirm이 TCP 청크 단위로 SQL을 찾고 청크 전체를 버림 — 메시지 경계로 식별 · 재접속 원인 단언 필요 | 다음 iam 작업 때 | 열림 |
+| F-143 | T-P1-02c | 2026-12-03 구현자 보고 | 낮음 | docs/arch/05-api-contract.md:127 · :145 | ‘지금 커밋된 생성물 · 허용 목록은 시험용 조각 기준’ 문장이 02c 뒤 낡음 | 다음 계약 작업 때 | 열림 |
+| F-144 | T-P1-02c | 2026-12-03 리뷰 TP102c-01 | 중간 | package.json:38 | `api:verify`가 git diff만 봐서 추적 안 된(새로 생긴) 생성 파일을 놓친다 — `git status --porcelain`으로 새 파일도 실패 처리 | 다음 계약 작업 | 열림 |
+| F-145 | T-P1-17 | 2026-12-03 재리뷰 1 TP117-08(높음 → 중간 하향) | 중간 | scripts/worktree-env.ps1:399 | 공용 역할 비밀번호는 보존하지만 worktree .env의 앱 · 소유 주소를 개발 비밀번호로 덮어써, 비밀번호를 바꿔 쓰는 worktree는 재실행 뒤 접속 실패 — 기존 자격 증명을 보존하고 DB 이름만 맞추기. 하향 이유: 크게 실패 · -ResetRolePasswords 우회 · 개발 환경에서 비밀번호 바꿔 쓰는 운영 없음 | 운영 배포 준비(T-P1-18) 전 | 열림 |
+| F-146 | T-P1-17 | 2026-12-03 재리뷰 1 TP117-10 | 중간 | packages/db/migrations/0002_db_roles.sql:105 | 대형 객체(pg_largeobject_metadata) ACL이 회수 · 끝 상태 점검에서 빠짐 — 백업 역할 등에 읽기 권한이 남을 수 있음. 대형 객체를 쓰는 기능이 생기기 전에 점검 추가 | 대형 객체 도입 전 | 열림 |
+| F-147 | T-P1-17 | 2026-12-03 재리뷰 1 TP117-11 | 중간 | infra/postgres/initdb/10-roles.sql:44 | 역할 비밀번호를 SQL 리터럴로 보내 pg_stat_activity(pg_read_all_stats 권한 모니터링)에서 평문이 보일 수 있음 — 운영은 미리 해시한 SCRAM 값을 넘기거나 password 방식 | 운영 배포 준비(T-P1-18) 전 | 열림 |
+| F-148 | T-P1-07 | 2026-12-03 리뷰 TP107-03 | 중간 | apps/web/src/session/SessionGate.tsx:46 | 401 때 `/login?from=` 값이 앱 내부 경로인지 검증하지 않음(지금 로그인 자리는 값을 쓰지 않아 바깥 이동 없음) — 내부 경로만 보존 · T-P1-08 복귀 때도 검증(`//` · `https:` · 역슬래시 거부) | T-P1-08 | 열림 |
+| F-149 | T-P1-07 | 2026-12-03 리뷰 TP107-04 | 중간 | apps/web/src/shell/ModelTree.tsx:22 | 접기 설정을 저장한 적 없는 사용자가 1600px 모델 화면을 열면 트리가 펼쳐짐 — 목업 app.js 3550 ~ 3551은 접어 시작. 저장 설정 우선, 없으면 목업 기본 접기 조건 | T-P1-07 수정 1(같은 곳이면) · 아니면 모델 화면 작업 | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).

@@ -1,0 +1,168 @@
+# 05. API 계약 규칙 — OpenAPI 계약 · `@neodb/api-client` 생성 · 계약 검사
+
+> 작업: T-P1-02(계약 담당, 2026-12-02). 기준: [01-backend-architecture-v1.md](01-backend-architecture-v1.md) §6(API 설계 원칙) · §13 · [03-test-plan.md](../impl/03-test-plan.md) §1 T5.
+> 권한 id = `packages/rules` PERMS(`PERM_IDS`), 오류 코드 = `packages/domain` `ERROR_CODES`(문구 = 디자인 가이드 §11.2, `messages.ts`). 이 문서는 두 목록을 **가리키기만** 한다(바꾸지 않는다).
+
+## 0. 흐름 — 계약이 먼저
+
+```
+① 계약(계약 담당)        기능마다 OpenAPI 조각을 먼저 정한다 — 경로 · operationId · 스키마 · x-perm · x-errors (§1)
+② BE 구현 · 문서 내보내기  apps/api가 그 조각대로 구현하고 문서 파일을 내보낸다 → apps/api/openapi/openapi.json (T-P1-02b)
+③ 검사 · 생성(계약 담당)  npm run api:check → npm run api:generate → packages/api-client/src/generated 커밋 (T-P1-02c)
+④ T5 관문(API가 바뀐 작업) 문서 내보내기 → npm run api:generate → git diff --exit-code packages/api-client (차이 0 · 타입 오류 0)
+```
+
+- 계약 조각은 기능 작업 지시서에 붙는다(BE · FE가 같은 조각을 본다). BE가 조각과 다르게 만들어야 하면 고치지 말고 조정자에게 묻는다.
+- 문서는 **JSON** 하나(OpenAPI **3.1.x**). 운영 점검 경로(`/healthz` · `/readyz`)는 문서에서 뺀다.
+
+## 1. 계약 조각 — 기능마다 먼저 확정할 것
+
+| 항목 | 규칙 | OpenAPI에 적는 곳 |
+|---|---|---|
+| 경로 | `/api/v1/` 아래. 자원은 복수 명사(`/approvals`), 하위는 `{id}`, 상태 전이는 동사 하위 경로(`POST /approvals/{id}/approve`) — 설계 §6.1 표와 같은 모양 | `paths` |
+| operationId | **소문자로 시작하는 camelCase** `{모듈}{동사}{대상}` — 예 `authLogin` · `dictionaryListTerms` · `approvalsApprove` · `areasGetV2`. 약어도 한 단어처럼(`getHtml` · `userId`), 숫자는 단어 끝에. 문서 안에서 겹치지 않는다. 생성 타입 이름은 첫 글자만 대문자(`AuthLoginData`) | `operationId` |
+| 요청 · 응답 스키마 | `components/schemas`에 PascalCase 이름. JSON 속성은 camelCase, id는 문자열, 날짜 · 시각은 ISO 8601 문자열, 없을 수 있는 값은 `null`을 형식에 넣는다(`["string","null"]`). 성공 응답(2xx)이 하나 이상 있어야 한다 | `requestBody` · `responses` · `components/schemas` |
+| 권한 id | **`x-perm`** — 아래 넷 중 하나. 컨트롤러 가드 · 서비스 재검사가 쓰는 값과 같아야 한다(손으로 두 번 적지 말고 가드 메타데이터에서 내보낸다 — §4-1). `"@public"` · `"@session"`은 **허용 목록(§1-1-1)에 있는 operation만** | operation의 `x-perm` |
+| 가능한 오류 코드 | **`x-errors`** — 이 operation이 돌려줄 수 있는 domain 오류 코드 목록(없으면 `[]`). 각 코드의 HTTP 상태(`ERRORS[code].status`) 칸이 `responses`에 있어야 한다(`403` · `4XX` · `default` 중 하나) | operation의 `x-errors` |
+| 오류 응답 | 본문 `{ code, message, field?, detail? }` = `#/components/schemas/ApiError`. `code` = domain 오류 코드, `message` = §11.2 문구(“{동작}하지 않았습니다. {원인}. {다음 행동}”), `field` = 입력 검증의 칸 이름, `detail` = 화면이 쓰는 추가 값(개인정보 · 내부 경로 금지). 오류 응답의 예시(`example` · `examples.*.value`)마다 `code`가 **문자열로 있어야** 하고(없거나 `externalValue`만 있으면 위반), domain 코드 · `x-errors`에 있는 코드 · 응답 상태와 맞는 코드여야 한다 — 정확한 상태(`403`)는 같은 상태, 범위(`4XX` · `5XX`)는 같은 계열, `default`는 4xx · 5xx 코드. `examples`는 이름 → 예시 객체 표 | `responses.4xx/5xx` |
+| 참조(`$ref`) | **문서 안 JSON 포인터(`#/…`)만**. 외부 파일 · URL · 앵커(`#이름`) · 순환 · 가리키는 곳이 없는 참조는 쓰지 않는다. 참조를 여러 단계 이어도 된다(검사가 끝까지 따라간다). **순환에는 재귀 구조도 든다** — 가리킨 곳의 하위(`properties` · `items` · `allOf`/`oneOf`/`anyOf` · `additionalProperties` 등)에서 다시 그 참조로 돌아오는 것(자기 자신을 품는 트리 노드 · 서로 참조하는 두 스키마). 트리는 부모 id를 가진 평평한 목록으로 적는다. Path Item `$ref`는 `#/components/pathItems/…`로 — 같은 자리에 operation을 함께 적지 않는다(연쇄의 **모든** Path Item — 시작 · 가운데 · 끝) | 어디든 |
+| 403 | 권한 없음 = `FORBIDDEN`(“{역할}만 {동작}할 수 있습니다”), **범위 밖 대상도 404가 아닌 403** = `FORBIDDEN_SCOPE`(설계 §6 190줄). 권한이 바뀐 뒤 = `FORBIDDEN_STALE_PERMISSION` | `x-errors` · `responses.403` |
+| 낙관적 잠금 | 있는 대상을 바꾸는 요청(PUT · PATCH · DELETE · 상태 전이 POST)은 **`If-Match` 필수 헤더**(`#/components/parameters/IfMatch`) = 읽을 때 받은 `rev`. 읽기 응답은 `ETag` 헤더(= rev)와 본문 `rev`를 함께 준다. 다르면 409 `CONFLICT_STALE_REVISION`, 빠지면 400 `VALIDATION_REQUIRED_INPUT`(`field: "If-Match"`) | `parameters` · `x-errors` |
+| 재시도 한 번만 | 새로 만드는 POST(신청 · 등록 · 제출)는 **`Idempotency-Key` 필수 헤더**(`#/components/parameters/IdempotencyKey`, 128자 이하). 같은 키 다시 보내기 = 첫 응답 그대로, 같은 키에 다른 본문 = 409 `CONFLICT_DUPLICATE`. 키 보관 기간은 BE 설정값 | `parameters` · `x-errors` |
+| 목록 | **커서 페이지** — 쿼리 `cursor`(앞 응답의 `nextCursor`, 첫 페이지는 비움) · `limit`(기본 50, 최대 200) + 정렬 · 필터 쿼리. 응답 `{ items: T[], nextCursor: string \| null }`(마지막 페이지면 null). 사전 검색은 23 §6-1(1,000건 캡 · 2글자 앞부분 일치) | `#/components/parameters/Cursor` · `Limit` |
+| 실시간 | `GET /api/v1/events`(SSE, `text/event-stream`) 하나 — `x-perm: "@session"` | `paths` |
+
+### 1-1. `x-perm` 값
+
+| 값 | 뜻 | 예 |
+|---|---|---|
+| 권한 id 문자열 | PERMS의 그 권한이 있어야 한다(범위는 서비스가 `canUser`로 다시 판정) | `"dict.view"` |
+| 권한 id 배열 | **그중 하나**가 있어야 한다 — 어느 것이 맞는지는 서비스가 대상 상태로 판정 | `["appr.da", "appr.biz", "appr.final"]`(결재 승인) |
+| `"@public"` | 로그인 없이 부른다(**공개 표시** — 빠뜨린 것과 구분하려고 명시). **로그인 전 흐름만** — 세션이 없어서 부를 수밖에 없는 것(세션을 만들거나, 세션 없이 자기 계정을 되찾는 흐름). 사용자 · 공용 자원을 읽거나 바꾸지 않는다 | 로그인 · 비밀번호 찾기 · 재설정 |
+| `"@session"` | 로그인만 있으면 된다(권한 id 없음). **자기 자신 대상만** — 요청한 사용자 자신의 세션 · 계정 · 알림 · 설정만 읽거나 바꾸고, 경로 · 쿼리 · 본문으로 다른 사용자나 자원의 id를 받지 않는다 | 내 정보 · 로그아웃 · 내 알림 · 실시간 구독(`/events` — 보낼 이벤트는 서비스가 그 사용자의 권한으로 거른다) |
+
+- 두 조건에 맞지 않으면(다른 사용자 · 공용 자원을 읽거나 바꿈) 모두 **권한 id**를 적는다. ‘누구나 보는 화면’도 로그인 뒤면 권한 id(PERMS에 없으면 조정자에게 — 권한표 변경은 사람 승인).
+
+#### 1-1-1. 공개 · 세션 전용 허용 목록 — `packages/api-client/contract/open-operations.json`
+
+표시만 붙이면 권한 검사를 피할 수 있으므로, **`"@public"` · `"@session"`을 쓸 수 있는 operation을 계약 파일 하나에 적는다.**
+
+```json
+{ "operations": [ { "operationId": "authLogin", "method": "POST", "path": "/api/v1/auth/login", "perm": "@public", "reason": "로그인 전 흐름 — 로그인(아이디 · 비밀번호로 세션을 만든다)" } ] }
+```
+
+- 항목 = `operationId` · `method`(대문자 HTTP 메서드, 예 `POST`) · `path`(문서의 경로 키, `/`로 시작) · `perm`(`"@public"` · `"@session"`) · `reason`(이유 한 줄, 위 조건 중 무엇인지) — 다섯 모두 필수. operationId 순으로 적는다. 계약 담당만 바꾼다(`packages/*`).
+- **문서의 공개 · 세션 표시 operation = 목록**(**operationId · 메서드 · 경로 · 표시 넷이 모두 같음**)이어야 `api:check`가 통과한다(§3 C10). 목록 밖 operation에 표시 → 위반, 목록과 표시가 다름 → 위반, 목록과 메서드 · 경로가 다름 → 위반(operationId · 표시는 그대로 두고 메서드 · 경로만 바꿔 공개 범위를 넓히는 통로를 막는다 — 메서드 · 경로를 바꾸면 목록도 바꾸고 ‘권한 영향 있음’), 목록에 있는데 `x-perm`이 권한 id → 위반(목록이 낡음), **목록에 있는데 문서에 없는 operation → 위반**.
+  - 문서에 없는 항목을 경고가 아니라 위반으로 하는 근거: 지운 operation의 이름이 목록에 남아 있으면, 나중에 같은 이름으로 만든 operation이 **목록 변경(diff) 없이** 공개 표시를 달 수 있다. 목록이 바뀌어야만 공개 · 세션 operation이 늘어나게 하려는 것이므로 목록은 문서와 정확히 같아야 한다. 경고는 CI 출력에 묻힌다.
+- **목록 변경 = 권한 영향 있음.** 이 파일을 바꾸는 작업은 완료 보고에 ‘권한 영향 있음 — 공개/세션 operation 추가 · 삭제 · 표시 · 메서드 · 경로 변경(operationId · 이유)’을 적는다. 리뷰와 권한 감사가 이 파일의 diff를 본다. (PERMS 권한표 변경과는 따로다 — `rbac-matrix` · `perm-matrix.json`은 바뀌지 않는다.)
+- 지금 내용은 시험용 조각 기준(`authLogin` `@public` 하나)이다. T-P1-02c가 실제 문서(02b) 기준으로 바꾼다(§4-2). api-client 시험은 시험용 조각의 목록 [sample.open-operations.json](../../packages/api-client/test/fixtures/sample.open-operations.json)을 쓴다.
+
+### 1-2. 계약 조각 예 (시험용 조각 [sample.openapi.json](../../packages/api-client/test/fixtures/sample.openapi.json)에서)
+
+```json
+"/api/v1/dictionary/terms": { "get": {
+  "operationId": "dictionaryListTerms",
+  "x-perm": "dict.view",
+  "x-errors": ["AUTH_REQUIRED", "SESSION_EXPIRED", "FORBIDDEN", "VALIDATION_FORMAT"],
+  "parameters": [{ "$ref": "#/components/parameters/Cursor" }, { "$ref": "#/components/parameters/Limit" }],
+  "responses": { "200": { "…": "TermPage" }, "400": { "$ref": "#/components/responses/Error" },
+                 "401": { "$ref": "#/components/responses/Error" }, "403": { "…": "ApiError + 예시 code FORBIDDEN" } } } }
+```
+
+## 2. `@neodb/api-client`
+
+| 파일 | 내용 |
+|---|---|
+| `src/generated/types.gen.ts` · `index.ts` | **생성물** — 스키마 타입 · operation별 `{Id}Data`(요청: body · path · query · url) · `{Id}Responses`(상태 → 본문) · `{Id}Errors` |
+| `src/generated/operations.gen.ts` | **생성물** — `OPERATIONS`(operationId → 메서드 · 주소 · `perm`(x-perm) · `errors`(x-errors)) + `OperationTypes`(타입 표). `satisfies`로 권한 id는 `PermId`, 오류 코드는 `ErrorCode`인지 **빌드 때** 다시 확인된다 |
+| `src/fetch.ts` | 얇은 fetch 도우미(런타임 의존 없음) — `createApiClient({ baseUrl?, fetch?, headers? })` → `call(operationId, args)` · `request(method, url, opts)` |
+| `src/contract-check.ts` | 계약 검사 순수 함수 `checkContract(doc, ctx)` — 하위 경로 `@neodb/api-client/contract-check` |
+| `src/codegen.ts` · `src/cli/*` | 생성 · 검사 명령(§4) |
+| `contract/open-operations.json` | **계약 파일** — 공개 · 세션 전용 operation 허용 목록(§1-1-1). `api:check` · `api:generate`가 읽는다. 바꾸면 ‘권한 영향 있음’ |
+
+생성물 파일 머리에는 `// 생성물 — 손으로 고치지 않는다 …` 주석이 붙는다. 생성물은 **커밋한다**(T5가 `git diff`로 비교).
+
+```ts
+import { createApiClient } from '@neodb/api-client';
+const api = createApiClient();                       // 같은 출처(nginx 뒤) — 세션 쿠키는 same-origin
+const r = await api.call('dictionaryListTerms', { query: { limit: 50 } });
+if (r.ok) show(r.data.items, r.data.nextCursor);     // r.etag = rev → 다음 변경 요청의 ifMatch
+else toast(r.error.message);                          // r.error.code: ErrorCode(domain)로 좁혀져 있다
+await api.call('approvalsApprove', { path: { id }, ifMatch: rev, idempotencyKey: crypto.randomUUID() });
+```
+
+- 오류 좁히기: 본문 `code`가 domain 코드이고 `message`가 문자열이면 그대로. 모르는 코드 · JSON이 아닌 본문(프록시 502 등) · 네트워크 실패(status 0)는 `SERVER_INTERNAL`(§11.2 문구) + `detail`에 받은 상태 · 코드를 남긴다. 사용자가 취소한 요청(AbortError)은 그대로 던진다.
+- 지금 `apps/api`의 소문자 코드(`unauthenticated` 등)는 domain 코드가 아니라 `SERVER_INTERNAL`로 좁혀진다 — BE가 domain 코드로 옮기면 사라진다(errors.ts 머리 주석).
+
+## 3. 계약 검사 — `npm run api:check`
+
+`checkContract`가 보는 것(어기면 종료 코드 1 + `어느 operation: 무엇` 한국어 줄):
+
+| # | 규칙 |
+|---|---|
+| C1 | 문서가 JSON 객체이고 `openapi`가 `3.1.x` |
+| C2 | operation이 하나 이상(빈 문서 거부) |
+| C3 | 경로가 `/api/v1/`로 시작 |
+| C4 | `operationId`가 있고 · 이름 규칙(§1)에 맞고 · 겹치지 않음 |
+| C5 | `x-perm`이 있고 · PERMS의 권한 id(또는 그 배열, 빈 배열 불가) · `"@public"` · `"@session"` 중 하나 |
+| C6 | `x-errors`가 있고(문자열 배열) · 모든 코드가 domain 오류 코드 |
+| C7 | `x-errors` 각 코드의 HTTP 상태 칸이 `responses`에 있음(정확한 값 · `4XX` · `default`) |
+| C8 | 성공 응답(2xx)이 하나 이상 |
+| C9 | 오류 응답(`4xx` · `5xx` · `4XX` · `5XX` · `default`)의 예시(`example` · `examples.*.value`)마다 `code` 문자열이 있고 · domain 코드 · 상태와 맞음(정확한 상태 = 같음, 범위 = 같은 계열, `default` = 4xx/5xx) · `x-errors`에 있음. `examples`는 이름 → 예시 표. 응답 · media · 예시 `$ref`는 끝까지 따라간다 |
+| C10 | `"@public"` · `"@session"` operation = 허용 목록(§1-1-1) — operationId · 메서드 · 경로 · 표시 넷이 모두 같아야 한다. 목록 밖 표시 · 표시 다름 · 메서드 · 경로 다름 · 목록에 있는데 권한 id · 목록에 있는데 문서에 없음은 위반. 목록 파일 모양(`{ operations: [{ operationId, method, path, perm, reason }] }` · 이름 규칙 · 메서드는 대문자 HTTP 메서드 · 경로는 `/`로 시작 · 이유 비지 않음 · 겹침 없음)도 본다 |
+| C11 | 문서의 모든 `$ref`가 문서 안 JSON 포인터(`#/…`)이고 끝까지 풀린다 — 문서 밖(외부 파일 · URL) · 포인터 아님(`#이름`) · 가리키는 곳 없음 · 순환 · 문자열 아님은 위반(위치 `참조 #/…`). 순환 = 참조 연쇄가 도는 것 + 가리킨 곳의 **하위를 거쳐** 그 참조로 돌아오는 것(재귀 스키마 — 방문 중인 경로를 추적해 순환을 닫는 자리에서 알리고, 검사는 자리마다 한 번만 방문해 끝난다). 글자 그대로의 데이터(`example` · `examples` 배열 · 예시 `value` · `default` · `const` · `enum` · `x-` 확장) 안의 `$ref`는 참조로 보지 않는다 |
+| C12 | Path Item `$ref`를 끝까지 풀어 그 operation도 C3 ~ C10으로 검사 · 생성한다. Path Item · 응답은 객체(참조가 가리킨 값 포함) · `$ref`가 있는 Path Item에 operation을 함께 적지 않음 — 연쇄의 모든 자리(시작 = 위치 `경로 …`, 가운데 · 끝 = `참조 #/…`)와 경로가 참조하지 않는 `components.pathItems` 항목까지. 함께 적은 operation도 C3 ~ C10 검사에 넣는다(숨기지 못하게) |
+| C13 | **지원 전**: 문서에 `webhooks`(비어 있어도) · operation 안에 `callbacks`(`$ref`로 가리킨 것 포함)가 있으면 위반 — 그 안의 operation은 C3 ~ C12 검사 · 생성 대상이 아니라 검사를 거치지 않은 operation 통로가 된다. 지원할 때 검사 · 생성 범위와 함께 이 규칙을 바꾼다 |
+
+종료 코드: 0 통과 · 1 계약 위반(허용 목록 모양 위반 포함) · 2 쓰는 법 · 문서 · 허용 목록 파일이 없음 · JSON 아님. `api:generate`도 먼저 이 검사를 돌려 **위반이 있으면 생성하지 않는다**.
+
+## 4. 명령 · 파일
+
+| 명령 | 하는 일 |
+|---|---|
+| `npm run api:check -- [문서]` | `tsc -b packages/api-client` 뒤 계약 검사(허용 목록 `packages/api-client/contract/open-operations.json`과 함께) |
+| `npm run api:generate -- [문서]` | 검사 → `packages/api-client/src/generated/`를 비우고 새로 만든다 |
+
+- **기본 입력**(인자를 비우면): `apps/api/openapi/openapi.json` — T-P1-02b가 이 경로에 내보낸다. 상대 경로 인자는 npm을 부른 폴더 기준.
+- 시험용 조각: `packages/api-client/test/fixtures/sample.openapi.json`(로그인 · 목록). 지금 커밋된 생성물은 이 조각에서 만든 것 — 02c가 실제 문서로 바꾼다.
+- 생성물이 빌드를 깨면(`tsc -b`가 생성물 오류로 멈춤) `git checkout packages/api-client/src/generated`로 되돌리고 문서를 고친 뒤 다시 생성한다.
+
+### 4-1. T-P1-02b(BE)가 이어받을 것
+- `apps/api`에서 `@nestjs/swagger`(12.x, 설계 386줄)로 **OpenAPI 3.1** 문서를 만들어 `apps/api/openapi/openapi.json`에 쓴다(JSON, 2칸 들여쓰기, 끝 줄바꿈 — 같은 코드면 같은 글자). 내보내기 명령은 BE가 정해 보고(예 `npm run openapi:export -w @neodb/api`).
+- `operationIdFactory`로 §1 이름 규칙(`{모듈}{동사}{대상}`)을 만든다. 로그인은 **`authLogin`**(api-client 시험이 쓴다).
+- `x-perm`은 권한 가드 메타데이터에서, `x-errors`는 핸들러에 붙인 오류 코드 목록에서 **자동으로** 붙인다(손으로 두 번 적지 않게). 오류 응답은 `ApiError` 스키마를 참조한다. `/healthz` · `/readyz`는 문서에서 뺀다. 참조는 문서 안(`#/…`)만(§1 참조 행).
+- **x-perm 대조(02b 완료 기준 — 손으로 적지 않음)**:
+  1. 문서 내보내기에서 `x-perm`을 쓰는 곳은 **가드가 읽는 메타데이터(권한 id · 공개 · 세션 표시)를 옮기는 한 곳뿐**이다. 핸들러 · 컨트롤러에 `x-perm` 값을 따로 적지 않는다(`@ApiExtension('x-perm', …)` 직접 쓰기 금지).
+  2. BE 시험 하나가 앱의 모든 라우트에서 가드 메타데이터를 모으고(가드와 같은 읽기 함수), 내보낸 `apps/api/openapi/openapi.json`의 같은 operation(메서드 + 경로)의 `x-perm`과 **하나하나** 비교한다 — 값이 다른 operation 0 · 문서에 없는 라우트 0 · 라우트가 없는 operation 0(권한 id 배열은 순서 무시). 이 시험이 가드와 문서가 같은 값을 본다는 증거다.
+  3. 공개 · 세션 표시가 붙은 라우트는 §1-1 조건(로그인 전 흐름 · 자기 자신 대상)에 맞아야 한다. 허용 목록(§1-1-1)에 없는 것이 있으면 BE는 목록을 고치지 않고(계약 파일) 그 operation(operationId · 메서드 · 경로 · 표시 · 이유)을 보고 → 조정자가 계약 담당에게 목록 변경을 맡긴다(‘권한 영향 있음’).
+- 완료 확인: 2의 대조 시험 통과 + `npm run api:check`(기본 입력) 종료 코드 0(목록 변경을 기다리는 동안은 남은 위반이 3의 허용 목록 항목뿐임을 보고).
+
+### 4-2. T-P1-02c(계약)가 이어받을 것 — 완료(2026-12-03)
+- 02b 문서로 `npm run api:check` → `npm run api:generate` → 생성물 커밋(operation 5개 — `auditListEvents` · `authLogin` · `authLogout` · `authGetMe` · `authChangePassword`), `tsc -b` 타입 오류 0.
+- **`npm run api:verify`**(T5) = `api:export` → `api:generate` → `git diff --exit-code -- apps/api/openapi packages/api-client`. **`ci`에 잇는다** — `build` 바로 뒤(`build && api:verify && lint && test && test:integration`): 몇 초 걸리는 검사라 오래 걸리는 시험 앞에서 문서 · 생성물 낡음을 먼저 잡고, `build`가 만든 출력을 다시 쓴다. Windows `core.autocrlf=true` 체크아웃에서도 git이 줄바꿈을 맞춰 비교해 거짓 실패가 없다(내보내기 · 생성은 LF로 쓴다). 새로 생긴 추적 안 된 파일은 `git diff`가 보지 않는다.
+- 시험용 조각 · 시험(`packages/api-client/test`)은 그대로 둔다(생성기 · 검사 회귀용). 실제 문서 대조는 `test/real-contract.test.ts` — 허용 목록 = 문서의 공개 · 세션 operation · 생성물 = 문서 · 생성 타입(`authLogin` 본문 `{ id, password }` · 응답 `LoginResult` — 조각의 `loginId`는 실제 문서에 없다).
+- 허용 목록 `contract/open-operations.json`을 02b 문서 기준으로 바꿨다 — `authLogin`(@public) + `authChangePassword` · `authGetMe` · `authLogout`(@session, 자기 자신 대상: 경로 · 쿼리 값 없음, 핸들러는 세션 사용자 · 세션 쿠키만 본다). 권한 영향 있음(PERMS · `rbac-matrix` · `perm-matrix.json`은 그대로).
+
+## 5. 생성기 선택 — `@hey-api/openapi-ts` **0.99.0**(정확한 판, 루트 devDependencies)
+
+| 기준 | openapi-typescript 7.13.0 | **@hey-api/openapi-ts 0.99.0** | orval 8.51.0 |
+|---|---|---|---|
+| OpenAPI 3.1 | 예 | 예 | 예 |
+| ESM | 예 | 예 | 예 |
+| TypeScript 6.0과 맞음 | **아니오** — peer `typescript ^5.x` → `npm ls` invalid(저장소는 ~6.0.3) | 예 — peer `>=5.5.3 \|\| >=6.0.0` | peer에 TS 없음 · 대신 `prettier` · `typedoc` peer |
+| 런타임 의존 | 0(타입만, fetch는 openapi-fetch 따로) | **0** — 타입 플러그인만 쓴다(fetch는 우리 `fetch.ts`) | 생성 클라이언트가 fetch · axios 등 + 생성기 의존 26개(`@orval/*` 17개) |
+| 설치(lock) | 의존 6개(`^` 범위) | 새 패키지 33개 · 모두 dev · **하위 의존 판도 정확히 고정** · install script 0 | 가장 큼 |
+| 결정성 | 확인 안 함(위에서 탈락) | **두 번 생성 = 같은 글자**(시험 `codegen.test.ts`로 고정) · 입력은 객체로 넘겨 파일 경로가 새지 않게 | 확인 안 함 |
+| 위험 | — | 0.x — 부 판에 깨지는 변화 가능 → 판 정확히 고정, 올릴 때 §5-1 | — |
+
+### 5-1. 생성기 판 올리기
+1. 루트 `package.json`의 판을 정확히 바꾸고(`^` · `~` 금지) `npm install`.
+2. `npm run api:generate`(지금 문서) → 생성물 차이를 검토 · `npm test` · `npm run build`.
+3. 차이와 이유를 커밋 본문에 적는다. 설계 [01 §14](01-backend-architecture-v1.md) 버전 표의 ‘OpenAPI 클라이언트 생성기’ 행도 바꾼다.
+
+## 6. 변경 기록
+- 2026-12-02 T-P1-02: 처음 작성 — 계약 조각 규칙 · x-perm · x-errors · api-client 구조 · 검사 규칙 C1 ~ C9 · 생성기 선택.
+- 2026-12-02 T-P1-02 수정 1(리뷰 TP102-01 ~ 03): `$ref` 끝까지 풀기 · 못 푸는 참조 위반(§1 참조 행 · C11 · C12) · 오류 예시 `code` 필수 · 범위 상태 계열 · `default` 검사(C9) · 공개 · 세션 표시 조건과 허용 목록(§1-1 · §1-1-1 · C10) · 02b x-perm 대조 절차(§4-1) · 02c 목록 갱신(§4-2).
+- 2026-12-02 T-P1-02 수정 2(재리뷰 TP102-04 · 05): Path Item 참조 연쇄의 모든 자리에서 `$ref` + operation 병기 위반(§1 참조 행 · C12) · 하위를 거쳐 돌아오는 순환(재귀 스키마)도 순환으로 위반(§1 참조 행 · C11) — 재귀 스키마는 허용하지 않는다(기존 ‘순환 금지’ 그대로, 뜻만 분명히).
+- 2026-12-02 T-P1-F114(F-114 · F-112): 허용 목록 항목에 `method` · `path` 필수 — operationId · 메서드 · 경로 · 표시 넷을 대조(§1-1-1 · C10, 목록 모양 · 예시 갱신) · `webhooks` · `callbacks`가 있으면 ‘지원 전’으로 위반(C13 신설). 허용 목록 내용은 그대로(`authLogin` `@public` 하나, `POST /api/v1/auth/login`).
+- 2026-12-03 T-P1-02c: 허용 목록을 실제 문서 기준으로(@session 3건 추가 — 권한 영향 있음) · 실제 문서로 생성물 커밋 · `api:verify`(T5)를 루트 스크립트와 `ci`(build 뒤)에 이음(§4-2).
