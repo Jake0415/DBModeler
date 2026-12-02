@@ -205,7 +205,7 @@ describe('[TP102-01] $ref — 문서 안 참조를 끝까지 풀고, 못 푸는 
   it('[TP102-01] 예시 값 · 기본값처럼 글자 그대로의 데이터 안 $ref는 참조로 보지 않고, 이름 표(properties 등) 안은 참조로 본다', () => {
     const d = errDoc(
       { '403': json({ code: 'FORBIDDEN', message: 'm', detail: { $ref: 'https://not-a-ref' } }) },
-      { schemas: { T: { type: 'object', default: { $ref: 'x.json' }, enum: [{ $ref: 'y.json' }], properties: { value: { $ref: '#/components/schemas/Missing' }, example: { $ref: '#/components/schemas/T' } } } } },
+      { schemas: { T: { type: 'object', default: { $ref: 'x.json' }, enum: [{ $ref: 'y.json' }], properties: { value: { $ref: '#/components/schemas/Missing' }, example: { $ref: '#/components/schemas/U' } } }, U: { type: 'string' } } },
     );
     expect(reasons(d)).toEqual(['참조 #/components/schemas/T/properties/value | $ref 「#/components/schemas/Missing」가 가리키는 곳이 문서에 없습니다']);
   });
@@ -230,6 +230,115 @@ describe('[TP102-01] $ref — 문서 안 참조를 끝까지 풀고, 못 푸는 
     const d = errDoc({ '403': { $ref: '#/info/title' } });
     d.paths['/api/v1/junk'] = 'junk';
     expect(reasons(d)).toEqual(['경로 /api/v1/junk | Path Item이 객체가 아닙니다', `${OP}403 응답이 객체가 아닙니다`]);
+  });
+});
+
+describe('[TP102-04] Path Item 참조 연쇄 — 연쇄의 모든 Path Item에서 $ref + operation 병기 금지', () => {
+  const op = (operationId: string, extra: Record<string, unknown> = {}) => ({ ...ok, operationId, responses: { '200': { description: 'ok' } }, ...extra });
+  const P = (name: string) => ({ $ref: `#/components/pathItems/${name}` });
+  const TOGETHER = (methods: string) => `Path Item $ref와 같은 자리에 operation(${methods})을 함께 적었습니다 — OpenAPI에서 동작이 정해지지 않습니다. 한 곳에만 적습니다`;
+  /** /api/v1/b → P1 → P2 → P3(get bList) 3단 연쇄 — 시작(경로 자리) · 가운데(P1) · 끝(P2, 마지막 $ref 자리)에 키를 덧붙인다 */
+  function chain(extra: { start?: Record<string, unknown>; mid?: Record<string, unknown>; end?: Record<string, unknown> } = {}): AnyDoc {
+    const d: AnyDoc = doc(ok, '/api/v1/a');
+    d.paths['/api/v1/b'] = { ...P('P1'), ...extra.start };
+    d.components = { pathItems: { P1: { ...P('P2'), ...extra.mid }, P2: { ...P('P3'), ...extra.end }, P3: { get: op('bList') } } };
+    return d;
+  }
+
+  it('[TP102-04] 병기가 없는 3단 연쇄는 통과하고 끝의 operation을 센다', () => {
+    expect(reasons(chain())).toEqual([]);
+    expect(listOperations(chain()).map((o) => `${o.method} ${o.path}`)).toEqual(['GET /api/v1/a', 'GET /api/v1/b']);
+  });
+
+  it('[TP102-04] 3단 연쇄의 가운데 Path Item에 $ref와 operation을 함께 적으면 거부한다', () => {
+    expect(reasons(chain({ mid: { post: op('bCreate') } }))).toEqual([`참조 #/components/pathItems/P1 | ${TOGETHER('post')}`]);
+  });
+
+  it('[TP102-04] 3단 연쇄의 끝(마지막 $ref 자리) Path Item에 함께 적으면 거부한다', () => {
+    expect(reasons(chain({ end: { put: op('bReplace'), delete: op('bRemove') } }))).toEqual([`참조 #/components/pathItems/P2 | ${TOGETHER('put · delete')}`]);
+  });
+
+  it('[TP102-04] 3단 연쇄의 시작(경로 자리)에 함께 적으면 거부한다', () => {
+    expect(reasons(chain({ start: { post: op('bCreate') } }))).toEqual([`경로 /api/v1/b | ${TOGETHER('post')}`]);
+  });
+
+  it('[TP102-04] 시작 · 가운데 · 끝에 모두 적으면 자리마다 알린다', () => {
+    const d = chain({ start: { post: op('bCreate') }, mid: { put: op('bReplace') }, end: { patch: op('bPatch') } });
+    expect(reasons(d)).toEqual([`경로 /api/v1/b | ${TOGETHER('post')}`, `참조 #/components/pathItems/P1 | ${TOGETHER('put')}`, `참조 #/components/pathItems/P2 | ${TOGETHER('patch')}`]);
+  });
+
+  it('[TP102-04] 가운데에 함께 적은 operation도 검사 · 생성 대상으로 센다 — 없는 x-perm을 숨기지 못한다', () => {
+    const d = chain({ mid: { post: op('bCreate', { 'x-perm': 'dict.fly' }) } });
+    expect(reasons(d)).toEqual([`참조 #/components/pathItems/P1 | ${TOGETHER('post')}`, 'POST /api/v1/b (bCreate) | x-perm 「dict.fly」은 packages/rules PERMS에 없는 권한 id입니다']);
+    expect(listOperations(d).map((o) => `${o.method} ${o.path}`)).toEqual(['GET /api/v1/a', 'POST /api/v1/b', 'GET /api/v1/b']);
+  });
+
+  it('[TP102-04] 두 경로가 같은 연쇄를 지나도 같은 Path Item의 병기는 한 번만 알린다', () => {
+    const d = chain({ mid: { post: op('bCreate') } });
+    d.paths['/api/v1/c'] = P('P1');
+    expect(reasons(d).filter((x) => x.includes('함께 적었습니다'))).toEqual([`참조 #/components/pathItems/P1 | ${TOGETHER('post')}`]);
+  });
+
+  it('[TP102-04] 경로가 참조하지 않는 components.pathItems 항목의 병기도 거부한다', () => {
+    const d = chain();
+    (d.components!.pathItems as Record<string, unknown>)['Un~used'] = { ...P('P3'), post: op('bCreate') };
+    expect(reasons(d)).toEqual([`참조 #/components/pathItems/Un~0used | ${TOGETHER('post')}`]);
+  });
+});
+
+describe('[TP102-05] $ref — 가리킨 곳의 하위를 거쳐 돌아오는 순환(재귀 구조)', () => {
+  const S = (name: string) => ({ $ref: `#/components/schemas/${name}` });
+  const withSchemas = (schemas: Record<string, unknown>): AnyDoc => ({ ...doc(ok), components: { schemas } });
+  /** `at` 자리의 참조가 refs 순서로 돌아 처음으로 돌아온다 */
+  const LOOP = (at: string, ...refs: string[]) =>
+    `참조 #/components/schemas/${at} | $ref 「#/components/schemas/${refs[0]}」가 순환합니다(${[...refs, refs[0]].map((r) => `#/components/schemas/${r}`).join(' → ')}) — 가리킨 곳의 하위(속성 · 항목 · 조합 등)에서 다시 이 참조로 돌아옵니다. 재귀 구조는 쓰지 않습니다`;
+
+  it.each([
+    ['properties', { type: 'object', properties: { child: S('Node') } }, 'Node/properties/child'],
+    ['items', { type: 'array', items: S('Node') }, 'Node/items'],
+    ['allOf', { allOf: [{ type: 'object' }, S('Node')] }, 'Node/allOf/1'],
+    ['oneOf', { oneOf: [S('Node'), { type: 'null' }] }, 'Node/oneOf/0'],
+    ['anyOf', { anyOf: [{ type: 'null' }, S('Node')] }, 'Node/anyOf/1'],
+    ['additionalProperties', { type: 'object', additionalProperties: S('Node') }, 'Node/additionalProperties'],
+    ['properties → items(트리 노드)', { type: 'object', properties: { children: { type: 'array', items: S('Node') } } }, 'Node/properties/children/items'],
+  ])('[TP102-05] %s 경유로 자기 자신을 다시 참조하는 스키마를 거부한다', (_via, schema, at) => {
+    expect(reasons(withSchemas({ Node: schema }))).toEqual([LOOP(at, 'Node')]);
+  });
+
+  it('[TP102-05] 두 스키마가 서로 참조하면 거부한다', () => {
+    const d = withSchemas({ A: { type: 'object', properties: { b: S('B') } }, B: { type: 'object', properties: { a: S('A') } } });
+    expect(reasons(d)).toEqual([LOOP('B/properties/a', 'A', 'B')]);
+  });
+
+  it('[TP102-05] 연쇄 참조와 하위 경유가 섞인 순환도 거부한다(X.a → Y → X)', () => {
+    const d = withSchemas({ X: { type: 'object', properties: { a: S('Y') } }, Y: S('X') });
+    expect(reasons(d)).toEqual([LOOP('Y', 'X', 'Y')]);
+  });
+
+  it('[TP102-05] operation이 재귀 스키마를 참조하면 순환을 닫는 자리마다 한 번씩만 알린다', () => {
+    const d = errDoc({ '403': { description: 'e', content: { 'application/json': { schema: S('Node'), example: { code: 'FORBIDDEN', message: 'm' } } } } });
+    d.components = { schemas: { Node: { type: 'object', properties: { left: S('Node'), right: S('Node') } } } };
+    expect(reasons(d)).toEqual([LOOP('Node/properties/left', 'Node'), LOOP('Node/properties/right', 'Node')]);
+  });
+
+  it('[TP102-05] 큰 고리(스키마 60개)도 멈추지 않고 한 건으로 알린다', () => {
+    const names = Array.from({ length: 60 }, (_, i) => `R${i}`);
+    const d = withSchemas(Object.fromEntries(names.map((n, i) => [n, { type: 'object', properties: { next: S(names[(i + 1) % names.length]!) } }])));
+    expect(reasons(d)).toEqual([LOOP('R59/properties/next', 'R0', ...names.slice(1))]);
+  });
+
+  it('[TP102-05] 순환이 아닌 공유 참조(같은 스키마를 여러 곳에서 · 여러 단계로)는 통과한다', () => {
+    const d = withSchemas({
+      Leaf: { type: 'string' },
+      Pair: { type: 'object', properties: { left: S('Leaf'), right: S('Leaf') } },
+      Box: { allOf: [S('Pair')], properties: { pairs: { type: 'array', items: S('Pair') }, leaf: S('Leaf'), extra: { type: 'object', additionalProperties: S('Pair') } } },
+    });
+    expect(reasons(d)).toEqual([]);
+  });
+
+  it('[TP102-05] 글자 그대로의 데이터(example · default) 안에서 자기 자신을 가리키는 $ref는 순환으로 보지 않는다', () => {
+    const d = withSchemas({ T: { type: 'object', example: { self: S('T') }, default: S('T'), properties: { name: { type: 'string' } } } });
+    expect(reasons(d)).toEqual([]);
   });
 });
 
