@@ -4,6 +4,7 @@
 // 스파이크 시험이라 추적 ID 태그는 달지 않는다(행 판정은 T-P2-602 제품 시험에서).
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'vitest';
 import type pg from 'pg';
+import * as encoding from 'lib0/encoding';
 import * as Y from 'yjs';
 import { SpikeClient, sleep, waitFor } from '../src/client.ts';
 import { makePool } from '../src/db.ts';
@@ -86,6 +87,43 @@ async function withRejectedEdit(doc: string): Promise<{ a: SpikeClient; b: Spike
   expect((await server.rpc('POST', '/release', { doc, key: 'submit-1' })).status).toBe(200);
   await waitFor(() => a.state?.status === 'edit' && b.state?.status === 'edit', 5_000, '해제 알림');
   return { a, b };
+}
+
+/**
+ * 서로 기대는 두 구조체(작성자 1001의 편집은 1002의 편집 뒤에, 1002의 편집은 1001의 편집 뒤에)를 손으로 인코딩한다(Yjs v1 갱신 형식).
+ * 정상 클라이언트는 만들 수 없는 모양이다. 의존이 모두 '이 갱신 안'에 있어 사전 검사를 통과하지만, Yjs는 어느 쪽도 먼저 반영하지 못해 둘 다 보류한다.
+ * withIndependent면 누구에게도 기대지 않는 편집(작성자 1003, marks.x = 1)을 함께 싣는다 — 그 편집은 반영된다.
+ */
+function cyclicUpdate(withIndependent: boolean): Uint8Array {
+  const ANY = 8; // ContentAny
+  const e = encoding.createEncoder();
+  encoding.writeVarUint(e, withIndependent ? 3 : 2); // 작성자 수
+  if (withIndependent) {
+    encoding.writeVarUint(e, 1); // 구조체 수
+    encoding.writeVarUint(e, 1003);
+    encoding.writeVarUint(e, 0); // 시작 clock
+    encoding.writeUint8(e, ANY | 32); // 기준 위치 없음 · 맵 키 있음
+    encoding.writeVarUint(e, 1); // 부모 = 이름 있는 최상위 형
+    encoding.writeVarString(e, 'marks');
+    encoding.writeVarString(e, 'x');
+    encoding.writeVarUint(e, 1);
+    encoding.writeAny(e, 1);
+  }
+  for (const [me, other] of [
+    [1002, 1001],
+    [1001, 1002],
+  ]) {
+    encoding.writeVarUint(e, 1);
+    encoding.writeVarUint(e, me);
+    encoding.writeVarUint(e, 0);
+    encoding.writeUint8(e, ANY | 128); // 왼쪽 기준 위치 있음
+    encoding.writeVarUint(e, other);
+    encoding.writeVarUint(e, 0);
+    encoding.writeVarUint(e, 1);
+    encoding.writeAny(e, 1);
+  }
+  encoding.writeVarUint(e, 0); // 삭제 없음
+  return encoding.toUint8Array(e);
 }
 
 describe('부분 반영 — 일부는 반영되고 일부는 의존이 없어 보류되는 갱신', () => {
@@ -188,6 +226,73 @@ describe('부분 반영 — 일부는 반영되고 일부는 의존이 없어 �
       marksInLog: markKeys((await api.replay(doc)).ydoc),
     }).toEqual({ syncStep2: '거부', acks: 0, notices: ['out-of-sync'], serverPending: NO_PENDING, stashed: 0, rows: 1, marksInLog: ['m1'] });
     expect(a.hasMark('offline-ok')).toBe(false);
+  });
+
+  test('사전 검사를 통과하고도 보류로 떨어지는 갱신(서로 기대는 구조체)은 사후 자체 검사가 잡는다 — 저장 ACK 없음 · 보류를 버림 · 뒤따르는 쓰기는 평소대로', async () => {
+    const doc = docName('partial-cycle');
+    const a = await open(doc, await api.editor('kim', doc));
+    const b = await open(doc, await api.editor('park', doc));
+    a.mark('m1');
+    await a.saved();
+    const cyclic = cyclicUpdate(false);
+    // 자체 확인: 손으로 만든 갱신이 Yjs가 읽는 모양이고, 그냥 적용하면 하나도 반영되지 않은 채 둘 다 보류된다
+    expect(Y.decodeUpdate(cyclic).structs.map((x) => [x.id.client, x.id.clock, (x as Y.Item).origin?.client])).toEqual([
+      [1002, 0, 1001],
+      [1001, 0, 1002],
+    ]);
+    const probe = (await api.replay(doc)).ydoc;
+    Y.applyUpdate(probe, cyclic);
+    expect(markKeys(probe)).toEqual(['m1']);
+    expect(probe.store.pendingStructs).not.toBeNull();
+
+    a.sendRaw('update', 'cyclic', cyclic);
+    await a.settled();
+    await sleep(200);
+    let st = await status(doc);
+    expect({
+      // Hocuspocus는 적용 직후 '반영함'으로 답한다 — 서버가 바로 뒤에 그 답을 뒤집는 알림(late)을 보낸다
+      syncStatus: a.statusFalse === 0 ? '반영' : '거부',
+      notices: a.rejectNotices,
+      countedAsAccepted: a.acceptedKeys.includes('cyclic'),
+      revoked: a.revokedKeys,
+      acked: a.ackedKeys,
+      stashed: st.stats?.stashed,
+      serverPending: st.pending,
+      rows: (await api.updateRows(doc)).count,
+    }).toEqual({ syncStatus: '반영', notices: [{ reason: 'out-of-sync', seq: 1, late: true }], countedAsAccepted: false, revoked: ['cyclic'], acked: ['m1'], stashed: 1, serverPending: NO_PENDING, rows: 1 });
+    // 보류를 버렸으므로 뒤따르는 쓰기 · 바뀐 것 없는 동기화가 잘못 걸리지 않는다
+    a.mark('a-after');
+    b.mark('b-after');
+    await Promise.all([a.saved(), b.saved()]);
+    expect(a.ackedKeys).toEqual(['m1', 'a-after']);
+    const again = await open(doc, await api.session('park'), replica(b.doc));
+    await again.saved();
+    st = await status(doc);
+    expect({ stashed: st.stats?.stashed, pending: st.pending, hash: st.hash }).toEqual({ stashed: 1, pending: NO_PENDING, hash: stateHash((await api.replay(doc)).ydoc) });
+    expect(again.rejectNotices).toEqual([]);
+  });
+
+  test('그런 갱신에 반영 가능한 편집이 함께 실려 있으면 그 편집은 반영 · 저장되지만 메시지는 저장 ACK를 받지 못한다(사후 검사는 통째 거부가 아니다)', async () => {
+    const doc = docName('partial-cycle-mixed');
+    const a = await open(doc, await api.editor('kim', doc));
+    const b = await open(doc, await api.editor('park', doc));
+    a.mark('m1');
+    await a.saved();
+    a.sendRaw('update', 'cyclic+x', cyclicUpdate(true));
+    await a.settled();
+    await sleep(200);
+    const st = await status(doc);
+    expect({
+      revoked: a.revokedKeys,
+      acked: a.ackedKeys,
+      acks: a.ackedCount,
+      stashed: st.stats?.stashed,
+      serverPending: st.pending,
+      rows: (await api.updateRows(doc)).count,
+      marksInLog: markKeys((await api.replay(doc)).ydoc).sort(),
+      logMatchesServer: stateHash((await api.replay(doc)).ydoc) === st.hash,
+    }).toEqual({ revoked: ['cyclic+x'], acked: ['m1'], acks: 2, stashed: 1, serverPending: NO_PENDING, rows: 2, marksInLog: ['m1', 'x'], logMatchesServer: true });
+    await waitFor(() => b.hasMark('x'), 5_000, '반영된 부분이 다른 연결에 전달');
   });
 
   test('대조군: 작성자가 섞인 묶음이라도 의존이 묶음 안이나 서버에 다 있으면 통째로 반영 · 저장 · ACK된다', async () => {
