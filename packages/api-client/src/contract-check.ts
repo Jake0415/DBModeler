@@ -59,7 +59,12 @@ const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !
 
 // ── $ref — 문서 안 참조(#/…)만, 끝까지 푼다 ─────────────────────────────
 
-type Resolved = { ok: true; value: unknown } | { ok: false; reason: string };
+/** 참조를 따라간 한 걸음 — 적힌 $ref와 그것이 가리킨 값 */
+interface RefStep {
+  ref: string;
+  target: unknown;
+}
+type Resolved = { ok: true; value: unknown; via: RefStep[] } | { ok: false; reason: string };
 const MISSING = Symbol('missing');
 const hasRef = (v: unknown): v is Obj => isObj(v) && Object.hasOwn(v, '$ref');
 
@@ -81,23 +86,27 @@ function pointerGet(doc: Obj, ref: string): unknown {
   return cur;
 }
 
-/** 참조를 끝까지 따라간다(참조가 아니면 그대로). 문서 밖 · 포인터 아님 · 없는 곳 · 순환이면 이유 */
+/**
+ * 참조를 끝까지 따라간다(참조가 아니면 그대로) — 지나온 걸음(via)도 함께. 문서 밖 · 포인터 아님 · 없는 곳 · 연쇄 순환이면 이유.
+ * 가리킨 곳의 하위를 거쳐 돌아오는 순환은 auditRefs(findLoops)가 따로 잡는다.
+ */
 function resolve(doc: Obj, node: unknown): Resolved {
   let cur = node;
-  const chain: string[] = [];
+  const via: RefStep[] = [];
   while (hasRef(cur)) {
     const ref = cur.$ref;
-    if (typeof ref !== 'string') return { ok: false, reason: `${chain.length > 0 ? `$ref 「${chain[0]}」를 따라가다 만난 ` : ''}$ref 값이 문자열이 아닙니다` };
-    const at = chain.length === 0 ? `$ref 「${ref}」` : `$ref 「${chain[0]}」를 따라가다 「${ref}」`;
+    const first = via[0]?.ref;
+    if (typeof ref !== 'string') return { ok: false, reason: `${first !== undefined ? `$ref 「${first}」를 따라가다 만난 ` : ''}$ref 값이 문자열이 아닙니다` };
+    const at = first === undefined ? `$ref 「${ref}」` : `$ref 「${first}」를 따라가다 「${ref}」`;
     if (!ref.startsWith('#')) return { ok: false, reason: `${at}는 문서 밖 참조입니다 — 문서 안 참조(#/…)만 씁니다(외부 파일 · URL 금지)` };
     if (!ref.startsWith('#/')) return { ok: false, reason: `${at}는 JSON 포인터(#/…)가 아닙니다` };
-    if (chain.includes(ref)) return { ok: false, reason: `$ref 「${chain[0]}」가 순환합니다(${[...chain, ref].join(' → ')})` };
-    chain.push(ref);
+    if (via.some((s) => s.ref === ref)) return { ok: false, reason: `$ref 「${first}」가 순환합니다(${[...via.map((s) => s.ref), ref].join(' → ')})` };
     const target = pointerGet(doc, ref);
     if (target === MISSING) return { ok: false, reason: `${at}가 가리키는 곳이 문서에 없습니다` };
+    via.push({ ref, target });
     cur = target;
   }
-  return { ok: true, value: cur };
+  return { ok: true, value: cur, via };
 }
 
 /** 이름 표 — 바로 아래 키는 이름이라(속성 이름 · 상태 · 미디어 형식 …) 키워드로 보지 않는다 */
@@ -110,28 +119,94 @@ const isLiteral = (key: string, value: unknown) =>
   key.startsWith('x-') || (key === 'examples' ? Array.isArray(value) : ['example', 'value', 'default', 'const', 'enum'].includes(key));
 const escapePointer = (key: string) => key.replaceAll('~', '~0').replaceAll('/', '~1');
 
-/** 문서의 모든 $ref(글자 그대로의 데이터 밖)를 끝까지 풀어 본다 — 못 풀면 그 자리(#/…)와 이유 */
-function auditRefs(doc: Obj): ContractViolation[] {
-  const out: ContractViolation[] = [];
-  const seen = new WeakSet<object>();
+/** 참조 자리 — $ref가 적힌 객체와 그 위치(JSON 포인터) */
+interface RefSite {
+  pointer: string;
+  node: Obj;
+}
+/** 문서를 한 번 훑은 결과 — 참조 자리(문서 순서)와, 방문한 노드마다 그 노드 · 하위에 있는 참조 자리의 범위(sites의 [from, to)) */
+interface RefScan {
+  sites: RefSite[];
+  span: Map<object, readonly [number, number]>;
+}
+
+/** 문서의 모든 참조 자리(글자 그대로의 데이터 밖)를 모은다 */
+function scanRefs(doc: Obj): RefScan {
+  const sites: RefSite[] = [];
+  const span = new Map<object, readonly [number, number]>();
   const visit = (node: unknown, pointer: string, names: boolean): void => {
-    if (typeof node !== 'object' || node === null || seen.has(node)) return;
-    seen.add(node);
-    if (Array.isArray(node)) {
-      node.forEach((x, i) => visit(x, `${pointer}/${i}`, false));
-      return;
+    if (typeof node !== 'object' || node === null || span.has(node)) return;
+    const from = sites.length;
+    span.set(node, [from, from]); // 같은 객체를 다시 만나도(메모리 안 순환) 한 번만
+    if (Array.isArray(node)) node.forEach((x, i) => visit(x, `${pointer}/${i}`, false));
+    else {
+      const o = node as Obj;
+      if (!names && hasRef(o)) sites.push({ pointer, node: o });
+      for (const [key, child] of Object.entries(o)) {
+        if (!names && (key === '$ref' || isLiteral(key, child))) continue;
+        visit(child, `${pointer}/${escapePointer(key)}`, !names && NAME_MAPS.has(key));
+      }
     }
-    const o = node as Obj;
-    if (!names && hasRef(o)) {
-      const r = resolve(doc, o);
-      if (!r.ok) out.push({ where: `참조 #${pointer}`, reason: r.reason });
-    }
-    for (const [key, child] of Object.entries(o)) {
-      if (!names && (key === '$ref' || isLiteral(key, child))) continue;
-      visit(child, `${pointer}/${escapePointer(key)}`, !names && NAME_MAPS.has(key));
-    }
+    span.set(node, [from, sites.length]);
   };
   visit(doc, '', false);
+  return { sites, span };
+}
+
+/**
+ * 가리킨 곳의 하위(속성 · 항목 · 조합 …)를 거쳐 처음 참조로 돌아오는 순환(재귀 구조)을 찾는다.
+ * 참조 자리 사이의 그래프(자리 → 그 참조가 가리킨 곳과 그 하위에 있는 참조 자리)를 깊이 우선으로 한 번씩만 돌면서,
+ * **방문 중인 경로**로 돌아오는 자리를 순환으로 알린다 — 자리마다 한 번 방문하므로 순환이 있어도 끝난다(재귀 호출 없음).
+ * 풀리지 않는 자리(sound = false — 연쇄 순환 포함)는 이미 알렸으므로 그래프에서 뺀다.
+ */
+function findLoops(doc: Obj, { sites, span }: RefScan, sound: readonly boolean[]): ContractViolation[] {
+  const out: ContractViolation[] = [];
+  const refs = sites.map((s) => String(s.node.$ref));
+  const depth = new Int32Array(sites.length).fill(-1); // 방문 중인 경로에서의 깊이(경로 밖이면 -1)
+  const done = new Uint8Array(sites.length);
+  const path: { site: number; next: number; to: number }[] = [];
+  const enter = (site: number): void => {
+    depth[site] = path.length;
+    const target = pointerGet(doc, refs[site] ?? '');
+    const [from, to] = (typeof target === 'object' && target !== null ? span.get(target) : undefined) ?? [0, 0];
+    let back = -1; // 가리킨 곳 아래의 자리 가운데 방문 중인 경로에 있는 가장 가까운 자리(가장 짧은 순환)
+    for (let j = from; j < to; j++) back = Math.max(back, depth[j] ?? -1);
+    if (back >= 0) {
+      const loop = [site, ...path.slice(back).map((f) => f.site), site].map((i) => refs[i]);
+      out.push({
+        where: `참조 #${sites[site]?.pointer}`,
+        reason: `$ref 「${refs[site]}」가 순환합니다(${loop.join(' → ')}) — 가리킨 곳의 하위(속성 · 항목 · 조합 등)에서 다시 이 참조로 돌아옵니다. 재귀 구조는 쓰지 않습니다`,
+      });
+    }
+    path.push({ site, next: from, to });
+  };
+  const fresh = (j: number) => sound[j] === true && done[j] === 0 && (depth[j] ?? -1) < 0;
+  for (let root = 0; root < sites.length; root++) {
+    if (!fresh(root)) continue;
+    enter(root);
+    for (let top = path.at(-1); top !== undefined; top = path.at(-1)) {
+      while (top.next < top.to && !fresh(top.next)) top.next++;
+      if (top.next < top.to) enter(top.next++);
+      else {
+        path.pop();
+        depth[top.site] = -1;
+        done[top.site] = 1;
+      }
+    }
+  }
+  return out;
+}
+
+/** 문서의 모든 $ref(글자 그대로의 데이터 밖)를 끝까지 풀어 본다 — 못 풀면 그 자리(#/…)와 이유. 하위를 거쳐 돌아오는 순환도 위반 */
+function auditRefs(doc: Obj): ContractViolation[] {
+  const out: ContractViolation[] = [];
+  const scan = scanRefs(doc);
+  const sound = scan.sites.map((s) => {
+    const r = resolve(doc, s.node);
+    if (!r.ok) out.push({ where: `참조 #${s.pointer}`, reason: r.reason });
+    return r.ok;
+  });
+  out.push(...findLoops(doc, scan, sound));
   return out;
 }
 
@@ -140,8 +215,16 @@ function auditRefs(doc: Obj): ContractViolation[] {
 function collectOperations(doc: Obj): { ops: OperationEntry[]; violations: ContractViolation[] } {
   const ops: OperationEntry[] = [];
   const violations: ContractViolation[] = [];
-  if (!isObj(doc.paths)) return { ops, violations };
-  for (const [path, raw] of Object.entries(doc.paths)) {
+  /** $ref와 operation을 함께 적은 Path Item — 여러 경로가 같은 자리를 지나도 한 번만 알린다 */
+  const flagged = new Set<object>();
+  const together = (where: string, item: unknown): void => {
+    if (!hasRef(item) || flagged.has(item)) return;
+    const local = HTTP_METHODS.filter((m) => isObj(item[m]));
+    if (local.length === 0) return;
+    flagged.add(item);
+    violations.push({ where, reason: `Path Item $ref와 같은 자리에 operation(${local.join(' · ')})을 함께 적었습니다 — OpenAPI에서 동작이 정해지지 않습니다. 한 곳에만 적습니다` });
+  };
+  for (const [path, raw] of Object.entries(isObj(doc.paths) ? doc.paths : {})) {
     const where = `경로 ${path}`;
     const r = resolve(doc, raw);
     if (!r.ok) continue; // 못 푸는 참조는 auditRefs가 알린다
@@ -149,23 +232,23 @@ function collectOperations(doc: Obj): { ops: OperationEntry[]; violations: Contr
       violations.push({ where, reason: 'Path Item이 객체가 아닙니다' });
       continue;
     }
-    const items = [r.value];
-    if (r.value !== raw && isObj(raw)) {
-      const local = HTTP_METHODS.filter((m) => isObj(raw[m]));
-      if (local.length > 0) violations.push({ where, reason: `Path Item $ref와 같은 자리에 operation(${local.join(' · ')})을 함께 적었습니다 — OpenAPI에서 동작이 정해지지 않습니다. 한 곳에만 적습니다` });
-      items.push(raw);
-    }
-    for (const item of items) {
+    // 연쇄의 모든 Path Item — 시작(경로 자리) · 가운데 · 끝. 어느 자리든 $ref와 함께 적은 operation은 위반이고, 숨지 못하게 검사 대상에도 넣는다
+    const links: [string, unknown][] = [[where, raw], ...r.via.map((s): [string, unknown] => [`참조 ${s.ref}`, s.target])];
+    for (const [at, item] of links) {
+      together(at, item);
       for (const m of HTTP_METHODS) {
-        const op = item[m];
+        const op = isObj(item) ? item[m] : undefined;
         if (isObj(op)) ops.push({ method: m.toUpperCase() as Uppercase<HttpMethod>, path, op });
       }
     }
   }
+  // 경로가 참조하지 않는 components.pathItems 항목도 같은 규칙(§1 — 어디든)
+  const shared = isObj(doc.components) && isObj(doc.components.pathItems) ? doc.components.pathItems : {};
+  for (const [name, item] of Object.entries(shared)) together(`참조 #/components/pathItems/${escapePointer(name)}`, item);
   return { ops, violations };
 }
 
-/** 문서의 operation을 경로 · 메서드 순서대로(문서에 적힌 순서) 뽑는다 — Path Item $ref는 끝까지 풀어서 */
+/** 문서의 operation을 경로 · 메서드 순서대로(문서에 적힌 순서) 뽑는다 — Path Item $ref는 끝까지 풀어서(연쇄의 자리마다, 시작 → 끝 순서) */
 export function listOperations(doc: unknown): OperationEntry[] {
   return isObj(doc) ? collectOperations(doc).ops : [];
 }

@@ -25,7 +25,7 @@
 | 권한 id | **`x-perm`** — 아래 넷 중 하나. 컨트롤러 가드 · 서비스 재검사가 쓰는 값과 같아야 한다(손으로 두 번 적지 말고 가드 메타데이터에서 내보낸다 — §4-1). `"@public"` · `"@session"`은 **허용 목록(§1-1-1)에 있는 operation만** | operation의 `x-perm` |
 | 가능한 오류 코드 | **`x-errors`** — 이 operation이 돌려줄 수 있는 domain 오류 코드 목록(없으면 `[]`). 각 코드의 HTTP 상태(`ERRORS[code].status`) 칸이 `responses`에 있어야 한다(`403` · `4XX` · `default` 중 하나) | operation의 `x-errors` |
 | 오류 응답 | 본문 `{ code, message, field?, detail? }` = `#/components/schemas/ApiError`. `code` = domain 오류 코드, `message` = §11.2 문구(“{동작}하지 않았습니다. {원인}. {다음 행동}”), `field` = 입력 검증의 칸 이름, `detail` = 화면이 쓰는 추가 값(개인정보 · 내부 경로 금지). 오류 응답의 예시(`example` · `examples.*.value`)마다 `code`가 **문자열로 있어야** 하고(없거나 `externalValue`만 있으면 위반), domain 코드 · `x-errors`에 있는 코드 · 응답 상태와 맞는 코드여야 한다 — 정확한 상태(`403`)는 같은 상태, 범위(`4XX` · `5XX`)는 같은 계열, `default`는 4xx · 5xx 코드. `examples`는 이름 → 예시 객체 표 | `responses.4xx/5xx` |
-| 참조(`$ref`) | **문서 안 JSON 포인터(`#/…`)만**. 외부 파일 · URL · 앵커(`#이름`) · 순환 · 가리키는 곳이 없는 참조는 쓰지 않는다. 참조를 여러 단계 이어도 된다(검사가 끝까지 따라간다). Path Item `$ref`는 `#/components/pathItems/…`로 — 같은 자리에 operation을 함께 적지 않는다 | 어디든 |
+| 참조(`$ref`) | **문서 안 JSON 포인터(`#/…`)만**. 외부 파일 · URL · 앵커(`#이름`) · 순환 · 가리키는 곳이 없는 참조는 쓰지 않는다. 참조를 여러 단계 이어도 된다(검사가 끝까지 따라간다). **순환에는 재귀 구조도 든다** — 가리킨 곳의 하위(`properties` · `items` · `allOf`/`oneOf`/`anyOf` · `additionalProperties` 등)에서 다시 그 참조로 돌아오는 것(자기 자신을 품는 트리 노드 · 서로 참조하는 두 스키마). 트리는 부모 id를 가진 평평한 목록으로 적는다. Path Item `$ref`는 `#/components/pathItems/…`로 — 같은 자리에 operation을 함께 적지 않는다(연쇄의 **모든** Path Item — 시작 · 가운데 · 끝) | 어디든 |
 | 403 | 권한 없음 = `FORBIDDEN`(“{역할}만 {동작}할 수 있습니다”), **범위 밖 대상도 404가 아닌 403** = `FORBIDDEN_SCOPE`(설계 §6 190줄). 권한이 바뀐 뒤 = `FORBIDDEN_STALE_PERMISSION` | `x-errors` · `responses.403` |
 | 낙관적 잠금 | 있는 대상을 바꾸는 요청(PUT · PATCH · DELETE · 상태 전이 POST)은 **`If-Match` 필수 헤더**(`#/components/parameters/IfMatch`) = 읽을 때 받은 `rev`. 읽기 응답은 `ETag` 헤더(= rev)와 본문 `rev`를 함께 준다. 다르면 409 `CONFLICT_STALE_REVISION`, 빠지면 400 `VALIDATION_REQUIRED_INPUT`(`field: "If-Match"`) | `parameters` · `x-errors` |
 | 재시도 한 번만 | 새로 만드는 POST(신청 · 등록 · 제출)는 **`Idempotency-Key` 필수 헤더**(`#/components/parameters/IdempotencyKey`, 128자 이하). 같은 키 다시 보내기 = 첫 응답 그대로, 같은 키에 다른 본문 = 409 `CONFLICT_DUPLICATE`. 키 보관 기간은 BE 설정값 | `parameters` · `x-errors` |
@@ -110,8 +110,8 @@ await api.call('approvalsApprove', { path: { id }, ifMatch: rev, idempotencyKey:
 | C8 | 성공 응답(2xx)이 하나 이상 |
 | C9 | 오류 응답(`4xx` · `5xx` · `4XX` · `5XX` · `default`)의 예시(`example` · `examples.*.value`)마다 `code` 문자열이 있고 · domain 코드 · 상태와 맞음(정확한 상태 = 같음, 범위 = 같은 계열, `default` = 4xx/5xx) · `x-errors`에 있음. `examples`는 이름 → 예시 표. 응답 · media · 예시 `$ref`는 끝까지 따라간다 |
 | C10 | `"@public"` · `"@session"` operation = 허용 목록(§1-1-1) — 목록 밖 표시 · 표시 다름 · 목록에 있는데 권한 id · 목록에 있는데 문서에 없음은 위반. 목록 파일 모양(`{ operations: [{ operationId, perm, reason }] }` · 이름 규칙 · 이유 비지 않음 · 겹침 없음)도 본다 |
-| C11 | 문서의 모든 `$ref`가 문서 안 JSON 포인터(`#/…`)이고 끝까지 풀린다 — 문서 밖(외부 파일 · URL) · 포인터 아님(`#이름`) · 가리키는 곳 없음 · 순환 · 문자열 아님은 위반(위치 `참조 #/…`). 글자 그대로의 데이터(`example` · `examples` 배열 · 예시 `value` · `default` · `const` · `enum` · `x-` 확장) 안의 `$ref`는 참조로 보지 않는다 |
-| C12 | Path Item `$ref`를 끝까지 풀어 그 operation도 C3 ~ C10으로 검사 · 생성한다. Path Item · 응답은 객체(참조가 가리킨 값 포함) · Path Item `$ref` 자리에 operation을 함께 적지 않음 |
+| C11 | 문서의 모든 `$ref`가 문서 안 JSON 포인터(`#/…`)이고 끝까지 풀린다 — 문서 밖(외부 파일 · URL) · 포인터 아님(`#이름`) · 가리키는 곳 없음 · 순환 · 문자열 아님은 위반(위치 `참조 #/…`). 순환 = 참조 연쇄가 도는 것 + 가리킨 곳의 **하위를 거쳐** 그 참조로 돌아오는 것(재귀 스키마 — 방문 중인 경로를 추적해 순환을 닫는 자리에서 알리고, 검사는 자리마다 한 번만 방문해 끝난다). 글자 그대로의 데이터(`example` · `examples` 배열 · 예시 `value` · `default` · `const` · `enum` · `x-` 확장) 안의 `$ref`는 참조로 보지 않는다 |
+| C12 | Path Item `$ref`를 끝까지 풀어 그 operation도 C3 ~ C10으로 검사 · 생성한다. Path Item · 응답은 객체(참조가 가리킨 값 포함) · `$ref`가 있는 Path Item에 operation을 함께 적지 않음 — 연쇄의 모든 자리(시작 = 위치 `경로 …`, 가운데 · 끝 = `참조 #/…`)와 경로가 참조하지 않는 `components.pathItems` 항목까지. 함께 적은 operation도 C3 ~ C10 검사에 넣는다(숨기지 못하게) |
 
 종료 코드: 0 통과 · 1 계약 위반(허용 목록 모양 위반 포함) · 2 쓰는 법 · 문서 · 허용 목록 파일이 없음 · JSON 아님. `api:generate`도 먼저 이 검사를 돌려 **위반이 있으면 생성하지 않는다**.
 
@@ -162,3 +162,4 @@ await api.call('approvalsApprove', { path: { id }, ifMatch: rev, idempotencyKey:
 ## 6. 변경 기록
 - 2026-12-02 T-P1-02: 처음 작성 — 계약 조각 규칙 · x-perm · x-errors · api-client 구조 · 검사 규칙 C1 ~ C9 · 생성기 선택.
 - 2026-12-02 T-P1-02 수정 1(리뷰 TP102-01 ~ 03): `$ref` 끝까지 풀기 · 못 푸는 참조 위반(§1 참조 행 · C11 · C12) · 오류 예시 `code` 필수 · 범위 상태 계열 · `default` 검사(C9) · 공개 · 세션 표시 조건과 허용 목록(§1-1 · §1-1-1 · C10) · 02b x-perm 대조 절차(§4-1) · 02c 목록 갱신(§4-2).
+- 2026-12-02 T-P1-02 수정 2(재리뷰 TP102-04 · 05): Path Item 참조 연쇄의 모든 자리에서 `$ref` + operation 병기 위반(§1 참조 행 · C12) · 하위를 거쳐 돌아오는 순환(재귀 스키마)도 순환으로 위반(§1 참조 행 · C11) — 재귀 스키마는 허용하지 않는다(기존 ‘순환 금지’ 그대로, 뜻만 분명히).
