@@ -1,7 +1,9 @@
 // T-P0-05 — 시험 결과 기록(scripts/test-record-lib.mjs): 요약 만들기 · 이름 규칙 · 같은 이름 실패 · 목록 정렬 · 비밀 값 가리기 · [ID] 뽑기 · meta 처리
 // 수정 1: .env 를 Node 해석대로 읽기 · 요약의 경로 누출 차단(보안 [01]) · flaky 첫 실패 기록(리뷰 [03]) · test:report 임시 경로 생성 뒤 게시(리뷰 [04])
+// 수정 2: 가릴 값의 출처를 프로세스 환경 변수까지(이름 규칙 한 곳) · 모든 필드(제목 · [ID] · 메시지 · 문제 · 파일 이름)에 적용 · 놓친 절대 경로 형태(보안 [01]) ·
+//   게시 뒤 정리 실패는 경고(성공) · 최종 이동 실패 되돌리기(리뷰 [04])
 // 기준: docs/impl/03-test-plan.md §6-1. 실제 vitest · Allure 를 띄우지 않는다(재귀 실행 금지) — 순수 함수와 임시 폴더 쓰기만.
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseEnv } from 'node:util';
@@ -20,6 +22,7 @@ import {
   renderSummaryMd,
   repoFile,
   scrubPaths,
+  secretValues,
   secretValuesFromEnv,
   stripAnalytics,
   summaryBaseName,
@@ -620,5 +623,221 @@ describe('publishReport — 임시 경로에서 만들고 검증한 뒤 게시(�
     expect(() => publishReport({ ...p, generate: () => { ran = true; return 0; } })).toThrow(/이미/);
     expect(ran).toBe(false);
     expect(readFileSync(join(hist, 'history.jsonl'), 'utf8')).toBe(PREV);
+  });
+});
+
+describe('secretValues — 가릴 값의 출처: .env + 프로세스 환경 변수(보안 [01] 수정 2)', () => {
+  it('.env 에 없고 프로세스 환경 변수로만 준 TEST_PASSWORD 도 가릴 값이다', () => {
+    expect(secretValues({ envText: 'API_PORT=3001\n', env: { TEST_PASSWORD: 'Env-Only#Pw-7788', PATH: 'C:\\Windows' } })).toEqual(['Env-Only#Pw-7788']);
+  });
+  it.each([
+    ['PASSWORD', 'PGPASSWORD'], ['PASSWD', 'db_passwd'], ['SECRET', 'Session_Secret'], ['TOKEN', 'GITHUB_TOKEN'], ['TOKEN(소문자)', 'npm_config_authtoken'],
+    ['API_KEY', 'OPENAI_API_KEY'], ['PRIVATE_KEY', 'SIGN_PRIVATE_KEY'], ['COOKIE', 'AUTH_COOKIE'], ['SESSION', 'session_id'],
+  ])('이름 규칙 %s — 프로세스 환경 변수 %s 의 값(대소문자 무시)', (_rule, name) => {
+    expect(secretValues({ env: { [name]: 'value-of-secret-01' } })).toEqual(['value-of-secret-01']);
+  });
+  it('비밀 이름이 아닌 변수(PATH · HOME · USERNAME · NODE_ENV · API_PORT · PWD)는 가리지 않는다', () => {
+    expect(secretValues({ env: { PATH: 'C:\\Windows;C:\\node', HOME: '/home/kim', USERNAME: 'kimlee', NODE_ENV: 'development', API_PORT: '13001', PWD: '/work/repo' } })).toEqual([]);
+  });
+  it('URL 형식 값의 비밀번호 부분 — DATABASE_URL · 그 밖의 변수(% 인코딩은 푼 값도)', () => {
+    const got = secretValues({ env: { DATABASE_URL: 'postgres://neodb:Db%40Pw-5566@localhost:5432/neodb', HTTP_PROXY: 'http://proxyuser:Prx-Pw-9911@proxy.local:8080' } });
+    expect(got.sort()).toEqual(['Db%40Pw-5566', 'Db@Pw-5566', 'Prx-Pw-9911'].sort());
+  });
+  it('.env — COOKIE · SESSION 이름도, 수정 1 의 넓은 이름(PASS · KEY 등)도 그대로', () => {
+    const envText = ['AUTH_COOKIE=cookie-value-1', 'SESSION_ID=sess-value-22', 'DB_PASS=dbpass-333', 'SIGNING_KEY=sign-key-4444', 'API_PORT=3001'].join('\n');
+    expect(secretValues({ envText }).sort()).toEqual(['cookie-value-1', 'sess-value-22', 'dbpass-333', 'sign-key-4444'].sort());
+  });
+  it('짧은 값(4자 미만) · 빈 값 · 값 없음(undefined)은 뺀다 — 글 전체를 지우지 않게', () => {
+    expect(secretValues({ envText: 'X_TOKEN=ab\n', env: { A_TOKEN: 'abc', B_SECRET: '', C_PASSWORD: undefined, D_TOKEN: 'abcd' } })).toEqual(['abcd']);
+  });
+  it('두 출처를 합치고 겹치는 값은 한 번만 · 여러 줄 값은 줄마다도', () => {
+    const got = secretValues({ envText: 'TEST_PASSWORD=Same-Pw-12345\n', env: { TEST_PASSWORD: 'Same-Pw-12345', SIGN_PRIVATE_KEY: '-----BEGIN KEY-----\nMIIBVgIBADANBg\n-----END KEY-----' } });
+    expect(got.filter((v: string) => v === 'Same-Pw-12345')).toHaveLength(1);
+    expect(got).toEqual(expect.arrayContaining(['MIIBVgIBADANBg', '-----BEGIN KEY-----']));
+  });
+  it('인자 없이 불러도 빈 목록', () => {
+    expect(secretValues()).toEqual([]);
+  });
+});
+
+describe('buildSummary · renderSummaryMd — 환경 변수로만 준 비밀 값이 어느 필드에도 없다(보안 [01] 수정 2 회귀)', () => {
+  const root = 'C:/Users/kim/repo';
+  const PW = 'Env-Only#Pw-7788';
+  const TOKEN = 'Tk-9f3a7c21e5';
+  // 프로세스 환경 변수로만 준 값(.env 에 없음) — secretValues 가 돌려주는 목록과 같다(아래 첫 시험)
+  const secrets = [PW, TOKEN];
+  const v = vitestJson([
+    // 제목(묶음 · 시험) · [ID] 모양 제목 · 메시지 · 저장소 안 파일 이름
+    { name: `${root}/scripts/test/${TOKEN}.test.ts`, status: 'failed', tests: [
+      assertion(`[${TOKEN}] 토큰 ${TOKEN} 확인`, 'failed', [`묶음 ${PW}`], [`Error: tadm 로그인 ${PW} 실패 (token ${TOKEN})`]),
+    ] },
+    // 저장소 밖 파일 이름 · 불러오지 못한 파일(제목에 파일 이름이 들어간다)
+    { name: `D:/other/${TOKEN}.test.ts`, status: 'failed', message: `Error: cannot load ${PW}`, tests: [] },
+  ]);
+  const pw = { suites: [{ title: 'a.spec.ts', file: 'a.spec.ts', specs: [
+    { title: `[S-01] 불안정 ${PW}`, file: `e2e/${TOKEN}.spec.ts`, tests: [{ expectedStatus: 'passed', status: 'flaky', results: [
+      { retry: 0, status: `failed ${TOKEN}`, error: { message: `locator ${PW}` } }, { retry: 1, status: 'passed' },
+    ] }] },
+  ] }] };
+  const s = buildSummary({
+    runId: 'r1', meta: meta({ runners: { vitest: 1, playwright: 0, broken: 0 }, runnerResults: { vitest: true, playwright: true, broken: true }, runnersOk: false }),
+    results: { vitest: v, playwright: pw, broken: new Error(`Unexpected token ${TOKEN} in ${PW}`) }, args, secrets, root, homes: ['C:\\Users\\kim'],
+  });
+  const outputs = { json: JSON.stringify(s, null, 1), md: renderSummaryMd(s) };
+  it.each(Object.keys(outputs))('%s — 비밀번호 · 토큰 값이 없다(제목 · [ID] · 메시지 · 문제 · 파일 이름 · 불안정 시도)', (k) => {
+    const text = outputs[k as keyof typeof outputs];
+    expect(text).not.toContain(PW);
+    expect(text).not.toContain(TOKEN);
+    expect(text).not.toMatch(/Env-Only|7788|9f3a7c21/);
+  });
+  it('필드마다 가림 표시로 바뀐다 — 파일 이름 · [ID] 포함', () => {
+    expect(s.failures[0]).toEqual({ runner: 'vitest', title: '묶음 *** › [***] 토큰 *** 확인', ids: [], file: 'scripts/test/***.test.ts', message: 'Error: tadm 로그인 *** 실패 (token ***)' });
+    expect(s.failures[1]).toMatchObject({ title: '(시험 파일 실패) <저장소 밖>/***.test.ts', file: '<저장소 밖>/***.test.ts', message: 'Error: cannot load ***' });
+    expect(s.flakyAttempts[0]).toMatchObject({ title: '[S-01] 불안정 ***', ids: ['S-01'], file: 'e2e/***.spec.ts', status: 'failed ***', message: 'locator ***' });
+    expect(s.problems.find((p: string) => p.startsWith('broken'))).toBe('broken 결과 읽기 실패: Unexpected token *** in ***');
+  });
+  it('가릴 값 목록 = 환경 변수로만 준 TEST_PASSWORD · 이름에 TOKEN 이 든 변수(짧은 값 ab 는 빠짐) · 시험 계정 이름은 남는다', () => {
+    expect(secretValues({ envText: 'API_PORT=3001\n', env: { TEST_PASSWORD: PW, DEPLOY_TOKEN: TOKEN, A_TOKEN: 'ab' } }).sort()).toEqual([...secrets].sort());
+    expect(outputs.json).toContain('tadm');
+    expect(outputs.json).toContain('cannot load');
+  });
+  it('추적 [ID] 는 가릴 값이 아니면 그대로 남는다', () => {
+    const one = buildSummary({ runId: 'r1', meta: meta({ runners: { vitest: 1 }, runnersOk: false }), results: { vitest: vitestJson([{ name: `${root}/a.test.ts`, status: 'failed', tests: [assertion('[BH-approvals-012][R-02] 승인', 'failed')] }]) }, args, secrets, root });
+    expect(one.failures[0].ids).toEqual(['BH-approvals-012', 'R-02']);
+  });
+});
+
+describe('scrubPaths — 수정 1 이 놓친 절대 경로 형태(보안 [01] 수정 2)', () => {
+  const ctx = { root: ROOT, homes: [] };
+  it.each([
+    ['공백 든 Windows 경로(따옴표 안)', "ENOENT: no such file or directory, open 'D:\\Client Work\\Acme Corp\\out.json'", "ENOENT: no such file or directory, open '<절대 경로>'"],
+    ['공백 든 Windows 경로(따옴표 없음)', 'at D:\\Client Work\\Acme Corp\\a.ts:3:1 failed', 'at <절대 경로> failed'],
+    ['공백이 둘 이상인 마디(Program Files (x86))', 'spawn C:\\Program Files (x86)\\Vendor Tool\\app.exe ENOENT', 'spawn <절대 경로> ENOENT'],
+    ['공백 든 UNC', 'copy \\\\filesrv\\Team Share\\plan.xlsx 실패', 'copy <절대 경로> 실패'],
+    ['슬래시로 쓴 UNC', 'read //filesrv/share/acme/plan.xlsx', 'read <절대 경로>'],
+    ['file:// 주소(POSIX)', 'Cannot find module file:///opt/acme/build/x.mjs', 'Cannot find module <절대 경로>'],
+    ['file:// 주소(Windows)', 'import file:///D:/acme/x.mjs failed', 'import <절대 경로> failed'],
+    ['file://localhost', 'load file://localhost/D:/acme/x.mjs', 'load <절대 경로>'],
+    ['목록에 없던 POSIX 뿌리 + 파일', 'at /data/acme-client/src/a.ts:3:1', 'at <절대 경로>'],
+    ['CI 컨테이너(/__w)', 'cwd /__w/acme/acme', 'cwd <절대 경로>'],
+    ['Git Bash 드라이브 경로(/d/…)', 'open /d/project/Other/secret.json', 'open <절대 경로>'],
+    ['cygwin 드라이브 경로', 'open /cygdrive/d/acme/x', 'open <절대 경로>'],
+    ['/run · /proc · /nix', 'read /run/secrets/db_password · /proc/1/environ · /nix/store/abc-x/bin', 'read <절대 경로> · <절대 경로> · <절대 경로>'],
+    ['콜론 바로 뒤', 'cwd:/var/lib/acme/x', 'cwd:<절대 경로>'],
+    ['공백 든 POSIX 경로(따옴표 안)', "open '/tmp/my dir/acme x.json'", "open '<절대 경로>'"],
+  ])('%s', (_n, input, want) => {
+    expect(scrubPaths(input, ctx)).toBe(want);
+  });
+  it('저장소 · 홈으로 이미 바꾼 file:// 주소는 그 표시를 남긴다', () => {
+    expect(scrubPaths('import file:///C:/repo/scripts/a.ts · file:///C:/Users/kim/x.ts', { root: ROOT, homes: ['C:\\Users\\kim'] })).toBe('import file:///<저장소>/scripts/a.ts · file:///<홈>/x.ts');
+  });
+  it('주소 · 경로 별칭 · 상대 경로 · glob · MIME 은 그대로(지나치게 가리지 않는다)', () => {
+    const t = "GET http://localhost:3001/api/models/a.json → 403 · POST /api/v1/export/models.xlsx · goto /models/12/columns · '@/components/a.tsx' · ./scripts/a.ts · packages/*/test/**/*.test.ts · text/html · a/b.ts · to match /abc/";
+    expect(scrubPaths(t, ctx)).toBe(t);
+  });
+});
+
+describe('repoFile — 주소 형식 · 드라이브가 섞인 이름도 저장소 밖(보안 [01] 수정 2)', () => {
+  it.each([
+    ['webpack:///C:/Users/kim/proj/x.ts'], ['file:/C:/Users/kim/proj/x.ts'], ['file://localhost/C:/Users/kim/proj/x.ts'], ['file://filesrv/share/kim/x.ts'],
+    ['vscode-remote://ssh-remote+host/home/kim/proj/x.ts'], ['(C:/Users/kim/proj/x.ts'], ['sub/C:/Users/kim/proj/x.ts'],
+  ])('%s → <저장소 밖>/x.ts', (name) => {
+    expect(repoFile(name, ROOT)).toBe('<저장소 밖>/x.ts');
+  });
+  it('저장소 안을 가리키는 file: 주소(슬래시 하나 · localhost)는 상대 경로', () => {
+    expect(repoFile('file:/C:/repo/scripts/a.ts', ROOT)).toBe('scripts/a.ts');
+    expect(repoFile('file://localhost/C:/repo/scripts/a.ts', ROOT)).toBe('scripts/a.ts');
+    expect(repoFile('file:///repo/x/a.ts', '/repo/x')).toBe('a.ts');
+  });
+});
+
+describe('publishReport — 게시 뒤 정리 실패는 경고 · 최종 이동 실패는 되돌림(리뷰 [04] 수정 2)', () => {
+  let hist = '';
+  afterEach(() => { if (hist) rmSync(hist, { recursive: true, force: true }); hist = ''; });
+  type Gen = { config: string; output: string };
+  const allureOk = ({ config, output }: Gen) => {
+    const c = JSON.parse(readFileSync(config, 'utf8'));
+    mkdirSync(output, { recursive: true });
+    writeFileSync(join(output, 'index.html'), '<html><head></head><body>보고서</body></html>');
+    const prev = existsSync(c.historyPath) ? readFileSync(c.historyPath, 'utf8') : '';
+    writeFileSync(c.historyPath, `${prev}${JSON.stringify({ uuid: 'u', name: c.name })}\n`);
+    return 0;
+  };
+  const allureBad = () => 1;
+  const PREV = `${JSON.stringify({ uuid: 'p', name: '이전 실행' })}\n`;
+  const setup = () => {
+    hist = mkdtempSync(join(tmpdir(), 'neodb-hist2-'));
+    writeFileSync(join(hist, 'history.jsonl'), PREV);
+    return { hist, runId: 'r1', name: 'NeoDB 시험 r1' };
+  };
+  const tmpDirs = (h: string) => readdirSync(h).filter((n) => n.startsWith('.tmp-'));
+  const historyLines = (h: string) => readFileSync(join(h, 'history.jsonl'), 'utf8').split('\n').filter(Boolean);
+  const busy = (what: string) => Object.assign(new Error(`EBUSY: resource busy or locked, ${what}`), { code: 'EBUSY' });
+  const isReport = (p: string) => /[\\/]reports[\\/]r1$/.test(p);
+
+  it('게시 완료 뒤 임시 폴더 정리가 실패해도 성공 — 경고만, 보고서 · 이력 한 행은 남는다', () => {
+    const p = setup();
+    const r = publishReport({ ...p, generate: allureOk, fsOps: { remove: () => { throw busy('rmdir'); } } });
+    expect(r.warnings).toHaveLength(1);
+    expect(r.warnings[0]).toMatch(/임시 폴더.*EBUSY/);
+    expect(r.warnings[0]).not.toContain(hist);
+    expect(r).toMatchObject({ before: 1, after: 2 });
+    expect(existsSync(join(hist, 'reports', 'r1', 'index.html'))).toBe(true);
+    expect(historyLines(hist)).toHaveLength(2);
+    expect(JSON.parse(historyLines(hist)[1]).name).toBe('NeoDB 시험 r1');
+  });
+  it('정리가 되면 경고 없음 · 크기는 게시 전에 잰 값(게시 뒤 조회 없음)과 실제 파일이 같다', () => {
+    const p = setup();
+    const r = publishReport({ ...p, generate: allureOk });
+    expect(r.warnings).toEqual([]);
+    expect(r.size).toBe(statSync(join(hist, 'reports', 'r1', 'index.html')).size);
+    expect(tmpDirs(hist)).toEqual([]);
+  });
+  it('보고서 이동(rename) 실패 → 게시 실패: 최종 폴더 · 이력을 남기지 않고, 다시 실행하면 성공', () => {
+    const p = setup();
+    const rename = (from: string, to: string) => { if (isReport(to)) throw busy('rename'); renameSync(from, to); };
+    expect(() => publishReport({ ...p, generate: allureOk, fsOps: { rename } })).toThrow(/EBUSY/);
+    expect(existsSync(join(hist, 'reports', 'r1'))).toBe(false);
+    expect(readFileSync(join(hist, 'history.jsonl'), 'utf8')).toBe(PREV);
+    expect(tmpDirs(hist)).toEqual([]);
+    expect(publishReport({ ...p, generate: allureOk })).toMatchObject({ before: 1, after: 2 });
+  });
+  it('이력 이동(rename) 실패 → 옮긴 보고서를 되돌린다: 최종 폴더 · 이력 그대로, 다시 실행하면 성공', () => {
+    const p = setup();
+    const calls: string[] = [];
+    const rename = (from: string, to: string) => {
+      calls.push(to.endsWith('history.jsonl') ? 'history' : isReport(to) ? 'publish' : 'back');
+      if (to.endsWith('history.jsonl')) throw busy('rename');
+      renameSync(from, to);
+    };
+    expect(() => publishReport({ ...p, generate: allureOk, fsOps: { rename } })).toThrow(/EBUSY/);
+    expect(calls).toEqual(['publish', 'history', 'back']);
+    expect(existsSync(join(hist, 'reports', 'r1'))).toBe(false);
+    expect(readFileSync(join(hist, 'history.jsonl'), 'utf8')).toBe(PREV);
+    expect(tmpDirs(hist)).toEqual([]);
+    expect(publishReport({ ...p, generate: allureOk })).toMatchObject({ before: 1, after: 2 });
+  });
+  it('이력 이동 실패 + 되돌리는 이동도 실패 → 보고서 폴더를 지워서 되돌린다', () => {
+    const p = setup();
+    const rename = (from: string, to: string) => { if (!isReport(to)) throw busy('rename'); renameSync(from, to); };
+    expect(() => publishReport({ ...p, generate: allureOk, fsOps: { rename } })).toThrow(/EBUSY/);
+    expect(existsSync(join(hist, 'reports', 'r1'))).toBe(false);
+    expect(readFileSync(join(hist, 'history.jsonl'), 'utf8')).toBe(PREV);
+  });
+  it('되돌리기까지 실패하면 남은 보고서 폴더를 지우라고 알린다(이력은 그대로)', () => {
+    const p = setup();
+    const rename = (from: string, to: string) => { if (!isReport(to)) throw busy('rename'); renameSync(from, to); };
+    const remove = (path: string, opt: object) => { if (isReport(path)) throw busy('rmdir'); rmSync(path, opt); };
+    expect(() => publishReport({ ...p, generate: allureOk, fsOps: { rename, remove } })).toThrow(/되돌리지 못했다.*\.test-history\/reports\/r1.*지운 뒤/);
+    expect(readFileSync(join(hist, 'history.jsonl'), 'utf8')).toBe(PREV);
+    expect(tmpDirs(hist)).toEqual([]);
+  });
+  it('게시 전 실패 + 임시 폴더 정리 실패 → 원래 실패 이유를 그대로 알리고, 남은 임시 폴더는 다시 실행을 막지 않는다', () => {
+    const p = setup();
+    expect(() => publishReport({ ...p, generate: allureBad, fsOps: { remove: () => { throw busy('rmdir'); } } })).toThrow(/allure generate 종료 코드 1/);
+    expect(existsSync(join(hist, 'reports', 'r1'))).toBe(false);
+    expect(readFileSync(join(hist, 'history.jsonl'), 'utf8')).toBe(PREV);
+    expect(tmpDirs(hist)).toHaveLength(1);
+    expect(publishReport({ ...p, generate: allureOk })).toMatchObject({ before: 1, after: 2, warnings: [] });
   });
 });
