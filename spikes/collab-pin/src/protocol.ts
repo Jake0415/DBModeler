@@ -22,7 +22,9 @@ export type DenyReason =
 /** 서버 → 클라이언트 stateless 알림 */
 export type ServerNotice =
   | { t: 'ack'; seq: number; n: number } // 저장 ACK: 내구 저장한 순번 · 이 연결의 쓰기 메시지 n건
-  | { t: 'reject'; reason: RejectReason; seq: number } // 쓰기 거부(반영 · 방송하지 않음)
+  // 쓰기 거부(반영 · 방송하지 않음). late = 이미 '반영함'(SyncStatus true)으로 답한 직전 메시지를 뒤집는 알림:
+  // 사후 자체 검사에 걸린 것으로, 그 메시지는 저장 ACK를 받지 못한다(반영된 부분이 있으면 그것은 저장 · 방송된다).
+  | { t: 'reject'; reason: RejectReason; seq: number; late?: true }
   | { t: 'state'; status: DocStatus; pinSeq: number | null; pinHash: string | null };
 
 export interface DocStats {

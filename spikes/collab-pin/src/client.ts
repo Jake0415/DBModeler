@@ -23,6 +23,8 @@ export interface ServerState {
 export interface RejectNotice {
   reason: string;
   seq: number;
+  /** 직전에 '반영함'으로 답한 메시지를 뒤집는 알림(서버의 사후 자체 검사) */
+  late?: true;
 }
 interface Pending {
   kind: 'step2' | 'update';
@@ -82,6 +84,8 @@ export class SpikeClient {
   acceptedKeys: string[] = [];
   rejectedKeys: string[] = [];
   unknownKeys: string[] = [];
+  /** 서버가 '반영함'으로 답한 뒤 곧바로 뒤집은 것(late 거부) — 저장 ACK가 오지 않는다 */
+  revokedKeys: string[] = [];
   /** 쓰기 메시지 전체(동기화 악수 SyncStep2 포함)의 판정 수 */
   statusTrue = 0;
   statusFalse = 0;
@@ -221,7 +225,16 @@ export class SpikeClient {
       this.ackedSeq = Math.max(this.ackedSeq, m.seq as number);
       for (const key of this.unacked.splice(0, m.n as number)) if (key !== null) this.ackedKeys.push(key);
     } else if (m.t === 'reject') {
-      this.rejectNotices.push({ reason: m.reason as string, seq: m.seq as number });
+      if (m.late !== true) {
+        this.rejectNotices.push({ reason: m.reason as string, seq: m.seq as number });
+        return;
+      }
+      this.rejectNotices.push({ reason: m.reason as string, seq: m.seq as number, late: true });
+      // 이 알림은 같은 연결에서 그 메시지의 SyncStatus(true) 바로 뒤에 온다 — 가장 최근에 '저장 중'으로 올린 것이 그 메시지다
+      const key = this.unacked.pop();
+      if (key === undefined || key === null) return;
+      this.acceptedKeys = this.acceptedKeys.filter((k) => k !== key);
+      this.revokedKeys.push(key);
     } else if (m.t === 'state') {
       this.state = { status: m.status as ServerState['status'], pinSeq: (m.pinSeq as number | null) ?? null, pinHash: (m.pinHash as string | null) ?? null };
     }

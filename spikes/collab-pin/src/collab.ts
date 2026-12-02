@@ -492,7 +492,8 @@ export async function startCollab(opts: CollabOptions): Promise<{ wsPort: number
         if (cur.entry !== null) cur.entry.conn = null;
         document.store.pendingStructs = null;
         document.store.pendingDs = null;
-        connection.sendStateless(notice({ t: 'reject', reason: 'out-of-sync', seq: ctl.lastSeq }));
+        // Hocuspocus는 적용 직후 이미 '반영함'으로 답했다 — 그 답을 뒤집는 알림(late)을 보낸다
+        connection.sendStateless(notice({ t: 'reject', reason: 'out-of-sync', seq: ctl.lastSeq, late: true }));
         return;
       }
       if (cur.entry !== null) return; // 반영됨 — 대기열에 들어갔고 저장 뒤 ACK가 나간다
