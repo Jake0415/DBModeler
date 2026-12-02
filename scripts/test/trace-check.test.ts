@@ -1,8 +1,11 @@
-// T-P0-03 — trace:check 판정: 태그 없는 시험의 실패 · 건너뜀 · 예상된 실패 · 끝 관문의 승인 대기 · 근거 없는 제외 · 목업 장치 제외 목록
-import { describe, expect, it } from 'vitest';
-import { join } from 'node:path';
+// T-P0-03 — trace:check 판정: 태그 없는 시험의 실패 · 건너뜀 · 예상된 실패 · 관문의 승인 대기 · 근거 없는 제외 · 목업 장치 제외 목록
+// 수정 1: 제목을 정적으로 알 수 없는 예상된 실패 선언(TP003-01) · 관문 판정 한 함수(TP003-02)
+import { afterAll, describe, expect, it } from 'vitest';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
 // @ts-expect-error — .mjs 도구 스크립트(타입 선언 없음)
-import { exemptEndGateRows, exemptStatus, mockupExemptRows, untaggedNonPassing } from '../trace-lib.mjs';
+import { exemptStatus, gateVerdict, mockupExemptRows, scanTestFiles, testDecls, untaggedNonPassing } from '../trace-lib.mjs';
 
 const base = join(process.cwd(), '__repo__');
 const ids = new Set(['BH-home-001', 'MS-home-1']);
@@ -138,26 +141,44 @@ describe('exemptStatus — 제외 행의 근거', () => {
   });
 });
 
-describe('exemptEndGateRows — 끝 관문에서 막는 승인 대기 · 근거 없는 제외', () => {
+describe('gateVerdict — 관문 판정 한 곳(CLI 는 이 결과만 쓴다) · TP003-02', () => {
+  // 뒤 단계 행 · 단계 없는 행을 섞는다 — 근거 없는 제외는 어느 단계든 start · end 모두 실패, 승인 대기는 범위(P1 ~ Pn · 단계 없으면 P6) 안에서만 end 실패
   const rows = [
-    { id: 'A', phase: 'P1', status: 'exempt-pending' },
-    { id: 'B', phase: 'P2', status: 'exempt-pending' },
-    { id: 'C', phase: 'P1', status: 'exempt-no-decision' },
-    { id: 'D', phase: 'P1', status: 'exempt' },
-    { id: 'E', status: 'exempt-pending' },
-    { id: 'F', phase: 'P1', status: 'passed' },
-    { id: 'G', phase: 'P6', status: 'exempt-no-decision' },
+    { id: 'P1-pend', phase: 'P1', status: 'exempt-pending' },
+    { id: 'P2-pend', phase: 'P2', status: 'exempt-pending' },
+    { id: 'P1-nodec', phase: 'P1', status: 'exempt-no-decision' },
+    { id: 'P6-nodec', phase: 'P6', status: 'exempt-no-decision' },
+    { id: 'X-nodec', status: 'exempt-no-decision' },
+    { id: 'X-pend', status: 'exempt-pending' },
+    { id: 'P1-ok', phase: 'P1', status: 'passed' },
+    { id: 'P1-ex', phase: 'P1', status: 'exempt' },
+    { id: 'P1-notest', phase: 'P1', status: 'no-test' },
+    { id: 'P2-fail', phase: 'P2', status: 'failed' },
+    { id: 'X-unas', status: 'unassigned' },
+    { id: 'P3-badid', phase: 'P3', status: 'bad-task', problem: '없는 작업 ID(T-P3-99)' },
+    { id: 'P2-bundle', phase: 'P2', status: 'bad-task', problem: '묶음 미분해(P2:x)' },
+    { id: 'P1-bundle', phase: 'P1', status: 'bad-task', problem: '묶음 미분해(P1:x)' },
   ];
   const idsOf = (list: Array<{ id: string }>) => list.map((r) => r.id);
+  const bad = (gate: string, phase: string) => idsOf(gateVerdict(rows, { gate, phase }).bad);
 
-  it('P1 끝: 범위(P1) 행의 승인 대기 · 근거 없음만 — 범위 밖 단계(P2 · P6)와 단계 없는 행은 무시', () => {
-    expect(idsOf(exemptEndGateRows(rows, 'P1'))).toEqual(['A', 'C']);
+  it('P1 start: 근거 없는 제외는 단계와 무관하게(P1 · P6 · 단계 없음) 실패, 승인 대기 · 테스트 없음은 start 에서 막지 않는다', () => {
+    expect(bad('start', 'P1')).toEqual(['P1-nodec', 'P6-nodec', 'X-nodec', 'X-unas', 'P3-badid', 'P1-bundle']);
+    expect(idsOf(gateVerdict(rows, { gate: 'start', phase: 'P1' }).scope)).toEqual(['P1-pend', 'P1-nodec', 'P1-ok', 'P1-ex', 'P1-notest', 'P1-bundle']);
   });
-  it('P2 끝: P1 ~ P2 행', () => {
-    expect(idsOf(exemptEndGateRows(rows, 'P2'))).toEqual(['A', 'B', 'C']);
+  it('P1 end: 뒤 단계(P6) · 단계 없는 근거 없는 제외도 실패 — 뒤 단계(P2) · 단계 없는 승인 대기는 무시', () => {
+    expect(bad('end', 'P1')).toEqual(['P1-pend', 'P1-nodec', 'P6-nodec', 'X-nodec', 'P1-notest', 'X-unas', 'P3-badid', 'P1-bundle']);
   });
-  it('P6 끝: 모든 단계 + 단계 없는 행의 승인 대기도', () => {
-    expect(idsOf(exemptEndGateRows(rows, 'P6'))).toEqual(['A', 'B', 'C', 'E', 'G']);
+  it('P2 end: 그 단계(P2)의 승인 대기 · 실패 · 작업 ID 문제가 더해진다', () => {
+    expect(bad('end', 'P2')).toEqual(['P1-pend', 'P2-pend', 'P1-nodec', 'P6-nodec', 'X-nodec', 'P1-notest', 'P2-fail', 'X-unas', 'P3-badid', 'P2-bundle', 'P1-bundle']);
+  });
+  it('P6 end: 단계 없는 승인 대기는 P6 로 보아 마지막 끝 관문에서 실패', () => {
+    expect(bad('end', 'P6')).toContain('X-pend');
+    expect(bad('end', 'P5')).not.toContain('X-pend');
+  });
+  it('관문 없이: 범위만(--phase Pn 이면 P1 ~ Pn, 없으면 전체) · 막는 행 없음', () => {
+    expect(gateVerdict(rows, { phase: 'P1' })).toEqual({ scope: rows.filter((r) => r.phase === 'P1'), bad: [] });
+    expect(gateVerdict(rows, {}).scope).toHaveLength(rows.length);
   });
 });
 
@@ -172,5 +193,82 @@ describe('mockupExemptRows — 목업 장치 제외 목록(결정 ID 없음 + �
       { id: 'BH-a-5', kind: 'BH', verify: 'exempt-no-decision', exemptReason: '목업' },
     ];
     expect(mockupExemptRows(rows).map((r: { id: string }) => r.id)).toEqual(['BH-a-1']);
+  });
+});
+
+describe('testDecls — 시험 파일 글에서 it/test 선언 수집(TP003-01)', () => {
+  type Decl = { line: number; title: string | null; mods: string[]; dynamic: boolean };
+  const one = (src: string): Decl[] => testDecls(src, 'packages/a/test/a.test.ts');
+
+  it('제목이 문자열 리터럴이면 제목 · 수식어 · 줄', () => {
+    expect(one("import x from 'y';\nit('[BH-home-001] 제목', () => {});\ntest.skip(\"건너뜀\", () => {});")).toEqual([
+      { file: 'packages/a/test/a.test.ts', line: 2, title: '[BH-home-001] 제목', mods: [], dynamic: false, head: "it('[BH-home-001] 제목'" },
+      { file: 'packages/a/test/a.test.ts', line: 3, title: '건너뜀', mods: ['skip'], dynamic: false, head: 'test.skip("건너뜀"' },
+    ]);
+  });
+  it('제목을 변수 · 식 · 치환 템플릿으로 넘기면 제목을 정적으로 알 수 없다(dynamic)', () => {
+    const src = [
+      "const t = '...'; it.fails(t, () => { throw new Error() })",
+      'test.fail(name, async () => {})',
+      "it.concurrent.fails('a' + x, () => {})",
+      'it.fails(`[${id}] 템플릿`, () => {})',
+      'it.fails.each([[1, (2)]])(row, () => {})',
+      'test.fail()',
+    ].join('\n');
+    expect(one(src).map((d) => [d.line, d.mods.join('.'), d.dynamic, d.title])).toEqual([
+      [1, 'fails', true, null],
+      [2, 'fail', true, null],
+      [3, 'concurrent.fails', true, 'a'],
+      [4, 'fails', true, '[${id}] 템플릿'],
+      [5, 'fails.each', true, null],
+      [6, 'fail', true, null],
+    ]);
+  });
+  it('수식어 사슬이 줄을 넘어도 · each 표(괄호 · 태그 템플릿) 뒤의 제목도 잡는다 — 줄은 it/test 가 있는 줄', () => {
+    const src = "describe('묶음', () => {\n  it\n    .fails('여러 줄', () => {});\n  it.each([[1, (2, (3))]])('표 %s', () => {});\n  test.each`\n  a\n  ${1}\n  `('태그 템플릿 $a', () => {});\n});";
+    expect(one(src).map((d) => [d.line, d.mods.join('.'), d.title])).toEqual([
+      [2, 'fails', '여러 줄'], [4, 'each', '표 %s'], [5, 'each', '태그 템플릿 $a'],
+    ]);
+  });
+  it('주석 · 문자열 · 템플릿 · 정규식 리터럴 안의 it/test 는 선언이 아니다 · .test( 메서드 · items( 도 아니다', () => {
+    const src = [
+      '// it.fails(t, () => {})',
+      '/* test.fail(t) */',
+      "const a = 'it.fails(t, () => {})';",
+      'const b = `test.fail(${t})`;',
+      'const c = /it.fails(t)/.test(s);',
+      "const d = re.test('문자열'); items('x'); const e = 6 / 2 / it;",
+      String.raw`it('이스케이프 \' 따옴표 // 주석 아님', () => {});`,
+    ].join('\n');
+    expect(one(src).map((d) => [d.line, d.title])).toEqual([[7, "이스케이프 ' 따옴표 // 주석 아님"]]);
+  });
+});
+
+describe('실제 수집 경로 — 시험 파일 → scanTestFiles → untaggedNonPassing (TP003-01 회귀)', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'trace-check-'));
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+  const put = (rel: string, text: string) => { mkdirSync(dirname(join(dir, rel)), { recursive: true }); writeFileSync(join(dir, rel), text); };
+  put('packages/a/test/dyn.test.ts', "import { it } from 'vitest';\nconst t = '...'; it.fails(t, () => { throw new Error() })\nit.fails('정적 예상 실패', () => { throw new Error() });\nit.fails('[BH-home-001] ' + t, () => { throw new Error() });\nit('보통', () => {});\n");
+  put('e2e/home.spec.ts', 'test.fail(title, async () => {});\n');
+  put('packages/a/node_modules/x/skip.test.ts', 'it.fails(t, () => {})\n');
+  put('packages/a/test/readme.md', 'it.fails(t)\n');
+  type Item = { file: string; line?: number; title: string; status: string };
+
+  it('제목을 알 수 없는 it.fails · test.fail 은 파일 · 줄 · 제목 확인 불가로 나오고, 태그가 보이는 선언은 빠진다', () => {
+    const { files, decls } = scanTestFiles(dir, ['packages', 'e2e', 'apps']);
+    expect(files).toEqual(['packages/a/test/dyn.test.ts', 'e2e/home.spec.ts']);
+    const out: Item[] = untaggedNonPassing({ decls, ids, base: dir });
+    expect(out.map((x) => [x.file, x.line, x.status])).toEqual([
+      ['packages/a/test/dyn.test.ts', 2, 'unknown-title'],
+      ['packages/a/test/dyn.test.ts', 3, 'expected-fail'],
+      ['e2e/home.spec.ts', 1, 'unknown-title'],
+    ]);
+    expect(out[0].title).toContain('제목 확인 불가');
+    expect(out[0].title).toContain('it.fails(t');
+  });
+  it('vitest JSON 이 같은 시험을 passed 로 남겨도(예상대로 실패) 제목 확인 불가 항목은 그대로 남는다', () => {
+    const { decls } = scanTestFiles(dir, ['packages']);
+    const results = [vitest('packages/a/test/dyn.test.ts', [['...', 'passed'], ['정적 예상 실패', 'passed'], ['보통', 'passed']])];
+    expect(statuses(untaggedNonPassing({ results, decls, ids, base: dir }))).toEqual(['unknown-title', 'expected-fail']);
   });
 });
