@@ -38,7 +38,7 @@
 |---|---|---|---|
 | 1 | Orca 실행 · CLI | `orca status --json` | `app.running: true` |
 | 2 | 오케스트레이션 · 스킬 | Settings → Experimental(Orchestration · CLI 켜짐), `orca skills get orchestration --full` | 안내가 나온다(없으면 `orca skills install --skill orca-cli --skill orchestration`) |
-| 3 | 하위 에이전트 단계 · Heartbeat | Settings → Agent Orchestration | 최대 단계 1 · Heartbeat 15분 |
+| 3 | 하위 에이전트 단계 | Settings → 오케스트레이션 | 최대 단계 1 · 완료된 워커 자동 닫기 켜짐 · 코디네이터 권한 승인 켜짐 (Orca 1.4.284부터 Heartbeat 설정 없음) |
 | 3-1 | 버전 기준선 | [백엔드 01 §14](../arch/01-backend-architecture-v1.md) — 구축 시작 때 규칙 1(최신 안정 · LTS)로 다시 확인하고 표를 갱신 · 커밋, 적용은 T-P0-04 | 표 날짜가 구축 시작 주 |
 | 4 | Claude Code 버전 | `claude --version` | 2.1.332 이상. 업데이트는 모든 CLI 세션을 닫고 `--allow-scripts`로(§7 첫 줄) |
 | 5 | Codex 버전 · 샌드박스 | `codex --version` · Orca Codex 인수 | 0.171.0 이상 · 인수 `-c windows.sandbox=unelevated`(npm 업데이트 뒤 다시 적용) |
