@@ -1,0 +1,147 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { PW, UNAUTH, addUser, sessionCount, startApi, until, userRow, type TestApi } from './api.js';
+import { startMigratedPg, type TestPg } from './pg.js';
+import { PgProxy } from './tcp-proxy.js';
+
+// T-P1-04 통합 — 회수 전파(설계 §13.6): API 앱 인스턴스 두 개(A · B)가 같은 DB를 보고, 각자 수신 연결을 가진다.
+// B의 DB 연결은 시험용 중계(PgProxy)를 지나므로 B의 수신 연결만 끊을 수 있다.
+describe('통합: 세션 회수 전파 — 인스턴스 두 개', () => {
+  let pg: TestPg;
+  let proxy: PgProxy;
+  let A: TestApi;
+  let B: TestApi;
+
+  beforeAll(async () => {
+    pg = await startMigratedPg();
+    const direct = pg.container.getConnectionUri();
+    proxy = await PgProxy.start(pg.container.getHost(), pg.container.getPort());
+    A = await startApi(direct);
+    B = await startApi(proxy.urlFor(direct));
+  });
+  afterAll(async () => { await B?.close(); await A?.close(); await proxy?.close(); await pg?.stop(); });
+
+  const pct = (sorted: number[], p: number) => sorted[Math.min(sorted.length - 1, Math.ceil((p / 100) * sorted.length) - 1)]!;
+
+  it('[ARCH-13.6] 두 인스턴스가 각자 전용 수신 연결 하나로 LISTEN 중이다', async () => {
+    expect(A.revs.status().state).toBe('listening');
+    expect(B.revs.status().state).toBe('listening');
+    const { rows } = await pg.pool.query<{ n: number }>("select count(*)::int as n from pg_stat_activity where application_name = 'neodb-api:sess-rev'");
+    expect(rows[0]!.n).toBe(2);
+    expect(proxy.listenerCount).toBe(1); // B의 수신 연결만 중계를 지난다
+  });
+
+  it('[ARCH-13.6] A에서 회수하면 B의 다음 요청은 DB를 읽지 않고 401 — 전파 시간 p50 · p95', async () => {
+    const id = await addUser(pg.db, { id: 'prop' });
+    const ms: number[] = [];
+    for (let i = 0; i < 30; i++) {
+      const c = (await A.login(id, PW)).cookie!;
+      expect((await B.me(c)).status).toBe(200); // B가 이 세션을 처리해 봤다
+      const before = (await userRow(pg.db, id)).sessRev;
+      const heard = B.heard(id, before + 1);
+      const t0 = performance.now();
+      expect(await A.sessions.revokeAll(id)).toBe(before + 1); // A에서 회수(커밋)
+      ms.push((await heard) - t0);
+      const { result, hits } = await B.dbHits(() => B.me(c)); // B의 다음 요청
+      expect(result.status).toBe(401);
+      expect(result.body).toEqual(UNAUTH);
+      expect(hits).toBe(0); // 메모리 표만으로 거부 — DB에 다녀오지 않았다
+    }
+    ms.sort((a, b) => a - b);
+    const p50 = pct(ms, 50), p95 = pct(ms, 95);
+    console.info(`회수 전파 시간(회수 호출 시작 → 다른 인스턴스의 표 반영) n=${ms.length} p50=${p50.toFixed(1)}ms p95=${p95.toFixed(1)}ms max=${ms.at(-1)!.toFixed(1)}ms`);
+    expect(p95).toBeLessThan(5_000); // 넉넉한 상한 — 측정값은 보고에
+  });
+
+  it('[ARCH-13.6] 회수한 인스턴스 자신과, 그 세션을 본 적 없는 인스턴스도 401(DB 검사)', async () => {
+    const id = await addUser(pg.db, { id: 'unseen' });
+    const c = (await A.login(id, PW)).cookie!;
+    await A.sessions.revokeAll(id);
+    const b = await B.dbHits(() => B.me(c)); // B는 이 세션을 처음 본다 — 표로는 모르니 DB로 확인
+    expect(b.result.status).toBe(401);
+    expect(b.result.body).toEqual(UNAUTH);
+    expect(b.hits).toBeGreaterThan(0);
+    expect((await A.me(c)).status).toBe(401);
+    expect(await sessionCount(pg.db, id)).toBe(0);
+  });
+
+  it('[ARCH-13.6] 두 인스턴스에서 동시에 회수 20번 → rev가 정확히 20 오르고 두 표가 같은 값에 닿는다', async () => {
+    const id = await addUser(pg.db, { id: 'race' });
+    const revs = await Promise.all(Array.from({ length: 20 }, (_, i) => (i % 2 ? A : B).sessions.revokeAll(id)));
+    expect((await userRow(pg.db, id)).sessRev).toBe(20);
+    expect(new Set(revs).size).toBe(20);
+    await Promise.all([A.heard(id, 20), B.heard(id, 20)]);
+    expect(A.revs.latest(id)).toBe(20);
+    expect(B.revs.latest(id)).toBe(20);
+  });
+
+  it('[ARCH-13.6] 롤백된 변경은 다른 인스턴스에 알림이 가지 않고 세션도 계속 유효하다', async () => {
+    const id = await addUser(pg.db, { id: 'rollback' }), sentinel = await addUser(pg.db, { id: 'sentinel' });
+    const c = (await A.login(id, PW)).cookie!;
+    expect((await B.me(c)).status).toBe(200);
+    await expect(pg.db.transaction(async (tx) => {
+      await A.sessions.revokeAll(id, tx);
+      throw new Error('업무 변경 실패');
+    })).rejects.toThrow('업무 변경 실패');
+    await A.sessions.revokeAll(sentinel); // 뒤에 커밋한 표지 — 알림은 커밋 순서대로 온다
+    await B.heard(sentinel, 1);
+    expect(B.revs.latest(id)).toBe(0); // 앞선 것이 오지 않았다 = 영영 오지 않는다
+    expect((await userRow(pg.db, id)).sessRev).toBe(0);
+    expect((await B.me(c)).status).toBe(200);
+    expect((await A.me(c)).status).toBe(200);
+  });
+
+  it('[ARCH-13.6] readyz가 수신 연결 상태를 한 줄로 알린다 — 사용자 정보는 싣지 않는다', async () => {
+    const r = await A.call('GET', '/readyz');
+    expect(r.status).toBe(200);
+    expect(r.body).toEqual({ ok: true, db: 'up', sessRev: 'listening' });
+  });
+
+  it('[ARCH-13.6] 수신 연결이 끊긴 동안 회수해도 다시 붙기 전 · 뒤 모두 401 — 통과시키는 창이 없다', async () => {
+    const id = await addUser(pg.db, { id: 'gap' });
+    const c1 = (await A.login(id, PW)).cookie!;
+    const c2 = (await A.login(id, PW)).cookie!; // 다른 기기의 세션(쿠키를 싣지 않고 로그인)
+    expect((await B.me(c1)).status).toBe(200);
+    expect((await B.me(c2)).status).toBe(200);
+    const before = (await userRow(pg.db, id)).sessRev;
+
+    // 1) B의 수신 연결을 강제로 끊고, 다시 붙지 못하게 막는다
+    proxy.cutListeners();
+    await until(() => B.revs.status().state === 'reconnecting', 'B 수신 연결 끊김 감지');
+    expect(proxy.listenerCount).toBe(0);
+
+    // 2) 끊긴 동안 A에서 회수 — B는 알림을 받지 못한다
+    expect(await A.sessions.revokeAll(id)).toBe(before + 1);
+    expect(B.revs.status().state).toBe('reconnecting');
+    expect(B.revs.isRevoked(id, before)).toBe(false); // B의 표는 모른다
+    expect((await B.call('GET', '/readyz')).body).toEqual({ ok: true, db: 'up', sessRev: 'reconnecting' }); // 수신 끊김은 준비 실패가 아니다
+
+    // 3) 다시 붙기 전: B의 요청은 DB 검사로 401
+    const gap = await B.dbHits(() => B.me(c1));
+    expect(gap.result.status).toBe(401);
+    expect(gap.result.body).toEqual(UNAUTH);
+    expect(gap.hits).toBeGreaterThan(0);
+    expect(B.revs.status().state).toBe('reconnecting');
+
+    // 4) 다시 붙으면 LISTEN 뒤 DB에서 다시 읽어 놓친 회수를 메운다
+    proxy.allowListeners();
+    await until(() => B.revs.status().state === 'listening', 'B 수신 연결 다시 붙음');
+    expect(B.revs.status().reconnects).toBeGreaterThan(0);
+    expect(B.revs.isRevoked(id, before)).toBe(true);
+
+    // 5) 다시 붙은 뒤: 끊긴 동안 한 번도 보이지 않았던 세션(c2)도 DB를 읽지 않고 401
+    const after = await B.dbHits(() => B.me(c2));
+    expect(after.result.status).toBe(401);
+    expect(after.result.body).toEqual(UNAUTH);
+    expect(after.hits).toBe(0);
+    expect((await B.me(c1)).status).toBe(401);
+    expect((await B.call('GET', '/readyz')).body).toEqual({ ok: true, db: 'up', sessRev: 'listening' });
+
+    // 6) 다시 붙은 연결로 새 알림도 온다
+    const c3 = (await A.login(id, PW)).cookie!;
+    expect((await B.me(c3)).status).toBe(200);
+    const heard = B.heard(id, before + 2);
+    await A.sessions.revokeAll(id);
+    await heard;
+    expect((await B.me(c3)).status).toBe(401);
+  });
+});

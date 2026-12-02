@@ -1,0 +1,118 @@
+import 'reflect-metadata';
+import { createHash } from 'node:crypto';
+import cookie from '@fastify/cookie';
+import { NestFactory } from '@nestjs/core';
+import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
+import { hash } from '@node-rs/argon2';
+import { eq } from 'drizzle-orm';
+import { schema, type Db } from '@neodb/db';
+import type { Role } from '@neodb/domain';
+import type { Pool } from 'pg';
+import { AppModule } from '../../src/app.module.js';
+import { Public } from '../../src/auth/guards.js';
+import { SESSION_COOKIE, SessionService } from '../../src/auth/session.service.js';
+import { POOL } from '../../src/common/db.provider.js';
+import { SessRevListener, type SessRevEvent } from '../../src/common/sess-rev.listener.js';
+import { HealthController } from '../../src/health.controller.js';
+
+export interface Reply { status: number; body: Record<string, unknown>; cookie: string | null }
+
+/** API 앱 인스턴스 하나 = 프로세스 하나 흉내. 자기 요청 풀 · 자기 수신 연결을 가진다 */
+export interface TestApi {
+  app: NestFastifyApplication;
+  sessions: SessionService;
+  revs: SessRevListener;
+  pool: Pool;
+  call(method: 'GET' | 'POST', url: string, o?: { cookie?: string; body?: unknown }): Promise<Reply>;
+  login(id: string, password: string, cookie?: string): Promise<Reply>;
+  me(cookie: string): Promise<Reply>;
+  /** fn을 도는 동안 이 인스턴스가 요청 풀에서 연결을 꺼낸 횟수(= DB에 다녀온 횟수) */
+  dbHits<T>(fn: () => Promise<T>): Promise<{ result: T; hits: number }>;
+  /** 이 인스턴스의 표가 그 사용자의 rev ≥ min 을 알게 될 때까지 — 알게 된 시각(performance.now) */
+  heard(userId: string, min: number, ms?: number): Promise<number>;
+  close(): Promise<void>;
+}
+
+/** main.ts와 같은 조립. 포트는 열지 않고 inject로 부른다. DATABASE_URL은 만드는 순간의 값을 쓴다 */
+export async function startApi(databaseUrl: string): Promise<TestApi> {
+  const prev = process.env.DATABASE_URL;
+  process.env.DATABASE_URL = databaseUrl;
+  let app: NestFastifyApplication;
+  try {
+    Public()(HealthController); // 상태 확인은 로그인 없이(main.ts)
+    app = await NestFactory.create<NestFastifyApplication>(AppModule, new FastifyAdapter(), { logger: false });
+    await app.register(cookie);
+    app.setGlobalPrefix('api/v1', { exclude: ['healthz', 'readyz'] });
+    await app.init();
+    await app.getHttpAdapter().getInstance().ready();
+  } finally {
+    if (prev === undefined) delete process.env.DATABASE_URL; else process.env.DATABASE_URL = prev;
+  }
+  const pool = app.get<Pool>(POOL);
+  const revs = app.get(SessRevListener);
+  const call: TestApi['call'] = async (method, url, o = {}) => {
+    const res = await app.inject({
+      method, url,
+      ...(o.body !== undefined ? { payload: o.body as object } : {}),
+      ...(o.cookie ? { cookies: { [SESSION_COOKIE]: o.cookie } } : {}),
+    });
+    const set = res.cookies.find((c) => c.name === SESSION_COOKIE);
+    let body: Record<string, unknown> = {};
+    try { body = res.json(); } catch { body = { raw: res.body }; }
+    return { status: res.statusCode, body, cookie: set ? set.value : null };
+  };
+  return {
+    app, pool, revs, sessions: app.get(SessionService), call,
+    login: (id, password, c) => call('POST', '/api/v1/auth/login', { body: { id, password }, cookie: c }),
+    me: (c) => call('GET', '/api/v1/auth/me', { cookie: c }),
+    async dbHits(fn) {
+      let hits = 0;
+      const inc = () => { hits++; };
+      pool.on('acquire', inc);
+      try { return { result: await fn(), hits }; } finally { pool.off('acquire', inc); }
+    },
+    heard(userId, min, ms = 10_000) {
+      return new Promise<number>((resolve, reject) => {
+        if ((revs.latest(userId) ?? -1) >= min) { resolve(performance.now()); return; }
+        const t = setTimeout(() => { off(); reject(new Error(`회수 알림이 ${ms}ms 안에 오지 않았습니다(${userId} rev ${min})`)); }, ms);
+        const off = revs.subscribe((e: SessRevEvent) => {
+          if (e.userId !== userId || e.rev < min) return;
+          clearTimeout(t); off(); resolve(performance.now());
+        });
+      });
+    },
+    close: () => app.close(),
+  };
+}
+
+export const UNAUTH = { code: 'unauthenticated', message: '로그인이 필요합니다' };
+/** 시험 전용 비밀번호(규칙: 9자 이상 · 영문 · 숫자 · 특수문자) */
+export const PW = 'Init!pass2026';
+export const PW2 = 'Next!pass2027';
+
+export interface NewUser {
+  id: string; password?: string; roles?: Role[];
+  temp?: boolean; tempUntil?: Date | null; until?: string | null; status?: 'active' | 'stopped' | 'locked';
+}
+export async function addUser(db: Db, o: NewUser): Promise<string> {
+  await db.insert(schema.users).values({
+    id: o.id, name: `시험 ${o.id}`, mail: `${o.id}@example.test`, status: o.status ?? 'active', until: o.until ?? null,
+    pwHash: await hash(o.password ?? PW), pwTemp: !!o.temp,
+    pwTempUntil: o.temp ? (o.tempUntil === undefined ? new Date(Date.now() + 24 * 3600 * 1000) : o.tempUntil) : null,
+  });
+  for (const role of o.roles ?? []) await db.insert(schema.userRoles).values({ userId: o.id, role });
+  return o.id;
+}
+export const userRow = async (db: Db, id: string) => (await db.select().from(schema.users).where(eq(schema.users.id, id)))[0]!;
+export const sessionCount = async (db: Db, id: string) => (await db.select({ id: schema.sessions.id }).from(schema.sessions).where(eq(schema.sessions.userId, id))).length;
+/** 쿠키 토큰 → 세션 행 id(SHA-256) */
+export const sid = (token: string) => createHash('sha256').update(token).digest('hex');
+
+/** 조건이 될 때까지(상한 ms) — 시점 단언이 아니라 ‘언젠가 그렇게 된다’ 확인 */
+export async function until(pred: () => boolean | Promise<boolean>, what: string, ms = 30_000): Promise<void> {
+  const end = Date.now() + ms;
+  while (!(await pred())) {
+    if (Date.now() > end) throw new Error(`${ms}ms 안에 되지 않았습니다: ${what}`);
+    await new Promise((r) => setTimeout(r, 20));
+  }
+}
