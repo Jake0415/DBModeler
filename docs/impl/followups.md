@@ -148,5 +148,8 @@
 | F-142 | T-P1-04 재리뷰 1 | 2026-12-03 리뷰(Codex) TP104-26 | 중간 | apps/api/test/integration/tcp-proxy.ts:43 | trapConfirm이 TCP 청크 단위로 SQL을 찾고 청크 전체를 버림 — 메시지 경계로 식별 · 재접속 원인 단언 필요 | 다음 iam 작업 때 | 열림 |
 | F-143 | T-P1-02c | 2026-12-03 구현자 보고 | 낮음 | docs/arch/05-api-contract.md:127 · :145 | ‘지금 커밋된 생성물 · 허용 목록은 시험용 조각 기준’ 문장이 02c 뒤 낡음 | 다음 계약 작업 때 | 열림 |
 | F-144 | T-P1-02c | 2026-12-03 리뷰 TP102c-01 | 중간 | package.json:38 | `api:verify`가 git diff만 봐서 추적 안 된(새로 생긴) 생성 파일을 놓친다 — `git status --porcelain`으로 새 파일도 실패 처리 | 다음 계약 작업 | 열림 |
+| F-145 | T-P1-17 | 2026-12-03 재리뷰 1 TP117-08(높음 → 중간 하향) | 중간 | scripts/worktree-env.ps1:399 | 공용 역할 비밀번호는 보존하지만 worktree .env의 앱 · 소유 주소를 개발 비밀번호로 덮어써, 비밀번호를 바꿔 쓰는 worktree는 재실행 뒤 접속 실패 — 기존 자격 증명을 보존하고 DB 이름만 맞추기. 하향 이유: 크게 실패 · -ResetRolePasswords 우회 · 개발 환경에서 비밀번호 바꿔 쓰는 운영 없음 | 운영 배포 준비(T-P1-18) 전 | 열림 |
+| F-146 | T-P1-17 | 2026-12-03 재리뷰 1 TP117-10 | 중간 | packages/db/migrations/0002_db_roles.sql:105 | 대형 객체(pg_largeobject_metadata) ACL이 회수 · 끝 상태 점검에서 빠짐 — 백업 역할 등에 읽기 권한이 남을 수 있음. 대형 객체를 쓰는 기능이 생기기 전에 점검 추가 | 대형 객체 도입 전 | 열림 |
+| F-147 | T-P1-17 | 2026-12-03 재리뷰 1 TP117-11 | 중간 | infra/postgres/initdb/10-roles.sql:44 | 역할 비밀번호를 SQL 리터럴로 보내 pg_stat_activity(pg_read_all_stats 권한 모니터링)에서 평문이 보일 수 있음 — 운영은 미리 해시한 SCRAM 값을 넘기거나 password 방식 | 운영 배포 준비(T-P1-18) 전 | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
