@@ -2,7 +2,7 @@
 // 키보드 초점 — 상단 바 드롭다운(목업 app.js 2625~2627 · 2957~2960 · 3678) · 모델 트리 [«] [»](3477 · 3478 · 3479).
 // 수정 1: TP107-01 · UX-3(드롭다운) · UX-2(트리 접기 초점). 단언은 실제 document.activeElement와 aria-expanded를 함께 본다.
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { cleanup, fireEvent, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen } from '@testing-library/react';
 import { renderApp } from './render';
 import { meOf } from './fixtures';
 
@@ -75,7 +75,7 @@ describe('상단 바 드롭다운 키보드 — TP107-01 · UX-3', () => {
     expect(btn.getAttribute('aria-expanded')).toBe('true');
     items[0]!.focus();
     const next = screen.getByRole('link', { name: '모델' });
-    next.focus(); // 마지막 항목에서 Tab → 다음 상단 메뉴
+    act(() => next.focus()); // 마지막 항목에서 Tab → 다음 상단 메뉴 (React 갱신을 단언 전에 반영)
     expect(btn.getAttribute('aria-expanded')).toBe('false');
     expect(focused()).toBe(next);
   });

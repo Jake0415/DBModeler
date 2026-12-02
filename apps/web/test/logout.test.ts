@@ -5,6 +5,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { checkMessageForm } from '@neodb/domain';
+import { failureText } from '../src/session/failure';
 import { ME_QUERY_KEY } from '../src/session/SessionGate';
 import { renderApp } from './render';
 import { meOf } from './fixtures';
@@ -42,7 +43,10 @@ describe('로그아웃 — TP107-02', () => {
     const { calls, queryClient } = renderApp('/', server([{ status: 200, body: { ok: true } }]));
     const menu = await openUserMenu();
     expect(queryClient.getQueryData(ME_QUERY_KEY)).toBeTruthy();
-    fireEvent.click(within(menu).getByRole('menuitem', { name: '로그아웃' }));
+    const item = within(menu).getByRole('menuitem', { name: '로그아웃' });
+    fireEvent.click(item);
+    expect(item.getAttribute('aria-busy')).toBe('true');
+    fireEvent.click(item); // 응답 전에 또 눌러도 한 번만 보낸다
     await waitFor(() => expect(location()).toBe('/login'));
     expect(queryClient.getQueryData(ME_QUERY_KEY)).toBeUndefined();
     expect(logoutCalls(calls)).toBe(1);
@@ -95,5 +99,13 @@ describe('로그아웃 — TP107-02', () => {
     const alert = await within(menu).findByRole('alert');
     expect(alert.textContent).toBe('로그아웃하지 않았습니다. 다른 출처에서 온 요청입니다. NeoDB 화면에서 다시 시도하세요');
     expect(location()).toBe('/');
+  });
+});
+
+describe('실패 문구 failureText — §11.2 형식', () => {
+  it('세 문장 꼴이 아닌 문구(모르는 응답)는 일시적 오류의 원인 · 다음 행동으로', () => {
+    const text = failureText('로그아웃', { message: '권한이 없습니다' });
+    expect(text).toBe('로그아웃하지 않았습니다. 일시적인 오류입니다. 잠시 후 다시 시도하세요');
+    expect(checkMessageForm(text, 'failure')).toEqual([]);
   });
 });

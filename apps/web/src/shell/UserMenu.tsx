@@ -1,11 +1,15 @@
 /**
  * 사용자 메뉴 자리 — 목업 #btn-user · #pn-user(app.js 3542 · 3645줄~): 이름 첫 글자 단추 → 이름 · 역할 · 마이페이지 · 로그아웃.
  * 내 신청 · 알림 설정 · 테마 · 단축키 · 제품 정보는 그 화면 작업에서 붙인다.
- * 로그아웃: authLogout(POST /api/v1/auth/logout) → 세션 캐시를 비우고 /login.
+ * 로그아웃: authLogout(POST /api/v1/auth/logout, apps/api auth.controller.ts 72~79줄) — 성공이거나 이미 세션이 없으면(401)
+ * 세션 캐시를 비우고 /login. 그 밖의 실패(서버 오류 · 네트워크)는 서버 세션이 남아 있을 수 있어 이동하지 않고,
+ * 메뉴에 이유(§11.2 실패 문구)를 보이고 [로그아웃 다시 시도]로 바꾼다.
  */
+import { useId, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from 'react-router';
 import { useApi, useMeData } from '../context';
+import { failureText } from '../session/failure';
 import { DropMenu } from './DropMenu';
 
 export function UserMenu() {
@@ -13,10 +17,21 @@ export function UserMenu() {
   const api = useApi();
   const qc = useQueryClient();
   const nav = useNavigate();
+  const errId = useId();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const logout = async () => {
-    await api.call('authLogout', {});
-    qc.clear();
-    void nav('/login', { replace: true });
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    const r = await api.call('authLogout', {});
+    setBusy(false);
+    if (r.ok || r.status === 401) {
+      qc.clear();
+      void nav('/login', { replace: true });
+      return;
+    }
+    setError(failureText('로그아웃', r.error));
   };
   return (
     <DropMenu
@@ -44,8 +59,13 @@ export function UserMenu() {
             마이페이지
           </Link>
           <div className="sep" />
-          <button className="mi" role="menuitem" type="button" onClick={() => void logout()}>
-            로그아웃
+          {error && (
+            <p className="mi-err" role="alert" id={errId}>
+              {error}
+            </p>
+          )}
+          <button className="mi" role="menuitem" type="button" aria-busy={busy || undefined} aria-describedby={error ? errId : undefined} onClick={() => void logout()}>
+            {error ? '로그아웃 다시 시도' : '로그아웃'}
           </button>
         </>
       )}

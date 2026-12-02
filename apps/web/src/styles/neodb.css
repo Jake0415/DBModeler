@@ -103,6 +103,8 @@ kbd, .gsearch kbd { margin-left:auto; height:22px; display:inline-flex; align-it
 .umenu .mi kbd { margin-left:auto; }
 .umenu .sep { height:1px; background:var(--border); margin:4px 0; }
 .umenu .ver { padding:6px 10px 4px; font:400 12px var(--font-mono); color:var(--fg-2); }
+/* 로그아웃 실패 이유(TP107-02) — 배너 규칙(§6.7): 1px 단계 400 선 + 900 글자 */
+.umenu .mi-err { margin:4px 0; padding:6px 8px; border:1px solid var(--ds-red-400); border-radius:var(--r-md); color:var(--ds-red-900); font-size:13px; line-height:20px; }
 .npanel { right:56px; width:400px; }
 .npanel .nh { display:flex; align-items:center; gap:6px; padding:12px 14px 8px; }
 .npanel .nf { display:flex; gap:4px; padding:0 14px 8px; border-bottom:1px solid var(--border); }

@@ -1,0 +1,15 @@
+/**
+ * 실패 문구 — 디자인 가이드 §11.2 `{동작}하지 않았습니다. {원인}. {다음 행동}`.
+ * 원인 · 다음 행동은 서버 · api-client가 준 문구(@neodb/domain MESSAGES — 네트워크 실패도 error.server.internal)를 그대로 쓰고,
+ * 첫 문장만 이 화면의 동작으로 바꾼다. 세 문장 꼴이 아닌 문구(모르는 응답)는 일시적 오류(error.server.internal)의 원인 · 다음 행동으로.
+ */
+import { formatMessage, type ApiError } from '@neodb/domain';
+
+const sentences = (text: string): string[] => text.split(/\.\s+/);
+
+/** action = ‘하지 않았습니다’ 앞에 붙는 동작(예: ‘로그아웃’) */
+export function failureText(action: string, err: Pick<ApiError, 'message'>): string {
+  const parts = sentences(err.message);
+  const rest = parts.length >= 3 ? parts.slice(1) : sentences(formatMessage('error.server.internal')).slice(1);
+  return [`${action}하지 않았습니다`, ...rest].join('. ');
+}

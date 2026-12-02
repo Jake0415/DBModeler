@@ -29,6 +29,12 @@ export function rulesCtxFor(actor: Actor, today: string): RulesCtx {
 
 const anyCan = (ctx: RulesCtx, u: Actor, perms: readonly PermId[]) => perms.some((p) => canUser(ctx, u, p));
 
+/** 지금 이 사람이 (대상 없이) 할 수 있나 — 화면 기본값(예: 모델 트리 기본 접힘)을 정할 때 */
+export function canNow(me: Me, perm: PermId, today: string): boolean {
+  const now = meToActor(me);
+  return canUser(rulesCtxFor(now, today), now, perm);
+}
+
 /** 메뉴 항목 하나의 표시 — perms가 여러 개면 하나라도 되면 된다. null = 세션만 있으면 된다 */
 export function accessFor(me: Me, perms: PermId | readonly PermId[] | null, today: string): Access {
   if (perms === null) return { state: 'show' };
