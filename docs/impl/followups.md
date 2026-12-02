@@ -68,5 +68,8 @@
 | F-062 | T-P0-06 리뷰 R03 | 2026-12-02 리뷰(Codex) | 중간 | worktree-env.ps1 — 속성 조회 실패를 경로 없음으로 처리, 개별 접합 해제 예외 때 뒤쪽 접합 미시도 → 접합이 남은 채 후크가 지나갈 수 있음 | 경로 없음과 조회 실패 구분 · 모든 후보 해제 시도 뒤 하나라도 실패면 후크 실패 | 열림 |
 | F-063 | T-P0-02 재리뷰 TP002-02 | 2026-12-02 리뷰(Codex) | 중간 | trace-lib.mjs:40 — 중첩 폴더의 빈 .git 디렉터리가 존재 검사를 통과하면 git이 상위 저장소로 지문을 계산할 수 있음 | git rev-parse --show-toplevel을 기준 폴더와 대조 | 열림 |
 | F-064 | T-P0-02 재리뷰 TP002-03 | 2026-12-02 리뷰(Codex) | 중간 | trace-lib.mjs:48 — 예외 cause에 원본 git 오류(stdout · stderr 전체)가 남아 CLI 로그에 출력될 수 있음 | cause 제거, stderr 앞부분만 · 민감 값 점검 | 열림 |
+| F-065 | T-P0-05 리뷰 05 | 2026-12-02 리뷰(Codex) | 중간 | test-record.mjs:50 — JSON을 쓴 뒤 MD 쓰기 실패 시 JSON만 남고 재실행은 ‘이미 있음’으로 거부 | 두 번째 쓰기 실패 때 이번 호출이 만든 파일만 정리 · 재실행 성공 시험 | 열림 |
+| F-066 | T-P0-05 리뷰 06 | 2026-12-02 리뷰(Codex) | 중간 | trace-test.mjs:40 — Allure 리포터 초기화 · 쓰기 오류가 vitest로 전파되어 meta만으로 시험 실패와 Allure 실패를 구분하기 어려움 | 러너 실패 차단은 유지하고 리포터 오류 원인을 meta에 기록 · 실패 경로 시험 | 열림 |
+| F-067 | T-P0-05 구현 관찰 | 2026-12-02 조정자 | 낮음 | 작업 worktree에서 npm install을 하면 Orca가 만든 루트 node_modules 접합이 worktree 전용 실제 폴더로 바뀜(main 공유 아님) — contract.md ‘설치는 main의 node_modules를 바꾼다’ 문구와 다름 | contract.md · 02-dev-setup 문구 정정(조정자 · 계약) | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
