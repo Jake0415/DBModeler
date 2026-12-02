@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 // @ts-expect-error — .mjs 도구 스크립트(타입 선언 없음)
-import { inputFiles, inputsHash, MOCKUP_DIR } from '../trace-lib.mjs';
+import { decisionStatus, inputFiles, inputsHash, isApproval, MOCKUP_DIR, taskIds } from '../trace-lib.mjs';
 
 const made: string[] = [];
 afterEach(() => { for (const d of made.splice(0)) rmSync(d, { recursive: true, force: true }); });
@@ -104,5 +104,49 @@ describe('추적 입력 지문 — 목업 포함', () => {
     expect(mock.length).toBeGreaterThanOrEqual(41);
     expect(mock).toContain('docs/ux/mockups/assets/neodb-mark.svg');
     expect(mock.every((f) => !f.includes('\\'))).toBe(true);
+  });
+});
+
+// 같은 파일(trace-lib.mjs)의 나머지 공용 함수 — 기준 폴더 인자로 fixture에서 확인(바꾼 파일 줄 커버리지)
+describe('추적 공용 함수 — 작업 ID · 사람 결정', () => {
+  it('작업 ID는 표의 ID 열에서만 뽑는다(설명 문장 · ID 열 없는 표는 빼고, 접미 글자 허용)', () => {
+    const base = fixture({
+      'docs/impl/01-task-list.md': [
+        '설명 문장의 T-P9-99 는 작업이 아니다.',
+        '| ID | 작업 |', '|---|---|', '| T-P0-01 | 하나 |', '| T-P1-11a | 둘 |', '| 아님 | 셋 |',
+        '',
+        '| 이름 | 참조 |', '|---|---|', '| T-P8-01 | ID 열 없음 |',
+      ].join('\r\n'),
+    });
+    expect([...taskIds(base)].sort()).toEqual(['T-P0-01', 'T-P1-11a']);
+  });
+
+  it('사람 결정 상태 — 없음 · 계획 절 · Q-n 응답 칸 · D-nnn 응답 줄 · 모르는 형식', () => {
+    const base = fixture({
+      'docs/impl/progress.md': ['| ID | 질문 | 응답 |', '|---|---|---|', '| Q-1 | 묻기 | 확인 — 좋다 |', '| Q-2 | 묻기 | 대기 |'].join('\n'),
+      'docs/impl/decisions/D-001-범위.md': '# D-001\n- 응답: 승인\n',
+      'docs/impl/decisions/D-002-보류.md': '# D-002\n- 응답: 보류\n',
+    });
+    expect(decisionStatus(null, base)).toBe('none');
+    expect(decisionStatus('계획 §15', base)).toBe('approved');
+    expect(decisionStatus('Q-1', base)).toBe('approved');
+    expect(decisionStatus('Q-2', base)).toBe('pending');
+    expect(decisionStatus('Q-3', base)).toBe('missing');
+    expect(decisionStatus('D-001', base)).toBe('approved');
+    expect(decisionStatus('D-002', base)).toBe('pending');
+    expect(decisionStatus('D-003', base)).toBe('missing');
+    expect(decisionStatus('X-1', base)).toBe('missing');
+  });
+
+  it('decisions 폴더가 없으면 D-nnn 은 missing', () => {
+    expect(decisionStatus('D-001', fixture())).toBe('missing');
+  });
+
+  it('승인 판정 — 확인 · 승인 · 제외로 시작하고 대기 · 보류 · 뒤집기 등이 없을 때만', () => {
+    expect(isApproval('확인')).toBe(true);
+    expect(isApproval('제외 — 목업 장치')).toBe(true);
+    expect(isApproval('승인 대기')).toBe(false);
+    expect(isApproval('확인 (확인 · 뒤집기 중 택1)')).toBe(false);
+    expect(isApproval('보류')).toBe(false);
   });
 });
