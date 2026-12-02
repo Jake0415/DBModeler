@@ -12,7 +12,7 @@
   },
   "packageManager": "npm@11.21.3",
   "scripts": {
-    "build": "tsc -b packages/domain packages/rules packages/db apps/api",
+    "build": "tsc -b packages/domain packages/rules packages/db packages/api-client apps/api",
     "test": "vitest run",
     "test:integration": "vitest run -c vitest.integration.config.ts",
     "lint": "eslint packages apps scripts \"*.config.ts\" \"*.config.mjs\"",
@@ -23,7 +23,7 @@
     "trace:check": "node scripts/trace-check.mjs",
     "test:record": "node scripts/test-record.mjs",
     "test:report": "node scripts/test-report.mjs",
-    "typecheck": "tsc -b packages/domain packages/rules packages/db apps/api",
+    "typecheck": "tsc -b packages/domain packages/rules packages/db packages/api-client apps/api",
     "db:up": "docker compose -f infra/docker-compose.dev.yml up -d",
     "db:down": "docker compose -f infra/docker-compose.dev.yml down",
     "db:generate": "npm run generate -w @neodb/db",
@@ -31,10 +31,13 @@
     "db:seed": "npm run seed -w @neodb/db",
     "db:seed:test": "npm run seed:test -w @neodb/db",
     "dev:api": "npm run dev -w @neodb/api",
-    "test:coverage": "vitest run --coverage"
+    "test:coverage": "vitest run --coverage",
+    "api:generate": "tsc -b packages/api-client && node packages/api-client/dist/cli/generate.js",
+    "api:check": "tsc -b packages/api-client && node packages/api-client/dist/cli/check.js"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",
+    "@hey-api/openapi-ts": "0.99.0",
     "@playwright/cli": "0.1.25",
     "@testcontainers/postgresql": "^12.2.2",
     "@types/node": "^26.6.11",
