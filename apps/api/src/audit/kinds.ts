@@ -1,0 +1,51 @@
+/**
+ * 감사 목록의 종류(kind 칩) — 목업 docs/ux/mockups/audit.html 29 ~ 31줄 `data-k` 값과 같은 순서.
+ * 전체(빈 값)는 종류가 아니다 — 질의에서 kind를 비우면 모든 종류.
+ */
+export const AUDIT_LIST_KINDS = ['self', 'purge', 'appr', 'role', 'set', 'dict', 'model'] as const;
+export type AuditListKind = (typeof AUDIT_LIST_KINDS)[number];
+
+/** 목록에 넣지 않는 act — 영구 삭제는 영구 삭제 기록 표(뒤 작업)에서 purge 종류로 따로 채운다(목업 63줄 `a.act !== '영구 삭제'`) */
+export const PURGE_ACT = '영구 삭제';
+
+/**
+ * 감사 act → 종류 대응 — apps/api 한 곳(이 표). 지금 감사를 쓰는 곳 전부:
+ * - apps/api auth.controller.ts: 로그인 · 로그인 실패 · 로그인 잠김 · 비밀번호 변경
+ * - packages/db seed.ts: 최초 관리자 발급 / test-accounts.ts: 시험 계정 재생성
+ * 계정 · 인증 기록은 역할·권한(목업 F2: /역할|계정|사용자|인증|비밀번호|잠금/ → role).
+ * 표에 없는 act는 종류 없음 — ‘전체’에서만 보인다(목업 F2처럼 설정으로 넘기지 않는다).
+ * 새 act를 쓰는 작업은 이 표와 시험(test/audit/audit-list.test.ts)에 한 줄을 더한다. domain으로 옮기는 것은 후속.
+ */
+export const ACT_KIND: Readonly<Record<string, AuditListKind>> = Object.freeze({
+  로그인: 'role',
+  '로그인 실패': 'role',
+  '로그인 잠김': 'role',
+  '비밀번호 변경': 'role',
+  '최초 관리자 발급': 'role',
+  '시험 계정 재생성': 'role',
+});
+
+/** act의 종류 — 표에 없으면 null */
+export function kindOfAct(act: string): AuditListKind | null {
+  return Object.hasOwn(ACT_KIND, act) ? ACT_KIND[act]! : null;
+}
+
+/** 그 종류에 드는 act 목록(질의 조건 act IN (…)) */
+export function actsOfKind(kind: AuditListKind): string[] {
+  return Object.keys(ACT_KIND).filter((a) => ACT_KIND[a] === kind);
+}
+
+/**
+ * 감리(auditor) 좁은 범위 — 목업 audOnly(63줄) `/^내려받기|공표|사전 반영/`: 내려받기로 시작하거나 공표 · 사전 반영이 든 act만.
+ * 기관 관리 기록(설정 · 계정)은 빠진다(29 R-12). P4(F-003)에서 조회 범위(시스템)까지 넓혀 정할 때까지 이 규칙만.
+ * 질의 조건(LIKE)과 판정 함수가 같은 표를 쓴다.
+ */
+export const AUDITOR_ACT_RULES: readonly { readonly prefix?: string; readonly contains?: string }[] = [
+  { prefix: '내려받기' },
+  { contains: '공표' },
+  { contains: '사전 반영' },
+];
+
+export function auditorVisibleAct(act: string): boolean {
+  return AUDITOR_ACT_RULES.some((r) => (r.prefix !== undefined ? act.startsWith(r.prefix) : act.includes(r.contains!)));
+}

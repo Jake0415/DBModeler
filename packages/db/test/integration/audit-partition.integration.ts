@@ -5,8 +5,8 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { sql } from 'drizzle-orm';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
-import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
-import { pinnedPostgresImage } from '../../../../apps/api/test/integration/pg.js';
+import type { StartedPostgreSqlContainer } from '@testcontainers/postgresql';
+import { startRolePg } from '../../../../apps/api/test/integration/pg.js';
 import { createDb, type Db } from '../../src/index.js';
 import { auditPartitionFor, auditPartitionsToEnsure, ensureAuditPartitions, insertAudit } from '../../src/audit.js';
 import { reservedIds } from '../../src/schema.js';
@@ -47,9 +47,10 @@ describe('감사 표 파티션 마이그레이션(0001) — 옛 스키마 행 �
   let legacyMaxId = 0;
 
   beforeAll(async () => {
-    container = await new PostgreSqlContainer(pinnedPostgresImage())
-      .withDatabase('neodb_it').withUsername('neodb').withPassword('neodb-it').start();
-    ({ db, pool } = createDb(container.getConnectionUri(), 4));
+    // T-P1-17: 역할을 만든 컨테이너에서 소유 계정(neodb_owner)으로 마이그레이션한다(0002가 역할 · 소유를 검사)
+    const pg = await startRolePg();
+    container = pg.container;
+    ({ db, pool } = createDb(pg.uri('neodb_owner'), 4));
     const old = onlyFirstMigration();
     try { await migrate(db, { migrationsFolder: old }); } finally { rmSync(old, { recursive: true, force: true }); }
     for (const r of LEGACY) {
@@ -245,6 +246,7 @@ describe('감사 표 파티션 마이그레이션(0001) — 옛 스키마 행 �
     const after = await pool.query('select count(*)::int as n from audit.events');
     expect(after.rows[0].n).toBe(before.rows[0].n);
     const applied = await pool.query('select count(*)::int as n from drizzle.__drizzle_migrations');
-    expect(applied.rows[0].n).toBe(2);
+    const journal = JSON.parse(readFileSync(join(migrations, 'meta/_journal.json'), 'utf8')) as { entries: unknown[] };
+    expect(applied.rows[0].n).toBe(journal.entries.length); // 0000 · 0001 · 0002(T-P1-17) …
   });
 });

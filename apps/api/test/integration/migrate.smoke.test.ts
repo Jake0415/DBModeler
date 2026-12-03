@@ -24,8 +24,15 @@ describe('통합 연기 시험: 마이그레이션 · 트랜잭션', () => {
     expect(rows.map((r) => r.t)).toEqual([
       'audit.events', 'audit.events_legacy', 'iam.reserved_ids', 'iam.sessions', 'iam.user_roles', 'iam.user_systems', 'iam.users',
     ]);
-    const applied = await pg.pool.query('select count(*)::int as n from drizzle.__drizzle_migrations');
+    // 마이그레이션 기록(drizzle 스키마)은 소유 계정만 읽는다 — 앱 계정 연결(pg.pool)은 권한이 없다(T-P1-17)
+    const applied = await pg.owner.pool.query('select count(*)::int as n from drizzle.__drizzle_migrations');
     expect(applied.rows[0].n).toBeGreaterThanOrEqual(1);
+  });
+
+  it('앱 시험 연결은 운영과 같은 앱 계정(neodb_app)이고 DDL 권한이 없다(T-P1-17)', async () => {
+    const { rows } = await pg.pool.query<{ u: string }>('select current_user as u');
+    expect(rows[0].u).toBe('neodb_app');
+    await expect(pg.pool.query('create table iam.x (id int)')).rejects.toMatchObject({ code: '42501' });
   });
 
   it('트랜잭션 안에서 오류가 나면 쓴 행이 모두 되돌려진다(롤백 경로)', async () => {

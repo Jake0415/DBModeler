@@ -1,0 +1,4 @@
+# 마이그레이션 SQL · 기록은 체크아웃(core.autocrlf)과 무관하게 LF — drizzle이 기록하는 해시가 파일 바이트 기준이라
+# Windows CRLF 체크아웃에서 해시가 달라진다(F-127, T-P1-17). 되돌리기 SQL도 해시 점검 기준이 같다.
+packages/db/migrations/** text eol=lf
+packages/db/rollback/** text eol=lf
