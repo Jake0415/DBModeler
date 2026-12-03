@@ -17,6 +17,7 @@ import { rawCodeOf } from '../../session/authError';
 import { authRedirect } from '../../session/authRedirect';
 import { failureSentence } from '../../session/failure';
 import { safeReturnTo } from '../../session/returnTo';
+import { Icon } from '../../shell/icons';
 import { useDocTitle } from '../useDocTitle';
 import { AUDIT_NEED, AUDIT_WHAT, CHIP_KINDS, DEFAULT_FILTERS, KN, MORE_KINDS, PERS, PN, countText, emptyKind, isFiltered, listQuery, readFilters, writeFilters, type Filters, type Kind, type Per } from './filters';
 import { mergePages, toRow } from './rows';
@@ -177,7 +178,7 @@ export function AuditPage() {
             <td>
               <span className={r.badge.cls}>{r.badge.text}</span>
             </td>
-            <td>
+            <td className="wrap">
               {r.target.href ? (
                 <Link className="mono" to={r.target.href}>
                   {r.target.text}
@@ -217,6 +218,9 @@ export function AuditPage() {
       {scope === 'auditor' ? (
         <div className="pad u-pb-0">
           <div className="banner info">
+            <i data-ic="info">
+              <Icon name="info" size={14} />
+            </i>
             <div className="caption">
               <b>감리 보기</b> — 조회 범위({me.systems.join(' · ') || '—'})의 끝난 결재 · 사전 반영 · 공표 · 영구 삭제 기록만 보입니다. 기관 관리 기록(설정 · 계정)은 기관 담당자에게 요청하세요.
             </div>
