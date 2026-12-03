@@ -13,6 +13,8 @@ import { mkdirSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, relative } from 'node:path';
 
 export const TASK_FILE = 'vitest-tasks.json';
+/** 통합 시험(vitest.integration.config.ts) 실행 사실 — 단위 기록과 파일이 섞이지 않게 따로(T-P1-F083) */
+export const INTEGRATION_TASK_FILE = 'vitest-integration-tasks.json';
 export const TASK_FILE_VERSION = 1;
 
 const relFile = (moduleId, root) => relative(root, String(moduleId)).replace(/\\/g, '/');
@@ -74,6 +76,24 @@ export function parseTaskFile(text) {
   const t = data.tests.findIndex((x) => !x || !isStr(x.file) || typeof x.name !== 'string' || !isStr(x.mode) || !isStr(x.state) || typeof x.fails !== 'boolean');
   if (t >= 0) return bad(`tests[${t}] 의 형식이 다르다(file · name · mode · state · fails)`);
   return { tasks: data, problem: null };
+}
+
+/**
+ * 여러 실행 사실 기록(단위 · 통합)을 하나로 합친다 — trace:check 가 행 판정 · 끝 관문에 쓴다(T-P1-F083).
+ * parts: [{ file(기록 파일 이름), text(글 — 없으면 null) }]. 하나라도 없거나 읽을 수 없으면 tasks = null · problem = '<파일> <이유>'
+ * (판정할 수 없음 = 통과 아님). 합친 reason 은 하나라도 interrupted 면 interrupted, failed 면 failed.
+ */
+export function mergeTaskFiles(parts) {
+  const all = [];
+  for (const { file, text } of parts) {
+    if (text == null) return { tasks: null, problem: `${file} 없음` };
+    const { tasks, problem } = parseTaskFile(text);
+    if (!tasks) return { tasks: null, problem: `${file} ${problem}` };
+    all.push(tasks);
+  }
+  const reasons = all.map((t) => t.reason);
+  const reason = ['interrupted', 'failed'].find((r) => reasons.includes(r)) ?? reasons[0] ?? null;
+  return { tasks: { version: TASK_FILE_VERSION, runner: 'vitest', reason, modules: all.flatMap((t) => t.modules), tests: all.flatMap((t) => t.tests) }, problem: null };
 }
 
 export default class NeodbTaskReporter {
