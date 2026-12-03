@@ -171,12 +171,21 @@ export function parseUpdateUser(body: unknown): UserPatch {
   return readFields(body, PATCH_KEYS);
 }
 
+/**
+ * 지금 상태 + 수정 → 합친 상태(검사 없이 — 조회 범위만 정규화). 자기 보호 판정은 이 값으로 입력 검사보다 먼저 한다
+ * (필수 칸이 빈 시드 계정이 자기 역할을 바꾸려 해도 400이 아니라 403).
+ */
+export function mergeUserPatch(cur: UserState, p: UserPatch): UserState {
+  const next: UserState = { ...cur };
+  for (const k of STATE_KEYS) if (p[k] !== undefined) (next as unknown as Record<string, unknown>)[k] = p[k];
+  const viewScope = next.viewScope === defaultViewScope(next.kind) ? null : next.viewScope;
+  return { ...next, viewScope, viewWhy: viewScope ? next.viewWhy : null };
+}
+
 /** 지금 상태 + 수정 → 바뀐 뒤 상태(검사 · 정규화 포함) */
 export function applyUserPatch(cur: UserState, p: UserPatch): UserState {
   if (p.roles !== undefined && !p.roles.length && p.viewOnly !== true) throw requiredSelect('roles');
-  const next: UserState = { ...cur };
-  for (const k of STATE_KEYS) if (p[k] !== undefined) (next as unknown as Record<string, unknown>)[k] = p[k];
-  return checkState(next);
+  return checkState(mergeUserPatch(cur, p));
 }
 
 /** 사용 중지 사유 — 필수(14:49 · 목업 724줄) */

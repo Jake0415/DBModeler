@@ -185,6 +185,8 @@ describe('통합: 설정 › 사용자 API(T-P1-05)', () => {
 
   describe('자기 보호 — 자기 역할 · 담당 · 소속 · 계정 상태는 스스로 바꿀 수 없다', () => {
     it('자기 역할 · 담당 · 소속 변경과 계정 관리는 403 FORBIDDEN_SELF_ROLE_CHANGE, 연락처 · 이름은 바꿀 수 있다', async () => {
+      // 시드 계정처럼 필수 칸(전화)이 빈 사람도 자기 역할 변경은 입력 검사(400)보다 먼저 403이다
+      await pg.db.update(schema.users).set({ phone: '' }).where(eq(schema.users.id, 'adm1'));
       for (const body of [{ roles: ['admin', 'modeler'] }, { roles: [], viewOnly: true }, { systems: ['RQMS'] }, { kind: 'out', until: '2027-01-01' }]) {
         const r = await patch('adm1', body);
         expect(r.status).toBe(403);

@@ -11,6 +11,7 @@ import {
   USER_Q_MAX,
   applyUserPatch,
   encodeUserCursor,
+  mergeUserPatch,
   parseCreateUser,
   parseStopWhy,
   parseUpdateUser,
@@ -179,6 +180,13 @@ describe('수정 입력 — 보낸 칸만 바꾸고 바뀐 상태 전체를 다�
   it('필수 칸을 비우면 400 · 담당 시스템을 비우면 400', () => {
     expect(caught(() => applyUserPatch(STATE, parseUpdateUser({ mail: '' }))).body).toMatchObject({ code: 'VALIDATION_REQUIRED_INPUT', field: 'mail' });
     expect(caught(() => applyUserPatch(STATE, parseUpdateUser({ systems: [] }))).body).toMatchObject({ code: 'VALIDATION_REQUIRED_SELECT', field: 'systems' });
+  });
+
+  it('합치기(mergeUserPatch)는 검사 없이 — 필수 칸이 비어 있어도 던지지 않고, 조회 범위 기본값은 예외가 아니다', () => {
+    const blank = { ...STATE, phone: '' };
+    expect(mergeUserPatch(blank, parseUpdateUser({ roles: [] }))).toEqual({ ...blank, roles: [] });
+    expect(mergeUserPatch(STATE, parseUpdateUser({ viewScope: 'org', viewWhy: 'x' }))).toEqual(STATE);
+    expect(selfProtectedChange(STATE, mergeUserPatch(STATE, parseUpdateUser({ viewScope: 'org' })))).toBe(false);
   });
 
   it('소속을 바꿔 조회 범위 예외가 기본값과 같아지면 예외를 지운다', () => {

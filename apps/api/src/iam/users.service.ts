@@ -14,6 +14,7 @@ import {
   SOON_DAYS,
   applyUserPatch,
   encodeUserCursor,
+  mergeUserPatch,
   parseCreateUser,
   parseStopWhy,
   parseUpdateUser,
@@ -195,8 +196,9 @@ export class UsersService {
     const changed = await this.write(async (tx) => {
       const cur = await this.load(tx, id);
       const prev = toState(cur);
+      // 자기 보호는 입력 검사보다 먼저(15:75) — 합친 값으로 판정
+      if (actor.id === id && selfProtectedChange(prev, mergeUserPatch(prev, patch))) throw fail('FORBIDDEN_SELF_ROLE_CHANGE');
       const next = applyUserPatch(prev, patch);
-      if (actor.id === id && selfProtectedChange(prev, next)) throw fail('FORBIDDEN_SELF_ROLE_CHANGE');
       const d = describeUserChange(prev, next);
       if (!d.changed) return false;
       const activeAfter = cur.status !== 'stopped' && next.roles.includes('admin');
