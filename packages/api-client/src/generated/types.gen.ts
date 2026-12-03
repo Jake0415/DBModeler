@@ -24,27 +24,6 @@ export type ApiError = {
     message: string;
 };
 
-export type AuditEvent = {
-    act: string;
-    actorId: string | null;
-    actorName: string | null;
-    after: {
-        [key: string]: unknown;
-    } | null;
-    at: string;
-    before: {
-        [key: string]: unknown;
-    } | null;
-    forId: string | null;
-    id: string;
-    ip: string | null;
-    kind: 'admin' | 'work';
-    result: 'ok' | 'denied' | 'failed';
-    sysCode: string | null;
-    target: string;
-    why: string;
-};
-
 export type AuditEventPage = {
     counts: {
         /**
@@ -152,35 +131,6 @@ export type Me = {
 export type Ok = {
     ok: true;
 };
-
-export type AuditListEventsData = {
-    body?: never;
-    path?: never;
-    query?: never;
-    url: '/api/v1/audit';
-};
-
-export type AuditListEventsErrors = {
-    /**
-     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
-     */
-    401: ApiError;
-    /**
-     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN
-     */
-    403: ApiError;
-};
-
-export type AuditListEventsError = AuditListEventsErrors[keyof AuditListEventsErrors];
-
-export type AuditListEventsResponses = {
-    /**
-     * 감사 로그 최근 50건
-     */
-    200: Array<AuditEvent>;
-};
-
-export type AuditListEventsResponse = AuditListEventsResponses[keyof AuditListEventsResponses];
 
 export type AuditLogListEventsData = {
     body?: never;

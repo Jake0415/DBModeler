@@ -48,7 +48,7 @@ function one(raw: Record<string, unknown>, k: string): string | undefined {
 
 /** 목업 listMatch의 normQ와 같은 정규화 — NFC · 전각 ASCII → 반각 · 전각 공백 → 공백 · 소문자 · 앞뒤 공백 제거 */
 export const normSearch = (s: string) =>
-  s.normalize('NFC').replace(/[！-～]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0)).replace(/　/g, ' ').toLowerCase().trim();
+  s.normalize('NFC').replace(/[\uFF01-\uFF5E]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0)).replace(/\u3000/g, ' ').toLowerCase().trim();
 
 /** 검색 단어 — 공백으로 나눈다(목업 listMatch: 단어는 모두 맞아야 하고, 한 단어는 한 칸 안에서 맞아야 한다) */
 export const searchWords = (q: string) => normSearch(q).split(/\s+/).filter(Boolean);
