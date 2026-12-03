@@ -93,6 +93,14 @@ export class MuxSession {
     return encoding.toUint8Array(e);
   }
 
+  /** 이 연결을 스스로 닫는 프레임(provider가 destroy 때 보내는 CLOSE 메시지와 같다) — 서버는 받는 대로 이 문서 연결을 떼어 낸다 */
+  closeFrame(): Uint8Array {
+    const e = encoding.createEncoder();
+    encoding.writeVarString(e, this.address);
+    encoding.writeVarUint(e, MSG_CLOSE);
+    return encoding.toUint8Array(e);
+  }
+
   hasMark(key: string): boolean {
     return this.doc.getMap('marks').has(key);
   }
@@ -271,6 +279,15 @@ export class MuxSocket {
   async judged(expect: Map<MuxSession, number> | [MuxSession, number][], timeoutMs = 10_000): Promise<void> {
     const want = [...expect];
     await waitFor(() => want.every(([s, n]) => s.statuses.length + s.closeReasons.length >= n) || this.closed, timeoutMs, '다중 연결 쓰기 판정');
+  }
+
+  /**
+   * 보낸 것을 다 내보낸 뒤 소켓을 닫는다(TCP FIN) — 서버는 앞서 쓴 조각을 읽은 **뒤에** 소켓이 닫힌 것을 안다.
+   * destroy()는 아직 나가지 않은 조각을 버릴 수 있어서, '보내고 곧바로 끊긴 클라이언트'를 흉내 낼 때는 이것을 쓴다.
+   */
+  end(): void {
+    this.closed = true;
+    this.socket.end();
   }
 
   destroy(): void {

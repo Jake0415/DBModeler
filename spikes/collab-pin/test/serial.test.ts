@@ -7,7 +7,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'vitest';
 import type pg from 'pg';
 import * as Y from 'yjs';
-import { SpikeClient, handUpdate, sleep, waitFor } from '../src/client.ts';
+import { SpikeClient, handUpdate, sleep, waitFor, waitForAsync } from '../src/client.ts';
 import { makePool } from '../src/db.ts';
 import { Api, docName, startServer } from '../src/harness.ts';
 import type { ServerHandle } from '../src/harness.ts';
@@ -423,5 +423,261 @@ describe('여러 소켓 · 여러 회차', () => {
     for (const who of [w, b, ...sessions]) expect(marksOf(who)).toEqual(expected);
     // 실제로 겹쳤는가: 묶음마다 뒤의 세 프레임이 차례를 기다렸다
     expect(st.stats?.serial.waited).toBe(ROUNDS * 2 * 3);
+  });
+});
+
+describe('쓰기 구간은 예외 · 끊김에서도 풀린다', () => {
+  test('자격 확인에서 끊기는 연결(세션 만료)의 쓰기가 같은 틱에 섞여도 그 메시지는 구간에 들어가지 않고, 같은 틱의 서로 기대는 쓰기는 모두 반영된다', async () => {
+    const doc = docName('serial-expired');
+    const w = await open(doc, await api.editor('park', doc));
+    const b = await open(doc, await api.editor('choi', doc));
+    const m = await mux();
+    await api.grant('lee', doc, 'edit');
+    const TTL = 2_000;
+    const issuedAt = Date.now();
+    const sGone = await m.open(doc, await api.session('lee', TTL));
+    const kim = await api.editor('kim', doc);
+    const s1 = await m.open(doc, kim);
+    const s2 = await m.open(doc, kim);
+    await sleep(Math.max(0, issuedAt + TTL + 300 - Date.now())); // 세션이 만료될 때까지 — 연결은 붙은 채다(다음 메시지 수신 때 끊긴다)
+    const before = (await status(doc)).stats?.serial;
+    const [u1, u2] = chainOf(['e1', 'e2']);
+    const [uGone] = chainOf(['gone']);
+
+    m.sendTogether([sGone.frame('update', uGone), s1.frame('update', u1), s2.frame('update', u2)]);
+    await m.judged([
+      [sGone, 1],
+      [s1, 1],
+      [s2, 1],
+    ]);
+    await drained(w, [b, s1, s2], 'drained');
+
+    expect({ gone: seen(sGone), s1: seen(s1), s2: seen(s2) }).toEqual({
+      gone: { status: [], acks: 0, notices: [], closed: ['session-expired'] }, // 판정에 이르지 못하고 끊겼다(beforeHandleMessage)
+      s1: OK,
+      s2: OK,
+    });
+    const st = await status(doc);
+    const log = await api.replay(doc);
+    expect({
+      rows: (await api.updateRows(doc)).count,
+      marksInLog: marksOf({ doc: log.ydoc }),
+      pending: st.pending,
+      stashed: st.stats?.stashed,
+      drift: st.stats?.shadow.drift,
+      closedSession: st.stats?.closed.session,
+      hashes: st.hash === stateHash(log.ydoc) && st.shadowHash === st.hash,
+    }).toEqual({ rows: 3, marksInLog: ['drained', 'e1', 'e2'], pending: NO_PENDING, stashed: 0, drift: 0, closedSession: 1, hashes: true });
+    // 구간에 들어간 것은 s1 · s2 · 뒤따르는 쓰기 셋뿐이다(끊긴 메시지는 들어가지 않았다). 기다린 것은 s2 하나
+    const now = st.stats?.serial;
+    expect({ entered: (now?.entered ?? NaN) - (before?.entered ?? NaN), waited: (now?.waited ?? NaN) - (before?.waited ?? NaN), unjudged: now?.unjudged }).toEqual({ entered: 3, waited: 1, unjudged: 0 });
+    for (const who of [w, b, s1, s2]) expect(marksOf(who)).toEqual(['drained', 'e1', 'e2']);
+  });
+
+  test('스스로 닫은 연결의 큐에 남아 있던 쓰기도 구간에서 차례로 판정받고(Hocuspocus는 연결을 닫을 때 그 연결의 큐를 비우지 않는다), 구간은 풀린다', async () => {
+    const doc = docName('serial-closed');
+    const w = await open(doc, await api.editor('park', doc));
+    const b = await open(doc, await api.editor('choi', doc));
+    const m = await mux();
+    const kim = await api.editor('kim', doc);
+    const sA = await m.open(doc, kim);
+    const sB = await m.open(doc, kim);
+    const sStay = await m.open(doc, kim);
+    const before = (await status(doc)).stats?.serial;
+    const [u1, u2] = chainOf(['c1', 'c2']);
+
+    // 한 조각: 두 연결이 저마다 [닫기 → 쓰기]를 보낸다. 쓰기는 그 연결이 서버에서 떼어진 뒤에 처리되고, 뒤 연결의 쓰기는 앞 연결의 쓰기에 기댄다
+    m.sendTogether([sA.closeFrame(), sA.frame('update', u1), sB.closeFrame(), sB.frame('update', u2)]);
+    await waitFor(() => sA.closeReasons.length > 0 && sB.closeReasons.length > 0, 5_000, '닫기 응답');
+    await drained(w, [b, sStay], 'drained');
+
+    // 떼어진 연결의 쓰기도 평소처럼 판정받는다(반영) — 저장 ACK는 붙어 있는 연결에만 가므로 받지 못한다
+    const LEFT = { status: [true], acks: 0, notices: [], closed: ['provider_initiated'] };
+    expect({ a: seen(sA), b: seen(sB) }).toEqual({ a: LEFT, b: LEFT });
+    const st = await status(doc);
+    const log = await api.replay(doc);
+    expect({
+      rows: (await api.updateRows(doc)).count,
+      marksInLog: marksOf({ doc: log.ydoc }),
+      pending: st.pending,
+      stashed: st.stats?.stashed,
+      drift: st.stats?.shadow.drift,
+      outOfSync: st.stats?.rejected.outOfSync,
+      kim: st.connectionList.filter((c) => c.userId === 'kim').map((c) => c.id),
+      hashes: st.hash === stateHash(log.ydoc) && st.shadowHash === st.hash,
+    }).toEqual({ rows: 3, marksInLog: ['c1', 'c2', 'drained'], pending: NO_PENDING, stashed: 0, drift: 0, outOfSync: 0, kim: [sStay.connId], hashes: true });
+    // 두 쓰기가 실제로 겹쳤고(뒤의 것이 기다렸다), 구간은 풀려 뒤따르는 쓰기가 들어갔다
+    const now = st.stats?.serial;
+    expect({ entered: (now?.entered ?? NaN) - (before?.entered ?? NaN), waited: (now?.waited ?? NaN) - (before?.waited ?? NaN), unjudged: now?.unjudged }).toEqual({ entered: 3, waited: 1, unjudged: 0 });
+    for (const who of [w, b, sStay]) expect(marksOf(who)).toEqual(['c1', 'c2', 'drained']);
+  });
+
+  test('한 틱에 쓰기를 보내고 곧바로 끊긴 소켓: 보낸 쓰기는 판정대로 저장되고, 그 뒤 같은 문서의 쓰기가 평소대로 돈다(구간이 잡힌 채 남지 않는다)', async () => {
+    const doc = docName('serial-hangup');
+    const w = await open(doc, await api.editor('park', doc));
+    const b = await open(doc, await api.editor('choi', doc));
+    const m = await mux();
+    const kim = await api.editor('kim', doc);
+    const s1 = await m.open(doc, kim);
+    const sBad = await m.open(doc, kim);
+    const s2 = await m.open(doc, kim);
+    const tab = new Y.Doc();
+    const [u1, u2] = chainOf(['h1', 'h2'], tab);
+    const bad = handUpdate('cyclic', true);
+
+    m.sendTogether([s1.frame('update', u1), sBad.frame('update', bad), s2.frame('update', u2)]);
+    m.end(); // 서버는 이 조각을 읽은 뒤에야 소켓이 닫힌 것을 안다 — 판정 · 저장 ACK를 받을 연결은 그때 이미 없다
+    await waitForAsync(async () => (await status(doc)).connectionList.every((c) => c.userId !== 'kim'), 5_000, '끊긴 소켓의 연결들이 서버에서 빠짐');
+    await drained(w, [b], 'drained-1');
+
+    let st = await status(doc);
+    let log = await api.replay(doc);
+    // 받은 묶음 둘(서로 기댄다)은 저장됐고, 거부 묶음의 독립 편집 x는 어디에도 없다
+    expect({
+      rows: (await api.updateRows(doc)).count,
+      marksInLog: marksOf({ doc: log.ydoc }),
+      pending: st.pending,
+      stashed: st.stats?.stashed,
+      drift: st.stats?.shadow.drift,
+      outOfSync: st.stats?.rejected.outOfSync,
+      connections: st.connections,
+      hashes: st.hash === stateHash(log.ydoc) && st.shadowHash === st.hash,
+    }).toEqual({ rows: 3, marksInLog: ['drained-1', 'h1', 'h2'], pending: NO_PENDING, stashed: 0, drift: 0, outOfSync: 1, connections: 2, hashes: true });
+    expect(st.stats?.serial).toMatchObject({ waited: 2, maxWaiting: 2, unjudged: 0 });
+    expect(marksOf(b)).toEqual(['drained-1', 'h1', 'h2']);
+
+    // 그 뒤 새 소켓의 한 틱 묶음도 평소대로 — 끊긴 소켓이 보낸 편집 바로 뒤에 이어지는 편집 둘
+    const m2 = await mux();
+    const t1 = await m2.open(doc, kim);
+    const t2 = await m2.open(doc, kim);
+    const [u3, u4] = chainOf(['h3', 'h4'], tab);
+    m2.sendTogether([t1.frame('update', u3), t2.frame('update', u4)]);
+    await m2.judged([
+      [t1, 1],
+      [t2, 1],
+    ]);
+    await drained(w, [b, t1, t2], 'drained-2');
+    expect([seen(t1), seen(t2)]).toEqual([OK, OK]);
+    st = await status(doc);
+    log = await api.replay(doc);
+    expect({ marksInLog: marksOf({ doc: log.ydoc }), pending: st.pending, hashes: st.hash === stateHash(log.ydoc) && st.shadowHash === st.hash }).toEqual({
+      marksInLog: ['drained-1', 'drained-2', 'h1', 'h2', 'h3', 'h4'],
+      pending: NO_PENDING,
+      hashes: true,
+    });
+    expect(st.stats?.serial).toMatchObject({ waited: 3, unjudged: 0 });
+  });
+
+  test('한 틱에 겹치는 쓰기가 흐르는 도중 고정: 반영했다고 답한 쓰기는 모두 고정 순번까지 저장돼 있고, 거부한 쓰기는 아무것도 남기지 않는다(문 닫기도 쓰기 구간에서 한다)', async () => {
+    const CONNS = 4;
+    const AFTER = 5; // 고정 응답을 받은 뒤에 더 보내는 묶음 수 — 모두 거부돼야 한다
+    const doc = docName('serial-pin-race');
+    const w = await open(doc, await api.editor('park', doc));
+    const b = await open(doc, await api.editor('choi', doc));
+    const m = await mux();
+    const kim = await api.editor('kim', doc);
+    const ss: MuxSession[] = [];
+    for (let k = 0; k < CONNS; k++) ss.push(await m.open(doc, kim));
+    const tab = new Y.Doc();
+    const keysOf: string[][] = ss.map(() => []);
+    let pinned: { status: number; body: PinBody } | null = null;
+    let pinning: Promise<unknown> | null = null;
+    let bursts = 0;
+    let after = 0;
+    // 묶음마다 탭 하나의 연속 편집 넷을 연결 넷에 나눠 싣는다 — 뒤의 것은 앞의 것에 기댄다(묶음을 넘어서도). 한 건이라도 잘못 거부되면 그 뒤가 줄줄이 걸린다
+    while (after < AFTER) {
+      if (bursts >= 2_000) throw new Error('고정 응답이 오지 않는다');
+      const keys = ss.map((_, k) => `r${bursts}:${k}`);
+      const ups = chainOf(keys, tab);
+      m.sendTogether(ss.map((s, k) => s.frame('update', ups[k])));
+      keys.forEach((key, k) => keysOf[k].push(key));
+      bursts++;
+      if (bursts === 20) pinning = server.rpc<PinBody>('POST', '/pin', { doc, key: 'submit-1' }).then((r) => (pinned = r));
+      if (pinned !== null) after++;
+      await sleep(1);
+    }
+    await pinning;
+    await m.judged(ss.map((s) => [s, bursts]));
+    const p = pinned as unknown as { status: number; body: PinBody };
+    expect(p.status, JSON.stringify(p.body)).toBe(200);
+
+    // 문은 묶음과 묶음 사이에서 닫혔다: 연결마다 '반영 … 반영, 거부 … 거부'이고 넘어가는 자리가 네 연결 모두 같다
+    const accepted = ss[0].statuses.filter(Boolean).length;
+    expect(accepted).toBeGreaterThanOrEqual(1);
+    expect(bursts - accepted).toBeGreaterThanOrEqual(AFTER);
+    await waitFor(() => ss.every((s) => s.ackedCount === accepted), 5_000, '반영된 쓰기의 저장 ACK');
+    await sleep(150);
+    const THEN_PINNED = { status: [...Array(accepted).fill(true), ...Array(bursts - accepted).fill(false)], acks: accepted, notices: Array(bursts - accepted).fill('pinned'), closed: [] };
+    expect(ss.map(seen)).toEqual(ss.map(() => THEN_PINNED));
+
+    const acceptedKeys = keysOf.flatMap((keys) => keys.slice(0, accepted)).sort();
+    const st = await status(doc);
+    const log = await api.replay(doc, p.body.seq);
+    expect({
+      pinSeq: p.body.seq,
+      rowsUpToPin: log.rows,
+      rowsAfterPin: await api.rowsAfter(doc, p.body.seq),
+      marksInPinned: marksOf({ doc: log.ydoc }),
+      replayHash: stateHash(log.ydoc),
+      serverHash: st.hash,
+      shadowHash: st.shadowHash,
+    }).toEqual({ pinSeq: accepted * CONNS, rowsUpToPin: accepted * CONNS, rowsAfterPin: 0, marksInPinned: acceptedKeys, replayHash: p.body.hash, serverHash: p.body.hash, shadowHash: p.body.hash });
+    expect({
+      rejectedPinned: st.stats?.rejected.pinned,
+      outOfSync: st.stats?.rejected.outOfSync,
+      leaked: st.stats?.leakedWrites,
+      pending: st.pending,
+      stashed: st.stats?.stashed,
+      drift: st.stats?.shadow.drift,
+    }).toEqual({ rejectedPinned: (bursts - accepted) * CONNS, outOfSync: 0, leaked: 0, pending: NO_PENDING, stashed: 0, drift: 0 });
+    // 묶음마다 뒤의 세 프레임이 차례를 기다렸다 — 고정 중에 거부된 묶음도 같은 구간에서 판정받는다
+    expect(st.stats?.serial).toMatchObject({ waited: bursts * (CONNS - 1), maxWaiting: CONNS - 1, unjudged: 0 });
+    // 방송: 다른 참가자도, 같은 소켓의 연결들도 고정 상태 그대로다
+    for (const who of [w, b, ...ss]) expect(marksOf(who)).toEqual(acceptedKeys);
+  });
+});
+
+describe('연결 id · 탐침', () => {
+  test('연결마다 다른 id를 받고(한 소켓의 연결들도), 탐침 응답은 요청한 그 연결로만 온다 — 조회 권한 연결도 답을 받고, 모르는 요청 · 깨진 요청은 흘려 보낸다', async () => {
+    const doc = docName('serial-probe');
+    const a = await open(doc, await api.editor('kim', doc));
+    const v = await open(doc, await api.viewer('lee', doc));
+    const m = await mux();
+    const park = await api.editor('park', doc);
+    const s1 = await m.open(doc, park);
+    const s2 = await m.open(doc, park);
+    a.mark('m1');
+    await a.saved();
+    await waitFor(() => [v, s1, s2].every((x) => x.hasMark('m1')), 5_000, '방송 도착');
+    await waitFor(() => s1.connId !== null && s2.connId !== null, 5_000, '연결 id 알림');
+
+    // 서버가 붙인 id: 연결마다 다르다 — 같은 소켓 · 같은 세션의 두 연결도. 상태 RPC에 같은 id로 보인다
+    const ids = [a.connId, v.connId, s1.connId, s2.connId];
+    expect(ids.every((id) => typeof id === 'string' && id.length > 0)).toBe(true);
+    expect(new Set(ids).size).toBe(4);
+    const st = await status(doc);
+    expect(st.connectionList.map((c) => ({ ...c })).sort((x, y) => x.id.localeCompare(y.id))).toEqual(
+      [
+        { id: a.connId, userId: 'kim', readOnly: false },
+        { id: v.connId, userId: 'lee', readOnly: true },
+        { id: s1.connId, userId: 'park', readOnly: false },
+        { id: s2.connId, userId: 'park', readOnly: false },
+      ].sort((x, y) => (x.id as string).localeCompare(y.id as string)),
+    );
+
+    // 모르는 요청 · 깨진 요청은 흘려 보낸다(서버는 그대로 돈다). 그 뒤의 탐침은 답을 받는다
+    a.provider.sendStateless('JSON이 아니다 {');
+    a.provider.sendStateless(JSON.stringify({ t: 'probe' })); // nonce 없음
+    a.provider.sendStateless(JSON.stringify({ t: 'unknown', nonce: 'x' }));
+    a.provider.sendStateless(JSON.stringify(null));
+    const ra = await a.probe();
+    const rv = await v.probe();
+    const want = { status: 'edit', seq: 1, hash: st.hash };
+    expect({ conn: ra.conn, userId: ra.userId, status: ra.status, seq: ra.seq, hash: ra.hash }).toEqual({ conn: a.connId, userId: 'kim', ...want });
+    expect({ conn: rv.conn, userId: rv.userId, status: rv.status, seq: rv.seq, hash: rv.hash }).toEqual({ conn: v.connId, userId: 'lee', ...want });
+    // 응답은 그 연결로만: a · v가 물은 것은 같은 문서의 다른 연결(한 소켓의 두 연결 포함)에 가지 않았다
+    await sleep(100);
+    expect([s1.probes.length, s2.probes.length]).toEqual([0, 0]);
+    expect((await status(doc)).connections).toBe(4);
   });
 });
