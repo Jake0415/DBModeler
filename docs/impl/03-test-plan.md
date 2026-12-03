@@ -44,7 +44,7 @@
 | **G3 묶음 통합** | 조정자가 만든 통합 worktree(`bundle-<묶음>`) | T6 · T7(그 묶음 행) → T8(그 묶음 시나리오) → T9(그 묶음 권한 + **앞 묶음 전체 권한 회귀**) — 차례로. 조정자가 지시서의 **필수 사례 목록**(§0-6)과 보고를 대조 | 실패 0 · 빠진 사례 0 · 권한 미실행 0 |
 | **G4 병합 직전** | 조정자 · main | `git diff --stat main...<브랜치> -- e2e/rbac/perm-matrix.json docs/impl/rbac-matrix.md` 비어 있음(승인된 변경 제외) → `git merge --no-ff` → `npm run build` · `npm run lint`(P1 T-P1-01 뒤) · `npm test` | 빌드 · 린트 · 시험 통과, 실패면 병합 되돌림 |
 | **G5 묶음 끝** | 리뷰어 · 조정자 | 반론 리뷰(읽기 전용) · 그 묶음 followups 정리 · T11(성능 기준이 있는 묶음 — §3-1 표의 합격값) | 반론 리뷰 치명 · 높음 0 · 그 묶음 성능 항목 합격(미측정 = 실패) |
-| **G6 단계 끝** | 조정자 · 깨끗한 main(커밋 · push 뒤) | ① 관문 DB 준비(T-P1-11이 만드는 `npm run e2e:db:prepare` — main 전용 관문 DB `neodb_gate`를 만들고 마이그레이션 · 시드 · TEMPLATE, `.env`가 그 DB를 가리키는지 확인. `worktree-env.ps1`은 main에서 돌지 않는다) ② `npm run build` · `npm run lint`(`npm test` · `npm run test:integration`은 ④ `trace:test`가 함께 돌린다) ③ 목업 변경 대조(§0-5) → `npm run trace:extract`(바뀌었으면 커밋) ④ `npm run trace:test` ⑤ **러너 결과 직접 확인**(§0-8): `.trace/runs/<시각>/meta.json`의 러너별 종료 코드 0(필수: vitest · integration), `vitest.json` · `integration.json`의 실패 0 · 건너뜀 0, Playwright 결과 JSON에서 상태가 `failed` · `timedOut` · `interrupted` · `skipped`인 시험 0이고 **예상 상태(`expectedStatus`)가 `failed`인 시험(`test.fail`) 0**(배정 단계가 뒤인 MS fixme만 예외 — 목록을 보고) ⑥ `npm run trace:check -- --phase Pn --gate end --report` → `trace/coverage.md` 커밋 ⑦ 필수 사례 목록 대조(§0-6) · 제외 목록(§0-7) · 그 단계 T11 · T12 · T13 결과 | **P1 ~ Pn 모든 행 통과 또는 제외**, 러너 실패 · 건너뜀 0, 실행 커밋 = HEAD · 변경 없음 · 지문 일치 · Playwright 결과 있음, 빠진 사례 0, **그 단계 T11 · T12 · T13 항목 실패 0 · 미실행 0** |
+| **G6 단계 끝** | 조정자 · 깨끗한 main(커밋 · push 뒤) | ① 관문 DB 준비(T-P1-11a가 만드는 `npm run e2e:db:prepare` — main 전용 관문 DB `neodb_gate`를 만들고 마이그레이션 · 시드 · TEMPLATE, `.env`가 그 DB를 가리키는지 확인. `worktree-env.ps1`은 main에서 돌지 않는다) ② `npm run build` · `npm run lint`(`npm test` · `npm run test:integration`은 ④ `trace:test`가 함께 돌린다) ③ 목업 변경 대조(§0-5) → `npm run trace:extract`(바뀌었으면 커밋) ④ `npm run trace:test` ⑤ **러너 결과 직접 확인**(§0-8): `.trace/runs/<시각>/meta.json`의 러너별 종료 코드 0(필수: vitest · integration), `vitest.json` · `integration.json`의 실패 0 · 건너뜀 0, Playwright 결과 JSON에서 상태가 `failed` · `timedOut` · `interrupted` · `skipped`인 시험 0이고 **예상 상태(`expectedStatus`)가 `failed`인 시험(`test.fail`) 0**(배정 단계가 뒤인 MS fixme만 예외 — 목록을 보고) ⑥ `npm run trace:check -- --phase Pn --gate end --report` → `trace/coverage.md` 커밋 ⑦ 필수 사례 목록 대조(§0-6) · 제외 목록(§0-7) · 그 단계 T11 · T12 · T13 결과 | **P1 ~ Pn 모든 행 통과 또는 제외**, 러너 실패 · 건너뜀 0, 실행 커밋 = HEAD · 변경 없음 · 지문 일치 · Playwright 결과 있음, 빠진 사례 0, **그 단계 T11 · T12 · T13 항목 실패 0 · 미실행 0** |
 | **G7 최종 인수 (P6)** | 조정자 + 사람 | 전체 회귀(G6을 P6으로) · T11 전체(§3-1 표) · T12 보안 사례 전부(§3-2) · T13 운영(§3-3) · 사람 확인 체크리스트(§6) | 미실행 0 · 실패 0 · 사람이 인수 확인 |
 
 \* `npm run lint` · Playwright · CI는 P1(T-P1-01 · T-P1-11)에서 만든다. 그 전 작업은 있는 명령만 돌리고, T-P1-11 병합 뒤 S-01 등으로 앞 작업을 **한꺼번에** 검증한다(조정자 §5-8 P1 예외).
@@ -149,7 +149,8 @@
 | `npm run lint` · CI · `npm run test:integration` | T-P1-01 |
 | Playwright 의존성 · 브라우저 설치 · 루트 스크립트(`e2e`, `e2e:db:prepare`) — 루트 package.json은 계약 담당 소유 | **T-P1-11a**(계약) → T-P1-11(QA) |
 | CI에 E2E 연결 · CI에서 Playwright 결과가 생기는지 확인 | **T-P1-01b**(계약, T-P1-11 뒤) |
-| Playwright 설정 · 역할별 storageState · TEMPLATE 초기화 · main 관문 DB(`e2e:db:prepare`) · `trace:test`가 Playwright 결과를 남기는지 | T-P1-11 |
+| Playwright 설정 · main 관문 DB(`e2e:db:prepare`) · `trace:test`가 Playwright 결과를 남기는지(확인) | T-P1-11a |
+| 역할별 storageState · TEMPLATE으로 시나리오 DB 초기화 | T-P1-11 |
 | 목업 상태 전수 E2E · `e2e/states/expected-roles.json` · 제목 형식 · 생성된 시험이 `[MS-…]`로 인식되는지(정적 · 실행) | T-P1-16 |
 | 권한 감사 틀(perm-matrix → API · 화면 검사) | T-P1-12 |
 | 성능 측정 틀(`e2e/perf/`) | T-P2-104(검색 기준선)에서 시작, 묶음마다 더함 |
