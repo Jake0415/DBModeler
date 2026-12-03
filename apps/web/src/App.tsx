@@ -1,0 +1,37 @@
+/**
+ * 앱 뿌리 — 공급자(API · Query · 오늘) + 경로.
+ * /login · /error 는 세션 없이, 나머지는 SessionGate(authGetMe) 뒤 셸 안에서 그린다.
+ */
+import type { ReactNode } from 'react';
+import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
+import { Navigate, Route, Routes } from 'react-router';
+import type { ApiClient } from '@neodb/api-client';
+import { ApiContext, TodayContext, localToday } from './context';
+import { ErrorPlaceholder, LoginPlaceholder, ScreenPlaceholder } from './pages/Placeholders';
+import { SCREENS } from './screens';
+import { SessionGate } from './session/SessionGate';
+
+export function AppProviders(props: { api: ApiClient; queryClient: QueryClient; today?: () => string; children: ReactNode }) {
+  return (
+    <ApiContext.Provider value={props.api}>
+      <TodayContext.Provider value={props.today ?? (() => localToday())}>
+        <QueryClientProvider client={props.queryClient}>{props.children}</QueryClientProvider>
+      </TodayContext.Provider>
+    </ApiContext.Provider>
+  );
+}
+
+export function AppRoutes() {
+  return (
+    <Routes>
+      <Route path="/login" element={<LoginPlaceholder />} />
+      <Route path="/error" element={<ErrorPlaceholder />} />
+      <Route element={<SessionGate />}>
+        {SCREENS.map((s) => (
+          <Route key={s.path} path={s.path} element={<ScreenPlaceholder screen={s} />} />
+        ))}
+        <Route path="*" element={<Navigate to="/error?code=404" replace />} />
+      </Route>
+    </Routes>
+  );
+}

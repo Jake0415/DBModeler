@@ -1,0 +1,85 @@
+/**
+ * 왼쪽 모델 트리 — 목업 drawTree(app.js 2967줄~)의 틀만: 시스템 줄 · [«] 접기 · 업무 영역 자리 · 아래 고정 링크 · 접힌 아이콘 칸.
+ * 시스템 · 업무 영역 · 객체(엔터티 · 관계 …)는 모델 API가 생기는 뒤 작업이 채운다.
+ * 접기: [«](3123줄 COLBTN) · [»](3165줄 tr-exp) · Ctrl+B(3479줄, 입력 칸 제외) — 상태 · 기본 접힘 · 저장은 treeMin.ts.
+ * 초점: [«]를 누르면 [»]로, [»]를 누르면 [«]로 옮긴다(3477 · 3478줄). Ctrl+B는 초점을 옮기지 않는다(목업에 규칙 없음).
+ */
+import { useEffect, useRef } from 'react';
+import { Link } from 'react-router';
+import { Icon } from './icons';
+
+const here = (pathname: string, to: string) => (pathname === to ? { className: 'on', 'aria-current': 'page' as const } : {});
+
+export function ModelTree({ min, onToggle, pathname }: { min: boolean; onToggle: () => void; pathname: string }) {
+  const sysOn = here(pathname, '/system');
+  const colRef = useRef<HTMLButtonElement>(null);
+  const expRef = useRef<HTMLButtonElement>(null);
+  /** 누른 단추가 숨으니 반대쪽 단추로 — 접힘이 화면에 반영된 뒤(숨은 요소에는 초점이 가지 않는다) */
+  const focusNext = useRef<HTMLButtonElement | null>(null);
+  useEffect(() => {
+    focusNext.current?.focus();
+    focusNext.current = null;
+  }, [min]);
+  const toggleFrom = (other: HTMLButtonElement | null) => {
+    focusNext.current = other;
+    onToggle();
+  };
+  return (
+    <nav className="mtree" aria-label="모델 트리">
+      <div className="tpanel" id="tp-model">
+        <div className="tfull" id="tr-full">
+          <div className="thead" id="tr-head">
+            <div className="tsys">
+              <Link className={`tsys-a${sysOn.className ? ' on' : ''}`} to="/system" aria-current={sysOn['aria-current']} title="시스템 홈">
+                <Icon name="db" size={14} />
+                <b>시스템 홈</b>
+              </Link>
+              <button ref={colRef} className="tcol" id="tr-col" type="button" aria-expanded={!min} aria-controls="tr-full" aria-label="왼쪽 칸 접기 (Ctrl+B)" title="왼쪽 칸 접기 — 아이콘만 (Ctrl+B)" onClick={() => toggleFrom(expRef.current)}>
+                <Icon name="pclose" />
+              </button>
+            </div>
+            <div className="tsec">
+              <span>업무 영역</span>
+            </div>
+          </div>
+          {/* 업무 영역 · 객체 트리 자리 — 모델 API 작업에서 채운다 */}
+          <div className="ttree" id="tr-tree" />
+          <div className="tsep" />
+          <Link className={`tl${pathname === '/model' ? ' on' : ''}`} to="/model?sys=1">
+            <Icon name="compare" />
+            시스템 전체 ERD
+          </Link>
+          <Link className={`tl${pathname === '/import-excel' ? ' on' : ''}`} to="/import-excel" aria-current={pathname === '/import-excel' ? 'page' : undefined}>
+            <Icon name="upload" />
+            모델 엑셀 가져오기
+          </Link>
+          <Link className={`tl${pathname === '/import' ? ' on' : ''}`} to="/import" aria-current={pathname === '/import' ? 'page' : undefined}>
+            <Icon name="upload" />
+            DDL 가져오기
+          </Link>
+          <div className="tsec">
+            <span>최근 연 엔터티</span>
+          </div>
+          <div id="tr-rec" />
+        </div>
+      </div>
+      <div className="tmini" aria-label="접힌 모델 트리">
+        <button ref={expRef} className="tm-i tm-x" id="tr-exp" type="button" aria-expanded={!min} aria-controls="tr-full" aria-label="왼쪽 칸 펼치기 (Ctrl+B)" title="왼쪽 칸 펼치기 (Ctrl+B)" onClick={() => toggleFrom(colRef.current)}>
+          <Icon name="popen" />
+        </button>
+        <Link className={`tm-i${sysOn.className ? ' on' : ''}`} to="/system" aria-current={sysOn['aria-current']} aria-label="시스템 홈" title="시스템 홈">
+          <Icon name="table" />
+        </Link>
+        <span className="tm-sep" aria-hidden="true" />
+        <div className="tm-grp" role="group" aria-label="업무 영역" />
+        <span className="tm-sep" aria-hidden="true" />
+        <Link className="tm-i" to="/model?sys=1" aria-label="시스템 전체 ERD" title="시스템 전체 ERD">
+          <Icon name="compare" />
+        </Link>
+        <Link className={`tm-i${pathname === '/import' || pathname === '/import-excel' ? ' on' : ''}`} to="/import-excel" aria-label="가져오기(엑셀 · DDL)" title="가져오기">
+          <Icon name="upload" />
+        </Link>
+      </div>
+    </nav>
+  );
+}

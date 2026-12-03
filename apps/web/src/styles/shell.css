@@ -1,0 +1,11 @@
+/* 제품 셸에만 있는 배치 (목업에는 같은 일을 app.js가 했다) — 색 · 글자 · 반경은 토큰과 neodb.css 부품만 쓴다 (01 §9) */
+/* React 뿌리 칸이 창을 채운다(목업 #app이 body 바로 아래에 있던 것과 같게) */
+:root.frame-fit #root { height:100%; }
+/* 사용자 메뉴: 감싸는 칸 없이 상단 바(.topbar position:relative)를 기준으로 연다 — 목업 #pn-user가 상단 바 바로 아래 자식 */
+.wrap-contents { display:contents; }
+/* 지금만 못 하는 메뉴 · 링크(R-17): 비활성 글자 gray-700(01 §6.1 비활성) + 이유 툴팁 */
+.tm.dim, .menu[data-auto] .mi.dim, .iconbtn.dim { color:var(--ds-gray-700); cursor:not-allowed; }
+.tm.dim:hover, .menu[data-auto] .mi.dim:hover { color:var(--ds-gray-700); background:transparent; text-decoration:none; }
+/* 모델 트리 폭 — 목업 drawTree TREE_W(app.js 3447줄, 2026-12-02 결정 #4 개정): 창 1900 이상 380px, 그보다 좁으면 280px. 접으면 56px(neodb.css #app.treemin) */
+#app { --nav:380px; }
+@media (max-width:1899px) { #app { --nav:280px; } }
