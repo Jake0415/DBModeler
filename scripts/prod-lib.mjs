@@ -27,7 +27,8 @@ export const DB_SECRETS = {
 export const PROD_POLICY = {
   project: 'neodb',
   networks: {
-    'neodb-net-edge': { internal: false },
+    // edge는 neodb-web(T-P1-19)이 붙기 전까지 쓰는 서비스가 없다 — compose config는 쓰지 않는 네트워크를 결과에서 뺀다
+    'neodb-net-edge': { internal: false, unusedOk: true },
     'neodb-net-app': { internal: true },
     'neodb-net-data': { internal: true },
   },
@@ -84,7 +85,8 @@ export function checkComposePolicy(config, policy = PROD_POLICY) {
   const nets = config?.networks ?? {};
   for (const [key, want] of Object.entries(policy.networks)) {
     const n = nets[key];
-    if (!n) { bad(`네트워크 ${key}`, '정의가 없습니다(03 §5.1)'); continue; }
+    const used = Object.values(config?.services ?? {}).some((s) => Object.keys(s?.networks ?? {}).includes(key));
+    if (!n) { if (!want.unusedOk || used) bad(`네트워크 ${key}`, '정의가 없습니다(03 §5.1)'); continue; }
     if (n.name !== `${project}-${key.replace(/^neodb-/, '')}`) bad(`네트워크 ${key}`, `실제 이름이 ${project}-${key.replace(/^neodb-/, '')}가 아닙니다(지금 ${n.name})`);
     if (Boolean(n.internal) !== want.internal) bad(`네트워크 ${key}`, `internal이 ${want.internal}이어야 합니다`);
     if (n.external) bad(`네트워크 ${key}`, 'external 네트워크는 쓰지 않습니다');

@@ -1,1 +1,40 @@
-FROM postgres:18.7
+# neodb/postgres — 데이터베이스 이미지(T-P1-18, 인프라 03 §5.0 · §5.2 · §14 I-04): 공식 postgres 이미지 + NeoDB 초기화만.
+# 빌드(문맥 = 저장소 루트):  node scripts/prod-images.mjs
+# 기반: 개발 compose(infra/docker-compose.dev.yml)와 같은 postgres:18.7 다이제스트(여러 플랫폼 목록 값), 빌드는 --platform linux/amd64.
+# 넣는 것: 역할 · DB 초기화 SQL(T-P1-17 — 개발과 같은 파일) · 운영 설정 postgresql.conf(§6.1) · 운영 전용 초기화 보조(F-147):
+#   00-neodb-role-secrets.sh        /run/secrets의 SCRAM-SHA-256 검증값을 10-roles.sql에 넘김(평문 아님)
+#   15-neodb-role-secrets-unset.sh  넘긴 값을 지움
+#   neodb-postgres-entrypoint.sh    첫 기동 전에 비밀 파일을 확인한 뒤 공식 진입점으로
+# 실행: 비루트(postgres 999:999 — 공식 진입점은 루트가 아니면 chown · 사용자 전환을 하지 않는다) · 읽기 전용 루트 전제
+#   (쓰기는 /var/lib/postgresql 볼륨 · /var/run/postgresql · /tmp tmpfs) · 추가 권한(capabilities) 없음.
+
+FROM postgres:18.7@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+
+COPY --chmod=0644 infra/postgres/initdb/10-roles.sql infra/postgres/initdb/20-database.sql /docker-entrypoint-initdb.d/
+# 실행 권한을 주지 않는다 — 공식 진입점이 소싱해야 export한 값이 다음 psql에 보인다
+COPY --chmod=0644 infra/docker/postgres/00-neodb-role-secrets.sh infra/docker/postgres/15-neodb-role-secrets-unset.sh /docker-entrypoint-initdb.d/
+COPY --chmod=0644 infra/postgres/postgresql.conf /etc/postgresql/postgresql.conf
+COPY --chmod=0755 infra/docker/postgres/neodb-postgres-entrypoint.sh /usr/local/bin/neodb-postgres-entrypoint
+# 빌드 PC의 줄 끝과 무관하게 LF.
+# gosu를 지운다 — 공식 진입점은 루트로 시작했을 때만 gosu로 사용자를 바꾸는데, 이 이미지는 처음부터 999로 돌아 쓰이지 않는다
+# (루트로 띄우면 진입점이 gosu를 못 찾아 멈춘다 = 루트 실행 금지). 쓰지 않는 Go 실행 파일이 이미지 스캔 고위험의 원인이기도 하다.
+RUN sed -i 's/\r$//' /docker-entrypoint-initdb.d/* /etc/postgresql/postgresql.conf /usr/local/bin/neodb-postgres-entrypoint \
+ && rm -f /usr/local/bin/gosu
+
+ARG VERSION=0.0.0-b00000000
+ARG REVISION=unknown
+ARG CREATED=1970-01-01T00:00:00Z
+ARG SOURCE=
+LABEL org.opencontainers.image.title="neodb/postgres" \
+      org.opencontainers.image.description="NeoDB 데이터베이스 — PostgreSQL 18 + 역할 4개 · 초기 설정(공식 이미지에 NeoDB 초기화만 더함)" \
+      org.opencontainers.image.version="${VERSION}" \
+      org.opencontainers.image.revision="${REVISION}" \
+      org.opencontainers.image.created="${CREATED}" \
+      org.opencontainers.image.source="${SOURCE}" \
+      org.opencontainers.image.vendor="NeoDB" \
+      org.opencontainers.image.base.name="docker.io/library/postgres:18.7" \
+      org.opencontainers.image.base.digest="sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328"
+
+USER 999:999
+ENTRYPOINT ["neodb-postgres-entrypoint"]
+CMD ["postgres", "-c", "config_file=/etc/postgresql/postgresql.conf"]

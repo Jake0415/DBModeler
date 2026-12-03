@@ -56,7 +56,9 @@ describe('[T-P1-18] infra/compose.prod.yml — 실제 config 결과가 정책 �
     // api는 2개 — compose 기본 이름 <프로젝트>-api-1 · -2 (container_name을 고정하지 않는다)
     expect(cfg.services.api.container_name).toBeUndefined();
     expect(cfg.services.api.deploy.replicas).toBe(2);
-    expect(Object.values(cfg.networks).map((n: any) => n.name).sort()).toEqual(['neodb-net-app', 'neodb-net-data', 'neodb-net-edge']);
+    // config 결과에는 쓰는 네트워크만 나온다 — neodb-net-edge(T-P1-19 neodb-web 자리)는 파일에 선언이 있는지 본다
+    expect(Object.values(cfg.networks).map((n: any) => n.name).sort()).toEqual(['neodb-net-app', 'neodb-net-data']);
+    expect(read(COMPOSE).split(/[\r\n]+/).join('|')).toContain('|  neodb-net-edge:|    name: ${COMPOSE_PROJECT_NAME}-net-edge|');
     expect(Object.values(cfg.volumes).map((v: any) => v.name).sort()).toEqual(['neodb-files', 'neodb-pgdata']);
   });
 
@@ -134,7 +136,9 @@ describe('[T-P1-18] checkComposePolicy — 틀린 compose를 잡는다(정책 �
     ['net-data가 internal 아님', (c) => { delete c.networks['neodb-net-data'].internal; }, /네트워크 neodb-net-data: internal/],
     ['postgres가 net-app에도 붙음', (c) => { c.services.postgres.networks['neodb-net-app'] = null; }, /서비스 postgres: 네트워크 소속/],
     ['api가 net-edge에 붙음', (c) => { c.services.api.networks['neodb-net-edge'] = null; }, /서비스 api: 네트워크 소속/],
-    ['네트워크 하나 빠짐', (c) => { delete c.networks['neodb-net-edge']; }, /네트워크 neodb-net-edge: 정의가 없습니다/],
+    ['네트워크 하나 빠짐', (c) => { delete c.networks['neodb-net-app']; }, /네트워크 neodb-net-app: 정의가 없습니다/],
+    ['edge를 쓰는데 정의가 없음', (c) => { c.services.api.networks['neodb-net-edge'] = null; }, /네트워크 neodb-net-edge: 정의가 없습니다/],
+    ['edge가 internal', (c) => { c.networks['neodb-net-edge'] = { name: 'neodb-net-edge', internal: true }; }, /네트워크 neodb-net-edge: internal이 false/],
     ['읽기 전용 루트 아님', (c) => { c.services.api.read_only = false; }, /서비스 api: read_only/],
     ['cap_drop 없음', (c) => { delete c.services['db-migrate'].cap_drop; }, /서비스 db-migrate: cap_drop/],
     ['cap_add 있음', (c) => { c.services.postgres.cap_add = ['CHOWN']; }, /서비스 postgres: cap_add/],
@@ -189,7 +193,7 @@ describe('[T-P1-18] checkComposePolicy — 틀린 compose를 잡는다(정책 �
     const v = policy({}).join('\n');
     expect(v).toContain('프로젝트 이름');
     for (const key of Object.keys(PROD_POLICY.services)) expect(v).toContain(`서비스 ${key}: 정의가 없습니다`);
-    for (const key of Object.keys(PROD_POLICY.networks)) expect(v).toContain(`네트워크 ${key}: 정의가 없습니다`);
+    for (const key of ['neodb-net-app', 'neodb-net-data']) expect(v).toContain(`네트워크 ${key}: 정의가 없습니다`);
   });
 
   it('[T-P1-18] toBytes — compose가 내는 크기 꼴', () => {
