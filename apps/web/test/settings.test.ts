@@ -3,6 +3,7 @@
 // iamResumeUser · iamStopUser(@neodb/api-client, perm users). 진입 가드는 PERMS settings(Admin) — 없으면 403 화면(F-190).
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { formatMessage } from '@neodb/domain';
 import { renderApp } from './render';
 import { meOf, userItem } from './fixtures';
 import { fakeIam, sentOf, type FakeIam } from './iamServer';
@@ -17,7 +18,7 @@ afterEach(() => {
 const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector<T>(sel);
 const location = () => screen.getByTestId('location').textContent;
 const type = (el: Element | null, v: string) => fireEvent.change(el!, { target: { value: v } });
-const toastText = () => [...document.querySelectorAll('.toasts .toast')].map((t) => t.textContent ?? '');
+const toastText = () => [...document.querySelectorAll('.toasts .toast .tx')].map((t) => t.textContent ?? '');
 
 const USERS = () => [
   userItem({ id: 'tadm', name: '시험 Admin', roles: ['admin'], systems: ['전체'], company: '한국데이터진흥원', org: '정보화팀' }),
@@ -174,7 +175,7 @@ describe('등록 · 임시 비밀번호 창 — settings.html 609 ~ 635 · 686 ~
     type($('#uf-id'), 'racer');
     type($('#uf-mail'), 'racer@kda.or.kr');
     fireEvent.click(screen.getByRole('button', { name: '등록' }));
-    await waitFor(() => expect($('#ue-id')!.textContent).toBe('등록하지 않았습니다. 같은 ID이(가) 이미 있습니다. 다른 값을 입력하세요'));
+    await waitFor(() => expect($('#ue-id')!.textContent).toBe(formatMessage('error.conflict.duplicate', { label: 'ID' })));
     expect(document.activeElement).toBe($('#uf-id'));
     expect(sentOf(f, 'POST', '/api/v1/users')).toHaveLength(1);
   });

@@ -32,7 +32,7 @@ describe('iamFailure — 409 CONFLICT_STATE detail.reason', () => {
     for (const reason of ['not_locked', 'sso_account', 'already_stopped', 'not_stopped', 'whatever']) {
       expect(iamFailure(conflict(reason), 'unlock')).toEqual({ kind: 'text', text: formatMessage('error.conflict.state', { action: '잠금 해제' }) });
     }
-    expect(iamFailure(conflict('not_stopped'), 'resume').text).toBe(formatMessage('error.conflict.state', { action: '다시 사용' }));
+    expect(iamFailure(conflict('not_stopped'), 'resume')).toMatchObject({ text: formatMessage('error.conflict.state', { action: '다시 사용' }) });
   });
 });
 
@@ -97,8 +97,8 @@ describe('iamFailure — 실패 문구(§11.2)', () => {
     const network = { status: 0, error: { code: 'SERVER_INTERNAL', message: formatMessage('error.server.internal'), detail: { reason: 'network' } } as ApiError };
     expect(iamFailure(network, 'save')).toEqual({ kind: 'text', text: `저장하지 않았습니다. ${TEMP}` });
     expect(iamFailure(undefined, 'create')).toEqual({ kind: 'text', text: `등록하지 않았습니다. ${TEMP}` });
-    expect(iamFailure(undefined, 'reset').text).toBe(`비밀번호를 초기화하지 않았습니다. ${TEMP}`);
-    expect(iamFailure(undefined, 'load').text).toBe(`사용자 목록을 불러오지 않았습니다. ${TEMP}`);
+    expect(iamFailure(undefined, 'reset')).toMatchObject({ text: `비밀번호를 초기화하지 않았습니다. ${TEMP}` });
+    expect(iamFailure(undefined, 'load')).toMatchObject({ text: `사용자 목록을 불러오지 않았습니다. ${TEMP}` });
   });
 
   it('5xx domain code는 서버의 원인 · 다음 행동 + 이 동작의 첫 문장', () => {
@@ -108,7 +108,7 @@ describe('iamFailure — 실패 문구(§11.2)', () => {
 
   it('소문자 · 모르는 code(서버 문구를 받을 수 없음)는 일시적 오류 실패 문구', () => {
     expect(iamFailure(lower(400, 'bad_thing'), 'save')).toEqual({ kind: 'text', text: `저장하지 않았습니다. ${TEMP}` });
-    expect(iamFailure(lower(500, 'boom'), 'unlock').text).toBe(`잠금을 풀지 않았습니다. ${TEMP}`);
+    expect(iamFailure(lower(500, 'boom'), 'unlock')).toMatchObject({ text: `잠금을 풀지 않았습니다. ${TEMP}` });
   });
 
   it('404 NOT_FOUND는 서버 문구(domain)', () => {

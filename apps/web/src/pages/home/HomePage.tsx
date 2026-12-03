@@ -58,7 +58,7 @@ function ExpiringRow() {
   const q = useAllUsers(true);
   const f = useListFailure(q.error);
   if (f) return f.kind === 'session' ? null : <div className="ok-line u-danger">{f.text}</div>;
-  if (q.isPending) return <div className="ok-line" aria-busy="true" />;
+  if (!q.data) return <div className="ok-line" aria-busy="true" />;
   const soon = q.data
     .filter((u) => u.status !== 'stopped')
     .map((u) => ({ u, d: daysLeft(u.until, today) }))

@@ -2,7 +2,7 @@
 // 홈 틀(SC-55) — 목업 home.html. 역할별 배치 · 섹션 머리는 목업대로, 값의 API가 없는 섹션은 빈 상태(조정자 판정 ⑤ — 거짓 ‘없음’ · 0 금지).
 // 실제 값: Admin ‘7일 안 만료 계정’(iamListUsers) · DA 사전 구축 순서 카드(사용자별 닫기).
 import { afterEach, describe, expect, it } from 'vitest';
-import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, screen, within } from '@testing-library/react';
 import { renderApp } from './render';
 import { meOf, userItem } from './fixtures';
 import { fakeIam, sentOf } from './iamServer';

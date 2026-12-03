@@ -1,0 +1,531 @@
+/**
+ * 설정 › 사용자 · 역할 오른쪽 패널 — 등록 · 보기/수정 · 계정 관리(목업 settings.html 609 ~ 725줄).
+ * - 양식은 계약에 있는 칸만(사업 · 할당 업무 영역 · 삭제 · 확인 대기 · 저장 전 영향 띠는 없음 — 조정자 판정 ③)
+ * - 검증: userRules.formProblems → 칸 아래 오류 + 맨 위 요약 한 곳(#uf-sum role=alert) + 첫 오류 칸 포커스(14-user-account-auth 91줄)
+ * - 수정은 바뀐 칸만(patchOf), 자기 계정은 역할 · 소속 · 기한 · 조회 범위 · 담당을 흐리게 + 배너 이유, 계정 관리 영역 없음(648 · 654줄)
+ * - 서버 오류는 session/iamError 한 곳으로 해석. 사람이 친 값(이름 · 회사 · 부서 · 사유)은 글자로만(FC-03)
+ * - 임시 비밀번호는 응답에서 바로 창(TempPasswordDialog)에 넘기고 여기에는 남기지 않는다
+ */
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import type { UserItem } from '@neodb/api-client';
+import { ACCT_KIND, ROLES, ROLE_NAME, type AccountKind, type Role } from '@neodb/domain';
+import { useApi, useToday } from '../../context';
+import type { Failed } from '../../session/authError';
+import { LAST_ADMIN_ROLE, LAST_ADMIN_STOP, type IamAction } from '../../session/iamError';
+import { AUTH_DEFAULTS } from '../../session/pwRules';
+import { Icon } from '../../shell/icons';
+import { useToast } from '../../shell/Toast';
+import {
+  ALL_NOTE,
+  FIELD_LABEL,
+  createBody,
+  emptyForm,
+  fmtPhone,
+  formOf,
+  formProblems,
+  patchOf,
+  permLines,
+  statusBadges,
+  type UserForm,
+} from './userRules';
+import { USERS_QUERY_KEY, useIamFailure } from './useUsers';
+
+/** 역할 설명 — 목업 513줄 RD(감리는 목업에 설명이 없다) */
+const RD: Partial<Record<Role, string>> = {
+  modeler: '모델 편집·사전 신청',
+  biz: '할당 영역 업무 검토·담당 시스템 모델 수정·사전 신청',
+  da: '1단계 승인·후보 큐',
+  owner: '최종 승인',
+  admin: '설정·사용자',
+};
+const SELF_WHY = 'self-why';
+
+export interface PanelProps {
+  /** 보기 · 수정할 계정 — 없으면 등록 */
+  user: UserItem | null;
+  users: readonly UserItem[];
+  meId: string;
+  systems: readonly string[];
+  onDirty: (dirty: boolean) => void;
+  onCreated: (id: string) => void;
+  onCancel: () => void;
+  openTemp: (name: string, value: string) => void;
+}
+
+/** 사용 중인 Admin 수 — 목업 554줄 adminCount */
+const adminCount = (users: readonly UserItem[]) => users.filter((u) => u.status !== 'stopped' && u.roles.includes('admin')).length;
+const day = (iso: string | null) => (iso ? iso.slice(0, 10) : '—');
+
+function Badges({ u, today }: { u: UserItem; today: string }) {
+  return (
+    <>
+      {statusBadges(u, today).map((b) => (
+        <span key={b.text} className={`badge${b.cls ? ` ${b.cls}` : ''}`} title={b.title}>
+          {b.text}
+        </span>
+      ))}
+    </>
+  );
+}
+export { Badges as StatusBadges };
+
+export function UserPanel({ user, users, meId, systems, onDirty, onCreated, onCancel, openTemp }: PanelProps) {
+  const api = useApi();
+  const qc = useQueryClient();
+  const toast = useToast();
+  const today = useToday();
+  const failure = useIamFailure();
+  const isNew = user === null;
+  const self = !!user && user.id === meId;
+  const lock = self; // 자기 계정 — 역할 · 소속 · 기한 · 조회 범위 · 담당을 흐리게
+  const [base, setBase] = useState<UserForm>(() => (user ? formOf(user) : emptyForm()));
+  const [form, setForm] = useState<UserForm>(base);
+  const [P, setP] = useState<Record<string, string>>({});
+  const [allAck, setAllAck] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [ask, setAsk] = useState<{ why: string; err: string } | null>(null);
+  const focusNext = useRef<string | null>(isNew ? '#uf-org' : null);
+  const alive = useRef(true);
+  const dirty = JSON.stringify(form) !== JSON.stringify(base);
+
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+  useEffect(() => onDirty(dirty), [dirty, onDirty]);
+  // 포커스는 그린 직후 같은 커밋에서(오류 문구와 포커스가 함께 보이게)
+  useLayoutEffect(() => {
+    const sel = focusNext.current;
+    if (!sel) return;
+    focusNext.current = null;
+    document.querySelector<HTMLElement>(sel)?.focus();
+  });
+  // 목록을 다시 읽어 같은 계정의 값이 바뀌었고 고치던 것이 없으면 새 값으로
+  const savedKey = user ? JSON.stringify(user) : '';
+  const [seen, setSeen] = useState(savedKey);
+  if (savedKey !== seen) {
+    setSeen(savedKey);
+    if (user && !dirty) {
+      setBase(formOf(user));
+      setForm(formOf(user));
+    }
+  }
+
+  const set = <K extends keyof UserForm>(k: K, v: UserForm[K]) => setForm((f) => ({ ...f, [k]: v }));
+  const toggleRole = (r: Role, on: boolean) => setForm((f) => ({ ...f, roles: on ? [...f.roles, r] : f.roles.filter((x) => x !== r), viewOnly: on ? false : f.viewOnly }));
+  const toggleViewOnly = (on: boolean) => setForm((f) => ({ ...f, viewOnly: on, roles: on ? [] : f.roles }));
+  const toggleSys = (c: string, on: boolean) => setForm((f) => ({ ...f, systems: on ? [...f.systems, c] : f.systems.filter((x) => x !== c) }));
+
+  const showProblems = (p: Record<string, string>) => {
+    setP(p);
+    const first = Object.keys(p)[0];
+    if (first) focusNext.current = first === 'roles' ? '#pn-acct input[data-role]:not(:disabled)' : first === 'systems' ? '#pn-acct input[data-sys]:not(:disabled)' : `#uf-${first}`;
+  };
+  /** 실패 해석 — 칸이면 그 칸에, 글이면 오류 토스트. 성공이 아니면 false */
+  const fail = (r: Failed | undefined, action: IamAction) => {
+    const f = failure(r, action);
+    if (f.kind === 'field') showProblems({ [f.field]: f.text });
+    else if (f.kind !== 'session') toast(f.text, 'danger');
+  };
+  const call = async <T,>(run: () => Promise<T>): Promise<T | undefined> => {
+    setBusy(true);
+    try {
+      return await run();
+    } catch {
+      return undefined;
+    } finally {
+      if (alive.current) setBusy(false);
+    }
+  };
+  const refresh = () => void qc.invalidateQueries({ queryKey: USERS_QUERY_KEY });
+
+  const onSave = async () => {
+    if (busy) return;
+    const p = formProblems(form, { isNew, users, editingId: user?.id ?? null, allAck });
+    if (p.systems === ALL_NOTE) setAllAck(true);
+    if (Object.keys(p).length) return showProblems(p);
+    setP({});
+    if (isNew) {
+      const r = await call(() => api.call('iamCreateUser', { body: createBody(form) }));
+      if (!alive.current) return;
+      if (!r?.ok) return fail(r, 'create');
+      const { user: nu, tempPassword } = r.data;
+      refresh();
+      toast(`${nu.name}(${nu.id}) 계정을 만들었습니다 · 감사 로그에 기록`, 'success');
+      onCreated(nu.id);
+      openTemp(nu.name, tempPassword);
+      return;
+    }
+    const prev = user!;
+    if (!self && prev.roles.includes('admin') && !form.roles.includes('admin') && adminCount(users) <= 1) return toast(LAST_ADMIN_ROLE, 'danger');
+    const patch = patchOf(prev, form, self);
+    if (!Object.keys(patch).length) return toast('바뀐 내용이 없습니다', 'info');
+    const r = await call(() => api.call('iamUpdateUser', { path: { id: prev.id }, body: patch }));
+    if (!alive.current) return;
+    if (!r?.ok) return fail(r, 'save');
+    const saved = formOf(r.data.user);
+    setBase(saved);
+    setForm(saved);
+    setAllAck(false);
+    refresh();
+    if (!r.data.changed) return toast('바뀐 내용이 없습니다', 'info');
+    toast(`${r.data.user.name} 정보를 저장했습니다 · 감사 로그에 기록`, 'success');
+  };
+
+  const act = async (kind: 'reset' | 'unlock' | 'resume') => {
+    const u = user!;
+    const op = kind === 'reset' ? 'iamResetUserPassword' : kind === 'unlock' ? 'iamUnlockUser' : 'iamResumeUser';
+    const r = await call(() => api.call(op, { path: { id: u.id } }));
+    if (!alive.current) return;
+    if (!r?.ok) return fail(r, kind);
+    refresh();
+    if (kind === 'reset' && 'tempPassword' in r.data) return openTemp(u.name, r.data.tempPassword);
+    toast(kind === 'unlock' ? `${u.name} 계정 잠금을 풀었습니다` : `${u.name} 계정을 다시 사용합니다`, 'success');
+  };
+  const openStop = () => {
+    const u = user!;
+    if (u.roles.includes('admin') && adminCount(users) <= 1) return toast(LAST_ADMIN_STOP, 'danger');
+    setAsk({ why: '', err: '' });
+    focusNext.current = '#ua-why';
+  };
+  const confirmStop = async () => {
+    const u = user!;
+    const why = ask?.why.trim() ?? '';
+    if (!why) {
+      setAsk({ why: ask?.why ?? '', err: '사유를 입력하세요' });
+      focusNext.current = '#ua-why';
+      return;
+    }
+    const r = await call(() => api.call('iamStopUser', { path: { id: u.id }, body: { why } }));
+    if (!alive.current) return;
+    if (!r?.ok) return fail(r, 'stop');
+    setAsk(null);
+    refresh();
+    toast(`${u.name} 계정을 사용 중지했습니다 · 감사 로그에 기록`, 'success');
+  };
+
+  /** 칸 하나 — 목업 611줄 fld */
+  const fld = (k: 'company' | 'org' | 'name' | 'phone' | 'mail', label: string, ph: string) => (
+    <div className="ufield">
+      <label htmlFor={`uf-${k}`}>
+        {label} <b>*</b>
+      </label>
+      <input
+        className={`input${k === 'mail' || k === 'phone' ? ' mono' : ''}`}
+        id={`uf-${k}`}
+        value={form[k]}
+        placeholder={ph}
+        autoComplete="off"
+        aria-required="true"
+        aria-invalid={P[k] ? true : undefined}
+        aria-describedby={P[k] ? `ue-${k}` : undefined}
+        {...(k === 'phone' ? { inputMode: 'tel' as const, maxLength: 13 } : k === 'mail' ? { type: 'email' } : {})}
+        onChange={(e) => set(k, k === 'phone' ? fmtPhone(e.target.value) : e.target.value)}
+      />
+      <div className="err" id={`ue-${k}`}>
+        {P[k]}
+      </div>
+    </div>
+  );
+  const lockProps = lock ? { disabled: true, 'aria-describedby': SELF_WHY } : {};
+  const err = (k: string) => (
+    <div className="err" id={`ue-${k}`}>
+      {P[k]}
+    </div>
+  );
+  const kind = form.kind;
+  const dflt = kind === 'in' ? '기관 전체' : '담당 시스템만';
+  const other = kind === 'in' ? '담당 시스템만' : '기관 전체';
+  const sumKeys = Object.keys(P);
+
+  let head: ReactNode;
+  if (isNew) {
+    head = (
+      <div className="rp-head">
+        <h2>사용자 등록</h2>
+        <div className="rp-sub">* 표시는 필수입니다</div>
+      </div>
+    );
+  } else {
+    head = (
+      <div className="rp-head">
+        <h2>
+          {user.name}
+          {self && <span className="caption muted"> (나)</span>}
+        </h2>
+        <div className="rp-sub">
+          {user.company} · {user.org} · <span className="mono">{user.id}</span>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <>
+      {head}
+      <div className="rp-body">
+        {self && (
+          <div className="banner warning u-mb-12">
+            <i data-ic="warn">
+              <Icon name="warn" size={14} />
+            </i>
+            <div id={SELF_WHY}>
+              <b>자기 역할과 계정 상태는 스스로 바꿀 수 없습니다.</b> 연락처는 바꿀 수 있습니다.
+            </div>
+          </div>
+        )}
+        <div className="usum" id="uf-sum" role="alert">
+          {sumKeys.length > 0 && (
+            <div className="banner danger u-mb-12">
+              <i data-ic="warn">
+                <Icon name="warn" size={14} />
+              </i>
+              <div>입력을 확인하세요 — {sumKeys.map((k) => FIELD_LABEL[k] ?? k).join(' · ')}</div>
+            </div>
+          )}
+        </div>
+        <div className="urow2">
+          {fld('company', '회사명', '예: 한국데이터진흥원')}
+          {fld('org', '부서명', '예: 데이터정책팀')}
+        </div>
+        {fld('name', '이름', '')}
+        <div className="urow2">
+          {fld('phone', '전화번호', '010-1234-5678')}
+          {fld('mail', '이메일', 'name@company.co.kr')}
+        </div>
+        <div className="section-t">로그인 계정</div>
+        {isNew ? (
+          <>
+            <div className="ufield">
+              <label htmlFor="uf-id">
+                ID <b>*</b>
+              </label>
+              <input
+                className="input mono"
+                id="uf-id"
+                placeholder="영문 소문자 · 숫자 4~20자"
+                autoComplete="off"
+                aria-required="true"
+                autoCapitalize="off"
+                spellCheck={false}
+                value={form.id}
+                aria-invalid={P.id ? true : undefined}
+                aria-describedby={P.id ? 'ue-id' : undefined}
+                onChange={(e) => set('id', e.target.value)}
+              />
+              {err('id')}
+              <div className="hint">로그인 때는 대문자로 쳐도 소문자로 읽습니다 · 등록 뒤 바꿀 수 없습니다</div>
+            </div>
+            <div className="banner u-mt-4">
+              <i data-ic="info">
+                <Icon name="info" size={14} />
+              </i>
+              <div className="caption">
+                <b>비밀번호는 관리자가 정하지 않습니다.</b> 등록하면 임시 비밀번호(12자)가 만들어져 <b>한 번만</b> 보입니다. 본인에게 직접 전달하세요 — 24시간 안에 첫
+                로그인하고 새 비밀번호로 바꾸게 안내하세요.
+              </div>
+            </div>
+          </>
+        ) : (
+          <dl className="kv">
+            <dt>ID</dt>
+            <dd className="mono">{user.id}</dd>
+            <dt>인증</dt>
+            <dd>{user.auth === 'sso' ? 'SSO 연동 계정' : 'ID · 비밀번호'}</dd>
+            <dt>비밀번호</dt>
+            <dd>
+              {user.auth === 'sso' ? (
+                '—'
+              ) : (
+                <>
+                  {day(user.pwAt)} 변경
+                  {user.pwTemp && (
+                    <>
+                      {' · '}
+                      <span className="badge b-warning">임시 비밀번호</span>
+                    </>
+                  )}
+                </>
+              )}
+            </dd>
+            <dt>상태</dt>
+            <dd>
+              <Badges u={user} today={today} />
+              {user.status === 'locked' && <span className="caption muted"> 비밀번호 {AUTH_DEFAULTS.lockFails}회 실패</span>}
+            </dd>
+            <dt>등록</dt>
+            <dd className="mono">{day(user.createdAt)}</dd>
+          </dl>
+        )}
+        <div className="section-t">소속 · 사용 기한</div>
+        <div className="urow2">
+          <div className="ufield">
+            <label htmlFor="uf-kind">
+              소속 <b>*</b>
+            </label>
+            <select className="input" id="uf-kind" value={kind} {...lockProps} onChange={(e) => set('kind', e.target.value as AccountKind)}>
+              {(Object.keys(ACCT_KIND) as AccountKind[]).map((k) => (
+                <option value={k} key={k}>
+                  {ACCT_KIND[k]}
+                </option>
+              ))}
+            </select>
+            <div className="hint">내부 직원이 외주 사업을 맡아도 소속은 내부</div>
+          </div>
+          <div className="ufield">
+            <label htmlFor="uf-until">
+              사용 기한 {kind !== 'in' && <b>*</b>}
+            </label>
+            <input
+              className="input mono"
+              type="date"
+              id="uf-until"
+              value={form.until}
+              aria-invalid={P.until ? true : undefined}
+              {...(lock ? lockProps : P.until ? { 'aria-describedby': 'ue-until' } : {})}
+              onChange={(e) => set('until', e.target.value)}
+            />
+            {err('until')}
+          </div>
+        </div>
+        <div className="ufield">
+          <span className="u-label">조회 범위</span>
+          <div className="caption" id="uf-scope-t">
+            <b>{form.scx ? other : dflt}</b> {form.scx ? <span className="badge b-warning">예외</span> : <span className="faint">— {ACCT_KIND[kind]} 기본</span>}
+          </div>
+          <label className="flex caption">
+            <input type="checkbox" id="uf-scx" checked={form.scx} {...lockProps} onChange={(e) => set('scx', e.target.checked)} /> <span>예외: {other} 조회</span>
+          </label>
+          {form.scx && (
+            <input
+              className="input u-mt-4"
+              id="uf-scwhy"
+              placeholder="예외 사유"
+              aria-label="조회 범위 예외 사유"
+              value={form.scwhy}
+              aria-invalid={P.scwhy ? true : undefined}
+              {...(lock ? lockProps : P.scwhy ? { 'aria-describedby': 'ue-scwhy' } : {})}
+              onChange={(e) => set('scwhy', e.target.value)}
+            />
+          )}
+          {err('scwhy')}
+        </div>
+        <div className="section-t">
+          역할 <span className="caption muted">여러 개 선택 가능 · DA · 기관 담당자 · Admin · 감리를 새로 주면 기관 담당자 확인</span>
+        </div>
+        <div role="group" aria-labelledby="ul-roles" aria-describedby="ue-roles">
+          <span id="ul-roles" className="sr-only">
+            역할
+          </span>
+          {ROLES.map((r) => (
+            <label className="flex u-mb-8" key={r}>
+              <input type="checkbox" data-role={r} checked={form.roles.includes(r)} {...lockProps} onChange={(e) => toggleRole(r, e.target.checked)} /> {ROLE_NAME[r]}{' '}
+              <span className="caption faint">{RD[r] ?? ''}</span>
+            </label>
+          ))}
+          <label className="flex u-mb-8">
+            <input type="checkbox" id="uf-viewonly" checked={form.viewOnly} {...lockProps} onChange={(e) => toggleViewOnly(e.target.checked)} /> 조회만{' '}
+            <span className="caption faint">역할 없이 모델·사전을 보기만</span>
+          </label>
+        </div>
+        {err('roles')}
+        <div className="section-t">담당 시스템</div>
+        <div className="flex u-wrap usys" role="group" aria-label="담당 시스템" aria-describedby="ue-systems">
+          {systems.map((c) => (
+            <label className="flex caption" key={c}>
+              <input type="checkbox" data-sys={c} checked={form.systems.includes(c)} {...lockProps} onChange={(e) => toggleSys(c, e.target.checked)} /> {c}
+            </label>
+          ))}
+        </div>
+        {err('systems')}
+        {!isNew && (
+          <>
+            <div className="section-t">
+              할 수 있는 일 <span className="caption muted">권한표 기준 · 저장된 역할과 담당 시스템</span>
+            </div>
+            <ul className="caption ucan">
+              {permLines(user, today).map((l) => (
+                <li key={l}>{l}</li>
+              ))}
+            </ul>
+          </>
+        )}
+        {!isNew && !self && (
+          <div className="dz">
+            <div className="section-t u-mt-0">계정 관리</div>
+            <div className="flex u-wrap u-gap-8">
+              {user.auth !== 'sso' && (
+                <button className="btn sm" id="ua-reset" type="button" disabled={busy} onClick={() => void act('reset')}>
+                  비밀번호 초기화
+                </button>
+              )}
+              {user.status === 'locked' && (
+                <button className="btn sm" id="ua-unlock" type="button" disabled={busy} onClick={() => void act('unlock')}>
+                  잠금 해제
+                </button>
+              )}
+              {user.status === 'stopped' ? (
+                <button className="btn sm" id="ua-resume" type="button" disabled={busy} onClick={() => void act('resume')}>
+                  다시 사용
+                </button>
+              ) : (
+                <button className="btn sm" id="ua-stop" type="button" disabled={busy} onClick={openStop}>
+                  사용 중지
+                </button>
+              )}
+            </div>
+            <div id="ua-ask">
+              {ask && (
+                <div className="banner warning u-mt-8">
+                  <i data-ic="warn">
+                    <Icon name="warn" size={14} />
+                  </i>
+                  <div className="grow">
+                    <b>{user.name} 계정 사용 중지</b> — 로그인이 막히고, 이력은 그대로 남습니다. 열려 있는 세션은 바로 끝납니다.
+                    <div className="field u-mt-8">
+                      <label htmlFor="ua-why">사유 *</label>
+                      <input
+                        className="input"
+                        id="ua-why"
+                        placeholder="예: 퇴사 · 전출 · 휴직"
+                        aria-describedby="ua-whyerr"
+                        value={ask.why}
+                        onChange={(e) => setAsk({ why: e.target.value, err: ask.err })}
+                      />
+                      <div className="err u-fs-12 u-danger" id="ua-whyerr" role="alert">
+                        {ask.err}
+                      </div>
+                    </div>
+                    <div className="flex u-mt-8">
+                      <button className="btn sm" id="ua-no" type="button" onClick={() => setAsk(null)}>
+                        취소
+                      </button>
+                      <span className="grow" />
+                      <button className="btn sm danger" id="ua-yes" type="button" disabled={busy} onClick={() => void confirmStop()}>
+                        사용 중지
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+      <div className="rp-foot">
+        {isNew && (
+          <button className="btn" id="uf-cancel" type="button" onClick={onCancel}>
+            취소
+          </button>
+        )}
+        <span className="grow" />
+        <button className="btn primary sm" id="uf-save" type="button" aria-busy={busy || undefined} onClick={() => void onSave()}>
+          {isNew ? '등록' : self ? '내 정보 저장' : `${user.name} 저장`}
+        </button>
+      </div>
+    </>
+  );
+}

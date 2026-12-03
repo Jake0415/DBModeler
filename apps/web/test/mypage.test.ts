@@ -15,7 +15,7 @@ afterEach(() => {
 const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector<T>(sel);
 const location = () => screen.getByTestId('location').textContent;
 const type = (el: Element | null, v: string) => fireEvent.change(el!, { target: { value: v } });
-const toastText = () => [...document.querySelectorAll('.toasts .toast')].map((t) => t.textContent ?? '');
+const toastText = () => [...document.querySelectorAll('.toasts .toast .tx')].map((t) => t.textContent ?? '');
 const CUR = 'Old!pw1234';
 const NEXT = 'Fresh!pw2y';
 
