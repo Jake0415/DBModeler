@@ -12,16 +12,18 @@ import {
   kindOfAct,
 } from '../../src/audit/kinds.js';
 import {
+  AUDIT_DAY_TZ,
   AUDIT_LIST_LIMIT_DEFAULT,
   AUDIT_LIST_LIMIT_MAX,
   AUDIT_Q_MAX,
+  auditFilterFingerprint,
   decodeAuditCursor,
   encodeAuditCursor,
   escapeLike,
   parseAuditListQuery,
-  periodRange,
-  searchWords,
+  periodStart,
 } from '../../src/audit/query.js';
+import { searchNorm } from '../../src/audit/search-norm.js';
 import { auditViewScope } from '../../src/audit/scope.js';
 import { AuditLogService } from '../../src/audit/audit-log.service.js';
 
@@ -80,12 +82,22 @@ describe('질의 해석 — 거부 경로(400 VALIDATION_MALFORMED)', () => {
   it('검색어 — 앞뒤 공백 제거 · 소문자 · 전각 → 반각 · 단어로 나눔, 상한(100자) 넘으면 400 field q', () => {
     expect(parseAuditListQuery({ q: '  로그인  ' }).words).toEqual(['로그인']);
     expect(parseAuditListQuery({ q: '   ' }).words).toEqual([]);
-    expect(searchWords('ＴＡＤＭ　실패')).toEqual(['tadm', '실패']);
+    expect(searchNorm.words('ＴＡＤＭ　실패')).toEqual(['tadm', '실패']);
     expect(parseAuditListQuery({ q: 'a'.repeat(AUDIT_Q_MAX) }).words).toEqual(['a'.repeat(AUDIT_Q_MAX)]);
     const r = caught(() => parseAuditListQuery({ q: 'a'.repeat(AUDIT_Q_MAX + 1) }));
     expect(r.status).toBe(400);
     expect(r.body).toMatchObject({ code: 'VALIDATION_MALFORMED', field: 'q' });
     expect(AUDIT_Q_MAX).toBe(100);
+  });
+
+  it('(TP106-05) NUL(U+0000)이 든 검색어는 400 field q — PostgreSQL text가 담지 못한다. 다른 제어 문자는 글자 그대로 · 공백 제어 문자는 단어 구분', () => {
+    for (const bad of ['\u0000', 'kim\u0000', '\u0000 로그인', ' \u0000 ']) {
+      const r = caught(() => parseAuditListQuery({ q: bad }));
+      expect(r.status, JSON.stringify(bad)).toBe(400);
+      expect(r.body).toMatchObject({ code: 'VALIDATION_MALFORMED', field: 'q' });
+    }
+    expect(parseAuditListQuery({ q: 'a\u0001b' }).words).toEqual(['a\u0001b']);
+    expect(parseAuditListQuery({ q: '야간\t점검\r\n' }).words).toEqual(['야간', '점검']);
   });
 
   it('LIKE 특수 문자(% _ \\)는 글자 그대로 찾게 이스케이프한다', () => {
@@ -97,40 +109,107 @@ describe('질의 해석 — 거부 경로(400 VALIDATION_MALFORMED)', () => {
   });
 });
 
-describe('커서 — 불투명 문자열(at · id), 깨진 값 · 위조는 400', () => {
+describe('커서 — 불투명 문자열(at · id · 필터 지문), 깨진 값 · 위조 · 다른 필터는 400', () => {
   const at = '2026-12-01T03:04:05.123456Z';
+  /** 기본 필터(30일 · 종류 없음 · 검색 없음)의 지문 */
+  const f0 = auditFilterFingerprint({ period: '30', kind: null, words: [] });
+  const b = (v: unknown) => Buffer.from(typeof v === 'string' ? v : JSON.stringify(v)).toString('base64url');
+  const rejects = (raw: Record<string, unknown>, label: string) => {
+    const r = caught(() => parseAuditListQuery(raw));
+    expect(r.status, label).toBe(400);
+    expect(r.body, label).toMatchObject({ code: 'VALIDATION_MALFORMED', field: 'cursor' });
+  };
 
-  it('만든 커서를 다시 읽으면 같은 위치', () => {
-    const c = encodeAuditCursor({ at, id: '42' });
+  it('만든 커서를 다시 읽으면 같은 위치 · 같은 지문', () => {
+    const c = encodeAuditCursor({ at, id: '42', f: f0 });
     expect(c).toMatch(/^[A-Za-z0-9_-]+$/);
-    expect(decodeAuditCursor(c)).toEqual({ at, id: '42' });
-    expect(parseAuditListQuery({ cursor: c }).cursor).toEqual({ at, id: '42' });
+    expect(decodeAuditCursor(c)).toEqual({ at, id: '42', f: f0 });
+    expect(parseAuditListQuery({ cursor: c }).cursor).toEqual({ at, id: '42', f: f0 });
   });
 
-  it('깨진 값(base64 아님 · JSON 아님 · 모양 다름 · 날짜 아님 · 없는 날 · id 숫자 아님 · 덧붙인 칸 · 너무 긺)은 400 field cursor', () => {
-    const b = (v: unknown) => Buffer.from(typeof v === 'string' ? v : JSON.stringify(v)).toString('base64url');
+  it('깨진 값(base64 아님 · JSON 아님 · 모양 다름 · 날짜 아님 · 없는 날 · id 숫자 아님 · 덧붙인 칸 · 지문 없음 · 너무 긺)은 400 field cursor', () => {
     const bads = [
-      '!!!', 'abc', b('not json'), b([at, '1']), b({ at }), b({ at, id: 1 }), b({ at, id: 'x1' }), b({ at: 'yesterday', id: '1' }),
-      b({ at: '2026-02-30T00:00:00.000000Z', id: '1' }), b({ at: '2026-12-01T03:04:05Z', id: '1' }), b({ at, id: '1', extra: true }),
-      b({ at, id: '1'.repeat(19) }), `${encodeAuditCursor({ at, id: '1' })}=`, 'A'.repeat(300),
+      '!!!', 'abc', b('not json'), b([at, '1', f0]), b({ at, f: f0 }), b({ at, id: 1, f: f0 }), b({ at, id: 'x1', f: f0 }), b({ at: 'yesterday', id: '1', f: f0 }),
+      b({ at: '2026-02-30T00:00:00.000000Z', id: '1', f: f0 }), b({ at: '2026-12-01T03:04:05Z', id: '1', f: f0 }), b({ at, id: '1', f: f0, extra: true }),
+      b({ at, id: '1' }), b({ at, id: '1', f: 'short' }), b({ at, id: '1', f: 7 }), `${encodeAuditCursor({ at, id: '1', f: f0 })}=`, 'A'.repeat(300),
     ];
-    for (const bad of bads) {
-      const r = caught(() => parseAuditListQuery({ cursor: bad }));
-      expect(r.status, bad).toBe(400);
-      expect(r.body).toMatchObject({ code: 'VALIDATION_MALFORMED', field: 'cursor' });
+    for (const bad of bads) rejects({ cursor: bad }, bad);
+  });
+
+  it('(TP106-01) 커서 at은 PostgreSQL timestamptz 범위 안 · 유한 · 있는 시각만 — 연도 0 · 24시 · 60분 · 60초 · 무한대는 400(DB 변환까지 가지 않는다)', () => {
+    for (const bad of ['0000-01-01T00:00:00.000000Z', '0000-12-31T23:59:59.999999Z', '2026-01-01T24:00:00.000000Z', '2026-01-01T10:60:00.000000Z',
+      '2026-01-01T10:00:60.000000Z', 'infinity', '-infinity', '+012026-01-01T00:00:00.000000Z', '10000-01-01T00:00:00.000000Z']) {
+      rejects({ cursor: b({ at: bad, id: '1', f: f0 }) }, bad);
     }
+    // 범위 끝 · 서버 시각보다 뒤(미래 시각 행이 페이지 끝에 오면 그 위치가 커서가 된다 — 서버 시각 상한은 두지 않는다)
+    for (const ok of ['0001-01-01T00:00:00.000000Z', '9999-12-31T23:59:59.999999Z', '2999-06-30T12:00:00.000001Z']) {
+      expect(parseAuditListQuery({ cursor: encodeAuditCursor({ at: ok, id: '1', f: f0 }) }).cursor?.at, ok).toBe(ok);
+    }
+  });
+
+  it('(TP106-01 · TP106-04) 커서 id는 1 이상 PostgreSQL bigint 범위(19자리까지) — 문자열 그대로, 2^53을 넘어도 바뀌지 않는다', () => {
+    for (const bad of ['0', '01', '-1', '1e3', ' 1', '9223372036854775808', '9999999999999999999', '10000000000000000000']) {
+      rejects({ cursor: b({ at, id: bad, f: f0 }) }, bad);
+    }
+    for (const ok of ['1', '9007199254740993', '9223372036854775807', '1111111111111111111']) {
+      expect(parseAuditListQuery({ cursor: encodeAuditCursor({ at, id: ok, f: f0 }) }).cursor?.id, ok).toBe(ok);
+    }
+  });
+
+  it('(TP106-01) 다른 필터(기간 · 종류 · 검색어)에서 얻은 커서는 400 — 정규화가 같은 검색어(대소문자 · 전각 · 띄어쓰기)는 같은 필터', () => {
+    const fk = auditFilterFingerprint({ period: '30', kind: 'role', words: ['kim'] });
+    const c = encodeAuditCursor({ at, id: '7', f: fk });
+    expect(parseAuditListQuery({ kind: 'role', q: 'kim', cursor: c }).cursor).toEqual({ at, id: '7', f: fk });
+    expect(parseAuditListQuery({ kind: 'role', q: '  ＫＩＭ　', cursor: c }).cursor?.id).toBe('7');
+    const others: [Record<string, string>, string][] = [
+      [{ q: 'kim', cursor: c }, '종류 없음'], [{ kind: 'set', q: 'kim', cursor: c }, '종류 다름'], [{ kind: 'role', cursor: c }, '검색어 없음'],
+      [{ kind: 'role', q: 'lee', cursor: c }, '검색어 다름'], [{ kind: 'role', q: 'kim lee', cursor: c }, '단어 더'],
+      [{ period: '365', kind: 'role', q: 'kim', cursor: c }, '기간 다름'], [{ period: 'all', kind: 'role', q: 'kim', cursor: c }, '전체 기간'],
+    ];
+    for (const [raw, label] of others) rejects(raw, label);
+    // 지문은 기간 · 종류 · 단어 나눔 · 순서까지 가른다
+    expect(auditFilterFingerprint({ period: '30', kind: null, words: ['a', 'b'] })).not.toBe(auditFilterFingerprint({ period: '30', kind: null, words: ['b', 'a'] }));
+    expect(auditFilterFingerprint({ period: '30', kind: null, words: ['ab'] })).not.toBe(auditFilterFingerprint({ period: '30', kind: null, words: ['a', 'b'] }));
+    expect(f0).toMatch(/^[A-Za-z0-9_-]{16}$/);
   });
 });
 
-describe('기간 범위 — 서버 시각 기준', () => {
-  const now = new Date('2026-12-15T12:00:00.000Z');
-  it('30일 · 365일은 [now − n일, now + 허용 오차), 전체는 아래 경계 없음', () => {
-    const r30 = periodRange('30', now);
-    expect(r30.from?.toISOString()).toBe('2026-11-15T12:00:00.000Z');
-    expect(r30.to.getTime()).toBeGreaterThan(now.getTime());
-    expect(r30.to.getTime() - now.getTime()).toBeLessThanOrEqual(5 * 60_000);
-    expect(periodRange('365', now).from?.toISOString()).toBe('2025-12-15T12:00:00.000Z');
-    expect(periodRange('all', now).from).toBeNull();
+describe('기간 하한 — 한국 시간 날짜 기준 (오늘 − N일)의 0시(TP106-02 · 목업 since())', () => {
+  const start = (iso: string, p: '30' | '365' | 'all' = '30') => periodStart(p, new Date(iso))?.toISOString() ?? null;
+
+  it('기준 시간대는 상수 한 곳 — Asia/Seoul(UTC+9, 일광 절약 없음)', () => {
+    expect(AUDIT_DAY_TZ).toEqual({ name: 'Asia/Seoul', offsetMs: 9 * 3_600_000 });
+  });
+
+  it('(TP106-02) 서버 시각의 시 · 분과 상관없이 경계일 0시(KST)부터 — 같은 한국 날짜 안에서는 하한이 같다', () => {
+    // 2026-03-10 KST 하루 안(00:00 ~ 23:59:59.999) — 하한은 2026-02-08 00:00 KST = 2026-02-07T15:00Z
+    for (const now of ['2026-03-09T15:00:00.000Z', '2026-03-10T00:00:00.000Z', '2026-03-10T12:00:00.000Z', '2026-03-10T14:59:59.999Z']) {
+      expect(start(now), now).toBe('2026-02-07T15:00:00.000Z');
+    }
+    expect(start('2026-03-10T12:00:00.000Z', '365')).toBe('2025-03-09T15:00:00.000Z'); // 2025-03-10 00:00 KST
+    expect(start('2026-03-10T12:00:00.000Z', 'all')).toBeNull();
+  });
+
+  it('(TP106-02) UTC 날짜와 한국 날짜가 다른 시각(15:30 UTC = 다음 날 00:30 KST)은 한국 날짜로 센다', () => {
+    expect(start('2026-03-10T15:30:00.000Z')).toBe('2026-02-08T15:00:00.000Z'); // 오늘 = 2026-03-11 KST → 2026-02-09 00:00 KST
+    expect(start('2026-03-31T20:00:00.000Z')).toBe('2026-03-01T15:00:00.000Z'); // 오늘 = 2026-04-01 KST → 2026-03-02 00:00 KST
+    expect(start('2026-01-01T14:59:59.999Z', '365')).toBe('2024-12-31T15:00:00.000Z'); // 2026-01-01 KST → 2025-01-01 00:00 KST
+  });
+
+  it('목업 since()와 같은 날짜 — 오늘(한국 날짜)에서 N일 전 날짜의 0시, 그 1ms 전은 전날', () => {
+    // 목업: new Date(TODAY − n × 864e5).toISOString().slice(0, 10) — 날짜를 한국 날짜로 읽은 값과 같아야 한다
+    const kstDate = (d: Date) => new Date(d.getTime() + 9 * 3_600_000).toISOString().slice(0, 10);
+    for (const iso of ['2026-02-28T16:00:00.000Z', '2026-12-31T23:00:00.000Z', '2028-02-29T03:00:00.000Z']) {
+      const now = new Date(iso);
+      for (const n of [30, 365] as const) {
+        const today = new Date(`${kstDate(now)}T00:00:00.000Z`);
+        const want = new Date(today.getTime() - n * 864e5).toISOString().slice(0, 10);
+        const got = periodStart(String(n) as '30' | '365', now)!;
+        expect(kstDate(got), `${iso} · ${n}`).toBe(want);
+        expect(new Date(got.getTime() + 9 * 3_600_000).toISOString().slice(11), `${iso} · ${n} 0시`).toBe('00:00:00.000Z');
+        expect(kstDate(new Date(got.getTime() - 1)), `${iso} · ${n} 전날`).not.toBe(want);
+      }
+    }
   });
 });
 

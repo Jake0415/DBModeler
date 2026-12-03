@@ -141,11 +141,11 @@ export type AuditLogListEventsData = {
          */
         limit?: number;
         /**
-         * 앞 응답의 nextCursor(첫 페이지는 비움)
+         * 앞 응답의 nextCursor(첫 페이지는 비움) — 같은 기간 · 종류 · 검색어에서만 쓴다(다르면 400)
          */
         cursor?: string;
         /**
-         * 사용자 · 대상 · 내용 · 사유 부분 일치(단어 모두 · 100자까지)
+         * 사용자 · 대상 · 내용 · 사유 부분 일치(단어 모두 · 100자까지). 검색어와 칸 모두 NFC · 전각 → 반각 · 소문자 · 띄어쓰기 무시. NUL 글자는 400
          */
         q?: string;
         /**
@@ -153,7 +153,7 @@ export type AuditLogListEventsData = {
          */
         kind?: 'self' | 'purge' | 'appr' | 'role' | 'set' | 'dict' | 'model';
         /**
-         * 기간 — 최근 30일 · 최근 1년 · 전체(서버 시각 기준)
+         * 기간 — 최근 30일 · 최근 1년(한국 날짜로 오늘에서 N일 전 날의 0시부터) · 전체. 위 경계 없음(서버 시각 뒤 기록도 맨 위에 보인다)
          */
         period?: '30' | '365' | 'all';
     };
