@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   SESS_REV_CHANNEL, SessRevListener, SessRevTable, decodeSessRev, encodeSessRev,
@@ -1337,4 +1338,387 @@ describe('회수 알림 수신기 — 상태 표(사용자 상태 × 사건)', (
     expect([...covered].sort()).toEqual(all.filter((c) => !IMPOSSIBLE.includes(c)).sort());
     expect(covered.size).toBe(30);
   });
+});
+
+// ── 사건이 섞이는 순서 ──
+// 상태 표의 칸 시험은 사건을 하나씩 본다. 앞선 결함(TP104-23 · 27)은 모두 ‘다시 읽기 · 알림 · 확인 응답이 어떤 순서로 겹치는가’에서 나왔다 —
+// 그래서 고른 순서 몇 개가 아니라, 실제 연결이 지키는 규칙 안에서 사건을 아무 순서로나 섞고 끝에 지켜져야 하는 성질을 본다.
+
+interface StepQuery { text: string; params?: unknown[]; resolve: (r: { rows: unknown[] }) => void; reject: (e: Error) => void }
+/** 클라이언트로 가는 줄에 선 것 */
+type Wire = { kind: 'notif'; payload: string } | { kind: 'reply'; q: StepQuery; rows: unknown[] } | { kind: 'error'; q: StepQuery };
+
+/**
+ * 한 걸음씩 움직이는 가짜 DB 서버 — 실제 연결의 순서 규칙만 지키고, 그 안의 순서는 시험이 고른다:
+ * ① 한 연결의 질의는 보낸 순서대로 실행되고(값은 실행할 때 읽는다) 응답도 그 순서로 온다
+ * ② 커밋의 알림은 커밋 뒤 어느 때든 그 줄에 끼어든다 — LISTEN 중인 연결에만(끊긴 동안의 커밋은 알림이 없다)
+ * ③ 한 번에 도착한 여러 메시지에서 알림은 도착한 자리에서 바로 처리되고, 응답을 기다리던 코드는 그 뒤에 이어진다(어느 응답이 먼저 이어질지는 정해져 있지 않다)
+ * ④ DB가 되돌아가는 것(백업 복원 · 장애 조치)은 연결이 끊긴 사이에만 일어난다
+ */
+class StepServer {
+  revs = new Map<string, number>();
+  conns: StepConn[] = [];
+  /** 끊긴 연결에서 나가 있던 질의의 응답 — 뒤늦게(다음 연결이 선 뒤에라도) 돌아온다 */
+  late: Array<() => void> = [];
+  connect: SessRevConnect = async () => {
+    const c = new StepConn(this);
+    this.conns.push(c);
+    return c;
+  };
+  /** 붙어 있는 연결 */
+  get live(): StepConn | undefined {
+    const c = this.conns[this.conns.length - 1];
+    return c && !c.closed ? c : undefined;
+  }
+  /** 커밋된 회수 — 알림은 ‘보낼 것’에 쌓일 뿐, 언제 줄에 설지는 시험이 고른다 */
+  commit(userId: string): number {
+    const rev = (this.revs.get(userId) ?? 0) + 1;
+    this.revs.set(userId, rev);
+    this.owe(JSON.stringify({ userId, rev }));
+    return rev;
+  }
+  owe(payload: string) { for (const c of this.conns) if (c.listening && !c.closed) c.owed.push(payload); }
+}
+
+class StepConn implements SessRevConn {
+  /** 서버가 아직 실행하지 않은 질의(보낸 순서) */
+  inbox: StepQuery[] = [];
+  /** 커밋됐지만 아직 줄에 서지 않은 알림 */
+  owed: string[] = [];
+  /** 클라이언트로 가는 줄(도착 순서) */
+  wire: Wire[] = [];
+  listening = false;
+  closed = false;
+  private notif: Array<(channel: string, payload: string | undefined) => void> = [];
+  private closeCbs: Array<(err?: Error) => void> = [];
+  constructor(private readonly server: StepServer) {}
+
+  query<R = unknown>(text: string, params?: unknown[]): Promise<{ rows: R[] }> {
+    if (this.closed) return Promise.reject(new Error('연결이 닫혔습니다'));
+    return new Promise<{ rows: R[] }>((resolve, reject) => { this.inbox.push({ text, params, resolve: resolve as StepQuery['resolve'], reject }); });
+  }
+  onNotification(cb: (channel: string, payload: string | undefined) => void) { this.notif.push(cb); }
+  onClose(cb: (err?: Error) => void) { this.closeCbs.push(cb); }
+  async close() { this.end(false); }
+
+  private read(q: StepQuery): unknown[] {
+    if (!/^SELECT sess_rev|^SELECT id, sess_rev/i.test(q.text)) return []; // LISTEN · 하트비트는 행이 없다
+    const p = q.params![0];
+    const ids = (Array.isArray(p) ? p : [p]) as string[];
+    return ids.filter((id) => this.server.revs.has(id)).map((id) => ({ id, rev: String(this.server.revs.get(id)) }));
+  }
+  /** 다시 읽기(여러 명) 질의가 나가 있는가 */
+  get rereading(): boolean {
+    const many = (q: StepQuery) => Array.isArray(q.params?.[0]);
+    return this.inbox.some(many) || this.wire.some((m) => m.kind !== 'notif' && many(m.q));
+  }
+  /** 서버가 맨 앞 질의를 실행한다(값은 지금 읽는다) — fail이면 오류로 답한다 */
+  exec(fail = false): boolean {
+    const q = this.inbox.shift();
+    if (!q) return false;
+    if (fail) { this.wire.push({ kind: 'error', q }); return true; }
+    if (/^LISTEN /i.test(q.text)) this.listening = true;
+    this.wire.push({ kind: 'reply', q, rows: this.read(q) });
+    return true;
+  }
+  /** 커밋된 알림 하나가 줄에 선다 */
+  flush(): boolean {
+    const payload = this.owed.shift();
+    if (payload === undefined) return false;
+    this.wire.push({ kind: 'notif', payload });
+    return true;
+  }
+  /**
+   * 클라이언트가 줄 맨 앞 n개를 한 번에 받는다 — 알림은 그 자리에서 바로 처리되고, 응답을 기다리던 코드는 n개를 다 받은 뒤에 이어진다.
+   * late번째(0부터) 것이 응답이면 그 응답을 기다리던 코드가 한 박자 더 늦게 이어진다(뒤의 응답이 먼저 처리된다)
+   */
+  deliver(n = 1, late = -1): number {
+    let done = 0;
+    for (; done < n && this.wire.length && !this.closed; done++) {
+      const m = this.wire.shift()!;
+      if (m.kind === 'notif') { for (const cb of this.notif) cb(SESS_REV_CHANNEL, m.payload); continue; }
+      const settle = m.kind === 'reply' ? () => m.q.resolve({ rows: m.rows }) : () => m.q.reject(new Error('질의 오류'));
+      if (done !== late) { settle(); continue; }
+      let beat = Promise.resolve();
+      for (let i = 0; i < 12; i++) beat = beat.then(() => {});
+      void beat.then(settle);
+    }
+    return done;
+  }
+  /** 서버 · 네트워크가 끊는다. zombie면 나가 있던 질의의 응답이 버려지지 않고 뒤늦게 돌아온다 — 값은 끊기기 전에 읽은 것이다 */
+  drop(zombie = false) {
+    if (this.closed) return;
+    this.end(zombie);
+    for (const cb of this.closeCbs) cb(new Error('server closed the connection unexpectedly'));
+  }
+  private end(zombie: boolean) {
+    if (this.closed) return;
+    this.closed = true;
+    this.listening = false;
+    this.owed = [];
+    const err = new Error('Connection terminated unexpectedly');
+    for (const m of this.wire.splice(0)) {
+      if (m.kind === 'notif') continue;
+      if (zombie && m.kind === 'reply') this.server.late.push(() => m.q.resolve({ rows: m.rows }));
+      else m.q.reject(err);
+    }
+    for (const q of this.inbox.splice(0)) {
+      if (!zombie) { q.reject(err); continue; }
+      const rows = this.read(q);
+      this.server.late.push(() => q.resolve({ rows }));
+    }
+  }
+}
+
+describe('회수 알림 수신기 — 사건이 섞이는 순서(무작위 일정 · 고정 씨앗)', () => {
+  const U = 'kim';
+  const flush = () => vi.advanceTimersByTimeAsync(0);
+  let quiet: Array<{ mockRestore(): void }>;
+  beforeEach(() => {
+    vi.useFakeTimers();
+    // 일정 수천 개가 다시 붙을 때마다 남기는 수신기 로그는 끈다(시험 출력이 묻힌다) — 판정은 표 · 통지로만 한다
+    quiet = [vi.spyOn(Logger.prototype, 'log').mockImplementation(() => {}), vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => {})];
+  });
+  afterEach(() => { for (const q of quiet) q.mockRestore(); vi.useRealTimers(); });
+
+  /** 씨앗이 같으면 같은 수열(mulberry32) — 실패하면 씨앗과 걸음 목록으로 그대로 다시 돌릴 수 있다 */
+  const prng = (seed: number) => () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+
+  const SEEN = ['재연결', '되돌아감', '다시 읽는 중의 회수', '되돌아간 뒤 옛 표 값과 같아진 회수', '삭제', '옛 연결의 늦은 응답', '알림과 응답이 한 번에 도착', '질의 오류', '응답 없음(시간 초과)'] as const;
+  type Seen = (typeof SEEN)[number];
+
+  /**
+   * 일정 하나 — 추적하는 사용자 한 명(DB rev 5 · 표 5)에서 시작해 걸음마다 일어날 수 있는 사건 가운데 하나를 고른다.
+   * 다섯 번에 네 번은 결함이 나왔던 자리(앞 연결 때 값을 가진 채 다시 붙는 중 — 아래 장면 1 ~ 3)에서 시작한다. 걸음 수도 일정마다 다르다.
+   * 성질 ① ②는 **걸음마다, 가라앉은 순간이면 바로** 본다 — 끝에서만 보면 뒤따르는 회수 · observe가 앞의 놓친 회수를 가려 준다(다음 알림이 표를 바로잡는다).
+   * ③ ④는 통지할 때마다 본다. 끝나면 남은 질의 · 알림 · 응답을 모두 흘려보내고(끊겨 있으면 다시 붙을 때까지) 한 번 더 본다.
+   * 어긴 성질(없으면 null) · 걸음 목록 · 겪은 상황을 돌려준다
+   */
+  const runSchedule = async (seed: number): Promise<{ broken: string | null; trace: string[]; seen: Set<Seen> }> => {
+    const rand = prng(seed);
+    const pick = (n: number) => Math.floor(rand() * n);
+    const server = new StepServer();
+    const l = new SessRevListener(server.connect, OPTS);
+    const trace: string[] = [];
+    const seen = new Set<Seen>();
+    let now = 0; // 걸음 번호
+    let changedAt = -1; // DB의 값이 마지막으로 바뀐 걸음
+    let top = 5; // 마지막으로 되돌아간 뒤로 DB가 가졌던 가장 큰 값(삭제 뒤에도 남는다 — 삭제 직전에 읽은 값은 그때 참이었다)
+    let tableAtDrop: number | undefined; // 끊길 때 표에 있던 값(앞 연결 때 값)
+    let wentBack = false; // 끊긴 사이 DB가 되돌아갔다
+    let broken: string | null = null;
+    const fail = (why: string) => { broken ??= why; };
+    const emits: Array<{ rev: number; gone: boolean; at: number }> = [];
+    let lastOn: { conn: number; rev: number } | null = null; // 마지막 통지와 그때의 연결 번호
+    l.subscribe((e) => {
+      if (e.userId !== U) return;
+      const db = server.revs.get(U);
+      emits.push({ rev: e.rev, gone: e.gone === true, at: now });
+      if (e.gone) {
+        if (db !== undefined) fail(`DB에 있는 사용자(rev ${db})를 ‘모두 끝남’으로 알렸다`);
+        return;
+      }
+      // ③ 통지하는 값은 DB에서 읽은 값이다 — DB가 가졌던 값(top) 이하(지어낸 payload · 되돌아가기 전에 읽은 옛 연결의 응답이 들어가지 않는다) · 통지와 표는 같은 값
+      if (e.rev > top) fail(`DB가 가진 적 없는 값 ${e.rev}을 알렸다(가장 큰 값 ${top})`);
+      else if (l.latest(U) !== e.rev) fail(`통지한 값 ${e.rev}과 표의 값 ${l.latest(U)}이 다르다`);
+      // ④ 한 연결 안에서 통지하는 값은 오르기만 한다 — 같은 값을 다시 알리는 것은 새 연결의 첫 확인 한 번뿐이고, 확인한 값을 더 옛 읽기로 낮추지 않는다
+      const conn = server.conns.length;
+      if (lastOn && lastOn.conn === conn && e.rev <= lastOn.rev) fail(`한 연결 안에서 ${lastOn.rev} 뒤에 ${e.rev}을 알렸다(오르지 않는 통지)`);
+      lastOn = { conn, rev: e.rev };
+    });
+
+    const started = l.start();
+    await flush();
+    server.live!.exec();
+    server.live!.deliver();
+    await flush();
+    await started;
+    server.revs.set(U, 5);
+    l.observe(U, 5);
+
+    /** 가라앉은 순간 — 붙어 있고(listening) 나가 있는 질의 · 줄에 선 응답 · 아직 오지 않은 알림이 하나도 없다. 이때 표는 DB와 같아야 한다 */
+    const calmNow = () => {
+      const c = server.live;
+      return c !== undefined && !c.inbox.length && !c.owed.length && !c.wire.length && l.status().state === 'listening';
+    };
+    const check = () => {
+      const db = server.revs.get(U);
+      // ① 표는 DB의 사본이다
+      if (l.latest(U) !== db) fail(`가라앉았는데 표 ${l.latest(U) ?? '없음'} ≠ DB ${db ?? '행 없음'}`);
+      // ② DB의 값이 마지막으로 바뀐 뒤에 구독자가 그 값을 통지받았다 — 앞 연결 때 알린 값과 같아도(TP104-27)
+      else if (!emits.some((e) => e.at > changedAt && (db === undefined ? e.gone : !e.gone && e.rev === db))) fail(`마지막 변경(DB ${db ?? '행 없음'}) 뒤에 구독자가 그 값을 통지받지 못했다`);
+    };
+
+    const dropNow = (c: StepConn, zombie: boolean) => { tableAtDrop = l.latest(U); wentBack = false; c.drop(zombie); seen.add('재연결'); };
+    const goBack = (to: number) => { server.revs.set(U, to); top = to; changedAt = now; wentBack = true; seen.add('되돌아감'); };
+
+    // 장면: 0 = 평온(이 연결에서 확인한 값) · 1 = 다시 붙어 LISTEN을 보낸 참 · 2 = LISTEN이 끝나 다시 읽기를 보낸 참(아직 실행 전)
+    //       3 = 서버가 다시 읽기를 실행했고(스냅샷은 읽혔다) 그 응답은 아직 오는 중 — 이 뒤의 회수는 스냅샷에 없다(TP104-23 · 27의 자리)
+    const scene = [0, 1, 2, 3, 3][pick(5)]!;
+    if (scene > 0) {
+      dropNow(server.live!, false);
+      await flush();
+      const delta = pick(5) - 2; // 끊긴 사이: −2 · −1 = DB가 되돌아감, 0 = 그대로, 1 · 2 = 회수(알림은 오지 않는다)
+      if (delta < 0) goBack(5 + delta);
+      for (let i = 0; i < delta; i++) { top = server.commit(U); changedAt = now; }
+      await vi.advanceTimersByTimeAsync(OPTS.retryMinMs);
+      if (scene >= 2) { server.live!.exec(); server.live!.deliver(); await flush(); }
+      if (scene === 3) server.live!.exec();
+      trace.push(`[장면 ${scene} · 끊긴 사이 ${delta}]`);
+    }
+
+    const acts = (): Array<[number, string, () => void | Promise<void>]> => {
+      const c = server.live;
+      const db = server.revs.get(U);
+      const out: Array<[number, string, () => void | Promise<void>]> = [];
+      const hot = c?.rereading === true; // 다시 읽는 중 — 이 창에서 회수 · 알림이 스냅샷과 겹치는 순서를 더 자주 고른다
+      if (db !== undefined) {
+        out.push([hot ? 6 : 3, '회수', () => {
+          const rev = server.commit(U);
+          top = rev;
+          changedAt = now;
+          if (c?.rereading) seen.add('다시 읽는 중의 회수');
+          // 새 연결이 그 사용자를 확인하기 전(끊겨 있거나 다시 읽는 중)에, 되돌아간 DB가 회수로 옛 표 값과 같아졌다 = TP104-27의 자리
+          if (wentBack && rev === tableAtDrop && (!c || c.rereading)) seen.add('되돌아간 뒤 옛 표 값과 같아진 회수');
+        }]);
+        out.push([1.5, 'observe', () => l.observe(U, db)]); // 요청 경로 — 읽은 값을 그 자리에서 넣는다
+        out.push([0.06, '삭제', () => { server.revs.delete(U); server.owe(JSON.stringify({ userId: U, rev: db + 1 })); changedAt = now; seen.add('삭제'); }]);
+      }
+      const forged = (db ?? 5) + pick(4) - 1;
+      out.push([0.7, `지어낸 알림 ${forged}`, () => server.owe(JSON.stringify({ userId: U, rev: forged }))]);
+      if (c) {
+        if (c.inbox.length) {
+          out.push([4, '질의 실행', () => { c.exec(); }]);
+          out.push([1.5, '질의 오류', () => { c.exec(true); seen.add('질의 오류'); }]);
+        }
+        if (c.owed.length) out.push([hot ? 6 : 3, '알림이 줄에 섬', () => { c.flush(); }]);
+        if (c.wire.length) {
+          const n = hot && pick(2) === 0 ? c.wire.length : 1 + pick(3), late = pick(4);
+          out.push([4, `도착 ${n}개${late < n ? ` · ${late + 1}번째는 늦게 이어짐` : ''}`, () => {
+            const kinds = new Set(c.wire.slice(0, n).map((m) => (m.kind === 'notif' ? 'notif' : 'reply')));
+            if (kinds.size === 2) seen.add('알림과 응답이 한 번에 도착');
+            c.deliver(n, late);
+          }]);
+        }
+        out.push([1, '끊김', () => dropNow(c, pick(2) === 0)]);
+      } else if (db !== undefined && db > 1) {
+        const back = 1 + pick(Math.min(3, db - 1));
+        out.push([2, `DB가 ${back}만큼 되돌아감`, () => goBack(db - back)]);
+      }
+      if (server.late.length) out.push([1, '옛 연결의 늦은 응답', () => { server.late.shift()!(); seen.add('옛 연결의 늦은 응답'); }]);
+      out.push([2, '시간 200ms', async () => {
+        const waiting = c !== undefined && (c.inbox.length > 0 || c.wire.some((m) => m.kind !== 'notif'));
+        await vi.advanceTimersByTimeAsync(OPTS.retryMinMs);
+        if (waiting && c.closed) seen.add('응답 없음(시간 초과)'); // 응답을 기다리다 그 연결을 버렸다
+      }]);
+      return out;
+    };
+
+    for (let steps = 3 + pick(26); steps > 0 && !broken; steps--) {
+      now++;
+      const list = acts();
+      let r = rand() * list.reduce((sum, a) => sum + a[0], 0);
+      const chosen = list.find((a) => (r -= a[0]) < 0) ?? list[list.length - 1]!;
+      trace.push(chosen[1]);
+      await chosen[2]();
+      await flush();
+      if (!broken && calmNow()) check(); // 뒤따르는 회수가 놓친 것을 가려 주기 전에, 가라앉은 그 자리에서 본다
+    }
+
+    // 가라앉힌다 — 서버가 남은 질의를 실행하고 알림 · 응답을 모두 보낸다. 끊겨 있으면 다시 붙을 때까지 시간을 보낸다
+    now++;
+    let calm = false;
+    for (let i = 0; i < 500 && !calm && !broken; i++) {
+      const c = server.live;
+      if (c && (c.inbox.length || c.owed.length || c.wire.length)) { if (!c.exec() && !c.flush()) c.deliver(); await flush(); }
+      else if (server.late.length) { server.late.shift()!(); await flush(); }
+      else if (c && l.status().state === 'listening') calm = true;
+      else await vi.advanceTimersByTimeAsync(OPTS.retryMinMs);
+    }
+    if (!broken) {
+      if (!calm) fail('가라앉지 않는다(listening으로 돌아오지 않음)');
+      else check();
+    }
+    // 마무리 — 성질을 어겨 중간에 멈춘 일정은 질의가 나가 있을 수 있다. 연결을 끊어 그 응답을 기다리지 않게 한다
+    const stopped = l.stop();
+    server.live?.drop();
+    await flush();
+    await stopped;
+    return { broken, trace, seen };
+  };
+
+  it('[ARCH-13.6] 상태 표 S1 → C1 — 확인 질의 두 건 가운데 하나만 돌아온 동안에도 ‘나가 있음’이다: 그 사이 도착한 스냅샷은 건너뛰고 중간 값을 알리지 않는다', async () => {
+    const server = new StepServer();
+    const l = new SessRevListener(server.connect, OPTS);
+    const got: SessRevEvent[] = [];
+    l.subscribe((e) => got.push(e));
+    const started = l.start();
+    await flush();
+    server.live!.exec();
+    server.live!.deliver();
+    await flush();
+    await started;
+    server.revs.set(U, 9);
+    l.observe(U, 9); // 표 9
+    server.live!.drop();
+    await flush();
+    server.revs.set(U, 8); // 끊긴 사이 DB가 되돌아갔다
+    await vi.advanceTimersByTimeAsync(OPTS.retryMinMs);
+    const c = server.live!;
+    got.length = 0;
+    const kinds = () => c.inbox.map((q) => (Array.isArray(q.params?.[0]) ? '다시 읽기' : '확인'));
+
+    c.exec(); // LISTEN이 걸렸다
+    expect(server.commit(U)).toBe(9); // 회수 8 → 9 — 그 알림이 LISTEN 응답 바로 뒤에 섰다
+    c.flush();
+    c.deliver(2); // LISTEN 응답 + 알림: 확인 질의 ①이 먼저 나가고, 이어서 다시 읽기가 나간다
+    await flush();
+    expect(kinds()).toEqual(['확인', '다시 읽기']);
+    c.exec(); // ①이 9를 읽는다
+    expect(server.commit(U)).toBe(10);
+    c.flush();
+    c.deliver(2); // ①의 응답 + 회수 10의 알림: 알림이 먼저 처리되어 확인 질의 ②가 나가고(두 건이 나가 있다), 그 뒤 ①의 응답이 반영된다
+    await flush();
+    expect(kinds()).toEqual(['다시 읽기', '확인']);
+    expect(got).toEqual([{ userId: U, rev: 9 }]); // ①이 이 연결의 첫 확인이다 — 옛 표 값과 같아도 알린다
+    c.exec(); // 다시 읽기가 10을 읽는다
+    expect(server.commit(U)).toBe(11);
+    c.exec(); // ②가 11을 읽는다
+    c.deliver(); // 스냅샷(10) 도착 — ②가 아직 나가 있으므로 건너뛴다
+    await flush();
+    expect(l.status().state).toBe('listening');
+    expect(l.latest(U)).toBe(9);
+    expect(got).toEqual([{ userId: U, rev: 9 }]); // 중간 값 10은 알리지 않는다
+    c.deliver(); // ②의 응답(11)
+    await flush();
+    expect(l.latest(U)).toBe(11);
+    expect(got).toEqual([{ userId: U, rev: 9 }, { userId: U, rev: 11 }]);
+    c.flush(); // 회수 11의 알림은 이미 확인한 값이다 — 다시 묻지 않는다
+    c.deliver();
+    await flush();
+    expect(c.inbox).toHaveLength(0);
+    expect(got).toHaveLength(2);
+    await l.stop();
+  });
+
+  it('[ARCH-13.6] 사건이 어떤 순서로 섞여도 가라앉으면 표 = DB이고, 마지막 변경은 그 뒤에 구독자에게 통지됐다 — 지어낸 값 · 옛 연결의 값은 통지하지 않고, 한 연결 안에서 통지 값은 오르기만 한다', async () => {
+    const SCHEDULES = 4000;
+    const failures: string[] = [];
+    const seenIn = new Map<Seen, number>(SEEN.map((s) => [s, 0]));
+    for (let seed = 1; seed <= SCHEDULES && failures.length < 3; seed++) {
+      const r = await runSchedule(seed);
+      for (const s of r.seen) seenIn.set(s, seenIn.get(s)! + 1);
+      if (r.broken) failures.push(`씨앗 ${seed}: ${r.broken}\n    ${r.trace.join(' → ')}`);
+    }
+    expect(failures, `\n${failures.join('\n\n')}\n`).toEqual([]); // 어긴 일정이 있으면 씨앗 · 어긴 성질 · 걸음 목록이 그대로 보인다
+    // 탐색이 비어 있지 않다 — 결함이 나왔던 상황을 충분히 겪었다(그 상황이 있었던 일정 수)
+    // (지금 설정의 실제 수: 재연결 3763 · 되돌아감 2460 · 다시 읽는 중의 회수 1962 · 옛 표 값과 같아진 회수 908 · 삭제 261 · 늦은 응답 434 · 한 번에 도착 743 · 질의 오류 1183 · 시간 초과 14 — 하한은 그 절반쯤)
+    const least: Record<Seen, number> = { 재연결: 2000, 되돌아감: 1200, '다시 읽는 중의 회수': 1000, '되돌아간 뒤 옛 표 값과 같아진 회수': 400, 삭제: 100, '옛 연결의 늦은 응답': 200, '알림과 응답이 한 번에 도착': 350, '질의 오류': 500, '응답 없음(시간 초과)': 5 };
+    for (const s of SEEN) expect(seenIn.get(s)!, s).toBeGreaterThanOrEqual(least[s]);
+  }, 30_000);
 });
