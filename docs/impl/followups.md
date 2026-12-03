@@ -182,5 +182,7 @@
 | F-176 | T-P1-F138 | 2026-12-03 조정자 판정 | 낮음 | apps/api(session resolve) | 세션 행이 지워진 뒤에는 회수 · 만료를 구분할 수 없어 SESSION_EXPIRED로 응답 — 회수 표시(tombstone)가 필요하면 P2에서 | BE — P2 검토 | 열림 |
 | F-177 | T-P1-F138 | 2026-12-03 조정자 판정 | 중간 | packages/domain(errors) · docs/arch/05-api-contract.md §2 | FORBIDDEN 문구 형식({roles}만 {action}할 수 있습니다)이 PERMS 명사구와 어색 · 413/415 전용 코드 없음(지금 VALIDATION_MALFORMED + detail.reason) · 05 §2 95줄 메모 · errors.ts 25줄 주석 정리 | 계약 — F-138 병합 뒤 | 열림 |
 | F-178 | T-P1-F138 | 2026-12-03 지시서 작성 | 중간 | apps/web(auth 오류 해석 · 비밀번호 안내) | F-138 병합 뒤 T-P1-08의 소문자 code 분기 제거 · 화면 비밀번호 안내를 domain passwordProblems로 교체 | FE — F-138 · F-175 병합 뒤 | 열림 |
+| F-179 | T-P1-11a | 2026-12-03 구현자 보고 | 중간 | apps/web/vite.config.ts:14 · playwright.config.ts(webServer) | vite 기본 API_PORT 3000 ↔ api 기본 4310(.env 없으면 프록시가 엇갈림) · 깨끗한 worktree에서 dev:web만으로는 @neodb/api-client dist가 없어 웹이 안 뜸(지금 webServer가 tsc -b를 앞세움) | FE — 다음 FE 작업에 묶음 | 열림 |
+| F-180 | T-P1-11a | 2026-12-03 구현자 보고 | 중간 | .claude/agents/playwright-test-*.md(model: sonnet) | Playwright Test Agents 정의가 init-agents 기본 model: sonnet — 저장소 모델 정책(CLAUDE.md 모델 표)과 맞출지. e2e:agents 덧붙임 스크립트에서 바꿀 수 있음 | 조정자 — T-P1-11 지시서 쓸 때 정함(그 전엔 Test Agents 쓰지 않음) | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
