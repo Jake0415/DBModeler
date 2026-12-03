@@ -54,7 +54,7 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
   it('operationId는 {모듈}{동사}{대상} — 지금 라우트 전부', () => {
     const got = ops(built).map((o) => `${o.method} ${o.path} ${o.op.operationId}`).sort();
     expect(got).toEqual([
-      'GET /api/v1/audit auditListEvents',
+      'GET /api/v1/audit/events auditLogListEvents',
       'GET /api/v1/auth/me authGetMe',
       'POST /api/v1/auth/login authLogin',
       'POST /api/v1/auth/logout authLogout',
@@ -85,8 +85,8 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
     expect(opOf(built, 'POST', '/api/v1/auth/login')!['x-errors']).toEqual([
       'AUTH_INVALID_CREDENTIALS', 'AUTH_ACCOUNT_LOCKED', 'AUTH_ACCOUNT_STOPPED', 'AUTH_ACCOUNT_EXPIRED', 'AUTH_TEMP_PASSWORD_EXPIRED', 'SESSION_ORIGIN_MISMATCH',
     ]);
-    expect(opOf(built, 'GET', '/api/v1/audit')!['x-errors']).toEqual([
-      'AUTH_REQUIRED', 'SESSION_EXPIRED', 'SESSION_REVOKED', 'SESSION_PASSWORD_CHANGE_REQUIRED', 'FORBIDDEN',
+    expect(opOf(built, 'GET', '/api/v1/audit/events')!['x-errors']).toEqual([
+      'AUTH_REQUIRED', 'SESSION_EXPIRED', 'SESSION_REVOKED', 'SESSION_PASSWORD_CHANGE_REQUIRED', 'FORBIDDEN', 'VALIDATION_MALFORMED',
     ]);
     expect(opOf(built, 'GET', '/api/v1/auth/me')!['x-errors']).toEqual(['AUTH_REQUIRED', 'SESSION_EXPIRED', 'SESSION_REVOKED']);
   });
@@ -115,7 +115,7 @@ describe('x-perm 대조 — 가드 메타데이터 ↔ 내보낸 문서(F-113)',
       'POST /api/v1/auth/logout': '@session',
       'POST /api/v1/auth/password': '@session',
       'GET /api/v1/auth/me': '@session',
-      'GET /api/v1/audit': 'audit.view',
+      'GET /api/v1/audit/events': 'audit.view',
     });
     expect(routes.filter((r) => r.excluded).map((r) => r.path).sort()).toEqual(['/healthz', '/readyz']);
   });

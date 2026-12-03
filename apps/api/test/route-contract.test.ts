@@ -5,7 +5,6 @@ import type { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { Actor } from '@neodb/domain';
 import { AppModule } from '../src/app.module.js';
-import { AuditController } from '../src/auth/auth.controller.js';
 import { AppGuard, Can, Public, PwChangeAllowed } from '../src/auth/guards.js';
 import { SessionOnly, readPermMeta } from '../src/auth/perm-meta.js';
 import { buildOpenApiDocument } from '../src/openapi/document.js';
@@ -175,16 +174,13 @@ describe('[TP102b-02] Nest가 Fastify에 실제 등록한 라우트 ↔ 문서 o
 });
 
 describe('[TP102b-03] 감사 목록 id는 문자열(05 §1)', () => {
-  it('문서 스키마 AuditEvent.id는 string', () => {
-    expect(SCHEMAS.AuditEvent.properties.id).toEqual({ type: 'string' });
-  });
-
-  it('GET /api/v1/audit 응답의 id를 문자열로 직렬화한다(DB bigserial 숫자 → "42") — 나머지 칸은 그대로', async () => {
-    const at = new Date('2026-12-01T00:00:00Z');
-    const rows = [{ id: 42, at, actorId: 'u1', actorName: '시험', forId: null, act: '로그인', target: '', why: '', sysCode: null, kind: 'admin', result: 'ok', ip: null, before: null, after: null }];
-    const chain = { select: () => chain, from: () => chain, orderBy: () => chain, limit: async () => rows };
-    const got = await new AuditController(chain as never).listEvents();
-    expect(got).toEqual([{ ...rows[0], id: '42' }]);
-    expect(typeof JSON.parse(JSON.stringify(got))[0].id).toBe('string');
+  // 옛 GET /api/v1/audit(최근 50건)는 T-P1-06에서 지웠다 — 목록은 GET /api/v1/audit/events.
+  // 실제 DB 순번(bigint) → 문자열 직렬화는 통합 시험(test/integration/audit-events.test.ts ‘항목 모양’)이 본다.
+  it('문서 스키마 AuditListItem.id는 string이고, 옛 AuditEvent 스키마 · 옛 경로는 문서에 없다', async () => {
+    expect(SCHEMAS.AuditListItem.properties.id).toEqual({ type: 'string' });
+    expect(Object.hasOwn(SCHEMAS, 'AuditEvent')).toBe(false);
+    const doc = (await buildOpenApiDocument()) as { paths: Record<string, unknown> };
+    expect(Object.keys(doc.paths)).not.toContain('/api/v1/audit');
+    expect(Object.keys(doc.paths)).toContain('/api/v1/audit/events');
   });
 });

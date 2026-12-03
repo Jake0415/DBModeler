@@ -2,7 +2,7 @@ import { Body, Controller, Get, HttpCode, Post, Req, Res } from '@nestjs/common'
 import { ApiBody, ApiOkResponse } from '@nestjs/swagger';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { hash, verify } from '@node-rs/argon2';
-import { desc, eq } from 'drizzle-orm';
+import { eq } from 'drizzle-orm';
 import { schema } from '@neodb/db';
 import { ROLE_NAME, type Actor } from '@neodb/domain';
 import { PERMS, canUser } from '@neodb/rules';
@@ -11,7 +11,7 @@ import { InjectDb, type Db } from '../common/db.provider.js';
 import { Errors } from '../common/error-meta.js';
 import { bad, unauth } from '../common/errors.js';
 import { ref } from '../openapi/schemas.js';
-import { Can, CurrentActor, Public, PwChangeAllowed, baseCtx } from './guards.js';
+import { CurrentActor, Public, PwChangeAllowed, baseCtx } from './guards.js';
 import { SessionOnly } from './perm-meta.js';
 import { SESSION_COOKIE, SessionService, todayStr } from './session.service.js';
 
@@ -136,19 +136,5 @@ export class AuthController {
       kind: me.kind, until: me.until ?? null, pwChangeRequired: !!me.pwTemp,
       can: PERMS.filter((p) => canUser(c, me, p.id)).map((p) => p.id),
     };
-  }
-}
-
-/** 권한 가드 동작 확인용 — 감사 로그 목록(B0은 최근 50건). B1에서 audit 모듈로 옮긴다 */
-@Controller('audit')
-export class AuditController {
-  constructor(@InjectDb() private readonly db: Db) {}
-  @Can('audit.view')
-  @ApiOkResponse({ description: '감사 로그 최근 50건', schema: { type: 'array', items: ref('AuditEvent') } })
-  @Get()
-  async listEvents() {
-    const rows = await this.db.select().from(schema.auditEvents).orderBy(desc(schema.auditEvents.id)).limit(50);
-    // JSON의 ID는 문자열(05 §1) — DB 순번(bigserial)은 숫자로 오므로 문자열로 바꿔 보낸다
-    return rows.map((r) => ({ ...r, id: String(r.id) }));
   }
 }
