@@ -94,6 +94,46 @@ export type ChangePasswordRequest = {
     next: string;
 };
 
+export type CreateUserRequest = {
+    company: string;
+    /**
+     * 영문 소문자로 시작 · 소문자 · 숫자 · . _ - · 4~20자(대문자는 소문자로 바꿔 저장) · 중복 · 삭제된 계정의 ID 불가
+     */
+    id: string;
+    kind?: 'in' | 'out' | 'aud';
+    /**
+     * 다른 사용자와 겹치지 않는 이메일(대소문자 무시)
+     */
+    mail: string;
+    name: string;
+    org: string;
+    /**
+     * 010-1234-5678 · 02-123-4567 형식
+     */
+    phone: string;
+    /**
+     * 하나 이상 — 비우려면 viewOnly: true. 높은 역할(업무 담당자 · DA · 기관 담당자 · Admin · 감리)은 지금 409(Q-6), 기관 담당자가 0명일 때 첫 기관 담당자만 바로
+     */
+    roles?: Array<'modeler' | 'biz' | 'da' | 'owner' | 'admin' | 'auditor'>;
+    /**
+     * 담당 시스템 코드 또는 ["전체"]
+     */
+    systems: Array<string>;
+    /**
+     * 사용 기한 — 외주 · 감리는 필수
+     */
+    until?: string | null;
+    /**
+     * [조회만] — 역할 없이 보기만
+     */
+    viewOnly?: boolean;
+    /**
+     * 조회 범위 — 소속 기본값과 다르면 예외(사유 필수)
+     */
+    viewScope?: 'org' | 'sys' | null;
+    viewWhy?: string | null;
+};
+
 export type LoginRequest = {
     id: string;
     password: string;
@@ -130,6 +170,126 @@ export type Me = {
 
 export type Ok = {
     ok: true;
+};
+
+export type StopUserRequest = {
+    /**
+     * 사유(퇴사 · 전출 · 휴직) — 필수
+     */
+    why: string;
+};
+
+export type TempPasswordResult = {
+    /**
+     * 12자 임시 비밀번호(24시간) — 이 응답에만 한 번. 다시 볼 수 없다
+     */
+    tempPassword: string;
+    user: UserItem;
+};
+
+/**
+ * 보낸 칸만 바꾼다. ID · 할당 업무 영역 · 사업 · 인증 방식은 받지 않는다(400). 자기 자신은 이름 · 회사 · 부서 · 연락처만
+ */
+export type UpdateUserRequest = {
+    company?: string;
+    kind?: 'in' | 'out' | 'aud';
+    mail?: string;
+    name?: string;
+    org?: string;
+    phone?: string;
+    roles?: Array<'modeler' | 'biz' | 'da' | 'owner' | 'admin' | 'auditor'>;
+    systems?: Array<string>;
+    until?: string | null;
+    /**
+     * roles: []를 보낼 때 [조회만] 표시
+     */
+    viewOnly?: boolean;
+    viewScope?: 'org' | 'sys' | null;
+    viewWhy?: string | null;
+};
+
+export type UpdateUserResult = {
+    /**
+     * 바뀐 것이 없으면 false(쓰기 · 감사 없음)
+     */
+    changed: boolean;
+    user: UserItem;
+};
+
+export type UserItem = {
+    /**
+     * 인증 방식
+     */
+    auth: 'local' | 'sso';
+    /**
+     * 회사명
+     */
+    company: string;
+    createdAt: string;
+    /**
+     * 연속 로그인 실패 수
+     */
+    fails: number;
+    /**
+     * 로그인 ID(소문자) — 바꿀 수 없다
+     */
+    id: string;
+    /**
+     * 소속 — 내부 · 외주 · 감리
+     */
+    kind: 'in' | 'out' | 'aud';
+    /**
+     * 마지막 접속(감사 로그인 기록의 가장 최근 시각) — 없으면 null
+     */
+    lastLogin: string | null;
+    lockUntil: string | null;
+    /**
+     * 이메일(소문자)
+     */
+    mail: string;
+    name: string;
+    /**
+     * 부서명
+     */
+    org: string;
+    phone: string;
+    /**
+     * 비밀번호를 정한(발급한) 때
+     */
+    pwAt: string | null;
+    /**
+     * 임시 비밀번호 — 첫 로그인 때 바꿔야 한다
+     */
+    pwTemp: boolean;
+    /**
+     * 역할 — 빈 배열 = 조회만
+     */
+    roles: Array<'modeler' | 'biz' | 'da' | 'owner' | 'admin' | 'auditor'>;
+    status: 'active' | 'stopped' | 'locked';
+    /**
+     * 담당 시스템 코드 목록 또는 ["전체"]
+     */
+    systems: Array<string>;
+    /**
+     * 사용 기한(YYYY-MM-DD) — 외주 · 감리는 필수
+     */
+    until: string | null;
+    /**
+     * 조회 범위 예외(소속 기본값과 다를 때만) — null이면 소속 기본
+     */
+    viewScope: 'org' | 'sys' | null;
+    /**
+     * 조회 범위 예외 사유
+     */
+    viewWhy: string | null;
+};
+
+export type UserPage = {
+    items: Array<UserItem>;
+    /**
+     * 다음 페이지 커서 — 마지막 페이지면 null
+     */
+    nextCursor: string | null;
 };
 
 export type AuditLogListEventsData = {
@@ -301,3 +461,370 @@ export type AuthChangePasswordResponses = {
 };
 
 export type AuthChangePasswordResponse = AuthChangePasswordResponses[keyof AuthChangePasswordResponses];
+
+export type IamListUsersData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * 한 번에 받을 수(기본 50 · 최대 200)
+         */
+        limit?: number;
+        /**
+         * 앞 응답의 nextCursor(첫 페이지는 비움) — 같은 찾기 · 상태에서만(다르거나 깨지면 400)
+         */
+        cursor?: string;
+        /**
+         * 상태 칩 — 사용 · 중지 · 잠김 · 7일 안 만료(사용 기한까지 7일 이하, 지난 기한 포함). 비우면 전체
+         */
+        status?: 'active' | 'stopped' | 'locked' | 'soon';
+        /**
+         * 이름 · ID · 회사 · 부서 부분 일치(대소문자 무시 · 앞뒤 공백 제거 · 50자까지). NUL 글자는 400
+         */
+        q?: string;
+    };
+    url: '/api/v1/users';
+};
+
+export type IamListUsersErrors = {
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN
+     */
+    403: ApiError;
+};
+
+export type IamListUsersError = IamListUsersErrors[keyof IamListUsersErrors];
+
+export type IamListUsersResponses = {
+    /**
+     * 사용자 한 페이지 — ID 순(키셋)
+     */
+    200: UserPage;
+};
+
+export type IamListUsersResponse = IamListUsersResponses[keyof IamListUsersResponses];
+
+export type IamCreateUserData = {
+    body: CreateUserRequest;
+    path?: never;
+    query?: never;
+    url: '/api/v1/users';
+};
+
+export type IamCreateUserErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_REQUIRED_SELECT · VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — CONFLICT_DUPLICATE · CONFLICT_STATE
+     */
+    409: ApiError;
+    /**
+     * 오류 — SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+};
+
+export type IamCreateUserError = IamCreateUserErrors[keyof IamCreateUserErrors];
+
+export type IamCreateUserResponses = {
+    /**
+     * 등록함 — 임시 비밀번호(12자 · 24시간)는 이 응답에만 한 번 실린다(Cache-Control: no-store). 높은 역할(기관 담당자 확인 필요)이 들어 있으면 409 CONFLICT_STATE(detail.reason needs_owner_confirm — Q-6 보류 중 임시 동작)
+     */
+    201: TempPasswordResult;
+};
+
+export type IamCreateUserResponse = IamCreateUserResponses[keyof IamCreateUserResponses];
+
+export type IamGetUserData = {
+    body?: never;
+    path: {
+        /**
+         * 사용자 ID(로그인 ID)
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/users/{id}';
+};
+
+export type IamGetUserErrors = {
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+};
+
+export type IamGetUserError = IamGetUserErrors[keyof IamGetUserErrors];
+
+export type IamGetUserResponses = {
+    /**
+     * 사용자 한 명
+     */
+    200: UserItem;
+};
+
+export type IamGetUserResponse = IamGetUserResponses[keyof IamGetUserResponses];
+
+export type IamUpdateUserData = {
+    body: UpdateUserRequest;
+    path: {
+        /**
+         * 사용자 ID(로그인 ID)
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/users/{id}';
+};
+
+export type IamUpdateUserErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_REQUIRED_SELECT · VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION · FORBIDDEN_SELF_ROLE_CHANGE
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — CONFLICT_DUPLICATE · CONFLICT_STATE
+     */
+    409: ApiError;
+    /**
+     * 오류 — SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+};
+
+export type IamUpdateUserError = IamUpdateUserErrors[keyof IamUpdateUserErrors];
+
+export type IamUpdateUserResponses = {
+    /**
+     * 저장함(바뀐 것이 없으면 changed: false — 쓰기 · 감사 없음). 역할을 빼거나 담당 시스템을 줄이면 그 사람의 열린 세션이 끝난다
+     */
+    200: UpdateUserResult;
+};
+
+export type IamUpdateUserResponse = IamUpdateUserResponses[keyof IamUpdateUserResponses];
+
+export type IamResetUserPasswordData = {
+    body?: never;
+    path: {
+        /**
+         * 사용자 ID(로그인 ID)
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/users/{id}/password-reset';
+};
+
+export type IamResetUserPasswordErrors = {
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION · FORBIDDEN_SELF_ROLE_CHANGE
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — CONFLICT_STATE
+     */
+    409: ApiError;
+    /**
+     * 오류 — SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+};
+
+export type IamResetUserPasswordError = IamResetUserPasswordErrors[keyof IamResetUserPasswordErrors];
+
+export type IamResetUserPasswordResponses = {
+    /**
+     * 비밀번호를 초기화함 — 새 임시 비밀번호는 이 응답에만 한 번(Cache-Control: no-store). 잠김이면 풀리고, 열린 세션은 모두 끝난다. SSO 계정은 409(detail.reason sso_account)
+     */
+    200: TempPasswordResult;
+};
+
+export type IamResetUserPasswordResponse = IamResetUserPasswordResponses[keyof IamResetUserPasswordResponses];
+
+export type IamResumeUserData = {
+    body?: never;
+    path: {
+        /**
+         * 사용자 ID(로그인 ID)
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/users/{id}/resume';
+};
+
+export type IamResumeUserErrors = {
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION · FORBIDDEN_SELF_ROLE_CHANGE
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — CONFLICT_STATE
+     */
+    409: ApiError;
+    /**
+     * 오류 — SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+};
+
+export type IamResumeUserError = IamResumeUserErrors[keyof IamResumeUserErrors];
+
+export type IamResumeUserResponses = {
+    /**
+     * 다시 사용함 — 중지된 계정이 아니면 409(detail.reason not_stopped)
+     */
+    200: UserItem;
+};
+
+export type IamResumeUserResponse = IamResumeUserResponses[keyof IamResumeUserResponses];
+
+export type IamStopUserData = {
+    body: StopUserRequest;
+    path: {
+        /**
+         * 사용자 ID(로그인 ID)
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/users/{id}/stop';
+};
+
+export type IamStopUserErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION · FORBIDDEN_SELF_ROLE_CHANGE
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — CONFLICT_STATE
+     */
+    409: ApiError;
+    /**
+     * 오류 — SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+};
+
+export type IamStopUserError = IamStopUserErrors[keyof IamStopUserErrors];
+
+export type IamStopUserResponses = {
+    /**
+     * 사용을 중지함 — 열린 세션은 바로 끝난다. 마지막 Admin이면 409(detail.reason last_admin)
+     */
+    200: UserItem;
+};
+
+export type IamStopUserResponse = IamStopUserResponses[keyof IamStopUserResponses];
+
+export type IamUnlockUserData = {
+    body?: never;
+    path: {
+        /**
+         * 사용자 ID(로그인 ID)
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/users/{id}/unlock';
+};
+
+export type IamUnlockUserErrors = {
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION · FORBIDDEN_SELF_ROLE_CHANGE
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — CONFLICT_STATE
+     */
+    409: ApiError;
+    /**
+     * 오류 — SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+};
+
+export type IamUnlockUserError = IamUnlockUserErrors[keyof IamUnlockUserErrors];
+
+export type IamUnlockUserResponses = {
+    /**
+     * 잠금을 풀었음 — 잠긴 계정이 아니면 409(detail.reason not_locked)
+     */
+    200: UserItem;
+};
+
+export type IamUnlockUserResponse = IamUnlockUserResponses[keyof IamUnlockUserResponses];

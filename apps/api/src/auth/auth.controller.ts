@@ -2,7 +2,7 @@ import { Body, Controller, Get, HttpCode, Post, Req, Res } from '@nestjs/common'
 import { ApiBody, ApiOkResponse } from '@nestjs/swagger';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { hash, verify } from '@node-rs/argon2';
-import { eq } from 'drizzle-orm';
+import { and, eq, ne } from 'drizzle-orm';
 import { schema } from '@neodb/db';
 import { ROLE_NAME, type Actor } from '@neodb/domain';
 import { PERMS, canUser } from '@neodb/rules';
@@ -58,8 +58,10 @@ export class AuthController {
     if (!u || !ok) {
       if (u && u.auth === 'local' && u.status !== 'stopped') {
         const fails = u.fails + 1, lock = fails >= LOCK_FAILS;
-        await this.db.update(schema.users).set({ fails, ...(lock ? { status: 'locked' as const, lockUntil: new Date(Date.now() + LOCK_MIN * 60 * 1000) } : {}) }).where(eq(schema.users.id, id));
-        await this.audit.write({ actorId: id, actorName: u.name, act: lock ? '로그인 잠김' : '로그인 실패', kind: 'admin', result: 'denied', ip: req.ip });
+        // 비밀번호를 확인하는 사이 커밋된 사용 중지를 덮어쓰지 않는다(TP105-02) — 0행이면 아무것도 쓰지 않고(중지 계정은 세지 않음) 응답은 그대로
+        const [hit] = await this.db.update(schema.users).set({ fails, ...(lock ? { status: 'locked' as const, lockUntil: new Date(Date.now() + LOCK_MIN * 60 * 1000) } : {}) })
+          .where(and(eq(schema.users.id, id), ne(schema.users.status, 'stopped'))).returning({ id: schema.users.id });
+        if (hit) await this.audit.write({ actorId: id, actorName: u.name, act: lock ? '로그인 잠김' : '로그인 실패', kind: 'admin', result: 'denied', ip: req.ip });
       }
       throw fail();
     }

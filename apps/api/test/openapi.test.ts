@@ -56,9 +56,17 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
     expect(got).toEqual([
       'GET /api/v1/audit/events auditLogListEvents',
       'GET /api/v1/auth/me authGetMe',
+      'GET /api/v1/users iamListUsers',
+      'GET /api/v1/users/{id} iamGetUser',
+      'PATCH /api/v1/users/{id} iamUpdateUser',
       'POST /api/v1/auth/login authLogin',
       'POST /api/v1/auth/logout authLogout',
       'POST /api/v1/auth/password authChangePassword',
+      'POST /api/v1/users iamCreateUser',
+      'POST /api/v1/users/{id}/password-reset iamResetUserPassword',
+      'POST /api/v1/users/{id}/resume iamResumeUser',
+      'POST /api/v1/users/{id}/stop iamStopUser',
+      'POST /api/v1/users/{id}/unlock iamUnlockUser',
     ]);
   });
 
@@ -79,6 +87,18 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
       const errStatuses = Object.keys(op.responses).filter((s) => /^[45]/.test(s));
       expect(errStatuses.sort()).toEqual([...byStatus.keys()].sort());
     }
+  });
+
+  it('설정 › 사용자(T-P1-05) — 쓰기는 400 · 403(자기 보호 · 권한 바뀜) · 404 · 409 · 500(감사 실패) 칸이 있고 등록은 201', () => {
+    const patch = opOf(built, 'PATCH', '/api/v1/users/{id}')!;
+    expect(patch['x-errors']).toEqual(expect.arrayContaining(['FORBIDDEN', 'FORBIDDEN_SELF_ROLE_CHANGE', 'FORBIDDEN_STALE_PERMISSION', 'NOT_FOUND', 'CONFLICT_STATE', 'CONFLICT_DUPLICATE', 'SERVER_AUDIT_FAILED']));
+    expect(Object.keys(patch.responses).sort()).toEqual(['200', '400', '401', '403', '404', '409', '500']);
+    const create = opOf(built, 'POST', '/api/v1/users')!;
+    expect(Object.keys(create.responses).sort()).toEqual(['201', '400', '401', '403', '409', '500']);
+    for (const p of ['/api/v1/users/{id}/password-reset', '/api/v1/users/{id}/unlock', '/api/v1/users/{id}/stop', '/api/v1/users/{id}/resume']) {
+      expect(opOf(built, 'POST', p)!['x-errors'], p).toEqual(expect.arrayContaining(['FORBIDDEN_SELF_ROLE_CHANGE', 'CONFLICT_STATE', 'SERVER_AUDIT_FAILED']));
+    }
+    expect(opOf(built, 'GET', '/api/v1/users/{id}')!['x-errors']).toContain('NOT_FOUND');
   });
 
   it('x-errors는 가드 메타데이터 + 핸들러 @Errors에서 자동 — 로그인 · 감사 목록', () => {
@@ -104,7 +124,7 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
 describe('x-perm 대조 — 가드 메타데이터 ↔ 내보낸 문서(F-113)', () => {
   it('커밋된 apps/api/openapi/openapi.json의 모든 operation x-perm = 가드 메타데이터(값 다름 0 · 문서에 없음 0 · 라우트 없음 0 · 표시 빠짐 0)', () => {
     const file = JSON.parse(readFileSync(OPENAPI_FILE, 'utf8')) as Doc;
-    expect(routes.filter((r) => !r.excluded).length).toBe(5);
+    expect(routes.filter((r) => !r.excluded).length).toBe(13);
     expect(comparePerms(routes, file)).toEqual([]);
   });
 
@@ -116,6 +136,14 @@ describe('x-perm 대조 — 가드 메타데이터 ↔ 내보낸 문서(F-113)',
       'POST /api/v1/auth/password': '@session',
       'GET /api/v1/auth/me': '@session',
       'GET /api/v1/audit/events': 'audit.view',
+      'GET /api/v1/users': 'users',
+      'POST /api/v1/users': 'users',
+      'GET /api/v1/users/{id}': 'users',
+      'PATCH /api/v1/users/{id}': 'users',
+      'POST /api/v1/users/{id}/password-reset': 'users',
+      'POST /api/v1/users/{id}/unlock': 'users',
+      'POST /api/v1/users/{id}/stop': 'users',
+      'POST /api/v1/users/{id}/resume': 'users',
     });
     expect(routes.filter((r) => r.excluded).map((r) => r.path).sort()).toEqual(['/healthz', '/readyz']);
   });
@@ -195,7 +223,7 @@ describe('내보내기 · 계약 검사', () => {
     const dir = mkdtempSync(join(tmpdir(), 'neodb-openapi-'));
     try {
       const file = join(dir, 'sub', 'openapi.json');
-      expect(await writeOpenApiDocument(file)).toBe(5);
+      expect(await writeOpenApiDocument(file)).toBe(13);
       expect(readFileSync(file, 'utf8')).toBe(serializeDocument(built));
     } finally {
       rmSync(dir, { recursive: true, force: true });

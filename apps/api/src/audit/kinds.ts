@@ -12,6 +12,7 @@ export const PURGE_ACT = '영구 삭제';
  * 감사 act → 종류 대응 — apps/api 한 곳(이 표). 지금 감사를 쓰는 곳 전부:
  * - apps/api auth.controller.ts: 로그인 · 로그인 실패 · 로그인 잠김 · 비밀번호 변경
  * - packages/db seed.ts: 최초 관리자 발급 / test-accounts.ts: 시험 계정 재생성
+ * - apps/api iam/users.service.ts: 설정 › 사용자(T-P1-05) — user-rules.ts USER_ACTS
  * 계정 · 인증 기록은 역할·권한(목업 F2: /역할|계정|사용자|인증|비밀번호|잠금/ → role).
  * 표에 없는 act는 종류 없음 — ‘전체’에서만 보인다(목업 F2처럼 설정으로 넘기지 않는다).
  * 새 act를 쓰는 작업은 이 표와 시험(test/audit/audit-list.test.ts)에 한 줄을 더한다. domain으로 옮기는 것은 후속.
@@ -23,6 +24,18 @@ export const ACT_KIND: Readonly<Record<string, AuditListKind>> = Object.freeze({
   '비밀번호 변경': 'role',
   '최초 관리자 발급': 'role',
   '시험 계정 재생성': 'role',
+  // T-P1-05 설정 › 사용자(apps/api iam/users.service.ts · user-rules.ts USER_ACTS) — 종류는 목업 F2 그대로:
+  // 역할 · 계정 · 사용자 · 비밀번호 · 잠금이 든 act = role, ‘담당 시스템 변경’ · ‘소속 · 기한 · 조회 범위 변경’ · ‘첫 기관 담당자 지정’ = set
+  '사용자 등록': 'role',
+  '첫 기관 담당자 지정': 'set',
+  '역할 변경': 'role',
+  '담당 시스템 변경': 'set',
+  '소속 · 기한 · 조회 범위 변경': 'set',
+  '사용자 정보 수정': 'role',
+  '비밀번호 초기화': 'role',
+  '계정 잠금 해제': 'role',
+  '계정 사용 중지': 'role',
+  '계정 다시 사용': 'role',
 });
 
 /** act의 종류 — 표에 없으면 null */

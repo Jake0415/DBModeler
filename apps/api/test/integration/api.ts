@@ -16,7 +16,7 @@ import { SessRevListener, type SessRevEvent } from '../../src/common/sess-rev.li
 import { HealthController } from '../../src/health.controller.js';
 import { IT_ROLE_PASSWORDS, type TestPg } from './pg.js';
 
-export interface Reply { status: number; body: Record<string, unknown>; cookie: string | null }
+export interface Reply { status: number; body: Record<string, unknown>; cookie: string | null; headers: Record<string, unknown>; raw: string }
 /** 끼어들기 한 번 — fired: 그 지점을 지났는가 */
 export interface Interleave { readonly fired: boolean; off(): void }
 
@@ -26,7 +26,7 @@ export interface TestApi {
   sessions: SessionService;
   revs: SessRevListener;
   pool: Pool;
-  call(method: 'GET' | 'POST', url: string, o?: { cookie?: string; body?: unknown }): Promise<Reply>;
+  call(method: 'GET' | 'POST' | 'PATCH', url: string, o?: { cookie?: string; body?: unknown }): Promise<Reply>;
   login(id: string, password: string, cookie?: string): Promise<Reply>;
   me(cookie: string): Promise<Reply>;
   /** fn을 도는 동안 이 인스턴스가 요청 풀에서 연결을 꺼낸 횟수(= DB에 다녀온 횟수) */
@@ -67,7 +67,7 @@ export async function startApi(databaseUrl: string): Promise<TestApi> {
     const set = res.cookies.find((c) => c.name === SESSION_COOKIE);
     let body: Record<string, unknown> = {};
     try { body = res.json(); } catch { body = { raw: res.body }; }
-    return { status: res.statusCode, body, cookie: set ? set.value : null };
+    return { status: res.statusCode, body, cookie: set ? set.value : null, headers: res.headers as Record<string, unknown>, raw: res.body };
   };
   return {
     app, pool, revs, sessions: app.get(SessionService), call,
