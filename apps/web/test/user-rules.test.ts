@@ -82,9 +82,9 @@ describe('[BH-settings-089] 전화번호 자동 하이픈 — 목업 584줄', ()
 });
 
 describe('양식 검증 problems — 목업 586 ~ 607줄', () => {
-  const others = [user({ id: 'kim', mail: 'kim@kda.or.kr' })];
+  const others = [user({ id: 'kim01', mail: 'kim@kda.or.kr' })];
   const okNew = { ...emptyForm(), org: '데이터팀', name: '새사람', phone: '010-1111-2222', mail: 'new@kda.or.kr', id: 'newbie', roles: ['modeler' as const], systems: ['ERP'] };
-  const check = (f: Partial<typeof okNew>, isNew = true) => formProblems({ ...okNew, ...f }, { isNew, users: others, editingId: isNew ? null : 'kim', allAck: false });
+  const check = (f: Partial<typeof okNew>, isNew = true) => formProblems({ ...okNew, ...f }, { isNew, users: others, editingId: isNew ? null : 'kim01', allAck: false });
 
   it('[BH-settings-090] 필수 칸을 비우면 ‘(이름)을/를 입력하세요’ — 칸 순서대로', () => {
     expect(check({ company: '', org: ' ', name: '', phone: '', mail: '' })).toEqual({
@@ -116,7 +116,8 @@ describe('양식 검증 problems — 목업 586 ~ 607줄', () => {
     expect(check({ id: '' }).id).toBe('ID를 입력하세요');
     expect(check({ id: '1abc' }).id).toBe('영문 소문자로 시작 · 소문자 · 숫자 · . _ - · 4~20자');
     expect(check({ id: 'abc' }).id).toBe('영문 소문자로 시작 · 소문자 · 숫자 · . _ - · 4~20자');
-    expect(check({ id: 'Kim' }).id).toBe('이미 쓰는 ID입니다');
+    expect(check({ id: 'kim01' }).id).toBe('이미 쓰는 ID입니다');
+    expect(check({ id: 'Kim' }).id).toBe('영문 소문자로 시작 · 소문자 · 숫자 · . _ - · 4~20자');
     expect(check({ id: '' }, false).id).toBeUndefined();
   });
 

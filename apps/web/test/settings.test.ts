@@ -1,0 +1,430 @@
+// @vitest-environment jsdom
+// 설정 › 사용자 · 역할(SC-42) — 목업 settings.html. 계약: iamListUsers · iamCreateUser · iamUpdateUser · iamResetUserPassword · iamUnlockUser ·
+// iamResumeUser · iamStopUser(@neodb/api-client, perm users). 진입 가드는 PERMS settings(Admin) — 없으면 403 화면(F-190).
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { renderApp } from './render';
+import { meOf, userItem } from './fixtures';
+import { fakeIam, sentOf, type FakeIam } from './iamServer';
+import { ME_QUERY_KEY } from '../src/session/SessionGate';
+
+afterEach(() => {
+  cleanup();
+  localStorage.clear();
+  vi.restoreAllMocks();
+});
+
+const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector<T>(sel);
+const location = () => screen.getByTestId('location').textContent;
+const type = (el: Element | null, v: string) => fireEvent.change(el!, { target: { value: v } });
+const toastText = () => [...document.querySelectorAll('.toasts .toast')].map((t) => t.textContent ?? '');
+
+const USERS = () => [
+  userItem({ id: 'tadm', name: '시험 Admin', roles: ['admin'], systems: ['전체'], company: '한국데이터진흥원', org: '정보화팀' }),
+  userItem({ id: 'tmod', name: '시험 모델러(외주)', roles: ['modeler'], systems: ['ERP'], kind: 'out', until: '2027-02-01', company: '가나SI', org: '1팀' }),
+  userItem({ id: 'tlock', name: '시험 잠김', roles: ['modeler'], systems: ['RQMS'], status: 'locked' }),
+  userItem({ id: 'tstop', name: '시험 사용 중지', roles: ['modeler'], systems: ['ERP'], status: 'stopped' }),
+  userItem({ id: 'tsoon', name: '시험 곧 만료', roles: [], systems: ['ERP'], kind: 'aud', until: '2026-12-08' }),
+];
+
+function open(path: string, who = 'tadm', setup?: (f: FakeIam) => void) {
+  const f = fakeIam(meOf(who), USERS());
+  setup?.(f);
+  const view = renderApp(path, f.responder);
+  return { f, view };
+}
+const listed = () => [...document.querySelectorAll('#u-rows tr[data-u]')].map((r) => r.getAttribute('data-u'));
+const panelTitle = () => $('#pn-acct h2')?.textContent;
+
+describe('설정 진입 가드 — F-190 · settings.html 204줄', () => {
+  for (const who of ['tview', 'tmod', 'tmodin', 'tda', 'tda2', 'town', 'town2', 'taud', 'tbiz', 'tmulti', 'texp']) {
+    it(`[BH-settings-001][SC-42] ${who}가 /settings를 열면 설정 내용 없이 403(need Admin · what 설정)으로 바뀐다`, async () => {
+      const { f } = open('/settings#users', who);
+      await waitFor(() => expect(location()).toBe(`/error?${new URLSearchParams({ code: '403', need: 'Admin', what: '설정' }).toString()}`));
+      expect(screen.queryByText('사용자 · 역할')).toBeNull();
+      expect(sentOf(f, 'GET', '/api/v1/users')).toHaveLength(0);
+    });
+  }
+
+  it('[BH-settings-001][SC-42] tadm은 설정 화면 — 머리 ‘설정’ + 사용자 · 역할 탭', async () => {
+    open('/settings');
+    expect(await screen.findByRole('tab', { name: '사용자 · 역할' })).toHaveProperty('ariaSelected', 'true');
+    expect(screen.getByRole('heading', { level: 1, name: '설정' })).toBeTruthy();
+    expect(location()).toBe('/settings');
+  });
+});
+
+describe('목록 — settings.html 129 ~ 146 · 574 ~ 581줄', () => {
+  it('[BH-settings-081] 열 · (나) · 소속 배지 · 역할(없으면 조회만) · 상태 배지 — 커서를 따라 모두 불러 한 목록', async () => {
+    const { f } = open('/settings', 'tadm', (x) => {
+      x.pageSize = 2;
+    });
+    await waitFor(() => expect(listed()).toEqual(['tadm', 'tmod', 'tlock', 'tstop', 'tsoon']));
+    expect(sentOf(f, 'GET', '/api/v1/users')).toHaveLength(3);
+    const heads = [...document.querySelectorAll('#u-table thead th')].map((t) => t.textContent);
+    expect(heads).toEqual(['이름', 'ID', '회사 · 부서', '역할', '담당 시스템', '인증', '상태', '마지막 접속']);
+    const me = $('#u-rows tr[data-u="tadm"]')!;
+    expect(me.textContent).toContain('(나)');
+    const mod = $('#u-rows tr[data-u="tmod"]')!;
+    expect(within(mod).getByText('외주').className).toContain('badge');
+    expect(mod.textContent).toContain('가나SI · 1팀');
+    expect($('#u-rows tr[data-u="tsoon"]')!.textContent).toContain('조회만');
+    expect($('#u-rows tr[data-u="tsoon"]')!.textContent).toContain('D-5');
+    expect($('#u-rows tr[data-u="tlock"]')!.textContent).toContain('잠김');
+    expect($('#u-rows tr[data-u="tstop"]')!.textContent).toContain('사용 중지');
+    expect($('#u-count')!.textContent).toBe('5명');
+  });
+
+  it('[BH-settings-082][BH-settings-083][BH-settings-084] 찾기 · 상태 칩 → ‘N명 중 M명’ + 거름 칩 · 모두 지우기 · 맞는 사람 없음', async () => {
+    open('/settings');
+    await waitFor(() => expect(listed()).toHaveLength(5));
+    expect(screen.queryByRole('button', { name: '확인 대기' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '잠김' }));
+    expect(listed()).toEqual(['tlock']);
+    expect($('#u-count')!.textContent).toContain('5명 중 1명');
+    expect(screen.getByRole('button', { name: '상태 필터 지우기' }).textContent).toContain('상태: 잠김');
+    type(screen.getByLabelText('사용자 찾기'), '없는사람');
+    expect(listed()).toEqual([]);
+    expect(screen.getByText('필터에 맞는 사용자가 없습니다')).toBeTruthy();
+    fireEvent.click(screen.getAllByRole('button', { name: '모두 지우기' })[0]!);
+    expect(listed()).toHaveLength(5);
+    fireEvent.click(screen.getByRole('button', { name: '7일 안 만료' }));
+    expect(listed()).toEqual(['tsoon']);
+  });
+
+  it('[BH-settings-085] 행 클릭 · Enter → 오른쪽 패널에 그 계정', async () => {
+    open('/settings');
+    await waitFor(() => expect(listed()).toHaveLength(5));
+    fireEvent.click($('#u-rows tr[data-u="tlock"]')!);
+    expect(panelTitle()).toBe('시험 잠김');
+    fireEvent.keyDown($('#u-rows tr[data-u="tmod"]')!, { key: 'Enter' });
+    expect(panelTitle()).toBe('시험 모델러(외주)');
+    expect($('#pn-acct .rp-sub')!.textContent).toBe('가나SI · 1팀 · tmod');
+  });
+
+  it('[BH-settings-002][BH-settings-086] ?user=ID는 사용자 · 역할 탭에서 그 계정 선택, 없으면 나 아닌 첫 계정', async () => {
+    open('/settings?user=tstop');
+    await waitFor(() => expect(panelTitle()).toBe('시험 사용 중지'));
+    cleanup();
+    open('/settings?tab=users');
+    await waitFor(() => expect(panelTitle()).toBe('시험 모델러(외주)'));
+  });
+
+  it('목록을 못 불러오면 §11.2 실패 문구', async () => {
+    open('/settings', 'tadm', (x) => {
+      x.queue.list = [{ status: 500, body: { code: 'SERVER_INTERNAL', message: '요청을 처리하지 못했습니다. 일시적인 오류입니다. 잠시 후 다시 시도하세요' } }];
+    });
+    expect(await screen.findByText('사용자 목록을 불러오지 않았습니다. 일시적인 오류입니다. 잠시 후 다시 시도하세요')).toBeTruthy();
+  });
+});
+
+async function openNew(f?: (x: FakeIam) => void) {
+  const r = open('/settings', 'tadm', f);
+  await waitFor(() => expect(listed()).toHaveLength(5));
+  fireEvent.click(screen.getByRole('button', { name: '사용자 등록' }));
+  return r;
+}
+function fillNew(o: Partial<Record<'org' | 'name' | 'phone' | 'mail' | 'id', string>> = {}) {
+  type($('#uf-org'), o.org ?? '데이터팀');
+  type($('#uf-name'), o.name ?? '새 사람');
+  type($('#uf-phone'), o.phone ?? '01011112222');
+  type($('#uf-mail'), o.mail ?? 'New@KDA.or.kr');
+  type($('#uf-id'), o.id ?? 'newbie');
+  fireEvent.click($('#pn-acct input[data-role="modeler"]')!);
+  fireEvent.click($('#pn-acct input[data-sys="ERP"]')!);
+}
+
+describe('등록 · 임시 비밀번호 창 — settings.html 609 ~ 635 · 686 ~ 693 · 735 ~ 737줄', () => {
+  it('[BH-settings-087][BH-settings-088] 사용자 등록 양식 — 회사명 기본값 · 부서명 포커스 · ID 안내 · 비밀번호 안내', async () => {
+    await openNew();
+    expect(panelTitle()).toBe('사용자 등록');
+    expect($<HTMLInputElement>('#uf-company')!.value).toBe('한국데이터진흥원');
+    expect(document.activeElement).toBe($('#uf-org'));
+    expect($('#pn-acct')!.textContent).toContain('로그인 때는 대문자로 쳐도 소문자로 읽습니다 · 등록 뒤 바꿀 수 없습니다');
+    expect($('#pn-acct')!.textContent).toContain('비밀번호는 관리자가 정하지 않습니다.');
+  });
+
+  it('[BH-settings-089] 전화번호 자동 하이픈', async () => {
+    await openNew();
+    type($('#uf-phone'), '0212345678');
+    expect($<HTMLInputElement>('#uf-phone')!.value).toBe('02-1234-5678');
+  });
+
+  it('[BH-settings-090] 필수 칸을 비우고 등록 → 칸 아래 오류 + 맨 위 요약 한 곳 + 첫 오류 칸 포커스, 요청 없음', async () => {
+    const { f } = await openNew();
+    type($('#uf-company'), '');
+    fireEvent.click(screen.getByRole('button', { name: '등록' }));
+    expect($('#uf-sum')!.getAttribute('role')).toBe('alert');
+    expect($('#uf-sum')!.textContent).toBe('입력을 확인하세요 — 회사명 · 부서명 · 이름 · 전화번호 · 이메일 · ID · 역할 · 담당 시스템');
+    expect($('#ue-company')!.textContent).toBe('회사명을 입력하세요');
+    expect($('#uf-company')!.getAttribute('aria-invalid')).toBe('true');
+    expect($('#uf-company')!.getAttribute('aria-describedby')).toBe('ue-company');
+    expect(document.activeElement).toBe($('#uf-company'));
+    expect(sentOf(f, 'POST', '/api/v1/users')).toHaveLength(0);
+  });
+
+  it('[BH-settings-093][BH-settings-096] 이미 쓰는 ID · 이메일은 화면이 먼저, 서버 409(field)는 그 칸에', async () => {
+    const { f } = await openNew((x) => {
+      x.queue.create = [{ status: 409, body: { code: 'CONFLICT_DUPLICATE', message: 'x', field: 'id' } }];
+    });
+    fillNew({ id: 'tmod', mail: 'TADM@kda.or.kr' });
+    fireEvent.click(screen.getByRole('button', { name: '등록' }));
+    expect($('#ue-id')!.textContent).toBe('이미 쓰는 ID입니다');
+    expect($('#ue-mail')!.textContent).toBe('이미 등록된 이메일입니다');
+    type($('#uf-id'), 'racer');
+    type($('#uf-mail'), 'racer@kda.or.kr');
+    fireEvent.click(screen.getByRole('button', { name: '등록' }));
+    await waitFor(() => expect($('#ue-id')!.textContent).toBe('등록하지 않았습니다. 같은 ID이(가) 이미 있습니다. 다른 값을 입력하세요'));
+    expect(document.activeElement).toBe($('#uf-id'));
+    expect(sentOf(f, 'POST', '/api/v1/users')).toHaveLength(1);
+  });
+
+  it('[BH-settings-113][BH-settings-115][BH-settings-116][BH-settings-117] 등록 → 목록 · 선택 · 토스트 → 임시 비밀번호 창(복사 포커스 · 복사) → 닫으면 값이 어디에도 없다', async () => {
+    const writeText = vi.fn(() => Promise.resolve());
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    const { f, view } = await openNew();
+    fillNew();
+    fireEvent.click(screen.getByRole('button', { name: '등록' }));
+    const dlg = await screen.findByRole('dialog', { name: '임시 비밀번호 · 새 사람' });
+    expect(sentOf(f, 'POST', '/api/v1/users')[0]!.body).toEqual({
+      id: 'newbie',
+      company: '한국데이터진흥원',
+      org: '데이터팀',
+      name: '새 사람',
+      phone: '010-1111-2222',
+      mail: 'new@kda.or.kr',
+      kind: 'in',
+      roles: ['modeler'],
+      viewOnly: false,
+      systems: ['ERP'],
+      until: null,
+      viewScope: null,
+      viewWhy: null,
+    });
+    expect(within(dlg).getByText(f.temp)).toBeTruthy();
+    expect(dlg.textContent).toContain('이 창을 닫으면 다시 볼 수 없습니다. 본인에게 직접 전달하세요.');
+    expect(document.activeElement).toBe(within(dlg).getByRole('button', { name: '복사' }));
+    expect(toastText()).toContain('새 사람(newbie) 계정을 만들었습니다 · 감사 로그에 기록');
+    await waitFor(() => expect(listed()).toContain('newbie'));
+    expect(panelTitle()).toBe('새 사람');
+    fireEvent.click(within(dlg).getByRole('button', { name: '복사' }));
+    await waitFor(() => expect(toastText()).toContain('임시 비밀번호를 복사했습니다'));
+    expect(writeText).toHaveBeenCalledWith(f.temp);
+    fireEvent.click(within(dlg).getByRole('button', { name: '닫기' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.body.innerHTML).not.toContain(f.temp);
+    expect(JSON.stringify(view.queryClient.getQueryCache().getAll().map((q) => q.state.data))).not.toContain(f.temp);
+    expect(JSON.stringify(view.queryClient.getMutationCache().getAll().map((m) => m.state))).not.toContain(f.temp);
+    expect(JSON.stringify({ ...localStorage, ...sessionStorage }) + location()).not.toContain(f.temp);
+  });
+
+  it('[BH-settings-116] 복사하지 못하면 ‘직접 선택해서 복사하세요’ · Esc로 닫으면 값을 지우고 연 버튼으로 포커스', async () => {
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: () => Promise.reject(new Error('no')) }, configurable: true });
+    const { f } = open('/settings?user=tmod');
+    await waitFor(() => expect(panelTitle()).toBe('시험 모델러(외주)'));
+    const opener = screen.getByRole('button', { name: '비밀번호 초기화' });
+    fireEvent.click(opener);
+    const dlg = await screen.findByRole('dialog', { name: '임시 비밀번호 · 시험 모델러(외주)' });
+    fireEvent.click(within(dlg).getByRole('button', { name: '복사' }));
+    await waitFor(() => expect(toastText()).toContain('직접 선택해서 복사하세요'));
+    fireEvent.keyDown(dlg, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.body.innerHTML).not.toContain(f.temp);
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: '비밀번호 초기화' }));
+    expect(sentOf(f, 'POST', '/api/v1/users/tmod/password-reset')).toHaveLength(1);
+  });
+
+  it('[BH-settings-114] 취소 → 보던 계정으로', async () => {
+    await openNew();
+    fireEvent.click(screen.getByRole('button', { name: '취소' }));
+    expect(panelTitle()).toBe('시험 모델러(외주)');
+  });
+});
+
+describe('수정 — settings.html 646 ~ 713줄', () => {
+  it('[BH-settings-118] 패널 — 로그인 계정 kv(ID · 인증 · 비밀번호 변경일 + 임시 배지 · 상태) · 할 수 있는 일', async () => {
+    open('/settings?user=tmod', 'tadm', (x) => {
+      x.users[1]!.pwTemp = true;
+    });
+    await waitFor(() => expect(panelTitle()).toBe('시험 모델러(외주)'));
+    const kv = $('#pn-acct dl.kv')!.textContent!;
+    expect(kv).toContain('tmod');
+    expect(kv).toContain('ID · 비밀번호');
+    expect(kv).toContain('2026-11-01 변경');
+    expect(kv).toContain('임시 비밀번호');
+    expect($('#pn-acct')!.textContent).toContain('할 수 있는 일');
+  });
+
+  it('[BH-settings-126] 바뀐 칸만 보내고 ‘(이름) 정보를 저장했습니다 · 감사 로그에 기록’', async () => {
+    const { f } = open('/settings?user=tmod');
+    await waitFor(() => expect(panelTitle()).toBe('시험 모델러(외주)'));
+    type($('#uf-org'), '2팀');
+    fireEvent.click(screen.getByRole('button', { name: '시험 모델러(외주) 저장' }));
+    await waitFor(() => expect(toastText()).toContain('시험 모델러(외주) 정보를 저장했습니다 · 감사 로그에 기록'));
+    expect(sentOf(f, 'PATCH', '/api/v1/users/tmod')[0]!.body).toEqual({ org: '2팀' });
+  });
+
+  it('[BH-settings-126] 바뀐 것이 없으면 요청 없이(또는 서버 changed=false면) ‘바뀐 내용이 없습니다’', async () => {
+    const { f } = open('/settings?user=tmod', 'tadm', (x) => {
+      x.queue.patch = [{ status: 200, body: { changed: false, user: x.users[1] } }];
+    });
+    await waitFor(() => expect(panelTitle()).toBe('시험 모델러(외주)'));
+    fireEvent.click(screen.getByRole('button', { name: '시험 모델러(외주) 저장' }));
+    await waitFor(() => expect(toastText()).toContain('바뀐 내용이 없습니다'));
+    expect(sentOf(f, 'PATCH', '/api/v1/users/tmod')).toHaveLength(0);
+    type($('#uf-name'), '시험 모델러(외주)2');
+    fireEvent.click(screen.getByRole('button', { name: '시험 모델러(외주) 저장' }));
+    await waitFor(() => expect(toastText().filter((t) => t === '바뀐 내용이 없습니다')).toHaveLength(2));
+  });
+
+  it('[BH-settings-105] 역할과 조회만은 서로 풀린다', async () => {
+    open('/settings?user=tmod');
+    await waitFor(() => expect(panelTitle()).toBe('시험 모델러(외주)'));
+    const vo = $<HTMLInputElement>('#uf-viewonly')!;
+    fireEvent.click(vo);
+    expect($<HTMLInputElement>('#pn-acct input[data-role="modeler"]')!.checked).toBe(false);
+    fireEvent.click($('#pn-acct input[data-role="da"]')!);
+    expect(vo.checked).toBe(false);
+  });
+
+  it('[BH-settings-125] 마지막 Admin의 Admin 역할 빼기 → 409 last_admin → 목업 696줄 문구', async () => {
+    open('/settings?user=tmod', 'tadm', (x) => {
+      x.queue.patch = [{ status: 409, body: { code: 'CONFLICT_STATE', message: 'x', detail: { reason: 'last_admin' } } }];
+    });
+    await waitFor(() => expect(panelTitle()).toBe('시험 모델러(외주)'));
+    fireEvent.click($('#pn-acct input[data-role="da"]')!);
+    fireEvent.click(screen.getByRole('button', { name: '시험 모델러(외주) 저장' }));
+    await waitFor(() => expect(toastText()).toContain('마지막 Admin의 Admin 역할은 뺄 수 없습니다 — 다른 사용자에게 먼저 주세요'));
+    expect($('.toasts .toast')!.getAttribute('role')).toBe('alert');
+  });
+
+  it('[BH-settings-119] 자기 계정 — 경고 배너 · 역할 · 조회만 · 소속 · 기한 · 조회 범위 · 담당 흐리게(이유 연결) · 계정 관리 없음 · ‘내 정보 저장’', async () => {
+    open('/settings?user=tadm');
+    await waitFor(() => expect(panelTitle()).toContain('시험 Admin'));
+    expect(panelTitle()).toContain('(나)');
+    expect($('#pn-acct .banner.warning')!.textContent).toBe('자기 역할과 계정 상태는 스스로 바꿀 수 없습니다. 연락처는 바꿀 수 있습니다.');
+    for (const sel of ['input[data-role="admin"]', '#uf-viewonly', '#uf-kind', '#uf-until', '#uf-scx', 'input[data-sys="전체"]']) {
+      const el = $<HTMLInputElement>(`#pn-acct ${sel}`)!;
+      expect(el.disabled).toBe(true);
+      expect(el.getAttribute('aria-describedby')).toContain('self-why');
+    }
+    expect($<HTMLInputElement>('#uf-phone')!.disabled).toBe(false);
+    expect(screen.queryByText('계정 관리')).toBeNull();
+    expect(screen.queryByRole('button', { name: '비밀번호 초기화' })).toBeNull();
+    expect(screen.getByRole('button', { name: '내 정보 저장' })).toBeTruthy();
+  });
+
+  it('서버 403(FORBIDDEN_STALE_PERMISSION)은 ‘권한이 바뀌었습니다 — 새로고침…’ + 나를 다시 읽는다', async () => {
+    const { f, view } = open('/settings?user=tmod', 'tadm', (x) => {
+      x.queue.patch = [{ status: 403, body: { code: 'FORBIDDEN_STALE_PERMISSION', message: 'x' } }];
+    });
+    await waitFor(() => expect(panelTitle()).toBe('시험 모델러(외주)'));
+    const before = f.sent.filter((s) => s.url.endsWith('/auth/me')).length;
+    type($('#uf-name'), '다른 이름');
+    fireEvent.click(screen.getByRole('button', { name: '시험 모델러(외주) 저장' }));
+    await waitFor(() => expect(toastText()).toContain('권한이 바뀌었습니다 — 새로고침한 뒤 다시 하세요'));
+    await waitFor(() => expect(f.sent.filter((s) => s.url.endsWith('/auth/me')).length).toBeGreaterThan(before));
+    expect(view.queryClient.getQueryState(ME_QUERY_KEY)).toBeTruthy();
+  });
+
+  it('[BH-settings-085] 저장하지 않은 입력이 있으면 다른 행으로 가기 전에 확인 창 — [버리고 이동]', async () => {
+    open('/settings?user=tmod');
+    await waitFor(() => expect(panelTitle()).toBe('시험 모델러(외주)'));
+    type($('#uf-name'), '고치는 중');
+    fireEvent.click($('#u-rows tr[data-u="tlock"]')!);
+    const dlg = screen.getByRole('dialog', { name: '저장하지 않은 입력' });
+    expect(dlg.textContent).toContain('이 계정에 저장하지 않은 입력이 있습니다. 버리면 되돌릴 수 없습니다.');
+    fireEvent.click(within(dlg).getByRole('button', { name: '취소' }));
+    expect(panelTitle()).toBe('시험 모델러(외주)');
+    expect($<HTMLInputElement>('#uf-name')!.value).toBe('고치는 중');
+    fireEvent.click($('#u-rows tr[data-u="tlock"]')!);
+    fireEvent.click(within(screen.getByRole('dialog', { name: '저장하지 않은 입력' })).getByRole('button', { name: '버리고 이동' }));
+    expect(panelTitle()).toBe('시험 잠김');
+  });
+
+  it('[BH-settings-141] 저장하지 않은 입력이 있는 채 떠나면 브라우저 떠나기 확인 · 앱 안 링크도 확인', async () => {
+    open('/settings?user=tmod');
+    await waitFor(() => expect(panelTitle()).toBe('시험 모델러(외주)'));
+    const clean = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(clean);
+    expect(clean.defaultPrevented).toBe(false);
+    type($('#uf-name'), '고치는 중');
+    const dirty = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(dirty);
+    expect(dirty.defaultPrevented).toBe(true);
+    const home = document.querySelector<HTMLAnchorElement>('a[href="/"]')!;
+    fireEvent.click(home);
+    expect(location()).toBe('/settings?user=tmod');
+    fireEvent.click(within(screen.getByRole('dialog', { name: '저장하지 않은 입력' })).getByRole('button', { name: '버리고 이동' }));
+    expect(location()).toBe('/');
+  });
+});
+
+describe('계정 관리 — settings.html 654 ~ 660 · 717 ~ 725줄', () => {
+  it('[BH-settings-130] 다른 사람 계정 — 상태에 맞는 버튼만(삭제는 API가 없어 그리지 않음)', async () => {
+    open('/settings?user=tlock');
+    await waitFor(() => expect(panelTitle()).toBe('시험 잠김'));
+    const dz = $('#pn-acct .dz')!;
+    expect([...dz.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['비밀번호 초기화', '잠금 해제', '사용 중지']);
+    fireEvent.click($('#u-rows tr[data-u="tstop"]')!);
+    expect([...$('#pn-acct .dz')!.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['비밀번호 초기화', '다시 사용']);
+  });
+
+  it('[BH-settings-132] 잠금 해제 → 요청 · 토스트 ‘(이름) 계정 잠금을 풀었습니다’ · 상태 사용', async () => {
+    const { f } = open('/settings?user=tlock');
+    await waitFor(() => expect(panelTitle()).toBe('시험 잠김'));
+    fireEvent.click(screen.getByRole('button', { name: '잠금 해제' }));
+    await waitFor(() => expect(toastText()).toContain('시험 잠김 계정 잠금을 풀었습니다'));
+    expect(sentOf(f, 'POST', '/api/v1/users/tlock/unlock')).toHaveLength(1);
+    await waitFor(() => expect($('#u-rows tr[data-u="tlock"]')!.textContent).toContain('사용'));
+  });
+
+  it('[BH-settings-133] 다시 사용 → ‘(이름) 계정을 다시 사용합니다’', async () => {
+    const { f } = open('/settings?user=tstop');
+    await waitFor(() => expect(panelTitle()).toBe('시험 사용 중지'));
+    fireEvent.click(screen.getByRole('button', { name: '다시 사용' }));
+    await waitFor(() => expect(toastText()).toContain('시험 사용 중지 계정을 다시 사용합니다'));
+    expect(sentOf(f, 'POST', '/api/v1/users/tstop/resume')).toHaveLength(1);
+  });
+
+  it('[BH-settings-135][BH-settings-136][BH-settings-137] 사용 중지 확인 띠 — 사유 비우면 오류 · 포커스, 확정하면 why와 함께', async () => {
+    const { f } = open('/settings?user=tmod');
+    await waitFor(() => expect(panelTitle()).toBe('시험 모델러(외주)'));
+    fireEvent.click(screen.getByRole('button', { name: '사용 중지' }));
+    const band = $('#ua-ask')!;
+    expect(band.textContent).toContain('시험 모델러(외주) 계정 사용 중지 — 로그인이 막히고, 이력은 그대로 남습니다. 열려 있는 세션은 바로 끝납니다.');
+    expect(document.activeElement).toBe($('#ua-why'));
+    fireEvent.click($('#ua-yes')!);
+    expect($('#ua-whyerr')!.textContent).toBe('사유를 입력하세요');
+    expect(document.activeElement).toBe($('#ua-why'));
+    expect(sentOf(f, 'POST', '/api/v1/users/tmod/stop')).toHaveLength(0);
+    type($('#ua-why'), '퇴사');
+    fireEvent.click($('#ua-yes')!);
+    await waitFor(() => expect(toastText()).toContain('시험 모델러(외주) 계정을 사용 중지했습니다 · 감사 로그에 기록'));
+    expect(sentOf(f, 'POST', '/api/v1/users/tmod/stop')[0]!.body).toEqual({ why: '퇴사' });
+  });
+
+  it('[BH-settings-134] 마지막 Admin 중지 → 409 last_admin → ‘마지막 Admin은 중지할 수 없습니다’', async () => {
+    open('/settings?user=tmod', 'tadm', (x) => {
+      x.queue.stop = [{ status: 409, body: { code: 'CONFLICT_STATE', message: 'x', detail: { reason: 'last_admin' } } }];
+    });
+    await waitFor(() => expect(panelTitle()).toBe('시험 모델러(외주)'));
+    fireEvent.click(screen.getByRole('button', { name: '사용 중지' }));
+    type($('#ua-why'), '전출');
+    fireEvent.click($('#ua-yes')!);
+    await waitFor(() => expect(toastText()).toContain('마지막 Admin은 중지할 수 없습니다'));
+  });
+
+  it('[BH-settings-131] 비밀번호 초기화 → 임시 비밀번호 창(이름) · 닫으면 값 없음', async () => {
+    const { f, view } = open('/settings?user=tmod');
+    await waitFor(() => expect(panelTitle()).toBe('시험 모델러(외주)'));
+    fireEvent.click(screen.getByRole('button', { name: '비밀번호 초기화' }));
+    const dlg = await screen.findByRole('dialog', { name: '임시 비밀번호 · 시험 모델러(외주)' });
+    expect(dlg.textContent).toContain(f.temp);
+    fireEvent.click(within(dlg).getByRole('button', { name: '닫기' }));
+    await act(async () => {});
+    expect(document.body.innerHTML).not.toContain(f.temp);
+    expect(JSON.stringify(view.queryClient.getQueryCache().getAll().map((q) => q.state.data))).not.toContain(f.temp);
+    expect(JSON.stringify(view.queryClient.getMutationCache().getAll().map((m) => m.state))).not.toContain(f.temp);
+  });
+});
