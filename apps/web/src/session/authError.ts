@@ -96,3 +96,5 @@ export function changeFailure(r?: Failed): ChangeFailure {
 export function isPwChangeOnly(status: number, e: { code: string }): boolean {
   return status === 403 && e.code === 'SESSION_PASSWORD_CHANGE_REQUIRED';
 }
+
+export const myPwFailure = (_r?: Failed): unknown => ({});
