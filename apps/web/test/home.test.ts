@@ -84,7 +84,7 @@ describe('[BH-home-051] 역할별 배치 — home.html 231 ~ 235줄', () => {
   it('[SC-55] 섹션 머리 링크는 제품 경로(목업 139 · 174 · 199 · 202 · 207줄)', async () => {
     open('tmulti');
     await screen.findByRole('heading', { level: 1, name: '홈' });
-    const href = (name: string) => screen.getByRole('link', { name }).getAttribute('href');
+    const href = (name: string) => within($('#home')!).getByRole('link', { name }).getAttribute('href');
     expect(href('시스템 홈')).toBe('/system');
     expect(href('전체')).toBe('/approvals?box=mine');
     expect(href('검수 기준')).toBe('/rules');

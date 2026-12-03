@@ -207,7 +207,8 @@ describe('담당 시스템 선택지 · 할 수 있는 일', () => {
   it('[BH-settings-118] 할 수 있는 일 — 저장된 역할 · 담당 기준, 담당 범위 일에는 시스템 꼬리', () => {
     const lines = permLines(user({ id: 'm', roles: ['modeler'], systems: ['ERP'] }), TODAY);
     expect(lines).toContain('모델 편집 · 표준 맞추기 · DDL 가져오기 — ERP');
-    expect(lines.some((l) => l.startsWith('설정'))).toBe(false);
+    expect(lines.some((l) => l.startsWith('사용자 · 역할 · 인증 관리'))).toBe(false);
+    expect(permLines(user({ id: 'ad', roles: ['admin'], systems: ['전체'] }), TODAY)).toContain('사용자 · 역할 · 인증 관리');
     expect(permLines(user({ id: 'v', roles: [], systems: [] }), TODAY)).toEqual(['보기만 (모델 · 사전 · DDL · 산출물)']);
     const all = permLines(user({ id: 'a', roles: ['modeler'], systems: ['전체'] }), TODAY);
     expect(all).toContain('모델 편집 · 표준 맞추기 · DDL 가져오기 — 모든 시스템');

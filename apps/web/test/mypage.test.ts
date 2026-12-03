@@ -124,7 +124,7 @@ describe('프로필 — mypage.html 38 ~ 47 · 286 ~ 296줄', () => {
     expect([...tbl.querySelectorAll('thead th')].map((t) => t.textContent)).toEqual(['할 수 있는 일', '모델러', 'DA', '기관 담당자', 'Admin', '감리', '나']);
     const row = [...tbl.querySelectorAll('tbody tr')].find((r) => r.firstElementChild!.textContent === '모델 편집 · 표준 맞추기 · DDL 가져오기')!;
     expect([...row.querySelectorAll('td')].map((t) => t.textContent)).toEqual(['모델 편집 · 표준 맞추기 · DDL 가져오기', '●', '—', '—', '—', '—', '●']);
-    const settings = [...tbl.querySelectorAll('tbody tr')].find((r) => r.firstElementChild!.textContent!.startsWith('설정'))!;
+    const settings = [...tbl.querySelectorAll('tbody tr')].find((r) => r.firstElementChild!.textContent === '사용자 · 역할 · 인증 관리')!;
     expect(settings.lastElementChild!.textContent).toBe('—');
     expect(document.body.textContent).toContain('설정 › 권한표와 같은 데이터입니다.');
     fireEvent.click(btn);
@@ -200,7 +200,7 @@ describe('보안 › 비밀번호 변경 — mypage.html 78 ~ 85 · 134 ~ 145줄
     expect(document.activeElement).toBe(cur());
     expect(allEmpty()).toBe(true);
     expect(sentOf(f, 'POST', '/api/v1/auth/password')[0]!.body).toEqual({ current: CUR, next: NEXT });
-    expect(location()).toBe('/mypage#security');
+    expect(location()).toBe('/mypage');
   });
 
   it('[BH-mypage-043] 지금 비밀번호 틀림(지금 서버 소문자 wrong_password)도 같은 문구', async () => {

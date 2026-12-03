@@ -7,7 +7,7 @@
  */
 import { ERRORS, formatMessage, type ApiError } from '@neodb/domain';
 import { failureSentence, failureText } from './failure';
-import { pwRuleText } from './pwRules';
+import { myPwRuleText, pwRuleText } from './pwRules';
 
 export type Failed = { status: number; error: ApiError };
 /** field = 표시 · 포커스할 칸(목업 64줄 err(m, el)). 없으면 문구만 */
@@ -97,4 +97,32 @@ export function isPwChangeOnly(status: number, e: { code: string }): boolean {
   return status === 403 && e.code === 'SESSION_PASSWORD_CHANGE_REQUIRED';
 }
 
-export const myPwFailure = (_r?: Failed): unknown => ({});
+/** 마이페이지 비밀번호 변경 실패 — session = 나를 다시 읽어 SessionGate 갈래로, show = #s-err 문구(+ 포커스할 칸) */
+export type MyPwFailure = { kind: 'session' } | { kind: 'show'; text: string; field?: 'cur' | 'n1' };
+
+/**
+ * 마이페이지 비밀번호 변경 실패 해석(목업 mypage.html 139 ~ 143줄) — 임시 비밀번호 단계(changeFailure)와 뜻이 다르다:
+ * 여기서 MISMATCH는 지금 비밀번호 칸을 다시 입력하게 하고, 401 · 변경 전용 세션만 세션 갈래로 간다.
+ */
+export function myPwFailure(r?: Failed): MyPwFailure {
+  const show = (text: string, field?: 'cur' | 'n1'): MyPwFailure => (field ? { kind: 'show', text, field } : { kind: 'show', text });
+  if (!r) return show(failureSentence(CHANGE_HEAD));
+  const { status, error: e } = r;
+  if (status === 401 || e.code === 'SESSION_PASSWORD_CHANGE_REQUIRED') return { kind: 'session' };
+  const raw = rawCodeOf(e);
+  switch (raw ?? e.code) {
+    case 'AUTH_PASSWORD_MISMATCH':
+    case 'wrong_password':
+      return show('지금 비밀번호가 맞지 않습니다', 'cur');
+    case 'AUTH_PASSWORD_WEAK': {
+      const p = problemsOf(e.detail);
+      return show(p ? `비밀번호 규칙: ${p.join(' · ')}` : e.message, 'n1');
+    }
+    case 'weak_password':
+      return show(`비밀번호 규칙: ${myPwRuleText()}`, 'n1');
+    case 'AUTH_PASSWORD_SAME':
+    case 'same_password':
+      return show('지금 비밀번호와 같습니다', 'n1');
+  }
+  return show(failureSentence(CHANGE_HEAD, raw === null ? e : undefined));
+}

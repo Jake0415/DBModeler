@@ -9,9 +9,19 @@ import type { ApiClient } from '@neodb/api-client';
 import { ApiContext, TodayContext, localToday } from './context';
 import { ErrorPage } from './pages/ErrorPage';
 import { LoginPage } from './pages/LoginPage';
+import { HomePage } from './pages/home/HomePage';
+import { MyPage } from './pages/mypage/MyPage';
 import { ScreenPlaceholder } from './pages/Placeholders';
+import { SettingsPage } from './pages/settings/SettingsPage';
 import { SCREENS } from './screens';
 import { SessionGate } from './session/SessionGate';
+
+/** 내용을 채운 화면 — 나머지는 자리(ScreenPlaceholder) */
+const PAGES: Readonly<Record<string, () => ReactNode>> = {
+  '/': () => <HomePage />,
+  '/mypage': () => <MyPage />,
+  '/settings': () => <SettingsPage />,
+};
 
 export function AppProviders(props: { api: ApiClient; queryClient: QueryClient; today?: () => string; children: ReactNode }) {
   return (
@@ -30,7 +40,7 @@ export function AppRoutes() {
       <Route path="/error" element={<ErrorPage />} />
       <Route element={<SessionGate />}>
         {SCREENS.map((s) => (
-          <Route key={s.path} path={s.path} element={<ScreenPlaceholder screen={s} />} />
+          <Route key={s.path} path={s.path} element={PAGES[s.path]?.() ?? <ScreenPlaceholder screen={s} />} />
         ))}
         <Route path="*" element={<Navigate to="/error?code=404" replace />} />
       </Route>
