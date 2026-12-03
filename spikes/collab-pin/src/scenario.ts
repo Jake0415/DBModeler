@@ -2,6 +2,7 @@
 //  · runPinRound  : 클라이언트 N명이 갱신 M건씩 보내는 도중(또는 모두 저장된 뒤)에 고정을 건다
 //  · runCrashRound: 편집이 흐르는 도중 서버를 강제 종료하고 다시 띄운다
 //  · measureRevoke: 세션 회수 → 연결 끊김까지의 지연을 구간별로 잰다
+//  · measureWriteLatency: 같은 문서에 쓰는 지연 — 소켓이 따로인 클라이언트들 · 한 소켓에 실린 여러 연결(같은 틱에 겹치는 쓰기)
 // 회차의 사실(Facts)은 여기서 모으고, 어긋남 판정은 src/verify.ts(순수 함수)가 한다.
 import * as Y from 'yjs';
 import { SpikeClient, sleep, waitFor, waitForAsync } from './client.ts';
@@ -9,7 +10,9 @@ import { SCHEMA } from './env.ts';
 import { docName, startServer } from './harness.ts';
 import type { Api, ServerHandle } from './harness.ts';
 import { markKeys, stateHash } from './model.ts';
-import type { PinBody, StatusBody } from './protocol.ts';
+import { MuxSocket } from './mux.ts';
+import type { MuxSession } from './mux.ts';
+import type { DocStats, PinBody, StatusBody } from './protocol.ts';
 import { checkCrashRound, checkPinRound, dist } from './verify.ts';
 import type { CrashFacts, Dist, PinFacts } from './verify.ts';
 
@@ -200,29 +203,32 @@ export async function runPinRound(server: ServerHandle, api: Api, o: PinRoundOpt
     // (나) 활성 연결 교체: 받지 않은 편집이 있는 참가자는 복구 사본(copies — 위에서 보관했다)을 남기고, **편집하던 연결을 닫은 뒤**
     //      같은 세션으로 서버본을 새로 받는다(replace). 거부 편집이 섞인 Yjs 문서는 그 편집을 잊을 수 없으므로 문서째 버린다
     //      (설계 §13.1 ‘거부의 뜻’ 2). 받지 않은 편집이 없는 참가자는 편집하던 연결이 그대로 활성 연결이다.
+    const replacedConnectionIds: (string | null)[] = clients.map(() => null);
     const active = await Promise.all(
       clients.map(async (c, i) => {
         if (copies[i].keys.length === 0) return c;
+        replacedConnectionIds[i] = c.connId;
         const again = await c.replace();
         extra.push(again);
         return again;
       }),
     );
-    // 참가자마다 열린 연결이 정확히 하나인가 — 클라이언트 쪽에서 닫지 않은 연결 수와, 서버가 본 그 사용자의 연결 수로 따로 센다.
-    // 닫은 연결이 서버에서 빠질 때까지 기다린 뒤 한 번 읽는다(끝내 맞지 않으면 그대로 적는다 — 검산이 잡는다). 보조 연결은 이 뒤에 연다.
+    // 참가자의 활성 연결을 **그 연결 자체로** 확인한다 — 연결 수가 아니라 서버가 그 연결에 붙여 알려 준 id로.
+    //  ① 같은 때 서버가 본 그 사용자의 연결 id들(정확히 그 활성 연결 하나여야 한다) ② 그 연결로 서버에 물어 그 연결로 받은 응답(연결 id · 서버 문서 해시).
+    // 닫은 옛 연결이 서버에서 빠질 때까지 기다린 뒤 한 번 읽는다(끝내 맞지 않으면 그대로 적는다 — 검산이 잡는다). 보조 연결은 이 뒤에 연다.
     const users = clients.map((_, i) => `user${i}`);
+    const idsOf = (st: StatusBody, user: string): string[] => (st.connectionList ?? []).filter((x) => x.userId === user).map((x) => x.id);
     let swapped = await statusOf(server, doc);
     await waitForAsync(
       async () => {
         swapped = await statusOf(server, doc);
-        return swapped.connections === clients.length && users.every((u) => swapped.connectionsByUser[u] === 1);
+        return swapped.connections === clients.length && users.every((u, i) => idsOf(swapped, u).join() === active[i].connId);
       },
       5_000,
-      '참가자마다 서버 연결 하나',
+      '참가자마다 서버 연결 하나(활성 연결의 id)',
     ).catch(() => undefined);
-    const activeConnectionsPerParticipant = clients.map((c, i) => [...new Set([c, active[i]])].filter((x) => !x.closed).length);
-    const serverConnectionsPerParticipant = users.map((u) => swapped.connectionsByUser[u] ?? 0);
-    // 그 하나 남은 연결의 문서 해시
+    const probes = await Promise.all(active.map((c) => c.probe(2_000).catch(() => null)));
+    // 그 활성 연결의 문서 해시
     const activeDocHashes = active.map((c) => c.hash());
     // 보조: 편집에 참가하지 않은 새 연결(조회 권한)
     const observer = await SpikeClient.open({ url: server.wsUrl, doc, token: await api.viewer('observer', doc) });
@@ -278,8 +284,11 @@ export async function runPinRound(server: ServerHandle, api: Api, o: PinRoundOpt
       liveDocsExact,
       liveDocsMatchingPinBeforeRecovery,
       recoveryCopyKeys: copies.reduce((s, c) => s + c.keys.length, 0),
-      activeConnectionsPerParticipant,
-      serverConnectionsPerParticipant,
+      activeConnectionIds: active.map((c) => c.connId),
+      replacedConnectionIds,
+      serverConnectionIdsPerParticipant: users.map((u) => idsOf(swapped, u)),
+      probeConnectionIds: probes.map((p) => p?.conn ?? null),
+      probeHashes: probes.map((p) => p?.hash ?? null),
       serverConnectionsAtSwap: swapped.connections,
       activeDocHashes,
       activeDocsMatchingPin: activeDocHashes.filter((h) => h === pinHash).length,
@@ -479,3 +488,156 @@ export async function measureRevoke(
     perSample: per,
   };
 }
+
+/** 지연 분포(ms) — 1ms보다 작은 값을 다루므로 소수 셋째 자리까지 */
+export interface FineDist {
+  p50: number;
+  p95: number;
+  max: number;
+  mean: number;
+}
+function fineDist(values: number[]): FineDist {
+  const s = [...values].sort((a, b) => a - b);
+  const at = (p: number): number => +s[Math.min(s.length - 1, Math.floor(s.length * p))].toFixed(3);
+  return { p50: at(0.5), p95: at(0.95), max: at(1), mean: +(s.reduce((sum, v) => sum + v, 0) / s.length).toFixed(3) };
+}
+
+export interface WriteLatencyOptions {
+  entities: number;
+  rounds: number;
+  /** (가) 소켓이 따로인 클라이언트 수 · 한 사람이 보내는 갱신 수 · 보내는 간격(ms) */
+  clients: number;
+  updates: number;
+  paceMs: number;
+  /** (나) 한 소켓에 실린 연결 수 · 한 조각으로 보내는 묶음 수 */
+  connections: number;
+  bursts: number;
+}
+
+export interface WriteLatency {
+  /** (가) 소켓이 따로인 클라이언트들이 일정 간격으로 쓸 때: 프레임이 선에 실린 때 → 판정(SyncStatus)을 받은 때 · → 저장 ACK를 받은 때 */
+  separateSockets: { clients: number; updatesPerClient: number; rounds: number; samples: number; rejected: number; sendRatePerSec: number; judgedMs: FineDist; ackedMs: FineDist };
+  /**
+   * (나) 한 소켓에 실린 연결 K개가 쓰기 하나씩을 한 조각(한 번의 TCP 쓰기)으로 보낼 때 — 서버에서 같은 틱에 겹친다:
+   * 조각을 쓴 때 → 연결마다 판정을 받은 때. first · last = 조각의 첫 · 마지막 프레임을 보낸 연결
+   */
+  sameSocket: { connections: number; bursts: number; rounds: number; samples: number; rejected: number; judgedMs: FineDist; firstInBurstMs: FineDist; lastInBurstMs: FineDist };
+  /** (나)를 돌린 문서들에서 서버가 센 쓰기 구간 통계의 합(직렬화가 없는 서버에는 이 통계가 없다 → null) */
+  serial: DocStats['serial'] | null;
+}
+
+/**
+ * 같은 문서 쓰기 지연 — 문서별 직렬화(쓰기 구간)가 쓰기 경로에 더하는 비용을 보려는 측정이다. 선(wire)에서 볼 수 있는 값만 쓰므로
+ * 직렬화가 없는 앞 회차 서버에도 그대로 돌릴 수 있다(npm run bench:latency).
+ * (나)의 연결들은 저마다 다른 탭(작성자)의 편집을 보낸다 — 서로 기대지 않으므로 직렬화가 없어도 모두 반영된다(같은 조건의 비교).
+ */
+export async function measureWriteLatency(server: ServerHandle, api: Api, o: WriteLatencyOptions): Promise<WriteLatency> {
+  const judged: number[] = [];
+  const acked: number[] = [];
+  let rejectedSeparate = 0;
+  const rates: number[] = [];
+  const burst: number[] = [];
+  const first: number[] = [];
+  const last: number[] = [];
+  let rejectedBurst = 0;
+  let serial: DocStats['serial'] | null = null;
+  for (let round = 0; round < o.rounds; round++) {
+    // (가) 소켓이 따로인 클라이언트
+    const doc = docName('latency');
+    await api.seedDoc(doc, o.entities);
+    const tokens: string[] = [];
+    for (let i = 0; i < o.clients; i++) tokens.push(await api.editor(`user${i}`, doc));
+    const clients = await Promise.all(tokens.map((token) => SpikeClient.open({ url: server.wsUrl, doc, token })));
+    try {
+      const start = performance.now();
+      await Promise.all(
+        clients.map(async (c, i) => {
+          for (let j = 0; j < o.updates; j++) {
+            const due = start + (j + i / o.clients) * o.paceMs;
+            do await tick();
+            while (performance.now() < due);
+            c.mark(`c${i}:${j}`, (d) => editAttr(d, i, j, o.entities));
+          }
+        }),
+      );
+      rates.push((o.clients * o.updates * 1000) / (performance.now() - start));
+      await Promise.all(clients.map((c) => c.saved(30_000)));
+      for (const c of clients) {
+        rejectedSeparate += c.rejectedKeys.length;
+        for (const [key, wire] of c.wireAt) {
+          const j = c.judgedAt.get(key);
+          const a = c.ackedAt.get(key);
+          if (j !== undefined) judged.push(j - wire);
+          if (a !== undefined) acked.push(a - wire);
+        }
+      }
+    } finally {
+      for (const c of clients) c.destroy();
+    }
+
+    // (나) 한 소켓에 실린 연결 여럿
+    const muxDoc = docName('latency-mux');
+    await api.seedDoc(muxDoc, o.entities);
+    const token = await api.editor('mux', muxDoc);
+    const mux = await MuxSocket.connect(server.wsUrl);
+    try {
+      const conns: { session: MuxSession; tab: Y.Doc; next: Uint8Array }[] = [];
+      for (let k = 0; k < o.connections; k++) conns.push({ session: await mux.open(muxDoc, token), tab: new Y.Doc(), next: new Uint8Array() });
+      for (const c of conns) c.tab.on('update', (u: Uint8Array) => (c.next = u));
+      for (let b = 0; b < o.bursts; b++) {
+        const frames = conns.map((c, k) => {
+          c.tab.getMap('marks').set(`k${k}:${b}`, 1);
+          return c.session.frame('update', c.next);
+        });
+        const at = mux.sendTogether(frames);
+        await mux.judged(conns.map((c) => [c.session, b + 1]));
+        conns.forEach((c, k) => {
+          const ms = c.session.statusAt[b] - at;
+          burst.push(ms);
+          if (k === 0) first.push(ms);
+          if (k === conns.length - 1) last.push(ms);
+        });
+        await tick();
+      }
+      rejectedBurst += conns.reduce((sum, c) => sum + c.session.statuses.filter((ok) => !ok).length, 0);
+      const st = await statusOf(server, muxDoc);
+      const now = st.stats?.serial;
+      if (now) {
+        const sum: DocStats['serial'] = serial ?? { entered: 0, waited: 0, maxWaiting: 0, waitMs: 0, waitMaxMs: 0, heldMs: 0, heldMaxMs: 0, unjudged: 0 };
+        serial = {
+          entered: sum.entered + now.entered,
+          waited: sum.waited + now.waited,
+          maxWaiting: Math.max(sum.maxWaiting, now.maxWaiting),
+          waitMs: sum.waitMs + now.waitMs,
+          waitMaxMs: Math.max(sum.waitMaxMs, now.waitMaxMs),
+          heldMs: sum.heldMs + now.heldMs,
+          heldMaxMs: Math.max(sum.heldMaxMs, now.heldMaxMs),
+          unjudged: sum.unjudged + now.unjudged,
+        };
+      }
+    } finally {
+      mux.destroy();
+    }
+  }
+  return {
+    separateSockets: {
+      clients: o.clients,
+      updatesPerClient: o.updates,
+      rounds: o.rounds,
+      samples: judged.length,
+      rejected: rejectedSeparate,
+      sendRatePerSec: Math.round(rates.reduce((s, v) => s + v, 0) / rates.length),
+      judgedMs: fineDist(judged),
+      ackedMs: fineDist(acked),
+    },
+    sameSocket: { connections: o.connections, bursts: o.bursts, rounds: o.rounds, samples: burst.length, rejected: rejectedBurst, judgedMs: fineDist(burst), firstInBurstMs: fineDist(first), lastInBurstMs: fineDist(last) },
+    serial,
+  };
+}
+
+/**
+ * 측정(bench · bench:latency)이 함께 쓰는 조건 — 300 엔터티 문서 · 3회씩.
+ * (가) 10명이 10ms 간격으로 200건씩(전체 초당 1,000건 — 서버가 밀리지 않는 속도라 지연이 대기열이 아니라 쓰기 한 건의 경로를 보여 준다)
+ * (나) 한 소켓의 연결 8개가 한 조각으로 묶음 200번
+ */
+export const WRITE_LATENCY: WriteLatencyOptions = { entities: 300, rounds: 3, clients: 10, updates: 200, paceMs: 10, connections: 8, bursts: 200 };

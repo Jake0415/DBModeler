@@ -217,6 +217,8 @@ describe('부분 반영 — 일부는 반영되고 일부는 의존이 없어 �
     expect({ statusFalse: a.statusFalse, notices: a.rejectNotices }).toEqual({ statusFalse: 1, notices: [{ reason: 'out-of-sync', seq: 1 }] });
     // 보낸 쪽에서는 받지 않은 편집으로 남는다 — 복구 사본에 들어간다(설계 §13.1 ‘거부의 뜻’ 2)
     expect(a.recoveryCopy().keys).toEqual(['cyclic']);
+    // 사본에는 키만이 아니라 그 편집의 내용이 들어 있다 — 선에 실은 갱신 그대로(바이트 대조)
+    expect(a.recoveryCopy().updates.map((u) => Buffer.from(u).toString('hex'))).toEqual([Buffer.from(cyclic).toString('hex')]);
     // 뒤따르는 쓰기 · 바뀐 것 없는 동기화가 잘못 걸리지 않는다
     a.mark('a-after');
     b.mark('b-after');
@@ -258,8 +260,15 @@ describe('부분 반영 — 일부는 반영되고 일부는 의존이 없어 �
     const fresh = await open(doc, await api.session('park'));
     expect(markKeys(fresh.doc).sort()).toEqual(['a-after', 'm1']);
     expect(fresh.doc.store.pendingStructs).toBeNull();
-    // 보낸 쪽에서는 받지 않은 편집으로 남는다 — 복구 사본에 들어간다
-    expect(a.recoveryCopy().keys).toEqual(['cyclic+x']);
+    // 보낸 쪽에서는 받지 않은 편집으로 남는다 — 복구 사본에 들어간다: 키만이 아니라 그 묶음의 내용이 선에 실은 그대로(바이트 대조)
+    const copy = a.recoveryCopy();
+    expect(copy.keys).toEqual(['cyclic+x']);
+    expect(copy.updates.map((u) => Buffer.from(u).toString('hex'))).toEqual([Buffer.from(mixed).toString('hex')]);
+    // 그 내용으로 편집을 되살릴 수 있다: 서버본(로그 재생) 위에 사본을 얹으면 서버가 받지 않은 독립 편집 x가 다시 나온다
+    const restored = (await api.replay(doc)).ydoc;
+    expect(markKeys(restored)).not.toContain('x');
+    for (const u of copy.updates) Y.applyUpdate(restored, u);
+    expect(markKeys(restored)).toContain('x');
     const st = await status(doc);
     expect({ rows: (await api.updateRows(doc)).count, stashed: st.stats?.stashed, hash: st.hash }).toEqual({ rows: 2, stashed: 0, hash: stateHash((await api.replay(doc)).ydoc) });
   });

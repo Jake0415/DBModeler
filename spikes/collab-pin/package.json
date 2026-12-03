@@ -8,6 +8,7 @@
   "scripts": {
     "test": "vitest run",
     "bench": "node --disable-warning=ExperimentalWarning src/bench.ts",
+    "bench:latency": "node --disable-warning=ExperimentalWarning src/bench-latency.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

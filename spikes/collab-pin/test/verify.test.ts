@@ -61,8 +61,12 @@ function pinRound(over: Partial<PinFacts> = {}): PinFacts {
     liveDocsExact: 5,
     liveDocsMatchingPinBeforeRecovery: 0,
     recoveryCopyKeys: 45,
-    activeConnectionsPerParticipant: [1, 1, 1, 1, 1],
-    serverConnectionsPerParticipant: [1, 1, 1, 1, 1],
+    // 다섯 참가자 모두 받지 않은 편집이 있어 연결을 교체했다: 옛 연결 o1 ~ o5를 닫고 새 연결 n1 ~ n5로
+    activeConnectionIds: ['n1', 'n2', 'n3', 'n4', 'n5'],
+    replacedConnectionIds: ['o1', 'o2', 'o3', 'o4', 'o5'],
+    serverConnectionIdsPerParticipant: [['n1'], ['n2'], ['n3'], ['n4'], ['n5']],
+    probeConnectionIds: ['n1', 'n2', 'n3', 'n4', 'n5'],
+    probeHashes: [H, H, H, H, H],
     serverConnectionsAtSwap: 5,
     activeDocHashes: [H, H, H, H, H],
     activeDocsMatchingPin: 5,
@@ -103,6 +107,8 @@ function quiescedRound(over: Partial<PinFacts> = {}): PinFacts {
     participantsWithRejected: 0,
     liveDocsMatchingPinBeforeRecovery: 5,
     recoveryCopyKeys: 0,
+    // 받지 않은 편집이 없어 교체하지 않았다 — 편집하던 연결 n1 ~ n5가 그대로 활성 연결이다
+    replacedConnectionIds: [null, null, null, null, null],
     ...over,
   });
 }
@@ -166,14 +172,37 @@ describe('동시성 회차 검산(checkPinRound)', () => {
     ['활성 문서가 고정 해시와 다른 참가자가 있다', { activeDocHashes: [H, H, H, H, OTHER], activeDocsMatchingPin: 4 }, 'active-docs'],
     ['활성 문서 해시를 참가자 수만큼 모으지 못했다', { activeDocHashes: [H, H, H, H], activeDocsMatchingPin: 4 }, 'active-docs'],
     ['활성 문서에 거부 편집이 남아 있다', { rejectedKeysInActiveDocs: 1 }, 'active-has-rejected'],
-    ['편집하던 연결을 닫지 않아 서버에 연결이 둘인 참가자가 있다', { serverConnectionsPerParticipant: [2, 1, 1, 1, 1], serverConnectionsAtSwap: 6 }, 'active-connections'],
-    ['클라이언트 쪽에 닫지 않은 연결이 둘인 참가자가 있다', { activeConnectionsPerParticipant: [2, 1, 1, 1, 1] }, 'active-connections'],
-    ['활성 연결이 하나도 없는 참가자가 있다', { activeConnectionsPerParticipant: [0, 1, 1, 1, 1], serverConnectionsPerParticipant: [0, 1, 1, 1, 1], serverConnectionsAtSwap: 4 }, 'active-connections'],
-    ['연결 수를 참가자 수만큼 모으지 못했다', { serverConnectionsPerParticipant: [1, 1, 1, 1] }, 'active-connections'],
+    ['편집하던 연결을 닫지 않아 서버에 그 참가자의 연결이 둘이다', { serverConnectionIdsPerParticipant: [['o1', 'n1'], ['n2'], ['n3'], ['n4'], ['n5']], serverConnectionsAtSwap: 6 }, 'active-connections'],
+    ['서버에 남은 그 참가자의 연결 하나가 새 연결이 아니라 옛 연결이다(수는 1이다)', { serverConnectionIdsPerParticipant: [['o1'], ['n2'], ['n3'], ['n4'], ['n5']] }, 'active-connections'],
+    ['서버가 본 연결이 어느 참가자의 활성 연결도 아닌 다른 연결이다', { serverConnectionIdsPerParticipant: [['zz'], ['n2'], ['n3'], ['n4'], ['n5']] }, 'active-connections'],
+    ['활성 연결이 서버에서 연결 id를 받지 못했다', { activeConnectionIds: [null, 'n2', 'n3', 'n4', 'n5'] }, 'active-connections'],
+    ['닫은 옛 연결과 활성 연결의 id가 같다(교체하지 않았다)', { replacedConnectionIds: ['n1', 'o2', 'o3', 'o4', 'o5'] }, 'active-connections'],
+    ['교체한 참가자 수가 받지 않은 편집이 있던 참가자 수와 다르다', { replacedConnectionIds: [null, 'o2', 'o3', 'o4', 'o5'] }, 'active-connections'],
+    ['두 참가자의 활성 연결 id가 같다', { activeConnectionIds: ['n1', 'n1', 'n3', 'n4', 'n5'], serverConnectionIdsPerParticipant: [['n1'], ['n1'], ['n3'], ['n4'], ['n5']], probeConnectionIds: ['n1', 'n1', 'n3', 'n4', 'n5'] }, 'active-connections'],
+    ['활성 연결이 하나도 없는 참가자가 있다', { serverConnectionIdsPerParticipant: [[], ['n2'], ['n3'], ['n4'], ['n5']], serverConnectionsAtSwap: 4 }, 'active-connections'],
+    ['연결 id를 참가자 수만큼 모으지 못했다', { serverConnectionIdsPerParticipant: [['n1'], ['n2'], ['n3'], ['n4']] }, 'active-connections'],
+    ['그 연결로 물었는데 응답이 없다(연결이 죽었다)', { probeConnectionIds: [null, 'n2', 'n3', 'n4', 'n5'], probeHashes: [null, H, H, H, H] }, 'active-probe'],
+    ['그 연결이 받은 응답이 다른 연결 id를 댄다', { probeConnectionIds: ['zz', 'n2', 'n3', 'n4', 'n5'] }, 'active-probe'],
+    ['그 연결이 받은 응답의 해시가 고정 해시와 다르다', { probeHashes: [OTHER, H, H, H, H] }, 'active-probe'],
+    ['응답을 참가자 수만큼 모으지 못했다', { probeConnectionIds: ['n1', 'n2', 'n3', 'n4'], probeHashes: [H, H, H, H] }, 'active-probe'],
     ['서버가 본 문서 연결 수가 참가자 수와 다르다(참가자가 아닌 연결이 섞였다)', { serverConnectionsAtSwap: 6 }, 'active-connections'],
     ['참가하지 않은 새 연결의 해시가 고정 해시와 다르다(보조)', { freshHashes: [OTHER] }, 'fresh'],
   ])('%s → 실패', (_name, over, code) => {
     expect(codes(pinRound(over))).toContain(code);
+  });
+
+  test('옛 연결이 서버에 남고 새 연결이 서버본을 받은 직후 끊긴 참가자: 연결 수는 1이고 문서 해시도 고정 해시와 같지만 실패다 — 그 연결이 아니다', () => {
+    // 참가자 0: 서버가 본 연결은 하나(옛 연결 o1)뿐이고, 끊긴 새 연결 n1의 문서 해시는 고정 해시 그대로다. 다른 값은 모두 정상 회차와 같다
+    const r = pinRound({ serverConnectionIdsPerParticipant: [['o1'], ['n2'], ['n3'], ['n4'], ['n5']], probeConnectionIds: [null, 'n2', 'n3', 'n4', 'n5'], probeHashes: [null, H, H, H, H] });
+    expect({ countPerParticipant: r.serverConnectionIdsPerParticipant.map((ids) => ids.length), serverConnections: r.serverConnectionsAtSwap, docHashesMatch: r.activeDocHashes.every((h) => h === r.pinHash) }).toEqual({
+      countPerParticipant: [1, 1, 1, 1, 1],
+      serverConnections: 5,
+      docHashesMatch: true,
+    });
+    expect(codes(r)).toEqual(['active-connections', 'active-probe']);
+    const why = checkPinRound(r).join(' | ');
+    expect(why).toContain('참가자 0');
+    expect(why).toContain('o1');
   });
 
   test('모두 저장된 뒤 고정한 회차에서는 거부가 있으면 실패다(경쟁 구간 규칙은 적용하지 않는다)', () => {
@@ -218,7 +247,8 @@ describe('회차 묶음 요약(summarizePinRounds) — 회차별 검사를 합�
       roundsWhereAfterResponseNotAllRejected: 0,
       participants: 10,
       activeDocsMatchingPin: 10,
-      participantsWithOneActiveConnection: 10,
+      participantsWithIdentifiedConnection: 10,
+      probeHashesMatchingPin: 10,
       liveDocsExact: 10,
       hashMismatchRounds: 0,
       violationRounds: 0,

@@ -86,14 +86,21 @@ export interface PinFacts {
   /** 복구 사본으로 떼어 낸 편집 수 */
   recoveryCopyKeys: number;
   /**
-   * 참가자마다 열려 있는 연결 수 — 받지 않은 편집이 있던 참가자가 복구 사본을 보관하고 편집하던 연결을 닫은 뒤 새로 받은 다음에 센다.
-   * activeConnections = 클라이언트 쪽에서 닫지 않은 연결 수, serverConnections = 같은 때 서버가 본 그 사용자의 연결 수. 둘 다 참가자마다 정확히 1이어야
-   * '교체'다(편집하던 연결을 닫지 않고 새로 열기만 하면 2). serverConnectionsAtSwap = 그때 서버가 본 문서의 연결 수 — 참가자 수와 같아야 한다.
+   * 참가자의 활성 연결을 **그 연결 자체로** 확인한 값 — 받지 않은 편집이 있던 참가자가 복구 사본을 보관하고 편집하던 연결을 닫은 뒤 새로 받은 다음에 본다.
+   * 연결 수(닫았다고 표시한 수 · 사용자별 개수)만으로는 '그 연결'을 가리지 못한다: 옛 연결이 서버에 남고 새 연결이 받은 직후 끊겨도 수는 1이고 끊긴 연결의 문서 해시도 같다.
+   *  activeConnectionIds = 참가자의 활성 연결이 서버에서 받은 연결 id(hello 알림 — 못 받았으면 null)
+   *  replacedConnectionIds = 교체한 참가자가 닫은 옛 연결의 id(교체하지 않은 참가자는 null)
+   *  serverConnectionIdsPerParticipant = 같은 때 서버가 본 그 사용자의 연결 id들 — 정확히 [활성 연결의 id] 하나여야 '교체'다
+   *  probeConnectionIds · probeHashes = 그 활성 연결로 서버에 물어 **그 연결로 받은 응답**의 연결 id · 서버 문서 해시(응답이 없으면 null)
+   *  serverConnectionsAtSwap = 그때 서버가 본 문서의 연결 수 — 참가자 수와 같아야 한다.
    */
-  activeConnectionsPerParticipant: number[];
-  serverConnectionsPerParticipant: number[];
+  activeConnectionIds: (string | null)[];
+  replacedConnectionIds: (string | null)[];
+  serverConnectionIdsPerParticipant: string[][];
+  probeConnectionIds: (string | null)[];
+  probeHashes: (string | null)[];
   serverConnectionsAtSwap: number;
-  /** 참가자의 활성 문서 해시 — 그 하나 남은 연결의 문서(받지 않은 편집을 복구 사본으로 떼어 내고 서버본을 다시 받은 뒤). 참가자마다 하나 */
+  /** 참가자의 활성 문서 해시 — 그 활성 연결의 문서(받지 않은 편집을 복구 사본으로 떼어 내고 서버본을 다시 받은 뒤). 참가자마다 하나 */
   activeDocHashes: string[];
   activeDocsMatchingPin: number;
   /** 활성 문서에 남아 있는 거부 편집 수 */
@@ -231,14 +238,6 @@ export function checkPinRound(r: PinFacts): string[] {
     bad('live-docs', `편집하던 문서가 '고정 상태 + 자기 거부 편집'인 참가자 ${r.liveDocsExact}/${r.participants} · 그대로 고정 해시와 같은 참가자 ${r.liveDocsMatchingPinBeforeRecovery}(거부 없는 참가자 ${r.participants - r.participantsWithRejected})`);
   }
   if (r.recoveryCopyKeys !== r.rejected + r.unknown) bad('recovery-copy', `복구 사본 ${r.recoveryCopyKeys}건 ≠ 받지 않은 편집 ${r.rejected + r.unknown}건`);
-  // 활성 문서는 '교체된 연결'의 것이어야 한다: 참가자마다 열린 연결이 정확히 하나(클라이언트 쪽 · 서버가 본 수), 서버의 문서 연결 수 = 참가자 수
-  const oneEach = (counts: number[]): boolean => counts.length === r.participants && counts.every((n) => n === 1);
-  if (!oneEach(r.activeConnectionsPerParticipant) || !oneEach(r.serverConnectionsPerParticipant) || r.serverConnectionsAtSwap !== r.participants) {
-    bad(
-      'active-connections',
-      `참가자당 열린 연결이 하나가 아니다 — 클라이언트 쪽 [${r.activeConnectionsPerParticipant.join(', ')}] · 서버가 본 수 [${r.serverConnectionsPerParticipant.join(', ')}] · 서버의 문서 연결 ${r.serverConnectionsAtSwap}(참가자 ${r.participants})`,
-    );
-  }
   if (r.activeDocHashes.length !== r.participants || r.activeDocsMatchingPin !== r.participants || r.activeDocHashes.some((h) => h !== r.pinHash)) {
     bad('active-docs', `활성 문서가 고정 해시와 같은 참가자 ${r.activeDocsMatchingPin}/${r.participants}(해시 ${r.activeDocHashes.length}개)`);
   }
@@ -305,8 +304,6 @@ export function summarizePinRounds(rs: PinFacts[]) {
   const checks = rs.map(checkPinRound);
   const hashOk = (r: PinFacts) =>
     r.replayHash === r.pinHash && r.serverHash === r.pinHash && r.serverShadowHash === r.pinHash && r.submitCheckpointHash === r.pinHash && [...r.activeDocHashes, ...r.freshHashes].every((h) => h === r.pinHash);
-  /** 열린 연결이 정확히 하나인 참가자 수 — 클라이언트 쪽에서 센 수와 서버가 본 수가 둘 다 1 */
-  const oneConnection = (r: PinFacts): number => r.activeConnectionsPerParticipant.filter((n, i) => n === 1 && r.serverConnectionsPerParticipant[i] === 1).length;
   return {
     clients: rs[0].clients,
     updatesPerClient: rs[0].updatesPerClient,
@@ -365,8 +362,6 @@ export function summarizePinRounds(rs: PinFacts[]) {
     liveDocsMatchingPinBeforeRecovery: total(rs, (r) => r.liveDocsMatchingPinBeforeRecovery),
     recoveryCopyKeys: total(rs, (r) => r.recoveryCopyKeys),
     activeDocsMatchingPin: total(rs, (r) => r.activeDocsMatchingPin),
-    /** 연결 교체 뒤 열린 연결이 정확히 하나인 참가자(클라이언트 쪽 · 서버가 본 수 모두) — 참가자 수와 같아야 한다 */
-    participantsWithOneActiveConnection: total(rs, oneConnection),
     rejectedKeysInActiveDocs: total(rs, (r) => r.rejectedKeysInActiveDocs),
     freshConnections: total(rs, (r) => r.freshHashes.length),
     freshMatchingPin: total(rs, (r) => r.freshHashes.filter((h) => h === r.pinHash).length),
@@ -399,7 +394,6 @@ export function summarizePinRounds(rs: PinFacts[]) {
       lost: r.lostAccepted,
       leaked: r.leakedRejected,
       activeDocsMatchingPin: r.activeDocsMatchingPin,
-      participantsWithOneActiveConnection: oneConnection(r),
       pinMs: +r.pinRoundTripMs.toFixed(1),
     })),
   };

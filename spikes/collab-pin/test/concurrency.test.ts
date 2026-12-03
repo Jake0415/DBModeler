@@ -89,10 +89,14 @@ describe('편집 도중 고정', () => {
     expect(new Set(r.activeDocHashes)).toEqual(new Set([r.pinHash]));
     expect(r.activeDocsMatchingPin).toBe(n);
     expect(r.rejectedKeysInActiveDocs).toBe(0);
-    // 그 활성 문서는 '교체된 연결'의 것이다: 복구 사본을 보관한 뒤 편집하던 연결을 닫았으므로 참가자마다 열린 연결이 정확히 하나 —
-    // 클라이언트 쪽에서 세어도, 서버가 본 그 사용자의 연결 수로도. 서버가 본 문서 연결 수 = 참가자 수(남은 옛 연결 없음)
-    expect(r.activeConnectionsPerParticipant).toEqual(Array(n).fill(1));
-    expect(r.serverConnectionsPerParticipant).toEqual(Array(n).fill(1));
+    // 그 활성 문서는 '교체된 그 연결'의 것이다 — 연결 수가 아니라 연결 id로 본다: 참가자마다 서버가 본 연결은 새 연결 하나(그 연결이 서버에서 받은 id와 같다),
+    // 닫은 옛 연결은 다른 id였고 서버에 없다. 그 연결로 물어 그 연결로 받은 응답이 같은 id · 고정 해시다. 서버가 본 문서 연결 수 = 참가자 수
+    expect(r.activeConnectionIds.every((id) => typeof id === 'string')).toBe(true);
+    expect(new Set(r.activeConnectionIds).size).toBe(n);
+    expect(r.replacedConnectionIds.every((id, i) => typeof id === 'string' && id !== r.activeConnectionIds[i])).toBe(true);
+    expect(r.serverConnectionIdsPerParticipant).toEqual(r.activeConnectionIds.map((id) => [id]));
+    expect(r.probeConnectionIds).toEqual(r.activeConnectionIds);
+    expect(r.probeHashes).toEqual(Array(n).fill(r.pinHash));
     expect(r.serverConnectionsAtSwap).toBe(n);
     // 서버의 작업용 사본도 같은 상태다(어긋난 적 없음)
     expect(r.serverShadowHash).toBe(r.pinHash);
@@ -116,7 +120,9 @@ describe('편집 도중 고정', () => {
     expect(r.rejectedAfterPinResponse).toBe(r.sentAfterPinResponse);
     expect(r.lostAccepted).toBe(0);
     expect(r.activeDocsMatchingPin).toBe(10);
-    expect(r.serverConnectionsPerParticipant).toEqual(Array(10).fill(1));
+    expect(r.serverConnectionIdsPerParticipant).toEqual(r.activeConnectionIds.map((id) => [id]));
+    expect(r.probeConnectionIds).toEqual(r.activeConnectionIds);
+    expect(r.probeHashes).toEqual(Array(10).fill(r.pinHash));
   });
 });
 
@@ -142,9 +148,12 @@ describe('편집이 모두 저장된 뒤 고정', () => {
     expect(r.liveDocsExact).toBe(n);
     expect(r.activeDocsMatchingPin).toBe(n);
     expect(new Set(r.activeDocHashes)).toEqual(new Set([r.pinHash]));
-    // 교체할 것이 없다 — 편집하던 연결 하나가 그대로 활성 연결이다
-    expect(r.activeConnectionsPerParticipant).toEqual(Array(n).fill(1));
-    expect(r.serverConnectionsPerParticipant).toEqual(Array(n).fill(1));
+    // 교체할 것이 없다 — 편집하던 연결이 그대로 활성 연결이다(닫은 연결 없음). 서버가 본 연결도 그 연결 하나이고, 그 연결의 응답이 같은 id · 고정 해시다
+    expect(r.replacedConnectionIds).toEqual(Array(n).fill(null));
+    expect(r.activeConnectionIds.every((id) => typeof id === 'string')).toBe(true);
+    expect(r.serverConnectionIdsPerParticipant).toEqual(r.activeConnectionIds.map((id) => [id]));
+    expect(r.probeConnectionIds).toEqual(r.activeConnectionIds);
+    expect(r.probeHashes).toEqual(Array(n).fill(r.pinHash));
     expect(r.serverConnectionsAtSwap).toBe(n);
   });
 });

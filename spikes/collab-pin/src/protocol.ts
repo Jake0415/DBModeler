@@ -19,14 +19,35 @@ export type DenyReason =
   | 'session-revoked'
   | 'not-found' // 열람 범위 밖 — 존재를 알리지 않는다
   | 'review-not-on-line' // 결재 중: 결재선 · 신청자가 아님
-  | 'update-too-large';
+  | 'update-too-large'
+  | 'unsupported-sync-type'; // 서버가 받는 동기화 하위형(SyncStep1 · SyncStep2 · Update)이 아니다 — 판정하지도 적용하지도 않고 끊는다
 
 /** 서버 → 클라이언트 stateless 알림 */
 export type ServerNotice =
   | { t: 'ack'; seq: number; n: number } // 저장 ACK: 내구 저장한 순번 · 이 연결의 쓰기 메시지 n건
   // 쓰기 거부 — 언제나 실제 문서에 적용하기 전에 정한다(반영 · 저장 · 방송하지 않음). 같은 메시지의 SyncStatus(반영 안 함) 바로 앞에 간다
   | { t: 'reject'; reason: RejectReason; seq: number }
-  | { t: 'state'; status: DocStatus; pinSeq: number | null; pinHash: string | null };
+  | { t: 'state'; status: DocStatus; pinSeq: number | null; pinHash: string | null }
+  // 접속 직후 그 연결에만: 서버가 이 문서 연결에 붙인 id — 상태 RPC의 connectionList에 같은 id로 보인다
+  | { t: 'hello'; conn: string }
+  | ProbeReply;
+
+/** 클라이언트 → 서버 stateless 요청 */
+export type ClientRequest = { t: 'probe'; nonce: string };
+
+/**
+ * 탐침 응답 — 요청이 들어온 **그 연결로만** 돌려준다. conn = 그 연결의 id, hash = 응답하는 순간 서버 문서의 정규화 상태 해시.
+ * ‘이 참가자의 활성 연결이 어느 것이고 그 연결이 지금 가리키는 서버 상태가 무엇인가’를 연결 수가 아니라 그 연결 자체로 확인할 때 쓴다.
+ */
+export interface ProbeReply {
+  t: 'probe';
+  nonce: string;
+  conn: string;
+  userId: string;
+  hash: string;
+  status: DocStatus;
+  seq: number;
+}
 
 export interface DocStats {
   /** ydoc_updates에 넣은 갱신 수 */
@@ -39,7 +60,7 @@ export interface DocStats {
    * 거부한 쓰기 메시지 수(사유별). pinned = 고정 때문에 거부한 전체,
    * whilePinning = 그 가운데 pinning 상태(문을 닫은 뒤 ~ 고정이 DB에 남기 전)에서 처리한 것 — 고정과 실제로 겨룬 쓰기.
    */
-  rejected: { pinned: number; whilePinning: number; review: number; readOnly: number; tooLarge: number; outOfSync: number };
+  rejected: { pinned: number; whilePinning: number; review: number; readOnly: number; tooLarge: number; outOfSync: number; unsupported: number };
   /**
    * 작업용 사본 검증을 통과해 실제 문서에 적용한 쓰기가 그래도 보류(pending)를 남긴 수 — 0이어야 한다(자체 검사: 사본이 문서와 달랐다는 뜻).
    * 생기면 그 메시지는 저장 ACK를 받지 못하고, 보류분은 버려지고, 그 연결은 끊긴다(다시 맞추게).
@@ -52,6 +73,13 @@ export interface DocStats {
    *  drift = 사본이 실제 문서와 어긋난 것을 알아챈 수 — 0이어야 한다(자체 검사)
    */
   shadow: { trials: number; rejected: number; rebuilds: number; rebuildMs: number; rebuildMaxMs: number; drift: number };
+  /**
+   * 쓰기 구간(문서별 직렬화) — 쓰기 메시지의 ‘사본 판정 → 실제 적용 → 확인’을 이 문서에서 한 번에 하나만 돌린다.
+   *  entered = 구간에 들어간 수(쓰기 메시지 + 문 여닫기) · waited = 그 가운데 앞선 것이 끝나기를 기다린 수(같은 틱에 겹친 것)
+   *  maxWaiting = 한때 줄에 서 있던 최대 수 · waitMs · waitMaxMs = 기다린 시간의 합 · 최댓값 · heldMs · heldMaxMs = 구간을 쥐고 있던 시간의 합 · 최댓값
+   *  unjudged = 구간을 쥐고 판정을 통과한 메시지의 것이 아닌데 문서에 반영된 ‘연결에서 온 갱신’ — 0이어야 한다(자체 검사)
+   */
+  serial: { entered: number; waited: number; maxWaiting: number; waitMs: number; waitMaxMs: number; heldMs: number; heldMaxMs: number; unjudged: number };
   closed: { session: number; review: number };
   checkpoints: number;
 }
@@ -87,6 +115,8 @@ export interface StatusBody {
   connections: number;
   /** 사용자마다 이 문서에 붙어 있는 연결 수(적재되지 않았으면 비어 있다) — 참가자의 연결 교체를 서버 쪽에서 확인할 때 쓴다 */
   connectionsByUser: Record<string, number>;
+  /** 이 문서에 지금 붙어 있는 연결 — 서버가 연결마다 붙인 id(hello 알림 · 탐침 응답의 conn과 같은 값)와 그 사용자. 적재되지 않았으면 비어 있다 */
+  connectionList: { id: string; userId: string; readOnly: boolean }[];
   readOnlyConnections: number;
   stats: DocStats | null;
   load: LoadInfo | null;

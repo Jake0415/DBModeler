@@ -8,6 +8,7 @@ import * as decoding from 'lib0/decoding';
 import * as encoding from 'lib0/encoding';
 import * as Y from 'yjs';
 import { stateHash } from './model.ts';
+import type { ClientRequest, ProbeReply } from './protocol.ts';
 
 const MSG_SYNC = 0;
 const MSG_SYNC_REPLY = 4;
@@ -76,6 +77,10 @@ export class SpikeClient {
   sentTags = new Map<string, string>();
   /** 선에 실린 Update 프레임 수(표식 없는 것 포함 — 재접속 때 밀려 나간 대기 메시지도 센다) */
   updateFrames = 0;
+  /** 표식마다: 프레임이 선에 실린 때 · 판정(SyncStatus)을 받은 때 · 저장 ACK를 받은 때(performance.now()) — 쓰기 지연을 잴 때 쓴다 */
+  readonly wireAt = new Map<string, number>();
+  readonly judgedAt = new Map<string, number>();
+  readonly ackedAt = new Map<string, number>();
 
   /** 표식(mark) 갱신: 보낸 수 · 서버가 반영했다고 답한 것 · 반영하지 않았다고 답한 것 · 판정 전에 끊긴 것 */
   sentKeys: string[] = [];
@@ -101,8 +106,12 @@ export class SpikeClient {
   state: ServerState | null = null;
   synced = false;
   socketCloses = 0;
-  /** 이 클라이언트를 닫았는가(destroy) — 닫지 않은 것이 그 참가자의 열린 연결이다 */
+  /** 이 클라이언트를 닫았는가(destroy) — 부른 사실일 뿐이다. 서버에 그 연결이 남아 있는지는 연결 id로 본다(connId · 상태 RPC의 connectionList) */
   closed = false;
+  /** 서버가 이 문서 연결에 붙여 알려 준 id(hello 알림) — 다시 붙으면 새 id를 받는다 */
+  connId: string | null = null;
+  private readonly probeReplies = new Map<string, ProbeReply>();
+  private probeSeq = 0;
 
   private constructor(o: ClientOptions) {
     this.options = o;
@@ -197,6 +206,7 @@ export class SpikeClient {
       this.pending.push({ kind: sub === SYNC_STEP2 ? 'step2' : 'update', key: this.nextKey });
       if (this.nextKey === null) return;
       this.sentKeys.push(this.nextKey);
+      this.wireAt.set(this.nextKey, performance.now());
       if (this.wireTag !== null) this.sentTags.set(this.nextKey, this.wireTag());
     } catch {
       // 읽을 수 없는 프레임은 세지 않는다
@@ -213,7 +223,9 @@ export class SpikeClient {
     const p = this.pending.shift();
     if (p === undefined) return;
     if (applied) this.unacked.push(p.key);
-    if (p.key !== null) (applied ? this.acceptedKeys : this.rejectedKeys).push(p.key);
+    if (p.key === null) return;
+    this.judgedAt.set(p.key, performance.now());
+    (applied ? this.acceptedKeys : this.rejectedKeys).push(p.key);
   }
 
   private onStateless(payload: string): void {
@@ -221,13 +233,33 @@ export class SpikeClient {
     if (m.t === 'ack') {
       this.ackedCount += m.n as number;
       this.ackedSeq = Math.max(this.ackedSeq, m.seq as number);
-      for (const key of this.unacked.splice(0, m.n as number)) if (key !== null) this.ackedKeys.push(key);
+      const at = performance.now();
+      for (const key of this.unacked.splice(0, m.n as number)) {
+        if (key === null) continue;
+        this.ackedKeys.push(key);
+        this.ackedAt.set(key, at);
+      }
     } else if (m.t === 'reject') {
       // 거부는 언제나 적용 전에 정해진다 — 그 메시지의 판정(SyncStatus 반영 안 함)이 바로 뒤따른다
       this.rejectNotices.push({ reason: m.reason as string, seq: m.seq as number });
     } else if (m.t === 'state') {
       this.state = { status: m.status as ServerState['status'], pinSeq: (m.pinSeq as number | null) ?? null, pinHash: (m.pinHash as string | null) ?? null };
+    } else if (m.t === 'hello') {
+      this.connId = m.conn as string;
+    } else if (m.t === 'probe') {
+      this.probeReplies.set(m.nonce as string, m as unknown as ProbeReply);
     }
+  }
+
+  /**
+   * 이 연결로 서버에 묻는다(탐침) — 응답은 요청이 들어간 **그 연결로만** 온다: 그 연결의 id · 응답하는 순간의 서버 문서 해시.
+   * 연결이 닫혔거나 끊겨 응답이 오지 않으면 시간 초과로 던진다(닫은 연결은 요청을 싣지도 못한다).
+   */
+  async probe(timeoutMs = 3_000): Promise<ProbeReply> {
+    const nonce = `p${++this.probeSeq}-${Math.random().toString(36).slice(2)}`;
+    this.provider.sendStateless(JSON.stringify({ t: 'probe', nonce } satisfies ClientRequest));
+    await waitFor(() => this.probeReplies.has(nonce), timeoutMs, '탐침 응답');
+    return this.probeReplies.get(nonce) as ProbeReply;
   }
 
   /** 표식 하나를 쓰는 트랜잭션 하나 = Update 메시지 하나. extra로 같은 트랜잭션에 다른 편집을 넣는다. */
@@ -328,9 +360,11 @@ export class SpikeClient {
  *    사전 검사를 통과하지만, Yjs는 어느 쪽도 먼저 반영하지 못해 둘 다 보류한다.
  *  · chain: 1002의 편집만 1001의 편집에 기댄다(1001의 편집은 marks.y = 1 — 누구에게도 기대지 않는다). 기대는 쪽을 먼저 실어도
  *    Yjs가 의존 순서대로 둘 다 반영한다(대조군 — cyclic과 다른 것은 의존의 방향뿐이다).
+ *  · root: 1001의 편집 하나뿐이다(marks.y = 1 — 누구에게도 기대지 않는다). cyclic 묶음의 1001 편집과 **같은 id**(1001의 첫 편집)라서,
+ *    이것을 이미 가진 문서에서는 cyclic 묶음이 보류 없이 얹힌다(1001의 편집은 '이미 있음'으로 건너뛰고 1002의 편집이 그 뒤에 놓인다).
  * withIndependent면 누구에게도 기대지 않는 편집(작성자 1003, marks.x = 1)을 함께 싣는다 — 그 편집은 혼자서는 반영될 수 있다.
  */
-export function handUpdate(shape: 'cyclic' | 'chain', withIndependent: boolean): Uint8Array {
+export function handUpdate(shape: 'cyclic' | 'chain' | 'root', withIndependent: boolean): Uint8Array {
   const ANY = 8; // ContentAny
   const e = encoding.createEncoder();
   /** 최상위 맵 marks의 키 하나에 1을 쓰는 구조체(기대는 것 없음) */
@@ -356,9 +390,9 @@ export function handUpdate(shape: 'cyclic' | 'chain', withIndependent: boolean):
     encoding.writeVarUint(e, 1);
     encoding.writeAny(e, 1);
   };
-  encoding.writeVarUint(e, withIndependent ? 3 : 2); // 작성자 수
+  encoding.writeVarUint(e, (shape === 'root' ? 1 : 2) + (withIndependent ? 1 : 0)); // 작성자 수
   if (withIndependent) rootMark(1003, 'x');
-  after(1002, 1001);
+  if (shape !== 'root') after(1002, 1001);
   if (shape === 'cyclic') after(1001, 1002);
   else rootMark(1001, 'y');
   encoding.writeVarUint(e, 0); // 삭제 없음

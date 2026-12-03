@@ -240,7 +240,7 @@ try {
     console.log(
       `${name} × ${s.rounds}회: 보냄 ${s.sent} = 요청 전 ${s.sentBeforePinRequest} + 대기 중 ${s.sentDuringPin} + 응답 뒤 ${s.sentAfterPinResponse}` +
         ` · 반영 ${s.accepted} · 거부 ${s.rejected}(대기 중 ${s.rejectedDuringPin} · 응답 뒤 ${s.rejectedAfterPinResponse}) · 서버 pinning 중 처리 ${s.serverRejectedWhilePinning}(회차 최소 ${s.minServerRejectedWhilePinning})` +
-        ` · 손실 ${s.lost} · 샘 ${s.leaked} · 참가자 활성 문서 일치 ${s.activeDocsMatchingPin}/${s.participants}(열린 연결 하나 ${s.participantsWithOneActiveConnection}/${s.participants}) · 어긋난 회차 ${s.violationRounds}` +
+        ` · 손실 ${s.lost} · 샘 ${s.leaked} · 참가자 활성 문서 일치 ${s.activeDocsMatchingPin}/${s.participants} · 어긋난 회차 ${s.violationRounds}` +
         ` · 고정 지연 p50 ${s.pinMs.p50} p95 ${s.pinMs.p95}ms · 실제 전송 p50 초당 ${Math.round(s.achievedSendRatePerSec.p50)}건`,
     );
   const concurrency = [];
@@ -332,8 +332,6 @@ try {
       afterResponseRejectedEqualsSentInEveryRound: c.roundsWhereAfterResponseNotAllRejected === 0,
       /** 참가자 활성 문서(받지 않은 편집을 떼어 내고 서버본을 다시 받은 뒤)가 고정 해시와 같은 수 / 참가자 수 */
       activeDocsMatchingPin: c.activeDocsMatchingPin,
-      /** 연결 교체 뒤 열린 연결이 정확히 하나인 참가자 수(클라이언트 쪽 · 서버가 본 수 모두) / 참가자 수 */
-      participantsWithOneActiveConnection: c.participantsWithOneActiveConnection,
       participants: c.participants,
       hashMismatchRounds: c.hashMismatchRounds,
       violationRounds: c.violationRounds,

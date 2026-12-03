@@ -211,7 +211,7 @@ describe('고정(확정 신청) — 고정 → 순번 · 해시 → 실패 시 �
     expect(again.body.released).toBe(false);
   });
 
-  test('거부 편집이 있는 참가자의 연결 교체: 복구 사본을 보관한 뒤 편집하던 연결을 닫고 서버본을 새로 받는다 — 그 참가자의 활성 연결은 정확히 하나', async () => {
+  test('거부 편집이 있는 참가자의 연결 교체: 복구 사본을 보관한 뒤 편집하던 연결을 닫고 서버본을 새로 받는다 — 서버가 본 그 참가자의 연결은 새 연결 하나(연결 id로 대조)이고, 해시는 그 연결이 받은 응답에서 읽는다', async () => {
     const doc = docName('pin-replace');
     const a = await open(doc, await api.editor('kim', doc));
     const b = await open(doc, await api.editor('park', doc));
@@ -222,27 +222,53 @@ describe('고정(확정 신청) — 고정 → 순번 · 해시 → 실패 시 �
     b.mark('b-rejected');
     await Promise.all([a.settled(), b.settled()]);
     expect([a.rejectedKeys, b.rejectedKeys]).toEqual([['a-rejected'], ['b-rejected']]);
-    expect((await status(doc)).connectionsByUser).toEqual({ kim: 1, park: 1 });
+    /** 서버가 본 그 사용자의 연결 id들 */
+    const idsOf = async (user: string): Promise<string[]> => (await status(doc)).connectionList.filter((c) => c.userId === user).map((c) => c.id);
+    // 서버는 연결마다 id를 붙여 그 연결에 알려 준다 — 상태 RPC에 같은 id로 보인다
+    expect([typeof a.connId, typeof b.connId]).toEqual(['string', 'string']);
+    expect([await idsOf('kim'), await idsOf('park')]).toEqual([[a.connId], [b.connId]]);
 
     // a: 복구 사본을 보관하고 → 편집하던 연결을 닫고 → 같은 세션으로 서버본을 새로 받는다
     const copy = a.recoveryCopy();
     const a2 = await a.replace();
     clients.push(a2);
     expect(copy.keys).toEqual(['a-rejected']);
-    expect([a.closed, a2.closed]).toEqual([true, false]);
-    await waitForAsync(async () => (await status(doc)).connectionsByUser?.kim === 1, 5_000, '닫은 연결이 서버에서 빠짐');
-    let st = await status(doc);
-    expect({ byUser: st.connectionsByUser, connections: st.connections }).toEqual({ byUser: { kim: 1, park: 1 }, connections: 2 });
-    // 하나 남은 그 연결의 문서 = 고정 상태(거부 편집 없음)
-    expect({ hash: a2.hash(), hasRejected: a2.hasMark('a-rejected') }).toEqual({ hash: p.hash, hasRejected: false });
+    expect(typeof a2.connId).toBe('string');
+    expect(a2.connId).not.toBe(a.connId);
+    await waitForAsync(async () => !(await idsOf('kim')).includes(a.connId as string), 5_000, '닫은 연결이 서버에서 빠짐');
+    // 서버가 본 kim의 연결은 새 연결 하나 — 수가 아니라 그 연결의 id로 본다
+    expect(await idsOf('kim')).toEqual([a2.connId]);
+    // 그 연결로 물어 그 연결로 받은 응답: 같은 연결 id · 서버 문서 해시 = 고정 해시. 그 연결의 문서도 고정 상태다(거부 편집 없음)
+    const reply = await a2.probe();
+    expect({ conn: reply.conn, userId: reply.userId, status: reply.status, seq: reply.seq, hash: reply.hash, local: a2.hash(), hasRejected: a2.hasMark('a-rejected') }).toEqual({
+      conn: a2.connId,
+      userId: 'kim',
+      status: 'pinned',
+      seq: p.seq,
+      hash: p.hash,
+      local: p.hash,
+      hasRejected: false,
+    });
+    // 닫은 옛 연결로는 물을 수 없다(응답 없음)
+    await expect(a.probe(300)).rejects.toThrow(/탐침 응답/);
 
-    // 변형(닫지 않고 새로 열기): b의 옛 연결이 살아 있어 서버에는 그 참가자의 연결이 둘이다 — '교체'가 아니다
+    // 변형 1(닫지 않고 새로 열기): 서버에는 b의 옛 연결과 새 연결이 둘 다 있다 — '교체'가 아니다
     const b2 = await b.reopen();
     clients.push(b2);
-    st = await status(doc);
-    expect({ byUser: st.connectionsByUser, connections: st.connections, closed: [b.closed, b2.closed] }).toEqual({ byUser: { kim: 1, park: 2 }, connections: 3, closed: [false, false] });
-    // 새 연결의 해시만 보면 이 차이가 보이지 않는다(그래서 연결 수를 따로 센다) — 옛 문서에는 거부 편집이 그대로 있다
+    expect((await idsOf('park')).sort()).toEqual([b.connId as string, b2.connId as string].sort());
     expect({ hash: b2.hash(), oldHasRejected: b.hasMark('b-rejected'), oldHash: b.hash() === p.hash }).toEqual({ hash: p.hash, oldHasRejected: true, oldHash: false });
+
+    // 변형 2(옛 연결은 남고, 새 연결은 서버본을 받은 직후 끊김): 서버가 본 park의 연결은 **하나**이고 끊긴 새 연결의 문서 해시도 고정 해시와 같다 —
+    // 수와 해시만 보면 '교체됨'으로 보인다. 그 하나가 새 연결이 아니라는 것은 연결 id로만, 새 연결이 죽었다는 것은 그 연결의 응답(없음)으로만 드러난다
+    b2.destroy();
+    await waitForAsync(async () => (await idsOf('park')).length === 1, 5_000, '끊은 새 연결이 서버에서 빠짐');
+    const st = await status(doc);
+    expect({ count: st.connectionsByUser.park, ids: await idsOf('park'), deadDocHash: b2.hash() === p.hash }).toEqual({ count: 1, ids: [b.connId], deadDocHash: true });
+    expect(await idsOf('park')).not.toContain(b2.connId);
+    await expect(b2.probe(300)).rejects.toThrow(/탐침 응답/);
+    // 살아 있는 옛 연결은 자기 id로 답한다 — 그 연결의 문서에는 거부 편집이 그대로 있다
+    expect((await b.probe()).conn).toBe(b.connId);
+    expect(b.hasMark('b-rejected')).toBe(true);
   });
 
   test('해제 뒤 같은 문서로 재접속하면 동기화가 막혔던 편집을 다시 보내 반영된다(클라이언트 정책의 근거)', async () => {
