@@ -111,6 +111,8 @@ const conflict = (reason: ConflictReason, action: string, extra: Record<string, 
 const duplicate = (field: 'id' | 'mail', reason?: string) => fail('CONFLICT_DUPLICATE', { label: field === 'id' ? 'ID' : '이메일' }, { field, ...(reason ? { detail: { reason } } : {}) });
 
 /** 고유 제약 위반(23505) — DrizzleQueryError의 cause까지 본다. 제약 이름(없으면 '') 또는 null */
+/* RED 골격 */ export interface WriteOrigin { ip: string | null; rev: number | null }
+export const scrubDbError = (e: unknown): Error => e as Error;
 function uniqueViolation(e: unknown): string | null {
   let c: unknown = e;
   for (let i = 0; i < 3 && c && typeof c === 'object'; i++) {

@@ -1,6 +1,8 @@
 import 'reflect-metadata';
+import { inspect } from 'node:util';
 import { HttpException } from '@nestjs/common';
 import { describe, expect, it } from 'vitest';
+import { DrizzleQueryError } from 'drizzle-orm';
 import { apiError, type Actor, type Role } from '@neodb/domain';
 import { pwProblems } from '../../src/auth/auth.controller.js';
 import { kindOfAct } from '../../src/audit/kinds.js';
@@ -23,13 +25,17 @@ import {
   CONFLICT_REASONS,
   HIGH_ROLE_POLICY,
   USER_ACTS,
+  actorRecheck,
+  countsAsActiveOwner,
   describeUserChange,
   highRoleGate,
   leavesNoAdmin,
   selfProtectedChange,
   tempPassword,
+  type FreshActor,
+  type OwnerStanding,
 } from '../../src/iam/user-rules.js';
-import { UsersService } from '../../src/iam/users.service.js';
+import { UsersService, scrubDbError, type WriteOrigin } from '../../src/iam/users.service.js';
 
 // T-P1-05 사용자 · 역할 · 담당 관리 API — 입력 검사 · 높은 역할(Q-6 임시 동작) · 마지막 Admin · 자기 보호 · 서비스 재검사(순수 · DB 없이).
 // 통합(실제 DB · neodb_app · 세션 회수 · 경합)은 test/integration/iam.users.test.ts · iam.users.race.test.ts.
@@ -243,6 +249,11 @@ describe('목록 질의 — 찾기 · 상태 · 키셋 커서', () => {
 
 describe('높은 역할 — Q-6 임시 동작(기관 담당자 확인 흐름이 생기기 전까지 거절, 첫 기관 담당자만 예외)', () => {
   const S = (roles: Role[], systems: string[] = ['RQMS']) => ({ roles, systems });
+  const TODAY = '2026-12-03';
+  const ACTIVE: OwnerStanding = { status: 'active', until: null };
+  /** 판정 — owners = 잠근 뒤 센 사용 중 기관 담당자 수, after = 변경 뒤 대상의 상태 · 사용 기한 */
+  const G = (prev: ReturnType<typeof S> | null, next: ReturnType<typeof S>, owners: number, after: OwnerStanding = ACTIVE) =>
+    highRoleGate(prev, next, { activeOwners: owners, targetAfter: after, today: TODAY });
 
   it('Q-6 임시 동작은 한 곳(HIGH_ROLE_POLICY)에 모여 있다 — 지금은 거절', () => {
     expect(HIGH_ROLE_POLICY).toBe('reject_until_owner_confirm');
@@ -250,30 +261,107 @@ describe('높은 역할 — Q-6 임시 동작(기관 담당자 확인 흐름이 
 
   it('Q-6: 높은 역할을 새로 주면 needs_owner_confirm', () => {
     for (const r of ['biz', 'da', 'owner', 'admin', 'auditor'] as Role[]) {
-      expect(highRoleGate(null, S([r]), 1)).toEqual({ kind: 'needs_owner_confirm', roles: [r], systems: [] });
-      expect(highRoleGate(S(['modeler']), S(['modeler', r]), 1)).toMatchObject({ kind: 'needs_owner_confirm', roles: [r] });
+      expect(G(null, S([r]), 1)).toEqual({ kind: 'needs_owner_confirm', roles: [r], systems: [] });
+      expect(G(S(['modeler']), S(['modeler', r]), 1)).toMatchObject({ kind: 'needs_owner_confirm', roles: [r] });
     }
   });
 
   it('Q-6: 낮은 역할(모델러) 부여 · 높은 역할 빼기 · 담당 줄이기는 바로', () => {
-    expect(highRoleGate(null, S(['modeler']), 0)).toEqual({ kind: 'ok' });
-    expect(highRoleGate(S(['da', 'modeler']), S(['modeler']), 0)).toEqual({ kind: 'ok' });
-    expect(highRoleGate(S(['da'], ['RQMS', 'ERP']), S(['da'], ['RQMS']), 0)).toEqual({ kind: 'ok' });
-    expect(highRoleGate(S(['modeler'], ['RQMS']), S(['modeler'], ['RQMS', 'ERP']), 0)).toEqual({ kind: 'ok' });
+    expect(G(null, S(['modeler']), 0)).toEqual({ kind: 'ok' });
+    expect(G(S(['da', 'modeler']), S(['modeler']), 0)).toEqual({ kind: 'ok' });
+    expect(G(S(['da'], ['RQMS', 'ERP']), S(['da'], ['RQMS']), 0)).toEqual({ kind: 'ok' });
+    expect(G(S(['modeler'], ['RQMS']), S(['modeler'], ['RQMS', 'ERP']), 0)).toEqual({ kind: 'ok' });
   });
 
   it('Q-6: 가진 높은 역할의 담당 시스템을 넓히면 needs_owner_confirm — 이미 전체면 넓히기 아님', () => {
-    expect(highRoleGate(S(['da'], ['RQMS']), S(['da'], ['RQMS', 'ERP']), 1)).toEqual({ kind: 'needs_owner_confirm', roles: [], systems: ['ERP'] });
-    expect(highRoleGate(S(['da'], ['RQMS']), S(['da'], ['전체']), 1)).toEqual({ kind: 'needs_owner_confirm', roles: [], systems: ['전체'] });
-    expect(highRoleGate(S(['da'], ['전체']), S(['da'], ['전체']), 1)).toEqual({ kind: 'ok' });
+    expect(G(S(['da'], ['RQMS']), S(['da'], ['RQMS', 'ERP']), 1)).toEqual({ kind: 'needs_owner_confirm', roles: [], systems: ['ERP'] });
+    expect(G(S(['da'], ['RQMS']), S(['da'], ['전체']), 1)).toEqual({ kind: 'needs_owner_confirm', roles: [], systems: ['전체'] });
+    expect(G(S(['da'], ['전체']), S(['da'], ['전체']), 1)).toEqual({ kind: 'ok' });
   });
 
   it('Q-6 예외: 활성 기관 담당자 0명 · 더하는 높은 역할이 기관 담당자 하나뿐 · 넓히기 없음이면 첫 기관 담당자(boot)', () => {
-    expect(highRoleGate(null, S(['owner']), 0)).toEqual({ kind: 'boot' });
-    expect(highRoleGate(S(['modeler']), S(['modeler', 'owner']), 0)).toEqual({ kind: 'boot' });
-    expect(highRoleGate(null, S(['owner']), 1)).toMatchObject({ kind: 'needs_owner_confirm' });
-    expect(highRoleGate(null, S(['owner', 'da']), 0)).toMatchObject({ kind: 'needs_owner_confirm' });
-    expect(highRoleGate(S(['da'], ['RQMS']), S(['da', 'owner'], ['RQMS', 'ERP']), 0)).toMatchObject({ kind: 'needs_owner_confirm' });
+    expect(G(null, S(['owner']), 0)).toEqual({ kind: 'boot' });
+    expect(G(S(['modeler']), S(['modeler', 'owner']), 0)).toEqual({ kind: 'boot' });
+    expect(G(null, S(['owner']), 1)).toMatchObject({ kind: 'needs_owner_confirm' });
+    expect(G(null, S(['owner', 'da']), 0)).toMatchObject({ kind: 'needs_owner_confirm' });
+    expect(G(S(['da'], ['RQMS']), S(['da', 'owner'], ['RQMS', 'ERP']), 0)).toMatchObject({ kind: 'needs_owner_confirm' });
+  });
+
+  it('[TP105-04][Q-6] 첫 기관 담당자 예외는 변경 뒤 대상이 사용 중 기관 담당자로 세어질 때만 — 중지 · 기한 지남은 needs_owner_confirm', () => {
+    const owner = { kind: 'needs_owner_confirm', roles: ['owner'], systems: [] };
+    expect(G(null, S(['owner']), 0, { status: 'stopped', until: null })).toEqual(owner);
+    expect(G(S(['modeler']), S(['modeler', 'owner']), 0, { status: 'stopped', until: null })).toEqual(owner);
+    expect(G(S(['modeler']), S(['modeler', 'owner']), 0, { status: 'active', until: '2026-12-02' })).toEqual(owner); // 어제
+    expect(G(S(['modeler']), S(['modeler', 'owner']), 0, { status: 'active', until: TODAY })).toEqual({ kind: 'boot' }); // 오늘까지는 사용 중
+    expect(G(S(['modeler']), S(['modeler', 'owner']), 0, { status: 'active', until: '2027-01-31' })).toEqual({ kind: 'boot' });
+    // 잠김은 목업 ownersActive(app.js 1463줄)처럼 사용 중으로 센다 — 잠근 뒤 세는 수(activeOwnerCount)와 같은 기준
+    expect(G(S(['modeler']), S(['modeler', 'owner']), 0, { status: 'locked', until: null })).toEqual({ kind: 'boot' });
+  });
+
+  it('[TP105-04] 사용 중 기관 담당자로 세는 기준 — 중지 아님 · 기한 없음 또는 오늘 이후', () => {
+    expect(countsAsActiveOwner({ status: 'active', until: null }, TODAY)).toBe(true);
+    expect(countsAsActiveOwner({ status: 'locked', until: TODAY }, TODAY)).toBe(true);
+    expect(countsAsActiveOwner({ status: 'active', until: '2026-12-02' }, TODAY)).toBe(false);
+    expect(countsAsActiveOwner({ status: 'stopped', until: '2027-12-31' }, TODAY)).toBe(false);
+  });
+});
+
+describe('잠근 뒤 실행자 재검사(TP105-01) — 권한 · 상태 · 세션 rev · 임시 비밀번호', () => {
+  const NOW = Date.parse('2026-12-03T03:00:00Z');
+  const fresh = (o: Partial<FreshActor> = {}): FreshActor => ({
+    id: 'me', name: '나', roles: ['admin'], systems: ['전체'], status: 'active', kind: 'in', sessRev: 7, lockUntil: null, pwTemp: false, ...o,
+  });
+
+  it('[TP105-01] 모두 맞으면 통과(null)', () => {
+    expect(actorRecheck(fresh(), 7, NOW)).toBeNull();
+  });
+
+  it('[TP105-01] 행이 없거나 요청 세션의 rev가 지금 값과 다르면 revoked(401 — 세션 회수)', () => {
+    expect(actorRecheck(undefined, 7, NOW)).toBe('revoked');
+    expect(actorRecheck(fresh({ sessRev: 8 }), 7, NOW)).toBe('revoked');
+    expect(actorRecheck(fresh(), null, NOW)).toBe('revoked');
+  });
+
+  it('[TP105-01] users 권한이 없거나 · 중지 · 기한 지남 · 잠김(잠금 시각 전) · 임시 비밀번호면 stale(403)', () => {
+    expect(actorRecheck(fresh({ roles: ['da'] }), 7, NOW)).toBe('stale');
+    expect(actorRecheck(fresh({ status: 'stopped' }), 7, NOW)).toBe('stale');
+    expect(actorRecheck(fresh({ until: '2000-01-01' }), 7, NOW)).toBe('stale');
+    expect(actorRecheck(fresh({ status: 'locked', lockUntil: new Date(NOW + 60_000) }), 7, NOW)).toBe('stale');
+    expect(actorRecheck(fresh({ pwTemp: true }), 7, NOW)).toBe('stale');
+  });
+
+  it('[TP105-01] 권한이 빠진 것이 세션 회수보다 먼저 — 역할을 빼면서 회수된 세션은 403 STALE(새로고침 안내)', () => {
+    expect(actorRecheck(fresh({ roles: [], sessRev: 8 }), 7, NOW)).toBe('stale');
+  });
+
+  it('[TP105-01] 잠금 시각이 지난 잠김은 로그인처럼 사용 중으로 본다', () => {
+    expect(actorRecheck(fresh({ status: 'locked', lockUntil: new Date(NOW - 1) }), 7, NOW)).toBeNull();
+    expect(actorRecheck(fresh({ status: 'locked', lockUntil: new Date(NOW) }), 7, NOW)).toBeNull();
+    expect(actorRecheck(fresh({ status: 'locked', lockUntil: null }), 7, NOW)).toBeNull();
+  });
+});
+
+describe('저장 쿼리 오류 정제(TP105-03) — 쿼리 값(해시)이 로그 · 응답으로 가지 않게', () => {
+  const HASH = '$argon2id$v=19$m=19456,t=2,p=1$c2FsdHNhbHQ$aGFzaGhhc2hoYXNo';
+  const pgErr = Object.assign(new Error('null value in column "mail" of relation "users" violates not-null constraint'), {
+    code: '23502', table: 'users', column: 'mail', constraint: undefined, detail: `Failing row contains (kim, ${HASH}).`,
+  });
+
+  it('[TP105-03] DrizzleQueryError → 원인 code · 표 · 칸 · 제약 이름만 남긴 오류(쿼리 · 값 · 원인 객체 없음)', () => {
+    const e = scrubDbError(new DrizzleQueryError('insert into "iam"."users" ("id", "pw_hash") values ($1, $2)', ['kim', HASH], pgErr));
+    const shown = `${inspect(e, { depth: 10 })}\n${String(e.stack)}\n${JSON.stringify(e)}`;
+    expect(shown).not.toContain(HASH);
+    expect(shown).not.toContain('params:');
+    expect(shown).not.toContain('Failing row');
+    expect(e.message).toBe('사용자 관리 저장 실패(code 23502 · 표 users · 칸 mail)');
+    expect(e.cause).toBeUndefined();
+  });
+
+  it('[TP105-03] 제약 이름이 있으면 함께 — 객체가 아닌 오류 · 모르는 오류도 code 없이 감싼다', () => {
+    const viaCause = scrubDbError({ cause: { code: '23514', constraint: 'users_kind_ck', detail: HASH } });
+    expect(viaCause.message).toBe('사용자 관리 저장 실패(code 23514 · 제약 users_kind_ck)');
+    expect(scrubDbError('boom').message).toBe('사용자 관리 저장 실패(code 알 수 없음)');
+    expect(scrubDbError(new Error(HASH)).message).not.toContain(HASH);
   });
 });
 
@@ -388,15 +476,16 @@ describe('서비스 재검사 — 가드를 지나도 실행 직전에 canUser(u
   const actor = (roles: Role[], o: Partial<Actor> = {}): Actor => ({ id: 'me', name: '나', roles, systems: ['전체'], status: 'active', ...o });
   const untouchable = new Proxy({}, { get: () => { throw new Error('DB_TOUCHED'); } });
   const svc = new UsersService(untouchable as never, untouchable as never, untouchable as never);
+  const O: WriteOrigin = { ip: null, rev: 0 };
   const calls: Array<[string, (a: Actor) => Promise<unknown>]> = [
     ['목록', (a) => svc.list(a, {})],
     ['상세', (a) => svc.get(a, 'kim')],
-    ['등록', (a) => svc.create(a, VALID, null)],
-    ['수정', (a) => svc.update(a, 'kim', { phone: '02-123-4567' }, null)],
-    ['초기화', (a) => svc.resetPassword(a, 'kim', null)],
-    ['잠금 해제', (a) => svc.unlock(a, 'kim', null)],
-    ['중지', (a) => svc.stop(a, 'kim', { why: '퇴사' }, null)],
-    ['다시 사용', (a) => svc.resume(a, 'kim', null)],
+    ['등록', (a) => svc.create(a, VALID, O)],
+    ['수정', (a) => svc.update(a, 'kim', { phone: '02-123-4567' }, O)],
+    ['초기화', (a) => svc.resetPassword(a, 'kim', O)],
+    ['잠금 해제', (a) => svc.unlock(a, 'kim', O)],
+    ['중지', (a) => svc.stop(a, 'kim', { why: '퇴사' }, O)],
+    ['다시 사용', (a) => svc.resume(a, 'kim', O)],
   ];
   const denied: Array<[string, Actor]> = [
     ['DA', actor(['da'])], ['기관 담당자', actor(['owner'])], ['감리', actor(['auditor'])], ['모델러', actor(['modeler'])],
@@ -417,16 +506,16 @@ describe('서비스 재검사 — 가드를 지나도 실행 직전에 canUser(u
 
   it('자기 계정 초기화 · 잠금 해제 · 중지 · 다시 사용은 403 FORBIDDEN_SELF_ROLE_CHANGE(DB에 가기 전)', async () => {
     const me = actor(['admin'], { id: 'kim' });
-    for (const call of [() => svc.resetPassword(me, 'kim', null), () => svc.unlock(me, 'kim', null), () => svc.stop(me, 'kim', { why: '퇴사' }, null), () => svc.resume(me, 'kim', null)]) {
+    for (const call of [() => svc.resetPassword(me, 'kim', O), () => svc.unlock(me, 'kim', O), () => svc.stop(me, 'kim', { why: '퇴사' }, O), () => svc.resume(me, 'kim', O)]) {
       expect((await caughtAsync(call)).body).toEqual({ code: 'FORBIDDEN_SELF_ROLE_CHANGE', message: '자기 역할은 스스로 바꿀 수 없습니다' });
     }
   });
 
   it('입력 검사는 DB에 가기 전 — 등록 400 · 중지 사유 400', async () => {
     const admin = actor(['admin']);
-    expect((await caughtAsync(() => svc.create(admin, { ...VALID, id: '1bad' }, null))).body).toMatchObject({ code: 'VALIDATION_FORMAT', field: 'id' });
-    expect((await caughtAsync(() => svc.stop(admin, 'kim', {}, null))).body).toMatchObject({ code: 'VALIDATION_REQUIRED_INPUT', field: 'why' });
-    expect((await caughtAsync(() => svc.update(admin, 'kim', { areas: ['a'] }, null))).body).toMatchObject({ code: 'VALIDATION_MALFORMED', field: 'areas' });
+    expect((await caughtAsync(() => svc.create(admin, { ...VALID, id: '1bad' }, O))).body).toMatchObject({ code: 'VALIDATION_FORMAT', field: 'id' });
+    expect((await caughtAsync(() => svc.stop(admin, 'kim', {}, O))).body).toMatchObject({ code: 'VALIDATION_REQUIRED_INPUT', field: 'why' });
+    expect((await caughtAsync(() => svc.update(admin, 'kim', { areas: ['a'] }, O))).body).toMatchObject({ code: 'VALIDATION_MALFORMED', field: 'areas' });
     expect((await caughtAsync(() => svc.list(admin, { cursor: 'broken' }))).body).toMatchObject({ code: 'VALIDATION_MALFORMED', field: 'cursor' });
   });
 });

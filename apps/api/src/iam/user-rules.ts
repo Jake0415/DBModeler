@@ -44,7 +44,12 @@ const isHigh = (r: Role) => HIGH_ROLES.includes(r);
  * 목업 gateHigh(settings.html 521 ~ 531줄)와 같은 판정. prev = 지금 값(등록이면 null), activeOwners = 사용 중(중지 아님 · 기한 안) 기관 담당자 수.
  * 넓히기 = 가진 높은 역할을 유지하면서 담당 시스템을 더함(지금 ‘전체’면 넓히기 없음). 빼기 · 줄이기는 언제나 바로.
  */
-export function highRoleGate(prev: Grant | null, next: Grant, activeOwners: number): HighGate {
+/* RED 골격 */ export interface OwnerStanding { status: 'active' | 'stopped' | 'locked'; until: string | null }
+export const countsAsActiveOwner = (_s: OwnerStanding, _today: string) => true;
+export type FreshActor = import('@neodb/domain').Actor & { sessRev: number; lockUntil: Date | null };
+export const actorRecheck = (_f: FreshActor | undefined, _rev: number | null, _now: number): 'revoked' | 'stale' | null => null;
+export function highRoleGate(prev: Grant | null, next: Grant, o: { activeOwners: number; targetAfter: OwnerStanding; today: string }): HighGate {
+  const activeOwners = o.activeOwners;
   const prevRoles = prev?.roles ?? [];
   const add = next.roles.filter((r) => isHigh(r) && !prevRoles.includes(r));
   const sysAdd = prev && !prev.systems.includes(ALL_SYSTEMS) ? next.systems.filter((c) => !prev.systems.includes(c)) : [];

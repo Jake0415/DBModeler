@@ -13,6 +13,7 @@ import { startMigratedPg, type TestPg } from './pg.js';
 
 const USERS = '/api/v1/users';
 const U = schema.users, UR = schema.userRoles, US = schema.userSystems;
+const STALE = { code: 'FORBIDDEN_STALE_PERMISSION', message: '권한이 바뀌었습니다 — 새로고침한 뒤 다시 하세요' };
 
 describe('통합: 마지막 Admin · 권한 바뀜 경합(T-P1-05)', () => {
   let pg: TestPg;
@@ -65,19 +66,19 @@ describe('통합: 마지막 Admin · 권한 바뀜 경합(T-P1-05)', () => {
     expect(await activeAdmins()).toEqual(['ra', 'rb']);
   });
 
-  it('잠금 직전에 상대가 나를 Admin에서 뺐다 → 내가 상대를 빼는 요청은 409 last_admin(마지막 Admin) — 사용 중 Admin 1명 남음', async () => {
+  it('잠금 직전에 상대가 나를 Admin에서 뺐다 → 내가 상대를 빼는 요청은 403 FORBIDDEN_STALE_PERMISSION(대상을 세기 전에 실행자 재검사 — TP105-01) — 사용 중 Admin 1명 남음', async () => {
     const hook = api.interleave('before', /pg_advisory_xact_lock/, async () => {
       const other = await demote(api2, cb, 'ra');
       expect(other.status).toBe(200);
     });
     const mine = await demote(api, ca, 'rb');
     expect(hook.fired).toBe(true);
-    expect(mine.status).toBe(409);
-    expect(mine.body).toMatchObject({ code: 'CONFLICT_STATE', detail: { reason: 'last_admin' } });
+    expect(mine.status).toBe(403);
+    expect(mine.body).toEqual(STALE);
     expect(await activeAdmins()).toEqual(['rb']);
   });
 
-  it('내가 사용 중 Admin을 센 직후 상대 요청이 들어와도 잠금에서 기다렸다가 다시 센다 — 하나만 200(상대 409), 사용 중 Admin 1명', async () => {
+  it('내가 사용 중 Admin을 센 직후 상대 요청이 들어와도 잠금에서 기다렸다가 실행자부터 다시 읽는다 — 하나만 200(상대 403 STALE), 사용 중 Admin 1명', async () => {
     // 잠금이 없으면 상대도 Admin 둘을 세고 커밋해 둘 다 200 · Admin 0명이 된다(advisory 잠금을 빼고 돌려 RED 확인)
     const waiting = async () => Number((await pg.pool.query(`select count(*)::int as n from pg_locks where locktype = 'advisory' and not granted`)).rows[0].n);
     let other: Promise<Reply> | null = null;
@@ -90,15 +91,15 @@ describe('통합: 마지막 Admin · 권한 바뀜 경합(T-P1-05)', () => {
     const mine = await demote(api, ca, 'rb');
     const theirs = await other!;
     expect(hook.fired).toBe(true);
-    expect([mine.status, theirs.status]).toEqual([200, 409]);
-    expect(reason(theirs)).toBe('last_admin');
+    expect([mine.status, theirs.status]).toEqual([200, 403]);
+    expect(theirs.body).toEqual(STALE); // 잠금을 얻은 뒤 다시 읽은 상대는 더 이상 Admin이 아니다(TP105-01 — 대상 판정보다 먼저)
     expect(await activeAdmins()).toEqual(['ra']);
   });
 
-  it('잠금 직전에 상대가 나를 중지했다 → 내가 상대를 중지하는 요청은 409 last_admin', async () => {
+  it('잠금 직전에 상대가 나를 중지했다 → 내가 상대를 중지하는 요청은 403 FORBIDDEN_STALE_PERMISSION(TP105-01)', async () => {
     api.interleave('before', /pg_advisory_xact_lock/, async () => { expect((await stop(api2, cb, 'ra')).status).toBe(200); });
     const mine = await stop(api, ca, 'rb');
-    expect(reason(mine)).toBe('last_admin');
+    expect(mine.body).toEqual(STALE);
     expect(await activeAdmins()).toEqual(['rb']);
     expect((await userRow(pg.db, 'rb')).status).toBe('active');
   });
@@ -107,7 +108,7 @@ describe('통합: 마지막 Admin · 권한 바뀜 경합(T-P1-05)', () => {
     api.interleave('before', /pg_advisory_xact_lock/, async () => { expect((await demote(api2, cb, 'ra')).status).toBe(200); });
     const mine = await api.call('PATCH', `${USERS}/rc`, { cookie: ca, body: { phone: '02-999-9999' } });
     expect(mine.status).toBe(403);
-    expect(mine.body).toEqual({ code: 'FORBIDDEN_STALE_PERMISSION', message: '권한이 바뀌었습니다 — 새로고침한 뒤 다시 하세요' });
+    expect(mine.body).toEqual(STALE);
     expect((await userRow(pg.db, 'rc')).phone).toBe('010-0000-0000');
   });
 
