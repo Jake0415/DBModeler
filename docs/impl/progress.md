@@ -35,6 +35,9 @@
 ## 이어서 할 일 (2026-12-02 세션 정리)
 > 새 세션은 이 절부터 읽는다. 기준 커밋은 git log 맨 위.
 
+- **모델 규칙 바뀜(2026-12-04 사용자 지시, 토큰 절약)**: **Fable · Astra 쓰지 않는다.** 난이도와 상관없이 처음 · 수정 1 · 2 = 구현 Opus 5.5 · medium / 리뷰 · QA · 권한 감사 Sol · medium, **수정 3 · 4 · 5 = Opus high / Sol high**. 보안 판정은 Sol high. 반영: 00-orchestration-plan §1 · §2 · §3.2 · §5.4 · §5.5 · §8, roles/*.md 머리글 · coordinator §4, CLAUDE.md, 02-orca-runbook. 표 안 옛 회차의 모델 기록(Fable)은 기록이므로 그대로 둔다.
+- **크레딧 소진으로 작업자 4개 멈춤(2026-12-04)**: T-P1-09(ctx_b11aa7c6d647, 변경 없음) · T-P1-10(ctx_c2f34fd05d30, WIP 5파일) · T-P1-18 수정 1(ctx_8fee22dbcb4d, Fable xhigh → RED 커밋 b87986c 뒤 WIP) · T-P1-F138(ctx_7460c715ba3f, 변경 없음). 모두 멈추고 **Opus · medium으로 다시 배정** — 09 · F138은 같은 Task 재시도, 10 · 18 수정 1은 이어서 지시서([T-P1-10-resume](specs/T-P1-10-resume.md) · [T-P1-18-fix1-resume](specs/T-P1-18-fix1-resume.md)). 다시 배정도 크레딧 · 주간 한도(12-06 07:00 KST 초기화)에 걸리면 그때까지 대기.
+
 - **고객 피드백 반영 — FB-3 · FB-4 · FB-5 · FB-6 · FB-11 목업 리뷰 닫음**(결정: [01-plan §7.2](../ux/review/customer-feedback-1201/01-plan.md), 계약 07 ~ 11, 최신 결과 [verify3-all-codex.md](../ux/review/customer-feedback-1201/verify3-all-codex.md) 치명 0 · 높음 1 → D-004)
   - FB-5 닫음(수정 3회). FB-3 닫음(수정 5회, [D-003](decisions/D-003-fb3-work-state.md) · F-049).
   - FB-4 닫음(수정 5회) — F4-01 · F4-N03 고침, **F4-05 = 사람 확인 ‘행 안 용어 고르기’**(계약 09 §8) 구현, 남은 높음 2건은 조정자 결정 채택 [D-005](decisions/D-005-fb4-relink.md) · F-051 · F-052.

@@ -9,13 +9,13 @@
 | 항목 | 결정 |
 |---|---|
 | 실행 환경 | Orca 오케스트레이션(작업마다 worktree), Windows · PowerShell |
-| 구현 | Claude — Opus 5.5(L1 · L2), **Fable 5.2(L3 · L4)** |
-| 리뷰 · QA · 권한 감사 | Codex — GPT-6.2 Sol(L1 · L2), **GPT-6.2 Astra(L3 · L4)** |
+| 구현 | Claude — **Opus 5.5만**(Fable 금지, 2026-12-04 사용자 지시) |
+| 리뷰 · QA · 권한 감사 | Codex — **GPT-6.2 Sol만**(Astra 쓰지 않음) |
 | 조정자 | Claude Opus 5.5 · high 고정, 코드를 쓰지 않음 |
 | 기준 | 목업 = 화면 · 동작 기준, 백엔드 설계 §13 = 구조 기준, 권한표 = `packages/rules` PERMS 한 곳 |
 | 회차 | 처음 구현 + **수정 최대 5회**, **막는 실패만** 회차로 셈, 수정 3회 뒤 원인 점검 |
 | 5회 뒤 | 조정자 자체 결정(채택 · 기각 · 범위 축소 · 보류) → 결정 기록 `docs/impl/decisions/` |
-| 동시 실행 | 전체 3~4개, Fable · Astra 동시 2개, 사용량 80%에서 새 배정 중지 |
+| 동시 실행 | 전체 3~4개, 사용량 80%에서 새 배정 중지 |
 | 시험 | [03-test-plan.md](03-test-plan.md) — 시험 층 T1 ~ T13 · 관문 G1 ~ G7 · 단계별 범위. **실행하지 않은 · 건너뛴 시험은 통과가 아니다** |
 
 ## 1. 시작 전 확인 (P0)
@@ -36,16 +36,16 @@
 | 역할 | 모델(기본 → L3 · L4) | 맡는 일 | 쓰기 범위 | 하지 않는 일 |
 |---|---|---|---|---|
 | **조정자** | Opus 5.5 · high (고정) | 작업 정의 · 난이도 지정 · 배정 · 결과 수집 · 리뷰 판정(채택 · 보류 · 기각) · 원인 점검 · 자체 결정 · 병합 · 기록 | `docs/impl/*`, main 병합 | 제품 코드 작성 |
-| **계약 담당** | Opus 5.5 → Fable 5.2 | 기능마다 먼저 `packages/domain`(타입 · 오류 코드) · `packages/rules`(판정 · 권한) · DB 스키마 · 마이그레이션 · API 계약(OpenAPI) · 시드 | `packages/*`, `packages/db/migrations` — **혼자 소유** | 화면 |
-| **BE 개발자** (1~2) | Opus 5.5 → Fable 5.2 | NestJS 모듈 · 통합 테스트(Testcontainers) | `apps/api`, `apps/worker` | 공용 패키지 변경(계약 담당에게 요청) |
-| **FE 개발자** (1~2) | Opus 5.5 → Fable 5.2 | 목업 → React(`apps/web`). 목업 `assets/app.js`의 동작이 사양 | `apps/web` | 목업 수정 |
-| **공동 편집 담당** | Fable 5.2 (L4 고정) | Hocuspocus(collab) · 확정 신청 고정 · Yjs 문서 구조 | `apps/collab`, `packages/model-doc` | — |
+| **계약 담당** | Opus 5.5 | 기능마다 먼저 `packages/domain`(타입 · 오류 코드) · `packages/rules`(판정 · 권한) · DB 스키마 · 마이그레이션 · API 계약(OpenAPI) · 시드 | `packages/*`, `packages/db/migrations` — **혼자 소유** | 화면 |
+| **BE 개발자** (1~2) | Opus 5.5 | NestJS 모듈 · 통합 테스트(Testcontainers) | `apps/api`, `apps/worker` | 공용 패키지 변경(계약 담당에게 요청) |
+| **FE 개발자** (1~2) | Opus 5.5 | 목업 → React(`apps/web`). 목업 `assets/app.js`의 동작이 사양 | `apps/web` | 목업 수정 |
+| **공동 편집 담당** | Opus 5.5 | Hocuspocus(collab) · 확정 신청 고정 · Yjs 문서 구조 | `apps/collab`, `packages/model-doc` | — |
 | **UX 담당** | Opus 5.5 + `ui-ux-pro-max` | Orca 브라우저로 목업 ↔ 구현 스크린샷 비교 · 불일치 판정 · **목업이 틀렸을 때만 목업 수정** + 변경 기록 | `docs/ux/mockups`, `docs/ux/*.md` | 제품 코드 |
-| **역할 시나리오 QA** | Opus 5.5 → Fable 5.2 | 여러 계정으로 이어지는 업무 흐름 E2E(신청 → 1단계 → 최종 → 반영, 반려 · 회수 · 위임 · 자기 승인 · 열람 범위) · 역할별 스크린샷 | `e2e/scenarios/` | 제품 코드 |
-| **리뷰어** | Sol → Astra (읽기 전용) | 작업 diff 리뷰(사양 · 권한 · 트랜잭션 · 보안 · 테스트), 기능 묶음 끝에 반론 리뷰 | 없음 | 수정 |
-| **QA** | Sol → Astra | 사양(목업 · 설계)을 보고 E2E · 회귀 테스트 작성 · 실행. 구현 코드를 보고 테스트를 맞추지 않는다 | `e2e/`(scenarios · rbac 제외), 테스트 데이터 | 제품 코드 |
-| **권한 감사관** | Sol → Astra | PERMS × 역할 × 범위 표 자동 검사: 화면(숨김 · 흐리게+이유), **API 직접 호출 403**, 범위 밖 주소, 단축키 · 오른쪽 클릭, 권한 회수 시 세션 종료 | `e2e/rbac/`, 감사 보고서 | 제품 코드 |
-| **보안 판정** | Sol high → Astra high (읽기 전용) | 리뷰 · 권한 감사 · QA의 보안 지적(치명 · 높음 · 이견)과 `npm audit` · CVE를 Codex Security `triage-finding`으로 판정(confirmed · not_actionable · needs_review) — 기준 = 루트 SECURITY.md, 역할 [security-triage.md](roles/security-triage.md) | 없음(보고만) | 새 취약점 찾기 · 수정 · 시험 실행 |
+| **역할 시나리오 QA** | Opus 5.5 | 여러 계정으로 이어지는 업무 흐름 E2E(신청 → 1단계 → 최종 → 반영, 반려 · 회수 · 위임 · 자기 승인 · 열람 범위) · 역할별 스크린샷 | `e2e/scenarios/` | 제품 코드 |
+| **리뷰어** | Sol (읽기 전용) | 작업 diff 리뷰(사양 · 권한 · 트랜잭션 · 보안 · 테스트), 기능 묶음 끝에 반론 리뷰 | 없음 | 수정 |
+| **QA** | Sol | 사양(목업 · 설계)을 보고 E2E · 회귀 테스트 작성 · 실행. 구현 코드를 보고 테스트를 맞추지 않는다 | `e2e/`(scenarios · rbac 제외), 테스트 데이터 | 제품 코드 |
+| **권한 감사관** | Sol | PERMS × 역할 × 범위 표 자동 검사: 화면(숨김 · 흐리게+이유), **API 직접 호출 403**, 범위 밖 주소, 단축키 · 오른쪽 클릭, 권한 회수 시 세션 종료 | `e2e/rbac/`, 감사 보고서 | 제품 코드 |
+| **보안 판정** | Sol high (읽기 전용) | 리뷰 · 권한 감사 · QA의 보안 지적(치명 · 높음 · 이견)과 `npm audit` · CVE를 Codex Security `triage-finding`으로 판정(confirmed · not_actionable · needs_review) — 기준 = 루트 SECURITY.md, 역할 [security-triage.md](roles/security-triage.md) | 없음(보고만) | 새 취약점 찾기 · 수정 · 시험 실행 |
 
 원칙
 - **공용 패키지는 계약 담당 한 명만 쓴다.** 다른 에이전트가 필요하면 조정자에게 계약 변경 작업을 요청한다.
@@ -64,16 +64,15 @@
 | **L4 최고** | collab 고정 · 제출, Yjs 문서 구조, 세션 회수 전파, 보안, 데이터 손실 위험 마이그레이션 |
 
 ### 3.2 난이도별 모델 · effort (처음 실행)
+> **2026-12-04 사용자 지시(토큰 절약)**: Fable 사용 금지(Astra도 쓰지 않음). 난이도와 상관없이 처음 = 구현 Opus 5.5 · medium, 리뷰 · QA · 권한 감사 = Sol · medium. **수정 3회부터 high**(Opus · high, Sol · high). 아래 표는 이 규칙으로 고쳤다.
+
 | 난이도 | 구현 (Claude) | 리뷰 · QA · 권한 감사 (Codex) |
 |---|---|---|
-| L1 | Opus 5.5 · medium | Sol · low |
-| L2 | Opus 5.5 · high | Sol · medium |
-| L3 | **Fable 5.2 · high** | **Astra · high** |
-| L4 | **Fable 5.2 · xhigh** | **Astra · xhigh** |
+| L1 ~ L4 | Opus 5.5 · medium | Sol · medium |
 
-모델 ID: Opus 5.5 `claude-opus-5-5`, Fable 5.2 `claude-fable-5-2`, GPT-6.2 Sol `gpt-6.2-sol`, GPT-6.2 Astra `gpt-6.2-astra`. **다른 모델(하위 모델 포함) 사용 금지** — 바꾸려면 사용자 승인. 새 최신 모델이 나오면 사용자 승인 뒤 이 표를 갱신한다.
+모델 ID: Opus 5.5 `claude-opus-5-5`, GPT-6.2 Sol `gpt-6.2-sol`. (Fable 5.2 `claude-fable-5-2` · GPT-6.2 Astra `gpt-6.2-astra`는 2026-12-04부터 쓰지 않는다.) **다른 모델(하위 모델 포함) 사용 금지** — 바꾸려면 사용자 승인. 새 최신 모델이 나오면 사용자 승인 뒤 이 표를 갱신한다.
 
-L3로 매기면 토큰이 크게 늘므로 조정자는 L3 지정 이유를 작업 설명에 한 줄 남긴다.
+난이도(L1 ~ L4)는 작업 크기 · 위험 표시로만 남기고 모델 · effort는 바꾸지 않는다.
 
 ### 3.3 시작 전 모델 확인 (조정자, 실행마다)
 1. `codex --version` ≥ 0.171.0
@@ -86,9 +85,9 @@ L3로 매기면 토큰이 크게 늘므로 조정자는 L3 지정 이유를 작�
 orca orchestration run-create --objective "NeoDB P2 묶음 ② 사전 신청 → 결재 → 반영" --json
 orca orchestration task-create --task-title "T-B1-021 approval 전이표" --spec "<작업 정의 §11>" --json
 # 구현 (L3)
-orca orchestration worker-start --task <taskId> --worktree new-child --name t-b1-021 --agent claude --model claude-fable-5-2 --effort high --setup run --json
+orca orchestration worker-start --task <taskId> --worktree new-child --name t-b1-021 --agent claude --model claude-opus-5-5 --effort medium --setup run --json
 # 리뷰 (L3, 읽기 전용 터미널 — 2026-12-02 사람 확인: 리뷰어는 이 방식 하나, 세부는 roles/coordinator.md)
-orca terminal create --worktree <구현 worktree> --title review-<작업ID> --command "codex -s read-only -a never -c windows.sandbox=unelevated -m gpt-6.2-astra -c model_reasoning_effort=high" --json
+orca terminal create --worktree <구현 worktree> --title review-<작업ID> --command "codex -s read-only -a never -c windows.sandbox=unelevated -m gpt-6.2-sol -c model_reasoning_effort=medium" --json
 orca orchestration worker-start --environment local --task <reviewTaskId> --terminal <handle> --json
 # 결과 대기 (기다리는 동안 토큰을 쓰지 않는다)
 orca orchestration check --wait --types worker_done,escalation,question --timeout-ms 900000 --json
@@ -133,18 +132,19 @@ orca orchestration check --wait --types worker_done,escalation,question --timeou
 - 2회차부터 새로 나온 중간 · 낮음 지적은 후속 목록으로 보낸다.
 
 ### 5.4 상한과 상향 순서 — 처음 구현 + 수정 최대 5회
-| 회차 | L1 · L2 | L3 | L4 |
-|---|---|---|---|
-| 처음 | 기본값(§3.2) | Fable/Astra · high | Fable/Astra · xhigh |
-| 수정 1 | effort 한 단계 올림 | Fable/Astra · xhigh | Fable · max / Astra · xhigh |
-| 수정 2 | **Fable/Astra · high** | Fable/Astra · xhigh | Fable · max / Astra · xhigh |
-| 수정 3 | Fable/Astra · xhigh | Fable · max / Astra · xhigh | Fable · max / Astra · xhigh |
-| **원인 점검** | §5.5 | | |
-| 수정 4 | Fable · max / Astra · xhigh | 같음 | 같음 |
-| 수정 5 (마지막) | Fable · max / Astra · xhigh | 같음 | 같음 |
-| 그 뒤 | **중단 → 자체 결정 → 결정 기록**(§6) | | |
+| 회차 | 구현 (모든 난이도) | 리뷰 · QA · 권한 감사 |
+|---|---|---|
+| 처음 | Opus 5.5 · medium | Sol · medium |
+| 수정 1 | Opus 5.5 · medium | Sol · medium |
+| 수정 2 | Opus 5.5 · medium | Sol · medium |
+| 수정 3 | **Opus 5.5 · high** | **Sol · high** |
+| **원인 점검** | §5.5 | |
+| 수정 4 | Opus 5.5 · high | Sol · high |
+| 수정 5 (마지막) | Opus 5.5 · high | Sol · high |
+| 그 뒤 | **중단 → 자체 결정 → 결정 기록**(§6) | |
 
-- 같은 실패가 두 번 똑같이 나면 L1 · L2도 바로 Fable/Astra로 올린다.
+- 2026-12-04 사용자 지시: Fable · Astra 쓰지 않음. 수정 3회 전에는 effort를 올리지 않는다(같은 실패가 반복돼도 원인 점검으로 처리).
+- 재리뷰의 effort는 그 재리뷰가 확인하는 수정 회차를 따른다(수정 3 재리뷰 = Sol · high).
 - 회차는 작업 전체 합계다(검사 종류별로 따로 세지 않는다). 6회째 수정은 실행하지 않는다.
 
 ### 5.5 수정 3회 뒤 원인 점검
@@ -157,7 +157,7 @@ orca orchestration check --wait --types worker_done,escalation,question --timeou
 | 공용 계약 문제 | 고치려면 `packages/*`를 바꿔야 함 | 중단 → 계약 담당 새 작업(원래 작업과 회차 따로) |
 | 작업이 너무 큼 | 고칠 때마다 다른 곳이 깨짐 | 중단 → 작업 쪼개기 |
 | 환경 · 불안정 테스트 | 코드와 상관없이 실패 | 중단 → 환경 작업, 불안정한 테스트 격리 · 기록 |
-| 리뷰 의견 반복 충돌 | 같은 지적을 구현자는 반박, 리뷰어는 재제기 | 중단 → 조정자 판정, 필요하면 다른 모델 의견 한 번(Fable ↔ Astra) |
+| 리뷰 의견 반복 충돌 | 같은 지적을 구현자는 반박, 리뷰어는 재제기 | 중단 → 조정자 판정, 필요하면 다른 모델 의견 한 번(Opus ↔ Sol) |
 
 ## 6. 수정이 안 될 때 — 자체 결정
 
@@ -193,7 +193,7 @@ orca orchestration check --wait --types worker_done,escalation,question --timeou
 
 ## 8. 토큰 절약
 - 수정 상한 5회와 원인 점검을 지킨다.
-- 동시 실행 3~4개, Fable · Astra 동시 2개.
+- 동시 실행 3~4개. Fable · Astra 쓰지 않음(2026-12-04).
 - 조정자는 `check --wait`로 잠들어 기다린다. Heartbeat 15분.
 - 리뷰어에게는 **바뀐 파일 + 관련 사양 절**만 넘긴다. 저장소 전체를 읽히지 않는다.
 - Codex 리뷰 게이트(Stop 훅 자동 반복)는 쓰지 않는다. 조정자가 필요할 때만 리뷰를 부른다.

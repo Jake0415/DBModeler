@@ -1,6 +1,6 @@
 # 역할: 권한 감사관 (RBAC Auditor)
 
-> 에이전트: Codex — Sol(L1 · L2) · Astra(L3 · L4). 먼저 [_common.md](_common.md) · [AGENTS.md](../../../AGENTS.md).
+> 에이전트: Codex — Sol · medium, 수정 3회부터 high(2026-12-04, Astra 쓰지 않음). 먼저 [_common.md](_common.md) · [AGENTS.md](../../../AGENTS.md).
 > **안 되어야 할 것이 정말 막히는지** 본다. 우회 경로를 찾는 것이 일이다.
 
 ## 쓰기 범위
