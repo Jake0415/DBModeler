@@ -167,5 +167,6 @@
 | F-161 | T-P1-07 | 2026-12-03 재리뷰 1 TP107-05 근거 | 중간 | packages/api-client/src/fetch.ts:106 | 응답 본문 읽기 예외가 api-client 예외 처리 밖 — 본문 읽기 실패도 네트워크 실패 결과로 돌려주게(웹은 수정 2에서 자체 방어) | 다음 계약(api-client) 작업 | 열림 |
 | F-162 | T-P1-F083 | 2026-12-03 리뷰 TPF083-02 | 중간 | scripts/trace-test.mjs:30 | 같은 밀리초에 시작한 실행은 같은 실행 폴더를 공유(mkdirSync recursive) — 한쪽 산출물 누락을 다른 실행 파일이 채울 수 있음. 배타 생성 · 충돌 시 새 이름 + (TPF083-04 합침) test:record가 실행 사실과 결과 JSON의 실행 id · 러너별 건수를 대조 | 다음 도구(scripts) 작업 | 열림 |
 | F-163 | T-P1-07 | 2026-12-03 UX 다시 확인 1 UX-4 | 작은 | apps/web/src/shell/UserMenu.tsx | 로그아웃 실패(500)를 메뉴 안 빨간 테두리 안내(role=alert)로 보임 — 목업에는 이 상태가 없고 §11.2는 실패를 토스트로. 토스트 체계가 생기면(뒤 FE 작업) 옮길지 판단 | 토스트 체계 생길 때 | 열림 |
+| F-164 | T-P1-04 | 2026-12-03 재리뷰 2 TP104-28 | 중간 | apps/api/test/integration/tcp-proxy.ts:111 · sess-rev.propagation.test.ts:259 | holding이 질의 포착일 뿐 PostgreSQL이 rev = 3을 읽었다는 보장 없음 — 회수가 먼저 커밋되면 stale 검사를 뺀 구현도 통과. rev = 3 응답 받은 뒤 회수 시작 · rev = 4 알림까지 받은 뒤 전달(수정 3에서 함께 고치면 닫음) | T-P1-04 수정 3(선택) | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
