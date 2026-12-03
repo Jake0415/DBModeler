@@ -11,6 +11,7 @@ import {
   fmtPhone,
   formOf,
   formProblems,
+  localDay,
   patchOf,
   permLines,
   statusBadges,
@@ -212,5 +213,15 @@ describe('담당 시스템 선택지 · 할 수 있는 일', () => {
     expect(permLines(user({ id: 'v', roles: [], systems: [] }), TODAY)).toEqual(['보기만 (모델 · 사전 · DDL · 산출물)']);
     const all = permLines(user({ id: 'a', roles: ['modeler'], systems: ['전체'] }), TODAY);
     expect(all).toContain('모델 편집 · 표준 맞추기 · DDL 가져오기 — 모든 시스템');
+  });
+});
+
+describe('날짜 표시 — 서버 시각(ISO)을 이 브라우저의 날짜로', () => {
+  it('[BH-settings-118] 비밀번호 변경일 · 등록일은 UTC 날짜가 아니라 지역 날짜(자정 근처에서 하루 어긋나지 않게)', () => {
+    const iso = '2026-12-03T23:30:00.000Z';
+    const d = new Date(iso);
+    const want = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    expect(localDay(iso)).toBe(want);
+    expect(localDay(null)).toBe('—');
   });
 });

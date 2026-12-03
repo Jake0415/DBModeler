@@ -40,7 +40,9 @@
 .ufield label.flex { display:flex; }
 .ufield .err { font-size:12px; color:var(--danger-deep); margin-top:4px; } .ufield .hint { font-size:12px; color:var(--fg-2); margin-top:4px; }
 .ufield .input[aria-invalid="true"] { box-shadow:0 0 0 1px var(--danger); }
-#pn-acct .err { font-size:12px; color:var(--danger-deep); }
+/* 오류 화면의 .err(가운데 · 위아래 80px)와 이름이 같다 — 패널 안의 칸 오류는 칸 바로 아래 한 줄로 */
+#pn-acct .err { max-width:none; margin:4px 0 0; text-align:left; font-size:12px; color:var(--danger-deep); }
+#pn-acct .err:empty { margin:0; }
 .urow2 { display:grid; grid-template-columns:1fr 1fr; gap:0 12px; }
 .pwbox { font-size:20px; letter-spacing:1px; padding:12px; border-radius:var(--r-md); background:var(--ds-gray-100); text-align:center; user-select:all; }
 .usum:empty { display:none; }
@@ -51,3 +53,6 @@
 
 /* 토스트 표시 칸 — 목업 toast()의 아이콘 자리(app.js 3728줄) */
 .toast-mark { display:flex; margin-top:2px; }
+/* 좁은 패널(380 · 420px)에서 제목 · 역할 이름이 글자 단위로 꺾이지 않게 — 설명이 다음 줄로 */
+#pn-acct .section-t { flex-wrap:wrap; row-gap:2px; }
+#pn-acct .rname { white-space:nowrap; }

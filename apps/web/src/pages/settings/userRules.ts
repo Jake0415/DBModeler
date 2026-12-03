@@ -6,6 +6,7 @@
 import type { CreateUserRequest, UpdateUserRequest, UserItem } from '@neodb/api-client';
 import { ALL_SYSTEMS, type AccountKind, type Actor, type Role } from '@neodb/domain';
 import { PERMS, canUser } from '@neodb/rules';
+import { localToday } from '../../context';
 import { rulesCtxFor } from '../../session/access';
 
 /** 사용 기한까지 남은 날(기한 없으면 null) — 목업 app.js 124줄 daysLeft */
@@ -269,4 +270,11 @@ export function permLines(u: UserItem, today: string): string[] {
     return p.n;
   });
   return lines.length ? lines : ['보기만 (모델 · 사전 · DDL · 산출물)'];
+}
+
+/** 서버 시각(ISO) → 이 브라우저 시간대의 날짜(YYYY-MM-DD), 없거나 못 읽으면 ‘—’ — UTC 날짜를 자르면 자정 근처에서 하루 어긋난다 */
+export function localDay(iso: string | null): string {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? '—' : localToday(d);
 }

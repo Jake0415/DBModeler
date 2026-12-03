@@ -24,6 +24,7 @@ import {
   fmtPhone,
   formOf,
   formProblems,
+  localDay,
   patchOf,
   permLines,
   statusBadges,
@@ -55,7 +56,6 @@ export interface PanelProps {
 
 /** 사용 중인 Admin 수 — 목업 554줄 adminCount */
 const adminCount = (users: readonly UserItem[]) => users.filter((u) => u.status !== 'stopped' && u.roles.includes('admin')).length;
-const day = (iso: string | null) => (iso ? iso.slice(0, 10) : '—');
 
 function Badges({ u, today }: { u: UserItem; today: string }) {
   return (
@@ -341,7 +341,7 @@ export function UserPanel({ user, users, meId, systems, onDirty, onCreated, onCa
                 '—'
               ) : (
                 <>
-                  {day(user.pwAt)} 변경
+                  {localDay(user.pwAt)} 변경
                   {user.pwTemp && (
                     <>
                       {' · '}
@@ -357,7 +357,7 @@ export function UserPanel({ user, users, meId, systems, onDirty, onCreated, onCa
               {user.status === 'locked' && <span className="caption muted"> 비밀번호 {AUTH_DEFAULTS.lockFails}회 실패</span>}
             </dd>
             <dt>등록</dt>
-            <dd className="mono">{day(user.createdAt)}</dd>
+            <dd className="mono">{localDay(user.createdAt)}</dd>
           </dl>
         )}
         <div className="section-t">소속 · 사용 기한</div>
@@ -422,7 +422,7 @@ export function UserPanel({ user, users, meId, systems, onDirty, onCreated, onCa
           </span>
           {ROLES.map((r) => (
             <label className="flex u-mb-8" key={r}>
-              <input type="checkbox" data-role={r} checked={form.roles.includes(r)} {...lockProps} onChange={(e) => toggleRole(r, e.target.checked)} /> {ROLE_NAME[r]}{' '}
+              <input type="checkbox" data-role={r} checked={form.roles.includes(r)} {...lockProps} onChange={(e) => toggleRole(r, e.target.checked)} /> <span className="rname">{ROLE_NAME[r]}</span>{' '}
               <span className="caption faint">{RD[r] ?? ''}</span>
             </label>
           ))}
