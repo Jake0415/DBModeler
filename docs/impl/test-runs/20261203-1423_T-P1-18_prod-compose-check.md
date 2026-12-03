@@ -1,7 +1,7 @@
 # T-P1-18 운영 compose 기동 점검
 
 - 판정: **통과** — 확인 127건 · 통과 127 · 실패 0
-- 실행: `node scripts/prod-compose-check.mjs --record docs/impl/test-runs/20261203-1408_T-P1-18_prod-compose-check.md` · 2026-12-03T05:08:49Z · 커밋 9d821366957b130edf670b9bc7683789ee8d2590 · Docker 29.8.2 · Compose 5.5.1
+- 실행: `node scripts/prod-compose-check.mjs --record docs/impl/test-runs/20261203-1423_T-P1-18_prod-compose-check.md` · 2026-12-03T05:23:50Z · 커밋 de84573e8fc60071cc32756e970d72685df817fa · Docker 29.8.2 · Compose 5.5.1
 - 대상: 이미지 태그 `0.1.0-b20261203` · compose `infra/compose.prod.yml` · 시험 프로젝트 `neodb-t18check`(운영 이름 neodb와 따로)
 - 자원 · 설정: 운영 값 그대로(덮어쓰기 파일 없음)
 - 비밀 파일 권한 방식: `NEODB_PERMS_CHECK=warn` (마운트에서 본 모드 · UID = 555 0 · 555 0)
@@ -180,13 +180,14 @@
 - 통과 — 시험 프로젝트 볼륨 잔여물 0
 - 통과 — 시험 프로젝트 네트워크 잔여물 0
 - 통과 — 개발 DB(neodb-dev-postgres) 그대로(같은 컨테이너 · 같은 시작 시각)
-- 통과 — 점검 전 볼륨 169개 · 네트워크 15개가 모두 남아 있음
+- 통과 — 점검 전 이름 있는 볼륨 17개 · 네트워크 15개가 모두 남아 있음
 
 ## 참고
 
 - 이 호스트의 마운트는 비밀 파일을 '555 0 · 555 0'(모드 UID)로 보여 0400 · 소비 UID 소유를 실을 수 없다 — 기동은 NEODB_PERMS_CHECK=warn으로 돌렸다(운영 기본 enforce는 ⑦의 진입 스크립트 시험으로만 확인)
 - 대조: 기본 bridge 네트워크의 같은 탐침은 1.1.1.1:443 = open(이 PC가 인터넷에 닿으면 open — 닿지 않는 PC면 ‘바깥 접속 실패’ 확인은 internal 설정으로만 뒷받침된다)
 - api 프로세스 자신의 환경(/proc/<pid>/environ)에는 DATABASE_URL이 있다 — 앱이 환경 변수로 읽는 구조라 피할 수 없고, 같은 UID · 루트만 읽을 수 있다. docker inspect · docker exec env · PID 1에는 없다
+- 점검하는 동안 이름 없는 볼륨 1개가 사라졌다 — 이 점검이 만든 것이 아니다(점검 전부터 있던 것, 같은 Docker를 쓰는 다른 작업의 임시 볼륨)
 
 ## 이미지 · SBOM · 스캔 (node scripts/prod-images.mjs --scan — 같은 커밋)
 
