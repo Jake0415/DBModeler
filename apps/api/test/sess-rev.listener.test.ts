@@ -1303,6 +1303,34 @@ describe('회수 알림 수신기 — 상태 표(사용자 상태 × 사건)', (
     expect(got).toEqual([ev(U, 6)]);
   });
 
+  // 칸을 잇는 순서 하나 — ‘건너뛰기’(S1×스냅샷 응답)가 질의 순서에만 기대지 않는다는 것:
+  // 다시 읽기보다 먼저 보낸 확인 질의의 응답이 스냅샷 뒤에 처리되면 그 값이 스냅샷보다 옛것이다. 그래도 그 사이의 변경은 알림으로 다시 온다(C0×알림).
+  it('[ARCH-13.6] 건너뛴 스냅샷이 나가 있던 확인 질의보다 새 값이었어도(먼저 보낸 확인의 응답이 늦은 경우) 잃지 않는다 — 그 변경의 알림이 다시 확인하게 한다', async () => {
+    await l.start();
+    l.observe(U, 9); // 표 9(앞 연결 때 값)
+    server.last.drop();
+    server.revs.set(U, 3); // 끊긴 사이 DB가 되돌아갔다
+    const answer = gate('confirmGate');
+    const open = gate('resyncGate');
+    // LISTEN 직후 회수(4) — 확인 질의가 4를 읽는다. 곧이어 또 회수(5)가 커밋됐고 그 알림은 아직 오지 않았다
+    server.onListen = () => { server.revoke(U); server.revs.set(U, 5); };
+    await vi.advanceTimersByTimeAsync(OPTS.retryMinMs); // 다시 읽기는 확인 질의보다 뒤에 5를 읽었다
+    got.length = 0;
+    open(); // 스냅샷(5) 도착 — 확인 질의가 나가 있어 건너뛴다
+    await flush();
+    expect(l.status().state).toBe('listening');
+    expect(table(U)).toEqual([9]);
+    expect(got).toEqual([]);
+    answer(); // 먼저 보낸 확인 질의의 응답(4)이 늦게 온다 — 건너뛴 스냅샷(5)보다 옛 값이다
+    await flush();
+    expect(table(U)).toEqual([4]);
+    expect(got).toEqual([ev(U, 4)]);
+    notifyRev(5); // 두 번째 회수의 알림 — 이 연결에서 확인한 4보다 크므로 다시 확인한다
+    await flush();
+    expect(table(U)).toEqual([5]);
+    expect(got).toEqual([ev(U, 4), ev(U, 5)]);
+  });
+
   it('[ARCH-13.6] 상태 표에 빠진 칸이 없다 — 상태 6 × 사건 6 = 36칸 가운데 일어날 수 없는 6칸을 뺀 30칸마다 시험이 하나씩 있다', () => {
     const all = STATES.flatMap((s) => EVENTS.map((e): Cell => `${s}×${e}`));
     expect(all).toHaveLength(36);
