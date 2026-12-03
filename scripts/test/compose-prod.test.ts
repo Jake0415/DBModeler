@@ -1,0 +1,407 @@
+// [T-P1-18] 운영 compose · Dockerfile 정책 시험 — 인프라 03 §5(네트워크 3개 · 자원 · 비루트 · 읽기 전용) · §8(비밀값 파일) · §14 I-01 · I-04.
+// 실제 `docker compose -f infra/compose.prod.yml config --format json` 결과를 정책 표(scripts/prod-lib.mjs PROD_POLICY)로 검사한다.
+// Docker CLI가 없으면 실패한다(건너뛰지 않음 — docs/arch/02-dev-setup.md 전제).
+import { spawnSync } from 'node:child_process';
+import { createHash, createHmac } from 'node:crypto';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+// @ts-expect-error — .mjs 도구 스크립트(타입 선언 없음)
+import { DB_SECRETS, OCI_LABELS, PROD_POLICY, SCRAM_RE, TAG_RE, baseImages, checkComposePolicy, checkDockerfile, cleanSourceUrl, findSecretLeaks, imageTag, parseArgs, percentEncodeAll, randomPassword, scramKeys, scramVerifier, toBytes } from '../prod-lib.mjs';
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+const ROOT = fileURLToPath(new URL('../../', import.meta.url));
+const COMPOSE = 'infra/compose.prod.yml';
+const TAG = '0.1.0-b20261203';
+const read = (p: string) => readFileSync(join(ROOT, p), 'utf8');
+/** 정책 검사 — 비밀 파일의 실제 경로도 NEODB_SECRETS_DIR와 견준다(TP118-04) */
+const policy = (cfg: unknown): string[] => checkComposePolicy(cfg, PROD_POLICY, { secretsDir });
+
+let secretsDir = '';
+function composeConfig(env: Record<string, string | undefined>, format: 'json' | 'yaml' = 'json') {
+  const full: Record<string, string | undefined> = { ...process.env, COMPOSE_PROJECT_NAME: undefined, COMPOSE_FILE: undefined, NEODB_VERSION: undefined, NEODB_SECRETS_DIR: undefined, ...env };
+  for (const k of Object.keys(full)) if (full[k] === undefined) delete full[k];
+  // 모든 프로필을 켠 config — 프로필 뒤에 숨긴 서비스도 정책 검사에 들어온다(TP118-04)
+  return spawnSync('docker', ['compose', '-f', COMPOSE, '--profile', '*', 'config', '--format', format], { cwd: ROOT, env: full as NodeJS.ProcessEnv, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
+}
+const goodEnv = () => ({ NEODB_VERSION: TAG, NEODB_SECRETS_DIR: secretsDir });
+// 실제 docker 호출은 한 번만 — 시험마다 사본을 받는다(단위 시험 시간)
+let cachedConfig: string | null = null;
+function loadConfig(): any {
+  if (cachedConfig) return JSON.parse(cachedConfig);
+  const r = composeConfig(goodEnv());
+  if (r.error) throw new Error(`docker CLI를 실행하지 못했습니다(시험 전제 — 02-dev-setup): ${r.error.message}`);
+  if (r.status !== 0) throw new Error(`docker compose config 실패(${r.status}): ${r.stderr}`);
+  cachedConfig = r.stdout;
+  return JSON.parse(r.stdout);
+}
+const clone = <T>(v: T): T => structuredClone(v);
+
+beforeAll(() => {
+  // 빈 임시 비밀 파일 — config는 내용을 읽지 않는다(저장소 밖 OS 임시 폴더)
+  secretsDir = mkdtempSync(join(tmpdir(), 'neodb-t18-unit-'));
+  for (const s of Object.values(DB_SECRETS) as Array<{ plain: string; scram?: string }>) {
+    writeFileSync(join(secretsDir, s.plain), '');
+    if (s.scram) writeFileSync(join(secretsDir, s.scram), '');
+  }
+});
+afterAll(() => { if (secretsDir) rmSync(secretsDir, { recursive: true, force: true }); });
+
+describe('[T-P1-18] infra/compose.prod.yml — 실제 config 결과가 정책 표와 같다(I-01)', { timeout: 60_000 }, () => {
+  it('[T-P1-18] 정책 위반 0 — 네트워크 소속 · 내부 전용 · 포트 0 · 읽기 전용 · 권한 제거 · 비루트 · 자원 · 상태 확인 · 재시작 · 로그 · 태그 · 비밀', () => {
+    expect(policy(loadConfig())).toEqual([]);
+  });
+
+  it('[T-P1-18] 프로젝트 이름 neodb · 컨테이너 · 네트워크 · 볼륨의 실제 이름이 03 §5.0 · §5.1 표와 같다', () => {
+    const cfg = loadConfig();
+    expect(cfg.name).toBe('neodb');
+    expect(cfg.services.postgres.container_name).toBe('neodb-postgres');
+    expect(cfg.services['db-migrate'].container_name).toBe('neodb-db-migrate');
+    // api는 2개 — compose 기본 이름 <프로젝트>-api-1 · -2 (container_name을 고정하지 않는다)
+    expect(cfg.services.api.container_name).toBeUndefined();
+    expect(cfg.services.api.deploy.replicas).toBe(2);
+    // config 결과에는 쓰는 네트워크만 나온다 — neodb-net-edge(T-P1-19 neodb-web 자리)는 파일에 선언이 있는지 본다
+    expect(Object.values(cfg.networks).map((n: any) => n.name).sort()).toEqual(['neodb-net-app', 'neodb-net-data']);
+    expect(read(COMPOSE).split(/[\r\n]+/).join('|')).toContain('|  neodb-net-edge:|    name: ${COMPOSE_PROJECT_NAME}-net-edge|');
+    expect(Object.values(cfg.volumes).map((v: any) => v.name).sort()).toEqual(['neodb-files', 'neodb-pgdata']);
+  });
+
+  it('[T-P1-18] 네트워크 소속이 03:138 ~ 140 표 그대로 — DB는 net-data에만, net-data · net-app은 internal', () => {
+    const cfg = loadConfig();
+    const nets = (s: string) => Object.keys(cfg.services[s].networks).sort();
+    expect(nets('postgres')).toEqual(['neodb-net-data']);
+    expect(nets('db-migrate')).toEqual(['neodb-net-data']);
+    expect(nets('api')).toEqual(['neodb-net-app', 'neodb-net-data']);
+    expect(cfg.networks['neodb-net-data'].internal).toBe(true);
+    expect(cfg.networks['neodb-net-app'].internal).toBe(true);
+    for (const s of Object.values(cfg.services) as any[]) expect(s.ports ?? []).toEqual([]);
+  });
+
+  it('[T-P1-18] 자원 제한이 03 §5.2 값과 같다 — api 1 CPU · 1GB, postgres 3 CPU · 12GB', () => {
+    const cfg = loadConfig();
+    expect(Number(cfg.services.api.cpus)).toBe(1);
+    expect(toBytes(cfg.services.api.mem_limit)).toBe(1024 ** 3);
+    expect(Number(cfg.services.postgres.cpus)).toBe(3);
+    expect(toBytes(cfg.services.postgres.mem_limit)).toBe(12 * 1024 ** 3);
+    for (const s of Object.values(cfg.services) as any[]) expect(Number(s.pids_limit)).toBeGreaterThan(0);
+  });
+
+  it('[T-P1-18] 기동 순서 — db-migrate는 postgres healthy 뒤, api는 db-migrate 성공 종료 뒤(03:254 · 04:184)', () => {
+    const cfg = loadConfig();
+    expect(cfg.services['db-migrate'].depends_on.postgres.condition).toBe('service_healthy');
+    expect(cfg.services.api.depends_on['db-migrate'].condition).toBe('service_completed_successfully');
+    expect(cfg.services['db-migrate'].restart ?? 'no').toBe('no');
+    expect(cfg.services['db-migrate'].command).toEqual(['node', 'packages/db/dist/scripts/migrate.js']);
+    expect(cfg.services.api.restart).toBe('always');
+    expect(cfg.services.postgres.restart).toBe('always');
+  });
+
+  it('[T-P1-18] 비밀값은 /run/secrets 파일로만 — environment에 PASSWORD · DATABASE_URL 값이 없고 SEED_ · TEST_ 값도 없다', () => {
+    const cfg = loadConfig();
+    for (const [name, s] of Object.entries(cfg.services) as Array<[string, any]>) {
+      for (const [key, val] of Object.entries(s.environment ?? {})) {
+        if (/PASSWORD|DATABASE_.*URL|SECRET/.test(key)) {
+          // 파일 위치를 가리키는 이름만 허용
+          expect(`${name} ${key}`).toMatch(/_FILE$/);
+          expect(String(val)).toMatch(/^\/run\/secrets\//);
+        }
+        expect(key).not.toMatch(/^(SEED_|TEST_)/);
+      }
+    }
+    for (const s of Object.values(cfg.secrets) as any[]) expect(String(s.file).replaceAll('\\', '/')).toContain(secretsDir.replaceAll('\\', '/'));
+    expect(cfg.services.api.environment.NODE_ENV).toBe('production');
+    expect(cfg.services.api.environment.API_PORT).toBe('4310');
+  });
+
+  it('[T-P1-18] 필수 변수(NEODB_VERSION · NEODB_SECRETS_DIR)가 빠지면 config가 실패한다 — 기본값 없음', () => {
+    const noVersion = composeConfig({ NEODB_SECRETS_DIR: secretsDir });
+    expect(noVersion.status).not.toBe(0);
+    expect(noVersion.stderr).toContain('NEODB_VERSION');
+    const noSecrets = composeConfig({ NEODB_VERSION: TAG });
+    expect(noSecrets.status).not.toBe(0);
+    expect(noSecrets.stderr).toContain('NEODB_SECRETS_DIR');
+  });
+
+  it('[T-P1-18] 프로젝트 이름을 바꾸면(-p) 컨테이너 · 네트워크 · 볼륨 이름이 함께 바뀐다 — 시험 프로젝트가 운영 이름과 겹치지 않는다', () => {
+    const r = spawnSync('docker', ['compose', '-p', 'neodb-t18unit', '-f', COMPOSE, 'config', '--format', 'json'], { cwd: ROOT, env: { ...process.env, ...goodEnv() }, encoding: 'utf8' });
+    expect(r.status).toBe(0);
+    const cfg = JSON.parse(r.stdout);
+    expect(cfg.services.postgres.container_name).toBe('neodb-t18unit-postgres');
+    expect(cfg.networks['neodb-net-data'].name).toBe('neodb-t18unit-net-data');
+    expect(cfg.volumes['neodb-pgdata'].name).toBe('neodb-t18unit-pgdata');
+    expect(policy(cfg)).toEqual([]);
+  });
+});
+
+describe('[T-P1-18] checkComposePolicy — 틀린 compose를 잡는다(정책 검사가 비어 있지 않음)', () => {
+  const cases: Array<[string, (c: any) => void, RegExp]> = [
+    ['postgres에 호스트 포트', (c) => { c.services.postgres.ports = [{ target: 5432, published: '5432' }]; }, /서비스 postgres: 호스트 포트/],
+    ['api에 호스트 포트', (c) => { c.services.api.ports = [{ target: 4310, published: '4310' }]; }, /서비스 api: 호스트 포트/],
+    ['net-data가 internal 아님', (c) => { delete c.networks['neodb-net-data'].internal; }, /네트워크 neodb-net-data: internal/],
+    ['postgres가 net-app에도 붙음', (c) => { c.services.postgres.networks['neodb-net-app'] = null; }, /서비스 postgres: 네트워크 소속/],
+    ['api가 net-edge에 붙음', (c) => { c.services.api.networks['neodb-net-edge'] = null; }, /서비스 api: 네트워크 소속/],
+    ['네트워크 하나 빠짐', (c) => { delete c.networks['neodb-net-app']; }, /네트워크 neodb-net-app: 정의가 없습니다/],
+    ['edge를 쓰는데 정의가 없음', (c) => { c.services.api.networks['neodb-net-edge'] = null; }, /네트워크 neodb-net-edge: 정의가 없습니다/],
+    ['edge가 internal', (c) => { c.networks['neodb-net-edge'] = { name: 'neodb-net-edge', internal: true }; }, /네트워크 neodb-net-edge: internal이 false/],
+    ['읽기 전용 루트 아님', (c) => { c.services.api.read_only = false; }, /서비스 api: read_only/],
+    ['cap_drop 없음', (c) => { delete c.services['db-migrate'].cap_drop; }, /서비스 db-migrate: cap_drop/],
+    ['cap_add 있음', (c) => { c.services.postgres.cap_add = ['CHOWN']; }, /서비스 postgres: cap_add/],
+    ['no-new-privileges 없음', (c) => { c.services.api.security_opt = []; }, /서비스 api: security_opt/],
+    ['루트 사용자', (c) => { c.services.api.user = '0:0'; }, /서비스 api: user가 루트가 아닌/],
+    ['user 없음', (c) => { delete c.services.postgres.user; }, /서비스 postgres: user가 루트가 아닌/],
+    ['다른 UID', (c) => { c.services.api.user = '1001:1001'; }, /서비스 api: user가 1000:1000가 아닙니다/],
+    ['privileged', (c) => { c.services.api.privileged = true; }, /서비스 api: privileged/],
+    ['메모리 한도 다름', (c) => { c.services.api.mem_limit = String(2 * 1024 ** 3); }, /서비스 api: mem_limit/],
+    ['CPU 한도 없음', (c) => { delete c.services.postgres.cpus; }, /서비스 postgres: cpus/],
+    ['pids_limit 없음', (c) => { delete c.services.api.pids_limit; }, /서비스 api: pids_limit/],
+    ['db-migrate 자원이 api보다 큼', (c) => { c.services['db-migrate'].cpus = 2; }, /서비스 db-migrate: cpus/],
+    ['스왑 한도 다름', (c) => { c.services.api.memswap_limit = String(4 * 1024 ** 3); }, /서비스 api: memswap_limit/],
+    ['healthcheck 없음', (c) => { delete c.services.api.healthcheck; }, /서비스 api: healthcheck가 없습니다/],
+    ['healthcheck가 readyz를 안 봄', (c) => { c.services.api.healthcheck.test = ['CMD', 'true']; }, /서비스 api: healthcheck가 \/readyz/],
+    ['healthcheck 주기 없음', (c) => { delete c.services.postgres.healthcheck.interval; }, /서비스 postgres: healthcheck interval/],
+    ['api restart 아님', (c) => { c.services.api.restart = 'no'; }, /서비스 api: restart/],
+    ['db-migrate가 늘 다시 뜸', (c) => { c.services['db-migrate'].restart = 'always'; }, /서비스 db-migrate: restart/],
+    ['api가 마이그레이션을 기다리지 않음', (c) => { c.services.api.depends_on['db-migrate'].condition = 'service_started'; }, /서비스 api: depends_on db-migrate/],
+    ['로그 드라이버 다름', (c) => { c.services.api.logging.driver = 'json-file'; }, /서비스 api: 로그 드라이버/],
+    ['로그 크기 다름', (c) => { c.services.postgres.logging.options['max-size'] = '1g'; }, /서비스 postgres: 로그 max-size/],
+    ['latest 태그', (c) => { c.services.api.image = 'neodb/api:latest'; }, /서비스 api: latest 태그/],
+    ['태그 없음', (c) => { c.services.api.image = 'neodb/api'; }, /서비스 api: 이미지에 태그가 없습니다/],
+    ['태그 꼴 다름', (c) => { c.services.postgres.image = 'neodb/postgres:18'; }, /서비스 postgres: 태그가/],
+    ['다른 이미지', (c) => { c.services['db-migrate'].image = `neodb/migrate:${TAG}`; }, /서비스 db-migrate: 이미지 이름/],
+    ['원격 pull 허용', (c) => { c.services.api.pull_policy = 'always'; }, /서비스 api: pull_policy/],
+    ['빌드 포함', (c) => { c.services.api.build = { context: '.' }; }, /서비스 api: 운영 compose는 빌드하지 않습니다/],
+    ['환경 변수에 비밀번호', (c) => { c.services.postgres.environment.POSTGRES_PASSWORD = 'x'; }, /서비스 postgres: environment에 비밀값 자리\(POSTGRES_PASSWORD\)/],
+    ['환경 변수에 DB 주소', (c) => { c.services.api.environment.DATABASE_URL = 'postgres://a:b@c/d'; }, /서비스 api: environment에 비밀값 자리\(DATABASE_URL\)/],
+    ['다른 이름으로 DB 주소', (c) => { c.services.api.environment.DSN = 'postgres://a:b@c/d'; }, /서비스 api: environment DSN에 DB 주소/],
+    ['시드 값', (c) => { c.services.api.environment.SEED_ADMIN_ID = 'admin'; }, /서비스 api: environment에 시드 · 시험 값/],
+    ['env_file', (c) => { c.services.api.env_file = [{ path: '.env' }]; }, /서비스 api: env_file/],
+    ['환경 변수 비밀', (c) => { c.secrets['neodb-secret-db-app'] = { name: 'x', environment: 'PW' }; }, /비밀 neodb-secret-db-app: file 비밀이 아닙니다/],
+    ['api가 소유 계정 비밀을 읽음', (c) => { c.services.api.secrets.push({ source: 'neodb-secret-db-owner' }); }, /서비스 api: 비밀이/],
+    ['호스트 경로 마운트', (c) => { c.services.api.volumes.push({ type: 'bind', source: '/var/run/docker.sock', target: '/var/run/docker.sock' }); }, /서비스 api: 이름 있는 볼륨이 아닌 마운트/],
+    ['tmpfs 크기 제한 없음', (c) => { c.services.api.tmpfs = ['/tmp']; }, /서비스 api: tmpfs \/tmp에 크기 제한/],
+    ['api 한 개만', (c) => { c.services.api.deploy.replicas = 1; }, /서비스 api: 개수가 2가 아닙니다/],
+    ['컨테이너 이름 다름', (c) => { c.services.postgres.container_name = 'db'; }, /서비스 postgres: 컨테이너 이름/],
+    ['host 네트워크', (c) => { c.services.api.network_mode = 'host'; }, /서비스 api: network_mode/],
+    ['init 없음', (c) => { delete c.services.api.init; }, /서비스 api: init/],
+    ['표에 없는 서비스', (c) => { c.services.adminer = { image: 'adminer:latest' }; }, /서비스 adminer: 정책 표에 없는 서비스/],
+    ['표에 없는 볼륨', (c) => { c.volumes.extra = { name: 'x' }; }, /볼륨 extra: 정책 표에 없는 볼륨/],
+    ['서비스 빠짐', (c) => { delete c.services['db-migrate']; }, /서비스 db-migrate: 정의가 없습니다/],
+    // TP118-04 — 비밀 파일의 실제 경로 · 볼륨 · 네트워크 옵션 · 프로필 · 진입점으로 정책을 비껴가는 길
+    ['api가 읽는 app 비밀이 소유 계정 파일을 가리킴', (c) => { c.secrets['neodb-secret-db-app'].file = c.secrets['neodb-secret-db-owner'].file; }, /비밀 neodb-secret-db-app: 파일이 비밀 이름과 다릅니다\(지금 neodb-secret-db-owner\)/],
+    ['비밀 파일이 NEODB_SECRETS_DIR 밖', (c) => { c.secrets['neodb-secret-db-super'].file = join(tmpdir(), 'elsewhere', 'neodb-secret-db-super'); }, /비밀 neodb-secret-db-super: 파일이 NEODB_SECRETS_DIR 바로 아래가 아닙니다/],
+    ['비밀 파일이 NEODB_SECRETS_DIR의 하위 폴더', (c) => { c.secrets['neodb-secret-db-super'].file = join(secretsDir, 'sub', 'neodb-secret-db-super'); }, /비밀 neodb-secret-db-super: 파일이 NEODB_SECRETS_DIR 바로 아래가 아닙니다/],
+    ['external 비밀', (c) => { c.secrets['neodb-secret-db-app'] = { name: 'shared-secret', external: true }; }, /비밀 neodb-secret-db-app: external 비밀은 쓰지 않습니다/],
+    ['표에 없는 비밀', (c) => { c.secrets['neodb-secret-extra'] = { name: 'x', file: join(secretsDir, 'neodb-secret-extra') }; }, /비밀 neodb-secret-extra: 정책 표에 없는 비밀입니다/],
+    ['비밀 정의가 빠짐', (c) => { delete c.secrets['neodb-secret-db-ro-scram']; }, /비밀 neodb-secret-db-ro-scram: 정의가 없습니다/],
+    ['볼륨 driver_opts로 호스트 경로를 붙임', (c) => { c.volumes['neodb-files'].driver_opts = { type: 'none', o: 'bind', device: '/etc' }; }, /볼륨 neodb-files: driver_opts\(type, o, device\)/],
+    ['볼륨 드라이버가 local이 아님', (c) => { c.volumes['neodb-pgdata'].driver = 'nfs'; }, /볼륨 neodb-pgdata: 드라이버가 local이 아닙니다/],
+    ['external 볼륨', (c) => { c.volumes['neodb-pgdata'].external = true; }, /볼륨 neodb-pgdata: external 볼륨은 쓰지 않습니다/],
+    ['볼륨의 하위 경로만 붙임', (c) => { c.services.api.volumes[0].volume = { subpath: 'x' }; }, /서비스 api: 볼륨 neodb-files에 옵션\(subpath\)/],
+    ['네트워크 드라이버가 bridge가 아님', (c) => { c.networks['neodb-net-data'].driver = 'macvlan'; }, /네트워크 neodb-net-data: 드라이버가 bridge가 아닙니다/],
+    ['네트워크 driver_opts', (c) => { c.networks['neodb-net-app'].driver_opts = { 'com.docker.network.bridge.enable_ip_masquerade': 'true' }; }, /네트워크 neodb-net-app: driver_opts/],
+    ['늘 띄우는 서비스를 프로필 뒤에 둠', (c) => { c.services.api.profiles = ['manual']; }, /서비스 api: profiles\(manual\)/],
+    ['프로필로만 뜨는 표 밖 서비스', (c) => { c.services.debug = { image: 'busybox:1', profiles: ['debug'], ports: [{ target: 80, published: '8080' }] }; }, /서비스 debug: 정책 표에 없는 서비스/],
+    ['진입점을 바꿈(비밀 파일 권한 검사 우회)', (c) => { c.services.api.entrypoint = ['node']; }, /서비스 api: entrypoint/],
+    ['security_opt에 완화 항목', (c) => { c.services.api.security_opt.push('seccomp=unconfined'); }, /서비스 api: security_opt에 다른 항목\(seccomp=unconfined\)/],
+    // TP118-14 — 같은 원본 볼륨을 허용 밖 대상에 하나 더 붙인다(앞에 두면 대상 표가 뒤의 허용 마운트로 덮였다)
+    ['같은 원본 볼륨을 허용 밖 대상에 추가로 붙임(앞에)', (c) => { c.services.api.volumes.unshift({ type: 'volume', source: 'neodb-files', target: '/app' }); }, /서비스 api: 볼륨이 .*neodb-files.*\/app/],
+    ['같은 원본 볼륨을 허용 밖 대상에 추가로 붙임(뒤에)', (c) => { c.services.postgres.volumes.push({ type: 'volume', source: 'neodb-pgdata', target: '/etc/postgresql' }); }, /서비스 postgres: 볼륨이 .*neodb-pgdata.*\/etc\/postgresql/],
+    ['다른 컨테이너의 볼륨을 통째로 붙임', (c) => { c.services.api.volumes_from = ['postgres']; }, /서비스 api: volumes_from/],
+    ['장치를 붙임', (c) => { c.services.postgres.devices = [{ source: '/dev/sda', target: '/dev/sda' }]; }, /서비스 postgres: devices/],
+  ];
+  it.each(cases)('[T-P1-18] %s → 위반으로 잡힌다', (_title, mutate, expected) => {
+    const cfg = clone(loadConfig());
+    mutate(cfg);
+    expect(policy(cfg).join('\n')).toMatch(expected);
+  });
+
+  it('[T-P1-18] 프로필 뒤에 숨긴 서비스는 기본 config에 나오지 않는다 — 모든 프로필을 켠 config(--profile "*")로 봐야 잡힌다(TP118-04)', { timeout: 60_000 }, () => {
+    const extra = join(secretsDir, 'profile-override.yml');
+    writeFileSync(extra, ['services:', '  debug:', '    image: busybox:1.36', '    profiles: [debug]', '    ports: ["8080:80"]', '    networks: [neodb-net-data]', ''].join('\n'));
+    const config = (all: boolean) => spawnSync('docker', ['compose', '-f', COMPOSE, '-f', extra, ...(all ? ['--profile', '*'] : []), 'config', '--format', 'json'], { cwd: ROOT, env: { ...process.env, ...goodEnv() }, encoding: 'utf8' });
+    const plain = config(false);
+    const all = config(true);
+    expect([plain.status, all.status]).toEqual([0, 0]);
+    expect(Object.keys(JSON.parse(plain.stdout).services)).not.toContain('debug');
+    expect(policy(JSON.parse(plain.stdout))).toEqual([]);
+    const found = policy(JSON.parse(all.stdout)).join('\n');
+    expect(found).toMatch(/서비스 debug: 정책 표에 없는 서비스/);
+  });
+
+  it('[T-P1-18] 비밀 폴더를 주지 않아도 파일 이름 · 한 폴더 규칙은 본다', () => {
+    const cfg = clone(loadConfig());
+    expect(checkComposePolicy(cfg)).toEqual([]);
+    cfg.secrets['neodb-secret-db-app'].file = join(tmpdir(), 'other', 'neodb-secret-db-app');
+    expect((checkComposePolicy(cfg) as string[]).join('\n')).toMatch(/비밀 neodb-secret-db-app: 다른 비밀 파일과 폴더가 다릅니다/);
+    expect((checkComposePolicy(clone(loadConfig()), PROD_POLICY, { secretsDir: 'relative/dir' }) as string[]).join('\n')).toMatch(/NEODB_SECRETS_DIR은 절대 경로여야 합니다/);
+  });
+
+  it('[T-P1-18] 빈 compose는 통과가 아니다 — 서비스 · 네트워크 · 볼륨이 모두 없다고 나온다', () => {
+    const v = policy({}).join('\n');
+    expect(v).toContain('프로젝트 이름');
+    for (const key of Object.keys(PROD_POLICY.services)) expect(v).toContain(`서비스 ${key}: 정의가 없습니다`);
+    for (const key of ['neodb-net-app', 'neodb-net-data']) expect(v).toContain(`네트워크 ${key}: 정의가 없습니다`);
+  });
+
+  it('[T-P1-18] toBytes — compose가 내는 크기 꼴', () => {
+    expect(toBytes('1073741824')).toBe(1024 ** 3);
+    expect(toBytes('12g')).toBe(12 * 1024 ** 3);
+    expect(toBytes('64m')).toBe(64 * 1024 ** 2);
+    expect(toBytes('100k')).toBe(102400);
+    expect(toBytes(5)).toBe(5);
+    expect(toBytes(undefined)).toBeNull();
+    expect(toBytes('많이')).toBeNull();
+  });
+});
+
+describe('[T-P1-18] Dockerfile 정적 검사(I-04) — 다이제스트 고정 · 비루트 · OCI 라벨', () => {
+  it('[T-P1-18] api.Dockerfile — 기반 node:26.14-<배포판>-slim@sha256 고정 · USER 1000:1000 · OCI 라벨 7개', () => {
+    const text = read('infra/docker/api.Dockerfile');
+    expect(checkDockerfile(text, { user: '1000:1000' })).toEqual([]);
+    const bases = baseImages(text) as Array<{ name: string; digest: string }>;
+    expect(bases).toHaveLength(1);
+    expect(bases[0]!.name).toMatch(/^node:26\.14-[a-z]+-slim$/);
+    expect(text).toMatch(/NODE_ENV=production/);
+    expect(text).toMatch(/npm ci/);
+    expect(text).toMatch(/--omit=dev/);
+  });
+
+  it('[T-P1-18] postgres.Dockerfile — 개발 compose와 같은 postgres:18.7 다이제스트 · USER 999:999 · OCI 라벨 7개', () => {
+    const text = read('infra/docker/postgres.Dockerfile');
+    expect(checkDockerfile(text, { user: '999:999' })).toEqual([]);
+    const dev = /image:\s*(postgres:[^\s@]+)@(sha256:[0-9a-f]{64})/.exec(read('infra/docker-compose.dev.yml'))!;
+    expect(baseImages(text)).toEqual([{ name: dev[1], digest: dev[2] }]);
+  });
+
+  it('[T-P1-18] 컨테이너 안에서 읽는 파일은 저장소에서 LF — .gitattributes에 줄이 있다', () => {
+    const attrs = read('.gitattributes');
+    expect(attrs).toMatch(/^\*\.sh\s+text\s+eol=lf/m);
+    expect(attrs).toMatch(/^infra\/docker\/\*\*\s+text\s+eol=lf/m);
+    for (const f of ['infra/docker/api-entrypoint.sh', 'infra/docker/postgres/neodb-postgres-entrypoint.sh', 'infra/docker/postgres/00-neodb-role-secrets.sh', 'infra/docker/postgres/15-neodb-role-secrets-unset.sh']) {
+      const sh = read(f);
+      expect(sh.startsWith('#!/bin/sh\n')).toBe(true);
+      // 값 출력 · 추적 금지
+      expect(sh).not.toMatch(/set -[a-z]*x/);
+    }
+  });
+
+  it('[T-P1-18] .dockerignore — 개발 DB 데이터 · 비밀 · 의존성 · 빌드 산출물이 빌드 문맥에 들어가지 않는다', () => {
+    const ig = read('.dockerignore');
+    // 허용 목록 방식: 먼저 전부 제외
+    expect(ig.split(/\r?\n/).find((l) => l && !l.startsWith('#'))).toBe('*');
+    for (const p of ['**/node_modules', '**/dist', '**/.env*', '**/*.tsbuildinfo']) expect(ig).toContain(p);
+    for (const p of ['infra/data', 'docs', '.git', 'e2e', 'spikes']) expect(ig).not.toMatch(new RegExp(`^!${p.replace('.', '\\.')}(/|$)`, 'm'));
+  });
+
+  const bad: Array<[string, string, RegExp]> = [
+    ['다이제스트 없는 FROM', 'FROM node:26.14-trixie-slim\nUSER 1000:1000', /태그@sha256/],
+    ['latest', `FROM node:latest@sha256:${'a'.repeat(64)}\nUSER 1000:1000`, /latest 태그/],
+    ['변수 기반 이미지', 'ARG BASE\nFROM ${BASE}\nUSER 1000:1000', /변수로 받은 기반 이미지/],
+    ['USER 없음', `FROM a:1@sha256:${'a'.repeat(64)}`, /마지막 단계에 USER가 없습니다/],
+    ['이름 USER', `FROM a:1@sha256:${'a'.repeat(64)}\nUSER node`, /루트가 아닌 숫자 UID/],
+    ['루트 USER', `FROM a:1@sha256:${'a'.repeat(64)}\nUSER 0`, /루트가 아닌 숫자 UID/],
+    ['앞 단계에만 USER', `FROM a:1@sha256:${'a'.repeat(64)} AS build\nUSER 1000:1000\nFROM build AS runtime\nRUN true`, /마지막 단계에 USER가 없습니다/],
+    ['다른 UID', `FROM a:1@sha256:${'a'.repeat(64)}\nUSER 1001:1001`, /USER 1001:1001: 1000:1000가 아닙니다/],
+    ['비밀 ENV', `FROM a:1@sha256:${'a'.repeat(64)}\nENV DATABASE_URL=postgres://x\nUSER 1000:1000`, /ENV DATABASE_URL/],
+    ['비밀 ARG', `FROM a:1@sha256:${'a'.repeat(64)}\nARG NPM_TOKEN\nUSER 1000:1000`, /ARG NPM_TOKEN/],
+    ['원격 ADD', `FROM a:1@sha256:${'a'.repeat(64)}\nADD https://example.com/x /x\nUSER 1000:1000`, /원격에서 받지 않습니다/],
+    ['FROM 없음', 'RUN true', /FROM이 없습니다/],
+  ];
+  it.each(bad)('[T-P1-18] %s → 위반으로 잡힌다', (_title, text, expected) => {
+    expect((checkDockerfile(text, { user: '1000:1000' }) as string[]).join('\n')).toMatch(expected);
+  });
+
+  it('[T-P1-18] OCI 라벨이 하나라도 없으면 그 키를 알린다 · 앞 단계 이름을 받는 FROM은 고정으로 본다', () => {
+    const labels = (OCI_LABELS as string[]).filter((k) => !k.endsWith('.source')).map((k) => `LABEL ${k}="x"`).join('\n');
+    const v = checkDockerfile(`FROM a:1@sha256:${'a'.repeat(64)} AS base\nFROM base AS runtime\n${labels}\nUSER 1000:1000`, { user: '1000:1000' });
+    expect(v).toEqual(['OCI 라벨 org.opencontainers.image.source가 없습니다(03 §5.0)']);
+  });
+});
+
+describe('[T-P1-18] 이미지 태그 · 주소 · 인자', () => {
+  it('[T-P1-18] imageTag — <주.부.수정>-b<빌드일>(UTC), latest가 될 수 없다', () => {
+    expect(imageTag('0.1.0', new Date('2026-12-03T15:04:05Z'))).toBe('0.1.0-b20261203');
+    expect(imageTag('1.0.0', new Date('2026-11-25T23:59:59Z'))).toMatch(TAG_RE);
+    expect(() => imageTag('latest')).toThrow(/주\.부\.수정/);
+    expect(() => imageTag('1.0')).toThrow();
+    expect(TAG_RE.test('latest')).toBe(false);
+  });
+
+  it('[T-P1-18] cleanSourceUrl — 계정 · 토큰 · .git을 뗀다', () => {
+    expect(cleanSourceUrl('https://user:tok@github.com/acme/repo.git')).toBe('https://github.com/acme/repo');
+    expect(cleanSourceUrl('git@github.com:acme/repo.git')).toBe('https://github.com/acme/repo');
+    expect(cleanSourceUrl('')).toBe('');
+    expect(cleanSourceUrl('file:///c/x')).toBe('');
+    expect(cleanSourceUrl('아님')).toBe('');
+  });
+
+  it('[T-P1-18] parseArgs — 값 · 깃발 · 모르는 인자', () => {
+    const spec = { dir: { type: 'string', default: null }, scan: { type: 'boolean', default: false } };
+    expect(parseArgs(['--dir', 'x', '--scan'], spec)).toEqual({ dir: 'x', scan: true });
+    expect(parseArgs(['--dir=y'], spec)).toEqual({ dir: 'y', scan: false });
+    expect(() => parseArgs(['--nope'], spec)).toThrow(/모르는 인자/);
+    expect(() => parseArgs(['--dir'], spec)).toThrow(/값이 없습니다/);
+    expect(() => parseArgs(['--dir', '--scan'], spec)).toThrow(/값이 없습니다/);
+  });
+});
+
+describe('[T-P1-18] SCRAM-SHA-256 검증값(F-147) · 비밀 누출 찾기', () => {
+  it('[T-P1-18] scramKeys — RFC 7677 §3 예시 교환(user · pencil)의 클라이언트 증명 · 서버 서명과 맞는다', () => {
+    const salt = Buffer.from('W22ZaJ0SNY7soEsUEjb6gQ==', 'base64');
+    const { storedKey, serverKey } = scramKeys('pencil', salt, 4096) as { storedKey: Buffer; serverKey: Buffer };
+    const auth = 'n=user,r=rOprNGfwEbeRWgbNEkqO,r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096,c=biws,r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0';
+    // 서버 서명 = HMAC(ServerKey, AuthMessage)
+    expect(createHmac('sha256', serverKey).update(auth).digest('base64')).toBe('6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G4=');
+    // 클라이언트 증명 XOR HMAC(StoredKey, AuthMessage) = ClientKey, SHA256(ClientKey) = StoredKey
+    const proof = Buffer.from('dHzbZapWIk4jUhN+Ute9ytag9zjfMHgsqmmiz7AndVQ=', 'base64');
+    const sig = createHmac('sha256', storedKey).update(auth).digest();
+    const clientKey = Buffer.from(proof.map((b, i) => b ^ sig[i]!));
+    expect(createHash('sha256').update(clientKey).digest('base64')).toBe(storedKey.toString('base64'));
+  });
+
+  it('[T-P1-18] scramVerifier — PostgreSQL 검증값 꼴이고 scramKeys와 같은 키를 싣는다', () => {
+    const salt = Buffer.from('W22ZaJ0SNY7soEsUEjb6gQ==', 'base64');
+    const v = scramVerifier('pencil-pencil', { salt, iterations: 4096 }) as string;
+    expect(v).toMatch(SCRAM_RE);
+    const k = scramKeys('pencil-pencil', salt, 4096) as { storedKey: Buffer; serverKey: Buffer };
+    expect(v).toBe(`SCRAM-SHA-256$4096:W22ZaJ0SNY7soEsUEjb6gQ==$${k.storedKey.toString('base64')}:${k.serverKey.toString('base64')}`);
+  });
+
+  it('[T-P1-18] scramVerifier — 같은 비밀번호도 소금이 달라 값이 다르고, 평문은 들어 있지 않다', () => {
+    const pw = randomPassword() as string;
+    const a = scramVerifier(pw) as string;
+    const b = scramVerifier(pw) as string;
+    expect(a).not.toBe(b);
+    expect(a).toMatch(/^SCRAM-SHA-256\$4096:/);
+    expect(a).not.toContain(pw);
+    expect(pw).toMatch(/^[A-Za-z0-9_-]{43}$/);
+  });
+
+  it('[T-P1-18] scramVerifier — 공백 · 한글 · 짧은 비밀번호는 거부하고 오류에 값을 싣지 않는다', () => {
+    for (const pw of ['short', 'has space in it', '한글비밀번호입니다요', 'tab\tinside-xx', '']) {
+      let msg = '';
+      try { scramVerifier(pw); } catch (e) { msg = (e as Error).message; }
+      expect(msg).toContain('보이는 ASCII');
+      if (pw) expect(msg).not.toContain(pw);
+    }
+  });
+
+  it('[T-P1-18] findSecretLeaks — 원문 · URL 인코딩 · %XX · base64 꼴을 찾고 이름만 돌려준다', () => {
+    const secrets = { app: 'p@ss:w/rd#1234', owner: 'Owner-Secret-9876', short: 'abc' };
+    expect(findSecretLeaks('nothing here', secrets)).toEqual([]);
+    expect(findSecretLeaks('x p@ss:w/rd#1234 y', secrets)).toEqual(['app']);
+    expect(findSecretLeaks(`postgres://neodb_app:${encodeURIComponent(secrets.app)}@h/db`, secrets)).toEqual(['app']);
+    expect(findSecretLeaks(`postgres://neodb_app:${(percentEncodeAll(secrets.app) as string).toUpperCase()}@h/db`, secrets)).toEqual(['app']);
+    expect(findSecretLeaks(Buffer.from(secrets.owner).toString('base64'), secrets)).toEqual(['owner']);
+    // JSON 문자열 안(docker inspect · compose config --format json)에서는 " · 역슬래시가 이스케이프된다 — 그 꼴 · Base64 URL 꼴도 찾는다(TP118-07)
+    const tricky = { quoted: `Quote"and${String.fromCharCode(92)}slash-1234` };
+    expect(findSecretLeaks(JSON.stringify({ Env: [`PW=${tricky.quoted}`] }), tricky)).toEqual(['quoted']);
+    expect(findSecretLeaks(Buffer.from(secrets.app).toString('base64url'), secrets)).toEqual(['app']);
+    expect(findSecretLeaks(`x ${encodeURIComponent(secrets.app).toLowerCase()} y`, secrets)).toEqual(['app']);
+    expect(findSecretLeaks('abc abc', secrets)).toEqual([]);
+    expect(findSecretLeaks(undefined, secrets)).toEqual([]);
+    expect(percentEncodeAll('a@')).toBe('%61%40');
+  });
+});

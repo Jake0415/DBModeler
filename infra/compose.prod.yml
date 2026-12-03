@@ -1,0 +1,221 @@
+# NeoDB 운영 compose (T-P1-18 — 인프라 03 §5 컨테이너 구성 · §8 보안 · §14 I-01 · I-04, 상태 확인 04 §3.2)
+#
+# 실행 순서(오프라인 설치 · 다이제스트 대조 · 첫 관리자 시드는 T-P1-15 · I-05 `neodb.sh install` 몫):
+#   1) 이미지     node scripts/prod-images.mjs                     → neodb/api · neodb/postgres :<주.부.수정>-b<빌드일> + dist/images/(목록 JSON · SBOM)
+#   2) 비밀 파일  node scripts/prod-secrets.mjs --dir <저장소 밖 폴더>  → neodb-secret-db-* (평문 5 + SCRAM 검증값 4). 운영 서버에서는
+#                 읽는 컨테이너 UID 소유 · 0400으로 둔다(03 §17.3): *-app · *-owner = 1000, *-super · *-scram = 999
+#   3) 확인       NEODB_VERSION=<태그> NEODB_SECRETS_DIR=<폴더> docker compose -f infra/compose.prod.yml config
+#   4) 기동       같은 변수로 … up -d   (postgres healthy → db-migrate 성공 종료 → api 2개 기동 → /readyz)
+#   기동 점검     node scripts/prod-compose-check.mjs              (시험 전용 프로젝트 이름으로 띄워 ① ~ ⑨ 확인 뒤 내림)
+#
+# 필수 변수(기본값 없음 — 빠지면 config가 실패한다):
+#   NEODB_VERSION      이미지 태그 <주.부.수정>-b<빌드일>. latest는 쓰지 않는다(03 §5.0)
+#   NEODB_SECRETS_DIR  비밀 파일 폴더(저장소 밖). 비밀번호는 이 파일들에만 있다 — environment · .env · 이미지에 없다(03 §8)
+# 선택 변수: NEODB_SESSION_IDLE_MIN(30) · NEODB_SESSION_ABSOLUTE_HOURS(12) · NEODB_PERMS_CHECK(enforce)
+#
+# 이름: 프로젝트 이름이 neodb일 때 컨테이너 neodb-postgres · neodb-db-migrate · neodb-api-1 · neodb-api-2, 네트워크 neodb-net-*,
+#   볼륨 neodb-pgdata · neodb-files(03 §5.0 · §5.1 표). 이름을 ${COMPOSE_PROJECT_NAME}으로 만들어, 시험이 `-p <다른 이름>`으로 띄우면
+#   컨테이너 · 네트워크 · 볼륨이 모두 그 이름으로 따로 생긴다(운영 · 개발 neodb-dev-* 와 겹치지 않는다).
+#
+# 아직 없는 서비스(그 앱 · 이미지가 생기는 작업에서 같은 틀 — 보안 앵커 · 로그 · 자원 제한 · 정책 표 scripts/prod-lib.mjs — 로 더한다):
+#   web(neodb-web — T-P1-19 nginx: neodb-net-edge + neodb-net-app, 호스트 443) · erd-collab(collab 앱 작업: net-app + net-data) ·
+#   job-worker(T-P2-200: net-app + net-data, 파일 볼륨) · backup(T-P1-15: net-data, neodb-pgwal-archive)
+name: neodb
+
+# 로그: stdout → Docker local 드라이버, 100MB × 10 회전(03:161)
+x-logging: &logging
+  driver: local
+  options:
+    max-size: 100m
+    max-file: "10"
+
+# 모든 컨테이너 공통 보안(03:159): 읽기 전용 루트 · 권한(capabilities) 전부 제거 · 새 권한 금지 · PID 1 = docker-init(신호 전달 · 좀비 회수)
+x-hardening: &hardening
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  init: true
+  # 원격에서 받지 않는다 — 반입해 docker load 한 이미지만(03 §17.3)
+  pull_policy: never
+  logging: *logging
+
+services:
+  # 6. 데이터베이스 — PostgreSQL 18 + 역할 4개 · 초기 설정(03 §5.0). 호스트 포트를 열지 않는다(03:160).
+  postgres:
+    <<: *hardening
+    image: neodb/postgres:${NEODB_VERSION:?NEODB_VERSION(이미지 태그 <주.부.수정>-b<빌드일>)이 필요합니다}
+    container_name: ${COMPOSE_PROJECT_NAME}-postgres
+    # 공식 이미지의 postgres 사용자 — 루트로 시작하지 않으므로 진입점이 chown · 사용자 전환을 하지 않아 추가 권한이 필요 없다
+    user: "999:999"
+    environment:
+      POSTGRES_DB: neodb
+      POSTGRES_USER: postgres
+      # 슈퍼유저 비밀번호는 파일로(공식 이미지의 *_FILE). 역할 4개는 SCRAM 검증값 파일(F-147 — 이미지의 00-neodb-role-secrets.sh)
+      POSTGRES_PASSWORD_FILE: /run/secrets/neodb-secret-db-super
+      # 인코딩 · 정렬은 개발과 같게(§6.1). 컨테이너 안 접속도 비밀번호 없이 열어 두지 않는다:
+      # 유닉스 소켓 = peer(OS 사용자 postgres만), TCP = scram-sha-256(127.0.0.1 포함 — 기본값 trust를 쓰지 않는다)
+      POSTGRES_INITDB_ARGS: "--encoding=UTF8 --locale=C --auth-local=peer --auth-host=scram-sha-256"
+      NEODB_PERMS_CHECK: ${NEODB_PERMS_CHECK:-enforce}
+    secrets:
+      - neodb-secret-db-super
+      - neodb-secret-db-owner-scram
+      - neodb-secret-db-app-scram
+      - neodb-secret-db-ro-scram
+      - neodb-secret-db-backup-scram
+    volumes:
+      # 18 이미지는 PGDATA=/var/lib/postgresql/18/docker — 상위 폴더를 마운트(개발 compose와 같음)
+      - neodb-pgdata:/var/lib/postgresql
+      # neodb-pgwal-archive(WAL 보관)는 백업 도구가 archive_command와 함께 붙인다(I-06 · T-P1-15).
+      # 주의: postgresql.conf는 archive_mode=on인데 archive_command가 비어 있어 그 전까지 WAL이 neodb-pgdata에 쌓인다(T-P1-17 설정 주석)
+    tmpfs:
+      - /var/run/postgresql:size=16m,uid=999,gid=999,mode=0775,noexec,nosuid,nodev
+      - /tmp:size=64m,mode=1777,noexec,nosuid,nodev
+    networks:
+      neodb-net-data:
+        aliases: [neodb-postgres]
+    # 자원(03 §5.2): 3 CPU · 12GB. shm_size = 병렬 질의가 쓰는 동적 공유 메모리(/dev/shm) 자리 —
+    #   shared_buffers(8GB)는 mmap이라 /dev/shm을 쓰지 않는다. work_mem 32MB × hash_mem_multiplier 2 × (리더 + 병렬 2) ≈ 192MB/질의, 동시 5개 여유로 1GB.
+    cpus: 3
+    mem_limit: 12g
+    memswap_limit: 12g
+    shm_size: 1g
+    # max_connections 100 + 병렬 작업자 8 + 배경 프로세스 ~10 + 상태 확인 · 운영자 psql 여유
+    pids_limit: 512
+    healthcheck:
+      # TCP로 본다 — 초기화 중 임시 서버는 유닉스 소켓만 열므로, 소켓으로 보면 초기화가 끝나기 전에 healthy가 되어 db-migrate가 먼저 붙는다
+      test: ["CMD", "pg_isready", "-q", "-h", "127.0.0.1", "-p", "5432", "-U", "postgres", "-d", "neodb"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 120s
+      start_interval: 2s
+    restart: always
+    # 빠른 종료(SIGINT)로 연결을 끊고 체크포인트까지 기다린다
+    stop_signal: SIGINT
+    stop_grace_period: 90s
+
+  # 7. DB 구조 올리기 — 배포 때 한 번 실행하고 끝(03 §5.0). 구조 변경 계정(neodb_owner)은 이 컨테이너만 쓴다.
+  db-migrate:
+    <<: *hardening
+    image: neodb/api:${NEODB_VERSION:?NEODB_VERSION(이미지 태그 <주.부.수정>-b<빌드일>)이 필요합니다}
+    container_name: ${COMPOSE_PROJECT_NAME}-db-migrate
+    user: "1000:1000"
+    command: ["node", "packages/db/dist/scripts/migrate.js"]
+    environment:
+      NODE_ENV: production
+      # 진입 스크립트가 /run/secrets/neodb-secret-db-owner를 읽어 DATABASE_OWNER_URL을 이 프로세스에만 넣는다
+      NEODB_DB_ROLE: owner
+      NEODB_DB_HOST: neodb-postgres
+      NEODB_DB_PORT: "5432"
+      NEODB_DB_NAME: neodb
+      NEODB_PERMS_CHECK: ${NEODB_PERMS_CHECK:-enforce}
+    secrets:
+      - neodb-secret-db-owner
+    tmpfs:
+      - /tmp:size=16m,mode=1777,noexec,nosuid,nodev
+    networks:
+      - neodb-net-data
+    # 설계 표는 ‘—’ — 일회성이라 api보다 작게
+    cpus: 0.5
+    mem_limit: 512m
+    memswap_limit: 512m
+    pids_limit: 128
+    depends_on:
+      postgres:
+        condition: service_healthy
+    # 종료 코드로 판단한다(0이 아니면 api가 뜨지 않는다 — 03:254)
+    restart: "no"
+
+  # 2 · 3. 업무 API 두 개 — neodb-api-1 · neodb-api-2(03 §5.0). 호스트 포트 없음 — neodb-web(nginx, T-P1-19)이 neodb-net-app으로만 부른다.
+  api:
+    <<: *hardening
+    image: neodb/api:${NEODB_VERSION:?NEODB_VERSION(이미지 태그 <주.부.수정>-b<빌드일>)이 필요합니다}
+    user: "1000:1000"
+    deploy:
+      replicas: 2
+    environment:
+      # 쿠키 Secure(apps/api auth.controller) — 비밀 아닌 값만 둔다. 시드 · 시험 값(SEED_* · TEST_PASSWORD)은 넣지 않는다:
+      # 첫 관리자 시드는 I-05 `neodb.sh install` 몫이다
+      NODE_ENV: production
+      API_PORT: "4310"
+      SESSION_IDLE_MIN: ${NEODB_SESSION_IDLE_MIN:-30}
+      SESSION_ABSOLUTE_HOURS: ${NEODB_SESSION_ABSOLUTE_HOURS:-12}
+      # 진입 스크립트가 /run/secrets/neodb-secret-db-app을 읽어 DATABASE_URL(neodb_app)을 이 프로세스에만 넣는다
+      NEODB_DB_ROLE: app
+      NEODB_DB_HOST: neodb-postgres
+      NEODB_DB_PORT: "5432"
+      NEODB_DB_NAME: neodb
+      NEODB_PERMS_CHECK: ${NEODB_PERMS_CHECK:-enforce}
+    secrets:
+      - neodb-secret-db-app
+    volumes:
+      # 업로드 · 산출물(03 §6.2) — 두 api가 같이 쓴다
+      - neodb-files:/data/files
+    tmpfs:
+      - /tmp:size=64m,mode=1777,noexec,nosuid,nodev
+    networks:
+      - neodb-net-app
+      - neodb-net-data
+    # 자원(03 §5.2): 1 CPU · 1GB 각
+    cpus: 1
+    mem_limit: 1g
+    memswap_limit: 1g
+    # Node 스레드 ~15(libuv 4 + V8) + argon2 작업 + 상태 확인용 node 한 번(~12) — 넉넉히, 포크 폭주는 막는 값
+    pids_limit: 256
+    healthcheck:
+      # 준비됨 = DB 질의 1회 성공(04 §3.2). slim 이미지에 curl이 없어 node로 본다. 기동 순서 · status 판단용이다 —
+      # compose는 healthcheck 실패로 재시작하지 않는다(DB가 끊겨도 재시작하지 않고 ‘준비 안 됨’으로 둔다, 04:55)
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:'+(process.env.API_PORT||4310)+'/readyz',{signal:AbortSignal.timeout(3000)}).then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+      start_interval: 2s
+    depends_on:
+      postgres:
+        condition: service_healthy
+      db-migrate:
+        condition: service_completed_successfully
+    # 자기 감시가 종료 코드 70으로 끝내면 다시 띄운다(04:54 — 자기 감시 자체는 BE 몫 O-02 · F-174).
+    # DB를 복원한 뒤에는 api를 다시 시작한다(followups F-168 — 절차는 T-P1-15).
+    restart: always
+    stop_grace_period: 30s
+
+networks:
+  # 사용자 입구 — neodb-web만 붙는다(호스트 443 공개). 지금 붙는 서비스 없음 — T-P1-19가 neodb-web을 여기와 neodb-net-app에 붙인다
+  neodb-net-edge:
+    name: ${COMPOSE_PROJECT_NAME}-net-edge
+  # web ↔ api · erd-collab · job-worker. 지금은 바깥으로 나갈 일이 없어 내부 전용으로 둔다 —
+  # SSO IdP(443) · SMTP(25/587) 아웃바운드(03 §4)는 B3 작업에서 다시 정한다(전용 아웃바운드 네트워크 또는 프록시)
+  neodb-net-app:
+    name: ${COMPOSE_PROJECT_NAME}-net-app
+    internal: true
+  # DB에 붙는 컨테이너만. 바깥으로 나가는 길이 없다(03 §4 ‘서버 → 인터넷 차단’ · 03:160)
+  neodb-net-data:
+    name: ${COMPOSE_PROJECT_NAME}-net-data
+    internal: true
+
+volumes:
+  neodb-pgdata:
+    name: ${COMPOSE_PROJECT_NAME}-pgdata
+  neodb-files:
+    name: ${COMPOSE_PROJECT_NAME}-files
+
+# 비밀값은 파일로만 — 컨테이너 안 /run/secrets/<이름>(03 §5.1 · §8). 역할마다 값이 달라 neodb-secret-db-<역할>로 나눈다.
+# compose 단독(swarm 아님)의 file 비밀은 호스트 파일을 그대로 붙인다(bind) — uid · mode를 여기 적어도 적용되지 않으므로
+# 호스트에서 읽는 컨테이너 UID 소유 · 0400으로 두고(03 §17.3), 진입 스크립트가 권한을 확인한다(NEODB_PERMS_CHECK=enforce).
+secrets:
+  neodb-secret-db-super:
+    file: ${NEODB_SECRETS_DIR:?NEODB_SECRETS_DIR(비밀 파일 폴더 — 저장소 밖)이 필요합니다}/neodb-secret-db-super
+  neodb-secret-db-owner:
+    file: ${NEODB_SECRETS_DIR:?NEODB_SECRETS_DIR(비밀 파일 폴더 — 저장소 밖)이 필요합니다}/neodb-secret-db-owner
+  neodb-secret-db-app:
+    file: ${NEODB_SECRETS_DIR:?NEODB_SECRETS_DIR(비밀 파일 폴더 — 저장소 밖)이 필요합니다}/neodb-secret-db-app
+  neodb-secret-db-owner-scram:
+    file: ${NEODB_SECRETS_DIR:?NEODB_SECRETS_DIR(비밀 파일 폴더 — 저장소 밖)이 필요합니다}/neodb-secret-db-owner-scram
+  neodb-secret-db-app-scram:
+    file: ${NEODB_SECRETS_DIR:?NEODB_SECRETS_DIR(비밀 파일 폴더 — 저장소 밖)이 필요합니다}/neodb-secret-db-app-scram
+  neodb-secret-db-ro-scram:
+    file: ${NEODB_SECRETS_DIR:?NEODB_SECRETS_DIR(비밀 파일 폴더 — 저장소 밖)이 필요합니다}/neodb-secret-db-ro-scram
+  neodb-secret-db-backup-scram:
+    file: ${NEODB_SECRETS_DIR:?NEODB_SECRETS_DIR(비밀 파일 폴더 — 저장소 밖)이 필요합니다}/neodb-secret-db-backup-scram

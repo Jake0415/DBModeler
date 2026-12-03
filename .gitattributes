@@ -2,3 +2,12 @@
 # Windows CRLF 체크아웃에서 해시가 달라진다(F-127, T-P1-17). 되돌리기 SQL도 해시 점검 기준이 같다.
 packages/db/migrations/** text eol=lf
 packages/db/rollback/** text eol=lf
+
+# 컨테이너 안에서 읽는 파일은 체크아웃(core.autocrlf)과 무관하게 LF — CRLF면 sh 진입 스크립트의 #! 줄이 깨진다(T-P1-18).
+# 이미지에 넣는 postgres 초기화 SQL · 설정도 빌드 PC와 무관하게 같은 바이트가 되게 한다.
+*.sh text eol=lf
+*.Dockerfile text eol=lf
+.dockerignore text eol=lf
+infra/docker/** text eol=lf
+infra/postgres/** text eol=lf
+infra/compose.prod*.yml text eol=lf

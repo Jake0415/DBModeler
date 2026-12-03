@@ -1,0 +1,46 @@
+# 이미지 빌드 문맥(저장소 루트) — 허용 목록 방식: 먼저 전부 빼고, 이미지에 필요한 것만 다시 넣는다(T-P1-18, 인프라 03 §8).
+# 빠지는 것(다시 넣지 않음): .git · .env* (.env.example 포함 — 이미지가 읽지 않고 개발용 비밀번호 글자가 들어 있다) ·
+#   infra/data(개발 DB 데이터) · docs · e2e · spikes · scripts · NeoDB-mockups* · *.zip · .claude · .codex · .agents ·
+#   .playwright* · .trace · .test-history · coverage — 새 폴더가 생겨도 기본은 제외다.
+*
+
+# 의존성 잠금 · workspace 선언
+!package.json
+!package-lock.json
+!tsconfig.base.json
+
+# api 이미지: api와 api가 쓰는 workspace 소스 (web · api-client는 npm ci가 잠금과 맞춰 보는 package.json만)
+!apps/
+apps/*
+!apps/api/
+!apps/web/
+apps/web/*
+!apps/web/package.json
+apps/api/openapi
+!packages/
+packages/*
+!packages/domain/
+!packages/rules/
+!packages/db/
+!packages/api-client/
+packages/api-client/*
+!packages/api-client/package.json
+packages/db/rollback
+packages/db/drizzle.config.ts
+
+# 이미지에 넣는 진입 스크립트 · postgres 초기화
+!infra/
+infra/*
+!infra/docker/
+!infra/postgres/
+infra/postgres/postgresql.dev.conf
+
+# 어느 깊이에서든 빼는 것 — 이미지 안에서 다시 설치 · 빌드한다
+**/node_modules
+**/dist
+**/coverage
+**/test
+**/*.tsbuildinfo
+**/.env*
+**/*.Dockerfile
+**/*.md
