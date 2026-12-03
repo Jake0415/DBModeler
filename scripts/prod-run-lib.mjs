@@ -296,8 +296,9 @@ export function runComposeCheck({ exec, root, tag, project = 'neodb-t18check', c
   if (!/^neodb-[a-z0-9]+$/.test(project) || project === 'neodb-dev') throw new Error(`시험 프로젝트 이름은 neodb-<영문 · 숫자> 꼴이어야 합니다(운영 이름 neodb와 달라야 함): ${project}`);
   const results = [];
   const info = { tag, project, composeFiles, permsCheck: null, notes: [] };
+  // 만들기 전에 본다 — 저장소 안에는 잠깐이라도 비밀 폴더를 만들지 않는다
+  if (isInside(resolve(tmpRoot), resolve(root))) throw new Error('임시 비밀 폴더가 저장소 안입니다 — tmpRoot를 저장소 밖으로');
   const secretsDir = mkdtempSync(join(tmpRoot, 'neodb-t18check-'));
-  if (isInside(secretsDir, resolve(root))) { rmSync(secretsDir, { recursive: true, force: true }); throw new Error('임시 비밀 폴더가 저장소 안입니다 — tmpRoot를 저장소 밖으로'); }
   const secrets = {};
   const baseEnv = { ...process.env };
   for (const k of ['COMPOSE_PROJECT_NAME', 'COMPOSE_FILE', 'NEODB_VERSION', 'NEODB_SECRETS_DIR', 'NEODB_PERMS_CHECK']) delete baseEnv[k];
