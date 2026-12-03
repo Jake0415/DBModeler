@@ -1,10 +1,18 @@
 // T-P1-11a — main 전용 관문 DB 준비(scripts/e2e-db-prepare-lib.mjs) 판정 · 실행 순서
 // 안전장치: ① worktree 거부 ② DB 이름 허용 목록(neodb_gate · neodb_gate_tpl) ③ --dry-run 은 DB · Docker 를 건드리지 않음
 // ④ .env 는 --write-env 일 때만 백업 뒤 두 주소의 DB 이름만 바꾼다. 실행 순서는 가짜 exec 가 받은 명령으로 확인한다(실제 Docker 없음).
+// 수정 1(리뷰 TP111A-01 ~ 04): 실행 허용 판정(GIT_* 지운 환경 · 스크립트 실제 경로 = 기본 체크아웃 · main 브랜치) · 첫 DB 변경 전 접속 대상 확인
+// (pg-connection-string 규칙 — pg 가 실제로 쓰는 것) · seed 출력의 임시 비밀번호 가림 · --write-env 안전 변환(parseEnv 표기 보존 + 다시 읽어 검증).
+import { createRequire } from 'node:module';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { parseEnv } from 'node:util';
 import { describe, expect, it } from 'vitest';
 import {
   ALLOWED_DBS, GATE_DB, GATE_TEMPLATE_DB, assertAllowedDb, backupName, buildSteps, envWithDb, isWorktree, parseArgs,
-  replaceDbName, rewriteEnvText, runPrepare,
+  replaceDbName, rewriteEnvText, runPrepare, gitEnv, judgeCheckout, checkDbTarget, publishedPorts, redactSecrets, loadPgParse, nodeDeps,
 // @ts-expect-error — .mjs 도구 스크립트(타입 선언 없음)
 } from '../e2e-db-prepare-lib.mjs';
 
@@ -16,10 +24,21 @@ const ENV_TEXT = [
   '',
 ].join('\r\n');
 
+const ROOT = fileURLToPath(new URL('../..', import.meta.url));
+// pg 가 실제로 주소를 푸는 함수(packages/db → pg → pg-connection-string) — 시험이 따로 찾아 둔다(lib 의 loadPgParse 와 별개)
+const pgRequire = createRequire(createRequire(path.join(ROOT, 'packages', 'db', 'package.json')).resolve('pg'));
+const realParse = (pgRequire('pg-connection-string') as { parse: (s: string) => Record<string, unknown> }).parse;
+const SECRET = 'Tmp-Secret-9f8e7d';
+
 // Windows 에서 path.join 이 \ 를 쓰므로 가짜 파일 경로는 / 로 맞춘다
 const slash = (p: string) => p.split(String.fromCharCode(92)).join('/');
 type Call = { cmd: string; args: string[]; env?: Record<string, string | undefined> };
-function harness(over: { worktree?: boolean; running?: string; failOn?: (c: Call) => boolean; tplExists?: boolean; envText?: string | null } = {}) {
+type NpmOut = { code?: number; stdout?: string; stderr?: string };
+type Over = {
+  worktree?: boolean; branch?: string | null; running?: string; ports?: string | null; failOn?: (c: Call) => boolean; tplExists?: boolean;
+  envText?: string | null; npmOut?: Record<string, NpmOut>; failWrite?: (p: string, opts?: { exclusive?: boolean }) => boolean;
+};
+function harness(over: Over = {}) {
   const calls: Call[] = [];
   const out: string[] = [];
   const err: string[] = [];
@@ -30,18 +49,38 @@ function harness(over: { worktree?: boolean; running?: string; failOn?: (c: Call
     calls.push(c);
     if (over.failOn?.(c)) return { code: 3, stdout: '', stderr: '실패 사유' };
     if (cmd === 'git') {
-      return over.worktree
-        ? { code: 0, stdout: 'D:/project/DBModeler/.git/worktrees/t1\nD:/project/DBModeler/.git\n', stderr: '' }
-        : { code: 0, stdout: 'D:/project/DBModeler/.git\nD:/project/DBModeler/.git\n', stderr: '' };
+      // 실제 spawn 처럼 env 를 주지 않으면 부모 환경을 물려받는다. 물려받은 GIT_DIR 은 다른 저장소(그 저장소는 main 체크아웃 · main 브랜치)를 가리킨다.
+      const env = opts.env ?? deps.env;
+      const other = Boolean(env.GIT_DIR);
+      const wt = !other && over.worktree;
+      const vals: Record<string, string> = {
+        '--show-toplevel': other ? '/other' : '/repo',
+        '--git-dir': other ? '/other/.git' : wt ? '/main/.git/worktrees/t1' : '/repo/.git',
+        '--git-common-dir': other ? '/other/.git' : wt ? '/main/.git' : '/repo/.git',
+      };
+      if (args.includes('rev-parse')) return { code: 0, stdout: `${args.filter((a) => a in vals).map((a) => vals[a]).join('\n')}\n`, stderr: '' };
+      if (args.includes('symbolic-ref')) {
+        const ref = other || over.branch === undefined ? 'refs/heads/main' : over.branch;
+        return ref ? { code: 0, stdout: `${ref}\n`, stderr: '' } : { code: 1, stdout: '', stderr: '' };
+      }
+      return { code: 129, stdout: '', stderr: 'unknown git call' };
     }
     if (cmd === 'docker' && args[0] === 'inspect') return { code: 0, stdout: `${over.running ?? 'true'}\n`, stderr: '' };
+    if (cmd === 'docker' && args[0] === 'port') return over.ports === null ? { code: 1, stdout: '', stderr: 'no public port' } : { code: 0, stdout: over.ports ?? '0.0.0.0:55432\n[::]:55432\n', stderr: '' };
+    if (cmd === 'npm') { const o = over.npmOut?.[args[1]]; if (o) return { code: o.code ?? 0, stdout: o.stdout ?? '', stderr: o.stderr ?? '' }; }
     if (cmd === 'docker' && args.includes('-tA') && args.join(' ').includes('pg_database')) return { code: 0, stdout: over.tplExists ? '1\n' : '', stderr: '' };
     return { code: 0, stdout: '', stderr: '' };
   };
   const deps = {
-    cwd: '/repo', env: {} as Record<string, string | undefined>, exec,
+    cwd: '/repo', scriptRoot: '/repo', realpath: (p: string) => p, loadPgParse: () => realParse,
+    env: {} as Record<string, string | undefined>, exec,
     readFile: (raw: string) => { const p = slash(raw); if (!(p in files)) throw Object.assign(new Error('없음'), { code: 'ENOENT' }); return files[p]; },
-    writeFile: (p: string, s: string) => { files[slash(p)] = s; },
+    writeFile: (raw: string, s: string, opts?: { exclusive?: boolean }) => {
+      const p = slash(raw);
+      if (over.failWrite?.(p, opts)) throw Object.assign(new Error('쓰기 실패'), { code: 'EACCES' });
+      if (opts?.exclusive && p in files) throw Object.assign(new Error('이미 있음'), { code: 'EEXIST' });
+      files[p] = s;
+    },
     log: (s: string) => out.push(s), error: (s: string) => err.push(s),
     now: () => new Date(2026, 11, 3, 14, 5, 9),
     sqlFile: '/repo/infra/postgres/initdb/20-database.sql',
@@ -103,9 +142,9 @@ describe('e2e:db:prepare — 판정 함수', () => {
     expect(backupName(new Date(2026, 11, 3, 14, 5, 9))).toBe('.env.gate-backup-20261203-140509');
   });
 
-  it('단계 순서: 컨테이너 확인 → TEMPLATE 새로 → 20-database.sql → migrate → seed → seed:test → TEMPLATE 표시 → neodb_gate 복제 → 20-database.sql', () => {
+  it('단계 순서: 컨테이너 확인 → 접속 대상 확인 → TEMPLATE 새로 → 20-database.sql → migrate → seed → seed:test → TEMPLATE 표시 → neodb_gate 복제 → 20-database.sql', () => {
     expect(buildSteps().map((s: { id: string }) => s.id)).toEqual([
-      'container', 'drop-template', 'create-template', 'db-sql-template', 'migrate', 'seed', 'seed-test', 'mark-template', 'drop-gate', 'create-gate', 'db-sql-gate',
+      'container', 'check-targets', 'drop-template', 'create-template', 'db-sql-template', 'migrate', 'seed', 'seed-test', 'mark-template', 'drop-gate', 'create-gate', 'db-sql-gate',
     ]);
   });
 });
@@ -115,7 +154,7 @@ describe('e2e:db:prepare — 실행(runPrepare)', () => {
     const h = harness({ worktree: true });
     expect(await runPrepare([], h.deps)).toBe(2);
     expect(h.err.join('\n')).toMatch(/main 체크아웃에서만/);
-    expect(h.calls.map((c) => c.cmd)).toEqual(['git']);
+    expect(h.calls.every((c) => c.cmd === 'git')).toBe(true);
   });
 
   it('--dry-run 은 할 일만 출력 — worktree 에서도 출력하고(실제 실행은 거부된다고 알림) git 밖의 명령은 부르지 않는다', async () => {
@@ -126,7 +165,7 @@ describe('e2e:db:prepare — 실행(runPrepare)', () => {
     expect(text).toMatch(/neodb_gate_tpl/);
     expect(text).toMatch(/worktree/);
     expect(text).not.toMatch(/neodb-app-dev|neodb-owner-dev/); // 비밀번호가 든 주소를 찍지 않는다
-    expect(h.calls.map((c) => c.cmd)).toEqual(['git']);
+    expect(h.calls.every((c) => c.cmd === 'git')).toBe(true);
   });
 
   it('git 판정이 실패하면 멈춘다(main 으로 치지 않는다)', async () => {
@@ -191,9 +230,9 @@ describe('e2e:db:prepare — 실행(runPrepare)', () => {
 
   it('프로세스 환경의 주소가 .env 보다 우선(packages/db --env-file-if-exists 와 같은 규칙)', async () => {
     const h = harness();
-    h.deps.env = { DATABASE_URL: 'postgres://a:b@h:2/neodb', DATABASE_OWNER_URL: 'postgres://o:p@h:2/neodb' };
+    h.deps.env = { DATABASE_URL: 'postgres://neodb_app:envpw@127.0.0.1:55432/neodb', DATABASE_OWNER_URL: 'postgres://neodb_owner:envpw@127.0.0.1:55432/neodb' };
     expect(await runPrepare([], h.deps)).toBe(0);
-    expect(h.calls.find((c) => c.cmd === 'npm')?.env?.DATABASE_OWNER_URL).toBe('postgres://o:p@h:2/neodb_gate_tpl');
+    expect(h.calls.find((c) => c.cmd === 'npm')?.env?.DATABASE_OWNER_URL).toBe('postgres://neodb_owner:envpw@127.0.0.1:55432/neodb_gate_tpl');
   });
 
   it('개발 컨테이너가 떠 있지 않으면 아무것도 만들지 않고 멈춘다(종료 1)', async () => {
@@ -203,9 +242,9 @@ describe('e2e:db:prepare — 실행(runPrepare)', () => {
     expect(sqlOf(h.calls)).toEqual([]);
   });
 
-  it('중간 단계가 실패하면 거기서 멈추고 종료 1 — 뒤 단계(TEMPLATE 표시 · 복제)는 돌지 않는다', async () => {
+  it('중간 단계가 실패하면 거기서 멈추고 그 종료 코드로 끝난다 — 뒤 단계(TEMPLATE 표시 · 복제)는 돌지 않는다', async () => {
     const h = harness({ failOn: (c) => c.cmd === 'npm' && c.args.includes('db:seed') });
-    expect(await runPrepare([], h.deps)).toBe(1);
+    expect(await runPrepare([], h.deps)).toBe(3); // npm 단계 실패는 그 종료 코드를 그대로(TP111A-03)
     expect(h.err.join('\n')).toMatch(/seed/);
     expect(sqlOf(h.calls).some((s: string) => s.includes('IS_TEMPLATE true'))).toBe(false);
   });
@@ -214,5 +253,317 @@ describe('e2e:db:prepare — 실행(runPrepare)', () => {
     const h = harness({ envText: null });
     expect(await runPrepare([], h.deps)).toBe(1);
     expect(h.err.join('\n')).toMatch(/DATABASE_URL/);
+  });
+});
+
+const APP = 'postgres://neodb_app:neodb-app-dev@localhost:55432/neodb';
+const OWN = 'postgres://neodb_owner:neodb-owner-dev@localhost:55432/neodb';
+const allText = (h: { out: string[]; err: string[] }) => [...h.out, ...h.err].join('\n');
+const dbChanges = (calls: Call[]) => calls.filter((c) => c.cmd === 'docker' && (c.args.includes('psql') || c.args[0] === 'cp'));
+
+describe('TP111A-01 실행 허용 판정 — GIT_* 지운 환경 · 스크립트 실제 경로 = 기본 체크아웃 · main 브랜치', () => {
+  it('git 을 부를 환경은 상속된 GIT_* 를 모두 지운다(대소문자 무관) — 다른 값은 그대로', () => {
+    const e = gitEnv({ GIT_DIR: '/x/.git', GIT_WORK_TREE: '/x', GIT_COMMON_DIR: '/x/.git', git_index_file: 'i', GIT_CONFIG_PARAMETERS: "'core.worktree=/x'", PATH: 'p', DATABASE_URL: 'u' });
+    expect(e).toEqual({ PATH: 'p', DATABASE_URL: 'u' });
+  });
+
+  it('[GIT_DIR] 상속된 GIT_DIR 이 다른 저장소(main)를 가리켜도 worktree 판정을 우회하지 못한다 — 종료 2 · DB 변경 없음', async () => {
+    const h = harness({ worktree: true });
+    h.deps.env = { GIT_DIR: '/other/.git', GIT_WORK_TREE: '/other' };
+    expect(await runPrepare([], h.deps)).toBe(2);
+    expect(h.err.join('\n')).toMatch(/worktree/);
+    expect(h.calls.every((c) => c.cmd === 'git')).toBe(true);
+    for (const c of h.calls) expect(Object.keys(c.env ?? { missing: 1 }).some((k) => /^GIT_/i.test(k))).toBe(false);
+  });
+
+  it('[다른 브랜치] main 체크아웃이라도 브랜치가 main 이 아니면 거부 — 종료 2 · 이유 한 줄 · DB 변경 없음', async () => {
+    const h = harness({ branch: 'refs/heads/feature/x' });
+    expect(await runPrepare([], h.deps)).toBe(2);
+    expect(h.err).toHaveLength(1);
+    expect(h.err[0]).toMatch(/main 브랜치/);
+    expect(h.err[0]).toMatch(/feature\/x/);
+    expect(h.calls.every((c) => c.cmd === 'git')).toBe(true);
+  });
+
+  it('HEAD 가 분리되어 있으면(브랜치 없음) 거부', async () => {
+    const h = harness({ branch: null });
+    expect(await runPrepare([], h.deps)).toBe(2);
+    expect(h.err[0]).toMatch(/분리/);
+  });
+
+  it('[worktree] worktree 는 거부 — 판정 결과에 worktree 를 적는다', async () => {
+    const h = harness({ worktree: true });
+    expect(await runPrepare([], h.deps)).toBe(2);
+    expect(h.err[0]).toMatch(/worktree/);
+  });
+
+  it('스크립트 실제 경로가 체크아웃 최상위가 아니면(다른 저장소 안에 복사 · 링크된 스크립트) 거부', async () => {
+    const h = harness();
+    h.deps.scriptRoot = '/elsewhere';
+    expect(await runPrepare([], h.deps)).toBe(2);
+    expect(h.err[0]).toMatch(/최상위/);
+    // git 은 스크립트 위치에서 부른다(-C <스크립트 체크아웃>) — 실행한 폴더(process.cwd)가 아니라
+    expect(h.calls[0].args.slice(0, 2)).toEqual(['-C', '/elsewhere']);
+  });
+
+  it('judgeCheckout: 실제 경로(realpath)로 비교 — 링크로 들어온 경로도 같은 체크아웃이면 허용', () => {
+    const h = harness();
+    const real = (p: string) => p.replace('/link', '/repo');
+    const r = judgeCheckout({ exec: h.deps.exec, env: {}, scriptRoot: '/link', realpath: real });
+    expect(r).toMatchObject({ ok: true, reasons: [] });
+  });
+
+  it('--dry-run 은 어디서나 출력하되, 거부될 때 판정 결과(이유)를 적는다 — 허용이면 허용이라고', async () => {
+    const wt = harness({ worktree: true });
+    expect(await runPrepare(['--dry-run'], wt.deps)).toBe(0);
+    expect(wt.out.join('\n')).toMatch(/실제 실행은 거부된다 — .*worktree/);
+    const br = harness({ branch: 'refs/heads/dev' });
+    expect(await runPrepare(['--dry-run'], br.deps)).toBe(0);
+    expect(br.out.join('\n')).toMatch(/실제 실행은 거부된다 — .*main 브랜치.*dev/);
+    const ok = harness();
+    expect(await runPrepare(['--dry-run'], ok.deps)).toBe(0);
+    expect(ok.out.join('\n')).toMatch(/실행 판정: 허용/);
+    expect(ok.out.join('\n')).not.toMatch(/거부/);
+    const gitFail = harness({ failOn: (c) => c.cmd === 'git' });
+    expect(await runPrepare(['--dry-run'], gitFail.deps)).toBe(0);
+    expect(gitFail.out.join('\n')).toMatch(/실제 실행은 거부된다 — git 판정 실패/);
+  });
+});
+
+describe('TP111A-02 첫 DB 변경 전 접속 대상 확인 — 호스트 · 포트(게시 포트) · 사용자 · DB 이름', () => {
+  const ports = ['55432'];
+  const ok = { key: 'DATABASE_URL', user: 'neodb_app', db: 'neodb_gate_tpl', ports, parse: realParse };
+
+  it('checkDbTarget: 맞으면 이유 없음 — localhost · 127.0.0.1 · ::1([::1]) 허용', () => {
+    for (const host of ['localhost', '127.0.0.1', '[::1]', 'LOCALHOST']) {
+      expect(checkDbTarget(`postgres://neodb_app:pw@${host}:55432/neodb_gate_tpl`, ok)).toEqual([]);
+    }
+  });
+
+  it('[쿼리 host 덮어쓰기] 주소 칸은 localhost 라도 ?host= 가 다른 호스트면 거부(pg-connection-string 규칙)', () => {
+    const r = checkDbTarget('postgres://neodb_app:pw@localhost:55432/neodb_gate_tpl?host=db.example.com', ok);
+    expect(r.join(' ')).toMatch(/호스트 db\.example\.com/);
+    expect(checkDbTarget('postgres://neodb_app:pw@localhost:55432/neodb_gate_tpl?host=%2Ftmp', ok).join(' ')).toMatch(/호스트/);
+    expect(checkDbTarget('postgres://neodb_app:pw@/neodb_gate_tpl', ok).join(' ')).toMatch(/호스트 \(없음\)/);
+  });
+
+  it('[포트 다름] 게시 포트와 다르거나(?port= 덮어쓰기 포함) 비어 있으면 거부', () => {
+    expect(checkDbTarget('postgres://neodb_app:pw@localhost:5432/neodb_gate_tpl', ok).join(' ')).toMatch(/포트 5432/);
+    expect(checkDbTarget('postgres://neodb_app:pw@localhost:55432/neodb_gate_tpl?port=5433', ok).join(' ')).toMatch(/포트 5433/);
+    expect(checkDbTarget('postgres://neodb_app:pw@localhost/neodb_gate_tpl', ok).join(' ')).toMatch(/포트 \(없음\)/);
+  });
+
+  it('[사용자 바뀜] 앱 주소는 neodb_app, 소유 주소는 neodb_owner — ?user= 덮어쓰기도 잡는다', () => {
+    expect(checkDbTarget('postgres://neodb_owner:pw@localhost:55432/neodb_gate_tpl', ok).join(' ')).toMatch(/사용자 neodb_owner.*neodb_app/);
+    expect(checkDbTarget('postgres://neodb_app:pw@localhost:55432/neodb_gate_tpl?user=neodb', ok).join(' ')).toMatch(/사용자 neodb/);
+  });
+
+  it('[DB 이름 다름] DB 이름이 단계의 관문 DB 가 아니면 거부 · 비밀번호는 이유에 나오지 않는다', () => {
+    const r = checkDbTarget('postgres://neodb_app:S3cr3t-pw@localhost:55432/neodb', ok);
+    expect(r.join(' ')).toMatch(/DB neodb\b.*neodb_gate_tpl/);
+    expect(checkDbTarget('postgres://neodb_app:S3cr3t-pw@db.example.com:5432/neodb?user=x', ok).join(' ')).not.toMatch(/S3cr3t/);
+    // postgres:// 가 아닌 글(예: 'pw@host/db')은 풀지 않는다 — 원문 · 원문 조각을 이유에 넣지 않는다
+    expect(checkDbTarget('S3cr3t@localhost/db', ok)).toEqual(['DATABASE_URL: postgres:// 주소가 아니다']);
+    // 이름 꼴이 아닌 값(공백 · 따옴표 등)은 이유에 그대로 넣지 않는다
+    expect(checkDbTarget("postgres://neodb_app:pw@localhost:55432/a%20S3cr3t'x", ok).join(' ')).toMatch(/DB \(표시하지 않음\)/);
+  });
+
+  it('publishedPorts: docker port 출력에서 포트만 모은다(IPv4 · IPv6 같은 포트는 하나로)', () => {
+    expect(publishedPorts('0.0.0.0:55432\n[::]:55432\n')).toEqual(['55432']);
+    expect(publishedPorts('')).toEqual([]);
+  });
+
+  const cases: [string, Record<string, string>, RegExp][] = [
+    ['쿼리 host 덮어쓰기', { DATABASE_URL: `${APP}?host=db.example.com`, DATABASE_OWNER_URL: OWN }, /DATABASE_URL.*호스트 db\.example\.com/],
+    ['포트 다름', { DATABASE_URL: APP.replace('55432', '5432'), DATABASE_OWNER_URL: OWN.replace('55432', '5432') }, /포트 5432/],
+    ['사용자 바뀜', { DATABASE_URL: OWN, DATABASE_OWNER_URL: APP }, /DATABASE_URL.*사용자 neodb_owner/],
+  ];
+  for (const [name, env, msg] of cases) {
+    it(`[${name}] runPrepare 는 어떤 docker exec SQL 보다도 먼저 거부 — 종료 2 · 비밀번호 출력 없음`, async () => {
+      const h = harness();
+      h.deps.env = env;
+      expect(await runPrepare([], h.deps)).toBe(2);
+      expect(h.err.join('\n')).toMatch(msg);
+      expect(dbChanges(h.calls)).toEqual([]);
+      expect(h.calls.filter((c) => c.cmd === 'npm')).toEqual([]);
+      expect(allText(h)).not.toMatch(/neodb-app-dev|neodb-owner-dev/);
+    });
+  }
+
+  it('[포트 다름] 컨테이너 게시 포트가 주소와 다르면 거부 · 게시 포트를 알 수 없어도 거부(DB 변경 없음)', async () => {
+    const h = harness({ ports: '0.0.0.0:55433\n' });
+    expect(await runPrepare([], h.deps)).toBe(2);
+    expect(h.err.join('\n')).toMatch(/포트 55432.*55433/);
+    expect(dbChanges(h.calls)).toEqual([]);
+    const n = harness({ ports: null });
+    expect(await runPrepare([], n.deps)).toBe(2);
+    expect(n.err.join('\n')).toMatch(/게시 포트/);
+    expect(dbChanges(n.calls)).toEqual([]);
+  });
+
+  it('pg-connection-string 을 찾지 못하면 확인할 수 없으므로 거부(종료 2 · DB 변경 없음)', async () => {
+    const h = harness();
+    h.deps.loadPgParse = () => { throw new Error('Cannot find module'); };
+    expect(await runPrepare([], h.deps)).toBe(2);
+    expect(h.err.join('\n')).toMatch(/pg-connection-string/);
+    expect(dbChanges(h.calls)).toEqual([]);
+  });
+
+  it('맞는 주소면 확인 결과(비밀번호 없이)를 찍고 이어서 실행한다 — 확인은 첫 SQL 보다 앞', async () => {
+    const h = harness();
+    expect(await runPrepare([], h.deps)).toBe(0);
+    const portAt = h.calls.findIndex((c) => c.cmd === 'docker' && c.args[0] === 'port');
+    const firstSql = h.calls.findIndex((c) => c.cmd === 'docker' && c.args.includes('psql'));
+    expect(portAt).toBeGreaterThan(-1);
+    expect(portAt).toBeLessThan(firstSql);
+    expect(h.out.join('\n')).toMatch(/접속 대상 확인.*55432/);
+    expect(allText(h)).not.toMatch(/neodb-app-dev|neodb-owner-dev/);
+  });
+});
+
+describe('TP111A-03 seed 출력의 최초 관리자 임시 비밀번호 가림', () => {
+  const seedOut = `대상 DB: neodb_gate_tpl (localhost:55432, DATABASE_OWNER_URL · 사용자 neodb_owner)\n최초 관리자 admin를 만들었습니다. 임시 비밀번호(24시간, 한 번만 표시): ${SECRET}\n`;
+
+  it('redactSecrets: 비밀번호 줄 · 주소의 비밀번호 · PGPASSWORD · PASSWORD \'…\' 를 가리고 다른 줄은 그대로', () => {
+    const r = redactSecrets(seedOut);
+    expect(r).not.toContain(SECRET);
+    expect(r).toContain('최초 관리자 admin를 만들었습니다. 임시 비밀번호(24시간, 한 번만 표시): [가림]');
+    expect(r).toContain('대상 DB: neodb_gate_tpl (localhost:55432, DATABASE_OWNER_URL · 사용자 neodb_owner)');
+    expect(redactSecrets('connect postgres://neodb_owner:p%40ss@localhost:55432/x failed')).toBe('connect postgres://neodb_owner:[가림]@localhost:55432/x failed');
+    expect(redactSecrets('PGPASSWORD=abc123 psql')).toBe('PGPASSWORD=[가림]');
+    expect(redactSecrets("ALTER ROLE neodb_app PASSWORD 'xyz'")).toBe("ALTER ROLE neodb_app PASSWORD '[가림]'");
+    const cause = 'error: password authentication failed for user "neodb_owner"';
+    expect(redactSecrets(cause)).toBe(cause);
+    expect(redactSecrets('a\r\nb: 비밀번호: q\r\n')).toBe('a\r\nb: 비밀번호: [가림]\r\n');
+  });
+
+  it('db:seed · db:seed:test 표준 출력은 가린 뒤 보인다 — 화면 · 로그에 임시 비밀번호 값이 없다', async () => {
+    const h = harness({ npmOut: { 'db:seed': { stdout: seedOut }, 'db:seed:test': { stdout: `시험 계정 2개를 만들었습니다: a, b (비밀번호: ${SECRET}-t)\n` } } });
+    expect(await runPrepare([], h.deps)).toBe(0);
+    const text = allText(h);
+    expect(text).toContain('최초 관리자 admin를 만들었습니다'); // 출력은 lib 을 거쳐 보인다(가린 채로)
+    expect(text).toContain('시험 계정 2개를 만들었습니다');
+    expect(text).not.toContain(SECRET);
+  });
+
+  it('seed 가 실패하면 원인 줄(비밀번호 가림)과 그 종료 코드를 그대로 전달한다', async () => {
+    const h = harness({ npmOut: { 'db:seed': { code: 4, stdout: seedOut, stderr: `error: password authentication failed for user "neodb_owner"\nPGPASSWORD=${SECRET}\n` } } });
+    expect(await runPrepare([], h.deps)).toBe(4);
+    const err = h.err.join('\n');
+    expect(err).toContain('password authentication failed for user "neodb_owner"');
+    expect(err).toMatch(/실패: npm run db:seed .*종료 코드 4/);
+    expect(allText(h)).not.toContain(SECRET);
+    expect(sqlOf(h.calls).some((s: string) => s.includes('IS_TEMPLATE true'))).toBe(false);
+  });
+
+  it('npm 단계 종료 코드 2 는 거부 전용이라 1 로 바꿔 전달(2 = 아무것도 바꾸지 않은 거부)', async () => {
+    const h = harness({ npmOut: { 'db:migrate': { code: 2, stderr: 'boom' } } });
+    expect(await runPrepare([], h.deps)).toBe(1);
+    expect(h.err.join('\n')).toMatch(/종료 코드 2/);
+  });
+});
+
+describe('TP111A-04 --write-env 안전 변환 — parseEnv 표기 보존 · 다시 읽어 검증 · 백업 뒤 쓰기', () => {
+  const tail = 'API_PORT = 4310 # 포트\nTEST_PASSWORD="a b#c" # 시험\n';
+  const forms: [string, string, string][] = [
+    ['큰따옴표', `DATABASE_URL="${APP}"\nDATABASE_OWNER_URL="${OWN}"\n`, `DATABASE_URL="${APP}_gate"\nDATABASE_OWNER_URL="${OWN}_gate"\n`],
+    ['작은따옴표', `DATABASE_URL='${APP}'\nDATABASE_OWNER_URL='${OWN}'\n`, `DATABASE_URL='${APP}_gate'\nDATABASE_OWNER_URL='${OWN}_gate'\n`],
+    ['백틱', `DATABASE_URL=\`${APP}\`\nDATABASE_OWNER_URL=\`${OWN}\`\n`, `DATABASE_URL=\`${APP}_gate\`\nDATABASE_OWNER_URL=\`${OWN}_gate\`\n`],
+    ['= 주변 공백', `DATABASE_URL = ${APP}\nDATABASE_OWNER_URL  =  "${OWN}"\n`, `DATABASE_URL = ${APP}_gate\nDATABASE_OWNER_URL  =  "${OWN}_gate"\n`],
+    ['인라인 주석', `DATABASE_URL=${APP} # 앱 계정 ${APP}\nDATABASE_OWNER_URL="${OWN}" # 소유\n`, `DATABASE_URL=${APP}_gate # 앱 계정 ${APP}\nDATABASE_OWNER_URL="${OWN}_gate" # 소유\n`],
+    ['CRLF', `DATABASE_URL=${APP}\r\nDATABASE_OWNER_URL="${OWN}?sslmode=disable"\r\n`, `DATABASE_URL=${APP}_gate\r\nDATABASE_OWNER_URL="${OWN}_gate?sslmode=disable"\r\n`],
+    ['export 앞붙임', `export DATABASE_URL=${APP}\n  export DATABASE_OWNER_URL=${OWN}\n`, `export DATABASE_URL=${APP}_gate\n  export DATABASE_OWNER_URL=${OWN}_gate\n`],
+    ['같은 키 두 번(뒤가 이김) · 주석 줄', `# DATABASE_URL=${APP}\nDATABASE_URL=postgres://x:y@localhost:55432/old\nDATABASE_URL=${APP}\nDATABASE_OWNER_URL=${OWN}\n`, `# DATABASE_URL=${APP}\nDATABASE_URL=postgres://x:y@localhost:55432/old\nDATABASE_URL=${APP}_gate\nDATABASE_OWNER_URL=${OWN}_gate\n`],
+  ];
+  for (const [name, head, want] of forms) {
+    it(`[${name}] 표기를 보존하며 두 주소의 DB 이름만 바꾸고, parseEnv 로 다시 읽으면 다른 키는 같다`, () => {
+      const r = rewriteEnvText(head + tail, GATE_DB);
+      expect(r.text).toBe(want + tail);
+      const before = parseEnv(head + tail);
+      const after = parseEnv(r.text);
+      expect(Object.keys(after).sort()).toEqual(Object.keys(before).sort());
+      expect(after.DATABASE_URL).toBe(replaceDbName(before.DATABASE_URL, GATE_DB));
+      expect(after.DATABASE_OWNER_URL).toBe(replaceDbName(before.DATABASE_OWNER_URL, GATE_DB));
+      expect(after.API_PORT).toBe('4310');
+      expect(after.TEST_PASSWORD).toBe('a b#c');
+    });
+  }
+
+  it('글자 그대로 찾을 수 없는 표기(큰따옴표 안 이스케이프)는 바꾸지 않고 거부 — 오류에 비밀번호 없음', () => {
+    const bs = String.fromCharCode(92);
+    const text = `DATABASE_URL="postgres://neodb_app:a${bs}nb@localhost:55432/neodb"\nDATABASE_OWNER_URL=${OWN}\n`;
+    expect(() => rewriteEnvText(text, GATE_DB)).toThrow(/안전하게/);
+    try { rewriteEnvText(text, GATE_DB); } catch (e) { expect(String((e as Error).message)).not.toMatch(/neodb-owner-dev|a.nb/); }
+  });
+
+  it('runPrepare --write-env: 변환이 안전하지 않으면 첫 DB 변경 전에 거부(종료 2) — .env 그대로', async () => {
+    const bs = String.fromCharCode(92);
+    const text = `DATABASE_URL="postgres://neodb_app:a${bs}nb@localhost:55432/neodb"\nDATABASE_OWNER_URL=${OWN}\n`;
+    const h = harness({ envText: text });
+    expect(await runPrepare(['--write-env'], h.deps)).toBe(2);
+    expect(h.err.join('\n')).toMatch(/--write-env/);
+    expect(h.calls.filter((c) => c.cmd !== 'git')).toEqual([]);
+    expect(h.files['/repo/.env']).toBe(text);
+  });
+
+  it('runPrepare --write-env: 바뀐 .env 주소도 첫 DB 변경 전에 접속 대상 확인(프로세스 환경이 달라도 .env 쪽을 따로 본다)', async () => {
+    const h = harness({ envText: `DATABASE_URL=${APP}?host=db.example.com\nDATABASE_OWNER_URL=${OWN}\n` });
+    h.deps.env = { DATABASE_URL: APP, DATABASE_OWNER_URL: OWN };
+    expect(await runPrepare(['--write-env'], h.deps)).toBe(2);
+    expect(h.err.join('\n')).toMatch(/\.env.*호스트 db\.example\.com/);
+    expect(dbChanges(h.calls)).toEqual([]);
+  });
+
+  it('runPrepare --write-env: 백업 쓰기가 실패하면 .env 를 바꾸지 않는다(종료 1) · 백업은 새 파일로만(덮어쓰지 않음)', async () => {
+    const h = harness({ failWrite: (p) => p.includes('.env.gate-backup-') });
+    expect(await runPrepare(['--write-env'], h.deps)).toBe(1);
+    expect(h.files['/repo/.env']).toBe(ENV_TEXT);
+    expect(h.err.join('\n')).toMatch(/\.env 를 바꾸지 않았다/);
+    const dup = harness();
+    dup.files['/repo/.env.gate-backup-20261203-140509'] = 'old';
+    expect(await runPrepare(['--write-env'], dup.deps)).toBe(1);
+    expect(dup.files['/repo/.env.gate-backup-20261203-140509']).toBe('old');
+    expect(dup.files['/repo/.env']).toBe(ENV_TEXT);
+  });
+
+  it('runPrepare --write-env: 실행 중에 .env 가 바뀌었으면 쓰지 않는다', async () => {
+    const h = harness();
+    const exec0 = h.deps.exec;
+    h.deps.exec = (cmd: string, args: string[], opts?: { env?: Record<string, string | undefined> }) => {
+      if (cmd === 'npm' && args[1] === 'db:seed:test') h.files['/repo/.env'] = `${ENV_TEXT}X=1\n`;
+      return exec0(cmd, args, opts);
+    };
+    expect(await runPrepare(['--write-env'], h.deps)).toBe(1);
+    expect(h.files['/repo/.env']).toBe(`${ENV_TEXT}X=1\n`);
+  });
+});
+
+describe('실제 Node 연결(nodeDeps · loadPgParse)', () => {
+  it('loadPgParse: packages/db 의 pg 가 쓰는 pg-connection-string 을 찾는다(쿼리 host 우선)', () => {
+    const parse = loadPgParse(ROOT);
+    expect(parse).toBe(realParse); // pg 가 쓰는 바로 그 모듈
+    expect(parse('postgres://u:p@localhost:1/d?host=h2')).toMatchObject({ host: 'h2', port: '1', user: 'u', database: 'd' });
+  });
+
+  it('nodeDeps: 스크립트 실제 경로 · 명령 출력은 받아서 돌려준다(터미널로 바로 내보내지 않음) · 백업은 새 파일로만', () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'neodb-gate-deps-'));
+    try {
+      const d = nodeDeps(dir);
+      expect(d.scriptRoot).toBe(d.realpath(dir));
+      expect(d.cwd).toBe(d.scriptRoot);
+      expect(d.sqlFile).toBe(path.join(d.scriptRoot, 'infra', 'postgres', 'initdb', '20-database.sql'));
+      expect(d.realpath(path.join(dir, 'none'))).toBe(path.join(dir, 'none'));
+      const r = d.exec(process.execPath, ['-e', `console.log('임시 비밀번호: ' + process.env.X); console.error('e'); process.exit(5)`], { env: { ...process.env, X: SECRET } });
+      expect(r).toMatchObject({ code: 5, stdout: `임시 비밀번호: ${SECRET}\n`, stderr: 'e\n' });
+      expect(d.exec('neodb-no-such-command-xyz', [], {}).code).not.toBe(0);
+      const f = path.join(dir, 'a.txt');
+      d.writeFile(f, '1');
+      expect(d.readFile(f)).toBe('1');
+      expect(() => d.writeFile(f, '2', { exclusive: true })).toThrow();
+      expect(d.readFile(f)).toBe('1');
+      writeFileSync(f, '3');
+      expect(typeof d.now().getTime()).toBe('number');
+      expect(typeof d.loadPgParse).toBe('function');
+    } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 });
