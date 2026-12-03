@@ -114,6 +114,7 @@
 | T-P1-08 | 로그인 · 임시 비밀번호 변경 · 오류 화면(SC-56 · 57) | P1 기반 | FE | L2 | 병합됨 | 수정 1 | claude-opus-5-5 · xhigh | [지시서](specs/T-P1-08.md) · Task task_5c897d316e24 · Dispatch ctx_01a3220bdab5 · worktree t-p1-08 · F-148 · F-159 포함 · F-175 · 다음 빈 자리 = F-138(+F-111 · F-175) BE 작업 · 구현 끝(2aafe50 · 8c41c59 · G1 3461762 통과 1093) · 리뷰 Sol medium · UX 비교 Opus high · 리뷰 1: 치명 1 · 높음 2(TP108-01 임시 로그인 뒤 이전 계정 캐시 · 02 돌아갈 주소 최종 경로 · 03 떠난 뒤 늦은 응답) · 중간 1 → F-182 · [수정 1](specs/T-P1-08-fix1.md) · UX 비교는 수정 뒤 · 수정 1 6367b73 · 재리뷰 1: 02 해소 · TP108-05 치명 · 06 높음 → [D-008](decisions/D-008-t-p1-08-rereview1.md) 낮춤(F-185 · F-182) · UX 비교 진행(한도로 멈췄다 재개) · UX 비교 큰 0 · 작은 0(UX-11 → F-190, UX-5 → F-191, UX-1~3 → F-192, UX-7 → F-193) · 병합 cab5e4d |
 | T-P1-F175 | 비밀번호 규칙 domain 함수(목업 규칙 7개 · 사유 코드) | P1 기반 | 계약 | L1 | 리뷰 | 처음 | claude-opus-5-5 · medium | [지시서](specs/T-P1-F175.md) · F-175 · 뒤에 T-P1-F138(BE)이 씀 · Task task_b224d25590f3 · Dispatch ctx_e9ba6a72a76e · worktree t-p1-f175 · [리뷰](specs/T-P1-F175-review.md) Sol low · Task task_fa7af25d1bc4 · Dispatch ctx_1ac045740d91 |
 | T-P1-10 | 감사 로그 화면 기본(SC-58 · R-15) | P1 기반 | FE | L2 | 구현 | 처음 | claude-opus-5-5 · high | [지시서](specs/T-P1-10.md) · Task task_fedcecf21df0 · Dispatch ctx_c2f34fd05d30 · worktree t-p1-10 · F-190 필수 · 판정 ①~⑤ 기본안 |
+| T-P1-09 | 홈 틀 · 마이페이지(프로필 · 보안) · 설정 › 사용자(최소) | P1 기반 | FE | L2 | 대기 | 처음 | claude-opus-5-5 · high | [지시서](specs/T-P1-09.md) · T-P1-F175 병합 뒤 시작 · 경로 가드는 T-P1-10 것 사용 · F-190 · F-178 · F-182 |
 
 상태: 준비됨 · 계약 · 구현 · 리뷰 · 수정 · E2E · 병합됨 · 보류 · 대기(의존)
 
