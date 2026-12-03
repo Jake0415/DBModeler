@@ -207,6 +207,53 @@ describe('돌아갈 주소 검사 — F-148', () => {
     expect(sameOriginReferrer('not a url', O)).toBeNull();
   });
 
+  it('[BH-login-007] 정규화 · 인코딩으로 비껴가는 값도 이동에 쓸 최종 문자열로 거부(TP108-02)', () => {
+    const bad = [
+      '/.//evil.example', // 점 경로를 풀면 //evil.example(프로토콜 상대)
+      '/..//evil.example',
+      '/a/..//evil.example',
+      '/%2e//evil.example',
+      '/%2E%2E//evil.example/x',
+      '/%2F%2Fevil.example', // 인코딩한 ‘/’
+      '/%2f/evil.example',
+      '/%5Cevil', // 인코딩한 ‘\’
+      '/%5cevil',
+      '/x%5C..%5Cy',
+      '/model%00', // 인코딩한 제어 문자
+      '/model%0ASet-Cookie:x',
+      '/%E0%A4%A', // 풀 수 없는 인코딩
+    ];
+    for (const v of bad) expect(safeReturnTo(v, O), JSON.stringify(v)).toBeNull();
+  });
+
+  it('[BH-login-007] 로그인 · 오류 화면 자신은 라우터가 맞추는 그대로 거부 — 대소문자 · 퍼센트 인코딩 · 끝 / · 점 경로(TP108-02)', () => {
+    const self = ['/LOGIN', '/Login?from=%2F', '/ERROR#x', '/Error?code=500', '/error/', '/login//', '/error///?code=500', '/%6Cogin', '/%6c%6F%67%69%6E', '/./login', '/x/../error', '/%2e/login', '//login'];
+    for (const v of self) expect(safeReturnTo(v, O), v).toBeNull();
+    for (const v of ['/login-help', '/loginx', '/errors', '/model/login', '/model?from=%2Flogin']) expect(safeReturnTo(v, O), v).toBe(v);
+  });
+
+  it('[BH-login-042] 받아들인 값은 그대로 이동 · 링크에 써도 같은 출처 — ‘/’로 시작 · ‘//’ · ‘/\\’ 아님 · 다시 풀어도 같은 출처 · 다시 검사해도 같은 값', () => {
+    const corpus = [
+      '/model?area=rq',
+      '/mypage?req=DA#profile',
+      '/a/../model',
+      '/model?from=%2F%2Fevil.example',
+      '/a//b',
+      '/%EB%AA%A8%EB%8D%B8',
+      '/.//evil.example',
+      '/%2e%2e//evil.example',
+      '/./model',
+      '/model/./x/../y?q=1#h',
+    ];
+    const kept = corpus.map((v) => safeReturnTo(v, O)).filter((v): v is string => v !== null);
+    expect(kept).toEqual(['/model?area=rq', '/mypage?req=DA#profile', '/model', '/model?from=%2F%2Fevil.example', '/a//b', '/%EB%AA%A8%EB%8D%B8', '/model', '/model/y?q=1#h']);
+    for (const out of kept) {
+      expect(out.startsWith('/') && !out.startsWith('//') && !out.startsWith('/\\'), out).toBe(true);
+      expect(new URL(out, O).origin, out).toBe(O);
+      expect(safeReturnTo(out, O), out).toBe(out);
+    }
+  });
+
   it('기본 출처는 지금 창(window.location.origin)', () => {
     expect(safeReturnTo('/model')).toBe('/model');
   });

@@ -2,8 +2,8 @@
 // 로그인(SC-56) — 목업 login.html. 계약: authLogin · authChangePassword · authGetMe(@neodb/api-client).
 // 비밀번호는 로그인 화면의 ref(TransientSecret)에만 잠깐 — 성공 · 실패로 로그인 폼 복귀 · 화면 떠남에서 지운다(조정자 판정 2026-12-03).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
-import { renderApp } from './render';
+import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { renderApp, type Responder } from './render';
 import { fakeAuth, lowerUnauth, sentTo, type FakeAuth } from './authServer';
 import { meOf } from './fixtures';
 import { ME_QUERY_KEY } from '../src/session/SessionGate';
@@ -296,7 +296,8 @@ describe('로그인 성공 · 돌아갈 주소', () => {
     f.login.push({ status: 200, body: { ok: true, pwChangeRequired: false }, me: meOf('tmod') });
     const view = renderApp('/', f.responder);
     await waitFor(() => expect(location()).toBe('/login?from=%2F'));
-    expect((view.queryClient.getQueryData(ME_QUERY_KEY) as { id: string }).id).toBe('tdatmp');
+    // 로그인 화면에 오면 이전 세션(tdatmp)의 캐시를 버린다(TP108-01)
+    await waitFor(() => expect(view.queryClient.getQueryData(ME_QUERY_KEY)).toBeUndefined());
     submitLogin('tmod', LOGIN_PW);
     expect(await screen.findByRole('button', { name: '사용자 메뉴 · 시험 모델러(외주)' })).toBeTruthy();
     expect(location()).toBe('/');
@@ -432,5 +433,207 @@ describe('임시 비밀번호 변경 단계', () => {
     expect(holder()?.get()).toBe(LOGIN_PW);
     view.unmount();
     expect(holder()?.get()).toBeNull();
+  });
+});
+
+// ── 수정 1(리뷰 TP108-01 ~ 03) ──────────────────────────────────────────────
+
+const A_NAME = meOf('tadm').name;
+const noShell = () => {
+  expect(screen.queryByRole('button', { name: /사용자 메뉴/ })).toBeNull();
+  expect(screen.queryByRole('navigation')).toBeNull();
+};
+
+/** 지켜보는 동안 문서에 needle이 한 번이라도 나타났는지 — 곧바로 사라지는 중간 그리기도 잡는다(MutationObserver의 추가된 노드 · 속성 · 글자) */
+function watchDom(needle: string) {
+  const hits: string[] = [];
+  const look = (s: string | null | undefined) => {
+    if (s?.includes(needle)) hits.push(s.slice(0, 160));
+  };
+  const read = (rs: MutationRecord[]) => {
+    for (const r of rs) {
+      r.addedNodes.forEach((n) => look(n instanceof Element ? n.outerHTML : n.textContent));
+      if (r.type === 'characterData') look(r.target.textContent);
+      if (r.type === 'attributes' && r.target instanceof Element && r.attributeName) look(r.target.getAttribute(r.attributeName));
+    }
+  };
+  const mo = new MutationObserver(read);
+  mo.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true });
+  /** 멈추고 지금까지 잡은 것 — 남은 기록과 지금 문서도 본다 */
+  return () => {
+    read(mo.takeRecords());
+    mo.disconnect();
+    look(document.body.outerHTML);
+    return hits;
+  };
+}
+
+/** 이전 계정(tadm)의 셸이 그려진 상태 — 나(me) 캐시에 tadm이 남는다 */
+async function previousAccountShell() {
+  const f = fakeAuth(meOf('tadm'));
+  const view = renderApp('/', f.responder);
+  expect(await screen.findByRole('button', { name: `사용자 메뉴 · ${A_NAME}` })).toBeTruthy();
+  expect((view.queryClient.getQueryData(ME_QUERY_KEY) as { id: string }).id).toBe('tadm');
+  return { f, view };
+}
+
+/** 임시 비밀번호 계정으로 로그인해 변경 단계까지 */
+async function tempLogin(f: FakeAuth) {
+  f.login.push({ status: 200, body: { ok: true, pwChangeRequired: true }, me: meOf('tdatmp') });
+  submitLogin('tdatmp', LOGIN_PW);
+  await waitFor(() => expect($<HTMLFormElement>('#lg-change').hidden).toBe(false));
+}
+
+describe('이전 계정 캐시 — 리뷰 TP108-01(R-05)', () => {
+  it('[R-05] 이전 계정 캐시가 남은 채 임시 비밀번호로 로그인하고 보호 주소를 열어도 이전 계정 셸 · 이름이 한 번도 그려지지 않는다', async () => {
+    const { f, view } = await previousAccountShell();
+    // 세션 만료 안내 → [다시 로그인하고 이어서 작업] — 앱 안 이동이라 캐시가 남는다
+    view.go(`/error?code=expired&from=${encodeURIComponent('/model')}`);
+    fireEvent.click(await screen.findByRole('link', { name: '다시 로그인하고 이어서 작업' }));
+    await waitFor(() => expect(location()).toBe('/login?expired=1&from=%2Fmodel'));
+    const seen = watchDom(A_NAME);
+    await tempLogin(f);
+    expect(view.queryClient.getQueryData(ME_QUERY_KEY)).toBeUndefined();
+    view.go('/approvals');
+    await waitFor(() => expect(location()).toBe('/login?from=%2Fapprovals'));
+    noShell();
+    expect(seen()).toEqual([]);
+  });
+
+  it('[R-05] 임시 비밀번호로 로그인한 뒤 뒤로 가기로 보호 화면에 돌아가도 이전 계정 셸 · 이름이 한 번도 그려지지 않는다', async () => {
+    const { f, view } = await previousAccountShell();
+    view.go('/login');
+    await screen.findByRole('heading', { name: '로그인' });
+    const seen = watchDom(A_NAME);
+    await tempLogin(f);
+    view.go(-1);
+    await waitFor(() => expect(location()).toBe('/login?from=%2F'));
+    noShell();
+    expect(seen()).toEqual([]);
+  });
+
+  it('[R-05] 임시 비밀번호 로그인 성공 순간에 인증 · 나 캐시를 비운다 — 로그인 화면에 있는 동안 캐시가 다시 찼어도', async () => {
+    const f = fakeAuth(null);
+    const view = renderApp('/login', f.responder);
+    await screen.findByRole('heading', { name: '로그인' });
+    // 로그인 화면이 열린 뒤에 도착한 이전 계정의 나(예: 떠나기 전에 보낸 요청의 늦은 응답)
+    act(() => view.queryClient.setQueryData(ME_QUERY_KEY, meOf('tadm')));
+    const seen = watchDom(A_NAME);
+    await tempLogin(f);
+    expect(view.queryClient.getQueryData(ME_QUERY_KEY)).toBeUndefined();
+    view.go('/');
+    await waitFor(() => expect(location()).toBe('/login?from=%2F'));
+    noShell();
+    expect(seen()).toEqual([]);
+  });
+
+  it('[R-05] 로그인 화면에 들어오면 이전 계정 캐시를 버린다 — 서버 세션이 끝난 뒤 뒤로 가기로 보호 주소에 가도 캐시만으로 셸을 그리지 않는다', async () => {
+    const { f, view } = await previousAccountShell();
+    f.state.me = null; // 서버에서 세션이 끝남(유휴 만료 등) — 화면의 캐시는 아직 tadm
+    view.go('/login');
+    await screen.findByRole('heading', { name: '로그인' });
+    expect(view.queryClient.getQueryData(ME_QUERY_KEY)).toBeUndefined();
+    const seen = watchDom(A_NAME);
+    view.go(-1);
+    await waitFor(() => expect(location()).toBe('/login?from=%2F'));
+    noShell();
+    expect(seen()).toEqual([]);
+  });
+});
+
+/** 나중에 여는 문 — 응답을 붙잡아 두는 데 쓴다 */
+function gate() {
+  let open!: () => void;
+  const p = new Promise<void>((r) => (open = r));
+  return { p, open };
+}
+/** path로 가는 POST만 문이 열릴 때까지 붙잡는 가짜 서버 */
+const holdOn =
+  (f: FakeAuth, path: string, until: Promise<void>): Responder =>
+  (url, init) =>
+    url.endsWith(path) && init.method === 'POST' ? until.then(() => f.responder(url, init)) : f.responder(url, init);
+/** 늦은 응답이 끝까지 처리될 틈 — 가짜 fetch · 본문 읽기 · 이어지는 화면 코드 */
+const settle = () =>
+  act(async () => {
+    for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0));
+  });
+
+describe('화면을 떠난 뒤 도착한 응답 — 리뷰 TP108-03', () => {
+  /** 요청을 붙잡은 채 로그인 화면을 떠나 404 안내로 간다 */
+  async function leaveWhileWaiting(view: ReturnType<typeof renderApp>, busyButton: string) {
+    await waitFor(() => expect(screen.getByRole('button', { name: busyButton }).getAttribute('aria-busy')).toBe('true'));
+    view.go('/error?code=404');
+    await screen.findByRole('heading', { name: '찾는 화면이나 문서가 없습니다' });
+    expect(document.querySelector('#lg-form')).toBeNull();
+  }
+
+  it('[BH-login-028] 로그인 응답을 기다리는 사이 화면을 떠나면, 늦게 온 임시 비밀번호 응답이 비밀번호를 보관하지 않고 이동도 하지 않는다', async () => {
+    const door = gate();
+    const f = fakeAuth(null);
+    f.login.push({ status: 200, body: { ok: true, pwChangeRequired: true }, me: meOf('tdatmp') });
+    const view = renderApp('/login?from=%2Fmodel', holdOn(f, '/auth/login', door.p));
+    await screen.findByRole('heading', { name: '로그인' });
+    submitLogin('tdatmp', LOGIN_PW);
+    await leaveWhileWaiting(view, '로그인');
+    door.open();
+    await waitFor(() => expect(sentTo(f, '/auth/login')).toHaveLength(1));
+    await settle();
+    expect(setSpy).not.toHaveBeenCalled();
+    expect(location()).toBe('/error?code=404');
+    expect(document.querySelector('#lg-change')).toBeNull();
+    expectNoPasswordLeft(view, LOGIN_PW);
+  });
+
+  it('[BH-login-040] 로그인 성공 응답이 화면을 떠난 뒤 오면 이동하지 않는다 — 서버 세션만 바뀌었으니 지금 화면이 나를 다시 읽는다', async () => {
+    const door = gate();
+    const f = fakeAuth(null);
+    f.login.push({ status: 200, body: { ok: true, pwChangeRequired: false }, me: meOf('tmod') });
+    const view = renderApp('/login?from=%2Fmodel', holdOn(f, '/auth/login', door.p));
+    await screen.findByRole('heading', { name: '로그인' });
+    submitLogin('tmod', LOGIN_PW);
+    await leaveWhileWaiting(view, '로그인');
+    door.open();
+    await waitFor(() => expect(sentTo(f, '/auth/login')).toHaveLength(1));
+    await settle();
+    expect(location()).toBe('/error?code=404');
+    // 404 안내는 세션이 있으면 셸 안 — 바뀐 세션(tmod)을 다시 읽어 그린다
+    expect(await screen.findByRole('button', { name: '사용자 메뉴 · 시험 모델러(외주)' })).toBeTruthy();
+    expect(location()).toBe('/error?code=404');
+  });
+
+  it('[BH-login-035] 비밀번호 변경 응답이 화면을 떠난 뒤 오면 이동하지 않고, 보관값은 지운 채로 남는다', async () => {
+    const door = gate();
+    const f = fakeAuth(null);
+    f.login.push({ status: 200, body: { ok: true, pwChangeRequired: true }, me: meOf('tdatmp') });
+    f.password.push({ status: 200, body: { ok: true }, me: { ...meOf('tdatmp'), pwChangeRequired: false } });
+    const view = renderApp('/login?from=%2Fmodel', holdOn(f, '/auth/password', door.p));
+    await screen.findByRole('heading', { name: '로그인' });
+    submitLogin('tdatmp', LOGIN_PW);
+    await waitFor(() => expect($<HTMLFormElement>('#lg-change').hidden).toBe(false));
+    submitChange(NEW_PW, NEW_PW);
+    await leaveWhileWaiting(view, '비밀번호 바꾸고 계속');
+    expect(holder()?.get()).toBeNull();
+    door.open();
+    await waitFor(() => expect(sentTo(f, '/auth/password')).toHaveLength(1));
+    await settle();
+    expect(location()).toBe('/error?code=404');
+    expect(holder()?.get()).toBeNull();
+    expect(setSpy).toHaveBeenCalledTimes(1);
+    expectNoPasswordLeft(view, LOGIN_PW, NEW_PW);
+  });
+});
+
+describe('돌아갈 주소 — 이동에 쓰는 최종 문자열로 검사(리뷰 TP108-02)', () => {
+  it('[BH-login-007] 정규화하면 프로토콜 상대가 되는 from · 대소문자나 인코딩만 다른 로그인 화면도 무시 — 배너는 ‘홈’, 로그인 뒤 /', async () => {
+    for (const from of ['/.//evil.example', '/..//evil.example/x', '/%2F%2Fevil.example', '/LOGIN', '/%6Cogin', '/login//']) {
+      const f = fakeAuth(null);
+      f.login.push({ status: 200, body: { ok: true, pwChangeRequired: false }, me: meOf('tadm') });
+      renderApp(`/login?expired=1&from=${encodeURIComponent(from)}`, f.responder);
+      await screen.findByRole('heading', { name: '로그인' });
+      expect($('#lg-banner b').textContent, from).toBe('홈');
+      submitLogin('tadm', LOGIN_PW);
+      await waitFor(() => expect(location(), from).toBe('/'));
+      cleanup();
+    }
   });
 });

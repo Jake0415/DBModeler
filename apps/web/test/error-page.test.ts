@@ -146,6 +146,18 @@ describe('500 · 일시적인 오류', () => {
     }
   });
 
+  it('[BH-error-012] 이동에 쓰는 최종 주소로 검사 — 정규화 · 인코딩 · 대소문자 · 끝 / 로 비껴가는 from도 [다시 시도] = 홈 · [홈으로] 없음(TP108-02)', async () => {
+    const froms = ['/.//evil.example', '/..//evil.example', '/%2F%2Fevil.example', '/%5Cevil', '/\\evil', '/LOGIN', '/Error?code=500', '/error/', '/login//', '/%6Cogin', '/./login', '//login'];
+    for (const from of froms) {
+      renderApp(`/error?code=500&from=${encodeURIComponent(from)}`, fakeAuth(meOf('tmod')).responder);
+      await screen.findByRole('heading', { name: '요청을 처리하지 못했습니다' });
+      expect(acts().getByRole('link', { name: '다시 시도' }).getAttribute('href'), from).toBe('/');
+      expect(acts().queryByRole('link', { name: '홈으로' }), from).toBeNull();
+      expect(para().textContent, from).toContain('[다시 시도]는 홈으로 돌아갑니다.');
+      cleanup();
+    }
+  });
+
   it('[BH-error-013] 오류 ID 값이 계약에 없어 오류 ID 줄 · [오류 ID 복사]를 그리지 않는다', async () => {
     renderApp('/error?code=500', fakeAuth(meOf('tmod')).responder);
     await screen.findByRole('heading', { name: '요청을 처리하지 못했습니다' });
@@ -184,6 +196,12 @@ describe('점검 · 로그아웃 · 세션 만료', () => {
 
   it('[BH-error-020] 세션 만료의 바깥 from은 버리고 홈(/)으로', async () => {
     renderApp(`/error?code=expired&from=${encodeURIComponent('https://evil.example')}`, fakeAuth(null).responder);
+    await screen.findByRole('heading', { name: '30분 동안 입력이 없어 세션이 만료됐습니다' });
+    expect(acts().getByRole('link', { name: '다시 로그인하고 이어서 작업' }).getAttribute('href')).toBe('/login?expired=1&from=%2F');
+  });
+
+  it('[BH-error-020] 세션 만료도 같은 검사 — 정규화하면 바깥 주소가 되는 from(/.//evil.example)은 홈(/)으로(TP108-02)', async () => {
+    renderApp(`/error?code=expired&from=${encodeURIComponent('/.//evil.example')}`, fakeAuth(null).responder);
     await screen.findByRole('heading', { name: '30분 동안 입력이 없어 세션이 만료됐습니다' });
     expect(acts().getByRole('link', { name: '다시 로그인하고 이어서 작업' }).getAttribute('href')).toBe('/login?expired=1&from=%2F');
   });
