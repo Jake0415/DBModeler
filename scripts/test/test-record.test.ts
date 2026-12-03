@@ -7,7 +7,10 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSy
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseEnv } from 'node:util';
+import { spawnSync } from 'node:child_process';
 import { afterEach, describe, expect, it } from 'vitest';
+// @ts-expect-error — 스크립트(.mjs)는 타입 선언이 없다
+import { runFactContentProblems } from '../trace-runner.mjs';
 import {
   allureConfig,
   buildSummary,
@@ -17,6 +20,7 @@ import {
   pickLatestRun,
   playwrightOutcome,
   publishReport,
+  recordLatestRun,
   redact,
   renderIndex,
   renderSummaryMd,
@@ -53,6 +57,13 @@ const vitestJson = (files: Array<{ name: string; status?: string; message?: stri
   testResults: files.map((f) => ({ name: f.name, status: f.status ?? 'passed', message: f.message ?? '', assertionResults: f.tests })),
 });
 const args = { task: 'T-P0-05', phase: null, gate: 'G1', round: '처음', model: 'claude-opus-5-5 · high' };
+// 실행 사실 기록(vitest-task-reporter 형식) 글 — 시험마다 { mode · state · fails } 를 바꿔 준다(기본 = 통과)
+const factText = (tests: Array<Partial<{ mode: string; state: string; fails: boolean }>>) => JSON.stringify({
+  version: 1, runner: 'vitest', reason: 'passed', modules: [{ file: 'a.test.ts', state: 'passed', errors: 0, tests: tests.length }],
+  tests: tests.map((t, i) => ({ file: 'a.test.ts', line: i + 1, column: 3, name: `시험 ${i}`, fullName: `묶음 시험 ${i}`, mode: 'run', fails: false, state: 'passed', ...t })),
+});
+const okFacts = { vitest: factText([{}, {}]), integration: factText([{}, {}]) };
+const okVitest = vitestJson([{ name: `${ROOT}/a.test.ts`, tests: [assertion('가', 'passed'), assertion('나', 'passed')] }]);
 
 describe('parseRecordArgs — test:record 인자', () => {
   it('작업 · 관문 · 회차 · 모델을 읽는다', () => {
@@ -233,8 +244,7 @@ describe('pickLatestRun — 가장 최근 실행 폴더', () => {
 });
 
 describe('buildSummary — 실행 요약', () => {
-  const okVitest = vitestJson([{ name: `${ROOT}/a.test.ts`, tests: [assertion('가', 'passed'), assertion('나', 'passed')] }]);
-  const build = (over: Record<string, unknown> = {}) => buildSummary({ runId: '2026-12-02T06-30-00-000Z', meta: meta(), results: { vitest: okVitest, integration: okVitest }, args, secrets: [], root: ROOT, ...over });
+  const build = (over: Record<string, unknown> = {}) => buildSummary({ runId: '2026-12-02T06-30-00-000Z', meta: meta(), results: { vitest: okVitest, integration: okVitest }, facts: okFacts, args, secrets: [], root: ROOT, ...over });
 
   it('깨끗한 통과 실행 — 필드 전부 · 판정 통과', () => {
     const s = build();
@@ -326,10 +336,18 @@ describe('renderSummaryMd — 같은 이름 .md', () => {
     expect(md).toContain('- 러너 실패 — vitest 종료 코드 1');
   });
   it('통과면 실패 표 대신 ‘없음’', () => {
-    const s = buildSummary({ runId: 'r1', meta: meta(), results: { vitest: { testResults: [] }, integration: { testResults: [] } }, args, secrets: [], root: ROOT });
+    const s = buildSummary({ runId: 'r1', meta: meta(), results: { vitest: okVitest, integration: okVitest }, facts: okFacts, args, secrets: [], root: ROOT });
     const md = renderSummaryMd(s);
     expect(md).toContain('판정: **통과**');
     expect(md).toContain('실패 시험: 없음');
+  });
+  it('[TPF083-01] 빈 결과(시험 0건)는 통과가 아니다 — 판정 실패 · 이유 줄', () => {
+    const empty = factText([]);
+    const s = buildSummary({ runId: 'r1', meta: meta(), results: { vitest: { testResults: [] }, integration: { testResults: [] } }, facts: { vitest: empty, integration: empty }, args, secrets: [], root: ROOT });
+    const md = renderSummaryMd(s);
+    expect(md).toContain('판정: **실패**');
+    expect(md).toContain('- integration 결과에 시험이 0건이다');
+    expect(md).toContain('- integration 실행한 시험이 0건이다(vitest-integration-tasks.json)');
   });
 });
 
@@ -365,7 +383,7 @@ describe('writeNewFile 로 만든 요약은 JSON 으로 다시 읽힌다', () =>
   it('왕복', () => {
     const dir = mkdtempSync(join(tmpdir(), 'neodb-rec-'));
     try {
-      const s = buildSummary({ runId: 'r1', meta: meta(), results: { vitest: { testResults: [] }, integration: { testResults: [] } }, args, secrets: [], root: ROOT });
+      const s = buildSummary({ runId: 'r1', meta: meta(), results: { vitest: okVitest, integration: okVitest }, facts: okFacts, args, secrets: [], root: ROOT });
       const p = join(dir, 's.json');
       writeNewFile(p, JSON.stringify(s));
       writeFileSync(join(dir, 'other.txt'), 'x');
@@ -513,7 +531,7 @@ describe('Playwright 불안정(flaky) — 첫 실패를 지우지 않는다(리�
   });
   const build = (pw: unknown) => buildSummary({
     runId: 'r1', meta: meta({ runners: { vitest: 0, integration: 0, playwright: 0 }, runnerResults: { vitest: true, integration: true, playwright: true } }),
-    results: { vitest: { testResults: [] }, integration: { testResults: [] }, playwright: pw }, args, secrets: [], root: ROOT,
+    results: { vitest: okVitest, integration: okVitest, playwright: pw }, facts: okFacts, args, secrets: [], root: ROOT,
   });
   it('flaky 수와 실패했던 시도(제목 · [ID] · 시도 번호 · 상태 · 메시지)를 남긴다', () => {
     const o = playwrightOutcome(pwFlaky());
@@ -526,7 +544,7 @@ describe('Playwright 불안정(flaky) — 첫 실패를 지우지 않는다(리�
   it('재시도 성공만으로는 판정 ‘통과’가 아니다 — 불안정 — 확인 필요 · 실패 시도 기록', () => {
     const s = build(pwFlaky());
     expect(s.verdict).toBe('불안정 — 확인 필요');
-    expect(s.totals).toMatchObject({ passed: 1, failed: 0, flaky: 1 });
+    expect(s.totals).toMatchObject({ passed: 5, failed: 0, flaky: 1 });
     expect(s.runners.playwright).toMatchObject({ passed: 1, flaky: 1 });
     expect(s.flakyAttempts[0]).toEqual({ runner: 'playwright', title: '로그인 › [S-09][R-02] 불안정', ids: ['S-09', 'R-02'], file: 'e2e/a.spec.ts', attempt: 1, status: 'failed', message: 'expect(locator).toBeVisible() failed' });
     expect(s.problems.some((p: string) => /불안정 시험 1/.test(p))).toBe(true);
@@ -548,7 +566,7 @@ describe('Playwright 불안정(flaky) — 첫 실패를 지우지 않는다(리�
     expect(md).toContain('| playwright | 로그인 › [S-09][R-02] 불안정 | S-09 · R-02 | e2e/a.spec.ts | 2 | timedOut |');
     const idx = renderIndex([{ ...s, file: 'f1' }]);
     expect(idx).toContain('| 불안정 |');
-    expect(idx).toMatch(/\| 1 \| 0 \| 0 \| 0 \| 1 \| 불안정 — 확인 필요 \|/);
+    expect(idx).toMatch(/\| 5 \| 0 \| 0 \| 0 \| 1 \| 불안정 — 확인 필요 \|/);
   });
   it('불안정이 없으면 .md 에 ‘불안정 시험: 없음’', () => {
     const s = buildSummary({ runId: 'r1', meta: meta(), results: { vitest: { testResults: [] } }, args, secrets: [], root: ROOT });
@@ -853,5 +871,163 @@ describe('publishReport — 게시 뒤 정리 실패는 경고 · 최종 이동 
     expect(readFileSync(join(hist, 'history.jsonl'), 'utf8')).toBe(PREV);
     expect(tmpDirs(hist)).toHaveLength(1);
     expect(publishReport({ ...p, generate: allureOk })).toMatchObject({ before: 1, after: 2, warnings: [] });
+  });
+});
+
+// ── T-P1-F083 수정 1 [TPF083-01] ─────────────────────────────────────────
+// test:record 가 필수 러너(vitest · integration)마다 이번 실행의 실행 사실을 스스로 확인한다 — 기록 있음 · 시험 1건 이상 ·
+// 건너뜀 · todo · 실행 안 함 · 예상된 실패 0(trace-lib taskStatus — trace:check 와 같은 규칙). 어기면 판정 ‘실패’ 요약을 저장하고 종료 1.
+
+describe('[TPF083-01] runFactContentProblems — 필수 러너 실행 사실 내용 판정', () => {
+  const runners = { vitest: 0, integration: 0 };
+  it('정상 기록이면 문제 없음', () => {
+    expect(runFactContentProblems(runners, okFacts)).toEqual([]);
+  });
+  it('기록 없음 — trace:test(runFactFileProblems)와 같은 문구', () => {
+    expect(runFactContentProblems(runners, { vitest: okFacts.vitest, integration: null })).toEqual(['integration 실행 사실 기록 없음(vitest-integration-tasks.json)']);
+    expect(runFactContentProblems(runners, undefined)).toEqual(['vitest 실행 사실 기록 없음(vitest-tasks.json)', 'integration 실행 사실 기록 없음(vitest-integration-tasks.json)']);
+  });
+  it('읽을 수 없는 기록 · 시험 0건', () => {
+    expect(runFactContentProblems(runners, { vitest: '{', integration: factText([]) })).toEqual([
+      expect.stringMatching(/^vitest 실행 사실 기록\(vitest-tasks\.json\)을 판정할 수 없다 — JSON 으로 읽을 수 없다/),
+      'integration 실행한 시험이 0건이다(vitest-integration-tasks.json)',
+    ]);
+  });
+  it('건너뜀 · todo · 실행 안 함(pending) · 예상된 실패는 통과가 아니다 — 실패 시험은 결과 JSON 쪽에서 센다', () => {
+    const f = factText([{}, { mode: 'skip', state: 'skipped' }, { mode: 'todo', state: 'skipped' }, { state: 'pending' }, { fails: true }, { state: 'failed' }]);
+    expect(runFactContentProblems(runners, { vitest: okFacts.vitest, integration: f })).toEqual([
+      'integration 통과하지 않은 시험 — 건너뜀 1 · todo 1 · 실행 안 함(pending) 1 · 예상된 실패 1(vitest-integration-tasks.json — 시험 계획 §0-2)',
+    ]);
+  });
+  it('돌리지 않은 러너 · 띄우지 못한 러너(-1)는 runnerVerdict 가 따로 실패시킨다 — 겹쳐 적지 않는다', () => {
+    expect(runFactContentProblems({ vitest: 0 }, { vitest: okFacts.vitest })).toEqual([]);
+    expect(runFactContentProblems({ vitest: 0, integration: -1 }, { vitest: okFacts.vitest })).toEqual([]);
+  });
+});
+
+describe('[TPF083-01] buildSummary — 실행 사실을 어기면 판정 실패(이유 줄)', () => {
+  const build = (facts: Record<string, string | null>, results: Record<string, unknown> = { vitest: okVitest, integration: okVitest }) =>
+    buildSummary({ runId: 'r1', meta: meta(), results, facts, args, secrets: [], root: ROOT });
+  it('통합 실행 사실 없음 → 실패', () => {
+    const s = build({ vitest: okFacts.vitest, integration: null });
+    expect(s.verdict).toBe('실패');
+    expect(s.problems).toContain('integration 실행 사실 기록 없음(vitest-integration-tasks.json)');
+  });
+  it('facts 를 주지 않으면(예전 호출) 기록 없음으로 본다 — 실패', () => {
+    const s = buildSummary({ runId: 'r1', meta: meta(), results: { vitest: okVitest, integration: okVitest }, args, secrets: [], root: ROOT });
+    expect(s.verdict).toBe('실패');
+  });
+  it('통합 0건(결과 · 실행 사실 모두 0건) → 실패', () => {
+    const s = build({ vitest: okFacts.vitest, integration: factText([]) }, { vitest: okVitest, integration: { testResults: [] } });
+    expect(s.verdict).toBe('실패');
+    expect(s.problems).toEqual(['integration 실행한 시험이 0건이다(vitest-integration-tasks.json)', 'integration 결과에 시험이 0건이다 — 실행하지 않은 시험은 통과가 아니다']);
+  });
+  it('통합 건너뜀 1 → 실패', () => {
+    const s = build({ vitest: okFacts.vitest, integration: factText([{}, { mode: 'skip', state: 'skipped' }]) });
+    expect(s.verdict).toBe('실패');
+    expect(s.problems).toContain('integration 통과하지 않은 시험 — 건너뜀 1(vitest-integration-tasks.json — 시험 계획 §0-2)');
+  });
+  it('통합 todo 1 → 실패', () => {
+    const s = build({ vitest: okFacts.vitest, integration: factText([{}, { mode: 'todo', state: 'skipped' }]) });
+    expect(s.verdict).toBe('실패');
+    expect(s.problems).toContain('integration 통과하지 않은 시험 — todo 1(vitest-integration-tasks.json — 시험 계획 §0-2)');
+  });
+  it('단위 0건 → 실패', () => {
+    const s = build({ vitest: factText([]), integration: okFacts.integration }, { vitest: { testResults: [] }, integration: okVitest });
+    expect(s.verdict).toBe('실패');
+    expect(s.problems).toEqual(['vitest 실행한 시험이 0건이다(vitest-tasks.json)', 'vitest 결과에 시험이 0건이다 — 실행하지 않은 시험은 통과가 아니다']);
+  });
+  it('정상 → 통과 · 문제 없음', () => {
+    const s = build(okFacts);
+    expect(s.verdict).toBe('통과');
+    expect(s.problems).toEqual([]);
+  });
+});
+
+// 임시 저장소 — .trace/runs/<실행>/ 에 meta · 결과 · 실행 사실을 둔다(빠뜨릴 것은 omit 으로)
+const RUN = '2026-12-03T01-02-03-004Z';
+function fakeRepo(omit: string[] = [], over: Record<string, string> = {}) {
+  const root = mkdtempSync(join(tmpdir(), 'neodb-rec-run-'));
+  const dir = join(root, '.trace', 'runs', RUN);
+  mkdirSync(dir, { recursive: true });
+  const files: Record<string, string> = {
+    'meta.json': JSON.stringify(meta()),
+    'vitest.json': JSON.stringify(okVitest),
+    'integration.json': JSON.stringify(okVitest),
+    'vitest-tasks.json': okFacts.vitest,
+    'vitest-integration-tasks.json': okFacts.integration,
+    ...over,
+  };
+  for (const [f, text] of Object.entries(files)) if (!omit.includes(f)) writeFileSync(join(dir, f), text);
+  return root;
+}
+const outFiles = (root: string) => (existsSync(join(root, 'docs', 'impl', 'test-runs')) ? readdirSync(join(root, 'docs', 'impl', 'test-runs')).sort() : []);
+
+describe('[TPF083-01] recordLatestRun — 최근 실행을 읽어 요약 두 파일을 만든다', () => {
+  const roots: string[] = [];
+  afterEach(() => { for (const r of roots.splice(0)) rmSync(r, { recursive: true, force: true }); });
+  const record = (root: string) => recordLatestRun({ root, args: { ...args, task: 'T-X-01' }, env: {}, homes: [] });
+  it('정상 실행 → 통과 요약', () => {
+    const root = fakeRepo();
+    roots.push(root);
+    const { runId, summary } = record(root);
+    expect(runId).toBe(RUN);
+    expect(summary.verdict).toBe('통과');
+    expect(outFiles(root)).toEqual([`${summary.file}.json`, `${summary.file}.md`]);
+  });
+  it('통합 실행 사실 파일이 없으면 → 실패 요약(이유 줄)을 저장한다', () => {
+    const root = fakeRepo(['vitest-integration-tasks.json']);
+    roots.push(root);
+    const { summary } = record(root);
+    expect(summary.verdict).toBe('실패');
+    expect(summary.problems).toContain('integration 실행 사실 기록 없음(vitest-integration-tasks.json)');
+    expect(readFileSync(join(root, 'docs', 'impl', 'test-runs', `${summary.file}.md`), 'utf8')).toContain('- integration 실행 사실 기록 없음(vitest-integration-tasks.json)');
+  });
+  it('실행이 없음 · meta 깨짐 · 같은 이름 있음 → 거부(파일을 만들지 않는다)', () => {
+    const empty = mkdtempSync(join(tmpdir(), 'neodb-rec-run-'));
+    roots.push(empty);
+    expect(() => record(empty)).toThrow(/실행이 없다/);
+    const broken = fakeRepo();
+    roots.push(broken);
+    writeFileSync(join(broken, '.trace', 'runs', RUN, 'meta.json'), '{');
+    expect(() => record(broken)).toThrow(/meta\.json 을 읽지 못했다/);
+    const twice = fakeRepo();
+    roots.push(twice);
+    record(twice);
+    expect(() => record(twice)).toThrow(/이미 있다/);
+    expect(outFiles(twice)).toHaveLength(2);
+  });
+});
+
+describe('[TPF083-01] test:record 명령 — 통과 요약일 때만 종료 0(실패 요약이면 저장 뒤 종료 1)', () => {
+  const SCRIPTS = ['test-record.mjs', 'test-record-lib.mjs', 'trace-runner.mjs', 'trace-lib.mjs', 'vitest-task-reporter.mjs'];
+  const roots: string[] = [];
+  afterEach(() => { for (const r of roots.splice(0)) rmSync(r, { recursive: true, force: true }); });
+  // 스크립트를 임시 저장소에 복사해 돌린다 — 기준 폴더(root)는 스크립트 위치에서 정해진다(실제 docs/impl/test-runs 를 건드리지 않는다)
+  const runCli = (omit: string[] = [], over: Record<string, string> = {}) => {
+    const root = fakeRepo(omit, over);
+    roots.push(root);
+    mkdirSync(join(root, 'scripts'));
+    for (const f of SCRIPTS) writeFileSync(join(root, 'scripts', f), readFileSync(new URL(`../${f}`, import.meta.url)));
+    const r = spawnSync(process.execPath, [join(root, 'scripts', 'test-record.mjs'), '--task', 'T-X-01', '--gate', 'G1', '--round', '1'], { cwd: root, encoding: 'utf8', env: { PATH: process.env.PATH ?? '' } });
+    return { status: r.status, out: `${r.stdout}${r.stderr}`, files: outFiles(root) };
+  };
+  it('통합 실행 사실 없음 → 실패 요약 두 파일 + 종료 1', () => {
+    const r = runCli(['vitest-integration-tasks.json']);
+    expect(r.status).toBe(1);
+    expect(r.out).toContain('판정 실패');
+    expect(r.out).toContain('integration 실행 사실 기록 없음(vitest-integration-tasks.json)');
+    expect(r.files).toHaveLength(2);
+  });
+  it('통합 결과 0건 → 종료 1', () => {
+    const r = runCli([], { 'integration.json': JSON.stringify({ testResults: [] }), 'vitest-integration-tasks.json': factText([]) });
+    expect(r.status).toBe(1);
+    expect(r.out).toContain('integration 실행한 시험이 0건이다');
+  });
+  it('정상 실행 → 통과 요약 + 종료 0', () => {
+    const r = runCli();
+    expect(r.out).toContain('판정 통과');
+    expect(r.status).toBe(0);
+    expect(r.files).toHaveLength(2);
   });
 });

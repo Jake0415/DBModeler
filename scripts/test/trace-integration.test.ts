@@ -168,7 +168,9 @@ describe('test:record 요약 — integration 줄', () => {
     runners: ok, runnerResults: files, runnersOk: true, ...over,
   });
   const args = { task: 'T-P1-F083', phase: null, gate: 'G1', round: '처음', model: 'claude-opus-5-5 · medium' };
-  const build = (m: unknown, integration: unknown) => buildSummary({ runId: 'r1', meta: m, results: { vitest: vitestJson(UNIT, ['passed']), integration }, args, secrets: [], root: ROOT });
+  // 실행 사실 기록(T-P1-F083 수정 1 — test:record 가 직접 확인한다): 기본 = 단위 1 · 통합 2 통과
+  const okFacts = { vitest: taskText([rec(UNIT, '가')]), integration: taskText([rec(INTEG, '가'), rec(INTEG, '나')]) };
+  const build = (m: unknown, integration: unknown) => buildSummary({ runId: 'r1', meta: m, results: { vitest: vitestJson(UNIT, ['passed']), integration }, facts: okFacts, args, secrets: [], root: ROOT });
 
   it('통합 통과 → 러너 표에 integration 줄 · 판정 통과', () => {
     const s = build(meta(), vitestJson(INTEG, ['passed', 'passed']));

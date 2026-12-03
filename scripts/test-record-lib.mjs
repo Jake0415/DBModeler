@@ -4,10 +4,10 @@
 // 요약에는 비밀번호 · 토큰 · 쿠키 · 개인정보를 넣지 않는다(redact) — 시험 계정 이름(tadm 등)은 남긴다. 첨부 · 스택은 넣지 않는다.
 // 파일은 저장소 기준 상대 경로만(repoFile), 메시지의 홈 · 절대 경로는 가린다(scrubPaths) — 요약은 커밋된다.
 // 가릴 값은 secretValues 한 곳에서 정한다(.env + 프로세스 환경 변수) — 제목 · [ID] · 메시지 · 문제 · 파일 이름 모두에 적용(buildSummary).
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { parseEnv } from 'node:util';
-import { metaRunnerProblems } from './trace-runner.mjs';
+import { metaRunnerProblems, REQUIRED_RUNNERS, RUN_FACT_FILES, runFactContentProblems } from './trace-runner.mjs';
 
 export const GATES = ['G1', 'G5', 'G6'];
 const FLAGS = ['--task', '--phase', '--gate', '--round', '--model'];
@@ -300,15 +300,19 @@ export const VERDICT = { pass: '통과', fail: '실패', flaky: '불안정 — �
 
 /**
  * 실행 요약. results[러너] = 읽은 JSON | null(결과 파일 없음) | Error(읽기 실패).
+ * facts[러너] = 실행 사실 기록 글(vitest-tasks.json · vitest-integration-tasks.json) | null(없음). 주지 않으면 없음으로 본다.
+ * 필수 러너(vitest · integration)마다 실행 사실 있음 · 시험 1건 이상 · 건너뜀 · todo · 실행 안 함 0 을 직접 확인한다
+ * (runFactContentProblems — trace:test · trace:check 와 같은 규칙, T-P1-F083 수정 1 [TPF083-01]). 결과 JSON 의 시험 0건도 문제다.
  * 러너 실패 · 결과 없음이어도 기록은 한다(판정 = 실패). meta 가 없거나 끝나지 않은 실행은 거부.
  * 판정: 문제가 있으면 '실패', 문제 없이 불안정(flaky)만 있으면 '불안정 — 확인 필요', 둘 다 없을 때만 '통과'.
  * 커밋되는 글(제목 · 메시지 · 문제)은 비밀 값을 가리고(redact) 홈 · 절대 경로를 가린다(scrubPaths) — 파일은 저장소 상대 경로만(repoFile).
- * @param {{ runId: string, meta: any, results: Record<string, any>, args: { task: string|null, phase: string|null, gate: string, round: string, model: string }, secrets: string[], root: string, homes?: string[] }} p
+ * @param {{ runId: string, meta: any, results: Record<string, any>, facts?: Record<string, string|null>, args: { task: string|null, phase: string|null, gate: string, round: string, model: string }, secrets: string[], root: string, homes?: string[] }} p
  */
-export function buildSummary({ runId, meta, results, args, secrets, root, homes = [] }) {
+export function buildSummary({ runId, meta, results, facts = {}, args, secrets, root, homes = [] }) {
   if (!meta || typeof meta !== 'object') throw new Error('meta.json 이 없다 — npm run trace:test 를 먼저 실행한다');
   if (meta.state !== 'done') throw new Error(`실행이 끝나지 않았다(state = ${meta.state}) — 끝난 trace:test 실행만 기록한다`);
   const problems = metaRunnerProblems(meta);
+  if (meta.runners && typeof meta.runners === 'object') problems.push(...runFactContentProblems(meta.runners, facts));
   const names = [...new Set([...Object.keys(meta.runners ?? {}), ...Object.keys(results).filter((k) => results[k] !== undefined)])];
   const runners = {};
   const failures = [];
@@ -331,6 +335,7 @@ export function buildSummary({ runId, meta, results, args, secrets, root, homes 
     }
     runners[name] = { exitCode, result, ...Object.fromEntries(KEYS.map((k) => [k, o ? o[k] : null])) };
     if (!o) continue;
+    if (REQUIRED_RUNNERS.includes(name) && KEYS.every((k) => o[k] === 0)) problems.push(`${name} 결과에 시험이 0건이다 — 실행하지 않은 시험은 통과가 아니다`);
     for (const k of KEYS) totals[k] += o[k];
     for (const f of o.failures) failures.push({ runner: name, ...safe(f), message: clean(f.message).slice(0, MESSAGE_MAX) });
     for (const f of o.flakyAttempts ?? []) flakyAttempts.push({ runner: name, ...safe(f), attempt: f.attempt, status: clean(f.status), message: clean(f.message).slice(0, MESSAGE_MAX) });
@@ -376,6 +381,37 @@ const localTime = (iso) => {
   const d = new Date(iso);
   return Number.isNaN(d.getTime()) ? '—' : `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 };
+
+/**
+ * test:record 본체 — <root>/.trace/runs/ 의 가장 최근 실행(meta.json · 러너 결과 JSON · 실행 사실 기록)을 읽어
+ * <root>/docs/impl/test-runs/<이름>.json · .md 를 새 파일로 만든다. 판정이 실패여도 요약은 저장한다(이력 · 증거) —
+ * 종료 코드는 부르는 쪽(test-record.mjs)이 summary.verdict 로 정한다(통과일 때만 0).
+ * 실행 없음 · meta 읽기 실패 · 같은 이름 있음 · 끝나지 않은 실행은 던진다(파일을 만들지 않는다).
+ * @param {{ root: string, args: object, env?: Record<string, string|undefined>, homes?: string[] }} p
+ * @returns {{ runId: string, summary: ReturnType<typeof buildSummary> }}
+ */
+export function recordLatestRun({ root, args, env = {}, homes = [] }) {
+  const runsDir = join(root, '.trace', 'runs');
+  const runId = pickLatestRun(existsSync(runsDir) ? readdirSync(runsDir) : []);
+  if (!runId) throw new Error('.trace/runs/ 에 실행이 없다 — npm run trace:test 를 먼저 실행한다');
+  const runDir = join(runsDir, runId);
+  const readText = (f) => (existsSync(join(runDir, f)) ? readFileSync(join(runDir, f), 'utf8') : null);
+  const readJson = (f) => { const t = readText(f); if (t === null) return null; try { return JSON.parse(t); } catch (e) { return e; } };
+  const meta = readJson('meta.json');
+  if (meta instanceof Error) throw new Error(`meta.json 을 읽지 못했다: ${meta.message}`);
+  const names = Object.keys(meta?.runners ?? { vitest: 0 });
+  const results = Object.fromEntries(names.map((k) => [k, readJson(`${k}.json`)]));
+  const facts = Object.fromEntries(Object.entries(RUN_FACT_FILES).map(([k, f]) => [k, readText(f)]));
+  const envPath = join(root, '.env');
+  // 가릴 값 — .env 와 이 프로세스의 환경 변수(CI · 셸에서만 준 TEST_PASSWORD 등) 둘 다에서(규칙은 secretValues 한 곳)
+  const secrets = secretValues({ envText: existsSync(envPath) ? readFileSync(envPath, 'utf8') : '', env });
+  const summary = buildSummary({ runId, meta, results, facts, args, secrets, root, homes });
+  const base = join(root, 'docs', 'impl', 'test-runs', summary.file);
+  for (const ext of ['.json', '.md']) if (existsSync(base + ext)) throw new Error(`이미 있다 — 덮어쓰지 않는다: docs/impl/test-runs/${summary.file}${ext}`);
+  writeNewFile(`${base}.json`, `${JSON.stringify(summary, null, 1)}\n`);
+  writeNewFile(`${base}.md`, renderSummaryMd(summary));
+  return { runId, summary };
+}
 
 /** 요약 .md(같은 이름). */
 export function renderSummaryMd(s) {
