@@ -4,7 +4,7 @@
 난이도: L2
 모델 · effort: claude-opus-5-5 · high   회차: 처음
 기준: 목업 `docs/ux/mockups/login.html` · `error.html` + `assets/app.js`(63줄 비밀번호 규칙) · 목업 기준 스크린샷(절대 경로 — worktree에는 없음) `D:\project\DBModeler\e2e\baseline\mockups\` 의 login__s1 ~ s3 · error__s1 ~ s7(목록 `D:\project\DBModeler\docs\impl\screen-manifest.json`). 지시서 docs/impl/specs/T-P1-08.md(조정자 판정 포함)
-검토 대상: worktree t-p1-08(브랜치 Jake0415/t-p1-08) · 커밋 3461762
+검토 대상: worktree t-p1-08(브랜치 Jake0415/t-p1-08) · 커밋 6367b73(수정 1 반영)
 쓰기 범위: **없음**(비교만 — 목업 수정 안 함. 목업이 틀렸다고 보이면 지적에 적고 조정자 판단). 스크린샷은 scratchpad 또는 이 worktree의 무시되는 폴더(커밋하지 않음).
 권한 영향: 있음(403 화면 이유 줄 · 임시 비밀번호 사용자 차단 R-05) — 역할별로 확인.
 
