@@ -205,5 +205,6 @@
 | F-199 | T-P1-F175 리뷰 | 2026-12-03 Codex 리뷰(TPF175-01) | 중간 | packages/domain/test/password.test.ts:175 | 목업 대조 시험이 window.pwProblems 대입 줄이 주석 처리되거나 여러 줄로 바뀌어도 함수 본문을 뽑아 통과할 수 있음 → 줄 전체 대입문을 매칭해 추출 실패 시 실패 | 계약 — 다음 domain 작업(F-177) 때 | 열림 |
 | F-200 | T-P1-18 재리뷰 1 | 2026-12-04 Codex 재리뷰(TP118-16) | 중간 | scripts/prod-run-lib.mjs:715 | 잔여물 조회(컨테이너 · 볼륨 · 네트워크 목록)가 실패해도 stdout이 비면 잔여물 0으로 판정 → 조회 종료 코드를 먼저 확인 | 계약(인프라) — T-P1-18 수정 2에서 같은 줄이면 함께 | 열림 |
 | F-201 | T-P1-10 UX 비교 | 2026-12-04 UX(UX-3) | 작은 | apps/web 공용 오류 화면(403) | 목업 error.html 아래쪽의 버전 · 빌드 줄이 없음(audit__as-park.png) | FE — 오류 화면 다음 작업 때 | 열림 |
+| F-202 | T-P1-18 수정 2 | 2026-12-04 구현자 보고 | 낮음 | scripts/prod-run-lib.mjs · scripts/prod-compose-check.mjs | 점검기가 spawnSync 동기 구조라 node에만 보낸 SIGTERM은 진행 중 docker 호출이 끝난 뒤에 반영된다(자원은 남지 않음). 빠른 중단이 필요하면 비동기 실행으로 전환 | P2 | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
