@@ -12,8 +12,8 @@ import { Api, docName, startServer } from './harness.ts';
 import type { ServerHandle } from './harness.ts';
 import { buildModel, stateHash } from './model.ts';
 import type { StatusBody } from './protocol.ts';
-import { measureRevoke, runCrashRound, runPinRound } from './scenario.ts';
-import type { CrashRound, PinRound, PinRoundOptions } from './scenario.ts';
+import { WRITE_LATENCY, measureRevoke, measureWriteLatency, runCrashRound, runPinRound } from './scenario.ts';
+import type { CrashRound, FineDist, PinRound, PinRoundOptions, WriteLatency } from './scenario.ts';
 import { summarizeCrashRounds, summarizePinRounds } from './verify.ts';
 
 const ROUNDS = Number(process.env.ROUNDS ?? 10);
@@ -22,6 +22,47 @@ const ENTITIES = 300;
 
 const round1 = (n: number) => +n.toFixed(1);
 const pkgVersion = (name: string): string => JSON.parse(fs.readFileSync(path.join(SPIKE_DIR, 'node_modules', name, 'package.json'), 'utf8')).version;
+
+interface LatencyBaseline extends WriteLatency {
+  measuredAt: string;
+}
+/** 직렬화 전 서버(f9e4ae8)를 같은 방법으로 잰 값 — 만드는 법은 src/bench-latency.ts 머리말 */
+function readBaseline(): LatencyBaseline | null {
+  const file = path.join(SPIKE_DIR, 'baseline-f9e4ae8.json');
+  return fs.existsSync(file) ? (JSON.parse(fs.readFileSync(file, 'utf8')) as LatencyBaseline) : null;
+}
+const signed = (n: number | undefined): string => (n === undefined ? '없음' : `${n >= 0 ? '+' : ''}${n.toFixed(3)}`);
+const diff = (now: FineDist, base: FineDist) => ({ p50: +(now.p50 - base.p50).toFixed(3), p95: +(now.p95 - base.p95).toFixed(3) });
+
+/** 이번 측정을 기준값과 견준다. 독립 편집만 보냈으므로 거부 0 · 판정 없이 반영 0이어야 한다(어긋나면 violations). */
+function compareLatency(now: WriteLatency, base: LatencyBaseline | null) {
+  const s = now.serial;
+  const violations: string[] = [];
+  if (now.separateSockets.rejected !== 0 || now.sameSocket.rejected !== 0) violations.push(`거부된 쓰기: 소켓이 따로 ${now.separateSockets.rejected} · 한 소켓 ${now.sameSocket.rejected}`);
+  if (s === null) violations.push('서버에 쓰기 구간 통계가 없다');
+  else {
+    if (s.unjudged !== 0) violations.push(`판정 없이 반영된 연결발 갱신 ${s.unjudged}`);
+    // 한 조각에 연결 K개의 쓰기 하나씩 — 묶음마다 뒤의 K − 1개가 기다린다
+    const expectWaited = now.sameSocket.bursts * now.sameSocket.rounds * (now.sameSocket.connections - 1);
+    if (s.waited !== expectWaited) violations.push(`기다린 쓰기 ${s.waited} ≠ 묶음 수 × (연결 수 − 1) = ${expectWaited}`);
+  }
+  return {
+    options: WRITE_LATENCY,
+    now,
+    baseline: base === null ? null : { commit: 'f9e4ae8', measuredAt: base.measuredAt, separateSockets: base.separateSockets, sameSocket: base.sameSocket },
+    /** now − baseline(ms, 양수 = 느려짐). 값이 실행마다 0.1ms 안팎으로 흔들리는 크기라, 부호보다 크기를 본다 */
+    changeMs:
+      base === null
+        ? null
+        : {
+            separateSockets: { judgedP50: diff(now.separateSockets.judgedMs, base.separateSockets.judgedMs).p50, judgedP95: diff(now.separateSockets.judgedMs, base.separateSockets.judgedMs).p95, ackedP50: diff(now.separateSockets.ackedMs, base.separateSockets.ackedMs).p50, ackedP95: diff(now.separateSockets.ackedMs, base.separateSockets.ackedMs).p95 },
+            sameSocket: { judgedP50: diff(now.sameSocket.judgedMs, base.sameSocket.judgedMs).p50, judgedP95: diff(now.sameSocket.judgedMs, base.sameSocket.judgedMs).p95, firstP50: diff(now.sameSocket.firstInBurstMs, base.sameSocket.firstInBurstMs).p50, lastP50: diff(now.sameSocket.lastInBurstMs, base.sameSocket.lastInBurstMs).p50 },
+          },
+    /** 쓰기 구간 통계(한 소켓 측정 문서들의 합)를 건당으로: 구간을 쥔 시간 · 기다린 쓰기 하나가 기다린 시간(µs) */
+    serialPerWrite: s === null ? null : { heldUsAvg: +((s.heldMs * 1000) / Math.max(1, s.entered)).toFixed(1), heldUsMax: +(s.heldMaxMs * 1000).toFixed(1), waitUsAvg: +((s.waitMs * 1000) / Math.max(1, s.waited)).toFixed(1), waitUsMax: +(s.waitMaxMs * 1000).toFixed(1) },
+    violations,
+  };
+}
 
 async function status(server: ServerHandle, doc: string): Promise<StatusBody> {
   const r = await server.rpc<StatusBody>('GET', `/status?doc=${encodeURIComponent(doc)}&load=1&hash=1`);
@@ -151,16 +192,19 @@ async function replayScale(api: Api, updates: number) {
 /**
  * 작업용 사본이 쓰기 경로에 더하는 CPU 비용 — 서버 · 소켓 · DB 없이 Yjs 적용만 잰다(같은 갱신 로그, 3번 가운데 가장 빠른 값).
  *  plain = 실제 문서에만 적용 · withShadow = 서버가 하는 순서대로(사본에 통째로 적용해 보고 → 실제 문서에 적용 → 그 갱신을 사본이 따라 적용)
+ * 두 경우 모두 실제 문서에 갱신 수신자(update 리스너)가 있다 — 서버의 실제 문서에는 사본이 없어도 저장 · 방송용 수신자가 언제나 있고,
+ * Yjs는 수신자가 있을 때만 트랜잭션의 갱신을 인코딩한다. 수신자 없이 재면 그 인코딩 비용이 사본의 비용으로 잘못 얹힌다(재리뷰 TP114-22).
  */
 function applyCost(seedState: Uint8Array, log: Uint8Array[]): { plain: number; withShadow: number } {
   const run = (shadowed: boolean): number => {
     const real = new Y.Doc();
     Y.applyUpdate(real, seedState);
     const shadow = new Y.Doc();
-    if (shadowed) {
-      Y.applyUpdate(shadow, seedState);
-      real.on('update', (u: Uint8Array) => Y.applyUpdate(shadow, u));
-    }
+    if (shadowed) Y.applyUpdate(shadow, seedState);
+    // 수신자는 두 경우 모두 있다(서버의 저장 · 방송 자리) — 사본이 있을 때만 그 갱신을 사본에 따라 적용한다
+    real.on('update', (u: Uint8Array) => {
+      if (shadowed) Y.applyUpdate(shadow, u);
+    });
     const t0 = performance.now();
     for (const u of log) {
       if (shadowed) Y.applyUpdate(shadow, u);
@@ -240,7 +284,7 @@ try {
     console.log(
       `${name} × ${s.rounds}회: 보냄 ${s.sent} = 요청 전 ${s.sentBeforePinRequest} + 대기 중 ${s.sentDuringPin} + 응답 뒤 ${s.sentAfterPinResponse}` +
         ` · 반영 ${s.accepted} · 거부 ${s.rejected}(대기 중 ${s.rejectedDuringPin} · 응답 뒤 ${s.rejectedAfterPinResponse}) · 서버 pinning 중 처리 ${s.serverRejectedWhilePinning}(회차 최소 ${s.minServerRejectedWhilePinning})` +
-        ` · 손실 ${s.lost} · 샘 ${s.leaked} · 참가자 활성 문서 일치 ${s.activeDocsMatchingPin}/${s.participants} · 어긋난 회차 ${s.violationRounds}` +
+        ` · 손실 ${s.lost} · 샘 ${s.leaked} · 참가자 활성 문서 일치 ${s.activeDocsMatchingPin}/${s.participants}(활성 연결을 연결 id로 확인 ${s.participantsWithIdentifiedConnection}/${s.participants} · 그 연결이 받은 해시 일치 ${s.probeHashesMatchingPin}/${s.participants} · 교체 ${s.replacedConnections}) · 어긋난 회차 ${s.violationRounds}` +
         ` · 고정 지연 p50 ${s.pinMs.p50} p95 ${s.pinMs.p95}ms · 실제 전송 p50 초당 ${Math.round(s.achievedSendRatePerSec.p50)}건`,
     );
   const concurrency = [];
@@ -266,6 +310,16 @@ try {
       ` · 그 가운데 커밋 전송 → 끊김 p50 ${revoke.commitSentToCloseObservedMs.p50} p95 ${revoke.commitSentToCloseObservedMs.p95}ms` +
       ` · 커밋 응답 → 끊김 p50 ${revoke.commitAckToCloseObservedMs.p50} p95 ${revoke.commitAckToCloseObservedMs.p95}ms`,
   );
+  // 같은 문서 쓰기 지연 — 문서별 직렬화(쓰기 구간)가 쓰기 경로에 더하는 비용. 기준값은 직렬화 전 서버(f9e4ae8)를 같은 방법으로 잰 것(npm run bench:latency)
+  const latency = await measureWriteLatency(server, api, WRITE_LATENCY);
+  const baseline = readBaseline();
+  const writeLatency = compareLatency(latency, baseline);
+  console.log(
+    `같은 문서 쓰기 지연 — 소켓이 따로(${latency.separateSockets.clients}명 · 초당 ${latency.separateSockets.sendRatePerSec}건): 판정 p50 ${latency.separateSockets.judgedMs.p50} p95 ${latency.separateSockets.judgedMs.p95}ms · 저장 ACK p50 ${latency.separateSockets.ackedMs.p50} p95 ${latency.separateSockets.ackedMs.p95}ms` +
+      ` · 한 소켓의 연결 ${latency.sameSocket.connections}개가 한 조각으로: 판정 p50 ${latency.sameSocket.judgedMs.p50} p95 ${latency.sameSocket.judgedMs.p95}ms(첫 프레임 p50 ${latency.sameSocket.firstInBurstMs.p50} · 마지막 p50 ${latency.sameSocket.lastInBurstMs.p50})` +
+      ` · 거부 ${latency.separateSockets.rejected + latency.sameSocket.rejected} · 구간: 들어감 ${latency.serial?.entered ?? '없음'} · 기다림 ${latency.serial?.waited ?? '없음'} · 판정 없이 반영 ${latency.serial?.unjudged ?? '없음'}` +
+      (baseline ? ` · 기준값(${baseline.measuredAt}) 대비 판정 p50 ${signed(writeLatency.changeMs?.separateSockets.judgedP50)} / ${signed(writeLatency.changeMs?.sameSocket.judgedP50)}ms` : ' · 기준값 파일 없음'),
+  );
   await server.kill();
 
   // 편집이 흐르는 도중 강제 종료 → 재시작: 종료 전 미저장분 복구와 오프라인분 복구를 따로 센다
@@ -287,11 +341,11 @@ try {
   for (const s of scale) console.log(`재생 ${s.updates}건: 적재 ${s.loadMs}ms(사본 만들기 ${s.loadShadowMs}ms) · 로그 ${s.updateLogBytes}B · 해시 같음 ${s.hashEqual} · 쓰기 한 건 적용 ${s.applyUsPerUpdate.plain}µs → 사본 포함 ${s.applyUsPerUpdate.withShadow}µs`);
 
   const pinSets = [...concurrency, humanPace, quiesced];
-  failed = pinSets.reduce((n, s) => n + s.violationRounds, 0) + crash.violationRounds + (shadow.violations.length > 0 ? 1 : 0);
+  failed = pinSets.reduce((n, s) => n + s.violationRounds, 0) + crash.violationRounds + (shadow.violations.length > 0 ? 1 : 0) + (writeLatency.violations.length > 0 ? 1 : 0);
   const model = new Y.Doc();
   buildModel(model, ENTITIES);
   const result = {
-    task: 'T-P1-14 collab 고정 · 제출 스파이크 (수정 2)',
+    task: 'T-P1-14 collab 고정 · 제출 스파이크 (수정 3)',
     measuredAt: new Date().toISOString(),
     environment: {
       node: process.version,
@@ -307,7 +361,7 @@ try {
       relations: model.getMap('relations').size,
       stateBytes: Y.encodeStateAsUpdate(model).byteLength,
     },
-    /** 검산에 걸린 회차 수(동시성 · 강제 종료 전부 + 작업용 사본 거부 측정) — 0이어야 한다. 0이 아니면 npm run bench가 종료 코드 1로 끝난다 */
+    /** 검산에 걸린 회차 수(동시성 · 강제 종료 전부 + 작업용 사본 거부 측정 + 쓰기 지연 측정) — 0이어야 한다. 0이 아니면 npm run bench가 종료 코드 1로 끝난다 */
     violationRounds: failed,
     // 지시서가 요구한 값(클라이언트 수 · 갱신 수 · 손실 수 · 거부 수 · 고정 지연 p50/p95 · 재시작 복구 ms) + 수정 1에서 더한 입증 항목
     summary: concurrency.map((c) => ({
@@ -332,6 +386,12 @@ try {
       afterResponseRejectedEqualsSentInEveryRound: c.roundsWhereAfterResponseNotAllRejected === 0,
       /** 참가자 활성 문서(받지 않은 편집을 떼어 내고 서버본을 다시 받은 뒤)가 고정 해시와 같은 수 / 참가자 수 */
       activeDocsMatchingPin: c.activeDocsMatchingPin,
+      /** 활성 연결을 그 연결 자체로 확인한 참가자 수(서버가 본 그 사용자의 연결 = 활성 연결의 id 하나 · 그 연결의 탐침 응답이 같은 id) / 참가자 수 */
+      participantsWithIdentifiedConnection: c.participantsWithIdentifiedConnection,
+      /** 그 연결이 받은 탐침 응답의 서버 문서 해시가 고정 해시와 같은 참가자 수 / 참가자 수 */
+      probeHashesMatchingPin: c.probeHashesMatchingPin,
+      /** 받지 않은 편집이 있어 연결을 교체한 참가자 수 */
+      replacedConnections: c.replacedConnections,
       participants: c.participants,
       hashMismatchRounds: c.hashMismatchRounds,
       violationRounds: c.violationRounds,
@@ -354,6 +414,11 @@ try {
     quiesced,
     /** 작업용 사본에서 걸리는 묶음 20건: 저장 · 방송 · ACK 0 확인 + 거부마다 사본을 다시 만드는 시간 */
     shadow,
+    /**
+     * 같은 문서 쓰기 지연(문서별 직렬화의 비용) — now = 이번 서버, baseline = 직렬화 전 서버(커밋 f9e4ae8)를 같은 방법으로 잰 값(baseline-f9e4ae8.json),
+     * changeMs = now − baseline(양수 = 느려짐). serialPerWrite = 쓰기 구간 통계를 건당으로 나눈 값(µs)
+     */
+    writeLatency,
     /** 세션 회수 → 연결 끊김. 값의 이름이 잰 구간이다(시험 프로세스의 한 시계로 잰 시각의 차) */
     revoke,
     crash,
