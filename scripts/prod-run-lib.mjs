@@ -2,11 +2,11 @@
 // docker · git은 주입받은 실행기(exec)로만 부른다 — CLI(scripts/prod-*.mjs)는 realExec을, 시험은 가짜 실행기를 넣는다.
 // 판정 함수 · 정책 표는 scripts/prod-lib.mjs.
 import { spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { chmodSync, chownSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash, randomBytes } from 'node:crypto';
+import { chmodSync, chownSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { isAbsolute, join, relative, resolve } from 'node:path';
-import { DB_SECRETS, OCI_LABELS, SCRAM_RE, TAG_RE, baseImages, checkComposePolicy, checkDockerfile, cleanSourceUrl, findSecretLeaks, imageTag, randomPassword, scramKeys, scramVerifier, toBytes } from './prod-lib.mjs';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { DB_SECRETS, OCI_LABELS, SCRAM_RE, TAG_RE, baseImages, checkComposePolicy, checkDockerfile, cleanSourceUrl, findSecretLeaks, imageTag, maskSecrets, randomPassword, scramKeys, scramVerifier, secretValue, toBytes } from './prod-lib.mjs';
 
 export const IMAGES = [
   { name: 'neodb/api', dockerfile: 'infra/docker/api.Dockerfile', user: '1000:1000' },
@@ -29,7 +29,25 @@ export function realSleep(ms) { Atomics.wait(new Int32Array(new SharedArrayBuffe
 const sha256 = (buf) => createHash('sha256').update(buf).digest('hex');
 const firstLine = (s) => String(s ?? '').trim().split(/\r?\n/)[0] ?? '';
 const tail = (s, n = 6) => String(s ?? '').trim().split(/\r?\n/).slice(-n).join(' ⏎ ');
-const isInside = (dir, root) => { const rel = relative(root, dir); return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel)); };
+/** 경로의 실제 위치 — 이미 있는 가장 가까운 부모를 realpath로 풀고(폴더 링크 · 윈도우 접합 · 8.3 이름) 아직 없는 나머지를 붙인다 */
+export function realLocation(p) {
+  let cur = resolve(p);
+  const rest = [];
+  for (;;) {
+    try { return join(realpathSync.native(cur), ...rest); } catch { /* 아직 없음 — 부모로 */ }
+    const up = dirname(cur);
+    if (up === cur) return resolve(p);
+    rest.unshift(basename(cur));
+    cur = up;
+  }
+}
+/** dir이 root 안(같은 폴더 포함)인가 — 실제 경로끼리 비교하고, 상대 경로의 첫 구성요소가 정확히 '..'일 때만 밖이다(TP118-06: '..secrets'는 안) */
+export function isInside(dir, root) {
+  const rel = relative(realLocation(root), realLocation(dir));
+  if (rel === '') return true;
+  if (isAbsolute(rel)) return false;
+  return rel.split(sep)[0] !== '..';
+}
 
 // ─────────────────────────────────────────── 비밀 파일 ───────────────────────────────────────────
 
@@ -46,26 +64,39 @@ export function verifyScram(password, verifier) {
  * 있는 평문 파일은 그대로 쓰고(기관이 정한 비밀번호를 넣을 수 있다), 없는 것만 무작위로 만든다. 값은 돌려주지도 출력하지도 않는다.
  * 저장소 안 폴더에는 쓰지 않는다. 돌려주는 값 = [{ file, action }].
  */
-export function writeSecrets({ dir, root, owners = null }) {
+export function writeSecrets({ dir, root, owners = null, fsx = { chmodSync, chownSync, statSync }, platform = process.platform }) {
   if (!dir) throw new Error('--dir <비밀 파일 폴더>가 필요합니다(저장소 밖)');
   const abs = resolve(dir);
-  if (root && isInside(abs, resolve(root))) throw new Error(`비밀 파일 폴더는 저장소 밖이어야 합니다(지금 ${abs})`);
+  if (root && isInside(abs, root)) throw new Error(`비밀 파일 폴더는 저장소 밖이어야 합니다(지금 ${abs})`);
   mkdirSync(abs, { recursive: true, mode: 0o700 });
   const out = [];
-  const put = (name, value, uid) => {
+  /** 새 파일 · 있던 파일 모두 0400(+ --chown이면 읽는 컨테이너 UID:GID)을 적용하고 다시 읽어 확인한다(TP118-05 · 11). 윈도우는 모드 · 소유를 싣지 못해 확인하지 않는다 */
+  const secure = (name, uid) => {
     const file = join(abs, name);
-    writeFileSync(file, value, { mode: 0o400, flag: 'wx' });
-    chmodSync(file, 0o400);
-    if (owners && uid !== undefined) chownSync(file, uid, uid);
+    fsx.chmodSync(file, 0o400);
+    const own = Boolean(owners) && uid !== undefined;
+    if (own) fsx.chownSync(file, uid, uid);
+    if (platform === 'win32') return;
+    const st = fsx.statSync(file);
+    const mode = st.mode & 0o777;
+    if (mode !== 0o400) throw new Error(`${name}: 모드가 0400이 아닙니다(지금 0${mode.toString(8).padStart(3, '0')}) — 권한을 싣지 못하는 파일 시스템인지 확인하세요`);
+    if (own && (st.uid !== uid || st.gid !== uid)) throw new Error(`${name}: 소유가 ${uid}:${uid}가 아닙니다(지금 ${st.uid}:${st.gid}) — 루트로 --chown을 실행하세요`);
+  };
+  const put = (name, value, uid) => {
+    writeFileSync(join(abs, name), value, { mode: 0o400, flag: 'wx' });
+    secure(name, uid);
     out.push({ file: name, action: '새로 만듦' });
   };
+  /** 비밀 파일 값 — 진입 스크립트와 같은 규칙(끝의 LF 하나만 · CR 거부 — TP118-08) */
+  const valueOf = (name) => { try { return secretValue(readFileSync(join(abs, name))); } catch (e) { throw new Error(`${name}: ${e.message}`); } };
   for (const [role, names] of Object.entries(DB_SECRETS)) {
     const plainFile = join(abs, names.plain);
     // 평문을 읽는 컨테이너: super = postgres(999), owner · app = api 이미지(1000). ro · backup은 지금 읽는 컨테이너가 없다
     const plainUid = role === 'super' ? owners?.postgres : (role === 'owner' || role === 'app') ? owners?.api : undefined;
     let password;
     if (existsSync(plainFile)) {
-      password = readFileSync(plainFile, 'utf8').replace(/\r?\n$/, '');
+      password = valueOf(names.plain);
+      secure(names.plain, plainUid);
       out.push({ file: names.plain, action: '있음 — 그대로' });
     } else {
       password = randomPassword();
@@ -77,14 +108,16 @@ export function writeSecrets({ dir, root, owners = null }) {
     }
     const scramFile = join(abs, names.scram);
     if (existsSync(scramFile)) {
-      const v = readFileSync(scramFile, 'utf8').trim();
+      let v;
+      try { v = valueOf(names.scram); } catch (e) { throw new Error(`${e.message} — SCRAM-SHA-256 검증값 꼴이 아닙니다(파일을 지우고 다시 실행하세요)`); }
       if (!SCRAM_RE.test(v)) throw new Error(`${names.scram}: SCRAM-SHA-256 검증값 꼴이 아닙니다 — 파일을 지우고 다시 실행하세요`);
       if (!verifyScram(password, v)) throw new Error(`${names.scram}: ${names.plain}의 비밀번호와 맞지 않습니다 — 검증값 파일을 지우고 다시 실행하세요`);
+      secure(names.scram, owners?.postgres);
       out.push({ file: names.scram, action: '있음 — 비밀번호와 맞음' });
     } else {
       let verifier;
       try { verifier = scramVerifier(password); } catch (e) { throw new Error(`${names.plain}: ${e.message}`); }
-      put(names.scram, `${verifier}\n`, owners?.postgres);
+      put(names.scram, verifier, owners?.postgres);
     }
   }
   return out;
@@ -194,32 +227,36 @@ export function makeSboms({ exec, root, outDir, images, log = () => {} }) {
   let syftVersion = 'unknown';
   try { syftVersion = JSON.parse(tool.stdout).version ?? 'unknown'; } catch { /* 판을 못 읽어도 계속 */ }
   mkdirSync(join(outDir, 'sbom'), { recursive: true });
-  mkdirSync(join(outDir, 'tmp'), { recursive: true });
-  for (const img of images) {
-    const base = `${img.name.replace('/', '-')}_${img.tag}`;
-    const tar = join(outDir, 'tmp', `${base}.tar`);
-    const out = join(outDir, 'sbom', `${base}.cdx.json`);
-    log(`SBOM ${img.ref} → sbom/${base}.cdx.json`);
-    try {
-      const save = exec('docker', ['save', '-o', tar, img.ref], { cwd: root });
-      if (save.code !== 0) { problems.push(`${img.ref}: docker save 실패 — ${tail(save.stderr, 2)}`); continue; }
-      // 네트워크 없이(--network none) 돌린다 — 오프라인에서도 같은 결과, 이미지 내용이 밖으로 나가지 않는다
-      const run = exec('docker', ['run', '--rm', '--network', 'none', '-e', 'SYFT_CHECK_FOR_APP_UPDATE=false', '-v', `${outDir}:/work`,
-        SYFT_IMAGE, 'scan', `docker-archive:/work/tmp/${base}.tar`, '--source-name', img.name, '--source-version', img.tag,
-        '-o', `cyclonedx-json=/work/sbom/${base}.cdx.json`, '-q'], { cwd: root });
-      if (run.code !== 0 || !existsSync(out)) { problems.push(`${img.ref}: SBOM 생성 실패(${run.code}) — ${tail(run.stderr, 3)}`); continue; }
-      const raw = readFileSync(out);
-      const doc = JSON.parse(raw.toString('utf8'));
-      const comps = doc.components ?? [];
-      if (doc.bomFormat !== 'CycloneDX') problems.push(`${img.ref}: SBOM 형식이 CycloneDX가 아닙니다(${doc.bomFormat})`);
-      if (!comps.length) problems.push(`${img.ref}: SBOM 구성 요소가 0개입니다`);
-      const byType = {};
-      for (const c of comps) { const t = /^pkg:([a-z]+)\//.exec(c.purl ?? '')?.[1] ?? c.type ?? '기타'; byType[t] = (byType[t] ?? 0) + 1; }
-      sbom.push({ image: img.ref, path: `sbom/${base}.cdx.json`, format: 'CycloneDX', specVersion: doc.specVersion, components: comps.length, byType,
-        bytes: raw.length, sha256: sha256(raw), tool: { name: 'syft', version: syftVersion, image: SYFT_IMAGE } });
-    } finally { rmSync(tar, { force: true }); }
-  }
-  rmSync(join(outDir, 'tmp'), { recursive: true, force: true });
+  // 이 실행만의 임시 폴더(TP118-02) — 출력 폴더에 원래 있던 것(tmp 등)은 건드리지 않고, 끝나면 이 폴더만 지운다
+  const work = mkdtempSync(join(outDir, '.sbom-work-'));
+  try {
+    for (const img of images) {
+      const base = `${img.name.replace('/', '-')}_${img.tag}`;
+      const tar = join(work, `${base}.tar`);
+      const made = join(work, `${base}.cdx.json`);
+      const out = join(outDir, 'sbom', `${base}.cdx.json`);
+      log(`SBOM ${img.ref} → sbom/${base}.cdx.json`);
+      try {
+        const save = exec('docker', ['save', '-o', tar, img.ref], { cwd: root });
+        if (save.code !== 0) { problems.push(`${img.ref}: docker save 실패 — ${tail(save.stderr, 2)}`); continue; }
+        // 네트워크 없이(--network none) 돌린다 — 오프라인에서도 같은 결과, 이미지 내용이 밖으로 나가지 않는다
+        const run = exec('docker', ['run', '--rm', '--network', 'none', '-e', 'SYFT_CHECK_FOR_APP_UPDATE=false', '-v', `${work}:/work`,
+          SYFT_IMAGE, 'scan', `docker-archive:/work/${base}.tar`, '--source-name', img.name, '--source-version', img.tag,
+          '-o', `cyclonedx-json=/work/${base}.cdx.json`, '-q'], { cwd: root });
+        if (run.code !== 0 || !existsSync(made)) { problems.push(`${img.ref}: SBOM 생성 실패(${run.code}) — ${tail(run.stderr, 3)}`); continue; }
+        copyFileSync(made, out);
+        const raw = readFileSync(out);
+        const doc = JSON.parse(raw.toString('utf8'));
+        const comps = doc.components ?? [];
+        if (doc.bomFormat !== 'CycloneDX') problems.push(`${img.ref}: SBOM 형식이 CycloneDX가 아닙니다(${doc.bomFormat})`);
+        if (!comps.length) problems.push(`${img.ref}: SBOM 구성 요소가 0개입니다`);
+        const byType = {};
+        for (const c of comps) { const t = /^pkg:([a-z]+)\//.exec(c.purl ?? '')?.[1] ?? c.type ?? '기타'; byType[t] = (byType[t] ?? 0) + 1; }
+        sbom.push({ image: img.ref, path: `sbom/${base}.cdx.json`, format: 'CycloneDX', specVersion: doc.specVersion, components: comps.length, byType,
+          bytes: raw.length, sha256: sha256(raw), tool: { name: 'syft', version: syftVersion, image: SYFT_IMAGE } });
+      } finally { rmSync(tar, { force: true }); }
+    }
+  } finally { rmSync(work, { recursive: true, force: true }); }
   return { sbom, problems };
 }
 
@@ -288,12 +325,17 @@ const kv = (text) => Object.fromEntries(String(text).split(/\r?\n/).map((l) => l
 
 /**
  * 운영 compose를 시험 전용 프로젝트 이름으로 실제로 띄워 ① ~ ⑨를 확인하고 내린다. 하나라도 실패면 ok = false.
+ * 프로젝트 이름은 실행마다 새로 짓는다(<접두사>-<UTC 시각>-<난수 6자리> — TP118-01). 같은 이름의 컨테이너 · 볼륨 · 네트워크가 있거나
+ * 준비 · config · 정책 검사가 실패하면 띄우지 않고, 띄우지 않았으면 내리지도(down -v) 않는다 — 다른 프로젝트의 볼륨을 지우지 않는다.
  * 비밀 파일은 저장소 밖 임시 폴더에 무작위 값으로 만들고 끝나면 지운다. 중간에 실패해도 정리(⑨)는 돈다.
  */
-export function runComposeCheck({ exec, root, tag, project = 'neodb-t18check', composeFiles = [COMPOSE_FILE], tmpRoot = tmpdir(), sleep = realSleep, hostProbe = defaultHostProbe,
-  log = () => {}, upTimeoutSec = 300, devContainer = 'neodb-dev-postgres' }) {
+export function runComposeCheck({ exec, root, tag, projectPrefix = 'neodb-t18check', composeFiles = [COMPOSE_FILE], tmpRoot = tmpdir(), sleep = realSleep, hostProbe = defaultHostProbe,
+  log = () => {}, upTimeoutSec = 300, devContainer = 'neodb-dev-postgres', now = new Date(), runSuffix = () => randomBytes(3).toString('hex') }) {
   if (!TAG_RE.test(String(tag))) throw new Error(`태그가 <주.부.수정>-b<빌드일> 꼴이 아닙니다: ${tag}`);
-  if (!/^neodb-[a-z0-9]+$/.test(project) || project === 'neodb-dev') throw new Error(`시험 프로젝트 이름은 neodb-<영문 · 숫자> 꼴이어야 합니다(운영 이름 neodb와 달라야 함): ${project}`);
+  if (!/^neodb-[a-z0-9]+$/.test(String(projectPrefix)) || projectPrefix === 'neodb-dev') throw new Error(`시험 프로젝트 이름(접두사)은 neodb-<영문 소문자 · 숫자> 꼴이어야 합니다(운영 이름 neodb와 달라야 함): ${projectPrefix}`);
+  const suffix = String(runSuffix() ?? '');
+  if (!/^[0-9a-f]{6}$/.test(suffix)) throw new Error('실행 구분값(난수)은 16진 소문자 6자리여야 합니다 — 고정 이름을 다시 쓰지 않습니다');
+  const project = `${projectPrefix}-${now.toISOString().slice(0, 19).replace(/[-:]/g, '').replace('T', 't')}-${suffix}`;
   const results = [];
   const info = { tag, project, composeFiles, permsCheck: null, notes: [] };
   // 만들기 전에 본다 — 저장소 안에는 잠깐이라도 비밀 폴더를 만들지 않는다
@@ -310,9 +352,9 @@ export function runComposeCheck({ exec, root, tag, project = 'neodb-t18check', c
   const pgRef = `neodb/postgres:${tag}`;
   const names = { pg: `${project}-postgres`, migrate: `${project}-db-migrate`, api: [`${project}-api-1`, `${project}-api-2`] };
   const nets = { app: `${project}-net-app`, data: `${project}-net-data` };
+  // 원문 · URL 인코딩 · 전체 %XX · Base64 · JSON 이스케이프 꼴을 모두 가린다 — 누출 검사(findSecretLeaks)와 같은 표현 목록(TP118-07)
   const scrub = (s) => {
-    let t = String(s ?? '');
-    for (const v of Object.values(secrets)) if (v.length >= 8) t = t.split(v).join('***');
+    let t = maskSecrets(String(s ?? ''), secrets);
     for (const p of [secretsDir, secretsDir.replaceAll(String.fromCharCode(92), '/')]) t = t.split(p).join('<임시 비밀 폴더>');
     return t;
   };
@@ -337,25 +379,34 @@ export function runComposeCheck({ exec, root, tag, project = 'neodb-t18check', c
     return JSON.parse(r.stdout.trim().split(/\r?\n/).pop());
   };
   /** 진입 스크립트만 따로 — tmpfs /run/secrets에 파일을 써 넣고(모드 지정) 진입 스크립트로 명령을 돌린다 */
-  const entry = (image, uid, entrypoint, { files, perms, envs = {}, cmd, network = 'none', extra = [] }) => {
-    const writes = Object.entries(files).map(([name, f]) => `printf '%s' "$${f.env}" > /run/secrets/${name}; chmod ${f.mode} /run/secrets/${name}`).join('; ');
+  const entry = (image, uid, entrypoint, { files, perms, envs = {}, cmd, network = 'none', extra = [], pre = '' }) => {
+    const writes = Object.entries(files).map(([name, f]) => `printf '%s${f.end ?? ''}' "$${f.env}" > /run/secrets/${name}; chmod ${f.mode} /run/secrets/${name}`).join('; ');
     const unsets = Object.values(files).map((f) => f.env).join(' ');
     const e = [];
     for (const f of Object.values(files)) e.push('-e', `${f.env}=${f.value}`);
     for (const [k, v] of Object.entries({ NEODB_PERMS_CHECK: perms, ...envs })) e.push('-e', `${k}=${v}`);
     return d(['run', '--rm', '--network', network, '--read-only', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges:true', '--user', `${uid}:${uid}`, '--pull', 'never',
       '--tmpfs', `/run/secrets:uid=${uid},gid=${uid},mode=0700`, '--tmpfs', '/tmp', ...extra, ...e, '--entrypoint', 'sh', image,
-      '-c', `umask 077; ${writes}${writes ? '; ' : ''}unset ${unsets || '_'}; exec ${entrypoint} ${cmd}`]);
+      '-c', `umask 077; ${writes}${writes ? '; ' : ''}unset ${unsets || '_'}; ${pre}exec ${entrypoint} ${cmd}`]);
   };
 
   let before = null;
   let config = null;
+  let started = false;
   try {
     // 준비: 이미지 · 남은 것 · 개발 DB 상태 · 비밀 파일
     step('⓪', '준비 — 이미지 있음 · 시험 프로젝트 잔여물 없음 · 임시 비밀 파일', (check) => {
       for (const ref of [apiRef, pgRef]) check(`이미지 ${ref}`, d(['image', 'inspect', ref, '--format', '{{.Id}}']).code === 0, '없으면 node scripts/prod-images.mjs 먼저');
-      const left = d(['ps', '-a', '--filter', `name=^${project}-`, '--format', '{{.Names}}']).stdout.trim();
-      check('같은 이름의 컨테이너 없음', left === '', left ? `남아 있음: ${left.split(/\r?\n/).join(', ')} — docker compose -p ${project} down -v 뒤 다시` : '');
+      // 이름 충돌 — 있으면 남의 것이다. 띄우지도 내리지도 않는다(TP118-01)
+      const clash = {
+        컨테이너: d(['ps', '-a', '--filter', `name=^${project}-`, '--format', '{{.Names}}']),
+        볼륨: d(['volume', 'ls', '--filter', `name=^${project}-`, '--format', '{{.Name}}']),
+        네트워크: d(['network', 'ls', '--filter', `name=^${project}-`, '--format', '{{.Name}}']),
+      };
+      for (const [kind, r] of Object.entries(clash)) {
+        const left = r.stdout.trim();
+        check(`같은 이름의 ${kind} 없음`, r.code === 0 && left === '', r.code !== 0 ? `확인 실패: ${firstLine(r.stderr)}` : left ? `남아 있음: ${left.split(/\r?\n/).join(', ')} — 이 실행은 띄우지 않고 지우지도 않습니다` : '');
+      }
       const dev = d(['inspect', devContainer, '--format', '{{.Id}} {{.State.Status}} {{.State.StartedAt}}']);
       before = { dev: dev.code === 0 ? dev.stdout.trim() : null,
         volumes: d(['volume', 'ls', '--format', '{{.Name}}']).stdout.trim().split(/\r?\n/).filter(Boolean),
@@ -366,7 +417,7 @@ export function runComposeCheck({ exec, root, tag, project = 'neodb-t18check', c
       writeFileSync(join(secretsDir, DB_SECRETS.app.plain), `${randomPassword()}${tricky}`, { mode: 0o400 });
       writeFileSync(join(secretsDir, DB_SECRETS.owner.plain), `${tricky}${randomPassword()}\n`, { mode: 0o400 });
       const made = writeSecrets({ dir: secretsDir, root });
-      for (const s of Object.values(DB_SECRETS)) for (const f of Object.values(s)) secrets[f] = readFileSync(join(secretsDir, f), 'utf8').trim();
+      for (const s of Object.values(DB_SECRETS)) for (const f of Object.values(s)) secrets[f] = secretValue(readFileSync(join(secretsDir, f)));
       check('비밀 파일 9개(평문 5 · SCRAM 검증값 4) — 저장소 밖 임시 폴더', made.length === 9 && Object.keys(secrets).length === 9, `${made.length}개`);
       // 이 호스트의 마운트가 권한 · 소유를 싣는가 — 못 실으면(Docker Desktop) enforce로는 기동할 수 없어 warn으로 돌리고 그렇게 적는다
       const st = d(['run', '--rm', '--network', 'none', '--pull', 'never', '-v', `${secretsDir}:/s:ro`, '--entrypoint', 'stat', apiRef, '-c', '%a %u', `/s/${DB_SECRETS.app.plain}`, `/s/${DB_SECRETS.super.plain}`]);
@@ -385,11 +436,12 @@ export function runComposeCheck({ exec, root, tag, project = 'neodb-t18check', c
     if (!results.at(-1).ok) throw new Error('준비 실패 — 띄우지 않습니다');
 
     step('①', 'compose config — 필수 변수 · 정책', (check) => {
-      const ok = dc(['config', '--format', 'json']);
+      // 모든 프로필을 켜고 편 구성 — 프로필 뒤에 숨긴 서비스 · 비밀 파일 실제 경로 · 볼륨 옵션까지 정책과 대조한다(TP118-04)
+      const ok = dc(['--profile', '*', 'config', '--format', 'json']);
       check('config 통과(필수 변수 채움)', ok.code === 0, tail(ok.stderr, 2));
       if (ok.code !== 0) return;
       config = JSON.parse(ok.stdout);
-      const viol = checkComposePolicy(config);
+      const viol = checkComposePolicy(config, undefined, { secretsDir });
       check('정책 표 위반 0', viol.length === 0, viol.join(' / '));
       for (const key of ['NEODB_VERSION', 'NEODB_SECRETS_DIR']) {
         const e2 = { ...env }; delete e2[key];
@@ -400,9 +452,11 @@ export function runComposeCheck({ exec, root, tag, project = 'neodb-t18check', c
       const leaks = findSecretLeaks(yaml.stdout + ok.stdout, secrets);
       check('config 출력에 비밀값 없음', yaml.code === 0 && leaks.length === 0, leaks.join(', '));
     });
-    if (!config) throw new Error('config 실패 — 띄우지 않습니다');
+    // 정책 위반 · 필수 변수 검사 실패도 띄우지 않는다(TP118-03)
+    if (!config || !results.at(-1).ok) throw new Error('config · 정책 검사 실패 — 띄우지 않습니다');
 
     step('기동', `docker compose -p ${project} up -d → api healthy 대기`, (check) => {
+      started = true; // up이 일부만 만들고 실패해도 이 실행이 만든 것이므로 내린다
       const up = dc(['up', '-d', '--pull', 'never', '--no-build'], { timeout: (upTimeoutSec + 120) * 1000 });
       check('up -d 종료 코드 0', up.code === 0, tail(up.stderr, 4));
       const deadline = Date.now() + upTimeoutSec * 1000;
@@ -433,7 +487,7 @@ export function runComposeCheck({ exec, root, tag, project = 'neodb-t18check', c
       for (const n of names.api) {
         const r = d(['exec', n, 'node', '-e', READYZ_JS]);
         let j = {}; try { j = JSON.parse(r.stdout.trim()); } catch { /* 아래에서 실패 */ }
-        check(`${n} /readyz 200 · db up`, j.status === 200 && j.body?.db === 'up', r.stdout.trim().slice(0, 200) || tail(r.stderr, 1));
+        check(`${n} /readyz 200 · db up`, j.status === 200 && j.body?.db === 'up', scrub(r.stdout.trim()).slice(0, 200) || tail(r.stderr, 1));
         check(`${n} healthy`, inspect(n).State.Health?.Status === 'healthy');
       }
       const ps = dc(['ps', '--format', 'json']);
@@ -452,7 +506,7 @@ export function runComposeCheck({ exec, root, tag, project = 'neodb-t18check', c
       check('neodb_app · neodb_owner 슈퍼유저 아님', psql("select string_agg(rolname || '=' || rolsuper, ',' order by rolname) from pg_roles where rolname in ('neodb_app', 'neodb_owner')") === 'neodb_app=false,neodb_owner=false');
       const r = d(['exec', names.api[0], 'neodb-api-entrypoint', 'node', '-e', APP_ROLE_JS]);
       let j = {}; try { j = JSON.parse(r.stdout.trim().split(/\r?\n/).pop()); } catch { /* 아래에서 실패 */ }
-      check('앱 계정 접속: current_user neodb_app · 슈퍼유저 아님 · 소유 주소 없음', j.user === 'neodb_app' && j.superuser === false && j.ownerUrl === false, r.stdout.trim().slice(0, 200) || tail(r.stderr, 2));
+      check('앱 계정 접속: current_user neodb_app · 슈퍼유저 아님 · 소유 주소 없음', j.user === 'neodb_app' && j.superuser === false && j.ownerUrl === false, scrub(r.stdout.trim()).slice(0, 200) || tail(r.stderr, 2));
       check('audit.events SELECT 허용', Number.isInteger(j.select), String(j.select));
       check('audit.events UPDATE 거부(42501) — I-03', j.update === '42501', String(j.update));
       check('audit.events DELETE 거부(42501)', j.delete === '42501', String(j.delete));
@@ -461,7 +515,8 @@ export function runComposeCheck({ exec, root, tag, project = 'neodb-t18check', c
       const stored = Object.fromEntries(psql("select rolname || ' ' || md5(rolpassword) from pg_authid where rolname like 'neodb\\_%' order by 1").split(/\r?\n/).map((l) => l.split(' ')));
       for (const role of ['owner', 'app', 'ro', 'backup']) {
         const want = createHash('md5').update(secrets[DB_SECRETS[role].scram]).digest('hex');
-        check(`neodb_${role} 비밀번호 = 넘긴 SCRAM-SHA-256 검증값 그대로(F-147)`, stored[`neodb_${role}`] === want, stored[`neodb_${role}`] ? '다름' : '역할 없음');
+        const same = stored[`neodb_${role}`] === want;
+        check(`neodb_${role} 비밀번호 = 넘긴 SCRAM-SHA-256 검증값 그대로(F-147)`, same, same ? '' : stored[`neodb_${role}`] ? '다름' : '역할 없음');
       }
       const hba = psql("select string_agg(type || ':' || coalesce(address, '-') || ':' || auth_method, ' ' order by rule_number) from pg_hba_file_rules");
       check('pg_hba: trust 없음(소켓 peer · TCP scram-sha-256)', !/trust/.test(hba) && /peer/.test(hba) && /scram-sha-256/.test(hba), hba);
@@ -532,7 +587,9 @@ export function runComposeCheck({ exec, root, tag, project = 'neodb-t18check', c
       const host = hostProbe([5432, 4310]);
       for (const [port, state] of Object.entries(host)) {
         if (state === 'open') info.notes.push(`호스트 127.0.0.1:${port}은 다른 프로세스가 열고 있다(이 스택의 게시 포트는 0 — 위 inspect)`);
-        check(`호스트 127.0.0.1:${port} — 이 스택이 연 포트 아님`, true, state === 'open' ? '열려 있으나 다른 프로세스(게시 포트 0)' : `접속 불가(${state})`);
+        // 탐침 자체를 못 돌렸으면 확인하지 못한 것이다 — '접속 불가'로 통과시키지 않는다(TP118-09)
+        const unknown = state === 'probe-failed';
+        check(`호스트 127.0.0.1:${port} — 이 스택이 연 포트 아님`, !unknown, unknown ? '탐침을 실행하지 못해 확인하지 못함' : state === 'open' ? '열려 있으나 다른 프로세스(게시 포트 0)' : `접속 불가(${state})`);
       }
     });
 
@@ -568,7 +625,13 @@ export function runComposeCheck({ exec, root, tag, project = 'neodb-t18check', c
       const ok400 = entry(apiRef, 1000, 'neodb-api-entrypoint', { files: { 'neodb-secret-db-app': { env: 'T18_A', value: fake, mode: '0400' } }, perms: 'enforce', envs: { NEODB_DB_ROLE: 'app' }, cmd: 'sh -c \'case "$DATABASE_URL" in postgres://neodb_app:%*@neodb-postgres:5432/neodb) echo url-ok;; *) echo url-bad;; esac; [ -z "${DATABASE_OWNER_URL:-}" ] && echo no-owner\'' });
       check('진입(api) 0400 + enforce → 실행 · 주소 꼴 맞음 · 소유 주소 없음', ok400.code === 0 && /url-ok/.test(ok400.stdout) && /no-owner/.test(ok400.stdout), `${ok400.code} ${tail(ok400.stdout + ok400.stderr, 2)}`);
       const loose = entry(apiRef, 1000, 'neodb-api-entrypoint', { files: { 'neodb-secret-db-app': { env: 'T18_A', value: fake, mode: '0444' } }, perms: 'enforce', envs: { NEODB_DB_ROLE: 'app' }, cmd: 'echo started' });
-      check('진입(api) 0444 + enforce → 종료 78 · 실행 안 함', loose.code === 78 && !/started/.test(loose.stdout) && /권한이 느슨합니다/.test(loose.stderr), `${loose.code} ${tail(loose.stderr, 1)}`);
+      check('진입(api) 0444 + enforce → 종료 78 · 실행 안 함', loose.code === 78 && !/started/.test(loose.stdout) && /권한이 맞지 않습니다/.test(loose.stderr), `${loose.code} ${tail(loose.stderr, 1)}`);
+      // 소유자 쓰기 비트(0600)도 0400이 아니다 — *00만 보던 검사를 막는다(TP118-05)
+      const own600 = entry(apiRef, 1000, 'neodb-api-entrypoint', { files: { 'neodb-secret-db-app': { env: 'T18_A', value: fake, mode: '0600' } }, perms: 'enforce', envs: { NEODB_DB_ROLE: 'app' }, cmd: 'echo started' });
+      check('진입(api) 0600 + enforce → 종료 78', own600.code === 78 && !/started/.test(own600.stdout) && /권한이 맞지 않습니다/.test(own600.stderr), `${own600.code} ${tail(own600.stderr, 1)}`);
+      // CRLF로 끝나는 비밀 파일 — 만드는 쪽(prod-secrets)과 같이 거부한다(TP118-08)
+      const crlf = entry(apiRef, 1000, 'neodb-api-entrypoint', { files: { 'neodb-secret-db-app': { env: 'T18_A', value: fake, mode: '0400', end: '\\r\\n' } }, perms: 'enforce', envs: { NEODB_DB_ROLE: 'app' }, cmd: 'echo started' });
+      check('진입(api) CRLF로 끝나는 비밀 파일 → 종료 78', crlf.code === 78 && !/started/.test(crlf.stdout) && /CR\(CRLF 줄 끝\)/.test(crlf.stderr), `${crlf.code} ${tail(crlf.stderr, 1)}`);
       const warn = entry(apiRef, 1000, 'neodb-api-entrypoint', { files: { 'neodb-secret-db-app': { env: 'T18_A', value: fake, mode: '0444' } }, perms: 'warn', envs: { NEODB_DB_ROLE: 'app' }, cmd: 'echo started' });
       check('진입(api) 0444 + warn → 경고 뒤 실행', warn.code === 0 && /started/.test(warn.stdout) && /경고/.test(warn.stderr), `${warn.code} ${tail(warn.stderr, 1)}`);
       const missing = entry(apiRef, 1000, 'neodb-api-entrypoint', { files: {}, perms: 'enforce', envs: { NEODB_DB_ROLE: 'app' }, cmd: 'echo started' });
@@ -581,21 +644,25 @@ export function runComposeCheck({ exec, root, tag, project = 'neodb-t18check', c
       const wrong = entry(apiRef, 1000, 'neodb-api-entrypoint', { files: { 'neodb-secret-db-owner': { env: 'T18_A', value: fake, mode: '0400' } }, perms: 'enforce', network: nets.data,
         envs: { NEODB_DB_ROLE: 'owner', NODE_ENV: 'production' }, cmd: 'node packages/db/dist/scripts/migrate.js' });
       check('틀린 소유 비밀번호로 db-migrate → 실패(28P01) · 출력에 값 없음', wrong.code !== 0 && /28P01|password authentication failed/.test(wrong.stdout + wrong.stderr), `${wrong.code} ${tail(wrong.stderr, 1)}`);
-      const outs = [ok400, loose, warn, missing, empty, norole, wrong].map((r) => r.stdout + r.stderr).join('\n');
-      check('진입 스크립트 · 마이그레이션 출력 7건에 넣은 값 없음', findSecretLeaks(outs, { fake }).length === 0 && findSecretLeaks(outs, secrets).length === 0);
+      const outs = [ok400, loose, own600, crlf, warn, missing, empty, norole, wrong].map((r) => r.stdout + r.stderr).join('\n');
+      check('진입 스크립트 · 마이그레이션 출력 9건에 넣은 값 없음', findSecretLeaks(outs, { fake }).length === 0 && findSecretLeaks(outs, secrets).length === 0);
 
       // 진입 스크립트(postgres) — 첫 기동 전 검사(데이터 폴더가 빈 일회용 컨테이너, 서버는 띄우지 않고 --version)
       const v = scramVerifier(`${randomPassword()}`);
       const pgFiles = (mode, appScram) => ({ 'neodb-secret-db-super': { env: 'T18_S', value: fake, mode },
         ...Object.fromEntries(['owner', 'app', 'ro', 'backup'].map((r, i) => [`neodb-secret-db-${r}-scram`, { env: `T18_${i}`, value: r === 'app' ? appScram : v, mode }])) });
-      const pgRun = (files, perms) => entry(pgRef, 999, 'neodb-postgres-entrypoint', { files, perms, cmd: 'postgres --version', extra: ['--tmpfs', '/var/lib/postgresql:uid=999,gid=999', '--tmpfs', '/var/run/postgresql:uid=999,gid=999'] });
+      const pgRun = (files, perms, pre = '') => entry(pgRef, 999, 'neodb-postgres-entrypoint', { files, perms, pre, cmd: 'postgres --version', extra: ['--tmpfs', '/var/lib/postgresql:uid=999,gid=999', '--tmpfs', '/var/run/postgresql:uid=999,gid=999'] });
       const pgOk = pgRun(pgFiles('0400', v), 'enforce');
       check('진입(postgres) 0400 + 검증값 → 통과', pgOk.code === 0 && /PostgreSQL/.test(pgOk.stdout), `${pgOk.code} ${tail(pgOk.stdout + pgOk.stderr, 1)}`);
       const pgLoose = pgRun(pgFiles('0444', v), 'enforce');
-      check('진입(postgres) 0444 + enforce → 종료 78', pgLoose.code === 78 && /권한이 느슨합니다/.test(pgLoose.stderr), `${pgLoose.code} ${tail(pgLoose.stderr, 1)}`);
+      check('진입(postgres) 0444 + enforce → 종료 78', pgLoose.code === 78 && /권한이 맞지 않습니다/.test(pgLoose.stderr), `${pgLoose.code} ${tail(pgLoose.stderr, 1)}`);
+      // 데이터가 있는 볼륨으로 다시 기동해도 권한은 매번 본다(TP118-05)
+      const restart = 'mkdir -p "$PGDATA" && echo 18 > "$PGDATA/PG_VERSION" && ';
+      const pgRestart = pgRun(pgFiles('0444', v), 'enforce', restart);
+      check('진입(postgres) 데이터가 있는 볼륨으로 다시 기동 · 0444 + enforce → 종료 78', pgRestart.code === 78 && /권한이 맞지 않습니다/.test(pgRestart.stderr), `${pgRestart.code} ${tail(pgRestart.stderr, 1)}`);
       const pgPlain = pgRun(pgFiles('0400', fake), 'enforce');
       check('진입(postgres) 검증값 자리에 평문 → 종료 78(F-147 — 평문으로 초기화하지 않음)', pgPlain.code === 78 && /검증값 꼴이 아닙니다/.test(pgPlain.stderr), `${pgPlain.code} ${tail(pgPlain.stderr, 1)}`);
-      check('진입(postgres) 출력 3건에 넣은 값 없음', findSecretLeaks([pgOk, pgLoose, pgPlain].map((r) => r.stdout + r.stderr).join('\n'), { fake, v }).length === 0);
+      check('진입(postgres) 출력 4건에 넣은 값 없음', findSecretLeaks([pgOk, pgLoose, pgRestart, pgPlain].map((r) => r.stdout + r.stderr).join('\n'), { fake, v }).length === 0);
     });
 
     step('⑧', '이미지 내용 — 소스 · 개발 도구 · .env 없음 · OCI 라벨 7개 · 크기', (check) => {
@@ -635,12 +702,17 @@ export function runComposeCheck({ exec, root, tag, project = 'neodb-t18check', c
     log(`중단: ${scrub(e.message)}`);
   } finally {
     step('⑨', `정리 — docker compose -p ${project} down -v --remove-orphans · 잔여물 0 · 개발 DB 그대로`, (check) => {
-      const down = dc(['down', '-v', '--remove-orphans', '--timeout', '30'], { timeout: 180000 });
-      check('down -v 종료 코드 0', down.code === 0, tail(down.stderr, 2));
-      d(['rm', '-f', ...['app', 'app-ip', 'app-out', 'data', 'control'].map((l) => `${project}-probe-${l}`)]);
+      if (started) {
+        const down = dc(['down', '-v', '--remove-orphans', '--timeout', '30'], { timeout: 180000 });
+        check('down -v 종료 코드 0', down.code === 0, tail(down.stderr, 2));
+        d(['rm', '-f', ...['app', 'app-ip', 'app-out', 'data', 'control'].map((l) => `${project}-probe-${l}`)]);
+      } else {
+        // 띄우지 않았다 — 같은 이름으로 남아 있는 것은 이 실행이 만든 것이 아니므로 지우지 않는다(TP118-01)
+        check('down -v를 실행하지 않음 — 이 실행은 띄우지 않았다(같은 이름의 다른 프로젝트 볼륨을 지우지 않는다)', true);
+      }
       rmSync(secretsDir, { recursive: true, force: true });
       check('임시 비밀 폴더 지움', !existsSync(secretsDir));
-      const left = {
+      const left = !started ? {} : {
         컨테이너: d(['ps', '-a', '--filter', `name=^${project}-`, '--format', '{{.Names}}']).stdout.trim(),
         볼륨: d(['volume', 'ls', '--filter', `name=^${project}-`, '--format', '{{.Name}}']).stdout.trim(),
         네트워크: d(['network', 'ls', '--filter', `name=^${project}-`, '--format', '{{.Name}}']).stdout.trim(),

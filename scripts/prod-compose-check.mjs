@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // 운영 compose 기동 점검(T-P1-18 — 인프라 03 §14 I-01): 시험 전용 프로젝트 이름으로 실제로 띄워 ① ~ ⑨를 확인하고 내린다.
-//   node scripts/prod-compose-check.mjs [--tag <태그>] [--project neodb-t18check] [--override <덮어쓰기 compose>] [--record <기록 파일.md>]
+//   node scripts/prod-compose-check.mjs [--tag <태그>] [--prefix neodb-t18check] [--override <덮어쓰기 compose>] [--record <기록 파일.md>]
 // 먼저 node scripts/prod-images.mjs 로 이미지를 만든다(--tag를 주지 않으면 dist/images/images.json의 태그).
 // 비밀 파일은 저장소 밖 OS 임시 폴더에 무작위 값으로 만들고 끝나면 지운다. 하나라도 실패면 종료 코드 1.
 // --override: 시험 PC가 운영 자원 값(postgres 12GB 등)을 감당하지 못할 때만 — 그 경우 운영 값은 config 검증만 한 것으로 기록된다.
@@ -13,7 +13,7 @@ import { COMPOSE_FILE, formatCheckReport, gitInfo, realExec, runComposeCheck } f
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 try {
-  const args = parseArgs(process.argv.slice(2), { tag: { type: 'string', default: null }, project: { type: 'string', default: 'neodb-t18check' },
+  const args = parseArgs(process.argv.slice(2), { tag: { type: 'string', default: null }, prefix: { type: 'string', default: 'neodb-t18check' },
     override: { type: 'string', default: null }, record: { type: 'string', default: null } });
   let tag = args.tag;
   if (!tag) {
@@ -22,7 +22,7 @@ try {
     tag = JSON.parse(readFileSync(list, 'utf8')).tag;
   }
   const composeFiles = args.override ? [COMPOSE_FILE, args.override] : [COMPOSE_FILE];
-  const result = runComposeCheck({ exec: realExec, root, tag, project: args.project, composeFiles, log: (m) => console.log(m) });
+  const result = runComposeCheck({ exec: realExec, root, tag, projectPrefix: args.prefix, composeFiles, log: (m) => console.log(m) });
   const n = result.results.reduce((a, r) => a + r.checks.length, 0);
   const failed = result.results.reduce((a, r) => a + r.checks.filter((c) => !c.ok).length, 0);
   console.log(`\n기동 점검 ${result.ok ? '통과' : '실패'} — 확인 ${n}건 · 통과 ${n - failed} · 실패 ${failed}`);
