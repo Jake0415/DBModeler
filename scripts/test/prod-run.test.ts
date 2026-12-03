@@ -276,6 +276,8 @@ describe('[T-P1-18] buildImages — 이미지 두 개 · 이미지 목록 JSON �
 type World = { exec: Exec; calls: string[][]; lines: () => string[] };
 type Over = Array<[RegExp, (args: string[], opts: any) => R]>;
 
+const configCache = new Map<string, R>();
+
 /** 정상으로 뜬 스택을 흉내 내는 가짜 docker. over = [명령 줄 정규식, 응답] — 앞에 맞는 것이 먼저다 */
 function stackWorld(over: Over = [], { mount = '400 1000\n400 999' }: { mount?: string } = {}): World {
   const calls: string[][] = [];
@@ -342,7 +344,10 @@ function stackWorld(over: Over = [], { mount = '400 1000\n400 999' }: { mount?: 
     for (const [re, fn] of over) if (re.test(a)) return fn(args, opts);
     // compose config는 실제 docker로 — 정책 표 · 필수 변수 검사가 진짜 파일을 본다
     if (args[0] === 'compose' && args.includes('config')) {
-      const r = realExec('docker', args, opts) as R;
+      // 실제 호출은 명령 꼴(인자 + 필수 변수 유무)마다 한 번만 — 결과는 비밀 폴더 경로만 다르고 판정에 쓰이지 않는다(단위 시험 시간)
+      const key = `${a}|${Boolean(opts?.env?.NEODB_VERSION)}|${Boolean(opts?.env?.NEODB_SECRETS_DIR)}`;
+      const r = configCache.get(key) ?? (realExec('docker', args, opts) as R);
+      configCache.set(key, r);
       if (r.code === 0 && a.includes('--format json')) cfg = JSON.parse(r.stdout);
       return r;
     }
@@ -406,7 +411,7 @@ const cleanedUp = (w: World, tmpRoot: string) => {
   expect(readdirSync(tmpRoot)).toEqual([]); // 임시 비밀 폴더가 남지 않는다
 };
 
-describe('[T-P1-18] runComposeCheck — 기동 점검 ① ~ ⑨ 판정과 정리', () => {
+describe('[T-P1-18] runComposeCheck — 기동 점검 ① ~ ⑨ 판정과 정리', { timeout: 60_000 }, () => {
   it('[T-P1-18] 정상 스택이면 모든 단계가 통과하고, 시험 프로젝트 이름으로만 띄우고 내린다', () => {
     const w = stackWorld();
     const r = run(w);

@@ -25,10 +25,14 @@ function composeConfig(env: Record<string, string | undefined>, format: 'json' |
   return spawnSync('docker', ['compose', '-f', COMPOSE, 'config', '--format', format], { cwd: ROOT, env: full as NodeJS.ProcessEnv, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
 }
 const goodEnv = () => ({ NEODB_VERSION: TAG, NEODB_SECRETS_DIR: secretsDir });
+// 실제 docker 호출은 한 번만 — 시험마다 사본을 받는다(단위 시험 시간)
+let cachedConfig: string | null = null;
 function loadConfig(): any {
+  if (cachedConfig) return JSON.parse(cachedConfig);
   const r = composeConfig(goodEnv());
   if (r.error) throw new Error(`docker CLI를 실행하지 못했습니다(시험 전제 — 02-dev-setup): ${r.error.message}`);
   if (r.status !== 0) throw new Error(`docker compose config 실패(${r.status}): ${r.stderr}`);
+  cachedConfig = r.stdout;
   return JSON.parse(r.stdout);
 }
 const clone = <T>(v: T): T => structuredClone(v);
@@ -43,7 +47,7 @@ beforeAll(() => {
 });
 afterAll(() => { if (secretsDir) rmSync(secretsDir, { recursive: true, force: true }); });
 
-describe('[T-P1-18] infra/compose.prod.yml — 실제 config 결과가 정책 표와 같다(I-01)', () => {
+describe('[T-P1-18] infra/compose.prod.yml — 실제 config 결과가 정책 표와 같다(I-01)', { timeout: 60_000 }, () => {
   it('[T-P1-18] 정책 위반 0 — 네트워크 소속 · 내부 전용 · 포트 0 · 읽기 전용 · 권한 제거 · 비루트 · 자원 · 상태 확인 · 재시작 · 로그 · 태그 · 비밀', () => {
     expect(policy(loadConfig())).toEqual([]);
   });
