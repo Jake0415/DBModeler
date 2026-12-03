@@ -89,11 +89,11 @@ describe('404 · 찾을 수 없음', () => {
     }
   });
 
-  it('[BH-error-006] what이 있으면 앞에 굵게 ‘{what}은/는’ — 글자로만', async () => {
+  it('[BH-error-006] what이 있으면 앞에 굵게 ‘{what}은/는’(목업 josa — 한글이 아닌 끝 글자는 ‘는’) — 글자로만', async () => {
     renderApp(`/error?code=404&what=${encodeURIComponent('REQ-2026-0016')}`, fakeAuth(meOf('tmod')).responder);
     await screen.findByRole('heading', { name: '찾는 화면이나 문서가 없습니다' });
     expect(para().querySelector('b')!.textContent).toBe('REQ-2026-0016');
-    expect(para().textContent).toBe('REQ-2026-0016은 삭제됐거나 다른 곳으로 옮겨졌을 수 있습니다. 검색으로 찾거나 홈에서 다시 시작하세요.');
+    expect(para().textContent).toBe('REQ-2026-0016는 삭제됐거나 다른 곳으로 옮겨졌을 수 있습니다. 검색으로 찾거나 홈에서 다시 시작하세요.');
   });
 
   it('[BH-error-007][BH-error-008] [홈으로] · [검색으로 찾기](전체 검색이 아직 없어 홈으로)', async () => {

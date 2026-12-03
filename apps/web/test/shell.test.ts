@@ -36,13 +36,13 @@ describe('세션 확인', () => {
     await waitFor(() => expect(screen.getByTestId('location').textContent).toBe('/login?from=%2F&expired=1'));
   });
 
-  it('403 · 서버 오류는 오류 화면 자리로', async () => {
+  it('403 · 서버 오류는 오류 화면으로(500은 돌아갈 주소 from — T-P1-08)', async () => {
     renderApp('/', () => ({ status: 403, body: { code: 'FORBIDDEN', message: '권한이 없습니다' } }));
     await waitFor(() => expect(screen.getByTestId('location').textContent).toBe('/error?code=403'));
     cleanup();
     renderApp('/', () => ({ status: 500, body: 'oops' }));
-    await waitFor(() => expect(screen.getByTestId('location').textContent).toBe('/error?code=500'));
-    expect(screen.getByRole('heading', { name: '오류' })).toBeTruthy();
+    await waitFor(() => expect(screen.getByTestId('location').textContent).toBe('/error?code=500&from=%2F'));
+    expect(await screen.findByRole('heading', { name: '요청을 처리하지 못했습니다' })).toBeTruthy();
   });
 });
 
@@ -157,7 +157,7 @@ describe('왼쪽 모델 트리 — 홈 · 시스템 · 모델 화면에만, 접�
 });
 
 describe('사용자 메뉴', () => {
-  it('열면 이름 · 역할, [로그아웃]은 authLogout 뒤 /login', async () => {
+  it('열면 이름 · 역할, [로그아웃]은 authLogout 뒤 로그아웃 안내(/error?code=logout — app.js 3676줄)', async () => {
     const { calls } = renderApp('/', (url, init) => {
       if (url.endsWith('/auth/logout') && init.method === 'POST') return { status: 200, body: { ok: true } };
       return meResponder('tmulti')(url);
@@ -168,7 +168,7 @@ describe('사용자 메뉴', () => {
     expect(within(menu).getByText('모델러')).toBeTruthy();
     expect(within(menu).getByText('DA')).toBeTruthy();
     fireEvent.click(within(menu).getByRole('menuitem', { name: '로그아웃' }));
-    await waitFor(() => expect(screen.getByTestId('location').textContent).toBe('/login'));
+    await waitFor(() => expect(screen.getByTestId('location').textContent).toBe('/error?code=logout'));
     expect(calls.some((c) => c.url === '/api/v1/auth/logout' && c.method === 'POST')).toBe(true);
   });
 });

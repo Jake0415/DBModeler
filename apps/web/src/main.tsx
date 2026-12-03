@@ -8,6 +8,7 @@ import { AppProviders, AppRoutes } from './App';
 import './styles/tokens.css';
 import './styles/neodb.css';
 import './styles/shell.css';
+import './styles/pages.css';
 
 const api = createApiClient();
 const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } } });

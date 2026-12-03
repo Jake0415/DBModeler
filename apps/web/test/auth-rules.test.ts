@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 // 로그인 화면의 판정 함수 — 실패 문구 해석(F-138 동안 domain code · 소문자 code 두 갈래), 돌아갈 주소 검사(F-148), 비밀번호 규칙(목업 app.js 63줄),
 // 로그인 비밀번호 임시 보관(조정자 판정 2026-12-03: 화면 ref에만, 성공 · 실패 · 떠남에서 지움).
 // 소문자 code는 실제 api-client(toApiError)를 거친 모양으로 만든다 — SERVER_INTERNAL + detail { status, received }, 서버 문구는 버려진다.

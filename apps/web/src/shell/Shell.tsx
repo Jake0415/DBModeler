@@ -3,7 +3,7 @@
  * 상단 바 48(그리드 첫 줄 전체) · 왼쪽 모델 트리(홈 · 시스템 · 모델 화면만, 1920 = 380px · 1600~1919 = 280px · 접으면 56px) · 본문(#content).
  * 트리 접힘: 저장된 사용자 선택이 우선, 없으면 defaultTreeMin(홈 = model.edit 없으면 접힘 · 모델 화면 = 1920보다 좁으면 접힘).
  */
-import { useMemo } from 'react';
+import { useMemo, type ReactNode } from 'react';
 import { Outlet, useLocation } from 'react-router';
 import { useMeData, useToday } from '../context';
 import { screenOf } from '../screens';
@@ -12,7 +12,8 @@ import { ModelTree } from './ModelTree';
 import { TopBar } from './TopBar';
 import { defaultTreeMin, useTreeMin, viewportWidth } from './treeMin';
 
-export function Shell() {
+/** children = 경로 밖에서 셸 안에 그릴 내용(오류 화면). 없으면 경로(Outlet) */
+export function Shell({ children }: { children?: ReactNode } = {}) {
   const me = useMeData();
   const today = useToday();
   const { pathname, search } = useLocation();
@@ -32,7 +33,7 @@ export function Shell() {
       <TopBar family={screen?.family} pathname={pathname} />
       {showTree && <ModelTree min={min} onToggle={() => setMin(!min)} pathname={pathname} />}
       <main id="content">
-        <Outlet />
+        {children ?? <Outlet />}
       </main>
     </div>
   );
