@@ -8,9 +8,14 @@ import { formatMessage, type ApiError } from '@neodb/domain';
 
 const sentences = (text: string): string[] => text.split(/\.\s+/);
 
-/** action = ‘하지 않았습니다’ 앞에 붙는 동작(예: ‘로그아웃’). err가 없으면 결과를 모르는 실패 */
-export function failureText(action: string, err?: Pick<ApiError, 'message'>): string {
+/** head = 첫 문장 전체(예: ‘비밀번호를 바꾸지 않았습니다’) — ‘{동작}하지’ 꼴이 아닌 동작에 쓴다. err가 없으면 결과를 모르는 실패 */
+export function failureSentence(head: string, err?: Pick<ApiError, 'message'>): string {
   const parts = err ? sentences(err.message) : [];
   const rest = parts.length >= 3 ? parts.slice(1) : sentences(formatMessage('error.server.internal')).slice(1);
-  return [`${action}하지 않았습니다`, ...rest].join('. ');
+  return [head, ...rest].join('. ');
+}
+
+/** action = ‘하지 않았습니다’ 앞에 붙는 동작(예: ‘로그아웃’). err가 없으면 결과를 모르는 실패 */
+export function failureText(action: string, err?: Pick<ApiError, 'message'>): string {
+  return failureSentence(`${action}하지 않았습니다`, err);
 }

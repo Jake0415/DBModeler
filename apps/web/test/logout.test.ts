@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// 로그아웃 — 성공(또는 이미 세션 없음 401)일 때만 세션 캐시를 비우고 /login.
+// 로그아웃 — 성공(또는 이미 세션 없음 401)일 때만 세션 캐시를 비우고 로그아웃 안내(/error?code=logout — app.js 3676줄, T-P1-08).
 // 그 밖의 실패(서버 오류 · 네트워크)는 사용자 메뉴에 이유(§11.2 실패 문구) + [로그아웃 다시 시도] — 서버 세션이 남은 채 로그아웃된 줄 알지 않게.
 // 수정 2: TP107-05 — 요청이 예외로 끝나도(본문 읽기 실패 · 예상 못 한 throw) 진행 상태를 풀고 같은 안내 + 다시 시도.
 // 수정 1: TP107-02. 계약: authLogout(POST /api/v1/auth/logout) — apps/api auth.controller.ts 72~79(@SessionOnly, 200 { ok: true })
@@ -41,7 +41,7 @@ beforeEach(() => localStorage.clear());
 afterEach(cleanup);
 
 describe('로그아웃 — TP107-02', () => {
-  it('성공(200)이면 세션 캐시를 비우고 /login', async () => {
+  it('성공(200)이면 세션 캐시를 비우고 로그아웃 안내(/error?code=logout)', async () => {
     const { calls, queryClient } = renderApp('/', server([{ status: 200, body: { ok: true } }]));
     const menu = await openUserMenu();
     expect(queryClient.getQueryData(ME_QUERY_KEY)).toBeTruthy();
@@ -49,16 +49,16 @@ describe('로그아웃 — TP107-02', () => {
     fireEvent.click(item);
     expect(item.getAttribute('aria-busy')).toBe('true');
     fireEvent.click(item); // 응답 전에 또 눌러도 한 번만 보낸다
-    await waitFor(() => expect(location()).toBe('/login'));
+    await waitFor(() => expect(location()).toBe('/error?code=logout'));
     expect(queryClient.getQueryData(ME_QUERY_KEY)).toBeUndefined();
     expect(logoutCalls(calls)).toBe(1);
   });
 
-  it('이미 세션이 없으면(401) 로그아웃된 것으로 보고 캐시를 비우고 /login', async () => {
+  it('이미 세션이 없으면(401) 로그아웃된 것으로 보고 캐시를 비우고 로그아웃 안내(/error?code=logout)', async () => {
     const { queryClient } = renderApp('/', server([{ status: 401, body: { code: 'SESSION_EXPIRED', message: '세션이 만료됐습니다' } }]));
     const menu = await openUserMenu();
     fireEvent.click(within(menu).getByRole('menuitem', { name: '로그아웃' }));
-    await waitFor(() => expect(location()).toBe('/login'));
+    await waitFor(() => expect(location()).toBe('/error?code=logout'));
     expect(queryClient.getQueryData(ME_QUERY_KEY)).toBeUndefined();
   });
 
@@ -75,7 +75,7 @@ describe('로그아웃 — TP107-02', () => {
     expect(retry.getAttribute('aria-describedby')).toBe(alert.id);
     // 다시 시도 → 이번엔 성공
     fireEvent.click(retry);
-    await waitFor(() => expect(location()).toBe('/login'));
+    await waitFor(() => expect(location()).toBe('/error?code=logout'));
     expect(queryClient.getQueryData(ME_QUERY_KEY)).toBeUndefined();
     expect(logoutCalls(calls)).toBe(2);
   });
@@ -160,7 +160,7 @@ describe('로그아웃 요청이 예외로 끝날 때 — TP107-05', () => {
     expect(view.queryClient.getQueryData(ME_QUERY_KEY)).toBeTruthy(); // 세션 캐시는 지우지 않는다
     // 다시 시도할 수 있다 — 요청이 다시 나가고, 이번엔 끝난다
     fireEvent.click(retry);
-    await waitFor(() => expect(location()).toBe('/login'));
+    await waitFor(() => expect(location()).toBe('/error?code=logout'));
     expect(view.queryClient.getQueryData(ME_QUERY_KEY)).toBeUndefined();
     expect(logoutCalls(view.calls)).toBe(sentAfterRetry);
   }

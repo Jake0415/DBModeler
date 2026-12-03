@@ -7,7 +7,9 @@ import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
 import { Navigate, Route, Routes } from 'react-router';
 import type { ApiClient } from '@neodb/api-client';
 import { ApiContext, TodayContext, localToday } from './context';
-import { ErrorPlaceholder, LoginPlaceholder, ScreenPlaceholder } from './pages/Placeholders';
+import { ErrorPage } from './pages/ErrorPage';
+import { LoginPage } from './pages/LoginPage';
+import { ScreenPlaceholder } from './pages/Placeholders';
 import { SCREENS } from './screens';
 import { SessionGate } from './session/SessionGate';
 
@@ -24,8 +26,8 @@ export function AppProviders(props: { api: ApiClient; queryClient: QueryClient; 
 export function AppRoutes() {
   return (
     <Routes>
-      <Route path="/login" element={<LoginPlaceholder />} />
-      <Route path="/error" element={<ErrorPlaceholder />} />
+      <Route path="/login" element={<LoginPage />} />
+      <Route path="/error" element={<ErrorPage />} />
       <Route element={<SessionGate />}>
         {SCREENS.map((s) => (
           <Route key={s.path} path={s.path} element={<ScreenPlaceholder screen={s} />} />

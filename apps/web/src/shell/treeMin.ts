@@ -46,11 +46,17 @@ export function viewportWidth(): number {
  * fallback = 저장된 선택이 없을 때의 값(defaultTreeMin). 바꾸면 그때부터 사용자 선택으로 저장한다.
  */
 export function useTreeMin(userId: string, active: boolean, fallback: boolean): [boolean, (v: boolean) => void] {
-  const [stored, setStored] = useState(() => readStored(userId));
+  // 저장값은 사용자마다 — 같은 셸에서 사용자가 바뀌면(로그아웃 뒤 다른 계정) 그 사용자의 값을 다시 읽는다(F-159)
+  const [cur, setCur] = useState(() => ({ userId, stored: readStored(userId) }));
+  let stored = cur.stored;
+  if (cur.userId !== userId) {
+    stored = readStored(userId);
+    setCur({ userId, stored });
+  }
   const min = stored ?? fallback;
   const setMin = useCallback(
     (v: boolean) => {
-      setStored(v);
+      setCur({ userId, stored: v });
       try {
         localStorage.setItem(storeKey(userId), v ? '1' : '0');
       } catch {

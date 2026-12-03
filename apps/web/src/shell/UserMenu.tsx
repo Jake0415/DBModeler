@@ -2,10 +2,10 @@
  * 사용자 메뉴 자리 — 목업 #btn-user · #pn-user(app.js 3542 · 3645줄~): 이름 첫 글자 단추 → 이름 · 역할 · 마이페이지 · 로그아웃.
  * 내 신청 · 알림 설정 · 테마 · 단축키 · 제품 정보는 그 화면 작업에서 붙인다.
  * 로그아웃: authLogout(POST /api/v1/auth/logout, apps/api auth.controller.ts 72~79줄) — 성공이거나 이미 세션이 없으면(401)
- * 세션 캐시를 비우고 /login. 그 밖의 실패(서버 오류 · 네트워크)는 서버 세션이 남아 있을 수 있어 이동하지 않고,
+ * 세션 캐시를 비우고 로그아웃 안내(/error?code=logout — 목업 app.js 3676줄, T-P1-08). 그 밖의 실패(서버 오류 · 네트워크)는 서버 세션이 남아 있을 수 있어 이동하지 않고,
  * 메뉴에 이유(§11.2 실패 문구)를 보이고 [로그아웃 다시 시도]로 바꾼다.
  * 요청이 예외로 끝나도(응답 본문 읽기 실패 · 예상 못 한 throw) 같다 — 서버가 처리했는지 알 수 없으니 캐시를 지우지 않고,
- * 진행 상태는 finally에서 반드시 풀어 다시 시도할 수 있게 한다(이미 로그아웃됐으면 다시 시도가 401 → /login).
+ * 진행 상태는 finally에서 반드시 풀어 다시 시도할 수 있게 한다(이미 로그아웃됐으면 다시 시도가 401 → 로그아웃 안내).
  */
 import { useId, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
@@ -37,7 +37,7 @@ export function UserMenu() {
     }
     if (r && (r.ok || r.status === 401)) {
       qc.clear();
-      void nav('/login', { replace: true });
+      void nav('/error?code=logout', { replace: true });
       return;
     }
     setError(failureText('로그아웃', r?.error));

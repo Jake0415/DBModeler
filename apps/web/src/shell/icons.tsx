@@ -6,6 +6,27 @@ import type { ReactNode } from 'react';
 
 const LU = {
   down: <path d="m6 9 6 6 6-6" />,
+  // 배너 · 안내 (목업 app.js 2573 · 2575 · 2578줄)
+  warn: (
+    <>
+      <path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" />
+      <path d="M12 9v4" />
+      <path d="M12 17h.01" />
+    </>
+  ),
+  info: (
+    <>
+      <circle cx="12" cy="12" r="10" />
+      <path d="M12 16v-4" />
+      <path d="M12 8h.01" />
+    </>
+  ),
+  search: (
+    <>
+      <circle cx="11" cy="11" r="8" />
+      <path d="m21 21-4.3-4.3" />
+    </>
+  ),
   db: (
     <>
       <ellipse cx="12" cy="5" rx="9" ry="3" />

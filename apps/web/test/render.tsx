@@ -1,17 +1,31 @@
 // 화면 시험 도우미 — 실제 App을 메모리 라우터로 그린다. API는 가짜 서버(fetch 함수)로 응답만 정한다.
-import { render } from '@testing-library/react';
+import { useEffect } from 'react';
+import { act, render } from '@testing-library/react';
 import { QueryClient } from '@tanstack/react-query';
 import { createApiClient, type ApiClient } from '@neodb/api-client';
-import { MemoryRouter, useLocation } from 'react-router';
+import { MemoryRouter, useLocation, useNavigate, type NavigateFunction } from 'react-router';
 import { AppProviders, AppRoutes } from '../src/App';
 
-/** 가짜 서버 응답 — 던지면 fetch가 거부된 것(네트워크 실패)으로 본다. Response를 그대로 돌려주면 그대로 쓴다(본문 읽기 실패 등) */
-export type Responder = (url: string, init: RequestInit) => { status: number; body?: unknown } | Response;
+/**
+ * 가짜 서버 응답 — 던지면 fetch가 거부된 것(네트워크 실패)으로 본다. Response를 그대로 돌려주면 그대로 쓴다(본문 읽기 실패 등).
+ * Promise를 돌려주면 그것이 풀릴 때 응답한다(응답을 기다리는 사이에 화면을 떠나는 경우 등).
+ */
+type Answer = { status: number; body?: unknown } | Response;
+export type Responder = (url: string, init: RequestInit) => Answer | Promise<Answer>;
 
 /** 지금 주소를 시험에서 읽을 수 있게 숨은 칸에 적는다 */
 function LocationProbe() {
   const l = useLocation();
   return <output data-testid="location">{l.pathname + l.search}</output>;
+}
+
+/** 시험이 주소 창 · 뒤로 가기처럼 이동할 수 있게 navigate를 바깥에 건넨다 */
+function NavProbe({ handle }: { handle: { go: NavigateFunction | null } }) {
+  const nav = useNavigate();
+  useEffect(() => {
+    handle.go = nav;
+  }, [handle, nav]);
+  return null;
 }
 
 /** wrapApi = 실제 api-client를 감싸 바꿔 끼운다(예: call이 예상 못 한 예외를 던지는 경우) */
@@ -20,19 +34,27 @@ export function renderApp(path: string, responder: Responder, today = '2026-12-0
   const fetchFn: typeof fetch = async (input, init = {}) => {
     const url = String(input);
     calls.push({ url, method: init.method ?? 'GET' });
-    const r = responder(url, init);
+    const r = await responder(url, init);
     if (r instanceof Response) return r;
     return new Response(r.body === undefined ? null : JSON.stringify(r.body), { status: r.status, headers: { 'content-type': 'application/json' } });
   };
   const api = wrapApi(createApiClient({ fetch: fetchFn }));
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const handle: { go: NavigateFunction | null } = { go: null };
   const view = render(
     <AppProviders api={api} queryClient={queryClient} today={() => today}>
       <MemoryRouter initialEntries={[path]}>
         <AppRoutes />
         <LocationProbe />
+        <NavProbe handle={handle} />
       </MemoryRouter>
     </AppProviders>,
   );
-  return { ...view, calls, queryClient };
+  /** 주소를 열거나(문자열) 뒤로 · 앞으로 가기(숫자) — 앱 안 이동(새로 읽기 아님, 캐시가 남는다) */
+  const go = (to: string | number) =>
+    act(() => {
+      if (typeof to === 'number') void handle.go!(to);
+      else void handle.go!(to);
+    });
+  return { ...view, calls, queryClient, go };
 }
