@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
-import { AuditController, AuthController } from './auth/auth.controller.js';
+import { AuditLogModule } from './audit/audit-log.module.js';
+import { AuthController } from './auth/auth.controller.js';
 import { AppGuard } from './auth/guards.js';
 import { SessionService } from './auth/session.service.js';
 import { AuditService } from './common/audit.service.js';
@@ -8,8 +9,8 @@ import { DbModule } from './common/db.provider.js';
 import { HealthController } from './health.controller.js';
 
 @Module({
-  imports: [DbModule],
-  controllers: [HealthController, AuthController, AuditController],
+  imports: [DbModule, AuditLogModule],
+  controllers: [HealthController, AuthController],
   providers: [SessionService, AuditService, { provide: APP_GUARD, useClass: AppGuard }],
 })
 export class AppModule {}
