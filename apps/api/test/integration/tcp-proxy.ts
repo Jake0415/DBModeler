@@ -8,11 +8,46 @@ import { SESS_REV_APP_NAME } from '../../src/common/sess-rev.listener.js';
  * trapConfirm은 수신 연결이 알림을 받고 보내는 ‘사용자 한 명 확인 질의’ 한 건만 골라 실패(끊김) · 무응답으로 만든다.
  * holdResync는 수신 연결이 다시 붙어 보내는 ‘다시 읽기’의 응답(과 그 뒤에 서버가 보낸 것)을 붙잡았다가 한 번에 내보낸다 —
  * ‘스냅샷 응답 바로 뒤에 회수 알림이 붙어 도착하는’ 순서를 시점에 기대지 않고 만든다.
+ * 붙잡은 바이트는 서버 메시지 단위로 읽는다(hasRow · hasNotification) — ‘PostgreSQL이 그 값을 읽어 보냈다’ · ‘그 회수의 알림이 왔다’를
+ * 질의가 지나간 것으로 짐작하지 않고 응답에서 직접 본다(TP104-28).
  */
 /** 알림 확인 질의의 문장 조각 — 제품 코드(sess-rev.listener.ts confirm)가 보내는 문장과 같아야 한다 */
 const CONFIRM_MARK = Buffer.from('FROM iam.users WHERE id = $1');
 /** 다시 읽기 질의의 문장 조각 — 제품 코드(sess-rev.listener.ts resync)가 보내는 문장과 같아야 한다 */
 const RESYNC_MARK = Buffer.from('FROM iam.users WHERE id = ANY($1');
+
+/** 서버 → 클라이언트 메시지 종류(첫 바이트) */
+const DATA_ROW = 0x44; // 'D'
+const NOTIFICATION = 0x41; // 'A'
+
+/** 서버 → 클라이언트 메시지를 차례로: 종류 1바이트 + 길이 4바이트(길이 자신 포함) + 본문. 끝이 잘린 메시지는 아직 오지 않은 것으로 친다 */
+function* backendMessages(buf: Buffer): Generator<{ type: number; body: Buffer }> {
+  for (let at = 0; at + 5 <= buf.length;) {
+    const len = buf.readInt32BE(at + 1);
+    if (len < 4 || at + 1 + len > buf.length) return;
+    yield { type: buf[at]!, body: buf.subarray(at + 5, at + 1 + len) };
+    at += 1 + len;
+  }
+}
+/** DataRow 본문(열 수 2바이트 + 열마다 길이 4바이트 + 값) → 열 값(글자 형식). NULL(길이 -1)은 null */
+function rowValues(body: Buffer): Array<string | null> {
+  const out: Array<string | null> = [];
+  let at = 2;
+  for (let left = body.readInt16BE(0); left > 0; left--) {
+    const len = body.readInt32BE(at);
+    at += 4;
+    if (len < 0) { out.push(null); continue; }
+    out.push(body.toString('utf8', at, at + len));
+    at += len;
+  }
+  return out;
+}
+/** NotificationResponse 본문(보낸 프로세스 4바이트 + 채널 + 0바이트 + payload + 0바이트) */
+function notificationOf(body: Buffer): { channel: string; payload: string } {
+  const channelEnd = body.indexOf(0, 4);
+  const payloadEnd = body.indexOf(0, channelEnd + 1);
+  return { channel: body.toString('utf8', 4, channelEnd), payload: body.toString('utf8', channelEnd + 1, payloadEnd) };
+}
 
 interface Pair { client: net.Socket; upstream: net.Socket; listener: boolean }
 interface Hold { pair: Pair | null; chunks: Buffer[]; onData: ((b: Buffer) => void) | null }
@@ -21,8 +56,13 @@ interface Hold { pair: Pair | null; chunks: Buffer[]; onData: ((b: Buffer) => vo
 export interface HeldReply {
   /** 다시 읽기 질의가 지나갔고, 그 뒤 서버가 보낸 것을 붙잡고 있는가 */
   readonly holding: boolean;
-  /** 붙잡아 둔 바이트에 그 글자가 들어 있는가(예: 알림의 채널 이름) */
-  includes(text: string): boolean;
+  /**
+   * 붙잡아 둔 응답에 그 열 값들로 된 행(DataRow)이 있는가 — 예: hasRow('kim', '3').
+   * 질의가 지나간 것(holding)만으로는 서버가 그 값을 읽었다고 할 수 없다 — 행이 응답으로 온 것을 봐야 ‘스냅샷은 그 값이었다’가 된다
+   */
+  hasRow(...cols: string[]): boolean;
+  /** 붙잡아 둔 것에 그 채널의 알림(NotificationResponse)이 있고, payload(JSON)의 값이 want와 같은가 */
+  hasNotification(channel: string, want: Record<string, unknown>): boolean;
   /** 붙잡아 둔 것을 한 조각으로 앱에 보내고, 그 뒤는 다시 그대로 흘려보낸다 */
   release(): void;
 }
@@ -107,9 +147,22 @@ export class PgProxy {
   holdResync(): HeldReply {
     const h: Hold = { pair: null, chunks: [], onData: null };
     this.held = h;
+    const messages = () => [...backendMessages(Buffer.concat(h.chunks))];
     return {
       get holding() { return h.pair !== null; },
-      includes: (text) => Buffer.concat(h.chunks).includes(text),
+      hasRow: (...cols) => messages().some((m) => {
+        if (m.type !== DATA_ROW) return false;
+        const row = rowValues(m.body);
+        return row.length === cols.length && row.every((v, i) => v === cols[i]);
+      }),
+      hasNotification: (channel, want) => messages().some((m) => {
+        if (m.type !== NOTIFICATION) return false;
+        const n = notificationOf(m.body);
+        if (n.channel !== channel) return false;
+        let sent: unknown;
+        try { sent = JSON.parse(n.payload); } catch { return false; }
+        return !!sent && typeof sent === 'object' && Object.entries(want).every(([k, v]) => (sent as Record<string, unknown>)[k] === v);
+      }),
       release: () => {
         if (this.held === h) this.held = null;
         const p = h.pair;

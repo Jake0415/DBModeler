@@ -28,6 +28,55 @@ describe('통합: 세션 회수 전파 — 인스턴스 두 개', () => {
   };
   const pct = (sorted: number[], p: number) => sorted[Math.min(sorted.length - 1, Math.ceil((p / 100) * sorted.length) - 1)]!;
 
+  /**
+   * B의 표가 DB보다 앞선 채(표 9 · DB는 back으로 되돌아감) 다시 붙고, B가 다시 읽은 스냅샷(back)을 PostgreSQL이 **읽어 보낸 뒤에** A가 회수한다(back + 1).
+   * 중계는 스냅샷 응답과 그 뒤의 회수 알림을 모두 받은 다음 한 조각으로 B에 넘긴다 — B에서는 알림 처리가 스냅샷 적용보다 먼저다.
+   * 돌려주는 것: 그 사용자에 대해 B의 구독자가 받은 통지 전부 · 되돌아간 rev(back)로 만든 세션의 쿠키
+   */
+  const revokedDuringResync = async (name: string, back: number) => {
+    await bListening();
+    const id = await addUser(pg.db, { id: name }), sentinel = await addUser(pg.db, { id: `${name}-sentinel` });
+    const c0 = (await A.login(id, PW)).cookie!;
+    expect((await B.me(c0)).status).toBe(200); // B가 이 사용자를 추적한다
+    // 회수 9번 → DB · B의 표 모두 9
+    const nine = B.heard(id, 9);
+    for (let i = 0; i < 9; i++) await A.sessions.revokeAll(id);
+    await nine;
+    expect(B.revs.latest(id)).toBe(9);
+    // DB가 되돌아갔다(백업 복원 · 장애 조치를 흉내 — 알림 없이 back으로). B의 표는 9 그대로 = DB보다 앞서 있다
+    await pg.pool.query('update iam.users set sess_rev = $2 where id = $1', [id, back]);
+    const cookie = (await A.login(id, PW)).cookie!; // rev back으로 만든 멀쩡한 세션
+    expect((await B.me(cookie)).status).toBe(200); // B가 처음 보는 세션은 DB 검사로 통과한다 — 이제 B가 이 세션을 안다
+    expect(B.revs.latest(id)).toBe(9);
+    expect(B.revs.isRevoked(id, back)).toBe(true); // B의 표는 9 그대로다 — 다시 붙어 다시 읽어야 DB 값으로 돌아온다
+    const got: SessRevEvent[] = [];
+    const off = B.revs.subscribe((e) => { if (e.userId === id) got.push(e); });
+    try {
+      // B의 수신 연결을 끊고, 다시 붙어 보내는 다시 읽기의 응답을 중계가 붙잡게 한다
+      proxy.cutListeners();
+      await until(() => B.revs.status().state === 'reconnecting', 'B 수신 연결 끊김 감지');
+      const hold = proxy.holdResync();
+      proxy.allow();
+      await until(() => hold.holding, 'B가 다시 붙어 다시 읽기를 보냄');
+      // (TP104-28) 질의가 지나간 것만으로는 PostgreSQL이 회수 전에 읽었다고 할 수 없다 —
+      // 그 사용자의 행(rev = back)이 응답으로 온 것을 본 뒤에 회수를 시작한다(회수가 먼저 커밋되면 스냅샷이 back + 1을 읽어 이 시험이 아무것도 가리지 못한다)
+      await until(() => hold.hasRow(id, String(back)), `스냅샷 응답(rev ${back})이 중계에 도착 — PostgreSQL은 회수 전의 값을 읽었다`);
+      expect(B.revs.latest(id)).toBe(9);
+
+      // 스냅샷을 읽은 뒤에 A가 진짜로 회수한다(back + 1) — 그 알림까지 중계에 온 것을 보고 한 번에 넘긴다
+      expect(await A.sessions.revokeAll(id)).toBe(back + 1);
+      await until(() => hold.hasNotification('iam_sess_rev', { userId: id, rev: back + 1 }), `회수(rev ${back + 1}) 알림이 스냅샷 응답 뒤에 줄을 섰다`);
+      expect(got).toEqual([]);
+      hold.release(); // 스냅샷 응답과 알림이 한 번에 B에 도착한다 — 알림 처리가 스냅샷 적용보다 먼저다
+
+      await until(() => B.revs.status().state === 'listening', 'B가 다시 읽기를 끝냄');
+      // 뒤에 커밋한 표지 — 수신 연결은 확인 질의를 보낸 차례대로 처리하므로, 표지가 들렸으면 위 회수의 확인도 끝났다
+      await A.sessions.revokeAll(sentinel);
+      await B.heard(sentinel, 1);
+    } finally { off(); proxy.allow(); }
+    return { id, got, cookie };
+  };
+
   it('[ARCH-13.6] 두 인스턴스가 각자 전용 수신 연결 하나로 LISTEN 중이다', async () => {
     expect(A.revs.status().state).toBe('listening');
     expect(B.revs.status().state).toBe('listening');
@@ -233,40 +282,9 @@ describe('통합: 세션 회수 전파 — 인스턴스 두 개', () => {
   });
 
   it('[ARCH-13.6] (TP104-23) B의 표가 DB보다 앞선 채 다시 붙어, 다시 읽은 스냅샷(3) 바로 뒤에 A의 회수(4) 알림이 도착해도 — B의 표 = 4 · 구독자 통지 1', async () => {
-    await bListening();
-    const id = await addUser(pg.db, { id: 'ahead' });
-    const c0 = (await A.login(id, PW)).cookie!;
-    expect((await B.me(c0)).status).toBe(200); // B가 이 사용자를 추적한다
-    // 회수 9번 → DB · B의 표 모두 9
-    const nine = B.heard(id, 9);
-    for (let i = 0; i < 9; i++) await A.sessions.revokeAll(id);
-    await nine;
-    expect(B.revs.latest(id)).toBe(9);
-    // DB가 되돌아갔다(백업 복원 · 장애 조치를 흉내 — 알림 없이 3으로). B의 표는 9 그대로 = DB보다 앞서 있다
-    await pg.pool.query('update iam.users set sess_rev = 3 where id = $1', [id]);
-    const c3 = (await A.login(id, PW)).cookie!; // rev 3으로 만든 멀쩡한 세션
-    expect((await B.me(c3)).status).toBe(200); // B가 처음 보는 세션은 DB 검사로 통과한다 — 이제 B가 이 세션을 안다
-    expect(B.revs.latest(id)).toBe(9);
-    expect(B.revs.isRevoked(id, 3)).toBe(true); // B의 표는 9 그대로다 — 다시 붙어 다시 읽어야 DB 값으로 돌아온다
-    const got: SessRevEvent[] = [];
-    const off = B.revs.subscribe((e) => { if (e.userId === id) got.push(e); });
-    try {
-      // B의 수신 연결을 끊고, 다시 붙어 보내는 다시 읽기의 응답을 중계가 붙잡게 한다
-      proxy.cutListeners();
-      await until(() => B.revs.status().state === 'reconnecting', 'B 수신 연결 끊김 감지');
-      const hold = proxy.holdResync();
-      proxy.allow();
-      await until(() => hold.holding, 'B가 다시 붙어 다시 읽기를 보냄 — 스냅샷(rev 3)은 읽혔고 응답은 중계에 있다');
-      expect(B.revs.latest(id)).toBe(9);
-
-      // 스냅샷을 적용하기 전에 A가 진짜로 회수한다(rev 4) — 알림이 스냅샷 응답 뒤에 줄을 선다
-      expect(await A.sessions.revokeAll(id)).toBe(4);
-      await until(() => hold.includes('iam_sess_rev'), '회수 알림이 중계에 도착');
-      hold.release(); // 스냅샷 응답과 알림이 한 번에 B에 도착한다 — 알림 처리가 스냅샷 적용보다 먼저다
-
-      await until(() => B.revs.status().state === 'listening' && B.revs.latest(id) === 4, 'B의 표 = DB 값(4)');
-      expect(got).toEqual([{ userId: id, rev: 4 }]); // 9 → 3 → 4가 아니라, 확인한 값 4를 한 번
-    } finally { off(); proxy.allow(); }
+    const { id, got, cookie: c3 } = await revokedDuringResync('ahead', 3);
+    expect(B.revs.latest(id)).toBe(4);
+    expect(got).toEqual([{ userId: id, rev: 4 }]); // 9 → 3 → 4가 아니라, 확인한 값 4를 한 번
 
     // 회수된 세션(rev 3)은 DB를 읽지 않고 401, 새 세션(rev 4)은 200 — 앞선 표로 생긴 거짓 거부도 풀렸다
     const after = await B.dbHits(() => B.me(c3));
@@ -275,6 +293,21 @@ describe('통합: 세션 회수 전파 — 인스턴스 두 개', () => {
     const c4 = (await A.login(id, PW)).cookie!;
     expect((await B.me(c4)).status).toBe(200);
     expect((await B.me(c4)).status).toBe(200); // B가 아는 세션이 된 뒤에도 그대로 — 표가 DB를 앞서지 않는다
+    expect((await B.call('GET', '/readyz')).body).toEqual({ ok: true, db: 'up', sessRev: 'listening' });
+  });
+
+  it('[ARCH-13.6] (TP104-27) B의 표 9 · 다시 읽은 스냅샷 8 · 그 뒤 A의 회수 9 — 값이 B의 옛 표와 같아도 구독자는 그 회수를 통지받는다(표 9 · 통지 [9])', async () => {
+    const { id, got, cookie: c8 } = await revokedDuringResync('ahead-same', 8);
+    expect(B.revs.latest(id)).toBe(9);
+    expect(got).toEqual([{ userId: id, rev: 9 }]); // rev 8 세션을 끝내는 진짜 회수다 — ‘옛 표와 같다’고 넘기지 않는다
+
+    // 회수된 세션(rev 8)은 DB를 읽지 않고 401, 새 세션(rev 9)은 200
+    const after = await B.dbHits(() => B.me(c8));
+    expect(after.result.status).toBe(401);
+    expect(after.hits).toBe(0);
+    const c9 = (await A.login(id, PW)).cookie!;
+    expect((await B.me(c9)).status).toBe(200);
+    expect((await B.me(c9)).status).toBe(200);
     expect((await B.call('GET', '/readyz')).body).toEqual({ ok: true, db: 'up', sessRev: 'listening' });
   });
 

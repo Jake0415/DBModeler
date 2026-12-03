@@ -286,7 +286,9 @@ describe('회수 알림 수신기(LISTEN iam_sess_rev)', () => {
     expect(server.conns).toHaveLength(2);
     expect(l.latest('kim')).toBe(3); // 다시 붙은 뒤 표 = DB 값
     expect(l.isRevoked('kim', 3)).toBe(false);
-    expect(got).toEqual([]);
+    // 구독자가 받는 것은 새 연결에서 처음 확인한 DB 값(3)뿐이다 — 지어낸 999는 끝내 가지 않는다.
+    // 값이 전과 같아도 연결마다 첫 확인 값은 알린다(TP104-27 — 앞 연결 때의 값은 ‘이미 알린 값’으로 치지 않는다)
+    expect(got).toEqual([{ userId: 'kim', rev: 3 }]);
   });
 
   it('[ARCH-13.6] 확인 질의가 돌아오지 않아도(시간 초과) 지어낸 알림을 믿지 않는다 — 다시 붙은 뒤 표는 DB 값과 같다', async () => {
@@ -307,7 +309,7 @@ describe('회수 알림 수신기(LISTEN iam_sess_rev)', () => {
     expect(server.conns).toHaveLength(2);
     expect(server.conns[0]!.closed).toBe(true);
     expect(l.latest('kim')).toBe(3);
-    expect(got).toEqual([]);
+    expect(got).toEqual([{ userId: 'kim', rev: 3 }]); // 새 연결의 첫 확인 값(DB의 3) — 지어낸 999가 아니다(TP104-27: 값이 전과 같아도 알린다)
   });
 
   it('[ARCH-13.6] 확인 질의가 실패한 진짜 회수는 놓치지 않는다 — 알림의 rev를 믿는 대신 다시 붙어 읽은 DB 값으로 반영한다', async () => {
@@ -343,8 +345,9 @@ describe('회수 알림 수신기(LISTEN iam_sess_rev)', () => {
     expect(l.isRevoked('kim', 3)).toBe(false);
     expect(l.latest('lee')).toBe(5);
     // 낮출 때도 그 DB 값을 구독자에게 알린다(TP104-23) — 표가 앞서 있던 동안에는 진짜 회수 알림을 ‘이미 아는 값’으로 버렸을 수 있다.
-    // DB에서 확인한 값을 알리는 것은 언제나 안전하다(그보다 작은 rev의 세션은 DB에서도 끝난 세션). 값이 그대로인 lee는 알리지 않는다
-    expect(got).toEqual([{ userId: 'kim', rev: 3 }]);
+    // DB에서 확인한 값을 알리는 것은 언제나 안전하다(그보다 작은 rev의 세션은 DB에서도 끝난 세션).
+    // 값이 그대로인 lee도 새 연결에서 처음 확인한 값으로 한 번 알린다(TP104-27) — 앞 연결 때의 5와 지금의 5 사이에 DB가 되돌아갔다 왔는지 알 수 없다
+    expect(got).toEqual([{ userId: 'kim', rev: 3 }, { userId: 'lee', rev: 5 }]);
   });
 
   it('[ARCH-13.6] 구독자는 표가 오를 때마다 한 번 통지받고, 해지하면 더 받지 않는다 — 구독자 오류가 수신을 막지 않는다', async () => {
@@ -393,7 +396,8 @@ describe('회수 알림 수신기(LISTEN iam_sess_rev)', () => {
     expect([...(q[1]!.params![0] as string[])].sort()).toEqual(['kim', 'lee']);
     expect(l.isRevoked('kim', 3)).toBe(true);
     expect(l.isRevoked('lee', 1)).toBe(false);
-    expect(got).toEqual([{ userId: 'kim', rev: 4 }]);
+    // 놓친 회수(kim 4)를 알린다. 그대로인 lee(1)도 새 연결의 첫 확인 값으로 한 번 알린다(TP104-27 — 구독자는 rev로 거르므로 할 일이 없다)
+    expect(got).toEqual([{ userId: 'kim', rev: 4 }, { userId: 'lee', rev: 1 }]);
   });
 
   it('[ARCH-13.6] 다시 읽는 도중에 온 알림과 다시 읽은 값 가운데 큰 쪽이 남는다', async () => {
@@ -614,6 +618,81 @@ describe('회수 알림 수신기(LISTEN iam_sess_rev)', () => {
     expect(l.status().ignored).toBe(0);
   });
 
+  // ── TP104-27: 앞 연결 때의 표 값은 통지를 생략하는 근거로도 쓰지 않는다 — 이 연결에서 처음 확인한 DB 값은 표의 옛 값과 같아도 알린다 ──
+  // 표의 옛 값 9는 앞 연결에서 구독자에게 알린 값이다. 그 뒤 DB가 8로 되돌아가면(장애 조치로 마지막 회수를 잃은 경우) rev 8 세션이 다시 유효해지고,
+  // 그 세션을 끝내는 다음 회수(8 → 9)는 값이 옛 표와 같아도 진짜 회수다 — ‘표와 같다’고 넘기면 구독자(SSE · WS)가 그 회수를 놓친다.
+
+  it('[ARCH-13.6] (TP104-27) 옛 표 9 · 스냅샷 8 · 다시 읽는 중의 회수 9 — 스냅샷을 건너뛴 사용자의 확인 값이 옛 표 값과 같아도 구독자에게 알린다(표 9 · 통지 [9])', async () => {
+    server.fifo = true;
+    await l.start();
+    l.observe('kim', 9); // 앞 연결에서 확인하고 구독자에게도 알린 값
+    const got: SessRevEvent[] = [];
+    l.subscribe((e) => got.push(e));
+    server.last.drop();
+    server.revs.set('kim', 8); // 끊긴 사이 DB가 8로 되돌아갔다 — rev 8 세션이 다시 유효하다
+    let open!: () => void;
+    server.resyncGate = new Promise<void>((r) => { open = r; });
+    await vi.advanceTimersByTimeAsync(OPTS.retryMinMs); // 다시 붙음 — LISTEN 끝, 다시 읽기(스냅샷 kim 8)의 응답은 아직 오지 않았다
+    expect(server.last.listening).toBe(true);
+    expect(server.revoke('kim')).toBe(9); // 다시 읽는 중에 커밋된 진짜 회수 8 → 9 — 확인 질의가 스냅샷 응답 뒤에 줄을 선다
+    await flush();
+    expect(got).toEqual([]);
+    open(); // 스냅샷(kim 8)은 건너뛰고, 뒤따르는 확인 질의(kim 9)가 판정한다
+    await flush();
+    expect(l.status().state).toBe('listening');
+    expect(l.latest('kim')).toBe(9);
+    expect(l.isRevoked('kim', 8)).toBe(true);
+    expect(got).toEqual([{ userId: 'kim', rev: 9 }]); // 값은 옛 표와 같지만 rev 8 세션을 끝내는 회수다 — 한 번 알린다
+  });
+
+  it('[ARCH-13.6] (TP104-27) LISTEN 직후 · 다시 읽기를 보내기 전의 회수(8 → 9)도 옛 표 값(9)과 같다고 넘기지 않는다 — 통지 [9] 한 번', async () => {
+    server.fifo = true;
+    await l.start();
+    l.observe('kim', 9);
+    const got: SessRevEvent[] = [];
+    l.subscribe((e) => got.push(e));
+    server.last.drop();
+    server.revs.set('kim', 8);
+    server.onListen = () => { server.revoke('kim'); }; // LISTEN이 걸린 바로 뒤에 회수(rev 9)가 커밋된다 — 확인 질의가 다시 읽기보다 먼저 나간다
+    await vi.advanceTimersByTimeAsync(OPTS.retryMinMs);
+    expect(l.status().state).toBe('listening');
+    expect(l.latest('kim')).toBe(9);
+    expect(got).toEqual([{ userId: 'kim', rev: 9 }]); // 확인 응답(9)이 이 연결의 첫 확인이다 — 뒤에 온 스냅샷(9)은 다시 알리지 않는다
+  });
+
+  it('[ARCH-13.6] (TP104-27) 스냅샷이 그 회수를 이미 담고 있고(9) 알림이 스냅샷을 적용한 뒤에 도착해도 놓치지 않는다 — 스냅샷이 첫 확인 값을 알리고, 늦은 알림은 다시 묻지도 알리지도 않는다', async () => {
+    await l.start();
+    l.observe('kim', 9);
+    const got: SessRevEvent[] = [];
+    l.subscribe((e) => got.push(e));
+    server.last.drop();
+    server.revs.set('kim', 8); // 끊긴 사이 DB가 되돌아갔다
+    server.onListen = () => { server.revs.set('kim', 9); }; // LISTEN 뒤 · 스냅샷을 읽기 전에 회수 8 → 9가 커밋됐다 — 알림은 스냅샷 응답보다 늦게 온다
+    await vi.advanceTimersByTimeAsync(OPTS.retryMinMs); // 스냅샷(kim 9)이 먼저 적용된다
+    expect(l.status().state).toBe('listening');
+    expect(got).toEqual([{ userId: 'kim', rev: 9 }]); // ‘옛 표와 같다’며 넘기면 뒤에 오는 알림도 ‘이미 아는 값’으로 버려져 이 회수가 사라진다
+    server.notify(SESS_REV_CHANNEL, JSON.stringify({ userId: 'kim', rev: 9 })); // 그 회수의 알림이 이제 도착한다
+    await flush();
+    expect(server.last.queries.filter((q) => q.params?.[0] === 'kim')).toHaveLength(0); // 이 연결에서 확인한 값(9) 이하라 다시 묻지 않는다
+    expect(got).toEqual([{ userId: 'kim', rev: 9 }]);
+    expect(l.latest('kim')).toBe(9);
+  });
+
+  it('[ARCH-13.6] (TP104-27) 끊긴 동안 DB가 되돌아갔다가 회수로 옛 표 값과 같아져도(9 → 8 → 9) 다시 붙으면 알린다 — 앞 연결 때의 값은 ‘이미 알린 값’이 아니다', async () => {
+    await l.start();
+    l.observe('kim', 9);
+    const got: SessRevEvent[] = [];
+    l.subscribe((e) => got.push(e));
+    server.last.drop();
+    await flush();
+    server.revs.set('kim', 8); // 장애 조치로 DB가 되돌아갔다
+    expect(server.revoke('kim')).toBe(9); // 끊긴 동안의 진짜 회수 8 → 9 — 알림은 이 프로세스에 오지 않는다
+    await vi.advanceTimersByTimeAsync(OPTS.retryMinMs);
+    expect(l.status().state).toBe('listening');
+    expect(l.latest('kim')).toBe(9);
+    expect(got).toEqual([{ userId: 'kim', rev: 9 }]);
+  });
+
   it('[ARCH-13.6] 다시 붙기가 계속 실패하면 간격을 두 배씩(상한까지) 늘리며 시도하고, 되면 listening으로 돌아온다', async () => {
     await l.start();
     server.refuse = true;
@@ -706,5 +785,527 @@ describe('회수 알림 수신기(LISTEN iam_sess_rev)', () => {
     await vi.advanceTimersByTimeAsync(60_000);
     expect(server.conns).toHaveLength(1);
     expect(l.isRevoked('kim', 0)).toBe(true);
+  });
+});
+
+// ── 상태 표 (수정 3 — 같은 함수에서 높음이 세 번 나온 뒤의 원인 점검) ──
+// 사용자 한 명이 ‘지금 연결’에서 놓일 수 있는 상태 여섯 × 그 사용자에게 일어날 수 있는 사건 여섯. 일어날 수 있는 칸마다 시험 하나.
+//   상태  N = 표에 없음
+//         S = 표에 앞 연결 때 값 T가 있고, 이 연결에서 아직 DB로 확인하지 않았다(stale — 이 연결의 마지막 확인 값 없음)
+//         C = 표의 값 t를 이 연결에서 DB로 확인했다(마지막 확인 값 = t)
+//         뒤의 0 · 1 = 확인 질의가 나가 있지 않음 · 나가 있음(asking)
+//   사건  알림 · 스냅샷 응답(다시 읽기) · 확인 응답 · 확인 실패 · 재연결 · observe(요청 경로가 DB에서 읽은 값)
+// 규칙은 둘이다. ① S의 표 값은 어떤 비교에도 쓰지 않는다 — 알림은 언제나 확인하고, 이 연결의 첫 확인 값은 T보다 작아도 · 같아도 · 커도 표에 넣고 알린다.
+//               ② C의 표 값은 이 연결에서 읽은 값이라 견줄 수 있다 — 더 큰 값만 받아 알리고, 그 값 이하의 알림은 묻지 않는다.
+describe('회수 알림 수신기 — 상태 표(사용자 상태 × 사건)', () => {
+  const STATES = ['N0', 'N1', 'S0', 'S1', 'C0', 'C1'] as const;
+  const EVENTS = ['알림', '스냅샷 응답', '확인 응답', '확인 실패', '재연결', 'observe'] as const;
+  type Cell = `${(typeof STATES)[number]}×${(typeof EVENTS)[number]}`;
+  /** 일어날 수 없는 칸 — 확인 질의가 나가 있지 않으면(0) 그 응답도 실패도 없다. 앞 연결에서 나간 질의의 늦은 응답은 ‘재연결’ 칸이 본다 */
+  const IMPOSSIBLE: readonly Cell[] = ['N0×확인 응답', 'N0×확인 실패', 'S0×확인 응답', 'S0×확인 실패', 'C0×확인 응답', 'C0×확인 실패'];
+  const covered = new Set<Cell>();
+  const cell = (id: Cell, what: string, fn: () => Promise<void>) => { covered.add(id); it(`[ARCH-13.6] 상태 표 ${id} — ${what}`, fn); };
+
+  const U = 'kim';
+  let server: FakeServer;
+  let l: SessRevListener;
+  /** 구독자가 받은 통지 */
+  let got: SessRevEvent[];
+  /** 이 시험이 닫은 문 — 열지 않고 끝나면 끝날 때 연다(다시 읽기가 붙잡힌 채면 stop()이 그 응답을 기다린다) */
+  let gates: Array<() => void>;
+  const flush = () => vi.advanceTimersByTimeAsync(0);
+  beforeEach(() => {
+    vi.useFakeTimers();
+    server = new FakeServer();
+    l = new SessRevListener(server.connect, OPTS);
+    got = [];
+    gates = [];
+    l.subscribe((e) => got.push(e));
+  });
+  afterEach(async () => { for (const open of gates) open(); await l.stop(); vi.useRealTimers(); });
+
+  const ev = (userId: string, rev: number): SessRevEvent => ({ userId, rev });
+  const gone = (userId: string): SessRevEvent => ({ userId, rev: Number.MAX_SAFE_INTEGER, gone: true });
+  const notifyRev = (rev: number, userId = U) => server.notify(SESS_REV_CHANNEL, JSON.stringify({ userId, rev }));
+  /** 지금 연결이 그 사용자에게 보낸 확인 질의(한 명) 수 */
+  const asked = (userId = U) => server.last.queries.filter((q) => q.params?.[0] === userId).length;
+  /** 지금 연결이 보낸 다시 읽기(여러 명)의 대상 목록들 */
+  const reread = () => server.last.queries.filter((q) => Array.isArray(q.params?.[0])).map((q) => q.params![0] as string[]);
+  const table = (...ids: string[]) => ids.map((id) => l.latest(id));
+  /** 그 응답을 붙잡는 문을 닫는다(질의는 실행되어 값을 읽고, 응답만 오지 않는다). 돌려준 함수로 연다 */
+  const gate = (which: 'resyncGate' | 'confirmGate') => {
+    let release!: () => void;
+    const closed = new Promise<void>((r) => { release = r; });
+    server[which] = closed;
+    const open = () => { if (server[which] === closed) server[which] = null; release(); };
+    gates.push(open);
+    return open;
+  };
+
+  /** C0 — 첫 연결에서 요청 경로가 DB 값을 읽어 표에 넣었다(이 연결에서 확인한 값). DB도 같은 값이다 */
+  const confirmed = async (users: Record<string, number>) => {
+    await l.start();
+    for (const [id, rev] of Object.entries(users)) { server.revs.set(id, rev); l.observe(id, rev); }
+    got.length = 0;
+  };
+
+  /**
+   * S0 — 표에 앞 연결 때 값 T를 가진 채 새 연결에 붙었다. LISTEN은 끝났고 다시 읽기는 보냈지만(스냅샷은 그때 읽혔다) 응답은 문 뒤에 있다.
+   * users: 사용자 → [T(표의 옛 값), 스냅샷이 읽는 DB 값(null = 행 없음)]. 돌려준 함수가 스냅샷 응답을 보낸다
+   */
+  const stale = async (users: Record<string, [number, number | null]>) => {
+    await l.start();
+    for (const [id, [T]] of Object.entries(users)) l.observe(id, T); // 앞 연결에서 표에 든 값(그때 구독자에게도 알렸다)
+    server.last.drop();
+    for (const [id, [, snap]] of Object.entries(users)) { if (snap === null) server.revs.delete(id); else server.revs.set(id, snap); } // 끊긴 사이의 DB
+    const open = gate('resyncGate');
+    await vi.advanceTimersByTimeAsync(OPTS.retryMinMs);
+    expect(server.last.listening).toBe(true);
+    expect(reread()).toEqual([Object.keys(users)]); // 다시 읽기는 나갔다
+    got.length = 0;
+    return open;
+  };
+
+  // ── N: 표에 없는 사용자 ──
+
+  cell('N0×알림', '모르는 사용자의 알림도 DB에서 확인한다 — 확인 질의 한 건, 응답 전에는 표 · 통지 그대로', async () => {
+    await l.start();
+    server.revs.set(U, 4);
+    gate('confirmGate');
+    notifyRev(4);
+    await flush();
+    expect(asked()).toBe(1);
+    expect(table(U)).toEqual([undefined]); // payload의 rev는 표에 넣지 않는다
+    expect(got).toEqual([]);
+  });
+
+  cell('N0×스냅샷 응답', '다시 읽기 대상이 아니다 — 표가 비어 있으면 다시 읽기를 보내지 않고, 보낼 때도 표에 없는 사용자는 묻지 않는다', async () => {
+    await l.start();
+    server.revs.set(U, 7); // DB에는 있지만 이 프로세스가 본 적 없는 사용자
+    server.last.drop();
+    await vi.advanceTimersByTimeAsync(OPTS.retryMinMs);
+    expect(l.status().state).toBe('listening');
+    expect(server.last.queries.map((q) => q.text)).toEqual(['LISTEN iam_sess_rev']); // 표가 비어 있다 — 다시 읽기 없음
+    server.revs.set('lee', 2);
+    l.observe('lee', 2); // 다른 사용자 하나를 추적한다
+    server.last.drop();
+    await vi.advanceTimersByTimeAsync(OPTS.retryMinMs);
+    expect(l.status().state).toBe('listening');
+    expect(reread()).toEqual([['lee']]); // 추적하던 사용자만 다시 읽는다
+    expect(table(U)).toEqual([undefined]);
+    expect(got.filter((e) => e.userId === U)).toEqual([]);
+  });
+
+  cell('N0×재연결', '여전히 모르는 사용자다 — 다시 붙어도 표 · 통지에 나타나지 않고, 새 연결의 알림은 평소처럼 확인한다', async () => {
+    await l.start();
+    server.revs.set(U, 3);
+    server.last.drop();
+    await vi.advanceTimersByTimeAsync(OPTS.retryMinMs);
+    expect(l.status().state).toBe('listening');
+    expect(table(U)).toEqual([undefined]);
+    expect(got).toEqual([]);
+    expect(server.revoke(U)).toBe(4);
+    await flush();
+    expect(asked()).toBe(1);
+    expect(table(U)).toEqual([4]);
+    expect(got).toEqual([ev(U, 4)]);
+  });
+
+  cell('N0×observe', '요청 경로가 읽은 값을 표에 넣고 알린다 — 그 값은 이 연결에서 확인한 값이 된다(C)', async () => {
+    await l.start();
+    server.revs.set(U, 5);
+    l.observe(U, 5);
+    expect(table(U)).toEqual([5]);
+    expect(got).toEqual([ev(U, 5)]);
+    notifyRev(5); // 확인한 값 이하의 알림은 묻지 않는다 = C0
+    await flush();
+    expect(asked()).toBe(0);
+  });
+
+  cell('N1×알림', '확인 질의를 하나 더 보낸다(같은 사용자의 질의를 합치지 않는다 — F-120) — 응답이 모두 와도 통지는 한 번', async () => {
+    await l.start();
+    server.revs.set(U, 4);
+    const answer = gate('confirmGate');
+    notifyRev(4);
+    notifyRev(4);
+    await flush();
+    expect(asked()).toBe(2);
+    expect(got).toEqual([]);
+    answer();
+    await flush();
+    expect(table(U)).toEqual([4]);
+    expect(got).toEqual([ev(U, 4)]);
+  });
+
+  cell('N1×스냅샷 응답', '스냅샷은 표에 있던 사용자만 담는다 — 표에 없는 사용자는 건드리지 않고, 나가 있는 확인 응답이 판정한다', async () => {
+    const open = await stale({ lee: [2, 2] }); // 다시 읽는 중인 연결 — 대상은 lee뿐이다
+    server.revs.set(U, 4);
+    const answer = gate('confirmGate');
+    notifyRev(4); // 표에 없는 kim의 회수 알림 — 확인 질의가 나간다
+    await flush();
+    open(); // 스냅샷 응답
+    await flush();
+    expect(l.status().state).toBe('listening');
+    expect(reread()).toEqual([['lee']]);
+    expect(table(U)).toEqual([undefined]);
+    expect(got.filter((e) => e.userId === U)).toEqual([]);
+    answer();
+    await flush();
+    expect(table(U)).toEqual([4]);
+    expect(got.filter((e) => e.userId === U)).toEqual([ev(U, 4)]);
+  });
+
+  cell('N1×확인 응답', '행이 있으면 DB 값을 표에 넣고 알린다(추적 시작) — 행이 없으면 버린다(지어낸 ID로 표를 채우지 못한다)', async () => {
+    await l.start();
+    server.revs.set(U, 4);
+    notifyRev(4);
+    notifyRev(5, 'ghost'); // DB에 없는 사용자
+    await flush();
+    expect(table(U, 'ghost')).toEqual([4, undefined]);
+    expect(got).toEqual([ev(U, 4)]);
+    expect(l.status()).toMatchObject({ users: 1, ignored: 1 });
+  });
+
+  cell('N1×확인 실패', '표 · 통지는 그대로 두고 연결을 다시 붙인다 — 모르는 사용자라 다시 읽지 않는다(그 사용자의 세션 검사는 DB가 한다)', async () => {
+    await l.start();
+    server.revs.set(U, 4);
+    server.last.failConfirm = true;
+    notifyRev(4);
+    await flush();
+    expect(l.status().state).toBe('reconnecting');
+    expect(table(U)).toEqual([undefined]);
+    expect(got).toEqual([]);
+    await vi.advanceTimersByTimeAsync(OPTS.retryMinMs);
+    expect(l.status().state).toBe('listening');
+    expect(reread()).toEqual([]); // 추적하던 사용자가 없다
+    expect(table(U)).toEqual([undefined]);
+    expect(l.isRevoked(U, 3)).toBe(false); // 모름 — 세션 검사는 DB로 간다
+    expect(got).toEqual([]);
+  });
+
+  cell('N1×재연결', '앞 연결의 늦은 확인 응답은 버린다 — 표 · 통지 그대로(모르는 사용자)', async () => {
+    await l.start();
+    server.revs.set(U, 4);
+    const answerOld = gate('confirmGate');
+    notifyRev(4);
+    await flush();
+    server.last.drop();
+    await vi.advanceTimersByTimeAsync(OPTS.retryMinMs);
+    expect(l.status().state).toBe('listening');
+    answerOld(); // 앞 연결에서 나갔던 확인 질의의 응답이 이제야 온다
+    await flush();
+    expect(table(U)).toEqual([undefined]);
+    expect(got).toEqual([]);
+  });
+
+  cell('N1×observe', '요청 경로가 읽은 값을 표에 넣고 알린다 — 뒤에 온 확인 응답이 같은 값이면 다시 알리지 않는다', async () => {
+    await l.start();
+    server.revs.set(U, 4);
+    const answer = gate('confirmGate');
+    notifyRev(4);
+    await flush();
+    l.observe(U, 4);
+    expect(table(U)).toEqual([4]);
+    expect(got).toEqual([ev(U, 4)]);
+    answer();
+    await flush();
+    expect(got).toEqual([ev(U, 4)]);
+  });
+
+  // ── S: 표의 값이 앞 연결 때 것(이 연결에서 아직 확인하지 않음) ──
+
+  cell('S0×알림', '표의 옛 값과 비교하지 않는다 — 알림의 rev가 표보다 작아도 · 같아도 · 커도 언제나 확인 질의, 응답 전에는 표 · 통지 그대로', async () => {
+    await stale({ low: [9, 8], same: [9, 8], high: [9, 8] });
+    gate('confirmGate');
+    notifyRev(4, 'low');
+    notifyRev(9, 'same');
+    notifyRev(10, 'high');
+    await flush();
+    expect([asked('low'), asked('same'), asked('high')]).toEqual([1, 1, 1]);
+    expect(table('low', 'same', 'high')).toEqual([9, 9, 9]);
+    expect(got).toEqual([]);
+  });
+
+  cell('S0×스냅샷 응답', '이 연결의 첫 확인 값으로 표를 맞추고 알린다 — 옛 값보다 작아도 · 같아도 · 커도. 행이 없으면 ‘모두 끝남’', async () => {
+    const open = await stale({ low: [9, 3], same: [9, 9], high: [3, 4], del: [5, null] });
+    open();
+    await flush();
+    expect(l.status().state).toBe('listening');
+    expect(table('low', 'same', 'high', 'del')).toEqual([3, 9, 4, undefined]);
+    expect(got).toEqual([ev('low', 3), ev('same', 9), ev('high', 4), gone('del')]);
+  });
+
+  cell('S0×재연결', '새 연결에서도 미확인으로 시작한다 — 그 연결의 첫 확인 값을 알리고, 앞 연결의 늦은 스냅샷은 버린다', async () => {
+    const openOld = await stale({ [U]: [9, 9] });
+    server.last.drop(); // 다시 읽는 중에 또 끊긴다
+    server.resyncGate = null; // 다음 연결의 다시 읽기는 바로 돌아온다
+    await vi.advanceTimersByTimeAsync(OPTS.retryMinMs * 2);
+    expect(server.conns).toHaveLength(3);
+    expect(l.status().state).toBe('listening');
+    expect(got).toEqual([ev(U, 9)]);
+    openOld(); // 앞 연결의 스냅샷 응답이 이제야 온다
+    await flush();
+    expect(got).toEqual([ev(U, 9)]);
+    expect(table(U)).toEqual([9]);
+  });
+
+  cell('S0×observe', '표보다 큰 값이면 표에 넣고 알린다(이 연결에서 확인한 값이 된다) — 같거나 작으면 그대로 두고 연결의 첫 확인을 기다린다', async () => {
+    const open = await stale({ up: [3, 3], keep: [9, 8] });
+    l.observe('up', 5);
+    l.observe('keep', 8); // 표(9)보다 작다 — 늦게 도착한 옛 읽기일 수도, 표가 앞서 있는 것일 수도 있다
+    expect(table('up', 'keep')).toEqual([5, 9]);
+    expect(got).toEqual([ev('up', 5)]);
+    open(); // 스냅샷: up 3 · keep 8
+    await flush();
+    expect(table('up', 'keep')).toEqual([5, 8]); // up은 확인한 값이라 더 옛 스냅샷이 낮추지 못하고, keep은 미확인이라 스냅샷 값으로 맞춘다
+    expect(got).toEqual([ev('up', 5), ev('keep', 8)]);
+  });
+
+  cell('S1×알림', '확인 질의를 하나 더 보낸다 — 여전히 표의 옛 값과 비교하지 않는다', async () => {
+    await stale({ [U]: [9, 8] });
+    gate('confirmGate');
+    notifyRev(9);
+    await flush();
+    notifyRev(9);
+    await flush();
+    expect(asked()).toBe(2);
+    expect(table(U)).toEqual([9]);
+    expect(got).toEqual([]);
+  });
+
+  cell('S1×스냅샷 응답', '건너뛴다 — 표 · 통지 · 미확인 그대로, 행이 없어도 지우지 않는다. 뒤따르는 확인 응답이 판정한다(옛 값과 같은 9도 알린다)', async () => {
+    const open = await stale({ skip: [9, 8], del: [5, null] });
+    const answer = gate('confirmGate');
+    server.revs.set('skip', 9); // 다시 읽는 중에 커밋된 회수 8 → 9
+    notifyRev(9, 'skip');
+    notifyRev(6, 'del'); // 삭제 트랜잭션의 회수 알림
+    await flush();
+    open(); // 스냅샷: skip 8 · del 행 없음
+    await flush();
+    expect(l.status().state).toBe('listening');
+    expect(table('skip', 'del')).toEqual([9, 5]); // 스냅샷의 8로 낮추지도, del을 지우지도 않았다
+    expect(got).toEqual([]);
+    answer(); // 확인 응답: skip 9 · del 행 없음
+    await flush();
+    expect(table('skip', 'del')).toEqual([9, undefined]);
+    expect(got).toEqual([ev('skip', 9), gone('del')]);
+  });
+
+  cell('S1×확인 응답', '이 연결의 첫 확인 값으로 표를 맞추고 알린다 — 옛 값보다 작아도 · 같아도(TP104-27) · 커도. 행이 없으면 ‘모두 끝남’', async () => {
+    server.fifo = true; // 실제 연결처럼 — 확인 질의는 스냅샷 응답 뒤에 실행된다
+    const open = await stale({ low: [9, 3], same: [9, 8], high: [3, 3], del: [5, 5] });
+    server.revs.set('low', 4); server.revs.set('same', 9); server.revs.set('high', 4); server.revs.delete('del'); // 다시 읽는 중에 커밋된 회수 · 삭제
+    notifyRev(4, 'low'); notifyRev(9, 'same'); notifyRev(4, 'high'); notifyRev(6, 'del');
+    await flush();
+    expect(got).toEqual([]);
+    open(); // 스냅샷(low 3 · same 8 · high 3 · del 5)은 건너뛰고, 확인 질의가 차례로 지금 값을 읽는다
+    await flush();
+    expect(l.status().state).toBe('listening');
+    expect(table('low', 'same', 'high', 'del')).toEqual([4, 9, 4, undefined]);
+    expect(got).toEqual([ev('low', 4), ev('same', 9), ev('high', 4), gone('del')]);
+  });
+
+  cell('S1×확인 실패', '표 · 통지는 그대로 두고 연결을 다시 붙인다 — 새 연결의 첫 확인이 표를 맞추고 알린다(옛 값과 같아도)', async () => {
+    await stale({ [U]: [9, 8] });
+    server.last.failConfirm = true;
+    server.revs.set(U, 9); // 다시 읽는 중의 회수 8 → 9 — 그 확인 질의가 실패한다
+    notifyRev(9);
+    await flush();
+    expect(l.status().state).toBe('reconnecting');
+    expect(l.status().lastError).toContain('확인하지 못했습니다');
+    expect(table(U)).toEqual([9]);
+    expect(got).toEqual([]);
+    server.resyncGate = null; // 다음 연결의 다시 읽기는 바로 돌아온다
+    await vi.advanceTimersByTimeAsync(OPTS.retryMinMs * 2);
+    expect(l.status().state).toBe('listening');
+    expect(table(U)).toEqual([9]);
+    expect(got).toEqual([ev(U, 9)]);
+  });
+
+  cell('S1×재연결', '앞 연결의 늦은 확인 응답 · 스냅샷은 버린다 — 새 연결에서 미확인으로 다시 시작해 첫 확인 값을 한 번 알린다', async () => {
+    const openOld = await stale({ [U]: [9, 8] });
+    const answerOld = gate('confirmGate');
+    server.revs.set(U, 9);
+    notifyRev(9);
+    await flush();
+    server.last.drop();
+    server.resyncGate = null; // 다음 연결의 다시 읽기는 바로 돌아온다
+    await vi.advanceTimersByTimeAsync(OPTS.retryMinMs * 2);
+    expect(server.conns).toHaveLength(3);
+    expect(l.status().state).toBe('listening');
+    expect(got).toEqual([ev(U, 9)]);
+    answerOld(); // 앞 연결의 확인 응답(9)과
+    openOld(); // 스냅샷 응답(8)이 이제야 온다
+    await flush();
+    expect(got).toEqual([ev(U, 9)]);
+    expect(table(U)).toEqual([9]);
+  });
+
+  cell('S1×observe', '표보다 큰 값이면 표에 넣고 알린다(뒤의 확인 응답은 더 클 때만 알린다) — 같거나 작으면 그대로 두고, 확인 응답이 첫 확인이 된다', async () => {
+    await stale({ up: [3, 3], keep: [9, 8] });
+    const answer = gate('confirmGate');
+    server.revs.set('up', 4); server.revs.set('keep', 9);
+    notifyRev(4, 'up'); notifyRev(9, 'keep');
+    await flush();
+    l.observe('up', 4);
+    l.observe('keep', 9); // 표의 옛 값과 같다 — 미확인 그대로
+    expect(table('up', 'keep')).toEqual([4, 9]);
+    expect(got).toEqual([ev('up', 4)]);
+    answer(); // 확인 응답: up 4 · keep 9
+    await flush();
+    expect(got).toEqual([ev('up', 4), ev('keep', 9)]); // up은 다시 알리지 않고, keep은 이 응답이 첫 확인이라 알린다
+  });
+
+  // ── C: 표의 값을 이 연결에서 확인함 ──
+
+  cell('C0×알림', '확인한 값 이하의 알림은 묻지 않고 넘긴다(늦게 온 알림) — 더 큰 rev만 확인한다', async () => {
+    await confirmed({ [U]: 5 });
+    notifyRev(5);
+    notifyRev(3);
+    await flush();
+    expect(asked()).toBe(0);
+    expect(server.revoke(U)).toBe(6);
+    await flush();
+    expect(asked()).toBe(1);
+    expect(table(U)).toEqual([6]);
+    expect(got).toEqual([ev(U, 6)]);
+  });
+
+  cell('C0×스냅샷 응답', '더 큰 값만 받아 알린다 — 같거나 작은 스냅샷(더 옛 읽기)은 버린다. 행이 없으면 ‘모두 끝남’', async () => {
+    const open = await stale({ newer: [3, 7], same: [3, 5], older: [3, 3], del: [3, null] });
+    l.observe('newer', 5); l.observe('same', 5); l.observe('older', 4); l.observe('del', 5); // 요청 경로가 먼저 확인했다 — 넷 모두 C가 된다
+    got.length = 0;
+    open(); // 스냅샷: newer 7 · same 5 · older 3 · del 행 없음
+    await flush();
+    expect(l.status().state).toBe('listening');
+    expect(table('newer', 'same', 'older', 'del')).toEqual([7, 5, 4, undefined]);
+    expect(got).toEqual([ev('newer', 7), gone('del')]);
+  });
+
+  cell('C0×재연결', '미확인(S)으로 돌아간다 — 새 연결의 첫 확인 값은 앞 연결에서 알린 값과 같아도 다시 알린다', async () => {
+    await confirmed({ [U]: 5 });
+    server.last.drop();
+    await vi.advanceTimersByTimeAsync(OPTS.retryMinMs);
+    expect(l.status().state).toBe('listening');
+    expect(table(U)).toEqual([5]);
+    expect(got).toEqual([ev(U, 5)]);
+  });
+
+  cell('C0×observe', '더 큰 값만 받아 알린다 — 같거나 작은 값(늦게 도착한 옛 읽기)은 버린다', async () => {
+    await confirmed({ [U]: 5 });
+    l.observe(U, 5);
+    l.observe(U, 4);
+    expect(table(U)).toEqual([5]);
+    expect(got).toEqual([]);
+    l.observe(U, 6);
+    expect(table(U)).toEqual([6]);
+    expect(got).toEqual([ev(U, 6)]);
+  });
+
+  cell('C1×알림', '확인한 값 이하는 넘기고, 더 큰 rev는 확인 질의를 하나 더 보낸다 — 응답 전에는 표 · 통지 그대로', async () => {
+    await confirmed({ [U]: 5 });
+    gate('confirmGate');
+    expect(server.revoke(U)).toBe(6); // 확인 질의가 나가 있다
+    await flush();
+    expect(asked()).toBe(1);
+    notifyRev(5);
+    await flush();
+    expect(asked()).toBe(1);
+    notifyRev(7);
+    await flush();
+    expect(asked()).toBe(2);
+    expect(table(U)).toEqual([5]);
+    expect(got).toEqual([]);
+  });
+
+  cell('C1×스냅샷 응답', '건너뛴다 — 스냅샷이 표보다 커도 넣지 않고, 행이 없어도 지우지 않는다. 뒤따르는 확인 응답의 값만 알린다', async () => {
+    const open = await stale({ skip: [3, 7], del: [3, null] });
+    l.observe('skip', 5); l.observe('del', 5); // 요청 경로가 먼저 확인했다(C)
+    got.length = 0;
+    const answer = gate('confirmGate');
+    server.revs.set('skip', 8);
+    notifyRev(8, 'skip');
+    notifyRev(6, 'del');
+    await flush();
+    open(); // 스냅샷: skip 7 · del 행 없음
+    await flush();
+    expect(l.status().state).toBe('listening');
+    expect(table('skip', 'del')).toEqual([5, 5]);
+    expect(got).toEqual([]);
+    answer(); // 확인 응답: skip 8 · del 행 없음
+    await flush();
+    expect(table('skip', 'del')).toEqual([8, undefined]);
+    expect(got).toEqual([ev('skip', 8), gone('del')]); // 중간 값 7은 알리지 않는다
+  });
+
+  cell('C1×확인 응답', '더 큰 값만 받아 알린다 — 같거나 작은 값은 버린다(지어낸 알림 · 늦게 온 옛 읽기). 행이 없으면 ‘모두 끝남’', async () => {
+    await confirmed({ up: 5, forged: 5, late: 5, del: 5 });
+    const answer = gate('confirmGate');
+    server.revs.set('up', 6);
+    notifyRev(6, 'up'); // 진짜 회수 5 → 6
+    notifyRev(999, 'forged'); // 지어낸 알림 — DB는 5 그대로
+    notifyRev(6, 'late'); // 확인 질의가 5를 읽은 뒤…
+    server.revs.delete('del');
+    notifyRev(6, 'del'); // 삭제
+    await flush();
+    server.revs.set('late', 7);
+    l.observe('late', 7); // …요청 경로가 더 새 값 7을 먼저 표에 넣었다
+    expect(got).toEqual([ev('late', 7)]);
+    answer();
+    await flush();
+    expect(table('up', 'forged', 'late', 'del')).toEqual([6, 5, 7, undefined]);
+    expect(got).toEqual([ev('late', 7), ev('up', 6), gone('del')]);
+    expect(l.status().ignored).toBe(2); // forged(999 > 5) · late(6 > 5) — 알림의 rev가 DB에서 읽은 값보다 컸다
+  });
+
+  cell('C1×확인 실패', '표 · 통지는 그대로 두고 연결을 다시 붙인다 — 새 연결의 첫 확인으로 그 회수를 반영하고 알린다', async () => {
+    await confirmed({ [U]: 5 });
+    server.last.failConfirm = true;
+    expect(server.revoke(U)).toBe(6);
+    await flush();
+    expect(l.status().state).toBe('reconnecting');
+    expect(table(U)).toEqual([5]);
+    expect(got).toEqual([]);
+    await vi.advanceTimersByTimeAsync(OPTS.retryMinMs);
+    expect(l.status().state).toBe('listening');
+    expect(table(U)).toEqual([6]);
+    expect(got).toEqual([ev(U, 6)]);
+  });
+
+  cell('C1×재연결', '앞 연결의 늦은 확인 응답은 버린다 — 새 연결의 첫 확인이 그 회수를 한 번 알린다', async () => {
+    await confirmed({ [U]: 5 });
+    const answerOld = gate('confirmGate');
+    expect(server.revoke(U)).toBe(6);
+    await flush();
+    server.last.drop();
+    await vi.advanceTimersByTimeAsync(OPTS.retryMinMs);
+    expect(l.status().state).toBe('listening');
+    expect(got).toEqual([ev(U, 6)]);
+    answerOld(); // 앞 연결에서 나갔던 확인 질의의 응답(6)이 이제야 온다
+    await flush();
+    expect(got).toEqual([ev(U, 6)]);
+    expect(table(U)).toEqual([6]);
+  });
+
+  cell('C1×observe', '더 큰 값만 받아 알린다 — 뒤에 온 확인 응답이 같은 값이면 다시 알리지 않는다', async () => {
+    await confirmed({ [U]: 5 });
+    const answer = gate('confirmGate');
+    expect(server.revoke(U)).toBe(6);
+    await flush();
+    l.observe(U, 4);
+    expect(got).toEqual([]);
+    l.observe(U, 6);
+    expect(got).toEqual([ev(U, 6)]);
+    answer();
+    await flush();
+    expect(table(U)).toEqual([6]);
+    expect(got).toEqual([ev(U, 6)]);
+  });
+
+  it('[ARCH-13.6] 상태 표에 빠진 칸이 없다 — 상태 6 × 사건 6 = 36칸 가운데 일어날 수 없는 6칸을 뺀 30칸마다 시험이 하나씩 있다', () => {
+    const all = STATES.flatMap((s) => EVENTS.map((e): Cell => `${s}×${e}`));
+    expect(all).toHaveLength(36);
+    expect([...covered].sort()).toEqual(all.filter((c) => !IMPOSSIBLE.includes(c)).sort());
+    expect(covered.size).toBe(30);
   });
 });
