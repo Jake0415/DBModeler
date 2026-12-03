@@ -188,3 +188,14 @@ describe('점검 · 로그아웃 · 세션 만료', () => {
     expect(acts().getByRole('link', { name: '다시 로그인하고 이어서 작업' }).getAttribute('href')).toBe('/login?expired=1&from=%2F');
   });
 });
+
+describe('브라우저 제목', () => {
+  it('오류 화면을 떠나면 들어오기 전 제목으로 되돌린다', async () => {
+    document.title = 'NeoDB';
+    renderApp('/error?code=logout', fakeAuth(null).responder);
+    await screen.findByRole('heading', { name: '로그아웃되었습니다' });
+    expect(document.title).toBe('로그아웃 · NeoDB');
+    cleanup();
+    expect(document.title).toBe('NeoDB');
+  });
+});

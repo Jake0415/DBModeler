@@ -7,7 +7,7 @@
  * - 403: need가 없으면 ‘Admin’을 지어내지 않는다 — 세션 확인이 넘긴 서버 문구(location.state.reason)를 이유 줄에(조정자 판정 2026-12-03).
  * 그리지 않음(값의 출처가 계약에 없음): 500 오류 ID 줄 · [오류 ID 복사](40 · 58줄), 판 정보 꼬리(49줄). 전체 검색이 없어 [검색으로 찾기]는 홈으로(56줄).
  */
-import { useEffect, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
 import type { Me } from '@neodb/api-client';
 import { MeContext } from '../context';
@@ -15,6 +15,7 @@ import { Shell } from '../shell/Shell';
 import { Icon } from '../shell/icons';
 import { useMe } from '../session/SessionGate';
 import { safeReturnTo, sameOriginReferrer } from '../session/returnTo';
+import { useDocTitle } from './useDocTitle';
 
 const CODES = ['403', '404', '500', 'maint', 'logout', 'expired'] as const;
 type Code = (typeof CODES)[number];
@@ -162,9 +163,7 @@ function Body({ code, me }: { code: Code; me: Me | null }) {
       );
   }
 
-  useEffect(() => {
-    document.title = `${head} · NeoDB`;
-  }, [head]);
+  useDocTitle(`${head} · NeoDB`);
 
   return (
     <div className="err" id="err">

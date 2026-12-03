@@ -220,6 +220,18 @@ describe('로그인 성공 · 돌아갈 주소', () => {
     expectNoPasswordLeft(view, LOGIN_PW);
   });
 
+  it('로그인 화면을 떠나면 브라우저 제목을 들어오기 전 값으로 되돌린다(‘로그인’이 다른 화면에 남지 않게)', async () => {
+    document.title = 'NeoDB';
+    const f = fakeAuth(null);
+    f.login.push({ status: 200, body: { ok: true, pwChangeRequired: false }, me: meOf('tadm') });
+    renderApp('/login', f.responder);
+    await screen.findByRole('heading', { name: '로그인' });
+    expect(document.title).toBe('로그인 · NeoDB');
+    submitLogin('tadm', LOGIN_PW);
+    await screen.findByRole('button', { name: '사용자 메뉴 · 시험 Admin' });
+    expect(document.title).toBe('NeoDB');
+  });
+
   it('[BH-login-018] 세션 만료 배너 — 돌아갈 화면 이름, 로그인하면 원래 주소로', async () => {
     const f = fakeAuth(null);
     f.login.push({ status: 200, body: { ok: true, pwChangeRequired: false }, me: meOf('tmod') });

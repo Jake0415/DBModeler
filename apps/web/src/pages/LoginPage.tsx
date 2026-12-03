@@ -17,6 +17,7 @@ import { STATE_CHANGED, changeFailure, loginFailure } from '../session/authError
 import { AUTH_DEFAULTS, pwProblems, pwRuleText } from '../session/pwRules';
 import { returnName, safeReturnTo } from '../session/returnTo';
 import { TransientSecret } from '../session/transientSecret';
+import { useDocTitle } from './useDocTitle';
 
 type LoginField = 'id' | 'pw';
 type ChangeField = 'n1' | 'n2';
@@ -64,10 +65,8 @@ export function LoginPage() {
       refs[f].current?.focus();
     }
   });
-  useEffect(() => {
-    document.title = '로그인 · NeoDB';
-    return () => secret.clear();
-  }, [secret]);
+  useDocTitle('로그인 · NeoDB');
+  useEffect(() => () => secret.clear(), [secret]);
 
   const begin = () => {
     busyRef.current = true;
