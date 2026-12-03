@@ -1,0 +1,48 @@
+{
+ "schema": 2,
+ "file": "20261203-1253_T-P1-04_수정3",
+ "run": "2026-12-03T03-53-32-357Z",
+ "at": "2026-12-03T03:53:32.359Z",
+ "finishedAt": "2026-12-03T03:54:50.992Z",
+ "durationSec": 78.6,
+ "commit": "ebafd26bc7dd9247b8546a666fffda0951b76b6e",
+ "dirty": false,
+ "changedDuringRun": false,
+ "inputsHash": "8f861cea65c96c004031c3fe93c97ba9b2dfe8e89a6bb6da6ac6668831fe376f",
+ "gate": "G1",
+ "task": "T-P1-04",
+ "phase": null,
+ "round": "3",
+ "model": "claude-fable-5-2 · max",
+ "verdict": "통과",
+ "totals": {
+  "passed": 934,
+  "failed": 0,
+  "skipped": 0,
+  "notRun": 0,
+  "flaky": 0
+ },
+ "runners": {
+  "vitest": {
+   "exitCode": 0,
+   "result": true,
+   "passed": 800,
+   "failed": 0,
+   "skipped": 0,
+   "notRun": 0,
+   "flaky": 0
+  },
+  "integration": {
+   "exitCode": 0,
+   "result": true,
+   "passed": 134,
+   "failed": 0,
+   "skipped": 0,
+   "notRun": 0,
+   "flaky": 0
+  }
+ },
+ "failures": [],
+ "flakyAttempts": [],
+ "problems": []
+}
