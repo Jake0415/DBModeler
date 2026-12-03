@@ -69,11 +69,16 @@ describe('상단 바 드롭다운 키보드 — TP107-01 · UX-3', () => {
     btn.focus();
     press('ArrowDown');
     const items = itemsOf(btn);
-    items[1]!.focus();
+    // 초점 이동마다 React 갱신을 반영한 뒤(act) 실제 초점과 열림 상태를 함께 본다 (TP107-08)
+    act(() => items[1]!.focus());
+    expect(focused()).toBe(items[1]);
     expect(btn.getAttribute('aria-expanded')).toBe('true');
-    btn.focus(); // Shift+Tab으로 단추로 — 같은 칸 안
+    act(() => btn.focus()); // Shift+Tab으로 단추로 — 같은 칸 안
+    expect(focused()).toBe(btn);
     expect(btn.getAttribute('aria-expanded')).toBe('true');
-    items[0]!.focus();
+    act(() => items[0]!.focus());
+    expect(focused()).toBe(items[0]);
+    expect(btn.getAttribute('aria-expanded')).toBe('true');
     const next = screen.getByRole('link', { name: '모델' });
     act(() => next.focus()); // 마지막 항목에서 Tab → 다음 상단 메뉴 (React 갱신을 단언 전에 반영)
     expect(btn.getAttribute('aria-expanded')).toBe('false');
