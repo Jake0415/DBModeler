@@ -690,14 +690,20 @@ describe('닫힌 연결의 큐에 남은 쓰기와 문서 내리기', () => {
     expect(r.status, `status RPC: ${JSON.stringify(r.body)}`).toBe(200);
     return r.body;
   }
-  const fill = (s: MuxSession, count: number): Uint8Array[] => Array.from({ length: count }, () => s.fillerFrame());
+  /** 채움 프레임들 — 흘려 보내는 stateless notes개 + 읽기(SyncStep1) reads개. 종류마다 처리에 드는 틱 수가 달라, 섞으면 뒤따르는 쓰기가 도는 때를 촘촘히 옮긴다 */
+  const fill = (s: MuxSession, notes: number, reads: number): Uint8Array[] => [
+    ...Array.from({ length: notes }, () => s.fillerFrame('note')),
+    ...Array.from({ length: reads }, () => s.fillerFrame('read')),
+  ];
 
   test('문서의 마지막 연결들이 [닫기 → 쓰기]를 한 조각으로 보내 문서 내리기와 겹쳐도: 반영했다고 답한 쓰기는 모두 저장돼 있고, 답하지 않았거나 거부한 쓰기는 아무것도 남기지 않는다', async () => {
     // 한 소켓의 두 연결이 그 문서에 붙은 전부다. 둘 다 스스로 닫고(CLOSE 메시지) 같은 조각에 쓰기를 잇는다 — Hocuspocus는 닫힌 연결의 큐에 남은 메시지를 계속 처리한다.
-    //  B: 닫기 → 채움 k개 → A의 편집에 기댄 쓰기. A의 쓰기보다 먼저 돌면 거부된다(반영 0) — 그러면 B의 큐가 끝난 때 붙은 연결도 저장할 것도 없어
+    //  B: 닫기 → 채움 → A의 편집에 기댄 쓰기. A의 쓰기보다 먼저 돌면 거부된다(반영 0) — 그러면 B의 큐가 끝난 때 붙은 연결도 저장할 것도 없어
     //     B의 끊김 처리가 곧바로 문서를 내리기 시작한다. 문서 내리기는 다른 닫힌 연결(A)의 큐에 남은 메시지를 기다리지 않는다.
-    //  A: 닫기 → 채움 n개 → 쓰기. 채움 수만큼 늦게 돈다 — 내리기보다 먼저 · 내리는 도중 · 내려간 뒤.
-    // n − k를 0 ~ 4로 훑는다. 수정 전 서버에서는 n = k + 2일 때 A의 쓰기가 판정을 통과한 뒤 '이미 내려간 문서'에 적용돼, ‘반영함’ 답을 받고도 저장되지 않는다.
+    //  A: 닫기 → 채움 → 쓰기. 채움만큼 늦게 돈다 — 내리기보다 먼저 · 내리는 도중 · 내려간 뒤.
+    // 채움을 두 종류로 A는 0 ~ 3개씩, B는 0 ~ 1개씩 — 64가지를 한 번에 훑는다. 수정 전 서버(Hocuspocus 4.9.0)에서 어긋나는 자리는 두 군데다(둘 다 ‘반영함’ 답 + 저장 0행):
+    //  · A의 쓰기가 판정을 통과한 뒤, 적용되기 전에 문서가 내려간다(A의 stateless 채움이 B보다 둘 많고 읽기 채움 수가 같을 때) — 구간을 쥔 동안 문서를 붙들어야 막힌다
+    //  · 문서는 내려갔는데 서버의 문서 표에는 아직 남아 있는 사이에 A의 쓰기가 판정받는다(A는 읽기 채움만 B보다 둘 많고 B는 stateless 채움 하나) — 내려간 문서인지 봐야 막힌다
     interface Case {
       id: string;
       doc: string;
@@ -706,16 +712,21 @@ describe('닫힌 연결의 큐에 남은 쓰기와 문서 내리기', () => {
       send: () => void;
     }
     const cases: Case[] = [];
-    for (const k of [0, 1, 2]) {
-      for (let n = k; n <= k + 4; n++) {
-        const doc = docName(`serial-unload-k${k}n${n}`);
-        const kim = await api.editor('kim', doc);
-        const m = await mux();
-        const sA = await m.open(doc, kim);
-        const sB = await m.open(doc, kim);
-        const [u1, u2] = chainOf(['x1', 'x2']);
-        const frames = [sA.closeFrame(), ...fill(sA, n), sA.frame('update', u1), sB.closeFrame(), ...fill(sB, k), sB.frame('update', u2)];
-        cases.push({ id: `k${k}n${n}`, doc, sA, sB, send: () => void m.sendTogether(frames) });
+    for (let an = 0; an <= 3; an++) {
+      for (let ar = 0; ar <= 3; ar++) {
+        for (let bn = 0; bn <= 1; bn++) {
+          for (let br = 0; br <= 1; br++) {
+            const id = `A${an}n${ar}r-B${bn}n${br}r`;
+            const doc = docName(`serial-unload-${id}`);
+            const kim = await api.editor('kim', doc);
+            const m = await mux();
+            const sA = await m.open(doc, kim);
+            const sB = await m.open(doc, kim);
+            const [u1, u2] = chainOf(['x1', 'x2']);
+            const frames = [sA.closeFrame(), ...fill(sA, an, ar), sA.frame('update', u1), sB.closeFrame(), ...fill(sB, bn, br), sB.frame('update', u2)];
+            cases.push({ id, doc, sA, sB, send: () => void m.sendTogether(frames) });
+          }
+        }
       }
     }
     for (const c of cases) c.send();

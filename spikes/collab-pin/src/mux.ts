@@ -102,14 +102,21 @@ export class MuxSession {
   }
 
   /**
-   * 채움 프레임 — 서버가 흘려 보내는 stateless 메시지(모르는 요청). 이 연결의 큐에서 메시지 하나만큼 자리를 차지해, 뒤따르는 프레임의 처리를 그만큼 늦춘다
-   * (같은 틱에 도는 다른 연결의 처리와 엇갈리는 자리를 한 칸씩 옮길 때 쓴다).
+   * 채움 프레임 — 문서를 바꾸지 않는 메시지. 이 연결의 큐에서 메시지 하나만큼 자리를 차지해, 뒤따르는 프레임의 처리를 그만큼 늦춘다
+   * (같은 틱에 도는 다른 연결의 처리와 엇갈리는 자리를 옮길 때 쓴다). 두 종류는 서버에서 처리에 드는 마이크로태스크 수가 다르다 — 섞으면 자리를 촘촘히 옮길 수 있다:
+   *  'note' = 서버가 흘려 보내는 stateless(모르는 요청) · 'read' = 읽기(SyncStep1 — beforeSync 훅을 한 번 더 기다린다. 서버는 서버본으로 답한다)
    */
-  fillerFrame(): Uint8Array {
+  fillerFrame(kind: 'note' | 'read' = 'note'): Uint8Array {
     const e = encoding.createEncoder();
     encoding.writeVarString(e, this.address);
-    encoding.writeVarUint(e, MSG_STATELESS);
-    encoding.writeVarString(e, JSON.stringify({ t: 'noop' }));
+    if (kind === 'note') {
+      encoding.writeVarUint(e, MSG_STATELESS);
+      encoding.writeVarString(e, JSON.stringify({ t: 'noop' }));
+    } else {
+      encoding.writeVarUint(e, MSG_SYNC);
+      encoding.writeVarUint(e, SYNC_STEP1);
+      encoding.writeVarUint8Array(e, Y.encodeStateVector(new Y.Doc()));
+    }
     return encoding.toUint8Array(e);
   }
 
