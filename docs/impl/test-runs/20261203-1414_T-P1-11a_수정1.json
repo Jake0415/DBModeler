@@ -1,0 +1,57 @@
+{
+ "schema": 2,
+ "file": "20261203-1414_T-P1-11a_수정1",
+ "run": "2026-12-03T05-14-20-262Z",
+ "at": "2026-12-03T05:14:20.264Z",
+ "finishedAt": "2026-12-03T05:16:20.888Z",
+ "durationSec": 120.6,
+ "commit": "d0132f2564897cdd73e1c75b48530b929e5e5aa9",
+ "dirty": false,
+ "changedDuringRun": false,
+ "inputsHash": "8f861cea65c96c004031c3fe93c97ba9b2dfe8e89a6bb6da6ac6668831fe376f",
+ "gate": "G1",
+ "task": "T-P1-11a",
+ "phase": null,
+ "round": "1",
+ "model": "claude-opus-5-5 · xhigh",
+ "verdict": "통과",
+ "totals": {
+  "passed": 1075,
+  "failed": 0,
+  "skipped": 0,
+  "notRun": 0,
+  "flaky": 0
+ },
+ "runners": {
+  "vitest": {
+   "exitCode": 0,
+   "result": true,
+   "passed": 940,
+   "failed": 0,
+   "skipped": 0,
+   "notRun": 0,
+   "flaky": 0
+  },
+  "integration": {
+   "exitCode": 0,
+   "result": true,
+   "passed": 134,
+   "failed": 0,
+   "skipped": 0,
+   "notRun": 0,
+   "flaky": 0
+  },
+  "playwright": {
+   "exitCode": 0,
+   "result": true,
+   "passed": 1,
+   "failed": 0,
+   "skipped": 0,
+   "notRun": 0,
+   "flaky": 0
+  }
+ },
+ "failures": [],
+ "flakyAttempts": [],
+ "problems": []
+}
