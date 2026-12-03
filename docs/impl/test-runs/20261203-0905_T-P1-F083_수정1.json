@@ -1,0 +1,48 @@
+{
+ "schema": 2,
+ "file": "20261203-0905_T-P1-F083_수정1",
+ "run": "2026-12-03T00-05-40-369Z",
+ "at": "2026-12-03T00:05:40.372Z",
+ "finishedAt": "2026-12-03T00:06:28.381Z",
+ "durationSec": 48,
+ "commit": "5cce6412732c7debeb1f27299b155f17432f4213",
+ "dirty": false,
+ "changedDuringRun": false,
+ "inputsHash": "8f861cea65c96c004031c3fe93c97ba9b2dfe8e89a6bb6da6ac6668831fe376f",
+ "gate": "G1",
+ "task": "T-P1-F083",
+ "phase": null,
+ "round": "1",
+ "model": "claude-opus-5-5 · high",
+ "verdict": "통과",
+ "totals": {
+  "passed": 755,
+  "failed": 0,
+  "skipped": 0,
+  "notRun": 0,
+  "flaky": 0
+ },
+ "runners": {
+  "vitest": {
+   "exitCode": 0,
+   "result": true,
+   "passed": 692,
+   "failed": 0,
+   "skipped": 0,
+   "notRun": 0,
+   "flaky": 0
+  },
+  "integration": {
+   "exitCode": 0,
+   "result": true,
+   "passed": 63,
+   "failed": 0,
+   "skipped": 0,
+   "notRun": 0,
+   "flaky": 0
+  }
+ },
+ "failures": [],
+ "flakyAttempts": [],
+ "problems": []
+}
