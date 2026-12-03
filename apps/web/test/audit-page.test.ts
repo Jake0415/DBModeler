@@ -454,3 +454,21 @@ describe('수정 1 — 계정 전환 · 이어 받기 실패 · 건수 줄', () 
     await waitFor(() => expect(listhead()).toContain('4건 중 1건'));
   });
 });
+
+describe('수정 1 — 화면을 떠났다 오면 이전 감사 행을 캐시에서 그리지 않는다(실제 서버 확인에서 찾음)', () => {
+  it('[TP110-01][R-15] 다른 탭 로그인으로 쿠키만 바뀌고 Me는 그대로일 때 — 홈 갔다 돌아오면 새 응답 전까지 이전 행 없이 뼈대', async () => {
+    let release: (v: { status: number; body?: unknown }) => void = () => {};
+    let n = 0;
+    const s = server(meOf('tda'), () => (n++ === 0 ? ok(page([item({ id: 'old', act: '이전 계정 행' })])) : new Promise((r) => (release = r))));
+    const app = renderApp('/audit', s.responder);
+    await screen.findByText('이전 계정 행');
+    app.go('/');
+    await waitFor(() => expect(location()).toBe('/'));
+    app.go('/audit');
+    await waitFor(() => expect(s.audit.length).toBe(2));
+    expect(screen.queryByText('이전 계정 행')).toBeNull();
+    expect(document.querySelectorAll('#ab tr.skel-row').length).toBeGreaterThan(0);
+    act(() => release(ok(page([], { inPeriod: 0, matched: 0, older: 0 }))));
+    await findEl('#ab tr.er.first');
+  });
+});
