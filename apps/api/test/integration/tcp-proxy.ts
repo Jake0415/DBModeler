@@ -86,7 +86,7 @@ export class PgProxy {
   private accept(client: net.Socket, targetHost: string, targetPort: number) {
     const marker = Buffer.from(SESS_REV_APP_NAME);
     client.on('error', () => {});
-    client.once('data', (first) => {
+    client.once('data', (first: Buffer) => {
       const listener = first.includes(marker);
       if (this.mode === 'closed' || (listener && this.mode === 'no-listeners')) { client.destroy(); return; }
       const upstream = net.connect(targetPort, targetHost);

@@ -12,9 +12,13 @@ import { Inject, Injectable, Logger, Optional, type OnApplicationShutdown, type 
  * 거꾸로 표가 DB보다 앞서면 멀쩡한 세션이 거부된다. 그래서 확인하지 못한 알림은 버리고(그 사용자는 요청마다 DB 검사),
  * 다시 붙으면 LISTEN을 건 뒤 추적하던 사용자의 rev를 DB에서 다시 읽어 표를 **DB 값으로 맞춘다**(놓친 회수는 올리고, 앞서 있던 값은 낮춘다).
  *
- * 다시 붙은 직후의 표 값은 옛 연결 때 것이다. 그 연결에서 DB로 다시 확인하기 전에는 **알림과 비교하지 않는다** —
- * 표가 DB보다 앞서 있으면(백업 복원 · 장애 조치로 DB가 되돌아간 경우) 진짜 회수를 ‘이미 아는 값’으로 버리게 된다.
- * 그런 사용자에게 온 알림은 언제나 DB에서 확인하고, 확인한 값이 표와 다르면 낮아지는 경우에도 표를 맞추고 구독자에게 알린다.
+ * 다시 붙은 직후의 표 값은 앞 연결 때 것이다. DB는 연결이 끊긴 사이에 되돌아갔을 수 있어서(백업 복원 · 장애 조치)
+ * 그 값은 지금 DB의 값과 견줄 수 없다. 그래서 이 연결에서 DB로 다시 확인하기 전에는 그 값을 **어떤 비교에도 쓰지 않는다**:
+ * ① 알림을 ‘이미 아는 값’이라고 버리지 않는다 — 그 사용자에게 온 알림은 언제나 DB에서 확인한다(TP104-23).
+ * ② 확인한 값이 표와 같다고 통지를 생략하지 않는다 — 이 연결에서 그 사용자를 처음 확인한 DB 값은 표의 옛 값보다
+ *    작아도 · 같아도 · 커도 표에 넣고 구독자에게 알린다(TP104-27). 같다고 넘기면, 되돌아간 DB(8)에서 다시 살아난 세션을 끝내는
+ *    회수(8 → 9)가 옛 표 값(9)과 같아 구독자에게 가지 않는다.
+ * 견줘도 되는 값은 이 연결에서 읽은 값뿐이다(연결이 살아 있는 동안 DB의 rev는 오르기만 한다) — 아래 ‘상태 표’.
  */
 export const SESS_REV_CHANNEL = 'iam_sess_rev';
 /** pg_stat_activity에서 수신 연결을 알아보는 이름 */
@@ -114,15 +118,43 @@ const DEFAULTS: Required<SessRevOptions> = { retryMinMs: 200, retryMaxMs: 5_000,
 
 const toError = (e: unknown): Error => (e instanceof Error ? e : new Error(String(e)));
 
+/**
+ * 상태 표 — 사용자 한 명이 ‘지금 연결’에서 놓이는 상태와 그 사용자에게 일어나는 사건.
+ * 시험: test/sess-rev.listener.test.ts ‘상태 표’(일어날 수 있는 칸마다 하나). 아래를 바꾸면 그 시험과 함께 바꾼다.
+ *
+ *   N  표에 없음(모르는 사용자)
+ *   S  표의 값 T가 앞 연결 때 것 — 이 연결에서 아직 확인하지 않았다(link.stale). T는 빠른 거부(isRevoked)에만 쓰이고 비교에는 쓰지 않는다
+ *   C  표의 값 t를 이 연결에서 확인했다(이 연결의 마지막 확인 값 = t). 견줄 수 있는 값이다 — 더 큰 값만 받는다
+ *   0 · 1  확인 질의가 나가 있지 않음 · 나가 있음(link.asking)
+ *
+ *   알림 r       N: 확인 질의 · S: 확인 질의(r이 T보다 작아도 · 같아도 · 커도) · C: r ≤ t면 넘기고 r > t면 확인 질의
+ *                (확인 질의가 이미 나가 있어도 하나 더 보낸다 — 합치기는 F-120)
+ *   스냅샷 응답 s N: 대상이 아니다(다시 읽기는 표에 있던 사용자만 묻는다)
+ *                S0: 표 = s · 통지(s = T여도) → C0 / 행 없음: ‘모두 끝남’ 통지 · 표에서 잊음 → N0
+ *                C0: s > t면 표 = s · 통지, s ≤ t면 버림 / 행 없음: ‘모두 끝남’ 통지 → N0
+ *                S1 · C1: 건너뛴다 — 나가 있는 확인 질의가 스냅샷보다 뒤에 읽는다(행이 없어도 지우지 않는다)
+ *   확인 응답 v   N1: 표 = v · 통지 → C / 행 없음: 버림(지어낸 ID)
+ *                S1: 표 = v · 통지(v = T여도) → C / 행 없음: ‘모두 끝남’ 통지 → N
+ *                C1: v > t면 표 = v · 통지, v ≤ t면 버림 / 행 없음: ‘모두 끝남’ 통지 → N
+ *                (N0 · S0 · C0에는 없다 — 나가 있는 질의가 없다)
+ *   확인 실패     N1 · S1 · C1: 표 · 통지는 그대로 두고 이 연결을 끊어 다시 붙는다(→ 재연결)
+ *   재연결        N → N · S → S · C → S(표의 값은 그대로, 새 연결에서는 모두 미확인). 앞 연결에서 나간 질의의 늦은 응답은 버린다
+ *   observe v     요청 경로가 DB에서 읽은 값 — N: 표 = v · 통지 → C · S: v > T면 표 = v · 통지 → C, v ≤ T면 그대로(연결의 첫 확인을 기다린다)
+ *                C: v > t면 표 = v · 통지, v ≤ t면 버림
+ *
+ * 통지하는 값은 어느 칸에서나 DB에서 읽은 값이다 — 알림의 payload는 표에도 통지에도 들어가지 않는다.
+ */
+
 /** 수신 연결 하나의 수명. 연결이 바뀐 뒤 옛 연결에서 늦게 온 응답은 버린다 */
 interface Link {
   conn: SessRevConn;
   /** 이 연결을 끊긴 것으로 친다 → 닫고 다시 붙어 다시 읽는다. 이미 끊겼으면 아무 일도 없다 */
   kick(why: Error): void;
   /**
-   * 이 연결에서 아직 DB로 다시 확인하지 않은 사용자 — 표의 값이 옛 연결 때 것이다(DB보다 뒤처졌을 수도, 앞서 있을 수도 있다).
+   * 이 연결에서 아직 DB로 다시 확인하지 않은 사용자 — 표의 값이 앞 연결 때 것이다(DB보다 뒤처졌을 수도, 앞서 있을 수도, 같아 보여도 그 사이 되돌아갔다 왔을 수도 있다).
    * 연결을 만들 때 표에 있던 사용자로 시작해, 다시 읽기 · 확인 질의 · 요청 경로가 DB에서 읽은 값을 넣으면 빠진다.
-   * 여기 있는 동안 그 사용자의 표 값은 알림과 비교하지 않고(언제나 확인 질의), 처음 확인한 DB 값으로 맞춘다(낮아질 수 있다).
+   * 여기 있는 동안 그 사용자의 표 값은 어떤 비교에도 쓰지 않는다 — 알림은 언제나 확인하고, 처음 확인한 DB 값으로 표를 맞추며(낮아질 수 있다)
+   * 그 값을 구독자에게 알린다(표의 옛 값과 같아도).
    */
   stale: Set<string>;
   /**
@@ -184,9 +216,12 @@ export class SessRevListener implements OnModuleInit, OnApplicationShutdown {
   /** DB에서 읽은(커밋된) rev를 표에 반영 — 다시 붙을 때 이 사용자들을 다시 읽는다. 커밋 전 값은 넣지 않는다(롤백되면 표가 앞서 간다) */
   observe(userId: string, rev: number): void { this.raise(userId, rev); }
   /**
-   * 표가 DB에서 확인한 새 값으로 바뀔 때마다 불린다(SSE · WS가 그 사용자의 연결을 끊을 때 쓴다 — 자기 세션의 rev가 e.rev보다 작으면 끝난 세션).
-   * 대개는 오를 때다. 다시 붙어 보니 표가 DB보다 앞서 있어 낮출 때도 그 DB 값으로 불린다 — e.rev는 언제나 DB에서 확인한 값이라
-   * 위 규칙(작으면 끝난 세션)은 그대로 안전하다. 보던 사용자가 삭제되면 gone: true로 한 번 불린다. 돌려준 함수로 해지
+   * 구독자는 그 사용자의 **DB에서 확인한 rev**를 받는다(SSE · WS가 그 사용자의 연결을 끊을 때 쓴다 — 자기 세션의 rev가 e.rev보다 작으면 끝난 세션).
+   * 불리는 때: ① 표의 값이 바뀔 때 — 대개 오를 때고, 다시 붙어 보니 표가 DB보다 앞서 있어 낮출 때도 그 DB 값으로 불린다.
+   *           ② 다시 붙은 뒤, 추적하던 사용자마다 그 연결에서 처음 확인한 값으로 한 번 — **값이 전과 같아도**(TP104-27: 연결이 끊긴 사이 DB가
+   *              되돌아갔다가 회수로 같은 값이 된 것인지 가릴 수 없다). ③ 보던 사용자가 삭제되면 gone: true로 한 번.
+   * 그래서 같은 값이 다시 올 수 있다 — ‘회수가 한 번 일어났다’가 아니라 ‘이 사용자의 지금 rev는 e.rev다’로 읽는다.
+   * e.rev는 언제나 DB에서 읽은 값이므로 위 규칙(작으면 끝난 세션)은 몇 번을 받아도 결과가 같다. 돌려준 함수로 해지
    */
   subscribe(cb: (e: SessRevEvent) => void): () => void {
     this.subs.add(cb);
@@ -211,27 +246,28 @@ export class SessRevListener implements OnModuleInit, OnApplicationShutdown {
   }
 
   /**
-   * 이 연결에서 처음 확인한 DB 값으로 표를 맞춘다. 표는 DB의 사본이다 — 표가 더 크면(DB보다 앞서 있으면) 낮춘다.
-   * 앞선 값을 그대로 두면 그 사용자의 멀쩡한 세션이 계속 거부된다.
-   * 값이 달라졌으면 **낮아진 경우에도** 그 DB 값을 구독자에게 알린다 — 표가 앞서 있던 동안에는 진짜 회수 알림을 ‘이미 아는 값’으로
-   * 버렸을 수 있고, 끊긴 동안의 회수도 낮아진 값 뒤에 숨는다. DB에서 확인한 값을 알리는 것은 언제나 안전하다
-   * (그보다 작은 rev의 세션은 DB에서도 끝난 세션이다). 표가 바뀌었으면 true
+   * 이 연결에서 그 사용자를 **처음** 확인한 DB 값으로 표를 맞추고, 그 값을 구독자에게 알린다 — 표의 옛 값보다 작아도 · 같아도 · 커도(상태 표 S).
+   * 표는 DB의 사본이다: 표가 더 크면(DB보다 앞서 있으면) 낮춘다 — 앞선 값을 그대로 두면 그 사용자의 멀쩡한 세션이 계속 거부된다.
+   * 표의 옛 값은 앞 연결 때 것이라 ‘구독자가 이미 아는 값’으로 칠 수 없다(TP104-27): 연결이 끊긴 사이 DB가 되돌아갔다면(9 → 8)
+   * 그 뒤의 회수(8 → 9)는 값이 표와 같아도 구독자가 아직 모르는 회수다. 그래서 값이 같은지 보지 않는다.
+   * 같은 값을 한 번 더 알리는 것은 해가 없다 — 알리는 값은 언제나 DB에서 읽은 값이고, 구독자는 그보다 작은 rev의 세션만 끝낸다
+   * (몇 번을 받아도 결과가 같다).
    */
-  private align(userId: string, rev: number): boolean {
+  private align(userId: string, rev: number): void {
     const cur = this.table.get(userId);
-    if (cur === rev) return false;
     this.table.set(userId, rev);
     if (cur !== undefined && cur > rev) this.log.warn(`표의 rev가 DB보다 앞서 있어 DB 값으로 되돌렸습니다(${cur} → ${rev})`);
     this.emit({ userId, rev });
-    return true;
   }
 
   /**
-   * DB에서 읽은 값을 표에 반영한다. 이 연결에서 그 사용자를 처음 확인하는 것이면 그 값으로 맞추고(align — 낮아질 수 있다),
-   * 이미 확인한 사용자면 더 큰 값만 받는다(raise — 늦게 도착한 옛 읽기가 새 값을 덮지 않게). 표가 바뀌었으면 true
+   * DB에서 읽은 값을 표에 반영한다. 이 연결에서 그 사용자를 처음 확인하는 것이면 그 값으로 맞추고 언제나 알린다(align — 낮아질 수도, 같을 수도 있다),
+   * 이미 확인한 사용자면 더 큰 값만 받는다(raise — 늦게 도착한 옛 읽기가 새 값을 덮지 않게). 구독자에게 알렸으면 true
    */
   private learn(link: Link, userId: string, rev: number): boolean {
-    return link.stale.delete(userId) ? this.align(userId, rev) : this.raise(userId, rev);
+    if (!link.stale.delete(userId)) return this.raise(userId, rev);
+    this.align(userId, rev);
+    return true;
   }
 
   /**
@@ -270,7 +306,7 @@ export class SessRevListener implements OnModuleInit, OnApplicationShutdown {
    * 그 사용자의 세션 검사는 그대로 DB로 가므로 진짜 회수였어도 통과시키는 창은 없다.
    * 대신 이 연결을 끊긴 것으로 치고 새로 붙어, 추적하던 사용자를 DB에서 다시 읽는다(진짜 회수였다면 거기서 반영된다).
    *
-   * 다시 붙은 뒤 아직 확인하지 않은 사용자(link.stale)면 이 응답이 그 사용자의 첫 확인이다 — 표를 그 값으로 맞춘다(learn).
+   * 다시 붙은 뒤 아직 확인하지 않은 사용자(link.stale)면 이 응답이 그 사용자의 첫 확인이다 — 표를 그 값으로 맞추고, 표의 옛 값과 같아도 알린다(learn).
    * 질의가 나가 있는 동안에는 link.asking에 올려, 먼저 도착하는 다시 읽기 스냅샷(더 옛 값)이 그 사용자를 건드리지 않게 한다.
    */
   private async confirm(link: Link, e: SessRevEvent): Promise<void> {
@@ -296,7 +332,7 @@ export class SessRevListener implements OnModuleInit, OnApplicationShutdown {
     const rev = Number(row.rev);
     if (!Number.isSafeInteger(rev)) { this.ignored++; return; }
     if (rev < e.rev) this.ignored++; // 실제보다 큰 rev를 알렸다 — DB의 값만 쓴다
-    if (this.learn(link, e.userId, rev)) this.log.log(`회수 알림 반영 — 표 갱신(rev ${rev})`);
+    if (this.learn(link, e.userId, rev)) this.log.log(`회수 알림 반영(rev ${rev})`);
   }
 
   /** 연결 유지 — stop()까지: 붙기 → LISTEN → 다시 읽기 → 지켜보기 → (끊기면) 기다렸다 다시 */
@@ -362,8 +398,8 @@ export class SessRevListener implements OnModuleInit, OnApplicationShutdown {
   }
 
   /**
-   * 추적하던 사용자(표에 있는)의 rev를 DB에서 다시 읽어 표를 **DB 값으로 맞춘다** — 끊긴 동안 놓친 회수는 올리고, DB보다 앞서 있던 값은 낮춘다
-   * (어느 쪽이든 값이 달라졌으면 구독자에게 알린다).
+   * 추적하던 사용자(표에 있는)의 rev를 DB에서 다시 읽어 표를 **DB 값으로 맞춘다** — 끊긴 동안 놓친 회수는 올리고, DB보다 앞서 있던 값은 낮춘다.
+   * 이 읽기가 그 사용자의 이 연결 첫 확인이면 그 값을 구독자에게 알린다 — 값이 표와 같아도(align: 앞 연결 때의 값과는 견주지 않는다).
    * - 이 연결에서 이미 새 값을 받은 사용자(요청 경로가 읽은 값 · 먼저 끝난 확인 질의)는 이 읽기보다 새것일 수 있으니 큰 쪽을 남긴다.
    * - 이 읽기를 보낸 뒤 알림이 와서 확인 질의가 나가 있는 사용자는 건너뛴다 — 그 응답이 이 스냅샷보다 뒤에 읽은 값이라 그 값으로 한 번에 맞춘다.
    *   스냅샷으로 먼저 맞추면 그 알림이 알린 회수보다 옛 값이 표에 들어가고, 구독자는 옛 값을 한 번 더 통지받는다.
