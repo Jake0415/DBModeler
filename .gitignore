@@ -26,3 +26,13 @@ e2e/baseline/
 
 # 시험 이력 보고서(Allure 3) — npm run test:report (docs/impl/03-test-plan.md §6-1)
 .test-history/
+
+# Playwright E2E 산출물(T-P1-11a) — npm run e2e · trace:test 가 만든다(실패 때 스크린샷 · trace 포함)
+test-results/
+playwright-report/
+blob-report/
+playwright/.cache/
+# e2e:db:prepare --write-env 백업(.env.gate-backup-<시각>) — 위 .env.* 에도 걸린다
+.env.gate-backup-*
+# Playwright Test Agents MCP 설정 — 루트에 두는 것은 사람 확인 사항(참고본 e2e/agents/mcp.example.json)
+.mcp.json
