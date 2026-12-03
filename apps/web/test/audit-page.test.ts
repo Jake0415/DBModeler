@@ -8,6 +8,7 @@ import { fakeAuth } from './authServer';
 import { auditItem as item, meOf } from './fixtures';
 import { AUDIT_NEED, AUDIT_WHAT } from '../src/pages/audit/filters';
 import { forbiddenPath } from '../src/session/authRedirect';
+import { ME_QUERY_KEY } from '../src/session/SessionGate';
 
 type Reply = { status: number; body?: unknown } | 'network' | Promise<{ status: number; body?: unknown }>;
 const page = (items: AuditListItem[], counts = { inPeriod: items.length, matched: items.length, older: 0 }, nextCursor: string | null = null): AuditEventPage => ({ items, counts, nextCursor });
@@ -46,11 +47,15 @@ const last = (a: URLSearchParams[]) => Object.fromEntries(a[a.length - 1]!.entri
 /** IntersectionObserver 대역 — 시험이 감시 행에 닿게 한다 */
 let ioCallbacks: Array<() => void> = [];
 class FakeIO {
+  private readonly fire = () => this.cb([{ isIntersecting: true } as IntersectionObserverEntry], this as unknown as IntersectionObserver);
   constructor(private cb: IntersectionObserverCallback) {}
   observe() {
-    ioCallbacks.push(() => this.cb([{ isIntersecting: true } as IntersectionObserverEntry], this as unknown as IntersectionObserver));
+    ioCallbacks.push(this.fire);
   }
-  disconnect() {}
+  // 끊긴 감시는 더 부르지 않는다(실제 IntersectionObserver와 같게)
+  disconnect() {
+    ioCallbacks = ioCallbacks.filter((f) => f !== this.fire);
+  }
   unobserve() {}
 }
 
@@ -357,4 +362,95 @@ describe('화면 중 세션 · 권한 실패 — SessionGate와 같은 갈래', 
       renderApp('/audit?f=role', server(meOf('tda'), () => reply).responder);
       await waitFor(() => expect(location()).toBe(to));
     });
+});
+
+describe('수정 1 — 계정 전환 · 이어 받기 실패 · 건수 줄', () => {
+  type Pending = (v: { status: number; body?: unknown }) => void;
+  /** 세션의 나(auth.state.me)에 따라 다른 행 — 바뀐 뒤 응답은 release로 늦춘다 */
+  function switching(from: string, to: string) {
+    let release: Pending = () => {};
+    const s = server(meOf(from), () => (s.auth.state.me?.id === meOf(to).id ? new Promise((r) => (release = r)) : ok(page([item({ id: 'old', act: '이전 계정 행' })]))));
+    return { s, release: (p: AuditEventPage) => act(() => release(ok(p))) };
+  }
+
+  for (const [from, to, why] of [
+    ['tda', 'taud', '전체 → 감리'],
+    ['tda', 'tadm', '사용자 A → B(같은 전체 범위)'],
+  ] as const)
+    it(`[TP110-01][R-15][BH-audit-003] 다른 탭에서 세션이 바뀌어 새 Me(${why})를 받으면 전환 중 · 뒤 이전 계정 행을 그리지 않는다`, async () => {
+      const { s, release } = switching(from, to);
+      const app = renderApp('/audit', s.responder);
+      await screen.findByText('이전 계정 행');
+      const before = s.audit.length;
+      s.auth.state.me = meOf(to);
+      await act(() => app.queryClient.invalidateQueries({ queryKey: ME_QUERY_KEY }));
+      // 새 계정으로 다시 요청 — 그 응답이 오기 전에도 이전 행이 없다
+      await waitFor(() => expect(s.audit.length).toBeGreaterThan(before));
+      expect(screen.queryByText('이전 계정 행')).toBeNull();
+      expect(document.querySelectorAll('#ab tr.skel-row').length).toBeGreaterThan(0);
+      if (to === 'taud') expect(document.querySelector('.banner.info')?.textContent).toContain('감리 보기');
+      release(page([item({ id: 'new', act: '새 계정 행' })]));
+      await screen.findByText('새 계정 행');
+      expect(screen.queryByText('이전 계정 행')).toBeNull();
+      expect(rowsText()).toHaveLength(1);
+    });
+
+  const counts = { inPeriod: 60, matched: 60, older: 0 };
+  /** 첫 페이지는 커서 c2를 주고, 커서 요청은 next가 정한다 */
+  const paged = (next: () => Reply) => server(meOf('tda'), (q) => (q.get('cursor') === 'c2' ? next() : ok(page([item({ id: 'a', act: '첫번째' })], counts, 'c2'))));
+
+  const nextCases: Array<[string, { status: number; body: unknown }, string]> = [
+    ['401 SESSION_EXPIRED', { status: 401, body: { code: 'SESSION_EXPIRED', message: 'x' } }, '/login?from=%2Faudit%3Ff%3Drole&expired=1'],
+    ['401 소문자 unauthenticated', { status: 401, body: { code: 'unauthenticated', message: 'x' } }, '/login?from=%2Faudit%3Ff%3Drole'],
+    ['403 임시 비밀번호', { status: 403, body: { code: 'SESSION_PASSWORD_CHANGE_REQUIRED', message: 'x' } }, '/login?from=%2Faudit%3Ff%3Drole'],
+    ['403 FORBIDDEN', { status: 403, body: { code: 'FORBIDDEN', message: 'x' } }, forbiddenPath(AUDIT_NEED, AUDIT_WHAT)],
+  ];
+  for (const [name, reply, to] of nextCases)
+    it(`[TP110-02][BH-audit-001] 다음 페이지(커서) 요청 ${name} → ${to} — 기존 행 · 다시 시도를 남기지 않는다`, async () => {
+      const s = paged(() => reply);
+      renderApp('/audit?f=role', s.responder);
+      await screen.findByText('첫번째');
+      act(() => ioCallbacks.at(-1)!());
+      await waitFor(() => expect(location()).toBe(to));
+      expect(screen.queryByText('첫번째')).toBeNull();
+      expect(screen.queryByRole('button', { name: '다시 시도' })).toBeNull();
+    });
+
+  it('[TP110-03][L-7] 다음 페이지 실패 뒤 감시 행에 다시 닿아도 요청 수 그대로 — [다시 시도]로만 이어 받는다', async () => {
+    let fail = true;
+    const s = paged(() => (fail ? { status: 500, body: { code: 'SERVER_INTERNAL', message: 'boom' } } : ok(page([item({ id: 'b', act: '두번째' })], counts))));
+    renderApp('/audit', s.responder);
+    await screen.findByText('첫번째');
+    act(() => ioCallbacks.at(-1)!());
+    const tr = await findEl('#ab tr.er.fail');
+    expect(tr.textContent).toContain('일시적인 오류입니다');
+    const n = s.audit.length;
+    for (let i = 0; i < 3; i++) {
+      for (const cb of [...ioCallbacks]) act(() => cb());
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    expect(s.audit.length).toBe(n);
+    fail = false;
+    fireEvent.click(within(tr).getByRole('button', { name: '다시 시도' }));
+    await screen.findByText('두번째');
+    expect(s.audit.length).toBe(n + 1);
+    expect(last(s.audit).cursor).toBe('c2');
+    expect(document.querySelector('#ab tr.er.fail')).toBeNull();
+  });
+
+  it('[TP110-04][L-6] 첫 요청 실패 → 건수 줄에 ‘불러오는 중’ · 건수 없음(기간 · 순서 · 필터 칩은 남김), 요청 중에만 ‘불러오는 중’', async () => {
+    let release: Pending = () => {};
+    let n = 0;
+    const s = server(meOf('tda'), () => (n++ === 0 ? { status: 500, body: { code: 'SERVER_INTERNAL', message: 'boom' } } : new Promise((r) => (release = r))));
+    renderApp('/audit?q=abc', s.responder);
+    await findEl('#ab tr.er.fail');
+    expect(listhead()).not.toContain('불러오는 중');
+    expect(listhead()).not.toMatch(/\d+건/);
+    expect(listhead()).toContain('최근 30일 · 최근 순');
+    expect(listhead()).toContain('검색: abc');
+    fireEvent.click(screen.getByRole('button', { name: '다시 시도' }));
+    await waitFor(() => expect(listhead()).toContain('불러오는 중'));
+    act(() => release(ok(page([item()], { inPeriod: 4, matched: 1, older: 0 }))));
+    await waitFor(() => expect(listhead()).toContain('4건 중 1건'));
+  });
 });
