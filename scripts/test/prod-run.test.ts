@@ -562,7 +562,19 @@ describe('[T-P1-18] runComposeCheck — 기동 점검 ① ~ ⑨ 판정과 정리
     const w = stackWorld([[/^inspect neodb-dev-postgres/, () => out(n++ === 0 ? 'devid running t1\n' : 'devid2 running t2\n')], [/ down -v/, () => out('', 1, 'volume is in use')], [/^volume ls --format/, () => out(n > 1 ? 'other-vol\n' : 'neodb-dev-something\nother-vol\n')]]);
     const r = run(w);
     expect(r.ok).toBe(false);
-    expect(r.failed.join('\n')).toMatch(/⑨ down -v 종료 코드 0 :: volume is in use[\s\S]*⑨ 개발 DB\(neodb-dev-postgres\) 그대로[\s\S]*⑨ 점검 전 볼륨 2개 · 네트워크 3개가 모두 남아 있음 :: neodb-dev-something/);
+    expect(r.failed.join('\n')).toMatch(/⑨ down -v 종료 코드 0 :: volume is in use[\s\S]*⑨ 개발 DB\(neodb-dev-postgres\) 그대로[\s\S]*⑨ 점검 전 이름 있는 볼륨 2개 · 네트워크 3개가 모두 남아 있음 :: neodb-dev-something/);
+  });
+
+  it('[T-P1-18] 점검 중 다른 작업의 이름 없는 볼륨이 사라진 것은 실패가 아니라 참고다 — 이름 있는 볼륨 · 네트워크가 사라지면 실패', () => {
+    const anon = 'a'.repeat(64);
+    let calls = 0;
+    const gone = stackWorld([[/^volume ls --format/, () => out(calls++ === 0 ? `neodb-dev-something\n${anon}\nother-vol\n` : 'neodb-dev-something\nother-vol\n')]]);
+    const r = run(gone);
+    expect(r.failed).toEqual([]);
+    expect(r.info.notes.join('\n')).toMatch(/이름 없는 볼륨 1개가 사라졌다/);
+    let netCalls = 0;
+    const netGone = stackWorld([[/^network ls --format/, () => out(netCalls++ === 0 ? 'bridge\nhost\nnone\nsomeone-net\n' : 'bridge\nhost\nnone\n')]]);
+    expect(run(netGone).failed.join('\n')).toMatch(/⑨ 점검 전 이름 있는 볼륨 2개 · 네트워크 4개가 모두 남아 있음 :: someone-net/);
   });
 
   it('[T-P1-18] 호스트 포트가 다른 프로세스로 열려 있으면 참고로만 적는다(이 스택의 게시 포트는 inspect로 본다)', () => {

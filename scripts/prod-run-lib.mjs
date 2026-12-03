@@ -614,7 +614,8 @@ export function runComposeCheck({ exec, root, tag, project = 'neodb-t18check', c
       check(`api 이미지: 마이그레이션 SQL ${sqlCount}개 · 기록 파일 · migrate 스크립트(시험 계정 시드 없음)`, p.sql === String(sqlCount) && p.journal === 'ok' && p.scripts === 'migrate.js,seed.js,', `sql=${p.sql} journal=${p.journal} scripts=${p.scripts}`);
       check('api 이미지: workspace 연결 api · db · domain · rules', p.links === 'api,db,domain,rules,', p.links);
       check('api 이미지: Node 26.14.x · NODE_ENV=production · 코드 소유 root(실행 UID가 못 고침) · argon2 네이티브 모듈 동작', /^v26\.14\./.test(p.node ?? '') && p.nodeenv === 'production' && p.owner === '0' && p.argon2 === 'true', `node=${p.node} env=${p.nodeenv} owner=${p.owner} argon2=${p.argon2}`);
-      const pgc = d(['run', '--rm', '--network', 'none', '--pull', 'never', '--entrypoint', 'sh', pgRef, '-c',
+      // 이미지의 VOLUME 자리에 tmpfs를 붙여 이름 없는 볼륨이 생기지 않게 한다
+      const pgc = d(['run', '--rm', '--network', 'none', '--pull', 'never', '--tmpfs', '/var/lib/postgresql', '--entrypoint', 'sh', pgRef, '-c',
         'echo initdb=$(ls /docker-entrypoint-initdb.d | tr "\\n" ","); echo exec=$(find /docker-entrypoint-initdb.d -type f -perm /111 | wc -l); cr=$(printf "\\r"); echo crlf=$(cat /docker-entrypoint-initdb.d/* /etc/postgresql/postgresql.conf /usr/local/bin/neodb-postgres-entrypoint | grep -c "${cr}$"); echo conf=$(sha256sum /etc/postgresql/postgresql.conf | cut -c1-64); echo gosu=$(command -v gosu | wc -l); postgres --version']);
       const q = kv(pgc.stdout);
       const confSha = sha256(readFileSync(join(root, 'infra/postgres/postgresql.conf'), 'utf8').replace(/\r\n/g, '\n'));
@@ -650,9 +651,14 @@ export function runComposeCheck({ exec, root, tag, project = 'neodb-t18check', c
         check(`개발 DB(${devContainer}) 그대로(같은 컨테이너 · 같은 시작 시각)`, (dev.code === 0 ? dev.stdout.trim() : null) === before.dev, before.dev ? '' : '이 PC에 없음');
         const vols = d(['volume', 'ls', '--format', '{{.Name}}']).stdout.trim().split(/\r?\n/).filter(Boolean);
         const netsNow = d(['network', 'ls', '--format', '{{.Name}}']).stdout.trim().split(/\r?\n/).filter(Boolean);
-        const lostV = before.volumes.filter((v) => !vols.includes(v));
+        // 이름 없는 볼륨(64자리 해시)은 다른 작업(다른 worktree의 통합 시험 컨테이너 등)이 수시로 만들고 지운다 — 같은 Docker를 같이 쓰는 PC에서는
+        // 이 점검과 무관하게 사라지므로 비교에서 빼고 참고로만 적는다. 이 점검이 지우는 것은 시험 프로젝트 이름의 것뿐이다(위 down -v).
+        const named = (list) => list.filter((v) => !/^[0-9a-f]{64}$/.test(v));
+        const lostV = named(before.volumes).filter((v) => !vols.includes(v));
         const lostN = before.networks.filter((v) => !netsNow.includes(v));
-        check(`점검 전 볼륨 ${before.volumes.length}개 · 네트워크 ${before.networks.length}개가 모두 남아 있음`, lostV.length === 0 && lostN.length === 0, [...lostV, ...lostN].join(', '));
+        const lostAnon = before.volumes.filter((v) => /^[0-9a-f]{64}$/.test(v) && !vols.includes(v)).length;
+        if (lostAnon) info.notes.push(`점검하는 동안 이름 없는 볼륨 ${lostAnon}개가 사라졌다 — 이 점검이 만든 것이 아니다(점검 전부터 있던 것, 같은 Docker를 쓰는 다른 작업의 임시 볼륨)`);
+        check(`점검 전 이름 있는 볼륨 ${named(before.volumes).length}개 · 네트워크 ${before.networks.length}개가 모두 남아 있음`, lostV.length === 0 && lostN.length === 0, [...lostV, ...lostN].join(', '));
       }
     });
   }
