@@ -217,7 +217,7 @@ export async function runPinRound(server: ServerHandle, api: Api, o: PinRoundOpt
     //  ① 같은 때 서버가 본 그 사용자의 연결 id들(정확히 그 활성 연결 하나여야 한다) ② 그 연결로 서버에 물어 그 연결로 받은 응답(연결 id · 서버 문서 해시).
     // 닫은 옛 연결이 서버에서 빠질 때까지 기다린 뒤 한 번 읽는다(끝내 맞지 않으면 그대로 적는다 — 검산이 잡는다). 보조 연결은 이 뒤에 연다.
     const users = clients.map((_, i) => `user${i}`);
-    const idsOf = (st: StatusBody, user: string): string[] => (st.connectionList ?? []).filter((x) => x.userId === user).map((x) => x.id);
+    const idsOf = (st: StatusBody, user: string): string[] => st.connectionList.filter((x) => x.userId === user).map((x) => x.id);
     let swapped = await statusOf(server, doc);
     await waitForAsync(
       async () => {

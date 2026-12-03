@@ -285,6 +285,8 @@ export class SpikeClient {
     encoding.writeVarUint(e, MSG_SYNC);
     encoding.writeVarUint(e, kind === 'update' ? SYNC_UPDATE : SYNC_STEP2);
     encoding.writeVarUint8Array(e, update);
+    // 서버가 받지 않으면 복구 사본으로 옮길 내용 — 선에 실은 갱신 그대로(이 클라이언트의 문서를 거치지 않으므로 여기서 보관한다)
+    this.localUpdates.set(key, update);
     this.nextKey = key;
     try {
       this.socket.send(encoding.toUint8Array(e));

@@ -4,9 +4,13 @@
 //  · 저장 ACK: 커밋된 뒤에만 그 연결에 { ack, seq, n }을 보낸다.
 //  · 체크포인트: 대기 갱신이 0인 순간의 상태 = 정확히 그 순번까지의 상태. 재시작 = 체크포인트 + 이후 갱신 재생.
 //  · 접속 판정: 세션 유효 × 열람 범위 × 검토 상태. 세션은 메시지마다 다시 본다(회수 · 만료).
-//  · 쓰기 게이트: beforeSync 훅에서 동기로 판정하고 connection.readOnly로 반영을 막는다.
-//    Hocuspocus는 훅이 끝난 뒤 같은 틱에서 readOnly 검사 → 적용을 하므로(MessageReceiver.readSyncMessage),
-//    고정이 문을 닫은(sweep) 뒤로는 어떤 쓰기도 문서에 들어가지 않는다.
+//  · 쓰기 게이트: beforeSync 훅에서 판정하고 connection.readOnly로 반영을 막는다(Hocuspocus는 훅 뒤에 readOnly 검사 → 적용을 한다 — MessageReceiver.readSyncMessage).
+//  · 쓰기 구간(문서별 직렬화 — src/section.ts): Hocuspocus는 beforeSync를 기다린(await) 뒤에 적용하므로 '판정'과 '적용' 사이에 마이크로태스크 경계가 있고,
+//    같은 틱에 온 다른 연결의 메시지가 그 사이에서 돈다. 그래서 쓰기 메시지(SyncStep2 · Update)마다 beforeSync에서 구간에 들어가 afterHandleMessage에서 놓는다 —
+//    한 쓰기의 '게이트 · 사본 판정 → 실제 적용 → 확인'이 끝나기 전에는 이 문서의 다른 쓰기 판정이 시작되지 않는다. 문 여닫기(고정 · 해제 · review)도 같은 구간에서 한다:
+//    판정과 적용 사이에 문이 닫히거나 열리지 않는다. 그래서 고정이 문을 닫은 뒤로는 어떤 쓰기도 문서에 들어가지 않고, 닫기 전에 받기로 한 쓰기는 모두 대기열에 있다.
+//    구간은 반드시 풀린다: 구간 안에서 던지면 그 자리에서 놓고, 그 밖에는 Hocuspocus 4.9.0이 메시지마다 try/finally로 부르는 afterHandleMessage가 놓는다(Connection.processMessages).
+//    받는 쓰기형은 SyncStep2 · Update뿐이다 — 그 밖의 Sync 하위형은 판정하지도(작업용 사본에 닿지 않는다) 적용하지도 않고 그 연결을 끊는다.
 //  · 고정(확정 신청): 문 닫기 → 대기 갱신 저장 → 고정 순번 · 상태 해시 → DB 커밋. 실패하면 문을 다시 연다.
 //  · 통째 반영: 쓰기 메시지는 빠짐없이 반영될 수 있을 때만 받는다 — 실제 문서에 적용하기 **전에** 묶음 전체를 검증한다.
 //    일부만 반영되고 나머지가 Yjs 보류 칸(pendingStructs · pendingDs)에 남는 갱신은 통째로 거부한다: 그 묶음에서 반영 0 · 저장 0 · 방송 0 · ACK 0
@@ -14,6 +18,7 @@
 //    (2) 작업용 사본(DocCtl.shadow — 실제 문서와 언제나 같은 상태인 문서 사본)에 통째로 적용해 본다(trial): 사전 검사가 못 보는 경우
 //    (묶음 안에서 서로 기대는 구조체)까지 Yjs 자신이 판정한다. 사본에서 보류가 남으면 거부하고 사본을 실제 문서에서 다시 만든다.
 //    저장 ACK · 상태 해시 · 체크포인트가 가리키는 것은 언제나 '보류 없는 문서'다.
+import { randomUUID } from 'node:crypto';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { Server, isTransactionOrigin } from '@hocuspocus/server';
@@ -23,7 +28,8 @@ import * as Y from 'yjs';
 import { assertAssignedDatabase, makePool } from './db.ts';
 import { SCHEMA, SESSION_CHANNEL, databaseUrl } from './env.ts';
 import { SCHEMA_VER, stateHash } from './model.ts';
-import type { DenyReason, DocStats, DocStatus, ErrorBody, LoadInfo, PendingCount, PinBody, RejectReason, ServerNotice, StatusBody } from './protocol.ts';
+import type { ClientRequest, DenyReason, DocStats, DocStatus, ErrorBody, LoadInfo, PendingCount, PinBody, RejectReason, ServerNotice, StatusBody } from './protocol.ts';
+import { WriteSection } from './section.ts';
 
 export interface CollabOptions {
   wsPort: number;
@@ -49,6 +55,17 @@ interface Entry {
   update: Uint8Array | null;
   conn: Conn | null;
   userId: string | null;
+}
+/**
+ * 쓰기 구간을 쥔 것 — 쓰기 메시지 하나(conn = 보낸 연결) 또는 문 여닫기(conn = null).
+ * accepted = 판정을 통과했는가(받기로 했는가) — 통과한 메시지의 갱신만 실제 문서에 반영돼야 한다
+ * changed = 작업용 사본에 적용해 봤을 때 사본이 바뀌었는가(새 내용이 있었는가) · entry = 그 메시지가 실제 문서에 반영돼 대기열에 넣은 갱신
+ */
+interface Hold {
+  conn: Conn | null;
+  accepted: boolean;
+  changed: boolean;
+  entry: Entry | null;
 }
 interface Session {
   userId: string;
@@ -120,6 +137,20 @@ const hasPending = (doc: Y.Doc): boolean => doc.store.pendingStructs !== null ||
 const TRIAL = 'trial';
 const MIRROR = 'mirror';
 
+/**
+ * 서버가 문서 연결(Connection)마다 붙이는 id — 접속 직후 그 연결에 알려 주고(hello), 상태 RPC의 connectionList · 탐침 응답에 같은 값으로 보인다.
+ * 소켓 id가 아니다: 한 소켓에 같은 문서의 연결이 여럿 실릴 수 있다. 프로세스를 다시 띄워도 겹치지 않게 무작위 값을 쓴다.
+ */
+const connIds = new WeakMap<Conn, string>();
+function connId(c: Conn): string {
+  let id = connIds.get(c);
+  if (id === undefined) {
+    id = randomUUID();
+    connIds.set(c, id);
+  }
+  return id;
+}
+
 /** 세션 흉내 — 접속 때는 DB를 읽고, 메시지마다는 메모리만 본다(게이트는 동기여야 한다). 회수는 NOTIFY로 들어온다. */
 class Sessions {
   private readonly pool: pg.Pool;
@@ -187,14 +218,10 @@ class DocCtl {
   private flushing: Promise<void> | null = null;
   private flushError: Error | null = null;
   /**
-   * 지금 처리 중인 "받기로 한 쓰기 메시지" — 연결마다 메시지는 차례로 처리된다.
-   * entry = 그 메시지가 실제 문서에 반영돼 대기열에 넣은 갱신, changed = 작업용 사본에 적용해 봤을 때 사본이 바뀌었는가(새 내용이 있었는가)
-   */
-  readonly current = new WeakMap<Conn, { entry: Entry | null; changed: boolean }>();
-  /**
    * 작업용 사본 — 쓰기 메시지를 실제 문서에 적용하기 전에 통째로 적용해 보는 문서. 실제 문서와 언제나 같은 상태다:
    * 적재가 끝난 때 실제 문서에서 만들고(initShadow), 그 뒤 실제 문서에 반영된 갱신을 그대로 따라 적용한다(onUpdate).
    * 적용해 본 묶음이 보류를 남기면 그 흔적을 지우려고 실제 문서에서 다시 만든다.
+   * '언제나 같은 상태'는 쓰기 구간이 지킨다: 사본에 적용해 본 묶음이 실제 문서에 적용될 때까지 다른 쓰기 판정이 사본을 보지 못한다.
    */
   private shadow = new Y.Doc();
 
@@ -202,18 +229,50 @@ class DocCtl {
     stored: 0,
     acks: 0,
     leakedWrites: 0,
-    rejected: { pinned: 0, whilePinning: 0, review: 0, readOnly: 0, tooLarge: 0, outOfSync: 0 },
+    rejected: { pinned: 0, whilePinning: 0, review: 0, readOnly: 0, tooLarge: 0, outOfSync: 0, unsupported: 0 },
     stashed: 0,
     shadow: { trials: 0, rejected: 0, rebuilds: 0, rebuildMs: 0, rebuildMaxMs: 0, drift: 0 },
+    serial: { entered: 0, waited: 0, maxWaiting: 0, waitMs: 0, waitMaxMs: 0, heldMs: 0, heldMaxMs: 0, unjudged: 0 },
     closed: { session: 0, review: 0 },
     checkpoints: 0,
   };
+  /**
+   * 쓰기 구간 — 이 문서에서 한 번에 하나만: 쓰기 메시지의 '게이트 · 사본 판정 → 실제 적용 → 확인', 그리고 문 여닫기.
+   * 쥔 것(Hold)이 지금 처리 중인 쓰기 메시지다(연결마다 메시지는 차례로 처리되고, 문서에서는 구간이 한 번에 하나만 들인다).
+   */
+  private readonly section = new WriteSection<Hold>(this.stats.serial);
 
   constructor(name: string, doc: Document, pool: pg.Pool, checkpointEvery: number) {
     this.name = name;
     this.doc = doc;
     this.pool = pool;
     this.checkpointEvery = checkpointEvery;
+  }
+
+  /**
+   * 쓰기 메시지 하나가 구간에 들어간다 — 비어 있으면 그 자리에서, 아니면 앞선 것들이 놓을 때까지 줄을 선 뒤에(온 순서대로).
+   * 돌려받은 것은 leave로 놓는다: 판정 중에 던지면 그 자리에서, 아니면 그 메시지의 afterHandleMessage에서.
+   */
+  enter(conn: Conn): Hold | Promise<Hold> {
+    return this.section.enter({ conn, accepted: false, changed: false, entry: null });
+  }
+
+  leave(hold: Hold): void {
+    this.section.leave(hold);
+  }
+
+  /** 이 연결의 쓰기 메시지가 지금 구간을 쥐고 있으면 그것(아니면 null) */
+  holdOf(conn: Conn): Hold | null {
+    const hold = this.section.holder;
+    return hold !== null && hold.conn === conn ? hold : null;
+  }
+
+  /**
+   * 문 여닫기(고정 · 해제 · review) — 쓰기 구간 안에서 동기로 한다. 받기로 판정하고 아직 적용 중인 쓰기가 있으면 그 적용이 끝난 뒤에 돈다:
+   * 문이 닫힐 때 받기로 한 쓰기는 모두 실제 문서 · 대기열에 있고, 거부한 메시지가 '반영 안 함' 답을 받기 전에 문이 열려 반영되는 일도 없다.
+   */
+  door<R>(fn: () => R): Promise<R> {
+    return this.section.run({ conn: null, accepted: false, changed: false, entry: null }, fn);
   }
 
   /** 이 연결이 지금 쓸 수 없는 이유(쓸 수 있으면 null) */
@@ -256,6 +315,10 @@ class DocCtl {
     const conn = isTransactionOrigin(origin) && origin.source === 'connection' ? (origin.connection as Conn) : null;
     // 자체 검사: 문이 닫힌 뒤에 반영된 갱신이 있으면 게이트가 샌 것이다
     if (this.pinning || this.status !== 'edit') this.stats.leakedWrites++;
+    // 자체 검사: 연결에서 온 갱신은 '구간을 쥐고 판정을 통과한 그 메시지'의 것이어야 한다 — 아니면 판정 없이(또는 거부했는데) 반영된 것이다
+    const held = conn === null ? null : this.holdOf(conn);
+    const hold = held !== null && held.accepted ? held : null;
+    if (conn !== null && hold === null) this.stats.serial.unjudged++;
     // 작업용 사본도 같은 갱신을 받는다. 쓰기 메시지에서 온 갱신은 사본이 이미 갖고 있어(적용해 봤다) 바뀌는 것이 없고,
     // 그 밖의 경로로 반영된 갱신은 여기서 사본에 들어간다 — 사본은 실제 문서보다 뒤처지지 않는다.
     Y.applyUpdate(this.shadow, update, MIRROR);
@@ -263,8 +326,7 @@ class DocCtl {
     // 자체 검사(일어나면 안 된다): 이 갱신을 낳은 메시지가 실제 문서에 보류를 남겼으면(afterHandleMessage가 세고 연결을 끊는다)
     // 반영된 부분은 저장하되 저장 ACK 대상에서 뺀다. 보류 여부는 이 이벤트가 날 때 이미 정해져 있다(같은 트랜잭션 안에서 쌓인다).
     const entry: Entry = { update, conn: conn !== null && hasPending(this.doc) ? null : conn, userId: conn ? conn.context.userId : null };
-    const cur = conn ? this.current.get(conn) : undefined;
-    if (cur) cur.entry = entry;
+    if (hold !== null) hold.entry = entry;
     this.enqueue(entry);
   }
 
@@ -534,8 +596,28 @@ export async function startCollab(opts: CollabOptions): Promise<{ wsPort: number
     },
 
     async connected({ connection, documentName }) {
+      // 이 연결에만: 서버가 붙인 연결 id — 클라이언트는 이 값으로 '그 연결'을 서버 관측값(상태 RPC의 connectionList · 탐침 응답)과 대조한다
+      connection.sendStateless(notice({ t: 'hello', conn: connId(connection) }));
       const ctl = ctls.get(documentName);
       if (ctl) connection.sendStateless(notice(ctl.stateNotice()));
+    },
+
+    // ── 탐침: 요청이 들어온 그 연결로만 답한다 — 그 연결의 id · 응답하는 순간의 서버 문서 해시 ──
+    // 이 훅은 던지지 않는다: Hocuspocus는 stateless 처리를 기다리지 않아(MessageReceiver) 여기서 던진 것을 받아 줄 곳이 없다. 모르는 요청 · 읽을 수 없는 요청은 흘려 보낸다.
+    async onStateless({ connection, documentName, payload }) {
+      try {
+        const ctl = ctls.get(documentName);
+        const req = JSON.parse(payload) as Partial<ClientRequest> | null;
+        if (!ctl || req === null || typeof req !== 'object' || req.t !== 'probe' || typeof req.nonce !== 'string' || req.nonce.length > 64) return;
+        const conn = connection as Conn;
+        // 이미 떼어 낸 연결에는 답하지 않는다 — 응답을 받았다는 것이 '그 연결이 지금 서버에 붙어 있다'는 뜻이 되게
+        if (!ctl.doc.hasConnection(conn)) return;
+        conn.sendStateless(
+          notice({ t: 'probe', nonce: req.nonce, conn: connId(conn), userId: conn.context.userId, hash: stateHash(ctl.doc), status: ctl.pinning ? 'pinned' : ctl.status, seq: ctl.lastSeq }),
+        );
+      } catch {
+        // 읽을 수 없는 요청 — 답하지 않는다
+      }
     },
 
     // ── 메시지 수신마다 자격 확인(§13.6) — 동기(메모리만 본다) ────────────────
@@ -547,64 +629,96 @@ export async function startCollab(opts: CollabOptions): Promise<{ wsPort: number
       throw { code: 4401, reason: why }; // Hocuspocus가 이 사유로 문서 연결을 끊는다
     },
 
-    // ── 쓰기 게이트 — 반드시 동기(await 없음). 판정과 적용 사이에 다른 작업이 끼어들면 안 된다 ──
+    // ── 쓰기 게이트 — 쓰기 메시지는 문서의 쓰기 구간에 들어가 판정받고, 구간을 쥔 채 적용된다(놓는 것은 afterHandleMessage) ──
+    // 구간에 들어간 뒤로는 await가 없다: 판정(게이트 · 사전 검사 · 사본)은 한 번에 끝나고, 그 결과대로 Hocuspocus가 적용한다.
     async beforeSync({ connection, context, document, documentName, type, payload }) {
       const ctl = ctls.get(documentName);
       if (!ctl) throw { code: 4500, reason: 'doc-not-loaded' };
-      let why: RejectReason | null = ctl.blockReason(context);
-      connection.readOnly = why !== null;
-      if (type === SYNC_STEP1) return; // 읽기
+      if (type === SYNC_STEP1) {
+        connection.readOnly = ctl.blockReason(context) !== null;
+        return; // 읽기 — 구간에 들어가지 않는다
+      }
+      if (type !== SYNC_STEP2 && type !== SYNC_UPDATE) {
+        // 서버가 받는 쓰기형이 아니다. 판정하지 않는다 — 작업용 사본에 닿게 하면, 실제 문서에는 적용되지 않는(Hocuspocus가 모르는 하위형으로 던진다) 내용이
+        // 사본에만 남아 다른 연결의 판정을 틀리게 한다. 적용하지도 않는다. 그 연결을 끊는다.
+        ctl.stats.rejected.unsupported++;
+        throw { code: 4400, reason: 'unsupported-sync-type' satisfies DenyReason };
+      }
       if (payload.byteLength > opts.maxUpdateBytes) {
         ctl.countReject('too-large');
         connection.sendStateless(notice({ t: 'reject', reason: 'too-large', seq: ctl.lastSeq }));
         throw { code: 4413, reason: 'update-too-large' satisfies DenyReason };
       }
-      // 통째로 반영될 수 없는 갱신(Update · 재접속 동기화 묶음 SyncStep2)은 통째로 받지 않는다 — 실제 문서에 적용하기 전에 묶음 전체를 본다:
-      // 사전 검사(서버에 없는 편집에 기댄 갱신)를 통과하면 작업용 사본에 통째로 적용해 본다(묶음 안에서 서로 기대는 구조체까지 Yjs가 판정).
-      let changed = false;
-      if (why === null) {
-        const tried = incomplete(document, payload) === null ? ctl.trial(payload) : null;
-        if (tried?.ok) changed = tried.changed;
-        else {
-          why = 'out-of-sync';
-          connection.readOnly = true; // 이 메시지만 — 다음 메시지에서 다시 판정한다
+      // 여기서부터 쓰기 구간 — 앞선 쓰기(다른 연결의 것 포함)의 '판정 → 적용 → 확인'과 문 여닫기가 끝난 뒤에 들어간다.
+      // 기다리는 동안 문서 상태가 바뀌었을 수 있으므로 게이트는 들어간 뒤에 본다.
+      const entering = ctl.enter(connection);
+      const hold = entering instanceof Promise ? await entering : entering;
+      try {
+        let why: RejectReason | null = ctl.blockReason(context);
+        connection.readOnly = why !== null;
+        // 통째로 반영될 수 없는 갱신(Update · 재접속 동기화 묶음 SyncStep2)은 통째로 받지 않는다 — 실제 문서에 적용하기 전에 묶음 전체를 본다:
+        // 사전 검사(서버에 없는 편집에 기댄 갱신)를 통과하면 작업용 사본에 통째로 적용해 본다(묶음 안에서 서로 기대는 구조체까지 Yjs가 판정).
+        // 구간 안이므로 사본 = 실제 문서다(앞선 쓰기는 모두 실제 문서에 적용됐다) — 사본의 판정이 곧 실제 문서에 적용했을 때의 결과다.
+        let changed = false;
+        if (why === null) {
+          const tried = incomplete(document, payload) === null ? ctl.trial(payload) : null;
+          if (tried?.ok) changed = tried.changed;
+          else {
+            why = 'out-of-sync';
+            connection.readOnly = true; // 이 메시지만 — afterHandleMessage가 되돌린다
+          }
         }
+        if (why !== null) {
+          // 새 내용이 없는 동기화 응답(SyncStep2)은 쓰기가 아니다
+          if (type === SYNC_STEP2 && Y.snapshotContainsUpdate(Y.snapshot(document), payload)) return;
+          ctl.countReject(why);
+          connection.sendStateless(notice({ t: 'reject', reason: why, seq: ctl.lastSeq }));
+          return; // readOnly라서 Hocuspocus가 반영하지 않고 SyncStatus(false)를 돌려준다. 저장 · 방송 · 저장 ACK도 없다.
+        }
+        hold.accepted = true;
+        hold.changed = changed;
+      } catch (e) {
+        // 판정 중에 던졌다(읽을 수 없는 갱신 · 적용 도중 던지는 갱신) — 적용은 일어나지 않는다. 구간을 여기서 놓는다(Hocuspocus가 이 연결을 끊는다)
+        ctl.leave(hold);
+        throw e;
       }
-      if (why !== null) {
-        // 새 내용이 없는 동기화 응답(SyncStep2)은 쓰기가 아니다
-        if (type === SYNC_STEP2 && Y.snapshotContainsUpdate(Y.snapshot(document), payload)) return;
-        ctl.countReject(why);
-        connection.sendStateless(notice({ t: 'reject', reason: why, seq: ctl.lastSeq }));
-        return; // readOnly라서 Hocuspocus가 반영하지 않고 SyncStatus(false)를 돌려준다. 저장 · 방송 · 저장 ACK도 없다.
-      }
-      ctl.current.set(connection, { entry: null, changed });
     },
 
+    // ── 쓰기 메시지의 끝 — 적용 결과를 확인하고 구간을 놓는다. Hocuspocus는 메시지 처리가 던져도 이 훅을 부른다(try/finally) ──
     async afterHandleMessage({ connection, context, document, documentName }) {
       const ctl = ctls.get(documentName);
-      const cur = ctl?.current.get(connection);
-      if (!ctl || !cur) return;
-      ctl.current.delete(connection);
-      if (hasPending(document)) {
-        // 자체 검사(일어나면 안 된다): 작업용 사본에서는 빠짐없이 반영된 묶음이 실제 문서에는 보류를 남겼다 — 사본이 문서와 달랐다는 뜻이다.
-        // 반영된 부분은 이미 문서 · 대기열에 있다(되돌릴 수 없다 — 저장되고 방송된다). 저장 ACK는 보내지 않고(onUpdate가 뺐다),
-        // 보류분은 버리고(남겨 두면 체크포인트 · 동기화 응답에 섞여 나간다), 사본을 다시 만들고, 이 연결을 끊어 클라이언트가 다시 맞추게 한다.
-        ctl.stats.stashed++;
-        document.store.pendingStructs = null;
-        document.store.pendingDs = null;
-        ctl.drifted();
-        connection.close({ code: 4500, reason: 'partial-apply' });
-        return;
+      const hold = ctl?.holdOf(connection);
+      // 구간을 쥔 메시지가 아니다: 읽기 · 그 밖의 메시지형 · 구간에 들기 전에 끊긴 것 · 판정 중에 던져 이미 놓은 것
+      if (!ctl || !hold) return;
+      try {
+        // 거부한 메시지: Hocuspocus가 '반영 안 함'으로 답했다(반영된 것이 있었다면 onUpdate가 unjudged로 셌다)
+        if (!hold.accepted) return;
+        if (hasPending(document)) {
+          // 자체 검사(일어나면 안 된다): 작업용 사본에서는 빠짐없이 반영된 묶음이 실제 문서에는 보류를 남겼다 — 사본이 문서와 달랐다는 뜻이다.
+          // 반영된 부분은 이미 문서 · 대기열에 있다(되돌릴 수 없다 — 저장되고 방송된다). 저장 ACK는 보내지 않고(onUpdate가 뺐다),
+          // 보류분은 버리고(남겨 두면 체크포인트 · 동기화 응답에 섞여 나간다), 사본을 다시 만들고, 이 연결을 끊어 클라이언트가 다시 맞추게 한다.
+          ctl.stats.stashed++;
+          document.store.pendingStructs = null;
+          document.store.pendingDs = null;
+          ctl.drifted();
+          connection.close({ code: 4500, reason: 'partial-apply' });
+          return;
+        }
+        if (hold.entry !== null) return; // 반영됨 — 대기열에 들어갔고 저장 뒤 ACK가 나간다
+        if (hold.changed) {
+          // 자체 검사(일어나면 안 된다): 사본은 새 내용을 받았는데 실제 문서에는 반영되지 않았다 — 사본이 앞서 있다.
+          // Hocuspocus가 '반영 안 함'으로 답했으므로 저장 ACK는 보내지 않는다. 사본을 실제 문서에서 다시 만든다.
+          ctl.drifted();
+          return;
+        }
+        // 서버가 이미 가진 내용(중복 · 빈 동기화 응답): 앞선 갱신이 저장된 뒤 ACK만 보낸다
+        ctl.enqueue({ update: null, conn: connection, userId: context.userId });
+      } finally {
+        // 구간을 놓는다 — 줄에 선 다음 쓰기가 이어서 판정받는다(넘겨받은 쪽은 다음 마이크로태스크에 깨어난다).
+        // 같은 자리에서, 이 메시지에만 걸었던 읽기 전용(out-of-sync)을 문서 상태에 맞게 되돌린다.
+        ctl.leave(hold);
+        connection.readOnly = ctl.blockReason(context) !== null;
       }
-      if (cur.entry !== null) return; // 반영됨 — 대기열에 들어갔고 저장 뒤 ACK가 나간다
-      if (cur.changed) {
-        // 자체 검사(일어나면 안 된다): 사본은 새 내용을 받았는데 실제 문서에는 반영되지 않았다(판정과 적용 사이에 문이 닫혔다) — 사본이 앞서 있다.
-        // Hocuspocus가 '반영 안 함'으로 답했으므로 저장 ACK는 보내지 않는다. 사본을 실제 문서에서 다시 만든다.
-        ctl.drifted();
-        return;
-      }
-      // 서버가 이미 가진 내용(중복 · 빈 동기화 응답): 앞선 갱신이 저장된 뒤 ACK만 보낸다
-      ctl.enqueue({ update: null, conn: connection, userId: context.userId });
     },
 
     async beforeUnloadDocument({ documentName }) {
@@ -666,10 +780,13 @@ export async function startCollab(opts: CollabOptions): Promise<{ wsPort: number
           return ok({ seq: ctl.pinSeq as number, hash: ctl.pinHash as string, pending: pendingOf(ctl.doc), at: ctl.pinnedAt as string, replay: true, ms: { flush: 0, hash: 0, commit: 0, total: 0 } } satisfies PinBody);
         }
         const t0 = performance.now();
-        // 1) 문을 닫는다 — 동기. 이 뒤로 문서에 반영되는 쓰기는 없다(새로 붙는 연결도 beforeSync에서 막힌다).
-        ctl.pinning = true;
-        ctl.sweep();
         try {
+          // 1) 문을 닫는다 — 쓰기 구간 안에서(동기). 받기로 판정하고 아직 적용 중인 쓰기가 있으면 그 적용이 끝난 뒤에 닫힌다:
+          //    닫힌 때 받기로 한 쓰기는 모두 실제 문서 · 대기열에 있고, 이 뒤로 문서에 반영되는 쓰기는 없다(새로 붙는 연결도 beforeSync에서 막힌다).
+          await ctl.door(() => {
+            ctl.pinning = true;
+            ctl.sweep();
+          });
           // 2) 문이 닫히기 전에 반영된 갱신을 모두 내구 저장한다
           await ctl.flush();
           const t1 = performance.now();
@@ -725,8 +842,11 @@ export async function startCollab(opts: CollabOptions): Promise<{ wsPort: number
             // DB 상태를 확인하지 못했다 — 문을 닫은 채 둔다(열어 두는 쪽이 더 위험하다). 다음 고정 · 해제 요청이 다시 정한다.
             return { code: 500, body: { error: `pin-failed-state-unknown: ${(e as Error).message}`, released: false } satisfies ErrorBody };
           }
-          ctl.pinning = false;
-          ctl.sweep();
+          // 문을 다시 연다 — 여는 것도 쓰기 구간에서: 거부한 메시지가 '반영 안 함' 답을 받기 전에 문이 열려 반영되는 일이 없다
+          await ctl.door(() => {
+            ctl.pinning = false;
+            ctl.sweep();
+          });
           ctl.broadcast(ctl.stateNotice());
           return { code: 500, body: { error: `pin-failed: ${(e as Error).message}`, released: true } satisfies ErrorBody };
         }
@@ -742,8 +862,10 @@ export async function startCollab(opts: CollabOptions): Promise<{ wsPort: number
           // 앞선 고정이 DB 상태를 확인하지 못하고 문을 닫아 둔 경우 — DB가 edit이면 문을 연다
           const now = await readDocState(doc);
           if (now.status !== 'edit') return { code: 409, body: { error: `state-${now.status}` } satisfies ErrorBody };
-          ctl.pinning = false;
-          ctl.sweep();
+          await ctl.door(() => {
+            ctl.pinning = false;
+            ctl.sweep();
+          });
           ctl.broadcast(ctl.stateNotice());
           return ok({ released: true });
         }
@@ -755,9 +877,12 @@ export async function startCollab(opts: CollabOptions): Promise<{ wsPort: number
           [doc, key],
         );
         if (r.rowCount !== 1) return { code: 409, body: { error: 'doc_state가 이 키로 고정돼 있지 않다' } satisfies ErrorBody };
-        ctl.status = 'edit';
-        ctl.pinSeq = ctl.pinHash = ctl.pinKey = ctl.pinnedAt = null;
-        ctl.sweep();
+        // 문을 연다 — 쓰기 구간에서(동기)
+        await ctl.door(() => {
+          ctl.status = 'edit';
+          ctl.pinSeq = ctl.pinHash = ctl.pinKey = ctl.pinnedAt = null;
+          ctl.sweep();
+        });
         ctl.broadcast(ctl.stateNotice());
         return ok({ released: true });
       }),
@@ -775,19 +900,23 @@ export async function startCollab(opts: CollabOptions): Promise<{ wsPort: number
           [doc, key, applicant, approvers],
         );
         if (r.rowCount !== 1) return { code: 409, body: { error: 'doc_state가 이 키로 고정돼 있지 않다' } satisfies ErrorBody };
-        ctl.status = 'review';
-        ctl.applicant = applicant;
-        ctl.approvers = approvers;
-        let closed = 0;
-        for (const c of ctl.doc.getConnections() as Conn[]) {
-          if (ctl.onLine(c.context.userId)) {
-            c.readOnly = true;
-            continue;
+        // 상태를 바꾸고 연결을 정리한다 — 쓰기 구간에서(동기). 문은 고정 때부터 닫혀 있다
+        const closed = await ctl.door(() => {
+          ctl.status = 'review';
+          ctl.applicant = applicant;
+          ctl.approvers = approvers;
+          let n = 0;
+          for (const c of ctl.doc.getConnections() as Conn[]) {
+            if (ctl.onLine(c.context.userId)) {
+              c.readOnly = true;
+              continue;
+            }
+            c.close({ code: 4403, reason: 'review-not-on-line' satisfies DenyReason });
+            ctl.stats.closed.review++;
+            n++;
           }
-          c.close({ code: 4403, reason: 'review-not-on-line' satisfies DenyReason });
-          ctl.stats.closed.review++;
-          closed++;
-        }
+          return n;
+        });
         ctl.broadcast(ctl.stateNotice());
         return ok({ closed });
       }),
@@ -814,6 +943,7 @@ export async function startCollab(opts: CollabOptions): Promise<{ wsPort: number
         pending: pendingOf(ctl.doc),
         connections: conns.length,
         connectionsByUser,
+        connectionList: conns.map((c) => ({ id: connId(c), userId: c.context.userId, readOnly: c.readOnly })),
         readOnlyConnections: conns.filter((c) => c.readOnly).length,
         stats: ctl.stats,
         load: loads.get(doc) ?? null,
@@ -839,6 +969,7 @@ export async function startCollab(opts: CollabOptions): Promise<{ wsPort: number
       pending: null,
       connections: 0,
       connectionsByUser: {},
+      connectionList: [],
       readOnlyConnections: 0,
       stats: null,
       load: loads.get(doc) ?? null,

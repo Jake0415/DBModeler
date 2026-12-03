@@ -568,6 +568,48 @@ describe('쓰기 구간은 예외 · 끊김에서도 풀린다', () => {
     expect(st.stats?.serial).toMatchObject({ waited: 3, unjudged: 0 });
   });
 
+  test('한 조각에 연결마다 쓰기가 둘씩: 연결 안에서는 보낸 순서대로, 문서에서는 한 번에 하나씩 — 여덟 쓰기가 서로 기대는 채로 모두 반영된다', async () => {
+    const CONNS = 4;
+    const doc = docName('serial-two-each');
+    const w = await open(doc, await api.editor('park', doc));
+    const b = await open(doc, await api.editor('choi', doc));
+    const m = await mux();
+    const kim = await api.editor('kim', doc);
+    const ss: MuxSession[] = [];
+    for (let k = 0; k < CONNS; k++) ss.push(await m.open(doc, kim));
+    const before = (await status(doc)).stats?.serial;
+    // 탭 하나의 연속 편집 여덟 — 앞의 넷을 연결 넷에 하나씩, 이어서 뒤의 넷을 같은 순서로(뒤의 것은 앞의 것 모두에 기댄다)
+    const keys = Array.from({ length: CONNS * 2 }, (_, i) => `t${i}`);
+    const ups = chainOf(keys);
+
+    m.sendTogether(ups.map((u, i) => ss[i % CONNS].frame('update', u)));
+    await m.judged(ss.map((s) => [s, 2]));
+    await drained(w, [b, ...ss], 'drained');
+
+    const TWICE = { status: [true, true], acks: 2, notices: [], closed: [] };
+    expect(ss.map(seen)).toEqual(ss.map(() => TWICE));
+    const st = await status(doc);
+    const log = await api.replay(doc);
+    expect({
+      rows: (await api.updateRows(doc)).count,
+      marksInLog: marksOf({ doc: log.ydoc }),
+      pending: st.pending,
+      stashed: st.stats?.stashed,
+      drift: st.stats?.shadow.drift,
+      outOfSync: st.stats?.rejected.outOfSync,
+      hashes: st.hash === stateHash(log.ydoc) && st.shadowHash === st.hash,
+    }).toEqual({ rows: CONNS * 2 + 1, marksInLog: ['drained', ...keys].sort(), pending: NO_PENDING, stashed: 0, drift: 0, outOfSync: 0, hashes: true });
+    // 첫 넷: 뒤의 셋이 기다린다. 뒤 넷: 연결마다 자기 첫 쓰기가 끝난 뒤에 구간에 오는데 그때는 다른 연결의 쓰기가 쥐고 있다 — 넷 모두 기다린다
+    const now = st.stats?.serial;
+    expect({ entered: (now?.entered ?? NaN) - (before?.entered ?? NaN), waited: (now?.waited ?? NaN) - (before?.waited ?? NaN), maxWaiting: now?.maxWaiting, unjudged: now?.unjudged }).toEqual({
+      entered: CONNS * 2 + 1,
+      waited: CONNS - 1 + CONNS,
+      maxWaiting: CONNS - 1,
+      unjudged: 0,
+    });
+    for (const who of [w, b, ...ss]) expect(marksOf(who)).toEqual(['drained', ...keys].sort());
+  });
+
   test('한 틱에 겹치는 쓰기가 흐르는 도중 고정: 반영했다고 답한 쓰기는 모두 고정 순번까지 저장돼 있고, 거부한 쓰기는 아무것도 남기지 않는다(문 닫기도 쓰기 구간에서 한다)', async () => {
     const CONNS = 4;
     const AFTER = 5; // 고정 응답을 받은 뒤에 더 보내는 묶음 수 — 모두 거부돼야 한다
@@ -630,8 +672,12 @@ describe('쓰기 구간은 예외 · 끊김에서도 풀린다', () => {
       stashed: st.stats?.stashed,
       drift: st.stats?.shadow.drift,
     }).toEqual({ rejectedPinned: (bursts - accepted) * CONNS, outOfSync: 0, leaked: 0, pending: NO_PENDING, stashed: 0, drift: 0 });
-    // 묶음마다 뒤의 세 프레임이 차례를 기다렸다 — 고정 중에 거부된 묶음도 같은 구간에서 판정받는다
-    expect(st.stats?.serial).toMatchObject({ waited: bursts * (CONNS - 1), maxWaiting: CONNS - 1, unjudged: 0 });
+    // 묶음마다 뒤의 세 프레임이 차례를 기다렸다 — 고정 중에 거부된 묶음도 같은 구간에서 판정받는다.
+    // 판정을 기다리지 않고 이어 보내므로, 서버가 바쁜 사이 두 묶음이 한 번의 읽기로 합쳐지면 뒤 묶음은 네 프레임이 모두 기다린다(바로 위 시험) — 그래서 범위로 본다
+    expect(st.stats?.serial).toMatchObject({ maxWaiting: CONNS - 1, unjudged: 0 });
+    const waited = st.stats?.serial.waited ?? NaN;
+    expect(waited).toBeGreaterThanOrEqual(bursts * (CONNS - 1));
+    expect(waited).toBeLessThan(bursts * CONNS);
     // 방송: 다른 참가자도, 같은 소켓의 연결들도 고정 상태 그대로다
     for (const who of [w, b, ...ss]) expect(marksOf(who)).toEqual(acceptedKeys);
   });

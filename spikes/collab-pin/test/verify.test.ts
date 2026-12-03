@@ -206,7 +206,8 @@ describe('동시성 회차 검산(checkPinRound)', () => {
   });
 
   test('모두 저장된 뒤 고정한 회차에서는 거부가 있으면 실패다(경쟁 구간 규칙은 적용하지 않는다)', () => {
-    expect(codes(quiescedRound({ rejected: 1, accepted: 99, rejectedBeforePinRequest: 1, acceptedBeforePinRequest: 99, pinSeq: 99, rowsUpToPin: 99, marksInPinned: 99, serverRejectedPinned: 1, maxAckedSeq: 99, ackedMessages: 104, acceptedMessages: 104, participantsWithRejected: 1, liveDocsMatchingPinBeforeRecovery: 4, recoveryCopyKeys: 1 }))).toEqual(['quiesced-rejected']);
+    // 거부당한 편집이 있는 참가자 하나(0번)는 복구 사본을 떼고 연결을 교체했다(옛 연결 o1 → 활성 연결 n1) — 그 밖의 값은 서로 맞는 회차다
+    expect(codes(quiescedRound({ rejected: 1, accepted: 99, rejectedBeforePinRequest: 1, acceptedBeforePinRequest: 99, pinSeq: 99, rowsUpToPin: 99, marksInPinned: 99, serverRejectedPinned: 1, maxAckedSeq: 99, ackedMessages: 104, acceptedMessages: 104, participantsWithRejected: 1, liveDocsMatchingPinBeforeRecovery: 4, recoveryCopyKeys: 1, replacedConnectionIds: ['o1', null, null, null, null] }))).toEqual(['quiesced-rejected']);
   });
 });
 

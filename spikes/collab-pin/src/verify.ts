@@ -238,6 +238,12 @@ export function checkPinRound(r: PinFacts): string[] {
     bad('live-docs', `편집하던 문서가 '고정 상태 + 자기 거부 편집'인 참가자 ${r.liveDocsExact}/${r.participants} · 그대로 고정 해시와 같은 참가자 ${r.liveDocsMatchingPinBeforeRecovery}(거부 없는 참가자 ${r.participants - r.participantsWithRejected})`);
   }
   if (r.recoveryCopyKeys !== r.rejected + r.unknown) bad('recovery-copy', `복구 사본 ${r.recoveryCopyKeys}건 ≠ 받지 않은 편집 ${r.rejected + r.unknown}건`);
+  // 활성 문서는 '교체된 그 연결'의 것이어야 한다 — 연결 수가 아니라 연결 id로 본다(수는 옛 연결이 남고 새 연결이 죽어도 1이다)
+  const wrongConnections = connectionProblems(r);
+  if (wrongConnections.length > 0) bad('active-connections', wrongConnections.join(' · '));
+  // 그 연결로 물어 그 연결로 받은 응답: 같은 연결 id · 서버 문서 해시 = 고정 해시(응답이 없으면 그 연결은 죽은 것이다)
+  const wrongProbes = probeProblems(r);
+  if (wrongProbes.length > 0) bad('active-probe', wrongProbes.join(' · '));
   if (r.activeDocHashes.length !== r.participants || r.activeDocsMatchingPin !== r.participants || r.activeDocHashes.some((h) => h !== r.pinHash)) {
     bad('active-docs', `활성 문서가 고정 해시와 같은 참가자 ${r.activeDocsMatchingPin}/${r.participants}(해시 ${r.activeDocHashes.length}개)`);
   }
@@ -293,6 +299,60 @@ export function checkCrashRound(r: CrashFacts): string[] {
 }
 
 const total = <T>(rs: T[], f: (r: T) => number): number => rs.reduce((s, r) => s + f(r), 0);
+const isId = (id: string | null | undefined): id is string => typeof id === 'string' && id !== '';
+
+/**
+ * 참가자의 활성 연결이 서버가 본 '그 연결'인가 — 어긋난 것마다 한 줄(없으면 빈 배열).
+ *  · 활성 연결마다 서버가 준 연결 id가 있고, 참가자끼리 겹치지 않는다
+ *  · 같은 때 서버가 본 그 사용자의 연결은 정확히 [활성 연결의 id] 하나다 — 옛 연결이 남았거나(둘), 남은 하나가 옛 연결이거나, 하나도 없으면 어긋남
+ *  · 교체한 참가자(닫은 옛 연결의 id가 있다)는 받지 않은 편집이 있던 참가자와 수가 같고, 옛 id는 활성 연결의 id와 다르다
+ *  · 서버가 본 문서 연결 수 = 참가자 수
+ */
+function connectionProblems(r: PinFacts): string[] {
+  const out: string[] = [];
+  const lists = { '활성 연결 id': r.activeConnectionIds, '닫은 옛 연결 id': r.replacedConnectionIds, '서버가 본 연결 id': r.serverConnectionIdsPerParticipant };
+  for (const [name, list] of Object.entries(lists)) if (list.length !== r.participants) out.push(`${name} ${list.length}개(참가자 ${r.participants})`);
+  for (let i = 0; i < r.participants; i++) {
+    const id = r.activeConnectionIds[i];
+    const seen = r.serverConnectionIdsPerParticipant[i] ?? [];
+    if (!isId(id)) out.push(`참가자 ${i}: 활성 연결이 서버에서 연결 id를 받지 못했다`);
+    if (seen.length !== 1 || seen[0] !== id) out.push(`참가자 ${i}: 서버가 본 연결 [${seen.join(', ')}] ≠ 활성 연결 [${id ?? '없음'}]`);
+    if (isId(id) && r.replacedConnectionIds[i] === id) out.push(`참가자 ${i}: 닫은 옛 연결과 활성 연결의 id가 같다(${id}) — 교체하지 않았다`);
+  }
+  const ids = r.activeConnectionIds.filter(isId);
+  if (new Set(ids).size !== ids.length) out.push(`활성 연결 id가 참가자끼리 겹친다(${ids.length}개 가운데 서로 다른 것 ${new Set(ids).size}개)`);
+  const replaced = r.replacedConnectionIds.filter(isId).length;
+  if (replaced !== r.participantsWithRejected) out.push(`연결을 교체한 참가자 ${replaced}명 ≠ 받지 않은 편집이 있던 참가자 ${r.participantsWithRejected}명`);
+  if (r.serverConnectionsAtSwap !== r.participants) out.push(`서버의 문서 연결 ${r.serverConnectionsAtSwap}(참가자 ${r.participants})`);
+  return out;
+}
+
+/** 활성 연결로 물어 그 연결로 받은 응답이 '그 연결 · 고정 상태'를 대는가 — 어긋난 것마다 한 줄 */
+function probeProblems(r: PinFacts): string[] {
+  const out: string[] = [];
+  if (r.probeConnectionIds.length !== r.participants || r.probeHashes.length !== r.participants) {
+    out.push(`응답의 연결 id ${r.probeConnectionIds.length}개 · 해시 ${r.probeHashes.length}개(참가자 ${r.participants})`);
+  }
+  for (let i = 0; i < r.participants; i++) {
+    const conn = r.probeConnectionIds[i];
+    const hash = r.probeHashes[i];
+    if (!isId(conn) || !isId(hash)) {
+      out.push(`참가자 ${i}: 활성 연결로 물었는데 응답이 없다(그 연결이 서버에 붙어 있지 않다)`);
+      continue;
+    }
+    if (conn !== r.activeConnectionIds[i]) out.push(`참가자 ${i}: 응답의 연결 id ${conn} ≠ 활성 연결 ${r.activeConnectionIds[i] ?? '없음'}`);
+    if (hash !== r.pinHash) out.push(`참가자 ${i}: 그 연결이 받은 서버 문서 해시 ≠ 고정 해시`);
+  }
+  return out;
+}
+
+/** 활성 연결을 그 연결 자체로 확인한 참가자 수 — 서버가 본 그 사용자의 연결이 [활성 연결의 id] 하나이고, 그 연결로 받은 응답이 같은 id를 댄다 */
+const identified = (r: PinFacts): number =>
+  r.activeConnectionIds.filter((id, i) => {
+    const seen = r.serverConnectionIdsPerParticipant[i] ?? [];
+    return isId(id) && seen.length === 1 && seen[0] === id && r.probeConnectionIds[i] === id && r.replacedConnectionIds[i] !== id;
+  }).length;
+
 const lowest = <T>(rs: T[], f: (r: T) => number): number => Math.min(...rs.map(f));
 const failing = (checks: string[][]): { round: number; what: string[] }[] => checks.flatMap((what, i) => (what.length > 0 ? [{ round: i + 1, what }] : []));
 
@@ -303,7 +363,7 @@ const failing = (checks: string[][]): { round: number; what: string[] }[] => che
 export function summarizePinRounds(rs: PinFacts[]) {
   const checks = rs.map(checkPinRound);
   const hashOk = (r: PinFacts) =>
-    r.replayHash === r.pinHash && r.serverHash === r.pinHash && r.serverShadowHash === r.pinHash && r.submitCheckpointHash === r.pinHash && [...r.activeDocHashes, ...r.freshHashes].every((h) => h === r.pinHash);
+    r.replayHash === r.pinHash && r.serverHash === r.pinHash && r.serverShadowHash === r.pinHash && r.submitCheckpointHash === r.pinHash && [...r.activeDocHashes, ...r.freshHashes, ...r.probeHashes].every((h) => h === r.pinHash);
   return {
     clients: rs[0].clients,
     updatesPerClient: rs[0].updatesPerClient,
@@ -353,7 +413,7 @@ export function summarizePinRounds(rs: PinFacts[]) {
     rejectCountAbsDiff: total(rs, (r) => Math.abs(r.serverRejectedPinned - r.rejected)),
     roundsWithUnackedAccepted: rs.filter((r) => r.acceptedMessages !== r.ackedMessages).length,
     unackedAcceptedAbs: total(rs, (r) => Math.abs(r.acceptedMessages - r.ackedMessages)),
-    /** 해시가 하나라도 어긋난 회차(로그 재생 · 서버 문서 · 서버의 작업용 사본 · submit 체크포인트 · 참가자 활성 문서 · 새 연결) */
+    /** 해시가 하나라도 어긋난 회차(로그 재생 · 서버 문서 · 서버의 작업용 사본 · submit 체크포인트 · 참가자 활성 문서 · 활성 연결이 받은 탐침 응답 · 새 연결) */
     hashMismatchRounds: rs.filter((r) => !hashOk(r)).length,
     /** 편집 참가자 문서 */
     participants: total(rs, (r) => r.participants),
@@ -362,6 +422,12 @@ export function summarizePinRounds(rs: PinFacts[]) {
     liveDocsMatchingPinBeforeRecovery: total(rs, (r) => r.liveDocsMatchingPinBeforeRecovery),
     recoveryCopyKeys: total(rs, (r) => r.recoveryCopyKeys),
     activeDocsMatchingPin: total(rs, (r) => r.activeDocsMatchingPin),
+    /** 활성 연결을 그 연결 자체로 확인한 참가자(서버가 본 그 사용자의 연결 = 활성 연결의 id 하나 · 그 연결의 응답이 같은 id) — 참가자 수와 같아야 한다 */
+    participantsWithIdentifiedConnection: total(rs, identified),
+    /** 그 연결이 받은 응답의 서버 문서 해시가 고정 해시와 같은 참가자 — 참가자 수와 같아야 한다 */
+    probeHashesMatchingPin: total(rs, (r) => r.probeHashes.filter((h) => h === r.pinHash).length),
+    /** 연결을 교체한 참가자(받지 않은 편집이 있어 옛 연결을 닫고 새로 받았다) */
+    replacedConnections: total(rs, (r) => r.replacedConnectionIds.filter(isId).length),
     rejectedKeysInActiveDocs: total(rs, (r) => r.rejectedKeysInActiveDocs),
     freshConnections: total(rs, (r) => r.freshHashes.length),
     freshMatchingPin: total(rs, (r) => r.freshHashes.filter((h) => h === r.pinHash).length),
@@ -394,6 +460,8 @@ export function summarizePinRounds(rs: PinFacts[]) {
       lost: r.lostAccepted,
       leaked: r.leakedRejected,
       activeDocsMatchingPin: r.activeDocsMatchingPin,
+      participantsWithIdentifiedConnection: identified(r),
+      probeHashesMatchingPin: r.probeHashes.filter((h) => h === r.pinHash).length,
       pinMs: +r.pinRoundTripMs.toFixed(1),
     })),
   };
