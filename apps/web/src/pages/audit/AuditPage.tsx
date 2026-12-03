@@ -113,6 +113,8 @@ export function AuditPage() {
     getNextPageParam: (p) => p.nextCursor,
     placeholderData: (prev, prevQuery) => (prevQuery?.queryKey[2] === who ? prev : undefined),
     retry: false,
+    // 화면을 떠나면 감사 행을 캐시에 두지 않는다 — 다른 탭에서 계정이 바뀐 뒤 돌아와도 이전 행을 먼저 그리지 않게
+    gcTime: 0,
   });
 
   const filtered = isFiltered(filters);
