@@ -1134,8 +1134,9 @@ describe('회수 알림 수신기 — 상태 표(사용자 상태 × 사건)', (
     expect(server.conns).toHaveLength(3);
     expect(l.status().state).toBe('listening');
     expect(got).toEqual([ev(U, 9)]);
-    answerOld(); // 앞 연결의 확인 응답(9)과
-    openOld(); // 스냅샷 응답(8)이 이제야 온다
+    answerOld(); // 앞 연결의 확인 응답(9)이 이제야 오고
+    await flush();
+    openOld(); // 그 뒤에 앞 연결의 스냅샷 응답(8)도 온다 — 확인 질의가 끝난 뒤라 ‘건너뛰기’에 걸리지 않는다
     await flush();
     expect(got).toEqual([ev(U, 9)]);
     expect(table(U)).toEqual([9]);
