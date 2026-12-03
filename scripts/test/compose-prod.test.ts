@@ -205,6 +205,9 @@ describe('[T-P1-18] checkComposePolicy — 틀린 compose를 잡는다(정책 �
     ['프로필로만 뜨는 표 밖 서비스', (c) => { c.services.debug = { image: 'busybox:1', profiles: ['debug'], ports: [{ target: 80, published: '8080' }] }; }, /서비스 debug: 정책 표에 없는 서비스/],
     ['진입점을 바꿈(비밀 파일 권한 검사 우회)', (c) => { c.services.api.entrypoint = ['node']; }, /서비스 api: entrypoint/],
     ['security_opt에 완화 항목', (c) => { c.services.api.security_opt.push('seccomp=unconfined'); }, /서비스 api: security_opt에 다른 항목\(seccomp=unconfined\)/],
+    // TP118-14 — 같은 원본 볼륨을 허용 밖 대상에 하나 더 붙인다(앞에 두면 대상 표가 뒤의 허용 마운트로 덮였다)
+    ['같은 원본 볼륨을 허용 밖 대상에 추가로 붙임(앞에)', (c) => { c.services.api.volumes.unshift({ type: 'volume', source: 'neodb-files', target: '/app' }); }, /서비스 api: 볼륨이 .*neodb-files.*\/app/],
+    ['같은 원본 볼륨을 허용 밖 대상에 추가로 붙임(뒤에)', (c) => { c.services.postgres.volumes.push({ type: 'volume', source: 'neodb-pgdata', target: '/etc/postgresql' }); }, /서비스 postgres: 볼륨이 .*neodb-pgdata.*\/etc\/postgresql/],
     ['다른 컨테이너의 볼륨을 통째로 붙임', (c) => { c.services.api.volumes_from = ['postgres']; }, /서비스 api: volumes_from/],
     ['장치를 붙임', (c) => { c.services.postgres.devices = [{ source: '/dev/sda', target: '/dev/sda' }]; }, /서비스 postgres: devices/],
   ];

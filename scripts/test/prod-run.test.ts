@@ -3,6 +3,7 @@
 // 실제 스택을 띄우는 확인은 node scripts/prod-compose-check.mjs 실행 기록(docs/impl/test-runs/*_T-P1-18_prod-compose-check.md)이다.
 // compose config만은 실제 docker로 돌린다(정책 표와 실제 파일이 어긋나지 않게) — Docker CLI가 없으면 실패한다.
 import { createHash } from 'node:crypto';
+import { EventEmitter } from 'node:events';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
@@ -11,7 +12,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 // @ts-expect-error — .mjs 도구 스크립트(타입 선언 없음)
 import { DB_SECRETS, OCI_LABELS, SCRAM_RE, findSecretLeaks, percentEncodeAll, scramVerifier, toBytes } from '../prod-lib.mjs';
 // @ts-expect-error — .mjs 도구 스크립트(타입 선언 없음)
-import { GRYPE_IMAGE, IMAGES, PLATFORM, SYFT_IMAGE, buildImages, checkImageLabels, defaultHostProbe, formatCheckReport, gitInfo, realExec, realSleep, runComposeCheck, verifyScram, writeSecrets } from '../prod-run-lib.mjs';
+import { GRYPE_IMAGE, IMAGES, PLATFORM, SIGNAL_EXIT, SYFT_IMAGE, buildImages, checkImageLabels, defaultHostProbe, formatCheckReport, gitInfo, realExec, realSleep, runComposeCheck, trapSignals, verifyScram, writeSecrets } from '../prod-run-lib.mjs';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type R = { code: number; stdout: string; stderr: string };
@@ -514,7 +515,7 @@ function stackWorld(over: Over = [], { mount = '400 1000\n400 999' }: { mount?: 
   return { exec, calls, lines: () => calls.map((c) => c.join(' ')), project: () => project };
 }
 
-type Run = { ok: boolean; results: Step[]; info: any; tmpRoot: string; logs: string[]; failed: string[] };
+type Run = { ok: boolean; interrupted?: string | null; results: Step[]; info: any; tmpRoot: string; logs: string[]; failed: string[] };
 const run = (w: World, extra: Record<string, unknown> = {}): Run => {
   const tmpRoot = fresh('chk');
   const logs: string[] = [];
@@ -810,6 +811,78 @@ describe('[T-P1-18] runComposeCheck — 기동 점검 ① ~ ⑨ 판정과 정리
     expect(w.calls).toEqual([]);
     expect(existsSync(join(ROOT, '..t18tmp'))).toBe(false);
     expect(readdirSync(join(ROOT, 'scripts')).filter((f) => f.startsWith('neodb-t18check-'))).toEqual([]);
+  });
+});
+
+describe('[T-P1-18] 중단 신호 · 일회용 비밀값 — 정리 경로와 가림(TP118-13 · 15)', { timeout: 60_000 }, () => {
+  it('[T-P1-18] 기동 전에 중단 신호가 오면 남은 단계를 건너뛰고 정리로 간다 — 띄우지 않았으므로 down 하지 않고 임시 비밀 폴더는 지운다(TP118-13)', () => {
+    const interrupt = { signal: null as string | null };
+    const w = stackWorld([[/^volume ls --filter/, () => { interrupt.signal = 'SIGTERM'; return out(''); }]]);
+    const r = run(w, { interrupt });
+    expect(r.ok).toBe(false);
+    expect(r.interrupted).toBe('SIGTERM');
+    expect(r.results.map((s) => s.id)).toEqual(['⓪', '중단', '⑨']);
+    expect(r.failed.join('\n')).toMatch(/중단 중단 이유 :: .*신호 SIGTERM/);
+    // 신호 뒤로는 config · up 같은 다음 단계 명령을 부르지 않는다
+    expect(w.lines().some((l) => / (config|up) /.test(l))).toBe(false);
+    neverStarted(w, r);
+  });
+
+  const midStart: Array<[string, (interrupt: { signal: string | null }) => Over]> = [
+    ['docker 자식이 신호로 끝남(Ctrl+C가 프로세스 묶음에 감)', () => [[/ up -d/, () => ({ ...out('', 130, 'canceled'), signal: 'SIGINT' })]]],
+    ['신호 처리기가 표시함(up은 끝남)', (interrupt) => [[/ up -d/, () => { interrupt.signal = 'SIGINT'; return out('', 0, ' Container started'); }]]],
+  ];
+  it.each(midStart)('[T-P1-18] 기동 중에 중단되면(%s) 이 실행이 띄운 프로젝트만 내리고 임시 비밀 폴더를 지운다(TP118-13)', (_how, over) => {
+    const interrupt = { signal: null as string | null };
+    const w = stackWorld(over(interrupt));
+    const r = run(w, { interrupt });
+    expect(r.ok).toBe(false);
+    expect(r.interrupted).toBe('SIGINT');
+    expect(r.results.map((s) => s.id)).toEqual(['⓪', '①', '기동', '중단', '⑨']);
+    // up 다음 docker 호출은 정리(down)다 — healthy 대기 · ② 이후 확인을 하지 않는다
+    const lines = w.lines();
+    const up = lines.findIndex((l) => / up -d /.test(l));
+    expect(lines[up + 1]).toMatch(/ down -v /);
+    cleanedUp(w, r);
+  });
+
+  it('[T-P1-18] trapSignals — SIGINT · SIGTERM · SIGHUP을 받으면 기본 종료 대신 첫 신호를 적고, 풀면 처리기를 뗀다 · 종료 코드는 128 + 신호 번호(TP118-13)', () => {
+    const proc = new EventEmitter();
+    const t = trapSignals({ proc }) as { interrupt: { signal: string | null }; release: () => void };
+    for (const s of ['SIGINT', 'SIGTERM', 'SIGHUP']) expect(proc.listenerCount(s)).toBe(1);
+    expect(t.interrupt.signal).toBe(null);
+    proc.emit('SIGTERM', 'SIGTERM');
+    proc.emit('SIGINT', 'SIGINT');
+    expect(t.interrupt.signal).toBe('SIGTERM');
+    expect([SIGNAL_EXIT.SIGINT, SIGNAL_EXIT.SIGTERM, SIGNAL_EXIT.SIGHUP]).toEqual([130, 143, 129]);
+    t.release();
+    for (const s of ['SIGINT', 'SIGTERM', 'SIGHUP']) expect(proc.listenerCount(s)).toBe(0);
+  });
+
+  it('[T-P1-18] 권한 탐침 원문 · ⑦의 일회용 평문 · SCRAM 검증값이 진단에 나와도 콘솔 · 결과 · 기록 파일 · 참고에서 가려진다(TP118-15)', () => {
+    let probeLeak = '';
+    const oneShot = new Set<string>();
+    const valOf = (args: string[], name: string) => (args.find((x) => x.startsWith(`${name}=`)) ?? '').slice(name.length + 1);
+    const w = stackWorld([
+      [/--entrypoint stat/, (_a, opts) => { probeLeak = readFileSync(join(opts.env.NEODB_SECRETS_DIR, 'neodb-secret-db-super'), 'utf8').trim(); return out(`400 1000\n${probeLeak}\n`); }],
+      [/--tmpfs \/run\/secrets/, (args) => {
+        const vals = ['T18_A', 'T18_S', 'T18_0', 'T18_1'].map((n) => valOf(args, n)).filter(Boolean);
+        for (const v of vals) oneShot.add(v);
+        return out(`${vals.join('\n')}\n`, 78, `실패: ${vals.join(' ')}`);
+      }],
+    ]);
+    const r = run(w);
+    expect(probeLeak.length).toBeGreaterThan(20);
+    expect([...oneShot].some((v) => v.startsWith('Fake-'))).toBe(true);
+    expect([...oneShot].some((v) => SCRAM_RE.test(v))).toBe(true);
+    expect(r.ok).toBe(false);
+    const texts: Record<string, string> = { 결과: JSON.stringify(r.results), 콘솔: r.logs.join('\n'), 기록: formatCheckReport(r) as string, 참고: JSON.stringify(r.info) };
+    for (const [where, text] of Object.entries(texts)) {
+      expect(text.includes(probeLeak), `${where}에 권한 탐침 원문`).toBe(false);
+      for (const v of oneShot) expect(text.includes(v), `${where}에 일회용 값 ${v.slice(0, 12)}`).toBe(false);
+    }
+    expect(formatCheckReport(r) as string).toMatch(/마운트에서 본 모드 · UID = 400 1000 · \*\*\*/);
+    cleanedUp(w, r);
   });
 });
 
