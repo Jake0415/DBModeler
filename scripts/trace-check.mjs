@@ -18,7 +18,8 @@
 //   --gate start --phase Pn : 추적표 최신 · Pn 행의 작업이 01-task-list 의 실제 ID(묶음 이름 'Pn:…' 금지). 승인 대기는 막지 않는다
 //   --gate end   --phase Pn : 위 + P1~Pn 행이 모두 passed/exempt(승인 대기는 범위 P1~Pn 안이면 실패 · 밖이면 무시 · 단계 없는 행은 P6)
 //                             · 최근 실행의 커밋 = HEAD · 변경 없음 · 지문 일치 · 필수 러너 결과 · 러너 종료 코드 모두 0(runnersOk)
-//                             · 실행 사실 기록(vitest-tasks.json)이 있고 · 읽히고 · vitest 결과와 파일별 시험 수가 같다(없으면 판정할 수 없음 = 실패)
+//                             · 필수 러너 = vitest(단위) · integration(통합 — T-P1-F083, trace-runner REQUIRED_RUNNERS)
+//                             · 실행 사실 기록(vitest-tasks.json · 통합 vitest-integration-tasks.json — 합쳐서 판정)이 있고 · 읽히고 · vitest 결과와 파일별 시험 수가 같다(없으면 판정할 수 없음 = 실패)
 //                             · 태그 없는 시험(추적표 행 ID 태그가 없는 시험)의 실패 · 건너뜀(skip · todo · fixme) · 예상된 실패(fails · test.fail) 0
 //                               — vitest 는 실행 사실 기록, Playwright 는 playwright.json(expectedStatus)
 //                             · 시험 파일인데 최근 실행에 결과가 없는 파일(실행 사실 없음) 0 — 그 파일의 정적 선언(skip · fails …)은 보조로 함께 보인다
@@ -27,8 +28,8 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { exemptStatus, gateVerdict, inputsHash, mockupExemptRows, NON_PASSING, PHASES, pIdx, root, runFactFiles, runFactProblems, scanTestFiles, TAG, taskIds, testOutcomes, untaggedNonPassing } from './trace-lib.mjs';
-import { metaRunnerProblems } from './trace-runner.mjs';
-import { parseTaskFile, TASK_FILE } from './vitest-task-reporter.mjs';
+import { metaRunnerProblems, RUN_FACT_FILES } from './trace-runner.mjs';
+import { mergeTaskFiles, TASK_FILE } from './vitest-task-reporter.mjs';
 
 /* 인수 */
 const args = process.argv.slice(2);
@@ -98,11 +99,16 @@ const note = (title, file, outcome) => {
   }
 };
 // 러너 결과 파일(vitest.json · playwright.json) — 실행 사실 기록(vitest-tasks.json)은 러너 결과가 아니라 따로 읽는다
-const runnerFiles = runDir && runComplete ? readdirSync(runDir).filter((n) => n.endsWith('.json') && n !== 'meta.json' && n !== TASK_FILE) : [];
+const FACT_NAMES = new Set(Object.values(RUN_FACT_FILES));
+const runnerFiles = runDir && runComplete ? readdirSync(runDir).filter((n) => n.endsWith('.json') && n !== 'meta.json' && !FACT_NAMES.has(n)) : [];
 const runnerResults = runnerFiles.map((n) => ({ name: n, json: JSON.parse(readFileSync(join(runDir, n), 'utf8')) }));
 // 실행 사실 기록 — 없거나 읽을 수 없으면 tasks = null(끝 관문 실패 · 그동안은 vitest JSON · 정적 선언으로 보조 표시만)
-const taskPath = runDir && runComplete ? join(runDir, TASK_FILE) : null;
-const { tasks, problem: factProblem } = taskPath && existsSync(taskPath) ? parseTaskFile(readFileSync(taskPath, 'utf8')) : { tasks: null, problem: '없음' };
+// 단위(vitest-tasks.json)는 언제나, 통합(vitest-integration-tasks.json)은 그 러너가 돈 실행에서 — 두 기록을 합쳐 판정한다(통합 시험 제목의 [ID] 도 행 판정에 잡힌다)
+const factText = (f) => (existsSync(join(runDir, f)) ? readFileSync(join(runDir, f), 'utf8') : null);
+const factParts = runDir && runComplete
+  ? Object.entries(RUN_FACT_FILES).filter(([k, f]) => f === TASK_FILE || k in (meta.runners ?? {})).map(([, f]) => ({ file: f, text: factText(f) }))
+  : null;
+const { tasks, problem: factProblem } = factParts ? mergeTaskFiles(factParts) : { tasks: null, problem: '없음' };
 // 시험별 판정(trace-lib testOutcomes): vitest 는 실행 사실(예상된 실패 · 건너뜀 · todo = 통과 아님), Playwright 는 마지막 결과 + 예상 상태
 for (const o of testOutcomes({ results: runnerResults, tasks, base: root })) note(o.title, o.file, o.outcome);
 
@@ -193,6 +199,7 @@ if (gate) {
       if (meta.inputsHash !== currentHash) runProblems.push('최근 실행 뒤 추적표 입력이 바뀌었다');
       runProblems.push(...metaRunnerProblems(meta)); // 러너 종료 코드 ≠ 0 · runnersOk = false(예전 meta 는 runners 값으로)
       if (!runnerFiles.includes('vitest.json')) runProblems.push('vitest 결과 없음');
+      if (!runnerFiles.includes('integration.json')) runProblems.push('통합 시험 결과 없음(integration.json) — npm run trace:test');
       // 실행 사실 기록이 없거나 · 읽을 수 없거나 · vitest 결과와 수가 다르면 예상된 실패를 판정할 수 없다 = 통과 아님(시험 계획 §0-2)
       runProblems.push(...runFactProblems({ tasks, taskProblem: factProblem, results: runnerResults, base: root }));
       if (e2eFileCount > 0 && !runnerFiles.includes('playwright.json')) {
