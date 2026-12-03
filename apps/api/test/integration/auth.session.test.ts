@@ -130,7 +130,7 @@ describe('통합: 로그인 · 비밀번호 변경 · 회수 경로', () => {
       expect(first.body).toEqual({ ok: true, pwChangeRequired: true });
       const c1 = first.cookie!;
       // 바꾸기 전: 변경 전용 — 다른 일(감사 로그 보기)은 403
-      const blocked = await api.call('GET', '/api/v1/audit', { cookie: c1 });
+      const blocked = await api.call('GET', '/api/v1/audit/events', { cookie: c1 });
       expect(blocked.status).toBe(403);
       expect(blocked.body).toEqual({ code: 'forbidden', message: '임시 비밀번호를 먼저 바꾸세요' });
       expect((await api.me(c1)).body).toMatchObject({ id, pwChangeRequired: true });
@@ -156,7 +156,7 @@ describe('통합: 로그인 · 비밀번호 변경 · 회수 경로', () => {
       expect(await auditActs(id)).toContain('비밀번호 변경');
       // 새 세션은 전체 권한 — 이제 감사 로그를 볼 수 있다
       expect((await api.me(c2)).body).toMatchObject({ id, pwChangeRequired: false });
-      expect((await api.call('GET', '/api/v1/audit', { cookie: c2 })).status).toBe(200);
+      expect((await api.call('GET', '/api/v1/audit/events', { cookie: c2 })).status).toBe(200);
       // 임시 비밀번호는 일회용 — 다시 쓸 수 없다
       expect((await api.login(id, PW)).status).toBe(401);
       expect((await api.login(id, PW2)).body).toEqual({ ok: true, pwChangeRequired: false });

@@ -15,7 +15,7 @@ describe('통합: 끼어드는 변경 — 세션과 권한 · 임시 비밀번�
   let api: TestApi;
   let ear: Ear;
   const PASSWORD = '/api/v1/auth/password';
-  const AUDIT = '/api/v1/audit';
+  const AUDIT = '/api/v1/audit/events'; // 권한(audit.view)이 걸린 동작의 예 — 옛 GET /api/v1/audit는 T-P1-06에서 지웠다
   const TEMP_EXPIRED = { code: 'unauthenticated', message: '임시 비밀번호의 유효 시간(24시간)이 지났습니다. 관리자에게 다시 발급을 요청하세요' };
   const setUser = async (id: string, v: Partial<typeof schema.users.$inferInsert>) => { await pg.db.update(schema.users).set(v).where(eq(schema.users.id, id)); };
   const auditActs = async (id: string) => (await pg.db.select({ act: schema.auditEvents.act }).from(schema.auditEvents).where(eq(schema.auditEvents.actorId, id))).map((r) => r.act);
