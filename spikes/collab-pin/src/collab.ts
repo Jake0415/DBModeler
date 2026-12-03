@@ -11,6 +11,9 @@
 //    판정과 적용 사이에 문이 닫히거나 열리지 않는다. 그래서 고정이 문을 닫은 뒤로는 어떤 쓰기도 문서에 들어가지 않고, 닫기 전에 받기로 한 쓰기는 모두 대기열에 있다.
 //    구간은 반드시 풀린다: 구간 안에서 던지면 그 자리에서 놓고, 그 밖에는 Hocuspocus 4.9.0이 메시지마다 try/finally로 부르는 afterHandleMessage가 놓는다(Connection.processMessages).
 //    받는 쓰기형은 SyncStep2 · Update뿐이다 — 그 밖의 Sync 하위형은 판정하지도(작업용 사본에 닿지 않는다) 적용하지도 않고 그 연결을 끊는다.
+//    구간을 쥔 쓰기는 문서도 붙든다(DocCtl.keep): Hocuspocus는 닫힌 연결의 큐에 남은 메시지를 계속 처리하는데 문서 내리기는 다른 닫힌 연결의 큐를 기다리지 않는다.
+//    그래서 판정 전에 '그 메시지가 적용될 문서가 이 문서이고 살아 있는가'를 보고, 구간을 놓을 때까지 내려가지 않게 붙든다 —
+//    '반영함'이라고 답한 쓰기는 언제나 수신자(저장 · 방송)가 붙은 살아 있는 문서에 적용된 것이다. 내려간 문서로 온 쓰기는 판정 없이 버린다(답하지 않는다).
 //  · 고정(확정 신청): 문 닫기 → 대기 갱신 저장 → 고정 순번 · 상태 해시 → DB 커밋. 실패하면 문을 다시 연다.
 //  · 통째 반영: 쓰기 메시지는 빠짐없이 반영될 수 있을 때만 받는다 — 실제 문서에 적용하기 **전에** 묶음 전체를 검증한다.
 //    일부만 반영되고 나머지가 Yjs 보류 칸(pendingStructs · pendingDs)에 남는 갱신은 통째로 거부한다: 그 묶음에서 반영 0 · 저장 0 · 방송 0 · ACK 0
@@ -60,12 +63,14 @@ interface Entry {
  * 쓰기 구간을 쥔 것 — 쓰기 메시지 하나(conn = 보낸 연결) 또는 문 여닫기(conn = null).
  * accepted = 판정을 통과했는가(받기로 했는가) — 통과한 메시지의 갱신만 실제 문서에 반영돼야 한다
  * changed = 작업용 사본에 적용해 봤을 때 사본이 바뀌었는가(새 내용이 있었는가) · entry = 그 메시지가 실제 문서에 반영돼 대기열에 넣은 갱신
+ * kept = 이 쓰기가 구간을 놓을 때까지 문서가 내려가지 않게 붙들었는가(DocCtl.keep) — 놓을 때 푼다
  */
 interface Hold {
   conn: Conn | null;
   accepted: boolean;
   changed: boolean;
   entry: Entry | null;
+  kept: boolean;
 }
 interface Session {
   userId: string;
@@ -254,11 +259,30 @@ class DocCtl {
    * 돌려받은 것은 leave로 놓는다: 판정 중에 던지면 그 자리에서, 아니면 그 메시지의 afterHandleMessage에서.
    */
   enter(conn: Conn): Hold | Promise<Hold> {
-    return this.section.enter({ conn, accepted: false, changed: false, entry: null });
+    return this.section.enter({ conn, accepted: false, changed: false, entry: null, kept: false });
+  }
+
+  /**
+   * 구간을 쥔 쓰기 메시지가 판정받기 전에 부른다. target = 그 메시지가 적용될 문서(Hocuspocus가 그 연결에 묶어 둔 문서).
+   * 이 ctl의 문서가 바로 그 문서이고 살아 있으면, 그 쓰기가 구간을 놓을 때까지 내려가지 않게 붙들고 true. 이미 내려갔거나 다른 문서면 false(판정하지 않는다).
+   * 왜: Hocuspocus 4.9.0은 닫힌 연결의 큐에 남은 메시지를 계속 처리하는데, 문서 내리기(unloadDocument)는 '다른' 닫힌 연결의 큐를 기다리지 않는다.
+   * 보지 않으면 내려간 문서로 온 쓰기를 판정하고, 붙들지 않으면 판정과 적용 사이에 문서가 내려간다 — 어느 쪽이든 갱신이 수신자 없는(destroy된) 문서에 적용돼
+   * 저장 · 방송되지 않는데 '반영함' 답은 나간다.
+   * 붙드는 법: Hocuspocus가 내릴지 볼 때 세는 직접 연결 수를 하나 올린다. 내리기 직전의 재확인(shouldUnloadDocument)과 destroy가 한 동기 구간이므로
+   * 올려 둔 동안에는 내려가지 않는다. 구간은 한 I/O 이벤트의 마이크로태스크 안에서 끝나므로 붙드는 시간도 그만큼이다 —
+   * 그사이 미뤄진 내리기는 그 닫힌 연결 자신의 끊김 처리(자기 큐가 다 끝난 뒤에 돈다)가 다시 시작한다.
+   */
+  keep(hold: Hold, target: Document): boolean {
+    if (target !== this.doc || this.doc.isDestroyed) return false;
+    this.doc.addDirectConnection();
+    hold.kept = true;
+    return true;
   }
 
   leave(hold: Hold): void {
-    this.section.leave(hold);
+    if (!this.section.leave(hold) || !hold.kept) return;
+    hold.kept = false;
+    this.doc.removeDirectConnection();
   }
 
   /** 이 연결의 쓰기 메시지가 지금 구간을 쥐고 있으면 그것(아니면 null) */
@@ -272,7 +296,7 @@ class DocCtl {
    * 문이 닫힐 때 받기로 한 쓰기는 모두 실제 문서 · 대기열에 있고, 거부한 메시지가 '반영 안 함' 답을 받기 전에 문이 열려 반영되는 일도 없다.
    */
   door<R>(fn: () => R): Promise<R> {
-    return this.section.run({ conn: null, accepted: false, changed: false, entry: null }, fn);
+    return this.section.run({ conn: null, accepted: false, changed: false, entry: null, kept: false }, fn);
   }
 
   /** 이 연결이 지금 쓸 수 없는 이유(쓸 수 있으면 null) */
@@ -654,6 +678,10 @@ export async function startCollab(opts: CollabOptions): Promise<{ wsPort: number
       const entering = ctl.enter(connection);
       const hold = entering instanceof Promise ? await entering : entering;
       try {
+        // 닫힌 연결의 큐에 남아 있던 쓰기일 수 있다(Hocuspocus는 연결을 닫을 때 그 연결의 큐를 비우지 않는다). 그사이 문서가 내려갔으면 —
+        // 또는 같은 이름으로 다른 문서가 올라와 이 ctl이 그 메시지가 적용될 문서의 것이 아니면 — 판정하지 않는다: 적용될 살아 있는 문서가 없다.
+        // 살아 있으면 이 쓰기가 구간을 놓을 때까지 문서를 붙든다: 판정한 그 문서에, 수신자(저장 · 방송)가 붙어 있는 채로 적용된다.
+        if (!ctl.keep(hold, document)) throw { code: 4500, reason: 'doc-not-loaded' };
         let why: RejectReason | null = ctl.blockReason(context);
         connection.readOnly = why !== null;
         // 통째로 반영될 수 없는 갱신(Update · 재접속 동기화 묶음 SyncStep2)은 통째로 받지 않는다 — 실제 문서에 적용하기 전에 묶음 전체를 본다:
@@ -678,7 +706,7 @@ export async function startCollab(opts: CollabOptions): Promise<{ wsPort: number
         hold.accepted = true;
         hold.changed = changed;
       } catch (e) {
-        // 판정 중에 던졌다(읽을 수 없는 갱신 · 적용 도중 던지는 갱신) — 적용은 일어나지 않는다. 구간을 여기서 놓는다(Hocuspocus가 이 연결을 끊는다)
+        // 판정 중에 던졌다(내려간 문서 · 읽을 수 없는 갱신 · 적용 도중 던지는 갱신) — 적용은 일어나지 않는다. 구간을 여기서 놓는다(Hocuspocus가 이 연결을 끊는다)
         ctl.leave(hold);
         throw e;
       }
