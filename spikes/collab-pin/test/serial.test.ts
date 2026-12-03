@@ -683,6 +683,109 @@ describe('쓰기 구간은 예외 · 끊김에서도 풀린다', () => {
   });
 });
 
+describe('닫힌 연결의 큐에 남은 쓰기와 문서 내리기', () => {
+  /** 적재하지 않고 본다 — 그 문서가 서버 메모리에 있는가(loaded) */
+  async function peek(doc: string): Promise<StatusBody> {
+    const r = await server.rpc<StatusBody>('GET', `/status?doc=${encodeURIComponent(doc)}`);
+    expect(r.status, `status RPC: ${JSON.stringify(r.body)}`).toBe(200);
+    return r.body;
+  }
+  const fill = (s: MuxSession, count: number): Uint8Array[] => Array.from({ length: count }, () => s.fillerFrame());
+
+  test('문서의 마지막 연결들이 [닫기 → 쓰기]를 한 조각으로 보내 문서 내리기와 겹쳐도: 반영했다고 답한 쓰기는 모두 저장돼 있고, 답하지 않았거나 거부한 쓰기는 아무것도 남기지 않는다', async () => {
+    // 한 소켓의 두 연결이 그 문서에 붙은 전부다. 둘 다 스스로 닫고(CLOSE 메시지) 같은 조각에 쓰기를 잇는다 — Hocuspocus는 닫힌 연결의 큐에 남은 메시지를 계속 처리한다.
+    //  B: 닫기 → 채움 k개 → A의 편집에 기댄 쓰기. A의 쓰기보다 먼저 돌면 거부된다(반영 0) — 그러면 B의 큐가 끝난 때 붙은 연결도 저장할 것도 없어
+    //     B의 끊김 처리가 곧바로 문서를 내리기 시작한다. 문서 내리기는 다른 닫힌 연결(A)의 큐에 남은 메시지를 기다리지 않는다.
+    //  A: 닫기 → 채움 n개 → 쓰기. 채움 수만큼 늦게 돈다 — 내리기보다 먼저 · 내리는 도중 · 내려간 뒤.
+    // n − k를 0 ~ 4로 훑는다. 수정 전 서버에서는 n = k + 2일 때 A의 쓰기가 판정을 통과한 뒤 '이미 내려간 문서'에 적용돼, ‘반영함’ 답을 받고도 저장되지 않는다.
+    interface Case {
+      id: string;
+      doc: string;
+      sA: MuxSession;
+      sB: MuxSession;
+      send: () => void;
+    }
+    const cases: Case[] = [];
+    for (const k of [0, 1, 2]) {
+      for (let n = k; n <= k + 4; n++) {
+        const doc = docName(`serial-unload-k${k}n${n}`);
+        const kim = await api.editor('kim', doc);
+        const m = await mux();
+        const sA = await m.open(doc, kim);
+        const sB = await m.open(doc, kim);
+        const [u1, u2] = chainOf(['x1', 'x2']);
+        const frames = [sA.closeFrame(), ...fill(sA, n), sA.frame('update', u1), sB.closeFrame(), ...fill(sB, k), sB.frame('update', u2)];
+        cases.push({ id: `k${k}n${n}`, doc, sA, sB, send: () => void m.sendTogether(frames) });
+      }
+    }
+    for (const c of cases) c.send();
+    // 모든 문서가 내려갈 때까지 — 받은 쓰기가 있으면 저장한 뒤에 내려간다
+    await waitForAsync(
+      async () => {
+        for (const c of cases) if ((await peek(c.doc)).loaded) return false;
+        return true;
+      },
+      20_000,
+      '문서가 모두 내려감',
+    );
+    await sleep(100);
+
+    const got: { id: string; doc: string; a: boolean[]; b: boolean[]; inLog: string[]; rows: number }[] = [];
+    for (const c of cases) {
+      const log = await api.replay(c.doc);
+      got.push({ id: c.id, doc: c.doc, a: c.sA.statuses, b: c.sB.statuses, inLog: marksOf({ doc: log.ydoc }), rows: (await api.updateRows(c.doc)).count });
+    }
+    // 로그에 있는 것 = ‘반영했다’는 답을 받은 쓰기. 그보다 많지도(거부했거나 답하지 않은 쓰기가 저장됨) 적지도(반영했다더니 없음) 않다
+    const said = (g: (typeof got)[number]): string[] => [...(g.a[0] === true ? ['x1'] : []), ...(g.b[0] === true ? ['x2'] : [])];
+    expect(got.map((g) => ({ id: g.id, a: g.a, b: g.b, inLog: g.inLog, rows: g.rows }))).toEqual(got.map((g) => ({ id: g.id, a: g.a, b: g.b, inLog: said(g), rows: said(g).length })));
+    // 훑은 범위가 경계를 실제로 걸쳤다: 내리기보다 먼저 돌아 저장된 쓰기도, 문서가 내려간 뒤에 와서 답 없이 버려진 쓰기도 있다
+    const stored = got.find((g) => g.a[0] === true);
+    const dropped = got.find((g) => g.a.length === 0);
+    expect({ stored: stored !== undefined, dropped: dropped !== undefined }).toEqual({ stored: true, dropped: true });
+
+    // 그 뒤 다시 열면 평소대로다: 저장된 것만 보이고(적재 = 로그 재생), 새 쓰기가 저장 · ACK되고, 자체 검사는 0이다
+    for (const g of [stored, dropped]) {
+      if (g === undefined) continue;
+      const w = await open(g.doc, await api.editor('park', g.doc));
+      expect({ id: g.id, marks: marksOf(w) }).toEqual({ id: g.id, marks: g.inLog });
+      w.mark('after');
+      await w.saved();
+      const st = await status(g.doc);
+      const log = await api.replay(g.doc);
+      expect({
+        id: g.id,
+        marksInLog: marksOf({ doc: log.ydoc }),
+        pending: st.pending,
+        stashed: st.stats?.stashed,
+        drift: st.stats?.shadow.drift,
+        unjudged: st.stats?.serial.unjudged,
+        hashes: st.hash === stateHash(log.ydoc) && st.shadowHash === st.hash,
+      }).toEqual({ id: g.id, marksInLog: [...g.inLog, 'after'].sort(), pending: NO_PENDING, stashed: 0, drift: 0, unjudged: 0, hashes: true });
+    }
+  });
+
+  test('탭을 닫는 순간 — 쓰기 셋과 WebSocket 닫기 프레임이 한 조각으로 와도 셋 다 저장된다: 답을 보내려다 떼어진 연결의 남은 쓰기도 받고, 문서는 그것을 저장한 뒤에 내려간다', async () => {
+    const doc = docName('serial-tabclose');
+    const kim = await api.editor('kim', doc);
+    const m = await mux();
+    const sA = await m.open(doc, kim);
+    const sB = await m.open(doc, kim);
+    // 탭 하나의 연속 편집 셋을 두 연결에 나눠 싣는다(뒤의 것은 앞의 것 바로 뒤에 이어진다). 이 문서에 붙은 연결은 이 둘뿐이다.
+    // 서버는 프레임 셋을 큐에 넣은 그 틱에 소켓이 닫히는 중임을 안다 — 첫 쓰기의 답을 보내려는 순간 그 연결이 떼어지고, 남은 쓰기는 '떼어진 연결의 쓰기'로 처리된다
+    const [u1, u2, u3] = chainOf(['t1', 't2', 't3']);
+    m.sendTogetherAndClose([sA.frame('update', u1), sB.frame('update', u2), sA.frame('update', u3)]);
+    await waitForAsync(async () => !(await peek(doc)).loaded, 10_000, '문서가 내려감');
+
+    const log = await api.replay(doc);
+    expect({ rows: (await api.updateRows(doc)).count, marksInLog: marksOf({ doc: log.ydoc }) }).toEqual({ rows: 3, marksInLog: ['t1', 't2', 't3'] });
+    // 다시 열면 셋 다 있다
+    const w = await open(doc, await api.editor('park', doc));
+    expect(marksOf(w)).toEqual(['t1', 't2', 't3']);
+    const st = await status(doc);
+    expect({ pending: st.pending, drift: st.stats?.shadow.drift, hashes: st.hash === stateHash(log.ydoc) && st.shadowHash === st.hash }).toEqual({ pending: NO_PENDING, drift: 0, hashes: true });
+  });
+});
+
 describe('연결 id · 탐침', () => {
   test('연결마다 다른 id를 받고(한 소켓의 연결들도), 탐침 응답은 요청한 그 연결로만 온다 — 조회 권한 연결도 답을 받고, 모르는 요청 · 깨진 요청은 흘려 보낸다', async () => {
     const doc = docName('serial-probe');

@@ -101,6 +101,18 @@ export class MuxSession {
     return encoding.toUint8Array(e);
   }
 
+  /**
+   * 채움 프레임 — 서버가 흘려 보내는 stateless 메시지(모르는 요청). 이 연결의 큐에서 메시지 하나만큼 자리를 차지해, 뒤따르는 프레임의 처리를 그만큼 늦춘다
+   * (같은 틱에 도는 다른 연결의 처리와 엇갈리는 자리를 한 칸씩 옮길 때 쓴다).
+   */
+  fillerFrame(): Uint8Array {
+    const e = encoding.createEncoder();
+    encoding.writeVarString(e, this.address);
+    encoding.writeVarUint(e, MSG_STATELESS);
+    encoding.writeVarString(e, JSON.stringify({ t: 'noop' }));
+    return encoding.toUint8Array(e);
+  }
+
   hasMark(key: string): boolean {
     return this.doc.getMap('marks').has(key);
   }
@@ -266,10 +278,28 @@ export class MuxSocket {
    * 돌려주는 값은 쓴 때(performance.now()).
    */
   sendTogether(messages: Uint8Array[]): number {
-    const bytes = Buffer.concat(messages.map((m) => wsFrame(WS_BINARY, m)));
+    return this.write(
+      messages.map((m) => wsFrame(WS_BINARY, m)),
+      messages.length,
+    );
+  }
+
+  /**
+   * sendTogether와 같되 조각 끝에 **WebSocket 닫기 프레임**(1001 — 떠남)을 붙인다: 탭을 닫는 브라우저가 마지막 편집들과 닫기를 잇달아 보낸 경우.
+   * 서버는 이 조각의 프레임들을 연결별 큐에 넣은 바로 그 틱에 소켓이 닫히는 중임을 안다 — 큐에 든 메시지는 그 뒤에 처리되고, 답은 나가지 못한다
+   * (Hocuspocus는 닫히는 소켓으로 보내려는 순간 그 문서 연결을 떼어 낸다).
+   */
+  sendTogetherAndClose(messages: Uint8Array[]): number {
+    const leaving = Buffer.alloc(2);
+    leaving.writeUInt16BE(1001, 0);
+    return this.write([...messages.map((m) => wsFrame(WS_BINARY, m)), wsFrame(WS_CLOSE, leaving)], messages.length);
+  }
+
+  private write(frames: Buffer[], messages: number): number {
+    const bytes = Buffer.concat(frames);
     if (bytes.length > 60_000) throw new Error(`한 조각에 싣기에는 크다(${bytes.length}바이트) — 서버가 한 번에 읽지 못할 수 있다`);
     this.writes++;
-    this.framesSent += messages.length;
+    this.framesSent += messages;
     const at = performance.now();
     this.socket.write(bytes);
     return at;
