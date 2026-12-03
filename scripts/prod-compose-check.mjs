@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from './prod-lib.mjs';
-import { COMPOSE_FILE, formatCheckReport, gitInfo, realExec, runComposeCheck } from './prod-run-lib.mjs';
+import { COMPOSE_FILE, SIGNAL_EXIT, formatCheckReport, gitInfo, realExec, runComposeCheck, trapSignals } from './prod-run-lib.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 try {
@@ -22,7 +22,9 @@ try {
     tag = JSON.parse(readFileSync(list, 'utf8')).tag;
   }
   const composeFiles = args.override ? [COMPOSE_FILE, args.override] : [COMPOSE_FILE];
-  const result = runComposeCheck({ exec: realExec, root, tag, projectPrefix: args.prefix, composeFiles, log: (m) => console.log(m) });
+  // 중단 신호는 기본 종료 대신 표시만 — 점검기가 이 실행이 만든 스택 · 임시 비밀 폴더를 정리하고 끝난다(TP118-13)
+  const { interrupt } = trapSignals();
+  const result = runComposeCheck({ exec: realExec, root, tag, projectPrefix: args.prefix, composeFiles, log: (m) => console.log(m), interrupt });
   const n = result.results.reduce((a, r) => a + r.checks.length, 0);
   const failed = result.results.reduce((a, r) => a + r.checks.filter((c) => !c.ok).length, 0);
   console.log(`\n기동 점검 ${result.ok ? '통과' : '실패'} — 확인 ${n}건 · 통과 ${n - failed} · 실패 ${failed}`);
@@ -38,7 +40,8 @@ try {
     writeFileSync(file, report);
     console.log(`기록: ${args.record}`);
   }
-  process.exit(result.ok ? 0 : 1);
+  if (result.interrupted) console.log(`신호 ${result.interrupted}로 중단 — 정리를 마치고 끝냅니다`);
+  process.exit(result.interrupted ? (SIGNAL_EXIT[result.interrupted] ?? 1) : result.ok ? 0 : 1);
 } catch (e) {
   console.error(`prod-compose-check: ${e.message}`);
   process.exit(1);

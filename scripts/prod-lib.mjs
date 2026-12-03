@@ -233,14 +233,16 @@ export function checkComposePolicy(config, policy = PROD_POLICY, { secretsDir = 
     }
 
     // 볼륨 · tmpfs — 쓰기는 지정 볼륨 · tmpfs만, 호스트 경로 마운트 없음
-    const got = {};
+    // 원본 하나를 여러 대상에 붙일 수 있다 — 원본별 표로 모으면 앞선 마운트가 덮인다. (원본, 대상) 쌍 전체로 대조한다(TP118-14)
+    const got = [];
     for (const v of asArray(s.volumes)) {
       if (typeof v === 'string' || v.type !== 'volume') { bad(w, `이름 있는 볼륨이 아닌 마운트(${typeof v === 'string' ? v : `${v.type} ${v.source ?? ''}`})가 있습니다`); continue; }
       if (optionKeys(v.volume).length) bad(w, `볼륨 ${v.source}에 옵션(${optionKeys(v.volume).join(', ')})이 있습니다`);
-      got[v.source] = v.target;
+      got.push([String(v.source), String(v.target)]);
     }
-    if (JSON.stringify(Object.entries(got).sort()) !== JSON.stringify(Object.entries(want.volumes).sort())) {
-      bad(w, `볼륨이 ${JSON.stringify(want.volumes)}가 아닙니다(지금 ${JSON.stringify(got)})`);
+    const pairs = (list) => list.map(([a, b]) => `${a}:${b}`).sort();
+    if (JSON.stringify(pairs(got)) !== JSON.stringify(pairs(Object.entries(want.volumes)))) {
+      bad(w, `볼륨이 [${pairs(Object.entries(want.volumes)).join(', ')}]가 아닙니다(지금 [${pairs(got).join(', ')}])`);
     }
     const tmp = asArray(s.tmpfs).map((t) => String(t).split(':')[0]);
     if (!sameSet(tmp, want.tmpfs)) bad(w, `tmpfs가 [${want.tmpfs.join(', ')}]가 아닙니다(지금 [${tmp.join(', ')}])`);

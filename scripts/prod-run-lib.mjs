@@ -22,8 +22,25 @@ export const GRYPE_IMAGE = 'anchore/grype@sha256:661583704a253c0448ed63998b5ea2c
 /** 실제 실행기 — 셸을 거치지 않는다. { code, stdout, stderr } */
 export function realExec(cmd, args, { cwd, env, timeout } = {}) {
   const r = spawnSync(cmd, args, { cwd, env, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, timeout, windowsHide: true });
-  return { code: r.error ? 127 : (r.status ?? 1), stdout: r.stdout ?? '', stderr: `${r.stderr ?? ''}${r.error ? `\n${r.error.message}` : ''}` };
+  return { code: r.error ? 127 : (r.status ?? 1), stdout: r.stdout ?? '', stderr: `${r.stderr ?? ''}${r.error ? `\n${r.error.message}` : ''}`, signal: r.signal ?? undefined };
 }
+
+/** 중단 신호 → 종료 코드(128 + 신호 번호) */
+export const SIGNAL_EXIT = { SIGINT: 130, SIGTERM: 143, SIGHUP: 129 };
+/** 자식이 Ctrl+C로 끝난 종료 코드 — 130(SIGINT) · 143(SIGTERM) · 윈도우 STATUS_CONTROL_C_EXIT(0xC000013A) */
+const INTERRUPTED_CODES = new Map([[130, 'SIGINT'], [143, 'SIGTERM'], [0xC000013A, 'SIGINT']]);
+
+/**
+ * 중단 신호(SIGINT · SIGTERM · SIGHUP)의 기본 종료를 막고 첫 신호를 interrupt.signal에 적는다(TP118-13).
+ * 기본 종료는 finally를 건너뛰어 이 실행이 띄운 스택 · 임시 비밀 폴더를 남긴다 — 처리기가 있으면 프로세스가 살아 남아
+ * 점검기가 다음 docker 호출 전에 표시를 보고(또는 Ctrl+C로 끝난 docker 자식을 보고) 정리 단계(⑨)로 간다.
+ */
+export function trapSignals({ proc = process, signals = Object.keys(SIGNAL_EXIT), interrupt = { signal: null } } = {}) {
+  const handler = (sig) => { if (!interrupt.signal) interrupt.signal = sig; };
+  for (const sig of signals) proc.on(sig, handler);
+  return { interrupt, release: () => { for (const sig of signals) proc.off(sig, handler); } };
+}
+class Interrupted extends Error {}
 export function realSleep(ms) { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); }
 
 const sha256 = (buf) => createHash('sha256').update(buf).digest('hex');
@@ -330,7 +347,7 @@ const kv = (text) => Object.fromEntries(String(text).split(/\r?\n/).map((l) => l
  * 비밀 파일은 저장소 밖 임시 폴더에 무작위 값으로 만들고 끝나면 지운다. 중간에 실패해도 정리(⑨)는 돈다.
  */
 export function runComposeCheck({ exec, root, tag, projectPrefix = 'neodb-t18check', composeFiles = [COMPOSE_FILE], tmpRoot = tmpdir(), sleep = realSleep, hostProbe = defaultHostProbe,
-  log = () => {}, upTimeoutSec = 300, devContainer = 'neodb-dev-postgres', now = new Date(), runSuffix = () => randomBytes(3).toString('hex') }) {
+  log = () => {}, upTimeoutSec = 300, devContainer = 'neodb-dev-postgres', now = new Date(), runSuffix = () => randomBytes(3).toString('hex'), interrupt = { signal: null } }) {
   if (!TAG_RE.test(String(tag))) throw new Error(`태그가 <주.부.수정>-b<빌드일> 꼴이 아닙니다: ${tag}`);
   if (!/^neodb-[a-z0-9]+$/.test(String(projectPrefix)) || projectPrefix === 'neodb-dev') throw new Error(`시험 프로젝트 이름(접두사)은 neodb-<영문 소문자 · 숫자> 꼴이어야 합니다(운영 이름 neodb와 달라야 함): ${projectPrefix}`);
   const suffix = String(runSuffix() ?? '');
@@ -345,7 +362,16 @@ export function runComposeCheck({ exec, root, tag, projectPrefix = 'neodb-t18che
   const baseEnv = { ...process.env };
   for (const k of ['COMPOSE_PROJECT_NAME', 'COMPOSE_FILE', 'NEODB_VERSION', 'NEODB_SECRETS_DIR', 'NEODB_PERMS_CHECK']) delete baseEnv[k];
   const env = { ...baseEnv, NEODB_VERSION: tag, NEODB_SECRETS_DIR: secretsDir };
-  const d = (args, o = {}) => exec('docker', args, { cwd: root, env, ...o });
+  // 중단(TP118-13): 신호 표시가 있으면 다음 docker 호출 대신 정리로 간다 · docker 자식이 Ctrl+C로 끝났으면 그것도 중단이다. 정리(⑨) 중에는 보지 않는다
+  let cleaning = false;
+  const stopIfInterrupted = () => { if (!cleaning && interrupt.signal) throw new Interrupted(`신호 ${interrupt.signal}로 중단 — 남은 단계를 건너뛰고 이 실행이 만든 것만 정리합니다`); };
+  const d = (args, o = {}) => {
+    stopIfInterrupted();
+    const r = exec('docker', args, { cwd: root, env, ...o });
+    if (!cleaning && !interrupt.signal && (r.signal || INTERRUPTED_CODES.has(r.code))) interrupt.signal = r.signal ?? INTERRUPTED_CODES.get(r.code);
+    stopIfInterrupted();
+    return r;
+  };
   const composeArgs = ['compose', '-p', project, ...composeFiles.flatMap((f) => ['-f', f])];
   const dc = (args, o = {}) => d([...composeArgs, ...args], o);
   const apiRef = `neodb/api:${tag}`;
@@ -353,8 +379,11 @@ export function runComposeCheck({ exec, root, tag, projectPrefix = 'neodb-t18che
   const names = { pg: `${project}-postgres`, migrate: `${project}-db-migrate`, api: [`${project}-api-1`, `${project}-api-2`] };
   const nets = { app: `${project}-net-app`, data: `${project}-net-data` };
   // 원문 · URL 인코딩 · 전체 %XX · Base64 · JSON 이스케이프 꼴을 모두 가린다 — 누출 검사(findSecretLeaks)와 같은 표현 목록(TP118-07)
+  // ⑦에서 만드는 일회용 평문 · SCRAM 검증값 — 만들자마자 등록해 진단 · 콘솔 · 기록에서 같이 가린다(TP118-15)
+  const oneShot = {};
+  const oneShotSecret = (name, value) => { oneShot[name] = value; return value; };
   const scrub = (s) => {
-    let t = maskSecrets(String(s ?? ''), secrets);
+    let t = maskSecrets(String(s ?? ''), { ...secrets, ...oneShot });
     for (const p of [secretsDir, secretsDir.replaceAll(String.fromCharCode(92), '/')]) t = t.split(p).join('<임시 비밀 폴더>');
     return t;
   };
@@ -363,7 +392,10 @@ export function runComposeCheck({ exec, root, tag, projectPrefix = 'neodb-t18che
   const step = (id, title, fn) => {
     const checks = [];
     const check = (name, ok, detail = '') => { checks.push({ name, ok: Boolean(ok), detail: scrub(detail) }); };
-    try { fn(check); } catch (e) { check('단계 실행', false, `예외: ${e.message}`); }
+    try { fn(check); } catch (e) {
+      if (e instanceof Interrupted) { results.push({ id, title, ok: false, checks: [...checks, { name: '단계 실행', ok: false, detail: scrub(e.message) }] }); throw e; }
+      check('단계 실행', false, `예외: ${e.message}`);
+    }
     if (!checks.length) check('확인 항목', false, '확인한 것이 없습니다');
     const ok = checks.every((c) => c.ok);
     results.push({ id, title, ok, checks });
@@ -621,7 +653,7 @@ export function runComposeCheck({ exec, root, tag, projectPrefix = 'neodb-t18che
       check(`기동 때 권한 방식 ${info.permsCheck}`, info.permsCheck === 'enforce' || info.notes.some((n) => n.includes('NEODB_PERMS_CHECK=warn')), `마운트에서 본 모드 · UID = ${info.mountPerms}`);
 
       // 진입 스크립트(api) 오류 경로 — 값이 출력 · 오류 문구에 나오지 않는다
-      const fake = `Fake-${randomPassword()}@:/#`;
+      const fake = oneShotSecret('fake', `Fake-${randomPassword()}@:/#`);
       const ok400 = entry(apiRef, 1000, 'neodb-api-entrypoint', { files: { 'neodb-secret-db-app': { env: 'T18_A', value: fake, mode: '0400' } }, perms: 'enforce', envs: { NEODB_DB_ROLE: 'app' }, cmd: 'sh -c \'case "$DATABASE_URL" in postgres://neodb_app:%*@neodb-postgres:5432/neodb) echo url-ok;; *) echo url-bad;; esac; [ -z "${DATABASE_OWNER_URL:-}" ] && echo no-owner\'' });
       check('진입(api) 0400 + enforce → 실행 · 주소 꼴 맞음 · 소유 주소 없음', ok400.code === 0 && /url-ok/.test(ok400.stdout) && /no-owner/.test(ok400.stdout), `${ok400.code} ${tail(ok400.stdout + ok400.stderr, 2)}`);
       const loose = entry(apiRef, 1000, 'neodb-api-entrypoint', { files: { 'neodb-secret-db-app': { env: 'T18_A', value: fake, mode: '0444' } }, perms: 'enforce', envs: { NEODB_DB_ROLE: 'app' }, cmd: 'echo started' });
@@ -648,7 +680,7 @@ export function runComposeCheck({ exec, root, tag, projectPrefix = 'neodb-t18che
       check('진입 스크립트 · 마이그레이션 출력 9건에 넣은 값 없음', findSecretLeaks(outs, { fake }).length === 0 && findSecretLeaks(outs, secrets).length === 0);
 
       // 진입 스크립트(postgres) — 첫 기동 전 검사(데이터 폴더가 빈 일회용 컨테이너, 서버는 띄우지 않고 --version)
-      const v = scramVerifier(`${randomPassword()}`);
+      const v = oneShotSecret('verifier', scramVerifier(oneShotSecret('verifierPlain', randomPassword())));
       const pgFiles = (mode, appScram) => ({ 'neodb-secret-db-super': { env: 'T18_S', value: fake, mode },
         ...Object.fromEntries(['owner', 'app', 'ro', 'backup'].map((r, i) => [`neodb-secret-db-${r}-scram`, { env: `T18_${i}`, value: r === 'app' ? appScram : v, mode }])) });
       const pgRun = (files, perms, pre = '') => entry(pgRef, 999, 'neodb-postgres-entrypoint', { files, perms, pre, cmd: 'postgres --version', extra: ['--tmpfs', '/var/lib/postgresql:uid=999,gid=999', '--tmpfs', '/var/run/postgresql:uid=999,gid=999'] });
@@ -698,9 +730,10 @@ export function runComposeCheck({ exec, root, tag, projectPrefix = 'neodb-t18che
       }
     });
   } catch (e) {
-    results.push({ id: '중단', title: '점검 중단', ok: false, checks: [{ name: '중단 이유', ok: false, detail: scrub(e.message) }] });
+    results.push({ id: '중단', title: interrupt.signal ? `점검 중단(신호 ${interrupt.signal})` : '점검 중단', ok: false, checks: [{ name: '중단 이유', ok: false, detail: scrub(e.message) }] });
     log(`중단: ${scrub(e.message)}`);
   } finally {
+    cleaning = true;
     step('⑨', `정리 — docker compose -p ${project} down -v --remove-orphans · 잔여물 0 · 개발 DB 그대로`, (check) => {
       if (started) {
         const down = dc(['down', '-v', '--remove-orphans', '--timeout', '30'], { timeout: 180000 });
@@ -734,8 +767,9 @@ export function runComposeCheck({ exec, root, tag, projectPrefix = 'neodb-t18che
       }
     });
   }
-  info.notes = info.notes.map(scrub);
-  return { ok: results.every((r) => r.ok), results, info };
+  // 기록 머리말에 들어가는 메타데이터(권한 탐침 원문 · 마운트 목록 · 참고)도 같은 마스킹을 거친다(TP118-15)
+  const deep = (v) => (typeof v === 'string' ? scrub(v) : Array.isArray(v) ? v.map(deep) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, deep(x)])) : v);
+  return { ok: results.every((r) => r.ok), interrupted: interrupt.signal ?? null, results, info: deep(info) };
 }
 
 /** 호스트에서 127.0.0.1:<포트> 접속 시도 — { 포트: 'open' | 오류 코드 } */
