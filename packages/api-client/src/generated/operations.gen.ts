@@ -19,7 +19,7 @@ export interface OperationMeta {
 /** operationId → 메서드 · 주소 · 권한 · 오류 코드 */
 export const OPERATIONS = {
   auditLogListEvents: { method: "GET", url: "/api/v1/audit/events", perm: "audit.view", errors: ["AUTH_REQUIRED", "SESSION_EXPIRED", "SESSION_REVOKED", "SESSION_PASSWORD_CHANGE_REQUIRED", "FORBIDDEN", "VALIDATION_MALFORMED"] },
-  authChangePassword: { method: "POST", url: "/api/v1/auth/password", perm: "@session", errors: ["AUTH_REQUIRED", "AUTH_PASSWORD_MISMATCH", "AUTH_PASSWORD_WEAK", "AUTH_PASSWORD_SAME", "SESSION_EXPIRED", "SESSION_REVOKED", "SESSION_ORIGIN_MISMATCH"] },
+  authChangePassword: { method: "POST", url: "/api/v1/auth/password", perm: "@session", errors: ["AUTH_REQUIRED", "AUTH_TEMP_PASSWORD_EXPIRED", "AUTH_PASSWORD_MISMATCH", "AUTH_PASSWORD_WEAK", "AUTH_PASSWORD_SAME", "SESSION_EXPIRED", "SESSION_REVOKED", "SESSION_ORIGIN_MISMATCH"] },
   authGetMe: { method: "GET", url: "/api/v1/auth/me", perm: "@session", errors: ["AUTH_REQUIRED", "SESSION_EXPIRED", "SESSION_REVOKED"] },
   authLogin: { method: "POST", url: "/api/v1/auth/login", perm: "@public", errors: ["AUTH_INVALID_CREDENTIALS", "AUTH_ACCOUNT_LOCKED", "AUTH_ACCOUNT_STOPPED", "AUTH_ACCOUNT_EXPIRED", "AUTH_TEMP_PASSWORD_EXPIRED", "SESSION_ORIGIN_MISMATCH"] },
   authLogout: { method: "POST", url: "/api/v1/auth/logout", perm: "@session", errors: ["AUTH_REQUIRED", "SESSION_EXPIRED", "SESSION_REVOKED", "SESSION_ORIGIN_MISMATCH"] },

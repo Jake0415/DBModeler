@@ -90,6 +90,15 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
     ]);
     expect(opOf(built, 'GET', '/api/v1/auth/me')!['x-errors']).toEqual(['AUTH_REQUIRED', 'SESSION_EXPIRED', 'SESSION_REVOKED']);
   });
+  it('[ARCH-13.6] 비밀번호 변경의 x-errors에 임시 비밀번호 기한 지남이 있다 — 변경 전용 세션이 살아 있어도 24시간이 지나면 소비를 거절한다(T-P1-04)', () => {
+    const op = opOf(built, 'POST', '/api/v1/auth/password')!;
+    expect(op['x-errors']).toEqual([
+      'AUTH_REQUIRED', 'AUTH_TEMP_PASSWORD_EXPIRED', 'AUTH_PASSWORD_MISMATCH', 'AUTH_PASSWORD_WEAK', 'AUTH_PASSWORD_SAME',
+      'SESSION_EXPIRED', 'SESSION_REVOKED', 'SESSION_ORIGIN_MISMATCH',
+    ]);
+    // 401 응답 칸의 예시에도 그 코드가 있다(오류 응답 칸은 x-errors에서 만든다)
+    expect(Object.values(op.responses['401']!.content!).flatMap((c) => Object.values(c.examples).map((x) => x.value.code))).toContain('AUTH_TEMP_PASSWORD_EXPIRED');
+  });
 });
 
 describe('x-perm 대조 — 가드 메타데이터 ↔ 내보낸 문서(F-113)', () => {

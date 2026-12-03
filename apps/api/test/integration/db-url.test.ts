@@ -26,6 +26,14 @@ describe('API 시작 경로 — DATABASE_URL이 없으면 슈퍼유저 기본값
     await expect(NestFactory.createApplicationContext(AppModule, { logger: false, abortOnError: false })).rejects.toThrow(REASON);
   });
 
+  // T-P1-04 — 회수 알림 수신 전용 연결(SESS_REV_CONNECT 제공자)도 요청 풀과 같은 주소 규칙을 쓴다
+  it('DATABASE_URL 없이는 회수 알림 수신 연결 함수도 만들지 못하고 같은 이유로 실패한다', async () => {
+    vi.stubEnv('DATABASE_URL', undefined);
+    vi.resetModules();
+    const m = await import('../../src/common/db.provider.ts');
+    expect(() => m.pgSessRevConnect()).toThrow(REASON);
+  });
+
   it('DATABASE_URL이 있으면 그 주소로 모듈이 준비된다(연결은 첫 질의 때)', async () => {
     vi.stubEnv('DATABASE_URL', 'postgres://neodb_app:x@localhost:1/neodb_none');
     vi.resetModules();

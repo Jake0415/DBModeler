@@ -4,13 +4,15 @@ import { AuditLogModule } from './audit/audit-log.module.js';
 import { AuthController } from './auth/auth.controller.js';
 import { AppGuard } from './auth/guards.js';
 import { SessionService } from './auth/session.service.js';
+import { SessionSweeper } from './auth/session.sweeper.js';
 import { AuditService } from './common/audit.service.js';
 import { DbModule } from './common/db.provider.js';
+import { SessRevListener } from './common/sess-rev.listener.js';
 import { HealthController } from './health.controller.js';
 
 @Module({
   imports: [DbModule, AuditLogModule],
   controllers: [HealthController, AuthController],
-  providers: [SessionService, AuditService, { provide: APP_GUARD, useClass: AppGuard }],
+  providers: [SessRevListener, SessionService, SessionSweeper, AuditService, { provide: APP_GUARD, useClass: AppGuard }],
 })
 export class AppModule {}
