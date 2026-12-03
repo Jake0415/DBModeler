@@ -1,7 +1,6 @@
 import { randomInt } from 'node:crypto';
 import { ACCT_KIND, ALL_SYSTEMS, HIGH_ROLES, ROLE_NAME, type Actor, type Role } from '@neodb/domain';
 import { canUser } from '@neodb/rules';
-import { pwProblems } from '../auth/auth.controller.js';
 import { baseCtx } from '../auth/guards.js';
 import { FIELD_LABEL, defaultViewScope, type UserState } from './user-input.js';
 
@@ -151,18 +150,16 @@ export const TEMP_PASSWORD_LENGTH = 12;
 
 /**
  * 12자 임시 비밀번호(14:34) — node:crypto 난수(randomInt), 대문자 · 소문자 · 숫자 · 특수문자 하나씩 + 섞기.
- * 비밀번호 규칙(pwProblems — ID · 이름 포함 금지)에 걸리면 다시 만든다. rnd는 시험에서 난수 원천을 바꿀 때만.
+ * 비밀번호 규칙(passwordProblems)은 적용하지 않는다 — 목업 tempPassword(app.js 64줄)도 규칙으로 다시 만들지 않는다(F-175 지시서).
+ * 사용자가 첫 로그인에서 바꾸는 새 비밀번호에 규칙이 적용된다. rnd는 시험에서 난수 원천을 바꿀 때만.
  */
-export function tempPassword(id: string, name: string, rnd: (n: number) => number = randomInt): string {
+export function tempPassword(rnd: (n: number) => number = randomInt): string {
   const pick = (s: string) => s[rnd(s.length)]!;
-  for (;;) {
-    const c = [pick(UPPER), pick(LOWER), pick(DIGIT), pick(SPECIAL)];
-    while (c.length < TEMP_PASSWORD_LENGTH) c.push(pick(ALL_CHARS));
-    for (let i = c.length - 1; i > 0; i--) {
-      const j = rnd(i + 1);
-      [c[i], c[j]] = [c[j]!, c[i]!];
-    }
-    const pw = c.join('');
-    if (!pwProblems(id, pw, name).length) return pw;
+  const c = [pick(UPPER), pick(LOWER), pick(DIGIT), pick(SPECIAL)];
+  while (c.length < TEMP_PASSWORD_LENGTH) c.push(pick(ALL_CHARS));
+  for (let i = c.length - 1; i > 0; i--) {
+    const j = rnd(i + 1);
+    [c[i], c[j]] = [c[j]!, c[i]!];
   }
+  return c.join('');
 }

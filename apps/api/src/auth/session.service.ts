@@ -2,7 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { Inject, Injectable } from '@nestjs/common';
 import { and, eq, exists, getTableName, lt, ne, or, sql } from 'drizzle-orm';
 import { schema } from '@neodb/db';
-import type { Actor, Role } from '@neodb/domain';
+import type { Actor, ErrorCode, Role } from '@neodb/domain';
 import { InjectDb, type Db } from '../common/db.provider.js';
 import { SESS_REV_CHANNEL, SessRevListener, encodeSessRev } from '../common/sess-rev.listener.js';
 
@@ -29,6 +29,12 @@ export interface SessionOpts { pwChangeOnly?: boolean; ip?: string; ua?: string 
  * stale = 검증한 뒤 재발급 · 다른 변경 · 회수가 끼어들었다 / temp-expired = 임시 비밀번호의 기한이 지났거나 없다
  */
 export type PwChange = { token: string } | { refused: 'stale' | 'temp-expired' };
+/** 세션을 쓸 수 없는 이유 = 가드가 보내는 401 코드(판정 ①) */
+export type SessionDenied = Extract<ErrorCode, 'AUTH_REQUIRED' | 'SESSION_EXPIRED' | 'SESSION_REVOKED'>;
+/** 세션 판정 — 쓸 수 있으면 session, 아니면 이유 */
+export type Resolved = { session: SessionInfo } | { reason: SessionDenied };
+/** 로그인 성공 처리 결과 — 거절이면 아무것도 바뀌지 않았다: locked = 검증한 뒤 잠겼다(판정 ⑤) / stale = 회수 · 중지가 끼어들었다 */
+export type LoginStart = { token: string } | { refused: 'locked'; lockUntil: Date } | { refused: 'stale' };
 
 const U = schema.users, UR = schema.userRoles, US = schema.userSystems;
 type UserRow = typeof U.$inferSelect;
@@ -91,41 +97,52 @@ export class SessionService {
    * 1) 회수 알림을 이미 받은 세션은 DB를 읽지 않고 거부한다(다른 프로세스의 회수가 바로 듣는다).
    * 2) 그 밖에는 DB로 확인한다 — 알림이 늦거나 수신 연결이 끊겨 있어도 DB가 최종 판정이다.
    *    세션 · 사용자 · 역할 · 담당 시스템을 **한 문장**으로 읽어, 세션이 유효한지와 무엇을 할 수 있는지를 같은 시점의 값으로 정한다.
+   * 거부면 이유(판정 ①): 쿠키 없음 AUTH_REQUIRED · 회수 · 중지 · 기한 지남 SESSION_REVOKED · 유휴 · 절대 만료 SESSION_EXPIRED.
+   * 세션 행이 없으면 — 이 프로세스가 본 세션이고 그 사람의 rev가 올랐거나 사람이 없어졌으면 SESSION_REVOKED, 그 밖(만료 청소 · 위조 · 처음 보는 세션)은 SESSION_EXPIRED.
+   * 행이 지워진 뒤에는 처음 보는 프로세스에서 회수 · 만료를 구분할 수 없다(판정 ①에서 받아들인 한계 — F-176).
    */
-  async resolve(token: string | undefined): Promise<SessionInfo | null> {
-    if (!token) return null;
+  async resolve(token: string | undefined): Promise<Resolved> {
+    if (!token) return { reason: 'AUTH_REQUIRED' };
     const id = sha(token);
     const known = this.seen.get(id);
     if (known && this.revs.isRevoked(known.userId, known.rev)) {
-      this.seen.delete(id); // 세션 행은 회수 트랜잭션이 이미 지웠다
-      return null;
+      // 세션 행은 회수 트랜잭션이 이미 지웠다. 기억은 남겨 둔다 — 같은 쿠키가 다시 와도 회수로 답한다(SEEN_MAX로 한정)
+      return { reason: 'SESSION_REVOKED' };
     }
     const [row] = await this.db.select({ s: schema.sessions, u: U, roles: ROLES_OF_USER, systems: SYSTEMS_OF_USER })
       .from(schema.sessions).innerJoin(U, eq(schema.sessions.userId, U.id)).where(eq(schema.sessions.id, id));
-    if (!row) { this.seen.delete(id); return null; }
+    if (!row) {
+      if (!known) return { reason: 'SESSION_EXPIRED' };
+      // 본 적 있는 세션 — 회수 알림이 아직 오지 않았을 수 있다. 그 사람의 지금 rev로 회수인지 가린다(거부 경로에서만 한 번 더 읽는다)
+      const [cur] = await this.db.select({ rev: U.sessRev }).from(U).where(eq(U.id, known.userId));
+      if (!cur || cur.rev !== known.rev) return { reason: 'SESSION_REVOKED' };
+      this.seen.delete(id);
+      return { reason: 'SESSION_EXPIRED' };
+    }
     const { s, u } = row, now = Date.now(), today = todayStr();
     this.revs.observe(u.id, u.sessRev); // 방금 읽은(커밋된) 값 — 수신 연결이 다시 붙을 때 이 사용자를 다시 읽는다
 
     // 사람 단위 무효(중지 · 기한 지남) — 이 세션만이 아니라 그 사람의 세션 전부다. 회수(증가)를 거쳐 모든 프로세스에 알린다
     if (u.status === 'stopped' || (u.until && u.until < today)) {
-      this.seen.delete(id);
+      this.remember(id, u.id, s.rev); // 행이 지워진 뒤 같은 쿠키가 와도 회수로 답하게
       await this.db.transaction(async (tx) => {
         // 읽은 뒤에 상황이 바뀌었으면(재활성화 · 기한 연장 · 이미 회수됨) 회수하지 않는다 — 그 사이 새로 로그인한 세션을 지우면 안 된다.
         // 그때는 무효 상태에서 쓰인 이 세션 하나만 끝낸다(이 요청은 어느 쪽이든 401이다)
         if ((await this.revokeIfStill(tx, u.id, u.sessRev, today)) === null) await tx.delete(schema.sessions).where(eq(schema.sessions.id, id));
       });
-      return null;
+      return { reason: 'SESSION_REVOKED' }; // 목업 app.js 76 · 77줄 — 중지 · 회수는 revoked
     }
     // 세션 단위 무효(절대 · 유휴 만료, 이미 회수된 rev) — 이 세션 행만 지운다
     const idleOver = now - s.lastSeen.getTime() > IDLE_MIN * 60 * 1000;
-    if (s.expiresAt.getTime() < now || idleOver || s.rev !== u.sessRev) {
-      this.seen.delete(id);
+    const revoked = s.rev !== u.sessRev;
+    if (s.expiresAt.getTime() < now || idleOver || revoked) {
+      if (revoked) this.remember(id, u.id, s.rev); else this.seen.delete(id);
       await this.db.delete(schema.sessions).where(eq(schema.sessions.id, id));
-      return null;
+      return { reason: revoked ? 'SESSION_REVOKED' : 'SESSION_EXPIRED' };
     }
     if (now - s.lastSeen.getTime() > 60 * 1000) await this.db.update(schema.sessions).set({ lastSeen: new Date() }).where(eq(schema.sessions.id, id));
     this.remember(id, u.id, s.rev);
-    return { actor: toActor(u, row.roles, row.systems), sessionId: id, pwChangeOnly: s.pwChangeOnly, rev: s.rev };
+    return { session: { actor: toActor(u, row.roles, row.systems), sessionId: id, pwChangeOnly: s.pwChangeOnly, rev: s.rev } };
   }
 
   private remember(id: string, userId: string, rev: number) {
@@ -145,14 +162,43 @@ export class SessionService {
    * 로그인 성공 처리(비밀번호 검증 뒤) — 실패 횟수 초기화 · 요청에 실려 온 옛 세션 ID 무효 · 새 세션 ID를 한 트랜잭션 안에서.
    * snap = 비밀번호를 검증한 시점의 사용자 행. 그 사이 회수(rev) · 중지가 끼어들었으면 null —
    * 세션을 만들지 않고, 중지를 ‘사용 중’으로 되돌리지도 않는다.
+   * 검증한 뒤 다른 요청의 실패로 잠겼으면(잠금 시각이 아직 미래) 잠금을 풀지 않고 locked — 맞는 비밀번호 요청이 잠기기 전 행을 읽고
+   * 잠금을 풀어 버리는 경쟁을 막는다(F-111 · 판정 ⑤).
    */
-  async startLogin(tx: Tx, snap: { id: string; sessRev: number }, opts: SessionOpts & { oldToken?: string }): Promise<string | null> {
-    const [ok] = await tx.update(schema.users).set({ fails: 0, lockUntil: null, status: 'active' })
-      .where(and(eq(schema.users.id, snap.id), eq(schema.users.sessRev, snap.sessRev), ne(schema.users.status, 'stopped')))
-      .returning({ id: schema.users.id });
-    if (!ok) return null;
+  async startLogin(tx: Tx, snap: { id: string; sessRev: number }, opts: SessionOpts & { oldToken?: string }): Promise<LoginStart> {
+    const lockedNow = and(eq(U.status, 'locked'), sql`${U.lockUntil} is not null and ${U.lockUntil} > clock_timestamp()`);
+    const [ok] = await tx.update(U).set({ fails: 0, lockUntil: null, status: 'active' })
+      .where(and(eq(U.id, snap.id), eq(U.sessRev, snap.sessRev), ne(U.status, 'stopped'), sql`not (${lockedNow})`))
+      .returning({ id: U.id });
+    if (!ok) {
+      // 0행 — 왜인지는 지금 행으로 가린다. 잠김이면 잠금 응답, 그 밖(회수 · 중지 · 없음)은 계정 상태를 드러내지 않는 실패
+      const [cur] = await tx.select({ lockUntil: U.lockUntil }).from(U).where(and(eq(U.id, snap.id), eq(U.sessRev, snap.sessRev), lockedNow));
+      return cur?.lockUntil ? { refused: 'locked', lockUntil: cur.lockUntil } : { refused: 'stale' };
+    }
     if (opts.oldToken) await this.destroy(opts.oldToken, tx);
-    return this.create(snap.id, snap.sessRev, opts, tx);
+    return { token: await this.create(snap.id, snap.sessRev, opts, tx) };
+  }
+
+  /**
+   * 로그인 실패 기록(F-111 · TP105-06) — 한 문장의 원자적 증가: fails = fails + 1, 다섯 번째부터 잠금(그 뒤 틀릴 때마다 잠금 연장).
+   * snap = 비밀번호를 확인한 때 읽은 행. 그 사이 커밋된 관리 작업은 덮어쓰지 않는다 — 아래가 하나라도 다르면 0행(null, 기록도 감사도 하지 않는다):
+   * 비밀번호 버전(pw_hash — 초기화 · 변경마다 바뀐다) · 중지 아님 · 읽을 때 잠김이었으면 지금도 잠김(잠금 해제) · fails가 읽은 값 아래로 내려가지 않음(해제 · 초기화가 0으로).
+   * 동시에 틀린 요청끼리는 서로를 막지 않는다(읽을 때 사용 중이었으면 그 사이 잠김이 돼도 센다). 돌려주는 값 = 증가한 뒤의 fails · 잠겼는가.
+   */
+  async recordLoginFailure(snap: { id: string; pwHash: string | null; status: string; fails: number }, lockFails: number, lockMin: number): Promise<{ fails: number; locked: boolean } | null> {
+    const next = sql`${U.fails} + 1`;
+    const lock = sql`${next} >= ${lockFails}`;
+    const [row] = await this.db.update(U).set({
+      fails: next,
+      status: sql`case when ${lock} then 'locked' else ${U.status} end`,
+      lockUntil: sql`case when ${lock} then clock_timestamp() + make_interval(mins => ${lockMin}) else ${U.lockUntil} end`,
+    }).where(and(
+      eq(U.id, snap.id), eq(U.auth, 'local'), ne(U.status, 'stopped'),
+      sql`${U.pwHash} is not distinct from ${snap.pwHash}`,
+      sql`${U.fails} >= ${snap.fails}`,
+      ...(snap.status === 'locked' ? [eq(U.status, 'locked')] : []),
+    )).returning({ fails: U.fails, status: U.status });
+    return row ? { fails: row.fails, locked: row.fails >= lockFails } : null;
   }
 
   /**

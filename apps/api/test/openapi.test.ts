@@ -194,7 +194,7 @@ describe('x-perm 대조 — 가드 메타데이터 ↔ 내보낸 문서(F-113)',
   it('가드가 같은 메타데이터로 판정한다 — 세션 없음 → 공개만 통과 · 권한 없는 세션 → 권한 id만 403 · 변경 전용 세션 → 변경 허용만', async () => {
     const actor = { id: 'u1', name: '시험', roles: [], systems: [], status: 'active' } as unknown as Actor;
     const run = async (r: RouteInfo, session: unknown) => {
-      const guard = new AppGuard(new Reflector(), { resolve: async () => session } as never);
+      const guard = new AppGuard(new Reflector(), { resolve: async () => (session ? { session } : { reason: 'SESSION_EXPIRED' }) } as never);
       const req = { method: r.method, headers: {}, cookies: { neodb_sid: 't' } };
       const ctx = { switchToHttp: () => ({ getRequest: () => req }), getHandler: () => r.handler, getClass: () => r.controller } as never;
       try { return await guard.canActivate(ctx); } catch (e) { return (e as HttpException).getStatus(); }

@@ -38,7 +38,7 @@ const actor = { id: 'u1', name: '시험', roles: [], systems: [], status: 'activ
 type Sess = { actor: Actor; pwChangeOnly: boolean; sessionId: string } | null;
 /** 가드 판정 — 통과면 true, 막으면 상태 코드 */
 async function guardRun(handler: unknown, controller: unknown, method: string, session: Sess, reflector = new Reflector()) {
-  const guard = new AppGuard(reflector, { resolve: async () => session } as never);
+  const guard = new AppGuard(reflector, { resolve: async () => (session ? { session } : { reason: 'SESSION_EXPIRED' }) } as never);
   const req = { method, headers: {}, cookies: { neodb_sid: 't' } };
   const ctx = { switchToHttp: () => ({ getRequest: () => req }), getHandler: () => handler, getClass: () => controller } as never;
   try { return await guard.canActivate(ctx); } catch (e) { return (e as HttpException).getStatus(); }

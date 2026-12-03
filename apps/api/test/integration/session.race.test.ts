@@ -1,10 +1,11 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { apiError } from '@neodb/domain';
 import { verify } from '@node-rs/argon2';
 import { eq } from 'drizzle-orm';
 import { schema } from '@neodb/db';
 import { todayStr } from '../../src/auth/session.service.js';
 import { SessionSweeper } from '../../src/auth/session.sweeper.js';
-import { PW, PW2, UNAUTH, addUser, appUrl, sessionCount, startApi, until, userRow, type TestApi } from './api.js';
+import { PW, PW2, SESSION_REVOKED, addUser, appUrl, sessionCount, startApi, until, userRow, type TestApi } from './api.js';
 import { Ear } from './ear.js';
 import { startMigratedPg, type TestPg } from './pg.js';
 
@@ -16,7 +17,7 @@ describe('통합: 끼어드는 변경 — 세션과 권한 · 임시 비밀번�
   let ear: Ear;
   const PASSWORD = '/api/v1/auth/password';
   const AUDIT = '/api/v1/audit/events'; // 권한(audit.view)이 걸린 동작의 예 — 옛 GET /api/v1/audit는 T-P1-06에서 지웠다
-  const TEMP_EXPIRED = { code: 'unauthenticated', message: '임시 비밀번호의 유효 시간(24시간)이 지났습니다. 관리자에게 다시 발급을 요청하세요' };
+  const TEMP_EXPIRED = apiError('AUTH_TEMP_PASSWORD_EXPIRED');
   const setUser = async (id: string, v: Partial<typeof schema.users.$inferInsert>) => { await pg.db.update(schema.users).set(v).where(eq(schema.users.id, id)); };
   const auditActs = async (id: string) => (await pg.db.select({ act: schema.auditEvents.act }).from(schema.auditEvents).where(eq(schema.auditEvents.actorId, id))).map((r) => r.act);
   /** 뒤에 커밋한 표지 알림이 도착할 때까지 — 그때까지 오지 않은 앞선 알림은 영영 오지 않는다 */
@@ -51,7 +52,7 @@ describe('통합: 끼어드는 변경 — 세션과 권한 · 임시 비밀번�
       const r = await api.call('GET', AUDIT, { cookie: c });
       expect(hook.fired).toBe(true);
       expect(r.status).toBe(401);
-      expect(r.body).toEqual(UNAUTH);
+      expect(r.body).toEqual(SESSION_REVOKED);
       expect(await sessionCount(pg.db, id)).toBe(0);
       // 새 권한은 새로 로그인한 세션에서만 쓰인다
       const c2 = (await api.login(id, PW)).cookie!;
@@ -67,10 +68,10 @@ describe('통합: 끼어드는 변경 — 세션과 권한 · 임시 비밀번�
       const r = await api.call('GET', AUDIT, { cookie: c });
       expect(hook.fired).toBe(true);
       expect(r.status).toBe(403); // 세션이 유효하던 그 시점의 권한(역할 없음)으로 판정 — 새 역할(admin)로 200이 되지 않는다
-      expect(r.body).toMatchObject({ code: 'forbidden' });
+      expect(r.body).toMatchObject({ code: 'FORBIDDEN', detail: { perm: 'audit.view' } });
       const next = await api.call('GET', AUDIT, { cookie: c });
       expect(next.status).toBe(401);
-      expect(next.body).toEqual(UNAUTH);
+      expect(next.body).toEqual(SESSION_REVOKED);
     });
 
     it('[ARCH-13.6] 요청 한 번의 세션 판정은 DB에 한 번만 다녀온다 — 세션 · 사용자 · 역할 · 담당 시스템을 한 문장으로', async () => {
@@ -185,7 +186,7 @@ describe('통합: 끼어드는 변경 — 세션과 권한 · 임시 비밀번�
       const r = await api.me(c1); // 이 요청은 ‘중지’를 봤다
       expect(hook.fired).toBe(true);
       expect(r.status).toBe(401);
-      expect(r.body).toEqual(UNAUTH);
+      expect(r.body).toEqual(SESSION_REVOKED);
       expect((await api.me(c2)).status).toBe(200); // 새 세션은 살아 있다
       expect((await userRow(pg.db, id)).sessRev).toBe(0); // 회수(증가)가 없었다
       expect((await api.me(c1)).status).toBe(401); // 중지 상태에서 쓰인 옛 세션만 끝났다

@@ -1,13 +1,13 @@
 import { inspect } from 'node:util';
 import type { LoggerService } from '@nestjs/common';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { and, asc, eq, inArray } from 'drizzle-orm';
 import { schema } from '@neodb/db';
-import type { Role } from '@neodb/domain';
+import { apiError, type Role } from '@neodb/domain';
 import { todayStr } from '../../src/auth/session.service.js';
 import { USER_ACTS } from '../../src/iam/user-rules.js';
 import { IAM_USERS_LOCK_KEY } from '../../src/iam/users.service.js';
-import { PW, UNAUTH, addUser, appUrl, startApi, until, userRow, type Reply, type TestApi } from './api.js';
+import { PW, STALE_SESSION, addUser, appUrl, startApi, until, userRow, type Reply, type TestApi } from './api.js';
 import { startMigratedPg, type TestPg } from './pg.js';
 
 // T-P1-05 수정 1 통합 — 리뷰 1의 막는 지적(TP105-01 ~ 04).
@@ -137,7 +137,7 @@ describe('통합: 사용자 관리 수정 1 — 잠금 뒤 재검사 · 로그�
       const r = await req();
       expect(hook.fired).toBe(true);
       expect(r.status).toBe(want);
-      expect(r.body).toEqual(want === 401 ? UNAUTH : STALE); // 본문 전체 — 대상 · changed · 임시 비밀번호가 없다
+      expect(r.body).toEqual(want === 401 ? STALE_SESSION : STALE); // 본문 전체 — 대상 · changed · 임시 비밀번호가 없다
       expect(await snapshot()).toEqual(before);
     });
 
@@ -163,14 +163,14 @@ describe('통합: 사용자 관리 수정 1 — 잠금 뒤 재검사 · 로그�
       const r = await api.login('rc', 'Wrong!pass9');
       expect(hook.fired).toBe(true);
       expect(r.status).toBe(401);
-      expect(r.body).toEqual({ code: 'unauthenticated', message: 'ID 또는 비밀번호가 맞지 않습니다' }); // 실패 응답은 그대로
+      expect(r.body).toEqual(apiError('AUTH_INVALID_CREDENTIALS')); // 실패 응답은 그대로
       const row = await userRow(pg.db, 'rc');
       expect(row.status).toBe('stopped');
       // 잠금(10분)이 지났다고 쳐도 — 중지는 ‘다시 사용’으로만 풀린다
       await pg.db.update(U).set({ lockUntil: new Date(Date.now() - 60_000) }).where(eq(U.id, 'rc'));
       const again = await api.login('rc', PW);
       expect(again.status).toBe(401);
-      expect(again.body).toEqual({ code: 'unauthenticated', message: '사용이 중지된 계정입니다. 관리자에게 문의하세요' });
+      expect(again.body).toEqual(apiError('AUTH_ACCOUNT_STOPPED'));
       expect((await userRow(pg.db, 'rc')).status).toBe('stopped');
     });
 
@@ -239,7 +239,15 @@ describe('통합: 사용자 관리 수정 1 — 잠금 뒤 재검사 · 로그�
   });
 
   describe('TP105-04 첫 기관 담당자 예외 — 변경 뒤 대상이 사용 중 기관 담당자로 세어질 때만(Q-6)', () => {
-    const today = todayStr(), yesterday = todayStr(new Date(Date.now() - DAY));
+    // F-194 — 시험 데이터와 API 판정이 같은 ‘오늘’을 쓴다: API는 같은 프로세스에서 todayStr()(JS 시계)로 판정하므로,
+    // 시험마다 JS 시계를 그 순간에 멈춘다 — 파일을 읽을 때 정한 날짜가 자정을 넘겨 API의 오늘과 어긋나지 않는다
+    let today = '', yesterday = '';
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['Date'], now: Date.now() });
+      today = todayStr();
+      yesterday = todayStr(new Date(Date.now() - DAY));
+    });
+    afterEach(() => { vi.useRealTimers(); });
     const addOwner = (id: string, extra: Record<string, unknown> = {}, a = api, cookie = ca) => patch(id, { roles: ['modeler', 'owner'], ...extra }, a, cookie);
 
     it('[TP105-04][Q-6] 중지된 사람에게 기관 담당자를 주는 것은 예외가 아니다 — 409 needs_owner_confirm, 역할 · 감사 그대로', async () => {

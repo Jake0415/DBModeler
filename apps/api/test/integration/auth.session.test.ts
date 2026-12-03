@@ -2,8 +2,9 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { verify } from '@node-rs/argon2';
 import { and, eq } from 'drizzle-orm';
 import { schema } from '@neodb/db';
+import { apiError } from '@neodb/domain';
 import { todayStr } from '../../src/auth/session.service.js';
-import { PW, PW2, UNAUTH, addUser, appUrl, sessionCount, sid, startApi, userRow, type TestApi } from './api.js';
+import { PW, PW2, SESSION_EXPIRED, SESSION_REVOKED, STALE_SESSION, addUser, appUrl, sessionCount, sid, startApi, userRow, type TestApi } from './api.js';
 import { Ear } from './ear.js';
 import { startMigratedPg, type TestPg } from './pg.js';
 
@@ -13,7 +14,7 @@ describe('통합: 로그인 · 비밀번호 변경 · 회수 경로', () => {
   let api: TestApi;
   let ear: Ear;
   const PASSWORD = '/api/v1/auth/password';
-  const TEMP_EXPIRED = '임시 비밀번호의 유효 시간(24시간)이 지났습니다. 관리자에게 다시 발급을 요청하세요';
+  const TEMP_EXPIRED = apiError('AUTH_TEMP_PASSWORD_EXPIRED');
   const auditActs = async (id: string) => (await pg.db.select({ act: schema.auditEvents.act }).from(schema.auditEvents).where(eq(schema.auditEvents.actorId, id))).map((r) => r.act);
   /** 뒤에 커밋한 표지 알림이 도착할 때까지 — 그때까지 오지 않은 앞선 알림은 영영 오지 않는다 */
   const settle = async () => {
@@ -43,7 +44,7 @@ describe('통합: 로그인 · 비밀번호 변경 · 회수 경로', () => {
       expect(c2).not.toBe(c1);
       const old = await api.me(c1);
       expect(old.status).toBe(401);
-      expect(old.body).toEqual(UNAUTH);
+      expect(old.body).toEqual(SESSION_EXPIRED); // 로그인이 옛 세션 행을 지웠다 — 행이 없으면 만료(판정 ①)
       expect((await api.me(c2)).body).toMatchObject({ id, pwChangeRequired: false });
       expect(await sessionCount(pg.db, id)).toBe(1);
       expect((await userRow(pg.db, id)).sessRev).toBe(0); // 다른 기기의 세션까지 끊는 회수는 아니다
@@ -70,12 +71,12 @@ describe('통합: 로그인 · 비밀번호 변경 · 회수 경로', () => {
       await pg.db.update(schema.users).set({ status: 'stopped' }).where(eq(schema.users.id, id));
       await api.sessions.revokeAll(id); // 그 사이 관리자가 중지 + 회수
       const token = await pg.db.transaction((tx) => api.sessions.startLogin(tx, snap, {}));
-      expect(token).toBeNull();
+      expect(token).toEqual({ refused: 'stale' });
       expect(await sessionCount(pg.db, id)).toBe(0);
       expect((await userRow(pg.db, id)).status).toBe('stopped');
 
       const fresh = await userRow(pg.db, id); // 회수는 없었지만 중지만 된 경우에도 만들지 않는다
-      expect(await pg.db.transaction((tx) => api.sessions.startLogin(tx, fresh, {}))).toBeNull();
+      expect(await pg.db.transaction((tx) => api.sessions.startLogin(tx, fresh, {}))).toEqual({ refused: 'stale' });
       expect((await userRow(pg.db, id)).status).toBe('stopped');
     });
 
@@ -91,7 +92,7 @@ describe('통합: 로그인 · 비밀번호 변경 · 회수 경로', () => {
 
     it('[ARCH-13.6] 로그인 거부는 그대로다 — 틀린 비밀번호 · 없는 ID는 같은 문구, 5번 틀리면 잠김, 중지 · 기한 지남 · 임시 비밀번호 만료', async () => {
       const id = await addUser(pg.db, { id: 'deny' });
-      const WRONG = { code: 'unauthenticated', message: 'ID 또는 비밀번호가 맞지 않습니다' };
+      const WRONG = apiError('AUTH_INVALID_CREDENTIALS');
       expect((await api.login('no-such-id', PW)).body).toEqual(WRONG);
       expect((await api.login(id, '')).body).toEqual(WRONG);
       for (let i = 1; i <= 5; i++) {
@@ -113,11 +114,11 @@ describe('통합: 로그인 · 비밀번호 변경 · 회수 경로', () => {
       expect(await userRow(pg.db, id)).toMatchObject({ status: 'active', fails: 0, lockUntil: null });
 
       await addUser(pg.db, { id: 'deny-stop', status: 'stopped' });
-      expect((await api.login('deny-stop', PW)).body).toEqual({ code: 'unauthenticated', message: '사용이 중지된 계정입니다. 관리자에게 문의하세요' });
+      expect((await api.login('deny-stop', PW)).body).toEqual(apiError('AUTH_ACCOUNT_STOPPED'));
       await addUser(pg.db, { id: 'deny-until', until: '2020-01-31' });
-      expect((await api.login('deny-until', PW)).body).toEqual({ code: 'unauthenticated', message: '사용 기한(2020-01-31)이 지난 계정입니다. 사업 담당자나 관리자에게 기한 연장을 요청하세요' });
+      expect((await api.login('deny-until', PW)).body).toEqual(apiError('AUTH_ACCOUNT_EXPIRED', { until: '2020-01-31' }));
       await addUser(pg.db, { id: 'deny-temp', temp: true, tempUntil: new Date(Date.now() - 1000) });
-      expect((await api.login('deny-temp', PW)).body).toEqual({ code: 'unauthenticated', message: TEMP_EXPIRED });
+      expect((await api.login('deny-temp', PW)).body).toEqual(TEMP_EXPIRED);
       for (const u of ['deny-stop', 'deny-until', 'deny-temp']) expect(await sessionCount(pg.db, u)).toBe(0);
     });
   });
@@ -132,7 +133,7 @@ describe('통합: 로그인 · 비밀번호 변경 · 회수 경로', () => {
       // 바꾸기 전: 변경 전용 — 다른 일(감사 로그 보기)은 403
       const blocked = await api.call('GET', '/api/v1/audit/events', { cookie: c1 });
       expect(blocked.status).toBe(403);
-      expect(blocked.body).toEqual({ code: 'forbidden', message: '임시 비밀번호를 먼저 바꾸세요' });
+      expect(blocked.body).toEqual(apiError('SESSION_PASSWORD_CHANGE_REQUIRED'));
       expect((await api.me(c1)).body).toMatchObject({ id, pwChangeRequired: true });
 
       const done = await api.call('POST', PASSWORD, { cookie: c1, body: { current: PW, next: PW2 } });
@@ -142,10 +143,11 @@ describe('통합: 로그인 · 비밀번호 변경 · 회수 경로', () => {
       expect(c2).not.toBe(c1);
 
       // 옛 세션 ID(이 기기 · 다른 기기)는 모두 401, 회수가 전파된다
-      for (const old of [c1, other]) {
+      // 이 프로세스가 본 세션(c1)은 회수, 한 번도 쓰지 않은 세션(other)은 행이 없어 만료로 보인다(판정 ① 한계 — F-176)
+      for (const [old, want] of [[c1, SESSION_REVOKED], [other, SESSION_EXPIRED]] as const) {
         const r = await api.me(old);
         expect(r.status).toBe(401);
-        expect(r.body).toEqual(UNAUTH);
+        expect(r.body).toEqual(want);
       }
       expect(await ear.waitFor((e) => e.userId === id)).toEqual({ userId: id, rev: 1 });
       // 소비: 임시 표시 · 기한이 지워지고 한 번만 오른다
@@ -172,7 +174,8 @@ describe('통합: 로그인 · 비밀번호 변경 · 회수 경로', () => {
       ]);
       expect(rs.map((r) => r.status).sort()).toEqual([200, 401]);
       const won = rs.findIndex((r) => r.status === 200);
-      expect(rs[1 - won]!.body).toEqual(UNAUTH);
+      // 진 쪽: 가드를 지난 뒤 회수를 만나면 stale, 이긴 쪽 커밋 뒤에 가드에 닿으면 세션 행이 없어 만료
+      expect([STALE_SESSION, SESSION_EXPIRED]).toContainEqual(rs[1 - won]!.body);
       const u = await userRow(pg.db, id);
       expect(u.sessRev).toBe(1); // 한 번만 올랐다
       expect(await verify(u.pwHash!, NEXT[won]!)).toBe(true);
@@ -226,7 +229,7 @@ describe('통합: 로그인 · 비밀번호 변경 · 회수 경로', () => {
       await pg.db.update(schema.users).set({ pwTempUntil: new Date(Date.now() - 1000) }).where(eq(schema.users.id, id));
       const r = await api.call('POST', PASSWORD, { cookie: c, body: { current: PW, next: PW2 } });
       expect(r.status).toBe(401);
-      expect(r.body).toEqual({ code: 'unauthenticated', message: TEMP_EXPIRED });
+      expect(r.body).toEqual(TEMP_EXPIRED);
       const u = await userRow(pg.db, id);
       expect(u).toMatchObject({ pwTemp: true, sessRev: 0 });
       expect(await verify(u.pwHash!, PW)).toBe(true);
@@ -236,12 +239,12 @@ describe('통합: 로그인 · 비밀번호 변경 · 회수 경로', () => {
       const id = await addUser(pg.db, { id: 'rules' });
       const c = (await api.login(id, PW)).cookie!;
       const tryIt = (current: string, next: string) => api.call('POST', PASSWORD, { cookie: c, body: { current, next } });
-      expect((await tryIt('Wrong!pass1', PW2)).body).toMatchObject({ code: 'wrong_password', field: 'current' });
+      expect((await tryIt('Wrong!pass1', PW2)).body).toMatchObject({ code: 'AUTH_PASSWORD_MISMATCH', field: 'current' });
       const weak = await tryIt(PW, 'short');
       expect(weak.status).toBe(400);
-      expect(weak.body).toMatchObject({ code: 'weak_password', field: 'next' });
-      expect((await tryIt(PW, 'Has!rules2027')).body).toMatchObject({ code: 'weak_password' }); // ID 포함 금지
-      expect((await tryIt(PW, PW)).body).toMatchObject({ code: 'same_password', field: 'next' });
+      expect(weak.body).toMatchObject({ code: 'AUTH_PASSWORD_WEAK', field: 'next' });
+      expect((await tryIt(PW, 'Has!rules2027')).body).toMatchObject({ code: 'AUTH_PASSWORD_WEAK', detail: { rules: ['contains_id'] } }); // ID 포함 금지
+      expect((await tryIt(PW, PW)).body).toMatchObject({ code: 'AUTH_PASSWORD_SAME', field: 'next' });
       expect((await userRow(pg.db, id)).sessRev).toBe(0);
       expect((await api.me(c)).status).toBe(200);
       expect((await api.call('POST', PASSWORD, { body: { current: PW, next: PW2 } })).status).toBe(401); // 세션 없이
@@ -255,7 +258,7 @@ describe('통합: 로그인 · 비밀번호 변경 · 회수 경로', () => {
       await pg.db.update(schema.users).set({ status: 'stopped' }).where(eq(schema.users.id, id)); // 회수 없이 상태만 바뀐 경우(방어)
       const r = await api.me(c1);
       expect(r.status).toBe(401);
-      expect(r.body).toEqual(UNAUTH);
+      expect(r.body).toEqual(SESSION_REVOKED);
       expect(await ear.waitFor((e) => e.userId === id)).toEqual({ userId: id, rev: 1 });
       expect((await userRow(pg.db, id)).sessRev).toBe(1);
       expect(await sessionCount(pg.db, id)).toBe(0);
@@ -314,7 +317,7 @@ describe('통합: 로그인 · 비밀번호 변경 · 회수 경로', () => {
       expect(api.revs.latest(id)).toBeUndefined();
       const r = await api.me(c);
       expect(r.status).toBe(401);
-      expect(r.body).toEqual(UNAUTH);
+      expect(r.body).toEqual(SESSION_REVOKED);
     });
 
     it('[ARCH-13.6] 유휴 · 절대 만료는 그 세션만 끝낸다 — 그 사람의 다른 세션과 rev는 그대로', async () => {
