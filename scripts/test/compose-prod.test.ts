@@ -16,13 +16,15 @@ const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const COMPOSE = 'infra/compose.prod.yml';
 const TAG = '0.1.0-b20261203';
 const read = (p: string) => readFileSync(join(ROOT, p), 'utf8');
-const policy = (cfg: unknown): string[] => checkComposePolicy(cfg);
+/** 정책 검사 — 비밀 파일의 실제 경로도 NEODB_SECRETS_DIR와 견준다(TP118-04) */
+const policy = (cfg: unknown): string[] => checkComposePolicy(cfg, PROD_POLICY, { secretsDir });
 
 let secretsDir = '';
 function composeConfig(env: Record<string, string | undefined>, format: 'json' | 'yaml' = 'json') {
   const full: Record<string, string | undefined> = { ...process.env, COMPOSE_PROJECT_NAME: undefined, COMPOSE_FILE: undefined, NEODB_VERSION: undefined, NEODB_SECRETS_DIR: undefined, ...env };
   for (const k of Object.keys(full)) if (full[k] === undefined) delete full[k];
-  return spawnSync('docker', ['compose', '-f', COMPOSE, 'config', '--format', format], { cwd: ROOT, env: full as NodeJS.ProcessEnv, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
+  // 모든 프로필을 켠 config — 프로필 뒤에 숨긴 서비스도 정책 검사에 들어온다(TP118-04)
+  return spawnSync('docker', ['compose', '-f', COMPOSE, '--profile', '*', 'config', '--format', format], { cwd: ROOT, env: full as NodeJS.ProcessEnv, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
 }
 const goodEnv = () => ({ NEODB_VERSION: TAG, NEODB_SECRETS_DIR: secretsDir });
 // 실제 docker 호출은 한 번만 — 시험마다 사본을 받는다(단위 시험 시간)
@@ -186,11 +188,51 @@ describe('[T-P1-18] checkComposePolicy — 틀린 compose를 잡는다(정책 �
     ['표에 없는 서비스', (c) => { c.services.adminer = { image: 'adminer:latest' }; }, /서비스 adminer: 정책 표에 없는 서비스/],
     ['표에 없는 볼륨', (c) => { c.volumes.extra = { name: 'x' }; }, /볼륨 extra: 정책 표에 없는 볼륨/],
     ['서비스 빠짐', (c) => { delete c.services['db-migrate']; }, /서비스 db-migrate: 정의가 없습니다/],
+    // TP118-04 — 비밀 파일의 실제 경로 · 볼륨 · 네트워크 옵션 · 프로필 · 진입점으로 정책을 비껴가는 길
+    ['api가 읽는 app 비밀이 소유 계정 파일을 가리킴', (c) => { c.secrets['neodb-secret-db-app'].file = c.secrets['neodb-secret-db-owner'].file; }, /비밀 neodb-secret-db-app: 파일이 비밀 이름과 다릅니다\(지금 neodb-secret-db-owner\)/],
+    ['비밀 파일이 NEODB_SECRETS_DIR 밖', (c) => { c.secrets['neodb-secret-db-super'].file = join(tmpdir(), 'elsewhere', 'neodb-secret-db-super'); }, /비밀 neodb-secret-db-super: 파일이 NEODB_SECRETS_DIR 바로 아래가 아닙니다/],
+    ['비밀 파일이 NEODB_SECRETS_DIR의 하위 폴더', (c) => { c.secrets['neodb-secret-db-super'].file = join(secretsDir, 'sub', 'neodb-secret-db-super'); }, /비밀 neodb-secret-db-super: 파일이 NEODB_SECRETS_DIR 바로 아래가 아닙니다/],
+    ['external 비밀', (c) => { c.secrets['neodb-secret-db-app'] = { name: 'shared-secret', external: true }; }, /비밀 neodb-secret-db-app: external 비밀은 쓰지 않습니다/],
+    ['표에 없는 비밀', (c) => { c.secrets['neodb-secret-extra'] = { name: 'x', file: join(secretsDir, 'neodb-secret-extra') }; }, /비밀 neodb-secret-extra: 정책 표에 없는 비밀입니다/],
+    ['비밀 정의가 빠짐', (c) => { delete c.secrets['neodb-secret-db-ro-scram']; }, /비밀 neodb-secret-db-ro-scram: 정의가 없습니다/],
+    ['볼륨 driver_opts로 호스트 경로를 붙임', (c) => { c.volumes['neodb-files'].driver_opts = { type: 'none', o: 'bind', device: '/etc' }; }, /볼륨 neodb-files: driver_opts\(type, o, device\)/],
+    ['볼륨 드라이버가 local이 아님', (c) => { c.volumes['neodb-pgdata'].driver = 'nfs'; }, /볼륨 neodb-pgdata: 드라이버가 local이 아닙니다/],
+    ['external 볼륨', (c) => { c.volumes['neodb-pgdata'].external = true; }, /볼륨 neodb-pgdata: external 볼륨은 쓰지 않습니다/],
+    ['볼륨의 하위 경로만 붙임', (c) => { c.services.api.volumes[0].volume = { subpath: 'x' }; }, /서비스 api: 볼륨 neodb-files에 옵션\(subpath\)/],
+    ['네트워크 드라이버가 bridge가 아님', (c) => { c.networks['neodb-net-data'].driver = 'macvlan'; }, /네트워크 neodb-net-data: 드라이버가 bridge가 아닙니다/],
+    ['네트워크 driver_opts', (c) => { c.networks['neodb-net-app'].driver_opts = { 'com.docker.network.bridge.enable_ip_masquerade': 'true' }; }, /네트워크 neodb-net-app: driver_opts/],
+    ['늘 띄우는 서비스를 프로필 뒤에 둠', (c) => { c.services.api.profiles = ['manual']; }, /서비스 api: profiles\(manual\)/],
+    ['프로필로만 뜨는 표 밖 서비스', (c) => { c.services.debug = { image: 'busybox:1', profiles: ['debug'], ports: [{ target: 80, published: '8080' }] }; }, /서비스 debug: 정책 표에 없는 서비스/],
+    ['진입점을 바꿈(비밀 파일 권한 검사 우회)', (c) => { c.services.api.entrypoint = ['node']; }, /서비스 api: entrypoint/],
+    ['security_opt에 완화 항목', (c) => { c.services.api.security_opt.push('seccomp=unconfined'); }, /서비스 api: security_opt에 다른 항목\(seccomp=unconfined\)/],
+    ['다른 컨테이너의 볼륨을 통째로 붙임', (c) => { c.services.api.volumes_from = ['postgres']; }, /서비스 api: volumes_from/],
+    ['장치를 붙임', (c) => { c.services.postgres.devices = [{ source: '/dev/sda', target: '/dev/sda' }]; }, /서비스 postgres: devices/],
   ];
   it.each(cases)('[T-P1-18] %s → 위반으로 잡힌다', (_title, mutate, expected) => {
     const cfg = clone(loadConfig());
     mutate(cfg);
     expect(policy(cfg).join('\n')).toMatch(expected);
+  });
+
+  it('[T-P1-18] 프로필 뒤에 숨긴 서비스는 기본 config에 나오지 않는다 — 모든 프로필을 켠 config(--profile "*")로 봐야 잡힌다(TP118-04)', { timeout: 60_000 }, () => {
+    const extra = join(secretsDir, 'profile-override.yml');
+    writeFileSync(extra, ['services:', '  debug:', '    image: busybox:1.36', '    profiles: [debug]', '    ports: ["8080:80"]', '    networks: [neodb-net-data]', ''].join('\n'));
+    const config = (all: boolean) => spawnSync('docker', ['compose', '-f', COMPOSE, '-f', extra, ...(all ? ['--profile', '*'] : []), 'config', '--format', 'json'], { cwd: ROOT, env: { ...process.env, ...goodEnv() }, encoding: 'utf8' });
+    const plain = config(false);
+    const all = config(true);
+    expect([plain.status, all.status]).toEqual([0, 0]);
+    expect(Object.keys(JSON.parse(plain.stdout).services)).not.toContain('debug');
+    expect(policy(JSON.parse(plain.stdout))).toEqual([]);
+    const found = policy(JSON.parse(all.stdout)).join('\n');
+    expect(found).toMatch(/서비스 debug: 정책 표에 없는 서비스/);
+  });
+
+  it('[T-P1-18] 비밀 폴더를 주지 않아도 파일 이름 · 한 폴더 규칙은 본다', () => {
+    const cfg = clone(loadConfig());
+    expect(checkComposePolicy(cfg)).toEqual([]);
+    cfg.secrets['neodb-secret-db-app'].file = join(tmpdir(), 'other', 'neodb-secret-db-app');
+    expect((checkComposePolicy(cfg) as string[]).join('\n')).toMatch(/비밀 neodb-secret-db-app: 다른 비밀 파일과 폴더가 다릅니다/);
+    expect((checkComposePolicy(clone(loadConfig()), PROD_POLICY, { secretsDir: 'relative/dir' }) as string[]).join('\n')).toMatch(/NEODB_SECRETS_DIR은 절대 경로여야 합니다/);
   });
 
   it('[T-P1-18] 빈 compose는 통과가 아니다 — 서비스 · 네트워크 · 볼륨이 모두 없다고 나온다', () => {
@@ -350,6 +392,11 @@ describe('[T-P1-18] SCRAM-SHA-256 검증값(F-147) · 비밀 누출 찾기', () 
     expect(findSecretLeaks(`postgres://neodb_app:${encodeURIComponent(secrets.app)}@h/db`, secrets)).toEqual(['app']);
     expect(findSecretLeaks(`postgres://neodb_app:${(percentEncodeAll(secrets.app) as string).toUpperCase()}@h/db`, secrets)).toEqual(['app']);
     expect(findSecretLeaks(Buffer.from(secrets.owner).toString('base64'), secrets)).toEqual(['owner']);
+    // JSON 문자열 안(docker inspect · compose config --format json)에서는 " · 역슬래시가 이스케이프된다 — 그 꼴 · Base64 URL 꼴도 찾는다(TP118-07)
+    const tricky = { quoted: `Quote"and${String.fromCharCode(92)}slash-1234` };
+    expect(findSecretLeaks(JSON.stringify({ Env: [`PW=${tricky.quoted}`] }), tricky)).toEqual(['quoted']);
+    expect(findSecretLeaks(Buffer.from(secrets.app).toString('base64url'), secrets)).toEqual(['app']);
+    expect(findSecretLeaks(`x ${encodeURIComponent(secrets.app).toLowerCase()} y`, secrets)).toEqual(['app']);
     expect(findSecretLeaks('abc abc', secrets)).toEqual([]);
     expect(findSecretLeaks(undefined, secrets)).toEqual([]);
     expect(percentEncodeAll('a@')).toBe('%61%40');
