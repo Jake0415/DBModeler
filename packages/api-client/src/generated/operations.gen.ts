@@ -3,7 +3,7 @@
 
 import type { ErrorCode } from '@neodb/domain';
 import type { PermId } from '@neodb/rules';
-import type { AuditLogListEventsData, AuditLogListEventsResponses, AuthChangePasswordData, AuthChangePasswordResponses, AuthGetMeData, AuthGetMeResponses, AuthLoginData, AuthLoginResponses, AuthLogoutData, AuthLogoutResponses } from './types.gen.js';
+import type { AuditLogListEventsData, AuditLogListEventsResponses, AuthChangePasswordData, AuthChangePasswordResponses, AuthGetMeData, AuthGetMeResponses, AuthLoginData, AuthLoginResponses, AuthLogoutData, AuthLogoutResponses, IamCreateUserData, IamCreateUserResponses, IamGetUserData, IamGetUserResponses, IamListUsersData, IamListUsersResponses, IamResetUserPasswordData, IamResetUserPasswordResponses, IamResumeUserData, IamResumeUserResponses, IamStopUserData, IamStopUserResponses, IamUnlockUserData, IamUnlockUserResponses, IamUpdateUserData, IamUpdateUserResponses } from './types.gen.js';
 
 /** 권한 표시(x-perm) — 권한 id · 권한 id 배열(그중 하나면 됨, 서비스가 다시 판정) · 공개 · 로그인만 */
 export type OperationPerm = PermId | readonly PermId[] | '@public' | '@session';
@@ -23,6 +23,14 @@ export const OPERATIONS = {
   authGetMe: { method: "GET", url: "/api/v1/auth/me", perm: "@session", errors: ["AUTH_REQUIRED", "SESSION_EXPIRED", "SESSION_REVOKED"] },
   authLogin: { method: "POST", url: "/api/v1/auth/login", perm: "@public", errors: ["AUTH_INVALID_CREDENTIALS", "AUTH_ACCOUNT_LOCKED", "AUTH_ACCOUNT_STOPPED", "AUTH_ACCOUNT_EXPIRED", "AUTH_TEMP_PASSWORD_EXPIRED", "SESSION_ORIGIN_MISMATCH"] },
   authLogout: { method: "POST", url: "/api/v1/auth/logout", perm: "@session", errors: ["AUTH_REQUIRED", "SESSION_EXPIRED", "SESSION_REVOKED", "SESSION_ORIGIN_MISMATCH"] },
+  iamCreateUser: { method: "POST", url: "/api/v1/users", perm: "users", errors: ["AUTH_REQUIRED", "SESSION_EXPIRED", "SESSION_REVOKED", "SESSION_PASSWORD_CHANGE_REQUIRED", "SESSION_ORIGIN_MISMATCH", "FORBIDDEN", "FORBIDDEN_STALE_PERMISSION", "VALIDATION_REQUIRED_INPUT", "VALIDATION_REQUIRED_SELECT", "VALIDATION_FORMAT", "VALIDATION_MALFORMED", "CONFLICT_DUPLICATE", "CONFLICT_STATE", "SERVER_AUDIT_FAILED"] },
+  iamGetUser: { method: "GET", url: "/api/v1/users/{id}", perm: "users", errors: ["AUTH_REQUIRED", "SESSION_EXPIRED", "SESSION_REVOKED", "SESSION_PASSWORD_CHANGE_REQUIRED", "FORBIDDEN", "NOT_FOUND"] },
+  iamListUsers: { method: "GET", url: "/api/v1/users", perm: "users", errors: ["AUTH_REQUIRED", "SESSION_EXPIRED", "SESSION_REVOKED", "SESSION_PASSWORD_CHANGE_REQUIRED", "FORBIDDEN", "VALIDATION_MALFORMED"] },
+  iamResetUserPassword: { method: "POST", url: "/api/v1/users/{id}/password-reset", perm: "users", errors: ["AUTH_REQUIRED", "SESSION_EXPIRED", "SESSION_REVOKED", "SESSION_PASSWORD_CHANGE_REQUIRED", "SESSION_ORIGIN_MISMATCH", "FORBIDDEN", "FORBIDDEN_STALE_PERMISSION", "FORBIDDEN_SELF_ROLE_CHANGE", "NOT_FOUND", "CONFLICT_STATE", "SERVER_AUDIT_FAILED"] },
+  iamResumeUser: { method: "POST", url: "/api/v1/users/{id}/resume", perm: "users", errors: ["AUTH_REQUIRED", "SESSION_EXPIRED", "SESSION_REVOKED", "SESSION_PASSWORD_CHANGE_REQUIRED", "SESSION_ORIGIN_MISMATCH", "FORBIDDEN", "FORBIDDEN_STALE_PERMISSION", "FORBIDDEN_SELF_ROLE_CHANGE", "NOT_FOUND", "CONFLICT_STATE", "SERVER_AUDIT_FAILED"] },
+  iamStopUser: { method: "POST", url: "/api/v1/users/{id}/stop", perm: "users", errors: ["AUTH_REQUIRED", "SESSION_EXPIRED", "SESSION_REVOKED", "SESSION_PASSWORD_CHANGE_REQUIRED", "SESSION_ORIGIN_MISMATCH", "FORBIDDEN", "FORBIDDEN_STALE_PERMISSION", "FORBIDDEN_SELF_ROLE_CHANGE", "VALIDATION_REQUIRED_INPUT", "VALIDATION_FORMAT", "VALIDATION_MALFORMED", "NOT_FOUND", "CONFLICT_STATE", "SERVER_AUDIT_FAILED"] },
+  iamUnlockUser: { method: "POST", url: "/api/v1/users/{id}/unlock", perm: "users", errors: ["AUTH_REQUIRED", "SESSION_EXPIRED", "SESSION_REVOKED", "SESSION_PASSWORD_CHANGE_REQUIRED", "SESSION_ORIGIN_MISMATCH", "FORBIDDEN", "FORBIDDEN_STALE_PERMISSION", "FORBIDDEN_SELF_ROLE_CHANGE", "NOT_FOUND", "CONFLICT_STATE", "SERVER_AUDIT_FAILED"] },
+  iamUpdateUser: { method: "PATCH", url: "/api/v1/users/{id}", perm: "users", errors: ["AUTH_REQUIRED", "SESSION_EXPIRED", "SESSION_REVOKED", "SESSION_PASSWORD_CHANGE_REQUIRED", "SESSION_ORIGIN_MISMATCH", "FORBIDDEN", "FORBIDDEN_STALE_PERMISSION", "FORBIDDEN_SELF_ROLE_CHANGE", "VALIDATION_REQUIRED_INPUT", "VALIDATION_REQUIRED_SELECT", "VALIDATION_FORMAT", "VALIDATION_MALFORMED", "NOT_FOUND", "CONFLICT_DUPLICATE", "CONFLICT_STATE", "SERVER_AUDIT_FAILED"] },
 } as const satisfies Record<string, OperationMeta>;
 
 export type OperationId = keyof typeof OPERATIONS;
@@ -34,4 +42,12 @@ export interface OperationTypes {
   authGetMe: { data: AuthGetMeData; responses: AuthGetMeResponses };
   authLogin: { data: AuthLoginData; responses: AuthLoginResponses };
   authLogout: { data: AuthLogoutData; responses: AuthLogoutResponses };
+  iamCreateUser: { data: IamCreateUserData; responses: IamCreateUserResponses };
+  iamGetUser: { data: IamGetUserData; responses: IamGetUserResponses };
+  iamListUsers: { data: IamListUsersData; responses: IamListUsersResponses };
+  iamResetUserPassword: { data: IamResetUserPasswordData; responses: IamResetUserPasswordResponses };
+  iamResumeUser: { data: IamResumeUserData; responses: IamResumeUserResponses };
+  iamStopUser: { data: IamStopUserData; responses: IamStopUserResponses };
+  iamUnlockUser: { data: IamUnlockUserData; responses: IamUnlockUserResponses };
+  iamUpdateUser: { data: IamUpdateUserData; responses: IamUpdateUserResponses };
 }
