@@ -110,7 +110,7 @@
 | T-P1-11a | E2E 기반 설정(Playwright · e2e:db:prepare · Test Agents) | P1 기반 | 계약 | L2 | 수정 | 수정 1 | claude-opus-5-5 · xhigh | [지시서](specs/T-P1-11a.md) · Task task_09f6957b228d · Dispatch ctx_ef33ba30706e · worktree t-p1-11a · 잠금 파일 변경(병합 뒤 main npm install) · 조정자 판정: 판 하나 · 루트 .mcp.json 커밋 금지(사람 확인) · 11과의 경계(F-069 · F-078 · TEMPLATE 초기화 스크립트 소유)는 T-P1-11 지시서 때 정함 · 구현 끝(1fd4e3f · G1 c02b108 통과 1032) · 리뷰 Sol medium · F-179 · F-180 · Q-7 · 리뷰 1: 높음 4(TP111A-01 ~ 04 실행 위치 · 접속 대상 · 임시 비밀번호 출력 · --write-env) · 중간 2 → F-181 · [수정 1](specs/T-P1-11a-fix1.md) |
 | T-P1-05 | 사용자 · 역할 · 담당 관리 API(자기 보호 · 마지막 Admin) | P1 기반 | BE | L2 | 구현 | 처음 | claude-opus-5-5 · high | [지시서](specs/T-P1-05.md) · Task task_842eb01233c0 · Dispatch ctx_60e39f2fc4f3 · worktree t-p1-05 · 높은 역할 부여는 Q-6 보류(임시 409) · F-171 · F-172 |
 | T-P1-18 | 운영 compose · 이미지(api · postgres) | P1 기반 | 계약(infra) | L3 | 구현 | 처음 | claude-fable-5-2 · high | [지시서](specs/T-P1-18.md) · Task task_55dee07be029 · Dispatch ctx_a2de5e844507 · worktree t-p1-18 · F-173 · F-174 · 끝나면 T-P1-15(이미지 목록 이어받음) |
-| T-P1-08 | 로그인 · 임시 비밀번호 변경 · 오류 화면(SC-56 · 57) | P1 기반 | FE | L2 | 구현 | 처음 | claude-opus-5-5 · high | [지시서](specs/T-P1-08.md) · Task task_5c897d316e24 · Dispatch ctx_01a3220bdab5 · worktree t-p1-08 · F-148 · F-159 포함 · F-175 · 다음 빈 자리 = F-138(+F-111 · F-175) BE 작업 |
+| T-P1-08 | 로그인 · 임시 비밀번호 변경 · 오류 화면(SC-56 · 57) | P1 기반 | FE | L2 | 리뷰 | 처음 | claude-opus-5-5 · high | [지시서](specs/T-P1-08.md) · Task task_5c897d316e24 · Dispatch ctx_01a3220bdab5 · worktree t-p1-08 · F-148 · F-159 포함 · F-175 · 다음 빈 자리 = F-138(+F-111 · F-175) BE 작업 · 구현 끝(2aafe50 · 8c41c59 · G1 3461762 통과 1093) · 리뷰 Sol medium · UX 비교 Opus high |
 
 상태: 준비됨 · 계약 · 구현 · 리뷰 · 수정 · E2E · 병합됨 · 보류 · 대기(의존)
 
