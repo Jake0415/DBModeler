@@ -4,6 +4,8 @@
  * 로그아웃: authLogout(POST /api/v1/auth/logout, apps/api auth.controller.ts 72~79줄) — 성공이거나 이미 세션이 없으면(401)
  * 세션 캐시를 비우고 /login. 그 밖의 실패(서버 오류 · 네트워크)는 서버 세션이 남아 있을 수 있어 이동하지 않고,
  * 메뉴에 이유(§11.2 실패 문구)를 보이고 [로그아웃 다시 시도]로 바꾼다.
+ * 요청이 예외로 끝나도(응답 본문 읽기 실패 · 예상 못 한 throw) 같다 — 서버가 처리했는지 알 수 없으니 캐시를 지우지 않고,
+ * 진행 상태는 finally에서 반드시 풀어 다시 시도할 수 있게 한다(이미 로그아웃됐으면 다시 시도가 401 → /login).
  */
 import { useId, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
@@ -20,18 +22,25 @@ export function UserMenu() {
   const errId = useId();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const requestLogout = () => api.call('authLogout', {});
   const logout = async () => {
     if (busy) return;
     setBusy(true);
     setError(null);
-    const r = await api.call('authLogout', {});
-    setBusy(false);
-    if (r.ok || r.status === 401) {
+    let r: Awaited<ReturnType<typeof requestLogout>> | undefined;
+    try {
+      r = await requestLogout();
+    } catch {
+      r = undefined; // 결과를 모른다 — 아래에서 실패로 안내
+    } finally {
+      setBusy(false);
+    }
+    if (r && (r.ok || r.status === 401)) {
       qc.clear();
       void nav('/login', { replace: true });
       return;
     }
-    setError(failureText('로그아웃', r.error));
+    setError(failureText('로그아웃', r?.error));
   };
   return (
     <DropMenu

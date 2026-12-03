@@ -127,26 +127,29 @@ function rejectingBody(status: number): Response {
   return res;
 }
 
-/** 첫 authLogout 호출에서만 api.call 자체가 던진다(fetch까지 가지 않음) */
-function throwingOnce(real: ApiClient): ApiClient {
-  let thrown = false;
+/** 첫 authLogout 호출에서만 api.call 자체가 실패한다(fetch까지 가지 않음) — sync: 부르는 자리에서 던짐 · async: 거부된 약속 */
+const failingOnce = (how: 'sync' | 'async') => (real: ApiClient): ApiClient => {
+  let failed = false;
   const call: ApiClient['call'] = (id, args) => {
-    if (id === 'authLogout' && !thrown) {
-      thrown = true;
-      throw new Error('예상 못 한 오류');
+    if (id === 'authLogout' && !failed) {
+      failed = true;
+      const e = new Error('예상 못 한 오류');
+      if (how === 'sync') throw e;
+      return Promise.reject(e);
     }
     return real.call(id, args);
   };
   return { ...real, call };
-}
+};
 
 describe('로그아웃 요청이 예외로 끝날 때 — TP107-05', () => {
   /** 실패: 진행 상태가 풀리고 · 이유(role=alert) · 캐시 그대로 · 이동 없음 → 다시 시도하면 /login */
-  async function failsThenRetries(view: ReturnType<typeof renderApp>, sentAfterRetry: number) {
+  /** pending = 응답을 기다리는 동안이 있는가(부르는 자리에서 바로 던지면 기다림 없이 곧바로 풀린다) */
+  async function failsThenRetries(view: ReturnType<typeof renderApp>, sentAfterRetry: number, pending = true) {
     const menu = await openUserMenu();
     const item = within(menu).getByRole('menuitem', { name: '로그아웃' });
     fireEvent.click(item);
-    expect(item.getAttribute('aria-busy')).toBe('true');
+    expect(item.getAttribute('aria-busy')).toBe(pending ? 'true' : null);
     const alert = await within(menu).findByRole('alert');
     expect(alert.textContent).toBe(TEMPORARY);
     expect(checkMessageForm(alert.textContent!, 'failure')).toEqual([]);
@@ -177,9 +180,15 @@ describe('로그아웃 요청이 예외로 끝날 때 — TP107-05', () => {
     await failsThenRetries(view, 2);
   });
 
-  it('예상 못 한 throw(api.call이 던짐) → 진행 상태 해제 · 이유 · 다시 시도', async () => {
-    const view = renderApp('/', server([{ status: 200, body: { ok: true } }]), undefined, throwingOnce);
-    await failsThenRetries(view, 1); // 첫 시도는 fetch 전에 던져서 요청은 다시 시도 한 번뿐
+  // 아래 둘: 첫 시도는 fetch 전에 실패해서 실제로 나간 요청은 다시 시도 한 번뿐
+  it('예상 못 한 throw(api.call이 부르는 자리에서 던짐) → 진행 상태가 남지 않음 · 이유 · 다시 시도', async () => {
+    const view = renderApp('/', server([{ status: 200, body: { ok: true } }]), undefined, failingOnce('sync'));
+    await failsThenRetries(view, 1, false);
+  });
+
+  it('예상 못 한 거부(api.call의 약속이 거부됨) → 진행 상태 해제 · 이유 · 다시 시도', async () => {
+    const view = renderApp('/', server([{ status: 200, body: { ok: true } }]), undefined, failingOnce('async'));
+    await failsThenRetries(view, 1);
   });
 });
 
