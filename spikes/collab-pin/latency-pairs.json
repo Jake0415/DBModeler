@@ -1,0 +1,293 @@
+{
+ "note": "같은 문서 쓰기 지연을 직렬화 전 서버(커밋 f9e4ae8의 src/collab.ts)와 지금 서버로 번갈아 잰 값 — README ‘직렬화의 비용’ 표의 마지막 열. 재는 법: src/bench-latency.ts 머리말(npm run bench:latency). 세 번째 쌍의 기준값 = baseline-f9e4ae8.json, 지금 값 = result.json의 writeLatency.now(npm run bench가 잰 것)",
+ "options": {
+  "entities": 300,
+  "rounds": 3,
+  "clients": 10,
+  "updates": 200,
+  "paceMs": 10,
+  "connections": 8,
+  "bursts": 200
+ },
+ "runs": [
+  {
+   "pair": 1,
+   "server": "f9e4ae8",
+   "measuredAt": "2026-12-03T03:51:01.512Z",
+   "separateSockets": {
+    "rejected": 0,
+    "judgedMs": {
+     "p50": 0.208,
+     "p95": 0.696,
+     "max": 3.102,
+     "mean": 0.28
+    },
+    "ackedMs": {
+     "p50": 2.627,
+     "p95": 5.372,
+     "max": 12.55,
+     "mean": 2.911
+    }
+   },
+   "sameSocket": {
+    "rejected": 0,
+    "judgedMs": {
+     "p50": 0.669,
+     "p95": 1.342,
+     "max": 10.891,
+     "mean": 0.782
+    },
+    "firstInBurstMs": {
+     "p50": 0.442,
+     "p95": 0.841,
+     "max": 10.032,
+     "mean": 0.535
+    },
+    "lastInBurstMs": {
+     "p50": 0.89,
+     "p95": 1.652,
+     "max": 10.891,
+     "mean": 1.022
+    }
+   },
+   "serial": null
+  },
+  {
+   "pair": 1,
+   "server": "now",
+   "measuredAt": "2026-12-03T03:51:18.247Z",
+   "separateSockets": {
+    "rejected": 0,
+    "judgedMs": {
+     "p50": 0.225,
+     "p95": 0.868,
+     "max": 10.454,
+     "mean": 0.331
+    },
+    "ackedMs": {
+     "p50": 2.722,
+     "p95": 5.643,
+     "max": 30.153,
+     "mean": 3.166
+    }
+   },
+   "sameSocket": {
+    "rejected": 0,
+    "judgedMs": {
+     "p50": 0.703,
+     "p95": 1.485,
+     "max": 11.751,
+     "mean": 0.838
+    },
+    "firstInBurstMs": {
+     "p50": 0.355,
+     "p95": 0.693,
+     "max": 10.855,
+     "mean": 0.473
+    },
+    "lastInBurstMs": {
+     "p50": 1.065,
+     "p95": 1.824,
+     "max": 11.751,
+     "mean": 1.189
+    }
+   },
+   "serial": {
+    "entered": 4800,
+    "waited": 4200,
+    "maxWaiting": 7,
+    "waitMs": 1867.7371999999823,
+    "waitMaxMs": 2.15270000000055,
+    "heldMs": 549.2675999999724,
+    "heldMaxMs": 1.7083000000002357,
+    "unjudged": 0
+   }
+  },
+  {
+   "pair": 2,
+   "server": "f9e4ae8",
+   "measuredAt": "2026-12-03T03:51:35.637Z",
+   "separateSockets": {
+    "rejected": 0,
+    "judgedMs": {
+     "p50": 0.2,
+     "p95": 0.76,
+     "max": 23.318,
+     "mean": 0.359
+    },
+    "ackedMs": {
+     "p50": 2.531,
+     "p95": 5.212,
+     "max": 51.601,
+     "mean": 3.041
+    }
+   },
+   "sameSocket": {
+    "rejected": 0,
+    "judgedMs": {
+     "p50": 0.636,
+     "p95": 1.258,
+     "max": 9.668,
+     "mean": 0.752
+    },
+    "firstInBurstMs": {
+     "p50": 0.409,
+     "p95": 0.778,
+     "max": 9.277,
+     "mean": 0.521
+    },
+    "lastInBurstMs": {
+     "p50": 0.813,
+     "p95": 1.479,
+     "max": 9.668,
+     "mean": 0.974
+    }
+   },
+   "serial": null
+  },
+  {
+   "pair": 2,
+   "server": "now",
+   "measuredAt": "2026-12-03T03:51:52.628Z",
+   "separateSockets": {
+    "rejected": 0,
+    "judgedMs": {
+     "p50": 0.23,
+     "p95": 1.049,
+     "max": 18.761,
+     "mean": 0.457
+    },
+    "ackedMs": {
+     "p50": 2.71,
+     "p95": 6.747,
+     "max": 44.372,
+     "mean": 3.407
+    }
+   },
+   "sameSocket": {
+    "rejected": 0,
+    "judgedMs": {
+     "p50": 0.712,
+     "p95": 1.49,
+     "max": 13.536,
+     "mean": 0.832
+    },
+    "firstInBurstMs": {
+     "p50": 0.372,
+     "p95": 0.76,
+     "max": 12.532,
+     "mean": 0.464
+    },
+    "lastInBurstMs": {
+     "p50": 1.066,
+     "p95": 1.753,
+     "max": 13.536,
+     "mean": 1.185
+    }
+   },
+   "serial": {
+    "entered": 4800,
+    "waited": 4200,
+    "maxWaiting": 7,
+    "waitMs": 1886.9406000000577,
+    "waitMaxMs": 1.7788000000000466,
+    "heldMs": 551.1729999999948,
+    "heldMaxMs": 0.834500000000844,
+    "unjudged": 0
+   }
+  },
+  {
+   "pair": 3,
+   "server": "f9e4ae8",
+   "measuredAt": "2026-12-03T03:52:10.494Z",
+   "separateSockets": {
+    "rejected": 0,
+    "judgedMs": {
+     "p50": 0.214,
+     "p95": 0.867,
+     "max": 12.7,
+     "mean": 0.353
+    },
+    "ackedMs": {
+     "p50": 2.677,
+     "p95": 6.083,
+     "max": 43.763,
+     "mean": 3.254
+    }
+   },
+   "sameSocket": {
+    "rejected": 0,
+    "judgedMs": {
+     "p50": 0.654,
+     "p95": 1.24,
+     "max": 12.675,
+     "mean": 0.77
+    },
+    "firstInBurstMs": {
+     "p50": 0.437,
+     "p95": 0.779,
+     "max": 12.291,
+     "mean": 0.527
+    },
+    "lastInBurstMs": {
+     "p50": 0.87,
+     "p95": 1.502,
+     "max": 12.675,
+     "mean": 1.004
+    }
+   },
+   "serial": null
+  },
+  {
+   "pair": 3,
+   "server": "now",
+   "measuredAt": "2026-12-03T03:53:50.483Z",
+   "separateSockets": {
+    "rejected": 0,
+    "judgedMs": {
+     "p50": 0.174,
+     "p95": 0.369,
+     "max": 10.855,
+     "mean": 0.243
+    },
+    "ackedMs": {
+     "p50": 2.424,
+     "p95": 4.54,
+     "max": 16.662,
+     "mean": 2.59
+    }
+   },
+   "sameSocket": {
+    "rejected": 0,
+    "judgedMs": {
+     "p50": 0.616,
+     "p95": 1.164,
+     "max": 10.366,
+     "mean": 0.703
+    },
+    "firstInBurstMs": {
+     "p50": 0.304,
+     "p95": 0.583,
+     "max": 9.577,
+     "mean": 0.395
+    },
+    "lastInBurstMs": {
+     "p50": 0.864,
+     "p95": 1.422,
+     "max": 10.366,
+     "mean": 0.993
+    }
+   },
+   "serial": {
+    "entered": 4800,
+    "waited": 4200,
+    "maxWaiting": 7,
+    "waitMs": 1611.9411999999065,
+    "waitMaxMs": 2.279399999999441,
+    "heldMs": 463.28689999975177,
+    "heldMaxMs": 1.0623999999952503,
+    "unjudged": 0
+   }
+  }
+ ]
+}

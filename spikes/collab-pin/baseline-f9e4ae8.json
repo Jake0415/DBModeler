@@ -1,0 +1,63 @@
+{
+ "measuredAt": "2026-12-03T03:52:10.494Z",
+ "environment": {
+  "node": "v26.13.1",
+  "os": "Windows_NT 10.0.26300",
+  "cpu": "AMD Ryzen 5 5600X 6-Core Processor × 12"
+ },
+ "options": {
+  "entities": 300,
+  "rounds": 3,
+  "clients": 10,
+  "updates": 200,
+  "paceMs": 10,
+  "connections": 8,
+  "bursts": 200
+ },
+ "separateSockets": {
+  "clients": 10,
+  "updatesPerClient": 200,
+  "rounds": 3,
+  "samples": 6000,
+  "rejected": 0,
+  "sendRatePerSec": 1000,
+  "judgedMs": {
+   "p50": 0.214,
+   "p95": 0.867,
+   "max": 12.7,
+   "mean": 0.353
+  },
+  "ackedMs": {
+   "p50": 2.677,
+   "p95": 6.083,
+   "max": 43.763,
+   "mean": 3.254
+  }
+ },
+ "sameSocket": {
+  "connections": 8,
+  "bursts": 200,
+  "rounds": 3,
+  "samples": 4800,
+  "rejected": 0,
+  "judgedMs": {
+   "p50": 0.654,
+   "p95": 1.24,
+   "max": 12.675,
+   "mean": 0.77
+  },
+  "firstInBurstMs": {
+   "p50": 0.437,
+   "p95": 0.779,
+   "max": 12.291,
+   "mean": 0.527
+  },
+  "lastInBurstMs": {
+   "p50": 0.87,
+   "p95": 1.502,
+   "max": 12.675,
+   "mean": 1.004
+  }
+ },
+ "serial": null
+}

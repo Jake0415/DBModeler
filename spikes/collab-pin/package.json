@@ -1,0 +1,28 @@
+{
+  "name": "collab-pin",
+  "version": "1.0.0",
+  "private": true,
+  "description": "스파이크 T-P1-14 — collab 고정 · 제출(Hocuspocus 4 · 인증 · readOnly · 고정 순번). 측정용 시제품, 제품 코드 아님.",
+  "type": "module",
+  "engines": { "node": ">=26 <27" },
+  "scripts": {
+    "test": "vitest run",
+    "bench": "node --disable-warning=ExperimentalWarning src/bench.ts",
+    "bench:latency": "node --disable-warning=ExperimentalWarning src/bench-latency.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@hocuspocus/provider": "4.9.0",
+    "@hocuspocus/server": "4.9.0",
+    "lib0": "^0.2.119",
+    "pg": "8.23.1",
+    "y-protocols": "^1.0.6",
+    "yjs": "13.6.33"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "@types/pg": "^8.11.10",
+    "typescript": "~6.0.3",
+    "vitest": "5.1.2"
+  }
+}
