@@ -55,6 +55,7 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
     const got = ops(built).map((o) => `${o.method} ${o.path} ${o.op.operationId}`).sort();
     expect(got).toEqual([
       'GET /api/v1/audit auditListEvents',
+      'GET /api/v1/audit/events auditLogListEvents',
       'GET /api/v1/auth/me authGetMe',
       'POST /api/v1/auth/login authLogin',
       'POST /api/v1/auth/logout authLogout',
@@ -95,7 +96,7 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
 describe('x-perm 대조 — 가드 메타데이터 ↔ 내보낸 문서(F-113)', () => {
   it('커밋된 apps/api/openapi/openapi.json의 모든 operation x-perm = 가드 메타데이터(값 다름 0 · 문서에 없음 0 · 라우트 없음 0 · 표시 빠짐 0)', () => {
     const file = JSON.parse(readFileSync(OPENAPI_FILE, 'utf8')) as Doc;
-    expect(routes.filter((r) => !r.excluded).length).toBe(5);
+    expect(routes.filter((r) => !r.excluded).length).toBe(6);
     expect(comparePerms(routes, file)).toEqual([]);
   });
 
@@ -107,6 +108,7 @@ describe('x-perm 대조 — 가드 메타데이터 ↔ 내보낸 문서(F-113)',
       'POST /api/v1/auth/password': '@session',
       'GET /api/v1/auth/me': '@session',
       'GET /api/v1/audit': 'audit.view',
+      'GET /api/v1/audit/events': 'audit.view',
     });
     expect(routes.filter((r) => r.excluded).map((r) => r.path).sort()).toEqual(['/healthz', '/readyz']);
   });
@@ -186,7 +188,7 @@ describe('내보내기 · 계약 검사', () => {
     const dir = mkdtempSync(join(tmpdir(), 'neodb-openapi-'));
     try {
       const file = join(dir, 'sub', 'openapi.json');
-      expect(await writeOpenApiDocument(file)).toBe(5);
+      expect(await writeOpenApiDocument(file)).toBe(6);
       expect(readFileSync(file, 'utf8')).toBe(serializeDocument(built));
     } finally {
       rmSync(dir, { recursive: true, force: true });
