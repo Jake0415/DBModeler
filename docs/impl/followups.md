@@ -179,5 +179,8 @@
 | F-173 | T-P1-18 | 2026-12-03 지시서 작성 | 낮음 | docs/arch/01-backend-architecture-v1.md:405 · 인프라 03:152 · 156 · 144 | 설계 문서 문구 정정 — Node 기반 이미지 담당(T-P1-15 → T-P1-18) · 기반 이미지 node:26.14-<배포판>-slim · migrate 경로 packages/db/dist/scripts/migrate.js · 비밀 이름 neodb-secret-db-<역할> | 설계 문서 담당 — P1 끝 정리 | 열림 |
 | F-174 | T-P1-18 | 2026-12-03 지시서 작성 | 중간 | apps/api(readyz · main) | /readyz가 마이그레이션 버전 일치를 보지 않음(지금 select 1 — 인프라 04:50) · 자기 감시(종료 코드 70) 미구현 · 앱이 비밀 파일(_FILE)을 직접 읽지 않음(지금은 진입 스크립트) | BE — T-P1-15 · 19 전후 | 열림 |
 | F-175 | T-P1-08 | 2026-12-03 지시서 작성 | 중간 | apps/api/src/auth/auth.controller.ts:28 ~ 35 · 목업 app.js:63 | 비밀번호 규칙이 목업과 서버에서 다름 — 서버에 ‘공백 불가’ · ‘같은 문자 3번 연속 금지’가 없고 ‘이름 포함 금지’가 더 있음(목업 = 사양). 규칙 함수를 packages/domain으로 옮겨 화면 · 서버가 함께 쓰기 | 계약 → BE(F-138 BE 작업과 함께) | 열림 |
+| F-176 | T-P1-F138 | 2026-12-03 조정자 판정 | 낮음 | apps/api(session resolve) | 세션 행이 지워진 뒤에는 회수 · 만료를 구분할 수 없어 SESSION_EXPIRED로 응답 — 회수 표시(tombstone)가 필요하면 P2에서 | BE — P2 검토 | 열림 |
+| F-177 | T-P1-F138 | 2026-12-03 조정자 판정 | 중간 | packages/domain(errors) · docs/arch/05-api-contract.md §2 | FORBIDDEN 문구 형식({roles}만 {action}할 수 있습니다)이 PERMS 명사구와 어색 · 413/415 전용 코드 없음(지금 VALIDATION_MALFORMED + detail.reason) · 05 §2 95줄 메모 · errors.ts 25줄 주석 정리 | 계약 — F-138 병합 뒤 | 열림 |
+| F-178 | T-P1-F138 | 2026-12-03 지시서 작성 | 중간 | apps/web(auth 오류 해석 · 비밀번호 안내) | F-138 병합 뒤 T-P1-08의 소문자 code 분기 제거 · 화면 비밀번호 안내를 domain passwordProblems로 교체 | FE — F-138 · F-175 병합 뒤 | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
