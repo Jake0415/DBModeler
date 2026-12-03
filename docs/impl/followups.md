@@ -178,5 +178,6 @@
 | F-172 | T-P1-05 | 2026-12-03 지시서 작성 | 중간 | packages/db(iam.users) · 설계 §6(188줄) | 설계는 수정 요청에 If-Match: rev를 요구하지만 users에 업무 rev 칸이 없음(sess_rev는 다른 용도) — 마이그레이션(칸 추가, 지우기 없음) + BE If-Match | 계약 → BE, P2 전 | 열림 |
 | F-173 | T-P1-18 | 2026-12-03 지시서 작성 | 낮음 | docs/arch/01-backend-architecture-v1.md:405 · 인프라 03:152 · 156 · 144 | 설계 문서 문구 정정 — Node 기반 이미지 담당(T-P1-15 → T-P1-18) · 기반 이미지 node:26.14-<배포판>-slim · migrate 경로 packages/db/dist/scripts/migrate.js · 비밀 이름 neodb-secret-db-<역할> | 설계 문서 담당 — P1 끝 정리 | 열림 |
 | F-174 | T-P1-18 | 2026-12-03 지시서 작성 | 중간 | apps/api(readyz · main) | /readyz가 마이그레이션 버전 일치를 보지 않음(지금 select 1 — 인프라 04:50) · 자기 감시(종료 코드 70) 미구현 · 앱이 비밀 파일(_FILE)을 직접 읽지 않음(지금은 진입 스크립트) | BE — T-P1-15 · 19 전후 | 열림 |
+| F-175 | T-P1-08 | 2026-12-03 지시서 작성 | 중간 | apps/api/src/auth/auth.controller.ts:28 ~ 35 · 목업 app.js:63 | 비밀번호 규칙이 목업과 서버에서 다름 — 서버에 ‘공백 불가’ · ‘같은 문자 3번 연속 금지’가 없고 ‘이름 포함 금지’가 더 있음(목업 = 사양). 규칙 함수를 packages/domain으로 옮겨 화면 · 서버가 함께 쓰기 | 계약 → BE(F-138 BE 작업과 함께) | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
