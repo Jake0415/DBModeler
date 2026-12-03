@@ -1,6 +1,8 @@
 import { randomInt } from 'node:crypto';
-import { ACCT_KIND, ALL_SYSTEMS, HIGH_ROLES, ROLE_NAME, type Role } from '@neodb/domain';
+import { ACCT_KIND, ALL_SYSTEMS, HIGH_ROLES, ROLE_NAME, type Actor, type Role } from '@neodb/domain';
+import { canUser } from '@neodb/rules';
 import { pwProblems } from '../auth/auth.controller.js';
+import { baseCtx } from '../auth/guards.js';
 import { FIELD_LABEL, defaultViewScope, type UserState } from './user-input.js';
 
 /**
@@ -40,23 +42,49 @@ export type HighGate =
 type Grant = Pick<UserState, 'roles' | 'systems'>;
 const isHigh = (r: Role) => HIGH_ROLES.includes(r);
 
+/** 사용 중 기관 담당자로 세는 데 쓰는 대상의 상태 · 사용 기한 */
+export interface OwnerStanding { status: 'active' | 'stopped' | 'locked'; until: string | null }
+
 /**
- * 목업 gateHigh(settings.html 521 ~ 531줄)와 같은 판정. prev = 지금 값(등록이면 null), activeOwners = 사용 중(중지 아님 · 기한 안) 기관 담당자 수.
- * 넓히기 = 가진 높은 역할을 유지하면서 담당 시스템을 더함(지금 ‘전체’면 넓히기 없음). 빼기 · 줄이기는 언제나 바로.
+ * 사용 중 기관 담당자로 세는가 — 중지 아님 · 사용 기한 없음 또는 오늘까지(목업 ownersActive app.js 1463줄).
+ * 서비스가 잠근 뒤 세는 수(users.service.ts activeOwnerCount)와 같은 기준이다 — 잠김은 사용 중으로 센다.
  */
-/* RED 골격 */ export interface OwnerStanding { status: 'active' | 'stopped' | 'locked'; until: string | null }
-export const countsAsActiveOwner = (_s: OwnerStanding, _today: string) => true;
-export type FreshActor = import('@neodb/domain').Actor & { sessRev: number; lockUntil: Date | null };
-export const actorRecheck = (_f: FreshActor | undefined, _rev: number | null, _now: number): 'revoked' | 'stale' | null => null;
+export const countsAsActiveOwner = (s: OwnerStanding, today: string): boolean => s.status !== 'stopped' && (s.until === null || s.until >= today);
+
+/**
+ * 목업 gateHigh(settings.html 521 ~ 531줄)와 같은 판정. prev = 지금 값(등록이면 null).
+ * o.activeOwners = 잠근 뒤 센 사용 중(중지 아님 · 기한 안) 기관 담당자 수, o.targetAfter = **변경 뒤** 대상의 상태 · 사용 기한.
+ * 넓히기 = 가진 높은 역할을 유지하면서 담당 시스템을 더함(지금 ‘전체’면 넓히기 없음). 빼기 · 줄이기는 언제나 바로.
+ * 첫 기관 담당자 예외는 변경 뒤 대상이 사용 중 기관 담당자로 세어질 때만이다(TP105-04) — 중지 · 기한이 지난 사람에게 주면
+ * 사용 중 기관 담당자가 여전히 0명이라 예외를 거듭 쓸 수 있게 되므로, 그런 부여는 Q-6 임시 거절(409)로 간다.
+ */
 export function highRoleGate(prev: Grant | null, next: Grant, o: { activeOwners: number; targetAfter: OwnerStanding; today: string }): HighGate {
-  const activeOwners = o.activeOwners;
   const prevRoles = prev?.roles ?? [];
   const add = next.roles.filter((r) => isHigh(r) && !prevRoles.includes(r));
   const sysAdd = prev && !prev.systems.includes(ALL_SYSTEMS) ? next.systems.filter((c) => !prev.systems.includes(c)) : [];
   const widen = !!prev && next.roles.some((r) => isHigh(r) && prevRoles.includes(r)) && sysAdd.length > 0;
   if (!add.length && !widen) return { kind: 'ok' };
-  if (activeOwners === 0 && add.length === 1 && add[0] === 'owner' && !widen) return { kind: 'boot' };
+  if (o.activeOwners === 0 && add.length === 1 && add[0] === 'owner' && !widen && countsAsActiveOwner(o.targetAfter, o.today)) return { kind: 'boot' };
   return { kind: 'needs_owner_confirm', roles: add, systems: widen ? sysAdd : [] };
+}
+
+/** 잠근 뒤 DB에서 다시 읽은 실행자 — sess_rev · lock_until은 판정에만 쓰고 어디에도 내보내지 않는다 */
+export type FreshActor = Actor & { sessRev: number; lockUntil: Date | null };
+
+/**
+ * 잠근 뒤 실행자 재검사(TP105-01 · 설계 §13.6) — 사용자 관리 쓰기는 advisory 잠금을 얻은 직후, 대상을 읽거나 판정하기 전에 이것을 거친다.
+ * ① users 권한(역할 · 중지 · 사용 기한 — canUser) ② 상태 사용 중(잠금 시각 전의 잠김이 아님 — 로그인 auth.controller.ts와 같은 기준)
+ * ③ 요청 세션의 rev = 지금 sess_rev ④ 임시 비밀번호(변경 전용) 상태가 아님.
+ * 행이 없거나 ③이면 'revoked'(401 — 회수된 세션), ① · ② · ④이면 'stale'(403 FORBIDDEN_STALE_PERMISSION), 모두 맞으면 null.
+ * 역할을 빼면 같은 트랜잭션에서 세션도 회수되므로 ①을 먼저 본다 — 화면은 ‘권한이 바뀌었습니다’를 보여 준다.
+ */
+export function actorRecheck(f: FreshActor | undefined, sessionRev: number | null, now: number): 'revoked' | 'stale' | null {
+  if (!f) return 'revoked';
+  if (!canUser(baseCtx(), f, 'users')) return 'stale';
+  if (f.status === 'locked' && f.lockUntil && f.lockUntil.getTime() > now) return 'stale';
+  if (sessionRev === null || f.sessRev !== sessionRev) return 'revoked';
+  if (f.pwTemp) return 'stale';
+  return null;
 }
 
 /**

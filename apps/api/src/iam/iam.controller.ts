@@ -6,11 +6,13 @@ import { Can, CurrentActor } from '../auth/guards.js';
 import { Errors } from '../common/error-meta.js';
 import { ref } from '../openapi/schemas.js';
 import { USER_LIST_LIMIT_DEFAULT, USER_LIST_LIMIT_MAX, USER_Q_MAX, USER_STATUS_FILTERS } from './user-input.js';
-import { UsersService } from './users.service.js';
+import { UsersService, type WriteOrigin } from './users.service.js';
 
 const ID_PARAM = { name: 'id', description: '사용자 ID(로그인 ID)', schema: { type: 'string' } } as const;
 /** 응답에 임시 비밀번호가 실린다 — 어디에도 저장하지 않게(목업 143줄 ‘이 창을 닫으면 다시 볼 수 없습니다’) */
 const NO_STORE = ['Cache-Control', 'no-store'] as const;
+/** 쓰기 요청의 출처 — 감사 IP와 이 요청 세션의 rev(가드가 읽은 세션 — 잠근 뒤 회수 검사, TP105-01). 세션이 없으면 null = 회수로 본다 */
+const origin = (req: FastifyRequest): WriteOrigin => ({ ip: req.ip ?? null, rev: req.session?.rev ?? null });
 
 /**
  * 설정 › 사용자(SC-42 · 목업 settings.html 128 ~ 155 · 508 ~ 724줄) — 사용자 · 역할 · 담당 관리. 권한 `users`(Admin, 기관 전체).
@@ -48,7 +50,7 @@ export class IamController {
   @Header(...NO_STORE)
   @Post()
   createUser(@CurrentActor() me: Actor, @Body() body: unknown, @Req() req: FastifyRequest) {
-    return this.users.create(me, body, req.ip ?? null);
+    return this.users.create(me, body, origin(req));
   }
 
   @Can('users')
@@ -58,7 +60,7 @@ export class IamController {
   @ApiOkResponse({ description: '저장함(바뀐 것이 없으면 changed: false — 쓰기 · 감사 없음). 역할을 빼거나 담당 시스템을 줄이면 그 사람의 열린 세션이 끝난다', schema: ref('UpdateUserResult') })
   @Patch(':id')
   updateUser(@CurrentActor() me: Actor, @Param('id') id: string, @Body() body: unknown, @Req() req: FastifyRequest) {
-    return this.users.update(me, id, body, req.ip ?? null);
+    return this.users.update(me, id, body, origin(req));
   }
 
   @Can('users')
@@ -69,7 +71,7 @@ export class IamController {
   @Post(':id/password-reset')
   @HttpCode(200)
   resetUserPassword(@CurrentActor() me: Actor, @Param('id') id: string, @Req() req: FastifyRequest) {
-    return this.users.resetPassword(me, id, req.ip ?? null);
+    return this.users.resetPassword(me, id, origin(req));
   }
 
   @Can('users')
@@ -79,7 +81,7 @@ export class IamController {
   @Post(':id/unlock')
   @HttpCode(200)
   unlockUser(@CurrentActor() me: Actor, @Param('id') id: string, @Req() req: FastifyRequest) {
-    return this.users.unlock(me, id, req.ip ?? null);
+    return this.users.unlock(me, id, origin(req));
   }
 
   @Can('users')
@@ -90,7 +92,7 @@ export class IamController {
   @Post(':id/stop')
   @HttpCode(200)
   stopUser(@CurrentActor() me: Actor, @Param('id') id: string, @Body() body: unknown, @Req() req: FastifyRequest) {
-    return this.users.stop(me, id, body, req.ip ?? null);
+    return this.users.stop(me, id, body, origin(req));
   }
 
   @Can('users')
@@ -100,6 +102,6 @@ export class IamController {
   @Post(':id/resume')
   @HttpCode(200)
   resumeUser(@CurrentActor() me: Actor, @Param('id') id: string, @Req() req: FastifyRequest) {
-    return this.users.resume(me, id, req.ip ?? null);
+    return this.users.resume(me, id, origin(req));
   }
 }

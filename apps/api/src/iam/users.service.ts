@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { hash } from '@node-rs/argon2';
-import { and, asc, eq, getTableName, gt, gte, inArray, isNotNull, isNull, lte, ne, or, sql, type SQL } from 'drizzle-orm';
+import { DrizzleQueryError, and, asc, eq, getTableName, gt, gte, inArray, isNotNull, isNull, lte, ne, or, sql, type SQL } from 'drizzle-orm';
 import { schema } from '@neodb/db';
 import { ACCT_KIND, ROLES, ROLE_NAME, type Actor, type Role } from '@neodb/domain';
 import { canUser, permOf } from '@neodb/rules';
@@ -9,7 +9,7 @@ import { baseCtx } from '../auth/guards.js';
 import { SessionService, todayStr, type Tx } from '../auth/session.service.js';
 import { AuditService } from '../common/audit.service.js';
 import { InjectDb, type Db } from '../common/db.provider.js';
-import { AppError, fail } from '../common/errors.js';
+import { AppError, fail, unauth } from '../common/errors.js';
 import {
   SOON_DAYS,
   applyUserPatch,
@@ -23,12 +23,14 @@ import {
   type UserState,
 } from './user-input.js';
 import {
+  actorRecheck,
   describeUserChange,
   highRoleGate,
   leavesNoAdmin,
   selfProtectedChange,
   tempPassword,
   type ConflictReason,
+  type FreshActor,
   type HighGate,
   type UserAct,
 } from './user-rules.js';
@@ -45,7 +47,7 @@ const SYSTEMS_OF = sql<string[]>`coalesce((select array_agg(y.${name(US.systemCo
  */
 const LAST_LOGIN = sql<string | null>`(select to_char(max(e.${name(AE.at.name)}) at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') from ${AE} e where e.${name(AE.actorId.name)} = ${OUTER_ID} and e.${name(AE.act.name)} = ${'로그인'} and e.${name(AE.result.name)} = ${'ok'})`;
 
-/** 상태 · 판정에 쓰는 칸 — pw_hash · sess_rev는 어디에도 읽어 내보내지 않는다 */
+/** 상태 · 판정에 쓰는 칸 — pw_hash는 읽지 않고, sess_rev는 실행자 재검사(recheckActor)에서 비교만 한다(어디에도 내보내지 않음) */
 const STATE_COLS = {
   id: U.id, name: U.name, company: U.company, org: U.org, phone: U.phone, mail: U.mail, auth: U.auth, status: U.status, kind: U.kind,
   until: U.until, viewScope: U.viewScope, viewWhy: U.viewWhy, pwTemp: U.pwTemp, pwAt: U.pwAt, fails: U.fails, lockUntil: U.lockUntil,
@@ -111,8 +113,47 @@ const conflict = (reason: ConflictReason, action: string, extra: Record<string, 
 const duplicate = (field: 'id' | 'mail', reason?: string) => fail('CONFLICT_DUPLICATE', { label: field === 'id' ? 'ID' : '이메일' }, { field, ...(reason ? { detail: { reason } } : {}) });
 
 /** 고유 제약 위반(23505) — DrizzleQueryError의 cause까지 본다. 제약 이름(없으면 '') 또는 null */
-/* RED 골격 */ export interface WriteOrigin { ip: string | null; rev: number | null }
-export const scrubDbError = (e: unknown): Error => e as Error;
+/** 쓰기 요청의 출처 — 감사에 남길 IP와 이 요청 세션이 만들어질 때의 sess_rev(잠근 뒤 회수 검사, TP105-01). 세션이 없으면 rev null = 회수로 본다 */
+export interface WriteOrigin { ip: string | null; rev: number | null }
+
+/** 정제한 저장 오류 — 원인 SQLSTATE · 표 · 칸 · 제약 이름만 싣는다(쿼리 · 값 · 원인 객체 없음) */
+export class IamStoreError extends Error {
+  override name = 'IamStoreError';
+}
+
+/**
+ * 저장 쿼리 오류 정제(TP105-03) — DrizzleQueryError의 메시지 · params(비밀번호 해시 같은 쿼리 값)와 원인 pg 오류의 message · detail
+ * (‘Failing row contains (…)’ — 행 값 전부)은 Nest 로거(ExceptionsHandler) · 응답으로 가면 안 된다. 원인 code · 표 · 칸 · 제약 이름만 남긴다.
+ */
+export function scrubDbError(e: unknown): Error {
+  let c: unknown = e;
+  let found: { code?: unknown; table?: unknown; column?: unknown; constraint?: unknown } | null = null;
+  for (let i = 0; i < 3 && c && typeof c === 'object'; i++) {
+    const o = c as { code?: unknown; table?: unknown; column?: unknown; constraint?: unknown; cause?: unknown };
+    if (typeof o.code === 'string') { found = o; break; }
+    c = o.cause;
+  }
+  const text = (v: unknown) => (typeof v === 'string' && v ? v : null);
+  const parts = [`code ${text(found?.code) ?? '알 수 없음'}`];
+  for (const [label, v] of [['표', found?.table], ['칸', found?.column], ['제약', found?.constraint]] as const) if (text(v)) parts.push(`${label} ${v as string}`);
+  return new IamStoreError(`사용자 관리 저장 실패(${parts.join(' · ')})`);
+}
+
+/**
+ * 쿼리 값을 실을 수 있는 DB 오류인가 — DrizzleQueryError(메시지 · params에 쿼리 값) 또는 pg 오류(severity · code — detail에 행 값).
+ * 아닌 오류(프로그램 오류 등)는 원인을 잃지 않게 그대로 던진다.
+ */
+export function isDbError(e: unknown): boolean {
+  let c: unknown = e;
+  for (let i = 0; i < 3 && c && typeof c === 'object'; i++) {
+    if (c instanceof DrizzleQueryError) return true;
+    const o = c as { severity?: unknown; code?: unknown; cause?: unknown };
+    if (typeof o.severity === 'string' && typeof o.code === 'string') return true;
+    c = o.cause;
+  }
+  return false;
+}
+
 function uniqueViolation(e: unknown): string | null {
   let c: unknown = e;
   for (let i = 0; i < 3 && c && typeof c === 'object'; i++) {
@@ -125,7 +166,8 @@ function uniqueViolation(e: unknown): string | null {
 
 /**
  * 설정 › 사용자(SC-42) — 목록 · 상세 · 등록 · 수정 · 계정 관리(초기화 · 잠금 해제 · 중지 · 다시 사용).
- * 권한은 두 번: 컨트롤러 가드(@Can('users')) + 여기서 실행 직전 canUser(users), 쓰기는 잠근 뒤 실행자를 DB에서 다시 읽어 한 번 더(STALE).
+ * 권한은 두 번: 컨트롤러 가드(@Can('users')) + 여기서 실행 직전 canUser(users). 쓰기는 잠근 직후 실행자를 DB에서 다시 읽어
+ * 권한 · 상태 · 세션 rev · 임시 비밀번호를 한 번 더(actorRecheck — 403 STALE · 401) 확인한 뒤에야 대상을 읽고 판정하고 돌려준다.
  * 감사는 업무 변경과 같은 트랜잭션 — 감사 쓰기가 실패하면 전부 되돌리고 500 SERVER_AUDIT_FAILED.
  * 회수(역할 빼기 · 담당 줄이기 · 중지 · 초기화)는 SessionService.revokeAll(id, tx)를 같은 트랜잭션으로.
  */
@@ -158,21 +200,22 @@ export class UsersService {
 
   async get(actor: Actor, id: string): Promise<UserItem> {
     this.assertCan(actor);
-    return this.find(id);
+    return this.findIn(this.db, id);
   }
 
   // ---- 등록
 
   /** 등록 — 임시 비밀번호(12자 · 24시간)는 응답에 한 번만. 로그 · 감사 · 오류에는 남기지 않는다 */
-  async create(actor: Actor, body: unknown, ip: string | null): Promise<{ user: UserItem; tempPassword: string }> {
+  async create(actor: Actor, body: unknown, origin: WriteOrigin): Promise<{ user: UserItem; tempPassword: string }> {
     this.assertCan(actor);
     const input = parseCreateUser(body);
     const pw = tempPassword(input.id, input.name);
     const pwHash = await hash(pw);
-    await this.write(async (tx) => {
-      await this.recheckActor(tx, actor);
+    const ip = origin.ip;
+    return this.write(actor, origin, async (tx) => {
       await this.assertUnique(tx, { id: input.id, mail: input.mail });
-      const gate = highRoleGate(null, input, await this.activeOwnerCount(tx));
+      const today = todayStr();
+      const gate = highRoleGate(null, input, { activeOwners: await this.activeOwnerCount(tx, today), targetAfter: { status: 'active', until: input.until }, today });
       this.gateOrThrow(gate, '등록');
       await tx.insert(U).values({
         id: input.id, name: input.name, company: input.company, org: input.org, phone: input.phone, mail: input.mail,
@@ -185,28 +228,32 @@ export class UsersService {
       const why = `${input.company} · ${input.org} · ${ACCT_KIND[input.kind]}${input.until ? ` · 기한 ${input.until}` : ''} · 역할 ${roleText} · 담당 ${input.systems.join(', ')}`;
       await this.writeAudit(tx, actor, ip, '사용자 등록', `${input.name} (${input.id})`, why, '등록하');
       if (gate.kind === 'boot') await this.writeAudit(tx, actor, ip, '첫 기관 담당자 지정', `${input.name} (${input.id})`, '기관 담당자가 0명이라 Admin이 바로 지정(N-01)', '등록하');
+      return { user: await this.findIn(tx, input.id), tempPassword: pw };
     });
-    return { user: await this.find(input.id), tempPassword: pw };
   }
 
   // ---- 수정
 
-  /** 수정 — 바뀐 것이 없으면 쓰기 · 감사 없이 changed: false. 역할을 빼거나 담당을 줄이면 같은 트랜잭션에서 세션 회수 */
-  async update(actor: Actor, id: string, body: unknown, ip: string | null): Promise<{ changed: boolean; user: UserItem }> {
+  /**
+   * 수정 — 바뀐 것이 없으면 쓰기 · 감사 없이 changed: false(잠근 뒤 실행자 재검사를 지난 뒤에만 — TP105-01).
+   * 역할을 빼거나 담당을 줄이면 같은 트랜잭션에서 세션 회수
+   */
+  async update(actor: Actor, id: string, body: unknown, origin: WriteOrigin): Promise<{ changed: boolean; user: UserItem }> {
     this.assertCan(actor);
     const patch = parseUpdateUser(body);
-    const changed = await this.write(async (tx) => {
+    const ip = origin.ip;
+    return this.write(actor, origin, async (tx) => {
       const cur = await this.load(tx, id);
       const prev = toState(cur);
       // 자기 보호는 입력 검사보다 먼저(15:75) — 합친 값으로 판정
       if (actor.id === id && selfProtectedChange(prev, mergeUserPatch(prev, patch))) throw fail('FORBIDDEN_SELF_ROLE_CHANGE');
       const next = applyUserPatch(prev, patch);
       const d = describeUserChange(prev, next);
-      if (!d.changed) return false;
+      if (!d.changed) return { changed: false, user: await this.findIn(tx, id) };
       const activeAfter = cur.status !== 'stopped' && next.roles.includes('admin');
       if (leavesNoAdmin({ activeAdminIds: await this.activeAdminIds(tx), targetId: id, targetActiveAdminAfter: activeAfter })) throw conflict('last_admin', '저장');
-      await this.recheckActor(tx, actor);
-      const gate = highRoleGate(prev, next, await this.activeOwnerCount(tx));
+      const today = todayStr();
+      const gate = highRoleGate(prev, next, { activeOwners: await this.activeOwnerCount(tx, today), targetAfter: { status: cur.status, until: next.until }, today });
       this.gateOrThrow(gate, '저장');
       if (next.mail !== prev.mail) await this.assertUnique(tx, { mail: next.mail, exceptId: id });
 
@@ -224,17 +271,16 @@ export class UsersService {
 
       await this.writeAudit(tx, actor, ip, d.act, `${next.name} (${id})`, d.why, '저장하');
       if (gate.kind === 'boot') await this.writeAudit(tx, actor, ip, '첫 기관 담당자 지정', `${next.name} (${id})`, '기관 담당자가 0명이라 Admin이 바로 지정(N-01)', '저장하');
-      return true;
+      return { changed: true, user: await this.findIn(tx, id) };
     });
-    return { changed, user: await this.find(id) };
   }
 
   // ---- 계정 관리(목업 717 ~ 724줄)
 
   /** 비밀번호 초기화 — SSO 계정은 409. 새 임시 비밀번호를 한 번만 돌려준다. 잠김이면 풀고, 열린 세션은 모두 끝낸다 */
-  async resetPassword(actor: Actor, id: string, ip: string | null): Promise<{ user: UserItem; tempPassword: string }> {
+  async resetPassword(actor: Actor, id: string, origin: WriteOrigin): Promise<{ user: UserItem; tempPassword: string }> {
     let pw = '';
-    const user = await this.account(actor, id, ip, '비밀번호를 초기화하', {
+    const user = await this.account(actor, id, origin, '비밀번호를 초기화하', {
       check: (cur) => { if (cur.auth === 'sso') throw conflict('sso_account', '비밀번호를 초기화'); },
       apply: async (tx, cur) => {
         pw = tempPassword(cur.id, cur.name);
@@ -249,8 +295,8 @@ export class UsersService {
     return { user, tempPassword: pw };
   }
 
-  async unlock(actor: Actor, id: string, ip: string | null): Promise<UserItem> {
-    return this.account(actor, id, ip, '잠금을 해제하', {
+  async unlock(actor: Actor, id: string, origin: WriteOrigin): Promise<UserItem> {
+    return this.account(actor, id, origin, '잠금을 해제하', {
       check: (cur) => { if (cur.status !== 'locked') throw conflict('not_locked', '잠금을 해제'); },
       apply: async (tx) => {
         await tx.update(U).set({ status: 'active', fails: 0, lockUntil: null }).where(eq(U.id, id));
@@ -260,8 +306,8 @@ export class UsersService {
   }
 
   /** 사용 중지 — 사유 필수 · 마지막 Admin 불가 · 열린 세션은 바로 끝난다. 사유 저장 칸이 없어 감사 사유에만 남는다 */
-  async stop(actor: Actor, id: string, body: unknown, ip: string | null): Promise<UserItem> {
-    return this.account(actor, id, ip, '사용을 중지하', {
+  async stop(actor: Actor, id: string, body: unknown, origin: WriteOrigin): Promise<UserItem> {
+    return this.account(actor, id, origin, '사용을 중지하', {
       before: () => parseStopWhy(body),
       check: async (cur, tx) => {
         if (cur.status === 'stopped') throw conflict('already_stopped', '사용 중지');
@@ -275,8 +321,8 @@ export class UsersService {
     });
   }
 
-  async resume(actor: Actor, id: string, ip: string | null): Promise<UserItem> {
-    return this.account(actor, id, ip, '다시 사용하', {
+  async resume(actor: Actor, id: string, origin: WriteOrigin): Promise<UserItem> {
+    return this.account(actor, id, origin, '다시 사용하', {
       check: (cur) => { if (cur.status !== 'stopped') throw conflict('not_stopped', '다시 사용'); },
       apply: async (tx) => {
         await tx.update(U).set({ status: 'active', fails: 0, lockUntil: null }).where(eq(U.id, id));
@@ -295,11 +341,11 @@ export class UsersService {
   }
 
   /**
-   * 계정 관리 한 건 — 자기 계정은 403(DB에 가기 전), 그다음 잠금 → 대상 → 상태 검사(409) → 실행자 다시 읽기(STALE) → 적용 → 감사.
-   * before = DB 전에 할 입력 검사(사유), 그 값은 apply에 넘긴다.
+   * 계정 관리 한 건 — 자기 계정은 403(DB에 가기 전), 그다음 잠금 → 실행자 재검사(403 STALE · 401) → 대상 → 상태 검사(409) → 적용 → 감사
+   * → 돌려줄 대상(같은 트랜잭션). before = DB 전에 할 입력 검사(사유), 그 값은 apply에 넘긴다.
    */
   private async account(
-    actor: Actor, id: string, ip: string | null, verb: string,
+    actor: Actor, id: string, origin: WriteOrigin, verb: string,
     s: {
       before?: () => string;
       check: (cur: StateRow, tx: Tx) => void | Promise<void>;
@@ -309,21 +355,24 @@ export class UsersService {
     this.assertCan(actor);
     if (actor.id === id) throw fail('FORBIDDEN_SELF_ROLE_CHANGE'); // 15:75 · 목업 648줄 — 자기 계정 상태는 스스로 바꿀 수 없다
     const input = s.before?.();
-    await this.write(async (tx) => {
+    return this.write(actor, origin, async (tx) => {
       const cur = await this.load(tx, id);
       await s.check(cur, tx);
-      await this.recheckActor(tx, actor);
       const a = await s.apply(tx, cur, input);
-      await this.writeAudit(tx, actor, ip, a.act, `${cur.name} (${cur.id})`, a.why, verb);
+      await this.writeAudit(tx, actor, origin.ip, a.act, `${cur.name} (${cur.id})`, a.why, verb);
+      return this.findIn(tx, id);
     });
-    return this.find(id);
   }
 
-  /** 쓰기 트랜잭션 — 맨 앞에서 advisory 잠금으로 줄 세운다. 경합으로 생긴 고유 제약 위반은 409 중복으로 */
-  private async write<T>(fn: (tx: Tx) => Promise<T>): Promise<T> {
+  /**
+   * 쓰기 트랜잭션 — 맨 앞에서 advisory 잠금으로 줄 세우고, 곧바로 실행자를 다시 확인한다(TP105-01). fn(대상 읽기 · 판정 · 쓰기 · 돌려줄 값)은 그 뒤에만.
+   * 경합으로 생긴 고유 제약 위반은 409 중복으로, 그 밖의 DB 오류는 쿼리 값을 뺀 정제 오류로(TP105-03).
+   */
+  private async write<T>(actor: Actor, origin: WriteOrigin, fn: (tx: Tx) => Promise<T>): Promise<T> {
     try {
       return await this.db.transaction(async (tx) => {
         await tx.execute(sql`select pg_advisory_xact_lock(${IAM_USERS_LOCK_KEY}::bigint)`);
+        await this.recheckActor(tx, actor, origin);
         return fn(tx);
       });
     } catch (e) {
@@ -331,12 +380,13 @@ export class UsersService {
       const c = uniqueViolation(e);
       if (c === 'users_mail_uq') throw duplicate('mail');
       if (c !== null) throw duplicate('id');
-      throw e;
+      throw isDbError(e) ? scrubDbError(e) : e;
     }
   }
 
-  private async find(id: string): Promise<UserItem> {
-    const [r] = await this.db.select(ITEM_COLS).from(U).where(eq(U.id, id));
+  /** 응답 한 사람 — 쓰기에서는 그 트랜잭션(재검사 뒤 · 자기 변경이 보임)으로, 상세 조회는 풀로 */
+  private async findIn(db: Db | Tx, id: string): Promise<UserItem> {
+    const [r] = await db.select(ITEM_COLS).from(U).where(eq(U.id, id));
     if (!r) throw notFound();
     return toItem(r);
   }
@@ -347,14 +397,19 @@ export class UsersService {
     return r;
   }
 
-  /** 잠근 뒤 실행자를 DB에서 다시 — 그사이 역할 회수 · 중지 · 기한 지남이면 403 FORBIDDEN_STALE_PERMISSION */
-  private async recheckActor(tx: Tx, actor: Actor): Promise<void> {
-    const [r] = await tx.select(STATE_COLS).from(U).where(eq(U.id, actor.id));
-    const fresh: Actor | undefined = r && {
+  /**
+   * 잠근 뒤 실행자를 DB에서 다시(TP105-01 · actorRecheck) — 그사이 역할 회수 · 중지 · 기한 지남 · 잠김 · 임시 비밀번호면 403 FORBIDDEN_STALE_PERMISSION,
+   * 요청 세션의 rev가 지금 sess_rev와 다르면(회수됨) 가드 · 비밀번호 변경과 같은 회수 응답 401. 거절이면 아무것도 쓰지 않는다(트랜잭션 롤백).
+   */
+  private async recheckActor(tx: Tx, actor: Actor, origin: WriteOrigin): Promise<void> {
+    const [r] = await tx.select({ ...STATE_COLS, sessRev: U.sessRev }).from(U).where(eq(U.id, actor.id));
+    const fresh: FreshActor | undefined = r && {
       id: r.id, name: r.name, roles: r.roles, systems: r.systems, status: r.status, kind: r.kind,
-      until: r.until ?? undefined, viewScope: r.viewScope ?? undefined, pwTemp: r.pwTemp,
+      until: r.until ?? undefined, viewScope: r.viewScope ?? undefined, pwTemp: r.pwTemp, sessRev: r.sessRev, lockUntil: r.lockUntil,
     };
-    if (!canUser(baseCtx(), fresh, 'users')) throw fail('FORBIDDEN_STALE_PERMISSION');
+    const why = actorRecheck(fresh, origin.rev, Date.now());
+    if (why === 'revoked') throw unauth();
+    if (why === 'stale') throw fail('FORBIDDEN_STALE_PERMISSION');
   }
 
   /** 사용 중(중지 아님)인 Admin — id 순(목업 adminCount 554줄) */
@@ -364,10 +419,10 @@ export class UsersService {
     return rows.map((r) => r.id);
   }
 
-  /** 사용 중(중지 아님 · 기한 안)인 기관 담당자 수(목업 ownersActive app.js 1463줄) */
-  private async activeOwnerCount(tx: Tx): Promise<number> {
+  /** 사용 중(중지 아님 · 기한 안)인 기관 담당자 수(목업 ownersActive app.js 1463줄) — user-rules.ts countsAsActiveOwner와 같은 기준 */
+  private async activeOwnerCount(tx: Tx, today: string): Promise<number> {
     const [r] = await tx.select({ n: sql<number>`count(*)::int` }).from(U).innerJoin(UR, eq(UR.userId, U.id))
-      .where(and(eq(UR.role, 'owner'), ne(U.status, 'stopped'), or(isNull(U.until), gte(U.until, todayStr()))));
+      .where(and(eq(UR.role, 'owner'), ne(U.status, 'stopped'), or(isNull(U.until), gte(U.until, today))));
     return r!.n;
   }
 

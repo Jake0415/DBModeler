@@ -35,7 +35,7 @@ import {
   type FreshActor,
   type OwnerStanding,
 } from '../../src/iam/user-rules.js';
-import { UsersService, scrubDbError, type WriteOrigin } from '../../src/iam/users.service.js';
+import { UsersService, isDbError, scrubDbError, type WriteOrigin } from '../../src/iam/users.service.js';
 
 // T-P1-05 사용자 · 역할 · 담당 관리 API — 입력 검사 · 높은 역할(Q-6 임시 동작) · 마지막 Admin · 자기 보호 · 서비스 재검사(순수 · DB 없이).
 // 통합(실제 DB · neodb_app · 세션 회수 · 경합)은 test/integration/iam.users.test.ts · iam.users.race.test.ts.
@@ -362,6 +362,15 @@ describe('저장 쿼리 오류 정제(TP105-03) — 쿼리 값(해시)이 로그
     expect(viaCause.message).toBe('사용자 관리 저장 실패(code 23514 · 제약 users_kind_ck)');
     expect(scrubDbError('boom').message).toBe('사용자 관리 저장 실패(code 알 수 없음)');
     expect(scrubDbError(new Error(HASH)).message).not.toContain(HASH);
+  });
+
+  it('[TP105-03] 정제 대상은 쿼리 값을 실을 수 있는 DB 오류만 — DrizzleQueryError · pg 오류(severity · code), 프로그램 오류는 원인을 잃지 않게 그대로', () => {
+    expect(isDbError(new DrizzleQueryError('select 1', [HASH], pgErr))).toBe(true);
+    expect(isDbError({ severity: 'ERROR', code: '40P01', detail: 'Process 1 waits for ShareLock' })).toBe(true);
+    expect(isDbError({ cause: { severity: 'ERROR', code: '23514' } })).toBe(true);
+    expect(isDbError(new TypeError('x is not a function'))).toBe(false);
+    expect(isDbError(Object.assign(new Error('ECONNRESET'), { code: 'ECONNRESET' }))).toBe(false);
+    expect(isDbError('boom')).toBe(false);
   });
 });
 
