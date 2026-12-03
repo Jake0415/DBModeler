@@ -1,13 +1,15 @@
 /**
  * 감사 로그(SC-58) — 목업 docs/ux/mockups/audit.html. 경로 가드(RequirePerm audit.view)를 지난 사람만 그린다.
- * - 목록: auditLogListEvents(커서 50건 이어 받기 · 질의 키 = 기간 · 종류 · 검색) — 행은 서버가 거르고 매긴 그대로(화면에서 다시 거르지 않음)
+ * - 목록: auditLogListEvents(커서 50건 이어 받기 · 질의 키 = 누구(사용자 id · 조회 범위 · 시스템) + 기간 · 종류 · 검색)
+ *   누구가 바뀌면(다른 탭에서 다시 로그인) 이전 키의 행을 들고 오지 않는다 — 다른 계정의 감사 행을 보이지 않게 — 행은 서버가 거르고 매긴 그대로(화면에서 다시 거르지 않음)
  * - 건수 줄 · 빈 결과 판정은 응답 counts로(filters.ts), 행 칸은 rows.ts(값은 글자로만 — FC-07)
  * - 주소 q · f · per(L-3) · 검색 150ms(L-2) · 건수 알림 500ms(L-5) · 빈 결과 · 오류(L-6)
- * - 목록 요청의 401 · 403은 SessionGate와 같은 갈래(session/authRedirect)
+ * - 목록 요청(첫 페이지 · 커서 모두)의 401 · 403은 SessionGate와 같은 갈래(session/authRedirect)
+ * - 이어 받기가 실패하면 감시 행 자동 요청을 멈추고 [다시 시도]로만 다시 받는다
  * [내려받기]는 내보내기 API가 생길 때까지 그리지 않는다(조정자 판정 ② · F-195).
  */
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
-import { keepPreviousData, useInfiniteQuery } from '@tanstack/react-query';
+import { useInfiniteQuery } from '@tanstack/react-query';
 import { Link, Navigate, useLocation, useNavigate } from 'react-router';
 import type { AuditEventPage } from '@neodb/api-client';
 import { ERRORS, formatMessage, type ApiError } from '@neodb/domain';
@@ -96,9 +98,12 @@ export function AuditPage() {
     if (next !== loc.search) void nav({ pathname: loc.pathname, search: next, hash: loc.hash }, { replace: true });
   }, [filters, loc.pathname, loc.search, loc.hash, nav]);
 
+  const scope = auditViewScope(me, today);
   const query = listQuery(filters);
+  // 누구 — 사용자 id · 조회 범위(전체 · 감리 좁은 범위) · 시스템. 이것이 같을 때만 이전 결과를 둔 채 다시 거른다(L-6)
+  const who = [me.id, scope, me.systems.join(',')].join('|');
   const list = useInfiniteQuery<AuditEventPage, ListError>({
-    queryKey: ['audit', 'events', query],
+    queryKey: ['audit', 'events', who, query],
     initialPageParam: null as string | null,
     queryFn: async ({ pageParam }) => {
       const r = await api.call('auditLogListEvents', { query: pageParam ? { ...query, cursor: pageParam as string } : query });
@@ -106,7 +111,7 @@ export function AuditPage() {
       return r.data;
     },
     getNextPageParam: (p) => p.nextCursor,
-    placeholderData: keepPreviousData,
+    placeholderData: (prev, prevQuery) => (prevQuery?.queryKey[2] === who ? prev : undefined),
     retry: false,
   });
 
@@ -116,18 +121,18 @@ export function AuditPage() {
   const rows = useMemo(() => (pages ? mergePages(pages).map(toRow) : []), [pages]);
   const refetching = list.isPlaceholderData || (list.isFetching && !list.isFetchingNextPage && !!pages);
   const live = useLiveCount(counts && !refetching ? `${counts.matched}건` : null);
-  const { hasNextPage, isFetchingNextPage, fetchNextPage } = list;
+  const { hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage } = list;
 
-  // L-7: 표 끝 감시 행에 닿으면 다음 페이지
+  // L-7: 표 끝 감시 행에 닿으면 다음 페이지 — 이어 받기 실패가 보이는 동안은 멈춘다([다시 시도]로만)
   useEffect(() => {
     const el = sentinel.current;
-    if (!el || !hasNextPage || typeof IntersectionObserver === 'undefined') return;
+    if (!el || !hasNextPage || isFetchNextPageError || typeof IntersectionObserver === 'undefined') return;
     const io = new IntersectionObserver((es) => {
       if (es.some((e) => e.isIntersecting) && !isFetchingNextPage) void fetchNextPage();
     });
     io.observe(el);
     return () => io.disconnect();
-  }, [hasNextPage, isFetchingNextPage, fetchNextPage, rows.length]);
+  }, [hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage, rows.length]);
 
   // 지운 뒤 포커스 — 남은 필터 칩, 없으면 검색 칸(목업 102줄)
   useEffect(() => {
@@ -137,7 +142,7 @@ export function AuditPage() {
     (c ?? searchRef.current)?.focus();
   });
 
-  if (list.isError && !list.isFetchNextPageError) {
+  if (list.isError) {
     const here = safeReturnTo(loc.pathname + loc.search + loc.hash);
     const r = authRedirect(list.error.status, list.error.error, here, { need: AUDIT_NEED, what: AUDIT_WHAT });
     if (r) return <Navigate to={r.to} replace state={r.state} />;
@@ -158,11 +163,13 @@ export function AuditPage() {
     setFilters((x) => ({ ...x, q: '' }));
   };
 
-  const scope = auditViewScope(me, today);
   const q = filters.q.trim();
   const fchips: Array<['q' | 'f', string]> = [];
   if (q) fchips.push(['q', `검색: ${q}`]);
   if (filters.f) fchips.push(['f', `종류: ${KN[filters.f]}`]);
+
+  // 건수 줄 — 결과가 있으면 건수, 실제로 요청 중이면 '불러오는 중', 첫 요청이 실패했으면 건수를 비운다(er fail이 표에 있다)
+  const headCount = counts && !refetching ? countText(counts, filtered) : list.isFetching ? '불러오는 중' : null;
 
   let body;
   if (list.isError && !list.isFetchNextPageError) body = <FailRow error={list.error} onRetry={() => void list.refetch()} />;
@@ -260,7 +267,12 @@ export function AuditPage() {
         </select>
       </div>
       <div className="listhead" id="alh" ref={headRef}>
-        <b className="u-fg">{counts && !refetching ? countText(counts, filtered) : '불러오는 중'}</b> · {PN[filters.per]} · 최근 순
+        {headCount !== null ? (
+          <>
+            <b className="u-fg">{headCount}</b> ·{' '}
+          </>
+        ) : null}
+        {PN[filters.per]} · 최근 순
         {fchips.length ? (
           <>
             {' '}
