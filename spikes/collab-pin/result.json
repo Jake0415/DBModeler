@@ -1,6 +1,6 @@
 {
- "task": "T-P1-14 collab 고정 · 제출 스파이크 (수정 2)",
- "measuredAt": "2026-12-02T23:07:11.307Z",
+ "task": "T-P1-14 collab 고정 · 제출 스파이크 (수정 3)",
+ "measuredAt": "2026-12-03T03:53:50.483Z",
  "environment": {
   "node": "v26.13.1",
   "os": "Windows_NT 10.0.26300",
@@ -28,62 +28,66 @@
    "rounds": 10,
    "updatesSent": 10000,
    "sentBeforePinRequest": 3000,
-   "sentDuringPin": 2228,
-   "sentAfterPinResponse": 4772,
-   "serverRejectedWhilePinning": 2182,
+   "sentDuringPin": 1702,
+   "sentAfterPinResponse": 5298,
+   "serverRejectedWhilePinning": 1655,
    "roundsWithOverlap": 10,
    "roundsWithWindowCovered": 10,
    "lost": 0,
    "maxLostInOneRound": 0,
-   "rejected": 6973,
-   "rejectedAfterPinResponse": 4772,
+   "rejected": 6965,
+   "rejectedAfterPinResponse": 5298,
    "afterResponseRejectedEqualsSentInEveryRound": true,
    "activeDocsMatchingPin": 50,
-   "participantsWithOneActiveConnection": 50,
+   "participantsWithIdentifiedConnection": 50,
+   "probeHashesMatchingPin": 50,
+   "replacedConnections": 50,
    "participants": 50,
    "hashMismatchRounds": 0,
    "violationRounds": 0,
-   "pinMsP50": 85.4,
-   "pinMsP95": 153.9
+   "pinMsP50": 82,
+   "pinMsP95": 102.9
   },
   {
    "clients": 10,
    "updatesPerClient": 200,
    "rounds": 10,
-   "updatesSent": 20374,
+   "updatesSent": 21346,
    "sentBeforePinRequest": 6000,
-   "sentDuringPin": 6380,
-   "sentAfterPinResponse": 7994,
-   "serverRejectedWhilePinning": 5619,
+   "sentDuringPin": 6048,
+   "sentAfterPinResponse": 9298,
+   "serverRejectedWhilePinning": 5760,
    "roundsWithOverlap": 10,
    "roundsWithWindowCovered": 10,
    "lost": 0,
    "maxLostInOneRound": 0,
-   "rejected": 13642,
-   "rejectedAfterPinResponse": 7994,
+   "rejected": 15086,
+   "rejectedAfterPinResponse": 9298,
    "afterResponseRejectedEqualsSentInEveryRound": true,
    "activeDocsMatchingPin": 100,
-   "participantsWithOneActiveConnection": 100,
+   "participantsWithIdentifiedConnection": 100,
+   "probeHashesMatchingPin": 100,
+   "replacedConnections": 100,
    "participants": 100,
    "hashMismatchRounds": 0,
    "violationRounds": 0,
-   "pinMsP50": 119.3,
-   "pinMsP95": 290.1
+   "pinMsP50": 76.7,
+   "pinMsP95": 486.8
   }
  ],
  "crashSummary": {
   "rounds": 5,
   "ackedLost": 0,
-  "notDurableAtCrash": 166,
-  "recoveredPreKill": 166,
+  "notDurableAtCrash": 172,
+  "recoveredPreKill": 172,
   "roundsWithoutPreKillUnsaved": 0,
   "offlineWritten": 500,
   "recoveredOffline": 500
  },
  "restartRecoveryMs": {
-  "replayOnly": 393.9,
-  "withCheckpoints": 384.1,
-  "pinned": 411.9
+  "replayOnly": 1116.1,
+  "withCheckpoints": 491.9,
+  "pinned": 421
  },
  "concurrency": [
   {
@@ -94,23 +98,23 @@
    "rounds": 10,
    "sent": 10000,
    "sentBeforePinRequest": 3000,
-   "sentDuringPin": 2228,
-   "sentAfterPinResponse": 4772,
-   "accepted": 3027,
+   "sentDuringPin": 1702,
+   "sentAfterPinResponse": 5298,
+   "accepted": 3035,
    "acceptedBeforePinRequest": 3000,
-   "acceptedDuringPin": 27,
-   "rejected": 6973,
+   "acceptedDuringPin": 35,
+   "rejected": 6965,
    "rejectedBeforePinRequest": 0,
-   "rejectedDuringPin": 2201,
-   "rejectedAfterPinResponse": 4772,
+   "rejectedDuringPin": 1667,
+   "rejectedAfterPinResponse": 5298,
    "unknown": 0,
-   "serverRejectedWhilePinning": 2182,
-   "serverRejectedAfterCommit": 4791,
+   "serverRejectedWhilePinning": 1655,
+   "serverRejectedAfterCommit": 5310,
    "roundsWithOverlap": 10,
    "roundsWithServerOverlap": 10,
    "roundsWithWindowCovered": 10,
-   "minSentDuringPin": 111,
-   "minServerRejectedWhilePinning": 107,
+   "minSentDuringPin": 79,
+   "minServerRejectedWhilePinning": 77,
    "lost": 0,
    "maxLostInOneRound": 0,
    "acceptedNotStoredUpToPin": 0,
@@ -133,9 +137,11 @@
    "participantsWithRejected": 50,
    "liveDocsExact": 50,
    "liveDocsMatchingPinBeforeRecovery": 0,
-   "recoveryCopyKeys": 6973,
+   "recoveryCopyKeys": 6965,
    "activeDocsMatchingPin": 50,
-   "participantsWithOneActiveConnection": 50,
+   "participantsWithIdentifiedConnection": 50,
+   "probeHashesMatchingPin": 50,
+   "replacedConnections": 50,
    "rejectedKeysInActiveDocs": 0,
    "freshConnections": 10,
    "freshMatchingPin": 10,
@@ -143,218 +149,228 @@
    "violations": [],
    "targetSendRatePerSec": 2500,
    "achievedSendRatePerSec": {
-    "p50": 2502.1,
-    "p95": 2515.1,
-    "max": 2515.1
+    "p50": 2503,
+    "p95": 2515.7,
+    "max": 2515.7
    },
    "pinMs": {
-    "p50": 85.4,
-    "p95": 153.9,
-    "max": 153.9
+    "p50": 82,
+    "p95": 102.9,
+    "max": 102.9
    },
    "pinServerMs": {
     "total": {
-     "p50": 83.1,
-     "p95": 149,
-     "max": 149
+     "p50": 78.6,
+     "p95": 98.4,
+     "max": 98.4
     },
     "flush": {
-     "p50": 1.9,
-     "p95": 10.4,
-     "max": 10.4
+     "p50": 2.1,
+     "p95": 2.7,
+     "max": 2.7
     },
     "hash": {
-     "p50": 17.8,
-     "p95": 30.5,
-     "max": 30.5
+     "p50": 12.8,
+     "p95": 18.6,
+     "max": 18.6
     },
     "commit": {
-     "p50": 63.9,
-     "p95": 108.2,
-     "max": 108.2
+     "p50": 65,
+     "p95": 79.9,
+     "max": 79.9
     }
    },
-   "updateLogBytesPerRound": 15310,
+   "updateLogBytesPerRound": 15344,
    "perRound": [
     {
      "round": 1,
      "sentBeforePinRequest": 300,
-     "sentDuringPin": 236,
-     "sentAfterPinResponse": 464,
+     "sentDuringPin": 249,
+     "sentAfterPinResponse": 451,
      "accepted": 304,
      "acceptedDuringPin": 4,
      "rejectedBeforePinRequest": 0,
-     "rejectedDuringPin": 232,
-     "rejectedAfterPinResponse": 464,
-     "serverRejectedWhilePinning": 230,
-     "rejectCountDiff": 0,
-     "lost": 0,
-     "leaked": 0,
-     "activeDocsMatchingPin": 5,
-     "participantsWithOneActiveConnection": 5,
-     "pinMs": 95
-    },
-    {
-     "round": 2,
-     "sentBeforePinRequest": 300,
-     "sentDuringPin": 186,
-     "sentAfterPinResponse": 514,
-     "accepted": 302,
-     "acceptedDuringPin": 2,
-     "rejectedBeforePinRequest": 0,
-     "rejectedDuringPin": 184,
-     "rejectedAfterPinResponse": 514,
-     "serverRejectedWhilePinning": 183,
-     "rejectCountDiff": 0,
-     "lost": 0,
-     "leaked": 0,
-     "activeDocsMatchingPin": 5,
-     "participantsWithOneActiveConnection": 5,
-     "pinMs": 74.7
-    },
-    {
-     "round": 3,
-     "sentBeforePinRequest": 300,
-     "sentDuringPin": 111,
-     "sentAfterPinResponse": 589,
-     "accepted": 302,
-     "acceptedDuringPin": 2,
-     "rejectedBeforePinRequest": 0,
-     "rejectedDuringPin": 109,
-     "rejectedAfterPinResponse": 589,
-     "serverRejectedWhilePinning": 107,
-     "rejectCountDiff": 0,
-     "lost": 0,
-     "leaked": 0,
-     "activeDocsMatchingPin": 5,
-     "participantsWithOneActiveConnection": 5,
-     "pinMs": 44.8
-    },
-    {
-     "round": 4,
-     "sentBeforePinRequest": 300,
-     "sentDuringPin": 241,
-     "sentAfterPinResponse": 459,
-     "accepted": 303,
-     "acceptedDuringPin": 3,
-     "rejectedBeforePinRequest": 0,
-     "rejectedDuringPin": 238,
-     "rejectedAfterPinResponse": 459,
-     "serverRejectedWhilePinning": 236,
-     "rejectCountDiff": 0,
-     "lost": 0,
-     "leaked": 0,
-     "activeDocsMatchingPin": 5,
-     "participantsWithOneActiveConnection": 5,
-     "pinMs": 96.7
-    },
-    {
-     "round": 5,
-     "sentBeforePinRequest": 300,
-     "sentDuringPin": 213,
-     "sentAfterPinResponse": 487,
-     "accepted": 302,
-     "acceptedDuringPin": 2,
-     "rejectedBeforePinRequest": 0,
-     "rejectedDuringPin": 211,
-     "rejectedAfterPinResponse": 487,
-     "serverRejectedWhilePinning": 210,
-     "rejectCountDiff": 0,
-     "lost": 0,
-     "leaked": 0,
-     "activeDocsMatchingPin": 5,
-     "participantsWithOneActiveConnection": 5,
-     "pinMs": 85.4
-    },
-    {
-     "round": 6,
-     "sentBeforePinRequest": 300,
-     "sentDuringPin": 246,
-     "sentAfterPinResponse": 454,
-     "accepted": 302,
-     "acceptedDuringPin": 2,
-     "rejectedBeforePinRequest": 0,
-     "rejectedDuringPin": 244,
-     "rejectedAfterPinResponse": 454,
+     "rejectedDuringPin": 245,
+     "rejectedAfterPinResponse": 451,
      "serverRejectedWhilePinning": 242,
      "rejectCountDiff": 0,
      "lost": 0,
      "leaked": 0,
      "activeDocsMatchingPin": 5,
-     "participantsWithOneActiveConnection": 5,
-     "pinMs": 98.7
+     "participantsWithIdentifiedConnection": 5,
+     "probeHashesMatchingPin": 5,
+     "pinMs": 100.2
+    },
+    {
+     "round": 2,
+     "sentBeforePinRequest": 300,
+     "sentDuringPin": 223,
+     "sentAfterPinResponse": 477,
+     "accepted": 304,
+     "acceptedDuringPin": 4,
+     "rejectedBeforePinRequest": 0,
+     "rejectedDuringPin": 219,
+     "rejectedAfterPinResponse": 477,
+     "serverRejectedWhilePinning": 218,
+     "rejectCountDiff": 0,
+     "lost": 0,
+     "leaked": 0,
+     "activeDocsMatchingPin": 5,
+     "participantsWithIdentifiedConnection": 5,
+     "probeHashesMatchingPin": 5,
+     "pinMs": 89.7
+    },
+    {
+     "round": 3,
+     "sentBeforePinRequest": 300,
+     "sentDuringPin": 257,
+     "sentAfterPinResponse": 443,
+     "accepted": 305,
+     "acceptedDuringPin": 5,
+     "rejectedBeforePinRequest": 0,
+     "rejectedDuringPin": 252,
+     "rejectedAfterPinResponse": 443,
+     "serverRejectedWhilePinning": 251,
+     "rejectCountDiff": 0,
+     "lost": 0,
+     "leaked": 0,
+     "activeDocsMatchingPin": 5,
+     "participantsWithIdentifiedConnection": 5,
+     "probeHashesMatchingPin": 5,
+     "pinMs": 102.9
+    },
+    {
+     "round": 4,
+     "sentBeforePinRequest": 300,
+     "sentDuringPin": 79,
+     "sentAfterPinResponse": 621,
+     "accepted": 301,
+     "acceptedDuringPin": 1,
+     "rejectedBeforePinRequest": 0,
+     "rejectedDuringPin": 78,
+     "rejectedAfterPinResponse": 621,
+     "serverRejectedWhilePinning": 77,
+     "rejectCountDiff": 0,
+     "lost": 0,
+     "leaked": 0,
+     "activeDocsMatchingPin": 5,
+     "participantsWithIdentifiedConnection": 5,
+     "probeHashesMatchingPin": 5,
+     "pinMs": 32.1
+    },
+    {
+     "round": 5,
+     "sentBeforePinRequest": 300,
+     "sentDuringPin": 95,
+     "sentAfterPinResponse": 605,
+     "accepted": 302,
+     "acceptedDuringPin": 2,
+     "rejectedBeforePinRequest": 0,
+     "rejectedDuringPin": 93,
+     "rejectedAfterPinResponse": 605,
+     "serverRejectedWhilePinning": 92,
+     "rejectCountDiff": 0,
+     "lost": 0,
+     "leaked": 0,
+     "activeDocsMatchingPin": 5,
+     "participantsWithIdentifiedConnection": 5,
+     "probeHashesMatchingPin": 5,
+     "pinMs": 38.4
+    },
+    {
+     "round": 6,
+     "sentBeforePinRequest": 300,
+     "sentDuringPin": 204,
+     "sentAfterPinResponse": 496,
+     "accepted": 304,
+     "acceptedDuringPin": 4,
+     "rejectedBeforePinRequest": 0,
+     "rejectedDuringPin": 200,
+     "rejectedAfterPinResponse": 496,
+     "serverRejectedWhilePinning": 199,
+     "rejectCountDiff": 0,
+     "lost": 0,
+     "leaked": 0,
+     "activeDocsMatchingPin": 5,
+     "participantsWithIdentifiedConnection": 5,
+     "probeHashesMatchingPin": 5,
+     "pinMs": 82
     },
     {
      "round": 7,
      "sentBeforePinRequest": 300,
-     "sentDuringPin": 196,
-     "sentAfterPinResponse": 504,
+     "sentDuringPin": 88,
+     "sentAfterPinResponse": 612,
      "accepted": 301,
      "acceptedDuringPin": 1,
      "rejectedBeforePinRequest": 0,
-     "rejectedDuringPin": 195,
-     "rejectedAfterPinResponse": 504,
-     "serverRejectedWhilePinning": 194,
+     "rejectedDuringPin": 87,
+     "rejectedAfterPinResponse": 612,
+     "serverRejectedWhilePinning": 86,
      "rejectCountDiff": 0,
      "lost": 0,
      "leaked": 0,
      "activeDocsMatchingPin": 5,
-     "participantsWithOneActiveConnection": 5,
-     "pinMs": 78.9
+     "participantsWithIdentifiedConnection": 5,
+     "probeHashesMatchingPin": 5,
+     "pinMs": 35.5
     },
     {
      "round": 8,
      "sentBeforePinRequest": 300,
-     "sentDuringPin": 205,
-     "sentAfterPinResponse": 495,
-     "accepted": 302,
-     "acceptedDuringPin": 2,
+     "sentDuringPin": 214,
+     "sentAfterPinResponse": 486,
+     "accepted": 301,
+     "acceptedDuringPin": 1,
      "rejectedBeforePinRequest": 0,
-     "rejectedDuringPin": 203,
-     "rejectedAfterPinResponse": 495,
-     "serverRejectedWhilePinning": 201,
+     "rejectedDuringPin": 213,
+     "rejectedAfterPinResponse": 486,
+     "serverRejectedWhilePinning": 212,
      "rejectCountDiff": 0,
      "lost": 0,
      "leaked": 0,
      "activeDocsMatchingPin": 5,
-     "participantsWithOneActiveConnection": 5,
-     "pinMs": 82.3
+     "participantsWithIdentifiedConnection": 5,
+     "probeHashesMatchingPin": 5,
+     "pinMs": 86.1
     },
     {
      "round": 9,
      "sentBeforePinRequest": 300,
-     "sentDuringPin": 386,
-     "sentAfterPinResponse": 314,
-     "accepted": 306,
-     "acceptedDuringPin": 6,
+     "sentDuringPin": 99,
+     "sentAfterPinResponse": 601,
+     "accepted": 302,
+     "acceptedDuringPin": 2,
      "rejectedBeforePinRequest": 0,
-     "rejectedDuringPin": 380,
-     "rejectedAfterPinResponse": 314,
-     "serverRejectedWhilePinning": 375,
+     "rejectedDuringPin": 97,
+     "rejectedAfterPinResponse": 601,
+     "serverRejectedWhilePinning": 96,
      "rejectCountDiff": 0,
      "lost": 0,
      "leaked": 0,
      "activeDocsMatchingPin": 5,
-     "participantsWithOneActiveConnection": 5,
-     "pinMs": 153.9
+     "participantsWithIdentifiedConnection": 5,
+     "probeHashesMatchingPin": 5,
+     "pinMs": 40.1
     },
     {
      "round": 10,
      "sentBeforePinRequest": 300,
-     "sentDuringPin": 208,
-     "sentAfterPinResponse": 492,
-     "accepted": 303,
-     "acceptedDuringPin": 3,
+     "sentDuringPin": 194,
+     "sentAfterPinResponse": 506,
+     "accepted": 311,
+     "acceptedDuringPin": 11,
      "rejectedBeforePinRequest": 0,
-     "rejectedDuringPin": 205,
-     "rejectedAfterPinResponse": 492,
-     "serverRejectedWhilePinning": 204,
+     "rejectedDuringPin": 183,
+     "rejectedAfterPinResponse": 506,
+     "serverRejectedWhilePinning": 182,
      "rejectCountDiff": 0,
      "lost": 0,
      "leaked": 0,
      "activeDocsMatchingPin": 5,
-     "participantsWithOneActiveConnection": 5,
-     "pinMs": 83.6
+     "participantsWithIdentifiedConnection": 5,
+     "probeHashesMatchingPin": 5,
+     "pinMs": 76.2
     }
    ]
   },
@@ -364,25 +380,25 @@
    "entities": 300,
    "midFlight": true,
    "rounds": 10,
-   "sent": 20374,
+   "sent": 21346,
    "sentBeforePinRequest": 6000,
-   "sentDuringPin": 6380,
-   "sentAfterPinResponse": 7994,
-   "accepted": 6732,
+   "sentDuringPin": 6048,
+   "sentAfterPinResponse": 9298,
+   "accepted": 6260,
    "acceptedBeforePinRequest": 6000,
-   "acceptedDuringPin": 732,
-   "rejected": 13642,
+   "acceptedDuringPin": 260,
+   "rejected": 15086,
    "rejectedBeforePinRequest": 0,
-   "rejectedDuringPin": 5648,
-   "rejectedAfterPinResponse": 7994,
+   "rejectedDuringPin": 5788,
+   "rejectedAfterPinResponse": 9298,
    "unknown": 0,
-   "serverRejectedWhilePinning": 5619,
-   "serverRejectedAfterCommit": 8023,
+   "serverRejectedWhilePinning": 5760,
+   "serverRejectedAfterCommit": 9326,
    "roundsWithOverlap": 10,
    "roundsWithServerOverlap": 10,
    "roundsWithWindowCovered": 10,
-   "minSentDuringPin": 224,
-   "minServerRejectedWhilePinning": 211,
+   "minSentDuringPin": 164,
+   "minServerRejectedWhilePinning": 157,
    "lost": 0,
    "maxLostInOneRound": 0,
    "acceptedNotStoredUpToPin": 0,
@@ -405,9 +421,11 @@
    "participantsWithRejected": 100,
    "liveDocsExact": 100,
    "liveDocsMatchingPinBeforeRecovery": 0,
-   "recoveryCopyKeys": 13642,
+   "recoveryCopyKeys": 15086,
    "activeDocsMatchingPin": 100,
-   "participantsWithOneActiveConnection": 100,
+   "participantsWithIdentifiedConnection": 100,
+   "probeHashesMatchingPin": 100,
+   "replacedConnections": 100,
    "rejectedKeysInActiveDocs": 0,
    "freshConnections": 10,
    "freshMatchingPin": 10,
@@ -415,218 +433,228 @@
    "violations": [],
    "targetSendRatePerSec": 5000,
    "achievedSendRatePerSec": {
-    "p50": 5000.4,
-    "p95": 5005.1,
-    "max": 5005.1
+    "p50": 4999.8,
+    "p95": 5005.5,
+    "max": 5005.5
    },
    "pinMs": {
-    "p50": 119.3,
-    "p95": 290.1,
-    "max": 290.1
+    "p50": 76.7,
+    "p95": 486.8,
+    "max": 486.8
    },
    "pinServerMs": {
     "total": {
-     "p50": 114.1,
-     "p95": 158,
-     "max": 158
+     "p50": 73.8,
+     "p95": 394.8,
+     "max": 394.8
     },
     "flush": {
-     "p50": 30.7,
-     "p95": 105.6,
-     "max": 105.6
+     "p50": 3.5,
+     "p95": 287.3,
+     "max": 287.3
     },
     "hash": {
-     "p50": 17.8,
-     "p95": 23.4,
-     "max": 23.4
+     "p50": 11.4,
+     "p95": 23.1,
+     "max": 23.1
     },
     "commit": {
-     "p50": 40.1,
-     "p95": 81.2,
-     "max": 81.2
+     "p50": 59.9,
+     "p95": 84.3,
+     "max": 84.3
     }
    },
-   "updateLogBytesPerRound": 34472,
+   "updateLogBytesPerRound": 31963,
    "perRound": [
     {
      "round": 1,
      "sentBeforePinRequest": 600,
-     "sentDuringPin": 325,
-     "sentAfterPinResponse": 1075,
+     "sentDuringPin": 663,
+     "sentAfterPinResponse": 737,
      "accepted": 610,
      "acceptedDuringPin": 10,
      "rejectedBeforePinRequest": 0,
-     "rejectedDuringPin": 315,
-     "rejectedAfterPinResponse": 1075,
-     "serverRejectedWhilePinning": 312,
+     "rejectedDuringPin": 653,
+     "rejectedAfterPinResponse": 737,
+     "serverRejectedWhilePinning": 650,
      "rejectCountDiff": 0,
      "lost": 0,
      "leaked": 0,
      "activeDocsMatchingPin": 10,
-     "participantsWithOneActiveConnection": 10,
-     "pinMs": 60.4
+     "participantsWithIdentifiedConnection": 10,
+     "probeHashesMatchingPin": 10,
+     "pinMs": 125.6
     },
     {
      "round": 2,
      "sentBeforePinRequest": 600,
-     "sentDuringPin": 774,
-     "sentAfterPinResponse": 626,
-     "accepted": 610,
-     "acceptedDuringPin": 10,
+     "sentDuringPin": 374,
+     "sentAfterPinResponse": 1026,
+     "accepted": 605,
+     "acceptedDuringPin": 5,
      "rejectedBeforePinRequest": 0,
-     "rejectedDuringPin": 764,
-     "rejectedAfterPinResponse": 626,
-     "serverRejectedWhilePinning": 762,
+     "rejectedDuringPin": 369,
+     "rejectedAfterPinResponse": 1026,
+     "serverRejectedWhilePinning": 366,
      "rejectCountDiff": 0,
      "lost": 0,
      "leaked": 0,
      "activeDocsMatchingPin": 10,
-     "participantsWithOneActiveConnection": 10,
-     "pinMs": 153.8
+     "participantsWithIdentifiedConnection": 10,
+     "probeHashesMatchingPin": 10,
+     "pinMs": 74.9
     },
     {
      "round": 3,
      "sentBeforePinRequest": 600,
-     "sentDuringPin": 837,
-     "sentAfterPinResponse": 563,
+     "sentDuringPin": 253,
+     "sentAfterPinResponse": 1147,
      "accepted": 610,
      "acceptedDuringPin": 10,
      "rejectedBeforePinRequest": 0,
-     "rejectedDuringPin": 827,
-     "rejectedAfterPinResponse": 563,
-     "serverRejectedWhilePinning": 824,
+     "rejectedDuringPin": 243,
+     "rejectedAfterPinResponse": 1147,
+     "serverRejectedWhilePinning": 240,
      "rejectCountDiff": 0,
      "lost": 0,
      "leaked": 0,
      "activeDocsMatchingPin": 10,
-     "participantsWithOneActiveConnection": 10,
-     "pinMs": 158.5
+     "participantsWithIdentifiedConnection": 10,
+     "probeHashesMatchingPin": 10,
+     "pinMs": 50.9
     },
     {
      "round": 4,
      "sentBeforePinRequest": 600,
-     "sentDuringPin": 1564,
+     "sentDuringPin": 2536,
      "sentAfterPinResponse": 210,
-     "accepted": 1155,
-     "acceptedDuringPin": 555,
+     "accepted": 785,
+     "acceptedDuringPin": 185,
      "rejectedBeforePinRequest": 0,
-     "rejectedDuringPin": 1009,
+     "rejectedDuringPin": 2351,
      "rejectedAfterPinResponse": 210,
-     "serverRejectedWhilePinning": 1007,
+     "serverRejectedWhilePinning": 2347,
      "rejectCountDiff": 0,
      "lost": 0,
      "leaked": 0,
      "activeDocsMatchingPin": 10,
-     "participantsWithOneActiveConnection": 10,
-     "pinMs": 290.1
+     "participantsWithIdentifiedConnection": 10,
+     "probeHashesMatchingPin": 10,
+     "pinMs": 486.8
     },
     {
      "round": 5,
      "sentBeforePinRequest": 600,
-     "sentDuringPin": 289,
-     "sentAfterPinResponse": 1111,
-     "accepted": 610,
-     "acceptedDuringPin": 10,
+     "sentDuringPin": 461,
+     "sentAfterPinResponse": 939,
+     "accepted": 612,
+     "acceptedDuringPin": 12,
      "rejectedBeforePinRequest": 0,
-     "rejectedDuringPin": 279,
-     "rejectedAfterPinResponse": 1111,
-     "serverRejectedWhilePinning": 276,
+     "rejectedDuringPin": 449,
+     "rejectedAfterPinResponse": 939,
+     "serverRejectedWhilePinning": 446,
      "rejectCountDiff": 0,
      "lost": 0,
      "leaked": 0,
      "activeDocsMatchingPin": 10,
-     "participantsWithOneActiveConnection": 10,
-     "pinMs": 56.1
+     "participantsWithIdentifiedConnection": 10,
+     "probeHashesMatchingPin": 10,
+     "pinMs": 87.3
     },
     {
      "round": 6,
      "sentBeforePinRequest": 600,
-     "sentDuringPin": 876,
-     "sentAfterPinResponse": 524,
-     "accepted": 644,
-     "acceptedDuringPin": 44,
+     "sentDuringPin": 240,
+     "sentAfterPinResponse": 1160,
+     "accepted": 610,
+     "acceptedDuringPin": 10,
      "rejectedBeforePinRequest": 0,
-     "rejectedDuringPin": 832,
-     "rejectedAfterPinResponse": 524,
-     "serverRejectedWhilePinning": 828,
+     "rejectedDuringPin": 230,
+     "rejectedAfterPinResponse": 1160,
+     "serverRejectedWhilePinning": 228,
      "rejectCountDiff": 0,
      "lost": 0,
      "leaked": 0,
      "activeDocsMatchingPin": 10,
-     "participantsWithOneActiveConnection": 10,
-     "pinMs": 169.7
+     "participantsWithIdentifiedConnection": 10,
+     "probeHashesMatchingPin": 10,
+     "pinMs": 45.1
     },
     {
      "round": 7,
      "sentBeforePinRequest": 600,
-     "sentDuringPin": 668,
-     "sentAfterPinResponse": 732,
-     "accepted": 610,
-     "acceptedDuringPin": 10,
+     "sentDuringPin": 597,
+     "sentAfterPinResponse": 803,
+     "accepted": 614,
+     "acceptedDuringPin": 14,
      "rejectedBeforePinRequest": 0,
-     "rejectedDuringPin": 658,
-     "rejectedAfterPinResponse": 732,
-     "serverRejectedWhilePinning": 655,
+     "rejectedDuringPin": 583,
+     "rejectedAfterPinResponse": 803,
+     "serverRejectedWhilePinning": 580,
      "rejectCountDiff": 0,
      "lost": 0,
      "leaked": 0,
      "activeDocsMatchingPin": 10,
-     "participantsWithOneActiveConnection": 10,
-     "pinMs": 119.3
+     "participantsWithIdentifiedConnection": 10,
+     "probeHashesMatchingPin": 10,
+     "pinMs": 113.4
     },
     {
      "round": 8,
      "sentBeforePinRequest": 600,
-     "sentDuringPin": 408,
-     "sentAfterPinResponse": 992,
-     "accepted": 610,
-     "acceptedDuringPin": 10,
+     "sentDuringPin": 383,
+     "sentAfterPinResponse": 1017,
+     "accepted": 607,
+     "acceptedDuringPin": 7,
      "rejectedBeforePinRequest": 0,
-     "rejectedDuringPin": 398,
-     "rejectedAfterPinResponse": 992,
-     "serverRejectedWhilePinning": 395,
+     "rejectedDuringPin": 376,
+     "rejectedAfterPinResponse": 1017,
+     "serverRejectedWhilePinning": 373,
      "rejectCountDiff": 0,
      "lost": 0,
      "leaked": 0,
      "activeDocsMatchingPin": 10,
-     "participantsWithOneActiveConnection": 10,
-     "pinMs": 81.9
+     "participantsWithIdentifiedConnection": 10,
+     "probeHashesMatchingPin": 10,
+     "pinMs": 76.7
     },
     {
      "round": 9,
      "sentBeforePinRequest": 600,
-     "sentDuringPin": 415,
-     "sentAfterPinResponse": 985,
-     "accepted": 663,
-     "acceptedDuringPin": 63,
+     "sentDuringPin": 164,
+     "sentAfterPinResponse": 1236,
+     "accepted": 605,
+     "acceptedDuringPin": 5,
      "rejectedBeforePinRequest": 0,
-     "rejectedDuringPin": 352,
-     "rejectedAfterPinResponse": 985,
-     "serverRejectedWhilePinning": 349,
+     "rejectedDuringPin": 159,
+     "rejectedAfterPinResponse": 1236,
+     "serverRejectedWhilePinning": 157,
      "rejectCountDiff": 0,
      "lost": 0,
      "leaked": 0,
      "activeDocsMatchingPin": 10,
-     "participantsWithOneActiveConnection": 10,
-     "pinMs": 83.4
+     "participantsWithIdentifiedConnection": 10,
+     "probeHashesMatchingPin": 10,
+     "pinMs": 33
     },
     {
      "round": 10,
      "sentBeforePinRequest": 600,
-     "sentDuringPin": 224,
-     "sentAfterPinResponse": 1176,
-     "accepted": 610,
-     "acceptedDuringPin": 10,
+     "sentDuringPin": 377,
+     "sentAfterPinResponse": 1023,
+     "accepted": 602,
+     "acceptedDuringPin": 2,
      "rejectedBeforePinRequest": 0,
-     "rejectedDuringPin": 214,
-     "rejectedAfterPinResponse": 1176,
-     "serverRejectedWhilePinning": 211,
+     "rejectedDuringPin": 375,
+     "rejectedAfterPinResponse": 1023,
+     "serverRejectedWhilePinning": 373,
      "rejectCountDiff": 0,
      "lost": 0,
      "leaked": 0,
      "activeDocsMatchingPin": 10,
-     "participantsWithOneActiveConnection": 10,
-     "pinMs": 42.3
+     "participantsWithIdentifiedConnection": 10,
+     "probeHashesMatchingPin": 10,
+     "pinMs": 75.6
     }
    ]
   }
@@ -639,23 +667,23 @@
   "rounds": 5,
   "sent": 2000,
   "sentBeforePinRequest": 1000,
-  "sentDuringPin": 94,
-  "sentAfterPinResponse": 906,
+  "sentDuringPin": 55,
+  "sentAfterPinResponse": 945,
   "accepted": 1000,
   "acceptedBeforePinRequest": 1000,
   "acceptedDuringPin": 0,
   "rejected": 1000,
   "rejectedBeforePinRequest": 0,
-  "rejectedDuringPin": 94,
-  "rejectedAfterPinResponse": 906,
+  "rejectedDuringPin": 55,
+  "rejectedAfterPinResponse": 945,
   "unknown": 0,
-  "serverRejectedWhilePinning": 93,
-  "serverRejectedAfterCommit": 907,
+  "serverRejectedWhilePinning": 55,
+  "serverRejectedAfterCommit": 945,
   "roundsWithOverlap": 5,
   "roundsWithServerOverlap": 5,
   "roundsWithWindowCovered": 5,
-  "minSentDuringPin": 9,
-  "minServerRejectedWhilePinning": 9,
+  "minSentDuringPin": 5,
+  "minServerRejectedWhilePinning": 5,
   "lost": 0,
   "maxLostInOneRound": 0,
   "acceptedNotStoredUpToPin": 0,
@@ -680,7 +708,9 @@
   "liveDocsMatchingPinBeforeRecovery": 0,
   "recoveryCopyKeys": 1000,
   "activeDocsMatchingPin": 50,
-  "participantsWithOneActiveConnection": 50,
+  "participantsWithIdentifiedConnection": 50,
+  "probeHashesMatchingPin": 50,
+  "replacedConnections": 50,
   "rejectedKeysInActiveDocs": 0,
   "freshConnections": 5,
   "freshMatchingPin": 5,
@@ -693,108 +723,55 @@
    "max": 200.6
   },
   "pinMs": {
-   "p50": 101.1,
-   "p95": 133,
-   "max": 133
+   "p50": 74,
+   "p95": 87.2,
+   "max": 87.2
   },
   "pinServerMs": {
    "total": {
-    "p50": 99.2,
-    "p95": 130.9,
-    "max": 130.9
+    "p50": 72.4,
+    "p95": 85.6,
+    "max": 85.6
    },
    "flush": {
-    "p50": 0.6,
-    "p95": 3.1,
-    "max": 3.1
+    "p50": 0.8,
+    "p95": 1.4,
+    "max": 1.4
    },
    "hash": {
-    "p50": 24.2,
-    "p95": 35.1,
-    "max": 35.1
+    "p50": 11.4,
+    "p95": 11.7,
+    "max": 11.7
    },
    "commit": {
-    "p50": 72.8,
-    "p95": 92.7,
-    "max": 92.7
+    "p50": 59.5,
+    "p95": 73,
+    "max": 73
    }
   },
-  "updateLogBytesPerRound": 10072,
+  "updateLogBytesPerRound": 10052,
   "perRound": [
    {
     "round": 1,
     "sentBeforePinRequest": 200,
-    "sentDuringPin": 9,
-    "sentAfterPinResponse": 191,
+    "sentDuringPin": 5,
+    "sentAfterPinResponse": 195,
     "accepted": 200,
     "acceptedDuringPin": 0,
     "rejectedBeforePinRequest": 0,
-    "rejectedDuringPin": 9,
-    "rejectedAfterPinResponse": 191,
-    "serverRejectedWhilePinning": 9,
+    "rejectedDuringPin": 5,
+    "rejectedAfterPinResponse": 195,
+    "serverRejectedWhilePinning": 5,
     "rejectCountDiff": 0,
     "lost": 0,
     "leaked": 0,
     "activeDocsMatchingPin": 10,
-    "participantsWithOneActiveConnection": 10,
-    "pinMs": 48.3
+    "participantsWithIdentifiedConnection": 10,
+    "probeHashesMatchingPin": 10,
+    "pinMs": 29.6
    },
    {
     "round": 2,
-    "sentBeforePinRequest": 200,
-    "sentDuringPin": 22,
-    "sentAfterPinResponse": 178,
-    "accepted": 200,
-    "acceptedDuringPin": 0,
-    "rejectedBeforePinRequest": 0,
-    "rejectedDuringPin": 22,
-    "rejectedAfterPinResponse": 178,
-    "serverRejectedWhilePinning": 21,
-    "rejectCountDiff": 0,
-    "lost": 0,
-    "leaked": 0,
-    "activeDocsMatchingPin": 10,
-    "participantsWithOneActiveConnection": 10,
-    "pinMs": 110.3
-   },
-   {
-    "round": 3,
-    "sentBeforePinRequest": 200,
-    "sentDuringPin": 26,
-    "sentAfterPinResponse": 174,
-    "accepted": 200,
-    "acceptedDuringPin": 0,
-    "rejectedBeforePinRequest": 0,
-    "rejectedDuringPin": 26,
-    "rejectedAfterPinResponse": 174,
-    "serverRejectedWhilePinning": 26,
-    "rejectCountDiff": 0,
-    "lost": 0,
-    "leaked": 0,
-    "activeDocsMatchingPin": 10,
-    "participantsWithOneActiveConnection": 10,
-    "pinMs": 133
-   },
-   {
-    "round": 4,
-    "sentBeforePinRequest": 200,
-    "sentDuringPin": 20,
-    "sentAfterPinResponse": 180,
-    "accepted": 200,
-    "acceptedDuringPin": 0,
-    "rejectedBeforePinRequest": 0,
-    "rejectedDuringPin": 20,
-    "rejectedAfterPinResponse": 180,
-    "serverRejectedWhilePinning": 20,
-    "rejectCountDiff": 0,
-    "lost": 0,
-    "leaked": 0,
-    "activeDocsMatchingPin": 10,
-    "participantsWithOneActiveConnection": 10,
-    "pinMs": 101.1
-   },
-   {
-    "round": 5,
     "sentBeforePinRequest": 200,
     "sentDuringPin": 17,
     "sentAfterPinResponse": 183,
@@ -808,8 +785,66 @@
     "lost": 0,
     "leaked": 0,
     "activeDocsMatchingPin": 10,
-    "participantsWithOneActiveConnection": 10,
-    "pinMs": 87.5
+    "participantsWithIdentifiedConnection": 10,
+    "probeHashesMatchingPin": 10,
+    "pinMs": 87.2
+   },
+   {
+    "round": 3,
+    "sentBeforePinRequest": 200,
+    "sentDuringPin": 14,
+    "sentAfterPinResponse": 186,
+    "accepted": 200,
+    "acceptedDuringPin": 0,
+    "rejectedBeforePinRequest": 0,
+    "rejectedDuringPin": 14,
+    "rejectedAfterPinResponse": 186,
+    "serverRejectedWhilePinning": 14,
+    "rejectCountDiff": 0,
+    "lost": 0,
+    "leaked": 0,
+    "activeDocsMatchingPin": 10,
+    "participantsWithIdentifiedConnection": 10,
+    "probeHashesMatchingPin": 10,
+    "pinMs": 74
+   },
+   {
+    "round": 4,
+    "sentBeforePinRequest": 200,
+    "sentDuringPin": 14,
+    "sentAfterPinResponse": 186,
+    "accepted": 200,
+    "acceptedDuringPin": 0,
+    "rejectedBeforePinRequest": 0,
+    "rejectedDuringPin": 14,
+    "rejectedAfterPinResponse": 186,
+    "serverRejectedWhilePinning": 14,
+    "rejectCountDiff": 0,
+    "lost": 0,
+    "leaked": 0,
+    "activeDocsMatchingPin": 10,
+    "participantsWithIdentifiedConnection": 10,
+    "probeHashesMatchingPin": 10,
+    "pinMs": 74.7
+   },
+   {
+    "round": 5,
+    "sentBeforePinRequest": 200,
+    "sentDuringPin": 5,
+    "sentAfterPinResponse": 195,
+    "accepted": 200,
+    "acceptedDuringPin": 0,
+    "rejectedBeforePinRequest": 0,
+    "rejectedDuringPin": 5,
+    "rejectedAfterPinResponse": 195,
+    "serverRejectedWhilePinning": 5,
+    "rejectCountDiff": 0,
+    "lost": 0,
+    "leaked": 0,
+    "activeDocsMatchingPin": 10,
+    "participantsWithIdentifiedConnection": 10,
+    "probeHashesMatchingPin": 10,
+    "pinMs": 28
    }
   ]
  },
@@ -862,7 +897,9 @@
   "liveDocsMatchingPinBeforeRecovery": 50,
   "recoveryCopyKeys": 0,
   "activeDocsMatchingPin": 50,
-  "participantsWithOneActiveConnection": 50,
+  "participantsWithIdentifiedConnection": 50,
+  "probeHashesMatchingPin": 50,
+  "replacedConnections": 0,
   "rejectedKeysInActiveDocs": 0,
   "freshConnections": 5,
   "freshMatchingPin": 5,
@@ -870,20 +907,20 @@
   "violations": [],
   "targetSendRatePerSec": 5000,
   "achievedSendRatePerSec": {
-   "p50": 4907.5,
-   "p95": 4936.9,
-   "max": 4936.9
+   "p50": 4983.4,
+   "p95": 5003.7,
+   "max": 5003.7
   },
   "pinMs": {
-   "p50": 48.2,
-   "p95": 89.2,
-   "max": 89.2
+   "p50": 44.8,
+   "p95": 97.8,
+   "max": 97.8
   },
   "pinServerMs": {
    "total": {
-    "p50": 42.3,
-    "p95": 87.7,
-    "max": 87.7
+    "p50": 43.4,
+    "p95": 89.2,
+    "max": 89.2
    },
    "flush": {
     "p50": 0,
@@ -891,17 +928,17 @@
     "max": 0
    },
    "hash": {
-    "p50": 15.6,
-    "p95": 17,
-    "max": 17
+    "p50": 15.8,
+    "p95": 18.8,
+    "max": 18.8
    },
    "commit": {
-    "p50": 25.3,
-    "p95": 73.5,
-    "max": 73.5
+    "p50": 28.8,
+    "p95": 71.3,
+    "max": 71.3
    }
   },
-  "updateLogBytesPerRound": 105216,
+  "updateLogBytesPerRound": 105163,
   "perRound": [
    {
     "round": 1,
@@ -918,8 +955,9 @@
     "lost": 0,
     "leaked": 0,
     "activeDocsMatchingPin": 10,
-    "participantsWithOneActiveConnection": 10,
-    "pinMs": 44.1
+    "participantsWithIdentifiedConnection": 10,
+    "probeHashesMatchingPin": 10,
+    "pinMs": 43.7
    },
    {
     "round": 2,
@@ -936,8 +974,9 @@
     "lost": 0,
     "leaked": 0,
     "activeDocsMatchingPin": 10,
-    "participantsWithOneActiveConnection": 10,
-    "pinMs": 48.2
+    "participantsWithIdentifiedConnection": 10,
+    "probeHashesMatchingPin": 10,
+    "pinMs": 44.8
    },
    {
     "round": 3,
@@ -954,8 +993,9 @@
     "lost": 0,
     "leaked": 0,
     "activeDocsMatchingPin": 10,
-    "participantsWithOneActiveConnection": 10,
-    "pinMs": 89.2
+    "participantsWithIdentifiedConnection": 10,
+    "probeHashesMatchingPin": 10,
+    "pinMs": 84.1
    },
    {
     "round": 4,
@@ -972,8 +1012,9 @@
     "lost": 0,
     "leaked": 0,
     "activeDocsMatchingPin": 10,
-    "participantsWithOneActiveConnection": 10,
-    "pinMs": 79.2
+    "participantsWithIdentifiedConnection": 10,
+    "probeHashesMatchingPin": 10,
+    "pinMs": 36.7
    },
    {
     "round": 5,
@@ -990,8 +1031,9 @@
     "lost": 0,
     "leaked": 0,
     "activeDocsMatchingPin": 10,
-    "participantsWithOneActiveConnection": 10,
-    "pinMs": 30.2
+    "participantsWithIdentifiedConnection": 10,
+    "probeHashesMatchingPin": 10,
+    "pinMs": 97.8
    }
   ]
  },
@@ -1006,176 +1048,314 @@
   "trials": 24,
   "trialRejected": 20,
   "rebuilds": 20,
-  "rebuildMsAvg": 25.74,
-  "rebuildMsMax": 37.1,
+  "rebuildMsAvg": 25.47,
+  "rebuildMsMax": 33.65,
   "drift": 0,
   "stashed": 0,
   "shadowHashEqual": true,
   "replayHashEqual": true,
   "violations": []
  },
+ "writeLatency": {
+  "options": {
+   "entities": 300,
+   "rounds": 3,
+   "clients": 10,
+   "updates": 200,
+   "paceMs": 10,
+   "connections": 8,
+   "bursts": 200
+  },
+  "now": {
+   "separateSockets": {
+    "clients": 10,
+    "updatesPerClient": 200,
+    "rounds": 3,
+    "samples": 6000,
+    "rejected": 0,
+    "sendRatePerSec": 1000,
+    "judgedMs": {
+     "p50": 0.174,
+     "p95": 0.369,
+     "max": 10.855,
+     "mean": 0.243
+    },
+    "ackedMs": {
+     "p50": 2.424,
+     "p95": 4.54,
+     "max": 16.662,
+     "mean": 2.59
+    }
+   },
+   "sameSocket": {
+    "connections": 8,
+    "bursts": 200,
+    "rounds": 3,
+    "samples": 4800,
+    "rejected": 0,
+    "judgedMs": {
+     "p50": 0.616,
+     "p95": 1.164,
+     "max": 10.366,
+     "mean": 0.703
+    },
+    "firstInBurstMs": {
+     "p50": 0.304,
+     "p95": 0.583,
+     "max": 9.577,
+     "mean": 0.395
+    },
+    "lastInBurstMs": {
+     "p50": 0.864,
+     "p95": 1.422,
+     "max": 10.366,
+     "mean": 0.993
+    }
+   },
+   "serial": {
+    "entered": 4800,
+    "waited": 4200,
+    "maxWaiting": 7,
+    "waitMs": 1611.9411999999065,
+    "waitMaxMs": 2.279399999999441,
+    "heldMs": 463.28689999975177,
+    "heldMaxMs": 1.0623999999952503,
+    "unjudged": 0
+   }
+  },
+  "baseline": {
+   "commit": "f9e4ae8",
+   "measuredAt": "2026-12-03T03:52:10.494Z",
+   "separateSockets": {
+    "clients": 10,
+    "updatesPerClient": 200,
+    "rounds": 3,
+    "samples": 6000,
+    "rejected": 0,
+    "sendRatePerSec": 1000,
+    "judgedMs": {
+     "p50": 0.214,
+     "p95": 0.867,
+     "max": 12.7,
+     "mean": 0.353
+    },
+    "ackedMs": {
+     "p50": 2.677,
+     "p95": 6.083,
+     "max": 43.763,
+     "mean": 3.254
+    }
+   },
+   "sameSocket": {
+    "connections": 8,
+    "bursts": 200,
+    "rounds": 3,
+    "samples": 4800,
+    "rejected": 0,
+    "judgedMs": {
+     "p50": 0.654,
+     "p95": 1.24,
+     "max": 12.675,
+     "mean": 0.77
+    },
+    "firstInBurstMs": {
+     "p50": 0.437,
+     "p95": 0.779,
+     "max": 12.291,
+     "mean": 0.527
+    },
+    "lastInBurstMs": {
+     "p50": 0.87,
+     "p95": 1.502,
+     "max": 12.675,
+     "mean": 1.004
+    }
+   }
+  },
+  "changeMs": {
+   "separateSockets": {
+    "judgedP50": -0.04,
+    "judgedP95": -0.498,
+    "ackedP50": -0.253,
+    "ackedP95": -1.543
+   },
+   "sameSocket": {
+    "judgedP50": -0.038,
+    "judgedP95": -0.076,
+    "firstP50": -0.133,
+    "lastP50": -0.006
+   }
+  },
+  "serialPerWrite": {
+   "heldUsAvg": 96.5,
+   "heldUsMax": 1062.4,
+   "waitUsAvg": 383.8,
+   "waitUsMax": 2279.4
+  },
+  "violations": []
+ },
  "revoke": {
   "samples": 20,
   "closeObservedBy": "event",
   "requestStartToCloseObservedMs": {
-   "p50": 2.4,
-   "p95": 3,
-   "max": 3
+   "p50": 3.2,
+   "p95": 4.6,
+   "max": 4.6
   },
   "requestStartToCommitAckMs": {
-   "p50": 2.3,
-   "p95": 2.7,
-   "max": 2.7
+   "p50": 3,
+   "p95": 4.2,
+   "max": 4.2
   },
   "commitSentToCloseObservedMs": {
-   "p50": 1.2,
-   "p95": 1.4,
-   "max": 1.4
+   "p50": 1.6,
+   "p95": 2.3,
+   "max": 2.3
   },
   "commitAckToCloseObservedMs": {
    "p50": 0.2,
-   "p95": 0.4,
-   "max": 0.4
+   "p95": 0.8,
+   "max": 0.8
   },
   "perSample": [
    {
-    "requestStartToCloseObservedMs": 2.9924000000028173,
-    "requestStartToCommitAckMs": 2.600700000002689,
-    "commitSentToCloseObservedMs": 1.4411000000036438,
-    "commitAckToCloseObservedMs": 0.39170000000012806
+    "requestStartToCloseObservedMs": 4.5649000000048545,
+    "requestStartToCommitAckMs": 3.796200000004319,
+    "commitSentToCloseObservedMs": 2.215700000000652,
+    "commitAckToCloseObservedMs": 0.7687000000005355
    },
    {
-    "requestStartToCloseObservedMs": 2.2802000000010594,
-    "requestStartToCommitAckMs": 2.1140999999988708,
-    "commitSentToCloseObservedMs": 1.1722000000008848,
-    "commitAckToCloseObservedMs": 0.1661000000021886
+    "requestStartToCloseObservedMs": 3.767699999996694,
+    "requestStartToCommitAckMs": 3.5351000000009662,
+    "commitSentToCloseObservedMs": 2.094599999996717,
+    "commitAckToCloseObservedMs": 0.23259999999572756
    },
    {
-    "requestStartToCloseObservedMs": 2.5221999999994296,
-    "requestStartToCommitAckMs": 2.3663999999989755,
-    "commitSentToCloseObservedMs": 1.2535999999963678,
-    "commitAckToCloseObservedMs": 0.15580000000045402
+    "requestStartToCloseObservedMs": 3.52560000000085,
+    "requestStartToCommitAckMs": 3.28519999999844,
+    "commitSentToCloseObservedMs": 1.7977000000028056,
+    "commitAckToCloseObservedMs": 0.2404000000024098
    },
    {
-    "requestStartToCloseObservedMs": 2.893900000002759,
-    "requestStartToCommitAckMs": 2.7430999999996857,
-    "commitSentToCloseObservedMs": 1.3956000000034692,
-    "commitAckToCloseObservedMs": 0.15080000000307336
+    "requestStartToCloseObservedMs": 4.504799999995157,
+    "requestStartToCommitAckMs": 4.239399999998568,
+    "commitSentToCloseObservedMs": 2.2831999999980326,
+    "commitAckToCloseObservedMs": 0.26539999999658903
    },
    {
-    "requestStartToCloseObservedMs": 2.539700000001176,
-    "requestStartToCommitAckMs": 2.4095000000015716,
-    "commitSentToCloseObservedMs": 1.1742000000012922,
-    "commitAckToCloseObservedMs": 0.1301999999996042
+    "requestStartToCloseObservedMs": 4.129099999998289,
+    "requestStartToCommitAckMs": 3.7995999999984633,
+    "commitSentToCloseObservedMs": 1.9591999999975087,
+    "commitAckToCloseObservedMs": 0.3294999999998254
    },
    {
-    "requestStartToCloseObservedMs": 2.2603999999992084,
-    "requestStartToCommitAckMs": 2.1296000000002095,
-    "commitSentToCloseObservedMs": 1.128499999998894,
-    "commitAckToCloseObservedMs": 0.13079999999899883
+    "requestStartToCloseObservedMs": 4.154499999996915,
+    "requestStartToCommitAckMs": 3.838999999999942,
+    "commitSentToCloseObservedMs": 2.1022999999986496,
+    "commitAckToCloseObservedMs": 0.3154999999969732
    },
    {
-    "requestStartToCloseObservedMs": 2.2792000000044936,
-    "requestStartToCommitAckMs": 2.1103000000002794,
-    "commitSentToCloseObservedMs": 1.233700000004319,
-    "commitAckToCloseObservedMs": 0.16890000000421423
+    "requestStartToCloseObservedMs": 3.430800000001909,
+    "requestStartToCommitAckMs": 3.150000000001455,
+    "commitSentToCloseObservedMs": 1.6664999999993597,
+    "commitAckToCloseObservedMs": 0.280800000000454
    },
    {
-    "requestStartToCloseObservedMs": 2.332300000001851,
-    "requestStartToCommitAckMs": 2.1700000000055297,
-    "commitSentToCloseObservedMs": 1.2849999999962165,
-    "commitAckToCloseObservedMs": 0.16229999999632128
+    "requestStartToCloseObservedMs": 3.5555999999996857,
+    "requestStartToCommitAckMs": 3.238600000004226,
+    "commitSentToCloseObservedMs": 1.926500000001397,
+    "commitAckToCloseObservedMs": 0.3169999999954598
    },
    {
-    "requestStartToCloseObservedMs": 2.30800000000454,
-    "requestStartToCommitAckMs": 2.172900000005029,
-    "commitSentToCloseObservedMs": 1.1903000000020256,
-    "commitAckToCloseObservedMs": 0.13509999999951106
+    "requestStartToCloseObservedMs": 2.7413999999989755,
+    "requestStartToCommitAckMs": 2.607000000003609,
+    "commitSentToCloseObservedMs": 1.6005000000004657,
+    "commitAckToCloseObservedMs": 0.13439999999536667
    },
    {
-    "requestStartToCloseObservedMs": 2.449300000000221,
-    "requestStartToCommitAckMs": 2.284800000001269,
-    "commitSentToCloseObservedMs": 1.2058000000033644,
-    "commitAckToCloseObservedMs": 0.16449999999895226
+    "requestStartToCloseObservedMs": 2.9017000000021653,
+    "requestStartToCommitAckMs": 2.6790000000037253,
+    "commitSentToCloseObservedMs": 1.4452999999994063,
+    "commitAckToCloseObservedMs": 0.22269999999844003
    },
    {
-    "requestStartToCloseObservedMs": 2.3888999999981024,
-    "requestStartToCommitAckMs": 2.2396000000007916,
-    "commitSentToCloseObservedMs": 1.1734999999971478,
-    "commitAckToCloseObservedMs": 0.1492999999973108
+    "requestStartToCloseObservedMs": 2.466599999999744,
+    "requestStartToCommitAckMs": 2.3438999999998487,
+    "commitSentToCloseObservedMs": 1.262799999996787,
+    "commitAckToCloseObservedMs": 0.12269999999989523
    },
    {
-    "requestStartToCloseObservedMs": 2.4099999999962165,
-    "requestStartToCommitAckMs": 2.295399999995425,
-    "commitSentToCloseObservedMs": 1.1527999999962049,
-    "commitAckToCloseObservedMs": 0.11460000000079162
+    "requestStartToCloseObservedMs": 2.8192000000053667,
+    "requestStartToCommitAckMs": 2.6577000000033877,
+    "commitSentToCloseObservedMs": 1.4634000000005472,
+    "commitAckToCloseObservedMs": 0.16150000000197906
    },
    {
-    "requestStartToCloseObservedMs": 2.6647999999986496,
-    "requestStartToCommitAckMs": 2.4948999999978696,
-    "commitSentToCloseObservedMs": 1.3108999999967637,
-    "commitAckToCloseObservedMs": 0.16990000000077998
+    "requestStartToCloseObservedMs": 2.6265999999959604,
+    "requestStartToCommitAckMs": 2.4825999999957276,
+    "commitSentToCloseObservedMs": 1.3527999999932945,
+    "commitAckToCloseObservedMs": 0.14400000000023283
    },
    {
-    "requestStartToCloseObservedMs": 2.3989999999976135,
-    "requestStartToCommitAckMs": 2.2678999999989173,
-    "commitSentToCloseObservedMs": 1.1468000000022585,
-    "commitAckToCloseObservedMs": 0.13109999999869615
+    "requestStartToCloseObservedMs": 2.938399999999092,
+    "requestStartToCommitAckMs": 2.7714000000050873,
+    "commitSentToCloseObservedMs": 1.4536999999982072,
+    "commitAckToCloseObservedMs": 0.1669999999940046
    },
    {
-    "requestStartToCloseObservedMs": 2.406299999995099,
-    "requestStartToCommitAckMs": 2.2823999999964144,
-    "commitSentToCloseObservedMs": 1.1805999999996857,
-    "commitAckToCloseObservedMs": 0.1238999999986845
+    "requestStartToCloseObservedMs": 3.009300000005169,
+    "requestStartToCommitAckMs": 2.7848999999987427,
+    "commitSentToCloseObservedMs": 1.4656000000031781,
+    "commitAckToCloseObservedMs": 0.22440000000642613
    },
    {
-    "requestStartToCloseObservedMs": 2.232900000002701,
-    "requestStartToCommitAckMs": 2.1541999999972177,
-    "commitSentToCloseObservedMs": 1.1405999999988126,
-    "commitAckToCloseObservedMs": 0.07870000000548316
+    "requestStartToCloseObservedMs": 2.8663999999989755,
+    "requestStartToCommitAckMs": 2.6898999999975786,
+    "commitSentToCloseObservedMs": 1.4112000000022817,
+    "commitAckToCloseObservedMs": 0.17650000000139698
    },
    {
-    "requestStartToCloseObservedMs": 2.5895999999993364,
-    "requestStartToCommitAckMs": 2.4372000000003027,
-    "commitSentToCloseObservedMs": 1.4401999999972759,
-    "commitAckToCloseObservedMs": 0.15239999999903375
+    "requestStartToCloseObservedMs": 3.2255000000004657,
+    "requestStartToCommitAckMs": 3.0086999999984982,
+    "commitSentToCloseObservedMs": 1.5419000000038068,
+    "commitAckToCloseObservedMs": 0.21680000000196742
    },
    {
-    "requestStartToCloseObservedMs": 2.6344000000026426,
-    "requestStartToCommitAckMs": 2.4765000000043074,
-    "commitSentToCloseObservedMs": 1.304100000001199,
-    "commitAckToCloseObservedMs": 0.15789999999833526
+    "requestStartToCloseObservedMs": 2.7661000000007334,
+    "requestStartToCommitAckMs": 2.606099999997241,
+    "commitSentToCloseObservedMs": 1.3747999999977765,
+    "commitAckToCloseObservedMs": 0.16000000000349246
    },
    {
-    "requestStartToCloseObservedMs": 2.694499999997788,
-    "requestStartToCommitAckMs": 2.519399999997404,
-    "commitSentToCloseObservedMs": 1.3413000000000466,
-    "commitAckToCloseObservedMs": 0.17510000000038417
+    "requestStartToCloseObservedMs": 2.653999999994994,
+    "requestStartToCommitAckMs": 2.514899999994668,
+    "commitSentToCloseObservedMs": 1.3634000000020023,
+    "commitAckToCloseObservedMs": 0.13910000000032596
    },
    {
-    "requestStartToCloseObservedMs": 2.631699999998091,
-    "requestStartToCommitAckMs": 2.4597999999969034,
-    "commitSentToCloseObservedMs": 1.2390999999988708,
-    "commitAckToCloseObservedMs": 0.17190000000118744
+    "requestStartToCloseObservedMs": 3.249599999995553,
+    "requestStartToCommitAckMs": 3.070800000001327,
+    "commitSentToCloseObservedMs": 1.5541999999986729,
+    "commitAckToCloseObservedMs": 0.1787999999942258
    }
   ]
  },
  "crash": {
   "clients": 5,
   "rounds": 5,
-  "sentBeforeKill": 805,
-  "ackedBeforeKill": 551,
-  "unackedAtKill": 254,
+  "sentBeforeKill": 1029,
+  "ackedBeforeKill": 584,
+  "unackedAtKill": 445,
   "ackedLost": 0,
-  "durableButUnacked": 88,
-  "notDurableAtCrash": 166,
-  "recoveredPreKill": 166,
+  "durableButUnacked": 261,
+  "notDurableAtCrash": 172,
+  "recoveredPreKill": 172,
   "roundsWithoutPreKillUnsaved": 0,
-  "minNotDurableAtCrash": 31,
+  "minNotDurableAtCrash": 32,
   "offlineWritten": 500,
   "offlineFramesBeforeRestart": 0,
   "recoveredOffline": 500,
-  "finalMarks": 1305,
+  "finalMarks": 1529,
   "unexpectedMarks": 0,
   "seqGaps": 0,
   "clientsMatchingServer": 25,
@@ -1185,40 +1365,40 @@
   "violationRounds": 0,
   "violations": [],
   "bootMs": {
-   "p50": 250.3,
-   "p95": 344,
-   "max": 344
+   "p50": 254,
+   "p95": 269.3,
+   "max": 269.3
   },
   "loadMs": {
-   "p50": 34.3,
-   "p95": 35.5,
-   "max": 35.5
+   "p50": 40.4,
+   "p95": 45.6,
+   "max": 45.6
   },
   "resyncMs": {
-   "p50": 243,
-   "p95": 249.3,
-   "max": 249.3
+   "p50": 244.3,
+   "p95": 277.1,
+   "max": 277.1
   },
   "perRound": [
    {
     "round": 1,
-    "sentBeforeKill": 166,
-    "ackedBeforeKill": 108,
-    "unackedAtKill": 58,
+    "sentBeforeKill": 170,
+    "ackedBeforeKill": 116,
+    "unackedAtKill": 54,
     "ackedLost": 0,
-    "durableButUnacked": 23,
-    "notDurableAtCrash": 35,
-    "recoveredPreKill": 35,
+    "durableButUnacked": 21,
+    "notDurableAtCrash": 33,
+    "recoveredPreKill": 33,
     "offlineWritten": 100,
     "recoveredOffline": 100
    },
    {
     "round": 2,
-    "sentBeforeKill": 166,
-    "ackedBeforeKill": 115,
-    "unackedAtKill": 51,
+    "sentBeforeKill": 161,
+    "ackedBeforeKill": 111,
+    "unackedAtKill": 50,
     "ackedLost": 0,
-    "durableButUnacked": 18,
+    "durableButUnacked": 17,
     "notDurableAtCrash": 33,
     "recoveredPreKill": 33,
     "offlineWritten": 100,
@@ -1226,37 +1406,37 @@
    },
    {
     "round": 3,
-    "sentBeforeKill": 156,
-    "ackedBeforeKill": 108,
-    "unackedAtKill": 48,
+    "sentBeforeKill": 271,
+    "ackedBeforeKill": 117,
+    "unackedAtKill": 154,
     "ackedLost": 0,
-    "durableButUnacked": 17,
-    "notDurableAtCrash": 31,
-    "recoveredPreKill": 31,
+    "durableButUnacked": 117,
+    "notDurableAtCrash": 37,
+    "recoveredPreKill": 37,
     "offlineWritten": 100,
     "recoveredOffline": 100
    },
    {
     "round": 4,
-    "sentBeforeKill": 161,
-    "ackedBeforeKill": 113,
-    "unackedAtKill": 48,
+    "sentBeforeKill": 251,
+    "ackedBeforeKill": 132,
+    "unackedAtKill": 119,
     "ackedLost": 0,
-    "durableButUnacked": 14,
-    "notDurableAtCrash": 34,
-    "recoveredPreKill": 34,
+    "durableButUnacked": 82,
+    "notDurableAtCrash": 37,
+    "recoveredPreKill": 37,
     "offlineWritten": 100,
     "recoveredOffline": 100
    },
    {
     "round": 5,
-    "sentBeforeKill": 156,
-    "ackedBeforeKill": 107,
-    "unackedAtKill": 49,
+    "sentBeforeKill": 176,
+    "ackedBeforeKill": 108,
+    "unackedAtKill": 68,
     "ackedLost": 0,
-    "durableButUnacked": 16,
-    "notDurableAtCrash": 33,
-    "recoveredPreKill": 33,
+    "durableButUnacked": 24,
+    "notDurableAtCrash": 32,
+    "recoveredPreKill": 32,
     "offlineWritten": 100,
     "recoveredOffline": 100
    }
@@ -1267,17 +1447,17 @@
    "checkpointEvery": 1000000,
    "pinnedBeforeKill": false,
    "updatesInLog": 2000,
-   "bootMs": 256.6,
-   "loadMs": 91.1,
-   "loadFetchMs": 10.9,
-   "loadApplyMs": 48.5,
+   "bootMs": 789.2,
+   "loadMs": 206,
+   "loadFetchMs": 20.3,
+   "loadApplyMs": 110,
    "loadCheckpointSeq": 0,
    "loadCheckpointBytes": 531502,
    "loadReplayedUpdates": 2000,
-   "loadReplayedBytes": 53420,
-   "loadShadowMs": 31.4,
-   "firstClientSyncMs": 137.3,
-   "recoveryMs": 393.9,
+   "loadReplayedBytes": 53620,
+   "loadShadowMs": 75.1,
+   "firstClientSyncMs": 326.9,
+   "recoveryMs": 1116.1,
    "hashEqual": true,
    "statusEqual": true,
    "pinHashEqual": null,
@@ -1287,17 +1467,17 @@
    "checkpointEvery": 500,
    "pinnedBeforeKill": false,
    "updatesInLog": 2000,
-   "bootMs": 244.6,
-   "loadMs": 92.1,
-   "loadFetchMs": 8.6,
-   "loadApplyMs": 46.2,
+   "bootMs": 309.5,
+   "loadMs": 116.8,
+   "loadFetchMs": 12,
+   "loadApplyMs": 64.3,
    "loadCheckpointSeq": 1800,
-   "loadCheckpointBytes": 562882,
+   "loadCheckpointBytes": 562881,
    "loadReplayedUpdates": 200,
-   "loadReplayedBytes": 5600,
-   "loadShadowMs": 37,
-   "firstClientSyncMs": 139.5,
-   "recoveryMs": 384.1,
+   "loadReplayedBytes": 5580,
+   "loadShadowMs": 40,
+   "firstClientSyncMs": 182.3,
+   "recoveryMs": 491.9,
    "hashEqual": true,
    "statusEqual": true,
    "pinHashEqual": null,
@@ -1307,17 +1487,17 @@
    "checkpointEvery": 500,
    "pinnedBeforeKill": true,
    "updatesInLog": 2000,
-   "bootMs": 260.2,
-   "loadMs": 105.4,
-   "loadFetchMs": 8.1,
-   "loadApplyMs": 50.1,
+   "bootMs": 269.5,
+   "loadMs": 93.5,
+   "loadFetchMs": 7.8,
+   "loadApplyMs": 47.1,
    "loadCheckpointSeq": 2000,
    "loadCheckpointBytes": 566482,
    "loadReplayedUpdates": 0,
    "loadReplayedBytes": 0,
-   "loadShadowMs": 46.8,
-   "firstClientSyncMs": 151.7,
-   "recoveryMs": 411.9,
+   "loadShadowMs": 38.1,
+   "firstClientSyncMs": 151.6,
+   "recoveryMs": 421,
    "hashEqual": true,
    "statusEqual": true,
    "pinHashEqual": true,
@@ -1330,16 +1510,16 @@
    "updateLogBytes": 111406,
    "seedStateBytes": 531502,
    "finalStateBytes": 587855,
-   "loadMs": 123.1,
-   "loadFetchMs": 22.9,
-   "loadApplyMs": 57.1,
-   "loadShadowMs": 42.8,
+   "loadMs": 174.5,
+   "loadFetchMs": 26.6,
+   "loadApplyMs": 80.7,
+   "loadShadowMs": 66.6,
    "replayed": 2000,
    "hashEqual": true,
    "shadowHashEqual": true,
    "applyUsPerUpdate": {
-    "plain": 6.75,
-    "withShadow": 21.79
+    "plain": 11.78,
+    "withShadow": 27.69
    }
   },
   {
@@ -1347,18 +1527,18 @@
    "updateLogBytes": 1157028,
    "seedStateBytes": 531502,
    "finalStateBytes": 1122047,
-   "loadMs": 414.3,
-   "loadFetchMs": 47.1,
-   "loadApplyMs": 225.7,
-   "loadShadowMs": 141,
+   "loadMs": 389.7,
+   "loadFetchMs": 54.7,
+   "loadApplyMs": 165.1,
+   "loadShadowMs": 169.6,
    "replayed": 20000,
    "hashEqual": true,
    "shadowHashEqual": true,
    "applyUsPerUpdate": {
-    "plain": 6.07,
-    "withShadow": 21.83
+    "plain": 15.65,
+    "withShadow": 26.71
    }
   }
  ],
- "benchSeconds": 73.4
+ "benchSeconds": 98.3
 }
