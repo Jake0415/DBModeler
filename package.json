@@ -37,12 +37,17 @@
     "api:generate": "tsc -b packages/api-client && node packages/api-client/dist/cli/generate.js",
     "api:check": "tsc -b packages/api-client && node packages/api-client/dist/cli/check.js",
     "api:export": "tsc -b apps/api && node apps/api/dist/openapi/export.js",
-    "api:verify": "npm run api:export && npm run api:generate && git diff --exit-code -- apps/api/openapi packages/api-client"
+    "api:verify": "npm run api:export && npm run api:generate && git diff --exit-code -- apps/api/openapi packages/api-client",
+    "e2e": "node node_modules/@playwright/test/cli.js test",
+    "e2e:install": "node scripts/e2e-install.mjs",
+    "e2e:db:prepare": "node scripts/e2e-db-prepare.mjs",
+    "e2e:agents": "node scripts/e2e-agents.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",
     "@hey-api/openapi-ts": "0.99.0",
     "@playwright/cli": "0.1.25",
+    "@playwright/test": "1.65.2",
     "@testcontainers/postgresql": "^12.2.2",
     "@types/node": "^26.6.11",
     "@vitest/coverage-v8": "5.1.2",
@@ -50,6 +55,8 @@
     "allure-vitest": "3.15.0",
     "eslint": "^9.39.5",
     "globals": "^17.15.0",
+    "playwright": "1.65.2",
+    "playwright-core": "1.65.2",
     "testcontainers": "^12.2.2",
     "typescript": "~6.0.3",
     "typescript-eslint": "^8.74.0",

@@ -1,0 +1,44 @@
+// Playwright E2E 설정 (T-P1-11a) — docs/impl/03-test-plan.md §0-8 · §4 · §6-1
+// - 실행: npm run e2e(고정 판 @playwright/test). trace:test 는 `npx playwright test --reporter=json` + PLAYWRIGHT_JSON_OUTPUT_NAME 으로 돈다.
+// - 포트: 루트 .env 의 WEB_PORT(없으면 5173) · API_PORT(없으면 4310 — apps/api main.ts 기본값). 이미 환경에 있는 값이 .env 보다 우선
+//   (process.loadEnvFile 은 있는 값을 덮지 않는다). worktree 는 scripts/worktree-env.ps1 이 .env 에 포트를 배정한다.
+// - 서버: 다른 worktree · 다른 서버를 시험하지 않게 기존 서버를 재사용하지 않는다. E2E_REUSE_SERVER=1 일 때만 재사용.
+// - 불안정은 감추지 않는다(retries 0 — 계획 §5). 실패 때만 스크린샷 · trace 를 남긴다(계획 §6-1).
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { defineConfig, devices } from '@playwright/test';
+
+// 루트 package.json 에 type: module 이 없어 Playwright 가 이 파일을 CommonJS 로 읽는다 — import.meta 대신 __dirname
+const envFile = join(__dirname, '.env');
+if (typeof process.loadEnvFile === 'function' && existsSync(envFile)) process.loadEnvFile(envFile);
+
+const webPort = Number(process.env.WEB_PORT || 5173);
+const apiPort = Number(process.env.API_PORT || 4310);
+const reuseExistingServer = process.env.E2E_REUSE_SERVER === '1';
+// 첫 실행은 tsc -b(패키지 · api · api-client) + vite 준비까지 기다린다
+const serverTimeout = 240_000;
+
+export default defineConfig({
+  testDir: 'e2e',
+  testMatch: '**/*.spec.ts',
+  // 목업 기준 스크린샷(저장소 제외) — 시험이 아니다. 도우미 파일은 .spec. · .test. 이름을 쓰지 않는다(F-080).
+  // seed.spec.ts 는 Playwright Test Agents(planner · generator)의 화면 준비용 — E2E_AGENTS=1(MCP 서버 · npm run e2e:agents)일 때만 모은다.
+  testIgnore: process.env.E2E_AGENTS === '1' ? ['baseline/**'] : ['baseline/**', 'seed.spec.ts'],
+  forbidOnly: true,
+  retries: 0,
+  reporter: [
+    ['list'],
+    ['json', { outputFile: process.env.PLAYWRIGHT_JSON_OUTPUT_NAME || 'playwright-report/playwright.json' }],
+  ],
+  use: {
+    baseURL: `http://localhost:${webPort}`,
+    trace: 'retain-on-failure',
+    screenshot: 'only-on-failure',
+  },
+  projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
+  webServer: [
+    { name: 'api', command: 'npm run dev:api', url: `http://localhost:${apiPort}/healthz`, reuseExistingServer, timeout: serverTimeout, stdout: 'ignore', stderr: 'pipe' },
+    // 웹은 @neodb/api-client 의 빌드 산출물(dist)을 import 한다 — 깨끗한 worktree 에서도 뜨게 먼저 빌드(tsc -b 는 증분)
+    { name: 'web', command: 'npx tsc -b packages/api-client && npm run dev:web', url: `http://localhost:${webPort}`, reuseExistingServer, timeout: serverTimeout, stdout: 'ignore', stderr: 'pipe' },
+  ],
+});
