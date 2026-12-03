@@ -4,7 +4,11 @@
  *   실패 해석은 session/authError(로그인 401은 계정 상태 판단을 서버에 맡김 — 81줄).
  * - 임시 비밀번호(pwChangeRequired): 같은 화면에서 로그인 폼을 숨기고 변경 폼(36 ~ 43줄). 순서는 99 ~ 106줄 — 규칙 → 이전과 같음 → 확인 불일치 → authChangePassword.
  *   current(로그인한 비밀번호)는 이 컴포넌트의 ref(TransientSecret)에만 — 변경 성공 · 로그인 폼 복귀 · 화면 떠남에서 지운다.
- * - 이동: 성공하면 나(me) 캐시를 비우고(이전 사용자가 남지 않게 — F-159) 검사한 from 또는 /(63줄 safe || start — 시작 화면 설정은 마이페이지 작업 몫).
+ * - 캐시: 로그인 화면에 들어오면 · 로그인에 성공하면(변경 단계로 가는 갈래 포함) 이전 세션의 나(me) · 데이터 캐시를 비운다 — 뒤로 가기 · 보호 주소로
+ *   SessionGate에 가도 캐시만으로 이전 계정의 셸을 그리지 않고 서버에 다시 묻는다(리뷰 TP108-01 · R-05 · F-159).
+ * - 이동: 성공하면 검사한 from 또는 /(63줄 safe || start — 시작 화면 설정은 마이페이지 작업 몫).
+ * - 화면을 떠나면(unmount) 보내던 요청을 끊고, 그 뒤 도착한 응답은 보관값 · 화면 상태 · 이동을 건드리지 않는다(리뷰 TP108-03).
+ *   서버 세션이 바뀌었을 수 있으니 나 캐시만 무효로 해 지금 화면이 서버에 다시 묻게 한다.
  * - 배너: revoked(61줄) > fail(58줄 SSO 실패) > expired(59줄, 돌아갈 화면 이름은 글자로만).
  * 만들지 않음(계약에 없음): SSO 버튼 · 비상 로그인(65 ~ 72줄), 90일 변경 주기(95줄), 판 정보 꼬리(109줄), 변경 성공 토스트(106줄 flash — F-163).
  */
@@ -13,6 +17,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useSearchParams } from 'react-router';
 import { useApi } from '../context';
 import { Icon, Mark } from '../shell/icons';
+import { ME_QUERY_KEY } from '../session/SessionGate';
 import { STATE_CHANGED, changeFailure, loginFailure } from '../session/authError';
 import { AUTH_DEFAULTS, pwProblems, pwRuleText } from '../session/pwRules';
 import { returnName, safeReturnTo } from '../session/returnTo';
@@ -57,6 +62,9 @@ export function LoginPage() {
   } satisfies Record<LoginField | ChangeField, RefObject<HTMLInputElement | null>>;
   /** 다음 그리기 뒤 포커스할 칸 — 숨어 있던 폼이 보인 뒤에 옮긴다 */
   const focusNext = useRef<LoginField | ChangeField | null>('id');
+  /** 화면이 살아 있는가 · 보내는 중인 요청 — 떠난 뒤 도착한 응답을 버리려고(TP108-03) */
+  const alive = useRef(false);
+  const inflight = useRef<AbortController | null>(null);
 
   useEffect(() => {
     const f = focusNext.current;
@@ -66,7 +74,17 @@ export function LoginPage() {
     }
   });
   useDocTitle('로그인 · NeoDB');
-  useEffect(() => () => secret.clear(), [secret]);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+      inflight.current?.abort();
+      inflight.current = null;
+      secret.clear();
+    };
+  }, [secret]);
+  // 로그인 화면에 왔다 = 지금 캐시의 세션을 더는 믿지 않는다(만료 · 회수 · 로그아웃 · 변경 전용 세션 뒤) — TP108-01
+  useEffect(() => qc.clear(), [qc]);
 
   const begin = () => {
     busyRef.current = true;
@@ -87,10 +105,26 @@ export function LoginPage() {
   const clear = (...fs: Array<LoginField | ChangeField>) => {
     for (const f of fs) if (refs[f].current) refs[f].current.value = '';
   };
-  const done = () => {
-    qc.clear();
-    void nav(back ?? '/', { replace: true });
+  /** 보내고 응답(실패면 undefined)을 기다린다 — 기다리는 사이 화면을 떠났으면 left(응답은 쓰지 않는다) */
+  const send = async <T,>(run: (signal: AbortSignal) => Promise<T>): Promise<{ left: true } | { left: false; r: T | undefined }> => {
+    const ac = new AbortController();
+    inflight.current = ac;
+    begin();
+    let r: T | undefined;
+    try {
+      r = await run(ac.signal);
+    } catch {
+      r = undefined; // 결과를 모른다 — 실패로 안내
+    }
+    if (!alive.current) {
+      void qc.invalidateQueries({ queryKey: ME_QUERY_KEY });
+      return { left: true };
+    }
+    inflight.current = null;
+    end();
+    return { left: false, r };
   };
+  const go = () => void nav(back ?? '/', { replace: true });
 
   const onLogin = async (e: FormEvent) => {
     e.preventDefault();
@@ -100,17 +134,13 @@ export function LoginPage() {
     const pw = refs.pw.current?.value ?? '';
     if (!id) return showErr({ text: 'ID를 입력하세요', field: 'id' });
     if (!pw) return showErr({ text: '비밀번호를 입력하세요', field: 'pw' });
-    begin();
-    let r: Awaited<ReturnType<typeof api.call<'authLogin'>>> | undefined;
-    try {
-      r = await api.call('authLogin', { body: { id, password: pw } });
-    } catch {
-      r = undefined; // 결과를 모른다 — 실패로 안내
-    } finally {
-      end();
-    }
+    const out = await send((signal) => api.call('authLogin', { body: { id, password: pw }, signal }));
+    if (out.left) return;
+    const r = out.r;
     clear('pw');
     if (r?.ok) {
+      // 서버 세션이 이 계정으로 바뀌었다 — 갈래(변경 단계 · 이동)보다 먼저 이전 세션의 캐시를 비운다(TP108-01)
+      qc.clear();
       if (r.data.pwChangeRequired) {
         secret.set(pw);
         setWho(id);
@@ -119,7 +149,7 @@ export function LoginPage() {
         focusNext.current = 'n1';
         return;
       }
-      done();
+      go();
       return;
     }
     showErr(loginFailure(r));
@@ -145,19 +175,14 @@ export function LoginPage() {
     if (p.length) return showCerr({ text: `비밀번호 규칙: ${p.join(' · ')}`, field: 'n1' });
     if (n1 === current) return showCerr({ text: '이전 비밀번호와 같습니다', field: 'n1' });
     if (n1 !== n2) return showCerr({ text: '비밀번호가 서로 다릅니다', field: 'n2' });
-    begin();
-    let r: Awaited<ReturnType<typeof api.call<'authChangePassword'>>> | undefined;
-    try {
-      r = await api.call('authChangePassword', { body: { current, next: n1 } });
-    } catch {
-      r = undefined;
-    } finally {
-      end();
-    }
+    const out = await send((signal) => api.call('authChangePassword', { body: { current, next: n1 }, signal }));
+    if (out.left) return;
+    const r = out.r;
     clear('n1', 'n2');
     if (r?.ok) {
       secret.clear();
-      done();
+      qc.clear();
+      go();
       return;
     }
     const o = changeFailure(r);
