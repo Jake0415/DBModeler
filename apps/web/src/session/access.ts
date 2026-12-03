@@ -48,3 +48,18 @@ export function accessFor(me: Me, perms: PermId | readonly PermId[] | null, toda
   if (now.until && now.until < today) return { state: 'dim', reason: formatMessage('error.auth.accountExpired', { until: now.until }) };
   return { state: 'dim', reason: REASON_PW_TEMP };
 }
+
+/** 감사 로그를 보는 범위 — all(넓은 범위) · auditor(감리 좁은 범위, 서버가 거름) · none(지금 못 봄) */
+export type AuditScope = 'all' | 'auditor' | 'none';
+
+/**
+ * 감리 보기 판정(목업 audit.html 52줄 · 서버 scope.ts 14 ~ 18줄과 같은 규칙 — canUser 두 번).
+ * 응답에 ‘감리 범위로 걸렀음’ 표시가 없어 화면이 같은 규칙으로 판정한다. 역할 이름 auditor를 쓰는 곳은 여기 하나 —
+ * ‘감리 역할을 뺀 같은 사람’을 만들려면 그 역할을 집어야 하기 때문이다(허용 여부는 역할 비교가 아니라 canUser가 정한다).
+ */
+export function auditViewScope(me: Me, today: string): AuditScope {
+  if (!canNow(me, 'audit.view', today)) return 'none';
+  const now = meToActor(me);
+  const noAuditor: Actor = { ...now, roles: now.roles.filter((r) => r !== 'auditor') };
+  return canUser(rulesCtxFor(noAuditor, today), noAuditor, 'audit.view') ? 'all' : 'auditor';
+}

@@ -13,7 +13,7 @@ import { Navigate, useLocation } from 'react-router';
 import type { Me } from '@neodb/api-client';
 import { MeContext, useApi } from '../context';
 import { Shell } from '../shell/Shell';
-import { isPwChangeOnly } from './authError';
+import { authRedirect, withFrom } from './authRedirect';
 import { safeReturnTo } from './returnTo';
 
 export const ME_QUERY_KEY = ['auth', 'me'] as const;
@@ -43,15 +43,6 @@ export function useMe() {
   });
 }
 
-/** 로그인 · 오류 화면 주소 — 온 곳(검사 통과한 것만)과 덧붙일 값 */
-function withFrom(path: string, from: string | null, extra: Record<string, string> = {}): string {
-  const p = new URLSearchParams();
-  if (from) p.set('from', from);
-  for (const [k, v] of Object.entries(extra)) p.set(k, v);
-  const s = p.toString();
-  return s ? `${path}?${s}` : path;
-}
-
 export function SessionGate() {
   const q = useMe();
   const loc = useLocation();
@@ -59,16 +50,9 @@ export function SessionGate() {
   const here = safeReturnTo(loc.pathname + loc.search + loc.hash);
   if (q.isError) {
     const e = q.error;
-    if (e.status === 401) {
-      const extra: Record<string, string> = e.code === 'SESSION_EXPIRED' ? { expired: '1' } : e.code === 'SESSION_REVOKED' ? { revoked: '1' } : {};
-      return <Navigate to={withFrom('/login', here, extra)} replace />;
-    }
-    if (isPwChangeOnly(e.status, e)) return <Navigate to={withFrom('/login', here)} replace />;
-    if (e.status === 403) {
-      // 소문자 code는 api-client가 서버 문구를 버려 SERVER_INTERNAL의 일반 문구만 남는다 — 이유로 쓰지 않는다
-      const state = e.code !== 'SERVER_INTERNAL' && e.message ? { reason: e.message } : null;
-      return <Navigate to="/error?code=403" replace state={state} />;
-    }
+    // 401 · 임시 비밀번호 403 · 권한 403 — 화면 목록 요청과 같은 갈래(session/authRedirect)
+    const r = authRedirect(e.status, e, here);
+    if (r) return <Navigate to={r.to} replace state={r.state} />;
     return <Navigate to={`/error?${new URLSearchParams({ code: '500', ...(here ? { from: here } : {}) }).toString()}`} replace />;
   }
   if (q.data.pwChangeRequired) return <Navigate to={withFrom('/login', here)} replace />;

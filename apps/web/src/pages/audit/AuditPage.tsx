@@ -1,0 +1,362 @@
+/**
+ * 감사 로그(SC-58) — 목업 docs/ux/mockups/audit.html. 경로 가드(RequirePerm audit.view)를 지난 사람만 그린다.
+ * - 목록: auditLogListEvents(커서 50건 이어 받기 · 질의 키 = 기간 · 종류 · 검색) — 행은 서버가 거르고 매긴 그대로(화면에서 다시 거르지 않음)
+ * - 건수 줄 · 빈 결과 판정은 응답 counts로(filters.ts), 행 칸은 rows.ts(값은 글자로만 — FC-07)
+ * - 주소 q · f · per(L-3) · 검색 150ms(L-2) · 건수 알림 500ms(L-5) · 빈 결과 · 오류(L-6)
+ * - 목록 요청의 401 · 403은 SessionGate와 같은 갈래(session/authRedirect)
+ * [내려받기]는 내보내기 API가 생길 때까지 그리지 않는다(조정자 판정 ② · F-195).
+ */
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { keepPreviousData, useInfiniteQuery } from '@tanstack/react-query';
+import { Link, Navigate, useLocation, useNavigate } from 'react-router';
+import type { AuditEventPage } from '@neodb/api-client';
+import { ERRORS, formatMessage, type ApiError } from '@neodb/domain';
+import { useApi, useMeData, useToday } from '../../context';
+import { auditViewScope } from '../../session/access';
+import { rawCodeOf } from '../../session/authError';
+import { authRedirect } from '../../session/authRedirect';
+import { failureSentence } from '../../session/failure';
+import { safeReturnTo } from '../../session/returnTo';
+import { useDocTitle } from '../useDocTitle';
+import { AUDIT_NEED, AUDIT_WHAT, CHIP_KINDS, DEFAULT_FILTERS, KN, MORE_KINDS, PERS, PN, countText, emptyKind, isFiltered, listQuery, readFilters, writeFilters, type Filters, type Kind, type Per } from './filters';
+import { mergePages, toRow } from './rows';
+
+class ListError extends Error {
+  constructor(
+    readonly status: number,
+    readonly error: ApiError,
+  ) {
+    super(error.message);
+  }
+}
+
+/** 불러오기 실패 문구 — §11.2 꼴. domain code면 문구 표대로(서버 detail은 그리지 않음), 소문자 · 네트워크는 일시적 오류 */
+function failText(e: unknown): string {
+  if (!(e instanceof ListError)) return failureSentence('불러오지 못했습니다');
+  const err = e.error;
+  const known = rawCodeOf(err) === null && ERRORS[err.code] ? formatMessage(ERRORS[err.code].key) : null;
+  return failureSentence('불러오지 못했습니다', known ? { message: known } : undefined);
+}
+
+const COLS = 7;
+
+function FailRow({ error, onRetry }: { error: unknown; onRetry: () => void }) {
+  const [head, ...rest] = failText(error).split('. ');
+  return (
+    <tr className="er fail">
+      <td colSpan={COLS} className="caption muted u-tc u-p-24">
+        <span className="et">{head}</span>
+        {rest.join('. ')}{' '}
+        <button className="btn sm ghost" type="button" onClick={onRetry}>
+          다시 시도
+        </button>
+      </td>
+    </tr>
+  );
+}
+
+/** L-5: 숨은 status 칸 하나 — 입력이 멈춘 뒤 500ms에 한 번, 같은 글이면 다시 알리지 않음 */
+function useLiveCount(text: string | null) {
+  const [said, setSaid] = useState('');
+  useEffect(() => {
+    if (text === null) return;
+    const t = setTimeout(() => setSaid((prev) => (prev === text ? prev : text)), 500);
+    return () => clearTimeout(t);
+  }, [text]);
+  return said;
+}
+
+export function AuditPage() {
+  useDocTitle('감사 로그 · NeoDB');
+  const api = useApi();
+  const me = useMeData();
+  const today = useToday();
+  const loc = useLocation();
+  const nav = useNavigate();
+  // 여는 때 한 번만 읽는다(목업 74줄) — 그 뒤 주소는 화면 상태를 따라 쓴다
+  const [init] = useState(() => readFilters(loc.search));
+  const [text, setText] = useState(init.q);
+  const [filters, setFilters] = useState<Filters>(init);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const headRef = useRef<HTMLDivElement>(null);
+  const focusAfter = useRef(false);
+  const sentinel = useRef<HTMLTableRowElement>(null);
+
+  // L-2: 입력 뒤 150ms에 거른다
+  useEffect(() => {
+    if (text === filters.q) return;
+    const t = setTimeout(() => setFilters((f) => ({ ...f, q: text })), 150);
+    return () => clearTimeout(t);
+  }, [text, filters.q]);
+
+  // L-3: 이 화면 키만 replace로 맞춘다 — 다른 키 · 해시는 남긴다
+  useEffect(() => {
+    const next = writeFilters(loc.search, filters);
+    if (next !== loc.search) void nav({ pathname: loc.pathname, search: next, hash: loc.hash }, { replace: true });
+  }, [filters, loc.pathname, loc.search, loc.hash, nav]);
+
+  const query = listQuery(filters);
+  const list = useInfiniteQuery<AuditEventPage, ListError>({
+    queryKey: ['audit', 'events', query],
+    initialPageParam: null as string | null,
+    queryFn: async ({ pageParam }) => {
+      const r = await api.call('auditLogListEvents', { query: pageParam ? { ...query, cursor: pageParam as string } : query });
+      if (!r.ok) throw new ListError(r.status, r.error);
+      return r.data;
+    },
+    getNextPageParam: (p) => p.nextCursor,
+    placeholderData: keepPreviousData,
+    retry: false,
+  });
+
+  const filtered = isFiltered(filters);
+  const pages = list.data?.pages;
+  const counts = pages?.[0]?.counts ?? null;
+  const rows = useMemo(() => (pages ? mergePages(pages).map(toRow) : []), [pages]);
+  const refetching = list.isPlaceholderData || (list.isFetching && !list.isFetchingNextPage && !!pages);
+  const live = useLiveCount(counts && !refetching ? `${counts.matched}건` : null);
+  const { hasNextPage, isFetchingNextPage, fetchNextPage } = list;
+
+  // L-7: 표 끝 감시 행에 닿으면 다음 페이지
+  useEffect(() => {
+    const el = sentinel.current;
+    if (!el || !hasNextPage || typeof IntersectionObserver === 'undefined') return;
+    const io = new IntersectionObserver((es) => {
+      if (es.some((e) => e.isIntersecting) && !isFetchingNextPage) void fetchNextPage();
+    });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [hasNextPage, isFetchingNextPage, fetchNextPage, rows.length]);
+
+  // 지운 뒤 포커스 — 남은 필터 칩, 없으면 검색 칸(목업 102줄)
+  useEffect(() => {
+    if (!focusAfter.current) return;
+    focusAfter.current = false;
+    const c = headRef.current?.querySelector<HTMLElement>('[data-aclr]');
+    (c ?? searchRef.current)?.focus();
+  });
+
+  if (list.isError && !list.isFetchNextPageError) {
+    const here = safeReturnTo(loc.pathname + loc.search + loc.hash);
+    const r = authRedirect(list.error.status, list.error.error, here, { need: AUDIT_NEED, what: AUDIT_WHAT });
+    if (r) return <Navigate to={r.to} replace state={r.state} />;
+  }
+
+  const setKind = (f: Kind | '') => setFilters((x) => ({ ...x, f }));
+  const setPer = (per: Per) => setFilters((x) => ({ ...x, per }));
+  const clear = (k: 'q' | 'f' | 'all') => {
+    if (k === 'q' || k === 'all') setText('');
+    setFilters((x) => (k === 'all' ? DEFAULT_FILTERS : k === 'q' ? { ...x, q: '' } : { ...x, f: '' }));
+    focusAfter.current = true;
+  };
+  const onSearchKey = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.key !== 'Escape' || !text) return;
+    e.stopPropagation();
+    e.nativeEvent.stopImmediatePropagation();
+    setText('');
+    setFilters((x) => ({ ...x, q: '' }));
+  };
+
+  const scope = auditViewScope(me, today);
+  const q = filters.q.trim();
+  const fchips: Array<['q' | 'f', string]> = [];
+  if (q) fchips.push(['q', `검색: ${q}`]);
+  if (filters.f) fchips.push(['f', `종류: ${KN[filters.f]}`]);
+
+  let body;
+  if (list.isError && !list.isFetchNextPageError) body = <FailRow error={list.error} onRetry={() => void list.refetch()} />;
+  else if (!pages) body = <Skeleton />;
+  else if (counts && rows.length === 0) body = <EmptyRow kind={emptyKind(counts, filtered)} per={filters.per} older={counts.older} onClear={() => clear('all')} onAll={() => setPer('0')} />;
+  else
+    body = (
+      <>
+        {rows.map((r) => (
+          <tr key={r.id}>
+            <td className="mono">{r.at}</td>
+            <td>{r.who}</td>
+            <td>
+              <span className={r.badge.cls}>{r.badge.text}</span>
+            </td>
+            <td>
+              {r.target.href ? (
+                <Link className="mono" to={r.target.href}>
+                  {r.target.text}
+                </Link>
+              ) : (
+                <span className="mono">{r.target.text}</span>
+              )}
+            </td>
+            <td className="wrap" style={{ minWidth: 200 }}>
+              {r.content}
+            </td>
+            <td className="caption wrap" style={{ minWidth: 200 }}>
+              {r.why}
+            </td>
+            <td className="mono">{r.ip}</td>
+          </tr>
+        ))}
+        {list.isFetchNextPageError ? <FailRow error={list.error} onRetry={() => void list.fetchNextPage()} /> : null}
+        {list.hasNextPage ? (
+          <tr ref={sentinel} aria-hidden="true">
+            <td colSpan={COLS} className="caption muted u-tc">
+              {list.isFetchingNextPage ? '불러오는 중' : ''}
+            </td>
+          </tr>
+        ) : null}
+      </>
+    );
+
+  return (
+    <>
+      <div className="page-header">
+        <h1>감사 로그</h1>
+        <span className="badge" title="수정·삭제 불가 · 5년 보관">
+          보존 5년
+        </span>
+      </div>
+      {scope === 'auditor' ? (
+        <div className="pad u-pb-0">
+          <div className="banner info">
+            <div className="caption">
+              <b>감리 보기</b> — 조회 범위({me.systems.join(' · ') || '—'})의 끝난 결재 · 사전 반영 · 공표 · 영구 삭제 기록만 보입니다. 기관 관리 기록(설정 · 계정)은 기관 담당자에게 요청하세요.
+            </div>
+          </div>
+        </div>
+      ) : null}
+      <div className="toolbar">
+        <div className="search" style={{ flexBasis: 260 }}>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+            <circle cx="11" cy="11" r="7" />
+            <path d="m20 20-3.5-3.5" />
+          </svg>
+          <input ref={searchRef} className="input" id="aq" placeholder="사용자 · 대상 · 내용 · 사유 찾기" aria-label="사용자, 대상, 내용, 사유 찾기" value={text} onChange={(e) => setText(e.target.value)} onKeyDown={onSearchKey} />
+        </div>
+        <span className="flex u-gap-8" role="group" aria-label="종류" id="ak">
+          {(['', ...CHIP_KINDS] as const).map((k) => (
+            <button key={k || 'all'} type="button" className={filters.f === k ? 'chip on' : 'chip'} aria-pressed={filters.f === k} data-k={k} onClick={() => setKind(k)}>
+              {k ? KN[k] : '전체'}
+            </button>
+          ))}
+        </span>
+        <select className="input" id="amore" style={{ width: 120 }} aria-label="종류 더보기" value={MORE_KINDS.includes(filters.f as Kind) ? filters.f : ''} onChange={(e) => setKind(e.target.value as Kind | '')}>
+          <option value="">더보기…</option>
+          {MORE_KINDS.map((k) => (
+            <option key={k} value={k}>
+              {KN[k]}
+            </option>
+          ))}
+        </select>
+        <span className="grow" />
+        <select className="input" id="aper" style={{ width: 140 }} aria-label="기간" value={filters.per} onChange={(e) => setPer(e.target.value as Per)}>
+          {PERS.map((p) => (
+            <option key={p} value={p}>
+              {PN[p]}
+            </option>
+          ))}
+        </select>
+      </div>
+      <div className="listhead" id="alh" ref={headRef}>
+        <b className="u-fg">{counts && !refetching ? countText(counts, filtered) : '불러오는 중'}</b> · {PN[filters.per]} · 최근 순
+        {fchips.length ? (
+          <>
+            {' '}
+            <span className="fchips">
+              {fchips.map(([k, l]) => (
+                <button key={k} type="button" className="fchip" data-aclr={k} aria-label={`${l} 필터 지우기`} onClick={() => clear(k)}>
+                  {l}
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                    <path d="M18 6 6 18M6 6l12 12" />
+                  </svg>
+                </button>
+              ))}
+              <button type="button" className="btn ghost sm" data-aclr="all" onClick={() => clear('all')}>
+                모두 지우기
+              </button>
+            </span>
+          </>
+        ) : null}{' '}
+        <span className="grow" />
+        <span className="caption muted">결재 이력 · 공표 · 설정 · 역할 · 영구 삭제를 한 곳에서</span>
+      </div>
+      <div className="sr-only" role="status">
+        {live}
+      </div>
+      <div className="scroll">
+        <table className="tbl">
+          <thead>
+            <tr>
+              <th>일시</th>
+              <th>사용자</th>
+              <th>종류</th>
+              <th>대상</th>
+              <th>내용 (전 → 후)</th>
+              <th>사유</th>
+              <th>IP</th>
+            </tr>
+          </thead>
+          <tbody id="ab">{body}</tbody>
+        </table>
+      </div>
+    </>
+  );
+}
+
+/** L-6 첫 로딩 — 표 모양 뼈대 */
+function Skeleton() {
+  return (
+    <>
+      {[0, 1, 2, 3, 4].map((i) => (
+        <tr key={i} aria-hidden="true" className="skel-row">
+          {Array.from({ length: COLS }, (_, j) => (
+            <td key={j}>
+              <span className="skel" style={{ width: `${[40, 70, 55, 85, 60, 45][(i + j) % 6]}%` }} />
+            </td>
+          ))}
+        </tr>
+      ))}
+    </>
+  );
+}
+
+function EmptyRow(props: { kind: ReturnType<typeof emptyKind>; per: Per; older: number; onClear: () => void; onAll: () => void }) {
+  const td = (children: ReactNode) => (
+    <td colSpan={COLS} className="caption muted u-tc u-p-24">
+      {children}
+    </td>
+  );
+  if (props.kind === 'first')
+    return (
+      <tr className="er first">
+        {td(
+          <>
+            <span className="et">아직 감사 기록이 없습니다</span>결재 · 공표 · 설정 · 역할 변경 · 영구 삭제가 일어나면 시간순으로 쌓입니다.
+          </>,
+        )}
+      </tr>
+    );
+  if (props.kind === 'none')
+    return (
+      <tr className="er none">
+        {td(
+          <>
+            <span className="et">필터에 맞는 기록이 없습니다</span>
+            <button className="btn sm ghost" type="button" data-aclr="all" onClick={props.onClear}>
+              모두 지우기
+            </button>
+          </>,
+        )}
+      </tr>
+    );
+  return (
+    <tr className="er none">
+      {td(
+        <>
+          <span className="et">{PN[props.per]} 기록이 없습니다</span>더 오래된 기록 {props.older}건이 있습니다.{' '}
+          <button className="btn sm ghost" type="button" id="aper-all" onClick={props.onAll}>
+            전체 기간 보기
+          </button>
+        </>,
+      )}
+    </tr>
+  );
+}
