@@ -1,0 +1,9 @@
+# RED — 정책 없는 최소 구성(일부러 틀림)
+name: neodb
+services:
+  postgres:
+    image: neodb/postgres:latest
+    ports: ["5432:5432"]
+  api:
+    image: neodb/api:latest
+    ports: ["4310:4310"]
