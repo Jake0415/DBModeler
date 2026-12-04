@@ -32,7 +32,8 @@ export const traceTypeCount = (value) => neutralizeTraceTypes(value).count;
 
 /**
  * 폴더의 *-result.json · *-container.json 을 고쳐 쓴다(바뀐 파일만). 첨부 파일 자체는 건드리지 않는다. 다시 돌려도 같다.
- * 반환: { files: 고친 파일 수, attachments: 바꾼 첨부 수, remaining: 고친 뒤에도 trace 형식 글이 남은 파일 수, unreadable: 읽지 못한 JSON 이름 }
+ * 반환: { files: 고친 파일 수, attachments: 바꾼 첨부 수, remaining: 고친 뒤에도 trace 형식 첨부가 남은 파일 수(읽지 못한 JSON 은 형식 글이 있으면 남은 것으로),
+ *   unreadable: 읽지 못한 JSON 이름 }
  */
 export function neutralizeTraceDir(dir) {
   const r = { files: 0, attachments: 0, remaining: 0, unreadable: [] };
@@ -44,7 +45,8 @@ export function neutralizeTraceDir(dir) {
     try { json = JSON.parse(text); } catch { r.unreadable.push(name); if (text.toLowerCase().includes(PW_TRACE_TYPE)) r.remaining++; continue; }
     const { value, count } = neutralizeTraceTypes(json);
     if (count) { writeFileSync(p, JSON.stringify(value)); r.files++; r.attachments += count; }
-    if (readFileSync(p, 'utf8').toLowerCase().includes(PW_TRACE_TYPE)) r.remaining++;
+    // 남은 것은 첨부 형식으로만 센다(다시 읽어서) — 시험 · 단계 이름에 든 형식 글은 버튼을 만들지 않는다
+    if (traceTypeCount(JSON.parse(readFileSync(p, 'utf8')))) r.remaining++;
   }
   return r;
 }

@@ -138,7 +138,8 @@ describe('F-069 — trace 첨부를 일반 zip 첨부로(외부 뷰어 버튼 �
     try {
       writeFileSync(join(dir, 'u1-result.json'), JSON.stringify(result()));
       writeFileSync(join(dir, 'u2-container.json'), JSON.stringify({ befores: [{ attachments: [{ name: 'trace', source: 'e.zip', type: PW_TRACE_TYPE }] }] }));
-      writeFileSync(join(dir, 'u3-result.json'), JSON.stringify({ name: 'vitest', attachments: [] }));
+      // 시험 · 단계 이름에 형식 글이 들어 있어도(allure-vitest 가 expect 단계를 남김) 첨부가 아니면 남은 것으로 세지 않는다
+      writeFileSync(join(dir, 'u3-result.json'), JSON.stringify({ name: 'vitest', steps: [{ name: `expect("${PW_TRACE_TYPE}")`, attachments: [] }], attachments: [] }));
       writeFileSync(join(dir, 'a-attachment.zip'), PW_TRACE_TYPE);
       writeFileSync(join(dir, 'broken-result.json'), '{깨짐');
       const r = neutralizeTraceDir(dir);
