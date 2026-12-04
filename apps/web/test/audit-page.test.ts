@@ -2,6 +2,7 @@
 // 감사 로그 화면(SC-58) — 경로 가드(F-190) · 목록 · 건수 줄 · 필터 · 주소 · 빈 결과 · 오류 갈래 · 감리 띠. 가짜 서버로 응답만 정한다.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { focusManager, onlineManager } from '@tanstack/react-query';
 import type { AuditEventPage, AuditListItem, Me } from '@neodb/api-client';
 import { renderApp, type Responder } from './render';
 import { fakeAuth } from './authServer';
@@ -470,5 +471,117 @@ describe('수정 1 — 화면을 떠났다 오면 이전 감사 행을 캐시에
     expect(document.querySelectorAll('#ab tr.skel-row').length).toBeGreaterThan(0);
     act(() => release(ok(page([], { inPeriod: 0, matched: 0, older: 0 }))));
     await findEl('#ab tr.er.first');
+  });
+});
+
+describe('수정 2 — 요청 중에 떠났다 와도 이전 행 0 · 오류가 보이는 동안 자동 요청 0', () => {
+  type Pending = (v: { status: number; body?: unknown }) => void;
+  afterEach(() => {
+    onlineManager.setOnline(true);
+    focusManager.setFocused(undefined);
+  });
+
+  /** 지금부터 어느 프레임에라도 글이 그려지면 기록한다 */
+  function watch(text: string) {
+    const seen = { any: document.body.textContent?.includes(text) ?? false };
+    const mo = new MutationObserver(() => {
+      if (document.body.textContent?.includes(text)) seen.any = true;
+    });
+    mo.observe(document.body, { childList: true, subtree: true, characterData: true });
+    return { seen, stop: () => mo.disconnect() };
+  }
+
+  it('[TP110-01][R-15][BH-audit-003] 다음 페이지 요청이 끝나지 않은 채 떠남 → 다른 탭 로그인(쿠키만 바뀜, Me 그대로) → 돌아옴: 첫 렌더 · 그 뒤 어느 프레임에도 이전 계정 행 0', async () => {
+    let oldNext: Pending = () => {};
+    let fresh: Pending = () => {};
+    let switched = false;
+    const s = server(meOf('tda'), (q) => {
+      if (q.get('cursor') === 'c2') return new Promise((r) => (oldNext = r));
+      if (!switched) return ok(page([item({ id: 'old', act: '이전 계정 행' })], { inPeriod: 60, matched: 60, older: 0 }, 'c2'));
+      return new Promise((r) => (fresh = r));
+    });
+    const app = renderApp('/audit', s.responder);
+    await screen.findByText('이전 계정 행');
+    act(() => ioCallbacks.at(-1)!());
+    await waitFor(() => expect(last(s.audit).cursor).toBe('c2'));
+    app.go('/');
+    await waitFor(() => expect(location()).toBe('/'));
+    switched = true; // 다른 탭 로그인 — 쿠키만 바뀌고 이 탭의 Me는 그대로
+    const w = watch('이전 계정');
+    app.go('/audit');
+    expect(screen.queryByText('이전 계정 행')).toBeNull();
+    await waitFor(() => expect(s.audit.length).toBe(3));
+    expect(last(s.audit).cursor).toBeUndefined();
+    act(() => oldNext(ok(page([item({ id: 'old2', act: '이전 계정 다음 행' })], { inPeriod: 60, matched: 60, older: 0 }))));
+    await new Promise((r) => setTimeout(r, 20));
+    act(() => fresh(ok(page([item({ id: 'new', act: '새 계정 행' })]))));
+    await screen.findByText('새 계정 행');
+    w.stop();
+    expect(w.seen.any).toBe(false);
+    expect(rowsText()).toHaveLength(1);
+  });
+
+  it('[TP110-01][R-15] 첫 요청이 끝나지 않은 채 떠남 → 다른 탭 로그인 → 돌아옴: 늦게 온 이전 응답을 어느 프레임에도 그리지 않는다', async () => {
+    const pend: Pending[] = [];
+    const s = server(meOf('tda'), () => new Promise((r) => pend.push(r)));
+    const app = renderApp('/audit', s.responder);
+    await waitFor(() => expect(s.audit.length).toBe(1));
+    app.go('/');
+    await waitFor(() => expect(location()).toBe('/'));
+    const w = watch('이전 계정');
+    app.go('/audit');
+    expect(screen.queryByText('이전 계정 행')).toBeNull();
+    act(() => pend[0]!(ok(page([item({ id: 'old', act: '이전 계정 행' })]))));
+    await waitFor(() => expect(s.audit.length).toBe(2));
+    await new Promise((r) => setTimeout(r, 20));
+    act(() => pend[1]!(ok(page([item({ id: 'new', act: '새 계정 행' })]))));
+    await screen.findByText('새 계정 행');
+    w.stop();
+    expect(w.seen.any).toBe(false);
+    expect(rowsText()).toHaveLength(1);
+  });
+
+  /** 연결 끊김 → 복구 · 창 포커스를 흉내 낸 뒤 요청 수 */
+  async function wakeUps() {
+    act(() => onlineManager.setOnline(false));
+    act(() => onlineManager.setOnline(true));
+    act(() => focusManager.setFocused(false));
+    act(() => focusManager.setFocused(true));
+    window.dispatchEvent(new Event('focus'));
+    document.dispatchEvent(new Event('visibilitychange'));
+    await new Promise((r) => setTimeout(r, 30));
+  }
+
+  it('[TP110-03][L-7] 첫 요청 실패가 보이는 동안 연결 복구 · 창 포커스 → 요청 수 그대로, [다시 시도]로만 다시 받는다', async () => {
+    let fail = true;
+    const s = server(meOf('tda'), () => (fail ? { status: 500, body: { code: 'SERVER_INTERNAL', message: 'boom' } } : ok(page([item({ act: '다시 받은 행' })]))));
+    renderApp('/audit', s.responder);
+    const tr = await findEl('#ab tr.er.fail');
+    const n = s.audit.length;
+    fail = false;
+    await wakeUps();
+    expect(s.audit.length).toBe(n);
+    expect(document.querySelector('#ab tr.er.fail')).not.toBeNull();
+    fireEvent.click(within(tr).getByRole('button', { name: '다시 시도' }));
+    await screen.findByText('다시 받은 행');
+    expect(s.audit.length).toBe(n + 1);
+  });
+
+  it('[TP110-03][L-7] 다음 페이지 실패가 보이는 동안 연결 복구 · 창 포커스 → 요청 수 그대로, [다시 시도]로만 이어 받는다', async () => {
+    let fail = true;
+    const counts = { inPeriod: 60, matched: 60, older: 0 };
+    const s = server(meOf('tda'), (q) => (q.get('cursor') === 'c2' ? (fail ? { status: 500, body: { code: 'SERVER_INTERNAL', message: 'boom' } } : ok(page([item({ id: 'b', act: '두번째' })], counts))) : ok(page([item({ id: 'a', act: '첫번째' })], counts, 'c2'))));
+    renderApp('/audit', s.responder);
+    await screen.findByText('첫번째');
+    act(() => ioCallbacks.at(-1)!());
+    const tr = await findEl('#ab tr.er.fail');
+    const n = s.audit.length;
+    fail = false;
+    await wakeUps();
+    expect(s.audit.length).toBe(n);
+    fireEvent.click(within(tr).getByRole('button', { name: '다시 시도' }));
+    await screen.findByText('두번째');
+    expect(s.audit.length).toBe(n + 1);
+    expect(last(s.audit).cursor).toBe('c2');
   });
 });
