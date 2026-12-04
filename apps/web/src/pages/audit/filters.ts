@@ -1,0 +1,83 @@
+/**
+ * 감사 로그(SC-58) 필터 — 주소(q · f · per) ↔ 화면 상태 ↔ 목록 질의(auditLogListEvents) 대응을 한 곳에서.
+ * 목업 audit.html 70 · 71줄(KN · PN) · 74줄(주소 읽기 — 모르는 값은 기본) · 92줄(주소 맞추기 — per 30은 생략) · 85 ~ 89줄(건수 줄 · 빈 결과).
+ * 기간: 화면 · 주소 per = 30 · 365 · 0(목업) ↔ API period = '30' · '365' · 'all'.
+ */
+import type { AuditEventPage, AuditLogListEventsData } from '@neodb/api-client';
+
+export const KINDS = ['self', 'purge', 'appr', 'role', 'set', 'dict', 'model'] as const;
+export type Kind = (typeof KINDS)[number];
+export type Per = '30' | '365' | '0';
+export interface Filters {
+  q: string;
+  f: Kind | '';
+  per: Per;
+}
+type Counts = AuditEventPage['counts'];
+export type ListQuery = NonNullable<AuditLogListEventsData['query']>;
+
+/** 종류 이름 — 목업 70줄 */
+export const KN: Record<Kind, string> = { self: '자기 승인', purge: '영구 삭제', appr: '결재', role: '역할·권한', set: '설정', dict: '사전 반영', model: '모델 확정' };
+/** 기간 이름 — 목업 71줄 */
+export const PN: Record<Per, string> = { 30: '최근 30일', 365: '최근 1년', 0: '전체 기간' };
+/** 칩 6개(목업 29줄) · 더보기 2개(31줄) */
+export const CHIP_KINDS: readonly Kind[] = ['self', 'purge', 'appr', 'role', 'set'];
+export const MORE_KINDS: readonly Kind[] = ['dict', 'model'];
+export const PERS: readonly Per[] = ['30', '365', '0'];
+
+/**
+ * 경로 가드 403의 need · what — 목업 45줄 글자 그대로. 역할 집합은 PERMS audit.view와 같아야 한다(시험이 묶음 — PERMS 순서는 목업과 다르다).
+ */
+export const AUDIT_NEED = 'DA · 기관 담당자 · Admin · 감리';
+export const AUDIT_WHAT = '감사 로그';
+
+export const DEFAULT_FILTERS: Filters = { q: '', f: '', per: '30' };
+const OWNED = ['q', 'f', 'per'] as const;
+
+const isKind = (v: string | null): v is Kind => v !== null && (KINDS as readonly string[]).includes(v);
+const isPer = (v: string | null): v is Per => v !== null && (PERS as readonly string[]).includes(v);
+
+export const periodOf = (p: Per): '30' | '365' | 'all' => (p === '0' ? 'all' : p);
+
+/** 주소 → 필터. q는 글자 그대로, f · per는 알려진 값만(그 밖은 기본) */
+export function readFilters(search: string): Filters {
+  const p = new URLSearchParams(search);
+  const f = p.get('f');
+  const per = p.get('per');
+  return { q: p.get('q') ?? '', f: isKind(f) ? f : '', per: isPer(per) ? per : '30' };
+}
+
+/** 필터 → 주소 검색 부분. 이 화면 키(q · f · per)만 쓰고 기본값은 지운다, 다른 키는 남긴다(L-3) */
+export function writeFilters(search: string, f: Filters): string {
+  const p = new URLSearchParams(search);
+  for (const k of OWNED) p.delete(k);
+  const q = f.q.trim();
+  if (q) p.set('q', q);
+  if (f.f) p.set('f', f.f);
+  if (f.per !== '30') p.set('per', f.per);
+  const s = p.toString();
+  return s ? `?${s}` : '';
+}
+
+/** 목록 질의 — 검색어는 앞뒤 공백만 떼고(정규화는 서버), 비거나 전체면 보내지 않는다 */
+export function listQuery(f: Filters): ListQuery {
+  const out: ListQuery = { period: periodOf(f.per) };
+  if (f.f) out.kind = f.f;
+  const q = f.q.trim();
+  if (q) out.q = q;
+  out.limit = 50;
+  return out;
+}
+
+export const isFiltered = (f: Filters): boolean => !!f.f || !!f.q.trim();
+
+/** 빈 결과 — first(기록 없음, 필터보다 먼저) · none(필터 때문) · period(기간 때문) · null(빈 결과 아님) */
+export type Empty = 'first' | 'none' | 'period' | null;
+export function emptyKind(c: Counts, filtered: boolean): Empty {
+  if (c.inPeriod + c.older === 0) return 'first';
+  if (c.matched > 0) return null;
+  return filtered ? 'none' : 'period';
+}
+
+/** 건수 줄의 앞 글 — 응답 counts로(받은 행 수로 세지 않음) */
+export const countText = (c: Counts, filtered: boolean): string => (filtered ? `${c.inPeriod}건 중 ${c.matched}건` : `${c.matched}건`);

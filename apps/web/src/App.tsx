@@ -10,7 +10,10 @@ import { ApiContext, TodayContext, localToday } from './context';
 import { ErrorPage } from './pages/ErrorPage';
 import { LoginPage } from './pages/LoginPage';
 import { ScreenPlaceholder } from './pages/Placeholders';
-import { SCREENS } from './screens';
+import { AuditPage } from './pages/audit/AuditPage';
+import { AUDIT_NEED, AUDIT_WHAT } from './pages/audit/filters';
+import { SCREENS, type Screen } from './screens';
+import { RequirePerm } from './session/RequirePerm';
 import { SessionGate } from './session/SessionGate';
 
 export function AppProviders(props: { api: ApiClient; queryClient: QueryClient; today?: () => string; children: ReactNode }) {
@@ -23,6 +26,17 @@ export function AppProviders(props: { api: ApiClient; queryClient: QueryClient; 
   );
 }
 
+/** 화면 경로의 내용 — 만든 화면은 그 컴포넌트(권한 가드 F-190 포함), 나머지는 빈 자리 */
+function screenElement(s: Screen): ReactNode {
+  if (s.path === '/audit')
+    return (
+      <RequirePerm perm="audit.view" need={AUDIT_NEED} what={AUDIT_WHAT}>
+        <AuditPage />
+      </RequirePerm>
+    );
+  return <ScreenPlaceholder screen={s} />;
+}
+
 export function AppRoutes() {
   return (
     <Routes>
@@ -30,7 +44,7 @@ export function AppRoutes() {
       <Route path="/error" element={<ErrorPage />} />
       <Route element={<SessionGate />}>
         {SCREENS.map((s) => (
-          <Route key={s.path} path={s.path} element={<ScreenPlaceholder screen={s} />} />
+          <Route key={s.path} path={s.path} element={screenElement(s)} />
         ))}
         <Route path="*" element={<Navigate to="/error?code=404" replace />} />
       </Route>
