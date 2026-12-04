@@ -2,19 +2,24 @@
 // 결과 파일 없음 · 0건 · 실패 · 건너뜀 → 실패 / 서버 정리(실패해도) / 기본 체크아웃 판정 / 비밀 값 가림 / CRLF .env.
 // 수정 1(TP101B-01 ~ 06): 소유 확인한 프로세스만 정리 · 재사용 0 명시 · 시험별 판정(test.fail · fixme · 프로젝트별 0건) ·
 // .env 와 자식 환경 주소를 따로 검사 + 실제 접속 DB 확인 · 파일 · 프로세스 비밀 모두 가림 + 원본은 임시 경로 · 구조 보존 가림.
-import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+// 수정 2(TP101B-01 · 04 · 05 · 07 · 08): 끄기 직전 재확인(실제 프로세스) · /readyz 뒤 고유 이름 세션 · 실제 Playwright 리포터 ·
+// 실제 파일 시스템 첫 게시 · 미배정 MS fixme 거부.
+import { spawn, spawnSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import net from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   RESULT_FILE, checkoutPorts, cleanupServers, dbStep, dbTargetProblems, judgeReport, lineMasker, listeningPids, maskJsonValue, maskText,
-  mergedEnv, msPhasesOf, nodeCiDeps, parseCiArgs, parseProcessTable, probePort, processOwner, runCiE2e, secretValues, shortSecretHits,
+  e2eChildEnv, mergedEnv, msPhasesOf, nodeCiDeps, publishResult, sameProcess, urlAppNameProblems, parseCiArgs, parseProcessTable, probePort, processOwner, runCiE2e, secretValues, shortSecretHits,
 // @ts-expect-error — .mjs 도구 스크립트(타입 선언 없음)
 } from '../ci-e2e-lib.mjs';
 // @ts-expect-error — .mjs 도구 스크립트(타입 선언 없음)
 import { registryKey } from '../e2e-db-reset-lib.mjs';
+// @ts-expect-error — .mjs 도구 스크립트(타입 선언 없음)
+import { ciServerEnv } from '../playwright-reporters.mjs';
 
 const CWD = path.resolve('/wt/t-x');
 const COMMON = path.resolve('/repo/.git');
@@ -40,11 +45,15 @@ const pwReport = (specs: ReturnType<typeof spec>[], extra: Record<string, unknow
 const okReport = (n = 3, extra: Record<string, unknown> = {}) => JSON.stringify(pwReport(Array.from({ length: n }, (_, i) => spec(`t${i}`, [pass()], i + 1)), extra));
 
 type Run = { cmd: string; args: string[]; env: Record<string, string | undefined> };
-type Proc = { pid: number; ppid: number; start: number };
+type Proc = { pid: number; ppid: number; start: number | bigint };
 type FakeOpts = {
   worktree?: boolean; env?: string; envAfterDb?: string; dbCode?: number; e2eCode?: number; e2eThrows?: boolean;
   result?: string | null; busyBefore?: number[]; stuckAfter?: number[]; killFrees?: boolean; procEnv?: Record<string, string>;
   registry?: string | null; currentDb?: Record<string, string>; sessionDbs?: string[];
+  /** /readyz 응답 차례(틱마다 하나, 마지막 값 반복) · 틱 수 · 고유 이름이 아닌 세션(공유 이름 · 다른 자식)의 DB */
+  readyz?: number[]; ticks?: number; otherSessionDbs?: string[];
+  /** 끄기 직전 다시 읽을 때의 프로세스 표(PID 재사용 흉내) */
+  tableAtKill?: Proc[];
   /** E2E 가 끝난 뒤 포트를 듣는 프로세스 — 기본: 이번 실행 자식의 자손(소유) */
   foreignListener?: boolean;
 };
@@ -54,6 +63,9 @@ function fake(o: FakeOpts = {}) {
   const logs: string[] = [];
   const files = new Map<string, string>();
   const killed: number[] = [];
+  const order: string[] = [];
+  let readyOk = false;
+  const readyz = [...(o.readyz ?? [200])];
   const removedDirs: string[] = [];
   let envNow = o.env ?? envText();
   let e2eDone = false;
@@ -83,21 +95,38 @@ function fake(o: FakeOpts = {}) {
       onSpawn?.(ROOT_PID);
       await new Promise((r) => setTimeout(r, 0));
       table = [...table, { pid: 901, ppid: ROOT_PID, start: 101 }, { pid: 902, ppid: 901, start: 102 }];
-      await tick?.();
+      for (let i = 0; i < (o.ticks ?? 1); i++) await tick?.();
       // 러너가 끝남 — npm · playwright 는 사라지고 서버(902)만 남을 수 있다
       table = table.filter((p) => p.pid !== ROOT_PID && p.pid !== 901);
       for (const p of o.stuckAfter ?? []) open.add(p);
       if (o.e2eThrows) throw new Error('러너 시작 실패');
-      if (o.result !== null) files.set(env.PLAYWRIGHT_JSON_OUTPUT_NAME as string, o.result ?? okReport());
+      if (o.result !== null) files.set(env.PLAYWRIGHT_JSON_OUTPUT_FILE as string, o.result ?? okReport());
       return o.e2eCode ?? 0;
     },
     probePort: async (p: number) => open.has(p),
     processTable: async () => table,
     listeners: async (p: number) => (open.has(p) ? [listener()] : []),
-    killTree: (pid: number) => { killed.push(pid); if (o.killFrees !== false) for (const p of [...open]) open.delete(p); },
+    killIfSame: async (pid: number, want: Proc) => {
+      const now = (o.tableAtKill ?? table).find((p) => p.pid === pid) ?? null;
+      if (!sameProcess(want, now)) return { killed: false, now };
+      killed.push(pid);
+      if (o.killFrees !== false) for (const p of [...open]) open.delete(p);
+      return { killed: true, now };
+    },
+    httpGet: async (url: string) => {
+      const st = readyz.length > 1 ? (readyz.shift() as number) : readyz[0];
+      order.push(`get ${url} ${st}`);
+      if (st === 200) readyOk = true;
+      return st;
+    },
     every: (_ms: number, fn: () => Promise<void>) => { tick = fn; return () => { tick = null; }; },
     currentDb: async (url: string) => o.currentDb?.[url.includes('neodb_owner') ? 'DATABASE_OWNER_URL' : 'DATABASE_URL'] ?? new URL(url).pathname.slice(1),
-    sessionDbs: async () => o.sessionDbs ?? [WT_DB === '' ? '' : (o.worktree === false ? 'neodb_gate' : WT_DB)],
+    sessionDbs: async (_url: string, name: string) => {
+      order.push(`session ${name}`);
+      // 고유 이름 세션은 /readyz 로 API 풀이 붙은 뒤에만 보인다(늦은 연결)
+      if (name !== 'neodb-ci-e2e-test-api' || !readyOk) return o.otherSessionDbs ?? [];
+      return o.sessionDbs ?? [o.worktree === false ? 'neodb_gate' : WT_DB];
+    },
     runId: () => 'neodb-ci-e2e-test',
     tempDir: () => tmp,
     removeDir: (p: string) => { removedDirs.push(p); for (const k of [...files.keys()]) if (k.startsWith(p)) files.delete(k); },
@@ -107,6 +136,7 @@ function fake(o: FakeOpts = {}) {
       if (s === undefined) throw new Error('ENOENT');
       return s;
     },
+    makeDir: (p: string) => { order.push(`mkdir ${p}`); },
     writeFile: (p: string, s: string) => { files.set(p, s); },
     exists: (p: string) => files.has(p),
     remove: (p: string) => { files.delete(p); },
@@ -115,7 +145,7 @@ function fake(o: FakeOpts = {}) {
     error: (s: string) => logs.push(s),
   };
   let tick: (() => Promise<void>) | null = null;
-  return { deps, runs, logs, files, killed, resultPath, tmp, removedDirs, e2eDone: () => e2eDone };
+  return { deps, runs, logs, files, killed, order, resultPath, tmp, removedDirs, e2eDone: () => e2eDone };
 }
 
 describe('ci:e2e 판정 함수', () => {
@@ -150,7 +180,7 @@ describe('ci:e2e 판정 함수', () => {
   });
 
   it('TP101B-03: 미래 단계 MS fixme 만 → 통과 + 목록 / 현재 단계 MS · 태그 없는 fixme · skip → 실패', () => {
-    const ms = msPhasesOf({ rows: [{ id: 'MS-approvals-1', kind: 'MS', phase: 'P2' }, { id: 'MS-login-1', kind: 'MS', phase: 'P1' }, { id: 'BH-x-1', kind: 'BH', phase: 'P3' }] });
+    const ms = msPhasesOf({ rows: [{ id: 'MS-approvals-1', kind: 'MS', phase: 'P2', tasks: ['T-P2-01'] }, { id: 'MS-login-1', kind: 'MS', phase: 'P1', tasks: ['T-P1-03'] }, { id: 'BH-x-1', kind: 'BH', phase: 'P3', tasks: ['T-P3-01'] }] });
     const future = judgeReport(pwReport([spec('a', [pass()]), spec('결재함 [MS-approvals-1]', [fixme()], 2)]), 0, { phase: 'P1', msPhases: ms });
     expect(future.ok).toBe(true);
     expect(future.counts).toMatchObject({ passed: 1, allowedFixme: 1, skipped: 0 });
@@ -163,6 +193,55 @@ describe('ci:e2e 판정 함수', () => {
     expect(judgeReport(pwReport([spec('a', [pass()]), spec('그냥 fixme', [fixme()], 2)]), 0, { phase: 'P1', msPhases: ms }).ok).toBe(false);
     expect(judgeReport(pwReport([spec('a', [pass()]), spec('BH 행 [BH-x-1]', [fixme()], 2)]), 0, { phase: 'P1', msPhases: ms }).ok).toBe(false);
     expect(judgeReport(pwReport([spec('a', [pass()]), spec('skip [MS-approvals-1]', [skipT()], 2)]), 0, { phase: 'P1', msPhases: ms }).ok).toBe(false);
+  });
+
+  it('[TP101B-08] 단계만 있고 배정(tasks)이 빈 MS 행 fixme 는 허용하지 않는다 — trace-check 미배정 판정과 같다', () => {
+    const ms = msPhasesOf({ rows: [
+      { id: 'MS-a-1', kind: 'MS', phase: 'P2', tasks: [] }, { id: 'MS-b-1', kind: 'MS', phase: 'P2' },
+      { id: 'MS-c-1', kind: 'MS', phase: 'P3', tasks: ['T-P3-01'] }, { id: 'MS-d-1', kind: 'MS', phase: 'P0x', tasks: ['T-P2-01'] },
+    ] });
+    expect([...ms.keys()]).toEqual(['MS-c-1']);
+    for (const id of ['MS-a-1', 'MS-b-1', 'MS-d-1']) {
+      const v = judgeReport(pwReport([spec('a', [pass()]), spec(`미배정 [${id}]`, [fixme()], 2)]), 0, { phase: 'P1', msPhases: ms });
+      expect(v.ok).toBe(false);
+      expect(v.reasons.join(' / ')).toMatch(/건너뜀/);
+    }
+    expect(judgeReport(pwReport([spec('a', [pass()]), spec('배정 [MS-c-1]', [fixme()], 2)]), 0, { phase: 'P1', msPhases: ms }).ok).toBe(true);
+  });
+
+  it('[TP101B-01] sameProcess: PID · 시작 시각 · 부모가 모두 같을 때만 같은 프로세스 — 못 읽으면 아니다', () => {
+    const want = { pid: 902, ppid: 901, start: 102 };
+    expect(sameProcess(want, { pid: 902, ppid: 901, start: 102 })).toBe(true);
+    expect(sameProcess(want, { pid: 902, ppid: 901, start: 555 })).toBe(false);
+    expect(sameProcess(want, { pid: 902, ppid: 4, start: 102 })).toBe(false);
+    expect(sameProcess(want, null)).toBe(false);
+    expect(sameProcess(null, want)).toBe(false);
+  });
+
+  it('[TP101B-01] 서버 정리: 표 기록 뒤 같은 PID 가 다른 시작 시각으로 재사용되면 끄지 않고 보고', async () => {
+    const owned = processOwner();
+    owned.setRoot(ROOT_PID, [{ pid: ROOT_PID, ppid: 1, start: 100 }, { pid: 902, ppid: ROOT_PID, start: 102 }]);
+    const g = fake({ busyBefore: [5634], tableAtKill: [{ pid: 902, ppid: 1, start: 555 }] });
+    g.deps.processTable = async () => [{ pid: 902, ppid: ROOT_PID, start: 102 }];
+    const r = await cleanupServers(g.deps, [4634, 5634], owned, { tries: 2, delayMs: 0 });
+    expect(g.killed).toEqual([]);
+    expect(r.left).toEqual([5634]);
+    expect(r.foreign).toEqual([{ port: 5634, pid: 902, changed: true }]);
+    expect(g.logs.join('\n')).toMatch(/다시 읽은 .*달라 끄지 않는다/);
+    // 다시 읽기 실패(이미 끝남 · 못 읽음)도 끄지 않는다
+    const h = fake({ busyBefore: [5634], tableAtKill: [] });
+    h.deps.processTable = async () => [{ pid: 902, ppid: ROOT_PID, start: 102 }];
+    expect((await cleanupServers(h.deps, [4634, 5634], owned, { tries: 2, delayMs: 0 })).foreign).toEqual([{ port: 5634, pid: 902, changed: true }]);
+    expect(h.killed).toEqual([]);
+  });
+
+  it('[TP101B-04] 주소의 application_name 은 거부(고유 이름을 덮는다) · 서버 이름은 실행 ID + 서버마다 고유', () => {
+    expect(urlAppNameProblems({ DATABASE_URL: 'postgres://a:b@h/x?application_name=foo', DATABASE_OWNER_URL: 'postgres://a:b@h/x' })).toHaveLength(1);
+    expect(urlAppNameProblems({ DATABASE_URL: 'postgres://a:b@h/x?sslmode=disable&APPLICATION_NAME=foo' })).toHaveLength(1);
+    expect(urlAppNameProblems({ DATABASE_URL: 'postgres://a:b@h/x?sslmode=disable', DATABASE_OWNER_URL: 'postgres://a:b@h/x' })).toEqual([]);
+    expect(ciServerEnv({ NEODB_CI_RUN: 'r1' }, 'api')).toEqual({ PGAPPNAME: 'r1-api' });
+    expect(ciServerEnv({ NEODB_CI_RUN: 'r1' }, 'web')).toEqual({ PGAPPNAME: 'r1-web' });
+    expect(ciServerEnv({}, 'api')).toBeUndefined();
   });
 
   it('TP101B-03: 설정의 필수 프로젝트마다 실행된 시험 > 0 — 하나라도 0건이면 실패', () => {
@@ -242,7 +321,11 @@ describe('ci:e2e 판정 함수', () => {
   });
 
   it('프로세스 표 읽기: Windows(pid ppid 시각) · posix(ps lstart)', () => {
-    expect(parseProcessTable('4 0 0\r\n100 4 133000000000000000\r\nbad\r\n', 'win32')).toEqual([{ pid: 4, ppid: 0, start: 0 }, { pid: 100, ppid: 4, start: 133000000000000000 }]);
+    expect(parseProcessTable('4 0 0\r\n100 4 133000000000000000\r\nbad\r\n', 'win32')).toEqual([{ pid: 4, ppid: 0, start: BigInt(0) }, { pid: 100, ppid: 4, start: BigInt('133000000000000000') }]);
+    // [TP101B-01] FILETIME 은 2^53 을 넘는다 — 1 단위(100ns) 차이도 다른 시작 시각
+    const [a, b] = parseProcessTable('7 1 134408274835082560\n7 1 134408274835082561\n', 'win32');
+    expect(sameProcess(a, b)).toBe(false);
+    expect(parseProcessTable('7 1 1.3e17\n', 'win32')).toEqual([]);
     const posix = parseProcessTable('    1     0 Mon Dec  1 10:00:00 2026\n  200     1 Mon Dec  1 10:00:05 2026\n', 'linux');
     expect(posix.map((p: Proc) => [p.pid, p.ppid])).toEqual([[1, 0], [200, 1]]);
     expect(posix[1].start - posix[0].start).toBe(5000);
@@ -270,7 +353,7 @@ describe('ci:e2e 판정 함수', () => {
     const f = fake({});
     expect(await cleanupServers(f.deps, [4634, 5634], own, { tries: 2, delayMs: 0 })).toEqual({ left: [], foreign: [] });
     // 소유한 902 가 포트를 들고 있음
-    const g = fake({ busyBefore: [5634] });
+    const g = fake({ busyBefore: [5634], tableAtKill: [{ pid: 902, ppid: ROOT_PID, start: 102 }] });
     const owned = processOwner();
     owned.setRoot(ROOT_PID, [{ pid: ROOT_PID, ppid: 1, start: 100 }, { pid: 902, ppid: ROOT_PID, start: 102 }]);
     g.deps.processTable = async () => [{ pid: 902, ppid: ROOT_PID, start: 102 }];
@@ -291,13 +374,13 @@ describe('ci:e2e 흐름(가짜 deps)', () => {
     expect(f.runs.map((r) => r.args.join(' '))).toEqual(['run e2e:db:reset', 'run e2e']);
     const e2e = f.runs[1].env;
     expect(e2e.E2E_REUSE_SERVER).toBe('0'); // TP101B-02: .env 의 1 을 덮는다
-    expect(e2e.PGAPPNAME).toBe('neodb-ci-e2e-test');
-    expect(e2e.PLAYWRIGHT_JSON_OUTPUT_NAME?.startsWith(f.tmp)).toBe(true); // TP101B-05: 원본은 임시 경로
+    expect(e2e.NEODB_CI_RUN).toBe('neodb-ci-e2e-test'); // TP101B-04: 서버마다 고유 이름의 바탕
+    expect(e2e.PLAYWRIGHT_JSON_OUTPUT_FILE?.startsWith(f.tmp)).toBe(true); // TP101B-05: 원본은 임시 경로
     expect(f.removedDirs).toEqual([f.tmp]);
     const out = f.logs.join('\n');
     expect(out).toMatch(/시험 3\(통과 3 · 실패 0 · 예상된 실패 0 · 건너뜀 0 · 허용한 MS fixme 0\)/);
     expect(out).toContain(`접속 DB(current_database): DATABASE_URL → ${WT_DB} · DATABASE_OWNER_URL → ${WT_DB}`);
-    expect(out).toContain(`서버 접속 DB(pg_stat_activity): ${WT_DB}`);
+    expect(out).toContain(`서버 접속 DB(/readyz 뒤 pg_stat_activity neodb-ci-e2e-test-api): ${WT_DB}`);
     expect(JSON.parse(f.files.get(f.resultPath) as string).suites).toHaveLength(1);
   });
 
@@ -395,13 +478,46 @@ describe('ci:e2e 흐름(가짜 deps)', () => {
     expect(f.logs.join('\n')).toMatch(/DATABASE_OWNER_URL 로 실제 접속한 DB 가 neodb/);
   });
 
+  it('[TP101B-04] /readyz(DB 조회) 뒤에 API 고유 이름(실행 ID-api) 세션을 찾는다 — 공유 이름 · 다른 자식 세션은 세지 않는다', async () => {
+    const f = fake({ otherSessionDbs: [WT_DB] });
+    expect(await runCiE2e([], f.deps)).toBe(0);
+    const i = f.order.findIndex((x) => /^get .*:4634\/readyz 200$/.test(x));
+    expect(i).toBeGreaterThanOrEqual(0);
+    expect(f.order.slice(i + 1)).toContain('session neodb-ci-e2e-test-api');
+    expect(f.order.filter((x) => x.startsWith('session')).every((x) => x === 'session neodb-ci-e2e-test-api')).toBe(true);
+  });
+
+  it('[TP101B-04] 늦은 연결: /readyz 가 처음엔 503 — 다음 틱에 확인되면 통과, 끝까지 안 되면 실패(다른 세션만 있어도)', async () => {
+    const f = fake({ readyz: [503, 200], ticks: 2 });
+    expect(await runCiE2e([], f.deps)).toBe(0);
+    const g = fake({ readyz: [503], ticks: 3, otherSessionDbs: [WT_DB] });
+    expect(await runCiE2e([], g.deps)).toBe(1);
+    expect(g.logs.join('\n')).toMatch(/API 서버\(neodb-ci-e2e-test-api\)의 실제 접속 DB 를 확인하지 못했다/);
+  });
+
+  it('[TP101B-04] 이름 덮임: .env · 환경의 주소에 application_name 이 있으면 DB 준비 전에 거부', async () => {
+    const f = fake({ env: envText().replace(`/${WT_DB}\r\n`, `/${WT_DB}?application_name=x\r\n`) });
+    expect(await runCiE2e([], f.deps)).toBe(1);
+    expect(f.runs).toEqual([]);
+    expect(f.logs.join('\n')).toMatch(/application_name/);
+    const g = fake({ procEnv: { PATH: '/bin', DATABASE_URL: `postgres://neodb_app:app-pw-1@localhost:55432/${WT_DB}?application_name=y` } });
+    expect(await runCiE2e([], g.deps)).toBe(1);
+    expect(g.runs).toEqual([]);
+  });
+
+  it('[TP101B-04] 다른 DB: 고유 이름 세션이 다른 DB 에 있으면 실패', async () => {
+    const f = fake({ sessionDbs: ['neodb'] });
+    expect(await runCiE2e([], f.deps)).toBe(1);
+    expect(f.logs.join('\n')).toMatch(/기대 DB\(neodb_jake_t_x_0123456789ab\) 밖의 DB neodb 에 접속했다/);
+  });
+
   it('TP101B-04: 서버가 실제로 다른 DB 에 붙었거나(pg_stat_activity) 확인하지 못하면 실패', async () => {
     const f = fake({ sessionDbs: [WT_DB, 'neodb'] });
     expect(await runCiE2e([], f.deps)).toBe(1);
     expect(f.logs.join('\n')).toMatch(/서버가 .*neodb.* 에 접속했다/);
     const g = fake({ sessionDbs: [] });
     expect(await runCiE2e([], g.deps)).toBe(1);
-    expect(g.logs.join('\n')).toMatch(/서버의 실제 접속 DB 를 확인하지 못했다/);
+    expect(g.logs.join('\n')).toMatch(/실제 접속 DB 를 확인하지 못했다/);
   });
 
   it('기본 체크아웃: neodb_gate 면 e2e:db:prepare → E2E 통과', async () => {
@@ -479,6 +595,71 @@ describe('ci:e2e 실제 Node 연결(앱 서버 없이)', () => {
       expect(b.stdout.trim()).toBe('0 postgres://a:b@h/neodb_gate');
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
+
+  it('[TP101B-07] 실제 파일 시스템: playwright-report/ 가 없는 깨끗한 체크아웃에서 첫 게시가 폴더를 만들고 가린 결과를 쓴다', () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'ci-e2e-pub-'));
+    try {
+      const target = path.join(dir, RESULT_FILE);
+      expect(existsSync(path.dirname(target))).toBe(false);
+      publishResult(nodeCiDeps(dir), target, { suites: [], note: 'pw Top-Secret-7', n: 1 }, ['Top-Secret-7']);
+      expect(JSON.parse(readFileSync(target, 'utf8'))).toEqual({ suites: [], note: 'pw [가림]', n: 1 });
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  it('[TP101B-01] 실제 프로세스: 끄기 직전 다시 읽은 시작 시각 · 부모가 기록과 다르면 끄지 않고, 같을 때만 끈다', async () => {
+    const d = nodeCiDeps(process.cwd());
+    const c = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore', windowsHide: true });
+    const exited = new Promise((ok) => c.once('exit', ok));
+    try {
+      const pid = c.pid as number;
+      const e = (await d.processTable()).find((p: Proc) => p.pid === pid) as Proc;
+      expect(e).toBeTruthy();
+      const later = typeof e.start === 'bigint' ? e.start + BigInt(1) : e.start + 1; // 같은 PID · 1 단위 늦은 시작(재사용)
+      const r1 = await d.killIfSame(pid, { ...e, start: later });
+      expect(r1.killed).toBe(false);
+      expect(r1.now).toEqual(e); // 다시 읽은 실제 값을 돌려준다
+      expect((await d.killIfSame(pid, { ...e, ppid: e.ppid + 1 })).killed).toBe(false);
+      expect(() => process.kill(pid, 0)).not.toThrow(); // 아직 살아 있다
+      expect((await d.killIfSame(pid, e)).killed).toBe(true);
+      await exited;
+      expect((await d.killIfSame(pid, e)).killed).toBe(false); // 이미 끝남 — 다시 읽기 실패는 끄지 않음
+    } finally { c.kill(); }
+  }, 60_000);
+
+  it('[TP101B-05] 실제 Playwright 리포터: .env · 환경이 JSON 출력을 최종 경로로 가리켜도 자식 환경은 원본을 임시 경로에만 쓴다', () => {
+    const req = createRequire(path.join(process.cwd(), 'package.json'));
+    const pwDir = path.dirname(req.resolve('@playwright/test/package.json'));
+    const dir = mkdtempSync(path.join(tmpdir(), 'ci-e2e-pw-'));
+    try {
+      const fwd = (p: string) => p.split(path.sep).join('/');
+      const final = path.join(dir, RESULT_FILE);
+      const reportersMod = fwd(path.resolve('scripts/playwright-reporters.mjs'));
+      writeFileSync(path.join(dir, '.env'), `PLAYWRIGHT_JSON_OUTPUT_FILE=${fwd(final)}\nPLAYWRIGHT_JSON_OUTPUT_DIR=${fwd(path.dirname(final))}\nPLAYWRIGHT_JSON_OUTPUT_NAME=${fwd(final)}\n`);
+      // 저장소 설정과 같은 방식 — .env 를 loadEnvFile(있는 값은 덮지 않음) 뒤 실제 playwrightReporters
+      writeFileSync(path.join(dir, 'pw.config.js'), [
+        "const path = require('node:path');",
+        `const { defineConfig } = require(${JSON.stringify(fwd(pwDir))});`,
+        `const { playwrightReporters } = require(${JSON.stringify(reportersMod)});`,
+        "process.loadEnvFile(path.join(__dirname, '.env'));",
+        "module.exports = defineConfig({ testDir: __dirname, testMatch: 'a.spec.js', reporter: playwrightReporters(process.env).filter((r) => r[0] === 'json') });",
+      ].join('\n'));
+      writeFileSync(path.join(dir, 'a.spec.js'), `const { test, expect } = require(${JSON.stringify(fwd(pwDir))});\ntest('ok', () => { expect(1).toBe(1); });\n`);
+      const base: Record<string, string | undefined> = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^VITEST|^NODE_OPTIONS$/i.test(k)));
+      base.PLAYWRIGHT_JSON_OUTPUT_FILE = final; // 프로세스 환경도 최종 경로를 가리킨다
+      const run = (env: Record<string, string | undefined>) => spawnSync(process.execPath, [path.join(pwDir, 'cli.js'), 'test', '-c', path.join(dir, 'pw.config.js')], { cwd: dir, env, encoding: 'utf8' });
+      // 대조: 덮지 않으면 원본이 최종 경로에 바로 게시된다(지적의 재현)
+      const ctl = run(base);
+      expect(ctl.status, ctl.stderr + ctl.stdout).toBe(0);
+      expect(existsSync(final)).toBe(true);
+      rmSync(final);
+      // 고침: e2eChildEnv 로 만든 자식 환경
+      const raw = path.join(dir, 'raw', 'playwright.json');
+      const r = run(e2eChildEnv(base, { rawPath: raw, runId: 'r1' }));
+      expect(r.status, r.stderr + r.stdout).toBe(0);
+      expect(existsSync(final)).toBe(false);
+      expect(JSON.parse(readFileSync(raw, 'utf8')).stats.expected).toBe(1);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  }, 120_000);
 
   it('nodeCiDeps: 파일 · git 실행 · 프로세스 표 · 임시 폴더 · 줄 단위 가림 스트림 · 자식 PID · 종료 코드', async () => {
     const dir = mkdtempSync(path.join(tmpdir(), 'ci-e2e-'));

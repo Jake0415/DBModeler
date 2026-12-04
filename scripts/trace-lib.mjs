@@ -570,6 +570,9 @@ export function playwrightStatus(t) {
     : last.status === 'passed' && t.expectedStatus === 'passed' ? null : last.status;
 }
 
+/** 배정된 행인가 — 단계(P1 ~ P6)와 실제 작업 ID(tasks)가 모두 있어야 한다. 끝 관문(trace-check statusOf 'unassigned')과 ci:e2e MS fixme 예외가 같이 쓴다 */
+export const isAssignedRow = (r) => !!r?.phase && pIdx(r.phase) >= 1 && Array.isArray(r.tasks) && r.tasks.length > 0;
+
 /** 목업 장치 제외 —화면 동작(BH) · 결정 ID 없음 · 사유에 '목업'. 계획 §15 · 시험 계획 §0-7: 사유로 충분, 사람 확인(Q-4) 뒤 결정 ID 가 붙는다 */
 export const isMockupDeviceExempt = (r) => r.kind === 'BH' && r.verify === 'exempt' && !r.decision && /목업/.test(r.exemptReason ?? '');
 export const mockupExemptRows = (rows) => rows.filter(isMockupDeviceExempt);

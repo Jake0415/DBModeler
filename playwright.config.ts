@@ -8,7 +8,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { defineConfig, devices } from '@playwright/test';
 // 보고기: list + json, NEODB_ALLURE_RESULTS 가 있을 때만(trace:test) allure-playwright 를 더한다(T-P1-11c — 단위 시험은 scripts/test/trace-playwright.test.ts)
-import { playwrightReporters } from './scripts/playwright-reporters.mjs';
+import { ciServerEnv, playwrightReporters } from './scripts/playwright-reporters.mjs';
 
 // 루트 package.json 에 type: module 이 없어 Playwright 가 이 파일을 CommonJS 로 읽는다 — import.meta 대신 __dirname
 const envFile = join(__dirname, '.env');
@@ -36,8 +36,9 @@ export default defineConfig({
   },
   projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
   webServer: [
-    { name: 'api', command: 'npm run dev:api', url: `http://localhost:${apiPort}/healthz`, reuseExistingServer, timeout: serverTimeout, stdout: 'ignore', stderr: 'pipe' },
+    // ci:e2e(NEODB_CI_RUN)면 서버마다 고유 DB 접속 이름(PGAPPNAME) — ci:e2e 가 실제 접속 DB 를 확인한다(TP101B-04)
+    { name: 'api', command: 'npm run dev:api', env: ciServerEnv(process.env, 'api'), url: `http://localhost:${apiPort}/healthz`, reuseExistingServer, timeout: serverTimeout, stdout: 'ignore', stderr: 'pipe' },
     // 웹은 @neodb/api-client 의 빌드 산출물(dist)을 import 한다 — 깨끗한 worktree 에서도 뜨게 먼저 빌드(tsc -b 는 증분)
-    { name: 'web', command: 'npx tsc -b packages/api-client && npm run dev:web', url: `http://localhost:${webPort}`, reuseExistingServer, timeout: serverTimeout, stdout: 'ignore', stderr: 'pipe' },
+    { name: 'web', command: 'npx tsc -b packages/api-client && npm run dev:web', env: ciServerEnv(process.env, 'web'), url: `http://localhost:${webPort}`, reuseExistingServer, timeout: serverTimeout, stdout: 'ignore', stderr: 'pipe' },
   ],
 });

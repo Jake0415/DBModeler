@@ -6,19 +6,22 @@
 //          (main · main 브랜치 판정은 그 스크립트가 한다). 준비 뒤 .env 를 다시 읽어 같은 검사 + 실제 접속 DB 확인(두 주소로 current_database()).
 //       ③ 이 체크아웃 포트(.env API_PORT · WEB_PORT)가 비어 있는지 확인 — 이미 떠 있으면 실패(다른 체크아웃 서버를 시험하지 않게).
 //       ④ npm run e2e — 서버 수명은 playwright.config.ts 의 webServer 가 맡는다. 자식 환경에 E2E_REUSE_SERVER=0 을 명시(.env 의 1 을 덮는다 —
-//          process.loadEnvFile 은 있는 값을 덮지 않는다, TP101B-02) · PGAPPNAME=<이번 실행 이름>(서버 접속을 pg_stat_activity 에서 찾는다).
-//          도는 동안 몇 초마다 이번 자식의 프로세스 트리(PID + 시작 시각)를 기록하고, 이번 실행 이름으로 붙은 접속의 DB 를 모은다.
+//          process.loadEnvFile 은 있는 값을 덮지 않는다, TP101B-02) · NEODB_CI_RUN=<실행 ID> — playwright.config 가 서버마다 고유 접속 이름
+//          PGAPPNAME '<ID>-api' · '<ID>-web' 을 준다. 주소에 application_name 이 있으면 시작 전 거부(고유 이름을 덮는다, TP101B-04).
+//          도는 동안 몇 초마다 이번 자식의 프로세스 트리(PID + 시작 시각)를 기록하고, API 에 /readyz(DB 조회)를 보낸 **뒤** '<ID>-api' 세션의 DB 를 본다.
 //       ⑤ 정리 확인(실패해도) — 두 포트가 닫히길 기다리고, 남았으면 그 포트를 듣는 프로세스가 **이번 실행의 자손으로 확인된 것만** 끝낸다.
-//          소유를 확인 못 한 점유(남의 개발 서버 · PID 재사용)는 끄지 않고 실패로 보고한다(TP101B-01).
+//          소유를 확인 못 한 점유(남의 개발 서버 · PID 재사용)는 끄지 않고 실패로 보고한다(TP101B-01). 끄기 직전 핸들을 열고 시작 시각 · 부모를
+//          다시 읽어 기록과 같을 때만 끈다(다르거나 못 읽으면 끄지 않고 실패).
 //       ⑥ 판정(TP101B-03) — 시험마다(trace-lib playwrightStatus 재사용 — 끝 관문과 같은 규칙): 통과만 통과. test.fail(예상된 실패) · 실패 ·
 //          skip · fixme 는 실패, 예외는 배정 단계가 --phase 보다 뒤인 MS 행 fixme 뿐(목록을 보고). 시험 0건 · suites 빈 결과 · 설정의
 //          필수 프로젝트 중 실행된 시험 0건 · 전역 오류 · 러너 종료 코드 ≠ 0 · 서버 실제 접속 DB 불일치 · 미확인 → 실패.
 // 비밀 값(TEST_PASSWORD · DB 주소 비밀번호 등 — .env 파일 값과 프로세스 값 모두, 길이 제한 없음)은 콘솔 · 결과 JSON 에서 가린다(TP101B-05).
-// 결과: Playwright 원본은 임시 폴더에 쓰고, 원본으로 판정한 뒤 구조를 보존한 채 문자열 값만 가린 결과만 playwright-report/ci-e2e.json 에 게시(TP101B-06).
+// 결과: Playwright 원본은 임시 폴더에 쓰고(JSON 출력 변수 _FILE · _DIR · _NAME 을 모두 임시 경로로 명시 — TP101B-05), 원본으로 판정한 뒤
+// 구조를 보존한 채 문자열 값만 가린 결과만 playwright-report/ci-e2e.json 에 게시(TP101B-06 · 폴더가 없으면 만든다 TP101B-07).
 // 짧은 비밀(4자 미만)이 결과 글에 있으면 가림이 과할 수 있어 판정 실패로 보고한다.
 // 종료 코드: 0 통과 · 1 실패 · 2 인자 오류.
 import { execFile, spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import net from 'node:net';
 import { tmpdir } from 'node:os';
@@ -26,7 +29,7 @@ import path from 'node:path';
 import { parseEnv } from 'node:util';
 import { GATE_DB, gitEnv, isWorktree, redactSecrets } from './e2e-db-prepare-lib.mjs';
 import { REGISTRY_FILE, registryDb, registryKey } from './e2e-db-reset-lib.mjs';
-import { eachPlaywrightSpec, pIdx, playwrightStatus, TAG } from './trace-lib.mjs';
+import { eachPlaywrightSpec, isAssignedRow, pIdx, playwrightStatus, TAG } from './trace-lib.mjs';
 
 export const RESULT_FILE = path.join('playwright-report', 'ci-e2e.json');
 export const DEFAULT_PORTS = { API_PORT: 4310, WEB_PORT: 5173 }; // playwright.config.ts 의 기본값과 같다
@@ -165,10 +168,51 @@ export function dbTargetProblems({ fileEnv, childEnv, expected }) {
   return out;
 }
 
-/** 추적표(requirements.json)에서 MS 행의 배정 단계 — Map(id → phase) */
+/** 주소에 application_name 이 있으면 문제(TP101B-04) — 서버마다 주는 고유 접속 이름(PGAPPNAME)을 덮어 실제 접속 DB 를 확인할 수 없다 */
+export function urlAppNameProblems(env) {
+  const out = [];
+  for (const k of URL_KEYS) {
+    if (!env?.[k]) continue;
+    let has = false;
+    try { has = [...new URL(env[k]).searchParams.keys()].some((q) => q.toLowerCase() === 'application_name'); } catch { has = /[?&]application_name=/i.test(env[k]); }
+    if (has) out.push(`${k} 주소에 application_name 이 있다 — ci:e2e 가 서버마다 주는 고유 접속 이름을 덮는다. 주소에서 빼고 다시`);
+  }
+  return out;
+}
+
+/**
+ * E2E 자식(npm run e2e) 환경 — TP101B-02 · 04 · 05.
+ * - E2E_REUSE_SERVER=0(.env 의 1 을 덮는다) · NEODB_CI_RUN=실행 ID(playwright.config 가 서버마다 PGAPPNAME '<ID>-api' · '<ID>-web' 을 준다).
+ *   부모의 PGAPPNAME 은 넘기지 않는다.
+ * - Playwright JSON 리포터가 읽는 출력 변수(1.65 runner resolveOutputFile — PLAYWRIGHT_JSON_OUTPUT_FILE 이 설정 outputFile 보다 우선,
+ *   다음 _DIR · _NAME)를 모두 임시 경로로 명시해 덮는다. 같은 접두의 다른 대소문자 키는 지운다(Windows 환경 이름은 대소문자 무시).
+ *   process.loadEnvFile 은 있는 값을 덮지 않아 .env 의 값도 쓰이지 않는다.
+ */
+export function e2eChildEnv(baseEnv, { rawPath, runId }) {
+  const env = {};
+  for (const [k, v] of Object.entries(baseEnv ?? {})) {
+    if (/^PLAYWRIGHT_JSON_OUTPUT_/i.test(k) || /^PGAPPNAME$/i.test(k) || /^E2E_REUSE_SERVER$/i.test(k) || /^NEODB_CI_RUN$/i.test(k)) continue;
+    env[k] = v;
+  }
+  return {
+    ...env, E2E_REUSE_SERVER: '0', NEODB_CI_RUN: runId,
+    PLAYWRIGHT_JSON_OUTPUT_FILE: rawPath, PLAYWRIGHT_JSON_OUTPUT_DIR: path.dirname(rawPath), PLAYWRIGHT_JSON_OUTPUT_NAME: rawPath,
+  };
+}
+
+/** API 서버의 고유 접속 이름(playwright-reporters ciServerEnv 와 같은 꼴) */
+export const apiAppName = (runId) => `${runId}-api`;
+
+/** 가린 결과 게시(TP101B-06 · 07) — 구조 보존 가림 뒤 상위 폴더를 만들고 쓴다(깨끗한 체크아웃엔 playwright-report/ 가 없다) */
+export function publishResult(deps, p, report, values) {
+  deps.makeDir(path.dirname(p));
+  deps.writeFile(p, `${JSON.stringify(maskJsonValue(report, values), null, 2)}\n`);
+}
+
+/** 추적표(requirements.json)에서 배정된 MS 행의 단계 — Map(id → phase). 배정 = trace-lib isAssignedRow(끝 관문 미배정 판정과 같다, TP101B-08) */
 export function msPhasesOf(req) {
   const m = new Map();
-  for (const r of req?.rows ?? []) if (r?.kind === 'MS' && typeof r.id === 'string' && r.phase) m.set(r.id, r.phase);
+  for (const r of req?.rows ?? []) if (r?.kind === 'MS' && typeof r.id === 'string' && isAssignedRow(r)) m.set(r.id, r.phase);
   return m;
 }
 
@@ -250,17 +294,25 @@ export function listeningPids(text, port) {
   return [...pids];
 }
 
-/** 프로세스 표 글 → [{ pid, ppid, start }]. Windows = 'pid ppid 생성시각(FILETIME)' 줄 · posix = ps -o pid=,ppid=,lstart= 줄(start = ms) */
+/**
+ * 프로세스 표 글 → [{ pid, ppid, start }]. Windows = 'pid ppid 생성시각(FILETIME)' 줄 · posix = ps -o pid=,ppid=,lstart= 줄(start = ms).
+ * Windows FILETIME(약 1.3e17)은 Number 정밀도(2^53)를 넘어 가까운 시각이 같은 값으로 뭉개진다 — BigInt 로 둔다(TP101B-01).
+ */
 export function parseProcessTable(text, platform = process.platform) {
   const out = [];
   for (const line of String(text ?? '').split(/\r?\n/)) {
     const m = /^\s*(\d+)\s+(\d+)\s+(.+?)\s*$/.exec(line);
     if (!m) continue;
-    const start = platform === 'win32' ? Number(m[3]) : Date.parse(m[3]);
-    if (!Number.isFinite(start)) continue;
+    let start;
+    if (platform === 'win32') { if (!/^\d+$/.test(m[3])) continue; start = BigInt(m[3]); } else { start = Date.parse(m[3]); if (!Number.isFinite(start)) continue; }
     out.push({ pid: Number(m[1]), ppid: Number(m[2]), start });
   }
   return out;
+}
+
+/** 같은 프로세스인가(TP101B-01) — PID · 시작 시각 · 부모가 모두 같을 때만. 어느 쪽이든 못 읽었으면(null) 아니다 */
+export function sameProcess(want, now) {
+  return !!want && !!now && want.pid === now.pid && want.start === now.start && want.ppid === now.ppid;
 }
 
 /**
@@ -332,9 +384,35 @@ export function nodeCiDeps(root) {
     if (win) return listeningPids(await execAsync('netstat', ['-ano', '-p', 'tcp']), port);
     return (await execAsync('lsof', ['-t', `-iTCP:${port}`, '-sTCP:LISTEN'])).split(/\s+/).filter(Boolean).map(Number);
   };
-  const killTree = (pid) => {
-    if (win) { exec('taskkill', ['/PID', String(pid), '/T', '/F']); return; }
-    try { process.kill(pid, 'SIGKILL'); } catch { /* 이미 끝남 */ }
+  // 끄기 직전 다시 확인(TP101B-01) — Windows: 프로세스 핸들을 먼저 열어(열린 핸들이 있는 동안 PID 는 재사용되지 않는다) 그 상태에서
+  // 시작 시각(CIM CreationDate — 표와 같은 정밀도) · 부모를 다시 읽고, 기록과 같을 때만 핸들을 쥔 채 트리째 끝낸다.
+  // posix: 다시 읽고(ps) 같을 때만 SIGKILL(핸들이 없어 읽기와 끄기 사이 아주 짧은 틈은 남는다). 못 읽으면 끄지 않는다.
+  // 돌려줌: { killed, now: 다시 읽은 { pid, ppid, start } | null }
+  const killIfSame = async (pid, want) => {
+    if (!Number.isInteger(pid) || pid <= 0) return { killed: false, now: null };
+    if (win) {
+      const ps = [
+        '$ErrorActionPreference = "Stop"',
+        `try { $p = [System.Diagnostics.Process]::GetProcessById(${pid}); $null = $p.Handle } catch { 'GONE'; exit 0 }`,
+        'try {',
+        `  $c = Get-CimInstance Win32_Process -Filter "ProcessId=${pid}"`,
+        "  if (-not $c -or -not $c.CreationDate) { 'GONE'; exit 0 }",
+        "  $now = '{0} {1} {2}' -f $c.ProcessId, $c.ParentProcessId, $c.CreationDate.ToFileTimeUtc()",
+        '  $now',
+        `  if ($now -eq '${pid} ${Number(want?.ppid)} ${String(want?.start)}') { & taskkill.exe /PID ${pid} /T /F | Out-Null; 'KILLED' }`,
+        '} finally { $p.Dispose() }',
+      ].join('\n');
+      const out = await execAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps]);
+      const now = parseProcessTable(out, 'win32')[0] ?? null;
+      const killed = /^KILLED\s*$/m.test(out) && sameProcess(want, now);
+      return { killed, now };
+    }
+    const now = parseProcessTable((await execAsync('ps', ['-o', 'pid=,ppid=,lstart=', '-p', String(pid)])), process.platform)[0] ?? null;
+    if (!sameProcess(want, now)) return { killed: false, now };
+    try { process.kill(pid, 'SIGKILL'); return { killed: true, now }; } catch { return { killed: false, now }; }
+  };
+  const httpGet = async (url) => {
+    try { return (await fetch(url, { signal: AbortSignal.timeout(5000) })).status; } catch { return 0; }
   };
   // pg 는 이 체크아웃의 node_modules 에서(루트 의존성). 실행 이름을 붙여 서버 접속 관찰에서 이 확인 접속을 뺀다.
   const pg = () => createRequire(path.join(cwd, 'package.json'))('pg');
@@ -345,7 +423,7 @@ export function nodeCiDeps(root) {
     try { return (await c.query(sql, params)).rows; } finally { await c.end().catch(() => {}); }
   };
   return {
-    cwd, env: process.env, exec, runStream, probePort, processTable, listeners, killTree, platform: process.platform,
+    cwd, env: process.env, exec, runStream, probePort, processTable, listeners, killIfSame, httpGet, platform: process.platform,
     currentDb: async (url) => (await query(url, 'select current_database() as db'))[0]?.db ?? '',
     sessionDbs: async (url, appName) => (await query(url, 'select distinct datname from pg_stat_activity where application_name = $1 and datname is not null', [appName])).map((r) => r.datname),
     every: (ms, fn) => { const t = setInterval(fn, ms); return () => clearInterval(t); },
@@ -353,6 +431,7 @@ export function nodeCiDeps(root) {
     tempDir: () => mkdtempSync(path.join(tmpdir(), 'ci-e2e-')),
     removeDir: (p) => rmSync(p, { recursive: true, force: true }),
     readFile: (p) => readFileSync(p, 'utf8'),
+    makeDir: (p) => mkdirSync(p, { recursive: true }),
     writeFile: (p, s) => writeFileSync(p, s),
     exists: existsSync,
     remove: (p) => rmSync(p, { force: true }),
@@ -387,8 +466,13 @@ export async function cleanupServers(deps, ports, owner, opts) {
     if (!pids.length) deps.log(`[ci:e2e] 정리: 포트 ${p} 를 듣는 프로세스를 찾지 못했다`);
     for (const pid of pids) {
       if (owner.owns(pid, table)) {
-        deps.log(`[ci:e2e] 정리: 포트 ${p} 에 남은 이번 실행의 서버 프로세스 ${pid} 를 끝낸다`);
-        deps.killTree(pid);
+        const want = table.find((x) => x.pid === pid);
+        const r = await deps.killIfSame(pid, want);
+        if (r.killed) deps.log(`[ci:e2e] 정리: 포트 ${p} 에 남은 이번 실행의 서버 프로세스 ${pid} 를 끝냈다(끄기 직전 시작 시각 · 부모 재확인)`);
+        else {
+          foreign.push({ port: p, pid, changed: true });
+          deps.log(`[ci:e2e] 정리: 포트 ${p} 의 프로세스 ${pid} — 끄기 직전 다시 읽은 값(${r.now ? `부모 ${r.now.ppid} · 시작 ${r.now.start}` : '읽지 못함'})이 기록(부모 ${want.ppid} · 시작 ${want.start})과 달라 끄지 않는다`);
+        }
       } else {
         foreign.push({ port: p, pid });
         deps.log(`[ci:e2e] 정리: 포트 ${p} 의 프로세스 ${pid} 는 이번 실행이 띄운 것으로 확인되지 않아 끄지 않는다`);
@@ -427,7 +511,7 @@ export async function runCiE2e(argv, deps) {
     expected = registryDb(regText, registryKey(top, deps.platform));
   }
   const childDbEnv = Object.fromEntries(URL_KEYS.filter((k) => baseEnv[k] != null).map((k) => [k, baseEnv[k]]));
-  let p = dbTargetProblems({ fileEnv, childEnv: childDbEnv, expected });
+  let p = [...dbTargetProblems({ fileEnv, childEnv: childDbEnv, expected }), ...urlAppNameProblems(fileEnv), ...urlAppNameProblems(childDbEnv)];
   if (p.length) return fail(p.join(' / '));
   const step = dbStep(worktree);
 
@@ -439,7 +523,7 @@ export async function runCiE2e(argv, deps) {
   if (envText === null) return fail('.env 를 다시 읽지 못했다');
   fileEnv = parseEnvText(envText);
   values = secretValues(fileEnv, deps.env);
-  p = dbTargetProblems({ fileEnv, childEnv: childDbEnv, expected });
+  p = [...dbTargetProblems({ fileEnv, childEnv: childDbEnv, expected }), ...urlAppNameProblems(fileEnv)];
   if (p.length) return fail(p.join(' / '));
   const env = { ...fileEnv, ...baseEnv }; // 서버(node --env-file) · 설정(loadEnvFile)과 같은 우선순위 — 환경 변수 > .env
   // 실제 접속 DB — 자식이 쓸 두 주소로 붙어 current_database()
@@ -465,24 +549,34 @@ export async function runCiE2e(argv, deps) {
   deps.remove(resultPath); // 지난 결과를 이번 결과로 세지 않게
   const tmp = deps.tempDir();
   const rawPath = path.join(tmp, 'playwright.json');
-  const appName = deps.runId();
+  const runId = deps.runId();
+  const appName = apiAppName(runId);
+  const readyUrl = `http://localhost:${ports.API_PORT}/readyz`;
   const owner = processOwner();
   const serverDbs = new Set();
+  let apiConfirmed = false;
   let sessionErr = '';
   const pending = new Set();
   const track = (fn) => { const pr = (async () => fn())().catch(() => {}); pending.add(pr); pr.finally(() => pending.delete(pr)); };
   const tick = async () => {
     try { owner.snap(await deps.processTable()); } catch { /* 다음 틱 */ }
-    try { for (const d of await deps.sessionDbs(env.DATABASE_OWNER_URL, appName)) serverDbs.add(d); sessionErr = ''; } catch (e) { sessionErr = e.message; }
+    // TP101B-04: API 에 DB 를 쓰는 요청(/readyz — select 1)을 보낸 **뒤** 그 서버의 고유 이름 세션의 DB 를 본다(풀이 늦게 붙어도 이 순서면 보인다)
+    if ((await deps.httpGet(readyUrl)) !== 200) return;
+    try {
+      const dbs = await deps.sessionDbs(env.DATABASE_OWNER_URL, appName);
+      for (const d of dbs) serverDbs.add(d);
+      if (dbs.includes(expected)) apiConfirmed = true;
+      sessionErr = '';
+    } catch (e) { sessionErr = e.message; }
   };
-  say(`[ci:e2e] ③ 포트 API ${ports.API_PORT} · 웹 ${ports.WEB_PORT} 비어 있음 — ④ npm run e2e(webServer 가 서버를 띄움, E2E_REUSE_SERVER=0)`);
+  say(`[ci:e2e] ③ 포트 API ${ports.API_PORT} · 웹 ${ports.WEB_PORT} 비어 있음 — ④ npm run e2e(webServer 가 서버를 띄움, E2E_REUSE_SERVER=0 · API 접속 이름 ${appName})`);
   let code = 1;
   let cleanup = { left: [], foreign: [] };
   let v;
   try {
     let stop = () => {};
     try {
-      const childEnv = { ...baseEnv, E2E_REUSE_SERVER: '0', PGAPPNAME: appName, PLAYWRIGHT_JSON_OUTPUT_NAME: rawPath };
+      const childEnv = e2eChildEnv(baseEnv, { rawPath, runId });
       code = await deps.runStream('npm', ['run', 'e2e'], {
         env: childEnv, values,
         onSpawn: (pid) => {
@@ -505,20 +599,23 @@ export async function runCiE2e(argv, deps) {
     if (deps.exists(rawPath)) { try { report = JSON.parse(deps.readFile(rawPath)); } catch { report = null; } }
     v = judgeReport(report, code, { phase: args.phase, msPhases });
     if (report) {
-      deps.writeFile(resultPath, `${JSON.stringify(maskJsonValue(report, values), null, 2)}\n`);
+      publishResult(deps, resultPath, report, values);
       const short = shortSecretHits(report, values);
       if (short.length) v.reasons.push(`짧은 비밀 값(${short.map((s) => `${s.length}자`).join(' · ')})이 결과 글에 있다 — 가림이 과할 수 있어 판정 실패. 비밀 값을 ${SHORT_SECRET}자 이상으로`);
     }
   } finally {
     deps.removeDir(tmp);
   }
-  for (const f of cleanup.foreign) v.reasons.push(`포트 ${f.port} 를 이번 실행이 띄우지 않은 프로세스 ${f.pid} 이 잡고 있다 — 끄지 않았다. 확인 뒤 직접 정리`);
+  for (const f of cleanup.foreign) {
+    v.reasons.push(f.changed ? `포트 ${f.port} 의 프로세스 ${f.pid} 가 끄기 직전 다시 읽은 시작 시각 · 부모가 기록과 달라(PID 재사용 · 이미 끝남) 끄지 않았다. 확인 뒤 직접 정리`
+      : `포트 ${f.port} 를 이번 실행이 띄우지 않은 프로세스 ${f.pid} 이 잡고 있다 — 끄지 않았다. 확인 뒤 직접 정리`);
+  }
   if (cleanup.left.length) v.reasons.push(`서버 정리 실패 — 포트 ${cleanup.left.join(' · ')} 가 아직 열려 있다`);
   const others = [...serverDbs].filter((d) => d !== expected);
   if (others.length) v.reasons.push(`서버가 기대 DB(${expected}) 밖의 DB ${others.join(' · ')} 에 접속했다`);
-  else if (!serverDbs.size) v.reasons.push(`서버의 실제 접속 DB 를 확인하지 못했다(pg_stat_activity application_name=${appName}${sessionErr ? ` · 조회 오류: ${sessionErr}` : ''})`);
+  else if (!apiConfirmed) v.reasons.push(`API 서버(${appName})의 실제 접속 DB 를 확인하지 못했다(/readyz 뒤 pg_stat_activity application_name=${appName}${sessionErr ? ` · 조회 오류: ${sessionErr}` : ''})`);
   const c = v.counts;
-  say(`[ci:e2e] 서버 접속 DB(pg_stat_activity): ${serverDbs.size ? [...serverDbs].join(' · ') : '(확인 못함)'}`);
+  say(`[ci:e2e] 서버 접속 DB(/readyz 뒤 pg_stat_activity ${appName}): ${serverDbs.size ? [...serverDbs].join(' · ') : '(확인 못함)'}`);
   say(`[ci:e2e] ⑤ 서버 정리 ${cleanup.left.length || cleanup.foreign.length ? '실패' : '됨'} — ⑥ 결과 ${resultPath}${c ? ` · 시험 ${c.total}(통과 ${c.passed} · 실패 ${c.failed} · 예상된 실패 ${c.expectedFail} · 건너뜀 ${c.skipped} · 허용한 MS fixme ${c.allowedFixme})` : ''}`);
   if (c) say(`[ci:e2e] 프로젝트별 실행: ${Object.entries(v.projects).map(([n, k]) => `${n} ${k}`).join(' · ') || '(없음)'}`);
   for (const a of v.allowedFixme) say(`[ci:e2e] 허용한 MS fixme(배정 ${a.phases.join(' · ')} > ${args.phase}): ${a.file}:${a.line ?? '?'} ${a.title}`);
