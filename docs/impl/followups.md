@@ -212,5 +212,8 @@
 | F-206 | T-P1-10 재리뷰 2 | 2026-12-04 Codex 재리뷰(TP110-07) | 중간 | apps/web/test/audit-page.test.ts:555 | 정상 응답 뒤 연결 복구 · 포커스에 자동 재조회 0건을 단언하는 시험 없음(오류 상태에서만 검사) | 다음 FE 작업 | 열림 |
 | F-207 | T-P1-10 재리뷰 2 | 2026-12-04 Codex 재리뷰(TP110-08) | 중간 | apps/web/test/audit-page.test.ts:494 | 이탈 시험이 늦은 응답 미표시만 확인 — 가짜 서버가 AbortSignal을 보지 않음. 첫 요청 · 커서 요청의 signal.aborted를 이탈 직후 단언 | 다음 FE 작업 | 열림 |
 | F-208 | T-P1-F138 수정 2 | 2026-12-04 구현자 보고 | 낮음 | 루트 .env 예시 · docs/arch/02-dev-setup.md | 로그인 실패 응답 바닥 AUTH_FAIL_FLOOR_MS(기본 250ms, 0이면 없음)를 .env 예시 · 운영 설정 문서에 적기 | 계약 — 다음 설정 작업 | 열림 |
+| F-209 | T-P1-09 리뷰 TP109-06 | 2026-12-04 리뷰(Codex) | 중간 | apps/web/src/session/iamError.ts:70 · packages/api-client/src/fetch.ts:56 | 소문자 · 모르는 오류 code의 서버 문구를 api-client가 버려 화면에 일반 오류만 표시 | 계약 후속: 서버 문구를 안전하게 넘기는 방식 + 응답 변환 ~ 화면 표시 시험 | 열림 |
+| F-210 | T-P1-F138 재리뷰 2 TPF138-09 | 2026-12-04 재리뷰(Codex) | 중간 | apps/api/src/auth/auth.controller.ts:35 | AUTH_FAIL_FLOOR_MS가 빈 값 · 공백이면 지연이 꺼지고, 타이머 상한(2^31-1ms)을 넘는 값은 Node가 1ms로 처리 | 명시적 0만 끄기로 구분 · 허용 정수 범위 검증(F-208과 함께) | 열림 |
+| F-211 | T-P1-F138 재리뷰 2 TPF138-10 | 2026-12-04 재리뷰(Codex) | 중간 | apps/api/test/integration/login.timing.test.ts:24 | 기본값 측정 앱이 실행 환경의 AUTH_FAIL_FLOOR_MS를 물려받아 0이면 두 앱 다 지연 없음 · 실측 임계치가 G1을 흔들 수 있음 | 측정 조건 격리(환경 변수 지우고 시작) · 실측 시간은 기록용 | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
