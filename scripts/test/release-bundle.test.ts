@@ -235,7 +235,8 @@ function findBash(): string {
 }
 const BASH = findBash();
 
-describe('[T-P1-15a] neodb.sh install — 묶음 검증(어긋나면 아무것도 하지 않고 종료 3)', () => {
+// bash 실행마다 묶음을 풀고 해시를 다시 계산한다 — 전체 시험이 함께 돌 때(윈도우 Git Bash) 기본 5초를 넘을 수 있어 넉넉히 준다
+describe('[T-P1-15a] neodb.sh install — 묶음 검증(어긋나면 아무것도 하지 않고 종료 3)', { timeout: 60_000 }, () => {
   let good = '';
   let work = '';
   beforeAll(() => {
