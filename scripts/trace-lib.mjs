@@ -223,7 +223,33 @@ const TEST_CHAIN = /(?<![\w$.])(?:it|test)(?![\w$])((?:\s*\.\s*[A-Za-z_$][\w$]*)
 const EXPECT_FAIL = new Set(['fails', 'fail']);
 // 맨 describe(vitest 꼴) — describe 사슬에만 쓴다(선언 목록에는 넣지 않는다)
 const DESCRIBE_CHAIN = /(?<![\w$.])describe(?![\w$])((?:\s*\.\s*[A-Za-z_$][\w$]*)*)/g;
-const unescapeJs = (raw) => raw.replace(/\\(?:\r?\n|(.))/g, (_, ch) => (ch === undefined ? '' : ({ n: '\n', t: '\t', r: '\r', b: '\b', f: '\f', v: '\v', 0: '\0' })[ch] ?? ch));
+const SIMPLE_ESC = { n: '\n', t: '\t', r: '\r', b: '\b', f: '\f', v: '\v' };
+/**
+ * JS 문자열 · 템플릿 리터럴 본문(구분 기호 안 소스 글) → 실제 문자열 값(TP111C-08). \n · \uXXXX · \u{…} · \xHH · \0 · 줄 잇기를 푼다.
+ * 모듈(엄격 모드)에서 값을 확정할 수 없는 이스케이프(8진 \1 · \8 · 짧은 \u · \x · 범위 밖 \u{…})는 null — 부르는 쪽이 '제목 모름'으로 본다.
+ * 템플릿의 날 줄바꿈(CRLF · CR)은 LF 로 센다(템플릿 cooked 값 규칙).
+ */
+export function unescapeJs(raw, template = false) {
+  let bad = false;
+  const src = template ? String(raw).replace(/\r\n?/g, '\n') : String(raw);
+  const out = src.replace(/\\(?:\r\n|[\n\r\u2028\u2029]|u\{([^}]*)\}|u([0-9A-Fa-f]{4})|x([0-9A-Fa-f]{2})|([0-9])|([\s\S]))/g, (all, brace, u4, x2, digit, ch, at) => {
+    if (all.length === 2 && /[\n\r\u2028\u2029]/.test(all[1])) return ''; // 줄 잇기
+    if (all === '\\\r\n') return '';
+    if (brace !== undefined) {
+      if (!/^[0-9A-Fa-f]+$/.test(brace) || parseInt(brace, 16) > 0x10ffff) { bad = true; return ''; }
+      return String.fromCodePoint(parseInt(brace, 16));
+    }
+    if (u4 !== undefined) return String.fromCharCode(parseInt(u4, 16));
+    if (x2 !== undefined) return String.fromCharCode(parseInt(x2, 16));
+    if (digit !== undefined) {
+      if (digit !== '0' || /[0-9]/.test(src[at + 2] ?? '')) { bad = true; return ''; }
+      return '\0';
+    }
+    if (ch === 'u' || ch === 'x') { bad = true; return ''; } // 짧은 \u · \x
+    return SIMPLE_ESC[ch] ?? ch;
+  });
+  return bad ? null : out;
+}
 
 /**
  * 시험 파일 글 → it/test 선언 목록. 주석 · 문자열 · 템플릿 · 정규식 안의 글은 선언으로 보지 않는다.
@@ -232,10 +258,12 @@ const unescapeJs = (raw) => raw.replace(/\\(?:\r?\n|(.))/g, (_, ch) => (ch === u
  * - callLine · callCol: 호출 위치 — 사슬의 마지막 이름(test.fail 이면 fail, test 면 test)의 줄 · 열(1부터, UTF-16). Playwright 가 시험 위치로
  *   남기는 값과 같다(T-P1-11c 수정 1 실측: test.fail → 'fail' 위치, 여러 줄 사슬은 그 이름의 줄)
  * - describes: 둘러싼 describe 제목(바깥부터). 제목을 정적으로 알 수 없으면 그 자리는 null
- * - title: 첫 인자가 문자열 · 템플릿 리터럴로 시작하면 그 글(이스케이프 해석), 아니면 null
+ * - title: 첫 인자가 문자열 · 템플릿 리터럴로 시작하면 그 글(이스케이프를 푼 실제 값 — unescapeJs, 템플릿 ${ } 는 소스 글 그대로), 아니면 null.
+ *   값을 확정할 수 없는 이스케이프면 null(dynamic)
  * - dynamic: 제목을 정적으로 다 알 수 없다 — 변수 · 식 · 이어 붙이기 · 템플릿 ${ } · 인자 없음 · 호출 아님
  * - head: 선언 머리(it/test 부터 첫 인자 끝까지, 공백 하나로) — 보고용
- * 선언으로 남기는 것: 제목 글이 있는 호출 + 예상된 실패(fails · fail) 사슬 전부(제목을 몰라도 — 끝 관문이 '제목 확인 불가'로 막는다)
+ * 선언으로 남기는 것: 제목 글이 있는 호출 + 통과하지 않는 수식어(skip · fixme · todo · fail · fails) · .only 사슬 전부(제목을 몰라도 —
+ *   runFactFiles 가 호출 위치로 대조하고, 예상된 실패는 끝 관문이 '제목 확인 불가'로 막는다)
  */
 export function testDecls(src, file) {
   const { text, code, lits } = maskSource(String(src));
@@ -272,7 +300,7 @@ export function testDecls(src, file) {
     const lit = lits.get(a);
     if (!lit || lit.hasExpr) return null;
     const after = ws(lit.end + 1);
-    return code[after] === ',' || code[after] === ')' ? unescapeJs(text.slice(a + 1, lit.end)) : null;
+    return code[after] === ',' || code[after] === ')' ? unescapeJs(text.slice(a + 1, lit.end), lit.quote === '`') : null;
   };
   for (const m of [...code.matchAll(TEST_CHAIN), ...code.matchAll(DESCRIBE_CHAIN)]) {
     const mods = m[1].split('.').map((x) => x.trim()).filter(Boolean);
@@ -302,13 +330,15 @@ export function testDecls(src, file) {
       const a = ws(i + 1);
       const lit = lits.get(a);
       if (lit) {
-        title = unescapeJs(text.slice(a + 1, lit.end));
+        title = lit.hasExpr ? text.slice(a + 1, lit.end) : unescapeJs(text.slice(a + 1, lit.end), lit.quote === '`');
         const after = ws(lit.end + 1);
-        dynamic = lit.hasExpr || !(code[after] === ',' || code[after] === ')');
+        dynamic = title === null || lit.hasExpr || !(code[after] === ',' || code[after] === ')');
         end = lit.end + 1;
       } else end = argEnd(a);
     } else end = m.index + m[0].length;
-    if (title === null && !expectFail) continue; // 호출이 아니거나(import · 변수) 제목 없는 보통 선언 — 실행 결과가 본다
+    // 제목을 모르는 보통 선언(호출 아님 · 변수 제목)은 실행 결과가 본다. 통과하지 않는 선언(skip · fixme · todo · fail · fails)과 .only 는
+    // 제목을 몰라도 남긴다 — 결과와 호출 위치로 대조하고, 대조되지 않으면 그 파일은 실행 사실 없음(정적 보조)으로 떨어진다(TP111C-08)
+    if (title === null && !expectFail && !mods.some((x) => NON_PASSING.has(x) || x === 'only')) continue;
     const head = text.slice(m.index, end).replace(/\s+/g, ' ').trim().slice(0, 80);
     out.push({ file, line, title, mods, dynamic, head, kind: mods[0] === 'describe' ? 'describe' : 'test', callLine: callAt.line, callCol: callAt.col, describes });
   }

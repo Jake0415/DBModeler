@@ -20,8 +20,20 @@ import {
 } from './e2e-db-prepare-lib.mjs';
 
 export const TPL_SUFFIX = '_tpl';
-// 스냅샷을 먼저 만드는 새 이름(TP111C-04) — 복제가 끝난 뒤에만 기존 TEMPLATE 과 바꿔 끼운다
+// 스냅샷을 먼저 만드는 새 이름(TP111C-04) — 복제가 끝난 뒤에만 기존 TEMPLATE 과 바꿔 끼운다.
+// TP111C-11: <DB>_new(TEMPLATE 이름 뒤가 아니라 DB 이름 뒤) — worktree-env.ps1 의 가장 긴 DB 이름(59바이트)에도 63바이트 안이고 _tpl 과 다르다.
 export const STAGE_SUFFIX = '_new';
+// PostgreSQL 식별자 한도(NAMEDATALEN - 1) — 넘는 이름은 서버가 잘라서 다른 DB 와 같아질 수 있다
+export const PG_IDENT_MAX = 63;
+const identBytes = (n) => Buffer.byteLength(String(n ?? ''), 'utf8');
+const identCut = (n) => Buffer.from(String(n ?? ''), 'utf8').subarray(0, PG_IDENT_MAX).toString('latin1');
+/** 대상 · TEMPLATE · 새 사본 이름의 식별자 문제(바이트 길이 63 기준) — 넘거나, 잘린 뒤 서로 같으면 이유 목록 */
+export function identifierProblems(names) {
+  const out = [];
+  for (const n of names) if (identBytes(n) > PG_IDENT_MAX) out.push(`DB 이름 ${show(n)} 이 ${identBytes(n)}바이트다(PostgreSQL 식별자 ${PG_IDENT_MAX}바이트 넘음 — 잘려서 다른 DB 를 가리킬 수 있다)`);
+  if (new Set(names.map(identCut)).size !== names.length) out.push(`DB · TEMPLATE · 새 사본 이름이 ${PG_IDENT_MAX}바이트 안에서 서로 다르지 않다(${names.map(show).join(' · ')})`);
+  return out;
+}
 export const REGISTRY_FILE = 'neodb-worktrees.json';
 const URL_KEYS = ['DATABASE_URL', 'DATABASE_OWNER_URL'];
 const SAFE_DB = /^neodb_[a-z0-9_]+$/;
@@ -85,7 +97,11 @@ export function resetTargets({ worktree, app, owner, registry }) {
   } else if (app !== GATE_DB) {
     reasons.push(`main 에서는 ${GATE_DB} 만 초기화한다(.env 의 DB ${show(app)} — 개발 DB neodb 는 건드리지 않는다)`);
   }
-  return { ok: reasons.length === 0, db: app, tpl: `${app ?? ''}${TPL_SUFFIX}`, stage: `${app ?? ''}${TPL_SUFFIX}${STAGE_SUFFIX}`, reasons };
+  const tpl = `${app ?? ''}${TPL_SUFFIX}`;
+  const stage = `${app ?? ''}${STAGE_SUFFIX}`;
+  // TP111C-11: 첫 변경 전에 세 이름을 바이트 길이 63 기준으로 검사 — 넘거나 같아지면 거부(종료 2 · 아무것도 바꾸지 않음)
+  if (typeof app === 'string' && app) reasons.push(...identifierProblems([app, tpl, stage]));
+  return { ok: reasons.length === 0, db: app, tpl, stage, reasons };
 }
 
 /** 판정된 세 이름(DB · TEMPLATE · 스냅샷 새 이름)만 통과 — 그 밖 · 따옴표 섞인 이름은 던진다 */
@@ -93,6 +109,8 @@ export function assertResetDb(name, t) {
   if (!t?.ok || typeof name !== 'string' || !SAFE_DB.test(name) || (name !== t.db && name !== t.tpl && name !== t.stage)) {
     throw new Error(`허용하지 않는 DB 이름: ${show(name)} — 판정된 대상(${show(t?.db)} · ${show(t?.tpl)})만 만들거나 지운다`);
   }
+  const ident = identifierProblems([t.db, t.tpl, t.stage]);
+  if (ident.length) throw new Error(`허용하지 않는 DB 이름: ${ident.join(' · ')}`);
   return name;
 }
 

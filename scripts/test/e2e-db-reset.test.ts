@@ -1,6 +1,7 @@
 // T-P1-11c — 시나리오 DB 초기화(scripts/e2e-db-reset-lib.mjs) 판정 · 실행 순서
 // 허용 이름: worktree = worktree-env.ps1 배정 기록의 그 worktree DB(.env 와 같아야) · 그 _tpl / main = neodb_gate · neodb_gate_tpl.
 // 개발 DB neodb · 다른 worktree DB · 빈 이름 · 따옴표 섞인 이름은 거부. 실행 순서는 가짜 exec 가 받은 명령으로 확인한다(실제 Docker 없음).
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
@@ -57,7 +58,7 @@ function harness(over: Over = {}) {
     const sql = args.join(' ');
     if (cmd === 'docker' && sql.includes('pg_database')) {
       const name = /datname = '([^']+)'/.exec(sql)?.[1] ?? '';
-      const has = over.exists?.[name] ?? (name.endsWith('_tpl_new') ? false : name.endsWith(TPL_SUFFIX) ? over.tplExists !== false : true);
+      const has = over.exists?.[name] ?? (name.endsWith('_new') ? false : name.endsWith(TPL_SUFFIX) ? over.tplExists !== false : true);
       return { code: 0, stdout: has ? '1\n' : '', stderr: '' };
     }
     if (cmd === 'docker' && /CREATE DATABASE .* TEMPLATE/.test(sql) && createFails > 0) { createFails--; return { code: 1, stdout: '', stderr: 'source database "x" is being accessed by other users' }; }
@@ -138,12 +139,12 @@ describe('e2e:db:reset — 판정 함수', () => {
   });
 
   it('단계: 스냅샷 = TEMPLATE 새로(있으면 표시 풀고 지움) → 원본 연결 끊고 복제 → TEMPLATE 표시 / 초기화 = TEMPLATE 확인 → DROP … WITH (FORCE) → 복제 → 20-database.sql', () => {
-    const t = { ok: true, db: WT, tpl: `${WT}_tpl`, stage: `${WT}_tpl_new`, reasons: [] };
+    const t = { ok: true, db: WT, tpl: `${WT}_tpl`, stage: `${WT}_new`, reasons: [] };
     expect(resetSteps(t, { snapshot: true }).map((s: { id: string }) => s.id)).toEqual(['container', 'check-targets', 'need-source', 'drop-staging', 'create-staging', 'drop-template', 'rename-template', 'mark-template']);
     expect(resetSteps(t, { snapshot: false }).map((s: { id: string }) => s.id)).toEqual(['container', 'check-targets', 'need-template', 'drop-db', 'create-db', 'db-sql']);
     const sql = resetSteps(t, { snapshot: false }).map((s: { sql?: string }) => s.sql).filter(Boolean);
     expect(sql).toEqual([`DROP DATABASE IF EXISTS "${WT}" WITH (FORCE)`, `CREATE DATABASE "${WT}" TEMPLATE "${WT}_tpl" OWNER neodb_owner`]);
-    expect(resetSteps(t, { snapshot: true }).find((s: { id: string }) => s.id === 'create-staging').sql).toBe(`CREATE DATABASE "${WT}_tpl_new" TEMPLATE "${WT}" OWNER neodb_owner`);
+    expect(resetSteps(t, { snapshot: true }).find((s: { id: string }) => s.id === 'create-staging').sql).toBe(`CREATE DATABASE "${WT}_new" TEMPLATE "${WT}" OWNER neodb_owner`);
   });
 });
 
@@ -172,15 +173,15 @@ describe('e2e:db:reset — 실행(runReset)', () => {
     expect(h.changes()).toEqual([]);
   });
 
-  it('[TP111C-04] --snapshot: 원본 확인 → 새 이름(_tpl_new)으로 복제 → 성공하면 기존 TEMPLATE 표시 풀고 지움 → 이름 바꿔 끼우고 IS_TEMPLATE', async () => {
+  it('[TP111C-04] --snapshot: 원본 확인 → 새 이름(_new)으로 복제 → 성공하면 기존 TEMPLATE 표시 풀고 지움 → 이름 바꿔 끼우고 IS_TEMPLATE', async () => {
     const h = harness();
     expect(await runReset(['--snapshot'], h.deps)).toBe(0);
     const ch = h.changes();
-    expect(ch[0]).toContain(`DROP DATABASE IF EXISTS "${WT}_tpl_new" WITH (FORCE)`);
-    expect(ch[1]).toContain(`CREATE DATABASE "${WT}_tpl_new" TEMPLATE "${WT}" OWNER neodb_owner`);
+    expect(ch[0]).toContain(`DROP DATABASE IF EXISTS "${WT}_new" WITH (FORCE)`);
+    expect(ch[1]).toContain(`CREATE DATABASE "${WT}_new" TEMPLATE "${WT}" OWNER neodb_owner`);
     expect(ch[2]).toContain(`ALTER DATABASE "${WT}_tpl" IS_TEMPLATE false`);
     expect(ch[3]).toContain(`DROP DATABASE IF EXISTS "${WT}_tpl" WITH (FORCE)`);
-    expect(ch[4]).toContain(`ALTER DATABASE "${WT}_tpl_new" RENAME TO "${WT}_tpl"`);
+    expect(ch[4]).toContain(`ALTER DATABASE "${WT}_new" RENAME TO "${WT}_tpl"`);
     expect(ch[5]).toContain(`ALTER DATABASE "${WT}_tpl" IS_TEMPLATE true`);
     expect(ch).toHaveLength(6);
     const srcCheck = h.sqls().findIndex((s) => s.includes(`datname = '${WT}'`) && s.includes('pg_database'));
@@ -220,7 +221,7 @@ describe('e2e:db:reset — 실행(runReset)', () => {
     const h = harness({ failOn: (c) => /RENAME TO/.test(c.args.join(' ')) });
     expect(await runReset(['--snapshot'], h.deps)).toBe(1);
     const e = h.err.join('\n');
-    expect(e).toMatch(new RegExp(`${WT}_tpl_new`));
+    expect(e).toMatch(new RegExp(`${WT}_new`));
     expect(e).toMatch(/npm run e2e:db:reset -- --snapshot/);
     expect(e).not.toMatch(/hunter2/);
   });
@@ -304,7 +305,7 @@ describe('e2e:db:reset — 실행(runReset)', () => {
     expect(text).not.toMatch(/app-pw|owner-pw/);
     const s = harness();
     expect(await runReset(['--dry-run', '--snapshot'], s.deps)).toBe(0);
-    expect(s.out.join('\n')).toContain(`CREATE DATABASE "${WT}_tpl_new" TEMPLATE "${WT}"`);
+    expect(s.out.join('\n')).toContain(`CREATE DATABASE "${WT}_new" TEMPLATE "${WT}"`);
     const bad = harness({ env: envText('neodb') });
     expect(await runReset(['--dry-run'], bad.deps)).toBe(2);
     expect(bad.err.join('\n')).toMatch(/거부/);
@@ -322,5 +323,74 @@ describe('e2e:db:reset — 실행(runReset)', () => {
     await expect(resetScenarioDb({ deps: ok.deps })).resolves.toEqual({ db: WT, template: `${WT}_tpl` });
     const bad = harness({ tplExists: false });
     await expect(resetScenarioDb({ deps: bad.deps })).rejects.toThrow(/시나리오 DB 초기화 실패.*종료 코드 1/);
+  });
+});
+
+describe('[TP111C-11] DB · TEMPLATE · 새 사본 이름 — PostgreSQL 식별자 63바이트 안에서 서로 달라야', () => {
+  // worktree-env.ps1 의 이름 규칙(정리한 이름 40자 + 원래 이름 MD5 앞 6바이트 16진) — 아래 원문 대조가 규칙이 바뀌면 실패시킨다
+  const wtDbName = (name: string) => {
+    const hex = createHash('md5').update(Buffer.from(name, 'utf8')).digest('hex').slice(0, 12);
+    let slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+    if (slug.length > 40) slug = slug.slice(0, 40).replace(/_+$/, '');
+    return `neodb_${slug || 'wt'}_${hex}`;
+  };
+  const bytes = (s: string) => Buffer.byteLength(s, 'utf8');
+  const cut = (s: string) => Buffer.from(s, 'utf8').subarray(0, 63).toString('utf8'); // PostgreSQL 이 63바이트 넘는 식별자를 자르는 꼴
+  const LONG = wtDbName('Jake0415/t-p1-11c-' + 'x'.repeat(60)); // 가장 긴 이름(정리한 이름 40자)
+  const regFor = (db: string) => `${String.fromCharCode(0xfeff)}${JSON.stringify({ [REG_KEY]: { name: 'Jake/long', db, apiPort: 4634 } })}`;
+
+  it('[TP111C-11] worktree-env.ps1 이름 규칙 원문 대조 · 가장 긴 이름은 59바이트 · 한글 등 다바이트 이름도 ASCII 만', () => {
+    const ps = readFileSync(path.join(ROOT, 'scripts', 'worktree-env.ps1'), 'utf8');
+    expect(ps).toContain("$hex = -join ($hash[0..5] | ForEach-Object { $_.ToString('x2') })");
+    expect(ps).toContain("$slug = ($Name.ToLowerInvariant() -replace '[^a-z0-9]+', '_').Trim('_')");
+    expect(ps).toContain("if ($slug.Length -gt 40) { $slug = $slug.Substring(0, 40).TrimEnd('_') }");
+    expect(ps).toContain('$db = "neodb_${slug}_$hex"');
+    expect(bytes(LONG)).toBe(59);
+    for (const n of ['한글작업/긴-이름-'.repeat(8), 'Jake0415/작업-한글', '日本語']) {
+      const db = wtDbName(n);
+      expect(bytes(db)).toBe(db.length); // 다바이트 글자 없음
+      expect(db).toMatch(/^neodb_[a-z0-9_]+$/);
+      expect(bytes(db)).toBeLessThanOrEqual(59);
+    }
+    // 한글이 든 DB 이름은 판정에서 거부(ASCII 규칙 밖)
+    expect(resetTargets({ worktree: true, app: 'neodb_한글_0123456789ab', owner: 'neodb_한글_0123456789ab', registry: 'neodb_한글_0123456789ab' }).ok).toBe(false);
+  });
+
+  it('[TP111C-11] 가장 긴 worktree DB 이름 — 세 이름이 모두 63바이트 안이고 잘라도 서로 다르다', () => {
+    const t = resetTargets({ worktree: true, app: LONG, owner: LONG, registry: LONG });
+    expect(t.ok).toBe(true);
+    for (const n of [t.db, t.tpl, t.stage]) expect(bytes(n)).toBeLessThanOrEqual(63);
+    expect(new Set([t.db, t.tpl, t.stage].map(cut)).size).toBe(3);
+  });
+
+  it('[TP111C-11] 가장 긴 이름으로 --snapshot — 첫 DROP(새 사본)이 기존 TEMPLATE 을 가리키지 않는다(모든 SQL 식별자 63바이트 안)', async () => {
+    const h = harness({ env: envText(LONG), reg: regFor(LONG) });
+    expect(await runReset(['--snapshot'], h.deps)).toBe(0);
+    const ch = h.changes();
+    const idents = ch.flatMap((s: string) => [...s.matchAll(/"(neodb_[a-z0-9_]+)"/g)].map((m) => m[1]));
+    for (const n of idents) expect(bytes(n)).toBeLessThanOrEqual(63);
+    const firstDrop = /DROP DATABASE IF EXISTS "([^"]+)"/.exec(ch[0])![1];
+    expect(cut(firstDrop)).not.toBe(cut(`${LONG}${TPL_SUFFIX}`));
+    expect(cut(firstDrop)).not.toBe(cut(LONG));
+  });
+
+  it.each([
+    ['64바이트 DB 이름(TEMPLATE · 새 사본이 넘침)', `neodb_${'a'.repeat(58)}`],
+    ['60바이트 DB 이름(TEMPLATE 이 넘침)', `neodb_${'b'.repeat(54)}`],
+  ])('[TP111C-11] %s → 종료 2 · 아무것도 바꾸지 않음', async (_t, db) => {
+    const t = resetTargets({ worktree: true, app: db, owner: db, registry: db });
+    expect(t.ok).toBe(false);
+    expect(t.reasons.join(' ')).toMatch(/63바이트/);
+    for (const snap of [['--snapshot'], []]) {
+      const h = harness({ env: envText(db), reg: regFor(db) });
+      expect(await runReset(snap, h.deps)).toBe(2);
+      expect(h.err.join('\n')).toMatch(/63바이트.*아무것도 바꾸지 않았다/);
+      expect(h.changes()).toEqual([]);
+    }
+  });
+
+  it('[TP111C-11] assertResetDb 도 63바이트를 넘는 이름은 던진다(판정이 빠져도 SQL 에 넣지 않음)', () => {
+    const db = `neodb_${'c'.repeat(58)}`;
+    expect(() => assertResetDb(db, { ok: true, db, tpl: `${db}_tpl`, stage: `${db}_new` })).toThrow(/63바이트/);
   });
 });

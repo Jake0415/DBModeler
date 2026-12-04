@@ -65,7 +65,7 @@ if (pwConfig) {
   runners.playwright = await run('npx', pw.args, { stdio: ['ignore', 'ignore', 'inherit'], env: pw.env });
 }
 // F-069 — trace 첨부를 일반 zip 으로(외부 뷰어 버튼 없음). 결과 폴더가 없거나 trace 가 없으면 아무것도 하지 않는다
-const traceFix = neutralizeTraceDir(allureEnv.NEODB_ALLURE_RESULTS);
+const traceFix = await neutralizeTraceDir(allureEnv.NEODB_ALLURE_RESULTS);
 if (traceFix.attachments) console.log(`Allure trace 첨부 ${traceFix.attachments}건을 일반 zip 첨부로 바꿨다(F-069)`);
 await new Promise((ok) => setTimeout(ok, 500)); // 늦게 오는 감시 이벤트
 watcher.close();

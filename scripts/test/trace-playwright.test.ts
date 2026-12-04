@@ -12,7 +12,7 @@ import { describe, expect, it } from 'vitest';
 // @ts-expect-error — 스크립트(.mjs)는 타입 선언이 없다
 import { playwrightRun, runnerVerdict } from '../trace-runner.mjs';
 // @ts-expect-error — 스크립트(.mjs)는 타입 선언이 없다
-import { runFactFiles, testDecls, untaggedNonPassing } from '../trace-lib.mjs';
+import { runFactFiles, testDecls, unescapeJs, untaggedNonPassing } from '../trace-lib.mjs';
 // @ts-expect-error — 스크립트(.mjs)는 타입 선언이 없다
 import { allureFileKind, neutralizeTraceDir, neutralizeTraceTypes, PW_TRACE_TYPE, traceGate, traceTypeCount } from '../allure-trace-lib.mjs';
 // @ts-expect-error — 스크립트(.mjs)는 타입 선언이 없다
@@ -210,6 +210,58 @@ describe('[TP111C-01] 선언 ↔ 결과 일대일 대조 — 파일 · 호출 �
   });
 });
 
+describe('[TP111C-08] 동적 제목 비통과 선언은 호출 위치로 · 정적 제목은 이스케이프를 푼 값으로 대조', () => {
+  // 변수 제목 skip · fixme — 대조 전에 빠지면 결과에 없어도 '실행 사실 있음'이 된다
+  const VAR_SKIP = "const t = '숨김'; test('보통', async () => {}); test.skip(t, async () => {});";
+  const VAR_FIXME = "const t = '숨김'; test('보통', async () => {}); test.fixme(t, async () => {});";
+  const VAR_ONLY = "const t = '하나'; test.only(t, async () => {}); test('보통', async () => {});";
+  // 소스 글은 이스케이프, Playwright 가 남기는 제목은 푼 값
+  const UNI = String.raw`test.fail('A\u{1F600}', async () => {});`;
+  const HEX = String.raw`test.fail('\x41b', async () => {});`;
+  const TPL = String.raw`test.fail(` + '`' + String.raw`aB` + '`' + ', async () => {});';
+  const TPL_EXPR = 'const n = 1; test.fail(`버그 ${n}`, async () => {});';
+  const BAD = String.raw`test.fail('\u00', async () => {});`; // 값을 확정할 수 없는 이스케이프 — 제목 모름(위치로만)
+  const normal = (src: string) => ({ title: '보통', ...at(src, "test('보통'") });
+
+  it.each([
+    ['변수 제목 skip — 결과에 없음', VAR_SKIP, [normal(VAR_SKIP)], []],
+    ['변수 제목 skip — 같은 위치 결과 있음', VAR_SKIP, [normal(VAR_SKIP), { title: '숨김', ...at(VAR_SKIP, 'skip(t') }], [F]],
+    ['변수 제목 fixme — 결과에 없음', VAR_FIXME, [normal(VAR_FIXME)], []],
+    ['변수 제목 fixme — 같은 위치 결과 있음', VAR_FIXME, [normal(VAR_FIXME), { title: '숨김', ...at(VAR_FIXME, 'fixme(t') }], [F]],
+    ['변수 제목 .only — 부분 실행', VAR_ONLY, [{ title: '하나', ...at(VAR_ONLY, 'only(t') }], []],
+    ['\\u · \\u{} 이스케이프 제목 — 푼 값(A😀)과 맞음', UNI, [{ title: 'A\u{1F600}', ...at(UNI, 'fail(') }], [F]],
+    ['\\u 이스케이프 제목 — 소스 글 그대로(\\u0041…)는 다른 제목', UNI, [{ title: String.raw`A\u{1F600}`, ...at(UNI, 'fail(') }], []],
+    ['\\x 이스케이프 제목 — 푼 값(Ab)과 맞음', HEX, [{ title: 'Ab', ...at(HEX, 'fail(') }], [F]],
+    ['\\x 이스케이프 제목 — 다른 제목이면 대조 안 됨', HEX, [{ title: 'x41b', ...at(HEX, 'fail(') }], []],
+    ['템플릿 문자열 제목 — 푼 값(aB)과 맞음', TPL, [{ title: 'aB', ...at(TPL, 'fail(') }], [F]],
+    ['템플릿 문자열 제목 — 다른 제목이면 대조 안 됨', TPL, [{ title: 'a\\u0042', ...at(TPL, 'fail(') }], []],
+    ['템플릿 ${ } 제목 — 위치로 대조(실행 값 버그 1)', TPL_EXPR, [{ title: '버그 1', ...at(TPL_EXPR, 'fail(') }], [F]],
+    ['템플릿 ${ } 제목 — 결과에 없음', TPL_EXPR, [], []],
+    ['확정할 수 없는 이스케이프 — 위치로 대조', BAD, [{ title: '무엇이든', ...at(BAD, 'fail(') }], [F]],
+    ['확정할 수 없는 이스케이프 — 결과에 없음', BAD, [], []],
+  ])('%s', (_t, src, specs, want) => {
+    const results = [pwTree('only.spec.ts', specs as Spec[])];
+    expect([...runFactFiles({ results, base, decls: testDecls(src as string, F) })]).toEqual(want);
+  });
+
+  it('testDecls: 변수 제목 skip · fixme · only 도 선언으로 남고(제목 null · 동적) 보통 시험의 변수 제목은 남지 않는다', () => {
+    const src = "test(t1, async () => {}); test.skip(t2, async () => {}); test.fixme(t3, async () => {}); test.only(t4, async () => {});";
+    const d = testDecls(src, F).map((x: { title: string | null; mods: string[]; dynamic: boolean; callCol: number }) => [x.title, x.mods, x.dynamic, x.callCol]);
+    expect(d).toEqual([
+      [null, ['skip'], true, at(src, 'skip(').column],
+      [null, ['fixme'], true, at(src, 'fixme(').column],
+      [null, ['only'], true, at(src, 'only(').column],
+    ]);
+  });
+
+  it('unescapeJs: 실제 JS 문자열 값과 같고, 확정할 수 없으면 null', () => {
+    const cases = [String.raw`A`, String.raw`\u{1F600}`, String.raw`\x41\x62`, String.raw`a\nb\tc`, String.raw`\0`, String.raw`\'\"\\`, 'a\\\nb', String.raw`\q`];
+    for (const raw of cases) expect(unescapeJs(raw)).toBe(new Function(`return '${raw}';`)());
+    for (const raw of [String.raw`\u00`, String.raw`\u{110000}`, String.raw`\u{zz}`, String.raw`\x4`, String.raw`\1`, String.raw`\00`, String.raw`\8`]) expect(unescapeJs(raw)).toBeNull();
+    expect(unescapeJs('a\r\nb', true)).toBe('a\nb'); // 템플릿 날 줄바꿈은 LF
+  });
+});
+
 describe('Allure Playwright 보고기 — NEODB_ALLURE_RESULTS 가 있을 때만', () => {
   it('변수가 없으면(npm run e2e 직접) list + json 그대로', () => {
     expect(playwrightReporters({})).toEqual([['list'], ['json', { outputFile: 'playwright-report/playwright.json' }]]);
@@ -249,7 +301,7 @@ describe('F-069 — trace 첨부를 일반 zip 첨부로(외부 뷰어 버튼 �
     expect(count).toBe(0);
   });
 
-  it('폴더: *-result.json · *-container.json 만 고쳐 쓰고 다시 돌려도 같다 · 첨부 파일 자체는 건드리지 않는다', () => {
+  it('폴더: *-result.json · *-container.json 만 고쳐 쓰고 다시 돌려도 같다 · 첨부 파일 자체는 건드리지 않는다 · 읽지 못한 결과는 남음', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'allure-trace-'));
     try {
       writeFileSync(join(dir, 'u1-result.json'), JSON.stringify(result()));
@@ -258,30 +310,30 @@ describe('F-069 — trace 첨부를 일반 zip 첨부로(외부 뷰어 버튼 �
       writeFileSync(join(dir, 'u3-result.json'), JSON.stringify({ name: 'vitest', steps: [{ name: `expect("${PW_TRACE_TYPE}")`, attachments: [] }], attachments: [] }));
       writeFileSync(join(dir, 'a-attachment.zip'), PW_TRACE_TYPE);
       writeFileSync(join(dir, 'broken-result.json'), '{깨짐');
-      const r = neutralizeTraceDir(dir);
-      expect(r).toEqual({ files: 2, attachments: 4, remaining: 0, unreadable: ['broken-result.json'], remainingFiles: [] });
+      const r = await neutralizeTraceDir(dir);
+      expect(r).toEqual({ files: 2, attachments: 4, remaining: 1, unreadable: ['broken-result.json'], remainingFiles: ['broken-result.json'] });
       expect(JSON.parse(readFileSync(join(dir, 'u1-result.json'), 'utf8')).attachments[0].type).toBe('application/zip');
       expect(readFileSync(join(dir, 'a-attachment.zip'), 'utf8')).toBe(PW_TRACE_TYPE);
-      expect(neutralizeTraceDir(dir)).toEqual({ files: 0, attachments: 0, remaining: 0, unreadable: ['broken-result.json'], remainingFiles: [] });
+      expect(await neutralizeTraceDir(dir)).toEqual({ files: 0, attachments: 0, remaining: 1, unreadable: ['broken-result.json'], remainingFiles: ['broken-result.json'] });
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
   });
 
-  it('폴더가 없으면 아무것도 하지 않는다', () => {
-    expect(neutralizeTraceDir(join(tmpdir(), 'no-such-allure-dir-t-p1-11c'))).toEqual({ files: 0, attachments: 0, remaining: 0, unreadable: [], remainingFiles: [] });
+  it('폴더가 없으면 아무것도 하지 않는다', async () => {
+    expect(await neutralizeTraceDir(join(tmpdir(), 'no-such-allure-dir-t-p1-11c'))).toEqual({ files: 0, attachments: 0, remaining: 0, unreadable: [], remainingFiles: [] });
   });
 });
 
 describe('[TP111C-02] Allure 가 읽는 결과 파일 전부 — -globals.json 의 전역 trace 첨부 포함', () => {
-  const withDir = (fn: (dir: string) => void) => {
+  const withDir = async (fn: (dir: string) => unknown) => {
     const dir = mkdtempSync(join(tmpdir(), 'allure-trace-g-'));
-    try { fn(dir); } finally { rmSync(dir, { recursive: true, force: true }); }
+    try { await fn(dir); } finally { rmSync(dir, { recursive: true, force: true }); }
   };
 
-  it('[TP111C-02] -globals.json 의 trace 첨부를 일반 zip 으로 바꾸고 test:report 관문을 통과한다', () => withDir((dir) => {
+  it('[TP111C-02] -globals.json 의 trace 첨부를 일반 zip 으로 바꾸고 test:report 관문을 통과한다', () => withDir(async (dir) => {
     writeFileSync(join(dir, 'g1-globals.json'), JSON.stringify({ attachments: [{ name: 'trace', source: 'g-attachment.zip', type: PW_TRACE_TYPE, timestamp: 1 }], errors: [] }));
-    const { fix, problem } = traceGate(dir);
+    const { fix, problem } = await traceGate(dir);
     expect(fix).toMatchObject({ files: 1, attachments: 1, remaining: 0 });
     expect(problem).toBeNull();
     expect(JSON.parse(readFileSync(join(dir, 'g1-globals.json'), 'utf8')).attachments[0]).toEqual({ name: 'trace', source: 'g-attachment.zip', type: 'application/zip', timestamp: 1 });
@@ -292,19 +344,19 @@ describe('[TP111C-02] Allure 가 읽는 결과 파일 전부 — -globals.json �
     ['allure1 -testsuite.xml', 'x-testsuite.xml', `<attachment title="trace" source="a.zip" type="${PW_TRACE_TYPE}"/>`],
     ['cucumber 메시지(.ndjson)', 'm.ndjson', `{"attachment":{"mediaType":"${PW_TRACE_TYPE}"}}`],
     ['cucumber JSON(그 밖 .json)', 'cucumber.json', `[{"elements":[{"steps":[{"embeddings":[{"mime_type":"${PW_TRACE_TYPE}"}]}]}]}]`],
-  ])('[TP111C-02] %s 처럼 고칠 수 없는 파일에 trace 형식이 남으면 test:report 관문이 실패한다', (_t, name, body) => withDir((dir) => {
+  ])('[TP111C-02] %s 처럼 고칠 수 없는 파일에 trace 형식이 남으면 test:report 관문이 실패한다', (_t, name, body) => withDir(async (dir) => {
     writeFileSync(join(dir, name), body);
-    const { fix, problem } = traceGate(dir);
+    const { fix, problem } = await traceGate(dir);
     expect(fix.remaining).toBe(1);
     expect(fix.remainingFiles).toEqual([name]);
-    expect(problem).toMatch(new RegExp(`남았다\\(파일 1개: ${name.replace(/\./g, '\\.')}`));
+    expect(problem).toMatch(new RegExp(`있다\\(파일 1개: ${name.replace(/\./g, '\\.')}`));
   }));
 
-  it('[TP111C-02] 첨부 파일 내용 · .tmp(Allure 가 읽지 않음)는 보지 않는다 — 형식 글이 있어도 남음 아님', () => withDir((dir) => {
+  it('[TP111C-02] 첨부 파일 내용 · .tmp(Allure 가 읽지 않음)는 보지 않는다 — 형식 글이 있어도 남음 아님', () => withDir(async (dir) => {
     writeFileSync(join(dir, 'a-attachment.zip'), PW_TRACE_TYPE);
     writeFileSync(join(dir, 'b-attachment'), PW_TRACE_TYPE);
     writeFileSync(join(dir, 'c-result.json.tmp'), PW_TRACE_TYPE);
-    expect(traceGate(dir).problem).toBeNull();
+    expect((await traceGate(dir)).problem).toBeNull();
   }));
 
   it('[TP111C-02] 설치된 Allure 소스와 대조 — 기본 읽개 · allure2 가 읽는 파일 종류가 바뀌면 실패(목록을 다시 확인할 것)', () => {
@@ -318,10 +370,99 @@ describe('[TP111C-02] Allure 가 읽는 결과 파일 전부 — -globals.json �
     const core = readFileSync(join(nm, 'core', 'dist', 'report.js'), 'utf8');
     expect(core).toMatch(/readers = \[allure1, allure2, cucumberjson, cucumberMessages, openTestReporting, junitXml, attachments\]/);
     expect(core).toMatch(/dirent\.isFile\(\) && !dirent\.name\.endsWith\("\.tmp"\)/);
-    // allure2 에서 첨부 형식({ type, source })을 담는 JSON 은 모두 고쳐 쓰고, 나머지 읽는 파일은 형식 글 검사(text) — 빠지는 종류 없음
+    // allure2 에서 첨부 형식({ type, source })을 담는 JSON 은 모두 고쳐 쓰고, 나머지 읽는 파일은 읽개 검사(read) — 빠지는 종류 없음
     for (const sfx of suffixes) expect(allureFileKind(`u${sfx}`)).not.toBe('skip');
-    for (const n of names) expect(allureFileKind(n)).toBe('text');
+    for (const n of names) expect(allureFileKind(n)).toBe('read');
     expect(['-result.json', '-container.json', '-globals.json', '-check.json'].map((s) => allureFileKind(`u${s}`))).toEqual(['allure2', 'allure2', 'allure2', 'allure2']);
-    for (const n of ['x-testsuite.xml', 'junit.xml', 'm.jsonl', 'm.ndjson', 'cucumber.json', 'history.json', 'readme.txt']) expect(allureFileKind(n)).toBe('text');
+    for (const n of ['x-testsuite.xml', 'junit.xml', 'm.jsonl', 'm.ndjson', 'cucumber.json', 'history.json', 'readme.txt']) expect(allureFileKind(n)).toBe('read');
+  });
+});
+
+describe('[TP111C-09] Allure 3.33 읽개 순서 그대로 분류 · 파싱한 첨부 형식 필드만 검사', () => {
+  const withDir = async (files: Record<string, string>, fn: (dir: string) => unknown) => {
+    const dir = mkdtempSync(join(tmpdir(), 'allure-trace-09-'));
+    try {
+      for (const [n, b] of Object.entries(files)) writeFileSync(join(dir, n), b);
+      await fn(dir);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  };
+  const BS = String.fromCharCode(92);
+  const ESCAPED = `application${BS}u002fvnd.allure.playwright${BS}u002Dtrace`; // JSON 이스케이프 — 푼 값은 PW_TRACE_TYPE
+  const cucumber = (mime: string) => JSON.stringify([{ id: 'f', name: 'F', uri: 'f.feature', keyword: 'Feature', elements: [{ id: 's', name: 'S', keyword: 'Scenario', type: 'scenario', steps: [{ keyword: 'Given ', name: 'x', result: { status: 'passed', duration: 1 }, embeddings: [{ mime_type: 'MIME', data: 'eA==' }] }] }] }]).replace('MIME', mime);
+  const messages = (mime: string) => [
+    '{"pickle":{"id":"p","name":"s","uri":"f.feature","astNodeIds":[],"steps":[],"tags":[]}}',
+    '{"testCase":{"id":"c","pickleId":"p","testSteps":[]}}',
+    '{"testCaseStarted":{"id":"s1","testCaseId":"c","attempt":0,"timestamp":{"seconds":1,"nanos":0}}}',
+    `{"attachment":{"testCaseStartedId":"s1","body":"eA==","contentEncoding":"BASE64","mediaType":"${mime}"}}`,
+    '{"testCaseFinished":{"testCaseStartedId":"s1","timestamp":{"seconds":2,"nanos":0},"willBeRetried":false}}',
+  ].join('\n');
+  const traceResult = { uuid: 'u', name: 'n', status: 'passed', attachments: [{ name: 'trace', source: 'a.zip', type: PW_TRACE_TYPE }] };
+
+  it('[TP111C-09] 첨부 이름 규칙과 결과 규칙에 다 해당하는 파일(x-attachment.y-result.json)은 Allure 처럼 결과로 — 고쳐 쓰고 통과', () => withDir({ 'x-attachment.y-result.json': JSON.stringify(traceResult) }, async (dir) => {
+    expect(allureFileKind('x-attachment.y-result.json')).toBe('allure2');
+    const { fix, problem } = await traceGate(dir);
+    expect(fix).toMatchObject({ files: 1, attachments: 1, remaining: 0 });
+    expect(problem).toBeNull();
+    expect(JSON.parse(readFileSync(join(dir, 'x-attachment.y-result.json'), 'utf8')).attachments[0].type).toBe('application/zip');
+  }));
+
+  it('[TP111C-09] 두 규칙에 다 해당하는 -container · -globals 도 결과 쪽(allure2 갈래 순서)', () => {
+    expect(['a-attachment.b-container.json', 'a-attachment.b-globals.json', 'a-attachment.b-check.json'].map(allureFileKind)).toEqual(['allure2', 'allure2', 'allure2']);
+    expect(['a-attachment', 'a-attachment.json', 'a-attachment.xml'].map(allureFileKind)).toEqual(['attachment', 'attachment', 'attachment']);
+  });
+
+  it('[TP111C-09] 환경 메모(environment.properties · executor.json)에 MIME 글이 있어도 첨부 형식이 아니면 통과', () => withDir({
+    'environment.properties': `note=${PW_TRACE_TYPE}\n`,
+    'executor.json': JSON.stringify({ name: PW_TRACE_TYPE, type: 'github', buildName: PW_TRACE_TYPE }),
+    'ok-result.json': JSON.stringify({ uuid: 'u', name: `trace ${PW_TRACE_TYPE}`, status: 'passed', attachments: [] }),
+  }, async (dir) => {
+    const { fix, problem } = await traceGate(dir);
+    expect(fix.remainingFiles).toEqual([]);
+    expect(problem).toBeNull();
+  }));
+
+  it.each([
+    ['cucumber JSON 의 \\u 이스케이프된 mime_type', 'cucumber.json', cucumber(ESCAPED)],
+    ['cucumber 메시지(.ndjson)의 \\u 이스케이프된 mediaType', 'm.ndjson', messages(ESCAPED)],
+    ['allure1 -testsuite.xml 의 첨부 type', 'x-testsuite.xml', `<?xml version="1.0"?><ns2:test-suite xmlns:ns2="urn:model.allure.qatools.yandex.ru" start="1" stop="2"><name>s</name><test-cases><test-case start="1" stop="2" status="passed"><name>t</name><attachments><attachment title="trace" source="a.zip" type="${PW_TRACE_TYPE}"/></attachments></test-case></test-cases></ns2:test-suite>`],
+  ])('[TP111C-09] %s — 읽개가 푼 형식 필드로 잡아 관문 실패', (_t, name, body) => withDir({ [name]: body }, async (dir) => {
+    const { fix, problem } = await traceGate(dir);
+    expect(fix.remainingFiles).toEqual([name]);
+    expect(fix.unreadable).toEqual([]);
+    expect(problem).not.toBeNull();
+  }));
+
+  it('[TP111C-09] -result.json 의 \\u 이스케이프된 type 도 JSON 으로 풀어 고쳐 쓴다', () => withDir({ 'e-result.json': JSON.stringify(traceResult).replace(PW_TRACE_TYPE, ESCAPED) }, async (dir) => {
+    const { fix, problem } = await traceGate(dir);
+    expect(fix).toMatchObject({ files: 1, attachments: 1, remaining: 0 });
+    expect(problem).toBeNull();
+  }));
+
+  it.each([
+    ['깨진 -result.json', 'bad-result.json', '{'],
+    ['깨진 -container.json', 'bad-container.json', '{'],
+    ['junit · OTR 어느 쪽도 아닌 .xml', 'junk.xml', '<a>b</a>'],
+    ['cucumber 가 아닌 .json', 'misc.json', '{"a":1}'],
+  ])('[TP111C-09] 파싱 못 하는 Allure 읽기 대상(%s)은 형식 글이 없어도 실패(안전한 쪽)', (_t, name, body) => withDir({ [name]: body }, async (dir) => {
+    const { fix, problem } = await traceGate(dir);
+    expect(fix.unreadable).toEqual([name]);
+    expect(problem).toMatch(/읽지 못함/);
+  }));
+
+  it('[TP111C-09] 정상 묶음(결과 · 첨부 · 형식 아닌 다른 첨부)은 통과', () => withDir({
+    'u-result.json': JSON.stringify({ uuid: 'u', name: 'n', status: 'passed', attachments: [{ name: 's', source: 'p-attachment.png', type: 'image/png' }] }),
+    'p-attachment.png': 'x',
+  }, async (dir) => {
+    expect((await traceGate(dir)).problem).toBeNull();
+  }));
+
+  it('[TP111C-09] 설치된 Allure 판 · allure2 read 갈래 순서 대조 — 바뀌면 실패(분류 규칙을 다시 확인할 것)', () => {
+    const nm = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'node_modules', '@allurereport');
+    expect(JSON.parse(readFileSync(join(nm, 'reader', 'package.json'), 'utf8')).version).toBe('3.33.0');
+    const src = readFileSync(join(nm, 'reader', 'dist', 'allure2', 'index.js'), 'utf8');
+    const read = src.slice(src.indexOf('read: async (visitor, data)'), src.indexOf('const processTestResult'));
+    const order = [...read.matchAll(/originalFileName(?:\.endsWith\("([^"]+)"\)| === "([^"]+)")|historyMetadataKeys\[|visitAttachmentFile/g)]
+      .map((m) => m[1] ?? m[2] ?? (m[0].startsWith('history') ? 'history' : 'attachment'));
+    expect(order).toEqual(['-check.json', '-perf.json', 'performance.json', '-result.json', '-container.json', '-globals.json', 'history', 'executor.json', 'categories.json', 'environment.properties', 'environment.xml', 'attachment']);
   });
 });

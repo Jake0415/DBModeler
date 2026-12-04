@@ -69,6 +69,12 @@ const factText = (tests: Array<Partial<{ mode: string; state: string; fails: boo
 const okFacts = { vitest: factText([{}, {}]), integration: factText([{}, {}]) };
 const okVitest = vitestJson([{ name: `${ROOT}/a.test.ts`, tests: [assertion('가', 'passed'), assertion('나', 'passed')] }]);
 
+// 한 파일 보고서 몸(묻힌 자산 + 부트 스크립트) — Allure Awesome singleFile 꼴(createSingleFileScripts). 게시는 묻힌 앱 스크립트를 풀어 확인해야 한다(TP111C-10)
+const singleBody = (scripts: Record<string, string> = { 'app-1.js': 'render();' }, gz = true, main = Object.keys(scripts)[0]) => {
+  const enc = Object.fromEntries(Object.entries(scripts).map(([k, v]) => [k, (gz ? gzipSync(Buffer.from(v), { level: 9 }) : Buffer.from(v)).toString('base64')]));
+  return `<script id="allure-single-file-assets" type="application/json">${JSON.stringify(enc)}</script><script>(function(){const mainScript=document.createElement("script");mainScript.src = "${main}";document.head.appendChild(mainScript);})();</script>`;
+};
+
 describe('parseRecordArgs — test:record 인자', () => {
   it('작업 · 관문 · 회차 · 모델을 읽는다', () => {
     expect(parseRecordArgs(['--task', 'T-P0-05', '--gate', 'G1', '--round', '처음', '--model', 'opus'])).toEqual({
@@ -589,7 +595,7 @@ describe('publishReport — 임시 경로에서 만들고 검증한 뒤 게시(�
     const c = JSON.parse(readFileSync(config, 'utf8'));
     if (o.html !== null) {
       mkdirSync(output, { recursive: true });
-      writeFileSync(join(output, 'index.html'), o.html ?? `<html><head>${GTAG}</head><body>ok</body></html>`);
+      writeFileSync(join(output, 'index.html'), o.html ?? `<html><head>${GTAG}</head><body>ok${singleBody()}</body></html>`);
     }
     const prev = existsSync(c.historyPath) ? readFileSync(c.historyPath, 'utf8') : '';
     const h = o.history ?? 'append';
@@ -624,7 +630,8 @@ describe('publishReport — 임시 경로에서 만들고 검증한 뒤 게시(�
   it.each([
     ['generate 종료 코드 ≠ 0', { status: 1 }, /종료 코드 1/],
     ['보고서 없음', { html: null }, /보고서가 생기지 않았다/],
-    ['외부 주소가 남음', { html: '<html><script src="https://cdn.example.test/x.js"></script></html>' }, /외부 주소/],
+    ['외부 주소가 남음', { html: `<html><script src="https://cdn.example.test/x.js"></script>${singleBody()}</html>` }, /외부 주소/],
+    ['묻힌 앱 스크립트 없음(TP111C-10)', { html: '<html><body>보고서</body></html>' }, /묻힌 앱 스크립트를 확인하지 못해 게시하지 않는다/],
     ['이력 행을 못 더함(오류를 출력하고 0 으로 끝남)', { history: 'none' }, /이력/],
     ['이전 이력 행이 바뀜', { history: 'rewrite' }, /이전 이력/],
     ['새 이력 행이 JSON 이 아님', { history: 'garbage' }, /JSON/],
@@ -782,7 +789,7 @@ describe('publishReport — 게시 뒤 정리 실패는 경고 · 최종 이동 
   const allureOk = ({ config, output }: Gen) => {
     const c = JSON.parse(readFileSync(config, 'utf8'));
     mkdirSync(output, { recursive: true });
-    writeFileSync(join(output, 'index.html'), '<html><head></head><body>보고서</body></html>');
+    writeFileSync(join(output, 'index.html'), `<html><head></head><body>보고서${singleBody()}</body></html>`);
     const prev = existsSync(c.historyPath) ? readFileSync(c.historyPath, 'utf8') : '';
     writeFileSync(c.historyPath, `${prev}${JSON.stringify({ uuid: 'u', name: c.name })}\n`);
     return 0;
@@ -1040,7 +1047,7 @@ describe('[TP111C-S01] 보고서 하단 Powered by 외부 링크 — 묻힌 스�
   const APP = 'const ee=()=>(0,$.Y)("div",{className:Q.QQ,children:(0,$.FD)("a",{href:"https://allurereport.org",target:"_blank",rel:"noreferrer",children:[(0,$.Y)(E.EY,{children:"Powered by"})]})});';
   const single = (scripts: Record<string, string>, gz = true) => {
     const enc = Object.fromEntries(Object.entries(scripts).map(([k, v]) => [k, (gz ? gzipSync(Buffer.from(v), { level: 9 }) : Buffer.from(v)).toString('base64')]));
-    return `<html><head></head><body><script id="allure-single-file-assets" type="application/json">${JSON.stringify(enc)}</script><script>boot()</script></body></html>`;
+    return `<html><head></head><body><script id="allure-single-file-assets" type="application/json">${JSON.stringify(enc)}</script><script>mainScript.src = "${Object.keys(scripts)[0]}";</script></body></html>`;
   };
 
   it('[TP111C-S01] 링크 속성(href · target · rel)만 지우고 글(Powered by)은 남긴다 — HTML 글 검사(externalRefs)는 원래도 못 본다(대조)', () => {
@@ -1063,7 +1070,7 @@ describe('[TP111C-S01] 보고서 하단 Powered by 외부 링크 — 묻힌 스�
     expect(scriptExternalLinks(stripPoweredBy(moved).html)).toEqual(['app-2.js: https://allurereport.org/docs']);
     expect(scriptExternalLinks(single({ 'a.js': 'const u="see allurereport.org";' }))).toEqual(['a.js: allurereport.org']);
     expect(scriptExternalLinks(single({ 'b.js': "x({href:'https://example.test/a'})" }))).toEqual(['b.js: https://example.test/a']);
-    expect(scriptExternalLinks('<html>묻힌 스크립트 없음</html>')).toEqual([]);
+    expect(() => scriptExternalLinks('<html>묻힌 스크립트 없음</html>')).toThrow(/묻힌 자산 요소/); // TP111C-10 — 빈 목록(통과)이 아니다
   });
 
   it('[TP111C-S01] 설치된 Allure Awesome 묶음으로 만든 한 파일 보고서 — 링크 1개를 지우고 남은 외부 링크 0(판이 바뀌면 실패)', async () => {
@@ -1099,4 +1106,61 @@ describe('[TP111C-S01] 보고서 하단 Powered by 외부 링크 — 묻힌 스�
       rmSync(h, { recursive: true, force: true });
     }
   });
+});
+
+describe('[TP111C-10] 한 파일 보고서의 묻힌 앱 스크립트 — 찾고 풀었음을 확인한 뒤에만 게시', () => {
+  const APP = 'const ee=()=>(0,$.FD)("a",{href:"https://allurereport.org",target:"_blank",rel:"noreferrer",children:["Powered by"]});';
+  const gz = (t: string) => gzipSync(Buffer.from(t), { level: 9 }).toString('base64');
+  const boot = (main: string) => `<script>(function(){const mainScript=document.createElement("script");mainScript.src = "${main}";})();</script>`;
+  // 속성 순서 · 따옴표를 바꾼 자산 요소
+  const reordered = (assets: Record<string, string>, main = 'app-1.js') =>
+    `<html><body><script type='application/json' data-x="1" id='allure-single-file-assets'>${JSON.stringify(assets)}</script>${boot(main)}</body></html>`;
+  const gen = (html: string) => ({ config, output }: { config: string; output: string }) => {
+    const c = JSON.parse(readFileSync(config, 'utf8'));
+    mkdirSync(output, { recursive: true });
+    writeFileSync(join(output, 'index.html'), html);
+    writeFileSync(c.historyPath, `${JSON.stringify({ uuid: 'u', name: c.name })}\n`);
+    return 0;
+  };
+  const withHist = (fn: (h: string) => void) => {
+    const h = mkdtempSync(join(tmpdir(), 'neodb-hist-10-'));
+    try { fn(h); } finally { rmSync(h, { recursive: true, force: true }); }
+  };
+
+  it('[TP111C-10] 속성 순서가 바뀐 자산 요소도 찾아 Powered by 링크를 지우고 게시한다', () => withHist((h) => {
+    const html = reordered({ 'app-1.js': gz(APP) });
+    expect(scriptExternalLinks(html)).toEqual(['app-1.js: https://allurereport.org']);
+    const r = stripPoweredBy(html);
+    expect(r.removed).toBe(1);
+    expect(r.html).toContain("<script type='application/json' data-x=\"1\" id='allure-single-file-assets'>");
+    expect(scriptExternalLinks(r.html)).toEqual([]);
+    const p = publishReport({ hist: h, runId: 'r1', name: 'n1', generate: gen(html) });
+    expect(embeddedScripts(readFileSync(p.index, 'utf8'))['app-1.js']).toContain('Powered by');
+  }));
+
+  it('[TP111C-10] 속성 순서가 바뀌고 지우기가 빗나간 링크 — 빈 목록으로 통과하지 않고 게시 안 함', () => withHist((h) => {
+    const html = reordered({ 'app-1.js': gz(APP.replace('allurereport.org"', 'allurereport.org/x"')) });
+    expect(scriptExternalLinks(html)).toEqual(['app-1.js: https://allurereport.org/x']);
+    expect(() => publishReport({ hist: h, runId: 'r1', name: 'n1', generate: gen(html) })).toThrow(/외부 링크가 남았다/);
+    expect(existsSync(join(h, 'reports', 'r1'))).toBe(false);
+  }));
+
+  it.each([
+    ['자산 요소 없음', '<html><body>보고서</body></html>', /묻힌 자산 요소.*0개/],
+    ['자산 요소 둘', `<html><body><script id="allure-single-file-assets" type="application/json">{}</script>${reordered({ 'app-1.js': gz('x();') })}</body></html>`, /2개/],
+    ['자산 JSON 깨짐', `<html><body><script id="allure-single-file-assets" type="application/json">{"app-1.js":</script>${boot('app-1.js')}</body></html>`, /JSON 을 읽지 못했다/],
+    ['자산 비었음', reordered({}), /비었다/],
+    ['부트 스크립트(mainScript.src) 없음', `<html><body><script id="allure-single-file-assets" type="application/json">${JSON.stringify({ 'app-1.js': gz('x();') })}</script></body></html>`, /mainScript\.src.*0개/],
+    ['앱 스크립트가 자산에 없음', reordered({ 'other.js': gz('x();') }), /app-1\.js 이 자산에 없다/],
+    ['깨진 base64', reordered({ 'app-1.js': 'H4sI!!!!' }), /base64 가 아니다/],
+    ['깨진 gzip', reordered({ 'app-1.js': Buffer.from([0x1f, 0x8b, 8, 0, 1, 2, 3, 4, 5, 6]).toString('base64') }), /gzip 을 풀지 못했다/],
+    ['UTF-8 이 아닌 자산', reordered({ 'app-1.js': Buffer.from([0xff, 0xfe, 0xfd]).toString('base64') }), /UTF-8/],
+    ['다른 자산이 깨짐', reordered({ 'app-1.js': gz('x();'), 'b.js': 'H4sI' }), /묻힌 자산 b\.js 의 gzip/],
+    ['앱 스크립트가 빈 글', reordered({ 'app-1.js': gz('  ') }), /비었다/],
+  ])('[TP111C-10] %s → 던지고 게시하지 않는다(최종 폴더 · 이력 그대로)', (_t, html, msg) => withHist((h) => {
+    expect(() => scriptExternalLinks(html)).toThrow(msg);
+    expect(() => publishReport({ hist: h, runId: 'r1', name: 'n1', generate: gen(html) })).toThrow(/묻힌 앱 스크립트를 확인하지 못해 게시하지 않는다/);
+    expect(existsSync(join(h, 'reports', 'r1'))).toBe(false);
+    expect(existsSync(join(h, 'history.jsonl'))).toBe(false);
+  }));
 });

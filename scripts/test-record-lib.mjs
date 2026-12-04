@@ -496,44 +496,76 @@ export const stripAnalytics = (html) => String(html)
  * target:"_blank", rel:"noreferrer" }). 끄는 설정이 없고(plugin-awesome model.d.ts 옵션에 없음), 한 파일 보고서(singleFile)는 스크립트를
  * gzip + base64 로 <script id="allure-single-file-assets" type="application/json"> 안에 넣어(@allurereport/plugin-api singleFileAssets.js)
  * HTML 글 검사(externalRefs)로는 보이지 않는다. 그래서 게시 전에 그 스크립트들을 풀어 링크 속성(href · target · rel)을 지우고(글만 남아 누를 수 없음)
- * 다시 넣은 뒤, 풀어 본 스크립트에 allurereport.org · 객체 꼴 외부 링크(href:"http…")가 남으면 게시하지 않는다 — 판이 바뀌어 지우기가 빗나가도 막힌다. */
-const ASSETS_RE = /(<script id="allure-single-file-assets" type="application\/json">)([\s\S]*?)(<\/script>)/;
+ * 다시 넣은 뒤, 풀어 본 스크립트에 allurereport.org · 객체 꼴 외부 링크(href:"http…")가 남으면 게시하지 않는다 — 판이 바뀌어 지우기가 빗나가도 막힌다.
+ * TP111C-10: 자산 요소는 속성 순서 · 따옴표와 상관없이 찾고(정확히 하나), 부트 스크립트가 부르는 앱 스크립트(mainScript.src)가 자산에 있고
+ * 모든 자산이 base64 · gzip · UTF-8 로 풀려야 한다 — 못 찾거나 못 풀면 던진다(빈 목록으로 '외부 링크 0' 통과 금지 · 게시 안 함). */
+const ASSETS_ID = 'allure-single-file-assets';
 const POWERED_BY = /href:"https:\/\/allurereport\.org\/?",(?:target:"_blank",)?(?:rel:"[^"]*",)?/g;
 const SCRIPT_LINK = /href\s*:\s*["'`](https?:\/\/[^"'`]+)["'`]/g;
+const SCRIPT_TAG = /<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi;
+// 부트 스크립트(createSingleFileScripts)가 묻힌 앱 스크립트를 부르는 줄 — mainScript.src = "app-….js";
+const MAIN_SRC = /mainScript\.src\s*=\s*(["'])([^"'\s]+)\1/;
+const BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
+const tagAttrs = (raw) => Object.fromEntries([...String(raw).matchAll(/([^\s=/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+)))?/g)]
+  .map((m) => [m[1].toLowerCase(), m[2] ?? m[3] ?? m[4] ?? '']));
 // stringifyForInlineScript(@allurereport/core-api static.js)와 같은 가림 — 스크립트 요소 안에서 끝나지 않게
 const inlineJson = (v) => JSON.stringify(v).replaceAll('<', '\\u003C').replaceAll('>', '\\u003E').replaceAll('&', '\\u0026')
   .replaceAll('\u2028', '\\u2028').replaceAll('\u2029', '\\u2029');
-const decodeAsset = (b64) => {
+const utf8 = new TextDecoder('utf-8', { fatal: true });
+/** 자산 하나(base64 → gzip 이면 풀기 → UTF-8) — 못 풀면 던진다. 반환 { text, gz } */
+const decodeAsset = (name, b64) => {
+  if (typeof b64 !== 'string' || !b64 || !BASE64.test(b64)) throw new Error(`묻힌 자산 ${name} 이 base64 가 아니다`);
   const raw = Buffer.from(b64, 'base64');
-  return (raw[0] === 0x1f && raw[1] === 0x8b ? gunzipSync(raw) : raw).toString('utf8');
+  const gz = raw[0] === 0x1f && raw[1] === 0x8b;
+  let bytes = raw;
+  if (gz) {
+    try { bytes = gunzipSync(raw); } catch (e) { throw new Error(`묻힌 자산 ${name} 의 gzip 을 풀지 못했다(${e.code ?? e.message})`); }
+  }
+  try { return { text: utf8.decode(bytes), gz }; } catch { throw new Error(`묻힌 자산 ${name} 이 UTF-8 글이 아니다`); }
 };
-/** 한 파일 보고서에 묻힌 스크립트(파일 이름 → 글). 없으면 빈 객체 */
-export function embeddedScripts(html) {
-  const m = ASSETS_RE.exec(String(html));
-  if (!m) return {};
-  return Object.fromEntries(Object.entries(JSON.parse(m[2])).map(([k, v]) => [k, decodeAsset(String(v))]));
+/**
+ * 한 파일 보고서의 묻힌 자산 — 찾고 모두 풀어 확인한다(TP111C-10). 못 찾거나 못 풀면 던진다(게시하지 않는다).
+ * 반환: { start, end: 자산 요소 본문의 위치, assets: 이름 → base64, scripts: 이름 → { text, gz }, main: 앱 스크립트 이름 }
+ */
+export function singleFileAssets(html) {
+  const s = String(html);
+  const found = [...s.matchAll(SCRIPT_TAG)].filter((m) => tagAttrs(m[1]).id === ASSETS_ID);
+  if (found.length !== 1) throw new Error(`한 파일 보고서의 묻힌 자산 요소(script#${ASSETS_ID})가 ${found.length}개다(1개여야 한다 — Allure 판이 바뀌었는지 확인)`);
+  const [m] = found;
+  if (String(tagAttrs(m[1]).type).toLowerCase() !== 'application/json') throw new Error(`묻힌 자산 요소의 type 이 application/json 이 아니다`);
+  let assets;
+  try { assets = JSON.parse(m[2]); } catch { throw new Error('묻힌 자산 요소의 JSON 을 읽지 못했다'); }
+  if (!assets || typeof assets !== 'object' || Array.isArray(assets) || !Object.keys(assets).length) throw new Error('묻힌 자산이 비었다');
+  const boot = [...s.matchAll(SCRIPT_TAG)].map((x) => MAIN_SRC.exec(x[2])).filter(Boolean);
+  if (boot.length !== 1) throw new Error(`묻힌 앱 스크립트를 부르는 부트 스크립트(mainScript.src)가 ${boot.length}개다(1개여야 한다 — Allure 판이 바뀌었는지 확인)`);
+  const main = boot[0][2];
+  if (!Object.hasOwn(assets, main)) throw new Error(`묻힌 앱 스크립트 ${main} 이 자산에 없다`);
+  const scripts = Object.fromEntries(Object.entries(assets).map(([k, v]) => [k, decodeAsset(k, v)]));
+  if (!scripts[main].text.trim()) throw new Error(`묻힌 앱 스크립트 ${main} 이 비었다`);
+  const start = m.index + m[0].indexOf('>') + 1;
+  return { start, end: start + m[2].length, assets, scripts, main };
 }
-/** 'Powered by' 외부 링크 속성을 지운 HTML 과 지운 수 — 묻힌 스크립트가 없으면 그대로 */
+/** 한 파일 보고서에 묻힌 스크립트(파일 이름 → 글) — 못 찾거나 못 풀면 던진다 */
+export function embeddedScripts(html) {
+  return Object.fromEntries(Object.entries(singleFileAssets(html).scripts).map(([k, v]) => [k, v.text]));
+}
+/** 'Powered by' 외부 링크 속성을 지운 HTML 과 지운 수 — 묻힌 자산을 못 찾거나 못 풀면 던진다 */
 export function stripPoweredBy(html) {
   const s = String(html);
-  const m = ASSETS_RE.exec(s);
-  if (!m) return { html: s, removed: 0 };
+  const { start, end, assets, scripts } = singleFileAssets(s);
   let removed = 0;
-  const assets = JSON.parse(m[2]);
-  for (const [k, v] of Object.entries(assets)) {
-    const raw = Buffer.from(String(v), 'base64');
-    const gz = raw[0] === 0x1f && raw[1] === 0x8b;
-    const text = (gz ? gunzipSync(raw) : raw).toString('utf8');
+  const out = { ...assets };
+  for (const [k, { text, gz }] of Object.entries(scripts)) {
     const n = (text.match(POWERED_BY) ?? []).length;
     if (!n) continue;
     removed += n;
-    const out = Buffer.from(text.replace(POWERED_BY, ''), 'utf8');
-    assets[k] = (gz ? gzipSync(out, { level: 9 }) : out).toString('base64');
+    const buf = Buffer.from(text.replace(POWERED_BY, ''), 'utf8');
+    out[k] = (gz ? gzipSync(buf, { level: 9 }) : buf).toString('base64');
   }
   if (!removed) return { html: s, removed: 0 };
-  return { html: s.slice(0, m.index) + m[1] + inlineJson(assets) + m[3] + s.slice(m.index + m[0].length), removed };
+  return { html: s.slice(0, start) + inlineJson(out) + s.slice(end), removed };
 }
-/** 묻힌 스크립트 안의 외부 링크 — allurereport.org 언급 전부 + 객체 꼴 링크(href:"http…") */
+/** 묻힌 스크립트 안의 외부 링크 — allurereport.org 언급 전부 + 객체 꼴 링크(href:"http…"). 묻힌 자산을 못 찾거나 못 풀면 던진다 */
 export function scriptExternalLinks(html) {
   const out = [];
   for (const [name, text] of Object.entries(embeddedScripts(html))) {
@@ -565,7 +597,7 @@ export function historyAppendProblem(before, after, name) {
 
 /**
  * test:report 게시 — 보고서와 이력을 임시 폴더(.test-history/.tmp-<실행>-*)에서 만든 뒤 검증하고 최종 위치로 옮긴다.
- * 검증: generate 종료 코드 0 · index.html 있음 · gtag 지운 뒤 외부 주소 0 · 'Powered by' 링크 지운 뒤 묻힌 스크립트의 외부 링크 0(TP111C-S01) ·
+ * 검증: generate 종료 코드 0 · index.html 있음 · 묻힌 앱 스크립트 찾고 풂(TP111C-10) · gtag 지운 뒤 외부 주소 0 · 'Powered by' 링크 지운 뒤 묻힌 스크립트의 외부 링크 0(TP111C-S01) ·
  * 이 실행의 이력 한 행 추가(historyAppendProblem).
  * 하나라도 실패하면 reports/<실행> · history.jsonl 을 건드리지 않고(이력 옮기기가 실패하면 옮긴 보고서를 되돌림) 임시 폴더를 지운다 — 같은 실행을 다시 처리할 수 있다.
  * 되돌리기까지 실패하면 남은 폴더를 알리는 오류(leftover = true)를 던진다.
@@ -602,7 +634,9 @@ export function publishReport({ hist, runId, name, generate, fsOps = {} }) {
     if (status !== 0) throw new Error(`allure generate 종료 코드 ${status}`);
     const index = join(output, 'index.html');
     if (!existsSync(index)) throw new Error('보고서가 생기지 않았다(index.html 없음)');
-    const html = stripPoweredBy(stripAnalytics(readFileSync(index, 'utf8'))).html;
+    // TP111C-10: 묻힌 앱 스크립트를 찾고 풀었음을 확인해야 게시한다 — 못 찾거나 못 풀면 여기서 멈춘다(판이 바뀌면 실패)
+    let html;
+    try { html = stripPoweredBy(stripAnalytics(readFileSync(index, 'utf8'))).html; } catch (e) { throw new Error(`보고서의 묻힌 앱 스크립트를 확인하지 못해 게시하지 않는다 — ${e.message}`); }
     writeFileSync(index, html);
     const ext = externalRefs(html);
     if (ext.length) throw new Error(`보고서에 외부 주소가 남았다(열 때 외부 전송): ${ext.join(' · ')}`);
