@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, Post, Req, Res } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, type OnModuleInit, Post, Req, Res } from '@nestjs/common';
 import { ApiBody, ApiOkResponse } from '@nestjs/swagger';
 import { randomBytes } from 'node:crypto';
 import type { FastifyReply, FastifyRequest } from 'fastify';
@@ -25,11 +25,17 @@ const locked = (until: Date) => {
   return fail('AUTH_ACCOUNT_LOCKED', { minutes }, { detail: { minutes } });
 };
 /**
- * 계정이 없거나 SSO · 비밀번호 없는 계정일 때 검증할 해시 — 저장된 해시와 같은 함수 · 같은 매개변수(hash 기본값 argon2id m=19456 t=2 p=1).
- * 실패 응답의 처리 시간으로 계정 유무를 드러내지 않는다(14 §8 시도 제한 — TPF138-01). 프로세스마다 한 번 만든다.
+ * 로그인 실패 응답(AUTH_INVALID_CREDENTIALS)의 최소 응답 시간(ms) — 요청을 받은 때부터 이 시간이 지난 뒤에 응답한다(14 §8 시도 제한 — TPF138-01 ②).
+ * 실제 로컬 계정의 실패에만 붙는 실패 횟수 UPDATE + 감사 INSERT 비용을 이 안에 감춘다. 바닥보다 오래 걸린 실패는 더 기다리지 않는다.
+ * 기본값 근거: 통합 시험 login.timing.test.ts 실측(바닥 없음, n=15) — 세 갈래 중앙값 13 ~ 14ms · 최대 19ms(틀린 비밀번호 = 검증 + 실패 기록 + 감사).
+ * 운영의 느린 DB · 부하를 감안해 10배 이상 여유로 250ms. 바닥이 있으면 갈래 사이 중앙값 차이 약 3ms(같은 측정).
+ * 운영 하드웨어 · DB 거리에 맞춰 AUTH_FAIL_FLOOR_MS로 바꾼다(0이면 바닥 없음). 잘못된 값이면 기본값.
  */
-let dummyHash: Promise<string> | undefined;
-const dummy = () => (dummyHash ??= hash(randomBytes(32).toString('base64url')));
+const FAIL_FLOOR_DEFAULT_MS = 250;
+const failFloorMs = () => {
+  const v = Number(process.env.AUTH_FAIL_FLOOR_MS ?? FAIL_FLOOR_DEFAULT_MS);
+  return Number.isFinite(v) && v >= 0 ? v : FAIL_FLOOR_DEFAULT_MS;
+};
 /** 가드를 지난 뒤 회수가 끼어들었다(다른 요청이 먼저 바꿈 · 관리자 재발급 · 회수) — 판정 ③ */
 const staleSession = () => fail('SESSION_REVOKED', undefined, { detail: { reason: 'stale' } });
 /**
@@ -39,8 +45,32 @@ const staleSession = () => fail('SESSION_REVOKED', undefined, { detail: { reason
 const tempExpired = (u: { pwTemp: boolean; pwTempUntil: Date | null }) => u.pwTemp && (!u.pwTempUntil || u.pwTempUntil.getTime() <= Date.now());
 
 @Controller('auth')
-export class AuthController {
+export class AuthController implements OnModuleInit {
+  /**
+   * 계정이 없거나 SSO · 비밀번호 없는 계정일 때 검증할 해시 — 저장된 해시와 같은 함수 · 같은 매개변수(hash 기본값 argon2id m=19456 t=2 p=1).
+   * 실패 응답의 처리 시간으로 계정 유무를 드러내지 않는다(14 §8 — TPF138-01). 기동 때(요청을 받기 전, onModuleInit) 만든다 —
+   * 만들지 못하면 기동이 실패한다: 같은 Argon2로 저장된 비밀번호도 검증할 수 없으니 반쯤 준비된 채로 요청을 받지 않는다(fail-fast).
+   */
+  private dummyHash: string | undefined;
+  private readonly failFloorMs = failFloorMs();
+
   constructor(@InjectDb() private readonly db: Db, private readonly sessions: SessionService, private readonly audit: AuditService) {}
+
+  async onModuleInit(): Promise<void> {
+    this.dummyHash = await hash(randomBytes(32).toString('base64url'));
+  }
+
+  private dummy(): string {
+    if (this.dummyHash === undefined) throw new Error('login dummy hash not prepared'); // onModuleInit 전 — Nest 기동 순서상 오지 않는다
+    return this.dummyHash;
+  }
+
+  /** 실패 응답 — 요청을 받은 때(start)부터 바닥 시간이 지날 때까지 기다린 뒤 같은 오류를 돌려준다 */
+  private async invalidAfterFloor(start: number) {
+    const wait = start + this.failFloorMs - Date.now();
+    if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+    return fail('AUTH_INVALID_CREDENTIALS');
+  }
 
   /**
    * 로그인 — 비밀번호를 먼저 확인한다. 틀리면 없는 ID · 잠김 · 중지 · Admin 여부와 상관없이 같은 문구(14 §8).
@@ -53,14 +83,15 @@ export class AuthController {
   @Post('login')
   @HttpCode(200)
   async login(@Body() body: { id?: string; password?: string }, @Req() req: FastifyRequest, @Res({ passthrough: true }) res: FastifyReply) {
+    const start = Date.now();
     const id = String(body?.id ?? '').trim().toLowerCase(), pw = String(body?.password ?? '');
-    // 빈 칸 · 없는 ID · 틀린 비밀번호 · 검증 뒤 회수/중지 — 모두 같은 코드 · 문구(계정 상태를 드러내지 않는다, 목업 login.html 74줄)
-    const invalid = () => fail('AUTH_INVALID_CREDENTIALS');
-    if (!id || !pw) throw invalid();
+    // 빈 칸 · 없는 ID · 틀린 비밀번호 · 검증 뒤 회수/중지 — 모두 같은 코드 · 문구 · 응답 시간 바닥(계정 상태를 드러내지 않는다, 목업 login.html 74줄 · 14 §8)
+    const invalid = () => this.invalidAfterFloor(start);
+    if (!id || !pw) throw await invalid();
     const [u] = await this.db.select().from(schema.users).where(eq(schema.users.id, id));
     // 없는 ID · SSO · 비밀번호 없는 계정도 같은 Argon2 검증을 거친다(TPF138-01) — 결과는 버리고 실패로
     const stored = u?.auth === 'local' ? u.pwHash : null;
-    const ok = (await verify(stored ?? (await dummy()), pw)) && stored !== null;
+    const ok = (await verify(stored ?? this.dummy(), pw)) && stored !== null;
     if (!u || !ok) {
       // 실패 기록 — 원자적 증가(F-111) · 읽은 비밀번호 버전 · 상태 조건(TP105-06)과 감사를 한 트랜잭션으로(TPF138-02, §13.5 · §13.6).
       // 없는 ID · SSO · 중지 계정도 같은 조건부 UPDATE를 보낸다(조건에 걸려 0행 — TPF138-01). 0행이면 아무것도 쓰지 않고 감사도 없이 응답은 그대로
@@ -68,7 +99,7 @@ export class AuthController {
         const hit = await this.sessions.recordLoginFailure(tx, u ?? { id, pwHash: null, status: 'active', fails: 0, sessRev: -1 }, LOCK_FAILS, LOCK_MIN);
         if (hit && u) await this.audit.write({ actorId: id, actorName: u.name, act: hit.locked ? '로그인 잠김' : '로그인 실패', kind: 'admin', result: 'denied', ip: req.ip }, tx);
       });
-      throw invalid();
+      throw await invalid();
     }
     if (u.status === 'locked' && u.lockUntil && u.lockUntil.getTime() > Date.now()) throw locked(u.lockUntil);
     if (u.status === 'stopped') throw fail('AUTH_ACCOUNT_STOPPED');
@@ -81,7 +112,7 @@ export class AuthController {
       return t;
     });
     // 거절이면 세션을 주지 않는다 — 검증한 뒤 다른 요청의 실패로 잠겼거나(판정 ⑤) 회수 · 중지가 끼어들었다
-    if ('refused' in done) throw done.refused === 'locked' ? locked(done.lockUntil) : invalid();
+    if ('refused' in done) throw done.refused === 'locked' ? locked(done.lockUntil) : await invalid();
     res.setCookie(SESSION_COOKIE, done.token, cookieOpts);
     return { ok: true, pwChangeRequired: u.pwTemp };
   }

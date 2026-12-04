@@ -134,3 +134,29 @@ describe('소스 검사 — apps/api/src에 domain이 아닌 오류 code가 없�
     expect(new AppError(403, 'FORBIDDEN', 'x').getResponse()).toEqual({ code: 'FORBIDDEN', message: 'x' });
   });
 });
+
+// T-P1-F138 수정 2 — TPF138-08: 오류 이름은 알려진 유형만 고정 이름으로, 나머지는 Error(사용자 정의 예외 · cause 이름에 값이 섞일 수 있다)
+describe('[TPF138-08] 500 로그의 오류 이름 — 알려진 유형만 그 이름, 나머지는 Error', () => {
+  const SECRET = 'pw=Hunter2!secret';
+  const lineOf = (err: unknown) => { const log = { error: vi.fn() }; toDomainError(err, log); return log.error.mock.calls.map((c) => c.map(String).join(' ')).join('\n'); };
+
+  it('[TPF138-08] 이름에 비밀 문자열을 넣은 사용자 정의 오류 · cause — 로그에 그 문자열이 없고 Error로 남는다', () => {
+    class Leaky extends Error { override name = `LeakyError(${SECRET})`; }
+    const Dyn = { [`Dyn_${SECRET.replace(/\W/g, '_')}`]: class extends Error {} };
+    const DynClass = Object.values(Dyn)[0]!;
+    const named = Object.assign(new Error('x'), { name: SECRET });
+    for (const err of [new Leaky('m'), new DynClass('m'), named, new Error('outer', { cause: new Leaky('inner') }), new TypeError('t', { cause: named })]) {
+      const line = lineOf(err);
+      expect(line).not.toContain('Hunter2');
+      expect(line).not.toMatch(/Leaky|Dyn_/);
+      expect(line).toMatch(/^500 name=(Error|TypeError)(<Error)*$/);
+    }
+  });
+
+  it('[TPF138-08] 알려진 유형(내장 오류 · DrizzleQueryError · pg 오류)은 고정 이름 그대로', () => {
+    expect(lineOf(new TypeError('a'))).toBe('500 name=TypeError');
+    expect(lineOf(new RangeError('a', { cause: new SyntaxError('b') }))).toBe('500 name=RangeError<SyntaxError');
+    expect(lineOf(new DrizzleQueryError('select 1', [SECRET], Object.assign(new Error('e'), { name: 'DatabaseError', code: '23505' })))).toBe('500 name=DrizzleQueryError<DatabaseError sqlstate=23505');
+    expect(lineOf('문자열')).toBe('500 name=string');
+  });
+});

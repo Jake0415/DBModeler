@@ -11,7 +11,19 @@ export const MALFORMED_STATUSES: readonly number[] = [400, ...Object.keys(REASON
 /** 500 로그에 남기는 것 — 요청 id · 경로(질의 문자열 뺌). 그 밖의 요청 값은 넘기지 않는다 */
 export interface ErrorLogCtx { reqId?: string; path?: string }
 const SQLSTATE = /^[0-9A-Z]{5}$/;
-const nameOf = (e: unknown) => (e instanceof Error ? (e.constructor?.name && e.constructor.name !== 'Error' ? e.constructor.name : e.name) : typeof e);
+/**
+ * 로그에 그대로 남겨도 되는 오류 이름 — 내장 오류 · Drizzle · pg(node-postgres) · Nest가 쓰는 고정 이름만(TPF138-08).
+ * 사용자 정의 예외 · cause의 name · 생성자 이름에는 값이 섞일 수 있어 목록 밖이면 'Error'로 남긴다.
+ */
+const KNOWN_ERROR_NAMES: ReadonlySet<string> = new Set([
+  'Error', 'TypeError', 'RangeError', 'SyntaxError', 'ReferenceError', 'EvalError', 'URIError', 'AggregateError',
+  'DrizzleQueryError', 'DrizzleError', 'TransactionRollbackError', 'DatabaseError', 'HttpException',
+]);
+const nameOf = (e: unknown) => {
+  if (!(e instanceof Error)) return typeof e;
+  const n = e.constructor?.name && e.constructor.name !== 'Error' ? e.constructor.name : e.name;
+  return KNOWN_ERROR_NAMES.has(n) ? n : 'Error';
+};
 /**
  * 처리하지 못한 예외의 로그 한 줄 — 허용한 메타데이터만(TPF138-03): 오류 이름(cause 사슬의 이름들) · SQLSTATE · 요청 id · 경로.
  * 메시지 · 스택 · SQL 원문 · 바인딩 값(params) · cause의 메시지 · detail은 남기지 않는다 — Drizzle 오류의 메시지에는 바인딩 값(비밀번호 검증값 등)이 들어 있다.
