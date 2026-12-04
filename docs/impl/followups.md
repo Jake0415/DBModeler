@@ -222,5 +222,6 @@
 | F-216 | T-P1-19 남은 것 | 2026-12-04 구현 보고 | 중간 | infra/nginx/neodb/proxy-api.conf | SSE 60초 이상 실제 유지 미확인 — api에 /api/v1/events 없음(설정값 · X-Accel-Buffering: no로만 확인) | SSE 경로를 만드는 작업에 nginx 경유 실제 유지 시험 추가 | 열림 |
 | F-217 | T-P1-19 남은 것 | 2026-12-04 구현 보고 | 중간 | apps/api(요청 로그) | api가 요청 줄 로그를 남기지 않아 ‘nginx 요청 ID = api 로그’ 대조 불가 | BE: X-Request-Id를 받아 요청 로그 · 오류 로그에 싣기(비밀 값 제외) | 열림 |
 | F-218 | T-P1-19 남은 것 | 2026-12-04 구현 보고 | 낮음 | infra/nginx/neodb/proxy-api.conf | 업로드 라우트가 없어 /api/v1/uploads/ 자리만 25m(버퍼링 끔) | 업로드 API 작업이 실제 경로 · 상한을 nginx와 맞춤 | 열림 |
+| F-219 | T-P1-09 UX 비교 참고 ③ | 2026-12-04 UX(Opus) | 중간(환경) | worktree apps/web vite · node_modules 접합(F-067) | worktree에서 dev:web을 띄우면 vite가 packages를 main 체크아웃 dist(/@fs/D:/project/DBModeler/packages/...)에서 불러옴 — packages를 바꾸는 작업(계약)의 화면 확인 · UX 비교가 main 판으로 거짓 통과할 수 있음 | worktree-env.ps1 또는 vite 설정에서 packages를 worktree 것으로 해석하게(F-067과 함께) · 계약 작업 UX 비교 전 확인 | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
