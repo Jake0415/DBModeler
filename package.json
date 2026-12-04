@@ -16,6 +16,7 @@
     "test": "vitest run",
     "test:integration": "vitest run -c vitest.integration.config.ts",
     "lint": "eslint packages apps scripts \"*.config.ts\" \"*.config.mjs\"",
+    "ci:e2e": "node scripts/ci-e2e.mjs",
     "ci": "npm run build && npm run api:verify && npm run lint && npm test && npm run test:integration",
     "rbac:matrix": "node scripts/rbac-matrix.mjs",
     "trace:extract": "node scripts/trace-extract.mjs",
