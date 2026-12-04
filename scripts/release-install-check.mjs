@@ -133,12 +133,13 @@ try {
   const imgs = inside("docker images --format '{{.Repository}}:{{.Tag}}' | sort");
   const list = imgs.stdout.trim().split('\n').filter(Boolean);
   check('망 분리', '안쪽 이미지 = 묶음의 3개뿐(원격에서 받은 것 없음)', list.length === 3 && list.every((x) => /^neodb\/(api|postgres|web):/.test(x)), list.join(', '));
-  // 비밀 파일 — 파일별 기대 UID(읽는 컨테이너): *-app · *-owner = 1000(api), *-super · *-scram = 999(postgres), TLS 사본 = 101(nginx)
-  const want = (n) => (n.startsWith('neodb-tls-') ? 101 : /-(app|owner)$/.test(n) ? 1000 : 999);
+  // 비밀 파일 — 파일별 기대 UID(읽는 컨테이너): *-app · *-owner = 1000(api), *-super · *-scram = 999(postgres), TLS 사본 = 101(nginx),
+  // ro · backup 평문 = 0(읽는 컨테이너가 아직 없음 — prod-run-lib writeSecrets: 소유를 바꾸지 않음, 백업 작업 T-P1-15b에서 정함)
+  const want = (n) => (n.startsWith('neodb-tls-') ? 101 : /-(app|owner)$/.test(n) ? 1000 : /-db-(ro|backup)$/.test(n) ? 0 : 999);
   const perms = inside("stat -c '%a %u %n' /opt/neodb/secrets/* | sed 's|/opt/neodb/secrets/||'");
   const pl = perms.stdout.trim().split('\n').map((l) => l.split(' '));
   const okUid = pl.filter(([mode, uid, n]) => mode === '400' && Number(uid) === want(n));
-  check('비밀', `비밀 파일 11개 — 파일별 0400 · 기대 UID 소유(1000 api · 999 postgres · 101 nginx) ${okUid.length}/${pl.length} 일치`, pl.length === 11 && okUid.length === 11,
+  check('비밀', `비밀 파일 11개 — 파일별 0400 · 기대 UID 소유(1000 api · 999 postgres · 101 nginx · ro · backup 평문 0) ${okUid.length}/${pl.length} 일치`, pl.length === 11 && okUid.length === 11,
     pl.filter((x) => !okUid.includes(x)).map(([m, u, n]) => `${n} ${m} ${u}(기대 ${want(n)})`).join(', '));
   const tlsAfter = inside(tlsStat).stdout.trim();
   check('비밀', 'TLS 원본(/root/tls) 그대로 — 소유 · 권한 · 크기 · 시각 · 내용 해시(사본만 101 · 0400)', tlsBefore !== '' && tlsBefore === tlsAfter,
