@@ -231,5 +231,9 @@
 | F-225 | T-P1-11c 재리뷰 2 TP111C-15 | 2026-12-04 재리뷰(Codex) · D-011 | 중간 | scripts/test-record-lib.mjs · package.json | 미선언 하위 의존성 @allurereport/reader · reader-api 직접 import(지금 잠금 파일 · npm ci · 오프라인 설치에서는 동작) | 다음 계약 작업: package.json에 정확한 판으로 선언하거나 import 제거 | 열림 |
 | F-226 | T-P1-19 수정 1 TP119-01 | 2026-12-04 구현 보고 · 조정자 판정 | 낮음(운영) | infra/nginx/nginx.conf:49 | 오류 로그 비밀 누출을 막으려 http 단계 error_log를 crit로 올려 502/504 원인 문구(connect() failed 등)가 stderr에 남지 않음. 원인은 접근 로그(JSON)의 upstream · upstream_status로 봐야 함. 로그인 제한은 칸마다 62.5초 재충전(10회 다 쓰면 전부 회복까지 약 10.4분 — 설계보다 엄격) | 운영 리허설 T-P1-15 · 운영 문서: 502/504 진단 절차(접근 로그 upstream_status) · 로그인 429 재시도 안내 | 열림 |
 | F-227 | T-P1-11c 병합 뒤 정리 | 2026-12-04 조정자 | 낮음(환경) | scripts/worktree-env.ps1(-Drop) | `-Drop`이 worktree DB만 지우고 `e2e:db:reset --snapshot`이 만든 `<DB>_tpl`(datistemplate=true)은 남김 — t-p1-11c 정리 때 조정자가 손으로 지움 | 다음 계약 작업: -Drop이 `_tpl`도 지움(datistemplate 해제 뒤 DROP) + 시험 | 열림 |
+| F-228 | T-P1-19 재리뷰 1 TP119-05 | 2026-12-04 재리뷰(Codex) | 중간(보안) | scripts/prod-lib.mjs:627 | 오류 로그 수준 정적 검사가 http(또는 상속 main)의 첫 `error_log`만 봄 — 같은 범위 두 번째 저수준 error_log를 놓침(nginx는 복수 오류 로그 허용) | 다음 계약(infra) 작업: 유효 범위의 모든 error_log 수준 검사 + 시험 | 열림 |
+| F-229 | T-P1-19 재리뷰 1 TP119-06 | 2026-12-04 재리뷰(Codex) | 중간 | scripts/prod-edge-lib.mjs:228 | 기동 점검 ⑩이 Retry-After 존재만 확인 — 60으로 회귀해도 통과(첫 칸 재개 62.5초) | 다음 계약(infra) 작업: 응답값 63 검증 + 시험 | 열림 |
+| F-230 | T-P1-19 재리뷰 1 TP119-07 | 2026-12-04 재리뷰(Codex) | 중간(보안) | scripts/prod-edge-lib.mjs:205 | ⑩이 301 Location을 기대 주소와 대조하기 전에 그 주소로 요청(인증서 검증 끔) — 점검 대상은 로컬이지만 순서가 거꾸로 | 다음 계약(infra) 작업: 기대 주소와 같을 때만 후속 요청 | 열림 |
+| F-231 | T-P1-19 재리뷰 1 TP119-08 | 2026-12-04 재리뷰(Codex) | 중간(보안) | infra/nginx/nginx.conf:56 | limit_req 공유 영역 포화 시 기존 IP 상태 퇴거 → 설계 03 §4 ‘60초당 10회’ 상한이 깨질 수 있음 | 운영 리허설 T-P1-15 · 인프라 문서: 상한이 성립하는 영역 용량 조건 명시 · 포화 감시(필요하면 api 쪽 계정별 잠금과 함께 판단) | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
