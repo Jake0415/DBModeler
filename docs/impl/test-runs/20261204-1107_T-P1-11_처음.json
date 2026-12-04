@@ -1,0 +1,57 @@
+{
+ "schema": 2,
+ "file": "20261204-1107_T-P1-11_처음",
+ "run": "2026-12-04T02-07-03-541Z",
+ "at": "2026-12-04T02:07:03.543Z",
+ "finishedAt": "2026-12-04T02:10:04.628Z",
+ "durationSec": 181.1,
+ "commit": "3984dd3b9b4b92424a7ed831a2ef4b34d14917d7",
+ "dirty": false,
+ "changedDuringRun": false,
+ "inputsHash": "8f861cea65c96c004031c3fe93c97ba9b2dfe8e89a6bb6da6ac6668831fe376f",
+ "gate": "G1",
+ "task": "T-P1-11",
+ "phase": null,
+ "round": "처음",
+ "model": "gpt-6.2-sol · medium",
+ "verdict": "통과",
+ "totals": {
+  "passed": 1981,
+  "failed": 0,
+  "skipped": 0,
+  "notRun": 0,
+  "flaky": 0
+ },
+ "runners": {
+  "vitest": {
+   "exitCode": 0,
+   "result": true,
+   "passed": 1747,
+   "failed": 0,
+   "skipped": 0,
+   "notRun": 0,
+   "flaky": 0
+  },
+  "integration": {
+   "exitCode": 0,
+   "result": true,
+   "passed": 219,
+   "failed": 0,
+   "skipped": 0,
+   "notRun": 0,
+   "flaky": 0
+  },
+  "playwright": {
+   "exitCode": 0,
+   "result": true,
+   "passed": 15,
+   "failed": 0,
+   "skipped": 0,
+   "notRun": 0,
+   "flaky": 0
+  }
+ },
+ "failures": [],
+ "flakyAttempts": [],
+ "problems": []
+}
