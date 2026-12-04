@@ -487,10 +487,12 @@ export function parseArgs(argv, spec) {
 /** nginx 설정 파일 자리 — 저장소 infra/nginx → 이미지 /etc/nginx(web.Dockerfile) */
 export const NGINX_MAIN = '/etc/nginx/nginx.conf';
 
-/** 저장소의 nginx 파일 → 이미지 안 경로 표. readFile(저장소 기준 경로) · neodbFiles(infra/nginx/neodb 안 파일 이름들)를 받는다 */
+/** 저장소의 nginx 파일 → 이미지 안 경로 표. readFile(저장소 기준 경로) · neodbFiles(infra/nginx/neodb 안 파일 이름들)를 받는다.
+ * 줄 끝은 LF로 맞춘다 — core.autocrlf 체크아웃은 CRLF로 꺼낼 수 있고, 이미지(.gitattributes eol=lf) · `nginx -T` 결과는 LF다 */
 export function repoNginxFiles(readFile, neodbFiles) {
-  const out = { [NGINX_MAIN]: readFile('infra/nginx/nginx.conf') };
-  for (const f of neodbFiles.filter((n) => n.endsWith('.conf'))) out[`/etc/nginx/neodb/${f}`] = readFile(`infra/nginx/neodb/${f}`);
+  const read = (p) => String(readFile(p)).replace(/\r\n/g, '\n');
+  const out = { [NGINX_MAIN]: read('infra/nginx/nginx.conf') };
+  for (const f of neodbFiles.filter((n) => n.endsWith('.conf'))) out[`/etc/nginx/neodb/${f}`] = read(`infra/nginx/neodb/${f}`);
   return out;
 }
 
