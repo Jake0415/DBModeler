@@ -35,8 +35,8 @@ function harness(over: Over = {}) {
   const err: string[] = [];
   const wt = over.worktree ?? true;
   const files: Record<string, string> = {};
-  if (over.env !== null) files['/wt/t-x/.env'] = over.env ?? envText(wt ? WT : 'neodb_gate');
-  if (over.reg !== null) files['/main/.git/neodb-worktrees.json'] = over.reg ?? regText();
+  if (over.env !== null) files['C:/wt/t-x/.env'] = over.env ?? envText(wt ? WT : 'neodb_gate');
+  if (over.reg !== null) files['C:/main/.git/neodb-worktrees.json'] = over.reg ?? regText();
   let createFails = over.createFails ?? 0;
   const exec = (cmd: string, args: string[]) => {
     const c = { cmd, args };
@@ -49,8 +49,8 @@ function harness(over: Over = {}) {
     }
     if (cmd === 'git') {
       const v: Record<string, string> = wt
-        ? { '--show-toplevel': '/wt/t-x', '--git-dir': '/main/.git/worktrees/t-x', '--git-common-dir': '/main/.git' }
-        : { '--show-toplevel': '/wt/t-x', '--git-dir': '/wt/t-x/.git', '--git-common-dir': '/wt/t-x/.git' };
+        ? { '--show-toplevel': 'C:/wt/t-x', '--git-dir': 'C:/main/.git/worktrees/t-x', '--git-common-dir': 'C:/main/.git' }
+        : { '--show-toplevel': 'C:/wt/t-x', '--git-dir': 'C:/wt/t-x/.git', '--git-common-dir': 'C:/wt/t-x/.git' };
       return { code: 0, stdout: `${args.filter((a) => a in v).map((a) => v[a]).join('\n')}\n`, stderr: '' };
     }
     if (cmd === 'docker' && args[0] === 'inspect') return { code: 0, stdout: 'true\n', stderr: '' };
@@ -65,11 +65,11 @@ function harness(over: Over = {}) {
     return { code: 0, stdout: '', stderr: '' };
   };
   const deps = {
-    cwd: '/wt/t-x', scriptRoot: '/wt/t-x', realpath: (p: string) => p, loadPgParse: () => realParse, platform: 'win32',
+    cwd: 'C:/wt/t-x', scriptRoot: 'C:/wt/t-x', realpath: (p: string) => p, loadPgParse: () => realParse, platform: 'win32',
     env: (over.procEnv ?? {}) as Record<string, string | undefined>, exec,
     readFile: (raw: string) => { const p = slash(raw); if (!(p in files)) throw Object.assign(new Error('없음'), { code: 'ENOENT' }); return files[p]; },
     log: (s: string) => out.push(s), error: (s: string) => err.push(s),
-    sqlFile: '/wt/t-x/infra/postgres/initdb/20-database.sql',
+    sqlFile: 'C:/wt/t-x/infra/postgres/initdb/20-database.sql',
     sleep: async () => {},
   };
   const sqls = () => calls.filter((c) => c.cmd === 'docker' && c.args.includes('psql')).map((c) => c.args.join(' '));
