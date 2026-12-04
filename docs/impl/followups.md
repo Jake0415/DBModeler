@@ -217,5 +217,7 @@
 | F-211 | T-P1-F138 재리뷰 2 TPF138-10 | 2026-12-04 재리뷰(Codex) | 중간 | apps/api/test/integration/login.timing.test.ts:24 | 기본값 측정 앱이 실행 환경의 AUTH_FAIL_FLOOR_MS를 물려받아 0이면 두 앱 다 지연 없음 · 실측 임계치가 G1을 흔들 수 있음 | 측정 조건 격리(환경 변수 지우고 시작) · 실측 시간은 기록용 | 열림 |
 | F-212 | T-P1-11c 리뷰 TP111C-05 | 2026-12-04 리뷰(Codex) | 중간 | scripts/e2e-db-prepare-lib.mjs:96 | localhost를 IPv4 · IPv6 한쪽에만 게시해도 대조 통과 — 실제 연결이 다른 쪽을 고르면 빗나감 | 실제 연결 주소 대조 또는 명시적 루프백 주소(127.0.0.1) 사용 | 열림 |
 | F-213 | T-P1-11c 리뷰 TP111C-07 | 2026-12-04 리뷰(Codex) | 낮음 | scripts/e2e-db-prepare-lib.mjs:405 | .env 재확인 뒤 덮어쓰기 사이 다른 편집이 들어오면 잃음 · 백업은 재확인 전 내용 | 동시 쓰기 제어 교체(임시 파일 + 비교 후 rename) 또는 실행 중 편집 금지 명시 | 열림 |
+| F-214 | T-P1-09 재리뷰 1 TP109-11 | 2026-12-04 재리뷰(Codex) | 중간 | apps/web/src/pages/settings/TempPasswordDialog.tsx:43 · shell/Toast.tsx:80 · styles/neodb.css:631 | 창(모달)보다 위에 뜨는 오류 토스트의 닫기 버튼을 누르면 초점이 창 밖으로 나감 — 창 안 키 처리로 못 되돌림 | 창이 열린 동안 토스트 닫기 조작을 막거나 초점을 창으로 되돌림 + 실제 초점 이동 시험 | 열림 |
+| F-215 | T-P1-09 재리뷰 1 TP109-12 | 2026-12-04 재리뷰(Codex) | 중간 | apps/web/test/settings.test.ts:583 · apps/api/test/integration/iam.users.race.test.ts:115 | 화면 시험의 가짜 서버가 요청자 Admin 역할 회수 뒤에도 last_admin 판정(실제 서버는 권한 재검사로 403/401 먼저) · BE 경합 시험이 409를 필수로 안 봄 | 상태 기반 409 사례는 화면 응답 처리 증거로 명시 · 실제 경합은 권한 회수 응답 검증 | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
