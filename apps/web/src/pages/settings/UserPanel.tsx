@@ -52,7 +52,8 @@ export interface PanelProps {
   onDirty: (dirty: boolean) => void;
   onCreated: (id: string) => void;
   onCancel: () => void;
-  openTemp: (name: string, value: string) => void;
+  /** 임시 비밀번호 창 — forId = 발급 대상 계정(창 값이 그 계정에 묶인다) */
+  openTemp: (forId: string, name: string, value: string) => void;
   /** 발급 요청(등록 · 비밀번호 초기화)이 진행 중인지 */
   onIssuing?: (issuing: boolean) => void;
 }
@@ -165,10 +166,12 @@ export function UserPanel({ user, users, meId, systems, onDirty, onCreated, onCa
       if (!alive.current) return;
       if (!r?.ok) return fail(r, 'create');
       const { user: nu, tempPassword } = r.data;
+      // 새 계정을 목록 캐시에 바로 넣는다 — 다시 읽기 전에도 선택이 새 계정에 고정되고(목록에 없으면 다시 고른다, TP109-08) 창이 그 계정에 묶인다
+      qc.setQueryData<UserItem[]>(USERS_QUERY_KEY, (old) => (old && !old.some((u) => u.id === nu.id) ? [...old, nu] : old));
       refresh();
       toast(`${nu.name}(${nu.id}) 계정을 만들었습니다 · 감사 로그에 기록`, 'success');
       onCreated(nu.id);
-      openTemp(nu.name, tempPassword);
+      openTemp(nu.id, nu.name, tempPassword);
       return;
     }
     const prev = user!;
@@ -195,7 +198,7 @@ export function UserPanel({ user, users, meId, systems, onDirty, onCreated, onCa
     if (!alive.current) return;
     if (!r?.ok) return fail(r, kind);
     refresh();
-    if (kind === 'reset' && 'tempPassword' in r.data) return openTemp(u.name, r.data.tempPassword);
+    if (kind === 'reset' && 'tempPassword' in r.data) return openTemp(u.id, u.name, r.data.tempPassword);
     toast(kind === 'unlock' ? `${u.name} 계정 잠금을 풀었습니다` : `${u.name} 계정을 다시 사용합니다`, 'success');
   };
   const openStop = () => {
@@ -270,7 +273,7 @@ export function UserPanel({ user, users, meId, systems, onDirty, onCreated, onCa
           {self && <span className="caption muted"> (나)</span>}
         </h2>
         <div className="rp-sub">
-          {user.company} · {user.org} · <span className="mono">{user.id}</span>
+          {user.company || '—'} · {user.org || '—'} · <span className="mono">{user.id}</span>
         </div>
       </div>
     );

@@ -214,6 +214,21 @@ describe('저장 요청 — 등록 본문 · 바뀐 칸만 보내는 수정', ()
     expect(editPatch(base, { ...base, systems: ['S1'] }, { ...prev, systems: ['S2'] }, false).conflict).toBe(true);
   });
 
+  it('[TP109-07][SC-42] editPatch — 소속 ↔ 조회 범위 · 예외 · 사유는 한 묶음: 한 칸만 바뀌어도 그사이 서버가 묶음의 다른 칸을 바꿨으면 conflict', () => {
+    const inn = user({ id: 'in1', kind: 'in', roles: ['modeler'], systems: ['ERP'] });
+    const b = formOf(inn);
+    // 내가 예외(담당 시스템만 · 사유)를 켠 사이 서버에서 소속이 외주로 → 보내면 서버가 외주 기본값으로 해석해 예외 · 사유를 지운다
+    expect(editPatch(b, { ...b, scx: true, scwhy: '특수' }, { ...inn, kind: 'out', until: '2027-02-01' }, false)).toEqual({ patch: {}, conflict: true });
+    // 반대로 내가 소속을 바꾼 사이 서버에서 예외가 켜짐
+    expect(editPatch(b, { ...b, kind: 'out', until: '2027-02-01' }, { ...inn, viewScope: 'sys', viewWhy: '남이 켬' }, false)).toEqual({ patch: {}, conflict: true });
+    // 내가 사유만 고친 사이 서버에서 소속이 바뀜
+    const ex = user({ id: 'ex1', kind: 'in', viewScope: 'sys', viewWhy: '처음' });
+    const be = formOf(ex);
+    expect(editPatch(be, { ...be, scwhy: '고친 사유' }, { ...ex, kind: 'aud', until: '2027-02-01', viewScope: 'org', viewWhy: '처음' }, false).conflict).toBe(true);
+    // 묶음 밖 칸(이름)만 서버가 바꿨으면 묶음에서 바뀐 칸을 보낸다
+    expect(editPatch(b, { ...b, scx: true, scwhy: '특수' }, { ...inn, name: '남 이름' }, false)).toEqual({ patch: { viewScope: 'sys', viewWhy: '특수' }, conflict: false });
+  });
+
   it('[BH-settings-119] 자기 계정은 이름 · 회사 · 부서 · 연락처만 보낸다(역할 · 소속 칸을 바꿔도 무시)', () => {
     expect(patchOf(prev, { ...formOf(prev), roles: ['admin'], kind: 'out', until: '2027-01-01', systems: ['전체'], org: '새팀' }, true)).toEqual({ org: '새팀' });
   });

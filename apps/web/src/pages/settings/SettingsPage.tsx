@@ -3,7 +3,10 @@
  * - 탭은 users 권한일 때만(15-rbac 113줄 — 역할 이름이 아니라 권한으로). 주소 #users · #user · #auth · ?tab=users · ?user=ID(206 ~ 210 · 511줄)
  * - 목록: iamListUsers 전체(useAllUsers) → 화면이 찾기 · 상태 칩으로 거른다(574 ~ 581줄). 행 클릭 · Enter → 오른쪽 패널
  * - 저장하지 않은 입력이 있으면: 다른 행 · [사용자 등록] → 확인 창, 다른 화면으로 이동(링크 · 뒤로 · 앞으로)은 useBlocker로 확인 창(TP109-04),
- *   창 닫기 · 새로고침 → 브라우저 떠나기 확인(BH-settings-085 · 141)
+ *   창 닫기 · 새로고침 → 브라우저 떠나기 확인(BH-settings-085 · 141). 로그아웃 · 세션 만료로 가는 이동은 막지 않는다(TP109-09).
+ *   확인 창이 열린 뒤 저장이 성공해 미저장 입력이 없어지면 막았던 이동을 그대로 이어 간다(proceed, TP109-10)
+ * - 선택 계정은 한 번 정하면 고정(?user=ID, 없으면 나 아닌 첫 계정) — 목록이 다시 읽혀도 바뀌지 않고, 선택 계정이 목록에서 빠졌을 때만 다시 고른다.
+ *   발급(등록 · 초기화) 응답 대기 중에는 빠져도 대상 그대로(TP109-08). 임시 비밀번호 창은 실제 선택(owner)에 묶여 선택이 바뀌면 값을 지운다
  * 함께 지키는 규칙 줄(155 · 156줄)은 다른 탭의 내용이라 그리지 않는다.
  */
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react';
@@ -12,6 +15,7 @@ import type { UserItem } from '@neodb/api-client';
 import { ACCT_KIND, ROLE_NAME } from '@neodb/domain';
 import { useMeData, useToday } from '../../context';
 import { canNow } from '../../session/access';
+import { isSessionExit } from '../../session/returnTo';
 import { ConfirmDialog } from '../../shell/ConfirmDialog';
 import { Icon } from '../../shell/icons';
 import { TabList, TabPanel, useHashTab, type TabDef } from '../../shell/Tabs';
@@ -23,6 +27,8 @@ import { useAllUsers, useListFailure } from './useUsers';
 const USERS_TAB: TabDef = { id: 'users', label: '사용자 · 역할' };
 /** 해시 별칭 — 목업 206줄 HASH_TAB 중 이 작업의 탭 */
 const HASH_ALIAS: Readonly<Record<string, string>> = { user: 'users', auth: 'users' };
+/** 임시 비밀번호 창의 owner — 등록 양식(계정 ID와 겹치지 않는 값) */
+const NEW_OWNER = '#new';
 const DISCARD_BODY = '이 계정에 저장하지 않은 입력이 있습니다. 버리면 되돌릴 수 없습니다.';
 
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -74,26 +80,35 @@ function UsersTab() {
     return () => window.removeEventListener('beforeunload', onBefore);
   }, [dirty]);
   // 다른 화면으로 이동(앱 안 링크 · 뒤로 · 앞으로) — 라우터가 멈추고 확인을 묻는다. 같은 화면 안(해시 탭 · 검색)은 막지 않는다
-  const blocker = useBlocker(({ currentLocation, nextLocation }) => dirty && currentLocation.pathname !== nextLocation.pathname);
+  // 로그아웃 · 세션 만료로 가는 이동(로그인 · 오류 안내)은 막지 않는다(TP109-09)
+  const blocker = useBlocker(
+    ({ currentLocation, nextLocation }) => dirty && currentLocation.pathname !== nextLocation.pathname && !isSessionExit(nextLocation.pathname),
+  );
+  // 확인 창이 열린 사이 저장이 성공해 미저장 입력이 없어지면 막았던 이동을 이어 간다(TP109-10). 저장 실패면 dirty 그대로 → 창 유지
+  useEffect(() => {
+    if (blocker.state === 'blocked' && !dirty) blocker.proceed();
+  }, [blocker, dirty]);
+
+  const list = q.data;
+  // 선택 고정(TP109-08) — 선택이 없거나 목록에서 빠졌을 때만 다시 고른다. 발급 응답 대기 중에는 대상 그대로
+  const fallback = list ? ((list.find((u) => u.id !== me.id) ?? list[0])?.id ?? null) : null;
+  const present = !!list && !!picked && list.some((u) => u.id === picked);
+  if (list && !present && !(issuing && picked) && picked !== fallback) setPicked(fallback);
+  const shownSel = useRef<UserItem | null>(null);
+  const live = (list && picked && list.find((u) => u.id === picked)) || null;
+  const sel: UserItem | null = live ?? (issuing && shownSel.current?.id === picked ? shownSel.current : null);
+  useEffect(() => {
+    shownSel.current = sel;
+  });
 
   if (failure) return failure.kind === 'session' ? null : <div className="pad u-danger">{failure.text}</div>;
-  if (!q.data) return <div className="pad" aria-busy="true" />;
-  const list = q.data;
+  if (!list) return <div className="pad" aria-busy="true" />;
+  const selId = sel?.id ?? null;
   const rows = filterUsers(list, uq, ust, today);
-  const fallback = (list.find((u) => u.id !== me.id) ?? list[0])?.id ?? null;
-  const selId = picked && list.some((u) => u.id === picked) ? picked : fallback;
-  const sel: UserItem | null = list.find((u) => u.id === selId) ?? null;
   const filtered = !!uq.trim() || !!ust;
-  /** 선택 계정이 바뀌면 열린 임시 비밀번호 창의 값을 지운다(TP109-02) */
-  const switchTo = (run: () => void) => {
-    guard('버리고 이동', () => {
-      temp.current?.discard();
-      run();
-    });
-  };
   const choose = (id: string) => {
     if (issuing || (mode === 'view' && id === selId)) return;
-    switchTo(() => {
+    guard('버리고 이동', () => {
       setMode('view');
       setPicked(id);
     });
@@ -130,10 +145,7 @@ function UsersTab() {
               aria-disabled={issuing || undefined}
               onClick={() => {
                 if (issuing) return;
-                guard('버리고 새로 등록', () => {
-                  temp.current?.discard();
-                  setMode('new');
-                });
+                guard('버리고 새로 등록', () => setMode('new'));
               }}
             >
               <Icon name="plus" />
@@ -236,7 +248,7 @@ function UsersTab() {
                 setDirty(false);
                 setMode('view');
               }}
-              openTemp={(name, value) => temp.current?.open(name, value)}
+              openTemp={(forId, name, value) => temp.current?.open(forId, name, value)}
               onIssuing={setIssuing}
             />
           ) : (
@@ -244,7 +256,7 @@ function UsersTab() {
           )}
         </aside>
       </div>
-      <TempPasswordDialog ref={temp} />
+      <TempPasswordDialog ref={temp} owner={mode === 'new' ? NEW_OWNER : selId} />
       {blocker.state === 'blocked' && (
         <ConfirmDialog
           title="저장하지 않은 입력"

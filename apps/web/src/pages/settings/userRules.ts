@@ -248,9 +248,9 @@ const GROUPS: ReadonlyArray<readonly [(f: UserForm) => string, readonly (keyof U
   [(f) => f.name.trim(), ['name']],
   [(f) => f.phone.trim(), ['phone']],
   [(f) => f.mail.trim().toLowerCase(), ['mail']],
-  [(f) => f.kind, ['kind']],
   [(f) => f.until, ['until']],
-  [(f) => `${scopeOf(f) ?? ''}|${scopeOf(f) ? f.scwhy.trim() : ''}`, ['viewScope', 'viewWhy']],
+  // 소속 ↔ 조회 범위 · 예외 · 사유 — 서버가 조회 범위를 소속 기본값과 비교해 해석하므로 한 묶음(한 칸만 바뀌어도 묶음으로 충돌 판정, TP109-07)
+  [(f) => `${f.kind}|${scopeOf(f) ?? ''}|${scopeOf(f) ? f.scwhy.trim() : ''}`, ['kind', 'viewScope', 'viewWhy']],
   [(f) => sorted(f.viewOnly ? [] : f.roles), ['roles', 'viewOnly']],
   [(f) => sorted(f.systems), ['systems']],
 ];

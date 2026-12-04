@@ -45,6 +45,12 @@ function isFinalAppPath(s: string, base: string): boolean {
 /** 로그인 · 오류 화면 자신인가 — 라우터가 이 경로를 그 화면으로 맞추는가 */
 const isSelf = (s: string) => matchRoutes(SELF_ROUTES, s) !== null;
 
+/**
+ * 세션이 끝나서 가는 화면(로그인 · 오류 안내)인가 — 로그아웃 성공(/error?code=logout) · 세션 만료(401 → /login) · 권한 회수(/error?code=403).
+ * 미저장 입력 확인(useBlocker)은 이 이동을 막지 않는다(TP109-09) — 서버 세션은 이미 끝났거나 이 화면을 쓸 수 없다.
+ */
+export const isSessionExit = (pathname: string): boolean => isSelf(pathname);
+
 /** 앱 내부 경로(정규화한 경로 + 검색 + 해시 — 이동 · 링크에 그대로 쓰는 값) 또는 null */
 export function safeReturnTo(v: unknown, origin: string = window.location.origin): string | null {
   // 원문 검사 먼저 — URL 파서가 지우는 탭 · 줄바꿈이나 ‘/’로 바꾸는 역슬래시로 ‘//’를 만들지 못하게
