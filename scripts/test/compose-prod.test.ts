@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 // @ts-expect-error — .mjs 도구 스크립트(타입 선언 없음)
-import { DB_SECRETS, OCI_LABELS, PROD_POLICY, SCRAM_RE, TAG_RE, baseImages, checkComposePolicy, checkDockerfile, cleanSourceUrl, findSecretLeaks, imageTag, parseArgs, percentEncodeAll, randomPassword, scramKeys, scramVerifier, toBytes } from '../prod-lib.mjs';
+import { DB_SECRETS, OCI_LABELS, TLS_SECRETS, PROD_POLICY, SCRAM_RE, TAG_RE, baseImages, checkComposePolicy, checkDockerfile, cleanSourceUrl, findSecretLeaks, imageTag, parseArgs, percentEncodeAll, randomPassword, scramKeys, scramVerifier, toBytes } from '../prod-lib.mjs';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
@@ -46,6 +46,8 @@ beforeAll(() => {
     writeFileSync(join(secretsDir, s.plain), '');
     if (s.scram) writeFileSync(join(secretsDir, s.scram), '');
   }
+  // T-P1-19 — neodb-web 인증서 · 키 자리
+  for (const f of Object.values(TLS_SECRETS) as string[]) writeFileSync(join(secretsDir, f), '');
 });
 afterAll(() => { if (secretsDir) rmSync(secretsDir, { recursive: true, force: true }); });
 
@@ -62,9 +64,9 @@ describe('[T-P1-18] infra/compose.prod.yml — 실제 config 결과가 정책 �
     // api는 2개 — compose 기본 이름 <프로젝트>-api-1 · -2 (container_name을 고정하지 않는다)
     expect(cfg.services.api.container_name).toBeUndefined();
     expect(cfg.services.api.deploy.replicas).toBe(2);
-    // config 결과에는 쓰는 네트워크만 나온다 — neodb-net-edge(T-P1-19 neodb-web 자리)는 파일에 선언이 있는지 본다
-    expect(Object.values(cfg.networks).map((n: any) => n.name).sort()).toEqual(['neodb-net-app', 'neodb-net-data']);
-    expect(read(COMPOSE).split(/[\r\n]+/).join('|')).toContain('|  neodb-net-edge:|    name: ${COMPOSE_PROJECT_NAME}-net-edge|');
+    // T-P1-19부터 neodb-web이 neodb-net-edge를 쓴다 — 네트워크 3개가 모두 config에 나온다
+    expect(cfg.services.web.container_name).toBe('neodb-web');
+    expect(Object.values(cfg.networks).map((n: any) => n.name).sort()).toEqual(['neodb-net-app', 'neodb-net-data', 'neodb-net-edge']);
     expect(Object.values(cfg.volumes).map((v: any) => v.name).sort()).toEqual(['neodb-files', 'neodb-pgdata']);
   });
 
@@ -76,7 +78,8 @@ describe('[T-P1-18] infra/compose.prod.yml — 실제 config 결과가 정책 �
     expect(nets('api')).toEqual(['neodb-net-app', 'neodb-net-data']);
     expect(cfg.networks['neodb-net-data'].internal).toBe(true);
     expect(cfg.networks['neodb-net-app'].internal).toBe(true);
-    for (const s of Object.values(cfg.services) as any[]) expect(s.ports ?? []).toEqual([]);
+    // 호스트 포트는 neodb-web만(T-P1-19 — 아래 시험), 나머지는 0
+    for (const [name, s] of Object.entries(cfg.services) as Array<[string, any]>) if (name !== 'web') expect(s.ports ?? []).toEqual([]);
   });
 
   it('[T-P1-18] 자원 제한이 03 §5.2 값과 같다 — api 1 CPU · 1GB, postgres 3 CPU · 12GB', () => {
@@ -143,7 +146,7 @@ describe('[T-P1-18] checkComposePolicy — 틀린 compose를 잡는다(정책 �
     ['postgres가 net-app에도 붙음', (c) => { c.services.postgres.networks['neodb-net-app'] = null; }, /서비스 postgres: 네트워크 소속/],
     ['api가 net-edge에 붙음', (c) => { c.services.api.networks['neodb-net-edge'] = null; }, /서비스 api: 네트워크 소속/],
     ['네트워크 하나 빠짐', (c) => { delete c.networks['neodb-net-app']; }, /네트워크 neodb-net-app: 정의가 없습니다/],
-    ['edge를 쓰는데 정의가 없음', (c) => { c.services.api.networks['neodb-net-edge'] = null; }, /네트워크 neodb-net-edge: 정의가 없습니다/],
+    ['edge를 쓰는데 정의가 없음', (c) => { delete c.networks['neodb-net-edge']; }, /네트워크 neodb-net-edge: 정의가 없습니다/],
     ['edge가 internal', (c) => { c.networks['neodb-net-edge'] = { name: 'neodb-net-edge', internal: true }; }, /네트워크 neodb-net-edge: internal이 false/],
     ['읽기 전용 루트 아님', (c) => { c.services.api.read_only = false; }, /서비스 api: read_only/],
     ['cap_drop 없음', (c) => { delete c.services['db-migrate'].cap_drop; }, /서비스 db-migrate: cap_drop/],
@@ -242,7 +245,7 @@ describe('[T-P1-18] checkComposePolicy — 틀린 compose를 잡는다(정책 �
     const v = policy({}).join('\n');
     expect(v).toContain('프로젝트 이름');
     for (const key of Object.keys(PROD_POLICY.services)) expect(v).toContain(`서비스 ${key}: 정의가 없습니다`);
-    for (const key of ['neodb-net-app', 'neodb-net-data']) expect(v).toContain(`네트워크 ${key}: 정의가 없습니다`);
+    for (const key of ['neodb-net-app', 'neodb-net-data', 'neodb-net-edge']) expect(v).toContain(`네트워크 ${key}: 정의가 없습니다`);
   });
 
   it('[T-P1-18] toBytes — compose가 내는 크기 꼴', () => {
@@ -403,5 +406,95 @@ describe('[T-P1-18] SCRAM-SHA-256 검증값(F-147) · 비밀 누출 찾기', () 
     expect(findSecretLeaks('abc abc', secrets)).toEqual([]);
     expect(findSecretLeaks(undefined, secrets)).toEqual([]);
     expect(percentEncodeAll('a@')).toBe('%61%40');
+  });
+});
+
+// ───────────────────────────── T-P1-19 neodb-web(nginx) · 신뢰 프록시 ─────────────────────────────
+describe('[T-P1-19] neodb-web — compose 정책(03 §4 · §5.1 · §5.2 · §17.4)', { timeout: 60_000 }, () => {
+  it('[T-P1-19] web: neodb-web · edge + app · 비루트 101 · 0.5 CPU · 256MB · 호스트 443 → 8443 · 80 → 8080만 · api healthy 뒤 · TLS 비밀 파일', () => {
+    const cfg = loadConfig();
+    const w = cfg.services.web;
+    expect(w.container_name).toBe('neodb-web');
+    expect(w.image).toBe(`neodb/web:${TAG}`);
+    expect(Object.keys(w.networks).sort()).toEqual(['neodb-net-app', 'neodb-net-edge']);
+    expect(w.user).toBe('101:101');
+    expect([Number(w.cpus), toBytes(w.mem_limit)]).toEqual([0.5, 256 * 1024 ** 2]);
+    expect(w.ports.map((p: any) => `${p.published}->${p.target}/${p.protocol}`).sort()).toEqual(['443->8443/tcp', '80->8080/tcp']);
+    expect(w.depends_on.api.condition).toBe('service_healthy');
+    expect(w.secrets.map((x: any) => x.source).sort()).toEqual(['neodb-tls-cert', 'neodb-tls-key']);
+    expect(w.read_only).toBe(true);
+    expect(cfg.networks['neodb-net-edge'].internal ?? false).toBe(false);
+    expect(policy(cfg)).toEqual([]);
+  });
+
+  it('[T-P1-19] api 신뢰 프록시 = neodb-web의 net-app 고정 주소 하나 — 서브넷 고정 · 주소가 서브넷 안', () => {
+    const cfg = loadConfig();
+    const ip = cfg.services.web.networks['neodb-net-app'].ipv4_address;
+    expect(cfg.networks['neodb-net-app'].ipam.config[0].subnet).toBe('10.231.10.0/24');
+    expect(ip).toBe('10.231.10.10');
+    expect(cfg.services.api.environment.NEODB_TRUST_PROXY).toBe(ip);
+  });
+
+  it('[T-P1-19] 서브넷 · 주소 · 게시 포트는 변수로 바꾼다 — 신뢰 프록시 값이 web 주소를 따라간다', () => {
+    const r = composeConfig({ ...goodEnv(), NEODB_NET_APP_SUBNET: '10.231.77.0/24', NEODB_WEB_APP_IP: '10.231.77.5', NEODB_HTTPS_PORT: '18443', NEODB_HTTP_PORT: '18080', NEODB_WEB_BIND: '127.0.0.1' });
+    expect(r.status).toBe(0);
+    const cfg = JSON.parse(r.stdout);
+    expect(cfg.services.api.environment.NEODB_TRUST_PROXY).toBe('10.231.77.5');
+    expect(cfg.services.web.ports.map((p: any) => `${p.host_ip}:${p.published}->${p.target}`).sort()).toEqual(['127.0.0.1:18080->8080', '127.0.0.1:18443->8443']);
+    // 80 → 301 목적지 포트 = HTTPS 게시 포트(같은 변수, TP119-03)
+    expect(cfg.services.web.environment).toEqual({ NEODB_HTTPS_PORT: '18443' });
+    expect(loadConfig().services.web.environment).toEqual({ NEODB_HTTPS_PORT: '443' });
+    expect(policy(cfg)).toEqual([]);
+  });
+
+  const cases: Array<[string, (c: any) => void, RegExp]> = [
+    ['web이 다른 컨테이너 포트를 게시', (c) => { c.services.web.ports.push({ target: 8081, published: '8081', protocol: 'tcp' }); }, /서비스 web: 게시 포트가/],
+    ['web이 443을 api로 바로 게시', (c) => { c.services.web.ports[0].target = 4310; }, /서비스 web: 게시 포트가/],
+    ['web이 UDP로 게시', (c) => { c.services.web.ports[0].protocol = 'udp'; }, /서비스 web: 게시 포트가/],
+    ['web이 net-data에 붙음', (c) => { c.services.web.networks['neodb-net-data'] = null; }, /서비스 web: 네트워크 소속/],
+    ['web이 edge에 없음', (c) => { delete c.services.web.networks['neodb-net-edge']; }, /서비스 web: 네트워크 소속/],
+    ['web 루트', (c) => { c.services.web.user = '0:0'; }, /서비스 web: user가 루트가 아닌/],
+    ['web 자원 초과', (c) => { c.services.web.mem_limit = String(1024 ** 3); }, /서비스 web: mem_limit/],
+    ['web이 api를 기다리지 않음', (c) => { delete c.services.web.depends_on; }, /서비스 web: depends_on api/],
+    ['web healthcheck가 /healthz를 안 봄', (c) => { c.services.web.healthcheck.test = ['CMD', 'true']; }, /서비스 web: healthcheck가 \/healthz/],
+    ['web이 DB 비밀을 읽음', (c) => { c.services.web.secrets.push({ source: 'neodb-secret-db-app' }); }, /서비스 web: 비밀이/],
+    ['TLS 키 정의가 빠짐', (c) => { delete c.secrets['neodb-tls-key']; }, /비밀 neodb-tls-key: 정의가 없습니다/],
+    ['TLS 키를 다른 파일로', (c) => { c.secrets['neodb-tls-key'].file = c.secrets['neodb-tls-cert'].file; }, /비밀 neodb-tls-key: 파일이 비밀 이름과 다릅니다/],
+    ['api 신뢰 프록시가 web 주소와 다름', (c) => { c.services.api.environment.NEODB_TRUST_PROXY = '10.231.10.0/24'; }, /서비스 api: NEODB_TRUST_PROXY/],
+    ['api 신뢰 프록시 없음', (c) => { delete c.services.api.environment.NEODB_TRUST_PROXY; }, /서비스 api: NEODB_TRUST_PROXY/],
+    ['web 주소 고정 없음', (c) => { c.services.web.networks['neodb-net-app'] = null; }, /서비스 web: neodb-net-app 고정 주소/],
+    ['web 주소가 서브넷 밖', (c) => { c.services.web.networks['neodb-net-app'].ipv4_address = '10.231.11.10'; c.services.api.environment.NEODB_TRUST_PROXY = '10.231.11.10'; }, /서비스 web: neodb-net-app 고정 주소 .*서브넷/],
+    ['net-app 서브넷 고정 없음', (c) => { delete c.networks['neodb-net-app'].ipam; }, /네트워크 neodb-net-app: 서브넷/],
+    ['net-edge가 internal', (c) => { c.networks['neodb-net-edge'].internal = true; }, /네트워크 neodb-net-edge: internal이 false/],
+  ];
+  it.each(cases)('[T-P1-19] %s → 위반으로 잡힌다', (_title, mutate, expected) => {
+    const cfg = clone(loadConfig());
+    mutate(cfg);
+    expect(policy(cfg).join('\n')).toMatch(expected);
+  });
+
+  it('[T-P1-19] web.Dockerfile — nginx:1.30-alpine@sha256 고정 · 빌드 단계는 api와 같은 node 다이제스트 · USER 101:101 · OCI 라벨 7개 · 소스 맵 지움 · 인라인 스크립트 막음', () => {
+    const text = read('infra/docker/web.Dockerfile');
+    expect(checkDockerfile(text, { user: '101:101' })).toEqual([]);
+    const bases = baseImages(text) as Array<{ name: string; digest: string }>;
+    expect(bases.map((b) => b.name)).toEqual(['node:26.14-trixie-slim', 'nginx:1.30-alpine']);
+    expect(bases[0]).toEqual((baseImages(read('infra/docker/api.Dockerfile')) as unknown[])[0]);
+    expect(text).not.toMatch(/^#\s*syntax=/m);
+    expect(text).toMatch(/find dist -name '\*\.map' -delete/);
+    expect(text).toMatch(/<script>/);
+    // 진입 스크립트가 NEODB_HTTPS_PORT로 80→443 이동 조각을 /tmp에 만든 뒤 nginx로 바뀐다(exec — PID 1 = nginx, TP119-03)
+    expect(text).toMatch(/COPY infra\/nginx\/web-entrypoint\.sh \/usr\/local\/bin\/neodb-web-entrypoint/);
+    expect(text).toMatch(/chmod 0555 \/usr\/local\/bin\/neodb-web-entrypoint/);
+    expect(text).toMatch(/ENTRYPOINT \["\/usr\/local\/bin\/neodb-web-entrypoint"\]\nCMD \["-g", "daemon off;"\]/);
+    expect(read('infra/nginx/web-entrypoint.sh')).toMatch(/exec nginx "\$@"\s*$/);
+    expect(text).toMatch(/COPY infra\/nginx\/nginx\.conf \/etc\/nginx\/nginx\.conf/);
+  });
+
+  it('[T-P1-19] web.Dockerfile.dockerignore — 허용 목록(먼저 전부 제외) · 비밀 · 개발 DB · 의존성 · 빌드 산출물 제외', () => {
+    const ig = read('infra/docker/web.Dockerfile.dockerignore');
+    expect(ig.split(/\r?\n/).find((l) => l && !l.startsWith('#'))).toBe('*');
+    for (const p of ['**/node_modules', '**/dist', '**/.env*', '**/*.tsbuildinfo']) expect(ig).toContain(p);
+    for (const p of ['infra/data', 'docs', '.git', 'e2e', 'spikes', 'scripts', 'infra/docker', 'infra/postgres']) expect(ig).not.toMatch(new RegExp(`^!${p.replace('.', '\\.')}(/|$)`, 'm'));
+    expect(ig).toMatch(/^!infra\/nginx\/$/m);
   });
 });
