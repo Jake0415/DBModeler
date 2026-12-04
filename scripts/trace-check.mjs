@@ -113,7 +113,7 @@ const { tasks, problem: factProblem } = factParts ? mergeTaskFiles(factParts) : 
 for (const o of testOutcomes({ results: runnerResults, tasks, base: root })) note(o.title, o.file, o.outcome);
 
 /* 2-1) 정적 연결: 테스트 제목의 [ID] → 그 ID 를 태그한 파일. 정적 수식어(skip · fails …)는 실행 사실이 없는 파일에서만 센다(실행 사실 우선) */
-const factFiles = runFactFiles({ results: runnerResults, tasks, base: root });
+const factFiles = runFactFiles({ results: runnerResults, tasks, base: root, decls });
 const staticTags = new Map(); // id -> Set(파일)
 const nonPassingTags = new Set(); // 실행 사실이 없는 파일에서 skip · todo · fixme · 예상 실패(fails/fail)로 선언된 테스트의 ID
 const unknownTags = new Map();

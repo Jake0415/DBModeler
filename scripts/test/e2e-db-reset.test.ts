@@ -1,0 +1,253 @@
+// T-P1-11c — 시나리오 DB 초기화(scripts/e2e-db-reset-lib.mjs) 판정 · 실행 순서
+// 허용 이름: worktree = worktree-env.ps1 배정 기록의 그 worktree DB(.env 와 같아야) · 그 _tpl / main = neodb_gate · neodb_gate_tpl.
+// 개발 DB neodb · 다른 worktree DB · 빈 이름 · 따옴표 섞인 이름은 거부. 실행 순서는 가짜 exec 가 받은 명령으로 확인한다(실제 Docker 없음).
+import { createRequire } from 'node:module';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { describe, expect, it } from 'vitest';
+import {
+  assertResetDb, dbNameFromUrl, parseResetArgs, registryDb, registryKey, resetScenarioDb, resetSteps, resetTargets, runReset, TPL_SUFFIX,
+// @ts-expect-error — .mjs 도구 스크립트(타입 선언 없음)
+} from '../e2e-db-reset-lib.mjs';
+
+const ROOT = fileURLToPath(new URL('../..', import.meta.url));
+const pgRequire = createRequire(createRequire(path.join(ROOT, 'packages', 'db', 'package.json')).resolve('pg'));
+const realParse = (pgRequire('pg-connection-string') as { parse: (s: string) => Record<string, unknown> }).parse;
+
+const WT = 'neodb_jake_t_x_0123456789ab';
+const OTHER = 'neodb_jake_t_y_ba9876543210';
+const envText = (db: string, extra = '') => [
+  `DATABASE_URL=postgres://neodb_app:app-pw@localhost:55432/${db}`,
+  `DATABASE_OWNER_URL=postgres://neodb_owner:owner-pw@localhost:55432/${db}`,
+  'API_PORT=4634', extra, '',
+].join('\r\n');
+const REG_KEY = 'c:\\wt\\t-x';
+const regText = (db = WT) => `\uFEFF${JSON.stringify({ [REG_KEY]: { name: 'Jake/t-x', db, apiPort: 4634 }, 'c:\\wt\\t-y': { name: 'Jake/t-y', db: OTHER } })}`;
+const slash = (p: string) => p.split(String.fromCharCode(92)).join('/');
+
+type Call = { cmd: string; args: string[] };
+type Over = { worktree?: boolean; env?: string | null; reg?: string | null; tplExists?: boolean; failOn?: (c: Call) => boolean; ports?: string; createFails?: number; procEnv?: Record<string, string> };
+function harness(over: Over = {}) {
+  const calls: Call[] = [];
+  const out: string[] = [];
+  const err: string[] = [];
+  const wt = over.worktree ?? true;
+  const files: Record<string, string> = {};
+  if (over.env !== null) files['/wt/t-x/.env'] = over.env ?? envText(wt ? WT : 'neodb_gate');
+  if (over.reg !== null) files['/main/.git/neodb-worktrees.json'] = over.reg ?? regText();
+  let createFails = over.createFails ?? 0;
+  const exec = (cmd: string, args: string[]) => {
+    const c = { cmd, args };
+    calls.push(c);
+    if (over.failOn?.(c)) return { code: 3, stdout: '', stderr: '실패 사유 password=hunter2' };
+    if (cmd === 'git') {
+      const v: Record<string, string> = wt
+        ? { '--show-toplevel': '/wt/t-x', '--git-dir': '/main/.git/worktrees/t-x', '--git-common-dir': '/main/.git' }
+        : { '--show-toplevel': '/wt/t-x', '--git-dir': '/wt/t-x/.git', '--git-common-dir': '/wt/t-x/.git' };
+      return { code: 0, stdout: `${args.filter((a) => a in v).map((a) => v[a]).join('\n')}\n`, stderr: '' };
+    }
+    if (cmd === 'docker' && args[0] === 'inspect') return { code: 0, stdout: 'true\n', stderr: '' };
+    if (cmd === 'docker' && args[0] === 'port') return { code: 0, stdout: over.ports ?? '0.0.0.0:55432\n[::]:55432\n', stderr: '' };
+    const sql = args.join(' ');
+    if (cmd === 'docker' && sql.includes('pg_database')) return { code: 0, stdout: over.tplExists === false ? '' : '1\n', stderr: '' };
+    if (cmd === 'docker' && /CREATE DATABASE .* TEMPLATE/.test(sql) && createFails > 0) { createFails--; return { code: 1, stdout: '', stderr: 'source database "x" is being accessed by other users' }; }
+    return { code: 0, stdout: '', stderr: '' };
+  };
+  const deps = {
+    cwd: '/wt/t-x', scriptRoot: '/wt/t-x', realpath: (p: string) => p, loadPgParse: () => realParse, platform: 'win32',
+    env: (over.procEnv ?? {}) as Record<string, string | undefined>, exec,
+    readFile: (raw: string) => { const p = slash(raw); if (!(p in files)) throw Object.assign(new Error('없음'), { code: 'ENOENT' }); return files[p]; },
+    log: (s: string) => out.push(s), error: (s: string) => err.push(s),
+    sqlFile: '/wt/t-x/infra/postgres/initdb/20-database.sql',
+    sleep: async () => {},
+  };
+  const sqls = () => calls.filter((c) => c.cmd === 'docker' && c.args.includes('psql')).map((c) => c.args.join(' '));
+  const changes = () => sqls().filter((s) => /DROP DATABASE|CREATE DATABASE|ALTER DATABASE|-f /.test(s));
+  return { deps, calls, out, err, sqls, changes, all: () => [...out, ...err].join('\n') };
+}
+
+describe('e2e:db:reset — 판정 함수', () => {
+  it('인자: --snapshot · --dry-run · --help, 그 밖은 거부', () => {
+    expect(parseResetArgs([])).toEqual({ snapshot: false, dryRun: false, help: false });
+    expect(parseResetArgs(['--snapshot', '--dry-run'])).toEqual({ snapshot: true, dryRun: true, help: false });
+    expect(parseResetArgs(['-h']).help).toBe(true);
+    expect(() => parseResetArgs(['--force'])).toThrow(/알 수 없는 인자/);
+  });
+
+  it('주소의 DB 이름(경로) — 퍼센트 해석, 없거나 postgres:// 가 아니면 null', () => {
+    expect(dbNameFromUrl(`postgres://u:p@localhost:55432/${WT}?sslmode=disable`)).toBe(WT);
+    expect(dbNameFromUrl('postgres://u:p@localhost:55432/a%22b')).toBe('a"b');
+    expect(dbNameFromUrl('postgres://u:p@localhost:55432/')).toBe('');
+    expect(dbNameFromUrl('mysql://x/y')).toBeNull();
+    expect(dbNameFromUrl(undefined)).toBeNull();
+  });
+
+  it('배정 기록 키 = worktree-env.ps1 Get-NormPath(전체 경로 · 끝 구분자 없음 · 소문자)', () => {
+    expect(registryKey('C:/Wt/T-X/', 'win32')).toBe('c:\\wt\\t-x');
+    expect(registryKey('/home/u/wt/T-X/', 'linux')).toBe('/home/u/wt/t-x');
+  });
+
+  it('배정 기록에서 이 worktree 의 DB — BOM · 없는 키 · 깨진 JSON', () => {
+    expect(registryDb(regText(), REG_KEY)).toBe(WT);
+    expect(registryDb(regText(), 'c:\\nope')).toBeNull();
+    expect(registryDb('{깨짐', REG_KEY)).toBeNull();
+    expect(registryDb(null, REG_KEY)).toBeNull();
+  });
+
+  it.each([
+    ['worktree — .env 와 배정 기록이 같으면 그 DB · _tpl', true, WT, WT, WT, { ok: true, db: WT, tpl: `${WT}${TPL_SUFFIX}` }],
+    ['main — neodb_gate', false, 'neodb_gate', 'neodb_gate', null, { ok: true, db: 'neodb_gate', tpl: 'neodb_gate_tpl' }],
+  ])('허용: %s', (_t, worktree, app, owner, reg, want) => {
+    expect(resetTargets({ worktree, app, owner, registry: reg })).toMatchObject({ ...want, reasons: [] });
+  });
+
+  it.each([
+    ['개발 DB neodb(worktree)', true, 'neodb', 'neodb', 'neodb', /허용하지 않는 DB 이름/],
+    ['개발 DB neodb(main)', false, 'neodb', 'neodb', null, /main 에서는 neodb_gate 만/],
+    ['다른 worktree DB(.env 가 다른 worktree 를 가리킴)', true, OTHER, OTHER, WT, /배정 기록.*다르다/],
+    ['배정 기록 없음', true, WT, WT, null, /배정 기록에 이 worktree 가 없다/],
+    ['빈 이름', true, '', '', WT, /허용하지 않는 DB 이름/],
+    ['따옴표 섞인 이름', true, `${WT}"x`, `${WT}"x`, `${WT}"x`, /허용하지 않는 DB 이름/],
+    ["작은따옴표 · 공백", true, "neodb_a' b", "neodb_a' b", "neodb_a' b", /허용하지 않는 DB 이름/],
+    ['두 주소의 DB 가 다름', true, WT, OTHER, WT, /두 주소의 DB 이름이 다르다/],
+    ['TEMPLATE 이름을 직접 가리킴', true, `${WT}_tpl`, `${WT}_tpl`, `${WT}_tpl`, /_tpl/],
+    ['worktree 에서 관문 DB', true, 'neodb_gate', 'neodb_gate', 'neodb_gate', /관문 DB/],
+    ['main 에서 worktree DB', false, WT, WT, null, /main 에서는 neodb_gate 만/],
+  ])('거부: %s', (_t, worktree, app, owner, reg, re) => {
+    const r = resetTargets({ worktree, app, owner, registry: reg });
+    expect(r.ok).toBe(false);
+    expect(r.reasons.join(' · ')).toMatch(re);
+  });
+
+  it('assertResetDb: 판정된 두 이름만 — 그 밖 · 따옴표는 던진다', () => {
+    const t = { ok: true, db: WT, tpl: `${WT}_tpl`, reasons: [] };
+    expect(assertResetDb(WT, t)).toBe(WT);
+    expect(assertResetDb(`${WT}_tpl`, t)).toBe(`${WT}_tpl`);
+    for (const bad of ['neodb', OTHER, '', `${WT}"`, 'neodb_gate']) expect(() => assertResetDb(bad, t)).toThrow(/허용하지 않는/);
+    expect(() => assertResetDb(WT, { ok: false, db: WT, tpl: `${WT}_tpl`, reasons: ['x'] })).toThrow();
+  });
+
+  it('단계: 스냅샷 = TEMPLATE 새로(있으면 표시 풀고 지움) → 원본 연결 끊고 복제 → TEMPLATE 표시 / 초기화 = TEMPLATE 확인 → DROP … WITH (FORCE) → 복제 → 20-database.sql', () => {
+    const t = { ok: true, db: WT, tpl: `${WT}_tpl`, reasons: [] };
+    expect(resetSteps(t, { snapshot: true }).map((s: { id: string }) => s.id)).toEqual(['container', 'check-targets', 'drop-template', 'create-template', 'mark-template']);
+    expect(resetSteps(t, { snapshot: false }).map((s: { id: string }) => s.id)).toEqual(['container', 'check-targets', 'need-template', 'drop-db', 'create-db', 'db-sql']);
+    const sql = resetSteps(t, { snapshot: false }).map((s: { sql?: string }) => s.sql).filter(Boolean);
+    expect(sql).toEqual([`DROP DATABASE IF EXISTS "${WT}" WITH (FORCE)`, `CREATE DATABASE "${WT}" TEMPLATE "${WT}_tpl" OWNER neodb_owner`]);
+    expect(resetSteps(t, { snapshot: true }).find((s: { id: string }) => s.id === 'create-template').sql).toBe(`CREATE DATABASE "${WT}_tpl" TEMPLATE "${WT}" OWNER neodb_owner`);
+  });
+});
+
+describe('e2e:db:reset — 실행(runReset)', () => {
+  it('worktree 초기화: 접속 대상 확인 → TEMPLATE 확인 → DROP WITH (FORCE) → 복제 → 20-database.sql — 이름은 이 worktree DB 만', async () => {
+    const h = harness();
+    expect(await runReset([], h.deps)).toBe(0);
+    expect(h.changes()).toEqual([
+      expect.stringContaining(`DROP DATABASE IF EXISTS "${WT}" WITH (FORCE)`),
+      expect.stringContaining(`CREATE DATABASE "${WT}" TEMPLATE "${WT}_tpl" OWNER neodb_owner`),
+      expect.stringMatching(new RegExp(`-d ${WT} .*-f /tmp/`)),
+    ]);
+    const portAt = h.calls.findIndex((c) => c.args[0] === 'port');
+    const firstChange = h.calls.findIndex((c) => /DROP DATABASE/.test(c.args.join(' ')));
+    expect(portAt).toBeGreaterThan(-1);
+    expect(portAt).toBeLessThan(firstChange);
+    expect(h.all()).toMatch(new RegExp(`초기화 끝: ${WT} ← ${WT}_tpl`));
+    expect(h.all()).not.toMatch(/app-pw|owner-pw/);
+    expect(h.calls.every((c) => !c.args.join(' ').includes('owner-pw'))).toBe(true);
+  });
+
+  it('TEMPLATE 이 없으면 만들지 않고 실패(종료 1) + --snapshot 안내 — DB 를 지우지 않는다', async () => {
+    const h = harness({ tplExists: false });
+    expect(await runReset([], h.deps)).toBe(1);
+    expect(h.err.join('\n')).toMatch(/--snapshot/);
+    expect(h.changes()).toEqual([]);
+  });
+
+  it('--snapshot: 있는 TEMPLATE 은 그 이름만 표시 풀고 DROP WITH (FORCE) → 원본 연결 끊고 복제 → IS_TEMPLATE', async () => {
+    const h = harness();
+    expect(await runReset(['--snapshot'], h.deps)).toBe(0);
+    const ch = h.changes();
+    expect(ch[0]).toContain(`ALTER DATABASE "${WT}_tpl" IS_TEMPLATE false`);
+    expect(ch[1]).toContain(`DROP DATABASE IF EXISTS "${WT}_tpl" WITH (FORCE)`);
+    expect(ch[2]).toContain(`CREATE DATABASE "${WT}_tpl" TEMPLATE "${WT}" OWNER neodb_owner`);
+    expect(ch[3]).toContain(`ALTER DATABASE "${WT}_tpl" IS_TEMPLATE true`);
+    expect(ch).toHaveLength(4);
+    const term = h.sqls().find((s) => s.includes('pg_terminate_backend'));
+    expect(term).toContain(`datname = '${WT}'`);
+    expect(h.all()).toMatch(/스냅샷 끝/);
+  });
+
+  it('--snapshot: 원본에 연결이 다시 붙어 복제가 실패하면 연결을 끊고 다시(3번까지) — 넘으면 실패', async () => {
+    const h = harness({ createFails: 2 });
+    expect(await runReset(['--snapshot'], h.deps)).toBe(0);
+    expect(h.sqls().filter((s) => s.includes('pg_terminate_backend'))).toHaveLength(3);
+    const h2 = harness({ createFails: 3 });
+    expect(await runReset(['--snapshot'], h2.deps)).toBe(1);
+    expect(h2.changes().some((s) => s.includes('IS_TEMPLATE true'))).toBe(false);
+  });
+
+  it('main 체크아웃: neodb_gate 만 — .env 가 neodb_gate 면 그 TEMPLATE 에서 다시', async () => {
+    const h = harness({ worktree: false });
+    expect(await runReset([], h.deps)).toBe(0);
+    expect(h.changes()[0]).toContain('DROP DATABASE IF EXISTS "neodb_gate" WITH (FORCE)');
+    expect(h.changes()[1]).toContain('CREATE DATABASE "neodb_gate" TEMPLATE "neodb_gate_tpl"');
+  });
+
+  it.each([
+    ['main 에서 개발 DB neodb', { worktree: false, env: envText('neodb') }],
+    ['worktree 에서 다른 worktree DB', { env: envText(OTHER) }],
+    ['worktree 에서 개발 DB neodb', { env: envText('neodb') }],
+    ['배정 기록 없음', { reg: null }],
+    ['.env 없음', { env: null }],
+    ['프로세스 환경 주소가 .env 와 다른 DB', { procEnv: { DATABASE_URL: `postgres://neodb_app:x@localhost:55432/${OTHER}` } }],
+  ])('거부(종료 2 · DB 변경 없음 · Docker 안 부름): %s', async (_t, over) => {
+    const h = harness(over as Over);
+    expect(await runReset([], h.deps)).toBe(2);
+    expect(h.calls.filter((c) => c.cmd === 'docker')).toEqual([]);
+    expect(h.err.join('\n')).toMatch(/거부/);
+    expect(h.all()).not.toMatch(/app-pw|owner-pw/);
+  });
+
+  it('접속 대상이 개발 컨테이너가 아니면(게시 포트 다름) 거부 — 첫 DB 변경 전', async () => {
+    const h = harness({ ports: '0.0.0.0:5432\n' });
+    expect(await runReset([], h.deps)).toBe(2);
+    expect(h.changes()).toEqual([]);
+    expect(h.err.join('\n')).toMatch(/포트/);
+  });
+
+  it('중간 단계 실패는 거기서 멈춘다(종료 1) — 원인 줄의 비밀번호는 가린다', async () => {
+    const h = harness({ failOn: (c) => /DROP DATABASE/.test(c.args.join(' ')) });
+    expect(await runReset([], h.deps)).toBe(1);
+    expect(h.changes().filter((s) => s.includes('CREATE DATABASE'))).toEqual([]);
+    expect(h.err.join('\n')).not.toMatch(/hunter2/);
+  });
+
+  it('--dry-run: 대상 이름 · SQL 만 출력하고 Docker 를 부르지 않는다 · 비밀번호 없음 / 거부면 이유와 종료 2', async () => {
+    const h = harness();
+    expect(await runReset(['--dry-run'], h.deps)).toBe(0);
+    expect(h.calls.filter((c) => c.cmd === 'docker')).toEqual([]);
+    const text = h.out.join('\n');
+    expect(text).toMatch(new RegExp(`대상: ${WT} · TEMPLATE ${WT}_tpl`));
+    expect(text).toContain(`DROP DATABASE IF EXISTS "${WT}" WITH (FORCE)`);
+    expect(text).not.toMatch(/app-pw|owner-pw/);
+    const s = harness();
+    expect(await runReset(['--dry-run', '--snapshot'], s.deps)).toBe(0);
+    expect(s.out.join('\n')).toContain(`CREATE DATABASE "${WT}_tpl" TEMPLATE "${WT}"`);
+    const bad = harness({ env: envText('neodb') });
+    expect(await runReset(['--dry-run'], bad.deps)).toBe(2);
+    expect(bad.err.join('\n')).toMatch(/거부/);
+  });
+
+  it('잘못된 인자는 종료 2 · --help 는 사용법(종료 0)', async () => {
+    const h = harness();
+    expect(await runReset(['--x'], h.deps)).toBe(2);
+    expect(await runReset(['--help'], h.deps)).toBe(0);
+    expect(h.out.join('\n')).toMatch(/사용법/);
+  });
+
+  it('resetScenarioDb: 성공이면 대상 이름을 돌려주고, 실패면 던진다(fixture 가 시나리오를 멈추게)', async () => {
+    const ok = harness();
+    await expect(resetScenarioDb({ deps: ok.deps })).resolves.toEqual({ db: WT, template: `${WT}_tpl` });
+    const bad = harness({ tplExists: false });
+    await expect(resetScenarioDb({ deps: bad.deps })).rejects.toThrow(/시나리오 DB 초기화 실패.*종료 코드 1/);
+  });
+});

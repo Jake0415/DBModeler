@@ -1,5 +1,5 @@
 // Playwright E2E 설정 (T-P1-11a) — docs/impl/03-test-plan.md §0-8 · §4 · §6-1
-// - 실행: npm run e2e(고정 판 @playwright/test). trace:test 는 `npx playwright test --reporter=json` + PLAYWRIGHT_JSON_OUTPUT_NAME 으로 돈다.
+// - 실행: npm run e2e(고정 판 @playwright/test). trace:test 는 `npx playwright test --forbid-only` + PLAYWRIGHT_JSON_OUTPUT_NAME · NEODB_ALLURE_RESULTS 로 돈다(scripts/trace-runner.mjs playwrightRun).
 // - 포트: 루트 .env 의 WEB_PORT(없으면 5173) · API_PORT(없으면 4310 — apps/api main.ts 기본값). 이미 환경에 있는 값이 .env 보다 우선
 //   (process.loadEnvFile 은 있는 값을 덮지 않는다). worktree 는 scripts/worktree-env.ps1 이 .env 에 포트를 배정한다.
 // - 서버: 다른 worktree · 다른 서버를 시험하지 않게 기존 서버를 재사용하지 않는다. E2E_REUSE_SERVER=1 일 때만 재사용.
@@ -7,6 +7,8 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { defineConfig, devices } from '@playwright/test';
+// 보고기: list + json, NEODB_ALLURE_RESULTS 가 있을 때만(trace:test) allure-playwright 를 더한다(T-P1-11c — 단위 시험은 scripts/test/trace-playwright.test.ts)
+import { playwrightReporters } from './scripts/playwright-reporters.mjs';
 
 // 루트 package.json 에 type: module 이 없어 Playwright 가 이 파일을 CommonJS 로 읽는다 — import.meta 대신 __dirname
 const envFile = join(__dirname, '.env');
@@ -26,10 +28,7 @@ export default defineConfig({
   testIgnore: process.env.E2E_AGENTS === '1' ? ['baseline/**'] : ['baseline/**', 'seed.spec.ts'],
   forbidOnly: true,
   retries: 0,
-  reporter: [
-    ['list'],
-    ['json', { outputFile: process.env.PLAYWRIGHT_JSON_OUTPUT_NAME || 'playwright-report/playwright.json' }],
-  ],
+  reporter: playwrightReporters(process.env),
   use: {
     baseURL: `http://localhost:${webPort}`,
     trace: 'retain-on-failure',

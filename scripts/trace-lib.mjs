@@ -329,10 +329,30 @@ function eachPlaywrightSpec(json, base, fn) {
 /**
  * 실행 사실이 있는 시험 파일 — vitest 리포터 기록의 모듈(시험 0건인 불러오기 실패 파일 포함) + Playwright 결과의 파일.
  * 리포터 기록이 없으면 vitest JSON 만으로는 실행 사실로 보지 않는다(예상된 실패를 알 수 없다).
+ * decls(정적 선언 — testDecls)를 넘기면 Playwright 파일은 결과와 대조한다(F-078): `.only` 선언이 있거나(부분 실행) 통과하지 않는
+ * 선언(skip · todo · fixme · fail · fails)이 결과에 없으면(같은 줄 또는 같은 제목) 그 파일은 실행 사실로 세지 않는다 — 정적 보조가 판정한다.
+ * vitest 기록은 대조하지 않는다(리포터가 모든 시험의 mode · fails 를 남긴다).
  */
-export function runFactFiles({ results = [], tasks = null, base = root } = {}) {
+export function runFactFiles({ results = [], tasks = null, base = root, decls = null } = {}) {
   const files = new Set((tasks?.modules ?? []).map((m) => m.file));
-  for (const { json } of results) eachPlaywrightSpec(json, base, (_sp, file) => { if (file) files.add(file); });
+  const pw = new Map(); // 파일 → { lines, titles }
+  for (const { json } of results) {
+    eachPlaywrightSpec(json, base, (sp, file) => {
+      if (!file) return;
+      if (!pw.has(file)) pw.set(file, { lines: new Set(), titles: new Set() });
+      if (sp.line != null) pw.get(file).lines.add(sp.line);
+      pw.get(file).titles.add(sp.title);
+    });
+  }
+  const partial = new Set();
+  for (const d of decls ?? []) {
+    const seen = pw.get(d.file);
+    if (!seen || files.has(d.file)) continue;
+    const mods = d.mods ?? [];
+    if (mods.includes('only')) partial.add(d.file);
+    else if (mods.some((x) => NON_PASSING.has(x)) && !seen.lines.has(d.line) && !(d.title != null && !d.dynamic && seen.titles.has(d.title))) partial.add(d.file);
+  }
+  for (const f of pw.keys()) if (!partial.has(f)) files.add(f);
   return files;
 }
 
@@ -423,7 +443,7 @@ export function untaggedNonPassing({ results = [], tasks = null, decls = [], fil
     out.push({ runner, file, ...(line != null && { line }), title, status });
   };
   const rel = relTo(base);
-  const covered = runFactFiles({ results, tasks, base });
+  const covered = runFactFiles({ results, tasks, base, decls });
   for (const t of tasks?.tests ?? []) {
     const status = taskStatus(t);
     if (!status || hasRowTag(t.name, ids)) continue;

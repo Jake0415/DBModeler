@@ -6,7 +6,9 @@
 //   integration.json 통합 시험 vitest --reporter=json (vitest.integration.config.ts — Testcontainers · Docker 필요, T-P1-F083).
 //                    판정 리포터(scripts/integration-verdict.mjs)를 함께 붙인다 — 건너뜀 · todo · 실행 안 함 · 시험 0건 = 종료 코드 1.
 //                    Docker 가 없으면 컨테이너 시작이 실패해 이 러너가 실패한다(조용히 건너뛰지 않는다)
-//   playwright.json  Playwright --reporter=json (playwright.config.* 가 있을 때만 — T-P1-11 이후)
+//   playwright.json  Playwright json 보고기(playwright.config.* 가 있을 때만). 명령은 trace-runner playwrightRun — --forbid-only(F-078: .only 가 남으면
+//                    러너 실패 = 이 명령 실패) · 보고기는 설정이 정한다(list + json + allure-playwright — NEODB_ALLURE_RESULTS 로 같은 allure-results).
+//                    실행 뒤 Allure 결과의 trace 첨부 형식을 일반 zip 으로 바꾼다(F-069 — scripts/allure-trace-lib.mjs, 외부 trace 뷰어 버튼 없음)
 //   vitest-integration-tasks.json  통합 시험 실행 사실(같은 리포터 · 단위 기록과 파일을 섞지 않는다) — trace:check 가 두 기록을 합쳐 판정한다
 //   vitest-tasks.json  vitest 실행 사실(scripts/vitest-task-reporter.mjs, 이 명령에서만 붙인다) — 시험마다 mode · fails(예상된 실패) · state · 파일 · 줄.
 //                    trace:check 가 예상된 실패 · 건너뜀을 이 기록으로 판정한다(vitest.json 에는 fails 표시가 없다). 줄은 --includeTaskLocation 으로
@@ -19,7 +21,8 @@ import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, watch, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { inputsHash, root } from './trace-lib.mjs';
-import { integrationRunArgs, RUN_FACT_FILES, runFactFileProblems, runnerVerdict } from './trace-runner.mjs';
+import { integrationRunArgs, playwrightRun, RUN_FACT_FILES, runFactFileProblems, runnerVerdict } from './trace-runner.mjs';
+import { neutralizeTraceDir } from './allure-trace-lib.mjs';
 
 const git = (...a) => spawnSync('git', a, { cwd: root, encoding: 'utf8' }).stdout.trim();
 // 끝 관문에 쓸 실행은 커밋된 깨끗한 작업 트리에서 — 변경이 있으면 거부(--allow-dirty 로 시험용 실행만 허용, meta 에 dirty 로 남아 끝 관문은 실패)
@@ -58,10 +61,12 @@ runners.integration = await run('npx', integrationRunArgs(dir), {
 const t2 = Date.now();
 const pwConfig = ['playwright.config.ts', 'playwright.config.js', 'playwright.config.mjs'].find((f) => existsSync(join(root, f)));
 if (pwConfig) {
-  runners.playwright = await run('npx', ['playwright', 'test', '--reporter=json'], {
-    stdio: ['ignore', 'ignore', 'inherit'], env: { ...process.env, PLAYWRIGHT_JSON_OUTPUT_NAME: join(dir, 'playwright.json') },
-  });
+  const pw = playwrightRun(dir, process.env);
+  runners.playwright = await run('npx', pw.args, { stdio: ['ignore', 'ignore', 'inherit'], env: pw.env });
 }
+// F-069 — trace 첨부를 일반 zip 으로(외부 뷰어 버튼 없음). 결과 폴더가 없거나 trace 가 없으면 아무것도 하지 않는다
+const traceFix = neutralizeTraceDir(allureEnv.NEODB_ALLURE_RESULTS);
+if (traceFix.attachments) console.log(`Allure trace 첨부 ${traceFix.attachments}건을 일반 zip 첨부로 바꿨다(F-069)`);
 await new Promise((ok) => setTimeout(ok, 500)); // 늦게 오는 감시 이벤트
 watcher.close();
 const candidates = [...touched].filter((f) => !/^(\.git|\.trace|node_modules)(\/|$)/.test(f));
