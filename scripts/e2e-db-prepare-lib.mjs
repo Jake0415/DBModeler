@@ -159,10 +159,18 @@ const CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f]/;
  */
 export function redactSecrets(text) {
   let carry = false;
+  // TP111C-06: 제어 문자 줄은 그 줄이 값을 예고했는지(가림 범위) 알 수 없다 — 그 줄부터 빈 줄까지(블록)를 통째로 생략하고,
+  // 블록이 끝난 뒤 첫 줄은 앞 블록이 예고한 값일 수 있으니 가린다(carry 를 켠 채로 둔다 — 지우지 않는다).
+  let blocked = false;
   return String(text ?? '').split('\n').map((raw) => {
     const cr = raw.endsWith('\r') ? '\r' : '';
     const line = (cr ? raw.slice(0, -1) : raw).replace(ANSI, '');
-    if (CONTROL.test(line)) { carry = false; return `[가림 — 제어 문자가 섞인 줄 생략]${cr}`; }
+    if (CONTROL.test(line)) { blocked = true; carry = true; return `[가림 — 제어 문자가 섞인 줄 생략]${cr}`; }
+    if (blocked) {
+      if (line.trim()) return `[가림 — 제어 문자 줄과 같은 블록이라 생략]${cr}`;
+      blocked = false;
+      return `${line}${cr}`;
+    }
     if (carry && line.trim()) { carry = SECRET_WORD.test(line) && /(?:[:=]|비밀번호|암호|password|passwd)[ \t]*$/i.test(line); return `[가림]${cr}`; }
     const out = line
       .replace(/([a-z][a-z0-9+.-]*:\/\/[^\s:/@]*:)[^\s@]*@/gi, '$1[가림]@')

@@ -8,12 +8,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseEnv } from 'node:util';
 import { spawnSync } from 'node:child_process';
+import { gzipSync } from 'node:zlib';
 import { afterEach, describe, expect, it } from 'vitest';
 // @ts-expect-error — 스크립트(.mjs)는 타입 선언이 없다
 import { runFactContentProblems } from '../trace-runner.mjs';
 import {
   allureConfig,
   buildSummary,
+  embeddedScripts,
   externalRefs,
   formatStamp,
   parseRecordArgs,
@@ -28,7 +30,9 @@ import {
   scrubPaths,
   secretValues,
   secretValuesFromEnv,
+  scriptExternalLinks,
   stripAnalytics,
+  stripPoweredBy,
   summaryBaseName,
   traceIds,
   vitestOutcome,
@@ -1029,5 +1033,70 @@ describe('[TPF083-01] test:record 명령 — 통과 요약일 때만 종료 0(�
     expect(r.out).toContain('판정 통과');
     expect(r.status).toBe(0);
     expect(r.files).toHaveLength(2);
+  });
+});
+
+describe('[TP111C-S01] 보고서 하단 Powered by 외부 링크 — 묻힌 스크립트(gzip + base64)까지 풀어 지우고, 남으면 게시하지 않는다', () => {
+  const APP = 'const ee=()=>(0,$.Y)("div",{className:Q.QQ,children:(0,$.FD)("a",{href:"https://allurereport.org",target:"_blank",rel:"noreferrer",children:[(0,$.Y)(E.EY,{children:"Powered by"})]})});';
+  const single = (scripts: Record<string, string>, gz = true) => {
+    const enc = Object.fromEntries(Object.entries(scripts).map(([k, v]) => [k, (gz ? gzipSync(Buffer.from(v), { level: 9 }) : Buffer.from(v)).toString('base64')]));
+    return `<html><head></head><body><script id="allure-single-file-assets" type="application/json">${JSON.stringify(enc)}</script><script>boot()</script></body></html>`;
+  };
+
+  it('[TP111C-S01] 링크 속성(href · target · rel)만 지우고 글(Powered by)은 남긴다 — HTML 글 검사(externalRefs)는 원래도 못 본다(대조)', () => {
+    const html = single({ 'app-1.js': APP, 'x.js': 'const y=1;' });
+    expect(externalRefs(html)).toEqual([]);
+    expect(scriptExternalLinks(html)).toEqual(['app-1.js: https://allurereport.org']);
+    const r = stripPoweredBy(html);
+    expect(r.removed).toBe(1);
+    expect(scriptExternalLinks(r.html)).toEqual([]);
+    const app = embeddedScripts(r.html)['app-1.js'];
+    expect(app).toContain('(0,$.FD)("a",{children:[');
+    expect(app).toContain('Powered by');
+    expect(embeddedScripts(r.html)['x.js']).toBe('const y=1;');
+    expect(stripPoweredBy(single({ 'app-1.js': APP }, false)).removed).toBe(1);
+  });
+
+  it('[TP111C-S01] 지우기가 빗나간 꼴(판이 바뀐 경우)이나 다른 외부 링크는 남은 것으로 센다', () => {
+    const moved = single({ 'app-2.js': APP.replace('href:"https://allurereport.org"', 'href:"https://allurereport.org/docs"') });
+    expect(stripPoweredBy(moved).removed).toBe(0);
+    expect(scriptExternalLinks(stripPoweredBy(moved).html)).toEqual(['app-2.js: https://allurereport.org/docs']);
+    expect(scriptExternalLinks(single({ 'a.js': 'const u="see allurereport.org";' }))).toEqual(['a.js: allurereport.org']);
+    expect(scriptExternalLinks(single({ 'b.js': "x({href:'https://example.test/a'})" }))).toEqual(['b.js: https://example.test/a']);
+    expect(scriptExternalLinks('<html>묻힌 스크립트 없음</html>')).toEqual([]);
+  });
+
+  it('[TP111C-S01] 설치된 Allure Awesome 묶음으로 만든 한 파일 보고서 — 링크 1개를 지우고 남은 외부 링크 0(판이 바뀌면 실패)', async () => {
+    const sa = await import('@allurereport/plugin-api/static-assets');
+    const tar = new URL('../../node_modules/@allurereport/plugin-awesome/dist/static/report.tar', import.meta.url);
+    const assets = await sa.readReportStaticAssets(tar);
+    const mainJs = assets.manifest['main.js'];
+    const html = `<html><head></head><body>${sa.createSingleFileScripts(sa.selectReportStaticFiles(assets, undefined), mainJs)}</body></html>`;
+    expect(scriptExternalLinks(html)).toEqual([`${mainJs}: https://allurereport.org`]);
+    const r = stripPoweredBy(html);
+    expect(r.removed).toBe(1);
+    expect(scriptExternalLinks(r.html)).toEqual([]);
+    expect(externalRefs(r.html)).toEqual([]);
+  });
+
+  it('[TP111C-S01] publishReport: 지운 보고서만 게시 · 링크가 남는 보고서는 게시하지 않는다(최종 폴더 · 이력 그대로)', () => {
+    const h = mkdtempSync(join(tmpdir(), 'neodb-hist-s01-'));
+    try {
+      const gen = (html: string) => ({ config, output }: { config: string; output: string }) => {
+        const c = JSON.parse(readFileSync(config, 'utf8'));
+        mkdirSync(output, { recursive: true });
+        writeFileSync(join(output, 'index.html'), html);
+        writeFileSync(c.historyPath, `${JSON.stringify({ uuid: 'u', name: c.name })}\n`);
+        return 0;
+      };
+      const bad = single({ 'app-3.js': APP.replace('https://allurereport.org"', 'https://allurereport.org/x"') });
+      expect(() => publishReport({ hist: h, runId: 'r0', name: 'n0', generate: gen(bad) })).toThrow(/외부 링크가 남았다.*app-3\.js: https:\/\/allurereport\.org\/x/);
+      expect(existsSync(join(h, 'reports', 'r0'))).toBe(false);
+      const r = publishReport({ hist: h, runId: 'r1', name: 'n1', generate: gen(single({ 'app-1.js': APP })) });
+      expect(scriptExternalLinks(readFileSync(r.index, 'utf8'))).toEqual([]);
+      expect(embeddedScripts(readFileSync(r.index, 'utf8'))['app-1.js']).toContain('Powered by');
+    } finally {
+      rmSync(h, { recursive: true, force: true });
+    }
   });
 });

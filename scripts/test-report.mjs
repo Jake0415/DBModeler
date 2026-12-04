@@ -14,7 +14,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { pickLatestRun, publishReport } from './test-record-lib.mjs';
-import { neutralizeTraceDir } from './allure-trace-lib.mjs';
+import { traceGate } from './allure-trace-lib.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const fail = (msg) => { console.error(`test:report 실패 — ${msg}`); process.exit(1); };
@@ -25,9 +25,10 @@ const results = join(runsDir, runId, 'allure-results');
 if (!existsSync(results) || readdirSync(results).length === 0) fail(`Allure 결과가 없다: .trace/runs/${runId}/allure-results — npm run trace:test 를 다시 실행한다`);
 // F-069 — Playwright trace 첨부가 외부 뷰어(trace.playwright.dev) 버튼을 달지 않게 일반 zip 첨부로 바꾼다(trace:test 가 이미 바꿨으면 그대로).
 // 바꾼 뒤에도 trace 형식이 남으면 보고서를 만들지 않는다 — 내려받기는 남고, 로컬에서 npx playwright show-trace 로 연다.
-const traceFix = neutralizeTraceDir(results);
+// TP111C-02: Allure 가 읽는 모든 결과 파일(-globals.json · XML · 기타 JSON 포함)을 본다 — scripts/allure-trace-lib.mjs allureFileKind
+const { fix: traceFix, problem: traceProblem } = traceGate(results);
 if (traceFix.attachments) console.log(`Allure trace 첨부 ${traceFix.attachments}건을 일반 zip 첨부로 바꿨다(F-069)`);
-if (traceFix.remaining) fail(`Playwright trace 형식 첨부가 남았다(파일 ${traceFix.remaining}개 — 외부 trace 뷰어 버튼이 생긴다): .trace/runs/${runId}/allure-results`);
+if (traceProblem) fail(`${traceProblem}: .trace/runs/${runId}/allure-results`);
 let commit = '';
 try { commit = String(JSON.parse(readFileSync(join(runsDir, runId, 'meta.json'), 'utf8')).commit ?? '').slice(0, 7); } catch { /* meta 없음 — 이름에서 뺀다 */ }
 

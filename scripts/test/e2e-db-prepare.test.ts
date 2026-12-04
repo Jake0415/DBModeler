@@ -630,6 +630,21 @@ describe('F-184 (TP111A-07 ~ 10) — 게시 주소+포트 · db:seed:test 사전
     expect(r.includes(String.fromCharCode(27))).toBe(false);
   });
 
+  it.each([
+    ['낱말 줄 다음에 제어 문자 줄이 끼고 그 다음 줄이 값', `임시 비밀번호:\n\u0007진행\n${SECRET}\n`],
+    ['제어 문자 줄이 낱말을 품고(판별 불가) 다음 줄이 값', `\u0008password=\n${SECRET}\n`],
+    ['제어 문자 줄 뒤 같은 블록의 여러 줄', `\u0007x\n관리자\n${SECRET}\n`],
+  ])('[TP111C-06] redactSecrets: %s — 가림 상태를 잇고 판별 못 한 블록은 빈 줄까지 생략', (_t, text) => {
+    const r = redactSecrets(text);
+    expect(r).not.toContain(SECRET);
+    expect(r).toContain('[가림');
+  });
+
+  it('[TP111C-06] redactSecrets: 제어 문자 블록은 빈 줄에서 끝나고, 그 뒤 첫 줄은 가린 다음 나머지는 그대로', () => {
+    expect(redactSecrets('\u0007x\n관리자\n\n뒤 첫 줄\n대상 DB: neodb_gate\n'))
+      .toBe('[가림 — 제어 문자가 섞인 줄 생략]\n[가림 — 제어 문자 줄과 같은 블록이라 생략]\n\n[가림]\n대상 DB: neodb_gate\n');
+  });
+
   it('redactSecrets: 비밀번호와 상관없는 줄은 색 코드만 지우고 그대로 · 값이 같은 줄에 있으면 다음 줄은 그대로', () => {
     expect(redactSecrets('\u001b[32m마이그레이션을 적용했습니다\u001b[0m\n')).toBe('마이그레이션을 적용했습니다\n');
     expect(redactSecrets(`비밀번호: ${SECRET}\n대상 DB: neodb_gate_tpl\n`)).toBe('비밀번호: [가림]\n대상 DB: neodb_gate_tpl\n');

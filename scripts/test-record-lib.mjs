@@ -7,6 +7,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { parseEnv } from 'node:util';
+import { gunzipSync, gzipSync } from 'node:zlib';
 import { metaRunnerProblems, REQUIRED_RUNNERS, RUN_FACT_FILES, runFactContentProblems } from './trace-runner.mjs';
 
 export const GATES = ['G1', 'G5', 'G6'];
@@ -490,6 +491,58 @@ export const stripAnalytics = (html) => String(html)
   .replace(/[ \t]*<script\b[^>]*\bsrc=["']https?:\/\/www\.googletagmanager\.com\/[^"']*["'][^>]*>\s*<\/script>[ \t]*\r?\n?/gi, '')
   .replace(/[ \t]*<script>\s*window\.dataLayer\s*=\s*window\.dataLayer\s*\|\|\s*\[\];(?:(?!<\/script>)[\s\S])*<\/script>[ \t]*\r?\n?/g, '');
 
+/* ── TP111C-S01 — 보고서 화면의 외부 링크(하단 'Powered by' → https://allurereport.org) ──
+ * Allure Awesome 3.33.0 은 하단에 새 창으로 allurereport.org 를 여는 링크를 그린다(app-*.js 의 { href:"https://allurereport.org",
+ * target:"_blank", rel:"noreferrer" }). 끄는 설정이 없고(plugin-awesome model.d.ts 옵션에 없음), 한 파일 보고서(singleFile)는 스크립트를
+ * gzip + base64 로 <script id="allure-single-file-assets" type="application/json"> 안에 넣어(@allurereport/plugin-api singleFileAssets.js)
+ * HTML 글 검사(externalRefs)로는 보이지 않는다. 그래서 게시 전에 그 스크립트들을 풀어 링크 속성(href · target · rel)을 지우고(글만 남아 누를 수 없음)
+ * 다시 넣은 뒤, 풀어 본 스크립트에 allurereport.org · 객체 꼴 외부 링크(href:"http…")가 남으면 게시하지 않는다 — 판이 바뀌어 지우기가 빗나가도 막힌다. */
+const ASSETS_RE = /(<script id="allure-single-file-assets" type="application\/json">)([\s\S]*?)(<\/script>)/;
+const POWERED_BY = /href:"https:\/\/allurereport\.org\/?",(?:target:"_blank",)?(?:rel:"[^"]*",)?/g;
+const SCRIPT_LINK = /href\s*:\s*["'`](https?:\/\/[^"'`]+)["'`]/g;
+// stringifyForInlineScript(@allurereport/core-api static.js)와 같은 가림 — 스크립트 요소 안에서 끝나지 않게
+const inlineJson = (v) => JSON.stringify(v).replaceAll('<', '\\u003C').replaceAll('>', '\\u003E').replaceAll('&', '\\u0026')
+  .replaceAll('\u2028', '\\u2028').replaceAll('\u2029', '\\u2029');
+const decodeAsset = (b64) => {
+  const raw = Buffer.from(b64, 'base64');
+  return (raw[0] === 0x1f && raw[1] === 0x8b ? gunzipSync(raw) : raw).toString('utf8');
+};
+/** 한 파일 보고서에 묻힌 스크립트(파일 이름 → 글). 없으면 빈 객체 */
+export function embeddedScripts(html) {
+  const m = ASSETS_RE.exec(String(html));
+  if (!m) return {};
+  return Object.fromEntries(Object.entries(JSON.parse(m[2])).map(([k, v]) => [k, decodeAsset(String(v))]));
+}
+/** 'Powered by' 외부 링크 속성을 지운 HTML 과 지운 수 — 묻힌 스크립트가 없으면 그대로 */
+export function stripPoweredBy(html) {
+  const s = String(html);
+  const m = ASSETS_RE.exec(s);
+  if (!m) return { html: s, removed: 0 };
+  let removed = 0;
+  const assets = JSON.parse(m[2]);
+  for (const [k, v] of Object.entries(assets)) {
+    const raw = Buffer.from(String(v), 'base64');
+    const gz = raw[0] === 0x1f && raw[1] === 0x8b;
+    const text = (gz ? gunzipSync(raw) : raw).toString('utf8');
+    const n = (text.match(POWERED_BY) ?? []).length;
+    if (!n) continue;
+    removed += n;
+    const out = Buffer.from(text.replace(POWERED_BY, ''), 'utf8');
+    assets[k] = (gz ? gzipSync(out, { level: 9 }) : out).toString('base64');
+  }
+  if (!removed) return { html: s, removed: 0 };
+  return { html: s.slice(0, m.index) + m[1] + inlineJson(assets) + m[3] + s.slice(m.index + m[0].length), removed };
+}
+/** 묻힌 스크립트 안의 외부 링크 — allurereport.org 언급 전부 + 객체 꼴 링크(href:"http…") */
+export function scriptExternalLinks(html) {
+  const out = [];
+  for (const [name, text] of Object.entries(embeddedScripts(html))) {
+    for (const m of text.matchAll(SCRIPT_LINK)) out.push(`${name}: ${m[1]}`);
+    if (/allurereport\.org/i.test(text) && !out.some((x) => x.startsWith(`${name}: `) && /allurereport\.org/i.test(x))) out.push(`${name}: allurereport.org`);
+  }
+  return out;
+}
+
 /** 태그 속성(src · href)에 든 http(s) 주소 — 보고서를 열 때 자동으로 불러올 수 있는 외부 자원. 글(JSON · 스크립트 본문) 안의 주소는 세지 않는다. */
 export const externalRefs = (html) => [...String(html).matchAll(/<[a-z][^>]*?\s(?:src|href)\s*=\s*["'](https?:\/\/[^"']+)["']/gi)].map((m) => m[1]);
 
@@ -512,7 +565,8 @@ export function historyAppendProblem(before, after, name) {
 
 /**
  * test:report 게시 — 보고서와 이력을 임시 폴더(.test-history/.tmp-<실행>-*)에서 만든 뒤 검증하고 최종 위치로 옮긴다.
- * 검증: generate 종료 코드 0 · index.html 있음 · gtag 지운 뒤 외부 주소 0 · 이 실행의 이력 한 행 추가(historyAppendProblem).
+ * 검증: generate 종료 코드 0 · index.html 있음 · gtag 지운 뒤 외부 주소 0 · 'Powered by' 링크 지운 뒤 묻힌 스크립트의 외부 링크 0(TP111C-S01) ·
+ * 이 실행의 이력 한 행 추가(historyAppendProblem).
  * 하나라도 실패하면 reports/<실행> · history.jsonl 을 건드리지 않고(이력 옮기기가 실패하면 옮긴 보고서를 되돌림) 임시 폴더를 지운다 — 같은 실행을 다시 처리할 수 있다.
  * 되돌리기까지 실패하면 남은 폴더를 알리는 오류(leftover = true)를 던진다.
  * 게시에 필요한 조회(크기 · 줄 수 · 외부 주소)는 옮기기 전에 끝낸다. 두 산출물을 옮긴 뒤(게시 완료)의 임시 폴더 정리 실패는 게시 실패가 아니다 —
@@ -548,10 +602,13 @@ export function publishReport({ hist, runId, name, generate, fsOps = {} }) {
     if (status !== 0) throw new Error(`allure generate 종료 코드 ${status}`);
     const index = join(output, 'index.html');
     if (!existsSync(index)) throw new Error('보고서가 생기지 않았다(index.html 없음)');
-    const html = stripAnalytics(readFileSync(index, 'utf8'));
+    const html = stripPoweredBy(stripAnalytics(readFileSync(index, 'utf8'))).html;
     writeFileSync(index, html);
     const ext = externalRefs(html);
     if (ext.length) throw new Error(`보고서에 외부 주소가 남았다(열 때 외부 전송): ${ext.join(' · ')}`);
+    // TP111C-S01: 묻힌 스크립트가 그리는 외부 링크(누르면 외부 이동)도 남으면 게시하지 않는다
+    const links = scriptExternalLinks(html);
+    if (links.length) throw new Error(`보고서 스크립트에 외부 링크가 남았다(누르면 외부 이동 — Allure 판이 바뀌었으면 stripPoweredBy 를 다시 맞춘다): ${links.slice(0, 5).join(' · ')}`);
     const after = existsSync(tmpHistory) ? readFileSync(tmpHistory, 'utf8') : '';
     const problem = historyAppendProblem(before, after, name);
     if (problem) throw new Error(`이력 확인 실패 — ${problem}`);
