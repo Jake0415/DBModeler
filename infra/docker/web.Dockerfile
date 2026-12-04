@@ -42,11 +42,14 @@ RUN rm -rf /etc/nginx/conf.d /docker-entrypoint.d /docker-entrypoint.sh /usr/sha
  && install -d -m 0755 /usr/share/nginx/html /etc/nginx/neodb
 COPY infra/nginx/nginx.conf /etc/nginx/nginx.conf
 COPY infra/nginx/neodb/ /etc/nginx/neodb/
+# 80 → 443 이동 포트 조각을 /tmp에 만들고 nginx로 바뀌는 진입 스크립트(TP119-03 — NEODB_HTTPS_PORT)
+COPY infra/nginx/web-entrypoint.sh /usr/local/bin/neodb-web-entrypoint
 COPY --from=build /app/apps/web/dist/ /usr/share/nginx/html/
 # 빌드 PC의 줄 끝과 무관하게 LF · 설정과 화면 파일은 root 소유 읽기만(실행 UID 101이 고칠 수 없다)
-RUN sed -i 's/\r$//' /etc/nginx/nginx.conf /etc/nginx/neodb/*.conf \
- && chown -R root:root /etc/nginx /usr/share/nginx/html \
- && chmod -R a-w,a+rX /etc/nginx /usr/share/nginx/html
+RUN sed -i 's/\r$//' /etc/nginx/nginx.conf /etc/nginx/neodb/*.conf /usr/local/bin/neodb-web-entrypoint \
+ && chown -R root:root /etc/nginx /usr/share/nginx/html /usr/local/bin/neodb-web-entrypoint \
+ && chmod -R a-w,a+rX /etc/nginx /usr/share/nginx/html \
+ && chmod 0555 /usr/local/bin/neodb-web-entrypoint
 
 ARG VERSION=0.0.0-b00000000
 ARG REVISION=unknown
@@ -65,4 +68,5 @@ LABEL org.opencontainers.image.title="neodb/web" \
 USER 101:101
 EXPOSE 8080 8443
 STOPSIGNAL SIGQUIT
-ENTRYPOINT ["nginx", "-g", "daemon off;"]
+ENTRYPOINT ["/usr/local/bin/neodb-web-entrypoint"]
+CMD ["-g", "daemon off;"]

@@ -23,7 +23,8 @@ export function edgeFakes({ over, browser }: { over?: (r: EdgeReq, i: number) =>
   const answer = (r: EdgeReq): EdgeRes => {
     if (r.tls) return { ok: true, protocol: r.maxVersion === 'TLSv1.2' ? 'TLSv1.2' : 'TLSv1.3', alpn: r.alpn ? 'h2' : null, fingerprint256: FAKE_FP };
     const u = new URL(r.url!);
-    if (u.protocol === 'http:') return { status: 301, headers: { location: `https://127.0.0.1${u.pathname}${u.search}` }, body: '' };
+    // 80 → HTTPS 게시 포트(가짜 ports.https 18443 — 진입 스크립트가 NEODB_HTTPS_PORT로 만든 조각, TP119-03)
+    if (u.protocol === 'http:') return { status: 301, headers: { location: `https://127.0.0.1:18443${u.pathname}${u.search}` }, body: '' };
     const p = u.pathname;
     if (p === '/') return res(200, '<!DOCTYPE html><div id="root"></div><script type="module" crossorigin src="/assets/index-T19.js"></script>', { 'cache-control': 'no-cache' });
     if (p === '/dictionary/terms') return res(200, '<div id="root"></div>', { 'cache-control': 'no-cache' });
@@ -33,7 +34,7 @@ export function edgeFakes({ over, browser }: { over?: (r: EdgeReq, i: number) =>
     if (p === '/api/v1/auth/login' && String(r.body).includes('t19-nobody')) {
       wrongLogins++;
       return wrongLogins <= 10 ? res(401, '{"code":"unauthenticated","message":"ID 또는 비밀번호가 맞지 않습니다"}')
-        : res(429, '{"code":"rate_limited","message":"요청을 처리하지 않았습니다"}', { 'retry-after': '60' });
+        : res(429, '{"code":"rate_limited","message":"요청을 처리하지 않았습니다"}', { 'retry-after': '63' });
     }
     if (p === '/api/v1/auth/login') return res(200, '{"ok":true,"pwChangeRequired":false}', { 'set-cookie': 'neodb_sid=T19SESSION; Path=/; HttpOnly; Secure; SameSite=Lax' }, LOGIN_REQ_ID);
     if (p === '/api/v1/dictionary/t19-big') return res(413, '{"code":"payload_too_large","message":"요청을 보내지 않았습니다"}');
@@ -50,12 +51,19 @@ export function edgeFakes({ over, browser }: { over?: (r: EdgeReq, i: number) =>
     return { fingerprint256: FAKE_FP, key: FAKE_KEY };
   };
   const freePorts = (k: number) => [18443, 18080].slice(0, k);
-  return { edgeClient, browserProbe, certMaker, freePorts, calls };
+  // 가짜 시계 — sleep만큼만 흐른다(로그인 시간 경계를 기다리지 않고 판정)
+  let clock = 1_000_000;
+  const sleep = (ms: number) => { clock += ms; };
+  const now = () => clock;
+  return { edgeClient, browserProbe, certMaker, freePorts, calls, sleep, now };
 }
 
-/** nginx 접근 로그(JSON 한 줄씩) — 로그인 요청(LOGIN_REQ_ID)과 다른 요청 10줄 */
+/** nginx 접근 로그(JSON 한 줄씩) — 로그인 요청(LOGIN_REQ_ID)과 다른 요청 10줄 · 오류 응답(429 · 413 · 503 — 질의 없는 경로) 3줄 */
 export function accessLog(over: Record<string, unknown> = {}) {
   const lines = Array.from({ length: 10 }, (_, i) => JSON.stringify({ time: '2026-12-04T00:00:00+00:00', request_id: (i + 1).toString(16).padStart(32, 'c'), remote_addr: NGINX_PEER, method: 'GET', path: '/', status: 200 }));
+  for (const [path, status] of [['/api/v1/auth/login', 429], ['/api/v1/dictionary/t19-big', 413], ['/collab/t19-doc', 503]] as const) {
+    lines.push(JSON.stringify({ time: '2026-12-04T00:00:00+00:00', request_id: String(status).padStart(32, 'e'), remote_addr: NGINX_PEER, method: 'POST', path, status }));
+  }
   lines.push(JSON.stringify({ time: '2026-12-04T00:00:01+00:00', request_id: LOGIN_REQ_ID, remote_addr: NGINX_PEER, method: 'POST', path: '/api/v1/auth/login', status: 200, upstream: '10.231.1.2:4310', upstream_status: '200', ...over }));
   return `${lines.join('\n')}\n`;
 }

@@ -533,6 +533,12 @@ export function parseNginx(files, entry = NGINX_MAIN, depth = 0) {
         if (name === 'include') {
           const target = args[0];
           if (files[target] === undefined && target === '/etc/nginx/mime.types') continue;
+          if (target.includes('*')) {
+            // 글롭 — nginx처럼 맞는 파일이 없으면 건너뛰고, 있으면 이름 순으로(한 폴더 안 · * 는 / 를 넘지 않는다)
+            const re = new RegExp(`^${target.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '[^/]*')}$`);
+            for (const f of Object.keys(files).filter((k) => re.test(k)).sort()) out.push(...parseNginx(files, f, depth + 1));
+            continue;
+          }
           out.push(...parseNginx(files, target, depth + 1));
         } else out.push({ name, args });
       } else if (t.sym === '{') {
@@ -555,6 +561,46 @@ const ALL_SECURITY_HEADERS = ['Strict-Transport-Security', 'Content-Security-Pol
 const LOG_FORBIDDEN = ['$http_cookie', '$cookie_', '$http_authorization', '$request_uri', '$args', '$arg_', '$query_string', '$is_args', '$http_referer', '$request '];
 
 /**
+ * nginx limit_req(nodelay) 한 칸을 nginx 정수 계산 그대로 흉내 낸다(ngx_http_limit_req_module: rate = n·1000/척도 버림,
+ * excess = 앞 excess − rate·ms/1000 + 1000, burst·1000을 넘으면 거절 · 거절은 칸을 바꾸지 않는다). 빈 칸에서 ms마다 되는 만큼 보내는
+ * 가장 욕심 많은 출처로 — immediate: 같은 순간에 바로 통과하는 수, perWindow: 어떤 windowMs 구간에서든 통과하는 최대 수
+ * (빈 칸에서 시작할 때가 최대), refillMs: 칸을 다 쓴 뒤 하나가 다시 열리기까지. rate 꼴이 틀리면 null(TP119-02).
+ */
+export function limitReqWindow(rate, burst, windowMs = 60_000) {
+  const m = /^(\d+)r\/([sm])$/.exec(String(rate));
+  if (!m) return null;
+  const perMs = Math.floor((Number(m[1]) * 1000) / (m[2] === 'm' ? 60 : 1)); // nginx ctx->rate(1000배)
+  const limit = Number(burst) * 1000;
+  let excess = null;
+  let last = 0;
+  const tryAt = (t) => {
+    if (excess === null) { excess = 0; last = t; return true; }
+    const ms = t - last;
+    let e = excess - Math.floor((perMs * ms) / 1000) + 1000;
+    if (e < 0) e = 0;
+    if (e > limit) return false;
+    excess = e;
+    if (ms) last = t;
+    return true;
+  };
+  let immediate = 0;
+  while (tryAt(0)) immediate++;
+  let perWindow = immediate;
+  let refillMs = null;
+  for (let t = 1; t < Math.max(windowMs, 4 * 60 * 60 * 1000) && (t < windowMs || refillMs === null); t++) {
+    while (tryAt(t)) {
+      if (refillMs === null) refillMs = t;
+      if (t < windowMs) perWindow++;
+    }
+  }
+  return { immediate, perWindow, refillMs };
+}
+
+/** nginx 오류 로그 수준 — 낮은 것부터. 요청 처리 중의 줄(info ~ error)에는 원본 요청 줄 · Referer · 업스트림 주소가 붙는다(TP119-01) */
+const ERROR_LOG_LEVELS = ['debug', 'info', 'notice', 'warn', 'error', 'crit', 'alert', 'emerg'];
+const errorLogLevel = (d) => (d ? (ERROR_LOG_LEVELS.includes(d.args[1]) ? d.args[1] : 'error') : null);
+
+/**
  * nginx 설정(파일 표 — 저장소 또는 `nginx -T`)을 03 §4 요점으로 검사한다. 돌려주는 값 = 어긴 것 목록(비면 통과).
  */
 export function checkNginxConf(files) {
@@ -575,6 +621,20 @@ export function checkNginxConf(files) {
   if (argsOf(h, 'server_tokens')?.[0] !== 'off') bad('http', 'server_tokens off가 아닙니다(판 숨김)');
   for (const key of ['client_body_temp_path', 'proxy_temp_path']) if (!String(argsOf(h, key)?.[0] ?? '').startsWith('/tmp/')) bad('http', `${key}가 /tmp 아래가 아닙니다(읽기 전용 루트)`);
 
+  // 오류 로그(TP119-01 · 03 §8) — 요청 처리 중의 줄(info ~ error)에는 원본 요청 줄(질의) · Referer · 업스트림 주소가 붙고 형식을 바꿀 수 없다.
+  // http(없으면 main을 물려받음)는 crit 이상, server · location도 그보다 낮추지 않는다
+  const lowLevel = (lvl) => ERROR_LOG_LEVELS.indexOf(lvl) < ERROR_LOG_LEVELS.indexOf('crit');
+  const httpLevel = errorLogLevel(one(h, 'error_log')) ?? errorLogLevel(one(tree, 'error_log')) ?? 'error';
+  if (lowLevel(httpLevel)) bad('오류 로그', `http 수준 ${httpLevel} — crit보다 낮으면 429 · 413 · 502 등의 오류 줄에 원본 요청 줄(질의 문자열) · Referer가 stderr에 남습니다(error_log /dev/stderr crit)`);
+  const walkErrorLog = (children, where) => {
+    for (const d of find(children, 'error_log')) if (lowLevel(errorLogLevel(d))) bad('오류 로그', `${where} 수준 ${errorLogLevel(d)} — http의 crit보다 낮춰 요청 줄 · 질의가 남습니다`);
+    for (const l of find(children, 'location')) walkErrorLog(l.children, `위치 ${l.args.join(' ')}`);
+  };
+  for (const s of find(h, 'server')) {
+    const ls = find(s.children, 'listen').map((d) => d.args[0]).join(',');
+    walkErrorLog(s.children, /(^|:)8443$/.test(ls) ? '443 server' : /(^|:)8080$/.test(ls) ? '80 server' : `server ${ls}`);
+  }
+
   // 접근 로그 — 요청 ID 있음 · 쿠키 · 인증 · 질의 문자열 없음
   const formats = Object.fromEntries(find(h, 'log_format').map((d) => [d.args[0], d.args.slice(1).filter((a) => !a.startsWith('escape=')).join('')]));
   const access = find(h, 'access_log').filter((d) => d.args[0] !== 'off');
@@ -589,9 +649,10 @@ export function checkNginxConf(files) {
   // 속도 제한(03 §4)
   const zones = Object.fromEntries(find(h, 'limit_req_zone').map((d) => [String(d.args.find((x) => x.startsWith('zone=')) ?? '').replace(/^zone=/, '').split(':')[0],
     { key: d.args[0], rate: String(d.args.find((x) => x.startsWith('rate=')) ?? '').replace(/^rate=/, '') }]));
-  const loginZone = Object.entries(zones).find(([, z]) => z.rate === '10r/m')?.[0];
   const apiZone = Object.entries(zones).find(([, z]) => z.rate === '50r/s')?.[0];
-  if (!loginZone) bad('로그인 속도 제한', 'rate=10r/m인 limit_req_zone이 없습니다(출처 IP당 분당 10회)');
+  // 로그인 칸 = API 전체 칸이 아닌 것(로그인 위치에서 어느 칸을 쓰는지는 아래에서 본다)
+  const loginZone = Object.keys(zones).find((z) => z !== apiZone) ?? null;
+  if (!loginZone) bad('로그인 속도 제한', 'API 전체 칸 말고 로그인 limit_req_zone이 없습니다(출처 IP당 60초에 10회)');
   if (!apiZone) bad('API 속도 제한', 'rate=50r/s인 limit_req_zone이 없습니다(초당 50회)');
   for (const [name, z] of Object.entries(zones)) if (z.key !== '$binary_remote_addr') bad(`속도 제한 ${name}`, `키가 $binary_remote_addr(출처 IP)가 아닙니다(지금 ${z.key})`);
   if (argsOf(h, 'limit_req_status')?.[0] !== '429') bad('http', 'limit_req_status 429가 아닙니다');
@@ -618,6 +679,13 @@ export function checkNginxConf(files) {
     const onlyRedirect = locs.length > 0 && locs.every((l) => l.children.length === 1 && l.children[0].name === 'return' && l.children[0].args[0] === '301' && String(l.children[0].args[1]).startsWith('https://'))
       && !one(plain.children, 'root') && !one(plain.children, 'proxy_pass');
     if (!onlyRedirect) bad('80 → 443', '8080 server가 https로 301 이동만 하지 않습니다(화면 · API를 평문으로 내주면 안 됩니다)');
+    // 이동 주소의 포트 = HTTPS 게시 포트(TP119-03) — 진입 스크립트가 NEODB_HTTPS_PORT로 만든 조각(/tmp/neodb-runtime/*.conf)이 기본값("")을 덮는다
+    const target = String(locs[0]?.children[0]?.args[1] ?? '');
+    const hasDefault = find(plain.children, 'set').some((d) => d.args[0] === '$neodb_https_port_suffix');
+    const hasInclude = /include\s+\/tmp\/neodb-runtime\/\*\.conf\s*;/.test(String(files?.[NGINX_MAIN] ?? ''));
+    if (onlyRedirect && !(target.startsWith('https://$host$neodb_https_port_suffix') && hasDefault && hasInclude)) {
+      bad('80 → 443', `이동 주소(${target})에 HTTPS 게시 포트(set $neodb_https_port_suffix "" + include /tmp/neodb-runtime/*.conf — 진입 스크립트 조각)가 없습니다 — NEODB_HTTPS_PORT가 443이 아니면 엉뚱한 포트로 보냅니다`);
+    }
   }
 
   if (!tls) { bad('443', '8443 ssl을 듣는 server가 없습니다'); return out; }
@@ -704,7 +772,14 @@ export function checkNginxConf(files) {
   else if (!String(argsOf(api.children, 'proxy_pass')?.[0] ?? '').startsWith(`http://${apiUp?.[0] ?? '?'}`)) bad('위치 /api/', 'api 업스트림으로 보내지 않습니다');
   const login = loc((m) => m === '= /api/v1/auth/login');
   const ll = login ? limits(login.children).find((z) => z.zone === loginZone) : null;
-  if (!login || !ll || ll.burst !== 9 || !ll.nodelay) bad('로그인 속도 제한', `= /api/v1/auth/login 위치에 limit_req zone=${loginZone ?? '?'} burst=9 nodelay가 없습니다(10번까지 바로, 11번째 429)`);
+  if (!login || !ll || !ll.nodelay) bad('로그인 속도 제한', `= /api/v1/auth/login 위치에 limit_req zone=${loginZone ?? '?'} … nodelay가 없습니다(10번까지 바로, 11번째 429)`);
+  else {
+    // 출처 IP당 어떤 60초 구간에서도 10번 · 처음 10번은 바로(03 §4, TP119-02) — nginx 정수 계산 그대로 센다
+    const w = limitReqWindow(zones[loginZone]?.rate, ll.burst);
+    if (!w || w.immediate !== 10 || w.perWindow > 10) {
+      bad('로그인 속도 제한', `rate=${zones[loginZone]?.rate} burst=${ll.burst} — 처음 ${w?.immediate ?? '?'}번 바로 · 어떤 60초 구간에서 최대 ${w?.perWindow ?? '?'}번(처음 10번 바로 · 60초에 10번 이하여야 합니다)`);
+    }
+  }
   if (!loc((m) => m === '= /api/healthz')) bad('위치 = /api/healthz', '없습니다(api 살아 있음 프록시)');
 
   // SSE — 버퍼링 끔 · 1시간 · X-Accel-Buffering: no

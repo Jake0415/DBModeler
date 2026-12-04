@@ -196,6 +196,9 @@ services:
     container_name: ${COMPOSE_PROJECT_NAME}-web
     # 이미지의 nginx 사용자 — 비루트라 컨테이너 안에서는 8080 · 8443을 연다(1024 아래 포트를 열 권한을 주지 않는다)
     user: "101:101"
+    # 80 → 301 목적지 포트 = 아래 HTTPS 게시 포트(같은 변수, TP119-03). 진입 스크립트가 숫자만 받아 nginx 조각으로 쓴다
+    environment:
+      NEODB_HTTPS_PORT: ${NEODB_HTTPS_PORT:-443}
     # 인증서 · 키는 파일로만(03 §8) — UID 101 소유 · 0400으로 둔다
     secrets:
       - neodb-tls-cert

@@ -351,7 +351,7 @@ const kv = (text) => Object.fromEntries(String(text).split(/\r?\n/).map((l) => l
  */
 export function runComposeCheck({ exec, root, tag, projectPrefix = 'neodb-t18check', composeFiles = [COMPOSE_FILE], tmpRoot = tmpdir(), sleep = realSleep, hostProbe = defaultHostProbe,
   log = () => {}, upTimeoutSec = 300, devContainer = 'neodb-dev-postgres', now = new Date(), runSuffix = () => randomBytes(3).toString('hex'), interrupt = { signal: null },
-  edgeClient = defaultEdgeClient, browserProbe = defaultBrowserProbe, freePorts = defaultFreePorts, certMaker = makeTestCert }) {
+  edgeClient = defaultEdgeClient, browserProbe = defaultBrowserProbe, freePorts = defaultFreePorts, certMaker = makeTestCert, clock = Date.now }) {
   if (!TAG_RE.test(String(tag))) throw new Error(`태그가 <주.부.수정>-b<빌드일> 꼴이 아닙니다: ${tag}`);
   if (!/^neodb-[a-z0-9]+$/.test(String(projectPrefix)) || projectPrefix === 'neodb-dev') throw new Error(`시험 프로젝트 이름(접두사)은 neodb-<영문 소문자 · 숫자> 꼴이어야 합니다(운영 이름 neodb와 달라야 함): ${projectPrefix}`);
   const suffix = String(runSuffix() ?? '');
@@ -769,7 +769,7 @@ export function runComposeCheck({ exec, root, tag, projectPrefix = 'neodb-t18che
           '--user', '1000:1000', '--pull', 'never', '--entrypoint', 'node', apiRef, '-e', APP_FETCH_JS, Buffer.from(JSON.stringify(req)).toString('base64')]);
         try { return JSON.parse(r.stdout.trim().split(/\r?\n/).pop()); } catch { return { error: tail(r.stderr, 2) }; }
       };
-      runEdgeChecks({ d, psql, check, names, ports: { https: edge.NEODB_HTTPS_PORT, http: edge.NEODB_HTTP_PORT }, edge, cert, root, edgeClient, browserProbe, sleep, info, oneShotSecret, probeOnApp });
+      runEdgeChecks({ d, psql, check, names, ports: { https: edge.NEODB_HTTPS_PORT, http: edge.NEODB_HTTP_PORT }, edge, cert, root, edgeClient, browserProbe, sleep, now: clock, info, oneShotSecret, probeOnApp });
     });
   } catch (e) {
     results.push({ id: '중단', title: interrupt.signal ? `점검 중단(신호 ${interrupt.signal})` : '점검 중단', ok: false, checks: [{ name: '중단 이유', ok: false, detail: scrub(e.message) }] });

@@ -543,7 +543,7 @@ const nginxDump = () => ['nginx: the configuration file /etc/nginx/nginx.conf sy
 
 type Run = { ok: boolean; interrupted?: string | null; results: Step[]; info: any; tmpRoot: string; logs: string[]; failed: string[] };
 /** ⑩의 가짜 도구(정상 nginx) — 시험이 extra로 바꿀 수 있다 */
-const edgeDefaults = () => { const f = edgeFakes(); return { edgeClient: f.edgeClient, browserProbe: f.browserProbe, certMaker: f.certMaker, freePorts: f.freePorts }; };
+const edgeDefaults = () => { const f = edgeFakes(); return { edgeClient: f.edgeClient, browserProbe: f.browserProbe, certMaker: f.certMaker, freePorts: f.freePorts, sleep: f.sleep, clock: f.now }; };
 const run = (w: World, extra: Record<string, unknown> = {}): Run => {
   const tmpRoot = fresh('chk');
   const logs: string[] = [];

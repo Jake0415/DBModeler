@@ -148,7 +148,9 @@ export const ARGON2_JS = "import('@node-rs/argon2').then(async (m) => { console.
  *        root · edgeClient · browserProbe · sleep · info · oneShotSecret(이름, 값) · probeOnApp(대상) }
  */
 export function runEdgeChecks(ctx) {
-  const { d, psql, check, names, ports, edge, cert, root, edgeClient, browserProbe, sleep, info, oneShotSecret, probeOnApp } = ctx;
+  const { d, psql, check, names, ports, edge, cert, root, edgeClient, browserProbe, sleep, info, oneShotSecret, probeOnApp, now = Date.now } = ctx;
+  /** 시계가 at(ms)에 이를 때까지 기다린다 — 이미 지났으면 바로 */
+  const waitUntil = (at) => { const ms = at - now(); if (ms > 0) sleep(ms); };
   const web = names.web;
   const base = `https://127.0.0.1:${ports.https}`;
   const origin = { origin: base };
@@ -197,7 +199,13 @@ export function runEdgeChecks(ctx) {
   check('443 해시 파일(/assets/*.js): 200 · 오래 캐시(max-age ≥ 1년) · 없는 해시 파일은 404 · 소스 맵 없음',
     assetRes?.status === 200 && Number(/max-age=(\d+)/.exec(hv(assetRes, 'cache-control') ?? '')?.[1] ?? 0) >= 31536000 && missingAsset?.status === 404 && mapRes?.status === 404,
     `${asset} ${assetRes?.status} ${hv(assetRes, 'cache-control')} · 없는 파일 ${missingAsset?.status} · .map ${mapRes?.status}`);
-  check('80: 301 → https 같은 경로 · 질의(이동만)', redirect?.status === 301 && hv(redirect, 'location') === 'https://127.0.0.1/dictionary/terms?x=1', `${redirect?.status ?? redirect?.error} ${hv(redirect, 'location')}`);
+  // 이동할 곳 = 실제 HTTPS 게시 포트(443이면 생략, TP119-03) — 점검은 무작위 포트로 게시하므로 443으로 가면 틀린 것이다. 이동한 주소에도 실제로 가 본다
+  const wantLocation = `https://127.0.0.1${Number(ports.https) === 443 ? '' : `:${ports.https}`}/dictionary/terms?x=1`;
+  const gotLocation = hv(redirect, 'location');
+  const [followed] = redirect?.status === 301 && gotLocation ? send([{ url: gotLocation }]) : [null];
+  check(`80: 301 → ${wantLocation}(HTTPS 게시 포트 · 같은 경로 · 질의) · 이동한 주소가 화면 200`,
+    redirect?.status === 301 && gotLocation === wantLocation && followed?.status === 200 && /id="root"/.test(followed.body ?? ''),
+    `${redirect?.status ?? redirect?.error} ${gotLocation} → ${followed ? (followed.status ?? followed.error) : '따라가지 않음'}`);
   check('443 /api/healthz: api 프록시 200 {ok:true}', health?.status === 200 && json(health.body)?.ok === true, brief(health));
   for (const [name, res] of [['화면 /', home], ['/api/healthz', health], ['api 404', apiMissing]]) {
     const p = securityHeaderProblems(res);
@@ -206,18 +214,34 @@ export function runEdgeChecks(ctx) {
   check('api 404도 api의 JSON 오류(nginx가 가리지 않음)', apiMissing?.status === 404 && /"code"|"message"|"statusCode"/.test(apiMissing.body ?? ''), brief(apiMissing));
   check('요청 ID: 들어온 X-Request-Id는 버리고 nginx가 새로 만든다(32자 16진)', REQ_ID_RE.test(hv(home, 'x-request-id') ?? '') && hv(home, 'x-request-id') !== forgedId && hv(health, 'x-request-id') !== forgedId, `${hv(home, 'x-request-id')} · ${hv(health, 'x-request-id')}`);
 
-  // 4) 속도 제한 — 로그인 11번째 429(출처 IP당 분당 10회). 이 실행의 첫 로그인 요청들이다(제한 칸이 비어 있다)
+  // 4) 속도 제한 — 로그인 11번째 429(출처 IP당 어떤 60초 구간에서도 10회). 이 실행의 첫 로그인 요청들이다(제한 칸이 비어 있다)
   const wrong = JSON.stringify({ id: 't19-nobody', password: 'wrong-password-t19' });
+  // 오류 응답(429 · 413 · 503)에 싣는 표식 — 질의 문자열 · Referer. nginx 오류 로그 줄에는 요청 줄 · Referer가 붙으므로 stderr에 남는지 본다(TP119-01)
+  const errQuery = `t19e${randomBytes(6).toString('hex')}`;
+  const errRef = `t19r${randomBytes(6).toString('hex')}`;
+  const marked = { referer: `${base}/?r=${errRef}` };
+  const t0 = now();
   const burst = send(Array.from({ length: 11 }, () => ({ url: `${base}/api/v1/auth/login`, method: 'POST', headers: { 'content-type': 'application/json', ...origin }, body: wrong })));
   const codes = burst.map((r) => r?.status ?? r?.error);
   const last = burst[10];
   check('로그인 1 ~ 10번째는 api까지(401) · 11번째 429(nginx)', codes.slice(0, 10).every((c) => c === 401) && codes[10] === 429, codes.join(','));
   check('429 응답: JSON code rate_limited · Retry-After · 보안 헤더', last?.status === 429 && json(last.body)?.code === 'rate_limited' && Boolean(hv(last, 'retry-after')) && securityHeaderProblems(last).length === 0,
     `${brief(last)} retry-after=${hv(last, 'retry-after')} ${securityHeaderProblems(last).join(', ')}`);
+  // 시간 경계(TP119-02) — 처음 10번(t0부터) 뒤 6 · 30 · 59초에 다시 보내도 429(같은 60초 구간), 60초가 지난 뒤(마지막 통과 뒤 62.5초 — 1r/m 칸)는 허용(아래 8)의 시험 계정 로그인).
+  // 거절은 칸을 바꾸지 않는다(nginx) — 세 번 보내도 뒤 허용 시각은 그대로다. 시각은 보내기 직전 시계로 재고, 60초 밖에서 나간 시도는 통과로 세지 않는다
+  const t1 = now();
+  const boundary = [];
+  const attemptAt = (sec) => {
+    waitUntil(t0 + sec * 1000);
+    const at = now() - t0;
+    const [r] = send([{ url: `${base}/api/v1/auth/login?t19e=${errQuery}`, method: 'POST', headers: { 'content-type': 'application/json', ...marked, ...origin }, body: wrong }]);
+    boundary.push({ sec, at, status: r?.status ?? r?.error });
+  };
+  attemptAt(6);
 
   // 5) 본문 상한 — 업로드 경로 밖 3MB → 413(nginx JSON) · 업로드 경로(/api/v1/uploads/)는 20MB도 nginx가 막지 않는다(api가 답한다)
   const [big, upload] = send([
-    { url: `${base}/api/v1/dictionary/t19-big`, method: 'POST', headers: { 'content-type': 'application/json', ...origin }, bodySize: 3 * 1024 * 1024 },
+    { url: `${base}/api/v1/dictionary/t19-big?t19e=${errQuery}`, method: 'POST', headers: { 'content-type': 'application/json', ...marked, ...origin }, bodySize: 3 * 1024 * 1024 },
     { url: `${base}/api/v1/uploads/t19-probe`, method: 'POST', headers: { 'content-type': 'application/octet-stream', ...origin }, bodySize: 20 * 1024 * 1024, timeoutMs: 60000 },
   ]);
   check('업로드 경로 밖 3MB 본문 → 413 · JSON code payload_too_large · 보안 헤더', big?.status === 413 && json(big.body)?.code === 'payload_too_large' && securityHeaderProblems(big).length === 0, `${brief(big)} ${securityHeaderProblems(big ?? {}).join(', ')}`);
@@ -229,7 +253,7 @@ export function runEdgeChecks(ctx) {
   info.notes.push(`SSE: api에 /api/v1/events 경로가 아직 없어(응답 ${sse?.status}) 60초 이상 실제 유지는 확인하지 못했다 — nginx 쪽 버퍼링 끔 · 1시간은 설정값(nginx -T)과 응답 머리로 확인. SSE 경로가 생기는 작업에서 실제 유지 시험을 더한다`);
 
   // 7) WebSocket /collab — collab 서비스 없음 → 502가 아니라 설계한 503(JSON · Retry-After)
-  const [ws] = send([{ url: `${base}/collab/t19-doc`, headers: { connection: 'Upgrade', upgrade: 'websocket', 'sec-websocket-version': '13', 'sec-websocket-key': randomBytes(16).toString('base64'), ...origin } }]);
+  const [ws] = send([{ url: `${base}/collab/t19-doc?t19e=${errQuery}`, headers: { ...marked, connection: 'Upgrade', upgrade: 'websocket', 'sec-websocket-version': '13', 'sec-websocket-key': randomBytes(16).toString('base64'), ...origin } }]);
   check('WS /collab 업그레이드: collab 없음 → 503 code collab_unavailable · Retry-After 30 · 보안 헤더(502 아님)',
     ws?.status === 503 && json(ws.body)?.code === 'collab_unavailable' && hv(ws, 'retry-after') === '30' && securityHeaderProblems(ws).length === 0, `${brief(ws)} retry-after=${hv(ws, 'retry-after')}`);
 
@@ -239,10 +263,19 @@ export function runEdgeChecks(ctx) {
   const h = hash.stdout.trim();
   check('시험 계정 비밀번호 해시(argon2id — api 이미지)', hash.code === 0 && h.startsWith('$argon2id$'), tail(hash.stderr, 1));
   psql(`insert into iam.users (id, name, mail, pw_hash, pw_at) values ('t19probe', 'T19 점검', 't19probe@example.invalid', '${h.replace(/'/g, "''")}', now()); insert into iam.user_roles (user_id, role) values ('t19probe', 'admin')`);
-  sleep(7000); // 로그인 제한 칸 하나가 빌 때까지(분당 10회 = 6초에 하나)
+  // 4) 이어서 — 30 · 59초 시도, 그 다음 마지막 통과(t1) 뒤 63초(칸 하나가 다시 열리는 62.5초 + 여유)까지 기다린다
+  attemptAt(30);
+  attemptAt(59);
+  check('로그인 시간 경계: 처음 10번 뒤 6 · 30 · 59초에 429(같은 60초 구간 — 11번째부터 거절)',
+    boundary.length === 3 && boundary.every((b) => b.status === 429 && b.at < 60_000),
+    boundary.map((b) => `${b.sec}초 → ${b.status}(실제 ${(b.at / 1000).toFixed(1)}초${b.at >= 60_000 ? ' — 60초 밖' : ''})`).join(' · '));
+  waitUntil(t1 + 63_000);
   const forged = '203.0.113.9';
   const login = JSON.stringify({ id: 't19probe', password: pw });
+  const loginAt = now() - t1;
   const [viaNginx] = send([{ url: `${base}/api/v1/auth/login`, method: 'POST', headers: { 'content-type': 'application/json', 'x-forwarded-for': `${forged}, 198.51.100.7`, 'x-real-ip': forged, ...origin }, body: login }]);
+  check('로그인 시간 경계: 60초가 지난 뒤(마지막 통과 뒤 62.5초 이상) 다시 허용 — 시험 계정 로그인 200',
+    viaNginx?.status === 200 && loginAt >= 62_500, `마지막 통과 뒤 ${(loginAt / 1000).toFixed(1)}초 → ${viaNginx?.status ?? viaNginx?.error}`);
   const cookie = /^([^=;]+)=([^;]+)/.exec(String(hv(viaNginx, 'set-cookie') ?? ''));
   check('nginx 경유 로그인 200 · 세션 쿠키(Secure · HttpOnly)', viaNginx?.status === 200 && Boolean(cookie) && /Secure/i.test(hv(viaNginx, 'set-cookie') ?? '') && /HttpOnly/i.test(hv(viaNginx, 'set-cookie') ?? ''), brief(viaNginx));
   const reqId = hv(viaNginx, 'x-request-id');
@@ -257,6 +290,16 @@ export function runEdgeChecks(ctx) {
   info.notes.push('요청 ID: api는 아직 요청 로그를 남기지 않아(apps/api — Nest logger만, 요청 줄 없음) ‘api 로그와 같은 값’은 확인하지 못했다 — nginx가 X-Request-Id를 api로 넘기는 것은 설정(nginx -T: proxy_set_header X-Request-Id $request_id)으로, 응답 · 접근 로그가 같은 값인 것은 실제 요청으로 확인. api 요청 로그(요청 ID 포함)는 BE 후속');
   const leaked = [forgedId, secretQuery, secretAuth, secretCookie, pw].filter((v) => logs.stdout.includes(v) || logs.stderr.includes(v));
   check('접근 로그: JSON 한 줄씩 · 질의 문자열 · Authorization · 쿠키 · 비밀번호 · 위조 요청 ID 없음', lines.length >= 10 && leaked.length === 0, `줄 ${lines.length} · 들어간 값 ${leaked.length}개`);
+  // 오류 응답 경로(TP119-01) — 429(로그인 시간 경계 3번) · 413(3MB) · 503(/collab 업스트림 없음)에 실은 질의 · Referer 표식이 stdout · stderr 어디에도 없다.
+  // 오류 응답이 실제로 나갔을 때만 센다(안 나갔으면 오류 로그 줄도 없어 통과가 아니다). 접근 로그에는 그 상태 코드가 남는다(제한 발생 신호)
+  const marks = [errQuery, errRef];
+  const inOut = marks.filter((v) => logs.stdout.includes(v)).length;
+  const inErr = marks.filter((v) => logs.stderr.includes(v)).length;
+  const errSent = boundary.some((b) => b.status === 429) && big?.status === 413 && ws?.status === 503;
+  const errLogged = [429, 413, 503].filter((s) => lines.some((l) => l.status === s));
+  check('오류 응답(429 · 413 · 503)의 질의 · Referer 표식이 nginx 로그에 없음 — stdout · stderr(오류 로그에 요청 줄이 남지 않음) · 상태 코드는 접근 로그에 남음',
+    logs.code === 0 && errSent && inOut === 0 && inErr === 0 && errLogged.length === 3,
+    `stdout ${inOut} · stderr ${inErr} · 보낸 오류 ${boundary.map((b) => b.status).join('/')} · ${big?.status} · ${ws?.status} · 접근 로그 상태 ${errLogged.join(', ') || '없음'}`);
 
   // 신뢰 목록 밖(net-app의 다른 컨테이너)에서 api로 바로 보낸 XFF도 무시된다(req.ip = 실제 연결 주소)
   const direct = probeOnApp({ url: 'http://api:4310/api/v1/auth/login', method: 'POST', headers: { 'content-type': 'application/json', 'x-forwarded-for': forged }, body: login });

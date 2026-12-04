@@ -441,6 +441,9 @@ describe('[T-P1-19] neodb-web — compose 정책(03 §4 · §5.1 · §5.2 · §1
     const cfg = JSON.parse(r.stdout);
     expect(cfg.services.api.environment.NEODB_TRUST_PROXY).toBe('10.231.77.5');
     expect(cfg.services.web.ports.map((p: any) => `${p.host_ip}:${p.published}->${p.target}`).sort()).toEqual(['127.0.0.1:18080->8080', '127.0.0.1:18443->8443']);
+    // 80 → 301 목적지 포트 = HTTPS 게시 포트(같은 변수, TP119-03)
+    expect(cfg.services.web.environment).toEqual({ NEODB_HTTPS_PORT: '18443' });
+    expect(loadConfig().services.web.environment).toEqual({ NEODB_HTTPS_PORT: '443' });
     expect(policy(cfg)).toEqual([]);
   });
 
@@ -479,7 +482,11 @@ describe('[T-P1-19] neodb-web — compose 정책(03 §4 · §5.1 · §5.2 · §1
     expect(text).not.toMatch(/^#\s*syntax=/m);
     expect(text).toMatch(/find dist -name '\*\.map' -delete/);
     expect(text).toMatch(/<script>/);
-    expect(text).toMatch(/ENTRYPOINT \["nginx", "-g", "daemon off;"\]/);
+    // 진입 스크립트가 NEODB_HTTPS_PORT로 80→443 이동 조각을 /tmp에 만든 뒤 nginx로 바뀐다(exec — PID 1 = nginx, TP119-03)
+    expect(text).toMatch(/COPY infra\/nginx\/web-entrypoint\.sh \/usr\/local\/bin\/neodb-web-entrypoint/);
+    expect(text).toMatch(/chmod 0555 \/usr\/local\/bin\/neodb-web-entrypoint/);
+    expect(text).toMatch(/ENTRYPOINT \["\/usr\/local\/bin\/neodb-web-entrypoint"\]\nCMD \["-g", "daemon off;"\]/);
+    expect(read('infra/nginx/web-entrypoint.sh')).toMatch(/exec nginx "\$@"\s*$/);
     expect(text).toMatch(/COPY infra\/nginx\/nginx\.conf \/etc\/nginx\/nginx\.conf/);
   });
 
