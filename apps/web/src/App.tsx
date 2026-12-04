@@ -12,16 +12,13 @@ import { LoginPage } from './pages/LoginPage';
 import { HomePage } from './pages/home/HomePage';
 import { MyPage } from './pages/mypage/MyPage';
 import { ScreenPlaceholder } from './pages/Placeholders';
+import { AuditPage } from './pages/audit/AuditPage';
+import { AUDIT_NEED, AUDIT_WHAT } from './pages/audit/filters';
 import { SettingsPage } from './pages/settings/SettingsPage';
-import { SCREENS } from './screens';
+import { SETTINGS_NEED, SETTINGS_WHAT } from './pages/settings/userRules';
+import { SCREENS, type Screen } from './screens';
+import { RequirePerm } from './session/RequirePerm';
 import { SessionGate } from './session/SessionGate';
-
-/** 내용을 채운 화면 — 나머지는 자리(ScreenPlaceholder) */
-const PAGES: Readonly<Record<string, () => ReactNode>> = {
-  '/': () => <HomePage />,
-  '/mypage': () => <MyPage />,
-  '/settings': () => <SettingsPage />,
-};
 
 export function AppProviders(props: { api: ApiClient; queryClient: QueryClient; today?: () => string; children: ReactNode }) {
   return (
@@ -33,6 +30,25 @@ export function AppProviders(props: { api: ApiClient; queryClient: QueryClient; 
   );
 }
 
+/** 화면 경로의 내용 — 만든 화면은 그 컴포넌트(권한 가드 F-190 포함), 나머지는 빈 자리 */
+function screenElement(s: Screen): ReactNode {
+  if (s.path === '/') return <HomePage />;
+  if (s.path === '/mypage') return <MyPage />;
+  if (s.path === '/settings')
+    return (
+      <RequirePerm perm="settings" need={SETTINGS_NEED} what={SETTINGS_WHAT}>
+        <SettingsPage />
+      </RequirePerm>
+    );
+  if (s.path === '/audit')
+    return (
+      <RequirePerm perm="audit.view" need={AUDIT_NEED} what={AUDIT_WHAT}>
+        <AuditPage />
+      </RequirePerm>
+    );
+  return <ScreenPlaceholder screen={s} />;
+}
+
 export function AppRoutes() {
   return (
     <Routes>
@@ -40,7 +56,7 @@ export function AppRoutes() {
       <Route path="/error" element={<ErrorPage />} />
       <Route element={<SessionGate />}>
         {SCREENS.map((s) => (
-          <Route key={s.path} path={s.path} element={PAGES[s.path]?.() ?? <ScreenPlaceholder screen={s} />} />
+          <Route key={s.path} path={s.path} element={screenElement(s)} />
         ))}
         <Route path="*" element={<Navigate to="/error?code=404" replace />} />
       </Route>

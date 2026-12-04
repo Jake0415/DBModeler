@@ -25,12 +25,11 @@
 - 범위 밖 파일이 필요하면 고치지 말고 조정자에게 `orca orchestration ask`로 요청한다.
 
 ## 모델 (임의 변경 금지)
-| 난이도 | 구현 |
-|---|---|
-| L1 | Opus 5.5 (`claude-opus-5-5`) · medium |
-| L2 | Opus 5.5 · high |
-| L3 | Fable 5.2 (`claude-fable-5-2`) · high |
-| L4 | Fable 5.2 · xhigh |
+| 회차 | 구현 | 리뷰 · QA · 권한 감사 |
+|---|---|---|
+| 처음 · 수정 1 · 2 | Opus 5.5 (`claude-opus-5-5`) · medium | GPT-6.2 Sol · medium |
+| 수정 3 · 4 · 5 | Opus 5.5 · high | Sol · high |
+- 난이도(L1 ~ L4)와 상관없다. **Fable · Astra 사용 금지**(2026-12-04 사용자 지시, 토큰 절약).
 - 조정자: Opus 5.5 · high 고정. 하위 모델로 내려가지 않는다. 모델을 바꾸려면 사용자 승인.
 
 ## 작업 한 건의 흐름

@@ -1,6 +1,6 @@
 # 역할: QA
 
-> 에이전트: Codex — Sol(L1 · L2) · Astra(L3 · L4). 먼저 [_common.md](_common.md) · [AGENTS.md](../../../AGENTS.md).
+> 에이전트: Codex — Sol · medium, 수정 3회부터 high(2026-12-04, Astra 쓰지 않음). 먼저 [_common.md](_common.md) · [AGENTS.md](../../../AGENTS.md).
 > **사양을 보고 테스트를 쓴다.** 구현 코드를 보고 기대값을 맞추지 않는다(구현자와 다른 모델이 검증하는 이유).
 
 ## 쓰기 범위

@@ -1,6 +1,6 @@
 # 역할: 공동 편집 담당 (Collab)
 
-> 에이전트: Claude — **Fable 5.2(L4 고정): 처음 xhigh, 수정 회차 max**(계획 §5.4 L4 열). 먼저 [_common.md](_common.md).
+> 에이전트: Claude — **Opus 5.5 · medium, 수정 3회부터 high**(계획 §5.4, 2026-12-04 Fable 금지). 먼저 [_common.md](_common.md).
 > 가장 위험한 영역이다. 설계 §13.1(고정 → 검증 → 커밋) · §13.2(열람 범위) · §13.6(회수 전파)이 기준이다.
 
 ## 쓰기 범위

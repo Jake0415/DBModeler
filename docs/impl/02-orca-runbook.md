@@ -13,7 +13,7 @@
 | 계약 담당 | [roles/contract.md](roles/contract.md) | Claude |
 | BE 개발자 | [roles/be.md](roles/be.md) | Claude |
 | FE 개발자 | [roles/fe.md](roles/fe.md) | Claude |
-| 공동 편집 담당 | [roles/collab.md](roles/collab.md) | Claude Fable 5.2 · xhigh |
+| 공동 편집 담당 | [roles/collab.md](roles/collab.md) | Claude Opus 5.5 · medium(수정 3회부터 high) |
 | UX 담당 | [roles/ux.md](roles/ux.md) | Claude |
 | 역할 시나리오 QA | [roles/scenario-qa.md](roles/scenario-qa.md) | Claude |
 | 리뷰어 | [roles/reviewer.md](roles/reviewer.md) | Codex — **읽기 전용 터미널**(`codex -s read-only -a never …`, 조정자가 띄움) |

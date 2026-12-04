@@ -1,6 +1,6 @@
 # 역할: BE 개발자
 
-> 에이전트: Claude — Opus 5.5(L1 · L2) · Fable 5.2(L3 · L4). 먼저 [_common.md](_common.md).
+> 에이전트: Claude — Opus 5.5 · medium, 수정 3회부터 high(2026-12-04, Fable 금지). 먼저 [_common.md](_common.md).
 
 ## 쓰기 범위
 - `apps/api` · `apps/worker` (지시서 범위 안)

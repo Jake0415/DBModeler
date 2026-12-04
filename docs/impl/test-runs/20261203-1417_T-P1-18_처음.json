@@ -1,0 +1,48 @@
+{
+ "schema": 2,
+ "file": "20261203-1417_T-P1-18_처음",
+ "run": "2026-12-03T05-17-42-754Z",
+ "at": "2026-12-03T05:17:42.756Z",
+ "finishedAt": "2026-12-03T05:19:27.071Z",
+ "durationSec": 104.3,
+ "commit": "068bf1467149bbbbf7eccb8851081614adaedc41",
+ "dirty": false,
+ "changedDuringRun": false,
+ "inputsHash": "8f861cea65c96c004031c3fe93c97ba9b2dfe8e89a6bb6da6ac6668831fe376f",
+ "gate": "G1",
+ "task": "T-P1-18",
+ "phase": null,
+ "round": "처음",
+ "model": "claude-fable-5-2 · high",
+ "verdict": "통과",
+ "totals": {
+  "passed": 1129,
+  "failed": 0,
+  "skipped": 0,
+  "notRun": 0,
+  "flaky": 0
+ },
+ "runners": {
+  "vitest": {
+   "exitCode": 0,
+   "result": true,
+   "passed": 995,
+   "failed": 0,
+   "skipped": 0,
+   "notRun": 0,
+   "flaky": 0
+  },
+  "integration": {
+   "exitCode": 0,
+   "result": true,
+   "passed": 134,
+   "failed": 0,
+   "skipped": 0,
+   "notRun": 0,
+   "flaky": 0
+  }
+ },
+ "failures": [],
+ "flakyAttempts": [],
+ "problems": []
+}

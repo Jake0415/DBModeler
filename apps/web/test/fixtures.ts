@@ -1,5 +1,5 @@
 // 시험용 Me — packages/domain TEST_ACCOUNTS(시드와 같은 목록)에서 만든다. 서버(authGetMe)가 주는 모양 그대로.
-import type { Me, UserItem } from '@neodb/api-client';
+import type { AuditListItem, Me, UserItem } from '@neodb/api-client';
 import { TEST_ACCOUNTS } from '@neodb/domain';
 
 export const TODAY = '2026-12-03';
@@ -51,4 +51,22 @@ export const userItem = (o: Partial<UserItem> & { id: string }): UserItem => ({
   createdAt: '2026-10-01T00:00:00.000Z',
   lastLogin: null,
   ...o,
+});
+
+/** 감사 목록 항목 하나 — 서버(auditLogListEvents)가 주는 모양 */
+export const auditItem = (over: Partial<AuditListItem> = {}): AuditListItem => ({
+  id: 'a1',
+  at: '2026-12-03T01:02:03.123456Z',
+  actor: { id: 'tda', name: '시험 DA' },
+  act: '로그인',
+  target: 'tda',
+  why: '',
+  kind: 'role',
+  category: 'work',
+  result: 'ok',
+  for: null,
+  sysCode: null,
+  ip: '127.0.0.1',
+  changed: [],
+  ...over,
 });

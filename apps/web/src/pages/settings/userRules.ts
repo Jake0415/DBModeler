@@ -278,3 +278,7 @@ export function localDay(iso: string | null): string {
   const d = new Date(iso);
   return Number.isNaN(d.getTime()) ? '—' : localToday(d);
 }
+
+/** 설정 진입 가드(F-190)의 오류 화면 글 — 목업 settings.html 204줄 `need=Admin&what=설정` 그대로(PERMS settings 역할과 같은지는 시험으로 묶는다) */
+export const SETTINGS_NEED = 'Admin';
+export const SETTINGS_WHAT = '설정';

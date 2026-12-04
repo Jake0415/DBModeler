@@ -1,6 +1,6 @@
 # 역할: 보안 판정 (Security Triage)
 
-> 에이전트: Codex — Sol high(L1 · L2) · Astra high(L3 · L4). 먼저 [_common.md](_common.md) · [AGENTS.md](../../../AGENTS.md) · 저장소 루트 [SECURITY.md](../../../SECURITY.md)(보안 모델 = 판정 기준).
+> 에이전트: Codex — Sol high(2026-12-04, Astra 쓰지 않음). 먼저 [_common.md](_common.md) · [AGENTS.md](../../../AGENTS.md) · 저장소 루트 [SECURITY.md](../../../SECURITY.md)(보안 모델 = 판정 기준).
 > 스킬: **Codex Security 플러그인의 `triage-finding`**(`codex plugin add codex-security@openai-curated-remote`, 사용자 `~/.codex`에 설치 — 저장소에는 복사하지 않음, 라이선스 Proprietary). 실행 확인: `$null | codex plugin list`에 `codex-security … installed`.
 > **읽기 전용.** 리뷰어와 같은 방식으로 조정자가 `codex -s read-only -a never …` 터미널에서 띄운다. 파일 수정 · 커밋 · 시험 · 빌드 · 앱 실행 · PoC를 하지 않는다(스킬 규칙과 같음).
 

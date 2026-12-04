@@ -43,12 +43,12 @@
 ## 4. 배정 — 역할 · 모델 · effort
 | 역할(지시서) | 에이전트 | L1 | L2 | L3 | L4 |
 |---|---|---|---|---|---|
-| contract · be · fe · ux · scenario-qa | claude | `claude-opus-5-5` medium | `claude-opus-5-5` high | `claude-fable-5-2` high | `claude-fable-5-2` xhigh |
-| collab | claude | — | — | — | `claude-fable-5-2` xhigh(처음) · max(수정) |
-| qa · rbac-auditor | codex(Orca 기본 설정: 대신 승인) | `gpt-6.2-sol` low | `gpt-6.2-sol` medium | `gpt-6.2-astra` high | `gpt-6.2-astra` xhigh |
+| contract · be · fe · ux · scenario-qa · collab | claude | `claude-opus-5-5` medium | 같음 | 같음 | 같음 |
+| qa · rbac-auditor | codex(Orca 기본 설정: 대신 승인) | `gpt-6.2-sol` medium | 같음 | 같음 | 같음 |
 | reviewer | codex **읽기 전용 터미널**(아래) | 같음 | 같음 | 같음 | 같음 |
-| security-triage | codex **읽기 전용 터미널**(리뷰어와 같은 방법) + 플러그인 `codex-security`(`triage-finding`) | `gpt-6.2-sol` high | `gpt-6.2-sol` high | `gpt-6.2-astra` high | `gpt-6.2-astra` high |
+| security-triage | codex **읽기 전용 터미널**(리뷰어와 같은 방법) + 플러그인 `codex-security`(`triage-finding`) | `gpt-6.2-sol` high | 같음 | 같음 | 같음 |
 
+- **2026-12-04 사용자 지시**: Fable · Astra 쓰지 않는다. 처음 = Opus medium · Sol medium, **수정 3회부터 high**(계획 §5.4).
 - 매번 `--model` · `--effort`를 명시한다(기본값에 기대지 않는다).
 - **구현 작업**: `orca orchestration worker-start --environment local --task <id> --worktree new-child --name <작업ID 소문자> --agent claude --model … --effort … --setup run`. 새 worktree의 설정 스크립트가 전용 DB · 포트 · 시험 계정을 만든다. 브랜치는 Orca 기본 이름(`Jake0415/<name>`)이 된다 — **실제 브랜치 이름을 progress에 적는다**.
 - **보안 판정(security-triage, 읽기 전용)**: 리뷰 · 권한 감사 · QA의 **보안 지적이 치명 · 높음**이거나 구현자가 이견을 낼 때, `npm audit` · CVE가 있을 때, 묶음 끝 반론 리뷰의 보안 지적에만 띄운다([security-triage.md](security-triage.md)). 띄우는 법은 리뷰어와 같고(터미널 제목 `triage-<작업ID>`), 리뷰 Task 지시서 대신 **발견 사항 원문 목록 + 검토 SHA**를 넣는다. 결과: `confirmed` = 막는 실패(수정 배정) · `not_actionable` = 기각(근거 기록) · `needs_review` = QA · 권한 감사에 동적 확인 배정.
@@ -58,7 +58,7 @@
   3. `orca orchestration worker-start --environment local --task <리뷰 Task> --terminal <handle> --json`
   - 리뷰 뒤 그 worktree의 `git status` · `HEAD`가 리뷰 전과 같은지 확인한다.
   - 읽기 전용 샌드박스 때문에 리뷰어의 `worker_done` 전송이 막힐 수 있다. 띄운 뒤 `check --wait --timeout-ms 1800000`(30분)으로 기다리고, 시간 안에 완료 메일이 없으면 `orca orchestration worker-read --dispatch <id>`로 마지막 출력(보고 형식)을 읽어 결과로 확정하고 progress에 ‘보고 = 출력에서 읽음’으로 적는다. 출력에도 보고가 없으면 같은 리뷰를 한 번 다시 띄우고, 또 없으면 사람에게 알린다.
-- **동시 실행 3~4개, Fable · Astra 동시 2개.** 여러 개는 스킬의 병렬 시작 방법(PowerShell)으로 한 번에 띄운다.
+- **동시 실행 3~4개.** 여러 개는 스킬의 병렬 시작 방법(PowerShell)으로 한 번에 띄운다.
 - 띄운 뒤에는 턴을 끝내고 기다린다. Orca가 `worker_done` · `question` · `escalation`으로 깨운다.
 
 ## 5. 작업 한 건의 흐름 (계획 §4)
@@ -72,7 +72,7 @@
    - 구현 작업 자체가 `failed`로 끝났을 때: `worker-start --task <같은 Task> --retry-of <앞 dispatch> --worktree <같은 worktree> --agent claude --model <상향> --effort <상향>`.
    - 구현은 `succeeded`였지만 리뷰 · UX · E2E · 권한 감사가 막는 실패를 냈을 때: **수정 Task를 새로 만든다**(`task-create --spec-file <수정 지시서>`, 제목 `<작업ID> 수정 n`, 지시서 ‘앞 회차’에 고칠 지적 · 근거 · 직전 검토 SHA) → `worker-start --task <수정 Task> --worktree <같은 구현 worktree> --agent claude --model <상향> --effort <상향>`. 원래 작업에 걸린 뒤 작업(검증 · 다음 작업)은 수정 Task가 끝날 때까지 대기시킨다. 모델을 바꿀 필요가 없을 때만 `send --to dispatch:<id>` 후속 메일을 써도 된다.
    - 회차는 원래 작업 ID 기준으로 합산해 progress에 적는다. 그 뒤 **재리뷰는 이전 지적 + 고친 부분만**(지시서에 직전 검토 SHA), 실패했던 검증만 다시 돌린다.
-4. **상향**(계획 §5.4): 수정 1 = effort 한 단계↑, 수정 2 = Fable/Astra high, 수정 3 = Fable/Astra xhigh, 수정 4 · 5 = Fable max / Astra xhigh. L3 · L4는 표대로. 같은 실패가 두 번 똑같으면 바로 Fable/Astra.
+4. **상향**(계획 §5.4): 처음 · 수정 1 · 2 = Opus medium / Sol medium, **수정 3 · 4 · 5 = Opus high / Sol high**. 난이도와 상관없다. Fable · Astra 쓰지 않음.
 5. **수정 3회 뒤 원인 점검**(계획 §5.5): 나아지는 중이면 4 · 5회, 아니면 사양 · 계약 · 크기 · 환경 · 의견 충돌에 맞게 중단하고 다른 처리.
 6. **5회 뒤 자체 결정** → `docs/impl/decisions/D-<번호>-<작업ID>.md`([양식](../decisions/D-000-template.md)) + progress ‘확인 필요’. 금지 영역은 보류만. 결정별 다음 동작:
    - 채택: 남은 지적을 후속에 올리고 나머지 병합 조건을 확인한 뒤 병합

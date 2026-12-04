@@ -1,6 +1,8 @@
 // 설정 › 사용자 · 역할(SC-42) 화면 규칙 — 목업 settings.html 517줄 stBadge · 574 ~ 581줄 목록 · 584줄 fmtPhone · 586 ~ 607줄 problems ·
 // 665 ~ 713줄 저장(바뀐 칸만 보냄). 순수 함수라 화면 없이 시험한다.
 import { describe, expect, it } from 'vitest';
+import { ROLE_NAME } from '@neodb/domain';
+import { PERMS } from '@neodb/rules';
 import { userItem as user } from './fixtures';
 import {
   ALL_NOTE,
@@ -11,6 +13,8 @@ import {
   fmtPhone,
   formOf,
   formProblems,
+  SETTINGS_NEED,
+  SETTINGS_WHAT,
   localDay,
   patchOf,
   permLines,
@@ -223,5 +227,13 @@ describe('날짜 표시 — 서버 시각(ISO)을 이 브라우저의 날짜로'
     const want = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
     expect(localDay(iso)).toBe(want);
     expect(localDay(null)).toBe('—');
+  });
+});
+
+describe('설정 진입 가드 글 — F-190', () => {
+  it('[BH-settings-001] need ‘Admin’은 PERMS settings 역할을 ROLE_NAME으로 바꾼 것과 같다', () => {
+    const perm = PERMS.find((p) => p.id === 'settings')!;
+    expect(perm.roles.map((r) => (r === '*' ? r : ROLE_NAME[r])).join(' · ')).toBe(SETTINGS_NEED);
+    expect(SETTINGS_WHAT).toBe('설정');
   });
 });

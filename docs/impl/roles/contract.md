@@ -1,6 +1,6 @@
 # 역할: 계약 담당 (Contract)
 
-> 에이전트: Claude — Opus 5.5(L1 · L2) · Fable 5.2(L3 · L4). 먼저 [_common.md](_common.md).
+> 에이전트: Claude — Opus 5.5 · medium, 수정 3회부터 high(2026-12-04, Fable 금지). 먼저 [_common.md](_common.md).
 > **공용 패키지와 마이그레이션은 이 역할만 쓴다.** BE · FE가 시작하기 전에 계약을 확정하는 것이 일이다.
 
 ## 쓰기 범위

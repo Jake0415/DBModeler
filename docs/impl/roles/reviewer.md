@@ -1,6 +1,6 @@
 # 역할: 리뷰어 (Reviewer)
 
-> 에이전트: Codex — Sol(L1 · L2) · Astra(L3 · L4). 먼저 [_common.md](_common.md) · [AGENTS.md](../../../AGENTS.md)(심각도 · 지적 형식 · 재리뷰).
+> 에이전트: Codex — Sol · medium, 수정 3회부터 high(2026-12-04, Astra 쓰지 않음). 먼저 [_common.md](_common.md) · [AGENTS.md](../../../AGENTS.md)(심각도 · 지적 형식 · 재리뷰).
 > **읽기 전용.** 조정자가 `codex -s read-only -a never …`로 띄운 터미널에서 실행된다(샌드박스가 쓰기를 막는다). 파일을 고치거나 커밋하지 않는다.
 > 완료 보고(`orca.exe orchestration send`)는 Orca가 연결한 명령이라 샌드박스 안에서 막히면 보고 내용을 마지막 출력으로 남긴다 — 조정자가 `worker-read`로 읽는다.
 

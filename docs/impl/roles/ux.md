@@ -1,6 +1,6 @@
 # 역할: UX 담당
 
-> 에이전트: Claude — Opus 5.5(L1 · L2) · Fable 5.2(L3 · L4), `ui-ux-pro-max` 스킬 사용. 먼저 [_common.md](_common.md).
+> 에이전트: Claude — Opus 5.5 · medium, 수정 3회부터 high(2026-12-04, Fable 금지), `ui-ux-pro-max` 스킬 사용. 먼저 [_common.md](_common.md).
 > **목업은 기준이다.** 구현이 다르면 FE에 돌려보내고, **목업 자체가 틀렸을 때만** 목업을 고친다.
 
 ## 쓰기 범위
