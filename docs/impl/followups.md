@@ -219,5 +219,8 @@
 | F-213 | T-P1-11c 리뷰 TP111C-07 | 2026-12-04 리뷰(Codex) | 낮음 | scripts/e2e-db-prepare-lib.mjs:405 | .env 재확인 뒤 덮어쓰기 사이 다른 편집이 들어오면 잃음 · 백업은 재확인 전 내용 | 동시 쓰기 제어 교체(임시 파일 + 비교 후 rename) 또는 실행 중 편집 금지 명시 | 열림 |
 | F-214 | T-P1-09 재리뷰 1 TP109-11 | 2026-12-04 재리뷰(Codex) | 중간 | apps/web/src/pages/settings/TempPasswordDialog.tsx:43 · shell/Toast.tsx:80 · styles/neodb.css:631 | 창(모달)보다 위에 뜨는 오류 토스트의 닫기 버튼을 누르면 초점이 창 밖으로 나감 — 창 안 키 처리로 못 되돌림 | 창이 열린 동안 토스트 닫기 조작을 막거나 초점을 창으로 되돌림 + 실제 초점 이동 시험 | 열림 |
 | F-215 | T-P1-09 재리뷰 1 TP109-12 | 2026-12-04 재리뷰(Codex) | 중간 | apps/web/test/settings.test.ts:583 · apps/api/test/integration/iam.users.race.test.ts:115 | 화면 시험의 가짜 서버가 요청자 Admin 역할 회수 뒤에도 last_admin 판정(실제 서버는 권한 재검사로 403/401 먼저) · BE 경합 시험이 409를 필수로 안 봄 | 상태 기반 409 사례는 화면 응답 처리 증거로 명시 · 실제 경합은 권한 회수 응답 검증 | 열림 |
+| F-216 | T-P1-19 남은 것 | 2026-12-04 구현 보고 | 중간 | infra/nginx/neodb/proxy-api.conf | SSE 60초 이상 실제 유지 미확인 — api에 /api/v1/events 없음(설정값 · X-Accel-Buffering: no로만 확인) | SSE 경로를 만드는 작업에 nginx 경유 실제 유지 시험 추가 | 열림 |
+| F-217 | T-P1-19 남은 것 | 2026-12-04 구현 보고 | 중간 | apps/api(요청 로그) | api가 요청 줄 로그를 남기지 않아 ‘nginx 요청 ID = api 로그’ 대조 불가 | BE: X-Request-Id를 받아 요청 로그 · 오류 로그에 싣기(비밀 값 제외) | 열림 |
+| F-218 | T-P1-19 남은 것 | 2026-12-04 구현 보고 | 낮음 | infra/nginx/neodb/proxy-api.conf | 업로드 라우트가 없어 /api/v1/uploads/ 자리만 25m(버퍼링 끔) | 업로드 API 작업이 실제 경로 · 상한을 nginx와 맞춤 | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
