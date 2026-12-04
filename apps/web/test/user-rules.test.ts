@@ -17,6 +17,7 @@ import {
   SETTINGS_WHAT,
   localDay,
   patchOf,
+  editPatch,
   permLines,
   statusBadges,
   systemOptions,
@@ -193,6 +194,24 @@ describe('저장 요청 — 등록 본문 · 바뀐 칸만 보내는 수정', ()
     expect(patchOf(prev, { ...formOf(prev), scx: true, scwhy: '특수' }, false)).toEqual({ viewScope: 'sys', viewWhy: '특수' });
     const ex = user({ id: 'ex', viewScope: 'sys', viewWhy: '특수' });
     expect(patchOf(ex, { ...formOf(ex), scx: false }, false)).toEqual({ viewScope: null, viewWhy: null });
+  });
+
+  it('[TP109-01] editPatch — 편집 시작 때 양식과 비교해 사용자가 바꾼 칸만, 그사이 서버가 바꾼 다른 칸은 싣지 않음', () => {
+    const base = formOf(prev);
+    const latest = { ...prev, phone: '010-0000-1111', roles: [...prev.roles, 'da' as const] };
+    expect(editPatch(base, { ...base, name: '새이름' }, latest, false)).toEqual({ patch: { name: '새이름' }, conflict: false });
+    expect(editPatch(base, base, latest, false)).toEqual({ patch: {}, conflict: false });
+    const p2 = user({ id: 'p2', roles: ['modeler'], systems: ['ERP'] });
+    const b2 = formOf(p2);
+    expect(editPatch(b2, { ...b2, roles: [], viewOnly: true }, p2, false)).toEqual({ patch: { roles: [], viewOnly: true }, conflict: false });
+    expect(editPatch(b2, { ...b2, scx: true, scwhy: '특수' }, p2, false).patch).toEqual({ viewScope: 'sys', viewWhy: '특수' });
+  });
+
+  it('[TP109-01] editPatch — 같은 칸을 그사이 서버도 다른 값으로 바꿨으면 conflict(보내지 않음), 같은 값이면 보낼 것 없음', () => {
+    const base = formOf(prev);
+    expect(editPatch(base, { ...base, name: '내 이름' }, { ...prev, name: '남 이름' }, false)).toEqual({ patch: {}, conflict: true });
+    expect(editPatch(base, { ...base, name: '같은 이름' }, { ...prev, name: '같은 이름' }, false)).toEqual({ patch: {}, conflict: false });
+    expect(editPatch(base, { ...base, systems: ['S1'] }, { ...prev, systems: ['S2'] }, false).conflict).toBe(true);
   });
 
   it('[BH-settings-119] 자기 계정은 이름 · 회사 · 부서 · 연락처만 보낸다(역할 · 소속 칸을 바꿔도 무시)', () => {

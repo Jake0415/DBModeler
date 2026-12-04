@@ -2,11 +2,12 @@
  * 설정(SC-42) — 목업 settings.html. 이 작업은 ‘사용자 · 역할’ 탭만(기관 · 시스템 · 권한표 · 인증 방식 줄은 뒤 작업 — 조정자 판정 ②).
  * - 탭은 users 권한일 때만(15-rbac 113줄 — 역할 이름이 아니라 권한으로). 주소 #users · #user · #auth · ?tab=users · ?user=ID(206 ~ 210 · 511줄)
  * - 목록: iamListUsers 전체(useAllUsers) → 화면이 찾기 · 상태 칩으로 거른다(574 ~ 581줄). 행 클릭 · Enter → 오른쪽 패널
- * - 저장하지 않은 입력이 있으면: 다른 행 · [사용자 등록] · 앱 안 링크 → 확인 창, 창 닫기 · 새로고침 → 브라우저 떠나기 확인(BH-settings-085 · 141)
+ * - 저장하지 않은 입력이 있으면: 다른 행 · [사용자 등록] → 확인 창, 다른 화면으로 이동(링크 · 뒤로 · 앞으로)은 useBlocker로 확인 창(TP109-04),
+ *   창 닫기 · 새로고침 → 브라우저 떠나기 확인(BH-settings-085 · 141)
  * 함께 지키는 규칙 줄(155 · 156줄)은 다른 탭의 내용이라 그리지 않는다.
  */
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react';
-import { useNavigate, useSearchParams } from 'react-router';
+import { useBlocker, useSearchParams } from 'react-router';
 import type { UserItem } from '@neodb/api-client';
 import { ACCT_KIND, ROLE_NAME } from '@neodb/domain';
 import { useMeData, useToday } from '../../context';
@@ -37,7 +38,6 @@ type Ask = { ok: string; run: () => void } | null;
 function UsersTab() {
   const me = useMeData();
   const today = useToday();
-  const nav = useNavigate();
   const [sp] = useSearchParams();
   const q = useAllUsers(true);
   const failure = useListFailure(q.error);
@@ -47,6 +47,8 @@ function UsersTab() {
   const [mode, setMode] = useState<'view' | 'new'>('view');
   const [dirty, setDirty] = useState(false);
   const [ask, setAsk] = useState<Ask>(null);
+  /** 등록 · 비밀번호 초기화 응답 대기 중 — 패널 전환 · 목록 선택을 막는다(TP109-03) */
+  const [issuing, setIssuing] = useState(false);
   const temp = useRef<TempPasswordHandle>(null);
   const onDirty = useCallback((d: boolean) => setDirty(d), []);
 
@@ -68,30 +70,11 @@ function UsersTab() {
       e.preventDefault();
       e.returnValue = '';
     };
-    // 앱 안 링크(상단 바 · 메뉴) — 라우터보다 먼저(문서 캡처 단계) 막고 확인 창
-    const onClick = (e: MouseEvent) => {
-      if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-      const a = e.target instanceof Element ? e.target.closest('a[href]') : null;
-      if (!a || a.closest('#pn-acct') || a.getAttribute('target')) return;
-      const href = a.getAttribute('href') ?? '';
-      if (!href.startsWith('/') || href.startsWith('//')) return;
-      e.preventDefault();
-      e.stopPropagation();
-      setAsk({
-        ok: '버리고 이동',
-        run: () => {
-          setDirty(false);
-          void nav(href);
-        },
-      });
-    };
     window.addEventListener('beforeunload', onBefore);
-    document.addEventListener('click', onClick, true);
-    return () => {
-      window.removeEventListener('beforeunload', onBefore);
-      document.removeEventListener('click', onClick, true);
-    };
-  }, [dirty, nav]);
+    return () => window.removeEventListener('beforeunload', onBefore);
+  }, [dirty]);
+  // 다른 화면으로 이동(앱 안 링크 · 뒤로 · 앞으로) — 라우터가 멈추고 확인을 묻는다. 같은 화면 안(해시 탭 · 검색)은 막지 않는다
+  const blocker = useBlocker(({ currentLocation, nextLocation }) => dirty && currentLocation.pathname !== nextLocation.pathname);
 
   if (failure) return failure.kind === 'session' ? null : <div className="pad u-danger">{failure.text}</div>;
   if (!q.data) return <div className="pad" aria-busy="true" />;
@@ -101,9 +84,16 @@ function UsersTab() {
   const selId = picked && list.some((u) => u.id === picked) ? picked : fallback;
   const sel: UserItem | null = list.find((u) => u.id === selId) ?? null;
   const filtered = !!uq.trim() || !!ust;
-  const choose = (id: string) => {
-    if (mode === 'view' && id === selId) return;
+  /** 선택 계정이 바뀌면 열린 임시 비밀번호 창의 값을 지운다(TP109-02) */
+  const switchTo = (run: () => void) => {
     guard('버리고 이동', () => {
+      temp.current?.discard();
+      run();
+    });
+  };
+  const choose = (id: string) => {
+    if (issuing || (mode === 'view' && id === selId)) return;
+    switchTo(() => {
       setMode('view');
       setPicked(id);
     });
@@ -133,7 +123,19 @@ function UsersTab() {
               ))}
             </span>
             <span className="grow" />
-            <button className="btn sm primary" id="u-new" type="button" onClick={() => guard('버리고 새로 등록', () => setMode('new'))}>
+            <button
+              className="btn sm primary"
+              id="u-new"
+              type="button"
+              aria-disabled={issuing || undefined}
+              onClick={() => {
+                if (issuing) return;
+                guard('버리고 새로 등록', () => {
+                  temp.current?.discard();
+                  setMode('new');
+                });
+              }}
+            >
               <Icon name="plus" />
               사용자 등록
             </button>
@@ -161,7 +163,7 @@ function UsersTab() {
             )}
           </div>
           <div className="scroll">
-            <table className="tbl flat" id="u-table">
+            <table className="tbl flat" id="u-table" aria-busy={issuing || undefined}>
               <thead>
                 <tr>
                   <th>이름</th>
@@ -235,6 +237,7 @@ function UsersTab() {
                 setMode('view');
               }}
               openTemp={(name, value) => temp.current?.open(name, value)}
+              onIssuing={setIssuing}
             />
           ) : (
             <div className="rp-body caption muted">사용자를 고르세요</div>
@@ -242,6 +245,18 @@ function UsersTab() {
         </aside>
       </div>
       <TempPasswordDialog ref={temp} />
+      {blocker.state === 'blocked' && (
+        <ConfirmDialog
+          title="저장하지 않은 입력"
+          body={DISCARD_BODY}
+          ok="버리고 이동"
+          onCancel={() => blocker.reset()}
+          onOk={() => {
+            setDirty(false);
+            blocker.proceed();
+          }}
+        />
+      )}
       {ask && (
         <ConfirmDialog
           title="저장하지 않은 입력"

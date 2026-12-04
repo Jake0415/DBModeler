@@ -2,14 +2,15 @@
  * 설정 › 사용자 · 역할 오른쪽 패널 — 등록 · 보기/수정 · 계정 관리(목업 settings.html 609 ~ 725줄).
  * - 양식은 계약에 있는 칸만(사업 · 할당 업무 영역 · 삭제 · 확인 대기 · 저장 전 영향 띠는 없음 — 조정자 판정 ③)
  * - 검증: userRules.formProblems → 칸 아래 오류 + 맨 위 요약 한 곳(#uf-sum role=alert) + 첫 오류 칸 포커스(14-user-account-auth 91줄)
- * - 수정은 바뀐 칸만(patchOf), 자기 계정은 역할 · 소속 · 기한 · 조회 범위 · 담당을 흐리게 + 배너 이유, 계정 관리 영역 없음(648 · 654줄)
+ * - 수정은 사용자가 바꾼 칸만(editPatch — 편집 시작 때 양식과 비교, 같은 칸을 그사이 서버도 바꿨으면 충돌로 멈춤), 자기 계정은 역할 · 소속 · 기한 · 조회 범위 · 담당을 흐리게 + 배너 이유, 계정 관리 영역 없음(648 · 654줄)
  * - 서버 오류는 session/iamError 한 곳으로 해석. 사람이 친 값(이름 · 회사 · 부서 · 사유)은 글자로만(FC-03)
  * - 임시 비밀번호는 응답에서 바로 창(TempPasswordDialog)에 넘기고 여기에는 남기지 않는다
+ * - 발급(등록 · 비밀번호 초기화) 응답을 기다리는 동안 onIssuing(true) — 화면이 패널 전환 · 목록 선택을 막는다(서버가 발급한 값을 버리지 않게, TP109-03)
  */
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { UserItem } from '@neodb/api-client';
-import { ACCT_KIND, ROLES, ROLE_NAME, type AccountKind, type Role } from '@neodb/domain';
+import { ACCT_KIND, ROLES, ROLE_NAME, formatMessage, type AccountKind, type Role } from '@neodb/domain';
 import { useApi, useToday } from '../../context';
 import type { Failed } from '../../session/authError';
 import { LAST_ADMIN_ROLE, LAST_ADMIN_STOP, type IamAction } from '../../session/iamError';
@@ -20,12 +21,12 @@ import {
   ALL_NOTE,
   FIELD_LABEL,
   createBody,
+  editPatch,
   emptyForm,
   fmtPhone,
   formOf,
   formProblems,
   localDay,
-  patchOf,
   permLines,
   statusBadges,
   type UserForm,
@@ -52,6 +53,8 @@ export interface PanelProps {
   onCreated: (id: string) => void;
   onCancel: () => void;
   openTemp: (name: string, value: string) => void;
+  /** 발급 요청(등록 · 비밀번호 초기화)이 진행 중인지 */
+  onIssuing?: (issuing: boolean) => void;
 }
 
 /** 사용 중인 Admin 수 — 목업 554줄 adminCount */
@@ -70,7 +73,7 @@ function Badges({ u, today }: { u: UserItem; today: string }) {
 }
 export { Badges as StatusBadges };
 
-export function UserPanel({ user, users, meId, systems, onDirty, onCreated, onCancel, openTemp }: PanelProps) {
+export function UserPanel({ user, users, meId, systems, onDirty, onCreated, onCancel, openTemp, onIssuing }: PanelProps) {
   const api = useApi();
   const qc = useQueryClient();
   const toast = useToast();
@@ -140,6 +143,15 @@ export function UserPanel({ user, users, meId, systems, onDirty, onCreated, onCa
       if (alive.current) setBusy(false);
     }
   };
+  /** 발급 요청 — 응답까지 패널 전환을 막게 알린다 */
+  const issue = async <T,>(run: () => Promise<T>): Promise<T | undefined> => {
+    onIssuing?.(true);
+    try {
+      return await call(run);
+    } finally {
+      onIssuing?.(false);
+    }
+  };
   const refresh = () => void qc.invalidateQueries({ queryKey: USERS_QUERY_KEY });
 
   const onSave = async () => {
@@ -149,7 +161,7 @@ export function UserPanel({ user, users, meId, systems, onDirty, onCreated, onCa
     if (Object.keys(p).length) return showProblems(p);
     setP({});
     if (isNew) {
-      const r = await call(() => api.call('iamCreateUser', { body: createBody(form) }));
+      const r = await issue(() => api.call('iamCreateUser', { body: createBody(form) }));
       if (!alive.current) return;
       if (!r?.ok) return fail(r, 'create');
       const { user: nu, tempPassword } = r.data;
@@ -161,7 +173,8 @@ export function UserPanel({ user, users, meId, systems, onDirty, onCreated, onCa
     }
     const prev = user!;
     if (!self && prev.roles.includes('admin') && !form.roles.includes('admin') && adminCount(users) <= 1) return toast(LAST_ADMIN_ROLE, 'danger');
-    const patch = patchOf(prev, form, self);
+    const { patch, conflict } = editPatch(base, form, prev, self);
+    if (conflict) return toast(formatMessage('error.conflict.state', { action: '저장' }), 'danger');
     if (!Object.keys(patch).length) return toast('바뀐 내용이 없습니다', 'info');
     const r = await call(() => api.call('iamUpdateUser', { path: { id: prev.id }, body: patch }));
     if (!alive.current) return;
@@ -178,7 +191,7 @@ export function UserPanel({ user, users, meId, systems, onDirty, onCreated, onCa
   const act = async (kind: 'reset' | 'unlock' | 'resume') => {
     const u = user!;
     const op = kind === 'reset' ? 'iamResetUserPassword' : kind === 'unlock' ? 'iamUnlockUser' : 'iamResumeUser';
-    const r = await call(() => api.call(op, { path: { id: u.id } }));
+    const r = await (kind === 'reset' ? issue : call)(() => api.call(op, { path: { id: u.id } }));
     if (!alive.current) return;
     if (!r?.ok) return fail(r, kind);
     refresh();
@@ -458,7 +471,7 @@ export function UserPanel({ user, users, meId, systems, onDirty, onCreated, onCa
             <div className="section-t u-mt-0">계정 관리</div>
             <div className="flex u-wrap u-gap-8">
               {user.auth !== 'sso' && (
-                <button className="btn sm" id="ua-reset" type="button" disabled={busy} onClick={() => void act('reset')}>
+                <button className="btn sm" id="ua-reset" type="button" disabled={busy} aria-busy={busy || undefined} onClick={() => void act('reset')}>
                   비밀번호 초기화
                 </button>
               )}
@@ -517,7 +530,7 @@ export function UserPanel({ user, users, meId, systems, onDirty, onCreated, onCa
       </div>
       <div className="rp-foot">
         {isNew && (
-          <button className="btn" id="uf-cancel" type="button" onClick={onCancel}>
+          <button className="btn" id="uf-cancel" type="button" disabled={busy} onClick={onCancel}>
             취소
           </button>
         )}

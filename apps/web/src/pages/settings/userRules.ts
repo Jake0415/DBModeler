@@ -240,6 +240,43 @@ export function patchOf(prev: UserItem, f: UserForm, self: boolean): UpdateUserR
   return out;
 }
 
+/** 칸 묶음 — 양식 값(비교용 글) → 수정 요청의 키 */
+const sorted = (a: readonly string[]) => [...a].sort().join(' ');
+const GROUPS: ReadonlyArray<readonly [(f: UserForm) => string, readonly (keyof UpdateUserRequest)[]]> = [
+  [(f) => f.company.trim(), ['company']],
+  [(f) => f.org.trim(), ['org']],
+  [(f) => f.name.trim(), ['name']],
+  [(f) => f.phone.trim(), ['phone']],
+  [(f) => f.mail.trim().toLowerCase(), ['mail']],
+  [(f) => f.kind, ['kind']],
+  [(f) => f.until, ['until']],
+  [(f) => `${scopeOf(f) ?? ''}|${scopeOf(f) ? f.scwhy.trim() : ''}`, ['viewScope', 'viewWhy']],
+  [(f) => sorted(f.viewOnly ? [] : f.roles), ['roles', 'viewOnly']],
+  [(f) => sorted(f.systems), ['systems']],
+];
+
+/**
+ * 편집 저장 — 편집을 시작할 때의 양식(base)과 지금 양식을 비교해 **사용자가 바꾼 칸만** 보낸다(TP109-01).
+ * 그사이 목록이 다시 읽혀 서버 값(latest)이 바뀌었어도 손대지 않은 칸은 싣지 않는다(남이 바꾼 값을 되돌리지 않음).
+ * 사용자가 바꾼 칸을 서버에서도 다른 값으로 바꿨으면 conflict — 덮어쓰지 않는다.
+ */
+export function editPatch(base: UserForm, form: UserForm, latest: UserItem, self: boolean): { patch: UpdateUserRequest; conflict: boolean } {
+  const now = formOf(latest);
+  const full = patchOf(latest, form, self);
+  const patch: UpdateUserRequest = {};
+  for (const [val, keys] of GROUPS) {
+    const mine = val(form);
+    if (mine === val(base)) continue;
+    const server = val(now);
+    if (server !== val(base)) {
+      if (server !== mine) return { patch: {}, conflict: true };
+      continue;
+    }
+    for (const k of keys) if (k in full) Object.assign(patch, { [k]: full[k] });
+  }
+  return { patch, conflict: false };
+}
+
 /** 담당 시스템 선택지 — ‘전체’ + 받은 사용자들의 시스템 코드 합집합(시스템 목록 API는 F-198 뒤 교체) */
 export function systemOptions(users: readonly Pick<UserItem, 'systems'>[]): string[] {
   const codes = new Set<string>();
