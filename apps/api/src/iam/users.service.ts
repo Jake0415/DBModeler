@@ -119,6 +119,8 @@ export interface WriteOrigin { ip: string | null; rev: number | null }
 /** 정제한 저장 오류 — 원인 SQLSTATE · 표 · 칸 · 제약 이름만 싣는다(쿼리 · 값 · 원인 객체 없음) */
 export class IamStoreError extends Error {
   override name = 'IamStoreError';
+  /** 원인 SQLSTATE — 500 로그(errorLogLine)가 이 값만 남긴다(TPF138-03) */
+  constructor(message: string, readonly code?: string) { super(message); }
 }
 
 /**
@@ -136,7 +138,7 @@ export function scrubDbError(e: unknown): Error {
   const text = (v: unknown) => (typeof v === 'string' && v ? v : null);
   const parts = [`code ${text(found?.code) ?? '알 수 없음'}`];
   for (const [label, v] of [['표', found?.table], ['칸', found?.column], ['제약', found?.constraint]] as const) if (text(v)) parts.push(`${label} ${v as string}`);
-  return new IamStoreError(`사용자 관리 저장 실패(${parts.join(' · ')})`);
+  return new IamStoreError(`사용자 관리 저장 실패(${parts.join(' · ')})`, text(found?.code) ?? undefined);
 }
 
 /**

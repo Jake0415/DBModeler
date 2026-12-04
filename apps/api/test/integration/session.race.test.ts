@@ -5,7 +5,7 @@ import { eq } from 'drizzle-orm';
 import { schema } from '@neodb/db';
 import { todayStr } from '../../src/auth/session.service.js';
 import { SessionSweeper } from '../../src/auth/session.sweeper.js';
-import { PW, PW2, SESSION_REVOKED, addUser, appUrl, sessionCount, startApi, until, userRow, type TestApi } from './api.js';
+import { PW, PW2, SESSION_EXPIRED, SESSION_REVOKED, addUser, appUrl, sessionCount, startApi, until, userRow, type TestApi } from './api.js';
 import { Ear } from './ear.js';
 import { startMigratedPg, type TestPg } from './pg.js';
 
@@ -52,7 +52,8 @@ describe('통합: 끼어드는 변경 — 세션과 권한 · 임시 비밀번�
       const r = await api.call('GET', AUDIT, { cookie: c });
       expect(hook.fired).toBe(true);
       expect(r.status).toBe(401);
-      expect(r.body).toEqual(SESSION_REVOKED);
+      // 세션 검사 문장 앞에서 회수가 행을 지웠다 — 알림이 오기 전에 행이 없으면 만료(판정 ① · TPF138-05). 핵심은 401 · 새 권한 없음
+      expect(r.body).toEqual(SESSION_EXPIRED);
       expect(await sessionCount(pg.db, id)).toBe(0);
       // 새 권한은 새로 로그인한 세션에서만 쓰인다
       const c2 = (await api.login(id, PW)).cookie!;
@@ -69,6 +70,7 @@ describe('통합: 끼어드는 변경 — 세션과 권한 · 임시 비밀번�
       expect(hook.fired).toBe(true);
       expect(r.status).toBe(403); // 세션이 유효하던 그 시점의 권한(역할 없음)으로 판정 — 새 역할(admin)로 200이 되지 않는다
       expect(r.body).toMatchObject({ code: 'FORBIDDEN', detail: { perm: 'audit.view' } });
+      await api.heard(id, (await userRow(pg.db, id)).sessRev); // 회수 알림을 들은 뒤 — 본 세션은 DB 없이 회수로 답한다(TPF138-05: 행 없음 추론 분기는 없앴다)
       const next = await api.call('GET', AUDIT, { cookie: c });
       expect(next.status).toBe(401);
       expect(next.body).toEqual(SESSION_REVOKED);

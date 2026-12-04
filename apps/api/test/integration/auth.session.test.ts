@@ -116,7 +116,7 @@ describe('통합: 로그인 · 비밀번호 변경 · 회수 경로', () => {
       await addUser(pg.db, { id: 'deny-stop', status: 'stopped' });
       expect((await api.login('deny-stop', PW)).body).toEqual(apiError('AUTH_ACCOUNT_STOPPED'));
       await addUser(pg.db, { id: 'deny-until', until: '2020-01-31' });
-      expect((await api.login('deny-until', PW)).body).toEqual(apiError('AUTH_ACCOUNT_EXPIRED', { until: '2020-01-31' }));
+      expect((await api.login('deny-until', PW)).body).toEqual(apiError('AUTH_ACCOUNT_EXPIRED', { until: '2020-01-31' }, { detail: { until: '2020-01-31' } }));
       await addUser(pg.db, { id: 'deny-temp', temp: true, tempUntil: new Date(Date.now() - 1000) });
       expect((await api.login('deny-temp', PW)).body).toEqual(TEMP_EXPIRED);
       for (const u of ['deny-stop', 'deny-until', 'deny-temp']) expect(await sessionCount(pg.db, u)).toBe(0);
@@ -144,6 +144,8 @@ describe('통합: 로그인 · 비밀번호 변경 · 회수 경로', () => {
 
       // 옛 세션 ID(이 기기 · 다른 기기)는 모두 401, 회수가 전파된다
       // 이 프로세스가 본 세션(c1)은 회수, 한 번도 쓰지 않은 세션(other)은 행이 없어 만료로 보인다(판정 ① 한계 — F-176)
+      // 회수 알림을 들은 뒤 — 본 세션은 DB 없이 회수로 답한다(TPF138-05: 지운 뒤의 rev로 짐작하는 분기는 없앴다)
+      await api.heard(id, (await userRow(pg.db, id)).sessRev);
       for (const [old, want] of [[c1, SESSION_REVOKED], [other, SESSION_EXPIRED]] as const) {
         const r = await api.me(old);
         expect(r.status).toBe(401);
@@ -317,7 +319,8 @@ describe('통합: 로그인 · 비밀번호 변경 · 회수 경로', () => {
       expect(api.revs.latest(id)).toBeUndefined();
       const r = await api.me(c);
       expect(r.status).toBe(401);
-      expect(r.body).toEqual(SESSION_REVOKED);
+      // 사람이 없어져 표에 rev가 없다 — 행이 없으면 만료(판정 ① · TPF138-05, 지운 뒤의 사용자 행으로 짐작하지 않는다). 핵심은 401
+      expect(r.body).toEqual(SESSION_EXPIRED);
     });
 
     it('[ARCH-13.6] 유휴 · 절대 만료는 그 세션만 끝낸다 — 그 사람의 다른 세션과 rev는 그대로', async () => {

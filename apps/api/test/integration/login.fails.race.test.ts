@@ -40,7 +40,7 @@ describe('통합: 로그인 실패 기록 — 원자적 증가와 끼어드는 �
     expect(a.filter((x) => x === '로그인 실패')).toHaveLength(4); // 1 ~ 4번째만 ‘실패’, 5번째부터는 잠김(잠금 연장)
     const ok = await api.login(id, PW);
     expect(ok.status).toBe(401);
-    expect(ok.body).toEqual(apiError('AUTH_ACCOUNT_LOCKED', { minutes: 10 }));
+    expect(ok.body).toEqual(apiError('AUTH_ACCOUNT_LOCKED', { minutes: 10 }, { detail: { minutes: 10 } }));
     expect(await sessionCount(pg.db, id)).toBe(0);
   });
 
@@ -53,7 +53,7 @@ describe('통합: 로그인 실패 기록 — 원자적 증가와 끼어드는 �
       const sessions = await sessionCount(pg.db, id);
       if (u.status === 'locked') {
         expect(sessions, `round ${round}: 잠겼는데 세션이 있다`).toBe(0);
-        expect(rs[0]!.body).toEqual(apiError('AUTH_ACCOUNT_LOCKED', { minutes: 10 }));
+        expect(rs[0]!.body).toEqual(apiError('AUTH_ACCOUNT_LOCKED', { minutes: 10 }, { detail: { minutes: 10 } }));
       } else {
         // 맞는 비밀번호가 먼저 이겼다 — 초기화된 뒤의 실패만 남고(최대 4) 잠기지 않는다
         expect(rs[0]!.status).toBe(200);
@@ -121,9 +121,51 @@ describe('통합: 로그인 실패 기록 — 원자적 증가와 끼어드는 �
     hook.off();
     expect(hook.fired).toBe(true);
     expect(r.status).toBe(401);
-    expect(r.body).toEqual(apiError('AUTH_ACCOUNT_LOCKED', { minutes: 10 }));
+    expect(r.body).toEqual(apiError('AUTH_ACCOUNT_LOCKED', { minutes: 10 }, { detail: { minutes: 10 } }));
     expect(r.cookie).toBeNull();
     expect(await userRow(pg.db, id)).toMatchObject({ fails: 5, status: 'locked' });
     expect(await sessionCount(pg.db, id)).toBe(0);
+  });
+
+  it('[TPF138-04] 실패 요청이 행을 읽은 뒤 중지 → 다시 사용이 먼저 커밋되면(상태 · 횟수가 읽은 값으로 돌아옴) — 0행 · 감사 없음 · 401', async () => {
+    const id = await addUser(pg.db, { id: 'race-stop-resume' });
+    await pg.db.update(schema.users).set({ fails: 2 }).where(eq(schema.users.id, id));
+    const hook = api.interleave('after', /from "[a-z]+"."users"/, async () => {
+      expect((await admin.call('POST', `/api/v1/users/${id}/stop`, { cookie: adminCookie, body: { why: '확인' } })).status).toBe(200);
+      expect((await admin.call('POST', `/api/v1/users/${id}/resume`, { cookie: adminCookie })).status).toBe(200);
+      await pg.db.update(schema.users).set({ fails: 2 }).where(eq(schema.users.id, id)); // 다시 사용 뒤 새 실패 둘(읽은 값과 같은 상태 · 횟수)
+    });
+    const r = await api.login(id, WRONG);
+    hook.off();
+    expect(hook.fired).toBe(true);
+    expect(r.body).toEqual(apiError('AUTH_INVALID_CREDENTIALS'));
+    expect(await userRow(pg.db, id)).toMatchObject({ fails: 2, status: 'active' });
+    expect(await acts(id)).not.toContain('로그인 실패');
+  });
+
+  it('[TPF138-02] 실패 감사 저장이 실패하면 실패 횟수 · 잠금도 함께 롤백된다 — 감사 없는 잠금 변경이 남지 않는다(§13.5 · §13.6)', async () => {
+    const id = await addUser(pg.db, { id: 'race-auditfail' });
+    await pg.db.update(schema.users).set({ fails: 4 }).where(eq(schema.users.id, id));
+    // 시험용 트리거는 소유 계정으로 — 이 사용자의 감사 INSERT만 터진다
+    await pg.owner.pool.query(`
+      create function audit.it_fail_login() returns trigger language plpgsql as $$
+      begin
+        if new.actor_id = 'race-auditfail' then raise exception '감사 쓰기 실패(시험)'; end if;
+        return new;
+      end $$;
+      create trigger it_fail_login before insert on audit.events for each row execute function audit.it_fail_login();`);
+    try {
+      const r = await api.login(id, WRONG);
+      expect(r.status).toBe(500);
+      expect(r.body).toEqual(apiError('SERVER_INTERNAL'));
+      expect(await userRow(pg.db, id)).toMatchObject({ fails: 4, status: 'active', lockUntil: null });
+      expect(await acts(id)).toEqual([]);
+    } finally {
+      await pg.owner.pool.query('drop trigger it_fail_login on audit.events; drop function audit.it_fail_login();');
+    }
+    // 감사가 되살아나면 같은 실패가 그대로 기록된다(다섯 번째 → 잠김 + 감사 하나)
+    expect((await api.login(id, WRONG)).status).toBe(401);
+    expect(await userRow(pg.db, id)).toMatchObject({ fails: 5, status: 'locked' });
+    expect(await acts(id)).toEqual(['로그인 잠김']);
   });
 });

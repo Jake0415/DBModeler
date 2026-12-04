@@ -7,7 +7,7 @@ import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fa
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { ERRORS, MESSAGES, placeholdersOf, formatMessage, type ErrorCode } from '@neodb/domain';
 import { AppModule } from '../app.module.js';
-import { collectRoutes, configureApp, controllersOf } from './routes.js';
+import { collectRoutes, configureApp, controllersOf, errorStatuses } from './routes.js';
 import { SCHEMAS } from './schemas.js';
 
 /** 내보낸 문서 위치 — `npm run api:check` · `api:generate`의 기본 입력(05 §4) */
@@ -64,11 +64,13 @@ export async function buildOpenApiDocument(module: object = AppModule): Promise<
     op['x-errors'] = r.errors;
     const responses = (op.responses ??= {}) as Record<string, unknown>;
     const byStatus = new Map<number, ErrorCode[]>();
-    for (const c of r.errors) byStatus.set(ERRORS[c].status, [...(byStatus.get(ERRORS[c].status) ?? []), c]);
+    for (const c of r.errors) for (const st of errorStatuses(c, r.method)) byStatus.set(st, [...(byStatus.get(st) ?? []), c]);
     for (const [status, codes] of byStatus) {
+      // 예시는 domain 상태가 이 칸인 code만 — 413 · 415의 VALIDATION_MALFORMED(판정 ④, domain 상태 400)는 설명 · 스키마로만 적는다(api-client 계약 검사가 예시 code의 상태를 domain 상태와 대조한다)
+      const sampled = codes.filter((c) => ERRORS[c].status === status);
       responses[String(status)] = {
         description: `오류 — ${codes.join(' · ')}`,
-        content: { 'application/json': { schema: { $ref: '#/components/schemas/ApiError' }, examples: Object.fromEntries(codes.map((c) => [c, errorExample(c)])) } },
+        content: { 'application/json': { schema: { $ref: '#/components/schemas/ApiError' }, ...(sampled.length ? { examples: Object.fromEntries(sampled.map((c) => [c, errorExample(c)])) } : {}) } },
       };
     }
   }

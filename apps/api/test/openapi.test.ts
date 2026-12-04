@@ -19,7 +19,7 @@ import { collectRoutes, comparePerms, controllersOf, type RouteInfo } from '../s
 const OPENAPI_FILE = fileURLToPath(new URL('../openapi/openapi.json', import.meta.url));
 type Doc = { openapi: string; paths: Record<string, Record<string, Record<string, unknown>>>; components: Record<string, Record<string, unknown>> } & Record<string, unknown>;
 type Op = { operationId: string; 'x-perm'?: unknown; 'x-errors'?: string[]; responses: Record<string, Resp> };
-type Resp = { content?: Record<string, { schema?: unknown; examples: Record<string, { value: { code: string } }> }> };
+type Resp = { description?: string; content?: Record<string, { schema?: unknown; examples?: Record<string, { value: { code: string } }> }> };
 
 /** 시험용 가짜 컨트롤러 — 시험 파일은 tsconfig 밖이라 데코레이터 문법 대신 Reflect.decorate로 붙인다 */
 function fakeController(path: string, handlers: Record<string, MethodDecorator[]>): new () => object {
@@ -72,16 +72,24 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
 
   it('오류 응답은 ApiError 참조 · 예시 code는 domain 코드이고 그 상태 · x-errors와 맞다', () => {
     expect(built.components.schemas!.ApiError).toBeDefined();
-    for (const { op } of ops(built)) {
+    for (const { method, op } of ops(built)) {
       const errs = op['x-errors']!;
       expect(Array.isArray(errs)).toBe(true);
       for (const code of errs) expect(ERROR_CODES).toContain(code);
+      // [TPF138-06] 모든 operation은 500 SERVER_INTERNAL, 본문을 받는 요청(GET · HEAD 밖)은 VALIDATION_MALFORMED가 400 · 413 · 415(판정 ④)
+      const hasBody = method !== 'GET' && method !== 'HEAD';
+      expect(errs, `${method} 500`).toContain('SERVER_INTERNAL');
+      if (hasBody) expect(errs, `${method} 본문`).toContain('VALIDATION_MALFORMED');
+      const statuses = (c: string) => (c === 'VALIDATION_MALFORMED' && hasBody ? [400, 413, 415] : [ERRORS[c as keyof typeof ERRORS].status]);
       const byStatus = new Map<string, string[]>();
-      for (const c of errs) byStatus.set(String(ERRORS[c as keyof typeof ERRORS].status), [...(byStatus.get(String(ERRORS[c as keyof typeof ERRORS].status)) ?? []), c]);
+      for (const c of errs) for (const st of statuses(c)) byStatus.set(String(st), [...(byStatus.get(String(st)) ?? []), c]);
       for (const [status, codes] of byStatus) {
         const media = op.responses[status]?.content?.['application/json'];
         expect(media?.schema).toEqual({ $ref: '#/components/schemas/ApiError' });
-        expect(Object.values(media!.examples).map((e) => e.value.code).sort()).toEqual([...codes].sort());
+        expect(op.responses[status]!.description, status).toBe(`오류 — ${codes.join(' · ')}`);
+        // 예시는 domain 상태가 이 칸인 code만(413 · 415의 VALIDATION_MALFORMED는 설명 · 스키마로만 — api-client 계약 검사 규칙)
+        const sampled = codes.filter((c) => String(ERRORS[c as keyof typeof ERRORS].status) === status);
+        expect(Object.values(media!.examples ?? {}).map((e) => e.value.code).sort()).toEqual([...sampled].sort());
       }
       // 오류 응답 칸은 x-errors에서만 생긴다
       const errStatuses = Object.keys(op.responses).filter((s) => /^[45]/.test(s));
@@ -92,9 +100,9 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
   it('설정 › 사용자(T-P1-05) — 쓰기는 400 · 403(자기 보호 · 권한 바뀜) · 404 · 409 · 500(감사 실패) 칸이 있고 등록은 201', () => {
     const patch = opOf(built, 'PATCH', '/api/v1/users/{id}')!;
     expect(patch['x-errors']).toEqual(expect.arrayContaining(['FORBIDDEN', 'FORBIDDEN_SELF_ROLE_CHANGE', 'FORBIDDEN_STALE_PERMISSION', 'NOT_FOUND', 'CONFLICT_STATE', 'CONFLICT_DUPLICATE', 'SERVER_AUDIT_FAILED']));
-    expect(Object.keys(patch.responses).sort()).toEqual(['200', '400', '401', '403', '404', '409', '500']);
+    expect(Object.keys(patch.responses).sort()).toEqual(['200', '400', '401', '403', '404', '409', '413', '415', '500']); // 413 · 415 = 본문 해석(TPF138-06)
     const create = opOf(built, 'POST', '/api/v1/users')!;
-    expect(Object.keys(create.responses).sort()).toEqual(['201', '400', '401', '403', '409', '500']);
+    expect(Object.keys(create.responses).sort()).toEqual(['201', '400', '401', '403', '409', '413', '415', '500']);
     for (const p of ['/api/v1/users/{id}/password-reset', '/api/v1/users/{id}/unlock', '/api/v1/users/{id}/stop', '/api/v1/users/{id}/resume']) {
       expect(opOf(built, 'POST', p)!['x-errors'], p).toEqual(expect.arrayContaining(['FORBIDDEN_SELF_ROLE_CHANGE', 'CONFLICT_STATE', 'SERVER_AUDIT_FAILED']));
     }
@@ -104,20 +112,27 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
   it('x-errors는 가드 메타데이터 + 핸들러 @Errors에서 자동 — 로그인 · 감사 목록', () => {
     expect(opOf(built, 'POST', '/api/v1/auth/login')!['x-errors']).toEqual([
       'AUTH_INVALID_CREDENTIALS', 'AUTH_ACCOUNT_LOCKED', 'AUTH_ACCOUNT_STOPPED', 'AUTH_ACCOUNT_EXPIRED', 'AUTH_TEMP_PASSWORD_EXPIRED', 'SESSION_ORIGIN_MISMATCH',
+      'VALIDATION_MALFORMED', 'SERVER_INTERNAL',
     ]);
+    // [TPF138-06] 로그인의 400 · 413 · 415 VALIDATION_MALFORMED와 500 SERVER_INTERNAL이 응답 칸에 있다
+    const login = opOf(built, 'POST', '/api/v1/auth/login')!;
+    for (const [st, code] of [['400', 'VALIDATION_MALFORMED'], ['413', 'VALIDATION_MALFORMED'], ['415', 'VALIDATION_MALFORMED'], ['500', 'SERVER_INTERNAL']] as const) {
+      expect(login.responses[st]?.content?.['application/json']?.schema, st).toEqual({ $ref: '#/components/schemas/ApiError' });
+      expect(login.responses[st]?.description, st).toContain(code);
+    }
     expect(opOf(built, 'GET', '/api/v1/audit/events')!['x-errors']).toEqual([
-      'AUTH_REQUIRED', 'SESSION_EXPIRED', 'SESSION_REVOKED', 'SESSION_PASSWORD_CHANGE_REQUIRED', 'FORBIDDEN', 'VALIDATION_MALFORMED',
+      'AUTH_REQUIRED', 'SESSION_EXPIRED', 'SESSION_REVOKED', 'SESSION_PASSWORD_CHANGE_REQUIRED', 'FORBIDDEN', 'VALIDATION_MALFORMED', 'SERVER_INTERNAL',
     ]);
-    expect(opOf(built, 'GET', '/api/v1/auth/me')!['x-errors']).toEqual(['AUTH_REQUIRED', 'SESSION_EXPIRED', 'SESSION_REVOKED']);
+    expect(opOf(built, 'GET', '/api/v1/auth/me')!['x-errors']).toEqual(['AUTH_REQUIRED', 'SESSION_EXPIRED', 'SESSION_REVOKED', 'SERVER_INTERNAL']);
   });
   it('[ARCH-13.6] 비밀번호 변경의 x-errors에 임시 비밀번호 기한 지남이 있다 — 변경 전용 세션이 살아 있어도 24시간이 지나면 소비를 거절한다(T-P1-04)', () => {
     const op = opOf(built, 'POST', '/api/v1/auth/password')!;
     expect(op['x-errors']).toEqual([
       'AUTH_REQUIRED', 'AUTH_TEMP_PASSWORD_EXPIRED', 'AUTH_PASSWORD_MISMATCH', 'AUTH_PASSWORD_WEAK', 'AUTH_PASSWORD_SAME',
-      'SESSION_EXPIRED', 'SESSION_REVOKED', 'SESSION_ORIGIN_MISMATCH',
+      'SESSION_EXPIRED', 'SESSION_REVOKED', 'SESSION_ORIGIN_MISMATCH', 'VALIDATION_MALFORMED', 'SERVER_INTERNAL',
     ]);
     // 401 응답 칸의 예시에도 그 코드가 있다(오류 응답 칸은 x-errors에서 만든다)
-    expect(Object.values(op.responses['401']!.content!).flatMap((c) => Object.values(c.examples).map((x) => x.value.code))).toContain('AUTH_TEMP_PASSWORD_EXPIRED');
+    expect(Object.values(op.responses['401']!.content!).flatMap((c) => Object.values(c.examples ?? {}).map((x) => x.value.code))).toContain('AUTH_TEMP_PASSWORD_EXPIRED');
   });
 });
 
@@ -187,7 +202,7 @@ describe('x-perm 대조 — 가드 메타데이터 ↔ 내보낸 문서(F-113)',
     });
     it('@Errors · 가드에서 x-errors를 만든다(쓰기 요청은 출처 검사 · 변경 전용 세션 허용이면 변경 요구 없음)', () => {
       const ErrController = fakeController('e', { x: [PwChangeAllowed(), SessionOnly(), Errors('CONFLICT_STATE', 'AUTH_PASSWORD_WEAK'), Post()] });
-      expect(collectRoutes([ErrController])[0]!.errors).toEqual(['AUTH_REQUIRED', 'AUTH_PASSWORD_WEAK', 'SESSION_EXPIRED', 'SESSION_REVOKED', 'SESSION_ORIGIN_MISMATCH', 'CONFLICT_STATE']);
+      expect(collectRoutes([ErrController])[0]!.errors).toEqual(['AUTH_REQUIRED', 'AUTH_PASSWORD_WEAK', 'SESSION_EXPIRED', 'SESSION_REVOKED', 'SESSION_ORIGIN_MISMATCH', 'VALIDATION_MALFORMED', 'CONFLICT_STATE', 'SERVER_INTERNAL']);
     });
   });
 

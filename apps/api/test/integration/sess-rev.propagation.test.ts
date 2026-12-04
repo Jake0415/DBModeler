@@ -255,7 +255,8 @@ describe('통합: 세션 회수 전파 — 인스턴스 두 개', () => {
     expect(B.revs.status().lastError).toBeTruthy();
     const gap = await B.dbHits(() => B.me(c1));
     expect(gap.result.status).toBe(401);
-    expect(gap.result.body).toEqual(SESSION_REVOKED); // 본 세션 — 행이 없고 rev가 올랐다
+    // 본 세션이어도 알림을 못 받았고 행이 없으면 만료 — 지운 뒤의 rev로 삭제 원인을 짐작하지 않는다(판정 ① · TPF138-05). 핵심은 401(통과 창 없음)
+    expect(gap.result.body).toEqual(SESSION_EXPIRED);
     expect(gap.hits).toBeGreaterThan(0);
     expect(B.revs.status().state).toBe('reconnecting');
 

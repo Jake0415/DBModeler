@@ -1,10 +1,12 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { schema } from '@neodb/db';
 import { ROLE_NAME, apiError, isErrorCode } from '@neodb/domain';
 import { AppModule } from '../../src/app.module.js';
 import { registeredRoutes } from '../../src/openapi/routes.js';
-import { PW, PW2, addUser, appUrl, sid, startApi, userRow, type TestApi } from './api.js';
+import { PW, PW2, addUser, appUrl, sessionCount, sid, startApi, userRow, type TestApi } from './api.js';
 import { startMigratedPg, type TestPg } from './pg.js';
 
 // T-P1-F138 — 오류 응답 code를 domain 코드로(F-138) · 비밀번호 규칙을 domain 함수로(F-175 서버 쪽).
@@ -79,7 +81,7 @@ describe('통합: 오류 응답은 domain 코드 · 문구 — { code, message, 
       const id = await addUser(pg.db, { id: 'e-rev' });
       const c = (await api.login(id, PW)).cookie!;
       expect((await api.me(c)).status).toBe(200);
-      await api.sessions.revokeAll(id);
+      await api.heard(id, (await api.sessions.revokeAll(id))!); // 알림을 들은 뒤 — 본 세션은 회수로 답한다(행이 지워진 뒤에도)
       const r = await api.me(c);
       expect(r.status).toBe(401);
       expect(r.body).toEqual(apiError('SESSION_REVOKED'));
@@ -94,6 +96,39 @@ describe('통합: 오류 응답은 domain 코드 · 문구 — { code, message, 
       const cu = (await api.login(u, PW)).cookie!;
       await pg.db.update(schema.users).set({ until: '2020-01-31' }).where(eq(schema.users.id, u));
       expect((await api.me(cu)).body).toEqual(apiError('SESSION_REVOKED'));
+    });
+  });
+
+  describe('[TPF138-05] 행이 없으면 SESSION_EXPIRED — 지운 뒤의 rev로 삭제 원인을 짐작하지 않는다(판정 ①)', () => {
+    it('만료로 청소된 세션은 뒤에 회수가 와도 SESSION_EXPIRED — 쿠키를 기억하는 인스턴스(알림 전 · 뒤)와 처음 보는 인스턴스가 같은 code', async () => {
+      const b = await startApi(appUrl(pg));
+      try {
+        const id = await addUser(pg.db, { id: 'e-exp-rev' });
+        const c1 = (await api.login(id, PW)).cookie!;
+        const c2 = (await api.login(id, PW)).cookie!;
+        for (const c of [c1, c2]) expect((await api.me(c)).status).toBe(200); // api가 두 세션을 기억한다
+        // 유휴 31분 — 이 프로세스의 시계만 앞으로. 다른 인스턴스(b)가 두 세션을 만료로 청소한다
+        vi.useFakeTimers({ toFake: ['Date'] });
+        vi.setSystemTime(Date.now() + 31 * 60 * 1000);
+        for (const c of [c1, c2]) expect((await b.me(c)).body).toEqual(apiError('SESSION_EXPIRED'));
+        expect(await sessionCount(pg.db, id)).toBe(0);
+        // 그 뒤 회수(비밀번호 초기화 · 역할 회수 등)
+        const rev = (await b.sessions.revokeAll(id))!;
+        // 기억하는 인스턴스가 회수 알림을 듣기 전 — DB 검사 경로
+        const notYet = vi.spyOn(api.revs, 'isRevoked').mockReturnValue(false);
+        const before = await api.me(c1);
+        notYet.mockRestore();
+        expect(before.status).toBe(401);
+        expect(before.body).toEqual(apiError('SESSION_EXPIRED'));
+        // 알림을 들은 뒤 — 빠른 거부 경로
+        await api.heard(id, rev);
+        expect((await api.me(c2)).body).toEqual(apiError('SESSION_EXPIRED'));
+        // 처음 보는 인스턴스도 같다
+        for (const c of [c1, c2]) expect((await b.me(c)).body).toEqual(apiError('SESSION_EXPIRED'));
+      } finally {
+        vi.useRealTimers();
+        await b.close();
+      }
     });
   });
 
@@ -112,12 +147,12 @@ describe('통합: 오류 응답은 domain 코드 · 문구 — { code, message, 
       await pg.db.update(schema.users).set({ fails: 5, lockUntil: new Date(Date.now() + 9.5 * 60 * 1000) }).where(eq(schema.users.id, l));
       const locked = await api.login(l, PW);
       expect(locked.status).toBe(401);
-      expect(locked.body).toEqual(apiError('AUTH_ACCOUNT_LOCKED', { minutes: 10 }));
+      expect(locked.body).toEqual(apiError('AUTH_ACCOUNT_LOCKED', { minutes: 10 }, { detail: { minutes: 10 } }));
 
       await addUser(pg.db, { id: 'e-stopped', status: 'stopped' });
       expect((await api.login('e-stopped', PW)).body).toEqual(apiError('AUTH_ACCOUNT_STOPPED'));
       await addUser(pg.db, { id: 'e-expired', until: '2020-01-31' });
-      expect((await api.login('e-expired', PW)).body).toEqual(apiError('AUTH_ACCOUNT_EXPIRED', { until: '2020-01-31' }));
+      expect((await api.login('e-expired', PW)).body).toEqual(apiError('AUTH_ACCOUNT_EXPIRED', { until: '2020-01-31' }, { detail: { until: '2020-01-31' } }));
       await addUser(pg.db, { id: 'e-tempx', temp: true, tempUntil: new Date(Date.now() - 1000) });
       const t = await api.login('e-tempx', PW);
       expect(t.status).toBe(401);
@@ -205,6 +240,31 @@ describe('통합: 오류 응답은 domain 코드 · 문구 — { code, message, 
       const media = await inject({ method: 'POST', url: '/api/v1/auth/login', headers: { 'content-type': 'application/xml' }, payload: '<id>x</id>' });
       expect(media.statusCode).toBe(415);
       expect(media.json()).toEqual(apiError('VALIDATION_MALFORMED', undefined, { detail: { reason: 'unsupported_media_type' } }));
+    });
+
+    it('[TPF138-06] 로그인의 실제 실패 응답(400 · 413 · 415 · 500) — 상태 · code가 커밋된 계약(openapi.json)의 x-errors와 그 상태 응답 칸에 있다', async () => {
+      const doc = JSON.parse(readFileSync(fileURLToPath(new URL('../../openapi/openapi.json', import.meta.url)), 'utf8')) as {
+        paths: Record<string, Record<string, { 'x-errors': string[]; responses: Record<string, { description?: string; content?: Record<string, { schema?: unknown }> }> }>>;
+      };
+      const op = doc.paths['/api/v1/auth/login']!.post!;
+      const json = { 'content-type': 'application/json' };
+      const got: Array<{ statusCode: number; json(): Record<string, unknown> }> = [
+        await inject({ method: 'POST', url: '/api/v1/auth/login', headers: json, payload: '{"id": ' }),
+        await inject({ method: 'POST', url: '/api/v1/auth/login', headers: json, payload: JSON.stringify({ id: 'x'.repeat(3 * 1024 * 1024) }) }),
+        await inject({ method: 'POST', url: '/api/v1/auth/login', headers: { 'content-type': 'application/xml' }, payload: '<id>x</id>' }),
+      ];
+      const hook = api.interleave('before', /from "[a-z]+"."users"/, async () => { throw new Error('boom'); });
+      got.push(await inject({ method: 'POST', url: '/api/v1/auth/login', payload: { id: 'e-contract', password: PW } }));
+      hook.off();
+      expect(got.map((r) => r.statusCode)).toEqual([400, 413, 415, 500]);
+      for (const r of got) {
+        const code = String(r.json().code);
+        expect(op['x-errors'], `${r.statusCode}`).toContain(code);
+        // 그 상태의 응답 칸이 있고(ApiError) 그 code를 적었다 — 413 · 415는 예시 없이 설명으로(api-client 계약 검사 규칙)
+        const slot = op.responses[String(r.statusCode)];
+        expect(slot?.content?.['application/json']?.schema, `${r.statusCode} 응답 칸`).toEqual({ $ref: '#/components/schemas/ApiError' });
+        expect(slot?.description, `${r.statusCode} 응답 칸`).toContain(code);
+      }
     });
 
     it('처리하지 못한 예외는 500 SERVER_INTERNAL — 본문에 내부 메시지 · 스택 · SQL이 없다', async () => {

@@ -2,7 +2,8 @@ import 'reflect-metadata';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { BadRequestException, NotFoundException, PayloadTooLargeException } from '@nestjs/common';
+import { BadRequestException, Logger, NotFoundException, PayloadTooLargeException } from '@nestjs/common';
+import { DrizzleQueryError } from 'drizzle-orm';
 import { describe, expect, it, vi } from 'vitest';
 import { apiError, isErrorCode } from '@neodb/domain';
 import { DomainErrorFilter, toDomainError } from '../src/common/error.filter.js';
@@ -33,10 +34,61 @@ describe('toDomainError — 어떤 예외든 domain 오류 응답 하나로', ()
     const r = toDomainError(new Error('select * from secret_table at C:/srv/app.js'), log);
     expect(r).toEqual({ status: 500, body: apiError('SERVER_INTERNAL') });
     expect(JSON.stringify(r.body)).not.toMatch(/secret_table|C:\//);
-    expect(String(log.error.mock.calls[0]![0])).toContain('secret_table');
+    // 로그에는 허용한 메타데이터만(TPF138-03) — 메시지 원문(SQL · 경로)은 남기지 않는다
+    expect(String(log.error.mock.calls[0]![0])).toContain('name=Error');
+    expect(String(log.error.mock.calls[0]![0])).not.toMatch(/secret_table|C:\//);
     // Error가 아닌 값 · 5xx 상태를 가진 값도 500
     expect(toDomainError('boom', log).body).toEqual(apiError('SERVER_INTERNAL'));
     expect(toDomainError({ statusCode: 502 }).status).toBe(500);
+  });
+});
+
+describe('[TPF138-03] 500 로그 — 허용한 메타데이터(오류 이름 · SQLSTATE · 요청 id · 경로)만, 바인딩 값 · SQL 원문 · cause 메시지는 없다', () => {
+  const SECRET = '$argon2id$v=19$m=19456,t=2,p=1$c2VjcmV0LXNhbHQ$SECRETHASHVALUE';
+  const pgErr = () => Object.assign(new Error(`duplicate key value violates unique constraint — Key (pw_hash)=(${SECRET}) already exists`), {
+    code: '23505', detail: `Key (pw_hash)=(${SECRET}) already exists.`, where: `params ${SECRET}`,
+  });
+  const drizzleErr = () => new DrizzleQueryError('update "iam"."users" set "pw_hash" = $1 where "id" = $2', [SECRET, 'user-1'], pgErr());
+  const lines = (calls: unknown[][]) => calls.map((c) => c.map(String).join(' ')).join('\n');
+
+  it('바인딩 값을 가진 DrizzleQueryError — 로그 한 줄에 이름 · SQLSTATE · 요청 id · 경로만 있다', () => {
+    const log = { error: vi.fn() };
+    const r = toDomainError(drizzleErr(), log, { reqId: 'req-7', path: '/api/v1/auth/password' });
+    expect(r).toEqual({ status: 500, body: apiError('SERVER_INTERNAL') });
+    expect(log.error).toHaveBeenCalledTimes(1);
+    const line = lines(log.error.mock.calls);
+    expect(line).toContain('DrizzleQueryError');
+    expect(line).toContain('23505');
+    expect(line).toContain('req-7');
+    expect(line).toContain('/api/v1/auth/password');
+    expect(line).not.toContain('SECRETHASHVALUE');
+    expect(line).not.toMatch(/pw_hash|update|Failed query|user-1|params/);
+  });
+
+  it('cause가 여러 겹이어도 SQLSTATE만 꺼낸다 · SQLSTATE 모양이 아닌 code(ECONNREFUSED 등)는 이름만', () => {
+    const log = { error: vi.fn() };
+    toDomainError(new Error('outer', { cause: drizzleErr() }), log);
+    const line = lines(log.error.mock.calls);
+    expect(line).toContain('sqlstate=23505');
+    expect(line).not.toMatch(/SECRETHASHVALUE|outer/);
+    log.error.mockClear();
+    toDomainError(Object.assign(new Error(`connect ECONNREFUSED ${SECRET}`), { code: 'ECONNREFUSED' }), log);
+    expect(lines(log.error.mock.calls)).not.toMatch(/SECRETHASHVALUE|sqlstate/);
+  });
+
+  it('DomainErrorFilter — 요청 id와 질의 문자열을 뺀 경로를 넘긴다(질의 원문은 로그에 없다)', () => {
+    const spy = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    try {
+      const send = vi.fn();
+      const reply = { sent: false, status: vi.fn(() => ({ send })) };
+      const host = { switchToHttp: () => ({ getResponse: () => reply, getRequest: () => ({ id: 'req-9', url: `/api/v1/auth/login?token=${SECRET}` }) }) } as never;
+      new DomainErrorFilter().catch(drizzleErr(), host);
+      expect(reply.status).toHaveBeenCalledWith(500);
+      const line = lines(spy.mock.calls);
+      expect(line).toContain('req-9');
+      expect(line).toContain('/api/v1/auth/login');
+      expect(line).not.toMatch(/SECRETHASHVALUE|token=/);
+    } finally { spy.mockRestore(); }
   });
 });
 
