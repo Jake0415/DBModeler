@@ -13,3 +13,7 @@ infra/postgres/** text eol=lf
 # nginx 설정(이미지 /etc/nginx에 그대로 들어감)도 LF — 정적 검사(scripts/prod-lib.mjs repoNginxFiles)는 CRLF 체크아웃도 LF로 맞춰 읽는다(T-P1-19 병합 보완).
 infra/nginx/** text eol=lf
 infra/compose.prod*.yml text eol=lf
+# 오프라인 설치 묶음(T-P1-15a) — 묶음에 그대로 들어가는 운영 스크립트 · 설정 · 문서도 LF(묶음 만들기도 LF로 맞춰 넣는다 — CRLF 체크아웃 대비)
+infra/neodb.sh text eol=lf
+infra/.env.example text eol=lf
+infra/release/** text eol=lf
