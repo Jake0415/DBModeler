@@ -206,5 +206,7 @@
 | F-200 | T-P1-18 재리뷰 1 | 2026-12-04 Codex 재리뷰(TP118-16) | 중간 | scripts/prod-run-lib.mjs:715 | 잔여물 조회(컨테이너 · 볼륨 · 네트워크 목록)가 실패해도 stdout이 비면 잔여물 0으로 판정 → 조회 종료 코드를 먼저 확인 | 계약(인프라) — T-P1-18 수정 2에서 같은 줄이면 함께 | 열림 |
 | F-201 | T-P1-10 UX 비교 | 2026-12-04 UX(UX-3) | 작은 | apps/web 공용 오류 화면(403) | 목업 error.html 아래쪽의 버전 · 빌드 줄이 없음(audit__as-park.png) | FE — 오류 화면 다음 작업 때 | 열림 |
 | F-202 | T-P1-18 수정 2 | 2026-12-04 구현자 보고 | 낮음 | scripts/prod-run-lib.mjs · scripts/prod-compose-check.mjs | 점검기가 spawnSync 동기 구조라 node에만 보낸 SIGTERM은 진행 중 docker 호출이 끝난 뒤에 반영된다(자원은 남지 않음). 빠른 중단이 필요하면 비동기 실행으로 전환 | P2 | 열림 |
+| F-203 | T-P1-18 재리뷰 2 · D-010 | 2026-12-04 Codex 재리뷰(TP118-17) | 중간 | scripts/prod-run-lib.mjs:739 | 정리(⑨) 중 두 번째 Ctrl+C가 docker compose down을 끊으면 점검 스택 자원이 남을 수 있음. 신호로 끊긴 down을 같은 프로젝트에 한해 다시 시도하거나 수동 정리 명령 출력 + 회귀 시험. F-202와 함께 | P2 | 열림 |
+| F-204 | T-P1-10 수정 1 | 2026-12-04 구현자 보고 | 중간 | apps/web SessionGate | 다른 탭의 로그인 · 로그아웃을 이 탭이 모름(Me를 다시 받지 않아 감리 띠 등 화면 범위 표시가 이전 계정 기준). 행은 서버가 범위로 거름. storage · BroadcastChannel · 포커스 때 Me 다시 받기 중 하나로 탭 사이 세션 동기화 | 다음 FE 작업 | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
