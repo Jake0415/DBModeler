@@ -105,3 +105,43 @@ describe('모델 트리 접힘 저장값 — F-159', () => {
     expect(result.current[0]).toBe(true);
   });
 });
+
+describe('앱 안 이동 때 세션 다시 확인(BH-_shell-059)', () => {
+  const meCalls = (calls: Array<{ url: string }>) => calls.filter((c) => c.url.endsWith('/api/v1/auth/me')).length;
+
+  it('[BH-_shell-059] 주 메뉴 이동(다른 경로)마다 나를 다시 묻는다 — 같은 경로의 검색(탭) 바꾸기 · 같은 경로 다시 그리기는 묻지 않는다', async () => {
+    const f = fakeAuth(meOf('tda'));
+    const view = renderApp('/dictionary', f.responder);
+    expect(await screen.findByRole('heading', { name: '표준 사전 통합 검색' })).toBeTruthy();
+    const base = meCalls(view.calls);
+    expect(base).toBe(1);
+    await view.go('/model');
+    await waitFor(() => expect(document.querySelector('[data-screen="model.html"]')).not.toBeNull());
+    expect(meCalls(view.calls)).toBe(base + 1);
+    // 같은 화면 안 탭(검색) · 같은 경로 — 다시 묻지 않는다
+    await view.go('/model?area=rq');
+    await view.go('/model?area=rq#x');
+    await view.go('/model');
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect(meCalls(view.calls)).toBe(base + 1);
+  });
+
+  it('[BH-_shell-059] 회수된 세션(401 SESSION_REVOKED) — 메뉴로 다른 화면을 열면 그 화면을 그리지 않고 /login?revoked=1로', async () => {
+    const f = fakeAuth(meOf('tda'));
+    const view = renderApp('/dictionary', f.responder);
+    expect(await screen.findByRole('heading', { name: '표준 사전 통합 검색' })).toBeTruthy();
+    f.state.meError = { status: 401, body: { code: 'SESSION_REVOKED', message: 'x' } };
+    const seen: string[] = [];
+    const mo = new MutationObserver(() => {
+      if (document.querySelector('[data-screen="model.html"]')) seen.push('model');
+    });
+    mo.observe(document.body, { childList: true, subtree: true });
+    await view.go('/model');
+    await waitFor(() => expect(location()).toBe('/login?from=%2Fmodel&revoked=1'));
+    mo.disconnect();
+    expect(seen, '확인 중 새 화면 내용을 그리면 안 된다').toEqual([]);
+    noShell();
+  });
+});

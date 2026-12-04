@@ -5,6 +5,7 @@
  * - danger: role=alert, [닫기]로만 닫힘
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useLocation, useNavigate } from 'react-router';
 import { Icon, type IconName } from './icons';
 
 export type ToastType = 'success' | 'info' | 'danger';
@@ -44,6 +45,41 @@ const MARK: Record<ToastType, { icon: IconName; color: string }> = {
   danger: { icon: 'err', color: 'var(--danger)' },
 };
 const AUTO_MS = 4000;
+
+type Flash = { text: string; type: ToastType };
+
+/**
+ * 이동 뒤에 띄울 토스트(목업 flash — login.html 106줄) — 셸 밖(로그인 화면)에서 셸 화면으로 갈 때 이동 상태(navigation state)에 싣는다.
+ * 셸이 그 화면을 그린 뒤 한 번 띄우고 상태에서 지운다(새로 고침 · 뒤로 가기에서 다시 뜨지 않게).
+ */
+export function flashState(text: string, type: ToastType = 'success'): { flash: Flash } {
+  return { flash: { text, type } };
+}
+
+function flashOf(state: unknown): Flash | null {
+  if (typeof state !== 'object' || state === null) return null;
+  const f = (state as { flash?: unknown }).flash;
+  if (typeof f !== 'object' || f === null) return null;
+  const { text, type } = f as Partial<Flash>;
+  return typeof text === 'string' && (type === 'success' || type === 'info' || type === 'danger') ? { text, type } : null;
+}
+
+/** 이동 상태의 flash를 한 번 띄운다 — 셸의 ToastProvider 안에 하나 */
+export function FlashFromNav() {
+  const show = useContext(ShowContext);
+  const loc = useLocation();
+  const nav = useNavigate();
+  const done = useRef<string | null>(null);
+  useEffect(() => {
+    const f = flashOf(loc.state);
+    if (!f || done.current === loc.key) return;
+    done.current = loc.key;
+    show(f.text, f.type);
+    const { flash: _flash, ...rest } = loc.state as { flash: unknown } & Record<string, unknown>;
+    void nav(loc.pathname + loc.search + loc.hash, { replace: true, state: Object.keys(rest).length ? rest : null });
+  }, [loc, nav, show]);
+  return null;
+}
 
 function ToastView({ item, onClose }: { item: ToastItem; onClose: () => void }) {
   const left = useRef(AUTO_MS);

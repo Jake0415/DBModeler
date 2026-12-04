@@ -373,6 +373,20 @@ describe('임시 비밀번호 변경 단계', () => {
     expectNoPasswordLeft(view, LOGIN_PW, NEW_PW);
   });
 
+  it('[BH-login-035] 성공 — 다음 화면(홈)에 토스트 ‘비밀번호를 바꿨습니다’(목업 106줄 flash · success) — 이동 뒤에 보이고, 다시 그리기 · 같은 화면 다시 열기에서 또 뜨지 않는다', async () => {
+    const f = fakeAuth(null);
+    f.password.push({ status: 200, body: { ok: true }, me: meOf('tda') });
+    const view = await openChange(f);
+    submitChange(NEW_PW, NEW_PW);
+    await waitFor(() => expect(location()).toBe('/'));
+    const t = await screen.findByText('비밀번호를 바꿨습니다');
+    expect(t.closest('.toast')?.getAttribute('role')).toBe('status');
+    expect(t.closest('#toasts')).not.toBeNull();
+    // 이동 상태(flash)는 한 번만 — 소비한 뒤 지운다(새로 고침 · 뒤로 가기에서 다시 뜨지 않게)
+    expect(view.router.state.location.state?.flash).toBeUndefined();
+    expect(screen.getAllByText('비밀번호를 바꿨습니다')).toHaveLength(1);
+  });
+
   it('[BH-login-034] 그사이 계정 상태가 바뀜(지금 서버: 401 unauthenticated) — 로그인 폼으로 + ‘계정 상태가 바뀌었습니다…’ · 보관값 지움', async () => {
     const f = fakeAuth(null);
     f.password.push(lowerUnauth());

@@ -10,7 +10,7 @@ import { useMeData, useToday } from '../context';
 import { screenOf } from '../screens';
 import { canNow } from '../session/access';
 import { ModelTree } from './ModelTree';
-import { ToastProvider, Toasts } from './Toast';
+import { FlashFromNav, ToastProvider, Toasts } from './Toast';
 import { TopBar } from './TopBar';
 import { defaultTreeMin, useTreeMin, viewportWidth } from './treeMin';
 
@@ -39,6 +39,7 @@ export function Shell({ children }: { children?: ReactNode } = {}) {
           {children ?? <Outlet />}
         </main>
         <Toasts />
+        <FlashFromNav />
       </div>
     </ToastProvider>
   );

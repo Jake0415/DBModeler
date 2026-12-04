@@ -7,7 +7,11 @@
  * - 403 → /error?code=403 — 역할을 추측해 need를 만들지 않고, 서버 문구(domain code일 때만)를 이유 줄로 넘긴다(navigation state)
  * - 그 밖(500 · 503 · 네트워크 · 모르는 응답) → /error?code=500&from=<온 곳>
  * 온 곳은 session/returnTo로 검사한 앱 내부 경로만 붙인다(F-148).
+ * 앱 안 이동(BH-_shell-059 · 목업 app.js 77줄 ‘화면을 열면 바로 이동’): 경로(pathname)가 바뀌면 나를 서버에 다시 묻고, 답이 올 때까지
+ * 셸 본문을 비워 둔다(새 화면 내용을 먼저 그리지 않음) — 401 SESSION_REVOKED면 위 갈래대로 /login?revoked=1.
+ * 같은 경로의 검색 · 해시(화면 안 탭) · 다시 그리기는 다시 묻지 않는다 → 화면을 바꿀 때마다 나 요청 1건.
  */
+import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Navigate, useLocation } from 'react-router';
 import type { Me } from '@neodb/api-client';
@@ -48,6 +52,22 @@ export function useMe() {
 export function SessionGate() {
   const q = useMe();
   const loc = useLocation();
+  // 서버에 나를 확인한 경로 — 처음 읽기(캐시 없음)는 그 읽기가 확인이다. 캐시로 들어왔으면(오류 화면에서 돌아옴 등) 한 번 묻는다
+  const [checked, setChecked] = useState<string | null>(() => (q.isPending ? loc.pathname : null));
+  const checking = checked !== loc.pathname;
+  const { refetch } = q;
+  useEffect(() => {
+    if (!checking) return;
+    let live = true;
+    const path = loc.pathname;
+    // 이미 읽는 중이면 그 읽기를 같이 기다린다(요청을 하나 더 만들지 않음)
+    void refetch({ cancelRefetch: false }).finally(() => {
+      if (live) setChecked(path);
+    });
+    return () => {
+      live = false;
+    };
+  }, [checking, loc.pathname, refetch]);
   if (q.isPending) return <div id="app" className="bare" aria-busy="true" />;
   const here = safeReturnTo(loc.pathname + loc.search + loc.hash);
   if (q.isError) {
@@ -61,7 +81,13 @@ export function SessionGate() {
   if (q.data.pwChangeRequired) return <Navigate to={withFrom('/login', here)} replace state={exitState(null)} />;
   return (
     <MeContext.Provider value={q.data}>
-      <Shell />
+      {checking ? (
+        <Shell>
+          <div className="pad" aria-busy="true" />
+        </Shell>
+      ) : (
+        <Shell />
+      )}
     </MeContext.Provider>
   );
 }
