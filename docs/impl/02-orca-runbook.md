@@ -66,6 +66,7 @@
 - 모든 기능 행(요구 · 화면 · 메타 규칙 · RBAC · 시나리오 · 목업 상태 · 화면 동작)이 `docs/impl/trace/requirements.json`에 있고, 테스트 이름의 `[ID]`로 연결된다.
 - 조정자는 **단계 시작**에 `npm run trace:check -- --phase Pn --gate start`(전부 배정), **단계 끝**에 `npm run trace:test` → `npm run trace:check -- --phase Pn --gate end --report`(전부 통과)를 통과해야 넘어간다.
 - 현황: `docs/impl/trace/coverage.md`(단계 끝마다 갱신).
+- **E2E DB 초기화(T-P1-11c)**: worktree 시드(`worktree-env.ps1 -Seed -TestAccounts`) 뒤 `npm run e2e:db:reset -- --snapshot` 한 번 → 시나리오 · 권한 감사마다 `npm run e2e:db:reset`(fixture는 `scripts/e2e-db-reset-lib.mjs`의 `resetScenarioDb()`). 시드 · 마이그레이션을 다시 하면 `--snapshot`도 다시. main 관문은 `e2e:db:prepare`가 `neodb_gate_tpl`을 만들므로 `--snapshot` 없이 `npm run e2e:db:reset`(main 브랜치의 기본 체크아웃에서만). 종료 0 성공 · 2 거부(아무것도 안 바꿈) · 1 실행 실패.
 
 ## 4. 사람이 보는 것
 - **[progress.md](progress.md) 맨 위 ‘확인 필요’** — 자체 결정 · 보류. ‘응답’ 칸에 확인 / 뒤집기 / 방향 제시를 적고 조정자에게 “확인 필요 응답 반영하고 계속해”.
