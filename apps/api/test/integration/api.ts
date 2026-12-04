@@ -6,7 +6,7 @@ import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fa
 import { hash } from '@node-rs/argon2';
 import { eq } from 'drizzle-orm';
 import { schema, type Db } from '@neodb/db';
-import type { Role } from '@neodb/domain';
+import { apiError, type Role } from '@neodb/domain';
 import type { Pool, PoolClient } from 'pg';
 import { AppModule } from '../../src/app.module.js';
 import { Public } from '../../src/auth/guards.js';
@@ -139,7 +139,12 @@ export function interleave(pool: Pool, when: 'before' | 'after', match: RegExp, 
 export const appUrl = (pg: TestPg) =>
   `postgres://neodb_app:${IT_ROLE_PASSWORDS.neodb_app}@${pg.container.getHost()}:${pg.container.getPort()}/${pg.container.getDatabase()}`;
 
-export const UNAUTH = { code: 'unauthenticated', message: '로그인이 필요합니다' };
+/** 401 셋(판정 ①) — 본문 전체(domain 문구) */
+export const AUTH_REQUIRED = apiError('AUTH_REQUIRED');
+export const SESSION_EXPIRED = apiError('SESSION_EXPIRED');
+export const SESSION_REVOKED = apiError('SESSION_REVOKED');
+/** 가드를 지난 뒤 회수가 끼어듦(판정 ③) */
+export const STALE_SESSION = apiError('SESSION_REVOKED', undefined, { detail: { reason: 'stale' } });
 /** 시험 전용 비밀번호(규칙: 9자 이상 · 영문 · 숫자 · 특수문자) */
 export const PW = 'Init!pass2026';
 export const PW2 = 'Next!pass2027';

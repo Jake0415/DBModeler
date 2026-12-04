@@ -54,7 +54,7 @@ describe('통합: 세션 회수 — 원자적 증가와 알림', () => {
     expect(await ear.waitFor((e) => e.userId === id)).toEqual({ userId: id, rev: 1 });
     expect(await sessionsOf(id)).toBe(0);
     expect(await sessionsOf(other)).toBe(1);
-    expect(await svc.resolve(keep)).toMatchObject({ actor: { id: other } });
+    expect(await svc.resolve(keep)).toMatchObject({ session: { actor: { id: other } } });
   });
 
   it('[ARCH-13.6] 롤백된 회수는 rev도 세션도 그대로이고 알림이 가지 않는다', async () => {
@@ -71,7 +71,7 @@ describe('통합: 세션 회수 — 원자적 증가와 알림', () => {
     expect(ear.of(id)).toEqual([]);
     expect(await revOf(id)).toBe(0);
     expect(await sessionsOf(id)).toBe(1);
-    expect(await svc.resolve(token)).toMatchObject({ actor: { id } }); // 옛 세션은 계속 유효
+    expect(await svc.resolve(token)).toMatchObject({ session: { actor: { id } } }); // 옛 세션은 계속 유효
   });
 
   it('[ARCH-13.6] 없는 사용자를 회수하면 null이고 알림이 없다', async () => {

@@ -3,9 +3,10 @@ import { RequestMethod } from '@nestjs/common';
 import { MODULE_METADATA, METHOD_METADATA, PATH_METADATA } from '@nestjs/common/constants.js';
 import { MetadataScanner, NestFactory, Reflector } from '@nestjs/core';
 import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
-import { ERROR_CODES, type ErrorCode } from '@neodb/domain';
+import { ERROR_CODES, ERRORS, type ErrorCode } from '@neodb/domain';
 import { readPermMeta, type PermMark } from '../auth/perm-meta.js';
 import { ERRORS_META } from '../common/error-meta.js';
+import { MALFORMED_STATUSES } from '../common/error.filter.js';
 
 /** 전역 접두어 — main.ts와 문서 내보내기가 같이 쓴다. 운영 점검 경로는 접두어 없이(문서에서도 뺀다) */
 export const API_PREFIX = 'api/v1';
@@ -90,6 +91,22 @@ function guardErrors(method: string, perm: PermMark | undefined, pwChangeAllowed
   return out;
 }
 
+/** 본문을 받는 요청인가 — Fastify는 GET · HEAD 밖의 요청에서 본문을 해석한다(깨진 본문 · 너무 큼 · 형식 다름) */
+const takesBody = (method: string) => method !== 'GET' && method !== 'HEAD';
+
+/**
+ * 전역 예외 필터에서 나는 오류(TPF138-06) — 어느 라우트든 처리하지 못한 예외는 500 SERVER_INTERNAL,
+ * 본문을 받는 요청은 본문 해석 오류가 VALIDATION_MALFORMED(400 · 413 · 415, 판정 ④). 필터 동작이 바뀌면 여기도 같이 바꾼다.
+ */
+function filterErrors(method: string): ErrorCode[] {
+  return takesBody(method) ? ['VALIDATION_MALFORMED', 'SERVER_INTERNAL'] : ['SERVER_INTERNAL'];
+}
+
+/** 오류 code가 그 라우트에서 나갈 수 있는 HTTP 상태 — 보통 domain 상태 하나, 본문을 받는 요청의 VALIDATION_MALFORMED는 400 · 413 · 415 */
+export function errorStatuses(code: ErrorCode, method: string): number[] {
+  return code === 'VALIDATION_MALFORMED' && takesBody(method) ? [...MALFORMED_STATUSES] : [ERRORS[code].status];
+}
+
 /**
  * 컨트롤러들의 라우트 — 경로 · 메서드는 Nest 라우터 메타데이터, 권한 표시는 가드와 같은 읽기 함수(readPermMeta).
  * 핸들러는 Nest와 같은 MetadataScanner로 찾는다(부모 클래스에서 물려받은 핸들러 포함). 경로 계산이 Nest와 어긋나지 않는지는
@@ -107,7 +124,7 @@ export function collectRoutes(controllers: readonly Ctor[], reflector = new Refl
       const method = RequestMethod[Reflect.getMetadata(METHOD_METADATA, handler) as RequestMethod] ?? 'GET';
       const { perm, pwChangeAllowed } = readPermMeta(reflector, [handler, controller as never]);
       const own = reflector.getAllAndMerge<ErrorCode[]>(ERRORS_META, [handler, controller as never]) ?? [];
-      const errors = [...new Set([...guardErrors(method, perm, pwChangeAllowed), ...own])].sort((a, b) => errIndex(a) - errIndex(b));
+      const errors = [...new Set([...guardErrors(method, perm, pwChangeAllowed), ...own, ...filterErrors(method)])].sort((a, b) => errIndex(a) - errIndex(b));
       const excluded = ctrlExcluded || (Reflect.getMetadata(EXCLUDE_ENDPOINT, handler) as { disable?: boolean } | undefined)?.disable === true;
       for (const cp of asList(Reflect.getMetadata(PATH_METADATA, controller))) {
         for (const hp of asList(Reflect.getMetadata(PATH_METADATA, handler))) {

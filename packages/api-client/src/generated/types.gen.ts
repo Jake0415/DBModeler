@@ -333,6 +333,10 @@ export type AuditLogListEventsErrors = {
      * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN
      */
     403: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
 };
 
 export type AuditLogListEventsError = AuditLogListEventsErrors[keyof AuditLogListEventsErrors];
@@ -355,6 +359,10 @@ export type AuthLoginData = {
 
 export type AuthLoginErrors = {
     /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
      * 오류 — AUTH_INVALID_CREDENTIALS · AUTH_ACCOUNT_LOCKED · AUTH_ACCOUNT_STOPPED · AUTH_ACCOUNT_EXPIRED · AUTH_TEMP_PASSWORD_EXPIRED
      */
     401: ApiError;
@@ -362,6 +370,18 @@ export type AuthLoginErrors = {
      * 오류 — SESSION_ORIGIN_MISMATCH
      */
     403: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
 };
 
 export type AuthLoginError = AuthLoginErrors[keyof AuthLoginErrors];
@@ -384,6 +404,10 @@ export type AuthLogoutData = {
 
 export type AuthLogoutErrors = {
     /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
      * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
      */
     401: ApiError;
@@ -391,6 +415,18 @@ export type AuthLogoutErrors = {
      * 오류 — SESSION_ORIGIN_MISMATCH
      */
     403: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
 };
 
 export type AuthLogoutError = AuthLogoutErrors[keyof AuthLogoutErrors];
@@ -416,6 +452,10 @@ export type AuthGetMeErrors = {
      * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
      */
     401: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
 };
 
 export type AuthGetMeError = AuthGetMeErrors[keyof AuthGetMeErrors];
@@ -438,7 +478,7 @@ export type AuthChangePasswordData = {
 
 export type AuthChangePasswordErrors = {
     /**
-     * 오류 — AUTH_PASSWORD_MISMATCH · AUTH_PASSWORD_WEAK · AUTH_PASSWORD_SAME
+     * 오류 — AUTH_PASSWORD_MISMATCH · AUTH_PASSWORD_WEAK · AUTH_PASSWORD_SAME · VALIDATION_MALFORMED
      */
     400: ApiError;
     /**
@@ -449,6 +489,18 @@ export type AuthChangePasswordErrors = {
      * 오류 — SESSION_ORIGIN_MISMATCH
      */
     403: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
 };
 
 export type AuthChangePasswordError = AuthChangePasswordErrors[keyof AuthChangePasswordErrors];
@@ -499,6 +551,10 @@ export type IamListUsersErrors = {
      * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN
      */
     403: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
 };
 
 export type IamListUsersError = IamListUsersErrors[keyof IamListUsersErrors];
@@ -537,7 +593,15 @@ export type IamCreateUserErrors = {
      */
     409: ApiError;
     /**
-     * 오류 — SERVER_AUDIT_FAILED
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
      */
     500: ApiError;
 };
@@ -578,6 +642,10 @@ export type IamGetUserErrors = {
      * 오류 — NOT_FOUND
      */
     404: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
 };
 
 export type IamGetUserError = IamGetUserErrors[keyof IamGetUserErrors];
@@ -625,7 +693,15 @@ export type IamUpdateUserErrors = {
      */
     409: ApiError;
     /**
-     * 오류 — SERVER_AUDIT_FAILED
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
      */
     500: ApiError;
 };
@@ -655,6 +731,10 @@ export type IamResetUserPasswordData = {
 
 export type IamResetUserPasswordErrors = {
     /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
      * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
      */
     401: ApiError;
@@ -671,7 +751,15 @@ export type IamResetUserPasswordErrors = {
      */
     409: ApiError;
     /**
-     * 오류 — SERVER_AUDIT_FAILED
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
      */
     500: ApiError;
 };
@@ -701,6 +789,10 @@ export type IamResumeUserData = {
 
 export type IamResumeUserErrors = {
     /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
      * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
      */
     401: ApiError;
@@ -717,7 +809,15 @@ export type IamResumeUserErrors = {
      */
     409: ApiError;
     /**
-     * 오류 — SERVER_AUDIT_FAILED
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
      */
     500: ApiError;
 };
@@ -767,7 +867,15 @@ export type IamStopUserErrors = {
      */
     409: ApiError;
     /**
-     * 오류 — SERVER_AUDIT_FAILED
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
      */
     500: ApiError;
 };
@@ -797,6 +905,10 @@ export type IamUnlockUserData = {
 
 export type IamUnlockUserErrors = {
     /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
      * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
      */
     401: ApiError;
@@ -813,7 +925,15 @@ export type IamUnlockUserErrors = {
      */
     409: ApiError;
     /**
-     * 오류 — SERVER_AUDIT_FAILED
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
      */
     500: ApiError;
 };

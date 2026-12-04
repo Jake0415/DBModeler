@@ -3,8 +3,7 @@ import { inspect } from 'node:util';
 import { HttpException } from '@nestjs/common';
 import { describe, expect, it } from 'vitest';
 import { DrizzleQueryError } from 'drizzle-orm';
-import { apiError, type Actor, type Role } from '@neodb/domain';
-import { pwProblems } from '../../src/auth/auth.controller.js';
+import { apiError, passwordProblems, type Actor, type Role } from '@neodb/domain';
 import { kindOfAct } from '../../src/audit/kinds.js';
 import { AppError, fail } from '../../src/common/errors.js';
 import {
@@ -423,29 +422,27 @@ describe('바뀐 것 · 감사 act — 목업 709줄 순서(역할 변경 › �
   });
 });
 
-describe('임시 비밀번호 — node:crypto 난수 12자 · 비밀번호 규칙 통과', () => {
-  it('12자 · 규칙 통과 · 매번 다르다', () => {
+describe('임시 비밀번호 — node:crypto 난수 12자 · 네 종류 글자 · 규칙으로 다시 만들지 않음(목업 app.js 64줄)', () => {
+  it('12자 · 대문자 · 소문자 · 숫자 · 특수문자를 하나씩 품고 · 헷갈리는 글자가 없고 · 매번 다르다', () => {
     const seen = new Set<string>();
     for (let i = 0; i < 200; i++) {
-      const pw = tempPassword('kim.lee', '김이');
+      const pw = tempPassword();
       expect(pw).toHaveLength(12);
-      expect(pwProblems('kim.lee', pw, '김이')).toEqual([]);
+      for (const re of [/[A-Z]/, /[a-z]/, /[2-9]/, /[!@#$%*?]/]) expect(pw).toMatch(re);
+      expect(pw).not.toMatch(/[IlOo01]/);
+      // 길이 · 영문 · 숫자 · 특수문자 · 공백 규칙은 만드는 방식으로 늘 지킨다
+      expect(passwordProblems(pw).filter((p) => p.rule !== 'triple_repeat')).toEqual([]);
       seen.add(pw);
     }
     expect(seen.size).toBe(200);
   });
 
-  it('규칙에 걸리는 글자가 나오면 다시 만든다(ID가 들어간 경우)', () => {
-    // 난수 원천을 바꿔 첫 판은 ID('abc')를 품게 한다 — 두 번째 판부터 정상 난수
+  it('비밀번호 규칙(passwordProblems)으로 다시 만들지 않는다 — 난수 한 판이 곧 결과(F-175 지시서)', () => {
     let calls = 0;
-    const seq = 'abcAbc2!xyzQ'.split('');
-    const pool = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789!@#$%*?';
-    const rnd = (n: number) => {
-      calls++;
-      return calls <= 24 ? Math.max(0, pool.indexOf(seq[(calls - 1) % seq.length]!) % n) : Math.floor(Math.random() * n);
-    };
-    const pw = tempPassword('abc', '김이', rnd);
-    expect(pwProblems('abc', pw, '김이')).toEqual([]);
+    const pw = tempPassword(() => { calls++; return 0; }); // 언제나 첫 글자 — 같은 문자가 3번 넘게 이어진다
+    expect(pw).toHaveLength(12);
+    expect(passwordProblems(pw).map((p) => p.rule)).toEqual(['triple_repeat']);
+    expect(calls).toBe(12 + 11); // 글자 12번 + 섞기 11번 — 다시 만든 판이 없다
   });
 });
 

@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { PW, UNAUTH, addUser, appUrl, sessionCount, startApi, until, userRow, type TestApi } from './api.js';
+import { apiError } from '@neodb/domain';
+import { PW, SESSION_EXPIRED, SESSION_REVOKED, addUser, appUrl, sessionCount, startApi, until, userRow, type TestApi } from './api.js';
 import { startMigratedPg, type TestPg } from './pg.js';
 import { PgProxy } from './tcp-proxy.js';
 import type { SessRevEvent } from '../../src/common/sess-rev.listener.js';
@@ -98,7 +99,7 @@ describe('통합: 세션 회수 전파 — 인스턴스 두 개', () => {
       ms.push((await heard) - t0);
       const { result, hits } = await B.dbHits(() => B.me(c)); // B의 다음 요청
       expect(result.status).toBe(401);
-      expect(result.body).toEqual(UNAUTH);
+      expect(result.body).toEqual(SESSION_REVOKED);
       expect(hits).toBe(0); // 메모리 표만으로 거부 — DB에 다녀오지 않았다
     }
     ms.sort((a, b) => a - b);
@@ -113,7 +114,7 @@ describe('통합: 세션 회수 전파 — 인스턴스 두 개', () => {
     await A.sessions.revokeAll(id);
     const b = await B.dbHits(() => B.me(c)); // B는 이 세션을 처음 본다 — 표로는 모르니 DB로 확인
     expect(b.result.status).toBe(401);
-    expect(b.result.body).toEqual(UNAUTH);
+    expect(b.result.body).toEqual(SESSION_EXPIRED); // 처음 보는 세션 — 행이 없으면 만료(판정 ① 한계 — F-176)
     expect(b.hits).toBeGreaterThan(0);
     expect((await A.me(c)).status).toBe(401);
     expect(await sessionCount(pg.db, id)).toBe(0);
@@ -254,7 +255,8 @@ describe('통합: 세션 회수 전파 — 인스턴스 두 개', () => {
     expect(B.revs.status().lastError).toBeTruthy();
     const gap = await B.dbHits(() => B.me(c1));
     expect(gap.result.status).toBe(401);
-    expect(gap.result.body).toEqual(UNAUTH);
+    // 본 세션이어도 알림을 못 받았고 행이 없으면 만료 — 지운 뒤의 rev로 삭제 원인을 짐작하지 않는다(판정 ① · TPF138-05). 핵심은 401(통과 창 없음)
+    expect(gap.result.body).toEqual(SESSION_EXPIRED);
     expect(gap.hits).toBeGreaterThan(0);
     expect(B.revs.status().state).toBe('reconnecting');
 
@@ -267,7 +269,7 @@ describe('통합: 세션 회수 전파 — 인스턴스 두 개', () => {
     // 5) 다시 붙은 뒤: 끊긴 동안 한 번도 보이지 않았던 세션(c2)도 DB를 읽지 않고 401
     const after = await B.dbHits(() => B.me(c2));
     expect(after.result.status).toBe(401);
-    expect(after.result.body).toEqual(UNAUTH);
+    expect(after.result.body).toEqual(SESSION_REVOKED);
     expect(after.hits).toBe(0);
     expect((await B.me(c1)).status).toBe(401);
     expect((await B.call('GET', '/readyz')).body).toEqual({ ok: true, db: 'up', sessRev: 'listening' });
@@ -320,7 +322,7 @@ describe('통합: 세션 회수 전파 — 인스턴스 두 개', () => {
     await until(() => B.revs.status().state === 'reconnecting', 'B 수신 연결 끊김 감지');
     const down = await B.call('GET', '/readyz');
     expect(down.status).toBe(503);
-    expect(down.body).toEqual({ code: 'db_down', message: 'DB에 연결하지 못했습니다' });
+    expect(down.body).toEqual(apiError('SERVER_UNAVAILABLE'));
     expect((await B.call('GET', '/healthz')).body).toEqual({ ok: true });
     const blind = await B.me(c); // 유효한 세션이지만 DB로 확인할 수 없다 — 메모리만 믿고 통과시키지 않는다
     expect(blind.status).toBe(500);

@@ -9,7 +9,7 @@ import { baseCtx } from '../auth/guards.js';
 import { SessionService, todayStr, type Tx } from '../auth/session.service.js';
 import { AuditService } from '../common/audit.service.js';
 import { InjectDb, type Db } from '../common/db.provider.js';
-import { AppError, fail, unauth } from '../common/errors.js';
+import { AppError, fail } from '../common/errors.js';
 import {
   SOON_DAYS,
   applyUserPatch,
@@ -119,6 +119,8 @@ export interface WriteOrigin { ip: string | null; rev: number | null }
 /** 정제한 저장 오류 — 원인 SQLSTATE · 표 · 칸 · 제약 이름만 싣는다(쿼리 · 값 · 원인 객체 없음) */
 export class IamStoreError extends Error {
   override name = 'IamStoreError';
+  /** 원인 SQLSTATE — 500 로그(errorLogLine)가 이 값만 남긴다(TPF138-03) */
+  constructor(message: string, readonly code?: string) { super(message); }
 }
 
 /**
@@ -136,7 +138,7 @@ export function scrubDbError(e: unknown): Error {
   const text = (v: unknown) => (typeof v === 'string' && v ? v : null);
   const parts = [`code ${text(found?.code) ?? '알 수 없음'}`];
   for (const [label, v] of [['표', found?.table], ['칸', found?.column], ['제약', found?.constraint]] as const) if (text(v)) parts.push(`${label} ${v as string}`);
-  return new IamStoreError(`사용자 관리 저장 실패(${parts.join(' · ')})`);
+  return new IamStoreError(`사용자 관리 저장 실패(${parts.join(' · ')})`, text(found?.code) ?? undefined);
 }
 
 /**
@@ -209,7 +211,7 @@ export class UsersService {
   async create(actor: Actor, body: unknown, origin: WriteOrigin): Promise<{ user: UserItem; tempPassword: string }> {
     this.assertCan(actor);
     const input = parseCreateUser(body);
-    const pw = tempPassword(input.id, input.name);
+    const pw = tempPassword();
     const pwHash = await hash(pw);
     const ip = origin.ip;
     return this.write(actor, origin, async (tx) => {
@@ -283,7 +285,7 @@ export class UsersService {
     const user = await this.account(actor, id, origin, '비밀번호를 초기화하', {
       check: (cur) => { if (cur.auth === 'sso') throw conflict('sso_account', '비밀번호를 초기화'); },
       apply: async (tx, cur) => {
-        pw = tempPassword(cur.id, cur.name);
+        pw = tempPassword();
         await tx.update(U).set({
           pwHash: await hash(pw), pwTemp: true, pwTempUntil: sql`clock_timestamp() + make_interval(hours => ${TEMP_PASSWORD_HOURS})`, pwAt: sql`clock_timestamp()`,
           fails: 0, lockUntil: null, ...(cur.status === 'locked' ? { status: 'active' as const } : {}),
@@ -408,7 +410,7 @@ export class UsersService {
       until: r.until ?? undefined, viewScope: r.viewScope ?? undefined, pwTemp: r.pwTemp, sessRev: r.sessRev, lockUntil: r.lockUntil,
     };
     const why = actorRecheck(fresh, origin.rev, Date.now());
-    if (why === 'revoked') throw unauth();
+    if (why === 'revoked') throw fail('SESSION_REVOKED', undefined, { detail: { reason: 'stale' } });
     if (why === 'stale') throw fail('FORBIDDEN_STALE_PERMISSION');
   }
 
