@@ -27,7 +27,7 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
-import { exemptStatus, gateVerdict, inputsHash, mockupExemptRows, NON_PASSING, PHASES, pIdx, root, runFactFiles, runFactProblems, scanTestFiles, TAG, taskIds, testOutcomes, untaggedNonPassing } from './trace-lib.mjs';
+import { exemptStatus, gateVerdict, inputsHash, isAssignedRow, mockupExemptRows, NON_PASSING, PHASES, pIdx, root, runFactFiles, runFactProblems, scanTestFiles, TAG, taskIds, testOutcomes, untaggedNonPassing } from './trace-lib.mjs';
 import { metaRunnerProblems, RUN_FACT_FILES } from './trace-runner.mjs';
 import { mergeTaskFiles, TASK_FILE } from './vitest-task-reporter.mjs';
 
