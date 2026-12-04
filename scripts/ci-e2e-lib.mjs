@@ -1,56 +1,81 @@
 // npm run ci:e2e — 한 번 실행으로 E2E 까지 (T-P1-01b, docs/impl/03-test-plan.md §2 G3 · G6 · §4). 진입점은 scripts/ci-e2e.mjs.
-// 흐름: ① 체크아웃 판정(worktree / 기본 체크아웃 — e2e-db-prepare-lib 의 isWorktree 재사용)
+// 흐름: ① 체크아웃 판정(worktree / 기본 체크아웃 — e2e-db-prepare-lib 의 isWorktree 재사용) + DB 대상 검사(시작 전, TP101B-04):
+//          기대 DB = worktree 면 배정 기록(neodb-worktrees.json — e2e-db-reset-lib 재사용)의 이 worktree DB, 기본 체크아웃이면 neodb_gate.
+//          .env 파일의 두 주소와 E2E 자식에 실제로 넘길 환경 변수의 두 주소를 **각각** 검사 — 하나라도 다르면 아무것도 하지 않고 실패.
 //       ② DB 준비 — worktree = npm run e2e:db:reset(TEMPLATE 이 없으면 그 스크립트가 --snapshot 안내 후 실패) · 기본 체크아웃 = npm run e2e:db:prepare
-//          (main · main 브랜치 판정은 그 스크립트가 한다). 기본 체크아웃은 준비 뒤 .env 두 주소가 관문 DB(neodb_gate)를 가리키는지 확인(계획 §4 ①).
+//          (main · main 브랜치 판정은 그 스크립트가 한다). 준비 뒤 .env 를 다시 읽어 같은 검사 + 실제 접속 DB 확인(두 주소로 current_database()).
 //       ③ 이 체크아웃 포트(.env API_PORT · WEB_PORT)가 비어 있는지 확인 — 이미 떠 있으면 실패(다른 체크아웃 서버를 시험하지 않게).
-//       ④ npm run e2e — 서버는 playwright.config.ts 의 webServer 가 띄우고 끝나면 내린다(E2E_REUSE_SERVER 는 지워 재사용을 끈다).
-//       ⑤ 정리 확인(실패해도) — 두 포트가 닫혔는지 기다리고, 남았으면 그 포트에서 듣는 프로세스(③에서 비어 있었으니 이번 실행의 것)를 끝낸다.
-//       ⑥ 판정 — Playwright JSON 결과 파일이 있고 · 시험 수 > 0 · 실패 0 · 건너뜀 0 · 불안정 0 · 전역 오류 0 · 러너 종료 코드 0. '실행 안 됨'은 통과가 아니다.
-// 비밀 값(TEST_PASSWORD · DB 주소 비밀번호 등)은 콘솔 · 결과 JSON 에서 가린다 — 값 그대로 가리기 + e2e-db-prepare-lib 의 redactSecrets.
+//       ④ npm run e2e — 서버 수명은 playwright.config.ts 의 webServer 가 맡는다. 자식 환경에 E2E_REUSE_SERVER=0 을 명시(.env 의 1 을 덮는다 —
+//          process.loadEnvFile 은 있는 값을 덮지 않는다, TP101B-02) · PGAPPNAME=<이번 실행 이름>(서버 접속을 pg_stat_activity 에서 찾는다).
+//          도는 동안 몇 초마다 이번 자식의 프로세스 트리(PID + 시작 시각)를 기록하고, 이번 실행 이름으로 붙은 접속의 DB 를 모은다.
+//       ⑤ 정리 확인(실패해도) — 두 포트가 닫히길 기다리고, 남았으면 그 포트를 듣는 프로세스가 **이번 실행의 자손으로 확인된 것만** 끝낸다.
+//          소유를 확인 못 한 점유(남의 개발 서버 · PID 재사용)는 끄지 않고 실패로 보고한다(TP101B-01).
+//       ⑥ 판정(TP101B-03) — 시험마다(trace-lib playwrightStatus 재사용 — 끝 관문과 같은 규칙): 통과만 통과. test.fail(예상된 실패) · 실패 ·
+//          skip · fixme 는 실패, 예외는 배정 단계가 --phase 보다 뒤인 MS 행 fixme 뿐(목록을 보고). 시험 0건 · suites 빈 결과 · 설정의
+//          필수 프로젝트 중 실행된 시험 0건 · 전역 오류 · 러너 종료 코드 ≠ 0 · 서버 실제 접속 DB 불일치 · 미확인 → 실패.
+// 비밀 값(TEST_PASSWORD · DB 주소 비밀번호 등 — .env 파일 값과 프로세스 값 모두, 길이 제한 없음)은 콘솔 · 결과 JSON 에서 가린다(TP101B-05).
+// 결과: Playwright 원본은 임시 폴더에 쓰고, 원본으로 판정한 뒤 구조를 보존한 채 문자열 값만 가린 결과만 playwright-report/ci-e2e.json 에 게시(TP101B-06).
+// 짧은 비밀(4자 미만)이 결과 글에 있으면 가림이 과할 수 있어 판정 실패로 보고한다.
 // 종료 코드: 0 통과 · 1 실패 · 2 인자 오류.
-import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { execFile, spawn, spawnSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import net from 'node:net';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { parseEnv } from 'node:util';
 import { GATE_DB, gitEnv, isWorktree, redactSecrets } from './e2e-db-prepare-lib.mjs';
+import { REGISTRY_FILE, registryDb, registryKey } from './e2e-db-reset-lib.mjs';
+import { eachPlaywrightSpec, pIdx, playwrightStatus, TAG } from './trace-lib.mjs';
 
 export const RESULT_FILE = path.join('playwright-report', 'ci-e2e.json');
 export const DEFAULT_PORTS = { API_PORT: 4310, WEB_PORT: 5173 }; // playwright.config.ts 의 기본값과 같다
+export const DEFAULT_PHASE = 'P1';
+export const REQUIREMENTS_FILE = path.join('docs', 'impl', 'trace', 'requirements.json');
+const URL_KEYS = ['DATABASE_URL', 'DATABASE_OWNER_URL'];
+const TICK_MS = 3000;
 export const USAGE = [
-  '사용법: npm run ci:e2e   (빌드된 상태에서 — 먼저 npm run ci 또는 npm run build)',
+  '사용법: npm run ci:e2e [-- --phase Pn]   (빌드된 상태에서 — 먼저 npm run ci 또는 npm run build)',
   '  worktree   : e2e:db:reset(시드 뒤 npm run e2e:db:reset -- --snapshot 한 번 필요) → E2E',
   '  main 체크아웃: e2e:db:prepare(.env 두 주소가 neodb_gate 여야) → E2E',
+  `  --phase Pn : 지금 단계(기본 ${DEFAULT_PHASE}) — 배정 단계가 이보다 뒤인 MS 행 fixme 만 허용(목록을 보고)`,
   `  결과 JSON: ${RESULT_FILE.split(path.sep).join('/')}`,
 ].join('\n');
 
 export function parseCiArgs(argv) {
-  const out = { help: false };
-  for (const a of argv) {
+  const out = { help: false, phase: DEFAULT_PHASE };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
     if (a === '--help' || a === '-h') out.help = true;
-    else throw new Error(`모르는 인자: ${a}`);
+    else if (a === '--phase') {
+      const p = argv[++i];
+      if (pIdx(p) < 1) throw new Error(`알 수 없는 단계: ${p ?? '(없음)'} (P1 ~ P6)`);
+      out.phase = p;
+    } else throw new Error(`모르는 인자: ${a}`);
   }
   return out;
 }
 
 const SECRET_KEY = /PASSWORD|SECRET|TOKEN/i;
-const MIN_SECRET = 4; // 너무 짧은 값은 일반 글자와 겹쳐 출력을 망친다 — 그런 값은 redactSecrets(낱말 기준)에 맡긴다
+export const SHORT_SECRET = 4; // 이보다 짧은 비밀도 가린다 — 다만 일반 글자와 겹칠 수 있어, 결과에 있으면 판정 실패로 보고
 
-/** 가릴 비밀 값 — 이름에 PASSWORD · SECRET · TOKEN 이 든 값 + *_URL 주소의 비밀번호(퍼센트 인코딩 전후 둘 다) */
-export function secretValues(env) {
+/** 가릴 비밀 값 — 여러 환경(.env 파일 값 · 프로세스 값)에서 이름에 PASSWORD · SECRET · TOKEN 이 든 값 + *_URL 주소의 비밀번호(인코딩 전후). 길이 제한 없음 */
+export function secretValues(...envs) {
   const vals = new Set();
-  for (const [k, v] of Object.entries(env ?? {})) {
-    if (typeof v !== 'string' || !v) continue;
-    if (SECRET_KEY.test(k)) vals.add(v);
-    if (/_URL$/i.test(k)) {
-      const m = /^[a-z][a-z0-9+.-]*:\/\/[^:/@\s]*:([^@\s]*)@/i.exec(v);
-      if (m?.[1]) {
-        vals.add(m[1]);
-        try { vals.add(decodeURIComponent(m[1])); } catch { /* 잘못된 인코딩 — 원문만 */ }
+  for (const env of envs) {
+    for (const [k, v] of Object.entries(env ?? {})) {
+      if (typeof v !== 'string' || !v) continue;
+      if (SECRET_KEY.test(k)) vals.add(v);
+      if (/_URL$/i.test(k)) {
+        const m = /^[a-z][a-z0-9+.-]*:\/\/[^:/@\s]*:([^@\s]*)@/i.exec(v);
+        if (m?.[1]) {
+          vals.add(m[1]);
+          try { vals.add(decodeURIComponent(m[1])); } catch { /* 잘못된 인코딩 — 원문만 */ }
+        }
       }
     }
   }
-  return [...vals].filter((v) => v.length >= MIN_SECRET).sort((a, b) => b.length - a.length);
+  return [...vals].sort((a, b) => b.length - a.length);
 }
 
 const replaceAll = (text, values, by) => values.reduce((t, v) => t.split(v).join(by), String(text ?? ''));
@@ -60,10 +85,24 @@ export function maskText(text, values) {
   return redactSecrets(replaceAll(text, values, '[가림]'));
 }
 
-/** 결과 JSON 가리기 — 값 그대로 + JSON 문자열 안에 이스케이프된 꼴(따옴표 · 역슬래시가 든 값). JSON 구조는 그대로. */
-export function maskJson(text, values) {
-  const forms = values.flatMap((v) => [v, JSON.stringify(v).slice(1, -1)]);
-  return replaceAll(text, [...new Set(forms)].sort((a, b) => b.length - a.length), '[가림]');
+/** 결과 JSON 가리기 — 구조를 보존한 채 문자열 값만(키 · 숫자 · 불리언 · null 은 그대로). 원본은 바꾸지 않고 새 값을 돌려준다 */
+export function maskJsonValue(value, values) {
+  if (typeof value === 'string') return replaceAll(value, values, '[가림]');
+  if (Array.isArray(value)) return value.map((v) => maskJsonValue(v, values));
+  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, maskJsonValue(v, values)]));
+  return value;
+}
+
+/** 결과의 문자열 값에 들어 있는 짧은 비밀 값(SHORT_SECRET 미만) */
+export function shortSecretHits(value, values) {
+  const short = values.filter((v) => v.length < SHORT_SECRET);
+  if (!short.length) return [];
+  const hits = new Set();
+  const walk = (x) => {
+    if (typeof x === 'string') { for (const s of short) if (x.includes(s)) hits.add(s); } else if (x && typeof x === 'object') for (const v of Object.values(x)) walk(v);
+  };
+  walk(value);
+  return [...hits];
 }
 
 /** 줄 단위로 가려 내보내는 쓰개 — 줄이 끝나야 내보낸다(값이 조각으로 나뉘어 새지 않게). end() 가 남은 조각을 낸다. */
@@ -83,9 +122,9 @@ export function lineMasker(write, values) {
 
 /** .env 글 + 프로세스 환경(우선) */
 export function mergedEnv(envText, env) {
-  const file = envText == null ? {} : parseEnv(String(envText).replace(/\r\n/g, '\n'));
-  return { ...file, ...env };
+  return { ...parseEnvText(envText), ...env };
 }
+const parseEnvText = (envText) => (envText == null ? {} : parseEnv(String(envText).replace(/\r\n/g, '\n')));
 
 export function dbNameOf(url) {
   try { return decodeURIComponent(new URL(url).pathname.replace(/^\//, '')); } catch { return ''; }
@@ -107,36 +146,85 @@ export function dbStep(worktree) {
   return worktree ? { script: 'e2e:db:reset', title: 'worktree DB 를 TEMPLATE 에서 다시 만든다' } : { script: 'e2e:db:prepare', title: 'main 관문 DB(neodb_gate) 준비' };
 }
 
-/** 기본 체크아웃 준비 뒤 확인 — .env 두 주소의 DB 가 관문 DB 여야(계획 §4 ①). 문제 목록 */
-export function gateEnvProblems(env) {
-  return ['DATABASE_URL', 'DATABASE_OWNER_URL']
-    .filter((k) => dbNameOf(env[k]) !== GATE_DB)
-    .map((k) => `${k} 의 DB 가 ${GATE_DB} 가 아니다(${dbNameOf(env[k]) || '없음'}) — npm run e2e:db:prepare -- --write-env 로 맞춘 뒤 다시`);
+/**
+ * DB 대상 검사(TP101B-04) — .env 파일의 두 주소와 E2E 자식에 넘길 환경 변수의 두 주소(있을 때)를 각각 기대 DB 와 비교. 문제 목록.
+ * expected = null 이면 기대 DB 를 정할 수 없음(worktree 배정 기록 없음).
+ */
+export function dbTargetProblems({ fileEnv, childEnv, expected }) {
+  if (!expected) return ['배정 기록(neodb-worktrees.json)에 이 worktree DB 가 없다 — scripts/worktree-env.ps1 을 먼저 실행한다'];
+  const hint = expected === GATE_DB ? ' — npm run e2e:db:prepare -- --write-env 로 맞춘 뒤 다시' : ' — scripts/worktree-env.ps1 로 맞춘 뒤 다시';
+  const out = [];
+  for (const k of URL_KEYS) {
+    const f = dbNameOf(fileEnv?.[k]);
+    if (f !== expected) out.push(`.env 의 ${k} 의 DB 가 ${expected} 가 아니다(${f || '없음'})${hint}`);
+    if (childEnv?.[k] != null) {
+      const c = dbNameOf(childEnv[k]);
+      if (c !== expected) out.push(`E2E 에 넘길 환경 변수 ${k} 의 DB 가 ${expected} 가 아니다(${c || '없음'}) — 그 환경 변수를 지우거나 맞춘다`);
+    }
+  }
+  return out;
+}
+
+/** 추적표(requirements.json)에서 MS 행의 배정 단계 — Map(id → phase) */
+export function msPhasesOf(req) {
+  const m = new Map();
+  for (const r of req?.rows ?? []) if (r?.kind === 'MS' && typeof r.id === 'string' && r.phase) m.set(r.id, r.phase);
+  return m;
+}
+
+/** 허용하는 fixme 인가 — 제목의 행 태그가 모두 MS 행이고 그 배정 단계가 모두 지금 단계보다 뒤. 허용이면 { ids, phases }, 아니면 null */
+function futureMsFixme(title, phase, msPhases) {
+  const ids = [...String(title).matchAll(TAG)].map((m) => m[1]);
+  if (!ids.length || !ids.every((id) => msPhases.has(id))) return null;
+  const phases = ids.map((id) => msPhases.get(id));
+  return phases.every((p) => pIdx(p) > pIdx(phase)) ? { ids, phases } : null;
 }
 
 /**
- * Playwright JSON 결과 판정. report = 읽어 푼 객체(파일이 없거나 못 풀면 null), code = 러너 종료 코드.
- * 통과 = 러너 0 · 파일 있음 · 시험 수 > 0 · 실패 0 · 불안정 0 · 건너뜀 0 · 전역 오류 0.
+ * Playwright JSON 결과 판정(TP101B-03) — 시험마다 본다(stats 를 쓰지 않는다).
+ * report = 읽어 푼 원본 객체(없거나 못 풀면 null), code = 러너 종료 코드, phase = 지금 단계, msPhases = msPhasesOf 결과.
+ * 통과 = 러너 0 · 시험 > 0 · 설정 프로젝트마다 실행된 시험 > 0 · 실패 · 예상된 실패 · 건너뜀(허용 MS fixme 밖) · 불안정 · 전역 오류 0.
  */
-export function judgeReport(report, code) {
+export function judgeReport(report, code, { phase = DEFAULT_PHASE, msPhases = new Map() } = {}) {
   const reasons = [];
   if (code !== 0) reasons.push(`Playwright 종료 코드 ${code}`);
-  if (!report || typeof report !== 'object') {
+  if (!report || typeof report !== 'object' || !Array.isArray(report.suites)) {
     reasons.push('Playwright JSON 결과 파일이 없거나 읽을 수 없다 — 실행되지 않았다');
-    return { ok: false, counts: null, reasons };
+    return { ok: false, counts: null, projects: {}, allowedFixme: [], problems: [], reasons };
   }
-  const s = report.stats ?? {};
-  const n = (k) => (Number.isFinite(s[k]) ? s[k] : 0);
-  const counts = { passed: n('expected'), failed: n('unexpected'), flaky: n('flaky'), skipped: n('skipped') };
-  counts.total = counts.passed + counts.failed + counts.flaky + counts.skipped;
-  if (!report.stats) reasons.push('결과 파일에 stats 가 없다');
+  const counts = { total: 0, passed: 0, failed: 0, expectedFail: 0, skipped: 0, allowedFixme: 0 };
+  const required = (Array.isArray(report.config?.projects) ? report.config.projects : []).map((p) => p?.name).filter((n) => typeof n === 'string');
+  const projects = Object.fromEntries(required.map((n) => [n, 0]));
+  const allowedFixme = [];
+  const problems = [];
+  const base = report.config?.rootDir ?? process.cwd();
+  eachPlaywrightSpec(report, base, (sp, file) => {
+    for (const t of sp.tests ?? []) {
+      counts.total++;
+      const name = String(t.projectName ?? '');
+      if ((t.results ?? []).some((r) => r.status !== 'skipped')) projects[name] = (projects[name] ?? 0) + 1;
+      let st = playwrightStatus(t);
+      if (st === null && t.status === 'flaky') st = 'flaky';
+      if (st === null) { counts.passed++; continue; }
+      if (st === 'fixme') {
+        const ok = futureMsFixme(sp.title, phase, msPhases);
+        if (ok) { counts.allowedFixme++; allowedFixme.push({ file, line: sp.line, title: sp.title, ...ok }); continue; }
+      }
+      if (st === 'expected-fail') counts.expectedFail++;
+      else if (st === 'fixme' || st === 'skipped') counts.skipped++;
+      else counts.failed++;
+      problems.push({ file, line: sp.line, title: sp.title, project: name, status: st });
+    }
+  });
   if (counts.total === 0) reasons.push('시험 수 0 — 실행된 시험이 없다');
   if (counts.failed) reasons.push(`실패 ${counts.failed}`);
-  if (counts.flaky) reasons.push(`불안정 ${counts.flaky}`);
-  if (counts.skipped) reasons.push(`건너뜀 ${counts.skipped} — 건너뛴 시험은 통과가 아니다`);
+  if (counts.expectedFail) reasons.push(`예상된 실패(test.fail) ${counts.expectedFail} — 통과가 아니다`);
+  if (counts.skipped) reasons.push(`건너뜀(skip · fixme) ${counts.skipped} — 배정 단계가 ${phase} 보다 뒤인 MS fixme 말고는 통과가 아니다`);
+  if (!required.length) reasons.push('결과에 Playwright 설정 프로젝트 목록(config.projects)이 없다 — 필수 프로젝트를 확인할 수 없다');
+  for (const n of required) if (!projects[n]) reasons.push(`프로젝트 ${n} 에서 실행된 시험 0`);
   const errs = Array.isArray(report.errors) ? report.errors.length : 0;
   if (errs) reasons.push(`전역 오류 ${errs}`);
-  return { ok: reasons.length === 0, counts, reasons };
+  return { ok: reasons.length === 0, counts, projects, allowedFixme, problems, reasons };
 }
 
 /** 포트에 무엇이 듣고 있는지 — 127.0.0.1 · ::1 중 하나라도 연결되면 사용 중 */
@@ -162,18 +250,70 @@ export function listeningPids(text, port) {
   return [...pids];
 }
 
+/** 프로세스 표 글 → [{ pid, ppid, start }]. Windows = 'pid ppid 생성시각(FILETIME)' 줄 · posix = ps -o pid=,ppid=,lstart= 줄(start = ms) */
+export function parseProcessTable(text, platform = process.platform) {
+  const out = [];
+  for (const line of String(text ?? '').split(/\r?\n/)) {
+    const m = /^\s*(\d+)\s+(\d+)\s+(.+?)\s*$/.exec(line);
+    if (!m) continue;
+    const start = platform === 'win32' ? Number(m[3]) : Date.parse(m[3]);
+    if (!Number.isFinite(start)) continue;
+    out.push({ pid: Number(m[1]), ppid: Number(m[2]), start });
+  }
+  return out;
+}
+
+/**
+ * 이번 실행이 띄운 프로세스 기록(TP101B-01) — 소유 = 자식(PID + 시작 시각)과 그 자손. 자손은 부모가 살아 있을 때 본 것(기록)이거나,
+ * 살아 있는 소유 프로세스의 자식이면서 부모보다 늦게 시작한 것(PID 재사용 막음). 키는 'PID@시작 시각'이라 재사용된 PID 는 소유가 아니다.
+ */
+export function processOwner() {
+  const owned = new Set();
+  const key = (e) => `${e.pid}@${e.start}`;
+  const snap = (table) => {
+    let frontier = table.filter((e) => owned.has(key(e)));
+    while (frontier.length) {
+      const next = [];
+      for (const p of frontier) {
+        for (const c of table) {
+          if (c.ppid === p.pid && c.pid !== p.pid && c.start >= p.start && !owned.has(key(c))) { owned.add(key(c)); next.push(c); }
+        }
+      }
+      frontier = next;
+    }
+  };
+  return {
+    setRoot(pid, table) {
+      const e = table.find((x) => x.pid === pid);
+      if (e) owned.add(key(e));
+      snap(table);
+    },
+    snap,
+    owns(pid, table) {
+      snap(table);
+      const e = table.find((x) => x.pid === pid);
+      return !!e && owned.has(key(e));
+    },
+    get size() { return owned.size; },
+  };
+}
+
 /** 실제 Node 연결 */
 export function nodeCiDeps(root) {
   const realpath = (p) => { try { return realpathSync.native(p); } catch { return p; } };
   const cwd = realpath(root);
   const win = process.platform === 'win32';
   const exec = (cmd, args, { env } = {}) => {
-    const r = spawnSync(cmd, args, { cwd, env: env ?? process.env, encoding: 'utf8' });
+    const r = spawnSync(cmd, args, { cwd, env: env ?? process.env, encoding: 'utf8', windowsHide: true });
     return { code: r.status ?? -1, stdout: r.stdout ?? '', stderr: r.stderr || (r.error ? r.error.message : '') };
   };
+  const execAsync = (cmd, args) => new Promise((done) => {
+    execFile(cmd, args, { cwd, encoding: 'utf8', windowsHide: true, maxBuffer: 32 * 1024 * 1024 }, (err, stdout) => done(err && !stdout ? '' : String(stdout ?? '')));
+  });
   // npm 은 Windows 에서 npm.cmd 라 셸로 부른다(인자는 이 파일의 고정 값뿐). 출력은 줄 단위로 가린 뒤 보인다.
-  const runStream = (cmd, args, { env, values }) => new Promise((done) => {
-    const p = spawn(cmd, args, { cwd, env, shell: cmd === 'npm' && win, stdio: ['ignore', 'pipe', 'pipe'] });
+  const runStream = (cmd, args, { env, values, onSpawn }) => new Promise((done) => {
+    const p = spawn(cmd, args, { cwd, env, shell: cmd === 'npm' && win, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+    if (p.pid) onSpawn?.(p.pid);
     const out = lineMasker((s) => process.stdout.write(s), values);
     const err = lineMasker((s) => process.stderr.write(s), values);
     p.stdout.on('data', (c) => out.push(c));
@@ -181,18 +321,37 @@ export function nodeCiDeps(root) {
     p.once('error', (e) => { err.push(`${e.message}\n`); });
     p.once('close', (code) => { out.end(); err.end(); done(code ?? 1); });
   });
-  const killPort = (port) => {
+  const processTable = async () => {
     if (win) {
-      const pids = listeningPids(exec('netstat', ['-ano', '-p', 'tcp']).stdout, port);
-      for (const pid of pids) exec('taskkill', ['/PID', String(pid), '/T', '/F']);
-      return pids;
+      const ps = "Get-CimInstance Win32_Process | ForEach-Object { if ($_.CreationDate) { '{0} {1} {2}' -f $_.ProcessId, $_.ParentProcessId, $_.CreationDate.ToFileTimeUtc() } }";
+      return parseProcessTable(await execAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps]), 'win32');
     }
-    const pids = exec('lsof', ['-t', `-iTCP:${port}`, '-sTCP:LISTEN']).stdout.split(/\s+/).filter(Boolean).map(Number);
-    for (const pid of pids) { try { process.kill(pid, 'SIGKILL'); } catch { /* 이미 끝남 */ } }
-    return pids;
+    return parseProcessTable(await execAsync('ps', ['-A', '-o', 'pid=,ppid=,lstart=']), process.platform);
+  };
+  const listeners = async (port) => {
+    if (win) return listeningPids(await execAsync('netstat', ['-ano', '-p', 'tcp']), port);
+    return (await execAsync('lsof', ['-t', `-iTCP:${port}`, '-sTCP:LISTEN'])).split(/\s+/).filter(Boolean).map(Number);
+  };
+  const killTree = (pid) => {
+    if (win) { exec('taskkill', ['/PID', String(pid), '/T', '/F']); return; }
+    try { process.kill(pid, 'SIGKILL'); } catch { /* 이미 끝남 */ }
+  };
+  // pg 는 이 체크아웃의 node_modules 에서(루트 의존성). 실행 이름을 붙여 서버 접속 관찰에서 이 확인 접속을 뺀다.
+  const pg = () => createRequire(path.join(cwd, 'package.json'))('pg');
+  const query = async (url, sql, params) => {
+    const { Client } = pg();
+    const c = new Client({ connectionString: url, application_name: 'neodb-ci-e2e-check', connectionTimeoutMillis: 5000 });
+    await c.connect();
+    try { return (await c.query(sql, params)).rows; } finally { await c.end().catch(() => {}); }
   };
   return {
-    cwd, env: process.env, exec, runStream, probePort, killPort, platform: process.platform,
+    cwd, env: process.env, exec, runStream, probePort, processTable, listeners, killTree, platform: process.platform,
+    currentDb: async (url) => (await query(url, 'select current_database() as db'))[0]?.db ?? '',
+    sessionDbs: async (url, appName) => (await query(url, 'select distinct datname from pg_stat_activity where application_name = $1 and datname is not null', [appName])).map((r) => r.datname),
+    every: (ms, fn) => { const t = setInterval(fn, ms); return () => clearInterval(t); },
+    runId: () => `neodb-ci-e2e-${process.pid}-${Date.now()}`,
+    tempDir: () => mkdtempSync(path.join(tmpdir(), 'ci-e2e-')),
+    removeDir: (p) => rmSync(p, { recursive: true, force: true }),
     readFile: (p) => readFileSync(p, 'utf8'),
     writeFile: (p, s) => writeFileSync(p, s),
     exists: existsSync,
@@ -214,15 +373,29 @@ async function waitPortsFree(deps, ports, { tries = 20, delayMs = 500 } = {}) {
   return busy;
 }
 
-/** 서버 정리 확인 — 포트가 닫힐 때까지 기다리고, 남은 포트는 프로세스를 끝낸 뒤 다시 확인. 남은 포트 목록(비면 정리됨) */
-export async function cleanupServers(deps, ports, opts) {
+/**
+ * 서버 정리 확인(TP101B-01) — 포트가 닫힐 때까지 기다리고(webServer 가 내린다), 남은 포트는 듣는 프로세스가 이번 실행 소유(owner)일 때만
+ * 트리째 끝낸 뒤 다시 확인. 소유를 확인 못 한 프로세스는 끄지 않는다. { left: 남은 포트, foreign: [{ port, pid }] }
+ */
+export async function cleanupServers(deps, ports, owner, opts) {
   const left = await waitPortsFree(deps, ports, opts);
-  if (!left.length) return [];
+  if (!left.length) return { left: [], foreign: [] };
+  const table = await deps.processTable();
+  const foreign = [];
   for (const p of left) {
-    const pids = deps.killPort(p);
-    deps.log(`[ci:e2e] 정리: 포트 ${p} 에 남은 서버 프로세스 ${pids.length ? pids.join(', ') : '(못 찾음)'} 를 끝낸다`);
+    const pids = await deps.listeners(p);
+    if (!pids.length) deps.log(`[ci:e2e] 정리: 포트 ${p} 를 듣는 프로세스를 찾지 못했다`);
+    for (const pid of pids) {
+      if (owner.owns(pid, table)) {
+        deps.log(`[ci:e2e] 정리: 포트 ${p} 에 남은 이번 실행의 서버 프로세스 ${pid} 를 끝낸다`);
+        deps.killTree(pid);
+      } else {
+        foreign.push({ port: p, pid });
+        deps.log(`[ci:e2e] 정리: 포트 ${p} 의 프로세스 ${pid} 는 이번 실행이 띄운 것으로 확인되지 않아 끄지 않는다`);
+      }
+    }
   }
-  return waitPortsFree(deps, left, opts);
+  return { left: await waitPortsFree(deps, left, opts), foreign };
 }
 
 /** 실행. deps = nodeCiDeps 꼴. 종료 코드는 머리말. */
@@ -232,71 +405,126 @@ export async function runCiE2e(argv, deps) {
   try { args = parseCiArgs(argv); } catch (e) { error(`${e.message}\n${USAGE}`); return 2; }
   if (args.help) { log(USAGE); return 0; }
 
-  let envText = null;
-  try { envText = deps.readFile(path.join(deps.cwd, '.env')); } catch { envText = null; }
+  const readEnvFile = () => { try { return deps.readFile(path.join(deps.cwd, '.env')); } catch { return null; } };
+  let envText = readEnvFile();
   if (envText === null) { error('[ci:e2e] .env 가 없다 — worktree 는 scripts/worktree-env.ps1, main 은 npm run e2e:db:prepare 로 먼저 맞춘다'); return 1; }
   const { E2E_REUSE_SERVER: _reuse, ...baseEnv } = deps.env;
-  let env = mergedEnv(envText, baseEnv);
-  const values = secretValues(env);
+  let fileEnv = parseEnvText(envText);
+  // 가림 목록 — 파일 값과 프로세스 값 모두(로그인 fixture 는 .env 의 TEST_PASSWORD 를 직접 읽는다)
+  let values = secretValues(fileEnv, deps.env);
   const say = (s) => log(maskText(s, values));
   const fail = (s) => { error(maskText(`[ci:e2e] 실패: ${s}`, values)); return 1; };
 
-  // ① 체크아웃 판정
-  const g = deps.exec('git', ['-C', deps.cwd, 'rev-parse', '--path-format=absolute', '--git-dir', '--git-common-dir'], { env: gitEnv(deps.env) });
-  const [gitDir, commonDir] = String(g.stdout ?? '').split(/\r?\n/).filter(Boolean);
-  if (g.code !== 0 || !gitDir || !commonDir) return fail(`git 판정 실패(rev-parse 종료 코드 ${g.code})`);
+  // ① 체크아웃 판정 + 기대 DB
+  const g = deps.exec('git', ['-C', deps.cwd, 'rev-parse', '--path-format=absolute', '--show-toplevel', '--git-dir', '--git-common-dir'], { env: gitEnv(deps.env) });
+  const [top, gitDir, commonDir] = String(g.stdout ?? '').split(/\r?\n/).filter(Boolean);
+  if (g.code !== 0 || !top || !gitDir || !commonDir) return fail(`git 판정 실패(rev-parse 종료 코드 ${g.code})`);
   const worktree = isWorktree({ gitDir, commonDir, cwd: deps.cwd, platform: deps.platform });
+  let expected = GATE_DB;
+  if (worktree) {
+    let regText = null;
+    try { regText = deps.readFile(path.join(commonDir, REGISTRY_FILE)); } catch { regText = null; }
+    expected = registryDb(regText, registryKey(top, deps.platform));
+  }
+  const childDbEnv = Object.fromEntries(URL_KEYS.filter((k) => baseEnv[k] != null).map((k) => [k, baseEnv[k]]));
+  let p = dbTargetProblems({ fileEnv, childEnv: childDbEnv, expected });
+  if (p.length) return fail(p.join(' / '));
   const step = dbStep(worktree);
 
   // ② DB 준비
-  say(`[ci:e2e] ① ${worktree ? 'worktree' : '기본 체크아웃'} — ② ${step.title}: npm run ${step.script}`);
+  say(`[ci:e2e] ① ${worktree ? 'worktree' : '기본 체크아웃'}(기대 DB ${expected}) — ② ${step.title}: npm run ${step.script}`);
   const dbCode = await deps.runStream('npm', ['run', step.script], { env: baseEnv, values });
   if (dbCode !== 0) return fail(`npm run ${step.script} 종료 코드 ${dbCode}${worktree ? ' — TEMPLATE 이 없으면 시드 뒤 npm run e2e:db:reset -- --snapshot 를 한 번' : ''}`);
-  if (!worktree) {
-    try { envText = deps.readFile(path.join(deps.cwd, '.env')); } catch { return fail('.env 를 다시 읽지 못했다'); }
-    env = mergedEnv(envText, baseEnv);
-    const p = gateEnvProblems(env);
-    if (p.length) return fail(p.join(' / '));
+  envText = readEnvFile();
+  if (envText === null) return fail('.env 를 다시 읽지 못했다');
+  fileEnv = parseEnvText(envText);
+  values = secretValues(fileEnv, deps.env);
+  p = dbTargetProblems({ fileEnv, childEnv: childDbEnv, expected });
+  if (p.length) return fail(p.join(' / '));
+  const env = { ...fileEnv, ...baseEnv }; // 서버(node --env-file) · 설정(loadEnvFile)과 같은 우선순위 — 환경 변수 > .env
+  // 실제 접속 DB — 자식이 쓸 두 주소로 붙어 current_database()
+  const actual = {};
+  for (const k of URL_KEYS) {
+    try { actual[k] = await deps.currentDb(env[k]); } catch (e) { return fail(`${k} 로 DB 에 접속하지 못했다: ${e.message}`); }
+    if (actual[k] !== expected) return fail(`${k} 로 실제 접속한 DB 가 ${actual[k] || '(없음)'} — 기대 ${expected}`);
   }
-  say(`[ci:e2e] 접속 DB: ${dbNameOf(env.DATABASE_URL) || '(없음)'}`);
+  say(`[ci:e2e] 접속 DB(current_database): ${URL_KEYS.map((k) => `${k} → ${actual[k]}`).join(' · ')}`);
 
   // ③ 포트 비어 있는지
   let ports;
   try { ports = checkoutPorts(env); } catch (e) { return fail(e.message); }
   const portList = [ports.API_PORT, ports.WEB_PORT];
   const busy = [];
-  for (const p of portList) if (await deps.probePort(p)) busy.push(p);
+  for (const port of portList) if (await deps.probePort(port)) busy.push(port);
   if (busy.length) return fail(`포트 ${busy.join(' · ')} 에 이미 서버가 떠 있다 — 다른 체크아웃 서버를 시험하지 않게 재사용하지 않는다. 그 서버를 끄고 다시`);
 
-  // ④ E2E — 서버는 playwright.config.ts webServer 가 띄운다
+  // ④ E2E — 서버는 playwright.config.ts webServer 가 띄운다. 원본 결과는 임시 폴더에.
+  let msPhases = new Map();
+  try { msPhases = msPhasesOf(JSON.parse(deps.readFile(path.join(deps.cwd, REQUIREMENTS_FILE)))); } catch { /* 추적표 없음 — MS fixme 허용 없음 */ }
   const resultPath = path.join(deps.cwd, RESULT_FILE);
   deps.remove(resultPath); // 지난 결과를 이번 결과로 세지 않게
-  say(`[ci:e2e] ③ 포트 API ${ports.API_PORT} · 웹 ${ports.WEB_PORT} 비어 있음 — ④ npm run e2e(webServer 가 서버를 띄움, 재사용 끔)`);
+  const tmp = deps.tempDir();
+  const rawPath = path.join(tmp, 'playwright.json');
+  const appName = deps.runId();
+  const owner = processOwner();
+  const serverDbs = new Set();
+  let sessionErr = '';
+  const pending = new Set();
+  const track = (fn) => { const pr = (async () => fn())().catch(() => {}); pending.add(pr); pr.finally(() => pending.delete(pr)); };
+  const tick = async () => {
+    try { owner.snap(await deps.processTable()); } catch { /* 다음 틱 */ }
+    try { for (const d of await deps.sessionDbs(env.DATABASE_OWNER_URL, appName)) serverDbs.add(d); sessionErr = ''; } catch (e) { sessionErr = e.message; }
+  };
+  say(`[ci:e2e] ③ 포트 API ${ports.API_PORT} · 웹 ${ports.WEB_PORT} 비어 있음 — ④ npm run e2e(webServer 가 서버를 띄움, E2E_REUSE_SERVER=0)`);
   let code = 1;
-  let left = [];
+  let cleanup = { left: [], foreign: [] };
+  let v;
   try {
-    code = await deps.runStream('npm', ['run', 'e2e'], { env: { ...baseEnv, PLAYWRIGHT_JSON_OUTPUT_NAME: resultPath }, values });
-  } catch (e) {
-    error(maskText(`[ci:e2e] npm run e2e 실행 오류: ${e.message}`, values));
-    code = 1;
-  } finally {
-    // ⑤ 정리 확인 — 실패해도
-    left = await cleanupServers(deps, portList);
-  }
+    let stop = () => {};
+    try {
+      const childEnv = { ...baseEnv, E2E_REUSE_SERVER: '0', PGAPPNAME: appName, PLAYWRIGHT_JSON_OUTPUT_NAME: rawPath };
+      code = await deps.runStream('npm', ['run', 'e2e'], {
+        env: childEnv, values,
+        onSpawn: (pid) => {
+          track(async () => owner.setRoot(pid, await deps.processTable()));
+          stop = deps.every(TICK_MS, () => track(tick));
+        },
+      });
+    } catch (e) {
+      error(maskText(`[ci:e2e] npm run e2e 실행 오류: ${e.message}`, values));
+      code = 1;
+    } finally {
+      stop();
+      await Promise.all([...pending]);
+      // ⑤ 정리 확인 — 실패해도. 이번 실행 소유로 확인된 프로세스만 끝낸다.
+      cleanup = await cleanupServers(deps, portList, owner);
+    }
 
-  // ⑥ 판정
-  let report = null;
-  if (deps.exists(resultPath)) {
-    const raw = deps.readFile(resultPath);
-    const masked = maskJson(raw, values);
-    if (masked !== raw) deps.writeFile(resultPath, masked);
-    try { report = JSON.parse(masked); } catch { report = null; }
+    // ⑥ 판정 — 원본으로 판정한 뒤, 가린 결과만 게시
+    let report = null;
+    if (deps.exists(rawPath)) { try { report = JSON.parse(deps.readFile(rawPath)); } catch { report = null; } }
+    v = judgeReport(report, code, { phase: args.phase, msPhases });
+    if (report) {
+      deps.writeFile(resultPath, `${JSON.stringify(maskJsonValue(report, values), null, 2)}\n`);
+      const short = shortSecretHits(report, values);
+      if (short.length) v.reasons.push(`짧은 비밀 값(${short.map((s) => `${s.length}자`).join(' · ')})이 결과 글에 있다 — 가림이 과할 수 있어 판정 실패. 비밀 값을 ${SHORT_SECRET}자 이상으로`);
+    }
+  } finally {
+    deps.removeDir(tmp);
   }
-  const v = judgeReport(report, code);
-  if (left.length) v.reasons.push(`서버 정리 실패 — 포트 ${left.join(' · ')} 가 아직 열려 있다`);
+  for (const f of cleanup.foreign) v.reasons.push(`포트 ${f.port} 를 이번 실행이 띄우지 않은 프로세스 ${f.pid} 이 잡고 있다 — 끄지 않았다. 확인 뒤 직접 정리`);
+  if (cleanup.left.length) v.reasons.push(`서버 정리 실패 — 포트 ${cleanup.left.join(' · ')} 가 아직 열려 있다`);
+  const others = [...serverDbs].filter((d) => d !== expected);
+  if (others.length) v.reasons.push(`서버가 기대 DB(${expected}) 밖의 DB ${others.join(' · ')} 에 접속했다`);
+  else if (!serverDbs.size) v.reasons.push(`서버의 실제 접속 DB 를 확인하지 못했다(pg_stat_activity application_name=${appName}${sessionErr ? ` · 조회 오류: ${sessionErr}` : ''})`);
   const c = v.counts;
-  say(`[ci:e2e] ⑤ 서버 정리 ${left.length ? '실패' : '됨'} — ⑥ 결과 ${resultPath}${c ? ` · 시험 ${c.total}(통과 ${c.passed} · 실패 ${c.failed} · 불안정 ${c.flaky} · 건너뜀 ${c.skipped})` : ''}`);
-  if (!v.ok || left.length) return fail(v.reasons.join(' / '));
+  say(`[ci:e2e] 서버 접속 DB(pg_stat_activity): ${serverDbs.size ? [...serverDbs].join(' · ') : '(확인 못함)'}`);
+  say(`[ci:e2e] ⑤ 서버 정리 ${cleanup.left.length || cleanup.foreign.length ? '실패' : '됨'} — ⑥ 결과 ${resultPath}${c ? ` · 시험 ${c.total}(통과 ${c.passed} · 실패 ${c.failed} · 예상된 실패 ${c.expectedFail} · 건너뜀 ${c.skipped} · 허용한 MS fixme ${c.allowedFixme})` : ''}`);
+  if (c) say(`[ci:e2e] 프로젝트별 실행: ${Object.entries(v.projects).map(([n, k]) => `${n} ${k}`).join(' · ') || '(없음)'}`);
+  for (const a of v.allowedFixme) say(`[ci:e2e] 허용한 MS fixme(배정 ${a.phases.join(' · ')} > ${args.phase}): ${a.file}:${a.line ?? '?'} ${a.title}`);
+  for (const pr of v.problems.slice(0, 30)) say(`[ci:e2e] 통과 아님(${pr.status}): ${pr.file}:${pr.line ?? '?'} [${pr.project}] ${pr.title}`);
+  if (v.reasons.length) return fail(v.reasons.join(' / '));
   say('[ci:e2e] 통과');
   return 0;
 }
+

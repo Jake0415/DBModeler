@@ -378,7 +378,7 @@ export function taskStatus(t) {
 
 const relTo = (base) => (p) => relative(base, p).replace(/\\/g, '/');
 /** Playwright JSON 의 시험(spec) 훑기 — fn(spec, file, path: 둘러싼 describe 제목 — 파일 단위 맨 바깥 묶음 제외) · onSuite(suite, file, path: 그 describe 바깥 제목) */
-function eachPlaywrightSpec(json, base, fn, onSuite = null) {
+export function eachPlaywrightSpec(json, base, fn, onSuite = null) {
   const rel = relTo(base);
   const pwRoot = json.config?.rootDir ?? base;
   const fileOf = (x) => (x.file ? rel(join(pwRoot, x.file)) : '');
@@ -530,11 +530,7 @@ export function untaggedNonPassing({ results = [], tasks = null, decls = [], fil
       // 같은 시험의 프로젝트별 결과는 한 건, 같은 제목이어도 줄이 다르면 다른 시험(F-068)
       const pos = sp.line != null ? `${sp.line}:${sp.column ?? ''}` : '';
       for (const t of sp.tests ?? []) {
-        const last = (t.results ?? []).slice(-1)[0];
-        const status = t.expectedStatus === 'failed' ? 'expected-fail'
-          : (t.annotations ?? []).some((a) => a.type === 'fixme') ? 'fixme'
-          : !last ? 'skipped'
-          : last.status === 'passed' && t.expectedStatus === 'passed' ? null : last.status;
+        const status = playwrightStatus(t);
         if (status) add(runner, file, sp.title, status, sp.line, pos);
       }
     });
@@ -562,7 +558,19 @@ export function untaggedNonPassing({ results = [], tasks = null, decls = [], fil
   return out;
 }
 
-/** 목업 장치 제외 — 화면 동작(BH) · 결정 ID 없음 · 사유에 '목업'. 계획 §15 · 시험 계획 §0-7: 사유로 충분, 사람 확인(Q-4) 뒤 결정 ID 가 붙는다 */
+/**
+ * Playwright 시험 하나(spec.tests[])의 통과하지 않는 상태 — 통과면 null. 끝 관문(untaggedNonPassing)과 ci:e2e 판정이 같이 쓴다.
+ * 예상된 실패(test.fail) → 'expected-fail' · fixme 표시 → 'fixme' · 결과 없음 → 'skipped' · 마지막 결과가 passed 이고 예상 상태가 passed 일 때만 통과
+ */
+export function playwrightStatus(t) {
+  const last = (t?.results ?? []).slice(-1)[0];
+  return t?.expectedStatus === 'failed' ? 'expected-fail'
+    : (t?.annotations ?? []).some((a) => a.type === 'fixme') ? 'fixme'
+    : !last ? 'skipped'
+    : last.status === 'passed' && t.expectedStatus === 'passed' ? null : last.status;
+}
+
+/** 목업 장치 제외 —화면 동작(BH) · 결정 ID 없음 · 사유에 '목업'. 계획 §15 · 시험 계획 §0-7: 사유로 충분, 사람 확인(Q-4) 뒤 결정 ID 가 붙는다 */
 export const isMockupDeviceExempt = (r) => r.kind === 'BH' && r.verify === 'exempt' && !r.decision && /목업/.test(r.exemptReason ?? '');
 export const mockupExemptRows = (rows) => rows.filter(isMockupDeviceExempt);
 
