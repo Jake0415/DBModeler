@@ -4,8 +4,9 @@
  * - 검증: userRules.formProblems → 칸 아래 오류 + 맨 위 요약 한 곳(#uf-sum role=alert) + 첫 오류 칸 포커스(14-user-account-auth 91줄)
  * - 수정은 사용자가 바꾼 칸만(editPatch — 편집 시작 때 양식과 비교, 같은 칸을 그사이 서버도 바꿨으면 충돌로 멈춤), 자기 계정은 역할 · 소속 · 기한 · 조회 범위 · 담당을 흐리게 + 배너 이유, 계정 관리 영역 없음(648 · 654줄)
  * - 서버 오류는 session/iamError 한 곳으로 해석. 사람이 친 값(이름 · 회사 · 부서 · 사유)은 글자로만(FC-03)
- * - 임시 비밀번호는 응답에서 바로 창(TempPasswordDialog)에 넘기고 여기에는 남기지 않는다
- * - 발급(등록 · 비밀번호 초기화) 응답을 기다리는 동안 onIssuing(true) — 화면이 패널 전환 · 목록 선택을 막는다(서버가 발급한 값을 버리지 않게, TP109-03)
+ * - 발급(등록 · 비밀번호 초기화)은 설정 페이지의 발급 보관소(issueVault)로 보낸다 — 응답 · 임시 비밀번호 · 목록 캐시 반영을 보관소가 받으므로
+ *   이 패널이 그사이 사라져도(목록 오류 · 다시 읽기 · 선택 바뀜) 발급한 값을 버리지 않는다(TP109-03 · 13). 여기에는 값을 남기지 않는다
+ * - 기존 계정 저장(PATCH) 성공은 onSaved로 알린다 — 화면이 막아 둔 이동을 이어 가는 것은 이 경우뿐이다(TP109-15)
  */
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
@@ -32,6 +33,7 @@ import {
   type UserForm,
 } from './userRules';
 import { USERS_QUERY_KEY, useIamFailure } from './useUsers';
+import { NEW_TARGET, type IssueVault } from './issueVault';
 
 /** 역할 설명 — 목업 513줄 RD(감리는 목업에 설명이 없다) */
 const RD: Partial<Record<Role, string>> = {
@@ -50,12 +52,11 @@ export interface PanelProps {
   meId: string;
   systems: readonly string[];
   onDirty: (dirty: boolean) => void;
-  onCreated: (id: string) => void;
   onCancel: () => void;
-  /** 임시 비밀번호 창 — forId = 발급 대상 계정(창 값이 그 계정에 묶인다) */
-  openTemp: (forId: string, name: string, value: string) => void;
-  /** 발급 요청(등록 · 비밀번호 초기화)이 진행 중인지 */
-  onIssuing?: (issuing: boolean) => void;
+  /** 발급 보관소 — 등록 · 비밀번호 초기화 요청과 응답(임시 비밀번호)을 받는다 */
+  vault: IssueVault;
+  /** 기존 계정 저장(PATCH) 성공 */
+  onSaved: () => void;
 }
 
 /** 사용 중인 Admin 수 — 목업 554줄 adminCount */
@@ -74,7 +75,7 @@ function Badges({ u, today }: { u: UserItem; today: string }) {
 }
 export { Badges as StatusBadges };
 
-export function UserPanel({ user, users, meId, systems, onDirty, onCreated, onCancel, openTemp, onIssuing }: PanelProps) {
+export function UserPanel({ user, users, meId, systems, onDirty, onCancel, vault, onSaved }: PanelProps) {
   const api = useApi();
   const qc = useQueryClient();
   const toast = useToast();
@@ -144,15 +145,6 @@ export function UserPanel({ user, users, meId, systems, onDirty, onCreated, onCa
       if (alive.current) setBusy(false);
     }
   };
-  /** 발급 요청 — 응답까지 패널 전환을 막게 알린다 */
-  const issue = async <T,>(run: () => Promise<T>): Promise<T | undefined> => {
-    onIssuing?.(true);
-    try {
-      return await call(run);
-    } finally {
-      onIssuing?.(false);
-    }
-  };
   const refresh = () => void qc.invalidateQueries({ queryKey: USERS_QUERY_KEY });
 
   const onSave = async () => {
@@ -162,16 +154,19 @@ export function UserPanel({ user, users, meId, systems, onDirty, onCreated, onCa
     if (Object.keys(p).length) return showProblems(p);
     setP({});
     if (isNew) {
-      const r = await issue(() => api.call('iamCreateUser', { body: createBody(form) }));
-      if (!alive.current) return;
-      if (!r?.ok) return fail(r, 'create');
-      const { user: nu, tempPassword } = r.data;
-      // 새 계정을 목록 캐시에 바로 넣는다 — 다시 읽기 전에도 선택이 새 계정에 고정되고(목록에 없으면 다시 고른다, TP109-08) 창이 그 계정에 묶인다
-      qc.setQueryData<UserItem[]>(USERS_QUERY_KEY, (old) => (old && !old.some((u) => u.id === nu.id) ? [...old, nu] : old));
-      refresh();
-      toast(`${nu.name}(${nu.id}) 계정을 만들었습니다 · 감사 로그에 기록`, 'success');
-      onCreated(nu.id);
-      openTemp(nu.id, nu.name, tempPassword);
+      // 성공 처리(목록 캐시 · 알림 · 값 보관)는 보관소가 응답을 받을 때 — 이 패널이 그사이 사라져도 한다
+      const r = await call(() =>
+        vault.issue(NEW_TARGET, 'create', () => api.call('iamCreateUser', { body: createBody(form) }), (res) => {
+          if (!res.ok) return null;
+          const { user: nu, tempPassword } = res.data;
+          // 새 계정을 목록 캐시에 바로 넣는다 — 다시 읽기 전에도 선택이 새 계정에 고정된다(TP109-08)
+          qc.setQueryData<UserItem[]>(USERS_QUERY_KEY, (old) => (old && !old.some((u) => u.id === nu.id) ? [...old, nu] : old));
+          refresh();
+          toast(`${nu.name}(${nu.id}) 계정을 만들었습니다 · 감사 로그에 기록`, 'success');
+          return { user: nu, tempPassword };
+        }),
+      );
+      if (alive.current && !r?.ok) fail(r, 'create');
       return;
     }
     const prev = user!;
@@ -187,18 +182,30 @@ export function UserPanel({ user, users, meId, systems, onDirty, onCreated, onCa
     setForm(saved);
     setAllAck(false);
     refresh();
-    if (!r.data.changed) return toast('바뀐 내용이 없습니다', 'info');
-    toast(`${r.data.user.name} 정보를 저장했습니다 · 감사 로그에 기록`, 'success');
+    if (!r.data.changed) toast('바뀐 내용이 없습니다', 'info');
+    else toast(`${r.data.user.name} 정보를 저장했습니다 · 감사 로그에 기록`, 'success');
+    onSaved();
   };
 
-  const act = async (kind: 'reset' | 'unlock' | 'resume') => {
+  /** 비밀번호 초기화 — 응답 · 값은 보관소가 받는다(창은 보관소에 값이 있으면 그려진다) */
+  const reset = async () => {
     const u = user!;
-    const op = kind === 'reset' ? 'iamResetUserPassword' : kind === 'unlock' ? 'iamUnlockUser' : 'iamResumeUser';
-    const r = await (kind === 'reset' ? issue : call)(() => api.call(op, { path: { id: u.id } }));
+    const r = await call(() =>
+      vault.issue(u.id, 'reset', () => api.call('iamResetUserPassword', { path: { id: u.id } }), (res) => {
+        if (!res.ok) return null;
+        refresh();
+        return { user: res.data.user, tempPassword: res.data.tempPassword };
+      }),
+    );
+    if (alive.current && !r?.ok) fail(r, 'reset');
+  };
+  const act = async (kind: 'unlock' | 'resume') => {
+    const u = user!;
+    const op = kind === 'unlock' ? 'iamUnlockUser' : 'iamResumeUser';
+    const r = await call(() => api.call(op, { path: { id: u.id } }));
     if (!alive.current) return;
     if (!r?.ok) return fail(r, kind);
     refresh();
-    if (kind === 'reset' && 'tempPassword' in r.data) return openTemp(u.id, u.name, r.data.tempPassword);
     toast(kind === 'unlock' ? `${u.name} 계정 잠금을 풀었습니다` : `${u.name} 계정을 다시 사용합니다`, 'success');
   };
   const openStop = () => {
@@ -474,7 +481,7 @@ export function UserPanel({ user, users, meId, systems, onDirty, onCreated, onCa
             <div className="section-t u-mt-0">계정 관리</div>
             <div className="flex u-wrap u-gap-8">
               {user.auth !== 'sso' && (
-                <button className="btn sm" id="ua-reset" type="button" disabled={busy} aria-busy={busy || undefined} onClick={() => void act('reset')}>
+                <button className="btn sm" id="ua-reset" type="button" disabled={busy} aria-busy={busy || undefined} onClick={() => void reset()}>
                   비밀번호 초기화
                 </button>
               )}

@@ -3,23 +3,29 @@
  * - 탭은 users 권한일 때만(15-rbac 113줄 — 역할 이름이 아니라 권한으로). 주소 #users · #user · #auth · ?tab=users · ?user=ID(206 ~ 210 · 511줄)
  * - 목록: iamListUsers 전체(useAllUsers) → 화면이 찾기 · 상태 칩으로 거른다(574 ~ 581줄). 행 클릭 · Enter → 오른쪽 패널
  * - 저장하지 않은 입력이 있으면: 다른 행 · [사용자 등록] → 확인 창, 다른 화면으로 이동(링크 · 뒤로 · 앞으로)은 useBlocker로 확인 창(TP109-04),
- *   창 닫기 · 새로고침 → 브라우저 떠나기 확인(BH-settings-085 · 141). 로그아웃 · 세션 만료로 가는 이동은 막지 않는다(TP109-09).
- *   확인 창이 열린 뒤 저장이 성공해 미저장 입력이 없어지면 막았던 이동을 그대로 이어 간다(proceed, TP109-10)
- * - 선택 계정은 한 번 정하면 고정(?user=ID, 없으면 나 아닌 첫 계정) — 목록이 다시 읽혀도 바뀌지 않고, 선택 계정이 목록에서 빠졌을 때만 다시 고른다.
- *   발급(등록 · 초기화) 응답 대기 중에는 빠져도 대상 그대로(TP109-08). 임시 비밀번호 창은 실제 선택(owner)에 묶여 선택이 바뀌면 값을 지운다
+ *   창 닫기 · 새로고침 → 브라우저 떠나기 확인(BH-settings-085 · 141). 예외는 세션 종료 표지를 세운 이동(로그아웃 성공 · 401 처리)뿐 —
+ *   경로(/login · /error)로 판정하지 않는다(session/sessionExit, TP109-09 · 14).
+ *   확인 창이 열린 뒤 막았던 이동을 이어 가는 것(proceed)은 기존 계정 저장(PATCH) 성공뿐(TP109-10 · 15) — 등록 성공 · 발급이 끼면
+ *   확인 창은 남기고 임시 비밀번호 창을 먼저 보인다(그동안 확인 창은 숨김, 창을 닫으면 다시 묻는다)
+ * - 발급(등록 · 초기화)의 응답 · 임시 비밀번호는 이 페이지의 발급 보관소(issueVault)가 받는다 — 목록 오류 · 다시 읽기 · 선택 바뀜 · 패널 언마운트로
+ *   버려지지 않는다(TP109-13). 목록 다시 읽기 실패는 받은 목록을 그대로 두고 오류 토스트로(처음 읽기 실패만 본문 글)
+ * - 선택 계정은 한 번 정하면 고정(?user=ID, 없으면 나 아닌 첫 계정) — 새 목록이 왔을 때 선택 계정이 빠졌으면 다시 고른다. 발급 대기 중에 온 목록은
+ *   다시 고르지 않는다(대상 고정, TP109-08). 발급 결과가 오면 그 계정을 고르고 창을 띄우며, 창이 보인 뒤 선택이 바뀌면 값을 지운다
  * 함께 지키는 규칙 줄(155 · 156줄)은 다른 탭의 내용이라 그리지 않는다.
  */
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { useBlocker, useSearchParams } from 'react-router';
 import type { UserItem } from '@neodb/api-client';
 import { ACCT_KIND, ROLE_NAME } from '@neodb/domain';
 import { useMeData, useToday } from '../../context';
 import { canNow } from '../../session/access';
-import { isSessionExit } from '../../session/returnTo';
+import { leaveNeedsConfirm } from '../../session/sessionExit';
 import { ConfirmDialog } from '../../shell/ConfirmDialog';
 import { Icon } from '../../shell/icons';
 import { TabList, TabPanel, useHashTab, type TabDef } from '../../shell/Tabs';
-import { TempPasswordDialog, type TempPasswordHandle } from './TempPasswordDialog';
+import { useToast } from '../../shell/Toast';
+import { IssueVault, NEW_TARGET, useIssueSnap } from './issueVault';
+import { TempPasswordDialog } from './TempPasswordDialog';
 import { StatusBadges, UserPanel } from './UserPanel';
 import { STATUS_CHIPS, STATUS_NAME, filterUsers, sysNames, systemOptions, type StatusChip } from './userRules';
 import { useAllUsers, useListFailure } from './useUsers';
@@ -27,8 +33,6 @@ import { useAllUsers, useListFailure } from './useUsers';
 const USERS_TAB: TabDef = { id: 'users', label: '사용자 · 역할' };
 /** 해시 별칭 — 목업 206줄 HASH_TAB 중 이 작업의 탭 */
 const HASH_ALIAS: Readonly<Record<string, string>> = { user: 'users', auth: 'users' };
-/** 임시 비밀번호 창의 owner — 등록 양식(계정 ID와 겹치지 않는 값) */
-const NEW_OWNER = '#new';
 const DISCARD_BODY = '이 계정에 저장하지 않은 입력이 있습니다. 버리면 되돌릴 수 없습니다.';
 
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -41,9 +45,10 @@ function lastOf(iso: string | null): string {
 
 type Ask = { ok: string; run: () => void } | null;
 
-function UsersTab() {
+function UsersTab({ vault }: { vault: IssueVault }) {
   const me = useMeData();
   const today = useToday();
+  const toast = useToast();
   const [sp] = useSearchParams();
   const q = useAllUsers(true);
   const failure = useListFailure(q.error);
@@ -53,9 +58,9 @@ function UsersTab() {
   const [mode, setMode] = useState<'view' | 'new'>('view');
   const [dirty, setDirty] = useState(false);
   const [ask, setAsk] = useState<Ask>(null);
+  const snap = useIssueSnap(vault);
   /** 등록 · 비밀번호 초기화 응답 대기 중 — 패널 전환 · 목록 선택을 막는다(TP109-03) */
-  const [issuing, setIssuing] = useState(false);
-  const temp = useRef<TempPasswordHandle>(null);
+  const issuing = !!snap.pending;
   const onDirty = useCallback((d: boolean) => setDirty(d), []);
 
   /** 저장하지 않은 입력이 있으면 확인 뒤에 */
@@ -79,35 +84,77 @@ function UsersTab() {
     window.addEventListener('beforeunload', onBefore);
     return () => window.removeEventListener('beforeunload', onBefore);
   }, [dirty]);
-  // 다른 화면으로 이동(앱 안 링크 · 뒤로 · 앞으로) — 라우터가 멈추고 확인을 묻는다. 같은 화면 안(해시 탭 · 검색)은 막지 않는다
-  // 로그아웃 · 세션 만료로 가는 이동(로그인 · 오류 안내)은 막지 않는다(TP109-09)
-  const blocker = useBlocker(
-    ({ currentLocation, nextLocation }) => dirty && currentLocation.pathname !== nextLocation.pathname && !isSessionExit(nextLocation.pathname),
-  );
-  // 확인 창이 열린 사이 저장이 성공해 미저장 입력이 없어지면 막았던 이동을 이어 간다(TP109-10). 저장 실패면 dirty 그대로 → 창 유지
+  // 다른 화면으로 이동(앱 안 링크 · 뒤로 · 앞으로) — 라우터가 멈추고 확인을 묻는다. 같은 화면 안(해시 탭 · 검색)과 세션 종료 표지 이동은 묻지 않는다
+  const blocker = useBlocker((args) => leaveNeedsConfirm(dirty, args));
+  const blockerRef = useRef(blocker);
+  blockerRef.current = blocker;
+  // 기존 계정 저장(PATCH) 성공 — 확인 창이 열려 있으면 막았던 이동을 이어 간다(TP109-10). 등록 · 발급 성공은 여기로 오지 않는다(TP109-15)
+  const onSaved = useCallback(() => {
+    const b = blockerRef.current;
+    if (b.state !== 'blocked') return;
+    setDirty(false);
+    b.proceed();
+  }, []);
+
+  // 목록 다시 읽기 실패 — 받은 목록이 있으면 그대로 두고 오류는 토스트로(한 번)
+  const shownErr = useRef<unknown>(null);
+  const hasList = !!q.data;
   useEffect(() => {
-    if (blocker.state === 'blocked' && !dirty) blocker.proceed();
-  }, [blocker, dirty]);
+    if (!hasList || !failure || failure.kind === 'session' || shownErr.current === q.error) return;
+    shownErr.current = q.error;
+    toast(failure.text, 'danger');
+  }, [hasList, failure, q.error, toast]);
 
   const list = q.data;
-  // 선택 고정(TP109-08) — 선택이 없거나 목록에서 빠졌을 때만 다시 고른다. 발급 응답 대기 중에는 대상 그대로
-  const fallback = list ? ((list.find((u) => u.id !== me.id) ?? list[0])?.id ?? null) : null;
-  const present = !!list && !!picked && list.some((u) => u.id === picked);
-  if (list && !present && !(issuing && picked) && picked !== fallback) setPicked(fallback);
-  const shownSel = useRef<UserItem | null>(null);
-  const live = (list && picked && list.find((u) => u.id === picked)) || null;
-  const sel: UserItem | null = live ?? (issuing && shownSel.current?.id === picked ? shownSel.current : null);
+  let pick = picked;
+  let curMode = mode;
+  // 발급 결과가 왔다 — 그 계정을 고른다(등록이면 보기로). 이 계정에서 창이 보인 뒤에야 ‘선택 바뀜 → 지움’ 규칙이 적용된다
+  const [armed, setArmed] = useState(0);
+  const shown = snap.shown;
+  if (shown && shown.seq !== armed) {
+    setArmed(shown.seq);
+    pick = shown.forId;
+    curMode = 'view';
+    if (picked !== pick) setPicked(pick);
+    if (mode !== 'view') setMode('view');
+  }
+  // 선택 고정(TP109-08) — 새 목록이 올 때만 다시 고른다. 발급 대기 중에 온 목록은 넘긴다(대상 고정)
+  const [seenList, setSeenList] = useState<UserItem[] | undefined>(undefined);
+  if (list && list !== seenList) {
+    setSeenList(list);
+    if (!issuing && !(pick && list.some((u) => u.id === pick))) {
+      const fallback = (list.find((u) => u.id !== me.id) ?? list[0])?.id ?? null;
+      if (pick !== fallback) {
+        pick = fallback;
+        setPicked(fallback);
+      }
+    }
+  }
+  // 패널에 보일 계정 — 목록에 있으면 최신 값, 없으면(발급 대기 중 빠짐 · 등록 직후 목록 반영 전) 마지막으로 본 값 · 발급 결과의 계정
+  const lastSel = useRef<UserItem | null>(null);
+  const live = (list && pick && list.find((u) => u.id === pick)) || null;
+  const sel: UserItem | null = live ?? (shown?.forId === pick ? shown.user : lastSel.current?.id === pick ? lastSel.current : null);
   useEffect(() => {
-    shownSel.current = sel;
+    lastSel.current = sel;
+  });
+  // 임시 비밀번호 창 — 보관소에 값이 있고 지금 선택이 발급 대상일 때. 창이 보인 뒤 선택이 바뀌면(어떤 경로든) 값을 지운다
+  const owner = curMode === 'new' ? NEW_TARGET : pick;
+  const tempOpen = !!shown && shown.seq === armed && shown.forId === owner;
+  const tempShownFor = useRef<number>(0);
+  useLayoutEffect(() => {
+    if (tempOpen && shown) tempShownFor.current = shown.seq;
+    else if (shown && tempShownFor.current === shown.seq) vault.close();
   });
 
-  if (failure) return failure.kind === 'session' ? null : <div className="pad u-danger">{failure.text}</div>;
-  if (!list) return <div className="pad" aria-busy="true" />;
+  if (!list) {
+    if (failure) return failure.kind === 'session' ? null : <div className="pad u-danger">{failure.text}</div>;
+    return <div className="pad" aria-busy="true" />;
+  }
   const selId = sel?.id ?? null;
   const rows = filterUsers(list, uq, ust, today);
   const filtered = !!uq.trim() || !!ust;
   const choose = (id: string) => {
-    if (issuing || (mode === 'view' && id === selId)) return;
+    if (issuing || (curMode === 'view' && id === selId)) return;
     guard('버리고 이동', () => {
       setMode('view');
       setPicked(id);
@@ -194,8 +241,8 @@ function UsersTab() {
                     key={u.id}
                     data-u={u.id}
                     tabIndex={0}
-                    className={`click${u.id === selId && mode !== 'new' ? ' sel' : ''}`}
-                    aria-selected={u.id === selId && mode !== 'new'}
+                    className={`click${u.id === selId && curMode !== 'new' ? ' sel' : ''}`}
+                    aria-selected={u.id === selId && curMode !== 'new'}
                     onClick={() => choose(u.id)}
                     onKeyDown={(e) => onRowKey(e, u.id)}
                   >
@@ -231,33 +278,28 @@ function UsersTab() {
           </div>
         </div>
         <aside className="rpanel open" id="pn-acct" aria-label="계정">
-          {mode === 'new' || sel ? (
+          {curMode === 'new' || sel ? (
             <UserPanel
-              key={mode === 'new' ? '#new' : sel!.id}
-              user={mode === 'new' ? null : sel}
+              key={curMode === 'new' ? NEW_TARGET : sel!.id}
+              user={curMode === 'new' ? null : sel}
               users={list}
               meId={me.id}
               systems={systemOptions(list)}
               onDirty={onDirty}
-              onCreated={(id) => {
-                setDirty(false);
-                setMode('view');
-                setPicked(id);
-              }}
               onCancel={() => {
                 setDirty(false);
                 setMode('view');
               }}
-              openTemp={(forId, name, value) => temp.current?.open(forId, name, value)}
-              onIssuing={setIssuing}
+              vault={vault}
+              onSaved={onSaved}
             />
           ) : (
             <div className="rp-body caption muted">사용자를 고르세요</div>
           )}
         </aside>
       </div>
-      <TempPasswordDialog ref={temp} owner={mode === 'new' ? NEW_OWNER : selId} />
-      {blocker.state === 'blocked' && (
+      <TempPasswordDialog name={tempOpen ? shown!.user.name : null} value={tempOpen ? vault.value() : null} onClose={() => vault.close()} />
+      {blocker.state === 'blocked' && !tempOpen && (
         <ConfirmDialog
           title="저장하지 않은 입력"
           body={DISCARD_BODY}
@@ -287,6 +329,8 @@ function UsersTab() {
 }
 
 export function SettingsPage() {
+  // 발급 보관소 — 설정 페이지 수준(사용자 탭 · 목록 · 패널이 바뀌거나 사라져도 응답 · 값을 받는다)
+  const [vault] = useState(() => new IssueVault());
   const me = useMeData();
   const today = useToday();
   const [sp] = useSearchParams();
@@ -303,7 +347,7 @@ export function SettingsPage() {
         <>
           <TabList scope="st" label="설정" tabs={tabs} current={tab} onSelect={setTab} />
           <TabPanel scope="st" id={tab} className="st-pane">
-            {tab === 'users' && <UsersTab />}
+            {tab === 'users' && <UsersTab vault={vault} />}
           </TabPanel>
         </>
       )}

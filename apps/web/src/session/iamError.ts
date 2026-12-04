@@ -1,6 +1,6 @@
 /**
  * 사용자 관리(iam) 응답 오류 → 화면 문구 · 칸 — 설정 › 사용자 · 역할의 모든 요청이 이 함수 하나로 해석한다(지시서 T-P1-09 10번).
- * - 401(무슨 code든) · 403 변경 전용 세션 → session: 나(me)를 다시 읽어 SessionGate가 로그인으로 보낸다
+ * - 401(무슨 code든) · 403 변경 전용 세션 → session: 그 화면이 세션 종료 표지를 붙여 로그인으로 보낸다(useSessionExit — TP109-14)
  * - 403 FORBIDDEN · FORBIDDEN_STALE_PERMISSION · 소문자 forbidden → stale: ‘권한이 바뀌었습니다 — 새로고침…’(나를 다시 읽는다)
  * - 409 CONFLICT_STATE → detail.reason별 목업 문구(settings.html 696 · 722줄), needs_owner_confirm은 서버 문구(Q-6 보류)
  * - 409 CONFLICT_DUPLICATE · 400 VALIDATION_*(field) → 그 칸. 소문자 · 모르는 code는 서버 문구를 받을 수 없어(api-client가 버림) §11.2 실패 문구

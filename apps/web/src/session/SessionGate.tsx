@@ -14,7 +14,9 @@ import type { Me } from '@neodb/api-client';
 import { MeContext, useApi } from '../context';
 import { Shell } from '../shell/Shell';
 import { authRedirect, withFrom } from './authRedirect';
+import { isPwChangeOnly } from './authError';
 import { safeReturnTo } from './returnTo';
+import { exitState } from './sessionExit';
 
 export const ME_QUERY_KEY = ['auth', 'me'] as const;
 
@@ -52,10 +54,11 @@ export function SessionGate() {
     const e = q.error;
     // 401 · 임시 비밀번호 403 · 권한 403 — 화면 목록 요청과 같은 갈래(session/authRedirect)
     const r = authRedirect(e.status, e, here);
-    if (r) return <Navigate to={r.to} replace state={r.state} />;
+    // 401 · 변경 전용 세션은 세션 종료 표지를 붙인다(TP109-14) — 권한 403 · 500은 붙이지 않는다
+    if (r) return <Navigate to={r.to} replace state={e.status === 401 || isPwChangeOnly(e.status, e) ? exitState(r.state) : r.state} />;
     return <Navigate to={`/error?${new URLSearchParams({ code: '500', ...(here ? { from: here } : {}) }).toString()}`} replace />;
   }
-  if (q.data.pwChangeRequired) return <Navigate to={withFrom('/login', here)} replace />;
+  if (q.data.pwChangeRequired) return <Navigate to={withFrom('/login', here)} replace state={exitState(null)} />;
   return (
     <MeContext.Provider value={q.data}>
       <Shell />
