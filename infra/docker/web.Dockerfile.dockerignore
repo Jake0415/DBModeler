@@ -1,0 +1,36 @@
+# neodb/web 빌드 문맥(저장소 루트) — BuildKit은 -f infra/docker/web.Dockerfile일 때 루트 .dockerignore 대신 이 파일을 읽는다(T-P1-19).
+# 허용 목록 방식: 먼저 전부 빼고 화면 빌드 · nginx 설정에 필요한 것만 다시 넣는다(.git · .env* · infra/data · docs · e2e · scripts 등은 빠진다).
+*
+
+# 의존성 잠금 · workspace 선언(npm ci가 모든 workspace의 package.json을 잠금과 맞춰 본다)
+!package.json
+!package-lock.json
+!tsconfig.base.json
+!apps/
+apps/*
+!apps/api/
+apps/api/*
+!apps/api/package.json
+!apps/web/
+!packages/
+packages/*
+!packages/domain/
+!packages/rules/
+!packages/db/
+packages/db/*
+!packages/db/package.json
+!packages/api-client/
+
+# nginx 설정
+!infra/
+infra/*
+!infra/nginx/
+
+# 어느 깊이에서든 빼는 것 — 이미지 안에서 다시 설치 · 빌드한다
+**/node_modules
+**/dist
+**/coverage
+**/test
+**/*.tsbuildinfo
+**/.env*
+**/*.md

@@ -21,6 +21,9 @@ export const DB_SECRETS = {
   backup: { plain: 'neodb-secret-db-backup', scram: 'neodb-secret-db-backup-scram' },
 };
 
+/** neodb-web의 TLS 인증서(체인 포함 PEM) · 개인 키 비밀 파일(T-P1-19 — 03 §5.1 neodb-tls-cert · §8) */
+export const TLS_SECRETS = { cert: 'neodb-tls-cert', key: 'neodb-tls-key' };
+
 /**
  * 운영 compose 정책 표 — 03 §5.1(네트워크 소속) · §5.2(자원 · 재시작 · 상태 확인) · 03:159 ~ 161(비루트 · 읽기 전용 · 권한 제거 · 로그).
  * 이름의 `<project>`는 compose 프로젝트 이름(운영 = neodb)으로 바꿔 읽는다.
@@ -28,9 +31,9 @@ export const DB_SECRETS = {
 export const PROD_POLICY = {
   project: 'neodb',
   networks: {
-    // edge는 neodb-web(T-P1-19)이 붙기 전까지 쓰는 서비스가 없다 — compose config는 쓰지 않는 네트워크를 결과에서 뺀다
-    'neodb-net-edge': { internal: false, unusedOk: true },
-    'neodb-net-app': { internal: true },
+    // edge = neodb-web만(호스트 443 · 80 게시 — internal 아님). app은 서브넷 고정 — neodb-web 고정 주소가 api 신뢰 프록시(T-P1-19)
+    'neodb-net-edge': { internal: false },
+    'neodb-net-app': { internal: true, subnet: true },
     'neodb-net-data': { internal: true },
   },
   volumes: ['neodb-pgdata', 'neodb-files'],
@@ -51,6 +54,15 @@ export const PROD_POLICY = {
       cpus: 1, memory: 1 * GIB, restart: 'always', health: '/readyz', replicas: 2,
       secrets: ['neodb-secret-db-app'], volumes: { 'neodb-files': '/data/files' }, tmpfs: ['/tmp'],
       dependsOn: { postgres: 'service_healthy', 'db-migrate': 'service_completed_successfully' },
+      // 출처 IP는 neodb-web이 넣은 X-Forwarded-For만(03 §17.4) — NEODB_TRUST_PROXY = web의 net-app 고정 주소 하나
+      trustProxyFrom: { service: 'web', network: 'neodb-net-app' },
+    },
+    // T-P1-19 사용자 입구(nginx). 호스트에 게시하는 유일한 서비스 — 컨테이너 8443(HTTPS) · 8080(80 → 443 이동)만
+    web: {
+      image: 'neodb/web', containerName: '<project>-web', networks: ['neodb-net-edge', 'neodb-net-app'], user: '101:101',
+      cpus: 0.5, memory: 256 * MIB, restart: 'always', health: '/healthz', replicas: 1,
+      secrets: [TLS_SECRETS.cert, TLS_SECRETS.key], volumes: {}, tmpfs: ['/tmp'], dependsOn: { api: 'service_healthy' },
+      ports: ['8443/tcp', '8080/tcp'], fixedIp: 'neodb-net-app',
     },
   },
   logging: { driver: 'local', 'max-size': '100m', 'max-file': '10' },
@@ -70,6 +82,31 @@ export function toBytes(v) {
   if (!m) return null;
   const unit = { '': 1, k: 1024, m: MIB, g: GIB }[m[2].toLowerCase()];
   return Math.round(Number(m[1]) * unit);
+}
+
+/** 네트워크의 고정 서브넷(첫 ipam 설정) */
+const subnetOf = (config, key) => config?.networks?.[key]?.ipam?.config?.[0]?.subnet;
+
+/** IPv4 CIDR → { base, bits } (주소가 아니면 null) */
+export function parseCidr4(cidr) {
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\/(\d{1,2})$/.exec(String(cidr ?? ''));
+  if (!m) return null;
+  const oct = m.slice(1, 5).map(Number);
+  const bits = Number(m[5]);
+  if (oct.some((o) => o > 255) || bits < 8 || bits > 30) return null;
+  return { base: oct.reduce((a, o) => a * 256 + o, 0), bits };
+}
+
+/** IPv4 주소가 CIDR(parseCidr4 결과) 안인가 — 네트워크 · 브로드캐스트 주소는 안으로 치지 않는다 */
+export function inCidr4(ip, net) {
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(String(ip ?? ''));
+  if (!m || !net) return false;
+  const oct = m.slice(1, 5).map(Number);
+  if (oct.some((o) => o > 255)) return false;
+  const n = oct.reduce((a, o) => a * 256 + o, 0);
+  const size = 2 ** (32 - net.bits);
+  const start = Math.floor(net.base / size) * size;
+  return n > start && n < start + size - 1;
 }
 
 /**
@@ -96,6 +133,7 @@ export function checkComposePolicy(config, policy = PROD_POLICY, { secretsDir = 
     if (n.external) bad(`네트워크 ${key}`, 'external 네트워크는 쓰지 않습니다');
     if (n.driver !== undefined && n.driver !== 'bridge') bad(`네트워크 ${key}`, `드라이버가 bridge가 아닙니다(지금 ${n.driver})`);
     if (optionKeys(n.driver_opts).length) bad(`네트워크 ${key}`, `driver_opts(${optionKeys(n.driver_opts).join(', ')})를 쓰지 않습니다`);
+    if (want.subnet && !parseCidr4(subnetOf(config, key))) bad(`네트워크 ${key}`, '서브넷(ipam.config[0].subnet, IPv4 CIDR)을 고정하지 않았습니다 — neodb-web 고정 주소 · api 신뢰 프록시의 바탕입니다(T-P1-19)');
   }
   for (const key of Object.keys(nets)) if (!policy.networks[key]) bad(`네트워크 ${key}`, '정책 표에 없는 네트워크입니다');
 
@@ -122,7 +160,7 @@ export function checkComposePolicy(config, policy = PROD_POLICY, { secretsDir = 
   const dirs = {};
   for (const [key, s] of Object.entries(secrets)) {
     if (!wantSecrets.includes(key)) bad(`비밀 ${key}`, '정책 표에 없는 비밀입니다');
-    if (!/^neodb-secret-[a-z-]+$/.test(key)) bad(`비밀 ${key}`, '이름이 neodb-secret-* 꼴이 아닙니다');
+    if (!/^neodb-(secret|tls)-[a-z-]+$/.test(key)) bad(`비밀 ${key}`, '이름이 neodb-secret-* · neodb-tls-* 꼴이 아닙니다');
     if (s?.external) bad(`비밀 ${key}`, 'external 비밀은 쓰지 않습니다');
     if (s?.environment !== undefined || s?.content !== undefined) bad(`비밀 ${key}`, '환경 변수 · content로 넣은 비밀입니다');
     if (!s?.file) { bad(`비밀 ${key}`, 'file 비밀이 아닙니다(환경 변수 · 내용 직접 쓰기 금지)'); continue; }
@@ -173,7 +211,23 @@ export function checkComposePolicy(config, policy = PROD_POLICY, { secretsDir = 
     const joined = Object.keys(s.networks ?? {});
     if (!sameSet(joined, want.networks)) bad(w, `네트워크 소속이 [${want.networks.join(', ')}]가 아닙니다(지금 [${joined.join(', ')}])`);
     if (s.network_mode) bad(w, `network_mode(${s.network_mode})를 쓰지 않습니다`);
-    if (asArray(s.ports).length) bad(w, '호스트 포트를 열지 않습니다(03:160 — api는 nginx 경유만)');
+    if (!want.ports && asArray(s.ports).length) bad(w, '호스트 포트를 열지 않습니다(03:160 — api는 nginx 경유만)');
+    if (want.ports) {
+      const got = asArray(s.ports).map((p) => (typeof p === 'object' && p && p.published !== undefined && p.published !== '' ? `${p.target}/${p.protocol ?? 'tcp'}` : `게시 안 됨 ${JSON.stringify(p)}`));
+      if (!sameSet(got, want.ports)) bad(w, `게시 포트가 컨테이너 [${want.ports.join(', ')}]가 아닙니다(지금 [${got.join(', ')}])`);
+    }
+    if (want.fixedIp) {
+      const ip = s.networks?.[want.fixedIp]?.ipv4_address;
+      const net = parseCidr4(subnetOf(config, want.fixedIp));
+      if (!ip) bad(w, `${want.fixedIp} 고정 주소(ipv4_address)가 없습니다 — api 신뢰 프록시 값입니다(03 §17.4)`);
+      else if (!net || !inCidr4(ip, net)) bad(w, `${want.fixedIp} 고정 주소 ${ip}가 네트워크 서브넷(${subnetOf(config, want.fixedIp) ?? '없음'}) 안이 아닙니다`);
+    }
+    if (want.trustProxyFrom) {
+      const { service, network } = want.trustProxyFrom;
+      const proxyIp = services[service]?.networks?.[network]?.ipv4_address;
+      const got = s.environment?.NEODB_TRUST_PROXY;
+      if (!proxyIp || got !== proxyIp) bad(w, `NEODB_TRUST_PROXY가 ${service}의 ${network} 고정 주소(${proxyIp ?? '없음'}) 하나가 아닙니다(지금 ${got ?? '없음'}) — nginx만 신뢰 프록시(03 §17.4)`);
+    }
 
     // 보안(03:159)
     if (s.read_only !== true) bad(w, 'read_only: true가 아닙니다');
@@ -424,6 +478,259 @@ export function parseArgs(argv, spec) {
       if (v === undefined || v.startsWith('--')) throw new Error(`--${m[1]}에 값이 없습니다`);
       out[m[1]] = v;
     }
+  }
+  return out;
+}
+
+// ─────────────────────────── nginx 설정 검사(T-P1-19 — 인프라 03 §4 ‘nginx 설정 요점’ · §8 · §17.4 · §14 I-02) ───────────────────────────
+
+/** nginx 설정 파일 자리 — 저장소 infra/nginx → 이미지 /etc/nginx(web.Dockerfile) */
+export const NGINX_MAIN = '/etc/nginx/nginx.conf';
+
+/** 저장소의 nginx 파일 → 이미지 안 경로 표. readFile(저장소 기준 경로) · neodbFiles(infra/nginx/neodb 안 파일 이름들)를 받는다 */
+export function repoNginxFiles(readFile, neodbFiles) {
+  const out = { [NGINX_MAIN]: readFile('infra/nginx/nginx.conf') };
+  for (const f of neodbFiles.filter((n) => n.endsWith('.conf'))) out[`/etc/nginx/neodb/${f}`] = readFile(`infra/nginx/neodb/${f}`);
+  return out;
+}
+
+/** `nginx -T` 출력 → { 경로: 내용 } — ‘# configuration file <경로>:’ 줄로 나눈다 */
+export function nginxFilesFromDump(dump) {
+  const out = {};
+  const parts = String(dump ?? '').replace(/\r\n/g, '\n').split(/^# configuration file (.+):$/m);
+  for (let i = 1; i < parts.length; i += 2) out[parts[i]] = parts[i + 1].replace(/^\n/, '').replace(/\n\n$/, '\n');
+  return out;
+}
+
+/**
+ * nginx 설정 → 지시어 나무 [{ name, args, children? }]. 주석 · 따옴표 · 블록을 풀고 include를 그 자리에 편다.
+ * 표에 없는 include는 /etc/nginx/mime.types(이미지 기본 파일)만 건너뛰고 나머지는 오류다.
+ */
+export function parseNginx(files, entry = NGINX_MAIN, depth = 0) {
+  if (depth > 8) throw new Error('include가 너무 깊습니다');
+  const text = files[entry];
+  if (text === undefined) throw new Error(`include 파일이 없습니다: ${entry}`);
+  const tokens = [];
+  const re = /\s+|#[^\n]*|'((?:[^'\\]|\\.)*)'|"((?:[^"\\]|\\.)*)"|([{};])|([^\s{};'"#]+(?:#[^\s{};]*)*)/gy;
+  let m;
+  while (re.lastIndex < text.length && (m = re.exec(text))) {
+    if (m[1] !== undefined) tokens.push({ word: m[1] });
+    else if (m[2] !== undefined) tokens.push({ word: m[2] });
+    else if (m[3]) tokens.push({ sym: m[3] });
+    else if (m[4]) tokens.push({ word: m[4] });
+  }
+  let i = 0;
+  const block = (inside) => {
+    const out = [];
+    let words = [];
+    while (i < tokens.length) {
+      const t = tokens[i++];
+      if (t.word !== undefined) { words.push(t.word); continue; }
+      if (t.sym === ';') {
+        if (!words.length) continue;
+        const [name, ...args] = words;
+        words = [];
+        if (name === 'include') {
+          const target = args[0];
+          if (files[target] === undefined && target === '/etc/nginx/mime.types') continue;
+          out.push(...parseNginx(files, target, depth + 1));
+        } else out.push({ name, args });
+      } else if (t.sym === '{') {
+        const [name, ...args] = words;
+        words = [];
+        out.push({ name, args, children: block(true) });
+      } else if (t.sym === '}') {
+        if (!inside) throw new Error(`짝 없는 }: ${entry}`);
+        return out;
+      }
+    }
+    if (inside) throw new Error(`닫히지 않은 블록이 있습니다: ${entry}`);
+    return out;
+  };
+  return block(false);
+}
+
+const ALL_SECURITY_HEADERS = ['Strict-Transport-Security', 'Content-Security-Policy', 'X-Content-Type-Options', 'Referrer-Policy', 'X-Request-Id'];
+/** 접근 로그에 넣지 않는 변수 — 쿠키 · 인증 머리 · 질의 문자열(비밀 값이 실릴 수 있다) · 이전 페이지 주소(질의 포함) */
+const LOG_FORBIDDEN = ['$http_cookie', '$cookie_', '$http_authorization', '$request_uri', '$args', '$arg_', '$query_string', '$is_args', '$http_referer', '$request '];
+
+/**
+ * nginx 설정(파일 표 — 저장소 또는 `nginx -T`)을 03 §4 요점으로 검사한다. 돌려주는 값 = 어긴 것 목록(비면 통과).
+ */
+export function checkNginxConf(files) {
+  const out = [];
+  const bad = (where, msg) => out.push(`${where}: ${msg}`);
+  let tree;
+  try { tree = parseNginx(files ?? {}); } catch (e) { return [`nginx.conf: 읽지 못했습니다 — ${e.message}`]; }
+  const find = (list, name) => (list ?? []).filter((d) => d.name === name);
+  const one = (list, name) => find(list, name)[0];
+  const argsOf = (list, name) => one(list, name)?.args ?? null;
+  const http = one(tree, 'http');
+
+  // 실행 — 비루트 · 읽기 전용 루트
+  if (one(tree, 'user')) bad('nginx.conf', 'user 지시어가 있습니다 — 비루트(101)로 시작하므로 두지 않습니다');
+  if (!String(argsOf(tree, 'pid')?.[0] ?? '').startsWith('/tmp/')) bad('nginx.conf', 'pid가 /tmp(tmpfs) 아래가 아닙니다(읽기 전용 루트)');
+  if (!http) { bad('nginx.conf', 'http 블록이 없습니다'); return out; }
+  const h = http.children;
+  if (argsOf(h, 'server_tokens')?.[0] !== 'off') bad('http', 'server_tokens off가 아닙니다(판 숨김)');
+  for (const key of ['client_body_temp_path', 'proxy_temp_path']) if (!String(argsOf(h, key)?.[0] ?? '').startsWith('/tmp/')) bad('http', `${key}가 /tmp 아래가 아닙니다(읽기 전용 루트)`);
+
+  // 접근 로그 — 요청 ID 있음 · 쿠키 · 인증 · 질의 문자열 없음
+  const formats = Object.fromEntries(find(h, 'log_format').map((d) => [d.args[0], d.args.slice(1).filter((a) => !a.startsWith('escape=')).join('')]));
+  const access = find(h, 'access_log').filter((d) => d.args[0] !== 'off');
+  if (!access.length) bad('http', '접근 로그(access_log)가 없습니다');
+  for (const a of access) {
+    const fmt = formats[a.args[1]];
+    if (!fmt) { bad('접근 로그', `형식 ${a.args[1] ?? '(기본 combined — 질의 문자열 · 이전 주소가 들어간다)'}을 정의하지 않았습니다`); continue; }
+    if (!fmt.includes('$request_id')) bad('접근 로그', '$request_id(요청 ID)가 없습니다 — api로 넘기는 X-Request-Id와 같은 값이어야 합니다');
+    for (const v of LOG_FORBIDDEN) if (`${fmt} `.includes(v)) bad('접근 로그', `${v.trim()}를 기록합니다 — 쿠키 · Authorization · 질의 문자열은 기록하지 않습니다(03 §8)`);
+  }
+
+  // 속도 제한(03 §4)
+  const zones = Object.fromEntries(find(h, 'limit_req_zone').map((d) => [String(d.args.find((x) => x.startsWith('zone=')) ?? '').replace(/^zone=/, '').split(':')[0],
+    { key: d.args[0], rate: String(d.args.find((x) => x.startsWith('rate=')) ?? '').replace(/^rate=/, '') }]));
+  const loginZone = Object.entries(zones).find(([, z]) => z.rate === '10r/m')?.[0];
+  const apiZone = Object.entries(zones).find(([, z]) => z.rate === '50r/s')?.[0];
+  if (!loginZone) bad('로그인 속도 제한', 'rate=10r/m인 limit_req_zone이 없습니다(출처 IP당 분당 10회)');
+  if (!apiZone) bad('API 속도 제한', 'rate=50r/s인 limit_req_zone이 없습니다(초당 50회)');
+  for (const [name, z] of Object.entries(zones)) if (z.key !== '$binary_remote_addr') bad(`속도 제한 ${name}`, `키가 $binary_remote_addr(출처 IP)가 아닙니다(지금 ${z.key})`);
+  if (argsOf(h, 'limit_req_status')?.[0] !== '429') bad('http', 'limit_req_status 429가 아닙니다');
+
+  // 업스트림 — api 두 개(이름 하나 · 내장 DNS), collab은 이름이 없어도 뜨게(resolve)
+  const ups = Object.fromEntries(find(h, 'upstream').map((u) => [u.args[0], u.children]));
+  const upServer = (host) => Object.entries(ups).find(([, c]) => find(c, 'server').some((s) => s.args[0] === host));
+  const apiUp = upServer('api:4310');
+  const collabUp = upServer('erd-collab:4320');
+  if (!apiUp) bad('upstream', 'api:4310 서버가 없습니다');
+  if (!collabUp) bad('upstream', 'erd-collab:4320 서버가 없습니다');
+  else if (!find(collabUp[1], 'server').some((s) => s.args.includes('resolve'))) bad('upstream', 'erd-collab:4320에 resolve가 없습니다 — collab 서비스가 없으면 nginx가 기동하지 못합니다');
+  if ((apiUp || collabUp) && !one(h, 'resolver')) bad('http', 'resolver가 없습니다(업스트림 이름을 기동 뒤에도 다시 찾기)');
+
+  const servers = find(h, 'server');
+  const listens = (s) => find(s.children, 'listen').map((d) => d.args);
+  const plain = servers.find((s) => listens(s).some((a) => /(^|:)8080$/.test(a[0])));
+  const tls = servers.find((s) => listens(s).some((a) => /(^|:)8443$/.test(a[0]) && a.includes('ssl')));
+
+  // 80 → 443 이동만
+  if (!plain) bad('80 → 443', '8080(호스트 80)을 듣는 server가 없습니다');
+  else {
+    const locs = find(plain.children, 'location');
+    const onlyRedirect = locs.length > 0 && locs.every((l) => l.children.length === 1 && l.children[0].name === 'return' && l.children[0].args[0] === '301' && String(l.children[0].args[1]).startsWith('https://'))
+      && !one(plain.children, 'root') && !one(plain.children, 'proxy_pass');
+    if (!onlyRedirect) bad('80 → 443', '8080 server가 https로 301 이동만 하지 않습니다(화면 · API를 평문으로 내주면 안 됩니다)');
+  }
+
+  if (!tls) { bad('443', '8443 ssl을 듣는 server가 없습니다'); return out; }
+  const sv = tls.children;
+  if (argsOf(sv, 'http2')?.[0] !== 'on') bad('443', 'http2 on이 아닙니다');
+  const protos = argsOf(sv, 'ssl_protocols') ?? argsOf(h, 'ssl_protocols') ?? [];
+  if (!(protos.length && protos.every((p) => p === 'TLSv1.2' || p === 'TLSv1.3') && protos.includes('TLSv1.2'))) bad('443', `ssl_protocols가 TLSv1.2 · TLSv1.3만이 아닙니다(지금 ${protos.join(' ') || '없음'})`);
+  for (const key of ['ssl_certificate', 'ssl_certificate_key']) if (!String(argsOf(sv, key)?.[0] ?? '').startsWith('/run/secrets/')) bad('443', `${key}가 /run/secrets(비밀 파일) 아래가 아닙니다 — 인증서 · 키를 이미지에 넣지 않습니다(03 §8)`);
+
+  // 위치 목록 — 이름 있는 위치(@)도 같이
+  const locations = find(sv, 'location').map((l) => ({ match: l.args.join(' '), children: l.children }));
+  const loc = (pred) => locations.find((l) => pred(l.match));
+  const proxyHeaders = (children) => {
+    const own = find(children, 'proxy_set_header');
+    const list = own.length ? own : find(sv, 'proxy_set_header').length ? find(sv, 'proxy_set_header') : find(h, 'proxy_set_header');
+    return Object.fromEntries(list.map((d) => [d.args[0].toLowerCase(), d.args[1]]));
+  };
+  const headersOf = (children) => {
+    const own = find(children, 'add_header');
+    const list = own.length ? own : find(sv, 'add_header');
+    return Object.fromEntries(list.map((d) => [d.args[0].toLowerCase(), { value: d.args[1], always: d.args.includes('always') }]));
+  };
+
+  // 보안 헤더(03 §4) — server와, add_header를 쓴 위치마다(nginx는 add_header를 물려주지 않는다)
+  const checkHeaders = (where, hdrs) => {
+    for (const key of ALL_SECURITY_HEADERS) {
+      const v = hdrs[key.toLowerCase()];
+      if (!v) { bad(where, `보안 헤더 ${key}가 없습니다`); continue; }
+      if (!v.always) bad(where, `보안 헤더 ${key}에 always가 없습니다 — 오류 응답에도 붙어야 합니다`);
+    }
+    const hsts = hdrs['strict-transport-security']?.value ?? '';
+    if (hsts && !(Number(/max-age=(\d+)/.exec(hsts)?.[1] ?? 0) >= 15552000)) bad(where, 'Strict-Transport-Security max-age가 180일보다 짧습니다');
+    if (hdrs['x-content-type-options'] && hdrs['x-content-type-options'].value !== 'nosniff') bad(where, 'X-Content-Type-Options가 nosniff가 아닙니다');
+    if (hdrs['x-request-id'] && hdrs['x-request-id'].value !== '$request_id') bad(where, 'X-Request-Id가 $request_id가 아닙니다');
+    const csp = hdrs['content-security-policy']?.value;
+    if (csp) {
+      const dirs = Object.fromEntries(csp.split(';').map((p) => p.trim()).filter(Boolean).map((p) => { const [k, ...v] = p.split(/\s+/); return [k, v]; }));
+      if (JSON.stringify(dirs['default-src']) !== JSON.stringify(["'self'"])) bad(where, "Content-Security-Policy default-src가 'self'만이 아닙니다");
+      if (JSON.stringify(dirs['frame-ancestors']) !== JSON.stringify(["'none'"])) bad(where, "Content-Security-Policy에 frame-ancestors 'none'이 없습니다");
+      if (JSON.stringify(dirs['object-src']) !== JSON.stringify(["'none'"])) bad(where, "Content-Security-Policy object-src 'none'이 없습니다");
+      for (const [k, v] of Object.entries(dirs)) {
+        if (v.some((x) => /^'(unsafe-inline|unsafe-eval|unsafe-hashes|wasm-unsafe-eval)'$/.test(x))) bad(where, `Content-Security-Policy ${k}에 ${v.join(' ')} — 인라인 · eval을 허용하지 않습니다`);
+        if (v.some((x) => /^(https?:|wss?:|\*|[a-z0-9.-]+\.[a-z]{2,})/i.test(x) && x !== 'data:')) bad(where, `Content-Security-Policy ${k}가 바깥 출처(${v.join(' ')})를 허용합니다 — 자기 출처만`);
+      }
+    }
+  };
+  checkHeaders('443 server', headersOf([]));
+  for (const l of locations) if (find(l.children, 'add_header').length) checkHeaders(`위치 ${l.match}`, headersOf(l.children));
+
+  // 본문 상한 — 기본 2MB 이하, 업로드 위치만 25MB
+  const maxBody = toBytes(argsOf(sv, 'client_max_body_size')?.[0] ?? argsOf(h, 'client_max_body_size')?.[0] ?? '1m');
+  if (!(maxBody > 0 && maxBody <= 2 * MIB)) bad('443', `기본 client_max_body_size가 2m 이하가 아닙니다(지금 ${argsOf(sv, 'client_max_body_size')?.[0] ?? '없음'})`);
+  for (const l of locations) {
+    const v = argsOf(l.children, 'client_max_body_size')?.[0];
+    if (v === undefined) continue;
+    if (!/\/uploads?\//.test(l.match)) bad(`위치 ${l.match}`, `업로드 위치가 아닌데 client_max_body_size(${v})를 바꿉니다`);
+    else if (toBytes(v) !== 25 * MIB) bad(`위치 ${l.match}`, `업로드 client_max_body_size가 25m이 아닙니다(지금 ${v})`);
+  }
+  if (!locations.some((l) => /\/uploads?\//.test(l.match) && argsOf(l.children, 'client_max_body_size')?.[0])) bad('업로드', '업로드 위치(client_max_body_size 25m)가 없습니다');
+
+  // 화면(SPA)
+  const root = loc((m) => m === '/');
+  if (!root || !(argsOf(root.children, 'try_files') ?? []).includes('/index.html')) bad('위치 /', '모르는 경로를 index.html로 돌리지 않습니다(try_files … /index.html)');
+  const noCache = (children) => argsOf(children, 'expires')?.[0] === 'epoch' || /no-cache|no-store/.test(String(argsOf(children, 'add_header')?.join(' ') ?? ''));
+  const idx = loc((m) => m === '= /index.html');
+  if (!idx || !noCache(idx.children)) bad('위치 = /index.html', 'index.html이 no-cache가 아닙니다(expires epoch)');
+  if (root && !noCache(root.children)) bad('위치 /', 'SPA 대체 응답(index.html)이 no-cache가 아닙니다');
+  const assets = loc((m) => m === '/assets/' || m === '^~ /assets/');
+  const exp = argsOf(assets?.children, 'expires')?.[0];
+  if (!assets || !(exp === 'max' || /^\d+[dy]$/.test(String(exp)))) bad('위치 /assets/', '해시 파일을 오래 캐시하지 않습니다(expires max)');
+  if (assets && !(argsOf(assets.children, 'try_files') ?? []).includes('=404')) bad('위치 /assets/', '없는 해시 파일을 index.html로 돌립니다(try_files $uri =404)');
+
+  // API 위치 — XFF 덮어쓰기 · 요청 ID · 속도 제한
+  const limits = (children) => find(children, 'limit_req').map((d) => ({ zone: String(d.args.find((x) => x.startsWith('zone=')) ?? '').slice(5), burst: Number(String(d.args.find((x) => x.startsWith('burst=')) ?? 'burst=0').slice(6)), nodelay: d.args.includes('nodelay') }));
+  for (const l of locations.filter((x) => find(x.children, 'proxy_pass').length)) {
+    const ph = proxyHeaders(l.children);
+    if (ph['x-forwarded-for'] !== '$remote_addr') bad(`위치 ${l.match}`, `X-Forwarded-For를 $remote_addr로 덮어쓰지 않습니다(지금 ${ph['x-forwarded-for'] ?? '없음'}) — 사용자가 위조한 값이 api에 닿습니다(03 §17.4)`);
+    if (ph['x-request-id'] !== '$request_id') bad(`위치 ${l.match}`, `X-Request-Id를 $request_id로 넘기지 않습니다(지금 ${ph['x-request-id'] ?? '없음'})`);
+    if (!/^\$http_host$|^\$host$/.test(String(ph.host ?? ''))) bad(`위치 ${l.match}`, 'Host를 브라우저 값으로 넘기지 않습니다(api 가드가 Origin host와 견준다)');
+    if (apiZone && !limits(l.children).some((z) => z.zone === apiZone && z.burst === 100 && z.nodelay)) bad(`위치 ${l.match}`, `API 전체 limit_req(zone=${apiZone} burst=100 nodelay)가 없습니다`);
+  }
+  const api = loc((m) => m === '/api/');
+  if (!api) bad('위치 /api/', '없습니다');
+  else if (!String(argsOf(api.children, 'proxy_pass')?.[0] ?? '').startsWith(`http://${apiUp?.[0] ?? '?'}`)) bad('위치 /api/', 'api 업스트림으로 보내지 않습니다');
+  const login = loc((m) => m === '= /api/v1/auth/login');
+  const ll = login ? limits(login.children).find((z) => z.zone === loginZone) : null;
+  if (!login || !ll || ll.burst !== 9 || !ll.nodelay) bad('로그인 속도 제한', `= /api/v1/auth/login 위치에 limit_req zone=${loginZone ?? '?'} burst=9 nodelay가 없습니다(10번까지 바로, 11번째 429)`);
+  if (!loc((m) => m === '= /api/healthz')) bad('위치 = /api/healthz', '없습니다(api 살아 있음 프록시)');
+
+  // SSE — 버퍼링 끔 · 1시간 · X-Accel-Buffering: no
+  const sse = loc((m) => m.includes('/api/v1/events'));
+  if (!sse) bad('SSE', '/api/v1/events 위치가 없습니다');
+  else {
+    if (argsOf(sse.children, 'proxy_buffering')?.[0] !== 'off') bad('SSE', 'proxy_buffering off가 아닙니다');
+    if (!['1h', '3600s', '3600', '60m'].includes(argsOf(sse.children, 'proxy_read_timeout')?.[0])) bad('SSE', `proxy_read_timeout이 1h가 아닙니다(지금 ${argsOf(sse.children, 'proxy_read_timeout')?.[0] ?? '기본 60s'})`);
+    if (headersOf(sse.children)['x-accel-buffering']?.value !== 'no') bad('SSE', 'X-Accel-Buffering: no가 없습니다');
+  }
+
+  // WebSocket /collab — 업그레이드 · 1시간 · 버퍼링 끔 · collab 없으면 503
+  const ws = loc((m) => m === '/collab' || m === '/collab/' || m === '^~ /collab');
+  if (!ws) bad('/collab', '위치가 없습니다');
+  else {
+    const ph = proxyHeaders(ws.children);
+    if (argsOf(ws.children, 'proxy_http_version')?.[0] !== '1.1') bad('/collab', 'proxy_http_version 1.1이 아닙니다');
+    if (ph.upgrade !== '$http_upgrade') bad('/collab', 'Upgrade 머리를 넘기지 않습니다');
+    if (!ph.connection || ph.connection === '""' || ph.connection === '') bad('/collab', 'Connection 머리(업그레이드)를 넘기지 않습니다');
+    if (!['1h', '3600s', '3600', '60m'].includes(argsOf(ws.children, 'proxy_read_timeout')?.[0])) bad('/collab', `proxy_read_timeout이 1h가 아닙니다(지금 ${argsOf(ws.children, 'proxy_read_timeout')?.[0] ?? '기본 60s'})`);
+    if (argsOf(ws.children, 'proxy_buffering')?.[0] !== 'off') bad('/collab', 'proxy_buffering off가 아닙니다');
+    if (!String(argsOf(ws.children, 'proxy_pass')?.[0] ?? '').startsWith(`http://${collabUp?.[0] ?? '?'}`)) bad('/collab', 'collab 업스트림으로 보내지 않습니다');
+    const ep = find(ws.children, 'error_page').find((d) => d.args.includes('502'));
+    const named = ep ? locations.find((l) => l.match === ep.args.at(-1)) : null;
+    const ret = named ? argsOf(named.children, 'return') : null;
+    if (!ep || !named || ret?.[0] !== '503') bad('/collab', 'collab이 없거나 닿지 않을 때 502 대신 503(준비 안 됨)으로 답하지 않습니다');
   }
   return out;
 }

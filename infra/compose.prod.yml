@@ -1,24 +1,28 @@
 # NeoDB 운영 compose (T-P1-18 — 인프라 03 §5 컨테이너 구성 · §8 보안 · §14 I-01 · I-04, 상태 확인 04 §3.2)
 #
 # 실행 순서(오프라인 설치 · 다이제스트 대조 · 첫 관리자 시드는 T-P1-15 · I-05 `neodb.sh install` 몫):
-#   1) 이미지     node scripts/prod-images.mjs                     → neodb/api · neodb/postgres :<주.부.수정>-b<빌드일> + dist/images/(목록 JSON · SBOM)
+#   1) 이미지     node scripts/prod-images.mjs                     → neodb/api · neodb/postgres · neodb/web :<주.부.수정>-b<빌드일> + dist/images/(목록 JSON · SBOM)
 #   2) 비밀 파일  node scripts/prod-secrets.mjs --dir <저장소 밖 폴더>  → neodb-secret-db-* (평문 5 + SCRAM 검증값 4). 운영 서버에서는
 #                 읽는 컨테이너 UID 소유 · 0400으로 둔다(03 §17.3): *-app · *-owner = 1000, *-super · *-scram = 999
+#                 TLS(T-P1-19): 기관 인증서(내부 CA 체인 포함 PEM) → neodb-tls-cert, 개인 키(PEM) → neodb-tls-key — 같은 폴더, UID 101 소유 · 0400
 #   3) 확인       NEODB_VERSION=<태그> NEODB_SECRETS_DIR=<폴더> docker compose -f infra/compose.prod.yml config
-#   4) 기동       같은 변수로 … up -d   (postgres healthy → db-migrate 성공 종료 → api 2개 기동 → /readyz)
-#   기동 점검     node scripts/prod-compose-check.mjs              (시험 전용 프로젝트 이름으로 띄워 ① ~ ⑨ 확인 뒤 내림)
+#   4) 기동       같은 변수로 … up -d   (postgres healthy → db-migrate 성공 종료 → api 2개 healthy → web(443 · 80) → /readyz)
+#   기동 점검     node scripts/prod-compose-check.mjs              (시험 전용 프로젝트 이름으로 띄워 ① ~ ⑩ 확인 뒤 내림)
 #
 # 필수 변수(기본값 없음 — 빠지면 config가 실패한다):
 #   NEODB_VERSION      이미지 태그 <주.부.수정>-b<빌드일>. latest는 쓰지 않는다(03 §5.0)
 #   NEODB_SECRETS_DIR  비밀 파일 폴더(저장소 밖). 비밀번호는 이 파일들에만 있다 — environment · .env · 이미지에 없다(03 §8)
 # 선택 변수: NEODB_SESSION_IDLE_MIN(30) · NEODB_SESSION_ABSOLUTE_HOURS(12) · NEODB_PERMS_CHECK(enforce)
+#   web(T-P1-19): NEODB_WEB_BIND(0.0.0.0 — 게시 주소) · NEODB_HTTPS_PORT(443) · NEODB_HTTP_PORT(80)
+#   neodb-net-app 주소(T-P1-19 — api 신뢰 프록시 = neodb-web 주소 하나): NEODB_NET_APP_SUBNET(10.231.10.0/24) · NEODB_WEB_APP_IP(10.231.10.10).
+#     기관망 · 다른 Docker 네트워크와 겹치면 둘을 함께 바꾼다(주소는 서브넷 안). api는 이 주소에서 온 X-Forwarded-For만 믿는다(03 §17.4)
 #
-# 이름: 프로젝트 이름이 neodb일 때 컨테이너 neodb-postgres · neodb-db-migrate · neodb-api-1 · neodb-api-2, 네트워크 neodb-net-*,
+# 이름: 프로젝트 이름이 neodb일 때 컨테이너 neodb-web · neodb-postgres · neodb-db-migrate · neodb-api-1 · neodb-api-2, 네트워크 neodb-net-*,
 #   볼륨 neodb-pgdata · neodb-files(03 §5.0 · §5.1 표). 이름을 ${COMPOSE_PROJECT_NAME}으로 만들어, 시험이 `-p <다른 이름>`으로 띄우면
 #   컨테이너 · 네트워크 · 볼륨이 모두 그 이름으로 따로 생긴다(운영 · 개발 neodb-dev-* 와 겹치지 않는다).
 #
 # 아직 없는 서비스(그 앱 · 이미지가 생기는 작업에서 같은 틀 — 보안 앵커 · 로그 · 자원 제한 · 정책 표 scripts/prod-lib.mjs — 로 더한다):
-#   web(neodb-web — T-P1-19 nginx: neodb-net-edge + neodb-net-app, 호스트 443) · erd-collab(collab 앱 작업: net-app + net-data) ·
+#   erd-collab(collab 앱 작업: net-app + net-data — nginx는 이미 /collab → erd-collab:4320을 찾는다, 없는 동안 503) ·
 #   job-worker(T-P2-200: net-app + net-data, 파일 볼륨) · backup(T-P1-15: net-data, neodb-pgwal-archive)
 name: neodb
 
@@ -146,6 +150,9 @@ services:
       NEODB_DB_PORT: "5432"
       NEODB_DB_NAME: neodb
       NEODB_PERMS_CHECK: ${NEODB_PERMS_CHECK:-enforce}
+      # 신뢰 프록시 = neodb-web의 neodb-net-app 고정 주소 하나(03 §17.4) — 그 주소에서 온 X-Forwarded-For만 req.ip가 된다
+      # (로그인 시도 제한 · 감사 · 세션의 출처 IP). net-app의 다른 컨테이너(erd-collab · job-worker)가 보낸 XFF는 믿지 않는다
+      NEODB_TRUST_PROXY: ${NEODB_WEB_APP_IP:-10.231.10.10}
     secrets:
       - neodb-secret-db-app
     volumes:
@@ -181,15 +188,63 @@ services:
     restart: always
     stop_grace_period: 30s
 
+  # 1. 사용자 입구 — neodb-web(03 §5.0): nginx + 화면 빌드. HTTPS 443(80은 443으로 이동만) → 화면 파일 · /api → api 2개 · /collab → erd-collab.
+  #   설정 infra/nginx/nginx.conf(보안 헤더 · 업로드 크기 · 속도 제한 · 요청 ID · SSE · WebSocket — 03 §4).
+  web:
+    <<: *hardening
+    image: neodb/web:${NEODB_VERSION:?NEODB_VERSION(이미지 태그 <주.부.수정>-b<빌드일>)이 필요합니다}
+    container_name: ${COMPOSE_PROJECT_NAME}-web
+    # 이미지의 nginx 사용자 — 비루트라 컨테이너 안에서는 8080 · 8443을 연다(1024 아래 포트를 열 권한을 주지 않는다)
+    user: "101:101"
+    # 인증서 · 키는 파일로만(03 §8) — UID 101 소유 · 0400으로 둔다
+    secrets:
+      - neodb-tls-cert
+      - neodb-tls-key
+    # pid · 요청 본문 · 프록시 임시 파일(설정이 모두 /tmp로 보낸다). 업로드 본문은 버퍼링하지 않고 api로 흘린다
+    tmpfs:
+      - /tmp:size=64m,mode=1777,noexec,nosuid,nodev
+    # 호스트에 여는 것은 이 컨테이너뿐이다(03 §4 인바운드 443 · 80 이동)
+    ports:
+      - "${NEODB_WEB_BIND:-0.0.0.0}:${NEODB_HTTPS_PORT:-443}:8443"
+      - "${NEODB_WEB_BIND:-0.0.0.0}:${NEODB_HTTP_PORT:-80}:8080"
+    networks:
+      neodb-net-edge: {}
+      neodb-net-app:
+        # api의 NEODB_TRUST_PROXY와 같은 값 — 바꾸면 둘이 함께 바뀐다(같은 변수)
+        ipv4_address: ${NEODB_WEB_APP_IP:-10.231.10.10}
+    # 자원(03 §5.2): 0.5 CPU · 256MB. nginx 작업 프로세스 2개(nginx.conf) + 상태 확인 wget
+    cpus: 0.5
+    mem_limit: 256m
+    memswap_limit: 256m
+    pids_limit: 64
+    healthcheck:
+      # 컨테이너 안 127.0.0.1:8081/healthz → api /healthz 프록시(03 §5.2 ‘/healthz 프록시’). busybox wget
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "-T", "3", "http://127.0.0.1:8081/healthz"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+      start_interval: 2s
+    # api가 준비된 뒤 연다 — 사용자가 502를 먼저 보지 않게
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: always
+    stop_grace_period: 30s
+
 networks:
-  # 사용자 입구 — neodb-web만 붙는다(호스트 443 공개). 지금 붙는 서비스 없음 — T-P1-19가 neodb-web을 여기와 neodb-net-app에 붙인다
+  # 사용자 입구 — neodb-web만 붙는다(호스트 443 · 80 게시). 게시 포트가 나가는 길이라 internal이 아니다
   neodb-net-edge:
     name: ${COMPOSE_PROJECT_NAME}-net-edge
   # web ↔ api · erd-collab · job-worker. 지금은 바깥으로 나갈 일이 없어 내부 전용으로 둔다 —
   # SSO IdP(443) · SMTP(25/587) 아웃바운드(03 §4)는 B3 작업에서 다시 정한다(전용 아웃바운드 네트워크 또는 프록시)
+  # 서브넷을 고정한다 — neodb-web 주소(NEODB_WEB_APP_IP)가 api의 신뢰 프록시 값이다(T-P1-19 · 03 §17.4)
   neodb-net-app:
     name: ${COMPOSE_PROJECT_NAME}-net-app
     internal: true
+    ipam:
+      config:
+        - subnet: ${NEODB_NET_APP_SUBNET:-10.231.10.0/24}
   # DB에 붙는 컨테이너만. 바깥으로 나가는 길이 없다(03 §4 ‘서버 → 인터넷 차단’ · 03:160)
   neodb-net-data:
     name: ${COMPOSE_PROJECT_NAME}-net-data
@@ -219,3 +274,8 @@ secrets:
     file: ${NEODB_SECRETS_DIR:?NEODB_SECRETS_DIR(비밀 파일 폴더 — 저장소 밖)이 필요합니다}/neodb-secret-db-ro-scram
   neodb-secret-db-backup-scram:
     file: ${NEODB_SECRETS_DIR:?NEODB_SECRETS_DIR(비밀 파일 폴더 — 저장소 밖)이 필요합니다}/neodb-secret-db-backup-scram
+  # TLS(T-P1-19 · 03 §5.1 neodb-tls-cert · §8): 인증서(체인 포함) · 개인 키 — neodb-web(UID 101)만 읽는다
+  neodb-tls-cert:
+    file: ${NEODB_SECRETS_DIR:?NEODB_SECRETS_DIR(비밀 파일 폴더 — 저장소 밖)이 필요합니다}/neodb-tls-cert
+  neodb-tls-key:
+    file: ${NEODB_SECRETS_DIR:?NEODB_SECRETS_DIR(비밀 파일 폴더 — 저장소 밖)이 필요합니다}/neodb-tls-key
