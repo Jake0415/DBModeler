@@ -215,5 +215,7 @@
 | F-209 | T-P1-09 리뷰 TP109-06 | 2026-12-04 리뷰(Codex) | 중간 | apps/web/src/session/iamError.ts:70 · packages/api-client/src/fetch.ts:56 | 소문자 · 모르는 오류 code의 서버 문구를 api-client가 버려 화면에 일반 오류만 표시 | 계약 후속: 서버 문구를 안전하게 넘기는 방식 + 응답 변환 ~ 화면 표시 시험 | 열림 |
 | F-210 | T-P1-F138 재리뷰 2 TPF138-09 | 2026-12-04 재리뷰(Codex) | 중간 | apps/api/src/auth/auth.controller.ts:35 | AUTH_FAIL_FLOOR_MS가 빈 값 · 공백이면 지연이 꺼지고, 타이머 상한(2^31-1ms)을 넘는 값은 Node가 1ms로 처리 | 명시적 0만 끄기로 구분 · 허용 정수 범위 검증(F-208과 함께) | 열림 |
 | F-211 | T-P1-F138 재리뷰 2 TPF138-10 | 2026-12-04 재리뷰(Codex) | 중간 | apps/api/test/integration/login.timing.test.ts:24 | 기본값 측정 앱이 실행 환경의 AUTH_FAIL_FLOOR_MS를 물려받아 0이면 두 앱 다 지연 없음 · 실측 임계치가 G1을 흔들 수 있음 | 측정 조건 격리(환경 변수 지우고 시작) · 실측 시간은 기록용 | 열림 |
+| F-212 | T-P1-11c 리뷰 TP111C-05 | 2026-12-04 리뷰(Codex) | 중간 | scripts/e2e-db-prepare-lib.mjs:96 | localhost를 IPv4 · IPv6 한쪽에만 게시해도 대조 통과 — 실제 연결이 다른 쪽을 고르면 빗나감 | 실제 연결 주소 대조 또는 명시적 루프백 주소(127.0.0.1) 사용 | 열림 |
+| F-213 | T-P1-11c 리뷰 TP111C-07 | 2026-12-04 리뷰(Codex) | 낮음 | scripts/e2e-db-prepare-lib.mjs:405 | .env 재확인 뒤 덮어쓰기 사이 다른 편집이 들어오면 잃음 · 백업은 재확인 전 내용 | 동시 쓰기 제어 교체(임시 파일 + 비교 후 rename) 또는 실행 중 편집 금지 명시 | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
