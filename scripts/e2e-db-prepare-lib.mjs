@@ -5,6 +5,7 @@
 //   → 주소 준비 · --write-env 변환 검증(TP111A-04) → 개발 컨테이너 확인 → 접속 대상 확인(호스트 · 게시 포트 · 사용자 · DB, TP111A-02) → 실행.
 // 첫 DB 변경(docker exec SQL)은 위 확인이 모두 끝난 뒤에만. 만들거나 지우는 DB 는 허용 목록(neodb_gate · neodb_gate_tpl)만 —
 // 개발 DB 'neodb' · worktree DB(neodb_<작업>_<해시>)는 이름부터 거부한다. 비밀번호가 든 주소는 출력하지 않고, 명령 출력은 가린 뒤 보인다(TP111A-03).
+// F-184(T-P1-11c): 게시 주소+포트 함께 대조 · db:seed:test 대상 조건 사전 검사 · 여러 줄 · 색 코드 출력 가림(못 가리면 그 줄 생략) · 백업 뒤 교체 직전 .env 재확인.
 // 종료 코드: 0 성공 · 2 인자 · 실행 거부(아무것도 바꾸지 않음) · 1 실행 실패(npm 단계 실패는 그 명령의 종료 코드 — 단 2 는 거부 전용이라 1).
 import { spawnSync } from 'node:child_process';
 import { readFileSync, realpathSync, writeFileSync } from 'node:fs';
@@ -78,15 +79,35 @@ export function judgeCheckout({ exec, env, scriptRoot, realpath = (p) => p, plat
 
 /** docker port <컨테이너> 5432/tcp 출력(0.0.0.0:55432 · [::]:55432)에서 게시 포트만 모은다. */
 export function publishedPorts(text) {
-  const ports = String(text ?? '').split(/\r?\n/).map((l) => /:(\d+)\s*$/.exec(l)?.[1]).filter(Boolean);
-  return [...new Set(ports)];
+  return [...new Set(publishedBindings(text).map((b) => b.port))];
 }
+
+/** docker port 출력에서 게시 주소와 포트를 함께 모은다(F-184 · TP111A-07) — [{ host, port }], IPv6 괄호는 푼다. */
+export function publishedBindings(text) {
+  const seen = new Map();
+  for (const l of String(text ?? '').split(/\r?\n/)) {
+    const m = /^\s*\[?([^\s\]]*?)\]?:(\d+)\s*$/.exec(l);
+    if (m) seen.set(`${m[1]}|${m[2]}`, { host: m[1].toLowerCase(), port: m[2] });
+  }
+  return [...seen.values()];
+}
+
+// 게시 주소가 그 접속 호스트를 받는가 — 0.0.0.0 은 IPv4 루프백(127.0.0.1 · localhost), :: 는 IPv6 루프백(::1 · localhost), 그 밖은 같은 주소만
+const bindingServes = (bindHost, host) => {
+  if (bindHost === host) return true;
+  if (bindHost === '0.0.0.0') return host === '127.0.0.1' || host === 'localhost';
+  if (bindHost === '::') return host === '::1' || host === 'localhost';
+  if (host === 'localhost') return bindHost === '127.0.0.1' || bindHost === '::1';
+  return false;
+};
 
 /**
  * 접속 대상 확인(TP111A-02) — pg 가 실제로 쓰는 pg-connection-string 의 parse 로 풀어(쿼리의 host · port · user 가 주소 칸보다 우선)
  * 호스트(localhost · 127.0.0.1 · ::1) · 포트(개발 컨테이너 게시 포트) · 사용자 · DB 이름을 본다. 이유 목록(빈 배열 = 맞음). 비밀번호는 이유에 넣지 않는다.
+ * bindings(게시 주소+포트 — publishedBindings)를 주면 포트만이 아니라 그 호스트로 게시된 포트인지 함께 본다(F-184 · TP111A-07). ports 는 예전 호출(포트만).
  */
-export function checkDbTarget(url, { key, user, db, ports, parse }) {
+export function checkDbTarget(url, { key, user, db, ports: portsArg, bindings, parse }) {
+  const ports = bindings ? [...new Set(bindings.map((b) => b.port))] : portsArg ?? [];
   const raw = String(url ?? '');
   if (!/^postgres(?:ql)?:\/\//i.test(raw)) return [`${key}: postgres:// 주소가 아니다`];
   let c;
@@ -98,20 +119,66 @@ export function checkDbTarget(url, { key, user, db, ports, parse }) {
   if (!LOCAL_HOSTS.includes(host)) reasons.push(`${key}: 호스트 ${show(host)} — ${LOCAL_HOSTS.join(' · ')} 만`);
   const port = String(c.port ?? '');
   if (!ports.includes(port)) reasons.push(`${key}: 포트 ${show(port)} — 개발 컨테이너 ${CONTAINER} 게시 포트(${ports.join(' · ') || '없음'})와 다르다`);
+  else if (bindings && LOCAL_HOSTS.includes(host) && !bindings.some((b) => b.port === port && bindingServes(b.host, host))) {
+    reasons.push(`${key}: ${show(host)}:${port} — 개발 컨테이너 ${CONTAINER} 의 게시 주소(${bindings.filter((b) => b.port === port).map((b) => b.host).join(' · ')})로 게시된 포트가 아니다`);
+  }
   if (c.user !== user) reasons.push(`${key}: 사용자 ${show(c.user)} — ${user} 이어야 한다`);
   if (c.database !== db) reasons.push(`${key}: DB ${show(c.database)} — ${db} 이어야 한다`);
   return reasons;
 }
 
 /**
+ * db:seed:test 의 대상 판정(packages/db/src/test-accounts.ts assertDevDatabase)과 같은 조건 — 마이그레이션 전에 미리 본다(F-184 · TP111A-08).
+ * localhost · 127.0.0.1 · ::1 · 포트 55432 · DB neodb 또는 neodb_* · 쿼리 · 조각 없음. 이유 목록(빈 배열 = 맞음). 비밀번호는 넣지 않는다.
+ */
+export function seedTestUrlProblems(url) {
+  let u;
+  try { u = new URL(String(url ?? '')); } catch { return ['DATABASE_OWNER_URL 형식을 읽지 못했다']; }
+  const host = u.hostname.replace(/^\[|\]$/g, '');
+  let db = '';
+  try { db = decodeURIComponent(u.pathname.replace(/^\//, '')); } catch { db = '(읽을 수 없음)'; }
+  const out = [];
+  if (u.search || u.hash) out.push('쿼리 매개변수 · 조각이 없어야 한다');
+  if (!LOCAL_HOSTS.includes(host)) out.push('호스트가 localhost · 127.0.0.1 · ::1 이어야 한다');
+  if (u.port !== '55432') out.push('포트가 55432 이어야 한다');
+  if (!(db === 'neodb' || /^neodb_[a-z0-9_]+$/.test(db))) out.push('DB 이름이 neodb 또는 neodb_* 이어야 한다');
+  return out;
+}
+
+const SECRET_WORD = /비밀번호|암호|password|passwd/i;
+// CSI(색 · 커서) · OSC(창 제목 등) 제어 순서 — 지운 뒤에도 제어 문자가 남은 줄은 안전하게 가릴 수 없다
+// eslint-disable-next-line no-control-regex
+const ANSI = /\u001b\[[0-?]*[ -/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)?/g;
+// eslint-disable-next-line no-control-regex
+const CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f]/;
+/**
  * 명령 출력에서 비밀 값을 가린다(TP111A-03 — seed 의 최초 관리자 임시 비밀번호 등). 줄 단위 · 줄바꿈은 그대로.
  * 주소의 사용자 정보 비밀번호 · 'PASSWORD '…'' · 비밀번호/password 낱말 뒤 첫 ':' 또는 '=' 다음 줄 끝까지.
+ * F-184(TP111A-09): 색 · 제어 순서를 먼저 지우고(낱말과 값 사이에 끼어도 가려지게), 그래도 제어 문자가 남은 줄은 생략한다.
+ * 낱말 줄에 값이 없으면(구분자로 끝나거나 낱말로 끝남) 값이 다음 줄에 온다고 보고 다음 빈 줄이 아닌 줄을 통째로 가린다.
  */
 export function redactSecrets(text) {
-  return String(text ?? '').split('\n').map((line) => line
-    .replace(/([a-z][a-z0-9+.-]*:\/\/[^\s:/@]*:)[^\s@]*@/gi, '$1[가림]@')
-    .replace(/(PASSWORD\s+)'[^']*'/gi, "$1'[가림]'")
-    .replace(/(비밀번호|암호|password|passwd)([^:=\r]*?[:=][ \t]*)[^\s\r].*?(\r?)$/i, '$1$2[가림]$3')).join('\n');
+  let carry = false;
+  // TP111C-06: 제어 문자 줄은 그 줄이 값을 예고했는지(가림 범위) 알 수 없다 — 그 줄부터 빈 줄까지(블록)를 통째로 생략하고,
+  // 블록이 끝난 뒤 첫 줄은 앞 블록이 예고한 값일 수 있으니 가린다(carry 를 켠 채로 둔다 — 지우지 않는다).
+  let blocked = false;
+  return String(text ?? '').split('\n').map((raw) => {
+    const cr = raw.endsWith('\r') ? '\r' : '';
+    const line = (cr ? raw.slice(0, -1) : raw).replace(ANSI, '');
+    if (CONTROL.test(line)) { blocked = true; carry = true; return `[가림 — 제어 문자가 섞인 줄 생략]${cr}`; }
+    if (blocked) {
+      if (line.trim()) return `[가림 — 제어 문자 줄과 같은 블록이라 생략]${cr}`;
+      blocked = false;
+      return `${line}${cr}`;
+    }
+    if (carry && line.trim()) { carry = SECRET_WORD.test(line) && /(?:[:=]|비밀번호|암호|password|passwd)[ \t]*$/i.test(line); return `[가림]${cr}`; }
+    const out = line
+      .replace(/([a-z][a-z0-9+.-]*:\/\/[^\s:/@]*:)[^\s@]*@/gi, '$1[가림]@')
+      .replace(/(PASSWORD\s+)'[^']*'/gi, "$1'[가림]'")
+      .replace(/(비밀번호|암호|password|passwd)([^:=]*?[:=][ \t]*)[^\s].*$/i, '$1$2[가림]');
+    if (SECRET_WORD.test(line) && /(?:[:=]|비밀번호|암호|password|passwd)[ \t]*$/i.test(line)) carry = true;
+    return `${out}${cr}`;
+  }).join('\n');
 }
 
 /** pg 가 주소를 푸는 함수 — packages/db 가 쓰는 pg 가 의존하는 pg-connection-string 을 그대로 찾는다(같은 규칙). */
@@ -222,7 +289,7 @@ export function buildSteps(tpl = GATE_TEMPLATE_DB, gate = GATE_DB) {
   ];
 }
 
-const psqlArgs = (db, extra) => ['exec', '-e', 'PGOPTIONS=-c client_min_messages=warning', CONTAINER, 'psql', '-X', '-U', PG_SUPERUSER, '-d', db, '-q', '-v', 'ON_ERROR_STOP=1', ...extra];
+export const psqlArgs = (db, extra) => ['exec', '-e', 'PGOPTIONS=-c client_min_messages=warning', CONTAINER, 'psql', '-X', '-U', PG_SUPERUSER, '-d', db, '-q', '-v', 'ON_ERROR_STOP=1', ...extra];
 
 /**
  * 실행. deps = { cwd, scriptRoot, env, exec(cmd, args, { env }) → { code, stdout, stderr }, realpath, readFile, writeFile(p, s, { exclusive }),
@@ -280,12 +347,15 @@ export async function runPrepare(argv, deps) {
       }
     } else if (s.kind === 'check-targets') {
       const p = exec('docker', ['port', CONTAINER, '5432/tcp'], {});
-      const ports = p.code === 0 ? publishedPorts(p.stdout) : [];
+      const bindings = p.code === 0 ? publishedBindings(p.stdout) : [];
+      const ports = [...new Set(bindings.map((b) => b.port))];
       if (!ports.length) { error(`접속 대상 확인 불가 — ${CONTAINER} 의 게시 포트를 알 수 없다(docker port 종료 코드 ${p.code}). 아무것도 바꾸지 않았다.`); return 2; }
       const sets = [['TEMPLATE 단계', tplEnv, GATE_TEMPLATE_DB], ['복제 단계', gateEnv, GATE_DB]];
       if (envPlan) sets.push(['--write-env 뒤 .env', parseEnv(envPlan.text), GATE_DB]);
       const reasons = sets.flatMap(([label, env, db]) => URL_KEYS.flatMap((key) =>
-        checkDbTarget(env[key], { key, user: DB_USERS[key], db, ports, parse }).map((m) => `${label} ${m}`)));
+        checkDbTarget(env[key], { key, user: DB_USERS[key], db, bindings, parse }).map((m) => `${label} ${m}`)));
+      // db:seed:test 는 마이그레이션 · seed 뒤에 돈다 — 그 대상 조건을 첫 DB 변경 전에 미리 본다(F-184 · TP111A-08)
+      reasons.push(...seedTestUrlProblems(tplEnv.DATABASE_OWNER_URL).map((m) => `db:seed:test 대상(TEMPLATE 단계 DATABASE_OWNER_URL): ${m}`));
       if (reasons.length) { error(`접속 대상이 개발 컨테이너의 관문 DB 가 아니다 — ${reasons.join(' · ')}. 아무것도 바꾸지 않았다.`); return 2; }
       log(`  접속 대상 확인: localhost · 게시 포트 ${ports.join(' · ')} · DATABASE_URL 사용자 neodb_app · DATABASE_OWNER_URL 사용자 ${DB_OWNER} · DB ${GATE_TEMPLATE_DB} → ${GATE_DB}`);
     } else if (s.kind === 'drop-template') {
@@ -331,6 +401,13 @@ export async function runPrepare(argv, deps) {
       if (deps.readFile(path.join(cwd, backup)) !== envText) throw new Error('백업 내용이 원본과 다르다');
     } catch (e) {
       error(`.env 를 바꾸지 않았다 — 백업 실패(${e.code ?? e.message}). 관문 DB 는 준비됐다: .env 의 두 주소를 직접 ${GATE_DB} 로 바꾼다.`);
+      return 1;
+    }
+    // 교체 직전 재확인(F-184 · TP111A-10) — 백업을 쓰는 사이에 .env 가 바뀌었으면 쓰지 않는다(백업은 남는다)
+    let current = null;
+    try { current = deps.readFile(envPath); } catch { current = null; }
+    if (current !== envText) {
+      error(`.env 를 바꾸지 않았다 — 교체 직전에 .env 가 바뀌었다(백업 ${backup} 은 남김). 관문 DB 는 준비됐다: .env 의 두 주소를 직접 ${GATE_DB} 로 바꾼다.`);
       return 1;
     }
     deps.writeFile(envPath, envPlan.text);

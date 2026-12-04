@@ -13,13 +13,15 @@ import { describe, expect, it } from 'vitest';
 import {
   ALLOWED_DBS, GATE_DB, GATE_TEMPLATE_DB, assertAllowedDb, backupName, buildSteps, envWithDb, isWorktree, parseArgs,
   replaceDbName, rewriteEnvText, runPrepare, gitEnv, judgeCheckout, checkDbTarget, publishedPorts, redactSecrets, loadPgParse, nodeDeps,
+  publishedBindings, seedTestUrlProblems,
 // @ts-expect-error — .mjs 도구 스크립트(타입 선언 없음)
 } from '../e2e-db-prepare-lib.mjs';
 
 const ENV_TEXT = [
   '# 개발 환경',
-  'DATABASE_URL=postgres://neodb_app:neodb-app-dev@localhost:55432/neodb',
-  'DATABASE_OWNER_URL=postgres://neodb_owner:neodb-owner-dev@localhost:55432/neodb?sslmode=disable',
+  // 앱 주소에만 쿼리 — 소유 주소(db:seed:test 대상)에 쿼리가 있으면 사전 검사가 거부한다(F-184 · TP111A-08)
+  'DATABASE_URL=postgres://neodb_app:neodb-app-dev@localhost:55432/neodb?sslmode=disable',
+  'DATABASE_OWNER_URL=postgres://neodb_owner:neodb-owner-dev@localhost:55432/neodb',
   'API_PORT=4310',
   '',
 ].join('\r\n');
@@ -196,8 +198,8 @@ describe('e2e:db:prepare — 실행(runPrepare)', () => {
     const npm = h.calls.filter((c) => c.cmd === 'npm');
     expect(npm.map((c) => c.args.join(' '))).toEqual(['run db:migrate', 'run db:seed', 'run db:seed:test']);
     for (const c of npm) {
-      expect(c.env?.DATABASE_URL).toBe('postgres://neodb_app:neodb-app-dev@localhost:55432/neodb_gate_tpl');
-      expect(c.env?.DATABASE_OWNER_URL).toBe('postgres://neodb_owner:neodb-owner-dev@localhost:55432/neodb_gate_tpl?sslmode=disable');
+      expect(c.env?.DATABASE_URL).toBe('postgres://neodb_app:neodb-app-dev@localhost:55432/neodb_gate_tpl?sslmode=disable');
+      expect(c.env?.DATABASE_OWNER_URL).toBe('postgres://neodb_owner:neodb-owner-dev@localhost:55432/neodb_gate_tpl');
     }
     // 20-database.sql 은 슈퍼유저 psql -f 로 TEMPLATE · neodb_gate 에(DB 단위 권한은 TEMPLATE 복제로 따라오지 않는다)
     const files = h.calls.filter((c) => c.cmd === 'docker' && c.args.includes('psql') && c.args.includes('-f'));
@@ -565,5 +567,99 @@ describe('실제 Node 연결(nodeDeps · loadPgParse)', () => {
       expect(typeof d.now().getTime()).toBe('number');
       expect(typeof d.loadPgParse).toBe('function');
     } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+});
+
+describe('F-184 (TP111A-07 ~ 10) — 게시 주소+포트 · db:seed:test 사전 검사 · 여러 줄 · 색 코드 가림 · 교체 직전 .env 재확인', () => {
+  const ok = { key: 'DATABASE_URL', user: 'neodb_app', db: 'neodb_gate_tpl', parse: realParse };
+  const url = (host: string) => `postgres://neodb_app:pw@${host}:55432/neodb_gate_tpl`;
+
+  it('publishedBindings: docker port 출력의 게시 주소와 포트를 함께 모은다(IPv6 괄호 풀기 · 같은 것은 하나로)', () => {
+    expect(publishedBindings('0.0.0.0:55432\n[::]:55432\n0.0.0.0:55432\n')).toEqual([{ host: '0.0.0.0', port: '55432' }, { host: '::', port: '55432' }]);
+    expect(publishedBindings('127.0.0.1:55432\r\n')).toEqual([{ host: '127.0.0.1', port: '55432' }]);
+    expect(publishedBindings('')).toEqual([]);
+  });
+
+  it.each([
+    ['0.0.0.0 · :: 게시 — localhost · 127.0.0.1 · ::1 모두 맞음', '0.0.0.0:55432\n[::]:55432', ['localhost', '127.0.0.1', '[::1]'], []],
+    ['127.0.0.1 만 게시 — localhost · 127.0.0.1 맞음, ::1 은 그 주소로 게시되지 않음', '127.0.0.1:55432', ['localhost', '127.0.0.1'], ['[::1]']],
+    ['다른 주소(192.168.0.5)에만 게시 — 루프백 주소는 이 컨테이너가 아닐 수 있다', '192.168.0.5:55432', [], ['localhost', '127.0.0.1', '[::1]']],
+    ['포트는 같아도 주소가 다른 포트 게시와 섞이지 않는다', '127.0.0.1:55433\n0.0.0.0:55432', ['127.0.0.1', 'localhost'], ['[::1]']],
+  ])('checkDbTarget(주소+포트): %s', (_t, out, good, bad) => {
+    const bindings = publishedBindings(out);
+    for (const h of good) expect(checkDbTarget(url(h), { ...ok, bindings })).toEqual([]);
+    for (const h of bad) expect(checkDbTarget(url(h), { ...ok, bindings }).join(' ')).toMatch(/게시/);
+  });
+
+  it('runPrepare: 다른 주소에만 게시된 컨테이너면 첫 DB 변경 전에 거부(종료 2)', async () => {
+    const h = harness({ ports: '192.168.0.5:55432\n' });
+    expect(await runPrepare([], h.deps)).toBe(2);
+    expect(h.err.join('\n')).toMatch(/게시/);
+    expect(h.calls.filter((c) => c.cmd === 'docker' && c.args.includes('psql'))).toEqual([]);
+  });
+
+  it.each([
+    ['맞음', 'postgres://neodb_owner:pw@localhost:55432/neodb_gate_tpl', null],
+    ['쿼리 매개변수', 'postgres://neodb_owner:pw@localhost:55432/neodb_gate_tpl?sslmode=disable', /쿼리/],
+    ['포트 55432 아님', 'postgres://neodb_owner:pw@localhost:55433/neodb_gate_tpl', /55432/],
+    ['루프백 아님', 'postgres://neodb_owner:pw@db.example.com:55432/neodb_gate_tpl', /localhost/],
+    ['neodb · neodb_* 아님', 'postgres://neodb_owner:pw@localhost:55432/other', /neodb/],
+    ['주소 아님', 'nope', /읽지 못/],
+  ])('seedTestUrlProblems(db:seed:test 의 assertDevDatabase 와 같은 조건): %s', (_t, u, re) => {
+    const p = seedTestUrlProblems(u);
+    if (re) expect(p.join(' ')).toMatch(re); else expect(p).toEqual([]);
+    expect(p.join(' ')).not.toMatch(/pw@/);
+  });
+
+  it('runPrepare: 소유 주소가 db:seed:test 조건에 맞지 않으면 마이그레이션 전에 거부(종료 2 · DB 변경 · npm 없음)', async () => {
+    const h = harness({ envText: ENV_TEXT.replace('55432/neodb\r\n', '55432/neodb?sslmode=disable\r\n') });
+    expect(await runPrepare([], h.deps)).toBe(2);
+    expect(h.err.join('\n')).toMatch(/db:seed:test/);
+    expect(h.calls.filter((c) => c.cmd === 'npm' || (c.cmd === 'docker' && c.args.includes('psql')))).toEqual([]);
+  });
+
+  it.each([
+    ['값이 다음 줄', `임시 비밀번호(24시간, 한 번만 표시):\n${SECRET}\n다음 줄`],
+    ['낱말로 끝나고 값이 다음 줄', `임시 비밀번호\n  ${SECRET}\n`],
+    ['색 코드로 끊김', `임시 \u001b[33m비밀번호\u001b[0m: \u001b[1m${SECRET}\u001b[22m\n`],
+    ['색 코드 + 다음 줄', `\u001b[32mpassword=\u001b[0m\r\n\u001b[1m${SECRET}\u001b[0m\r\n`],
+    ['다른 제어 문자(OSC · 백스페이스)가 섞인 줄', `\u001b]0;x\u0007비밀번호: a\u0008${SECRET}\n`],
+  ])('redactSecrets: %s — 값이 남지 않는다', (_t, text) => {
+    const r = redactSecrets(text);
+    expect(r).not.toContain(SECRET);
+    expect(r.includes(String.fromCharCode(27))).toBe(false);
+  });
+
+  it.each([
+    ['낱말 줄 다음에 제어 문자 줄이 끼고 그 다음 줄이 값', `임시 비밀번호:\n\u0007진행\n${SECRET}\n`],
+    ['제어 문자 줄이 낱말을 품고(판별 불가) 다음 줄이 값', `\u0008password=\n${SECRET}\n`],
+    ['제어 문자 줄 뒤 같은 블록의 여러 줄', `\u0007x\n관리자\n${SECRET}\n`],
+  ])('[TP111C-06] redactSecrets: %s — 가림 상태를 잇고 판별 못 한 블록은 빈 줄까지 생략', (_t, text) => {
+    const r = redactSecrets(text);
+    expect(r).not.toContain(SECRET);
+    expect(r).toContain('[가림');
+  });
+
+  it('[TP111C-06] redactSecrets: 제어 문자 블록은 빈 줄에서 끝나고, 그 뒤 첫 줄은 가린 다음 나머지는 그대로', () => {
+    expect(redactSecrets('\u0007x\n관리자\n\n뒤 첫 줄\n대상 DB: neodb_gate\n'))
+      .toBe('[가림 — 제어 문자가 섞인 줄 생략]\n[가림 — 제어 문자 줄과 같은 블록이라 생략]\n\n[가림]\n대상 DB: neodb_gate\n');
+  });
+
+  it('redactSecrets: 비밀번호와 상관없는 줄은 색 코드만 지우고 그대로 · 값이 같은 줄에 있으면 다음 줄은 그대로', () => {
+    expect(redactSecrets('\u001b[32m마이그레이션을 적용했습니다\u001b[0m\n')).toBe('마이그레이션을 적용했습니다\n');
+    expect(redactSecrets(`비밀번호: ${SECRET}\n대상 DB: neodb_gate_tpl\n`)).toBe('비밀번호: [가림]\n대상 DB: neodb_gate_tpl\n');
+  });
+
+  it('runPrepare --write-env: 백업을 쓴 뒤 교체 직전에 .env 가 바뀌었으면 쓰지 않는다(종료 1 · 백업은 남김)', async () => {
+    const h = harness();
+    const write0 = h.deps.writeFile;
+    h.deps.writeFile = (p: string, s: string, opts?: { exclusive?: boolean }) => {
+      write0(p, s, opts);
+      if (slash(p).includes('.env.gate-backup-')) h.files['/repo/.env'] = `${ENV_TEXT}EDITED=1\n`;
+    };
+    expect(await runPrepare(['--write-env'], h.deps)).toBe(1);
+    expect(h.files['/repo/.env']).toBe(`${ENV_TEXT}EDITED=1\n`);
+    expect(h.files['/repo/.env.gate-backup-20261203-140509']).toBe(ENV_TEXT);
+    expect(h.err.join('\n')).toMatch(/교체 직전.*바뀌었다/);
   });
 });

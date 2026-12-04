@@ -221,15 +221,49 @@ function maskSource(s) {
 // it/test(앞이 '.' · 식별자가 아님) + 수식어 사슬(.skip · .fails.each · 줄을 넘는 .concurrent …)
 const TEST_CHAIN = /(?<![\w$.])(?:it|test)(?![\w$])((?:\s*\.\s*[A-Za-z_$][\w$]*)*)/g;
 const EXPECT_FAIL = new Set(['fails', 'fail']);
-const unescapeJs = (raw) => raw.replace(/\\(?:\r?\n|(.))/g, (_, ch) => (ch === undefined ? '' : ({ n: '\n', t: '\t', r: '\r', b: '\b', f: '\f', v: '\v', 0: '\0' })[ch] ?? ch));
+// 맨 describe(vitest 꼴) — describe 사슬에만 쓴다(선언 목록에는 넣지 않는다)
+const DESCRIBE_CHAIN = /(?<![\w$.])describe(?![\w$])((?:\s*\.\s*[A-Za-z_$][\w$]*)*)/g;
+const SIMPLE_ESC = { n: '\n', t: '\t', r: '\r', b: '\b', f: '\f', v: '\v' };
+/**
+ * JS 문자열 · 템플릿 리터럴 본문(구분 기호 안 소스 글) → 실제 문자열 값(TP111C-08). \n · \uXXXX · \u{…} · \xHH · \0 · 줄 잇기를 푼다.
+ * 모듈(엄격 모드)에서 값을 확정할 수 없는 이스케이프(8진 \1 · \8 · 짧은 \u · \x · 범위 밖 \u{…})는 null — 부르는 쪽이 '제목 모름'으로 본다.
+ * 템플릿의 날 줄바꿈(CRLF · CR)은 LF 로 센다(템플릿 cooked 값 규칙).
+ */
+export function unescapeJs(raw, template = false) {
+  let bad = false;
+  const src = template ? String(raw).replace(/\r\n?/g, '\n') : String(raw);
+  const out = src.replace(/\\(?:\r\n|[\n\r\u2028\u2029]|u\{([^}]*)\}|u([0-9A-Fa-f]{4})|x([0-9A-Fa-f]{2})|([0-9])|([\s\S]))/g, (all, brace, u4, x2, digit, ch, at) => {
+    if (all.length === 2 && /[\n\r\u2028\u2029]/.test(all[1])) return ''; // 줄 잇기
+    if (all === '\\\r\n') return '';
+    if (brace !== undefined) {
+      if (!/^[0-9A-Fa-f]+$/.test(brace) || parseInt(brace, 16) > 0x10ffff) { bad = true; return ''; }
+      return String.fromCodePoint(parseInt(brace, 16));
+    }
+    if (u4 !== undefined) return String.fromCharCode(parseInt(u4, 16));
+    if (x2 !== undefined) return String.fromCharCode(parseInt(x2, 16));
+    if (digit !== undefined) {
+      if (digit !== '0' || /[0-9]/.test(src[at + 2] ?? '')) { bad = true; return ''; }
+      return '\0';
+    }
+    if (ch === 'u' || ch === 'x') { bad = true; return ''; } // 짧은 \u · \x
+    return SIMPLE_ESC[ch] ?? ch;
+  });
+  return bad ? null : out;
+}
 
 /**
  * 시험 파일 글 → it/test 선언 목록. 주석 · 문자열 · 템플릿 · 정규식 안의 글은 선언으로 보지 않는다.
- * 반환: [{ file, line, title, mods, dynamic, head }]
- * - title: 첫 인자가 문자열 · 템플릿 리터럴로 시작하면 그 글(이스케이프 해석), 아니면 null
+ * 반환: [{ file, line, title, mods, dynamic, head, kind, callLine, callCol, describes }]
+ * - kind: 'describe'(test.describe · describe 사슬) | 'test'
+ * - callLine · callCol: 호출 위치 — 사슬의 마지막 이름(test.fail 이면 fail, test 면 test)의 줄 · 열(1부터, UTF-16). Playwright 가 시험 위치로
+ *   남기는 값과 같다(T-P1-11c 수정 1 실측: test.fail → 'fail' 위치, 여러 줄 사슬은 그 이름의 줄)
+ * - describes: 둘러싼 describe 제목(바깥부터). 제목을 정적으로 알 수 없으면 그 자리는 null
+ * - title: 첫 인자가 문자열 · 템플릿 리터럴로 시작하면 그 글(이스케이프를 푼 실제 값 — unescapeJs, 템플릿 ${ } 는 소스 글 그대로), 아니면 null.
+ *   값을 확정할 수 없는 이스케이프면 null(dynamic)
  * - dynamic: 제목을 정적으로 다 알 수 없다 — 변수 · 식 · 이어 붙이기 · 템플릿 ${ } · 인자 없음 · 호출 아님
  * - head: 선언 머리(it/test 부터 첫 인자 끝까지, 공백 하나로) — 보고용
- * 선언으로 남기는 것: 제목 글이 있는 호출 + 예상된 실패(fails · fail) 사슬 전부(제목을 몰라도 — 끝 관문이 '제목 확인 불가'로 막는다)
+ * 선언으로 남기는 것: 제목 글이 있는 호출 + 통과하지 않는 수식어(skip · fixme · todo · fail · fails) · .only 사슬 전부(제목을 몰라도 —
+ *   runFactFiles 가 호출 위치로 대조하고, 예상된 실패는 끝 관문이 '제목 확인 불가'로 막는다)
  */
 export function testDecls(src, file) {
   const { text, code, lits } = maskSource(String(src));
@@ -251,12 +285,38 @@ export function testDecls(src, file) {
     }
     return code.length;
   };
+  const lineStarts = [0];
+  for (let k = 0; k < code.length; k++) if (code[k] === '\n') lineStarts.push(k + 1);
+  const pos = (off) => {
+    let lo = 0;
+    let hi = lineStarts.length - 1;
+    while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (lineStarts[mid] <= off) lo = mid; else hi = mid - 1; }
+    return { line: lo + 1, col: off - lineStarts[lo] + 1 };
+  };
+  // describe 범위(호출 '(' ~ 짝 ')') — 시험 선언의 describe 사슬을 만든다. test.describe… 와 맨 describe… 둘 다
+  const scopes = [];
+  const describeTitle = (i) => {
+    const a = ws(i + 1);
+    const lit = lits.get(a);
+    if (!lit || lit.hasExpr) return null;
+    const after = ws(lit.end + 1);
+    return code[after] === ',' || code[after] === ')' ? unescapeJs(text.slice(a + 1, lit.end), lit.quote === '`') : null;
+  };
+  for (const m of [...code.matchAll(TEST_CHAIN), ...code.matchAll(DESCRIBE_CHAIN)]) {
+    const mods = m[1].split('.').map((x) => x.trim()).filter(Boolean);
+    if (m[0].trimStart().startsWith('describe') ? false : mods[0] !== 'describe') continue;
+    const i = ws(m.index + m[0].length);
+    if (code[i] === '(') scopes.push({ start: m.index, end: closeParen(i), title: describeTitle(i) });
+  }
+  scopes.sort((a, b) => a.start - b.start);
   const out = [];
   let line = 1;
   let at = 0;
   for (const m of code.matchAll(TEST_CHAIN)) {
     for (; at < m.index; at++) if (code[at] === '\n') line++;
     const mods = m[1].split('.').map((x) => x.trim()).filter(Boolean);
+    const callAt = pos(mods.length ? m.index + m[0].length - mods.at(-1).length : m.index);
+    const describes = scopes.filter((sc) => sc.start < m.index && m.index < sc.end).map((sc) => sc.title);
     const expectFail = mods.some((x) => EXPECT_FAIL.has(x));
     let i = ws(m.index + m[0].length);
     if (/^(each|for)$/.test(mods.at(-1) ?? '')) {
@@ -270,15 +330,17 @@ export function testDecls(src, file) {
       const a = ws(i + 1);
       const lit = lits.get(a);
       if (lit) {
-        title = unescapeJs(text.slice(a + 1, lit.end));
+        title = lit.hasExpr ? text.slice(a + 1, lit.end) : unescapeJs(text.slice(a + 1, lit.end), lit.quote === '`');
         const after = ws(lit.end + 1);
-        dynamic = lit.hasExpr || !(code[after] === ',' || code[after] === ')');
+        dynamic = title === null || lit.hasExpr || !(code[after] === ',' || code[after] === ')');
         end = lit.end + 1;
       } else end = argEnd(a);
     } else end = m.index + m[0].length;
-    if (title === null && !expectFail) continue; // 호출이 아니거나(import · 변수) 제목 없는 보통 선언 — 실행 결과가 본다
+    // 제목을 모르는 보통 선언(호출 아님 · 변수 제목)은 실행 결과가 본다. 통과하지 않는 선언(skip · fixme · todo · fail · fails)과 .only 는
+    // 제목을 몰라도 남긴다 — 결과와 호출 위치로 대조하고, 대조되지 않으면 그 파일은 실행 사실 없음(정적 보조)으로 떨어진다(TP111C-08)
+    if (title === null && !expectFail && !mods.some((x) => NON_PASSING.has(x) || x === 'only')) continue;
     const head = text.slice(m.index, end).replace(/\s+/g, ' ').trim().slice(0, 80);
-    out.push({ file, line, title, mods, dynamic, head });
+    out.push({ file, line, title, mods, dynamic, head, kind: mods[0] === 'describe' ? 'describe' : 'test', callLine: callAt.line, callCol: callAt.col, describes });
   }
   return out;
 }
@@ -315,24 +377,51 @@ export function taskStatus(t) {
 }
 
 const relTo = (base) => (p) => relative(base, p).replace(/\\/g, '/');
-/** Playwright JSON 의 시험(spec) 훑기 — fn(spec, file) */
-function eachPlaywrightSpec(json, base, fn) {
+/** Playwright JSON 의 시험(spec) 훑기 — fn(spec, file, path: 둘러싼 describe 제목 — 파일 단위 맨 바깥 묶음 제외) · onSuite(suite, file, path: 그 describe 바깥 제목) */
+function eachPlaywrightSpec(json, base, fn, onSuite = null) {
   const rel = relTo(base);
   const pwRoot = json.config?.rootDir ?? base;
-  const visit = (suite) => {
-    for (const sp of suite.specs ?? []) fn(sp, sp.file ? rel(join(pwRoot, sp.file)) : '');
-    for (const s of suite.suites ?? []) visit(s);
+  const fileOf = (x) => (x.file ? rel(join(pwRoot, x.file)) : '');
+  const visit = (suite, path) => {
+    for (const sp of suite.specs ?? []) fn(sp, fileOf(sp), path);
+    for (const s of suite.suites ?? []) { onSuite?.(s, fileOf(s), path); visit(s, [...path, s.title]); }
   };
-  for (const s of json.suites ?? []) visit(s);
+  for (const s of json.suites ?? []) visit(s, []);
 }
 
 /**
  * 실행 사실이 있는 시험 파일 — vitest 리포터 기록의 모듈(시험 0건인 불러오기 실패 파일 포함) + Playwright 결과의 파일.
  * 리포터 기록이 없으면 vitest JSON 만으로는 실행 사실로 보지 않는다(예상된 실패를 알 수 없다).
+ * decls(정적 선언 — testDecls)를 넘기면 Playwright 파일은 결과와 대조한다(F-078): `.only` 선언이 있거나(부분 실행) 통과하지 않는
+ * 선언(skip · todo · fixme · fail · fails)이 결과에 없으면 그 파일은 실행 사실로 세지 않는다 — 정적 보조가 판정한다.
+ * 대조는 일대일(TP111C-01): 선언 하나에 결과 하나 — 같은 파일 · 같은 호출 위치(줄 · 열) · 같은 제목(정적일 때) · 같은 describe 사슬
+ * (정적인 자리만)이어야 하고, 한 결과는 한 선언만 채운다. 다른 describe 의 같은 제목 · 같은 줄의 다른 시험은 채우지 못한다.
+ * describe 선언(test.describe.skip 등)은 결과의 describe 묶음(suite)과 같은 방식으로 대조한다.
+ * vitest 기록은 대조하지 않는다(리포터가 모든 시험의 mode · fails 를 남긴다).
  */
-export function runFactFiles({ results = [], tasks = null, base = root } = {}) {
+export function runFactFiles({ results = [], tasks = null, base = root, decls = null } = {}) {
   const files = new Set((tasks?.modules ?? []).map((m) => m.file));
-  for (const { json } of results) eachPlaywrightSpec(json, base, (_sp, file) => { if (file) files.add(file); });
+  const pw = new Map(); // 파일 → 결과 항목 [{ kind, line, column, title, path, used }]
+  const add = (kind) => (x, file, path) => {
+    if (!file) return;
+    if (!pw.has(file)) pw.set(file, []);
+    pw.get(file).push({ kind, line: x.line, column: x.column, title: x.title, path, used: false });
+  };
+  for (const { json } of results) eachPlaywrightSpec(json, base, add('test'), add('describe'));
+  const fills = (d, e) => !e.used && e.kind === (d.kind ?? 'test') && e.line === d.callLine && e.column === d.callCol
+    && (d.dynamic || d.title == null || e.title === d.title)
+    && Array.isArray(d.describes) && e.path.length === d.describes.length && d.describes.every((t, k) => t == null || t === e.path[k]);
+  const partial = new Set();
+  for (const d of decls ?? []) {
+    const seen = pw.get(d.file);
+    if (!seen || files.has(d.file)) continue;
+    const mods = d.mods ?? [];
+    if (mods.includes('only')) { partial.add(d.file); continue; }
+    if (!mods.some((x) => NON_PASSING.has(x))) continue;
+    const hit = seen.find((e) => fills(d, e));
+    if (hit) hit.used = true; else partial.add(d.file);
+  }
+  for (const f of pw.keys()) if (!partial.has(f)) files.add(f);
   return files;
 }
 
@@ -423,7 +512,7 @@ export function untaggedNonPassing({ results = [], tasks = null, decls = [], fil
     out.push({ runner, file, ...(line != null && { line }), title, status });
   };
   const rel = relTo(base);
-  const covered = runFactFiles({ results, tasks, base });
+  const covered = runFactFiles({ results, tasks, base, decls });
   for (const t of tasks?.tests ?? []) {
     const status = taskStatus(t);
     if (!status || hasRowTag(t.name, ids)) continue;

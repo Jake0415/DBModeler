@@ -205,8 +205,8 @@ describe('testDecls — 시험 파일 글에서 it/test 선언 수집(TP003-01)'
 
   it('제목이 문자열 리터럴이면 제목 · 수식어 · 줄', () => {
     expect(one("import x from 'y';\nit('[BH-home-001] 제목', () => {});\ntest.skip(\"건너뜀\", () => {});")).toEqual([
-      { file: 'packages/a/test/a.test.ts', line: 2, title: '[BH-home-001] 제목', mods: [], dynamic: false, head: "it('[BH-home-001] 제목'" },
-      { file: 'packages/a/test/a.test.ts', line: 3, title: '건너뜀', mods: ['skip'], dynamic: false, head: 'test.skip("건너뜀"' },
+      { file: 'packages/a/test/a.test.ts', line: 2, title: '[BH-home-001] 제목', mods: [], dynamic: false, head: "it('[BH-home-001] 제목'", kind: 'test', callLine: 2, callCol: 1, describes: [] },
+      { file: 'packages/a/test/a.test.ts', line: 3, title: '건너뜀', mods: ['skip'], dynamic: false, head: 'test.skip("건너뜀"', kind: 'test', callLine: 3, callCol: 6, describes: [] },
     ]);
   });
   it('제목을 변수 · 식 · 치환 템플릿으로 넘기면 제목을 정적으로 알 수 없다(dynamic)', () => {

@@ -90,6 +90,21 @@ const codeProblem = (name, code) => {
 };
 
 /**
+ * Playwright 러너 명령(npx 뒤 인자) · 환경 — dir = 이번 실행 폴더(T-P1-11c).
+ * - --forbid-only: 설정(forbidOnly: true)과 별개로 명령에서도 `.only` 를 거부한다(F-078 — .only 가 다른 시험을 빼면 거짓 통과).
+ * - 보고기는 설정(playwright.config.ts → scripts/playwright-reporters.mjs)이 정한다 — --reporter 로 덮으면 Allure 보고기가 빠진다.
+ *   결과 JSON 은 PLAYWRIGHT_JSON_OUTPUT_NAME(실행 폴더 playwright.json), Allure 원본은 NEODB_ALLURE_RESULTS(단위 · 통합과 같은 allure-results).
+ * @param {string} dir
+ * @param {Record<string, string | undefined>} env 부모 환경(그대로 물려준다)
+ */
+export function playwrightRun(dir, env) {
+  return {
+    args: ['playwright', 'test', '--forbid-only'],
+    env: { ...env, PLAYWRIGHT_JSON_OUTPUT_NAME: join(dir, 'playwright.json'), NEODB_ALLURE_RESULTS: join(dir, 'allure-results') },
+  };
+}
+
+/**
  * 러너별 종료 코드와 결과 파일 유무로 전체 판정을 낸다.
  * @param {Record<string, number|null>} runners 러너 이름 → 종료 코드
  * @param {Record<string, boolean>} [results] 러너 이름 → 결과 파일 있음. 없으면(예전 meta) 결과 파일은 판정하지 않는다.
