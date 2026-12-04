@@ -5,11 +5,12 @@
  * - 건수 줄 · 빈 결과 판정은 응답 counts로(filters.ts), 행 칸은 rows.ts(값은 글자로만 — FC-07)
  * - 주소 q · f · per(L-3) · 검색 150ms(L-2) · 건수 알림 500ms(L-5) · 빈 결과 · 오류(L-6)
  * - 목록 요청(첫 페이지 · 커서 모두)의 401 · 403은 SessionGate와 같은 갈래(session/authRedirect)
- * - 이어 받기가 실패하면 감시 행 자동 요청을 멈추고 [다시 시도]로만 다시 받는다
+ * - 이어 받기가 실패하면 감시 행 자동 요청을 멈추고 [다시 시도]로만 다시 받는다 — 연결 복구 · 창 포커스 재조회도 없다(목업에 없음)
+ * - 질의 키에 화면을 열 때마다 새 번호를 붙인다 — 요청 중에 떠났다 와도 이전 열림의 캐시 · 늦은 응답을 쓰지 않고, 떠날 때 진행 중 요청은 취소한다
  * [내려받기]는 내보내기 API가 생길 때까지 그리지 않는다(조정자 판정 ② · F-195).
  */
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
-import { useInfiniteQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, Navigate, useLocation, useNavigate } from 'react-router';
 import type { AuditEventPage } from '@neodb/api-client';
 import { ERRORS, formatMessage, type ApiError } from '@neodb/domain';
@@ -43,6 +44,9 @@ function failText(e: unknown): string {
 
 const COLS = 7;
 
+/** 화면을 열 때마다 새 번호 — 질의 키 끝에 붙인다 */
+let opened = 0;
+
 function FailRow({ error, onRetry }: { error: unknown; onRetry: () => void }) {
   const [head, ...rest] = failText(error).split('. ');
   return (
@@ -72,6 +76,8 @@ function useLiveCount(text: string | null) {
 export function AuditPage() {
   useDocTitle('감사 로그 · NeoDB');
   const api = useApi();
+  const qc = useQueryClient();
+  const [visit] = useState(() => ++opened);
   const me = useMeData();
   const today = useToday();
   const loc = useLocation();
@@ -103,19 +109,25 @@ export function AuditPage() {
   // 누구 — 사용자 id · 조회 범위(전체 · 감리 좁은 범위) · 시스템. 이것이 같을 때만 이전 결과를 둔 채 다시 거른다(L-6)
   const who = [me.id, scope, me.systems.join(',')].join('|');
   const list = useInfiniteQuery<AuditEventPage, ListError>({
-    queryKey: ['audit', 'events', who, query],
+    queryKey: ['audit', 'events', who, query, visit],
     initialPageParam: null as string | null,
-    queryFn: async ({ pageParam }) => {
-      const r = await api.call('auditLogListEvents', { query: pageParam ? { ...query, cursor: pageParam as string } : query });
+    queryFn: async ({ pageParam, signal }) => {
+      const r = await api.call('auditLogListEvents', { query: pageParam ? { ...query, cursor: pageParam as string } : query, signal });
       if (!r.ok) throw new ListError(r.status, r.error);
       return r.data;
     },
     getNextPageParam: (p) => p.nextCursor,
     placeholderData: (prev, prevQuery) => (prevQuery?.queryKey[2] === who ? prev : undefined),
+    // 실패는 [다시 시도]로만 — 재시도 · 연결 복구 · 창 포커스로 저절로 다시 받지 않는다(목업 · L-7에 없음)
     retry: false,
+    refetchOnReconnect: false,
+    refetchOnWindowFocus: false,
     // 화면을 떠나면 감사 행을 캐시에 두지 않는다 — 다른 탭에서 계정이 바뀐 뒤 돌아와도 이전 행을 먼저 그리지 않게
     gcTime: 0,
   });
+
+  // 떠날 때 이 열림의 진행 중 요청(첫 페이지 · 다음 페이지)을 취소한다 — 끝난 질의는 gcTime 0으로 캐시에서 빠진다
+  useEffect(() => () => void qc.cancelQueries({ queryKey: ['audit', 'events'], predicate: (q) => q.queryKey[4] === visit }), [qc, visit]);
 
   const filtered = isFiltered(filters);
   const pages = list.data?.pages;
