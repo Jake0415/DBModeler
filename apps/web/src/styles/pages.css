@@ -13,3 +13,46 @@
 .err p { color:var(--fg-2); line-height:24px; }
 .err .acts { display:flex; gap:8px; justify-content:center; margin-top:20px; }
 .err .foot { margin-top:40px; font:400 12px var(--font-mono); color:var(--fg-2); }
+
+/* 홈(SC-55) — 목업 home.html 12 ~ 45줄 <style> 그대로(필요한 것만) */
+.hl { container:hl / inline-size; display:grid; grid-template-columns:minmax(0, 8fr) minmax(0, 4fr); gap:32px; padding:24px 32px 32px; }
+.hl.lf { grid-template-columns:minmax(0, 4fr) minmax(0, 8fr); }
+.hl > div { min-width:0; }
+.ok-line { font-size:12px; color:var(--fg-3); padding-top:8px; }
+#my-appr .sec-h .end { display:flex; gap:8px; align-items:center; }
+.bguide .bsteps { display:flex; flex-wrap:wrap; align-items:center; gap:6px 8px; margin:8px 0; padding:0; list-style:none; font-size:14px; }
+.bguide .bsteps .ar { color:var(--fg-3); }
+.page-header .d { font-size:14px; color:var(--fg-3); font-variant-numeric:tabular-nums; }
+/* 값의 API가 없는 섹션의 빈 상태 한 줄(조정자 판정 ⑤ — 01 §6.8) */
+.home-notyet { display:flex; align-items:center; gap:6px; }
+
+/* 마이페이지(SC-51) — 목업 mypage.html 16 · 22줄 */
+.page-header.mp-head, .page-header.u-nb { border-bottom:0; }
+#av { width:36px; height:36px; font-size:15px; } #sec-pw { max-width:360px; }
+.s-err { color:var(--danger-deep); min-height:16px; margin-top:4px; }
+#p-perms th.pm-r, #p-perms td.pm-r { text-align:center; }
+
+/* 설정 › 사용자 · 역할(SC-42) — 목업 settings.html 21 ~ 37 · 131 · 132줄 */
+.st-pane { flex:1; min-height:0; display:flex; flex-direction:column; padding:20px; }
+.page-body.u-users { flex:1; min-height:420px; border-top:1px solid var(--ds-gray-400); overflow:hidden; }
+.u-users .u-toolbar { padding:8px 12px; border-bottom:1px solid var(--ds-gray-400); gap:8px; }
+.ufield { margin-bottom:12px; } .ufield label, .ufield .u-label { display:block; font-size:14px; margin-bottom:4px; } .ufield label b { color:var(--danger); font-weight:500; }
+.ufield label.flex { display:flex; }
+.ufield .err { font-size:12px; color:var(--danger-deep); margin-top:4px; } .ufield .hint { font-size:12px; color:var(--fg-2); margin-top:4px; }
+.ufield .input[aria-invalid="true"] { box-shadow:0 0 0 1px var(--danger); }
+/* 오류 화면의 .err(가운데 · 위아래 80px)와 이름이 같다 — 패널 안의 칸 오류는 칸 바로 아래 한 줄로 */
+#pn-acct .err { max-width:none; margin:4px 0 0; text-align:left; font-size:12px; color:var(--danger-deep); }
+#pn-acct .err:empty { margin:0; }
+.urow2 { display:grid; grid-template-columns:1fr 1fr; gap:0 12px; }
+.pwbox { font-size:20px; letter-spacing:1px; padding:12px; border-radius:var(--r-md); background:var(--ds-gray-100); text-align:center; user-select:all; }
+.usum:empty { display:none; }
+.dz { margin-top:16px; padding-top:12px; border-top:1px solid var(--ds-gray-400); }
+.usys { gap:4px 14px; }
+.ucan { margin:0; padding-left:18px; line-height:20px; }
+#u-q { width:260px; } #mo-pw .modal { width:440px; }
+
+/* 토스트 표시 칸 — 목업 toast()의 아이콘 자리(app.js 3728줄) */
+.toast-mark { display:flex; margin-top:2px; }
+/* 좁은 패널(380 · 420px)에서 제목 · 역할 이름이 글자 단위로 꺾이지 않게 — 설명이 다음 줄로 */
+#pn-acct .section-t { flex-wrap:wrap; row-gap:2px; }
+#pn-acct .rname { white-space:nowrap; }

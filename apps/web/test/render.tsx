@@ -1,9 +1,9 @@
-// 화면 시험 도우미 — 실제 App을 메모리 라우터로 그린다. API는 가짜 서버(fetch 함수)로 응답만 정한다.
+// 화면 시험 도우미 — 실제 App을 메모리 데이터 라우터(createMemoryRouter — main.tsx의 createBrowserRouter와 같은 형태)로 그린다. API는 가짜 서버(fetch 함수)로 응답만 정한다.
 import { useEffect } from 'react';
 import { act, render } from '@testing-library/react';
 import { QueryClient } from '@tanstack/react-query';
 import { createApiClient, type ApiClient } from '@neodb/api-client';
-import { MemoryRouter, useLocation, useNavigate, type NavigateFunction } from 'react-router';
+import { RouterProvider, createMemoryRouter, useLocation, useNavigate, type NavigateFunction } from 'react-router';
 import { AppProviders, AppRoutes } from '../src/App';
 
 /**
@@ -41,13 +41,24 @@ export function renderApp(path: string, responder: Responder, today = '2026-12-0
   const api = wrapApi(createApiClient({ fetch: fetchFn }));
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const handle: { go: NavigateFunction | null } = { go: null };
+  const router = createMemoryRouter(
+    [
+      {
+        path: '*',
+        element: (
+          <>
+            <AppRoutes />
+            <LocationProbe />
+            <NavProbe handle={handle} />
+          </>
+        ),
+      },
+    ],
+    { initialEntries: [path] },
+  );
   const view = render(
     <AppProviders api={api} queryClient={queryClient} today={() => today}>
-      <MemoryRouter initialEntries={[path]}>
-        <AppRoutes />
-        <LocationProbe />
-        <NavProbe handle={handle} />
-      </MemoryRouter>
+      <RouterProvider router={router} />
     </AppProviders>,
   );
   /** 주소를 열거나(문자열) 뒤로 · 앞으로 가기(숫자) — 앱 안 이동(새로 읽기 아님, 캐시가 남는다) */
@@ -56,5 +67,5 @@ export function renderApp(path: string, responder: Responder, today = '2026-12-0
       if (typeof to === 'number') void handle.go!(to);
       else void handle.go!(to);
     });
-  return { ...view, calls, queryClient, go };
+  return { ...view, calls, queryClient, go, router };
 }

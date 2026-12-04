@@ -1,0 +1,355 @@
+/**
+ * 설정 › 사용자 · 역할(SC-42) 화면 규칙 — 목업 settings.html 517줄 stBadge · 574 ~ 581줄 목록 · 584줄 fmtPhone · 586 ~ 607줄 problems ·
+ * 609 ~ 635줄 양식 · 653줄 할 수 있는 일 · 665 ~ 713줄 저장. 화면(SettingsPage)은 이 함수들의 결과만 그린다.
+ * 계약에 없는 칸(사업 · 할당 업무 영역 · 확인 대기 · 삭제)은 다루지 않는다(조정자 판정 ③).
+ */
+import type { CreateUserRequest, UpdateUserRequest, UserItem } from '@neodb/api-client';
+import { ALL_SYSTEMS, type AccountKind, type Actor, type Role } from '@neodb/domain';
+import { PERMS, canUser } from '@neodb/rules';
+import { localToday } from '../../context';
+import { rulesCtxFor } from '../../session/access';
+
+/** 사용 기한까지 남은 날(기한 없으면 null) — 목업 app.js 124줄 daysLeft */
+export function daysLeft(until: string | null, today: string): number | null {
+  if (!until) return null;
+  return Math.round((Date.parse(until) - Date.parse(today)) / 86_400_000);
+}
+
+export interface Badge {
+  /** badge 꾸밈(b-danger · b-warning · b-success · '') */
+  cls: string;
+  text: string;
+  title?: string;
+}
+
+/** 상태 배지 — 목업 517줄 stBadge: 기한 만료 > (30일 안 D-n) + 사용 중지 · 잠김 · 사용 */
+export function statusBadges(u: Pick<UserItem, 'until' | 'status'>, today: string): Badge[] {
+  if (u.until && u.until < today) return [{ cls: 'b-danger', text: '기한 만료' }];
+  const out: Badge[] = [];
+  const d = daysLeft(u.until, today);
+  if (d !== null && d <= 30 && u.status !== 'stopped') out.push({ cls: 'b-warning', text: `D-${d}`, title: `사용 기한 ${u.until}` });
+  out.push(u.status === 'stopped' ? { cls: '', text: '사용 중지' } : u.status === 'locked' ? { cls: 'b-warning', text: '잠김' } : { cls: 'b-success', text: '사용' });
+  return out;
+}
+
+/** 상태 칩 — 목업 133줄(‘확인 대기’는 데이터가 없어 뺀다 — 조정자 판정 ③) */
+export const STATUS_CHIPS = [
+  ['', '전체'],
+  ['active', '사용'],
+  ['stopped', '중지'],
+  ['locked', '잠김'],
+  ['soon', '7일 안 만료'],
+] as const;
+export type StatusChip = (typeof STATUS_CHIPS)[number][0];
+export const STATUS_NAME: Record<Exclude<StatusChip, ''>, string> = { active: '사용', stopped: '중지', locked: '잠김', soon: '7일 안 만료' };
+
+const norm = (s: string) => s.normalize('NFC').toLowerCase();
+
+/** 찾기 — 목업 app.js 3871줄 listMatch(‘doc’): 낱말마다(모두) 어느 칸에든 포함, 공백을 뺀 칸과도 비교, 붙여 쓴 낱말도 */
+export function matchText(q: string, fields: readonly string[]): boolean {
+  const words = norm(q).split(/\s+/).filter(Boolean);
+  if (!words.length) return true;
+  const fs = fields.map((f) => norm(f ?? ''));
+  const fsNs = fs.map((f) => f.replace(/\s+/g, ''));
+  const one = (w: string) => fs.some((f, i) => f.includes(w) || fsNs[i]!.includes(w));
+  if (words.length > 1 && one(words.join(''))) return true;
+  return words.every(one);
+}
+
+/** 목록 거르기 — 목업 576줄. st = 상태 칩 값 */
+export function filterUsers(list: readonly UserItem[], q: string, st: string, today: string): UserItem[] {
+  return list.filter((u) => {
+    if (st === 'soon') {
+      const d = daysLeft(u.until, today);
+      if (d === null || d > 7) return false;
+    } else if (st && u.status !== st) return false;
+    return matchText(q.trim(), [u.name, u.id, u.company, u.org, u.mail]);
+  });
+}
+
+/** 전화번호 자동 하이픈 — 목업 584줄 fmtPhone(마이페이지 147줄과 같은 규칙) */
+export function fmtPhone(v: string): string {
+  const d = v.replace(/\D/g, '').slice(0, 11);
+  const a = d.startsWith('02') ? 2 : 3;
+  if (d.length <= a) return d;
+  if (d.length < a + 5) return `${d.slice(0, a)}-${d.slice(a)}`;
+  return `${d.slice(0, a)}-${d.slice(a, d.length - 4)}-${d.slice(-4)}`;
+}
+
+/** 양식 값 — 목업 609 ~ 635줄의 칸(계약에 있는 것만) */
+export interface UserForm {
+  company: string;
+  org: string;
+  name: string;
+  phone: string;
+  mail: string;
+  /** 등록에서만 */
+  id: string;
+  kind: AccountKind;
+  /** YYYY-MM-DD 또는 '' */
+  until: string;
+  /** 조회 범위 예외 */
+  scx: boolean;
+  scwhy: string;
+  roles: Role[];
+  viewOnly: boolean;
+  systems: string[];
+}
+
+/** 새 등록 양식 — 회사명 기본값 ‘한국데이터진흥원’(목업 611줄) */
+export const emptyForm = (): UserForm => ({
+  company: '한국데이터진흥원',
+  org: '',
+  name: '',
+  phone: '',
+  mail: '',
+  id: '',
+  kind: 'in',
+  until: '',
+  scx: false,
+  scwhy: '',
+  roles: [],
+  viewOnly: false,
+  systems: [],
+});
+
+/** 저장된 계정 → 양식 */
+export const formOf = (u: UserItem): UserForm => ({
+  company: u.company,
+  org: u.org,
+  name: u.name,
+  phone: u.phone,
+  mail: u.mail,
+  id: u.id,
+  kind: u.kind,
+  until: u.until ?? '',
+  scx: !!u.viewScope,
+  scwhy: u.viewWhy ?? '',
+  roles: [...u.roles],
+  viewOnly: u.roles.length === 0,
+  systems: [...u.systems],
+});
+
+/** 외주 · 감리에게 담당 ‘전체’ — 한 번 알리고, 다시 저장하면 그대로(목업 606줄) */
+export const ALL_NOTE = '외주 · 감리에게 담당 ‘전체’를 주면 앞으로 등록되는 시스템도 포함됩니다 — 다시 [저장]을 누르면 그대로 저장합니다';
+
+/** 오류 요약의 칸 이름 — 목업 671줄 LBL */
+export const FIELD_LABEL: Record<string, string> = {
+  company: '회사명',
+  org: '부서명',
+  name: '이름',
+  phone: '전화번호',
+  mail: '이메일',
+  id: 'ID',
+  roles: '역할',
+  systems: '담당 시스템',
+  until: '사용 기한',
+  scwhy: '조회 범위 예외 사유',
+  kind: '소속',
+};
+
+const REQUIRED: ReadonlyArray<[keyof UserForm, string]> = [
+  ['company', '회사명을'],
+  ['org', '부서명을'],
+  ['name', '이름을'],
+  ['phone', '전화번호를'],
+  ['mail', '이메일을'],
+];
+
+export interface ProblemOptions {
+  isNew: boolean;
+  /** 받은 사용자 목록 — 이메일 · ID 중복을 화면에서 먼저 본다(최종 판정은 서버 409) */
+  users: readonly Pick<UserItem, 'id' | 'mail'>[];
+  /** 고치는 계정(자기 이메일은 중복이 아님) */
+  editingId: string | null;
+  /** ALL_NOTE를 이미 알렸나 */
+  allAck: boolean;
+}
+
+/** 양식 검증 — 목업 586 ~ 607줄 problems. 칸 → 문구(칸 순서) */
+export function formProblems(f: UserForm, o: ProblemOptions): Record<string, string> {
+  const P: Record<string, string> = {};
+  for (const [k, label] of REQUIRED) if (!String(f[k]).trim()) P[k] = `${label} 입력하세요`;
+  if (f.phone && !/^(02-\d{3,4}|0\d{2}-\d{3,4})-\d{4}$/.test(f.phone)) P.phone = '전화번호 형식이 맞지 않습니다 (예: 010-1234-5678, 02-123-4567)';
+  const ml = f.mail.trim().toLowerCase();
+  if ((ml && !/^[a-z0-9._%+-]+@[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}$/.test(ml)) || /\.\./.test(ml)) P.mail = '이메일 형식이 맞지 않습니다';
+  if (ml && o.users.some((u) => u.mail.toLowerCase() === ml && u.id !== (o.isNew ? '' : o.editingId))) P.mail = '이미 등록된 이메일입니다';
+  if (o.isNew) {
+    const id = f.id.trim();
+    if (!id) P.id = 'ID를 입력하세요';
+    else if (!/^[a-z][a-z0-9._-]{3,19}$/.test(id)) P.id = '영문 소문자로 시작 · 소문자 · 숫자 · . _ - · 4~20자';
+    else if (o.users.some((u) => u.id.toLowerCase() === id.toLowerCase())) P.id = '이미 쓰는 ID입니다';
+  }
+  if (!f.roles.length && !f.viewOnly) P.roles = '역할을 하나 이상 고르거나 [조회만]을 고르세요';
+  if (!f.systems.length) P.systems = '담당 시스템을 하나 이상 고르세요';
+  if (f.kind !== 'in' && !f.until) P.until = '외주 · 감리 계정은 사용 기한이 필요합니다';
+  if (f.scx && !f.scwhy.trim()) P.scwhy = '조회 범위 예외의 사유를 적으세요';
+  if (!P.systems && f.kind !== 'in' && f.systems.includes(ALL_SYSTEMS) && !o.allAck) P.systems = ALL_NOTE;
+  return P;
+}
+
+/** 조회 범위 예외 — 소속 기본(내부 = 기관 전체, 외주 · 감리 = 담당 시스템만)의 반대 */
+const scopeOf = (f: UserForm): 'org' | 'sys' | null => (f.scx ? (f.kind === 'in' ? 'sys' : 'org') : null);
+
+/** 등록 본문 — 이메일 소문자, ID 소문자, 앞뒤 공백 제거 */
+export function createBody(f: UserForm): CreateUserRequest {
+  const viewScope = scopeOf(f);
+  return {
+    id: f.id.trim().toLowerCase(),
+    company: f.company.trim(),
+    org: f.org.trim(),
+    name: f.name.trim(),
+    phone: f.phone.trim(),
+    mail: f.mail.trim().toLowerCase(),
+    kind: f.kind,
+    roles: f.viewOnly ? [] : [...f.roles],
+    viewOnly: f.viewOnly && f.roles.length === 0,
+    systems: [...f.systems],
+    until: f.until || null,
+    viewScope,
+    viewWhy: viewScope ? f.scwhy.trim() : null,
+  };
+}
+
+const sameSet = (a: readonly string[], b: readonly string[]) => a.length === b.length && [...a].sort().join('\u0000') === [...b].sort().join('\u0000');
+
+/**
+ * 수정 요청 — 바뀐 칸만(빈 객체 = 바뀐 것 없음). 자기 계정은 이름 · 회사 · 부서 · 연락처만(목업 648줄 · UpdateUserRequest 설명).
+ * F-183(서버 PATCH가 보내지 않은 기존 필수 칸까지 검사)과 상관없이 화면은 바뀐 칸만 보낸다.
+ */
+export function patchOf(prev: UserItem, f: UserForm, self: boolean): UpdateUserRequest {
+  const out: UpdateUserRequest = {};
+  for (const k of ['company', 'org', 'name', 'phone'] as const) if (f[k].trim() !== prev[k]) out[k] = f[k].trim();
+  const mail = f.mail.trim().toLowerCase();
+  if (mail !== prev.mail.toLowerCase()) out.mail = mail;
+  if (self) return out;
+  if (f.kind !== prev.kind) out.kind = f.kind;
+  if ((f.until || null) !== prev.until) out.until = f.until || null;
+  const scope = scopeOf(f);
+  const why = scope ? f.scwhy.trim() : null;
+  if (scope !== prev.viewScope || why !== (prev.viewWhy ?? null)) {
+    out.viewScope = scope;
+    out.viewWhy = why;
+  }
+  const roles = f.viewOnly ? [] : f.roles;
+  if (!sameSet(roles, prev.roles)) {
+    out.roles = [...roles];
+    if (!roles.length) out.viewOnly = true;
+  }
+  if (!sameSet(f.systems, prev.systems)) out.systems = [...f.systems];
+  return out;
+}
+
+/** 칸 묶음 — 양식 값(비교용 글) → 수정 요청의 키 */
+const sorted = (a: readonly string[]) => [...a].sort().join(' ');
+const GROUPS: ReadonlyArray<readonly [(f: UserForm) => string, readonly (keyof UpdateUserRequest)[]]> = [
+  [(f) => f.company.trim(), ['company']],
+  [(f) => f.org.trim(), ['org']],
+  [(f) => f.name.trim(), ['name']],
+  [(f) => f.phone.trim(), ['phone']],
+  [(f) => f.mail.trim().toLowerCase(), ['mail']],
+  [(f) => f.until, ['until']],
+  // 소속 ↔ 조회 범위 · 예외 · 사유 — 서버가 조회 범위를 소속 기본값과 비교해 해석하므로 한 묶음(한 칸만 바뀌어도 묶음으로 충돌 판정, TP109-07)
+  [(f) => `${f.kind}|${scopeOf(f) ?? ''}|${scopeOf(f) ? f.scwhy.trim() : ''}`, ['kind', 'viewScope', 'viewWhy']],
+  [(f) => sorted(f.viewOnly ? [] : f.roles), ['roles', 'viewOnly']],
+  [(f) => sorted(f.systems), ['systems']],
+];
+
+/**
+ * 편집 저장 — 편집을 시작할 때의 양식(base)과 지금 양식을 비교해 **사용자가 바꾼 칸만** 보낸다(TP109-01).
+ * 그사이 목록이 다시 읽혀 서버 값(latest)이 바뀌었어도 손대지 않은 칸은 싣지 않는다(남이 바꾼 값을 되돌리지 않음).
+ * 사용자가 바꾼 칸을 서버에서도 다른 값으로 바꿨으면 conflict — 덮어쓰지 않는다.
+ */
+export function editPatch(base: UserForm, form: UserForm, latest: UserItem, self: boolean): { patch: UpdateUserRequest; conflict: boolean } {
+  const now = formOf(latest);
+  const full = patchOf(latest, form, self);
+  const patch: UpdateUserRequest = {};
+  for (const [val, keys] of GROUPS) {
+    const mine = val(form);
+    if (mine === val(base)) continue;
+    const server = val(now);
+    if (server !== val(base)) {
+      if (server !== mine) return { patch: {}, conflict: true };
+      continue;
+    }
+    for (const k of keys) if (k in full) Object.assign(patch, { [k]: full[k] });
+  }
+  return { patch, conflict: false };
+}
+
+/** 담당 시스템 선택지 — ‘전체’ + 받은 사용자들의 시스템 코드 합집합(시스템 목록 API는 F-198 뒤 교체) */
+export function systemOptions(users: readonly Pick<UserItem, 'systems'>[]): string[] {
+  const codes = new Set<string>();
+  for (const u of users) for (const s of u.systems) if (s !== ALL_SYSTEMS) codes.add(s);
+  return [ALL_SYSTEMS, ...[...codes].sort()];
+}
+
+/** 시스템 이름 — 시스템 목록 API(F-198) 전이라 코드 그대로 */
+export const sysNames = (systems: readonly string[]): string => systems.join(', ');
+
+/** 계정 → 권한 판정용 Actor(저장된 역할 · 담당 · 상태 · 기한) */
+export function actorOfUser(u: UserItem): Actor {
+  const a: Actor = { id: u.id, name: u.name, roles: [...u.roles], systems: [...u.systems], status: u.status, kind: u.kind };
+  if (u.until) a.until = u.until;
+  if (u.pwTemp) a.pwTemp = true;
+  return a;
+}
+
+/** 할 수 있는 일 — 목업 653줄: 그 계정이 할 수 있는 권한(모두에게 열린 것 빼고) + 담당 범위 꼬리 */
+export function permLines(u: UserItem, today: string): string[] {
+  const actor = actorOfUser(u);
+  const ctx = rulesCtxFor(actor, today);
+  const all = u.systems.includes(ALL_SYSTEMS);
+  const where = all ? '모든 시스템' : sysNames(u.systems);
+  const lines = PERMS.filter((p) => !p.roles.includes('*') && canUser(ctx, actor, p.id)).map((p) => {
+    if (p.id.startsWith('appr.') && p.scope === 'sys') return `${p.n} — 사전 신청은 기관 전체 · 모델 확정은 ${where}`;
+    if (p.scope === 'sys' && !(p.adminAll && u.roles.includes('admin'))) return `${p.n} — ${where}`;
+    return p.n;
+  });
+  return lines.length ? lines : ['보기만 (모델 · 사전 · DDL · 산출물)'];
+}
+
+/** 서버 시각(ISO) → 이 브라우저 시간대의 날짜(YYYY-MM-DD), 없거나 못 읽으면 ‘—’ — UTC 날짜를 자르면 자정 근처에서 하루 어긋난다 */
+export function localDay(iso: string | null): string {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? '—' : localToday(d);
+}
+
+/** 설정 진입 가드(F-190)의 오류 화면 글 — 목업 settings.html 204줄 `need=Admin&what=설정` 그대로(PERMS settings 역할과 같은지는 시험으로 묶는다) */
+export const SETTINGS_NEED = 'Admin';
+export const SETTINGS_WHAT = '설정';
+
+/** 선택 결정의 입력 — 화면(설정 › 사용자)이 렌더마다 한 번 부른다 */
+export interface SelectionInput {
+  list: readonly UserItem[] | undefined;
+  pick: string | null;
+  mode: 'view' | 'new';
+  meId: string;
+  /** 발급(등록 · 초기화) 응답 대기 중 */
+  pending: boolean;
+  /** 아직 창으로 보이지 않은 발급 결과의 대상(없으면 null) */
+  unseenFor: string | null;
+  /** 창이 보이는 중인 발급 결과의 대상(없으면 null) */
+  openFor: string | null;
+  /** 지난 렌더 뒤 새 목록이 왔는가 */
+  listChanged: boolean;
+}
+
+/**
+ * 선택 계정 · 패널 모드를 한 곳에서 정한다(TP109-17) — 같은 렌더에 무엇이 함께 와도 아래 순서로만 판단한다.
+ * 1. 보이지 않은 발급 결과가 있으면 그 대상(보기 모드) — 목록 자동 선택보다 우선(대상이 빠진 새 목록이 같이 와도)
+ * 2. 발급 대기 중이면 그대로(대상 고정, TP109-08)
+ * 3. 목록이 없거나 선택이 목록에 있으면 그대로(한 번 정하면 고정, TP109-08)
+ * 4. 창이 보이는 중이면 같은 목록에서는 그대로, 새 목록이 오면 다시 고른다(창은 화면이 ‘선택 바뀜 → 지움’으로 닫는다)
+ * 5. 그 밖(발급 실패 · 창 닫힘 뒤 포함)은 최신 목록에서 나 아닌 첫 계정(없으면 첫 계정)
+ */
+export function decideSelection(i: SelectionInput): { pick: string | null; mode: 'view' | 'new' } {
+  const keep = { pick: i.pick, mode: i.mode };
+  if (i.unseenFor) return { pick: i.unseenFor, mode: 'view' };
+  if (i.pending || !i.list) return keep;
+  if (i.pick && i.list.some((u) => u.id === i.pick)) return keep;
+  if (i.openFor && i.openFor === i.pick && !i.listChanged) return keep;
+  const fallback = (i.list.find((u) => u.id !== i.meId) ?? i.list[0])?.id ?? null;
+  return { pick: fallback, mode: i.mode };
+}
