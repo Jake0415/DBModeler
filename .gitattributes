@@ -10,4 +10,6 @@ packages/db/rollback/** text eol=lf
 .dockerignore text eol=lf
 infra/docker/** text eol=lf
 infra/postgres/** text eol=lf
+# nginx 설정(이미지 /etc/nginx에 그대로 들어감)도 LF — 정적 검사(scripts/prod-lib.mjs repoNginxFiles)는 CRLF 체크아웃도 LF로 맞춰 읽는다(T-P1-19 병합 보완).
+infra/nginx/** text eol=lf
 infra/compose.prod*.yml text eol=lf

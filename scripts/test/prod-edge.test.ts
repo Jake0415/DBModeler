@@ -31,6 +31,14 @@ describe('[T-P1-19] infra/nginx 설정 — 03 §4 요점 그대로(I-02)', () =>
     expect(check(files())).toEqual([]);
   });
 
+  it('[T-P1-19] repoNginxFiles — CRLF 체크아웃(core.autocrlf)도 LF로 맞춰 읽는다 · 판정은 LF와 같다(병합 보완)', () => {
+    const lf = files();
+    const crlf = repoNginxFiles((p: string) => readFileSync(join(ROOT, p), 'utf8').replace(/\r?\n/g, '\r\n'), readdirSync(join(ROOT, 'infra/nginx/neodb')));
+    expect(Object.values(crlf).some((t) => (t as string).includes('\r'))).toBe(false);
+    expect(crlf).toEqual(lf);
+    expect(check(crlf)).toEqual([]);
+  });
+
   it('[T-P1-19] parseNginx — 주석 · 따옴표 · 블록 · include를 편다', () => {
     const tree = parseNginx({ '/a.conf': "http { # 주석\n  add_header X 'a b;c' always;\n  include /b.conf;\n}\n", '/b.conf': 'server { listen 1; }' }, '/a.conf');
     const http = tree[0];
