@@ -1,0 +1,57 @@
+{
+ "schema": 2,
+ "file": "20261204-1027_T-P1-19_수정1",
+ "run": "2026-12-04T01-27-55-456Z",
+ "at": "2026-12-04T01:27:55.458Z",
+ "finishedAt": "2026-12-04T01:29:59.186Z",
+ "durationSec": 123.7,
+ "commit": "c5d2bb5ecc974776970db3fcceef89fd31e7f080",
+ "dirty": false,
+ "changedDuringRun": false,
+ "inputsHash": "8f861cea65c96c004031c3fe93c97ba9b2dfe8e89a6bb6da6ac6668831fe376f",
+ "gate": "G1",
+ "task": "T-P1-19",
+ "phase": null,
+ "round": "1",
+ "model": "",
+ "verdict": "통과",
+ "totals": {
+  "passed": 1758,
+  "failed": 0,
+  "skipped": 0,
+  "notRun": 0,
+  "flaky": 0
+ },
+ "runners": {
+  "vitest": {
+   "exitCode": 0,
+   "result": true,
+   "passed": 1568,
+   "failed": 0,
+   "skipped": 0,
+   "notRun": 0,
+   "flaky": 0
+  },
+  "integration": {
+   "exitCode": 0,
+   "result": true,
+   "passed": 189,
+   "failed": 0,
+   "skipped": 0,
+   "notRun": 0,
+   "flaky": 0
+  },
+  "playwright": {
+   "exitCode": 0,
+   "result": true,
+   "passed": 1,
+   "failed": 0,
+   "skipped": 0,
+   "notRun": 0,
+   "flaky": 0
+  }
+ },
+ "failures": [],
+ "flakyAttempts": [],
+ "problems": []
+}
