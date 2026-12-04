@@ -2,14 +2,14 @@
 // docker · git · openssl은 가짜 실행기로(실제 docker 없이 — prod-run 하니스 방식), neodb.sh는 bash로 실제 실행하되 PATH 앞에 가짜 docker를 둔다.
 // 실제 망 분리 설치 확인은 node scripts/release-install-check.mjs 실행 기록(docs/impl/test-runs/*_T-P1-15a_install-check.md)이다.
 import { spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash, generateKeyPairSync, sign } from 'node:crypto';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
-  BUNDLE_IMAGES, SIGN_KEY_ENV, buildBundle, bundleVersion, destructiveOps, migrationsInfo, readTarEntry, readTarIndex, saveDigests, tarHeader, toLf, writeTarDir,
+  BUNDLE_IMAGES, SIGN_KEY_ENV, buildBundle, bundleVersion, destructiveOps, migrationsInfo, readTarEntry, readTarIndex, saveDigests, sumsOf, tarHeader, toLf, writeTarDir,
 // @ts-expect-error — .mjs 도구 스크립트(타입 선언 없음)
 } from '../release-bundle-lib.mjs';
 
@@ -23,6 +23,8 @@ const TOP = `neodb-${VERSION}`;
 const out = (stdout = '', code = 0, stderr = ''): R => ({ code, stdout, stderr });
 const sha256 = (b: Buffer | string) => createHash('sha256').update(b).digest('hex');
 const fwd = (p: string) => p.replace(/\\/g, '/');
+/** bash PATH 칸 — 윈도우 C:/x는 /c/x로(: 구분자와 겹치지 않게) */
+const posixPath = (p: string) => (process.platform === 'win32' ? fwd(p).replace(/^([A-Za-z]):/, (_m, d: string) => `/${d.toLowerCase()}`) : p);
 
 let tmp = '';
 beforeAll(() => { tmp = mkdtempSync(join(tmpdir(), 'neodb-t15a-')); });
@@ -109,7 +111,7 @@ describe('[T-P1-15a] 묶음 만들기 — 내용 · 해시 · 누락 이미지 �
     expect(m.images.map((i: any) => i.ref)).toEqual(['web', 'api', 'postgres'].map((n) => `neodb/${n}:${TAG}`));
     for (const i of m.images) expect(i.configDigest).toBe(`sha256:${sha256(`cfg:${i.ref}`)}`);
     const digests = readFileSync(join(dest, TOP, 'images/DIGESTS'), 'utf8').split('\n').filter((l) => l && !l.startsWith('#'));
-    expect(digests).toEqual(m.images.map((i: any) => `${i.ref} ${i.configDigest} ${i.manifestDigest} ${i.file}`));
+    expect(digests).toEqual(m.images.map((i: any) => `${i.ref} ${i.configDigest} ${i.manifestDigest} ${i.file} ${i.platform}`));
     expect(m.lockfile.sha256).toBe(sha256(readFileSync(join(ROOT, 'package-lock.json'))));
     expect(m.revision).toBe(REV);
   });
@@ -311,7 +313,7 @@ describe('[T-P1-15a] neodb.sh install — 묶음 검증(어긋나면 아무것�
   });
 
   it('[T-P1-15][I-05] 서명 — 서명 파일이 있는데 공개 키가 없거나, 서명 필수인데 서명 없는 묶음 → 종료 3', () => {
-    rejected(run(['install', tampered((b) => writeFileSync(join(b, 'SHA256SUMS.sig'), 'SIG'))]), /공개 키\(NEODB_SIGN_PUBKEY\)를 주지 않았습니다/);
+    rejected(run(['install', tampered((b) => writeFileSync(join(b, 'SHA256SUMS.sig'), 'SIG'))]), /공개 키\(--pubkey 또는 NEODB_SIGN_PUBKEY\)를 주지 않았습니다/);
     rejected(run(['install', good], { NEODB_REQUIRE_SIGNATURE: '1' }), /서명 없는 묶음/);
   });
 
@@ -325,5 +327,341 @@ describe('[T-P1-15a] neodb.sh install — 묶음 검증(어긋나면 아무것�
     expect(run([]).code).toBe(64);
     expect(run(['install']).code).toBe(64);
     expect(run(['install', join(tmp, 'no-such.tar')]).code).toBe(64);
+  });
+});
+
+// ───────────────────── neodb.sh install — 수정 1(TP115A-01 ~ 07): 항목 유형 · 이미지 대응 · 게시 주소 · 설치 홈 · 서명 인자 · TLS 사본 ─────────────────────
+
+/**
+ * 가짜 docker(sh) — 상태를 FAKE_STATE 폴더에 둔다. load는 tar의 manifest.json(Config · RepoTags)을 읽어 태그 → 설정 다이제스트를 적고,
+ * image inspect는 그 표를 읽는다. compose config --images는 -f로 받은 compose 파일의 image: 줄을 NEODB_VERSION으로 채운다(실제 compose 계산과 같은 입력).
+ * 불린 명령은 모두 DOCKER_LOG에 남긴다. FAKE_RETAG="<참조> <ID>" — 불러올 때마다 그 참조를 다른 ID로 바꿔 놓는다(엔진 쪽 태그 바꿔치기 흉내).
+ */
+const FAKE_DOCKER = `#!/bin/sh
+printf '%s\\n' "$*" >> "$DOCKER_LOG"
+S=$FAKE_STATE
+P=\${COMPOSE_PROJECT_NAME:-neodb}
+tarx() { if tar --version 2>/dev/null | grep -q 'GNU tar'; then tar --force-local -xOf "$@"; else tar -xOf "$@"; fi; }
+lookup() { awk -v r="$1" '$1==r {i=$2} END {print i}' "$S/images" 2>/dev/null; }
+case "$1" in
+  version) [ "\${FAKE_DOCKER_OK:-1}" = 1 ] || exit 1 ;;
+  ps) printf '%s' "\${FAKE_EXISTING:-}" ;;
+  load)
+    m=$(tarx "$3" manifest.json) || exit 1
+    cfg=$(printf '%s' "$m" | sed -n 's/.*"Config":"blobs\\/sha256\\/\\([0-9a-f]*\\)".*/\\1/p')
+    for t in $(printf '%s' "$m" | sed -n 's/.*"RepoTags":\\[\\([^]]*\\)\\].*/\\1/p' | tr -d '"' | tr ',' ' '); do echo "$t sha256:$cfg" >> "$S/images"; done
+    [ -z "\${FAKE_RETAG:-}" ] || echo "$FAKE_RETAG" >> "$S/images" ;;
+  image)
+    id=$(lookup "$5"); [ -n "$id" ] || exit 1; echo "$id linux/amd64" ;;
+  inspect)
+    case "$3" in
+      *ExitCode*) echo 0 ;;
+      *Image*) case "$4" in *-postgres) n=postgres ;; *-web) n=web ;; *) n=api ;; esac
+        awk -v n="neodb/$n:" 'index($1, n) == 1 {i=$2} END {print i}' "$S/images" ;;
+    esac ;;
+  run) echo "  neodb-secret-db-app 새로 만듦" ;;
+  exec) case "$*" in *readyz*) echo 200 ;; esac ;;
+  compose)
+    shift; f=
+    while :; do case "$1" in -p|--env-file) shift 2 ;; -f) f=$2; shift 2 ;; *) break ;; esac; done
+    case "$1" in
+      config) sed -n 's/^ *image: *//p' "$f" | sed "s/\\\${NEODB_VERSION[^}]*}/$NEODB_VERSION/" | sort -u ;;
+      up) : > "$S/up" ;;
+      ps) [ -f "$S/up" ] && printf '%s\\n' "postgres $P-postgres running healthy" "db-migrate $P-db-migrate exited " "api $P-api-1 running healthy" "api $P-api-2 running healthy" "web $P-web running healthy" ;;
+      port) echo "\${FAKE_PORT:-0.0.0.0:443}" ;;
+    esac ;;
+esac
+exit 0
+`;
+const FAKE_CURL = '#!/bin/sh\nprintf \'%s\\n\' "$*" >> "$CURL_LOG"\nprintf 200\n';
+/** 가짜 cp — FAKE_CP_FAIL이 든 인자면 실패(디스크 가득 · 권한 오류 흉내), 아니면 진짜 cp(PATH 첫 칸 = 이 폴더를 뺀다) */
+const FAKE_CP = '#!/bin/sh\ncase "$*" in *"$FAKE_CP_FAIL"*) echo "cp: 쓰기 실패(흉내)" >&2; exit 1 ;; esac\nPATH="${PATH#*:}" exec cp "$@"\n';
+
+describe('[T-P1-15a] neodb.sh install 수정 1 — 항목 유형 · 이미지 대응 · 게시 주소 · 설치 홈 · 서명 · TLS 사본', { timeout: 60_000 }, () => {
+  let good = '';
+  let work = '';
+  let tls = { cert: '', key: '' };
+  beforeAll(() => {
+    good = make().r.file;
+    work = fresh('sh2');
+    for (const [d, f, body] of [['bin', 'docker', FAKE_DOCKER], ['bin', 'curl', FAKE_CURL], ['cpbin', 'cp', FAKE_CP]] as const) {
+      mkdirSync(join(work, d), { recursive: true });
+      writeFileSync(join(work, d, f), body, { mode: 0o755 });
+    }
+    // 운영자 TLS 원본 — 비밀 폴더 밖(기관 인증서 보관 위치 흉내)
+    const o = join(work, 'operator-tls');
+    mkdirSync(o);
+    tls = { cert: join(o, 'cert.pem'), key: join(o, 'key.pem') };
+    writeFileSync(tls.cert, '-----BEGIN CERTIFICATE-----\nTEST\n-----END CERTIFICATE-----\n', { mode: 0o644 });
+    writeFileSync(tls.key, '-----BEGIN PRIVATE KEY-----\nTEST\n-----END PRIVATE KEY-----\n', { mode: 0o600 });
+  });
+  const tlsArgs = () => ['--tls-cert', tls.cert, '--tls-key', tls.key];
+  /** 묶음을 풀어 바꾼 뒤 SHA256SUMS를 다시 계산해 싼다(해시는 맞고 내용만 다른 묶음 — 서명 없는 묶음을 다시 만든 공격자 흉내) */
+  const rebuilt = (change: (base: string) => void) => {
+    const d = fresh('r');
+    untar(good, d);
+    const base = join(d, TOP);
+    change(base);
+    writeFileSync(join(base, 'SHA256SUMS'), `${sumsOf(base).join('\n')}\n`);
+    const f = join(fresh('b'), `${TOP}.tar`);
+    writeTarDir(f, base, TOP);
+    return f;
+  };
+  /** 정상 묶음 끝(빈 블록 두 개) 앞에 항목을 덧붙인다 */
+  const appended = (entries: Array<{ h: Buffer; data?: Buffer }>) => {
+    const src = readFileSync(good);
+    const parts: Buffer[] = [src.subarray(0, src.length - 1024)];
+    for (const e of entries) {
+      parts.push(e.h);
+      if (e.data) { parts.push(e.data); const pad = (512 - (e.data.length % 512)) % 512; if (pad) parts.push(Buffer.alloc(pad)); }
+    }
+    parts.push(Buffer.alloc(1024));
+    const f = join(fresh('a'), `${TOP}.tar`);
+    writeFileSync(f, Buffer.concat(parts));
+    return f;
+  };
+  const digestsOf = (base: string) => readFileSync(join(base, 'images/DIGESTS'), 'utf8');
+  type Run = { code: number | null; out: string; err: string; docker: string; curl: string; home: string; secrets: string; leftovers: string[] };
+  const run = (args: string[], o: { env?: Record<string, string>; home?: string; secrets?: string; cpFail?: string } = {}): Run => {
+    const id = Math.random().toString(36).slice(2, 8);
+    const home = o.home ?? join(work, `home-${id}`);
+    const secrets = o.secrets ?? join(home, 'secrets');
+    const tmpd = join(work, `tmp-${id}`);
+    const state = join(work, `state-${id}`);
+    mkdirSync(tmpd);
+    mkdirSync(state);
+    const log = join(work, `docker-${id}.log`);
+    const clog = join(work, `curl-${id}.log`);
+    // Git Bash 래퍼(bin/bash.exe)는 PATH 앞에 /ucrt64/bin · /usr/bin을 붙인다 — 가짜 curl · cp가 가려지지 않게 bash 안에서 다시 앞에 둔다
+    const bins = [...(o.cpFail ? [join(work, 'cpbin')] : []), join(work, 'bin')].map(posixPath).join(':');
+    const r = spawnSync(BASH, ['-c', 'export PATH="$NEODB_TEST_BINS:$PATH"; exec bash "$@"', 'bash', fwd(join(ROOT, 'infra/neodb.sh')), ...args.map(fwd)], {
+      encoding: 'utf8',
+      env: { ...process.env, NEODB_TEST_BINS: bins, NEODB_HOME: fwd(home), NEODB_SECRETS_DIR: fwd(secrets), TMPDIR: fwd(tmpd), DOCKER_LOG: fwd(log),
+        CURL_LOG: fwd(clog), FAKE_STATE: fwd(state), NEODB_READY_TIMEOUT: '5', ...(o.cpFail ? { FAKE_CP_FAIL: o.cpFail } : {}), ...o.env },
+    });
+    const rd = (f: string) => (existsSync(f) ? readFileSync(f, 'utf8') : '');
+    return { code: r.status, out: r.stdout, err: r.stderr, docker: rd(log), curl: rd(clog), home, secrets, leftovers: readdirSync(tmpd) };
+  };
+  /** 설치 홈 · 비밀 폴더의 모든 파일(경로 · 크기 · 권한 · 내용 해시) — 바뀌지 않았는지 비교용 */
+  const snapshot = (dir: string): string[] => {
+    if (!existsSync(dir)) return [];
+    const outL: string[] = [];
+    const walk = (d: string, rel: string) => {
+      for (const n of readdirSync(d, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+        const p = join(d, n.name);
+        const r = rel ? `${rel}/${n.name}` : n.name;
+        if (n.isDirectory()) { outL.push(`${r}/`); walk(p, r); } else { const st = statSync(p); outL.push(`${r} ${st.size} ${(st.mode & 0o777).toString(8)} ${sha256(readFileSync(p))}`); }
+      }
+    };
+    walk(dir, '');
+    return outL;
+  };
+  const integrity = (r: Run, msg: RegExp) => {
+    expect(r.err).toMatch(msg);
+    expect(r.code).toBe(3);
+    expect(r.docker).toBe('');
+    expect(existsSync(r.home)).toBe(false);
+    expect(r.leftovers).toEqual([]);
+  };
+  const noLoad = (r: Run, msg: RegExp) => {
+    expect(r.err).toMatch(msg);
+    expect(r.code).toBe(3);
+    expect(r.docker).not.toMatch(/^load /m);
+    expect(r.docker).not.toMatch(/ up /);
+    expect(r.leftovers).toEqual([]);
+  };
+
+  // ── TP115A-01: 풀기 전 항목 유형 · 정규화 경로 ──
+  it('[I-05][TP115A-01] 심볼릭 링크 · 하드 링크 항목이 든 묶음 → 풀기 전에 종료 3 · docker 호출 0', () => {
+    integrity(run(['install', ...tlsArgs(), appended([{ h: tarHeader({ path: `${TOP}/install/evil`, type: '2', linkname: '/etc/passwd', mode: 0o777 }) }])]), /허용하지 않는 항목/);
+    integrity(run(['install', ...tlsArgs(), appended([{ h: tarHeader({ path: `${TOP}/install/hard`, type: '1', linkname: `${TOP}/install/neodb.sh` }) }])]), /허용하지 않는 항목/);
+    // 목록 안 경로를 가리키는 심볼릭 링크(예전에는 find -type f 비교를 지나갔다)
+    integrity(run(['install', ...tlsArgs(), appended([{ h: tarHeader({ path: `${TOP}/docs/link.md`, type: '2', linkname: 'INSTALL.md', mode: 0o777 }) }])]), /허용하지 않는 항목/);
+  });
+
+  it('[I-05][TP115A-01] 문자 장치 · 블록 장치 · FIFO 항목 → 종료 3 · docker 호출 0', () => {
+    for (const type of ['3', '4', '6']) integrity(run(['install', ...tlsArgs(), appended([{ h: tarHeader({ path: `${TOP}/install/dev${type}`, type }) }])]), /허용하지 않는 항목/);
+  });
+
+  it('[I-05][TP115A-01] 같은 경로가 두 번 든 묶음(뒤 항목이 앞을 덮음) · 정규화되지 않은 경로 · 제어 문자 · 줄바꿈 이름 → 종료 3', () => {
+    const evil = Buffer.from('services: {}\n');
+    integrity(run(['install', ...tlsArgs(), appended([{ h: tarHeader({ path: `${TOP}/install/compose.prod.yml`, size: evil.length }), data: evil }])]), /같은 경로/);
+    const x = Buffer.from('x');
+    for (const path of [`${TOP}/install//x`, `${TOP}/./install/x`, `${TOP}/install/a\nb`, `${TOP}/install/a\tb`, `${TOP}/install/a b`]) {
+      integrity(run(['install', ...tlsArgs(), appended([{ h: tarHeader({ path, size: 1 }), data: x }])]), /허용하지 않는 경로|허용하지 않는 항목/);
+    }
+  });
+
+  // ── TP115A-02: compose 이미지 ↔ DIGESTS ↔ tar 대응 · 로드 뒤 재확인 · --pull never ──
+  it('[I-05][TP115A-02] DIGESTS에 compose가 쓰는 이미지 행이 빠짐 → 불러오기 전에 종료 3', () => {
+    const f = rebuilt((b) => {
+      writeFileSync(join(b, 'images/DIGESTS'), digestsOf(b).split('\n').filter((l) => !l.startsWith('neodb/postgres:')).join('\n'));
+      rmSync(join(b, `images/neodb-postgres_${TAG}.tar`));
+    });
+    noLoad(run(['install', ...tlsArgs(), f]), /DIGESTS에 없습니다.*neodb\/postgres/);
+  });
+
+  it('[I-05][TP115A-02] compose가 쓰지 않는 이미지 행이 남음 · 같은 태그 행 두 개 · DIGESTS에 없는 tar → 종료 3', () => {
+    const extra = rebuilt((b) => {
+      const s = fakeSave(join(b, 'images/neodb-extra.tar'), 'neodb/extra:1');
+      writeFileSync(join(b, 'images/DIGESTS'), `${digestsOf(b)}neodb/extra:1 ${s.cfg} ${s.man} images/neodb-extra.tar linux/amd64\n`);
+    });
+    noLoad(run(['install', ...tlsArgs(), extra]), /compose가 쓰지 않는 이미지.*neodb\/extra/);
+    const dup = rebuilt((b) => {
+      const s = fakeSave(join(b, 'images/neodb-api-2.tar'), `neodb/api:${TAG}`);
+      writeFileSync(join(b, 'images/DIGESTS'), `${digestsOf(b)}neodb/api:${TAG} ${s.cfg} ${s.man} images/neodb-api-2.tar linux/amd64\n`);
+    });
+    noLoad(run(['install', ...tlsArgs(), dup]), /두 번/);
+    const stray = rebuilt((b) => { fakeSave(join(b, 'images/neodb-stray.tar'), 'neodb/stray:1'); });
+    noLoad(run(['install', ...tlsArgs(), stray]), /DIGESTS에 없는 이미지 tar/);
+  });
+
+  it('[I-05][TP115A-02] tar 안 태그(RepoTags)가 행의 참조와 다름(뒤 tar가 앞 태그를 다시 가리킴) → 불러오기 전에 종료 3', () => {
+    const f = rebuilt((b) => {
+      // api tar 자리에 web 태그를 단 tar — 불러오면 web 태그를 덮는다
+      const s = fakeSave(join(b, `images/neodb-api_${TAG}.tar`), `neodb/web:${TAG}`);
+      writeFileSync(join(b, 'images/DIGESTS'), digestsOf(b).replace(new RegExp(`^neodb/api:\\S+ \\S+ \\S+`, 'm'), `neodb/api:${TAG} ${s.cfg} ${s.man}`));
+    });
+    noLoad(run(['install', ...tlsArgs(), f]), /태그가 행의 참조와 다릅니다/);
+  });
+
+  it('[I-05][TP115A-02] 모든 불러오기가 끝난 뒤 실행할 참조의 다이제스트를 다시 확인 — 엔진에서 태그가 바뀌어 있으면 기동 전 종료 3', () => {
+    const r = run(['install', ...tlsArgs(), good], { env: { FAKE_RETAG: `neodb/web:${TAG} sha256:${'e'.repeat(64)}` } });
+    expect(r.err).toMatch(/다이제스트가 명세와 다릅니다: neodb\/web/);
+    expect(r.code).toBe(3);
+    expect(r.docker).toMatch(/^load /m);
+    expect(r.docker).not.toMatch(/^run /m);
+    expect(r.docker).not.toMatch(/ up /);
+  });
+
+  it('[I-05][TP115A-02][TP115A-03] 정상 설치(가짜 docker) — 모든 docker run · compose up에 --pull never, 기동한 컨테이너 이미지 = 검증한 다이제스트 · 종료 0', () => {
+    const r = run(['install', ...tlsArgs(), good]);
+    expect(r.err).toBe('');
+    expect(r.code).toBe(0);
+    const runs = r.docker.split('\n').filter((l) => l.startsWith('run '));
+    expect(runs.length).toBeGreaterThanOrEqual(2);
+    for (const l of runs) expect(l).toContain('--pull never');
+    expect(r.docker).toMatch(/ up -d --pull never/);
+    expect(r.docker).toMatch(/^inspect -f \{\{\.Image\}\} neodb-web$/m);
+    expect(r.out).toContain('설치 완료');
+    // 게시 주소가 0.0.0.0이면 루프백으로 확인
+    expect(r.curl).toContain('https://127.0.0.1:443/api/healthz');
+  });
+
+  // ── TP115A-03: compose가 실제 적용한 게시 주소 · 포트로 HTTPS 확인 ──
+  it('[I-05][TP115A-03] 기관망 IP에만 게시 · 포트를 환경 변수로 준 설치 → compose port의 주소로 확인해 종료 0', () => {
+    const r = run(['install', ...tlsArgs(), good], { env: { FAKE_PORT: '10.20.30.40:8443', NEODB_HTTPS_PORT: '8443', NEODB_WEB_BIND: '10.20.30.40' } });
+    expect(r.err).toBe('');
+    expect(r.code).toBe(0);
+    expect(r.docker).toMatch(/compose .* port web 8443/);
+    expect(r.curl).toContain('https://10.20.30.40:8443/api/healthz');
+    expect(r.curl).not.toContain('127.0.0.1');
+  });
+
+  // ── TP115A-04: 설치 홈 사용 중 · 잠금 · 복사 실패 ──
+  it('[I-05][TP115A-04] 다른 프로젝트 이름으로 이미 설치된 홈에 install → 종료 1 · 홈 그대로', () => {
+    const first = run(['install', ...tlsArgs(), good]);
+    expect(first.code).toBe(0);
+    const before = snapshot(first.home);
+    const r = run(['install', ...tlsArgs(), good], { home: first.home, env: { NEODB_PROJECT: 'other' } });
+    expect(r.err).toMatch(/이미 설치된 설치 홈/);
+    expect(r.code).toBe(1);
+    expect(r.docker).not.toMatch(/^load /m);
+    expect(snapshot(first.home)).toEqual(before);
+  });
+
+  it('[I-05][TP115A-04] 다른 install이 잠금을 쥐고 있으면 → 종료 1 · 불러오기 · 복사 없음 · 남의 잠금을 지우지 않음', () => {
+    const home = join(work, `home-lock-${Math.random().toString(36).slice(2, 8)}`);
+    mkdirSync(join(home, '.install.lock'), { recursive: true });
+    const r = run(['install', ...tlsArgs(), good], { home });
+    expect(r.err).toMatch(/다른 설치가 진행 중/);
+    expect(r.code).toBe(1);
+    expect(r.docker).not.toMatch(/^load /m);
+    expect(existsSync(join(home, '.install.lock'))).toBe(true);
+    expect(existsSync(join(home, 'releases'))).toBe(false);
+  });
+
+  it('[I-05][TP115A-04] 설치 파일 복사가 실패하면 릴리스를 게시하지 않음 — current · releases/<판> 없음 · 임시 경로 · 잠금 정리 · 복구 안내', () => {
+    const r = run(['install', ...tlsArgs(), good], { cpFail: '/tools' });
+    expect(r.code).toBe(1);
+    expect(r.err).toMatch(/설치 파일을 복사하지 못했습니다/);
+    expect(r.err).toMatch(/다시 install/);
+    expect(existsSync(join(r.home, 'current'))).toBe(false);
+    expect(existsSync(join(r.home, 'current-version'))).toBe(false);
+    expect(existsSync(join(r.home, 'releases', VERSION))).toBe(false);
+    expect(readdirSync(r.home).filter((n) => n.startsWith('.incoming') || n === '.install.lock')).toEqual([]);
+    expect(r.docker).not.toMatch(/ up /);
+  });
+
+  // ── TP115A-05: 서명 — 인자로 공개 키 · 실제 키 쌍 ──
+  it('[I-05][TP115A-05] 실제 키 쌍(시험 중 임시 생성)으로 서명한 묶음 — --pubkey 맞는 키 → 통과 · 다른 키 → 종료 3 · 서명 필수인데 서명 없음 → 종료 3', () => {
+    const kd = fresh('keys');
+    const mk = (n: string) => {
+      const { publicKey, privateKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
+      writeFileSync(join(kd, `${n}.pub.pem`), publicKey.export({ type: 'spki', format: 'pem' }));
+      return privateKey;
+    };
+    const priv = mk('right');
+    mk('wrong');
+    const signed = (() => {
+      const d = fresh('s');
+      untar(good, d);
+      const base = join(d, TOP);
+      rmSync(join(base, 'SIGNATURE-NONE.txt'));
+      writeFileSync(join(base, 'SHA256SUMS'), `${sumsOf(base).join('\n')}\n`);
+      writeFileSync(join(base, 'SHA256SUMS.sig'), sign('sha256', readFileSync(join(base, 'SHA256SUMS')), priv));
+      const f = join(fresh('b'), `${TOP}.tar`);
+      writeTarDir(f, base, TOP);
+      return f;
+    })();
+    const ok = run(['install', '--pubkey', join(kd, 'right.pub.pem'), ...tlsArgs(), signed], { env: { FAKE_DOCKER_OK: '0' } });
+    expect(ok.out).toMatch(/묶음 검증 통과: .* 서명 확인함/);
+    expect(ok.code).toBe(1); // 검증 뒤 가짜 docker version 실패
+    integrity(run(['install', '--pubkey', join(kd, 'wrong.pub.pem'), ...tlsArgs(), signed]), /서명이 맞지 않습니다/);
+    integrity(run(['install', '--require-signature', '--pubkey', join(kd, 'right.pub.pem'), ...tlsArgs(), good]), /서명 없는 묶음/);
+    integrity(run(['install', '--require-signature', ...tlsArgs(), good]), /서명 없는 묶음/);
+    // 환경 변수로 주는 방식도 그대로(sudo가 지우지 않게 명령 앞에 둔다 — INSTALL.md)
+    integrity(run(['install', ...tlsArgs(), signed], { env: { NEODB_SIGN_PUBKEY: fwd(join(kd, 'wrong.pub.pem')) } }), /서명이 맞지 않습니다/);
+    expect(run(['install', '--pubkey'], {}).code).toBe(64);
+  });
+
+  it('[I-05][TP115A-05] INSTALL.md 예제는 관리자 권한 명령에 공개 키 · 서명 필수를 인자로 넘긴다', () => {
+    const doc = readFileSync(join(ROOT, 'infra/release/INSTALL.md'), 'utf8');
+    expect(doc).toMatch(/sudo sh [^\n]*neodb\.sh install --pubkey [^\n]*--require-signature/);
+    expect(doc).toMatch(/sudo NEODB_SIGN_PUBKEY=\S+ NEODB_REQUIRE_SIGNATURE=1 sh /);
+  });
+
+  // ── TP115A-07: 비밀 폴더 준비 실패 · TLS 사본만 소유 · 권한 변경 ──
+  it('[I-05][TP115A-07] 비밀 폴더를 만들 수 없으면 → 종료 1 · 비밀 도구 · 기동을 부르지 않음', () => {
+    const blocker = join(work, `file-${Math.random().toString(36).slice(2, 8)}`);
+    writeFileSync(blocker, 'x');
+    const r = run(['install', ...tlsArgs(), good], { secrets: join(blocker, 'secrets') });
+    expect(r.err).toMatch(/비밀 폴더를 준비하지 못했습니다/);
+    expect(r.code).toBe(1);
+    expect(r.docker).not.toMatch(/^run /m);
+    expect(r.docker).not.toMatch(/ up /);
+  });
+
+  it('[I-05][TP115A-07] TLS 원본은 그대로(내용 · 권한 · 시각) — 비밀 폴더의 사본만 0400 · 소유 변경 컨테이너는 비밀 폴더만 마운트', () => {
+    const st = (p: string) => { const s = statSync(p); return `${s.mode & 0o777} ${s.mtimeMs} ${sha256(readFileSync(p))}`; };
+    const before = [st(tls.cert), st(tls.key)];
+    const r = run(['install', ...tlsArgs(), good]);
+    expect(r.code).toBe(0);
+    expect([st(tls.cert), st(tls.key)]).toEqual(before);
+    expect(readFileSync(join(r.secrets, 'neodb-tls-cert'))).toEqual(readFileSync(tls.cert));
+    expect(readFileSync(join(r.secrets, 'neodb-tls-key'))).toEqual(readFileSync(tls.key));
+    const chownRun = r.docker.split('\n').find((l) => l.startsWith('run ') && l.includes('chown 101:101'))!;
+    expect(chownRun).toContain(`${fwd(r.secrets)}:/secrets`);
+    expect(chownRun).not.toContain('operator-tls');
+    // TLS 원본을 주지 않거나 원본이 곧 사본 자리면 거부(원본을 바꾸게 되므로)
+    const none = run(['install', good]);
+    expect(none.code).toBe(1);
+    expect(none.err).toMatch(/--tls-cert/);
+    const sd = join(work, `same-${Math.random().toString(36).slice(2, 8)}`);
+    mkdirSync(sd);
+    writeFileSync(join(sd, 'neodb-tls-cert'), 'C');
+    const same = run(['install', '--tls-cert', join(sd, 'neodb-tls-cert'), '--tls-key', tls.key, good], { secrets: sd });
+    expect(same.code).toBe(1);
+    expect(same.err).toMatch(/비밀 폴더 밖/);
   });
 });

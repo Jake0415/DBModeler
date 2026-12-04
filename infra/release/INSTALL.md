@@ -12,39 +12,44 @@
 ## 2. 반입 확인
 1. 묶음 `neodb-<판>.tar`와 `neodb-<판>.tar.sha256`을 기관 반입 절차(매체 · 검사)로 들인다.
 2. `sha256sum -c neodb-<판>.tar.sha256` — 묶음 파일 전체 해시. 해시 값은 묶음과 **다른 경로**(승인 문서 등)로도 받아 대조한다.
-3. 서명(기관 요구 시 — 방식은 D-8 결정 전): 묶음 안 `SHA256SUMS.sig`가 있으면 공개 키를 `NEODB_SIGN_PUBKEY`로 주고 설치한다. 공개 키를 주면 서명 없는 묶음은 거부된다. 서명이 없는 묶음에는 `SIGNATURE-NONE.txt`가 들어 있다.
+3. 서명(기관 요구 시 — 방식은 D-8 결정 전): 묶음 안 `SHA256SUMS.sig`가 있으면 공개 키를 **`--pubkey <공개 키 PEM>` 인자로** 주고 설치한다. 공개 키를 주거나 `--require-signature`를 주면 서명 없는 묶음은 거부된다(종료 3). 서명이 없는 묶음에는 `SIGNATURE-NONE.txt`가 들어 있다.
+   - `sudo`는 기본 정책(`env_reset`)이 환경 변수를 지운다 — `NEODB_SIGN_PUBKEY`를 `sudo` 밖에서 export하면 설치 스크립트에 닿지 않아 정상 서명 묶음도 거부된다. 인자로 주거나, 환경 변수로 줄 때는 `sudo` **뒤에** 적는다(아래 예).
 
 ## 3. 설치
 ```sh
 # 설치 스크립트를 묶음에서 꺼낸다(설치 때 스크립트가 묶음 전체를 다시 검증한다)
 tar -xf neodb-<판>.tar neodb-<판>/install/neodb.sh
-# TLS 파일을 비밀 폴더에 먼저 둔다
-sudo mkdir -p /opt/neodb/secrets
-sudo cp 기관인증서.pem /opt/neodb/secrets/neodb-tls-cert
-sudo cp 기관개인키.pem /opt/neodb/secrets/neodb-tls-key
-# 설치
-sudo sh neodb-<판>/install/neodb.sh install neodb-<판>.tar
+# 설치(기본 안내 — 인자로 넘긴다). TLS 원본은 기관 보관 위치 그대로 두고 경로만 준다
+sudo sh neodb-<판>/install/neodb.sh install --pubkey /etc/neodb/release-pub.pem --require-signature \
+  --tls-cert /etc/pki/neodb/기관인증서.pem --tls-key /etc/pki/neodb/기관개인키.pem neodb-<판>.tar
+# 서명 없는 묶음(D-8 결정 전)이면 --pubkey · --require-signature를 뺀다
+sudo sh neodb-<판>/install/neodb.sh install --tls-cert /etc/pki/neodb/기관인증서.pem --tls-key /etc/pki/neodb/기관개인키.pem neodb-<판>.tar
+# 환경 변수로 줄 때는 sudo 뒤에(sudo가 지우지 않게)
+sudo NEODB_SIGN_PUBKEY=/etc/neodb/release-pub.pem NEODB_REQUIRE_SIGNATURE=1 sh neodb-<판>/install/neodb.sh install --tls-cert … --tls-key … neodb-<판>.tar
 ```
-- 환경 변수: `NEODB_HOME`(기본 `/opt/neodb`) · `NEODB_PROJECT`(기본 `neodb`) · `NEODB_SECRETS_DIR`(기본 `$NEODB_HOME/secrets`) · `NEODB_READY_TIMEOUT`(기본 600초) · `NEODB_SIGN_PUBKEY` · `NEODB_REQUIRE_SIGNATURE=1`.
+- TLS: install은 원본을 비밀 폴더(`$NEODB_HOME/secrets/neodb-tls-cert` · `neodb-tls-key`)로 **복사하고 그 사본만** 소유 UID 101(nginx) · 0400으로 바꾼다. 원본의 소유 · 권한은 건드리지 않는다. 원본 자리가 곧 사본 자리(비밀 폴더 안)이면 거부한다(종료 1).
+- 환경 변수(`sudo` 뒤에 적는다): `NEODB_HOME`(기본 `/opt/neodb`) · `NEODB_PROJECT`(기본 `neodb`) · `NEODB_SECRETS_DIR`(기본 `$NEODB_HOME/secrets`) · `NEODB_READY_TIMEOUT`(기본 600초) · `NEODB_SIGN_PUBKEY`(= `--pubkey`) · `NEODB_REQUIRE_SIGNATURE=1`(= `--require-signature`) · `NEODB_TLS_CERT` · `NEODB_TLS_KEY`(= `--tls-cert` · `--tls-key`).
+- 설치 홈 하나에는 install 한 번 — `history` · `current` · `releases`가 있으면 프로젝트 이름이 달라도 거부한다(종료 1, 새 판은 upgrade 몫). 같은 홈에 install 두 개가 동시에 돌지 않게 `$NEODB_HOME/.install.lock`을 잡는다(진행 중인 설치가 없는데 남아 있으면 지우고 다시).
 - 포트 · 주소를 바꾸려면 설치 전에 `$NEODB_HOME/neodb.env`를 묶음의 `install/.env.example`을 본떠 만든다(있으면 그대로 쓴다).
 
 ## 4. install이 하는 일
-1. 묶음 점검 — tar 경로(절대 경로 · `..` 금지) → 임시 폴더에 풀기 → 서명(있을 때) → `SHA256SUMS` 전체 해시 · 목록 밖 파일 없음. **어긋나면 아무것도 바꾸지 않고 종료 3.**
-2. 사전 점검 — docker · compose · TLS 파일 · 같은 프로젝트가 이미 없음.
-3. `docker load` → `images/DIGESTS`의 다이제스트와 `docker image inspect .Id` 대조(다르면 종료 3, 기동하지 않음).
-4. 설치 파일을 `$NEODB_HOME/releases/<판>`에 두고 `current` 링크 · `neodb.env`(없을 때만).
-5. 비밀 파일 — 묶음의 비밀 도구를 `neodb/api` 이미지의 node로 망 없이 실행: DB 비밀번호 5개 · SCRAM 검증값 4개를 **없는 것만** 만들고, 읽는 컨테이너 UID 소유 · 0400으로 맞춘다. TLS 파일은 UID 101 · 0400.
-6. `docker compose up -d --pull never`.
-7. 준비 대기 — postgres healthy · db-migrate 종료 0 · api 전부 healthy + `/readyz` 200 · web `/healthz` · HTTPS 입구 `/api/healthz`.
-8. 결과 요약 · `$NEODB_HOME/history`에 기록.
+1. 묶음 점검 — 묶음을 임시 폴더(0700)로 복사해 그 사본만 검사 · 풀기 → tar 항목(일반 파일 · 폴더만 — 링크 · 장치 · FIFO 거부, 정규화된 경로 · 허용 문자만, 같은 경로 두 번 없음) → 풀기 → 풀린 결과에 파일 · 폴더 아닌 것 없음 → 서명(있을 때 · 서명 필수면 반드시) → `SHA256SUMS` 전체 해시 · 목록 밖 파일 없음. **어긋나면 아무것도 바꾸지 않고 종료 3.**
+2. 사전 점검 — docker · compose · TLS 원본 · 설치 잠금 · 설치 홈이 비어 있음 · 같은 프로젝트가 이미 없음(종료 1).
+3. 이미지 대응 — compose가 쓸 이미지 참조 전부 = `images/DIGESTS` 행 = 묶음의 이미지 tar, tar 안 태그 = 행의 참조. 빠짐 · 남음 · 중복이면 불러오기 전에 종료 3.
+4. `docker load` 전부 → 모든 참조의 `docker image inspect` 다이제스트 · 플랫폼을 명세와 대조(다르면 종료 3, 기동하지 않음).
+5. 설치 파일 — 실행별 임시 폴더에 모두 복사한 뒤에만 `$NEODB_HOME/releases/<판>` · `current`로 게시(복사 실패면 게시하지 않고 종료 1) · `neodb.env`(없을 때만).
+6. 비밀 파일 — 묶음의 비밀 도구를 `neodb/api` 이미지의 node로 망 없이(`--pull never`) 실행: DB 비밀번호 5개 · SCRAM 검증값 4개를 **없는 것만** 만들고, 읽는 컨테이너 UID 소유 · 0400으로 맞춘다. TLS는 원본의 사본만 UID 101 · 0400. 비밀 폴더를 만들거나 0700으로 못 바꾸면 종료 1.
+7. 기동 직전 다이제스트 다시 확인 → `docker compose up -d --pull never` → 만든 컨테이너의 이미지 = 검증한 다이제스트(아니면 멈추고 종료 3).
+8. 준비 대기 — postgres healthy · db-migrate 종료 0 · api 전부 healthy + `/readyz` 200 · web `/healthz` · HTTPS 입구 `/api/healthz`(compose가 실제로 게시한 주소 · 포트 — `docker compose port`, 모든 주소 게시면 루프백).
+9. 결과 요약 · `$NEODB_HOME/history`에 기록.
 
 ## 5. 종료 코드
 | 코드 | 뜻 |
 |---|---|
 | 0 | 설치 · 준비 확인 성공 |
-| 1 | 설치 실패(사전 점검 · 불러오기 · 기동 · 준비 시간 초과) — 띄운 것은 그대로 두고 원인을 본다(`docker compose -p <프로젝트> logs`) |
+| 1 | 설치 실패(사전 점검 · 이미 설치된 홈 · 잠금 · 불러오기 · 복사 · 기동 · 준비 시간 초과) — 띄운 것은 그대로 두고 원인을 본다(`docker compose -p <프로젝트> logs`) |
 | 2 | 아직 없는 명령(upgrade · rollback · backup · restore · status · rotate-secrets · admin-bootstrap) |
-| 3 | 묶음 무결성 실패(해시 · 서명 · 경로 · 다이제스트) |
+| 3 | 묶음 무결성 실패(해시 · 서명 · 경로 · 항목 종류 · 이미지 대응 · 다이제스트) |
 | 64 | 사용법 오류 |
 
 ## 6. 아직 없는 것 (이 묶음 판)

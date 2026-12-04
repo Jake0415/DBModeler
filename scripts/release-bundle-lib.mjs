@@ -105,7 +105,7 @@ function splitPath(p) {
   }
   throw new Error(`tar 경로가 너무 깁니다: ${p}`);
 }
-export function tarHeader({ path, size = 0, mode = 0o644, mtime = 0, type = '0' }) {
+export function tarHeader({ path, size = 0, mode = 0o644, mtime = 0, type = '0', linkname = '' }) {
   const h = Buffer.alloc(BLOCK, 0);
   const { name, prefix } = splitPath(path);
   h.write(name, 0, 100, 'utf8');
@@ -116,6 +116,7 @@ export function tarHeader({ path, size = 0, mode = 0o644, mtime = 0, type = '0' 
   h.write(octal(mtime, 12), 136, 12, 'ascii');
   h.write('        ', 148, 8, 'ascii');
   h.write(type, 156, 1, 'ascii');
+  if (linkname) h.write(linkname, 157, 100, 'utf8');
   h.write('ustar\0', 257, 6, 'ascii');
   h.write('00', 263, 2, 'ascii');
   h.write('root', 265, 32, 'ascii');
@@ -329,11 +330,11 @@ export function buildBundle({ exec, root, outDir, imagesList = null, imagesDir =
     const size = statSync(join(stage, out)).size;
     manifest.images.push({ name: im.name, ref, status: '포함', file: out, bytes: size, imageId: info.id, configDigest: d.configDigest, manifestDigest: d.manifestDigest,
       platform: info.platform, revision: rev ?? null });
-    digests.push(`${ref} ${d.configDigest} ${d.manifestDigest ?? '-'} ${out}`);
+    digests.push(`${ref} ${d.configDigest} ${d.manifestDigest ?? '-'} ${out} ${info.platform}`);
   }
   const jw = manifest.missingImages.find((m) => m.name === 'neodb/job-worker');
   manifest.renderer = jw ? { status: '렌더러 작업 뒤', note: 'Chromium · 한글 글꼴은 neodb/job-worker 이미지에 들어간다 — 이미지가 아직 없다(01 §13.7)' } : { status: '포함', image: 'neodb/job-worker' };
-  writeFileSync(join(stage, 'images/DIGESTS'), `# <이미지> <설정 다이제스트> <매니페스트 다이제스트> <파일> — neodb.sh install이 docker load 뒤 image inspect .Id와 대조한다\n${digests.join('\n')}\n`);
+  writeFileSync(join(stage, 'images/DIGESTS'), `# <이미지> <설정 다이제스트> <매니페스트 다이제스트> <파일> <플랫폼> — neodb.sh install이 compose 이미지 · tar 태그와 맞춰 보고, 모두 불러온 뒤 image inspect .Id · 플랫폼과 대조한다\n${digests.join('\n')}\n`);
 
   // 2) 설치 파일 · 비밀 도구 · 문서 · 시드 · 마이그레이션 — 글 파일은 LF로
   const copyText = (src, dst) => {

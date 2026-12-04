@@ -58,40 +58,58 @@ try {
   const shell = inside('readlink -f /bin/sh; sh -c "echo \\$0" 2>&1 | head -1');
   notes.push(`neodb.sh 실행 셸: dind 안 /bin/sh → ${first(shell.stdout)} (busybox ash, bash 없음)`);
 
-  // 준비 — 설치 스크립트 꺼내기 · 시험 TLS 인증서
-  const prep = inside(`set -e; mkdir -p /root/w /opt/neodb/secrets; tar -xf /in/${tarName} -C /root/w ${top}/install/neodb.sh; ` +
-    'openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 -subj /CN=localhost -addext subjectAltName=DNS:localhost,IP:127.0.0.1 ' +
-    '-keyout /opt/neodb/secrets/neodb-tls-key -out /opt/neodb/secrets/neodb-tls-cert 2>/dev/null; ls /opt/neodb/secrets');
-  check('준비', '묶음에서 neodb.sh 꺼내기 · 시험 TLS 인증서(자체 서명 P-256 · 2일)', prep.code === 0, prep.stderr || prep.stdout.replace(/\n/g, ' '));
+  // 준비 — 설치 스크립트 꺼내기 · 운영자 TLS 원본(비밀 폴더 밖 /root/tls — 기관 보관 위치 흉내) · 기관망 IP 흉내(lo에 10.77.0.1)
+  const prep = inside(`set -e; mkdir -p /root/w /root/tls /opt/neodb; tar -xf /in/${tarName} -C /root/w ${top}/install/neodb.sh; ` +
+    'openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 -subj /CN=localhost -addext subjectAltName=DNS:localhost,IP:127.0.0.1,IP:10.77.0.1 ' +
+    '-keyout /root/tls/key.pem -out /root/tls/cert.pem 2>/dev/null; chmod 0644 /root/tls/cert.pem; chmod 0600 /root/tls/key.pem; ' +
+    'ip addr add 10.77.0.1/32 dev lo; ls /root/tls | wc -l');
+  check('준비', '묶음에서 neodb.sh 꺼내기 · 운영자 TLS 원본(자체 서명 P-256 · 2일, /root/tls) · lo에 기관망 IP 10.77.0.1', prep.code === 0 && prep.stdout.trim() === '2', prep.stderr || prep.stdout.replace(/\n/g, ' '));
   const sh = `/root/w/${top}/install/neodb.sh`;
+  const tlsArgs = '--tls-cert /root/tls/cert.pem --tls-key /root/tls/key.pem';
+  // 바뀌지 않았는지 비교 — 엔진(이미지 · 컨테이너 · 볼륨 · 네트워크) + 설치 홈 · TLS 원본의 파일별 경로 · 소유 · 권한 · 크기 · 시각 · 내용 해시.
+  // 비밀 값은 출력하지 않는다(해시를 다시 해시한 요약값 · 수만 기록). 폴더는 잠금을 잡았다 놓아 시각이 바뀌므로 시각을 빼고 본다
+  const snap = () => {
+    const r = inside("{ docker images -q --no-trunc | sort; echo --; docker ps -aq --no-trunc | sort; echo --; docker volume ls -q | sort; echo --; docker network ls -q | sort; echo --; " +
+      "find /opt/neodb /root/tls -type d -exec stat -c 'D %n %u:%g %a' {} + | sort; find /opt/neodb /root/tls ! -type d -exec stat -c 'F %n %F %u:%g %a %s %Y' {} + | sort; " +
+      "find /opt/neodb /root/tls -type f -exec sha256sum {} + | sort; } > /tmp/snap 2>&1; echo \"$(md5sum < /tmp/snap | cut -c1-32) $(grep -c '^F ' /tmp/snap) $(grep -c '^[0-9a-f]\\{64\\} ' /tmp/snap)\"");
+    const [digest, files, hashed] = r.stdout.trim().split(' ');
+    return { digest: digest ?? '', files: Number(files), hashed: Number(hashed), text: `요약 ${String(digest).slice(0, 12)} · 항목 ${files} · 내용 해시 ${hashed}` };
+  };
+  const same = (a, b) => a.digest !== '' && a.digest === b.digest && a.files === b.files && a.hashed === b.hashed;
 
-  // ① 변조 묶음 거부 — 해시 한 줄 바꾸기 · 파일 한 바이트 바꾸기
-  const snap = "{ docker images -q; echo --; docker ps -aq; echo --; docker volume ls -q; echo --; docker network ls -q; echo --; find /opt/neodb | sort; } 2>&1 | md5sum | cut -c1-32";
-  const mk = inside(`set -e; cd /root/w; rm -rf t; mkdir t; tar -xf /in/${tarName} -C t; cp -R t t2; ` +
+  // ① 변조 묶음 거부 — 해시 한 줄 · 파일 한 바이트 · 심볼릭 링크 · 하드 링크(busybox tar가 만든 묶음)
+  const mk = inside(`set -e; cd /root/w; rm -rf t; mkdir t; tar -xf /in/${tarName} -C t; cp -R t t2; cp -R t t3; cp -R t t4; ` +
     // A: SHA256SUMS의 compose.prod.yml 해시 첫 글자를 바꾼다
     `awk '/install\\/compose\\.prod\\.yml$/ { c=substr($1,1,1); r=(c=="0")?"1":"0"; $0=r substr($0,2) } { print }' t/${top}/SHA256SUMS > s && mv s t/${top}/SHA256SUMS; ` +
     `tar -cf hash-tampered.tar -C t ${top}; ` +
     // B: 파일 내용을 한 바이트 바꾼다(해시 목록은 그대로)
-    `printf '#' >> t2/${top}/install/compose.prod.yml; tar -cf file-tampered.tar -C t2 ${top}; rm -rf t t2; ls -l *.tar | wc -l`);
-  check('변조', '변조 묶음 두 개 만듦(A: 해시 한 줄 · B: 파일 한 바이트)', mk.code === 0 && mk.stdout.trim() === '2', mk.stderr || mk.stdout);
-  for (const [label, f] of [['A 해시 한 줄을 바꾼 묶음', 'hash-tampered.tar'], ['B 파일 한 바이트를 바꾼 묶음', 'file-tampered.tar']]) {
-    const before = inside(snap).stdout.trim();
-    const r = inside(`NEODB_HOME=/opt/neodb sh ${sh} install /root/w/${f}`, 300_000);
-    const after = inside(snap).stdout.trim();
+    `printf '#' >> t2/${top}/install/compose.prod.yml; tar -cf file-tampered.tar -C t2 ${top}; ` +
+    // C: 목록 안 파일을 가리키는 심볼릭 링크 하나를 더한다 · D: 하드 링크 하나를 더한다
+    `ln -s INSTALL.md t3/${top}/docs/link.md; tar -cf symlink.tar -C t3 ${top}; ln t4/${top}/docs/INSTALL.md t4/${top}/docs/hard.md; tar -cf hardlink.tar -C t4 ${top}; ` +
+    'rm -rf t t2 t3 t4; ls -l *.tar | wc -l');
+  check('변조', '변조 묶음 네 개 만듦(A: 해시 한 줄 · B: 파일 한 바이트 · C: 심볼릭 링크 · D: 하드 링크)', mk.code === 0 && mk.stdout.trim() === '4', mk.stderr || mk.stdout);
+  for (const [label, f] of [['A 해시 한 줄을 바꾼 묶음', 'hash-tampered.tar'], ['B 파일 한 바이트를 바꾼 묶음', 'file-tampered.tar'],
+    ['C 심볼릭 링크가 든 묶음', 'symlink.tar'], ['D 하드 링크가 든 묶음', 'hardlink.tar']]) {
+    const before = snap();
+    const r = inside(`NEODB_HOME=/opt/neodb sh ${sh} install ${tlsArgs} /root/w/${f}`, 300_000);
+    const after = snap();
     check('변조', `${label} → 설치 거부 종료 코드 3`, r.code === 3, `종료 ${r.code} · ${first(r.stderr.split('\n').filter((l) => l.startsWith('neodb.sh')).join('\n'))}`);
-    check('변조', `${label} → 이미지 · 컨테이너 · 볼륨 · 네트워크 · 설치 폴더 그대로`, before === after && before !== '', `전 ${before.slice(0, 12)} · 뒤 ${after.slice(0, 12)}`);
+    check('변조', `${label} → 엔진 · 설치 홈 · TLS 원본 그대로(파일별 소유 · 권한 · 크기 · 시각 · 내용 해시)`, same(before, after), `전 ${before.text} · 뒤 ${after.text}`);
   }
   const leftovers = inside('ls -d /tmp/neodb-install.* 2>/dev/null | wc -l');
   check('변조', '거부 뒤 임시 풀이 폴더가 남지 않음', leftovers.stdout.trim() === '0', `${leftovers.stdout.trim()}개`);
 
-  // ② 정상 설치
+  // ② 정상 설치 — 기관망 IP에만 게시 · HTTPS 포트를 환경 변수로(neodb.env는 443 그대로)
+  const tlsStat = "stat -c '%u:%g %a %s %Y' /root/tls/cert.pem /root/tls/key.pem; sha256sum /root/tls/cert.pem /root/tls/key.pem | cut -c1-64";
+  const tlsBefore = inside(tlsStat).stdout.trim();
   const t0 = Date.now();
-  const inst = inside(`NEODB_HOME=/opt/neodb NEODB_PROJECT=neodb sh ${sh} install /in/${tarName}`, 900_000);
+  const inst = inside(`NEODB_HOME=/opt/neodb NEODB_PROJECT=neodb NEODB_WEB_BIND=10.77.0.1 NEODB_HTTPS_PORT=8443 sh ${sh} install ${tlsArgs} /in/${tarName}`, 900_000);
   installOut = `${inst.stdout}${inst.stderr ? `\n[stderr]\n${inst.stderr}` : ''}`.trim();
-  check('설치', `neodb.sh install 종료 코드 0(${Math.round((Date.now() - t0) / 1000)}초)`, inst.code === 0, inst.code === 0 ? '' : `종료 ${inst.code} · ${inst.stderr.trim().split('\n').slice(-3).join(' ⏎ ')}`);
+  check('설치', `neodb.sh install(게시 10.77.0.1:8443 — 환경 변수) 종료 코드 0(${Math.round((Date.now() - t0) / 1000)}초)`, inst.code === 0, inst.code === 0 ? '' : `종료 ${inst.code} · ${inst.stderr.trim().split('\n').slice(-3).join(' ⏎ ')}`);
   check('설치', '묶음 검증 통과 줄', /묶음 검증 통과: .*해시 \d+개/.test(inst.stdout), first(inst.stdout.split('\n').find((l) => l.startsWith('묶음 검증')) ?? ''));
-  const dig = (inst.stdout.match(/^ {2}다이제스트 일치: sha256:/gm) ?? []).length;
-  check('설치', '불러온 이미지 다이제스트가 명세와 일치(3개)', dig === 3, `${dig}개`);
+  const dig = (inst.stdout.match(/^ {2}다이제스트 일치: neodb\/(api|postgres|web):\S+ sha256:[0-9a-f]{64} \(linux\/amd64\)$/gm) ?? []).length;
+  check('설치', '불러온 이미지 다이제스트 · 플랫폼이 명세와 일치(3개, 모든 불러오기 뒤 확인)', dig === 3, `${dig}개`);
+  check('설치', '기동한 컨테이너 이미지 = 검증한 다이제스트', /컨테이너 5개 이미지 확인/.test(inst.stdout), first(inst.stdout.split('\n').find((l) => l.includes('이미지 확인')) ?? ''));
   const st = inside("docker compose -p neodb ps -a --format '{{.Service}} {{.Name}} {{.State}} {{.Health}} {{.ExitCode}}'");
   const rows = st.stdout.trim().split('\n').map((l) => l.split(' '));
   for (const s of ['postgres', 'api', 'web']) {
@@ -107,16 +125,32 @@ try {
   }
   const web = inside('docker exec neodb-web wget -q -O - http://127.0.0.1:8081/healthz');
   check('준비', 'neodb-web /healthz(→ api) 200', web.code === 0, first(web.stdout));
-  const https = inside('wget -q --no-check-certificate -O - https://127.0.0.1:443/api/healthz 2>&1; echo " 종료 $?"');
-  check('준비', 'HTTPS 입구 https://127.0.0.1:443/api/healthz', /종료 0$/.test(https.stdout.trim()), https.stdout.trim().replace(/\n/g, ' '));
+  check('준비', 'install이 HTTPS 입구를 compose 게시 주소로 확인(https://10.77.0.1:8443)', /HTTPS 입구 https:\/\/10\.77\.0\.1:8443\/api\/healthz 200/.test(inst.stdout), first(inst.stdout.split('\n').find((l) => l.includes('HTTPS 입구')) ?? ''));
+  const https = inside('wget -q --no-check-certificate -O - https://10.77.0.1:8443/api/healthz 2>&1; echo " 종료 $?"');
+  check('준비', 'HTTPS 입구 https://10.77.0.1:8443/api/healthz', /종료 0$/.test(https.stdout.trim()), https.stdout.trim().replace(/\n/g, ' '));
+  const loop = inside('wget -q -T 3 --no-check-certificate -O /dev/null https://127.0.0.1:443/api/healthz 2>&1; echo " 종료 $?"');
+  check('준비', '루프백 127.0.0.1:443에는 게시하지 않음(예전 고정 주소 확인이면 실패했을 설치)', !/종료 0$/.test(loop.stdout.trim()), loop.stdout.trim().replace(/\n/g, ' ').slice(-60));
   const imgs = inside("docker images --format '{{.Repository}}:{{.Tag}}' | sort");
   const list = imgs.stdout.trim().split('\n').filter(Boolean);
   check('망 분리', '안쪽 이미지 = 묶음의 3개뿐(원격에서 받은 것 없음)', list.length === 3 && list.every((x) => /^neodb\/(api|postgres|web):/.test(x)), list.join(', '));
-  const perms = inside("stat -c '%a %u:%g %n' /opt/neodb/secrets/* | sed 's|/opt/neodb/secrets/||'");
-  const bad = perms.stdout.trim().split('\n').filter((l) => !l.startsWith('400 '));
-  check('비밀', '비밀 파일 11개 모두 0400 · 소비 UID 소유(NEODB_PERMS_CHECK=enforce로 기동)', perms.stdout.trim().split('\n').length === 11 && bad.length === 0, perms.stdout.trim().replace(/\n/g, ' ; '));
-  const again = inside(`NEODB_HOME=/opt/neodb NEODB_PROJECT=neodb sh ${sh} install /in/${tarName}`, 300_000);
-  check('설치', '같은 프로젝트에 다시 install → 종료 1(upgrade 몫) · 비밀 파일 그대로', again.code === 1 && /이미 설치/.test(again.stderr), first(again.stderr));
+  // 비밀 파일 — 파일별 기대 UID(읽는 컨테이너): *-app · *-owner = 1000(api), *-super · *-scram = 999(postgres), TLS 사본 = 101(nginx)
+  const want = (n) => (n.startsWith('neodb-tls-') ? 101 : /-(app|owner)$/.test(n) ? 1000 : 999);
+  const perms = inside("stat -c '%a %u %n' /opt/neodb/secrets/* | sed 's|/opt/neodb/secrets/||'");
+  const pl = perms.stdout.trim().split('\n').map((l) => l.split(' '));
+  const okUid = pl.filter(([mode, uid, n]) => mode === '400' && Number(uid) === want(n));
+  check('비밀', `비밀 파일 11개 — 파일별 0400 · 기대 UID 소유(1000 api · 999 postgres · 101 nginx) ${okUid.length}/${pl.length} 일치`, pl.length === 11 && okUid.length === 11,
+    pl.filter((x) => !okUid.includes(x)).map(([m, u, n]) => `${n} ${m} ${u}(기대 ${want(n)})`).join(', '));
+  const tlsAfter = inside(tlsStat).stdout.trim();
+  check('비밀', 'TLS 원본(/root/tls) 그대로 — 소유 · 권한 · 크기 · 시각 · 내용 해시(사본만 101 · 0400)', tlsBefore !== '' && tlsBefore === tlsAfter,
+    `원본 ${tlsAfter.split('\n').slice(0, 2).map((l) => l.split(' ').slice(0, 2).join(' ')).join(' · ')}`);
+  // ③ 다시 install — 같은 프로젝트 · 다른 프로젝트 이름(같은 홈) 모두 거부 · 전후 파일별 내용 해시 · 메타데이터 같음
+  for (const [label, proj] of [['같은 프로젝트', 'neodb'], ['다른 프로젝트 이름(같은 홈)', 'other']]) {
+    const before = snap();
+    const again = inside(`NEODB_HOME=/opt/neodb NEODB_PROJECT=${proj} sh ${sh} install ${tlsArgs} /in/${tarName}`, 300_000);
+    const after = snap();
+    check('설치', `${label}로 다시 install → 종료 1(upgrade 몫)`, again.code === 1 && /이미 설치/.test(again.stderr), first(again.stderr));
+    check('설치', `${label} 거부 전후 엔진 · 설치 홈(비밀 포함) · TLS 원본 그대로(파일별 소유 · 권한 · 크기 · 시각 · 내용 해시)`, same(before, after), `전 ${before.text} · 뒤 ${after.text}`);
+  }
   const todo = inside(`sh ${sh} upgrade; echo " 종료 $?"`);
   check('설치', 'upgrade 등 아직 없는 명령 → 종료 2', /종료 2$/.test(todo.stdout.trim()), todo.stdout.trim());
 } catch (e) {
