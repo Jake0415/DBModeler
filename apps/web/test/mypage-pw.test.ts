@@ -72,6 +72,11 @@ describe('서버 응답 해석 myPwFailure — 목업 139 ~ 143줄 문구', () =
     expect(myPwFailure(domain(403, { code: 'SESSION_PASSWORD_CHANGE_REQUIRED' }))).toEqual({ kind: 'session' });
   });
 
+  it('[TP109-19] 500 · 409에 변경 전용 코드가 섞여도 세션 갈래가 아니다(상태 403 + 정확한 코드만)', () => {
+    expect(myPwFailure(domain(500, { code: 'SESSION_PASSWORD_CHANGE_REQUIRED' })).kind).toBe('show');
+    expect(myPwFailure(domain(409, { code: 'SESSION_PASSWORD_CHANGE_REQUIRED' })).kind).toBe('show');
+  });
+
   it('네트워크 · 5xx · 모르는 응답은 ‘비밀번호를 바꾸지 않았습니다’ §11.2 실패 문구', () => {
     expect(myPwFailure(undefined)).toEqual({ kind: 'show', text: `비밀번호를 바꾸지 않았습니다. ${TEMP}` });
     expect(myPwFailure(lower(500, 'boom'))).toEqual({ kind: 'show', text: `비밀번호를 바꾸지 않았습니다. ${TEMP}` });

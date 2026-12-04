@@ -10,6 +10,20 @@ import { fakeIam, sentOf, type FakeIam } from './iamServer';
 import { ME_QUERY_KEY } from '../src/session/SessionGate';
 import { USERS_QUERY_KEY } from '../src/pages/settings/useUsers';
 
+// 임시 비밀번호 창이 그려질 때마다 받은 값과 그 순간의 목록 요청 상태를 적는다(실제 창을 그대로 그린다 — 세션 오류 렌더에서 창이 그려지는지 보려고, TP109-16)
+const dialogLog: Array<{ value: string | null; listStatus: number | undefined }> = [];
+const probe: { listStatus: () => number | undefined } = { listStatus: () => undefined };
+vi.mock('../src/pages/settings/TempPasswordDialog', async (orig) => {
+  const m = await orig<typeof import('../src/pages/settings/TempPasswordDialog')>();
+  return {
+    ...m,
+    TempPasswordDialog: (p: Parameters<typeof m.TempPasswordDialog>[0]) => {
+      dialogLog.push({ value: p.value, listStatus: probe.listStatus() });
+      return m.TempPasswordDialog(p);
+    },
+  };
+});
+
 afterEach(() => {
   cleanup();
   localStorage.clear();
@@ -1047,5 +1061,196 @@ describe('수정 3 — 재리뷰 2 높음 TP109-13 ~ 15(발급 보관소 · 세�
     await act(async () => s.release());
     await waitFor(() => expect(location()).toBe('/mypage'));
     expect(f.users[1]!.name).toBe('저장할 이름');
+  });
+});
+
+describe('수정 4 — 재리뷰 3 TP109-16 ~ 19(보관소 수명 · 선택 우선순위 · 발급 중 이탈 · 세션 판정)', () => {
+  const discardDlg = () => screen.queryByRole('dialog', { name: '저장하지 않은 입력' });
+  const tempDlg = () => screen.queryByRole('dialog', { name: /임시 비밀번호/ });
+  const held = (f: FakeIam, hold: (url: string, method: string) => boolean, base: typeof f.responder = f.responder) => {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((r) => (release = r));
+    const s = { hit: false, release: () => release() };
+    const responder: typeof f.responder = async (url, init) => {
+      if (hold(url, init.method ?? 'GET')) {
+        s.hit = true;
+        await gate;
+      }
+      return base(url, init);
+    };
+    return { s, responder };
+  };
+  const isReset = (url: string) => url.includes('/password-reset');
+  const isCreate = (url: string, m: string) => m === 'POST' && url.endsWith('/api/v1/users');
+  const withLogout = (f: FakeIam): typeof f.responder => (url, init) =>
+    url.endsWith('/api/v1/auth/logout') && init.method === 'POST' ? { status: 200, body: { ok: true } } : f.responder(url, init);
+  const logout = async () => {
+    fireEvent.click(await screen.findByRole('button', { name: '사용자 메뉴 · 시험 Admin' }));
+    fireEvent.click(within(screen.getByRole('menu', { name: '사용자 메뉴' })).getByRole('menuitem', { name: '로그아웃' }));
+  };
+  const settle = () => act(async () => new Promise((r) => setTimeout(r, 30)));
+  const leaked = (f: FakeIam) => document.body.innerHTML.includes(f.temp);
+
+  it('[TP109-16][BH-settings-131] 초기화 응답 대기 중 로그아웃 → 뒤에 온 성공 응답은 버린다(창 · DOM에 값 없음, 목록 다시 읽기 표시 없음)', async () => {
+    const f = fakeIam(meOf('tadm'), USERS());
+    const { s, responder } = held(f, isReset, withLogout(f));
+    const view = renderApp('/settings?user=tmod', responder);
+    await waitFor(() => expect(panelTitle()).toBe('시험 모델러(외주)'));
+    fireEvent.click(screen.getByRole('button', { name: '비밀번호 초기화' }));
+    await waitFor(() => expect(s.hit).toBe(true));
+    await logout();
+    await waitFor(() => expect(location()).toBe('/error?code=logout'));
+    expect(discardDlg()).toBeNull();
+    view.queryClient.setQueryData(USERS_QUERY_KEY, USERS());
+    await act(async () => s.release());
+    await settle();
+    expect(tempDlg()).toBeNull();
+    expect(leaked(f)).toBe(false);
+    expect(view.queryClient.getQueryState(USERS_QUERY_KEY)?.isInvalidated).toBe(false);
+  });
+
+  it('[TP109-16][BH-settings-113] 등록 응답 대기 중 로그아웃 → 뒤에 온 등록 성공은 버린다(목록 캐시에 안 넣고 · 알림 · 값 없음)', async () => {
+    const f = fakeIam(meOf('tadm'), USERS());
+    const { s, responder } = held(f, isCreate, withLogout(f));
+    const view = renderApp('/settings', responder);
+    await waitFor(() => expect(listed()).toHaveLength(5));
+    fireEvent.click($('#u-new')!);
+    type($('#uf-org'), '2팀');
+    type($('#uf-name'), '새 사람');
+    type($('#uf-phone'), '01012345678');
+    type($('#uf-mail'), 'new@x.kr');
+    type($('#uf-id'), 'tnew');
+    fireEvent.click($('#pn-acct input[data-role="modeler"]')!);
+    fireEvent.click($('#pn-acct input[data-sys="ERP"]')!);
+    fireEvent.click($('#uf-save')!);
+    await waitFor(() => expect(s.hit).toBe(true));
+    await logout();
+    await waitFor(() => expect(location()).toBe('/error?code=logout'));
+    view.queryClient.setQueryData(USERS_QUERY_KEY, USERS());
+    await act(async () => s.release());
+    await settle();
+    expect(leaked(f)).toBe(false);
+    expect(toastText().some((t) => t.includes('계정을 만들었습니다'))).toBe(false);
+    expect((view.queryClient.getQueryData(USERS_QUERY_KEY) as unknown[]).length).toBe(5);
+  });
+
+  it('[TP109-16][BH-settings-131] 창이 열린 채 목록 다시 읽기가 401이면 그 렌더부터 창을 그리지 않는다(이동 처리 전에도)', async () => {
+    const f = fakeIam(meOf('tadm'), USERS());
+    let meHang = false;
+    const responder: typeof f.responder = (url, init) => (meHang && url.endsWith('/api/v1/auth/me') ? new Promise(() => {}) : f.responder(url, init));
+    const view = renderApp('/settings?user=tmod', responder);
+    probe.listStatus = () => (view.queryClient.getQueryState(USERS_QUERY_KEY)?.error as { status?: number } | null)?.status;
+    await waitFor(() => expect(panelTitle()).toBe('시험 모델러(외주)'));
+    fireEvent.click(screen.getByRole('button', { name: '비밀번호 초기화' }));
+    await waitFor(() => expect(tempDlg()?.textContent).toContain(f.temp));
+    dialogLog.length = 0;
+    meHang = true;
+    f.queue.list = [{ status: 401, body: { code: 'SESSION_EXPIRED', message: 'x' } }];
+    await act(async () => {
+      await view.queryClient.invalidateQueries({ queryKey: USERS_QUERY_KEY });
+    });
+    await waitFor(() => expect(location()).toBe('/login?from=%2Fsettings%3Fuser%3Dtmod&expired=1'));
+    expect(dialogLog.filter((d) => d.listStatus === 401 && d.value !== null)).toEqual([]);
+    expect(leaked(f)).toBe(false);
+    probe.listStatus = () => undefined;
+  });
+
+  it('[TP109-17][BH-settings-131] 초기화 성공과 대상이 빠진 새 목록이 같은 렌더에 와도 창은 그 대상으로 열린다', async () => {
+    const f = fakeIam(meOf('tadm'), USERS());
+    const { s, responder } = held(f, isReset);
+    const view = renderApp('/settings?user=tmod', responder);
+    await waitFor(() => expect(panelTitle()).toBe('시험 모델러(외주)'));
+    fireEvent.click(screen.getByRole('button', { name: '비밀번호 초기화' }));
+    await waitFor(() => expect(s.hit).toBe(true));
+    await act(async () => {
+      view.queryClient.setQueryData(USERS_QUERY_KEY, USERS().filter((u) => u.id !== 'tmod'));
+      s.release();
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    const dlg = await screen.findByRole('dialog', { name: '임시 비밀번호 · 시험 모델러(외주)' });
+    expect(dlg.textContent).toContain(f.temp);
+    expect(panelTitle()).toBe('시험 모델러(외주)');
+  });
+
+  it('[TP109-17][BH-settings-131] 초기화 대기 중 대상이 목록에서 빠진 뒤 초기화가 실패하면 최신 목록으로 다시 고른다(빠진 계정 패널이 남지 않음)', async () => {
+    const f = fakeIam(meOf('tadm'), USERS());
+    const { s, responder } = held(f, isReset);
+    const view = renderApp('/settings?user=tmod', responder);
+    await waitFor(() => expect(panelTitle()).toBe('시험 모델러(외주)'));
+    fireEvent.click(screen.getByRole('button', { name: '비밀번호 초기화' }));
+    await waitFor(() => expect(s.hit).toBe(true));
+    f.users = f.users.filter((u) => u.id !== 'tmod');
+    await act(async () => {
+      await view.queryClient.invalidateQueries({ queryKey: USERS_QUERY_KEY });
+    });
+    await waitFor(() => expect(listed()).toHaveLength(4));
+    expect(panelTitle()).toBe('시험 모델러(외주)');
+    f.queue.reset = [{ status: 500, body: { code: 'SERVER_INTERNAL', message: '서버 오류' } }];
+    await act(async () => s.release());
+    await waitFor(() => expect(panelTitle()).toBe('시험 잠김'));
+    expect($('#u-rows tr[data-u="tlock"]')!.getAttribute('aria-selected')).toBe('true');
+    expect(tempDlg()).toBeNull();
+  });
+
+  it('[TP109-18][BH-settings-131] 편집 없이 초기화 대기 중 뒤로 → 확인 창, [버리고 이동]이면 떠나고 뒤에 온 응답은 버린다', async () => {
+    const f = fakeIam(meOf('tadm'), USERS());
+    const { s, responder } = held(f, isReset);
+    const view = renderApp('/', responder);
+    await view.go('/settings?user=tmod');
+    await waitFor(() => expect(panelTitle()).toBe('시험 모델러(외주)'));
+    fireEvent.click(screen.getByRole('button', { name: '비밀번호 초기화' }));
+    await waitFor(() => expect(s.hit).toBe(true));
+    await view.go(-1);
+    await waitFor(() => expect(discardDlg()).not.toBeNull());
+    expect(location()).toBe('/settings?user=tmod');
+    fireEvent.click(within(discardDlg()!).getByRole('button', { name: '버리고 이동' }));
+    await waitFor(() => expect(location()).toBe('/'));
+    await act(async () => s.release());
+    await settle();
+    expect(leaked(f)).toBe(false);
+    expect(view.queryClient.getQueryState(USERS_QUERY_KEY)?.isInvalidated).toBe(false);
+  });
+
+  it('[TP109-18][BH-settings-131] 초기화 대기 중 뒤로 · 다른 화면 링크 → 확인 창, [취소]면 남아서 창으로 값을 받는다', async () => {
+    const f = fakeIam(meOf('tadm'), USERS());
+    const { s, responder } = held(f, isReset);
+    const view = renderApp('/', responder);
+    await view.go('/settings?user=tmod');
+    await waitFor(() => expect(panelTitle()).toBe('시험 모델러(외주)'));
+    fireEvent.click(screen.getByRole('button', { name: '비밀번호 초기화' }));
+    await waitFor(() => expect(s.hit).toBe(true));
+    for (const to of [-1, '/mypage'] as const) {
+      await view.go(to);
+      await waitFor(() => expect(discardDlg()).not.toBeNull());
+      fireEvent.click(within(discardDlg()!).getByRole('button', { name: '취소' }));
+      await waitFor(() => expect(discardDlg()).toBeNull());
+      expect(location()).toBe('/settings?user=tmod');
+    }
+    await act(async () => s.release());
+    const dlg = await screen.findByRole('dialog', { name: '임시 비밀번호 · 시험 모델러(외주)' });
+    expect(dlg.textContent).toContain(f.temp);
+  });
+
+  it('[TP109-18][BH-settings-131] 초기화 대기 중이라도 세션 종료 표지 이동(로그아웃 성공)은 확인 없이 바로', async () => {
+    const f = fakeIam(meOf('tadm'), USERS());
+    const { s, responder } = held(f, isReset, withLogout(f));
+    renderApp('/settings?user=tmod', responder);
+    await waitFor(() => expect(panelTitle()).toBe('시험 모델러(외주)'));
+    fireEvent.click(screen.getByRole('button', { name: '비밀번호 초기화' }));
+    await waitFor(() => expect(s.hit).toBe(true));
+    await logout();
+    await waitFor(() => expect(location()).toBe('/error?code=logout'));
+    expect(discardDlg()).toBeNull();
+    await act(async () => s.release());
+  });
+
+  it('[TP109-19][SC-42] 저장 응답이 500인데 변경 전용 코드가 섞여 있어도 로그인으로 보내지 않는다(실패 알림만)', async () => {
+    const { f } = open('/settings?user=tmod');
+    await waitFor(() => expect(panelTitle()).toBe('시험 모델러(외주)'));
+    f.queue.patch = [{ status: 500, body: { code: 'SESSION_PASSWORD_CHANGE_REQUIRED', message: '요청을 처리하지 않았습니다' } }];
+    type($('#uf-phone'), '01099998888');
+    fireEvent.click($('#uf-save')!);
+    await waitFor(() => expect(toastText().some((t) => t.startsWith('저장하지 않았습니다'))).toBe(true));
+    expect(location()).toBe('/settings?user=tmod');
   });
 });

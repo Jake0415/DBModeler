@@ -80,6 +80,18 @@ describe('iamFailure — 권한 · 세션', () => {
     expect(iamFailure(domain(403, { code: 'SESSION_PASSWORD_CHANGE_REQUIRED' }), 'save')).toEqual({ kind: 'session' });
   });
 
+  it('[TP109-19] 세션 갈래는 상태 401 또는 상태 403 + 정확한 변경 전용 코드뿐 — 상태 · 코드가 어긋난 응답은 세션 갈래가 아니다', () => {
+    const code = 'SESSION_PASSWORD_CHANGE_REQUIRED' as const;
+    const f500 = iamFailure(domain(500, { code }), 'save');
+    expect(f500.kind).toBe('text');
+    expect(f500.kind === 'text' && f500.text.startsWith('저장하지 않았습니다')).toBe(true);
+    expect(iamFailure(domain(409, { code }), 'reset').kind).toBe('text');
+    expect(iamFailure(domain(400, { code }), 'create').kind).toBe('text');
+    expect(iamFailure(domain(200, { code }), 'load').kind).not.toBe('session');
+    expect(iamFailure(domain(403, { code }), 'save')).toEqual({ kind: 'session' });
+    expect(iamFailure(domain(401, { code: 'FORBIDDEN' }), 'save')).toEqual({ kind: 'session' });
+  });
+
   it('403 FORBIDDEN · FORBIDDEN_STALE_PERMISSION · 소문자 forbidden은 ‘권한이 바뀌었습니다 — 새로고침…’(나를 다시 읽는 갈래)', () => {
     const want = { kind: 'stale', text: formatMessage('error.permission.changed') };
     expect(iamFailure(domain(403, { code: 'FORBIDDEN' }), 'save')).toEqual(want);

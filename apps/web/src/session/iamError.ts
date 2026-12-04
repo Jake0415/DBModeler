@@ -6,7 +6,7 @@
  * - 409 CONFLICT_DUPLICATE · 400 VALIDATION_*(field) → 그 칸. 소문자 · 모르는 code는 서버 문구를 받을 수 없어(api-client가 버림) §11.2 실패 문구
  */
 import { formatMessage, type ApiError } from '@neodb/domain';
-import { rawCodeOf, type Failed } from './authError';
+import { isPwChangeOnly, rawCodeOf, type Failed } from './authError';
 import { failureSentence } from './failure';
 
 export type IamAction = 'create' | 'save' | 'reset' | 'unlock' | 'resume' | 'stop' | 'load';
@@ -65,7 +65,8 @@ export function iamFailure(r: Failed | undefined, action: IamAction): IamFailure
   const fail = (err?: Pick<ApiError, 'message'>): IamFailure => ({ kind: 'text', text: failureSentence(HEAD[action], err) });
   if (!r) return fail();
   const { status, error: e } = r;
-  if (status === 401 || e.code === 'SESSION_PASSWORD_CHANGE_REQUIRED') return { kind: 'session' };
+  // 상태 401(무슨 code든) 또는 상태 403 + 정확한 변경 전용 코드만 — 500 등에 코드가 섞여도 세션 갈래가 아니다(TP109-19)
+  if (status === 401 || isPwChangeOnly(status, e)) return { kind: 'session' };
   const raw = rawCodeOf(e);
   if (raw !== null) return raw === 'forbidden' || status === 403 ? { kind: 'stale', text: formatMessage('error.permission.changed') } : fail();
   if (e.code === 'SERVER_INTERNAL' && isRecord(e.detail) && e.detail.reason === 'network') return fail();

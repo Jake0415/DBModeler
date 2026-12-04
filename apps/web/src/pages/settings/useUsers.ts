@@ -11,6 +11,7 @@ import type { ApiError } from '@neodb/domain';
 import { useApi } from '../../context';
 import { ME_QUERY_KEY } from '../../session/SessionGate';
 import { iamFailure, type IamAction, type IamFailure } from '../../session/iamError';
+import { isPwChangeOnly } from '../../session/authError';
 import { authRedirect, withFrom } from '../../session/authRedirect';
 import { safeReturnTo } from '../../session/returnTo';
 import { exitState } from '../../session/sessionExit';
@@ -51,7 +52,7 @@ export function useAllUsers(enabled: boolean) {
 }
 
 /**
- * 세션이 끝난 실패(401 · 변경 전용 세션)의 이동 — 그 화면에서 바로 로그인으로, 세션 종료 표지를 붙여(TP109-14).
+ * 세션이 끝난 실패(상태 401 · 상태 403 + 변경 전용 코드)의 이동 — 그 화면에서 바로 로그인으로, 세션 종료 표지를 붙여(TP109-14).
  * 미저장 입력 확인(useBlocker)이 붙은 화면이 그대로 있는 채 이동하므로 표지가 예외 조건으로 실제 쓰인다(SessionGate가 화면을 지우기를 기다리지 않는다).
  * 나(me)는 다시 읽지 않고 낡음 표시만(refetchType none) — 로그인 화면이 성공 뒤 다시 읽는다.
  */
@@ -62,6 +63,8 @@ export function useSessionExit() {
   const here = safeReturnTo(loc.pathname + loc.search + loc.hash);
   return useCallback(
     (r: { status: number; error: ApiError }) => {
+      // 표지는 진짜 세션 끝(상태 401 · 상태 403 + 변경 전용 코드)에만 — 상태 · 코드가 어긋난 응답은 이동하지 않는다(TP109-19)
+      if (r.status !== 401 && !isPwChangeOnly(r.status, r.error)) return;
       const to = authRedirect(r.status, r.error, here);
       void nav(to?.to ?? withFrom('/login', here), { replace: true, state: exitState(to?.state ?? null) });
       void qc.invalidateQueries({ queryKey: ME_QUERY_KEY, refetchType: 'none' });

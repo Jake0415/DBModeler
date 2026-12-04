@@ -9,8 +9,11 @@
  *   확인 창은 남기고 임시 비밀번호 창을 먼저 보인다(그동안 확인 창은 숨김, 창을 닫으면 다시 묻는다)
  * - 발급(등록 · 초기화)의 응답 · 임시 비밀번호는 이 페이지의 발급 보관소(issueVault)가 받는다 — 목록 오류 · 다시 읽기 · 선택 바뀜 · 패널 언마운트로
  *   버려지지 않는다(TP109-13). 목록 다시 읽기 실패는 받은 목록을 그대로 두고 오류 토스트로(처음 읽기 실패만 본문 글)
- * - 선택 계정은 한 번 정하면 고정(?user=ID, 없으면 나 아닌 첫 계정) — 새 목록이 왔을 때 선택 계정이 빠졌으면 다시 고른다. 발급 대기 중에 온 목록은
- *   다시 고르지 않는다(대상 고정, TP109-08). 발급 결과가 오면 그 계정을 고르고 창을 띄우며, 창이 보인 뒤 선택이 바뀌면 값을 지운다
+ * - 선택 계정 · 패널 모드는 결정 함수 하나(userRules decideSelection)가 렌더마다 정한다(TP109-17): 보이지 않은 발급 결과의 대상 >
+ *   발급 대기 중 대상 고정 > 목록에 있는 선택 고정(TP109-08) > 창이 보이는 중 같은 목록 > 최신 목록의 나 아닌 첫 계정. 창이 보인 뒤 선택이 바뀌면 값을 지운다
+ * - 보관소 수명(TP109-16) = 이 페이지 마운트 + 같은 세션 — 언마운트 · 세션 종료 표지 · 설정 요청의 세션 오류에서 폐기(늦은 응답은 버린다).
+ *   세션 오류를 받은 렌더에서는 탭 내용(창 포함)을 그리지 않는다
+ * - 발급 대기 중이거나 보이지 않은 발급 결과가 있으면 다른 화면으로의 이동(밀기 · 바꾸기 · 이력)도 미저장 확인과 같은 차단기로 묻는다(TP109-18)
  * 함께 지키는 규칙 줄(155 · 156줄)은 다른 탭의 내용이라 그리지 않는다.
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
@@ -27,7 +30,7 @@ import { useToast } from '../../shell/Toast';
 import { IssueVault, NEW_TARGET, useIssueSnap } from './issueVault';
 import { TempPasswordDialog } from './TempPasswordDialog';
 import { StatusBadges, UserPanel } from './UserPanel';
-import { STATUS_CHIPS, STATUS_NAME, filterUsers, sysNames, systemOptions, type StatusChip } from './userRules';
+import { STATUS_CHIPS, STATUS_NAME, decideSelection, filterUsers, sysNames, systemOptions, type StatusChip } from './userRules';
 import { useAllUsers, useListFailure } from './useUsers';
 
 const USERS_TAB: TabDef = { id: 'users', label: '사용자 · 역할' };
@@ -61,6 +64,15 @@ function UsersTab({ vault }: { vault: IssueVault }) {
   const snap = useIssueSnap(vault);
   /** 등록 · 비밀번호 초기화 응답 대기 중 — 패널 전환 · 목록 선택을 막는다(TP109-03) */
   const issuing = !!snap.pending;
+  const shown = snap.shown;
+  /** 창이 실제로 보인 발급(seq) — 이보다 새 발급 결과는 ‘보이지 않은 결과’ */
+  const [seenSeq, setSeenSeq] = useState(0);
+  const unseen = shown && shown.seq !== seenSeq ? shown : null;
+  // 설정 요청의 세션 오류(401 · 변경 전용 세션) — 보관소를 폐기하고 이 렌더부터 탭 내용을 그리지 않는다(TP109-16)
+  const sessionEnded = failure?.kind === 'session';
+  useLayoutEffect(() => {
+    if (sessionEnded) vault.dispose();
+  }, [sessionEnded, vault]);
   const onDirty = useCallback((d: boolean) => setDirty(d), []);
 
   /** 저장하지 않은 입력이 있으면 확인 뒤에 */
@@ -75,17 +87,19 @@ function UsersTab({ vault }: { vault: IssueVault }) {
     });
   };
 
+  /** 떠나기 전에 물을 것 — 저장하지 않은 입력, 발급 대기 중, 보이지 않은 발급 결과(TP109-18) */
+  const holding = dirty || issuing || !!unseen;
   useEffect(() => {
-    if (!dirty) return;
+    if (!holding) return;
     const onBefore = (e: BeforeUnloadEvent) => {
       e.preventDefault();
       e.returnValue = '';
     };
     window.addEventListener('beforeunload', onBefore);
     return () => window.removeEventListener('beforeunload', onBefore);
-  }, [dirty]);
+  }, [holding]);
   // 다른 화면으로 이동(앱 안 링크 · 뒤로 · 앞으로) — 라우터가 멈추고 확인을 묻는다. 같은 화면 안(해시 탭 · 검색)과 세션 종료 표지 이동은 묻지 않는다
-  const blocker = useBlocker((args) => leaveNeedsConfirm(dirty, args));
+  const blocker = useBlocker((args) => leaveNeedsConfirm(holding, args));
   const blockerRef = useRef(blocker);
   blockerRef.current = blocker;
   // 기존 계정 저장(PATCH) 성공 — 확인 창이 열려 있으면 막았던 이동을 이어 간다(TP109-10). 등록 · 발급 성공은 여기로 오지 않는다(TP109-15)
@@ -106,30 +120,15 @@ function UsersTab({ vault }: { vault: IssueVault }) {
   }, [hasList, failure, q.error, toast]);
 
   const list = q.data;
-  let pick = picked;
-  let curMode = mode;
-  // 발급 결과가 왔다 — 그 계정을 고른다(등록이면 보기로). 이 계정에서 창이 보인 뒤에야 ‘선택 바뀜 → 지움’ 규칙이 적용된다
-  const [armed, setArmed] = useState(0);
-  const shown = snap.shown;
-  if (shown && shown.seq !== armed) {
-    setArmed(shown.seq);
-    pick = shown.forId;
-    curMode = 'view';
-    if (picked !== pick) setPicked(pick);
-    if (mode !== 'view') setMode('view');
-  }
-  // 선택 고정(TP109-08) — 새 목록이 올 때만 다시 고른다. 발급 대기 중에 온 목록은 넘긴다(대상 고정)
+  // 선택 결정(TP109-17) — 결정 함수 하나가 렌더마다. 같은 렌더에 발급 결과와 새 목록이 함께 와도 순서와 무관하게 보이지 않은 결과가 우선
   const [seenList, setSeenList] = useState<UserItem[] | undefined>(undefined);
-  if (list && list !== seenList) {
-    setSeenList(list);
-    if (!issuing && !(pick && list.some((u) => u.id === pick))) {
-      const fallback = (list.find((u) => u.id !== me.id) ?? list[0])?.id ?? null;
-      if (pick !== fallback) {
-        pick = fallback;
-        setPicked(fallback);
-      }
-    }
-  }
+  const listChanged = !!list && list !== seenList;
+  if (listChanged) setSeenList(list);
+  const next = decideSelection({ list, pick: picked, mode, meId: me.id, pending: issuing, unseenFor: unseen?.forId ?? null, openFor: shown?.forId ?? null, listChanged });
+  if (next.pick !== picked) setPicked(next.pick);
+  if (next.mode !== mode) setMode(next.mode);
+  const pick = next.pick;
+  const curMode = next.mode;
   // 패널에 보일 계정 — 목록에 있으면 최신 값, 없으면(발급 대기 중 빠짐 · 등록 직후 목록 반영 전) 마지막으로 본 값 · 발급 결과의 계정
   const lastSel = useRef<UserItem | null>(null);
   const live = (list && pick && list.find((u) => u.id === pick)) || null;
@@ -139,15 +138,17 @@ function UsersTab({ vault }: { vault: IssueVault }) {
   });
   // 임시 비밀번호 창 — 보관소에 값이 있고 지금 선택이 발급 대상일 때. 창이 보인 뒤 선택이 바뀌면(어떤 경로든) 값을 지운다
   const owner = curMode === 'new' ? NEW_TARGET : pick;
-  const tempOpen = !!shown && shown.seq === armed && shown.forId === owner;
-  const tempShownFor = useRef<number>(0);
+  const tempOpen = !sessionEnded && !!shown && shown.forId === owner;
   useLayoutEffect(() => {
-    if (tempOpen && shown) tempShownFor.current = shown.seq;
-    else if (shown && tempShownFor.current === shown.seq) vault.close();
+    if (!shown) return;
+    if (tempOpen) {
+      if (seenSeq !== shown.seq) setSeenSeq(shown.seq);
+    } else if (seenSeq === shown.seq) vault.close();
   });
 
+  if (sessionEnded) return null;
   if (!list) {
-    if (failure) return failure.kind === 'session' ? null : <div className="pad u-danger">{failure.text}</div>;
+    if (failure) return <div className="pad u-danger">{failure.text}</div>;
     return <div className="pad" aria-busy="true" />;
   }
   const selId = sel?.id ?? null;
@@ -331,6 +332,11 @@ function UsersTab({ vault }: { vault: IssueVault }) {
 export function SettingsPage() {
   // 발급 보관소 — 설정 페이지 수준(사용자 탭 · 목록 · 패널이 바뀌거나 사라져도 응답 · 값을 받는다)
   const [vault] = useState(() => new IssueVault());
+  // 보관소 수명 = 이 페이지 마운트 — 떠나면(언마운트) 폐기, 다시 마운트되면 새 세대로(TP109-16)
+  useLayoutEffect(() => {
+    vault.attach();
+    return () => vault.dispose();
+  }, [vault]);
   const me = useMeData();
   const today = useToday();
   const [sp] = useSearchParams();

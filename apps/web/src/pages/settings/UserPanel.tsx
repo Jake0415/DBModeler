@@ -132,6 +132,8 @@ export function UserPanel({ user, users, meId, systems, onDirty, onCancel, vault
   /** 실패 해석 — 칸이면 그 칸에, 글이면 오류 토스트. 성공이 아니면 false */
   const fail = (r: Failed | undefined, action: IamAction) => {
     const f = failure(r, action);
+    // 세션 오류(401 · 변경 전용 세션)를 받으면 발급 보관소도 폐기한다(TP109-16)
+    if (f.kind === 'session') vault.dispose();
     if (f.kind === 'field') showProblems({ [f.field]: f.text });
     else if (f.kind !== 'session') toast(f.text, 'danger');
   };
@@ -156,7 +158,7 @@ export function UserPanel({ user, users, meId, systems, onDirty, onCancel, vault
     if (isNew) {
       // 성공 처리(목록 캐시 · 알림 · 값 보관)는 보관소가 응답을 받을 때 — 이 패널이 그사이 사라져도 한다
       const r = await call(() =>
-        vault.issue(NEW_TARGET, 'create', () => api.call('iamCreateUser', { body: createBody(form) }), (res) => {
+        vault.issue(NEW_TARGET, 'create', (signal) => api.call('iamCreateUser', { body: createBody(form), signal }), (res) => {
           if (!res.ok) return null;
           const { user: nu, tempPassword } = res.data;
           // 새 계정을 목록 캐시에 바로 넣는다 — 다시 읽기 전에도 선택이 새 계정에 고정된다(TP109-08)
@@ -166,7 +168,8 @@ export function UserPanel({ user, users, meId, systems, onDirty, onCancel, vault
           return { user: nu, tempPassword };
         }),
       );
-      if (alive.current && !r?.ok) fail(r, 'create');
+      // 보관소가 폐기된 뒤(떠남 · 세션 종료)의 결과는 실패로 알리지 않는다
+      if (alive.current && vault.live && !r?.ok) fail(r, 'create');
       return;
     }
     const prev = user!;
@@ -191,13 +194,13 @@ export function UserPanel({ user, users, meId, systems, onDirty, onCancel, vault
   const reset = async () => {
     const u = user!;
     const r = await call(() =>
-      vault.issue(u.id, 'reset', () => api.call('iamResetUserPassword', { path: { id: u.id } }), (res) => {
+      vault.issue(u.id, 'reset', (signal) => api.call('iamResetUserPassword', { path: { id: u.id }, signal }), (res) => {
         if (!res.ok) return null;
         refresh();
         return { user: res.data.user, tempPassword: res.data.tempPassword };
       }),
     );
-    if (alive.current && !r?.ok) fail(r, 'reset');
+    if (alive.current && vault.live && !r?.ok) fail(r, 'reset');
   };
   const act = async (kind: 'unlock' | 'resume') => {
     const u = user!;

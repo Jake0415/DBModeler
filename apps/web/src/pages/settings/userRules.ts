@@ -319,3 +319,37 @@ export function localDay(iso: string | null): string {
 /** 설정 진입 가드(F-190)의 오류 화면 글 — 목업 settings.html 204줄 `need=Admin&what=설정` 그대로(PERMS settings 역할과 같은지는 시험으로 묶는다) */
 export const SETTINGS_NEED = 'Admin';
 export const SETTINGS_WHAT = '설정';
+
+/** 선택 결정의 입력 — 화면(설정 › 사용자)이 렌더마다 한 번 부른다 */
+export interface SelectionInput {
+  list: readonly UserItem[] | undefined;
+  pick: string | null;
+  mode: 'view' | 'new';
+  meId: string;
+  /** 발급(등록 · 초기화) 응답 대기 중 */
+  pending: boolean;
+  /** 아직 창으로 보이지 않은 발급 결과의 대상(없으면 null) */
+  unseenFor: string | null;
+  /** 창이 보이는 중인 발급 결과의 대상(없으면 null) */
+  openFor: string | null;
+  /** 지난 렌더 뒤 새 목록이 왔는가 */
+  listChanged: boolean;
+}
+
+/**
+ * 선택 계정 · 패널 모드를 한 곳에서 정한다(TP109-17) — 같은 렌더에 무엇이 함께 와도 아래 순서로만 판단한다.
+ * 1. 보이지 않은 발급 결과가 있으면 그 대상(보기 모드) — 목록 자동 선택보다 우선(대상이 빠진 새 목록이 같이 와도)
+ * 2. 발급 대기 중이면 그대로(대상 고정, TP109-08)
+ * 3. 목록이 없거나 선택이 목록에 있으면 그대로(한 번 정하면 고정, TP109-08)
+ * 4. 창이 보이는 중이면 같은 목록에서는 그대로, 새 목록이 오면 다시 고른다(창은 화면이 ‘선택 바뀜 → 지움’으로 닫는다)
+ * 5. 그 밖(발급 실패 · 창 닫힘 뒤 포함)은 최신 목록에서 나 아닌 첫 계정(없으면 첫 계정)
+ */
+export function decideSelection(i: SelectionInput): { pick: string | null; mode: 'view' | 'new' } {
+  const keep = { pick: i.pick, mode: i.mode };
+  if (i.unseenFor) return { pick: i.unseenFor, mode: 'view' };
+  if (i.pending || !i.list) return keep;
+  if (i.pick && i.list.some((u) => u.id === i.pick)) return keep;
+  if (i.openFor && i.openFor === i.pick && !i.listChanged) return keep;
+  const fallback = (i.list.find((u) => u.id !== i.meId) ?? i.list[0])?.id ?? null;
+  return { pick: fallback, mode: i.mode };
+}

@@ -108,7 +108,8 @@ export function myPwFailure(r?: Failed): MyPwFailure {
   const show = (text: string, field?: 'cur' | 'n1'): MyPwFailure => (field ? { kind: 'show', text, field } : { kind: 'show', text });
   if (!r) return show(failureSentence(CHANGE_HEAD));
   const { status, error: e } = r;
-  if (status === 401 || e.code === 'SESSION_PASSWORD_CHANGE_REQUIRED') return { kind: 'session' };
+  // 상태 401(무슨 code든) 또는 상태 403 + 정확한 변경 전용 코드만 — 500 등에 코드가 섞여도 세션 갈래가 아니다(TP109-19)
+  if (status === 401 || isPwChangeOnly(status, e)) return { kind: 'session' };
   const raw = rawCodeOf(e);
   switch (raw ?? e.code) {
     case 'AUTH_PASSWORD_MISMATCH':
