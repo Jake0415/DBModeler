@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { parseEnv } from 'node:util';
 import { describe, expect, it } from 'vitest';
 import {
-  ALLOWED_DBS, GATE_DB, GATE_TEMPLATE_DB, assertAllowedDb, backupName, buildSteps, envWithDb, isWorktree, parseArgs,
+  ALLOWED_DBS, loadTempPwPlan, tempPwRefreshSql, GATE_DB, GATE_TEMPLATE_DB, assertAllowedDb, backupName, buildSteps, envWithDb, isWorktree, parseArgs,
   replaceDbName, rewriteEnvText, runPrepare, gitEnv, judgeCheckout, checkDbTarget, publishedPorts, redactSecrets, loadPgParse, nodeDeps,
   publishedBindings, seedTestUrlProblems,
 // @ts-expect-error — .mjs 도구 스크립트(타입 선언 없음)
@@ -146,7 +146,7 @@ describe('e2e:db:prepare — 판정 함수', () => {
 
   it('단계 순서: 컨테이너 확인 → 접속 대상 확인 → TEMPLATE 새로 → 20-database.sql → migrate → seed → seed:test → TEMPLATE 표시 → neodb_gate 복제 → 20-database.sql', () => {
     expect(buildSteps().map((s: { id: string }) => s.id)).toEqual([
-      'container', 'check-targets', 'drop-template', 'create-template', 'db-sql-template', 'migrate', 'seed', 'seed-test', 'mark-template', 'drop-gate', 'create-gate', 'db-sql-gate',
+      'container', 'check-targets', 'drop-template', 'create-template', 'db-sql-template', 'migrate', 'seed', 'seed-test', 'mark-template', 'drop-gate', 'create-gate', 'db-sql-gate', 'refresh-temp-gate',
     ]);
   });
 });
@@ -194,6 +194,7 @@ describe('e2e:db:prepare — 실행(runPrepare)', () => {
       'ALTER DATABASE "neodb_gate_tpl" IS_TEMPLATE true',
       'DROP DATABASE IF EXISTS "neodb_gate" WITH (FORCE)',
       'CREATE DATABASE "neodb_gate" TEMPLATE "neodb_gate_tpl" OWNER neodb_owner',
+      "UPDATE iam.users SET pw_temp_until = clock_timestamp() + make_interval(hours => 24) WHERE id IN ('tdatmp') AND pw_temp AND lower(mail) LIKE '%@test.localhost' RETURNING id",
     ]);
     const npm = h.calls.filter((c) => c.cmd === 'npm');
     expect(npm.map((c) => c.args.join(' '))).toEqual(['run db:migrate', 'run db:seed', 'run db:seed:test']);
@@ -205,7 +206,9 @@ describe('e2e:db:prepare — 실행(runPrepare)', () => {
     const files = h.calls.filter((c) => c.cmd === 'docker' && c.args.includes('psql') && c.args.includes('-f'));
     expect(files.map((c) => c.args[c.args.indexOf('-d') + 1])).toEqual(['neodb_gate_tpl', 'neodb_gate']);
     const psqlCalls = h.calls.filter((x) => x.cmd === 'docker' && x.args.includes('psql'));
-    expect(psqlCalls.length).toBe(9); // 있는지 조회 · 표시 풀기 · 지우기 · 만들기 · -f · 표시 · 지우기 · 복제 · -f
+    expect(psqlCalls.length).toBe(10); // 있는지 조회 · 표시 풀기 · 지우기 · 만들기 · -f · 표시 · 지우기 · 복제 · -f · 임시 비밀번호 기한
+    const refresh = psqlCalls[psqlCalls.length - 1]!;
+    expect(refresh.args[refresh.args.indexOf('-d') + 1]).toBe('neodb_gate'); // 복제한 관문 DB 에만 — TEMPLATE 은 그대로
     for (const c of psqlCalls) {
       expect(c.args).toContain('neodb'); // 슈퍼유저 -U neodb
       expect(c.args.join(' ')).not.toMatch(/neodb-app-dev|neodb-owner-dev|PASSWORD/); // 비밀번호를 명령 줄에 쓰지 않는다
@@ -661,5 +664,41 @@ describe('F-184 (TP111A-07 ~ 10) — 게시 주소+포트 · db:seed:test 사전
     expect(h.files['/repo/.env']).toBe(`${ENV_TEXT}EDITED=1\n`);
     expect(h.files['/repo/.env.gate-backup-20261203-140509']).toBe(ENV_TEXT);
     expect(h.err.join('\n')).toMatch(/교체 직전.*바뀌었다/);
+  });
+});
+
+describe('[T-P1-13s] 시험 DB 임시 비밀번호 기한 새로 고침 — SQL 과 대상 검사', () => {
+  const plan = { ids: ['tdatmp'], hours: 24 };
+  it('[S-09][T-P1-13s] 계획은 시험 계정 정의(pwTemp) · 기한은 TEMP_PASSWORD_HOURS(@neodb/domain 소스)', async () => {
+    expect(await loadTempPwPlan()).toEqual(plan);
+  });
+
+  it('[S-09][T-P1-13s] SQL — pw_temp_until 한 열만, 정의된 계정 · 시험 메일 · 임시 비밀번호 상태만, 바뀐 ID 를 돌려받는다', () => {
+    expect(tempPwRefreshSql('neodb_gate', plan)).toBe(
+      "UPDATE iam.users SET pw_temp_until = clock_timestamp() + make_interval(hours => 24) WHERE id IN ('tdatmp') AND pw_temp AND lower(mail) LIKE '%@test.localhost' RETURNING id");
+    expect(tempPwRefreshSql('neodb_jake_t_x_0123456789ab', { ids: ['a1', 'b2'], hours: 2 })).toContain("id IN ('a1', 'b2')");
+  });
+
+  it.each([
+    ['개발 DB neodb', 'neodb'], ['빈 이름', ''], ['neodb_ 가 아닌 이름', 'postgres'], ['따옴표', 'neodb_x"y'], ['대문자', 'neodb_X'], ['TEMPLATE', 'neodb_gate_tpl'],
+  ])('[S-09] 대상 거부(시험 DB 만): %s', (_t, db) => {
+    expect(() => tempPwRefreshSql(db, plan)).toThrow(/시험 DB/);
+  });
+
+  it.each([
+    ['ID 에 따옴표', { ids: ["t'x"], hours: 24 }], ['빈 목록', { ids: [], hours: 24 }], ['기한 0', { ids: ['tdatmp'], hours: 0 }],
+    ['기한 소수', { ids: ['tdatmp'], hours: 1.5 }], ['기한 과대', { ids: ['tdatmp'], hours: 10000 }], ['기한 문자열', { ids: ['tdatmp'], hours: '24' }],
+  ])('[S-09] 계획 거부: %s', (_t, p) => {
+    expect(() => tempPwRefreshSql('neodb_gate', p)).toThrow(/임시 비밀번호/);
+  });
+});
+
+describe('[T-P1-13s] loadTempPwPlan — 따로 띄운 node 로 읽는다(Playwright 변환기 밖)', () => {
+  it('[S-09][T-P1-13s] node 실패 · 시작 실패는 이유를 담아 던진다', async () => {
+    await expect(loadTempPwPlan(undefined, () => ({ status: 1, stdout: '', stderr: 'SyntaxError: x\nmore' }))).rejects.toThrow(/node 종료 코드 1 — SyntaxError: x$/);
+    await expect(loadTempPwPlan(undefined, () => ({ status: null, error: new Error('ENOENT'), stdout: '', stderr: '' }))).rejects.toThrow(/node 종료 코드 - · ENOENT/);
+  });
+  it('[S-09][T-P1-13s] 없는 체크아웃 경로면 실패', async () => {
+    await expect(loadTempPwPlan(path.join(tmpdir(), 'no-such-neodb-root'))).rejects.toThrow(/node 종료 코드/);
   });
 });
