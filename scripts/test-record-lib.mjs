@@ -9,7 +9,7 @@ import { basename, dirname, join } from 'node:path';
 import { parseEnv } from 'node:util';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { metaRunnerProblems, REQUIRED_RUNNERS, RUN_FACT_FILES, runFactContentProblems } from './trace-runner.mjs';
-import { inputsHash, isAssignedRow, pIdx, resolveAssign, taskIds } from './trace-lib.mjs';
+import { inputsHash, isAssignedRow, pIdx, taskIds } from './trace-lib.mjs';
 
 export const GATES = ['G1', 'G5', 'G6'];
 const FLAGS = ['--task', '--phase', '--gate', '--round', '--model'];
@@ -524,15 +524,48 @@ export function deferralBasis({ root, meta, readRoot }) {
   if (meta?.inputsHash !== now) return { rowPhases: null, off: '실행(meta)의 입력 지문이 추적표 · 지금 입력과 다름' };
   let tasks;
   try { tasks = taskIds(root); } catch (e) { return { rowPhases: null, off: `작업 목록 읽기 실패: ${firstLine(e.message)}` }; }
-  const rowPhases = rowPhasesOf(req, tasks);
-  // 보류 후보마다 원본 배정 항목(행 값, 행이 없으면 · 행이 단계 · 작업을 비우면 화면 값)이 유효해야 한다(TP120-02 수정 3).
-  // 생성기는 무효 행 값에서 화면 기본값으로 넘어가 지문도 맞으므로, 추적표가 아니라 원본을 같은 함수(trace-lib resolveAssign)로 다시 읽는다.
+  // 보류 근거 = 원본 assign.json 에 사람이 적은 값만(D-022 덧붙임 1 · TP120-02 수정 4). 추적표(생성기가 채운 기본 단계 · 자동 추가 작업 ·
+  // 정규화 결과)는 지문 일치 확인과 ‘trace:check 에서도 배정된 행’(rowPhasesOf — 좁히기만 한다) 확인에만 쓰고, 단계 · 작업 값은 원본 항목에서 가져온다.
+  const assigned = rowPhasesOf(req, tasks);
+  const rowPhases = new Map();
   for (const r of req?.rows ?? []) {
     if (r?.kind !== 'MS' || typeof r.id !== 'string') continue;
-    const { problems } = resolveAssign(assign, r.id, r.screen);
-    if (problems.length) rowPhases.set(r.id, { phase: r.phase ?? null, tasks: Array.isArray(r.tasks) ? [...r.tasks] : [], problem: problems.join(' · ') });
+    const b = assignBasisOf(assign, r.id, typeof r.screen === 'string' ? r.screen : undefined, tasks);
+    if (b.problem) rowPhases.set(r.id, b);
+    else if (assigned.has(r.id)) rowPhases.set(r.id, b);
   }
   return { rowPhases, off: null };
+}
+
+const PHASE_ONLY = /^P[1-6]$/;
+const shortJson = (v) => { const s = v === undefined ? '없음' : JSON.stringify(v) ?? String(v); return s.length > 40 ? `${s.slice(0, 40)}…` : s; };
+/**
+ * 보류 근거 원본 항목 판정(D-022 덧붙임 1) — 순수 함수, test:record 만 쓴다(생성기 trace-extract · trace-check 경로는 바꾸지 않는다, TP120-06).
+ * 그 행의 행 항목(assign.rows[id])이 있으면 행 항목, 없으면 화면 항목(assign.screens[screen]) 하나만 본다 — 두 항목의 값을 섞지 않는다.
+ * 그 항목에 ① phase 가 'P1' ~ 'P6' 문자열 ② tasks 가 문자열 1개 이상의 배열이고 모두 작업 목록(01-task-list, trace-lib taskIds)의 ID — 둘 다 명시돼야 근거.
+ * 현재 단계보다 뒤인지는 deferredFixme 가 본다. 상속 속성(toString 등)은 항목이 아니다.
+ * @param {any} assign assign.json 내용
+ * @param {string} id 행 ID
+ * @param {string|undefined} screen 행의 화면 파일(추적표의 출처 값)
+ * @param {Set<string>|null} tasks 작업 ID 목록
+ * @returns {{ phase: string, tasks: string[] } | { phase: null, tasks: [], problem: string }}
+ */
+export function assignBasisOf(assign, id, screen, tasks) {
+  const no = (problem) => ({ phase: null, tasks: [], problem: `${id}: ${problem}` });
+  if (!(tasks instanceof Set)) return no('작업 목록 없음');
+  const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+  const own = (o, k) => isObj(o) && typeof k === 'string' && Object.hasOwn(o, k);
+  let where;
+  let v;
+  if (own(assign?.rows, id)) { where = `rows.${id}`; v = assign.rows[id]; }
+  else if (screen && own(assign?.screens, screen)) { where = `screens.${screen}`; v = assign.screens[screen]; }
+  else return no(`배정 항목 없음(rows.${id}${screen ? ` · screens.${screen}` : ''})`);
+  if (!isObj(v)) return no(`${where} 값이 객체가 아님(${shortJson(v)})`);
+  if (!(typeof v.phase === 'string' && PHASE_ONLY.test(v.phase))) return no(`${where}.phase 가 P1~P6 이 아님(${shortJson(v.phase)})`);
+  if (!(Array.isArray(v.tasks) && v.tasks.length > 0 && v.tasks.every((t) => typeof t === 'string'))) return no(`${where}.tasks 가 작업 ID 문자열 목록이 아님(${shortJson(v.tasks)})`);
+  const unknown = v.tasks.filter((t) => !tasks.has(t));
+  if (unknown.length) return no(`${where}.tasks 에 작업 목록(01-task-list)에 없는 ID(${shortJson(unknown)})`);
+  return { phase: v.phase, tasks: [...v.tasks] };
 }
 const BLOCKED_SHOW = 10;
 /** 배정 원본 항목 무효로 보류하지 않은 후보 — 'id(이유)' 목록(앞 10개 + 건수) */

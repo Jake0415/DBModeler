@@ -1,11 +1,12 @@
 // T-P1-20 — test:record 판정: 뒤 단계 배정 fixme 를 건너뜀에서 떼어 ‘보류’로 센다(D-022 · F-251)
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  assignBasisOf,
   buildSummary,
   currentPhaseOf,
   deferredFixme,
@@ -16,7 +17,7 @@ import {
   // @ts-expect-error — 스크립트(.mjs)는 타입 선언이 없다
 } from '../test-record-lib.mjs';
 // @ts-expect-error — 스크립트(.mjs)는 타입 선언이 없다
-import { inputsHash, resolveAssign } from '../trace-lib.mjs';
+import { inputsHash } from '../trace-lib.mjs';
 
 const SCRIPTS = join(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -180,7 +181,7 @@ describe('[T-P1-20][F-251][D-022] buildSummary — 보류 칸 · 목록', () => 
 describe('[T-P1-20][F-251][D-022][TP120-02] recordLatestRun — 추적표(지문 확인) · 작업 목록 · progress · NEODB_RECORD_STRICT_SKIP 를 읽는다', () => {
   const roots: string[] = [];
   afterEach(() => { for (const r of roots.splice(0)) rmSync(r, { recursive: true, force: true }); });
-  const ASSIGN = JSON.stringify({ note: 'n', screens: { a: { phase: 'P2', tasks: ['T-P2-205'] } }, rows: { 'MS-a-1': { phase: 'P2', tasks: ['T-P2-205'] } } });
+  const ASSIGN = JSON.stringify({ note: 'n', screens: { a: { phase: 'P2', tasks: ['T-P2-205'] } }, rows: { 'MS-a-1': { phase: 'P2', tasks: ['T-P2-205'] }, 'MS-a-2': { phase: 'P4', tasks: ['T-P2-205'] } } });
   const repo = ({ stale = false, metaStale = false, assign = ASSIGN as string | null } = {}) => {
     const root = mkdtempSync(join(tmpdir(), 'neodb-rec-def-'));
     roots.push(root);
@@ -243,17 +244,32 @@ describe('[T-P1-20][TP120-02] 배정 원본 항목 무효 → 보류 안 함(추
   const SCREEN_OK = { phase: 'P2', tasks: ['T-P2-205'] };
   const ROW_OK = { phase: 'P2', tasks: ['T-P2-205'] };
   /** 임시 저장소 — scripts(trace-lib · trace-extract)를 복사해 그 폴더에서 추적표를 실제로 만든다 */
-  const extracted = (assign: { screens: Record<string, unknown>; rows: Record<string, unknown> }) => {
-    const root = mkdtempSync(join(tmpdir(), 'neodb-rec-assign-'));
-    roots.push(root);
+  type Assign = { screens: Record<string, unknown>; rows: Record<string, unknown> };
+  /** 임시 저장소 내용 — 생성기 scripts(script(f) 가 준 글) · 빈 출처 · 작업 목록 · 화면 목록 · 배정 원본 */
+  const seed = (root: string, assign: Assign, script: (f: string) => string) => {
     spawnSync('git', ['init', '-q'], { cwd: root });
     const w = (p: string, t: string) => { mkdirSync(dirname(join(root, p)), { recursive: true }); writeFileSync(join(root, p), t); };
-    for (const f of ['trace-lib.mjs', 'trace-extract.mjs']) w(`scripts/${f}`, readFileSync(join(SCRIPTS, f), 'utf8'));
+    for (const f of ['trace-lib.mjs', 'trace-extract.mjs']) w(`scripts/${f}`, script(f));
     for (const f of ['docs/spec/da-feature-spec/20-priority.md', 'docs/ux/02-flows.md', 'docs/spec/da-feature-spec/30-metadata-design.md', 'docs/ux/29-rbac-r2.md', 'docs/arch/01-backend-architecture-v1.md']) w(f, '# 빈 출처\n');
     w('docs/impl/01-task-list.md', '| 화면 | ID | 메뉴 |\n|---|---|---|\n| a | T-P2-205 | x |\n| b | T-P1-16 | y |\n');
     w('docs/impl/progress.md', '| ID | 제목 | 단계 · 묶음 |\n|---|---|---|\n| T-P1-20 | 판정 | P1 기반 |\n');
     w('docs/impl/screen-manifest.json', JSON.stringify({ screens: [{ file: 'approvals.html', name: '결재함', ids: '', states: [{ label: '기본', url: 'approvals.html' }] }] }));
     w('docs/impl/trace/assign.json', JSON.stringify({ note: 'n', ...assign }));
+  };
+  /** main 과의 갈림점(merge-base) 의 파일 글 — 생성기 동작 비교(TP120-06)의 기준 */
+  const gitShow = (path: string) => {
+    const git = (a: string[]) => spawnSync('git', a, { cwd: SCRIPTS, encoding: 'utf8' });
+    const ref = ['origin/main', 'main'].find((r) => git(['rev-parse', '--verify', '--quiet', r]).status === 0);
+    if (!ref) throw new Error('main 참조(origin/main · main)를 찾지 못했다 — 생성기 회귀 비교 불가');
+    const base = git(['merge-base', 'HEAD', ref]).stdout.trim();
+    const r = git(['show', `${base}:${path}`]);
+    if (r.status !== 0) throw new Error(`git show ${base}:${path} 실패: ${r.stderr}`);
+    return r.stdout;
+  };
+  const extracted = (assign: Assign) => {
+    const root = mkdtempSync(join(tmpdir(), 'neodb-rec-assign-'));
+    roots.push(root);
+    seed(root, assign, (f) => readFileSync(join(SCRIPTS, f), 'utf8'));
     const ex = spawnSync(process.execPath, ['scripts/trace-extract.mjs'], { cwd: root, encoding: 'utf8' });
     expect(ex.status, ex.stderr).toBe(0);
     const hash = inputsHash(root);
@@ -295,11 +311,11 @@ describe('[T-P1-20][TP120-02] 배정 원본 항목 무효 → 보류 안 함(추
       expect(s.totals).toMatchObject({ skipped: 1, deferred: 0 });
       expect(s.deferredOff).toMatch(/screens\.approvals\.html/);
     });
-  it('[T-P1-20][TP120-02] ② 행 값이 단계 · 작업을 비워 화면 값을 쓰면(유효 행 + 무효 화면) 화면 값도 검사 → 보류 안 함', () => {
-    const { root } = extracted({ screens: { 'approvals.html': { phase: 'P2', tasks: ['T-P2-205', 5] } }, rows: { 'MS-approvals-1': { note: '화면 값 사용' } } });
+  it('[T-P1-20][TP120-02] ② 행 항목이 있으면 행 항목만 — 단계 · 작업이 없으면 화면 값으로 메우지 않고 보류 안 함(D-022 덧붙임 1)', () => {
+    const { root } = extracted({ screens: { 'approvals.html': SCREEN_OK }, rows: { 'MS-approvals-1': { note: '화면 값 사용' } } });
     const s = record(root);
     expect(s.totals).toMatchObject({ skipped: 1, deferred: 0 });
-    expect(s.deferredOff).toMatch(/screens\.approvals\.html/);
+    expect(s.deferredOff).toMatch(/rows\.MS-approvals-1/);
   });
   it.each([['문자열 P9', 'P9'], ['숫자', 1], ['phase 가 객체', { phase: {}, tasks: ['T-P2-205'] }]])(
     '[T-P1-20][TP120-02] ③ 유효 행 값이 무효 화면 값(%s)보다 우선 → 보류 1 · 통과', (_n, value) => {
@@ -309,14 +325,98 @@ describe('[T-P1-20][TP120-02] 배정 원본 항목 무효 → 보류 안 함(추
       expect(s.verdict).toBe('통과');
       expect(s.deferredOff).toBeNull();
     });
-  it('[T-P1-20][TP120-02] resolveAssign — 행 값 > 화면 값(필드별) · 쓰인 항목의 문제만', () => {
-    const a = { screens: { s: SCREEN_OK, bad: 'P2' }, rows: { ok: ROW_OK, num: 1, note: { note: 'x' }, own: { phase: 'P3', tasks: ['T-P1-16'] } } };
-    expect(resolveAssign(a, 'ok', 'bad')).toMatchObject({ phase: 'P2', tasks: ['T-P2-205'], explicit: true, problems: [] });
-    expect(resolveAssign(a, 'note', 's')).toMatchObject({ phase: 'P2', tasks: ['T-P2-205'], explicit: true, problems: [] });
-    expect(resolveAssign(a, 'num', 's')).toMatchObject({ phase: 'P2', explicit: true });
-    expect(resolveAssign(a, 'num', 's').problems).toHaveLength(1);
-    expect(resolveAssign(a, 'none', 'bad').problems[0]).toMatch(/screens\.bad/);
-    expect(resolveAssign(a, 'none', undefined)).toMatchObject({ phase: null, tasks: [], explicit: false, problems: [] });
-    expect(resolveAssign(a, 'toString', undefined)).toMatchObject({ phase: null, explicit: false, problems: [] }); // 상속 속성은 항목이 아니다
+  // 수정 4 — D-022 덧붙임 1: 원본 assign.json 의 행 항목(없으면 화면 항목 하나)에 phase(뒤 단계)와 tasks(작업 목록의 ID 1개 이상)가 둘 다 명시돼야 보류
+  it('[T-P1-20][TP120-02] 수정4-1 화면 phase 만 · tasks 없음 → 생성기가 작업을 자동 추가해도 보류 안 함', () => {
+    const { root, row } = extracted({ screens: { 'approvals.html': { phase: 'P2' } }, rows: {} });
+    expect(row).toMatchObject({ phase: 'P2', tasks: ['T-P1-16'] }); // 함정 — 추적표만 보면 배정된 행
+    const s = record(root);
+    expect(s.totals).toMatchObject({ skipped: 1, deferred: 0 });
+    expect(s.verdict).toBe('실패');
+    expect(s.deferredOff).toMatch(/screens\.approvals\.html/);
+  });
+  it('[T-P1-20][TP120-02] 수정4-2 행 phase 만 · tasks 없음(화면에 tasks 있어도) → 행 · 화면 섞지 않음 → 보류 안 함', () => {
+    const { root, row } = extracted({ screens: { 'approvals.html': SCREEN_OK }, rows: { 'MS-approvals-1': { phase: 'P2' } } });
+    expect(row).toMatchObject({ phase: 'P2' });
+    expect(row.tasks).toContain('T-P2-205'); // 함정 — 생성기는 화면 tasks 로 메운다
+    const s = record(root);
+    expect(s.totals).toMatchObject({ skipped: 1, deferred: 0 });
+    expect(s.deferredOff).toMatch(/rows\.MS-approvals-1/);
+  });
+  it.each([
+    ['행', { screens: {}, rows: { 'MS-approvals-1': { phase: 'P2', tasks: ['T-P2-999'] } } }],
+    ['화면', { screens: { 'approvals.html': { phase: 'P2', tasks: ['T-P2-205', 'T-P9-01'] } }, rows: {} }],
+    ['묶음 이름', { screens: {}, rows: { 'MS-approvals-1': { phase: 'P2', tasks: ['P2:묶음'] } } }],
+  ])('[T-P1-20][TP120-02] 수정4-3 작업 목록에 없는 작업 ID(%s) → 보류 안 함', (_n, assign) => {
+    const { root } = extracted(assign);
+    const s = record(root);
+    expect(s.totals).toMatchObject({ skipped: 1, deferred: 0 });
+    expect(s.deferredOff).toMatch(/MS-approvals-1/);
+  });
+  it('[T-P1-20][TP120-02] 수정4 대조 — 행 항목 없이 화면 항목 하나에 phase · tasks 둘 다 → 보류 1 · 통과', () => {
+    const { root } = extracted({ screens: { 'approvals.html': SCREEN_OK }, rows: {} });
+    const s = record(root);
+    expect(s.totals).toMatchObject({ skipped: 0, deferred: 1 });
+    expect(s.verdict).toBe('통과');
+    expect(s.deferredOff).toBeNull();
+  });
+  /** 생성기만 실행 — 'cur' 는 지금 scripts, 'main' 은 main 과의 갈림점 scripts. 종료 코드 · 출력은 그대로 돌려준다 */
+  const extractIn = (assign: Assign, which: 'cur' | 'main') => {
+    const root = mkdtempSync(join(tmpdir(), `neodb-ext-${which}-`));
+    roots.push(root);
+    seed(root, assign, (f) => (which === 'cur' ? readFileSync(join(SCRIPTS, f), 'utf8') : gitShow(`scripts/${f}`)));
+    return { root, res: spawnSync(process.execPath, ['scripts/trace-extract.mjs'], { cwd: root, encoding: 'utf8' }) };
+  };
+  /** 오류 출력에서 오류 이름 · 메시지 줄(경로가 든 스택 줄은 임시 폴더마다 달라 비교하지 않는다) */
+  const errorLine = (stderr: string) => stderr.split(/\r?\n/).find((l) => /^\w*Error\b/.test(l)) ?? '';
+  it.each([['숫자', 5], ['객체', { a: 'T-P2-205' }]])('[T-P1-20][TP120-06] 수정4-4 tasks 가 %s → trace:extract 는 main 과 같은 오류(종료 코드 · 메시지) · 추적표를 쓰지 않음', (_n, tasks) => {
+    const assign = { screens: {}, rows: { 'MS-approvals-1': { phase: 'P2', tasks } } };
+    const cur = extractIn(assign, 'cur');
+    const base = extractIn(assign, 'main');
+    expect(cur.res.status).not.toBe(0);
+    expect(cur.res.status).toBe(base.res.status);
+    expect(errorLine(cur.res.stderr)).toMatch(/not iterable/);
+    expect(errorLine(cur.res.stderr)).toBe(errorLine(base.res.stderr));
+    expect(cur.res.stdout).toBe(base.res.stdout);
+    expect(existsSync(join(cur.root, 'docs', 'impl', 'trace', 'requirements.json'))).toBe(false);
+  });
+  it.each([['숫자', 5], ['객체', { a: 'T-P2-205' }]])('[T-P1-20][TP120-06] 수정4-4 tasks 가 %s → test:record 는 지문이 맞아도 보류 안 함(건너뜀 · 이유)', (_n, tasks) => {
+    const { root } = extracted({ screens: { 'approvals.html': SCREEN_OK }, rows: { 'MS-approvals-1': ROW_OK } });
+    // 원본만 무효로 바꾸고 추적표 · 실행 지문을 새 원본에 맞춘다(생성기는 이 입력에서 멈추므로 지문이 맞는 추적표는 손으로 만든 것뿐)
+    writeFileSync(join(root, 'docs', 'impl', 'trace', 'assign.json'), JSON.stringify({ note: 'n', screens: { 'approvals.html': SCREEN_OK }, rows: { 'MS-approvals-1': { phase: 'P2', tasks } } }));
+    const hash = inputsHash(root);
+    const rq = join(root, 'docs', 'impl', 'trace', 'requirements.json');
+    writeFileSync(rq, JSON.stringify({ ...JSON.parse(readFileSync(rq, 'utf8')), inputsHash: hash }));
+    const mf = join(root, '.trace', 'runs', '2026-12-06T06-30-00-000Z', 'meta.json');
+    writeFileSync(mf, JSON.stringify({ ...JSON.parse(readFileSync(mf, 'utf8')), inputsHash: hash }));
+    const s = record(root);
+    expect(s.totals).toMatchObject({ skipped: 1, deferred: 0 });
+    expect(s.verdict).toBe('실패');
+    expect(s.deferredOff).toMatch(/rows\.MS-approvals-1/);
+  });
+  it.each([
+    ['행 · 화면 둘 다', { screens: { 'approvals.html': { phase: 'P2' } }, rows: { 'MS-approvals-1': { phase: 'P2', tasks: ['T-P2-205'], note: 'x' } } }],
+    ['화면만', { screens: { 'approvals.html': SCREEN_OK }, rows: {} }],
+    ['tasks 가 문자열', { screens: {}, rows: { 'MS-approvals-1': { phase: 'P3', tasks: 'T-P2-205' } } }],
+  ])('[T-P1-20][TP120-06] 수정4-5 같은 정상 입력(%s)에서 main 과 수정본의 requirements.json · 출력 · 종료 코드가 같다(회귀)', (_n, assign) => {
+    const cur = extractIn(assign, 'cur');
+    const base = extractIn(assign, 'main');
+    expect(cur.res.status, cur.res.stderr).toBe(0);
+    expect(cur.res.status).toBe(base.res.status);
+    expect(cur.res.stdout).toBe(base.res.stdout);
+    expect(cur.res.stderr).toBe(base.res.stderr);
+    const out = (r: string) => readFileSync(join(r, 'docs', 'impl', 'trace', 'requirements.json'));
+    expect(out(cur.root).equals(out(base.root))).toBe(true);
+  });
+  it('[T-P1-20][TP120-02] assignBasisOf — 행 항목 우선(섞지 않음) · phase · tasks 둘 다 명시 · 작업 목록의 ID 만 · 상속 속성은 항목이 아니다', () => {
+    const T = new Set(['T-P2-205', 'T-P1-16']);
+    const a = { screens: { s: SCREEN_OK, p: { phase: 'P2' } }, rows: { ok: ROW_OK, num: 1, note: { note: 'x' }, half: { phase: 'P2' }, ghost: { phase: 'P2', tasks: ['T-X-1'] }, sp: { phase: 'P2', tasks: [' T-P2-205'] } } };
+    expect(assignBasisOf(a, 'ok', 'p', T)).toEqual({ phase: 'P2', tasks: ['T-P2-205'] });
+    expect(assignBasisOf(a, 'none', 's', T)).toEqual({ phase: 'P2', tasks: ['T-P2-205'] });
+    for (const [id, sc] of [['num', 's'], ['note', 's'], ['half', 's'], ['ghost', 's'], ['sp', 's'], ['none', 'p'], ['none', undefined], ['toString', undefined], ['none', 'toString']]) {
+      const b = assignBasisOf(a, id, sc, T);
+      expect(b.problem, `${id}/${sc}`).toBeTruthy();
+      expect(b.tasks, `${id}/${sc}`).toEqual([]);
+    }
+    expect(assignBasisOf(a, 'ok', undefined, null).problem).toBeTruthy(); // 작업 목록을 못 읽으면 근거 없음
   });
 });
