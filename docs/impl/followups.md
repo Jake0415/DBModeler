@@ -260,5 +260,6 @@
 | F-254 | T-P1-18b 재리뷰 2(TP118B-10 중간) | 2026-12-06 | 중간(도구) | scripts/scan-verdict-lib.mjs:221 · scripts/test/scan-verdict.test.ts:129 | makeExceptions를 직접 호출할 때 expected를 생략하면 받은 결과로 대상 목록을 만들어 누락을 못 잡는다(운영 CLI는 검증된 결과만 넘김) | 다음 infra 작업: 직접 호출에도 선언 대상 목록 필수 | 열림 |
 | F-255 | T-P1-20 리뷰(TP120-05 중간) | 2026-12-06 | 중간(도구) | scripts/trace-test.mjs:38 | git check-ignore가 비정상 종료해도 stdout을 써서 변경 후보를 뺀다 | 다음 도구 작업: 종료 0 · 1만 쓰고, 오류면 후보 전체를 남김 | 열림 |
 | F-256 | T-P1-18b 수정 4 G1 | 2026-12-06 | 낮음(불안정) | packages/db audit-partition 시험 ‘동시 호출도 한 번만 만든다’ | 전체 통합 실행에서 1회 실패했고, 그 파일만 다시 돌리면 12/12 통과(부하 · 동시성 의심) | 다음 db 작업: 재현 조건 확인 · 잠금 대기 또는 시간 여유 | 열림 |
+| F-257 | T-P1-18b 재리뷰 4(TP118B-09 잔여 · 12 · 13) · D-024 | 2026-12-06 | 중간(도구) | scripts/scan-verdict-lib.mjs:140 · 146 · 215 | ① 한 보고서 안 출처 칸끼리(manifestDigest ↔ repoDigests · tags) 일관성 검사 없음 ② docker.io/library 저장소 이름 정규화 없음(거짓 거부) ③ 판정 함수 직접 호출 시 expected 대상 검증 없음 ④ source 없는 보고서를 미실행으로 할지 | 다음 infra 작업: 출처 칸 일관성 · 이름 정규화 · 직접 호출 검증 · source 필수 여부(F-254 · F-253과 묶음) | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
