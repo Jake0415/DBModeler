@@ -236,7 +236,7 @@
 | F-230 | T-P1-19 재리뷰 1 TP119-07 | 2026-12-04 재리뷰(Codex) | 중간(보안) | scripts/prod-edge-lib.mjs:205 | ⑩이 301 Location을 기대 주소와 대조하기 전에 그 주소로 요청(인증서 검증 끔) — 점검 대상은 로컬이지만 순서가 거꾸로 | 다음 계약(infra) 작업: 기대 주소와 같을 때만 후속 요청 | 열림 |
 | F-231 | T-P1-19 재리뷰 1 TP119-08 | 2026-12-04 재리뷰(Codex) | 중간(보안) | infra/nginx/nginx.conf:56 | limit_req 공유 영역 포화 시 기존 IP 상태 퇴거 → 설계 03 §4 ‘60초당 10회’ 상한이 깨질 수 있음 | 운영 리허설 T-P1-15 · 인프라 문서: 상한이 성립하는 영역 용량 조건 명시 · 포화 감시(필요하면 api 쪽 계정별 잠금과 함께 판단) | 열림 |
 | F-232 | T-P1-09 재리뷰 4 TP109-20 | 2026-12-04 재리뷰(Codex) · D-012 | 중간(보안) | apps/web/src/pages/settings/useUsers.ts:45 · SettingsPage.tsx:72 · UserPanel.tsx:165 | 목록 401 수신 뒤 보관소 폐기가 렌더 반영 뒤라, 그 사이 도착한 등록 성공(같은 관리자 · 유효 세션에서 보낸 요청)이 알림 · 목록 캐시 · 창에 다음 목록 응답까지 반영될 수 있음 | 다음 설정 · 계정 FE 작업: 쿼리 오류 콜백에서 세션 오류 즉시 폐기 + 시험 | 열림 |
-| F-233 | T-P1-01b 구현 보고 | 2026-12-04 구현 보고 | 낮음(도구) | scripts/trace-test.mjs(실행 중 변경 감시) | 앞 실행이 남긴 test-results/<한글 이름> 폴더를 Playwright가 지우면 changedDuringRun=true로 잡혀 첫 test:record 판정 실패(test-results/는 .gitignore 대상인데 git check-ignore가 한글 경로를 판정 못 함 — core.quotepath 의심). 산출물 정리 뒤 재실행하면 통과 | 다음 계약 작업: 감시 대상에서 무시 경로를 -z · quotepath 끔으로 판정 + 한글 경로 시험 | T-P1-19 진행 중 |
+| F-233 | T-P1-01b 구현 보고 | 2026-12-04 구현 보고 | 낮음(도구) | scripts/trace-test.mjs(실행 중 변경 감시) | 앞 실행이 남긴 test-results/<한글 이름> 폴더를 Playwright가 지우면 changedDuringRun=true로 잡혀 첫 test:record 판정 실패(test-results/는 .gitignore 대상인데 git check-ignore가 한글 경로를 판정 못 함 — core.quotepath 의심). 산출물 정리 뒤 재실행하면 통과 | 다음 계약 작업: 감시 대상에서 무시 경로를 -z · quotepath 끔으로 판정 + 한글 경로 시험 | T-P1-20 진행 중 |
 | F-234 | T-P1-01b 재리뷰 2 TP101B-09 | 2026-12-06 재리뷰(Codex) | 중간 | scripts/ci-e2e-lib.mjs(정리 단계) | 이번 실행 자손 종료에 쓰는 taskkill의 종료 코드를 확인하지 않아 종료 실패가 ‘정리됨’으로 보고될 수 있다. 종료 코드 · 남은 점유 재확인으로 판정. | 열림 |
 | F-235 | T-P1-01b 재리뷰 2 TP101B-10 | 2026-12-06 재리뷰(Codex) | 중간 | scripts/trace-check.mjs isAssignedRow | 작업 목록(01-task-list)에 없는 작업 ID도 ‘배정됨’으로 허용한다. 등록된 작업 ID만 허용하도록. | 열림 |
 | F-236 | T-P1-01b 수정 2(ab98628 가져오기 빠짐) | 2026-12-06 조정자 | 낮음(도구) | scripts/trace-check.mjs | 가져오기가 빠져도 단위 시험이 못 잡았다 — trace-check를 실제로 실행하는 시험(작은 표본 requirements로 --gate start · end)을 추가. | 열림 |
@@ -254,8 +254,10 @@
 | F-248 | D-016(Q-5) 호스팅 CI | 2026-12-06 조정자 | 사람 몫 — 가입 · 결제 · 사내 개발망 CI 구축. 생기면 `npm ci && npm run ci && npm run ci:e2e` 설정 파일 하나 추가 | 열림 |
 | F-249 | D-020(D-8) 묶음 서명 키 | 2026-12-06 조정자 | 사람 몫 — openssl 서명 키 쌍 발급 · 오프라인 보관 · 교체 주체 지정. **출고 전 필수**(NEODB_REQUIRE_SIGNATURE=1) | 열림 |
 | F-250 | D-021(FB-9) 행안부 진단 양식 원본 | 2026-12-06 조정자 | 고객 자료 — 원본이 오면 R3 산출물의 자리 양식 배치 · 열 이름 교체 | 열림 |
-| F-251 | T-P1-13 통합 확인 보고 | 2026-12-06 | 낮음(도구) | scripts/test-record(판정) | 허용 MS fixme(75건)를 건너뜀으로 세어 실패 0 · 러너 종료 0인 실행도 판정 '실패'로 표시된다 | 다음 계약 작업: 허용 fixme를 별도 칸으로 세고 판정에서 제외(근거 목록 대조) | T-P1-19 진행 중 |
+| F-251 | T-P1-13 통합 확인 보고 | 2026-12-06 | 낮음(도구) | scripts/test-record(판정) | 허용 MS fixme(75건)를 건너뜀으로 세어 실패 0 · 러너 종료 0인 실행도 판정 '실패'로 표시된다 | 다음 계약 작업: 허용 fixme를 별도 칸으로 세고 판정에서 제외(근거 목록 대조) | T-P1-20 진행 중 |
 | F-252 | T-P1-13 통합 리뷰(TP113I-01 중간 · 02 낮음) | 2026-12-06 | 중간(시험) | e2e/fixtures/scenario-db-fingerprint.spec.ts:11 · playwright.config.ts:54 | ① 지문 회귀 시험이 DATABASE_URL 대상 검증 없이 UPDATE(롤백) — 다른 DB를 가리키면 그 DB 행을 잠금 ② 전역 워커 수 미지정 주석이 workers: 1 설정과 모순 | 다음 e2e 작업: UPDATE 전에 시험 DB 대상 검증(기존 가드) 재사용 · 주석 정리 | 열림 |
 | F-253 | T-P1-18b 리뷰(TP118B-04 · 05 중간) | 2026-12-06 | 중간(도구) | scripts/scan-verdict-lib.mjs:35 · scripts/scan-images.mjs:72 | ① Date.parse가 2027-02-29 같은 없는 날짜를 다음 달로 보정해 만료일 검사를 통과 ② 엄격 모드도 예외 파일을 파싱해 YAML 오류로 실패할 수 있음 | 다음 infra 작업: 날짜 되돌림 비교 · 엄격 모드에서 예외 읽기 생략 | 열림 |
+| F-254 | T-P1-18b 재리뷰 2(TP118B-10 중간) | 2026-12-06 | 중간(도구) | scripts/scan-verdict-lib.mjs:221 · scripts/test/scan-verdict.test.ts:129 | makeExceptions를 직접 호출할 때 expected를 생략하면 받은 결과로 대상 목록을 만들어 누락을 못 잡는다(운영 CLI는 검증된 결과만 넘김) | 다음 infra 작업: 직접 호출에도 선언 대상 목록 필수 | 열림 |
+| F-255 | T-P1-20 리뷰(TP120-05 중간) | 2026-12-06 | 중간(도구) | scripts/trace-test.mjs:38 | git check-ignore가 비정상 종료해도 stdout을 써서 변경 후보를 뺀다 | 다음 도구 작업: 종료 0 · 1만 쓰고, 오류면 후보 전체를 남김 | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
