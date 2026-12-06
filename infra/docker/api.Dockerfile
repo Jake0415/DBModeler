@@ -56,6 +56,14 @@ RUN npm ci --omit=dev --ignore-scripts --workspace=@neodb/api \
 FROM base AS runtime
 ENV NODE_ENV=production \
     API_PORT=4310
+# [임시 — D-019 덧붙임 · T-P1-18b] Debian openssl 계열만 3.5.10-1~deb13u1 이상으로 올린다(고칠 판이 있는 고위험 CVE — grype DB 2026-12-05).
+#   기반 이미지 다이제스트는 아직 이 판을 담지 않았다(2026-12-06 imagetools 확인 — 같은 다이제스트). 다른 패키지는 올리지 않는다(--only-upgrade · 이름 지정).
+#   지울 조건: 기반 이미지(위 FROM 다이제스트)를 openssl 3.5.10-1~deb13u1 이상이 든 판으로 갱신하면 이 RUN을 지운다.
+#   빌드 때 Debian 저장소에 접속한다 — 오프라인 빌드 서버에서는 이 층을 미리 빌드한 이미지로 반입한다.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends --only-upgrade libssl3t64 openssl openssl-provider-legacy \
+ && for p in libssl3t64 openssl openssl-provider-legacy; do v=$(dpkg-query -W -f='${Version}' "$p" 2>/dev/null) || continue; [ -n "$v" ] || continue; dpkg --compare-versions "$v" ge 3.5.10-1~deb13u1 || { echo "$p $v < 3.5.10-1~deb13u1" >&2; exit 1; }; done \
+ && rm -rf /var/lib/apt/lists/*
 # 실행 이미지에는 패키지 관리자를 두지 않는다(npm · corepack · yarn — 실행에 쓰이지 않고 스캔 대상만 늘린다).
 # 업로드 볼륨 자리 /data/files는 실행 UID 소유로 미리 만든다 — 이름 있는 볼륨이 처음 붙을 때 이 소유가 따라온다.
 RUN rm -rf /usr/local/lib/node_modules /opt/yarn-* \

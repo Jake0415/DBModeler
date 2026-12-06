@@ -10,6 +10,14 @@
 
 FROM postgres:18.7@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
 
+# [임시 — D-019 덧붙임 · T-P1-18b] Debian openssl 계열만 3.5.10-1~deb13u1 이상으로 올린다(고칠 판이 있는 고위험 CVE — grype DB 2026-12-05).
+#   기반 이미지 다이제스트는 아직 이 판을 담지 않았다(2026-12-06 imagetools 확인 — 같은 다이제스트). 다른 패키지는 올리지 않는다(--only-upgrade · 이름 지정).
+#   지울 조건: 기반 이미지(위 FROM 다이제스트)를 openssl 3.5.10-1~deb13u1 이상이 든 판으로 갱신하면 이 RUN을 지운다.
+#   빌드 때 Debian 저장소에 접속한다 — 오프라인 빌드 서버에서는 이 층을 미리 빌드한 이미지로 반입한다.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends --only-upgrade libssl3t64 openssl openssl-provider-legacy \
+ && for p in libssl3t64 openssl openssl-provider-legacy; do v=$(dpkg-query -W -f='${Version}' "$p" 2>/dev/null) || continue; [ -n "$v" ] || continue; dpkg --compare-versions "$v" ge 3.5.10-1~deb13u1 || { echo "$p $v < 3.5.10-1~deb13u1" >&2; exit 1; }; done \
+ && rm -rf /var/lib/apt/lists/*
 COPY --chmod=0644 infra/postgres/initdb/10-roles.sql infra/postgres/initdb/20-database.sql /docker-entrypoint-initdb.d/
 # 실행 권한을 주지 않는다 — 공식 진입점이 소싱해야 export한 값이 다음 psql에 보인다
 COPY --chmod=0644 infra/docker/postgres/00-neodb-role-secrets.sh infra/docker/postgres/15-neodb-role-secrets-unset.sh /docker-entrypoint-initdb.d/
