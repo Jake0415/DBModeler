@@ -6,12 +6,14 @@
 // 첫 DB 변경(docker exec SQL)은 위 확인이 모두 끝난 뒤에만. 만들거나 지우는 DB 는 허용 목록(neodb_gate · neodb_gate_tpl)만 —
 // 개발 DB 'neodb' · worktree DB(neodb_<작업>_<해시>)는 이름부터 거부한다. 비밀번호가 든 주소는 출력하지 않고, 명령 출력은 가린 뒤 보인다(TP111A-03).
 // F-184(T-P1-11c): 게시 주소+포트 함께 대조 · db:seed:test 대상 조건 사전 검사 · 여러 줄 · 색 코드 출력 가림(못 가리면 그 줄 생략) · 백업 뒤 교체 직전 .env 재확인.
+// T-P1-13s: neodb_gate 복제 직후 시험 계정 중 임시 비밀번호 계정(tdatmp)만 기한을 지금 + TEMP_PASSWORD_HOURS 로 새로 고친다(tempPwRefreshSql — 시험 DB 이름만).
 // 종료 코드: 0 성공 · 2 인자 · 실행 거부(아무것도 바꾸지 않음) · 1 실행 실패(npm 단계 실패는 그 명령의 종료 코드 — 단 2 는 거부 전용이라 1).
 import { spawnSync } from 'node:child_process';
 import { readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { parseEnv } from 'node:util';
 import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 export const GATE_DB = 'neodb_gate';
 export const GATE_TEMPLATE_DB = 'neodb_gate_tpl';
@@ -24,6 +26,57 @@ export const MAIN_REF = 'refs/heads/main';
 export const DB_USERS = { DATABASE_URL: 'neodb_app', DATABASE_OWNER_URL: DB_OWNER };
 export const LOCAL_HOSTS = ['localhost', '127.0.0.1', '::1'];
 const URL_KEYS = ['DATABASE_URL', 'DATABASE_OWNER_URL'];
+
+// ── 시험 DB 임시 비밀번호 기한 새로 고침(T-P1-13s) ─────────────────────────────────────────────
+// TEMPLATE(시드 시각 기준 24시간)에서 복제한 DB 는 스냅샷 하루 뒤부터 tdatmp 로그인이 401 이다 — 복제 직후 기한만 지금 기준으로 다시.
+// 시험 DB 전용: 대상은 neodb_<소문자 · 숫자 · _>(개발 DB neodb · TEMPLATE _tpl 거부) · 시드가 만든 시험 계정(메일 @test.localhost)
+// 중 정의(@neodb/domain TEST_ACCOUNTS)에서 pwTemp 인 계정 · 지금 임시 비밀번호 상태인 행의 pw_temp_until 한 열만. 보안 약화 아님(운영 경로 없음).
+export const TEST_MAIL_DOMAIN = '@test.localhost'; // packages/db/src/test-accounts.ts 와 같은 시드 계정 표시
+const TEST_DB_RE = /^neodb_[a-z0-9_]+$/;
+const TEST_ID_RE = /^[a-z][a-z0-9]{1,19}$/;
+const TEMP_HOURS_MAX = 24 * 30;
+const LIB_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+/**
+ * 기한 새로 고침 계획 — 시험 계정 정의 · 임시 비밀번호 기한을 이 체크아웃의 @neodb/domain 소스에서 읽는다(빌드 불필요).
+ * 따로 띄운 node(26 — 타입 지우기)로 읽는다: Playwright fixture 안에서는 변환기가 .ts 동적 import 를 CommonJS 로 바꿔 실패한다.
+ */
+export async function loadTempPwPlan(root = LIB_ROOT, run = spawnSync) {
+  const src = (f) => pathToFileURL(path.join(root, 'packages', 'domain', 'src', f)).href;
+  const code = [
+    `const { TEST_ACCOUNTS } = await import(${JSON.stringify(src('test-accounts.ts'))});`,
+    `const { TEMP_PASSWORD_HOURS } = await import(${JSON.stringify(src('password.ts'))});`,
+    'process.stdout.write(JSON.stringify({ ids: TEST_ACCOUNTS.filter((a) => a.pwTemp).map((a) => a.id), hours: TEMP_PASSWORD_HOURS }));',
+  ].join(';');
+  const r = run(process.execPath, ['--input-type=module', '--no-warnings', '-e', code], { encoding: 'utf8', windowsHide: true, timeout: 30000 });
+  if (r.error || r.status !== 0) throw new Error(`node 종료 코드 ${r.status ?? '-'}${r.error ? ` · ${r.error.message}` : ''}${r.stderr ? ` — ${String(r.stderr).trim().split(/\r?\n/)[0]}` : ''}`);
+  return JSON.parse(String(r.stdout));
+}
+
+/** 시험 DB 의 임시 비밀번호 기한 새로 고침 SQL(바뀐 ID 를 RETURNING) — 시험 DB 이름 · 계획이 아니면 던진다 */
+export function tempPwRefreshSql(db, plan) {
+  if (typeof db !== 'string' || !TEST_DB_RE.test(db) || db.endsWith('_tpl')) throw new Error(`임시 비밀번호 기한 새로 고침은 시험 DB(neodb_*)만 — 대상 ${JSON.stringify(String(db ?? '')).slice(0, 80)} 거부(개발 DB neodb · TEMPLATE 은 건드리지 않는다)`);
+  const ids = plan?.ids;
+  const hours = plan?.hours;
+  if (!Array.isArray(ids) || !ids.length || ids.some((id) => typeof id !== 'string' || !TEST_ID_RE.test(id))) throw new Error('임시 비밀번호 기한 새로 고침 계획이 잘못됐다 — 시험 계정 ID 목록');
+  if (!Number.isInteger(hours) || hours < 1 || hours > TEMP_HOURS_MAX) throw new Error(`임시 비밀번호 기한 새로 고침 계획이 잘못됐다 — 기한(시간) ${String(hours)}`);
+  return `UPDATE iam.users SET pw_temp_until = clock_timestamp() + make_interval(hours => ${hours}) WHERE id IN (${ids.map((id) => `'${id}'`).join(', ')}) AND pw_temp AND lower(mail) LIKE '%${TEST_MAIL_DOMAIN}' RETURNING id`;
+}
+
+/** 새로 고침 실행(슈퍼유저 psql -tA) — { ok, r, refreshed, missing }. 정의보다 적게 바뀌면 missing(TEMPLATE 에서 이미 바꾼 계정) */
+export function runTempPwRefresh(exec, db, plan) {
+  const r = exec('docker', psqlArgs(db, ['-tA', '-c', tempPwRefreshSql(db, plan)]), {});
+  if (r.code !== 0) return { ok: false, r };
+  const refreshed = String(r.stdout ?? '').split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
+  return { ok: true, r, refreshed, missing: plan.ids.filter((id) => !refreshed.includes(id)) };
+}
+
+/** 새로 고침 결과 줄 — reset · prepare 가 같은 글 */
+export function tempPwRefreshLines(db, plan, res) {
+  const lines = { log: [`  임시 비밀번호 기한 새로 고침: ${res.refreshed.join(', ') || '(없음)'} (${plan.hours}시간, 시험 DB ${db})`], error: [] };
+  if (res.missing.length) lines.error.push(`  경고: 임시 비밀번호 상태가 아닌 시험 계정: ${res.missing.join(', ')} — TEMPLATE 을 만들 때 이미 바꾼 것. 시드부터 다시(worktree-env.ps1 -Seed -TestAccounts 뒤 --snapshot)`);
+  return lines;
+}
 
 export const USAGE = [
   '사용법: npm run e2e:db:prepare [-- --dry-run] [-- --write-env]',
@@ -286,6 +339,8 @@ export function buildSteps(tpl = GATE_TEMPLATE_DB, gate = GATE_DB) {
     { id: 'create-gate', title: `관문 DB ${gate} 를 ${tpl} 에서 복제`, kind: 'sql', sql: `CREATE DATABASE ${q(gate)} TEMPLATE ${q(tpl)} OWNER ${DB_OWNER}` },
     // DB 단위 권한(CONNECT 등)은 TEMPLATE 복제로 따라오지 않는다 — 같은 SQL 을 관문 DB 에도
     { id: 'db-sql-gate', title: `${gate} 에 20-database.sql 적용(DB 접속 권한 — 복제로 따라오지 않음)`, kind: 'sql-file', db: gate },
+    // T-P1-13s: 복제한 관문 DB 에서만 — 시험 계정 중 임시 비밀번호 계정의 기한을 지금 + TEMP_PASSWORD_HOURS 로(TEMPLATE 은 그대로)
+    { id: 'refresh-temp-gate', title: `${gate} 의 시험 계정 임시 비밀번호 기한을 지금 기준으로 새로 고침(@neodb/domain TEMP_PASSWORD_HOURS)`, kind: 'temp-refresh', db: gate },
   ];
 }
 
@@ -333,6 +388,8 @@ export async function runPrepare(argv, deps) {
   if (args.writeEnv) {
     try { envPlan = rewriteEnvText(envText, GATE_DB); } catch (e) { error(`--write-env 거부: ${e.message}. 아무것도 바꾸지 않았다.`); return 2; }
   }
+  let tempPw;
+  try { tempPw = await (deps.loadTempPwPlan ?? loadTempPwPlan)(); tempPwRefreshSql(GATE_DB, tempPw); } catch (e) { error(`시험 계정 정의(@neodb/domain)를 읽지 못했다 — ${e?.message ?? e}. 아무것도 바꾸지 않았다.`); return 1; }
   let parse;
   try { parse = deps.loadPgParse(); } catch { error('접속 대상 확인 불가 — pg-connection-string 을 찾지 못했다(main 에서 npm install). 아무것도 바꾸지 않았다.'); return 2; }
 
@@ -370,6 +427,12 @@ export async function runPrepare(argv, deps) {
     } else if (s.kind === 'sql') {
       const r = exec('docker', psqlArgs('postgres', ['-c', s.sql]), {});
       if (r.code !== 0) return fail(s, r);
+    } else if (s.kind === 'temp-refresh') {
+      const res = runTempPwRefresh(exec, assertAllowedDb(s.db), tempPw);
+      if (!res.ok) return fail(s, res.r);
+      const lines = tempPwRefreshLines(s.db, tempPw, res);
+      lines.log.forEach((l) => log(l));
+      lines.error.forEach((l) => error(l));
     } else if (s.kind === 'sql-file') {
       const dst = `/tmp/neodb-gate-20-database-${assertAllowedDb(s.db)}.sql`;
       const c = exec('docker', ['cp', deps.sqlFile, `${CONTAINER}:${dst}`], {});

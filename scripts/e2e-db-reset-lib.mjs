@@ -4,6 +4,8 @@
 //                표시 풀고 DROP … WITH (FORCE) → 새 사본을 _tpl 로 이름 바꾸고 표시(TP111C-04 — 복제가 실패하면 기존 TEMPLATE 은 그대로).
 //   (인수 없음): <DB> 를 DROP … WITH (FORCE) → CREATE DATABASE <DB> TEMPLATE <DB>_tpl OWNER neodb_owner → 20-database.sql(DB 단위 권한 — 복제로 따라오지 않음).
 //                TEMPLATE 이 없으면 아무것도 지우지 않고 실패 + --snapshot 안내.
+//                → (T-P1-13s) 복제한 DB 에서 시험 계정 중 임시 비밀번호 계정(tdatmp)만 기한을 지금 + TEMP_PASSWORD_HOURS 로 새로 고침
+//                  (스냅샷 하루 뒤에도 tdatmp 로그인 가능 — 시험 DB 이름만 · pw_temp_until 한 열만, e2e-db-prepare-lib tempPwRefreshSql).
 //   --dry-run  : 대상 이름 · 실행할 SQL 만 출력(Docker 를 부르지 않음). 거부면 이유와 종료 2.
 // 안전장치(e2e-db-prepare-lib 재사용): GIT_* 를 지운 환경으로 스크립트 위치에서 git-dir ≠ git-common-dir 이면 worktree.
 //   worktree = scripts/worktree-env.ps1 배정 기록(<git 공용 디렉터리>/neodb-worktrees.json)의 이 worktree DB 와 .env 두 주소의 DB 가 같을 때 그 DB · _tpl 만.
@@ -16,7 +18,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseEnv } from 'node:util';
 import {
-  CONTAINER, DB_OWNER, DB_USERS, GATE_DB, LOCAL_HOSTS, checkDbTarget, gitEnv, isWorktree, judgeCheckout, nodeDeps, psqlArgs, publishedBindings, redactSecrets,
+  CONTAINER, DB_OWNER, DB_USERS, GATE_DB, LOCAL_HOSTS, checkDbTarget, gitEnv, isWorktree, judgeCheckout, loadTempPwPlan, nodeDeps, psqlArgs, publishedBindings, redactSecrets,
+  runTempPwRefresh, tempPwRefreshLines, tempPwRefreshSql,
 } from './e2e-db-prepare-lib.mjs';
 
 export const TPL_SUFFIX = '_tpl';
@@ -115,7 +118,7 @@ export function assertResetDb(name, t) {
 }
 
 /** 할 일 목록 — 실행 · --dry-run 이 같은 목록을 쓴다 */
-export function resetSteps(t, { snapshot }) {
+export function resetSteps(t, { snapshot, tempPw }) {
   const q = (n) => `"${assertResetDb(n, t)}"`;
   const head = [
     { id: 'container', title: `개발 컨테이너 ${CONTAINER} 실행 중인지 확인`, kind: 'container' },
@@ -141,6 +144,8 @@ export function resetSteps(t, { snapshot }) {
   }
   // TP111C-04: DROP 뒤 단계가 실패하면 대상 DB 가 없거나 권한이 빠진 채 끝난다 — 남은 상태와 복구 명령을 오류에 적는다
   const redo = `원인을 고친 뒤 npm run e2e:db:reset 을 다시 실행한다(TEMPLATE ${t.tpl} 에서 ${t.db} 를 다시 만든다)`;
+  if (!tempPw) throw new Error('초기화 단계에는 임시 비밀번호 기한 새로 고침 계획(tempPw)이 있어야 한다');
+  const refreshSql = tempPwRefreshSql(assertResetDb(t.db, t), tempPw);
   return [...head,
     { id: 'need-template', title: `TEMPLATE ${t.tpl} 이 있는지 확인(없으면 --snapshot 먼저)`, kind: 'need-template' },
     { id: 'drop-db', title: `${t.db} 를 지운다(연결 중인 API 연결도 끊는다)`, kind: 'sql', sql: `DROP DATABASE IF EXISTS ${q(t.db)} WITH (FORCE)`,
@@ -149,6 +154,8 @@ export function resetSteps(t, { snapshot }) {
       state: `${t.db} 가 지워진 채다(API · 시나리오가 접속하지 못한다). TEMPLATE ${t.tpl} 은 그대로다. 복구: ${redo}` },
     { id: 'db-sql', title: `${t.db} 에 infra/postgres/initdb/20-database.sql 적용(DB 접속 권한 — 복제로 따라오지 않음)`, kind: 'sql-file', db: t.db,
       state: `${t.db} 는 다시 만들었지만 DB 접속 권한(20-database.sql)이 빠졌을 수 있다. TEMPLATE ${t.tpl} 은 그대로다. 복구: ${redo}` },
+    { id: 'refresh-temp-pw', title: `${t.db} 의 시험 계정 임시 비밀번호 기한을 지금 기준으로 새로 고침(${tempPw.ids.join(', ')} · ${tempPw.hours}시간)`, kind: 'temp-refresh', db: t.db, sql: refreshSql,
+      state: `${t.db} 는 다시 만들었지만 임시 비밀번호 기한은 TEMPLATE 그대로다(지났으면 ${tempPw.ids.join(', ')} 로그인 401). 복구: ${redo}` },
   ];
 }
 
@@ -205,7 +212,14 @@ async function resetCore(argv, deps) {
     return { code: 2 };
   }
   const t = j.targets;
-  const steps = resetSteps(t, { snapshot: args.snapshot });
+  let tempPw;
+  if (!args.snapshot) {
+    try { tempPw = await (deps.loadTempPwPlan ?? loadTempPwPlan)(); tempPwRefreshSql(t.db, tempPw); } catch (e) {
+      error(`e2e:db:reset ${what} — 시험 계정 정의(@neodb/domain)를 읽지 못했다(${e?.message ?? e}). 아무것도 바꾸지 않았다.`);
+      return { code: 1 };
+    }
+  }
+  const steps = resetSteps(t, { snapshot: args.snapshot, tempPw });
   if (args.dryRun) {
     log(`e2e:db:reset ${what} --dry-run — 할 일만 출력한다(DB · Docker 를 건드리지 않음)`);
     log(`  대상: ${t.db} · TEMPLATE ${t.tpl} (${j.worktree ? 'worktree — 배정 기록과 .env 일치' : 'main 관문 DB'})`);
@@ -264,6 +278,12 @@ async function resetCore(argv, deps) {
         if (n < CREATE_TRIES) await (deps.sleep ?? (async () => {}))(300 * n);
       }
       if (r.code !== 0) return fail(s, r);
+    } else if (s.kind === 'temp-refresh') {
+      const res = runTempPwRefresh(exec, assertResetDb(s.db, t), tempPw);
+      if (!res.ok) return fail(s, res.r);
+      const lines = tempPwRefreshLines(s.db, tempPw, res);
+      lines.log.forEach((l) => log(l));
+      lines.error.forEach((l) => error(l));
     } else if (s.kind === 'sql') {
       const r = psql('postgres', ['-c', s.sql]);
       if (r.code !== 0) return fail(s, r);

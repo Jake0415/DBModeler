@@ -1,5 +1,5 @@
 import { hash } from '@node-rs/argon2';
-import { TEST_ACCOUNTS } from '@neodb/domain';
+import { TEMP_PASSWORD_HOURS, TEST_ACCOUNTS } from '@neodb/domain';
 import { and, inArray, sql } from 'drizzle-orm';
 import { createDb, describeDbTarget, ownerDbUrl } from './index.js';
 import { ownerPreflight } from './roles.js';
@@ -79,6 +79,7 @@ export async function seedTestAccounts({ url, password, assertTarget = assertDev
           name: a.name,
           company: a.kind === 'out' ? '(주)시험정보' : a.kind === 'aud' ? '(주)시험감리' : '시험기관',
           org: '시험',
+          phone: a.phone,
           mail: `${a.id}${TEST_MAIL_DOMAIN}`,
           status: a.status ?? 'active',
           kind: a.kind ?? 'in',
@@ -86,7 +87,7 @@ export async function seedTestAccounts({ url, password, assertTarget = assertDev
           until: a.untilDays === undefined ? null : ymd(a.untilDays),
           pwHash,
           pwTemp: a.pwTemp ?? false,
-          pwTempUntil: a.pwTemp ? new Date(now.getTime() + 24 * 3600 * 1000) : null, // 사양: 24시간
+          pwTempUntil: a.pwTemp ? new Date(now.getTime() + TEMP_PASSWORD_HOURS * 3600 * 1000) : null, // 사양: TEMP_PASSWORD_HOURS(24시간)
           pwAt: now,
         });
         if (a.roles.length) await tx.insert(userRoles).values(a.roles.map((role) => ({ userId: a.id, role })));

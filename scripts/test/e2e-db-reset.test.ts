@@ -28,7 +28,7 @@ const regText = (db = WT) => `\uFEFF${JSON.stringify({ [REG_KEY]: { name: 'Jake/
 const slash = (p: string) => p.split(String.fromCharCode(92)).join('/');
 
 type Call = { cmd: string; args: string[] };
-type Over = { worktree?: boolean; env?: string | null; reg?: string | null; tplExists?: boolean; failOn?: (c: Call) => boolean; ports?: string; createFails?: number; procEnv?: Record<string, string>; branch?: string | null; exists?: Record<string, boolean> };
+type Over = { refreshed?: string; tempPlan?: () => Promise<unknown>; worktree?: boolean; env?: string | null; reg?: string | null; tplExists?: boolean; failOn?: (c: Call) => boolean; ports?: string; createFails?: number; procEnv?: Record<string, string>; branch?: string | null; exists?: Record<string, boolean> };
 function harness(over: Over = {}) {
   const calls: Call[] = [];
   const out: string[] = [];
@@ -61,6 +61,7 @@ function harness(over: Over = {}) {
       const has = over.exists?.[name] ?? (name.endsWith('_new') ? false : name.endsWith(TPL_SUFFIX) ? over.tplExists !== false : true);
       return { code: 0, stdout: has ? '1\n' : '', stderr: '' };
     }
+    if (cmd === 'docker' && sql.includes('UPDATE iam.users')) return { code: 0, stdout: over.refreshed ?? 'tdatmp\n', stderr: '' };
     if (cmd === 'docker' && /CREATE DATABASE .* TEMPLATE/.test(sql) && createFails > 0) { createFails--; return { code: 1, stdout: '', stderr: 'source database "x" is being accessed by other users' }; }
     return { code: 0, stdout: '', stderr: '' };
   };
@@ -71,6 +72,7 @@ function harness(over: Over = {}) {
     log: (s: string) => out.push(s), error: (s: string) => err.push(s),
     sqlFile: 'C:/wt/t-x/infra/postgres/initdb/20-database.sql',
     sleep: async () => {},
+    ...(over.tempPlan ? { loadTempPwPlan: over.tempPlan } : {}),
   };
   const sqls = () => calls.filter((c) => c.cmd === 'docker' && c.args.includes('psql')).map((c) => c.args.join(' '));
   const changes = () => sqls().filter((s) => /DROP DATABASE|CREATE DATABASE|ALTER DATABASE|-f /.test(s));
@@ -141,10 +143,73 @@ describe('e2e:db:reset — 판정 함수', () => {
   it('단계: 스냅샷 = TEMPLATE 새로(있으면 표시 풀고 지움) → 원본 연결 끊고 복제 → TEMPLATE 표시 / 초기화 = TEMPLATE 확인 → DROP … WITH (FORCE) → 복제 → 20-database.sql', () => {
     const t = { ok: true, db: WT, tpl: `${WT}_tpl`, stage: `${WT}_new`, reasons: [] };
     expect(resetSteps(t, { snapshot: true }).map((s: { id: string }) => s.id)).toEqual(['container', 'check-targets', 'need-source', 'drop-staging', 'create-staging', 'drop-template', 'rename-template', 'mark-template']);
-    expect(resetSteps(t, { snapshot: false }).map((s: { id: string }) => s.id)).toEqual(['container', 'check-targets', 'need-template', 'drop-db', 'create-db', 'db-sql']);
-    const sql = resetSteps(t, { snapshot: false }).map((s: { sql?: string }) => s.sql).filter(Boolean);
-    expect(sql).toEqual([`DROP DATABASE IF EXISTS "${WT}" WITH (FORCE)`, `CREATE DATABASE "${WT}" TEMPLATE "${WT}_tpl" OWNER neodb_owner`]);
+    const tempPw = { ids: ['tdatmp'], hours: 24 };
+    expect(resetSteps(t, { snapshot: false, tempPw }).map((s: { id: string }) => s.id)).toEqual(['container', 'check-targets', 'need-template', 'drop-db', 'create-db', 'db-sql', 'refresh-temp-pw']);
+    const sql = resetSteps(t, { snapshot: false, tempPw }).map((s: { sql?: string }) => s.sql).filter(Boolean);
+    expect(sql).toEqual([`DROP DATABASE IF EXISTS "${WT}" WITH (FORCE)`, `CREATE DATABASE "${WT}" TEMPLATE "${WT}_tpl" OWNER neodb_owner`, TDATMP_SQL]);
+    // 초기화는 기한 새로 고침 계획 없이 만들지 않는다(빠뜨린 채 조용히 지나가지 않게)
+    expect(() => resetSteps(t, { snapshot: false })).toThrow(/임시 비밀번호/);
     expect(resetSteps(t, { snapshot: true }).find((s: { id: string }) => s.id === 'create-staging').sql).toBe(`CREATE DATABASE "${WT}_new" TEMPLATE "${WT}" OWNER neodb_owner`);
+  });
+});
+
+const TDATMP_SQL = "UPDATE iam.users SET pw_temp_until = clock_timestamp() + make_interval(hours => 24) WHERE id IN ('tdatmp') AND pw_temp AND lower(mail) LIKE '%@test.localhost' RETURNING id";
+
+describe('[T-P1-13s] e2e:db:reset — 복제 직후 시험 계정 임시 비밀번호 기한 새로 고침', () => {
+  const psqlOn = (h: ReturnType<typeof harness>) => h.calls.filter((c) => c.cmd === 'docker' && c.args.includes('psql'));
+  it('[S-09][R-05] 초기화: 20-database.sql 뒤 그 worktree DB 에서 tdatmp 만 지금 + 24시간 — 다른 열 · 다른 계정은 그대로', async () => {
+    const h = harness();
+    expect(await runReset([], h.deps)).toBe(0);
+    const ps = psqlOn(h);
+    const last = ps[ps.length - 1]!;
+    expect(last.args[last.args.indexOf('-d') + 1]).toBe(WT);
+    expect(last.args.slice(-1)[0]).toBe(TDATMP_SQL);
+    const fileAt = ps.findIndex((c) => c.args.includes('-f'));
+    expect(fileAt).toBeGreaterThan(-1);
+    expect(fileAt).toBeLessThan(ps.length - 1);
+    // 바꾸는 열은 pw_temp_until 하나 · 대상은 시험 메일 · 임시 비밀번호 상태인 정의된 계정만
+    expect(TDATMP_SQL).toMatch(/SET pw_temp_until = [^,]+ WHERE/);
+    expect(h.all()).toMatch(/임시 비밀번호 기한 새로 고침: tdatmp \(24시간, 시험 DB neodb_jake_t_x_0123456789ab\)/);
+  });
+
+  it('[S-09] main 관문 DB 초기화도 같은 새로 고침(neodb_gate)', async () => {
+    const h = harness({ worktree: false });
+    expect(await runReset([], h.deps)).toBe(0);
+    const ps = psqlOn(h);
+    const last = ps[ps.length - 1]!;
+    expect(last.args[last.args.indexOf('-d') + 1]).toBe('neodb_gate');
+    expect(last.args.slice(-1)[0]).toBe(TDATMP_SQL);
+  });
+
+  it('[S-09] --snapshot 은 TEMPLATE 을 그대로 복제할 뿐 기한을 바꾸지 않는다', async () => {
+    const h = harness();
+    expect(await runReset(['--snapshot'], h.deps)).toBe(0);
+    expect(h.sqls().filter((s) => s.includes('UPDATE'))).toEqual([]);
+  });
+
+  it('[S-09] 새로 고친 계정이 정의보다 적으면(TEMPLATE 에서 이미 바꿈) 알린다 — 실패로 치지 않음', async () => {
+    const h = harness({ refreshed: '' });
+    expect(await runReset([], h.deps)).toBe(0);
+    expect(h.err.join('\n')).toMatch(/임시 비밀번호 상태가 아닌 시험 계정: tdatmp/);
+  });
+
+  it('[S-09] 시험 계정 정의를 읽지 못하면 아무것도 바꾸지 않고 실패(종료 1)', async () => {
+    const h = harness({ tempPlan: async () => { throw new Error('없음'); } });
+    expect(await runReset([], h.deps)).toBe(1);
+    expect(h.changes()).toEqual([]);
+    expect(h.err.join('\n')).toMatch(/시험 계정 정의.*읽지 못했다.*아무것도 바꾸지 않았다/);
+  });
+
+  it('[S-09] 새로 고침 SQL 이 실패하면 종료 1 + 남은 상태', async () => {
+    const h = harness({ failOn: (c) => c.args.join(' ').includes('UPDATE iam.users') });
+    expect(await runReset([], h.deps)).toBe(1);
+    expect(h.err.join('\n')).toMatch(/남은 상태: .*임시 비밀번호 기한/);
+  });
+
+  it('[S-09] --dry-run 에도 새로 고침 SQL 이 보인다', async () => {
+    const h = harness();
+    expect(await runReset(['--dry-run'], h.deps)).toBe(0);
+    expect(h.out.join('\n')).toContain(TDATMP_SQL);
   });
 });
 

@@ -9,6 +9,11 @@ import type { AccountKind, Role, UserStatus } from './index.js';
 export interface TestAccount {
   id: string;
   name: string;
+  /**
+   * 전화번호 — 설정 › 사용자 편집 양식의 필수 칸(목업 settings.html 584 · 590줄 형식 = API user-input.ts PHONE_RE).
+   * 분명히 가짜인 010-0000-00NN(계정 순번) — 비워 두면 역할 변경 시나리오가 전화번호까지 채워 감사 내용이 달라진다(T-P1-13s).
+   */
+  phone: string;
   roles: Role[];
   systems: string[];
   /** 업무 담당자: 할당 업무 영역 */
@@ -23,18 +28,18 @@ export interface TestAccount {
 }
 
 export const TEST_ACCOUNTS: readonly TestAccount[] = [
-  { id: 'tadm', name: '시험 Admin', roles: ['admin'], systems: ['전체'], note: '설정 · 사용자, 표준 내용은 못 바꿈' },
-  { id: 'tda', name: '시험 DA', roles: ['da'], systems: ['ERP'], note: '1단계 승인 · 후보 큐 · 공표 (담당 통합ERP)' },
-  { id: 'tda2', name: '시험 DA2', roles: ['da'], systems: ['RQMS'], note: '담당 밖(통합ERP) 모델 결재 불가' },
-  { id: 'tmod', name: '시험 모델러(외주)', roles: ['modeler'], systems: ['ERP'], kind: 'out', untilDays: 60, project: 'PJ-01', note: '편집 · 확정 신청, 범위 밖 403' },
-  { id: 'tmodin', name: '시험 모델러(내부)', roles: ['modeler'], systems: ['ERP'], note: '내부 조회 범위(기관 전체)' },
-  { id: 'town', name: '시험 기관 담당자', roles: ['owner'], systems: ['ERP'], note: '최종 승인 · 관리 변경 확인' },
-  { id: 'town2', name: '시험 기관 담당자2', roles: ['owner'], systems: ['ERP'], note: '두 사람 확인 · 위임 대리인' },
-  { id: 'taud', name: '시험 감리', roles: ['auditor'], systems: ['ERP'], kind: 'aud', untilDays: 60, project: 'PJ-02', note: '읽기 전용 · 끝난 결재 · 감사 로그' },
-  { id: 'tview', name: '시험 조회만', roles: [], systems: [], note: '편집 도구 숨김 · 내려받기 차단' },
-  { id: 'texp', name: '시험 기한 만료', roles: ['modeler'], systems: ['ERP'], kind: 'out', untilDays: -1, project: 'PJ-01', note: '기한이 지나 권한 없음' },
-  { id: 'tdatmp', name: '시험 DA(임시 비밀번호)', roles: ['da'], systems: ['ERP'], pwTemp: true, note: '비밀번호를 바꾸기 전 결재 잠김' },
-  { id: 'tstop', name: '시험 사용 중지', roles: ['modeler'], systems: ['ERP'], status: 'stopped', note: '사용 중지 — 권한 없음' },
-  { id: 'tmulti', name: '시험 겸임(모델러+DA)', roles: ['modeler', 'da'], systems: ['ERP'], note: '자기 승인 규칙' },
-  { id: 'tbiz', name: '시험 업무 담당자', roles: ['biz'], systems: ['ERP'], areas: ['e_hr'], note: '할당 영역(인사관리) 업무 검토 · 통합ERP 모든 영역 수정 · 사전 신청 (FB-7)' },
+  { id: 'tadm', name: '시험 Admin', phone: '010-0000-0001', roles: ['admin'], systems: ['전체'], note: '설정 · 사용자, 표준 내용은 못 바꿈' },
+  { id: 'tda', name: '시험 DA', phone: '010-0000-0002', roles: ['da'], systems: ['ERP'], note: '1단계 승인 · 후보 큐 · 공표 (담당 통합ERP)' },
+  { id: 'tda2', name: '시험 DA2', phone: '010-0000-0003', roles: ['da'], systems: ['RQMS'], note: '담당 밖(통합ERP) 모델 결재 불가' },
+  { id: 'tmod', name: '시험 모델러(외주)', phone: '010-0000-0004', roles: ['modeler'], systems: ['ERP'], kind: 'out', untilDays: 60, project: 'PJ-01', note: '편집 · 확정 신청, 범위 밖 403' },
+  { id: 'tmodin', name: '시험 모델러(내부)', phone: '010-0000-0005', roles: ['modeler'], systems: ['ERP'], note: '내부 조회 범위(기관 전체)' },
+  { id: 'town', name: '시험 기관 담당자', phone: '010-0000-0006', roles: ['owner'], systems: ['ERP'], note: '최종 승인 · 관리 변경 확인' },
+  { id: 'town2', name: '시험 기관 담당자2', phone: '010-0000-0007', roles: ['owner'], systems: ['ERP'], note: '두 사람 확인 · 위임 대리인' },
+  { id: 'taud', name: '시험 감리', phone: '010-0000-0008', roles: ['auditor'], systems: ['ERP'], kind: 'aud', untilDays: 60, project: 'PJ-02', note: '읽기 전용 · 끝난 결재 · 감사 로그' },
+  { id: 'tview', name: '시험 조회만', phone: '010-0000-0009', roles: [], systems: [], note: '편집 도구 숨김 · 내려받기 차단' },
+  { id: 'texp', name: '시험 기한 만료', phone: '010-0000-0010', roles: ['modeler'], systems: ['ERP'], kind: 'out', untilDays: -1, project: 'PJ-01', note: '기한이 지나 권한 없음' },
+  { id: 'tdatmp', name: '시험 DA(임시 비밀번호)', phone: '010-0000-0011', roles: ['da'], systems: ['ERP'], pwTemp: true, note: '비밀번호를 바꾸기 전 결재 잠김' },
+  { id: 'tstop', name: '시험 사용 중지', phone: '010-0000-0012', roles: ['modeler'], systems: ['ERP'], status: 'stopped', note: '사용 중지 — 권한 없음' },
+  { id: 'tmulti', name: '시험 겸임(모델러+DA)', phone: '010-0000-0013', roles: ['modeler', 'da'], systems: ['ERP'], note: '자기 승인 규칙' },
+  { id: 'tbiz', name: '시험 업무 담당자', phone: '010-0000-0014', roles: ['biz'], systems: ['ERP'], areas: ['e_hr'], note: '할당 영역(인사관리) 업무 검토 · 통합ERP 모든 영역 수정 · 사전 신청 (FB-7)' },
 ];

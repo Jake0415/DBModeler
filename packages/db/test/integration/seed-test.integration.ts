@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { fileURLToPath } from 'node:url';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { verify } from '@node-rs/argon2';
-import { TEST_ACCOUNTS } from '@neodb/domain';
+import { TEMP_PASSWORD_HOURS, TEST_ACCOUNTS } from '@neodb/domain';
 import { IT_ROLE_PASSWORDS, startRolePg, type RolePg } from '../../../../apps/api/test/integration/pg.js';
 import { createDb, type Db } from '../../src/index.js';
 import { assertDevDatabase, runSeedTest, seedTestAccounts } from '../../src/test-accounts.js';
@@ -63,6 +63,16 @@ describe('시험 계정 시드 — 역할 컨테이너 · 소유 계정(리뷰 T
     expect(await row('tmod')).toMatchObject({ kind: 'out', company: '(주)시험정보' });
     expect((await row('tmod')).until).not.toBeNull();
     expect(await row('taud')).toMatchObject({ kind: 'aud', company: '(주)시험감리' });
+  });
+
+  it('[S-13] 계정마다 정의된 가짜 전화번호(010-0000-00NN · 사용자 양식 형식)가 들어간다 · [S-09] tdatmp 기한 = 지금 + TEMP_PASSWORD_HOURS', async () => {
+    // 바로 앞 시험의 시드 결과를 본다(다시 시드하면 뒤 시험이 세는 감사 행 수가 바뀐다)
+    const rows = (await app.pool.query<{ id: string; phone: string }>("select id, phone from iam.users where mail like '%@test.localhost' order by id")).rows;
+    expect(Object.fromEntries(rows.map((r) => [r.id, r.phone]))).toEqual(Object.fromEntries(TEST_ACCOUNTS.map((a) => [a.id, a.phone])));
+    for (const r of rows) expect(r.phone).toMatch(/^010-0000-00\d{2}$/);
+    const left = (await app.pool.query<{ h: number }>("select extract(epoch from pw_temp_until - now()) / 3600 as h from iam.users where id = 'tdatmp'")).rows[0]!.h;
+    expect(Number(left)).toBeGreaterThan(TEMP_PASSWORD_HOURS - 0.1);
+    expect(Number(left)).toBeLessThanOrEqual(TEMP_PASSWORD_HOURS);
   });
 
   it('다시 실행하면 시드 계정만 지우고 새로 만든다 — 그 계정의 세션은 끝나고, 시드가 만들지 않은 계정은 그대로', async () => {
