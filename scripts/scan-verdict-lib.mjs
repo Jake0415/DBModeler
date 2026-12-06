@@ -6,6 +6,10 @@
 // 스캔 결과가 없으면 ‘미실행’ — 통과가 아니다(종료 코드 2).
 
 export const HIGH = ['High', 'Critical'];
+// Grype 값의 허용 목록(D-023) — 대소문자까지 정확히. 이 밖의 값은 ‘모르는 값’ = 미실행
+export const SEVERITIES = ['Unknown', 'Negligible', 'Low', 'Medium', 'High', 'Critical'];
+export const GRYPE_FIX_STATES = ['fixed', 'not-fixed', 'wont-fix', 'unknown'];
+const ARTIFACT_TYPE_RE = /^[a-z0-9][a-z0-9-]*$/;
 export const FIX_STATES = ['wont-fix', 'not-fixed'];
 export const EXCEPTION_MAX_DAYS = 90;
 export const BASE_REASON = '기반 이미지(Debian) 패키지 · 고칠 판 없음';
@@ -60,24 +64,57 @@ export function declaredTargets(m) {
   return p ? { problem: p } : { format, targets: list };
 }
 
-/** grype 보고서 하나의 구조 문제 — 판정 · 예외 생성이 읽는 칸(vulnerability.id/severity/fix.state · artifact.name/type)이 모두 있어야 한다 */
-export function scanDocProblem(doc) {
-  if (!isObj(doc)) return '보고서가 객체가 아님(matches 배열 없음)';
-  if (!Array.isArray(doc.matches)) return 'matches 배열이 없음';
+const isStrAny = (v) => typeof v === 'string';
+const fail = (problem) => ({ problem });
+
+/** 보고서 출처(source)가 있으면 선언 대상과 같아야 한다(TP118B-09). syft SBOM → grype: target.userInput = 저장소, target.manifestDigest = 태그(SBOM version) */
+function sourceProblem(source, image) {
+  if (source === undefined) return null;
+  if (!isObj(source)) return 'source가 객체가 아님';
+  if (!isStr(source.type)) return 'source.type이 없음';
+  const repo = imageRepo(image);
+  const tag = image.slice(repo.length + 1).split('@')[0];
+  const t = source.target;
+  if (typeof t === 'string') return t === image || t === repo ? null : `source.target(${t})이 선언 대상(${image})과 다름`;
+  if (!isObj(t)) return 'source.target이 문자열 · 객체가 아님';
+  if (!isStr(t.userInput)) return 'source.target.userInput이 없음';
+  if (t.userInput === image) return null;
+  if (t.userInput !== repo) return `source.target.userInput(${t.userInput})이 선언 대상(${image})과 다름`;
+  const ver = t.manifestDigest;
+  if (ver !== undefined && !isStrAny(ver)) return 'source.target.manifestDigest가 문자열이 아님';
+  if (isStr(ver) && !ver.startsWith('sha256:') && ver !== tag) return `source.target 판(${ver})이 선언 대상의 태그(${tag})와 다름`;
+  return null;
+}
+
+/**
+ * grype 보고서 하나의 스키마 검사 · 정규화(D-023 — 판정 · 예외 생성 · 메시지에 쓰는 모든 칸의 허용 목록).
+ * 결과: { matches: [{ id, severity, fixState, fixVersions, name, version, type }] } | { problem }. 판정은 이 사본만 읽는다
+ */
+export function normalizeScanDoc(doc, image) {
+  if (!isObj(doc)) return fail('보고서가 객체가 아님(matches 배열 없음)');
+  if (!Array.isArray(doc.matches)) return fail('matches 배열이 없음');
+  const sp = sourceProblem(doc.source, image);
+  if (sp) return fail(sp);
+  const matches = [];
   for (let i = 0; i < doc.matches.length; i++) {
     const m = doc.matches[i];
     const at = `matches[${i}]`;
-    if (!isObj(m)) return `${at}이 객체가 아님`;
+    if (!isObj(m)) return fail(`${at}이 객체가 아님`);
     const v = m.vulnerability;
-    if (!isObj(v)) return `${at}.vulnerability가 없음`;
-    if (!isStr(v.id)) return `${at}.vulnerability.id가 없음`;
-    if (!isStr(v.severity)) return `${at}.vulnerability.severity가 없음`;
-    if (v.fix != null && (!isObj(v.fix) || (v.fix.state != null && typeof v.fix.state !== 'string'))) return `${at}.vulnerability.fix 꼴이 틀림`;
-    if (!isObj(m.artifact)) return `${at}.artifact가 없음`;
-    if (!isStr(m.artifact.name)) return `${at}.artifact.name이 없음`;
-    if (!isStr(m.artifact.type)) return `${at}.artifact.type이 없음`;
+    const a = m.artifact;
+    if (!isObj(v)) return fail(`${at}.vulnerability가 없음`);
+    if (!isStr(v.id)) return fail(`${at}.vulnerability.id가 없음(문자열)`);
+    if (!SEVERITIES.includes(v.severity)) return fail(`${at}.vulnerability.severity가 Grype 등급(${SEVERITIES.join(' · ')})이 아님`);
+    if (!isObj(v.fix)) return fail(`${at}.vulnerability.fix가 없음(객체)`);
+    if (!GRYPE_FIX_STATES.includes(v.fix.state)) return fail(`${at}.vulnerability.fix.state가 ${GRYPE_FIX_STATES.join(' · ')} 중 하나가 아님`);
+    if (!Array.isArray(v.fix.versions) || !v.fix.versions.every(isStrAny)) return fail(`${at}.vulnerability.fix.versions가 문자열 목록이 아님`);
+    if (!isObj(a)) return fail(`${at}.artifact가 없음`);
+    if (!isStr(a.name)) return fail(`${at}.artifact.name이 없음(문자열)`);
+    if (!isStrAny(a.version)) return fail(`${at}.artifact.version이 문자열이 아님`);
+    if (!isStrAny(a.type) || !ARTIFACT_TYPE_RE.test(a.type)) return fail(`${at}.artifact.type이 패키지 종류 꼴(소문자 · 숫자 · -)이 아님`);
+    matches.push({ id: v.id, severity: v.severity, fixState: v.fix.state, fixVersions: [...v.fix.versions], name: a.name, version: a.version, type: a.type });
   }
-  return null;
+  return { matches };
 }
 
 /** 대상 ↔ 결과 이름 대조 — 대상마다 결과가 정확히 하나, 선언 밖 결과 없음 */
@@ -94,33 +131,40 @@ function matchProblem(expected, images) {
 }
 
 /**
- * 판정 입력 검사(이미 읽은 결과) — judgeScans · makeExceptions 안의 마지막 방어. scans 비어 있지 않음 · expected 대상 목록 · 보고서 구조 · 일대일.
- * 문제가 있으면 미실행 사유(문장), 없으면 null
+ * 이미 읽은 결과 [{ image, doc }] + 선언한 대상(expected) → { ok: true, scans: [{ image, matches(정규화) }] } | { ok: false, reason }.
+ * judgeScans · makeExceptions가 이것만 거쳐 정규화 사본을 읽는다
  */
-export function scanInputProblem(scans, expected) {
-  if (!Array.isArray(scans) || !scans.length) return '스캔 결과가 없음(0개)';
+export function normalizeScans(scans, expected) {
+  const no = (reason) => ({ ok: false, reason });
+  if (!Array.isArray(scans) || !scans.length) return no('스캔 결과가 없음(0개)');
   const tp = targetsProblem(expected, 'expected');
-  if (tp) return tp;
+  if (tp) return no(tp);
+  const out = [];
   for (const x of scans) {
-    if (!isObj(x) || !isStr(x.image)) return '스캔 결과에 이미지 이름이 없음';
-    const d = scanDocProblem(x.doc);
-    if (d) return `스캔 결과(${x.image}): ${d}`;
+    if (!isObj(x) || !isStr(x.image)) return no('스캔 결과에 이미지 이름이 없음');
+    const n = normalizeScanDoc(x.doc, x.image);
+    if (n.problem) return no(`스캔 결과(${x.image}): ${n.problem}`);
+    out.push({ image: x.image, matches: n.matches });
   }
-  return matchProblem(expected, scans.map((x) => x.image));
+  const mp = matchProblem(expected, out.map((x) => x.image));
+  return mp ? no(mp) : { ok: true, scans: out };
 }
 
 /**
  * 스캔 입력 검증 — images.json 꼴(manifest)과 결과 파일 읽기(readDoc(path) → JSON, 실패는 throw)를 받아
- * { ok: true, expected, scans } 또는 { ok: false, reason }. 판정 · 예외 생성은 ok인 입력만 쓴다.
- *   ① 대상 선언(형식별 · 비어 있지 않음) ② scan.status = done ③ scan.results 목록 · 항목마다 image · path
- *   ④ 대상 ↔ 결과 일대일 ⑤ 결과 파일 일대일(fileKey로 같은 파일 판별) ⑥ 파일 읽기 ⑦ 보고서 구조(matches 원소 칸)
+ * { ok: true, expected, scans: [{ image, doc }], normalized: [{ image, matches }] } 또는 { ok: false, reason }. 판정 · 예외 생성은 ok인 입력만 쓴다.
+ *   ① 대상 선언(형식별 · 비어 있지 않음) ② scan.status = done(reason은 있으면 문자열) ③ scan.results 목록 · 항목마다 image · path
+ *   ④ 대상 ↔ 결과 일대일 ⑤ 결과 파일 일대일(fileKey — CLI는 장치:inode) ⑥ 파일 읽기 ⑦ 보고서 스키마(normalizeScanDoc)
  */
 export function validateScanInput({ manifest, readDoc, fileKey = (p) => p }) {
   const no = (reason) => ({ ok: false, reason });
   const t = declaredTargets(manifest);
   if (t.problem) return no(t.problem);
   const scan = manifest.scan;
-  if (!isObj(scan) || scan.status !== 'done') return no(`images.json에 스캔 결과가 없습니다: ${(isObj(scan) && scan.reason) || '알 수 없음'}`);
+  if (!isObj(scan)) return no('images.json의 scan이 객체가 아님');
+  if (!isStrAny(scan.status)) return no('images.json의 scan.status가 문자열이 아님');
+  if (scan.reason !== undefined && !isStrAny(scan.reason)) return no('images.json의 scan.reason이 문자열이 아님');
+  if (scan.status !== 'done') return no(`images.json에 스캔 결과가 없습니다: ${scan.reason || '알 수 없음'}`);
   if (!Array.isArray(scan.results) || !scan.results.length) return no('스캔 결과 목록(scan.results)이 비어 있거나 목록이 아님');
   const badAt = scan.results.findIndex((r) => !isObj(r) || !isStr(r.image) || !isStr(r.path));
   if (badAt >= 0) return no(`스캔 결과 목록 ${badAt}번 항목에 image · path가 없음`);
@@ -129,7 +173,7 @@ export function validateScanInput({ manifest, readDoc, fileKey = (p) => p }) {
   const byFile = new Map();
   for (const r of scan.results) {
     let k;
-    try { k = fileKey(r.path); } catch (e) { return no(`스캔 입력 실패: ${e.message}`); }
+    try { k = String(fileKey(r.path)); } catch (e) { return no(`스캔 입력 실패: ${e.message}`); }
     byFile.set(k, [...(byFile.get(k) ?? []), r.image]);
   }
   const shared = [...byFile.values()].filter((v) => v.length > 1);
@@ -138,11 +182,11 @@ export function validateScanInput({ manifest, readDoc, fileKey = (p) => p }) {
   for (const r of scan.results) {
     let doc;
     try { doc = readDoc(r.path); } catch (e) { return no(`스캔 입력 실패: ${e.message}`); }
-    const d = scanDocProblem(doc);
-    if (d) return no(`스캔 결과(${r.image}): ${d}`);
     scans.push({ image: r.image, doc });
   }
-  return { ok: true, expected: t.targets, scans };
+  const n = normalizeScans(scans, t.targets);
+  if (!n.ok) return no(n.reason);
+  return { ok: true, expected: t.targets, scans, normalized: n.scans };
 }
 
 export function strictFromEnv(env = process.env) { return env.NEODB_SCAN_STRICT === '1'; }
@@ -172,29 +216,28 @@ const isExpired = (e, today) => DATE_RE.test(e.expires ?? '') && dayNum(e.expire
 export function judgeScans({ scans, expected = null, exceptions = [], strict = false, today, reason = '스캔 결과 없음' }) {
   const mode = strict ? 'strict' : 'default';
   if (!scans || !scans.length) return { verdict: 'not-run', mode, reason, images: [], problems: [] };
-  const inputProblem = scanInputProblem(scans, expected);
-  if (inputProblem) return { verdict: 'not-run', mode, reason: inputProblem, images: [], problems: [] };
+  const input = normalizeScans(scans, expected);
+  if (!input.ok) return { verdict: 'not-run', mode, reason: input.reason, images: [], problems: [] };
   const problems = [];
   if (!strict) {
     for (const e of exceptions) problems.push(...checkException(e, today));
     for (const e of exceptions.filter((x) => isExpired(x, today))) problems.push(`만료된 예외: ${e.id} (${e.package}, ${e.image}) — 만료일 ${e.expires}`);
   }
   const images = [];
-  for (const { image, doc } of scans) {
+  for (const { image, matches } of input.scans) {
     const key = imageKey(image);
     const repo = imageRepo(image);
     const row = { image: key, ref: image, highOrCritical: 0, fixable: 0, excepted: 0, unexceptedCritical: 0, unexceptedHigh: 0, expired: 0, exceptionFixed: 0 };
     const lists = { fixable: [], unexceptedCritical: [], exceptionFixed: [] };
-    for (const m of doc.matches) {
-      const sev = m.vulnerability?.severity;
+    // 정규화 사본만 읽는다(D-023): severity · fixState는 허용 목록 안, 나머지 칸은 문자열
+    for (const m of matches) {
+      const sev = m.severity;
       if (!HIGH.includes(sev)) continue;
       row.highOrCritical++;
-      const fixed = m.vulnerability?.fix?.state === 'fixed';
+      const fixed = m.fixState === 'fixed';
       if (strict) { if (fixed) row.fixable++; continue; }
-      const id = m.vulnerability?.id;
-      const pkg = m.artifact?.name;
-      const label = `${id} (${pkg} ${m.artifact?.version ?? ''}, ${sev})`.replace(' ,', ',');
-      const e = exceptions.find((x) => x.id === id && x.package === pkg && x.type === m.artifact?.type && x.image === repo);
+      const label = `${m.id} (${m.name}${m.version ? ` ${m.version}` : ''}, ${sev})`;
+      const e = exceptions.find((x) => x.id === m.id && x.package === m.name && x.type === m.type && x.image === repo);
       if (fixed) { row.fixable++; lists.fixable.push(label); }
       if (e && fixed) { row.exceptionFixed++; lists.exceptionFixed.push(label); continue; }
       if (e && isExpired(e, today)) { row.expired++; continue; }
@@ -218,21 +261,20 @@ const short = (list, n = 5) => (list.length > n ? `${list.slice(0, n).join(', ')
 
 /** 스캔 결과에서 예외 후보 만들기 — 고칠 판 없는(fixed가 아닌) 기반 이미지(deb) High · Critical만, (id, 패키지, 종류, 저장소) 중복 없이 */
 export function makeExceptions(scans, { today, days = EXCEPTION_MAX_DAYS, expected } = {}) {
-  const bad = scanInputProblem(scans, expected ?? (Array.isArray(scans) ? scans.map((x) => x?.image) : null));
-  if (bad) throw new Error(`예외를 만들 스캔 입력이 틀림(미실행): ${bad}`);
+  const input = normalizeScans(scans, expected ?? (Array.isArray(scans) ? scans.map((x) => x?.image) : null));
+  if (!input.ok) throw new Error(`예외를 만들 스캔 입력이 틀림(미실행): ${input.reason}`);
   const exceptions = [];
   const skipped = [];
   const seen = new Set();
-  for (const { image, doc } of scans) {
+  for (const { image, matches } of input.scans) {
     const key = imageRepo(image);
-    for (const m of doc.matches) {
-      const v = m.vulnerability ?? {};
-      if (!HIGH.includes(v.severity) || v.fix?.state === 'fixed') continue;
-      const k = `${v.id}|${m.artifact?.name}|${m.artifact?.type}|${key}`;
+    for (const m of matches) {
+      if (!HIGH.includes(m.severity) || m.fixState === 'fixed') continue;
+      const k = `${m.id}|${m.name}|${m.type}|${key}`;
       if (seen.has(k)) continue;
       seen.add(k);
-      if (m.artifact?.type !== 'deb') { skipped.push({ image: key, id: v.id, package: m.artifact?.name, type: m.artifact?.type, why: '기반 이미지(deb) 패키지가 아님 — 손으로 판단' }); continue; }
-      exceptions.push({ id: v.id, package: m.artifact.name, type: 'deb', image: key, reason: BASE_REASON, fixState: v.fix?.state === 'wont-fix' ? 'wont-fix' : 'not-fixed', expires: addDays(today, days) });
+      if (m.type !== 'deb') { skipped.push({ image: key, id: m.id, package: m.name, type: m.type, why: '기반 이미지(deb) 패키지가 아님 — 손으로 판단' }); continue; }
+      exceptions.push({ id: m.id, package: m.name, type: 'deb', image: key, reason: BASE_REASON, fixState: m.fixState === 'wont-fix' ? 'wont-fix' : 'not-fixed', expires: addDays(today, days) });
     }
   }
   return { exceptions, skipped };

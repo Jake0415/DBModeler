@@ -1,7 +1,7 @@
 // [T-P1-18b] npm run scan:images(scripts/scan-images.mjs) 종료 코드 시험 — 통과 0 · 실패 1 · 미실행 2(스캔 입력을 받지 못함).
 // 실제 CLI를 띄운다(--from 폴더는 docker 없이, --images 조회 실패는 실제 docker CLI로 — 없으면 그것도 조회 실패 = 미실행).
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -14,11 +14,11 @@ const EMPTY_EX = join(tmp, 'empty-exceptions.yaml');
 writeFileSync(EMPTY_EX, 'version: 1\nexceptions: []\n');
 
 const run = (...args: string[]) => {
-  const r = spawnSync(process.execPath, [join(ROOT, 'scripts/scan-images.mjs'), '--exceptions', EMPTY_EX, ...args], { encoding: 'utf8', env: { ...process.env, NEODB_SCAN_STRICT: '' }, timeout: 60_000 });
+  const r = spawnSync(process.execPath, [join(ROOT, 'scripts/scan-images.mjs'), '--exceptions', EMPTY_EX, ...args], { encoding: 'utf8', cwd: tmp, env: { ...process.env, NEODB_SCAN_STRICT: '' }, timeout: 60_000 });
   return { code: r.status, out: `${r.stdout}${r.stderr}` };
 };
 const REFS = ['neodb/api:0.1.0-x', 'neodb/postgres:0.1.0-x'];
-const grypeDoc = (sev = 'Low', fix = 'not-fixed') => ({ descriptor: { version: '0.122.1' }, matches: [{ vulnerability: { id: 'CVE-1', severity: sev, fix: { state: fix } }, artifact: { name: 'libc6', version: '1', type: 'deb' } }] });
+const grypeDoc = (sev = 'Low', fix = 'not-fixed') => ({ descriptor: { version: '0.122.1' }, matches: [{ vulnerability: { id: 'CVE-1', severity: sev, fix: { state: fix, versions: fix === 'fixed' ? ['2'] : [] } }, artifact: { name: 'libc6', version: '1', type: 'deb' } }] });
 /** --from 폴더: images.json(refs · scan.results) + scan/*.grype.json */
 function folder(name: string, { files = REFS, results = REFS, docs = {} as Record<string, unknown> } = {}) {
   const dir = join(tmp, name);
@@ -176,5 +176,74 @@ describe('[T-P1-18b] 수정 3 — 스캔 입력 검증 우회 경로', () => {
     const r = run('--images', ' , ', '--out', join(tmp, 'empty-images-out'), '--db-volume', 'neodb-t-p1-18b-test-unused');
     expect(r.code).toBe(2);
     expect(r.out).toMatch(/판정: 미실행/);
+  });
+});
+
+// ── 수정 4 — 재리뷰 2 높음(TP118B-01 · 07 · 09): 옵션 지정 여부 · 실제 경로 경계 · 장치:inode · 보고서 출처 ──
+describe('[T-P1-18b] 수정 4 — 옵션 · 링크 · 출처', () => {
+  it('[I-04][D-019][D-023][TP118B-07] 옵션은 지정 여부로 분기한다 — 빈 값(--images= 등) · --images와 --from 동시 · 모르는 인자는 종료 2, 예외 파일 그대로', () => {
+    const ok = folder('opt-ok');
+    expect(run('--from', ok).code).toBe(0);
+    const exFile = join(tmp, 'opt-exceptions.yaml');
+    const before = 'version: 1\nexceptions: []\n# 그대로 있어야 함\n';
+    const cases: Array<[string, string[]]> = [
+      ['--images= + --from', ['--images=', '--from', ok]],
+      ['--images "" + --from', ['--images', '', '--from', ok]],
+      ['--images= 단독', ['--images=']],
+      ['--from=', ['--from=']],
+      ['--out=', ['--images=neodb/does-not-exist-t-p1-18b:0', '--out=']],
+      ['--exceptions=', ['--from', ok, '--exceptions=']],
+      ['--db-volume=', ['--images=neodb/does-not-exist-t-p1-18b:0', '--db-volume=', '--out', join(tmp, 'opt-out')]],
+      ['--images + --from', ['--images', 'neodb/does-not-exist-t-p1-18b:0', '--from', ok]],
+      ['모르는 인자', ['--from', ok, '--nope']],
+      ['값 없는 --from', ['--from']],
+      ['--from + --out', ['--from', ok, '--out', join(tmp, 'opt-out2')]],
+      ['--images 빈 항목', ['--images', 'neodb/a:1,,neodb/b:1', '--out', join(tmp, 'opt-out3')]],
+    ];
+    for (const [name, args] of cases) {
+      for (const init of [false, true]) {
+        writeFileSync(exFile, before);
+        const r = run('--exceptions', exFile, ...args, ...(init ? ['--init-exceptions'] : []));
+        expect(r.code, `${name} init=${init}`).toBe(2);
+        expect(readFileSync(exFile, 'utf8'), `${name} init=${init}`).toBe(before);
+      }
+    }
+    expect(existsSync(join(tmp, 'images.json'))).toBe(false); // --out= 이 현재 폴더에 쓰지 않는다
+  });
+
+  it('[I-04][D-019][D-023][TP118B-01] 하드 링크 · junction으로 같은 파일을 두 대상이 가리키면 미실행(장치:inode)', () => {
+    const hard = rawFolder('hard', { refs: REFS, scan: done(results()) }, { [P[0]!]: grypeDoc() });
+    linkSync(join(hard, P[0]!), join(hard, P[1]!));
+    const r = run('--from', hard);
+    expect(r.code).toBe(2);
+    expect(r.out).toMatch(/같은 결과 파일/);
+    const jn = rawFolder('junction-alias', { refs: REFS, scan: done(results(REFS, [P[0]!, 'j/a.grype.json'])) }, okFiles);
+    symlinkSync(join(jn, 'scan'), join(jn, 'j'), 'junction');
+    expect(run('--from', jn).code).toBe(2);
+  });
+
+  it('[I-04][D-019][D-023][TP118B-01] junction · 심볼릭 링크로 결과 폴더 밖을 가리키면 미실행(실제 경로 경계)', () => {
+    const outside = join(tmp, 'outside-dir');
+    mkdirSync(outside, { recursive: true });
+    writeFileSync(join(outside, 'b.grype.json'), JSON.stringify(grypeDoc()));
+    const jn = rawFolder('junction-out', { refs: REFS, scan: done(results(REFS, [P[0]!, 'out/b.grype.json'])) }, okFiles);
+    symlinkSync(outside, join(jn, 'out'), 'junction');
+    const r = run('--from', jn);
+    expect(r.code).toBe(2);
+    expect(r.out).toMatch(/결과 폴더 밖/);
+    // 파일 심볼릭 링크 — 윈도우에서 개발자 모드 · 관리자 권한이 없으면 만들 수 없다(EPERM). 만들 수 있는 곳(리눅스 CI)에서는 같은 기대
+    const sl = rawFolder('symlink-out', { refs: REFS, scan: done(results(REFS, [P[0]!, 'scan/link.grype.json'])) }, okFiles);
+    let made = true;
+    try { symlinkSync(join(outside, 'b.grype.json'), join(sl, 'scan', 'link.grype.json'), 'file'); } catch (e) { made = false; expect((e as NodeJS.ErrnoException).code).toBe('EPERM'); }
+    if (made) expect(run('--from', sl).code).toBe(2);
+  });
+
+  it('[I-04][D-019][D-023][TP118B-09] 보고서 출처(source.target)가 다른 이미지를 가리키면 미실행(종료 2) — 같으면 판정', () => {
+    const withSrc = (userInput: string, tag: string) => ({ ...grypeDoc(), source: { type: 'image', target: { userInput, manifestDigest: tag } } });
+    expect(run('--from', folder('src-ok', { docs: { [REFS[0]!]: withSrc('neodb/api', '0.1.0-x'), [REFS[1]!]: withSrc('neodb/postgres', '0.1.0-x') } })).code).toBe(0);
+    const swapped = run('--from', folder('src-swap', { docs: { [REFS[0]!]: withSrc('neodb/postgres', '0.1.0-x'), [REFS[1]!]: withSrc('neodb/api', '0.1.0-x') } }));
+    expect(swapped.code).toBe(2);
+    expect(swapped.out).toMatch(/source\.target\.userInput\(neodb\/postgres\)/);
+    expect(run('--from', folder('src-tag', { docs: { [REFS[0]!]: withSrc('neodb/api', '0.0.9') } })).code).toBe(2);
   });
 });

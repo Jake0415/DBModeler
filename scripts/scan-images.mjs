@@ -8,8 +8,8 @@
 //   --exceptions <파일>    예외 목록(기본 infra/security/scan-exceptions.yaml)
 //   --strict               엄격 모드(= NEODB_SCAN_STRICT=1) — 예외 무시, High · Critical 0
 //   --init-exceptions      판정 대신 스캔 결과에서 예외 파일을 다시 만든다(고칠 판 없는 기반 이미지 고위험, 만료 = 오늘 + 90일)
-// 종료 코드: 통과 0 · 실패 1 · 미실행 2(스캔을 받지 못함 — 통과 아님). 판정 결과는 <폴더>/scan/verdict.json에도 남긴다.
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+// 종료 코드: 통과 0 · 실패 1 · 미실행 2(스캔을 받지 못함 — 통과 아님). 인자 오류(모르는 인자 · 빈 값 · --images와 --from 동시)도 미실행 2. 판정 결과는 <폴더>/scan/verdict.json에도 남긴다.
+import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from './prod-lib.mjs';
@@ -21,12 +21,26 @@ const today = new Date().toISOString().slice(0, 10);
 const rel = (p) => relative(root, p).split(sep).join('/');
 const LABEL = { pass: '통과', fail: '실패', 'not-run': '미실행(통과 아님)' };
 
+/** 인자 오류 — 스캔 입력을 정하지 못했으므로 미실행(종료 2). 예외 파일 · 결과 폴더는 건드리지 않는다(TP118B-07) */
+function argNotRun(msg) {
+  console.error(`scan-images: 인자 오류(미실행 — 아무 파일도 바꾸지 않음) — ${msg}`);
+  console.log(`판정: ${LABEL['not-run']}`);
+  process.exit(2);
+}
+
 try {
-  const args = parseArgs(process.argv.slice(2), {
-    from: { type: 'string', default: null }, images: { type: 'string', default: null }, out: { type: 'string', default: null },
-    'db-volume': { type: 'string', default: GRYPE_DB_VOLUME }, exceptions: { type: 'string', default: null },
-    strict: { type: 'boolean', default: false }, 'init-exceptions': { type: 'boolean', default: false },
-  });
+  let args;
+  try {
+    args = parseArgs(process.argv.slice(2), {
+      from: { type: 'string', default: null }, images: { type: 'string', default: null }, out: { type: 'string', default: null },
+      'db-volume': { type: 'string', default: null }, exceptions: { type: 'string', default: null },
+      strict: { type: 'boolean', default: false }, 'init-exceptions': { type: 'boolean', default: false },
+    });
+  } catch (e) { argNotRun(e.message); }
+  // 옵션은 ‘지정 여부’(null이 아님)로 분기한다 — 지정했는데 비어 있으면 미실행(TP118B-07)
+  for (const k of ['from', 'images', 'out', 'db-volume', 'exceptions']) if (args[k] !== null && !args[k].trim()) argNotRun(`--${k}에 값이 비어 있습니다`);
+  if (args.images !== null && args.from !== null) argNotRun('--images와 --from은 함께 쓸 수 없습니다');
+  if (args.from !== null && args.out !== null) argNotRun('--out은 --images와만 씁니다');
   const exFile = resolve(args.exceptions ?? join(root, 'infra', 'security', 'scan-exceptions.yaml'));
   const strict = args.strict || strictFromEnv(process.env);
 
@@ -36,14 +50,15 @@ try {
   let reason = '';
   let dir;
   try {
-    if (args.images) {
+    if (args.images !== null) {
       dir = resolve(args.out ?? join(root, 'dist', 'scan'));
-      const refs = args.images.split(',').map((x) => x.trim()).filter(Boolean);
+      const refs = args.images.split(',').map((x) => x.trim());
+      if (refs.some((x) => !x)) argNotRun(`--images 목록에 빈 항목이 있습니다(${args.images})`);
       let r;
       if (!refs.length) r = { status: 'not-run', reason: '--images에 대상이 없음', sbom: [] };
       else {
         try {
-          r = scanImageRefs({ exec: realExec, root, outDir: dir, refs, dbVolume: args['db-volume'], log: (m) => console.log(m) });
+          r = scanImageRefs({ exec: realExec, root, outDir: dir, refs, dbVolume: args['db-volume'] ?? GRYPE_DB_VOLUME, log: (m) => console.log(m) });
         } catch (e) {
           r = { status: 'not-run', reason: `스캔 입력 실패: ${e.message}`, sbom: [] };
         }
@@ -65,18 +80,27 @@ try {
   }
 
   // 스캔 입력 검증 — 여기를 통과한 입력(input.scans · input.expected)만 판정 · 예외 생성에 쓴다. 결과 파일은 폴더 안 · 대상마다 다른 파일
+  // 결과 파일 — 실제 경로(realpath)가 결과 폴더의 실제 경로 안이어야 한다(링크 · junction으로 밖을 가리키면 미실행).
+  // 같은 파일 판별은 장치:inode(bigint) — 경로 별칭 · 하드 링크 · junction도 같은 파일로 잡는다(TP118B-01, D-023)
   const resultFile = (p) => {
-    const file = resolve(dir, p);
-    const back = relative(dir, file);
+    const lexical = resolve(dir, p);
+    const back = relative(dir, lexical);
     if (!back || back.startsWith('..') || isAbsolute(back)) throw new Error(`스캔 결과 파일이 결과 폴더 밖입니다: ${p}`);
-    return file;
+    if (!existsSync(lexical)) throw new Error(`스캔 결과 파일이 없습니다: ${lexical}`);
+    const realDir = realpathSync(dir);
+    const real = realpathSync(lexical);
+    const realBack = relative(realDir, real);
+    if (!realBack || realBack.startsWith('..') || isAbsolute(realBack)) throw new Error(`스캔 결과 파일의 실제 경로가 결과 폴더 밖입니다: ${p} → ${real}`);
+    return real;
   };
-  const readDoc = (p) => {
-    const file = resultFile(p);
-    if (!existsSync(file)) throw new Error(`스캔 결과 파일이 없습니다: ${file}`);
-    return JSON.parse(readFileSync(file, 'utf8'));
+  const readDoc = (p) => JSON.parse(readFileSync(resultFile(p), 'utf8'));
+  const fileKey = (p) => {
+    const real = resultFile(p);
+    const st = statSync(real, { bigint: true });
+    if (!st.isFile()) throw new Error(`스캔 결과가 파일이 아닙니다: ${p}`);
+    // inode를 주지 않는 파일 시스템(0)이면 실제 경로로 대신한다
+    return st.ino ? `${st.dev}:${st.ino}` : (process.platform === 'win32' ? real.toLowerCase() : real);
   };
-  const fileKey = (p) => (process.platform === 'win32' ? resultFile(p).toLowerCase() : resultFile(p));
   const input = manifest ? validateScanInput({ manifest, readDoc, fileKey }) : { ok: false, reason };
 
   if (args['init-exceptions']) {
