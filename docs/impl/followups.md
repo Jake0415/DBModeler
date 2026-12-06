@@ -257,5 +257,7 @@
 | F-251 | T-P1-13 통합 확인 보고 | 2026-12-06 | 낮음(도구) | scripts/test-record(판정) | 허용 MS fixme(75건)를 건너뜀으로 세어 실패 0 · 러너 종료 0인 실행도 판정 '실패'로 표시된다 | 다음 계약 작업: 허용 fixme를 별도 칸으로 세고 판정에서 제외(근거 목록 대조) | T-P1-20 진행 중 |
 | F-252 | T-P1-13 통합 리뷰(TP113I-01 중간 · 02 낮음) | 2026-12-06 | 중간(시험) | e2e/fixtures/scenario-db-fingerprint.spec.ts:11 · playwright.config.ts:54 | ① 지문 회귀 시험이 DATABASE_URL 대상 검증 없이 UPDATE(롤백) — 다른 DB를 가리키면 그 DB 행을 잠금 ② 전역 워커 수 미지정 주석이 workers: 1 설정과 모순 | 다음 e2e 작업: UPDATE 전에 시험 DB 대상 검증(기존 가드) 재사용 · 주석 정리 | 열림 |
 | F-253 | T-P1-18b 리뷰(TP118B-04 · 05 중간) | 2026-12-06 | 중간(도구) | scripts/scan-verdict-lib.mjs:35 · scripts/scan-images.mjs:72 | ① Date.parse가 2027-02-29 같은 없는 날짜를 다음 달로 보정해 만료일 검사를 통과 ② 엄격 모드도 예외 파일을 파싱해 YAML 오류로 실패할 수 있음 | 다음 infra 작업: 날짜 되돌림 비교 · 엄격 모드에서 예외 읽기 생략 | 열림 |
+| F-254 | T-P1-18b 재리뷰 2(TP118B-10 중간) | 2026-12-06 | 중간(도구) | scripts/scan-verdict-lib.mjs:221 · scripts/test/scan-verdict.test.ts:129 | makeExceptions를 직접 호출할 때 expected를 생략하면 받은 결과로 대상 목록을 만들어 누락을 못 잡는다(운영 CLI는 검증된 결과만 넘김) | 다음 infra 작업: 직접 호출에도 선언 대상 목록 필수 | 열림 |
+| F-255 | T-P1-20 리뷰(TP120-05 중간) | 2026-12-06 | 중간(도구) | scripts/trace-test.mjs:38 | git check-ignore가 비정상 종료해도 stdout을 써서 변경 후보를 뺀다 | 다음 도구 작업: 종료 0 · 1만 쓰고, 오류면 후보 전체를 남김 | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
