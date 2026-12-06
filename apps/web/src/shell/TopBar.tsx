@@ -63,11 +63,29 @@ function TopItem({ item, on, pathname }: { item: ResolvedTop; on: boolean; pathn
   );
 }
 
+/**
+ * 바구니에 담긴 건수 — 바구니 담기(P2②)가 생기면 그 저장소의 건수를 돌려준다. 지금은 담을 곳이 없어 0건(BH-_shell-027)
+ */
+export function useBasketCount(): number {
+  return 0;
+}
+
+/** 표준 사전 바구니 버튼 — 목업 app.js 3539줄: 문구에 건수, 0건이면 점 없음(BH-_shell-027) */
+export function BasketLink({ count }: { count: number }) {
+  return (
+    <Link className="iconbtn" id="btn-basket" to="/dictionary?basket=1" aria-label={`표준 사전 바구니 ${count}건 — 열어서 신청하기`} title={`사전 바구니 ${count}건`}>
+      <Icon name="basket" />
+      {count > 0 && <span className="dot">{count}</span>}
+    </Link>
+  );
+}
+
 export function TopBar({ family, pathname }: { family: Family | undefined; pathname: string }) {
   const me = useMeData();
   const today = useToday();
   const top = resolveTopMenu(me, today);
   const basket = accessFor(me, BASKET_PERM, today);
+  const basketCount = useBasketCount();
   return (
     <header className="topbar">
       <Link className="brand" to="/" aria-label="NeoDB 홈" aria-current={family === 'home' ? 'page' : undefined}>
@@ -86,9 +104,7 @@ export function TopBar({ family, pathname }: { family: Family | undefined; pathn
         <kbd>Ctrl K</kbd>
       </button>
       {basket.state === 'show' && (
-        <Link className="iconbtn" id="btn-basket" to="/dictionary?basket=1" aria-label="표준 사전 바구니 — 열어서 신청하기" title="사전 바구니">
-          <Icon name="basket" />
-        </Link>
+        <BasketLink count={basketCount} />
       )}
       {basket.state === 'dim' && (
         <DimLink className="iconbtn" label="표준 사전 바구니" reason={basket.reason}>
