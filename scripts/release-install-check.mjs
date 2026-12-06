@@ -59,22 +59,24 @@ try {
   const shell = inside('readlink -f /bin/sh; sh -c "echo \\$0" 2>&1 | head -1');
   notes.push(`neodb.sh 실행 셸: dind 안 /bin/sh → ${first(shell.stdout)} (busybox ash, bash 없음)`);
 
-  // 준비 — 설치 스크립트 꺼내기 · 운영자 TLS 원본(비밀 폴더 밖 /root/tls — 기관 보관 위치 흉내) · 기관망 IP 흉내(lo에 10.77.0.1)
-  const prep = inside(`set -e; mkdir -p /root/w /root/tls /opt/neodb; tar -xf /in/${tarName} -C /root/w ${top}/install/neodb.sh; ` +
+  // 묶음은 root 소유 위치(/root/in)로 복사해 쓴다 — 바인드 마운트(/in)의 소유 · 권한은 호스트를 따라가 신뢰 경계(묶음 원본)에 맞지 않을 수 있다
+  const bin = `/root/in/${tarName}`;
+  // 준비 — 설치 스크립트 꺼내기 · 운영자 TLS 원본(비밀 폴더 밖 /etc/pki/neodb — 기관 보관 위치 흉내) · 기관망 IP 흉내(lo에 10.77.0.1)
+  const prep = inside(`set -e; mkdir -p /root/w /root/in /etc/pki/neodb /opt/neodb; cp /in/${tarName} ${bin}; chmod 0644 ${bin}; tar -xf ${bin} -C /root/w ${top}/install/neodb.sh; ` +
     'openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 -subj /CN=localhost -addext subjectAltName=DNS:localhost,IP:127.0.0.1,IP:10.77.0.1 ' +
-    '-keyout /root/tls/key.pem -out /root/tls/cert.pem 2>/dev/null; chmod 0644 /root/tls/cert.pem; chmod 0600 /root/tls/key.pem; ' +
-    'ip addr add 10.77.0.1/32 dev lo; ls /root/tls | wc -l');
-  check('준비', '묶음에서 neodb.sh 꺼내기 · 운영자 TLS 원본(자체 서명 P-256 · 2일, /root/tls) · lo에 기관망 IP 10.77.0.1', prep.code === 0 && prep.stdout.trim() === '2', prep.stderr || prep.stdout.replace(/\n/g, ' '));
+    '-keyout /etc/pki/neodb/key.pem -out /etc/pki/neodb/cert.pem 2>/dev/null; chmod 0644 /etc/pki/neodb/cert.pem; chmod 0600 /etc/pki/neodb/key.pem; ' +
+    'ip addr add 10.77.0.1/32 dev lo; ls /etc/pki/neodb | wc -l');
+  check('준비', '묶음에서 neodb.sh 꺼내기 · 운영자 TLS 원본(자체 서명 P-256 · 2일, /etc/pki/neodb) · lo에 기관망 IP 10.77.0.1', prep.code === 0 && prep.stdout.trim() === '2', prep.stderr || prep.stdout.replace(/\n/g, ' '));
   const sh = `/root/w/${top}/install/neodb.sh`;
-  const tlsArgs = '--tls-cert /root/tls/cert.pem --tls-key /root/tls/key.pem';
+  const tlsArgs = '--tls-cert /etc/pki/neodb/cert.pem --tls-key /etc/pki/neodb/key.pem';
   // 바뀌지 않았는지 비교 — 엔진(이미지 · 컨테이너 · 볼륨 · 네트워크) + 설치 홈 · TLS 원본의 파일별 경로 · 소유 · 권한 · 크기 · 시각 · 내용 해시.
   // 비밀 값은 출력하지 않는다(해시를 다시 해시한 요약값 · 수만 기록). 폴더는 잠금을 잡았다 놓아 시각이 바뀌므로 시각을 빼고 본다
   // 수집 명령 종료 코드 · 결과 완전성(일반 파일 수 = 내용 해시 수 · TLS 원본 이름)까지 본다 — 실패 · 불완전 결과는 ‘같음’이 아니다(TP115A-08)
-  const snap = () => parseSnap(inside(snapScript('/opt/neodb', '/root/tls')));
+  const snap = () => parseSnap(inside(snapScript('/opt/neodb', '/etc/pki/neodb')));
   const same = sameSnap;
 
   // ① 변조 묶음 거부 — 해시 한 줄 · 파일 한 바이트 · 심볼릭 링크 · 하드 링크(busybox tar가 만든 묶음)
-  const mk = inside(`set -e; cd /root/w; rm -rf t; mkdir t; tar -xf /in/${tarName} -C t; cp -R t t2; cp -R t t3; cp -R t t4; ` +
+  const mk = inside(`set -e; cd /root/w; rm -rf t; mkdir t; tar -xf ${bin} -C t; cp -R t t2; cp -R t t3; cp -R t t4; ` +
     // A: SHA256SUMS의 compose.prod.yml 해시 첫 글자를 바꾼다
     `awk '/install\\/compose\\.prod\\.yml$/ { c=substr($1,1,1); r=(c=="0")?"1":"0"; $0=r substr($0,2) } { print }' t/${top}/SHA256SUMS > s && mv s t/${top}/SHA256SUMS; ` +
     `tar -cf hash-tampered.tar -C t ${top}; ` +
@@ -101,15 +103,15 @@ try {
     ['예전 고정 임시 경로(비밀 폴더/neodb-tls-*.new)', '/opt/neodb-x/secrets', 'neodb-tls-cert.new', 'neodb-tls-key.new'],
     ['비밀 폴더 안', '/opt/neodb-x/secrets', 'cert.pem', 'key.pem'], ['설치 홈 안', '/opt/neodb-x/tls', 'cert.pem', 'key.pem']]) {
     const st = `stat -c '%u:%g %a %s %Y' ${dir}/${cert} ${dir}/${key}; sha256sum ${dir}/${cert} ${dir}/${key} | cut -c1-64`;
-    const prepX = inside(`set -e; rm -rf /opt/neodb-x; mkdir -p ${dir}; cp /root/tls/cert.pem ${dir}/${cert}; cp /root/tls/key.pem ${dir}/${key}; chmod 0644 ${dir}/${cert}; chmod 0600 ${dir}/${key}; ${st}`);
-    const r = inside(`NEODB_HOME=/opt/neodb-x sh ${sh} install --tls-cert ${dir}/${cert} --tls-key ${dir}/${key} /in/${tarName}`, 300_000);
+    const prepX = inside(`set -e; rm -rf /opt/neodb-x; mkdir -p ${dir}; cp /etc/pki/neodb/cert.pem ${dir}/${cert}; cp /etc/pki/neodb/key.pem ${dir}/${key}; chmod 0644 ${dir}/${cert}; chmod 0600 ${dir}/${key}; ${st}`);
+    const r = inside(`NEODB_HOME=/opt/neodb-x sh ${sh} install --tls-cert ${dir}/${cert} --tls-key ${dir}/${key} ${bin}`, 300_000);
     const after = inside(st);
     const imgs = inside('docker images -q | wc -l');
     check('수정 2', `TLS 원본이 ${label} → 시작 전 종료 1 · 불러온 이미지 없음`, r.code === 1 && /설치 홈 · 비밀 폴더 밖/.test(r.stderr) && imgs.stdout.trim() === '0', `종료 ${r.code} · 이미지 ${imgs.stdout.trim()}개 · ${first(r.stderr.split('\n').filter((l) => l.startsWith('neodb.sh')).join('\n')).slice(0, 80)}`);
     check('수정 2', `TLS 원본이 ${label} → 원본 내용 · 소유 · 권한 · 크기 · 시각 그대로`, prepX.code === 0 && after.code === 0 && prepX.stdout.trim() !== '' && prepX.stdout.trim() === after.stdout.trim(), after.stdout.trim().split('\n').slice(0, 2).join(' · '));
   }
   inside('rm -rf /opt/neodb-x');
-  const small = inside(`set -e; mkdir -p /root/small; mount -t tmpfs -o size=200m tmpfs /root/small; NEODB_HOME=/opt/neodb-x TMPDIR=/root/small sh ${sh} install ${tlsArgs} /in/${tarName}; `, 300_000);
+  const small = inside(`set -e; mkdir -p /root/small; mount -t tmpfs -o size=200m tmpfs /root/small; NEODB_HOME=/opt/neodb-x TMPDIR=/root/small sh ${sh} install ${tlsArgs} ${bin}; `, 300_000);
   const smallLeft = inside('ls -A /root/small | wc -l; test -e /opt/neodb-x && echo home || echo nohome; umount /root/small; rm -rf /root/small /opt/neodb-x');
   check('수정 2', 'TMPDIR 여유가 묶음 크기 × 2 + 64MiB보다 작음(tmpfs 200MB) → 시작 전 종료 1 · 임시 파일 · 설치 홈 없음', small.code === 1 && /임시 공간이 모자랍니다/.test(small.stderr) && smallLeft.stdout.trim().split('\n').join(' ') === '0 nohome',
     `종료 ${small.code} · ${first(small.stderr.split('\n').filter((l) => l.startsWith('neodb.sh')).join('\n')).slice(0, 120)} · 남은 것 ${smallLeft.stdout.trim().split('\n').join(' ')}`);
@@ -117,15 +119,15 @@ try {
   // ①-3 수정 3 — 경로 규칙(TP115A-07 — 허용하는 꼴을 좁힘). TLS 원본을 사본과 같은 이름(neodb-tls-*)으로 /root/tlsx/tls에 두어 바꿔치기가 일어나면 바로 드러나게 한다
   const tx = '/root/tlsx/tls';
   const txStat = `stat -c '%u:%g %a %s %Y' ${tx}/neodb-tls-cert ${tx}/neodb-tls-key; sha256sum ${tx}/neodb-tls-cert ${tx}/neodb-tls-key | cut -c1-64; ls -A ${tx} | tr '\n' ' '`;
-  const prepT = inside(`set -e; rm -rf /root/tlsx /root/rel /opt/neodb-x; mkdir -p ${tx} /root/rel; cp /root/tls/cert.pem ${tx}/neodb-tls-cert; cp /root/tls/key.pem ${tx}/neodb-tls-key; chmod 0644 ${tx}/neodb-tls-cert; chmod 0600 ${tx}/neodb-tls-key; ln -s ${tx} /root/tlsx/link-secrets; ${txStat}`);
+  const prepT = inside(`set -e; rm -rf /root/tlsx /root/rel /opt/neodb-x; mkdir -p ${tx} /root/rel; cp /etc/pki/neodb/cert.pem ${tx}/neodb-tls-cert; cp /etc/pki/neodb/key.pem ${tx}/neodb-tls-key; chmod 0644 ${tx}/neodb-tls-cert; chmod 0600 ${tx}/neodb-tls-key; ln -s ${tx} /root/tlsx/link-secrets; ${txStat}`);
   const txBefore = prepT.stdout.trim();
   check('수정 3', '준비 — TLS 원본(사본과 같은 이름 neodb-tls-*, /root/tlsx/tls) · 그 폴더로 가는 링크(/root/tlsx/link-secrets)', prepT.code === 0 && txBefore !== '', prepT.stderr);
   const txArgs = `--tls-cert ${tx}/neodb-tls-cert --tls-key ${tx}/neodb-tls-key`;
   for (const [label, cmd, re] of [
-    ['설치 홈에 ..(/opt/neodb-x/a/../b)', `NEODB_HOME=/opt/neodb-x/a/../b sh ${sh} install ${txArgs} /in/${tarName}`, /경로 규칙/],
-    ['비밀 폴더가 없는 중간 폴더 + ..로 TLS 원본 폴더를 가리킴(/root/tlsx/new/../tls — 재리뷰 2 재현)', `NEODB_HOME=/opt/neodb-x NEODB_SECRETS_DIR=/root/tlsx/new/../tls sh ${sh} install ${txArgs} /in/${tarName}`, /경로 규칙/],
-    ['설치 홈 · TLS 원본이 상대 경로', `cd /root/rel && NEODB_HOME=opt-neodb sh ${sh} install --tls-cert ../tlsx/tls/neodb-tls-cert --tls-key ../tlsx/tls/neodb-tls-key /in/${tarName}`, /경로 규칙/],
-    ['비밀 폴더가 TLS 원본 폴더로 가는 링크(/root/tlsx/link-secrets)', `NEODB_HOME=/opt/neodb-x NEODB_SECRETS_DIR=/root/tlsx/link-secrets sh ${sh} install ${txArgs} /in/${tarName}`, /설치 홈 · 비밀 폴더 밖/],
+    ['설치 홈에 ..(/opt/neodb-x/a/../b)', `NEODB_HOME=/opt/neodb-x/a/../b sh ${sh} install ${txArgs} ${bin}`, /경로 규칙/],
+    ['비밀 폴더가 없는 중간 폴더 + ..로 TLS 원본 폴더를 가리킴(/root/tlsx/new/../tls — 재리뷰 2 재현)', `NEODB_HOME=/opt/neodb-x NEODB_SECRETS_DIR=/root/tlsx/new/../tls sh ${sh} install ${txArgs} ${bin}`, /경로 규칙/],
+    ['설치 홈 · TLS 원본이 상대 경로', `cd /root/rel && NEODB_HOME=opt-neodb sh ${sh} install --tls-cert ../tlsx/tls/neodb-tls-cert --tls-key ../tlsx/tls/neodb-tls-key ${bin}`, /경로 규칙/],
+    ['비밀 폴더가 TLS 원본 폴더로 가는 링크(/root/tlsx/link-secrets)', `NEODB_HOME=/opt/neodb-x NEODB_SECRETS_DIR=/root/tlsx/link-secrets sh ${sh} install ${txArgs} ${bin}`, /설치 홈 · 비밀 폴더 밖/],
   ]) {
     const r = inside(cmd, 300_000);
     const after = inside(txStat).stdout.trim();
@@ -138,22 +140,22 @@ try {
   // ①-3b 수정 4 — 신뢰 경계(TP115A-07 — 위협 모델: root가 아닌 사용자가 바꿀 수 있는 경로는 거부). 실제 chown · chmod · sticky /tmp · 링크로 만든다.
   //      각각 종료 1 · 신뢰 경계 문구 · 그 폴더들 · TLS 원본 · 엔진 이미지 그대로(파일별 경로 · 소유 · 권한 · 크기 · 시각). 비root 실행은 nobody(su)로
   const tb = '/srv/t15a';
-  const tbSnap = `find ${tb} /tmp/t15a-u /tmp/t15a-r /root/tls -exec stat -c '%n %u:%g %a %s %Y' {} + | sort | md5sum | cut -c1-32; docker images -q | wc -l`;
+  const tbSnap = `find ${tb} /tmp/t15a-u /tmp/t15a-r /etc/pki/neodb -exec stat -c '%n %u:%g %a %s %Y' {} + | sort | md5sum | cut -c1-32; docker images -q | wc -l`;
   const prepTb = inside(`set -e; rm -rf ${tb} /tmp/t15a-u /tmp/t15a-r; mkdir -p ${tb}/user ${tb}/gw ${tb}/tlsn ${tb}/ok /tmp/t15a-u /tmp/t15a-r; ` +
-    `chown 1000:1000 ${tb}/user /tmp/t15a-u; chmod 0775 ${tb}/gw; cp /root/tls/cert.pem /root/tls/key.pem ${tb}/tlsn/; chown 1000:1000 ${tb}/tlsn/cert.pem; chmod 0664 ${tb}/tlsn/key.pem; ` +
+    `chown 1000:1000 ${tb}/user /tmp/t15a-u; chmod 0775 ${tb}/gw; cp /etc/pki/neodb/cert.pem /etc/pki/neodb/key.pem ${tb}/tlsn/; chown 1000:1000 ${tb}/tlsn/cert.pem; chmod 0664 ${tb}/tlsn/key.pem; ` +
     `ln -s ${tb}/user ${tb}/link-user; cp ${sh} ${tb}/neodb.sh; chmod 0755 ${tb}/neodb.sh; command -v su >/dev/null; stat -c '%a %u' /tmp`);
   check('수정 4', `준비 — 비root 소유 폴더(${tb}/user · /tmp/t15a-u — UID 1000) · 그룹 쓰기 폴더(${tb}/gw) · 비root · 그룹 쓰기 TLS 원본(${tb}/tlsn) · 비root 폴더로 가는 링크 · sticky /tmp`,
     prepTb.code === 0 && prepTb.stdout.trim() === '1777 0', prepTb.stderr || prepTb.stdout);
   for (const [label, cmd, re] of [
-    ['설치 홈의 조상이 비root 소유(/srv/t15a/user/neodb)', `NEODB_HOME=${tb}/user/neodb sh ${sh} install ${tlsArgs} /in/${tarName}`, /신뢰 경계.*root 소유가 아닙니다/],
-    ['설치 홈의 조상이 그룹 쓰기 가능(/srv/t15a/gw/neodb)', `NEODB_HOME=${tb}/gw/neodb sh ${sh} install ${tlsArgs} /in/${tarName}`, /신뢰 경계.*그룹 · 기타가 쓸 수 있습니다/],
-    ['TLS 인증서 원본이 비root 소유', `NEODB_HOME=${tb}/ok/neodb sh ${sh} install --tls-cert ${tb}/tlsn/cert.pem --tls-key /root/tls/key.pem /in/${tarName}`, /신뢰 경계.*--tls-cert/],
-    ['TLS 키 원본이 그룹 쓰기 가능', `NEODB_HOME=${tb}/ok/neodb sh ${sh} install --tls-cert /root/tls/cert.pem --tls-key ${tb}/tlsn/key.pem /in/${tarName}`, /신뢰 경계.*--tls-key/],
-    ['sticky /tmp 아래 비root 소유 항목이 설치 홈(/tmp/t15a-u)', `NEODB_HOME=/tmp/t15a-u sh ${sh} install ${tlsArgs} /in/${tarName}`, /신뢰 경계.*root 소유가 아닙니다/],
-    ['sticky /tmp 자신이 설치 홈', `NEODB_HOME=/tmp sh ${sh} install ${tlsArgs} /in/${tarName}`, /신뢰 경계.*sticky/],
-    ['설치 홈이 비root 소유 폴더를 가리키는 링크', `NEODB_HOME=${tb}/link-user sh ${sh} install ${tlsArgs} /in/${tarName}`, /신뢰 경계.*root 소유가 아닙니다/],
-    ['비밀 폴더가 비root 소유 폴더를 가리키는 링크', `NEODB_HOME=${tb}/ok/neodb NEODB_SECRETS_DIR=${tb}/link-user sh ${sh} install ${tlsArgs} /in/${tarName}`, /신뢰 경계.*NEODB_SECRETS_DIR/],
-    ['root가 아닌 사용자(nobody)가 실행', `su -s /bin/sh -c 'NEODB_HOME=${tb}/ok/neodb sh ${tb}/neodb.sh install ${tlsArgs} /in/${tarName}' nobody`, /root로 실행/],
+    ['설치 홈의 조상이 비root 소유(/srv/t15a/user/neodb)', `NEODB_HOME=${tb}/user/neodb sh ${sh} install ${tlsArgs} ${bin}`, /신뢰 경계.*root 소유가 아닙니다/],
+    ['설치 홈의 조상이 그룹 쓰기 가능(/srv/t15a/gw/neodb)', `NEODB_HOME=${tb}/gw/neodb sh ${sh} install ${tlsArgs} ${bin}`, /신뢰 경계.*그룹 · 기타가 쓸 수 있습니다/],
+    ['TLS 인증서 원본이 비root 소유', `NEODB_HOME=${tb}/ok/neodb sh ${sh} install --tls-cert ${tb}/tlsn/cert.pem --tls-key /etc/pki/neodb/key.pem ${bin}`, /신뢰 경계.*--tls-cert/],
+    ['TLS 키 원본이 그룹 쓰기 가능', `NEODB_HOME=${tb}/ok/neodb sh ${sh} install --tls-cert /etc/pki/neodb/cert.pem --tls-key ${tb}/tlsn/key.pem ${bin}`, /신뢰 경계.*--tls-key/],
+    ['sticky /tmp 아래 비root 소유 항목이 설치 홈(/tmp/t15a-u)', `NEODB_HOME=/tmp/t15a-u sh ${sh} install ${tlsArgs} ${bin}`, /신뢰 경계.*root 소유가 아닙니다/],
+    ['sticky /tmp 자신이 설치 홈', `NEODB_HOME=/tmp sh ${sh} install ${tlsArgs} ${bin}`, /신뢰 경계.*sticky/],
+    ['설치 홈이 비root 소유 폴더를 가리키는 링크', `NEODB_HOME=${tb}/link-user sh ${sh} install ${tlsArgs} ${bin}`, /신뢰 경계.*root 소유가 아닙니다/],
+    ['비밀 폴더가 비root 소유 폴더를 가리키는 링크', `NEODB_HOME=${tb}/ok/neodb NEODB_SECRETS_DIR=${tb}/link-user sh ${sh} install ${tlsArgs} ${bin}`, /신뢰 경계.*NEODB_SECRETS_DIR/],
+    ['root가 아닌 사용자(nobody)가 실행', `su -s /bin/sh -c 'NEODB_HOME=${tb}/ok/neodb sh ${tb}/neodb.sh install ${tlsArgs} ${bin}' nobody`, /root로 실행/],
   ]) {
     const before = inside(tbSnap).stdout.trim();
     const r = inside(cmd, 300_000);
@@ -167,6 +169,41 @@ try {
   check('수정 4', 'sticky /tmp 아래 root 소유 항목(/tmp/t15a-r/neodb) → 신뢰 경계 통과(다음 단계 묶음 검증에서 변조로 종료 3)', okTrust.code === 3 && !/신뢰 경계/.test(okTrust.stderr),
     `종료 ${okTrust.code} · ${first(okTrust.stderr.split('\n').filter((l) => l.startsWith('neodb.sh')).join('\n')).slice(0, 120)}`);
   inside(`rm -rf ${tb} /tmp/t15a-u /tmp/t15a-r`);
+
+  // ①-3c 수정 5 — 경로 인벤토리 전부에 같은 신뢰 경계(TP115A-07 잔여 · 11 · 12) · 같은 파일 시스템 게시(04) · fd 고정(09). 실제 chown · chmod · tmpfs 마운트 · FIFO · 줄바꿈 이름.
+  //      각각 종료 1 · 그 폴더들 · TLS 원본 · 엔진 그대로(이미지 0). 쓰는 쪽 없는 FIFO는 막히지 않고 끝나야 한다(timeout 60 안)
+  const t5 = '/srv/t15c';
+  const t5Snap = `find ${t5} /etc/pki/neodb -exec stat -c '%n %u:%g %a %s %Y' {} + | sort | md5sum | cut -c1-32; docker images -q | wc -l`;
+  const prep5 = inside(`set -e; rm -rf ${t5}; mkdir -p ${t5}/tmpu ${t5}/tmpw ${t5}/keys ${t5}/he/releases ${t5}/hv ${t5}/hd/releases ${t5}/hn/real; ` +
+    `chown 1000:1000 ${t5}/tmpu ${t5}/he/releases; chmod 0777 ${t5}/tmpw; ` +
+    `openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out ${t5}/keys/priv.pem 2>/dev/null; openssl pkey -in ${t5}/keys/priv.pem -pubout -out ${t5}/keys/pub.pem 2>/dev/null; chown 1000:1000 ${t5}/keys/pub.pem; ` +
+    `echo NEODB_X=1 > ${t5}/hv/neodb.env; chown 1000:1000 ${t5}/hv/neodb.env; mount -t tmpfs -o size=8m tmpfs ${t5}/hd/releases; ` +
+    `mkfifo ${t5}/fifo.tar; cp ${bin} ${t5}/b.tar; chown 1000:1000 ${t5}/b.tar; ` +
+    `d=$(printf '${t5}/hn/real\\nx'); d=\${d%x}; mkdir "$d"; chown 1000:1000 "$d"; ln -s "$d" ${t5}/hn/lnk; ` +
+    `stat -c '%d' ${t5}/hd ${t5}/hd/releases | sort -u | wc -l`);
+  check('수정 5', `준비 — 비root · 기타 쓰기 TMPDIR · 비root 공개 키 · 비root 빈 releases · 비root neodb.env · 다른 장치 releases(tmpfs) · 쓰는 쪽 없는 FIFO 묶음 · 비root 묶음 · 줄바꿈 링크 대상(${t5})`,
+    prep5.code === 0 && prep5.stdout.trim() === '2', prep5.stderr || prep5.stdout);
+  for (const [label, cmd, re] of [
+    ['TMPDIR이 비root 소유', `TMPDIR=${t5}/tmpu NEODB_HOME=${t5}/h1 sh ${sh} install ${tlsArgs} ${bin}`, /신뢰 경계.*TMPDIR/],
+    ['TMPDIR이 sticky 아닌 기타 쓰기 가능(0777)', `TMPDIR=${t5}/tmpw NEODB_HOME=${t5}/h1 sh ${sh} install ${tlsArgs} ${bin}`, /신뢰 경계.*TMPDIR/],
+    ['--pubkey가 비root 소유', `NEODB_HOME=${t5}/h1 sh ${sh} install --pubkey ${t5}/keys/pub.pem ${tlsArgs} ${bin}`, /신뢰 경계.*--pubkey/],
+    ['이미 있는 빈 releases가 비root 소유', `NEODB_HOME=${t5}/he sh ${sh} install ${tlsArgs} ${bin}`, /신뢰 경계.*releases/],
+    ['이미 있는 neodb.env가 비root 소유', `NEODB_HOME=${t5}/hv sh ${sh} install ${tlsArgs} ${bin}`, /신뢰 경계.*neodb\.env/],
+    ['releases가 설치 홈과 다른 장치(tmpfs 마운트)', `NEODB_HOME=${t5}/hd sh ${sh} install ${tlsArgs} ${bin}`, /다른 파일 시스템/],
+    ['묶음 원본이 비root 소유', `NEODB_HOME=${t5}/h1 sh ${sh} install ${tlsArgs} ${t5}/b.tar`, /신뢰 경계.*묶음/],
+    ['설치 홈 링크 대상 끝에 줄바꿈(비root 폴더)', `NEODB_HOME=${t5}/hn/lnk sh ${sh} install ${tlsArgs} ${bin}`, /신뢰 경계.*줄바꿈/],
+    ['묶음 원본이 쓰는 쪽 없는 FIFO', `timeout 60 sh ${sh} install ${tlsArgs} ${t5}/fifo.tar`, /일반 파일이 아닙니다/],
+  ]) {
+    const before = inside(t5Snap).stdout.trim();
+    const t1 = Date.now();
+    const r = inside(`NEODB_HOME=${t5}/h0 ${cmd}`, 300_000);
+    const secs = Math.round((Date.now() - t1) / 1000);
+    const after = inside(t5Snap).stdout.trim();
+    const errLine = first(r.stderr.split('\n').filter((l) => l.startsWith('neodb.sh')).join('\n'));
+    check('수정 5', `${label} → 종료 1 · 그 폴더들 · TLS 원본 · 엔진 그대로(이미지 0)`, r.code === 1 && re.test(errLine) && before !== '' && before === after && /\n0$/.test(after),
+      `종료 ${r.code} · ${secs}초 · ${errLine.slice(0, 150)}`);
+  }
+  inside(`umount ${t5}/hd/releases; rm -rf ${t5}`);
 
   // ①-4 수정 3 — 서비스별 기대 개수(TP115A-10): 실제 엔진에서 기동 직후 컨테이너를 지우거나(빠짐) 멈춤 → 종료 1.
   //      docker 감싸개(/root/psbin/docker)가 첫 compose ps 때 한 번만 진짜 docker로 그 컨테이너를 지우거나 멈춘다(neodb.sh는 그대로). 별도 홈 · 프로젝트(neodb-r) — 끝나면 지운다
@@ -185,7 +222,7 @@ exec ${realDocker} "$@"
     ['기동 직후 api 복제본 하나(neodb-r-api-2) · web(neodb-r-web)이 없어짐(빠짐)', 'rm -f', 'neodb-r-api-2 neodb-r-web', 600, /컨테이너 수가 compose 설정.*api 1\/2.*web 0\/1/],
     ['기동 직후 api 복제본 하나(neodb-r-api-2)가 멈춤', 'stop', 'neodb-r-api-2', 150, /준비되지 않았습니다.*api 1\/2/],
   ]) {
-    const r = inside(`PATH=/root/psbin:$PATH PS_ACT='${act}' PS_ACT_TARGETS='${targets}' NEODB_HOME=/opt/neodb-r NEODB_PROJECT=neodb-r NEODB_READY_TIMEOUT=${timeout} NEODB_WEB_BIND=127.0.0.1 NEODB_HTTPS_PORT=9443 sh ${sh} install ${tlsArgs} /in/${tarName}`, 900_000);
+    const r = inside(`PATH=/root/psbin:$PATH PS_ACT='${act}' PS_ACT_TARGETS='${targets}' NEODB_HOME=/opt/neodb-r NEODB_PROJECT=neodb-r NEODB_READY_TIMEOUT=${timeout} NEODB_WEB_BIND=127.0.0.1 NEODB_HTTPS_PORT=9443 sh ${sh} install ${tlsArgs} ${bin}`, 900_000);
     const errLine = r.stderr.split('\n').filter((l) => l.startsWith('neodb.sh')).join(' ');
     check('수정 3', `${label} → 종료 1(서비스별 기대 개수 — compose 설정 deploy.replicas)`, r.code === 1 && re.test(errLine) && !/설치 완료/.test(r.stdout), `종료 ${r.code} · ${errLine.slice(0, 160)}`);
     const c = cleanR();
@@ -202,7 +239,7 @@ exit $s
 `;
   const mkSig = inside(`set -e; mkdir -p /root/sigbin /opt/neodb/releases; printf '%s' '${sigWrap}' > /root/sigbin/mv; chmod +x /root/sigbin/mv; ls -A /opt/neodb | tr '\n' ' '`);
   check('수정 3', '준비 — mv 감싸개(/root/sigbin/mv) · 원래 있던 빈 /opt/neodb/releases', mkSig.code === 0 && mkSig.stdout.trim() === 'releases', mkSig.stderr || mkSig.stdout);
-  const sig = inside(`PATH=/root/sigbin:$PATH NEODB_HOME=/opt/neodb NEODB_PROJECT=neodb sh ${sh} install ${tlsArgs} /in/${tarName}`, 900_000);
+  const sig = inside(`PATH=/root/sigbin:$PATH NEODB_HOME=/opt/neodb NEODB_PROJECT=neodb sh ${sh} install ${tlsArgs} ${bin}`, 900_000);
   const sigLeft = inside('test -e /root/sigbin/fired && echo fired || echo not-fired; ls -A /opt/neodb | tr "\n" " "; echo; ls -A /opt/neodb/releases | wc -l; ls -d /tmp/neodb-install.* 2>/dev/null | wc -l; docker ps -aq --filter label=com.docker.compose.project=neodb | wc -l; rm -rf /root/sigbin');
   const [fired = '', homeLs = '', relN = '', tmpN = '', ctrN = ''] = sigLeft.stdout.split('\n').map((x) => x.trim());
   check('수정 3', '릴리스를 옮긴 직후 SIGTERM → 종료 143 · 설치 완료 아님', sig.code === 143 && fired === 'fired' && !/설치 완료/.test(sig.stdout), `종료 ${sig.code} · 감싸개 ${fired}`);
@@ -225,14 +262,14 @@ exit $s
 `;
   const mk4 = inside(`set -e; rm -rf /opt/neodb-p /opt/neodb-s /root/w4bin /root/s4bin; mkdir -p /root/w4bin /root/s4bin; printf '%s' '${w4}' > /root/w4bin/mkdir; printf '%s' '${s4}' > /root/s4bin/mv; chmod +x /root/w4bin/mkdir /root/s4bin/mv`);
   check('수정 4', '준비 — mkdir 감싸개(비밀 폴더 만든 직후 SIGTERM) · mv 감싸개(releases/<판> 게시 직후 바꿔치기 + SIGTERM)', mk4.code === 0, mk4.stderr);
-  const p4 = inside(`PATH=/root/w4bin:$PATH NEODB_HOME=/opt/neodb-p NEODB_PROJECT=neodb-p sh ${sh} install ${tlsArgs} /in/${tarName}`, 900_000);
+  const p4 = inside(`PATH=/root/w4bin:$PATH NEODB_HOME=/opt/neodb-p NEODB_PROJECT=neodb-p sh ${sh} install ${tlsArgs} ${bin}`, 900_000);
   const p4s = inside('ls -A /opt/neodb-p | tr "\\n" " "; echo; readlink /opt/neodb-p/current; test -f /opt/neodb-p/releases/*/install/compose.prod.yml && echo rel; test -f /opt/neodb-p/neodb.env && echo env; ' +
     'docker ps -aq --filter label=com.docker.compose.project=neodb-p | wc -l; rm -rf /opt/neodb-p /root/w4bin');
   const [p4ls = '', p4cur = '', p4rel = '', p4env = '', p4ctr = ''] = p4s.stdout.split('\n').map((x) => x.trim());
   check('수정 4', '게시 완료 표시 직후 SIGTERM → 종료 143 · 설치 상태 온전(releases/<판> · current → releases/<판> · neodb.env — 되돌리지 않음) · 임시 폴더 · 잠금 없음',
     p4.code === 143 && p4ls === 'current neodb.env releases secrets' && /^releases\/[^/]+$/.test(p4cur) && p4rel === 'rel' && p4env === 'env' && p4ctr === '0',
     `종료 ${p4.code} · 홈 [${p4ls}] · current → ${p4cur} · 컨테이너 ${p4ctr}`);
-  const q4 = inside(`PATH=/root/s4bin:$PATH NEODB_HOME=/opt/neodb-s NEODB_PROJECT=neodb-s sh ${sh} install ${tlsArgs} /in/${tarName}`, 900_000);
+  const q4 = inside(`PATH=/root/s4bin:$PATH NEODB_HOME=/opt/neodb-s NEODB_PROJECT=neodb-s sh ${sh} install ${tlsArgs} ${bin}`, 900_000);
   const q4s = inside('ls -A /opt/neodb-s | tr "\\n" " "; echo; cat /opt/neodb-s/releases/*/precious; rm -rf /opt/neodb-s /root/s4bin');
   const [q4ls = '', q4keep = ''] = q4s.stdout.split('\n').map((x) => x.trim());
   check('수정 4', '기록한 자리(releases/<판>)가 다른 폴더로 바뀐 뒤 SIGTERM → 종료 143 · 그 폴더를 지우지 않음(장치:inode 다름 — 경고) · 이 실행이 만든 neodb.env는 되돌림',
@@ -240,12 +277,12 @@ exit $s
     `종료 ${q4.code} · 홈 [${q4ls}] · 바꿔치기한 폴더 ${q4keep || '없음'} · ${first(q4.stderr.split('\n').filter((l) => l.includes('지우지 않았습니다')).join('\n')).slice(0, 120)}`);
 
   // ② 정상 설치 — 기관망 IP에만 게시 · HTTPS 포트를 환경 변수로(neodb.env는 443 그대로). 신호로 멈춘 같은 홈(/opt/neodb — 빈 releases 그대로)에 다시 install
-  const tlsStat = "stat -c '%u:%g %a %s %Y' /root/tls/cert.pem /root/tls/key.pem; sha256sum /root/tls/cert.pem /root/tls/key.pem | cut -c1-64";
+  const tlsStat = "stat -c '%u:%g %a %s %Y' /etc/pki/neodb/cert.pem /etc/pki/neodb/key.pem; sha256sum /etc/pki/neodb/cert.pem /etc/pki/neodb/key.pem | cut -c1-64";
   const tlsBefore = inside(tlsStat).stdout.trim();
   const t0 = Date.now();
-  const inst = inside(`NEODB_HOME=/opt/neodb NEODB_PROJECT=neodb NEODB_WEB_BIND=10.77.0.1 NEODB_HTTPS_PORT=8443 sh ${sh} install ${tlsArgs} /in/${tarName}`, 900_000);
+  const inst = inside(`NEODB_HOME=/opt/neodb NEODB_PROJECT=neodb NEODB_WEB_BIND=10.77.0.1 NEODB_HTTPS_PORT=8443 sh ${sh} install ${tlsArgs} ${bin}`, 900_000);
   installOut = `${inst.stdout}${inst.stderr ? `\n[stderr]\n${inst.stderr}` : ''}`.trim();
-  check('설치', `neodb.sh install(게시 10.77.0.1:8443 — 환경 변수) 종료 코드 0(${Math.round((Date.now() - t0) / 1000)}초)`, inst.code === 0, inst.code === 0 ? '' : `종료 ${inst.code} · ${inst.stderr.trim().split('\n').slice(-3).join(' ⏎ ')}`);
+  check('설치', `neodb.sh install(기본 꼴 경로 — 설치 홈 /opt/neodb · TLS 원본 /etc/pki/neodb · TMPDIR=/tmp, 게시 10.77.0.1:8443 — 환경 변수) 종료 코드 0(${Math.round((Date.now() - t0) / 1000)}초)`, inst.code === 0, inst.code === 0 ? '' : `종료 ${inst.code} · ${inst.stderr.trim().split('\n').slice(-3).join(' ⏎ ')}`);
   check('설치', '신호로 멈춘 뒤 같은 홈(/opt/neodb)에 다시 install 성공(TP115A-04)', sig.code === 143 && inst.code === 0, `신호 실행 종료 ${sig.code} · 다시 install 종료 ${inst.code}`);
   const expLine = inst.stdout.split('\n').find((l) => l.includes('서비스별 컨테이너 수')) ?? '';
   check('설치', '서비스별 컨테이너 수 = compose 설정의 기대 개수(api 2 — deploy.replicas · postgres · db-migrate · web 1, TP115A-10)', ['api 2', 'db-migrate 1', 'postgres 1', 'web 1'].every((x) => new RegExp(`(: | · )${x}( · |\\()`).test(expLine)), first(expLine));
@@ -281,12 +318,12 @@ exit $s
   const own = secretOwners(perms);
   check('비밀', `비밀 파일 11개 — 정확한 이름 · 이름별 기대 UID · 0400 ${own.matched}/${own.total} 일치`, own.ok, own.detail);
   const tlsAfter = inside(tlsStat).stdout.trim();
-  check('비밀', 'TLS 원본(/root/tls) 그대로 — 소유 · 권한 · 크기 · 시각 · 내용 해시(사본만 101 · 0400)', tlsBefore !== '' && tlsBefore === tlsAfter,
+  check('비밀', 'TLS 원본(/etc/pki/neodb) 그대로 — 소유 · 권한 · 크기 · 시각 · 내용 해시(사본만 101 · 0400)', tlsBefore !== '' && tlsBefore === tlsAfter,
     `원본 ${tlsAfter.split('\n').slice(0, 2).map((l) => l.split(' ').slice(0, 2).join(' ')).join(' · ')}`);
   // ③ 다시 install — 같은 프로젝트 · 다른 프로젝트 이름(같은 홈) 모두 거부 · 전후 파일별 내용 해시 · 메타데이터 같음
   for (const [label, proj] of [['같은 프로젝트', 'neodb'], ['다른 프로젝트 이름(같은 홈)', 'other']]) {
     const before = snap();
-    const again = inside(`NEODB_HOME=/opt/neodb NEODB_PROJECT=${proj} sh ${sh} install ${tlsArgs} /in/${tarName}`, 300_000);
+    const again = inside(`NEODB_HOME=/opt/neodb NEODB_PROJECT=${proj} sh ${sh} install ${tlsArgs} ${bin}`, 300_000);
     const after = snap();
     check('설치', `${label}로 다시 install → 종료 1(upgrade 몫)`, again.code === 1 && /이미 설치/.test(again.stderr), first(again.stderr));
     check('설치', `${label} 거부 전후 엔진 · 설치 홈(비밀 포함) · TLS 원본 그대로(파일별 소유 · 권한 · 크기 · 시각 · 내용 해시)`, same(before, after), `전 ${before.text} · 뒤 ${after.text}`);

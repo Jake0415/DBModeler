@@ -243,6 +243,11 @@ const FAKE_STAT = [
   '  fi',
   '  echo "0 ${o#* }"; exit 0',
   'fi',
+  // `stat -c %d <경로>`(장치 번호) — FAKE_DEV 줄마다 '<경로 끝>|<장치>'면 그 값(다른 파일 시스템 흉내 — TP115A-04)
+  'if [ "$1" = -c ] && [ "$2" = \'%d\' ] && [ $# -eq 3 ] && [ -n "${FAKE_DEV:-}" ]; then',
+  '  m=$(printf \'%s\\n\' "$FAKE_DEV" | while IFS=\'|\' read -r k v; do [ -n "$k" ] || continue; case "$3" in *"/$k") echo "$v" ;; esac; done | tail -n 1)',
+  '  if [ -n "$m" ]; then echo "$m"; exit 0; fi',
+  'fi',
   'exec /usr/bin/stat "$@"',
   '',
 ].join('\n');
@@ -289,7 +294,7 @@ describe('[T-P1-15a] neodb.sh install — 묶음 검증(어긋나면 아무것�
     const log = join(work, `docker-${id}.log`);
     // Git Bash 래퍼는 PATH 앞에 /usr/bin을 붙인다 — 가짜 id · stat이 가려지지 않게 bash 안에서 다시 앞에 둔다
     const r = spawnSync(BASH, ['-c', 'export PATH="$NEODB_TEST_BINS:$PATH"; exec bash "$@"', 'bash', fwd(join(ROOT, 'infra/neodb.sh')), ...args.map(posixPath)], {
-      encoding: 'utf8', cwd: work, env: { ...process.env, NEODB_TEST_BINS: posixPath(join(work, 'bin')), NEODB_HOME: posixPath(home), TMPDIR: fwd(tmpd), DOCKER_LOG: fwd(log), ...env },
+      encoding: 'utf8', cwd: work, env: { ...process.env, NEODB_TEST_BINS: posixPath(join(work, 'bin')), NEODB_HOME: posixPath(home), TMPDIR: posixPath(tmpd), DOCKER_LOG: fwd(log), ...env },
     });
     return { code: r.status, out: r.stdout, err: r.stderr, docker: existsSync(log) ? readFileSync(log, 'utf8') : '', homeMade: existsSync(home), leftovers: readdirSync(tmpd) };
   };
@@ -370,7 +375,8 @@ P=\${COMPOSE_PROJECT_NAME:-neodb}
 tarx() { if tar --version 2>/dev/null | grep -q 'GNU tar'; then tar --force-local -xOf "$@"; else tar -xOf "$@"; fi; }
 lookup() { awk -v r="$1" '$1==r {i=$2} END {print i}' "$S/images" 2>/dev/null; }
 case "$1" in
-  version) [ "\${FAKE_DOCKER_OK:-1}" = 1 ] || exit 1 ;;
+  # FAKE_ON_VERSION — 사전 점검 첫 docker 호출 때(설치 홈을 만들기 전) 실행할 sh 명령(그 사이 다른 사용자가 경로를 만드는 경우 흉내)
+  version) [ -z "\${FAKE_ON_VERSION:-}" ] || sh -c "$FAKE_ON_VERSION"; [ "\${FAKE_DOCKER_OK:-1}" = 1 ] || exit 1 ;;
   ps) printf '%s' "\${FAKE_EXISTING:-}" ;;
   load)
     m=$(tarx "$3" manifest.json) || exit 1
@@ -420,7 +426,7 @@ describe('[T-P1-15a] neodb.sh install 수정 1 — 항목 유형 · 이미지 �
   beforeAll(() => {
     good = make().r.file;
     work = fresh('sh2');
-    for (const [d, f, body] of [['bin', 'docker', FAKE_DOCKER], ['bin', 'curl', FAKE_CURL], ['bin', 'id', FAKE_ID], ['bin', 'stat', FAKE_STAT], ['cpbin', 'cp', FAKE_CP], ['dfbin', 'df', FAKE_DF], ['sigbin', 'mv', fakeSig('mv')], ['sigbin', 'ln', fakeSig('ln')], ['sigbin', 'mkdir', fakeSig('mkdir')]] as const) {
+    for (const [d, f, body] of [['bin', 'docker', FAKE_DOCKER], ['bin', 'curl', FAKE_CURL], ['bin', 'id', FAKE_ID], ['bin', 'stat', FAKE_STAT], ['cpbin', 'cp', FAKE_CP], ['dfbin', 'df', FAKE_DF], ['sigbin', 'mv', fakeSig('mv')], ['sigbin', 'ln', fakeSig('ln')], ['sigbin', 'mkdir', fakeSig('mkdir')], ['sigbin', 'mktemp', fakeSig('mktemp')]] as const) {
       mkdirSync(join(work, d), { recursive: true });
       writeFileSync(join(work, d, f), body, { mode: 0o755 });
     }
@@ -472,7 +478,7 @@ describe('[T-P1-15a] neodb.sh install 수정 1 — 항목 유형 · 이미지 �
     const bins = [...(o.sigKill ? [join(work, 'sigbin')] : []), ...(o.cpFail ? [join(work, 'cpbin')] : []), ...(o.dfAvail ? [join(work, 'dfbin')] : []), join(work, 'bin')].map(posixPath).join(':');
     const r = spawnSync(BASH, ['-c', 'export PATH="$NEODB_TEST_BINS:$PATH"; exec bash "$@"', 'bash', fwd(join(ROOT, 'infra/neodb.sh')), ...args.map(posixPath)], {
       encoding: 'utf8', cwd: o.cwd ?? work,
-      env: { ...process.env, NEODB_TEST_BINS: bins, NEODB_HOME: posixPath(home), NEODB_SECRETS_DIR: posixPath(secrets), ...(o.sigKill ? { FAKE_KILL_AFTER: o.sigKill } : {}), TMPDIR: fwd(tmpd), DOCKER_LOG: fwd(log),
+      env: { ...process.env, NEODB_TEST_BINS: bins, NEODB_HOME: posixPath(home), NEODB_SECRETS_DIR: posixPath(secrets), ...(o.sigKill ? { FAKE_KILL_AFTER: o.sigKill } : {}), TMPDIR: posixPath(tmpd), DOCKER_LOG: fwd(log),
         CURL_LOG: fwd(clog), FAKE_STATE: fwd(state), NEODB_READY_TIMEOUT: '5', ...(o.cpFail ? { FAKE_CP_FAIL: o.cpFail } : {}), ...(o.dfAvail ? { FAKE_DF_AVAIL: o.dfAvail } : {}), ...o.env },
     });
     const rd = (f: string) => (existsSync(f) ? readFileSync(f, 'utf8') : '');
@@ -519,7 +525,7 @@ describe('[T-P1-15a] neodb.sh install 수정 1 — 항목 유형 · 이미지 �
     for (const type of ['3', '4', '6']) integrity(run(['install', ...tlsArgs(), appended([{ h: tarHeader({ path: `${TOP}/install/dev${type}`, type }) }])]), /허용하지 않는 항목/);
   });
 
-  it('[I-05][TP115A-01] 같은 경로가 두 번 든 묶음(뒤 항목이 앞을 덮음) · 정규화되지 않은 경로 · 제어 문자 · 줄바꿈 이름 → 종료 3', () => {
+  it('[I-05][TP115A-01] 같은 경로가 두 번 든 묶음(뒤 항목이 앞을 덮음) · 정규화되지 않은 경로 · 제어 문자 · 줄바꿈 이름 → 종료 3', { timeout: 180_000 }, () => {
     const evil = Buffer.from('services: {}\n');
     integrity(run(['install', ...tlsArgs(), appended([{ h: tarHeader({ path: `${TOP}/install/compose.prod.yml`, size: evil.length }), data: evil }])]), /같은 경로/);
     const x = Buffer.from('x');
@@ -630,7 +636,7 @@ describe('[T-P1-15a] neodb.sh install 수정 1 — 항목 유형 · 이미지 �
   });
 
   // ── TP115A-05: 서명 — 인자로 공개 키 · 실제 키 쌍 ──
-  it('[I-05][TP115A-05] 실제 키 쌍(시험 중 임시 생성)으로 서명한 묶음 — --pubkey 맞는 키 → 통과 · 다른 키 → 종료 3 · 서명 필수인데 서명 없음 → 종료 3', () => {
+  it('[I-05][TP115A-05] 실제 키 쌍(시험 중 임시 생성)으로 서명한 묶음 — --pubkey 맞는 키 → 통과 · 다른 키 → 종료 3 · 서명 필수인데 서명 없음 → 종료 3', { timeout: 180_000 }, () => {
     const kd = fresh('keys');
     const mk = (n: string) => {
       const { publicKey, privateKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
@@ -657,7 +663,7 @@ describe('[T-P1-15a] neodb.sh install 수정 1 — 항목 유형 · 이미지 �
     integrity(run(['install', '--require-signature', '--pubkey', join(kd, 'right.pub.pem'), ...tlsArgs(), good]), /서명 없는 묶음/);
     integrity(run(['install', '--require-signature', ...tlsArgs(), good]), /서명 없는 묶음/);
     // 환경 변수로 주는 방식도 그대로(sudo가 지우지 않게 명령 앞에 둔다 — INSTALL.md)
-    integrity(run(['install', ...tlsArgs(), signed], { env: { NEODB_SIGN_PUBKEY: fwd(join(kd, 'wrong.pub.pem')) } }), /서명이 맞지 않습니다/);
+    integrity(run(['install', ...tlsArgs(), signed], { env: { NEODB_SIGN_PUBKEY: posixPath(join(kd, 'wrong.pub.pem')) } }), /서명이 맞지 않습니다/);
     expect(run(['install', '--pubkey'], {}).code).toBe(64);
   });
 
@@ -1138,24 +1144,144 @@ describe('[T-P1-15a] neodb.sh install 수정 1 — 항목 유형 · 이미지 �
     }
   });
 
-  it('[I-05][TP115A-09] 묶음은 한 번만 읽고 판정은 복사본으로 — 점검 뒤 원본이 더 긴 FIFO로 바뀌어도 계산한 크기 + 1바이트까지만 읽고 크기 대조로 종료 1 · 아무것도 남기지 않음', { timeout: 120_000 }, () => {
+  // ───── 수정 5 — 재리뷰 4 TP115A-07 잔여(releases · neodb.env · 한 칸씩 만들기 · 링크 대상 줄바꿈) · 11(TMPDIR) · 12(--pubkey) · 04 잔여(장치 · 지연 신호) · 09 잔여(fd 고정) ─────
+  /** 쓰는 쪽 없는 FIFO에서 막혀도 120초 뒤 풀어 주는 구조자(FIFO를 읽기 · 쓰기로 열었다 닫음 — 읽는 쪽이 없으면 막히지 않음). 시험이 고아 프로세스를 남기지 않게 */
+  const rescue = (p: string) => `( sleep 120; : <> '${posixPath(p)}' ) >/dev/null 2>&1 &`;
+
+  it('[I-05][TP115A-09] 묶음은 한 번 연 fd로 고정한다 — 연 뒤 경로가 쓰는 쪽 없는 FIFO로 바뀌어도 막히지 않고 처음 연 일반 파일을 복사해 설치', { timeout: 180_000 }, () => {
     const d = fresh('fifo');
     const b = join(d, `${TOP}.tar`);
     writeFileSync(b, readFileSync(good));
-    const size = statSync(good).size;
-    const st = join(d, 'writer-status');
-    // df(공간 점검 — 크기를 잰 뒤 · 복사 전)에서 원본을 FIFO로 바꾸고 크기 + 8MiB를 쓰는 쓰기 쪽을 띄운다
-    const hook = `rm -f '${posixPath(b)}'; mkfifo '${posixPath(b)}'; ( head -c ${size + 8 * 1024 * 1024} /dev/zero > '${posixPath(b)}'; echo $? > '${posixPath(st)}' ) >/dev/null 2>&1 &`;
+    // df(공간 점검 — 예전 코드는 경로 검사 뒤 · 복사 전, 지금은 fd를 연 뒤)에서 원본 경로를 쓰는 쪽 없는 FIFO로 바꾼다
+    // 구조자는 시험에서 미리 띄운다(df 명령 치환 안에서 띄우면 윈도우에서는 치환이 그 프로세스를 기다린다)
+    spawnSync(BASH, ['-c', rescue(b)], { encoding: 'utf8' });
+    const hook = `rm -f '${posixPath(b)}'; mkfifo '${posixPath(b)}'`;
+    const t0 = Date.now();
     const r = run(['install', ...tlsArgs(), b], { dfAvail: '999999999', env: { FAKE_DF_HOOK: hook } });
-    const w = spawnSync(BASH, ['-c', 'i=0; while [ ! -s "$1" ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done; cat "$1" 2>/dev/null', 'w', posixPath(st)], { encoding: 'utf8' });
-    expect(r.code, r.err).toBe(1);
-    expect(r.err).toMatch(/바뀌었습니다/);
+    const took = Date.now() - t0;
+    expect(r.err).toBe('');
+    expect(r.code).toBe(0);
+    expect(took, `${took}ms — FIFO에서 기다렸다`).toBeLessThan(110_000);
+    expect(existsSync(join(r.home, 'releases', VERSION, 'install', 'compose.prod.yml'))).toBe(true);
+  });
+
+  it('[I-05][TP115A-09] 원본이 처음부터 쓰는 쪽 없는 FIFO면 막히지 않고 종료 1 · docker 0 · 아무것도 만들지 않음', { timeout: 180_000 }, () => {
+    const d = fresh('fifo0');
+    const b = join(d, `${TOP}.tar`);
+    const mk = spawnSync(BASH, ['-c', `mkfifo '${posixPath(b)}'; ${rescue(b)}`], { encoding: 'utf8' });
+    expect(mk.status, mk.stderr).toBe(0);
+    const t0 = Date.now();
+    const r = run(['install', ...tlsArgs(), b]);
+    expect(Date.now() - t0).toBeLessThan(110_000);
+    expect(r.code).toBe(1);
+    // 신뢰 경계(묶음 — 일반 파일만)가 먼저 거부한다. 윈도우 FIFO는 권한이 666으로 보여 쓰기 가능 문구가 먼저 나올 수 있다(리눅스 확인은 망 분리 확인)
+    expect(r.err).toMatch(/신뢰 경계.*묶음.*(일반 파일이 아닙니다|쓸 수 있습니다)/);
     expect(r.docker).toBe('');
-    expect(r.leftovers).toEqual([]);
     expect(existsSync(r.home)).toBe(false);
-    // 읽는 쪽이 크기 + 1바이트에서 닫았으므로 쓰기 쪽은 끝까지 쓰지 못한다(종료 ≠ 0) — 원본을 끝까지(또는 다시) 읽지 않았다
-    expect(w.stdout.trim()).not.toBe('');
-    expect(w.stdout.trim()).not.toBe('0');
+    expect(r.leftovers).toEqual([]);
+  });
+
+  it('[I-05][TP115A-07] 신뢰 경계 인벤토리 — 이미 있는 releases(비어 있어도) · neodb.env가 비root 소유 · 그룹 쓰기면 시작 전 종료 1 · 아무것도 바꾸지 않음', { timeout: 180_000 }, () => {
+    for (const [label, mk, own, re] of [
+      ['빈 releases 비root 소유', 'releases', 'releases|1000|755', /신뢰 경계.*releases/], ['빈 releases 그룹 쓰기', 'releases', 'releases|0|775', /신뢰 경계.*releases/],
+      ['neodb.env 비root 소유', 'neodb.env', 'neodb.env|1000|644', /신뢰 경계.*neodb\.env/], ['neodb.env 그룹 쓰기', 'neodb.env', 'neodb.env|0|664', /신뢰 경계.*neodb\.env/],
+    ] as const) {
+      const n = `ti-${rid()}`;
+      const home = join(work, n);
+      mkdirSync(home);
+      if (mk === 'releases') mkdirSync(join(home, 'releases')); else writeFileSync(join(home, 'neodb.env'), 'OPERATOR=1\n');
+      const r = run(['install', ...tlsArgs(), good], { home, env: { FAKE_OWN: `${n}/${own}` } });
+      trustRejected(r, label);
+      expect(r.err, label).toMatch(re);
+      expect(readdirSync(home), label).toEqual([mk]);
+      if (mk === 'neodb.env') expect(readFileSync(join(home, 'neodb.env'), 'utf8'), label).toBe('OPERATOR=1\n');
+    }
+  });
+
+  it('[I-05][TP115A-07] 없는 경로는 검증한 부모 아래 한 칸씩 만든다(mkdir -p 아님) — 사이에 비root가 먼저 만든 칸이 있으면 그 안에 아무것도 만들지 않고 종료 1', { timeout: 120_000 }, () => {
+    const n = `tm-${rid()}`;
+    const w = join(work, n);
+    mkdirSync(join(w, 'st'), { recursive: true });
+    // 사전 점검 때는 st/new가 없다 → 첫 docker 호출(설치 홈을 만들기 전)에 ‘다른 사용자’가 st/new를 만든다(FAKE_OWN이 UID 1000으로 보임)
+    const r = run(['install', ...tlsArgs(), good], { home: join(w, 'st', 'new', 'a', 'b'), env: { FAKE_OWN: `${n}/st|0|1777\n${n}/st/new|1000|755`, FAKE_ON_VERSION: `mkdir '${posixPath(join(w, 'st', 'new'))}'` } });
+    expect(r.code, r.err).toBe(1);
+    expect(r.err).toMatch(/신뢰 경계.*root 소유가 아닙니다/);
+    expect(readdirSync(join(w, 'st', 'new'))).toEqual([]);
+    expect(r.docker).not.toMatch(/^load /m);
+  });
+
+  it('[I-05][TP115A-07] 링크 대상 끝의 줄바꿈 — 검사 경로와 실제 경로가 달라지지 않게 줄바꿈이 든 링크 대상은 거부(종료 1)', { timeout: 120_000 }, () => {
+    const w = join(work, `tn-${rid()}`);
+    mkdirSync(join(w, 'real'), { recursive: true });
+    // 끝 줄바꿈은 프로세스 인자로 넘기면 사라진다 — bash 안에서 printf로 만든다
+    const ln = spawnSync(BASH, ['-c', 't=$(printf "%s\\nx" "$1"); t=${t%x}; ln -s "$t" "$2"', 'ln', posixPath(join(w, 'real')), posixPath(join(w, 'lnk'))], { encoding: 'utf8', env: { ...process.env, MSYS: 'winsymlinks:sys' } });
+    expect(ln.status, ln.stderr).toBe(0);
+    const r = run(['install', ...tlsArgs(), good], { home: join(w, 'lnk') });
+    expect(r.code).toBe(1);
+    expect(r.err).toMatch(/신뢰 경계.*줄바꿈/);
+    expect(r.docker).toBe('');
+    expect(readdirSync(join(w, 'real'))).toEqual([]);
+  });
+
+  it('[I-05][TP115A-11] TMPDIR — 실제 경로와 조상을 신뢰 경계로 본다: 비root 소유 · sticky 아닌 기타 쓰기면 작업 폴더를 만들기 전에 종료 1, root 소유 sticky 폴더는 통과', { timeout: 180_000 }, () => {
+    const n = `tx-${rid()}`;
+    const w = join(work, n);
+    for (const [label, own] of [['TMPDIR 비root 소유', `${n}/t|1000|700`], ['TMPDIR sticky 아닌 기타 쓰기', `${n}/t|0|777`], ['TMPDIR 조상 그룹 쓰기', `${n}|0|775`]] as const) {
+      const t = join(w, 't');
+      mkdirSync(t, { recursive: true });
+      const r = run(['install', ...tlsArgs(), good], { env: { TMPDIR: posixPath(t), FAKE_OWN: own } });
+      trustRejected(r, label);
+      expect(r.err, label).toMatch(/TMPDIR/);
+      expect(readdirSync(t), label).toEqual([]);
+      expect(existsSync(r.home), label).toBe(false);
+    }
+    const t2 = join(w, 's');
+    mkdirSync(t2);
+    const ok = run(['install', ...tlsArgs(), good], { env: { TMPDIR: posixPath(t2), FAKE_OWN: `${n}/s|0|1777` } });
+    expect(ok.err).toBe('');
+    expect(ok.code).toBe(0);
+    expect(readdirSync(t2)).toEqual([]);
+  });
+
+  it('[I-05][TP115A-12] --pubkey · 묶음 원본도 신뢰 경계 — 공개 키가 비root 소유 · 그룹 쓰기 · 그 폴더 그룹 쓰기, 묶음이 비root 소유면 openssl · 풀기 전에 종료 1', { timeout: 180_000 }, () => {
+    const n = `tk-${rid()}`;
+    const w = join(work, n);
+    mkdirSync(join(w, 'keys'), { recursive: true });
+    const pub = join(w, 'keys', 'pub.pem');
+    writeFileSync(pub, '-----BEGIN PUBLIC KEY-----\nTEST\n-----END PUBLIC KEY-----\n');
+    const b = join(w, `${TOP}.tar`);
+    writeFileSync(b, readFileSync(good));
+    for (const [label, own, a, re] of [
+      ['공개 키 비root 소유', `${n}/keys/pub.pem|1000|644`, ['--pubkey', pub], /--pubkey/], ['공개 키 그룹 쓰기', `${n}/keys/pub.pem|0|664`, ['--pubkey', pub], /--pubkey/],
+      ['공개 키 폴더 그룹 쓰기', `${n}/keys|0|775`, ['--pubkey', pub], /--pubkey/], ['묶음 비root 소유', `${n}/${TOP}.tar|1000|644`, [], /묶음/],
+    ] as const) {
+      const r = run(['install', ...a, ...tlsArgs(), b], { env: { FAKE_OWN: own } });
+      trustRejected(r, label);
+      expect(r.err, label).toMatch(re);
+      expect(existsSync(r.home), label).toBe(false);
+    }
+  });
+
+  it('[I-05][TP115A-04] 게시는 같은 파일 시스템 안 이름 바꾸기만 — 이미 있는 releases가 설치 홈과 다른 장치면 불러오기 · 게시 전에 종료 1 · 아무것도 바꾸지 않음', { timeout: 120_000 }, () => {
+    const n = `td-${rid()}`;
+    const home = join(work, n);
+    mkdirSync(join(home, 'releases'), { recursive: true });
+    const r = run(['install', ...tlsArgs(), good], { home, env: { FAKE_DEV: `${n}/releases|987654` } });
+    expect(r.code, r.err).toBe(1);
+    expect(r.err).toMatch(/다른 파일 시스템/);
+    expect(r.docker).not.toMatch(/^load /m);
+    expect(readdirSync(home)).toEqual(['releases']);
+    expect(readdirSync(join(home, 'releases'))).toEqual([]);
+  });
+
+  it('[I-05][TP115A-04] 임시 폴더를 만든 직후 · 장치:inode 기록 전 신호 → 기록이 끝난 뒤 처리(지연) — 작업 폴더 · .incoming을 남기지 않고 경고 없음 · 종료 143', { timeout: 180_000 }, () => {
+    for (const [label, pat] of [['작업 폴더(STAGE)', '/neodb-install.'], ['게시 임시 폴더(.incoming)', '/.incoming.']] as const) {
+      const r = run(['install', ...tlsArgs(), good], { sigKill: pat });
+      expect(r.code, `${label} ${r.err}`).toBe(143);
+      expect(r.err, label).not.toMatch(/지우지 않았습니다/);
+      expect(r.leftovers, label).toEqual([]);
+      expect(existsSync(r.home) ? readdirSync(r.home).filter((x) => x.startsWith('.')) : [], label).toEqual([]);
+    }
   });
 });
 

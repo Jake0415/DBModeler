@@ -5,13 +5,14 @@
 #   neodb.sh upgrade | rollback | backup | restore | status | rotate-secrets | admin-bootstrap   아직 없음(종료 2)
 #
 # install 순서 — 앞 단계가 실패하면 다음으로 가지 않는다:
-#   0) 경로 규칙(시작 전 — 어긋나면 종료 1, 아무것도 바꾸지 않음): 설치 홈 · 비밀 폴더 · TLS 원본은 절대 경로이고 . · .. · 빈 구성 요소(// · 끝의 /) · 줄바꿈이 없다.
+#   0) 경로 규칙(시작 전 — 어긋나면 종료 1, 아무것도 바꾸지 않음): 설치 홈 · 비밀 폴더 · TMPDIR · TLS 원본 · 공개 키는 절대 경로이고 . · .. · 빈 구성 요소(// · 끝의 /) · 줄바꿈이 없다.
 #      비밀 폴더는 기본 위치($NEODB_HOME/secrets — 설치가 만든다)이거나, 따로 줄 때는 이미 있는 폴더(실제 경로로 비교)
-#      신뢰 경계(TP115A-07 — 위협 모델: root가 아닌 사용자가 바꿀 수 있는 경로는 거부): root로만 실행 · 설치 홈 · 비밀 폴더 · TLS 원본과 그 모든 조상(/까지 —
-#      링크면 따라간 실제 경로와 그 조상도)이 root 소유 · 그룹 · 기타 쓰기 불가(sticky root 폴더는 그 아래 항목이 root 소유일 때만) · TLS 원본은 일반 파일.
-#      설치가 만드는 폴더(설치 홈 · 비밀 폴더)는 umask 077로 만들고 만든 직후 같은 검사를 다시 한다
-#   1) 묶음 점검: 묶음은 일반 파일(미리 거름) · TMPDIR 여유 공간(크기 × 2 + 64MiB — 모자라면 종료 1) → 원본을 한 번만 열어(잰 크기 + 1바이트까지) 임시 폴더(0700)로 복사 →
-#      판정은 복사본으로(일반 파일 · 크기 = 잰 크기 · 여유 공간 — TP115A-09) · 이 뒤로는 그 사본만 쓴다(검사 → 풀기 사이에 바뀌지 않게) →
+#      신뢰 경계(TP115A-07 · 11 · 12 — 위협 모델: root가 아닌 사용자가 바꿀 수 있는 경로는 거부): root로만 실행 · 경로 인벤토리(INSTALL.md §3)의 설치 전에 있을 수 있는
+#      경로 전부(묶음 · TMPDIR · 공개 키 · 설치 홈 · releases · neodb.env · 비밀 폴더 · TLS 원본 — 비어 있어도)를 한 함수(check_trust)로: 경로와 그 모든 조상(/까지 —
+#      링크면 따라간 실제 경로와 그 조상도, 링크 대상에 줄바꿈이면 거부)이 root 소유 · 그룹 · 기타 쓰기 불가(sticky root 폴더는 그 아래 항목이 root 소유일 때만).
+#      설치가 만드는 폴더(설치 홈 · 비밀 폴더)는 mkdir -p 없이 한 칸씩(umask 077) 만들며 칸마다 바로 같은 검사, 작업 폴더 · 게시 임시 폴더도 만든 직후 같은 검사
+#   1) 묶음 점검: 원본을 fd 하나로 한 번만 연다(읽기 · 쓰기 — FIFO여도 막히지 않음) → 그 fd의 종류(일반 파일) · 크기 · TMPDIR 여유 공간(크기 × 2 + 64MiB) →
+#      같은 fd에서 잰 크기 + 1바이트까지 작업 폴더(0700)로 복사 → 판정은 복사본으로(크기 = 잰 크기 · 여유 공간 — TP115A-09) · 이 뒤로는 그 사본만 쓴다 →
 #      tar 항목 점검(일반 파일 · 폴더만 · 정규화 경로 · 허용 문자 · 같은 경로 두 번 없음 · 최상위 폴더 하나) → 풀기 →
 #      풀린 결과에 파일 · 폴더 아닌 것 없음 → 서명(있을 때 · 서명 필수면 반드시) → SHA-256 목록 전체 · 목록 밖 파일 없음
 #      여기서 어긋나면 임시 폴더만 지우고 종료 3 — docker · 설치 폴더를 건드리지 않는다(아무것도 바꾸지 않음)
@@ -20,7 +21,8 @@
 #   3) 이미지 대응: compose가 쓸 이미지 참조 전부 = DIGESTS 행(플랫폼 linux/amd64만) = 묶음 images/*.tar, tar마다 안의 태그(RepoTags) = 행의 참조 —
 #      빠짐 · 남음 · 중복이면 불러오기 전에 종료 3
 #   4) docker load 전부 → 모든 참조의 다이제스트 · 플랫폼(linux/amd64)을 다시 확인해 참조별 이미지 ID를 고정(다르면 종료 3, 기동하지 않음)
-#   5) 설치 파일 · 기본 neodb.env: 실행별 임시 폴더($NEODB_HOME/.incoming.*)에 모두 준비한 뒤 마지막에 게시.
+#   5) 설치 파일 · 기본 neodb.env: 실행별 임시 폴더($NEODB_HOME/.incoming.* — releases와 같은 부모)에 모두 준비한 뒤 마지막에 게시. 게시는 같은 파일 시스템 안
+#      이름 바꾸기만(설치 홈 · releases · 임시 폴더의 장치가 다르면 게시 전에 종료 1). 임시 폴더를 만든 뒤 장치:inode 기록 전 신호는 기록 뒤로 미룬다(지연 처리).
 #      게시는 단계마다 ‘되돌릴 것 기록(장치:inode) → 옮김’ 순서, 게시 완료는 값 하나(PUBLISHED=1)로 판정 — 끝나기 전 실패 · 신호(INT · TERM · HUP)면
 #      기록한 것 중 이 실행이 만든 것(장치:inode 같음)만 되돌린다(원래 있던 것은 그대로, 바뀌어 있으면 지우지 않고 경고). 끝난 뒤 신호면 되돌리지 않는다
 #   6) 비밀 값: 묶음의 prod-secrets 도구를 검증한 neodb/api 이미지 ID(sha256:…)의 node로(망 없이 · --pull never) — 있는 파일은 덮지 않는다.
@@ -35,7 +37,7 @@
 #   NEODB_SECRETS_DIR($NEODB_HOME/secrets — 다른 곳은 이미 있는 폴더만) · NEODB_READY_TIMEOUT(600초) ·
 #   NEODB_SIGN_PUBKEY(= --pubkey) · NEODB_REQUIRE_SIGNATURE=1(= --require-signature) · NEODB_TLS_CERT · NEODB_TLS_KEY(= --tls-cert · --tls-key)
 #   sudo는 기본 정책이 환경 변수를 지운다 — 관리자 권한으로 돌릴 때는 인자로 준다(docs/INSTALL.md).
-# 쓰는 도구: POSIX sh 도구 + stat -c(%u %a · %d:%i — GNU · busybox) · head -c · readlink
+# 쓰는 도구: POSIX sh 도구 + stat -c(%u %a · %d · %d:%i · -L %s — GNU · busybox) · head -c · readlink · /dev/fd(없으면 /proc/self/fd)
 # 종료 코드: 0 성공 · 1 설치 실패(신뢰 경계 · root 아님 포함) · 2 아직 없는 명령 · 3 묶음 무결성 실패(해시 · 서명 · 경로 · 항목 · 이미지 대응 · 다이제스트) · 64 사용법
 set -u
 
@@ -95,9 +97,28 @@ cleanup() {
   if [ -n "$LOCK" ]; then rmdir "$LOCK" 2>/dev/null; fi
 }
 trap cleanup EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
-trap 'exit 129' HUP
+# 신호(TP115A-04) — 임시 폴더를 만든 뒤 장치:inode를 기록하기 전 구간(crit_begin ~ crit_end)에서는 표시만 하고, 기록이 끝난 뒤 처리한다(지연 처리).
+# 그래야 cleanup이 ‘이 실행이 만든 것’을 알아보고 지운다(기록 전에 끝나면 이름 · 장치:inode가 없어 남는다)
+DEFER=0
+PENDING=""
+on_sig() { if [ "$DEFER" = 1 ]; then PENDING=$1; else exit "$1"; fi; }
+crit_begin() { DEFER=1; }
+crit_end() { DEFER=0; [ -z "$PENDING" ] || exit "$PENDING"; }
+trap 'on_sig 130' INT
+trap 'on_sig 143' TERM
+trap 'on_sig 129' HUP
+# 임시 폴더 만들기 — umask 077 · 신호 지연 구간 안에서 만들고 장치:inode까지 기록한다. $1 = 부모 · $2 = 이름 앞부분 · 결과는 MT_DIR · MT_ID
+make_temp() {
+  crit_begin
+  _um=$(umask)
+  umask 077
+  MT_DIR=$(mktemp -d "$1/$2.XXXXXX")
+  _rc=$?
+  MT_ID=''
+  [ "$_rc" -ne 0 ] || MT_ID=$(ident "$MT_DIR")
+  umask "$_um"
+  return "$_rc"
+}
 
 usage() {
   say '사용법: neodb.sh install [--pubkey <공개 키 PEM>] [--require-signature] --tls-cert <인증서 PEM> --tls-key <개인 키 PEM> <neodb-<판>.tar>'
@@ -148,8 +169,7 @@ space_ok() {
   [ "$TMP_AVAIL" -ge "$_need" ] || die "$EXIT_FAIL" "임시 공간이 모자랍니다: ${TMPDIR:-/tmp} 여유 ${TMP_AVAIL}KiB · 필요 ${_need}KiB(묶음 사본 + 푼 파일 = 묶음 크기 × 2 + 64MiB) — TMPDIR을 넓은 곳으로 주고 다시 실행합니다. 아무것도 바꾸지 않았습니다"
 }
 check_tmp_space() {
-  _size=$(ls -lnL "$1" 2>/dev/null | awk '{print $5}')
-  case "$_size" in ''|*[!0-9]*) die "$EXIT_FAIL" "묶음 크기를 읽지 못했습니다: $1 — 아무것도 바꾸지 않았습니다" ;; esac
+  _size=$1
   BUNDLE_SIZE=$_size
   TMP_AVAIL=$(df -Pk "${TMPDIR:-/tmp}" 2>/dev/null | awk 'NR == 2 {print $4}')
   case "$TMP_AVAIL" in
@@ -160,15 +180,26 @@ check_tmp_space() {
 
 verify_bundle() {
   _bundle=$1
-  [ -e "$_bundle" ] || die "$EXIT_USAGE" "묶음 파일이 없습니다: $_bundle"
-  # 미리 거름(판정은 아래 복사본으로): 일반 파일이 아니면(폴더 · 장치 · FIFO 등) 읽지 않는다 — 장치 · FIFO는 읽기가 끝나지 않을 수 있다
-  [ -f "$_bundle" ] || die "$EXIT_FAIL" "묶음이 일반 파일이 아닙니다(폴더 · 장치 · FIFO 등): $_bundle — 아무것도 바꾸지 않았습니다"
-  check_tmp_space "$_bundle"
-  STAGE=$(umask 077 && mktemp -d "${TMPDIR:-/tmp}/neodb-install.XXXXXX") || die "$EXIT_FAIL" '임시 폴더를 만들지 못했습니다'
-  STAGE_ID=$(ident "$STAGE")
-  # 원본은 여기서 한 번만 연다 — 읽는 양은 잰 크기 + 1바이트까지(그 사이 더 큰 파일 · 장치 · FIFO로 바뀌어도 임시 공간을 채우지 않고 아래 크기 대조에서 걸린다).
-  # 이 뒤로는 원본 경로를 다시 열지 않고, 검사 · 풀기 모두 이 사본만 쓴다
-  head -c "$((BUNDLE_SIZE + 1))" < "$_bundle" > "$STAGE/bundle.tar" || die "$EXIT_FAIL" "묶음을 임시 폴더로 복사하지 못했습니다(${TMPDIR:-/tmp} 공간 확인) — 설치하지 않았습니다"
+  # 원본은 여기서 한 번만 연다(fd 3 — TP115A-09). 읽기 · 쓰기로 열면 FIFO여도 막히지 않는다. 읽기 전용 매체(쓰기로 못 엶)는 아무도 바꿀 수 없으니 읽기로 연다.
+  # 종류 · 크기 · 복사 모두 이 fd로 한다 — 경로를 다시 열지 않으므로 연 뒤 경로가 바뀌어도 처음 연 파일만 읽는다(경로는 신뢰 경계를 이미 통과)
+  if (: <>"$_bundle") 2>/dev/null; then exec 3<>"$_bundle"
+  elif [ -f "$_bundle" ]; then exec 3<"$_bundle"
+  else die "$EXIT_FAIL" "묶음을 열지 못했습니다: $_bundle — 아무것도 바꾸지 않았습니다"
+  fi
+  _fd=/dev/fd/3
+  [ -e "$_fd" ] || _fd=/proc/self/fd/3
+  [ -f "$_fd" ] || die "$EXIT_FAIL" "묶음이 일반 파일이 아닙니다(연 fd 기준 — 폴더 · 장치 · FIFO 등): $_bundle — 아무것도 바꾸지 않았습니다"
+  _osize=$(stat -L -c %s "$_fd" 2>/dev/null)
+  case "$_osize" in ''|*[!0-9]*) die "$EXIT_FAIL" "묶음 크기를 읽지 못했습니다: $_bundle — 아무것도 바꾸지 않았습니다" ;; esac
+  check_tmp_space "$_osize"
+  make_temp "$TMP_ROOT" neodb-install || { crit_end; die "$EXIT_FAIL" '임시 폴더를 만들지 못했습니다'; }
+  STAGE=$MT_DIR
+  STAGE_ID=$MT_ID
+  crit_end
+  check_trust '작업 폴더(STAGE)' "$STAGE" dirx '작업 폴더를 만든 뒤 — 설치하지 않았습니다'
+  # 읽는 양은 잰 크기 + 1바이트까지(더 길면 아래 크기 대조에서 걸린다). 이 뒤로는 검사 · 풀기 모두 이 사본만 쓴다
+  head -c "$((BUNDLE_SIZE + 1))" <&3 > "$STAGE/bundle.tar" || die "$EXIT_FAIL" "묶음을 임시 폴더로 복사하지 못했습니다(${TMPDIR:-/tmp} 공간 확인) — 설치하지 않았습니다"
+  exec 3<&-
   # 판정은 복사본으로(TP115A-09) — 종류(일반 파일) · 크기 = 잰 크기(다르면 그 사이 바뀐 것) · 여유 공간(복사본 크기 × 2 + 64MiB ≤ 복사 전 여유)
   [ -f "$STAGE/bundle.tar" ] && [ ! -L "$STAGE/bundle.tar" ] || die "$EXIT_FAIL" "묶음 복사본이 일반 파일이 아닙니다 — 설치하지 않았습니다"
   _csize=$(ls -ln "$STAGE/bundle.tar" | awk '{print $5}')
@@ -242,32 +273,45 @@ path_ok() {
   return 0
 }
 check_paths() {
-  for _pair in "NEODB_HOME=$NEODB_HOME" "NEODB_SECRETS_DIR=$NEODB_SECRETS_DIR" "--tls-cert=$TLS_CERT" "--tls-key=$TLS_KEY"; do
+  for _pair in "NEODB_HOME=$NEODB_HOME" "NEODB_SECRETS_DIR=$NEODB_SECRETS_DIR" "TMPDIR=$TMP_ROOT" "--tls-cert=$TLS_CERT" "--tls-key=$TLS_KEY" "--pubkey=$PUBKEY"; do
     _n=${_pair%%=*}
     _v=${_pair#*=}
-    case "$_n" in --tls-*) [ -n "$_v" ] || continue ;; esac
+    case "$_n" in --*) [ -n "$_v" ] || continue ;; esac
     path_ok "$_v" || die "$EXIT_FAIL" "경로 규칙에 맞지 않습니다 — $_n($_v): 절대 경로이고 . · .. · 빈 구성 요소(// · 끝의 /) · 줄바꿈이 없어야 합니다. 아무것도 바꾸지 않았습니다"
   done
+  # 묶음 — 상대 경로면 지금 폴더의 실제 경로를 붙였다. 줄바꿈이 든 경로는 받지 않는다(검사 경로와 실제 경로가 달라지지 않게)
+  case "$BUNDLE" in *"$NL"*|*"$CR"*) die "$EXIT_FAIL" '경로 규칙에 맞지 않습니다 — 묶음 경로에 줄바꿈이 있습니다. 아무것도 바꾸지 않았습니다' ;; esac
   # 비밀 폴더 — 기본 위치는 설치가 만든다. 다른 곳은 이미 있는 폴더만(없는 경로를 설치가 만들지 않는다 — 실제 경로는 사전 점검에서 비교)
   if [ "$NEODB_SECRETS_DIR" != "$NEODB_HOME/secrets" ] && [ ! -d "$NEODB_SECRETS_DIR" ]; then
     die "$EXIT_FAIL" "비밀 폴더($NEODB_SECRETS_DIR)를 따로 줄 때는 이미 있는 폴더여야 합니다(기본은 \$NEODB_HOME/secrets — 설치가 만든다). 아무것도 바꾸지 않았습니다"
   fi
-  # 신뢰 경계 — 설치 홈 · 비밀 폴더(있으면 — 없는 꼬리는 설치가 만든다) · TLS 원본(있어야 하고 일반 파일)
-  _w='아무것도 바꾸지 않았습니다'
-  check_trust NEODB_HOME "$NEODB_HOME" dir "$_w"
-  check_trust NEODB_SECRETS_DIR "$NEODB_SECRETS_DIR" dir "$_w"
-  [ -z "$TLS_CERT" ] || check_trust --tls-cert "$TLS_CERT" file "$_w"
-  [ -z "$TLS_KEY" ] || check_trust --tls-key "$TLS_KEY" file "$_w"
+  trust_inventory '아무것도 바꾸지 않았습니다'
 }
 
-# ── 0-1) 신뢰 경계(TP115A-07) — 위협 모델: install은 root가 돌린다. 경로를 바꿀 수 있는 주체가 root뿐이면 검사 뒤 경로가 바뀌는 경합은
+# ── 0-1) 신뢰 경계(TP115A-07 · 11 · 12) — 위협 모델: install은 root가 돌린다. 경로를 바꿀 수 있는 주체가 root뿐이면 검사 뒤 경로가 바뀌는 경합은
 # 위협 모델 밖이다(root는 원래 무엇이든 할 수 있다). root가 아닌 사용자가 바꿀 수 있는 경로는 설치를 거부한다(sshd StrictModes와 같은 생각).
+# 경로 인벤토리(INSTALL.md §3 표) — 설치가 읽거나 쓰는 경로 중 설치 전에 있을 수 있는 것 전부를 이 한 함수(check_trust)로 본다(비어 있어도).
+# 설치가 새로 만드는 것(작업 폴더 · 설치 홈 · 비밀 폴더 · 게시 임시 폴더 · TLS 임시 폴더)은 만든 직후 같은 함수로 다시 본다. $1 = 언제 · 무엇을 바꿨는지
+trust_inventory() {
+  check_trust TMPDIR "$TMP_ROOT" parent "$1"
+  check_trust 묶음 "$BUNDLE" file "$1"
+  [ -z "$PUBKEY" ] || check_trust --pubkey "$PUBKEY" file "$1"
+  check_trust NEODB_HOME "$NEODB_HOME" dir "$1"
+  check_trust releases "$NEODB_HOME/releases" dir "$1"
+  check_trust neodb.env "$NEODB_HOME/neodb.env" optfile "$1"
+  check_trust NEODB_SECRETS_DIR "$NEODB_SECRETS_DIR" dir "$1"
+  [ -z "$TLS_CERT" ] || check_trust --tls-cert "$TLS_CERT" file "$1"
+  [ -z "$TLS_KEY" ] || check_trust --tls-key "$TLS_KEY" file "$1"
+}
 # 규칙 — 경로와 그 모든 조상(/까지)의 칸마다:
 #   · root 소유(UID 0) · 그룹 · 기타 쓰기 불가
 #   · 그룹 · 기타가 쓸 수 있는 폴더는 sticky 비트가 있는 root 소유 폴더(/tmp 꼴)이고 그 아래로 더 갈 칸이 있을 때만 지나간다(다음 칸이 root 소유인지 이어서 본다 — 대상 자신이면 거부)
-#   · 링크 칸은 링크 자체가 root 소유여야 하고, 따라간 경로(남은 칸을 붙여)를 처음부터 같은 규칙으로 다시 본다(40번까지)
-#   · 아직 없는 꼬리(설치 홈 · 비밀 폴더만)는 설치가 root로(umask 077) 만들고, 만든 직후 같은 검사를 다시 한다
-# 어긋나면 종료 1. $1 = 이름(설명용) · $2 = 경로 · $3 = file(있어야 하고 일반 파일) | dir(없어도 되고, 있으면 폴더) · $4 = 언제 · 무엇을 바꿨는지
+#   · 링크 칸은 링크 자체가 root 소유여야 하고, 따라간 경로(남은 칸을 붙여)를 처음부터 같은 규칙으로 다시 본다(40번까지).
+#     링크 대상은 표지 글자를 붙였다 떼어 끝의 줄바꿈까지 그대로 읽고, 비었거나 줄바꿈이 들어 있으면 거부한다(검사 경로 = 실제 경로)
+#   · 없는 칸: make면 검증한 부모 아래에서 한 칸씩 mkdir(부르는 쪽이 umask 077) → 바로 그 칸을 같은 규칙으로 → 다음 칸(mkdir -p 쓰지 않음)
+# 어긋나면 종료 1. $1 = 이름(설명용) · $2 = 경로 · $4 = 언제 · 무엇을 바꿨는지 ·
+# $3 = file(있어야 하고 일반 파일) | optfile(없어도 되고, 있으면 일반 파일) | dir(없어도 되고, 있으면 폴더) | dirx(있어야 하고 폴더) | make(없는 칸을 만들고 폴더) |
+#      parent(있어야 하는 폴더 — 그 아래에 root 소유 작업 폴더를 만들어 쓴다: TMPDIR. 그래서 마지막 칸이 sticky root 폴더(/tmp)여도 지나간다 — 만든 작업 폴더는 만든 직후 따로 본다)
 trust_fail() { die "$EXIT_FAIL" "신뢰 경계에 맞지 않습니다 — $1($2): $3. root가 아닌 사용자가 바꿀 수 있는 경로는 받지 않습니다(위협 모델 — docs/INSTALL.md §3 ‘신뢰 경계’). $_tw"; }
 # 한 칸(링크 아님) — $1 = 이름 · $2 = 칸 경로 · $3 = 그 아래 남은 칸
 trust_item() {
@@ -287,6 +331,8 @@ trust_item() {
 }
 check_trust() {
   _tn=$1; _tq=$2; _tk=$3; _tw=$4; _th=0
+  _tchild=''
+  [ "$_tk" != parent ] || _tchild=/c
   while :; do
     _trest=${_tq#/}
     _tpre=''
@@ -296,32 +342,39 @@ check_trust() {
       case "$_trest" in */*) _tc=${_trest%%/*}; _trest=${_trest#*/} ;; *) _tc=$_trest; _trest='' ;; esac
       [ -n "$_tc" ] || continue
       _tpre="$_tpre/$_tc"
+      if [ ! -e "$_tpre" ] && [ ! -L "$_tpre" ]; then
+        case "$_tk" in
+          make) mkdir "$_tpre" 2>/dev/null || [ -e "$_tpre" ] || [ -L "$_tpre" ] || trust_fail "$_tn" "$_tpre" '만들지 못했습니다(권한 · 공간 확인)' ;;
+          dir|optfile) return 0 ;;
+          *) trust_fail "$_tn" "$_tpre" '없습니다' ;;
+        esac
+      fi
       if [ -L "$_tpre" ]; then
         _to=$(stat -c '%u %a' "$_tpre" 2>/dev/null)
         [ "${_to%% *}" = 0 ] || trust_fail "$_tn" "$_tpre" "링크가 root 소유가 아닙니다(UID ${_to%% *}) — root 소유 링크나 실제 경로를 줍니다"
         _th=$((_th + 1))
         [ "$_th" -le 40 ] || trust_fail "$_tn" "$_tpre" '링크를 40번 넘게 따라갔습니다(순환)'
-        _tl=$(readlink "$_tpre") && [ -n "$_tl" ] || trust_fail "$_tn" "$_tpre" '링크 대상을 읽지 못했습니다'
+        _tl=$(readlink -- "$_tpre" && printf x) || trust_fail "$_tn" "$_tpre" '링크 대상을 읽지 못했습니다'
+        _tl=${_tl%x}
+        _tl=${_tl%?}
+        case "$_tl" in ''|*"$NL"*|*"$CR"*) trust_fail "$_tn" "$_tpre" '링크 대상이 비었거나 줄바꿈이 들어 있습니다(검사 경로와 실제 경로가 달라질 수 있음)' ;; esac
         case "$_tl" in /*) _tnext=$_tl ;; *) _tnext="${_tpre%/*}/$_tl" ;; esac
         [ -z "$_trest" ] || _tnext="$_tnext/$_trest"
         break
-      elif [ -e "$_tpre" ]; then
-        trust_item "$_tn" "$_tpre" "$_trest"
-      else
-        [ "$_tk" = dir ] || trust_fail "$_tn" "$_tpre" '없습니다'
-        return 0
       fi
+      trust_item "$_tn" "$_tpre" "$_trest$_tchild"
     done
     if [ -n "$_tnext" ]; then _tq=$_tnext; continue; fi
     [ -n "$_tpre" ] || _tpre=/
-    if [ "$_tk" = file ]; then [ -f "$_tpre" ] || trust_fail "$_tn" "$_tpre" '일반 파일이 아닙니다(TLS 원본은 root 소유 일반 파일만)'
-    else [ -d "$_tpre" ] || trust_fail "$_tn" "$_tpre" '폴더가 아닙니다'
-    fi
+    case "$_tk" in
+      file|optfile) [ -f "$_tpre" ] || trust_fail "$_tn" "$_tpre" '일반 파일이 아닙니다(root 소유 일반 파일만)' ;;
+      *) [ -d "$_tpre" ] || trust_fail "$_tn" "$_tpre" '폴더가 아닙니다' ;;
+    esac
     return 0
   done
 }
-# 설치가 만드는 폴더(설치 홈 · 비밀 폴더) — root가 umask 077로 만든다(새 칸은 0700). 부르는 쪽이 만든 직후 check_trust로 소유 · 권한을 확인한다
-mkdir_root() { _um=$(umask); umask 077; mkdir -p "$1" 2>/dev/null; _rc=$?; umask "$_um"; return "$_rc"; }
+# 설치가 만드는 폴더(설치 홈 · 비밀 폴더) — 검증한 부모 아래에서 한 칸씩 root가 umask 077로 만들고(새 칸 0700) 칸마다 바로 신뢰 경계를 본다
+trust_make() { _um=$(umask); umask 077; check_trust "$1" "$2" make "$3"; umask "$_um"; }
 
 # ── 2) 사전 점검 — 잠금 말고는 아무것도 바꾸지 않는다 ────────────────────────────────
 # 경로의 실제 위치 — 심볼릭 링크를 따라가고(40번까지), 아직 없는 꼬리는 있는 조상의 실제 경로 뒤에 그대로 붙인다(POSIX: readlink · cd -P).
@@ -330,7 +383,9 @@ real_path() {
   _p=$1
   _i=0
   while [ -L "$_p" ] && [ "$_i" -lt 40 ]; do
-    _l=$(readlink "$_p") || break
+    _l=$(readlink -- "$_p" && printf x) || break
+    _l=${_l%x}
+    _l=${_l%?}
     case "$_l" in /*) _p=$_l ;; *) _p="$(dirname "$_p")/$_l" ;; esac
     _i=$((_i + 1))
   done
@@ -341,7 +396,9 @@ real_path() {
     [ "$_n" != "$_p" ] || break
     _p=$_n
   done
-  _d=$(cd -P "$_p" 2>/dev/null && pwd -P) || return 1
+  _d=$(cd -P "$_p" 2>/dev/null && pwd -P && printf x) || return 1
+  _d=${_d%x}
+  _d=${_d%?}
   [ "$_d" != / ] || _d=''
   printf '%s%s\n' "$_d" "$_tail"
 }
@@ -368,15 +425,25 @@ check_tls_apart() {
     fi
   done
 }
+# 게시는 같은 파일 시스템 안 이름 바꾸기(mv)만(TP115A-04) — 설치 홈 · releases(있으면) · 게시 임시 폴더(있으면)의 장치(stat -c %d)가 같아야 한다.
+# 다르면 mv가 복사 + 지우기가 되어 원자적이지 않다 → 종료 1. $1 = 언제 · 무엇을 바꿨는지
+same_fs() {
+  _hd=$(stat -c %d "$NEODB_HOME" 2>/dev/null)
+  for _x in "$NEODB_HOME/releases" ${INCOMING:+"$INCOMING"}; do
+    [ -e "$_x" ] || continue
+    _xd=$(stat -c %d "$_x" 2>/dev/null)
+    [ -n "$_hd" ] && [ "$_xd" = "$_hd" ] || die "$EXIT_FAIL" "$_x가 설치 홈과 다른 파일 시스템입니다(장치 ${_xd:-?} · 설치 홈 ${_hd:-?}) — 게시는 같은 파일 시스템 안 이름 바꾸기만 합니다(원자적 게시). releases를 설치 홈과 같은 파일 시스템에 둡니다. $1"
+  done
+}
 preflight() {
   docker version >/dev/null 2>&1 || die "$EXIT_FAIL" 'docker를 쓸 수 없습니다(엔진 · 권한 확인)'
   docker compose version >/dev/null 2>&1 || die "$EXIT_FAIL" 'docker compose(v2)를 쓸 수 없습니다'
   [ -n "$TLS_CERT" ] && [ -n "$TLS_KEY" ] || die "$EXIT_FAIL" 'TLS 원본을 --tls-cert <인증서 PEM> --tls-key <개인 키 PEM>로 줍니다(기관 인증서 · 내부 CA 체인 포함) — docs/INSTALL.md'
   check_tls_apart '사전 점검'
   # 설치 잠금 — 같은 설치 홈에 동시에 install이 돌지 않게(mkdir은 원자적). 설치 홈을 만든 뒤 잠금 전에 실제 경로로 다시 확인
-  mkdir_root "$NEODB_HOME" || die "$EXIT_FAIL" "설치 홈을 만들지 못했습니다: $NEODB_HOME"
-  check_trust NEODB_HOME "$NEODB_HOME" dir '설치 홈을 만든 뒤 — 잠금 · 불러오기 전에 멈췄습니다'
+  trust_make NEODB_HOME "$NEODB_HOME" '설치 홈을 만든 뒤(한 칸씩) — 잠금 · 불러오기 전에 멈췄습니다'
   check_tls_apart '설치 홈을 만든 뒤'
+  same_fs '잠금 · 불러오기 전에 멈췄습니다(아무것도 게시하지 않음)'
   mkdir "$NEODB_HOME/.install.lock" 2>/dev/null \
     || die "$EXIT_FAIL" "다른 설치가 진행 중입니다(잠금 $NEODB_HOME/.install.lock) — 진행 중인 설치가 없으면 그 폴더를 지우고 다시 실행합니다"
   LOCK="$NEODB_HOME/.install.lock"
@@ -523,8 +590,12 @@ publish() {
 }
 place_release() {
   REL_DIR="$NEODB_HOME/releases/$VERSION"
-  INCOMING=$(mktemp -d "$NEODB_HOME/.incoming.XXXXXX") || place_fail '임시 폴더'
-  INCOMING_ID=$(ident "$INCOMING")
+  # 게시 임시 폴더는 releases와 같은 부모(설치 홈) 아래 — 게시가 같은 파일 시스템 안 이름 바꾸기가 되게(아래 same_fs로 다시 확인)
+  make_temp "$NEODB_HOME" .incoming || { crit_end; place_fail '임시 폴더'; }
+  INCOMING=$MT_DIR
+  INCOMING_ID=$MT_ID
+  crit_end
+  check_trust '게시 임시 폴더' "$INCOMING" dirx '게시 임시 폴더를 만든 뒤 — 아무것도 게시하지 않았습니다'
   # 임시 폴더 안에 게시할 모양 그대로 준비한다: releases/<판>(설치 파일) · neodb.env.new · current.new(→ releases/<판>) · releases.new(releases가 없을 때 — 빈 폴더)
   _new="$INCOMING/releases/$VERSION"
   mkdir -p "$_new/images" || place_fail '임시 폴더'
@@ -549,6 +620,10 @@ place_release() {
   # 게시 직전 확인(잠금을 쥔 동안) — 게시 자리는 모두 없어야 한다. releases는 링크가 아닌 폴더이거나 없어야 한다(원래 있던 폴더는 기록하지 않는다)
   [ ! -e "$REL_DIR" ] && [ ! -L "$REL_DIR" ] || place_fail "releases/$VERSION가 이미 있음"
   [ ! -L "$NEODB_HOME/releases" ] || place_fail 'releases가 링크임'
+  # 게시 직전 — 인벤토리의 게시 자리(releases · neodb.env)를 같은 함수로 다시 보고, 장치가 같은지 본다
+  check_trust releases "$NEODB_HOME/releases" dir '게시 직전 — 아무것도 게시하지 않았습니다'
+  check_trust neodb.env "$NEODB_HOME/neodb.env" optfile '게시 직전 — 아무것도 게시하지 않았습니다'
+  same_fs '게시 직전 — 아무것도 게시하지 않았습니다'
   for _c in current current-version; do [ ! -e "$NEODB_HOME/$_c" ] && [ ! -L "$NEODB_HOME/$_c" ] || place_fail "$_c가 이미 있음"; done
   if [ ! -d "$NEODB_HOME/releases" ]; then
     [ ! -e "$NEODB_HOME/releases" ] || place_fail 'releases 자리가 폴더가 아님'
@@ -570,9 +645,8 @@ place_release() {
 # ── 6) 비밀 값 — prod-secrets 방식(있는 파일은 그대로) · TLS는 사본만 ──────────────────
 # 보조 컨테이너는 검증한 이미지 ID($API_ID — sha256:…)로만 실행한다(태그는 검증 뒤에 바뀔 수 있다)
 prepare_secrets() {
-  mkdir_root "$NEODB_SECRETS_DIR" || die "$EXIT_FAIL" "비밀 폴더를 준비하지 못했습니다(만들기): $NEODB_SECRETS_DIR"
-  # 만든 직후 신뢰 경계(소유 · 권한 — 조상까지) · 실제 경로로 다시 확인 — 쓰기(권한 · 비밀 · TLS 사본) 전에 멈춘다
-  check_trust NEODB_SECRETS_DIR "$NEODB_SECRETS_DIR" dir '비밀 폴더를 만든 뒤 — 비밀 파일 · TLS 사본을 쓰기 전에 멈췄습니다'
+  # 한 칸씩 만들며 칸마다 신뢰 경계(소유 · 권한 — 조상까지), 이어서 실제 경로로 겹침 확인 — 쓰기(권한 · 비밀 · TLS 사본) 전에 멈춘다
+  trust_make NEODB_SECRETS_DIR "$NEODB_SECRETS_DIR" '비밀 폴더를 만든 뒤(한 칸씩) — 비밀 파일 · TLS 사본을 쓰기 전에 멈췄습니다'
   check_tls_apart '비밀 폴더를 만든 뒤'
   chmod 0700 "$NEODB_SECRETS_DIR" 2>/dev/null || die "$EXIT_FAIL" "비밀 폴더를 준비하지 못했습니다(0700): $NEODB_SECRETS_DIR"
   # 운영 서버에 Node가 없어도 되게 neodb/api 이미지의 node로 돌린다 — 망 없이 · 받지 않음 · 읽기 전용 루트 · 소유 바꾸기에 필요한 권한만
@@ -582,8 +656,10 @@ prepare_secrets() {
     || { printf '%s\n' "$SECRETS_OUT" >&2; die "$EXIT_FAIL" '비밀 파일을 준비하지 못했습니다'; }
   # TLS: 운영자 원본을 이 실행만의 비공개 임시 폴더(mktemp -d · 0700, 비밀 폴더 안 — 같은 파일 시스템이라 옮기기가 원자적)로 복사한 뒤
   # 사본 자리로 옮긴다. 원본은 읽기만 한다(사전 점검에서 원본이 설치 홈 · 비밀 폴더와 겹치지 않음을 확인했다). 정리는 이 임시 폴더만
-  TLS_TMP=$(umask 077 && mktemp -d "$NEODB_SECRETS_DIR/.tls-install.XXXXXX") || die "$EXIT_FAIL" 'TLS 사본용 임시 폴더를 만들지 못했습니다'
-  TLS_TMP_ID=$(ident "$TLS_TMP")
+  make_temp "$NEODB_SECRETS_DIR" .tls-install || { crit_end; die "$EXIT_FAIL" 'TLS 사본용 임시 폴더를 만들지 못했습니다'; }
+  TLS_TMP=$MT_DIR
+  TLS_TMP_ID=$MT_ID
+  crit_end
   for _pair in "$TLS_CERT neodb-tls-cert" "$TLS_KEY neodb-tls-key"; do
     _src=${_pair% *}
     _name=${_pair##* }
@@ -667,8 +743,15 @@ cmd_install() {
   # root만(TP115A-07 위협 모델) — 비root 실행은 시작 전에 거부
   _uid=$(id -u 2>/dev/null)
   [ "$_uid" = 0 ] || die "$EXIT_FAIL" "install은 root로 실행합니다(지금 UID ${_uid:-?}) — sudo sh neodb.sh install …(경로는 인자로 — docs/INSTALL.md). 아무것도 바꾸지 않았습니다"
+  # 묶음 — 상대 경로면 지금 폴더의 실제 경로(끝 줄바꿈까지 그대로 — 표지 글자)를 붙인다. 없으면 사용법 오류
+  case "$1" in
+    /*) BUNDLE=$1 ;;
+    *) _cwd=$(pwd -P && printf x) || die "$EXIT_FAIL" '지금 폴더를 읽지 못했습니다'; _cwd=${_cwd%x}; _cwd=${_cwd%?}; BUNDLE="${_cwd%/}/$1" ;;
+  esac
+  [ -e "$BUNDLE" ] || [ -L "$BUNDLE" ] || die "$EXIT_USAGE" "묶음 파일이 없습니다: $1"
+  TMP_ROOT=${TMPDIR:-/tmp}
   check_paths
-  verify_bundle "$1"
+  verify_bundle "$BUNDLE"
   preflight
   COMPOSE_FILE_PATH="$REL_SRC/install/compose.prod.yml"
   if [ -f "$NEODB_HOME/neodb.env" ]; then ENV_FILE_PATH="$NEODB_HOME/neodb.env"; else ENV_FILE_PATH="$REL_SRC/install/.env.example"; fi
