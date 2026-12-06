@@ -43,6 +43,7 @@
     "e2e:install": "node scripts/e2e-install.mjs",
     "e2e:db:prepare": "node scripts/e2e-db-prepare.mjs",
     "e2e:db:reset": "node scripts/e2e-db-reset.mjs",
+    "e2e:states:gen": "node scripts/states-gen.mjs",
     "e2e:agents": "node scripts/e2e-agents.mjs"
   },
   "devDependencies": {

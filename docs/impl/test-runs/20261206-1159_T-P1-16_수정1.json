@@ -1,0 +1,71 @@
+{
+ "schema": 2,
+ "file": "20261206-1159_T-P1-16_수정1",
+ "run": "2026-12-06T02-59-46-267Z",
+ "at": "2026-12-06T02:59:46.270Z",
+ "finishedAt": "2026-12-06T03:03:50.856Z",
+ "durationSec": 244.6,
+ "commit": "27bad805569a354b5219265ba112b98f852b5cd7",
+ "dirty": false,
+ "changedDuringRun": false,
+ "inputsHash": "8f861cea65c96c004031c3fe93c97ba9b2dfe8e89a6bb6da6ac6668831fe376f",
+ "gate": "G1",
+ "task": "T-P1-16",
+ "phase": null,
+ "round": "1",
+ "model": "gpt-6.2-sol medium",
+ "verdict": "실패",
+ "totals": {
+  "passed": 2299,
+  "failed": 1,
+  "skipped": 75,
+  "notRun": 0,
+  "flaky": 0
+ },
+ "runners": {
+  "vitest": {
+   "exitCode": 0,
+   "result": true,
+   "passed": 2028,
+   "failed": 0,
+   "skipped": 0,
+   "notRun": 0,
+   "flaky": 0
+  },
+  "integration": {
+   "exitCode": 0,
+   "result": true,
+   "passed": 219,
+   "failed": 0,
+   "skipped": 0,
+   "notRun": 0,
+   "flaky": 0
+  },
+  "playwright": {
+   "exitCode": 1,
+   "result": true,
+   "passed": 52,
+   "failed": 1,
+   "skipped": 75,
+   "notRun": 0,
+   "flaky": 0
+  }
+ },
+ "failures": [
+  {
+   "runner": "playwright",
+   "title": "[MS-error-7] 오류·안내 — 500 오류 ID 복사 @tmulti",
+   "ids": [
+    "MS-error-7"
+   ],
+   "file": "states/mockup-states.spec.ts",
+   "message": "Error: 오류 ID:"
+  }
+ ],
+ "flakyAttempts": [],
+ "problems": [
+  "러너 실패 — playwright 종료 코드 1",
+  "실패 시험 1",
+  "건너뛴 시험 75"
+ ]
+}
