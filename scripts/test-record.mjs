@@ -6,6 +6,7 @@
 // 새 파일로 만든다(같은 이름이 있으면 실패). --index 는 그 폴더의 요약 JSON 에서 README.md 목록을 다시 만든다.
 // 러너가 실패했거나 결과 파일이 없어도 기록은 한다(판정 = 실패 — 이력 · 증거). 필수 러너(vitest · integration)마다 실행 사실 기록 있음 ·
 // 시험 1건 이상 · 건너뜀 · todo · 실행 안 함 0 을 직접 확인한다(trace-runner runFactContentProblems — trace:test · trace:check 와 같은 규칙).
+// D-022(T-P1-20): 추적 ID 가 모두 현재 단계보다 뒤에 배정된 fixme 는 건너뜀이 아니라 ‘보류’ 칸으로 센다(목록 상위 20건). NEODB_RECORD_STRICT_SKIP=1 이면 예전 판정.
 // 종료 코드: 통과 요약일 때만 0, 실패 · 불안정 요약은 저장한 뒤 1(T-P1-F083 수정 1 [TPF083-01]). 행 판정 · 끝 관문은 trace:check 가 한다.
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -43,7 +44,8 @@ try { rec = recordLatestRun({ root, args, env: process.env, homes }); } catch (e
 const { runId, summary } = rec;
 const t = summary.totals;
 console.log(`요약 만듦: docs/impl/test-runs/${summary.file}.json · .md`);
-console.log(`실행 ${runId} · 커밋 ${String(summary.commit).slice(0, 7)} · 통과 ${t.passed} · 실패 ${t.failed} · 건너뜀 ${t.skipped} · 미실행 ${t.notRun} · 불안정 ${t.flaky} · 판정 ${summary.verdict}`);
+console.log(`실행 ${runId} · 커밋 ${String(summary.commit).slice(0, 7)} · 통과 ${t.passed} · 실패 ${t.failed} · 건너뜀 ${t.skipped} · 미실행 ${t.notRun} · 불안정 ${t.flaky} · 보류 ${t.deferred ?? 0}(현재 단계 ${summary.currentPhase}${summary.strictSkip ? ' · 엄격' : ''}) · 판정 ${summary.verdict}`);
+if (summary.deferred?.count) console.log(`  보류(뒤 단계 배정 fixme, D-022 — 건너뜀으로 세지 않음): ${summary.deferred.count}건 — 목록은 요약 .md ‘보류’ 절`);
 for (const pr of summary.problems) console.log(`  문제: ${pr}`);
 // 통과 요약일 때만 0 — 실패 · 불안정 요약은 저장은 하되 명령은 실패(시험 계획 §0-2: 건너뜀 · 실행 안 함은 통과가 아니다)
 if (summary.verdict !== VERDICT.pass) {

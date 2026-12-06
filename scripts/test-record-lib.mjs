@@ -9,6 +9,7 @@ import { basename, dirname, join } from 'node:path';
 import { parseEnv } from 'node:util';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { metaRunnerProblems, REQUIRED_RUNNERS, RUN_FACT_FILES, runFactContentProblems } from './trace-runner.mjs';
+import { isAssignedRow, pIdx } from './trace-lib.mjs';
 
 export const GATES = ['G1', 'G5', 'G6'];
 const FLAGS = ['--task', '--phase', '--gate', '--round', '--model'];
@@ -229,6 +230,43 @@ export function scrubPaths(text, { root = '', homes = [] } = {}) {
     .replace(POSIX_QUOTED, `$1${ABS}$1`).replace(POSIX_ABS, ABS).replace(POSIX_FILE, ABS);
 }
 
+/** 보류 목록에 남길 최대 건수(요약 json · md) — 나머지는 건수만 */
+export const DEFERRED_MAX = 20;
+/** 추적표(requirements.json — assign.json 을 trace-extract 가 해석한 결과)에서 배정된 행의 단계 — Map(id → phase). 배정 = trace-lib isAssignedRow(종류는 가리지 않는다, D-022) */
+export function rowPhasesOf(req) {
+  const m = new Map();
+  for (const r of req?.rows ?? []) if (typeof r?.id === 'string' && isAssignedRow(r)) m.set(r.id, r.phase);
+  return m;
+}
+/**
+ * 뒤 단계 배정 fixme 인가(D-022) — 제목의 추적 ID 가 1개 이상이고 모두 배정 단계가 현재 단계보다 뒤. 맞으면 { ids, phases }, 아니면 null.
+ * ID 가 없거나 · 배정이 없거나 · 하나라도 현재 단계 이하면 보류가 아니다(여전히 건너뜀 = 실패).
+ */
+export function deferredFixme(title, phase, rowPhases) {
+  const ids = traceIds(title);
+  if (!ids.length || !rowPhases || !ids.every((id) => rowPhases.has(id))) return null;
+  const phases = ids.map((id) => rowPhases.get(id));
+  return phases.every((x) => pIdx(x) > pIdx(phase)) ? { ids, phases } : null;
+}
+/**
+ * 현재 단계(D-022) — --phase 가 있으면 그 값, --task 면 progress.md 작업 행의 단계 칸(‘P1 기반’ 등), 없으면 작업 ID 모양(T-P2-xx → P2), 그래도 없으면 P1.
+ * @param {{ phase?: string|null, task?: string|null }} args
+ * @param {string|null} progressText progress.md 글(없으면 null)
+ */
+export function currentPhaseOf({ phase = null, task = null } = {}, progressText = null) {
+  if (phase && PHASE.test(phase)) return phase;
+  if (task && progressText) {
+    for (const line of String(progressText).split(/\r?\n/)) {
+      if (!line.startsWith('|')) continue;
+      const cells = line.split('|').map((c) => c.trim());
+      if (cells[1] !== task) continue;
+      const hit = cells.slice(2).map((c) => /^(P[0-6])(?![0-9])/.exec(c)?.[1]).find(Boolean);
+      if (hit) return hit;
+    }
+  }
+  return /^T-(P[0-6])-/.exec(task ?? '')?.[1] ?? 'P1';
+}
+
 /**
  * vitest --reporter=json 결과를 센다. 통과 · 실패 · 건너뜀(skip · pending · disabled) · 미실행(todo).
  * 불러오지 못한 시험 파일(파일 실패인데 실패 시험 없음)은 실패 1 로 센다.
@@ -260,9 +298,9 @@ export function vitestOutcome(json, root) {
  * 실패했던 시도마다 제목 · [ID] · 시도 번호 · 상태 · 메시지를 남긴다(시험 계획 §2 G6 ⑤ · §5). unexpected = 실패(마지막 결과가 interrupted 면 미실행),
  * skipped · test.fail(expectedStatus = failed) = 건너뜀. 맨 위 suite(파일)의 제목은 제목 경로에서 뺀다.
  */
-export function playwrightOutcome(json) {
+export function playwrightOutcome(json, { phase = 'P1', rowPhases = null, strict = false } = {}) {
   if (!Array.isArray(json?.suites)) throw new Error('Playwright 결과 JSON 모양이 아니다(suites 없음)');
-  const o = { passed: 0, failed: 0, skipped: 0, notRun: 0, flaky: 0, failures: [], flakyAttempts: [] };
+  const o = { passed: 0, failed: 0, skipped: 0, notRun: 0, flaky: 0, deferred: 0, failures: [], flakyAttempts: [], deferredItems: [] };
   const errorLine = (r) => firstLine(r?.error?.message ?? r?.errors?.[0]?.message);
   const walk = (suite, path, file) => {
     for (const spec of suite.specs ?? []) {
@@ -271,6 +309,11 @@ export function playwrightOutcome(json) {
       const specFile = spec.file ?? file ?? '';
       for (const t of spec.tests ?? []) {
         const results = t.results ?? [];
+        // D-022 — 뒤 단계 배정 fixme 는 건너뜀이 아니라 보류(엄격 스위치 · 배정 정보 없음이면 예전처럼 건너뜀)
+        if (!strict && rowPhases && t.expectedStatus !== 'failed' && (t.annotations ?? []).some((a) => a?.type === 'fixme')) {
+          const d = deferredFixme(spec.title, phase, rowPhases);
+          if (d) { o.deferred++; o.deferredItems.push({ title, ids: d.ids, file: specFile, phases: d.phases }); continue; }
+        }
         if (t.expectedStatus === 'failed' || t.status === 'skipped') o.skipped++;
         else if (t.status === 'expected') o.passed++;
         else if (t.status === 'flaky') {
@@ -295,7 +338,7 @@ export function playwrightOutcome(json) {
 /** .trace/runs 아래 실행 폴더 이름 중 가장 최근(ISO 시각 이름만), 없으면 null. */
 export const pickLatestRun = (names) => names.filter((n) => RUN_DIR.test(n)).sort().at(-1) ?? null;
 
-const OUTCOME = { vitest: (j, root) => vitestOutcome(j, root), playwright: (j) => playwrightOutcome(j) };
+const OUTCOME = { vitest: (j, root) => vitestOutcome(j, root), playwright: (j, _root, ctx) => playwrightOutcome(j, ctx) };
 const KEYS = ['passed', 'failed', 'skipped', 'notRun', 'flaky'];
 export const VERDICT = { pass: '통과', fail: '실패', flaky: '불안정 — 확인 필요' };
 
@@ -309,7 +352,7 @@ export const VERDICT = { pass: '통과', fail: '실패', flaky: '불안정 — �
  * 커밋되는 글(제목 · 메시지 · 문제)은 비밀 값을 가리고(redact) 홈 · 절대 경로를 가린다(scrubPaths) — 파일은 저장소 상대 경로만(repoFile).
  * @param {{ runId: string, meta: any, results: Record<string, any>, facts?: Record<string, string|null>, args: { task: string|null, phase: string|null, gate: string, round: string, model: string }, secrets: string[], root: string, homes?: string[] }} p
  */
-export function buildSummary({ runId, meta, results, facts = {}, args, secrets, root, homes = [] }) {
+export function buildSummary({ runId, meta, results, facts = {}, args, secrets, root, homes = [], currentPhase = 'P1', rowPhases = null, strict = false }) {
   if (!meta || typeof meta !== 'object') throw new Error('meta.json 이 없다 — npm run trace:test 를 먼저 실행한다');
   if (meta.state !== 'done') throw new Error(`실행이 끝나지 않았다(state = ${meta.state}) — 끝난 trace:test 실행만 기록한다`);
   const problems = metaRunnerProblems(meta);
@@ -318,7 +361,8 @@ export function buildSummary({ runId, meta, results, facts = {}, args, secrets, 
   const runners = {};
   const failures = [];
   const flakyAttempts = [];
-  const totals = { passed: 0, failed: 0, skipped: 0, notRun: 0, flaky: 0 };
+  const deferred = [];
+  const totals = { passed: 0, failed: 0, skipped: 0, notRun: 0, flaky: 0, deferred: 0 };
   // 커밋되는 글은 모두 이 두 함수를 거친다 — 글(제목 · 메시지 · 문제 · 상태)은 clean, 파일은 저장소 상대 경로로 줄인 뒤 이름에 든 값까지 가린다.
   // [ID] 는 시험 제목에서 뽑은 글이라 가릴 값이 들었으면 뺀다(제목에는 [***] 로 남는다).
   const clean = (s) => scrubPaths(redact(s, secrets), { root, homes });
@@ -332,12 +376,14 @@ export function buildSummary({ runId, meta, results, facts = {}, args, secrets, 
     if (val == null) problems.push(`${name} 결과 없음 — 미실행`);
     else if (val instanceof Error) problems.push(`${name} 결과 읽기 실패: ${clean(firstLine(val.message))}`);
     else {
-      try { o = (OUTCOME[name] ?? OUTCOME.vitest)(val, root); } catch (e) { problems.push(`${name} 결과 읽기 실패: ${clean(firstLine(e.message))}`); }
+      try { o = (OUTCOME[name] ?? OUTCOME.vitest)(val, root, { phase: currentPhase, rowPhases, strict }); } catch (e) { problems.push(`${name} 결과 읽기 실패: ${clean(firstLine(e.message))}`); }
     }
-    runners[name] = { exitCode, result, ...Object.fromEntries(KEYS.map((k) => [k, o ? o[k] : null])) };
+    runners[name] = { exitCode, result, ...Object.fromEntries(KEYS.map((k) => [k, o ? o[k] : null])), ...(o && 'deferred' in o && { deferred: o.deferred }) };
     if (!o) continue;
     if (REQUIRED_RUNNERS.includes(name) && KEYS.every((k) => o[k] === 0)) problems.push(`${name} 결과에 시험이 0건이다 — 실행하지 않은 시험은 통과가 아니다`);
     for (const k of KEYS) totals[k] += o[k];
+    totals.deferred += o.deferred ?? 0;
+    for (const f of o.deferredItems ?? []) deferred.push({ runner: name, ...safe(f), phases: f.phases });
     for (const f of o.failures) failures.push({ runner: name, ...safe(f), message: clean(f.message).slice(0, MESSAGE_MAX) });
     for (const f of o.flakyAttempts ?? []) flakyAttempts.push({ runner: name, ...safe(f), attempt: f.attempt, status: clean(f.status), message: clean(f.message).slice(0, MESSAGE_MAX) });
   }
@@ -365,11 +411,14 @@ export function buildSummary({ runId, meta, results, facts = {}, args, secrets, 
     phase: args.phase,
     round: args.round,
     model: args.model,
+    currentPhase,
+    strictSkip: !!strict,
     verdict,
     totals,
     runners,
     failures,
     flakyAttempts,
+    deferred: { count: totals.deferred, items: deferred.slice(0, DEFERRED_MAX) },
     problems: problems.map(clean),
   };
 }
@@ -406,7 +455,13 @@ export function recordLatestRun({ root, args, env = {}, homes = [] }) {
   const envPath = join(root, '.env');
   // 가릴 값 — .env 와 이 프로세스의 환경 변수(CI · 셸에서만 준 TEST_PASSWORD 등) 둘 다에서(규칙은 secretValues 한 곳)
   const secrets = secretValues({ envText: existsSync(envPath) ? readFileSync(envPath, 'utf8') : '', env });
-  const summary = buildSummary({ runId, meta, results, facts, args, secrets, root, homes });
+  // D-022 — 현재 단계 · 배정(추적표) · 엄격 스위치. 추적표가 없거나 깨졌으면 보류 없음(예전 판정)
+  const readRoot = (f) => (existsSync(join(root, f)) ? readFileSync(join(root, f), 'utf8') : null);
+  let rowPhases = null;
+  try { const t = readRoot('docs/impl/trace/requirements.json'); if (t !== null) rowPhases = rowPhasesOf(JSON.parse(t)); } catch { rowPhases = null; }
+  const currentPhase = currentPhaseOf(args, readRoot('docs/impl/progress.md'));
+  const strict = env.NEODB_RECORD_STRICT_SKIP === '1';
+  const summary = buildSummary({ runId, meta, results, facts, args, secrets, root, homes, currentPhase, rowPhases, strict });
   const base = join(root, 'docs', 'impl', 'test-runs', summary.file);
   for (const ext of ['.json', '.md']) if (existsSync(base + ext)) throw new Error(`이미 있다 — 덮어쓰지 않는다: docs/impl/test-runs/${summary.file}${ext}`);
   writeNewFile(`${base}.json`, `${JSON.stringify(summary, null, 1)}\n`);
@@ -425,14 +480,15 @@ export function renderSummaryMd(s) {
     `- 실행: \`${s.run}\` · 시작 ${localTime(s.at)} · 소요 ${s.durationSec ?? '—'}초`,
     `- 커밋: \`${s.commit ?? '—'}\` · 작업 트리 변경(dirty): ${yesNo(s.dirty)} · 실행 중 변경(changedDuringRun): ${yesNo(s.changedDuringRun)}`,
     `- 입력 지문: \`${s.inputsHash ?? '—'}\``,
+    `- 현재 단계: ${s.currentPhase ?? '—'} · 보류(뒤 단계 배정 fixme, D-022): ${s.deferred?.count ?? 0}${s.strictSkip ? ' · 엄격 판정(NEODB_RECORD_STRICT_SKIP=1 — 보류 없이 모두 건너뜀)' : ''}`,
     `- ${s.task ? `작업: ${s.task}` : `단계: ${s.phase}`} · 관문: ${s.gate} · 회차: ${roundText(s.round)} · 모델: ${s.model || '(없음)'}`,
     '',
     '## 러너별 결과',
     '',
-    '| 러너 | 종료 코드 | 결과 파일 | 통과 | 실패 | 건너뜀 | 미실행 | 불안정 |',
-    '|---|---|---|---|---|---|---|---|',
-    ...Object.entries(s.runners).map(([k, r]) => `| ${k} | ${r.exitCode ?? '없음'} | ${yesNo(r.result)} | ${num(r.passed)} | ${num(r.failed)} | ${num(r.skipped)} | ${num(r.notRun)} | ${num(r.flaky)} |`),
-    `| 합계 | | | ${s.totals.passed} | ${s.totals.failed} | ${s.totals.skipped} | ${s.totals.notRun} | ${num(s.totals.flaky)} |`,
+    '| 러너 | 종료 코드 | 결과 파일 | 통과 | 실패 | 건너뜀 | 미실행 | 불안정 | 보류 |',
+    '|---|---|---|---|---|---|---|---|---|',
+    ...Object.entries(s.runners).map(([k, r]) => `| ${k} | ${r.exitCode ?? '없음'} | ${yesNo(r.result)} | ${num(r.passed)} | ${num(r.failed)} | ${num(r.skipped)} | ${num(r.notRun)} | ${num(r.flaky)} | ${num(r.deferred)} |`),
+    `| 합계 | | | ${s.totals.passed} | ${s.totals.failed} | ${s.totals.skipped} | ${s.totals.notRun} | ${num(s.totals.flaky)} | ${num(s.totals.deferred)} |`,
     '',
     '## 실패 시험',
     '',
@@ -447,6 +503,14 @@ export function renderSummaryMd(s) {
   else {
     L.push('| 러너 | 제목 | 추적 ID | 파일 | 시도 | 상태 | 메시지 |', '|---|---|---|---|---|---|---|');
     for (const f of s.flakyAttempts) L.push(`| ${f.runner} | ${cell(f.title)} | ${cell(f.ids.join(' · ') || '—')} | ${cell(f.file)} | ${f.attempt} | ${cell(f.status)} | ${cell(f.message)} |`);
+  }
+  L.push('', '## 보류 (뒤 단계 배정 fixme — 건너뜀으로 세지 않음, D-022)', '');
+  const dc = s.deferred?.count ?? 0;
+  if (!dc) L.push('보류: 없음');
+  else {
+    L.push(`보류 ${dc}건 중 ${s.deferred.items.length}건(추적 ID 가 모두 현재 단계 ${s.currentPhase ?? '—'} 보다 뒤에 배정 — 끝 관문은 trace:check 가 판정)`, '');
+    L.push('| 러너 | 파일 | 제목 | 추적 ID | 배정 단계 |', '|---|---|---|---|---|');
+    for (const f of s.deferred.items) L.push(`| ${f.runner} | ${cell(f.file)} | ${cell(f.title)} | ${cell(f.ids.join(' · '))} | ${cell(f.phases.join(' · '))} |`);
   }
   L.push('', '## 문제', '');
   if (!s.problems.length) L.push('문제: 없음');
