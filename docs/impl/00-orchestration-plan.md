@@ -92,7 +92,7 @@ orca orchestration worker-start --environment local --task <reviewTaskId> --term
 # 결과 대기 (기다리는 동안 토큰을 쓰지 않는다)
 orca orchestration check --wait --types worker_done,escalation,question --timeout-ms 900000 --json
 ```
-- 사람 확인이 필요한 결정은 `orca orchestration gate-create --task <id> --question "..." --options '["확인","보류"]'`.
+- **위임 모드(2026-12-06)**: 결정 게이트(`gate-create`)로 사람을 기다리지 않는다. 조정자가 결정하고 기록한다(§6.2).
 - 명령 형식은 `orca skills get orchestration --full`로 매번 확인하고 플래그를 지어내지 않는다.
 
 ## 4. 작업 한 건의 흐름
@@ -169,17 +169,16 @@ orca orchestration check --wait --types worker_done,escalation,question --timeou
 | **범위 축소** | 핵심만 병합, 어려운 부분은 새 작업 |
 | **보류** | 병합하지 않고 브랜치 · worktree 유지(`worker-retain`). 의존 작업은 대기, 나머지는 계속 |
 
-### 6.2 자체 결정으로 바꾸면 안 되는 것 → **보류만** 하고 사람 확인
-- 권한표(PERMS) 변경
-- 데이터를 지우는 마이그레이션
-- 목업의 **화면 동작**을 바꾸는 수정
-- 보안 약화(인증 · 세션 · 감사 로그)
-- 설계 문서와 다른 구조
+### 6.2 민감 영역 → **위임 모드(2026-12-06, 사용자 지시): 조정자가 추천안으로 결정하고 진행**
+- 대상: 권한표(PERMS) 변경 · 데이터를 지우는 마이그레이션 · 목업의 **화면 동작**을 바꾸는 수정 · 보안 관련(인증 · 세션 · 감사 로그) · 설계 문서와 다른 구조.
+- 보류하지 않는다. 결정 기록(D-xxx)에 선택지 · 고른 이유 · 되돌리는 방법을 적고, progress ‘확인 필요’에 사후 검토용으로 올린 뒤 계속한다.
+- 안전장치: 데이터를 지우는 마이그레이션은 개발 · worktree DB에만. 보안을 낮추는 결정은 설정으로 되돌릴 수 있게.
+- 사람만 줄 수 있는 것(고객 자료 원본 · 유료 가입 · 결제 · 서명 키 · 계정 로그인)은 자리만 만들고(무료 · 로컬 대안) followups에 남긴 뒤 계속한다.
 
 ### 6.3 결정 뒤
 - 결정 기록 `docs/impl/decisions/D-<번호>-<작업>.md`([양식](decisions/D-000-template.md))을 남기고 [`progress.md`](progress.md) ‘확인 필요’에 올린다.
-- 사람 확인 요청은 그때그때 끊지 않고 **하루 한 번 또는 단계 끝에 묶어서** 보여 준다.
-- **W1 완주 경로(S0~S6)를 막는 보류는 다음 단계 전에 반드시 해결**한다.
+- 사람에게는 기다리지 않는 **사후 검토 목록**으로만 보여 준다(단계 끝 요약에 묶어서).
+- **W1 완주 경로(S0~S6)를 막는 보류는 다음 단계 전에 반드시 해결**한다 — 조정자가 결정(채택 · 범위 축소)으로 푼다.
 - 사람의 응답: **확인**(그대로) · **뒤집기**(조정자가 새 작업) · **방향 제시**(그 내용으로 새 작업, 회차 0부터).
 
 ## 7. 연쇄 실패 차단
@@ -231,7 +230,7 @@ orca orchestration check --wait --types worker_done,escalation,question --timeou
 - 권한 감사관의 검사 표는 `packages/rules` PERMS에서 **자동 생성**한다(`buildPermMatrix` = 계정 × 권한 × 대상, `buildActMatrix` = 결재 행위: 자기 승인 · 최종 승인 독립성 · 단계). 권한표가 바뀌면 검사도 같이 바뀐다.
   - 사람이 보는 표: [`rbac-matrix.md`](rbac-matrix.md) · E2E용: `e2e/rbac/perm-matrix.json` — 둘 다 기준 파일이고 `npm test`가 비교한다(다르거나 없으면 실패, `vitest -u`로도 덮어쓰지 않음).
   - 거부 이유 → 화면 처리: 역할 = 숨김, 중지 · 기한 · 임시PW · 범위 = 흐리게 + 이유, API = 403.
-- 권한표 변경은 사람 승인(결정 게이트). 승인 뒤에만 `npm run rbac:matrix`로 기준 파일을 갱신하고, 그 차이를 결정 기록에 붙인다.
+- 권한표 변경은 위임 모드에서 조정자 결정(D-xxx). 결정 뒤 `npm run rbac:matrix`로 기준 파일을 갱신하고, 그 차이를 결정 기록에 붙인다.
 
 ## 10. 작업 순서
 

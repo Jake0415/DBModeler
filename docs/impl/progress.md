@@ -3,6 +3,7 @@
 > 조정자가 갱신한다. 규칙: [00-orchestration-plan.md](00-orchestration-plan.md). 오케스트레이션이 멈추면 이 파일에서 이어 간다.
 
 ## 확인 필요 (사람)
+> **위임 모드(2026-12-06, 사용자 지시)**: 아래 항목은 사람을 기다리지 않는다. 조정자가 추천안으로 결정하고 진행하며, 이 표는 **사후 검토용**이다. 아직 ‘확인 필요’인 항목(Q-4 · Q-5 · Q-6 · Q-7 · Q-8 · D-8 · FB-9 · F4-05)도 조정자가 결정해 정리한다.
 > 자체 결정 · 보류 건. 응답: **확인**(그대로) · **뒤집기**(새 작업) · **방향 제시**(의견을 적으면 새 작업, 회차 0부터).
 
 | 결정 | 작업 | 결정 종류 | W1 경로 막음 | 상태 | 응답 |
@@ -66,7 +67,7 @@
 - 1차 배정 근거: 잠금 파일을 바꾸는 계약 작업은 하나씩(T-P1-01만). T-P1-03은 packages/domain만 · T-P1-14는 `spikes/collab-pin`(루트 workspaces 밖 자체 lock — spikes/yjs-sync와 같은 방식)이라 동시 실행. T-P1-03b는 T-P1-03 의존, T-P1-02 · 11a · F-059는 lock을 바꿔 T-P1-01 뒤
 - **환경 사고(16:27, F-084)**: T-P1-01 구현자가 worktree에서 npm install → 접합을 따라 main `apps/api/node_modules/@nestjs/*` 등이 비워짐 → T-P1-03 build TS2307. 조정자가 main `npm install`(lock 그대로)로 복구 · main build exit 0 · t-p1-03 build exit 0. contract.md 규칙 3에 ‘설치 전 안쪽 접합 떼기’ 추가. 근본 = F-059
 - **Run ID: `run_cddc85403b5a`** (목표: NeoDB P0 준비 — 도구 작업 T-P0-01 · 02 · 03 · 05, P1 Run 준비)
-- 단계 사이: **단계마다 멈춤**(킥오프 값이 비어 기본값 — 사용자가 조정자에게 맡김 2026-12-02)
+- 단계 사이: **위임 — 관문 통과면 이어서**(2026-12-06 사용자 지시 — P6까지 승인 없이 진행, 민감 영역도 조정자 결정. 이전: 단계마다 멈춤)
 - 멈출 지점: P0 확인 · 도구 작업 병합 뒤 요약 보고
 - 시작 확인(2026-12-02): 기준 커밋 main = origin/main `d2a5bda` 깨끗함 · Codex 0.173.0 · Claude Code 2.1.334 · 모델 4종 실제 응답 일치(gpt-6.2-sol · gpt-6.2-astra `model:` 줄, claude-opus-5-5 · claude-fable-5-2 `modelUsage`) · 개발 DB `neodb-dev-postgres`(postgres:18.7)가 꺼져 있어(Exited 255) 조정자가 `npm run db:up`으로 올림(healthy, 사용자 위임) · 사용량(`orca account list`) Claude 세션 1% · 주간 0% · Fable 주간 0%, Codex 주간 1% · `trace:check --phase P1 --gate start` 통과(2821행, P1 97행 = 테스트 없음 96 · 제외 1)
 - P0 확인(시험 계획 §3 P0 줄): 추적표 최신(`trace:extract` 변화 없음) · 목업 기준 스크린샷 = 12-02 09:48 촬영(마지막 목업 커밋 ef695af 09:12 뒤, 그 뒤 목업 · 동작 · 화면 목록 커밋 없음 → 다시 찍지 않음) · 시험 계정 14개(TEST_ACCOUNTS — tbiz 포함, worktree t-p0-01 DB에 시험 계정 14개 시드 확인 — tadm ~ tbiz) · 권한표 기준 파일 일치(`npm test` 51 통과 · 실패 0)
