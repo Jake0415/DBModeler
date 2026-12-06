@@ -98,7 +98,7 @@
 | T-P1-12 | 권한 감사 틀 — `e2e/rbac/perm-matrix.json` → API 직접 호출 403 · 화면 숨김/흐리게 검사 | 권한 감사 | L2 | T-P1-11 |
 | T-P1-13 | 시나리오 S-01 · S-09 · S-13 | 역할 시나리오 | L2 | T-P1-11 · 04 |
 | T-P1-14 | collab 고정 · 제출 스파이크(Hocuspocus · 인증 · readOnly · 고정 순번) — 동시 편집에서 깨지지 않음 확인 | 공동 편집 | L4 | — |
-| T-P1-15 | **오프라인 설치 묶음**(고정 버전 이미지 · 잠금 파일 · 해시 목록 · 한글 글꼴) + **백업 · 복원 리허설**(DB 전체 + WAL, 파일) — 설계 §13.7 · §13.9 B0 | 계약(infra) | L3 — 망 분리 · 복구 | T-P1-01 |
+| T-P1-15 | **[2026-12-07 속도 규칙: 백업 · 복원(T-P1-15b)과 오프라인 설치 확장 남은 것은 P6로 미룸]** **오프라인 설치 묶음**(고정 버전 이미지 · 잠금 파일 · 해시 목록 · 한글 글꼴) + **백업 · 복원 리허설**(DB 전체 + WAL, 파일) — 설계 §13.7 · §13.9 B0 | 계약(infra) | L3 — 망 분리 · 복구 | T-P1-01 |
 | T-P1-17 | **DB 역할 · 설정**(인프라 03 §14 I-03) — `infra/postgres/postgresql.conf` · 초기화 SQL(역할 4개 · 권한 · pg_trgm). 앱 계정 `neodb_app`은 `audit`에 INSERT · SELECT만, 마이그레이션은 소유 계정으로. 개발 compose · `worktree-env.ps1` · `.env.example`도 같은 역할로(개발에서도 권한 분리가 시험되게) | 계약(infra) | L2 | T-P1-03b |
 | T-P1-18 | **운영 compose · 이미지**(I-01 · I-04) — `infra/compose.prod.yml`(서비스 · 네트워크 3개 · 자원 제한 · 비루트 · 읽기 전용 루트 · 상태 확인) · Dockerfile(api부터, `node:26.14-<배포판>@sha256`, OCI 라벨 · SBOM). collab · web · worker는 그 앱이 생기는 작업에서 같은 틀로 추가 | 계약(infra) | L3 — 망 분리 · 자원 | T-P1-17 |
 | T-P1-19 | **nginx**(I-02) — `infra/nginx/nginx.conf`(TLS · 정적 · /api · SSE · /collab WS · 업로드 크기 · 속도 제한(로그인 IP별) · 보안 헤더 · 요청 ID) · api의 신뢰 프록시를 nginx 주소만으로(`trustProxy` 설정값 — 백엔드 검토 중간) | 계약(infra) | L2 | T-P1-18 · 14 |
