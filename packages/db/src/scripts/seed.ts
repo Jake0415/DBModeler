@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { hash } from '@node-rs/argon2';
+import { TEMP_PASSWORD_HOURS } from '@neodb/domain';
 import { eq } from 'drizzle-orm';
 import { createDb, describeDbTarget, formatDbError, ownerDbUrl } from '../index.js';
 import { ownerPreflight } from '../roles.js';
@@ -20,12 +21,12 @@ async function main() {
   if (exists.length) { console.log(`이미 있습니다: ${id} — 아무것도 바꾸지 않았습니다`); await pool.end(); return; }
   const temp = randomBytes(9).toString('base64url') + '!7';
   await db.transaction(async (tx) => {
-    await tx.insert(users).values({ id, name, mail: `${id}@localhost`, pwHash: await hash(temp), pwTemp: true, pwTempUntil: new Date(Date.now() + 24 * 3600 * 1000), pwAt: new Date() });
+    await tx.insert(users).values({ id, name, mail: `${id}@localhost`, pwHash: await hash(temp), pwTemp: true, pwTempUntil: new Date(Date.now() + TEMP_PASSWORD_HOURS * 3600 * 1000), pwAt: new Date() });
     await tx.insert(userRoles).values({ userId: id, role: 'admin' });
     await tx.insert(userSystems).values({ userId: id, systemCode: '전체' });
     await tx.insert(auditEvents).values({ actorId: null, actorName: '설치', act: '최초 관리자 발급', target: id, kind: 'admin' });
   });
   await pool.end();
-  console.log(`최초 관리자 ${id}를 만들었습니다. 임시 비밀번호(24시간, 한 번만 표시): ${temp}`);
+  console.log(`최초 관리자 ${id}를 만들었습니다. 임시 비밀번호(${TEMP_PASSWORD_HOURS}시간, 한 번만 표시): ${temp}`);
 }
 main().catch((e) => { console.error(formatDbError(e)); process.exit(1); });

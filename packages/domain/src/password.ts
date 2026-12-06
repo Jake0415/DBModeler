@@ -3,6 +3,12 @@
  * 기준: 목업 docs/ux/mockups/assets/app.js `window.pwProblems`(사양) · `AUTH0.pwMin`.
  */
 
+/**
+ * 임시 비밀번호 사용 기한(시간) — 발급(관리자 초기화 · 최초 관리자 · 시험 시드)과 시험 DB 기한 새로 고침이 쓰는 한 곳.
+ * 기준: 설계 §13.6 · 문구 messages.ts error.auth.tempPasswordExpired('사용 기한(24시간)') · API users.service.ts TEMP_PASSWORD_HOURS(같은 값 — 시험이 대조).
+ */
+export const TEMP_PASSWORD_HOURS = 24;
+
 /** 최소 길이 기본값 — 목업 app.js `AUTH0.pwMin: 9`. 인증 설정에서 바뀔 수 있다(opts.min). */
 export const PASSWORD_MIN_DEFAULT = 9;
 

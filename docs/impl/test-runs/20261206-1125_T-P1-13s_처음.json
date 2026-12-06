@@ -1,0 +1,72 @@
+{
+ "schema": 2,
+ "file": "20261206-1125_T-P1-13s_처음",
+ "run": "2026-12-06T02-25-18-651Z",
+ "at": "2026-12-06T02:25:18.653Z",
+ "finishedAt": "2026-12-06T02:29:01.378Z",
+ "durationSec": 222.7,
+ "commit": "2dc39217dc54767fce11c9d148f3c59c0b817aa7",
+ "dirty": false,
+ "changedDuringRun": true,
+ "inputsHash": "8f861cea65c96c004031c3fe93c97ba9b2dfe8e89a6bb6da6ac6668831fe376f",
+ "gate": "G1",
+ "task": "T-P1-13s",
+ "phase": null,
+ "round": "처음",
+ "model": "claude-opus-5-5 · medium",
+ "verdict": "실패",
+ "totals": {
+  "passed": 2263,
+  "failed": 1,
+  "skipped": 28,
+  "notRun": 0,
+  "flaky": 0
+ },
+ "runners": {
+  "vitest": {
+   "exitCode": 0,
+   "result": true,
+   "passed": 2028,
+   "failed": 0,
+   "skipped": 0,
+   "notRun": 0,
+   "flaky": 0
+  },
+  "integration": {
+   "exitCode": 0,
+   "result": true,
+   "passed": 220,
+   "failed": 0,
+   "skipped": 0,
+   "notRun": 0,
+   "flaky": 0
+  },
+  "playwright": {
+   "exitCode": 1,
+   "result": true,
+   "passed": 15,
+   "failed": 1,
+   "skipped": 28,
+   "notRun": 0,
+   "flaky": 0
+  }
+ },
+ "failures": [
+  {
+   "runner": "playwright",
+   "title": "[R-15] tadm · audit.view · -",
+   "ids": [
+    "R-15"
+   ],
+   "file": "rbac/permissions.spec.ts",
+   "message": "Error: 시나리오 DB 초기화 실패(종료 코드 1) — 실패: neodb_jake0415_t_p1_13s_1cc8258210ed 를 neodb_jake0415_t_p1_13s_1cc8258210ed_tpl 에서 복제 (종료 코드 1) — ERROR:  duplicate key value violates unique constraint \"pg_database_datname_index\""
+  }
+ ],
+ "flakyAttempts": [],
+ "problems": [
+  "러너 실패 — playwright 종료 코드 1",
+  "실패 시험 1",
+  "건너뛴 시험 28",
+  "실행 중 입력 · 커밋 변경(changedDuringRun)"
+ ]
+}
