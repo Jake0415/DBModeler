@@ -247,3 +247,35 @@ describe('[T-P1-18b] 수정 4 — 옵션 · 링크 · 출처', () => {
     expect(run('--from', folder('src-tag', { docs: { [REFS[0]!]: withSrc('neodb/api', '0.0.9') } })).code).toBe(2);
   });
 });
+
+// ── 수정 5 — 재리뷰 3 높음(TP118B-03 · 07): 미실행 뒤 종료 1 없음 · 깃발에 = 값 거부 ──
+describe('[T-P1-18b] 수정 5 — 미실행 유지 · 깃발 값', () => {
+  it('[I-04][D-019][D-023][TP118B-03] 미실행으로 분류한 뒤에는 verdict.json을 쓰지 못해도 종료 2(기록 실패는 경고)', () => {
+    const asFile = join(tmp, 'from-is-file.txt');
+    writeFileSync(asFile, 'not a folder');
+    const r = run('--from', asFile);
+    expect(r.code).toBe(2);
+    expect(r.out).toMatch(/판정: 미실행/);
+    // 결과 폴더 안 scan이 폴더가 아니라 파일 — 결과를 못 읽어 미실행, verdict.json도 못 씀
+    const dir = rawFolder('scan-is-file', { refs: REFS, scan: done(results()) });
+    rmSync(join(dir, 'scan'), { recursive: true, force: true });
+    writeFileSync(join(dir, 'scan'), 'file');
+    const r2 = run('--from', dir);
+    expect(r2.code).toBe(2);
+    expect(r2.out).toMatch(/판정 기록을 남기지 못함/);
+  });
+
+  it('[I-04][D-019][D-023][TP118B-07] 값을 받지 않는 깃발에 =가 붙으면(--init-exceptions= · --strict=x) 종료 2 · 예외 파일 그대로', () => {
+    const ok = folder('flag-ok', { docs: { [REFS[0]!]: grypeDoc('High', 'wont-fix') } });
+    const exFile = join(tmp, 'flag-exceptions.yaml');
+    const before = 'version: 1\nexceptions: []\n# 그대로\n';
+    for (const a of ['--init-exceptions=', '--init-exceptions=1', '--init-exceptions=false', '--strict=x', '--strict=']) {
+      writeFileSync(exFile, before);
+      const r = run('--exceptions', exFile, '--from', ok, a, ...(a.startsWith('--strict') ? ['--init-exceptions'] : []));
+      expect(r.code, a).toBe(2);
+      expect(readFileSync(exFile, 'utf8'), a).toBe(before);
+    }
+    writeFileSync(exFile, before);
+    expect(run('--exceptions', exFile, '--from', ok, '--init-exceptions').code).toBe(0);
+  });
+});

@@ -465,14 +465,18 @@ export function maskSecrets(text, secrets, mask = '***') {
 }
 
 /** `--이름 값` · `--이름=값` · `--깃발` 인자 풀이. 모르는 이름은 오류 */
-export function parseArgs(argv, spec) {
+/** opts.rejectFlagValue — 값을 받지 않는 깃발(boolean)에 =가 붙으면 거부(scan-images만 켠다 — 다른 스크립트는 예전처럼 무시, TP118B-07) */
+export function parseArgs(argv, spec, { rejectFlagValue = false } = {}) {
   const out = {};
   for (const [key, def] of Object.entries(spec)) out[key] = def.default;
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     const m = /^--([a-z][a-z0-9-]*)(?:=(.*))?$/.exec(a);
     if (!m || !spec[m[1]]) throw new Error(`모르는 인자: ${a} — 쓸 수 있는 인자: ${Object.keys(spec).map((k) => `--${k}`).join(' ')}`);
-    if (spec[m[1]].type === 'boolean') out[m[1]] = true;
+    if (spec[m[1]].type === 'boolean') {
+      if (rejectFlagValue && m[2] !== undefined) throw new Error(`--${m[1]}은 값을 받지 않습니다(${a})`);
+      out[m[1]] = true;
+    }
     else {
       const v = m[2] ?? argv[++i];
       if (v === undefined || v.startsWith('--')) throw new Error(`--${m[1]}에 값이 없습니다`);

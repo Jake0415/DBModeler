@@ -28,6 +28,9 @@ function argNotRun(msg) {
   process.exit(2);
 }
 
+// 미실행으로 분류한 뒤에는 어떤 오류가 나도 종료 2를 지킨다(TP118B-03) — 바깥 catch가 이 값을 본다
+let notRun = false;
+
 try {
   let args;
   try {
@@ -35,7 +38,7 @@ try {
       from: { type: 'string', default: null }, images: { type: 'string', default: null }, out: { type: 'string', default: null },
       'db-volume': { type: 'string', default: null }, exceptions: { type: 'string', default: null },
       strict: { type: 'boolean', default: false }, 'init-exceptions': { type: 'boolean', default: false },
-    });
+    }, { rejectFlagValue: true });
   } catch (e) { argNotRun(e.message); }
   // 옵션은 ‘지정 여부’(null이 아님)로 분기한다 — 지정했는데 비어 있으면 미실행(TP118B-07)
   for (const k of ['from', 'images', 'out', 'db-volume', 'exceptions']) if (args[k] !== null && !args[k].trim()) argNotRun(`--${k}에 값이 비어 있습니다`);
@@ -102,6 +105,7 @@ try {
     return st.ino ? `${st.dev}:${st.ino}` : (process.platform === 'win32' ? real.toLowerCase() : real);
   };
   const input = manifest ? validateScanInput({ manifest, readDoc, fileKey }) : { ok: false, reason };
+  if (!input.ok) notRun = true;
 
   if (args['init-exceptions']) {
     if (!input.ok) { console.error(`예외 파일을 만들 스캔 결과가 없습니다(미실행 — 예외 파일은 그대로) — ${input.reason}`); process.exit(2); }
@@ -133,12 +137,16 @@ try {
   for (const p of v.problems) console.log(`  문제: ${p}`);
   if (v.verdict === 'not-run') console.log(`  사유: ${v.reason}`);
   console.log(`판정: ${LABEL[v.verdict]}`);
-  if (existsSync(dir)) {
+  // 판정 기록(verdict.json) — 못 써도 판정 · 종료 코드는 그대로, 경고만(예: --from이 파일 · scan이 파일)
+  try {
+    if (!existsSync(dir)) throw new Error(`결과 폴더가 없습니다: ${dir}`);
     mkdirSync(join(dir, 'scan'), { recursive: true });
     writeFileSync(join(dir, 'scan', 'verdict.json'), `${JSON.stringify({ judgedAt: new Date().toISOString(), today, exceptionsFile: rel(exFile), exceptions: exceptions.length, ...v }, null, 2)}\n`);
+  } catch (e) {
+    console.warn(`  경고: 판정 기록을 남기지 못함(판정 · 종료 코드는 그대로) — ${e.message}`);
   }
   process.exit(scanExitCode(v.verdict));
 } catch (e) {
   console.error(`scan-images: ${e.message}`);
-  process.exit(1);
+  process.exit(notRun ? 2 : 1);
 }

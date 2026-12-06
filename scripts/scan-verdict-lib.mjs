@@ -9,7 +9,33 @@ export const HIGH = ['High', 'Critical'];
 // Grype 값의 허용 목록(D-023) — 대소문자까지 정확히. 이 밖의 값은 ‘모르는 값’ = 미실행
 export const SEVERITIES = ['Unknown', 'Negligible', 'Low', 'Medium', 'High', 'Critical'];
 export const GRYPE_FIX_STATES = ['fixed', 'not-fixed', 'wont-fix', 'unknown'];
-const ARTIFACT_TYPE_RE = /^[a-z0-9][a-z0-9-]*$/;
+// artifact.type 허용 목록(TP118B-11) — 고정한 grype 0.122.1이 쓰는 syft v1.57.2(grype go.mod 80행)의 패키지 종류, 대소문자 정확히.
+// 출처: https://raw.githubusercontent.com/anchore/syft/v1.57.2/syft/pkg/type.go 16~60행(Type 상수 45개). grype를 올리면 이 목록도 그 판으로 다시 맞춘다
+export const PACKAGE_TYPES = [
+  'UnknownPackage', 'alpm', 'apk', 'binary', 'bitnami', 'pod', 'conan', 'conda', 'cpan', 'dart-pub', 'deb', 'dotnet', 'erlang-otp', 'gem',
+  'github-action', 'github-action-workflow', 'go-module', 'graalvm-native-image', 'hackage', 'hex', 'java-archive', 'jenkins-plugin', 'msrc-kb',
+  'linux-kernel', 'linux-kernel-module', 'nix', 'npm', 'opam', 'php-composer', 'php-pecl', 'php-pear', 'portage', 'python', 'R-package',
+  'lua-rocks', 'rpm', 'rust-crate', 'swift', 'swiplpack', 'terraform', 'vcpkg', 'wordpress-plugin', 'homebrew', 'apple-app-bundle', 'model',
+];
+// 이미지 참조 꼴 — 저장소(선택: 레지스트리 호스트:포트) + :태그 · @sha256:다이제스트(64자리 16진)
+const REPO_RE = /^[a-z0-9]([a-z0-9._-]*[a-z0-9])?(:[0-9]+)?(\/[a-z0-9]([a-z0-9._-]*[a-z0-9])?)*$/;
+const TAG_RE = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/;
+const DIGEST_RE = /^sha256:[a-f0-9]{64}$/;
+
+/** 'reg:5000/neodb/api:1.0@sha256:…' → { repo, tag, digest }(없는 칸은 null). 꼴이 틀리면 null */
+export function parseRef(ref) {
+  if (typeof ref !== 'string' || !ref || /\s/.test(ref)) return null;
+  const parts = ref.split('@');
+  if (parts.length > 2) return null;
+  const [name, digest = null] = parts;
+  if (digest !== null && !DIGEST_RE.test(digest)) return null;
+  const slash = name.lastIndexOf('/');
+  const colon = name.lastIndexOf(':');
+  const repo = colon > slash ? name.slice(0, colon) : name;
+  const tag = colon > slash ? name.slice(colon + 1) : null;
+  if (!REPO_RE.test(repo) || (tag !== null && !TAG_RE.test(tag))) return null;
+  return { repo, tag, digest };
+}
 export const FIX_STATES = ['wont-fix', 'not-fixed'];
 export const EXCEPTION_MAX_DAYS = 90;
 export const BASE_REASON = '기반 이미지(Debian) 패키지 · 고칠 판 없음';
@@ -61,28 +87,77 @@ export function declaredTargets(m) {
   else if ('sbom' in m) { format = 'sbom[].image'; list = Array.isArray(m.sbom) ? m.sbom.map((x) => x?.image) : m.sbom; }
   else return { problem: '대상 선언이 없음(refs · images[].ref · sbom[].image 중 하나가 있어야 함)' };
   const p = targetsProblem(list, format);
-  return p ? { problem: p } : { format, targets: list };
+  if (p) return { problem: p };
+  // 대상은 태그나 다이제스트가 있는 완전한 참조여야 출처와 대조할 수 있다(TP118B-09)
+  const bad = list.filter((x) => { const r = parseRef(x); return !r || (!r.tag && !r.digest); });
+  return bad.length ? { problem: `대상 선언(${format})에 불완전하거나 꼴이 틀린 참조(태그 · 다이제스트 필요): ${bad.join(', ')}` } : { format, targets: list };
 }
 
 const isStrAny = (v) => typeof v === 'string';
 const fail = (problem) => ({ problem });
 
-/** 보고서 출처(source)가 있으면 선언 대상과 같아야 한다(TP118B-09). syft SBOM → grype: target.userInput = 저장소, target.manifestDigest = 태그(SBOM version) */
+/**
+ * 보고서 출처(source)가 있으면 선언 대상과 같아야 한다(TP118B-09 · D-023). 출처 칸(userInput · manifestDigest · tags · repoDigests)을 모두 보고,
+ * 칸끼리 충돌하거나 · 대조에 필요한 칸이 없거나 · 참조가 불완전하면 미실행. userInput이 맞아도 나머지 칸을 건너뛰지 않는다.
+ *   저장소: 모든 칸의 저장소 = 대상 저장소 / 태그 대상: 보고서 태그(userInput · manifestDigest · tags)가 있어야 하고 모두 대상 태그와 같음(tags 목록이면 그 안에)
+ *   다이제스트 대상: 보고서 다이제스트(userInput · manifestDigest · repoDigests)가 있어야 하고 모두 같음(repoDigests 목록이면 그 안에)
+ *   syft v1.57.2 CycloneDX 디코더는 component.version(= --source-version 태그)을 manifestDigest에 넣는다 — sha256:이 아니면 태그로 읽는다
+ */
 function sourceProblem(source, image) {
   if (source === undefined) return null;
   if (!isObj(source)) return 'source가 객체가 아님';
   if (!isStr(source.type)) return 'source.type이 없음';
-  const repo = imageRepo(image);
-  const tag = image.slice(repo.length + 1).split('@')[0];
+  if (source.type !== 'image') return `source.type이 image가 아님(${source.type}) — 이미지 대상과 대조할 수 없음`;
   const t = source.target;
-  if (typeof t === 'string') return t === image || t === repo ? null : `source.target(${t})이 선언 대상(${image})과 다름`;
-  if (!isObj(t)) return 'source.target이 문자열 · 객체가 아님';
+  if (!isObj(t)) return 'source.target이 객체가 아님';
+  const want = parseRef(image);
+  if (!want) return `선언 대상(${image})의 참조 꼴이 틀림`;
   if (!isStr(t.userInput)) return 'source.target.userInput이 없음';
-  if (t.userInput === image) return null;
-  if (t.userInput !== repo) return `source.target.userInput(${t.userInput})이 선언 대상(${image})과 다름`;
-  const ver = t.manifestDigest;
-  if (ver !== undefined && !isStrAny(ver)) return 'source.target.manifestDigest가 문자열이 아님';
-  if (isStr(ver) && !ver.startsWith('sha256:') && ver !== tag) return `source.target 판(${ver})이 선언 대상의 태그(${tag})와 다름`;
+  const u = parseRef(t.userInput);
+  if (!u) return `source.target.userInput(${t.userInput})이 불완전하거나 꼴이 틀림`;
+  const md = t.manifestDigest;
+  if (md !== undefined && md !== null && !isStrAny(md)) return 'source.target.manifestDigest가 문자열이 아님';
+  let mdTag = null;
+  let mdDigest = null;
+  if (isStr(md)) {
+    if (md.startsWith('sha256:')) { if (!DIGEST_RE.test(md)) return `source.target.manifestDigest(${md}) 다이제스트가 불완전하거나 꼴이 틀림`; mdDigest = md; }
+    else { if (!TAG_RE.test(md)) return `source.target.manifestDigest(${md})가 태그 · 다이제스트 꼴이 아님`; mdTag = md; }
+  }
+  const lists = {};
+  for (const k of ['tags', 'repoDigests']) {
+    const v = t[k];
+    if (v === undefined || v === null) { lists[k] = []; continue; }
+    if (!Array.isArray(v)) return `source.target.${k}가 목록이 아님`;
+    lists[k] = [];
+    for (const x of v) {
+      if (!isStrAny(x)) return `source.target.${k} 항목이 문자열이 아님`;
+      const r = parseRef(x);
+      if (!r || (k === 'tags' ? !r.tag || r.digest : !r.digest || r.tag)) return `source.target.${k} 항목(${x})이 불완전하거나 꼴이 틀림`;
+      lists[k].push({ raw: x, ...r });
+    }
+  }
+  // 저장소 — 모든 칸이 대상 저장소와 같아야 한다
+  if (u.repo !== want.repo) return `source.target.userInput(${t.userInput})의 저장소가 선언 대상(${image})과 다름`;
+  for (const k of ['tags', 'repoDigests']) for (const r of lists[k]) if (r.repo !== want.repo) return `source.target.${k}(${r.raw})의 저장소가 선언 대상 저장소(${want.repo})와 다름`;
+  // 칸끼리 충돌
+  if (u.tag && mdTag && u.tag !== mdTag) return `source 칸끼리 태그가 충돌(userInput ${u.tag} · manifestDigest ${mdTag})`;
+  if (u.digest && mdDigest && u.digest !== mdDigest) return `source 칸끼리 다이제스트가 충돌(userInput ${u.digest} · manifestDigest ${mdDigest})`;
+  // 태그 대조
+  if (want.tag) {
+    const primary = [u.tag, mdTag].filter(Boolean);
+    const listed = lists.tags.map((r) => r.tag);
+    if (!primary.length && !listed.length) { if (!want.digest) return `source에 대조할 태그가 없음(선언 대상 태그 ${want.tag})`; }
+    for (const x of primary) if (x !== want.tag) return `source 태그(${x})가 선언 대상 태그(${want.tag})와 다름`;
+    if (listed.length && !listed.includes(want.tag)) return `source.target.tags(${listed.join(', ')})에 선언 대상 태그(${want.tag})가 없음`;
+  }
+  // 다이제스트 대조
+  if (want.digest) {
+    const primary = [u.digest, mdDigest].filter(Boolean);
+    const listed = lists.repoDigests.map((r) => r.digest);
+    if (!primary.length && !listed.length) return `source에 대조할 다이제스트가 없음(선언 대상 ${want.digest})`;
+    for (const x of primary) if (x !== want.digest) return `source 다이제스트(${x})가 선언 대상 다이제스트(${want.digest})와 다름`;
+    if (listed.length && !listed.includes(want.digest)) return `source.target.repoDigests에 선언 대상 다이제스트(${want.digest})가 없음`;
+  }
   return null;
 }
 
@@ -111,7 +186,7 @@ export function normalizeScanDoc(doc, image) {
     if (!isObj(a)) return fail(`${at}.artifact가 없음`);
     if (!isStr(a.name)) return fail(`${at}.artifact.name이 없음(문자열)`);
     if (!isStrAny(a.version)) return fail(`${at}.artifact.version이 문자열이 아님`);
-    if (!isStrAny(a.type) || !ARTIFACT_TYPE_RE.test(a.type)) return fail(`${at}.artifact.type이 패키지 종류 꼴(소문자 · 숫자 · -)이 아님`);
+    if (!PACKAGE_TYPES.includes(a.type)) return fail(`${at}.artifact.type이 syft v1.57.2 패키지 종류(허용 목록 ${PACKAGE_TYPES.length}개)가 아님`);
     matches.push({ id: v.id, severity: v.severity, fixState: v.fix.state, fixVersions: [...v.fix.versions], name: a.name, version: a.version, type: a.type });
   }
   return { matches };

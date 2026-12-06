@@ -348,6 +348,14 @@ describe('[T-P1-18] 이미지 태그 · 주소 · 인자', () => {
     expect(() => parseArgs(['--dir'], spec)).toThrow(/값이 없습니다/);
     expect(() => parseArgs(['--dir', '--scan'], spec)).toThrow(/값이 없습니다/);
   });
+
+  it('[T-P1-18b][TP118B-07] parseArgs — 깃발에 = 값: 기본은 예전처럼 무시(다른 스크립트 그대로), rejectFlagValue면 거부', () => {
+    const spec = { dir: { type: 'string', default: null }, scan: { type: 'boolean', default: false } };
+    expect(parseArgs(['--scan=x'], spec)).toEqual({ dir: null, scan: true });
+    expect(parseArgs(['--scan='], spec)).toEqual({ dir: null, scan: true });
+    for (const a of ['--scan=', '--scan=x', '--scan=true', '--scan=0']) expect(() => parseArgs([a], spec, { rejectFlagValue: true }), a).toThrow(/값을 받지 않습니다/);
+    expect(parseArgs(['--scan', '--dir=y'], spec, { rejectFlagValue: true })).toEqual({ dir: 'y', scan: true });
+  });
 });
 
 describe('[T-P1-18] SCRAM-SHA-256 검증값(F-147) · 비밀 누출 찾기', () => {

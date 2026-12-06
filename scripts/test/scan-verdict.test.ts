@@ -2,7 +2,7 @@
 // 기본 모드: 예외 목록 + ‘고칠 수 있는 고위험 0’. 엄격 모드(NEODB_SCAN_STRICT=1): 고위험 0(원래 I-04). 스캔 없음 = ‘미실행’(통과 아님).
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error — .mjs 도구 스크립트(타입 선언 없음)
-import { EXCEPTION_MAX_DAYS, declaredTargets, imageKey, imageRepo, judgeScans, makeExceptions, parseExceptions, scanExitCode, normalizeScans, serializeExceptions, strictFromEnv, validateScanInput } from '../scan-verdict-lib.mjs';
+import { EXCEPTION_MAX_DAYS, declaredTargets, imageKey, imageRepo, judgeScans, makeExceptions, parseExceptions, scanExitCode, normalizeScans, PACKAGE_TYPES, serializeExceptions, strictFromEnv, validateScanInput } from '../scan-verdict-lib.mjs';
 
 const TODAY = '2026-12-06';
 /** 판정 — 선언한 대상(expected)은 필수(TP118B-01). 기존 시험은 결과 이름을 그대로 선언한 것으로 둔다 */
@@ -317,8 +317,6 @@ describe('[T-P1-18b] 수정 4 — 보고서 출처(source)와 선언 대상 대�
   it('[I-04][D-019][D-023][TP118B-09] syft SBOM 출처(userInput = 저장소 · manifestDigest = 태그)가 선언 대상과 같으면 판정한다', () => {
     expect(judgeOne(src({ userInput: 'neodb/api', manifestDigest: '0.1.0-t', imageID: 'x' })).verdict).toBe('pass');
     expect(judgeOne(src({ userInput: A })).verdict).toBe('pass');
-    expect(judgeOne(src({ userInput: 'neodb/api', manifestDigest: 'sha256:abc' })).verdict).toBe('pass');
-    expect(judgeOne(src('neodb/api:0.1.0-t', 'file')).verdict).toBe('pass');
     expect(judgeOne(grype()).verdict).toBe('pass'); // 출처가 없으면 대조하지 않는다
   });
 
@@ -327,11 +325,12 @@ describe('[T-P1-18b] 수정 4 — 보고서 출처(source)와 선언 대상 대�
       [src({ userInput: 'neodb/postgres', manifestDigest: '0.1.0-t' }), /userInput\(neodb\/postgres\).*다름/],
       [src({ userInput: 'neodb/api', manifestDigest: '0.1.0-old' }), /태그\(0\.1\.0-t\)와 다름/],
       [src({ userInput: 'other/api:0.1.0-t' }), /다름/],
-      [src('neodb/web:0.1.0-t', 'file'), /source\.target\(neodb\/web:0\.1\.0-t\)/],
+      [src('neodb/web:0.1.0-t', 'file'), /source\.type이 image가 아님/],
+      [src('neodb/api:0.1.0-t', 'file'), /source\.type이 image가 아님/],
       [src({ imageID: 'x' }), /userInput이 없음/],
       [src({ userInput: { toString: 1 } }), /userInput이 없음/],
       [src({ userInput: 'neodb/api', manifestDigest: 3 }), /manifestDigest/],
-      [src(3), /문자열 · 객체가 아님/],
+      [src(3), /source.target이 객체가 아님/],
       [src({ userInput: 'neodb/api' }, 3), /source\.type/],
       [{ ...grype(), source: 'neodb/api' }, /source가 객체가 아님/],
     ];
@@ -343,5 +342,69 @@ describe('[T-P1-18b] 수정 4 — 보고서 출처(source)와 선언 대상 대�
       }
       expect(() => makeExceptions([{ image: A, doc }], { today: TODAY, expected: [A] })).toThrow(/미실행/);
     }
+  });
+});
+
+describe('[T-P1-18b] 수정 5 — 출처 대조 완전하게(TP118B-09) · 패키지 종류 허용 목록(TP118B-11)', () => {
+  const H = (c: string) => `sha256:${c.repeat(64)}`;
+  const TAGGED = 'neodb/api:0.1.0-t';
+  const DIGESTED = `neodb/api@${H('a')}`;
+  const doc = (target: unknown) => ({ ...grype({ id: 'CVE-1', pkg: 'libc6', sev: 'Low', fix: 'not-fixed' }), source: { type: 'image', target } });
+  const verdict = (image: string, target: unknown) => {
+    const r = judgeScans({ scans: [{ image, doc: doc(target) }], expected: [image], exceptions: [], strict: false, today: TODAY });
+    return { v: r.verdict, reason: r.reason ?? '' };
+  };
+
+  it('[I-04][D-019][D-023][TP118B-09] 태그 대상은 저장소 + 태그, 다이제스트 대상은 다이제스트가 같아야 판정한다', () => {
+    expect(verdict(TAGGED, { userInput: 'neodb/api', manifestDigest: '0.1.0-t', tags: [], repoDigests: [] }).v).toBe('pass'); // syft SBOM(실데이터 꼴)
+    expect(verdict(TAGGED, { userInput: TAGGED }).v).toBe('pass');
+    expect(verdict(TAGGED, { userInput: 'neodb/api', tags: [TAGGED, 'neodb/api:latest'] }).v).toBe('pass');
+    expect(verdict(DIGESTED, { userInput: 'neodb/api', manifestDigest: H('a') }).v).toBe('pass');
+    expect(verdict(DIGESTED, { userInput: 'neodb/api', repoDigests: [DIGESTED] }).v).toBe('pass');
+    expect(verdict(`neodb/api:0.1.0-t@${H('a')}`, { userInput: 'neodb/api', manifestDigest: H('a'), tags: [TAGGED] }).v).toBe('pass');
+  });
+
+  it('[I-04][D-019][D-023][TP118B-09] 같은 저장소의 다른 태그 · 다른 다이제스트 · 칸끼리 충돌 · 대조 칸 없음 · 불완전한 참조는 미실행', () => {
+    const bad: Array<[string, unknown, RegExp]> = [
+      [TAGGED, { userInput: 'neodb/api', manifestDigest: '0.1.0-u' }, /태그/],
+      [TAGGED, { userInput: 'neodb/api:0.1.0-u' }, /태그/],
+      [TAGGED, { userInput: TAGGED, manifestDigest: '0.1.0-u' }, /충돌|태그/], // userInput이 맞아도 나머지 칸을 본다
+      [TAGGED, { userInput: TAGGED, tags: ['neodb/api:0.1.0-u'] }, /태그/],
+      [TAGGED, { userInput: TAGGED, repoDigests: [`neodb/web@${H('a')}`] }, /저장소/],
+      [TAGGED, { userInput: TAGGED, tags: ['neodb/web:0.1.0-t'] }, /저장소/],
+      [TAGGED, { userInput: 'neodb/api' }, /대조할 태그가 없음/],
+      [TAGGED, { userInput: 'neodb/api', manifestDigest: H('a') }, /대조할 태그가 없음/],
+      [TAGGED, { userInput: 'neodb/api:', manifestDigest: '0.1.0-t' }, /불완전|꼴/],
+      [TAGGED, { userInput: 'neodb/api', manifestDigest: '0.1.0-t', tags: 'x' }, /tags/],
+      [TAGGED, { userInput: 'neodb/api', manifestDigest: '0.1.0-t', repoDigests: [3] }, /repoDigests/],
+      [TAGGED, { userInput: 'neodb/api', manifestDigest: '0.1.0-t', repoDigests: ['neodb/api@sha256:short'] }, /불완전|꼴/],
+      [DIGESTED, { userInput: 'neodb/api', manifestDigest: H('b') }, /다이제스트/],
+      [DIGESTED, { userInput: 'neodb/api', repoDigests: [`neodb/api@${H('b')}`] }, /다이제스트/],
+      [DIGESTED, { userInput: `neodb/api@${H('a')}`, manifestDigest: H('b') }, /충돌|다이제스트/],
+      [DIGESTED, { userInput: 'neodb/api', manifestDigest: '0.1.0-t' }, /대조할 다이제스트가 없음/],
+      [DIGESTED, { userInput: 'neodb/api' }, /대조할 다이제스트가 없음/],
+      [`neodb/api:0.1.0-t@${H('a')}`, { userInput: 'neodb/api', manifestDigest: H('a'), tags: ['neodb/api:0.1.0-u'] }, /태그/],
+    ];
+    for (const [image, target, re] of bad) {
+      const r = verdict(image, target);
+      expect(r.v, `${image} ${JSON.stringify(target)}`).toBe('not-run');
+      expect(r.reason, `${image} ${JSON.stringify(target)}`).toMatch(re);
+    }
+  });
+
+  it('[I-04][D-019][D-023][TP118B-09] 선언 대상은 태그나 다이제스트가 있는 완전한 참조여야 한다', () => {
+    for (const refs of [['neodb/api'], ['neodb/api:'], ['neodb/api@sha256:abc'], ['neodb/api:0.1 bad']]) expect(declaredTargets({ refs }).problem, JSON.stringify(refs)).toMatch(/불완전|꼴/);
+    expect(declaredTargets({ refs: [TAGGED, DIGESTED, 'reg.local:5000/neodb/api:1'] }).targets).toHaveLength(3);
+  });
+
+  it('[I-04][D-019][D-023][TP118B-11] artifact.type은 syft v1.57.2(grype 0.122.1) 패키지 종류 허용 목록 — 대소문자 정확히', () => {
+    const withType = (type: string) => ({ matches: [{ vulnerability: { id: 'CVE-1', severity: 'High', fix: { state: 'not-fixed', versions: [] } }, artifact: { name: 'x', version: '1', type } }] });
+    for (const type of ['deb', 'R-package', 'UnknownPackage', 'java-archive', 'go-module', 'msrc-kb', 'apple-app-bundle', 'model']) {
+      expect(judgeScans({ scans: [{ image: TAGGED, doc: withType(type) }], expected: [TAGGED], exceptions: [], strict: true, today: TODAY }).verdict, type).toBe('fail');
+    }
+    for (const type of ['r-package', 'Deb', 'unknownpackage', 'unknown', 'debian', 'java', 'pkg-x']) {
+      expect(judgeScans({ scans: [{ image: TAGGED, doc: withType(type) }], expected: [TAGGED], exceptions: [], strict: true, today: TODAY }).verdict, type).toBe('not-run');
+    }
+    expect(PACKAGE_TYPES).toHaveLength(45);
   });
 });
