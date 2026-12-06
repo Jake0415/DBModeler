@@ -1,6 +1,6 @@
 {
  "note": "자동 생성 — node scripts/trace-extract.mjs. 직접 고치지 말고 출처 문서 · assign.json · behaviors/*.json 을 고친다.",
- "inputsHash": "f6e499f1096af6e5c85d8386e1edf4d071653f924b4d9266425d46e9741cff40",
+ "inputsHash": "3e97391050a983523b2963dd56aacef25e090ea1604a1602a256215e18141f39",
  "rows": [
   {
    "id": "DG-R01",
@@ -3446,8 +3446,6 @@
    "source": "docs/impl/screen-manifest.json",
    "phase": "P4",
    "tasks": [
-    "T-P1-09",
-    "P3:알림",
     "P4:위임 · 조회 범위 · 감리",
     "T-P1-16"
    ],
@@ -3462,8 +3460,6 @@
    "source": "docs/impl/screen-manifest.json",
    "phase": "P4",
    "tasks": [
-    "T-P1-09",
-    "P3:알림",
     "P4:위임 · 조회 범위 · 감리",
     "T-P1-16"
    ],
@@ -3478,8 +3474,6 @@
    "source": "docs/impl/screen-manifest.json",
    "phase": "P4",
    "tasks": [
-    "T-P1-09",
-    "P3:알림",
     "P4:위임 · 조회 범위 · 감리",
     "T-P1-16"
    ],

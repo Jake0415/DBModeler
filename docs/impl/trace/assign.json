@@ -187,6 +187,9 @@
                                         }
                 },
     "rows":  {
+        "MS-mypage-1":  { "phase":  "P4", "tasks":  [ "P4:위임 · 조회 범위 · 감리" ] },
+        "MS-mypage-2":  { "phase":  "P4", "tasks":  [ "P4:위임 · 조회 범위 · 감리" ] },
+        "MS-mypage-3":  { "phase":  "P4", "tasks":  [ "P4:위임 · 조회 범위 · 감리" ] },
         "BH-_shell-114":  { "decision":  "Q-4" },
         "BH-_shell-115":  { "decision":  "Q-4" },
         "BH-_shell-116":  { "decision":  "Q-4" },
