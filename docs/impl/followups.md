@@ -245,5 +245,6 @@
 | F-239 | T-P1-13s 보고 | 2026-12-06 조정자 | 낮음(중복 상수) | apps/api/src/iam/users.service.ts:96 | 임시 비밀번호 기한 TEMP_PASSWORD_HOURS(24)가 apps/api에 따로 정의돼 있음 — @neodb/domain(packages/domain/src/password.ts)의 같은 상수를 가져오도록 바꾼다(BE). 지금은 시험이 두 값이 같은지만 대조. | 열림 |
 | F-240 | T-P1-15a 재리뷰 3 TP115A-10 | 2026-12-06 조정자 | 중간(설치 준비 판정) | infra/neodb.sh:505 | 서비스별 준비 대기가 running · healthy만 기다림 — db-migrate 말고도 정상 종료로 준비가 끝나는 의존 서비스가 생기면 시간 초과. profiles · scale 0 · depends_on 경계 시험 없음. 지원하는 Compose 구성과 서비스별 준비 조건(정상 종료 0 허용 등)을 명시하고 시험한다. 지금 묶음 구성에서는 문제 없음. | 열림 |
 | F-241 | T-P1-16 재리뷰 1 TP116-06 | 2026-12-06 조정자 | 높음(P2 활성화 때 의무) | scripts/states-gen.mjs:85 · e2e/states | ERP 주소를 쓰는 MS-db-catalog-2 · 3 · 9가 수집 판을 준비하지 않은 채 판이 있어야 보이는 열 제목을 요구한다(목업 기본 판은 RQMS에만 — assets/dbcat.js 84 ~ 99줄). 지금은 P2 fixme라 실행으로 확인할 수 없다. **그 상태를 활성화하는 작업(DB 카탈로그 P2)이** 판이 있는 ERP 원천 + 요청 탭 진입 준비를 넣고 실행 RED/GREEN으로 확인한다. 뒤 단계 MS 단언 전반도 활성화 때 같은 기준(대상 0개 통과 금지 · 패널 하나)으로 다시 본다. | 열림 |
+| F-242 | T-P1-13 수정 4 보고 | 2026-12-06 조정자 | 중간(시험 격리) | e2e/rbac/permissions.spec.ts:166-168 | 비밀번호를 바꾼 칸의 finally가 resetScenarioDb()를 직접 불러 잠금 유실 감독(직전 확인 · 실행 중 중단)을 거치지 않음(beforeEach 확인은 받음). 권한 감사 담당이 scenario-db의 restoreSeed()로 바꾼다. | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
