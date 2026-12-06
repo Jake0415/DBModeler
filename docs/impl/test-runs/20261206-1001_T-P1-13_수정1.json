@@ -1,0 +1,161 @@
+{
+ "schema": 2,
+ "file": "20261206-1001_T-P1-13_수정1",
+ "run": "2026-12-06T01-01-30-284Z",
+ "at": "2026-12-06T01:01:30.286Z",
+ "finishedAt": "2026-12-06T01:07:15.425Z",
+ "durationSec": 345.1,
+ "commit": "4ff55944b99e7f9f48e0b217d12df3aa78ea48eb",
+ "dirty": false,
+ "changedDuringRun": true,
+ "inputsHash": "8f861cea65c96c004031c3fe93c97ba9b2dfe8e89a6bb6da6ac6668831fe376f",
+ "gate": "G1",
+ "task": "T-P1-13",
+ "phase": null,
+ "round": "1",
+ "model": "",
+ "verdict": "실패",
+ "totals": {
+  "passed": 2247,
+  "failed": 10,
+  "skipped": 0,
+  "notRun": 0,
+  "flaky": 0
+ },
+ "runners": {
+  "vitest": {
+   "exitCode": 0,
+   "result": true,
+   "passed": 1946,
+   "failed": 0,
+   "skipped": 0,
+   "notRun": 0,
+   "flaky": 0
+  },
+  "integration": {
+   "exitCode": 0,
+   "result": true,
+   "passed": 219,
+   "failed": 0,
+   "skipped": 0,
+   "notRun": 0,
+   "flaky": 0
+  },
+  "playwright": {
+   "exitCode": 1,
+   "result": true,
+   "passed": 82,
+   "failed": 10,
+   "skipped": 0,
+   "notRun": 0,
+   "flaky": 0
+  }
+ },
+ "failures": [
+  {
+   "runner": "playwright",
+   "title": "tda › [S-01][BH-_shell-027] tda 사전 바구니 아이콘 보임 · 0건이면 건수 점 없음 · 툴팁 ‘사전 바구니 0건’",
+   "ids": [
+    "S-01",
+    "BH-_shell-027"
+   ],
+   "file": "scenarios/s01-role-menus.spec.ts",
+   "message": "Error: 목업 app.js 3539줄 aria-label"
+  },
+  {
+   "runner": "playwright",
+   "title": "tda2 › [S-01][BH-_shell-027] tda2 사전 바구니 아이콘 보임 · 0건이면 건수 점 없음 · 툴팁 ‘사전 바구니 0건’",
+   "ids": [
+    "S-01",
+    "BH-_shell-027"
+   ],
+   "file": "scenarios/s01-role-menus.spec.ts",
+   "message": "Error: 목업 app.js 3539줄 aria-label"
+  },
+  {
+   "runner": "playwright",
+   "title": "tmod › [S-01][BH-_shell-027] tmod 사전 바구니 아이콘 보임 · 0건이면 건수 점 없음 · 툴팁 ‘사전 바구니 0건’",
+   "ids": [
+    "S-01",
+    "BH-_shell-027"
+   ],
+   "file": "scenarios/s01-role-menus.spec.ts",
+   "message": "Error: 목업 app.js 3539줄 aria-label"
+  },
+  {
+   "runner": "playwright",
+   "title": "tmodin › [S-01][BH-_shell-027] tmodin 사전 바구니 아이콘 보임 · 0건이면 건수 점 없음 · 툴팁 ‘사전 바구니 0건’",
+   "ids": [
+    "S-01",
+    "BH-_shell-027"
+   ],
+   "file": "scenarios/s01-role-menus.spec.ts",
+   "message": "Error: 목업 app.js 3539줄 aria-label"
+  },
+  {
+   "runner": "playwright",
+   "title": "tmulti › [S-01][BH-_shell-027] tmulti 사전 바구니 아이콘 보임 · 0건이면 건수 점 없음 · 툴팁 ‘사전 바구니 0건’",
+   "ids": [
+    "S-01",
+    "BH-_shell-027"
+   ],
+   "file": "scenarios/s01-role-menus.spec.ts",
+   "message": "Error: 목업 app.js 3539줄 aria-label"
+  },
+  {
+   "runner": "playwright",
+   "title": "tbiz › [S-01][BH-_shell-027] tbiz 사전 바구니 아이콘 보임 · 0건이면 건수 점 없음 · 툴팁 ‘사전 바구니 0건’",
+   "ids": [
+    "S-01",
+    "BH-_shell-027"
+   ],
+   "file": "scenarios/s01-role-menus.spec.ts",
+   "message": "Error: 목업 app.js 3539줄 aria-label"
+  },
+  {
+   "runner": "playwright",
+   "title": "[S-09][BH-login-035] 변경 성공 뒤 다음 화면에 토스트 ‘비밀번호를 바꿨습니다’(목업 login.html 106줄 flash)",
+   "ids": [
+    "S-09",
+    "BH-login-035"
+   ],
+   "file": "scenarios/s09-temp-password.spec.ts",
+   "message": "Error: 변경 직후 홈 화면에서 토스트를 3초 안에 보지 못했다"
+  },
+  {
+   "runner": "playwright",
+   "title": "흐름: 회수 → 세션 종료 → 중지 → 되돌림 › [S-13] 감사 로그: 역할 회수 · 사용 중지(사유) · 다시 사용 · 역할 복구가 관리자 감사 조회에 대상 tmod · 내용 · 사유로 남는다",
+   "ids": [
+    "S-13"
+   ],
+   "file": "scenarios/s13-revoke-session.spec.ts",
+   "message": "Error: 감사 행 ‘역할 변경’ · ‘역할 모델러 → 조회만’ — 작업 뒤 조회된 행: 역할 변경 | 시험 모델러(외주) (tmod) | 역할 모델러 → 조회만 · 전화번호 수정 / 로그인 |  |  · 내용 · 사유"
+  },
+  {
+   "runner": "playwright",
+   "title": "앱 안 이동: 회수 · 중지 직후 열린 창에서 메뉴 클릭 › [S-13][BH-_shell-059] 역할 회수 직후 열린 창에서 메뉴로 다른 화면을 열면(새로 고침 없이) 로그인 + 안내로 이동한다",
+   "ids": [
+    "S-13",
+    "BH-_shell-059"
+   ],
+   "file": "scenarios/s13-revoke-session.spec.ts",
+   "message": "Error: 메뉴 클릭(새로 고침 · goto 없음) 뒤 login?revoked=1"
+  },
+  {
+   "runner": "playwright",
+   "title": "앱 안 이동: 회수 · 중지 직후 열린 창에서 메뉴 클릭 › [S-13][BH-_shell-059] 사용 중지 직후 열린 창에서 메뉴로 다른 화면을 열면(새로 고침 없이) 로그인 + 안내로 이동한다",
+   "ids": [
+    "S-13",
+    "BH-_shell-059"
+   ],
+   "file": "scenarios/s13-revoke-session.spec.ts",
+   "message": "Error: 메뉴 클릭(새로 고침 · goto 없음) 뒤 login?revoked=1"
+  }
+ ],
+ "flakyAttempts": [],
+ "problems": [
+  "러너 실패 — playwright 종료 코드 1",
+  "실패 시험 10",
+  "실행 중 입력 · 커밋 변경(changedDuringRun)"
+ ]
+}
