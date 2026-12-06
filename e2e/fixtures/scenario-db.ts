@@ -35,12 +35,19 @@ export function urlForDb(url: string, db: string): string {
 }
 
 // ── 시드 계정 지문: 계정 · 역할 · 담당 시스템 표 전체(세션 · 감사 기록은 뺀다) ──
+// 예외 한 칸(D-014 통합 고침): 임시 비밀번호 계정(TEMP_PW_FP_ID)의 pw_temp_until — T-P1-13s 초기화가 복제마다 ‘지금 + 기한’으로 새로 고치는 열이라
+// 지문에서 뺀다(그 기한은 e2e/auth/temp-pw-template-expired.spec.ts 가 따로 검사). 다른 계정의 기한 · 그 계정의 다른 열은 그대로 든다.
+const TEMP_PW_FP_ID = 'tdatmp';
 const FINGERPRINT_SQL = `
   SELECT md5(coalesce(string_agg(x, '|' ORDER BY x), '')) AS fp FROM (
-    SELECT 'u' || row_to_json(u)::text FROM iam.users u
+    SELECT 'u' || CASE WHEN u.id = '${TEMP_PW_FP_ID}' THEN (row_to_json(u)::jsonb - 'pw_temp_until')::text ELSE row_to_json(u)::text END FROM iam.users u
     UNION ALL SELECT 'r' || row_to_json(r)::text FROM iam.user_roles r
     UNION ALL SELECT 's' || row_to_json(s)::text FROM iam.user_systems s
   ) t(x)`;
+/** 이 접속(트랜잭션 안이면 그 안)에서 본 시드 계정 지문 */
+export async function seedFingerprint(c: pg.ClientBase): Promise<string> {
+  return (await c.query<{ fp: string }>(FINGERPRINT_SQL)).rows[0].fp;
+}
 export interface SeedAccount { id: string; status: string; pwTemp: boolean; roles: string[] }
 export interface SeedState { fingerprint: string; accounts: Record<string, SeedAccount> }
 
@@ -49,7 +56,7 @@ export async function readSeedState(url = databaseUrl()): Promise<SeedState> {
   const c = new pg.Client({ connectionString: url });
   await c.connect();
   try {
-    const fp = (await c.query<{ fp: string }>(FINGERPRINT_SQL)).rows[0].fp;
+    const fp = await seedFingerprint(c);
     const rows = (
       await c.query<{ id: string; status: string; pw_temp: boolean; roles: string[] }>(
         `SELECT u.id, u.status, u.pw_temp, coalesce(array_agg(r.role ORDER BY r.role) FILTER (WHERE r.role IS NOT NULL), '{}') AS roles
