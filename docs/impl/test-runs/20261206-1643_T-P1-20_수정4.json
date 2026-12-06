@@ -1,0 +1,289 @@
+{
+ "schema": 2,
+ "file": "20261206-1643_T-P1-20_수정4",
+ "run": "2026-12-06T07-43-03-797Z",
+ "at": "2026-12-06T07:43:03.799Z",
+ "finishedAt": "2026-12-06T07:47:48.606Z",
+ "durationSec": 284.8,
+ "commit": "2b727aa4f8a945ed50fd7b2a4a186fd2a2ce4349",
+ "dirty": false,
+ "changedDuringRun": false,
+ "inputsHash": "f6e499f1096af6e5c85d8386e1edf4d071653f924b4d9266425d46e9741cff40",
+ "gate": "G1",
+ "task": "T-P1-20",
+ "phase": null,
+ "round": "4",
+ "model": "claude-opus-5-5 · high",
+ "currentPhase": "P1",
+ "strictSkip": false,
+ "deferredOff": "배정 원본 항목 무효 — 보류 안 함 47건: MS-audit-1(MS-audit-1: screens.audit.html.tasks 에 작업 목록(01-task-list)에 없는 ID([\"P4:위임 · 조회 범위 · 감리\"])) ; MS-candidates-1(MS-candidates-1: screens.candidates.html.tasks 에 작업 목록(01-task-list)에 없는 ID([\"P3:후보 큐 · 공표\"])) ; MS-candidates-2(MS-candidates-2: screens.candidates.html.tasks 에 작업 목록(01-task-list)에 없는 ID([\"P3:후보 큐 · 공표\"])) ; MS-datatypes-1(MS-datatypes-1: screens.datatypes.html.tasks 에 작업 목록(01-task-list)에 없는 ID([\"P3:데이터 타입 화면\"])) ; MS-datatypes-2(MS-datatypes-2: screens.datatypes.html.tasks 에 작업 목록(01-task-list)에 없는 ID([\"P3:데이터 타입 화면\"])) ; MS-datatypes-3(MS-datatypes-3: screens.datatypes.html.tasks 에 작업 목록(01-task-list)에 없는 ID([\"P3:데이터 타입 화면\"])) ; MS-db-catalog-1(MS-db-catalog-1: screens.db-catalog.html.tasks 에 작업 목록(01-task-list)에 없는 ID([\"P5:DB 카탈로그\"])) ; MS-db-catalog-2(MS-db-catalog-2: screens.db-catalog.html.tasks 에 작업 목록(01-task-list)에 없는 ID([\"P5:DB 카탈로그\"])) ; MS-db-catalog-3(MS-db-catalog-3: screens.db-catalog.html.tasks 에 작업 목록(01-task-list)에 없는 ID([\"P5:DB 카탈로그\"])) ; MS-db-catalog-4(MS-db-catalog-4: screens.db-catalog.html.tasks 에 작업 목록(01-task-list)에 없는 ID([\"P5:DB 카탈로그\"])) 외 37건",
+ "verdict": "실패",
+ "totals": {
+  "passed": 2526,
+  "failed": 0,
+  "skipped": 48,
+  "notRun": 0,
+  "flaky": 0,
+  "deferred": 27
+ },
+ "runners": {
+  "vitest": {
+   "exitCode": 0,
+   "result": true,
+   "passed": 2158,
+   "failed": 0,
+   "skipped": 0,
+   "notRun": 0,
+   "flaky": 0
+  },
+  "integration": {
+   "exitCode": 0,
+   "result": true,
+   "passed": 220,
+   "failed": 0,
+   "skipped": 0,
+   "notRun": 0,
+   "flaky": 0
+  },
+  "playwright": {
+   "exitCode": 0,
+   "result": true,
+   "passed": 148,
+   "failed": 0,
+   "skipped": 48,
+   "notRun": 0,
+   "flaky": 0,
+   "deferred": 27
+  }
+ },
+ "failures": [],
+ "flakyAttempts": [],
+ "deferred": {
+  "count": 27,
+  "items": [
+   {
+    "runner": "playwright",
+    "title": "[MS-approvals-1] 결재함 · 문서 상세 · 자기 승인 · 반려 — 대기함(김모델) @tmulti",
+    "ids": [
+     "MS-approvals-1"
+    ],
+    "file": "states/mockup-states.spec.ts",
+    "phases": [
+     "P2"
+    ]
+   },
+   {
+    "runner": "playwright",
+    "title": "[MS-approvals-2] 결재함 · 문서 상세 · 자기 승인 · 반려 — 엑셀 문서 @tmulti",
+    "ids": [
+     "MS-approvals-2"
+    ],
+    "file": "states/mockup-states.spec.ts",
+    "phases": [
+     "P2"
+    ]
+   },
+   {
+    "runner": "playwright",
+    "title": "[MS-approvals-3] 결재함 · 문서 상세 · 자기 승인 · 반려 — 모델 확정(리스크 v2) @tmulti",
+    "ids": [
+     "MS-approvals-3"
+    ],
+    "file": "states/mockup-states.spec.ts",
+    "phases": [
+     "P2"
+    ]
+   },
+   {
+    "runner": "playwright",
+    "title": "[MS-approvals-4] 결재함 · 문서 상세 · 자기 승인 · 반려 — 최종 승인 차례(이현업) @town",
+    "ids": [
+     "MS-approvals-4"
+    ],
+    "file": "states/mockup-states.spec.ts",
+    "phases": [
+     "P2"
+    ]
+   },
+   {
+    "runner": "playwright",
+    "title": "[MS-approvals-5] 결재함 · 문서 상세 · 자기 승인 · 반려 — 완료 문서 @tmulti",
+    "ids": [
+     "MS-approvals-5"
+    ],
+    "file": "states/mockup-states.spec.ts",
+    "phases": [
+     "P2"
+    ]
+   },
+   {
+    "runner": "playwright",
+    "title": "[MS-ddl-1] DDL 출력 · 게이트 B · DBMS 비교 — 기본 @tmulti",
+    "ids": [
+     "MS-ddl-1"
+    ],
+    "file": "states/mockup-states.spec.ts",
+    "phases": [
+     "P2"
+    ]
+   },
+   {
+    "runner": "playwright",
+    "title": "[MS-dict-grid-1] 직접 등록 — 단어 탭 @tbiz",
+    "ids": [
+     "MS-dict-grid-1"
+    ],
+    "file": "states/mockup-states.spec.ts",
+    "phases": [
+     "P2"
+    ]
+   },
+   {
+    "runner": "playwright",
+    "title": "[MS-dict-grid-1] 직접 등록 — 단어 탭 @tmulti",
+    "ids": [
+     "MS-dict-grid-1"
+    ],
+    "file": "states/mockup-states.spec.ts",
+    "phases": [
+     "P2"
+    ]
+   },
+   {
+    "runner": "playwright",
+    "title": "[MS-dict-grid-2] 직접 등록 — 바구니 고치기 @tmulti",
+    "ids": [
+     "MS-dict-grid-2"
+    ],
+    "file": "states/mockup-states.spec.ts",
+    "phases": [
+     "P2"
+    ]
+   },
+   {
+    "runner": "playwright",
+    "title": "[MS-dictionary-1] 표준 사전 통합 검색 · 상세 · 등록 신청 — 기본(최근 변경) @tmulti",
+    "ids": [
+     "MS-dictionary-1"
+    ],
+    "file": "states/mockup-states.spec.ts",
+    "phases": [
+     "P2"
+    ]
+   },
+   {
+    "runner": "playwright",
+    "title": "[MS-dictionary-1] 표준 사전 통합 검색 · 상세 · 등록 신청 — 기본(최근 변경) @tview",
+    "ids": [
+     "MS-dictionary-1"
+    ],
+    "file": "states/mockup-states.spec.ts",
+    "phases": [
+     "P2"
+    ]
+   },
+   {
+    "runner": "playwright",
+    "title": "[MS-dictionary-2] 표준 사전 통합 검색 · 상세 · 등록 신청 — 도메인 신청 @tbiz",
+    "ids": [
+     "MS-dictionary-2"
+    ],
+    "file": "states/mockup-states.spec.ts",
+    "phases": [
+     "P2"
+    ]
+   },
+   {
+    "runner": "playwright",
+    "title": "[MS-dictionary-2] 표준 사전 통합 검색 · 상세 · 등록 신청 — 도메인 신청 @tmulti",
+    "ids": [
+     "MS-dictionary-2"
+    ],
+    "file": "states/mockup-states.spec.ts",
+    "phases": [
+     "P2"
+    ]
+   },
+   {
+    "runner": "playwright",
+    "title": "[MS-dictionary-3] 표준 사전 통합 검색 · 상세 · 등록 신청 — 편집용 내려받기 @tmulti",
+    "ids": [
+     "MS-dictionary-3"
+    ],
+    "file": "states/mockup-states.spec.ts",
+    "phases": [
+     "P2"
+    ]
+   },
+   {
+    "runner": "playwright",
+    "title": "[MS-dictionary-4] 표준 사전 통합 검색 · 상세 · 등록 신청 — 검색: 산출 @tmulti",
+    "ids": [
+     "MS-dictionary-4"
+    ],
+    "file": "states/mockup-states.spec.ts",
+    "phases": [
+     "P2"
+    ]
+   },
+   {
+    "runner": "playwright",
+    "title": "[MS-dictionary-4] 표준 사전 통합 검색 · 상세 · 등록 신청 — 검색: 산출 @tview",
+    "ids": [
+     "MS-dictionary-4"
+    ],
+    "file": "states/mockup-states.spec.ts",
+    "phases": [
+     "P2"
+    ]
+   },
+   {
+    "runner": "playwright",
+    "title": "[MS-import-excel-1] 모델 엑셀 가져오기(정의서 · 테이블 설계 → 모델) — 기본 @tmulti",
+    "ids": [
+     "MS-import-excel-1"
+    ],
+    "file": "states/mockup-states.spec.ts",
+    "phases": [
+     "P2"
+    ]
+   },
+   {
+    "runner": "playwright",
+    "title": "[MS-import-excel-2] 모델 엑셀 가져오기(정의서 · 테이블 설계 → 모델) — 오류 예시 @tmulti",
+    "ids": [
+     "MS-import-excel-2"
+    ],
+    "file": "states/mockup-states.spec.ts",
+    "phases": [
+     "P2"
+    ]
+   },
+   {
+    "runner": "playwright",
+    "title": "[MS-model-1] 모델(ERD 캔버스 · 사전 패널 · 엔터티 패널 · 표 보기 · 모델 검토 · 게이트 A · 확정 신청) — 요구사항·프로젝트(편집) @tmulti",
+    "ids": [
+     "MS-model-1"
+    ],
+    "file": "states/mockup-states.spec.ts",
+    "phases": [
+     "P2"
+    ]
+   },
+   {
+    "runner": "playwright",
+    "title": "[MS-model-2] 모델(ERD 캔버스 · 사전 패널 · 엔터티 패널 · 표 보기 · 모델 검토 · 게이트 A · 확정 신청) — 리스크(검토 중) @tmulti",
+    "ids": [
+     "MS-model-2"
+    ],
+    "file": "states/mockup-states.spec.ts",
+    "phases": [
+     "P2"
+    ]
+   }
+  ]
+ },
+ "problems": [
+  "건너뛴 시험 48"
+ ]
+}
