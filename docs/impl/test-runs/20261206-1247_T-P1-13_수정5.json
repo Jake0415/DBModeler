@@ -1,0 +1,71 @@
+{
+ "schema": 2,
+ "file": "20261206-1247_T-P1-13_수정5",
+ "run": "2026-12-06T03-47-30-541Z",
+ "at": "2026-12-06T03:47:30.543Z",
+ "finishedAt": "2026-12-06T03:52:10.973Z",
+ "durationSec": 280.4,
+ "commit": "13e5a13b714c5a418c484efb4313225e4c4a170b",
+ "dirty": false,
+ "changedDuringRun": true,
+ "inputsHash": "8f861cea65c96c004031c3fe93c97ba9b2dfe8e89a6bb6da6ac6668831fe376f",
+ "gate": "G1",
+ "task": "T-P1-13",
+ "phase": null,
+ "round": "5",
+ "model": "claude-opus-5-5 · high",
+ "verdict": "실패",
+ "totals": {
+  "passed": 2392,
+  "failed": 1,
+  "skipped": 0,
+  "notRun": 0,
+  "flaky": 0
+ },
+ "runners": {
+  "vitest": {
+   "exitCode": 0,
+   "result": true,
+   "passed": 2042,
+   "failed": 0,
+   "skipped": 0,
+   "notRun": 0,
+   "flaky": 0
+  },
+  "integration": {
+   "exitCode": 0,
+   "result": true,
+   "passed": 219,
+   "failed": 0,
+   "skipped": 0,
+   "notRun": 0,
+   "flaky": 0
+  },
+  "playwright": {
+   "exitCode": 1,
+   "result": true,
+   "passed": 131,
+   "failed": 1,
+   "skipped": 0,
+   "notRun": 0,
+   "flaky": 0
+  }
+ },
+ "failures": [
+  {
+   "runner": "playwright",
+   "title": "흐름: 회수 → 세션 종료 → 중지 → 되돌림 › [S-13] 감사 로그: 역할 회수 · 사용 중지(사유) · 다시 사용 · 역할 복구가 관리자 감사 조회에 대상 tmod · 내용 · 사유로 남는다",
+   "ids": [
+    "S-13"
+   ],
+   "file": "scenarios/s13-revoke-session.spec.ts",
+   "message": "Error: 감사 행 ‘역할 변경’ · ‘역할 모델러 → 조회만’ — 작업 뒤 조회된 행: 역할 변경 | 시험 모델러(외주) (tmod) | 역할 모델러 → 조회만 · 전화번호 수정 / 로그인 |  |  · 내용 · 사유"
+  }
+ ],
+ "flakyAttempts": [],
+ "problems": [
+  "러너 실패 — playwright 종료 코드 1",
+  "실패 시험 1",
+  "실행 중 입력 · 커밋 변경(changedDuringRun)"
+ ]
+}
