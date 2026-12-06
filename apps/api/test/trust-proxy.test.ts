@@ -44,7 +44,7 @@ describe('[T-P1-19] 신뢰 프록시 — nginx 주소만 믿는다(§17.4)', () 
   });
 
   it('[T-P1-19] adapterOptions — 본문 상한은 그대로 2MB, 신뢰 프록시는 설정에서', () => {
-    expect(adapterOptions({})).toEqual({ trustProxy: false, bodyLimit: 2 * 1024 * 1024 });
+    expect(adapterOptions({})).toMatchObject({ trustProxy: false, bodyLimit: 2 * 1024 * 1024, requestIdHeader: false }); // 요청 ID는 genReqId(T-P1-16f)
     expect(adapterOptions({ NEODB_TRUST_PROXY: '10.231.10.10' }).trustProxy).toEqual(['10.231.10.10']);
   });
 

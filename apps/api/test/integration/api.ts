@@ -1,6 +1,5 @@
 import 'reflect-metadata';
 import { createHash } from 'node:crypto';
-import cookie from '@fastify/cookie';
 import { NestFactory } from '@nestjs/core';
 import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
 import { hash } from '@node-rs/argon2';
@@ -14,6 +13,8 @@ import { SESSION_COOKIE, SessionService } from '../../src/auth/session.service.j
 import { POOL } from '../../src/common/db.provider.js';
 import { SessRevListener, type SessRevEvent } from '../../src/common/sess-rev.listener.js';
 import { HealthController } from '../../src/health.controller.js';
+import { configureApp } from '../../src/openapi/routes.js';
+import { adapterOptions } from '../../src/trust-proxy.js';
 import { IT_ROLE_PASSWORDS, type TestPg } from './pg.js';
 
 export interface Reply { status: number; body: Record<string, unknown>; cookie: string | null; headers: Record<string, unknown>; raw: string }
@@ -48,9 +49,9 @@ export async function startApi(databaseUrl: string): Promise<TestApi> {
   let app: NestFastifyApplication;
   try {
     Public()(HealthController); // 상태 확인은 로그인 없이(main.ts)
-    app = await NestFactory.create<NestFastifyApplication>(AppModule, new FastifyAdapter(), { logger: false });
-    await app.register(cookie);
-    app.setGlobalPrefix('api/v1', { exclude: ['healthz', 'readyz'] });
+    // main.ts와 같은 어댑터 옵션(요청 ID genReqId — T-P1-16f) · 같은 조립(configureApp — 쿠키 · 접두어 · X-Request-Id 응답 머리)
+    app = await NestFactory.create<NestFastifyApplication>(AppModule, new FastifyAdapter(adapterOptions({})), { logger: false });
+    await configureApp(app);
     await app.init();
     await app.getHttpAdapter().getInstance().ready();
   } finally {

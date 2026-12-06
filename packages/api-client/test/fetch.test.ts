@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { formatMessage } from '@neodb/domain';
-import { buildUrl, createApiClient, toApiError } from '../src/fetch.js';
+import { buildUrl, createApiClient, isRequestId, toApiError } from '../src/fetch.js';
 
 interface Seen {
   url: string;
@@ -118,5 +118,31 @@ describe('createApiClient — 얇은 fetch 도우미', () => {
       globalThis.fetch = original;
     }
     expect(seen).toHaveLength(1);
+  });
+});
+
+// T-P1-16f — 오류의 요청 ID(MS-error-7): 5xx 본문의 requestId, 없으면 응답 헤더 X-Request-Id. 안전한 꼴만 받는다
+describe('[T-P1-16f] 오류의 requestId', () => {
+  it('isRequestId — 영숫자 · - · _ 1 ~ 64자만', () => {
+    expect(isRequestId('E-20261206-0A1B2C3D')).toBe(true);
+    expect(isRequestId('9f86d081884c7d659a2feaa0c55ad015')).toBe(true);
+    for (const bad of ['', 'a b', 'a\nb', 'a'.repeat(65), '<x>', 7, null, undefined]) expect(isRequestId(bad), String(bad)).toBe(false);
+  });
+  it('toApiError — 본문 requestId가 안전하면 싣고, 아니면 뺀다', () => {
+    expect(toApiError(500, { code: 'SERVER_INTERNAL', message: 'm', requestId: 'E-20261206-0A1B2C3D' }).requestId).toBe('E-20261206-0A1B2C3D');
+    expect(toApiError(500, { code: 'SERVER_INTERNAL', message: 'm', requestId: '<script>' })).not.toHaveProperty('requestId');
+    expect(toApiError(502, 'Bad Gateway', 'nginx-0a1b')).toMatchObject({ code: 'SERVER_INTERNAL', requestId: 'nginx-0a1b' });
+  });
+  it('요청 실패 — 본문이 우선, 본문에 없으면 응답 헤더 X-Request-Id(nginx 502 등)', async () => {
+    const { fn } = fakeFetch((url) =>
+      url.endsWith('/me')
+        ? json(500, { code: 'SERVER_INTERNAL', message: 'm', requestId: 'E-20261206-0A1B2C3D' }, { 'x-request-id': 'other' })
+        : new Response('Bad Gateway', { status: 502, headers: { 'x-request-id': 'E-20261206-FFFFFFFF' } }),
+    );
+    const api = createApiClient({ fetch: fn });
+    const a = await api.request('GET', '/me');
+    const b = await api.request('GET', '/gw');
+    expect(!a.ok && a.error.requestId).toBe('E-20261206-0A1B2C3D');
+    expect(!b.ok && b.error.requestId).toBe('E-20261206-FFFFFFFF');
   });
 });

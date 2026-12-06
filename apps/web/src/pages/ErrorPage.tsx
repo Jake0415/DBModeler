@@ -5,7 +5,11 @@
  * - 로그아웃 · 세션 만료는 셸 없이(app.js 3510줄), 나머지는 세션이 있으면 셸 안 · 없으면 셸 없이.
  *   임시 비밀번호 세션(pwChangeRequired)에는 셸을 그리지 않는다(변경 단계 밖 접근 차단 — 설계 §13.6).
  * - 403: need가 없으면 ‘Admin’을 지어내지 않는다 — 세션 확인이 넘긴 서버 문구(location.state.reason)를 이유 줄에(조정자 판정 2026-12-03).
- * 그리지 않음(값의 출처가 계약에 없음): 500 오류 ID 줄 · [오류 ID 복사](40 · 58줄), 판 정보 꼬리(49줄). 전체 검색이 없어 [검색으로 찾기]는 홈으로(56줄).
+ * - 500 오류 ID 줄 · [오류 ID 복사](40 · 58줄, T-P1-16f): 값은 주소 rid — 요청이 500으로 실패해 이리로 올 때 서버가 준 요청 ID(5xx 본문 requestId ·
+ *   응답 헤더 X-Request-Id)를 넘긴다(새로 고침해도 남게). 꼴(isRequestId — 영숫자 · - · _ 1 ~ 64자)이 아니면 무시하고 글자로만 보인다.
+ *   rid가 없으면(직접 열기 · 네트워크 실패) 줄 · 버튼을 그리지 않는다 — 목업 표본 값(E-20261118-7F3A)이나 새 값을 지어내지 않는다.
+ *   복사: 클립보드 → 목업 토스트 문구, 안 되면 목업 대체 동작(‘오류 ID를 복사하세요’ 입력 창). 셸 없는 화면에도 토스트 자리를 둔다.
+ * 그리지 않음(값의 출처가 계약에 없음): 판 정보 꼬리(49줄). 전체 검색이 없어 [검색으로 찾기]는 홈으로(56줄).
  */
 import type { ReactNode } from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
@@ -13,7 +17,9 @@ import type { Me } from '@neodb/api-client';
 import { MeContext } from '../context';
 import { Shell } from '../shell/Shell';
 import { Icon } from '../shell/icons';
+import { ToastProvider, Toasts, useToast } from '../shell/Toast';
 import { useMe } from '../session/SessionGate';
+import { isRequestId } from '../session/requestId';
 import { safeReturnTo, sameOriginReferrer } from '../session/returnTo';
 import { useDocTitle } from './useDocTitle';
 
@@ -39,6 +45,16 @@ function Body({ code, me }: { code: Code; me: Me | null }) {
   const reasonState = (loc.state as { reason?: unknown } | null)?.reason;
   const reason = typeof reasonState === 'string' && reasonState ? reasonState : null;
   const back500 = safeReturnTo(from) ?? sameOriginReferrer(document.referrer);
+  const ridParam = sp.get('rid');
+  const rid = isRequestId(ridParam) ? ridParam : null;
+  const toast = useToast();
+  // 목업 58줄 — 클립보드에 복사, 안 되면 입력 창에 보여 준다
+  const copyId = (id: string) => {
+    const ok = () => toast(`오류 ID ${id}를 복사했습니다 — 문의할 때 붙여 넣으세요`, 'success');
+    (navigator.clipboard ? navigator.clipboard.writeText(id) : Promise.reject(new Error('no clipboard'))).then(ok, () => {
+      window.prompt('오류 ID를 복사하세요', id);
+    });
+  };
 
   let head: string, title: string, text: ReactNode, acts: ReactNode;
   switch (code) {
@@ -90,6 +106,12 @@ function Body({ code, me }: { code: Code; me: Me | null }) {
             '[다시 시도]는 홈으로 돌아갑니다.'
           )}{' '}
           저장하지 않은 입력은 남아 있지 않을 수 있으니 돌아가서 확인하세요.
+          {rid && (
+            <>
+              <br />
+              <span className="mono caption">오류 ID: {rid}</span>
+            </>
+          )}
         </>
       );
       acts = (
@@ -101,6 +123,11 @@ function Body({ code, me }: { code: Code; me: Me | null }) {
             <Link className="btn" to="/">
               홈으로
             </Link>
+          )}
+          {rid && (
+            <button className="btn" id="cp-id" type="button" onClick={() => copyId(rid)}>
+              오류 ID 복사
+            </button>
           )}
         </>
       );
@@ -177,11 +204,14 @@ function Body({ code, me }: { code: Code; me: Me | null }) {
 
 function Bare({ children }: { children: ReactNode }) {
   return (
-    <div id="app" className="bare">
-      <div id="content" className="page">
-        <div className="scroll">{children}</div>
+    <ToastProvider>
+      <div id="app" className="bare">
+        <div id="content" className="page">
+          <div className="scroll">{children}</div>
+        </div>
+        <Toasts />
       </div>
-    </div>
+    </ToastProvider>
   );
 }
 

@@ -18,6 +18,7 @@ export const SCHEMAS = {
       message: { type: 'string', description: '디자인 가이드 §11.2 형식 문구' },
       field: { type: 'string', description: '입력 검증의 칸 이름' },
       detail: { description: '화면이 쓰는 추가 값(개인정보 · 내부 경로 금지)' },
+      requestId: { type: 'string', pattern: '^[A-Za-z0-9_-]{1,64}$', description: '요청 ID — 5xx에만(응답 헤더 X-Request-Id와 같은 값). 오류 화면의 ‘오류 ID’' },
     },
   },
   Ok: { type: 'object', required: ['ok'], properties: { ok: { const: true } } },

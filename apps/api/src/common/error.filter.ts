@@ -51,7 +51,7 @@ const statusOf = (err: unknown): number | undefined => {
  * Fastify 본문 해석 오류(FST_ERR_CTP_*) · Nest 예외(없는 경로 404 등) · 그 밖의 4xx는 상태에 맞는 domain 코드,
  * 처리하지 못한 예외는 500 SERVER_INTERNAL — 본문에는 아무 원인도 넣지 않고, 서버 로그에는 허용한 메타데이터만(errorLogLine) 남긴다.
  */
-export function toDomainError(err: unknown, log?: Pick<Logger, 'error'>, ctx?: ErrorLogCtx): { status: number; body: ApiError } {
+export function toDomainError(err: unknown, log?: Pick<Logger, 'error'>, ctx?: ErrorLogCtx): { status: number; body: ApiError & { requestId?: string } } {
   if (err instanceof AppError) return { status: err.getStatus(), body: err.getResponse() as ApiError };
   const status = statusOf(err);
   const reason = status === undefined ? undefined : REASON_BY_STATUS[status];
@@ -60,7 +60,10 @@ export function toDomainError(err: unknown, log?: Pick<Logger, 'error'>, ctx?: E
   // 깨진 JSON · 빈 JSON 본문(Fastify FST_ERR_CTP_*) 등 요청 쪽 잘못 — 상태는 그대로, 코드는 요청 형식 오류
   if (status !== undefined && status >= 400 && status < 500) return { status, body: apiError('VALIDATION_MALFORMED') };
   log?.error(errorLogLine(err, ctx));
-  return { status: 500, body: apiError('SERVER_INTERNAL') };
+  // 5xx 본문에만 요청 ID(T-P1-16f) — 오류 화면의 ‘오류 ID’ · 문의용. 4xx는 기존 계약 그대로(헤더 X-Request-Id로만)
+  const body: ApiError & { requestId?: string } = apiError('SERVER_INTERNAL');
+  if (ctx?.reqId) body.requestId = ctx.reqId;
+  return { status: 500, body };
 }
 
 /** 전역 예외 필터 — APP_FILTER로 등록(app.module.ts). 가드 · 컨트롤러 · 본문 해석 · 없는 경로 모두 여기를 지난다 */

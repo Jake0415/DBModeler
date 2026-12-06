@@ -7,6 +7,7 @@ import { ERROR_CODES, ERRORS, type ErrorCode } from '@neodb/domain';
 import { readPermMeta, type PermMark } from '../auth/perm-meta.js';
 import { ERRORS_META } from '../common/error-meta.js';
 import { MALFORMED_STATUSES } from '../common/error.filter.js';
+import { REQUEST_ID_HEADER } from '../common/request-id.js';
 
 /** 전역 접두어 — main.ts와 문서 내보내기가 같이 쓴다. 운영 점검 경로는 접두어 없이(문서에서도 뺀다) */
 export const API_PREFIX = 'api/v1';
@@ -15,6 +16,11 @@ export const PREFIX_EXCLUDE = ['healthz', 'readyz'];
 /** 앱 공통 설정(쿠키 · 전역 접두어) — main.ts · 문서 내보내기 · 등록 라우트 대조가 같이 쓴다 */
 export async function configureApp(app: NestFastifyApplication): Promise<void> {
   await app.register(cookie);
+  // 모든 응답에 요청 ID(T-P1-16f) — 값은 genReqId(adapterOptions)가 정한 req.id, 오류 로그 · 5xx 본문과 같다
+  app.getHttpAdapter().getInstance().addHook('onRequest', (req, reply, done) => {
+    void reply.header(REQUEST_ID_HEADER, req.id);
+    done();
+  });
   app.setGlobalPrefix(API_PREFIX, { exclude: PREFIX_EXCLUDE });
 }
 
