@@ -26,6 +26,9 @@ export default defineConfig({
   // 목업 기준 스크린샷(저장소 제외) — 시험이 아니다. 도우미 파일은 .spec. · .test. 이름을 쓰지 않는다(F-080).
   // seed.spec.ts 는 Playwright Test Agents(planner · generator)의 화면 준비용 — E2E_AGENTS=1(MCP 서버 · npm run e2e:agents)일 때만 모은다.
   testIgnore: process.env.E2E_AGENTS === '1' ? ['baseline/**'] : ['baseline/**', 'seed.spec.ts'],
+  // 모든 spec 이 시나리오 DB 하나(.env 의 DB)를 같이 쓴다 — 병렬이면 각 파일 beforeAll 의 초기화(resetScenarioDb)가 엇갈려
+  // DROP/CREATE 가 duplicate key 로 깨지고 다른 파일의 시험 중 DB 가 지워진다(T-P1-13s 재현). 설정 한 곳에서 차례로 실행.
+  workers: 1,
   forbidOnly: true,
   retries: 0,
   reporter: playwrightReporters(process.env),
