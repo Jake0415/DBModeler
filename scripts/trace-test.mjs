@@ -20,94 +20,107 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, watch, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { inputsHash, root } from './trace-lib.mjs';
 import { integrationRunArgs, playwrightRun, RUN_FACT_FILES, runFactFileProblems, runnerVerdict } from './trace-runner.mjs';
 import { neutralizeTraceDir } from './allure-trace-lib.mjs';
 
-const git = (...a) => spawnSync('git', a, { cwd: root, encoding: 'utf8' }).stdout.trim();
-// 끝 관문에 쓸 실행은 커밋된 깨끗한 작업 트리에서 — 변경이 있으면 거부(--allow-dirty 로 시험용 실행만 허용, meta 에 dirty 로 남아 끝 관문은 실패)
-if (git('status', '--porcelain').length > 0 && !process.argv.includes('--allow-dirty')) {
-  console.error('작업 트리에 커밋하지 않은 변경이 있습니다. 커밋한 뒤 실행하세요(시험용은 --allow-dirty). 작업 에이전트가 모두 멈춘 상태에서 실행합니다.');
-  process.exit(1);
+/**
+ * 실행 중 감시로 잡힌 경로 중 git 이 무시하지 않는 것(= 추적 대상 · 새 소스)만 남긴다. .git · .trace · node_modules 는 뺀다.
+ * @param {string[]} touched 저장소 기준 '/' 경로
+ * @param {string} cwd 저장소 폴더
+ */
+export function changedTrackedFiles(touched, cwd = root) {
+  const candidates = [...touched].filter((f) => !/^(\.git|\.trace|node_modules)(\/|$)/.test(f) && !/(^|\/)node_modules\//.test(f));
+  if (!candidates.length) return [];
+  // F-233 — 입력 · 출력 모두 NUL 구분(-z) + quotepath 끔: 한글 경로를 따옴표 · 8진수로 감싸지 않아 그대로 맞춘다
+  const ig = spawnSync('git', ['-c', 'core.quotepath=false', 'check-ignore', '-z', '--stdin'], { cwd, encoding: 'utf8', input: `${candidates.join('\0')}\0` });
+  const ignored = new Set(String(ig.stdout ?? '').split('\0').filter(Boolean));
+  return candidates.filter((f) => !ignored.has(f));
 }
-const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-const dir = join(root, '.trace', 'runs', stamp);
-mkdirSync(dir, { recursive: true });
-const shell = process.platform === 'win32';
-// 실행 중 파일 변경 감시 — 바뀌었다가 복원된 경우도 잡는다(끝에서 git 이 무시하는 파일 · .git · .trace 는 뺀다)
-const touched = new Set();
-const watcher = watch(root, { recursive: true }, (_e, f) => { if (f) touched.add(String(f).replace(/\\/g, '/')); });
-const run = (cmd, args, opts = {}) => new Promise((ok) => {
-  const p = spawn(cmd, args, { cwd: root, stdio: 'inherit', shell, ...opts });
-  p.on('close', (code) => ok(code));
-  p.on('error', () => ok(-1));
-});
 
-// 실행 전에 상태를 먼저 기록한다(실행 중 바뀐 상태를 결과에 붙이지 않게). 끝나면 state = done 으로 바꾼다.
-const before = { state: 'running', at: new Date().toISOString(), commit: git('rev-parse', 'HEAD'), dirty: git('status', '--porcelain').length > 0, inputsHash: inputsHash() };
-writeFileSync(join(dir, 'meta.json'), JSON.stringify(before, null, 1) + '\n');
-const runners = {};
-const factPath = (k) => join(dir, RUN_FACT_FILES[k]);
-const allureEnv = { NEODB_ALLURE_RESULTS: join(dir, 'allure-results') };
-const t0 = Date.now();
-runners.vitest = await run('npx', ['vitest', 'run', '--includeTaskLocation', '--reporter=default', '--reporter=json', `--outputFile.json=${join(dir, 'vitest.json')}`, '--reporter=./scripts/allure-vitest-reporter.mjs', '--reporter=./scripts/vitest-task-reporter.mjs'], {
-  env: { ...process.env, ...allureEnv, NEODB_VITEST_TASKS: factPath('vitest') },
-});
-const t1 = Date.now();
-// 통합 시험(T4) — 단위와 같은 규칙으로 판정한다(종료 코드 · 결과 파일 · 실행 사실)
-runners.integration = await run('npx', integrationRunArgs(dir), {
-  env: { ...process.env, ...allureEnv, NEODB_VITEST_TASKS: factPath('integration') },
-});
-const t2 = Date.now();
-const pwConfig = ['playwright.config.ts', 'playwright.config.js', 'playwright.config.mjs'].find((f) => existsSync(join(root, f)));
-if (pwConfig) {
-  const pw = playwrightRun(dir, process.env);
-  runners.playwright = await run('npx', pw.args, { stdio: ['ignore', 'ignore', 'inherit'], env: pw.env });
+async function main() {
+  const git = (...a) => spawnSync('git', a, { cwd: root, encoding: 'utf8' }).stdout.trim();
+  // 끝 관문에 쓸 실행은 커밋된 깨끗한 작업 트리에서 — 변경이 있으면 거부(--allow-dirty 로 시험용 실행만 허용, meta 에 dirty 로 남아 끝 관문은 실패)
+  if (git('status', '--porcelain').length > 0 && !process.argv.includes('--allow-dirty')) {
+    console.error('작업 트리에 커밋하지 않은 변경이 있습니다. 커밋한 뒤 실행하세요(시험용은 --allow-dirty). 작업 에이전트가 모두 멈춘 상태에서 실행합니다.');
+    process.exit(1);
+  }
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  const dir = join(root, '.trace', 'runs', stamp);
+  mkdirSync(dir, { recursive: true });
+  const shell = process.platform === 'win32';
+  // 실행 중 파일 변경 감시 — 바뀌었다가 복원된 경우도 잡는다(끝에서 git 이 무시하는 파일 · .git · .trace 는 뺀다)
+  const touched = new Set();
+  const watcher = watch(root, { recursive: true }, (_e, f) => { if (f) touched.add(String(f).replace(/\\/g, '/')); });
+  const run = (cmd, args, opts = {}) => new Promise((ok) => {
+    const p = spawn(cmd, args, { cwd: root, stdio: 'inherit', shell, ...opts });
+    p.on('close', (code) => ok(code));
+    p.on('error', () => ok(-1));
+  });
+
+  // 실행 전에 상태를 먼저 기록한다(실행 중 바뀐 상태를 결과에 붙이지 않게). 끝나면 state = done 으로 바꾼다.
+  const before = { state: 'running', at: new Date().toISOString(), commit: git('rev-parse', 'HEAD'), dirty: git('status', '--porcelain').length > 0, inputsHash: inputsHash() };
+  writeFileSync(join(dir, 'meta.json'), JSON.stringify(before, null, 1) + '\n');
+  const runners = {};
+  const factPath = (k) => join(dir, RUN_FACT_FILES[k]);
+  const allureEnv = { NEODB_ALLURE_RESULTS: join(dir, 'allure-results') };
+  const t0 = Date.now();
+  runners.vitest = await run('npx', ['vitest', 'run', '--includeTaskLocation', '--reporter=default', '--reporter=json', `--outputFile.json=${join(dir, 'vitest.json')}`, '--reporter=./scripts/allure-vitest-reporter.mjs', '--reporter=./scripts/vitest-task-reporter.mjs'], {
+    env: { ...process.env, ...allureEnv, NEODB_VITEST_TASKS: factPath('vitest') },
+  });
+  const t1 = Date.now();
+  // 통합 시험(T4) — 단위와 같은 규칙으로 판정한다(종료 코드 · 결과 파일 · 실행 사실)
+  runners.integration = await run('npx', integrationRunArgs(dir), {
+    env: { ...process.env, ...allureEnv, NEODB_VITEST_TASKS: factPath('integration') },
+  });
+  const t2 = Date.now();
+  const pwConfig = ['playwright.config.ts', 'playwright.config.js', 'playwright.config.mjs'].find((f) => existsSync(join(root, f)));
+  if (pwConfig) {
+    const pw = playwrightRun(dir, process.env);
+    runners.playwright = await run('npx', pw.args, { stdio: ['ignore', 'ignore', 'inherit'], env: pw.env });
+  }
+  // F-069 — trace 첨부를 일반 zip 으로(외부 뷰어 버튼 없음). 결과 폴더가 없거나 trace 가 없으면 아무것도 하지 않는다
+  const traceFix = await neutralizeTraceDir(allureEnv.NEODB_ALLURE_RESULTS);
+  if (traceFix.attachments) console.log(`Allure trace 첨부 ${traceFix.attachments}건을 일반 zip 첨부로 바꿨다(F-069)`);
+  await new Promise((ok) => setTimeout(ok, 500)); // 늦게 오는 감시 이벤트
+  watcher.close();
+  const changedFiles = changedTrackedFiles(touched);
+  const afterCommit = git('rev-parse', 'HEAD');
+  const runnerResults = Object.fromEntries(Object.keys(runners).map((k) => [k, existsSync(join(dir, `${k}.json`))]));
+  const verdict = runnerVerdict(runners, runnerResults);
+  const runFacts = Object.fromEntries(Object.keys(RUN_FACT_FILES).filter((k) => k in runners).map((k) => [k, existsSync(factPath(k))]));
+  const meta = {
+    ...before,
+    state: 'done',
+    finishedAt: new Date().toISOString(),
+    // 실행 중에 커밋 · 작업 트리 · 입력이 바뀌었으면 기록(검사는 이 실행을 믿지 않는다)
+    changedDuringRun: afterCommit !== before.commit || (git('status', '--porcelain').length > 0) !== before.dirty || inputsHash() !== before.inputsHash || changedFiles.length > 0,
+    changedFiles: changedFiles.slice(0, 50),
+    playwrightConfig: pwConfig ?? null,
+    runners,
+    runnerResults,
+    runnersOk: verdict.ok,
+    runFacts, // 러너별 실행 사실 기록 있음? — 내용 판정은 trace:check(runFactProblems)
+    vitestTasks: runFacts.vitest, // 예전 이름(단위 기록) — 읽는 쪽 호환
+    durationsSec: { vitest: (t1 - t0) / 1000, integration: (t2 - t1) / 1000, ...(pwConfig && { playwright: (Date.now() - t2) / 1000 }) },
+    allureResults: existsSync(join(dir, 'allure-results')), // 이력 보고서용(판정에는 쓰지 않는다)
+  };
+  writeFileSync(join(dir, 'meta.json'), JSON.stringify(meta, null, 1) + '\n');
+  console.log(`추적 실행 결과: ${dir}`);
+  console.log(`러너 종료 코드: ${Object.entries(runners).map(([k, v]) => `${k}=${v}`).join(' · ')}${pwConfig ? '' : ' (Playwright 설정 없음 — T-P1-11 이후 추가)'}`);
+  // 결과(state = done)를 쓴 뒤 종료 코드를 정한다 — 러너 실패 · 결과 파일 없음이면 실패. 행별 판정은 trace:check 가 한다.
+  if (!verdict.ok) {
+    console.error(`러너 실패 — trace:test 실패: ${verdict.problems.join(' · ')}`);
+    process.exitCode = 1;
+  }
+  // 러너를 띄웠는데(-1 이 아님) 실행 사실 기록이 없으면 예상된 실패를 판정할 수 없다 — 이 실행으로는 끝 관문을 통과할 수 없으니 여기서 알린다
+  const factProblems = runFactFileProblems(runners, runFacts);
+  if (factProblems.length) {
+    console.error(`실행 사실 기록 없음 — trace:test 실패: ${factProblems.join(' · ')} (scripts/vitest-task-reporter.mjs)`);
+    process.exitCode = 1;
+  }
 }
-// F-069 — trace 첨부를 일반 zip 으로(외부 뷰어 버튼 없음). 결과 폴더가 없거나 trace 가 없으면 아무것도 하지 않는다
-const traceFix = await neutralizeTraceDir(allureEnv.NEODB_ALLURE_RESULTS);
-if (traceFix.attachments) console.log(`Allure trace 첨부 ${traceFix.attachments}건을 일반 zip 첨부로 바꿨다(F-069)`);
-await new Promise((ok) => setTimeout(ok, 500)); // 늦게 오는 감시 이벤트
-watcher.close();
-const candidates = [...touched].filter((f) => !/^(\.git|\.trace|node_modules)(\/|$)/.test(f));
-let changedFiles = [];
-if (candidates.length) {
-  // git 이 무시하지 않는 파일(= 추적 대상 · 새 소스)만 남긴다
-  const ig = spawnSync('git', ['check-ignore', '--stdin'], { cwd: root, encoding: 'utf8', input: candidates.join('\n') });
-  const ignored = new Set(ig.stdout.split(/\r?\n/).filter(Boolean));
-  changedFiles = candidates.filter((f) => !ignored.has(f) && !/(^|\/)node_modules\//.test(f));
-}
-const afterCommit = git('rev-parse', 'HEAD');
-const runnerResults = Object.fromEntries(Object.keys(runners).map((k) => [k, existsSync(join(dir, `${k}.json`))]));
-const verdict = runnerVerdict(runners, runnerResults);
-const runFacts = Object.fromEntries(Object.keys(RUN_FACT_FILES).filter((k) => k in runners).map((k) => [k, existsSync(factPath(k))]));
-const meta = {
-  ...before,
-  state: 'done',
-  finishedAt: new Date().toISOString(),
-  // 실행 중에 커밋 · 작업 트리 · 입력이 바뀌었으면 기록(검사는 이 실행을 믿지 않는다)
-  changedDuringRun: afterCommit !== before.commit || (git('status', '--porcelain').length > 0) !== before.dirty || inputsHash() !== before.inputsHash || changedFiles.length > 0,
-  changedFiles: changedFiles.slice(0, 50),
-  playwrightConfig: pwConfig ?? null,
-  runners,
-  runnerResults,
-  runnersOk: verdict.ok,
-  runFacts, // 러너별 실행 사실 기록 있음? — 내용 판정은 trace:check(runFactProblems)
-  vitestTasks: runFacts.vitest, // 예전 이름(단위 기록) — 읽는 쪽 호환
-  durationsSec: { vitest: (t1 - t0) / 1000, integration: (t2 - t1) / 1000, ...(pwConfig && { playwright: (Date.now() - t2) / 1000 }) },
-  allureResults: existsSync(join(dir, 'allure-results')), // 이력 보고서용(판정에는 쓰지 않는다)
-};
-writeFileSync(join(dir, 'meta.json'), JSON.stringify(meta, null, 1) + '\n');
-console.log(`추적 실행 결과: ${dir}`);
-console.log(`러너 종료 코드: ${Object.entries(runners).map(([k, v]) => `${k}=${v}`).join(' · ')}${pwConfig ? '' : ' (Playwright 설정 없음 — T-P1-11 이후 추가)'}`);
-// 결과(state = done)를 쓴 뒤 종료 코드를 정한다 — 러너 실패 · 결과 파일 없음이면 실패. 행별 판정은 trace:check 가 한다.
-if (!verdict.ok) {
-  console.error(`러너 실패 — trace:test 실패: ${verdict.problems.join(' · ')}`);
-  process.exitCode = 1;
-}
-// 러너를 띄웠는데(-1 이 아님) 실행 사실 기록이 없으면 예상된 실패를 판정할 수 없다 — 이 실행으로는 끝 관문을 통과할 수 없으니 여기서 알린다
-const factProblems = runFactFileProblems(runners, runFacts);
-if (factProblems.length) {
-  console.error(`실행 사실 기록 없음 — trace:test 실패: ${factProblems.join(' · ')} (scripts/vitest-task-reporter.mjs)`);
-  process.exitCode = 1;
-}
+
+// 직접 실행할 때만 돈다(시험은 changedTrackedFiles 만 불러 쓴다)
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await main();
