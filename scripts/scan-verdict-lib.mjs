@@ -28,15 +28,62 @@ export function imageRepo(ref) {
   return colon > slash ? noDigest.slice(0, colon) : noDigest;
 }
 
+// ── 스캔 입력 검증(TP118B-01 · 03 · 06) — 판정 · 예외 생성 앞의 한 곳. 여기를 통과한 입력만 쓰고, 그 밖은 모두 ‘미실행’(종료 2) ──
+const isStr = (v) => typeof v === 'string' && v.trim() !== '';
+const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+const dupsOf = (list) => { const n = new Map(); for (const x of list) n.set(x, (n.get(x) ?? 0) + 1); return [...n].filter(([, c]) => c > 1); };
+
+/** 대상 목록 자체의 문제 — 목록 · 비어 있지 않음 · 이름 · 겹침 없음 */
+function targetsProblem(list, format) {
+  if (!Array.isArray(list)) return `대상 선언(${format})이 목록이 아님`;
+  if (!list.length) return `대상 선언(${format})이 비어 있음`;
+  const blank = list.filter((x) => !isStr(x)).length;
+  if (blank) return `대상 선언(${format})에 이름이 없는 항목 ${blank}개`;
+  const dup = dupsOf(list);
+  if (dup.length) return `대상 선언(${format})이 겹침: ${dup.map(([r, n]) => `${r}(${n}번)`).join(', ')}`;
+  return null;
+}
+
 /**
- * 판정 입력 검사(TP118B-01) — 결과마다 matches 배열 · 선언한 대상(expected)마다 결과가 정확히 하나. 문제가 있으면 미실행 사유(문장), 없으면 null
+ * 선언한 대상 — 형식은 처음 있는 칸으로 정한다: refs(scan-images) → images[].ref(prod-images) → sbom[].image.
+ * 결과: { format, targets }(비어 있지 않음 · 이름 · 겹침 없음) | { problem }
  */
-export function scanInputProblem(scans, expected) {
-  const bad = scans.filter((x) => !Array.isArray(x?.doc?.matches)).map((x) => x?.image ?? '(이름 없음)');
-  if (bad.length) return `스캔 결과(${bad.join(', ')})에 matches 배열이 없음`;
-  if (!expected) return null;
+export function declaredTargets(m) {
+  if (!isObj(m)) return { problem: '이미지 목록(images.json)이 객체가 아님' };
+  let format;
+  let list;
+  if ('refs' in m) { format = 'refs'; list = m.refs; }
+  else if ('images' in m) { format = 'images[].ref'; list = Array.isArray(m.images) ? m.images.map((x) => x?.ref) : m.images; }
+  else if ('sbom' in m) { format = 'sbom[].image'; list = Array.isArray(m.sbom) ? m.sbom.map((x) => x?.image) : m.sbom; }
+  else return { problem: '대상 선언이 없음(refs · images[].ref · sbom[].image 중 하나가 있어야 함)' };
+  const p = targetsProblem(list, format);
+  return p ? { problem: p } : { format, targets: list };
+}
+
+/** grype 보고서 하나의 구조 문제 — 판정 · 예외 생성이 읽는 칸(vulnerability.id/severity/fix.state · artifact.name/type)이 모두 있어야 한다 */
+export function scanDocProblem(doc) {
+  if (!isObj(doc)) return '보고서가 객체가 아님(matches 배열 없음)';
+  if (!Array.isArray(doc.matches)) return 'matches 배열이 없음';
+  for (let i = 0; i < doc.matches.length; i++) {
+    const m = doc.matches[i];
+    const at = `matches[${i}]`;
+    if (!isObj(m)) return `${at}이 객체가 아님`;
+    const v = m.vulnerability;
+    if (!isObj(v)) return `${at}.vulnerability가 없음`;
+    if (!isStr(v.id)) return `${at}.vulnerability.id가 없음`;
+    if (!isStr(v.severity)) return `${at}.vulnerability.severity가 없음`;
+    if (v.fix != null && (!isObj(v.fix) || (v.fix.state != null && typeof v.fix.state !== 'string'))) return `${at}.vulnerability.fix 꼴이 틀림`;
+    if (!isObj(m.artifact)) return `${at}.artifact가 없음`;
+    if (!isStr(m.artifact.name)) return `${at}.artifact.name이 없음`;
+    if (!isStr(m.artifact.type)) return `${at}.artifact.type이 없음`;
+  }
+  return null;
+}
+
+/** 대상 ↔ 결과 이름 대조 — 대상마다 결과가 정확히 하나, 선언 밖 결과 없음 */
+function matchProblem(expected, images) {
   const count = new Map();
-  for (const x of scans) count.set(x.image, (count.get(x.image) ?? 0) + 1);
+  for (const x of images) count.set(x, (count.get(x) ?? 0) + 1);
   const missing = expected.filter((ref) => !count.has(ref));
   if (missing.length) return `결과가 없는 대상: ${missing.join(', ')}`;
   const dup = [...count].filter(([, n]) => n > 1);
@@ -44,6 +91,58 @@ export function scanInputProblem(scans, expected) {
   const extra = [...count.keys()].filter((ref) => !expected.includes(ref));
   if (extra.length) return `선언하지 않은 대상의 결과: ${extra.join(', ')}`;
   return null;
+}
+
+/**
+ * 판정 입력 검사(이미 읽은 결과) — judgeScans · makeExceptions 안의 마지막 방어. scans 비어 있지 않음 · expected 대상 목록 · 보고서 구조 · 일대일.
+ * 문제가 있으면 미실행 사유(문장), 없으면 null
+ */
+export function scanInputProblem(scans, expected) {
+  if (!Array.isArray(scans) || !scans.length) return '스캔 결과가 없음(0개)';
+  const tp = targetsProblem(expected, 'expected');
+  if (tp) return tp;
+  for (const x of scans) {
+    if (!isObj(x) || !isStr(x.image)) return '스캔 결과에 이미지 이름이 없음';
+    const d = scanDocProblem(x.doc);
+    if (d) return `스캔 결과(${x.image}): ${d}`;
+  }
+  return matchProblem(expected, scans.map((x) => x.image));
+}
+
+/**
+ * 스캔 입력 검증 — images.json 꼴(manifest)과 결과 파일 읽기(readDoc(path) → JSON, 실패는 throw)를 받아
+ * { ok: true, expected, scans } 또는 { ok: false, reason }. 판정 · 예외 생성은 ok인 입력만 쓴다.
+ *   ① 대상 선언(형식별 · 비어 있지 않음) ② scan.status = done ③ scan.results 목록 · 항목마다 image · path
+ *   ④ 대상 ↔ 결과 일대일 ⑤ 결과 파일 일대일(fileKey로 같은 파일 판별) ⑥ 파일 읽기 ⑦ 보고서 구조(matches 원소 칸)
+ */
+export function validateScanInput({ manifest, readDoc, fileKey = (p) => p }) {
+  const no = (reason) => ({ ok: false, reason });
+  const t = declaredTargets(manifest);
+  if (t.problem) return no(t.problem);
+  const scan = manifest.scan;
+  if (!isObj(scan) || scan.status !== 'done') return no(`images.json에 스캔 결과가 없습니다: ${(isObj(scan) && scan.reason) || '알 수 없음'}`);
+  if (!Array.isArray(scan.results) || !scan.results.length) return no('스캔 결과 목록(scan.results)이 비어 있거나 목록이 아님');
+  const badAt = scan.results.findIndex((r) => !isObj(r) || !isStr(r.image) || !isStr(r.path));
+  if (badAt >= 0) return no(`스캔 결과 목록 ${badAt}번 항목에 image · path가 없음`);
+  const mp = matchProblem(t.targets, scan.results.map((r) => r.image));
+  if (mp) return no(mp);
+  const byFile = new Map();
+  for (const r of scan.results) {
+    let k;
+    try { k = fileKey(r.path); } catch (e) { return no(`스캔 입력 실패: ${e.message}`); }
+    byFile.set(k, [...(byFile.get(k) ?? []), r.image]);
+  }
+  const shared = [...byFile.values()].filter((v) => v.length > 1);
+  if (shared.length) return no(`같은 결과 파일을 가리키는 대상: ${shared.map((v) => v.join(' · ')).join(', ')}`);
+  const scans = [];
+  for (const r of scan.results) {
+    let doc;
+    try { doc = readDoc(r.path); } catch (e) { return no(`스캔 입력 실패: ${e.message}`); }
+    const d = scanDocProblem(doc);
+    if (d) return no(`스캔 결과(${r.image}): ${d}`);
+    scans.push({ image: r.image, doc });
+  }
+  return { ok: true, expected: t.targets, scans };
 }
 
 export function strictFromEnv(env = process.env) { return env.NEODB_SCAN_STRICT === '1'; }
@@ -67,7 +166,7 @@ function checkException(e, today) {
 const isExpired = (e, today) => DATE_RE.test(e.expires ?? '') && dayNum(e.expires) < dayNum(today);
 
 /**
- * 판정. scans: [{ image: 'neodb/api:태그', doc: grype JSON }] (없으면 미실행), expected: 선언한 대상 참조 목록(있으면 대상마다 결과 하나), exceptions: 예외 항목 목록, strict, today: 'YYYY-MM-DD'.
+ * 판정. scans: [{ image: 'neodb/api:태그', doc: grype JSON }] (없으면 미실행), expected: 선언한 대상 참조 목록(필수 — 없거나 비면 미실행, 대상마다 결과 하나), exceptions: 예외 항목 목록, strict, today: 'YYYY-MM-DD'.
  * 결과: { verdict: pass|fail|not-run, mode, reason?, images: [이미지별 수치], problems: [] }
  */
 export function judgeScans({ scans, expected = null, exceptions = [], strict = false, today, reason = '스캔 결과 없음' }) {
@@ -118,13 +217,15 @@ export function judgeScans({ scans, expected = null, exceptions = [], strict = f
 const short = (list, n = 5) => (list.length > n ? `${list.slice(0, n).join(', ')} 외 ${list.length - n}건` : list.join(', '));
 
 /** 스캔 결과에서 예외 후보 만들기 — 고칠 판 없는(fixed가 아닌) 기반 이미지(deb) High · Critical만, (id, 패키지, 종류, 저장소) 중복 없이 */
-export function makeExceptions(scans, { today, days = EXCEPTION_MAX_DAYS } = {}) {
+export function makeExceptions(scans, { today, days = EXCEPTION_MAX_DAYS, expected } = {}) {
+  const bad = scanInputProblem(scans, expected ?? (Array.isArray(scans) ? scans.map((x) => x?.image) : null));
+  if (bad) throw new Error(`예외를 만들 스캔 입력이 틀림(미실행): ${bad}`);
   const exceptions = [];
   const skipped = [];
   const seen = new Set();
-  for (const { image, doc } of scans ?? []) {
+  for (const { image, doc } of scans) {
     const key = imageRepo(image);
-    for (const m of doc?.matches ?? []) {
+    for (const m of doc.matches) {
       const v = m.vulnerability ?? {};
       if (!HIGH.includes(v.severity) || v.fix?.state === 'fixed') continue;
       const k = `${v.id}|${m.artifact?.name}|${m.artifact?.type}|${key}`;
