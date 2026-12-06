@@ -248,5 +248,6 @@
 | F-242 | T-P1-13 수정 4 보고 | 2026-12-06 조정자 | 중간(시험 격리) | e2e/rbac/permissions.spec.ts:166-168 | 비밀번호를 바꾼 칸의 finally가 resetScenarioDb()를 직접 불러 잠금 유실 감독(직전 확인 · 실행 중 중단)을 거치지 않음(beforeEach 확인은 받음). 권한 감사 담당이 scenario-db의 restoreSeed()로 바꾼다. | 열림 |
 | F-243 | T-P1-16 재리뷰 2 TP116-07 | 2026-12-06 조정자 | 중간(시험 단언 시점) | e2e/states/state-check.ts:223 | MS-login-2에서 콘솔 · 페이지 오류를 로그인 제출 전에 첨부 · 검사해 복귀 중 생긴 오류가 결과에 빠짐. 만료 화면은 제출 전에 캡처하고 오류 첨부 · 단언은 복귀 검증 뒤로 옮긴다(QA). | 열림 |
 | F-244 | T-P1-13s · T-P1-13 보고 | 2026-12-06 조정자 | 낮음(불안정 시험) | apps/api/test/openapi-no-db.test.ts | 다른 worktree vitest와 동시에 돌면 5초 시간 초과로 가끔 실패(단독 재실행 통과). 시간 제한을 늘리거나 무거운 준비를 beforeAll로 옮긴다(BE). trace:test 단위 vitest 워커가 출력 없이 멈추는 일도 같이 본다. | 열림 |
+| F-245 | T-P1-13s 재리뷰 1 TP113S-04 | 2026-12-06 조정자 | 중간(시험 정리) | e2e/auth/temp-pw-template-expired.spec.ts:105 | 복원 SQL · 지문 검사가 실패하면 마지막 DB 초기화가 생략되고, 만료값이 남으면 재실행이 그 값을 원래 값으로 읽음. 복원 실패 메시지에 남은 상태 · 복구 방법(--snapshot)을 적고, TEMPLATE이 정상이면 DB 초기화를 마치도록 정리(QA/계약). | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
