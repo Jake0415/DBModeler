@@ -81,11 +81,16 @@ describe('[T-P1-20][F-251][D-022] 뒤 단계 배정 fixme 판정', () => {
       spec('[MS-a-1] 결과 skip 주석', { ...fixme, results: [{ status: 'skipped', annotations: [{ type: 'skip' }] }] }),
       spec('[MS-a-1] 결과 없음', { ...fixme, results: [] }),
       spec('[MS-a-1] 예상 상태 passed', { ...fixme, expectedStatus: 'passed' }),
+      spec('[MS-a-1] fixme + fail 주석', { ...fixme, annotations: [{ type: 'fixme' }, { type: 'fail' }] }),
+      spec('[MS-a-1] fixme + fails 주석', { ...fixme, annotations: [{ type: 'fixme' }, { type: 'fails' }] }),
+      spec('[MS-a-1] fixme + todo 주석', { ...fixme, annotations: [{ type: 'fixme' }, { type: 'todo' }] }),
+      spec('[MS-a-1] 시도에 fail 주석', { ...fixme, results: [{ status: 'skipped', annotations: [{ type: 'fixme' }, { type: 'fail' }] }] }),
+      spec('[MS-a-1] 시도에 todo 주석', { ...fixme, results: [{ status: 'skipped', annotations: [{ type: 'todo' }] }] }),
     ]);
     const o = playwrightOutcome(mixed, { phase: 'P1', rowPhases: rp });
     expect(o.deferred).toBe(1);
     expect(o.deferredItems.map((d: { title: string }) => d.title)).toEqual(['[MS-a-1] 정상 fixme']);
-    expect(o.failed + o.notRun + o.skipped).toBe(7);
+    expect(o.failed + o.notRun + o.skipped).toBe(12);
     expect(o.failed).toBeGreaterThanOrEqual(1);
     expect(o.notRun).toBe(1);
   });
@@ -172,7 +177,8 @@ describe('[T-P1-20][F-251][D-022] buildSummary — 보류 칸 · 목록', () => 
 describe('[T-P1-20][F-251][D-022][TP120-02] recordLatestRun — 추적표(지문 확인) · 작업 목록 · progress · NEODB_RECORD_STRICT_SKIP 를 읽는다', () => {
   const roots: string[] = [];
   afterEach(() => { for (const r of roots.splice(0)) rmSync(r, { recursive: true, force: true }); });
-  const repo = ({ stale = false, metaStale = false } = {}) => {
+  const ASSIGN = JSON.stringify({ note: 'n', screens: { a: { phase: 'P2', tasks: ['T-P2-205'] } }, rows: { 'MS-a-1': { phase: 'P2', tasks: ['T-P2-205'] } } });
+  const repo = ({ stale = false, metaStale = false, assign = ASSIGN as string | null } = {}) => {
     const root = mkdtempSync(join(tmpdir(), 'neodb-rec-def-'));
     roots.push(root);
     spawnSync('git', ['init', '-q'], { cwd: root });
@@ -181,6 +187,7 @@ describe('[T-P1-20][F-251][D-022][TP120-02] recordLatestRun — 추적표(지문
     mkdirSync(join(root, 'docs', 'impl', 'trace'), { recursive: true });
     writeFileSync(join(root, 'docs', 'impl', '01-task-list.md'), '| 화면 | ID | 메뉴 |\n|---|---|---|\n| a | T-P2-205 | x |\n| b | T-P1-16 | y |\n');
     writeFileSync(join(root, 'docs', 'impl', 'progress.md'), '| ID | 제목 | 단계 · 묶음 |\n|---|---|---|\n| T-P1-20 | 판정 | P1 기반 |\n');
+    if (assign !== null) writeFileSync(join(root, 'docs', 'impl', 'trace', 'assign.json'), assign);
     const hash = inputsHash(root);
     writeFileSync(join(root, 'docs', 'impl', 'trace', 'requirements.json'), JSON.stringify({ ...req, inputsHash: stale ? 'old' : hash }));
     const files: Record<string, string> = { 'meta.json': JSON.stringify({ ...meta, inputsHash: metaStale ? 'other' : hash }), 'vitest.json': JSON.stringify(okVitest), 'integration.json': JSON.stringify(okVitest), 'playwright.json': JSON.stringify(deferredOnly), 'vitest-tasks.json': factText, 'vitest-integration-tasks.json': factText };
@@ -202,6 +209,18 @@ describe('[T-P1-20][F-251][D-022][TP120-02] recordLatestRun — 추적표(지문
     expect(summary.totals).toMatchObject({ skipped: 2, deferred: 0 });
     expect(summary.deferredOff).toMatch(/오래됨/);
   });
+  it('[T-P1-20][TP120-02] 배정 원본(assign.json)이 없으면 지문이 맞아도 보류 없음 → 건너뜀 2', () => {
+    const { summary } = recordLatestRun({ root: repo({ assign: null }), args, env: {}, homes: [] });
+    expect(summary.verdict).toBe('실패');
+    expect(summary.totals).toMatchObject({ skipped: 2, deferred: 0 });
+    expect(summary.deferredOff).toMatch(/assign\.json/);
+  });
+  it.each([['JSON 아님', '{'], ['배열', '[]'], ['rows 없음', '{"screens":{}}'], ['rows 가 배열', '{"screens":{},"rows":[]}'], ['screens 가 문자열', '{"screens":"x","rows":{}}']])(
+    '[T-P1-20][TP120-02] 배정 원본 형식 오류(%s) → 보류 없음', (_n, text) => {
+      const { summary } = recordLatestRun({ root: repo({ assign: text }), args, env: {}, homes: [] });
+      expect(summary.totals).toMatchObject({ skipped: 2, deferred: 0 });
+      expect(summary.deferredOff).toMatch(/assign\.json/);
+    });
   it('[T-P1-20][TP120-02] 실행(meta)의 입력 지문이 추적표와 다르면 보류 없음', () => {
     const { summary } = recordLatestRun({ root: repo({ metaStale: true }), args, env: {}, homes: [] });
     expect(summary.totals).toMatchObject({ skipped: 2, deferred: 0 });

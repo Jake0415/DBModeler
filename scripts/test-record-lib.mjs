@@ -355,14 +355,15 @@ export function playwrightOutcome(json, { phase = 'P1', rowPhases = null, strict
 }
 
 /**
- * 보류 대상 시도인가(TP120-03) — 예상 · 결과 상태가 실제 skipped 이고, 결과가 1건 이상 모두 skipped, 건너뛴 이유가 fixme 주석뿐(skip 주석이 함께 있으면 아니다).
+ * 보류 대상 시도인가(TP120-03) — 예상 · 결과 상태가 실제 skipped 이고, 결과가 1건 이상 모두 skipped, 시험과 모든 시도의 주석이 fixme 단독
+ * (fail · fails · todo · skip 등 다른 주석이 하나라도 있으면 아니다 — 수정 2).
  * 실패 · 중단 · 시간 초과 결과가 하나라도 있으면 보류가 아니다(그 결과대로 센다).
  */
 export function fixmeSkipped(t) {
   const results = Array.isArray(t?.results) ? t.results : [];
   if (t?.expectedStatus !== 'skipped' || t?.status !== 'skipped' || !results.length || !results.every((r) => r?.status === 'skipped')) return false;
   const types = [...(t.annotations ?? []), ...results.flatMap((r) => r?.annotations ?? [])].map((a) => a?.type);
-  return types.includes('fixme') && !types.includes('skip');
+  return types.length > 0 && types.every((x) => x === 'fixme');
 }
 
 /** .trace/runs 아래 실행 폴더 이름 중 가장 최근(ISO 시각 이름만), 없으면 null. */
@@ -500,10 +501,15 @@ export function recordLatestRun({ root, args, env = {}, homes = [] }) {
 }
 
 /**
- * 보류 근거(TP120-02) — trace:check 와 같은 근거: requirements.json 의 입력 지문 = 지금 입력 지문(trace-lib inputsHash — assign.json · 출처 · 목업)
+ * 보류 근거(TP120-02) — 배정 원본 assign.json 이 있고 형식(screens · rows 객체)이 맞을 것, 그리고 trace:check 와 같은 근거: requirements.json 의 입력 지문 = 지금 입력 지문(trace-lib inputsHash — assign.json · 출처 · 목업)
  * = 이 실행(meta)의 입력 지문, 그리고 작업 목록(trace-lib taskIds). 하나라도 확인할 수 없으면 { rowPhases: null, off: 이유 } — 보류 없음.
  */
 export function deferralBasis({ root, meta, readRoot }) {
+  // 배정 원본(assign.json) — inputsHash 는 없는 파일을 빼고 계산하므로 지문 일치만으로는 원본이 있다는 근거가 못 된다(TP120-02 수정 2)
+  let assign;
+  try { const t = readRoot('docs/impl/trace/assign.json'); if (t === null) return { rowPhases: null, off: '배정 원본(assign.json) 없음' }; assign = JSON.parse(t); } catch (e) { return { rowPhases: null, off: `배정 원본(assign.json) 읽기 실패: ${firstLine(e.message)}` }; }
+  const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+  if (!isObj(assign) || !isObj(assign.screens) || !isObj(assign.rows)) return { rowPhases: null, off: '배정 원본(assign.json) 형식 오류(screens · rows 객체 필요)' };
   let req;
   try { const t = readRoot('docs/impl/trace/requirements.json'); if (t === null) return { rowPhases: null, off: '추적표(requirements.json) 없음' }; req = JSON.parse(t); } catch (e) { return { rowPhases: null, off: `추적표 읽기 실패: ${firstLine(e.message)}` }; }
   let now;
