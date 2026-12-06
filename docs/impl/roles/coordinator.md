@@ -58,7 +58,7 @@
   3. `orca orchestration worker-start --environment local --task <리뷰 Task> --terminal <handle> --json`
   - 리뷰 뒤 그 worktree의 `git status` · `HEAD`가 리뷰 전과 같은지 확인한다.
   - 읽기 전용 샌드박스 때문에 리뷰어의 `worker_done` 전송이 막힐 수 있다. 띄운 뒤 `check --wait --timeout-ms 1800000`(30분)으로 기다리고, 시간 안에 완료 메일이 없으면 `orca orchestration worker-read --dispatch <id>`로 마지막 출력(보고 형식)을 읽어 결과로 확정하고 progress에 ‘보고 = 출력에서 읽음’으로 적는다. 출력에도 보고가 없으면 같은 리뷰를 한 번 다시 띄우고, 또 없으면 사람에게 알린다.
-- **동시 실행 3~4개.** 여러 개는 스킬의 병렬 시작 방법(PowerShell)으로 한 번에 띄운다.
+- **동시 실행 4~5개**(2026-12-07 속도 규칙 — 파일이 겹치지 않는 FE · BE · QA를 함께, 잠금 파일을 건드리는 계약 작업만 하나씩). 여러 개는 스킬의 병렬 시작 방법(PowerShell)으로 한 번에 띄운다.
 - 띄운 뒤에는 턴을 끝내고 기다린다. Orca가 `worker_done` · `question` · `escalation`으로 깨운다.
 
 ## 5. 작업 한 건의 흐름 (계획 §4)
@@ -73,6 +73,7 @@
    - 구현은 `succeeded`였지만 리뷰 · UX · E2E · 권한 감사가 막는 실패를 냈을 때: **수정 Task를 새로 만든다**(`task-create --spec-file <수정 지시서>`, 제목 `<작업ID> 수정 n`, 지시서 ‘앞 회차’에 고칠 지적 · 근거 · 직전 검토 SHA) → `worker-start --task <수정 Task> --worktree <같은 구현 worktree> --agent claude --model <상향> --effort <상향>`. 원래 작업에 걸린 뒤 작업(검증 · 다음 작업)은 수정 Task가 끝날 때까지 대기시킨다. 모델을 바꿀 필요가 없을 때만 `send --to dispatch:<id>` 후속 메일을 써도 된다.
    - 회차는 원래 작업 ID 기준으로 합산해 progress에 적는다. 그 뒤 **재리뷰는 이전 지적 + 고친 부분만**(지시서에 직전 검토 SHA), 실패했던 검증만 다시 돌린다.
 4. **상향**(계획 §5.4): 처음 · 수정 1 · 2 = Opus medium / Sol medium, **수정 3 · 4 · 5 = Opus high / Sol high**. 난이도와 상관없다. Fable · Astra 쓰지 않음.
+4-1. **속도 규칙(2026-12-07, 계획 §5.6)**: 도구 · 운영 작업(시험 도구 · CI · scripts · infra — 이미지 · 설치 묶음 · 스캔 · nginx 등, 제품 화면 · API · 권한이 아닌 작업)은 수정 2 뒤 막는 실패가 남으면 원인 점검 없이 바로 결정(채택 · 범위 축소) → 결정 기록 · followups. 재리뷰 새 지적은 치명 · 이번 수정의 회귀만 막는 실패. W1 경로 밖 강화 · 운영 작업은 P6으로 미룸.
 5. **수정 3회 뒤 원인 점검**(계획 §5.5): 나아지는 중이면 4 · 5회, 아니면 사양 · 계약 · 크기 · 환경 · 의견 충돌에 맞게 중단하고 다른 처리.
 6. **5회 뒤 자체 결정** → `docs/impl/decisions/D-<번호>-<작업ID>.md`([양식](../decisions/D-000-template.md)) + progress ‘확인 필요’. 민감 영역도 위임 모드에서는 결정하고 진행. 결정별 다음 동작:
    - 채택: 남은 지적을 후속에 올리고 나머지 병합 조건을 확인한 뒤 병합
