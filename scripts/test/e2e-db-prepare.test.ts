@@ -669,11 +669,11 @@ describe('F-184 (TP111A-07 ~ 10) — 게시 주소+포트 · db:seed:test 사전
 
 describe('[T-P1-13s] 시험 DB 임시 비밀번호 기한 새로 고침 — SQL 과 대상 검사', () => {
   const plan = { ids: ['tdatmp'], hours: 24 };
-  it('[S-09] 계획은 시험 계정 정의(pwTemp) · 기한은 TEMP_PASSWORD_HOURS(@neodb/domain 소스)', async () => {
+  it('[S-09][T-P1-13s] 계획은 시험 계정 정의(pwTemp) · 기한은 TEMP_PASSWORD_HOURS(@neodb/domain 소스)', async () => {
     expect(await loadTempPwPlan()).toEqual(plan);
   });
 
-  it('[S-09] SQL — pw_temp_until 한 열만, 정의된 계정 · 시험 메일 · 임시 비밀번호 상태만, 바뀐 ID 를 돌려받는다', () => {
+  it('[S-09][T-P1-13s] SQL — pw_temp_until 한 열만, 정의된 계정 · 시험 메일 · 임시 비밀번호 상태만, 바뀐 ID 를 돌려받는다', () => {
     expect(tempPwRefreshSql('neodb_gate', plan)).toBe(
       "UPDATE iam.users SET pw_temp_until = clock_timestamp() + make_interval(hours => 24) WHERE id IN ('tdatmp') AND pw_temp AND lower(mail) LIKE '%@test.localhost' RETURNING id");
     expect(tempPwRefreshSql('neodb_jake_t_x_0123456789ab', { ids: ['a1', 'b2'], hours: 2 })).toContain("id IN ('a1', 'b2')");
@@ -694,11 +694,11 @@ describe('[T-P1-13s] 시험 DB 임시 비밀번호 기한 새로 고침 — SQL 
 });
 
 describe('[T-P1-13s] loadTempPwPlan — 따로 띄운 node 로 읽는다(Playwright 변환기 밖)', () => {
-  it('[S-09] node 실패 · 시작 실패는 이유를 담아 던진다', async () => {
+  it('[S-09][T-P1-13s] node 실패 · 시작 실패는 이유를 담아 던진다', async () => {
     await expect(loadTempPwPlan(undefined, () => ({ status: 1, stdout: '', stderr: 'SyntaxError: x\nmore' }))).rejects.toThrow(/node 종료 코드 1 — SyntaxError: x$/);
     await expect(loadTempPwPlan(undefined, () => ({ status: null, error: new Error('ENOENT'), stdout: '', stderr: '' }))).rejects.toThrow(/node 종료 코드 - · ENOENT/);
   });
-  it('[S-09] 없는 체크아웃 경로면 실패', async () => {
+  it('[S-09][T-P1-13s] 없는 체크아웃 경로면 실패', async () => {
     await expect(loadTempPwPlan(path.join(tmpdir(), 'no-such-neodb-root'))).rejects.toThrow(/node 종료 코드/);
   });
 });

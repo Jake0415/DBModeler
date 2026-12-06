@@ -157,7 +157,7 @@ const TDATMP_SQL = "UPDATE iam.users SET pw_temp_until = clock_timestamp() + mak
 
 describe('[T-P1-13s] e2e:db:reset — 복제 직후 시험 계정 임시 비밀번호 기한 새로 고침', () => {
   const psqlOn = (h: ReturnType<typeof harness>) => h.calls.filter((c) => c.cmd === 'docker' && c.args.includes('psql'));
-  it('[S-09][R-05] 초기화: 20-database.sql 뒤 그 worktree DB 에서 tdatmp 만 지금 + 24시간 — 다른 열 · 다른 계정은 그대로', async () => {
+  it('[S-09][R-05][T-P1-13s] 초기화: 20-database.sql 뒤 그 worktree DB 에서 tdatmp 만 지금 + 24시간 — 다른 열 · 다른 계정은 그대로', async () => {
     const h = harness();
     expect(await runReset([], h.deps)).toBe(0);
     const ps = psqlOn(h);
@@ -172,7 +172,7 @@ describe('[T-P1-13s] e2e:db:reset — 복제 직후 시험 계정 임시 비밀�
     expect(h.all()).toMatch(/임시 비밀번호 기한 새로 고침: tdatmp \(24시간, 시험 DB neodb_jake_t_x_0123456789ab\)/);
   });
 
-  it('[S-09] main 관문 DB 초기화도 같은 새로 고침(neodb_gate)', async () => {
+  it('[S-09][T-P1-13s] main 관문 DB 초기화도 같은 새로 고침(neodb_gate)', async () => {
     const h = harness({ worktree: false });
     expect(await runReset([], h.deps)).toBe(0);
     const ps = psqlOn(h);
@@ -181,32 +181,32 @@ describe('[T-P1-13s] e2e:db:reset — 복제 직후 시험 계정 임시 비밀�
     expect(last.args.slice(-1)[0]).toBe(TDATMP_SQL);
   });
 
-  it('[S-09] --snapshot 은 TEMPLATE 을 그대로 복제할 뿐 기한을 바꾸지 않는다', async () => {
+  it('[S-09][T-P1-13s] --snapshot 은 TEMPLATE 을 그대로 복제할 뿐 기한을 바꾸지 않는다', async () => {
     const h = harness();
     expect(await runReset(['--snapshot'], h.deps)).toBe(0);
     expect(h.sqls().filter((s) => s.includes('UPDATE'))).toEqual([]);
   });
 
-  it('[S-09] 새로 고친 계정이 정의보다 적으면(TEMPLATE 에서 이미 바꿈) 알린다 — 실패로 치지 않음', async () => {
+  it('[S-09][T-P1-13s] 새로 고친 계정이 정의보다 적으면(TEMPLATE 에서 이미 바꿈) 알린다 — 실패로 치지 않음', async () => {
     const h = harness({ refreshed: '' });
     expect(await runReset([], h.deps)).toBe(0);
     expect(h.err.join('\n')).toMatch(/임시 비밀번호 상태가 아닌 시험 계정: tdatmp/);
   });
 
-  it('[S-09] 시험 계정 정의를 읽지 못하면 아무것도 바꾸지 않고 실패(종료 1)', async () => {
+  it('[S-09][T-P1-13s] 시험 계정 정의를 읽지 못하면 아무것도 바꾸지 않고 실패(종료 1)', async () => {
     const h = harness({ tempPlan: async () => { throw new Error('없음'); } });
     expect(await runReset([], h.deps)).toBe(1);
     expect(h.changes()).toEqual([]);
     expect(h.err.join('\n')).toMatch(/시험 계정 정의.*읽지 못했다.*아무것도 바꾸지 않았다/);
   });
 
-  it('[S-09] 새로 고침 SQL 이 실패하면 종료 1 + 남은 상태', async () => {
+  it('[S-09][T-P1-13s] 새로 고침 SQL 이 실패하면 종료 1 + 남은 상태', async () => {
     const h = harness({ failOn: (c) => c.args.join(' ').includes('UPDATE iam.users') });
     expect(await runReset([], h.deps)).toBe(1);
     expect(h.err.join('\n')).toMatch(/남은 상태: .*임시 비밀번호 기한/);
   });
 
-  it('[S-09] --dry-run 에도 새로 고침 SQL 이 보인다', async () => {
+  it('[S-09][T-P1-13s] --dry-run 에도 새로 고침 SQL 이 보인다', async () => {
     const h = harness();
     expect(await runReset(['--dry-run'], h.deps)).toBe(0);
     expect(h.out.join('\n')).toContain(TDATMP_SQL);

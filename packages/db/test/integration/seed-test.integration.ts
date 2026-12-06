@@ -65,7 +65,7 @@ describe('시험 계정 시드 — 역할 컨테이너 · 소유 계정(리뷰 T
     expect(await row('taud')).toMatchObject({ kind: 'aud', company: '(주)시험감리' });
   });
 
-  it('[S-13] 계정마다 정의된 가짜 전화번호(010-0000-00NN · 사용자 양식 형식)가 들어간다 · [S-09] tdatmp 기한 = 지금 + TEMP_PASSWORD_HOURS', async () => {
+  it('[S-13][T-P1-13s] 계정마다 정의된 가짜 전화번호(010-0000-00NN · 사용자 양식 형식)가 들어간다 · [S-09] tdatmp 기한 = 지금 + TEMP_PASSWORD_HOURS', async () => {
     // 바로 앞 시험의 시드 결과를 본다(다시 시드하면 뒤 시험이 세는 감사 행 수가 바뀐다)
     const rows = (await app.pool.query<{ id: string; phone: string }>("select id, phone from iam.users where mail like '%@test.localhost' order by id")).rows;
     expect(Object.fromEntries(rows.map((r) => [r.id, r.phone]))).toEqual(Object.fromEntries(TEST_ACCOUNTS.map((a) => [a.id, a.phone])));

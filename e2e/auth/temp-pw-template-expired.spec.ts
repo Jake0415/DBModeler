@@ -7,7 +7,8 @@ import { test } from '../fixtures/account-auth';
 
 // T-P1-13s 수정 1(TP113S-01) — 만료된 TEMPLATE 에서 실제 e2e:db:reset 경로(resetScenarioDb)로 복제한 뒤
 //   ① 복제 DB 의 tdatmp 기한 = 지금 + TEMP_PASSWORD_HOURS(초기화 시작 · 끝 DB 시각 사이, 여유 ±2초) · TEMPLATE 값은 지난 값 그대로
-//   ② 대상 외 보존 — iam.users(pw_temp_until 열 제외) · user_roles · audit.events 지문과 tdatmp 외 계정의 pw_temp_until 이 복제 DB = TEMPLATE
+//   ② 대상 외 보존 — iam.users(pw_temp_until 열 제외) · user_roles · audit.events 지문과 tdatmp 외 계정의 pw_temp_until 을
+//      TEMPLATE 을 바꾸기 **전**에 저장해(수정 2 · TP113S-03) (가) 복제 DB, (나) 정리 뒤 TEMPLATE 각각과 대조
 //   ③ tdatmp 로그인 200 · pwChangeRequired true(변경 전용 세션)
 // TEMPLATE 은 시험 안에서만 지난 값으로 바꾸고 끝에 원래 값으로 되돌린 뒤 다시 초기화한다(지문으로 원상 확인).
 // RED 확인용 인자: runExpiredTemplateCheck({ skipRefresh: true }) — 시험 쪽 exec 주입으로 새로 고침 UPDATE 만 건너뛴다(명령 · lib 에 끄기 옵션 없음).
@@ -65,6 +66,8 @@ async function runExpiredTemplateCheck(
   const qTpl = (sql: string) => psql(prepare.psqlArgs, template, sql);
   const qDb = (sql: string) => psql(prepare.psqlArgs, db, sql);
   const tplBefore = qTpl(FINGERPRINT_SQL.fullUsers);
+  // TP113S-03: 비교 기준 지문은 TEMPLATE 을 바꾸기 전에 저장한다(복제 뒤 TEMPLATE 과 비교하면 TEMPLATE 이 바뀐 채 물려받아도 통과하므로).
+  const fpBefore = fingerprints(qTpl);
   const original = qTpl(`SELECT coalesce(pw_temp_until::text, 'NULL') FROM iam.users WHERE id = '${TARGET}'`);
   expect(original, `TEMPLATE ${template} 에 ${TARGET} 행이 있어야 한다`).not.toBe('');
 
@@ -90,11 +93,10 @@ async function runExpiredTemplateCheck(
     expect(epochOf(qTpl, `(SELECT pw_temp_until FROM iam.users WHERE id = '${TARGET}')`), 'TEMPLATE 의 기한은 지난 값 그대로').toBe(expiredTpl);
     expect(expiredTpl).toBeLessThan(t0);
 
-    // 5) 대상 외 보존 — 로그인(마지막 로그인 · 감사 행이 바뀜) 전에 비교
+    // 5) (가) 대상 외 보존 — 로그인(마지막 로그인 · 감사 행이 바뀜) 전에, 변경 전 지문과 비교
     const fpDb = fingerprints(qDb);
-    const fpTpl = fingerprints(qTpl);
-    test.info().annotations.push({ type: '지문', description: JSON.stringify({ db: fpDb, template: fpTpl }) });
-    expect(fpDb).toEqual(fpTpl);
+    test.info().annotations.push({ type: '지문', description: JSON.stringify({ before: fpBefore, db: fpDb }) });
+    expect(fpDb, '복제 DB 지문 = TEMPLATE 변경 전 지문').toEqual(fpBefore);
 
     // 4) tdatmp 로그인 → 200 · 변경 전용 세션
     const login = await accountAuth.login(account);
@@ -104,10 +106,12 @@ async function runExpiredTemplateCheck(
     // TEMPLATE 원래 값으로 되돌리고(지문으로 확인) DB 도 다시 복원
     qTpl(`UPDATE iam.users SET pw_temp_until = ${original === 'NULL' ? 'NULL' : `'${original}'::timestamptz`} WHERE id = '${TARGET}'`);
     expect(qTpl(FINGERPRINT_SQL.fullUsers), `TEMPLATE ${template} 원상 복구`).toBe(tplBefore);
+    // (나) 정리 뒤 TEMPLATE 지문 = 변경 전 지문
+    expect(fingerprints(qTpl), `정리 뒤 TEMPLATE ${template} 지문 = 변경 전 지문`).toEqual(fpBefore);
     await reset.resetScenarioDb();
   }
 }
 
-test('[S-09][R-05] 만료된 TEMPLATE 에서 초기화한 뒤 tdatmp 기한 새로 고침 · 변경 전용 로그인 · 다른 행 보존', async ({ accountAuth }) => {
+test('[S-09][R-05][T-P1-13s][TP113S-01][TP113S-02][TP113S-03] 만료된 TEMPLATE 에서 초기화한 뒤 tdatmp 기한 새로 고침 · 변경 전용 로그인 · 다른 행 보존', async ({ accountAuth }) => {
   await runExpiredTemplateCheck({ accountAuth });
 });
