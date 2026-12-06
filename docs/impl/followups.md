@@ -240,5 +240,8 @@
 | F-234 | T-P1-01b 재리뷰 2 TP101B-09 | 2026-12-06 재리뷰(Codex) | 중간 | scripts/ci-e2e-lib.mjs(정리 단계) | 이번 실행 자손 종료에 쓰는 taskkill의 종료 코드를 확인하지 않아 종료 실패가 ‘정리됨’으로 보고될 수 있다. 종료 코드 · 남은 점유 재확인으로 판정. | 열림 |
 | F-235 | T-P1-01b 재리뷰 2 TP101B-10 | 2026-12-06 재리뷰(Codex) | 중간 | scripts/trace-check.mjs isAssignedRow | 작업 목록(01-task-list)에 없는 작업 ID도 ‘배정됨’으로 허용한다. 등록된 작업 ID만 허용하도록. | 열림 |
 | F-236 | T-P1-01b 수정 2(ab98628 가져오기 빠짐) | 2026-12-06 조정자 | 낮음(도구) | scripts/trace-check.mjs | 가져오기가 빠져도 단위 시험이 못 잡았다 — trace-check를 실제로 실행하는 시험(작은 표본 requirements로 --gate start · end)을 추가. | 열림 |
+| F-237 | T-P1-13f 재리뷰 2 TP113F-07 | 2026-12-06 재리뷰(Codex) | 중간 | apps/web/src/session/SessionGate.tsx:57 | 개발 빌드 StrictMode에서 빈 캐시 첫 진입 때 /auth/me가 2번 시작(첫 구독 자동 조회 → StrictMode 구독 해제로 취소 → 재구독 조회). 운영 빌드 영향 없음. 첫 조회 시작점을 한 곳으로 · StrictMode 빈 캐시 진입 시험. | 열림 |
+| F-238 | T-P1-16 질문(목업 사용자 kim 대응) | 2026-12-06 조정자 | 중간(시험 데이터) | packages/domain/src/test-accounts.ts · e2e/states | 목업 kim(복합 역할 · ERP+RQMS 담당)에 대응하는 시험 계정이 없어 tmulti(ERP만)로 RQMS 상태를 ERP 등가 사례로 대체 시험. RQMS 편집 · 수집 · 작업본 비교 상태가 활성화되는 단계(P2 이후) 시작 전에 복합 시스템 담당 시험 계정 추가 여부를 정한다(계약 몫). | 열림 |
+| F-239 | T-P1-13s 보고 | 2026-12-06 조정자 | 낮음(중복 상수) | apps/api/src/iam/users.service.ts:96 | 임시 비밀번호 기한 TEMP_PASSWORD_HOURS(24)가 apps/api에 따로 정의돼 있음 — @neodb/domain(packages/domain/src/password.ts)의 같은 상수를 가져오도록 바꾼다(BE). 지금은 시험이 두 값이 같은지만 대조. | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).

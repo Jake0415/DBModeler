@@ -10,13 +10,15 @@
  * - 화면을 떠나면(unmount) 보내던 요청을 끊고, 그 뒤 도착한 응답은 보관값 · 화면 상태 · 이동을 건드리지 않는다(리뷰 TP108-03).
  *   서버 세션이 바뀌었을 수 있으니 나 캐시만 무효로 해 지금 화면이 서버에 다시 묻게 한다.
  * - 배너: revoked(61줄) > fail(58줄 SSO 실패) > expired(59줄, 돌아갈 화면 이름은 글자로만).
- * 만들지 않음(계약에 없음): SSO 버튼 · 비상 로그인(65 ~ 72줄), 90일 변경 주기(95줄), 판 정보 꼬리(109줄), 변경 성공 토스트(106줄 flash — F-163).
+ * 만들지 않음(계약에 없음): SSO 버튼 · 비상 로그인(65 ~ 72줄), 90일 변경 주기(95줄), 판 정보 꼬리(109줄).
+ * - 변경 성공: 106줄 flash ‘비밀번호를 바꿨습니다’(success) — 이동 상태(shell/Toast flashState)에 실어 다음 화면의 셸 토스트로 띄운다(BH-login-035 · F-163).
  */
 import { useEffect, useRef, useState, type FormEvent, type ReactNode, type RefObject } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useSearchParams } from 'react-router';
 import { useApi } from '../context';
 import { Icon, Mark } from '../shell/icons';
+import { flashState } from '../shell/Toast';
 import { ME_QUERY_KEY } from '../session/SessionGate';
 import { STATE_CHANGED, changeFailure, loginFailure } from '../session/authError';
 import { AUTH_DEFAULTS, pwProblems, pwRuleText } from '../session/pwRules';
@@ -124,7 +126,7 @@ export function LoginPage() {
     end();
     return { left: false, r };
   };
-  const go = () => void nav(back ?? '/', { replace: true });
+  const go = (state?: object) => void nav(back ?? '/', { replace: true, state });
 
   const onLogin = async (e: FormEvent) => {
     e.preventDefault();
@@ -197,7 +199,7 @@ export function LoginPage() {
     if (r?.ok) {
       secret.clear();
       qc.clear();
-      go();
+      go(flashState('비밀번호를 바꿨습니다', 'success'));
       return;
     }
     const o = changeFailure(r);
