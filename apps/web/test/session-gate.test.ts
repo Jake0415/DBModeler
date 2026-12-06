@@ -2,8 +2,8 @@
 // 세션 확인(SessionGate) — 임시 비밀번호 세션 차단(R-05 · 설계 §13.6 변경 전용 세션), 401 → 로그인(만료 · 회수 배너), 403 · 500 → 오류 화면.
 // F-159: 모델 트리 접힘 저장값을 사용자가 바뀌면 다시 읽는다.
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { act, cleanup, renderHook, screen, waitFor } from '@testing-library/react';
-import { renderApp } from './render';
+import { act, cleanup, fireEvent, renderHook, screen, waitFor } from '@testing-library/react';
+import { renderApp, type Responder } from './render';
 import { fakeAuth } from './authServer';
 import { meOf } from './fixtures';
 import { useTreeMin } from '../src/shell/treeMin';
@@ -143,5 +143,178 @@ describe('앱 안 이동 때 세션 다시 확인(BH-_shell-059)', () => {
     mo.disconnect();
     expect(seen, '확인 중 새 화면 내용을 그리면 안 된다').toEqual([]);
     noShell();
+  });
+
+  /** 나 요청을 붙잡아 두는 가짜 서버 — hold 동안 온 요청은 차례로 쌓이고, 시험이 하나씩 답한다(늦게 오는 응답) */
+  function heldMe(f: ReturnType<typeof fakeAuth>) {
+    const held: Array<(a: { status: number; body?: unknown }) => void> = [];
+    const ctl = { hold: false, held };
+    const responder: Responder = (url, init) => {
+      if (ctl.hold && url.endsWith('/api/v1/auth/me')) return new Promise((res) => held.push(res));
+      return f.responder(url, init);
+    };
+    return { ctl, responder };
+  }
+  const ok = (f: ReturnType<typeof fakeAuth>) => ({ status: 200, body: f.state.me });
+  const revoked = { status: 401, body: { code: 'SESSION_REVOKED', message: 'x' } };
+  const flush = () =>
+    act(async () => {
+      await new Promise((r) => setTimeout(r, 20));
+    });
+
+  it('[BH-_shell-059][TP113F-01] A → B 확인 중 A로 돌아가면 A도 다시 확인한다 — 이전 확인값(A)으로 본문을 바로 열지 않고, 이번 확인이 401이면 로그인으로', async () => {
+    const f = fakeAuth(meOf('tda'));
+    const { ctl, responder } = heldMe(f);
+    const view = renderApp('/dictionary', responder);
+    expect(await screen.findByRole('heading', { name: '표준 사전 통합 검색' })).toBeTruthy();
+    const base = meCalls(view.calls);
+    ctl.hold = true;
+    await view.go('/model');
+    await view.go(-1);
+    await flush();
+    expect(location()).toBe('/dictionary');
+    expect(screen.queryByRole('heading', { name: '표준 사전 통합 검색' }), '돌아온 A도 확인 전에는 열지 않는다').toBeNull();
+    expect(meCalls(view.calls), '경로에 들어올 때마다 요청 1건').toBe(base + 2);
+    // B 확인의 늦은 성공은 A를 열지 않는다
+    await act(async () => ctl.held[0]!(ok(f)));
+    await flush();
+    expect(screen.queryByRole('heading', { name: '표준 사전 통합 검색' })).toBeNull();
+    // A에 들어온 뒤 시작한 확인이 401 회수 → 로그인
+    await act(async () => ctl.held[1]!(revoked));
+    await waitFor(() => expect(location()).toBe('/login?from=%2Fdictionary&revoked=1'));
+    noShell();
+  });
+
+  it('[BH-_shell-059][TP113F-01] 뒤로 간 A에서 앞으로 B — 확인 중 앞으로 가도 B에 들어온 뒤 시작한 확인으로만 연다', async () => {
+    const f = fakeAuth(meOf('tda'));
+    const { ctl, responder } = heldMe(f);
+    const view = renderApp('/dictionary', responder);
+    expect(await screen.findByRole('heading', { name: '표준 사전 통합 검색' })).toBeTruthy();
+    await view.go('/model');
+    await waitFor(() => expect(document.querySelector('[data-screen="model.html"]')).not.toBeNull());
+    const base = meCalls(view.calls);
+    ctl.hold = true;
+    await view.go(-1);
+    await view.go(1);
+    await flush();
+    expect(location()).toBe('/model');
+    expect(document.querySelector('[data-screen="model.html"]'), '앞으로 온 B도 확인 전에는 열지 않는다').toBeNull();
+    expect(meCalls(view.calls)).toBe(base + 2);
+    await act(async () => ctl.held[0]!(ok(f)));
+    await flush();
+    expect(document.querySelector('[data-screen="model.html"]')).toBeNull();
+    await act(async () => ctl.held[1]!(ok(f)));
+    await waitFor(() => expect(document.querySelector('[data-screen="model.html"]')).not.toBeNull());
+  });
+
+  it('[BH-_shell-059][TP113F-01] 연속 이동 A → B → C — C에 들어오기 전에 시작한 B 확인의 성공으로 C를 열지 않는다', async () => {
+    const f = fakeAuth(meOf('tda'));
+    const { ctl, responder } = heldMe(f);
+    const view = renderApp('/dictionary', responder);
+    expect(await screen.findByRole('heading', { name: '표준 사전 통합 검색' })).toBeTruthy();
+    const base = meCalls(view.calls);
+    ctl.hold = true;
+    await view.go('/model');
+    await view.go('/approvals');
+    await flush();
+    expect(meCalls(view.calls), '경로에 들어올 때마다 요청 1건').toBe(base + 2);
+    await act(async () => ctl.held[0]!(ok(f)));
+    await flush();
+    expect(document.querySelector('[data-screen="approvals.html"]'), 'B 확인의 늦은 성공으로 C가 열리면 안 된다').toBeNull();
+    expect(document.querySelector('[data-screen="model.html"]')).toBeNull();
+    await act(async () => ctl.held[1]!(ok(f)));
+    await waitFor(() => expect(document.querySelector('[data-screen="approvals.html"]')).not.toBeNull());
+    expect(meCalls(view.calls)).toBe(base + 2);
+  });
+
+  it('[BH-_shell-059][TP113F-01] 연속 이동 A → B → C — B 확인은 성공 · C 확인이 401이면 C를 그리지 않고 로그인으로', async () => {
+    const f = fakeAuth(meOf('tda'));
+    const { ctl, responder } = heldMe(f);
+    const view = renderApp('/dictionary', responder);
+    expect(await screen.findByRole('heading', { name: '표준 사전 통합 검색' })).toBeTruthy();
+    ctl.hold = true;
+    const seen: string[] = [];
+    const mo = new MutationObserver(() => {
+      if (document.querySelector('[data-screen="approvals.html"]')) seen.push('approvals');
+    });
+    mo.observe(document.body, { childList: true, subtree: true });
+    await view.go('/model');
+    await view.go('/approvals');
+    await act(async () => ctl.held[0]!(ok(f)));
+    await flush();
+    await act(async () => ctl.held[1]!(revoked));
+    await waitFor(() => expect(location()).toBe('/login?from=%2Fapprovals&revoked=1'));
+    mo.disconnect();
+    expect(seen).toEqual([]);
+  });
+
+  it('[BH-_shell-059][TP113F-02] 이동 때 확인이 500으로 실패 → 오류 화면 [다시 시도] — 캐시에 남은 오류가 아니라 이번 요청 결과로 판정해 한 번에 복구', async () => {
+    const f = fakeAuth(meOf('tda'));
+    const view = renderApp('/dictionary', f.responder);
+    expect(await screen.findByRole('heading', { name: '표준 사전 통합 검색' })).toBeTruthy();
+    f.state.meError = { status: 500, body: { code: 'internal', message: 'x' } };
+    await view.go('/model');
+    await waitFor(() => expect(location()).toBe('/error?code=500&from=%2Fmodel'));
+    const retry = await screen.findByRole('link', { name: '다시 시도' });
+    f.state.meError = null;
+    const seen: string[] = [];
+    const mo = new MutationObserver(() => seen.push(location() ?? ''));
+    mo.observe(screen.getByTestId('location'), { childList: true, subtree: true, characterData: true });
+    fireEvent.click(retry);
+    await waitFor(() => expect(document.querySelector('[data-screen="model.html"]')).not.toBeNull());
+    await flush();
+    mo.disconnect();
+    expect(location()).toBe('/model');
+    expect(seen.filter((x) => x.startsWith('/error')), '새 응답 전에 오류 화면으로 되돌아가면 안 된다').toEqual([]);
+  });
+
+  it('[BH-_shell-059][TP113F-02] 이동 때 네트워크 오류 → [다시 시도] — 한 번에 복구', async () => {
+    const f = fakeAuth(meOf('tda'));
+    let down = false;
+    const responder: Responder = (url, init) => {
+      if (down && url.endsWith('/api/v1/auth/me')) throw new TypeError('Failed to fetch');
+      return f.responder(url, init);
+    };
+    const view = renderApp('/dictionary', responder);
+    expect(await screen.findByRole('heading', { name: '표준 사전 통합 검색' })).toBeTruthy();
+    down = true;
+    await view.go('/model');
+    await waitFor(() => expect(location()).toBe('/error?code=500&from=%2Fmodel'));
+    down = false;
+    fireEvent.click(await screen.findByRole('link', { name: '다시 시도' }));
+    await waitFor(() => expect(document.querySelector('[data-screen="model.html"]')).not.toBeNull());
+    await flush();
+    expect(location()).toBe('/model');
+  });
+
+  it('[BH-_shell-059][TP113F-03] 확인이 늦으면 본문 자리에 스켈레톤(목업 skel-ov) — 짧은 확인에서는 보이지 않는다(150ms 표시 지연)', async () => {
+    const f = fakeAuth(meOf('tda'));
+    const { ctl, responder } = heldMe(f);
+    const view = renderApp('/dictionary', responder);
+    expect(await screen.findByRole('heading', { name: '표준 사전 통합 검색' })).toBeTruthy();
+    // 짧은 확인 — 스켈레톤이 한 번도 그려지지 않는다(깜빡임 없음)
+    let flashed = false;
+    const mo = new MutationObserver(() => {
+      if (document.querySelector('#content .skel-ov')) flashed = true;
+    });
+    mo.observe(document.body, { childList: true, subtree: true });
+    await view.go('/model');
+    await waitFor(() => expect(document.querySelector('[data-screen="model.html"]')).not.toBeNull());
+    mo.disconnect();
+    expect(flashed, '짧은 확인에서 스켈레톤이 깜빡이면 안 된다').toBe(false);
+    // 늦은 확인 — 표시 지연 뒤 스켈레톤, 셸(메뉴)은 그대로
+    ctl.hold = true;
+    await view.go('/approvals');
+    expect(document.querySelector('#content .skel-ov')).toBeNull();
+    await waitFor(() => expect(document.querySelector('#content .skel-ov')).not.toBeNull(), { timeout: 1000 });
+    const ov = document.querySelector('#content .skel-ov')!;
+    expect(ov.getAttribute('aria-hidden')).toBe('true');
+    expect(ov.querySelectorAll('.skel-r').length).toBe(6);
+    expect(ov.closest('[aria-busy="true"]')).not.toBeNull();
+    expect(screen.getByRole('navigation')).toBeTruthy();
+    expect(document.querySelector('[data-screen="approvals.html"]')).toBeNull();
+    await act(async () => ctl.held[0]!(ok(f)));
+    await waitFor(() => expect(document.querySelector('[data-screen="approvals.html"]')).not.toBeNull());
+    expect(document.querySelector('#content .skel-ov')).toBeNull();
   });
 });

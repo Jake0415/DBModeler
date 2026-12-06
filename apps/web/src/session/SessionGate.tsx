@@ -7,11 +7,13 @@
  * - 403 → /error?code=403 — 역할을 추측해 need를 만들지 않고, 서버 문구(domain code일 때만)를 이유 줄로 넘긴다(navigation state)
  * - 그 밖(500 · 503 · 네트워크 · 모르는 응답) → /error?code=500&from=<온 곳>
  * 온 곳은 session/returnTo로 검사한 앱 내부 경로만 붙인다(F-148).
- * 앱 안 이동(BH-_shell-059 · 목업 app.js 77줄 ‘화면을 열면 바로 이동’): 경로(pathname)가 바뀌면 나를 서버에 다시 묻고, 답이 올 때까지
- * 셸 본문을 비워 둔다(새 화면 내용을 먼저 그리지 않음) — 401 SESSION_REVOKED면 위 갈래대로 /login?revoked=1.
- * 같은 경로의 검색 · 해시(화면 안 탭) · 다시 그리기는 다시 묻지 않는다 → 화면을 바꿀 때마다 나 요청 1건.
+ * 앱 안 이동(BH-_shell-059 · 목업 app.js 77줄 ‘화면을 열면 바로 이동’): 경로(pathname)가 바뀔 때마다 ‘들어옴’ 번호를 하나 올리고,
+ * 그 들어옴 뒤에 시작한 나 요청의 답으로만 본문을 연다(TP113F-01 — 뒤로 · 앞으로 돌아온 경로도 새 들어옴, 앞 경로에서 시작한 요청은
+ * 취소하고 새로 묻는다 → 늦게 온 이전 응답이 새 경로를 열지 않음). 답이 올 때까지 캐시에 남은 성공 · 오류로 판정하지 않는다(TP113F-02).
+ * 확인 중에는 셸 본문 자리에 스켈레톤(목업 skel-ov · 디자인 가이드 §6.8 로딩)을 150ms 뒤에 보인다(TP113F-03 — 짧은 확인에서 깜빡이지 않게).
+ * 401 SESSION_REVOKED면 위 갈래대로 /login?revoked=1. 같은 경로의 검색 · 해시(화면 안 탭) · 다시 그리기는 다시 묻지 않는다 → 화면을 바꿀 때마다 나 요청 1건.
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Navigate, useLocation } from 'react-router';
 import type { Me } from '@neodb/api-client';
@@ -49,26 +51,75 @@ export function useMe() {
   });
 }
 
+/** 확인 중 스켈레톤을 보이기 전 기다리는 시간 — 디자인 가이드 §7 움직임(패널 · 토스트 150ms)에 맞춤(로딩 지연 값은 가이드에 없음) */
+export const CHECK_SKELETON_DELAY_MS = 150;
+const SKEL_W = [40, 70, 55, 85, 60, 45];
+
+/** 세션 확인 중 본문 자리 — 목업 app.js 3925줄 목록 스켈레톤(skel-ov · 6줄 × 6칸)과 같은 모양, 표시 지연 뒤에만 그린다 */
+function CheckingBody() {
+  const [show, setShow] = useState(false);
+  useEffect(() => {
+    const t = setTimeout(() => setShow(true), CHECK_SKELETON_DELAY_MS);
+    return () => clearTimeout(t);
+  }, []);
+  return (
+    <div className="scroll" aria-busy="true" style={{ position: 'relative' }}>
+      {show && (
+        <div className="skel-ov" aria-hidden="true">
+          {SKEL_W.map((_, r) => (
+            <div key={r} className="skel-r">
+              {SKEL_W.map((__, c) => (
+                <span key={c} className="skel" style={{ width: `${SKEL_W[(r + c) % 6]}%` }} />
+              ))}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function SessionGate() {
   const q = useMe();
   const loc = useLocation();
-  // 서버에 나를 확인한 경로 — 처음 읽기(캐시 없음)는 그 읽기가 확인이다. 캐시로 들어왔으면(오류 화면에서 돌아옴 등) 한 번 묻는다
-  const [checked, setChecked] = useState<string | null>(() => (q.isPending ? loc.pathname : null));
-  const checking = checked !== loc.pathname;
+  // 들어옴 번호 — 경로(pathname)가 바뀔 때마다 하나 올린다(같은 경로로 돌아와도 새 들어옴). 렌더 중 이전 값과 비교해 맞춘다
+  const [entry, setEntry] = useState({ path: loc.pathname, n: 0 });
+  let n = entry.n;
+  if (entry.path !== loc.pathname) {
+    n = entry.n + 1;
+    setEntry({ path: loc.pathname, n });
+  }
+  // 서버 답을 받은 들어옴 — 처음 읽기(캐시 없음)는 이 들어옴에 시작한 읽기라 그 답이 확인이다. 캐시로 들어왔으면(오류 화면에서 돌아옴 등) 새로 묻는다
+  const [checked, setChecked] = useState<number>(() => (q.isPending ? 0 : -1));
+  // 요청을 시작한 들어옴 — StrictMode가 효과를 다시 돌려도 같은 들어옴이면 그 요청을 같이 기다린다(요청 하나 더 만들지 않음)
+  const started = useRef<number>(q.isPending ? 0 : -1);
+  const checking = checked !== n;
   const { refetch } = q;
   useEffect(() => {
     if (!checking) return;
     let live = true;
-    const path = loc.pathname;
-    // 이미 읽는 중이면 그 읽기를 같이 기다린다(요청을 하나 더 만들지 않음)
-    void refetch({ cancelRefetch: false }).finally(() => {
-      if (live) setChecked(path);
+    const fresh = started.current !== n;
+    started.current = n;
+    // 새 들어옴이면 앞 경로에서 시작한 요청을 취소하고 새로 묻는다(cancelRefetch) — 그 늦은 답은 버려진다
+    void refetch({ cancelRefetch: fresh }).finally(() => {
+      if (live) setChecked(n);
     });
     return () => {
       live = false;
     };
-  }, [checking, loc.pathname, refetch]);
+  }, [checking, n, refetch]);
   if (q.isPending) return <div id="app" className="bare" aria-busy="true" />;
+  if (checking) {
+    // 캐시에 남은 오류 · 변경 전용 세션으로 판정하지 않는다 — 이번 답을 기다린다. 셸을 그릴 수 있는 나(성공)만 셸 + 스켈레톤
+    if (!q.isSuccess || q.data.pwChangeRequired) return <div id="app" className="bare" aria-busy="true" />;
+    return (
+      <MeContext.Provider value={q.data}>
+        <Shell>
+          <CheckingBody />
+        </Shell>
+      </MeContext.Provider>
+    );
+  }
   const here = safeReturnTo(loc.pathname + loc.search + loc.hash);
   if (q.isError) {
     const e = q.error;
@@ -81,13 +132,7 @@ export function SessionGate() {
   if (q.data.pwChangeRequired) return <Navigate to={withFrom('/login', here)} replace state={exitState(null)} />;
   return (
     <MeContext.Provider value={q.data}>
-      {checking ? (
-        <Shell>
-          <div className="pad" aria-busy="true" />
-        </Shell>
-      ) : (
-        <Shell />
-      )}
+      <Shell />
     </MeContext.Provider>
   );
 }
