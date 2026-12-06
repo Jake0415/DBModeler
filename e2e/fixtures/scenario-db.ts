@@ -1,49 +1,32 @@
-// 시나리오 DB 초기화 fixture (T-P1-11 · T-P1-13 수정 1 · T-P1-13c)
-// - 파일 시작(beforeAll): 같은 DB를 다른 작업자가 쓰는지 확인(점유 표시) → TEMPLATE에서 다시 만든다 → 시드 계정 지문을 적어 둔다.
-// - 파일 끝(afterAll): 성공 · 중간 실패 모두 다시 만들어 시드 상태로 되돌리고, 지문이 시작 때와 같은지 확인한 뒤 점유를 푼다(TP113-03).
-// - 넘겨받기 확인(TP113-03 · 수정 2): 다음 파일이 자기 초기화 ‘전’ DB(iam.users · user_roles · user_systems 지문 · 계정 상태 · 임시 비밀번호 · 역할)를
-//   초기화 직후 시드와 비교한다 — 앞 파일 afterAll 의 결과를 그 파일과 따로 확인한다. 결과는 파일마다 붙는 시험
-//   ‘[TP113-03] 앞 시험 파일의 종료 정리 …’가 판정한다. 같은 실행(NEODB_E2E_RUN — playwright.config.ts)의 앞 파일이 있을 때만 비교한다.
-// - 확인용 강제 실패(관문 실행에는 쓰지 않음): NEODB_E2E_FAIL_AT=<파일 이름 일부>:<n> — 그 파일의 n번째 시험 뒤 afterEach 에서 일부러 실패시킨다
-//   (중간 실패에도 afterAll 이 시드로 되돌리는지 다음 파일의 넘겨받기 확인으로 본다).
-// - DB를 다시 만드는 시험은 playwright.config.ts 의 workers 1 프로젝트(chromium-db)에서만 돈다. 그래도 두 작업자가 겹치면
-//   조용히 깨지지 않게 ‘병렬 초기화 — 설정 확인’ 오류로 멈춘다(T-P1-13c 요구 2).
-import { readFileSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+// 시나리오 DB 초기화 fixture (T-P1-11 · T-P1-13 수정 1 ~ 3 · T-P1-13c)
+// - 파일 시작(beforeAll): 이 DB의 초기화 잠금을 잡는다(Postgres 세션 advisory lock — ./db-lock.ts, TP113-06) → TEMPLATE에서 다시 만든다
+//   → 시드 계정 지문을 적어 둔다. 잠금은 파일 끝(afterAll)까지 쥔다 — 같은 DB를 다른 작업자가 겹쳐 쓰면 ‘병렬 초기화 — 설정 확인’으로 멈춘다.
+// - 파일 끝(afterAll, TP113-03 수정 3): 성공 · 중간 실패 모두 시드로 되돌린 뒤(restoreSeed) **스스로** 지금 DB 지문을 시작 때 시드와 비교하고
+//   다르면 던진다(Playwright 가 afterAll 오류를 실패로 보고한다). 실행 끝에는 globalTeardown(./seed-teardown.ts)이 DB 를 TEMPLATE 과 한 번 더 비교한다.
+// - 확인용 강제 실패(로컬 확인 실행 전용 — 관문 실행은 playwright.config.ts 가 시작 전에 거부, ./e2e-guard.ts):
+//   NEODB_E2E_FAIL_AT=<파일 이름 일부>:<시험 제목 일부> — 그 시험이 끝난 뒤 afterEach 에서 일부러 실패시킨다(본문 정리 전에 끊긴 중간 실패).
+// - DB를 다시 만드는 시험은 playwright.config.ts 의 workers 1 프로젝트(chromium-db)에서만 돈다(T-P1-13c 요구 1 · 2).
+import { readFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { parseEnv } from 'node:util';
-import { expect, test } from '@playwright/test';
+import { test } from '@playwright/test';
 import pg from 'pg';
-import { claimDb, releaseDb } from './db-claim';
+import { acquireDbLock, type DbLock } from './db-lock';
 
 const ROOT = resolve(__dirname, '../..');
 
-function databaseUrl(): string {
+/** 이 체크아웃의 시나리오 DB 주소(.env DATABASE_URL — 환경 값이 먼저) */
+export function databaseUrl(): string {
   const url = process.env.DATABASE_URL ?? parseEnv(readFileSync(join(ROOT, '.env'), 'utf8')).DATABASE_URL;
   if (!url) throw new Error('.env에 DATABASE_URL이 필요합니다.');
   return url;
 }
-const dbName = (url: string) => decodeURIComponent(new URL(url).pathname.slice(1));
-
-// ── 점유 표시: 이 DB를 지금 어느 작업자(프로세스)가 쓰는지 — 원자적 게시 · 거두기는 ./db-claim.ts(TP113-06) ──
-const lockPath = () => join(tmpdir(), `neodb-scenario-db-${dbName(databaseUrl())}.lock`);
-export const claimScenarioDb = (file: string, waitMs = 15_000) => claimDb({ lockFile: lockPath(), file, waitMs, db: dbName(databaseUrl()) });
-export const releaseScenarioDb = () => releaseDb(lockPath());
-
-// ── 넘겨받기 기록: 이 DB를 마지막으로 쓴 파일과 그 파일의 종료 정리 단계(같은 실행 안에서만 비교) ──
-interface Handoff { run: string; file: string; phase: 'started' | 'restored'; at: string }
-const handoffPath = () => join(tmpdir(), `neodb-scenario-db-${dbName(databaseUrl())}.handoff.json`);
-function readHandoff(): Handoff | null {
-  try {
-    return JSON.parse(readFileSync(handoffPath(), 'utf8')) as Handoff;
-  } catch {
-    return null;
-  }
-}
-function writeHandoff(file: string, phase: Handoff['phase']): void {
-  const run = process.env.NEODB_E2E_RUN;
-  if (!run) return;
-  writeFileSync(handoffPath(), JSON.stringify({ run, file: basename(file), phase, at: new Date().toISOString() } satisfies Handoff));
+export const dbName = (url: string) => decodeURIComponent(new URL(url).pathname.slice(1));
+/** 같은 서버 · 계정으로 다른 DB 주소 */
+export function urlForDb(url: string, db: string): string {
+  const u = new URL(url);
+  u.pathname = `/${encodeURIComponent(db)}`;
+  return u.toString();
 }
 
 // ── 시드 계정 지문: 계정 · 역할 · 담당 시스템 표 전체(세션 · 감사 기록은 뺀다) ──
@@ -56,9 +39,9 @@ const FINGERPRINT_SQL = `
 export interface SeedAccount { id: string; status: string; pwTemp: boolean; roles: string[] }
 export interface SeedState { fingerprint: string; accounts: Record<string, SeedAccount> }
 
-/** 지금 DB의 시드 계정 상태 — 지문 + 계정별 요약(상태 · 임시 비밀번호 · 역할) */
-export async function readSeedState(): Promise<SeedState> {
-  const c = new pg.Client({ connectionString: databaseUrl() });
+/** 그 DB(기본 = 시나리오 DB)의 시드 계정 상태 — 지문 + 계정별 요약(상태 · 임시 비밀번호 · 역할) */
+export async function readSeedState(url = databaseUrl()): Promise<SeedState> {
+  const c = new pg.Client({ connectionString: url });
   await c.connect();
   try {
     const fp = (await c.query<{ fp: string }>(FINGERPRINT_SQL)).rows[0].fp;
@@ -74,97 +57,74 @@ export async function readSeedState(): Promise<SeedState> {
   }
 }
 
+/** 시드와 다른 계정 요약(상태 · 임시 비밀번호 · 역할) — 실패 문구용 */
+export function seedDiff(now: SeedState, seed: SeedState): string[] {
+  const ids = [...new Set([...Object.keys(now.accounts), ...Object.keys(seed.accounts)])].sort();
+  const out: string[] = [];
+  for (const id of ids) {
+    const a = now.accounts[id], b = seed.accounts[id];
+    if (JSON.stringify(a) !== JSON.stringify(b)) out.push(`${id}: ${JSON.stringify(a ?? null)} ≠ 시드 ${JSON.stringify(b ?? null)}`);
+  }
+  return out;
+}
+
+/** 지금 상태가 시드와 다르면 던진다 — 지문 · 계정 요약 */
+export function assertSeed(label: string, now: SeedState, seed: SeedState): void {
+  if (now.fingerprint === seed.fingerprint) return;
+  throw new Error(`${label}: 시드 계정 지문이 다르다(${now.fingerprint} ≠ 시드 ${seed.fingerprint}) — ${seedDiff(now, seed).join(' / ') || '계정 요약은 같고 지문만 다름'}`);
+}
+
 async function resetDb(): Promise<void> {
   const { resetScenarioDb } = await import('../../scripts/e2e-db-reset-lib.mjs');
   await resetScenarioDb();
 }
 
 let seedAtStart: SeedState | null = null;
+let lock: DbLock | null = null;
 /** 파일 시작 때(초기화 직후) 적어 둔 시드 상태 */
 export const seedState = (): SeedState => {
   if (!seedAtStart) throw new Error('resetScenarioBeforeAll()을 먼저 등록한다');
   return seedAtStart;
 };
 
-/** 시드 상태로 되돌리고(TEMPLATE에서 다시 만들기) 시작 때 지문과 같은지 확인한다 — 다르면 던진다. 종료 정리와 정리 시험이 같이 쓴다. */
+/** 시드 상태로 되돌리고(TEMPLATE에서 다시 만들기) 시작 때 지문과 같은지 확인한다 — 다르면 던진다. 종료 정리와 시나리오 본문이 같이 쓴다. */
 export async function restoreSeed(): Promise<SeedState> {
   await resetDb();
   const now = await readSeedState();
-  const start = seedState();
-  if (now.fingerprint !== start.fingerprint) {
-    throw new Error(`종료 정리 뒤 시드 계정 지문이 시작 때와 다르다(${now.fingerprint} ≠ ${start.fingerprint}) — 다음 시험 파일이 초기 상태를 받지 못한다`);
-  }
+  assertSeed('시드로 되돌린 뒤', now, seedState());
   return now;
-}
-
-export interface HandoffCheck {
-  /** 같은 실행의 앞 파일 — 없으면 이 실행의 첫 파일 */
-  prev: Handoff | null;
-  /** 이 파일이 초기화하기 전 DB */
-  before: SeedState;
-  /** 초기화 직후(시드) */
-  seed: SeedState;
-}
-let handoff: HandoffCheck | null = null;
-
-/** 시드와 다른 계정 요약(상태 · 임시 비밀번호 · 역할) — 실패 문구용 */
-export function seedDiff(before: SeedState, seed: SeedState): string[] {
-  const ids = [...new Set([...Object.keys(before.accounts), ...Object.keys(seed.accounts)])].sort();
-  const out: string[] = [];
-  for (const id of ids) {
-    const a = before.accounts[id], b = seed.accounts[id];
-    if (JSON.stringify(a) !== JSON.stringify(b)) out.push(`${id}: ${JSON.stringify(a ?? null)} ≠ 시드 ${JSON.stringify(b ?? null)}`);
-  }
-  return out;
 }
 
 // 시나리오 파일 맨 위에서 한 번 등록한다. 시작 · 끝 모두 DB를 다시 만든다(같은 DB를 쓰는 묶음은 workers 1 프로젝트에서 차례로).
 export function resetScenarioBeforeAll(): void {
   test.beforeAll('시나리오 DB를 시드 TEMPLATE에서 복원', async ({}, info) => {
-    await claimScenarioDb(info.file);
-    const last = readHandoff();
-    const prev = last && last.run === process.env.NEODB_E2E_RUN ? last : null;
-    const before = await readSeedState(); // 이 파일의 초기화 전 — 앞 파일 afterAll 이 남긴 상태
+    seedAtStart = null;
+    const url = databaseUrl();
+    lock ??= await acquireDbLock({ url, db: dbName(url), owner: basename(info.file) });
     await resetDb();
     seedAtStart = await readSeedState();
-    handoff = { prev, before, seed: seedAtStart };
-    writeHandoff(info.file, 'started');
-  });
-
-  // TP113-03: 앞 파일의 afterAll 결과를 이 파일에서 따로 확인한다(앞 파일이 성공했든 중간에 실패했든).
-  test('[TP113-03][T-P1-13c] 앞 시험 파일의 종료 정리(afterAll) 결과: 이 파일이 초기화하기 전 DB가 시드와 같다(계정 지문 · 상태 · 임시 비밀번호 · 역할)', async ({}, info) => {
-    expect(handoff, 'beforeAll 이 넘겨받기 상태를 적지 않았다').not.toBeNull();
-    const { prev, before, seed } = handoff!;
-    if (!prev) {
-      info.annotations.push({ type: '넘겨받기', description: '이 실행에서 이 DB를 쓴 앞 파일 없음(첫 파일 또는 단독 실행) — 비교하지 않음' });
-      expect(process.env.NEODB_E2E_RUN, 'playwright.config.ts 가 실행 표시(NEODB_E2E_RUN)를 둔다').toBeTruthy();
-      return;
-    }
-    info.annotations.push({ type: '넘겨받기', description: `앞 파일 ${prev.file} · 종료 정리 단계 ${prev.phase}` });
-    const label = `앞 파일 ${prev.file}(종료 정리 단계 ${prev.phase})이 남긴 DB가 시드와 다르다 — ${seedDiff(before, seed).join(' / ') || '계정 요약은 같고 지문만 다름'}`;
-    expect(before.fingerprint, label).toBe(seed.fingerprint);
-    expect(before.accounts, label).toEqual(seed.accounts);
   });
 
   const failAt = process.env.NEODB_E2E_FAIL_AT;
   if (failAt) {
-    let n = 0;
+    const cut = failAt.indexOf(':');
+    const [file, title] = cut < 0 ? [failAt, ''] : [failAt.slice(0, cut), failAt.slice(cut + 1)];
     test.afterEach('확인용 강제 실패(NEODB_E2E_FAIL_AT)', async ({}, info) => {
-      const [name = '', at] = failAt.split(':');
-      if (!basename(info.file).includes(name)) return;
-      n += 1;
-      if (n === Number(at)) throw new Error(`확인용 강제 실패: ${basename(info.file)} ${n}번째 시험 뒤(NEODB_E2E_FAIL_AT=${failAt}) — 관문 실행에는 쓰지 않는다`);
+      if (!title || !basename(info.file).includes(file) || !info.title.includes(title)) return;
+      throw new Error(`확인용 강제 실패: ${basename(info.file)} ‘${info.title}’ 뒤(NEODB_E2E_FAIL_AT=${failAt}) — 관문 실행에서는 거부된다`);
     });
   }
 
-  test.afterAll('종료 정리 — 시드 계정 상태로 되돌림', async ({}, info) => {
+  test.afterAll('종료 정리 — 시드 계정 상태로 되돌리고 스스로 확인', async () => {
     try {
-      if (seedAtStart) {
-        await restoreSeed();
-        writeHandoff(info.file, 'restored');
-      }
+      if (!seedAtStart) return; // 시작 초기화가 실패했다 — 그 오류가 이미 보고됐다
+      await restoreSeed();
+      // 되돌림과 따로: 이 파일이 다음 파일 · 실행 끝에 넘기는 DB 가 시드와 같은지 스스로 본다(다르면 afterAll 실패)
+      assertSeed('종료 정리(afterAll) 뒤 DB', await readSeedState(), seedAtStart);
     } finally {
-      releaseScenarioDb();
+      const l = lock;
+      lock = null;
+      await l?.release();
     }
   });
 }

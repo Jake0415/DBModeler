@@ -4,20 +4,20 @@
 //   (process.loadEnvFile 은 있는 값을 덮지 않는다). worktree 는 scripts/worktree-env.ps1 이 .env 에 포트를 배정한다.
 // - 서버: 다른 worktree · 다른 서버를 시험하지 않게 기존 서버를 재사용하지 않는다. E2E_REUSE_SERVER=1 일 때만 재사용.
 // - 불안정은 감추지 않는다(retries 0 — 계획 §5). 실패 때만 스크린샷 · trace 를 남긴다(계획 §6-1).
-import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { defineConfig, devices } from '@playwright/test';
 // 보고기: list + json, NEODB_ALLURE_RESULTS 가 있을 때만(trace:test) allure-playwright 를 더한다(T-P1-11c — 단위 시험은 scripts/test/trace-playwright.test.ts)
 import { ciServerEnv, playwrightReporters } from './scripts/playwright-reporters.mjs';
+// 관문 실행 막기(TP113-08): 확인용 강제 실패 변수(NEODB_E2E_FAIL_AT)가 CI · ci:e2e · trace:test · test:record 실행에 있으면 시작 전에 거부
+import { gateRunProblems } from './e2e/fixtures/e2e-guard';
 
 // 루트 package.json 에 type: module 이 없어 Playwright 가 이 파일을 CommonJS 로 읽는다 — import.meta 대신 __dirname
 const envFile = join(__dirname, '.env');
 if (typeof process.loadEnvFile === 'function' && existsSync(envFile)) process.loadEnvFile(envFile);
 
-// 실행 표시(TP113-03): 한 번의 실행 안에서 앞 파일의 종료 정리를 다음 파일이 확인한다(e2e/fixtures/scenario-db.ts 넘겨받기).
-// 작업자는 실행기 환경을 물려받으므로 실행기에서 한 번만 정한다(??= — 작업자가 설정을 다시 읽어도 같은 값).
-process.env.NEODB_E2E_RUN ??= randomUUID();
+const gateProblems = gateRunProblems(process.env);
+if (gateProblems.length) throw new Error(`Playwright 시작 거부 — ${gateProblems.join(' / ')}`);
 
 const webPort = Number(process.env.WEB_PORT || 5173);
 const apiPort = Number(process.env.API_PORT || 4310);
@@ -26,7 +26,8 @@ const reuseExistingServer = process.env.E2E_REUSE_SERVER === '1';
 const serverTimeout = 240_000;
 // DB를 다시 만드는 시험(e2e/fixtures/scenario-db.ts 의 resetScenarioBeforeAll — 시드 TEMPLATE에서 worktree DB를 DROP · CREATE)이 있는 폴더(T-P1-13c).
 // 이 폴더의 파일은 프로젝트 chromium-db(workers 1)에서 차례로 돈다 — 새 시나리오 · 권한 감사 파일은 폴더만 맞으면 따라온다.
-// 그 밖(DB를 다시 만들지 않는 시험 — 연기 · 뒤의 states 등)은 프로젝트 chromium 에서 병렬 그대로. 겹치면 fixture 가 ‘병렬 초기화 — 설정 확인’으로 멈춘다.
+// 그 밖(DB를 다시 만들지 않는 시험 — 연기 · 뒤의 states 등)은 프로젝트 chromium 에서 병렬 그대로. 겹치면 fixture 가 DB 잠금(Postgres advisory lock —
+// e2e/fixtures/db-lock.ts)을 못 잡아 ‘병렬 초기화 — 설정 확인: chromium-db 프로젝트 workers 1’로 멈춘다(TP113-06).
 const DB_RESET_DIRS = ['auth', 'scenarios', 'rbac'];
 const dbResetFiles = DB_RESET_DIRS.map((d) => `**/e2e/${d}/**/*.spec.ts`);
 // 목업 기준 스크린샷(저장소 제외) — 시험이 아니다. 도우미 파일은 .spec. · .test. 이름을 쓰지 않는다(F-080).
@@ -38,6 +39,8 @@ export default defineConfig({
   testMatch: '**/*.spec.ts',
   testIgnore: baseIgnore,
   forbidOnly: true,
+  // 실행 끝 시드 확인(TP113-03): 모든 작업자가 끝난 뒤 시나리오 DB 가 TEMPLATE(시드)과 같은지 — 다르면 전역 오류(결과 JSON errors · ci:e2e ‘전역 오류’)
+  globalTeardown: './e2e/fixtures/seed-teardown.ts',
   retries: 0,
   reporter: playwrightReporters(process.env),
   use: {

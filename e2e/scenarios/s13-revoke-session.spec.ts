@@ -266,8 +266,10 @@ test.describe('앱 안 이동: 회수 · 중지 직후 열린 창에서 메뉴 �
   });
 });
 
-// 종료 정리(TP113-03): afterAll 과 같은 정리 함수로 되돌리고, 다음 파일이 받을 tmod 상태가 시드와 같은지 본다.
+// 종료 정리(TP113-03): afterAll 과 같은 정리 함수로 되돌리고, 다음 파일이 받을 tmod 상태가 시드와 같은지 본다(afterAll 은 따로 스스로 확인한다).
 test('[S-13] 종료 정리: tmod를 중지 · 회수한 상태에서 시드로 되돌리면 활성 · 모델러 · 계정 지문이 시작 때와 같다(다음 파일이 받는 상태)', async ({ browser, baseURL }) => {
+  // 앞 시험(앱 안 이동 — tmod 중지로 끝남)의 남은 상태와 무관하게 시드에서 시작한다
+  await restoreSeed();
   const { adm, mod } = await openWindows(browser, baseURL);
   try {
     await adm.locator('#uf-viewonly').check();
