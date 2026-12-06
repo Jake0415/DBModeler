@@ -47,12 +47,20 @@ const statusOf = (err: unknown): number | undefined => {
 };
 
 /**
- * 어떤 예외든 domain 오류 응답 하나로(F-138) — AppError는 그대로, 나머지는:
+ * 어떤 예외든 domain 오류 응답 하나로(F-138) — AppError는 코드 · 문구 그대로(5xx면 아래 요청 ID만 더한다), 나머지는:
  * Fastify 본문 해석 오류(FST_ERR_CTP_*) · Nest 예외(없는 경로 404 등) · 그 밖의 4xx는 상태에 맞는 domain 코드,
  * 처리하지 못한 예외는 500 SERVER_INTERNAL — 본문에는 아무 원인도 넣지 않고, 서버 로그에는 허용한 메타데이터만(errorLogLine) 남긴다.
  */
 export function toDomainError(err: unknown, log?: Pick<Logger, 'error'>, ctx?: ErrorLogCtx): { status: number; body: ApiError & { requestId?: string } } {
-  if (err instanceof AppError) return { status: err.getStatus(), body: err.getResponse() as ApiError };
+  if (err instanceof AppError) {
+    const status = err.getStatus();
+    const body = err.getResponse() as ApiError;
+    if (status < 500) return { status, body };
+    // 5xx AppError(감사 실패 500 SERVER_AUDIT_FAILED · 준비 점검 503 SERVER_UNAVAILABLE 등, TP116F-01) — 로그 한 줄(코드 · 요청 id · 경로) + 본문 요청 ID.
+    // 원본 응답 객체는 예외 인스턴스에 붙어 있어 고치지 않고 복사한다
+    log?.error([`${status} code=${body.code}`, ctx?.reqId && `reqId=${ctx.reqId}`, ctx?.path && `path=${ctx.path}`].filter(Boolean).join(' '));
+    return { status, body: withRequestId({ ...body }, ctx) };
+  }
   const status = statusOf(err);
   const reason = status === undefined ? undefined : REASON_BY_STATUS[status];
   if (status !== undefined && reason) return { status, body: apiError('VALIDATION_MALFORMED', undefined, { detail: { reason } }) };
@@ -60,10 +68,13 @@ export function toDomainError(err: unknown, log?: Pick<Logger, 'error'>, ctx?: E
   // 깨진 JSON · 빈 JSON 본문(Fastify FST_ERR_CTP_*) 등 요청 쪽 잘못 — 상태는 그대로, 코드는 요청 형식 오류
   if (status !== undefined && status >= 400 && status < 500) return { status, body: apiError('VALIDATION_MALFORMED') };
   log?.error(errorLogLine(err, ctx));
-  // 5xx 본문에만 요청 ID(T-P1-16f) — 오류 화면의 ‘오류 ID’ · 문의용. 4xx는 기존 계약 그대로(헤더 X-Request-Id로만)
-  const body: ApiError & { requestId?: string } = apiError('SERVER_INTERNAL');
+  return { status: 500, body: withRequestId(apiError('SERVER_INTERNAL'), ctx) };
+}
+
+/** 5xx 본문에만 요청 ID(T-P1-16f · TP116F-01) — 오류 화면의 ‘오류 ID’ · 문의용, 응답 머리 X-Request-Id와 같은 값. 4xx는 기존 계약 그대로(머리로만) */
+function withRequestId(body: ApiError & { requestId?: string }, ctx?: ErrorLogCtx): ApiError & { requestId?: string } {
   if (ctx?.reqId) body.requestId = ctx.reqId;
-  return { status: 500, body };
+  return body;
 }
 
 /** 전역 예외 필터 — APP_FILTER로 등록(app.module.ts). 가드 · 컨트롤러 · 본문 해석 · 없는 경로 모두 여기를 지난다 */

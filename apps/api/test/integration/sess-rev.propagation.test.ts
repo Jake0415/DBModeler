@@ -322,7 +322,8 @@ describe('통합: 세션 회수 전파 — 인스턴스 두 개', () => {
     await until(() => B.revs.status().state === 'reconnecting', 'B 수신 연결 끊김 감지');
     const down = await B.call('GET', '/readyz');
     expect(down.status).toBe(503);
-    expect(down.body).toEqual(apiError('SERVER_UNAVAILABLE'));
+    expect(down.headers['x-request-id']).toBeTruthy();
+    expect(down.body).toEqual({ ...apiError('SERVER_UNAVAILABLE'), requestId: down.headers['x-request-id'] }); // 5xx 본문 요청 ID = 머리(TP116F-01)
     expect((await B.call('GET', '/healthz')).body).toEqual({ ok: true });
     const blind = await B.me(c); // 유효한 세션이지만 DB로 확인할 수 없다 — 메모리만 믿고 통과시키지 않는다
     expect(blind.status).toBe(500);

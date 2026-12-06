@@ -4,7 +4,9 @@ import { APP_FILTER, NestFactory } from '@nestjs/core';
 import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { Logger } from '@nestjs/common';
+import { apiError } from '@neodb/domain';
 import { DomainErrorFilter, toDomainError } from '../src/common/error.filter.js';
+import { fail } from '../src/common/errors.js';
 import { REQUEST_ID, newRequestId, requestIdOf } from '../src/common/request-id.js';
 import { configureApp } from '../src/openapi/routes.js';
 import { adapterOptions } from '../src/trust-proxy.js';
@@ -35,6 +37,27 @@ describe('[T-P1-16f] 오류 본문의 requestId — 5xx에만', () => {
     expect(r.status).toBe(500);
     expect(r.body).toMatchObject({ code: 'SERVER_INTERNAL', requestId: 'E-20261206-0A1B2C3D' });
     expect(JSON.stringify(r.body)).not.toMatch(/secret|stack/);
+  });
+  it('[TP116F-01] 5xx AppError(감사 실패 500 · 준비 점검 503)도 본문 requestId + 오류 로그 reqId — 코드 · 문구는 그대로', () => {
+    for (const [code, params] of [['SERVER_AUDIT_FAILED', { verb: '저장하지' }], ['SERVER_UNAVAILABLE', undefined]] as const) {
+      const log = { error: vi.fn() };
+      const e = fail(code, params);
+      const r = toDomainError(e, log, { reqId: 'E-20261206-0A1B2C3D', path: '/readyz' });
+      expect(r.status).toBeGreaterThanOrEqual(500);
+      expect(r).toEqual({ status: e.getStatus(), body: { ...apiError(code, params), requestId: 'E-20261206-0A1B2C3D' } });
+      expect(log.error).toHaveBeenCalledTimes(1);
+      const line = String(log.error.mock.calls[0]![0]);
+      expect(line).toContain('reqId=E-20261206-0A1B2C3D');
+      expect(line).toContain(`code=${code}`);
+      expect(line.startsWith(String(e.getStatus()))).toBe(true);
+      // AppError의 원본 응답 객체는 바꾸지 않는다(다음 요청에 이전 요청 ID가 새지 않게)
+      expect(e.getResponse()).not.toHaveProperty('requestId');
+    }
+  });
+  it('[TP116F-01] 4xx AppError는 본문 · 로그 그대로', () => {
+    const log = { error: vi.fn() };
+    expect(toDomainError(fail('NOT_FOUND'), log, { reqId: 'E-20261206-0A1B2C3D' })).toEqual({ status: 404, body: apiError('NOT_FOUND') });
+    expect(log.error).not.toHaveBeenCalled();
   });
   it('4xx 본문에는 싣지 않는다(헤더로만) — 기존 오류 계약 그대로', () => {
     expect(toDomainError(new NotFoundException(), undefined, { reqId: 'E-20261206-0A1B2C3D' }).body).not.toHaveProperty('requestId');
