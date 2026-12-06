@@ -14,7 +14,7 @@ import { join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from './prod-lib.mjs';
 import { GRYPE_DB_VOLUME, readScanResults, realExec, scanImageRefs } from './prod-run-lib.mjs';
-import { judgeScans, makeExceptions, parseExceptions, scanExitCode, serializeExceptions, strictFromEnv } from './scan-verdict-lib.mjs';
+import { judgeScans, makeExceptions, scanInputProblem, parseExceptions, scanExitCode, serializeExceptions, strictFromEnv } from './scan-verdict-lib.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const today = new Date().toISOString().slice(0, 10);
@@ -30,30 +30,46 @@ try {
   const exFile = resolve(args.exceptions ?? join(root, 'infra', 'security', 'scan-exceptions.yaml'));
   const strict = args.strict || strictFromEnv(process.env);
 
+  // 스캔 입력 읽기 — 이 구간의 실패(이미지 조회 · 결과 파일 없음 · JSON 깨짐 · 목록 깨짐)는 모두 ‘미실행’(종료 2, TP118B-03)
   let scans = null;
+  let expected = null;
   let reason = '';
   let dir;
-  if (args.images) {
-    dir = resolve(args.out ?? join(root, 'dist', 'scan'));
-    const refs = args.images.split(',').map((x) => x.trim()).filter(Boolean);
-    const r = scanImageRefs({ exec: realExec, root, outDir: dir, refs, dbVolume: args['db-volume'], log: (m) => console.log(m) });
-    if (r.status === 'done') scans = r.scans; else reason = r.reason;
-    // 같은 결과를 다시 판정할 수 있게(--from <폴더>) prod-images와 같은 꼴의 images.json을 남긴다
-    writeFileSync(join(dir, 'images.json'), `${JSON.stringify({ schema: 1, generatedAt: new Date().toISOString(), refs, sbom: r.sbom, scan: r.status === 'done' ? { status: 'done', results: r.results } : { status: 'not-run', reason } }, null, 2)}
-`);
-  } else {
-    dir = resolve(args.from ?? join(root, 'dist', 'images'));
-    const manifest = join(dir, 'images.json');
-    if (!existsSync(manifest)) reason = `이미지 목록이 없습니다: ${manifest} — node scripts/prod-images.mjs --scan 또는 --images로 스캔합니다`;
-    else {
-      const m = JSON.parse(readFileSync(manifest, 'utf8'));
-      if (m.scan?.status !== 'done') reason = `images.json에 스캔 결과가 없습니다: ${m.scan?.reason ?? '알 수 없음'}`;
-      else scans = readScanResults(dir, m.scan);
+  try {
+    if (args.images) {
+      dir = resolve(args.out ?? join(root, 'dist', 'scan'));
+      const refs = args.images.split(',').map((x) => x.trim()).filter(Boolean);
+      expected = refs;
+      let r;
+      try {
+        r = scanImageRefs({ exec: realExec, root, outDir: dir, refs, dbVolume: args['db-volume'], log: (m) => console.log(m) });
+      } catch (e) {
+        r = { status: 'not-run', reason: `스캔 입력 실패: ${e.message}`, sbom: [] };
+      }
+      if (r.status === 'done') scans = r.scans; else reason = r.reason;
+      // 같은 결과를 다시 판정할 수 있게(--from <폴더>) prod-images와 같은 꼴의 images.json을 남긴다 — 조회 실패로 폴더가 아직 없어도 만든다
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, 'images.json'), `${JSON.stringify({ schema: 1, generatedAt: new Date().toISOString(), refs, sbom: r.sbom ?? [], scan: r.status === 'done' ? { status: 'done', results: r.results } : { status: 'not-run', reason } }, null, 2)}\n`);
+    } else {
+      dir = resolve(args.from ?? join(root, 'dist', 'images'));
+      const manifest = join(dir, 'images.json');
+      if (!existsSync(manifest)) reason = `이미지 목록이 없습니다: ${manifest} — node scripts/prod-images.mjs --scan 또는 --images로 스캔합니다`;
+      else {
+        const m = JSON.parse(readFileSync(manifest, 'utf8'));
+        // 선언한 대상: scan-images 결과는 refs, prod-images 결과는 images[].ref(없으면 sbom[].image) — 대상마다 결과 하나(TP118B-01)
+        expected = Array.isArray(m.refs) ? m.refs : Array.isArray(m.images) && m.images.length ? m.images.map((x) => x.ref) : Array.isArray(m.sbom) && m.sbom.length ? m.sbom.map((x) => x.image) : null;
+        if (m.scan?.status !== 'done') reason = `images.json에 스캔 결과가 없습니다: ${m.scan?.reason ?? '알 수 없음'}`;
+        else scans = readScanResults(dir, m.scan);
+      }
     }
+  } catch (e) {
+    scans = null;
+    reason = `스캔 입력 실패: ${e.message}`;
   }
 
   if (args['init-exceptions']) {
-    if (!scans) { console.error(`예외 파일을 만들 스캔 결과가 없습니다 — ${reason}`); process.exit(2); }
+    const bad = scans ? scanInputProblem(scans, expected) : reason;
+    if (bad) { console.error(`예외 파일을 만들 스캔 결과가 없습니다(미실행) — ${bad}`); process.exit(2); }
     const { exceptions, skipped } = makeExceptions(scans, { today });
     const header = [
       '이미지 스캔 예외 목록(D-019 · 인프라 03 I-04) — scripts/scan-verdict-lib.mjs가 읽는다.',
@@ -70,7 +86,7 @@ try {
   }
 
   const exceptions = existsSync(exFile) ? parseExceptions(readFileSync(exFile, 'utf8')) : [];
-  const v = judgeScans({ scans, exceptions, strict, today, reason });
+  const v = judgeScans({ scans, expected, exceptions, strict, today, reason });
   console.log(`판정 모드: ${v.mode === 'strict' ? '엄격(NEODB_SCAN_STRICT=1 — 고위험 0)' : '기본(예외 목록 + 고칠 수 있는 고위험 0)'} · 예외 ${exceptions.length}건(${rel(exFile)})`);
   for (const r of v.images) {
     console.log(`  ${r.ref}  고위험 ${r.highOrCritical} · 고칠 수 있음 ${r.fixable} · 예외 적용 ${r.excepted} · 예외 밖 Critical ${r.unexceptedCritical} · 예외 밖 High ${r.unexceptedHigh} · 만료 ${r.expired} · 고칠 판 생긴 예외 ${r.exceptionFixed}`);

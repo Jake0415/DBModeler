@@ -9,7 +9,8 @@ export const HIGH = ['High', 'Critical'];
 export const FIX_STATES = ['wont-fix', 'not-fixed'];
 export const EXCEPTION_MAX_DAYS = 90;
 export const BASE_REASON = '기반 이미지(Debian) 패키지 · 고칠 판 없음';
-const FIELDS = ['id', 'package', 'image', 'reason', 'fixState', 'expires'];
+// image = 저장소 전체 이름(태그 · 다이제스트 제외, 예: neodb/api), type = grype artifact.type(예: deb) — TP118B-02
+const FIELDS = ['id', 'package', 'type', 'image', 'reason', 'fixState', 'expires'];
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 /** 'neodb/api:0.1.0-b1' · 'reg/neodb/api@sha256:…' → 'api' (예외 파일의 image 칸) */
@@ -17,6 +18,32 @@ export function imageKey(ref) {
   const noDigest = String(ref).split('@')[0];
   const last = noDigest.split('/').at(-1);
   return last.split(':')[0];
+}
+
+/** 'reg:5000/neodb/api:1.0@sha256:…' → 'reg:5000/neodb/api' (예외 파일의 image 칸 — 저장소 전체 이름) */
+export function imageRepo(ref) {
+  const noDigest = String(ref).split('@')[0];
+  const slash = noDigest.lastIndexOf('/');
+  const colon = noDigest.lastIndexOf(':');
+  return colon > slash ? noDigest.slice(0, colon) : noDigest;
+}
+
+/**
+ * 판정 입력 검사(TP118B-01) — 결과마다 matches 배열 · 선언한 대상(expected)마다 결과가 정확히 하나. 문제가 있으면 미실행 사유(문장), 없으면 null
+ */
+export function scanInputProblem(scans, expected) {
+  const bad = scans.filter((x) => !Array.isArray(x?.doc?.matches)).map((x) => x?.image ?? '(이름 없음)');
+  if (bad.length) return `스캔 결과(${bad.join(', ')})에 matches 배열이 없음`;
+  if (!expected) return null;
+  const count = new Map();
+  for (const x of scans) count.set(x.image, (count.get(x.image) ?? 0) + 1);
+  const missing = expected.filter((ref) => !count.has(ref));
+  if (missing.length) return `결과가 없는 대상: ${missing.join(', ')}`;
+  const dup = [...count].filter(([, n]) => n > 1);
+  if (dup.length) return `결과가 2개 이상인 대상: ${dup.map(([r, n]) => `${r}(${n}개)`).join(', ')}`;
+  const extra = [...count.keys()].filter((ref) => !expected.includes(ref));
+  if (extra.length) return `선언하지 않은 대상의 결과: ${extra.join(', ')}`;
+  return null;
 }
 
 export function strictFromEnv(env = process.env) { return env.NEODB_SCAN_STRICT === '1'; }
@@ -40,12 +67,14 @@ function checkException(e, today) {
 const isExpired = (e, today) => DATE_RE.test(e.expires ?? '') && dayNum(e.expires) < dayNum(today);
 
 /**
- * 판정. scans: [{ image: 'neodb/api:태그', doc: grype JSON }] (없으면 미실행), exceptions: 예외 항목 목록, strict, today: 'YYYY-MM-DD'.
+ * 판정. scans: [{ image: 'neodb/api:태그', doc: grype JSON }] (없으면 미실행), expected: 선언한 대상 참조 목록(있으면 대상마다 결과 하나), exceptions: 예외 항목 목록, strict, today: 'YYYY-MM-DD'.
  * 결과: { verdict: pass|fail|not-run, mode, reason?, images: [이미지별 수치], problems: [] }
  */
-export function judgeScans({ scans, exceptions = [], strict = false, today, reason = '스캔 결과 없음' }) {
+export function judgeScans({ scans, expected = null, exceptions = [], strict = false, today, reason = '스캔 결과 없음' }) {
   const mode = strict ? 'strict' : 'default';
   if (!scans || !scans.length) return { verdict: 'not-run', mode, reason, images: [], problems: [] };
+  const inputProblem = scanInputProblem(scans, expected);
+  if (inputProblem) return { verdict: 'not-run', mode, reason: inputProblem, images: [], problems: [] };
   const problems = [];
   if (!strict) {
     for (const e of exceptions) problems.push(...checkException(e, today));
@@ -54,9 +83,10 @@ export function judgeScans({ scans, exceptions = [], strict = false, today, reas
   const images = [];
   for (const { image, doc } of scans) {
     const key = imageKey(image);
+    const repo = imageRepo(image);
     const row = { image: key, ref: image, highOrCritical: 0, fixable: 0, excepted: 0, unexceptedCritical: 0, unexceptedHigh: 0, expired: 0, exceptionFixed: 0 };
     const lists = { fixable: [], unexceptedCritical: [], exceptionFixed: [] };
-    for (const m of doc?.matches ?? []) {
+    for (const m of doc.matches) {
       const sev = m.vulnerability?.severity;
       if (!HIGH.includes(sev)) continue;
       row.highOrCritical++;
@@ -65,7 +95,7 @@ export function judgeScans({ scans, exceptions = [], strict = false, today, reas
       const id = m.vulnerability?.id;
       const pkg = m.artifact?.name;
       const label = `${id} (${pkg} ${m.artifact?.version ?? ''}, ${sev})`.replace(' ,', ',');
-      const e = exceptions.find((x) => x.id === id && x.package === pkg && x.image === key);
+      const e = exceptions.find((x) => x.id === id && x.package === pkg && x.type === m.artifact?.type && x.image === repo);
       if (fixed) { row.fixable++; lists.fixable.push(label); }
       if (e && fixed) { row.exceptionFixed++; lists.exceptionFixed.push(label); continue; }
       if (e && isExpired(e, today)) { row.expired++; continue; }
@@ -87,21 +117,21 @@ export function judgeScans({ scans, exceptions = [], strict = false, today, reas
 
 const short = (list, n = 5) => (list.length > n ? `${list.slice(0, n).join(', ')} 외 ${list.length - n}건` : list.join(', '));
 
-/** 스캔 결과에서 예외 후보 만들기 — 고칠 판 없는(fixed가 아닌) 기반 이미지(deb) High · Critical만, (id, 패키지, 이미지) 중복 없이 */
+/** 스캔 결과에서 예외 후보 만들기 — 고칠 판 없는(fixed가 아닌) 기반 이미지(deb) High · Critical만, (id, 패키지, 종류, 저장소) 중복 없이 */
 export function makeExceptions(scans, { today, days = EXCEPTION_MAX_DAYS } = {}) {
   const exceptions = [];
   const skipped = [];
   const seen = new Set();
   for (const { image, doc } of scans ?? []) {
-    const key = imageKey(image);
+    const key = imageRepo(image);
     for (const m of doc?.matches ?? []) {
       const v = m.vulnerability ?? {};
       if (!HIGH.includes(v.severity) || v.fix?.state === 'fixed') continue;
-      const k = `${v.id}|${m.artifact?.name}|${key}`;
+      const k = `${v.id}|${m.artifact?.name}|${m.artifact?.type}|${key}`;
       if (seen.has(k)) continue;
       seen.add(k);
       if (m.artifact?.type !== 'deb') { skipped.push({ image: key, id: v.id, package: m.artifact?.name, type: m.artifact?.type, why: '기반 이미지(deb) 패키지가 아님 — 손으로 판단' }); continue; }
-      exceptions.push({ id: v.id, package: m.artifact.name, image: key, reason: BASE_REASON, fixState: v.fix?.state === 'wont-fix' ? 'wont-fix' : 'not-fixed', expires: addDays(today, days) });
+      exceptions.push({ id: v.id, package: m.artifact.name, type: 'deb', image: key, reason: BASE_REASON, fixState: v.fix?.state === 'wont-fix' ? 'wont-fix' : 'not-fixed', expires: addDays(today, days) });
     }
   }
   return { exceptions, skipped };

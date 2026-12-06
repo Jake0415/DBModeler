@@ -2,7 +2,7 @@
 // 기본 모드: 예외 목록 + ‘고칠 수 있는 고위험 0’. 엄격 모드(NEODB_SCAN_STRICT=1): 고위험 0(원래 I-04). 스캔 없음 = ‘미실행’(통과 아님).
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error — .mjs 도구 스크립트(타입 선언 없음)
-import { EXCEPTION_MAX_DAYS, imageKey, judgeScans, makeExceptions, parseExceptions, scanExitCode, serializeExceptions, strictFromEnv } from '../scan-verdict-lib.mjs';
+import { EXCEPTION_MAX_DAYS, imageKey, imageRepo, judgeScans, makeExceptions, parseExceptions, scanExitCode, serializeExceptions, strictFromEnv } from '../scan-verdict-lib.mjs';
 
 const TODAY = '2026-12-06';
 type M = { id: string; pkg: string; sev: string; fix: string; type?: string };
@@ -12,7 +12,7 @@ const match = ({ id, pkg, sev, fix, type = 'deb' }: M) => ({
 });
 const grype = (...ms: M[]) => ({ matches: ms.map(match), descriptor: { name: 'grype', version: '0.104.0' } });
 const ex = (o: Partial<Record<string, string>> = {}) => ({
-  id: 'CVE-2025-0001', package: 'libc6', image: 'api', reason: '기반 이미지(Debian) 패키지 · 고칠 판 없음', fixState: 'wont-fix', expires: '2027-03-01', ...o,
+  id: 'CVE-2025-0001', package: 'libc6', type: 'deb', image: 'neodb/api', reason: '기반 이미지(Debian) 패키지 · 고칠 판 없음', fixState: 'wont-fix', expires: '2027-03-01', ...o,
 });
 const api = (...ms: M[]) => ({ image: 'neodb/api:0.1.0-b20261206', doc: grype(...ms) });
 
@@ -72,7 +72,7 @@ describe('[T-P1-18b] 이미지 스캔 판정 — 기본 모드', () => {
 
   it('[D-019] 예외는 이미지 · 패키지 · id가 모두 맞을 때만 적용된다', () => {
     const scans = [{ image: 'neodb/postgres:0.1.0-b20261206', doc: grype({ id: 'CVE-2025-0001', pkg: 'libc6', sev: 'Critical', fix: 'wont-fix' }) }];
-    const r = judgeScans({ scans, exceptions: [ex({ image: 'api' })], strict: false, today: TODAY });
+    const r = judgeScans({ scans, exceptions: [ex({ image: 'neodb/api' })], strict: false, today: TODAY });
     expect(r.verdict).toBe('fail');
     expect(r.images[0]).toMatchObject({ image: 'postgres', unexceptedCritical: 1 });
   });
@@ -109,7 +109,7 @@ describe('[T-P1-18b] 이미지 스캔 판정 — 엄격 모드 · 미실행', ()
 
 describe('[T-P1-18b] 예외 파일 읽기 · 쓰기 · 만들기', () => {
   it('[D-019] 예외 파일(YAML)을 쓰고 다시 읽으면 같은 항목이다 — 주석 · 빈 목록 · 따옴표를 다룬다', () => {
-    const list = [ex(), ex({ id: 'GHSA-abcd-efgh-ijkl', package: 'pkg: 콜론 "따옴표"', image: 'postgres', fixState: 'not-fixed' })];
+    const list = [ex(), ex({ id: 'GHSA-abcd-efgh-ijkl', package: 'pkg: 콜론 "따옴표"', image: 'neodb/postgres', fixState: 'not-fixed' })];
     const text = serializeExceptions(list, { header: '시험 머리말' });
     expect(text).toMatch(/^# 시험 머리말/);
     expect(parseExceptions(text)).toEqual(list);
@@ -126,13 +126,63 @@ describe('[T-P1-18b] 예외 파일 읽기 · 쓰기 · 만들기', () => {
     ];
     const r = makeExceptions(scans, { today: TODAY });
     expect(r.exceptions).toEqual([
-      { id: 'CVE-1', package: 'libc6', image: 'api', reason: '기반 이미지(Debian) 패키지 · 고칠 판 없음', fixState: 'wont-fix', expires: '2027-03-06' },
-      { id: 'CVE-2', package: 'zlib1g', image: 'api', reason: '기반 이미지(Debian) 패키지 · 고칠 판 없음', fixState: 'not-fixed', expires: '2027-03-06' },
+      { id: 'CVE-1', package: 'libc6', type: 'deb', image: 'neodb/api', reason: '기반 이미지(Debian) 패키지 · 고칠 판 없음', fixState: 'wont-fix', expires: '2027-03-06' },
+      { id: 'CVE-2', package: 'zlib1g', type: 'deb', image: 'neodb/api', reason: '기반 이미지(Debian) 패키지 · 고칠 판 없음', fixState: 'not-fixed', expires: '2027-03-06' },
     ]);
-    expect(r.skipped).toEqual([{ image: 'api', id: 'GHSA-x', package: 'lodash', type: 'npm', why: '기반 이미지(deb) 패키지가 아님 — 손으로 판단' }]);
+    expect(r.skipped).toEqual([{ image: 'neodb/api', id: 'GHSA-x', package: 'lodash', type: 'npm', why: '기반 이미지(deb) 패키지가 아님 — 손으로 판단' }]);
     // 만든 목록으로 판정하면 기본 모드는 고칠 판 있는 CVE-3만 남아 실패, 그것을 빼면 통과
     expect(judgeScans({ scans, exceptions: r.exceptions, strict: false, today: TODAY }).images[0]).toMatchObject({ fixable: 1, excepted: 3 });
     expect(imageKey('neodb/postgres:0.1.0-b1')).toBe('postgres');
     expect(imageKey('registry.local/neodb/api@sha256:abc')).toBe('api');
+  });
+});
+
+describe('[T-P1-18b] 수정 2 — 리뷰 높음(TP118B-01 · 02)', () => {
+  it('[I-04][D-019][TP118B-01] matches 배열이 없는 보고서는 0건이 아니라 미실행이다', () => {
+    for (const doc of [{}, { matches: null }, { matches: {} }, null]) {
+      const r = judgeScans({ scans: [api({ id: 'X', pkg: 'y', sev: 'Low', fix: 'fixed' }), { image: 'neodb/postgres:t', doc }], exceptions: [], strict: false, today: TODAY });
+      expect(r.verdict).toBe('not-run');
+      expect(r.reason).toMatch(/neodb\/postgres:t.*matches/);
+    }
+    expect(judgeScans({ scans: [{ image: 'neodb/api:t', doc: {} }], exceptions: [], strict: true, today: TODAY }).verdict).toBe('not-run');
+  });
+
+  it('[I-04][D-019][TP118B-01] 선언한 대상마다 결과가 정확히 하나 있어야 판정한다 — 빠지거나 겹치면 미실행', () => {
+    const a = api();
+    const p = { image: 'neodb/postgres:0.1.0-b20261206', doc: grype() };
+    const expected = [a.image, p.image];
+    expect(judgeScans({ scans: [a, p], expected, exceptions: [], strict: false, today: TODAY }).verdict).toBe('pass');
+    const missing = judgeScans({ scans: [a], expected, exceptions: [], strict: false, today: TODAY });
+    expect(missing.verdict).toBe('not-run');
+    expect(missing.reason).toMatch(/결과가 없는 대상.*neodb\/postgres/);
+    const dup = judgeScans({ scans: [a, a, p], expected, exceptions: [], strict: true, today: TODAY });
+    expect(dup.verdict).toBe('not-run');
+    expect(dup.reason).toMatch(/결과가 2개.*neodb\/api/);
+    const extra = judgeScans({ scans: [a, p, { image: 'neodb/web:t', doc: grype() }], expected, exceptions: [], strict: false, today: TODAY });
+    expect(extra.verdict).toBe('not-run');
+    expect(extra.reason).toMatch(/선언하지 않은 대상.*neodb\/web/);
+  });
+
+  it('[I-04][D-019][TP118B-02] 예외는 저장소 전체 이름 · 패키지 종류까지 맞아야 적용된다 — 이름만 같은 다른 저장소 · npm에는 적용되지 않는다', () => {
+    const crit = { id: 'CVE-2025-0001', pkg: 'libc6', sev: 'Critical', fix: 'wont-fix' };
+    const own = judgeScans({ scans: [api(crit)], exceptions: [ex()], strict: false, today: TODAY });
+    expect(own.verdict).toBe('pass');
+    expect(own.images[0]).toMatchObject({ excepted: 1 });
+    for (const image of ['evil/api:0.1.0', 'registry.local/neodb/api:0.1.0', 'neodb/api-old:1']) {
+      const r = judgeScans({ scans: [{ image, doc: grype(crit) }], exceptions: [ex()], strict: false, today: TODAY });
+      expect(r.verdict, image).toBe('fail');
+      expect(r.images[0]).toMatchObject({ excepted: 0, unexceptedCritical: 1 });
+    }
+    const npm = judgeScans({ scans: [api({ ...crit, type: 'npm' })], exceptions: [ex()], strict: false, today: TODAY });
+    expect(npm.verdict).toBe('fail');
+    expect(npm.images[0]).toMatchObject({ excepted: 0, unexceptedCritical: 1 });
+    // 예외에 종류(type)가 없으면 틀린 칸
+    const noType = judgeScans({ scans: [api()], exceptions: [{ ...ex(), type: '' }], strict: false, today: TODAY });
+    expect(noType.verdict).toBe('fail');
+    expect(noType.problems.join('\n')).toMatch(/type 칸이 비어/);
+    expect(imageRepo('neodb/api:0.1.0-b1')).toBe('neodb/api');
+    expect(imageRepo('registry.local:5000/neodb/api@sha256:abc')).toBe('registry.local:5000/neodb/api');
+    expect(imageRepo('registry.local:5000/neodb/api:1.0@sha256:abc')).toBe('registry.local:5000/neodb/api');
+    expect(imageRepo('neodb/api')).toBe('neodb/api');
   });
 });

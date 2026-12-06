@@ -9,6 +9,9 @@
 - **엄격 모드**: 예외를 무시하고 High · Critical 0(원래 I-04 기준). 켜는 법: `NEODB_SCAN_STRICT=1 npm run scan:images`(PowerShell은 `$env:NEODB_SCAN_STRICT='1'`) 또는 `npm run scan:images -- --strict`.
 - **미실행**: 스캔 결과를 받지 못함(취약점 DB · 스캐너 이미지를 받지 못함). 통과가 아니다.
 - 종료 코드: 통과 0 · 실패 1 · 미실행 2. 판정 결과는 `<결과 폴더>/scan/verdict.json`.
+  - 미실행에는 스캔 입력 실패가 모두 들어간다: 이미지 조회 실패 · 결과 파일 없음 · JSON 깨짐 · `matches` 배열 없음 · 선언한 대상(images.json의 refs · images) 중 결과가 빠지거나 겹침.
+- 예외 항목 칸: `id` · `package` · `type`(grype 패키지 종류, 예: `deb`) · `image`(저장소 전체 이름 — 태그 · 다이제스트 제외, 예: `neodb/api`) · `reason` · `fixState` · `expires`.
+  네 칸(id · package · type · image)이 모두 맞을 때만 적용된다 — 이름만 같은 다른 저장소 · 다른 종류(npm 등)에는 적용되지 않는다.
 
 ## 실행
 ```
