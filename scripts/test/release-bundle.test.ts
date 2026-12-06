@@ -228,6 +228,25 @@ describe('[T-P1-15a] 마이그레이션 · tar 도구', () => {
 // ─────────────────────────────── neodb.sh install — 묶음 검증 실패 경로 ───────────────────────────────
 
 /** bash — 윈도우는 Git Bash(System32의 WSL bash가 먼저 잡히지 않게 git 위치에서 찾는다), 그 밖은 PATH의 bash */
+/** 가짜 id — install은 root만(TP115A-07). 윈도우 · 비root 시험 기계에서 root 실행을 흉내(FAKE_UID로 비root 흉내) */
+const FAKE_ID = '#!/bin/sh\nif [ "$1" = -u ]; then echo "${FAKE_UID:-0}"; else exec /usr/bin/id "$@"; fi\n';
+/** 가짜 stat — `stat -c '%u %a' <경로>`(링크는 따라가지 않음)만 바꾼다: 진짜 stat의 권한은 그대로, 소유 UID는 0(root 소유 흉내 — 윈도우는 소유 개념이 다르다).
+ *  FAKE_OWN 줄마다 '<경로 끝>|<UID>|<권한>' — 그 경로는 그 값으로 보인다(비root 소유 · 그룹 · 기타 쓰기 · sticky 흉내). 다른 꼴(장치:inode 등)은 진짜 stat 그대로.
+ *  실제 소유 · 권한(chown · chmod)으로 같은 판정을 하는 것은 망 분리 확인(release-install-check.mjs — root로 도는 리눅스)이 본다 */
+const FAKE_STAT = [
+  '#!/bin/sh',
+  'if [ "$1" = -c ] && [ "$2" = \'%u %a\' ] && [ $# -eq 3 ]; then',
+  '  o=$(/usr/bin/stat -c \'%u %a\' "$3") || exit 1',
+  '  if [ -n "${FAKE_OWN:-}" ]; then',
+  '    m=$(printf \'%s\\n\' "$FAKE_OWN" | while IFS=\'|\' read -r k u a; do [ -n "$k" ] || continue; case "$3" in *"/$k") echo "$u $a" ;; esac; done | tail -n 1)',
+  '    if [ -n "$m" ]; then echo "$m"; exit 0; fi',
+  '  fi',
+  '  echo "0 ${o#* }"; exit 0',
+  'fi',
+  'exec /usr/bin/stat "$@"',
+  '',
+].join('\n');
+
 function findBash(): string {
   if (process.env.NEODB_TEST_BASH) return process.env.NEODB_TEST_BASH;
   if (process.platform !== 'win32') return 'bash';
@@ -249,6 +268,9 @@ describe('[T-P1-15a] neodb.sh install — 묶음 검증(어긋나면 아무것�
     mkdirSync(join(work, 'bin'));
     // 가짜 docker — 불리면 기록하고 실패한다(검증 단계에서는 한 번도 불리면 안 된다)
     writeFileSync(join(work, 'bin', 'docker'), '#!/bin/sh\necho "$*" >> "$DOCKER_LOG"\nexit 1\n', { mode: 0o755 });
+    // root로 설치하는 흉내(TP115A-07 신뢰 경계) — 가짜 id · stat(아래 FAKE_ID · FAKE_STAT)
+    writeFileSync(join(work, 'bin', 'id'), FAKE_ID, { mode: 0o755 });
+    writeFileSync(join(work, 'bin', 'stat'), FAKE_STAT, { mode: 0o755 });
   });
   /** 묶음을 풀어 바꾼 뒤 다시 싼다 */
   const tampered = (change: (base: string) => void) => {
@@ -265,8 +287,9 @@ describe('[T-P1-15a] neodb.sh install — 묶음 검증(어긋나면 아무것�
     const tmpd = join(work, `tmp-${id}`);
     mkdirSync(tmpd);
     const log = join(work, `docker-${id}.log`);
-    const r = spawnSync(BASH, [fwd(join(ROOT, 'infra/neodb.sh')), ...args.map(posixPath)], {
-      encoding: 'utf8', cwd: work, env: { ...process.env, PATH: `${join(work, 'bin')}${process.platform === 'win32' ? ';' : ':'}${process.env.PATH}`, NEODB_HOME: posixPath(home), TMPDIR: fwd(tmpd), DOCKER_LOG: fwd(log), ...env },
+    // Git Bash 래퍼는 PATH 앞에 /usr/bin을 붙인다 — 가짜 id · stat이 가려지지 않게 bash 안에서 다시 앞에 둔다
+    const r = spawnSync(BASH, ['-c', 'export PATH="$NEODB_TEST_BINS:$PATH"; exec bash "$@"', 'bash', fwd(join(ROOT, 'infra/neodb.sh')), ...args.map(posixPath)], {
+      encoding: 'utf8', cwd: work, env: { ...process.env, NEODB_TEST_BINS: posixPath(join(work, 'bin')), NEODB_HOME: posixPath(home), TMPDIR: fwd(tmpd), DOCKER_LOG: fwd(log), ...env },
     });
     return { code: r.status, out: r.stdout, err: r.stderr, docker: existsSync(log) ? readFileSync(log, 'utf8') : '', homeMade: existsSync(home), leftovers: readdirSync(tmpd) };
   };
@@ -386,9 +409,9 @@ const FAKE_CURL = '#!/bin/sh\nprintf \'%s\\n\' "$*" >> "$CURL_LOG"\nprintf 200\n
 const FAKE_CP = '#!/bin/sh\ncase "$*" in *"$FAKE_CP_FAIL"*) echo "cp: 쓰기 실패(흉내)" >&2; exit 1 ;; esac\nPATH="${PATH#*:}" exec cp "$@"\n';
 /** 신호 흉내(mv · ln · mkdir) — 진짜 명령(PATH 첫 칸 = 이 폴더를 뺀다)을 돌린 뒤, 성공했고 인자에 FAKE_KILL_AFTER가 들어 있으면 부모(neodb.sh)에 SIGTERM.
  *  게시 단계 ‘직후’ 신호가 오는 경우 — 제품 코드에 시험용 분기를 두지 않고 바깥에서 흉내 낸다 */
-const fakeSig = (cmd: string) => `#!/bin/sh\nPATH="\${PATH#*:}"\n${cmd} "$@"\ns=$?\ncase " $* " in *"$FAKE_KILL_AFTER"*) [ $s -ne 0 ] || kill -TERM $PPID ;; esac\nexit $s\n`;
+const fakeSig = (cmd: string) => `#!/bin/sh\nPATH="\${PATH#*:}"\n${cmd} "$@"\ns=$?\ncase " $* " in *"$FAKE_KILL_AFTER"*) [ $s -ne 0 ] || { [ -z "\${FAKE_BEFORE_KILL:-}" ] || sh -c "$FAKE_BEFORE_KILL"; kill -TERM $PPID; } ;; esac\nexit $s\n`;
 /** 가짜 df — FAKE_DF_AVAIL(KiB)을 여유 공간으로 보인다(df -Pk 꼴) */
-const FAKE_DF = '#!/bin/sh\nprintf \'Filesystem 1024-blocks Used Available Capacity Mounted on\\nfake 0 0 %s 0%% /\\n\' "$FAKE_DF_AVAIL"\n';
+const FAKE_DF = '#!/bin/sh\n[ -z "${FAKE_DF_HOOK:-}" ] || sh -c "$FAKE_DF_HOOK"\nprintf \'Filesystem 1024-blocks Used Available Capacity Mounted on\\nfake 0 0 %s 0%% /\\n\' "$FAKE_DF_AVAIL"\n';
 
 describe('[T-P1-15a] neodb.sh install 수정 1 — 항목 유형 · 이미지 대응 · 게시 주소 · 설치 홈 · 서명 · TLS 사본', { timeout: 60_000 }, () => {
   let good = '';
@@ -397,7 +420,7 @@ describe('[T-P1-15a] neodb.sh install 수정 1 — 항목 유형 · 이미지 �
   beforeAll(() => {
     good = make().r.file;
     work = fresh('sh2');
-    for (const [d, f, body] of [['bin', 'docker', FAKE_DOCKER], ['bin', 'curl', FAKE_CURL], ['cpbin', 'cp', FAKE_CP], ['dfbin', 'df', FAKE_DF], ['sigbin', 'mv', fakeSig('mv')], ['sigbin', 'ln', fakeSig('ln')], ['sigbin', 'mkdir', fakeSig('mkdir')]] as const) {
+    for (const [d, f, body] of [['bin', 'docker', FAKE_DOCKER], ['bin', 'curl', FAKE_CURL], ['bin', 'id', FAKE_ID], ['bin', 'stat', FAKE_STAT], ['cpbin', 'cp', FAKE_CP], ['dfbin', 'df', FAKE_DF], ['sigbin', 'mv', fakeSig('mv')], ['sigbin', 'ln', fakeSig('ln')], ['sigbin', 'mkdir', fakeSig('mkdir')]] as const) {
       mkdirSync(join(work, d), { recursive: true });
       writeFileSync(join(work, d, f), body, { mode: 0o755 });
     }
@@ -645,15 +668,15 @@ describe('[T-P1-15a] neodb.sh install 수정 1 — 항목 유형 · 이미지 �
   });
 
   // ── TP115A-07: 비밀 폴더 준비 실패 · TLS 사본만 소유 · 권한 변경 ──
-  it('[I-05][TP115A-07] 비밀 폴더를 만들 수 없으면 → 종료 1 · 비밀 도구 · 기동을 부르지 않음', () => {
+  it('[I-05][TP115A-07] 비밀 폴더 자리가 폴더가 아니면(파일 — 만들 수 없음) → 종료 1 · 비밀 도구 · 기동을 부르지 않음(수정 4부터 신뢰 경계가 시작 전에 거부 — docker 0)', () => {
     const home = join(work, `home-b-${Math.random().toString(36).slice(2, 8)}`);
     mkdirSync(home);
     writeFileSync(join(home, 'secrets'), 'x');
     const r = run(['install', ...tlsArgs(), good], { home });
-    expect(r.err).toMatch(/비밀 폴더를 준비하지 못했습니다/);
+    expect(r.err).toMatch(/신뢰 경계.*NEODB_SECRETS_DIR.*폴더가 아닙니다/);
     expect(r.code).toBe(1);
-    expect(r.docker).not.toMatch(/^run /m);
-    expect(r.docker).not.toMatch(/ up /);
+    expect(r.docker).toBe('');
+    expect(readFileSync(join(home, 'secrets'), 'utf8')).toBe('x');
   });
 
   it('[I-05][TP115A-07] TLS 원본은 그대로(내용 · 권한 · 시각) — 비밀 폴더의 사본만 0400 · 소유 변경 컨테이너는 비밀 폴더만 마운트', () => {
@@ -730,7 +753,7 @@ describe('[T-P1-15a] neodb.sh install 수정 1 — 항목 유형 · 이미지 �
     }
   });
 
-  it('[I-05][TP115A-02] 기동 뒤 서비스마다 기대 이미지 ID와 1:1 대조 — 다른 서비스의 검증된 이미지로 떠 있어도 멈추고 종료 3', () => {
+  it('[I-05][TP115A-02] 기동 뒤 서비스마다 기대 이미지 ID와 1:1 대조 — 다른 서비스의 검증된 이미지로 떠 있어도 멈추고 종료 3', { timeout: 180_000 }, () => {
     for (const swap of ['web api', 'postgres api', 'api web']) {
       const r = run(['install', ...tlsArgs(), good], { env: { FAKE_SWAP: swap } });
       expect(r.code, swap).toBe(3);
@@ -957,6 +980,183 @@ describe('[T-P1-15a] neodb.sh install 수정 1 — 항목 유형 · 이미지 �
     expect(dir.err).toMatch(/일반 파일이 아닙니다/);
     expect(dir.docker).toBe('');
   });
+
+  // ───── 수정 4 — 재리뷰 3 TP115A-07(신뢰 경계 — 위협 모델) · 04(게시 완료 값 하나 · 이 실행이 만든 것만 지움) · 09(복사본 기준 판정) ─────
+  // 소유 · 권한은 가짜 stat(FAKE_OWN)으로 흉내 — 실제 chown · chmod 판정은 망 분리 확인(리눅스 root)이 본다
+  const trustRule = /신뢰 경계/;
+  /** 시작 전 거부 — 종료 1 · 신뢰 경계 문구 · docker 0 · 임시 파일 없음 · 설치 홈을 만들지 않음 */
+  const trustRejected = (r: Run, label: string) => {
+    expect(r.code, `${label} ${r.err}`).toBe(1);
+    expect(r.err, label).toMatch(trustRule);
+    expect(r.docker, label).toBe('');
+    expect(r.leftovers, label).toEqual([]);
+  };
+
+  it('[I-05][TP115A-07] 신뢰 경계 — 설치 홈 · 비밀 폴더의 조상이 비root 소유 · 그룹 쓰기 · 기타 쓰기면 시작 전 종료 1 · 아무것도 만들지 않음', { timeout: 180_000 }, () => {
+    const n = `tb-${rid()}`;
+    const w = join(work, n);
+    mkdirSync(join(w, 'p', 'sec'), { recursive: true });
+    for (const [label, own] of [['조상 비root 소유', `${n}/p|1000|755`], ['조상 그룹 쓰기', `${n}/p|0|775`], ['조상 기타 쓰기', `${n}/p|0|757`], ['조상의 조상 그룹 쓰기', `${n}|0|770`]] as const) {
+      const r = run(['install', ...tlsArgs(), good], { home: join(w, 'p', 'home'), env: { FAKE_OWN: own } });
+      trustRejected(r, label);
+      expect(r.err, label).toMatch(/NEODB_HOME/);
+      expect(readdirSync(join(w, 'p')).sort(), label).toEqual(['sec']);
+    }
+    // 이미 있는 비밀 폴더(따로 줌)가 비root 소유 · 그룹 쓰기
+    for (const [label, own] of [['비밀 폴더 비root 소유', `${n}/p/sec|1000|700`], ['비밀 폴더 그룹 쓰기', `${n}/p/sec|0|770`]] as const) {
+      const r = run(['install', ...tlsArgs(), good], { home: join(w, 'h2'), secrets: join(w, 'p', 'sec'), env: { FAKE_OWN: own } });
+      trustRejected(r, label);
+      expect(r.err, label).toMatch(/NEODB_SECRETS_DIR/);
+      expect(existsSync(join(w, 'h2')), label).toBe(false);
+      expect(readdirSync(join(w, 'p', 'sec')), label).toEqual([]);
+    }
+  });
+
+  it('[I-05][TP115A-07] 신뢰 경계 — TLS 원본이 비root 소유 · 그룹 · 기타 쓰기 · 그 폴더가 그룹 쓰기 · 일반 파일 아님이면 시작 전 종료 1 · 원본 그대로', { timeout: 180_000 }, () => {
+    const n = `tt-${rid()}`;
+    const w = join(work, n);
+    const op = operatorTls(join(w, 'op'));
+    mkdirSync(join(w, 'op', 'dir.pem'));
+    const before = op.state();
+    for (const [label, own, a] of [
+      ['인증서 비root 소유', `${n}/op/neodb-tls-cert|1000|644`, op.args], ['키 그룹 쓰기', `${n}/op/neodb-tls-key|0|660`, op.args],
+      ['키 기타 쓰기', `${n}/op/neodb-tls-key|0|606`, op.args], ['원본 폴더 그룹 쓰기', `${n}/op|0|775`, op.args],
+      ['원본이 폴더', '', ['--tls-cert', join(w, 'op', 'dir.pem'), '--tls-key', op.key]],
+    ] as const) {
+      const r = run(['install', ...a, good], { home: join(w, 'home'), env: { FAKE_OWN: own } });
+      trustRejected(r, label);
+      expect(r.err, label).toMatch(/--tls-(cert|key)/);
+      expect(op.state(), label).toEqual(before);
+      expect(existsSync(join(w, 'home')), label).toBe(false);
+    }
+  });
+
+  it('[I-05][TP115A-07] 신뢰 경계 — sticky 폴더(/tmp 꼴)는 그 아래 항목이 root 소유일 때만 지나간다 · sticky 폴더 자신 · 비root 항목은 종료 1, root 항목 · 아직 없는 꼬리는 통과', { timeout: 180_000 }, () => {
+    const n = `ts-${rid()}`;
+    const w = join(work, n);
+    mkdirSync(join(w, 'st', 'mine'), { recursive: true });
+    mkdirSync(join(w, 'st', 'rooted'));
+    const own = `${n}/st|0|1777\n${n}/st/mine|1000|700`;
+    for (const [label, home] of [['sticky 아래 비root 소유 항목', join(w, 'st', 'mine')], ['sticky 아래 비root 항목의 아래', join(w, 'st', 'mine', 'home')], ['sticky 폴더 자신', join(w, 'st')]] as const) {
+      const r = run(['install', ...tlsArgs(), good], { home, env: { FAKE_OWN: own } });
+      trustRejected(r, label);
+      expect(readdirSync(join(w, 'st', 'mine')), label).toEqual([]);
+    }
+    // 그룹 쓰기인데 sticky가 아니면 아래 항목이 root여도 거부
+    trustRejected(run(['install', ...tlsArgs(), good], { home: join(w, 'st', 'rooted', 'home'), env: { FAKE_OWN: `${n}/st|0|0777` } }), 'sticky 아닌 기타 쓰기 폴더');
+    for (const [label, home] of [['sticky 아래 root 항목', join(w, 'st', 'rooted', 'home')], ['sticky 아래 아직 없는 꼬리', join(w, 'st', 'new')]] as const) {
+      const ok = run(['install', ...tlsArgs(), good], { home, env: { FAKE_OWN: own } });
+      expect(ok.err, label).toBe('');
+      expect(ok.code, label).toBe(0);
+    }
+  });
+
+  it('[I-05][TP115A-07] 신뢰 경계 — 링크는 따라간 실제 경로와 그 조상을 같은 규칙으로 본다 · 비root 소유 폴더로 가는 링크 · sticky 폴더 안 비root 소유 링크 → 종료 1, root 폴더로 가는 링크 → 통과', { timeout: 180_000 }, () => {
+    const n = `tl-${rid()}`;
+    const w = join(work, n);
+    mkdirSync(join(w, 'nr'), { recursive: true });
+    mkdirSync(join(w, 'st'));
+    mkdirSync(join(w, 'real'));
+    mkLink(join(w, 'nr'), join(w, 'link-nr'));
+    mkLink(join(w, 'real'), join(w, 'st', 'lnk'));
+    mkLink(join(w, 'real'), join(w, 'link-real'));
+    const own = `${n}/nr|1000|755\n${n}/st|0|1777\n${n}/st/lnk|1000|777`;
+    for (const [label, o] of [
+      ['설치 홈이 비root 소유 폴더로 가는 링크', { home: join(w, 'link-nr') }], ['설치 홈이 그 링크 아래', { home: join(w, 'link-nr', 'home') }],
+      ['비밀 폴더가 비root 소유 폴더로 가는 링크', { home: join(w, 'h3'), secrets: join(w, 'link-nr') }], ['sticky 폴더 안 비root 소유 링크', { home: join(w, 'st', 'lnk') }],
+    ] as const) {
+      const r = run(['install', ...tlsArgs(), good], { ...o, env: { FAKE_OWN: own } });
+      trustRejected(r, label);
+      expect(readdirSync(join(w, 'nr')), label).toEqual([]);
+      expect(readdirSync(join(w, 'real')), label).toEqual([]);
+      expect(existsSync(join(w, 'h3')), label).toBe(false);
+    }
+    const ok = run(['install', ...tlsArgs(), good], { home: join(w, 'link-real'), env: { FAKE_OWN: own } });
+    expect(ok.err).toBe('');
+    expect(ok.code).toBe(0);
+    expect(readdirSync(join(w, 'real'))).toContain('releases');
+  });
+
+  it('[I-05][TP115A-07] root가 아니면 install 거부(시작 전 종료 1) · 설치가 만든 폴더(설치 홈 · 비밀 폴더)는 만든 직후 소유 · 권한을 다시 확인해 어긋나면 쓰기 전에 종료 1', { timeout: 180_000 }, () => {
+    const n = `tr-${rid()}`;
+    const w = join(work, n);
+    mkdirSync(w);
+    const nonRoot = run(['install', ...tlsArgs(), good], { home: join(w, 'home'), env: { FAKE_UID: '1000' } });
+    expect(nonRoot.code).toBe(1);
+    expect(nonRoot.err).toMatch(/root로 실행/);
+    expect(nonRoot.docker).toBe('');
+    expect(existsSync(join(w, 'home'))).toBe(false);
+    // 설치 홈 — 사전 점검 때는 없었고, 만든 뒤 보니 비root 소유(그 사이 다른 사용자가 만든 흉내) → 잠금 · 불러오기 전에 종료 1
+    const home = run(['install', ...tlsArgs(), good], { home: join(w, 'h1'), env: { FAKE_OWN: `${n}/h1|1000|700` } });
+    expect(home.code).toBe(1);
+    expect(home.err).toMatch(trustRule);
+    expect(home.err).toMatch(/만든 뒤/);
+    expect(home.docker).not.toMatch(/^load /m);
+    expect(existsSync(join(w, 'h1', '.install.lock'))).toBe(false);
+    // 비밀 폴더 — 만든 뒤 그룹 쓰기 → 비밀 도구 · TLS 사본 · 기동 전에 종료 1
+    const sec = run(['install', ...tlsArgs(), good], { home: join(w, 'h2'), env: { FAKE_OWN: `${n}/h2/secrets|0|770` } });
+    expect(sec.code).toBe(1);
+    expect(sec.err).toMatch(trustRule);
+    expect(sec.docker).toMatch(/^load /m);
+    expect(sec.docker).not.toMatch(/^run /m);
+    expect(sec.docker).not.toMatch(/ up /);
+    expect(existsSync(join(w, 'h2', 'secrets', 'neodb-tls-cert'))).toBe(false);
+  });
+
+  it('[I-05][TP115A-04] 게시 완료 표시 직전 신호(current 게시 직후) → 완전히 되돌림 · 원래 있던 빈 releases · 운영자 neodb.env 보존 / 직후 신호(비밀 폴더 만들기 직후) → 설치 상태 온전', { timeout: 180_000 }, () => {
+    const home = join(work, `home-p-${rid()}`);
+    mkdirSync(join(home, 'releases'), { recursive: true });
+    writeFileSync(join(home, 'neodb.env'), 'OPERATOR=1\n');
+    const pre = run(['install', ...tlsArgs(), good], { home, sigKill: '/current ' });
+    expect(pre.code).toBe(143);
+    expect(readdirSync(home).sort()).toEqual(['neodb.env', 'releases']);
+    expect(readdirSync(join(home, 'releases'))).toEqual([]);
+    expect(readFileSync(join(home, 'neodb.env'), 'utf8')).toBe('OPERATOR=1\n');
+    const home2 = join(work, `home-q-${rid()}`);
+    const post = run(['install', ...tlsArgs(), good], { home: home2, sigKill: '/secrets ' });
+    expect(post.code).toBe(143);
+    expect(post.out).not.toContain('설치 완료');
+    expect(existsSync(join(home2, 'releases', VERSION, 'install', 'compose.prod.yml'))).toBe(true);
+    expect(existsSync(join(home2, 'current')) || existsSync(join(home2, 'current-version'))).toBe(true);
+    expect(existsSync(join(home2, 'neodb.env'))).toBe(true);
+    expect(readdirSync(home2).filter((x) => x.startsWith('.'))).toEqual([]);
+  });
+
+  it('[I-05][TP115A-04] 기록한 경로가 다른 폴더로 바뀌어 있으면 지우지 않는다(장치:inode 대조) — 경고 · 복구 안내, 이 실행이 만든 것만 지움', { timeout: 180_000 }, () => {
+    for (const [label, pat, swap] of [
+      ['releases/<판>', `/releases/${VERSION} `, `mv "$NEODB_HOME/releases/${VERSION}" "$NEODB_HOME/moved"; mkdir "$NEODB_HOME/releases/${VERSION}"; echo keep > "$NEODB_HOME/releases/${VERSION}/precious"`],
+      ['neodb.env', '/neodb.env ', 'mv "$NEODB_HOME/neodb.env" "$NEODB_HOME/moved"; mkdir "$NEODB_HOME/neodb.env"; echo keep > "$NEODB_HOME/neodb.env/precious"'],
+    ] as const) {
+      const home = join(work, `home-s-${rid()}`);
+      const r = run(['install', ...tlsArgs(), good], { home, sigKill: pat, env: { FAKE_BEFORE_KILL: swap } });
+      expect(r.code, label).toBe(143);
+      expect(r.err, label).toMatch(/지우지 않았습니다/);
+      const kept = label === 'neodb.env' ? join(home, 'neodb.env', 'precious') : join(home, 'releases', VERSION, 'precious');
+      expect(readFileSync(kept, 'utf8'), label).toBe('keep\n');
+      expect(existsSync(join(home, 'current')), label).toBe(false);
+      expect(readdirSync(home).filter((x) => x.startsWith('.')), label).toEqual([]);
+    }
+  });
+
+  it('[I-05][TP115A-09] 묶음은 한 번만 읽고 판정은 복사본으로 — 점검 뒤 원본이 더 긴 FIFO로 바뀌어도 계산한 크기 + 1바이트까지만 읽고 크기 대조로 종료 1 · 아무것도 남기지 않음', { timeout: 120_000 }, () => {
+    const d = fresh('fifo');
+    const b = join(d, `${TOP}.tar`);
+    writeFileSync(b, readFileSync(good));
+    const size = statSync(good).size;
+    const st = join(d, 'writer-status');
+    // df(공간 점검 — 크기를 잰 뒤 · 복사 전)에서 원본을 FIFO로 바꾸고 크기 + 8MiB를 쓰는 쓰기 쪽을 띄운다
+    const hook = `rm -f '${posixPath(b)}'; mkfifo '${posixPath(b)}'; ( head -c ${size + 8 * 1024 * 1024} /dev/zero > '${posixPath(b)}'; echo $? > '${posixPath(st)}' ) >/dev/null 2>&1 &`;
+    const r = run(['install', ...tlsArgs(), b], { dfAvail: '999999999', env: { FAKE_DF_HOOK: hook } });
+    const w = spawnSync(BASH, ['-c', 'i=0; while [ ! -s "$1" ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done; cat "$1" 2>/dev/null', 'w', posixPath(st)], { encoding: 'utf8' });
+    expect(r.code, r.err).toBe(1);
+    expect(r.err).toMatch(/바뀌었습니다/);
+    expect(r.docker).toBe('');
+    expect(r.leftovers).toEqual([]);
+    expect(existsSync(r.home)).toBe(false);
+    // 읽는 쪽이 크기 + 1바이트에서 닫았으므로 쓰기 쪽은 끝까지 쓰지 못한다(종료 ≠ 0) — 원본을 끝까지(또는 다시) 읽지 않았다
+    expect(w.stdout.trim()).not.toBe('');
+    expect(w.stdout.trim()).not.toBe('0');
+  });
 });
 
 // ───────────────────── 망 분리 설치 확인 판정(scripts/release-install-check-lib.mjs — TP115A-08) ─────────────────────
@@ -1035,6 +1235,32 @@ describe('[T-P1-15a] 망 분리 설치 확인 — 전후 비교 · 비밀 파일
     expect(pd.ok).toBe(false);
     expect(pd.reason).toMatch(/cert\.pem/);
     expect(sameSnap(pd, pd)).toBe(false);
+  });
+
+  it('[TP115A-08] TLS 원본 폴더의 직계 항목을 숨김 이름까지 모두 모은다(. · ..만 뺌) — ..x · .x 추가 항목이 있으면 불완전', () => {
+    const w = fresh('snaph');
+    const home = join(w, 'home');
+    mkdirSync(home);
+    writeFileSync(join(home, 'f'), 'x');
+    mkdirSync(join(w, 'bin'));
+    writeFileSync(join(w, 'bin', 'docker'), '#!/bin/sh\necho "id-$1"\n', { mode: 0o755 });
+    const sh = (script: string) => {
+      const r = spawnSync(BASH, ['-c', `export PATH="$T_BIN:$PATH"; ${script}`], { encoding: 'utf8', env: { ...process.env, T_BIN: posixPath(join(w, 'bin')) } });
+      return { code: r.status ?? -1, stdout: r.stdout, stderr: r.stderr };
+    };
+    for (const extra of ['..x', '.x', '...', '..x.pem']) {
+      const t = join(w, `tls-${extra.replace(/\./g, 'd')}`);
+      mkdirSync(t);
+      writeFileSync(join(t, 'cert.pem'), 'c');
+      writeFileSync(join(t, 'key.pem'), 'k');
+      expect(parseSnap(sh(snapScript(fwd(home), fwd(t)))).ok, `${extra} 전`).toBe(true);
+      writeFileSync(join(t, extra), 'hidden');
+      const r = sh(snapScript(fwd(home), fwd(t)));
+      expect(r.code, r.stderr).toBe(0);
+      const p = parseSnap(r);
+      expect(p.ok, extra).toBe(false);
+      expect(p.reason, extra).toContain(extra);
+    }
   });
 
   it('[TP115A-08] 비밀 파일 11개 — 정확한 이름 집합 · 이름별 기대 UID · 0400 · 수집 실패면 불합격', () => {
