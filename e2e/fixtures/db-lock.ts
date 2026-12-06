@@ -8,6 +8,13 @@
 //   error · end 를 감시해 유실 표시(lost)를 세우고 실행 중인 자식 명령(초기화 — node · docker exec · psql)을 프로세스 트리째 끝낸다.
 //   DB 를 바꾸거나 읽어 판정하는 단계는 그 직전마다 assertHeld()(같은 잠금 접속으로 pg_locks 에서 내 backend pid · 키 확인 — 접속이
 //   죽었으면 실패)를 거치고, 유실이면 LOCK_LOST 로 던진다 — 그 파일의 시험 실패로 기록되고 다음 단계는 실행하지 않는다.
+// - 대상 일치(TP113-10 수정 5): run 은 대상 DB(targetDb)를 받아, 잠근 DB 이름 · 키(그 이름에서 만든 키)가 같은지 먼저 본다(assertLockTarget) —
+//   다르면 명령을 띄우기 전에 LOCK_MISMATCH 로 던진다(시험용 키로 실제 worktree DB 를 초기화하지 않게).
+// - 부모 종료 감지(TP113-06 수정 5): 자식은 IPC 채널을 붙여 띄운다 — 초기화 자식(scripts/e2e-db-reset.mjs)은 부모(이 작업자)가 죽으면
+//   다음 명령 전에 끝난다(./parent-watch.mjs). 지문 읽기는 읽기 앞뒤 모두 assertHeld(./scenario-db.ts readSeedUnder).
+// - 알려진 한계(D-013 범위 축소 — docs/impl/decisions/D-013-t-p1-13-rereview4.md): 확인과 명령 사이 경합은 SQL 문마다 잠금 소유를 묶지 않는 한
+//   남는다 — 잠금 접속만 끊긴 뒤 유실 이벤트가 닿기 전에 자식이 이미 보낸 명령 하나, 부모가 죽을 때 실행 중이던 명령 하나는 끝까지 돈다.
+//   그 피해(시험 DB 상태 꼬임)는 afterAll 지문 확인 · globalTeardown 이 실패로 드러낸다. 같은 지적은 재리뷰 5에서 다시 세지 않는다(D-013).
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import pg from 'pg';
@@ -15,6 +22,8 @@ import pg from 'pg';
 export const PARALLEL_RESET = '병렬 초기화 — 설정 확인: chromium-db 프로젝트 workers 1';
 /** 잠금을 잃은 뒤 DB 단계를 멈출 때 오류 문구 머리 */
 export const LOCK_LOST = '초기화 잠금 유실';
+/** 초기화 대상 DB 가 잠근 DB(키)와 다를 때 오류 문구 머리 */
+export const LOCK_MISMATCH = '초기화 대상과 잠금 불일치';
 const KEY_NS = 'neodb-scenario-db-reset:';
 
 /** 잠금을 다른 접속이 쥐고 있어 waitMs 안에 못 잡았다 — holder 는 쥔 접속(pid · 이름) 설명 */
@@ -39,12 +48,26 @@ export function adminUrl(url: string): string {
   return u.toString();
 }
 
+/** 대상 DB 가 잠근 DB 이름과 같고 키가 그 이름에서 만든 키인지 — 아니면 LOCK_MISMATCH 로 던진다(명령 실행 전, TP113-10) */
+export function assertLockTarget(l: { readonly db: string; readonly key: bigint }, targetDb: string): void {
+  const why = !targetDb
+    ? '대상 DB 이름이 비었다'
+    : targetDb !== l.db
+      ? `대상 DB ${targetDb} 가 잠근 DB ${l.db} 와 다르다`
+      : l.key !== lockKey(targetDb)
+        ? `잠금 키가 대상 DB ${targetDb} 이름에서 만든 키가 아니다`
+        : null;
+  if (why) throw new Error(`${LOCK_MISMATCH} — ${why}. 다른 DB 의 잠금으로 초기화하지 않는다 — 명령을 실행하지 않았다`);
+}
+
 export interface RunResult {
   code: number;
   stdout: string;
   stderr: string;
 }
 export interface RunOptions {
+  /** 이 명령이 바꾸는 DB 이름 — 잠근 DB(키)와 다르면 실행하지 않는다(assertLockTarget) */
+  targetDb: string;
   cwd?: string;
   env?: NodeJS.ProcessEnv;
   /** 자식 프로세스가 뜨면 그 pid 로 부른다 */
@@ -54,14 +77,16 @@ export interface RunOptions {
 export interface DbLock {
   /** 잠근 DB 이름 */
   readonly db: string;
+  /** 잡은 잠금 키(lockKey(db)) */
+  readonly key: bigint;
   /** 잠금을 쥔 서버 접속 pid */
   readonly pid: number;
   /** 잠금을 잃은 이유(잠금 접속 error · end · 확인 실패) — 잃지 않았으면 null */
   readonly lost: string | null;
   /** 이 단계 직전 — 잠금이 아직 내 것인지 같은 잠금 접속의 pg_locks 로 확인한다. 유실 · 해제 뒤 · 접속이 죽었으면 LOCK_LOST 로 던진다. */
   assertHeld(step: string): Promise<void>;
-  /** 잠금을 확인한 뒤 자식 명령을 실행한다. 실행 중 유실되면 프로세스 트리째 끝내고 LOCK_LOST 로 던진다. 끝난 뒤에도 한 번 더 확인한다. */
-  run(step: string, cmd: string, args: string[], opts?: RunOptions): Promise<RunResult>;
+  /** 대상 DB 일치 · 잠금을 확인한 뒤 자식 명령을 실행한다(IPC 채널을 붙여 — 부모 종료 감지). 실행 중 유실되면 프로세스 트리째 끝내고 LOCK_LOST 로 던진다. 끝난 뒤에도 한 번 더 확인한다. */
+  run(step: string, cmd: string, args: string[], opts: RunOptions): Promise<RunResult>;
   /** 잠금을 풀고 접속을 닫는다(두 번 불러도 된다) */
   release(): Promise<void>;
 }
@@ -112,13 +137,15 @@ function heldLock(c: pg.Client, db: string, pid: number, key: bigint): DbLock {
     if (lost) throw new Error(lostMessage(db, step, lost));
   };
 
-  const run = async (step: string, cmd: string, args: string[], opts: RunOptions = {}) => {
+  const run = async (step: string, cmd: string, args: string[], opts: RunOptions) => {
+    assertLockTarget({ db, key }, opts?.targetDb);
     await assertHeld(step);
     const result = await new Promise<RunResult>((resolve, reject) => {
       const ch = spawn(cmd, args, {
         cwd: opts.cwd,
         env: opts.env,
-        stdio: ['ignore', 'pipe', 'pipe'],
+        // IPC 채널: 이 작업자가 죽으면 OS 가 닫는다 — 초기화 자식은 그걸 보고 다음 명령 전에 끝난다(./parent-watch.mjs, TP113-06 수정 5)
+        stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
         windowsHide: true,
         // 그 밖의 플랫폼은 프로세스 그룹으로 띄워 killTree 가 손자(docker · psql)까지 끝낸다
         detached: process.platform !== 'win32',
@@ -147,6 +174,7 @@ function heldLock(c: pg.Client, db: string, pid: number, key: bigint): DbLock {
 
   return {
     db,
+    key,
     pid,
     get lost() {
       return lost;

@@ -1,14 +1,16 @@
 // 시나리오 DB 초기화 잠금 — 실제 Postgres 동작(TP113-06 · T-P1-13c)
 // 이 worktree 의 Postgres(.env DATABASE_URL)에서 관리 DB(postgres) 세션 advisory lock 을 잡고 겨룬다.
 // 실제 시나리오 DB 의 키는 건드리지 않는다 — 시험마다 새 이름(‘<DB>__locktest_<임의>’)의 키를 쓴다(병렬로 도는 chromium-db 파일과 섞이지 않게).
+// 수정 5(TP113-10): 시험이 띄우는 자식 명령은 모두 표시 파일만 쓰는 무해한 node 명령이다 — 실제 초기화 스크립트 · 실제 worktree DB 를 쓰지 않는다
+//   (대상 DB 는 시험용 이름 — 존재하지 않는 DB 라 잘못 실행돼도 바꿀 것이 없다).
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
 import pg from 'pg';
-import { acquireDbLock, adminUrl, LOCK_LOST, PARALLEL_RESET, type DbLock } from './db-lock';
-import { databaseUrl, dbName, readSeedUnder, resetDbUnder, type SeedState } from './scenario-db';
+import { acquireDbLock, adminUrl, LOCK_LOST, LOCK_MISMATCH, PARALLEL_RESET, type DbLock } from './db-lock';
+import { databaseUrl, dbName, readSeedUnder, resetDbUnder, urlForDb, type SeedState } from './scenario-db';
 import { checkSeedAtEnd, TEARDOWN_BUSY } from './seed-teardown';
 
 const url = databaseUrl();
@@ -69,6 +71,7 @@ test('[TP113-06][T-P1-13c] 풀면 다음 작업자가 바로 잡고, 키는 DB �
 });
 
 // ── TP113-06 수정 4: 잠금 유실 뒤 계속 실행하지 않는다 ──
+const fakeState = (fp: string): SeedState => ({ fingerprint: fp, accounts: {} });
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const alive = (pid: number) => {
   try {
@@ -98,6 +101,7 @@ test('[TP113-06] 기존 작업자가 살아 있는데 잠금 접속이 끊기면
   const spawnedAt = Date.now();
   const outcome = first
     .run('초기화(시험용 명령)', process.execPath, ['-e', `setTimeout(() => require('fs').writeFileSync(${JSON.stringify(marker)}, 'ran'), 3000)`], {
+      targetDb: db,
       onSpawn: (pid) => (childPid = pid),
     })
     .then(
@@ -120,13 +124,13 @@ test('[TP113-06] 기존 작업자가 살아 있는데 잠금 접속이 끊기면
   expect(first.lost, '유실 표시').toMatch(/./);
   await expect(first.assertHeld('restoreSeed')).rejects.toThrow(LOCK_LOST);
   const marker2 = `${marker}.2`;
-  await expect(first.run('지문 비교(시험용 명령)', process.execPath, ['-e', `require('fs').writeFileSync(${JSON.stringify(marker2)}, 'ran')`])).rejects.toThrow(LOCK_LOST);
+  await expect(first.run('지문 비교(시험용 명령)', process.execPath, ['-e', `require('fs').writeFileSync(${JSON.stringify(marker2)}, 'ran')`], { targetDb: db })).rejects.toThrow(LOCK_LOST);
   expect(existsSync(marker2), '유실 뒤 다음 단계 명령은 시작하지 않는다').toBe(false);
   // 두 번째 작업자: 잠금을 얻어 진행한다
   const second = await take(db, '두 번째 작업자', 5_000);
   await second.assertHeld('초기화');
   expect(second.lost).toBeNull();
-  const r = await second.run('초기화(시험용 명령)', process.execPath, ['-e', 'process.stdout.write("ok")']);
+  const r = await second.run('초기화(시험용 명령)', process.execPath, ['-e', 'process.stdout.write("ok")'], { targetDb: db });
   expect(r.code).toBe(0);
   expect(r.stdout).toBe('ok');
 });
@@ -135,7 +139,7 @@ test('[TP113-06] 잠금이 살아 있으면 단계 확인(같은 잠금 접속�
   const db = testDb();
   const l = await take(db, '작업자');
   await l.assertHeld('초기화');
-  const r = await l.run('실패하는 명령', process.execPath, ['-e', 'process.stderr.write("bad"); process.exit(3)']);
+  const r = await l.run('실패하는 명령', process.execPath, ['-e', 'process.stderr.write("bad"); process.exit(3)'], { targetDb: db });
   expect(r.code).toBe(3);
   expect(r.stderr).toBe('bad');
   // 풀고 나면 내 잠금이 아니다 — 단계 확인이 던진다
@@ -143,17 +147,69 @@ test('[TP113-06] 잠금이 살아 있으면 단계 확인(같은 잠금 접속�
   await expect(l.assertHeld('restoreSeed')).rejects.toThrow(LOCK_LOST);
 });
 
-test('[TP113-06] 시나리오 fixture 의 DB 단계(초기화 · 지문 읽기)는 잠금을 잃었으면 DB 를 건드리기 전에 던진다', async () => {
+// 실제 초기화 스크립트 대신 표시 파일만 쓰는 무해한 명령(TP113-10) — 회귀로 잘못 실행돼도 DB 를 건드리지 않는다
+const markerCmd = () => {
+  const marker = join(tmpdir(), `neodb-locktest-${randomUUID()}.txt`);
+  return { marker, cmd: process.execPath, args: ['-e', `require('fs').writeFileSync(${JSON.stringify(marker)}, 'ran')`] };
+};
+
+test('[TP113-06][TP113-10] 시나리오 fixture 의 DB 단계(초기화 · 지문 읽기)는 잠금을 잃었으면 DB 를 건드리기 전에 던진다 — 시험용 DB 이름 · 무해한 명령으로', async () => {
   const db = testDb();
   const l = await take(db, '잃을 작업자');
   await terminate(l.pid);
   await expect.poll(() => l.lost, { timeout: 2_000 }).not.toBeNull();
-  await expect(resetDbUnder(l)).rejects.toThrow(LOCK_LOST);
-  await expect(readSeedUnder(l)).rejects.toThrow(LOCK_LOST);
+  const m = markerCmd();
+  await expect(resetDbUnder(l, { url: urlForDb(url, db), cmd: m.cmd, args: m.args })).rejects.toThrow(LOCK_LOST);
+  expect(existsSync(m.marker), '잃은 뒤 초기화 명령을 띄우지 않는다').toBe(false);
+  const reads: string[] = [];
+  await expect(readSeedUnder(l, urlForDb(url, db), async (u) => (reads.push(u), fakeState('x')))).rejects.toThrow(LOCK_LOST);
+  expect(reads, '잃은 뒤 지문을 읽지 않는다').toEqual([]);
+});
+
+test('[TP113-10] 초기화 대상 DB 가 잠근 DB(키)와 다르면 명령을 띄우기 전에 던진다 — 시험용 키로 실제 worktree DB 를 초기화하지 않는다', async () => {
+  const db = testDb();
+  const l = await take(db, '시험용 키 작업자');
+  // 기본 대상(이 worktree 의 실제 시나리오 DB) — 명령은 무해한 대체 명령이라 회귀해도 DB 는 그대로
+  const m = markerCmd();
+  await expect(resetDbUnder(l, { cmd: m.cmd, args: m.args })).rejects.toThrow(LOCK_MISMATCH);
+  await expect(resetDbUnder(l, { cmd: m.cmd, args: m.args })).rejects.toThrow(dbName(url));
+  const m2 = markerCmd();
+  await expect(l.run('초기화(다른 DB)', m2.cmd, m2.args, { targetDb: testDb() })).rejects.toThrow(LOCK_MISMATCH);
+  const reads: string[] = [];
+  await expect(readSeedUnder(l, url, async (u) => (reads.push(u), fakeState('x')))).rejects.toThrow(LOCK_MISMATCH);
+  expect([existsSync(m.marker), existsSync(m2.marker)], '어느 명령도 띄우지 않았다').toEqual([false, false]);
+  expect(reads, '다른 DB 지문을 읽지 않았다').toEqual([]);
+  // 불일치는 잠금 유실이 아니다 — 잠금은 그대로 내 것이고, 같은 DB 대상이면 실행한다
+  expect(l.lost).toBeNull();
+  const m3 = markerCmd();
+  await resetDbUnder(l, { url: urlForDb(url, db), cmd: m3.cmd, args: m3.args });
+  expect(existsSync(m3.marker), '대상이 같으면 실행').toBe(true);
+});
+
+test('[TP113-06] 지문을 읽는 사이 잠금을 잃으면 읽은 지문을 버리고 던진다(최종 지문 읽기 뒤에도 잠금 확인 — afterAll 실패)', async () => {
+  const db = testDb();
+  const l = await take(db, '읽는 중 잃을 작업자');
+  await expect(
+    readSeedUnder(l, urlForDb(url, db), async () => {
+      await terminate(l.pid);
+      return fakeState('읽는 사이 바뀐 DB');
+    }),
+  ).rejects.toThrow(/초기화 잠금 유실.*지문 읽은 뒤/);
+  // 대조: 잠금이 살아 있으면 읽은 지문을 돌려준다
+  const db2 = testDb();
+  const l2 = await take(db2, '살아 있는 작업자');
+  await expect(readSeedUnder(l2, urlForDb(url, db2), async () => fakeState('ok'))).resolves.toEqual(fakeState('ok'));
+});
+
+test('[TP113-06] 자식 명령은 IPC 채널을 붙여 띄운다 — 초기화 자식이 부모 종료를 감지하는 통로(./parent-watch.mjs)', async () => {
+  const db = testDb();
+  const l = await take(db, '작업자');
+  const r = await l.run('채널 확인', process.execPath, ['-e', 'process.stdout.write(process.channel ? "ipc" : "none"); process.disconnect?.()'], { targetDb: db });
+  expect(r.code).toBe(0);
+  expect(r.stdout).toBe('ipc');
 });
 
 // ── TP113-09: 실행 끝 시드 확인도 같은 DB 잠금을 잡고 읽는다 ──
-const fakeState = (fp: string): SeedState => ({ fingerprint: fp, accounts: {} });
 
 test('[TP113-09] 다른 실행이 잠금을 쥐고 있으면 실행 끝 확인은 짧게 기다린 뒤 ‘다른 실행이 사용 중 — 확인 못 함’으로 실패한다(통과로 세지 않음)', async () => {
   const db = testDb();

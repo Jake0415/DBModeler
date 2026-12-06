@@ -9,12 +9,14 @@
 // - 잠금 유실(TP113-06 수정 4): 초기화 · 지문 읽기는 모두 잠금 아래(resetDbUnder · readSeedUnder)에서만 — 직전마다 잠금이 아직 내 것인지
 //   확인하고(./db-lock.ts assertHeld), 초기화 명령은 자식 프로세스(scripts/e2e-db-reset.mjs)로 돌려 실행 중 유실되면 프로세스 트리째 끝낸다.
 //   시험마다 시작 전(beforeEach)에도 확인한다 — 잃었으면 그 파일의 나머지 시험 · 종료 정리는 DB 를 건드리지 않고 실패한다.
+// - 수정 5(TP113-10 · 06): 초기화 · 지문 읽기는 대상 DB 이름이 잠근 DB(키)와 같아야 한다(다르면 실행 전에 던짐 — ./db-lock.ts assertLockTarget).
+//   지문은 읽은 뒤에도 잠금을 확인한다 — 읽는 사이 잃었으면 그 지문을 믿지 않고 던진다(afterAll 실패). 남는 한계는 ./db-lock.ts 머리 주석(D-013).
 import { readFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { parseEnv } from 'node:util';
 import { test } from '@playwright/test';
 import pg from 'pg';
-import { acquireDbLock, type DbLock } from './db-lock';
+import { acquireDbLock, assertLockTarget, type DbLock } from './db-lock';
 
 const ROOT = resolve(__dirname, '../..');
 
@@ -79,16 +81,28 @@ export function assertSeed(label: string, now: SeedState, seed: SeedState): void
 
 const RESET_SCRIPT = join(ROOT, 'scripts', 'e2e-db-reset.mjs');
 
-/** 잠금 아래에서 시나리오 DB 를 TEMPLATE 에서 다시 만든다 — 잠금을 잃었으면 DB 를 건드리기 전에 던지고, 실행 중에 잃으면 명령을 끝내고 던진다 */
-export async function resetDbUnder(l: DbLock): Promise<void> {
-  const r = await l.run('시나리오 DB 초기화(TEMPLATE 에서 다시 만들기)', process.execPath, [RESET_SCRIPT], { cwd: ROOT, env: process.env });
+export interface ResetOptions {
+  /** 초기화 대상 DB 주소(기본 = 이 체크아웃의 시나리오 DB) — 자식 환경 DATABASE_URL 로도 넘긴다(초기화 스크립트는 .env 와 다르면 거부) */
+  url?: string;
+  /** 시험용 대체 명령(기본 = node scripts/e2e-db-reset.mjs) — 실제 DB 를 건드리지 않는 회귀 시험용 */
+  cmd?: string;
+  args?: string[];
+}
+
+/** 잠금 아래에서 시나리오 DB 를 TEMPLATE 에서 다시 만든다 — 대상이 잠근 DB 와 다르거나 잠금을 잃었으면 DB 를 건드리기 전에 던지고, 실행 중에 잃으면 명령을 끝내고 던진다 */
+export async function resetDbUnder(l: DbLock, { url = databaseUrl(), cmd = process.execPath, args = [RESET_SCRIPT] }: ResetOptions = {}): Promise<void> {
+  const r = await l.run('시나리오 DB 초기화(TEMPLATE 에서 다시 만들기)', cmd, args, { targetDb: dbName(url), cwd: ROOT, env: { ...process.env, DATABASE_URL: url } });
   if (r.code !== 0) throw new Error(`시나리오 DB 초기화 실패(종료 코드 ${r.code}) — ${r.stderr.trim() || r.stdout.trim()}`);
 }
 
-/** 잠금 아래에서 시드 계정 상태를 읽는다(지문 비교 직전) — 잠금을 잃었으면 읽지 않고 던진다 */
-export async function readSeedUnder(l: DbLock, url = databaseUrl()): Promise<SeedState> {
+/** 잠금 아래에서 시드 계정 상태를 읽는다(지문 비교 직전) — 대상이 잠근 DB 와 다르거나 잠금을 잃었으면 읽지 않고, 읽는 사이 잃었으면 결과를 버리고 던진다 */
+export async function readSeedUnder(l: DbLock, url = databaseUrl(), read: (url: string) => Promise<SeedState> = readSeedState): Promise<SeedState> {
+  assertLockTarget(l, dbName(url));
   await l.assertHeld('시드 계정 지문 읽기');
-  return readSeedState(url);
+  const state = await read(url);
+  // TP113-06 수정 5: 읽은 뒤에도 — 읽는 사이 잠금을 잃었으면 그 지문은 다른 작업자가 바꾸는 중인 DB 일 수 있다
+  await l.assertHeld('시드 계정 지문 읽은 뒤');
+  return state;
 }
 
 let seedAtStart: SeedState | null = null;
