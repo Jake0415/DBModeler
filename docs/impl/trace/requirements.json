@@ -1,6 +1,6 @@
 {
  "note": "자동 생성 — node scripts/trace-extract.mjs. 직접 고치지 말고 출처 문서 · assign.json · behaviors/*.json 을 고친다.",
- "inputsHash": "dbba8931075eaf29203b29b57c6dbd28315b1343f18441b00a0b816e33010e77",
+ "inputsHash": "f6e499f1096af6e5c85d8386e1edf4d071653f924b4d9266425d46e9741cff40",
  "rows": [
   {
    "id": "DG-R01",
@@ -5966,7 +5966,8 @@
    "tasks": [
     "T-P1-07",
     "P3:알림"
-   ]
+   ],
+   "decision": "Q-4"
   },
   {
    "id": "BH-_shell-115",
@@ -5985,7 +5986,8 @@
    "tasks": [
     "T-P1-07",
     "P3:알림"
-   ]
+   ],
+   "decision": "Q-4"
   },
   {
    "id": "BH-_shell-116",
@@ -6004,7 +6006,8 @@
    "tasks": [
     "T-P1-07",
     "P3:알림"
-   ]
+   ],
+   "decision": "Q-4"
   },
   {
    "id": "BH-_shell-117",
@@ -6023,7 +6026,8 @@
    "tasks": [
     "T-P1-07",
     "P3:알림"
-   ]
+   ],
+   "decision": "Q-4"
   },
   {
    "id": "BH-_shell-118",
@@ -6042,7 +6046,8 @@
    "tasks": [
     "T-P1-07",
     "P3:알림"
-   ]
+   ],
+   "decision": "Q-4"
   },
   {
    "id": "BH-_shell-119",
@@ -6061,7 +6066,8 @@
    "tasks": [
     "T-P1-07",
     "P3:알림"
-   ]
+   ],
+   "decision": "Q-4"
   },
   {
    "id": "BH-_shell-120",
@@ -6080,7 +6086,8 @@
    "tasks": [
     "T-P1-07",
     "P3:알림"
-   ]
+   ],
+   "decision": "Q-4"
   },
   {
    "id": "BH-approvals-001",
@@ -7534,7 +7541,8 @@
    "tasks": [
     "T-P2-205",
     "T-P2-603"
-   ]
+   ],
+   "decision": "Q-4"
   },
   {
    "id": "BH-approvals-075",
@@ -7609,7 +7617,8 @@
    "tasks": [
     "T-P2-205",
     "T-P2-603"
-   ]
+   ],
+   "decision": "Q-4"
   },
   {
    "id": "BH-approvals-079",
@@ -8738,7 +8747,8 @@
    "tasks": [
     "T-P2-205",
     "T-P2-603"
-   ]
+   ],
+   "decision": "Q-4"
   },
   {
    "id": "BH-approvals-136",
@@ -10616,7 +10626,8 @@
    "phase": "P3",
    "tasks": [
     "P3:후보 큐 · 공표"
-   ]
+   ],
+   "decision": "Q-4"
   },
   {
    "id": "BH-candidates-038",
@@ -12306,7 +12317,8 @@
    "tasks": [
     "T-P2-401",
     "P3:데이터 타입 화면"
-   ]
+   ],
+   "decision": "Q-4"
   },
   {
    "id": "BH-db-catalog-001",
@@ -12556,7 +12568,8 @@
    "phase": "P5",
    "tasks": [
     "P5:DB 카탈로그"
-   ]
+   ],
+   "decision": "Q-4"
   },
   {
    "id": "BH-db-catalog-014",
@@ -20746,7 +20759,8 @@
    "tasks": [
     "T-P2-103",
     "T-P2-204"
-   ]
+   ],
+   "decision": "Q-4"
   },
   {
    "id": "BH-dictionary-211",
@@ -20788,7 +20802,8 @@
    "tasks": [
     "T-P2-103",
     "T-P2-204"
-   ]
+   ],
+   "decision": "Q-4"
   },
   {
    "id": "BH-dictionary-213",
@@ -23055,7 +23070,8 @@
    "phase": "P3",
    "tasks": [
     "P3:사전 엑셀 일괄"
-   ]
+   ],
+   "decision": "Q-4"
   },
   {
    "id": "BH-excel-import-029",
@@ -23073,7 +23089,8 @@
    "phase": "P3",
    "tasks": [
     "P3:사전 엑셀 일괄"
-   ]
+   ],
+   "decision": "Q-4"
   },
   {
    "id": "BH-excel-import-030",
@@ -24984,7 +25001,8 @@
    "phase": "P3",
    "tasks": [
     "P3:사전 엑셀 일괄"
-   ]
+   ],
+   "decision": "Q-4"
   },
   {
    "id": "BH-excel-import-135",
@@ -25060,7 +25078,8 @@
    "phase": "P3",
    "tasks": [
     "P3:사전 엑셀 일괄"
-   ]
+   ],
+   "decision": "Q-4"
   },
   {
    "id": "BH-excel-import-139",
@@ -26227,7 +26246,8 @@
    "phase": "P5",
    "tasks": [
     "P5:DDL 가져오기"
-   ]
+   ],
+   "decision": "Q-4"
   },
   {
    "id": "BH-import-006",
@@ -26942,7 +26962,8 @@
    "phase": "P2",
    "tasks": [
     "T-P2-303"
-   ]
+   ],
+   "decision": "Q-4"
   },
   {
    "id": "BH-import-excel-014",
@@ -29300,7 +29321,8 @@
    "phase": "P1",
    "tasks": [
     "T-P1-08"
-   ]
+   ],
+   "decision": "Q-4"
   },
   {
    "id": "BH-login-037",
@@ -29827,7 +29849,8 @@
     "T-P2-406",
     "T-P2-504",
     "T-P2-603"
-   ]
+   ],
+   "decision": "Q-4"
   },
   {
    "id": "BH-model-020",
@@ -29847,7 +29870,8 @@
     "T-P2-406",
     "T-P2-504",
     "T-P2-603"
-   ]
+   ],
+   "decision": "Q-4"
   },
   {
    "id": "BH-model-021",
@@ -29867,7 +29891,8 @@
     "T-P2-406",
     "T-P2-504",
     "T-P2-603"
-   ]
+   ],
+   "decision": "Q-4"
   },
   {
    "id": "BH-model-022",
@@ -29887,7 +29912,8 @@
     "T-P2-406",
     "T-P2-504",
     "T-P2-603"
-   ]
+   ],
+   "decision": "Q-4"
   },
   {
    "id": "BH-model-023",
@@ -29907,7 +29933,8 @@
     "T-P2-406",
     "T-P2-504",
     "T-P2-603"
-   ]
+   ],
+   "decision": "Q-4"
   },
   {
    "id": "BH-model-024",
@@ -32481,7 +32508,8 @@
     "T-P2-406",
     "T-P2-504",
     "T-P2-603"
-   ]
+   ],
+   "decision": "Q-4"
   },
   {
    "id": "BH-model-145",
@@ -32543,7 +32571,8 @@
     "T-P2-406",
     "T-P2-504",
     "T-P2-603"
-   ]
+   ],
+   "decision": "Q-4"
   },
   {
    "id": "BH-model-148",
@@ -32563,7 +32592,8 @@
     "T-P2-406",
     "T-P2-504",
     "T-P2-603"
-   ]
+   ],
+   "decision": "Q-4"
   },
   {
    "id": "BH-model-149",
@@ -34593,7 +34623,8 @@
     "T-P2-406",
     "T-P2-504",
     "T-P2-603"
-   ]
+   ],
+   "decision": "Q-4"
   },
   {
    "id": "BH-model-246",
@@ -39129,7 +39160,8 @@
     "T-P2-406",
     "T-P2-504",
     "T-P2-603"
-   ]
+   ],
+   "decision": "Q-4"
   },
   {
    "id": "BH-model-463",
@@ -39430,7 +39462,8 @@
     "T-P2-406",
     "T-P2-504",
     "T-P2-603"
-   ]
+   ],
+   "decision": "Q-4"
   },
   {
    "id": "BH-model-477",
@@ -42371,7 +42404,8 @@
    "phase": "P6",
    "tasks": [
     "P6:운영 준비"
-   ]
+   ],
+   "decision": "Q-4"
   },
   {
    "id": "BH-ops-status-006",
@@ -43483,7 +43517,8 @@
    "tasks": [
     "T-P2-703",
     "P3:공식 ERD · 나머지 산출물"
-   ]
+   ],
+   "decision": "Q-4"
   },
   {
    "id": "BH-outputs-027",
@@ -44570,7 +44605,8 @@
    "phase": "P3",
    "tasks": [
     "P3:도메인 그룹 · 검수 기준"
-   ]
+   ],
+   "decision": "Q-4"
   },
   {
    "id": "BH-rules-052",
@@ -51839,7 +51875,8 @@
    "phase": "P2",
    "tasks": [
     "T-P2-405"
-   ]
+   ],
+   "decision": "Q-4"
   },
   {
    "id": "BH-system-067",
@@ -54403,7 +54440,8 @@
    "phase": "P3",
    "tasks": [
     "P3:사전 엑셀 일괄"
-   ]
+   ],
+   "decision": "Q-4"
   }
  ]
 }
