@@ -1,4 +1,5 @@
 // T-P1-20 — test:record 판정: 뒤 단계 배정 fixme 를 건너뜀에서 떼어 ‘보류’로 센다(D-022 · F-251)
+import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -13,6 +14,8 @@ import {
   rowPhasesOf,
   // @ts-expect-error — 스크립트(.mjs)는 타입 선언이 없다
 } from '../test-record-lib.mjs';
+// @ts-expect-error — 스크립트(.mjs)는 타입 선언이 없다
+import { inputsHash } from '../trace-lib.mjs';
 
 const ROOT = 'C:/repo';
 const req = {
@@ -22,9 +25,13 @@ const req = {
     { id: 'MS-now-1', kind: 'MS', phase: 'P1', tasks: ['T-P1-16'] },
     { id: 'S-09', kind: 'S', phase: 'P3', tasks: ['P3:묶음'] },
     { id: 'MS-none-1', kind: 'MS', phase: 'P2', tasks: [] }, // 작업 없음 = 미배정
+    { id: 'MS-ghost-1', kind: 'MS', phase: 'P3', tasks: ['T-P3-999'] }, // 작업 목록에 없는 작업 ID
+    { id: 'MS-bundle-1', kind: 'MS', phase: 'P3', tasks: ['P3:묶음'] },
+    { id: 'MS-early-1', kind: 'MS', phase: 'P3', tasks: ['P1:앞 묶음'] }, // 묶음 단계가 현재 이하 — 확인 불가
   ],
 };
-const fixme = { expectedStatus: 'skipped', status: 'skipped', annotations: [{ type: 'fixme', description: 'P2 배정' }], results: [] };
+const TASKS = new Set(['T-P2-205', 'T-P1-16']);
+const fixme = { expectedStatus: 'skipped', status: 'skipped', annotations: [{ type: 'fixme', description: 'P2 배정' }], results: [{ status: 'skipped', annotations: [{ type: 'fixme' }] }] };
 const skipped = { expectedStatus: 'skipped', status: 'skipped', annotations: [{ type: 'skip' }], results: [] };
 const passed = { expectedStatus: 'passed', status: 'expected', results: [{ status: 'passed' }] };
 const spec = (title: string, test: object) => ({ title, file: 'e2e/states/mockup-states.spec.ts', line: 1, tests: [test] });
@@ -42,11 +49,13 @@ const pw = pwJson([
 ]);
 
 describe('[T-P1-20][F-251][D-022] 뒤 단계 배정 fixme 판정', () => {
-  const rp = rowPhasesOf(req);
+  const rp = rowPhasesOf(req, TASKS);
 
-  it('[T-P1-20][F-251][D-022] rowPhasesOf — 배정된 행만(단계 + 작업), 종류는 가리지 않는다', () => {
-    expect([...rp.entries()]).toEqual([['MS-a-1', 'P2'], ['MS-a-2', 'P4'], ['MS-now-1', 'P1'], ['S-09', 'P3']]);
-    expect(rowPhasesOf(null).size).toBe(0);
+  it('[T-P1-20][TP120-02][TP120-04] rowPhasesOf — 배정된 MS 행만 · 작업 ID 가 작업 목록에 있어야(묶음 이름은 허용)', () => {
+    expect([...rp.keys()]).toEqual(['MS-a-1', 'MS-a-2', 'MS-now-1', 'MS-bundle-1', 'MS-early-1']);
+    expect(rp.get('MS-a-1')).toEqual({ phase: 'P2', tasks: ['T-P2-205'] });
+    expect(rowPhasesOf(null, TASKS).size).toBe(0);
+    expect(rowPhasesOf(req, null).size).toBe(0); // 작업 목록을 못 읽으면 보류 없음
   });
 
   it('[T-P1-20][F-251][D-022] deferredFixme — ID 가 모두 현재 단계보다 뒤일 때만', () => {
@@ -56,6 +65,29 @@ describe('[T-P1-20][F-251][D-022] 뒤 단계 배정 fixme 판정', () => {
     expect(deferredFixme('ID 없음', 'P1', rp)).toBeNull();
     expect(deferredFixme('[MS-zz-9] x', 'P1', rp)).toBeNull();
     expect(deferredFixme('[MS-a-1] x', 'P2', rp)).toBeNull(); // 현재 단계와 같으면 보류 아님
+    expect(deferredFixme('[S-09] 뒤 단계 S 행', 'P1', rp)).toBeNull(); // TP120-04 — MS 행만
+    expect(deferredFixme('[MS-ghost-1] 없는 작업', 'P1', rp)).toBeNull(); // TP120-02
+    expect(deferredFixme('[MS-bundle-1] 뒤 묶음', 'P1', rp)).toEqual({ ids: ['MS-bundle-1'], phases: ['P3'] });
+    expect(deferredFixme('[MS-early-1] 앞 묶음', 'P1', rp)).toBeNull();
+  });
+
+  it('[T-P1-20][TP120-03] 실제 skipped 이고 이유가 fixme 인 시도만 보류 — 실패 · 중단 · 시간 초과 · skip 주석 섞임은 아니다', () => {
+    const mixed = pwJson([
+      spec('[MS-a-1] 정상 fixme', fixme),
+      spec('[MS-a-1] fixme 인데 실패', { ...fixme, status: 'unexpected', results: [{ status: 'failed', error: { message: 'boom' } }] }),
+      spec('[MS-a-1] fixme 인데 중단', { ...fixme, status: 'unexpected', results: [{ status: 'interrupted' }] }),
+      spec('[MS-a-1] fixme 인데 시간 초과', { ...fixme, status: 'skipped', results: [{ status: 'timedOut' }] }),
+      spec('[MS-a-1] fixme + skip 주석', { ...fixme, annotations: [{ type: 'fixme' }, { type: 'skip' }] }),
+      spec('[MS-a-1] 결과 skip 주석', { ...fixme, results: [{ status: 'skipped', annotations: [{ type: 'skip' }] }] }),
+      spec('[MS-a-1] 결과 없음', { ...fixme, results: [] }),
+      spec('[MS-a-1] 예상 상태 passed', { ...fixme, expectedStatus: 'passed' }),
+    ]);
+    const o = playwrightOutcome(mixed, { phase: 'P1', rowPhases: rp });
+    expect(o.deferred).toBe(1);
+    expect(o.deferredItems.map((d: { title: string }) => d.title)).toEqual(['[MS-a-1] 정상 fixme']);
+    expect(o.failed + o.notRun + o.skipped).toBe(7);
+    expect(o.failed).toBeGreaterThanOrEqual(1);
+    expect(o.notRun).toBe(1);
   });
 
   it('[T-P1-20][F-251][D-022] playwrightOutcome — 뒤 단계 fixme = 보류, 현재 단계 · ID 없음 · 배정 없음 fixme · skip = 건너뜀', () => {
@@ -72,12 +104,14 @@ describe('[T-P1-20][F-251][D-022] 뒤 단계 배정 fixme 판정', () => {
     expect(playwrightOutcome(pw)).toMatchObject({ skipped: 8, deferred: 0 });
   });
 
-  it('[T-P1-20][F-251][D-022] currentPhaseOf — --phase > progress 작업 행 단계 > 작업 ID 모양 > P1', () => {
-    const progress = '| ID | 작업 | 단계 |\n|---|---|---|\n| T-P1-20 | 판정 | P1 기반 |\n| T-P3-01 | x | P3 묶음 |\n';
+  it('[T-P1-20][TP120-01] currentPhaseOf — --phase > progress 작업 표 ‘단계’ 열(ID 정확히 일치) > P1, 작업 ID 에서 추정하지 않는다', () => {
+    const progress = '| ID | 제목 | 단계 · 묶음 | 담당 |\n|---|---|---|---|\n| T-P1-20 | 판정 | P1 기반 | 계약 |\n| T-P3-01 | x | P3 묶음 | BE |\n| T-P2-50 | P4 언급 | 미정 | BE |\n';
     expect(currentPhaseOf({ phase: 'P4', task: null }, progress)).toBe('P4');
     expect(currentPhaseOf({ phase: null, task: 'T-P3-01' }, progress)).toBe('P3');
-    expect(currentPhaseOf({ phase: null, task: 'T-P2-99' }, progress)).toBe('P2');
-    expect(currentPhaseOf({ phase: null, task: 'T-X-01' }, progress)).toBe('P1');
+    expect(currentPhaseOf({ phase: null, task: 'T-P2-99' }, progress)).toBe('P1'); // 행 없음
+    expect(currentPhaseOf({ phase: null, task: 'T-P0-99' }, progress)).toBe('P1');
+    expect(currentPhaseOf({ phase: null, task: 'T-P2-50' }, progress)).toBe('P1'); // 단계 열 해석 불가(다른 열의 P4 를 쓰지 않음)
+    expect(currentPhaseOf({ phase: null, task: 'T-P3-0' }, progress)).toBe('P1'); // 정확히 일치만
     expect(currentPhaseOf({ phase: null, task: 'T-X-01' }, null)).toBe('P1');
   });
 });
@@ -95,7 +129,7 @@ const deferredOnly = pwJson([spec('[MS-a-1] 뒤 단계', fixme), spec('[MS-a-2] 
 describe('[T-P1-20][F-251][D-022] buildSummary — 보류 칸 · 목록', () => {
   const build = (over: Record<string, unknown> = {}) => buildSummary({
     runId: 'r', meta, results: { vitest: okVitest, integration: okVitest, playwright: deferredOnly }, facts, args, secrets: [], root: ROOT,
-    currentPhase: 'P1', rowPhases: rowPhasesOf(req), ...over,
+    currentPhase: 'P1', rowPhases: rowPhasesOf(req, TASKS), ...over,
   });
 
   it('[T-P1-20][F-251][D-022] 보류만 있으면 통과 · 보류 칸과 목록(파일 · 제목 · ID · 배정 단계)', () => {
@@ -135,18 +169,21 @@ describe('[T-P1-20][F-251][D-022] buildSummary — 보류 칸 · 목록', () => 
   });
 });
 
-describe('[T-P1-20][F-251][D-022] recordLatestRun — 추적표 · progress · NEODB_RECORD_STRICT_SKIP 를 읽는다', () => {
+describe('[T-P1-20][F-251][D-022][TP120-02] recordLatestRun — 추적표(지문 확인) · 작업 목록 · progress · NEODB_RECORD_STRICT_SKIP 를 읽는다', () => {
   const roots: string[] = [];
   afterEach(() => { for (const r of roots.splice(0)) rmSync(r, { recursive: true, force: true }); });
-  const repo = () => {
+  const repo = ({ stale = false, metaStale = false } = {}) => {
     const root = mkdtempSync(join(tmpdir(), 'neodb-rec-def-'));
     roots.push(root);
+    spawnSync('git', ['init', '-q'], { cwd: root });
     const dir = join(root, '.trace', 'runs', '2026-12-06T06-30-00-000Z');
     mkdirSync(dir, { recursive: true });
     mkdirSync(join(root, 'docs', 'impl', 'trace'), { recursive: true });
-    writeFileSync(join(root, 'docs', 'impl', 'trace', 'requirements.json'), JSON.stringify(req));
-    writeFileSync(join(root, 'docs', 'impl', 'progress.md'), '| ID | 작업 | 단계 |\n|---|---|---|\n| T-P1-20 | 판정 | P1 기반 |\n');
-    const files: Record<string, string> = { 'meta.json': JSON.stringify(meta), 'vitest.json': JSON.stringify(okVitest), 'integration.json': JSON.stringify(okVitest), 'playwright.json': JSON.stringify(deferredOnly), 'vitest-tasks.json': factText, 'vitest-integration-tasks.json': factText };
+    writeFileSync(join(root, 'docs', 'impl', '01-task-list.md'), '| 화면 | ID | 메뉴 |\n|---|---|---|\n| a | T-P2-205 | x |\n| b | T-P1-16 | y |\n');
+    writeFileSync(join(root, 'docs', 'impl', 'progress.md'), '| ID | 제목 | 단계 · 묶음 |\n|---|---|---|\n| T-P1-20 | 판정 | P1 기반 |\n');
+    const hash = inputsHash(root);
+    writeFileSync(join(root, 'docs', 'impl', 'trace', 'requirements.json'), JSON.stringify({ ...req, inputsHash: stale ? 'old' : hash }));
+    const files: Record<string, string> = { 'meta.json': JSON.stringify({ ...meta, inputsHash: metaStale ? 'other' : hash }), 'vitest.json': JSON.stringify(okVitest), 'integration.json': JSON.stringify(okVitest), 'playwright.json': JSON.stringify(deferredOnly), 'vitest-tasks.json': factText, 'vitest-integration-tasks.json': factText };
     for (const [f, t] of Object.entries(files)) writeFileSync(join(dir, f), t);
     return root;
   };
@@ -157,6 +194,18 @@ describe('[T-P1-20][F-251][D-022] recordLatestRun — 추적표 · progress · N
     const json = JSON.parse(readFileSync(join(root, 'docs', 'impl', 'test-runs', `${summary.file}.json`), 'utf8'));
     expect(json.deferred.count).toBe(2);
     expect(json.currentPhase).toBe('P1');
+    expect(json.deferredOff).toBeNull();
+  });
+  it('[T-P1-20][TP120-02] 추적표 지문이 지금 입력과 다르면(오래됨) 보류 없음 → 건너뜀 2 · 실패 · 이유 기록', () => {
+    const { summary } = recordLatestRun({ root: repo({ stale: true }), args, env: {}, homes: [] });
+    expect(summary.verdict).toBe('실패');
+    expect(summary.totals).toMatchObject({ skipped: 2, deferred: 0 });
+    expect(summary.deferredOff).toMatch(/오래됨/);
+  });
+  it('[T-P1-20][TP120-02] 실행(meta)의 입력 지문이 추적표와 다르면 보류 없음', () => {
+    const { summary } = recordLatestRun({ root: repo({ metaStale: true }), args, env: {}, homes: [] });
+    expect(summary.totals).toMatchObject({ skipped: 2, deferred: 0 });
+    expect(summary.deferredOff).toMatch(/실행/);
   });
   it('[T-P1-20][F-251][D-022] NEODB_RECORD_STRICT_SKIP=1 → 예전 판정(건너뜀 2 · 실패)', () => {
     const { summary } = recordLatestRun({ root: repo(), args, env: { NEODB_RECORD_STRICT_SKIP: '1' }, homes: [] });

@@ -9,7 +9,7 @@ import { basename, dirname, join } from 'node:path';
 import { parseEnv } from 'node:util';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { metaRunnerProblems, REQUIRED_RUNNERS, RUN_FACT_FILES, runFactContentProblems } from './trace-runner.mjs';
-import { isAssignedRow, pIdx } from './trace-lib.mjs';
+import { inputsHash, isAssignedRow, pIdx, taskIds } from './trace-lib.mjs';
 
 export const GATES = ['G1', 'G5', 'G6'];
 const FLAGS = ['--task', '--phase', '--gate', '--round', '--model'];
@@ -232,39 +232,58 @@ export function scrubPaths(text, { root = '', homes = [] } = {}) {
 
 /** 보류 목록에 남길 최대 건수(요약 json · md) — 나머지는 건수만 */
 export const DEFERRED_MAX = 20;
-/** 추적표(requirements.json — assign.json 을 trace-extract 가 해석한 결과)에서 배정된 행의 단계 — Map(id → phase). 배정 = trace-lib isAssignedRow(종류는 가리지 않는다, D-022) */
-export function rowPhasesOf(req) {
+/**
+ * 보류 근거 — 추적표(requirements.json — assign.json 을 trace-extract 가 해석한 결과)에서 배정된 **MS(목업 상태) 행**만(TP120-04) — Map(id → { phase, tasks }).
+ * 배정 = trace-lib isAssignedRow. 작업 ID 는 trace:check 와 같은 근거(01-task-list 작업 표 — trace-lib taskIds)로 확인한다: 목록에 없는 작업 ID 가
+ * 하나라도 있으면 그 행은 빠진다(TP120-02). 묶음 이름('Pk:…')은 deferredFixme 가 현재 단계와 대조한다. 작업 목록이 없으면(null) 빈 Map = 보류 없음.
+ * \param {any} req requirements.json
+ * \param {Set<string>|null} tasks 작업 ID 목록
+ */
+export function rowPhasesOf(req, tasks) {
   const m = new Map();
-  for (const r of req?.rows ?? []) if (typeof r?.id === 'string' && isAssignedRow(r)) m.set(r.id, r.phase);
+  if (!(tasks instanceof Set)) return m;
+  for (const r of req?.rows ?? []) {
+    if (r?.kind !== 'MS' || typeof r.id !== 'string' || !isAssignedRow(r)) continue;
+    if (!r.tasks.every((t) => typeof t === 'string' && (BUNDLE.test(t) || tasks.has(t)))) continue;
+    m.set(r.id, { phase: r.phase, tasks: [...r.tasks] });
+  }
   return m;
 }
+const BUNDLE = /^(P[0-6]):/;
 /**
- * 뒤 단계 배정 fixme 인가(D-022) — 제목의 추적 ID 가 1개 이상이고 모두 배정 단계가 현재 단계보다 뒤. 맞으면 { ids, phases }, 아니면 null.
- * ID 가 없거나 · 배정이 없거나 · 하나라도 현재 단계 이하면 보류가 아니다(여전히 건너뜀 = 실패).
+ * 뒤 단계 배정 fixme 인가(D-022) — 제목의 추적 ID 가 1개 이상이고, 모두 rowPhasesOf 근거에 있고, 배정 단계가 현재 단계보다 뒤이며,
+ * 묶음 이름('Pk:…')의 단계도 현재 단계보다 뒤. 맞으면 { ids, phases }, 아니면 null(여전히 건너뜀 = 실패). 확인할 수 없으면 보류가 아니다.
  */
 export function deferredFixme(title, phase, rowPhases) {
   const ids = traceIds(title);
-  if (!ids.length || !rowPhases || !ids.every((id) => rowPhases.has(id))) return null;
-  const phases = ids.map((id) => rowPhases.get(id));
-  return phases.every((x) => pIdx(x) > pIdx(phase)) ? { ids, phases } : null;
+  if (!ids.length || !(rowPhases instanceof Map) || pIdx(phase) < 0 || !ids.every((id) => rowPhases.has(id))) return null;
+  const rows = ids.map((id) => rowPhases.get(id));
+  const later = (p) => pIdx(p) > pIdx(phase);
+  const ok = rows.every((r) => later(r.phase) && r.tasks.every((t) => { const b = BUNDLE.exec(t); return !b || later(b[1]); }));
+  return ok ? { ids, phases: rows.map((r) => r.phase) } : null;
 }
 /**
- * 현재 단계(D-022) — --phase 가 있으면 그 값, --task 면 progress.md 작업 행의 단계 칸(‘P1 기반’ 등), 없으면 작업 ID 모양(T-P2-xx → P2), 그래도 없으면 P1.
- * @param {{ phase?: string|null, task?: string|null }} args
- * @param {string|null} progressText progress.md 글(없으면 null)
+ * 현재 단계(D-022 · TP120-01) — --phase 가 있으면 그 값. --task 면 progress.md 작업 표에서 ID 열이 정확히 같은 행의 ‘단계’ 열(머리 칸이 ‘단계’로 시작 —
+ * ‘P1 기반’ 등)을 읽는다. 행이 없거나 그 열을 해석할 수 없으면 P1. 작업 ID 글자에서 단계를 추정하지 않는다.
+ * \param {{ phase?: string|null, task?: string|null }} args
+ * \param {string|null} progressText progress.md 글(없으면 null)
  */
 export function currentPhaseOf({ phase = null, task = null } = {}, progressText = null) {
   if (phase && PHASE.test(phase)) return phase;
-  if (task && progressText) {
-    for (const line of String(progressText).split(/\r?\n/)) {
-      if (!line.startsWith('|')) continue;
-      const cells = line.split('|').map((c) => c.trim());
-      if (cells[1] !== task) continue;
-      const hit = cells.slice(2).map((c) => /^(P[0-6])(?![0-9])/.exec(c)?.[1]).find(Boolean);
-      if (hit) return hit;
-    }
+  if (!task || !progressText) return 'P1';
+  const lines = String(progressText).split(/\r?\n/);
+  const sep = (l) => /^\|\s*:?-{2,}/.test(l ?? '');
+  let idCol = -1;
+  let phaseCol = -1;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (!line.startsWith('|')) { idCol = -1; phaseCol = -1; continue; }
+    const cells = line.split('|').map((c) => c.trim());
+    if (sep(lines[i + 1])) { idCol = cells.indexOf('ID'); phaseCol = cells.findIndex((c) => c.startsWith('단계')); continue; }
+    if (sep(line) || idCol < 0 || phaseCol < 0 || cells[idCol] !== task) continue;
+    return /^(P[0-6])(?![0-9])/.exec(cells[phaseCol] ?? '')?.[1] ?? 'P1';
   }
-  return /^T-(P[0-6])-/.exec(task ?? '')?.[1] ?? 'P1';
+  return 'P1';
 }
 
 /**
@@ -310,7 +329,7 @@ export function playwrightOutcome(json, { phase = 'P1', rowPhases = null, strict
       for (const t of spec.tests ?? []) {
         const results = t.results ?? [];
         // D-022 — 뒤 단계 배정 fixme 는 건너뜀이 아니라 보류(엄격 스위치 · 배정 정보 없음이면 예전처럼 건너뜀)
-        if (!strict && rowPhases && t.expectedStatus !== 'failed' && (t.annotations ?? []).some((a) => a?.type === 'fixme')) {
+        if (!strict && rowPhases && fixmeSkipped(t)) {
           const d = deferredFixme(spec.title, phase, rowPhases);
           if (d) { o.deferred++; o.deferredItems.push({ title, ids: d.ids, file: specFile, phases: d.phases }); continue; }
         }
@@ -335,6 +354,17 @@ export function playwrightOutcome(json, { phase = 'P1', rowPhases = null, strict
   return o;
 }
 
+/**
+ * 보류 대상 시도인가(TP120-03) — 예상 · 결과 상태가 실제 skipped 이고, 결과가 1건 이상 모두 skipped, 건너뛴 이유가 fixme 주석뿐(skip 주석이 함께 있으면 아니다).
+ * 실패 · 중단 · 시간 초과 결과가 하나라도 있으면 보류가 아니다(그 결과대로 센다).
+ */
+export function fixmeSkipped(t) {
+  const results = Array.isArray(t?.results) ? t.results : [];
+  if (t?.expectedStatus !== 'skipped' || t?.status !== 'skipped' || !results.length || !results.every((r) => r?.status === 'skipped')) return false;
+  const types = [...(t.annotations ?? []), ...results.flatMap((r) => r?.annotations ?? [])].map((a) => a?.type);
+  return types.includes('fixme') && !types.includes('skip');
+}
+
 /** .trace/runs 아래 실행 폴더 이름 중 가장 최근(ISO 시각 이름만), 없으면 null. */
 export const pickLatestRun = (names) => names.filter((n) => RUN_DIR.test(n)).sort().at(-1) ?? null;
 
@@ -352,7 +382,7 @@ export const VERDICT = { pass: '통과', fail: '실패', flaky: '불안정 — �
  * 커밋되는 글(제목 · 메시지 · 문제)은 비밀 값을 가리고(redact) 홈 · 절대 경로를 가린다(scrubPaths) — 파일은 저장소 상대 경로만(repoFile).
  * @param {{ runId: string, meta: any, results: Record<string, any>, facts?: Record<string, string|null>, args: { task: string|null, phase: string|null, gate: string, round: string, model: string }, secrets: string[], root: string, homes?: string[] }} p
  */
-export function buildSummary({ runId, meta, results, facts = {}, args, secrets, root, homes = [], currentPhase = 'P1', rowPhases = null, strict = false }) {
+export function buildSummary({ runId, meta, results, facts = {}, args, secrets, root, homes = [], currentPhase = 'P1', rowPhases = null, strict = false, deferredOff = null }) {
   if (!meta || typeof meta !== 'object') throw new Error('meta.json 이 없다 — npm run trace:test 를 먼저 실행한다');
   if (meta.state !== 'done') throw new Error(`실행이 끝나지 않았다(state = ${meta.state}) — 끝난 trace:test 실행만 기록한다`);
   const problems = metaRunnerProblems(meta);
@@ -413,6 +443,7 @@ export function buildSummary({ runId, meta, results, facts = {}, args, secrets, 
     model: args.model,
     currentPhase,
     strictSkip: !!strict,
+    deferredOff: deferredOff ? clean(deferredOff) : null,
     verdict,
     totals,
     runners,
@@ -455,18 +486,33 @@ export function recordLatestRun({ root, args, env = {}, homes = [] }) {
   const envPath = join(root, '.env');
   // 가릴 값 — .env 와 이 프로세스의 환경 변수(CI · 셸에서만 준 TEST_PASSWORD 등) 둘 다에서(규칙은 secretValues 한 곳)
   const secrets = secretValues({ envText: existsSync(envPath) ? readFileSync(envPath, 'utf8') : '', env });
-  // D-022 — 현재 단계 · 배정(추적표) · 엄격 스위치. 추적표가 없거나 깨졌으면 보류 없음(예전 판정)
+  // D-022 — 현재 단계 · 배정(추적표) · 엄격 스위치. 근거를 확인할 수 없으면 보류 없음(예전 판정 — 건너뜀 = 실패, TP120-02)
   const readRoot = (f) => (existsSync(join(root, f)) ? readFileSync(join(root, f), 'utf8') : null);
-  let rowPhases = null;
-  try { const t = readRoot('docs/impl/trace/requirements.json'); if (t !== null) rowPhases = rowPhasesOf(JSON.parse(t)); } catch { rowPhases = null; }
-  const currentPhase = currentPhaseOf(args, readRoot('docs/impl/progress.md'));
   const strict = env.NEODB_RECORD_STRICT_SKIP === '1';
-  const summary = buildSummary({ runId, meta, results, facts, args, secrets, root, homes, currentPhase, rowPhases, strict });
+  const { rowPhases, off: deferredOff } = strict ? { rowPhases: null, off: null } : deferralBasis({ root, meta, readRoot });
+  const currentPhase = currentPhaseOf(args, readRoot('docs/impl/progress.md'));
+  const summary = buildSummary({ runId, meta, results, facts, args, secrets, root, homes, currentPhase, rowPhases, strict, deferredOff });
   const base = join(root, 'docs', 'impl', 'test-runs', summary.file);
   for (const ext of ['.json', '.md']) if (existsSync(base + ext)) throw new Error(`이미 있다 — 덮어쓰지 않는다: docs/impl/test-runs/${summary.file}${ext}`);
   writeNewFile(`${base}.json`, `${JSON.stringify(summary, null, 1)}\n`);
   writeNewFile(`${base}.md`, renderSummaryMd(summary));
   return { runId, summary };
+}
+
+/**
+ * 보류 근거(TP120-02) — trace:check 와 같은 근거: requirements.json 의 입력 지문 = 지금 입력 지문(trace-lib inputsHash — assign.json · 출처 · 목업)
+ * = 이 실행(meta)의 입력 지문, 그리고 작업 목록(trace-lib taskIds). 하나라도 확인할 수 없으면 { rowPhases: null, off: 이유 } — 보류 없음.
+ */
+export function deferralBasis({ root, meta, readRoot }) {
+  let req;
+  try { const t = readRoot('docs/impl/trace/requirements.json'); if (t === null) return { rowPhases: null, off: '추적표(requirements.json) 없음' }; req = JSON.parse(t); } catch (e) { return { rowPhases: null, off: `추적표 읽기 실패: ${firstLine(e.message)}` }; }
+  let now;
+  try { now = inputsHash(root); } catch (e) { return { rowPhases: null, off: `입력 지문 계산 실패: ${firstLine(e.message)}` }; }
+  if (typeof req?.inputsHash !== 'string' || req.inputsHash !== now) return { rowPhases: null, off: '추적표가 오래됨(입력 지문 불일치 — npm run trace:extract)' };
+  if (meta?.inputsHash !== now) return { rowPhases: null, off: '실행(meta)의 입력 지문이 추적표 · 지금 입력과 다름' };
+  let tasks;
+  try { tasks = taskIds(root); } catch (e) { return { rowPhases: null, off: `작업 목록 읽기 실패: ${firstLine(e.message)}` }; }
+  return { rowPhases: rowPhasesOf(req, tasks), off: null };
 }
 
 /** 요약 .md(같은 이름). */
@@ -480,7 +526,7 @@ export function renderSummaryMd(s) {
     `- 실행: \`${s.run}\` · 시작 ${localTime(s.at)} · 소요 ${s.durationSec ?? '—'}초`,
     `- 커밋: \`${s.commit ?? '—'}\` · 작업 트리 변경(dirty): ${yesNo(s.dirty)} · 실행 중 변경(changedDuringRun): ${yesNo(s.changedDuringRun)}`,
     `- 입력 지문: \`${s.inputsHash ?? '—'}\``,
-    `- 현재 단계: ${s.currentPhase ?? '—'} · 보류(뒤 단계 배정 fixme, D-022): ${s.deferred?.count ?? 0}${s.strictSkip ? ' · 엄격 판정(NEODB_RECORD_STRICT_SKIP=1 — 보류 없이 모두 건너뜀)' : ''}`,
+    `- 현재 단계: ${s.currentPhase ?? '—'} · 보류(뒤 단계 배정 fixme, D-022): ${s.deferred?.count ?? 0}${s.strictSkip ? ' · 엄격 판정(NEODB_RECORD_STRICT_SKIP=1 — 보류 없이 모두 건너뜀)' : ''}${s.deferredOff ? ` · 보류 안 함(${s.deferredOff})` : ''}`,
     `- ${s.task ? `작업: ${s.task}` : `단계: ${s.phase}`} · 관문: ${s.gate} · 회차: ${roundText(s.round)} · 모델: ${s.model || '(없음)'}`,
     '',
     '## 러너별 결과',
