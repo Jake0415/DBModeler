@@ -273,7 +273,9 @@ describe('통합: 오류 응답은 domain 코드 · 문구 — { code, message, 
       hook.off();
       expect(hook.fired).toBe(true);
       expect(r.statusCode).toBe(500);
-      expect(r.json()).toEqual(apiError('SERVER_INTERNAL'));
+      // 5xx 본문에는 요청 ID(= 응답 머리 X-Request-Id, T-P1-16f) — 그 밖의 값은 없다
+      expect(r.headers['x-request-id']).toMatch(/^E-[0-9]{8}-[0-9A-F]{8}$/);
+      expect(r.json()).toEqual({ ...apiError('SERVER_INTERNAL'), requestId: r.headers['x-request-id'] });
       expect(r.body).not.toMatch(/boom|internal\/path|select|stack|at /i);
     });
   });
