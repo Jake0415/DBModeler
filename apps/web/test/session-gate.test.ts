@@ -148,9 +148,13 @@ describe('앱 안 이동 때 세션 다시 확인(BH-_shell-059)', () => {
   /** 나 요청을 붙잡아 두는 가짜 서버 — hold 동안 온 요청은 차례로 쌓이고, 시험이 하나씩 답한다(늦게 오는 응답) */
   function heldMe(f: ReturnType<typeof fakeAuth>) {
     const held: Array<(a: { status: number; body?: unknown }) => void> = [];
-    const ctl = { hold: false, held };
+    const signals: Array<AbortSignal | null | undefined> = [];
+    const ctl = { hold: false, held, signals };
     const responder: Responder = (url, init) => {
-      if (ctl.hold && url.endsWith('/api/v1/auth/me')) return new Promise((res) => held.push(res));
+      if (ctl.hold && url.endsWith('/api/v1/auth/me')) {
+        signals.push(init?.signal);
+        return new Promise((res) => held.push(res));
+      }
       return f.responder(url, init);
     };
     return { ctl, responder };
@@ -227,6 +231,46 @@ describe('앱 안 이동 때 세션 다시 확인(BH-_shell-059)', () => {
     expect(meCalls(view.calls)).toBe(base + 2);
   });
 
+  it('[BH-_shell-059][TP113F-01] 빈 캐시 — 첫 확인 응답 전에 A → B로 가면 A 요청은 취소하고, A 요청의 성공만으로 B를 열지 않는다 · B에 들어온 뒤 시작한 요청 1건의 성공으로 연다', async () => {
+    const f = fakeAuth(meOf('tda'));
+    const { ctl, responder } = heldMe(f);
+    ctl.hold = true;
+    const view = renderApp('/dictionary', responder);
+    await flush();
+    expect(meCalls(view.calls), '처음 들어옴 — 요청 1건').toBe(1);
+    await view.go('/model');
+    await flush();
+    expect(location()).toBe('/model');
+    expect(meCalls(view.calls), 'B에 들어온 뒤 새 요청 1건').toBe(2);
+    expect(ctl.signals[0]?.aborted, 'A 요청은 실제 요청까지 취소된다(signal)').toBe(true);
+    expect(ctl.signals[1]?.aborted).toBe(false);
+    // A에 들어왔을 때 시작한 요청의 늦은 성공 — B를 열지 않는다
+    await act(async () => ctl.held[0]!(ok(f)));
+    await flush();
+    expect(document.querySelector('[data-screen="model.html"]'), 'A 요청의 성공으로 B가 열리면 안 된다').toBeNull();
+    expect(screen.queryByRole('heading', { name: '표준 사전 통합 검색' })).toBeNull();
+    await act(async () => ctl.held[1]!(ok(f)));
+    await waitFor(() => expect(document.querySelector('[data-screen="model.html"]')).not.toBeNull());
+    await flush();
+    expect(meCalls(view.calls)).toBe(2);
+  });
+
+  it('[BH-_shell-059][TP113F-01] 빈 캐시 — 첫 확인 응답 전에 A → B, B 요청이 401이면 A 요청이 성공해도 B를 그리지 않고 로그인으로', async () => {
+    const f = fakeAuth(meOf('tda'));
+    const { ctl, responder } = heldMe(f);
+    ctl.hold = true;
+    const view = renderApp('/dictionary', responder);
+    await flush();
+    await view.go('/model');
+    await flush();
+    await act(async () => ctl.held[0]!(ok(f)));
+    await flush();
+    expect(document.querySelector('[data-screen="model.html"]')).toBeNull();
+    await act(async () => ctl.held[1]!(revoked));
+    await waitFor(() => expect(location()).toBe('/login?from=%2Fmodel&revoked=1'));
+    noShell();
+  });
+
   it('[BH-_shell-059][TP113F-01] 연속 이동 A → B → C — B 확인은 성공 · C 확인이 401이면 C를 그리지 않고 로그인으로', async () => {
     const f = fakeAuth(meOf('tda'));
     const { ctl, responder } = heldMe(f);
@@ -248,7 +292,7 @@ describe('앱 안 이동 때 세션 다시 확인(BH-_shell-059)', () => {
     expect(seen).toEqual([]);
   });
 
-  it('[BH-_shell-059][TP113F-02] 이동 때 확인이 500으로 실패 → 오류 화면 [다시 시도] — 캐시에 남은 오류가 아니라 이번 요청 결과로 판정해 한 번에 복구', async () => {
+  it('[BH-_shell-059][TP113F-02][TP113F-06] 이동 때 확인이 500으로 실패 → 오류 화면 [다시 시도] — 캐시에 남은 오류가 아니라 이번 요청 결과로 판정해 한 번에 복구', async () => {
     const f = fakeAuth(meOf('tda'));
     const view = renderApp('/dictionary', f.responder);
     expect(await screen.findByRole('heading', { name: '표준 사전 통합 검색' })).toBeTruthy();
@@ -257,6 +301,7 @@ describe('앱 안 이동 때 세션 다시 확인(BH-_shell-059)', () => {
     await waitFor(() => expect(location()).toBe('/error?code=500&from=%2Fmodel'));
     const retry = await screen.findByRole('link', { name: '다시 시도' });
     f.state.meError = null;
+    const before = meCalls(view.calls);
     const seen: string[] = [];
     const mo = new MutationObserver(() => seen.push(location() ?? ''));
     mo.observe(screen.getByTestId('location'), { childList: true, subtree: true, characterData: true });
@@ -266,9 +311,10 @@ describe('앱 안 이동 때 세션 다시 확인(BH-_shell-059)', () => {
     mo.disconnect();
     expect(location()).toBe('/model');
     expect(seen.filter((x) => x.startsWith('/error')), '새 응답 전에 오류 화면으로 되돌아가면 안 된다').toEqual([]);
+    expect(meCalls(view.calls) - before, '[TP113F-06] 다시 시도 → 나 요청 1건').toBe(1);
   });
 
-  it('[BH-_shell-059][TP113F-02] 이동 때 네트워크 오류 → [다시 시도] — 한 번에 복구', async () => {
+  it('[BH-_shell-059][TP113F-02][TP113F-06] 이동 때 네트워크 오류 → [다시 시도] — 한 번에 복구', async () => {
     const f = fakeAuth(meOf('tda'));
     let down = false;
     const responder: Responder = (url, init) => {
@@ -281,10 +327,13 @@ describe('앱 안 이동 때 세션 다시 확인(BH-_shell-059)', () => {
     await view.go('/model');
     await waitFor(() => expect(location()).toBe('/error?code=500&from=%2Fmodel'));
     down = false;
-    fireEvent.click(await screen.findByRole('link', { name: '다시 시도' }));
+    const retry = await screen.findByRole('link', { name: '다시 시도' });
+    const before = meCalls(view.calls);
+    fireEvent.click(retry);
     await waitFor(() => expect(document.querySelector('[data-screen="model.html"]')).not.toBeNull());
     await flush();
     expect(location()).toBe('/model');
+    expect(meCalls(view.calls) - before, '[TP113F-06] 다시 시도 → 나 요청 1건').toBe(1);
   });
 
   it('[BH-_shell-059][TP113F-03] 확인이 늦으면 본문 자리에 스켈레톤(목업 skel-ov) — 짧은 확인에서는 보이지 않는다(150ms 표시 지연)', async () => {
