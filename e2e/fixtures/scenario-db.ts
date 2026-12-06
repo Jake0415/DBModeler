@@ -1,14 +1,20 @@
 // 시나리오 DB 초기화 fixture (T-P1-11 · T-P1-13 수정 1 · T-P1-13c)
 // - 파일 시작(beforeAll): 같은 DB를 다른 작업자가 쓰는지 확인(점유 표시) → TEMPLATE에서 다시 만든다 → 시드 계정 지문을 적어 둔다.
 // - 파일 끝(afterAll): 성공 · 중간 실패 모두 다시 만들어 시드 상태로 되돌리고, 지문이 시작 때와 같은지 확인한 뒤 점유를 푼다(TP113-03).
+// - 넘겨받기 확인(TP113-03 · 수정 2): 다음 파일이 자기 초기화 ‘전’ DB(iam.users · user_roles · user_systems 지문 · 계정 상태 · 임시 비밀번호 · 역할)를
+//   초기화 직후 시드와 비교한다 — 앞 파일 afterAll 의 결과를 그 파일과 따로 확인한다. 결과는 파일마다 붙는 시험
+//   ‘[TP113-03] 앞 시험 파일의 종료 정리 …’가 판정한다. 같은 실행(NEODB_E2E_RUN — playwright.config.ts)의 앞 파일이 있을 때만 비교한다.
+// - 확인용 강제 실패(관문 실행에는 쓰지 않음): NEODB_E2E_FAIL_AT=<파일 이름 일부>:<n> — 그 파일의 n번째 시험 뒤 afterEach 에서 일부러 실패시킨다
+//   (중간 실패에도 afterAll 이 시드로 되돌리는지 다음 파일의 넘겨받기 확인으로 본다).
 // - DB를 다시 만드는 시험은 playwright.config.ts 의 workers 1 프로젝트(chromium-db)에서만 돈다. 그래도 두 작업자가 겹치면
 //   조용히 깨지지 않게 ‘병렬 초기화 — 설정 확인’ 오류로 멈춘다(T-P1-13c 요구 2).
-import { closeSync, existsSync, openSync, readFileSync, rmSync, writeSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { parseEnv } from 'node:util';
-import { test } from '@playwright/test';
+import { expect, test } from '@playwright/test';
 import pg from 'pg';
+import { claimDb, releaseDb } from './db-claim';
 
 const ROOT = resolve(__dirname, '../..');
 
@@ -19,54 +25,25 @@ function databaseUrl(): string {
 }
 const dbName = (url: string) => decodeURIComponent(new URL(url).pathname.slice(1));
 
-// ── 점유 표시: 이 DB를 지금 어느 작업자(프로세스)가 쓰는지 ──
-interface Holder { pid: number; file: string; at: string }
+// ── 점유 표시: 이 DB를 지금 어느 작업자(프로세스)가 쓰는지 — 원자적 게시 · 거두기는 ./db-claim.ts(TP113-06) ──
 const lockPath = () => join(tmpdir(), `neodb-scenario-db-${dbName(databaseUrl())}.lock`);
-const alive = (pid: number) => {
+export const claimScenarioDb = (file: string, waitMs = 15_000) => claimDb({ lockFile: lockPath(), file, waitMs, db: dbName(databaseUrl()) });
+export const releaseScenarioDb = () => releaseDb(lockPath());
+
+// ── 넘겨받기 기록: 이 DB를 마지막으로 쓴 파일과 그 파일의 종료 정리 단계(같은 실행 안에서만 비교) ──
+interface Handoff { run: string; file: string; phase: 'started' | 'restored'; at: string }
+const handoffPath = () => join(tmpdir(), `neodb-scenario-db-${dbName(databaseUrl())}.handoff.json`);
+function readHandoff(): Handoff | null {
   try {
-    process.kill(pid, 0);
-    return true;
-  } catch (e) {
-    return (e as NodeJS.ErrnoException).code === 'EPERM';
-  }
-};
-function readHolder(p: string): Holder | null {
-  try {
-    return JSON.parse(readFileSync(p, 'utf8')) as Holder;
+    return JSON.parse(readFileSync(handoffPath(), 'utf8')) as Handoff;
   } catch {
     return null;
   }
 }
-/** 이 작업자가 DB를 점유한다. 살아 있는 다른 작업자가 쥐고 있으면 잠깐(앞 작업자 정리 시간) 기다린 뒤 분명한 오류로 실패한다. */
-export async function claimScenarioDb(file: string, waitMs = 15_000): Promise<void> {
-  const p = lockPath();
-  const until = Date.now() + waitMs;
-  for (;;) {
-    try {
-      const fd = openSync(p, 'wx');
-      writeSync(fd, JSON.stringify({ pid: process.pid, file, at: new Date().toISOString() } satisfies Holder));
-      closeSync(fd);
-      return;
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
-    }
-    const h = readHolder(p);
-    if (!h || h.pid === process.pid || !alive(h.pid)) {
-      rmSync(p, { force: true }); // 이 작업자 것이거나 끝난 작업자가 남긴 표시
-      continue;
-    }
-    if (Date.now() > until) {
-      throw new Error(
-        `병렬 초기화 — 설정 확인: 시나리오 DB ${dbName(databaseUrl())}를 다른 작업자(pid ${h.pid} · ${h.file} · ${h.at})가 쓰는 중에 ${file}이(가) 다시 만들려 했다. ` +
-          'DB를 다시 만드는 시험 파일은 playwright.config.ts 의 workers 1 프로젝트(DB_RESET_DIRS 경로)에 둔다.',
-      );
-    }
-    await new Promise((r) => setTimeout(r, 250));
-  }
-}
-export function releaseScenarioDb(): void {
-  const p = lockPath();
-  if (existsSync(p) && readHolder(p)?.pid === process.pid) rmSync(p, { force: true });
+function writeHandoff(file: string, phase: Handoff['phase']): void {
+  const run = process.env.NEODB_E2E_RUN;
+  if (!run) return;
+  writeFileSync(handoffPath(), JSON.stringify({ run, file: basename(file), phase, at: new Date().toISOString() } satisfies Handoff));
 }
 
 // ── 시드 계정 지문: 계정 · 역할 · 담당 시스템 표 전체(세션 · 감사 기록은 뺀다) ──
@@ -120,16 +97,72 @@ export async function restoreSeed(): Promise<SeedState> {
   return now;
 }
 
+export interface HandoffCheck {
+  /** 같은 실행의 앞 파일 — 없으면 이 실행의 첫 파일 */
+  prev: Handoff | null;
+  /** 이 파일이 초기화하기 전 DB */
+  before: SeedState;
+  /** 초기화 직후(시드) */
+  seed: SeedState;
+}
+let handoff: HandoffCheck | null = null;
+
+/** 시드와 다른 계정 요약(상태 · 임시 비밀번호 · 역할) — 실패 문구용 */
+export function seedDiff(before: SeedState, seed: SeedState): string[] {
+  const ids = [...new Set([...Object.keys(before.accounts), ...Object.keys(seed.accounts)])].sort();
+  const out: string[] = [];
+  for (const id of ids) {
+    const a = before.accounts[id], b = seed.accounts[id];
+    if (JSON.stringify(a) !== JSON.stringify(b)) out.push(`${id}: ${JSON.stringify(a ?? null)} ≠ 시드 ${JSON.stringify(b ?? null)}`);
+  }
+  return out;
+}
+
 // 시나리오 파일 맨 위에서 한 번 등록한다. 시작 · 끝 모두 DB를 다시 만든다(같은 DB를 쓰는 묶음은 workers 1 프로젝트에서 차례로).
 export function resetScenarioBeforeAll(): void {
   test.beforeAll('시나리오 DB를 시드 TEMPLATE에서 복원', async ({}, info) => {
     await claimScenarioDb(info.file);
+    const last = readHandoff();
+    const prev = last && last.run === process.env.NEODB_E2E_RUN ? last : null;
+    const before = await readSeedState(); // 이 파일의 초기화 전 — 앞 파일 afterAll 이 남긴 상태
     await resetDb();
     seedAtStart = await readSeedState();
+    handoff = { prev, before, seed: seedAtStart };
+    writeHandoff(info.file, 'started');
   });
-  test.afterAll('종료 정리 — 시드 계정 상태로 되돌림', async () => {
+
+  // TP113-03: 앞 파일의 afterAll 결과를 이 파일에서 따로 확인한다(앞 파일이 성공했든 중간에 실패했든).
+  test('[TP113-03][T-P1-13c] 앞 시험 파일의 종료 정리(afterAll) 결과: 이 파일이 초기화하기 전 DB가 시드와 같다(계정 지문 · 상태 · 임시 비밀번호 · 역할)', async ({}, info) => {
+    expect(handoff, 'beforeAll 이 넘겨받기 상태를 적지 않았다').not.toBeNull();
+    const { prev, before, seed } = handoff!;
+    if (!prev) {
+      info.annotations.push({ type: '넘겨받기', description: '이 실행에서 이 DB를 쓴 앞 파일 없음(첫 파일 또는 단독 실행) — 비교하지 않음' });
+      expect(process.env.NEODB_E2E_RUN, 'playwright.config.ts 가 실행 표시(NEODB_E2E_RUN)를 둔다').toBeTruthy();
+      return;
+    }
+    info.annotations.push({ type: '넘겨받기', description: `앞 파일 ${prev.file} · 종료 정리 단계 ${prev.phase}` });
+    const label = `앞 파일 ${prev.file}(종료 정리 단계 ${prev.phase})이 남긴 DB가 시드와 다르다 — ${seedDiff(before, seed).join(' / ') || '계정 요약은 같고 지문만 다름'}`;
+    expect(before.fingerprint, label).toBe(seed.fingerprint);
+    expect(before.accounts, label).toEqual(seed.accounts);
+  });
+
+  const failAt = process.env.NEODB_E2E_FAIL_AT;
+  if (failAt) {
+    let n = 0;
+    test.afterEach('확인용 강제 실패(NEODB_E2E_FAIL_AT)', async ({}, info) => {
+      const [name = '', at] = failAt.split(':');
+      if (!basename(info.file).includes(name)) return;
+      n += 1;
+      if (n === Number(at)) throw new Error(`확인용 강제 실패: ${basename(info.file)} ${n}번째 시험 뒤(NEODB_E2E_FAIL_AT=${failAt}) — 관문 실행에는 쓰지 않는다`);
+    });
+  }
+
+  test.afterAll('종료 정리 — 시드 계정 상태로 되돌림', async ({}, info) => {
     try {
-      if (seedAtStart) await restoreSeed();
+      if (seedAtStart) {
+        await restoreSeed();
+        writeHandoff(info.file, 'restored');
+      }
     } finally {
       releaseScenarioDb();
     }

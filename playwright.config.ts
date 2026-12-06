@@ -4,6 +4,7 @@
 //   (process.loadEnvFile 은 있는 값을 덮지 않는다). worktree 는 scripts/worktree-env.ps1 이 .env 에 포트를 배정한다.
 // - 서버: 다른 worktree · 다른 서버를 시험하지 않게 기존 서버를 재사용하지 않는다. E2E_REUSE_SERVER=1 일 때만 재사용.
 // - 불안정은 감추지 않는다(retries 0 — 계획 §5). 실패 때만 스크린샷 · trace 를 남긴다(계획 §6-1).
+import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { defineConfig, devices } from '@playwright/test';
@@ -13,6 +14,10 @@ import { ciServerEnv, playwrightReporters } from './scripts/playwright-reporters
 // 루트 package.json 에 type: module 이 없어 Playwright 가 이 파일을 CommonJS 로 읽는다 — import.meta 대신 __dirname
 const envFile = join(__dirname, '.env');
 if (typeof process.loadEnvFile === 'function' && existsSync(envFile)) process.loadEnvFile(envFile);
+
+// 실행 표시(TP113-03): 한 번의 실행 안에서 앞 파일의 종료 정리를 다음 파일이 확인한다(e2e/fixtures/scenario-db.ts 넘겨받기).
+// 작업자는 실행기 환경을 물려받으므로 실행기에서 한 번만 정한다(??= — 작업자가 설정을 다시 읽어도 같은 값).
+process.env.NEODB_E2E_RUN ??= randomUUID();
 
 const webPort = Number(process.env.WEB_PORT || 5173);
 const apiPort = Number(process.env.API_PORT || 4310);

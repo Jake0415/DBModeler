@@ -6,7 +6,7 @@
 // BH-_shell-029(dict.request 없으면 바구니 숨김) · 권한표(modeler = dict.request · model.edit · model.submit).
 // 배정 단계로 미룬 칸: 회수된 모델러 권한의 API 거부(사전 신청 API — P2② · 모델 편집 · 확정 신청 API — P2④) — 지금은 그 API가 없어 /auth/me 의 can · 메뉴로 확인한다.
 // 정리(TP113-03): 파일 시작 · 끝(afterAll)에 시나리오 DB를 시드로 다시 만든다(fixtures/scenario-db.ts). 앱 안 이동 시험은 시험마다 시드로 되돌린 뒤 시작한다.
-import { expect, test, type Browser, type Page } from '@playwright/test';
+import { expect, test, type Browser, type Page, type Request } from '@playwright/test';
 import { readSeedState, resetScenarioBeforeAll, restoreSeed, seedState } from '../fixtures/scenario-db';
 import { expect403Screen, expectApiError, loginWith, testPassword, waitPost } from './support';
 
@@ -233,9 +233,20 @@ test.describe('앱 안 이동: 회수 · 중지 직후 열린 창에서 메뉴 �
   });
 
   /** 열린 tmod 창(홈)에서 주 메뉴 ‘결재함’ 클릭 → 로그인(revoked=1) + 안내, 그 뒤 API도 401 */
+  // TP113-01: 앱 안 이동(SPA 경로 이동)이어야 한다 — 클릭 뒤 주 프레임 문서 요청(navigation · document)이 없고,
+  // 클릭 전에 창(window)에 둔 표식이 로그인 화면 도착 뒤에도 남아 있다(전체 페이지 이동 · 문서 진입 가드면 표식이 사라진다).
   async function expectMenuClickEndsSession(m: Page) {
+    const docs: string[] = [];
+    const onRequest = (r: Request) => {
+      if (r.isNavigationRequest() && r.resourceType() === 'document' && r.frame() === m.mainFrame()) docs.push(r.url());
+    };
+    await m.evaluate(() => ((globalThis as { __tp113Mark?: string }).__tp113Mark = 'spa'));
+    m.on('request', onRequest);
     await m.getByRole('navigation', { name: '주 메뉴' }).getByRole('link', { name: '결재함', exact: true }).click();
     await expect(m, '메뉴 클릭(새로 고침 · goto 없음) 뒤 login?revoked=1').toHaveURL(/\/login\?.*revoked=1/);
+    m.off('request', onRequest);
+    expect(docs, '메뉴 클릭 뒤 주 프레임 문서 요청(전체 페이지 이동)이 없어야 한다 — 앱 안 이동').toEqual([]);
+    expect(await m.evaluate(() => (globalThis as { __tp113Mark?: string }).__tp113Mark), '클릭 전 창 표식이 로그인 화면에서도 남아 있다(같은 문서)').toBe('spa');
     await expect(m.locator('#lg-banner')).toHaveText(REVOKED_BANNER);
     await expect(m.getByRole('navigation', { name: '주 메뉴' })).toHaveCount(0);
     await expectApiError(await m.request.get('/api/v1/auth/me'), 401, 'SESSION_REVOKED');
