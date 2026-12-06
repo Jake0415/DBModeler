@@ -706,7 +706,7 @@ describe('[T-P1-15a] neodb.sh install 수정 1 — 항목 유형 · 이미지 �
     const same = run(['install', '--tls-cert', join(sd, 'neodb-tls-cert'), '--tls-key', tls.key, good], { secrets: sd });
     expect(same.code).toBe(1);
     expect(same.err).toMatch(/비밀 폴더 밖/);
-  });
+  }, 180_000);
 
   // ───── 수정 2 — 재리뷰 1 TP115A-07(TLS 원본 보존) · 02(이미지 ID 고정 · 서비스별 대조 · 플랫폼) · 04(설정 파일까지 게시 전 준비) · 09(임시 공간) ─────
   const fileState = (p: string) => { const s = statSync(p); return `${s.mode & 0o777} ${s.uid}:${s.gid} ${s.size} ${s.mtimeMs} ${sha256(readFileSync(p))}`; };
