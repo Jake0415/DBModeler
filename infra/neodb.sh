@@ -5,25 +5,29 @@
 #   neodb.sh upgrade | rollback | backup | restore | status | rotate-secrets | admin-bootstrap   아직 없음(종료 2)
 #
 # install 순서 — 앞 단계가 실패하면 다음으로 가지 않는다:
-#   1) 묶음 점검: TMPDIR 여유 공간(묶음 크기 × 2 + 64MiB — 모자라면 종료 1) → 묶음을 임시 폴더(0700)로 복사해 그 사본만 쓴다(검사 → 풀기 사이에 바뀌지 않게) →
+#   0) 경로 규칙(시작 전 — 어긋나면 종료 1, 아무것도 바꾸지 않음): 설치 홈 · 비밀 폴더 · TLS 원본은 절대 경로이고 . · .. · 빈 구성 요소(// · 끝의 /) · 줄바꿈이 없다.
+#      비밀 폴더는 기본 위치($NEODB_HOME/secrets — 설치가 만든다)이거나, 따로 줄 때는 이미 있는 폴더(실제 경로로 비교)
+#   1) 묶음 점검: 묶음은 일반 파일(링크면 따라간 대상 — 아니면 종료 1) · TMPDIR 여유 공간(따라간 대상의 크기 × 2 + 64MiB — 모자라면 종료 1) → 묶음을 임시 폴더(0700)로 복사해 그 사본만 쓴다(검사 → 풀기 사이에 바뀌지 않게) →
 #      tar 항목 점검(일반 파일 · 폴더만 · 정규화 경로 · 허용 문자 · 같은 경로 두 번 없음 · 최상위 폴더 하나) → 풀기 →
 #      풀린 결과에 파일 · 폴더 아닌 것 없음 → 서명(있을 때 · 서명 필수면 반드시) → SHA-256 목록 전체 · 목록 밖 파일 없음
 #      여기서 어긋나면 임시 폴더만 지우고 종료 3 — docker · 설치 폴더를 건드리지 않는다(아무것도 바꾸지 않음)
-#   2) 사전 점검: docker · compose · TLS 원본(설치 홈 · 비밀 폴더와 겹치지 않음 — 실제 경로 · 같은 파일) · 설치 잠금($NEODB_HOME/.install.lock) · 설치 홈이 비어 있음(기록 · current 없음) ·
+#   2) 사전 점검: docker · compose · TLS 원본(설치 홈 · 비밀 폴더와 겹치지 않음 — 실제 경로 · 같은 파일. 설치 홈 · 비밀 폴더를 만든 뒤 실제 경로로 다시 확인) · 설치 잠금($NEODB_HOME/.install.lock) · 설치 홈이 비어 있음(기록 · current 없음) ·
 #      같은 프로젝트 컨테이너 없음 — 이미 설치된 홈은 upgrade 몫(종료 1)
 #   3) 이미지 대응: compose가 쓸 이미지 참조 전부 = DIGESTS 행(플랫폼 linux/amd64만) = 묶음 images/*.tar, tar마다 안의 태그(RepoTags) = 행의 참조 —
 #      빠짐 · 남음 · 중복이면 불러오기 전에 종료 3
 #   4) docker load 전부 → 모든 참조의 다이제스트 · 플랫폼(linux/amd64)을 다시 확인해 참조별 이미지 ID를 고정(다르면 종료 3, 기동하지 않음)
-#   5) 설치 파일 · 기본 neodb.env: 실행별 임시 폴더($NEODB_HOME/.incoming.*)에 모두 준비한 뒤 마지막에 게시(중간 실패면 이 실행이 만든 것만 되돌림)
+#   5) 설치 파일 · 기본 neodb.env: 실행별 임시 폴더($NEODB_HOME/.incoming.*)에 모두 준비한 뒤 마지막에 게시.
+#      게시는 단계마다 ‘되돌릴 것 기록 → 옮김’ 순서 — 게시가 끝나기 전 실패 · 신호(INT · TERM · HUP)면 기록한 것만 되돌린다(원래 있던 폴더는 그대로)
 #   6) 비밀 값: 묶음의 prod-secrets 도구를 검증한 neodb/api 이미지 ID(sha256:…)의 node로(망 없이 · --pull never) — 있는 파일은 덮지 않는다.
 #      TLS: 운영자 원본을 이 실행의 비공개 임시 폴더(mktemp -d)를 거쳐 비밀 폴더로 복사하고 그 사본만 소유 101 · 0400(원본은 읽기만)
-#   7) 기동 직전 다이제스트 다시 확인 → docker compose up --pull never → 컨테이너마다 그 서비스의 기대 이미지 ID와 1:1 대조
-#   8) 준비 대기: postgres healthy · db-migrate 종료 0 · api 전부 healthy + /readyz 200 · web healthy(/healthz) ·
+#   7) 기동 직전 다이제스트 다시 확인 → docker compose up --pull never → 컨테이너마다 그 서비스의 기대 이미지 ID와 1:1 대조 ·
+#      서비스별 컨테이너 수 = 적용된 compose 설정의 기대 개수(서비스 목록 · deploy.replicas — 다르면 멈추고 종료 1)
+#   8) 준비 대기: 서비스별 기대 개수만큼 running · healthy(db-migrate는 종료 0) · api 전부 /readyz 200 · web /healthz ·
 #      HTTPS 입구(compose가 실제로 게시한 주소 · 포트 — docker compose port)
 #   9) 결과 요약
 #
 # 환경 변수: NEODB_HOME(/opt/neodb) · NEODB_PROJECT(neodb — compose 프로젝트 · 컨테이너 이름 앞부분) ·
-#   NEODB_SECRETS_DIR($NEODB_HOME/secrets) · NEODB_READY_TIMEOUT(600초) ·
+#   NEODB_SECRETS_DIR($NEODB_HOME/secrets — 다른 곳은 이미 있는 폴더만) · NEODB_READY_TIMEOUT(600초) ·
 #   NEODB_SIGN_PUBKEY(= --pubkey) · NEODB_REQUIRE_SIGNATURE=1(= --require-signature) · NEODB_TLS_CERT · NEODB_TLS_KEY(= --tls-cert · --tls-key)
 #   sudo는 기본 정책이 환경 변수를 지운다 — 관리자 권한으로 돌릴 때는 인자로 준다(docs/INSTALL.md).
 # 종료 코드: 0 성공 · 1 설치 실패 · 2 아직 없는 명령 · 3 묶음 무결성 실패(해시 · 서명 · 경로 · 항목 · 이미지 대응 · 다이제스트) · 64 사용법
@@ -41,8 +45,10 @@ STAGE=""
 LOCK=""
 INCOMING=""
 TLS_TMP=""
-# 게시 단계에서 이 실행이 만든 것 — 게시가 끝나기 전에 실패하면 이것만 되돌린다(다음 install이 흔적 때문에 거부되지 않게)
+# 게시 단계에서 이 실행이 만들 것 — 옮기기 ‘전에’ 기록하고, 게시가 끝나기 전에 실패 · 신호면 기록한 것만 되돌린다(다음 install이 흔적 때문에 거부되지 않게).
+# 기록한 자리는 모두 사전 점검 · 게시 직전 확인에서 ‘없음’을 확인한 곳이다(잠금을 쥔 동안) — 원래 있던 것은 기록하지 않는다
 MADE_ENV=""
+MADE_RELEASES=""
 MADE_REL=""
 MADE_CUR=""
 # 플랫폼(03 §17.3 — 리눅스 x86-64만)
@@ -53,17 +59,24 @@ NAME_RE='[A-Za-z0-9._@+-]+'
 say() { printf '%s\n' "$*"; }
 die() { _code=$1; shift; printf 'neodb.sh: %s\n' "$*" >&2; exit "$_code"; }
 cleanup() {
+  trap '' INT TERM HUP
   if [ -n "$INCOMING" ] && [ -d "$INCOMING" ]; then rm -rf "$INCOMING"; fi
   if [ -n "$TLS_TMP" ] && [ -d "$TLS_TMP" ]; then rm -rf "$TLS_TMP"; fi
-  if [ -n "$MADE_CUR" ]; then rm -f "$MADE_CUR"; fi
-  if [ -n "$MADE_REL" ] && [ -d "$MADE_REL" ]; then rm -rf "$MADE_REL"; rmdir "$NEODB_HOME/releases" 2>/dev/null; fi
-  if [ -n "$MADE_ENV" ]; then rm -f "$MADE_ENV"; fi
+  if [ -n "$MADE_CUR" ]; then
+    for _c in "$NEODB_HOME/current" "$NEODB_HOME/current-version"; do
+      if [ -L "$_c" ] || [ -f "$_c" ]; then rm -f "$_c"; elif [ -d "$_c" ]; then rm -rf "$_c"; fi
+    done
+  fi
+  if [ -n "$MADE_REL" ] && [ -d "$MADE_REL" ] && [ ! -L "$MADE_REL" ]; then rm -rf "$MADE_REL"; fi
+  if [ -n "$MADE_RELEASES" ]; then rmdir "$MADE_RELEASES" 2>/dev/null; fi
+  if [ -n "$MADE_ENV" ] && { [ -f "$MADE_ENV" ] || [ -L "$MADE_ENV" ]; }; then rm -f "$MADE_ENV"; fi
   if [ -n "$STAGE" ] && [ -d "$STAGE" ]; then rm -rf "$STAGE"; fi
   if [ -n "$LOCK" ]; then rmdir "$LOCK" 2>/dev/null; fi
 }
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+trap 'exit 129' HUP
 
 usage() {
   say '사용법: neodb.sh install [--pubkey <공개 키 PEM>] [--require-signature] --tls-cert <인증서 PEM> --tls-key <개인 키 PEM> <neodb-<판>.tar>'
@@ -105,10 +118,13 @@ check_entries() {
 }
 
 # 임시 공간 — 묶음 사본(크기 B)과 푼 파일(약 B)이 함께 있는 순간이 가장 크다 → 여유 ≥ B × 2 + 64MiB(로그 · 목록 · 파일 시스템 여유).
-# 모자라면 아무것도 만들지 않고 종료 1. df를 못 읽으면 경고만 하고 진행한다(복사 실패는 따로 잡는다)
+# B는 실제로 복사할 대상의 크기 — 링크면 따라간 일반 파일(ls -L). 모자라면 아무것도 만들지 않고 종료 1.
+# df를 못 읽으면 경고만 하고 진행한다(복사 실패 · 복사본 크기 어긋남은 따로 잡는다)
 check_tmp_space() {
   _tmpd="${TMPDIR:-/tmp}"
-  _size=$(ls -ln "$1" | awk '{print $5}')
+  _size=$(ls -lnL "$1" 2>/dev/null | awk '{print $5}')
+  case "$_size" in ''|*[!0-9]*) die "$EXIT_FAIL" "묶음 크기를 읽지 못했습니다: $1 — 아무것도 바꾸지 않았습니다" ;; esac
+  BUNDLE_SIZE=$_size
   _need=$(( _size / 1024 * 2 + 65536 ))
   _avail=$(df -Pk "$_tmpd" 2>/dev/null | awk 'NR == 2 {print $4}')
   case "$_avail" in
@@ -119,11 +135,15 @@ check_tmp_space() {
 
 verify_bundle() {
   _bundle=$1
-  [ -f "$_bundle" ] || die "$EXIT_USAGE" "묶음 파일이 없습니다: $_bundle"
+  [ -e "$_bundle" ] || die "$EXIT_USAGE" "묶음 파일이 없습니다: $_bundle"
+  # 일반 파일만(링크면 따라간 대상이 일반 파일) — 폴더 · 장치 · FIFO 등은 크기를 셀 수 없고 복사 내용이 정해지지 않는다
+  [ -f "$_bundle" ] || die "$EXIT_FAIL" "묶음이 일반 파일이 아닙니다(폴더 · 장치 · FIFO 등): $_bundle — 아무것도 바꾸지 않았습니다"
   check_tmp_space "$_bundle"
   STAGE=$(umask 077 && mktemp -d "${TMPDIR:-/tmp}/neodb-install.XXXXXX") || die "$EXIT_FAIL" '임시 폴더를 만들지 못했습니다'
   # 검사한 바로 그 바이트를 풀도록 사본으로 고정한다(원본 경로는 다른 사람이 바꿀 수 있다)
   cp "$_bundle" "$STAGE/bundle.tar" || die "$EXIT_FAIL" "묶음을 임시 폴더로 복사하지 못했습니다(${TMPDIR:-/tmp} 공간 확인) — 설치하지 않았습니다"
+  # 공간을 계산한 대상과 복사한 바이트가 같은 크기인가(그 사이 링크 대상이 바뀌면 계산이 틀린다)
+  [ "$(ls -ln "$STAGE/bundle.tar" | awk '{print $5}')" = "$BUNDLE_SIZE" ] || die "$EXIT_FAIL" "묶음이 점검하는 동안 바뀌었습니다(크기 다름): $_bundle — 설치하지 않았습니다"
   check_entries "$STAGE/bundle.tar"
   mkdir "$STAGE/x" || die "$EXIT_FAIL" '임시 폴더를 만들지 못했습니다'
   tar_local -xf "$STAGE/bundle.tar" -C "$STAGE/x" || die "$EXIT_INTEGRITY" '묶음을 풀지 못했습니다 — 설치하지 않았습니다'
@@ -180,8 +200,33 @@ compose() {
 # 이 프로젝트의 컨테이너 상태 한 줄씩: <서비스> <이름> <상태> <건강>
 states() { compose ps -a --format '{{.Service}} {{.Name}} {{.State}} {{.Health}}' 2>/dev/null; }
 
+# ── 0) 경로 규칙 — 허용하는 꼴을 좁힌다(경우마다 막지 않는다). 어긋나면 시작 전 종료 1 ───────────────
+# 절대 경로 · . · .. · 빈 구성 요소(// · 끝의 /) · 줄바꿈(CR · LF) 없음. 이 꼴이면 아직 없는 꼬리를 그대로 붙여도 mkdir -p가 만드는 곳과 같다
+NL='
+'
+CR=$(printf '\r')
+path_ok() {
+  case "$1" in /*) ;; *) return 1 ;; esac
+  case "$1" in *"$NL"*|*"$CR"*) return 1 ;; esac
+  case "$1/" in *//*|*/./*|*/../*) return 1 ;; esac
+  return 0
+}
+check_paths() {
+  for _pair in "NEODB_HOME=$NEODB_HOME" "NEODB_SECRETS_DIR=$NEODB_SECRETS_DIR" "--tls-cert=$TLS_CERT" "--tls-key=$TLS_KEY"; do
+    _n=${_pair%%=*}
+    _v=${_pair#*=}
+    case "$_n" in --tls-*) [ -n "$_v" ] || continue ;; esac
+    path_ok "$_v" || die "$EXIT_FAIL" "경로 규칙에 맞지 않습니다 — $_n($_v): 절대 경로이고 . · .. · 빈 구성 요소(// · 끝의 /) · 줄바꿈이 없어야 합니다. 아무것도 바꾸지 않았습니다"
+  done
+  # 비밀 폴더 — 기본 위치는 설치가 만든다. 다른 곳은 이미 있는 폴더만(없는 경로를 설치가 만들지 않는다 — 실제 경로는 사전 점검에서 비교)
+  if [ "$NEODB_SECRETS_DIR" != "$NEODB_HOME/secrets" ] && [ ! -d "$NEODB_SECRETS_DIR" ]; then
+    die "$EXIT_FAIL" "비밀 폴더($NEODB_SECRETS_DIR)를 따로 줄 때는 이미 있는 폴더여야 합니다(기본은 \$NEODB_HOME/secrets — 설치가 만든다). 아무것도 바꾸지 않았습니다"
+  fi
+}
+
 # ── 2) 사전 점검 — 잠금 말고는 아무것도 바꾸지 않는다 ────────────────────────────────
-# 경로의 실제 위치 — 심볼릭 링크를 따라가고(40번까지), 아직 없는 꼬리는 있는 조상의 실제 경로 뒤에 그대로 붙인다(POSIX: readlink · cd -P)
+# 경로의 실제 위치 — 심볼릭 링크를 따라가고(40번까지), 아직 없는 꼬리는 있는 조상의 실제 경로 뒤에 그대로 붙인다(POSIX: readlink · cd -P).
+# 꼬리에는 . · ..가 없다(경로 규칙) — 그래도 설치가 만든 뒤에는 꼬리 없이(전부 있는 경로로) 다시 확인한다. 조상으로 못 들어가면 실패
 real_path() {
   _p=$1
   _i=0
@@ -197,26 +242,25 @@ real_path() {
     [ "$_n" != "$_p" ] || break
     _p=$_n
   done
-  printf '%s%s\n' "$(cd -P "$_p" 2>/dev/null && pwd -P)" "$_tail"
+  _d=$(cd -P "$_p" 2>/dev/null && pwd -P) || return 1
+  [ "$_d" != / ] || _d=''
+  printf '%s%s\n' "$_d" "$_tail"
 }
 # $1이 $2 자신이거나 그 아래인가
 is_under() { case "$1/" in "${2%/}"/*) return 0 ;; esac; return 1; }
-preflight() {
-  docker version >/dev/null 2>&1 || die "$EXIT_FAIL" 'docker를 쓸 수 없습니다(엔진 · 권한 확인)'
-  docker compose version >/dev/null 2>&1 || die "$EXIT_FAIL" 'docker compose(v2)를 쓸 수 없습니다'
-  [ -n "$TLS_CERT" ] && [ -n "$TLS_KEY" ] || die "$EXIT_FAIL" 'TLS 원본을 --tls-cert <인증서 PEM> --tls-key <개인 키 PEM>로 줍니다(기관 인증서 · 내부 CA 체인 포함) — docs/INSTALL.md'
-  # TLS 원본은 설치가 쓰는 곳(설치 홈 · 비밀 폴더)과 겹치면 안 된다 — 실제 경로(링크를 따라간 뒤)로 보고, 같은 파일(-ef · 하드 링크)도 본다.
-  # 겹치면 아무것도 바꾸기 전에 거부(설치가 원본을 지우거나 덮거나 소유 · 권한을 바꾸지 않게)
-  _rh=$(real_path "$NEODB_HOME")
-  _rs=$(real_path "$NEODB_SECRETS_DIR")
+# TLS 원본은 설치가 쓰는 곳(설치 홈 · 비밀 폴더)과 겹치면 안 된다 — 실제 경로(링크를 따라간 뒤)로 보고, 같은 파일(-ef · 하드 링크)도 본다.
+# 겹치면 쓰기 전에 거부(설치가 원본을 지우거나 덮거나 소유 · 권한을 바꾸지 않게). $1 = 언제(사전 점검 · 설치 홈을 만든 뒤 · 비밀 폴더를 만든 뒤)
+check_tls_apart() {
+  _rh=$(real_path "$NEODB_HOME") || die "$EXIT_FAIL" "설치 홈의 실제 경로를 확인하지 못했습니다($1): $NEODB_HOME"
+  _rs=$(real_path "$NEODB_SECRETS_DIR") || die "$EXIT_FAIL" "비밀 폴더의 실제 경로를 확인하지 못했습니다($1): $NEODB_SECRETS_DIR"
   for _f in "$TLS_CERT" "$TLS_KEY"; do
     [ -f "$_f" ] && [ -r "$_f" ] || die "$EXIT_FAIL" "TLS 파일을 읽을 수 없습니다: $_f"
-    _rf=$(real_path "$_f")
+    _rf=$(real_path "$_f") || die "$EXIT_FAIL" "TLS 원본의 실제 경로를 확인하지 못했습니다: $_f"
     if is_under "$_rf" "$_rh" || is_under "$_rf" "$_rs"; then
-      die "$EXIT_FAIL" "TLS 원본($_f)이 설치가 쓰는 폴더($NEODB_HOME · $NEODB_SECRETS_DIR) 안에 있습니다 — 원본은 설치 홈 · 비밀 폴더 밖에 둡니다(기관 보관 위치 그대로). 아무것도 바꾸지 않았습니다"
+      die "$EXIT_FAIL" "TLS 원본($_f)이 설치가 쓰는 폴더($NEODB_HOME · $NEODB_SECRETS_DIR — 실제 경로 $_rh · $_rs) 안에 있습니다($1) — 원본은 설치 홈 · 비밀 폴더 밖에 둡니다(기관 보관 위치 그대로). 원본은 바꾸지 않았습니다"
     fi
-    _same=$(find "$NEODB_HOME" "$NEODB_SECRETS_DIR" -type f 2>/dev/null | while IFS= read -r _x; do [ ! "$_f" -ef "$_x" ] || { printf '%s\n' "$_x"; break; }; done)
-    [ -z "$_same" ] || die "$EXIT_FAIL" "TLS 원본($_f)이 설치 홈 · 비밀 폴더 안 파일($_same)과 같은 파일(하드 링크)입니다 — 원본은 설치 홈 · 비밀 폴더 밖에 둡니다"
+    _same=$(find "$_rh/" "$_rs/" -type f 2>/dev/null | while IFS= read -r _x; do [ ! "$_f" -ef "$_x" ] || { printf '%s\n' "$_x"; break; }; done)
+    [ -z "$_same" ] || die "$EXIT_FAIL" "TLS 원본($_f)이 설치 홈 · 비밀 폴더 안 파일($_same)과 같은 파일(하드 링크)입니다($1) — 원본은 설치 홈 · 비밀 폴더 밖에 둡니다"
   done
   # 사본 자리는 일반 파일이거나 없어야 한다(폴더 · 링크면 그 안 · 그 대상으로 옮겨지게 된다)
   for _t in "$NEODB_SECRETS_DIR/neodb-tls-cert" "$NEODB_SECRETS_DIR/neodb-tls-key"; do
@@ -224,8 +268,15 @@ preflight() {
       die "$EXIT_FAIL" "TLS 사본 자리($_t)가 일반 파일이 아닙니다(폴더 · 링크) — 확인해 치우고 다시 실행합니다"
     fi
   done
-  # 설치 잠금 — 같은 설치 홈에 동시에 install이 돌지 않게(mkdir은 원자적)
+}
+preflight() {
+  docker version >/dev/null 2>&1 || die "$EXIT_FAIL" 'docker를 쓸 수 없습니다(엔진 · 권한 확인)'
+  docker compose version >/dev/null 2>&1 || die "$EXIT_FAIL" 'docker compose(v2)를 쓸 수 없습니다'
+  [ -n "$TLS_CERT" ] && [ -n "$TLS_KEY" ] || die "$EXIT_FAIL" 'TLS 원본을 --tls-cert <인증서 PEM> --tls-key <개인 키 PEM>로 줍니다(기관 인증서 · 내부 CA 체인 포함) — docs/INSTALL.md'
+  check_tls_apart '사전 점검'
+  # 설치 잠금 — 같은 설치 홈에 동시에 install이 돌지 않게(mkdir은 원자적). 설치 홈을 만든 뒤 잠금 전에 실제 경로로 다시 확인
   mkdir -p "$NEODB_HOME" || die "$EXIT_FAIL" "설치 홈을 만들지 못했습니다: $NEODB_HOME"
+  check_tls_apart '설치 홈을 만든 뒤'
   mkdir "$NEODB_HOME/.install.lock" 2>/dev/null \
     || die "$EXIT_FAIL" "다른 설치가 진행 중입니다(잠금 $NEODB_HOME/.install.lock) — 진행 중인 설치가 없으면 그 폴더를 지우고 다시 실행합니다"
   LOCK="$NEODB_HOME/.install.lock"
@@ -312,13 +363,32 @@ verify_images() {
 }
 # 검증한 참조의 이미지 ID(없으면 빈 값)
 image_id() { awk -v r="$1" '$1 == r {print $2}' "$STAGE/ids"; }
+# 적용된 compose 설정(docker compose config)에서 서비스마다 <서비스> <이미지 참조> <기대 개수> — 기대 개수는 deploy.replicas(또는 scale), 없으면 1
+expected_services() {
+  compose config 2>/dev/null | awk '
+    /^[ ]*#/ { next }
+    /^[^ ]/ { s = $0; next }
+    s != "services:" { next }
+    /^  [^ ]/ { v = $1; sub(/:$/, "", v); if (!(v in cnt)) order[++k] = v; cnt[v] = 1; d = 0; next }
+    /^    [^ ]/ { d = ($1 == "deploy:") }
+    /^    image: / { img[v] = $2 }
+    /^    scale: / { r = $2; gsub(/"/, "", r); cnt[v] = r }
+    d && /^      replicas: / { r = $2; gsub(/"/, "", r); cnt[v] = r }
+    END { for (i = 1; i <= k; i++) print order[i], (img[order[i]] == "" ? "-" : img[order[i]]), cnt[order[i]] }'
+}
 # 만든 컨테이너마다 그 서비스의 기대 이미지 ID와 1:1 대조 — 서비스 → 참조는 검증한 compose 설정, 참조 → ID는 검증 결과.
-# 다른 서비스의 이미지(검증 집합 안이라도)로 떠 있거나 태그가 기동 사이에 바뀌었으면 멈추고 종료 3
+# 다른 서비스의 이미지(검증 집합 안이라도)로 떠 있거나 태그가 기동 사이에 바뀌었으면 멈추고 종료 3.
+# 서비스별 컨테이너 수 = 기대 개수(compose ps에 나온 것만 세지 않는다 — 복제본 · 서비스가 빠지면 멈추고 종료 1)
 verify_running() {
-  compose config 2>/dev/null | awk '/^[^ ]/ {s = $0} s == "services:" && /^  [^ ]/ {v = $1; sub(/:$/, "", v)} s == "services:" && /^    image: / {print v, $2}' > "$STAGE/svc"
-  [ -s "$STAGE/svc" ] || { compose stop >/dev/null 2>&1; die "$EXIT_FAIL" 'compose 설정에서 서비스별 이미지를 읽지 못했습니다 — 멈췄습니다'; }
+  expected_services > "$STAGE/svc"
+  [ -s "$STAGE/svc" ] || { compose stop >/dev/null 2>&1; die "$EXIT_FAIL" 'compose 설정에서 서비스별 이미지 · 기대 개수를 읽지 못했습니다 — 멈췄습니다'; }
+  if grep -v -E '^[A-Za-z0-9._-]+ [^ ]+ [0-9]+$' "$STAGE/svc" | grep -q .; then
+    compose stop >/dev/null 2>&1; die "$EXIT_FAIL" "compose 설정의 서비스별 기대 개수를 읽지 못했습니다: $(grep -v -E '^[A-Za-z0-9._-]+ [^ ]+ [0-9]+$' "$STAGE/svc" | head -n 3 | tr '\n' ' ')— 멈췄습니다"
+  fi
+  EXPECT_SUMMARY=$(awk '{ printf "%s%s %s", (NR > 1 ? " · " : ""), $1, $3 }' "$STAGE/svc")
   _n=0
   states > "$STAGE/states"
+  [ -s "$STAGE/states" ] || { compose stop >/dev/null 2>&1; die "$EXIT_FAIL" "compose up 뒤 컨테이너가 없습니다(기대 $EXPECT_SUMMARY) — 멈췄습니다"; }
   while read -r _svc _c _rest; do
     _ref=$(awk -v s="$_svc" '$1 == s {print $2}' "$STAGE/svc")
     _want=''
@@ -330,13 +400,18 @@ verify_running() {
     fi
     _n=$((_n + 1))
   done < "$STAGE/states"
-  [ "$_n" -gt 0 ] || die "$EXIT_FAIL" 'compose up 뒤 컨테이너가 없습니다'
+  # 서비스별 실제 컨테이너 수(compose ps -a — 멈춘 것 포함) = 기대 개수. 모자라거나 남으면 멈추고 종료 1(실행 · 준비 판정은 wait_ready가 기대 개수로)
+  _diff=$(awk 'NR == FNR { c[$1]++; next } (c[$1] + 0) != $3 { printf "%s%s %d/%s", (n++ ? " · " : ""), $1, c[$1] + 0, $3 }' "$STAGE/states" "$STAGE/svc")
+  if [ -n "$_diff" ]; then
+    compose stop </dev/null >/dev/null 2>&1
+    die "$EXIT_FAIL" "서비스별 컨테이너 수가 compose 설정(서비스 목록 · deploy.replicas)과 다릅니다(실제/기대): $_diff — 멈췄습니다"
+  fi
   RUNNING_CHECKED=$_n
 }
 
 # ── 5) 설치 파일 · 설정 — 설정 파일까지 모두 임시 폴더에 준비한 뒤 마지막에 게시. 게시 중 실패하면 이 실행이 만든 것만 되돌린다 ──
 place_fail() {
-  die "$EXIT_FAIL" "설치 파일을 복사하지 못했습니다($1) — 릴리스를 게시하지 않았습니다(current · releases/$VERSION · 새 neodb.env 없음, 임시 폴더는 지움). 이미지는 불러온 상태입니다. 디스크 공간 · 권한을 확인하고 다시 install 합니다"
+  die "$EXIT_FAIL" "설치 파일을 복사하지 못했습니다($1) — 릴리스를 게시하지 않았습니다(current · releases/$VERSION · 새 neodb.env 없음 — 이 실행이 만든 것만 되돌리고 원래 있던 폴더는 그대로, 임시 폴더는 지움). 이미지는 불러온 상태입니다. 디스크 공간 · 권한을 확인하고 다시 install 합니다"
 }
 place_release() {
   REL_DIR="$NEODB_HOME/releases/$VERSION"
@@ -355,22 +430,31 @@ place_release() {
     cp "$INCOMING/install/.env.example" "$INCOMING/.neodb.env" || place_fail 'neodb.env — install/.env.example 복사'
     ENV_ACTION='새로 만듦(.env.example)'
   fi
-  [ ! -e "$REL_DIR" ] || place_fail "releases/$VERSION가 이미 있음"
-  mkdir -p "$NEODB_HOME/releases" || place_fail releases
-  # 게시(같은 파일 시스템 안 이름 바꾸기) — 끝나기 전에 실패하면 cleanup이 MADE_*만 되돌린다
-  if [ -f "$INCOMING/.neodb.env" ]; then
-    mv "$INCOMING/.neodb.env" "$NEODB_HOME/neodb.env" || place_fail 'neodb.env 게시'
-    MADE_ENV="$NEODB_HOME/neodb.env"
+  # 게시 직전 확인(잠금을 쥔 동안) — 기록할 자리는 모두 없어야 한다. releases는 링크가 아닌 폴더이거나 없어야 한다(원래 있던 폴더는 기록하지 않는다)
+  [ ! -e "$REL_DIR" ] && [ ! -L "$REL_DIR" ] || place_fail "releases/$VERSION가 이미 있음"
+  [ ! -L "$NEODB_HOME/releases" ] || place_fail 'releases가 링크임'
+  for _c in current current-version; do [ ! -e "$NEODB_HOME/$_c" ] && [ ! -L "$NEODB_HOME/$_c" ] || place_fail "$_c가 이미 있음"; done
+  # 게시(같은 파일 시스템 안 이름 바꾸기) — 단계마다 ‘되돌릴 것 기록 → 옮김’. 끝나기 전에 실패 · 신호면 cleanup이 기록한 것만 되돌린다
+  if [ ! -d "$NEODB_HOME/releases" ]; then
+    [ ! -e "$NEODB_HOME/releases" ] || place_fail 'releases 자리가 폴더가 아님'
+    MADE_RELEASES="$NEODB_HOME/releases"
+    mkdir "$NEODB_HOME/releases" || place_fail releases
   fi
+  if [ -f "$INCOMING/.neodb.env" ]; then
+    MADE_ENV="$NEODB_HOME/neodb.env"
+    mv "$INCOMING/.neodb.env" "$NEODB_HOME/neodb.env" || place_fail 'neodb.env 게시'
+  fi
+  MADE_REL=$REL_DIR
   mv "$INCOMING" "$REL_DIR" || place_fail "releases/$VERSION로 옮기기"
   INCOMING=''
-  MADE_REL=$REL_DIR
-  if ln -sfn "releases/$VERSION" "$NEODB_HOME/current" 2>/dev/null; then MADE_CUR="$NEODB_HOME/current"
-  elif printf '%s\n' "$VERSION" > "$NEODB_HOME/current-version"; then MADE_CUR="$NEODB_HOME/current-version"
-  else MADE_CUR="$NEODB_HOME/current-version"; place_fail 'current'
+  MADE_CUR=1
+  if ln -sfn "releases/$VERSION" "$NEODB_HOME/current" 2>/dev/null; then :
+  elif printf '%s\n' "$VERSION" > "$NEODB_HOME/current-version"; then :
+  else place_fail 'current'
   fi
   # 게시 끝 — 이제부터는 되돌리지 않는다(기동 실패 원인은 설치된 그대로 본다)
   MADE_ENV=''
+  MADE_RELEASES=''
   MADE_REL=''
   MADE_CUR=''
   COMPOSE_FILE_PATH="$REL_DIR/install/compose.prod.yml"
@@ -380,8 +464,10 @@ place_release() {
 # ── 6) 비밀 값 — prod-secrets 방식(있는 파일은 그대로) · TLS는 사본만 ──────────────────
 # 보조 컨테이너는 검증한 이미지 ID($API_ID — sha256:…)로만 실행한다(태그는 검증 뒤에 바뀔 수 있다)
 prepare_secrets() {
-  { mkdir -p "$NEODB_SECRETS_DIR" && chmod 0700 "$NEODB_SECRETS_DIR"; } 2>/dev/null \
-    || die "$EXIT_FAIL" "비밀 폴더를 준비하지 못했습니다(만들기 · 0700): $NEODB_SECRETS_DIR"
+  mkdir -p "$NEODB_SECRETS_DIR" 2>/dev/null || die "$EXIT_FAIL" "비밀 폴더를 준비하지 못했습니다(만들기): $NEODB_SECRETS_DIR"
+  # 만든 뒤(전부 있는 경로) 실제 경로로 다시 확인 — 사전 점검 뒤에 비밀 폴더 자리가 링크로 바뀌었어도 쓰기(권한 · 비밀 · TLS 사본) 전에 멈춘다
+  check_tls_apart '비밀 폴더를 만든 뒤'
+  chmod 0700 "$NEODB_SECRETS_DIR" 2>/dev/null || die "$EXIT_FAIL" "비밀 폴더를 준비하지 못했습니다(0700): $NEODB_SECRETS_DIR"
   # 운영 서버에 Node가 없어도 되게 neodb/api 이미지의 node로 돌린다 — 망 없이 · 받지 않음 · 읽기 전용 루트 · 소유 바꾸기에 필요한 권한만
   SECRETS_OUT=$(docker run --rm --pull never --network none --read-only --user 0:0 --cap-drop ALL --cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER \
     --security-opt no-new-privileges:true --entrypoint node \
@@ -415,12 +501,13 @@ wait_ready() {
       _code=$(docker inspect -f '{{.State.ExitCode}}' "$NEODB_PROJECT-db-migrate" 2>/dev/null)
       [ "$_code" = 0 ] || { compose logs --no-color --tail 30 db-migrate >&2; die "$EXIT_FAIL" "db-migrate가 실패했습니다(종료 $_code)"; }
     fi
-    _want=$(printf '%s\n' "$_s" | awk '$1!="db-migrate"' | grep -c .)
-    _ok=$(printf '%s\n' "$_s" | awk '$1!="db-migrate" && $3=="running" && $4=="healthy"' | grep -c .)
-    if [ "$_mig" = exited ] && [ "$_want" -gt 0 ] && [ "$_ok" = "$_want" ]; then break; fi
+    # 서비스마다 running · healthy 수 = compose 설정의 기대 개수(db-migrate는 위에서 종료 0으로 본다) — 하나라도 모자라면 아직 준비 안 됨
+    _pending=$(printf '%s\n' "$_s" | awk 'NR == FNR { want[$1] = $3; next } $1 != "db-migrate" && $3 == "running" && $4 == "healthy" { ok[$1]++ }
+      END { for (v in want) if (v != "db-migrate" && (ok[v] + 0) != want[v]) printf "%s %d/%s ", v, ok[v] + 0, want[v] }' "$STAGE/svc" -)
+    if [ "$_mig" = exited ] && [ -z "$_pending" ]; then break; fi
     if [ $(( $(date +%s) - _start )) -ge "$NEODB_READY_TIMEOUT" ]; then
       printf '%s\n' "$_s" >&2
-      die "$EXIT_FAIL" "${NEODB_READY_TIMEOUT}초 안에 준비되지 않았습니다 — compose logs로 원인을 봅니다(멈춘 그대로 둡니다)"
+      die "$EXIT_FAIL" "${NEODB_READY_TIMEOUT}초 안에 준비되지 않았습니다(running · healthy/기대: ${_pending:-db-migrate 진행 중}) — compose logs로 원인을 봅니다(멈춘 그대로 둡니다)"
     fi
     sleep 3
   done
@@ -469,6 +556,7 @@ cmd_install() {
     esac
   done
   [ $# -eq 1 ] || usage_exit
+  check_paths
   verify_bundle "$1"
   preflight
   COMPOSE_FILE_PATH="$REL_SRC/install/compose.prod.yml"
@@ -487,6 +575,7 @@ cmd_install() {
   say ''
   say "설치 완료 — NeoDB $VERSION (이미지 $TAG · 프로젝트 $NEODB_PROJECT)"
   say "  묶음: 해시 $HASH_COUNT개 확인 · 서명 $SIGNATURE · 이미지 $LOADED개 불러옴(다이제스트 · 플랫폼 일치) · 컨테이너 $RUNNING_CHECKED개 이미지 확인"
+  say "  서비스별 컨테이너 수 = compose 설정: $EXPECT_SUMMARY(모두 실행 중 · healthy, db-migrate 종료 0)"
   say "  설치 폴더: $REL_DIR · 설정 $NEODB_HOME/neodb.env($ENV_ACTION)"
   say "  비밀 파일: $NEODB_SECRETS_DIR — 새로 만듦/전체 $SECRETS_SUMMARY(값은 표시하지 않음) · TLS는 원본을 복사한 사본"
   say "  준비 확인:$READY_LINES"

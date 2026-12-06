@@ -33,26 +33,31 @@ sudo NEODB_SIGN_PUBKEY=/etc/neodb/release-pub.pem NEODB_REQUIRE_SIGNATURE=1 sh n
 - 환경 변수(`sudo` 뒤에 적는다): `NEODB_HOME`(기본 `/opt/neodb`) · `NEODB_PROJECT`(기본 `neodb`) · `NEODB_SECRETS_DIR`(기본 `$NEODB_HOME/secrets`) · `NEODB_READY_TIMEOUT`(기본 600초) · `NEODB_SIGN_PUBKEY`(= `--pubkey`) · `NEODB_REQUIRE_SIGNATURE=1`(= `--require-signature`) · `NEODB_TLS_CERT` · `NEODB_TLS_KEY`(= `--tls-cert` · `--tls-key`).
 - 설치 홈 하나에는 install 한 번 — `history` · `current` · `releases`가 있으면 프로젝트 이름이 달라도 거부한다(종료 1, 새 판은 upgrade 몫). 같은 홈에 install 두 개가 동시에 돌지 않게 `$NEODB_HOME/.install.lock`을 잡는다(진행 중인 설치가 없는데 남아 있으면 지우고 다시).
 - 포트 · 주소를 바꾸려면 설치 전에 `$NEODB_HOME/neodb.env`를 묶음의 `install/.env.example`을 본떠 만든다(있으면 그대로 쓴다).
+- **경로 규칙**(어긋나면 시작 전 종료 1 — 아무것도 바꾸지 않는다): `NEODB_HOME` · `NEODB_SECRETS_DIR` · `--tls-cert` · `--tls-key`는 **절대 경로**이고 `.` · `..` · 빈 구성 요소(`//` · 끝의 `/`) · 줄바꿈이 없어야 한다(예: `/opt/neodb` ○ · `/opt/neodb/` × · `/opt/x/../neodb` × · `neodb` ×).
+  - 비밀 폴더는 기본 위치(`$NEODB_HOME/secrets` — install이 만든다)를 쓴다. 다른 곳을 줄 때는 **이미 있는 폴더**여야 한다(install이 새 경로를 만들지 않는다).
+  - TLS 원본은 설치 홈 · 비밀 폴더의 **실제 경로**(링크를 따라간 뒤) 밖에 있어야 한다. install은 사전 점검 때, 그리고 설치 홈 · 비밀 폴더를 **만든 뒤 다시** 실제 경로로 확인하고, 겹치면 쓰기 전에 멈춘다(종료 1).
 
 ## 4. install이 하는 일
-1. 묶음 점검 — `TMPDIR` 여유 공간(묶음 크기 × 2 + 64MiB, 모자라면 종료 1) → 묶음을 임시 폴더(0700)로 복사해 그 사본만 검사 · 풀기 → tar 항목(일반 파일 · 폴더만 — 링크 · 장치 · FIFO 거부, 정규화된 경로 · 허용 문자만, 같은 경로 두 번 없음) → 풀기 → 풀린 결과에 파일 · 폴더 아닌 것 없음 → 서명(있을 때 · 서명 필수면 반드시) → `SHA256SUMS` 전체 해시 · 목록 밖 파일 없음. **어긋나면 아무것도 바꾸지 않고 종료 3.**
-2. 사전 점검 — docker · compose · TLS 원본 · 설치 잠금 · 설치 홈이 비어 있음 · 같은 프로젝트가 이미 없음(종료 1).
+0. 경로 규칙 — 위 §3 ‘경로 규칙’(어긋나면 시작 전 종료 1).
+1. 묶음 점검 — 묶음은 일반 파일(링크면 따라간 대상 — 폴더 · 장치 · FIFO면 종료 1) · `TMPDIR` 여유 공간(따라간 대상의 크기 × 2 + 64MiB, 모자라면 종료 1) → 묶음을 임시 폴더(0700)로 복사해 그 사본만 검사 · 풀기 → tar 항목(일반 파일 · 폴더만 — 링크 · 장치 · FIFO 거부, 정규화된 경로 · 허용 문자만, 같은 경로 두 번 없음) → 풀기 → 풀린 결과에 파일 · 폴더 아닌 것 없음 → 서명(있을 때 · 서명 필수면 반드시) → `SHA256SUMS` 전체 해시 · 목록 밖 파일 없음. **어긋나면 아무것도 바꾸지 않고 종료 3.**
+2. 사전 점검 — docker · compose · TLS 원본(설치 홈 · 비밀 폴더와 실제 경로 · 같은 파일로 겹치지 않음 — 설치 홈을 만든 뒤 다시 확인) · 설치 잠금 · 설치 홈이 비어 있음 · 같은 프로젝트가 이미 없음(종료 1).
 3. 이미지 대응 — 플랫폼은 `linux/amd64`만(§17.3) · compose가 쓸 이미지 참조 전부 = `images/DIGESTS` 행 = 묶음의 이미지 tar, tar 안 태그 = 행의 참조. 빠짐 · 남음 · 중복이면 불러오기 전에 종료 3.
 4. `docker load` 전부 → 모든 참조의 `docker image inspect` 다이제스트 · 플랫폼을 명세와 대조(다르면 종료 3, 기동하지 않음).
-5. 설치 파일 · 기본 `neodb.env`(없을 때만) — 실행별 임시 폴더에 모두 준비한 뒤 마지막에 `neodb.env` · `$NEODB_HOME/releases/<판>` · `current`로 게시. 준비 · 게시 중 실패하면 이 실행이 만든 것만 되돌리고 종료 1 — 흔적이 남지 않아 원인을 고친 뒤 다시 install 할 수 있다.
+5. 설치 파일 · 기본 `neodb.env`(없을 때만) — 실행별 임시 폴더에 모두 준비한 뒤 마지막에 `neodb.env` · `$NEODB_HOME/releases/<판>` · `current`로 게시. 게시는 단계마다 **되돌릴 것을 먼저 기록하고 옮긴다** — 게시 도중 실패하거나 신호(Ctrl-C · `kill` · 터미널 끊김 = INT · TERM · HUP)를 받으면 기록한 것만 되돌린다(원래 있던 빈 `releases` 폴더 등은 그대로). 준비 · 게시 중 실패하면 이 실행이 만든 것만 되돌리고 종료 1 — 흔적이 남지 않아 원인을 고친 뒤 다시 install 할 수 있다.
 6. 비밀 파일 — 묶음의 비밀 도구를 검증한 `neodb/api` 이미지 ID(`sha256:…` — 태그가 아님)의 node로 망 없이(`--pull never`) 실행: DB 비밀번호 5개 · SCRAM 검증값 4개를 **없는 것만** 만들고, 읽는 컨테이너 UID 소유 · 0400으로 맞춘다. TLS는 원본의 사본만 UID 101 · 0400. 비밀 폴더를 만들거나 0700으로 못 바꾸면 종료 1.
-7. 기동 직전 다이제스트 다시 확인 → `docker compose up -d --pull never` → 컨테이너마다 그 서비스의 기대 이미지 ID와 1:1 대조(다른 서비스 이미지 · 바뀐 태그면 멈추고 종료 3).
-8. 준비 대기 — postgres healthy · db-migrate 종료 0 · api 전부 healthy + `/readyz` 200 · web `/healthz` · HTTPS 입구 `/api/healthz`(compose가 실제로 게시한 주소 · 포트 — `docker compose port`, 모든 주소 게시면 루프백).
+7. 기동 직전 다이제스트 다시 확인 → `docker compose up -d --pull never` → 컨테이너마다 그 서비스의 기대 이미지 ID와 1:1 대조(다른 서비스 이미지 · 바뀐 태그면 멈추고 종료 3) · 서비스별 컨테이너 수 = 적용된 compose 설정(`docker compose config`의 서비스 목록 · `deploy.replicas`)의 기대 개수(복제본 · 서비스가 빠지면 멈추고 종료 1).
+8. 준비 대기 — 서비스마다 기대 개수만큼 running · healthy(api 복제본 2개 모두) · db-migrate 종료 0 · api 전부 `/readyz` 200 · web `/healthz` · HTTPS 입구 `/api/healthz`(compose가 실제로 게시한 주소 · 포트 — `docker compose port`, 모든 주소 게시면 루프백).
 9. 결과 요약 · `$NEODB_HOME/history`에 기록.
 
 ## 5. 종료 코드
 | 코드 | 뜻 |
 |---|---|
 | 0 | 설치 · 준비 확인 성공 |
-| 1 | 설치 실패(사전 점검 · 이미 설치된 홈 · 잠금 · 불러오기 · 복사 · 기동 · 준비 시간 초과) — 띄운 것은 그대로 두고 원인을 본다(`docker compose -p <프로젝트> logs`) |
+| 1 | 설치 실패(경로 규칙 · 사전 점검 · 이미 설치된 홈 · 잠금 · 불러오기 · 복사 · 기동 · 서비스별 컨테이너 수 · 준비 시간 초과) — 띄운 것은 그대로 두고 원인을 본다(`docker compose -p <프로젝트> logs`) |
 | 2 | 아직 없는 명령(upgrade · rollback · backup · restore · status · rotate-secrets · admin-bootstrap) |
 | 3 | 묶음 무결성 실패(해시 · 서명 · 경로 · 항목 종류 · 이미지 대응 · 다이제스트) |
 | 64 | 사용법 오류 |
+| 129 · 130 · 143 | 신호(HUP · INT · TERM)로 멈춤 — 게시가 끝나기 전이면 이 실행이 만든 것만 되돌렸다(같은 홈에 다시 install 가능) |
 
 ## 6. 아직 없는 것 (이 묶음 판)
 - 이미지 `neodb/erd-collab` · `neodb/job-worker`(렌더러 Chromium · 한글 글꼴 포함) · `neodb/backup` — `docs/RELEASE.md` 목록에 ‘없음 — 해당 작업 뒤’.

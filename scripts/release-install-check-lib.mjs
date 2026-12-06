@@ -22,8 +22,10 @@ const q = (p) => `'${String(p).replace(/'/g, `'\\''`)}'`;
 
 /**
  * 전후 비교용 수집 스크립트(sh) — 엔진(이미지 · 컨테이너 · 볼륨 · 네트워크) + 설치 홈 · TLS 원본 폴더의 파일별 경로 · 종류 · 소유 · 권한 · 크기 · 시각 · 내용 해시.
- * 단계마다 실패하면 바로 0이 아닌 종료(set -e, 파이프 없이 파일로). 출력 한 줄: `<요약 md5> <일반 파일 수> <내용 해시 수> <TLS 폴더 이름들(쉼표)>`.
- * 비밀 값은 내보내지 않는다(해시를 다시 해시한 요약값 · 수만). 폴더 시각은 잠금을 잡았다 놓아 바뀌므로 빼고 본다.
+ * 단계마다 실패하면 바로 0이 아닌 종료(set -e, 파이프 없이 파일로).
+ * 출력: TLS 원본 폴더의 항목마다 한 줄 `T <이름> <유형 f|d|l|o> <UID:GID:권한> <내용 해시|->`(이름 → 유형 · 해시 · 소유 · 권한을 묶어서 — TP115A-08),
+ * 마지막 줄 `<요약 md5> <일반 파일 수> <내용 해시 수>`. TLS 원본은 공개 인증서 · 운영자 키라 해시만(값 아님) 내보낸다.
+ * 비밀 폴더 값은 내보내지 않는다(해시를 다시 해시한 요약값 · 수만). 폴더 시각은 잠금을 잡았다 놓아 바뀌므로 빼고 본다.
  */
 export function snapScript(home, tls) {
   const dirs = `${q(home)} ${q(tls)}`;
@@ -34,30 +36,51 @@ export function snapScript(home, tls) {
     `find ${dirs} ! -type d -exec stat -c 'F %n %F %u:%g %a %s %Y' {} + > "$o/6"`,
     `find ${dirs} -type f > "$o/7"`,
     `find ${dirs} -type f -exec sha256sum {} + > "$o/8"`,
-    `ls ${q(tls)} > "$o/9"`,
-    'for x in 1 2 3 4 5 6 8; do sort "$o/$x"; echo --; done > "$o/all"',
-    'm=$(md5sum < "$o/all")', 'n7=$(wc -l < "$o/7")', 'n8=$(wc -l < "$o/8")', 'names=$(sort "$o/9" | tr \'\\n\' \',\')',
-    'printf \'%s %s %s %s\\n\' "${m%% *}" $n7 $n8 "${names%,}"',
+    // TLS 원본 폴더 항목마다: 링크면 l(따라가지 않음) · 일반 파일이면 f + 내용 해시 · 폴더 d · 그 밖 o
+    `for p in ${q(tls)}/* ${q(tls)}/.[!.]*; do`,
+    '  [ -e "$p" ] || [ -L "$p" ] || continue',
+    '  if [ -L "$p" ]; then k=l; h=-; elif [ -f "$p" ]; then k=f; h=$(sha256sum < "$p"); h=${h%% *}; elif [ -d "$p" ]; then k=d; h=-; else k=o; h=-; fi',
+    '  printf \'T %s %s %s %s\\n\' "${p##*/}" "$k" "$(stat -c \'%u:%g:%a\' "$p")" "$h"',
+    'done > "$o/9"',
+    'for x in 1 2 3 4 5 6 8 9; do sort "$o/$x"; echo --; done > "$o/all"',
+    'm=$(md5sum < "$o/all")', 'n7=$(wc -l < "$o/7")', 'n8=$(wc -l < "$o/8")',
+    'sort "$o/9"',
+    'printf \'%s %s %s\\n\' "${m%% *}" $n7 $n8',
   ].join('\n');
 }
 
-/** 수집 결과 → { ok, reason, digest, files, hashed, names, text }. ok = 종료 0 · 요약 꼴 · 일반 파일 ≥ 1 · 일반 파일 수 = 해시 수 · TLS 이름 일치 */
-export function parseSnap(r, { tlsNames = 'cert.pem,key.pem' } = {}) {
-  const line = String(r?.stdout ?? '').trim().split(/\r?\n/).at(-1) ?? '';
-  const [digest = '', f = '', h = '', names = ''] = line.split(' ');
+/** TLS 원본 항목 한 줄(`T <이름> <유형> <UID:GID:권한> <해시|->`)이 ‘일반 파일 + 그 파일의 해시’인가 — 아니면 그 까닭 */
+const tlsEntryProblem = (e) => (!e ? '없음'
+  : e.kind !== 'f' ? `일반 파일 아님(${{ d: '폴더', l: '링크', o: '파일 아님' }[e.kind] ?? e.kind})`
+  : !/^[0-9a-f]{64}$/.test(e.hash) ? '내용 해시 없음'
+  : !/^\d+:\d+:[0-7]{3,4}$/.test(e.own) ? '소유 · 권한 꼴 아님'
+  : '');
+
+/** 수집 결과 → { ok, reason, digest, files, hashed, names, tls, text }.
+ *  ok = 종료 0 · 요약 꼴 · 일반 파일 ≥ 1 · 일반 파일 수 = 해시 수 · TLS 폴더 이름 집합 = 기대 이름 · 기대 이름마다 일반 파일 + 내용 해시 + 소유 · 권한(한 줄로 묶어서) */
+export function parseSnap(r, { tlsNames = ['cert.pem', 'key.pem'] } = {}) {
+  const lines = String(r?.stdout ?? '').trim().split(/\r?\n/).filter(Boolean);
+  const last = lines.at(-1) ?? '';
+  const [digest = '', f = '', h = '', ...more] = last.split(' ');
+  const entries = lines.slice(0, -1).filter((l) => l.startsWith('T ')).map((l) => { const [, name = '', kind = '', own = '', hash = ''] = l.split(' '); return { name, kind, own, hash }; });
+  const names = entries.map((e) => e.name).sort().join(',');
+  const want = [...tlsNames].sort();
   const files = /^\d+$/.test(f) ? Number(f) : NaN;
   const hashed = /^\d+$/.test(h) ? Number(h) : NaN;
+  const bad = want.map((n) => [n, tlsEntryProblem(entries.find((e) => e.name === n))]).filter(([, p]) => p);
   const reason = r?.code !== 0 ? `수집 명령 종료 ${r?.code}`
-    : !/^[0-9a-f]{32}$/.test(digest) ? '요약 꼴이 아님'
+    : !/^[0-9a-f]{32}$/.test(digest) || more.length ? '요약 꼴이 아님'
     : !(files >= 1) ? '일반 파일 수가 없음'
     : files !== hashed ? `일반 파일 ${f} ≠ 내용 해시 ${h}`
-    : names !== tlsNames ? `TLS 원본 이름 ${names || '없음'}(기대 ${tlsNames})`
+    : names !== want.join(',') ? `TLS 원본 이름 ${names || '없음'}(기대 ${want.join(',')})`
+    : bad.length ? `TLS 원본 ${bad.map(([n, p]) => `${n} ${p}`).join(', ')}`
     : '';
-  return { ok: reason === '', reason, digest, files, hashed, names, text: reason ? `불완전(${reason})` : `요약 ${digest.slice(0, 12)} · 일반 파일 ${files} · 내용 해시 ${hashed}` };
+  const tls = entries.map((e) => `${e.name} ${e.kind} ${e.own} ${e.hash}`).sort().join('\n');
+  return { ok: reason === '', reason, digest, files, hashed, names, tls, text: reason ? `불완전(${reason})` : `요약 ${digest.slice(0, 12)} · 일반 파일 ${files} · 내용 해시 ${hashed} · TLS 원본 ${entries.length}개(일반 파일 · 해시)` };
 }
 
-/** 두 수집 결과가 모두 완전하고 같은가 */
-export const sameSnap = (a, b) => Boolean(a?.ok && b?.ok) && a.digest === b.digest && a.files === b.files && a.hashed === b.hashed && a.names === b.names;
+/** 두 수집 결과가 모두 완전하고 같은가(TLS 원본은 이름별 유형 · 소유 · 권한 · 해시까지) */
+export const sameSnap = (a, b) => Boolean(a?.ok && b?.ok) && a.digest === b.digest && a.files === b.files && a.hashed === b.hashed && a.names === b.names && a.tls === b.tls;
 
 /** `stat -c '%a %u %n'` 결과(이름만) → 비밀 파일 11개의 정확한 이름 집합 · 이름별 기대 UID · 0400 판정 */
 export function secretOwners(r) {

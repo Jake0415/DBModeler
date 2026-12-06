@@ -114,13 +114,78 @@ try {
   check('수정 2', 'TMPDIR 여유가 묶음 크기 × 2 + 64MiB보다 작음(tmpfs 200MB) → 시작 전 종료 1 · 임시 파일 · 설치 홈 없음', small.code === 1 && /임시 공간이 모자랍니다/.test(small.stderr) && smallLeft.stdout.trim().split('\n').join(' ') === '0 nohome',
     `종료 ${small.code} · ${first(small.stderr.split('\n').filter((l) => l.startsWith('neodb.sh')).join('\n')).slice(0, 120)} · 남은 것 ${smallLeft.stdout.trim().split('\n').join(' ')}`);
 
-  // ② 정상 설치 — 기관망 IP에만 게시 · HTTPS 포트를 환경 변수로(neodb.env는 443 그대로)
+  // ①-3 수정 3 — 경로 규칙(TP115A-07 — 허용하는 꼴을 좁힘). TLS 원본을 사본과 같은 이름(neodb-tls-*)으로 /root/tlsx/tls에 두어 바꿔치기가 일어나면 바로 드러나게 한다
+  const tx = '/root/tlsx/tls';
+  const txStat = `stat -c '%u:%g %a %s %Y' ${tx}/neodb-tls-cert ${tx}/neodb-tls-key; sha256sum ${tx}/neodb-tls-cert ${tx}/neodb-tls-key | cut -c1-64; ls -A ${tx} | tr '\n' ' '`;
+  const prepT = inside(`set -e; rm -rf /root/tlsx /root/rel /opt/neodb-x; mkdir -p ${tx} /root/rel; cp /root/tls/cert.pem ${tx}/neodb-tls-cert; cp /root/tls/key.pem ${tx}/neodb-tls-key; chmod 0644 ${tx}/neodb-tls-cert; chmod 0600 ${tx}/neodb-tls-key; ln -s ${tx} /root/tlsx/link-secrets; ${txStat}`);
+  const txBefore = prepT.stdout.trim();
+  check('수정 3', '준비 — TLS 원본(사본과 같은 이름 neodb-tls-*, /root/tlsx/tls) · 그 폴더로 가는 링크(/root/tlsx/link-secrets)', prepT.code === 0 && txBefore !== '', prepT.stderr);
+  const txArgs = `--tls-cert ${tx}/neodb-tls-cert --tls-key ${tx}/neodb-tls-key`;
+  for (const [label, cmd, re] of [
+    ['설치 홈에 ..(/opt/neodb-x/a/../b)', `NEODB_HOME=/opt/neodb-x/a/../b sh ${sh} install ${txArgs} /in/${tarName}`, /경로 규칙/],
+    ['비밀 폴더가 없는 중간 폴더 + ..로 TLS 원본 폴더를 가리킴(/root/tlsx/new/../tls — 재리뷰 2 재현)', `NEODB_HOME=/opt/neodb-x NEODB_SECRETS_DIR=/root/tlsx/new/../tls sh ${sh} install ${txArgs} /in/${tarName}`, /경로 규칙/],
+    ['설치 홈 · TLS 원본이 상대 경로', `cd /root/rel && NEODB_HOME=opt-neodb sh ${sh} install --tls-cert ../tlsx/tls/neodb-tls-cert --tls-key ../tlsx/tls/neodb-tls-key /in/${tarName}`, /경로 규칙/],
+    ['비밀 폴더가 TLS 원본 폴더로 가는 링크(/root/tlsx/link-secrets)', `NEODB_HOME=/opt/neodb-x NEODB_SECRETS_DIR=/root/tlsx/link-secrets sh ${sh} install ${txArgs} /in/${tarName}`, /설치 홈 · 비밀 폴더 밖/],
+  ]) {
+    const r = inside(cmd, 300_000);
+    const after = inside(txStat).stdout.trim();
+    const left = inside('ls -d /opt/neodb-x /root/tlsx/new /root/rel/opt-neodb 2>/dev/null | wc -l; docker images -q | wc -l').stdout.trim().split('\n').map((x) => x.trim());
+    check('수정 3', `${label} → 종료 1 · TLS 원본 내용 · 소유 · 권한 · 시각 그대로 · 만든 폴더 · 불러온 이미지 없음`, r.code === 1 && re.test(r.stderr) && after === txBefore && left[0] === '0' && left[1] === '0',
+      `종료 ${r.code} · 남은 폴더 ${left[0]} · 이미지 ${left[1]}개 · ${first(r.stderr.split('\n').filter((l) => l.startsWith('neodb.sh')).join('\n')).slice(0, 140)}`);
+    inside('rm -rf /opt/neodb-x');
+  }
+
+  // ①-4 수정 3 — 서비스별 기대 개수(TP115A-10): 실제 엔진에서 기동 직후 컨테이너를 지우거나(빠짐) 멈춤 → 종료 1.
+  //      docker 감싸개(/root/psbin/docker)가 첫 compose ps 때 한 번만 진짜 docker로 그 컨테이너를 지우거나 멈춘다(neodb.sh는 그대로). 별도 홈 · 프로젝트(neodb-r) — 끝나면 지운다
+  const realDocker = first(inside('command -v docker').stdout);
+  const wrap = `#!/bin/sh
+case " $* " in *" compose "*" ps "*) if [ ! -e /root/psbin/done ]; then : > /root/psbin/done; for c in $PS_ACT_TARGETS; do ${realDocker} $PS_ACT "$c" >/dev/null 2>&1; done; fi ;; esac
+exec ${realDocker} "$@"
+`;
+  const mkWrap = inside(`set -e; mkdir -p /root/psbin; printf '%s' '${wrap}' > /root/psbin/docker; chmod +x /root/psbin/docker; test -x /root/psbin/docker`);
+  check('수정 3', `준비 — docker 감싸개(첫 compose ps 때 한 번 진짜 docker ${realDocker}로 컨테이너를 지우거나 멈춤)`, mkWrap.code === 0 && realDocker !== '', mkWrap.stderr);
+  const cleanR = () => inside('ids=$(docker ps -aq --filter label=com.docker.compose.project=neodb-r); [ -z "$ids" ] || docker rm -fv $ids >/dev/null; ' +
+    'vs=$(docker volume ls -q --filter label=com.docker.compose.project=neodb-r); [ -z "$vs" ] || docker volume rm $vs >/dev/null; ' +
+    'ns=$(docker network ls -q --filter label=com.docker.compose.project=neodb-r); [ -z "$ns" ] || docker network rm $ns >/dev/null; rm -rf /opt/neodb-r /root/psbin/done; ' +
+    'echo $(docker ps -aq --filter label=com.docker.compose.project=neodb-r | wc -l) $(docker volume ls -q --filter label=com.docker.compose.project=neodb-r | wc -l) $(docker network ls -q --filter label=com.docker.compose.project=neodb-r | wc -l)', 120_000);
+  for (const [label, act, targets, timeout, re] of [
+    ['기동 직후 api 복제본 하나(neodb-r-api-2) · web(neodb-r-web)이 없어짐(빠짐)', 'rm -f', 'neodb-r-api-2 neodb-r-web', 600, /컨테이너 수가 compose 설정.*api 1\/2.*web 0\/1/],
+    ['기동 직후 api 복제본 하나(neodb-r-api-2)가 멈춤', 'stop', 'neodb-r-api-2', 150, /준비되지 않았습니다.*api 1\/2/],
+  ]) {
+    const r = inside(`PATH=/root/psbin:$PATH PS_ACT='${act}' PS_ACT_TARGETS='${targets}' NEODB_HOME=/opt/neodb-r NEODB_PROJECT=neodb-r NEODB_READY_TIMEOUT=${timeout} NEODB_WEB_BIND=127.0.0.1 NEODB_HTTPS_PORT=9443 sh ${sh} install ${tlsArgs} /in/${tarName}`, 900_000);
+    const errLine = r.stderr.split('\n').filter((l) => l.startsWith('neodb.sh')).join(' ');
+    check('수정 3', `${label} → 종료 1(서비스별 기대 개수 — compose 설정 deploy.replicas)`, r.code === 1 && re.test(errLine) && !/설치 완료/.test(r.stdout), `종료 ${r.code} · ${errLine.slice(0, 160)}`);
+    const c = cleanR();
+    check('수정 3', `${label} — 확인용 프로젝트 neodb-r 컨테이너 · 볼륨 · 네트워크 · 설치 홈 지움`, c.code === 0 && c.stdout.trim() === '0 0 0', c.stdout.trim() || c.stderr);
+  }
+  inside('rm -rf /root/psbin');
+
+  // ①-5 수정 3 — 게시 직후 신호(TP115A-04): mv 감싸개(/root/sigbin/mv)가 릴리스를 옮긴 직후 neodb.sh에 SIGTERM. 원래 있던 빈 releases 폴더를 둔 /opt/neodb에서 →
+  //      흔적 없음 · 빈 releases 그대로 → 이어서 ② 정상 설치를 같은 홈에 한다(다시 install 가능)
+  const sigWrap = `#!/bin/sh
+/bin/mv "$@"; s=$?
+case " $* " in *" /opt/neodb/releases/"*) : > /root/sigbin/fired; [ $s -ne 0 ] || kill -TERM $PPID ;; esac
+exit $s
+`;
+  const mkSig = inside(`set -e; mkdir -p /root/sigbin /opt/neodb/releases; printf '%s' '${sigWrap}' > /root/sigbin/mv; chmod +x /root/sigbin/mv; ls -A /opt/neodb | tr '\n' ' '`);
+  check('수정 3', '준비 — mv 감싸개(/root/sigbin/mv) · 원래 있던 빈 /opt/neodb/releases', mkSig.code === 0 && mkSig.stdout.trim() === 'releases', mkSig.stderr || mkSig.stdout);
+  const sig = inside(`PATH=/root/sigbin:$PATH NEODB_HOME=/opt/neodb NEODB_PROJECT=neodb sh ${sh} install ${tlsArgs} /in/${tarName}`, 900_000);
+  const sigLeft = inside('test -e /root/sigbin/fired && echo fired || echo not-fired; ls -A /opt/neodb | tr "\n" " "; echo; ls -A /opt/neodb/releases | wc -l; ls -d /tmp/neodb-install.* 2>/dev/null | wc -l; docker ps -aq --filter label=com.docker.compose.project=neodb | wc -l; rm -rf /root/sigbin');
+  const [fired = '', homeLs = '', relN = '', tmpN = '', ctrN = ''] = sigLeft.stdout.split('\n').map((x) => x.trim());
+  check('수정 3', '릴리스를 옮긴 직후 SIGTERM → 종료 143 · 설치 완료 아님', sig.code === 143 && fired === 'fired' && !/설치 완료/.test(sig.stdout), `종료 ${sig.code} · 감싸개 ${fired}`);
+  check('수정 3', '신호 뒤 흔적 없음(current · neodb.env · releases/<판> · .incoming · 잠금 · 임시 풀이 폴더 · 컨테이너) · 원래 있던 빈 releases 그대로', homeLs === 'releases' && relN === '0' && tmpN === '0' && ctrN === '0',
+    `홈 [${homeLs}] · releases 안 ${relN} · 임시 ${tmpN} · 컨테이너 ${ctrN}`);
+
+  // ② 정상 설치 — 기관망 IP에만 게시 · HTTPS 포트를 환경 변수로(neodb.env는 443 그대로). 신호로 멈춘 같은 홈(/opt/neodb — 빈 releases 그대로)에 다시 install
   const tlsStat = "stat -c '%u:%g %a %s %Y' /root/tls/cert.pem /root/tls/key.pem; sha256sum /root/tls/cert.pem /root/tls/key.pem | cut -c1-64";
   const tlsBefore = inside(tlsStat).stdout.trim();
   const t0 = Date.now();
   const inst = inside(`NEODB_HOME=/opt/neodb NEODB_PROJECT=neodb NEODB_WEB_BIND=10.77.0.1 NEODB_HTTPS_PORT=8443 sh ${sh} install ${tlsArgs} /in/${tarName}`, 900_000);
   installOut = `${inst.stdout}${inst.stderr ? `\n[stderr]\n${inst.stderr}` : ''}`.trim();
   check('설치', `neodb.sh install(게시 10.77.0.1:8443 — 환경 변수) 종료 코드 0(${Math.round((Date.now() - t0) / 1000)}초)`, inst.code === 0, inst.code === 0 ? '' : `종료 ${inst.code} · ${inst.stderr.trim().split('\n').slice(-3).join(' ⏎ ')}`);
+  check('설치', '신호로 멈춘 뒤 같은 홈(/opt/neodb)에 다시 install 성공(TP115A-04)', sig.code === 143 && inst.code === 0, `신호 실행 종료 ${sig.code} · 다시 install 종료 ${inst.code}`);
+  const expLine = inst.stdout.split('\n').find((l) => l.includes('서비스별 컨테이너 수')) ?? '';
+  check('설치', '서비스별 컨테이너 수 = compose 설정의 기대 개수(api 2 — deploy.replicas · postgres · db-migrate · web 1, TP115A-10)', ['api 2', 'db-migrate 1', 'postgres 1', 'web 1'].every((x) => new RegExp(`(: | · )${x}( · |\\()`).test(expLine)), first(expLine));
   check('설치', '묶음 검증 통과 줄', /묶음 검증 통과: .*해시 \d+개/.test(inst.stdout), first(inst.stdout.split('\n').find((l) => l.startsWith('묶음 검증')) ?? ''));
   const dig = (inst.stdout.match(/^ {2}다이제스트 일치: neodb\/(api|postgres|web):\S+ sha256:[0-9a-f]{64} \(linux\/amd64\)$/gm) ?? []).length;
   check('설치', '불러온 이미지 다이제스트 · 플랫폼이 명세와 일치(3개, 모든 불러오기 뒤 확인)', dig === 3, `${dig}개`);
