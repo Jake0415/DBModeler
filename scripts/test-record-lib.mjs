@@ -538,11 +538,14 @@ export function deferralBasis({ root, meta, readRoot }) {
 }
 
 const PHASE_ONLY = /^P[1-6]$/;
+const BUNDLE_NAME = /^(P[1-6]):([^]*)$/;
 const shortJson = (v) => { const s = v === undefined ? '없음' : JSON.stringify(v) ?? String(v); return s.length > 40 ? `${s.slice(0, 40)}…` : s; };
 /**
  * 보류 근거 원본 항목 판정(D-022 덧붙임 1) — 순수 함수, test:record 만 쓴다(생성기 trace-extract · trace-check 경로는 바꾸지 않는다, TP120-06).
  * 그 행의 행 항목(assign.rows[id])이 있으면 행 항목, 없으면 화면 항목(assign.screens[screen]) 하나만 본다 — 두 항목의 값을 섞지 않는다.
- * 그 항목에 ① phase 가 'P1' ~ 'P6' 문자열 ② tasks 가 문자열 1개 이상의 배열이고 모두 작업 목록(01-task-list, trace-lib taskIds)의 ID — 둘 다 명시돼야 근거.
+ * 그 항목에 ① phase 가 'P1' ~ 'P6' 문자열 ② tasks 가 문자열 1개 이상의 배열이고 각 항목이 ⓐ 작업 목록(01-task-list, trace-lib taskIds)의 ID
+ * 또는 ⓑ 묶음 이름 'Pk:<이름>'(k 는 그 항목의 phase 와 같고 이름이 비어 있지 않음 — D-022 덧붙임 2, trace-check 묶음 해석과 같은 모양) — 둘 다 명시돼야 근거.
+ * 무효 항목이 하나라도 섞이면 근거 없음.
  * 현재 단계보다 뒤인지는 deferredFixme 가 본다. 상속 속성(toString 등)은 항목이 아니다.
  * @param {any} assign assign.json 내용
  * @param {string} id 행 ID
@@ -563,8 +566,9 @@ export function assignBasisOf(assign, id, screen, tasks) {
   if (!isObj(v)) return no(`${where} 값이 객체가 아님(${shortJson(v)})`);
   if (!(typeof v.phase === 'string' && PHASE_ONLY.test(v.phase))) return no(`${where}.phase 가 P1~P6 이 아님(${shortJson(v.phase)})`);
   if (!(Array.isArray(v.tasks) && v.tasks.length > 0 && v.tasks.every((t) => typeof t === 'string'))) return no(`${where}.tasks 가 작업 ID 문자열 목록이 아님(${shortJson(v.tasks)})`);
-  const unknown = v.tasks.filter((t) => !tasks.has(t));
-  if (unknown.length) return no(`${where}.tasks 에 작업 목록(01-task-list)에 없는 ID(${shortJson(unknown)})`);
+  const bundleOk = (t) => { const m = BUNDLE_NAME.exec(t); return !!m && m[1] === v.phase && m[2].trim() !== ''; };
+  const unknown = v.tasks.filter((t) => !tasks.has(t) && !bundleOk(t));
+  if (unknown.length) return no(`${where}.tasks 에 작업 목록(01-task-list)의 ID 도 같은 단계 묶음 이름(${v.phase}:<이름>)도 아닌 값(${shortJson(unknown)})`);
   return { phase: v.phase, tasks: [...v.tasks] };
 }
 const BLOCKED_SHOW = 10;

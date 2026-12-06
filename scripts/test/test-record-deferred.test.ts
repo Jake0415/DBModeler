@@ -345,12 +345,32 @@ describe('[T-P1-20][TP120-02] 배정 원본 항목 무효 → 보류 안 함(추
   it.each([
     ['행', { screens: {}, rows: { 'MS-approvals-1': { phase: 'P2', tasks: ['T-P2-999'] } } }],
     ['화면', { screens: { 'approvals.html': { phase: 'P2', tasks: ['T-P2-205', 'T-P9-01'] } }, rows: {} }],
-    ['묶음 이름', { screens: {}, rows: { 'MS-approvals-1': { phase: 'P2', tasks: ['P2:묶음'] } } }],
+    ['묶음 이름 단계 다름', { screens: {}, rows: { 'MS-approvals-1': { phase: 'P2', tasks: ['P3:묶음'] } } }],
   ])('[T-P1-20][TP120-02] 수정4-3 작업 목록에 없는 작업 ID(%s) → 보류 안 함', (_n, assign) => {
     const { root } = extracted(assign);
     const s = record(root);
     expect(s.totals).toMatchObject({ skipped: 1, deferred: 0 });
     expect(s.deferredOff).toMatch(/MS-approvals-1/);
+  });
+  it.each([
+    ['묶음 이름만', { phase: 'P2', tasks: ['P2:묶음'] }],
+    ['작업 ID + 묶음 이름', { phase: 'P2', tasks: ['T-P2-205', 'P2:묶음'] }],
+  ])('[T-P1-20][TP120-02] 수정5 D-022 덧붙임 2 — %s(k = phase) → 보류 1 · 통과', (_n, row) => {
+    const { root } = extracted({ screens: {}, rows: { 'MS-approvals-1': row } });
+    const s = record(root);
+    expect(s.totals).toMatchObject({ skipped: 0, deferred: 1 });
+    expect(s.verdict).toBe('통과');
+    expect(s.deferredOff).toBeNull();
+  });
+  it.each([
+    ['k 가 phase 와 다름', { phase: 'P2', tasks: ['P3:묶음'] }],
+    ['이름 빈 묶음', { phase: 'P2', tasks: ['P2:'] }],
+    ['유효 + 무효', { phase: 'P2', tasks: ['P2:묶음', 'T-P2-999'] }],
+  ])('[T-P1-20][TP120-02] 수정5 D-022 덧붙임 2 — %s → 보류 안 함', (_n, row) => {
+    const { root } = extracted({ screens: {}, rows: { 'MS-approvals-1': row } });
+    const s = record(root);
+    expect(s.totals).toMatchObject({ skipped: 1, deferred: 0 });
+    expect(s.deferredOff).toMatch(/rows.MS-approvals-1/);
   });
   it('[T-P1-20][TP120-02] 수정4 대조 — 행 항목 없이 화면 항목 하나에 phase · tasks 둘 다 → 보류 1 · 통과', () => {
     const { root } = extracted({ screens: { 'approvals.html': SCREEN_OK }, rows: {} });
@@ -418,5 +438,31 @@ describe('[T-P1-20][TP120-02] 배정 원본 항목 무효 → 보류 안 함(추
       expect(b.tasks, `${id}/${sc}`).toEqual([]);
     }
     expect(assignBasisOf(a, 'ok', undefined, null).problem).toBeTruthy(); // 작업 목록을 못 읽으면 근거 없음
+  });
+  it('[T-P1-20][TP120-02] 수정5 assignBasisOf — D-022 덧붙임 2: tasks 각 항목은 작업 ID 또는 묶음 이름 Pk:<이름>(k = phase, 이름 비어 있지 않음) · 무효 섞이면 근거 없음', () => {
+    const T = new Set(['T-P2-205', 'T-P3-01']);
+    const ok = (row: unknown) => assignBasisOf({ rows: { r: row } }, 'r', undefined, T);
+    expect(ok({ phase: 'P3', tasks: ['P3:모델 비교'] })).toEqual({ phase: 'P3', tasks: ['P3:모델 비교'] }); // 1. 묶음 이름만
+    expect(ok({ phase: 'P3', tasks: ['T-P3-01', 'P3:모델 비교'] })).toEqual({ phase: 'P3', tasks: ['T-P3-01', 'P3:모델 비교'] }); // 4. 섞임(모두 유효)
+    expect(ok({ phase: 'P3', tasks: ['T-P2-205', 'P3:a', 'P3:b'] })).toEqual({ phase: 'P3', tasks: ['T-P2-205', 'P3:a', 'P3:b'] });
+    expect(assignBasisOf({ screens: { s: { phase: 'P4', tasks: ['P4:위임'] } } }, 'x', 's', T)).toEqual({ phase: 'P4', tasks: ['P4:위임'] }); // 화면 항목도 같은 규칙
+    for (const row of [
+      { phase: 'P3', tasks: ['P4:모델 비교'] }, // 2. k ≠ phase
+      { phase: 'P3', tasks: ['P3:'] }, // 3. 이름 빈 것
+      { phase: 'P3', tasks: ['P3:   '] }, // 이름이 공백뿐
+      { phase: 'P3', tasks: ['P3:a', 'P4:b'] }, // 5. 유효 + 무효(단계 다른 묶음)
+      { phase: 'P3', tasks: ['T-P3-01', 'T-P9-99'] }, // 5. 유효 + 무효(없는 ID)
+      { phase: 'P3', tasks: ['P3:a', ''] },
+      { phase: 'P3', tasks: [' P3:a'] },
+      { phase: 'P3', tasks: ['p3:a'] },
+      { phase: 'P3', tasks: ['P03:a'] },
+      { phase: 'P3', tasks: ['P3묶음'] },
+      { phase: 'P3', tasks: [] },
+      { tasks: ['P3:a'] },
+    ]) {
+      const b = ok(row);
+      expect(b.problem, JSON.stringify(row)).toBeTruthy();
+      expect(b.tasks, JSON.stringify(row)).toEqual([]);
+    }
   });
 });
