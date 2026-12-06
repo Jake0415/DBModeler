@@ -1,0 +1,70 @@
+{
+ "schema": 2,
+ "file": "20261206-1455_T-P1-18b_수정4",
+ "run": "2026-12-06T05-55-54-798Z",
+ "at": "2026-12-06T05:55:54.800Z",
+ "finishedAt": "2026-12-06T06:00:05.482Z",
+ "durationSec": 250.7,
+ "commit": "6c939877f13040c0a18e0261b4b18644b1a1e365",
+ "dirty": false,
+ "changedDuringRun": true,
+ "inputsHash": "f6e499f1096af6e5c85d8386e1edf4d071653f924b4d9266425d46e9741cff40",
+ "gate": "G1",
+ "task": "T-P1-18b",
+ "phase": null,
+ "round": "4",
+ "model": "claude-opus-5-5 · high",
+ "verdict": "실패",
+ "totals": {
+  "passed": 2391,
+  "failed": 1,
+  "skipped": 75,
+  "notRun": 0,
+  "flaky": 0
+ },
+ "runners": {
+  "vitest": {
+   "exitCode": 0,
+   "result": true,
+   "passed": 2115,
+   "failed": 0,
+   "skipped": 0,
+   "notRun": 0,
+   "flaky": 0
+  },
+  "integration": {
+   "exitCode": 1,
+   "result": true,
+   "passed": 219,
+   "failed": 1,
+   "skipped": 0,
+   "notRun": 0,
+   "flaky": 0
+  },
+  "playwright": {
+   "exitCode": 0,
+   "result": true,
+   "passed": 57,
+   "failed": 0,
+   "skipped": 75,
+   "notRun": 0,
+   "flaky": 0
+  }
+ },
+ "failures": [
+  {
+   "runner": "integration",
+   "title": "감사 표 파티션 마이그레이션(0001) — 옛 스키마 행 보존 › 다음 달 파티션 미리 만들기: 두 번 불러도 안전(두 번째는 아무것도 안 만듦) · 동시 호출도 한 번만 만든다",
+   "ids": [],
+   "file": "packages/db/test/integration/audit-partition.integration.ts",
+   "message": "Error: Failed query: select audit.ensure_events_partitions($1::timestamptz, $2::int) as name"
+  }
+ ],
+ "flakyAttempts": [],
+ "problems": [
+  "러너 실패 — integration 종료 코드 1",
+  "실패 시험 1",
+  "건너뛴 시험 75",
+  "실행 중 입력 · 커밋 변경(changedDuringRun)"
+ ]
+}
