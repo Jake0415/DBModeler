@@ -1,0 +1,197 @@
+{
+ "schema": 2,
+ "file": "20261204-1219_T-P1-12_처음",
+ "run": "2026-12-04T03-19-05-201Z",
+ "at": "2026-12-04T03:19:05.203Z",
+ "finishedAt": "2026-12-04T03:34:12.839Z",
+ "durationSec": 907.6,
+ "commit": "e7d6afed3dafaaa666670c13c32c5a4e019fa249",
+ "dirty": false,
+ "changedDuringRun": true,
+ "inputsHash": "8f861cea65c96c004031c3fe93c97ba9b2dfe8e89a6bb6da6ac6668831fe376f",
+ "gate": "G1",
+ "task": "T-P1-12",
+ "phase": null,
+ "round": "처음",
+ "model": "gpt-6.2-sol · medium",
+ "verdict": "실패",
+ "totals": {
+  "passed": 1958,
+  "failed": 18,
+  "skipped": 35,
+  "notRun": 0,
+  "flaky": 0
+ },
+ "runners": {
+  "vitest": {
+   "exitCode": 1,
+   "result": true,
+   "passed": 1712,
+   "failed": 1,
+   "skipped": 35,
+   "notRun": 0,
+   "flaky": 0
+  },
+  "integration": {
+   "exitCode": 0,
+   "result": true,
+   "passed": 219,
+   "failed": 0,
+   "skipped": 0,
+   "notRun": 0,
+   "flaky": 0
+  },
+  "playwright": {
+   "exitCode": 1,
+   "result": true,
+   "passed": 27,
+   "failed": 17,
+   "skipped": 0,
+   "notRun": 0,
+   "flaky": 0
+  }
+ },
+ "failures": [
+  {
+   "runner": "vitest",
+   "title": "(시험 파일 실패) <저장소 밖>/login.test.ts",
+   "ids": [],
+   "file": "<저장소 밖>/login.test.ts",
+   "message": ""
+  },
+  {
+   "runner": "playwright",
+   "title": "[R-15] texp · audit.view · -",
+   "ids": [
+    "R-15"
+   ],
+   "file": "rbac/permissions.spec.ts",
+   "message": "Error: 거부 시 HTTP 403 (실제 코드: AUTH_REQUIRED)"
+  },
+  {
+   "runner": "playwright",
+   "title": "[R-15] tdatmp · audit.view · -",
+   "ids": [
+    "R-15"
+   ],
+   "file": "rbac/permissions.spec.ts",
+   "message": "Error: 허용 시 HTTP 2xx"
+  },
+  {
+   "runner": "playwright",
+   "title": "[R-15] tstop · audit.view · -",
+   "ids": [
+    "R-15"
+   ],
+   "file": "rbac/permissions.spec.ts",
+   "message": "Error: 거부 시 HTTP 403 (실제 코드: AUTH_REQUIRED)"
+  },
+  {
+   "runner": "playwright",
+   "title": "tadm · users · -",
+   "ids": [],
+   "file": "rbac/permissions.spec.ts",
+   "message": "Error: /settings#users 허용 항목"
+  },
+  {
+   "runner": "playwright",
+   "title": "tda · users · -",
+   "ids": [],
+   "file": "rbac/permissions.spec.ts",
+   "message": "Error: /settings#users 주소 직접 입력"
+  },
+  {
+   "runner": "playwright",
+   "title": "tda2 · users · -",
+   "ids": [],
+   "file": "rbac/permissions.spec.ts",
+   "message": "Error: /settings#users 주소 직접 입력"
+  },
+  {
+   "runner": "playwright",
+   "title": "tmod · users · -",
+   "ids": [],
+   "file": "rbac/permissions.spec.ts",
+   "message": "Error: /settings#users 주소 직접 입력"
+  },
+  {
+   "runner": "playwright",
+   "title": "tmodin · users · -",
+   "ids": [],
+   "file": "rbac/permissions.spec.ts",
+   "message": "Error: /settings#users 주소 직접 입력"
+  },
+  {
+   "runner": "playwright",
+   "title": "town · users · -",
+   "ids": [],
+   "file": "rbac/permissions.spec.ts",
+   "message": "Error: /settings#users 주소 직접 입력"
+  },
+  {
+   "runner": "playwright",
+   "title": "town2 · users · -",
+   "ids": [],
+   "file": "rbac/permissions.spec.ts",
+   "message": "Error: /settings#users 주소 직접 입력"
+  },
+  {
+   "runner": "playwright",
+   "title": "taud · users · -",
+   "ids": [],
+   "file": "rbac/permissions.spec.ts",
+   "message": "Error: /settings#users 주소 직접 입력"
+  },
+  {
+   "runner": "playwright",
+   "title": "tview · users · -",
+   "ids": [],
+   "file": "rbac/permissions.spec.ts",
+   "message": "Error: /settings#users 주소 직접 입력"
+  },
+  {
+   "runner": "playwright",
+   "title": "texp · users · -",
+   "ids": [],
+   "file": "rbac/permissions.spec.ts",
+   "message": "Error: 거부 시 HTTP 403 (실제 코드: AUTH_REQUIRED)"
+  },
+  {
+   "runner": "playwright",
+   "title": "tdatmp · users · -",
+   "ids": [],
+   "file": "rbac/permissions.spec.ts",
+   "message": "Error: expect(received).toMatchObject(expected)"
+  },
+  {
+   "runner": "playwright",
+   "title": "tstop · users · -",
+   "ids": [],
+   "file": "rbac/permissions.spec.ts",
+   "message": "Error: 거부 시 HTTP 403 (실제 코드: AUTH_REQUIRED)"
+  },
+  {
+   "runner": "playwright",
+   "title": "tmulti · users · -",
+   "ids": [],
+   "file": "rbac/permissions.spec.ts",
+   "message": "Error: /settings#users 주소 직접 입력"
+  },
+  {
+   "runner": "playwright",
+   "title": "tbiz · users · -",
+   "ids": [],
+   "file": "rbac/permissions.spec.ts",
+   "message": "Error: /settings#users 주소 직접 입력"
+  }
+ ],
+ "flakyAttempts": [],
+ "problems": [
+  "러너 실패 — vitest 종료 코드 1",
+  "러너 실패 — playwright 종료 코드 1",
+  "vitest 통과하지 않은 시험 — 실행 안 함(pending) 35(vitest-tasks.json — 시험 계획 §0-2)",
+  "실패 시험 18",
+  "건너뛴 시험 35",
+  "실행 중 입력 · 커밋 변경(changedDuringRun)"
+ ]
+}
