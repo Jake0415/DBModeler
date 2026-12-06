@@ -2,7 +2,7 @@
 
 | 항목 | 내용 |
 |---|---|
-| 작업 | T-P1-19(계약 · scripts) — F-233 · F-251 |
+| 작업 | T-P1-20(계약 · scripts) — F-233 · F-251 |
 | 기준 문서 | docs/impl/03-test-plan.md(관문 G1 · ‘건너뛴 시험은 통과가 아니다’) · scripts/test-record-lib.mjs · scripts/trace-test.mjs |
 | 날짜 | 2026-12-06 |
 | 결정 방식 | 위임 모드(2026-12-06 사용자 지시): 조정자가 추천안으로 결정, 사람은 사후 검토 |
