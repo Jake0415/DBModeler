@@ -2,7 +2,8 @@
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   buildSummary,
@@ -15,7 +16,9 @@ import {
   // @ts-expect-error — 스크립트(.mjs)는 타입 선언이 없다
 } from '../test-record-lib.mjs';
 // @ts-expect-error — 스크립트(.mjs)는 타입 선언이 없다
-import { inputsHash } from '../trace-lib.mjs';
+import { inputsHash, resolveAssign } from '../trace-lib.mjs';
+
+const SCRIPTS = join(dirname(fileURLToPath(import.meta.url)), '..');
 
 const ROOT = 'C:/repo';
 const req = {
@@ -230,5 +233,90 @@ describe('[T-P1-20][F-251][D-022][TP120-02] recordLatestRun — 추적표(지문
     const { summary } = recordLatestRun({ root: repo(), args, env: { NEODB_RECORD_STRICT_SKIP: '1' }, homes: [] });
     expect(summary.verdict).toBe('실패');
     expect(summary.totals).toMatchObject({ skipped: 2, deferred: 0 });
+  });
+});
+
+// TP120-02 수정 3 — 배정 원본 항목이 무효면(행 값 · 화면 값) 지문이 맞아도 보류하지 않는다. 추적표는 실제 생성기(trace-extract)로 다시 만든다.
+describe('[T-P1-20][TP120-02] 배정 원본 항목 무효 → 보류 안 함(추적표 실제 재생성 · 지문 일치)', () => {
+  const roots: string[] = [];
+  afterEach(() => { for (const r of roots.splice(0)) rmSync(r, { recursive: true, force: true }); });
+  const SCREEN_OK = { phase: 'P2', tasks: ['T-P2-205'] };
+  const ROW_OK = { phase: 'P2', tasks: ['T-P2-205'] };
+  /** 임시 저장소 — scripts(trace-lib · trace-extract)를 복사해 그 폴더에서 추적표를 실제로 만든다 */
+  const extracted = (assign: { screens: Record<string, unknown>; rows: Record<string, unknown> }) => {
+    const root = mkdtempSync(join(tmpdir(), 'neodb-rec-assign-'));
+    roots.push(root);
+    spawnSync('git', ['init', '-q'], { cwd: root });
+    const w = (p: string, t: string) => { mkdirSync(dirname(join(root, p)), { recursive: true }); writeFileSync(join(root, p), t); };
+    for (const f of ['trace-lib.mjs', 'trace-extract.mjs']) w(`scripts/${f}`, readFileSync(join(SCRIPTS, f), 'utf8'));
+    for (const f of ['docs/spec/da-feature-spec/20-priority.md', 'docs/ux/02-flows.md', 'docs/spec/da-feature-spec/30-metadata-design.md', 'docs/ux/29-rbac-r2.md', 'docs/arch/01-backend-architecture-v1.md']) w(f, '# 빈 출처\n');
+    w('docs/impl/01-task-list.md', '| 화면 | ID | 메뉴 |\n|---|---|---|\n| a | T-P2-205 | x |\n| b | T-P1-16 | y |\n');
+    w('docs/impl/progress.md', '| ID | 제목 | 단계 · 묶음 |\n|---|---|---|\n| T-P1-20 | 판정 | P1 기반 |\n');
+    w('docs/impl/screen-manifest.json', JSON.stringify({ screens: [{ file: 'approvals.html', name: '결재함', ids: '', states: [{ label: '기본', url: 'approvals.html' }] }] }));
+    w('docs/impl/trace/assign.json', JSON.stringify({ note: 'n', ...assign }));
+    const ex = spawnSync(process.execPath, ['scripts/trace-extract.mjs'], { cwd: root, encoding: 'utf8' });
+    expect(ex.status, ex.stderr).toBe(0);
+    const hash = inputsHash(root);
+    const reqOut = JSON.parse(readFileSync(join(root, 'docs', 'impl', 'trace', 'requirements.json'), 'utf8'));
+    expect(reqOut.inputsHash).toBe(hash); // 지문 일치 — 오래된 추적표가 아니다
+    const dir = join(root, '.trace', 'runs', '2026-12-06T06-30-00-000Z');
+    mkdirSync(dir, { recursive: true });
+    const files: Record<string, string> = { 'meta.json': JSON.stringify({ ...meta, inputsHash: hash }), 'vitest.json': JSON.stringify(okVitest), 'integration.json': JSON.stringify(okVitest), 'playwright.json': JSON.stringify(pwJson([spec('[MS-approvals-1] 뒤 단계 fixme', fixme), spec('[S-09] 통과', passed)])), 'vitest-tasks.json': factText, 'vitest-integration-tasks.json': factText };
+    for (const [f, t] of Object.entries(files)) writeFileSync(join(dir, f), t);
+    return { root, row: reqOut.rows.find((r: { id: string }) => r.id === 'MS-approvals-1') };
+  };
+  const record = (root: string) => recordLatestRun({ root, args, env: {}, homes: [] }).summary;
+
+  it('[T-P1-20][TP120-02] 대조 — 행 · 화면 값이 유효하면 보류 1 · 통과', () => {
+    const { root, row } = extracted({ screens: { 'approvals.html': SCREEN_OK }, rows: { 'MS-approvals-1': ROW_OK } });
+    expect(row).toMatchObject({ phase: 'P2' });
+    const s = record(root);
+    expect(s.totals).toMatchObject({ skipped: 0, deferred: 1 });
+    expect(s.verdict).toBe('통과');
+    expect(s.deferredOff).toBeNull();
+  });
+  it.each([['숫자 1', 1], ['빈 문자열', ''], ['문자열 P9', 'P9'], ['배열', []], ['null', null], ['phase 가 객체', { phase: { p: 'P2' }, tasks: ['T-P2-205'] }], ['phase 가 P9', { phase: 'P9', tasks: ['T-P2-205'] }], ['phase 가 P0', { phase: 'P0', tasks: ['T-P2-205'] }], ['tasks 가 문자열', { phase: 'P2', tasks: 'T-P2-205' }], ['tasks 가 빈 배열', { phase: 'P2', tasks: [] }]])(
+    '[T-P1-20][TP120-02] ① 무효 행 값(%s) — 생성기가 화면 기본값으로 넘어가 지문이 맞아도 보류 안 함 → 건너뜀 1 · 실패 · 이유', (_n, value) => {
+      const { root } = extracted({ screens: { 'approvals.html': SCREEN_OK }, rows: { 'MS-approvals-1': value } });
+      const s = record(root);
+      expect(s.totals).toMatchObject({ skipped: 1, deferred: 0 });
+      expect(s.verdict).toBe('실패');
+      expect(s.deferredOff).toMatch(/MS-approvals-1/);
+      expect(s.deferredOff).toMatch(/rows\.MS-approvals-1/);
+    });
+  it('[T-P1-20][TP120-02] ① 함정 확인 — 숫자 행 값은 추적표에 화면 기본값 P2 로 들어간다(예전엔 그대로 보류되던 경로)', () => {
+    const { row } = extracted({ screens: { 'approvals.html': SCREEN_OK }, rows: { 'MS-approvals-1': 1 } });
+    expect(row).toMatchObject({ phase: 'P2', tasks: ['T-P2-205', 'T-P1-16'] });
+  });
+  it.each([['문자열 P2', 'P2'], ['숫자', 1], ['null', null], ['phase 가 P9', { phase: 'P9', tasks: ['T-P2-205'] }], ['tasks 에 빈 문자열', { phase: 'P2', tasks: ['T-P2-205', ''] }]])(
+    '[T-P1-20][TP120-02] ② 무효 화면 값(%s · 행 값 없음) → 보류 안 함 · 이유', (_n, value) => {
+      const { root } = extracted({ screens: { 'approvals.html': value }, rows: {} });
+      const s = record(root);
+      expect(s.totals).toMatchObject({ skipped: 1, deferred: 0 });
+      expect(s.deferredOff).toMatch(/screens\.approvals\.html/);
+    });
+  it('[T-P1-20][TP120-02] ② 행 값이 단계 · 작업을 비워 화면 값을 쓰면(유효 행 + 무효 화면) 화면 값도 검사 → 보류 안 함', () => {
+    const { root } = extracted({ screens: { 'approvals.html': { phase: 'P2', tasks: ['T-P2-205', 5] } }, rows: { 'MS-approvals-1': { note: '화면 값 사용' } } });
+    const s = record(root);
+    expect(s.totals).toMatchObject({ skipped: 1, deferred: 0 });
+    expect(s.deferredOff).toMatch(/screens\.approvals\.html/);
+  });
+  it.each([['문자열 P9', 'P9'], ['숫자', 1], ['phase 가 객체', { phase: {}, tasks: ['T-P2-205'] }]])(
+    '[T-P1-20][TP120-02] ③ 유효 행 값이 무효 화면 값(%s)보다 우선 → 보류 1 · 통과', (_n, value) => {
+      const { root } = extracted({ screens: { 'approvals.html': value }, rows: { 'MS-approvals-1': ROW_OK } });
+      const s = record(root);
+      expect(s.totals).toMatchObject({ skipped: 0, deferred: 1 });
+      expect(s.verdict).toBe('통과');
+      expect(s.deferredOff).toBeNull();
+    });
+  it('[T-P1-20][TP120-02] resolveAssign — 행 값 > 화면 값(필드별) · 쓰인 항목의 문제만', () => {
+    const a = { screens: { s: SCREEN_OK, bad: 'P2' }, rows: { ok: ROW_OK, num: 1, note: { note: 'x' }, own: { phase: 'P3', tasks: ['T-P1-16'] } } };
+    expect(resolveAssign(a, 'ok', 'bad')).toMatchObject({ phase: 'P2', tasks: ['T-P2-205'], explicit: true, problems: [] });
+    expect(resolveAssign(a, 'note', 's')).toMatchObject({ phase: 'P2', tasks: ['T-P2-205'], explicit: true, problems: [] });
+    expect(resolveAssign(a, 'num', 's')).toMatchObject({ phase: 'P2', explicit: true });
+    expect(resolveAssign(a, 'num', 's').problems).toHaveLength(1);
+    expect(resolveAssign(a, 'none', 'bad').problems[0]).toMatch(/screens\.bad/);
+    expect(resolveAssign(a, 'none', undefined)).toMatchObject({ phase: null, tasks: [], explicit: false, problems: [] });
+    expect(resolveAssign(a, 'toString', undefined)).toMatchObject({ phase: null, explicit: false, problems: [] }); // 상속 속성은 항목이 아니다
   });
 });

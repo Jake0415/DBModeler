@@ -18,7 +18,7 @@
 // decision, 그 밖의 행은 decision(Q-n · D-nnn · 계획 절)이 반드시 있어야 한다. 없으면 'exempt-no-decision'으로 남아 관문에서 걸린다.
 import { existsSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { BEHAVIOR_DIR, inputsHash, pIdx, rd, root } from './trace-lib.mjs';
+import { BEHAVIOR_DIR, inputsHash, pIdx, rd, resolveAssign, root } from './trace-lib.mjs';
 
 const rows = new Map();
 const add = (r) => {
@@ -139,10 +139,13 @@ if (existsSync(join(root, BEHAVIOR_DIR))) {
 /* 배정 합치기 */
 const assign = JSON.parse(rd('docs/impl/trace/assign.json'));
 const merged = new Map();
+const assignProblems = [];
 for (const r of rows.values()) {
-  const byScreen = r.screen ? assign.screens?.[r.screen] : undefined;
-  const a = assign.rows?.[r.id] ?? {};
-  const m = { ...r, phase: a.phase ?? byScreen?.phase ?? null, tasks: [...(a.tasks ?? byScreen?.tasks ?? [])], explicit: !!assign.rows?.[r.id] };
+  // 행 값 > 화면 값 해석 · 무효 항목 판단은 trace-lib resolveAssign 한 곳(test-record 의 보류 근거와 같다 — TP120-02)
+  const ra = resolveAssign(assign, r.id, r.screen);
+  const a = ra.row;
+  assignProblems.push(...ra.problems.map((p) => `${r.id}: ${p}`));
+  const m = { ...r, phase: ra.phase, tasks: ra.tasks, explicit: ra.explicit };
   if (a.verify) m.verify = a.verify;
   if (a.exemptReason) m.exemptReason = a.exemptReason;
   if (a.decision) m.decision = a.decision;
@@ -191,5 +194,6 @@ writeFileSync(join(root, 'docs/impl/trace/requirements.json'), JSON.stringify({
 const count = (k) => out.filter((r) => r.kind === k).length;
 console.log(`추적표 ${out.length}행 — ${kindOrder.map((k) => `${k} ${count(k)}`).join(' · ')}`);
 console.log(`단계 없음 ${out.filter((r) => !r.phase && !r.verify.startsWith('exempt')).length}행 · 제외 근거 없음 ${out.filter((r) => r.verify === 'exempt-no-decision').length}행`);
+if (assignProblems.length) console.warn(`assign.json 무효 배정 항목 ${assignProblems.length}건(이 행의 fixme 는 보류하지 않는다 — D-022): ${[...new Set(assignProblems)].slice(0, 10).join(' · ')}`);
 if (unknownAssign.length) { console.error(`assign.json rows 에만 있고 출처에 없는 ID: ${unknownAssign.join(', ')}`); process.exitCode = 1; }
 if (unknownScreens.length) { console.error(`assign.json screens 에 있지만 행이 없는 화면: ${unknownScreens.join(', ')}`); process.exitCode = 1; }

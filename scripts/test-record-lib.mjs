@@ -9,7 +9,7 @@ import { basename, dirname, join } from 'node:path';
 import { parseEnv } from 'node:util';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { metaRunnerProblems, REQUIRED_RUNNERS, RUN_FACT_FILES, runFactContentProblems } from './trace-runner.mjs';
-import { inputsHash, isAssignedRow, pIdx, taskIds } from './trace-lib.mjs';
+import { inputsHash, isAssignedRow, pIdx, resolveAssign, taskIds } from './trace-lib.mjs';
 
 export const GATES = ['G1', 'G5', 'G6'];
 const FLAGS = ['--task', '--phase', '--gate', '--round', '--model'];
@@ -258,6 +258,7 @@ export function deferredFixme(title, phase, rowPhases) {
   const ids = traceIds(title);
   if (!ids.length || !(rowPhases instanceof Map) || pIdx(phase) < 0 || !ids.every((id) => rowPhases.has(id))) return null;
   const rows = ids.map((id) => rowPhases.get(id));
+  if (rows.some((r) => r.problem)) return null; // 배정 원본 항목 무효(TP120-02) — deferralBasis 가 표시
   const later = (p) => pIdx(p) > pIdx(phase);
   const ok = rows.every((r) => later(r.phase) && r.tasks.every((t) => { const b = BUNDLE.exec(t); return !b || later(b[1]); }));
   return ok ? { ids, phases: rows.map((r) => r.phase) } : null;
@@ -319,7 +320,7 @@ export function vitestOutcome(json, root) {
  */
 export function playwrightOutcome(json, { phase = 'P1', rowPhases = null, strict = false } = {}) {
   if (!Array.isArray(json?.suites)) throw new Error('Playwright 결과 JSON 모양이 아니다(suites 없음)');
-  const o = { passed: 0, failed: 0, skipped: 0, notRun: 0, flaky: 0, deferred: 0, failures: [], flakyAttempts: [], deferredItems: [] };
+  const o = { passed: 0, failed: 0, skipped: 0, notRun: 0, flaky: 0, deferred: 0, failures: [], flakyAttempts: [], deferredItems: [], deferralBlocked: [] };
   const errorLine = (r) => firstLine(r?.error?.message ?? r?.errors?.[0]?.message);
   const walk = (suite, path, file) => {
     for (const spec of suite.specs ?? []) {
@@ -332,6 +333,8 @@ export function playwrightOutcome(json, { phase = 'P1', rowPhases = null, strict
         if (!strict && rowPhases && fixmeSkipped(t)) {
           const d = deferredFixme(spec.title, phase, rowPhases);
           if (d) { o.deferred++; o.deferredItems.push({ title, ids: d.ids, file: specFile, phases: d.phases }); continue; }
+          const bad = ids.filter((id) => rowPhases.get(id)?.problem);
+          if (bad.length) o.deferralBlocked.push({ title, ids: bad, reasons: bad.map((id) => rowPhases.get(id).problem) });
         }
         if (t.expectedStatus === 'failed' || t.status === 'skipped') o.skipped++;
         else if (t.status === 'expected') o.passed++;
@@ -393,6 +396,7 @@ export function buildSummary({ runId, meta, results, facts = {}, args, secrets, 
   const failures = [];
   const flakyAttempts = [];
   const deferred = [];
+  const blocked = [];
   const totals = { passed: 0, failed: 0, skipped: 0, notRun: 0, flaky: 0, deferred: 0 };
   // 커밋되는 글은 모두 이 두 함수를 거친다 — 글(제목 · 메시지 · 문제 · 상태)은 clean, 파일은 저장소 상대 경로로 줄인 뒤 이름에 든 값까지 가린다.
   // [ID] 는 시험 제목에서 뽑은 글이라 가릴 값이 들었으면 뺀다(제목에는 [***] 로 남는다).
@@ -415,6 +419,7 @@ export function buildSummary({ runId, meta, results, facts = {}, args, secrets, 
     for (const k of KEYS) totals[k] += o[k];
     totals.deferred += o.deferred ?? 0;
     for (const f of o.deferredItems ?? []) deferred.push({ runner: name, ...safe(f), phases: f.phases });
+    for (const f of o.deferralBlocked ?? []) for (const [i, id] of f.ids.entries()) blocked.push(`${id}(${f.reasons[i]})`);
     for (const f of o.failures) failures.push({ runner: name, ...safe(f), message: clean(f.message).slice(0, MESSAGE_MAX) });
     for (const f of o.flakyAttempts ?? []) flakyAttempts.push({ runner: name, ...safe(f), attempt: f.attempt, status: clean(f.status), message: clean(f.message).slice(0, MESSAGE_MAX) });
   }
@@ -444,7 +449,8 @@ export function buildSummary({ runId, meta, results, facts = {}, args, secrets, 
     model: args.model,
     currentPhase,
     strictSkip: !!strict,
-    deferredOff: deferredOff ? clean(deferredOff) : null,
+    // 보류 안 함 이유 — 근거 전체를 못 쓰면 그 이유, 아니면 배정 원본 항목이 무효라 보류하지 않은 후보(TP120-02 수정 3)
+    deferredOff: deferredOff ? clean(deferredOff) : blocked.length ? clean(blockedText(blocked)) : null,
     verdict,
     totals,
     runners,
@@ -518,7 +524,21 @@ export function deferralBasis({ root, meta, readRoot }) {
   if (meta?.inputsHash !== now) return { rowPhases: null, off: '실행(meta)의 입력 지문이 추적표 · 지금 입력과 다름' };
   let tasks;
   try { tasks = taskIds(root); } catch (e) { return { rowPhases: null, off: `작업 목록 읽기 실패: ${firstLine(e.message)}` }; }
-  return { rowPhases: rowPhasesOf(req, tasks), off: null };
+  const rowPhases = rowPhasesOf(req, tasks);
+  // 보류 후보마다 원본 배정 항목(행 값, 행이 없으면 · 행이 단계 · 작업을 비우면 화면 값)이 유효해야 한다(TP120-02 수정 3).
+  // 생성기는 무효 행 값에서 화면 기본값으로 넘어가 지문도 맞으므로, 추적표가 아니라 원본을 같은 함수(trace-lib resolveAssign)로 다시 읽는다.
+  for (const r of req?.rows ?? []) {
+    if (r?.kind !== 'MS' || typeof r.id !== 'string') continue;
+    const { problems } = resolveAssign(assign, r.id, r.screen);
+    if (problems.length) rowPhases.set(r.id, { phase: r.phase ?? null, tasks: Array.isArray(r.tasks) ? [...r.tasks] : [], problem: problems.join(' · ') });
+  }
+  return { rowPhases, off: null };
+}
+const BLOCKED_SHOW = 10;
+/** 배정 원본 항목 무효로 보류하지 않은 후보 — 'id(이유)' 목록(앞 10개 + 건수) */
+function blockedText(list) {
+  const u = [...new Set(list)];
+  return `배정 원본 항목 무효 — 보류 안 함 ${u.length}건: ${u.slice(0, BLOCKED_SHOW).join(' ; ')}${u.length > BLOCKED_SHOW ? ` 외 ${u.length - BLOCKED_SHOW}건` : ''}`;
 }
 
 /** 요약 .md(같은 이름). */

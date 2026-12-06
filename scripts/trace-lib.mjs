@@ -571,7 +571,46 @@ export function playwrightStatus(t) {
 }
 
 /** 배정된 행인가 — 단계(P1 ~ P6)와 실제 작업 ID(tasks)가 모두 있어야 한다. 끝 관문(trace-check statusOf 'unassigned')과 ci:e2e MS fixme 예외가 같이 쓴다 */
-export const isAssignedRow = (r) => !!r?.phase && pIdx(r.phase) >= 1 && Array.isArray(r.tasks) && r.tasks.length > 0;
+export const isAssignedRow = (r) => isPhase(r?.phase) && Array.isArray(r.tasks) && r.tasks.length > 0;
+/** 배정 단계 해석 — P1~P6 문자열만(trace-check --phase · isAssignedRow 와 같은 해석) */
+export const isPhase = (p) => typeof p === 'string' && pIdx(p) >= 1;
+
+const isPlainObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+const shortJson = (v) => { const s = v === undefined ? 'undefined' : JSON.stringify(v) ?? String(v); return s.length > 40 ? `${s.slice(0, 40)}…` : s; };
+/** 배정 원본 항목 하나(assign.json rows · screens 의 값)의 문제 — 객체, phase 가 있으면 P1~P6, tasks 가 있으면 빈칸 없는 문자열 1개 이상 */
+function assignEntryProblems(v, where) {
+  if (!isPlainObject(v)) return [`${where} 값이 객체가 아님(${shortJson(v)})`];
+  const out = [];
+  if ('phase' in v && !isPhase(v.phase)) out.push(`${where}.phase 가 P1~P6 이 아님(${shortJson(v.phase)})`);
+  if ('tasks' in v && !(Array.isArray(v.tasks) && v.tasks.length > 0 && v.tasks.every((t) => typeof t === 'string' && t.trim() !== ''))) out.push(`${where}.tasks 가 작업 ID 문자열 목록이 아님(${shortJson(v.tasks)})`);
+  return out;
+}
+/**
+ * 배정 원본(assign.json) 해석 — trace-extract(추적표 생성)와 test-record(보류 근거, D-022 · TP120-02)가 함께 쓴다.
+ * 값: 행 값(rows[id]) > 화면 값(screens[screen]) — 필드별(phase · tasks). 행 값이 객체가 아니면 그 필드가 없는 것으로 보고 화면 값으로 넘어간다(생성기의 예전 합치기 그대로).
+ * problems: 이 행의 단계 · 작업에 쓰인 원본 항목이 무효면 그 이유 — 행 값이 있으면 언제나 검사, 화면 값은 행 값이 phase · tasks 를 다 주지 않을 때(화면 값이 쓰일 때)만.
+ * 상속 속성(toString 등)은 항목이 아니다.
+ * @returns {{ row: any, phase: any, tasks: any[], explicit: boolean, problems: string[] }}
+ */
+export function resolveAssign(assign, id, screen) {
+  const own = (o, k) => isPlainObject(o) && typeof k === 'string' && Object.hasOwn(o, k);
+  const hasRow = own(assign?.rows, id);
+  const rowVal = hasRow ? assign.rows[id] : undefined;
+  const hasScreen = !!screen && own(assign?.screens, screen);
+  const byScreen = hasScreen ? assign.screens[screen] : undefined;
+  const a = rowVal ?? {};
+  const t = a.tasks ?? byScreen?.tasks ?? [];
+  const problems = hasRow ? assignEntryProblems(rowVal, `rows.${id}`) : [];
+  const usesScreen = !isPlainObject(rowVal) || !('phase' in rowVal) || !('tasks' in rowVal);
+  if (hasScreen && usesScreen) problems.push(...assignEntryProblems(byScreen, `screens.${screen}`));
+  return {
+    row: a,
+    phase: a.phase ?? byScreen?.phase ?? null,
+    tasks: t != null && typeof t[Symbol.iterator] === 'function' ? [...t] : [],
+    explicit: !!rowVal,
+    problems,
+  };
+}
 
 /** 목업 장치 제외 —화면 동작(BH) · 결정 ID 없음 · 사유에 '목업'. 계획 §15 · 시험 계획 §0-7: 사유로 충분, 사람 확인(Q-4) 뒤 결정 ID 가 붙는다 */
 export const isMockupDeviceExempt = (r) => r.kind === 'BH' && r.verify === 'exempt' && !r.decision && /목업/.test(r.exemptReason ?? '');
