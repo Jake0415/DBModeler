@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // 오류 · 안내(SC-57) — 목업 error.html. 주소 값(need · what · from)은 글자로만(FC-01), 돌아갈 곳은 같은 출처의 앱 경로만(F-148).
 // 로그아웃 · 세션 만료는 셸 없이(app.js 3510줄), 나머지는 세션이 있으면 셸 안.
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { renderApp } from './render';
 import { fakeAuth } from './authServer';
@@ -158,11 +158,58 @@ describe('500 · 일시적인 오류', () => {
     }
   });
 
-  it('[BH-error-013] 오류 ID 값이 계약에 없어 오류 ID 줄 · [오류 ID 복사]를 그리지 않는다', async () => {
-    renderApp('/error?code=500', fakeAuth(meOf('tmod')).responder);
+  it('[BH-error-010][MS-error-7] 주소 rid(서버가 준 요청 ID)가 있으면 ‘오류 ID: <값>’ 줄 · [오류 ID 복사]', async () => {
+    renderApp('/error?code=500&rid=E-20261206-0A1B2C3D', fakeAuth(meOf('tmod')).responder);
     await screen.findByRole('heading', { name: '요청을 처리하지 못했습니다' });
-    expect(acts().queryByRole('button', { name: '오류 ID 복사' })).toBeNull();
-    expect(box().textContent).not.toContain('오류 ID');
+    expect(para().querySelector('.mono.caption')!.textContent).toBe('오류 ID: E-20261206-0A1B2C3D');
+    expect(para().textContent).toBe('잠시 후 다시 시도하세요. [다시 시도]는 홈으로 돌아갑니다. 저장하지 않은 입력은 남아 있지 않을 수 있으니 돌아가서 확인하세요.오류 ID: E-20261206-0A1B2C3D');
+    const names = [...box().querySelectorAll('.acts a, .acts button')].map((e) => e.textContent);
+    expect(names).toEqual(['다시 시도', '오류 ID 복사']);
+  });
+
+  it('[BH-error-013][MS-error-7] [오류 ID 복사] → 클립보드에 그 ID · 토스트 문구(목업 58줄)', async () => {
+    const writeText = vi.fn(() => Promise.resolve());
+    vi.stubGlobal('navigator', Object.assign(Object.create(navigator), { clipboard: { writeText: writeText } }));
+    try {
+      renderApp('/error?code=500&rid=E-20261206-0A1B2C3D', fakeAuth(meOf('tmod')).responder);
+      await screen.findByRole('heading', { name: '요청을 처리하지 못했습니다' });
+      fireEvent.click(acts().getByRole('button', { name: '오류 ID 복사' }));
+      expect(writeText).toHaveBeenCalledWith('E-20261206-0A1B2C3D');
+      expect(await screen.findByText('오류 ID E-20261206-0A1B2C3D를 복사했습니다 — 문의할 때 붙여 넣으세요')).toBeTruthy();
+    } finally { vi.unstubAllGlobals(); }
+  });
+
+  it('[BH-error-013] 클립보드를 쓸 수 없으면 ‘오류 ID를 복사하세요’ 입력 창에 ID(목업 대체 동작)', async () => {
+    const prompt = vi.fn(() => null);
+    vi.stubGlobal('prompt', prompt);
+    vi.stubGlobal('navigator', Object.assign(Object.create(navigator), { clipboard: { writeText: () => Promise.reject(new Error('denied')) } }));
+    try {
+      renderApp('/error?code=500&rid=E-20261206-0A1B2C3D', fakeAuth(null).responder);
+      await screen.findByRole('heading', { name: '요청을 처리하지 못했습니다' });
+      fireEvent.click(acts().getByRole('button', { name: '오류 ID 복사' }));
+      await waitFor(() => expect(prompt).toHaveBeenCalledWith('오류 ID를 복사하세요', 'E-20261206-0A1B2C3D'));
+    } finally { vi.unstubAllGlobals(); }
+  });
+
+  it('[BH-error-013] 세션 없는 화면(셸 없음)에서도 복사 토스트가 보인다', async () => {
+    const writeText = vi.fn(() => Promise.resolve());
+    vi.stubGlobal('navigator', Object.assign(Object.create(navigator), { clipboard: { writeText: writeText } }));
+    try {
+      renderApp('/error?code=500&rid=E-20261206-0A1B2C3D', fakeAuth(null).responder);
+      await screen.findByRole('heading', { name: '요청을 처리하지 못했습니다' });
+      fireEvent.click(acts().getByRole('button', { name: '오류 ID 복사' }));
+      expect(await screen.findByText('오류 ID E-20261206-0A1B2C3D를 복사했습니다 — 문의할 때 붙여 넣으세요')).toBeTruthy();
+    } finally { vi.unstubAllGlobals(); }
+  });
+
+  it('[BH-error-013] rid가 없거나(직접 열기) 꼴이 아니면 오류 ID 줄 · [오류 ID 복사]를 그리지 않는다(값을 지어내지 않음)', async () => {
+    for (const url of ['/error?code=500', '/error?code=500&rid=' + encodeURIComponent('<b>x</b>'), '/error?code=500&rid=' + 'a'.repeat(65), '/error?code=404&rid=E-20261206-0A1B2C3D']) {
+      renderApp(url, fakeAuth(meOf('tmod')).responder);
+      await screen.findByRole('heading', { level: 1 });
+      expect(document.querySelector('.err')!.textContent, url).not.toContain('오류 ID');
+      expect(screen.queryByRole('button', { name: '오류 ID 복사' }), url).toBeNull();
+      cleanup();
+    }
   });
 });
 

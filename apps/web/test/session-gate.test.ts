@@ -86,6 +86,18 @@ describe('그 밖의 실패 → 오류 화면', () => {
       cleanup();
     }
   });
+
+  it('[T-P1-16f][MS-error-7] 500 응답의 요청 ID를 주소 rid로 넘긴다 — 안전한 꼴만, 아니면 붙이지 않는다', async () => {
+    const f = fakeAuth(null);
+    f.state.meError = { status: 500, body: { code: 'SERVER_INTERNAL', message: 'x', requestId: 'E-20261206-0A1B2C3D' } };
+    renderApp('/model?area=rq', f.responder);
+    await waitFor(() => expect(location()).toBe('/error?code=500&from=%2Fmodel%3Farea%3Drq&rid=E-20261206-0A1B2C3D'));
+    cleanup();
+    const g = fakeAuth(null);
+    g.state.meError = { status: 500, body: { code: 'SERVER_INTERNAL', message: 'x', requestId: 'a b<c>' } };
+    renderApp('/model?area=rq', g.responder);
+    await waitFor(() => expect(location()).toBe('/error?code=500&from=%2Fmodel%3Farea%3Drq'));
+  });
 });
 
 describe('모델 트리 접힘 저장값 — F-159', () => {

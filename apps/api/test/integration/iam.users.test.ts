@@ -349,7 +349,8 @@ describe('통합: 설정 › 사용자 API(T-P1-05)', () => {
       const c = await login('af.role');
       const r = await patch('af.role', { roles: [], viewOnly: true });
       expect(r.status).toBe(500);
-      expect(r.body).toEqual({ code: 'SERVER_AUDIT_FAILED', message: '감사 로그를 남기지 못했습니다 — 저장하지 않았습니다(원래대로 되돌렸습니다)' });
+      expect(r.headers['x-request-id']).toBeTruthy();
+      expect(r.body).toEqual({ code: 'SERVER_AUDIT_FAILED', message: '감사 로그를 남기지 못했습니다 — 저장하지 않았습니다(원래대로 되돌렸습니다)', requestId: r.headers['x-request-id'] }); // 5xx 본문 요청 ID = 머리(TP116F-01)
       expect(await rolesOf('af.role')).toEqual(['modeler']);
       expect((await userRow(pg.db, 'af.role')).sessRev).toBe(0);
       expect((await api.me(c)).status).toBe(200);
@@ -358,7 +359,8 @@ describe('통합: 설정 › 사용자 API(T-P1-05)', () => {
     it('등록 · 중지 · 초기화 + 감사 실패 → 500 · 아무것도 남지 않는다 · 응답에 임시 비밀번호 없음', async () => {
       const r = await post('', newUser('af.new'));
       expect(r.status).toBe(500);
-      expect(r.body).toEqual({ code: 'SERVER_AUDIT_FAILED', message: '감사 로그를 남기지 못했습니다 — 등록하지 않았습니다(원래대로 되돌렸습니다)' });
+      expect(r.headers['x-request-id']).toBeTruthy();
+      expect(r.body).toEqual({ code: 'SERVER_AUDIT_FAILED', message: '감사 로그를 남기지 못했습니다 — 등록하지 않았습니다(원래대로 되돌렸습니다)', requestId: r.headers['x-request-id'] }); // 5xx 본문 요청 ID = 머리(TP116F-01)
       expect(r.raw).not.toContain('tempPassword');
       expect((await pg.db.select().from(schema.users).where(eq(schema.users.id, 'af.new'))).length).toBe(0);
       expect(await rolesOf('af.new')).toEqual([]);
