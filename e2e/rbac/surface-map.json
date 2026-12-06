@@ -48,7 +48,7 @@
         "api": { "method": "GET", "path": "/api/v1/users" },
         "screen": {
           "path": "/settings#users",
-          "role": "button",
+          "role": "tab",
           "name": "사용자 · 역할",
           "roleDeniedPage": { "heading": "이 화면을 볼 권한이 없습니다", "reason": "Admin 역할이 필요합니다" }
         }

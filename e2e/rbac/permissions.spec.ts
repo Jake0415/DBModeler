@@ -1,8 +1,10 @@
+import { randomBytes } from 'node:crypto';
 import { expect, type Page } from '@playwright/test';
 import { TEST_ACCOUNTS } from '../../packages/domain/src/test-accounts';
 import openapi from '../../apps/api/openapi/openapi.json';
 import { test } from '../fixtures/account-auth';
 import { resetScenarioBeforeAll } from '../fixtures/scenario-db';
+import { auditExpectation } from './audit-expectation';
 import matrix from './perm-matrix.json';
 import surfaceMap from './surface-map.json';
 
@@ -38,8 +40,8 @@ const reasonCode: Record<Reason, string> = {
 };
 const reasonText: Record<Reason, RegExp> = {
   role: /역할|만 할 수/,
-  stopped: /사용이 중지된 계정/,
-  expired: /사용 기한.*지난 계정/,
+  stopped: /^사용이 중지된 계정입니다\. 관리자에게 문의하세요[.]?$/,
+  expired: /^사용 기한\(\d{4}-\d{2}-\d{2}\)이 지난 계정입니다\. 사업 담당자나 관리자에게 기한 연장을 요청하세요[.]?$/,
   pwTemp: /임시 비밀번호.*새 비밀번호/,
   scope: /담당|범위/,
 };
@@ -68,18 +70,18 @@ function control(page: Page, selector: Selector) {
   return page.getByRole(selector.role, { name: selector.name, exact: true });
 }
 
-async function checkScreen(page: Page, cell: Cell, screen: Surface['screen'], target: string) {
+async function checkScreen(page: Page, expected: ReturnType<typeof auditExpectation>, screen: Surface['screen'], target: string) {
   const path = targetPath(screen.path, target);
-  const reason = cell.reason as Reason | undefined;
   await page.goto(path);
-  if (reason === 'stopped' || reason === 'expired') {
+  if (expected.kind === 'login-denied') {
     await expect.soft(page, `세션 없이 ${path} 주소 열기`).toHaveURL(/\/login\?from=/);
     await expect.soft(control(page, screen)).toBeHidden();
     return;
   }
 
+  const reason = expected.reason as Reason | undefined;
   const element = control(page, screen);
-  if (cell.allow) {
+  if (expected.allow) {
     await expect.soft(element, `${path} 허용 항목`).toBeVisible();
     await expect.soft(element).toBeEnabled();
   } else if (reason === 'role' && !screen.dimOnRole) {
@@ -103,19 +105,31 @@ async function checkScreen(page: Page, cell: Cell, screen: Surface['screen'], ta
   }
 }
 
+async function changeTemporaryPassword(page: Page) {
+  const nextPassword = `A!7#${randomBytes(8).toString('hex').replace(/(.)\1{2,}/g, '$1')}`;
+  for (const label of ['새 비밀번호', '새 비밀번호 확인']) {
+    // Allure 단계에 시험 비밀번호가 기록되지 않게 입력한다.
+    await page.getByLabel(label, { exact: true }).evaluate((input: HTMLInputElement, value) => {
+      input.value = value;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    }, nextPassword);
+  }
+  await page.getByRole('button', { name: '비밀번호 바꾸고 계속', exact: true }).click();
+  await expect(page).toHaveURL('/');
+}
+
 function auditCell(title: string, cell: Cell, surface: Surface, target: string) {
   const account = accounts.get(cell.account);
   if (!account) throw new Error(`기준표에 등록된 시험 계정이 없습니다: ${cell.account}`);
-  const reason = cell.reason as Reason | undefined;
-  const unauthenticated = reason === 'stopped' || reason === 'expired';
+  const expected = auditExpectation(account, cell);
 
   test(title, async ({ accountAuth, page }) => {
     await test.step('시험 계정 로그인', async () => {
       const login = await accountAuth.login(account);
-      if (unauthenticated) {
+      if (expected.kind === 'login-denied') {
         expect.soft(login.status()).toBe(401);
-        expect.soft(await login.json()).toMatchObject({ code: reasonCode[reason] });
-        await expect.soft(page.getByRole('alert')).toHaveText(reasonText[reason]);
+        expect.soft(await login.json()).toMatchObject({ code: reasonCode[expected.reason] });
+        await expect.soft(page.getByRole('alert')).toHaveText(reasonText[expected.reason]);
       } else {
         expect(login.status()).toBe(200);
       }
@@ -123,22 +137,38 @@ function auditCell(title: string, cell: Cell, surface: Surface, target: string) 
 
     const { api, screen } = surface;
     const route = targetPath(api.path, target);
-    await test.step(`API 직접 호출 ${api.method} ${route}`, async () => {
-      const response = await page.request.fetch(route, { method: api.method, data: api.body, maxRedirects: 0 });
-      if (cell.allow) {
-        expect.soft(response.status(), '허용 시 HTTP 2xx').toBeGreaterThanOrEqual(200);
-        expect.soft(response.status(), '허용 시 HTTP 2xx').toBeLessThan(300);
-      } else {
-        const error = await response.json().catch(() => null);
-        expect.soft(response.status(), `거부 시 HTTP 403 (실제 코드: ${error?.code ?? '없음'})`).toBe(403);
-        expect.soft({ code: error?.code, message: error?.message }).toMatchObject({
-          code: reason ? reasonCode[reason] : expect.stringMatching(/\S/),
-          message: reason ? reasonText[reason] : expect.stringMatching(/\S/),
+    const changePassword = expected.kind === 'role' && expected.changePassword;
+    try {
+      if (changePassword) await test.step('임시 비밀번호 변경', () => changeTemporaryPassword(page));
+
+      await test.step(`API 직접 호출 ${api.method} ${route}`, async () => {
+        const response = await page.request.fetch(route, { method: api.method, data: api.body, maxRedirects: 0 });
+        if (expected.kind === 'login-denied') {
+          expect.soft(response.status(), '로그인 거부 뒤 세션 없는 요청').toBe(expected.apiStatus);
+          expect.soft(await response.json()).toMatchObject({ code: 'AUTH_REQUIRED', message: /로그인/ });
+        } else if (expected.allow) {
+          expect.soft(response.status(), '허용 시 HTTP 2xx').toBeGreaterThanOrEqual(200);
+          expect.soft(response.status(), '허용 시 HTTP 2xx').toBeLessThan(300);
+        } else {
+          const reason = expected.reason as Reason | undefined;
+          const error = await response.json().catch(() => null);
+          expect.soft(response.status(), `거부 시 HTTP 403 (실제 코드: ${error?.code ?? '없음'})`).toBe(403);
+          expect.soft({ code: error?.code, message: error?.message }).toMatchObject({
+            code: reason ? reasonCode[reason] : expect.stringMatching(/\S/),
+            message: reason ? reasonText[reason] : expect.stringMatching(/\S/),
+          });
+        }
+      });
+
+      await test.step('화면 권한과 주소 직접 입력', () => checkScreen(page, expected, screen, target));
+    } finally {
+      if (changePassword) {
+        await test.step('시나리오 DB 초기화', async () => {
+          const { resetScenarioDb } = await import('../../scripts/e2e-db-reset-lib.mjs');
+          await resetScenarioDb();
         });
       }
-    });
-
-    await test.step('화면 권한과 주소 직접 입력', () => checkScreen(page, cell, screen, target));
+    }
   });
 }
 
@@ -157,7 +187,7 @@ for (const cell of matrix.acts) {
   auditCell(`${cell.account} · ${cell.case}`, cell, surface, cell.case);
 }
 
-test('tdatmp · 변경 전용 세션 · 감사 로그와 사용자 관리', async ({ accountAuth, page }) => {
+test('[R-05] tdatmp · 변경 전용 세션 · 감사 로그와 사용자 관리', async ({ accountAuth, page }) => {
   const account = accounts.get('tdatmp')!;
   const login = await accountAuth.login(account);
   expect(login.status()).toBe(200);
