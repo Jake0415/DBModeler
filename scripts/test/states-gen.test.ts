@@ -47,7 +47,8 @@ describe('목업 상태 시험 생성', () => {
     const source = generateStates(rows, manifest, roles);
     const decls = testDecls(source, 'e2e/states/mockup-states.spec.ts');
 
-    expect(source).toBe(readFileSync(new URL('../../e2e/states/mockup-states.spec.ts', import.meta.url), 'utf8'));
+    const generated = readFileSync(new URL('../../e2e/states/mockup-states.spec.ts', import.meta.url), 'utf8');
+    expect(source).toBe(generated.replace(/\r\n/g, '\n'));
     expect(decls).toHaveLength(Object.values(roles).flat().length);
     for (const row of rows.filter(({ kind }: { kind: string }) => kind === 'MS')) {
       for (const account of roles[row.id]) {
