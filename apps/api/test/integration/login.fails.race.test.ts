@@ -157,7 +157,7 @@ describe('통합: 로그인 실패 기록 — 원자적 증가와 끼어드는 �
     try {
       const r = await api.login(id, WRONG);
       expect(r.status).toBe(500);
-      expect(r.body).toEqual(apiError('SERVER_INTERNAL'));
+      expect(r.body).toEqual({ ...apiError('SERVER_INTERNAL'), requestId: r.headers['x-request-id'] }); // 5xx 본문의 요청 ID(T-P1-16f)
       expect(await userRow(pg.db, id)).toMatchObject({ fails: 4, status: 'active', lockUntil: null });
       expect(await acts(id)).toEqual([]);
     } finally {

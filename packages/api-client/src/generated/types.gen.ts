@@ -22,6 +22,10 @@ export type ApiError = {
      * 디자인 가이드 §11.2 형식 문구
      */
     message: string;
+    /**
+     * 요청 ID — 5xx에만(응답 헤더 X-Request-Id와 같은 값). 오류 화면의 ‘오류 ID’
+     */
+    requestId?: string;
 };
 
 export type AuditEventPage = {

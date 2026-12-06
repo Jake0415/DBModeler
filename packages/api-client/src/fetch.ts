@@ -8,7 +8,15 @@
 import { apiError, isErrorCode, type ApiError } from '@neodb/domain';
 import { OPERATIONS, type OperationId, type OperationTypes } from './generated/operations.gen.js';
 
-export type ApiResult<T> = { ok: true; status: number; data: T; etag: string | null } | { ok: false; status: number; error: ApiError };
+/**
+ * 실패의 오류 — domain ApiError + 요청 ID(T-P1-16f). requestId: 5xx 본문의 requestId, 본문에 없으면 응답 헤더 X-Request-Id(nginx 502 등).
+ * 안전한 꼴(isRequestId)만 싣는다 — 화면이 글자로 보여 주고 주소(rid)로 넘기는 값이다.
+ */
+export type ClientError = ApiError & { requestId?: string };
+export type ApiResult<T> = { ok: true; status: number; data: T; etag: string | null } | { ok: false; status: number; error: ClientError };
+
+/** 요청 ID 꼴 — 영숫자 · '-' · '_', 1 ~ 64자(apps/api common/request-id.ts와 같은 규칙) */
+export const isRequestId = (v: unknown): v is string => typeof v === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(v);
 
 export type HttpMethod = 'GET' | 'PUT' | 'POST' | 'DELETE' | 'OPTIONS' | 'HEAD' | 'PATCH' | 'TRACE';
 type QueryValue = string | number | boolean | null | undefined | ReadonlyArray<string | number | boolean>;
@@ -45,16 +53,18 @@ export type CallData<K extends OperationId> = Responses<K>[keyof Responses<K>];
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
-/** 오류 응답 본문을 domain 오류 코드로 좁힌다 */
-export function toApiError(status: number, body: unknown): ApiError {
+/** 오류 응답 본문을 domain 오류 코드로 좁힌다. headerRequestId = 응답 헤더 X-Request-Id(본문에 requestId가 없을 때 쓴다) */
+export function toApiError(status: number, body: unknown, headerRequestId?: string | null): ClientError {
+  const rid = isRecord(body) && isRequestId(body.requestId) ? body.requestId : isRequestId(headerRequestId) ? headerRequestId : undefined;
+  const withRid = (e: ClientError): ClientError => (rid === undefined ? e : { ...e, requestId: rid });
   if (isRecord(body) && typeof body.code === 'string' && isErrorCode(body.code) && typeof body.message === 'string') {
-    const out: ApiError = { code: body.code, message: body.message };
+    const out: ClientError = { code: body.code, message: body.message };
     if (typeof body.field === 'string') out.field = body.field;
     if (body.detail !== undefined) out.detail = body.detail;
-    return out;
+    return withRid(out);
   }
   const received = isRecord(body) && typeof body.code === 'string' ? body.code : undefined;
-  return apiError('SERVER_INTERNAL', undefined, { detail: received === undefined ? { status } : { status, received } });
+  return withRid(apiError('SERVER_INTERNAL', undefined, { detail: received === undefined ? { status } : { status, received } }));
 }
 
 /** 경로 값(`{id}`)을 채우고 쿼리를 붙인다. 빠진 경로 값은 던진다 */
@@ -104,7 +114,7 @@ export function createApiClient(config: ClientConfig = {}) {
       return { ok: false, status: 0, error: apiError('SERVER_INTERNAL', undefined, { detail: { reason: 'network' } }) };
     }
     const body = await readJson(res);
-    if (!res.ok) return { ok: false, status: res.status, error: toApiError(res.status, body) };
+    if (!res.ok) return { ok: false, status: res.status, error: toApiError(res.status, body, res.headers.get('x-request-id')) };
     return { ok: true, status: res.status, data: body as T, etag: res.headers.get('etag') };
   }
 

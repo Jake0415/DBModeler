@@ -99,6 +99,8 @@ const stateOptions = {
   'MS-error-3': { links: [['다시 시도', '/']] },
   'MS-error-5': { links: [['다시 로그인', '/login']] },
   'MS-error-6': { links: [['다시 로그인하고 이어서 작업', `/login?${new URLSearchParams({ expired: '1', from: '/model?area=rq' })}`]] },
+  // 500으로 실패한 요청이 넘긴 요청 ID(rid) — 목업 표본 값(error.html 40줄). 값이 없으면 앱은 오류 ID 줄을 그리지 않는다(T-P1-16f)
+  'MS-error-7': { query: { rid: 'E-20261118-7F3A' } },
 };
 
 const entry = {
@@ -127,6 +129,14 @@ function appUrl(mockUrl, account, equivalent) {
   return `${path}${url.search}${url.hash}`;
 }
 
+/** 앱 주소에 덧붙일 값(stateOptions.query) */
+function withQuery(path, query) {
+  if (!query) return path;
+  const url = new URL(path, 'http://localhost');
+  for (const [k, v] of Object.entries(query)) url.searchParams.set(k, v);
+  return `${url.pathname}${url.search}${url.hash}`;
+}
+
 export function stateCases(row, accounts, baseline) {
   const screen = row.screen.slice(0, -5);
   const ordinal = Number(row.id.split('-').at(-1));
@@ -142,13 +152,13 @@ export function stateCases(row, accounts, baseline) {
     ?? (url.searchParams.get('area') === 'e_hr' || url.searchParams.get('area') === 'risk' ? 'ERP' : 'RQMS');
   const checks = states[ordinal - 1];
   if (!checks) throw new Error(`상태 확인 요소 미등록: ${row.id}`);
-  const { tab, setup, history, links, loginReturn } = stateOptions[row.id] ?? {};
+  const { tab, setup, history, links, loginReturn, query } = stateOptions[row.id] ?? {};
   const catalogTab = url.searchParams.get('tab') ?? 'collect';
   // 수집 버튼은 수집 탭 안에 있고, 원천 관리는 탭 바깥에 있다.
   const screenActions = (actions[screen] ?? []).filter(([perm]) => perm !== 'dbcat.collect' || catalogTab === 'collect');
 
   return [...accounts].sort().map((account) => ({
-    account, anonymous, url: appUrl(row.url, account, equivalent), baseline,
+    account, anonymous, url: withQuery(appUrl(row.url, account, equivalent), query), baseline,
     heading, accountHeading: screen === 'mypage', checks, error: screen === 'error' || forbidden, forbidden,
     login: screen === 'login', entry: entry[row.id] ?? [], actions: screenActions, system,
     tab, panel: tab && catalogPanels[tab], setup, history, links, loginReturn,

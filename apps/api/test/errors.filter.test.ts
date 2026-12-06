@@ -54,7 +54,7 @@ describe('[TPF138-03] 500 로그 — 허용한 메타데이터(오류 이름 · 
   it('바인딩 값을 가진 DrizzleQueryError — 로그 한 줄에 이름 · SQLSTATE · 요청 id · 경로만 있다', () => {
     const log = { error: vi.fn() };
     const r = toDomainError(drizzleErr(), log, { reqId: 'req-7', path: '/api/v1/auth/password' });
-    expect(r).toEqual({ status: 500, body: apiError('SERVER_INTERNAL') });
+    expect(r).toEqual({ status: 500, body: { ...apiError('SERVER_INTERNAL'), requestId: 'req-7' } }); // 5xx 본문의 요청 ID(T-P1-16f)
     expect(log.error).toHaveBeenCalledTimes(1);
     const line = lines(log.error.mock.calls);
     expect(line).toContain('DrizzleQueryError');

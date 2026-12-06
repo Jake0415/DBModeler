@@ -1,4 +1,5 @@
 import { isIP } from 'node:net';
+import { genReqId } from './common/request-id.js';
 
 /**
  * 신뢰 프록시(T-P1-19 — 인프라 03 §17.4): 출처 IP(req.ip — 로그인 시도 제한 · 감사 · 세션)는 neodb-web(nginx)가 넣은
@@ -22,6 +23,7 @@ export function parseTrustProxy(raw: string | undefined): false | string[] {
 }
 
 /** Fastify 어댑터 옵션 — 본문 상한 2MB(업로드 경로는 따로 정한다) · 신뢰 프록시는 환경 변수에서 */
-export function adapterOptions(env: Record<string, string | undefined>): { trustProxy: false | string[]; bodyLimit: number } {
-  return { trustProxy: parseTrustProxy(env.NEODB_TRUST_PROXY), bodyLimit: 2 * 1024 * 1024 };
+export function adapterOptions(env: Record<string, string | undefined>): { trustProxy: false | string[]; bodyLimit: number; requestIdHeader: false; genReqId: typeof genReqId } {
+  // 요청 ID는 genReqId 한 곳에서 — 받은 X-Request-Id를 검사해 쓰거나 새로 만든다(common/request-id.ts, T-P1-16f)
+  return { trustProxy: parseTrustProxy(env.NEODB_TRUST_PROXY), bodyLimit: 2 * 1024 * 1024, requestIdHeader: false, genReqId };
 }

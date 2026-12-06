@@ -5,7 +5,7 @@
  * - 401 → /login?from=<온 곳> — domain SESSION_EXPIRED면 &expired=1, SESSION_REVOKED면 &revoked=1
  *   (지금 서버는 소문자 unauthenticated만 보내 배너가 붙지 않는다 — F-138 BE 작업 뒤에 붙는다)
  * - 403 → /error?code=403 — 역할을 추측해 need를 만들지 않고, 서버 문구(domain code일 때만)를 이유 줄로 넘긴다(navigation state)
- * - 그 밖(500 · 503 · 네트워크 · 모르는 응답) → /error?code=500&from=<온 곳>
+ * - 그 밖(500 · 503 · 네트워크 · 모르는 응답) → /error?code=500&from=<온 곳>&rid=<요청 ID> — rid는 서버가 준 요청 ID(api-client가 꼴을 검사한 값)가 있을 때만(T-P1-16f)
  * 온 곳은 session/returnTo로 검사한 앱 내부 경로만 붙인다(F-148).
  * 앱 안 이동(BH-_shell-059 · 목업 app.js 77줄 ‘화면을 열면 바로 이동’): 경로(pathname)가 바뀔 때마다 ‘들어옴’ 번호를 하나 올리고,
  * 그 들어옴 뒤에 시작한 나 요청의 답으로만 본문을 연다(TP113F-01 — 뒤로 · 앞으로 돌아온 경로도 새 들어옴, 앞 경로에서 시작한 요청은
@@ -21,6 +21,7 @@ import { MeContext, useApi } from '../context';
 import { Shell } from '../shell/Shell';
 import { authRedirect, withFrom } from './authRedirect';
 import { isPwChangeOnly } from './authError';
+import { requestIdOf } from './requestId';
 import { safeReturnTo } from './returnTo';
 import { exitState } from './sessionExit';
 
@@ -31,6 +32,8 @@ export class SessionError extends Error {
     readonly status: number,
     readonly code: string,
     message: string,
+    /** 요청 ID — 5xx 본문 · 응답 헤더(api-client ClientError.requestId) */
+    readonly requestId?: string,
   ) {
     super(message);
     this.name = 'SessionError';
@@ -49,7 +52,7 @@ export function useMe(gate?: { onStart: () => void }) {
     queryFn: async ({ signal }) => {
       gate?.onStart();
       const r = await api.call('authGetMe', { signal });
-      if (!r.ok) throw new SessionError(r.status, r.error.code, r.error.message);
+      if (!r.ok) throw new SessionError(r.status, r.error.code, r.error.message, requestIdOf(r.error));
       return r.data;
     },
     retry: false,
@@ -142,7 +145,7 @@ export function SessionGate() {
     const r = authRedirect(e.status, e, here);
     // 401 · 변경 전용 세션은 세션 종료 표지를 붙인다(TP109-14) — 권한 403 · 500은 붙이지 않는다
     if (r) return <Navigate to={r.to} replace state={e.status === 401 || isPwChangeOnly(e.status, e) ? exitState(r.state) : r.state} />;
-    return <Navigate to={`/error?${new URLSearchParams({ code: '500', ...(here ? { from: here } : {}) }).toString()}`} replace />;
+    return <Navigate to={`/error?${new URLSearchParams({ code: '500', ...(here ? { from: here } : {}), ...(e.requestId ? { rid: e.requestId } : {}) }).toString()}`} replace />;
   }
   if (q.data.pwChangeRequired) return <Navigate to={withFrom('/login', here)} replace state={exitState(null)} />;
   return (
