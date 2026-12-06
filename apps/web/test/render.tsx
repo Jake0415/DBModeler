@@ -28,8 +28,8 @@ function NavProbe({ handle }: { handle: { go: NavigateFunction | null } }) {
   return null;
 }
 
-/** wrapApi = 실제 api-client를 감싸 바꿔 끼운다(예: call이 예상 못 한 예외를 던지는 경우) */
-export function renderApp(path: string, responder: Responder, today = '2026-12-03', wrapApi: (api: ApiClient) => ApiClient = (a) => a) {
+/** path = 주소 또는 위치(상태 포함 — 새로 고침은 같은 history 항목의 상태를 그대로 다시 읽는다). wrapApi = 실제 api-client를 감싸 바꿔 끼운다(예: call이 예상 못 한 예외를 던지는 경우) */
+export function renderApp(path: string | { pathname: string; search?: string; hash?: string; state?: unknown }, responder: Responder, today = '2026-12-03', wrapApi: (api: ApiClient) => ApiClient = (a) => a) {
   const calls: Array<{ url: string; method: string }> = [];
   const fetchFn: typeof fetch = async (input, init = {}) => {
     const url = String(input);

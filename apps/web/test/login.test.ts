@@ -373,6 +373,50 @@ describe('임시 비밀번호 변경 단계', () => {
     expectNoPasswordLeft(view, LOGIN_PW, NEW_PW);
   });
 
+  it('[BH-login-035] 성공 — 다음 화면(홈)에 토스트 ‘비밀번호를 바꿨습니다’(목업 106줄 flash · success) — 이동 뒤에 보이고, 다시 그리기 · 같은 화면 다시 열기에서 또 뜨지 않는다', async () => {
+    const f = fakeAuth(null);
+    f.password.push({ status: 200, body: { ok: true }, me: meOf('tda') });
+    const view = await openChange(f);
+    submitChange(NEW_PW, NEW_PW);
+    await waitFor(() => expect(location()).toBe('/'));
+    const t = await screen.findByText('비밀번호를 바꿨습니다');
+    expect(t.closest('.toast')?.getAttribute('role')).toBe('status');
+    expect(t.closest('#toasts')).not.toBeNull();
+    // 이동 상태(flash)는 한 번만 — 소비한 뒤 지운다(새로 고침 · 뒤로 가기에서 다시 뜨지 않게)
+    expect(view.router.state.location.state?.flash).toBeUndefined();
+    expect(screen.getAllByText('비밀번호를 바꿨습니다')).toHaveLength(1);
+  });
+
+  it('[BH-login-035][TP113F-04] 변경 성공 토스트는 도착한 화면(홈)에서만 — 다른 화면으로 가면 닫히고, 뒤로 가기 · 새로 고침에서 다시 뜨지 않는다', async () => {
+    const f = fakeAuth(null);
+    f.password.push({ status: 200, body: { ok: true }, me: meOf('tda') });
+    const view = await openChange(f);
+    submitChange(NEW_PW, NEW_PW);
+    await waitFor(() => expect(location()).toBe('/'));
+    expect(await screen.findByText('비밀번호를 바꿨습니다')).toBeTruthy();
+    // 4초 안에 다른 화면으로 — 그 화면에는 보이지 않는다
+    await view.go('/dictionary');
+    expect(await screen.findByRole('heading', { name: '표준 사전 통합 검색' })).toBeTruthy();
+    expect(screen.queryByText('비밀번호를 바꿨습니다')).toBeNull();
+    // 뒤로 가기(history 이동)로 도착 화면에 돌아와도 다시 뜨지 않는다
+    await view.go(-1);
+    await waitFor(() => expect(location()).toBe('/'));
+    await screen.findByRole('button', { name: '사용자 메뉴 · 시험 DA' });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 150));
+    });
+    expect(screen.queryByText('비밀번호를 바꿨습니다')).toBeNull();
+    // 새로 고침 — 같은 history 항목(상태 포함)을 새 앱으로 다시 연다
+    const at = view.router.state.location;
+    cleanup();
+    renderApp({ pathname: at.pathname, search: at.search, hash: at.hash, state: at.state }, f.responder);
+    await screen.findByRole('button', { name: '사용자 메뉴 · 시험 DA' });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 150));
+    });
+    expect(screen.queryByText('비밀번호를 바꿨습니다')).toBeNull();
+  });
+
   it('[BH-login-034] 그사이 계정 상태가 바뀜(지금 서버: 401 unauthenticated) — 로그인 폼으로 + ‘계정 상태가 바뀌었습니다…’ · 보관값 지움', async () => {
     const f = fakeAuth(null);
     f.password.push(lowerUnauth());
