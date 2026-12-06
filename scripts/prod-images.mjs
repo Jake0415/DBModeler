@@ -17,6 +17,7 @@ try {
   for (const s of r.manifest.sbom) console.log(`  SBOM ${s.path}  ${s.format} ${s.specVersion}  구성 요소 ${s.components}  ${(s.bytes / 1024).toFixed(0)}KB  syft ${s.tool.version}`);
   const sc = r.manifest.scan;
   if (sc.status === 'done') for (const x of sc.results) console.log(`  스캔 ${x.image}  고위험(High + Critical) ${x.highOrCritical}(고칠 판 있음 ${x.highOrCriticalFixable})  ${JSON.stringify(x.counts)}  grype ${x.tool.version}`);
+  if (sc.status === 'done') console.log('  판정(D-019 — 예외 목록 · 엄격 모드): npm run scan:images');
   else console.log(`  스캔: 미실행 — ${sc.reason}`);
   console.log(`이미지 목록: ${r.file}`);
   if (!r.ok) { for (const p of r.problems) console.error(`문제: ${p}`); process.exit(1); }

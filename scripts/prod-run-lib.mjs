@@ -22,6 +22,9 @@ export const SYFT_IMAGE = 'anchore/syft@sha256:e97e20b6e6d1699c60296b66ab3379417
 /** 이미지 스캔 도구(--scan) — 취약점 DB를 원격에서 받아야 한다. 받지 못하면 ‘미실행’으로 적는다 */
 export const GRYPE_IMAGE = 'anchore/grype@sha256:661583704a253c0448ed63998b5ea2cd9d5a76ee71eedc4aed439b8ce3e93a1c';
 
+/** grype 취약점 DB 캐시 볼륨(기본). 작업 worktree 실행은 작업 이름 볼륨을 넘겨 쓰고 끝나면 지운다(scan-images --db-volume) */
+export const GRYPE_DB_VOLUME = 'neodb-grype-db';
+
 /** 실제 실행기 — 셸을 거치지 않는다. { code, stdout, stderr } */
 export function realExec(cmd, args, { cwd, env, timeout } = {}) {
   const r = spawnSync(cmd, args, { cwd, env, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, timeout, windowsHide: true });
@@ -281,7 +284,7 @@ export function makeSboms({ exec, root, outDir, images, log = () => {} }) {
 }
 
 /** SBOM을 grype로 스캔(취약점 DB를 원격에서 받는다). 받지 못하거나 실패하면 status 'not-run' — 통과로 세지 않는다 */
-export function scanSboms({ exec, root, outDir, sbom, log = () => {} }) {
+export function scanSboms({ exec, root, outDir, sbom, dbVolume = GRYPE_DB_VOLUME, log = () => {} }) {
   const have = exec('docker', ['image', 'inspect', GRYPE_IMAGE, '--format', '{{.Id}}'], { cwd: root });
   if (have.code !== 0) {
     const pull = exec('docker', ['pull', '--platform', PLATFORM, GRYPE_IMAGE], { cwd: root });
@@ -292,7 +295,7 @@ export function scanSboms({ exec, root, outDir, sbom, log = () => {} }) {
   for (const s of sbom) {
     const name = s.path.replace(/^sbom\//, '').replace(/\.cdx\.json$/, '.grype.json');
     log(`스캔 ${s.image} (grype — 취약점 DB를 받습니다)`);
-    const run = exec('docker', ['run', '--rm', '-e', 'GRYPE_CHECK_FOR_APP_UPDATE=false', '-v', `${outDir}:/work`, '-v', 'neodb-grype-db:/.cache/grype',
+    const run = exec('docker', ['run', '--rm', '-e', 'GRYPE_CHECK_FOR_APP_UPDATE=false', '-v', `${outDir}:/work`, '-v', `${dbVolume}:/.cache/grype`,
       GRYPE_IMAGE, `sbom:/work/${s.path}`, '-o', 'json', '--file', `/work/scan/${name}`, '-q'], { cwd: root });
     const file = join(outDir, 'scan', name);
     if (run.code !== 0 || !existsSync(file)) return { status: 'not-run', reason: `스캔 실패(${run.code}) — 취약점 DB를 받지 못했을 수 있음: ${tail(run.stderr, 2)}` };
@@ -304,6 +307,33 @@ export function scanSboms({ exec, root, outDir, sbom, log = () => {} }) {
       db: doc.descriptor?.db?.status?.built ?? doc.descriptor?.db?.built ?? null, tool: { name: 'grype', version: doc.descriptor?.version ?? 'unknown', image: GRYPE_IMAGE } });
   }
   return { status: 'done', results, highOrCritical: results.reduce((a, r) => a + r.highOrCritical, 0) };
+}
+
+/** 이미 있는 이미지(참조 목록)를 빌드 없이 SBOM → grype 스캔(T-P1-18b — scan-images). 판정 입력 { status, reason?, scans: [{ image, doc }], sbom } */
+export function scanImageRefs({ exec, root, outDir, refs, dbVolume = GRYPE_DB_VOLUME, log = () => {} }) {
+  const images = [];
+  for (const ref of refs) {
+    const m = /^(.+):([^:/]+)$/.exec(ref);
+    if (!m) return { status: 'not-run', reason: `이미지 참조에 태그가 없습니다: ${ref}`, scans: [], sbom: [] };
+    const have = exec('docker', ['image', 'inspect', ref, '--format', '{{.Id}}'], { cwd: root });
+    if (have.code !== 0) return { status: 'not-run', reason: `이미지가 없습니다: ${ref}`, scans: [], sbom: [] };
+    images.push({ name: m[1], tag: m[2], ref });
+  }
+  mkdirSync(outDir, { recursive: true });
+  const made = makeSboms({ exec, root, outDir, images, log });
+  if (made.problems.length) return { status: 'not-run', reason: `SBOM을 만들지 못함: ${made.problems.join(' / ')}`, scans: [], sbom: made.sbom };
+  const scan = scanSboms({ exec, root, outDir, sbom: made.sbom, dbVolume, log });
+  if (scan.status !== 'done') return { status: 'not-run', reason: scan.reason, scans: [], sbom: made.sbom };
+  return { status: 'done', scans: readScanResults(outDir, scan), sbom: made.sbom, results: scan.results };
+}
+
+/** images.json의 scan 칸(또는 scanSboms 결과) → 판정 입력 [{ image, doc }]. 결과 파일이 없으면 오류 */
+export function readScanResults(outDir, scan) {
+  return (scan?.results ?? []).map((r) => {
+    const file = join(outDir, r.path);
+    if (!existsSync(file)) throw new Error(`스캔 결과 파일이 없습니다: ${file}`);
+    return { image: r.image, doc: JSON.parse(readFileSync(file, 'utf8')) };
+  });
 }
 
 // ─────────────────────────────────────────── 기동 점검 ① ~ ⑨ ───────────────────────────────────────────

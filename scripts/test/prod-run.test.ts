@@ -12,7 +12,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 // @ts-expect-error — .mjs 도구 스크립트(타입 선언 없음)
 import { DB_SECRETS, OCI_LABELS, SCRAM_RE, findSecretLeaks, percentEncodeAll, scramVerifier, toBytes } from '../prod-lib.mjs';
 // @ts-expect-error — .mjs 도구 스크립트(타입 선언 없음)
-import { GRYPE_IMAGE, IMAGES, PLATFORM, SIGNAL_EXIT, SYFT_IMAGE, buildImages, checkImageLabels, defaultHostProbe, formatCheckReport, gitInfo, realExec, realSleep, runComposeCheck, trapSignals, verifyScram, writeSecrets } from '../prod-run-lib.mjs';
+import { GRYPE_DB_VOLUME, GRYPE_IMAGE, IMAGES, PLATFORM, SIGNAL_EXIT, SYFT_IMAGE, buildImages, checkImageLabels, defaultHostProbe, formatCheckReport, gitInfo, readScanResults, realExec, realSleep, runComposeCheck, scanImageRefs, trapSignals, verifyScram, writeSecrets } from '../prod-run-lib.mjs';
 // @ts-expect-error — .mjs 도구 스크립트(타입 선언 없음)
 import { ARGON2_JS } from '../prod-edge-lib.mjs';
 import { LOGIN_REQ_ID, NGINX_PEER, accessLog, edgeFakes } from './edge-fakes.js';
@@ -357,6 +357,28 @@ describe('[T-P1-18] buildImages — 이미지 세 개(T-P1-19 web 포함) · 이
     const noPull = buildImages({ exec: buildWorld({ hasTools: false, grype: 'nopull' }).exec, root: ROOT, outDir: fresh('g3'), now: NOW, scan: true }) as any;
     expect(noPull.manifest.scan).toMatchObject({ status: 'not-run' });
     expect(noPull.manifest.scan.reason).toMatch(/스캐너 이미지를 받지 못함/);
+  });
+
+  it('[T-P1-18b][D-019] scanImageRefs: 빌드 없이 있는 이미지를 SBOM → 스캔해 판정 입력을 만들고, 받지 못하면 ‘미실행’', () => {
+    const refs = [`neodb/api:${TAG}`, `neodb/postgres:${TAG}`];
+    const w = buildWorld();
+    const outDir = fresh('sr1');
+    const r = scanImageRefs({ exec: w.exec, root: ROOT, outDir, refs, dbVolume: 'neodb-t-p1-18b-grype-db' }) as any;
+    expect(r.status).toBe('done');
+    expect(r.scans.map((x: any) => x.image)).toEqual(refs);
+    expect(r.scans[0].doc.matches.length).toBe(4);
+    expect(w.calls.some((c) => c[1] === 'build')).toBe(false);
+    const grypeRuns = w.calls.filter((c) => c[1] === 'run' && c.includes(GRYPE_IMAGE));
+    expect(grypeRuns.length).toBe(2);
+    for (const c of grypeRuns) expect(c).toContain('neodb-t-p1-18b-grype-db:/.cache/grype');
+    expect(readScanResults(outDir, { results: r.results })).toEqual(r.scans);
+    expect(() => readScanResults(outDir, { results: [{ image: 'x', path: 'scan/없음.json' }] })).toThrow(/스캔 결과 파일이 없습니다/);
+    expect(GRYPE_DB_VOLUME).toBe('neodb-grype-db');
+    // 미실행: 태그 없음 · 이미지 없음 · SBOM 실패 · 취약점 DB 실패
+    expect(scanImageRefs({ exec: w.exec, root: ROOT, outDir, refs: ['neodb/api'] })).toMatchObject({ status: 'not-run', reason: expect.stringMatching(/태그가 없습니다/) });
+    expect(scanImageRefs({ exec: buildWorld({ inspect: () => null }).exec, root: ROOT, outDir: fresh('sr2'), refs })).toMatchObject({ status: 'not-run', reason: expect.stringMatching(/이미지가 없습니다/) });
+    expect(scanImageRefs({ exec: buildWorld({ syftRun: 'fail' }).exec, root: ROOT, outDir: fresh('sr3'), refs })).toMatchObject({ status: 'not-run', reason: expect.stringMatching(/SBOM을 만들지 못함/) });
+    expect(scanImageRefs({ exec: buildWorld({ grype: 'fail' }).exec, root: ROOT, outDir: fresh('sr4'), refs })).toMatchObject({ status: 'not-run', scans: [], reason: expect.stringMatching(/취약점 DB/) });
   });
 
   it('[T-P1-18] docker가 없으면 이유를 보이며 멈춘다 · git이 없으면 revision unknown', () => {
