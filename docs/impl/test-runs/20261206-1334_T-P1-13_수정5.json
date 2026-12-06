@@ -1,0 +1,139 @@
+{
+ "schema": 2,
+ "file": "20261206-1334_T-P1-13_수정5",
+ "run": "2026-12-06T04-34-00-025Z",
+ "at": "2026-12-06T04:34:00.028Z",
+ "finishedAt": "2026-12-06T04:41:31.988Z",
+ "durationSec": 452,
+ "commit": "38e053962f3ce017bfa0eeb4e3f9963929e9bb8d",
+ "dirty": false,
+ "changedDuringRun": true,
+ "inputsHash": "8f861cea65c96c004031c3fe93c97ba9b2dfe8e89a6bb6da6ac6668831fe376f",
+ "gate": "G1",
+ "task": "T-P1-13",
+ "phase": null,
+ "round": "5",
+ "model": "claude-opus-5-5 · high · 수정5 뒤 통합 확인(D-014)",
+ "verdict": "실패",
+ "totals": {
+  "passed": 2435,
+  "failed": 8,
+  "skipped": 76,
+  "notRun": 0,
+  "flaky": 0
+ },
+ "runners": {
+  "vitest": {
+   "exitCode": 0,
+   "result": true,
+   "passed": 2082,
+   "failed": 0,
+   "skipped": 0,
+   "notRun": 0,
+   "flaky": 0
+  },
+  "integration": {
+   "exitCode": 0,
+   "result": true,
+   "passed": 220,
+   "failed": 0,
+   "skipped": 0,
+   "notRun": 0,
+   "flaky": 0
+  },
+  "playwright": {
+   "exitCode": 1,
+   "result": true,
+   "passed": 133,
+   "failed": 8,
+   "skipped": 76,
+   "notRun": 0,
+   "flaky": 0
+  }
+ },
+ "failures": [
+  {
+   "runner": "playwright",
+   "title": "[MS-error-7] 오류·안내 — 500 오류 ID 복사 @tmulti",
+   "ids": [
+    "MS-error-7"
+   ],
+   "file": "states/mockup-states.spec.ts",
+   "message": "Error: 오류 ID:"
+  },
+  {
+   "runner": "playwright",
+   "title": "[SC-56][BH-login-040] tbiz 로그인 후 홈 표시 및 세션 재사용",
+   "ids": [
+    "SC-56",
+    "BH-login-040"
+   ],
+   "file": "auth/accounts.spec.ts",
+   "message": "Error: 시드로 되돌린 뒤: 시드 계정 지문이 다르다(2257001cae9e3ac1ef880b666dac1c91 ≠ 시드 f9cc04465023e082a825e7a0a6357094) — 계정 요약은 같고 지문만 다름"
+  },
+  {
+   "runner": "playwright",
+   "title": "[R-05] tdatmp · 변경 전용 세션 · 감사 로그와 사용자 관리",
+   "ids": [
+    "R-05"
+   ],
+   "file": "rbac/permissions.spec.ts",
+   "message": "Error: 시드로 되돌린 뒤: 시드 계정 지문이 다르다(480ca2a6bb0c8074e7e4e48abd9c7208 ≠ 시드 b531e7bd916b2041fb7481a897390a6e) — 계정 요약은 같고 지문만 다름"
+  },
+  {
+   "runner": "playwright",
+   "title": "tbiz › [S-01][BH-_shell-027] tbiz 사전 바구니 아이콘 보임 · 0건이면 건수 점 없음 · 툴팁 ‘사전 바구니 0건’",
+   "ids": [
+    "S-01",
+    "BH-_shell-027"
+   ],
+   "file": "scenarios/s01-role-menus.spec.ts",
+   "message": "Error: 시드로 되돌린 뒤: 시드 계정 지문이 다르다(be388a643f54de9bdff4e445409c8b0b ≠ 시드 26dc2ac39566d50e26c55b8897887fd1) — 계정 요약은 같고 지문만 다름"
+  },
+  {
+   "runner": "playwright",
+   "title": "[S-09] 종료 정리: 시드로 되돌리면 tdatmp는 다시 임시 비밀번호 · 계정 지문이 시작 때와 같다(다음 파일이 받는 상태)",
+   "ids": [
+    "S-09"
+   ],
+   "file": "scenarios/s09-temp-password.spec.ts",
+   "message": "Error: 시드로 되돌린 뒤: 시드 계정 지문이 다르다(af4f2816f149baa07c58f9cb1c503ea2 ≠ 시드 4fffb32623e6dfb9bd3b8c34737cc676) — 계정 요약은 같고 지문만 다름"
+  },
+  {
+   "runner": "playwright",
+   "title": "[S-13] 종료 정리: tmod를 중지 · 회수한 상태에서 시드로 되돌리면 활성 · 모델러 · 계정 지문이 시작 때와 같다(다음 파일이 받는 상태)",
+   "ids": [
+    "S-13"
+   ],
+   "file": "scenarios/s13-revoke-session.spec.ts",
+   "message": "Error: 시드로 되돌린 뒤: 시드 계정 지문이 다르다(d2786ca8a5c2d5902795d169e608ce8b ≠ 시드 24e558214f842c21d4dd468609c08485) — 계정 요약은 같고 지문만 다름"
+  },
+  {
+   "runner": "playwright",
+   "title": "앱 안 이동: 회수 · 중지 직후 열린 창에서 메뉴 클릭 › [S-13][BH-_shell-059] 역할 회수 직후 열린 창에서 메뉴로 다른 화면을 열면(새로 고침 없이) 로그인 + 안내로 이동한다",
+   "ids": [
+    "S-13",
+    "BH-_shell-059"
+   ],
+   "file": "scenarios/s13-revoke-session.spec.ts",
+   "message": "Error: 시드로 되돌린 뒤: 시드 계정 지문이 다르다(e737111134dfe1e3fc63c522bf4243d4 ≠ 시드 97401770d4fb8aafee7aa68d75b7026d) — 계정 요약은 같고 지문만 다름"
+  },
+  {
+   "runner": "playwright",
+   "title": "앱 안 이동: 회수 · 중지 직후 열린 창에서 메뉴 클릭 › [S-13][BH-_shell-059] 사용 중지 직후 열린 창에서 메뉴로 다른 화면을 열면(새로 고침 없이) 로그인 + 안내로 이동한다",
+   "ids": [
+    "S-13",
+    "BH-_shell-059"
+   ],
+   "file": "scenarios/s13-revoke-session.spec.ts",
+   "message": "Error: 시드로 되돌린 뒤: 시드 계정 지문이 다르다(d1389c45aad2f972e9f10d387bda9aa3 ≠ 시드 c4a02c0ae002f2ffc74e93ee938e9c2b) — 계정 요약은 같고 지문만 다름"
+  }
+ ],
+ "flakyAttempts": [],
+ "problems": [
+  "러너 실패 — playwright 종료 코드 1",
+  "실패 시험 8",
+  "건너뛴 시험 76",
+  "실행 중 입력 · 커밋 변경(changedDuringRun)"
+ ]
+}

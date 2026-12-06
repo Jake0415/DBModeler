@@ -1,0 +1,92 @@
+{
+ "schema": 2,
+ "file": "20261204-1150_T-P1-13_처음",
+ "run": "2026-12-04T02-50-42-431Z",
+ "at": "2026-12-04T02:50:42.433Z",
+ "finishedAt": "2026-12-04T02:53:54.664Z",
+ "durationSec": 192.2,
+ "commit": "e2ddca3244e8d671826345d3589a473c267b4fb2",
+ "dirty": false,
+ "changedDuringRun": true,
+ "inputsHash": "8f861cea65c96c004031c3fe93c97ba9b2dfe8e89a6bb6da6ac6668831fe376f",
+ "gate": "G1",
+ "task": "T-P1-13",
+ "phase": null,
+ "round": "처음",
+ "model": "",
+ "verdict": "실패",
+ "totals": {
+  "passed": 2220,
+  "failed": 3,
+  "skipped": 30,
+  "notRun": 0,
+  "flaky": 0
+ },
+ "runners": {
+  "vitest": {
+   "exitCode": 0,
+   "result": true,
+   "passed": 1946,
+   "failed": 0,
+   "skipped": 0,
+   "notRun": 0,
+   "flaky": 0
+  },
+  "integration": {
+   "exitCode": 0,
+   "result": true,
+   "passed": 219,
+   "failed": 0,
+   "skipped": 0,
+   "notRun": 0,
+   "flaky": 0
+  },
+  "playwright": {
+   "exitCode": 1,
+   "result": true,
+   "passed": 55,
+   "failed": 3,
+   "skipped": 30,
+   "notRun": 0,
+   "flaky": 0
+  }
+ },
+ "failures": [
+  {
+   "runner": "playwright",
+   "title": "[SC-56][BH-login-040] tadm 로그인 후 홈 표시 및 세션 재사용",
+   "ids": [
+    "SC-56",
+    "BH-login-040"
+   ],
+   "file": "auth/accounts.spec.ts",
+   "message": "Error: 시나리오 DB 초기화 실패(종료 코드 1) — 실패: neodb_jake0415_t_p1_13_f3903e77791c 를 neodb_jake0415_t_p1_13_f3903e77791c_tpl 에서 복제 (종료 코드 1) — ERROR:  duplicate key value violates unique constraint \"pg_database_datname_index\""
+  },
+  {
+   "runner": "playwright",
+   "title": "[S-09][BH-login-028] tdatmp 로그인 → 비밀번호 변경 화면",
+   "ids": [
+    "S-09",
+    "BH-login-028"
+   ],
+   "file": "scenarios/s09-temp-password.spec.ts",
+   "message": "Error: 시나리오 DB 초기화 실패(종료 코드 1) — 실패: neodb_jake0415_t_p1_13_f3903e77791c 를 neodb_jake0415_t_p1_13_f3903e77791c_tpl 에서 복제 (종료 코드 1) — ERROR:  duplicate key value violates unique constraint \"pg_database_datname_index\""
+  },
+  {
+   "runner": "playwright",
+   "title": "[S-13] 두 창 로그인: tmod는 모델러로 화면 · API를 쓰는 중, tadm은 설정 › 사용자",
+   "ids": [
+    "S-13"
+   ],
+   "file": "scenarios/s13-revoke-session.spec.ts",
+   "message": "Error: 시나리오 DB 초기화 실패(종료 코드 1) — 실패: neodb_jake0415_t_p1_13_f3903e77791c 를 neodb_jake0415_t_p1_13_f3903e77791c_tpl 에서 복제 (종료 코드 1) — ERROR:  duplicate key value violates unique constraint \"pg_database_datname_index\""
+  }
+ ],
+ "flakyAttempts": [],
+ "problems": [
+  "러너 실패 — playwright 종료 코드 1",
+  "실패 시험 3",
+  "건너뛴 시험 30",
+  "실행 중 입력 · 커밋 변경(changedDuringRun)"
+ ]
+}
