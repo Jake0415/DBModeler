@@ -637,3 +637,29 @@ describe('돌아갈 주소 — 이동에 쓰는 최종 문자열로 검사(리�
     }
   });
 });
+
+describe('F-182 — 화면 검사 실패 때도 비밀번호 칸을 비운다(서버 실패 때와 같게)', () => {
+  it('[BH-login-009] ID를 비우고 제출하면 ‘ID를 입력하세요’ + 비밀번호 칸 비움', async () => {
+    renderApp('/login', fakeAuth(null).responder);
+    await screen.findByRole('heading', { level: 1, name: '로그인' });
+    submitLogin('', LOGIN_PW);
+    expect(loginErr().textContent).toBe('ID를 입력하세요');
+    expect(pwBox().value).toBe('');
+  });
+
+  it('[BH-login-031] 규칙 위반 · [BH-login-032] 이전과 같음 · [BH-login-033] 확인 불일치 — 새 비밀번호 두 칸을 비운다', async () => {
+    const f = fakeAuth(null);
+    renderApp('/login', f.responder);
+    await tempLogin(f);
+    submitChange('short', 'short');
+    expect(changeErr().textContent).toBe('비밀번호 규칙: 9자 이상 · 숫자 포함 · 특수문자(!@#$ 등) 포함');
+    expect([n1Box().value, n2Box().value]).toEqual(['', '']);
+    submitChange(LOGIN_PW, LOGIN_PW);
+    expect(changeErr().textContent).toBe('이전 비밀번호와 같습니다');
+    expect([n1Box().value, n2Box().value]).toEqual(['', '']);
+    submitChange(NEW_PW, `${NEW_PW}x`);
+    expect(changeErr().textContent).toBe('비밀번호가 서로 다릅니다');
+    expect([n1Box().value, n2Box().value]).toEqual(['', '']);
+    expect(sentTo(f, '/api/v1/auth/password')).toHaveLength(0);
+  });
+});

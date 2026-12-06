@@ -1,0 +1,103 @@
+/**
+ * 토스트 — 목업 app.js 3720줄 toast · 01 디자인 가이드 §6.7(오른쪽 아래 · 성공에 경고 아이콘 금지 · 오류는 수동 닫기) · §11.2 문장.
+ * 셸(Shell)에 하나 두고 모든 화면이 useToast()로 쓴다. 글은 React 글자로만 넣는다(사람이 친 이름 · 사유가 HTML로 해석되지 않게 — 목업 toastSafe).
+ * - success · info: role=status, 4초 뒤 닫힘(포인터 · 포커스가 올라 있는 동안 멈춤 — 목업 E7)
+ * - danger: role=alert, [닫기]로만 닫힘
+ */
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Icon, type IconName } from './icons';
+
+export type ToastType = 'success' | 'info' | 'danger';
+interface ToastItem {
+  id: number;
+  text: string;
+  type: ToastType;
+}
+type Show = (text: string, type?: ToastType) => void;
+
+const ShowContext = createContext<Show>(() => {});
+const ListContext = createContext<{ items: ToastItem[]; dismiss: (id: number) => void }>({ items: [], dismiss: () => {} });
+
+/** 토스트 띄우기 — 셸 밖(로그인 · 오류 화면)에서는 아무것도 하지 않는다 */
+export const useToast = (): Show => useContext(ShowContext);
+
+export function ToastProvider({ children }: { children: ReactNode }) {
+  const [items, setItems] = useState<ToastItem[]>([]);
+  const seq = useRef(0);
+  const show = useCallback<Show>((text, type = 'success') => {
+    seq.current += 1;
+    const id = seq.current;
+    setItems((xs) => [...xs, { id, text, type }]);
+  }, []);
+  const dismiss = useCallback((id: number) => setItems((xs) => xs.filter((x) => x.id !== id)), []);
+  const list = useMemo(() => ({ items, dismiss }), [items, dismiss]);
+  return (
+    <ShowContext.Provider value={show}>
+      <ListContext.Provider value={list}>{children}</ListContext.Provider>
+    </ShowContext.Provider>
+  );
+}
+
+const MARK: Record<ToastType, { icon: IconName; color: string }> = {
+  success: { icon: 'check', color: 'var(--success)' },
+  info: { icon: 'info', color: 'var(--fg-3)' },
+  danger: { icon: 'err', color: 'var(--danger)' },
+};
+const AUTO_MS = 4000;
+
+function ToastView({ item, onClose }: { item: ToastItem; onClose: () => void }) {
+  const left = useRef(AUTO_MS);
+  const at = useRef(0);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const auto = item.type !== 'danger';
+  const resume = useCallback(() => {
+    if (!auto) return;
+    at.current = Date.now();
+    timer.current = setTimeout(onClose, Math.max(left.current, 1500));
+  }, [auto, onClose]);
+  const pause = () => {
+    if (!auto || !timer.current) return;
+    clearTimeout(timer.current);
+    timer.current = null;
+    left.current -= Date.now() - at.current;
+  };
+  useEffect(() => {
+    if (!auto) return;
+    at.current = Date.now();
+    timer.current = setTimeout(onClose, AUTO_MS);
+    return () => {
+      if (timer.current) clearTimeout(timer.current);
+    };
+  }, [auto, onClose]);
+  const m = MARK[item.type];
+  return (
+    <div className="toast" role={item.type === 'danger' ? 'alert' : 'status'} onMouseEnter={pause} onMouseLeave={resume} onFocus={pause} onBlur={resume}>
+      <span className="toast-mark" style={{ color: m.color }}>
+        <Icon name={m.icon} />
+      </span>
+      <div className="tx">{item.text}</div>
+      {!auto && (
+        <button type="button" className="tclose" aria-label="닫기" onClick={onClose}>
+          ×
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** 토스트 자리 — 셸의 #app 안(목업 #toasts) */
+export function Toasts() {
+  const { items, dismiss } = useContext(ListContext);
+  return (
+    <div className="toasts" id="toasts">
+      {items.map((t) => (
+        <ToastItemView key={t.id} item={t} dismiss={dismiss} />
+      ))}
+    </div>
+  );
+}
+
+function ToastItemView({ item, dismiss }: { item: ToastItem; dismiss: (id: number) => void }) {
+  const close = useCallback(() => dismiss(item.id), [dismiss, item.id]);
+  return <ToastView item={item} onClose={close} />;
+}

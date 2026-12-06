@@ -12,6 +12,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from 'react-router';
 import { useApi, useMeData } from '../context';
 import { failureText } from '../session/failure';
+import { exitState } from '../session/sessionExit';
 import { DropMenu } from './DropMenu';
 
 export function UserMenu() {
@@ -37,7 +38,8 @@ export function UserMenu() {
     }
     if (r && (r.ok || r.status === 401)) {
       qc.clear();
-      void nav('/error?code=logout', { replace: true });
+      // 세션 종료 표지 — 미저장 입력 확인을 건너뛴다(TP109-14 — 경로가 아니라 표지로)
+      void nav('/error?code=logout', { replace: true, state: exitState(null) });
       return;
     }
     setError(failureText('로그아웃', r?.error));

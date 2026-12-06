@@ -9,9 +9,13 @@ import type { ApiClient } from '@neodb/api-client';
 import { ApiContext, TodayContext, localToday } from './context';
 import { ErrorPage } from './pages/ErrorPage';
 import { LoginPage } from './pages/LoginPage';
+import { HomePage } from './pages/home/HomePage';
+import { MyPage } from './pages/mypage/MyPage';
 import { ScreenPlaceholder } from './pages/Placeholders';
 import { AuditPage } from './pages/audit/AuditPage';
 import { AUDIT_NEED, AUDIT_WHAT } from './pages/audit/filters';
+import { SettingsPage } from './pages/settings/SettingsPage';
+import { SETTINGS_NEED, SETTINGS_WHAT } from './pages/settings/userRules';
 import { SCREENS, type Screen } from './screens';
 import { RequirePerm } from './session/RequirePerm';
 import { SessionGate } from './session/SessionGate';
@@ -28,6 +32,14 @@ export function AppProviders(props: { api: ApiClient; queryClient: QueryClient; 
 
 /** 화면 경로의 내용 — 만든 화면은 그 컴포넌트(권한 가드 F-190 포함), 나머지는 빈 자리 */
 function screenElement(s: Screen): ReactNode {
+  if (s.path === '/') return <HomePage />;
+  if (s.path === '/mypage') return <MyPage />;
+  if (s.path === '/settings')
+    return (
+      <RequirePerm perm="settings" need={SETTINGS_NEED} what={SETTINGS_WHAT}>
+        <SettingsPage />
+      </RequirePerm>
+    );
   if (s.path === '/audit')
     return (
       <RequirePerm perm="audit.view" need={AUDIT_NEED} what={AUDIT_WHAT}>

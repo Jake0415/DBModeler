@@ -132,10 +132,15 @@ export function LoginPage() {
     setErr(null);
     const id = (refs.id.current?.value ?? '').trim().toLowerCase();
     const pw = refs.pw.current?.value ?? '';
-    if (!id) return showErr({ text: 'ID를 입력하세요', field: 'id' });
+    if (!id) {
+      // F-182: 화면 검사 실패도 서버 실패 때와 같게 비밀번호 칸을 비운다
+      clear('pw');
+      return showErr({ text: 'ID를 입력하세요', field: 'id' });
+    }
     if (!pw) return showErr({ text: '비밀번호를 입력하세요', field: 'pw' });
     const out = await send((signal) => api.call('authLogin', { body: { id, password: pw }, signal }));
-    if (out.left) return;
+    // D-008 TP108-06: 돌아온 뒤 호출부에서도 살아 있음을 다시 본다
+    if (out.left || !alive.current) return;
     const r = out.r;
     clear('pw');
     if (r?.ok) {
@@ -172,11 +177,21 @@ export function LoginPage() {
     const n1 = refs.n1.current?.value ?? '';
     const n2 = refs.n2.current?.value ?? '';
     const p = pwProblems(who, n1);
-    if (p.length) return showCerr({ text: `비밀번호 규칙: ${p.join(' · ')}`, field: 'n1' });
-    if (n1 === current) return showCerr({ text: '이전 비밀번호와 같습니다', field: 'n1' });
-    if (n1 !== n2) return showCerr({ text: '비밀번호가 서로 다릅니다', field: 'n2' });
+    const bad: NonNullable<Shown<ChangeField>> | null = p.length
+      ? { text: `비밀번호 규칙: ${p.join(' · ')}`, field: 'n1' }
+      : n1 === current
+        ? { text: '이전 비밀번호와 같습니다', field: 'n1' }
+        : n1 !== n2
+          ? { text: '비밀번호가 서로 다릅니다', field: 'n2' }
+          : null;
+    if (bad) {
+      // F-182: 화면 검사 실패도 서버 실패 때와 같게 새 비밀번호 칸을 비운다
+      clear('n1', 'n2');
+      return showCerr(bad);
+    }
     const out = await send((signal) => api.call('authChangePassword', { body: { current, next: n1 }, signal }));
-    if (out.left) return;
+    // D-008 TP108-06: 돌아온 뒤 호출부에서도 살아 있음을 다시 본다
+    if (out.left || !alive.current) return;
     const r = out.r;
     clear('n1', 'n2');
     if (r?.ok) {

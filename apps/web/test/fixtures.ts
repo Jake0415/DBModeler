@@ -1,5 +1,5 @@
 // 시험용 Me — packages/domain TEST_ACCOUNTS(시드와 같은 목록)에서 만든다. 서버(authGetMe)가 주는 모양 그대로.
-import type { AuditListItem, Me } from '@neodb/api-client';
+import type { AuditListItem, Me, UserItem } from '@neodb/api-client';
 import { TEST_ACCOUNTS } from '@neodb/domain';
 
 export const TODAY = '2026-12-03';
@@ -28,6 +28,30 @@ export function meOf(id: string, today = TODAY): Me {
     can: [],
   };
 }
+
+/** 시험용 사용자 목록 행(UserItem) — 서버(iamListUsers)가 주는 모양 그대로 */
+export const userItem = (o: Partial<UserItem> & { id: string }): UserItem => ({
+  name: `이름${o.id}`,
+  company: '한국데이터진흥원',
+  org: '데이터정책팀',
+  phone: '010-1234-5678',
+  mail: `${o.id}@kda.or.kr`,
+  roles: ['modeler'],
+  systems: ['ERP'],
+  auth: 'local',
+  status: 'active',
+  kind: 'in',
+  until: null,
+  viewScope: null,
+  viewWhy: null,
+  pwTemp: false,
+  pwAt: '2026-11-01T00:00:00.000Z',
+  fails: 0,
+  lockUntil: null,
+  createdAt: '2026-10-01T00:00:00.000Z',
+  lastLogin: null,
+  ...o,
+});
 
 /** 감사 목록 항목 하나 — 서버(auditLogListEvents)가 주는 모양 */
 export const auditItem = (over: Partial<AuditListItem> = {}): AuditListItem => ({
