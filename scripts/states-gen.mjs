@@ -54,20 +54,24 @@ const errorHeadings = [
   '요청을 처리하지 못했습니다',
 ];
 
-// 이름은 목업 액션, ID는 docs/impl/rbac-matrix.md의 권한이다.
+// 권한 ID, 목업 액션 이름, 거부 시 표시 방식, 범위 순서다.
 export const actions = {
-  dictionary: [['dict.request', '등록 신청'], ['dict.publish', '제정차수 공표']],
-  'dict-history': [['dict.publish', '공표']],
-  'domain-groups': [['dict.group', '도메인 그룹 추가']],
-  rules: [['rules.edit', '저장 영향 확인']],
-  datatypes: [['type.add', '타입 등록'], ['type.request', '타입 추가 요청']],
-  'std-common': [['dict.common', '코드값 보완']],
-  candidates: [['cand.decide', '반려']],
-  'db-catalog': [['dbcat.collect', '추출 SQL 내려받기', 'system'], ['dbcat.collect', '파일 고르기', 'system'], ['dbcat.source', '원천 관리']],
-  system: [['area.create', '새 업무 영역', 'system'], ['area.manage', '사용 중지 · 삭제']],
-  model: [['model.edit', '모델 편집', 'system'], ['model.submit', '모델 확정 신청', 'system']],
-  standardize: [['model.edit', '표준 맞추기 적용', 'system']],
-  settings: [['users', '사용자 등록'], ['settings', '시스템 등록']],
+  dictionary: [['dict.request', '등록 신청', 'hidden'], ['dict.publish', '제정차수 공표', 'hidden']],
+  'dict-history': [['dict.publish', '공표', 'hidden']],
+  'domain-groups': [['dict.group', '도메인 그룹 추가', 'hidden']],
+  rules: [['rules.edit', '저장 영향 확인', 'hidden']],
+  datatypes: [['type.add', '타입 등록', 'hidden'], ['type.request', '타입 추가 요청', 'hidden']],
+  'std-common': [['dict.common', '코드값 보완', 'hidden']],
+  candidates: [['cand.decide', '반려', 'hidden']],
+  'db-catalog': [
+    ['dbcat.collect', '추출 SQL 내려받기', 'disabled', 'system'],
+    ['dbcat.collect', '파일 고르기', 'disabled', 'system'],
+    ['dbcat.source', '원천 관리', 'hidden'],
+  ],
+  system: [['area.create', '새 업무 영역', 'hidden', 'system'], ['area.manage', '사용 중지 · 삭제', 'hidden']],
+  model: [['model.edit', '모델 편집', 'hidden', 'system'], ['model.submit', '모델 확정 신청', 'hidden', 'system']],
+  standardize: [['model.edit', '표준 맞추기 적용', 'hidden', 'system']],
+  settings: [['users', '사용자 등록', 'hidden'], ['settings', '시스템 등록', 'hidden']],
 };
 
 // db-catalog.html의 탭 ID 대신 접근성 이름과 각 패널의 고유 열/동작을 사용한다.
@@ -89,6 +93,7 @@ const stateOptions = {
   'MS-db-catalog-9': { tab: '표준 준수' },
   'MS-term-wizard-1': { distinctBy: { 'MS-term-wizard-2': f238 }, fixme: f238 },
   'MS-term-wizard-2': { fixme: f238 },
+  'MS-login-2': { loginReturn: { screen: '모델', url: '/model?area=rq' } },
   'MS-error-1': { links: [['역할 변경 요청', `/mypage?${new URLSearchParams({ req: 'Admin', what: '설정' })}#profile`], ['홈으로', '/']] },
   'MS-error-2': { links: [['홈으로', '/']] },
   'MS-error-3': { links: [['다시 시도', '/']] },
@@ -137,14 +142,16 @@ export function stateCases(row, accounts, baseline) {
     ?? (url.searchParams.get('area') === 'e_hr' || url.searchParams.get('area') === 'risk' ? 'ERP' : 'RQMS');
   const checks = states[ordinal - 1];
   if (!checks) throw new Error(`상태 확인 요소 미등록: ${row.id}`);
-  const { tab, setup, history, links } = stateOptions[row.id] ?? {};
+  const { tab, setup, history, links, loginReturn } = stateOptions[row.id] ?? {};
+  const catalogTab = url.searchParams.get('tab') ?? 'collect';
+  // 수집 버튼은 수집 탭 안에 있고, 원천 관리는 탭 바깥에 있다.
+  const screenActions = (actions[screen] ?? []).filter(([perm]) => perm !== 'dbcat.collect' || catalogTab === 'collect');
 
   return [...accounts].sort().map((account) => ({
     account, anonymous, url: appUrl(row.url, account, equivalent), baseline,
     heading, accountHeading: screen === 'mypage', checks, error: screen === 'error' || forbidden, forbidden,
-    login: screen === 'login', entry: entry[row.id] ?? [], actions: actions[screen] ?? [], system,
-    tab, panel: tab && catalogPanels[tab], otherPanels: tab && Object.entries(catalogPanels)
-      .filter(([name]) => name !== tab).map(([, check]) => check), setup, history, links,
+    login: screen === 'login', entry: entry[row.id] ?? [], actions: screenActions, system,
+    tab, panel: tab && catalogPanels[tab], setup, history, links, loginReturn,
   }));
 }
 

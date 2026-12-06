@@ -42,22 +42,32 @@ describe('목업 상태 시험 생성', () => {
 
   it('[TP116-03] 동작 대응표는 실제 PERMS ID와 목업 동작을 연결한다', () => {
     const source = renderStateSpec({ ...state, id: 'MS-db-catalog-5', screen: 'db-catalog.html', url: 'db-catalog.html' }, ['town']);
-    expect(source).toContain(JSON.stringify(['dbcat.collect', '파일 고르기', 'system']));
+    expect(source).toContain(JSON.stringify(['dbcat.collect', '파일 고르기', 'disabled', 'system']));
+    expect(source).toContain(JSON.stringify(['dbcat.source', '원천 관리', 'hidden']));
     const ids = new Set(PERMS.map(({ id }) => id));
     for (const controls of Object.values(actions)) {
       for (const [id] of controls as [typeof PERMS[number]['id'], string][]) expect(ids.has(id), id).toBe(true);
     }
-    expect(actions['db-catalog']).toContainEqual(['dbcat.collect', '파일 고르기', 'system']);
-    expect(actions.settings).toContainEqual(['users', '사용자 등록']);
+    expect(actions['db-catalog']).toContainEqual(['dbcat.collect', '파일 고르기', 'disabled', 'system']);
+    expect(actions.settings).toContainEqual(['users', '사용자 등록', 'hidden']);
   });
 
   it.each([
-    [2, '수집 이력', '수집 시각'], [3, '테이블 · 컬럼', '행 수(추정)'], [9, '표준 준수', '표준 용어 · 도메인 타입'],
-  ])('[TP116-01] MS-db-catalog-%i에 선택 탭과 패널 고유 요소를 생성한다', (ordinal, tab, element) => {
-    const source = renderStateSpec({ ...state, id: `MS-db-catalog-${ordinal}`, screen: 'db-catalog.html', url: 'db-catalog.html' }, ['tmulti']);
+    [2, 'hist', '수집 이력', '수집 시각'], [3, 'tables', '테이블 · 컬럼', '행 수(추정)'],
+    [9, 'conform', '표준 준수', '표준 용어 · 도메인 타입'],
+  ])('[TP116-01] MS-db-catalog-%i에 선택 탭과 패널 고유 요소를 생성한다', (ordinal, queryTab, tab, element) => {
+    const source = renderStateSpec({ ...state, id: `MS-db-catalog-${ordinal}`, screen: 'db-catalog.html', url: `db-catalog.html?tab=${queryTab}` }, ['tmulti']);
     expect(source).toContain(`"tab":${JSON.stringify(tab)}`);
     expect(source).toContain(`"panel":${JSON.stringify(['columnheader', element])}`);
-    expect(source).toContain('"otherPanels":');
+    expect(source).not.toContain('"otherPanels":');
+    expect(source).not.toContain('파일 고르기');
+  });
+
+  it('[TP116-04][MS-login-2] 만료 안내의 화면명과 로그인 뒤 복귀할 원래 주소를 생성한다', () => {
+    const source = renderStateSpec({ ...state, id: 'MS-login-2',
+      url: 'login.html?from=model.html%3Farea%3Drq&expired=1' }, ['tmulti']);
+    expect(source).toContain('"url":"/login?from=%2Fmodel%3Farea%3Drq&expired=1"');
+    expect(source).toContain('"loginReturn":{"screen":"모델","url":"/model?area=rq"}');
   });
   it('상태와 계정마다 추적 가능한 제목으로 활성 시험을 만든다', () => {
     const source = renderStateSpec(state, ['tadm', 'tmulti']);
@@ -96,6 +106,8 @@ describe('목업 상태 시험 생성', () => {
     const generated = readFileSync(new URL('../../e2e/states/mockup-states.spec.ts', import.meta.url), 'utf8');
     expect(source).toBe(generated.replace(/\r\n/g, '\n'));
     expect(decls).toHaveLength(Object.values(roles).flat().length);
+    expect(decls).toHaveLength(84);
+    expect(decls.filter(({ mods }: { mods: string[] }) => mods.includes('fixme'))).toHaveLength(75);
     for (const row of rows.filter(({ kind }: { kind: string }) => kind === 'MS')) {
       for (const account of roles[row.id]) {
         const title = `[${row.id}] ${row.title} @${account}`;

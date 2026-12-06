@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { parseEnv } from 'node:util';
 import { expect, type Browser, type BrowserContext, type Locator, type Page, type Response, type TestInfo } from '@playwright/test';
 import { TEST_ACCOUNTS, type TestAccount } from '../../packages/domain/src/test-accounts';
 import { test } from '../fixtures/account-auth';
@@ -26,14 +27,14 @@ type State = {
   forbidden: boolean;
   login: boolean;
   entry: string[];
-  actions: [permission: string, name: string, scope?: 'system'][];
+  actions: [permission: string, name: string, denied: 'hidden' | 'disabled', scope?: 'system'][];
   system: string;
   tab?: string;
   panel?: Check;
-  otherPanels?: Check[];
   setup?: CatalogSetup;
   history?: Check;
   links?: Link[];
+  loginReturn?: { screen: string; url: string };
 };
 
 type Fixtures = {
@@ -48,14 +49,18 @@ function locate(target: Page | Locator, check: Check) {
     ? target.getByText(check) : target.getByRole(check[0], { name: check[1], exact: true });
 }
 
-export async function checkCatalogTab(page: Page, tab: string, panel: Check, otherPanels: Check[]) {
+export async function checkCatalogTab(page: Page, tab: string, panel: Check) {
   const name = tab === '수집 이력' ? /^수집 이력(?: \d+)?$/ : tab;
-  await expect(page.getByRole('tab', { name, exact: true, selected: true }), `${tab} 탭 선택`).toBeVisible();
+  const selected = page.getByRole('tab', { name, exact: true, selected: true });
+  await expect(selected, `${tab} 탭 선택`).toBeVisible();
   await expect(page.getByRole('tab', { selected: true })).toHaveCount(1);
-  await expect(locate(page.getByRole('tabpanel'), panel), `${tab} 패널의 ${panel}`).toBeVisible();
-  for (const other of otherPanels) {
-    await expect(locate(page, other).filter({ visible: true }), `다른 탭 요소 ${other}`).toHaveCount(0);
-  }
+  const visiblePanel = page.getByRole('tabpanel', { includeHidden: true }).filter({ visible: true });
+  await expect(visiblePanel, '보이는 카탈로그 패널 수').toHaveCount(1);
+  await expect(selected).toHaveAttribute('id', /\S+/);
+  await expect(visiblePanel).toHaveAttribute('id', /\S+/);
+  await expect(visiblePanel).toHaveAttribute('aria-labelledby', (await selected.getAttribute('id'))!);
+  await expect(selected).toHaveAttribute('aria-controls', (await visiblePanel.getAttribute('id'))!);
+  await expect(locate(visiblePanel, panel), `${tab} 패널의 ${panel}`).toBeVisible();
 }
 
 export async function checkLinks(page: Page, links: Link[]) {
@@ -67,17 +72,23 @@ export async function checkLinks(page: Page, links: Link[]) {
 }
 
 export async function checkControls(page: Page, state: Pick<State, 'account' | 'actions' | 'system'>) {
-  for (const [perm, name, scope] of state.actions) {
+  for (const [perm, name, denied, scope] of state.actions) {
     const target = scope === 'system' ? `sys:${state.system}` : '-';
     const cell = matrix.perms.find((row) => row.account === state.account && row.perm === perm && row.target === target);
     expect(cell, `${state.account} · ${perm} · ${target}`).toBeDefined();
     if (cell?.allow) continue;
 
-    const controls = page.getByRole('button', { name, exact: true })
-      .or(page.getByRole('link', { name, exact: true }))
-      .or(page.getByRole('menuitem', { name, exact: true }));
+    const options = { name, exact: true, includeHidden: true };
+    const controls = page.getByRole('button', options)
+      .or(page.getByRole('link', options))
+      .or(page.getByRole('menuitem', options)).filter({ visible: true });
+    if (denied === 'hidden') {
+      await expect(controls, `${name} · ${perm} 숨김`).toHaveCount(0);
+      continue;
+    }
+
+    await expect(controls.first(), `${name} · ${perm} 표시`).toBeVisible();
     for (const control of await controls.all()) {
-      if (!(await control.isVisible())) continue;
       await expect(control, `${name} · ${perm}`).toBeDisabled();
       await expect(control).toHaveAttribute('aria-disabled', 'true');
       const reason = await control.evaluate((el) => {
@@ -88,6 +99,12 @@ export async function checkControls(page: Page, state: Pick<State, 'account' | '
       expect(reason.trim(), `${name}을(를) 사용할 수 없는 이유`).not.toBe('');
     }
   }
+}
+
+async function checkReturnNotice(page: Page, screen: string) {
+  const notice = page.getByText(/^세션이 만료됐습니다\..*화면으로 돌아가 이어서 작업합니다\.$/);
+  await expect(notice, `${screen} 화면으로 복귀 안내`).toBeVisible();
+  await expect(notice).toContainText(`로그인하면 ${screen} 화면으로 돌아가 이어서 작업합니다.`);
 }
 
 export async function screenshotDifference(page: Page, info: TestInfo, name: string) {
@@ -189,8 +206,9 @@ export async function verifyState({ accountAuth, baseURL, browser, page }: Fixtu
       for (const check of state.checks) {
         await expect.soft(locate(statePage, check).filter({ visible: true }).first(), String(check)).toBeVisible();
       }
-      if (state.tab && state.panel) await checkCatalogTab(statePage, state.tab, state.panel, state.otherPanels ?? []);
+      if (state.tab && state.panel) await checkCatalogTab(statePage, state.tab, state.panel);
       if (state.links) await checkLinks(statePage, state.links);
+      if (state.loginReturn) await checkReturnNotice(statePage, state.loginReturn.screen);
       await checkControls(statePage, state);
       if (state.history) {
         await statePage.getByRole('tab', { name: /^수집 이력(?: \d+)?$/ }).click();
@@ -204,6 +222,18 @@ export async function verifyState({ accountAuth, baseURL, browser, page }: Fixtu
       await screenshotDifference(statePage, info, state.baseline);
       await info.attach('콘솔 · 페이지 오류', { body: JSON.stringify(consoleErrors), contentType: 'application/json' });
       expect.soft(consoleErrors).toEqual([]);
+    }
+    if (state.loginReturn) {
+      const password = parseEnv(readFileSync(resolve(__dirname, '../../.env'), 'utf8')).TEST_PASSWORD;
+      if (!password) throw new Error('.env에 TEST_PASSWORD가 필요합니다.');
+      await statePage.getByLabel('ID', { exact: true }).fill(account.id);
+      // account-auth fixture와 같이 시험 단계 이름에 비밀번호를 남기지 않는다.
+      await statePage.getByLabel('비밀번호', { exact: true }).evaluate((input: HTMLInputElement, value) => {
+        input.value = value;
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      }, password);
+      await statePage.getByRole('button', { name: '로그인', exact: true }).click();
+      await expect(statePage, '로그인 뒤 원래 주소로 복귀').toHaveURL(state.loginReturn.url);
     }
   } finally {
     await context.close();
