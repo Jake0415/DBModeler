@@ -177,7 +177,7 @@ try {
   const prep5 = inside(`set -e; rm -rf ${t5}; mkdir -p ${t5}/tmpu ${t5}/tmpw ${t5}/keys ${t5}/he/releases ${t5}/hv ${t5}/hd/releases ${t5}/hn/real; ` +
     `chown 1000:1000 ${t5}/tmpu ${t5}/he/releases; chmod 0777 ${t5}/tmpw; ` +
     `openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out ${t5}/keys/priv.pem 2>/dev/null; openssl pkey -in ${t5}/keys/priv.pem -pubout -out ${t5}/keys/pub.pem 2>/dev/null; chown 1000:1000 ${t5}/keys/pub.pem; ` +
-    `echo NEODB_X=1 > ${t5}/hv/neodb.env; chown 1000:1000 ${t5}/hv/neodb.env; mount -t tmpfs -o size=8m tmpfs ${t5}/hd/releases; ` +
+    `echo NEODB_X=1 > ${t5}/hv/neodb.env; chown 1000:1000 ${t5}/hv/neodb.env; mount -t tmpfs -o size=8m,mode=0755 tmpfs ${t5}/hd/releases; ` +
     `mkfifo ${t5}/fifo.tar; cp ${bin} ${t5}/b.tar; chown 1000:1000 ${t5}/b.tar; ` +
     `d=$(printf '${t5}/hn/real\\nx'); d=\${d%x}; mkdir "$d"; chown 1000:1000 "$d"; ln -s "$d" ${t5}/hn/lnk; ` +
     `stat -c '%d' ${t5}/hd ${t5}/hd/releases | sort -u | wc -l`);
