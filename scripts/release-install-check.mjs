@@ -10,6 +10,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from './prod-lib.mjs';
 import { realExec, realSleep } from './prod-run-lib.mjs';
+import { parseSnap, sameSnap, secretOwners, snapScript } from './release-install-check-lib.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 export const DIND_IMAGE = 'docker:29-dind';
@@ -68,14 +69,9 @@ try {
   const tlsArgs = '--tls-cert /root/tls/cert.pem --tls-key /root/tls/key.pem';
   // 바뀌지 않았는지 비교 — 엔진(이미지 · 컨테이너 · 볼륨 · 네트워크) + 설치 홈 · TLS 원본의 파일별 경로 · 소유 · 권한 · 크기 · 시각 · 내용 해시.
   // 비밀 값은 출력하지 않는다(해시를 다시 해시한 요약값 · 수만 기록). 폴더는 잠금을 잡았다 놓아 시각이 바뀌므로 시각을 빼고 본다
-  const snap = () => {
-    const r = inside("{ docker images -q --no-trunc | sort; echo --; docker ps -aq --no-trunc | sort; echo --; docker volume ls -q | sort; echo --; docker network ls -q | sort; echo --; " +
-      "find /opt/neodb /root/tls -type d -exec stat -c 'D %n %u:%g %a' {} + | sort; find /opt/neodb /root/tls ! -type d -exec stat -c 'F %n %F %u:%g %a %s %Y' {} + | sort; " +
-      "find /opt/neodb /root/tls -type f -exec sha256sum {} + | sort; } > /tmp/snap 2>&1; echo \"$(md5sum < /tmp/snap | cut -c1-32) $(grep -c '^F ' /tmp/snap) $(grep -c '^[0-9a-f]\\{64\\} ' /tmp/snap)\"");
-    const [digest, files, hashed] = r.stdout.trim().split(' ');
-    return { digest: digest ?? '', files: Number(files), hashed: Number(hashed), text: `요약 ${String(digest).slice(0, 12)} · 항목 ${files} · 내용 해시 ${hashed}` };
-  };
-  const same = (a, b) => a.digest !== '' && a.digest === b.digest && a.files === b.files && a.hashed === b.hashed;
+  // 수집 명령 종료 코드 · 결과 완전성(일반 파일 수 = 내용 해시 수 · TLS 원본 이름)까지 본다 — 실패 · 불완전 결과는 ‘같음’이 아니다(TP115A-08)
+  const snap = () => parseSnap(inside(snapScript('/opt/neodb', '/root/tls')));
+  const same = sameSnap;
 
   // ① 변조 묶음 거부 — 해시 한 줄 · 파일 한 바이트 · 심볼릭 링크 · 하드 링크(busybox tar가 만든 묶음)
   const mk = inside(`set -e; cd /root/w; rm -rf t; mkdir t; tar -xf /in/${tarName} -C t; cp -R t t2; cp -R t t3; cp -R t t4; ` +
@@ -99,6 +95,25 @@ try {
   const leftovers = inside('ls -d /tmp/neodb-install.* 2>/dev/null | wc -l');
   check('변조', '거부 뒤 임시 풀이 폴더가 남지 않음', leftovers.stdout.trim() === '0', `${leftovers.stdout.trim()}개`);
 
+  // ①-2 수정 2 — TLS 원본이 설치가 쓰는 곳(예전 고정 임시 경로 · 비밀 폴더 · 설치 홈) 안 → 시작 전 거부 · 원본 그대로(TP115A-07),
+  //      임시 공간이 묶음 크기 × 2 + 64MiB보다 작은 TMPDIR(실제 tmpfs) → 시작 전 거부(TP115A-09). 별도 설치 홈(/opt/neodb-x)에서 — 끝나면 지운다
+  for (const [label, dir, cert, key] of [
+    ['예전 고정 임시 경로(비밀 폴더/neodb-tls-*.new)', '/opt/neodb-x/secrets', 'neodb-tls-cert.new', 'neodb-tls-key.new'],
+    ['비밀 폴더 안', '/opt/neodb-x/secrets', 'cert.pem', 'key.pem'], ['설치 홈 안', '/opt/neodb-x/tls', 'cert.pem', 'key.pem']]) {
+    const st = `stat -c '%u:%g %a %s %Y' ${dir}/${cert} ${dir}/${key}; sha256sum ${dir}/${cert} ${dir}/${key} | cut -c1-64`;
+    const prepX = inside(`set -e; rm -rf /opt/neodb-x; mkdir -p ${dir}; cp /root/tls/cert.pem ${dir}/${cert}; cp /root/tls/key.pem ${dir}/${key}; chmod 0644 ${dir}/${cert}; chmod 0600 ${dir}/${key}; ${st}`);
+    const r = inside(`NEODB_HOME=/opt/neodb-x sh ${sh} install --tls-cert ${dir}/${cert} --tls-key ${dir}/${key} /in/${tarName}`, 300_000);
+    const after = inside(st);
+    const imgs = inside('docker images -q | wc -l');
+    check('수정 2', `TLS 원본이 ${label} → 시작 전 종료 1 · 불러온 이미지 없음`, r.code === 1 && /설치 홈 · 비밀 폴더 밖/.test(r.stderr) && imgs.stdout.trim() === '0', `종료 ${r.code} · 이미지 ${imgs.stdout.trim()}개 · ${first(r.stderr.split('\n').filter((l) => l.startsWith('neodb.sh')).join('\n')).slice(0, 80)}`);
+    check('수정 2', `TLS 원본이 ${label} → 원본 내용 · 소유 · 권한 · 크기 · 시각 그대로`, prepX.code === 0 && after.code === 0 && prepX.stdout.trim() !== '' && prepX.stdout.trim() === after.stdout.trim(), after.stdout.trim().split('\n').slice(0, 2).join(' · '));
+  }
+  inside('rm -rf /opt/neodb-x');
+  const small = inside(`set -e; mkdir -p /root/small; mount -t tmpfs -o size=200m tmpfs /root/small; NEODB_HOME=/opt/neodb-x TMPDIR=/root/small sh ${sh} install ${tlsArgs} /in/${tarName}; `, 300_000);
+  const smallLeft = inside('ls -A /root/small | wc -l; test -e /opt/neodb-x && echo home || echo nohome; umount /root/small; rm -rf /root/small /opt/neodb-x');
+  check('수정 2', 'TMPDIR 여유가 묶음 크기 × 2 + 64MiB보다 작음(tmpfs 200MB) → 시작 전 종료 1 · 임시 파일 · 설치 홈 없음', small.code === 1 && /임시 공간이 모자랍니다/.test(small.stderr) && smallLeft.stdout.trim().split('\n').join(' ') === '0 nohome',
+    `종료 ${small.code} · ${first(small.stderr.split('\n').filter((l) => l.startsWith('neodb.sh')).join('\n')).slice(0, 120)} · 남은 것 ${smallLeft.stdout.trim().split('\n').join(' ')}`);
+
   // ② 정상 설치 — 기관망 IP에만 게시 · HTTPS 포트를 환경 변수로(neodb.env는 443 그대로)
   const tlsStat = "stat -c '%u:%g %a %s %Y' /root/tls/cert.pem /root/tls/key.pem; sha256sum /root/tls/cert.pem /root/tls/key.pem | cut -c1-64";
   const tlsBefore = inside(tlsStat).stdout.trim();
@@ -109,7 +124,7 @@ try {
   check('설치', '묶음 검증 통과 줄', /묶음 검증 통과: .*해시 \d+개/.test(inst.stdout), first(inst.stdout.split('\n').find((l) => l.startsWith('묶음 검증')) ?? ''));
   const dig = (inst.stdout.match(/^ {2}다이제스트 일치: neodb\/(api|postgres|web):\S+ sha256:[0-9a-f]{64} \(linux\/amd64\)$/gm) ?? []).length;
   check('설치', '불러온 이미지 다이제스트 · 플랫폼이 명세와 일치(3개, 모든 불러오기 뒤 확인)', dig === 3, `${dig}개`);
-  check('설치', '기동한 컨테이너 이미지 = 검증한 다이제스트', /컨테이너 5개 이미지 확인/.test(inst.stdout), first(inst.stdout.split('\n').find((l) => l.includes('이미지 확인')) ?? ''));
+  check('설치', '기동한 컨테이너마다 그 서비스의 기대 이미지 ID와 1:1 일치', /컨테이너 5개 이미지 확인/.test(inst.stdout), first(inst.stdout.split('\n').find((l) => l.includes('이미지 확인')) ?? ''));
   const st = inside("docker compose -p neodb ps -a --format '{{.Service}} {{.Name}} {{.State}} {{.Health}} {{.ExitCode}}'");
   const rows = st.stdout.trim().split('\n').map((l) => l.split(' '));
   for (const s of ['postgres', 'api', 'web']) {
@@ -133,14 +148,10 @@ try {
   const imgs = inside("docker images --format '{{.Repository}}:{{.Tag}}' | sort");
   const list = imgs.stdout.trim().split('\n').filter(Boolean);
   check('망 분리', '안쪽 이미지 = 묶음의 3개뿐(원격에서 받은 것 없음)', list.length === 3 && list.every((x) => /^neodb\/(api|postgres|web):/.test(x)), list.join(', '));
-  // 비밀 파일 — 파일별 기대 UID(읽는 컨테이너): *-app · *-owner = 1000(api), *-super · *-scram = 999(postgres), TLS 사본 = 101(nginx),
-  // ro · backup 평문 = 0(읽는 컨테이너가 아직 없음 — prod-run-lib writeSecrets: 소유를 바꾸지 않음, 백업 작업 T-P1-15b에서 정함)
-  const want = (n) => (n.startsWith('neodb-tls-') ? 101 : /-(app|owner)$/.test(n) ? 1000 : /-db-(ro|backup)$/.test(n) ? 0 : 999);
-  const perms = inside("stat -c '%a %u %n' /opt/neodb/secrets/* | sed 's|/opt/neodb/secrets/||'");
-  const pl = perms.stdout.trim().split('\n').map((l) => l.split(' '));
-  const okUid = pl.filter(([mode, uid, n]) => mode === '400' && Number(uid) === want(n));
-  check('비밀', `비밀 파일 11개 — 파일별 0400 · 기대 UID 소유(1000 api · 999 postgres · 101 nginx · ro · backup 평문 0) ${okUid.length}/${pl.length} 일치`, pl.length === 11 && okUid.length === 11,
-    pl.filter((x) => !okUid.includes(x)).map(([m, u, n]) => `${n} ${m} ${u}(기대 ${want(n)})`).join(', '));
+  // 비밀 파일 — 정확한 이름 11개 · 이름별 기대 UID(SECRET_UIDS: 1000 api · 999 postgres · 101 nginx · ro · backup 평문 0) · 0400 · 수집 명령 종료 코드(TP115A-08)
+  const perms = inside("set -e; cd /opt/neodb/secrets; for f in $(ls -A); do stat -c '%a %u %n' \"$f\"; done");
+  const own = secretOwners(perms);
+  check('비밀', `비밀 파일 11개 — 정확한 이름 · 이름별 기대 UID · 0400 ${own.matched}/${own.total} 일치`, own.ok, own.detail);
   const tlsAfter = inside(tlsStat).stdout.trim();
   check('비밀', 'TLS 원본(/root/tls) 그대로 — 소유 · 권한 · 크기 · 시각 · 내용 해시(사본만 101 · 0400)', tlsBefore !== '' && tlsBefore === tlsAfter,
     `원본 ${tlsAfter.split('\n').slice(0, 2).map((l) => l.split(' ').slice(0, 2).join(' ')).join(' · ')}`);
