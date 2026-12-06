@@ -19,13 +19,19 @@ const apiPort = Number(process.env.API_PORT || 4310);
 const reuseExistingServer = process.env.E2E_REUSE_SERVER === '1';
 // 첫 실행은 tsc -b(패키지 · api · api-client) + vite 준비까지 기다린다
 const serverTimeout = 240_000;
+// DB를 다시 만드는 시험(e2e/fixtures/scenario-db.ts 의 resetScenarioBeforeAll — 시드 TEMPLATE에서 worktree DB를 DROP · CREATE)이 있는 폴더(T-P1-13c).
+// 이 폴더의 파일은 프로젝트 chromium-db(workers 1)에서 차례로 돈다 — 새 시나리오 · 권한 감사 파일은 폴더만 맞으면 따라온다.
+// 그 밖(DB를 다시 만들지 않는 시험 — 연기 · 뒤의 states 등)은 프로젝트 chromium 에서 병렬 그대로. 겹치면 fixture 가 ‘병렬 초기화 — 설정 확인’으로 멈춘다.
+const DB_RESET_DIRS = ['auth', 'scenarios', 'rbac'];
+const dbResetFiles = DB_RESET_DIRS.map((d) => `**/e2e/${d}/**/*.spec.ts`);
+// 목업 기준 스크린샷(저장소 제외) — 시험이 아니다. 도우미 파일은 .spec. · .test. 이름을 쓰지 않는다(F-080).
+// seed.spec.ts 는 Playwright Test Agents(planner · generator)의 화면 준비용 — E2E_AGENTS=1(MCP 서버 · npm run e2e:agents)일 때만 모은다.
+const baseIgnore = process.env.E2E_AGENTS === '1' ? ['baseline/**'] : ['baseline/**', 'seed.spec.ts'];
 
 export default defineConfig({
   testDir: 'e2e',
   testMatch: '**/*.spec.ts',
-  // 목업 기준 스크린샷(저장소 제외) — 시험이 아니다. 도우미 파일은 .spec. · .test. 이름을 쓰지 않는다(F-080).
-  // seed.spec.ts 는 Playwright Test Agents(planner · generator)의 화면 준비용 — E2E_AGENTS=1(MCP 서버 · npm run e2e:agents)일 때만 모은다.
-  testIgnore: process.env.E2E_AGENTS === '1' ? ['baseline/**'] : ['baseline/**', 'seed.spec.ts'],
+  testIgnore: baseIgnore,
   forbidOnly: true,
   retries: 0,
   reporter: playwrightReporters(process.env),
@@ -34,7 +40,12 @@ export default defineConfig({
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
   },
-  projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
+  // 전역 workers 는 지정하지 않는다(기본 = CPU 절반) — DB를 다시 만드는 묶음만 프로젝트 workers 1(Playwright 1.52+ testProject.workers).
+  // 프로젝트 이름은 결과 JSON 의 projectName · ci:e2e 판정(설정 프로젝트마다 실행 > 0)에 쓰인다 — 두 프로젝트 모두 시험이 있어야 한다.
+  projects: [
+    { name: 'chromium', use: { ...devices['Desktop Chrome'] }, testIgnore: [...baseIgnore, ...dbResetFiles] },
+    { name: 'chromium-db', use: { ...devices['Desktop Chrome'] }, testMatch: dbResetFiles, testIgnore: baseIgnore, workers: 1, fullyParallel: false },
+  ],
   webServer: [
     { name: 'api', command: 'npm run dev:api', url: `http://localhost:${apiPort}/healthz`, reuseExistingServer, timeout: serverTimeout, stdout: 'ignore', stderr: 'pipe' },
     // 웹은 @neodb/api-client 의 빌드 산출물(dist)을 import 한다 — 깨끗한 worktree 에서도 뜨게 먼저 빌드(tsc -b 는 증분)

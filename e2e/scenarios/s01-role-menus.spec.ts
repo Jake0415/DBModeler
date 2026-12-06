@@ -34,7 +34,23 @@ const DICT_ITEMS = ['통합 검색', '사전 엑셀 일괄', '업로드 이력',
 /** 목업 app.js 3534 · 3535줄 — settings 가 있으면 시스템 상태까지 */
 const ADMIN_ITEMS = ['설정', '감사 로그', '시스템 상태'];
 
-const loginable = (a: TestAccount) => a.status !== 'stopped' && a.status !== 'locked' && (a.untilDays ?? 0) >= 0 && !a.pwTemp;
+/**
+ * BH-error-005 — 권한 없는 화면 주소를 직접 열면 403 안내로 바로 바뀐다(뒤로 가기 기록 없이).
+ * 직전 화면(홈)을 고정해 두고, 403 화면에서 뒤로 가면 그 화면으로 돌아오는지 본다(403 · 막힌 주소가 기록에 남지 않음).
+ */
+async function expect403ReplacesHistory(page: Page, path: string, what: string, need: string, roles: readonly string[]): Promise<void> {
+  await page.goto('/');
+  await expect(page.getByRole('navigation', { name: '주 메뉴' })).toBeVisible();
+  const before = new URL(page.url()).pathname;
+  await page.goto(path);
+  await expect403Screen(page, what, need, roles);
+  await page.goBack();
+  await expect(page, `403 화면에서 뒤로 가면 직전 화면 ${before}`).toHaveURL(before);
+  await expect(page.locator('#err')).toHaveCount(0);
+  await expect(page.getByRole('navigation', { name: '주 메뉴' })).toBeVisible();
+}
+
+const loginable =(a: TestAccount) => a.status !== 'stopped' && a.status !== 'locked' && (a.untilDays ?? 0) >= 0 && !a.pwTemp;
 const ACCOUNTS = TEST_ACCOUNTS.filter(loginable);
 
 test('[S-01] 로그인 가능한 시험 계정 11개가 모두 기대 표에 있다', () => {
@@ -90,16 +106,15 @@ for (const account of ACCOUNTS) {
       await expect(nav.getByText('관리', { exact: true })).toHaveCount(want.admin ? 1 : 0);
     });
 
-    test(`[S-01][BH-_shell-027][BH-_shell-029] ${account.id} 사전 바구니 아이콘 ${want.basket ? '보임' : '숨김'}(dict.request)`, async () => {
-      await page.goto('/');
-      const basket = page.getByRole('banner').getByRole('link', { name: /표준 사전 바구니/ });
-      if (want.basket) await expect(basket).toBeVisible();
-      else {
+    if (!want.basket) {
+      test(`[S-01][BH-_shell-029] ${account.id} 사전 바구니 아이콘 숨김(dict.request 없음)`, async () => {
+        await page.goto('/');
         await expect(page.getByRole('navigation', { name: '주 메뉴' })).toBeVisible();
         await expect(page.locator('#btn-basket')).toHaveCount(0);
         await expect(page.getByRole('banner').getByText(/사전 바구니/)).toHaveCount(0);
-      }
-    });
+        await expect(page.getByRole('banner').getByRole('link', { name: /사전 바구니/ })).toHaveCount(0);
+      });
+    }
 
     if (want.admin) {
       test(`[S-01] ${account.id} 관리 › 설정 · 감사 로그가 열리고 API가 허용된다`, async () => {
@@ -116,12 +131,8 @@ for (const account of ACCOUNTS) {
         expect((await page.request.get('/api/v1/audit/events')).status()).toBe(200);
       });
     } else {
-      test(`[S-01][BH-error-002][BH-error-005] ${account.id} 설정 주소 직접 입력 → 403 화면(Admin 역할 필요)`, async () => {
-        await page.goto('/settings');
-        await expect403Screen(page, '설정', 'Admin', account.roles);
-        // 뒤로 가기 기록 없이 바뀜(replace) — 403 화면에서 뒤로 가면 /settings 가 아니다
-        await page.goBack();
-        await expect(page).not.toHaveURL('/settings');
+      test(`[S-01][BH-error-002][BH-error-005] ${account.id} 설정 주소 직접 입력 → 403 화면(Admin 역할 필요) · 뒤로 가면 직전 화면`, async () => {
+        await expect403ReplacesHistory(page, '/settings', '설정', 'Admin', account.roles);
       });
 
       test(`[S-01] ${account.id} 사용자 API 직접 호출 → 403 FORBIDDEN`, async () => {
@@ -138,12 +149,25 @@ for (const account of ACCOUNTS) {
           expect((await page.request.get('/api/v1/audit/events')).status()).toBe(200);
         });
       } else {
-        test(`[S-01][BH-error-002][BH-error-005] ${account.id} 감사 로그 주소 직접 입력 → 403 화면 · API 403`, async () => {
-          await page.goto('/audit');
-          await expect403Screen(page, '감사 로그', 'DA · 기관 담당자 · Admin · 감리', account.roles);
+        test(`[S-01][BH-error-002][BH-error-005] ${account.id} 감사 로그 주소 직접 입력 → 403 화면 · 뒤로 가면 직전 화면 · API 403`, async () => {
+          await expect403ReplacesHistory(page, '/audit', '감사 로그', 'DA · 기관 담당자 · Admin · 감리', account.roles);
           await expectApiError(await page.request.get('/api/v1/audit/events'), 403, 'FORBIDDEN');
         });
       }
+    }
+
+    // 표시 사례는 BH-_shell-027 의 나머지 기대(건수 점 · 툴팁)까지 본다 — 구현 결함으로 실패해도 같은 계정의 다른 시험이 건너뛰어지지 않게 묶음 맨 끝에 둔다.
+    // 담긴 항목이 있을 때의 건수 점(N > 0)은 바구니 담기(사전 신청 — 배정 단계 P2②)가 생긴 뒤 — 지금은 0건(점 없음 · 툴팁 0건)만.
+    if (want.basket) {
+      test(`[S-01][BH-_shell-027] ${account.id} 사전 바구니 아이콘 보임 · 0건이면 건수 점 없음 · 툴팁 ‘사전 바구니 0건’`, async () => {
+        await page.goto('/');
+        const basket = page.getByRole('banner').locator('#btn-basket');
+        await expect(basket).toBeVisible();
+        await expect(basket, '목업 app.js 3539줄 — 표시 링크').toHaveAttribute('href', /\/dictionary\?basket=1$/);
+        await expect(basket, '목업 app.js 3539줄 aria-label').toHaveAttribute('aria-label', '표준 사전 바구니 0건 — 열어서 신청하기');
+        await expect(basket, '목업 app.js 3539줄 툴팁').toHaveAttribute('title', '사전 바구니 0건');
+        await expect(basket.locator('.dot'), '담긴 항목이 없으면 건수 점 없음').toHaveCount(0);
+      });
     }
   });
 }

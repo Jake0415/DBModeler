@@ -4,7 +4,7 @@
 // 배정 단계로 미룬 칸: 결재함 화면의 승인 버튼 · 결재 API(approvals — P2②). 지금은 변경 전용 세션이 막는 API(감사 로그 — DA 권한) · 화면 이동 차단으로 확인한다.
 import { expect, test, type Page } from '@playwright/test';
 import { TEST_ACCOUNTS } from '../../packages/domain/src/test-accounts';
-import { resetScenarioBeforeAll } from '../fixtures/scenario-db';
+import { readSeedState, resetScenarioBeforeAll, restoreSeed, seedState } from '../fixtures/scenario-db';
 import { expectApiError, fillSecret, loginWith, testPassword, waitPost } from './support';
 
 test.use({ trace: 'off', screenshot: 'off', video: 'off' });
@@ -119,6 +119,22 @@ test('[S-09] 새 비밀번호로 다시 로그인하면 변경 단계 없이 홈
   const m = await me();
   expect(m.pwChangeRequired).toBe(false);
   expect((await page.request.get('/api/v1/audit/events')).status()).toBe(200);
+});
+
+// 종료 정리(TP113-03): 이 파일이 바꾼 tdatmp 비밀번호를 afterAll 과 같은 정리 함수로 되돌리고, 다음 파일이 받을 상태가 시드와 같은지 본다.
+// 중간에 실패해도 afterAll(fixtures/scenario-db.ts)이 같은 정리를 한다.
+test('[S-09] 종료 정리: 시드로 되돌리면 tdatmp는 다시 임시 비밀번호 · 계정 지문이 시작 때와 같다(다음 파일이 받는 상태)', async () => {
+  const dirty = await readSeedState();
+  expect(dirty.accounts.tdatmp.pwTemp, '이 파일이 비밀번호를 바꿔 임시 상태가 풀렸다').toBe(false);
+  expect(dirty.fingerprint).not.toBe(seedState().fingerprint);
+  const clean = await restoreSeed();
+  expect(clean.fingerprint).toBe(seedState().fingerprint);
+  expect(clean.accounts.tdatmp).toEqual({ id: 'tdatmp', status: 'active', pwTemp: true, roles: ['da'] });
+  // 시드 임시 비밀번호로 다시 로그인하면 변경 단계 — 새 비밀번호는 거부
+  const back = await loginWith(page, account.id, testPassword());
+  expect(back.status()).toBe(200);
+  expect((await back.json()).pwChangeRequired).toBe(true);
+  expect((await loginWith(page, account.id, NEW_PW)).status()).toBe(401);
 });
 
 test('[S-09][BH-login-035] 변경 성공 뒤 다음 화면에 토스트 ‘비밀번호를 바꿨습니다’(목업 login.html 106줄 flash)', () => {
