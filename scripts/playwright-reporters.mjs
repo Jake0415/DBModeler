@@ -9,3 +9,12 @@ export function playwrightReporters(env = process.env) {
   if (env.NEODB_ALLURE_RESULTS) reporters.push(['allure-playwright', { resultsDir: env.NEODB_ALLURE_RESULTS }]);
   return reporters;
 }
+
+/**
+ * ci:e2e 실행(NEODB_CI_RUN = 실행 ID)일 때 webServer 마다 줄 고유 DB 접속 이름(TP101B-04) — PGAPPNAME = '<실행 ID>-<서버 이름>'.
+ * ci:e2e 가 /readyz 뒤 pg_stat_activity 에서 이 이름의 세션 DB 를 확인한다. ci:e2e 밖이면 undefined(설정 그대로).
+ * @param {Record<string, string | undefined>} env @param {string} name
+ */
+export function ciServerEnv(env, name) {
+  return env.NEODB_CI_RUN ? { PGAPPNAME: `${env.NEODB_CI_RUN}-${name}` } : undefined;
+}
