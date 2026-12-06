@@ -2,10 +2,14 @@
 // 이 worktree 의 Postgres(.env DATABASE_URL)에서 관리 DB(postgres) 세션 advisory lock 을 잡고 겨룬다.
 // 실제 시나리오 DB 의 키는 건드리지 않는다 — 시험마다 새 이름(‘<DB>__locktest_<임의>’)의 키를 쓴다(병렬로 도는 chromium-db 파일과 섞이지 않게).
 import { randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
 import pg from 'pg';
-import { acquireDbLock, adminUrl, PARALLEL_RESET, type DbLock } from './db-lock';
-import { databaseUrl, dbName } from './scenario-db';
+import { acquireDbLock, adminUrl, LOCK_LOST, PARALLEL_RESET, type DbLock } from './db-lock';
+import { databaseUrl, dbName, readSeedUnder, resetDbUnder, type SeedState } from './scenario-db';
+import { checkSeedAtEnd, TEARDOWN_BUSY } from './seed-teardown';
 
 const url = databaseUrl();
 const testDb = () => `${dbName(url)}__locktest_${randomUUID().slice(0, 8)}`;
@@ -62,4 +66,123 @@ test('[TP113-06][T-P1-13c] 풀면 다음 작업자가 바로 잡고, 키는 DB �
   await a.release();
   const c = await take(db, 'C', 500);
   expect(c.db).toBe(db);
+});
+
+// ── TP113-06 수정 4: 잠금 유실 뒤 계속 실행하지 않는다 ──
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const alive = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+async function terminate(pid: number): Promise<void> {
+  const admin = new pg.Client({ connectionString: adminUrl(url) });
+  await admin.connect();
+  try {
+    const ok = (await admin.query<{ ok: boolean }>('SELECT pg_terminate_backend($1) AS ok', [pid])).rows[0].ok;
+    expect(ok, '잠금 접속을 끊었다').toBe(true);
+  } finally {
+    await admin.end();
+  }
+}
+
+test('[TP113-06] 기존 작업자가 살아 있는데 잠금 접속이 끊기면 실행 중 명령은 중단되고 다음 DB 단계는 던지며, 두 번째 작업자가 잠금을 얻어 진행한다', async () => {
+  const db = testDb();
+  const first = await take(db, '첫 작업자');
+  const marker = join(tmpdir(), `neodb-locktest-${randomUUID()}.txt`);
+  // 실행 중인 초기화 명령(psql · docker exec 자리) — 3초 뒤 표시 파일을 쓰는 자식 프로세스
+  let childPid = 0;
+  const spawnedAt = Date.now();
+  const outcome = first
+    .run('초기화(시험용 명령)', process.execPath, ['-e', `setTimeout(() => require('fs').writeFileSync(${JSON.stringify(marker)}, 'ran'), 3000)`], {
+      onSpawn: (pid) => (childPid = pid),
+    })
+    .then(
+      () => '끝까지 실행',
+      (e: Error) => e,
+    );
+  await expect.poll(() => childPid, { timeout: 2_000 }).toBeGreaterThan(0);
+  await sleep(200);
+  await terminate(first.pid);
+  const t0 = Date.now();
+  const out = await outcome;
+  // 첫 작업자: 실행 중 명령이 잠금 유실로 중단된다(3초를 다 채우지 않는다)
+  expect(out, '실행 중 명령이 잠금 유실 오류로 끝난다').toBeInstanceOf(Error);
+  expect(String((out as Error).message)).toContain(LOCK_LOST);
+  expect(Date.now() - t0, '유실을 알자마자 중단').toBeLessThan(2_000);
+  await expect.poll(() => alive(childPid), { timeout: 2_000, message: '자식 프로세스가 죽었다' }).toBe(false);
+  await sleep(Math.max(0, spawnedAt + 3_500 - Date.now()));
+  expect(existsSync(marker), '중단된 명령은 표시 파일을 쓰지 못했다').toBe(false);
+  // 첫 작업자의 다음 DB 단계(restoreSeed · 지문 비교 자리)는 실행하지 않고 던진다
+  expect(first.lost, '유실 표시').toMatch(/./);
+  await expect(first.assertHeld('restoreSeed')).rejects.toThrow(LOCK_LOST);
+  const marker2 = `${marker}.2`;
+  await expect(first.run('지문 비교(시험용 명령)', process.execPath, ['-e', `require('fs').writeFileSync(${JSON.stringify(marker2)}, 'ran')`])).rejects.toThrow(LOCK_LOST);
+  expect(existsSync(marker2), '유실 뒤 다음 단계 명령은 시작하지 않는다').toBe(false);
+  // 두 번째 작업자: 잠금을 얻어 진행한다
+  const second = await take(db, '두 번째 작업자', 5_000);
+  await second.assertHeld('초기화');
+  expect(second.lost).toBeNull();
+  const r = await second.run('초기화(시험용 명령)', process.execPath, ['-e', 'process.stdout.write("ok")']);
+  expect(r.code).toBe(0);
+  expect(r.stdout).toBe('ok');
+});
+
+test('[TP113-06] 잠금이 살아 있으면 단계 확인(같은 잠금 접속의 pg_locks — 내 backend pid · 키)이 통과하고, 실패한 명령은 종료 코드를 돌려준다', async () => {
+  const db = testDb();
+  const l = await take(db, '작업자');
+  await l.assertHeld('초기화');
+  const r = await l.run('실패하는 명령', process.execPath, ['-e', 'process.stderr.write("bad"); process.exit(3)']);
+  expect(r.code).toBe(3);
+  expect(r.stderr).toBe('bad');
+  // 풀고 나면 내 잠금이 아니다 — 단계 확인이 던진다
+  await l.release();
+  await expect(l.assertHeld('restoreSeed')).rejects.toThrow(LOCK_LOST);
+});
+
+test('[TP113-06] 시나리오 fixture 의 DB 단계(초기화 · 지문 읽기)는 잠금을 잃었으면 DB 를 건드리기 전에 던진다', async () => {
+  const db = testDb();
+  const l = await take(db, '잃을 작업자');
+  await terminate(l.pid);
+  await expect.poll(() => l.lost, { timeout: 2_000 }).not.toBeNull();
+  await expect(resetDbUnder(l)).rejects.toThrow(LOCK_LOST);
+  await expect(readSeedUnder(l)).rejects.toThrow(LOCK_LOST);
+});
+
+// ── TP113-09: 실행 끝 시드 확인도 같은 DB 잠금을 잡고 읽는다 ──
+const fakeState = (fp: string): SeedState => ({ fingerprint: fp, accounts: {} });
+
+test('[TP113-09] 다른 실행이 잠금을 쥐고 있으면 실행 끝 확인은 짧게 기다린 뒤 ‘다른 실행이 사용 중 — 확인 못 함’으로 실패한다(통과로 세지 않음)', async () => {
+  const db = testDb();
+  await take(db, '다른 실행');
+  const reads: string[] = [];
+  const t0 = Date.now();
+  await expect(
+    checkSeedAtEnd({ url, db, tpl: `${db}_tpl`, waitMs: 400, read: async (u) => (reads.push(u), fakeState('x')) }),
+  ).rejects.toThrow(TEARDOWN_BUSY);
+  expect(Date.now() - t0, '짧게 기다린다').toBeLessThan(3_000);
+  expect(reads, '잠금 없이 DB 를 읽지 않는다').toEqual([]);
+});
+
+test('[TP113-09] 실행 끝 확인은 잠금을 쥔 채 대상 DB 와 TEMPLATE 지문을 읽어 비교하고, 같든 다르든 끝나면 푼다', async () => {
+  const db = testDb();
+  const tpl = `${db}_tpl`;
+  const heldDuringRead: boolean[] = [];
+  const reader = (fps: Record<string, string>) => async (u: string) => {
+    // 읽는 동안 다른 쪽은 그 DB 잠금을 못 잡는다
+    heldDuringRead.push(await take(db, '끼어드는 실행', 0).then(() => false, (e: Error) => e.message.includes(PARALLEL_RESET)));
+    return fakeState(fps[dbName(u)]);
+  };
+  await checkSeedAtEnd({ url, db, tpl, waitMs: 1_000, read: reader({ [db]: 'same', [tpl]: 'same' }) });
+  expect(heldDuringRead, '대상 DB · TEMPLATE 두 번 모두 잠금을 쥐고 읽었다').toEqual([true, true]);
+  const after = await take(db, '다음 실행', 0);
+  await after.release();
+  heldDuringRead.length = 0;
+  await expect(checkSeedAtEnd({ url, db, tpl, waitMs: 1_000, read: reader({ [db]: 'dirty', [tpl]: 'seed' }) })).rejects.toThrow(/TEMPLATE .* 과 다르다/);
+  expect(heldDuringRead).toEqual([true, true]);
+  const after2 = await take(db, '다음 실행', 0);
+  expect(after2.db).toBe(db);
 });

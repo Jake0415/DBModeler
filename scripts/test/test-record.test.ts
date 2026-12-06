@@ -1020,6 +1020,9 @@ describe('[TPF083-01] test:record 명령 — 통과 요약일 때만 종료 0(�
     roots.push(root);
     mkdirSync(join(root, 'scripts'));
     for (const f of SCRIPTS) writeFileSync(join(root, 'scripts', f), readFileSync(new URL(`../${f}`, import.meta.url)));
+    // test:record 진입점의 관문 실행 막기 규칙(TP113-08 — e2e/fixtures/e2e-guard-rules.mjs)
+    mkdirSync(join(root, 'e2e', 'fixtures'), { recursive: true });
+    writeFileSync(join(root, 'e2e', 'fixtures', 'e2e-guard-rules.mjs'), readFileSync(new URL('../../e2e/fixtures/e2e-guard-rules.mjs', import.meta.url)));
     const r = spawnSync(process.execPath, [join(root, 'scripts', 'test-record.mjs'), '--task', 'T-X-01', '--gate', 'G1', '--round', '1'], { cwd: root, encoding: 'utf8', env: { PATH: process.env.PATH ?? '' } });
     return { status: r.status, out: `${r.stdout}${r.stderr}`, files: outFiles(root) };
   };

@@ -1,9 +1,10 @@
 // 시나리오 DB 초기화 잠금 · 관문 실행 막기 단위 시험(TP113-06 · TP113-08 · T-P1-13c)
 // - e2e/fixtures/db-lock.ts: 잠금 키(DB 이름별 고정) · 관리 DB 주소 — 실제 Postgres 잠금 동작은 e2e/fixtures/db-lock.spec.ts(E2E — DB가 있는 실행)
-// - e2e/fixtures/e2e-guard.ts: 확인용 강제 실패 변수가 관문 실행(CI · ci:e2e · trace:test · test:record)에 들어오면 시작 전에 거부
-import { readFileSync } from 'node:fs';
+// - e2e/fixtures/e2e-guard.ts(규칙 e2e-guard-rules.mjs — scripts/test-record.mjs 도 같이 씀): 확인용 강제 실패 변수가 관문 실행(CI · ci:e2e · trace:test · test:record)에 들어오면 시작 전에 거부
+import { spawnSync } from 'node:child_process';
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { adminUrl, lockKey, PARALLEL_RESET } from '../../e2e/fixtures/db-lock';
 import { FAIL_VARS, gateRunProblems } from '../../e2e/fixtures/e2e-guard';
 
@@ -63,5 +64,43 @@ describe('[TP113-08] 확인용 강제 실패 변수는 관문 실행에서 시�
     const src = readFileSync(join(__dirname, '../../playwright.config.ts'), 'utf8');
     expect(src).toMatch(/gateRunProblems\(process\.env\)/);
     expect(src).not.toMatch(/NEODB_E2E_RUN/);
+  });
+});
+
+describe('[TP113-08] test:record 진입점도 확인용 강제 실패 변수가 있으면 기록을 쓰기 전에 거부', () => {
+  const ROOT = join(__dirname, '../..');
+  const OUT = join(ROOT, 'docs', 'impl', 'test-runs');
+  const listOut = () => (existsSync(OUT) ? readdirSync(OUT).sort() : []);
+  const readme = () => (existsSync(join(OUT, 'README.md')) ? readFileSync(join(OUT, 'README.md'), 'utf8') : null);
+  // npm 을 거치지 않은 직접 실행(npm_lifecycle_event 없음)도 막는다 — 부모 환경의 관문 표시는 지운다
+  const env = (extra: Record<string, string>) => {
+    const e: NodeJS.ProcessEnv = { ...process.env, ...extra };
+    for (const k of ['CI', 'NEODB_CI_RUN', 'NEODB_ALLURE_RESULTS', 'npm_lifecycle_event']) delete e[k];
+    return { ...e, ...extra };
+  };
+  const before = { files: [] as string[], readme: null as string | null };
+  beforeEach(() => {
+    before.files = listOut();
+    before.readme = readme();
+  });
+  afterEach(() => {
+    // 안전망: 거부되지 않아 기록이 생겼으면 지우고 목록을 되돌린다(시험은 이미 실패로 보고된다)
+    for (const f of listOut().filter((f) => !before.files.includes(f))) rmSync(join(OUT, f));
+    if (before.readme !== null && readme() !== before.readme) writeFileSync(join(OUT, 'README.md'), before.readme);
+  });
+  it.each([
+    ['기록(--task)', ['--task', 'TP113-08-guard', '--gate', 'G1', '--round', '1']],
+    ['목록(--index)', ['--index']],
+  ])('[TP113-08] %s — NEODB_E2E_FAIL_AT 가 있으면 종료 1 · e2e-guard 와 같은 문구 · 아무 파일도 쓰지 않는다', (_name, argv) => {
+    const r = spawnSync(process.execPath, [join(ROOT, 'scripts', 'test-record.mjs'), ...argv], {
+      cwd: ROOT,
+      env: env({ NEODB_E2E_FAIL_AT: 's13:역할을 빼고' }),
+      encoding: 'utf8',
+    });
+    expect(r.status, r.stdout + r.stderr).toBe(1);
+    expect(r.stderr).toMatch(/NEODB_E2E_FAIL_AT=s13:역할을 빼고 는 확인용 강제 실패 변수다 — 관문 실행\(test:record\)에서는 쓸 수 없다/);
+    expect(r.stdout).not.toMatch(/요약 만듦|목록 다시 만듦/);
+    expect(listOut()).toEqual(before.files);
+    expect(readme()).toBe(before.readme);
   });
 });

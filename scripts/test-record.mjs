@@ -11,11 +11,16 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { gateRunProblems } from '../e2e/fixtures/e2e-guard-rules.mjs';
 import { parseRecordArgs, recordLatestRun, renderIndex, VERDICT } from './test-record-lib.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const OUT = join(root, 'docs', 'impl', 'test-runs');
 const fail = (msg) => { console.error(`test:record 실패 — ${msg}`); process.exit(1); };
+
+// TP113-08: 확인용 강제 실패 변수(NEODB_E2E_FAIL_AT)가 있으면 기록 · 목록을 쓰기 전에 거부 — playwright.config.ts 와 같은 규칙(e2e/fixtures/e2e-guard-rules.mjs)
+const guard = gateRunProblems(process.env, { gate: 'test:record' });
+if (guard.length) fail(guard.join(' / '));
 
 let args;
 try { args = parseRecordArgs(process.argv.slice(2)); } catch (e) { fail(e.message); }

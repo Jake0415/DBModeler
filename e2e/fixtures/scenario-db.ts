@@ -6,6 +6,9 @@
 // - 확인용 강제 실패(로컬 확인 실행 전용 — 관문 실행은 playwright.config.ts 가 시작 전에 거부, ./e2e-guard.ts):
 //   NEODB_E2E_FAIL_AT=<파일 이름 일부>:<시험 제목 일부> — 그 시험이 끝난 뒤 afterEach 에서 일부러 실패시킨다(본문 정리 전에 끊긴 중간 실패).
 // - DB를 다시 만드는 시험은 playwright.config.ts 의 workers 1 프로젝트(chromium-db)에서만 돈다(T-P1-13c 요구 1 · 2).
+// - 잠금 유실(TP113-06 수정 4): 초기화 · 지문 읽기는 모두 잠금 아래(resetDbUnder · readSeedUnder)에서만 — 직전마다 잠금이 아직 내 것인지
+//   확인하고(./db-lock.ts assertHeld), 초기화 명령은 자식 프로세스(scripts/e2e-db-reset.mjs)로 돌려 실행 중 유실되면 프로세스 트리째 끝낸다.
+//   시험마다 시작 전(beforeEach)에도 확인한다 — 잃었으면 그 파일의 나머지 시험 · 종료 정리는 DB 를 건드리지 않고 실패한다.
 import { readFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { parseEnv } from 'node:util';
@@ -74,9 +77,18 @@ export function assertSeed(label: string, now: SeedState, seed: SeedState): void
   throw new Error(`${label}: 시드 계정 지문이 다르다(${now.fingerprint} ≠ 시드 ${seed.fingerprint}) — ${seedDiff(now, seed).join(' / ') || '계정 요약은 같고 지문만 다름'}`);
 }
 
-async function resetDb(): Promise<void> {
-  const { resetScenarioDb } = await import('../../scripts/e2e-db-reset-lib.mjs');
-  await resetScenarioDb();
+const RESET_SCRIPT = join(ROOT, 'scripts', 'e2e-db-reset.mjs');
+
+/** 잠금 아래에서 시나리오 DB 를 TEMPLATE 에서 다시 만든다 — 잠금을 잃었으면 DB 를 건드리기 전에 던지고, 실행 중에 잃으면 명령을 끝내고 던진다 */
+export async function resetDbUnder(l: DbLock): Promise<void> {
+  const r = await l.run('시나리오 DB 초기화(TEMPLATE 에서 다시 만들기)', process.execPath, [RESET_SCRIPT], { cwd: ROOT, env: process.env });
+  if (r.code !== 0) throw new Error(`시나리오 DB 초기화 실패(종료 코드 ${r.code}) — ${r.stderr.trim() || r.stdout.trim()}`);
+}
+
+/** 잠금 아래에서 시드 계정 상태를 읽는다(지문 비교 직전) — 잠금을 잃었으면 읽지 않고 던진다 */
+export async function readSeedUnder(l: DbLock, url = databaseUrl()): Promise<SeedState> {
+  await l.assertHeld('시드 계정 지문 읽기');
+  return readSeedState(url);
 }
 
 let seedAtStart: SeedState | null = null;
@@ -87,10 +99,16 @@ export const seedState = (): SeedState => {
   return seedAtStart;
 };
 
+const heldLock = (): DbLock => {
+  if (!lock) throw new Error('초기화 잠금 없이 DB 를 다시 만들지 않는다 — resetScenarioBeforeAll()을 먼저 등록한다');
+  return lock;
+};
+
 /** 시드 상태로 되돌리고(TEMPLATE에서 다시 만들기) 시작 때 지문과 같은지 확인한다 — 다르면 던진다. 종료 정리와 시나리오 본문이 같이 쓴다. */
 export async function restoreSeed(): Promise<SeedState> {
-  await resetDb();
-  const now = await readSeedState();
+  const l = heldLock();
+  await resetDbUnder(l);
+  const now = await readSeedUnder(l);
   assertSeed('시드로 되돌린 뒤', now, seedState());
   return now;
 }
@@ -101,8 +119,12 @@ export function resetScenarioBeforeAll(): void {
     seedAtStart = null;
     const url = databaseUrl();
     lock ??= await acquireDbLock({ url, db: dbName(url), owner: basename(info.file) });
-    await resetDb();
-    seedAtStart = await readSeedState();
+    await resetDbUnder(lock);
+    seedAtStart = await readSeedUnder(lock);
+  });
+
+  test.beforeEach('초기화 잠금이 아직 내 것인지(TP113-06)', async () => {
+    await heldLock().assertHeld('시험 시작');
   });
 
   const failAt = process.env.NEODB_E2E_FAIL_AT;
@@ -120,7 +142,7 @@ export function resetScenarioBeforeAll(): void {
       if (!seedAtStart) return; // 시작 초기화가 실패했다 — 그 오류가 이미 보고됐다
       await restoreSeed();
       // 되돌림과 따로: 이 파일이 다음 파일 · 실행 끝에 넘기는 DB 가 시드와 같은지 스스로 본다(다르면 afterAll 실패)
-      assertSeed('종료 정리(afterAll) 뒤 DB', await readSeedState(), seedAtStart);
+      assertSeed('종료 정리(afterAll) 뒤 DB', await readSeedUnder(heldLock()), seedAtStart);
     } finally {
       const l = lock;
       lock = null;
