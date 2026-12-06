@@ -1,0 +1,60 @@
+{
+ "schema": 2,
+ "file": "20261206-1418_T-P1-18b_수정2",
+ "run": "2026-12-06T05-18-24-609Z",
+ "at": "2026-12-06T05:18:24.611Z",
+ "finishedAt": "2026-12-06T05:22:12.042Z",
+ "durationSec": 227.4,
+ "commit": "e00d0b2955aab92c40bc2713939521df4be96847",
+ "dirty": false,
+ "changedDuringRun": true,
+ "inputsHash": "f6e499f1096af6e5c85d8386e1edf4d071653f924b4d9266425d46e9741cff40",
+ "gate": "G1",
+ "task": "T-P1-18b",
+ "phase": null,
+ "round": "2",
+ "model": "claude-opus-5-5 · medium",
+ "verdict": "실패",
+ "totals": {
+  "passed": 2371,
+  "failed": 0,
+  "skipped": 75,
+  "notRun": 0,
+  "flaky": 0
+ },
+ "runners": {
+  "vitest": {
+   "exitCode": 0,
+   "result": true,
+   "passed": 2094,
+   "failed": 0,
+   "skipped": 0,
+   "notRun": 0,
+   "flaky": 0
+  },
+  "integration": {
+   "exitCode": 0,
+   "result": true,
+   "passed": 220,
+   "failed": 0,
+   "skipped": 0,
+   "notRun": 0,
+   "flaky": 0
+  },
+  "playwright": {
+   "exitCode": 0,
+   "result": true,
+   "passed": 57,
+   "failed": 0,
+   "skipped": 75,
+   "notRun": 0,
+   "flaky": 0
+  }
+ },
+ "failures": [],
+ "flakyAttempts": [],
+ "problems": [
+  "건너뛴 시험 75",
+  "실행 중 입력 · 커밋 변경(changedDuringRun)"
+ ]
+}
