@@ -67,6 +67,7 @@
 - 조정자는 **단계 시작**에 `npm run trace:check -- --phase Pn --gate start`(전부 배정), **단계 끝**에 `npm run trace:test` → `npm run trace:check -- --phase Pn --gate end --report`(전부 통과)를 통과해야 넘어간다.
 - 현황: `docs/impl/trace/coverage.md`(단계 끝마다 갱신).
 - **E2E DB 초기화(T-P1-11c)**: worktree 시드(`worktree-env.ps1 -Seed -TestAccounts`) 뒤 `npm run e2e:db:reset -- --snapshot` 한 번 → 시나리오 · 권한 감사마다 `npm run e2e:db:reset`(fixture는 `scripts/e2e-db-reset-lib.mjs`의 `resetScenarioDb()`). 시드 · 마이그레이션을 다시 하면 `--snapshot`도 다시. main 관문은 `e2e:db:prepare`가 `neodb_gate_tpl`을 만들므로 `--snapshot` 없이 `npm run e2e:db:reset`(main 브랜치의 기본 체크아웃에서만). 종료 0 성공 · 2 거부(아무것도 안 바꿈) · 1 실행 실패.
+- **E2E 일괄 실행(T-P1-01b — `npm run ci:e2e [-- --phase Pn]`)**: G3 묶음 통합 · G6 main 관문에서 `npm run ci` 다음에 실행한다(단계 끝 관문은 그 단계를 넘긴다, 기본 P1). 시작 전에 `.env`와 환경 변수의 두 DB 주소를 **각각** 기대 DB(worktree = 배정 DB, main = `neodb_gate`)와 대조하고 `current_database()`로 실제 접속을 확인하며, E2E 중 서버 접속 DB를 `pg_stat_activity`(PGAPPNAME)로 확인한다. 판정은 시험마다 — 실패 · `test.fail` · skip · fixme 0(배정 단계가 뒤인 MS fixme만 예외, 목록 보고) · 설정 프로젝트마다 실행 > 0. 서버는 Playwright webServer가 내리고, 남은 점유는 이번 실행 자손만 끄며 남의 프로세스는 보고만 한다. 결과: `playwright-report/ci-e2e.json`(가린 판). 이 체크아웃의 `API_PORT` · `WEB_PORT`에 서버가 떠 있으면 실패하니 먼저 끈다. main에서는 내부에서 `e2e:db:prepare`를 실행한다.
 
 ## 4. 사람이 보는 것
 - **[progress.md](progress.md) 맨 위 ‘확인 필요’** — 자체 결정 · 보류. ‘응답’ 칸에 확인 / 뒤집기 / 방향 제시를 적고 조정자에게 “확인 필요 응답 반영하고 계속해”.

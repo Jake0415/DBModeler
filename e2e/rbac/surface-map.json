@@ -1,0 +1,68 @@
+{
+  "perms": {
+    "model.view": { "surface": null, "phase": "P2" },
+    "model.edit": { "surface": null, "phase": "P2" },
+    "area.create": { "surface": null, "phase": "P2" },
+    "area.info": { "surface": null, "phase": "P2" },
+    "area.manage": { "surface": null, "phase": "P2" },
+    "model.submit": { "surface": null, "phase": "P2" },
+    "out.export": { "surface": null, "phase": "P2" },
+    "dbcat.view": { "surface": null, "phase": "P5" },
+    "dbcat.collect": { "surface": null, "phase": "P5" },
+    "dbcat.source": { "surface": null, "phase": "P5" },
+    "dict.view": { "surface": null, "phase": "P2" },
+    "dict.request": { "surface": null, "phase": "P2" },
+    "cand.decide": { "surface": null, "phase": "P3" },
+    "dict.publish": { "surface": null, "phase": "P3" },
+    "dict.purge": { "surface": null, "phase": "P3" },
+    "dict.group": { "surface": null, "phase": "P3" },
+    "dict.common": { "surface": null, "phase": "P3" },
+    "excel.viewall": { "surface": null, "phase": "P3" },
+    "type.std": { "surface": null, "phase": "P2" },
+    "type.add": { "surface": null, "phase": "P2" },
+    "type.map": { "surface": null, "phase": "P2" },
+    "type.request": { "surface": null, "phase": "P3" },
+    "appr.da": { "surface": null, "phase": "P2" },
+    "appr.biz": { "surface": null, "phase": "P2" },
+    "appr.final": { "surface": null, "phase": "P2" },
+    "appr.viewall": { "surface": null, "phase": "P2" },
+    "admin.confirm": { "surface": null, "phase": "P4" },
+    "audit.view": {
+      "phase": "P1",
+      "surface": {
+        "api": { "method": "GET", "path": "/api/v1/audit/events" },
+        "screen": {
+          "path": "/audit",
+          "role": "heading",
+          "name": "감사 로그",
+          "entry": { "path": "/", "role": "link", "name": "감사 로그" },
+          "roleDeniedPage": { "heading": "이 화면을 볼 권한이 없습니다", "reason": "역할이 필요합니다" }
+        }
+      }
+    },
+    "settings": { "surface": null, "phase": "P2" },
+    "rules.edit": { "surface": null, "phase": "P3" },
+    "users": {
+      "phase": "P1",
+      "surface": {
+        "api": { "method": "GET", "path": "/api/v1/users" },
+        "screen": {
+          "path": "/settings#users",
+          "role": "tab",
+          "name": "사용자 · 역할",
+          "roleDeniedPage": { "heading": "이 화면을 볼 권한이 없습니다", "reason": "Admin 역할이 필요합니다" }
+        }
+      }
+    }
+  },
+  "acts": {
+    "da:model:ERP:req=tmod": { "surface": null, "phase": "P2" },
+    "da:model:ERP:req=tmulti": { "surface": null, "phase": "P2" },
+    "da:model:ERP:req=tmulti:selfOff": { "surface": null, "phase": "P2" },
+    "final:model:ERP:req=tmod,da=tda": { "surface": null, "phase": "P2" },
+    "final:dict:req=town2,da=tda": { "surface": null, "phase": "P2" },
+    "biz:model:ERP:req=tmod,da=tda": { "surface": null, "phase": "P2" },
+    "biz:model:RQMS:req=tmodin,da=tda2": { "surface": null, "phase": "P2" },
+    "final:model:RQMS:req=tmodin,da=tda2": { "surface": null, "phase": "P2" }
+  }
+}

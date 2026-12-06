@@ -27,7 +27,7 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
-import { exemptStatus, gateVerdict, inputsHash, mockupExemptRows, NON_PASSING, PHASES, pIdx, root, runFactFiles, runFactProblems, scanTestFiles, TAG, taskIds, testOutcomes, untaggedNonPassing } from './trace-lib.mjs';
+import { exemptStatus, gateVerdict, inputsHash, isAssignedRow, mockupExemptRows, NON_PASSING, PHASES, pIdx, root, runFactFiles, runFactProblems, scanTestFiles, TAG, taskIds, testOutcomes, untaggedNonPassing } from './trace-lib.mjs';
 import { metaRunnerProblems, RUN_FACT_FILES } from './trace-runner.mjs';
 import { mergeTaskFiles, TASK_FILE } from './vitest-task-reporter.mjs';
 
@@ -147,7 +147,7 @@ const statusOf = (r) => {
   if (r.phase && taskProblem(r)) return 'bad-task'; // 제외 행도 단계 · 작업이 있으면 검사
   if (r.phase && !(r.tasks?.length)) return 'unassigned'; // 단계가 있으면 제외 행도 실제 작업 ID 가 있어야 한다
   if (r.verify === 'exempt' || r.verify === 'exempt-no-decision') return exemptStatus(r);
-  if (!r.phase || pIdx(r.phase) < 1 || !(r.tasks?.length)) return 'unassigned';
+  if (!isAssignedRow(r)) return 'unassigned';
   if (!staticTags.has(r.id)) return 'no-test';
   const tagged = [...staticTags.get(r.id)];
   const taggedE2e = tagged.filter((f) => f.startsWith('e2e/'));

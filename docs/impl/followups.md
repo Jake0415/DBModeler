@@ -237,5 +237,8 @@
 | F-231 | T-P1-19 재리뷰 1 TP119-08 | 2026-12-04 재리뷰(Codex) | 중간(보안) | infra/nginx/nginx.conf:56 | limit_req 공유 영역 포화 시 기존 IP 상태 퇴거 → 설계 03 §4 ‘60초당 10회’ 상한이 깨질 수 있음 | 운영 리허설 T-P1-15 · 인프라 문서: 상한이 성립하는 영역 용량 조건 명시 · 포화 감시(필요하면 api 쪽 계정별 잠금과 함께 판단) | 열림 |
 | F-232 | T-P1-09 재리뷰 4 TP109-20 | 2026-12-04 재리뷰(Codex) · D-012 | 중간(보안) | apps/web/src/pages/settings/useUsers.ts:45 · SettingsPage.tsx:72 · UserPanel.tsx:165 | 목록 401 수신 뒤 보관소 폐기가 렌더 반영 뒤라, 그 사이 도착한 등록 성공(같은 관리자 · 유효 세션에서 보낸 요청)이 알림 · 목록 캐시 · 창에 다음 목록 응답까지 반영될 수 있음 | 다음 설정 · 계정 FE 작업: 쿼리 오류 콜백에서 세션 오류 즉시 폐기 + 시험 | 열림 |
 | F-233 | T-P1-01b 구현 보고 | 2026-12-04 구현 보고 | 낮음(도구) | scripts/trace-test.mjs(실행 중 변경 감시) | 앞 실행이 남긴 test-results/<한글 이름> 폴더를 Playwright가 지우면 changedDuringRun=true로 잡혀 첫 test:record 판정 실패(test-results/는 .gitignore 대상인데 git check-ignore가 한글 경로를 판정 못 함 — core.quotepath 의심). 산출물 정리 뒤 재실행하면 통과 | 다음 계약 작업: 감시 대상에서 무시 경로를 -z · quotepath 끔으로 판정 + 한글 경로 시험 | 열림 |
+| F-234 | T-P1-01b 재리뷰 2 TP101B-09 | 2026-12-06 재리뷰(Codex) | 중간 | scripts/ci-e2e-lib.mjs(정리 단계) | 이번 실행 자손 종료에 쓰는 taskkill의 종료 코드를 확인하지 않아 종료 실패가 ‘정리됨’으로 보고될 수 있다. 종료 코드 · 남은 점유 재확인으로 판정. | 열림 |
+| F-235 | T-P1-01b 재리뷰 2 TP101B-10 | 2026-12-06 재리뷰(Codex) | 중간 | scripts/trace-check.mjs isAssignedRow | 작업 목록(01-task-list)에 없는 작업 ID도 ‘배정됨’으로 허용한다. 등록된 작업 ID만 허용하도록. | 열림 |
+| F-236 | T-P1-01b 수정 2(ab98628 가져오기 빠짐) | 2026-12-06 조정자 | 낮음(도구) | scripts/trace-check.mjs | 가져오기가 빠져도 단위 시험이 못 잡았다 — trace-check를 실제로 실행하는 시험(작은 표본 requirements로 --gate start · end)을 추가. | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
