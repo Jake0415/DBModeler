@@ -39,6 +39,8 @@ export default defineConfig({
   testDir: 'e2e',
   testMatch: '**/*.spec.ts',
   testIgnore: baseIgnore,
+  // D-014 통합 확인: 프로젝트 분리만으로 1회차 ci:e2e 에 전역 오류가 나서(조정자 지시) 전역도 차례로 실행 — chromium 시험이 chromium-db 초기화(DROP/CREATE)와 겹치지 않게
+  workers: 1,
   forbidOnly: true,
   // 실행 끝 시드 확인(TP113-03): 모든 작업자가 끝난 뒤 시나리오 DB 가 TEMPLATE(시드)과 같은지 — 다르면 전역 오류(결과 JSON errors · ci:e2e ‘전역 오류’)
   globalTeardown: './e2e/fixtures/seed-teardown.ts',
