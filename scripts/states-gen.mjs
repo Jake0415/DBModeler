@@ -27,7 +27,7 @@ const screens = {
   uploads: ['업로드 이력', [['전체'], ['UP-2026-0007']]],
   candidates: ['후보 큐', [['상태는 연결된 결재 문서를 따릅니다'], ['상태는 연결된 결재 문서를 따릅니다']]],
   approvals: ['결재함', [['대기함'], ['REQ-2026-0016'], ['REQ-2026-0011'], ['REQ-2026-0010', '최종 승인'], ['REQ-2026-0007', '완료']]],
-  'db-catalog': ['DB 카탈로그', [['추출 SQL 내려받기'], ['수집 이력'], ['테이블 · 컬럼'], ['수집 원천 관리'], ['테이블 · 컬럼'], ['아직 수집한 판이 없습니다'], ['모델 비교', '확정본'], ['모델 비교', '작업본', '다름만'], ['표준 준수']]],
+  'db-catalog': ['DB 카탈로그', [[['button', '추출 SQL 내려받기']], [], [], ['수집 원천 관리'], [], [], ['모델 비교', '확정본'], ['모델 비교', '작업본', '다름만'], []]],
   system: ['요구사항관리', [['업무 영역']]],
   model: ['업무 영역 요약', [['인사관리', '모델 검증'], ['리스크', '검토 중'], ['확정본'], ['조회 전용']]],
   standardize: ['표준 맞추기', [['인사관리'], ['예외만'], ['가져오기'], ['대상 없음']]],
@@ -42,9 +42,9 @@ const screens = {
   mypage: ['마이페이지', [['계정'], ['신청번호'], ['알림 받기']]],
   login: ['로그인', [['ID와 비밀번호를 입력하세요.'], ['세션이 만료됐습니다.'], ['SSO']]],
   error: ['', [
-    ['403 · 권한 없음', 'Admin', '역할 변경 요청'], ['404 · 찾을 수 없음', '검색으로 찾기'],
-    ['500 · 일시적인 오류', '다시 시도'], ['점검 중', '다시 시도'], ['공동 편집 중이던 업무 영역'],
-    ['세션 만료', '다시 로그인하고 이어서 작업'], ['500 · 일시적인 오류', '오류 ID:', '오류 ID 복사'],
+    ['403 · 권한 없음', 'Admin'], ['404 · 찾을 수 없음', ['button', '검색으로 찾기'], ['button', '이전 화면']],
+    ['500 · 일시적인 오류'], ['점검 중', ['button', '다시 시도']], ['공동 편집 중이던 업무 영역'],
+    ['세션 만료'], ['500 · 일시적인 오류', '오류 ID:', '오류 ID 복사'],
   ]],
 };
 
@@ -55,7 +55,7 @@ const errorHeadings = [
 ];
 
 // 이름은 목업 액션, ID는 docs/impl/rbac-matrix.md의 권한이다.
-const actions = {
+export const actions = {
   dictionary: [['dict.request', '등록 신청'], ['dict.publish', '제정차수 공표']],
   'dict-history': [['dict.publish', '공표']],
   'domain-groups': [['dict.group', '도메인 그룹 추가']],
@@ -63,11 +63,37 @@ const actions = {
   datatypes: [['type.add', '타입 등록'], ['type.request', '타입 추가 요청']],
   'std-common': [['dict.common', '코드값 보완']],
   candidates: [['cand.decide', '반려']],
-  'db-catalog': [['dbcat.collect', '추출 SQL 내려받기', 'system'], ['dbcat.source', '원천 관리']],
+  'db-catalog': [['dbcat.collect', '추출 SQL 내려받기', 'system'], ['dbcat.collect', '파일 고르기', 'system'], ['dbcat.source', '원천 관리']],
   system: [['area.create', '새 업무 영역', 'system'], ['area.manage', '사용 중지 · 삭제']],
   model: [['model.edit', '모델 편집', 'system'], ['model.submit', '모델 확정 신청', 'system']],
   standardize: [['model.edit', '표준 맞추기 적용', 'system']],
-  settings: [['settings', '사용자 등록'], ['settings', '시스템 등록']],
+  settings: [['users', '사용자 등록'], ['settings', '시스템 등록']],
+};
+
+// db-catalog.html의 탭 ID 대신 접근성 이름과 각 패널의 고유 열/동작을 사용한다.
+const catalogPanels = {
+  '수집': 'DBA가 실행해 CSV 3개로 저장',
+  '수집 이력': ['columnheader', '수집 시각'],
+  '테이블 · 컬럼': ['columnheader', '행 수(추정)'],
+  '모델 비교': ['columnheader', '다른 항목 · 사유'],
+  '표준 준수': ['columnheader', '표준 용어 · 도메인 타입'],
+};
+
+const f238 = 'F-238 결정 대기 — 두 업무 영역 계정 필요';
+const stateOptions = {
+  'MS-db-catalog-1': { setup: 'catalog-with-snapshot', history: ['button', '테이블 보기'] },
+  'MS-db-catalog-2': { tab: '수집 이력' },
+  'MS-db-catalog-3': { tab: '테이블 · 컬럼' },
+  'MS-db-catalog-5': { tab: '수집' },
+  'MS-db-catalog-6': { setup: 'catalog-without-snapshot', history: '아직 수집한 판이 없습니다' },
+  'MS-db-catalog-9': { tab: '표준 준수' },
+  'MS-term-wizard-1': { distinctBy: { 'MS-term-wizard-2': f238 }, fixme: f238 },
+  'MS-term-wizard-2': { fixme: f238 },
+  'MS-error-1': { links: [['역할 변경 요청', `/mypage?${new URLSearchParams({ req: 'Admin', what: '설정' })}#profile`], ['홈으로', '/']] },
+  'MS-error-2': { links: [['홈으로', '/']] },
+  'MS-error-3': { links: [['다시 시도', '/']] },
+  'MS-error-5': { links: [['다시 로그인', '/login']] },
+  'MS-error-6': { links: [['다시 로그인하고 이어서 작업', `/login?${new URLSearchParams({ expired: '1', from: '/model?area=rq' })}`]] },
 };
 
 const entry = {
@@ -96,7 +122,7 @@ function appUrl(mockUrl, account, equivalent) {
   return `${path}${url.search}${url.hash}`;
 }
 
-export function renderStateSpec(row, accounts, baseline) {
+export function stateCases(row, accounts, baseline) {
   const screen = row.screen.slice(0, -5);
   const ordinal = Number(row.id.split('-').at(-1));
   const [screenHeading, states] = screens[screen];
@@ -111,17 +137,37 @@ export function renderStateSpec(row, accounts, baseline) {
     ?? (url.searchParams.get('area') === 'e_hr' || url.searchParams.get('area') === 'risk' ? 'ERP' : 'RQMS');
   const checks = states[ordinal - 1];
   if (!checks) throw new Error(`상태 확인 요소 미등록: ${row.id}`);
+  const { tab, setup, history, links } = stateOptions[row.id] ?? {};
 
-  return [...accounts].sort().map((account) => {
-    const title = JSON.stringify(`[${row.id}] ${row.title} @${account}`);
-    const data = JSON.stringify({
-      account, anonymous, url: appUrl(row.url, account, equivalent), baseline,
-      heading, accountHeading: screen === 'mypage', checks, error: screen === 'error' || forbidden, forbidden,
-      login: screen === 'login', entry: entry[row.id] ?? [], actions: actions[screen] ?? [], system,
-    });
+  return [...accounts].sort().map((account) => ({
+    account, anonymous, url: appUrl(row.url, account, equivalent), baseline,
+    heading, accountHeading: screen === 'mypage', checks, error: screen === 'error' || forbidden, forbidden,
+    login: screen === 'login', entry: entry[row.id] ?? [], actions: actions[screen] ?? [], system,
+    tab, panel: tab && catalogPanels[tab], otherPanels: tab && Object.entries(catalogPanels)
+      .filter(([name]) => name !== tab).map(([, check]) => check), setup, history, links,
+  }));
+}
+
+export function renderStateSpec(row, accounts, baseline, seen = new Map()) {
+  return stateCases(row, accounts, baseline).map((state) => {
+    const { baseline: _image, checks, ...conditions } = state;
+    const url = new URL(conditions.url, 'http://localhost');
+    url.searchParams.sort();
+    const signature = JSON.stringify({ ...conditions, url: url.href, checks: checks.map((check) => JSON.stringify(check)).sort() });
+    const peers = seen.get(signature) ?? [];
+    for (const peer of peers) {
+      if (!stateOptions[row.id]?.distinctBy?.[peer] && !stateOptions[peer]?.distinctBy?.[row.id]) {
+        throw new Error(`상태 겹침: ${peer} · ${row.id} @${state.account}`);
+      }
+    }
+    seen.set(signature, [...peers, row.id]);
+
+    const title = JSON.stringify(`[${row.id}] ${row.title} @${state.account}`);
+    const data = JSON.stringify(state);
     const body = `async ({ accountAuth, baseURL, browser, page }, info) => verifyState({ accountAuth, baseURL, browser, page }, info, ${data})`;
-    if (row.phase === 'P1') return `test(${title}, ${body});`;
-    const reason = `${row.phase} 배정 · ${row.tasks.join(' · ')}`;
+    const fixme = stateOptions[row.id]?.fixme;
+    if (row.phase === 'P1' && !fixme) return `test(${title}, ${body});`;
+    const reason = [`${row.phase} 배정`, ...row.tasks, fixme].filter(Boolean).join(' · ');
     return `test.fixme(${title}, { annotation: { type: 'fixme', description: ${JSON.stringify(reason)} } }, ${body});`;
   }).join('\n');
 }
@@ -130,6 +176,7 @@ export function generateStates(rows, manifest, roles) {
   const states = rows.filter((row) => row.kind === 'MS');
   const count = manifest.screens.reduce((total, screen) => total + screen.states.length, 0);
   if (states.length !== count || Object.keys(roles).length !== count) throw new Error('MS · 목업 상태 · 기대 계정의 수가 다릅니다.');
+  const seen = new Map();
   const declarations = states.map((row) => {
     const screen = manifest.screens.find(({ file }) => file === row.screen);
     const ordinal = Number(row.id.split('-').at(-1));
@@ -139,7 +186,7 @@ export function generateStates(rows, manifest, roles) {
     }
     const accounts = roles[row.id];
     if (!accounts?.length || new Set(accounts).size !== accounts.length) throw new Error(`기대 계정 확인 필요: ${row.id}`);
-    return renderStateSpec(row, accounts, `${row.screen.slice(0, -5)}__s${ordinal}`);
+    return renderStateSpec(row, accounts, `${row.screen.slice(0, -5)}__s${ordinal}`, seen);
   });
   return [
     '// 자동 생성. npm run e2e:states:gen',

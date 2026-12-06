@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { generateStates, renderStateSpec } from '../states-gen.mjs';
+import { PERMS } from '../../packages/rules/src/perms';
+import { actions, generateStates, renderStateSpec, stateCases } from '../states-gen.mjs';
 import { testDecls } from '../trace-lib.mjs';
 
 const state = {
@@ -13,6 +14,51 @@ const state = {
 };
 
 describe('목업 상태 시험 생성', () => {
+  it('[TP116-02] 실제 실행 조건이 같은 상태 쌍은 근거가 없으면 생성하지 않는다', () => {
+    const first = { ...state, kind: 'MS' };
+    const second = { ...first, id: 'MS-login-01' };
+    const entry = { url: first.url, label: '처음 로그인' };
+    const manifest = { screens: [{ file: first.screen, name: '로그인', states: [entry, entry] }] };
+    expect(() => generateStates([first, second], manifest, { [first.id]: ['tmulti'], [second.id]: ['tmulti'] }))
+      .toThrow(/겹침.*MS-login-1.*MS-login-01/);
+  });
+
+  it('[TP116-02] ERP 카탈로그의 두 상태는 판 준비와 이력 단언이 다르다', () => {
+    const catalog = { ...state, screen: 'db-catalog.html' };
+    const [withSnapshot] = stateCases({ ...catalog, id: 'MS-db-catalog-1', url: 'db-catalog.html?system=RQMS' }, ['tmulti']);
+    const [withoutSnapshot] = stateCases({ ...catalog, id: 'MS-db-catalog-6', url: 'db-catalog.html?system=ERP' }, ['tmulti']);
+    expect(withSnapshot).toMatchObject({ url: '/db-catalog?system=ERP', setup: 'catalog-with-snapshot', history: ['button', '테이블 보기'] });
+    expect(withoutSnapshot).toMatchObject({ url: '/db-catalog?system=ERP', setup: 'catalog-without-snapshot', history: '아직 수집한 판이 없습니다' });
+  });
+
+  it('[TP116-02] F-238 대상 상태는 대기 근거와 배정 단계를 함께 기록한다', () => {
+    for (const ordinal of [1, 2]) {
+      const source = renderStateSpec({ ...state, id: `MS-term-wizard-${ordinal}`, screen: 'term-wizard.html',
+        url: 'term-wizard.html?area=e_hr', phase: 'P2', tasks: ['T-P1-16'] }, ['tmulti']);
+      expect(source).toContain('test.fixme(');
+      expect(source).toContain('P2 배정 · T-P1-16 · F-238 결정 대기 — 두 업무 영역 계정 필요');
+    }
+  });
+
+  it('[TP116-03] 동작 대응표는 실제 PERMS ID와 목업 동작을 연결한다', () => {
+    const source = renderStateSpec({ ...state, id: 'MS-db-catalog-5', screen: 'db-catalog.html', url: 'db-catalog.html' }, ['town']);
+    expect(source).toContain(JSON.stringify(['dbcat.collect', '파일 고르기', 'system']));
+    const ids = new Set(PERMS.map(({ id }) => id));
+    for (const controls of Object.values(actions)) {
+      for (const [id] of controls as [typeof PERMS[number]['id'], string][]) expect(ids.has(id), id).toBe(true);
+    }
+    expect(actions['db-catalog']).toContainEqual(['dbcat.collect', '파일 고르기', 'system']);
+    expect(actions.settings).toContainEqual(['users', '사용자 등록']);
+  });
+
+  it.each([
+    [2, '수집 이력', '수집 시각'], [3, '테이블 · 컬럼', '행 수(추정)'], [9, '표준 준수', '표준 용어 · 도메인 타입'],
+  ])('[TP116-01] MS-db-catalog-%i에 선택 탭과 패널 고유 요소를 생성한다', (ordinal, tab, element) => {
+    const source = renderStateSpec({ ...state, id: `MS-db-catalog-${ordinal}`, screen: 'db-catalog.html', url: 'db-catalog.html' }, ['tmulti']);
+    expect(source).toContain(`"tab":${JSON.stringify(tab)}`);
+    expect(source).toContain(`"panel":${JSON.stringify(['columnheader', element])}`);
+    expect(source).toContain('"otherPanels":');
+  });
   it('상태와 계정마다 추적 가능한 제목으로 활성 시험을 만든다', () => {
     const source = renderStateSpec(state, ['tadm', 'tmulti']);
 

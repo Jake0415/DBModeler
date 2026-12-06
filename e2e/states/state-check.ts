@@ -1,14 +1,18 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { expect, type Browser, type BrowserContext, type Page, type Response, type TestInfo } from '@playwright/test';
+import { expect, type Browser, type BrowserContext, type Locator, type Page, type Response, type TestInfo } from '@playwright/test';
 import { TEST_ACCOUNTS, type TestAccount } from '../../packages/domain/src/test-accounts';
 import { test } from '../fixtures/account-auth';
 import matrix from '../rbac/perm-matrix.json';
+import { prepareCatalogSnapshot, prepareCatalogSource, type CatalogSetup } from './catalog-setup';
 
 export { test };
 
 // 공통 로그인 fixture가 비밀번호를 입력하는 과정은 첨부에 담지 않는다.
 test.use({ trace: 'off', screenshot: 'off', video: 'off', viewport: { width: 1920, height: 1080 } });
+
+type Check = string | readonly [role: Parameters<Page['getByRole']>[0], name: string];
+type Link = [name: string, href: string];
 
 type State = {
   account: string;
@@ -17,13 +21,19 @@ type State = {
   baseline: string;
   heading: string;
   accountHeading: boolean;
-  checks: (string | [role: Parameters<Page['getByRole']>[0], name: string])[];
+  checks: Check[];
   error: boolean;
   forbidden: boolean;
   login: boolean;
   entry: string[];
   actions: [permission: string, name: string, scope?: 'system'][];
   system: string;
+  tab?: string;
+  panel?: Check;
+  otherPanels?: Check[];
+  setup?: CatalogSetup;
+  history?: Check;
+  links?: Link[];
 };
 
 type Fixtures = {
@@ -33,7 +43,30 @@ type Fixtures = {
   accountAuth: { login: (account: TestAccount) => Promise<Response> };
 };
 
-async function checkControls(page: Page, state: State) {
+function locate(target: Page | Locator, check: Check) {
+  return typeof check === 'string'
+    ? target.getByText(check) : target.getByRole(check[0], { name: check[1], exact: true });
+}
+
+export async function checkCatalogTab(page: Page, tab: string, panel: Check, otherPanels: Check[]) {
+  const name = tab === '수집 이력' ? /^수집 이력(?: \d+)?$/ : tab;
+  await expect(page.getByRole('tab', { name, exact: true, selected: true }), `${tab} 탭 선택`).toBeVisible();
+  await expect(page.getByRole('tab', { selected: true })).toHaveCount(1);
+  await expect(locate(page.getByRole('tabpanel'), panel), `${tab} 패널의 ${panel}`).toBeVisible();
+  for (const other of otherPanels) {
+    await expect(locate(page, other).filter({ visible: true }), `다른 탭 요소 ${other}`).toHaveCount(0);
+  }
+}
+
+export async function checkLinks(page: Page, links: Link[]) {
+  for (const [name, href] of links) {
+    const link = page.getByRole('link', { name, exact: true });
+    await expect(link).toBeVisible();
+    await expect(link).toHaveAttribute('href', href);
+  }
+}
+
+export async function checkControls(page: Page, state: Pick<State, 'account' | 'actions' | 'system'>) {
   for (const [perm, name, scope] of state.actions) {
     const target = scope === 'system' ? `sys:${state.system}` : '-';
     const cell = matrix.perms.find((row) => row.account === state.account && row.perm === perm && row.target === target);
@@ -57,7 +90,7 @@ async function checkControls(page: Page, state: State) {
   }
 }
 
-async function screenshotDifference(page: Page, info: TestInfo, name: string) {
+export async function screenshotDifference(page: Page, info: TestInfo, name: string) {
   const directory = resolve(__dirname, '../baseline/mockups');
   const indexFile = resolve(directory, 'index.json');
   const index: { name: string; dupOf?: string }[] = existsSync(indexFile)
@@ -113,6 +146,14 @@ async function screenshotDifference(page: Page, info: TestInfo, name: string) {
 export async function verifyState({ accountAuth, baseURL, browser, page }: Fixtures, info: TestInfo, state: State) {
   const account = TEST_ACCOUNTS.find(({ id }) => id === state.account);
   if (!account) throw new Error(`등록되지 않은 시험 계정: ${state.account}`);
+  let url = state.url;
+  if (state.setup) {
+    const admin = TEST_ACCOUNTS.find(({ id }) => id === 'tadm')!;
+    expect((await accountAuth.login(admin)).status(), '원천 준비 관리자 세션').toBe(200);
+    const source = await prepareCatalogSource(page, url, state.setup);
+    await page.context().clearCookies();
+    url = `${url}&src=${encodeURIComponent(source)}`;
+  }
   let storageState: Awaited<ReturnType<BrowserContext['storageState']>> = { cookies: [], origins: [] };
   if (!state.anonymous) {
     const response = await accountAuth.login(account);
@@ -126,27 +167,39 @@ export async function verifyState({ accountAuth, baseURL, browser, page }: Fixtu
     statePage.on('console', (message) => { if (message.type() === 'error') consoleErrors.push(message.text()); });
     statePage.on('pageerror', (error) => consoleErrors.push(error.message));
     try {
-      const response = await statePage.goto(state.url);
-      expect(response?.ok(), state.url).toBe(true);
+      const response = await statePage.goto(url);
+      expect(response?.ok(), url).toBe(true);
       if (state.error) await expect(statePage).toHaveURL(/\/error\?/);
       else if (!state.login) await expect(statePage).not.toHaveURL(/\/(?:error|login)(?:[?#]|$)/);
       if (state.login) {
         await expect(statePage).toHaveURL(/\/login(?:[?#]|$)/);
         await expect(statePage.getByLabel('ID', { exact: true })).toBeVisible();
         await expect(statePage.getByLabel('비밀번호', { exact: true })).toBeVisible();
-        await expect(statePage.getByRole('button', { name: '로그인', exact: true })).toBeVisible();
+        const submit = statePage.getByRole('button', { name: '로그인', exact: true });
+        await expect(submit).toBeVisible();
+        await expect(submit).toBeEnabled();
+        await expect(submit).toHaveAttribute('type', 'submit');
       }
       if (state.forbidden) await expect(statePage).toHaveURL(/code=403/);
 
       const heading = state.accountHeading ? account.name : state.heading;
       await expect(statePage.getByRole('heading', { name: heading, exact: true })).toBeVisible();
+      if (state.setup === 'catalog-with-snapshot') await prepareCatalogSnapshot(statePage);
       for (const name of state.entry) await statePage.getByRole('button', { name, exact: true }).click();
       for (const check of state.checks) {
-        const locator = typeof check === 'string'
-          ? statePage.getByText(check) : statePage.getByRole(check[0], { name: check[1], exact: true });
-        await expect.soft(locator.filter({ visible: true }).first(), String(check)).toBeVisible();
+        await expect.soft(locate(statePage, check).filter({ visible: true }).first(), String(check)).toBeVisible();
       }
+      if (state.tab && state.panel) await checkCatalogTab(statePage, state.tab, state.panel, state.otherPanels ?? []);
+      if (state.links) await checkLinks(statePage, state.links);
       await checkControls(statePage, state);
+      if (state.history) {
+        await statePage.getByRole('tab', { name: /^수집 이력(?: \d+)?$/ }).click();
+        const panel = statePage.getByRole('tabpanel');
+        await expect(locate(panel, state.history).first()).toBeVisible();
+        const opposite = typeof state.history === 'string' ? ['button', '테이블 보기'] as const : '아직 수집한 판이 없습니다';
+        await expect(locate(panel, opposite).filter({ visible: true })).toHaveCount(0);
+        await statePage.getByRole('tab', { name: '수집', exact: true }).click();
+      }
     } finally {
       await screenshotDifference(statePage, info, state.baseline);
       await info.attach('콘솔 · 페이지 오류', { body: JSON.stringify(consoleErrors), contentType: 'application/json' });
