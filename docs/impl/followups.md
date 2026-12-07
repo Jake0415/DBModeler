@@ -291,5 +291,8 @@
 | F-284 | T-P2-101 보고 | 2026-12-07 | 낮음 | packages/rules/src/dict-search.ts · packages/db/src/dict-seed.ts | worktree 접합 때문에 둔 domain 상수 · chosung 사본 — main에서 import로 바꾸기 | P2 102 | 열림 |
 | F-285 | T-P2-101 · 401 보고 | 2026-12-07 | 낮음 | packages/api-client(src/cli) | api:check에 조각 모드(허용 목록 인자) 없음 — 조각 검사는 항상 C10 실패 | P2 계약 묶음 끝 | 열림 |
 | F-286 | T-P2-402 재리뷰 1 | 2026-12-07 | 중간 | packages/model-doc/src/validate.ts:151 | FK 손상 비교 키에 양 끝 엔터티 id 없음 — 같은 속성 id 쌍으로 관계를 다른 엔터티로 옮기면 손상 대상 변화를 구분 못 함 | P2 403 | 열림 |
+| F-287 | T-P2-101 리뷰 | 2026-12-07 | 중간 | packages/api-client/contract/fragments/dict.openapi.json:16 · 264 | 계약은 page+cursor 400인데 규칙은 page=1+cursor 허용 · 상세 400 예시에 q | P2 102 | 열림 |
+| F-288 | T-P2-101 리뷰 | 2026-12-07 | 중간 | packages/db/test/dict-seed.test.ts:85 | 목업 원본 재변환 결과 = 커밋된 seed JSON 비교 시험 없음 · C-S041/11103 중복 의미 첫 값만 적재 예외 기록 | P2 102 | 열림 |
+| F-289 | T-P2-101 리뷰 | 2026-12-07 | 중간 | packages/db/src/dict-seed.ts:284 | 판 커밋 뒤 GIN 정리 · ANALYZE 실패 시 같은 해시 재실행이 후처리도 건너뜀 | P2 102 | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
