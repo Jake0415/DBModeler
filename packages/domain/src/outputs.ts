@@ -124,6 +124,14 @@ export const DDL_RENDERER_VER = 1;
 /** 반려 · 회수 사본의 단계 이름(머리 주석 ‘<단계> 제출 사본’ — 목업 STEP_NAME) */
 export const DDL_ENDED_STEP_NAME = { rejected: '반려됨', withdrawn: '회수됨' } as const;
 export type DdlEndedStep = keyof typeof DDL_ENDED_STEP_NAME;
+/** 반려 · 회수 단계 값 목록 — 계약 DdlBasis.step · 403/409 detail.step(F-439) */
+export const DDL_ENDED_STEPS = ['rejected', 'withdrawn'] as const satisfies readonly DdlEndedStep[];
+
+/**
+ * 테이블 정의서 작업 깨우기 pg NOTIFY 채널(T-P2-702 조정자 결정 ②) — 작업 줄 = outputs.exports 행(queued → running → done|failed).
+ * API는 queued 행을 넣은 트랜잭션 안에서 pg_notify(채널, export id)를 부른다 — 알림은 커밋될 때 전달되고, 롤백되면 알림도 없다. 알림은 신호일 뿐 — worker는 받으면(또는 1분 안전망) queued 행을 다시 읽어 집는다.
+ */
+export const EXPORT_QUEUE_CHANNEL = 'outputs_export_queued';
 
 /** 내려받기 파일 이름 — <스키마>_<영역>_v<버전>(_REVIEW)(_ALTER).sql (BH-ddl-023) */
 export function ddlFileName(o: { schema: string; area: string; ver: number; basis: DdlBasisKind; preset: DdlPreset }): string {

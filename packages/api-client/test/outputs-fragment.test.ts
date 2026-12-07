@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { DDL_BASIS_KINDS, DDL_DOWNLOADABLE_BASIS, DDL_PRESETS, DDL_SCOPES, EXPORT_KINDS, EXPORT_STATUSES, GATE_B_LEVELS, GATE_B_RULES, ERROR_CODES, httpStatusOf } from '@neodb/domain';
+import { DDL_BASIS_KINDS, DDL_ENDED_STEPS, DDL_ENDED_STEP_NAME, SNAP_HASH_LABEL_RE, DDL_DOWNLOADABLE_BASIS, DDL_PRESETS, DDL_SCOPES, EXPORT_KINDS, EXPORT_STATUSES, GATE_B_LEVELS, GATE_B_RULES, ERROR_CODES, httpStatusOf } from '@neodb/domain';
 import { PERM_IDS } from '@neodb/rules';
 import { main as checkMain } from '../src/cli/check.js';
 import { PACKAGE_ROOT } from '../src/cli/shared.js';
@@ -164,5 +164,94 @@ describe('outputs 계약 조각 — operation · x-perm · x-errors', () => {
     e.mockRestore();
     expect(out.join('\n')).toContain('계약 검사 통과 — operation 8개');
     expect(code).toBe(0);
+  });
+});
+
+describe('T-P2-601b 수정 1 — 설명 · 예시 · x-errors 일치', () => {
+  it('[OUT-R02][TP2601b-02] 설명 · 오류 예시에 나오는 오류 코드는 모두 그 operation의 x-errors 안', () => {
+    let seen = 0;
+    for (const o of ops) {
+      const xs = new Set(o['x-errors']);
+      const inText = [o.description ?? '', ...Object.values(o.responses).map((r) => (r as { description?: string }).description ?? '')].join(' ');
+      for (const c of ERROR_CODES) if (new RegExp(`\\b${c}\\b`).test(inText)) { seen++; expect(xs.has(c), `${o.operationId} 설명의 ${c}`).toBe(true); }
+      for (const [st, r] of Object.entries(o.responses)) {
+        if (!/^[45]/.test(st)) continue;
+        for (const m of Object.values(r.content ?? {})) for (const e of Object.values(m.examples ?? {})) {
+          const c = (e.value as { code: string }).code;
+          expect(xs.has(c), `${o.operationId} ${st} 예시 ${c}`).toBe(true);
+        }
+      }
+    }
+    expect(seen).toBeGreaterThan(10);
+  });
+});
+
+describe('T-P2-702a — 화면이 쓰는 선택 칸(F-434 · F-439) · 해시 꼴(F-432)', () => {
+  const opt = (name: string, field: string) => {
+    const s = S[name]!;
+    expect(s.properties![field], `${name}.${field}`).toBeDefined();
+    expect(s.required ?? [], `${name}.${field}은 선택 칸`).not.toContain(field);
+    return deref(s.properties![field]!);
+  };
+
+  it('[OUT-R02][F-434] DdlView 선택 칸 — tables(id · 물리명 · 논리명, 물리명 순) · lineEntity(물리 줄마다 entityId | null) · syncPending(702는 보내지 않음)', () => {
+    const tables = opt('DdlView', 'tables');
+    expect(tables.type).toBe('array');
+    const t = deref(tables.items!);
+    expect(t.required).toEqual(['id', 'phys', 'name']);
+    expect(t.properties!.phys!.type).toEqual(['string', 'null']);
+    expect(t.additionalProperties).toBe(false);
+    expect((S.DdlView!.properties!.tables as { description?: string }).description).toMatch(/물리명 순/);
+    const le = opt('DdlView', 'lineEntity');
+    expect(le.type).toBe('array');
+    expect(deref(le.items!).type).toEqual(['string', 'null']);
+    expect((S.DdlView!.properties!.lineEntity as { description?: string }).description).toMatch(/물리 줄마다/);
+    const sp = opt('DdlView', 'syncPending');
+    expect(sp.type).toBe('integer');
+    expect((S.DdlView!.properties!.syncPending as { description?: string }).description).toMatch(/칸 생략/);
+    expect(opt('DdlView', 'piiCount').type).toBe('integer');
+  });
+
+  it('[OUT-R02][F-439] DdlBasis.step(rejected · withdrawn — domain DDL_ENDED_STEPS) · docId는 F-449 규칙 · 403/409 detail.step', () => {
+    const step = opt('DdlBasis', 'step');
+    expect(step.enum).toEqual([...DDL_ENDED_STEPS]);
+    expect(DDL_ENDED_STEPS).toEqual(Object.keys(DDL_ENDED_STEP_NAME));
+    expect((S.DdlBasis!.properties!.docId as { description?: string }).description).toMatch(/열람할 수 있는 문서 중 가장 최근/);
+    for (const id of ['outputsGetDdl', 'outputsGetDdlGate', 'outputsGetCompliance', 'outputsDownloadDdl', 'exportsCreate']) {
+      const r = op(id).responses['403'] as unknown as { description: string; content: Record<string, Media> };
+      expect(r.description, id).toMatch(/detail\.step/);
+      const ex = Object.values(r.content['application/json']!.examples!).map((e) => e.value as { code: string; detail?: { step?: string } });
+      expect(ex.some((v) => v.code === 'FORBIDDEN' && v.detail?.step === 'rejected'), id).toBe(true);
+    }
+    // [TP2601b-02] 내려받기의 ‘그사이 사본 상태가 바뀜’ = CONFLICT_STALE_REVISION(설명 · x-errors와 같게), 만들기는 x-errors에 있는 CONFLICT_STATE
+    for (const [id, code] of [['outputsDownloadDdl', 'CONFLICT_STALE_REVISION'], ['exportsCreate', 'CONFLICT_STATE']] as const) {
+      const r = op(id).responses['409'] as unknown as { description: string; content: Record<string, Media> };
+      expect(r.description, id).toMatch(/detail\.step/);
+      const ex = Object.values(r.content['application/json']!.examples!).map((e) => e.value as { code: string; detail?: { step?: string } });
+      expect(ex.some((v) => v.code === code && v.detail?.step === 'withdrawn'), id).toBe(true);
+    }
+    expect((op('exportsCreate').responses['409'] as { description?: string }).description).not.toMatch(/CONFLICT_STALE_REVISION/);
+  });
+
+  it('[OUT-R02][F-439][ST-R08] Compliance.entities(엔터티별 대상 · 미준수 + 위반 바로가기) · Export.byName · 테이블 정의서 미리보기는 없음(P3)', () => {
+    const ents = opt('Compliance', 'entities');
+    const e = deref(ents.items!);
+    expect(e.required).toEqual(expect.arrayContaining(['entityId', 'tot', 'bad', 'violations']));
+    const v = deref(e.properties!.violations!.items!);
+    expect(v.required).toEqual(['entityId', 'attrId']);
+    expect(opt('Export', 'byName').type).toBe('string');
+    expect(JSON.stringify(doc)).not.toMatch(/tableDefPreview|TableDefPreview/);
+  });
+
+  it('[OUT-R02][F-432] 해시 예시 = sha256: + 64자(SNAP_HASH_LABEL_RE) · snapshotHash 패턴', () => {
+    const raw = readFileSync(FRAGMENT, 'utf8');
+    const found = [...raw.matchAll(/sha256:[0-9a-f]+/g)].map((m) => m[0]);
+    expect(found.length).toBeGreaterThan(5);
+    for (const h of found) expect(h, h).toMatch(SNAP_HASH_LABEL_RE);
+    expect(raw).not.toMatch(/sha256:[0-9a-f]{1,63}(?![0-9a-f])/);
+    expect(S.DdlBasis!.properties!.snapshotHash!.pattern).toBe(SNAP_HASH_LABEL_RE.source);
+    expect(S.DdlProvenance!.properties!.snapshotHash!.pattern).toBe(SNAP_HASH_LABEL_RE.source);
+    expect(S.Export!.properties!.snapshotHash!.pattern).toBe(SNAP_HASH_LABEL_RE.source);
+    expect(S.DdlDownloadRequest!.properties!.expectedHash!.pattern).toBe(SNAP_HASH_LABEL_RE.source);
   });
 });
