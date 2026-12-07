@@ -169,7 +169,7 @@ describe('바구니 · 폼(PN-12 · MD-13)', () => {
     });
     await waitFor(() => expect($('#bk-n')?.textContent).toBe('1'));
   });
-  it('[BH-dictionary-201][BH-dictionary-202] ?basket=1(상단 바 바구니)로 패널이 열린다 · 닫으면 주소에서 빠진다', async () => {
+  it('[BH-_shell-027][PN-12] ?basket=1(상단 바 바구니)로 패널이 열린다 · 닫으면 주소에서 빠진다', async () => {
     renderApp('/dictionary?basket=1', server().responder);
     await screen.findByRole('complementary', { name: '바구니 · 신청하기' });
     fireEvent.click(screen.getByRole('button', { name: '바구니 닫기 — 담은 항목은 그대로' }));
