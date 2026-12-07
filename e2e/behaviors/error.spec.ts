@@ -132,32 +132,43 @@ test.describe('세션 있음(tview)', () => {
     await expect(page).toHaveURL((u) => u.pathname === '/' && !u.search);
   });
 
-  test('[BH-error-008] 404 [검색으로 찾기] → 전체 검색 창(what 미리 채움 · 결과 바로 보임) · 쓸 수 없으면 홈', async ({ page }) => {
-    // 목업 error.html 56줄: window.gsearchOpen 이 있으면(셸의 전체 검색, app.js 2915줄) 창을 열고 what 으로 검색, 없으면 home.html.
-    // 검색을 쓸 수 있는지는 오류 화면 버튼과 따로, 같은 셸의 전체 검색 단추(Ctrl+K)를 눌러 정한다 — 쓸 수 있는데 홈으로 가면 실패.
+  // 전체 검색 창(BH-_shell-019 ~ 026)은 assign.json 의 _shell 기본값으로 P3(T-P1-07 · P3:알림)에 배정 — P1 앱에는 없다
+  // (TopBar.tsx #gsearch 단추에 처리기 없음, ErrorPage.tsx [검색으로 찾기] = nav('/')). 그래서 시험을 두 상태로 나눈다.
+  const GSEARCH_FIXME = 'P3 — 전체 검색 창 미구현(BH-_shell-019 ~ 026, assign.json _shell → P3 · T-P1-07 · P3:알림). 배정되면 fixme 를 풀고 [BH-error-008] 태그를 옮긴다';
+
+  test('[BH-error-008] 404 [검색으로 찾기] — 전체 검색을 쓸 수 없는 상태(P1) → 홈으로', async ({ page }) => {
+    // 목업 error.html 56줄: window.gsearchOpen 이 없으면 home.html. 쓸 수 없음을 먼저 결정적으로 확인한 뒤 버튼을 누른다.
     await page.goto('/error?code=404&what=REQ-2026-9999');
     await expect(err(page).locator('.code')).toHaveText('404 · 찾을 수 없음');
-    const gs = page.getByRole('dialog', { name: '전체 검색', exact: true });
-    await page.locator('#gsearch').click();
-    const usable = await gs.waitFor({ state: 'visible', timeout: 2_000 }).then(() => true, () => false);
-    if (usable) {
-      await page.keyboard.press('Escape');
-      await page.goto('/error?code=404&what=REQ-2026-9999');
-    }
+    const gs = page.getByRole('dialog', { name: '전체 검색' });
+    const entry = page.locator('#gsearch');
+    await expect(entry).toBeVisible();
+    // 진입점 두 곳(셸 단추 · Ctrl+K)을 모두 써 본 뒤, 화면이 두 번 그려질 때까지 기다려 창이 없음을 단언
+    await entry.click();
+    await page.keyboard.press('Control+K');
+    await page.evaluate(() => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(entry).not.toHaveAttribute('aria-expanded', 'true');
+    await expect(page).toHaveURL((u) => u.pathname === '/error' && u.searchParams.get('code') === '404');
+    // 쓸 수 없는 상태 → [검색으로 찾기] = 홈(검색 창 없이)
     await err(page).getByRole('button', { name: '검색으로 찾기', exact: true }).click();
-    if (usable) {
-      // 검색 창 — 이름 ‘전체 검색’, 검색어 = what, 목록에 결과 또는 ‘검색 결과 없음’ 안내(빈 검색어 안내가 아님)
-      await expect(gs).toBeVisible();
-      await expect(page).toHaveURL((u) => u.pathname === '/error' && u.searchParams.get('code') === '404');
-      await expect(gs.getByRole('textbox', { name: '검색어' }).or(gs.getByRole('searchbox', { name: '검색어' }))).toHaveValue('REQ-2026-9999');
-      const list = gs.locator('#gs-list');
-      await expect(list).not.toBeEmpty();
-      await expect(list).not.toContainText('검색어를 입력하세요');
-      await expect(list.locator('[role="option"], a, .gs-item').or(list.getByText(/결과가 없|검색 결과 없음|찾지 못/)).first()).toBeVisible();
-    } else {
-      await expect(gs).toHaveCount(0);
-      await expect(page).toHaveURL((u) => u.pathname === '/' && !u.search);
-    }
+    await expect(page).toHaveURL((u) => u.pathname === '/' && !u.search);
+    await expect(gs).toHaveCount(0);
+  });
+
+  test('[BH-_shell-019] 404 [검색으로 찾기] — 전체 검색을 쓸 수 있는 상태 → 창(what 미리 채움 · 결과 바로 보임), 홈으로 가지 않음', async ({ page }) => {
+    test.fixme(true, GSEARCH_FIXME);
+    await page.goto('/error?code=404&what=REQ-2026-9999');
+    await expect(err(page).locator('.code')).toHaveText('404 · 찾을 수 없음');
+    const gs = page.getByRole('dialog', { name: '전체 검색' });
+    await err(page).getByRole('button', { name: '검색으로 찾기', exact: true }).click();
+    await expect(gs).toBeVisible();
+    await expect(page).toHaveURL((u) => u.pathname === '/error' && u.searchParams.get('code') === '404');
+    await expect(gs.getByRole('textbox', { name: '검색어' }).or(gs.getByRole('searchbox', { name: '검색어' }))).toHaveValue('REQ-2026-9999');
+    const list = gs.locator('#gs-list');
+    await expect(list).not.toBeEmpty();
+    await expect(list).not.toContainText('검색어를 입력하세요');
+    await expect(list.locator('[role="option"], a, .gs-item').or(list.getByText(/결과가 없|검색 결과 없음|찾지 못/)).first()).toBeVisible();
   });
 
   test('[BH-error-009] 404 [이전 화면] → 브라우저 뒤로 가기', async ({ page }) => {
