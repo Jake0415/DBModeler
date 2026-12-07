@@ -364,5 +364,17 @@
 | F-357 | T-P2-202 리뷰(TP2202-04) | 2026-12-07 | 중간 | apps/api approvals.service.ts:310 | 대기함이 쪽 크기와 관계없이 후보 문서 · 이력을 전부 읽음 — DB 정렬 순서로 제한해 읽고 canUserAct로 채우기 | P6(성능) | 열림 |
 | F-358 | T-P2-205 리뷰 | 2026-12-07 | 중간 | apps/web approvals | MO-26 변경 비교 창 · 처리 실행 취소 미구현 — 비교는 모델 확정(601 · 603), 되돌리기는 계약에 없음 | P2 601 · 603(비교) / P3(되돌리기 계약 검토) | 열림 |
 | F-359 | T-P2-205 리뷰(TP2205-05) | 2026-12-07 | 낮음 | docs/impl/specs/T-P2-205.md | 지시서 역할표 ‘tbiz 대기함 숨김’이 목업 hasQueue(approvals.html:204)와 다름 — 목업을 따름(조정자 판정), 지시서 표 정정 | — | 닫음 — 판정 |
+| F-360 | T-P2-201b 리뷰(TP2201b-05) | 2026-12-07 | 중간 | packages/domain/src/dict-check.ts | 직접 반영(dict-direct:)의 실행 권한 · 감사 분류 · 결재 상세 표시(합성 자기 승인과 실제 승인 구분, 설계 §5.2 · R-02) 미정 | 직접 반영 구현(T-P2-202b · 205 SC-16)에서 명시 | 열림 |
+| F-361 | T-P2-201b 리뷰(TP2201b-06) | 2026-12-07 | 중간 | packages/db/src/dict-changes.ts | 변경 내역 건수 · 페이지를 같은 스냅샷에서 읽기, done_at 기준 색인 필요성 실행 계획 확인 · 커서 방식(TP2201b-02 예외) | [속도] P6 | 열림 |
+| F-362 | T-P2-201b 재리뷰 1 후속 후보 | 2026-12-07 | 중간 | packages/rules/src/dict-check.ts | 기존 중복 검사에서 충돌 확인과 문서 선택의 항목 종류(kind) 조건이 다름 — 다른 종류 문서가 선택될 수 있음 | T-P2-202b(ctx.open 조립 때 확인) | 열림 |
+| F-363 | T-P2-205 재리뷰 4(TP2205-R4-01) | 2026-12-07 | 중간 | apps/web/src/pages/settings/org/OrgTab.tsx | 409 복구 성공 뒤 늦게 실패한 일반 정책 조회가 설정 화면을 일반 오류로 다시 가릴 수 있음 — 복구 완료 때 진행 중 일반 조회 정리 · 응답 순서 회귀 시험 | P2 관문 전 FE 정리(T-P2-205b와 함께) | 열림 |
+| F-364 | T-P2-205 병합(937c7b6) | 2026-12-07 | 높음 | apps/web/src/pages/approvals | SC-16 변경 내역(dict-history) 화면 — 201b 계약(listDictChanges) · 202b API(GET /api/v1/dictionary/changes) 뒤로 미룸 | T-P2-205b(202b 병합 뒤) | 열림 |
+| F-365 | T-P2-203 보고 | 2026-12-07 | 중간 | apps/api/src/approvals/apply-recheck.ts | 공통 표준 항목을 기관이 바꾸는 것 막기(목업 ‘공통 표준은 기관에서 바꿀 수 없음’) 미구현 | T-P2-202b(checkItem 포트 연결 때 신청 · 재검사 둘 다) | 열림 |
+| F-366 | T-P2-203 보고 | 2026-12-07 | 낮음 | packages/contracts apply.port.ts | ApplyResult 타입에 impacts(MD-11 영향) 칸 없음 — 결과 객체에 덧붙여만 둠 · doc_items (kind,item_id) 색인 없음 | P3(dict.changes · 계약 묶음 101b) | 열림 |
+| F-367 | T-P2-203 보고 | 2026-12-07 | 낮음 | apps/api/src/dict/dict.service.ts | 사전 상세 history 칸 { docId, title, op, ver, at, by, byName, before, after } — 205b 변경 내역 화면 · 상세 이력과 칸 이름 맞추기, 목업 ‘삭제 보관’ · V0 표시와 W1 retired 차이 | T-P2-205b | 열림 |
+| F-368 | T-P2-203 리뷰(TP2203-06) | 2026-12-07 | 중간 | apps/worker/src/install.ts | 등록표에서 뺀 예약 정리가 키 있는 옛 예약을 지우지 못하는데 removed로 표시(pg-boss unschedule(name)은 빈 키만) | [속도] 다음 worker 등록표 변경 작업 · 늦어도 P6 | 열림 |
+| F-369 | T-P2-203 리뷰(TP2203-07) | 2026-12-07 | 중간 | apps/worker/src/runtime.ts | 종료 중 일반 실행 제한에 걸린 작업도 중단 신호를 받아 abandoned로 셀 수 있음 — 실행 제한과 종료 유예 만료 구별 | [속도] P6 | 열림 |
+| F-370 | T-P2-103c · 205 보고 | 2026-12-07 | 중간 | apps/web/test(login · dict-page 등) | apps/web vitest 전체 실행 때 무작위 1건 시간 의존 실패(포커스 · 디바운스, 단독 통과) — 가짜 시계 · 대기 조건으로 안정화 | [속도] P2 관문(G6) 전 | 열림 |
+| F-371 | T-P2-201b 재리뷰 2(TP2201b-R2-01) | 2026-12-07 | 중간 | packages/db/src/dict-changes.ts | 공백 제거식이 목업(app.js:3873)과 공백 분류가 달라 NBSP 등 유니코드 공백이 든 이름을 붙여 찾을 때 결과가 다를 수 있음 | [속도] T-P2-205b(변경 내역 화면 E2E 때 확인) | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).

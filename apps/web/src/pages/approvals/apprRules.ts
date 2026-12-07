@@ -1,0 +1,361 @@
+/**
+ * 결재함(SC-20) · 문서 상세(PN-21) 순수 함수 — 목업 docs/ux/mockups/approvals.html.
+ * - 상자: BOX 186 ~ 190줄 · hasQueue 204줄(appr.da · appr.biz · appr.final — 위임은 P4) · 기본 상자 205 · 965줄(DEF_BOX) · drawBoxes 246줄
+ * - 주소: syncUrl 966줄(box · q · type · step · sel — doc= 는 sel의 옛 이름, new · dup은 처음 열 때만)
+ * - 결재선: line() 342 ~ 366줄, 바닥: panel() 702 ~ 712줄, 실행 실패: act() 867 ~ 880줄
+ * 문서별 버튼은 서버 상세의 actions(202가 apprTransition으로 계산)를 그대로 따른다 — 화면에서 전이 판정을 다시 하지 않는다.
+ * 역할 판정(대기함 · ‘내 역할로는 조회만 가능’)은 canUser(@neodb/rules) 하나로(session/access canNow).
+ */
+import type { ApiError, ApprovalDetail, ApprovalHistoryEntry, ApprovalLineStep, ApprovalStep, ApprovalSummary, Me } from '@neodb/api-client';
+import { APPR_REASON_MAX, APPR_REASON_MIN, ROLE_NAME, formatMessage } from '@neodb/domain';
+import { canNow } from '../../session/access';
+import { isPwChangeOnly } from '../../session/authError';
+import { failureSentence } from '../../session/failure';
+
+/* ---------- 이름 ---------- */
+export type Box = 'queue' | 'mine' | 'cc' | 'all';
+export const BOX_LABEL: Readonly<Record<Box, string>> = { queue: '대기함', mine: '내 신청', cc: '참조함', all: '전체' };
+/** box=all — 상자 버튼이 없어 무엇이 보이는지 말한다(목업 252 · 253줄) */
+export const BOX_HINT_ALL = '볼 수 있는 전체 문서 — 대기함 · 내 신청 · 참조함에 없는 문서도 함께 보입니다';
+/** app.js 209줄 STEP_NAME */
+export const STEP_NAME: Readonly<Record<ApprovalStep, string>> = { da: 'DA 승인', biz: '업무 검토', final: '최종 승인', done: '완료', withdrawn: '회수됨', rejected: '반려됨' };
+/** app.js 49줄 STEP_ROLE — 단계 → 처리 역할 이름 */
+export const STEP_ROLE: Readonly<Record<ApprovalLineStep, string>> = { da: 'DA', biz: '업무 담당자', final: '기관 담당자' };
+const STEP_PERM = { da: 'appr.da', biz: 'appr.biz', final: 'appr.final' } as const;
+export const TYPE_NAME = { dict: '사전 신청', model: '모델 확정' } as const;
+export const LIVE_STEPS: readonly ApprovalStep[] = ['da', 'biz', 'final'];
+export const isLive = (s: ApprovalStep): s is ApprovalLineStep => (LIVE_STEPS as readonly string[]).includes(s);
+/** 결재 기한(일) — 목업 docLate 기본 3일. 기관 운영 목표(설정 › 기관)는 P4라 계약에 없어 기본값으로 */
+export const SLA_DAYS = 3;
+/** 자기 승인 + 신청자 아닌 최종 승인자 없음(BH-approvals-108 · approval-flow selfApprovalHasFinal) */
+export const SELF_NO_FINAL = '자기 승인은 신청자가 아닌 최종 승인자가 있을 때만 할 수 있습니다 — 다른 DA가 승인하거나 기관 담당자를 지정하세요';
+export const KBD_HINT = { move: '이동', approve: '승인', reject: '반려' } as const;
+
+/* ---------- 상자 ---------- */
+/** 결재 차례를 받을 수 있는 사람 — 목업 hasQueue 204줄. ‘지금’ 기준(임시 비밀번호 · 기한 만료는 차례가 오지 않는다, BH-approvals-034) */
+export function hasQueue(me: Me, today: string): boolean {
+  return canNow(me, 'appr.da', today) || canNow(me, 'appr.biz', today) || canNow(me, 'appr.final', today);
+}
+export const defaultBox = (hq: boolean): Box => (hq ? 'queue' : 'mine');
+/** 상자 버튼 — all은 버튼이 없다(목업 247줄). 집계 · 확인 요청은 P3 · P4 */
+export const boxesFor = (hq: boolean): Box[] => (hq ? ['queue', 'mine', 'cc'] : ['mine', 'cc']);
+/** 주소의 box= → 상자(목업 205 ~ 209줄): 대기함 권한 없음 · 집계 · 확인 요청(이 작업 밖) → 내 신청, 모르는 값 → 기본 상자 */
+export function resolveBox(param: string | null, hq: boolean): Box {
+  if (param === 'queue') return hq ? 'queue' : 'mine';
+  if (param === 'stats' || param === 'confirm') return 'mine';
+  if (param === 'mine' || param === 'cc' || param === 'all') return param;
+  return defaultBox(hq);
+}
+
+/* ---------- 주소 ↔ 상태 ---------- */
+export type DocTypeFilter = '' | 'dict' | 'model';
+export type StepFilter = '' | ApprovalStep;
+export interface ApprUrl {
+  box: Box;
+  q: string;
+  type: DocTypeFilter;
+  step: StepFilter;
+  sel: string | null;
+  isNew: boolean;
+  dup: boolean;
+}
+const TYPES: readonly string[] = ['dict', 'model'];
+const STEPS: readonly string[] = ['da', 'biz', 'final', 'done', 'rejected', 'withdrawn'];
+export function readUrl(search: string, hq: boolean): ApprUrl {
+  const p = new URLSearchParams(search);
+  const t = p.get('type') ?? '';
+  const s = p.get('step') ?? '';
+  return {
+    box: resolveBox(p.get('box'), hq),
+    q: p.get('q') ?? '',
+    type: (TYPES.includes(t) ? t : '') as DocTypeFilter,
+    step: (STEPS.includes(s) ? s : '') as StepFilter,
+    sel: p.get('sel') || p.get('doc') || null,
+    isNew: !!p.get('new'),
+    dup: !!p.get('dup'),
+  };
+}
+/** 이 화면 키만 바꾼다(다른 키는 남김) — 기본 상자 · 빈 값은 쓰지 않는다. doc · new · dup은 지운다(목업 966줄) */
+export function writeUrl(search: string, s: ApprUrl, hq: boolean): string {
+  const p = new URLSearchParams(search);
+  for (const k of ['box', 'q', 'type', 'step', 'sel', 'doc', 'new', 'dup']) p.delete(k);
+  if (s.box !== defaultBox(hq)) p.set('box', s.box);
+  if (s.q.trim()) p.set('q', s.q.trim());
+  if (s.type) p.set('type', s.type);
+  if (s.step) p.set('step', s.step);
+  if (s.sel) p.set('sel', s.sel);
+  const out = p.toString();
+  return out ? `?${out}` : '';
+}
+
+/* ---------- 목록 ---------- */
+const dayOf = (iso: string): number => {
+  const d = new Date(iso);
+  return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate());
+};
+const ymdDay = (ymd: string): number => Date.UTC(+ymd.slice(0, 4), +ymd.slice(5, 7) - 1, +ymd.slice(8, 10));
+/** 머문 일 — 진행 중 문서만(끝나면 null). 계약에 단계 진입 시각이 없어 신청일부터 센다(목업 docAge는 앞 단계 승인부터) */
+export function docAge(d: Pick<ApprovalSummary, 'step' | 'createdAt'>, today: string): number | null {
+  if (!isLive(d.step)) return null;
+  return Math.max(0, Math.round((ymdDay(today) - dayOf(d.createdAt)) / 864e5));
+}
+export const docLate = (d: Pick<ApprovalSummary, 'step' | 'createdAt'>, today: string): boolean => (docAge(d, today) ?? -1) >= SLA_DAYS;
+export const nameOfReq = (d: Pick<ApprovalSummary, 'req' | 'reqName'>): string => d.reqName || d.req;
+
+export interface Filters {
+  q: string;
+  type: DocTypeFilter;
+  step: StepFilter;
+}
+/** L-2 ‘문서 · 코드’ — 신청번호 · 제목 · 요청자 이름(id)을 필드별로, 대소문자 없이(목업 list() 256줄) */
+export function filterDocs<T extends ApprovalSummary>(list: readonly T[], f: Filters): T[] {
+  const q = f.q.trim().toLowerCase();
+  return list.filter((d) => (!f.type || d.type === f.type) && (!f.step || d.step === f.step) && (!q || [d.id, d.title, nameOfReq(d), d.req].some((v) => v.toLowerCase().includes(q))));
+}
+/** 내 차례 먼저 → 진행 중 문서의 머문 일이 많은 순 → 받은 순(목업 256줄) */
+export function sortDocs<T extends ApprovalSummary>(list: readonly T[], today: string): T[] {
+  return list
+    .map((d, i) => [d, i] as const)
+    .sort(([a, i], [b, j]) => Number(b.myTurn) - Number(a.myTurn) || (docAge(b, today) ?? -1) - (docAge(a, today) ?? -1) || i - j)
+    .map(([d]) => d);
+}
+/** 건수 줄(L-5). 거른 결과가 거르지 않은 전체 조회보다 먼저 오거나 전체 조회가 실패하면 전체 건수 자리에 일치 건수를 쓰지 않는다(TP2205-R1-02) */
+export const countLine = (tot: number | 'loading' | 'fail', shown: number, active: boolean): string =>
+  !active ? `${shown}건` : tot === 'loading' ? `${shown}건 · 전체 건수 불러오는 중` : tot === 'fail' ? `${shown}건 · 전체 건수를 불러오지 못했습니다` : `${tot}건 중 ${shown}건`;
+
+export type EmptyView = { kind: 'none' | 'done'; head: string; rest: string; clear: boolean };
+/** 빈 결과(목업 drawRows 264줄) — 대기함이 비었을 때 ‘처리한 이력이 있으면’ 문구(027)는 목록 계약에 이력이 없어 쓰지 않는다 */
+/** queueTotal = 거르지 않은 대기함 건수, 아직 모르면(받는 중 · 실패) null. ‘처리할 결재가 없습니다’(done)는 필터 없는 기본 상태가 비었을 때만(L-6) */
+export function emptyView(box: Box, queueTotal: number | null, filtered: boolean): EmptyView {
+  if (box === 'queue' && filtered && queueTotal !== null && queueTotal > 0) return { kind: 'none', head: '필터에 맞는 대기 문서가 없습니다', rest: `대기 ${queueTotal}건이 필터에 가려져 있습니다.`, clear: true };
+  if (box === 'queue' && filtered) return { kind: 'none', head: '필터에 맞는 대기 문서가 없습니다', rest: '', clear: true };
+  if (box === 'queue') return { kind: 'done', head: '지금 처리할 결재가 없습니다', rest: '새 신청이 들어오면 알림으로 알려 드립니다.', clear: false };
+  return { kind: 'none', head: '필터에 맞는 문서가 없습니다', rest: '', clear: filtered };
+}
+
+/** 상태 배지(app.js docTag) — 진행 중 = 테두리(내 차례면 파랑), 반려 = 빨강, 완료 = 초록, 회수 = 흐림 */
+export function stepTag(d: Pick<ApprovalSummary, 'step' | 'myTurn'>): { cls: string; label: string } {
+  if (d.step === 'rejected') return { cls: 'b-danger', label: STEP_NAME.rejected };
+  if (d.step === 'withdrawn') return { cls: 'b-end', label: STEP_NAME.withdrawn };
+  if (d.step === 'done') return { cls: 'b-success', label: '완료' };
+  return d.myTurn ? { cls: 'b-info', label: `${STEP_NAME[d.step]} · 내 차례` } : { cls: '', label: STEP_NAME[d.step] };
+}
+
+/* ---------- 시각 ---------- */
+const p2 = (n: number) => String(n).padStart(2, '0');
+/** 이력 시각 — MM/DD HH:mm(이 기기 시간대) */
+export function fmtAt(iso: string): string {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? iso : `${p2(d.getMonth() + 1)}/${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}`;
+}
+export function fmtDate(iso: string): string {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? iso : `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
+}
+const whoOf = (h: Pick<ApprovalHistoryEntry, 'who' | 'whoName'>) => h.whoName || h.who;
+
+/* ---------- 결재선(PN-21) ---------- */
+export type StepCls = 'done' | 'cur' | 'rej' | 'skip' | '';
+export interface LineStepView {
+  key: 'req' | ApprovalLineStep;
+  label: string;
+  cls: StepCls;
+  sub: string;
+  self: boolean;
+  rej: boolean;
+  mine: boolean;
+}
+export const STEP_STATE: Readonly<Record<StepCls, string>> = { done: '완료', cur: '진행 중', rej: '반려', skip: '진행 안 함', '': '대기' };
+/** 결재선 그림 + 각주(목업 line() 342 ~ 366줄). ‘최종 승인 생략’ 이력은 계약에 없다 — 최종 승인이 없는 결재선은 모두 ‘최종 승인 없음’ */
+export function lineView(d: ApprovalDetail): { steps: LineStepView[]; note: string } {
+  const h = d.history;
+  const ok = (s: ApprovalLineStep) => [...h].reverse().find((x) => x.step === s && x.act === 'approve');
+  const rj = [...h].reverse().find((x) => x.act === 'reject');
+  const wd = d.step === 'withdrawn';
+  const wdH = [...h].reverse().find((x) => x.act === 'withdraw');
+  const ended = d.step === 'rejected' || wd;
+  const order = d.line.steps;
+  const passed = (s: ApprovalLineStep) => d.step === 'done' || (isLive(d.step) && order.indexOf(s) < order.indexOf(d.step));
+  const cls = (s: ApprovalLineStep): StepCls => (d.step === 'rejected' && rj?.step === s ? 'rej' : d.step === s ? 'cur' : ok(s) || passed(s) ? 'done' : ended ? 'skip' : '');
+  const at = (s: ApprovalLineStep) => ok(s) ?? (rj && rj.step === s ? rj : undefined);
+  const who = (s: ApprovalLineStep, c: StepCls): string => {
+    const x = at(s);
+    if (x) return `${x === rj ? '반려 · ' : ''}${whoOf(x)} · ${fmtAt(x.at)}`;
+    if (c === 'skip') return `진행 안 함 · ${wd ? '회수' : '반려로 종료'}`;
+    if (d.step === s) return d.myTurn ? '내 차례' : `${STEP_ROLE[s]} 처리 대기`;
+    return '';
+  };
+  const view = (key: ApprovalLineStep, label: string, fallback: string): LineStepView => {
+    const c = cls(key);
+    const x = at(key);
+    return { key, label, cls: c, sub: who(key, c) || fallback, self: !!x && x.act === 'approve' && x.self, rej: !!x && x === rj, mine: d.step === key && d.myTurn && !x };
+  };
+  const hasBiz = order.includes('biz');
+  const hasF = order.includes('final');
+  const steps: LineStepView[] = [
+    { key: 'req', label: '신청', cls: 'done', sub: `${nameOfReq(d)} · ${fmtAt(d.createdAt)}${wd && wdH ? ` · 회수 ${fmtAt(wdH.at)}` : ''}`, self: false, rej: false, mine: false },
+    view('da', 'DA 승인', 'DA'),
+  ];
+  if (hasBiz) steps.push(view('biz', '업무 검토', '업무 담당자(할당 영역)'));
+  if (hasF) steps.push(view('final', '최종 승인', '기관 담당자'));
+  else steps.push({ key: 'final', label: '최종 승인 없음', cls: 'skip', sub: hasBiz ? '업무 검토로 완료' : 'DA 승인으로 완료', self: false, rej: false, mine: false });
+  const note = !hasF
+    ? `결재선은 신청 당시 설정 기준 — 최종 승인 없음, ${hasBiz ? '업무 검토' : 'DA 승인'}으로 완료`
+    : `결재선은 신청 당시 설정 기준 — ${d.type === 'model' ? '시스템 설정: 모델 확정 최종 승인 사용' : '기관 설정: 사전 신청 최종 승인 사용'}`;
+  return { steps, note };
+}
+
+/* ---------- 항목 반려 표시 ---------- */
+/** 항목 key → 반려 사유(승인 전까지 이 화면 · 같은 탭에만 — 목업 MARKS 383줄) */
+export type Marks = Readonly<Record<string, string>>;
+/** ‘그대로 둠’을 고른 의존 — ‘기준 key>의존 key’ */
+export type Keeps = Readonly<Record<string, true>>;
+const isRej = (it: ApprovalDetail['items'][number], m: Marks) => it.status === 'rejected' || m[it.key] != null;
+export const rejTotal = (d: ApprovalDetail, m: Marks): number => d.items.filter((it) => isRej(it, m)).length;
+export const newMarks = (d: ApprovalDetail, m: Marks): number => d.items.filter((it) => it.status !== 'rejected' && m[it.key] != null).length;
+/** 모든 항목이 반려(표시)됨 — 문서 반려로 처리(목업 417줄) */
+export const allRejected = (d: ApprovalDetail, m: Marks): boolean => d.type === 'dict' && d.items.length > 0 && rejTotal(d, m) === d.items.length;
+/** 항목 key에 기대는 이 문서의 추가 항목(아직 표시 · 반려 · 그대로 둠이 아닌 것) — 계약의 dep(먼저 판정할 항목 이름)으로(목업 depsOf 395줄) */
+export function depsOf(d: ApprovalDetail, key: string, m: Marks, keep: Keeps): ApprovalDetail['items'] {
+  const base = d.items.find((x) => x.key === key);
+  if (!base) return [];
+  return d.items.filter((it) => it.key !== key && !isRej(it, m) && it.op === 'add' && it.dep.includes(base.name) && !keep[`${key}>${it.key}`]);
+}
+/** 의존 미처리 수(바닥 ‘의존 미처리 n’) */
+export function openDepN(d: ApprovalDetail, m: Marks, keep: Keeps): number {
+  const s = new Set<string>();
+  for (const k of Object.keys(m)) for (const x of depsOf(d, k, m, keep)) s.add(x.key);
+  return s.size;
+}
+/** 같은 사유끼리 묶는다 — approvalsRejectItems는 사유 하나에 항목 여럿 */
+export function groupMarks(m: Marks): Array<{ why: string; items: string[] }> {
+  const out: Array<{ why: string; items: string[] }> = [];
+  for (const [k, why] of Object.entries(m)) {
+    const g = out.find((x) => x.why === why);
+    if (g) g.items.push(k);
+    else out.push({ why, items: [k] });
+  }
+  return out;
+}
+
+/* ---------- 바닥(목업 702 ~ 712줄) ---------- */
+export type FootRight =
+  | { kind: 'decide'; zone: string; approve: string | null; reject: string | null; self: boolean; depN: number }
+  | { kind: 'rejall'; text: string; button: string; prefill: string }
+  | { kind: 'text'; text: string };
+export type FootLeft = { kind: 'withdraw' } | { kind: 'redo'; href: string } | null;
+export interface FootView {
+  left: FootLeft;
+  right: FootRight;
+  /** 단축키 안내(J K A R) — 결재할 수 있을 때만 */
+  kbd: boolean;
+}
+export function footView(d: ApprovalDetail, me: Me, today: string, m: Marks, keep: Keeps = {}): FootView {
+  const a = d.actions;
+  const mine = d.req === me.id;
+  const live = isLive(d.step);
+  const decide = a.approve || a.reject;
+  const nm = newMarks(d, m);
+  const okN = d.items.length - rejTotal(d, m);
+  let right: FootRight;
+  if (decide && allRejected(d, m) && a.reject) {
+    const w = d.items.map((it) => `${it.name}: ${m[it.key] ?? it.rejectWhy ?? ''}`).join(' · ');
+    right = { kind: 'rejall', text: '모든 항목을 반려해 문서 반려로 처리합니다', button: `문서 반려 (항목 ${d.items.length}건)`, prefill: `항목 전체 반려 — ${w}` };
+  } else if (decide && isLive(d.step)) {
+    const approve = a.approve ? (nm ? (mine ? `자기 승인 ${okN}건 · ${nm}건 반려` : `${okN}건 승인 · ${nm}건 반려`) : mine ? '자기 승인' : '승인') : null;
+    right = { kind: 'decide', zone: `${STEP_ROLE[d.step]}로서`, approve, reject: a.reject ? (nm ? '문서 전체 반려' : '반려') : null, self: mine, depN: a.rejectItems ? openDepN(d, m, keep) : 0 };
+  } else if (d.step === 'done') {
+    const last = d.history[d.history.length - 1];
+    right = { kind: 'text', text: `완료${last ? ` · ${fmtAt(last.at)} ${whoOf(last)}` : ''}` };
+  } else if (isLive(d.step)) {
+    const why = d.step === 'final' && canNow(me, 'appr.final', today) ? finalBlock(d, me.id) : null;
+    right = why
+      ? { kind: 'text', text: `조회 전용 · ${why}` }
+      : { kind: 'text', text: `지금은 ${STEP_ROLE[d.step]} 차례입니다${canNow(me, STEP_PERM[d.step], today) ? '' : ' · 내 역할로는 조회만 가능'}` };
+  } else right = { kind: 'text', text: `${STEP_NAME[d.step]}. 더 처리할 일이 없습니다` };
+  const left: FootLeft = mine && live && a.withdraw ? { kind: 'withdraw' } : mine && (d.step === 'rejected' || d.step === 'withdrawn') ? { kind: 'redo', href: `/dictionary?redo=${encodeURIComponent(d.id)}` } : null;
+  return { left, right, kbd: decide && !left };
+}
+
+/**
+ * 최종 승인 독립성(15-rbac 107줄 · PERMS appr.final 주석) — 최종 승인 권한이 있어도 신청자 · 1단계 승인자는 최종 승인할 수 없다.
+ * 서버 actions가 버튼을 감추고, 화면은 그 이유만 조회 전용 문구로 보인다(TP2205-07). 해당 없으면 null
+ */
+export function finalBlock(d: Pick<ApprovalDetail, 'req' | 'line' | 'history'>, meId: string): string | null {
+  if (d.req === meId) return '신청자는 최종 승인할 수 없습니다(최종 승인 독립성)';
+  const first = d.line.steps[0];
+  if (first && first !== 'final' && d.history.some((h) => h.act === 'approve' && h.step === first && h.who === meId)) return '1단계 승인자는 최종 승인할 수 없습니다(최종 승인 독립성)';
+  return null;
+}
+
+/** L-9 · 목업 approvals.html 985줄 — 한 글자 단축키 사용(기본 켬, 단축키 도움말에서 끄면 'dbm-single-keys' = '0') */
+export function singleKeysOn(): boolean {
+  try {
+    return (localStorage.getItem('dbm-single-keys') ?? '1') === '1';
+  } catch {
+    return true;
+  }
+}
+
+/* ---------- 창 ---------- */
+/** 사유 검사 — 앞뒤 공백 제외 1 ~ 1,000자(APPR_REASON_MIN/MAX) */
+export function reasonError(v: string, empty = '사유를 입력해야 합니다'): string | null {
+  const t = v.trim();
+  if (t.length < APPR_REASON_MIN) return empty;
+  if (t.length > APPR_REASON_MAX) return `${APPR_REASON_MAX.toLocaleString('en-US')}자까지 입력할 수 있습니다`;
+  return null;
+}
+/** 다음 단계(목업 nextStep) — 결재선에서 지금 다음 단계, 없으면 done */
+export function nextStepOf(d: Pick<ApprovalSummary, 'step' | 'line'>): ApprovalStep {
+  if (!isLive(d.step)) return d.step;
+  const i = d.line.steps.indexOf(d.step);
+  return d.line.steps[i + 1] ?? 'done';
+}
+/** 승인 창(MO-24) 요약 둘째 줄(목업 755줄) */
+export function approveSummary(d: ApprovalDetail, nm: number): string {
+  const nx = nextStepOf(d);
+  const head = isLive(nx) ? `승인하면 다음 단계 ‘${STEP_NAME[nx]}’(${STEP_ROLE[nx]})로 넘어갑니다.` : d.type === 'model' ? '승인하면 확정본이 되고, 모델 화면에서 다음 작업 버전을 시작할 수 있습니다.' : '승인하면 사전에 반영되고 각 항목의 버전이 올라갑니다.';
+  return nm ? `${head} 항목 ${nm}건 반려 — 반영하지 않고 신청자(${nameOfReq(d)}) 바구니로 돌려보냅니다.` : head;
+}
+
+/* ---------- 새 신청 띠(목업 1009 ~ 1017줄) ---------- */
+export type NewBanner = { tone: 'ok' | 'info' | 'danger'; text: string; box: Box | null } | null;
+/** doc = 상세 응답(없거나 볼 수 없으면 null). 1단계 담당 수는 계약에 없어 ‘1단계 담당에게 알렸습니다.’ */
+export function newBanner(o: { id: string; dup: boolean; doc: ApprovalDetail | null; meId: string }): NewBanner {
+  const d = o.doc;
+  if (!d) return { tone: 'danger', text: `${o.id} 신청을 찾을 수 없거나 볼 수 없습니다. 신청이 만들어지지 않았을 수 있습니다. 내 신청에서 확인하세요.`, box: null };
+  if (d.req !== o.meId || !isLive(d.step)) return { tone: 'info', text: `${d.id}는 지금 ${STEP_NAME[d.step]} 상태입니다. 새 신청 결과 화면이 아닙니다.`, box: null };
+  const head = `${d.id} ${o.dup ? '이미 신청돼 있습니다' : '신청됨'}. ${d.title}.`;
+  if (o.dup) return { tone: 'ok', text: `${head} 같은 내용의 진행 중 신청이 있어 새로 만들지 않았습니다.`, box: d.myTurn ? 'queue' : 'mine' };
+  return d.myTurn
+    ? { tone: 'ok', text: `${head} 1단계를 내가 처리할 수 있어 바로 대기함에 들어왔습니다. 직접 승인하면 ‘자기 승인’으로 남습니다.`, box: 'queue' }
+    : { tone: 'ok', text: `${head} 1단계 담당에게 알렸습니다.`, box: 'mine' };
+}
+
+/* ---------- 실행 실패(목업 act() 867 ~ 880줄) ---------- */
+export type ActKind = 'approve' | 'reject' | 'rejectItems' | 'withdraw';
+export type ActFailure = { kind: 'session' } | { kind: 'toast'; text: string; refetch: boolean };
+const ACT_HEAD: Readonly<Record<ActKind, string>> = { approve: '승인하지 않았습니다', reject: '반려하지 않았습니다', rejectItems: '항목을 반려하지 않았습니다', withdraw: '회수하지 않았습니다' };
+/** 실패 → 문구. nowStep = 실패 뒤 다시 받은 상세의 단계(없으면 null = 없거나 볼 수 없음) */
+export function transitionFailure(r: { status: number; error: ApiError } | undefined, c: { kind: ActKind; self?: boolean; doc: ApprovalDetail; me: Me; nowStep: ApprovalStep | null }): ActFailure {
+  if (!r) return { kind: 'toast', text: failureSentence(ACT_HEAD[c.kind]), refetch: false };
+  const { status, error: e } = r;
+  if (status === 401 || isPwChangeOnly(status, e)) return { kind: 'session' };
+  const stale = `${c.doc.id}의 상태가 바뀌어 처리하지 않았습니다(지금 ${c.nowStep ? STEP_NAME[c.nowStep] : '없음'}). 최신 상태를 다시 확인하세요`;
+  if (status === 404) return { kind: 'toast', text: stale, refetch: true };
+  if (status === 409) {
+    const re = (e.detail as { recheck?: unknown } | undefined)?.recheck;
+    if (c.kind === 'approve' && Array.isArray(re)) return { kind: 'toast', text: `재검사 실패 ${re.length}건. 사전에 반영하지 않았습니다. [검사 결과] 탭과 이력을 확인하고 반려하세요`, refetch: true };
+    return { kind: 'toast', text: stale, refetch: true };
+  }
+  if (e.code === 'FORBIDDEN_STALE_PERMISSION') return { kind: 'toast', text: formatMessage('error.permission.changed'), refetch: true };
+  if (status === 403) {
+    if (c.kind === 'withdraw') return { kind: 'toast', text: '신청자만 회수할 수 있습니다', refetch: true };
+    if (c.self) return { kind: 'toast', text: e.message.includes('자기 승인') ? e.message : SELF_NO_FINAL, refetch: true };
+    const roles = c.me.roles.map((x) => ROLE_NAME[x as keyof typeof ROLE_NAME] ?? x).join('·') || '조회만';
+    const step = isLive(c.doc.step) ? STEP_ROLE[c.doc.step] : STEP_NAME[c.doc.step];
+    return { kind: 'toast', text: `지금 역할(${roles})로는 ${c.doc.id}의 ${step} 단계를 처리할 수 없습니다`, refetch: true };
+  }
+  if (status === 400 && e.message.split(/\.\s+/).length >= 3) return { kind: 'toast', text: e.message, refetch: false };
+  return { kind: 'toast', text: failureSentence(ACT_HEAD[c.kind], status >= 500 ? undefined : e), refetch: false };
+}

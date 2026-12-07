@@ -153,3 +153,41 @@
   .vmsg { font-size:12px; line-height:18px; }
   .bkseg { flex:none; }
   .gfoot .btn[hidden], .gtop .banner .btn[hidden] { display:none; }
+/* 결재함(SC-20) · 문서 상세(PN-21) — 목업 approvals.html 12 ~ 47줄 <style> 그대로(사전 문서에 쓰는 것만, T-P2-205) */
+.diff-old{color:var(--danger-deep);text-decoration:line-through}.diff-new{color:var(--success-deep);font-weight:500}
+.foot-zone { display:flex; align-items:center; gap:8px; }
+.sumline { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-top:10px; font-size:14px; color:var(--fg-2); }
+.sumline b { color:var(--fg); font-weight:600; font-variant-numeric:tabular-nums; }
+.sumline .sep { width:1px; height:12px; background:var(--ds-gray-400); }
+.sumlink { border:0; height:24px; padding:0 10px; border-radius:9999px; font:500 12px var(--font-sans); cursor:pointer; background:var(--ds-gray-200); color:var(--fg); }
+.sumlink.err { background:var(--ds-red-200); color:var(--ds-red-900); }
+.sumlink:hover { text-decoration:underline; }
+.kbdh { display:flex; align-items:center; gap:4px; } .kbdh kbd { height:20px; font-size:12px; }
+.foot-zone .zl { font-size:12px; color:var(--fg-2); }
+.doclinks { display:flex; gap:6px; flex-wrap:wrap; margin:12px 0 4px; }
+#rows tr.dim td { color:var(--fg-2); }
+#rows td:nth-child(3) { white-space:normal; }
+/* A1: dictionary documents open a wide detail panel; the list yields its low-value columns */
+#pn-doc.dictw { width:680px; flex-basis:680px; }
+@media (min-width:1920px) { #pn-doc.dictw { width:760px; flex-basis:760px; } }
+.page-body:has(#pn-doc.open.dictw) #listwrap :is(th, td):is(:nth-child(2), :nth-child(8)) { display:none; }
+/* A1: each submitted item = a 2-line card. line 1 # · kind/op · name · action / line 2 abbr·domain or field diffs / full-width reject line */
+.itl { border-top:1px solid var(--border); }
+.it-row { padding:10px 4px; border-bottom:1px solid var(--border); }
+.it-row.rej { background:var(--ds-red-100); }
+.it-row.rej .it-nm { text-decoration:line-through; color:var(--fg-2); }
+.it-row.flash { box-shadow:inset 3px 0 0 var(--focus); background:var(--ds-blue-100); }
+.it-l1 { display:flex; align-items:center; gap:8px; min-width:0; }
+.it-l1 .no { width:32px; flex:0 0 32px; font-size:12px; color:var(--fg-3); }
+.it-l1 .it-nm { font-weight:600; }
+.it-l1 .grow { flex:1; }
+.it-l1 .btn { flex:0 0 auto; }
+.it-l2 { margin:4px 0 0 40px; font-size:12px; line-height:18px; color:var(--fg-2); overflow-wrap:anywhere; }
+.it-l2 .fk { color:var(--fg-3); }
+.it-l3 { margin:6px 0 0 40px; }
+.rej-f { display:flex; gap:6px; align-items:center; } .rej-f .input { flex:1; min-width:0; height:32px; font-size:12px; }
+.rej-why { color:var(--danger-deep); }
+.dep-ban { margin:8px 0 0 40px; }
+.dep-ban .btn { flex:0 0 auto; }
+.itf { display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:8px; }
+.itf .search { flex:1 1 180px; min-width:160px; }

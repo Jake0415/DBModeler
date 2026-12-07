@@ -102,3 +102,4 @@ export * from './password.js';
 export * from './dict.js';
 export * from './catalog.js';
 export * from './approval.js';
+export * from './dict-check.js';

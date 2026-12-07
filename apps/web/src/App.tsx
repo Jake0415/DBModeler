@@ -13,6 +13,7 @@ import { HomePage } from './pages/home/HomePage';
 import { MyPage } from './pages/mypage/MyPage';
 import { ScreenPlaceholder } from './pages/Placeholders';
 import { AuditPage } from './pages/audit/AuditPage';
+import { ApprovalsPage } from './pages/approvals/ApprovalsPage';
 import { DICT_NEED, DICT_WHAT, DictionaryPage } from './pages/dictionary/DictionaryPage';
 import { DictGridPage, GRID_WHAT } from './pages/dict-grid/DictGridPage';
 import { STD_WHAT, StdCommonPage } from './pages/std-common/StdCommonPage';
@@ -45,6 +46,8 @@ function screenElement(s: Screen): ReactNode {
       </RequirePerm>
     );
   if (s.path === '/system') return <SystemPage />;
+  // 결재함(SC-20) — 메뉴 · 경로는 세션만(nav/menu.ts — perm 없음), 실제 범위는 서버 열람 판정
+  if (s.path === '/approvals') return <ApprovalsPage />;
   if (s.path === '/audit')
     return (
       <RequirePerm perm="audit.view" need={AUDIT_NEED} what={AUDIT_WHAT}>
