@@ -498,3 +498,30 @@ describe('수정 1(TP2703)', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 });
+
+describe('수정 2(TP2703-R1)', () => {
+  it('[TP2703-R1-01] 옵션 A → B → A — 캐시된 A가 보여도 새 A 응답이 올 때까지 복사 · 내려받기 흐리게', async () => {
+    const f = fakeOutputs(meOf('tmodin'));
+    installFetch(f);
+    const st = { hold: false, release: () => {} };
+    renderApp('/ddl?area=a1', async (url, init) => {
+      if (st.hold && new URL(url, 'http://x').pathname === DDL) await new Promise<void>((r) => (st.release = r));
+      return f.responder(url, init);
+    });
+    await waitFor(() => expect(document.querySelectorAll('#sql .ln').length).toBeGreaterThan(0));
+    fireEvent.click($('#o-cm'));
+    await waitFor(() => expect($('#dl').getAttribute('aria-disabled')).toBeNull());
+    st.hold = true;
+    fireEvent.click($('#o-cm'));
+    await waitFor(() => expect($('#dl').title).toBe('새 미리보기를 받는 중'));
+    expect($('#copy').getAttribute('aria-disabled')).toBe('true');
+    fireEvent.click($('#dl'));
+    expect(sentOf(f, 'POST', `${DDL}/download`)).toHaveLength(0);
+    st.hold = false;
+    st.release();
+    await waitFor(() => expect($('#dl').getAttribute('aria-disabled')).toBeNull());
+    fireEvent.click($('#dl'));
+    await waitFor(() => expect(sentOf(f, 'POST', `${DDL}/download`)).toHaveLength(1));
+    expect(sentOf(f, 'POST', `${DDL}/download`)[0]!.body).toMatchObject({ comments: true });
+  });
+});

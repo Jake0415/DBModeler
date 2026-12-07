@@ -225,3 +225,77 @@ describe('수정 1(TP2703)', () => {
     await waitFor(() => expect(loc()).toBe('/login?from=%2Foutputs%3Farea%3Da1&expired=1'));
   });
 });
+
+describe('수정 2(TP2703-R1)', () => {
+  const holdCompliance = (f: FakeOutputs) => {
+    const st = { hold: false, release: () => {} };
+    const responder: typeof f.responder = async (url, init) => {
+      if (st.hold && new URL(url, 'http://x').pathname === '/api/v1/areas/a1/compliance') await new Promise<void>((r) => (st.release = r));
+      return f.responder(url, init);
+    };
+    return { st, responder };
+  };
+  it('[TP2703-R1-02] 확인 전 사본은 선택지 · 기준 · DDL 링크에 없음, 주소 사본이 A → B로 바뀌면 A 선택이 남지 않음', async () => {
+    const f = fakeOutputs(meOf('tmodin'));
+    f.copies['snap:REQ-A'] = { basis: { ...REVIEW, docId: 'REQ-A' }, model: MODEL_OK };
+    f.copies['snap:REQ-B'] = { basis: { ...REVIEW, docId: 'REQ-B' }, model: MODEL_OK };
+    installFetch(f);
+    const h = holdCompliance(f);
+    h.st.hold = true;
+    const view = renderApp('/outputs?area=a1&snap=REQ-A', h.responder);
+    await waitFor(() => expect(document.querySelector('#o-ver option')).not.toBeNull());
+    expect([...$<HTMLSelectElement>('#o-ver').options].map((o) => o.value)).toEqual(['conf', 'work']);
+    expect(screen.getByRole('link', { name: 'DDL 화면' }).getAttribute('href')).toBe('/ddl?area=a1&ver=3');
+    expect($('#o-go').title).toBe('사본 열람을 확인하는 중');
+    h.st.hold = false;
+    h.st.release();
+    await waitFor(() => expect($<HTMLSelectElement>('#o-ver').value).toBe('snap:REQ-A'));
+    expect(screen.getByRole('link', { name: 'DDL 화면' }).getAttribute('href')).toBe('/ddl?area=a1&snap=REQ-A');
+    h.st.hold = true;
+    view.go('/outputs?area=a1&snap=REQ-B');
+    await waitFor(() => expect($<HTMLSelectElement>('#o-ver').value).toBe('conf'));
+    expect([...$<HTMLSelectElement>('#o-ver').options].map((o) => o.value)).toEqual(['conf', 'work']);
+    expect(screen.getByRole('link', { name: 'DDL 화면' }).getAttribute('href')).toBe('/ddl?area=a1&ver=3');
+    fireEvent.click($('#o-go'));
+    expect(sentOf(f, 'POST', EXPORTS)).toHaveLength(0);
+    h.st.hold = false;
+    h.st.release();
+    await waitFor(() => expect($<HTMLSelectElement>('#o-ver').value).toBe('snap:REQ-B'));
+    fireEvent.click($('#o-go'));
+    await waitFor(() => expect(sentOf(f, 'POST', EXPORTS)).toHaveLength(1));
+    expect(sentOf(f, 'POST', EXPORTS)[0]!.body).toEqual({ kind: 'table_def', snap: 'REQ-B' });
+  });
+  it('[TP2703-R1-03] 사본 확인 실패(500) — 안내 + [다시 시도], 그동안 확정본으로 만들 수 있음', async () => {
+    const f = await open('/outputs?area=a1&snap=REQ-2026-0011', 'tmodin', (g) => {
+      g.copies['snap:REQ-2026-0011'] = { basis: REVIEW, model: MODEL_OK };
+      g.queue.compliance = [{ status: 500, body: { code: 'SERVER_INTERNAL', message: 'x' } }];
+    });
+    const alert = await screen.findByText(/^사본 열람을 확인하지 못했습니다\. /);
+    expect(alert).toBeTruthy();
+    expect($<HTMLSelectElement>('#o-ver').value).toBe('conf');
+    expect($('#o-go').getAttribute('aria-disabled')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '다시 시도' }));
+    await waitFor(() => expect($<HTMLSelectElement>('#o-ver').value).toBe('snap:REQ-2026-0011'));
+    expect(screen.queryByText(/^사본 열람을 확인하지 못했습니다/)).toBeNull();
+    fireEvent.click($('#o-go'));
+    await waitFor(() => expect(sentOf(f, 'POST', EXPORTS)).toHaveLength(1));
+  });
+  it('[TP2703-R1-04][F-318] 사유를 넣은 만들기가 불명확(네트워크)하면 다시 눌러도 같은 본문(사유 포함) · 같은 키', async () => {
+    const f = await open('/outputs?area=a1', 'tmodin', (g) => {
+      g.piiReason = true;
+    });
+    fireEvent.click($('#o-go'));
+    await screen.findByRole('dialog', { name: '개인정보 컬럼이 든 테이블 정의서 만들기' });
+    f.queue.createExport = ['network'];
+    fireEvent.change($('#rsn-in'), { target: { value: '정기 보고' } });
+    fireEvent.click(screen.getByRole('button', { name: '확인' }));
+    expect(await screen.findByText(/^산출물을 만들지 않았습니다\. /)).toBeTruthy();
+    await waitFor(() => expect($('#o-go').getAttribute('aria-busy')).toBeNull());
+    fireEvent.click($('#o-go'));
+    await waitFor(() => expect(sentOf(f, 'POST', EXPORTS)).toHaveLength(3));
+    const [, b, c] = sentOf(f, 'POST', EXPORTS);
+    expect(c!.body).toEqual({ kind: 'table_def', basis: 'confirmed', ver: 3, reason: '정기 보고' });
+    expect(c!.headers.get('idempotency-key')).toBe(b!.headers.get('idempotency-key'));
+    expect(await screen.findByText(/을\(를\) 만들었습니다/)).toBeTruthy();
+  });
+});

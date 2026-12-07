@@ -9,7 +9,7 @@ import { Link, Navigate, useLocation, useNavigate } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { DdlBasisKind } from '@neodb/domain';
 import { useApi, useMeData, useToday } from '../../context';
-import { idemKeyFor, idemOutcome, idemSettle, type IdemState } from '../../lib/idempotency';
+import { idemOutcome, newIdemKey } from '../../lib/idempotency';
 import { authRedirect } from '../../session/authRedirect';
 import { isPwChangeOnly } from '../../session/authError';
 import { failureSentence } from '../../session/failure';
@@ -33,6 +33,8 @@ export function OutputsPage() {
   return <OutputsScreen key={area.id} areaId={area.id} />;
 }
 
+type ExportBody = { kind: 'table_def'; basis?: DdlBasisKind; ver?: number; snap?: string; reason?: string };
+
 const kindOfValue = (v: string): DdlBasisKind => (v === 'conf' ? 'confirmed' : v.startsWith('snap:') ? 'review' : 'work');
 
 function OutputsScreen({ areaId }: { areaId: string }) {
@@ -47,41 +49,57 @@ function OutputsScreen({ areaId }: { areaId: string }) {
   const snap = qp.get('snap');
   const { area, system } = useAreaSystem(areaId);
   const confVer = confirmedVerOf(area!.version);
-  /** 서버가 열람을 거절한 주소의 사본 — 선택지에서 빼고 확정본 기준을 유지한다(TP2703-02) */
-  const [snapDenied, setSnapDenied] = useState(false);
-  const liveSnap = snapDenied ? null : snap;
-  const verOpts = useMemo(() => verOptionsOf(area!.version, liveSnap), [area, liveSnap]);
-  const [card, setCard] = useState<CardKey>(() => cardKeyOf(qp.get('k')));
-  const [ver, setVer] = useState<string>(() => (snap ? `snap:${snap}` : (verOpts[0]?.[0] ?? '')));
-  const [making, setMaking] = useState<{ id: string; label: string } | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [ask, setAsk] = useState(false);
-  const [idem, setIdem] = useState<IdemState>(null);
-  useDocTitle('산출물');
-
-  const basisQ = exportBasisOf(ver, confVer);
-  const isSnap = ver.startsWith('snap:');
-  /** 주소의 사본을 서버가 보여 주는지 먼저 확인(준수율 조회 — model.view + 열람 판정). 허용되면 그 기준 종류를 쓴다 */
+  /**
+   * 주소의 사본(?snap=)은 서버가 열람을 허용한 것만 선택지 · 기준 · DDL 링크에 넣는다(TP2703-02 · R1-02). 확인과 선택은 같은 사본 id에 묶는다 —
+   * 주소의 사본이 바뀌면 이전 사본 선택은 버리고 새 사본을 다시 확인한다. 거절(403 · 404)이면 그 id를 기억해 다시 묻지 않는다.
+   */
+  const [deniedSnap, setDeniedSnap] = useState<string | null>(null);
+  const [pickedSnap, setPickedSnap] = useState<string | null>(null);
   const snapQ = useQuery({
     queryKey: ['outputs', 'snapcheck', areaId, snap ?? ''],
-    enabled: !!snap && !snapDenied,
+    enabled: !!snap && deniedSnap !== snap,
     queryFn: async ({ signal }) => {
       const r = await getCompliance(api, areaId, { snap: snap! }, signal);
       if (!r.ok) throw new OutputsError(r.status, r.error);
       return r.data;
     },
   });
+  const verified = snap && deniedSnap !== snap && snapQ.data ? snap : null;
+  const verOpts = useMemo(() => verOptionsOf(area!.version, verified), [area, verified]);
+  const [card, setCard] = useState<CardKey>(() => cardKeyOf(qp.get('k')));
+  const [ver, setVer] = useState<string>(() => verOptionsOf(area!.version, null)[0]?.[0] ?? '');
+  const [making, setMaking] = useState<{ id: string; label: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [ask, setAsk] = useState(false);
+  /** 결과가 불명확했던 만들기 요청 — 본문(사유 포함)과 키를 함께 보관해 다시 누르면 그대로 보낸다(F-318 · R1-04) */
+  const [unclear, setUnclear] = useState<{ body: ExportBody; key: string } | null>(null);
+  useDocTitle('산출물');
+  // 확인된 사본은 한 번 고른다 · 선택된 사본이 지금 확인된 사본이 아니면(주소가 바뀜 · 아직 확인 전) 확정본으로
+  useEffect(() => {
+    if (verified && pickedSnap !== verified) {
+      setPickedSnap(verified);
+      setVer(`snap:${verified}`);
+    } else if (ver.startsWith('snap:') && ver.slice(5) !== verified) {
+      setVer(verOptionsOf(area!.version, null)[0]?.[0] ?? '');
+    }
+  }, [verified, pickedSnap, ver, area]);
+
+  const isSnap = ver.startsWith('snap:') && ver.slice(5) === verified;
+  /** 지금 쓰는 기준 값 — 확인되지 않은 사본은 쓰지 않는다(효과가 고치기 전 한 번의 그리기에도) */
+  const verNow = isSnap || !ver.startsWith('snap:') ? ver : 'conf';
+  const basisQ = exportBasisOf(verNow, confVer);
   const snapErr = snapQ.error instanceof OutputsError ? snapQ.error : null;
   const snapRefused = !!snapErr && ((snapErr.status === 403 && snapErr.error.code === 'FORBIDDEN') || snapErr.status === 404);
+  /** 복구할 수 있는 확인 실패(네트워크 · 5xx 등) — 안내 + [다시 시도], 그동안 확정본은 쓸 수 있다(R1-03) */
+  const snapFailed = !!snapQ.error && !snapRefused && !(snapErr && (snapErr.status === 401 || snapErr.status === 403));
   useEffect(() => {
-    if (!snapRefused || snapDenied) return;
+    if (!snapRefused || !snap || deniedSnap === snap) return;
     const st = (snapErr!.error.detail as { step?: unknown } | undefined)?.step;
-    setSnapDenied(true);
-    setVer((v) => (v.startsWith('snap:') ? (verOptionsOf(area!.version, null)[0]?.[0] ?? '') : v));
+    setDeniedSnap(snap);
     toast(snapErr!.status === 404 ? snapErr!.error.message : hiddenOf(snap, st === 'rejected' || st === 'withdrawn' ? st : undefined, area!.version.ver).toast, 'info');
-  }, [snapRefused, snapDenied, snapErr, snap, area, toast]);
-  const snapPending = isSnap && !snapQ.data;
-  const kind: DdlBasisKind = isSnap ? (snapQ.data?.basis.kind ?? 'review') : kindOfValue(ver);
+  }, [snapRefused, deniedSnap, snapErr, snap, area, toast]);
+  const snapPending = !!snap && deniedSnap !== snap && !snapQ.data && !snapQ.error;
+  const kind: DdlBasisKind = isSnap ? (snapQ.data?.basis.kind ?? 'review') : kindOfValue(ver.startsWith('snap:') ? 'conf' : ver);
   const access = exportAccessOf(me, today, system!.code);
   const why = snapPending && card === 'tbl' ? '사본 열람을 확인하는 중' : goWhyOf(card, kind, access);
   const cardInfo = OUT_CARDS.find((c) => c.k === card)!;
@@ -97,7 +115,7 @@ function OutputsScreen({ areaId }: { areaId: string }) {
   });
   const compQ = useQuery({
     queryKey: ['outputs', 'compliance', areaId, JSON.stringify(basisQ)],
-    enabled: card === 'cmp' && !snapPending,
+    enabled: card === 'cmp',
     queryFn: async ({ signal }) => {
       const r = await getCompliance(api, areaId, basisQ, signal);
       if (!r.ok) throw new OutputsError(r.status, r.error);
@@ -156,12 +174,15 @@ function OutputsScreen({ areaId }: { areaId: string }) {
       toast(card !== 'tbl' ? why : kind === 'work' || access === 'scope' ? `${why} — 미리보기는 볼 수 있습니다` : '산출물 내려받기는 모델러 · DA · 기관 담당자 · 감리만 할 수 있습니다 — 조회 전용 계정은 미리보기만', 'info');
       return;
     }
-    const body = { kind: 'table_def' as const, ...basisQ, ...(reason ? { reason } : {}) };
-    const k = idemKeyFor(idem, JSON.stringify(body));
+    // 사유 없이 다시 누른 경우: 같은 기준의 불명확했던 요청이 있으면 그 본문(사유 포함) · 그 키 그대로
+    const fresh: ExportBody = { kind: 'table_def', ...basisQ, ...(reason ? { reason } : {}) };
+    const same = (a: ExportBody, b: ExportBody) => JSON.stringify({ ...a, reason: undefined }) === JSON.stringify({ ...b, reason: undefined });
+    const body = reason === undefined && unclear && same(unclear.body, fresh) ? unclear.body : fresh;
+    const k = { key: unclear && JSON.stringify(unclear.body) === JSON.stringify(body) ? unclear.key : newIdemKey() };
     setBusy(true);
     try {
       const r = await createExport(api, areaId, body, k.key);
-      setIdem(idemSettle(k.state, idemOutcome(r)));
+      setUnclear(idemOutcome(r) === 'unclear' ? { body, key: k.key } : null);
       if (r.ok) {
         setMaking({ id: r.data.id, label: verLabel });
         return;
@@ -231,7 +252,7 @@ function OutputsScreen({ areaId }: { areaId: string }) {
                   <b>DDL 스크립트</b>
                   <div className="caption muted">출력 전 점검을 통과한 스크립트 — DDL 화면에서 .sql 파일로 내려받습니다</div>
                   <div className="f">
-                    <Link className="badge" to={ddlCardHref(areaId, ver, confVer)}>
+                    <Link className="badge" to={ddlCardHref(areaId, verNow, confVer)}>
                       DDL 화면
                     </Link>
                   </div>
@@ -307,13 +328,21 @@ function OutputsScreen({ areaId }: { areaId: string }) {
             <div className="field-row">
               <div className="field">
                 <label htmlFor="o-ver">기준 버전</label>
-                <select className="input" id="o-ver" value={ver} onChange={(e) => setVer(e.target.value)}>
+                <select className="input" id="o-ver" value={verNow} onChange={(e) => setVer(e.target.value)}>
                   {verOpts.map(([v, l]) => (
                     <option key={v} value={v}>
                       {l}
                     </option>
                   ))}
                 </select>
+                {snapFailed ? (
+                  <div className="caption muted u-mt-4" role="alert" id="o-snap-err">
+                    <span>{failureSentence('사본 열람을 확인하지 못했습니다', snapErr && snapErr.status > 0 && snapErr.status < 500 ? snapErr.error : undefined)}</span>{' '}
+                    <button type="button" className="btn sm ghost" onClick={() => void snapQ.refetch()}>
+                      다시 시도
+                    </button>
+                  </div>
+                ) : null}
               </div>
               <div className="field">
                 <label htmlFor="o-fmt">형식</label>

@@ -132,8 +132,9 @@ function DdlScreen({ areaId }: { areaId: string }) {
   const hidden = hiddenByServer ? hiddenOf(search.snap, hiddenStep === 'rejected' || hiddenStep === 'withdrawn' ? hiddenStep : undefined, area!.version.ver) : null;
   const shown = hidden ? undefined : ddlQ.data;
   const view = shown?.view;
-  /** 옵션을 바꾼 뒤 새 응답을 기다리는 동안 — 보이는 것은 이전 조건의 미리보기 · 점검 */
-  const stale = !!shown && ddlQ.isPlaceholderData;
+  /** 옵션을 바꾼 뒤 새 응답을 기다리는 동안 — 보이는 것은 이전 조건(또는 캐시)의 미리보기 · 점검 */
+  // 캐시 적중(A → B → A)이어도 그 조건의 새 응답이 끝날 때까지 막는다(TP2703-R1-01) — 다시 읽는 중에는 보이는 결과를 믿지 않는다
+  const stale = !!shown && (ddlQ.isPlaceholderData || ddlQ.isFetching);
 
   useEffect(() => {
     if (hidden && hiddenTold.current !== loc.search) {
