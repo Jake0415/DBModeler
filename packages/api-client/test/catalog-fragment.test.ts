@@ -1,10 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { TEST_ACCOUNTS } from '@neodb/domain';
 import { actorOf, denyCodeOf, matrixCtx, type PermId } from '@neodb/rules';
 import { main as checkMain } from '../src/cli/check.js';
-import { PACKAGE_ROOT } from '../src/cli/shared.js';
+import { DEFAULT_INPUT, PACKAGE_ROOT } from '../src/cli/shared.js';
 
 /**
  * T-P2-401 catalog 계약 조각(contract/fragments/catalog.openapi.json) — 05 §1 조각 규칙 · 권한 영향 표.
@@ -73,6 +74,34 @@ describe('catalog 계약 조각 — operation · x-perm · x-errors', () => {
     e.mockRestore();
     expect(out.join('\n')).toContain('계약 검사 통과 — operation 11개');
     expect(code).toBe(0);
+  });
+
+  it('[ST-R02] 실제 문서(apps/api)에 합치면 저장소 허용 목록으로도 계약 검사를 통과한다 — 경로 · 구성 요소 이름이 겹치지 않음(ApiError는 실제 문서 것)', async () => {
+    type D = { paths: Record<string, unknown>; components: Record<string, Record<string, unknown>> };
+    const real = JSON.parse(readFileSync(DEFAULT_INPUT, 'utf8')) as D;
+    const frag = JSON.parse(readFileSync(FRAGMENT, 'utf8')) as D;
+    expect(Object.keys(frag.paths).filter((p) => p in real.paths)).toEqual([]);
+    const merged: D = { ...real, paths: { ...real.paths, ...frag.paths }, components: { ...real.components } };
+    for (const [k, group] of Object.entries(frag.components)) {
+      const have = real.components[k] ?? {};
+      expect(Object.keys(group).filter((n) => n in have && n !== 'ApiError')).toEqual([]);
+      merged.components[k] = { ...group, ...have };
+    }
+    const dir = mkdtempSync(join(tmpdir(), 'neodb-catalog-merge-'));
+    try {
+      const file = join(dir, 'merged.openapi.json');
+      writeFileSync(file, JSON.stringify(merged));
+      const out: string[] = [];
+      const l = vi.spyOn(console, 'log').mockImplementation((...a: unknown[]) => void out.push(a.join(' ')));
+      const e = vi.spyOn(console, 'error').mockImplementation((...a: unknown[]) => void out.push(a.join(' ')));
+      const code = await checkMain([file]);
+      l.mockRestore();
+      e.mockRestore();
+      expect(out.join(' ')).toContain('계약 검사 통과');
+      expect(code).toBe(0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 
