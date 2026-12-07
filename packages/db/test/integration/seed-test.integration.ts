@@ -86,24 +86,28 @@ describe('시험 계정 시드 — 역할 컨테이너 · 소유 계정(리뷰 T
     expect(await count("select count(*)::int as n from audit.events where act = '시험 계정 재생성'")).toBe(2);
   });
 
-  it('[FB-7] tbiz 할당 업무 영역 = DB 영역(시스템 ERP · 이름 인사관리) 한 행 — 영역 · 시스템이 없으면 만들고, 두 번 돌려도 한 행(멱등) · 다른 계정은 할당 없음', async () => {
-    const hrArea = "select a.id from catalog.areas a where a.system_code = 'ERP' and a.name = '인사관리' and a.deleted_at is null";
+  it('[FB-7] 시드는 catalog 시스템 · 영역과 할당 업무 영역을 만들지 않는다(D-043 — E2E가 API로 만든다) · 두 번 돌려도 0', async () => {
     await seed();
     await seed();
-    expect(await count(`select count(*)::int as n from (${hrArea}) x`)).toBe(1);
-    expect(await count("select count(*)::int as n from catalog.systems where code = 'ERP'")).toBe(1);
-    const rows = (await app.pool.query<{ user_id: string; ok: boolean; by: string }>(
-      `select user_id, area_id in (${hrArea}) as ok, by from iam.user_areas order by user_id`)).rows;
-    expect(rows).toEqual([{ user_id: 'tbiz', ok: true, by: 'system:seed-test' }]);
-    expect(TEST_ACCOUNTS.filter((a) => a.areas?.length).map((a) => a.id)).toEqual(['tbiz']);
+    expect(await count('select count(*)::int as n from catalog.systems')).toBe(0);
+    expect(await count('select count(*)::int as n from catalog.areas')).toBe(0);
+    expect(await count('select count(*)::int as n from iam.user_areas')).toBe(0);
   });
 
-  it('[FB-7] 영역이 이미 있으면(다른 경로로 만든 인사관리) 새로 만들지 않고 그 영역에 할당한다', async () => {
-    const before = (await app.pool.query<{ id: string }>("select id from catalog.areas where system_code = 'ERP' and name = '인사관리' and deleted_at is null")).rows;
-    expect(before).toHaveLength(1);
-    await seed();
-    const after = (await app.pool.query<{ area_id: string }>("select area_id from iam.user_areas where user_id = 'tbiz'")).rows;
-    expect(after).toEqual([{ area_id: before[0]!.id }]);
+  it('[FB-7] 다시 실행하면 시드 계정의 할당 업무 영역은 함께 지워진다(CASCADE) · 영역은 그대로', async () => {
+    await owner.pool.query(`insert into catalog.naming_templates (id, ver, table_pattern, pk_pattern, fk_pattern, index_pattern, created_by)
+      values ('default', 1, 'TB_%(EntityStdName)', 'x', 'y', 'z', 'tadm') on conflict do nothing`);
+    await owner.pool.query("insert into catalog.systems (code, name, dbms, schema_name) values ('ERP', '통합ERP', 'Oracle', 'ERP')");
+    const area = (await owner.pool.query<{ id: string }>("insert into catalog.areas (system_code, name) values ('ERP', '인사관리') returning id")).rows[0]!.id;
+    await app.pool.query("insert into iam.user_areas (user_id, area_id, by) values ('tbiz', $1, 'tadm')", [area]);
+    try {
+      await seed();
+      expect(await count('select count(*)::int as n from iam.user_areas')).toBe(0);
+      expect(await count('select count(*)::int as n from catalog.areas where id = $1', [area])).toBe(1);
+    } finally {
+      await owner.pool.query('delete from catalog.areas where id = $1', [area]);
+      await owner.pool.query("delete from catalog.systems where code = 'ERP'");
+    }
   });
 
   it('같은 ID의 다른 계정(시험 메일이 아님)이 있으면 아무것도 바꾸지 않고 중단한다(한 트랜잭션)', async () => {

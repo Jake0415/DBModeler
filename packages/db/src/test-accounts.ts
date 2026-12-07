@@ -1,10 +1,9 @@
 import { hash } from '@node-rs/argon2';
-import { DEFAULT_NAMING_TEMPLATE, DEFAULT_NAMING_TEMPLATE_ID, DEFAULT_NAMING_TEMPLATE_VER, TEMP_PASSWORD_HOURS, TEST_ACCOUNTS } from '@neodb/domain';
-import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { TEMP_PASSWORD_HOURS, TEST_ACCOUNTS } from '@neodb/domain';
+import { and, inArray, sql } from 'drizzle-orm';
 import { createDb, describeDbTarget, ownerDbUrl } from './index.js';
-import type { DbTx } from './audit.js';
 import { ownerPreflight } from './roles.js';
-import { users, userRoles, userSystems, userAreas, sessions, auditEvents, areas, systems, namingTemplates } from './schema.js';
+import { users, userRoles, userSystems, sessions, auditEvents } from './schema.js';
 
 /**
  * 개발 · 시험 전용 계정을 만든다(npm run db:seed:test — 스크립트 src/scripts/seed-test.ts는 runSeedTest를 부르기만 한다).
@@ -12,9 +11,9 @@ import { users, userRoles, userSystems, userAreas, sessions, auditEvents, areas,
  * - 운영에서는 만들지 않는다: NODE_ENV=production 이면 거부, `--test-accounts` 인자가 있어야 실행(§13.6).
  * - 다시 실행하면 같은 ID의 시드 계정을 지우고 새로 만든다(세션도 끝남) — 시나리오마다 같은 출발점.
  * - 비밀번호: 환경 변수 TEST_PASSWORD(.env.example 의 시험값). 시험 계정에만 쓴다.
- * - 할당 업무 영역(TEST_ACCOUNTS areas — 목업 영역 id)은 TEST_AREA_REFS로 DB 영역(시스템 코드 · 이름)에 맞춰 iam.user_areas에 넣는다(T-P2-605a, FB-7 §5).
- *   영역 · 시스템이 없으면 같은 트랜잭션에서 만들고(다시 돌려도 한 행), 계정을 지울 때 할당도 함께 지워진다(CASCADE).
  * - 위임(town2 대리인)은 스키마가 생기는 P4에서 추가한다(후속 F-001).
+ * - catalog 시스템 · 영역과 할당 업무 영역(iam.user_areas — TEST_ACCOUNTS areas)은 만들지 않는다(D-043): E2E가 ‘시드에 시스템 · 영역 없음’을 가정하고
+ *   tadm이 API로 만들며, tbiz 할당은 E2E가 할당 저장 API로 넣는다. 계정을 다시 만들면 그 계정의 할당은 함께 지워진다(CASCADE).
  * 판정(runSeedTest)과 본문(seedTestAccounts)을 함수로 나눈 것은 성공 경로를 시험 컨테이너에서 돌리기 위해서다(리뷰 TP117-06) —
  * CLI 경로의 개발 DB 보호(assertDevDatabase)는 그대로다.
  */
@@ -37,29 +36,6 @@ export function assertDevDatabase(url: string): void {
   if (!okHost || !okPort || !okDb) {
     throw new Error(`개발 DB가 아닙니다(${host}:${u.port}/${db}). 시험 계정은 localhost:55432 의 neodb · neodb_* 에만 만듭니다.`);
   }
-}
-
-/** 시험 계정 할당 업무 영역 — 목업 영역 id → DB 영역(시스템 · 이름 고정). 시스템 값은 목업 SYS0(app.js 237줄) 그대로 */
-export interface TestAreaRef {
-  system: { code: string; name: string; dbms: 'Oracle'; dbmsVersion: string; schemaName: string };
-  name: string;
-}
-export const TEST_AREA_REFS: Readonly<Record<string, TestAreaRef>> = {
-  e_hr: { system: { code: 'ERP', name: '통합ERP', dbms: 'Oracle', dbmsVersion: '19c', schemaName: 'ERP' }, name: '인사관리' },
-};
-
-/** 영역 id — 살아 있는 (시스템, 이름) 영역이 있으면 그것, 없으면 시스템(없으면 기본 명명 템플릿과 함께)부터 만든다 */
-export async function ensureTestArea(tx: DbTx, ref: TestAreaRef): Promise<string> {
-  const live = await tx.select({ id: areas.id }).from(areas).where(and(eq(areas.systemCode, ref.system.code), eq(areas.name, ref.name), isNull(areas.deletedAt))).limit(1);
-  if (live[0]) return live[0].id;
-  const sys = await tx.select({ code: systems.code }).from(systems).where(eq(systems.code, ref.system.code)).limit(1);
-  if (!sys[0]) {
-    // 운영 시드(seedCatalogDefaults)와 같은 값 — 이미 있으면 그대로
-    await tx.insert(namingTemplates).values({ id: DEFAULT_NAMING_TEMPLATE_ID, ver: DEFAULT_NAMING_TEMPLATE_VER, tablePattern: DEFAULT_NAMING_TEMPLATE.table, pkPattern: DEFAULT_NAMING_TEMPLATE.pk, fkPattern: DEFAULT_NAMING_TEMPLATE.fk, indexPattern: DEFAULT_NAMING_TEMPLATE.index, createdBy: '시스템' }).onConflictDoNothing();
-    await tx.insert(systems).values({ ...ref.system, createdBy: SEED_ACTOR });
-  }
-  const [row] = await tx.insert(areas).values({ systemCode: ref.system.code, name: ref.name, createdBy: SEED_ACTOR }).returning({ id: areas.id });
-  return row!.id;
 }
 
 function ymd(days: number): string {
@@ -118,17 +94,6 @@ export async function seedTestAccounts({ url, password, assertTarget = assertDev
         });
         if (a.roles.length) await tx.insert(userRoles).values(a.roles.map((role) => ({ userId: a.id, role })));
         if (a.systems.length) await tx.insert(userSystems).values(a.systems.map((systemCode) => ({ userId: a.id, systemCode })));
-      }
-      // 할당 업무 영역 — 목업 영역 id를 DB 영역 id로(FB-7 §5)
-      for (const a of TEST_ACCOUNTS) {
-        if (!a.areas?.length) continue;
-        const areaIds: string[] = [];
-        for (const key of a.areas) {
-          const ref = TEST_AREA_REFS[key];
-          if (!ref) throw new Error(`시험 계정 ${a.id}의 할당 영역 ${key}에 대응하는 DB 영역(TEST_AREA_REFS)이 없습니다.`);
-          areaIds.push(await ensureTestArea(tx, ref));
-        }
-        await tx.insert(userAreas).values([...new Set(areaIds)].map((areaId) => ({ userId: a.id, areaId, by: SEED_ACTOR })));
       }
       await tx.insert(auditEvents).values({ actorId: SEED_ACTOR, actorName: '시험 시드', act: '시험 계정 재생성', target: ids.join(','), why: '개발 · 시험 전용 계정 초기화(db:seed:test)', kind: 'admin' });
     });
