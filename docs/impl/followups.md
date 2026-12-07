@@ -311,5 +311,9 @@
 | F-304 | T-P2-102 지시서 | 2026-12-07 | 중간 | packages/db/src/dict-seed.ts · packages/rules | F-288 · F-289 · F-284는 packages 소관이라 102(BE)가 못 고침 — 계약 작업 T-P2-101b로 묶어 처리 | P2 계약 묶음 끝 | 열림 |
 | F-305 | T-P2-103 질문 | 2026-12-07 | 중간 | packages/api-client/contract/fragments/dict.openapi.json · 목업 dictionary.html | 사전 필터 팝오버(상태 · 신청 중 · 보완 필요 · 사용 중지 · 도메인 그룹 · 적용 범위 · 제정 차수 · 변경일 · 길이 · 도메인 연결 · 원본 폐기 — BH-dictionary-039 ~ 046 · 219) · 빈 검색 최근 변경 8건(031 · 032) · 기관 제정 차수 배지(001) · SC-18 목록 칸(코드값 수 · 소관기관 · 제정차수 · 연결 용어 수 — std-common-004 ~ 008) 계약 없음 → 미구현 | P3 검토(계약 확장) | 열림 |
 | F-306 | T-P2-102 질문 | 2026-12-07 | 낮음 | dict.openapi.json DictRelations | 형식단어의 같은 분류 도메인이 여럿인데 relations.domain은 하나 — 단어 상세는 null로 둠 | P3 검토 | 열림 |
+| F-307 | T-P2-103 리뷰(TP2103-03) | 2026-12-07 | 높음 | dict.openapi.json DictSearchItem · apps/web cond.ts | 금칙어로 맞은 결과에 그 금칙어 · 대체 표준 안내(BH-dictionary-025) — 검색 응답에 일치 사유 · 값이 없어 화면이 ‘다른 칸’으로 표시. 계약 확장 필요(103 막는 실패에서 뺌 — 계약 없음) | P2 계약 묶음 끝(T-P2-101b) | 열림 |
+| F-308 | T-P2-103 리뷰(TP2103-04) | 2026-12-07 | 중간 | apps/web DictionaryPage.tsx:54 | sel이 ‘종류/ID’여야 상세가 열림 — 목업 ?sel={ID} 단독 링크 호환(BH-dictionary-060) | P2 묶음 끝(다른 화면에서 사전 링크를 걸 때) | 열림 |
+| F-309 | T-P2-103 리뷰(TP2103-05) | 2026-12-07 | 중간 | apps/web DictionaryPage.tsx:245 | 기관 출처 · 종류별 보조 건수 요청의 401 · 403이 공통 오류 처리에서 빠짐 — 기관 total=0과 조회 실패 구분(BH-211) | P2 묶음 끝 | 열림 |
+| F-310 | T-P2-102 보고 | 2026-12-07 | 낮음 | apps/api dict.sql.ts | 금칙어 순위는 이름 · 약어로만 우선을 가림 — 목업 match1은 영문 · 설명 · 이음동의어도 금칙어보다 먼저 봄 | P2 104 확인 | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
