@@ -1,0 +1,95 @@
+/**
+ * catalog 읽기 — 시스템 목록 · 시스템 하나 · 업무 영역 목록 · 시스템 타입 매핑. api-client 생성 operation으로만 부른다.
+ * 목록은 커서를 끝까지 따라가 한 번에 받는다(시스템 · 영역은 수십 개 규모 — 화면이 칩 · 고르기로 거른다).
+ * 실패는 CatalogError(상태 · 오류)로 던지고, 화면이 authRedirect(401 · 403) · 404 · 실패 문구로 나눈다.
+ */
+import { useQuery } from '@tanstack/react-query';
+import type { Area, System, SystemTypeMap } from '@neodb/api-client';
+import type { ApiError } from '@neodb/domain';
+import { useApi } from '../../context';
+
+export class CatalogError extends Error {
+  constructor(
+    readonly status: number,
+    readonly error: ApiError,
+  ) {
+    super(error.message);
+  }
+}
+
+export const CATALOG_KEY = ['catalog'] as const;
+export const systemsKey = () => [...CATALOG_KEY, 'systems'] as const;
+export const systemKey = (code: string) => [...CATALOG_KEY, 'system', code] as const;
+export const areasKey = (code: string) => [...CATALOG_KEY, 'areas', code] as const;
+export const typeMapKey = (code: string) => [...CATALOG_KEY, 'type-map', code] as const;
+
+const LIMIT = 200;
+
+/** 커서를 끝까지 따라가 한 목록으로 */
+async function allPages<T>(get: (cursor: string | null) => Promise<{ items: T[]; nextCursor: string | null }>): Promise<T[]> {
+  const out: T[] = [];
+  let cursor: string | null = null;
+  for (;;) {
+    const p: { items: T[]; nextCursor: string | null } = await get(cursor);
+    out.push(...p.items);
+    if (!p.nextCursor) return out;
+    cursor = p.nextCursor;
+  }
+}
+const pageQuery = (cursor: string | null): { limit: number; cursor?: string } => (cursor ? { limit: LIMIT, cursor } : { limit: LIMIT });
+
+export function useSystems(enabled = true) {
+  const api = useApi();
+  return useQuery({
+    queryKey: systemsKey(),
+    enabled,
+    queryFn: async ({ signal }): Promise<System[]> => {
+      return allPages(async (cursor) => {
+        const r = await api.call('catalogListSystems', { query: pageQuery(cursor), signal });
+        if (!r.ok) throw new CatalogError(r.status, r.error);
+        return r.data;
+      });
+    },
+  });
+}
+
+export function useSystem(code: string | null) {
+  const api = useApi();
+  return useQuery({
+    queryKey: systemKey(code ?? ''),
+    enabled: !!code,
+    queryFn: async ({ signal }): Promise<System> => {
+      const r = await api.call('catalogGetSystem', { path: { code: code! }, signal });
+      if (!r.ok) throw new CatalogError(r.status, r.error);
+      return r.data;
+    },
+  });
+}
+
+export function useAreas(code: string | null) {
+  const api = useApi();
+  return useQuery({
+    queryKey: areasKey(code ?? ''),
+    enabled: !!code,
+    queryFn: async ({ signal }): Promise<Area[]> => {
+      return allPages(async (cursor) => {
+        const r = await api.call('areasList', { path: { code: code! }, query: pageQuery(cursor), signal });
+        if (!r.ok) throw new CatalogError(r.status, r.error);
+        return r.data;
+      });
+    },
+  });
+}
+
+export function useTypeMap(code: string | null) {
+  const api = useApi();
+  return useQuery({
+    queryKey: typeMapKey(code ?? ''),
+    enabled: !!code,
+    queryFn: async ({ signal }): Promise<SystemTypeMap> => {
+      const r = await api.call('typesGetSystemMap', { path: { code: code! }, signal });
+      if (!r.ok) throw new CatalogError(r.status, r.error);
+      return r.data;
+    },
+  });
+}

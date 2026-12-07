@@ -1,0 +1,101 @@
+// outbox 전달(T-P2-201, 설계 §13.5) — 업무 트랜잭션이 outbox.events에 쓴 행을 topic별 처리기로 넘기고 전달 표시한다.
+// 업무 키 중복 억제는 쓰는 쪽(@neodb/db writeOutbox — biz_key 고유), 겹치는 전달은 행 잠금(FOR UPDATE SKIP LOCKED)이 막는다.
+// 행 재시도: 실패하면 시도 수 +1 · 마지막 오류 · 다음 시도 시각(30초 × 2^(n−1), 최대 1시간). 상한(5회)을 넘으면 실패 목록(failed_at).
+// W1은 topic 처리기가 없다(알림 · 투영은 뒤 작업) — 처리기 없는 topic은 전달 표시만 한다.
+import type pg from 'pg';
+import { defineJob, type JobDefinition } from './registry.js';
+
+export const OUTBOX_DISPATCH = 'outbox.dispatch';
+
+/** @neodb/domain OUTBOX_MAX_ATTEMPTS · OUTBOX_RETRY_* · OUTBOX_TOPICS와 같은 값(worker는 domain에 의존하지 않는다 — 같음은 시험이 확인) */
+export const OUTBOX_LIMITS = Object.freeze({
+  maxAttempts: 5,
+  retryBaseSec: 30,
+  retryMaxSec: 3600,
+  topics: ['appr.notify', 'dict.applied'] as const,
+  /** 한 번에 가져올 행 */
+  batch: 50,
+});
+
+export const outboxNextDelaySec = (attempts: number): number =>
+  Math.min(OUTBOX_LIMITS.retryMaxSec, OUTBOX_LIMITS.retryBaseSec * 2 ** Math.max(0, attempts - 1));
+
+export interface OutboxEvent {
+  id: number;
+  bizKey: string;
+  topic: string;
+  payload: Record<string, unknown>;
+  /** 이번이 몇 번째 시도인가(1부터) */
+  attempt: number;
+}
+
+export type OutboxHandler = (e: OutboxEvent, ctx: { signal?: AbortSignal }) => Promise<void>;
+export type OutboxHandlers = Partial<Record<(typeof OUTBOX_LIMITS.topics)[number], OutboxHandler>>;
+
+/** 제품 topic 처리기 — W1은 없다(알림 = notify 모듈 · 투영 = T-P2-502가 자리에 더한다) */
+export const PRODUCTION_OUTBOX_HANDLERS: OutboxHandlers = Object.freeze({});
+
+export interface DispatchResult {
+  delivered: number;
+  retried: number;
+  failed: number;
+}
+
+type Queryable = Pick<pg.Pool, 'connect'>;
+
+const PICK_SQL = `SELECT id, biz_key, topic, payload, attempts FROM outbox.events
+  WHERE delivered_at IS NULL AND failed_at IS NULL AND available_at <= now()
+  ORDER BY available_at, id LIMIT $1 FOR UPDATE SKIP LOCKED`;
+
+const errText = (e: unknown) => (e instanceof Error ? e.message : String(e)).slice(0, 2000);
+
+/**
+ * 한 묶음 전달 — 트랜잭션 하나에서 행을 잠그고(다른 전달은 건너뜀) 처리기를 부른 뒤 결과를 적는다.
+ * 중단 신호가 오면 남은 행은 그대로 둔다(다음 전달이 가져간다).
+ */
+export async function dispatchOutbox(pool: Queryable, opts: { handlers: OutboxHandlers; batch?: number; signal?: AbortSignal }): Promise<DispatchResult> {
+  const out: DispatchResult = { delivered: 0, retried: 0, failed: 0 };
+  const c = await pool.connect();
+  try {
+    await c.query('BEGIN');
+    const { rows } = await c.query<{ id: string; biz_key: string; topic: string; payload: Record<string, unknown>; attempts: number }>(PICK_SQL, [opts.batch ?? OUTBOX_LIMITS.batch]);
+    for (const r of rows) {
+      if (opts.signal?.aborted) break;
+      const attempt = r.attempts + 1;
+      const h = (opts.handlers as Record<string, OutboxHandler | undefined>)[r.topic];
+      try {
+        if (h) await h({ id: Number(r.id), bizKey: r.biz_key, topic: r.topic, payload: r.payload, attempt }, { signal: opts.signal });
+        await c.query('UPDATE outbox.events SET delivered_at = now(), attempts = $2, last_error = NULL WHERE id = $1', [r.id, attempt]);
+        out.delivered += 1;
+      } catch (e) {
+        const stop = attempt >= OUTBOX_LIMITS.maxAttempts;
+        await c.query(
+          `UPDATE outbox.events SET attempts = $2, last_error = $3,
+             available_at = now() + make_interval(secs => $4), failed_at = CASE WHEN $5 THEN now() ELSE NULL END WHERE id = $1`,
+          [r.id, attempt, errText(e), outboxNextDelaySec(attempt), stop],
+        );
+        if (stop) out.failed += 1;
+        else out.retried += 1;
+      }
+    }
+    await c.query('COMMIT');
+    return out;
+  } catch (e) {
+    await c.query('ROLLBACK').catch(() => {});
+    throw e;
+  } finally {
+    c.release();
+  }
+}
+
+/** 작업 정의 — 풀은 부를 때 얻는다(제품: DATABASE_URL 앱 계정 풀, 시험: 주입) */
+export function createOutboxDispatchJob(getPool: () => Queryable, handlers: OutboxHandlers = PRODUCTION_OUTBOX_HANDLERS): JobDefinition<{ batch?: number }> {
+  return defineJob<{ batch?: number }>({
+    name: OUTBOX_DISPATCH,
+    timeoutSec: 120,
+    retry: { limit: 3, delaySec: 10, backoff: true },
+    handler: async (data, ctx) => {
+      await dispatchOutbox(getPool(), { handlers, ...(data?.batch ? { batch: data.batch } : {}), signal: ctx.signal });
+    },
+  });
+}

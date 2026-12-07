@@ -120,3 +120,6 @@ export * from './schema-dict.js';
 
 /** catalog · types · model(T-P2-401) */
 export * from './schema-catalog.js';
+
+/** appr · outbox · dict.item_reservations(T-P2-201) */
+export * from './schema-appr.js';

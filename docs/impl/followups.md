@@ -324,7 +324,7 @@
 | F-317 | T-P2-405 보고 | 2026-12-07 | 낮음 | apps/web 셸 · SystemPage · SystemTab | 상단 바 시스템 고르기가 없어 /system은 ?system=로 정하고 설정 [추가]는 항상 보임(BH-settings-053) · 저장 바 [변경 보기] · 탭 점 없음 · 담당 칸이 사용자 id로 표시 | 상단 바 시스템 고르기 도입 작업 · P2 묶음 끝 | 열림 |
 | F-318 | T-P2-405 리뷰(TP2405-06) | 2026-12-07 | 중간 | apps/web SystemPage.tsx:95 · SystemDialogs.tsx:69 | 영역 생성 · 시스템 등록이 네트워크 오류에도 Idempotency-Key를 바꿈 — 결과 불명확한 동안 같은 본문에 같은 키(05-api-contract §2) | P2 묶음 끝(405 수정에서 함께면 닫음) | 열림 |
 | F-319 | T-P2-405 리뷰(TP2405-07) | 2026-12-07 | 중간 | apps/web test/catalogServer.ts:53 | 가짜 catalog 서버의 표준 논리 타입 dbms 빠짐 · 새 Tibero 시스템 기본 매핑이 Oracle — 계약 모양과 어긋남 | P2 묶음 끝 | 열림 |
-| F-320 | T-P2-405 리뷰(TP2405-08) | 2026-12-07 | 중간 | apps/web SystemPage.tsx:312 | #area- 뒤 잘못 인코딩된 값이면 decodeURIComponent 예외로 화면이 멈춤 | P2 묶음 끝 | 405 수정 1 325c597에서 고침 — 병합 시 닫음 |
+| F-320 | T-P2-405 리뷰(TP2405-08) | 2026-12-07 | 중간 | apps/web SystemPage.tsx:312 | #area- 뒤 잘못 인코딩된 값이면 decodeURIComponent 예외로 화면이 멈춤 | P2 묶음 끝 | 닫음 — 405 병합 907783f |
 | F-321 | T-P2-405 리뷰(TP2405-09) | 2026-12-07 | 중간 | apps/web SystemTab.tsx:130 | 명명 미리보기 요청 실패 시 이전 결과가 현재 입력 결과처럼 남음 | P2 묶음 끝 | 열림 |
 | F-322 | T-P2-404 보고 · D-033 | 2026-12-07 | 중간 | catalog.openapi.json catalogUpdateSystem x-errors | D-033 되돌리기 플래그(NEODB_POLICY_LOOSEN_REQUIRES_CONFIRM → 409)를 넣으려면 조각 x-errors에 CONFLICT_STATE 추가 필요 — 지금은 플래그 없음(바로 적용 + 감사만) | P2 계약 묶음 끝(T-P2-101b) · 늦어도 P4 두 사람 확인 | 열림 |
 | F-323 | T-P2-404 보고 | 2026-12-07 | 낮음 | packages/db src/index · apps/api test/integration/catalog.test.ts | seedCatalogDefaults가 @neodb/db 색인에서 안 내보내져 통합 시험이 상대 경로로 가져옴 | P2 계약 묶음 끝 | 열림 |
@@ -335,12 +335,23 @@
 | F-328 | T-P2-404 리뷰(TP2404-05) | 2026-12-07 | 중간 | apps/api catalog.service.ts:417 | JSONB 규칙과 입력의 속성 순서 차이로 JSON.stringify 비교가 같은 규칙을 변경으로 판정 → rev 증가 · 감사 추가 | P2 묶음 끝(404 수정에서 함께면 닫음) | 열림 |
 | F-329 | T-P2-404 리뷰(TP2404-06) | 2026-12-07 | 중간 | apps/api catalog-input.ts:126 | 일반 객체로 옮길 때 프로토타입 이름과 겹치는 키가 빠져 미등록 축약명 400 검사에서 빠질 수 있음 | P2 묶음 끝(404 수정에서 함께면 닫음) | 열림 |
 | F-330 | T-P2-404 리뷰(TP2404-07) | 2026-12-07 | 중간 | apps/api catalog.service.ts:282 | 명명 미리보기 표본 생략 시 고정 표본 — 조각은 그 시스템 작업본에서 고르라고 함(모델 문서 생긴 뒤) | P2 묶음 끝(404 수정에서 함께면 닫음) | 열림 |
-| F-331 | T-P2-404 리뷰(TP2404-08) | 2026-12-07 | 중간 | apps/api catalog-input.ts:100 | 빈 문자열 · 공백 owner가 null로 바뀌어 담당 해제 — 명시적 null만 해제, 빈 값은 400 field owner | P2 묶음 끝(404 수정에서 함께면 닫음) | 404 수정 1 e70b560에서 고침 — 병합 시 닫음 |
+| F-331 | T-P2-404 리뷰(TP2404-08) | 2026-12-07 | 중간 | apps/api catalog-input.ts:100 | 빈 문자열 · 공백 owner가 null로 바뀌어 담당 해제 — 명시적 null만 해제, 빈 값은 400 field owner | P2 묶음 끝(404 수정에서 함께면 닫음) | 닫음 — 404 병합 1b1ceae |
 | F-332 | T-P2-404 리뷰(TP2404-09) | 2026-12-07 | 낮음 | apps/api catalog-input.ts:194 | 비정규 base64url도 같은 cursor로 해석 | P2 묶음 끝(404 수정에서 함께면 닫음) | 열림 |
 | F-333 | T-P2-102 수정 1 보고 | 2026-12-07 | 낮음 | apps/api dict.sql.ts | 앞쪽 이름(예: ‘고객’) 빈 검색 cursor 질의를 플래너가 순차 검색 + top-N 정렬로 고름(약 170ms, 옛 코드부터) | P2 104(성능 재측정) | 열림 |
 | F-334 | T-P2-102 재리뷰 1(TP2102-R1-01) | 2026-12-07 | 중간 | packages/api-client/contract/fragments/dict.openapi.json:16 | 빈 검색 정렬 설명이 ‘이름 → 종류 → id’인데 실제 SQL은 ‘이름 → id → 종류’ — 설명 · 생성물 주석 정정 | P2 계약 묶음 끝(T-P2-101b) | 열림 |
 | F-335 | T-P2-009 재리뷰 1(TP2009-R1-01) | 2026-12-07 | 중간 | scripts/test/release-bundle.test.ts | 시간 초과 정리가 비Windows에서 자손 프로세스 그룹까지 끝내지 않음(지금 시험은 Windows에서만 돎) | P6 | 열림 |
 | F-336 | T-P2-009 재리뷰 1(TP2009-R1-02) | 2026-12-07 | 낮음 | scripts/test/release-bundle.test.ts | 끝난 자식의 PID가 재사용되면 taskkill이 다른 프로세스를 끝낼 수 있음 — 끝남 여부 확인 뒤 종료 | P6 | 열림 |
 | F-337 | D-035 | 2026-12-07 | 중간 | infra/release/neodb.sh | [속도] 신뢰 경계(소유자 · 권한) stat 검사 결과 캐시로 설치 묶음 시험 300초 목표 — 보안 검사 동작 변경이라 TOCTOU 검토 함께 | P6 | 열림 |
+| F-338 | T-P2-201 리뷰(TP2201-04) | 2026-12-07 | 중간 | apps/worker/src/jobs/outbox.ts:67 | 처리기 부수 효과 성공 뒤 배치 커밋 실패 시 같은 biz_key로 재호출 — 재호출 가능 계약 명시 · 업무 키 중복 억제 시험 | 처리기 붙는 작업(T-P2-203) | 열림 |
+| F-339 | T-P2-201 리뷰(TP2201-05) | 2026-12-07 | 중간 | apps/worker/src/runtime.ts:132 | F-300 abandoned 집계 타이머가 pg-boss 종료 유예보다 먼저 시작 — 유예 안에 끝난 작업도 abandoned로 셀 수 있음 | P2 worker 작업 | 열림 |
+| F-340 | T-P2-105 화면 비교 | 2026-12-07 | 높음 | apps/web/src/pages/dictionary/* | 사전 화면 [저장한 검색] 메뉴가 누르지 않아도 펼쳐져 보임(목업은 닫힌 별 버튼) (1280 가로 넘침은 디자인 가이드 §5 최소 1600 — 사양, 목업도 같음) — 103 화면 결함(UX 큰 불일치) | P2 — FE 작업 T-P2-103b | 닫음 — 103b 병합 33315a3 |
+| F-341 | T-P2-105 화면 비교 | 2026-12-07 | 중간 | apps/web/src/pages/dictionary/* | [필터] · [저장한 검색] 아이콘 없음, 사전 하위 탭 줄 · 머리 [내려받기] · [⋯] 없음, 결과 표 선택 칸 · 변경일 · 사용 여부 열 없음, 판 배지 ‘제정 N차’ 없음 — 204 몫과 나눠 104 화면 비교 결과와 함께 판정 | P2 104 판정 뒤 | 열림 |
+| F-342 | T-P2-404 재리뷰 2(TP2404-R2-01) | 2026-12-07 | 낮음 | apps/api/test/integration/catalog.test.ts:488 | 매핑 저장 성공 시험이 앞 시험이 만든 TMX에 의존 — 단독 실행 가능하게 별도 시스템 · 빈 매핑 준비 | 다음 catalog 작업 | 열림 |
+| F-343 | T-P2-405 재리뷰 4 | 2026-12-07 | 중간 | apps/web/src/pages/settings/SettingsPage.tsx:107 | UsersTab 저장 응답이 blockerRef로 옛 차단 상태를 읽을 수 있음 — SystemTab처럼 렌더된 blocker를 보는 effect로 | 다음 설정 화면 작업 | 열림 |
+| F-344 | T-P2-105 재리뷰 1 | 2026-12-07 | 낮음 | e2e/scenarios/s14-dict-view.spec.ts:57 | 204에서 접근성 이름만 있는 신청 컨트롤이 생기면 REQUEST_SLOTS 셀렉터가 못 잡을 수 있음 — 204 때 셀렉터 갱신 | T-P2-204 | 열림 |
+| F-345 | T-P2-201 재리뷰 1(TP2201-R1-01) | 2026-12-07 | 중간 | packages/rules/src/approval-flow.ts:125 | 사유 길이를 전이 함수는 UTF-16 단위(trim().length), 계약 maxLength는 코드 포인트로 셈 — 이모지 501개 사유가 계약 통과 · 함수 400. 기준 맞추고 경계 시험 | T-P2-101b 계약 묶음 | 열림 |
+| F-346 | T-P2-103b 재리뷰 1(TP2103b-R1-01) | 2026-12-07 | 낮음 | apps/web/test/dict-page.test.ts:513 | 기본 조건에서 저장 이름 입력이 비활성이라 메뉴 안 포커스 시작 사례가 실제로 메뉴 안에서 시작하지 않음 — 조건을 넣고 activeElement 확인 | T-P2-204 | 열림 |
+| F-347 | T-P2-011 보고 | 2026-12-07 | 중간 | apps/api iam · iamCreateUser | 사용자 만들기 POST에 Idempotency-Key 없음 — 응답에 임시 비밀번호가 실려 본문 저장(24시간)은 부적합. 조정자 추천: 키는 받되 재전송은 409로만 답하고 본문 저장 안 함(인터셉터 옵션) + 웹 UserPanel 키 전송 | T-P2-101b 계약 묶음 | 열림 |
+| F-348 | T-P2-011 보고 | 2026-12-07 | 낮음 | docs/arch/05-api-contract.md:91 | §2 예시가 approve에 idempotencyKey를 쓰지만 전이는 If-Match rev 경합으로 막음(조각에 매개변수 없음이 맞음) — 예시 문구 정정(설계 문서 담당) | P2 관문 전 | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).

@@ -1,0 +1,191 @@
+/**
+ * 시스템 홈(SC-30) 순수 규칙 — 목업 system.html pageInit(89줄 ~) · app.js workLabel(710줄).
+ * - 상태 배지 · 작성 상태 칩은 계약의 모델 버전 상태(edit · review · confirmed)로 나눌 수 있는 것만:
+ *   edit = ‘작업 중’(작업 전 · 작업 완료 · 결재 전은 계약에 작성 상태 칸이 없어 나누지 않음), review = ‘검토 중’(단계 · 문서 번호 칸 없음), confirmed = ‘확정 v{n}’
+ * - 권한 판정은 @neodb/rules canUser 하나로(session/access) — 역할상 못 하면 숨김, 지금만 못 하면 흐리게 + 이유(R-17)
+ * - 응답 오류 문구는 목업 그대로(013 · 029 · 032), 그 밖은 domain 문구 · §11.2 실패 문구
+ */
+import type { Me } from '@neodb/api-client';
+import { ERRORS, formatMessage, type ApiError, type ModelVersionState, type NamingTemplate } from '@neodb/domain';
+import { canUser } from '@neodb/rules';
+import { accessFor, meToActor, rulesCtxFor, type Access } from '../../session/access';
+import { isPwChangeOnly, rawCodeOf, type Failed } from '../../session/authError';
+import { failureSentence } from '../../session/failure';
+
+/* ---------- 문구(목업 그대로) ---------- */
+/** 실행 시점에 권한 없음 — 만들기(BH-system-013) */
+export const CREATE_DENY = '이 시스템에 업무 영역을 만들 권한이 없습니다';
+/** 영역 정보 수정 흐리게 · 실행 시점 거부(BH-system-024 · 032) */
+export const AREA_INFO_DENY = '이 영역을 바꿀 권한이 없습니다(담당 모델러 · Admin)';
+/** 같은 이름(BH-system-029) */
+export const AREA_DUP = '이 시스템에 같은 이름의 업무 영역이 있습니다(보관함 포함)';
+/** 이름 비움(BH-system-028) */
+export const NAME_REQUIRED = '이름을 입력하세요';
+/** 바뀐 것 없음(BH-system-030) */
+export const NO_CHANGE = '바뀐 내용이 없습니다';
+
+/* ---------- 조사 ---------- */
+const PAIRS = { '이/가': ['이', '가'], '을/를': ['을', '를'], '은/는': ['은', '는'] } as const;
+/** 마지막 글자가 한글이면 받침으로 고르고, 아니면 ‘이(가)’ 꼴 */
+export function josa(word: string, pair: keyof typeof PAIRS): string {
+  const [withB, without] = PAIRS[pair];
+  const c = word.charCodeAt(word.length - 1);
+  if (!(c >= 0xac00 && c <= 0xd7a3)) return `${word}${withB}(${without})`;
+  return word + ((c - 0xac00) % 28 ? withB : without);
+}
+
+/* ---------- 머리 · 요약 ---------- */
+export interface SysHead {
+  name?: string;
+  dbms: string;
+  dbmsVersion: string;
+  schema: string;
+}
+/** ‘Oracle 19c · RQMS’(목업 95줄 `${s.db} · ${s.schema}`) */
+export const sysBadge = (s: SysHead): string => `${`${s.dbms} ${s.dbmsVersion}`.trim()} · ${s.schema}`;
+export const sysDocTitle = (name: string): string => `${name} · 시스템 홈 · NeoDB`;
+
+/** 요약 칸 — 테이블 · 컬럼 수는 계약에 없어 ‘—’(BH-system-009) */
+export function summaryOf(s: { naming: Pick<NamingTemplate, 'table'>; finalModel: boolean }, areaCount: number) {
+  return { areas: String(areaCount), tc: '—', naming: s.naming.table, final: s.finalModel ? '사용' : '안 함' };
+}
+
+/* ---------- 상태 배지 · 작업 버전 ---------- */
+export interface VersionLike {
+  state: ModelVersionState;
+  ver: number;
+  baseVer: number | null;
+}
+export function stateBadge(v: Pick<VersionLike, 'state' | 'ver'>): { t: string; cls: string } {
+  if (v.state === 'review') return { t: '검토 중', cls: 'b-info' };
+  if (v.state === 'confirmed') return { t: `확정 v${v.ver}`, cls: 'b-success' };
+  return { t: '작업 중', cls: '' };
+}
+export const verText = (v: Pick<VersionLike, 'ver' | 'baseVer'>): { main: string; sub: string } => ({
+  main: `v${v.ver}`,
+  sub: v.baseVer ? `(v${v.baseVer} 확정 기준)` : '(확정본 없음)',
+});
+
+/* ---------- 작성 상태 칩 · 주소 ---------- */
+export type Ws = '' | 'doing' | 'review' | 'confirmed';
+export const WS_CHIPS: ReadonlyArray<readonly [Ws, string]> = [
+  ['', '전체'],
+  ['doing', '작업 중'],
+  ['review', '검토 중'],
+  ['confirmed', '확정'],
+];
+const WS_OF: Readonly<Record<ModelVersionState, Exclude<Ws, ''>>> = { edit: 'doing', review: 'review', confirmed: 'confirmed' };
+
+export function readWs(search: string): Ws {
+  const v = new URLSearchParams(search).get('ws') ?? '';
+  return WS_CHIPS.some(([k]) => k === v) ? (v as Ws) : '';
+}
+/** 칩을 바꾼 주소의 검색 — 다른 값은 그대로 */
+export function withWs(search: string, ws: Ws): string {
+  const p = new URLSearchParams(search);
+  if (ws) p.set('ws', ws);
+  else p.delete('ws');
+  const s = p.toString();
+  return s ? `?${s}` : '';
+}
+export const filterByWs = <T extends { version: Pick<VersionLike, 'state'> }>(areas: readonly T[], ws: Ws): T[] => areas.filter((a) => !ws || WS_OF[a.version.state] === ws);
+
+/** ?area=<id>&act=edit(모델 트리 영역 메뉴에서 옴 — BH-system-052). move · off는 W1 밖 */
+export function readAct(search: string): { area: string; act: 'edit' } | null {
+  const p = new URLSearchParams(search);
+  const area = p.get('area');
+  return area && p.get('act') === 'edit' ? { area, act: 'edit' } : null;
+}
+
+/* ---------- 새 업무 영역 ---------- */
+export const canCreateName = (v: string): boolean => v.trim().length > 0;
+export function excelHref(name: string): string {
+  const n = name.trim();
+  return n ? `/import-excel?${new URLSearchParams({ name: n }).toString()}` : '/import-excel';
+}
+export const createdText = (name: string): string => `업무 영역 ‘${name}’을(를) 만들었습니다 — v1 작업 버전`;
+
+/* ---------- 권한 ---------- */
+/** [+ 업무 영역] — 할 수 있음 보임 · 역할 없음 숨김 · 담당 시스템 밖 · 기한 등 흐리게 + 이유(BH-system-005 ~ 007) */
+export function addAreaAccess(me: Me, sys: { code: string; name: string }, today: string): Access {
+  const now = meToActor(me);
+  const ctx = rulesCtxFor(now, today);
+  if (canUser(ctx, now, 'area.create', { system: sys.code })) return { state: 'show' };
+  const base = accessFor(me, 'area.create', today);
+  if (base.state !== 'show') return base;
+  return { state: 'dim', reason: `내 담당 시스템에 ${josa(sys.name, '이/가')} 없어 업무 영역을 만들 수 없습니다` };
+}
+
+/** ⋯ ‘영역 정보 수정’ — area.info 역할 없으면 숨김(⋯ 자체가 없음, W1 메뉴는 이 항목뿐), 담당 시스템 밖 흐리게 + 이유(BH-system-023 · 024) */
+export function areaInfoAccess(me: Me, area: { systemCode: string }, today: string): Access {
+  const now = meToActor(me);
+  const ctx = rulesCtxFor(now, today);
+  if (canUser(ctx, now, 'area.info', { system: area.systemCode })) return { state: 'show' };
+  const base = accessFor(me, 'area.info', today);
+  if (base.state !== 'show') return base;
+  return { state: 'dim', reason: AREA_INFO_DENY };
+}
+
+/* ---------- 영역 정보 수정 ---------- */
+/** 담당 표시 — 계약은 사용자 id만 준다(이름 칸 없음). 나는 이름으로 */
+export const ownerLabel = (owner: string, me: Pick<Me, 'id' | 'name'>): string => (owner === me.id ? `${me.name} (나)` : owner);
+
+/**
+ * 담당 모델러 후보 — ‘(정하지 않음)’ + 지금 담당 + 나(그 시스템을 편집할 수 있을 때).
+ * 목업은 ‘그 시스템을 편집할 수 있는 모든 사용자’지만 후보 목록 계약이 없다(조정자 답 — F-312).
+ */
+export function ownerOptions(owner: string | null, me: Pick<Me, 'id' | 'name'>, meCanEdit: boolean): Array<{ value: string; label: string }> {
+  const out = [{ value: '', label: '(정하지 않음)' }];
+  if (owner) out.push({ value: owner, label: ownerLabel(owner, me) });
+  if (meCanEdit && owner !== me.id) out.push({ value: me.id, label: ownerLabel(me.id, me) });
+  return out;
+}
+
+export interface AreaInfoForm {
+  name: string;
+  description: string;
+  /** '' = 정하지 않음 */
+  owner: string;
+}
+export type AreaInfoPatch = Partial<{ name: string; description: string; owner: string | null }>;
+/** 바뀐 칸만 — 없으면 null(BH-system-030) */
+export function infoPatch(a: { name: string; description: string; owner: string | null }, f: AreaInfoForm): AreaInfoPatch | null {
+  const p: AreaInfoPatch = {};
+  const name = f.name.trim();
+  if (name !== a.name) p.name = name;
+  if (f.description !== a.description) p.description = f.description;
+  const owner = f.owner || null;
+  if (owner !== a.owner) p.owner = owner;
+  return Object.keys(p).length ? p : null;
+}
+
+/* ---------- 오류 갈래 ---------- */
+export type AreaAction = 'create' | 'save';
+export type AreaFailure = { kind: 'session' } | { kind: 'field'; text: string } | { kind: 'toast'; text: string };
+const HEAD: Record<AreaAction, string> = { create: '만들지 않았습니다', save: '저장하지 않았습니다' };
+
+/** domain code의 문구(자리 값 없이 쓸 수 있을 때만) — 소문자 · 모르는 code는 undefined(일시적 오류 문구로) */
+export function knownText(e?: ApiError): { message: string } | undefined {
+  if (!e || rawCodeOf(e) !== null || !ERRORS[e.code]) return undefined;
+  try {
+    return { message: formatMessage(ERRORS[e.code].key) };
+  } catch {
+    return undefined;
+  }
+}
+
+export function areaFailure(r: Failed | undefined, action: AreaAction): AreaFailure {
+  const fail = (e?: ApiError): AreaFailure => {
+    return { kind: 'toast', text: failureSentence(HEAD[action], knownText(e)) };
+  };
+  if (!r) return fail();
+  const { status, error: e } = r;
+  if (status === 401 || isPwChangeOnly(status, e)) return { kind: 'session' };
+  if (e.code === 'FORBIDDEN_STALE_PERMISSION') return { kind: 'toast', text: formatMessage('error.permission.changed') };
+  if (status === 403) return { kind: 'toast', text: action === 'create' ? CREATE_DENY : AREA_INFO_DENY };
+  if (e.code === 'CONFLICT_DUPLICATE') return { kind: 'field', text: AREA_DUP };
+  if (e.code === 'CONFLICT_STALE_REVISION') return { kind: 'toast', text: formatMessage('error.conflict.staleRevision') };
+  if (status === 400 && e.field === 'name' && e.code === 'VALIDATION_REQUIRED_INPUT') return { kind: 'field', text: NAME_REQUIRED };
+  if (status === 400 && e.field === 'name') return { kind: 'field', text: e.message };
+  return fail(status >= 500 ? undefined : e);
+}

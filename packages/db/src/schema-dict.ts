@@ -5,7 +5,7 @@ import { boolean, check, date, index, integer, pgSchema, primaryKey, text, times
  * dict 스키마 — 표준 사전(T-P2-101, 설계 §4.2 · 30-metadata-design §2.1). W1 ①에 필요한 표만:
  *   common_editions · domain_groups · domain_classes · words · domains · terms(속성 용어 — 도메인 필수) · entity_terms(엔터티 용어 — 도메인 없음, ST-R06)
  *   · codes · code_values
- * 만들지 않는 것: changes · publications · purge_log · item_reservations · pending_doc(T-P2-201 · P3).
+ * 만들지 않는 것: changes · publications · purge_log · pending_doc(P3). item_reservations는 schema-appr.ts(T-P2-201 — 결재 문서 항목을 가리킨다).
  *
  * 사전은 서버에 하나다(ST-R01) — 사용자 · 프로젝트별 사전을 고르거나 연결하는 칸이 없다. 출처(src)는 공통 · 기관 둘뿐.
  * 항목 공통 칸: src · edition_ver(공통 판) · status(사용 · 폐기) · ver(항목 버전, 신규 승인 = 1 — §13.4 예약이 기대 버전으로 쓴다)

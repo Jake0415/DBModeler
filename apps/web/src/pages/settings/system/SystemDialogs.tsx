@@ -1,0 +1,240 @@
+/**
+ * 시스템 등록 · 시스템 정보 창 — 목업 settings.html 166 ~ 180줄(mo-sysreg · mo-sysinfo) · 저장 검사 316 ~ 362줄.
+ * - 등록: 이름에 포커스, 코드 입력 정리(대문자 · 숫자 10자), 오류 요약 + 칸 빨간 표시 + 첫 오류 칸 포커스, ‘DBMS는 등록 뒤 바꿀 수 없습니다’ 경고와 확인 체크
+ * - 정보: 코드 · DBMS 읽기 전용(바꾸는 방법 안내), 바뀐 것 없음 → 닫고 ‘바뀐 내용이 없습니다’, 저장 → 바뀐 칸만 PATCH(If-Match rev)
+ * - 서버 400 · 409 · 403도 화면 검사와 같은 문구(sysRules.sysFailure)
+ * W1 밖(만들지 않음): 정보 창 아래 ‘시스템 정리’(사용 중지 · 삭제 · 다시 사용 · 되살리기 · 영구 삭제), 등록 성공 토스트의 ‘(지금 시스템) 시스템 홈’ 단추(토스트에 단추 칸이 없음).
+ */
+import { useRef, useState } from 'react';
+import type { System } from '@neodb/api-client';
+import { useApi } from '../../../context';
+import { Icon } from '../../../shell/icons';
+import { useToast } from '../../../shell/Toast';
+import { FormDialog } from '../../system/FormDialog';
+import { DBMS_OPTIONS, T, dbmsLabel, infoErrors, infoPatch, normalizeCode, regDoneText, regErrors, sysFailure, type RegField, type RegForm, type SysFailure } from './sysRules';
+
+type Errs = ReadonlyArray<readonly [string, string]>;
+const newKey = () => (typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `k${Date.now()}${Math.random()}`);
+
+/** 오류 요약(‘저장하지 않았습니다 — 오류 n건’ + 문구 줄) */
+function Summary({ id, list }: { id: string; list: Errs }) {
+  return (
+    <div className="usum" id={id} role="alert">
+      {list.length > 0 && (
+        <div className="banner danger u-mb-8">
+          <Icon name="err" />
+          <div>
+            저장하지 않았습니다 — 오류 {list.length}건
+            {list.map(([f, t]) => (
+              <div key={f}>{t}</div>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+const focusFirst = (prefix: string, list: Errs) => {
+  if (list.length) document.getElementById(`${prefix}-${list[0]![0]}`)?.focus();
+};
+const bad = (list: Errs, f: string) => (list.some(([k]) => k === f) ? true : undefined);
+
+export function SystemRegDialog({ systems, onClose, onDone, onSession }: { systems: readonly System[]; onClose: () => void; onDone: (s: System) => void; onSession: (r: { status: number; error: { code: string; message: string } }) => void }) {
+  const api = useApi();
+  const toast = useToast();
+  const [f, setF] = useState<RegForm>({ name: '', code: '', description: '', dbms: 'Oracle', dbmsVersion: '', schema: '', ok: false });
+  const [errs, setErrs] = useState<Errs>([]);
+  const [busy, setBusy] = useState(false);
+  const key = useRef(newKey());
+  const set = (k: keyof RegForm, v: string | boolean) => setF((x) => ({ ...x, [k]: v }));
+  const show = (list: Errs) => {
+    setErrs(list);
+    // 그린 뒤에 포커스(aria-invalid가 붙은 칸)
+    setTimeout(() => focusFirst('sr', list), 0);
+  };
+  const go = async () => {
+    if (busy) return;
+    const list = regErrors(f, systems);
+    if (list.length) return show(list);
+    setBusy(true);
+    const body = { code: f.code.trim(), name: f.name.trim(), description: f.description.trim(), dbms: f.dbms as System['dbms'], dbmsVersion: f.dbmsVersion.trim(), schema: f.schema.trim() };
+    const r = await api.call('catalogCreateSystem', { body, headers: { 'Idempotency-Key': key.current } });
+    setBusy(false);
+    if (r.ok) {
+      onDone(r.data);
+      toast(regDoneText(r.data.name), 'success');
+      return;
+    }
+    key.current = newKey();
+    const x: SysFailure = sysFailure(r, 'reg');
+    if (x.kind === 'session') return onSession(r);
+    if (x.kind === 'field') show([[x.field, x.text]]);
+    else toast(x.text, 'danger');
+  };
+  return (
+    <FormDialog
+      id="mo-sysreg"
+      title="시스템 등록"
+      focusId="sr-name"
+      backTo="#sys-reg"
+      onClose={onClose}
+      foot={
+        <>
+          <button type="button" className="btn" onClick={onClose}>
+            취소
+          </button>
+          <button type="button" className="btn primary" id="sr-go" disabled={busy} onClick={() => void go()}>
+            등록
+          </button>
+        </>
+      }
+    >
+      <Summary id="sr-sum" list={errs} />
+      <div className="urow2">
+        <div className="field">
+          <label htmlFor="sr-name">시스템 이름 *</label>
+          <input className="input" id="sr-name" placeholder="예: 통합ERP(PostgreSQL)" value={f.name} aria-invalid={bad(errs, 'name')} onChange={(e) => set('name', e.target.value)} />
+        </div>
+        <div className="field">
+          <label htmlFor="sr-code">코드 *</label>
+          <input
+            className="input mono"
+            id="sr-code"
+            placeholder="영문 대문자 · 숫자 2~10자"
+            autoCapitalize="characters"
+            spellCheck={false}
+            value={f.code}
+            aria-invalid={bad(errs, 'code')}
+            onChange={(e) => set('code', normalizeCode(e.target.value))}
+          />
+        </div>
+      </div>
+      <div className="field">
+        <label htmlFor="sr-desc">설명</label>
+        <input className="input" id="sr-desc" value={f.description} onChange={(e) => set('description', e.target.value)} />
+      </div>
+      <div className="urow2">
+        <div className="field">
+          <label htmlFor="sr-dbms">DBMS *</label>
+          <select className="input" id="sr-dbms" value={f.dbms} onChange={(e) => set('dbms', e.target.value)}>
+            {DBMS_OPTIONS.map(([v, n]) => (
+              <option key={v} value={v}>
+                {n}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="field">
+          <label htmlFor="sr-ver">버전</label>
+          <input className="input mono" id="sr-ver" placeholder="예: 19c" value={f.dbmsVersion} onChange={(e) => set('dbmsVersion', e.target.value)} />
+        </div>
+      </div>
+      <div className="field">
+        <label htmlFor="sr-schema">기본 스키마 *</label>
+        <input className="input mono" id="sr-schema" placeholder="예: ERP" spellCheck={false} value={f.schema} aria-invalid={bad(errs, 'schema')} onChange={(e) => set('schema', e.target.value)} />
+      </div>
+      <div className="banner warning u-mt-8">
+        <Icon name="warn" />
+        <div>
+          <b>DBMS는 등록 뒤 바꿀 수 없습니다.</b> 타입 매핑 · 이름 길이 · 예약어가 모두 DBMS에 묶이기 때문입니다. 다른 DBMS가 필요하면 시스템을 새로 등록하고 업무 영역을 옮깁니다.
+        </div>
+      </div>
+      <label className="flex u-mt-8">
+        <input type="checkbox" id="sr-ok" checked={f.ok} aria-invalid={bad(errs, 'ok')} onChange={(e) => set('ok', e.target.checked)} /> DBMS를 바꿀 수 없다는 것을 확인했습니다
+      </label>
+    </FormDialog>
+  );
+}
+
+export function SystemInfoDialog({ system, systems, onClose, onSaved, onSession }: { system: System; systems: readonly System[]; onClose: () => void; onSaved: (s: System) => void; onSession: (r: { status: number; error: { code: string; message: string } }) => void }) {
+  const api = useApi();
+  const toast = useToast();
+  const [f, setF] = useState({ name: system.name, description: system.description, dbmsVersion: system.dbmsVersion, schema: system.schema });
+  const [errs, setErrs] = useState<Errs>([]);
+  const [busy, setBusy] = useState(false);
+  const set = (k: keyof typeof f, v: string) => setF((x) => ({ ...x, [k]: v }));
+  const show = (list: Errs) => {
+    setErrs(list);
+    setTimeout(() => focusFirst('si', list), 0);
+  };
+  const go = async () => {
+    if (busy) return;
+    const list = infoErrors(f, system.code, systems);
+    if (list.length) return show(list);
+    const patch = infoPatch(system, f);
+    if (!patch) {
+      onClose();
+      toast(T.noChange, 'info');
+      return;
+    }
+    setBusy(true);
+    const r = await api.call('catalogUpdateSystem', { path: { code: system.code }, body: patch, headers: { 'If-Match': String(system.rev) } });
+    setBusy(false);
+    if (r.ok) {
+      onSaved(r.data);
+      toast(T.infoSaved, 'success');
+      return;
+    }
+    const x = sysFailure(r, 'info');
+    if (x.kind === 'session') return onSession(r);
+    if (x.kind === 'field') show([[x.field as RegField, x.text]]);
+    else {
+      // 다른 탭이 같은 이름을 먼저 씀 — 목업처럼 창을 닫고 알린다(다시 열어 확인)
+      if (r.error.code === 'CONFLICT_DUPLICATE') onClose();
+      toast(x.text, 'danger');
+    }
+  };
+  return (
+    <FormDialog
+      id="mo-sysinfo"
+      title="시스템 정보"
+      focusId="si-name"
+      backTo="#sys-info"
+      onClose={onClose}
+      foot={
+        <>
+          <button type="button" className="btn" onClick={onClose}>
+            취소
+          </button>
+          <button type="button" className="btn primary" id="si-go" disabled={busy} onClick={() => void go()}>
+            저장
+          </button>
+        </>
+      }
+    >
+      <Summary id="si-sum" list={errs} />
+      <div className="urow2">
+        <div className="field">
+          <label htmlFor="si-name">시스템 이름 *</label>
+          <input className="input" id="si-name" value={f.name} aria-invalid={bad(errs, 'name')} onChange={(e) => set('name', e.target.value)} />
+        </div>
+        <div className="field">
+          <label htmlFor="si-code">코드</label>
+          <input className="input mono" id="si-code" readOnly value={system.code} />
+        </div>
+      </div>
+      <div className="field">
+        <label htmlFor="si-desc">설명</label>
+        <input className="input" id="si-desc" value={f.description} onChange={(e) => set('description', e.target.value)} />
+      </div>
+      <div className="urow2">
+        <div className="field">
+          <label htmlFor="si-dbms">DBMS</label>
+          <input className="input" id="si-dbms" readOnly value={dbmsLabel(system.dbms)} aria-describedby="si-dbms-h" />
+        </div>
+        <div className="field">
+          <label htmlFor="si-ver">버전</label>
+          <input className="input mono" id="si-ver" value={f.dbmsVersion} onChange={(e) => set('dbmsVersion', e.target.value)} />
+        </div>
+      </div>
+      <div className="caption muted" id="si-dbms-h">
+        {T.infoDbms}
+      </div>
+      <div className="field u-mt-8">
+        <label htmlFor="si-schema">기본 스키마 *</label>
+        <input className="input mono" id="si-schema" spellCheck={false} value={f.schema} aria-invalid={bad(errs, 'schema')} onChange={(e) => set('schema', e.target.value)} />
+      </div>
+    </FormDialog>
+  );
+}

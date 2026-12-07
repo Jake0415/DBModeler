@@ -1,6 +1,6 @@
 // 설치 명령(npm run worker:install) — 소유 계정(DATABASE_OWNER_URL)으로 실행. 다시 실행해도 안전하다.
 // ① pg-boss 스키마 설치 · 판 올림 ② 등록표의 큐 만들기 · 설정 맞추기(partition 없음 — 표를 만들지 않는 DML)
-// ③ 앱 계정에 스키마 USAGE · 표 SELECT/INSERT/UPDATE/DELETE · 시퀀스 · 함수 실행 권한(CREATE · TRUNCATE 없음)
+// ③ 앱 계정에 스키마 USAGE · 표 SELECT + 런타임이 쓰는 표만 쓰기(F-299 근거 표) · 시퀀스 · 함수 실행 권한(CREATE · TRUNCATE 없음)
 import pg from 'pg';
 import { PgBoss } from 'pg-boss';
 import { installBossOptions, PGBOSS_SCHEMA } from './boss.js';
@@ -24,21 +24,71 @@ export function assertAppRoleName(appRole: string): void {
   if (!SAFE_IDENT.test(appRole)) throw new InstallError(`안전하지 않은 식별자: '${appRole}' — 소문자 · 숫자 · _만 허용합니다`);
 }
 
-/** 앱 계정 권한 — 지금 있는 개체에 다시 준다(설치 · 판 올림 뒤마다). 기본 권한(ALTER DEFAULT PRIVILEGES)은 쓰지 않는다 */
-export function grantStatements(appRole: string, schema = PGBOSS_SCHEMA): string[] {
+type TablePriv = 'SELECT' | 'INSERT' | 'UPDATE' | 'DELETE';
+
+/**
+ * F-299 근거 표 — 런타임(neodb_app, runtimeBossOptions: migrate · createSchema · reindex 끔)이 pg-boss 12.41 plans.js에서 실제로 쓰는 문장 기준.
+ * 표를 만들거나 지우는 일 · version 행 넣기(판 올림) · 큐 만들기 · 지우기 · 예약 등록 · 구독은 설치(소유 계정) 몫이라 런타임 권한에 넣지 않는다.
+ * 여기 없는 표(pg-boss 판 올림으로 새로 생긴 표)는 SELECT만 — 통합 시험이 ‘모르는 표 없음’으로 판 올림을 알린다.
+ */
+export const RUNTIME_TABLE_PRIVILEGES: Readonly<Record<string, { privs: readonly TablePriv[]; why: string }>> = Object.freeze({
+  job: { privs: ['SELECT', 'INSERT', 'UPDATE', 'DELETE'], why: '작업 보내기(INSERT) · 가져오기 · 완료 · 실패 · 재시도(UPDATE) · 보존 기간 정리(DELETE) — 분할 표(job_common · 큐별)도 같다' },
+  job_dependency: { privs: ['SELECT', 'INSERT', 'UPDATE', 'DELETE'], why: '의존 작업 등록 · 부모 완료 반영 · 정리' },
+  queue: { privs: ['SELECT', 'INSERT', 'UPDATE'], why: '시작 때 내부 큐 행 넣기(INSERT — 2026-12-07 실측: 없으면 시작이 permission denied) · 큐 통계 · 감시(monitor) 시각 칸 갱신 — 큐 지우기(DELETE)는 설치 · 운영 몫' },
+  queue_stats: { privs: ['SELECT', 'INSERT', 'UPDATE', 'DELETE'], why: '유지 작업이 큐 통계 행을 쓰고 지운다' },
+  version: { privs: ['SELECT', 'UPDATE'], why: '유지 · 예약 · 감시 시각 칸(maintained_on · cron_on · monitor_backoff_on) 갱신 — 판 행 넣기 · 판 올림은 설치' },
+  instance: { privs: ['SELECT', 'INSERT', 'UPDATE', 'DELETE'], why: '런타임 인스턴스 등록 · 생존 신호 · 멈춤 표시 · 오래된 인스턴스 정리' },
+  warning: { privs: ['SELECT', 'INSERT', 'DELETE'], why: '느린 질의 · 큰 큐 경고 기록 · 보존 정리(고치지 않음)' },
+  bam: { privs: ['SELECT', 'UPDATE'], why: '설치가 넣은 비동기 판 올림 명령을 런타임 유지 작업이 실행하고 상태만 갱신' },
+  schedule: { privs: ['SELECT', 'UPDATE'], why: '예약(cron) 실행 시각 갱신 — 예약 등록(schedule())은 쓰지 않는다' },
+  subscription: { privs: ['SELECT'], why: '발행 · 구독(publish · subscribe)을 쓰지 않는다 — 읽기만' },
+});
+
+/** pg-boss 표 하나 — 분할 표는 부모 이름(parent)을 함께. 설치가 소유 계정 연결로 읽는다(TABLES_SQL) */
+export interface BossTable {
+  name: string;
+  parent?: string | null;
+}
+
+/** 표 → 런타임 권한(분할 표는 부모의 권한, 근거 표에 없으면 SELECT만) */
+export function runtimePrivilegesOf(t: BossTable): readonly TablePriv[] {
+  const key = t.parent ?? t.name;
+  return Object.hasOwn(RUNTIME_TABLE_PRIVILEGES, key) ? RUNTIME_TABLE_PRIVILEGES[key]!.privs : ['SELECT'];
+}
+
+/**
+ * 앱 계정 권한 — 지금 있는 개체에 다시 준다(설치 · 판 올림 뒤마다). 기본 권한(ALTER DEFAULT PRIVILEGES)은 쓰지 않는다.
+ * 표 권한(F-299): 옛 권한을 모두 거두고 → 모든 표 SELECT → 근거 표(RUNTIME_TABLE_PRIVILEGES)의 쓰기 권한만 표마다 더한다.
+ * 분할 표에 넣는 쓰기는 부모 표 권한으로 검사되므로(PostgreSQL 분할 라우팅) 새 분할이 생겨도 런타임 쓰기는 막히지 않는다.
+ */
+export function grantStatements(appRole: string, schema = PGBOSS_SCHEMA, tables: readonly BossTable[] = []): string[] {
   assertAppRoleName(appRole);
   if (!SAFE_IDENT.test(schema)) throw new InstallError(`안전하지 않은 식별자: '${schema}'`);
+  for (const t of tables) {
+    if (!SAFE_IDENT.test(t.name) || (t.parent && !SAFE_IDENT.test(t.parent))) throw new InstallError(`안전하지 않은 식별자: '${t.name}'`);
+  }
   const s = quoteIdent(schema);
   const r = quoteIdent(appRole);
+  const writes = tables
+    .map((t) => ({ t, privs: runtimePrivilegesOf(t) }))
+    .filter((x) => x.privs.some((p) => p !== 'SELECT'))
+    .map((x) => `GRANT ${x.privs.join(', ')} ON ${s}.${quoteIdent(x.t.name)} TO ${r}`);
   return [
     `REVOKE ALL ON SCHEMA ${s} FROM PUBLIC`,
     `REVOKE CREATE ON SCHEMA ${s} FROM ${r}`,
     `GRANT USAGE ON SCHEMA ${s} TO ${r}`,
-    `GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA ${s} TO ${r}`,
+    `REVOKE ALL ON ALL TABLES IN SCHEMA ${s} FROM ${r}`,
+    `GRANT SELECT ON ALL TABLES IN SCHEMA ${s} TO ${r}`,
+    ...writes,
     `GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA ${s} TO ${r}`,
     `GRANT EXECUTE ON ALL ROUTINES IN SCHEMA ${s} TO ${r}`,
   ];
 }
+
+/** 스키마의 표 · 분할 부모 — 설치 끝에 읽어 표마다 권한을 준다 */
+const TABLES_SQL = `SELECT c.relname AS name,
+  (SELECT p.relname FROM pg_inherits h JOIN pg_class p ON p.oid = h.inhparent WHERE h.inhrelid = c.oid LIMIT 1) AS parent
+  FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = $1 AND c.relkind IN ('r', 'p') ORDER BY 1`;
 
 /** 앱 계정의 DB 사실 — 설치 전에 소유 계정 연결로 읽는다 */
 export interface RoleFacts {
@@ -85,7 +135,7 @@ export interface InstallResult {
 
 export async function installWorkerSchema(opts: { ownerUrl: string; appRole: string; registry: JobRegistry; log: Logger }): Promise<InstallResult> {
   const { registry, log } = opts;
-  const grants = grantStatements(opts.appRole);
+  grantStatements(opts.appRole); // 이름 검사를 DB에 붙기 전에
   await preflightAppRole(opts.ownerUrl, opts.appRole);
   const boss = new PgBoss(installBossOptions(opts.ownerUrl));
   boss.on('error', (e) => log.error('pg-boss 오류(설치)', { err: errText(e) }));
@@ -107,7 +157,8 @@ export async function installWorkerSchema(opts: { ownerUrl: string; appRole: str
       }
     }
     const db = boss.getDb();
-    for (const sql of grants) await db.executeSql(sql);
+    const tables = (await db.executeSql(TABLES_SQL, [PGBOSS_SCHEMA])).rows as BossTable[];
+    for (const sql of grantStatements(opts.appRole, PGBOSS_SCHEMA, tables)) await db.executeSql(sql);
   } finally {
     await boss.stop({ graceful: false });
   }

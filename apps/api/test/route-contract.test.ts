@@ -114,12 +114,40 @@ describe('[TP102b-01] 가드와 내보내기가 같은 읽기 함수(readPermMet
     ]);
   });
 
-  it('x-perm은 단일 값 — 권한 id 배열(05 §1-1 OR 판정)은 가드가 지원하기 전이라 문서에 배열이 있으면 다름으로 잡는다', () => {
+  it('단일 값 회귀 — @Can 하나는 지금처럼 문자열 x-perm, 배열 문서와는 다름(T-P2-202)', () => {
     const C = fakeController('one', { x: [Can('audit.view'), Get()] });
     const r = collectRoutes([C]);
     expect(r[0]!.perm).toBe('audit.view');
     expect(comparePerms(r, { paths: { '/api/v1/one': { get: { 'x-perm': 'audit.view' } } } })).toEqual([]);
     expect(comparePerms(r, { paths: { '/api/v1/one': { get: { 'x-perm': ['audit.view'] } } } })).toHaveLength(1);
+  });
+
+  describe('[T-P2-202] x-perm 배열 — 05 §1-1 OR 판정(그중 하나가 있으면 가드 통과, 범위는 서비스가 다시)', () => {
+    const C = fakeController('or', { x: [Can('appr.da', 'appr.biz', 'appr.final'), Get()] });
+    const hx = (C.prototype as Record<string, unknown>).x;
+    const as = (roles: string[]) => ({ actor: { ...actor, roles } as unknown as Actor, pwChangeOnly: false, sessionId: 's' });
+
+    it('라우트 x-perm = 배열(순서 그대로) · 같은 배열 문서와 같음 · 순서 · 원소가 다르거나 단일 값이면 다름', () => {
+      const r = collectRoutes([C]);
+      expect(r[0]!.perm).toEqual(['appr.da', 'appr.biz', 'appr.final']);
+      expect(comparePerms(r, { paths: { '/api/v1/or': { get: { 'x-perm': ['appr.da', 'appr.biz', 'appr.final'] } } } })).toEqual([]);
+      expect(comparePerms(r, { paths: { '/api/v1/or': { get: { 'x-perm': ['appr.biz', 'appr.da', 'appr.final'] } } } })).toHaveLength(1);
+      expect(comparePerms(r, { paths: { '/api/v1/or': { get: { 'x-perm': ['appr.da', 'appr.biz'] } } } })).toHaveLength(1);
+      expect(comparePerms(r, { paths: { '/api/v1/or': { get: { 'x-perm': 'appr.da' } } } })).toHaveLength(1);
+    });
+
+    it('가드: da · biz · owner 어느 하나면 통과, 셋 다 없으면 403(detail.perm = 배열) · 세션 없음 401', async () => {
+      expect(await guardRun(hx, C, 'GET', as(['da']))).toBe(true);
+      expect(await guardRun(hx, C, 'GET', as(['biz']))).toBe(true);
+      expect(await guardRun(hx, C, 'GET', as(['owner']))).toBe(true);
+      expect(await guardRun(hx, C, 'GET', as(['modeler']))).toBe(403);
+      expect(await guardRun(hx, C, 'GET', null)).toBe(401);
+      const guard = new AppGuard(new Reflector(), { resolve: async () => ({ session: as(['modeler']) }) } as never);
+      const req = { method: 'GET', headers: {}, cookies: { neodb_sid: 't' } };
+      const ctx = { switchToHttp: () => ({ getRequest: () => req }), getHandler: () => hx, getClass: () => C } as never;
+      const err = await guard.canActivate(ctx).then(() => null, (e: HttpException) => e.getResponse() as Record<string, unknown>);
+      expect(err).toMatchObject({ code: 'FORBIDDEN', detail: { perm: ['appr.da', 'appr.biz', 'appr.final'] } });
+    });
   });
 });
 
