@@ -12,6 +12,7 @@ import { DropMenu } from './DropMenu';
 import { BellIcon, Icon, Mark, SearchIcon } from './icons';
 import { DimLink } from './Reason';
 import { UserMenu } from './UserMenu';
+import { ORG_NAME } from '../lib/buildInfo';
 
 function MenuItems({ items, pathname, close }: { items: ResolvedEntry[]; pathname: string; close: () => void }) {
   return (
@@ -92,6 +93,7 @@ export function TopBar({ family, pathname }: { family: Family | undefined; pathn
         <Mark />
         <span className="wm">NeoDB</span>
       </Link>
+      <span className="org">{ORG_NAME}</span>
       <nav className="tmenu" aria-label="주 메뉴">
         {top.map((t) => (
           <TopItem key={t.key} item={t} on={t.family === family} pathname={pathname} />

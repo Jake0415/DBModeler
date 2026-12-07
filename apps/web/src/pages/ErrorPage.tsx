@@ -9,7 +9,7 @@
  *   응답 헤더 X-Request-Id)를 넘긴다(새로 고침해도 남게). 꼴(isRequestId — 영숫자 · - · _ 1 ~ 64자)이 아니면 무시하고 글자로만 보인다.
  *   rid가 없으면(직접 열기 · 네트워크 실패) 줄 · 버튼을 그리지 않는다 — 목업 표본 값(E-20261118-7F3A)이나 새 값을 지어내지 않는다.
  *   복사: 클립보드 → 목업 토스트 문구, 안 되면 목업 대체 동작(‘오류 ID를 복사하세요’ 입력 창). 셸 없는 화면에도 토스트 자리를 둔다.
- * 그리지 않음(값의 출처가 계약에 없음): 판 정보 꼬리(49줄). 전체 검색이 없어 [검색으로 찾기]는 홈으로(56줄).
+ * 판 정보 꼬리(49줄): 빌드 때 값(lib/buildInfo — D-027, T-P1-26). 전체 검색이 없어 [검색으로 찾기]는 홈으로(56줄).
  */
 import type { ReactNode } from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
@@ -22,6 +22,7 @@ import { useMe } from '../session/SessionGate';
 import { isRequestId } from '../session/requestId';
 import { safeReturnTo, sameOriginReferrer } from '../session/returnTo';
 import { useDocTitle } from './useDocTitle';
+import { versionLine } from '../lib/buildInfo';
 
 const CODES = ['403', '404', '500', 'maint', 'logout', 'expired'] as const;
 type Code = (typeof CODES)[number];
@@ -198,6 +199,7 @@ function Body({ code, me }: { code: Code; me: Me | null }) {
       <h1>{title}</h1>
       <p>{text}</p>
       <div className="acts">{acts}</div>
+      <div className="foot">{versionLine()}</div>
     </div>
   );
 }
