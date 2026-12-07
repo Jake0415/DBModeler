@@ -101,7 +101,7 @@ describe('outputs 계약 조각 — operation · x-perm · x-errors', () => {
     expect(blocked.detail.block).toBeGreaterThan(0);
   });
 
-  it('[OUT-R02] 값 목록 — preset · scope · basis · 게이트 수준 · 규칙 id · 산출물 종류 · 상태 enum이 domain 상수와 같다', () => {
+  it('[OUT-R02][TP2701-08] 값 목록 — preset · scope · basis · 게이트 수준 · 규칙 id · 산출물 종류 · 상태 enum이 domain 상수와 같다', () => {
     const q = (id: string, name: string) => op(id).parameters!.find((p) => p.name === name)!.schema!.enum;
     expect(q('outputsGetDdl', 'preset')).toEqual([...DDL_PRESETS]);
     expect(q('outputsGetDdl', 'scope')).toEqual([...DDL_SCOPES]);
@@ -110,7 +110,10 @@ describe('outputs 계약 조각 — operation · x-perm · x-errors', () => {
     expect(S.DdlPreset!.enum).toEqual([...DDL_PRESETS]);
     expect(S.DdlScope!.enum).toEqual([...DDL_SCOPES]);
     expect(S.DdlBasisKind!.enum).toEqual([...DDL_BASIS_KINDS]);
-    expect(S.DdlDownloadRequest!.properties!.basis!.enum).toEqual([...DDL_DOWNLOADABLE_BASIS]);
+    // [TP2701-08] 요청은 기준 전체를 받고, 내려받기 가능 여부(DDL_DOWNLOADABLE_BASIS 밖 = 409 CONFLICT_STATE)는 업무 검사에서
+    expect(S.DdlDownloadRequest!.properties!.basis!.enum).toEqual([...DDL_BASIS_KINDS]);
+    expect(S.ExportCreate!.properties!.basis!.enum).toEqual([...DDL_BASIS_KINDS]);
+    expect(DDL_DOWNLOADABLE_BASIS).toEqual(['confirmed', 'review']);
     expect(S.GateBFinding!.properties!.lvl!.enum).toEqual([...GATE_B_LEVELS]);
     expect(S.GateBFinding!.properties!.id!.enum).toEqual(GATE_B_RULES.map((r) => r.id));
     expect(S.ExportKind!.enum).toEqual([...EXPORT_KINDS]);
