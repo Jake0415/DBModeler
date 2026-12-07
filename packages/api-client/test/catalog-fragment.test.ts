@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { SYSTEM_CODE_RE, TEST_ACCOUNTS } from '@neodb/domain';
 import { actorOf, denyCodeOf, lookupDenyCode, matrixCtx, visibleSystems, type PermId } from '@neodb/rules';
 import { main as checkMain } from '../src/cli/check.js';
@@ -106,32 +105,27 @@ describe('catalog 계약 조각 — operation · x-perm · x-errors', () => {
     expect(code).toBe(0);
   });
 
-  it('[ST-R02] 실제 문서(apps/api)에 합치면 저장소 허용 목록으로도 계약 검사를 통과한다 — 경로 · 구성 요소 이름이 겹치지 않음(ApiError는 실제 문서 것)', async () => {
-    type D = { paths: Record<string, unknown>; components: Record<string, Record<string, unknown>> };
+  it('[ST-R02] 실제 문서(apps/api — T-P2-404 구현)에 조각의 operation이 모두 있고 모양이 같다(operationId · x-perm · 구성 요소 스키마, ApiError는 실제 문서 것) · 실제 문서가 계약 검사를 통과한다', async () => {
+    type D = { paths: Record<string, Record<string, { operationId?: string; 'x-perm'?: string }>>; components: Record<string, Record<string, unknown>> };
     const real = JSON.parse(readFileSync(DEFAULT_INPUT, 'utf8')) as D;
     const frag = JSON.parse(readFileSync(FRAGMENT, 'utf8')) as D;
-    expect(Object.keys(frag.paths).filter((p) => p in real.paths)).toEqual([]);
-    const merged: D = { ...real, paths: { ...real.paths, ...frag.paths }, components: { ...real.components } };
-    for (const [k, group] of Object.entries(frag.components)) {
-      const have = real.components[k] ?? {};
-      expect(Object.keys(group).filter((n) => n in have && n !== 'ApiError')).toEqual([]);
-      merged.components[k] = { ...group, ...have };
+    for (const [path, item] of Object.entries(frag.paths)) {
+      for (const [method, o] of Object.entries(item)) {
+        const got = real.paths[path]?.[method];
+        expect(got, `${method} ${path}`).toBeDefined();
+        expect(got!.operationId).toBe(o.operationId);
+        expect(got!['x-perm']).toBe(o['x-perm']);
+      }
     }
-    const dir = mkdtempSync(join(tmpdir(), 'neodb-catalog-merge-'));
-    try {
-      const file = join(dir, 'merged.openapi.json');
-      writeFileSync(file, JSON.stringify(merged));
-      const out: string[] = [];
-      const l = vi.spyOn(console, 'log').mockImplementation((...a: unknown[]) => void out.push(a.join(' ')));
-      const e = vi.spyOn(console, 'error').mockImplementation((...a: unknown[]) => void out.push(a.join(' ')));
-      const code = await checkMain([file]);
-      l.mockRestore();
-      e.mockRestore();
-      expect(out.join(' ')).toContain('계약 검사 통과');
-      expect(code).toBe(0);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    for (const [n, s] of Object.entries(frag.components.schemas ?? {})) if (n !== 'ApiError') expect(real.components.schemas?.[n], n).toEqual(s);
+    const out: string[] = [];
+    const l = vi.spyOn(console, 'log').mockImplementation((...a: unknown[]) => void out.push(a.join(' ')));
+    const e = vi.spyOn(console, 'error').mockImplementation((...a: unknown[]) => void out.push(a.join(' ')));
+    const code = await checkMain([DEFAULT_INPUT]);
+    l.mockRestore();
+    e.mockRestore();
+    expect(out.join(' ')).toContain('계약 검사 통과');
+    expect(code).toBe(0);
   });
 });
 
