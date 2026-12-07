@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CallHandler, ExecutionContext } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { ApiHeader } from '@nestjs/swagger';
-import { lastValueFrom, of, throwError } from 'rxjs';
+import { Observable, lastValueFrom, of, throwError } from 'rxjs';
 import { decideClaim } from '@neodb/db';
 
 // T-P2-011 수정 2(TP2011-R1-01) — 처리 중 설정값 하한 · 하트비트는 끝남 기록 · 해제가 끝난 뒤 멈춘다.
@@ -98,5 +98,131 @@ describe('[TP2011-R1-01] 하트비트는 끝남 기록 · 해제가 끝난 뒤 �
     const n = db.touches.length;
     await vi.advanceTimersByTimeAsync(2_000);
     expect(db.touches.length).toBe(n);
+  });
+});
+
+// T-P2-011 수정 3(TP2011-R2-01) — 하트비트 수명 규칙 하나: 끝남 기록 · 해제 promise가 끝나야만 멈춘다.
+// 구독 해제 · finalize · catchError · 응답 처리 예외 어느 경로든 settle 한 함수만 부르고, 그 함수는 한 번만 실행된다.
+const dbm = await import('@neodb/db');
+const { settleOnce } = await import('../src/common/idempotency.interceptor.js');
+const completeFn = vi.mocked(dbm.completeIdempotency);
+const releaseFn = vi.mocked(dbm.releaseIdempotency);
+
+function ctxWith(reply: Record<string, unknown>): ExecutionContext {
+  const base = ctxOf();
+  const req = base.switchToHttp().getRequest();
+  const r = { ...(base.switchToHttp().getResponse() as object), ...reply };
+  return { ...base, switchToHttp: () => ({ getRequest: () => req, getResponse: () => r }) } as unknown as ExecutionContext;
+}
+
+describe('[TP2011-R2-01] 하트비트 수명 — 끝남 · 해제 promise에만 묶인다', () => {
+  beforeEach(() => { completeFn.mockClear(); releaseFn.mockClear(); });
+
+  it('[TP2011-R2-01] 끝남 기록 지연 중 구독이 해제돼도 끝남 기록이 끝날 때까지 하트비트 유지 · 재차지 안 됨 · 끝나면 타이머 0', async () => {
+    const stale = 600;
+    db.completeDelay = 2_000;
+    const sub = make(stale).intercept(ctxOf(), { handle: () => of({ id: 1 }) } as CallHandler).subscribe();
+    await vi.advanceTimersByTimeAsync(0); // 차지 → 업무 끝 → 끝남 기록 시작
+    expect(completeFn).toHaveBeenCalledTimes(1);
+    sub.unsubscribe(); // 클라이언트 끊김
+    await vi.advanceTimersByTimeAsync(1_900);
+    expect(retryVerdict(stale)).toBe('in_progress');
+    await vi.advanceTimersByTimeAsync(200);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(completeFn).toHaveBeenCalledTimes(1);
+    expect(releaseFn).not.toHaveBeenCalled();
+  });
+
+  it('[TP2011-R2-01] 응답 처리(머리 조회) 예외 → 해제가 끝날 때까지 하트비트 유지 · 재차지 안 됨', async () => {
+    const stale = 600;
+    db.releaseDelay = 2_000;
+    const boom = new Error('getHeader 실패');
+    const run = lastValueFrom(make(stale).intercept(ctxWith({ getHeader: () => { throw boom; } }), { handle: () => of({ id: 1 }) } as CallHandler));
+    const settled = run.catch((e: unknown) => e);
+    await vi.advanceTimersByTimeAsync(1_900);
+    expect(releaseFn).toHaveBeenCalledTimes(1);
+    expect(retryVerdict(stale)).toBe('in_progress');
+    await vi.advanceTimersByTimeAsync(200);
+    expect(await settled).toBe(boom);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(completeFn).not.toHaveBeenCalled();
+  });
+
+  it('[TP2011-R2-01] 해제 지연 중 구독이 해제돼도 해제가 끝날 때까지 하트비트 유지 · 재차지 안 됨', async () => {
+    const stale = 600;
+    db.releaseDelay = 2_000;
+    const sub = make(stale).intercept(ctxOf(), { handle: () => throwError(() => new Error('boom')) } as CallHandler).subscribe({ error: () => undefined });
+    await vi.advanceTimersByTimeAsync(0); // 업무 실패 → 해제 시작
+    expect(releaseFn).toHaveBeenCalledTimes(1);
+    sub.unsubscribe();
+    await vi.advanceTimersByTimeAsync(1_900);
+    expect(retryVerdict(stale)).toBe('in_progress');
+    await vi.advanceTimersByTimeAsync(200);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(releaseFn).toHaveBeenCalledTimes(1);
+  });
+
+  it('[TP2011-R2-01] 업무가 끝나기 전 구독 해제 → 해제를 시작하고 그것이 끝날 때까지 하트비트 유지', async () => {
+    const stale = 600;
+    db.releaseDelay = 2_000;
+    const sub = make(stale).intercept(ctxOf(), { handle: () => new Observable<never>(() => undefined) } as unknown as CallHandler).subscribe();
+    await vi.advanceTimersByTimeAsync(0);
+    sub.unsubscribe();
+    expect(releaseFn).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1_900);
+    expect(retryVerdict(stale)).toBe('in_progress');
+    await vi.advanceTimersByTimeAsync(200);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(completeFn).not.toHaveBeenCalled();
+  });
+
+  it('[TP2011-R2-01] next.handle() 동기 예외 → 해제 뒤 타이머 0(누수 없음)', async () => {
+    const boom = new Error('동기 예외');
+    const run = lastValueFrom(make(600).intercept(ctxOf(), { handle: () => { throw boom; } } as CallHandler));
+    const settled = run.catch((e: unknown) => e);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(await settled).toBe(boom);
+    expect(releaseFn).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('[TP2011-R2-01] settle 함수를 여러 번 불러도 처음 일(끝남 기록 · 해제)만 한 번 실행 · 같은 promise · 정리 한 번', async () => {
+    const stop = vi.fn();
+    const settle = settleOnce(stop, () => undefined);
+    const complete = vi.fn(async () => { await new Promise((r) => setTimeout(r, 100)); });
+    const release = vi.fn(async () => undefined);
+    const a = settle(complete);
+    const b = settle(release);
+    const c = settle(complete);
+    expect(b).toBe(a);
+    expect(c).toBe(a);
+    expect(stop).not.toHaveBeenCalled(); // 일이 끝나기 전에는 정리하지 않는다
+    await vi.advanceTimersByTimeAsync(100);
+    await a;
+    expect(complete).toHaveBeenCalledTimes(1);
+    expect(release).not.toHaveBeenCalled();
+    expect(stop).toHaveBeenCalledTimes(1);
+    await settle(release);
+    expect(stop).toHaveBeenCalledTimes(1);
+  });
+
+  it('[TP2011-R2-01] settle의 일이 실패해도(동기 · 비동기) 정리는 반드시 하고 promise는 거부되지 않는다', async () => {
+    const stop1 = vi.fn(); const err1 = vi.fn();
+    await expect(settleOnce(stop1, err1)(async () => { throw new Error('db down'); })).resolves.toBeUndefined();
+    expect(stop1).toHaveBeenCalledTimes(1);
+    expect(err1).toHaveBeenCalledTimes(1);
+    const stop2 = vi.fn(); const err2 = vi.fn();
+    await expect(settleOnce(stop2, err2)(() => { throw new Error('sync'); })).resolves.toBeUndefined();
+    expect(stop2).toHaveBeenCalledTimes(1);
+    expect(err2).toHaveBeenCalledTimes(1);
+  });
+
+  it('[TP2011-R2-01] 정상 경로 — 끝남 기록 한 번 · 해제 없음 · 끝난 뒤 타이머 0', async () => {
+    const run = lastValueFrom(make(600).intercept(ctxOf(), { handle: () => of({ id: 1 }) } as CallHandler));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(await run).toEqual({ id: 1 });
+    expect(completeFn).toHaveBeenCalledTimes(1);
+    expect(releaseFn).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
   });
 });

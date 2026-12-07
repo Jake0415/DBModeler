@@ -1,10 +1,10 @@
 import { type CallHandler, type ExecutionContext, Injectable, Logger, type NestInterceptor, SetMetadata } from '@nestjs/common';
 import { ModuleRef, Reflector } from '@nestjs/core';
 import type { FastifyReply, FastifyRequest } from 'fastify';
-import { type Observable, catchError, finalize, from, mergeMap, of } from 'rxjs';
+import { type Observable, catchError, defer, finalize, from, mergeMap, of } from 'rxjs';
 import type { Actor } from '@neodb/domain';
 import {
-  claimIdempotency, completeIdempotency, isValidIdempotencyKey, releaseIdempotency, requestFingerprint, touchIdempotency, type IdempotencyScope as KeyScope,
+  claimIdempotency, completeIdempotency, isValidIdempotencyKey, releaseIdempotency, requestFingerprint, touchIdempotency, type IdempotencyScope as KeyScope, type StoredResponse,
 } from '@neodb/db';
 import { operationIdOf } from '../openapi/operation-id.js';
 import { type Db, InjectDb } from './db.provider.js';
@@ -31,7 +31,10 @@ import { fail } from './errors.js';
  * 도우미를 부르게 하면 operation이 늘 때 빠뜨리기 쉽고, 데코레이터는 계약 머리(@ApiHeader) 옆에 붙어 한곳에서 보인다 — 검사 본문은 서비스 것을 그대로 부른다.
  *
  * 실행 중 보호(TP2011-02): 처리 중에는 staleMs/3마다 하트비트(touchIdempotency)로 claimed_at을 갱신한다 — 오래 걸려도 다시 차지되지 않는다.
- * 끝남 · 해제 · 하트비트는 차지 토큰이 같을 때만 적용된다. 하트비트는 끝남 기록 · 해제가 **끝난 뒤** 멈춘다 — 그 기록이 늦어도 그사이 다시 차지되지 않는다(TP2011-R1-01).
+ * 끝남 · 해제 · 하트비트는 차지 토큰이 같을 때만 적용된다.
+ * 하트비트 수명 규칙(TP2011-R1-01 · R2-01) — **하트비트는 끝남 기록 또는 해제 promise가 끝났을 때만 멈춘다.** 성공 · 업무 실패 · 응답 처리 예외 ·
+ * 구독 해제(클라이언트 끊김) · 업무 없이 끝남 · next.handle() 동기 예외 어느 경로든 settleOnce가 만든 한 함수만 부른다 — 이미 시작한 끝남 · 해제가 있으면
+ * 그것을, 없으면 해제를 시작해 기다린 뒤 하트비트를 끈다. 그사이 기록이 늦어도 같은 키는 다시 차지되지 않는다.
  * 처리 중 설정값에는 하한(MIN_STALE_MS)이 있다 — 더 작은 값은 하한으로 올리고 시작 시 경고한다(하트비트가 설정값 안에 세 번 돌 수 있게).
  *
  * 트랜잭션 한계(packages/db idempotency.ts 머리 참고): 차지 · 끝남 기록은 업무 트랜잭션과 따로다. 업무 커밋 뒤 끝남 기록 전에 죽으면 행이 처리 중으로 남고,
@@ -84,6 +87,19 @@ export function idempotencySpec(reflector: Reflector, handler: object, controlle
 
 /** 하트비트 주기 — 하한을 적용한 처리 중 설정값의 1/3(설정값 안에 세 번 갱신, 최소 HEARTBEAT_MIN_MS 이상) */
 export const heartbeatMs = (staleMs: number): number => Math.max(HEARTBEAT_MIN_MS, Math.floor(effectiveStaleMs(staleMs) / 3));
+
+/**
+ * 한 번만 실행하는 마무리(TP2011-R2-01) — 처음 부른 쪽이 넘긴 일(끝남 기록 · 해제)만 실행하고, 그 일이 끝나면 **실패해도** stop(하트비트 끄기)을 부른다.
+ * 다시 부르면 넘긴 일은 무시하고 같은 promise를 돌려준다(이미 시작한 마무리를 기다린다). 돌려준 promise는 거부되지 않는다(실패는 onError로).
+ */
+export function settleOnce(stop: () => void, onError: (e: unknown) => void): (work: () => Promise<unknown>) => Promise<void> {
+  let settled: Promise<void> | undefined;
+  return (work) => (settled ??= (async () => {
+    try { await work(); }
+    catch (e) { onError(e); }
+    finally { stop(); }
+  })());
+}
 
 /** 저장할 응답 — 실제 응답 상태가 2xx일 때만(TP2011-04) */
 export const storableStatus = (status: number): boolean => status >= 200 && status < 300;
@@ -157,53 +173,51 @@ export class IdempotencyInterceptor implements NestInterceptor {
         if (claim.kind === 'conflict') throw duplicate('idempotency_key_reused');
         if (claim.kind === 'in_progress') throw duplicate('idempotency_in_progress');
         const own = { ...scope, token: claim.token };
-        // 하트비트 — 처리 중인 동안 claimed_at 갱신(실행 중 다시 차지 방지 · TP2011-02). 끝남 기록 · 해제가 끝난 뒤(또는 취소 시) 멈춘다(TP2011-R1-01)
+        // 하트비트 — 처리 중인 동안 claimed_at 갱신(실행 중 다시 차지 방지 · TP2011-02). 끄는 곳은 settle 하나뿐(수명 규칙 · 머리 주석)
         const beat = setInterval(() => {
           touchIdempotency(this.db, own).catch((e: unknown) => this.log.warn(`멱등 키 하트비트 실패(${scope.operationId}): ${msg(e)}`));
         }, heartbeatMs(cfg.staleMs));
         beat.unref();
-        return next.handle().pipe(
+        const settle = settleOnce(() => clearInterval(beat), (e) => this.log.warn(`멱등 키 마무리 실패(${scope.operationId}): ${msg(e)}`));
+        const release = () => settle(() => this.release(own));
+        return defer(() => next.handle()).pipe( // defer — next.handle() 동기 예외도 아래 catchError(해제)로
           mergeMap(async (body: unknown) => {
-            try {
-              return await this.finish(own, reply, body);
-            } finally {
-              clearInterval(beat);
-            }
+            const response = this.storable(reply, body); // 머리 조회 예외는 catchError가 해제
+            await settle(() => (response ? this.complete(own, response) : this.release(own)));
+            return body;
           }),
           catchError(async (err: unknown) => {
-            try {
-              await this.release(own);
-            } finally {
-              clearInterval(beat);
-            }
+            await release(); // 이미 끝남 · 해제가 시작됐으면 그것을 기다린다
             throw err;
           }),
-          finalize(() => clearInterval(beat)), // 취소(구독 해제) 대비
+          finalize(() => { void release(); }), // 구독 해제 · 업무 없이 끝남 — 시작한 마무리를 기다리거나 해제를 시작한 뒤 하트비트를 끈다
         );
       }),
     );
   }
 
-  /** 성공 응답 처리 — 2xx면 끝남 기록, 아니면 해제. 하트비트는 부르는 쪽이 이 함수가 끝난 뒤 멈춘다 */
-  private async finish(own: KeyScope & { token: string }, reply: FastifyReply, body: unknown): Promise<unknown> {
-    // 실제 응답 상태 — Nest는 인터셉터 전에 @HttpCode(없으면 POST 201)를 정하고, 핸들러가 바꿀 수 있다
+  /**
+   * 저장할 응답 — 실제 응답 상태가 2xx가 아니면 null(저장하지 않고 해제 · TP2011-04).
+   * 실제 응답 상태: Nest는 인터셉터 전에 @HttpCode(없으면 POST 201)를 정하고, 핸들러가 바꿀 수 있다. 머리 조회 예외는 그대로 던진다(부르는 쪽이 해제).
+   */
+  private storable(reply: FastifyReply, body: unknown): StoredResponse | null {
     const status = reply.statusCode;
-    if (!storableStatus(status)) {
-      await this.release(own); // 2xx가 아닌 응답은 저장하지 않는다(TP2011-04)
-      return body;
-    }
+    if (!storableStatus(status)) return null;
     const headers: Record<string, string> = {};
     for (const h of REPLAY_HEADERS) {
       const v = reply.getHeader(h);
       if (v !== undefined) headers[h] = String(v);
     }
+    return { status, body: body ?? null, headers };
+  }
+
+  private async complete(own: KeyScope & { token: string }, response: StoredResponse): Promise<void> {
     try {
-      await completeIdempotency(this.db, { ...own, response: { status, body: body ?? null, headers } });
+      await completeIdempotency(this.db, { ...own, response });
     } catch (e) {
       // 업무는 끝났다 — 응답은 그대로 준다. 행은 처리 중으로 남아 staleMs 뒤 다시 차지된다(머리 주석의 한계)
       this.log.warn(`멱등 키 끝남 기록 실패(${own.operationId}): ${msg(e)}`);
     }
-    return body;
   }
 
   private async release(own: KeyScope & { token: string }): Promise<void> {
