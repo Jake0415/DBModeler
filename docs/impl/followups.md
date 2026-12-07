@@ -398,5 +398,7 @@
 | F-391 | T-P2-403 작업자 | 2026-12-08 | 높음 | e2e/rbac surface-map | collab 면(WS 접속 · 쓰기)이 권한 감사 대상에 없음 | T-P2-407(공동 편집 QA)과 함께 — G6 전 | 열림 |
 | F-392 | T-P2-403 작업자 | 2026-12-08 | 중간 | infra compose(erd-collab) · nginx | collab 환경 변수(COLLAB_* · DATABASE_URL · SESSION_IDLE_MIN) · nginx 같은 출처 /collab 업그레이드(Host · Cookie 그대로) · healthcheck /healthz | G6 전 infra 작은 작업(406 무렵) | 열림 |
 | F-393 | T-P2-403 작업자 | 2026-12-08 | 중간 | apps/collab auth/session | 세션 유휴 만료를 접속 때만 봄(collab은 last_seen 갱신 안 함) — 오래 편집만 하는 사용자의 api 유휴 만료와 어긋남 · web 주기 요청 또는 api 결정 | T-P2-406(편집 화면) | 열림 |
+| F-394 | T-P2-403 리뷰(TP2403-08) | 2026-12-08 | 중간 | apps/collab/src/auth/session.ts:51 · apps/api/src/auth/session.service.ts:137 | 만료와 rev 불일치가 함께면 collab = session-expired, API = SESSION_REVOKED — 거부 사유 우선순위 맞추고 판정표에 중복 조건 | [속도] F-390(세션 판정 공용화)과 함께 P6 | 열림 |
+| F-395 | T-P2-403 리뷰(TP2403-09) | 2026-12-08 | 중간 | apps/collab/src/server.ts:265 | 마지막 연결이 떠날 때 flush 실패 시 유휴 내리기가 다시 예약되지 않아 연결 없는 문서가 메모리에 남음 — 재시도 성공 뒤 연결 수 확인 · 내리기 예약 | [속도] T-P2-403b | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
