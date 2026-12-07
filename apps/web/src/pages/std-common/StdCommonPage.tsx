@@ -7,7 +7,7 @@
  * - 적재 이력: 판 목록으로(초기 적재 · 보관 판). 주소 tab · q · sel(?code= 별칭)
  */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, Navigate, useLocation, useNavigate } from 'react-router';
 import type { CommonEditionList, DictItemDetail, DictSearchItem, DictSearchPage } from '@neodb/api-client';
 import { useApi, useMeData, useToday } from '../../context';
@@ -20,7 +20,7 @@ import { useDocTitle } from '../useDocTitle';
 import { CodeValues, DICT_NEED, Skeleton } from '../dictionary/DictionaryPage';
 import { codeValueRows } from '../dictionary/detail';
 import { FIRST_PAGE, PAGE_LIMIT, nextParam, searchQuery, type PageParam } from '../dictionary/cond';
-import { ListError, failText } from '../dictionary/fail';
+import { ListError, failText, retryNextPage } from '../dictionary/fail';
 import { editionLabel, headBadge, histRows, prevEdition, readStd, writeStd, type StdTab } from './edition';
 
 export const STD_WHAT = '공통표준 · 행정표준코드';
@@ -30,6 +30,7 @@ const fmt = (n: number) => n.toLocaleString('en-US');
 export function StdCommonPage() {
   useDocTitle('공통표준 · 행정표준코드 · NeoDB');
   const api = useApi();
+  const qc = useQueryClient();
   const me = useMeData();
   const today = useToday();
   const loc = useLocation();
@@ -76,8 +77,9 @@ export function StdCommonPage() {
     if (!r.ok) throw new ListError(r.status, r.error);
     return r.data;
   };
+  const listKey = ['std', 'codes', q];
   const list = useInfiniteQuery<DictSearchPage, ListError>({
-    queryKey: ['std', 'codes', q],
+    queryKey: listKey,
     initialPageParam: FIRST_PAGE as PageParam,
     queryFn: ({ pageParam, signal }) => search(q, pageParam as PageParam, PAGE_LIMIT, signal),
     // D-032: 빈 검색은 nextCursor, 검색어가 있으면 page + 1
@@ -176,7 +178,7 @@ export function StdCommonPage() {
           <tr className="er fail">
             <td colSpan={COLS} className="caption muted u-tc">
               {failText(list.error)}{' '}
-              <button className="btn sm ghost" type="button" onClick={() => void list.fetchNextPage()}>
+              <button className="btn sm ghost" type="button" onClick={() => retryNextPage(qc, listKey, list.error, list.fetchNextPage)}>
                 다시 시도
               </button>
             </td>

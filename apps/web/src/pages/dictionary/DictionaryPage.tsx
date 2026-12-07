@@ -25,7 +25,7 @@ import { useDocTitle } from '../useDocTitle';
 import { headBadge } from '../std-common/edition';
 import { DEFAULT_COND, FIRST_PAGE, condCount, nextParam, type PageParam, condParams, contextText, countText, highlight, liveText, matchNote, readCond, searchQuery, wordsNote, writeCond, type Cond } from './cond';
 import { codeValueRows, kvRows, relationRows, relationTotal } from './detail';
-import { ListError, eulReul, failText } from './fail';
+import { ListError, eulReul, failText, retryNextPage } from './fail';
 import { addSaved, loadSaved, removeSaved, savedLink, storeSaved, type Saved } from './saved';
 
 /** 경로 가드 403의 need · what — dict.view는 역할 *(모든 역할) */
@@ -124,14 +124,33 @@ export function DictionaryPage() {
     return () => clearTimeout(t);
   }, [text, cond.q]);
 
-  // L-3: 이 목록 키만 replace로 맞춘다
+  // L-3: 주소 ↔ 상태. 같은 경로에서 주소가 바뀌면(링크 · 뒤로/앞으로 가기 · 주소 창) 새 주소의 q · kind · src · sel을 상태로 되살리고,
+  // 상태가 바뀌면 이 목록 키만 replace로 맞춘다. 화면이 스스로 쓴 주소(wrote)는 한 번만 ‘내 것’으로 넘겨 주소 → 상태 → 주소가 돌지 않게 한다.
+  const seen = useRef(loc.search);
+  const wrote = useRef<string | null>(null);
   useEffect(() => {
+    if (loc.search !== seen.current) {
+      seen.current = loc.search;
+      const mine = loc.search === wrote.current;
+      wrote.current = null;
+      if (!mine) {
+        const r = readCond(loc.search);
+        setText(r.cond.q);
+        setCond(r.cond);
+        setSel(r.sel);
+        return;
+      }
+    }
     const next = writeCond(loc.search, cond, sel);
-    if (next !== loc.search) void nav({ pathname: loc.pathname, search: next, hash: loc.hash }, { replace: true });
+    if (next !== loc.search) {
+      wrote.current = next;
+      void nav({ pathname: loc.pathname, search: next, hash: loc.hash }, { replace: true });
+    }
   }, [cond, sel, loc.pathname, loc.search, loc.hash, nav]);
 
+  const listKey = ['dict', 'search', condParams(cond), visit];
   const list = useInfiniteQuery<DictSearchPage, ListError>({
-    queryKey: ['dict', 'search', condParams(cond), visit],
+    queryKey: listKey,
     initialPageParam: FIRST_PAGE as PageParam,
     queryFn: async ({ pageParam, signal }) => {
       const r = await api.call('dictionarySearchItems', { query: searchQuery(cond, pageParam as PageParam), signal });
@@ -385,7 +404,7 @@ export function DictionaryPage() {
             </tr>
           );
         })}
-        {list.isFetchNextPageError ? <FailRow error={list.error} onRetry={() => void list.fetchNextPage()} /> : null}
+        {list.isFetchNextPageError ? <FailRow error={list.error} onRetry={() => retryNextPage(qc, listKey, list.error, list.fetchNextPage)} /> : null}
         {list.hasNextPage ? (
           <tr ref={sentinel} aria-hidden="true">
             <td colSpan={COLS} className="caption muted u-tc">

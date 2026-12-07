@@ -58,6 +58,27 @@ afterEach(() => {
 /** 목록 검색(limit 200) 요청만 — 칩 건수 · 빈 사전 판정(limit 1)은 뺀다 */
 const listCalls = (f: ReturnType<typeof server>) => f.searches.filter((q) => q.get('limit') === '200');
 
+/** TP2103-02: 첫 목록 응답의 nextCursor를 깨진 값(BAD)으로 바꾸고, BAD cursor는 늘 400으로 거부하는 가짜 서버 */
+function badCursor(f: ReturnType<typeof server>) {
+  let n = 0;
+  let firstDone = false;
+  const responder: typeof f.responder = async (url, init) => {
+    const q = new URL(url, 'http://x').searchParams;
+    if (q.get('cursor') === 'BAD') {
+      n++;
+      f.searches.push(q);
+      return { status: 400, body: { code: 'VALIDATION_MALFORMED', message: '검색하지 않았습니다. 목록 위치(cursor)를 읽을 수 없습니다. 처음 쪽부터 다시 검색하세요', field: 'cursor' } };
+    }
+    const r = (await f.responder(url, init)) as { status: number; body?: { nextCursor?: string | null } };
+    if (!firstDone && q.get('limit') === '200' && !q.get('cursor') && r.body?.nextCursor) {
+      firstDone = true;
+      return { ...r, body: { ...r.body, nextCursor: 'BAD' } };
+    }
+    return r;
+  };
+  return { responder, bad: () => n };
+}
+
 describe('경로 가드 · 머리', () => {
   it('[SC-10][SC-18] dict.view(역할 *) — 시험 계정 9개 모두 /dictionary · /std-common이 열린다(403 없음)', async () => {
     for (const id of ['tadm', 'tda', 'tda2', 'tmod', 'tmodin', 'town', 'town2', 'taud', 'tview']) {
@@ -312,7 +333,7 @@ describe('주소 복원(MD-36) · 상세(PN-11)', () => {
 });
 
 describe('오류 갈래 — 공통 오류 처리', () => {
-  it('[SC-10] 400 깨진 cursor(이어 받기) — 이어 받기 실패 행 + [다시 시도], 받은 행은 그대로', async () => {
+  it('[SC-10] 400 깨진 cursor(이어 받기) — 이어 받기 실패 행 + [다시 시도](첫 쪽부터), 받은 행은 그대로', async () => {
     const many = Array.from({ length: 250 }, (_, i) => searchItem({ id: `X-${i}`, name: `항목${i}` }));
     const s = server('tda', many);
     renderApp('/dictionary', s.responder);
@@ -323,6 +344,51 @@ describe('오류 갈래 — 공통 오류 처리', () => {
     expect(document.querySelector('#rows tr.er.fail')!.textContent).toContain('불러오지 못했습니다');
     expect(document.querySelectorAll('#rows tr[data-id]')).toHaveLength(200);
     fireEvent.click(within(document.querySelector('#rows tr.er.fail') as HTMLElement).getByRole('button', { name: '다시 시도' }));
+    // TP2103-02: 400 뒤에는 첫 쪽부터 다시(cursor 없음) — 받은 첫 쪽 행은 그대로, 다시 표 끝에 닿으면 이어 받는다
+    await waitFor(() => expect(document.querySelector('#rows tr.er.fail')).toBeNull());
+    expect(last(listCalls(s)).cursor).toBeUndefined();
+    expect(document.querySelectorAll('#rows tr[data-id]')).toHaveLength(200);
+    act(() => ioCallbacks.at(-1)!());
+    await waitFor(() => expect(document.querySelectorAll('#rows tr[data-id]')).toHaveLength(250));
+  });
+  it('[TP2103-02][L-6] 깨진 cursor를 서버가 계속 거부해도 [다시 시도]는 필터를 둔 채 첫 쪽(cursor 없음)부터 다시 받는다', async () => {
+    const many = Array.from({ length: 250 }, (_, i) => searchItem({ id: `X-${i}`, kind: 'word', name: `항목${i}` }));
+    const s = server('tda', many);
+    const { responder, bad } = badCursor(s);
+    renderApp('/dictionary?kind=word', responder);
+    await waitFor(() => expect(document.querySelectorAll('#rows tr[data-id]')).toHaveLength(200));
+    act(() => ioCallbacks.at(-1)!());
+    await waitFor(() => expect(document.querySelector('#rows tr.er.fail')).toBeTruthy());
+    expect(bad()).toBe(1);
+    const before = listCalls(s).length;
+    fireEvent.click(within(document.querySelector('#rows tr.er.fail') as HTMLElement).getByRole('button', { name: '다시 시도' }));
+    await waitFor(() => expect(listCalls(s).length).toBeGreaterThan(before));
+    const again = Object.fromEntries(listCalls(s)[before]!.entries());
+    expect(again.cursor).toBeUndefined();
+    expect(again.kind).toBe('word');
+    await waitFor(() => expect(document.querySelector('#rows tr.er.fail')).toBeNull());
+    expect(document.querySelectorAll('#rows tr[data-id]')).toHaveLength(200);
+    expect(bad()).toBe(1);
+    expect(location()).toBe('/dictionary?kind=word');
+    act(() => ioCallbacks.at(-1)!());
+    await waitFor(() => expect(document.querySelectorAll('#rows tr[data-id]')).toHaveLength(250));
+    expect(bad()).toBe(1);
+  });
+  it('[TP2103-02][SC-18] 공통표준 코드 — 깨진 cursor 400 뒤 [다시 시도]는 첫 쪽부터', async () => {
+    const many = Array.from({ length: 250 }, (_, i) => searchItem({ id: `C-${i}`, kind: 'code', src: 'common', name: `코드${i}` }));
+    const s = server('tda', many);
+    const { responder, bad } = badCursor(s);
+    renderApp('/std-common', responder);
+    await waitFor(() => expect(document.querySelectorAll('#rows tr[data-id]')).toHaveLength(200));
+    act(() => ioCallbacks.at(-1)!());
+    await waitFor(() => expect(document.querySelector('#rows tr.er.fail')).toBeTruthy());
+    const before = listCalls(s).length;
+    fireEvent.click(within(document.querySelector('#rows tr.er.fail') as HTMLElement).getByRole('button', { name: '다시 시도' }));
+    await waitFor(() => expect(listCalls(s).length).toBeGreaterThan(before));
+    expect(listCalls(s)[before]!.get('cursor')).toBeNull();
+    await waitFor(() => expect(document.querySelector('#rows tr.er.fail')).toBeNull());
+    expect(bad()).toBe(1);
+    act(() => ioCallbacks.at(-1)!());
     await waitFor(() => expect(document.querySelectorAll('#rows tr[data-id]')).toHaveLength(250));
   });
   it('[SC-10] 첫 쪽 네트워크 실패 — ‘불러오지 못했습니다’ + [다시 시도] → 다시 받으면 목록', async () => {
@@ -504,5 +570,38 @@ describe('SC-18 공통표준 보기', () => {
     s.queue.search = [{ status: 401, body: { code: 'AUTH_REQUIRED', message: '요청을 처리하지 않았습니다. 로그인이 필요합니다. 로그인한 뒤 다시 시도하세요' } }];
     renderApp('/std-common', s.responder);
     await waitFor(() => expect(location()).toMatch(/^\/login/));
+  });
+});
+
+describe('TP2103-01 같은 경로의 주소 → 화면 상태', () => {
+  it('[TP2103-01][L-3] 같은 경로에서 주소만 바뀌면(링크 · 주소 창) 검색어 · 칩 · 상세가 새 주소를 따른다', async () => {
+    const s = server();
+    const { go } = renderApp('/dictionary?q=고객', s.responder);
+    await waitFor(() => expect(last(listCalls(s)).q).toBe('고객'));
+    go('/dictionary?q=성별&kind=code&sel=code/C-1');
+    await waitFor(() => expect(search().value).toBe('성별'));
+    await waitFor(() => expect(last(listCalls(s))).toMatchObject({ q: '성별', kind: 'code' }));
+    expect(within(screen.getByRole('group', { name: '종류' })).getByRole('button', { name: /^코드/ }).getAttribute('aria-pressed')).toBe('true');
+    await waitFor(() => expect(s.gets).toContain('code/C-1'));
+    await waitFor(() => expect(panel()?.textContent ?? '').toContain('성별코드'));
+    expect(location()).toBe('/dictionary?q=%EC%84%B1%EB%B3%84&kind=code&sel=code%2FC-1');
+  });
+  it('[TP2103-01][L-3] 뒤로 · 앞으로 가기 — 앞 주소의 검색어 · 칩 · 선택을 되살리고 주소를 다시 덮어쓰지 않는다', async () => {
+    const s = server();
+    const { go } = renderApp('/dictionary?q=고객&sel=term/T-1', s.responder);
+    await waitFor(() => expect(s.gets).toContain('term/T-1'));
+    go('/dictionary?kind=word');
+    await waitFor(() => expect(search().value).toBe(''));
+    await waitFor(() => expect(last(listCalls(s))).toEqual({ kind: 'word', limit: '200' }));
+    go(-1);
+    await waitFor(() => expect(search().value).toBe('고객'));
+    await waitFor(() => expect(last(listCalls(s)).q).toBe('고객'));
+    expect(last(listCalls(s)).kind).toBeUndefined();
+    await waitFor(() => expect(document.querySelector('#rows tr.sel')?.getAttribute('data-id')).toBe('term/T-1'));
+    expect(location()).toBe('/dictionary?q=%EA%B3%A0%EA%B0%9D&sel=term%2FT-1');
+    go(1);
+    await waitFor(() => expect(last(listCalls(s))).toEqual({ kind: 'word', limit: '200' }));
+    expect(search().value).toBe('');
+    expect(location()).toBe('/dictionary?kind=word');
   });
 });

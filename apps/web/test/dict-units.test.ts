@@ -1,11 +1,13 @@
 // 표준 사전(SC-10 · PN-11) · 공통표준(SC-18) 순수 함수 — 주소 ↔ 조건 · 건수 줄 · 단어 수 안내 · 강조 · 저장한 검색 · 상세 칸 · 판 표기.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { QueryClient } from '@tanstack/react-query';
 import { SEARCH_WORDS_MAX, searchCapMessage, type DictItemRef } from '@neodb/domain';
 import { DEFAULT_COND, PAGE_LIMIT, nextParam, condCount, condParams, contextText, countText, highlight, isFiltered, liveText, matchNote, readCond, searchQuery, wordsNote, writeCond } from '../src/pages/dictionary/cond';
 import { SAVED_MAX, addSaved, loadSaved, nowStr, removeSaved, savedKey, savedLink, storeSaved } from '../src/pages/dictionary/saved';
 import { codeValueRows, domainFormat, kvRows, relationRows, relationTotal } from '../src/pages/dictionary/detail';
 import { editionLabel, headBadge, histRows, prevEdition, readStd, writeStd } from '../src/pages/std-common/edition';
 import { commonEdition, detailOf } from './dictServer';
+import { ListError, retryNextPage } from '../src/pages/dictionary/fail';
 
 describe('주소 ↔ 조건(L-3 · MD-36)', () => {
   it('[MD-36][BH-dictionary-052] q · kind · src · sel을 읽고 쓰면 같은 조건으로 돌아온다(왕복) — 다른 키는 그대로 둔다', () => {
@@ -229,5 +231,29 @@ describe('공통표준 판 표기(SC-18)', () => {
     expect(readStd('?tab=zz&sel=C-2&code=C-1')).toEqual({ tab: 'codes', q: '', sel: 'C-2' });
     expect(writeStd('?as=lee&code=C-1', { tab: 'codes', q: '', sel: '' })).toBe('?as=lee');
     expect(writeStd('', { tab: 'new', q: '성별', sel: 'C-1' })).toBe('?tab=new&q=%EC%84%B1%EB%B3%84&sel=C-1');
+  });
+});
+
+describe('이어 받기 [다시 시도](TP2103-02 · L-6)', () => {
+  const key = ['t', 'list'];
+  const err = (status: number) => new ListError(status, { code: 'X', message: 'x' } as never);
+  it('[TP2103-02] 400이 아니면(네트워크 · 5xx) 같은 위치를 다시 받고 받은 쪽은 그대로 둔다', () => {
+    const qc = new QueryClient();
+    qc.setQueryData(key, { pages: [1, 2], pageParams: ['a', 'b'] });
+    const next = vi.fn();
+    retryNextPage(qc, key, err(500), next);
+    retryNextPage(qc, key, new TypeError('Failed to fetch'), next);
+    expect(next).toHaveBeenCalledTimes(2);
+    expect(qc.getQueryData(key)).toEqual({ pages: [1, 2], pageParams: ['a', 'b'] });
+  });
+  it('[TP2103-02] 400이면 첫 쪽만 남기고 다시 받는다 — 다음 쪽 요청은 보내지 않는다', () => {
+    const qc = new QueryClient();
+    qc.setQueryData(key, { pages: [1, 2], pageParams: ['a', 'b'] });
+    const next = vi.fn();
+    retryNextPage(qc, key, err(400), next);
+    expect(next).not.toHaveBeenCalled();
+    expect(qc.getQueryData(key)).toEqual({ pages: [1], pageParams: ['a'] });
+    retryNextPage(new QueryClient(), key, err(400), next);
+    expect(next).not.toHaveBeenCalled();
   });
 });
