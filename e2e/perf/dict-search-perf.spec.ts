@@ -1,0 +1,308 @@
+// 표준 사전 검색 성능 기준선(T-P2-104 — 성능 측정 틀 e2e/perf/ 시작, 03-test-plan §3-1 · §8 · 23-performance-spike §0 · §2 · §6 #1 · #3).
+// - 데이터: 시드(공통표준 약 1.66만) 그대로 1회 + 합성 기관 용어를 더해 dict 5개 표 합계 5만 건 1회(D-030 · packages/db dict-search-perf.integration.ts와 같은 규모).
+//   합성 행은 id 접두 E2EPERF_(e2e/fixtures/dict-data.ts)로 넣고 끝에 지운다. 파일 시작 · 끝에 DB를 시드 TEMPLATE에서 다시 만든다(resetScenarioBeforeAll).
+// - 측정: 로그인한 세션 쿠키로 검색 API(dictionarySearchItems)를 API 포트에 직접 부른다(Node fetch — 브라우저 · Playwright 요청 중계 비용을 빼고 HTTP 왕복만).
+//   종류마다 데우기 10회 뒤 검색어 150개(고정 씨앗) → p50 · p95. 같은 검색어로 같은 SQL(apps/api/src/dict — 측정용으로 읽기만)을 EXPLAIN (ANALYZE, BUFFERS)로
+//   돌려 DB 실행 시간(p50 · p95)과 순차 검색(Seq Scan) 여부를 따로 적는다 — 23 숫자는 DB 질의 시간이다.
+// - 판정(23 §0 · §2 · §6 #1): 3자 이상 p95 10ms 미만, 2글자 이하(앞부분 일치) · 1,000건 캡 p95 15ms 미만. API 왕복이 넘으면 DB 몫으로 판정한다
+//   (DB 몫이 기준 안이면 통과 · HTTP 몫으로 보고). 기준이 없는 종류(여러 단어 · 6단어 · 빈 검색 cursor)는 측정값 + 실행 계획만 적는다(F-297 · F-302 · F-333).
+// - 가상화 표(23 §6 #3): 빈 검색으로 끝까지 내리며 DOM에 그린 결과 행 수를 잰다(판정은 조정자 — 측정값만). 화면 경로 시간(입력 → 행 그림)은 참고값.
+// - 측정값은 콘솔 표 · test.info().annotations로 남긴다. 측정하지 않은 종류가 있으면 실패(G5 규칙).
+import { performance } from 'node:perf_hooks';
+import { expect, type Page } from '@playwright/test';
+import pg from 'pg';
+import { SEARCH_COUNT_CAP } from '../../packages/domain/src/dict';
+import { TEST_ACCOUNTS } from '../../packages/domain/src/test-accounts';
+import { test } from '../fixtures/account-auth';
+import { PERF_TOTAL, chosung, dictTotal, loadPerfTerms, removePerfTerms, rng, testPassword, withOwner } from '../fixtures/dict-data';
+import { databaseUrl, resetScenarioBeforeAll } from '../fixtures/scenario-db';
+
+test.use({ trace: 'off', screenshot: 'off', video: 'off', viewport: { width: 1920, height: 1080 } });
+
+resetScenarioBeforeAll();
+
+const API = `http://localhost:${Number(process.env.API_PORT || 4310)}`;
+const RUNS = 150;
+const WARM = 10;
+const LOAD_LIMIT_MS = 180_000;
+
+type Kind =
+  | 'c3' | 'abbr3' | 'ch3' | 'all3' | 'p2' | 'ch2' | 'p1' | 'multi' | 'six' | 'cap' | 'emptyFront' | 'emptyDeep';
+const KINDS: { kind: Kind; label: string; limitMs: number | null; spike17k: string; spike50k: string }[] = [
+  { kind: 'c3', label: '이름 부분 일치 3자', limitMs: 10, spike17k: '2.2', spike50k: '2.1' },
+  { kind: 'abbr3', label: '약어 3자', limitMs: 10, spike17k: '2.3', spike50k: '3.0' },
+  { kind: 'ch3', label: '초성 3자', limitMs: 10, spike17k: '3.4', spike50k: '4.3' },
+  { kind: 'all3', label: '통합 3자(이름 · 약어 · 초성 섞음)', limitMs: 10, spike17k: '2.2', spike50k: '2.3' },
+  { kind: 'p2', label: '이름 2자(앞부분 일치)', limitMs: 15, spike17k: '—(20만 2.5)', spike50k: '—(20만 2.5)' },
+  { kind: 'ch2', label: '초성 2자(앞부분 일치)', limitMs: 15, spike17k: '4.4', spike50k: '17.2' },
+  { kind: 'p1', label: '이름 1자(앞부분 일치)', limitMs: 15, spike17k: '—(20만 4.7)', spike50k: '—(20만 4.7)' },
+  { kind: 'multi', label: '여러 단어 2 ~ 5단어(F-297)', limitMs: null, spike17k: '—', spike50k: '—' },
+  { kind: 'six', label: '6단어(F-302 — 앞 5단어)', limitMs: null, spike17k: '—', spike50k: '—' },
+  { kind: 'cap', label: '1,000건 캡 흔한 3자', limitMs: 15, spike17k: '—(20만 캡 14.4)', spike50k: '—(20만 캡 14.4)' },
+  { kind: 'emptyFront', label: '빈 검색 cursor 앞쪽(F-333)', limitMs: null, spike17k: '—', spike50k: '—' },
+  { kind: 'emptyDeep', label: '빈 검색 cursor 깊은 쪽(키셋)', limitMs: null, spike17k: '—(20만 키셋 0.9)', spike50k: '—(20만 키셋 0.9)' },
+];
+
+interface Row {
+  scale: number; kind: Kind; label: string; n: number; p50: number; p95: number; db50: number; db95: number;
+  limitMs: number | null; verdict: string; seq: string; plan: string; capped: number; spike: string; samples: string;
+  /** DB가 가장 느린 검색어 3개 — 3번 다시 잰 최소값(ms). 다른 worktree와 같이 쓰는 DB 컨테이너의 우연한 부하와 질의 자체를 가른다 */
+  slow: string;
+}
+const results: Row[] = [];
+
+const pct = (xs: number[], q: number) => {
+  const s = [...xs].sort((a, b) => a - b);
+  return s[Math.min(s.length - 1, Math.max(0, Math.ceil(s.length * q) - 1))]!;
+};
+const r1 = (x: number) => Math.round(x * 10) / 10;
+const b64u = (s: string) => Buffer.from(s, 'utf8').toString('base64url');
+
+async function sql<T extends pg.QueryResultRow = pg.QueryResultRow>(text: string, values: unknown[] = []): Promise<T[]> {
+  const c = new pg.Client({ connectionString: databaseUrl() });
+  await c.connect();
+  try {
+    return (await c.query<T>(text, values)).rows;
+  } finally {
+    await c.end();
+  }
+}
+
+/** API 세션 — 로그인 응답의 쿠키를 그대로 실어 보낸다 */
+async function apiSession(id: string): Promise<string> {
+  const r = await fetch(`${API}/api/v1/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id, password: testPassword() }) });
+  expect(r.status, `${id} 로그인`).toBe(200);
+  const cookies = r.headers.getSetCookie().map((c) => c.split(';')[0]).join('; ');
+  expect(cookies).not.toBe('');
+  return cookies;
+}
+
+/** 검색어 · 커서 표본 — 공통표준(시드)에서 고정 씨앗으로 */
+async function samples(): Promise<Record<Kind, Record<string, string>[]>> {
+  const r = rng(20261207);
+  const pick = <T>(a: T[]) => a[Math.floor(r() * a.length)]!;
+  const sub = (s: string, n: number) => { const i = Math.floor(r() * (s.length - n + 1)); return s.slice(i, i + n); };
+  const take = (f: () => Record<string, string>) => Array.from({ length: RUNS }, f);
+  const names = (await sql<{ name: string }>(`select name from dict.terms where src = 'common' and name ~ '^[가-힣]{4,}$'`)).map((x) => x.name);
+  const abbrs = (await sql<{ a: string }>(`select distinct unnest(string_to_array(abbr, '_')) a from dict.terms where src = 'common'`)).map((x) => x.a).filter((a) => /^[A-Z]{3,}$/.test(a));
+  const multi = (
+    await sql<{ ws: string[] }>(
+      `select array_agg(w.name order by u.ord) ws from dict.terms t cross join lateral unnest(t.word_ids) with ordinality u(wid, ord)
+         join dict.words w on w.id = u.wid where t.src = 'common' and cardinality(t.word_ids) between 2 and 5 group by t.id`,
+    )
+  ).map((x) => x.ws.join(' '));
+  const six = (await sql<{ d: string }>(`select description d from dict.terms where src = 'common' and array_length(regexp_split_to_array(trim(description), '\\s+'), 1) >= 7`))
+    .map((x) => x.d.trim().split(/\s+/).slice(0, 6).join(' '));
+  // 1,000건 캡에 걸리는 흔한 3자 — 설명 · 이름의 3글자 조각 중 1,100곳 넘게 나오는 것(공백 없는 것)
+  const cap = (
+    await sql<{ g: string }>(
+      `select g from (select id, substr(replace(description, ' ', ''), i, 3) g from (select id, description from dict.words union all select id, description from dict.terms) d,
+         generate_series(1, 30) i) x where char_length(g) = 3 group by g having count(distinct id) > 1100 order by count(distinct id) desc limit 40`,
+    )
+  ).map((x) => x.g);
+  expect(cap.length, '캡 검색어 후보').toBeGreaterThan(0);
+  // 빈 검색 키셋 위치 — 정렬 키 (name, id, kind)로 앞쪽 10% · 뒤쪽 10%
+  const all = await sql<{ name: string; id: string; kind: string }>(
+    `select name, id, kind from (select name, id, 'word' kind from dict.words union all select name, id, 'domain' from dict.domains union all select name, id, 'term' from dict.terms
+       union all select name, id, 'entity-term' from dict.entity_terms union all select name, id, 'code' from dict.codes) u order by name, id, kind`,
+  );
+  const cur = (i: number) => ({ cursor: b64u(JSON.stringify([all[i]!.name, `${all[i]!.kind}:${all[i]!.id}`])) });
+  const front = Array.from({ length: RUNS }, (_, i) => cur(Math.floor((all.length * 0.1 * i) / RUNS)));
+  const goyeok = all.findIndex((x) => x.name === '고객');
+  if (goyeok >= 0) front[0] = cur(goyeok); // F-333 보고의 예(‘고객’)
+  const deep = Array.from({ length: RUNS }, (_, i) => cur(all.length - 1 - 200 - Math.floor((all.length * 0.1 * i) / RUNS)));
+  const q = (s: string) => ({ q: s });
+  return {
+    c3: take(() => q(sub(pick(names), 3))),
+    abbr3: take(() => q(sub(pick(abbrs), 3))),
+    ch3: take(() => q(sub(chosung(pick(names)), 3))),
+    all3: take(() => { const n = pick(names); const k = r(); return q(k < 0.34 ? sub(n, 3) : k < 0.67 ? sub(pick(abbrs), 3) : sub(chosung(n), 3)); }),
+    p2: take(() => q(pick(names).slice(0, 2))),
+    ch2: take(() => q(chosung(pick(names)).slice(0, 2))),
+    p1: take(() => q(pick(names).slice(0, 1))),
+    multi: take(() => q(pick(multi))),
+    six: take(() => q(pick(six))),
+    cap: take(() => q(pick(cap))),
+    emptyFront: front,
+    emptyDeep: deep,
+  };
+}
+
+type SqlMod = { buildSearchSql: (q: unknown) => { text: string; values: unknown[] } };
+type QueryMod = { parseSearchQuery: (raw: Record<string, unknown>) => unknown };
+
+const DICT_TABLES = new Set(['words', 'terms', 'domains', 'codes', 'entity_terms', 'code_values']);
+/** 같은 검색어의 SQL을 EXPLAIN (ANALYZE, BUFFERS)로 — 실행 시간 · dict 표 순차 검색 · 쓴 색인 */
+async function explain(c: pg.Client, mods: { s: SqlMod; q: QueryMod }, params: Record<string, string>) {
+  const st = mods.s.buildSearchSql(mods.q.parseSearchQuery({ limit: '200', ...params }));
+  const res = await c.query<{ 'QUERY PLAN': [{ 'Execution Time': number; Plan: unknown }] }>(`explain (analyze, timing off, buffers, format json) ${st.text}`, st.values);
+  const plan = res.rows[0]!['QUERY PLAN'][0];
+  const seq = new Set<string>(); const idx = new Set<string>();
+  const walk = (n: Record<string, unknown>) => {
+    // FORMAT JSON(VERBOSE 없음)에는 Schema 칸이 없다 — dict 표 이름으로 본다
+    if (n['Node Type'] === 'Seq Scan' && DICT_TABLES.has(String(n['Relation Name']))) seq.add(String(n['Relation Name']));
+    if (typeof n['Index Name'] === 'string') idx.add(n['Index Name']);
+    for (const ch of (n['Plans'] as Record<string, unknown>[] | undefined) ?? []) walk(ch);
+  };
+  walk(plan.Plan as Record<string, unknown>);
+  return { ms: plan['Execution Time'], seq: [...seq], idx: [...idx] };
+}
+
+async function measure(scale: number, cookie: string, smp: Record<Kind, Record<string, string>[]>) {
+  const mods = {
+    s: (await import('../../apps/api/src/dict/dict.sql')) as unknown as SqlMod,
+    q: (await import('../../apps/api/src/dict/dict.query')) as unknown as QueryMod,
+  };
+  const c = new pg.Client({ connectionString: databaseUrl() });
+  await c.connect();
+  try {
+    for (const k of KINDS) {
+      const list = smp[k.kind];
+      const url = (p: Record<string, string>) => `${API}/api/v1/dictionary/search?${new URLSearchParams({ limit: '200', ...p })}`;
+      // 데우기: 표본 전체 1회(버퍼 캐시 · 계획 캐시) + 앞 WARM개 한 번 더
+      for (const p of [...list, ...list.slice(0, WARM)]) await (await fetch(url(p), { headers: { cookie } })).arrayBuffer();
+      const ms: number[] = [];
+      let capped = 0;
+      for (const p of list) {
+        const t0 = performance.now();
+        const res = await fetch(url(p), { headers: { cookie } });
+        const body = (await res.json()) as { total: number; totalCapped: boolean };
+        ms.push(performance.now() - t0);
+        expect(res.status, `${k.kind} ${JSON.stringify(p)}`).toBe(200);
+        if (body.totalCapped) capped++;
+      }
+      const db: number[] = []; const seq = new Set<string>(); const idx = new Map<string, number>();
+      const dbBy: { p: Record<string, string>; ms: number }[] = [];
+      for (const p of list) {
+        const e = await explain(c, mods, p);
+        db.push(e.ms);
+        dbBy.push({ p, ms: e.ms });
+        e.seq.forEach((s) => seq.add(s));
+        e.idx.forEach((s) => idx.set(s, (idx.get(s) ?? 0) + 1));
+      }
+      const slowest = dbBy.sort((a, b) => b.ms - a.ms).slice(0, 3);
+      const slow: string[] = [];
+      for (const x of slowest) {
+        let min = Infinity;
+        for (let i = 0; i < 3; i++) min = Math.min(min, (await explain(c, mods, x.p)).ms);
+        slow.push(`${x.p.q ?? '(cursor)'} ${r1(x.ms)}→${r1(min)}`);
+      }
+      const p95 = pct(ms, 0.95), db95 = pct(db, 0.95);
+      const verdict = k.limitMs == null ? '기준 없음(측정값)' : p95 < k.limitMs ? '통과' : db95 < k.limitMs ? '통과(DB 몫 기준 안 · HTTP 몫 초과)' : '실패(DB 몫 초과)';
+      const topIdx = [...idx.entries()].sort((a, b) => b[1] - a[1]).slice(0, 4).map(([n]) => n).join(', ');
+      results.push({
+        scale, kind: k.kind, label: k.label, n: ms.length, p50: r1(pct(ms, 0.5)), p95: r1(p95), db50: r1(pct(db, 0.5)), db95: r1(db95),
+        limitMs: k.limitMs, verdict, seq: seq.size ? [...seq].join(', ') : '없음', plan: topIdx, capped,
+        spike: scale > 30_000 ? k.spike50k : k.spike17k, samples: list.slice(0, 3).map((p) => p.q ?? '(cursor)').join(' · '), slow: slow.join(' · '),
+      });
+    }
+  } finally {
+    await c.end();
+  }
+}
+
+function report(scale: number) {
+  const rows = results.filter((r) => r.scale === scale);
+  console.log(`\n[사전 검색 성능] dict ${scale.toLocaleString('en-US')}건 — API 왕복(ms) · DB 실행(EXPLAIN ANALYZE, ms)`);
+  console.table(rows.map((r) => ({ 종류: r.label, n: r.n, p50: r.p50, p95: r.p95, 'DB p50': r.db50, 'DB p95': r.db95, 기준: r.limitMs ? `<${r.limitMs}` : '—', 판정: r.verdict, 순차검색: r.seq, 캡: r.capped, '23 스파이크 p95': r.spike, '느린 예(첫→재측정 최소)': r.slow, 색인: r.plan })));
+  for (const r of rows) {
+    test.info().annotations.push({ type: `perf ${scale}`, description: `${r.label}: p50 ${r.p50} · p95 ${r.p95} · DB p50 ${r.db50} · DB p95 ${r.db95} · 기준 ${r.limitMs ?? '—'} · ${r.verdict} · Seq ${r.seq} · 캡 ${r.capped}/${r.n} · 색인 ${r.plan} · 23: ${r.spike} · 예 ${r.samples} · 느린 예(DB 첫→재측정 최소 ms) ${r.slow}` });
+  }
+}
+
+function judge(scale: number) {
+  const rows = results.filter((r) => r.scale === scale);
+  expect(rows.map((r) => r.kind), '측정하지 않은 종류가 없어야 한다').toEqual(KINDS.map((k) => k.kind));
+  for (const r of rows) expect(r.n, r.label).toBe(RUNS);
+  // 캡 검색어는 모두 1,000건에서 끊긴다(totalCapped) — 23 §6-1
+  expect(rows.find((r) => r.kind === 'cap')!.capped, `캡 검색어 ${RUNS}개 모두 ${SEARCH_COUNT_CAP}건 상한`).toBe(RUNS);
+  const bad = rows.filter((r) => r.verdict.startsWith('실패')).map((r) => `${r.label} DB p95 ${r.db95}ms ≥ ${r.limitMs}ms`);
+  expect.soft(bad, '23 §6-1 기준 — DB 몫 p95').toEqual([]);
+}
+
+test.describe('표준 사전 검색 성능 기준선(T11)', () => {
+  test.setTimeout(900_000);
+  // 시험마다 따로 준비한다(앞 시험이 실패해 작업자가 다시 떠도 뒤 시험이 측정되게 — 측정하지 않은 항목 = 실패)
+  let smp: Record<Kind, Record<string, string>[]> | null = null;
+  const ready = async () => {
+    smp ??= await samples();
+    return { smp, cookie: await apiSession('tda') };
+  };
+
+  test('[SC-10][ST-R03][F-333] 시드 1.66만 건 — 검색 종류별 API p50 · p95 · DB 실행 시간 · 실행 계획(23 §6 #1)', async () => {
+    const total = await withOwner(dictTotal);
+    expect(total, '시드 = 공통표준만(약 1.66만)').toBeLessThan(20_000);
+    const { smp: s, cookie } = await ready();
+    await measure(total, cookie, s);
+    report(total);
+    judge(total);
+  });
+
+  test('[SC-10] 가상화 표(23 §6 #3) — 빈 검색으로 끝까지 내릴 때 DOM에 그린 결과 행 수 · (참고) 입력 → 행 그림 시간', async ({ page, accountAuth }) => {
+    await accountAuth.login(TEST_ACCOUNTS.find((a) => a.id === 'tda')!);
+    await page.waitForURL((u) => !u.pathname.startsWith('/login'));
+    await page.goto('/dictionary');
+    await page.waitForLoadState('networkidle');
+    const rows = (p: Page) => p.locator('main table').first().locator('tbody tr:has(td:nth-child(4))');
+    await expect(rows(page).first()).toBeVisible();
+    const statusText = (await page.locator('main').getByRole('status').innerText()).trim();
+    const loadedTotal = Number(statusText.replace(/\D+/g, ''));
+    const samplesDom: number[] = [];
+    let loaded = 200;
+    const t0 = Date.now();
+    while (Date.now() - t0 < 240_000) {
+      const before = await rows(page).count();
+      samplesDom.push(before);
+      const next = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/v1/dictionary/search' && new URL(r.url()).searchParams.has('cursor'), { timeout: 5_000 }).catch(() => null);
+      await page.locator('main table').first().locator('tbody tr').last().scrollIntoViewIfNeeded();
+      const got = await next;
+      if (!got) break;
+      loaded += ((await got.json()) as { items: unknown[] }).items.length;
+      await expect.poll(() => rows(page).count()).not.toBe(before);
+    }
+    const domMax = Math.max(...samplesDom, await rows(page).count());
+    const virtual = domMax <= 100 ? '가상화(그린 행 ≤ 100)' : '가상화 아님(받은 행을 모두 그림)';
+    console.log(`[가상화 표] 받은 행 ${loaded} / 전체 ${loadedTotal} · DOM 결과 행 최대 ${domMax} · ${virtual} · 끝까지 ${(Date.now() - t0) / 1000}s`);
+    test.info().annotations.push({ type: 'perf virtual', description: `받은 행 ${loaded}/${loadedTotal} · DOM 결과 행 최대 ${domMax} · 기준(23 §6 #3) 약 40 · ${virtual}` });
+    expect(samplesDom.length, '측정함').toBeGreaterThan(0);
+    // (참고) 화면 경로 — 검색어 입력 → 결과 행이 그려질 때까지(디바운스 150ms 포함). 판정에 쓰지 않는다.
+    await page.goto('/dictionary');
+    await page.waitForLoadState('networkidle');
+    const box = page.locator('main').getByRole('textbox', { name: '사전 검색' });
+    const qs = ['산출물', '고객명', '관리번', 'ㅅㅊㅁ', '접근일', '휴일명', '기관코', '사업자', '등록번', '건물관', '주소지', '전화번', '이메일', '결재관', '부서코', '가족관', '직급코', '지목코', '처리일', '변경사'];
+    const ui: number[] = [];
+    for (const q of qs) {
+      await box.fill('');
+      await page.waitForTimeout(250);
+      const t = performance.now();
+      const resp = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/v1/dictionary/search' && new URL(r.url()).searchParams.get('q') === q);
+      await box.fill(q);
+      await resp;
+      await expect(page.locator('main').getByRole('status')).not.toHaveText('');
+      await expect(page.locator('main').getByText(`‘${q}’ 검색`, { exact: false }).first()).toBeVisible();
+      ui.push(performance.now() - t);
+    }
+    console.log(`[화면 경로(참고)] 입력 → 행 그림 p50 ${r1(pct(ui, 0.5))}ms · p95 ${r1(pct(ui, 0.95))}ms (n=${ui.length}, 디바운스 150ms 포함)`);
+    test.info().annotations.push({ type: 'perf ui', description: `입력 → 행 그림 p50 ${r1(pct(ui, 0.5))} · p95 ${r1(pct(ui, 0.95))}ms (참고)` });
+  });
+
+  test(`[SC-10][ST-R03][F-297][F-302][F-333] 합성 기관 용어를 더한 ${PERF_TOTAL.toLocaleString('en-US')}건 — 같은 검색어 · 같은 측정`, async () => {
+    const s0 = await ready(); // 표본은 합성 전(공통표준)에서 뽑는다 — 1.66만과 같은 검색어
+    void s0;
+    const load = await loadPerfTerms();
+    console.log(`[사전 검색 성능] 합성 기관 용어 ${load.added}건 적재 + 색인 정리 · ANALYZE ${load.ms}ms`);
+    test.info().annotations.push({ type: 'perf load', description: `합성 ${load.added}건 · ${load.ms}ms` });
+    expect(load.ms, '5만 적재 3분 이내(넘으면 조정자 확인)').toBeLessThan(LOAD_LIMIT_MS);
+    try {
+      const total = await withOwner(dictTotal);
+      expect(total).toBe(PERF_TOTAL);
+      const { smp: s, cookie } = await ready();
+      await measure(total, cookie, s);
+      report(total);
+      judge(total);
+    } finally {
+      const n = await removePerfTerms();
+      console.log(`[사전 검색 성능] 합성 기관 용어 ${n}건 지움`);
+    }
+  });
+});
