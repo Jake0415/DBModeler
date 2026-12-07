@@ -82,8 +82,8 @@ test.describe.serial('S-02 사전 신청 → DA 승인 → 최종 승인 → 반
 
   test('[S-02][R-07] 2. tmod(외주 관찰) — 목록 · box=all에 없음 · ?doc= 직접은 ‘문서를 찾을 수 없습니다’(API 404) · 사전 · 변경 내역에 아직 없음', async () => {
     for (const b of ['queue', 'mine', 'cc', 'all'] as const) {
-      const ids = await boxIds(mod, b);
-      if (Array.isArray(ids)) expect(ids, `tmod box=${b}`).not.toContain(docId);
+      // tmod는 dict.view가 있어 모든 상자 200(볼 수 없는 문서만 빠짐) — 조회 성공을 단언한 뒤 부재를 본다(TP2206-03)
+      expect(await boxIds(mod, b), `tmod box=${b}`).not.toContain(docId);
     }
     expect(await boxRows(mod, 'all')).not.toContain(docId);
     expect((await getDoc(mod, docId)).status, 'tmod 상세 API — 403이 아니라 404(§13.2)').toBe(404);

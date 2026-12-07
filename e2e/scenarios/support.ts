@@ -135,10 +135,15 @@ export async function getDoc(page: Page, id: string): Promise<{ status: number; 
   const r = await page.request.get(`/api/v1/approvals/${encodeURIComponent(id)}`);
   return { status: r.status(), doc: r.ok() ? ((await r.json()) as ApprDoc) : null };
 }
-/** 상자 목록의 문서 번호(확인용 GET) */
-export async function boxIds(page: Page, box: 'queue' | 'mine' | 'cc' | 'all'): Promise<string[] | number> {
+/**
+ * 상자 목록의 문서 번호(확인용 GET). 목록은 dict.view · model.view가 있으면 모든 상자가 200(approvals.controller list — 볼 수 없는 문서만 빠진다),
+ * 없으면 403 FORBIDDEN_STALE_PERMISSION. 조회 실패를 ‘문서 없음’으로 읽어 부재 검사가 거짓 통과하지 않게, 기대 상태(기본 200)를 단언한다(TP2206-03).
+ * 200이면 문서 번호 배열, 거부가 기대되면(expectStatus ≠ 200) 빈 배열.
+ */
+export async function boxIds(page: Page, box: 'queue' | 'mine' | 'cc' | 'all', expectStatus = 200): Promise<string[]> {
   const r = await page.request.get(`/api/v1/approvals?box=${box}&limit=100`);
-  if (!r.ok()) return r.status();
+  expect(r.status(), `GET /api/v1/approvals?box=${box} — ${await r.text()}`).toBe(expectStatus);
+  if (expectStatus !== 200) return [];
   return ((await r.json()) as { items: Array<{ id: string }> }).items.map((x) => x.id);
 }
 

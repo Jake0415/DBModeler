@@ -158,33 +158,52 @@ export function DictionaryPage() {
     const r = canRequest ? reqOf(loc.search, Date.now()) : null;
     if (r) setRq(r);
   }, [loc.search, canRequest]);
-  // ?redo=<문서 번호> — 반려 · 회수된 내 문서를 바구니 · 사유로 다시 채운다(목업 824 ~ 835). 처리 뒤 주소에서 redo를 지운다
+  // ?redo=<문서 번호> — 반려 · 회수된 내 문서를 바구니 · 사유로 다시 채운다(목업 824 ~ 835). 처리 뒤 주소에서 redo를 지운다.
+  // TP2206-02: 지금 주소의 redo 문서에 대한 응답만 반영한다 — redo가 바뀌거나 화면을 떠나면 그 요청은 취소 · 무시하고, 지울 때도 라우터의 지금 주소에서 그 redo만 지운다.
   const redoId = canRequest ? new URLSearchParams(loc.search).get('redo') : null;
-  const redoSeen = useRef<string | null>(null);
+  const locNow = useRef(loc);
+  locNow.current = loc;
   useEffect(() => {
-    if (!redoId || redoSeen.current === redoId) return;
-    redoSeen.current = redoId;
-    void (async () => {
-      const r = await api.call('approvalsGet', { path: { id: redoId } });
-      const p = new URLSearchParams(window.location.search);
+    if (!redoId) return;
+    const ctl = new AbortController();
+    let live = true;
+    const clearRedo = () => {
+      const l = locNow.current;
+      const p = new URLSearchParams(l.search);
+      if (p.get('redo') !== redoId) return;
       p.delete('redo');
       const next = p.toString() ? `?${p.toString()}` : '';
       reqSeen.current = next;
-      void nav({ pathname: window.location.pathname, search: next, hash: window.location.hash }, { replace: true });
-      redoSeen.current = null;
-      if (!r.ok) return toast(r.status === 404 || r.status === 403 ? redoMissingText(redoId) : failText(new ListError(r.status, r.error)), r.status === 404 || r.status === 403 ? 'info' : 'danger');
-      const d = r.data;
-      if (!canRedo(d, me.id)) return toast(redoDenyText(d), 'info');
-      const cur = basketSnapshot(me.id);
-      if (cur.items.length) {
-        const now = new Date();
-        const L = addDraft(readDrafts(localStorage, me.id), `자동 보관 · ${stamp(now)}`, cur, now, newRowKey());
-        writeDrafts(localStorage, me.id, L);
-        toast('보완 신청을 열면서 지금 바구니는 초안으로 보관했습니다', 'info');
+      void nav({ pathname: l.pathname, search: next, hash: l.hash }, { replace: true });
+    };
+    void (async () => {
+      const r = await api.call('approvalsGet', { path: { id: redoId }, signal: ctl.signal }).catch((e: unknown) => {
+        if (live) throw e;
+        return null; // 취소한 요청(redo가 바뀌었거나 화면을 떠남) — 조용히 끝낸다
+      });
+      if (!live || !r) return;
+      try {
+        if (!r.ok) return toast(r.status === 404 || r.status === 403 ? redoMissingText(redoId) : failText(new ListError(r.status, r.error)), r.status === 404 || r.status === 403 ? 'info' : 'danger');
+        const d = r.data;
+        if (!canRedo(d, me.id)) return toast(redoDenyText(d), 'info');
+        const cur = basketSnapshot(me.id);
+        if (cur.items.length) {
+          const now = new Date();
+          const L = addDraft(readDrafts(localStorage, me.id), `자동 보관 · ${stamp(now)}`, cur, now, newRowKey());
+          // TP2206-01: 보관을 못 하면 지금 바구니 · 사유를 지우지 않는다(목업 829 ~ 831 — 보관한 뒤에만 바구니를 바꾼다)
+          if (!writeDrafts(localStorage, me.id, L)) return toast('지금 바구니를 초안으로 보관하지 못해 보완 신청을 열지 않았습니다 — 저장 공간이 부족합니다. 초안을 정리한 뒤 다시 여세요', 'danger');
+          toast('보완 신청을 열면서 지금 바구니는 초안으로 보관했습니다', 'info');
+        }
+        saveBasketNow(me.id, { ...EMPTY_BASKET, items: redoRows(d.items), reason: d.why });
+        setRq({ kind: 'term', redo: redoBanner(d), nonce: Date.now() });
+      } finally {
+        clearRedo();
       }
-      saveBasketNow(me.id, { ...EMPTY_BASKET, items: redoRows(d.items), reason: d.why });
-      setRq({ kind: 'term', redo: redoBanner(d), nonce: Date.now() });
     })();
+    return () => {
+      live = false;
+      ctl.abort();
+    };
   }, [redoId]);
 
   // L-2: 입력 뒤 150ms에 거른다 — 사람이 바꾼 검색은 선택 항목을 푼다(목업 input 처리)

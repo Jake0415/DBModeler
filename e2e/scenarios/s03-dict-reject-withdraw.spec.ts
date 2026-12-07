@@ -188,8 +188,11 @@ test.describe.serial('S-03 반려 · 항목별 반려 · 회수 · 재신청', (
 
   test('[S-03][MD-21] D. 문서 ① [보완해서 다시 신청] → /dictionary?redo= → 신청 → 승인 2회: 새 신청 번호 · 같은 이름 재신청 허용 · 반영', async () => {
     const mp = await openDoc(modin, d1);
-    await mp.getByRole('link', { name: '보완해서 다시 신청' }).click();
-    await expect(modin).toHaveURL(new RegExp(`/dictionary\\?redo=${d1}`));
+    // 처리 뒤 화면이 주소에서 redo를 곧바로 지우므로 중간 주소를 기다리지 않는다 — 클릭 전에 링크 대상을 확인하고, 채워진 뒤 최종 주소를 본다(TP2206-05)
+    const redoLink = mp.getByRole('link', { name: '보완해서 다시 신청' });
+    await expect(redoLink).toHaveAttribute('href', new RegExp(`/dictionary\\?redo=${d1}$`));
+    await redoLink.click();
+    await expect(modin).toHaveURL(/\/dictionary/);
     // 목업 dictionary.html 824 ~ 835: 바구니 열림 · 항목 · 사유 채움 · ‘<번호> 보완해서 다시 신청’ 띠
     const panel = modin.getByRole('complementary', { name: '바구니 · 신청하기' });
     const G = '[S-03 D단계] 목업 dictionary.html 824 ~ 835 ?redo= —';
@@ -198,6 +201,7 @@ test.describe.serial('S-03 반려 · 항목별 반려 · 회수 · 재신청', (
       await noteGap(gaps, `${G} 신청했던 항목 ${DOC1.length}건이 바구니에`, () => expect(modin.locator('#q-body tr[data-key]')).toHaveCount(DOC1.length, { timeout: 2_000 }));
       await noteGap(gaps, `${G} 신청 사유가 채워짐`, () => expect(modin.locator('#rq-why')).toHaveValue('E2E206B 문서1 신청', { timeout: 2_000 }));
     }
+    if ((await modin.locator('#q-body tr[data-key]').count()) > 0) await expect(modin, '채워진 뒤 주소에 redo가 남지 않음').not.toHaveURL(/redo=/);
     await shot(modin, 's03-D-tmodin-redo');
     // 채워지지 않았으면 손으로 다시 담아 흐름을 이어 간다(지시서)
     if ((await modin.locator('#q-body tr[data-key]').count()) === 0) await basketWords(modin, DOC1);

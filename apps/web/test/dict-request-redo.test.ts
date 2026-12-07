@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 // 사전 ?redo=<문서 번호> 다시 신청(T-P2-206b — 목업 dictionary.html 824 ~ 835 · CL10-03): 반려 · 회수된 내 문서만 바구니 · 사유를 채우고
 // ‘<번호> 보완해서 다시 신청’ 띠. 남의 문서 · 진행 중 문서 · 볼 수 없는 문서는 채우지 않고 안내 토스트. 처리 뒤 주소에서 redo를 지운다.
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { cleanup, configure, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, configure, screen, waitFor } from '@testing-library/react';
 import type { ApprovalDetail, DictSearchItem } from '@neodb/api-client';
 import { renderApp, type Responder } from './render';
 import { fakeAuth } from './authServer';
@@ -10,11 +10,14 @@ import { meOf } from './fixtures';
 import { fakeDict, searchItem } from './dictServer';
 import { fakeRequest } from './dictRequestServer';
 import { readBasket, writeBasket, EMPTY_BASKET } from '../src/pages/dictionary/request/basket';
-import { readDrafts } from '../src/pages/dictionary/request/drafts';
+import { readDrafts, writeDrafts } from '../src/pages/dictionary/request/drafts';
 import { redoRows } from '../src/pages/dictionary/request/redo';
 
 configure({ asyncUtilTimeout: 4000 });
-afterEach(() => cleanup());
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 beforeEach(() => localStorage.clear());
 
 const ITEMS: DictSearchItem[] = [searchItem({ id: 'W-1', kind: 'word', name: '고객', abbr: 'CUST', ver: 2 })];
@@ -47,7 +50,7 @@ function doc(id: string, o: Partial<ApprovalDetail> = {}): ApprovalDetail {
   } as ApprovalDetail;
 }
 
-function server(docs: Record<string, ApprovalDetail>) {
+function server(docs: Record<string, ApprovalDetail | Promise<ApprovalDetail>>) {
   const auth = fakeAuth(meOf('tmod'));
   const d = fakeDict({ responder: auth.responder }, ITEMS, []);
   const r = fakeRequest(d.responder);
@@ -55,6 +58,7 @@ function server(docs: Record<string, ApprovalDetail>) {
     const m = /^\/api\/v1\/approvals\/([^/]+)$/.exec(new URL(url, 'http://x').pathname);
     if (m && (init.method ?? 'GET') === 'GET') {
       const x = docs[decodeURIComponent(m[1]!)];
+      if (x instanceof Promise) return x.then((body) => ({ status: 200, body }));
       return x ? { status: 200, body: x } : { status: 404, body: { code: 'NOT_FOUND', message: '문서를 찾을 수 없습니다' } };
     }
     return r.responder(url, init);
@@ -124,6 +128,88 @@ describe('사전 ?redo= 다시 신청', () => {
     await waitFor(() => expect(toastText()).toContain('REQ-2026-0099 문서를 찾을 수 없거나 볼 권한이 없습니다'));
     await waitFor(() => expect(loc()).not.toContain('redo='));
     expect(basket().items).toHaveLength(0);
+  });
+
+  it('[S-03][MD-21] 초안 보관이 실패하면(저장 공간 부족) 바구니 · 사유를 그대로 두고 실패 안내 — 보관 성공 알림 · 띠 없음(TP2206-01)', async () => {
+    writeBasket(localStorage, 'tmod', { ...EMPTY_BASKET, items: [{ key: 'old', kind: 'word', op: 'add', name: '옛것', abbr: 'OLD' }], reason: '옛 사유' }, new Date());
+    const set = Storage.prototype.setItem;
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, k: string, v: string) {
+      if (k.startsWith('neodb-dict-drafts-')) throw new DOMException('꽉 참', 'QuotaExceededError');
+      set.call(this, k, v);
+    });
+    renderApp('/dictionary?redo=REQ-2026-0051', server({ 'REQ-2026-0051': doc('REQ-2026-0051', { step: 'withdrawn' }) }));
+    await waitFor(() => expect(toastText()).toContain('지금 바구니를 초안으로 보관하지 못해 보완 신청을 열지 않았습니다'));
+    expect(toastText()).not.toContain('초안으로 보관했습니다');
+    expect(basket().items.map((x) => x.name)).toEqual(['옛것']);
+    expect(basket().reason).toBe('옛 사유');
+    expect(screen.queryByText(/보완해서 다시 신청/)).toBeNull();
+    await waitFor(() => expect(loc()).not.toContain('redo='));
+  });
+
+  it('[S-03][MD-21] A 조회 중 B의 redo로 가면 늦게 온 A 응답은 버린다 — 바구니 · 띠는 B(TP2206-02)', async () => {
+    let doneA!: (d: ApprovalDetail) => void;
+    const slowA = new Promise<ApprovalDetail>((res) => (doneA = res));
+    const v = renderApp('/dictionary?redo=REQ-A', server({ 'REQ-A': slowA, 'REQ-B': doc('REQ-B', { why: 'B 사유' }) }));
+    await waitFor(() => expect(v.calls.some((c) => c.url.includes('/approvals/REQ-A'))).toBe(true));
+    await v.go('/dictionary?redo=REQ-B');
+    await waitFor(() => expect(screen.getByText('REQ-B 보완해서 다시 신청')).toBeTruthy());
+    await waitFor(() => expect(loc()).not.toContain('redo='));
+    await act(async () => {
+      doneA(doc('REQ-A', { why: 'A 사유' }));
+      await new Promise((r) => setTimeout(r, 50));
+    });
+    expect(basket().reason).toBe('B 사유');
+    expect(screen.queryByText('REQ-A 보완해서 다시 신청')).toBeNull();
+  });
+
+  it('[S-03][MD-21] A 조회 중 B의 redo로 가면 B 처리 전에 온 A 응답이 B의 redo를 지우지 않는다(TP2206-02)', async () => {
+    let doneA!: (d: ApprovalDetail) => void;
+    let doneB!: (d: ApprovalDetail) => void;
+    const slowA = new Promise<ApprovalDetail>((res) => (doneA = res));
+    const slowB = new Promise<ApprovalDetail>((res) => (doneB = res));
+    const v = renderApp('/dictionary?redo=REQ-A', server({ 'REQ-A': slowA, 'REQ-B': slowB }));
+    await waitFor(() => expect(v.calls.some((c) => c.url.includes('/approvals/REQ-A'))).toBe(true));
+    await v.go('/dictionary?redo=REQ-B');
+    await waitFor(() => expect(v.calls.some((c) => c.url.includes('/approvals/REQ-B'))).toBe(true));
+    await act(async () => {
+      doneA(doc('REQ-A', { why: 'A 사유' }));
+      await new Promise((r) => setTimeout(r, 50));
+    });
+    expect(loc()).toContain('redo=REQ-B');
+    expect(basket().items).toHaveLength(0);
+    await act(async () => {
+      doneB(doc('REQ-B', { why: 'B 사유' }));
+      await new Promise((r) => setTimeout(r, 50));
+    });
+    await waitFor(() => expect(basket().reason).toBe('B 사유'));
+    await waitFor(() => expect(loc()).not.toContain('redo='));
+  });
+
+  it('[S-03][MD-21] 조회 중 화면을 떠나면 늦게 온 응답은 바구니 · 주소를 바꾸지 않는다(TP2206-02)', async () => {
+    let doneA!: (d: ApprovalDetail) => void;
+    const slowA = new Promise<ApprovalDetail>((res) => (doneA = res));
+    const v = renderApp('/dictionary?redo=REQ-A', server({ 'REQ-A': slowA }));
+    await waitFor(() => expect(v.calls.some((c) => c.url.includes('/approvals/REQ-A'))).toBe(true));
+    await v.go('/approvals?tab=mine');
+    await waitFor(() => expect(loc()).toBe('/approvals?tab=mine'));
+    await act(async () => {
+      doneA(doc('REQ-A'));
+      await new Promise((r) => setTimeout(r, 50));
+    });
+    expect(basket().items).toHaveLength(0);
+    expect(loc()).toBe('/approvals?tab=mine');
+  });
+});
+
+describe('writeDrafts — 저장 성공 여부', () => {
+  it('[MD-18] 저장되면 true, 저장 공간이 꽉 차 실패하면 false(TP2206-01)', () => {
+    expect(writeDrafts(localStorage, 'tmod', [])).toBe(true);
+    const full = {
+      setItem: () => {
+        throw new DOMException('꽉 참', 'QuotaExceededError');
+      },
+    } as unknown as Storage;
+    expect(writeDrafts(full, 'tmod', [])).toBe(false);
   });
 });
 
