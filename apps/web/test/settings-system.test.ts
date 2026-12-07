@@ -1,0 +1,264 @@
+// @vitest-environment jsdom
+// 설정 › 시스템 탭(SC-41) 화면 — 가짜 catalog 서버로 시스템 고르기 · DBMS 고정 · 명명 템플릿 · 타입 매핑 요약 · 최종 승인 · 업무 영역 · 등록 · 정보 창 · 오류 · 403
+import { afterEach, describe, expect, it } from 'vitest';
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { renderApp } from './render';
+import { area, fakeCatalog, sentOf, sys, typeMap } from './catalogServer';
+import { meOf } from './fixtures';
+
+afterEach(() => cleanup());
+
+const ERP = sys({ code: 'ERP', name: '통합ERP', description: '전사 자원 관리', schema: 'ERP', rev: 3 });
+const RQMS = sys({ code: 'RQMS', name: '요구사항관리', dbms: 'PostgreSQL', dbmsVersion: '16', schema: 'RQMS', finalModel: false });
+const loc = () => screen.getByTestId('location').textContent;
+const $ = <T extends HTMLElement>(s: string) => document.querySelector<T>(s)!;
+const open = async (path = '/settings#sys', who = 'tadm') => {
+  const f = fakeCatalog(meOf(who), [ERP, RQMS], [area({ id: 'a1', name: '인사관리' }), area({ id: 'a2', name: '회계' })]);
+  f.maps.RQMS = typeMap('RQMS', { dbms: 'PostgreSQL', rules: { V: [{ lo: 1, hi: null, t: 'VARCHAR(n)' }], N: [{ lo: null, hi: null, t: 'NUMERIC' }], JS: [{ lo: null, hi: null, t: 'JSONB' }] }, rev: 5 });
+  const view = renderApp(path, f.responder);
+  await waitFor(() => expect(document.querySelector('#sys-pick')).not.toBeNull());
+  return { f, view };
+};
+
+describe('탭 · 권한', () => {
+  it('[MS-settings-2][SC-41] Admin — 시스템 탭(목업 순서: 시스템 · 사용자 · 역할), #sys로 열림', async () => {
+    await open();
+    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['시스템', '사용자 · 역할']);
+    expect(screen.getByRole('tab', { name: '시스템' }).getAttribute('aria-selected')).toBe('true');
+  });
+  it('[BH-settings-001][MS-settings-3] settings 권한 없음(모델러 · DA) → 403 화면', async () => {
+    for (const who of ['tmod', 'tda']) {
+      renderApp('/settings#sys', fakeCatalog(meOf(who), [ERP]).responder);
+      await waitFor(() => expect(loc()).toBe('/error?code=403&need=Admin&what=%EC%84%A4%EC%A0%95'));
+      cleanup();
+    }
+  });
+});
+
+describe('시스템 고르기 · 표시', () => {
+  it('[BH-settings-045] 고르면 설명 · DBMS · 버전 · 스키마 · 타입 매핑 요약 · 업무 영역 · 최종 승인이 바뀜, ?sys= 로 고른 채', async () => {
+    await open();
+    expect($('#sys-desc').textContent).toBe('전사 자원 관리');
+    expect($<HTMLSelectElement>('#sys-dbms').value).toBe('Oracle');
+    expect($<HTMLInputElement>('#sys-ver').value).toBe('19c · ERP');
+    expect($<HTMLInputElement>('#fin-model-on').checked).toBe(true);
+    await waitFor(() => expect($('#sys-areas').textContent).toBe('인사관리회계'));
+    fireEvent.change($('#sys-pick'), { target: { value: 'RQMS' } });
+    await waitFor(() => expect($<HTMLInputElement>('#sys-ver').value).toBe('16 · RQMS'));
+    expect($<HTMLSelectElement>('#sys-dbms').value).toBe('PostgreSQL');
+    expect($<HTMLInputElement>('#fin-model-on').checked).toBe(false);
+    await waitFor(() => expect($('#sys-areas').textContent).toBe('업무 영역이 없습니다'));
+    await waitFor(() => expect($('#tm-sum').textContent).toContain('모두 매핑됨'));
+    cleanup();
+    await open('/settings?sys=RQMS#sys');
+    expect($<HTMLSelectElement>('#sys-pick').value).toBe('RQMS');
+  });
+  it('[BH-settings-046][MD-40] DBMS 흐리게 · 버전 · 스키마 읽기 전용 + 안내 문구', async () => {
+    await open();
+    expect($<HTMLSelectElement>('#sys-dbms').disabled).toBe(true);
+    expect($<HTMLInputElement>('#sys-ver').readOnly).toBe(true);
+    expect($('#sys-ro').textContent).toBe('DBMS는 시스템을 등록할 때 정하고 바꿀 수 없습니다. 버전 · 스키마는 위 [시스템 정보]에서 고칩니다.');
+    expect([...$<HTMLSelectElement>('#sys-dbms').options].map((o) => o.textContent)).toEqual(['Oracle', 'PostgreSQL', 'Tibero', 'MySQL / MariaDB']);
+  });
+  it('[BH-settings-049] 타입 매핑 요약 — 매핑 없음 빨강 · 정책 판 · 표준 사전 링크', async () => {
+    await open();
+    await waitFor(() => expect($('#tm-sum').textContent).toBe('논리 타입 3개 (표준 2 · 추가 · DBMS 전용 1) · 매핑 없음 1 — JS · 정책 v2'));
+    expect($('#tm-sum .u-danger').textContent).toBe('매핑 없음 1 — JS');
+    expect($('#tm-link').getAttribute('href')).toBe('/datatypes?sys=ERP#map');
+  });
+  it('[BH-settings-053] 업무 영역 배지 + [추가] → 그 시스템의 시스템 홈 #new', async () => {
+    await open();
+    expect($('#sys-area-add').getAttribute('href')).toBe('/system?system=ERP#new');
+  });
+});
+
+describe('명명 템플릿 · 최종 승인 · 저장 바', () => {
+  it('[BH-settings-048] 템플릿 편집 → 서버 미리보기 줄 · 저장 바 변경 1건 → 저장(If-Match rev, 바뀐 칸만) → ‘저장됨’', async () => {
+    const { f } = await open();
+    await waitFor(() => expect($('#nm-prev').textContent).toBe('DLVRBL_M · DLVRBL_M_PK · DLVRBL_M_RQRM_D_FK1'));
+    expect($('#setbar').classList.contains('show')).toBe(false);
+    fireEvent.change($('#nm-pk'), { target: { value: 'PK_%(TableName)' } });
+    await waitFor(() => expect($('#nm-prev').textContent).toBe('DLVRBL_M · PK_DLVRBL_M · DLVRBL_M_RQRM_D_FK1'));
+    expect($('#sb-msg').textContent).toBe('저장하지 않은 변경 1건 · 시스템');
+    fireEvent.click(screen.getByRole('button', { name: '저장' }));
+    await waitFor(() => expect($('#sb-msg').textContent).toMatch(/^저장됨 · \d\d:\d\d$/));
+    const s = sentOf(f, 'PATCH', '/api/v1/systems/ERP')[0]!;
+    expect(s.headers.get('if-match')).toBe('3');
+    expect(s.body).toEqual({ naming: { ...ERP.naming, pk: 'PK_%(TableName)' } });
+    expect(f.systems[0]!.naming.pk).toBe('PK_%(TableName)');
+    expect(screen.queryByRole('button', { name: '저장' })).toBeNull();
+  });
+  it('[BH-settings-048] 되돌리기 → 마지막 저장값 · ‘마지막 저장값으로 되돌렸습니다’', async () => {
+    await open();
+    fireEvent.change($('#nm-table'), { target: { value: 'T_%(EntityStdName)' } });
+    fireEvent.click(screen.getByRole('button', { name: '되돌리기' }));
+    expect($<HTMLInputElement>('#nm-table').value).toBe('%(EntityStdName)%(ClassSuffix)');
+    expect(await screen.findByText('마지막 저장값으로 되돌렸습니다', { selector: '.toast *' })).toBeTruthy();
+  });
+  it('잘못된 패턴(빈 칸 · 모르는 자리표시)은 저장하지 않고 그 칸으로', async () => {
+    const { f } = await open();
+    fireEvent.change($('#nm-fk'), { target: { value: '%(Nope)_FK' } });
+    fireEvent.click(screen.getByRole('button', { name: '저장' }));
+    expect(await screen.findByText(/저장하지 않았습니다 — 명명 템플릿 FK: 모르는 자리표시: %\(Nope\)/, { selector: '.toast *' })).toBeTruthy();
+    expect(document.activeElement).toBe($('#nm-fk'));
+    expect(sentOf(f, 'PATCH', '/api/v1/systems/ERP')).toHaveLength(0);
+  });
+  it('[BH-settings-052][MD-40] 모델 확정 최종 승인 체크 → 저장하면 finalModel', async () => {
+    const { f } = await open();
+    fireEvent.click($('#fin-model-on'));
+    expect($('#sb-msg').textContent).toBe('저장하지 않은 변경 1건 · 시스템');
+    fireEvent.click(screen.getByRole('button', { name: '저장' }));
+    await waitFor(() => expect(sentOf(f, 'PATCH', '/api/v1/systems/ERP')).toHaveLength(1));
+    expect(sentOf(f, 'PATCH', '/api/v1/systems/ERP')[0]!.body).toEqual({ finalModel: false });
+    await waitFor(() => expect(f.systems[0]!.finalModel).toBe(false));
+  });
+  it('[BH-settings-075] 저장 순간 403 → ‘Admin만 할 수 있습니다’ · 409 rev → 다시 불러오라는 안내', async () => {
+    const { f } = await open();
+    f.queue.updateSystem = [{ status: 403, body: { code: 'FORBIDDEN', message: 'x. y. z' } }];
+    fireEvent.click($('#fin-model-on'));
+    fireEvent.click(screen.getByRole('button', { name: '저장' }));
+    expect(await screen.findByText('Admin만 할 수 있습니다', { selector: '.toast *' })).toBeTruthy();
+    f.systems[0]!.rev = 7;
+    fireEvent.click(screen.getByRole('button', { name: '저장' }));
+    expect(await screen.findByText(/그사이 다른 사람이 먼저 바꿨습니다/, { selector: '.toast *' })).toBeTruthy();
+  });
+});
+
+describe('시스템 등록 창', () => {
+  const openReg = async () => {
+    const r = await open();
+    fireEvent.click($('#sys-reg'));
+    await screen.findByRole('dialog', { name: '시스템 등록' });
+    return r;
+  };
+  const fill = (v: Record<string, string>) => Object.entries(v).forEach(([id, value]) => fireEvent.change($(`#${id}`), { target: { value } }));
+  it('[BH-settings-054] 빈 값으로 열리고 이름 칸 포커스 · DBMS 고정 경고 · 확인 체크', async () => {
+    await openReg();
+    expect(document.activeElement).toBe($('#sr-name'));
+    expect($<HTMLInputElement>('#sr-code').value).toBe('');
+    expect($('#mo-sysreg').textContent).toContain('DBMS는 등록 뒤 바꿀 수 없습니다.');
+    expect($<HTMLInputElement>('#sr-ok').checked).toBe(false);
+  });
+  it('[BH-settings-055] 코드 입력 — 대문자 · 숫자만 · 10자', async () => {
+    await openReg();
+    fill({ 'sr-code': 'dlv-01_abcdefgh' });
+    expect($<HTMLInputElement>('#sr-code').value).toBe('DLV01ABCDE');
+  });
+  it('[BH-settings-056][BH-settings-062][BH-settings-063] 비운 채 등록 → 오류 요약 n건 · 칸 빨간 표시 · 첫 오류 칸 포커스, 요청 없음', async () => {
+    const { f } = await openReg();
+    fireEvent.click(screen.getByRole('button', { name: '등록' }));
+    await waitFor(() => expect($('#sr-sum').textContent).toContain('저장하지 않았습니다 — 오류 4건'));
+    expect($('#sr-sum').textContent).toContain('시스템 이름을 입력하세요');
+    expect($('#sr-sum').textContent).toContain('기본 스키마를 입력하세요');
+    expect($('#sr-sum').textContent).toContain('DBMS를 바꿀 수 없다는 것을 확인해 주세요');
+    expect($('#sr-name').getAttribute('aria-invalid')).toBe('true');
+    await waitFor(() => expect(document.activeElement).toBe($('#sr-name')));
+    expect(sentOf(f, 'POST', '/api/v1/systems')).toHaveLength(0);
+  });
+  it('[BH-settings-064][ST-R02] 올바르게 등록 → 고르기 상자에 새 시스템이 선택, 안내 토스트, DBMS · 스키마를 보냄', async () => {
+    const { f } = await openReg();
+    fill({ 'sr-name': '산출물관리', 'sr-code': 'dlv', 'sr-desc': '산출물', 'sr-dbms': 'Tibero', 'sr-ver': '7', 'sr-schema': 'DLV' });
+    fireEvent.click($('#sr-ok'));
+    fireEvent.click(screen.getByRole('button', { name: '등록' }));
+    expect(await screen.findByText('시스템 ‘산출물관리’을(를) 등록했습니다 — 옮길 업무 영역이 있으면 원래 시스템 홈의 영역 ⋯ › [다른 시스템으로 옮기기 · 복제]', { selector: '.toast *' })).toBeTruthy();
+    await waitFor(() => expect($<HTMLSelectElement>('#sys-pick').value).toBe('DLV'));
+    expect($<HTMLSelectElement>('#sys-dbms').value).toBe('Tibero');
+    const s = sentOf(f, 'POST', '/api/v1/systems')[0]!;
+    expect(s.body).toEqual({ code: 'DLV', name: '산출물관리', description: '산출물', dbms: 'Tibero', dbmsVersion: '7', schema: 'DLV' });
+    expect(s.headers.get('idempotency-key')).toBeTruthy();
+  });
+  it('[BH-settings-065] 그사이 다른 탭이 먼저 등록(409) → ‘다른 탭에서 같은 코드 · 이름의 시스템을 먼저 등록했습니다’, 창은 남음', async () => {
+    const { f } = await openReg();
+    f.queue.createSystem = [{ status: 409, body: { code: 'CONFLICT_DUPLICATE', message: 'x. y. z', field: 'code' } }];
+    fill({ 'sr-name': '산출물관리', 'sr-code': 'DLV', 'sr-schema': 'DLV' });
+    fireEvent.click($('#sr-ok'));
+    fireEvent.click(screen.getByRole('button', { name: '등록' }));
+    await waitFor(() => expect($('#sr-sum').textContent).toContain('다른 탭에서 같은 코드 · 이름의 시스템을 먼저 등록했습니다'));
+    expect($('#sr-code').getAttribute('aria-invalid')).toBe('true');
+    expect(screen.getByRole('dialog', { name: '시스템 등록' })).toBeTruthy();
+  });
+  it('[BH-settings-057][BH-settings-060] 화면 검사 — 같은 이름 · 같은 코드', async () => {
+    await openReg();
+    fill({ 'sr-name': '통합ERP', 'sr-code': 'ERP', 'sr-schema': 'X' });
+    fireEvent.click($('#sr-ok'));
+    fireEvent.click(screen.getByRole('button', { name: '등록' }));
+    await waitFor(() => expect($('#sr-sum').textContent).toContain('오류 2건'));
+    expect($('#sr-sum').textContent).toContain('사용 중인 시스템에 같은 이름이 있습니다');
+    expect($('#sr-sum').textContent).toContain('같은 코드의 시스템이 있습니다(사용 중지한 시스템 포함 — 코드는 다시 쓸 수 없습니다)');
+  });
+  it('[BH-settings-075] 등록 순간 403 → ‘Admin만 할 수 있습니다’ · Esc로 닫으면 [시스템 등록]으로 포커스', async () => {
+    const { f } = await openReg();
+    f.queue.createSystem = [{ status: 403, body: { code: 'FORBIDDEN', message: 'x. y. z' } }];
+    fill({ 'sr-name': '산출물관리', 'sr-code': 'DLV', 'sr-schema': 'DLV' });
+    fireEvent.click($('#sr-ok'));
+    fireEvent.click(screen.getByRole('button', { name: '등록' }));
+    expect(await screen.findByText('Admin만 할 수 있습니다', { selector: '.toast *' })).toBeTruthy();
+    fireEvent.keyDown($('#sr-name'), { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(document.activeElement).toBe($('#sys-reg'));
+  });
+});
+
+describe('시스템 정보 창', () => {
+  const openInfo = async () => {
+    const r = await open();
+    fireEvent.click($('#sys-info'));
+    await screen.findByRole('dialog', { name: '시스템 정보' });
+    return r;
+  };
+  it('[BH-settings-066] 이름 · 코드(읽기 전용) · 설명 · DBMS(읽기 전용 + 안내) · 버전 · 스키마', async () => {
+    await openInfo();
+    expect($<HTMLInputElement>('#si-name').value).toBe('통합ERP');
+    expect($<HTMLInputElement>('#si-code').readOnly).toBe(true);
+    expect($<HTMLInputElement>('#si-dbms').readOnly).toBe(true);
+    expect($<HTMLInputElement>('#si-dbms').value).toBe('Oracle');
+    expect($('#si-dbms-h').textContent).toContain('DBMS는 바꿀 수 없습니다');
+    expect($<HTMLInputElement>('#si-ver').value).toBe('19c');
+    expect($<HTMLInputElement>('#si-schema').value).toBe('ERP');
+  });
+  it('[BH-settings-068] 이름 · 스키마 비움 → 오류 요약', async () => {
+    await openInfo();
+    fireEvent.change($('#si-name'), { target: { value: '' } });
+    fireEvent.change($('#si-schema'), { target: { value: '' } });
+    fireEvent.click(within($('#mo-sysinfo')).getByRole('button', { name: '저장' }));
+    await waitFor(() => expect($('#si-sum').textContent).toContain('오류 2건'));
+    expect($('#si-sum').textContent).toContain('시스템 이름을 입력하세요');
+    expect($('#si-sum').textContent).toContain('기본 스키마를 입력하세요');
+  });
+  it('[BH-settings-069] 바뀐 것 없이 저장 → 닫히고 ‘바뀐 내용이 없습니다’', async () => {
+    const { f } = await openInfo();
+    fireEvent.click(within($('#mo-sysinfo')).getByRole('button', { name: '저장' }));
+    expect(await screen.findByText('바뀐 내용이 없습니다', { selector: '.toast *' })).toBeTruthy();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(sentOf(f, 'PATCH', '/api/v1/systems/ERP')).toHaveLength(0);
+  });
+  it('[BH-settings-070] 고쳐서 저장 → 바뀐 칸만 · 안내 토스트 · 화면에 반영', async () => {
+    const { f } = await openInfo();
+    fireEvent.change($('#si-ver'), { target: { value: '21c' } });
+    fireEvent.click(within($('#mo-sysinfo')).getByRole('button', { name: '저장' }));
+    expect(await screen.findByText('시스템 정보를 저장했습니다 — 확정본과 이미 만든 DDL은 당시 값으로 남습니다 · 감사 로그에 기록', { selector: '.toast *' })).toBeTruthy();
+    expect(sentOf(f, 'PATCH', '/api/v1/systems/ERP')[0]!.body).toEqual({ dbmsVersion: '21c' });
+    await waitFor(() => expect($<HTMLInputElement>('#sys-ver').value).toBe('21c · ERP'));
+  });
+  it('[BH-settings-070] 그사이 다른 탭이 같은 이름(409) → ‘다른 탭에서 같은 이름을 먼저 썼습니다 — 다시 열어 확인하세요’', async () => {
+    const { f } = await openInfo();
+    f.queue.updateSystem = [{ status: 409, body: { code: 'CONFLICT_DUPLICATE', message: 'x. y. z', field: 'name' } }];
+    fireEvent.change($('#si-name'), { target: { value: '새이름' } });
+    fireEvent.click(within($('#mo-sysinfo')).getByRole('button', { name: '저장' }));
+    expect(await screen.findByText('다른 탭에서 같은 이름을 먼저 썼습니다 — 다시 열어 확인하세요', { selector: '.toast *' })).toBeTruthy();
+  });
+  it('세션 만료(401) → 로그인으로', async () => {
+    const { f } = await openInfo();
+    f.queue.updateSystem = [{ status: 401, body: { code: 'SESSION_EXPIRED', message: 'x' } }];
+    fireEvent.change($('#si-ver'), { target: { value: '21c' } });
+    fireEvent.click(within($('#mo-sysinfo')).getByRole('button', { name: '저장' }));
+    await waitFor(() => expect(loc()).toMatch(/^\/login\?.*expired=1/));
+  });
+  it('시스템 목록 실패 → 실패 문구 + [다시 시도]', async () => {
+    const f = fakeCatalog(meOf('tadm'), [ERP]);
+    f.queue.systems = [{ status: 500, body: { code: 'SERVER_INTERNAL', message: 'x. y. z' } }];
+    renderApp('/settings#sys', f.responder);
+    fireEvent.click(await screen.findByRole('button', { name: '다시 시도' }));
+    await waitFor(() => expect(document.querySelector('#sys-pick')).not.toBeNull());
+  });
+});

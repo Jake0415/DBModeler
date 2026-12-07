@@ -319,21 +319,25 @@ function SystemHome({ system }: { system: System }) {
   }, [loc.hash, loc.pathname, loc.search, nav, add.state]);
 
   // ?area=<id>&act=edit(모델 트리 영역 메뉴) — 영역이 오면 한 번. 흐리면 이유 토스트만(BH-system-052)
-  const act = readAct(loc.search);
+  const actArea = readAct(loc.search)?.area ?? null;
   const areas = q.data;
+  const latest = useRef({ loc, nav, me, today, toast });
+  latest.current = { loc, nav, me, today, toast };
   useEffect(() => {
-    if (!act || !areas) return;
+    if (!actArea || !areas) return;
+    const { loc, nav, me, today, toast } = latest.current;
     const p = new URLSearchParams(loc.search);
     p.delete('area');
     p.delete('act');
     const s = p.toString();
     void nav({ pathname: loc.pathname, search: s ? `?${s}` : '', hash: loc.hash }, { replace: true });
-    const a = areas.find((x) => x.id === act.area);
+    const a = areas.find((x) => x.id === actArea);
     if (!a) return;
     const acc = areaInfoAccess(me, a, today);
     if (acc.state === 'show') setDlg({ kind: 'edit', id: a.id });
     else if (acc.state === 'dim') toast(acc.reason, 'info');
-  }, [act, areas, loc.search, loc.pathname, loc.hash, nav, me, today, toast]);
+  // 주소의 영역 · 영역 목록이 바뀔 때만(창을 열고 다시 그려도 되풀이하지 않게 — 나머지는 latest에서)
+  }, [actArea, areas]);
 
   useEffect(() => {
     if (target) document.getElementById(`area-${target}`)?.scrollIntoView?.({ block: 'center' });
