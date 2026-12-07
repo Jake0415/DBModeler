@@ -27,6 +27,14 @@ import {
 } from '@neodb/model-doc';
 import { LOCAL } from './collabPort';
 
+/** 속성의 지금 값 지문 — 비동기 적용 전 · 후를 비교해 그 사이 다른 편집(원격 포함)이 있었는지 본다(TP2406R1-02). 없거나 지웠으면 null */
+export function attrStamp(doc: Y.Doc, eid: string, aid: string): string | null {
+  const e = entitiesMap(doc).get(eid) as YMap | undefined;
+  const a = (e?.get('attrs') as YMap | undefined)?.get(aid) as YMap | undefined;
+  if (!a || a.get('del')) return null;
+  return JSON.stringify(a.toJSON());
+}
+
 /** ‘전체’ 보기의 예약 id · 이름(목업 2712줄 `{ id: 'all', n: '전체' }`) — 물리 배치(406c)는 `phys` */
 export const ALL_VIEW = 'all';
 export const RESERVED_VIEWS: Record<string, string> = { all: '전체', phys: '물리' };

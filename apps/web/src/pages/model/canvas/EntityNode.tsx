@@ -33,7 +33,9 @@ function Title({ id, name }: { id: string; name: string }) {
   useEffect(() => {
     const q = v.trim();
     setOn(-1);
-    if (!q || q === name) return setList([]);
+    // 입력이 바뀌면 이전 후보는 바로 비운다 — 지금 입력에 대한 응답만 목록으로(TP2406R1-01)
+    setList([]);
+    if (!q || q === name) return;
     let live = true;
     const t = setTimeout(() => void act.searchEntity(q).then((r) => live && setList(r.slice(0, 20))), 120);
     return () => {

@@ -30,10 +30,8 @@ export function NameAssist({ eid, aid, initial, placeholder = '속성명 입력 
     const q = v.trim();
     setSimilar(null);
     setOn(-1);
-    if (!q) {
-      setTerms([]);
-      return;
-    }
+    setTerms([]); // 이전 입력의 후보는 바로 비운다(TP2406R1-01)
+    if (!q) return;
     let live = true;
     const t = setTimeout(() => {
       void act.search(q, false).then((r) => live && setTerms(r.slice(0, 30)));

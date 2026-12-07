@@ -35,6 +35,9 @@ const A1 = area({ id: 'a1', name: '인사관리', systemCode: 'ERP', version: { 
 const TERMS: DictSearchItem[] = [
   { id: 't1', name: '고객등급', abbr: 'CUST_GRD', description: '', domainName: '코드C2', kind: 'term', src: 'org', status: 'active', ver: 1 },
   { id: 't2', name: '고객등급명', abbr: 'CUST_GRD_NM', description: '', domainName: '명V100', kind: 'term', src: 'common', status: 'active', ver: 1 },
+  // 도메인 없는 용어(상세 정상 · 연관 도메인 없음) · 상세 조회가 실패하는 용어(TP2406R1-03)
+  { id: 't3', name: '거래구분', abbr: 'TRD_SE', description: '', domainName: null, kind: 'term', src: 'org', status: 'active', ver: 1 },
+  { id: 't4', name: '거래코드', abbr: 'TRD_CD', description: '', domainName: '코드C2', kind: 'term', src: 'org', status: 'active', ver: 1 },
 ];
 
 type OpenOpts = {
@@ -45,12 +48,19 @@ type OpenOpts = {
   strict?: boolean;
   /** 엔터티 용어 검색 응답을 늦출 때 — 이 약속이 풀릴 때 응답 */
   entityGate?: Promise<void>;
+  /** 검색어마다 엔터티 용어 응답을 늦출 때(TP2406R1-01) */
+  entityDelay?: (q: string) => Promise<void> | undefined;
+  /** 도메인 상세 응답을 늦출 때(id마다 — TP2406R1-02) */
+  domainDelay?: (id: string) => Promise<void> | undefined;
+  /** 용어 상세 조회 실패(500)로 둘 용어 id — 바꾸면 다음 요청부터 반영 */
+  failTerms?: Set<string>;
 };
 const ENT_TERMS: DictSearchItem[] = [
   { id: 'et1', name: '배송기본', abbr: 'DLV_B', description: '', domainName: null, kind: 'entity-term', src: 'org', status: 'active', ver: 1 },
   { id: 'et2', name: '배송이력', abbr: 'DLV_H', description: '', domainName: null, kind: 'entity-term', src: 'org', status: 'active', ver: 1 },
+  { id: 'et3', name: '배송폐기', abbr: 'DLV_X', description: '', domainName: null, kind: 'entity-term', src: 'org', status: 'retired', ver: 2 },
 ];
-const DOMAIN_OF: Record<string, string> = { t1: 'd-code2', t2: 'd-name100' };
+const DOMAIN_OF: Record<string, string> = { t1: 'd-code2', t2: 'd-name100', t4: 'd-code2' };
 const DOMAINS: Record<string, { dataType: string; length: number | null; scale: number | null }> = { 'd-code2': { dataType: 'C', length: 2, scale: null }, 'd-name100': { dataType: 'V', length: 100, scale: null } };
 async function open(path: string, who = 'tmod', o: OpenOpts = {}) {
   const mp = useMemoryPort({ seed: sampleSnapshot(), ...o.port });
@@ -64,6 +74,7 @@ async function open(path: string, who = 'tmod', o: OpenOpts = {}) {
       const q = u.searchParams.get('q') ?? '';
       const kind = u.searchParams.get('kind');
       if (kind === 'entity-term' && o.entityGate) await o.entityGate;
+      if (kind === 'entity-term') await o.entityDelay?.(q);
       const items = kind === 'entity-term' ? ENT_TERMS.filter((t) => t.name.includes(q)) : TERMS.filter((t) => t.name.includes(q));
       return { status: 200, body: { items, mode: 'contains', nextCursor: null, total: items.length } };
     }
@@ -71,6 +82,9 @@ async function open(path: string, who = 'tmod', o: OpenOpts = {}) {
     const seg = u.pathname.split('/'); // ['', 'api', 'v1', 'dictionary', kind, id]
     if (seg.length === 6 && seg[3] === 'dictionary' && (seg[4] === 'term' || seg[4] === 'domain')) {
       const id = decodeURIComponent(seg[5]!);
+      if (seg[4] === 'term' && o.failTerms?.has(id)) return { status: 500, body: { code: 'SERVER_INTERNAL', message: 'x' } };
+      if (seg[4] === 'term' && id === 't3') return { status: 200, body: { id, kind: 'term', relations: { domain: null } } };
+      if (seg[4] === 'domain') await o.domainDelay?.(id);
       if (seg[4] === 'term') return DOMAIN_OF[id] ? { status: 200, body: { id, kind: 'term', relations: { domain: { id: DOMAIN_OF[id], name: DOMAIN_OF[id], abbr: '', kind: 'domain' } } } } : { status: 404, body: { code: 'NOT_FOUND', message: 'x' } };
       const d = DOMAINS[id];
       return d ? { status: 200, body: { id, kind: 'domain', domain: d } } : { status: 404, body: { code: 'NOT_FOUND', message: 'x' } };
@@ -908,7 +922,7 @@ describe('수정 1 — 리뷰 TP2406-01 ~ 07', () => {
     const inp = await waitFor(() => screen.getByRole('combobox', { name: '엔터티 이름' }));
     fireEvent.change(inp, { target: { value: '배송' } });
     const lb = await waitFor(() => screen.getByRole('listbox', { name: '엔터티 용어 제안' }));
-    expect(within(lb).getAllByRole('option').map((o) => o.textContent)).toEqual(['배송기본DLV_B', '배송이력DLV_H']);
+    expect(within(lb).getAllByRole('option').map((o) => o.textContent)).toEqual(['배송기본DLV_B', '배송이력DLV_H', '배송폐기DLV_X']);
     fireEvent.keyDown(inp, { key: 'ArrowDown' });
     fireEvent.keyDown(inp, { key: 'ArrowDown' });
     fireEvent.keyDown(inp, { key: 'Enter' });
@@ -937,5 +951,122 @@ describe('수정 1 — 리뷰 TP2406-01 ~ 07', () => {
     fireEvent.keyDown(inp, { key: 'ArrowDown' });
     fireEvent.keyDown(inp, { key: 'Enter' });
     await waitFor(() => expect(liveItems(docOf(control)).entities[0]!.attrs.find((a) => a.id === 'a-amt')).toMatchObject({ name: '고객등급명', phys: 'CUST_GRD_NM', dom: '명V100', type: 'V', len: 100, scale: null }));
+  });
+});
+
+describe('수정 2 — 재리뷰 TP2406R1-01 ~ 03', () => {
+  const gateOf = () => {
+    let release!: () => void;
+    const p = new Promise<void>((r) => (release = r));
+    return { p, release };
+  };
+  it('[TP2406R1-01][BH-model-149] 입력을 바꾸면 이전 후보는 바로 사라지고 늦은 응답은 버린다 — 이전 후보로 확정되지 않음', async () => {
+    const slow = gateOf();
+    const { control } = await open('/model?area=a1', 'tmod', { entityDelay: (q) => (q === '주문' ? slow.p : undefined) });
+    await ready();
+    fireEvent.doubleClick($('.react-flow__pane')!);
+    const inp = await waitFor(() => screen.getByRole('combobox', { name: '엔터티 이름' }));
+    fireEvent.change(inp, { target: { value: '배송' } });
+    await waitFor(() => screen.getByRole('listbox', { name: '엔터티 용어 제안' }));
+    fireEvent.change(inp, { target: { value: '주문' } });
+    expect(screen.queryByRole('listbox', { name: '엔터티 용어 제안' })).toBeNull();
+    fireEvent.keyDown(inp, { key: 'ArrowDown' });
+    fireEvent.keyDown(inp, { key: 'Enter' });
+    await act(async () => {
+      slow.release();
+      await new Promise((r) => setTimeout(r, 200));
+    });
+    const e = liveItems(docOf(control)).entities.find((x) => x.name === '주문' && x.id !== 'e-ord');
+    expect(e).toMatchObject({ name: '주문', phys: '' });
+    expect(liveItems(docOf(control)).entities.some((x) => x.phys === 'DLV_B')).toBe(false);
+  });
+  it('[TP2406R1-01][BH-model-151] 폐기된 엔터티 용어를 골라도 약어를 저장하지 않는다', async () => {
+    const { control } = await open('/model?area=a1');
+    await ready();
+    fireEvent.doubleClick($('.react-flow__pane')!);
+    const inp = await waitFor(() => screen.getByRole('combobox', { name: '엔터티 이름' }));
+    fireEvent.change(inp, { target: { value: '배송폐기' } });
+    await waitFor(() => screen.getByRole('listbox', { name: '엔터티 용어 제안' }));
+    fireEvent.keyDown(inp, { key: 'ArrowDown' });
+    fireEvent.keyDown(inp, { key: 'Enter' });
+    await waitFor(() => expect(liveItems(docOf(control)).entities.some((x) => x.name === '배송폐기')).toBe(true));
+    expect(liveItems(docOf(control)).entities.find((x) => x.name === '배송폐기')!.phys).toBe('');
+  });
+  it('[TP2406R1-02][BH-model-171] 새 속성 둘 — 앞 속성의 도메인 응답이 늦어도 확정한 순서 · 값 그대로', async () => {
+    const slow = gateOf();
+    const { control } = await open('/model?area=a1', 'tmod', { domainDelay: (id) => (id === 'd-code2' ? slow.p : undefined) });
+    await ready();
+    fireEvent.click(node('e-ord'));
+    key('Enter');
+    const pick = async (q: string, abbr: string) => {
+      const inp = screen.getByRole('combobox', { name: '속성 이름' });
+      fireEvent.change(inp, { target: { value: q } });
+      await waitFor(() => expect(within(screen.getByRole('listbox', { name: '용어 제안' })).getAllByRole('option')[0]!.textContent).toContain(abbr));
+      fireEvent.keyDown(inp, { key: 'ArrowDown' });
+      fireEvent.keyDown(inp, { key: 'Enter' });
+    };
+    await pick('고객등급', 'CUST_GRD');
+    await pick('고객등급명', 'CUST_GRD_NM');
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 50));
+    });
+    await act(async () => {
+      slow.release();
+      await new Promise((r) => setTimeout(r, 50));
+    });
+    const ord = () => liveItems(docOf(control)).entities.find((e) => e.id === 'e-ord')!;
+    await waitFor(() => expect(ord().attrs).toHaveLength(4));
+    expect(ord().attrs.slice(2).map((a) => [a.name, a.type, a.len])).toEqual([
+      ['고객등급', 'C', 2],
+      ['고객등급명', 'V', 100],
+    ]);
+  });
+  it('[TP2406R1-02] 기존 속성 — 도메인을 기다리는 사이 다른 편집이 있으면 적용하지 않고 안내', async () => {
+    const slow = gateOf();
+    const { control } = await open('/model?area=a1', 'tmod', { domainDelay: (id) => (id === 'd-code2' ? slow.p : undefined) });
+    await ready();
+    fireEvent.doubleClick(node('e-cust').querySelector('[data-a="a-amt"]')!);
+    const inp = screen.getByRole('combobox', { name: '속성 이름' });
+    fireEvent.change(inp, { target: { value: '고객등급' } });
+    await waitFor(() => expect(within(screen.getByRole('listbox', { name: '용어 제안' })).getAllByRole('option')[0]!.textContent).toContain('CUST_GRD'));
+    fireEvent.keyDown(inp, { key: 'ArrowDown' });
+    fireEvent.keyDown(inp, { key: 'Enter' });
+    act(() => control.remote((d) => (((d.getMap('entities').get('e-cust') as import('yjs').Map<unknown>).get('attrs') as import('yjs').Map<import('yjs').Map<unknown>>).get('a-amt')!.set('name', '남이고침'))));
+    await act(async () => {
+      slow.release();
+      await new Promise((r) => setTimeout(r, 50));
+    });
+    expect(liveItems(docOf(control)).entities[0]!.attrs.find((a) => a.id === 'a-amt')).toMatchObject({ name: '남이고침', type: 'N', len: 15, scale: 2 });
+    expect(toasts()).toContain('그 사이 이 속성이 바뀌어 ‘고객등급’ 용어를 적용하지 않았습니다 — 다시 고르세요');
+  });
+  it('[TP2406R1-03][BH-model-165] 용어 상세 조회 실패 = 속성을 바꾸지 않고 오류 토스트 + [다시 시도] → 성공하면 적용', async () => {
+    const failTerms = new Set(['t4']);
+    const { control } = await open('/model?area=a1', 'tmod', { failTerms });
+    await ready();
+    fireEvent.doubleClick(node('e-cust').querySelector('[data-a="a-amt"]')!);
+    const inp = screen.getByRole('combobox', { name: '속성 이름' });
+    fireEvent.change(inp, { target: { value: '거래코드' } });
+    await waitFor(() => expect(within(screen.getByRole('listbox', { name: '용어 제안' })).getAllByRole('option')[0]!.textContent).toContain('TRD_CD'));
+    fireEvent.keyDown(inp, { key: 'ArrowDown' });
+    fireEvent.keyDown(inp, { key: 'Enter' });
+    const alert = await waitFor(() => screen.getByRole('alert'));
+    expect(alert.textContent).toContain('‘거래코드’ 용어의 도메인을 읽지 못해 속성을 바꾸지 않았습니다');
+    const amt = () => liveItems(docOf(control)).entities[0]!.attrs.find((a) => a.id === 'a-amt')!;
+    expect(amt()).toMatchObject({ name: '누적금액', phys: 'ACC_AMT', type: 'N', len: 15, scale: 2 });
+    failTerms.clear();
+    fireEvent.click(within(alert).getByRole('button', { name: '다시 시도' }));
+    await waitFor(() => expect(amt()).toMatchObject({ name: '거래코드', phys: 'TRD_CD', dom: '코드C2', type: 'C', len: 2, scale: null }));
+  });
+  it('[TP2406R1-03] 도메인 없는 용어(정상 응답) = 이름 · 물리명 적용, 타입 · 길이는 그대로', async () => {
+    const { control } = await open('/model?area=a1');
+    await ready();
+    fireEvent.doubleClick(node('e-cust').querySelector('[data-a="a-amt"]')!);
+    const inp = screen.getByRole('combobox', { name: '속성 이름' });
+    fireEvent.change(inp, { target: { value: '거래구분' } });
+    await waitFor(() => expect(within(screen.getByRole('listbox', { name: '용어 제안' })).getAllByRole('option')[0]!.textContent).toContain('TRD_SE'));
+    fireEvent.keyDown(inp, { key: 'ArrowDown' });
+    fireEvent.keyDown(inp, { key: 'Enter' });
+    await waitFor(() => expect(liveItems(docOf(control)).entities[0]!.attrs.find((a) => a.id === 'a-amt')).toMatchObject({ name: '거래구분', phys: 'TRD_SE', dom: null, type: 'N', len: 15, scale: 2 }));
+    expect(toasts()).toContain('‘거래구분’ 용어를 적용했습니다 · TRD_SE');
   });
 });

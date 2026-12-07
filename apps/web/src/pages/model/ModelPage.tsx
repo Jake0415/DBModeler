@@ -27,7 +27,7 @@ import { PENDING, positionsOf, snap, toFlow, type Layout } from './canvas/toFlow
 import { readCvDensity, type LodSel } from './canvas/lod';
 import { LOCAL, collabPort, docName, memoryPort, type ModelSession, type Participant } from './collabPort';
 import { DeleteEntityDialog } from './DeleteEntityDialog';
-import { domainOfTerm, searchDict } from './dictPort';
+import { activeTerm, domainOfTerm, searchDict, type DomainType } from './dictPort';
 import { createDocView, type DocView } from './docView';
 import * as ed from './edits';
 import { registerModelExtensions } from './ext';
@@ -472,6 +472,21 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
   const nodeActions = useMemo<NodeActions>(() => {
     const L = () => live$.current;
     const entityOf = (id: string) => L().items.entities.find((e) => e.id === id);
+    // 속성 쓰기는 확정한 순서대로 한 줄로 — 앞 속성의 도메인 응답이 늦어도 순서 · 대상이 바뀌지 않게(TP2406R1-02)
+    // 기다리는 일이 없으면 바로 실행(용어 없는 입력은 그 자리에서 반영)
+    let attrQueue: Promise<void> = Promise.resolve();
+    let busy = 0;
+    const enqueue = (job: () => Promise<void>): Promise<void> => {
+      busy += 1;
+      const run = () =>
+        job()
+          .catch(() => undefined)
+          .finally(() => {
+            busy -= 1;
+          });
+      attrQueue = busy === 1 ? run() : attrQueue.then(run);
+      return attrQueue;
+    };
     const dragFrom = (key: string, start: { x: number; y: number }, ev: React.PointerEvent, done: (p: { x: number; y: number }) => void) => {
       const z = canvas.current?.zoom() ?? 1;
       const sx = ev.clientX, sy = ev.clientY;
@@ -537,7 +552,8 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
         const e = entityOf(id);
         if (!e || value.trim() === e.name || !value.trim()) return;
         if (!L().guard()) return;
-        if (ed.renameEntity(doc, id, value, term ? term.abbr : undefined)) toast('이름을 바꿨습니다 · 엔터티 용어를 다시 확인합니다', 'success');
+        const t = activeTerm(term);
+        if (ed.renameEntity(doc, id, value, t ? t.abbr : undefined)) toast('이름을 바꿨습니다 · 엔터티 용어를 다시 확인합니다', 'success');
       },
       renameCancel: (id) => {
         setRename(null);
@@ -557,24 +573,34 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
         setAttrEdit(null);
         const name = value.trim();
         if (!L().guard()) return;
-        const t = o.term;
+        const t = activeTerm(o.term);
         if (aid === null && !name) return;
         const a = aid === null ? null : entityOf(eid)?.attrs.find((x) => x.id === aid);
         if (aid !== null && (!a || !name || (name === a.name && !t))) return;
         if (!o.shift && aid === null) setAttrEdit({ eid, aid: null });
-        void (async () => {
-          // 용어를 고르면 그 도메인의 타입 · 길이 · 소수점까지 한 번에(TP2406-07) — 읽지 못하면 비워 이전 값이 남지 않게
-          const dt = t ? await domainOfTerm(api, t) : null;
+        const pk = !!ae?.pk;
+        // 확정 순간의 기존 속성 지문 — 도메인을 기다리는 사이 다른 편집이 있으면 덮지 않는다(TP2406R1-02)
+        const stamp = aid === null ? null : ed.attrStamp(doc, eid, aid);
+        const job = async (): Promise<void> => {
+          // 용어를 고르면 그 도메인의 타입 · 길이 · 소수점까지 한 번에(TP2406-07)
+          const r = t ? await domainOfTerm(api, t) : { ok: true as const, dt: null };
           if (!L().guard()) return; // 기다리는 사이 잠겼거나 권한이 회수됐으면 쓰지 않는다(TP2406-02)
-          const typed = t ? { phys: t.abbr, dom: t.domainName, type: dt?.type ?? null, len: dt?.len ?? null, scale: dt?.scale ?? null } : {};
-          if (aid === null) {
-            const pk = !!ae?.pk;
-            ed.addAttribute(doc, eid, { name, phys: '', dom: null, ...typed, pk, nn: pk });
-          } else ed.setAttr(doc, eid, aid, { name, ...typed });
+          if (!r.ok) {
+            // 조회 실패 — 속성은 그대로 두고 다시 시도할 수 있게(TP2406R1-03)
+            return toast(`‘${t!.name}’ 용어의 도메인을 읽지 못해 속성을 바꾸지 않았습니다 — 다시 시도하세요`, 'danger', [{ label: '다시 시도', fn: () => void enqueue(job) }]);
+          }
+          if (aid !== null && ed.attrStamp(doc, eid, aid) !== stamp) {
+            return toast(t ? `그 사이 이 속성이 바뀌어 ‘${t.name}’ 용어를 적용하지 않았습니다 — 다시 고르세요` : '그 사이 이 속성이 바뀌어 이름을 바꾸지 않았습니다 — 다시 입력하세요', 'info');
+          }
+          const dt: DomainType | null = r.dt;
+          // 도메인 없는 용어(정상 응답)면 타입 · 길이 · 소수점은 그대로
+          const typed = t ? { phys: t.abbr, dom: t.domainName, ...(dt ? { type: dt.type, len: dt.len, scale: dt.scale } : {}) } : {};
+          if (aid === null) ed.addAttribute(doc, eid, { name, phys: '', dom: null, ...typed, pk, nn: pk });
+          else ed.setAttr(doc, eid, aid, { name, ...typed });
           if (t) toast(`‘${t.name}’ 용어를 적용했습니다 · ${t.abbr}${dt?.type ? ` · ${dt.type}${dt.len !== null ? `(${dt.len}${dt.scale !== null ? `,${dt.scale}` : ''})` : ''}` : ''}`, 'success');
           else if (aid === null) toast('용어 없이 입력했습니다 — 미준수로 집계됩니다', 'info');
-          if (t && !dt) toast('도메인 상세를 읽지 못해 타입 · 길이는 비웠습니다 — 속성 상세에서 고르세요', 'info');
-        })();
+        };
+        void enqueue(job);
       },
       attrCancel: () => setAttrEdit(null),
       memoCommit: (id, text) => {
@@ -604,7 +630,8 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
     if (!p) return;
     if (!name || name === '새엔터티') return toast('엔터티 추가를 취소했습니다', 'info');
     if (!live$.current.guard()) return;
-    const hit = picked ?? (await searchDict(api, name, 'entity-term', 5)).find((t) => t.name === name && t.status === 'active');
+    // 고른 후보도 활성 용어일 때만 약어를 쓴다(TP2406R1-01)
+    const hit = picked ? activeTerm(picked) : (await searchDict(api, name, 'entity-term', 5)).find((t) => t.name === name && t.status === 'active');
     // 사전을 기다리는 사이 잠겼거나 권한이 회수됐으면 만들지 않는다(TP2406-02 · BH-model-156)
     if (!live$.current.guard()) return;
     const id = ed.createEntity(doc, { name, phys: hit?.abbr ?? '', x: p.x, y: p.y });
