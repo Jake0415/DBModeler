@@ -340,6 +340,11 @@ export class CatalogService {
     if (!u || !canUser(this.ctx(), u, 'model.edit', { system })) throw badFormat('owner', '이 시스템을 편집할 수 있는 사용자만 담당으로 정할 수 있습니다');
   }
 
+  /** 멱등 키 재생 · 차지 전 대상 범위 검사(TP2011-01) — createArea 첫 단계와 같은 판정(범위 밖 403 FORBIDDEN_SCOPE · 범위 안 없음 404) */
+  async assertAreaCreateScope(actor: Actor, rawCode: string): Promise<void> {
+    await this.systemGate(actor, 'area.create', systemCodeOrNull(rawCode), '업무 영역 만들기');
+  }
+
   /**
    * 업무 영역 만들기(area.create — 모델러 · DA · Admin, 담당 시스템 · Admin 전체) — 이름 앞뒤 공백 정리, 같은 시스템 안 살아 있는 이름 중복 409(areas_live_name_uq).
    * 모델 버전 ver 1 · edit는 DB 트리거(areas_first_version)가 같은 트랜잭션에서 쓴다 — 앱은 넣지 않는다. 감사 ‘업무 영역 만들기’.
