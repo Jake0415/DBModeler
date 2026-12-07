@@ -187,12 +187,10 @@ describe('[TP2202-01] 목록 커서 — DB 마이크로초 시각 보존', () =>
 });
 
 describe('[T-P2-202] 임시 포트(203 · 201b 전)', () => {
-  it('반영 포트 임시 구현은 500 SERVER_INTERNAL ‘반영 준비 중(T-P2-203)’ · 신청 검사 포트(D-036)는 막음 없음', async () => {
+  it('반영 포트 임시 구현은 500 SERVER_INTERNAL ‘반영 준비 중(T-P2-203)’', async () => {
     const { ApplyStub } = await import('../../src/approvals/apply.stub.js');
-    const { NoItemCheck } = await import('../../src/approvals/item-check.port.js');
     const e = await new ApplyStub().applyFinal().then(() => null, (x: HttpException) => x);
     expect(e!.getStatus()).toBe(500);
     expect(e!.getResponse()).toMatchObject({ code: 'SERVER_INTERNAL', message: expect.stringMatching(/반영 준비 중\(T-P2-203\)/) });
-    expect(await new NoItemCheck().check()).toEqual([]);
   });
 });

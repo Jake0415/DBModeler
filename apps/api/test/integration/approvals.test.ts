@@ -93,8 +93,12 @@ describe('통합: 결재 API(T-P2-202)', () => {
     const r = await req('PUT', '/approval-policy', { who: 'tadm', ifMatch: p.ver, body: { finalDict, selfAppr, why: '시험 정책' } });
     expect(r.status, JSON.stringify(r.body)).toBe(200);
   }
-  async function insertWord(id: string, name: string, ver = 1) {
-    await pg.owner.db.insert(schema.words).values({ id, src: 'org', name, abbr: id, chosung: '', ver } as never);
+  async function insertWord(id: string, name: string, ver = 1, abbr = id) {
+    await pg.owner.db.insert(schema.words).values({ id, src: 'org', name, abbr, chosung: '', ver } as never).onConflictDoNothing();
+  }
+  /** 신청 검사(T-P2-202b — rules checkItem)가 용어 도메인을 사전에서 찾는다 — 시험용 반영된 도메인 */
+  async function insertDomain(id: string, name: string) {
+    await pg.owner.db.insert(schema.domains).values({ id, src: 'org', name, chosung: '', dataType: 'V' } as never).onConflictDoNothing();
   }
   /** 다른 연결이 문서 행 잠금을 잡은 동안 요청들을 보내고, 요청들이 그 잠금을 기다리는 것을 pg_blocking_pids로 확인한 뒤 between() → 잠금 해제 */
   async function whileDocLocked(id: string, sends: Array<() => Promise<Reply>>, between: () => Promise<unknown> = async () => undefined): Promise<Reply[]> {
@@ -147,8 +151,9 @@ describe('통합: 결재 API(T-P2-202)', () => {
 
   describe('신청(approvalsCreate)', () => {
     it('[MD-20][ARCH-13.4] 신청 201 → 문서 · 항목(의존 순서) · 예약 · 신청 이력 · 감사 · 알림 outbox 한 트랜잭션, 결재선 스냅샷(정책 판 0)', async () => {
+      await insertDomain('D-IT-NO', '번호V20');
       const r = await req('POST', '/approvals', { who: 'tmod', body: newBody([
-        { key: 't1', kind: 'term', op: 'add', name: '고객번호', abbr: 'CUST_NO', parts: ['고객', '번호'] },
+        { key: 't1', kind: 'term', op: 'add', name: '고객번호', abbr: 'CUST_NO', parts: ['고객', '번호'], dom: '번호V20' },
         { key: 'w1', kind: 'word', op: 'add', name: '고객', abbr: 'CUST' },
         { key: 'w2', kind: 'word', op: 'add', name: '번호', abbr: 'NO' },
       ], { cc: ['taud'] }) });
@@ -208,11 +213,11 @@ describe('통합: 결재 API(T-P2-202)', () => {
     });
 
     it('수정 항목 — 기대 버전이 지금과 다르면 409 CONFLICT_STALE_REVISION(detail.items) · 맞으면 before 값 · 예약(edit)', async () => {
-      await insertWord('W-STALE', '버전단어', 3);
+      await insertWord('W-STALE', '버전단어', 3, 'WSTALE');
       const bad = await req('POST', '/approvals', { who: 'tmod', body: newBody([{ key: 'c', kind: 'word', op: 'change', itemId: 'W-STALE', itemVer: 2, name: '버전단어' }]) });
       expect(bad.status).toBe(409);
       expect(bad.body).toMatchObject({ code: 'CONFLICT_STALE_REVISION', detail: { items: ['c'] } });
-      const ok = await submit('tmod', [{ key: 'c', kind: 'word', op: 'change', itemId: 'W-STALE', itemVer: 3, name: '버전단어', after: { description: '새 설명' } }]);
+      const ok = await submit('tmod', [{ key: 'c', kind: 'word', op: 'change', itemId: 'W-STALE', itemVer: 3, name: '버전단어', abbr: 'WSTALE', after: { description: '새 설명' } }]);
       const d = await req('GET', `/approvals/${ok.id}`, { who: 'tmod' });
       expect((d.body.items as J[])[0]).toMatchObject({ op: 'change', itemId: 'W-STALE', itemVer: 3, before: { name: '버전단어', ver: 3 }, after: { description: '새 설명' } });
       const dup = await req('POST', '/approvals', { who: 'tmodin', body: newBody([{ key: 'r', kind: 'word', op: 'retire', itemId: 'W-STALE', itemVer: 3, name: '버전단어' }]) });
@@ -397,9 +402,11 @@ describe('통합: 결재 API(T-P2-202)', () => {
     });
 
     it('[MD-28] 항목별 반려 — 그 항목 예약만 해제 · 항목 rejected · 의존 항목 재검사 표시(감사 · outbox) · 남은 항목 모두 반려면 문서 반려', async () => {
+      await insertWord('W-IT-CD', '코드', 1, 'CD');
+      await insertDomain('D-IT-CD', '코드C3');
       const d = await submit('tmod', [
         { key: 'w', kind: 'word', op: 'add', name: '부분단어', abbr: 'PART' },
-        { key: 't', kind: 'term', op: 'add', name: '부분단어코드', abbr: 'PART_CD', parts: ['부분단어'] },
+        { key: 't', kind: 'term', op: 'add', name: '부분단어코드', abbr: 'PART_CD', parts: ['부분단어'], dom: '코드C3' },
         { key: 'x', kind: 'word', op: 'add', name: '독립단어', abbr: 'INDEP' },
       ]);
       expect((await act('tda', d.id, 'reject-items', 1, { why: '분해 오류', items: ['zz'] })).body).toMatchObject({ code: 'VALIDATION_FORMAT', field: 'items' });
@@ -586,8 +593,8 @@ describe('통합: 결재 API(T-P2-202)', () => {
     });
 
     it('[R-07] 사전 상세 pending — 수정 예약한 결재 중 문서: 볼 수 있으면 번호 · 단계, 못 보면 visible false만(번호 · 신청자 숨김)', async () => {
-      await insertWord('W-PEND', '대기단어', 1);
-      const d = await submit('tmod', [{ key: 'p', kind: 'word', op: 'change', itemId: 'W-PEND', itemVer: 1, name: '대기단어' }]);
+      await insertWord('W-PEND', '대기단어', 1, 'WPEND');
+      const d = await submit('tmod', [{ key: 'p', kind: 'word', op: 'change', itemId: 'W-PEND', itemVer: 1, name: '대기단어', abbr: 'WPEND' }]);
       const seen = await req('GET', '/dictionary/word/W-PEND', { who: 'tda' });
       expect(seen.status, JSON.stringify(seen.body)).toBe(200);
       expect(seen.body.pending).toEqual([{ visible: true, docId: d.id, step: 'da', op: 'change', req: 'tmod', reqName: '시험 tmod' }]);
@@ -620,7 +627,7 @@ describe('통합: 결재 API(T-P2-202)', () => {
 
     it('9계정 신청 — modeler · biz · da 201, admin · owner · auditor · 조회만 403', async () => {
       const got: Record<string, number> = {};
-      for (const who of NINE) got[who] = (await req('POST', '/approvals', { who, body: newBody([word(`역할-${who}`)]) })).status;
+      for (const who of NINE) got[who] = (await req('POST', '/approvals', { who, body: newBody([word(`역할${who}`)]) })).status;
       expect(got).toEqual({ tadm: 403, tda: 201, tda2: 201, tmod: 201, tmodin: 201, town: 403, taud: 403, tview: 403, tbiz: 201 });
     });
 
