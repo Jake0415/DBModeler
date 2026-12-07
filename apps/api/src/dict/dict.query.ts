@@ -1,6 +1,61 @@
-import type { DictKind } from '@neodb/domain';
+import { HttpStatus } from '@nestjs/common';
+import { SEARCH_WORDS_MAX, type DictKind, type DictSearchKind, type DictSearchSrc, type ErrorCode } from '@neodb/domain';
+import { normalizeSearchQuery, parseDictKind, parseSearchFilters, planPage, planSearch, type PagePlan, type RuleFail, type SearchPlan } from '@neodb/rules';
+import { AppError } from '../common/errors.js';
 
-/** 검색 질의(가공 전) — 껍데기: 다음 커밋에서 규칙(@neodb/rules)으로 판정한다 */
-export interface DictSearchInput { raw: Record<string, unknown> }
-export const parseSearchQuery = (raw: Record<string, unknown>): DictSearchInput => ({ raw });
-export const parseItemParams = (kind: string, id: string): { kind: DictKind; id: string } => ({ kind: kind as DictKind, id });
+/** 검색 입력을 판정한 결과 — 규칙(@neodb/rules)의 계획을 그대로 담는다(규칙을 다시 만들지 않는다) */
+export interface DictSearchQuery {
+  plan: SearchPlan;
+  kind: DictSearchKind;
+  src: DictSearchSrc;
+  page: Extract<PagePlan, { ok: true }>;
+}
+
+/** 400 다음 행동 — 칸마다(디자인 가이드 §11.2: 무엇을 안 했나 · 왜 · 어떻게) */
+function nextStep(field: string, reason: string): string {
+  if (field === 'q') return /자까지/.test(reason) ? '검색어를 줄여 다시 입력하세요' : '검색어를 고쳐 다시 입력하세요';
+  if (field === 'cursor') return '처음 쪽부터 다시 검색하세요';
+  return '조건을 고쳐 다시 검색하세요';
+}
+const searchFail = (code: ErrorCode, field: string, reason: string) =>
+  new AppError(HttpStatus.BAD_REQUEST, code, `검색하지 않았습니다. ${reason}. ${nextStep(field, reason)}`, field);
+const fromRule = (f: RuleFail) => searchFail(f.code, f.field, f.reason);
+
+/** 질의 값 하나 — 문자열 · 없음만. 같은 칸을 여러 번 주면(배열) 400 VALIDATION_MALFORMED */
+function one(raw: Record<string, unknown>, key: string): string | undefined {
+  const v = raw[key];
+  if (v === undefined) return undefined;
+  if (typeof v !== 'string') throw searchFail('VALIDATION_MALFORMED', key, `${key} 값을 하나만 주어야 합니다`);
+  return v;
+}
+
+/**
+ * F-302 — 단어는 SEARCH_WORDS_MAX(5)개까지만 남긴다(넘는 단어는 버림). planSearch는 넘는 단어를 마지막 단어에 붙여
+ * 단어마다 맞는 항목이 빠지므로(rules dict-search.ts planSearch — 정정은 F-303 보고), 부르기 전에 여기서 자른다. q는 정규화(공백 하나) 뒤 값.
+ */
+export const keepWords = (q: string): string => q.split(' ').slice(0, SEARCH_WORDS_MAX).join(' ');
+
+/** 검색 질의(문자열) → 계획. 틀리면 400(VALIDATION_FORMAT · VALIDATION_MALFORMED + field). 05 계약 dictionarySearchItems */
+export function parseSearchQuery(raw: Record<string, unknown>): DictSearchQuery {
+  const n = normalizeSearchQuery(one(raw, 'q'));
+  if (!n.ok) throw fromRule(n);
+  const f = parseSearchFilters({ kind: one(raw, 'kind'), src: one(raw, 'src') });
+  if (!f.ok) throw fromRule(f);
+  const cursor = one(raw, 'cursor');
+  // D-032 — 검색어가 있으면 순위 정렬이라 cursor(이름 · id 키셋)가 순서를 담지 못한다: page로만 넘긴다
+  if (n.q !== '' && cursor) throw searchFail('VALIDATION_FORMAT', 'cursor', '검색어가 있으면 목록 위치(cursor)를 쓰지 않고 쪽(page)으로 넘깁니다');
+  const page = planPage({ page: one(raw, 'page'), limit: one(raw, 'limit'), cursor });
+  if (!page.ok) throw fromRule(page);
+  return { plan: planSearch(keepWords(n.q)), kind: f.kind, src: f.src, page };
+}
+
+const ID_MAX = 64;
+const openFail = (field: string, reason: string) => new AppError(HttpStatus.BAD_REQUEST, 'VALIDATION_FORMAT', `열지 않았습니다. ${reason}. 목록에서 항목을 다시 고르세요`, field);
+
+/** 상세 경로 — 모르는 종류는 404가 아니라 400 VALIDATION_FORMAT(field kind), id는 1 ~ 64자 */
+export function parseItemParams(kind: string, id: string): { kind: DictKind; id: string } {
+  const k = parseDictKind(kind);
+  if (!k) throw openFail('kind', '사전 항목 종류를 알 수 없습니다');
+  if (id.length < 1 || id.length > ID_MAX) throw openFail('id', '사전 항목 id 형식이 맞지 않습니다');
+  return { kind: k, id };
+}
