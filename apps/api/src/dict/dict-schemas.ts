@@ -133,7 +133,7 @@ export const DICT_SCHEMAS = {
           "string",
           "null"
         ],
-        "description": "다음 쪽 cursor(빈 검색만 — 이름 · id 키셋) — 마지막 쪽이거나 검색어가 있으면 null(D-032)"
+        "description": "다음 쪽 cursor(빈 검색만 — 이름 · 종류 · id 키셋) — 마지막 쪽이거나 검색어가 있으면 null(D-032)"
       },
       "mode": {
         "type": "string",
