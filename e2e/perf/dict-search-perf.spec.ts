@@ -48,6 +48,8 @@ interface Row {
   limitMs: number | null; verdict: string; seq: string; plan: string; capped: number; spike: string; samples: string;
   /** DB가 가장 느린 검색어 3개 — 3번 다시 잰 최소값(ms). 다른 worktree와 같이 쓰는 DB 컨테이너의 우연한 부하와 질의 자체를 가른다 */
   slow: string;
+  /** 빈 검색 — EXPLAIN을 API 경로(읽기 전용 트랜잭션 + enable_sort off)로 쟀는지 · 그 설정 없이 잰 값(고치기 전 방식, 비교 참고) */
+  path: string; plain: string;
 }
 const results: Row[] = [];
 
@@ -129,13 +131,33 @@ async function samples(): Promise<Record<Kind, Record<string, string>[]>> {
 }
 
 type SqlMod = { buildSearchSql: (q: unknown) => { text: string; values: unknown[] } };
-type QueryMod = { parseSearchQuery: (raw: Record<string, unknown>) => unknown };
+type QueryMod = { parseSearchQuery: (raw: Record<string, unknown>) => { plan: { mode: string } } };
 
 const DICT_TABLES = new Set(['words', 'terms', 'domains', 'codes', 'entity_terms', 'code_values']);
-/** 같은 검색어의 SQL을 EXPLAIN (ANALYZE, BUFFERS)로 — 실행 시간 · dict 표 순차 검색 · 쓴 색인 */
-async function explain(c: pg.Client, mods: { s: SqlMod; q: QueryMod }, params: Record<string, string>) {
-  const st = mods.s.buildSearchSql(mods.q.parseSearchQuery({ limit: '200', ...params }));
-  const res = await c.query<{ 'QUERY PLAN': [{ 'Execution Time': number; Plan: unknown }] }>(`explain (analyze, timing off, buffers, format json) ${st.text}`, st.values);
+/**
+ * 같은 검색어의 SQL을 EXPLAIN (ANALYZE, BUFFERS)로 — 실행 시간 · dict 표 순차 검색 · 쓴 색인.
+ * 빈 검색(mode all)은 API와 같은 경로로 — 읽기 전용 트랜잭션 + `set local enable_sort = off`(apps/api dict.service.ts sortedByIndex, TP2104-01).
+ * apiPath=false는 그 설정 없이(고치기 전 시험의 측정 방식) — 비교 참고값으로만 쓴다.
+ */
+async function explain(c: pg.Client, mods: { s: SqlMod; q: QueryMod }, params: Record<string, string>, apiPath = true) {
+  const parsed = mods.q.parseSearchQuery({ limit: '200', ...params });
+  const st = mods.s.buildSearchSql(parsed);
+  const inTx = apiPath && parsed.plan.mode === 'all';
+  type Plan = { 'QUERY PLAN': [{ 'Execution Time': number; Plan: unknown }] };
+  let res: pg.QueryResult<Plan>;
+  if (inTx) {
+    await c.query('begin read only');
+    try {
+      await c.query('set local enable_sort = off');
+      res = await c.query<Plan>(`explain (analyze, timing off, buffers, format json) ${st.text}`, st.values);
+      await c.query('commit');
+    } catch (e) {
+      await c.query('rollback').catch(() => {});
+      throw e;
+    }
+  } else {
+    res = await c.query<Plan>(`explain (analyze, timing off, buffers, format json) ${st.text}`, st.values);
+  }
   const plan = res.rows[0]!['QUERY PLAN'][0];
   const seq = new Set<string>(); const idx = new Set<string>();
   const walk = (n: Record<string, unknown>) => {
@@ -145,7 +167,7 @@ async function explain(c: pg.Client, mods: { s: SqlMod; q: QueryMod }, params: R
     for (const ch of (n['Plans'] as Record<string, unknown>[] | undefined) ?? []) walk(ch);
   };
   walk(plan.Plan as Record<string, unknown>);
-  return { ms: plan['Execution Time'], seq: [...seq], idx: [...idx] };
+  return { ms: plan['Execution Time'], seq: [...seq], idx: [...idx], inTx };
 }
 
 async function measure(scale: number, cookie: string, smp: Record<Kind, Record<string, string>[]>) {
@@ -173,8 +195,10 @@ async function measure(scale: number, cookie: string, smp: Record<Kind, Record<s
       }
       const db: number[] = []; const seq = new Set<string>(); const idx = new Map<string, number>();
       const dbBy: { p: Record<string, string>; ms: number }[] = [];
+      let inTx = 0;
       for (const p of list) {
         const e = await explain(c, mods, p);
+        if (e.inTx) inTx++;
         db.push(e.ms);
         dbBy.push({ p, ms: e.ms });
         e.seq.forEach((s) => seq.add(s));
@@ -187,6 +211,14 @@ async function measure(scale: number, cookie: string, smp: Record<Kind, Record<s
         for (let i = 0; i < 3; i++) min = Math.min(min, (await explain(c, mods, x.p)).ms);
         slow.push(`${x.p.q ?? '(cursor)'} ${r1(x.ms)}→${r1(min)}`);
       }
+      // 빈 검색은 API와 같은 설정으로 쟀어야 한다(TP2104-01) — 표본 모두
+      if (k.kind === 'emptyFront' || k.kind === 'emptyDeep') expect(inTx, `${k.label} — EXPLAIN을 API 경로(읽기 전용 · enable_sort off)로`).toBe(list.length);
+      let plain = '—';
+      if (inTx > 0) {
+        const pdb: number[] = []; const pseq = new Set<string>();
+        for (const p of list) { const e = await explain(c, mods, p, false); pdb.push(e.ms); e.seq.forEach((x) => pseq.add(x)); }
+        plain = `DB p50 ${r1(pct(pdb, 0.5))} · p95 ${r1(pct(pdb, 0.95))} · Seq ${pseq.size ? [...pseq].join(', ') : '없음'}`;
+      }
       const p95 = pct(ms, 0.95), db95 = pct(db, 0.95);
       const verdict = k.limitMs == null ? '기준 없음(측정값)' : p95 < k.limitMs ? '통과' : db95 < k.limitMs ? '통과(DB 몫 기준 안 · HTTP 몫 초과)' : '실패(DB 몫 초과)';
       const topIdx = [...idx.entries()].sort((a, b) => b[1] - a[1]).slice(0, 4).map(([n]) => n).join(', ');
@@ -194,6 +226,7 @@ async function measure(scale: number, cookie: string, smp: Record<Kind, Record<s
         scale, kind: k.kind, label: k.label, n: ms.length, p50: r1(pct(ms, 0.5)), p95: r1(p95), db50: r1(pct(db, 0.5)), db95: r1(db95),
         limitMs: k.limitMs, verdict, seq: seq.size ? [...seq].join(', ') : '없음', plan: topIdx, capped,
         spike: scale > 30_000 ? k.spike50k : k.spike17k, samples: list.slice(0, 3).map((p) => p.q ?? '(cursor)').join(' · '), slow: slow.join(' · '),
+        path: inTx ? `API 경로 ${inTx}/${list.length}` : '일반', plain,
       });
     }
   } finally {
@@ -204,9 +237,9 @@ async function measure(scale: number, cookie: string, smp: Record<Kind, Record<s
 function report(scale: number) {
   const rows = results.filter((r) => r.scale === scale);
   console.log(`\n[사전 검색 성능] dict ${scale.toLocaleString('en-US')}건 — API 왕복(ms) · DB 실행(EXPLAIN ANALYZE, ms)`);
-  console.table(rows.map((r) => ({ 종류: r.label, n: r.n, p50: r.p50, p95: r.p95, 'DB p50': r.db50, 'DB p95': r.db95, 기준: r.limitMs ? `<${r.limitMs}` : '—', 판정: r.verdict, 순차검색: r.seq, 캡: r.capped, '23 스파이크 p95': r.spike, '느린 예(첫→재측정 최소)': r.slow, 색인: r.plan })));
+  console.table(rows.map((r) => ({ 종류: r.label, n: r.n, p50: r.p50, p95: r.p95, 'DB p50': r.db50, 'DB p95': r.db95, 기준: r.limitMs ? `<${r.limitMs}` : '—', 판정: r.verdict, 순차검색: r.seq, 캡: r.capped, '23 스파이크 p95': r.spike, '느린 예(첫→재측정 최소)': r.slow, 색인: r.plan, 'EXPLAIN 경로': r.path, '설정 없이(고치기 전 방식)': r.plain })));
   for (const r of rows) {
-    test.info().annotations.push({ type: `perf ${scale}`, description: `${r.label}: p50 ${r.p50} · p95 ${r.p95} · DB p50 ${r.db50} · DB p95 ${r.db95} · 기준 ${r.limitMs ?? '—'} · ${r.verdict} · Seq ${r.seq} · 캡 ${r.capped}/${r.n} · 색인 ${r.plan} · 23: ${r.spike} · 예 ${r.samples} · 느린 예(DB 첫→재측정 최소 ms) ${r.slow}` });
+    test.info().annotations.push({ type: `perf ${scale}`, description: `${r.label}: p50 ${r.p50} · p95 ${r.p95} · DB p50 ${r.db50} · DB p95 ${r.db95} · 기준 ${r.limitMs ?? '—'} · ${r.verdict} · Seq ${r.seq} · 캡 ${r.capped}/${r.n} · 색인 ${r.plan} · 23: ${r.spike} · 예 ${r.samples} · 느린 예(DB 첫→재측정 최소 ms) ${r.slow} · EXPLAIN ${r.path} · 설정 없이(고치기 전 방식) ${r.plain}` });
   }
 }
 
@@ -245,26 +278,51 @@ test.describe('표준 사전 검색 성능 기준선(T11)', () => {
     await page.waitForLoadState('networkidle');
     const rows = (p: Page) => p.locator('main table').first().locator('tbody tr:has(td:nth-child(4))');
     await expect(rows(page).first()).toBeVisible();
+    // 결과 줄(‘16,xxx건’)이 채워진 뒤 읽는다 — 첫 응답 전에는 비어 있다
+    await expect(page.locator('main').getByRole('status')).toHaveText(/[0-9]/);
     const statusText = (await page.locator('main').getByRole('status').innerText()).trim();
     const loadedTotal = Number(statusText.replace(/\D+/g, ''));
+    // 진행 판정(TP2104-02): 이어 받기(cursor) 응답의 nextCursor가 null이 되거나 받은 건수가 전체에 닿을 때까지 — 또는 시간 상한까지 받은 건수.
+    // DOM 결과 행 수는 판정에 쓰지 않고 따로 기록한다(가상화 표는 DOM 행 수가 일정할 수 있다).
+    const isCursor = (r: { url(): string }) => new URL(r.url()).pathname === '/api/v1/dictionary/search' && new URL(r.url()).searchParams.has('cursor');
     const samplesDom: number[] = [];
-    let loaded = 200;
+    let loaded = await rows(page).count(); // 첫 쪽(빈 검색 첫 응답 — cursor 없음)
+    let pages = 0;
+    let lastNext: string | null | undefined;
+    let stalled = false;
+    const LIMIT_MS = 240_000;
     const t0 = Date.now();
-    while (Date.now() - t0 < 240_000) {
-      const before = await rows(page).count();
-      samplesDom.push(before);
-      const next = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/v1/dictionary/search' && new URL(r.url()).searchParams.has('cursor'), { timeout: 5_000 }).catch(() => null);
-      await page.locator('main table').first().locator('tbody tr').last().scrollIntoViewIfNeeded();
-      const got = await next;
-      if (!got) break;
-      loaded += ((await got.json()) as { items: unknown[] }).items.length;
-      await expect.poll(() => rows(page).count()).not.toBe(before);
+    while (Date.now() - t0 < LIMIT_MS && lastNext !== null && loaded < loadedTotal) {
+      samplesDom.push(await rows(page).count());
+      // 표 끝까지 내린다 — 응답이 없으면 다시 내려 본다(새로 붙은 행이 아직 안 그려졌을 때 대비, 3번까지)
+      let got = null;
+      for (let i = 0; i < 3 && !got; i++) {
+        const next = page.waitForResponse(isCursor, { timeout: 5_000 }).catch(() => null);
+        // 다시 내릴 때는 위로 조금 올렸다가 내린다(끝 감시 행이 계속 보이면 교차 관찰이 다시 일어나지 않으므로)
+        if (i > 0) await page.locator('main table').first().locator('tbody tr').nth(Math.max(0, (await rows(page).count()) - 60)).scrollIntoViewIfNeeded();
+        await page.locator('main table').first().locator('tbody tr').last().scrollIntoViewIfNeeded();
+        got = await next;
+      }
+      if (!got) { stalled = true; break; }
+      expect(got.status(), '이어 받기 응답').toBe(200);
+      const body = (await got.json()) as { items: unknown[]; nextCursor: string | null };
+      loaded += body.items.length;
+      lastNext = body.nextCursor;
+      pages++;
     }
-    const domMax = Math.max(...samplesDom, await rows(page).count());
+    const elapsed = (Date.now() - t0) / 1000;
+    const reachedEnd = lastNext === null || loaded >= loadedTotal;
+    const domNow = await rows(page).count();
+    samplesDom.push(domNow);
+    const domMax = Math.max(...samplesDom);
     const virtual = domMax <= 100 ? '가상화(그린 행 ≤ 100)' : '가상화 아님(받은 행을 모두 그림)';
-    console.log(`[가상화 표] 받은 행 ${loaded} / 전체 ${loadedTotal} · DOM 결과 행 최대 ${domMax} · ${virtual} · 끝까지 ${(Date.now() - t0) / 1000}s`);
-    test.info().annotations.push({ type: 'perf virtual', description: `받은 행 ${loaded}/${loadedTotal} · DOM 결과 행 최대 ${domMax} · 기준(23 §6 #3) 약 40 · ${virtual}` });
-    expect(samplesDom.length, '측정함').toBeGreaterThan(0);
+    const progress = reachedEnd ? `끝까지 받음(nextCursor ${lastNext === null ? '소진' : '남음'})` : stalled ? '이어 받기 끊김' : `시간 상한 ${LIMIT_MS / 1000}s까지`;
+    console.log(`[가상화 표] 받은 행 ${loaded} / 전체 ${loadedTotal} · 이어 받기 ${pages}번 · ${progress} · ${elapsed}s · DOM 결과 행 최대 ${domMax} · 마지막 ${domNow} · ${virtual}`);
+    test.info().annotations.push({ type: 'perf virtual', description: `받은 행 ${loaded}/${loadedTotal} · 이어 받기 ${pages}번 · ${progress} · ${elapsed}s · DOM 결과 행 최대 ${domMax} · 마지막 ${domNow} · 기준(23 §6 #3) 약 40 · ${virtual}` });
+    expect(loadedTotal, '전체 건수(결과 줄)').toBeGreaterThan(200);
+    expect(stalled, `이어 받기가 끝 전에 끊기지 않아야 한다 — 받은 행 ${loaded}/${loadedTotal}`).toBe(false);
+    expect(pages, '이어 받기를 한 번 이상 함').toBeGreaterThan(0);
+    if (reachedEnd) expect(loaded, '끝까지 받으면 받은 건수 = 전체').toBe(loadedTotal);
     // (참고) 화면 경로 — 검색어 입력 → 결과 행이 그려질 때까지(디바운스 150ms 포함). 판정에 쓰지 않는다.
     await page.goto('/dictionary');
     await page.waitForLoadState('networkidle');
@@ -289,11 +347,12 @@ test.describe('표준 사전 검색 성능 기준선(T11)', () => {
   test(`[SC-10][ST-R03][F-297][F-302][F-333] 합성 기관 용어를 더한 ${PERF_TOTAL.toLocaleString('en-US')}건 — 같은 검색어 · 같은 측정`, async () => {
     const s0 = await ready(); // 표본은 합성 전(공통표준)에서 뽑는다 — 1.66만과 같은 검색어
     void s0;
-    const load = await loadPerfTerms();
-    console.log(`[사전 검색 성능] 합성 기관 용어 ${load.added}건 적재 + 색인 정리 · ANALYZE ${load.ms}ms`);
-    test.info().annotations.push({ type: 'perf load', description: `합성 ${load.added}건 · ${load.ms}ms` });
-    expect(load.ms, '5만 적재 3분 이내(넘으면 조정자 확인)').toBeLessThan(LOAD_LIMIT_MS);
+    // 적재 · 시간 단언도 try 안 — 적재가 중간에 실패하거나 3분을 넘어도 넣은 합성 행을 지운다(TP2104-05)
     try {
+      const load = await loadPerfTerms();
+      console.log(`[사전 검색 성능] 합성 기관 용어 ${load.added}건 적재 + 색인 정리 · ANALYZE ${load.ms}ms`);
+      test.info().annotations.push({ type: 'perf load', description: `합성 ${load.added}건 · ${load.ms}ms` });
+      expect(load.ms, '5만 적재 3분 이내(넘으면 조정자 확인)').toBeLessThan(LOAD_LIMIT_MS);
       const total = await withOwner(dictTotal);
       expect(total).toBe(PERF_TOTAL);
       const { smp: s, cookie } = await ready();

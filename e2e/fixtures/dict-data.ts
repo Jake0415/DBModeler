@@ -103,6 +103,8 @@ export async function removeMarked(): Promise<void> {
 // ── 성능 측정용 5만 건 ──
 export const PERF_MARK = 'E2EPERF_';
 export const PERF_TOTAL = 50_000;
+/** 합성 행 id 모양 — 접두 E2EPERF_ + 6자리 번호(LIKE의 _ 와일드카드를 피해 정규식으로, TP2104-05) */
+export const PERF_ID_RE = '^E2EPERF_[0-9]{6}$';
 
 /** dict 5개 표 전체 건수(공통 + 기관) — 측정 규모 */
 export async function dictTotal(c: pg.Client): Promise<number> {
@@ -157,7 +159,8 @@ export async function loadPerfTerms(): Promise<{ added: number; ms: number }> {
 
 export async function removePerfTerms(): Promise<number> {
   return withOwner(async (c) => {
-    const r = await c.query(`delete from dict.terms where id like $1`, [`${PERF_MARK}%`]);
+    // 지울 범위: 기관 출처(src = 'org') + 합성 id 모양(E2EPERF_ + 6자리)만 — 공통표준 · 다른 기관 행은 건드리지 않는다
+    const r = await c.query(`delete from dict.terms where src = 'org' and id ~ $1`, [PERF_ID_RE]);
     await settleDict(c);
     return r.rowCount ?? 0;
   });

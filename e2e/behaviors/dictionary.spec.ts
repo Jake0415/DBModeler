@@ -109,6 +109,9 @@ test.describe('빈 사전 · 검색 규칙(SC-10)', () => {
     expect(body.mode, '2글자 = 앞부분 일치(prefix)').toBe('prefix');
     // 150ms 디바운스(L-2) — 글자마다 요청하지 않는다(‘고’ 요청 없음)
     expect(sent.filter((q) => q === '고'), '조합 중간 글자로 요청하지 않음').toHaveLength(0);
+    // 최종 검색어는 한 번만 요청한다(디바운스 뒤 중복 없음) — 응답 뒤 디바운스(150ms)보다 넉넉히 기다려 늦은 요청이 없는지 본다
+    await page.waitForTimeout(600);
+    expect(sent.filter((q) => q === '고객'), '최종 검색어 요청 = 1번').toHaveLength(1);
     await expect(main(page).getByText('2글자 이하는 앞부분 일치로 찾습니다', { exact: false })).toBeVisible();
     await expect(page).toHaveURL(/[?&]q=%EA%B3%A0%EA%B0%9D(&|$)/);
     await expect(main(page).getByRole('status')).toHaveText(`${fmt(body.total)}건`);
@@ -128,14 +131,16 @@ test.describe('빈 사전 · 검색 규칙(SC-10)', () => {
     await expect(mid, '가운데에 든 이름도 찾는다(부분 일치)').toBeVisible();
     await expect(mid.locator('mark').first()).toHaveText('관리번');
     // 약어로 맞음
+    const cusP = page.waitForResponse(isSearch('CUS'));
     await searchBox(page).fill('CUS');
-    await page.waitForResponse(isSearch('CUS'));
+    await cusP;
     const byAbbr = bodyRows(page).filter({ has: page.locator('td:nth-child(4) b', { hasText: /^고객$/ }) }).first();
     await expect(byAbbr).toContainText('약어');
     await expect(byAbbr.locator('td:nth-child(5) mark')).toHaveText('CUS');
     // 영문 · 설명으로 맞음(이름 · 약어에 없는 말)
+    const descP = page.waitForResponse(isSearch('물건을'));
     await searchBox(page).fill('물건을');
-    await page.waitForResponse(isSearch('물건을'));
+    await descP;
     const first = bodyRows(page).first();
     await expect(first).toContainText('영문·설명');
     await expect(first.locator('td:nth-child(7)')).toContainText('물건을');
@@ -161,17 +166,33 @@ test.describe('빈 사전 · 검색 규칙(SC-10)', () => {
   });
 
   test(`[SC-10][F-302] tda — 단어 ${SEARCH_WORDS_MAX + 1}개 검색어: ‘앞 ${SEARCH_WORDS_MAX}단어로 찾았습니다’ 안내 + 앞 ${SEARCH_WORDS_MAX}단어로 찾은 결과(설명이 긴 공통 용어 T-C00001)`, async ({ page, accountAuth }) => {
-    const six = '만 3세 이상 소비계층이 통상적으로 소비하는';
-    expect(six.split(' ')).toHaveLength(SEARCH_WORDS_MAX + 1);
-    const five = six.split(' ').slice(0, SEARCH_WORDS_MAX).join(' ');
+    // 앞 5단어는 T-C00001 설명의 앞부분. 여섯째 단어는 기대 행(T-C00001)에도, 사전 어디에도 없는 말 두 개(TP2104-03)
+    // — 서버가 6단어 모두로 찾으면 결과가 0건이 되어 아래 단언이 깨진다.
+    const five = '만 3세 이상 소비계층이 통상적으로';
+    expect(five.split(' ')).toHaveLength(SEARCH_WORDS_MAX);
+    const sixths = ['쿼크양자얽힘', '표본밖낱말'];
+    for (const w of sixths) {
+      const hit = await sql<{ n: number }>(
+        `select ((select count(*) from dict.words where concat_ws(' ', name, abbr, eng, description, array_to_string(synonyms, ' '), array_to_string(forbidden, ' ')) like $1)
+           + (select count(*) from dict.terms where concat_ws(' ', name, abbr, eng, description, array_to_string(synonyms, ' '), array_to_string(forbidden, ' ')) like $1))::int n`,
+        [`%${w}%`],
+      );
+      expect(hit[0]!.n, `여섯째 단어 ‘${w}’는 사전에 없다`).toBe(0);
+    }
+    const tc = await sql<{ d: string }>(`select description d from dict.terms where id = 'T-C00001'`);
+    for (const w of sixths) expect(tc[0]!.d, 'T-C00001 설명에 여섯째 단어 없음').not.toContain(w);
     await open(page, accountAuth, 'tda', '/dictionary');
-    const respP = page.waitForResponse(isSearch(six));
-    await searchBox(page).fill(six);
-    const got = (await (await respP).json()) as { total: number; items: { id: string }[] };
     const ref = (await (await page.request.get(`/api/v1/dictionary/search?q=${encodeURIComponent(five)}`)).json()) as { total: number; items: { id: string }[] };
-    expect(got.total, '6단어 결과 = 앞 5단어 결과').toBe(ref.total);
-    expect(got.items.map((i) => i.id)).toEqual(ref.items.map((i) => i.id));
-    expect(got.items.map((i) => i.id)).toContain('T-C00001');
+    expect(ref.items.map((i) => i.id), '앞 5단어 결과에 T-C00001').toContain('T-C00001');
+    for (const w of sixths) {
+      const six = `${five} ${w}`;
+      expect(six.split(' ')).toHaveLength(SEARCH_WORDS_MAX + 1);
+      const respP = page.waitForResponse(isSearch(six));
+      await searchBox(page).fill(six);
+      const got = (await (await respP).json()) as { total: number; items: { id: string }[] };
+      expect(got.total, `6단어(여섯째 ‘${w}’) 결과 = 앞 5단어 결과`).toBe(ref.total);
+      expect(got.items.map((i) => i.id)).toEqual(ref.items.map((i) => i.id));
+    }
     // 문구는 목업에 없다(UX 확인 필요 — 보고) — 지금 문구를 확인만 한다
     await expect(main(page).getByText(`검색어가 ${SEARCH_WORDS_MAX}단어를 넘어 앞 ${SEARCH_WORDS_MAX}단어로 찾았습니다`, { exact: false })).toBeVisible();
     await expect(bodyRows(page).filter({ hasText: '1회섭취참고량명' })).toHaveCount(1);
@@ -278,8 +299,9 @@ test.describe('빈 사전 · 검색 규칙(SC-10)', () => {
     await open(page, accountAuth, 'tda', '/dictionary');
     const ssBtn = main(page).getByRole('button', { name: '저장한 검색' });
     const menu = main(page).getByRole('menu');
+    const ssP = page.waitForResponse(isSearch('산출물'));
     await searchBox(page).fill('산출물');
-    await page.waitForResponse(isSearch('산출물'));
+    await ssP;
     await ssBtn.click();
     await menu.getByRole('textbox', { name: '저장할 검색 이름' }).fill('E2E104 산출물');
     await menu.getByRole('button', { name: '저장', exact: true }).click();
@@ -523,8 +545,9 @@ test.describe('기관 항목이 있는 사전(표지 행 E2E104-…)', () => {
     const d = detail(page);
     await expect(d.getByRole('heading', { level: 2, name: '이투이시험항목' })).toBeVisible();
     await expect(d.getByText('조회 전용', { exact: false })).toHaveCount(0);
+    const comP = page.waitForResponse(isSearch('산출물명'));
     await searchBox(page).fill('산출물명');
-    await page.waitForResponse(isSearch('산출물명'));
+    await comP;
     await bodyRows(page).filter({ hasText: '산출물명' }).first().click();
     await expect(d.getByText('공통 표준 — 조회 전용입니다. 기관에서 바꿀 수 없습니다.', { exact: false })).toBeVisible();
     await expect(d.getByText('조회 전용 — 사전 품의', { exact: false })).toHaveCount(0);
