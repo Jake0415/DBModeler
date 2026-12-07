@@ -472,5 +472,8 @@
 | F-465 | T-P2-302c 리뷰 | 2026-12-08 | 중간 | apps/api/test model-imports | 시험 보강 — 감사 ‘업무 영역 만들기’ after.description 단언 없음(TP2302c-01) · 1000자 자르기 시험이 한글만 써 코드포인트 경계(😀) 확인 안 함(TP2302c-02) | 다음 model-imports 작업 때 | 403b | 열림 |
 | F-466 | T-P2-406 작업자 | 2026-12-08 | 중간 | packages/model-doc transactAtomic | 쓰기 한 건마다 사본에 전체 문서를 인코딩 · 적용 — 300엔터티 약 0.1초 · 500 약 0.15초 멈춤(끌기 놓기 · 입력 확정). 그림자 문서 유지 + 상태 벡터 차분 적용 등으로 문서 크기와 무관하게 | 계약(model-doc) 소작업 — 406w 전후 | P2 끝 전(G6 성능 행) | 열림 |
 | F-467 | T-P2-406 작업자 | 2026-12-08 | 중간 | packages/model-doc 쓰기 API | 화면 쪽 edits.ts에 둔 쓰기(renameEntity · setAttr · moveAttr · deleteAttr · 메모 · setPositions · createEntity)를 model-doc 공용 쓰기로 올리기 + RESERVED_VIEWS 상수 · 속성 기본값 · 메모 작성자 · 엔터티 분류 칸 | 계약 소작업(F-451 · F-453과 함께) | P3 | 열림 |
+| F-468 | T-P2-406 리뷰(TP2406-08) | 2026-12-08 | 중간 | apps/web pages/model/collabPort.ts:191 · 213 | ACK 지연 중 연속 편집이 타이머 핸들을 덮어 close()가 마지막 것만 취소 — 닫힌 세션에서 이전 콜백 실행 · 재시도 · 재연결이 타이머를 안 지움 | 406w(실제 연결로 바꿀 때 타이머 소유권 한곳) | 406w | 열림 |
+| F-469 | T-P2-406 리뷰(TP2406-09) | 2026-12-08 | 중간 | apps/web/test/catalogServer.ts:136 · model-page.test.ts:66 | 가짜 catalog가 모르는 영역에 404 — 실제 areaGate는 범위 제한 계정에 403. 범위 밖 시험도 403 직접 주입이라 실제 판정 미검증 | 가짜 서버를 areaGate 규칙에 맞춤(기관 전체 조회 = 404, 범위 제한 = 403) | 407 전 | 열림 |
+| F-470 | T-P2-406 리뷰(TP2406-10) | 2026-12-08 | 중간 | apps/web/test/modelFixtures.ts:49 | ResizeObserver 가짜가 늘 너비 1200 — 760px 미만 미니맵 자동 접힘(BH-model-237) 시험 불가 | 시험에서 캔버스 너비 바꾸기 | 407 전 | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
