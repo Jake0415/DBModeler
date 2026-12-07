@@ -5,7 +5,7 @@
 import { APPR_REASON_MAX, APPR_REASON_MIN, DICT_KIND_NAME, type ApiError } from '@neodb/domain';
 import type { ApprovalCreate, DictRequestItem } from '@neodb/api-client';
 import { failureText } from '../../../session/failure';
-import { orderRows, type BasketRow } from './basket';
+import { orderRows, type Basket, type BasketRow } from './basket';
 
 /** 사유 — 앞뒤 공백 제외 1 ~ 1,000자. 통과면 null */
 export function checkReason(s: string): string | null {
@@ -79,14 +79,18 @@ export function requestBody(rows: readonly BasketRow[], why: string, dupWhy: str
   return { type: 'dict', basket, title: requestTitle(rows), why: why.trim(), items };
 }
 
-/** 키를 정렬한 JSON — 같은 값이면 칸 순서와 상관없이 같은 글 */
-const sortedJson = (v: unknown): string =>
+/** 바구니 스냅숏 → 보낼 신청 본문 — 그 시점 저장된 바구니 ID · 행 · 사유 그대로(R3-01). 제출이 보내는 본문과 서명은 모두 이 함수의 결과다 */
+export type SubmitSnap = Pick<Basket, 'id' | 'items' | 'reason' | 'dupWhy'>;
+export const basketRequest = (snap: SubmitSnap, dupKeys?: ReadonlySet<string>): ApprovalCreate => requestBody(snap.items, snap.reason, snap.dupWhy, snap.id ?? '', dupKeys);
+
+/** 본문 서명 = 키를 정렬한 JSON — 같은 값이면 칸 순서와 상관없이 같은 글 */
+export const bodySig = (v: ApprovalCreate): string =>
   JSON.stringify(v, (_k, x: unknown) => (isRec(x) ? Object.fromEntries(Object.keys(x).sort().map((k) => [k, x[k]])) : x));
 /**
- * 제출 서명 = 이 바구니로 만들 신청 본문 전체(정렬된 JSON) — 칸 목록을 따로 고르지 않는다(R2-02). 검사 응답 뒤 · 모든 대기 뒤 · 본문 만들기 직전에 같은 함수로 비교한다.
- * 바구니 id(첫 제출 때 정함)는 빼고, 약어 중복 사유는 모든 새 단어에 실은 꼴로 본다(어느 행에 실을지는 검사 결과가 정한다 — 사유 글 자체의 변경은 잡는다).
+ * 제출 서명 = 보낼 본문(basketRequest 결과) 그대로의 정렬된 JSON — 칸을 따로 고르거나 빼지 않는다(R2-02 · R3-01, 바구니 ID 포함).
+ * dupKeys(약어 중복 사유를 실을 행)는 검사 결과가 정하므로, 결과가 나오기 전 비교는 생략(= 모든 새 단어 — 사유 글의 변경은 잡는다)하고 본문을 만들 때는 같은 dupKeys로 양쪽을 만든다.
  */
-export const requestSig = (rows: readonly BasketRow[], why: string, dupWhy: string): string => sortedJson(requestBody(rows, why, dupWhy, ''));
+export const requestSig = (snap: SubmitSnap, dupKeys?: ReadonlySet<string>): string => bodySig(basketRequest(snap, dupKeys));
 
 /** 실패 해석 — text = 토스트 · 경고, marks = 항목 키별 표시, field = 칸(why …), retry = 같은 키로 다시 시도, auth = 401(로그인으로) */
 export interface SubmitFailure {

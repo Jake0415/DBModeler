@@ -19,12 +19,12 @@ import { Reason } from '../../../shell/Reason';
 import { useToast } from '../../../shell/Toast';
 import { eulReul } from '../fail';
 import { addRows, basketBlock, EMPTY_BASKET, newRowKey, OP_LABEL, orderRows, removeRow, type Basket, type BasketRow } from './basket';
-import { basketSnapshot, useBasket } from './basketStore';
+import { basketSnapshot, updateBasketNow, useBasket } from './basketStore';
 import { chgFields, chgOf, opRow, SEC_OPTIONS, valuesOfRow } from './change';
 import { blocking, CHECK_READ_FAIL, checkBody, checkSig, DEFAULT_CHECK, problemsByKey, readCheckResult, warnings, type CheckProblem, type DictCheckPort } from './check';
 import { addDraft, readDrafts, removeDraft, writeDrafts, type Draft } from './drafts';
 import { domainName, domainRow, domGuess, DOMAIN_TYPES, entityRow, termRow, TERM_DOMAINS, wordRow, type FormResult } from './forms';
-import { checkReason, FORBIDDEN_TEXT, requestBody, requestSig, submitFailure } from './submit';
+import { basketRequest, bodySig, checkReason, FORBIDDEN_TEXT, requestSig, submitFailure, type SubmitSnap } from './submit';
 
 export type FormKind = 'word' | 'domain' | 'term' | 'entity-term';
 export const FORM_KINDS: ReadonlyArray<[FormKind, string]> = [
@@ -340,8 +340,10 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
   };
   const submitLocked = async () => {
     const startSig = sig;
-    // 제출 서명 = 이 누름이 올릴 본문 전체(R2-02) — 대기마다 최신 바구니로 같은 함수를 다시 계산해 비교한다
-    const startReq = requestSig(rows, b.reason, b.dupWhy);
+    // 바구니 ID는 첫 제출 때 정해 바로 저장한다 — 서명 · 보낼 본문이 같은 ID를 싣는다(R3-01)
+    const start: SubmitSnap = b.id ? b : { ...b, id: updateBasketNow(props.uid, (cur) => (cur.id ? cur : { ...cur, id: newRowKey() })).id };
+    // 제출 서명 = 이 누름이 올릴 본문 그대로(바구니 ID 포함, R2-02 · R3-01) — 대기마다 최신 바구니로 같은 함수를 다시 계산해 비교한다
+    const startReq = requestSig(start);
     // 제출 검사 = 결재 재검사와 같은 규칙: 막는 문제는 올릴 수 없고, 경고는 한 번 더 누르면 올린다(목업 rq-go 686 ~ 700줄)
     // 제출 전 서버 결과가 기준 — 지금 바구니의 결과가 없으면 새로 묻고, 일시 장애면 화면 결과로(신청 때 서버가 다시 막음)
     let P = server && server.sig === startSig ? server.probs : null;
@@ -356,7 +358,7 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
     // 응답 뒤 최신 바구니로 다시 본다 — 그사이 바구니가 바뀌었으면 이번 누름은 올리지 않는다(TP2204-02)
     const latest = basketSnapshot(props.uid);
     const lrows = orderRows(latest.items);
-    if (requestSig(lrows, latest.reason, latest.dupWhy) !== startReq) {
+    if (requestSig(latest) !== startReq) {
       toast('바구니가 바뀌었습니다 — 확인하고 다시 누르세요', 'info');
       return;
     }
@@ -391,15 +393,13 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
       return;
     }
     // 모든 대기가 끝난 뒤 본문을 만들기 직전에 최신 바구니로 다시 비교 — 바뀌었으면 올리지 않고 새 누름을 기다린다(R1-02 · BH-dictionary-195)
-    const fin = basketSnapshot(props.uid);
-    if (requestSig(orderRows(fin.items), fin.reason, fin.dupWhy) !== startReq) {
+    // 보낼 본문 = 최신 바구니로 만든 본문 그대로, 그 직렬화가 누를 때 바구니로 같은 dupKeys로 만든 본문과 같아야 올린다
+    const dupKeys = new Set(lrows.filter((r) => (probsNow[r.key] ?? []).some(isDupWarn)).map((r) => r.key));
+    const body = basketRequest(basketSnapshot(props.uid), dupKeys);
+    if (!body.basket || bodySig(body) !== requestSig(start, dupKeys)) {
       toast('바구니가 바뀌었습니다 — 확인하고 다시 누르세요', 'info');
       return;
     }
-    const bid = fin.id ?? newRowKey();
-    if (!fin.id) update((cur) => ({ ...cur, id: cur.id ?? bid }));
-    const dupKeys = new Set(lrows.filter((r) => (probsNow[r.key] ?? []).some(isDupWarn)).map((r) => r.key));
-    const body = requestBody(lrows, fin.reason, fin.dupWhy, bid, dupKeys);
     const r = await api.call('approvalsCreate', { body, headers: { 'Idempotency-Key': idem.key(JSON.stringify(body)) } });
     idem.settle(r);
     if (r.ok) {

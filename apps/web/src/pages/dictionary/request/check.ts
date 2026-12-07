@@ -126,12 +126,37 @@ export function checkBody(rows: readonly BasketRow[]): DictCheckRequest {
 /** 같은 바구니면 같은 서명 — 서버 결과가 지금 바구니의 것인지 가린다. 행 사유(why) · 판(ver)까지 넣어 제출 직전 비교에도 쓴다(R1-02) */
 export const checkSig = (rows: readonly BasketRow[]): string => JSON.stringify(checkBody(rows).items.map((it, i) => [it, rows[i]!.why ?? '', rows[i]!.ver ?? null]));
 
-/** 2xx 응답 본문이 검사 결과 꼴인지 — results 배열, 항목마다 key 글 · problems 배열(문제마다 msg 글)(R2-03). 아니면 null(막음 — 일시 장애가 아니다) */
+/** 계약 꼴 — 필수 칸만(선택 칸은 있어도 없어도 된다) */
+export type ResultShape =
+  | 'string'
+  | 'integer'
+  | 'boolean'
+  | { readonly enum: readonly string[] }
+  | { readonly array: ResultShape }
+  | { readonly obj: Readonly<Record<string, ResultShape>> };
+/**
+ * DictCheckResult 계약(dict-changes OpenAPI)의 필수 칸 전부 — 결과 policyVer · blocking · results[], 항목 key · problems[], 문제 f · lvl · msg(R3-02).
+ * 웹은 계약 JSON을 싣지 않으므로 손 목록이다 — dict-request-fix4 시험이 OpenAPI required를 따라가 만든 꼴과 같은지 대조한다(계약에 필수 칸이 늘면 시험이 깨진다).
+ */
+export const CHECK_RESULT_SHAPE: ResultShape = {
+  obj: {
+    policyVer: 'integer',
+    blocking: 'boolean',
+    results: { array: { obj: { key: 'string', problems: { array: { obj: { f: 'string', msg: 'string', lvl: { enum: ['block', 'warn'] } } } } } } },
+  },
+};
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+function fits(v: unknown, s: ResultShape): boolean {
+  if (s === 'string') return typeof v === 'string';
+  if (s === 'integer') return Number.isInteger(v);
+  if (s === 'boolean') return typeof v === 'boolean';
+  if ('enum' in s) return typeof v === 'string' && s.enum.includes(v);
+  if ('array' in s) return Array.isArray(v) && v.every((x) => fits(x, s.array));
+  return isObj(v) && Object.entries(s.obj).every(([k, c]) => k in v && fits(v[k], c));
+}
+/** 2xx 응답 본문이 계약 필수 칸을 모두 갖춘 검사 결과인지(CHECK_RESULT_SHAPE). 아니면 null(막음 — 일시 장애가 아니다) */
 export function readCheckResult(data: unknown): DictCheckResult | null {
-  const obj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null;
-  if (!obj(data) || !Array.isArray(data.results)) return null;
-  const ok = data.results.every((r: unknown) => obj(r) && typeof r.key === 'string' && Array.isArray(r.problems) && r.problems.every((p: unknown) => obj(p) && typeof p.msg === 'string'));
-  return ok ? (data as unknown as DictCheckResult) : null;
+  return fits(data, CHECK_RESULT_SHAPE) ? (data as DictCheckResult) : null;
 }
 export const CHECK_READ_FAIL = '검사 결과를 읽지 못했습니다 — 다시 시도하세요';
 

@@ -46,11 +46,11 @@ const READ_FAIL = '검사 결과를 읽지 못했습니다 — 다시 시도하�
 
 describe('[R2-02] 제출 직전 비교 = 요청 본문 전체', () => {
   it('서명은 정렬된 본문 JSON — 칸 순서와 상관없고, 도메인 변경의 허용 값 · 물리 타입이 바뀌면 달라진다', () => {
-    const a = requestSig([domChg({ '허용 값': ['A', 'A,B'], '물리 타입': ['C', 'V'] })], '사유', '');
-    expect(requestSig([domChg({ '물리 타입': ['C', 'V'], '허용 값': ['A', 'A,B'] })], '사유', '')).toBe(a);
-    expect(requestSig([domChg({ '허용 값': ['A', 'X'], '물리 타입': ['C', 'V'] })], '사유', '')).not.toBe(a);
-    expect(requestSig([domChg({ '허용 값': ['A', 'A,B'], '물리 타입': ['C', 'N'] })], '사유', '')).not.toBe(a);
-    expect(requestSig([domChg({ '허용 값': ['A', 'A,B'], '물리 타입': ['C', 'V'] })], '다른 사유', '')).not.toBe(a);
+    const a = requestSig({ ...EMPTY_BASKET, items: [domChg({ '허용 값': ['A', 'A,B'], '물리 타입': ['C', 'V'] })], reason: '사유' });
+    expect(requestSig({ ...EMPTY_BASKET, items: [domChg({ '물리 타입': ['C', 'V'], '허용 값': ['A', 'A,B'] })], reason: '사유' })).toBe(a);
+    expect(requestSig({ ...EMPTY_BASKET, items: [domChg({ '허용 값': ['A', 'X'], '물리 타입': ['C', 'V'] })], reason: '사유' })).not.toBe(a);
+    expect(requestSig({ ...EMPTY_BASKET, items: [domChg({ '허용 값': ['A', 'A,B'], '물리 타입': ['C', 'N'] })], reason: '사유' })).not.toBe(a);
+    expect(requestSig({ ...EMPTY_BASKET, items: [domChg({ '허용 값': ['A', 'A,B'], '물리 타입': ['C', 'V'] })], reason: '다른 사유' })).not.toBe(a);
   });
   it('[TP2204-02][BH-dictionary-195] 검사 대기 중 도메인 변경 행의 허용 값이 바뀌면 그 누름은 올리지 않는다', async () => {
     const f = panel([domChg({ '허용 값': ['A', 'A,B'] })]);
