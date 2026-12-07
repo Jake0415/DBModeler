@@ -9,7 +9,7 @@
  * W1 밖(만들지 않음): 옮기기 · 복제 · 사용 중지 · 삭제 · 보관함 · 모두 옮기기(area.manage — T-P2-401 결정).
  */
 import { useEffect, useId, useRef, useState, type MouseEvent } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useLocation, useNavigate } from 'react-router';
 import type { Area, System } from '@neodb/api-client';
 import { canUser } from '@neodb/rules';
@@ -51,6 +51,14 @@ import { CatalogFail } from './CatalogFail';
 import { FormDialog } from './FormDialog';
 import { areasKey, useAreas, useSystem, useSystems } from './useCatalog';
 
+/** #area-<id> 해시 풀기 — 깨진 %가 있으면 대상 없음(F-320) */
+const safeDecode = (v: string): string | null => {
+  try {
+    return decodeURIComponent(v);
+  } catch {
+    return null;
+  }
+};
 const newKey = () => (typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `k${Date.now()}${Math.random()}`);
 
 /** 응답 오류 → 세션이면 로그인 · 403 화면으로, 아니면 문구 */
@@ -159,6 +167,8 @@ function AreaInfoDialog({ area, system, onClose }: { area: Area; system: System;
   const toast = useToast();
   const qc = useQueryClient();
   const onFail = useFailHandler();
+  // 비교 기준(처음 값)과 rev는 한 스냅샷 — 목록이 다시 읽혀도 바뀌지 않고, 409 뒤 최신 값을 읽을 때만 함께 갱신(TP2405-01)
+  const [base, setBase] = useState<Area>(area);
   const [name, setName] = useState(area.name);
   const [desc, setDesc] = useState(area.description);
   const [owner, setOwner] = useState(area.owner ?? '');
@@ -166,7 +176,17 @@ function AreaInfoDialog({ area, system, onClose }: { area: Area; system: System;
   const [busy, setBusy] = useState(false);
   const actor = meToActor(me);
   const meCanEdit = canUser(rulesCtxFor(actor, today), actor, 'model.edit', { system: system.code });
-  const opts = ownerOptions(area.owner, me, meCanEdit);
+  const opts = ownerOptions(base.owner, me, meCanEdit);
+  /** 409 뒤 — 최신 영역을 읽어 비교 기준 · rev를 바꾸고, 사용자가 고친 칸만 남긴다(나머지 칸은 최신 값으로) */
+  const rebase = async () => {
+    const r = await api.call('areasGet', { path: { areaId: area.id } });
+    if (!r.ok) return;
+    const fresh = r.data;
+    setName((v) => (v.trim() === base.name ? fresh.name : v));
+    setDesc((v) => (v === base.description ? fresh.description : v));
+    setOwner((v) => ((v || null) === base.owner ? (fresh.owner ?? '') : v));
+    setBase(fresh);
+  };
   const nameErr = (t: string) => {
     setErr(t);
     document.getElementById('ae-name')?.focus();
@@ -174,14 +194,15 @@ function AreaInfoDialog({ area, system, onClose }: { area: Area; system: System;
   const save = async () => {
     if (busy) return;
     if (!name.trim()) return nameErr(NAME_REQUIRED);
-    const patch = infoPatch(area, { name, description: desc, owner });
+    const patch = infoPatch(base, { name, description: desc, owner });
     if (!patch) {
       onClose();
       toast(NO_CHANGE, 'info');
       return;
     }
     setBusy(true);
-    const r = await api.call('areasUpdateInfo', { path: { areaId: area.id }, body: patch, headers: { 'If-Match': String(area.rev) } });
+    const r = await api.call('areasUpdateInfo', { path: { areaId: area.id }, body: patch, headers: { 'If-Match': String(base.rev) } });
+    if (!r.ok && r.error.code === 'CONFLICT_STALE_REVISION') await rebase();
     setBusy(false);
     if (r.ok) {
       onClose();
@@ -309,7 +330,7 @@ function SystemHome({ system }: { system: System }) {
   const showCat = canUser(ctx, actor, 'dbcat.view', { system: system.code });
   const showSet = canNow(me, 'settings', today);
   const ws = readWs(loc.search);
-  const target = loc.hash.startsWith('#area-') ? decodeURIComponent(loc.hash.slice(6)) : null;
+  const target = loc.hash.startsWith('#area-') ? safeDecode(loc.hash.slice(6)) : null;
 
   // #new(모델 트리 [+]) — 할 수 있을 때만 창, #new는 지운다(새로고침해도 다시 열리지 않게 — BH-system-018)
   useEffect(() => {
@@ -455,7 +476,7 @@ function SystemHome({ system }: { system: System }) {
                 const vt = verText(a.version);
                 const info = areaInfoAccess(me, a, today);
                 return (
-                  <tr key={a.id} id={`area-${a.id}`} className={`click${target === a.id ? ' hl' : ''}`} data-ws={a.version.state} onClick={(e) => onRow(e, a.id)}>
+                  <tr key={a.id} id={`area-${a.id}`} className={`click${target === a.id ? ' area-hl' : ''}`} data-ws={a.version.state} onClick={(e) => onRow(e, a.id)}>
                     <td className="wrap">
                       <Link to={`/model?area=${encodeURIComponent(a.id)}`}>
                         <b>{a.name}</b>
@@ -529,11 +550,39 @@ function SystemHome({ system }: { system: System }) {
 /** 경로 /system — ?system=<코드>가 있으면 그 시스템(catalogGetSystem — 범위 밖 403 · 없음 404), 없으면 목록의 첫 시스템 */
 export function SystemPage() {
   const loc = useLocation();
+  const nav = useNavigate();
+  const api = useApi();
   const code = new URLSearchParams(loc.search).get('system');
-  const list = useSystems(!code);
+  // ?area=<id>&act=edit에 system이 없으면(모델 트리 영역 메뉴 — 목업 app.js 3364줄) 영역의 소속 시스템을 먼저 읽어 그 시스템으로 바꿔 끼운다.
+  // 권한 판정 · 창 열기는 시스템 홈이 한 번 한다(BH-system-052, TP2405-02). 영역을 못 읽으면 area · act만 지우고 첫 시스템으로
+  const resolveArea = !code ? (readAct(loc.search)?.area ?? null) : null;
+  const owner = useQuery({
+    queryKey: ['catalog', 'area-of', resolveArea ?? ''],
+    enabled: !!resolveArea,
+    retry: false,
+    queryFn: async ({ signal }): Promise<string | null> => {
+      const r = await api.call('areasGet', { path: { areaId: resolveArea! }, signal });
+      return r.ok ? r.data.systemCode : null;
+    },
+  });
+  const ownerCode = owner.data;
+  const ownerDone = owner.isSuccess || owner.isError;
+  useEffect(() => {
+    if (!resolveArea || !ownerDone) return;
+    const p = new URLSearchParams(loc.search);
+    if (ownerCode) p.set('system', ownerCode);
+    else {
+      p.delete('area');
+      p.delete('act');
+    }
+    const s = p.toString();
+    void nav({ pathname: loc.pathname, search: s ? `?${s}` : '', hash: loc.hash }, { replace: true });
+  }, [resolveArea, ownerDone, ownerCode, loc.pathname, loc.search, loc.hash, nav]);
+  const list = useSystems(!code && !resolveArea);
   const one = useSystem(code);
   const q = code ? one : list;
   const system: System | undefined = code ? one.data : list.data?.[0];
+  if (resolveArea) return <div className="pad" aria-busy="true" />;
   if (q.error) return <CatalogFail error={q.error} onRetry={() => void q.refetch()} />;
   if (!system) {
     if (!code && list.data && !list.data.length) return <div className="pad caption muted">등록된 시스템이 없습니다</div>;

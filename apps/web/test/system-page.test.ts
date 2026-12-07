@@ -5,6 +5,8 @@ import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/re
 import { renderApp } from './render';
 import { area, fakeCatalog, sentOf, sys } from './catalogServer';
 import { meOf } from './fixtures';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 
 afterEach(() => cleanup());
 
@@ -60,8 +62,8 @@ describe('머리 · 요약 · 표', () => {
   });
   it('[BH-system-022] #area-<id>로 오면 그 행 강조', async () => {
     await open('tmod', '/system?system=ERP#area-a3');
-    expect(document.querySelector('#area-a3')!.classList.contains('hl')).toBe(true);
-    expect(document.querySelector('#area-a1')!.classList.contains('hl')).toBe(false);
+    expect(document.querySelector('#area-a3')!.classList.contains('area-hl')).toBe(true);
+    expect(document.querySelector('#area-a1')!.classList.contains('area-hl')).toBe(false);
   });
   it('[BH-system-077] 작성 상태 칩 — 거르고 ‘{n}개’, ?ws= 로 연 채', async () => {
     await open('tmod', '/system?system=ERP&ws=review');
@@ -332,5 +334,65 @@ describe('영역 정보 수정 창', () => {
     await open('tmod');
     fireEvent.click(screen.getByRole('button', { name: '회계 담당 지정' }));
     expect(await screen.findByRole('dialog', { name: '영역 정보 수정' })).toBeTruthy();
+  });
+});
+
+describe('수정 1 — 리뷰 지적(TP2405-01 · 02 · 05)', () => {
+  const $ = <T extends HTMLElement>(s: string) => document.querySelector<T>(s)!;
+  it('[TP2405-01] 이름만 고치는 동안 남이 설명 · 담당을 바꿈 → 409 → 최신 값 다시 읽기 → 다시 저장은 이름만 · 최신 rev(남의 변경 보존)', async () => {
+    const { f } = await open('tmod');
+    fireEvent.click(document.querySelector('#area-a1 [data-menu-btn]')!);
+    fireEvent.click(await screen.findByRole('menuitem', { name: /영역 정보 수정/ }));
+    await screen.findByRole('dialog', { name: '영역 정보 수정' });
+    fireEvent.change($('#ae-name'), { target: { value: '인사' } });
+    // 다른 사용자가 설명 · 담당을 바꿈(rev 1 → 2)
+    Object.assign(f.areas[0]!, { description: '남이 쓴 설명', owner: null, rev: 2 });
+    fireEvent.click(screen.getByRole('button', { name: '저장' }));
+    expect(await screen.findByText(/그사이 다른 사람이 먼저 바꿨습니다/, { selector: '.toast *' })).toBeTruthy();
+    await waitFor(() => expect($<HTMLTextAreaElement>('#ae-desc').value).toBe('남이 쓴 설명'));
+    expect($<HTMLSelectElement>('#ae-owner').value).toBe('');
+    expect($<HTMLInputElement>('#ae-name').value).toBe('인사');
+    fireEvent.click(screen.getByRole('button', { name: '저장' }));
+    await waitFor(() => expect(sentOf(f, 'PATCH', '/api/v1/areas/a1')).toHaveLength(2));
+    const s = sentOf(f, 'PATCH', '/api/v1/areas/a1')[1]!;
+    expect(s.body).toEqual({ name: '인사' });
+    expect(s.headers.get('if-match')).toBe('2');
+    expect(f.areas[0]).toMatchObject({ name: '인사', description: '남이 쓴 설명', owner: null, rev: 3 });
+  });
+  it('[TP2405-02][BH-system-052] system 없이 다른 시스템 영역의 ?area=<id>&act=edit → 소속 시스템으로 바꿔 창을 엶 · 못 찾으면 area · act만 지우고 첫 시스템', async () => {
+    const f = fakeCatalog(meOf('tadm'), [ERP, RQMS], AREAS);
+    renderApp('/system?area=r1&act=edit', f.responder);
+    expect(await screen.findByRole('dialog', { name: '영역 정보 수정' })).toBeTruthy();
+    expect($<HTMLInputElement>('#ae-name').value).toBe('요구사항');
+    expect(screen.getByRole('heading', { level: 1, name: '요구사항관리' })).toBeTruthy();
+    await waitFor(() => expect(loc()).toBe('/system?system=RQMS'));
+    expect(sentOf(f, 'GET', '/api/v1/areas/r1')).toHaveLength(1);
+    cleanup();
+    const g = fakeCatalog(meOf('tadm'), [ERP, RQMS], AREAS);
+    renderApp('/system?area=zz&act=edit', g.responder);
+    await screen.findByRole('heading', { level: 1, name: '통합ERP' });
+    await waitFor(() => expect(loc()).toBe('/system'));
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+  it('[TP2405-05][BH-system-022] #area-<id> 강조는 시스템 표 전용 클래스 — 홈 레이아웃 .hl(display:grid)이 행에 걸리지 않음', async () => {
+    const css = readFileSync(resolve(process.cwd(), 'apps/web/src/styles/pages.css'), 'utf8');
+    const st = document.createElement('style');
+    st.textContent = css;
+    document.head.appendChild(st);
+    try {
+      await open('tmod', '/system?system=ERP#area-a3');
+      const row = $('#area-a3');
+      expect(row.classList.contains('area-hl')).toBe(true);
+      expect(row.classList.contains('hl')).toBe(false);
+      expect($('#area-a1').classList.contains('area-hl')).toBe(false);
+      expect(getComputedStyle(row).display).not.toBe('grid');
+      expect(css).toMatch(/\.tbl tr\.area-hl > td \{ background:var\(--ds-blue-100\); \}/);
+      expect(css).toMatch(/\.tbl tr\.area-hl > td:first-child \{ box-shadow:inset 3px 0 0 var\(--info\); \}/);
+      // 다른 .hl 규칙(홈 레이아웃)과 이름이 겹치지 않음
+      expect(css.match(/tr\.area-hl\b/g)!.length).toBe(2);
+      expect(css).not.toMatch(/tr\.hl\b/);
+    } finally {
+      st.remove();
+    }
   });
 });

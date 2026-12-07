@@ -10,13 +10,15 @@
  */
 import { useEffect, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { Link, useLocation, useNavigate } from 'react-router';
+import { Link, useBlocker, useLocation, useNavigate } from 'react-router';
 import type { System } from '@neodb/api-client';
 import type { NamingTemplate } from '@neodb/domain';
 import { namingTemplateErrors } from '@neodb/rules';
 import { useApi } from '../../../context';
 import { authRedirect } from '../../../session/authRedirect';
 import { safeReturnTo } from '../../../session/returnTo';
+import { leaveNeedsConfirm } from '../../../session/sessionExit';
+import { ConfirmDialog } from '../../../shell/ConfirmDialog';
 import { Icon } from '../../../shell/icons';
 import { useToast } from '../../../shell/Toast';
 import { CatalogFail } from '../../system/CatalogFail';
@@ -110,13 +112,16 @@ function AreasRow({ code }: { code: string }) {
   );
 }
 
-/** 고른 시스템 하나의 편집 — 시스템이 바뀌면 다시 마운트(편집 값을 들고 가지 않음) */
-function SystemPane({ system, onSaved }: { system: System; onSaved: (s: System) => void }) {
+/** 저장 전 편집값 — 시스템 코드별. 설정 페이지가 들고 있어 탭 · 시스템을 바꿨다 돌아와도 남는다(목업 settings.html 400 ~ 426줄 미저장 변경 추적, TP2405-04) */
+export type SysDrafts = Map<string, { nm: NamingTemplate; fin: boolean }>;
+
+/** 고른 시스템 하나의 편집 — 시스템이 바뀌면 다시 마운트, 저장 전 편집값은 drafts에서 이어 받는다 */
+function SystemPane({ system, drafts, onSaved }: { system: System; drafts: SysDrafts; onSaved: (s: System) => void }) {
   const api = useApi();
   const toast = useToast();
   const onSession = useSessionNav();
-  const [nm, setNm] = useState<NamingTemplate>(system.naming);
-  const [fin, setFin] = useState(system.finalModel);
+  const [nm, setNm] = useState<NamingTemplate>(() => drafts.get(system.code)?.nm ?? system.naming);
+  const [fin, setFin] = useState(() => drafts.get(system.code)?.fin ?? system.finalModel);
   const [saved, setSaved] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [preview, setPreview] = useState<string>('');
@@ -140,16 +145,11 @@ function SystemPane({ system, onSaved }: { system: System; onSaved: (s: System) 
     };
   }, [api, nm, system.code]);
 
-  // 저장하지 않은 변경 — 창 닫기 · 새로고침은 브라우저 확인
+  // 저장하지 않은 변경은 drafts에 남기고, 없으면 지운다 — 창 닫기 · 새로고침 확인은 설정 페이지가 drafts로 한다
   useEffect(() => {
-    if (!n) return;
-    const onBefore = (e: BeforeUnloadEvent) => {
-      e.preventDefault();
-      e.returnValue = '';
-    };
-    window.addEventListener('beforeunload', onBefore);
-    return () => window.removeEventListener('beforeunload', onBefore);
-  }, [n]);
+    if (n) drafts.set(system.code, { nm, fin });
+    else drafts.delete(system.code);
+  }, [drafts, system.code, nm, fin, n]);
 
   const revert = () => {
     setNm(system.naming);
@@ -291,8 +291,10 @@ function SystemPane({ system, onSaved }: { system: System; onSaved: (s: System) 
   );
 }
 
-export function SystemTab() {
+export function SystemTab({ drafts }: { drafts: SysDrafts }) {
   const loc = useLocation();
+  // 저장하지 않은 편집이 있는 채 다른 화면으로 → 확인 창(탭 전환은 같은 경로라 묻지 않고 편집값을 남긴다)
+  const blocker = useBlocker((args) => leaveNeedsConfirm(drafts.size > 0, args));
   const qc = useQueryClient();
   const onSession = useSessionNav();
   const q = useSystems();
@@ -331,7 +333,7 @@ export function SystemTab() {
           시스템 등록
         </button>
       </div>
-      {sel ? <SystemPane key={sel.code} system={sel} onSaved={put} /> : <div className="caption muted">등록된 시스템이 없습니다 — [시스템 등록]으로 시작합니다</div>}
+      {sel ? <SystemPane key={sel.code} system={sel} drafts={drafts} onSaved={put} /> : <div className="caption muted">등록된 시스템이 없습니다 — [시스템 등록]으로 시작합니다</div>}
       {dlg === 'reg' && (
         <SystemRegDialog
           systems={list}
@@ -353,6 +355,18 @@ export function SystemTab() {
           onSaved={(s) => {
             setDlg(null);
             put(s);
+          }}
+        />
+      )}
+      {blocker.state === 'blocked' && (
+        <ConfirmDialog
+          title="저장하지 않은 변경"
+          body="시스템 설정에 저장하지 않은 변경이 있습니다. 버리면 되돌릴 수 없습니다."
+          ok="버리고 이동"
+          onCancel={() => blocker.reset()}
+          onOk={() => {
+            drafts.clear();
+            blocker.proceed();
           }}
         />
       )}

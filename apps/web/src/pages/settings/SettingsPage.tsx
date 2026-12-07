@@ -17,7 +17,7 @@
  * 함께 지키는 규칙 줄(155 · 156줄)은 다른 탭의 내용이라 그리지 않는다.
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
-import { useBlocker, useSearchParams } from 'react-router';
+import { useBlocker, useLocation, useSearchParams } from 'react-router';
 import type { UserItem } from '@neodb/api-client';
 import { ACCT_KIND, ROLE_NAME } from '@neodb/domain';
 import { useMeData, useToday } from '../../context';
@@ -32,13 +32,13 @@ import { TempPasswordDialog } from './TempPasswordDialog';
 import { StatusBadges, UserPanel } from './UserPanel';
 import { STATUS_CHIPS, STATUS_NAME, decideSelection, filterUsers, sysNames, systemOptions, type StatusChip } from './userRules';
 import { useAllUsers, useListFailure } from './useUsers';
-import { SystemTab } from './system/SystemTab';
+import { SystemTab, type SysDrafts } from './system/SystemTab';
 
 const USERS_TAB: TabDef = { id: 'users', label: '사용자 · 역할' };
 /** 시스템 탭(SC-41, T-P2-405) — settings 권한일 때 */
 const SYS_TAB: TabDef = { id: 'sys', label: '시스템' };
 /** 해시 별칭 — 목업 206줄 HASH_TAB 중 이 작업의 탭 */
-const HASH_ALIAS: Readonly<Record<string, string>> = { user: 'users', auth: 'users' };
+const HASH_ALIAS: Readonly<Record<string, string>> = { user: 'users', auth: 'users', system: 'sys' };
 const DISCARD_BODY = '이 계정에 저장하지 않은 입력이 있습니다. 버리면 되돌릴 수 없습니다.';
 
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -343,12 +343,28 @@ export function SettingsPage() {
   const me = useMeData();
   const today = useToday();
   const [sp] = useSearchParams();
+  const loc = useLocation();
+  // 시스템 탭의 저장 전 편집값(시스템별) — 탭 · 시스템을 바꿨다 돌아와도 남는다(BH-settings-045 · 048 · 052). 이 페이지를 떠나면 버린다
+  const [sysDrafts] = useState<SysDrafts>(() => new Map());
+  useEffect(() => {
+    const onBefore = (e: BeforeUnloadEvent) => {
+      if (!sysDrafts.size) return;
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBefore);
+    return () => window.removeEventListener('beforeunload', onBefore);
+  }, [sysDrafts]);
   // 탭은 권한으로(15-rbac 113줄). 보이는 순서는 목업(시스템 · 사용자 · 역할), 해시가 없을 때 여는 탭은 지금처럼 사용자 · 역할(기관 탭은 뒤 작업)
   const tabs: TabDef[] = [...(canNow(me, 'settings', today) ? [SYS_TAB] : []), ...(canNow(me, 'users', today) ? [USERS_TAB] : [])];
   const byDefault = [...tabs].sort((a, b) => Number(b.id === 'users') - Number(a.id === 'users'));
   const [tab0, setTab] = useHashTab(byDefault.length ? byDefault : [USERS_TAB], HASH_ALIAS);
-  // ?tab=users — 해시가 없을 때 그 탭(목업 207줄)
-  const tab = sp.get('tab') && tabs.some((t) => t.id === sp.get('tab')) ? (sp.get('tab') as string) : tab0;
+  // 해시가 우선(#sys · #system · #users …, 목업 206 ~ 209줄) — 맞는 해시가 없을 때만 ?tab=users(목업 207줄).
+  // 탭 클릭은 해시를 바꾸므로 주소와 활성 탭이 함께 바뀐다(TP2405-03)
+  const h = loc.hash.replace(/^#/, '');
+  const hashTab = Object.prototype.hasOwnProperty.call(HASH_ALIAS, h) ? HASH_ALIAS[h]! : h;
+  const qTab = sp.get('tab');
+  const tab = !tabs.some((t) => t.id === hashTab) && qTab && tabs.some((t) => t.id === qTab) ? qTab : tab0;
   return (
     <>
       <div className="page-header u-nb">
@@ -359,7 +375,7 @@ export function SettingsPage() {
           <TabList scope="st" label="설정" tabs={tabs} current={tab} onSelect={setTab} />
           <TabPanel scope="st" id={tab} className="st-pane">
             {tab === 'users' && <UsersTab vault={vault} />}
-            {tab === 'sys' && <SystemTab />}
+            {tab === 'sys' && <SystemTab drafts={sysDrafts} />}
           </TabPanel>
         </>
       )}

@@ -14,7 +14,7 @@ export interface FakeCatalog {
   areas: Area[];
   maps: Record<string, SystemTypeMap>;
   pageSize: number;
-  /** 요청별 차례 응답 — 키: systems · system · createSystem · updateSystem · areas · createArea · updateArea · typeMap · preview */
+  /** 요청별 차례 응답 — 키: systems · system · createSystem · updateSystem · areas · getArea · createArea · updateArea · typeMap · preview */
   queue: Partial<Record<string, Canned[]>>;
   sent: Array<{ url: string; method: string; body: unknown; headers: Headers }>;
 }
@@ -132,6 +132,12 @@ export function fakeCatalog(me: Me | null, systems: System[], areas: Area[] = []
         }
       }
       m = /^\/api\/v1\/areas\/([^/]+)$/.exec(path);
+      if (m && method === 'GET') {
+        const r = take('getArea');
+        if (r) return r;
+        const a = f.areas.find((x) => x.id === decodeURIComponent(m![1]!));
+        return a ? { status: 200, body: a } : notFound;
+      }
       if (m && method === 'PATCH') {
         const r = take('updateArea');
         if (r) return r;
