@@ -420,5 +420,11 @@
 | F-413 | T-P2-701 리뷰(TP2701-09) | 2026-12-08 | 중간 | packages/rules/src/ddl.ts:471 | 표 · 컬럼 주석에 개행이 있으면 SQL 실제 줄 수가 lineCount보다 많아 미리보기 줄 번호가 어긋날 수 있음 — 물리 줄 단위로 결과 · 줄 수 구성 | [속도] 702 | 열림 |
 | F-414 | T-P2-203b 수정 2 보고 | 2026-12-08 | 중간 | apps/api/src/dict/dict-check.ctx.ts · packages/rules | 신규 코드에서 scope는 비우고 targetSystem만 주면 최종값이 common + 대상 시스템 — 반영 재검사는 막지만 신청 검사는 막지 않을 수 있음(신청 201 → 최종 승인 409). 신청 검사에 같은 규칙 | [속도] P3 | 열림 |
 | F-415 | T-P2-701 수정 2 보고 | 2026-12-08 | 중간 | apps/api/src/catalog/catalog-input.ts:59 · packages/domain | 시스템 스키마 검사(1 ~ 63자 아무 글자)가 DBMS 따옴표 없는 식별자 규칙 · 바이트 상한(Oracle · Tibero 30바이트, PostgreSQL 63바이트, MySQL 64자)과 다름 — 등록은 되나 DDL은 GB-IDENT로 막힘. 등록 검사를 같은 규칙으로 | [속도] P3 | 열림 |
+| F-416 | T-P2-302 보고 | 2026-12-08 | 중간 | apps/api/src/audit/kinds.ts | ACT_KIND에 모델 엑셀 올리기 · 가져오기 · 버리기 · 가져오기 취소를 model 종류로 등록 | [속도] 303 | 열림 |
+| F-417 | T-P2-302 보고 | 2026-12-08 | 중간 | packages/model-doc(AttrInput) | AttrInput에 defaultValue · fkCand, 엔터티 xDiff(logicalAlts · descAlts) 칸 없음 — 엑셀 적용 때 버려짐 | [속도] 403b | 열림 |
+| F-418 | T-P2-302 보고 | 2026-12-08 | 낮음 | packages/rules/src/model-def-check.ts | 길이 칸이 숫자가 아니면 len null(원본 보존 안 됨). 행 상한 100,000은 머리글 행 포함(데이터 99,999) | [속도] P3 | 열림 |
+| F-419 | T-P2-302 보고 | 2026-12-08 | 중간 | apps/api · apps/worker plan-context.ts | plan-context가 api · worker에 두 벌 — 공용 패키지로, 502 투영 뒤 투영 사용 | [속도] P6 | 열림 |
+| F-420 | T-P2-302 보고 | 2026-12-08 | 중간 | apps/collab(403b) | 다른 영역 재생을 갱신 하나씩 적용하면 제곱으로 느림(1000건 97초) — Y.mergeUpdates 뒤 한 번 적용(302는 0.5초로 고침). collab 재생도 확인 | [속도] 403b | 열림 |
+| F-421 | T-P2-302 보고 | 2026-12-08 | 낮음 | apps/api/src/model-imports/apply.ts | 영역째 가져오기 취소는 restore 묶음을 만들지 않아 change_batches.undone_by가 빔(응답 changeBatchId null) | [속도] P3 | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
