@@ -209,7 +209,8 @@ export async function readModelDefXlsx(file: string, o: ReadOptions): Promise<Re
     let rows = 0, cells = 0;
     for (const p of parts) {
       check();
-      const sh: SheetRows = { name: p.name, rows: [] };
+      // valueCells = 원본의 값 있는 셀 수 — 보관하지 않은 셀도 센다(1행이 빈 데이터 시트를 빈 시트로 건너뛰지 않게, TP2302-R2-01)
+      const sh: SheetRows & { valueCells: number } = { name: p.name, rows: [], valueCells: 0 };
       sheets.push(sh);
       // 행은 희소하게(빈칸을 미리 채우지 않음 — TP2302-01). 1행(머리글)은 모두 보관해 촘촘하게(최대 XFD 한 행),
       // 데이터 행은 머리글 이름으로 연결된 열(header-map — 키가 있는 열)만 보관하고 빈칸 없는 희소 배열로(TP2302-R1-01 — 열 개수로 버리지 않음)
@@ -258,6 +259,7 @@ export async function readModelDefXlsx(file: string, o: ReadOptions): Promise<Re
                 // 셀 수는 셀마다 센다 — 행 끝까지 기다리지 않는다(한 행에 수백만 셀)
                 cells += 1;
                 row.filled += 1;
+                sh.valueCells += 1;
                 if (cells > o.limits.cells) throw fail('FILE_TOO_MANY_CELLS', `셀 ${cells} — 상한 ${o.limits.cells}`);
               }
               if (row.n === 1 || keep?.has(c.i)) row.cells.set(c.i, val);

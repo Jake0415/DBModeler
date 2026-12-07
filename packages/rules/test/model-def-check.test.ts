@@ -65,6 +65,19 @@ describe('checkModelDef — 읽기 · 초안', () => {
 });
 
 describe('checkModelDef — 막음 · 경고', () => {
+  it('[RV-R02][TP2302-R2-01] 읽기가 버린 셀만 있는 시트(valueCells > 0, 남은 칸 없음) = HEADER_MISSING 전체 막음 · 값 0 = 건너뜀', () => {
+    const blankHead: SheetRows = { name: 'B', valueCells: 3, rows: [{ n: 2, cells: [] }, { n: 3, cells: [] }] };
+    const empty: SheetRows = { name: '빈', valueCells: 0, rows: [] };
+    const r = checkModelDef([s14(EMP), blankHead, empty]);
+    const miss = r.issues.filter((x) => x.code === 'HEADER_MISSING');
+    expect(miss.map((x) => [x.sheet, x.lv, x.whole])).toEqual([
+      ['B', 'err', true], ['B', 'err', true], ['B', 'err', true], ['B', 'err', true],
+    ]);
+    expect(r.sheets.map((x) => x.sheet)).toEqual(['테이블 설계', 'B']);
+    // valueCells가 없으면(손으로 만든 시트) 지금처럼 남은 칸으로 판단
+    expect(checkModelDef([s14(EMP), { name: 'B', rows: [{ n: 2, cells: [] }] }]).issues.filter((x) => x.code === 'HEADER_MISSING')).toEqual([]);
+  });
+
   it('[RV-R02] 필수 열 없음 = HEADER_MISSING 전체 막음(열마다), 인덱스 시트 = 경고, 건너뛰는 시트는 조용히', () => {
     const r = checkModelDef([
       sheet('ERD', ['그림'], [['x']]),

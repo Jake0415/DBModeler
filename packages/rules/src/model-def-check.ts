@@ -65,6 +65,11 @@ export function makeIssue(code: ModelDefIssueCode, at: { sheet: string; row: num
 export interface SheetRows {
   name: string;
   rows: Array<{ n: number; cells: ReadonlyArray<string | null> }>;
+  /**
+   * 원본 시트의 값 있는 셀 수(TP2302-R2-01) — xlsx 읽기는 머리글로 연결된 열만 보관하므로 rows만으로는 ‘빈 시트’인지 알 수 없다.
+   * 있으면 이 값으로 빈 시트를 가린다(값이 있는데 필수 머리글이 없으면 HEADER_MISSING). 없으면 rows의 남은 칸으로 판단.
+   */
+  valueCells?: number;
 }
 
 /** 시트별 머리글 연결(조각 SheetMapping) */
@@ -149,7 +154,8 @@ function readSheets(sheets: readonly SheetRows[], issues: ModelDefIssue[]): { ro
     const head = sh.rows.find((r) => r.n === 1)?.cells ?? [];
     const hasTableHead = head.some((v) => v != null && tableAlias.has(normalizeHeader(String(v))));
     if ((MODEL_DEF_SKIP_SHEETS as readonly string[]).includes(sh.name) && !hasTableHead) continue;
-    if (!sh.rows.some((r) => nonEmpty(r.cells))) continue;
+    const hasValue = sh.valueCells != null ? sh.valueCells > 0 : sh.rows.some((r) => nonEmpty(r.cells));
+    if (!hasValue) continue;
     if (sh.name === MODEL_DEF_INDEX_SHEET) {
       issues.push(makeIssue('SHEET_INDEX_SKIPPED', { sheet: sh.name, row: 1 }, ''));
       continue;

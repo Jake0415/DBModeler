@@ -154,6 +154,29 @@ describe('[TP2302-01] 열 주소 · 셀 폭탄 — 배열에 쓰기 전에 막�
     expect(chk.draft.tables[0]!.columns[0]).toMatchObject({ phys: 'C1', t: 'VARCHAR2' });
   });
 
+  it('[RV-R02][TP2302-R2-01] 1행이 비고 2행부터 값이 있는 시트 + 정상 시트 = HEADER_MISSING으로 파일 전체 막음(빈 시트로 건너뛰지 않음)', async () => {
+    const wb = new ExcelJS.Workbook();
+    const ok = wb.addWorksheet('테이블 설계');
+    ok.addRow(['테이블 물리명', '컬럼 물리명', '컬럼 논리명', '컬럼 타입']);
+    ok.addRow(['T_A', 'C1', '하나', 'VARCHAR2']);
+    const nohead = wb.addWorksheet('B');
+    nohead.getCell('A2').value = 'T_B';
+    nohead.getCell('B2').value = 'C2';
+    nohead.getCell('C3').value = '둘';
+    wb.addWorksheet('빈'); // 값 0 — 건너뜀
+    const f = file();
+    await wb.xlsx.writeFile(f);
+    const r = await readModelDefXlsx(f, { limits: BIG });
+    expect(r.sheets.map((x) => [x.name, x.valueCells])).toEqual([['테이블 설계', 8], ['B', 3], ['빈', 0]]);
+    const { checkModelDef } = await import('@neodb/rules');
+    const chk = checkModelDef(r.sheets);
+    const miss = chk.issues.filter((x) => x.code === 'HEADER_MISSING');
+    expect(miss.length).toBeGreaterThan(0);
+    expect(miss.every((x) => x.sheet === 'B' && x.whole && x.lv === 'err')).toBe(true);
+    expect(chk.issues.some((x) => x.sheet === '빈')).toBe(false);
+    expect(chk.sheets.map((x) => x.sheet)).toEqual(['테이블 설계', 'B']);
+  });
+
   it('[RV-R02] 한 행에 셀이 상한을 넘으면 행 끝까지 가지 않고 FILE_TOO_MANY_CELLS', async () => {
     const cells = Array.from({ length: 50 }, (_, i) => `<c r="${String.fromCharCode(65 + (i % 26))}${i < 26 ? '' : 'A'}1" t="inlineStr"><is><t>v</t></is></c>`).join('');
     expect(await code(readModelDefXlsx(rawBook(`<row r="1">${cells}</row>`), { limits: { ...BIG, cells: 10 } }))).toBe('FILE_TOO_MANY_CELLS');
