@@ -271,6 +271,14 @@ describe('[T-P1-18] Dockerfile 정적 검사(I-04) — 다이제스트 고정 ·
     expect(text).toMatch(/--omit=dev/);
   });
 
+  it('[T-P2-010] api.Dockerfile 실행 단계가 공통표준 시드 판 파일(packages/db/seed-data)을 /app/packages/db/seed-data/로 복사한다', () => {
+    const text = read('infra/docker/api.Dockerfile');
+    const runtime = text.slice(text.search(/^FROM\s+base\s+AS\s+runtime\s*$/m));
+    expect(runtime.startsWith('FROM base AS runtime')).toBe(true);
+    // 운영 db:seed(packages/db/dist/scripts/seed.js)는 ../../seed-data/ 를 읽는다 → /app/packages/db/seed-data/
+    expect(runtime).toMatch(/^COPY\s+packages\/db\/seed-data\/\s+\/app\/packages\/db\/seed-data\/\s*$/m);
+  });
+
   it('[T-P1-18] postgres.Dockerfile — 개발 compose와 같은 postgres:18.7 다이제스트 · USER 999:999 · OCI 라벨 7개', () => {
     const text = read('infra/docker/postgres.Dockerfile');
     expect(checkDockerfile(text, { user: '999:999' })).toEqual([]);

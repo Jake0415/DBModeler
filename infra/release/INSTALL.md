@@ -109,3 +109,6 @@ sudo NEODB_SIGN_PUBKEY=/etc/neodb/release-pub.pem NEODB_REQUIRE_SIGNATURE=1 sh n
 ## 6. 아직 없는 것 (이 묶음 판)
 - 이미지 `neodb/erd-collab` · `neodb/job-worker`(렌더러 Chromium · 한글 글꼴 포함) · `neodb/backup` — `docs/RELEASE.md` 목록에 ‘없음 — 해당 작업 뒤’.
 - 첫 관리자 발급(`neodb.sh admin-bootstrap`) · 백업 설정 · 업그레이드 · 되돌리기.
+
+## 7. 이미 C 로캘로 만든 DB 클러스터 (T-P2-010)
+이 판부터 운영 DB는 `--encoding=UTF8 --lc-collate=C --lc-ctype=C.utf8`로 만든다(`infra/compose.prod.yml` POSTGRES_INITDB_ARGS — 정렬은 C 그대로, 문자 분류만 유니코드). 이전 판(`--locale=C`)으로 이미 만든 클러스터는 initdb 인자가 다시 적용되지 않아 LC_CTYPE가 C로 남고, pg_trgm이 한글 trigram을 뽑지 않아(`SELECT show_trgm('고객번')` = `{}`) 사전 한글 · 초성 검색이 색인을 쓰지 못한다. 확인: `SELECT datcollate, datctype FROM pg_database WHERE datname = 'neodb'` — `C` · `C.utf8`이어야 한다. `datctype = C`이면 둘 중 하나로 고친다. ① 백업(`pg_dump`) 뒤 DB 볼륨을 지우고 클러스터를 다시 만든 다음 복원한다. ② 클러스터는 두고 새 DB를 만든다: `CREATE DATABASE neodb_new LC_COLLATE 'C' LC_CTYPE 'C.utf8' ENCODING 'UTF8' TEMPLATE template0` → `pg_dump neodb | psql neodb_new` → 서비스를 멈추고 이름을 바꾼다(`ALTER DATABASE neodb RENAME TO neodb_old; ALTER DATABASE neodb_new RENAME TO neodb`). 어느 쪽이든 복원 뒤 trigram 색인을 다시 만든다(`REINDEX DATABASE neodb`).
