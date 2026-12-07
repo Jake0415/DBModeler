@@ -102,6 +102,11 @@
 | T-P1-17 | **DB 역할 · 설정**(인프라 03 §14 I-03) — `infra/postgres/postgresql.conf` · 초기화 SQL(역할 4개 · 권한 · pg_trgm). 앱 계정 `neodb_app`은 `audit`에 INSERT · SELECT만, 마이그레이션은 소유 계정으로. 개발 compose · `worktree-env.ps1` · `.env.example`도 같은 역할로(개발에서도 권한 분리가 시험되게) | 계약(infra) | L2 | T-P1-03b |
 | T-P1-18 | **운영 compose · 이미지**(I-01 · I-04) — `infra/compose.prod.yml`(서비스 · 네트워크 3개 · 자원 제한 · 비루트 · 읽기 전용 루트 · 상태 확인) · Dockerfile(api부터, `node:26.14-<배포판>@sha256`, OCI 라벨 · SBOM). collab · web · worker는 그 앱이 생기는 작업에서 같은 틀로 추가 | 계약(infra) | L3 — 망 분리 · 자원 | T-P1-17 |
 | T-P1-19 | **nginx**(I-02) — `infra/nginx/nginx.conf`(TLS · 정적 · /api · SSE · /collab WS · 업로드 크기 · 속도 제한(로그인 IP별) · 보안 헤더 · 요청 ID) · api의 신뢰 프록시를 nginx 주소만으로(`trustProxy` 설정값 — 백엔드 검토 중간) | 계약(infra) | L2 | T-P1-18 · 14 |
+| T-P1-21 | **[G6 보강 2026-12-07]** 로그인 화면 동작 E2E 보강(BH-login 35행) — P1 끝 관문 trace:check 실패 행 | QA | L2 | T-P1-11 · 16 |
+| T-P1-22 | **[G6 보강 2026-12-07]** 오류 · 안내 화면 동작 E2E 보강(BH-error 15행 · SC-57) — P1 끝 관문 trace:check 실패 행 | QA | L2 | T-P1-11 · 16 |
+| T-P1-23 | **[G6 보강 2026-12-07]** 앱 셸 · 공통 UI 규칙 E2E 보강(UIR 9 · SC-00 · PN-50/54 · MO-53 · DG-R05 · RP-R04) — P1 끝 관문 trace:check 실패 행 | QA | L2 | T-P1-11 · 16 |
+| T-P1-24 | **[G6 보강 2026-12-07]** 홈 · 마이페이지 · 설정 · 감사 로그 E2E 보강(SC-42/51/55/58) · seed.spec 관문 처리 — P1 끝 관문 trace:check 실패 행 | QA | L2 | T-P1-11 · 16 |
+| T-P1-25 | **[G6 보강 2026-12-07]** 권한 E2E 보강(R-04 · R-15) — P1 끝 관문 trace:check 실패 행 | 권한 감사 | L2 | T-P1-11 · 16 |
 
 끝나는 기준: 계정별 로그인 기대(시험 계획 §4 — 14개) · 메뉴 · 403이 목업과 같다 · 제출 고정이 동시 편집에서 깨지지 않는다 · 오프라인 설치와 복원이 된다 · 운영 compose 한 번에 모든 서비스 `/readyz` · `neodb_app`으로 감사 UPDATE/DELETE 거부 · nginx 경유 SSE · WS · 로그인 속도 제한 동작(인프라 03 §14 I-01 ~ 03) · CI에서 Playwright 결과가 생긴다 · 관문 G6(P1) 통과.
 
