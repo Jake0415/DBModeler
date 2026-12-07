@@ -295,7 +295,7 @@
 | F-288 | T-P2-101 리뷰 | 2026-12-07 | 중간 | packages/db/test/dict-seed.test.ts:85 | 목업 원본 재변환 결과 = 커밋된 seed JSON 비교 시험 없음 · C-S041/11103 중복 의미 첫 값만 적재 예외 기록 | P2 102 | 열림 |
 | F-289 | T-P2-101 리뷰 | 2026-12-07 | 중간 | packages/db/src/dict-seed.ts:284 | 판 커밋 뒤 GIN 정리 · ANALYZE 실패 시 같은 해시 재실행이 후처리도 건너뜀 | P2 102 | 열림 |
 | F-290 | T-P2-402 재리뷰 3 | 2026-12-07 | 중간 | packages/model-doc/src/fkplan.ts:61 | 이미 PK인 속성 use 행에 row.pk=true면 적용이 ord · nn을 안 쓰는데도 그 칸 변경으로 stale — 실제 PK 승격일 때만 ord, 승격 또는 nn 명시일 때만 nn 비교 | P2 403 | 열림 |
-| F-291 | 조정자 G4(T-P2-402 병합) | 2026-12-07 | 낮음 | scripts/test/scan-images.test.ts | 전체 vitest 병렬 부하에서 TP118B-07 · TP118B-03 시험이 기본 5초 시간 제한을 넘김(단독 16/16 통과) — 시험별 timeout 늘리기 | P2 계약 묶음 끝 | 열림 |
+| F-291 | 조정자 G4(T-P2-402 병합) | 2026-12-07 | 중간 | scripts/test/scan-images.test.ts | 전체 vitest 병렬 부하에서 TP118B-07 · TP118B-03 시험이 기본 5초 시간 제한을 넘김(단독도 부하 때 5.8초로 실패 — 2026-12-07 101 · 010 병합 G4) — 시험별 timeout 늘리기 | 다음 도구 작업(시험별 timeout) | 열림 |
 | F-292 | D-030 | 2026-12-07 | 낮음 | docs/arch/01-backend-architecture-v1.md §4.2 · docs/spec/da-feature-spec/23-performance-spike.md §6-1 | 사전 항목 표 search_extra 생성 열 + trigram 색인(D-030)을 설계 · 성능 문서에 반영 | P2 묶음 끝 | 열림 |
 | F-293 | T-P2-010 재리뷰 2 **[속도]** | 2026-12-07 | 치명 | infra/release/INSTALL.md:136 | §7 방법 ①: 표준 볼륨에서 서비스를 다 연 뒤 행 수 비교 · 차이 나면 임시 볼륨 복귀 → 전환 직후 커밋 손실 가능. PostgreSQL만 띄워 확인 뒤 쓰기 서비스 열기. **P6 전까지 §7 운영 사용 금지**(D-031) | P6(F-259와 함께 · G7 체크리스트) | 열림 |
 | F-294 | T-P2-010 재리뷰 2 **[속도]** | 2026-12-07 | 치명 | infra/release/INSTALL.md:148 | §7 방법 ② 전환 후 되돌리기가 서비스 재개 뒤의 새 DB(neodb_bad)를 지워 새 커밋 손실 가능 — 전환 후 DB 보존 · 새 커밋 이관 확인 뒤 정리(D-031) | P6(F-259와 함께 · G7 체크리스트) | 열림 |
