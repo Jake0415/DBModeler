@@ -1,10 +1,12 @@
-import { Controller, Get, Param, Query } from '@nestjs/common';
-import { ApiOkResponse, ApiOperation, ApiParam, ApiQuery } from '@nestjs/swagger';
+import { Body, Controller, Get, HttpCode, Param, Post, Query } from '@nestjs/common';
+import { ApiBody, ApiOkResponse, ApiOperation, ApiParam, ApiQuery } from '@nestjs/swagger';
 import type { Actor } from '@neodb/domain';
 import { Can, CurrentActor } from '../auth/guards.js';
 import { Errors } from '../common/error-meta.js';
 import { ref } from '../openapi/schemas.js';
 import { DictService } from './dict.service.js';
+import { DictCheckService } from './dict-check.service.js';
+import { DICT_CHANGES_OPS as COPS } from './dict-changes-contract.js';
 import { parseItemParams, parseSearchQuery } from './dict.query.js';
 import { DICT_OPS } from './dict-ops.js';
 
@@ -14,7 +16,34 @@ import { DICT_OPS } from './dict-ops.js';
  */
 @Controller('dictionary')
 export class DictionaryController {
-  constructor(private readonly dict: DictService) {}
+  constructor(private readonly dict: DictService, private readonly checks: DictCheckService) {}
+
+  // 신청 미리 검사(T-P2-202b, D-036) — 계약 조각 dict-changes.openapi.json. 읽기만(감사 · 멱등 없음), 200
+  @Can('dict.request')
+  @Errors('FORBIDDEN_STALE_PERMISSION', 'VALIDATION_FORMAT', 'VALIDATION_MALFORMED', 'SERVER_INTERNAL')
+  @ApiOperation({ tags: ['dictionary'], summary: COPS.dictionaryCheckItems.summary, description: COPS.dictionaryCheckItems.description })
+  @ApiBody({ schema: ref('DictCheckRequest') })
+  @ApiOkResponse({ description: '항목마다 검사 결과(요청 순서 그대로)', schema: ref('DictCheckResult') })
+  @HttpCode(200)
+  @Post('check')
+  checkItems(@CurrentActor() me: Actor, @Body() body: unknown) {
+    return this.checks.check(me, body);
+  }
+
+  // 변경 내역(SC-16, T-P2-202b) — dict.view(로그인한 모든 계정)
+  @Can('dict.view')
+  @Errors('VALIDATION_FORMAT', 'SERVER_INTERNAL')
+  @ApiOperation({ tags: ['dictionary'], summary: COPS.dictionaryListChanges.summary, description: COPS.dictionaryListChanges.description })
+  @ApiQuery(COPS.dictionaryListChanges.params.q)
+  @ApiQuery(COPS.dictionaryListChanges.params.act)
+  @ApiQuery(COPS.dictionaryListChanges.params.per)
+  @ApiQuery(COPS.dictionaryListChanges.params.page)
+  @ApiQuery(COPS.dictionaryListChanges.params.limit)
+  @ApiOkResponse({ description: '변경 내역 한 쪽', schema: ref('DictChangePage') })
+  @Get('changes')
+  listChanges(@CurrentActor() me: Actor, @Query() query: Record<string, unknown>) {
+    return this.checks.listChanges(me, query ?? {});
+  }
 
   @Can('dict.view')
   @Errors('VALIDATION_FORMAT', 'VALIDATION_MALFORMED')

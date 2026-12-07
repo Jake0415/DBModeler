@@ -61,6 +61,7 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
       'GET /api/v1/areas/{areaId} areasGet',
       'GET /api/v1/audit/events auditLogListEvents',
       'GET /api/v1/auth/me authGetMe',
+      'GET /api/v1/dictionary/changes dictionaryListChanges',
       'GET /api/v1/dictionary/common-editions dictionaryListCommonEditions',
       'GET /api/v1/dictionary/search dictionarySearchItems',
       'GET /api/v1/dictionary/{kind}/{id} dictionaryGetItem',
@@ -81,6 +82,7 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
       'POST /api/v1/auth/login authLogin',
       'POST /api/v1/auth/logout authLogout',
       'POST /api/v1/auth/password authChangePassword',
+      'POST /api/v1/dictionary/check dictionaryCheckItems',
       'POST /api/v1/systems catalogCreateSystem',
       'POST /api/v1/systems/{code}/areas areasCreate',
       'POST /api/v1/systems/{code}/naming-preview catalogPreviewNaming',
@@ -163,7 +165,7 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
 describe('x-perm 대조 — 가드 메타데이터 ↔ 내보낸 문서(F-113)', () => {
   it('커밋된 apps/api/openapi/openapi.json의 모든 operation x-perm = 가드 메타데이터(값 다름 0 · 문서에 없음 0 · 라우트 없음 0 · 표시 빠짐 0)', () => {
     const file = JSON.parse(readFileSync(OPENAPI_FILE, 'utf8')) as Doc;
-    expect(routes.filter((r) => !r.excluded).length).toBe(36);
+    expect(routes.filter((r) => !r.excluded).length).toBe(38);
     expect(comparePerms(routes, file)).toEqual([]);
   });
 
@@ -177,6 +179,8 @@ describe('x-perm 대조 — 가드 메타데이터 ↔ 내보낸 문서(F-113)',
       'GET /api/v1/audit/events': 'audit.view',
       'GET /api/v1/dictionary/search': 'dict.view',
       'GET /api/v1/dictionary/common-editions': 'dict.view',
+      'GET /api/v1/dictionary/changes': 'dict.view',
+      'POST /api/v1/dictionary/check': 'dict.request',
       'GET /api/v1/dictionary/{kind}/{id}': 'dict.view',
       'GET /api/v1/systems': 'model.view',
       'POST /api/v1/systems': 'settings',
@@ -285,7 +289,7 @@ describe('내보내기 · 계약 검사', () => {
     const dir = mkdtempSync(join(tmpdir(), 'neodb-openapi-'));
     try {
       const file = join(dir, 'sub', 'openapi.json');
-      expect(await writeOpenApiDocument(file)).toBe(36);
+      expect(await writeOpenApiDocument(file)).toBe(38);
       expect(readFileSync(file, 'utf8')).toBe(serializeDocument(built));
     } finally {
       rmSync(dir, { recursive: true, force: true });
