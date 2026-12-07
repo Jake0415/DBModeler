@@ -414,5 +414,8 @@
 | F-407 | T-P2-205b 리뷰(TP2205b-04) | 2026-12-08 | 중간 | apps/web/src/pages/dictionary/request/RequestPanel.tsx:225 | 영문약어명 빈 채로 담기 뒤 설명만 고쳐도 약어명 필수 문구 · aria-invalid가 사라짐 — 그 칸을 고칠 때만 지움 | [속도] P3 | 열림 |
 | F-408 | T-P2-205b 리뷰(TP2205b-05) | 2026-12-08 | 중간 | apps/web/src/pages/dict-history/DictHistoryPage.tsx:144 | 여러 쪽 받은 뒤 신청 상세 갔다 돌아오면 스크롤 위치를 잃음(목록 표준 L-3) | [속도] P3 | 열림 |
 | F-409 | T-P2-203b 수정 1 보고 | 2026-12-08 | 중간 | packages/contracts(미리 검사 계약) · apps/api/src/dict/dict-check.ctx.ts | 미리 검사(/dictionary/check)는 바뀐 칸 정보가 없어 변경 행도 전체 검사 — 신청 검사(바뀐 칸 기준)보다 엄격할 수 있음. 계약에 바뀐 칸을 넣어 맞춤. 분류(class) 변경도 원본을 읽지 않아 전체 검사 | [속도] P3 | 열림 |
+| F-410 | T-P2-701 보고 | 2026-12-08 | 중간 | packages/rules/src/ddl.ts | ALTER는 목업 범위만 — NOT NULL 변경 · PK/UK 변경 · 표 주석 변경 · 새 테이블 FK를 내지 않음(운영 DB와 어긋날 수 있음) | [속도] P6 | 열림 |
+| F-411 | T-P2-701 보고 | 2026-12-08 | 낮음 | packages/rules/src/gate-b.ts | 타입 길이 줄임(CLAMPED · OUT_OF_RANGE)은 게이트 B 점검에 없음(목업에 없음) | [속도] P6 | 열림 |
+| F-412 | T-P2-701 보고 | 2026-12-08 | 중간 | packages/rules/src/ddl.ts · apps/api(702) | ALTER 비교 확정본 타입도 지금 타입 규칙으로 다시 계산 — 그사이 규칙이 바뀌면 변경이 안 보임(§13.7 판 기록으로 702가 판단) | [속도] 702 | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
