@@ -58,8 +58,8 @@ describe('신청 값(after) 모양 — 서버 반영 칸 이름 · 형식(D-039)
       const fromSubmit = serverCheckItem({ ...it, after: it.after as Record<string, unknown> });
       const fromCheck = pre.find((x) => x.key === r.key)!;
       const pick = (o: object) => {
-        // dg = 화면 규칙 전용(서버 칸 없음)
-        const { dg: _dg, ...rest } = o as Record<string, unknown>;
+        // dg = 화면 규칙 전용(서버 칸 없음) · chg(바뀐 칸 목록) · scopeRaw(범위 칸 원문) = 서버 판정 조립 전용(T-P2-203b 수정 1 · 2) — 검사 값 칸은 그대로 같아야 함
+        const { dg: _dg, chg: _chg, scopeRaw: _scopeRaw, ...rest } = o as Record<string, unknown>;
         return rest;
       };
       expect(pick(fromCheck), r.key).toEqual(pick(fromSubmit));
