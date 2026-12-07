@@ -146,11 +146,47 @@ export interface CheckPolicy {
     term: { name: FieldRule; abbr: FieldRule; desc: FieldRule };
     code: { abbr: FieldRule; name: FieldRule; value: FieldRule; valueName: FieldRule };
   };
-  model: { entitySuffix: Array<{ w: string; a: string }>; entitySuffixLvl: RuleLevel };
+  model: {
+    entitySuffix: Array<{ w: string; a: string }>;
+    entitySuffixLvl: RuleLevel;
+    /** 모델 이름 규칙(목업 POLICY_DEFAULT model.entity · attr — 엔터티명 · 테이블명(물리) · 속성명 · 컬럼명(물리)). 없으면 검사하지 않는다(T-P2-602a) */
+    entity?: { name: FieldRule; phys: FieldRule };
+    attr?: { name: FieldRule; phys: FieldRule };
+  };
   naming: { sep: string; composeLvl: RuleLevel; endsWithFormatWordLvl: RuleLevel; splitSuspectLvl: RuleLevel };
+  /** 모델 입력 규칙(M-6) — 없으면 MODEL_INPUT_RULES_DEFAULT(modelInputRulesOf로 읽는다) */
+  modelInput?: ModelInputRules;
+}
+
+/* ---------- 모델 입력 규칙(M-6 — 목업 POLICY_DEFAULT.modelInput 1509줄 · mirNorm 1900줄) ---------- */
+
+/**
+ * 정의 · 설명 판정 등급(rules.modelCheck name 묶음) — defEmpty = 비어 있음(block | warn), defShort = 이름과 같음 · minLen자 미만(block | warn | off).
+ * 16-attribute-edit-grid 89줄 ‘정의 = 모델 검증 대상: 비면 막음 · 이름과 같거나 5자 미만 경고’.
+ */
+export interface ModelInputRules {
+  defEmpty: 'block' | 'warn';
+  defShort: 'block' | 'warn' | 'off';
+  minLen: number;
+}
+/** 기본값 — 목업 MODEL_INPUT_RULES0 · POLICY_DEFAULT(검수 기준 v3)에 이미 있는 값 */
+export const MODEL_INPUT_RULES_DEFAULT: Readonly<ModelInputRules> = Object.freeze({ defEmpty: 'block', defShort: 'warn', minLen: 5 });
+
+/** 정책의 modelInput 정규화(목업 mirNorm) — 모르는 등급 · 양의 정수가 아닌 minLen은 기본값. 정책 · 칸이 없으면 기본값 */
+export function modelInputRulesOf(policy: { modelInput?: Partial<ModelInputRules> | null } | null | undefined): ModelInputRules {
+  const o = (policy?.modelInput && typeof policy.modelInput === 'object' ? policy.modelInput : {}) as Record<string, unknown>;
+  const d = MODEL_INPUT_RULES_DEFAULT;
+  const n = parseInt(String(o.minLen), 10);
+  return {
+    defEmpty: o.defEmpty === 'block' || o.defEmpty === 'warn' ? o.defEmpty : d.defEmpty,
+    defShort: o.defShort === 'block' || o.defShort === 'warn' || o.defShort === 'off' ? o.defShort : d.defShort,
+    minLen: Number.isFinite(n) && n > 0 ? n : d.minLen,
+  };
 }
 
 const RULE = (o: Partial<FieldRule>): FieldRule => ({ lvl: 'block', max: null, min: null, chars: null, special: [], noLeadDigit: false, noDoubleSep: false, noReserved: false, ...o });
+/** 물리명 규칙(목업 PHYS 1497줄) */
+const PHYS = (): FieldRule => RULE({ max: 30, chars: ['upper', 'digit'], special: ['_'], noLeadDigit: true, noDoubleSep: true, noReserved: true });
 
 /**
  * 기본 검수 기준 — 목업 POLICY_DEFAULT(판 3)와 같은 값. 검수 기준 저장 표는 P4(rules.html) — 그때까지 서버 · 화면은 이 값을 쓴다.
@@ -189,8 +225,11 @@ export function defaultCheckPolicy(): CheckPolicy {
         { w: '정보', a: 'I' },
       ],
       entitySuffixLvl: 'warn',
+      entity: { name: RULE({ chars: ['hangul', 'upper', 'lower', 'digit'] }), phys: PHYS() },
+      attr: { name: RULE({ chars: ['hangul', 'upper', 'lower', 'digit'] }), phys: PHYS() },
     },
     naming: { sep: '_', composeLvl: 'block', endsWithFormatWordLvl: 'warn', splitSuspectLvl: 'warn' },
+    modelInput: { ...MODEL_INPUT_RULES_DEFAULT },
   };
 }
 

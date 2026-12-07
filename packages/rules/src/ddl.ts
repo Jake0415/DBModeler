@@ -31,11 +31,11 @@ export interface DdlRelation { id: string; from: string; to: string; kind: strin
 /** model-doc에 아직 없는 칸(공동 편집 후속 — 칸이 생기면 여기서 옮긴다). 없으면 생략 */
 export interface DdlExtra {
   /** 속성 id → 기본값(SQL 식 그대로) · 표준 상태 · 예외 사유 */
-  attrs?: Readonly<Record<string, { def?: string; s?: StdStatus; exReason?: string }>>;
+  attrs?: Readonly<Record<string, { def?: string; s?: StdStatus; exReason?: string; /** 연결한 용어 신청 문서(s = req) — stdJudge 신청 상태 */ reqDoc?: string }>>;
   /** 관계 id → FK 제외 사유 */
   relations?: Readonly<Record<string, { noFk?: string }>>;
   /** 엔터티 id → UK 열 묶음(속성 id 목록마다 UNIQUE 하나) */
-  entities?: Readonly<Record<string, { uks?: ReadonlyArray<readonly string[]> }>>;
+  entities?: Readonly<Record<string, { uks?: ReadonlyArray<readonly string[]>; /** 연결한 엔터티 용어 신청 문서 — stdJudge 엔터티 행 */ reqDoc?: string }>>;
 }
 export interface DdlModel { entities: readonly DdlEntity[]; relations: readonly DdlRelation[]; extra?: DdlExtra }
 
@@ -174,9 +174,9 @@ function orderRenames(list: ReadonlyArray<{ from: string; to: string }>, taken: 
 
 type TypeOut = { t: string | null; why: '' | 'none' | 'nomap' | 'nolen' };
 
-/** FK 판정(목업 fkOf 760줄 — 스냅샷의 fk 짝으로) */
-type FkJudge = { st: 'none' | 'mn' } | { st: 'ex' | 'miss'; why: string } | { st: 'ok'; cols: string[]; pcols: string[]; ca: DdlAttr[] };
-function fkOf(r: DdlRelation, byId: Map<string, DdlEntity>, ex: DdlExtra): FkJudge {
+/** FK 판정(목업 fkOf 760줄 — 스냅샷의 fk 짝으로). ca · pa = 짝지은 자식 · 부모 속성(같은 순서 — modelCheck fkType이 다시 찾지 않고 쓴다) */
+export type FkJudge = { st: 'none' | 'mn' } | { st: 'ex' | 'miss'; why: string } | { st: 'ok'; cols: string[]; pcols: string[]; ca: DdlAttr[]; pa: DdlAttr[] };
+export function fkOf(r: DdlRelation, byId: Map<string, DdlEntity>, ex: DdlExtra): FkJudge {
   const p = byId.get(r.from);
   const c = byId.get(r.to);
   if (!p || !c) return { st: 'none' };
@@ -198,7 +198,7 @@ function fkOf(r: DdlRelation, byId: Map<string, DdlEntity>, ex: DdlExtra): FkJud
         : have ? `부모 PK ${pk.length}개 중 ${have}개만 대응 — 나머지 컬럼 지정 필요` : 'FK 컬럼 이름이 부모 PK와 다름(역할명) — 대응 컬럼 지정 필요';
     return { st: 'miss', why };
   }
-  return { st: 'ok', cols: cc.map((a) => a!.phys), pcols: pk.map((a) => a.phys), ca: cc.map((a) => a!) };
+  return { st: 'ok', cols: cc.map((a) => a!.phys), pcols: pk.map((a) => a.phys), ca: cc.map((a) => a!), pa: pk };
 }
 
 /* ---------- 본체 ---------- */

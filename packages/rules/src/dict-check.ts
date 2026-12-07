@@ -120,7 +120,7 @@ export function ruleProblems(k: RuleKind, f: string, value: unknown, pol: CheckP
  * 모델 이름 규칙(엔터티명 · 테이블명(물리) · 속성명 · 컬럼명(물리) — 목업 entRuleProblems · attrRuleProblems, f = 'n' | 'p').
  * 예약어 판정은 DBMS 4종 표(Tibero = Oracle). 게이트 B · 준수율이 쓴다(T-P2-701).
  */
-export function modelRuleProblems(kind: 'entity' | 'attr', field: 'name' | 'phys', rule: FieldRule | undefined, value: unknown, ver: number, dbms: Dbms): CheckProblem[] {
+export function modelRuleProblems(kind: 'entity' | 'attr', field: 'name' | 'phys', rule: FieldRule | undefined, value: unknown, ver: number, dbms: Dbms | CheckPolicy['dbms']): CheckProblem[] {
   return fieldRuleProblems(kind, field, rule, value, ver, field === 'phys' ? 'p' : 'n', dbms);
 }
 
@@ -269,8 +269,9 @@ export function parseDomName(n: string, types: readonly CheckType[]): { cls: str
 }
 
 const escRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
-const entitySuffixes = (pol: CheckPolicy) => pol.model.entitySuffix.filter((x) => x.w);
-const entitySuffixRe = (pol: CheckPolicy) => new RegExp(`(${entitySuffixes(pol).map((x) => escRe(x.w)).join('|') || '\\uFFFF'})$`, 'u');
+/** 엔터티 분류어 목록 · 끝 맞춤 정규식(목업 entitySuffixes · entitySuffixRe) — 엔터티 용어 검사 · modelCheck entRule이 같이 쓴다 */
+export const entitySuffixes = (pol: CheckPolicy) => pol.model.entitySuffix.filter((x) => x.w);
+export const entitySuffixRe = (pol: CheckPolicy) => new RegExp(`(${entitySuffixes(pol).map((x) => escRe(x.w)).join('|') || '\\uFFFF'})$`, 'u');
 
 /* ---------- checkItem ---------- */
 

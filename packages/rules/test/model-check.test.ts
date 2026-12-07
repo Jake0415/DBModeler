@@ -264,3 +264,28 @@ describe('[M-6] 목업 대조 — 같은 입력 → 같은 items(순서까지)',
     expect(modelCheck(m, { policy: p2, judge: okJudge(m) }).items).toEqual(mockupModelCheck(m, { policy: p2, judge: okJudge(m) }).items);
   });
 });
+
+describe('[ARCH-13.1] model-doc modelInvariants와 같은 답(골든)', async () => {
+  const { modelInvariants } = await import('@neodb/model-doc');
+  const snap = (m: ModelCheckModel) => ({
+    entities: m.entities.filter((e) => !e.del && !e.ref).map((e) => ({
+      id: e.id, name: e.name, phys: e.phys, desc: e.desc, ref: null, imp: null,
+      attrs: e.attrs.filter((a) => !a.del).map((a) => ({ id: a.id, name: a.name, phys: a.phys, type: a.type, len: a.len, scale: a.scale, pk: a.pk, nn: a.nn, dom: null, desc: a.desc, imp: null })),
+    })),
+    relations: [], views: [], memos: [],
+  });
+  const cases: Array<[string, ModelCheckModel]> = [];
+  const m1 = okModel();
+  m1.entities[0]!.attrs.push(A('c3', '고객성명', { phys: 'cust_nm' }), A('c4', '고객별명', { phys: 'Cust_Nm' }));
+  m1.entities.push(E('d1', '고객기본', [A('x1', '번호', { pk: true, nn: true, phys: 'NO' })], { phys: 'tb_cust_m' }), E('d2', '주문내역', [], { phys: 'TB_ORD_D' }));
+  cases.push(['중복 섞임', m1], ['문제 없음', okModel()]);
+  it.each(cases)('[ARCH-13.1] %s — dupCol · dupTable · dupEnt 대상 = model-doc 묶음의 두 번째부터', (_n, m) => {
+    const mine = modelCheck(m, { policy: pol(), judge: okJudge(m) }).items;
+    const ids = (code: string) => mine.filter((x) => x.code === code).map((x) => x.ai ?? x.e);
+    const doc = modelInvariants(snap(m) as never);
+    const later = (code: string) => doc.filter((v) => v.code === code).flatMap((v) => v.ids.slice(1));
+    expect(ids('dupCol')).toEqual(later('attr-phys-dup'));
+    expect(ids('dupTable')).toEqual(later('entity-phys-dup'));
+    expect(ids('dupEnt')).toEqual(later('entity-name-dup'));
+  });
+});
