@@ -6,7 +6,8 @@ import * as Y from 'yjs';
 import { REL_KINDS, TOP } from './schema.js';
 
 export type IssueCode = 'format' | 'missing-field' | 'missing-id' | 'dangling-relation' | 'dangling-fk';
-export interface Issue { code: IssueCode; path: string; message: string }
+/** ref = 참조 손상의 대상(끊어진 끝의 엔터티 id · FK 짝 ‘자식 → 부모’) — 같은 자리라도 대상이 바뀌면 새 손상이다(TP2402-03). */
+export interface Issue { code: IssueCode; path: string; message: string; ref?: string }
 export interface ValidateResult { ok: boolean; issues: Issue[] }
 
 type YMap = Y.Map<unknown>;
@@ -26,8 +27,10 @@ const MSG: Record<IssueCode, string> = {
 
 class Collector {
   readonly issues: Issue[] = [];
-  add(code: IssueCode, path: string, detail?: string): void {
-    this.issues.push({ code, path, message: detail ? `${MSG[code]} — ${detail}` : MSG[code] });
+  add(code: IssueCode, path: string, detail?: string, ref?: string): void {
+    const issue: Issue = { code, path, message: detail ? `${MSG[code]} — ${detail}` : MSG[code] };
+    if (ref !== undefined) issue.ref = ref;
+    this.issues.push(issue);
   }
   /** 있으면 형식 확인, 없으면(undefined) 통과 */
   opt(m: YMap, key: string, ok: (v: unknown) => boolean, path: string): void {
@@ -139,13 +142,13 @@ export function checkStructure(doc: Y.Doc): Issue[] {
       for (const [side, id] of ends) {
         if (!isStr(id)) { endsOk = false; continue; }
         const e = ents.get(id);
-        if (!e || !e.live) { endsOk = false; c.add('dangling-relation', `${p}.${side}`, e ? `${id}는 지운 엔터티` : `${id} 없음`); }
+        if (!e || !e.live) { endsOk = false; c.add('dangling-relation', `${p}.${side}`, e ? `${id}는 지운 엔터티` : `${id} 없음`, `${e ? 'del' : 'none'}:${id}`); }
       }
       if (!endsOk || !(fk instanceof Y.Map)) continue;
       const childAttrs = ents.get(to as string)!.attrs, parentAttrs = ents.get(from as string)!.attrs;
       for (const [child, parent] of sorted(fk)) {
         if (!isStr(parent)) c.add('format', `${p}.fk.${child}`);
-        else if (!childAttrs.has(child) || !parentAttrs.has(parent)) c.add('dangling-fk', `${p}.fk.${child}`, `${child} → ${parent}`);
+        else if (!childAttrs.has(child) || !parentAttrs.has(parent)) c.add('dangling-fk', `${p}.fk.${child}`, `${child} → ${parent}`, `${child}→${parent}`);
       }
     }
   }
@@ -175,17 +178,22 @@ export function checkStructure(doc: Y.Doc): Issue[] {
   return c.issues;
 }
 
-const key = (i: Issue) => `${i.code}|${i.path}`;
+const key = (i: Issue) => `${i.code}|${i.path}|${i.ref ?? ''}`;
 
 /**
  * 갱신 하나를 문서 사본에 적용해 보고, 그 갱신이 **새로 만든** 손상만 돌려준다(이미 있던 손상 때문에 문서가 잠기지 않게).
  * 원래 문서는 바꾸지 않는다. ok면 collab이 원래 문서에 적용 · 브로드캐스트한다.
  */
 export function validateUpdate(doc: Y.Doc, update: Uint8Array): ValidateResult {
-  const before = new Set(checkStructure(doc).map(key));
+  // 원본에서 getMap을 부르면 최상위 공유 타입이 생기거나 구체화된다 — 기준 검사도 분리된 사본에서 한다(TP2402-02).
+  const state = Y.encodeStateAsUpdate(doc);
+  const base = new Y.Doc();
+  Y.applyUpdate(base, state);
+  const before = new Set(checkStructure(base).map(key));
+  base.destroy();
   const trial = new Y.Doc();
   try {
-    Y.applyUpdate(trial, Y.encodeStateAsUpdate(doc));
+    Y.applyUpdate(trial, state);
     Y.applyUpdate(trial, update);
   } catch (e) {
     return { ok: false, issues: [{ code: 'format', path: '', message: `${MSG.format} — 갱신을 읽을 수 없습니다(${(e as Error).message})` }] };

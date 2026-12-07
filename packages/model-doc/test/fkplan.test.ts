@@ -4,7 +4,7 @@ import * as Y from 'yjs';
 import { addAttr, addEntity, addRelation, applyFkPlan, checkFkPlan, toSnapshot, transactAtomic, type FkPlan } from '../src/index.js';
 import { countUpdates, sample } from './fixtures.js';
 
-const custKey = { attr: 'a-cust-no', expect: { name: '고객번호', phys: 'CUST_NO', type: 'V', len: 20, scale: null } };
+const custKey = { attr: 'a-cust-no', expect: { name: '고객번호', phys: 'CUST_NO', type: 'V', len: 20, scale: null, pk: true, dom: 'd-no' } };
 const newRel = { id: 'r-new', from: 'e-cust', to: 'e-ord', kind: 'nonid' as const, name: '주문함' };
 
 const attrOf = (doc: Y.Doc, e: string, a: string) => toSnapshot(doc).entities.find((x) => x.id === e)?.attrs.find((x) => x.id === a);
@@ -12,7 +12,7 @@ const attrOf = (doc: Y.Doc, e: string, a: string) => toSnapshot(doc).entities.fi
 describe('해소 계획 적용', () => {
   it('[LG-R07] 기존 속성을 FK로 사용: 관계 + FK 짝 + 타입 · 길이 · 도메인 맞춤을 update 이벤트 한 번에 적용한다', () => {
     const { doc } = sample();
-    const plan: FkPlan = { relations: [newRel], rows: [{ relation: 'r-new', parent: custKey, choice: 'use', use: { attr: 'a-ord-cust', expect: { name: '고객번호', phys: 'CUST_NO' } }, nn: true }] };
+    const plan: FkPlan = { relations: [newRel], rows: [{ relation: 'r-new', parent: custKey, choice: 'use', use: { attr: 'a-ord-cust', expect: { name: '고객번호', phys: 'CUST_NO', type: 'V', len: 10, scale: null, pk: false, dom: null, nn: false } }, nn: true }] };
     let res: ReturnType<typeof applyFkPlan> | undefined;
     expect(countUpdates(doc, () => { res = applyFkPlan(doc, plan); })).toBe(1);
     expect(res).toMatchObject({ ok: true, relations: ['r-new'], used: ['a-ord-cust'], made: [] });
@@ -94,7 +94,7 @@ describe('해소 계획 — 문서와 맞지 않으면 적용하지 않음(동�
         { relation: 'r-new', parent: { attr: 'a-ord-no' }, choice: 'auto', make: { id: 'a-ord-no', name: 'Q', phys: 'Q' } },
       ],
     });
-    expect(issues.map((i) => `${i.row}:${i.code}`)).toEqual(['0:gone', '1:gone', '3:clash', '4:format', '5:gone', '5:exists']);
+    expect(issues.map((i) => `${i.row}:${i.code}`)).toEqual(['0:gone', '1:gone', '3:format', '3:clash', '4:format', '5:gone', '5:exists']);
   });
 });
 

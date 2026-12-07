@@ -7,7 +7,21 @@ import { isLive } from './snapshot.js';
 import type { RelationInput } from './schema.js';
 
 /** 미리보기 당시 값 — 적용 직전 문서와 다르면 ‘stale’(재검토). 준 칸만 비교한다. */
-export interface AttrExpect { name?: string; phys?: string; type?: string | null; len?: number | null; scale?: number | null; pk?: boolean }
+export interface AttrExpect {
+  name?: string; phys?: string; type?: string | null; len?: number | null; scale?: number | null; pk?: boolean;
+  dom?: string | null; nn?: boolean; ord?: number;
+}
+
+/** 지금 문서의 속성 상태 — 미리보기 때 계획의 expect로 담는다(TP2402-04). 없거나 지운 속성이면 undefined. */
+export function attrExpect(doc: Y.Doc, entity: string, attr: string): Required<AttrExpect> | undefined {
+  const a = attrsOf(doc, entity)?.get(attr);
+  if (!a || !isLive(a)) return undefined;
+  return {
+    name: String(a.get('name') ?? ''), phys: String(a.get('phys') ?? ''),
+    type: (a.get('type') ?? null) as string | null, len: (a.get('len') ?? null) as number | null, scale: (a.get('scale') ?? null) as number | null,
+    pk: a.get('pk') === true, dom: (a.get('dom') ?? null) as string | null, nn: a.get('nn') === true, ord: a.get('ord') as number,
+  };
+}
 
 export interface FkPlanRow {
   /** 키가 지나가는 관계(계획이 새로 만드는 관계 또는 문서의 관계 — 식별 관계로 이어지는 행) */
@@ -29,13 +43,18 @@ export interface FkPlan {
   rows: FkPlanRow[];
 }
 
-export type PlanIssueCode = 'gone' | 'stale' | 'clash' | 'taken' | 'exists' | 'format';
+/** key = 키 규칙 위반(비식별 관계가 자식 PK를 FK로 씀 · PK 묶음에 넣음 · 기존 PK의 필수를 끔 — 목업 fkPlan 864 ~ 865) */
+export type PlanIssueCode = 'gone' | 'stale' | 'clash' | 'taken' | 'exists' | 'format' | 'key';
 export interface PlanIssue { row: number | null; code: PlanIssueCode; path: string; message: string }
 export type ApplyResult = { ok: true; relations: string[]; used: string[]; made: string[] } | { ok: false; issues: PlanIssue[] };
 
 const norm = (v: unknown) => String(v ?? '').trim().toLowerCase();
 const physKey = (v: unknown) => { const n = norm(v); return n === '' || n === '—' ? null : n; };
-const EXPECT_KEYS = ['name', 'phys', 'type', 'len', 'scale', 'pk'] as const;
+const EXPECT_KEYS = ['name', 'phys', 'type', 'len', 'scale', 'pk', 'dom', 'nn', 'ord'] as const;
+/** 적용이 읽거나 바꾸는 칸 — 계획의 expect에 반드시 담는다(TP2402-04). 부모 키: 이름 · 타입 · 도메인을 복사, 사용할 속성: 타입 · 도메인 · 필수를 덮어씀. */
+const PARENT_NEED = ['name', 'phys', 'type', 'len', 'scale', 'pk', 'dom'] as const;
+const USE_NEED = ['name', 'phys', 'type', 'len', 'scale', 'pk', 'dom', 'nn'] as const;
+type ExpectKey = (typeof EXPECT_KEYS)[number];
 
 function liveAttrs(doc: Y.Doc, entity: string): Map<string, YMap> {
   const out = new Map<string, YMap>();
@@ -43,10 +62,12 @@ function liveAttrs(doc: Y.Doc, entity: string): Map<string, YMap> {
   return out;
 }
 
+const cur = (a: YMap, k: ExpectKey) => (k === 'pk' || k === 'nn' ? a.get(k) === true : a.get(k) ?? null);
 function differs(a: YMap, expect: AttrExpect | undefined): string[] {
   if (!expect) return [];
-  return EXPECT_KEYS.filter((k) => expect[k] !== undefined && (a.get(k) ?? null) !== expect[k]);
+  return EXPECT_KEYS.filter((k) => expect[k] !== undefined && cur(a, k) !== expect[k]);
 }
+const missing = (expect: AttrExpect | undefined, need: readonly ExpectKey[]) => need.filter((k) => !expect || expect[k] === undefined);
 
 /** 계획이 지금 문서와 맞는지 — 빈 배열이면 적용할 수 있다. 문서는 바꾸지 않는다. */
 export function checkFkPlan(doc: Y.Doc, plan: FkPlan): PlanIssue[] {
@@ -54,8 +75,8 @@ export function checkFkPlan(doc: Y.Doc, plan: FkPlan): PlanIssue[] {
   const add = (row: number | null, code: PlanIssueCode, path: string, message: string) => issues.push({ row, code, path, message });
   const ents = entitiesMap(doc);
   const liveEnt = (id: string) => isLive(ents.get(id));
-  const rels = new Map<string, { from: string; to: string }>();
-  relationsMap(doc).forEach((r, id) => { if (isLive(r)) rels.set(id, { from: String(r.get('from')), to: String(r.get('to')) }); });
+  const rels = new Map<string, { from: string; to: string; kind: unknown }>();
+  relationsMap(doc).forEach((r, id) => { if (isLive(r)) rels.set(id, { from: String(r.get('from')), to: String(r.get('to')), kind: r.get('kind') }); });
   // 이미 어떤 살아 있는 관계의 FK인 자식 속성(한 컬럼은 관계 하나의 FK만)
   const taken = new Set<string>();
   relationsMap(doc).forEach((r) => {
@@ -63,10 +84,14 @@ export function checkFkPlan(doc: Y.Doc, plan: FkPlan): PlanIssue[] {
     if (isLive(r) && fk instanceof Y.Map) (fk as Y.Map<unknown>).forEach((_p, child) => taken.add(`${String(r.get('to'))}|${child}`));
   });
 
+  const planned = new Set<string>();
   (plan.relations ?? []).forEach((r, i) => {
+    const first = !planned.has(r.id);
     if (relationsMap(doc).has(r.id)) add(null, 'exists', `relations[${i}].id`, `관계 ${r.id}가 이미 있습니다`);
+    else if (!first) add(null, 'exists', `relations[${i}].id`, `관계 ${r.id}가 이 계획에 두 번 있습니다`);
+    planned.add(r.id);
     for (const side of ['from', 'to'] as const) if (!liveEnt(r[side])) add(null, 'gone', `relations[${i}].${side}`, `엔터티 ${r[side]}가 없거나 지워졌습니다`);
-    rels.set(r.id, { from: r.from, to: r.to });
+    if (first) rels.set(r.id, { from: r.from, to: r.to, kind: r.kind });
   });
 
   const made = new Map<string, { entity: string; name: string; phys: string | null }>();
@@ -78,15 +103,28 @@ export function checkFkPlan(doc: Y.Doc, plan: FkPlan): PlanIssue[] {
     const parentAttrs = liveAttrs(doc, rel.from), childAttrs = liveAttrs(doc, rel.to);
     const pa = parentAttrs.get(row.parent.attr), pm = made.get(row.parent.attr);
     if (!pa && !(pm && pm.entity === rel.from)) add(i, 'gone', 'parent', `부모 키 ${row.parent.attr}가 ${rel.from}에 없습니다`);
-    else if (pa) { const d = differs(pa, row.parent.expect); if (d.length) add(i, 'stale', 'parent', `부모 키가 그사이 바뀌었습니다(${d.join(' · ')})`); }
+    else if (pa) {
+      const need = missing(row.parent.expect, PARENT_NEED);
+      if (need.length) add(i, 'format', 'parent', `부모 키의 미리보기 상태가 없습니다(${need.join(' · ')})`);
+      const d = differs(pa, row.parent.expect); if (d.length) add(i, 'stale', 'parent', `부모 키가 그사이 바뀌었습니다(${d.join(' · ')})`);
+    }
+    // 식별 관계(재귀 제외)만 자식 PK 묶음에 들어간다(목업 idr = k === 'id' && !self)
+    const idr = rel.kind === 'id' && rel.from !== rel.to;
+    if (row.pk && !idr) add(i, 'key', 'pk', '비식별 관계(또는 재귀 관계)의 FK는 PK 묶음에 넣을 수 없습니다');
 
     if (row.choice === 'use') {
       const u = row.use;
       if (!u) { add(i, 'format', 'use', 'use 행에 사용할 속성이 없습니다'); return; }
       const x = childAttrs.get(u.attr);
       if (!x) { add(i, 'gone', 'use', `사용할 속성 ${u.attr}가 ${rel.to}에 없거나 지워졌습니다`); return; }
+      const need = missing(u.expect, row.pk ? [...USE_NEED, 'ord'] : USE_NEED);
+      if (need.length) add(i, 'format', 'use', `사용할 속성의 미리보기 상태가 없습니다(${need.join(' · ')})`);
       const d = differs(x, u.expect);
       if (d.length) add(i, 'stale', 'use', `사용할 속성이 그사이 바뀌었습니다(${d.join(' · ')})`);
+      if (x.get('pk') === true) {
+        if (!idr) add(i, 'key', 'use', `${rel.to}의 식별자(PK)입니다 — 비식별 관계의 FK로 쓸 수 없습니다`);
+        else if (row.nn === false) add(i, 'key', 'nn', '식별자(PK)의 필수 여부를 끌 수 없습니다');
+      }
       const k = `${rel.to}|${u.attr}`;
       if (taken.has(k) || used.has(k)) add(i, 'taken', 'use', '이미 다른 관계(또는 이 계획의 다른 행)의 FK입니다 — 한 컬럼은 관계 하나의 FK만 됩니다');
       used.add(k);

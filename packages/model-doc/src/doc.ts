@@ -29,6 +29,11 @@ export function createDoc(meta: DocMeta): Y.Doc {
   return doc;
 }
 
+/** 안정 id는 한 번만 — 같은 id로 다시 더하면 기존 항목(속성 · del 표식)을 덮어쓰므로 거부한다(TP2402-01 · §13.1). */
+function fresh(m: { has(id: string): boolean }, id: string, what: string): void {
+  if (m.has(id)) throw new Error(`${what} id ${id}가 이미 있습니다`);
+}
+
 function put(m: YMap, fields: Record<string, unknown>): YMap {
   for (const [k, v] of Object.entries(fields)) if (v !== undefined) m.set(k, v);
   return m;
@@ -61,6 +66,10 @@ export function makeAttr(input: AttrInput, ord: number): [string, YMap] {
 
 export function addEntity(doc: Y.Doc, input: EntityInput): string {
   const id = input.id ?? newId();
+  fresh(entitiesMap(doc), id, '엔터티');
+  const made = (input.attrs ?? []).map((a, i) => makeAttr(a, a.ord ?? i + 1));
+  const seen = new Set<string>();
+  for (const [aid] of made) { if (seen.has(aid)) throw new Error(`속성 id ${aid}가 겹칩니다`); seen.add(aid); }
   doc.transact(() => {
     const attrs = new Y.Map<YMap>();
     const e = put(new Y.Map<unknown>(), {
@@ -68,10 +77,7 @@ export function addEntity(doc: Y.Doc, input: EntityInput): string {
     });
     e.set('attrs', attrs);
     entitiesMap(doc).set(id, e);
-    (input.attrs ?? []).forEach((a, i) => {
-      const [aid, m] = makeAttr(a, a.ord ?? i + 1);
-      attrs.set(aid, m);
-    });
+    for (const [aid, m] of made) attrs.set(aid, m);
   });
   return id;
 }
@@ -81,12 +87,14 @@ export function addAttr(doc: Y.Doc, entityId: string, input: AttrInput): string 
   const attrs = attrsOf(doc, entityId);
   if (!attrs) throw new Error(`엔터티 ${entityId}가 없습니다`);
   const [id, m] = makeAttr(input, input.ord ?? lastOrd(attrs) + 1);
+  fresh(attrs, id, '속성');
   doc.transact(() => { attrs.set(id, m); });
   return id;
 }
 
 export function addRelation(doc: Y.Doc, input: RelationInput): string {
   const id = input.id ?? newId();
+  fresh(relationsMap(doc), id, '관계');
   doc.transact(() => {
     const fk = new Y.Map<string>();
     for (const p of input.fk ?? []) fk.set(p.child, p.parent);
@@ -103,6 +111,7 @@ export function addRelation(doc: Y.Doc, input: RelationInput): string {
 
 export function addView(doc: Y.Doc, input: ViewInput): string {
   const id = input.id ?? newId();
+  fresh(viewsMap(doc), id, '보기');
   doc.transact(() => {
     const pos = new Y.Map<{ x: number; y: number }>();
     for (const p of input.pos ?? []) pos.set(p.entity, { x: p.x, y: p.y });
@@ -115,6 +124,7 @@ export function addView(doc: Y.Doc, input: ViewInput): string {
 
 export function addMemo(doc: Y.Doc, input: MemoInput): string {
   const id = input.id ?? newId();
+  fresh(memosMap(doc), id, '메모');
   doc.transact(() => {
     memosMap(doc).set(id, put(new Y.Map<unknown>(), {
       id, text: input.text, view: input.view ?? null, x: input.x ?? 0, y: input.y ?? 0, imp: input.imp ?? null, del: input.del,
