@@ -310,10 +310,13 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
   const needDup = rows.some((r) => (probs[r.key] ?? []).some(isDupWarn));
   const [warn, setWarn] = useState<{ kind: 'block' | 'warn'; lines: Array<readonly [string, string[]]> } | null>(null);
   const warnShown = useRef('');
+  // 초기화 기준 = 바구니 행 내용 서명(requestSig와 같은 직렬화, 바구니 ID · 신청 사유 제외 — 행 사유는 행에 들어 있다).
+  // 첫 누름이 바구니 ID만 저장하며 바구니를 다시 읽어 items 참조가 바뀌어도 같은 누름이 세운 경고 · 확인 상태를 지우지 않는다(R4-01 · BH-dictionary-195)
+  const rowsSig = useMemo(() => requestSig({ items: b.items, reason: '', dupWhy: '' }), [b.items]);
   useEffect(() => {
     setWarn(null);
     warnShown.current = '';
-  }, [b.items]);
+  }, [rowsSig]);
 
   // 신청
   const block = basketBlock(rows) ?? checkReason(b.reason) ?? (needDup && !b.dupWhy.trim() ? '신청 사유·중복 사유를 입력해야 올릴 수 있습니다' : null);
