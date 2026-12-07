@@ -186,14 +186,14 @@ describe('[TP2202-01] 목록 커서 — DB 마이크로초 시각 보존', () =>
   });
 });
 
-describe('[T-P2-203] 포트 바인딩(201b 전)', () => {
-  it('[ARCH-13.4] 반영 포트는 apply.service(T-P2-203 — 임시 구현 삭제) · 신청 검사 포트(D-036)는 막음 없음', async () => {
+describe('[T-P2-203] 포트 바인딩', () => {
+  it('[ARCH-13.4] 반영 포트는 apply.service(T-P2-203 — 임시 구현 삭제) · 신청 검사 포트(D-036)는 rules checkItem(RulesItemCheck — T-P2-202b)', async () => {
     const { ApprovalsModule } = await import('../../src/approvals/approvals.module.js');
     const { APPR_APPLY } = await import('../../src/approvals/apply.port.js');
     const { ApplyService } = await import('../../src/approvals/apply.service.js');
-    const { NoItemCheck } = await import('../../src/approvals/item-check.port.js');
+    const { APPR_ITEM_CHECK, RulesItemCheck } = await import('../../src/approvals/item-check.port.js');
     const providers = Reflect.getMetadata('providers', ApprovalsModule) as Array<{ provide?: unknown; useClass?: unknown }>;
     expect(providers.find((p) => p.provide === APPR_APPLY)?.useClass).toBe(ApplyService);
-    expect(await new NoItemCheck().check()).toEqual([]);
+    expect(providers.find((p) => p.provide === APPR_ITEM_CHECK)?.useClass).toBe(RulesItemCheck);
   });
 });

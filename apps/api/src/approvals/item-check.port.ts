@@ -1,32 +1,49 @@
 import { Injectable } from '@nestjs/common';
 import type { DbTx } from '@neodb/db';
+import type { Actor, CheckProblem } from '@neodb/domain';
+import { hasBlocking, type RulesCtx } from '@neodb/rules';
+import { fillCodeValues, loadCheckEnv, runChecks, toCheckItem } from '../dict/dict-check.ctx.js';
+import { fail } from '../common/errors.js';
 import type { DictRequestItemInput } from './approvals-input.js';
 
 /**
- * 신청 검사 포트(D-036) — 사전 신청 항목의 rules 신청 검사(checkItem — 목업 app.js 1183줄: 중복 · 분해 · 금칙어 · 형식단어 · 명명)를 부르는 곳은 여기 하나.
- * checkItem 계약은 T-P2-201b가 만든다. 그 전까지는 NoItemCheck(막음 없음) — 신청은 예약 · DB 중복만 검사한다(apps/api에서 규칙을 손으로 다시 만들지 않는다).
- * 201b 병합 뒤: git merge origin/main → 이 포트 구현을 rules checkItem으로 바꾸고, 막음 결과는 400(detail = 칸별 문제)으로 돌려준다.
- * 부르는 시점: 신청 트랜잭션 안, 예약 키 잠금 · 실행자 재검사 뒤 · INSERT 전(같은 tx로 사전을 읽는다).
+ * 신청 검사 포트(D-036, T-P2-202b) — 사전 신청 항목의 rules 신청 검사(checkItem — 목업 app.js 1183줄)를 부르는 곳은 여기 하나.
+ * 미리 검사(POST /dictionary/check)와 같은 ctx 조립(dict/dict-check.ctx.ts — F-362 종류 기준 · F-365 공통 표준 막음)을 같은 트랜잭션으로 읽는다.
+ * 부르는 시점: 신청 트랜잭션 안, 예약 키 잠금 · 실행자 재검사 뒤 · INSERT 전. 반영 직전 재검사(203 APPR_APPLY)도 같은 포트를 쓴다(203 병합 뒤 연결).
  */
 export const APPR_ITEM_CHECK = Symbol('APPR_ITEM_CHECK');
 
-export interface ItemCheckProblem {
+export interface ItemCheckResult {
   /** 문서 안 항목 키 */
   key: string;
-  /** 문제 칸(예 name · abbr) */
-  field: string;
-  message: string;
+  /** 그 항목의 문제 전부(막음 · 경고 — 막는 항목만 돌려준다) */
+  problems: CheckProblem[];
 }
 
 export interface ItemCheckPort {
-  /** 막는 문제 목록(없으면 빈 배열) — 경고(📝 사유로 허용)는 넣지 않는다 */
-  check(tx: DbTx, items: readonly DictRequestItemInput[]): Promise<ItemCheckProblem[]>;
+  /**
+   * 막는 문제가 있는 항목만(없으면 빈 배열). 경고(📝 사유로 허용)만 있는 항목은 넣지 않는다.
+   * me = 열람 판정할 실행자(재검사로 읽은 지금 DB 값) · ctx = 판정 입력 · excludeDocId = 다시 검사하는 문서 자신(반영 재검사)
+   */
+  check(tx: DbTx, me: Actor, ctx: RulesCtx, items: readonly DictRequestItemInput[], excludeDocId?: string): Promise<ItemCheckResult[]>;
 }
 
-/** D-036 — checkItem 계약(T-P2-201b) 전 임시: 막음 없음 */
+/** rules checkItem 구현 — 신청 · 반영 재검사 */
 @Injectable()
-export class NoItemCheck implements ItemCheckPort {
-  async check(): Promise<ItemCheckProblem[]> {
-    return [];
+export class RulesItemCheck implements ItemCheckPort {
+  async check(tx: DbTx, me: Actor, ctx: RulesCtx, items: readonly DictRequestItemInput[], excludeDocId?: string): Promise<ItemCheckResult[]> {
+    const checks = items.map((it) => toCheckItem({ ...it, itemId: it.itemId ?? null }));
+    await fillCodeValues(tx, checks);
+    const env = await loadCheckEnv(tx, me, ctx, checks, excludeDocId);
+    return runChecks(checks, env).filter((r) => hasBlocking(r.problems));
   }
+}
+
+/**
+ * 막음 → 400 VALIDATION_FORMAT(approvalsCreate x-errors 안 — 새 코드 없음). field items, detail = { reason(사람이 읽는 요약), items: [{ key, problems }] }.
+ * 문구는 미리 검사 결과와 같다(결재 중 문서 번호도 열람 판정을 거친 값).
+ */
+export function itemCheckFail(blocked: readonly ItemCheckResult[]) {
+  const reason = blocked.map((b) => `${b.key}: ${b.problems.filter((p) => p.lvl === 'block').map((p) => p.msg).join(', ')}`).join(' · ');
+  return fail('VALIDATION_FORMAT', { label: '신청 항목' }, { field: 'items', detail: { reason, items: blocked.map((b) => ({ key: b.key, problems: b.problems })) } });
 }

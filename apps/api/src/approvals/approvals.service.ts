@@ -20,7 +20,7 @@ import {
 import {
   DOC_COLS, LIST_ORDER, afterCursor, loadDoc, loadHist, loadItems, loadPolicy, loadRulesCtx, toApprovalDoc, visibilitySql, type DocRow, type HistRow, type ItemRow, type PolicyRow,
 } from './approvals.sql.js';
-import { APPR_ITEM_CHECK, type ItemCheckPort } from './item-check.port.js';
+import { APPR_ITEM_CHECK, itemCheckFail, type ItemCheckPort } from './item-check.port.js';
 
 /** 쓰기 요청의 출처 — 감사 IP와 이 요청 세션의 rev(세션이 없으면 null) */
 export interface WriteOrigin { ip: string | null; rev: number | null }
@@ -238,17 +238,18 @@ export class ApprovalsService {
           throw new AppError(ERRORS.CONFLICT_STATE.status, 'CONFLICT_STATE',
             `사전 신청을 처리할 ${gaps.map((s) => STEP_NAME[s] ?? s).join(' · ')} 담당자가 없습니다 — 신청하면 결재가 멈춥니다. Admin에게 담당 지정을 요청하세요`, undefined, { gaps });
         }
-        // ④ 신청 검사(D-036 — checkItem 포트, 201b 전에는 막음 없음)
-        const problems = await this.itemCheck.check(tx, input.items);
-        if (problems.length) throw badFormat('items', problems.map((p) => `${p.key}: ${p.message}`).join(' · '));
-        // ⑤ 같은 바구니 진행 중
+        // ④ 같은 바구니 진행 중
         const [open] = await tx.select({ id: D.id }).from(D).where(and(eq(D.key, docKey), inArray(D.step, [...APPR_REVIEW_STEPS])));
         if (open) throw fail('CONFLICT_DUPLICATE', { label: '바구니 신청' }, { field: 'basket' });
-        // ⑥ 다른 진행 중 신청이 예약한 항목 · 수정 항목 버전
+        // ⑤ 다른 진행 중 신청이 예약한 항목 · 수정 항목 버전
         const dup = await this.reservedKeys(tx, keys);
         if (dup.length) throw fail('CONFLICT_DUPLICATE', { label: '진행 중 신청 항목' }, { field: 'items', detail: { items: dup } });
         const { stale, before } = await this.editState(tx, keys.filter(({ k }) => k.res === 'edit').map(({ it, k }) => ({ key: it.key, k: k as Extract<ReservationKey, { res: 'edit' }> })));
         if (stale.length) throw fail('CONFLICT_STALE_REVISION', undefined, { field: 'items', detail: { items: stale } });
+        // ⑥ 신청 검사(D-036 · T-P2-202b — rules checkItem, 미리 검사와 같은 ctx · 같은 트랜잭션). 예약 겹침 · 버전(409, 계약 그대로) 뒤에 —
+        //    막음이면 400 VALIDATION_FORMAT(field items, detail.items = 항목별 문제 — approvalsCreate x-errors 안, 새 코드 없음)
+        const blocked = await this.itemCheck.check(tx, me, ctx, input.items);
+        if (blocked.length) throw itemCheckFail(blocked);
         // ⑦ 쓰기 — 문서 · 항목 · 예약 · 신청 이력 · 감사 · 알림 outbox(한 트랜잭션)
         const id = await this.nextDocId(tx);
         await tx.insert(D).values({ id, type: 'dict', step: 'da', line, systemCode: null, policyVer: policy.ver, req: me.id, cc: input.cc, key: docKey, area: null, title: input.title, why: input.why });

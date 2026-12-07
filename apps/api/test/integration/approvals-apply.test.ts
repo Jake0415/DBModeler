@@ -58,8 +58,10 @@ describe('통합: 최종 승인 반영(T-P2-203)', () => {
   const outboxOf = async (id: string) => pg.db.select({ topic: O.topic, payload: O.payload, deliveredAt: O.deliveredAt }).from(O).where(eq(O.bizKey, `dict.applied:${id}`));
   const word = (name: string, abbr: string, o: J = {}) => ({ key: `w-${name}`, kind: 'word', op: 'add', name, abbr, ...o });
   const owner = (text: string, params: unknown[] = []) => pg.owner.pool.query(text, params);
+  /** 신청(202b 신청 검사 통과) 뒤 저장된 항목을 고쳐 반영 재검사만 막는 상황을 만든다 — set = SQL 대입(자리표시 $3부터) */
+  const patchItem = (docId: string, key: string, set: string, params: unknown[] = []) => owner(`update appr.doc_items set ${set} where doc_id = $1 and key = $2`, [docId, key, ...params]);
   async function orgWord(id: string, name: string, ver = 1) {
-    await owner(`insert into dict.words (id, src, name, abbr, chosung, ver) values ($1, 'org', $2, $3, '', $4)`, [id, name, id.replace(/-/g, '_'), ver]);
+    await owner(`insert into dict.words (id, src, name, abbr, chosung, ver) values ($1, 'org', $2, $3, '', $4)`, [id, name, id.replace(/-/g, ''), ver]);
   }
 
   beforeAll(async () => {
@@ -73,8 +75,14 @@ describe('통합: 최종 승인 반영(T-P2-203)', () => {
     for (const [id, roles] of Object.entries(ACCOUNTS)) await login(id, roles);
     // 시험에서 쓰는 사전 행(기관) — 단어 · 도메인 · 용어(그 단어 · 도메인을 씀)
     await orgWord('W-X0001', '고객');
-    await owner(`insert into dict.domains (id, src, name, abbr, chosung, data_type) values ('D-X001', 'org', '번호V10', '', '', 'VARCHAR'), ('D-X002', 'org', '빈도메인', '', '', 'CHAR')`);
+    await owner(`insert into dict.domains (id, src, name, abbr, chosung, data_type) values ('D-X001', 'org', '번호V10', '', '', 'VARCHAR'), ('D-X002', 'org', '시험C2', '', '', 'CHAR')`);
     await owner(`insert into dict.terms (id, src, name, abbr, chosung, domain_id, word_ids) values ('T-X00001', 'org', '고객번호', 'CUST_NO', '', 'D-X001', '{W-X0001}')`);
+    // 신청 검사(T-P2-202b — rules checkItem)가 보는 사전: 도메인 그룹 · 분류(일자 · 시험) · 용어 분해용 단어
+    await owner(`insert into dict.domain_groups (id, src, name) values ('G-X1', 'org', '시험그룹')`);
+    await owner(`insert into dict.domain_classes (id, src, group_id, name) values ('DC-X1', 'org', 'G-X1', '일자'), ('DC-X2', 'org', 'G-X1', '시험')`);
+    await owner(`insert into dict.words (id, src, name, abbr, chosung, is_format, domain_class_id) values ('W-X0900', 'org', '일자', 'DT', '', true, 'DC-X1')`);
+    await owner(`insert into dict.words (id, src, name, abbr, chosung) values ('W-X0901', 'org', '참조', 'REF', ''), ('W-X0902', 'org', '용어', 'TERM', ''), ('W-X0903', 'org', '교착', 'DL', ''),
+      ('W-X0904', 'org', '첫째', 'FST', ''), ('W-X0905', 'org', '둘째', 'SND', ''), ('W-X0906', 'org', '동명', 'SN', ''), ('W-X0907', 'org', '후보', 'CAND', ''), ('W-X0908', 'org', '삭제', 'DEL', ''), ('W-X0909', 'org', '대상', 'TGT', '')`);
     await owner(`create or replace function appr.t203_fail() returns trigger language plpgsql as $$ begin raise exception 'T-P2-203 실패 주입'; end $$`);
   });
   afterAll(async () => { await api?.close(); await pg?.stop(); });
@@ -118,11 +126,11 @@ describe('통합: 최종 승인 반영(T-P2-203)', () => {
 
   it('[ARCH-13.4] 변경 · 사용 중지 · 삭제: ver + 1 · 항목 before/after · item_ver = 반영 뒤 버전 · 삭제는 물리 삭제 없이 사용 중지', async () => {
     await orgWord('W-X0002', '변경대상');
-    await owner(`insert into dict.entity_terms (id, src, name, abbr, chosung) values ('E-X00001', 'org', '삭제대상', 'DEL_T', '')`);
+    await owner(`insert into dict.entity_terms (id, src, name, abbr, chosung) values ('E-X00001', 'org', '삭제대상', 'DEL_TGT', '')`);
     const { id, f } = await flow([
-      { key: 'c', kind: 'word', op: 'change', itemId: 'W-X0002', itemVer: 1, name: '변경대상', abbr: 'W_X0002', after: { eng: 'Changed', description: '새 설명' } },
-      { key: 'r', kind: 'domain', op: 'retire', itemId: 'D-X002', itemVer: 1, name: '빈도메인', abbr: '' },
-      { key: 'x', kind: 'entity-term', op: 'delete', itemId: 'E-X00001', itemVer: 1, name: '삭제대상', abbr: 'DEL_T' },
+      { key: 'c', kind: 'word', op: 'change', itemId: 'W-X0002', itemVer: 1, name: '변경대상', abbr: 'WX0002', after: { eng: 'Changed', description: '새 설명' } },
+      { key: 'r', kind: 'domain', op: 'retire', itemId: 'D-X002', itemVer: 1, name: '시험C2', abbr: '' },
+      { key: 'x', kind: 'entity-term', op: 'delete', itemId: 'E-X00001', itemVer: 1, name: '삭제대상', abbr: 'DEL_TGT' },
     ]);
     expect(f.status, JSON.stringify(f.body)).toBe(200);
     expect((await owner(`select ver, eng, description, status from dict.words where id = 'W-X0002'`)).rows[0]).toEqual({ ver: 2, eng: 'Changed', description: '새 설명', status: 'active' });
@@ -140,11 +148,11 @@ describe('통합: 최종 승인 반영(T-P2-203)', () => {
   });
 
   it('[MD-11] 쓰는 용어가 있는 단어의 변경은 반영하고 영향 목록(감사 · outbox)을 남긴다 · 삭제는 재검사에서 막는다', async () => {
-    const { id, f } = await flow([{ key: 'c', kind: 'word', op: 'change', itemId: 'W-X0001', itemVer: 1, name: '고객', abbr: 'W_X0001', after: { eng: 'Customer' } }]);
+    const { id, f } = await flow([{ key: 'c', kind: 'word', op: 'change', itemId: 'W-X0001', itemVer: 1, name: '고객', abbr: 'WX0001', after: { eng: 'Customer' } }]);
     expect(f.status, JSON.stringify(f.body)).toBe(200);
     expect(String(((await auditOf(id))[0]!.after as J).impacts)).toBe('W-X0001 고객 → 고객번호');
     expect((await outboxOf(id))[0]!.payload).toMatchObject({ impacts: [{ key: 'c', kind: 'word', itemId: 'W-X0001', dependents: 1, names: ['고객번호'] }] });
-    const d = await submit([{ key: 'x', kind: 'word', op: 'delete', itemId: 'W-X0001', itemVer: 2, name: '고객', abbr: 'W_X0001' }]);
+    const d = await submit([{ key: 'x', kind: 'word', op: 'delete', itemId: 'W-X0001', itemVer: 2, name: '고객', abbr: 'WX0001' }]);
     await act('tda', d.id, 1);
     const r = await act('town', d.id, 2);
     expect(r.status).toBe(409);
@@ -154,7 +162,7 @@ describe('통합: 최종 승인 반영(T-P2-203)', () => {
 
   it('[ARCH-13.4] 재검사 실패(다른 경로가 같은 항목을 먼저 반영 · 같은 이름+약어가 먼저 생김) → 반영 없음 · recheck_fail 이력 · 단계 · rev · 예약 그대로', async () => {
     await orgWord('W-X0003', '버전단어');
-    const a = await submit([{ key: 'c', kind: 'word', op: 'change', itemId: 'W-X0003', itemVer: 1, name: '버전단어', abbr: 'W_X0003', after: { eng: 'v' } }]);
+    const a = await submit([{ key: 'c', kind: 'word', op: 'change', itemId: 'W-X0003', itemVer: 1, name: '버전단어', abbr: 'WX0003', after: { eng: 'v' } }]);
     await act('tda', a.id, 1);
     await owner(`update dict.words set ver = 2 where id = 'W-X0003'`);
     const ra = await act('town', a.id, 2);
@@ -260,9 +268,10 @@ describe('통합: 최종 승인 반영(T-P2-203)', () => {
     await orgWord('W-X0101', '문서안가');
     await orgWord('W-X0102', '문서안나');
     const id = await approved([
-      { key: 'a', kind: 'word', op: 'change', itemId: 'W-X0101', itemVer: 1, name: '문서안가', abbr: 'W_X0101', after: { name: '문서안같음', abbr: 'SAMEIN' } },
-      { key: 'b', kind: 'word', op: 'change', itemId: 'W-X0102', itemVer: 1, name: '문서안나', abbr: 'W_X0102', after: { name: '문서안같음', abbr: 'SAMEIN' } },
+      { key: 'a', kind: 'word', op: 'change', itemId: 'W-X0101', itemVer: 1, name: '문서안가', abbr: 'WX0101', after: { name: '문서안같음', abbr: 'SAMEIN' } },
+      { key: 'b', kind: 'word', op: 'change', itemId: 'W-X0102', itemVer: 1, name: '문서안나', abbr: 'WX0102', after: { name: '문서안다름', abbr: 'DIFFIN' } },
     ]);
+    await patchItem(id, 'b', `after = after || '{"name": "문서안같음", "abbr": "SAMEIN"}'::jsonb`);
     const r = await act('town', id, 2);
     expect(r.status).toBe(409);
     expect(r.body).toMatchObject({ detail: { recheck: [{ key: 'b', message: '같은 신청의 a와 반영 뒤 이름 · 약어가 같음' }] } });
@@ -272,17 +281,18 @@ describe('통합: 최종 승인 반영(T-P2-203)', () => {
   it('[TP2203-01] 두 문서 동시 최종 승인(신규 vs 이름 변경, 같은 최종 키) → 하나만 반영', async () => {
     await orgWord('W-X0103', '바꿀이름');
     const a = await approved([word('동시이름', 'SAMEX')]);
-    const b = await approved([{ key: 'c', kind: 'word', op: 'change', itemId: 'W-X0103', itemVer: 1, name: '바꿀이름', abbr: 'W_X0103', after: { name: '동시이름', abbr: 'SAMEX' } }]);
+    const b = await approved([{ key: 'c', kind: 'word', op: 'change', itemId: 'W-X0103', itemVer: 1, name: '바꿀이름', abbr: 'WX0103', after: { name: '임시이름', abbr: 'TMPX' } }]);
+    await patchItem(b, 'c', `after = after || '{"name": "동시이름", "abbr": "SAMEX"}'::jsonb`);
     const rs = await whileAdvisory('dict.final:word:동시이름:SAMEX', [() => act('town', a, 2), () => act('town', b, 2)]);
     expect(rs.map((r) => r.status).sort()).toEqual([200, 409]);
     expect((await owner(`select count(*)::int as n from dict.words where name = '동시이름' and abbr = 'SAMEX' and status = 'active'`)).rows[0]).toEqual({ n: 1 });
   });
 
   it('[TP2203-02] 같은 문서에서 도메인을 참조하는 용어를 추가하고 그 도메인을 사용 중지 → recheck_fail', async () => {
-    await owner(`insert into dict.domains (id, src, name, abbr, chosung, data_type) values ('D-X101', 'org', '참조D', '', '', 'CHAR')`);
+    await owner(`insert into dict.domains (id, src, name, abbr, chosung, data_type) values ('D-X101', 'org', '시험C11', '', '', 'CHAR')`);
     const id = await approved([
-      { key: 't', kind: 'term', op: 'add', name: '참조용어', abbr: 'REF_T', dom: '참조D' },
-      { key: 'd', kind: 'domain', op: 'retire', itemId: 'D-X101', itemVer: 1, name: '참조D', abbr: '' },
+      { key: 't', kind: 'term', op: 'add', name: '참조용어', abbr: 'REF_TERM', dom: '시험C11' },
+      { key: 'd', kind: 'domain', op: 'retire', itemId: 'D-X101', itemVer: 1, name: '시험C11', abbr: '' },
     ]);
     const r = await act('town', id, 2);
     expect(r.status).toBe(409);
@@ -291,14 +301,14 @@ describe('통합: 최종 승인 반영(T-P2-203)', () => {
   });
 
   it('[TP2203-03] 두 문서 동시 최종 승인(서로 상대 도메인을 참조하는 용어 추가 + 자기 도메인 사용 중지) — 교착 없이 하나 반영 · 하나 recheck_fail', async () => {
-    await owner(`insert into dict.domains (id, src, name, abbr, chosung, data_type) values ('D-X201', 'org', '교착A', '', '', 'CHAR'), ('D-X202', 'org', '교착B', '', '', 'CHAR')`);
+    await owner(`insert into dict.domains (id, src, name, abbr, chosung, data_type) values ('D-X201', 'org', '시험C21', '', '', 'CHAR'), ('D-X202', 'org', '시험C22', '', '', 'CHAR')`);
     const a = await approved([
-      { key: 't', kind: 'term', op: 'add', name: '교착용어A', abbr: 'DL_TA', dom: '교착B' },
-      { key: 'd', kind: 'domain', op: 'retire', itemId: 'D-X201', itemVer: 1, name: '교착A', abbr: '' },
+      { key: 't', kind: 'term', op: 'add', name: '교착첫째용어', abbr: 'DL_FST_TERM', dom: '시험C22' },
+      { key: 'd', kind: 'domain', op: 'retire', itemId: 'D-X201', itemVer: 1, name: '시험C21', abbr: '' },
     ]);
     const b = await approved([
-      { key: 't', kind: 'term', op: 'add', name: '교착용어B', abbr: 'DL_TB', dom: '교착A' },
-      { key: 'd', kind: 'domain', op: 'retire', itemId: 'D-X202', itemVer: 1, name: '교착B', abbr: '' },
+      { key: 't', kind: 'term', op: 'add', name: '교착둘째용어', abbr: 'DL_SND_TERM', dom: '시험C21' },
+      { key: 'd', kind: 'domain', op: 'retire', itemId: 'D-X202', itemVer: 1, name: '시험C22', abbr: '' },
     ]);
     const rs = await whileAdvisory('dict.org_id:term', [() => act('town', a, 2), () => act('town', b, 2)]);
     expect(rs.map((r) => r.status).sort(), JSON.stringify(rs.map((r) => r.body))).toEqual([200, 409]);
@@ -307,13 +317,15 @@ describe('통합: 최종 승인 반영(T-P2-203)', () => {
 
   it('[TP2203-04] 코드 최종 scope · targetSystem이 맞지 않으면 500 대신 recheck_fail + 이력', async () => {
     await owner(`insert into dict.codes (id, src, name, abbr, chosung, scope, target_system) values ('C-X101', 'org', '시스템범위코드', 'SYS_CD', '', 'system', 'ERP')`);
+    await owner(`insert into dict.code_values (code_id, value, meaning, sort, status) values ('C-X101', '1', '하나', 1, 'active')`);
     const id = await approved([{ key: 'c', kind: 'code', op: 'change', itemId: 'C-X101', itemVer: 1, name: '시스템범위코드', abbr: 'SYS_CD', after: { targetSystem: null } }]);
     const r = await act('town', id, 2);
     expect(r.status, JSON.stringify(r.body)).toBe(409);
     expect(r.body).toMatchObject({ detail: { recheck: [{ key: 'c', message: '시스템 코드인데 대상 시스템이 없음' }] } });
     const h = await pg.db.select({ act: H.act }).from(H).where(eq(H.docId, id)).orderBy(H.id);
     expect(h.at(-1)).toEqual({ act: 'recheck_fail' });
-    const id2 = await approved([{ key: 'n', kind: 'code', op: 'add', name: '대상없는코드', abbr: 'NOSYS_CD', after: { scope: 'system', values: [{ value: '1', meaning: '하나' }] } }]);
+    const id2 = await approved([{ key: 'n', kind: 'code', op: 'add', name: '대상없는코드', abbr: 'NOSYS_CD', after: { scope: 'system', targetSystem: 'ERP', values: [{ value: '1', meaning: '하나' }] } }]);
+    await patchItem(id2, 'n', `after = after - 'targetSystem'`); // 신청 검사는 대상 시스템 없는 시스템 코드를 막는다 — 반영 재검사를 보려고 저장 뒤 지움
     expect((await act('town', id2, 2)).status).toBe(409);
   });
 
@@ -360,19 +372,24 @@ describe('통합: 최종 승인 반영(T-P2-203)', () => {
 
   it('[R1-01] 이름만 바꾸는 변경(요청 약어 ≠ 사전 약어) vs 다른 문서 신규 — 같은 최종 이름 · 약어 → 동시 승인 하나만 반영', async () => {
     await owner(`insert into dict.words (id, src, name, abbr, chosung) values ('W-X0201', 'org', 'R1옛이름', 'R1SAME', '')`);
-    const a = await approved([word('R1새이름', 'R1SAME')]);
-    const b = await approved([{ key: 'c', kind: 'word', op: 'change', itemId: 'W-X0201', itemVer: 1, name: 'R1옛이름', abbr: 'R1WRONG', after: { name: 'R1새이름' } }]);
+    const a = await approved([word('R1새이름', 'R1NEW')]);
+    await patchItem(a, 'w-R1새이름', `abbr = 'R1SAME'`); // 신청 검사는 사전 단어와 약어 겹침을 막는다 — 반영 재검사를 보려고 저장 뒤 같은 약어로
+    const b = await approved([{ key: 'c', kind: 'word', op: 'change', itemId: 'W-X0201', itemVer: 1, name: 'R1옛이름', abbr: 'R1BAD', after: { name: 'R1임시' } }]);
+    await patchItem(b, 'c', `after = after || '{"name": "R1새이름"}'::jsonb`);
     const rs = await whileAdvisory('dict.final:word:R1새이름:R1SAME', [() => act('town', a, 2), () => act('town', b, 2)]);
     expect(rs.map((r) => r.status).sort()).toEqual([200, 409]);
     expect((await owner(`select count(*)::int as n from dict.words where name = 'R1새이름' and abbr = 'R1SAME' and status = 'active'`)).rows[0]).toEqual({ n: 1 });
   });
 
   it('[R1-02] 동명 도메인 둘 중 새 용어가 참조하지 않는 쪽의 사용 중지는 통과', async () => {
-    await owner(`insert into dict.domains (id, src, name, abbr, chosung, data_type) values ('D-X401', 'org', '동명D', '', '', 'CHAR'), ('D-X402', 'org', '동명D', '', '', 'CHAR')`);
-    const { id, f } = await flow([
-      { key: 't', kind: 'term', op: 'add', name: '동명참조용어', abbr: 'SN_REF_T', dom: '동명D' },
-      { key: 'd', kind: 'domain', op: 'retire', itemId: 'D-X402', itemVer: 1, name: '동명D', abbr: '' },
+    await owner(`insert into dict.domains (id, src, name, abbr, chosung, data_type) values ('D-X402', 'org', '시험C41', '', '', 'CHAR')`);
+    const id = await approved([
+      { key: 't', kind: 'term', op: 'add', name: '동명참조용어', abbr: 'SN_REF_TERM', dom: '시험C41' },
+      { key: 'd', kind: 'domain', op: 'retire', itemId: 'D-X402', itemVer: 1, name: '시험C41', abbr: '' },
     ]);
+    // 신청 검사는 같은 이름 도메인이 둘이면 사용 중지 신청을 막는다 — 동명 행은 승인 뒤 생긴 상황으로(반영의 참조 선택을 본다)
+    await owner(`insert into dict.domains (id, src, name, abbr, chosung, data_type) values ('D-X401', 'org', '시험C41', '', '', 'CHAR')`);
+    const f = await act('town', id, 2);
     expect(f.status, JSON.stringify(f.body)).toBe(200);
     expect((await owner(`select domain_id from dict.terms where name = '동명참조용어'`)).rows[0]).toEqual({ domain_id: 'D-X401' });
     expect((await owner(`select status from dict.domains where id = 'D-X402'`)).rows[0]).toEqual({ status: 'retired' });
@@ -381,7 +398,7 @@ describe('통합: 최종 승인 반영(T-P2-203)', () => {
 
   it('[R1-03] 참조 후보가 잠금 대기 중 사용 중지되면(동명 다른 행으로 바뀜) 안 잠근 행으로 반영하지 않고 recheck_fail', async () => {
     await owner(`insert into dict.domains (id, src, name, abbr, chosung, data_type) values ('D-X501', 'org', '후보D', '', '', 'CHAR'), ('D-X502', 'org', '후보D', '', '', 'CHAR')`);
-    const id = await approved([{ key: 't', kind: 'term', op: 'add', name: '후보참조용어', abbr: 'CAND_REF_T', dom: '후보D' }]);
+    const id = await approved([{ key: 't', kind: 'term', op: 'add', name: '후보참조용어', abbr: 'CAND_REF_TERM', dom: '후보D' }]);
     const [r] = await whileRowLocked(`select 1 from dict.domains where id = 'D-X501' for update; update dict.domains set status = 'retired' where id = 'D-X501'`, [() => act('town', id, 2)]);
     expect(r!.status, JSON.stringify(r!.body)).toBe(409);
     expect(r!.body).toMatchObject({ code: 'CONFLICT_STATE', detail: { recheck: [{ message: '반영 직전 다른 변경으로 이름 · 참조 대상이 바뀜 — 다시 승인하세요' }] } });
@@ -409,14 +426,15 @@ describe('통합: 최종 승인 반영(T-P2-203)', () => {
   it('[R2-01] 신규 이름 · 약어에 앞뒤 공백(전각 공백) · 전각 글자 — 재검사 판정과 저장 값이 같은 최종 값', async () => {
     await owner(`insert into dict.words (id, src, name, abbr, chosung) values ('W-X0701', 'org', 'R2고객', 'R2_CUST', '')`);
     // 제출 검증이 다듬은 뒤의 저장 행을 직접 고쳐 반영 경로만 본다(앞뒤 공백 · 전각 공백)
-    const pad = (id: string) => owner(`update appr.doc_items set name = $2 || name || ' ', abbr = ' ' || abbr || $3 where doc_id = $1`, [id, String.fromCharCode(0x3000) + ' ', String.fromCharCode(0x3000)]);
-    const dup = await approved([word('Ｒ２고객', 'ｒ２＿ｃｕｓｔ')]);
-    await pad(dup);
+    // 신청 검사(202b)는 전각 글자를 막으므로 규칙에 맞는 값으로 신청한 뒤 저장 행을 전각 · 앞뒤 공백 값으로 바꾼다
+    const pad = (id: string, name: string, abbr: string) => owner(`update appr.doc_items set name = $2 || $4 || ' ', abbr = ' ' || $5 || $3 where doc_id = $1`, [id, String.fromCharCode(0x3000) + ' ', String.fromCharCode(0x3000), name, abbr]);
+    const dup = await approved([word('R2임시고객', 'RTMPA')]);
+    await pad(dup, 'Ｒ２고객', 'ｒ２＿ｃｕｓｔ');
     const r = await act('town', dup, 2);
     expect(r.status, JSON.stringify(r.body)).toBe(409);
     expect(r.body).toMatchObject({ detail: { recheck: [{ message: expect.stringContaining('(W-X0701)') }] } });
-    const okId = await approved([word('Ｒ２새고객', 'Ｒ２＿ＮＥＷ')]);
-    await pad(okId);
+    const okId = await approved([word('R2임시새고객', 'RTMPB')]);
+    await pad(okId, 'Ｒ２새고객', 'Ｒ２＿ＮＥＷ');
     const ok = await act('town', okId, 2);
     expect(ok.status, JSON.stringify(ok.body)).toBe(200);
     const it = (await itemsOf(okId))[0]!;
@@ -436,6 +454,7 @@ describe('통합: 최종 승인 반영(T-P2-203)', () => {
       { name: 'R2시스템범위코드', scope: 'system', target_system: 'ERP' },
     ]);
     await owner(`insert into dict.codes (id, src, name, abbr, chosung, scope, target_system) values ('C-X701', 'org', 'R2기존시스템코드', 'R2_EX_CD', '', 'system', 'ERP')`);
+    await owner(`insert into dict.code_values (code_id, value, meaning, sort, status) values ('C-X701', '1', '하나', 1, 'active')`);
     const g = await flow([{ key: 'c', kind: 'code', op: 'change', itemId: 'C-X701', itemVer: 1, name: 'R2기존시스템코드', abbr: 'R2_EX_CD', after: { scope: '', orgName: '기관2' } }]);
     expect(g.f.status, JSON.stringify(g.f.body)).toBe(200);
     expect((await owner(`select scope, target_system, org_name, ver from dict.codes where id = 'C-X701'`)).rows[0]).toEqual({ scope: 'system', target_system: 'ERP', org_name: '기관2', ver: 2 });
@@ -443,7 +462,7 @@ describe('통합: 최종 승인 반영(T-P2-203)', () => {
 
   it('[R2-01] 이름만 바꾸는 변경(요청 약어 ≠ 사전 약어) → 저장 약어는 사전 원본 그대로 · 이름은 다듬은 최종 값', async () => {
     await owner(`insert into dict.words (id, src, name, abbr, chosung) values ('W-X0702', 'org', 'R2옛단어', 'R2_REAL', '')`);
-    const { id, f } = await flow([{ key: 'c', kind: 'word', op: 'change', itemId: 'W-X0702', itemVer: 1, name: 'R2옛단어', abbr: 'R2_WRONG', after: { name: ' R2새단어　' } }]);
+    const { id, f } = await flow([{ key: 'c', kind: 'word', op: 'change', itemId: 'W-X0702', itemVer: 1, name: 'R2옛단어', abbr: 'R2BAD', after: { name: ' R2새단어　' } }]);
     expect(f.status, JSON.stringify(f.body)).toBe(200);
     expect((await owner(`select name, abbr, ver from dict.words where id = 'W-X0702'`)).rows[0]).toEqual({ name: 'R2새단어', abbr: 'R2_REAL', ver: 2 });
     expect((await itemsOf(id))[0]!.after).toMatchObject({ name: 'R2새단어', abbr: 'R2_REAL' });
