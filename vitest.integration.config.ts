@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 // Docker가 없으면 컨테이너 시작이 실패해 시험이 실패로 끝난다(건너뜀 없음 — 시험 계획 §0-2).
 const src = (p: string) => fileURLToPath(new URL(`./packages/${p}/src/index.ts`, import.meta.url));
 export default defineConfig({
-  resolve: { alias: { '@neodb/domain': src('domain'), '@neodb/rules': src('rules'), '@neodb/db': src('db') } },
+  resolve: { alias: { '@neodb/domain': src('domain'), '@neodb/rules': src('rules'), '@neodb/db': src('db'), '@neodb/model-doc': src('model-doc') } },
   test: {
     include: ['apps/*/test/integration/**/*.test.ts', 'packages/*/test/integration/**/*.integration.ts'],
     environment: 'node',

@@ -1,0 +1,24 @@
+{
+  "name": "@neodb/collab",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "dist/index.js",
+  "scripts": {
+    "build": "tsc -b",
+    "typecheck": "tsc -b",
+    "test": "vitest run --root ../.. apps/collab",
+    "dev": "tsc -b && node --env-file-if-exists=../../.env dist/index.js"
+  },
+  "dependencies": {
+    "@hocuspocus/server": "4.9.0",
+    "@neodb/db": "*",
+    "@neodb/domain": "*",
+    "@neodb/model-doc": "*",
+    "@neodb/rules": "*",
+    "yjs": "13.6"
+  },
+  "devDependencies": {
+    "@hocuspocus/provider": "4.9.0"
+  }
+}
