@@ -349,5 +349,6 @@
 | F-342 | T-P2-404 재리뷰 2(TP2404-R2-01) | 2026-12-07 | 낮음 | apps/api/test/integration/catalog.test.ts:488 | 매핑 저장 성공 시험이 앞 시험이 만든 TMX에 의존 — 단독 실행 가능하게 별도 시스템 · 빈 매핑 준비 | 다음 catalog 작업 | 열림 |
 | F-343 | T-P2-405 재리뷰 4 | 2026-12-07 | 중간 | apps/web/src/pages/settings/SettingsPage.tsx:107 | UsersTab 저장 응답이 blockerRef로 옛 차단 상태를 읽을 수 있음 — SystemTab처럼 렌더된 blocker를 보는 effect로 | 다음 설정 화면 작업 | 열림 |
 | F-344 | T-P2-105 재리뷰 1 | 2026-12-07 | 낮음 | e2e/scenarios/s14-dict-view.spec.ts:57 | 204에서 접근성 이름만 있는 신청 컨트롤이 생기면 REQUEST_SLOTS 셀렉터가 못 잡을 수 있음 — 204 때 셀렉터 갱신 | T-P2-204 | 열림 |
+| F-345 | T-P2-201 재리뷰 1(TP2201-R1-01) | 2026-12-07 | 중간 | packages/rules/src/approval-flow.ts:125 | 사유 길이를 전이 함수는 UTF-16 단위(trim().length), 계약 maxLength는 코드 포인트로 셈 — 이모지 501개 사유가 계약 통과 · 함수 400. 기준 맞추고 경계 시험 | T-P2-101b 계약 묶음 | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
