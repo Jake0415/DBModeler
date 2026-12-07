@@ -1,11 +1,12 @@
 import { sql } from 'drizzle-orm';
-import { bigint, bigserial, boolean, check, foreignKey, index, integer, jsonb, pgSchema, primaryKey, text, timestamp, uniqueIndex } from 'drizzle-orm/pg-core';
+import { bigint, bigserial, boolean, check, foreignKey, index, integer, jsonb, pgSchema, primaryKey, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import { dict } from './schema-dict.js';
+import { snapshots } from './schema-snapshots.js';
 
 /**
  * appr · outbox 스키마 + dict.item_reservations(T-P2-201, 설계 §4.2 appr 표 · §13.4 전이표 · 사전 항목 예약 · §13.5 outbox · MD-41 결재 정책).
  * 값 목록은 @neodb/domain approval.ts와 같다(worktree 접합 때문에 import 없이 — schema.ts와 같은 처리, 같음은 시험이 확인).
- * 만들지 않는 것: doc_snapshots(모델 제출본 — T-P2-601) · 결재선 템플릿 · 메일 설정 · 두 사람 확인(P4).
+ * 만들지 않는 것: 결재선 템플릿 · 메일 설정 · 두 사람 확인(P4). 모델 제출본은 doc_snapshots 표를 두지 않고 model.snapshots를 snapshot_id · snapshot_hash로 가리킨다(T-P2-601 · D-040 ④ · §13.5).
  *
  * 사람 칸(req · cc · who · for_id)은 iam.users 외래 키를 걸지 않는다 — 결재 기록은 계정을 지워도 남아야 하고(감사), 로그인 ID는 영구 예약(reserved_ids)이라 다시 쓰이지 않는다.
  * SQL로만 만드는 것(마이그레이션 0005 끝): 수정 예약 기대 버전 검사 트리거 dict.item_reservations_check_ver · 스키마 권한.
@@ -77,6 +78,10 @@ export const documents = appr.table(
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
     /** 끝난 때(done · rejected · withdrawn) */
     doneAt: timestamp('done_at', { withTimezone: true }),
+    /** 모델: 제출 사본(model.snapshots) — 내용은 다시 저장하지 않는다(§13.5). 사전: null */
+    snapshotId: uuid('snapshot_id'),
+    /** 모델: 제출 사본 해시 64자 — snapshots.hash와 같아야 한다(복합 외래 키). 결재함 · DDL · 산출물이 같은 값(02-flows 368) */
+    snapshotHash: text('snapshot_hash'),
   },
   (t) => [
     uniqueIndex('documents_key_open_uq').on(t.key).where(sql`${t.step} in ${list(APPR_REVIEW_STEPS_DB)}`),
@@ -89,6 +94,9 @@ export const documents = appr.table(
     check('documents_target_ck', sql`(${t.type} = 'model' and ${t.systemCode} is not null and ${t.area} is not null) or (${t.type} = 'dict' and ${t.systemCode} is null and ${t.area} is null)`),
     check('documents_why_ck', sql`char_length(btrim(${t.why})) between 1 and 1000`),
     check('documents_rev_ck', sql`${t.rev} >= 1`),
+    foreignKey({ name: 'documents_snapshot_fk', columns: [t.snapshotId, t.snapshotHash], foreignColumns: [snapshots.id, snapshots.hash] }),
+    index('documents_snapshot_idx').on(t.snapshotId),
+    check('documents_snapshot_ck', sql`(${t.type} = 'model') = (${t.snapshotId} is not null) and (${t.snapshotId} is null) = (${t.snapshotHash} is null)`),
     check('documents_done_ck', sql`(${t.step} in ${list(APPR_REVIEW_STEPS_DB)}) = (${t.doneAt} is null)`),
   ],
 );

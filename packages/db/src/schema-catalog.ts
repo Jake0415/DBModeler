@@ -104,11 +104,37 @@ export const modelVersions = model.table(
     rev: bigint('rev', { mode: 'number' }).notNull().default(1),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+    /*
+     * 확정 신청 고정 칸(T-P2-601 · D-040 ①) — 쓰기 주인은 collab, 칸 기록은 API 트랜잭션(collab 고정 RPC 결과). 여섯 칸은 모두 비거나 모두 찬다,
+     * 고정은 edit에서만(커밋하면 review로 바꾸며 비우고 순번 · 해시는 스냅샷이 가진다). 만료(freeze_expires_at)가 지나면 collab이 비운다(D-040 ③).
+     */
+    frozenSeq: bigint('frozen_seq', { mode: 'number' }),
+    /** 정규화 제출본 해시(sha256 64자 — @neodb/rules snapshotHash) */
+    frozenHash: text('frozen_hash'),
+    frozenAt: timestamp('frozen_at', { withTimezone: true }),
+    frozenBy: text('frozen_by'),
+    /** 멱등 키(확정 신청 Idempotency-Key) */
+    freezeKey: text('freeze_key'),
+    freezeExpiresAt: timestamp('freeze_expires_at', { withTimezone: true }),
+    /**
+     * 이 버전의 제출 · 확정 스냅샷(model.snapshots.id) — review · confirmed이면 반드시 있고 edit이면 없다(반려 · 회수로 edit에 돌아가면 비운다 — 문서가 계속 가리킨다).
+     * 외래 키 (snapshot_id, area_id, ver) → snapshots(id, area_id, ver)는 서로 가리키는 표라 마이그레이션 0009 SQL로만 건다(model_versions_snapshot_fk).
+     */
+    snapshotId: uuid('snapshot_id'),
   },
   (t) => [
     primaryKey({ name: 'model_versions_pkey', columns: [t.areaId, t.ver] }),
     check('model_versions_state_ck', sql`${t.state} in ('edit', 'review', 'confirmed')`),
     check('model_versions_ver_ck', sql`${t.ver} >= 1 and (${t.baseVer} is null or ${t.baseVer} < ${t.ver})`),
+    check(
+      'model_versions_freeze_ck',
+      sql`(${t.frozenSeq} is null and ${t.frozenHash} is null and ${t.frozenAt} is null and ${t.frozenBy} is null and ${t.freezeKey} is null and ${t.freezeExpiresAt} is null)
+        or (${t.frozenSeq} is not null and ${t.frozenHash} is not null and ${t.frozenAt} is not null and ${t.frozenBy} is not null and ${t.freezeKey} is not null
+          and ${t.freezeExpiresAt} is not null and ${t.frozenSeq} >= 0 and ${t.frozenHash} ~ '^[0-9a-f]{64}$' and length(btrim(${t.frozenBy})) > 0
+          and length(${t.freezeKey}) between 1 and 128 and ${t.freezeExpiresAt} > ${t.frozenAt})`,
+    ),
+    check('model_versions_freeze_edit_ck', sql`${t.frozenSeq} is null or ${t.state} = 'edit'`),
+    check('model_versions_snapshot_ck', sql`(${t.state} = 'edit') = (${t.snapshotId} is null)`),
     /** 영역마다 확정 안 된 버전은 하나 */
     uniqueIndex('model_versions_open_uq').on(t.areaId).where(sql`${t.state} <> 'confirmed'`),
   ],

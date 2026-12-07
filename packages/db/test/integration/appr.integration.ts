@@ -8,6 +8,7 @@ import { ownerPreflight } from '../../src/roles.js';
 import { insertReservations, isOpenDocKeyConflict, latestApprovalPolicy, reservationConflict, reservationRow, writeOutbox } from '../../src/appr.js';
 import { docItems, documents, itemReservations, orgPolicies, outboxEvents, words } from '../../src/schema.js';
 import type { Pool } from 'pg';
+import { ensureArea, insertSnapshot } from './snapshot-fixture.js';
 
 // T-P2-201 appr · outbox · 예약 스키마(마이그레이션 0005) 통합 시험 — 역할을 만든 컨테이너에 소유 계정으로 마이그레이션한 뒤 역할마다 붙어 본다.
 const migrations = fileURLToPath(new URL('../../migrations', import.meta.url));
@@ -73,8 +74,11 @@ describe('appr · outbox · 예약 스키마(0005)', () => {
     await app.db.update(documents).set({ step: 'withdrawn', doneAt: new Date() }).where(eq(documents.key, 'dict:basket-1'));
     expect(await pgErr(app.db.insert(documents).values(dictDoc('dict:basket-1')))).toBe('ok');
     // 모델 문서는 시스템 스냅샷 · 영역이 필수, 사전 문서는 둘 다 없음 · 사유 1 ~ 1,000자 · 결재선은 da로 시작
-    expect(await pgErr(app.db.insert(documents).values(dictDoc('model:e_hr', { type: 'model' })))).toBe('23514 documents_target_ck');
-    expect(await pgErr(app.db.insert(documents).values(dictDoc('model:e_hr', { type: 'model', systemCode: 'ERP', area: 'e_hr' })))).toBe('ok');
+    // 0009 뒤: 모델 문서는 제출 사본(snapshot_id · snapshot_hash)도 필수 — documents_snapshot_ck(snapshots.integration.ts)
+    const snap = await insertSnapshot(app.pool, { areaId: await ensureArea(app.pool) });
+    expect(await pgErr(app.db.insert(documents).values(dictDoc('model:e_hr', { type: 'model', snapshotId: snap.id, snapshotHash: snap.hash })))).toBe('23514 documents_target_ck');
+    expect(await pgErr(app.db.insert(documents).values(dictDoc('model:e_hr', { type: 'model', systemCode: 'ERP', area: 'e_hr' })))).toBe('23514 documents_snapshot_ck');
+    expect(await pgErr(app.db.insert(documents).values(dictDoc('model:e_hr', { type: 'model', systemCode: 'ERP', area: 'e_hr', snapshotId: snap.id, snapshotHash: snap.hash })))).toBe('ok');
     expect(await pgErr(app.db.insert(documents).values(dictDoc('dict:w', { why: '  ' })))).toBe('23514 documents_why_ck');
     expect(await pgErr(app.db.insert(documents).values(dictDoc('dict:l', { line: ['final'] })))).toBe('23514 documents_line_ck');
   });

@@ -61,6 +61,10 @@ export const ERROR_DEFS = [
   { code: 'IMPORT_BLOCKED', area: 'conflict', status: 409, key: 'error.import.blocked', basis: 'ux/26 §8-3(파일 자체 오류 · 시스템 테이블명 유일은 계속 전체를 막음) · mockups/import-excel.html 629줄' },
   // 산출물 — 출력 전 점검(게이트 B)에 차단이 있어 내려받기 거부(T-P2-701). detail = { block: 차단 수 }
   { code: 'CONFLICT_GATE_BLOCKED', area: 'conflict', status: 409, key: 'error.output.gateBlocked', basis: `${ARCH} §5.5(점검 차단이면 내려받기 막음) · mockups/ddl.html 323줄(‘차단 항목을 고쳐야 내려받을 수 있습니다’) · 20-priority Q-3` },
+  // 모델 확정 신청(T-P2-601 · D-040) — 같은 버전을 다른 신청(다른 Idempotency-Key)이 고정 중. 결재 중(review)은 CONFLICT_STATE, 작업본 바뀜은 CONFLICT_STALE_REVISION 재사용
+  { code: 'CONFLICT_FROZEN', area: 'lock', status: 409, key: 'error.model.frozen', basis: `${ARCH} §13.1(확정 신청 = 고정 → 검증 → 커밋, 중복 제출은 고정 순번 + 멱등 키로 한 번만) · D-040 ①` },
+  // 모델 검증 막음 — 확정 신청 재검사(막음 0건이어야 신청 · 02-flows §5.7 PN-38 활성 조건). 형식은 맞지만 업무 규칙에 걸림 → 422. detail = { block, warn, items }
+  { code: 'VALIDATION_MODEL_CHECK', area: 'validation', status: 422, key: 'error.model.checkBlocked', basis: `${ARCH} §5.3(미준수 재검사) · §13.1 ② 재검사 · mockups/assets/app.js 1826줄(M-6 모델 검증 — 막음 0건 = 확정 신청 가능)` },
   // 잠금(고정 중) — 409: 설계 §6 오류 상태에 423이 없다 → 충돌 계열 HTTP, 코드 LOCK_HELD로 구분(조정자 방향 TP103-04)
   { code: 'LOCK_HELD', area: 'lock', status: 409, key: 'error.lock.held', basis: `mockups/assets/app.js 3278줄(‘결재 중이라 편집할 수 없습니다 — 회수하거나 결재가 끝난 뒤 편집하세요’) · ${ARCH} §6` },
   // 서버

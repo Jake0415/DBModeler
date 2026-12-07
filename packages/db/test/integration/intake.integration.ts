@@ -58,9 +58,9 @@ describe('intake 스키마(0008)', () => {
     expect(rows.map((x) => x.t)).toEqual(['intake.batch_issues', 'intake.batches', 'intake.model_drafts']);
     expect(new Set(rows.map((x) => x.o))).toEqual(new Set(['neodb_owner']));
     const journal = JSON.parse(readFileSync(`${migrations}/meta/_journal.json`, 'utf8')) as { entries: Array<{ tag: string }> };
-    expect(journal.entries.at(-1)?.tag).toMatch(/^0008_/);
+    expect(journal.entries.map((e) => e.tag)).toContain('0008_intake'); // 0009 이후(T-P2-601 스냅샷 · 산출물)가 더해져도 0008은 있다
     const j = await owner.pool.query<{ n: number }>('select count(*)::int as n from drizzle.__drizzle_migrations');
-    expect(j.rows[0]!.n).toBe(9);
+    expect(j.rows[0]!.n).toBeGreaterThanOrEqual(9);
   });
 
   it('[ARCH-13.7] 새 영역 묶음 — 기본 대상 new_area · rev 1 · progress 0, 기존 영역 묶음은 area_id · 기준 버전 고정', async () => {

@@ -7,6 +7,7 @@ import { startRolePg, type RolePg } from '../../../../apps/api/test/integration/
 import { createDb, type Db } from '../../src/index.js';
 import { ownerPreflight } from '../../src/roles.js';
 import { seedCatalogDefaults } from '../../src/catalog-seed.js';
+import { insertSnapshot } from './snapshot-fixture.js';
 import { areas, defaultTypeMaps, logicalTypes, modelVersions, namingTemplates, systems, typeMaps } from '../../src/schema.js';
 import type { Pool } from 'pg';
 
@@ -65,7 +66,7 @@ describe('catalog · types · model 스키마(0004)', () => {
     expect(rows.map((r) => r.t)).toEqual([
       'catalog.areas', 'catalog.naming_templates', 'catalog.systems',
       // model 저장 표 4개는 0007(T-P2-402b) — 마이그레이션 전체를 적용하므로 함께 보이고, 소유도 같아야 한다
-      'model.change_batches', 'model.item_changes', 'model.model_versions', 'model.ydoc_checkpoints', 'model.ydoc_updates',
+      'model.change_batches', 'model.item_changes', 'model.model_versions', 'model.snapshots', 'model.ydoc_checkpoints', 'model.ydoc_updates', // snapshots = 0009(T-P2-601)
       'types.default_type_maps', 'types.logical_types', 'types.type_maps',
     ]);
     expect(new Set(rows.map((r) => r.o))).toEqual(new Set(['neodb_owner']));
@@ -171,7 +172,9 @@ describe('catalog · types · model 스키마(0004)', () => {
     const [a] = await app.db.select().from(areas).where(eq(areas.systemCode, 'RQMS'));
     expect(await pgCode(app.pool.query("update model.model_versions set state = 'done' where area_id = $1", [a!.id]))).toBe('23514');
     expect(await pgCode(app.db.insert(modelVersions).values({ areaId: a!.id, ver: 2, state: 'edit', baseVer: 1 }))).toBe('23505');
-    await app.db.update(modelVersions).set({ state: 'confirmed', rev: 2 }).where(eq(modelVersions.areaId, a!.id));
+    // 0009 뒤: confirmed는 그 버전의 스냅샷이 있어야 한다(model_versions_snapshot_ck — snapshots.integration.ts)
+    const snap = await insertSnapshot(app.pool, { areaId: a!.id });
+    await app.db.update(modelVersions).set({ state: 'confirmed', rev: 2, snapshotId: snap.id }).where(eq(modelVersions.areaId, a!.id));
     await app.db.insert(modelVersions).values({ areaId: a!.id, ver: 2, state: 'edit', baseVer: 1 });
     expect(await pgCode(app.db.insert(modelVersions).values({ areaId: a!.id, ver: 3, state: 'confirmed', baseVer: 3 }))).toBe('23514');
   });

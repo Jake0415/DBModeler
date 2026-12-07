@@ -15,3 +15,4 @@ export * from './header-map.js';
 export * from './ddl.js';
 export * from './gate-b.js';
 export * from './compliance.js';
+export * from './snapshot-hash.js';
