@@ -355,5 +355,8 @@
 | F-348 | T-P2-011 보고 | 2026-12-07 | 낮음 | docs/arch/05-api-contract.md:91 | §2 예시가 approve에 idempotencyKey를 쓰지만 전이는 If-Match rev 경합으로 막음(조각에 매개변수 없음이 맞음) — 예시 문구 정정(설계 문서 담당) | P2 관문 전 | 열림 |
 | F-349 | T-P2-104 보고 | 2026-12-07 | 중간 | apps/web DictionaryPage | 빈 결과 [‘{검색어}’ 등록 신청] 버튼 없음(BH-dictionary-049) — 104 시험이 실패한 채 남음 | T-P2-204(통과시킬 것) | 열림 |
 | F-350 | T-P2-104 보고 | 2026-12-07 | 낮음 | e2e/behaviors/dictionary.spec.ts | BH-std-common-014(코드값 보완 담기) 시험 fixme — P3 공통표준 신청 때 fixme 해제 | P3 | 열림 |
+| F-351 | T-P2-011 재리뷰 1 | 2026-12-07 | 중간 | apps/api approvals | approvalsCreate 성공 경로 구현 때 @IdempotencyScope(대상 범위 검사) 등록 — 대상이 있는 멱등 operation은 모두 등록 | T-P2-202(011 병합 뒤) | 열림 |
+| F-352 | T-P2-011 재리뷰 1 | 2026-12-07 | 낮음 | packages/db idempotency.ts | 처리 중 행 TTL 만료(오래 남은 processing 행 정리) | P6 | 열림 |
+| F-353 | T-P2-011 재리뷰 1 | 2026-12-07 | 낮음 | apps/api idempotency.interceptor.ts | 계약 외 쿼리를 지문에 넣을지(지금은 계약 쿼리만 정규화) | P6 | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
