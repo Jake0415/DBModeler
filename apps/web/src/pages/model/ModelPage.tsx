@@ -622,7 +622,7 @@ function ModelEditor({ session, area, system, focus, focusAttr, perf }: { sessio
   const empty = !items.entities.length && !pending;
 
   return (
-    <div id="content" className={`page${access.state !== 'show' ? ' viewonly' : ''}`}>
+    <div id="content" className={`page model-page${access.state !== 'show' ? ' viewonly' : ''}`}>
       <ModelHead me={me} area={area} system={system} state={state} access={access} onRetry={retrySave} />
       <div className="compbar">
         <span className="grow" />

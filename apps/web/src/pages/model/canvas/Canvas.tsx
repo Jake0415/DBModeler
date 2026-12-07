@@ -272,7 +272,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(p, r
       </div>
       {miniOn ? (
         <div className="cv-mini" id="cv-mini">
-          <MiniMap ariaLabel={`미니맵 — 엔터티 ${entityCount}개 · 테두리 = 지금 보이는 범위`} nodeColor={minimapColor} pannable zoomable style={{ position: 'static', margin: 0 }} />
+          <MiniMap ariaLabel={`미니맵 — 엔터티 ${entityCount}개 · 테두리 = 지금 보이는 범위`} nodeColor={minimapColor} bgColor="var(--surface)" maskColor="color-mix(in srgb, var(--fg) 8%, transparent)" pannable zoomable style={{ position: 'static', margin: 0 }} />
           <button
             type="button"
             className="iconbtn u-w-28 u-h-28 mini-x"

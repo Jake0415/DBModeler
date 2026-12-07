@@ -47,9 +47,9 @@ describe('세션 없음 · 만료 · 회수 → 로그인', () => {
   it('[BH-login-018] 401 SESSION_EXPIRED → expired=1 + 돌아갈 주소', async () => {
     const f = fakeAuth(null);
     f.state.meError = { status: 401, body: { code: 'SESSION_EXPIRED', message: '요청을 처리하지 않았습니다. 세션이 만료됐습니다. 다시 로그인하세요' } };
-    renderApp('/model?area=rq', f.responder);
-    await waitFor(() => expect(location()).toBe('/login?from=%2Fmodel%3Farea%3Drq&expired=1'));
-    expect(document.querySelector('#lg-banner b')?.textContent).toBe('모델');
+    renderApp('/db-catalog?area=rq', f.responder);
+    await waitFor(() => expect(location()).toBe('/login?from=%2Fdb-catalog%3Farea%3Drq&expired=1'));
+    expect(document.querySelector('#lg-banner b')?.textContent).toBe('DB 카탈로그');
   });
 
   it('[BH-login-006] 401 SESSION_REVOKED → revoked=1', async () => {
@@ -80,8 +80,8 @@ describe('그 밖의 실패 → 오류 화면', () => {
     for (const body of [{ code: 'SERVER_INTERNAL', message: 'x' }, { code: 'SERVER_UNAVAILABLE', message: 'x' }, { code: 'db_down', message: 'x' }]) {
       const f = fakeAuth(null);
       f.state.meError = { status: body.code === 'SERVER_INTERNAL' ? 500 : 503, body };
-      renderApp('/model?area=rq', f.responder);
-      await waitFor(() => expect(location()).toBe('/error?code=500&from=%2Fmodel%3Farea%3Drq'));
+      renderApp('/db-catalog?area=rq', f.responder);
+      await waitFor(() => expect(location()).toBe('/error?code=500&from=%2Fdb-catalog%3Farea%3Drq'));
       expect(await screen.findByRole('heading', { name: '요청을 처리하지 못했습니다' })).toBeTruthy();
       cleanup();
     }
@@ -90,13 +90,13 @@ describe('그 밖의 실패 → 오류 화면', () => {
   it('[T-P1-16f][MS-error-7] 500 응답의 요청 ID를 주소 rid로 넘긴다 — 안전한 꼴만, 아니면 붙이지 않는다', async () => {
     const f = fakeAuth(null);
     f.state.meError = { status: 500, body: { code: 'SERVER_INTERNAL', message: 'x', requestId: 'E-20261206-0A1B2C3D' } };
-    renderApp('/model?area=rq', f.responder);
-    await waitFor(() => expect(location()).toBe('/error?code=500&from=%2Fmodel%3Farea%3Drq&rid=E-20261206-0A1B2C3D'));
+    renderApp('/db-catalog?area=rq', f.responder);
+    await waitFor(() => expect(location()).toBe('/error?code=500&from=%2Fdb-catalog%3Farea%3Drq&rid=E-20261206-0A1B2C3D'));
     cleanup();
     const g = fakeAuth(null);
     g.state.meError = { status: 500, body: { code: 'SERVER_INTERNAL', message: 'x', requestId: 'a b<c>' } };
-    renderApp('/model?area=rq', g.responder);
-    await waitFor(() => expect(location()).toBe('/error?code=500&from=%2Fmodel%3Farea%3Drq'));
+    renderApp('/db-catalog?area=rq', g.responder);
+    await waitFor(() => expect(location()).toBe('/error?code=500&from=%2Fdb-catalog%3Farea%3Drq'));
   });
 });
 
@@ -127,13 +127,13 @@ describe('앱 안 이동 때 세션 다시 확인(BH-_shell-059)', () => {
     expect(await screen.findByRole('heading', { name: '표준 사전 변경 내역' })).toBeTruthy();
     const base = meCalls(view.calls);
     expect(base).toBe(1);
-    await view.go('/model');
-    await waitFor(() => expect(document.querySelector('[data-screen="model.html"]')).not.toBeNull());
+    await view.go('/db-catalog');
+    await waitFor(() => expect(document.querySelector('[data-screen="db-catalog.html"]')).not.toBeNull());
     expect(meCalls(view.calls)).toBe(base + 1);
     // 같은 화면 안 탭(검색) · 같은 경로 — 다시 묻지 않는다
-    await view.go('/model?area=rq');
-    await view.go('/model?area=rq#x');
-    await view.go('/model');
+    await view.go('/db-catalog?area=rq');
+    await view.go('/db-catalog?area=rq#x');
+    await view.go('/db-catalog');
     await act(async () => {
       await new Promise((r) => setTimeout(r, 20));
     });
@@ -147,11 +147,11 @@ describe('앱 안 이동 때 세션 다시 확인(BH-_shell-059)', () => {
     f.state.meError = { status: 401, body: { code: 'SESSION_REVOKED', message: 'x' } };
     const seen: string[] = [];
     const mo = new MutationObserver(() => {
-      if (document.querySelector('[data-screen="model.html"]')) seen.push('model');
+      if (document.querySelector('[data-screen="db-catalog.html"]')) seen.push('model');
     });
     mo.observe(document.body, { childList: true, subtree: true });
-    await view.go('/model');
-    await waitFor(() => expect(location()).toBe('/login?from=%2Fmodel&revoked=1'));
+    await view.go('/db-catalog');
+    await waitFor(() => expect(location()).toBe('/login?from=%2Fdb-catalog&revoked=1'));
     mo.disconnect();
     expect(seen, '확인 중 새 화면 내용을 그리면 안 된다').toEqual([]);
     noShell();
@@ -185,7 +185,7 @@ describe('앱 안 이동 때 세션 다시 확인(BH-_shell-059)', () => {
     expect(await screen.findByRole('heading', { name: '표준 사전 변경 내역' })).toBeTruthy();
     const base = meCalls(view.calls);
     ctl.hold = true;
-    await view.go('/model');
+    await view.go('/db-catalog');
     await view.go(-1);
     await flush();
     expect(location()).toBe('/dict-history');
@@ -206,21 +206,21 @@ describe('앱 안 이동 때 세션 다시 확인(BH-_shell-059)', () => {
     const { ctl, responder } = heldMe(f);
     const view = renderApp('/dict-history', responder);
     expect(await screen.findByRole('heading', { name: '표준 사전 변경 내역' })).toBeTruthy();
-    await view.go('/model');
-    await waitFor(() => expect(document.querySelector('[data-screen="model.html"]')).not.toBeNull());
+    await view.go('/db-catalog');
+    await waitFor(() => expect(document.querySelector('[data-screen="db-catalog.html"]')).not.toBeNull());
     const base = meCalls(view.calls);
     ctl.hold = true;
     await view.go(-1);
     await view.go(1);
     await flush();
-    expect(location()).toBe('/model');
-    expect(document.querySelector('[data-screen="model.html"]'), '앞으로 온 B도 확인 전에는 열지 않는다').toBeNull();
+    expect(location()).toBe('/db-catalog');
+    expect(document.querySelector('[data-screen="db-catalog.html"]'), '앞으로 온 B도 확인 전에는 열지 않는다').toBeNull();
     expect(meCalls(view.calls)).toBe(base + 2);
     await act(async () => ctl.held[0]!(ok(f)));
     await flush();
-    expect(document.querySelector('[data-screen="model.html"]')).toBeNull();
+    expect(document.querySelector('[data-screen="db-catalog.html"]')).toBeNull();
     await act(async () => ctl.held[1]!(ok(f)));
-    await waitFor(() => expect(document.querySelector('[data-screen="model.html"]')).not.toBeNull());
+    await waitFor(() => expect(document.querySelector('[data-screen="db-catalog.html"]')).not.toBeNull());
   });
 
   it('[BH-_shell-059][TP113F-01] 연속 이동 A → B → C — C에 들어오기 전에 시작한 B 확인의 성공으로 C를 열지 않는다', async () => {
@@ -230,14 +230,14 @@ describe('앱 안 이동 때 세션 다시 확인(BH-_shell-059)', () => {
     expect(await screen.findByRole('heading', { name: '표준 사전 변경 내역' })).toBeTruthy();
     const base = meCalls(view.calls);
     ctl.hold = true;
-    await view.go('/model');
+    await view.go('/db-catalog');
     await view.go('/candidates');
     await flush();
     expect(meCalls(view.calls), '경로에 들어올 때마다 요청 1건').toBe(base + 2);
     await act(async () => ctl.held[0]!(ok(f)));
     await flush();
     expect(document.querySelector('[data-screen="candidates.html"]'), 'B 확인의 늦은 성공으로 C가 열리면 안 된다').toBeNull();
-    expect(document.querySelector('[data-screen="model.html"]')).toBeNull();
+    expect(document.querySelector('[data-screen="db-catalog.html"]')).toBeNull();
     await act(async () => ctl.held[1]!(ok(f)));
     await waitFor(() => expect(document.querySelector('[data-screen="candidates.html"]')).not.toBeNull());
     expect(meCalls(view.calls)).toBe(base + 2);
@@ -250,19 +250,19 @@ describe('앱 안 이동 때 세션 다시 확인(BH-_shell-059)', () => {
     const view = renderApp('/dict-history', responder);
     await flush();
     expect(meCalls(view.calls), '처음 들어옴 — 요청 1건').toBe(1);
-    await view.go('/model');
+    await view.go('/db-catalog');
     await flush();
-    expect(location()).toBe('/model');
+    expect(location()).toBe('/db-catalog');
     expect(meCalls(view.calls), 'B에 들어온 뒤 새 요청 1건').toBe(2);
     expect(ctl.signals[0]?.aborted, 'A 요청은 실제 요청까지 취소된다(signal)').toBe(true);
     expect(ctl.signals[1]?.aborted).toBe(false);
     // A에 들어왔을 때 시작한 요청의 늦은 성공 — B를 열지 않는다
     await act(async () => ctl.held[0]!(ok(f)));
     await flush();
-    expect(document.querySelector('[data-screen="model.html"]'), 'A 요청의 성공으로 B가 열리면 안 된다').toBeNull();
+    expect(document.querySelector('[data-screen="db-catalog.html"]'), 'A 요청의 성공으로 B가 열리면 안 된다').toBeNull();
     expect(screen.queryByRole('heading', { name: '표준 사전 변경 내역' })).toBeNull();
     await act(async () => ctl.held[1]!(ok(f)));
-    await waitFor(() => expect(document.querySelector('[data-screen="model.html"]')).not.toBeNull());
+    await waitFor(() => expect(document.querySelector('[data-screen="db-catalog.html"]')).not.toBeNull());
     await flush();
     expect(meCalls(view.calls)).toBe(2);
   });
@@ -273,13 +273,13 @@ describe('앱 안 이동 때 세션 다시 확인(BH-_shell-059)', () => {
     ctl.hold = true;
     const view = renderApp('/dict-history', responder);
     await flush();
-    await view.go('/model');
+    await view.go('/db-catalog');
     await flush();
     await act(async () => ctl.held[0]!(ok(f)));
     await flush();
-    expect(document.querySelector('[data-screen="model.html"]')).toBeNull();
+    expect(document.querySelector('[data-screen="db-catalog.html"]')).toBeNull();
     await act(async () => ctl.held[1]!(revoked));
-    await waitFor(() => expect(location()).toBe('/login?from=%2Fmodel&revoked=1'));
+    await waitFor(() => expect(location()).toBe('/login?from=%2Fdb-catalog&revoked=1'));
     noShell();
   });
 
@@ -294,7 +294,7 @@ describe('앱 안 이동 때 세션 다시 확인(BH-_shell-059)', () => {
       if (document.querySelector('[data-screen="candidates.html"]')) seen.push('candidates');
     });
     mo.observe(document.body, { childList: true, subtree: true });
-    await view.go('/model');
+    await view.go('/db-catalog');
     await view.go('/candidates');
     await act(async () => ctl.held[0]!(ok(f)));
     await flush();
@@ -309,8 +309,8 @@ describe('앱 안 이동 때 세션 다시 확인(BH-_shell-059)', () => {
     const view = renderApp('/dict-history', f.responder);
     expect(await screen.findByRole('heading', { name: '표준 사전 변경 내역' })).toBeTruthy();
     f.state.meError = { status: 500, body: { code: 'internal', message: 'x' } };
-    await view.go('/model');
-    await waitFor(() => expect(location()).toBe('/error?code=500&from=%2Fmodel'));
+    await view.go('/db-catalog');
+    await waitFor(() => expect(location()).toBe('/error?code=500&from=%2Fdb-catalog'));
     const retry = await screen.findByRole('link', { name: '다시 시도' });
     f.state.meError = null;
     const before = meCalls(view.calls);
@@ -318,10 +318,10 @@ describe('앱 안 이동 때 세션 다시 확인(BH-_shell-059)', () => {
     const mo = new MutationObserver(() => seen.push(location() ?? ''));
     mo.observe(screen.getByTestId('location'), { childList: true, subtree: true, characterData: true });
     fireEvent.click(retry);
-    await waitFor(() => expect(document.querySelector('[data-screen="model.html"]')).not.toBeNull());
+    await waitFor(() => expect(document.querySelector('[data-screen="db-catalog.html"]')).not.toBeNull());
     await flush();
     mo.disconnect();
-    expect(location()).toBe('/model');
+    expect(location()).toBe('/db-catalog');
     expect(seen.filter((x) => x.startsWith('/error')), '새 응답 전에 오류 화면으로 되돌아가면 안 된다').toEqual([]);
     expect(meCalls(view.calls) - before, '[TP113F-06] 다시 시도 → 나 요청 1건').toBe(1);
   });
@@ -336,15 +336,15 @@ describe('앱 안 이동 때 세션 다시 확인(BH-_shell-059)', () => {
     const view = renderApp('/dict-history', responder);
     expect(await screen.findByRole('heading', { name: '표준 사전 변경 내역' })).toBeTruthy();
     down = true;
-    await view.go('/model');
-    await waitFor(() => expect(location()).toBe('/error?code=500&from=%2Fmodel'));
+    await view.go('/db-catalog');
+    await waitFor(() => expect(location()).toBe('/error?code=500&from=%2Fdb-catalog'));
     down = false;
     const retry = await screen.findByRole('link', { name: '다시 시도' });
     const before = meCalls(view.calls);
     fireEvent.click(retry);
-    await waitFor(() => expect(document.querySelector('[data-screen="model.html"]')).not.toBeNull());
+    await waitFor(() => expect(document.querySelector('[data-screen="db-catalog.html"]')).not.toBeNull());
     await flush();
-    expect(location()).toBe('/model');
+    expect(location()).toBe('/db-catalog');
     expect(meCalls(view.calls) - before, '[TP113F-06] 다시 시도 → 나 요청 1건').toBe(1);
   });
 
@@ -359,8 +359,8 @@ describe('앱 안 이동 때 세션 다시 확인(BH-_shell-059)', () => {
       if (document.querySelector('#content .skel-ov')) flashed = true;
     });
     mo.observe(document.body, { childList: true, subtree: true });
-    await view.go('/model');
-    await waitFor(() => expect(document.querySelector('[data-screen="model.html"]')).not.toBeNull());
+    await view.go('/db-catalog');
+    await waitFor(() => expect(document.querySelector('[data-screen="db-catalog.html"]')).not.toBeNull());
     mo.disconnect();
     expect(flashed, '짧은 확인에서 스켈레톤이 깜빡이면 안 된다').toBe(false);
     // 늦은 확인 — 표시 지연 뒤 스켈레톤, 셸(메뉴)은 그대로

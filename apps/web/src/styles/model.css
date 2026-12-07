@@ -397,8 +397,10 @@ body:has(#cv.panning) { user-select:none; -webkit-user-select:none; }
 .modal .cp-tag:empty { display:none; }
 
 /* ---------- React Flow 맞춤(T-P2-406) ---------- */
+.page.model-page { flex:1; min-height:0; height:100%; }
+.model-page > .page-body { flex:1; min-height:0; }
 #world .react-flow__node { padding:0; border:0; background:none; box-shadow:none; border-radius:0; width:auto; cursor:default; }
-#world .react-flow__node .node { position:relative; }
+#world .react-flow__node .node { position:relative; line-height:16px; }   /* 기본 밀도 = 줄 20px(16 + 위아래 2) — 셸 body 22px 줄 높이가 새지 않게 */
 #world .react-flow__node .memo { position:relative; }
 #world .react-flow__pane { cursor:default; }
 #world .react-flow__pane.dragging { cursor:grabbing; }
