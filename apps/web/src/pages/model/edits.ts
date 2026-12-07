@@ -1,0 +1,190 @@
+/**
+ * 모델 편집 — 모든 쓰기는 transactAtomic(doc, fn, LOCAL) 한 번 안에서(조정자 결정 ④). fn은 사본(work)을 고치고, 성공했을 때만 원래 문서에 갱신 하나로 반영된다.
+ * - 고칠 값 함수(이름 · 칸 · 속성/메모 지움 · 위치)는 model-doc에 없어 여기서 Y.Map 칸(schema.ts 이름 그대로)을 직접 쓴다 — 계약 후보(보고).
+ * - 지움은 맵에서 빼지 않고 del 표시(DelMark — §13.1)만. map.delete 금지.
+ * - 위치: 엔터티에는 x · y가 없고 보기(views.pos)에만 있다 — ‘전체’ 보기는 예약 id `all`(조정자 결정 ⑥). 없으면 처음 위치를 쓸 때 같은 트랜잭션에서 만든다.
+ * - 되돌리기: Y.UndoManager(trackedOrigins = LOCAL만 — 사용자별 되돌리기, BH-model-118 ~ 120), 50건까지.
+ */
+import * as Y from 'yjs';
+import {
+  addAttr,
+  addEntity,
+  addMemo,
+  addView,
+  attrsOf,
+  deleteEntity,
+  entitiesMap,
+  lastOrd,
+  memosMap,
+  newId,
+  relationsMap,
+  transactAtomic,
+  viewsMap,
+  type AttrInput,
+  type DelMark,
+  type DeleteResult,
+  type YMap,
+} from '@neodb/model-doc';
+import { LOCAL } from './collabPort';
+
+/** ‘전체’ 보기의 예약 id · 이름(목업 2712줄 `{ id: 'all', n: '전체' }`) — 물리 배치(406c)는 `phys` */
+export const ALL_VIEW = 'all';
+export const RESERVED_VIEWS: Record<string, string> = { all: '전체', phys: '물리' };
+export const UNDO_MAX = 50;
+
+const run = <T>(doc: Y.Doc, fn: (w: Y.Doc) => T): T => transactAtomic(doc, fn, LOCAL);
+
+function entityOf(w: Y.Doc, id: string): YMap {
+  const e = entitiesMap(w).get(id);
+  if (!(e instanceof Y.Map) || e.get('del')) throw new Error(`엔터티 ${id}가 없습니다`);
+  return e;
+}
+function attrOf(w: Y.Doc, eid: string, aid: string): YMap {
+  const a = attrsOf(w, eid)?.get(aid);
+  if (!(a instanceof Y.Map) || a.get('del')) throw new Error(`속성 ${aid}가 없습니다`);
+  return a;
+}
+const mark = (by: string, grp = newId()): DelMark => ({ at: new Date().toISOString(), by, grp });
+
+/** 칸이 실제로 바뀔 때만 쓴다 — 바뀐 칸이 있었나 */
+function patch(m: YMap, fields: Record<string, unknown>): boolean {
+  let changed = false;
+  for (const [k, v] of Object.entries(fields)) {
+    if (v === undefined || m.get(k) === v) continue;
+    m.set(k, v);
+    changed = true;
+  }
+  return changed;
+}
+
+/** 보기의 위치 맵 — 예약 보기가 없으면 만든다(같은 사본 안 — 바깥 transactAtomic에 합쳐진다) */
+function posMap(w: Y.Doc, viewId: string): Y.Map<{ x: number; y: number }> {
+  let v = viewsMap(w).get(viewId);
+  if (!(v instanceof Y.Map)) {
+    const name = RESERVED_VIEWS[viewId];
+    if (!name) throw new Error(`보기 ${viewId}가 없습니다`);
+    addView(w, { id: viewId, name });
+    v = viewsMap(w).get(viewId)!;
+  }
+  return v.get('pos') as Y.Map<{ x: number; y: number }>;
+}
+
+/* ---------- 엔터티 ---------- */
+export function createEntity(doc: Y.Doc, input: { name: string; phys?: string; x: number; y: number; view?: string }): string {
+  return run(doc, (w) => {
+    const id = addEntity(w, { name: input.name, phys: input.phys ?? '' });
+    posMap(w, input.view ?? ALL_VIEW).set(id, { x: input.x, y: input.y });
+    return id;
+  });
+}
+
+/** 이름 바꾸기 — 같은 이름 · 빈 값이면 쓰지 않고 false(BH-model-158 · 173) */
+export function renameEntity(doc: Y.Doc, id: string, name: string, phys?: string): boolean {
+  const n = name.trim();
+  if (!n) return false;
+  return run(doc, (w) => patch(entityOf(w, id), { name: n, phys }));
+}
+
+export function setEntityDesc(doc: Y.Doc, id: string, desc: string): boolean {
+  return run(doc, (w) => patch(entityOf(w, id), { desc }));
+}
+
+/** 엔터티 지움 = model-doc deleteEntity(제자리 del + 닿은 관계 같은 grp · childFk keep/delete — BH-model-512 · 513) */
+export function removeEntity(doc: Y.Doc, id: string, by: string, childFk: 'keep' | 'delete'): DeleteResult {
+  return run(doc, (w) => deleteEntity(w, id, { by, childFk }));
+}
+
+/* ---------- 속성 ---------- */
+export type AttrPatch = Partial<Pick<Required<AttrInput>, 'name' | 'phys' | 'type' | 'len' | 'scale' | 'pk' | 'nn' | 'dom' | 'desc'>>;
+
+/** 속성 추가 — 끝 순번(lastOrd + 1) */
+export function addAttribute(doc: Y.Doc, eid: string, input: AttrInput): string {
+  return run(doc, (w) => {
+    const attrs = attrsOf(w, eid);
+    if (!attrs || entitiesMap(w).get(eid)?.get('del')) throw new Error(`엔터티 ${eid}가 없습니다`);
+    return addAttr(w, eid, { ...input, ord: lastOrd(attrs) + 1 });
+  });
+}
+
+/** 속성 칸 쓰기 — 바뀐 칸이 없으면 갱신 없이 false */
+export function setAttr(doc: Y.Doc, eid: string, aid: string, p: AttrPatch): boolean {
+  return run(doc, (w) => patch(attrOf(w, eid, aid), p as Record<string, unknown>));
+}
+
+/** 같은 묶음(식별자끼리 · 일반끼리) 안에서 한 칸 위/아래 — 순번을 맞바꾼다. 끝이면 'edge'(BH-model-266) */
+export function moveAttr(doc: Y.Doc, eid: string, aid: string, dir: -1 | 1): 'moved' | 'edge' {
+  return run(doc, (w) => {
+    const attrs = attrsOf(w, eid)!;
+    const me = attrOf(w, eid, aid);
+    const pk = me.get('pk') === true;
+    const list: YMap[] = [];
+    attrs.forEach((a) => {
+      if (!a.get('del') && (a.get('pk') === true) === pk) list.push(a);
+    });
+    const ord = (a: YMap) => Number(a.get('ord') ?? 0);
+    list.sort((x, y) => ord(x) - ord(y) || (String(x.get('id')) < String(y.get('id')) ? -1 : 1));
+    const i = list.indexOf(me);
+    const other = list[i + dir];
+    if (!other) return 'edge';
+    const a = ord(me), b = ord(other);
+    if (a === b) {
+      me.set('ord', b + dir * 0.5);
+    } else {
+      me.set('ord', b);
+      other.set('ord', a);
+    }
+    return 'moved';
+  });
+}
+
+/** 속성 지움 = del 표시. 돌려준 값은 지움 묶음(grp) */
+export function deleteAttr(doc: Y.Doc, eid: string, aid: string, by: string): string {
+  return run(doc, (w) => {
+    const m = mark(by);
+    attrOf(w, eid, aid).set('del', m);
+    return m.grp;
+  });
+}
+
+/* ---------- 메모 ---------- */
+export function createMemo(doc: Y.Doc, input: { text: string; x: number; y: number; view: string | null }): string {
+  return run(doc, (w) => addMemo(w, input));
+}
+function memoOf(w: Y.Doc, id: string): YMap {
+  const m = memosMap(w).get(id);
+  if (!(m instanceof Y.Map) || m.get('del')) throw new Error(`메모 ${id}가 없습니다`);
+  return m;
+}
+/** 본문 — 바뀌었을 때만(BH-model-212) */
+export function setMemoText(doc: Y.Doc, id: string, text: string): boolean {
+  return run(doc, (w) => patch(memoOf(w, id), { text }));
+}
+export function moveMemo(doc: Y.Doc, id: string, x: number, y: number): boolean {
+  return run(doc, (w) => patch(memoOf(w, id), { x, y }));
+}
+export function deleteMemo(doc: Y.Doc, id: string, by: string): void {
+  run(doc, (w) => memoOf(w, id).set('del', mark(by)));
+}
+
+/* ---------- 위치 ---------- */
+/** 여러 엔터티 위치를 갱신 하나로(끌기 끝 · 자동 배치 · Shift+방향키) */
+export function setPositions(doc: Y.Doc, viewId: string, pos: ReadonlyMap<string, { x: number; y: number }>): void {
+  if (!pos.size) return;
+  run(doc, (w) => {
+    const m = posMap(w, viewId);
+    for (const [id, p] of pos) {
+      const cur = m.get(id);
+      if (!cur || cur.x !== p.x || cur.y !== p.y) m.set(id, { x: p.x, y: p.y });
+    }
+  });
+}
+
+/* ---------- 되돌리기 ---------- */
+/** 이 탭(LOCAL) 편집만 따라가는 되돌리기 — 한 편집 = 한 건(captureTimeout 0), 50건까지 */
+export function createUndo(doc: Y.Doc): Y.UndoManager {
+  const um = new Y.UndoManager([entitiesMap(doc), relationsMap(doc), viewsMap(doc), memosMap(doc)], { trackedOrigins: new Set([LOCAL]), captureTimeout: 0 });
+  um.on('stack-item-added', () => {
+    while (um.undoStack.length > UNDO_MAX) um.undoStack.shift();
+  });
+  return um;
+}

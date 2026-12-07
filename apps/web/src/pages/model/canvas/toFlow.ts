@@ -1,0 +1,100 @@
+/**
+ * LiveItems + 보기 위치 → React Flow 노드 · 선(순수). 목업 model.html render 624줄 · drawEdges 704 ~ 736줄.
+ * - 위치: 보기(views.pos)의 값, 없으면 자동 격자 자리(화면만 — 쓰지 않음, 조정자 결정 ⑥)
+ * - IE 끝 모양(목업 116 ~ 121줄 marker): 자식 쪽 = card(0n 0개 이상 · 1n 1개 이상 · 01 0 ~ 1 · 1 정확히 1), 부모 쪽 = opt(must 정확히 1 · may 0 ~ 1),
+ *   M:N은 양쪽 까마귀발 + ‘M:N 해소 필요’. 선은 식별(id)만 실선, 나머지(1:1 비식별 포함)는 점선(M-8 · BH-model-458).
+ * - 바뀌지 않은 엔터티는 data.entity에 같은 객체를 넘긴다(노드 memo가 다시 그리지 않게).
+ */
+import type { Edge, Node } from '@xyflow/react';
+import type { EntitySnap, LiveItems, MemoSnap, RelationSnap } from '@neodb/model-doc';
+import type { Participant } from '../collabPort';
+
+export type Layout = 'L' | 'P' | 'A';
+export type MarkerId = 'm-many' | 'm-one' | 'm-many0' | 'm-one0';
+export interface RelEnds {
+  start: MarkerId;
+  end: MarkerId;
+  dashed: boolean;
+  warn: string | null;
+}
+
+const CHILD_END: Record<string, MarkerId> = { '0n': 'm-many0', '1n': 'm-many', '01': 'm-one0', '1': 'm-one' };
+
+export function relEnds(r: RelationSnap): RelEnds {
+  if (r.kind === 'mn') return { start: 'm-many', end: 'm-many', dashed: true, warn: 'M:N 해소 필요' };
+  return { start: r.opt === 'may' ? 'm-one0' : 'm-one', end: CHILD_END[r.card] ?? 'm-many0', dashed: r.kind !== 'id', warn: null };
+}
+
+/* ---------- 위치 ---------- */
+export const GRID = 8;
+const COL_W = 320, ROW_H = 280, PAD = 40;
+/** 위치가 없는 엔터티의 자동 격자 자리 — i = 엔터티 순번, n = 엔터티 수 */
+export function autoPos(i: number, n: number): { x: number; y: number } {
+  const cols = Math.max(1, Math.ceil(Math.sqrt(n)));
+  return { x: PAD + (i % cols) * COL_W, y: PAD + Math.floor(i / cols) * ROW_H };
+}
+export const snap = (v: number, g = GRID): number => Math.round(v / g) * g;
+
+export function positionsOf(items: LiveItems, viewId: string): Map<string, { x: number; y: number }> {
+  const view = items.views.find((v) => v.id === viewId);
+  const has = new Map((view?.pos ?? []).map((p) => [p.entity, { x: p.x, y: p.y }]));
+  const out = new Map<string, { x: number; y: number }>();
+  items.entities.forEach((e, i) => out.set(e.id, has.get(e.id) ?? autoPos(i, items.entities.length)));
+  return out;
+}
+
+/* ---------- 노드 · 선 ---------- */
+export interface EntityNodeData extends Record<string, unknown> {
+  entity: EntitySnap;
+  layout: Layout;
+  /** 이 엔터티의 자식 FK 속성 id(쉼표로 이음 — 원시값이라 memo 비교가 쉽다) */
+  fk: string;
+  sel: boolean;
+  remote: Participant | null;
+}
+export interface MemoNodeData extends Record<string, unknown> {
+  memo: MemoSnap;
+}
+export interface RelEdgeData extends Record<string, unknown> {
+  rel: RelationSnap;
+  ends: RelEnds;
+}
+
+export interface FlowOptions {
+  viewId: string;
+  layout: Layout;
+  selected: string | null;
+  /** 다른 사람이 편집 중인 엔터티 → 그 사람 */
+  editing: ReadonlyMap<string, Participant>;
+  /** 이 보기에서 숨긴 관계선 */
+  hiddenRels?: ReadonlySet<string>;
+  /** 끌고 있는 엔터티의 임시 위치(문서에 쓰기 전) */
+  drag?: ReadonlyMap<string, { x: number; y: number }>;
+}
+
+export function memosIn(items: LiveItems, viewId: string): MemoSnap[] {
+  return items.memos.filter((m) => m.view === viewId || (viewId === 'all' && m.view === null));
+}
+
+export function toFlow(items: LiveItems, o: FlowOptions): { nodes: Node[]; edges: Edge[] } {
+  const pos = positionsOf(items, o.viewId);
+  const fkOf = new Map<string, string[]>();
+  for (const r of items.relations) for (const p of r.fk) fkOf.set(r.to, [...(fkOf.get(r.to) ?? []), p.child]);
+  const nodes: Node[] = items.entities.map((e) => {
+    const sel = e.id === o.selected;
+    const data: EntityNodeData = { entity: e, layout: o.layout, fk: (fkOf.get(e.id) ?? []).sort().join(','), sel, remote: o.editing.get(e.id) ?? null };
+    return { id: e.id, type: 'entity', position: o.drag?.get(e.id) ?? pos.get(e.id)!, data, selected: sel, draggable: false, selectable: false, focusable: false };
+  });
+  for (const m of memosIn(items, o.viewId)) {
+    const data: MemoNodeData = { memo: m };
+    nodes.push({ id: `memo:${m.id}`, type: 'memo', position: o.drag?.get(`memo:${m.id}`) ?? { x: m.x, y: m.y }, data, draggable: false, selectable: false, focusable: false });
+  }
+  const live = new Set(items.entities.map((e) => e.id));
+  const edges: Edge[] = items.relations
+    .filter((r) => live.has(r.from) && live.has(r.to) && !o.hiddenRels?.has(r.id))
+    .map((r) => {
+      const data: RelEdgeData = { rel: r, ends: relEnds(r) };
+      return { id: r.id, source: r.from, target: r.to, type: 'rel', data, selectable: false, focusable: false };
+    });
+  return { nodes, edges };
+}
