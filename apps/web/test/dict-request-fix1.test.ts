@@ -7,7 +7,7 @@ import type { DictCheckRequest, DictSearchItem } from '@neodb/api-client';
 import { renderApp, type Responder } from './render';
 import { fakeAuth } from './authServer';
 import { meOf } from './fixtures';
-import { detailOf, fakeDict, searchItem } from './dictServer';
+import { detailOf, fakeDict, loadedRows, searchItem } from './dictServer';
 import { fakeRequest } from './dictRequestServer';
 import { renderPanel } from './panelHarness';
 import { rulesCheckPort } from '../src/pages/dictionary/request/check';
@@ -158,7 +158,7 @@ describe('[TP2204-06] 변경 행 다시 고치기', () => {
 });
 
 describe('[TP2204-07] 선택 건수와 일괄 대상', () => {
-  const rowsReady = (n: number) => waitFor(() => expect(document.querySelectorAll('#rows tr[data-id]').length).toBe(n));
+  const rowsReady = (n: number) => waitFor(() => expect(loadedRows()).toBe(n));
   it('[TP2204-07][MD-16][BH-dictionary-063][BH-dictionary-067] 필터로 숨은 선택도 일괄 대상 — 표시 건수와 담은 건수가 같다', async () => {
     page('/dictionary');
     await rowsReady(4);
@@ -185,7 +185,7 @@ describe('[TP2204-07] 선택 건수와 일괄 대상', () => {
 describe('[TP2204-08] 일괄 대상 제한', () => {
   it('[TP2204-08][MD-16][MD-10][BH-dictionary-061][BH-dictionary-097] 참조로 삭제가 막힌 항목 · 진행 중 항목은 빼고 이유를 알린다', async () => {
     page('/dictionary');
-    await waitFor(() => expect(document.querySelectorAll('#rows tr[data-id]').length).toBe(4));
+    await waitFor(() => expect(loadedRows()).toBe(4));
     fireEvent.click($('[data-ck="word/W-1"]')!);
     fireEvent.click($('[data-ck="word/W-2"]')!);
     fireEvent.click($('[data-ck="term/T-1"]')!);
@@ -237,7 +237,7 @@ describe('[TP2204-10] 입력 중 즉시 검사', () => {
 describe('[TP2204-11] 같은 값 일괄 변경 검사', () => {
   it('[TP2204-11][MD-16][BH-dictionary-070][BH-dictionary-071] 영문약어명 규칙을 어기는 행은 이유와 함께 빼고 통과 행만', async () => {
     page('/dictionary');
-    await waitFor(() => expect(document.querySelectorAll('#rows tr[data-id]').length).toBe(4));
+    await waitFor(() => expect(loadedRows()).toBe(4));
     fireEvent.click($('[data-ck="word/W-1"]')!);
     fireEvent.click($('[data-ck="word/W-2"]')!);
     fireEvent.click(screen.getByRole('button', { name: '같은 값 일괄 변경…' }));

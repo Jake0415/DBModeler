@@ -54,16 +54,23 @@ async function kindCounts(src?: 'common' | 'org') {
 
 const main = (page: Page) => page.locator('main');
 const searchBox = (page: Page) => main(page).getByRole('textbox', { name: '사전 검색' });
-// 결과 행만(표 끝 이어 받기 감시 행 · 빈 결과 행 제외 — 칸이 4개 이상인 행)
-const bodyRows = (page: Page) => main(page).locator('table').first().locator('tbody tr:has(td:nth-child(4))');
+// 결과 행만(data-id가 있는 행 — 표 끝 이어 받기 감시 행 · 빈 결과 행 · 가상화 여유 칸 제외)
+const bodyRows = (page: Page) => main(page).locator('table').first().locator('tbody tr[data-id]');
+/** 결과 표 열 칸 선택자 — 순번 대신 머리글 이름으로 찾는다(dict.request가 있으면 맨 앞에 체크 칸 열이 붙는다 — T-P2-204) */
+async function col(page: Page, header: string): Promise<string> {
+  const heads = (await main(page).locator('table').first().locator('thead th').allInnerTexts()).map((h) => h.trim());
+  const i = heads.indexOf(header);
+  if (i < 0) throw new Error(`결과 표에 ‘${header}’ 열이 없다: ${heads.join(' | ')}`);
+  return `td:nth-child(${i + 1})`;
+}
 const detail = (page: Page) => page.getByRole('complementary', { name: '항목 상세' });
 const isSearch = (q?: string) => (r: { url(): string }) => {
   const u = new URL(r.url());
   return u.pathname === '/api/v1/dictionary/search' && (q === undefined || u.searchParams.get('q') === q);
 };
-/** 결과 표의 이름 칸(5번째 열 — 상태 · 종류 · 출처 · 이름) 글자 */
+/** 결과 표의 이름 칸 글자(그려진 행 — 가상화로 화면 근처 행만 DOM에 있다) */
 async function rowNames(page: Page, n = 50): Promise<string[]> {
-  return (await bodyRows(page).locator('td:nth-child(4) b').allInnerTexts()).slice(0, n).map((s) => s.trim());
+  return (await bodyRows(page).locator(`${await col(page, '이름')} b`).allInnerTexts()).slice(0, n).map((s) => s.trim());
 }
 /** 표 끝 행(이어 받기 감시 행)이 보일 때까지 내린다 — 사용자가 목록 끝까지 스크롤한 것과 같다(L-7) */
 async function scrollToEnd(_page: Page, table: Locator) {
@@ -81,7 +88,7 @@ test.describe('빈 사전 · 검색 규칙(SC-10)', () => {
     await expect(main(page).getByRole('link', { name: '엑셀로 초기 적재' })).toHaveAttribute('href', /\/excel-import\?mode=init$/);
     await expect(main(page).getByText('기관 사전이 비어 있어 공통표준만 보입니다', { exact: false })).toBeVisible();
     await expect(main(page).getByText(`${fmt(common.all)}건`, { exact: true }).first()).toBeVisible();
-    const src = await bodyRows(page).locator('td:nth-child(3)').allInnerTexts();
+    const src = await bodyRows(page).locator(`${await col(page, '출처')}`).allInnerTexts();
     expect(src.length).toBeGreaterThan(0);
     expect(new Set(src.map((s) => s.trim())), '출처 칸 = 공통뿐').toEqual(new Set(['공통']));
   });
@@ -134,16 +141,16 @@ test.describe('빈 사전 · 검색 규칙(SC-10)', () => {
     const cusP = page.waitForResponse(isSearch('CUS'));
     await searchBox(page).fill('CUS');
     await cusP;
-    const byAbbr = bodyRows(page).filter({ has: page.locator('td:nth-child(4) b', { hasText: /^고객$/ }) }).first();
+    const byAbbr = bodyRows(page).filter({ has: page.locator(`${await col(page, '이름')} b`, { hasText: /^고객$/ }) }).first();
     await expect(byAbbr).toContainText('약어');
-    await expect(byAbbr.locator('td:nth-child(5) mark')).toHaveText('CUS');
+    await expect(byAbbr.locator(`${await col(page, '영문약어')} mark`)).toHaveText('CUS');
     // 영문 · 설명으로 맞음(이름 · 약어에 없는 말)
     const descP = page.waitForResponse(isSearch('물건을'));
     await searchBox(page).fill('물건을');
     await descP;
     const first = bodyRows(page).first();
     await expect(first).toContainText('영문·설명');
-    await expect(first.locator('td:nth-child(7)')).toContainText('물건을');
+    await expect(first.locator(`${await col(page, '영문명·설명')}`)).toContainText('물건을');
   });
 
   test('[SC-10][BH-dictionary-027] tda — 초성 ‘ㅅㅊㅁ’: 결과 줄 ‘(초성)’, 모든 행의 이름 초성에 ㅅㅊㅁ', async ({ page, accountAuth }) => {
@@ -208,28 +215,40 @@ test.describe('빈 사전 · 검색 규칙(SC-10)', () => {
     expect(byDesc.length).toBeGreaterThan(0);
     for (const n of byDesc.map((r) => r.name)) expect(names.indexOf(n), `${n}(설명으로 맞음)은 금칙어 행 뒤`).toBeGreaterThan(0);
     // 설명으로 맞은 행은 금칙어가 아니라 ‘영문·설명’ 이유
-    await expect(bodyRows(page).filter({ has: page.locator('td:nth-child(4) b', { hasText: /^대기업$/ }) })).toContainText('영문·설명');
+    await expect(bodyRows(page).filter({ has: page.locator(`${await col(page, '이름')} b`, { hasText: /^대기업$/ }) })).toContainText('영문·설명');
   });
 
   test('[SC-10][BH-dictionary-030] tda — 많은 행(L-7): 빈 검색은 끝까지 내리면 cursor로, 검색어는 page로 200건씩 이어 받는다', async ({ page, accountAuth }) => {
+    // 받은 건수는 응답 · aria-rowcount로 센다 — 가상화 표라 DOM에는 화면 근처 행(약 40)만 있다(T-P2-103d)
+    const firstP = page.waitForResponse((r) => isSearch()(r) && !new URL(r.url()).searchParams.has('cursor') && new URL(r.url()).searchParams.get('limit') === '200');
     await open(page, accountAuth, 'tda', '/dictionary');
     const table = main(page).locator('table').first();
-    await expect(bodyRows(page)).toHaveCount(200);
+    const firstBody = (await (await firstP).json()) as { items: unknown[]; total: number };
+    expect(firstBody.items.length, '첫 쪽 200건').toBe(200);
+    await expect(table).toHaveAttribute('aria-rowcount', String(firstBody.total + 1));
+    await expect(bodyRows(page).first()).toBeVisible();
+    expect(await bodyRows(page).count(), 'DOM에 그린 결과 행 약 40 이하(가상화)').toBeLessThanOrEqual(45);
     const nextP = page.waitForRequest((r) => isSearch()(r) && new URL(r.url()).searchParams.has('cursor'));
     await scrollToEnd(page, table);
     const next = await nextP;
     expect(new URL(next.url()).searchParams.get('q') ?? '', '빈 검색').toBe('');
     const nextBody = (await (await next.response())!.json()) as { items: unknown[] };
     expect(nextBody.items.length, '다음 쪽 200건').toBe(200);
-    await expect.poll(() => bodyRows(page).count(), { message: '이어 받은 행이 표에 붙는다' }).toBeGreaterThan(200);
+    // 이어 받은 행이 표에 붙는다 — 끝까지 내린 자리에 201번째 이후 행이 그려진다
+    const maxIdx = async () => Math.max(...(await bodyRows(page).evaluateAll((trs) => trs.map((t) => Number(t.getAttribute('aria-rowindex'))))));
+    await expect.poll(maxIdx, { message: '이어 받은 행이 표에 붙는다' }).toBeGreaterThan(201);
+    expect(await bodyRows(page).count(), 'DOM 결과 행 약 40 이하(가상화)').toBeLessThanOrEqual(45);
     // 검색어 — page=2
     const respP = page.waitForResponse(isSearch('따위를'));
-    await searchBox(page).fill('따위를');
-    await respP;
-    // 새 검색 결과 첫 쪽(200행)이 그려진 뒤 끝까지 내린다
-    await expect(bodyRows(page)).toHaveCount(200);
-    await expect(main(page).getByRole('status')).toContainText(fmt(SEARCH_COUNT_CAP));
+    // page=2 요청은 검색 전부터 기다린다 — 새 검색 뒤 스크롤 위치가 남아 첫 쪽 끝이 바로 보이면 내리기 전에 이어 받을 수 있다(조정자에게 보고한 제품 동작)
     const pageP = page.waitForRequest((r) => isSearch('따위를')(r) && new URL(r.url()).searchParams.get('page') === '2');
+    await searchBox(page).fill('따위를');
+    const resp = await respP;
+    // 새 검색 결과 첫 쪽(200건)을 받아 그린 뒤 끝까지 내린다
+    expect(((await resp.json()) as { items: unknown[] }).items.length, '검색어 첫 쪽 200건').toBe(200);
+    await expect(main(page).getByRole('status')).toContainText(fmt(SEARCH_COUNT_CAP));
+    await expect(bodyRows(page).first()).toBeVisible();
+    expect(await bodyRows(page).count(), 'DOM 결과 행 약 40 이하(가상화)').toBeLessThanOrEqual(45);
     await scrollToEnd(page, table);
     const p2 = await pageP;
     expect(new URL(p2.url()).searchParams.has('cursor'), '검색어가 있으면 cursor를 쓰지 않음(D-032)').toBe(false);
@@ -249,7 +268,7 @@ test.describe('빈 사전 · 검색 규칙(SC-10)', () => {
     await expect(term).toBeFocused();
     await expect(page).toHaveURL(/[?&]kind=term(&|$)/);
     await expect(main(page).getByRole('status')).toHaveText(`${fmt(k.term)}건`);
-    const kinds = await bodyRows(page).locator('td:nth-child(2)').allInnerTexts();
+    const kinds = await bodyRows(page).locator(`${await col(page, '종류')}`).allInnerTexts();
     expect(new Set(kinds.map((s) => s.trim()))).toEqual(new Set(['용어']));
     await chips.getByRole('button', { name: `전체 ${fmt(k.all)}`, exact: true }).click();
     await expect(page).not.toHaveURL(/[?&]kind=/);
@@ -368,14 +387,14 @@ test.describe('항목 상세(PN-11)', () => {
     await expect(bodyRows(page).nth(0)).toBeFocused();
     await page.keyboard.press('ArrowDown');
     await expect(bodyRows(page).nth(1)).toBeFocused();
-    const name = (await bodyRows(page).nth(1).locator('td:nth-child(4) b').innerText()).trim();
+    const name = (await bodyRows(page).nth(1).locator(`${await col(page, '이름')} b`).innerText()).trim();
     await page.keyboard.press('Enter');
     await expect(detail(page).getByRole('heading', { level: 2, name })).toBeVisible();
     await expect(page).toHaveURL(/[?&]sel=/);
     // 검색칸 Enter = 첫 행 상세
     await searchBox(page).focus();
     await page.keyboard.press('Enter');
-    const first = (await bodyRows(page).nth(0).locator('td:nth-child(4) b').innerText()).trim();
+    const first = (await bodyRows(page).nth(0).locator(`${await col(page, '이름')} b`).innerText()).trim();
     await expect(detail(page).getByRole('heading', { level: 2, name: first })).toBeVisible();
   });
 
@@ -420,7 +439,7 @@ test.describe('항목 상세(PN-11)', () => {
   test('[PN-11][BH-dictionary-214] tda — 생애 상태는 저장 값 ‘사용’을 ‘유효’로 보여 준다(목록 배지 · 상세 배지)', async ({ page, accountAuth }) => {
     await open(page, accountAuth, 'tda', '/dictionary?q=산출물명');
     const row = bodyRows(page).filter({ hasText: '산출물명' }).first();
-    await expect(row.locator('td').first()).toHaveText('유효');
+    await expect(row.locator(await col(page, '상태'))).toHaveText('유효');
     await row.click();
     await expect(detail(page).getByText('유효', { exact: true }).first()).toBeVisible();
     await expect(detail(page).getByText('사용', { exact: true })).toHaveCount(0);
@@ -576,8 +595,8 @@ test.describe('공통표준 · 행정표준코드(SC-18)', () => {
     await expect(main(page).getByRole('button', { name: '출처: 공통 필터 지우기' })).toBeVisible();
     // 첫 로딩 뼈대 행(L-6)이 아니라 결과 행이 그려진 뒤
     await expect(main(page).getByRole('status')).toHaveText(`${fmt((await kindCounts('common')).all)}건`);
-    await expect(bodyRows(page).first().locator('td:nth-child(3)')).toHaveText('공통');
-    const src = await bodyRows(page).locator('td:nth-child(3)').allInnerTexts();
+    await expect(bodyRows(page).first().locator(`${await col(page, '출처')}`)).toHaveText('공통');
+    const src = await bodyRows(page).locator(`${await col(page, '출처')}`).allInnerTexts();
     expect(new Set(src.map((s) => s.trim()))).toEqual(new Set(['공통']));
   });
 

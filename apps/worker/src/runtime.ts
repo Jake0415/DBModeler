@@ -117,6 +117,7 @@ export function createWorker(opts: WorkerOptions): Worker {
       }
       await checkQueues(b);
       for (const d of registry.list()) await attach(b, d);
+      await registry.bind?.({ send: (name, data, o) => b.send(name, data, o) });
       state = 'ready';
       log.info('worker 준비됨', { jobs: registry.list().map((d) => d.name), healthPort: health.port, concurrency: config.concurrency });
     } catch (e) {
@@ -133,6 +134,7 @@ export function createWorker(opts: WorkerOptions): Worker {
     log.info('정상 종료 시작 — 새 작업 받기를 멈추고 실행 중 작업을 기다립니다', { reason, inflight: inflight.size, timeoutSec });
     // graceful: 새 작업 받기 중지 → 실행 중 handler를 timeout까지 기다림 → 남은 작업은 실패 처리(재시도 규칙대로 retry · failed) → 연결 닫기
     // 유예를 넘긴 작업은 pg-boss 중단 신호로 끝나며 attach의 finally가 센다(F-300) — 유예 안에 끝난 작업은 세지 않는다(F-339)
+    await Promise.resolve(registry.unbind?.()).catch((e) => log.warn('등록표 정리 실패', { err: errText(e) }));
     await boss?.stop({ graceful: true, timeout: timeoutSec * 1000, close: true });
     for (const id of inflight) overdue.add(id);
     const abandoned = overdue.size;
