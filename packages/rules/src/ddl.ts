@@ -237,7 +237,7 @@ export function buildDdl(i: DdlInput): DdlResult {
 
   const typeCache = new Map<string, TypeOut>();
   const typeOf = (a: DdlAttr): TypeOut => {
-    const k = `${a.type}|${a.len}|${a.scale}`;
+    const k = JSON.stringify([a.type, a.len, a.scale]);
     const hit = typeCache.get(k);
     if (hit) return hit;
     let r: TypeOut;
@@ -262,16 +262,29 @@ export function buildDdl(i: DdlInput): DdlResult {
     if (!IDENT_RE[i.dbms].test(name)) F('GB-IDENT', 'block', 'GB-IDENT', { subject, name: name === '' ? '(빈 값)' : name, dbms: i.dbms }, fix, at);
     else if (isDbmsReserved(name, i.dbms)) F('GB-RESERVED', 'block', 'GB-RESERVED', { subject, name, dbms: i.dbms }, fix, at);
   };
+  /** 식별자 값 하나의 판정(이 DBMS에서 길이 · 따옴표 없는 식별자 규칙 · 예약어) — 표시명 · 자리와 무관하므로 값만 키로 캐시한다(TP2701-R2-01) */
+  const identOk = new Map<string, boolean>();
+  const isIdentOk = (name: string): boolean => {
+    let ok = identOk.get(name);
+    if (ok === undefined) {
+      const len = i.dbms !== 'MySQL' ? utf8Len(name) : name.length;
+      ok = len <= max && IDENT_RE[i.dbms].test(name) && !isDbmsReserved(name, i.dbms);
+      identOk.set(name, ok);
+    }
+    return ok;
+  };
   /**
    * TP2701-R1-01: SQL 문장에 넣는 식별자는 출처(범위 안 · 밖 · 비교 사본)와 무관하게 모두 이 함수를 거친다 — 길이 · 따옴표 없는 식별자 규칙 · 예약어.
-   * 이번 모델의 테이블 · 컬럼 물리명은 점검 단계(VALID)에서 이미 봤으므로(okNames) 두 번 말하지 않는다.
+   * TP2701-R2-01: 통과 여부는 매번 값 자체로 판정한다(isIdentOk — 이어 붙인 키 충돌로 검사를 건너뛰는 경로 없음).
+   * 무효일 때만 진단을 내고, 진단 중복 제거는 칸을 나눈 키(JSON 배열 [값, 표시명])로 한다.
+   * 이번 모델의 테이블 · 컬럼 물리명이 무효면 점검 단계에서 이미 차단을 냈으므로(targetPhys — 값 키) 두 번 말하지 않는다.
    */
-  const okNames = new Set<string>();
-  const seenId = new Set<string>();
+  const targetPhys = new Set<string>();
+  const reportedId = new Set<string>();
   const sqlId = (name: string, subject: string, fix: GateBFix, at: { entityId?: string; attrId?: string; relId?: string } = {}): string => {
-    if (okNames.has(name)) return name;
-    const k = `${name}|${subject}`;
-    if (!seenId.has(k)) { seenId.add(k); lenCheck(name, subject, fix, at); identCheck(name, subject, fix, at); }
+    if (isIdentOk(name) || targetPhys.has(name)) return name;
+    const k = JSON.stringify([name, subject]);
+    if (!reportedId.has(k)) { reportedId.add(k); lenCheck(name, subject, fix, at); identCheck(name, subject, fix, at); }
     return name;
   };
   identCheck(SCH, '스키마', null);
@@ -280,8 +293,8 @@ export function buildDdl(i: DdlInput): DdlResult {
   /* 점검 — 테이블 · 컬럼(목업 206 ~ 222줄) */
   const pol = i.policy;
   for (const e of target) {
-    okNames.add(e.phys);
-    for (const a of e.attrs) okNames.add(a.phys);
+    targetPhys.add(e.phys); // 무효면 아래에서 GB-TBL-PHYS · GB-NAME-LEN · GB-RESERVED 차단(VALID ⊂ IDENT_RE)
+    for (const a of e.attrs) targetPhys.add(a.phys);
     const tblOk = !bad(e.phys) && VALID.test(e.phys);
     if (!tblOk) F('GB-TBL-PHYS', 'block', 'GB-TBL-PHYS', { entity: e.name, state: bad(e.phys) ? '없음' : '무효' }, 'std', { entityId: e.id });
     else {
