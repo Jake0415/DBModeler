@@ -5,6 +5,7 @@ import type { Pool } from 'pg';
 import { baseCtx } from '../auth/guards.js';
 import { DB, POOL, type Db } from '../common/db.provider.js';
 import { pendingForItem } from '../approvals/approvals.sql.js';
+import { appliedHistory } from '../approvals/apply.sql.js';
 import { AppError, fail } from '../common/errors.js';
 import { encodeDictCursor, type DictSearchQuery } from './dict.query.js';
 import { buildSearchSql, KIND_TABLE } from './dict.sql.js';
@@ -162,8 +163,9 @@ export class DictService {
       id: r.id, kind, src: r.src, editionVer: r.edition_ver ?? null, status: r.status, ver: r.ver, name: r.name, abbr: r.abbr, eng: r.eng, description: r.description,
       synonyms: r.synonyms ?? [], forbidden: r.forbidden ?? [], enactRound: r.enact_round, updatedAt: iso(r.updated_at),
       word, domain, term, code, relations: rel,
-      // 계약: 사용처(P2 ④ attr_idx) · 이력(T-P2-203)이 채울 때까지 빈 배열. 진행 중 신청 = 이 항목을 수정 예약한 결재 중 문서(열람 판정 — 못 보면 visible: false, T-P2-202)
-      usages: [], history: [], pending: await pendingForItem(this.db, actor, kind, id),
+      // 계약: 사용처(P2 ④ attr_idx)가 채울 때까지 빈 배열. 이력 = 반영된 결재 문서 항목(최신 먼저 — 끝난 변경만이라 열람 필터 없음, T-P2-203).
+      // 진행 중 신청 = 이 항목을 수정 예약한 결재 중 문서(열람 판정 — 못 보면 visible: false, T-P2-202)
+      usages: [], history: await appliedHistory(this.db, kind, id), pending: await pendingForItem(this.db, actor, kind, id),
     };
   }
 }

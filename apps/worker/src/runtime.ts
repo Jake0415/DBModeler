@@ -46,7 +46,11 @@ export function createWorker(opts: WorkerOptions): Worker {
   let health: HealthServer | undefined;
   let stopping: Promise<StopResult> | undefined;
   const inflight = new Set<string>();
-  /** F-300: 종료 대기를 넘긴 작업 — 중단 신호에 바로 반응해 inflight에서 먼저 빠져도 남긴 작업으로 센다 */
+  /**
+   * F-300: 종료 대기를 넘긴 작업 — 중단 신호에 바로 반응해 inflight에서 먼저 빠져도 남긴 작업으로 센다.
+   * F-339: 기준은 pg-boss의 유예 판정 하나 — 유예를 넘기면 pg-boss가 실패 처리 뒤 중단 신호(failWip)를 보내므로 ‘종료 중 · 중단 신호로 끝남’과 stop() 뒤에도 남은 작업만 센다.
+   *   따로 타이머를 두지 않는다 — pg-boss는 내부 정지를 마친 뒤부터 유예를 세서, stop() 호출 시점부터 센 타이머는 유예 안에 끝난 작업까지 셌다.
+   */
   const overdue = new Set<string>();
 
   const readiness = async (): Promise<Readiness> => {
@@ -128,14 +132,8 @@ export function createWorker(opts: WorkerOptions): Worker {
     const timeoutSec = config.shutdownTimeoutSec;
     log.info('정상 종료 시작 — 새 작업 받기를 멈추고 실행 중 작업을 기다립니다', { reason, inflight: inflight.size, timeoutSec });
     // graceful: 새 작업 받기 중지 → 실행 중 handler를 timeout까지 기다림 → 남은 작업은 실패 처리(재시도 규칙대로 retry · failed) → 연결 닫기
-    // 대기 시간이 다 되면 그때 실행 중인 작업을 기록한다(F-300 — 신호에 반응해 stop() 전에 끝나도 집계에 남는다)
-    const deadline = setTimeout(() => { for (const id of inflight) overdue.add(id); }, timeoutSec * 1000);
-    deadline.unref?.();
-    try {
-      await boss?.stop({ graceful: true, timeout: timeoutSec * 1000, close: true });
-    } finally {
-      clearTimeout(deadline);
-    }
+    // 유예를 넘긴 작업은 pg-boss 중단 신호로 끝나며 attach의 finally가 센다(F-300) — 유예 안에 끝난 작업은 세지 않는다(F-339)
+    await boss?.stop({ graceful: true, timeout: timeoutSec * 1000, close: true });
     for (const id of inflight) overdue.add(id);
     const abandoned = overdue.size;
     if (abandoned > 0) {
