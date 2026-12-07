@@ -287,7 +287,7 @@
 | F-280 | T-P2-402 리뷰(TP2402-06) | 2026-12-07 | 중간 | packages/model-doc/src/snapshot.ts:102 | fromSnapshot이 입력 schemaVer를 현재 상수로 덮어씀 — 지원 판은 보존, 범위 밖은 거부 | P2 403 전 | 열림 |
 | F-281 | T-P2-402 리뷰(TP2402-07) | 2026-12-07 | 중간 | packages/model-doc/test/concurrent.test.ts:19 | 같은 갱신 집합을 다른 순서로 적용해 결과 비교하는 시험 없음 · 지움 ‖ 관계 이음 경쟁은 지움 먼저만 | P2 403 | 열림 |
 | F-282 | T-P2-401 리뷰(TP2401-03) | 2026-12-07 | 중간 | packages/rules/src/naming.ts:86 | 기본 미리보기가 첫 FK에 _FK1 — 목업 일반 FK는 _FK, 역할명 FK는 관계 그룹 접미사(settings.html:105 · app.js:782). 미리보기 · 산출물 FK 이름 규칙 시험 고정 | P2 405 · 406 | 열림 |
-| F-283 | T-P2-101 보고 | 2026-12-07 | 높음 | infra/compose.prod.yml:61 · infra/docker/api.Dockerfile | 운영 initdb --locale=C에서 한글 trigram 없음(사전 검색 순차) · 운영 이미지에 seed-data 없음(db:seed 실패) | P2 T-P2-010 | 열림 |
+| F-283 | T-P2-101 보고 | 2026-12-07 | 높음 | infra/compose.prod.yml:61 · infra/docker/api.Dockerfile | 운영 initdb --locale=C에서 한글 trigram 없음(사전 검색 순차) · 운영 이미지에 seed-data 없음(db:seed 실패) | P2 T-P2-010 | 닫음 — T-P2-010 채택(D-031), 병합은 101 뒤 |
 | F-284 | T-P2-101 보고 | 2026-12-07 | 낮음 | packages/rules/src/dict-search.ts · packages/db/src/dict-seed.ts | worktree 접합 때문에 둔 domain 상수 · chosung 사본 — main에서 import로 바꾸기 | P2 102 | 열림 |
 | F-285 | T-P2-101 · 401 보고 | 2026-12-07 | 낮음 | packages/api-client(src/cli) | api:check에 조각 모드(허용 목록 인자) 없음 — 조각 검사는 항상 C10 실패 | P2 계약 묶음 끝 | 열림 |
 | F-286 | T-P2-402 재리뷰 1 | 2026-12-07 | 중간 | packages/model-doc/src/validate.ts:151 | FK 손상 비교 키에 양 끝 엔터티 id 없음 — 같은 속성 id 쌍으로 관계를 다른 엔터티로 옮기면 손상 대상 변화를 구분 못 함 | P2 403 | 열림 |
@@ -297,5 +297,7 @@
 | F-290 | T-P2-402 재리뷰 3 | 2026-12-07 | 중간 | packages/model-doc/src/fkplan.ts:61 | 이미 PK인 속성 use 행에 row.pk=true면 적용이 ord · nn을 안 쓰는데도 그 칸 변경으로 stale — 실제 PK 승격일 때만 ord, 승격 또는 nn 명시일 때만 nn 비교 | P2 403 | 열림 |
 | F-291 | 조정자 G4(T-P2-402 병합) | 2026-12-07 | 낮음 | scripts/test/scan-images.test.ts | 전체 vitest 병렬 부하에서 TP118B-07 · TP118B-03 시험이 기본 5초 시간 제한을 넘김(단독 16/16 통과) — 시험별 timeout 늘리기 | P2 계약 묶음 끝 | 열림 |
 | F-292 | D-030 | 2026-12-07 | 낮음 | docs/arch/01-backend-architecture-v1.md §4.2 · docs/spec/da-feature-spec/23-performance-spike.md §6-1 | 사전 항목 표 search_extra 생성 열 + trigram 색인(D-030)을 설계 · 성능 문서에 반영 | P2 묶음 끝 | 열림 |
+| F-293 | T-P2-010 재리뷰 2 **[속도]** | 2026-12-07 | 치명 | infra/release/INSTALL.md:136 | §7 방법 ①: 표준 볼륨에서 서비스를 다 연 뒤 행 수 비교 · 차이 나면 임시 볼륨 복귀 → 전환 직후 커밋 손실 가능. PostgreSQL만 띄워 확인 뒤 쓰기 서비스 열기. **P6 전까지 §7 운영 사용 금지**(D-031) | P6(F-259와 함께 · G7 체크리스트) | 열림 |
+| F-294 | T-P2-010 재리뷰 2 **[속도]** | 2026-12-07 | 치명 | infra/release/INSTALL.md:148 | §7 방법 ② 전환 후 되돌리기가 서비스 재개 뒤의 새 DB(neodb_bad)를 지워 새 커밋 손실 가능 — 전환 후 DB 보존 · 새 커밋 이관 확인 뒤 정리(D-031) | P6(F-259와 함께 · G7 체크리스트) | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
