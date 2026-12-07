@@ -391,5 +391,6 @@
 | F-384 | T-P2-204 재리뷰 2(TP2204-R2-04) | 2026-12-08 | 중간 | apps/web/src/pages/dictionary/DictionaryPage.tsx:401 | 두 출처에서 기관 행을 모두 고른 뒤 출처를 기관으로 좁히면 미표시 선택이 집계에서 빠져 [필터에 맞는 전체 n건 고르기]가 다시 보임 — 실제 검색 조건 · 결과 키 기준 집계 | [속도] 205b 또는 P3 사전 화면 묶음 | 열림 |
 | F-385 | T-P2-301 리뷰(TP2301-07) | 2026-12-08 | 중간 | packages/db/migrations/0008_intake.sql:68 | intake.batches.system_code → catalog.systems NO ACTION FK가 보존 중 묶음 때문에 시스템 30일 뒤 영구 삭제(§13.1)를 막음 — 원래 시스템 코드를 이력에 남기며 FK를 푸는 방법을 영구 삭제 계약에 | [속도] P6(시스템 영구 삭제 계약) | 열림 |
 | F-386 | T-P2-301 재리뷰 1(R1 후속) | 2026-12-08 | 중간 | packages/api-client/contract/fragments/model-imports.openapi.json:1888 | 새 영역 needChoice 409 예시가 테이블 단위 막힘을 파일 전체 오류처럼 안내 — 예시 문구 · detail을 테이블 단위로 | [속도] T-P2-302(API 구현 때 예시 맞춤) | 열림 |
+| F-387 | 조정자(D-039) | 2026-12-08 | 중간 | packages/api-client/contract/fragments/approvals.openapi.json DictRequestItem.after | after가 additionalProperties: true라 칸 이름 · 형식이 계약에 없음 — 종류별 after 스키마(반영 FIELDS와 같은 칸 · 형식)로 좁히기 | [속도] 다음 approvals 계약 작업(P3 사전 변경 내역 등) | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
