@@ -84,7 +84,7 @@ describe('[SC-16] 화면 틀 · 목록', () => {
     expect(last(s.calls)).toEqual({ act: 'all', per: '30', page: '1', limit: '50' });
     expect([...document.querySelectorAll('thead th')].map((t) => t.textContent)).toEqual(['반영 시각', '항목', '종류', '변경', '반영 구분', '버전', '내용', '신청', '처리', '공표']);
     const cells = [...document.querySelectorAll('#cb tr:first-child td')].map((t) => t.textContent);
-    expect(cells).toEqual(['2026-12-01 14:20', '고객번호W-0001', '단어', '변경', '사용자 변경 승인', '2', '설명: (빈 값)고객 식별 번호', 'REQ-2026-0001', '오너', '미공표']);
+    expect(cells).toEqual(['2026-12-01 14:20', '고객번호W-0001', '단어', '변경', '사용자 변경 승인', 'V2', '설명: (빈 값)고객 식별 번호', 'REQ-2026-0001', '오너', '미공표']);
     expect(document.querySelector('#cb .old-v')?.textContent).toBe('(빈 값)');
     expect(screen.getByRole('link', { name: 'REQ-2026-0001' }).getAttribute('href')).toBe('/approvals?doc=REQ-2026-0001');
     expect((document.querySelector('#per') as HTMLSelectElement).value).toBe('30');
@@ -124,7 +124,7 @@ describe('[SC-16] 검색 · 칩 · 기간 · 주소', () => {
     await waitFor(() => expect(listhead()).toContain('2건 중 1건'));
     expect(last(s.calls).q).toBe('고객<&>');
     expect(screen.getByRole('button', { name: '검색: 고객 필터 지우기' })).toBeTruthy();
-    expect(location()).toContain(`q=${encodeURIComponent('고객<&>')}`);
+    await waitFor(() => expect(location()).toContain(`q=${encodeURIComponent('고객<&>')}`));
   });
 
   it('[BH-dict-history-011] 종류 칩 — 켜지고 계약 act로 요청 · 주소 a는 한글', async () => {
@@ -135,7 +135,7 @@ describe('[SC-16] 검색 · 칩 · 기간 · 주소', () => {
     await waitFor(() => expect(last(s.calls).act).toBe('retire'));
     expect(chip('사용 중지').className).toContain('on');
     expect(chip('사용 중지').getAttribute('aria-pressed')).toBe('true');
-    expect(location()).toContain(`a=${encodeURIComponent('미사용')}`);
+    await waitFor(() => expect(location()).toContain(`a=${encodeURIComponent('미사용')}`));
     expect(screen.getByRole('button', { name: '종류: 미사용 필터 지우기' })).toBeTruthy();
     fireEvent.click(chip('공표'));
     await waitFor(() => expect(last(s.calls).act).toBe('publish'));
@@ -149,11 +149,11 @@ describe('[SC-16] 검색 · 칩 · 기간 · 주소', () => {
     expect([...per.options].map((o) => o.textContent)).toEqual(['최근 7일', '최근 30일', '직전 공표 이후', '전체 기간']);
     fireEvent.change(per, { target: { value: 'all' } });
     await waitFor(() => expect(last(s.calls).per).toBe('all'));
-    expect(location()).toContain('per=all');
+    await waitFor(() => expect(location()).toContain('per=all'));
     expect(listhead()).toContain('전체 기간 · 최근 순');
     fireEvent.change(per, { target: { value: '30' } });
     await waitFor(() => expect(last(s.calls).per).toBe('30'));
-    expect(location()).not.toContain('per=');
+    await waitFor(() => expect(location()).not.toContain('per='));
   });
 
   it('[BH-dict-history-016] 주소로 열기 — q · a(한글) · per, ?unpub=1은 직전 공표 이후(주소에서 unpub은 지움)', async () => {
@@ -179,13 +179,13 @@ describe('[SC-16] 검색 · 칩 · 기간 · 주소', () => {
     fireEvent.click(screen.getByRole('button', { name: '검색: x 필터 지우기' }));
     await waitFor(() => expect(last(s.calls).q).toBeUndefined());
     expect(last(s.calls)).toMatchObject({ act: 'change', per: 'all' });
-    expect(document.activeElement?.getAttribute('aria-label')).toBe('종류: 변경 필터 지우기');
+    await waitFor(() => expect(document.activeElement?.getAttribute('aria-label')).toBe('종류: 변경 필터 지우기'));
     fireEvent.change(search(), { target: { value: 'y' } });
     await waitFor(() => expect(last(s.calls).q).toBe('y'));
     fireEvent.click(screen.getByRole('button', { name: '모두 지우기' }));
     await waitFor(() => expect(last(s.calls)).toEqual({ act: 'all', per: '30', page: '1', limit: '50' }));
-    expect(document.activeElement).toBe(search());
-    expect(location()).toBe('/dict-history');
+    await waitFor(() => expect(document.activeElement).toBe(search()));
+    await waitFor(() => expect(location()).toBe('/dict-history'));
     fireEvent.change(search(), { target: { value: 'z' } });
     await waitFor(() => expect(last(s.calls).q).toBe('z'));
     fireEvent.keyDown(search(), { key: 'Escape' });

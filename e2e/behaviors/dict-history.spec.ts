@@ -64,7 +64,7 @@ test.describe('[SC-16] 표준 사전 변경 내역', () => {
     await expect(cells.nth(3).locator('.badge')).toHaveText('변경');
     await expect(cells.nth(3).locator('.badge')).toHaveClass(/b-success/);
     await expect(cells.nth(4)).toHaveText('사용자 변경 승인');
-    await expect(cells.nth(5)).toHaveText('2');
+    await expect(cells.nth(5)).toHaveText('V2');
     await expect(cells.nth(6)).toHaveText('설명: (빈 값)<b>고객</b> & "식별"');
     await expect(cells.nth(6).locator('.old-v')).toHaveText('(빈 값)');
     await expect(cells.nth(6).locator('b')).toHaveCount(0);
@@ -76,7 +76,7 @@ test.describe('[SC-16] 표준 사전 변경 내역', () => {
     await expect(retire.locator('.badge')).toHaveClass(/^badge$/);
     const add = rows(page).filter({ hasText: CUST }).filter({ hasText: '추가' });
     await expect(add.locator('td').nth(6)).toHaveText('—');
-    await expect(add.locator('td').nth(5)).toHaveText('1');
+    await expect(add.locator('td').nth(5)).toHaveText('V1');
     expect(await rows(page).locator('td:nth-child(8)').allTextContents()).toEqual([docs.chg, docs.chg, docs.add, docs.add]);
   });
 

@@ -185,7 +185,7 @@ export function toRow(v: ChangeView): HistoryRowView {
     kind: v.kind ? DICT_KIND_NAME[v.kind] : '—',
     badge: BADGE[v.act],
     origin: v.origin ? ORIGIN[v.origin] : '—',
-    ver: v.ver === null ? '—' : String(v.ver),
+    ver: v.ver === null ? '—' : `V${v.ver}`,
     fields: v.fields.map((f) => ({ label: f.label, before: f.before === '' ? EMPTY_VALUE : f.before, after: f.after === '' ? EMPTY_VALUE : f.after })),
     empty: '—',
     doc: v.docId ? { text: v.docId, href: `/approvals?doc=${encodeURIComponent(v.docId)}` } : { text: '—', href: null },

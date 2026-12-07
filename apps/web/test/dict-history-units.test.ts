@@ -129,7 +129,7 @@ describe('[SC-16][BH-dict-history-017][BH-dict-history-022] 행 보기', () => {
       kind: '단어',
       badge: { text: '변경', cls: 'badge b-success' },
       origin: '사용자 변경 승인',
-      ver: '2',
+      ver: 'V2',
       fields: [{ label: '설명', before: '(빈 값)', after: '고객 식별 번호' }],
       doc: { text: 'REQ-2026-0001', href: '/approvals?doc=REQ-2026-0001' },
       by: '오너',
