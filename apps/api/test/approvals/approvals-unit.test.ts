@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { APPR_DENY_REASONS, type Actor, type ApprovalDoc } from '@neodb/domain';
 import { canUser, docVisibility, selfApprovalHasFinal, type RulesCtx } from '@neodb/rules';
 import { baseCtx } from '../../src/auth/guards.js';
-import { decodeCursor, encodeCursor, parseActBody, parseApprovalCreate, parseIdempotencyKey, parseIfMatch, parseListQuery, parsePolicyUpdate } from '../../src/approvals/approvals-input.js';
+import { decodeCursor, encodeCursor, parseActBody, parseApprovalCreate, parseIfMatch, parseListQuery, parsePolicyUpdate } from '../../src/approvals/approvals-input.js';
 import { clauseSql, histEntry, toApprovalDoc, visibilitySql } from '../../src/approvals/approvals.sql.js';
 import { SELF_NO_FINAL_MSG, SELF_OFF_MSG, denyError, policyAudits, reservationLockText } from '../../src/approvals/approvals.service.js';
 
@@ -64,9 +64,6 @@ describe('[T-P2-202] 행위 · 정책 · 머리 · 목록 입력', () => {
     expect(parseIfMatch('0', 0)).toBe(0);
     expect(err(() => parseIfMatch('0'))).toMatchObject({ code: 'VALIDATION_FORMAT' });
     expect(err(() => parseIfMatch(undefined))).toMatchObject({ code: 'VALIDATION_REQUIRED_INPUT', field: 'If-Match' });
-    expect(err(() => parseIdempotencyKey(undefined))).toMatchObject({ status: 400, code: 'VALIDATION_REQUIRED_INPUT', field: 'Idempotency-Key' });
-    expect(err(() => parseIdempotencyKey('k'.repeat(129)))).toMatchObject({ code: 'VALIDATION_FORMAT' });
-    expect(parseIdempotencyKey('k'.repeat(128))).toHaveLength(128);
   });
   it('목록 질의 — 기본 queue · 50, 잘못된 box · step · limit · cursor는 400 VALIDATION_FORMAT', () => {
     expect(parseListQuery({})).toEqual({ box: 'queue', limit: 50, cursor: null });

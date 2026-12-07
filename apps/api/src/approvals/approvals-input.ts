@@ -159,13 +159,6 @@ export function parseIfMatch(v: string | undefined, min = 1): number {
   return Number(t);
 }
 
-/** Idempotency-Key — 계약상 필수 · 128자까지(T-P2-011 공용 인터셉터 병합 전 형식 검사만) */
-export function parseIdempotencyKey(v: string | undefined): string {
-  if (v === undefined || !v.trim()) throw required('Idempotency-Key');
-  if (v.length > 128) throw badFormat('Idempotency-Key', '128자까지');
-  return v;
-}
-
 /* ---------- 목록 ---------- */
 
 export const LIST_LIMIT_DEFAULT = 50;

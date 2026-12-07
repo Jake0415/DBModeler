@@ -4,7 +4,10 @@ import { schema } from '@neodb/db';
 import { seedCatalogDefaults } from '../../../../packages/db/src/catalog-seed.js';
 import type { Role } from '@neodb/domain';
 import { canUserAct, canUserSeeDoc, inReview } from '@neodb/rules';
+import { ModuleRef, Reflector } from '@nestjs/core';
+import { ApprovalsController } from '../../src/approvals/approvals.controller.js';
 import { ApprovalsService, SELF_NO_FINAL_MSG, SELF_OFF_MSG } from '../../src/approvals/approvals.service.js';
+import { idempotencyScopeCheck } from '../../src/common/idempotency.interceptor.js';
 import type { ApplyInput, ApplyResult, ApprApplyPort } from '../../src/approvals/apply.port.js';
 import { loadDoc, loadHist, loadRulesCtx, toApprovalDoc } from '../../src/approvals/approvals.sql.js';
 import { PW, addUser, appUrl, startApi, type Reply, type TestApi } from './api.js';
@@ -61,7 +64,7 @@ describe('통합: 결재 API(T-P2-202)', () => {
   async function req(method: Method, url: string, o: { who?: string; body?: unknown; ifMatch?: string | number; idem?: string | false } = {}): Promise<Reply> {
     const headers: Record<string, string> = {};
     if (o.ifMatch !== undefined) headers['if-match'] = String(o.ifMatch);
-    if (o.idem !== false && method === 'POST' && url === '/approvals') headers['idempotency-key'] = o.idem ?? `k-${Math.random()}`;
+    if (o.idem !== false && method === 'POST' && (url === '/approvals' || url === '/systems')) headers['idempotency-key'] = o.idem ?? `k-${Math.random()}`;
     const res = await api.app.inject({
       method, url: `/api/v1${url}`, headers,
       ...(o.body !== undefined ? { payload: o.body as object } : {}),
@@ -233,10 +236,52 @@ describe('통합: 결재 API(T-P2-202)', () => {
       for (const id of ['tda2', 'tmulti']) await login(id);
     });
 
-    it('Idempotency-Key 없으면 400(T-P2-011 공용 인터셉터 전 — 형식 검사만)', async () => {
-      const r = await req('POST', '/approvals', { who: 'tmod', body: newBody([word('키없음')]), idem: false });
-      expect(r.status).toBe(400);
-      expect(r.body).toMatchObject({ code: 'VALIDATION_REQUIRED_INPUT', field: 'Idempotency-Key' });
+    it('[F-351] Idempotency-Key 없음 · 꼴이 틀림 → 400 VALIDATION_MALFORMED(공용 인터셉터 — T-P2-011) · 문서 없음', async () => {
+      const before = (await pg.db.select({ id: D.id }).from(D)).length;
+      for (const idem of [false, 'k'.repeat(129)] as const) {
+        const r = await req('POST', '/approvals', { who: 'tmod', body: newBody([word(`키없음${String(idem).length}`)]), idem });
+        expect([r.status, r.body.code, r.body.field], JSON.stringify(r.body)).toEqual([400, 'VALIDATION_MALFORMED', 'Idempotency-Key']);
+      }
+      expect((await pg.db.select({ id: D.id }).from(D)).length).toBe(before);
+    });
+
+    it('[F-351] 같은 키 재전송 → 첫 201 응답 그대로(문서 하나) · 같은 키 다른 본문 → 409 CONFLICT_DUPLICATE(idempotency_key_reused)', async () => {
+      const key = `appr-replay-${++seq}`;
+      const body = newBody([word('멱등단어')]);
+      const a = await req('POST', '/approvals', { who: 'tmod', body, idem: key });
+      expect(a.status, JSON.stringify(a.body)).toBe(201);
+      const b = await req('POST', '/approvals', { who: 'tmod', body, idem: key });
+      expect(b.status).toBe(201);
+      expect(b.body).toEqual(a.body);
+      expect(b.headers.etag).toBe(a.headers.etag);
+      expect(await pg.db.select({ id: D.id }).from(D).where(eq(D.key, `dict:${body.basket}`))).toHaveLength(1);
+      const c = await req('POST', '/approvals', { who: 'tmod', body: { ...body, why: '다른 사유' }, idem: key });
+      expect([c.status, c.body.code], JSON.stringify(c.body)).toEqual([409, 'CONFLICT_DUPLICATE']);
+      expect(c.body.detail).toMatchObject({ reason: 'idempotency_key_reused' });
+    });
+
+    it('[F-351] 신청 권한 회수 뒤 같은 키 → 저장된 201 · 문서 본문을 다시 주지 않고 403(재생 · 차지 전에 대상 범위 검사 — @IdempotencyScope)', async () => {
+      await login('tmod6', { roles: ['modeler'], systems: ['ERP'], kind: 'out' });
+      const key = `appr-scope-${++seq}`;
+      const body = newBody([word('범위회수')]);
+      const a = await req('POST', '/approvals', { who: 'tmod6', body, idem: key });
+      expect(a.status, JSON.stringify(a.body)).toBe(201);
+      await pg.db.delete(schema.userRoles).where(eq(schema.userRoles.userId, 'tmod6'));
+      // HTTP: 가드가 지금 역할을 보므로 가드에서 403 FORBIDDEN — 저장된 201 · 본문은 다시 오지 않는다
+      const b = await req('POST', '/approvals', { who: 'tmod6', body, idem: key });
+      expect([b.status, b.body.code], JSON.stringify(b.body)).toEqual([403, 'FORBIDDEN']);
+      expect(b.body.id).toBeUndefined();
+      expect(b.headers.etag).toBeUndefined();
+      // 가드를 지난 뒤(가드가 본 계정이 회수 전 값) — 핸들러에 등록된 대상 범위 검사가 지금 DB로 다시 보고 403 FORBIDDEN_STALE_PERMISSION(차지 · 재생 전)
+      const check = idempotencyScopeCheck(api.app.get(Reflector), ApprovalsController.prototype.create);
+      expect(check, '@IdempotencyScope 등록').toBeTypeOf('function');
+      const staleActor = { id: 'tmod6', name: '시험 tmod6', roles: ['modeler'], systems: ['ERP'], status: 'active', kind: 'out', pwTemp: false } as never;
+      const moduleRef = api.app.get(ModuleRef);
+      const denied = await check!({ req: { body } as never, actor: staleActor, moduleRef }).then(() => null, (e: { getResponse(): J; getStatus(): number }) => [e.getStatus(), e.getResponse().code]);
+      expect(denied).toEqual([403, 'FORBIDDEN_STALE_PERMISSION']);
+      // 권한이 있는 계정은 통과
+      await expect(check!({ req: { body } as never, actor: { ...(staleActor as object), id: 'tmod' } as never, moduleRef })).resolves.toBeUndefined();
+      expect(await pg.db.select({ id: D.id }).from(D).where(eq(D.req, 'tmod6'))).toHaveLength(1);
     });
   });
 

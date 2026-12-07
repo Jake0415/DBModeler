@@ -194,6 +194,18 @@ export class ApprovalsService {
 
   /* ---------- 신청(approvalsCreate) ---------- */
 
+  /**
+   * 멱등 키 대상 범위 검사(F-351 — 공용 인터셉터가 차지 · 재생 전에 부른다, @IdempotencyScope): 신청 대상 문서 종류의 신청 권한을 지금 DB의 계정으로.
+   * 사전(dict) = dict.request(기관 전체), 모델(model) = model.submit(담당 시스템 — 601에서 대상 시스템을 넣는다). 없으면 403 FORBIDDEN_STALE_PERMISSION
+   * (계약 x-errors 안의 코드 — 사전 신청은 기관 범위라 FORBIDDEN_SCOPE가 생기지 않는다). 권한을 잃은 계정이 같은 키로 저장된 201을 다시 받지 못한다.
+   */
+  async assertCreateScope(actor: Actor, raw: unknown): Promise<void> {
+    const type = raw !== null && typeof raw === 'object' && (raw as { type?: unknown }).type === 'model' ? 'model' : 'dict';
+    const { users } = await loadRulesCtx(this.db);
+    const me = users.get(actor.id);
+    if (!me || !canUser(baseCtx(), me, type === 'model' ? 'model.submit' : 'dict.request')) throw fail('FORBIDDEN_STALE_PERMISSION');
+  }
+
   async create(actor: Actor, raw: unknown, origin: WriteOrigin): Promise<ApprovalDetailDto> {
     const input = parseApprovalCreate(raw);
     const ordered = basketOrder(input.items.map((it): DictBasketItem => ({
