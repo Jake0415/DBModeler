@@ -318,7 +318,7 @@
 | F-311 | T-P2-102 리뷰(TP2102-03) | 2026-12-07 | 중간 | apps/api dict.service.ts:75 | ROLLBACK이 실패해도 연결을 풀에 정상 반환 — 실패 시 연결 폐기 · 재사용 안 됨 시험(SET LOCAL enable_sort 범위) | P2 묶음 끝 | 열림 |
 | F-312 | T-P2-405 질문 | 2026-12-07 | 중간 | packages/api-client/contract/fragments/catalog.openapi.json | 영역 담당 모델러 후보 목록(system.html 179줄 — 그 시스템을 model.edit 할 수 있는 사용자) 계약 없음 → 405는 (정하지 않음) · 지금 담당 · 나만. GET /systems/{code}/editors(model.view) 추가 | P2 계약 묶음 끝(T-P2-101b) | 열림 |
 | F-313 | T-P2-103 재리뷰 1(TP2103-R1-02) | 2026-12-07 | 중간 | apps/web StdCommonPage.tsx:54 | 공통표준 보기가 같은 경로의 tab · q · sel 주소 변경을 복원하지 않음(목록 표준 L-3) — 103 수정 2에서 함께 고치면 닫음 | P2 묶음 끝 | 닫음(103 병합) |
-| F-314 | T-P2-103 재리뷰 2(TP2103-R2-01) | 2026-12-07 | 중간 | apps/web StdCommonPage.tsx:137 | 같은 검색어로 이력 탭을 다녀오면 새 표 끝 행에 감시가 다시 걸리지 않을 수 있음(목록 표준 L-7) — 감시 대상 행이 바뀌면 다시 등록 | P2 104(E2E에서 확인) | 열림 |
+| F-314 | T-P2-103 재리뷰 2(TP2103-R2-01) | 2026-12-07 | 중간 | apps/web StdCommonPage.tsx:137 | 같은 검색어로 이력 탭을 다녀오면 새 표 끝 행에 감시가 다시 걸리지 않을 수 있음(목록 표준 L-7) — 감시 대상 행이 바뀌면 다시 등록 | T-P2-103c(D-037 — 104가 재현) | 열림 |
 | F-315 | T-P2-103 재리뷰 2(TP2103-R2-02) | 2026-12-07 | 낮음 | apps/web StdCommonPage.tsx:70 | sel=C-1 → code=C-1 이동 때 주소 정규화를 건너뜀(목록 표준 L-3) | P2 묶음 끝 | 열림 |
 | F-316 | T-P2-405 보고 | 2026-12-07 | 중간 | catalog.openapi.json · apps/web system · settings | catalog 계약에 없는 칸: 영역 테이블 · 컬럼 수 · 준수율 · 미준수 · 예외 · 수정일 / 작성 상태(작업 전 · 완료) · 검토 단계 · 결재 문서 번호 · 시작 · 완료일(BH-system-076 · 077) / 시스템 담당 모델러 유무(014) · 담당 이름 / 시스템 사용 중지 칸(settings-045) / 시스템 컬럼 · 표시 옵션(050) / 영역별 최종 승인(052) / 타입 정책 판(049) / 명명 템플릿 영향 컬럼 수(046). 준수율 · 테이블 수는 ⑤ · ⑦ 투영 뒤 | P3 검토(계약 확장) — 일부 P2 ⑤ · ⑦ | 열림 |
 | F-317 | T-P2-405 보고 | 2026-12-07 | 낮음 | apps/web 셸 · SystemPage · SystemTab | 상단 바 시스템 고르기가 없어 /system은 ?system=로 정하고 설정 [추가]는 항상 보임(BH-settings-053) · 저장 바 [변경 보기] · 탭 점 없음 · 담당 칸이 사용자 id로 표시 | 상단 바 시스템 고르기 도입 작업 · P2 묶음 끝 | 열림 |
@@ -337,7 +337,7 @@
 | F-330 | T-P2-404 리뷰(TP2404-07) | 2026-12-07 | 중간 | apps/api catalog.service.ts:282 | 명명 미리보기 표본 생략 시 고정 표본 — 조각은 그 시스템 작업본에서 고르라고 함(모델 문서 생긴 뒤) | P2 묶음 끝(404 수정에서 함께면 닫음) | 열림 |
 | F-331 | T-P2-404 리뷰(TP2404-08) | 2026-12-07 | 중간 | apps/api catalog-input.ts:100 | 빈 문자열 · 공백 owner가 null로 바뀌어 담당 해제 — 명시적 null만 해제, 빈 값은 400 field owner | P2 묶음 끝(404 수정에서 함께면 닫음) | 닫음 — 404 병합 1b1ceae |
 | F-332 | T-P2-404 리뷰(TP2404-09) | 2026-12-07 | 낮음 | apps/api catalog-input.ts:194 | 비정규 base64url도 같은 cursor로 해석 | P2 묶음 끝(404 수정에서 함께면 닫음) | 열림 |
-| F-333 | T-P2-102 수정 1 보고 | 2026-12-07 | 낮음 | apps/api dict.sql.ts | 앞쪽 이름(예: ‘고객’) 빈 검색 cursor 질의를 플래너가 순차 검색 + top-N 정렬로 고름(약 170ms, 옛 코드부터) | P2 104(성능 재측정) | 열림 |
+| F-333 | T-P2-102 수정 1 보고 | 2026-12-07 | 낮음 | apps/api dict.sql.ts | 앞쪽 이름(예: ‘고객’) 빈 검색 cursor 질의를 플래너가 순차 검색 + top-N 정렬로 고름(약 170ms, 옛 코드부터) | T-P2-102b(D-037 — 104 재측정: 5만 깊은 쪽 p95 약 1초) | 열림 |
 | F-334 | T-P2-102 재리뷰 1(TP2102-R1-01) | 2026-12-07 | 중간 | packages/api-client/contract/fragments/dict.openapi.json:16 | 빈 검색 정렬 설명이 ‘이름 → 종류 → id’인데 실제 SQL은 ‘이름 → id → 종류’ — 설명 · 생성물 주석 정정 | P2 계약 묶음 끝(T-P2-101b) | 열림 |
 | F-335 | T-P2-009 재리뷰 1(TP2009-R1-01) | 2026-12-07 | 중간 | scripts/test/release-bundle.test.ts | 시간 초과 정리가 비Windows에서 자손 프로세스 그룹까지 끝내지 않음(지금 시험은 Windows에서만 돎) | P6 | 열림 |
 | F-336 | T-P2-009 재리뷰 1(TP2009-R1-02) | 2026-12-07 | 낮음 | scripts/test/release-bundle.test.ts | 끝난 자식의 PID가 재사용되면 taskkill이 다른 프로세스를 끝낼 수 있음 — 끝남 여부 확인 뒤 종료 | P6 | 열림 |
@@ -353,5 +353,7 @@
 | F-346 | T-P2-103b 재리뷰 1(TP2103b-R1-01) | 2026-12-07 | 낮음 | apps/web/test/dict-page.test.ts:513 | 기본 조건에서 저장 이름 입력이 비활성이라 메뉴 안 포커스 시작 사례가 실제로 메뉴 안에서 시작하지 않음 — 조건을 넣고 activeElement 확인 | T-P2-204 | 열림 |
 | F-347 | T-P2-011 보고 | 2026-12-07 | 중간 | apps/api iam · iamCreateUser | 사용자 만들기 POST에 Idempotency-Key 없음 — 응답에 임시 비밀번호가 실려 본문 저장(24시간)은 부적합. 조정자 추천: 키는 받되 재전송은 409로만 답하고 본문 저장 안 함(인터셉터 옵션) + 웹 UserPanel 키 전송 | T-P2-101b 계약 묶음 | 열림 |
 | F-348 | T-P2-011 보고 | 2026-12-07 | 낮음 | docs/arch/05-api-contract.md:91 | §2 예시가 approve에 idempotencyKey를 쓰지만 전이는 If-Match rev 경합으로 막음(조각에 매개변수 없음이 맞음) — 예시 문구 정정(설계 문서 담당) | P2 관문 전 | 열림 |
+| F-349 | T-P2-104 보고 | 2026-12-07 | 중간 | apps/web DictionaryPage | 빈 결과 [‘{검색어}’ 등록 신청] 버튼 없음(BH-dictionary-049) — 104 시험이 실패한 채 남음 | T-P2-204(통과시킬 것) | 열림 |
+| F-350 | T-P2-104 보고 | 2026-12-07 | 낮음 | e2e/behaviors/dictionary.spec.ts | BH-std-common-014(코드값 보완 담기) 시험 fixme — P3 공통표준 신청 때 fixme 해제 | P3 | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
