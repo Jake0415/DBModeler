@@ -28,9 +28,9 @@ const open = async (path = '/settings#sys', who = 'tadm') => {
 };
 
 describe('탭 · 권한', () => {
-  it('[MS-settings-2][SC-41] Admin — 시스템 탭(목업 순서: 시스템 · 사용자 · 역할), #sys로 열림', async () => {
+  it('[MS-settings-2][SC-41] Admin — 시스템 탭(목업 순서: 기관 · 시스템 · 사용자 · 역할 — 기관 탭은 T-P2-205), #sys로 열림', async () => {
     await open();
-    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['시스템', '사용자 · 역할']);
+    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['기관', '시스템', '사용자 · 역할']);
     expect(screen.getByRole('tab', { name: '시스템' }).getAttribute('aria-selected')).toBe('true');
   });
   it('[BH-settings-001][MS-settings-3] settings 권한 없음(모델러 · DA) → 403 화면', async () => {
