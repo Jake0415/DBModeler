@@ -24,8 +24,9 @@ import { databaseUrl, resetScenarioBeforeAll } from "../fixtures/scenario-db";
 import { loginWith, testPassword } from "./support";
 
 test.use({ trace: "off", screenshot: "off", video: "off" });
+// serial 아님(TP2105-02): 시험마다 openSearch/openDetail로 새로 들어간다. 앞 시험이 실패해 작업자가 다시 뜨면
+// resetScenarioBeforeAll(먼저 등록) → 아래 beforeAll 순서로 DB 초기화 · 기관 단어 · 로그인을 다시 한다.
 resetScenarioBeforeAll();
-test.describe.configure({ mode: "serial" });
 
 /** 계정별 기대 — 권한표 dict.request 열에서 손으로 옮김 */
 const ACCOUNTS = [
@@ -56,6 +57,16 @@ const COMMON_FOOT = "공통 표준은 신청할 수 없습니다";
 /** 목업 57 · 391 ~ 395줄 · BH-dictionary-077 — 신청 관련 버튼 이름 */
 const REQUEST_BUTTONS =
   /변경 담기|사용 중지 담기|삭제 담기|복사해서 신규|바구니 · 신청|표에서 고치기|같은 값 일괄 변경|영구 삭제/;
+
+/** 신청 관련 요소 — 숨김 여부와 상관없이 DOM에서 찾는다(TP2105-01: getByRole은 숨겨진 요소를 뺀다).
+ *  신청 버튼 자리(T-P2-103 계약 data-slot="request") · 바구니 · 신청 버튼 id(목업 #btn-basket · #b-req) */
+const REQUEST_SLOTS =
+  '[data-slot="request"], [data-slot="basket"], #btn-basket, #b-req';
+/** 숨긴 것까지 포함한 페이지 전체의 신청 관련 버튼 · 링크(이름이 REQUEST_BUTTONS) */
+const requestControls = (page: Page) =>
+  page
+    .locator('button, a, [role="button"], [role="link"]')
+    .filter({ hasText: REQUEST_BUTTONS });
 
 /** 목업 기준 스크린샷(e2e/baseline/mockups)과 같은 크기 */
 const VIEW = { width: 1920, height: 1080 };
@@ -222,13 +233,9 @@ for (const id of ["tview", "tadm"] as const) {
     await expect(foot).toHaveText(RO_FOOT);
     await expect(foot.locator("button, a, [data-slot]")).toHaveCount(0);
     // R-17 · F-40: 흐리게가 아니라 숨김 — 화면 전체에서 신청 관련 버튼 · 바구니가 없다
-    await expect(
-      page.getByRole("button", { name: REQUEST_BUTTONS }),
-    ).toHaveCount(0);
-    await expect(page.getByRole("link", { name: REQUEST_BUTTONS })).toHaveCount(
-      0,
-    );
-    await expect(page.locator("#btn-basket, #b-req")).toHaveCount(0);
+    // 숨김 여부와 상관없는 DOM 셀렉터로 0건(대조: tmodin 시험에서 같은 REQUEST_SLOTS가 1건 이상 잡힌다)
+    await expect(page.locator(REQUEST_SLOTS)).toHaveCount(0);
+    await expect(requestControls(page)).toHaveCount(0);
     await expect(page.locator("#pn-detail")).not.toContainText(COMMON_BANNER);
   });
 
@@ -240,9 +247,8 @@ for (const id of ["tview", "tadm"] as const) {
     const foot = page.locator("#pn-detail .rp-foot");
     await expect(foot).toHaveText(RO_FOOT);
     await expect(foot.locator("button, a, [data-slot]")).toHaveCount(0);
-    await expect(
-      page.getByRole("button", { name: REQUEST_BUTTONS }),
-    ).toHaveCount(0);
+    await expect(page.locator(REQUEST_SLOTS)).toHaveCount(0);
+    await expect(requestControls(page)).toHaveCount(0);
   });
 }
 
@@ -254,6 +260,8 @@ test("[S-14][BH-dictionary-093][PN-11] 대조 — tmodin(dict.request 있음) �
   await expect(foot).not.toContainText(COMMON_FOOT);
   // 버튼 동작 · 이름은 T-P2-204 — 지금은 자리만(T-P2-103 계약)
   await expect(foot.locator('[data-slot="request"]')).toHaveCount(1);
+  // TP2105-01 대조: tview · tadm에서 0건을 단언한 같은 페이지 전체 셀렉터가 여기서는 실제로 잡는다
+  expect(await page.locator(REQUEST_SLOTS).count()).toBeGreaterThanOrEqual(1);
   await expect(page.locator("#pn-detail")).not.toContainText(COMMON_BANNER);
 });
 
