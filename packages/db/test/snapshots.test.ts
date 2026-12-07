@@ -33,7 +33,8 @@ describe('0011 표 정의(T-P2-602a)', () => {
   it('[F-379] 0011 SQL — 고유 제약을 외래 키보다 먼저 · 데이터를 지우는 문장 없음', () => {
     const sqlText = readFileSync(new URL('../migrations/0011_snapshot_check_ver.sql', import.meta.url), 'utf8');
     expect(sqlText.indexOf('change_batches_id_area_ver_uq" UNIQUE')).toBeLessThan(sqlText.indexOf('ADD CONSTRAINT "change_batches_undone_by_fk"'));
-    expect(sqlText).not.toMatch(/\b(DELETE FROM|TRUNCATE|DROP TABLE|DROP COLUMN)\b/i);
+    const statements = sqlText.split('\n').filter((l) => !l.trimStart().startsWith('--')).join('\n'); // 머리 주석의 설명 글은 빼고 문장만 본다
+    expect(statements).not.toMatch(/\b(DELETE FROM|TRUNCATE|DROP TABLE|DROP COLUMN)\b/i);
   });
 });
 
