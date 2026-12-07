@@ -27,8 +27,10 @@ import { DEFAULT_COND, FIRST_PAGE, condCount, nextParam, type PageParam, condPar
 import { codeValueRows, kvRows, relationRows, relationTotal } from './detail';
 import { ListError, eulReul, failText, retryNextPage } from './fail';
 import { addSaved, loadSaved, removeSaved, savedLink, storeSaved, type Saved } from './saved';
-import { addRows, newRowKey, type Basket } from './request/basket';
-import { useBasket } from './request/basketStore';
+import { EMPTY_BASKET, addRows, newRowKey, type Basket } from './request/basket';
+import { basketSnapshot, saveBasketNow, useBasket } from './request/basketStore';
+import { addDraft, readDrafts, writeDrafts } from './request/drafts';
+import { canRedo, redoBanner, redoDenyText, redoMissingText, redoRows } from './request/redo';
 import { opRow, sameFields } from './request/change';
 import { DimButton, REQ_PARAM, RequestPanel, type FormKind, type PanelOpen } from './request/RequestPanel';
 import { SameDialog } from './request/SameDialog';
@@ -65,6 +67,8 @@ function reqOf(search: string, nonce: number): PanelOpen | null {
   if (r && REQ_PARAM[r]) return { kind: REQ_PARAM[r], nonce };
   return p.get('basket') === '1' ? { kind: 'term', nonce } : null;
 }
+/** 자동 보관 초안 이름의 시각 — 목업 nowStr(YYYY-MM-DD HH:mm) */
+const stamp = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 const selOf = (it: { kind: DictKind; id: string }) => `${it.kind}/${it.id}`;
 function parseSel(sel: string): { kind: DictKind; id: string } | null {
   const i = sel.indexOf('/');
@@ -154,6 +158,34 @@ export function DictionaryPage() {
     const r = canRequest ? reqOf(loc.search, Date.now()) : null;
     if (r) setRq(r);
   }, [loc.search, canRequest]);
+  // ?redo=<문서 번호> — 반려 · 회수된 내 문서를 바구니 · 사유로 다시 채운다(목업 824 ~ 835). 처리 뒤 주소에서 redo를 지운다
+  const redoId = canRequest ? new URLSearchParams(loc.search).get('redo') : null;
+  const redoSeen = useRef<string | null>(null);
+  useEffect(() => {
+    if (!redoId || redoSeen.current === redoId) return;
+    redoSeen.current = redoId;
+    void (async () => {
+      const r = await api.call('approvalsGet', { path: { id: redoId } });
+      const p = new URLSearchParams(window.location.search);
+      p.delete('redo');
+      const next = p.toString() ? `?${p.toString()}` : '';
+      reqSeen.current = next;
+      void nav({ pathname: window.location.pathname, search: next, hash: window.location.hash }, { replace: true });
+      redoSeen.current = null;
+      if (!r.ok) return toast(r.status === 404 || r.status === 403 ? redoMissingText(redoId) : failText(new ListError(r.status, r.error)), r.status === 404 || r.status === 403 ? 'info' : 'danger');
+      const d = r.data;
+      if (!canRedo(d, me.id)) return toast(redoDenyText(d), 'info');
+      const cur = basketSnapshot(me.id);
+      if (cur.items.length) {
+        const now = new Date();
+        const L = addDraft(readDrafts(localStorage, me.id), `자동 보관 · ${stamp(now)}`, cur, now, newRowKey());
+        writeDrafts(localStorage, me.id, L);
+        toast('보완 신청을 열면서 지금 바구니는 초안으로 보관했습니다', 'info');
+      }
+      saveBasketNow(me.id, { ...EMPTY_BASKET, items: redoRows(d.items), reason: d.why });
+      setRq({ kind: 'term', redo: redoBanner(d), nonce: Date.now() });
+    })();
+  }, [redoId]);
 
   // L-2: 입력 뒤 150ms에 거른다 — 사람이 바꾼 검색은 선택 항목을 푼다(목업 input 처리)
   useEffect(() => {
