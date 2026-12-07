@@ -107,7 +107,12 @@ describe('통합: 로그인 · 비밀번호 변경 · 회수 경로', () => {
       expect(locked.status).toBe(401);
       expect(String(locked.body.message)).toContain('계정이 잠겼습니다');
       expect(await sessionCount(pg.db, id)).toBe(0);
-      expect(await auditActs(id)).toEqual(['로그인 실패', '로그인 실패', '로그인 실패', '로그인 실패', '로그인 잠김']);
+      expect(await auditActs(id)).toEqual(['로그인 실패', '로그인 실패', '로그인 실패', '로그인 실패', '계정 잠김']);
+      // BH-login-011 — 잠김 감사는 목업 login.html 84줄 그대로: act ‘계정 잠김’ · 대상 ‘이름 (아이디)’ · 사유 ‘비밀번호 N회 실패’ · 거절 · IP 유지
+      const [lockEv] = await pg.db.select().from(schema.auditEvents).where(and(eq(schema.auditEvents.actorId, id), eq(schema.auditEvents.act, '계정 잠김')));
+      const [lockUser] = await pg.db.select({ name: schema.users.name }).from(schema.users).where(eq(schema.users.id, id));
+      expect(lockEv).toMatchObject({ why: '비밀번호 5회 실패', target: `${lockUser!.name} (${id})`, kind: 'admin', result: 'denied' });
+      expect(lockEv!.ip).toBeTruthy();
 
       await pg.db.update(schema.users).set({ lockUntil: new Date(Date.now() - 1000) }).where(eq(schema.users.id, id)); // 잠금 시간이 지남
       expect((await api.login(id, PW)).status).toBe(200);

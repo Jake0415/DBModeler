@@ -10,7 +10,7 @@ export const PURGE_ACT = '영구 삭제';
 
 /**
  * 감사 act → 종류 대응 — apps/api 한 곳(이 표). 지금 감사를 쓰는 곳 전부:
- * - apps/api auth.controller.ts: 로그인 · 로그인 실패 · 로그인 잠김 · 비밀번호 변경
+ * - apps/api auth.controller.ts: 로그인 · 로그인 실패 · 계정 잠김 · 비밀번호 변경(‘로그인 잠김’은 T-P1-27 전에 쌓인 옛 기록)
  * - packages/db seed.ts: 최초 관리자 발급 / test-accounts.ts: 시험 계정 재생성
  * - apps/api iam/users.service.ts: 설정 › 사용자(T-P1-05) — user-rules.ts USER_ACTS
  * 계정 · 인증 기록은 역할·권한(목업 F2: /역할|계정|사용자|인증|비밀번호|잠금/ → role).
@@ -20,7 +20,8 @@ export const PURGE_ACT = '영구 삭제';
 export const ACT_KIND: Readonly<Record<string, AuditListKind>> = Object.freeze({
   로그인: 'role',
   '로그인 실패': 'role',
-  '로그인 잠김': 'role',
+  '계정 잠김': 'role',
+  '로그인 잠김': 'role', // T-P1-27 전 옛 기록 — 이미 쌓인 감사도 역할·권한 칩에 남게
   '비밀번호 변경': 'role',
   '최초 관리자 발급': 'role',
   '시험 계정 재생성': 'role',

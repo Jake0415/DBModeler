@@ -214,9 +214,9 @@ describe('기간 하한 — 한국 시간 날짜 기준 (오늘 − N일)의 0�
 });
 
 describe('act → 종류(kind 칩) 대응 — apps/api 한 곳', () => {
-  // 지금 감사를 쓰는 곳(grep 'audit.write' · 'insert(auditEvents)'): auth.controller.ts 로그인 · 로그인 실패 · 로그인 잠김 · 비밀번호 변경,
+  // 지금 감사를 쓰는 곳(grep 'audit.write' · 'insert(auditEvents)'): auth.controller.ts 로그인 · 로그인 실패 · 계정 잠김 · 비밀번호 변경,
   // packages/db seed.ts 최초 관리자 발급, test-accounts.ts 시험 계정 재생성
-  const RECORDED_ACTS = ['로그인', '로그인 실패', '로그인 잠김', '비밀번호 변경', '최초 관리자 발급', '시험 계정 재생성'];
+  const RECORDED_ACTS = ['로그인', '로그인 실패', '계정 잠김', '비밀번호 변경', '최초 관리자 발급', '시험 계정 재생성'];
 
   it('지금 기록되는 act는 빠짐없이 종류가 있다(계정 · 인증 = 역할·권한)', () => {
     for (const act of RECORDED_ACTS) expect(kindOfAct(act), act).toBe('role');

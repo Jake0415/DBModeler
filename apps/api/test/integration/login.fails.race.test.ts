@@ -77,7 +77,7 @@ describe('통합: 로그인 실패 기록 — 원자적 증가와 끼어드는 �
     expect(await userRow(pg.db, id)).toMatchObject({ fails: 0, status: 'active', lockUntil: null, pwTemp: true });
     expect(r.body).toEqual(apiError('AUTH_INVALID_CREDENTIALS'));
     expect(await acts(id)).not.toContain('로그인 실패');
-    expect(await acts(id)).not.toContain('로그인 잠김');
+    expect(await acts(id)).not.toContain('계정 잠김');
   });
 
   it('[TP105-06] 잠긴 계정에 틀린 요청이 행을 읽은 뒤 잠금 해제가 먼저 커밋되면 — 다시 잠그지 않는다 · 감사 없음 · 401', async () => {
@@ -93,7 +93,7 @@ describe('통합: 로그인 실패 기록 — 원자적 증가와 끼어드는 �
     expect(r.status).toBe(401);
     expect(await userRow(pg.db, id)).toMatchObject({ fails: 0, status: 'active', lockUntil: null });
     expect(r.body).toEqual(apiError('AUTH_INVALID_CREDENTIALS'));
-    expect(await acts(id)).not.toContain('로그인 잠김');
+    expect(await acts(id)).not.toContain('계정 잠김');
     expect(await acts(id)).not.toContain('로그인 실패');
     expect((await api.login(id, PW)).status).toBe(200);
   });
@@ -166,6 +166,6 @@ describe('통합: 로그인 실패 기록 — 원자적 증가와 끼어드는 �
     // 감사가 되살아나면 같은 실패가 그대로 기록된다(다섯 번째 → 잠김 + 감사 하나)
     expect((await api.login(id, WRONG)).status).toBe(401);
     expect(await userRow(pg.db, id)).toMatchObject({ fails: 5, status: 'locked' });
-    expect(await acts(id)).toEqual(['로그인 잠김']);
+    expect(await acts(id)).toEqual(['계정 잠김']);
   });
 });
