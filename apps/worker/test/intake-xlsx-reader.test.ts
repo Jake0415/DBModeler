@@ -4,7 +4,8 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import ExcelJS from 'exceljs';
 import { afterAll, describe, expect, it } from 'vitest';
-import { readModelDefXlsx, sheetNames, XlsxReadError, type ReadLimits } from '../src/intake/xlsx-reader.js';
+import StreamZip from 'node-stream-zip';
+import { makeGuard, readEntryText, readModelDefXlsx, sheetNames, XlsxReadError, type ReadLimits } from '../src/intake/xlsx-reader.js';
 
 // T-P2-302 xlsx 스트리밍 읽기 — 상한 주입(작은 상한), 시험 파일은 시험 안에서 만든다(바이너리 커밋 금지).
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'neodb-xlsx-'));
@@ -180,6 +181,22 @@ describe('[TP2302-02] 마감 · 중단 신호 — 스트림 안에서 바로 끊
     let t = 0, phase = 0;
     const r = readModelDefXlsx(f, { limits: { ...BIG, readMs: 1000 }, now: () => (phase ? (t += 100) : t), onProgress: () => { phase = 1; } });
     expect(await code(r)).toBe('FILE_READ_TIMEOUT');
+  });
+});
+
+describe('[TP2302-R1-02] 메타데이터(워크북 · 관계) 읽기도 공통 마감 · 중단', () => {
+  it('[RV-R02] 압축 항목 읽기 도중 중단 신호 → 그 자리에서 실패하고 끝까지 읽지 않는다', async () => {
+    const big = Buffer.from(`<workbook><sheets>${'<!-- 메타데이터 -->'.repeat(200_000)}</sheets></workbook>`);
+    const f = makeZip([{ name: '[Content_Types].xml', data: Buffer.from('<Types/>') }, { name: 'xl/workbook.xml', data: big }]);
+    const ac = new AbortController();
+    const g = makeGuard({ limits: BIG, signal: ac.signal });
+    const zip = new StreamZip.async({ file: f });
+    let read = 0;
+    try {
+      const p = readEntryText(zip, 'xl/workbook.xml', g, (n) => { read += n; if (read > 0) ac.abort(); });
+      expect(await code(p)).toBe('FILE_READ_TIMEOUT');
+      expect(read).toBeLessThan(big.length);
+    } finally { g.dispose(); await zip.close(); }
   });
 });
 

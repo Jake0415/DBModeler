@@ -68,12 +68,19 @@ async function* entryText(zip: Zip, name: string, onBytes: (n: number) => void, 
   } finally { off(); s.destroy(); }
 }
 
+/** 압축 항목 하나를 글자로 — 메타데이터(워크북 · 관계)도 같은 마감 · 중단 경로(TP2302-R1-02) */
+export async function readEntryText(zip: Zip, name: string, g: Guard, onBytes: (n: number) => void = () => {}): Promise<string> {
+  let out = '';
+  for await (const t of entryText(zip, name, onBytes, g)) out += t;
+  return out;
+}
+
 /**
  * 공통 마감 · 중단(TP2302-02) — check()는 조각마다 부르고, 중단 신호 · 실제 시간 마감이 오면 붙어 있는 스트림을 그 자리에서 끊는다.
  * 시계(now)는 시험이 주입한다 — 실제 타이머(readMs)는 시계와 별개로 하나 더 둔다(스트림이 조각을 내지 않고 멈춰도 끊는다).
  */
-interface Guard { check(): void; attach(s: Readable): () => void; dispose(): void }
-function makeGuard(o: ReadOptions): Guard {
+export interface Guard { check(): void; attach(s: Readable): () => void; dispose(): void }
+export function makeGuard(o: Pick<ReadOptions, 'limits' | 'signal' | 'now'>): Guard {
   const now = o.now ?? Date.now;
   const t0 = now();
   let reason: XlsxReadError | null = null;
@@ -132,8 +139,8 @@ export async function inspectZip(file: string, limits: ReadLimits, g: Guard): Pr
       }).finally(off);
     }
     g.check();
-    const rels = has('xl/_rels/workbook.xml.rels') ? (await zip.entryData('xl/_rels/workbook.xml.rels')).toString('utf8') : '';
-    const names = sheetNames((await zip.entryData('xl/workbook.xml')).toString('utf8'), rels);
+    const rels = has('xl/_rels/workbook.xml.rels') ? await readEntryText(zip, 'xl/_rels/workbook.xml.rels', g) : '';
+    const names = sheetNames(await readEntryText(zip, 'xl/workbook.xml', g), rels);
     g.check();
     return { zip, entries, unzipped: actual, names };
   } catch (e) {
