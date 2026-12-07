@@ -6,6 +6,9 @@ export const JOB_NAME_PATTERN = /^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$/;
 export const TIMEOUT_RANGE = { min: 1, max: 3600 } as const;
 export const RETRY_LIMIT_RANGE = { min: 0, max: 10 } as const;
 export const RETRY_DELAY_RANGE = { min: 0, max: 3600 } as const;
+/** 예약(cron) — 5칸(분 시 일 월 요일), 칸마다 * · 숫자 · 범위(a-b) · 간격(/n) · 목록(,)만. 실제 값 범위는 pg-boss schedule이 다시 검사한다 */
+const CRON_FIELD = /^(\*|\d{1,2}(-\d{1,2})?)(\/\d{1,2})?(,(\*|\d{1,2}(-\d{1,2})?)(\/\d{1,2})?)*$/;
+export const isCron = (v: unknown): v is string => typeof v === 'string' && v.split(' ').length === 5 && v.split(' ').every((f) => CRON_FIELD.test(f));
 
 export interface RetryPolicy {
   /** 처음 실행 뒤 다시 시도할 횟수(0 ~ 10). 다 쓰면 실패(failed) 상태 — 실패 목록 */
@@ -38,6 +41,11 @@ export interface JobSpec<T extends object> {
   retry?: Partial<RetryPolicy>;
   /** 업무 키 — 같은 키의 작업이 대기 · 재시도 · 실행 중이면 새로 보내도 억제된다(큐 정책 exclusive) */
   dedupeKey?: (data: T) => string;
+  /**
+   * 예약(T-P2-203) — 있으면 설치(worker:install)가 pg-boss schedule로 등록한다(UTC · 다시 실행해도 예약 하나). 런타임(앱 계정)은 예약 실행 시각만 갱신한다.
+   * 등록표가 정본: 정의에서 빼면 다음 설치가 그 예약을 지운다.
+   */
+  cron?: string;
   handler: JobHandler<T>;
 }
 
@@ -46,6 +54,7 @@ export interface JobDefinition<T extends object = object> {
   readonly timeoutSec: number;
   readonly retry: Readonly<RetryPolicy>;
   readonly dedupeKey?: (data: T) => string;
+  readonly cron?: string;
   readonly handler: JobHandler<T>;
 }
 
@@ -68,6 +77,7 @@ export function defineJob<T extends object>(spec: JobSpec<T>): JobDefinition<T> 
   else if (!inRange(spec.timeoutSec, TIMEOUT_RANGE)) problems.push(`timeoutSec=${spec.timeoutSec} — ${TIMEOUT_RANGE.min} ~ ${TIMEOUT_RANGE.max} 정수여야 합니다`);
   if (typeof spec?.handler !== 'function') problems.push('handler가 함수가 아닙니다');
   if (spec?.dedupeKey !== undefined && typeof spec.dedupeKey !== 'function') problems.push('dedupeKey는 함수여야 합니다');
+  if (spec?.cron !== undefined && !isCron(spec.cron)) problems.push(`cron='${String(spec.cron)}' — 5칸 cron(분 시 일 월 요일, 예 '* * * * *')이어야 합니다`);
   const retry: RetryPolicy = { ...DEFAULT_RETRY, ...(spec?.retry ?? {}) };
   if (!inRange(retry.limit, RETRY_LIMIT_RANGE)) problems.push(`retry.limit=${retry.limit} — ${RETRY_LIMIT_RANGE.min} ~ ${RETRY_LIMIT_RANGE.max} 정수여야 합니다`);
   if (!inRange(retry.delaySec, RETRY_DELAY_RANGE)) problems.push(`retry.delaySec=${retry.delaySec} — ${RETRY_DELAY_RANGE.min} ~ ${RETRY_DELAY_RANGE.max} 정수여야 합니다`);
@@ -81,6 +91,7 @@ export function defineJob<T extends object>(spec: JobSpec<T>): JobDefinition<T> 
   const def: JobDefinition<T> = Object.freeze({
     name, timeoutSec: spec.timeoutSec, retry: Object.freeze(retry), handler: spec.handler,
     ...(spec.dedupeKey ? { dedupeKey: spec.dedupeKey } : {}),
+    ...(spec.cron !== undefined ? { cron: spec.cron } : {}),
   });
   defined.add(def);
   return def;

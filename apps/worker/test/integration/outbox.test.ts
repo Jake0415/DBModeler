@@ -113,4 +113,60 @@ describe('outbox 전달', () => {
     expect(a.delivered + b.delivered).toBe(1);
     expect(calls).toBe(1);
   });
+
+  it('[F-338] 같은 업무 키를 두 번 쓰면 한 행만 남는다(두 번째 written: false)', async () => {
+    const a = await put('dict.applied:D-338');
+    const b = await put('dict.applied:D-338');
+    expect([a.written, b.written]).toEqual([true, false]);
+    expect((await appPool.query('SELECT count(*)::int AS n FROM outbox.events WHERE biz_key = $1', ['dict.applied:D-338'])).rows[0]).toEqual({ n: 1 });
+  });
+
+  it('[F-338] 처리기 부수 효과가 성공한 뒤 묶음 COMMIT이 실패하면 같은 biz_key로 다시 불린다 — 멱등 처리기의 결과는 한 번과 같다', async () => {
+    const effects = new Map<string, number>();
+    let calls = 0;
+    // 멱등 처리기(계약 예시) — biz_key로 이미 한 일인지 가린다
+    const idem: OutboxHandlers = { 'appr.notify': async (e) => { calls += 1; if (!effects.has(e.bizKey)) effects.set(e.bizKey, e.attempt); } };
+    await dispatchOutbox(appPool, { handlers: {} }); // 앞 시험이 남긴 행 비우기
+    await put('appr:D-338:1:notify');
+    // COMMIT 한 번 실패를 흉내 내는 풀 — 실제로는 ROLLBACK(전달 표시가 사라진다)
+    let failCommit = true;
+    const flaky = {
+      connect: async () => {
+        const c = await appPool.connect();
+        const q = c.query.bind(c) as (...a: unknown[]) => Promise<unknown>;
+        (c as unknown as { query: (...a: unknown[]) => Promise<unknown> }).query = async (...a: unknown[]) => {
+          if (a[0] === 'COMMIT' && failCommit) { failCommit = false; await q('ROLLBACK'); throw new Error('연결 끊김(시험)'); }
+          return q(...a);
+        };
+        return c;
+      },
+    } as unknown as pg.Pool;
+    await expect(dispatchOutbox(flaky, { handlers: idem })).rejects.toThrow(/연결 끊김/);
+    expect(await row('appr:D-338:1:notify')).toMatchObject({ delivered_at: null, attempts: 0 });
+    expect(await dispatchOutbox(appPool, { handlers: idem })).toEqual({ delivered: 1, retried: 0, failed: 0 });
+    expect(calls).toBe(2);
+    expect([...effects.entries()]).toEqual([['appr:D-338:1:notify', 1]]);
+    expect((await row('appr:D-338:1:notify')).delivered_at).toBeInstanceOf(Date);
+  });
+
+  it('[ARCH-13.5] 설치가 outbox.dispatch 1분 예약을 등록(다시 설치해도 예약 하나) — 런타임(neodb_app)이 보내기 없이 예약으로 전달 표시', async () => {
+    const registry = createRegistry([createOutboxDispatchJob(() => appPool, handlers)]);
+    const first = await installWorkerSchema({ ownerUrl: rpg.uri('neodb_owner'), appRole: 'neodb_app', registry, log });
+    await installWorkerSchema({ ownerUrl: rpg.uri('neodb_owner'), appRole: 'neodb_app', registry, log });
+    expect(first.scheduled).toEqual([OUTBOX_DISPATCH]);
+    expect((await appPool.query("SELECT name, cron, timezone FROM pgboss.schedule WHERE name = 'outbox.dispatch'")).rows).toEqual([{ name: OUTBOX_DISPATCH, cron: '* * * * *', timezone: 'UTC' }]);
+    // 앱 계정은 예약을 새로 넣지 못한다(설치 몫 — F-299 근거 표)
+    await expect(appPool.query("INSERT INTO pgboss.schedule (name, key, cron, timezone) VALUES ('outbox.dispatch', 'x', '* * * * *', 'UTC')")).rejects.toThrow(/permission denied/);
+    const before = lines.length;
+    await put('appr:D-CRON:1:notify');
+    const w = createWorker({ config: { databaseUrl: rpg.uri('neodb_app'), concurrency: 1, healthPort: 0, shutdownTimeoutSec: 5 }, registry, log, pollingIntervalSec: 0.5 });
+    await w.start();
+    try {
+      await until(async () => (await row('appr:D-CRON:1:notify')).delivered_at !== null, 150_000);
+    } finally {
+      await w.stop('시험 끝');
+    }
+    expect(seen).toContain('appr:D-CRON:1:notify');
+    expect(lines.slice(before).some((l) => /permission denied/i.test(l))).toBe(false);
+  }, 180_000);
 });

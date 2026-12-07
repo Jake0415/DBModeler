@@ -1,0 +1,236 @@
+import { inArray, sql, type SQL } from 'drizzle-orm';
+import { schema, type DbTx } from '@neodb/db';
+import type { DictItemOp, DictKind } from '@neodb/domain';
+import { chosungOf, reserveNorm } from '@neodb/rules';
+import type { Db } from '../common/db.provider.js';
+import { KIND_TABLE } from '../dict/dict.sql.js';
+import { dupKey, factKey, type ApplyFacts, type CurrentRow, type RecheckItem } from './apply-recheck.js';
+
+/**
+ * 사전 반영 SQL · 값(T-P2-203) — 반영 포트(apply.service)가 같은 트랜잭션 핸들로 부른다.
+ * 순수 부분(pickAfter · addValues · changeSet · snap · orgId)은 단위 시험, DB 부분(loadFacts · allocOrgIds · appliedHistory)은 통합 시험이 본다.
+ *
+ * 기관 항목 id: 공통 시드(W-C0001 · D-C001 · T-C00001 · C-S001)와 같은 모양에 출처 글자 O — W-O0001 · D-O001 · T-O00001 · E-O00001(엔터티 용어) · C-O001.
+ *   종류별 권고 잠금(pg_advisory_xact_lock) 뒤 최댓값 + 1 — 동시에 두 문서가 반영해도 번호가 겹치지 않는다(잠금은 종류 순서로만 잡아 교착이 없다).
+ * 검색 색인 칸: chosung은 @neodb/rules chosungOf(101 시드 · 102와 같은 규칙), search_extra는 DB 생성 열이라 쓰지 않는다.
+ */
+
+export const ORG_ID: Record<DictKind, { prefix: string; width: number }> = {
+  word: { prefix: 'W-O', width: 4 },
+  domain: { prefix: 'D-O', width: 3 },
+  term: { prefix: 'T-O', width: 5 },
+  'entity-term': { prefix: 'E-O', width: 5 },
+  code: { prefix: 'C-O', width: 3 },
+};
+export const orgId = (kind: DictKind, n: number): string => `${ORG_ID[kind].prefix}${String(n).padStart(ORG_ID[kind].width, '0')}`;
+
+/** 종류 → 표 이름(dict.sql KIND_TABLE과 같은 표) */
+export const KIND_TABLE_NAME = Object.fromEntries(Object.entries(KIND_TABLE).map(([k, v]) => [k, v.table])) as Record<DictKind, string>;
+export const DICT_TABLES = { word: schema.words, domain: schema.domains, term: schema.terms, 'entity-term': schema.entityTerms, code: schema.codes } as const;
+
+export const nextOrgIdSql = (kind: DictKind) => ({ table: KIND_TABLE_NAME[kind], pattern: `^${ORG_ID[kind].prefix}[0-9]+$`, prefixLen: ORG_ID[kind].prefix.length });
+
+/** outbox 업무 키 — 문서 하나에 한 번(202의 appr:<문서>:<rev>:notify와 겹치지 않는다) */
+export const applyBizKey = (docId: string): string => `dict.applied:${docId}`;
+
+/* ---------- 신청 값 → 사전 칸 ---------- */
+
+type Kind = 'str' | 'strN' | 'int' | 'bool' | 'strArr' | 'scope' | 'structure';
+const COMMON: Record<string, Kind> = { eng: 'str', description: 'str', synonyms: 'strArr', forbidden: 'strArr' };
+/** 신청 값 키(사전 상세 응답과 같은 camelCase) → 칸 형식. dom · parts · values는 참조라 따로 */
+const FIELDS: Record<DictKind, Record<string, Kind>> = {
+  word: { ...COMMON, isFormat: 'bool', entityWord: 'bool', entitySuffix: 'strN', dupReason: 'strN' },
+  domain: { ...COMMON, dataType: 'str', length: 'int', scale: 'int', unit: 'str', allowed: 'str', storeFmt: 'str', showFmt: 'str', personal: 'bool', protectLevel: 'strN', encrypted: 'bool', encryptMethod: 'strN' },
+  term: { ...COMMON, allowed: 'str', storeFmt: 'str', showFmt: 'str' },
+  'entity-term': { ...COMMON },
+  code: { ...COMMON, scope: 'scope', targetSystem: 'strN', structure: 'structure', codeType: 'str', orgName: 'str', allowedRaw: 'str' },
+};
+
+const okType = (k: Kind, v: unknown): boolean => {
+  switch (k) {
+    case 'str': return typeof v === 'string';
+    case 'strN': return v === null || typeof v === 'string';
+    case 'int': return v === null || (Number.isInteger(v) && (v as number) >= 0);
+    case 'bool': return typeof v === 'boolean';
+    case 'strArr': return Array.isArray(v) && v.every((x) => typeof x === 'string');
+    case 'scope': return v === 'common' || v === 'system';
+    case 'structure': return v === 'flat' || v === 'tree';
+  }
+};
+
+export interface CodeValueIn { value: string; meaning: string; sort: number; parentValue: string | null }
+export interface PickedAfter { fields: Record<string, unknown>; values?: CodeValueIn[]; problems: string[] }
+
+/** 신청 값에서 그 종류가 아는 칸만 고른다 — 형식이 틀린 칸은 problems(재검사가 막는다), 모르는 칸은 무시(신청 기록 after에는 남는다) */
+export function pickAfter(kind: DictKind, after: Record<string, unknown> | null | undefined): PickedAfter {
+  const out: PickedAfter = { fields: {}, problems: [] };
+  if (!after) return out;
+  for (const [k, t] of Object.entries(FIELDS[kind])) {
+    if (!(k in after)) continue;
+    const v = after[k];
+    if (okType(t, v)) out.fields[k] = typeof v === 'string' ? v.trim() : v;
+    else out.problems.push(k);
+  }
+  if (kind === 'code' && 'values' in after) {
+    const vs = after.values;
+    const good = Array.isArray(vs) && vs.every((x) => !!x && typeof x === 'object' && typeof (x as Record<string, unknown>).value === 'string' && typeof (x as Record<string, unknown>).meaning === 'string'
+      && ((x as Record<string, unknown>).sort === undefined || Number.isInteger((x as Record<string, unknown>).sort)));
+    if (good) {
+      out.values = (vs as Array<Record<string, unknown>>).map((x, i) => ({
+        value: String(x.value).trim(), meaning: String(x.meaning).trim(), sort: (x.sort as number | undefined) ?? i + 1,
+        parentValue: typeof x.parentValue === 'string' && x.parentValue.trim() ? x.parentValue.trim() : null,
+      }));
+    } else out.problems.push('values');
+  }
+  return out;
+}
+
+export interface ApplyRefs { domainId: string | null; wordIds: string[] }
+interface NameAbbrAfter { name: string; abbr: string; after: Record<string, unknown> | null }
+
+/** add — 새 행 값(기관 출처 · 판 없음 · V1 · 사용 · 초성) */
+export function addValues(kind: DictKind, it: NameAbbrAfter, id: string, refs: ApplyRefs): Record<string, unknown> {
+  const name = it.name.trim();
+  const v: Record<string, unknown> = {
+    id, src: 'org', editionVer: null, status: 'active', ver: 1, name, abbr: it.abbr.trim(), chosung: chosungOf(name), ...pickAfter(kind, it.after).fields,
+  };
+  if (kind === 'term' || kind === 'code') v.domainId = refs.domainId;
+  if (kind === 'term' || kind === 'entity-term') v.wordIds = refs.wordIds;
+  return v;
+}
+
+/** change — 신청 값에 있는 칸만(이름이 바뀌면 초성도 · 참조는 dom · parts가 있을 때만). retire · delete — 사용 중지(삭제도 W1은 같은 처리, 영구 삭제는 P3) */
+export function changeSet(kind: DictKind, it: NameAbbrAfter, refs: ApplyRefs, op: DictItemOp = 'change'): Record<string, unknown> {
+  if (op === 'retire' || op === 'delete') return { status: 'retired' };
+  const after = it.after ?? {};
+  const set: Record<string, unknown> = {};
+  const name = typeof after.name === 'string' && after.name.trim() ? after.name.trim() : undefined;
+  const abbr = typeof after.abbr === 'string' ? after.abbr.trim() : undefined;
+  if (name) Object.assign(set, { name });
+  if (abbr !== undefined) set.abbr = abbr;
+  if (name) set.chosung = chosungOf(name);
+  Object.assign(set, pickAfter(kind, it.after).fields);
+  if ((kind === 'term' || kind === 'code') && typeof after.dom === 'string' && after.dom.trim()) set.domainId = refs.domainId;
+  if ((kind === 'term' || kind === 'entity-term') && Array.isArray(after.parts)) set.wordIds = refs.wordIds;
+  return set;
+}
+
+const SNAP_DROP = new Set(['chosung', 'searchExtra', 'createdAt', 'search_extra', 'created_at']);
+/** 반영 전후 값(doc_items before · after — 변경 내역 원천) — 검색용 칸 · 만든 때를 빼고 시각은 ISO 문자열 */
+export function snap(row: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(row)) {
+    if (SNAP_DROP.has(k)) continue;
+    out[k] = v instanceof Date ? v.toISOString() : v;
+  }
+  return out;
+}
+
+/* ---------- DB 읽기 · 쓰기(같은 트랜잭션) ---------- */
+
+const ident = (t: string) => sql.raw(`dict.${t}`);
+type Rows<T> = { rows: T[] };
+const rowsOf = async <T>(q: Promise<unknown>): Promise<T[]> => ((await q) as Rows<T>).rows;
+
+/** 재검사 사실 — 수정 대상 행은 FOR UPDATE(id 순 — 종류별), 나머지는 읽기만 */
+export async function loadFacts(tx: DbTx, items: readonly RecheckItem[]): Promise<{ facts: ApplyFacts; rows: Map<string, Record<string, unknown>> }> {
+  const facts: ApplyFacts = { current: new Map(), liveDup: new Map(), words: new Map(), domains: new Map(), dependents: new Map() };
+  const rows = new Map<string, Record<string, unknown>>();
+  const kinds = Object.keys(KIND_TABLE_NAME) as DictKind[];
+  for (const kind of kinds) {
+    const ids = [...new Set(items.filter((x) => x.kind === kind && x.op !== 'add' && x.itemId).map((x) => x.itemId!))].sort();
+    if (!ids.length) continue;
+    const t = DICT_TABLES[kind];
+    // 전체 행(drizzle 칸 이름) — 반영 전 값(before)으로도 쓴다
+    const got = await tx.select().from(t).where(inArray(t.id, ids)).orderBy(t.id).for('update');
+    for (const r of got as Array<Record<string, unknown>>) {
+      const id = String(r.id);
+      facts.current.set(factKey(kind, id), { id, kind, ver: Number(r.ver), status: r.status as CurrentRow['status'], name: String(r.name), abbr: String(r.abbr) });
+      rows.set(factKey(kind, id), r);
+    }
+  }
+  // 이름 · 약어 겹침 후보 — 정규화 이름이 같은 살아 있는 행(약어 비교는 JS reserveNorm으로 다시)
+  for (const kind of kinds) {
+    const names = new Set<string>();
+    for (const x of items) {
+      if (x.kind !== kind) continue;
+      if (x.op === 'add') names.add(reserveNorm(x.name));
+      else if (x.op === 'change') {
+        const n = typeof x.after?.name === 'string' && x.after.name.trim() ? x.after.name : facts.current.get(factKey(kind, x.itemId ?? ''))?.name;
+        if (n && (typeof x.after?.name === 'string' || typeof x.after?.abbr === 'string')) names.add(reserveNorm(n));
+      }
+    }
+    if (!names.size) continue;
+    const got = await rowsOf<{ id: string; name: string; abbr: string }>(tx.execute(sql`select id, name, abbr from ${ident(KIND_TABLE_NAME[kind])}
+      where status = 'active' and upper(regexp_replace(normalize(name, NFKC), '\\s+', '', 'g')) in ${[...names]} order by id`));
+    for (const r of got) if (!facts.liveDup.has(dupKey(kind, r.name, r.abbr))) facts.liveDup.set(dupKey(kind, r.name, r.abbr), r.id);
+  }
+  const strs = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string').map((x) => x.trim()) : []);
+  const wordNames = [...new Set(items.flatMap((x) => (x.kind === 'term' || x.kind === 'entity-term' ? strs(x.after?.parts) : [])))];
+  if (wordNames.length) {
+    for (const r of await rowsOf<{ id: string; name: string }>(tx.execute(sql`select id, name from dict.words where status = 'active' and name in ${wordNames} order by id`))) {
+      if (!facts.words.has(r.name)) facts.words.set(r.name, r.id);
+    }
+  }
+  const domNames = [...new Set(items.flatMap((x) => (typeof x.after?.dom === 'string' && x.after.dom.trim() ? [x.after.dom.trim()] : [])))];
+  if (domNames.length) {
+    for (const r of await rowsOf<{ id: string; name: string }>(tx.execute(sql`select id, name from dict.domains where status = 'active' and name in ${domNames} order by id`))) {
+      if (!facts.domains.has(r.name)) facts.domains.set(r.name, r.id);
+    }
+  }
+  // MD-11 — 단어 · 도메인을 쓰는 살아 있는 항목(이름 순 5개 + 수)
+  for (const x of items) {
+    if (x.op === 'add' || !x.itemId || (x.kind !== 'word' && x.kind !== 'domain')) continue;
+    const q: SQL = x.kind === 'word'
+      ? sql`select name from dict.terms where status = 'active' and word_ids @> array[${x.itemId}]::text[]
+          union all select name from dict.entity_terms where status = 'active' and word_ids @> array[${x.itemId}]::text[]`
+      : sql`select name from dict.terms where status = 'active' and domain_id = ${x.itemId}
+          union all select name from dict.codes where status = 'active' and domain_id = ${x.itemId}`;
+    const got = await rowsOf<{ n: number; names: string[] | null }>(tx.execute(sql`select count(*)::int as n, (array_agg(name order by name))[1:5] as names from (${q}) d`));
+    const g = got[0];
+    if (g && g.n > 0) facts.dependents.set(factKey(x.kind, x.itemId), { n: g.n, names: g.names ?? [] });
+  }
+  return { facts, rows };
+}
+
+/** 새 기관 항목 id n개 — 종류별 권고 잠금(트랜잭션 끝까지) 뒤 최댓값 + 1부터 */
+export async function allocOrgIds(tx: DbTx, kind: DictKind, n: number): Promise<string[]> {
+  if (n <= 0) return [];
+  const { table, pattern, prefixLen } = nextOrgIdSql(kind);
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`dict.org_id:${kind}`}))`);
+  const [r] = await rowsOf<{ n: number }>(tx.execute(sql`select coalesce(max(substring(id from ${prefixLen + 1}::int)::int), 0)::int as n from ${ident(table)} where id ~ ${pattern}`));
+  const start = (r?.n ?? 0) + 1;
+  return Array.from({ length: n }, (_, i) => orgId(kind, start + i));
+}
+
+/** 사전 상세 이력 한 줄(변경 내역 원천 — appr.doc_items status = applied · before · after · appr.documents.done_at) */
+export interface DictHistoryEntry {
+  docId: string;
+  title: string;
+  op: DictItemOp;
+  ver: number | null;
+  at: string;
+  by: string | null;
+  byName: string | null;
+  before: Record<string, unknown> | null;
+  after: Record<string, unknown> | null;
+}
+
+/**
+ * 항목 하나의 반영 내역 — 최신 먼저 50건. 신규 항목은 항목 행에 item_id가 없어(doc_items_ref_ck) after.id로 찾는다.
+ * 처리자 = 그 문서의 마지막 승인(반영을 일으킨 승인)을 한 사람. 끝난 변경만이라 열람 필터가 없다(결재 중 내용은 202 pending).
+ */
+export async function appliedHistory(db: Db, kind: DictKind, id: string): Promise<DictHistoryEntry[]> {
+  const got = await rowsOf<{ doc_id: string; title: string; op: DictItemOp; ver: number | null; at: Date | string; by: string | null; by_name: string | null; before: Record<string, unknown> | null; after: Record<string, unknown> | null }>(db.execute(sql`
+    select i.doc_id, d.title, i.op, coalesce(i.item_ver, (i.after->>'ver')::int) as ver, d.done_at as at, h.who as by, u.name as by_name, i.before, i.after
+    from appr.doc_items i
+    join appr.documents d on d.id = i.doc_id
+    left join lateral (select who from appr.doc_history x where x.doc_id = d.id and x.act = 'approve' order by x.id desc limit 1) h on true
+    left join iam.users u on u.id = h.who
+    where i.status = 'applied' and i.kind = ${kind} and coalesce(i.item_id, i.after->>'id') = ${id}
+    order by d.done_at desc, i.doc_id desc limit 50`));
+  return got.map((r) => ({
+    docId: r.doc_id, title: r.title, op: r.op, ver: r.ver === null ? null : Number(r.ver), at: r.at instanceof Date ? r.at.toISOString() : new Date(r.at).toISOString(),
+    by: r.by, byName: r.by_name, before: r.before, after: r.after,
+  }));
+}
