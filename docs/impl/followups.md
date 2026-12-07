@@ -483,5 +483,7 @@
 | F-476 | T-P2-406 재리뷰 2(TP2406R2-02) | 2026-12-08 | 중간 | apps/web/src/pages/model/canvas/NameAssist.tsx:57 | ‘비슷한 용어 보기’를 누른 뒤 검색어를 바꾸면 앞 검색의 늦은 응답이 이전 후보를 다시 보임(수정 전부터 있던 경로) | 검색어가 바뀌면 이전 요청 응답 버림 | 406 수정 3(작으면) · 아니면 P3 | 406 수정 3에서 고침(b6bc599) |
 | F-477 | T-P2-702 재리뷰 2(TP2702R1-02 일부, 높음 → 중간) | 2026-12-08 | 중간 | apps/worker/src/outputs/table-def.ts:226 | 연결 장애를 buildOne이 끝난 뒤에 확인 — XLSX 작성 중 임대를 잃어도 해시 · 최종 이름 바꾸기까지 진행(done 기록은 못 하므로 행은 회수돼 failed, 남는 피해는 고아 .xlsx). 작성 중 단절 시험 없음 | buildOne에 연결 상태 전달 — 작성 직후 · 이름 바꾸기 전 확인, 장애면 임시 파일 정리 | G6 전 | 열림 |
 | F-478 | T-P2-406 재리뷰 4(TP2406R4-01) | 2026-12-08 | 중간 | apps/web/src/pages/model/ModelPage.tsx:609 | 값이 이미 모두 같은 속성에 같은 용어를 다시 확정 뒤 조회 중 떠나면 setAttr()이 false(갱신 없음)여도 반영 수 +1(수정 전부터) | setAttr() 반환값으로 집계 | P3 | 열림 |
+| F-479 | 조정자 G4(T-P2-702 병합) | 2026-12-08 | 중간 | apps/api/test/integration/login.fails.race.test.ts | [F-111] 동시 로그인 시험이 단독 실행에서도 1 / 3회 실패(AUTH_ACCOUNT_LOCKED 응답의 다른 칸 차이) — 불안정 시험, 잠금 우회 회귀인지 시험 단언 문제인지 원인 점검 | 원인 점검(BE 소작업) | G6 전 | 열림 |
+| F-480 | T-P2-702 G4 수정 작업자 보고 | 2026-12-08 | 낮음 | packages/api-client/contract/fragments/outputs.openapi.json | outputs 조각의 NamingTemplateRef가 catalog 조각과 모양이 다름(additionalProperties false · description 없음) — 문서는 catalog 정의 한 곳만 씀 | 계약 담당이 outputs 조각에서 빼거나 같은 모양으로 | 다음 계약 작업(602a 뒤) | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
