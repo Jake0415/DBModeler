@@ -6,7 +6,7 @@ import { transactAtomic } from './atomic.js';
 import { isLive } from './snapshot.js';
 import type { RelationInput } from './schema.js';
 
-/** 미리보기 당시 값 — 적용 직전 문서와 다르면 ‘stale’(재검토). 준 칸만 비교한다. */
+/** 미리보기 당시 값 — 적용 직전 문서와 다르면 ‘stale’(재검토). 그 행의 적용이 읽거나 바꾸는 칸 중 준 칸만 비교한다(parentNeed · useNeed). */
 export interface AttrExpect {
   name?: string; phys?: string; type?: string | null; len?: number | null; scale?: number | null; pk?: boolean;
   dom?: string | null; nn?: boolean; ord?: number; desc?: string;
@@ -47,13 +47,20 @@ export type ApplyResult = { ok: true; relations: string[]; used: string[]; made:
 const norm = (v: unknown) => String(v ?? '').trim().toLowerCase();
 const physKey = (v: unknown) => { const n = norm(v); return n === '' || n === '—' ? null : n; };
 const EXPECT_KEYS = ['name', 'phys', 'type', 'len', 'scale', 'pk', 'dom', 'nn', 'ord', 'desc'] as const;
-/**
- * 적용이 읽거나 바꾸는 칸 — 계획의 expect에 반드시 담는다(TP2402-04 · R01). 부모 키: 새 FK에 타입 · 길이 · 소수 · 도메인 · 정의(desc)를 복사
- * (목업 fkApply 898 — 정의가 키와 함께 간다), 사용할 속성: 타입 · 도메인 · 필수를 덮어씀.
- */
-const PARENT_NEED = ['name', 'phys', 'type', 'len', 'scale', 'pk', 'dom', 'desc'] as const;
-const USE_NEED = ['name', 'phys', 'type', 'len', 'scale', 'pk', 'dom', 'nn'] as const;
 type ExpectKey = (typeof EXPECT_KEYS)[number];
+/**
+ * 적용이 읽거나 바꾸는 칸 — 계획의 expect에 반드시 담고(TP2402-04 · R01), 적용 직전에는 **이 칸만** 비교한다(설계 §13.1 — 바꿀 필드의 이전 값,
+ * TP2402-S01). 그 밖의 칸(동료가 고친 설명 · 순번 등)은 미리보기 상태에 들어 있어도 비교하지 않고 보존한다.
+ * - 이름 · 물리명 · PK: 해소 판단의 근거(겹침 · 키 규칙) — 모든 행
+ * - 자료형 · 길이 · 소수 · 도메인: 부모 키에서 복사(auto · new) 또는 사용할 속성에 덮어씀(use)
+ * - 부모 키 설명(desc): auto · new 행만 — 정의가 키와 함께 간다(목업 fkApply 898). use 행은 기존 속성의 이름 · 정의를 그대로 둔다(887)
+ * - 사용할 속성 필수(nn): 행이 필수를 정하거나 PK 묶음에 넣을 때만 · 순번(ord): PK 묶음에 넣을 때만(pkOrd로 옮김)
+ */
+const BASE_NEED = ['name', 'phys', 'type', 'len', 'scale', 'pk', 'dom'] as const satisfies readonly ExpectKey[];
+const parentNeed = (row: FkPlanRow): ExpectKey[] => (row.choice === 'use' ? [...BASE_NEED] : [...BASE_NEED, 'desc']);
+const useNeed = (row: FkPlanRow): ExpectKey[] => [
+  ...BASE_NEED, ...(row.nn !== undefined || row.pk ? (['nn'] as const) : []), ...(row.pk ? (['ord'] as const) : []),
+];
 
 function liveAttrs(doc: Y.Doc, entity: string): Map<string, YMap> {
   const out = new Map<string, YMap>();
@@ -71,9 +78,9 @@ function cur(a: YMap, k: ExpectKey): string | number | boolean | null {
   if (k === 'name' || k === 'phys' || k === 'desc') return String(v ?? '');
   return (v ?? null) as string | number | null;
 }
-function differs(a: YMap, expect: AttrExpect | undefined): string[] {
+function differs(a: YMap, expect: AttrExpect | undefined, keys: readonly ExpectKey[]): string[] {
   if (!expect) return [];
-  return EXPECT_KEYS.filter((k) => expect[k] !== undefined && cur(a, k) !== expect[k]);
+  return keys.filter((k) => expect[k] !== undefined && cur(a, k) !== expect[k]);
 }
 const missing = (expect: AttrExpect | undefined, need: readonly ExpectKey[]) => need.filter((k) => !expect || expect[k] === undefined);
 
@@ -112,9 +119,10 @@ export function checkFkPlan(doc: Y.Doc, plan: FkPlan): PlanIssue[] {
     const pa = parentAttrs.get(row.parent.attr), pm = made.get(row.parent.attr);
     if (!pa && !(pm && pm.entity === rel.from)) add(i, 'gone', 'parent', `부모 키 ${row.parent.attr}가 ${rel.from}에 없습니다`);
     else if (pa) {
-      const need = missing(row.parent.expect, PARENT_NEED);
+      const keys = parentNeed(row);
+      const need = missing(row.parent.expect, keys);
       if (need.length) add(i, 'format', 'parent', `부모 키의 미리보기 상태가 없습니다(${need.join(' · ')})`);
-      const d = differs(pa, row.parent.expect); if (d.length) add(i, 'stale', 'parent', `부모 키가 그사이 바뀌었습니다(${d.join(' · ')})`);
+      const d = differs(pa, row.parent.expect, keys); if (d.length) add(i, 'stale', 'parent', `부모 키가 그사이 바뀌었습니다(${d.join(' · ')})`);
     }
     // 식별 관계(재귀 제외)만 자식 PK 묶음에 들어간다(목업 idr = k === 'id' && !self)
     const idr = rel.kind === 'id' && rel.from !== rel.to;
@@ -125,9 +133,10 @@ export function checkFkPlan(doc: Y.Doc, plan: FkPlan): PlanIssue[] {
       if (!u) { add(i, 'format', 'use', 'use 행에 사용할 속성이 없습니다'); return; }
       const x = childAttrs.get(u.attr);
       if (!x) { add(i, 'gone', 'use', `사용할 속성 ${u.attr}가 ${rel.to}에 없거나 지워졌습니다`); return; }
-      const need = missing(u.expect, row.pk ? [...USE_NEED, 'ord'] : USE_NEED);
+      const keys = useNeed(row);
+      const need = missing(u.expect, keys);
       if (need.length) add(i, 'format', 'use', `사용할 속성의 미리보기 상태가 없습니다(${need.join(' · ')})`);
-      const d = differs(x, u.expect);
+      const d = differs(x, u.expect, keys);
       if (d.length) add(i, 'stale', 'use', `사용할 속성이 그사이 바뀌었습니다(${d.join(' · ')})`);
       if (x.get('pk') === true) {
         if (!idr) add(i, 'key', 'use', `${rel.to}의 식별자(PK)입니다 — 비식별 관계의 FK로 쓸 수 없습니다`);
