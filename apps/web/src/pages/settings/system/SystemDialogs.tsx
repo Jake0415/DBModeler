@@ -5,7 +5,7 @@
  * - 서버 400 · 409 · 403도 화면 검사와 같은 문구(sysRules.sysFailure)
  * W1 밖(만들지 않음): 정보 창 아래 ‘시스템 정리’(사용 중지 · 삭제 · 다시 사용 · 되살리기 · 영구 삭제), 등록 성공 토스트의 ‘(지금 시스템) 시스템 홈’ 단추(토스트에 단추 칸이 없음).
  */
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 import type { System } from '@neodb/api-client';
 import { useApi } from '../../../context';
 import { Icon } from '../../../shell/icons';

@@ -2,7 +2,7 @@
  * 신청 제출(approvalsCreate — 목업 dictionary.html 686 ~ 710줄): 사유 검사 · 제목 · 본문 · 실패 해석.
  * 규칙 검사(같은 이름 · 금칙어 · 약어 겹침 · 분해 …)는 화면이 다시 만들지 않는다 — 서버 400 · 409 detail을 항목별로 보여 준다(D-036 · check.ts 포트).
  */
-import { APPR_REASON_MAX, APPR_REASON_MIN, DICT_KIND_NAME, type ApiError, type DictItemOp, type DictKind } from '@neodb/domain';
+import { APPR_REASON_MAX, APPR_REASON_MIN, DICT_KIND_NAME, type ApiError } from '@neodb/domain';
 import type { ApprovalCreate, DictRequestItem } from '@neodb/api-client';
 import { failureText } from '../../../session/failure';
 import { orderRows, type BasketRow } from './basket';

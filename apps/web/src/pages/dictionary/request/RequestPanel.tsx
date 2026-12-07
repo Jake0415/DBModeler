@@ -1,0 +1,775 @@
+/**
+ * 바구니 · 신청 패널(PN-12 — 목업 dictionary.html 104줄 ~ #pn-request): 새 항목 폼(단어 · 도메인 · 용어 · 엔터티 용어) · 변경 폼 ·
+ * 바구니 목록 · 신청 사유 · 결재선 · [n건 신청하기](approvalsCreate) · 초안. 코드 · 코드값 폼은 P3.
+ * - 바구니는 사용자별 브라우저 저장(basketStore) — 다른 화면 · 탭에서 담은 것도 모인다
+ * - 규칙 검사는 포트(check.ts — D-036). 제출 실패는 submitFailure로 항목별 표시
+ * - Idempotency-Key(F-318): 결과가 불명확한 재시도는 같은 키 · 같은 본문(바구니 ID가 본문에 있어 같은 바구니 = 같은 본문)
+ */
+import { useEffect, useId, useMemo, useRef, useState, type FocusEvent, type ReactNode } from 'react';
+import { useNavigate, useLocation } from 'react-router';
+import type { DictItemDetail } from '@neodb/api-client';
+import { DICT_KIND_NAME } from '@neodb/domain';
+import { useApi } from '../../../context';
+import { useIdempotency } from '../../../lib/idempotency';
+import { authRedirect } from '../../../session/authRedirect';
+import { safeReturnTo } from '../../../session/returnTo';
+import { Icon } from '../../../shell/icons';
+import { Reason } from '../../../shell/Reason';
+import { useToast } from '../../../shell/Toast';
+import { eulReul } from '../fail';
+import { addRows, basketBlock, EMPTY_BASKET, newRowKey, OP_LABEL, orderRows, removeRow, type Basket, type BasketRow } from './basket';
+import { useBasket } from './basketStore';
+import { chgFields, chgOf } from './change';
+import { DEFAULT_CHECK, type DictCheckPort } from './check';
+import { addDraft, readDrafts, removeDraft, writeDrafts, type Draft } from './drafts';
+import { domainName, domainRow, domGuess, DOMAIN_TYPES, entityRow, termRow, TERM_DOMAINS, wordRow, type FormResult } from './forms';
+import { checkReason, requestBody, submitFailure } from './submit';
+
+export type FormKind = 'word' | 'domain' | 'term' | 'entity-term';
+export const FORM_KINDS: ReadonlyArray<[FormKind, string]> = [
+  ['word', '단어'],
+  ['domain', '도메인'],
+  ['term', '용어'],
+  ['entity-term', '엔터티 용어'],
+];
+/** 주소 ?req=<종류> — screen-manifest(dictionary ?req=domain 등) */
+export const REQ_PARAM: Readonly<Record<string, FormKind>> = { word: 'word', domain: 'domain', term: 'term', entity: 'entity-term', 'entity-term': 'entity-term' };
+
+/** 패널을 여는 사람이 정하는 것 — 어떤 폼, 변경 대상, 복사해서 신규 값. nonce가 바뀌면 다시 적용 */
+export interface PanelOpen {
+  kind: FormKind;
+  chg?: DictItemDetail;
+  copy?: DictItemDetail;
+  /** 검색어로 용어 신청 시작(목업 req-q) */
+  name?: string;
+  nonce: number;
+}
+
+const selAll = (e: FocusEvent<HTMLInputElement | HTMLTextAreaElement>) => e.currentTarget.select();
+
+/** 흐린 버튼 — 지금만 못 함(R-17): aria-disabled + 이유(title · 낭독) */
+export function DimButton(props: { id?: string; className: string; reason: string | null; onClick: () => void; children: ReactNode; label?: string }) {
+  const rid = `${useId()}-why`;
+  const dim = !!props.reason;
+  return (
+    <>
+      <button
+        type="button"
+        id={props.id}
+        className={dim ? `${props.className} dim` : props.className}
+        aria-disabled={dim || undefined}
+        aria-describedby={dim ? rid : undefined}
+        aria-label={props.label}
+        title={props.reason ?? undefined}
+        onClick={dim ? undefined : props.onClick}
+      >
+        {props.children}
+      </button>
+      {dim ? <Reason id={rid} text={props.reason!} /> : null}
+    </>
+  );
+}
+
+const W0 = { name: '', abbr: '', eng: '', fmt: 'N', syn: '', forbid: '', desc: '' };
+const D0 = { group: '', cls: '', type: 'C', len: '3', scale: '', allow: '', sec: '없음', desc: '' };
+const T0 = { name: '', abbr: '', dom: '', desc: '' };
+const E0 = { name: '', abbr: '', desc: '' };
+
+export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () => void; check?: DictCheckPort }) {
+  const api = useApi();
+  const toast = useToast();
+  const nav = useNavigate();
+  const loc = useLocation();
+  const check = props.check ?? DEFAULT_CHECK;
+  const [b, save] = useBasket(props.uid);
+  const [kind, setKind] = useState<FormKind>(props.open.kind);
+  const [chg, setChg] = useState<DictItemDetail | null>(props.open.chg ?? null);
+  const [cv, setCv] = useState<Record<string, string>>({});
+  const [w, setW] = useState(W0);
+  const [dm, setDm] = useState(D0);
+  const [tm, setTm] = useState(T0);
+  const [en, setEn] = useState(E0);
+  const [err, setErr] = useState<{ field: string; text: string } | null>(null);
+  const [marks, setMarks] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState(false);
+  const [dirty, setDirty] = useState(false);
+  const [drOpen, setDrOpen] = useState(false);
+  const [drafts, setDrafts] = useState<Draft[]>(() => readDrafts(localStorage, props.uid));
+  const [whyErr, setWhyErr] = useState('');
+  const idem = useIdempotency();
+  const bodyRef = useRef<HTMLDivElement>(null);
+
+  // 여는 쪽이 바꾼 것(폼 종류 · 변경 대상 · 복사 값) 적용 — 복사는 이름 칸을 골라 둔다(DG-R05 · 목업 copyNew)
+  const { nonce } = props.open;
+  useEffect(() => {
+    const o = props.open;
+    setKind(o.kind);
+    setChg(o.chg ?? null);
+    setCv({});
+    setErr(null);
+    const c = o.copy;
+    if (c) {
+      if (o.kind === 'word') setW({ ...W0, name: c.name, abbr: c.abbr, eng: c.eng });
+      if (o.kind === 'term') setTm({ ...T0, name: c.name, abbr: c.abbr, dom: c.relations.domain?.name ?? domGuess(c.name), desc: c.description });
+      if (o.kind === 'entity-term') setEn({ ...E0, name: c.name, abbr: c.abbr, desc: c.description });
+      if (o.kind === 'domain' && c.domain) setDm({ ...D0, group: c.domain.group ?? '', cls: c.domain.domainClass ?? '', type: 'C', len: String(c.domain.length ?? ''), scale: c.domain.scale == null ? '' : String(c.domain.scale), allow: c.domain.allowed, desc: c.description });
+      toast(`‘${c.name}’ 값으로 새 신청을 시작합니다 — 이름을 바꾸고 [바구니에 담기]를 누르세요`, 'info');
+    } else if (o.name) setTm({ ...T0, name: o.name, dom: domGuess(o.name) });
+    setTimeout(() => {
+      const f = bodyRef.current?.querySelector<HTMLInputElement>('.rq-form:not([hidden]) input:not([readonly])');
+      if (f) {
+        f.focus();
+        if (c) f.select();
+      }
+    }, 0);
+  }, [nonce]);
+
+  // 이탈 방지(DX-15) — 폼에 쓰고 담지 않은 채 떠나면 브라우저가 묻는다
+  useEffect(() => {
+    if (!dirty) return;
+    const h = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', h);
+    return () => window.removeEventListener('beforeunload', h);
+  }, [dirty]);
+
+  const rows = useMemo(() => orderRows(b.items), [b.items]);
+  const put = (next: Basket) => {
+    save(next);
+    setMarks({});
+  };
+
+  const add = (r: FormResult, reset: () => void) => {
+    if ('error' in r) {
+      setErr({ field: r.field, text: r.error });
+      toast(r.error, 'danger');
+      document.getElementById(r.field)?.focus();
+      return;
+    }
+    const probs = check.check(r.row, b.items).filter((p) => p.lvl === 'block');
+    if (probs.length) {
+      setErr({ field: '', text: probs[0]!.msg });
+      toast(probs[0]!.msg, 'danger');
+      return;
+    }
+    const res = addRows({ ...b, id: b.id ?? newRowKey() }, [r.row]);
+    if (res.skipped) {
+      toast(`‘${r.row.name}’${r.row.name ? '은(는)' : ''} 이미 바구니에 있습니다`, 'info');
+      return;
+    }
+    put(res.basket);
+    setErr(null);
+    setDirty(false);
+    reset();
+    toast(`‘${r.row.name}’${eulReul(r.row.name)} 바구니에 담았습니다`, 'success');
+    setTimeout(() => bodyRef.current?.querySelector<HTMLInputElement>('.rq-form:not([hidden]) input:not([readonly])')?.focus(), 0);
+  };
+
+  const analysis = kind === 'term' && tm.name.trim() ? check.analyze(tm.name.trim(), 'term', b.items) : null;
+  const enAnalysis = kind === 'entity-term' && en.name.trim() ? check.analyze(en.name.trim(), 'entity-term', b.items) : null;
+  const inv = (id: string) => (err?.field === id ? true : undefined);
+
+  // 변경 폼
+  const fields = chg ? chgFields(chg) : [];
+  const changed = chg ? chgOf(fields, cv) : {};
+  const nChanged = Object.keys(changed).length;
+  const chgOk = () => {
+    if (!chg) return;
+    if (!nChanged) {
+      toast('바뀐 칸이 없습니다', 'info');
+      return;
+    }
+    const other = b.items.find((x) => x.id === chg.id && x.op !== 'change');
+    if (other) {
+      toast(`‘${chg.name}’은(는) 이미 바구니에 ${OP_LABEL[other.op]}(으)로 있습니다 — 먼저 빼세요`, 'info');
+      return;
+    }
+    const cur = b.items.find((x) => x.id === chg.id && x.op === 'change');
+    const items = cur ? b.items.map((x) => (x === cur ? { ...x, chg: changed } : x)) : [...b.items, { key: newRowKey(), kind: chg.kind, op: 'change' as const, id: chg.id, ver: chg.ver, name: chg.name, chg: changed }];
+    put({ ...b, id: b.id ?? newRowKey(), items });
+    toast(`‘${chg.name}’ 변경 — 칸 ${nChanged}개를 바구니에 반영했습니다`, 'success');
+    setChg(null);
+    setDirty(false);
+  };
+
+  // 바구니 줄 작업
+  const editRow = (r: BasketRow) => {
+    if (r.op !== 'add') return;
+    put(removeRow(b, r.key));
+    const k = r.kind as FormKind;
+    setKind(k);
+    setChg(null);
+    const v = r.vals ?? {};
+    if (k === 'word') setW({ name: r.name, abbr: r.abbr ?? '', eng: v.eng ?? '', fmt: v.fmt ?? 'N', syn: v.syn ?? '', forbid: v.forbid ?? '', desc: v.desc ?? '' });
+    if (k === 'term') setTm({ name: r.name, abbr: r.abbr ?? '', dom: r.dom ?? '', desc: v.desc ?? '' });
+    if (k === 'entity-term') setEn({ name: r.name, abbr: r.abbr ?? '', desc: v.desc ?? '' });
+    if (k === 'domain') setDm({ group: v.group ?? '', cls: v.cls ?? '', type: v.dataType ?? 'C', len: v.len ?? '', scale: v.scale ?? '', allow: v.allow ?? '', sec: v.sec || '없음', desc: v.desc ?? '' });
+    setDirty(true);
+    toast(`‘${r.name}’${eulReul(r.name)} 폼으로 불러왔습니다 — 고친 뒤 [바구니에 담기]`, 'info');
+  };
+  const setWhy = (key: string, why: string) => save({ ...b, items: b.items.map((x) => (x.key === key ? { ...x, why } : x)) });
+
+  // 신청
+  const block = basketBlock(rows) ?? checkReason(b.reason);
+  const submit = async () => {
+    if (busy) return;
+    if (block) {
+      toast(block, 'danger');
+      if (checkReason(b.reason)) {
+        setWhyErr(checkReason(b.reason)!);
+        document.getElementById('rq-why')?.focus();
+      }
+      return;
+    }
+    const bid = b.id ?? newRowKey();
+    if (!b.id) save({ ...b, id: bid });
+    const body = requestBody(rows, b.reason, b.dupWhy, bid);
+    setBusy(true);
+    const r = await api.call('approvalsCreate', { body, headers: { 'Idempotency-Key': idem.key(JSON.stringify(body)) } });
+    setBusy(false);
+    idem.settle(r);
+    if (r.ok) {
+      save({ ...EMPTY_BASKET });
+      setDirty(false);
+      void nav(`/approvals?new=1&doc=${encodeURIComponent(r.data.id)}`);
+      return;
+    }
+    const f = submitFailure(r.status, r.error, rows);
+    if (f.auth) {
+      const to = authRedirect(r.status, r.error, safeReturnTo(loc.pathname + loc.search));
+      void nav(to ? to.to : '/login', { replace: true, state: to?.state ?? null });
+      return;
+    }
+    setMarks(f.marks);
+    toast(f.text, 'danger');
+    if (f.field === 'why') {
+      setWhyErr(f.text);
+      document.getElementById('rq-why')?.focus();
+    }
+  };
+
+  // 초안(MD-18)
+  const drSave = () => {
+    if (!b.items.length) {
+      toast('바구니가 비어 있습니다', 'info');
+      return;
+    }
+    const L = addDraft(drafts, '', b, new Date(), newRowKey());
+    writeDrafts(localStorage, props.uid, L);
+    setDrafts(L);
+    save({ ...EMPTY_BASKET });
+    toast(`초안 ‘${L[0]!.name}’(으)로 보관했습니다 — 바구니를 비웠습니다`, 'success');
+  };
+  const drLoad = (d: Draft, merge: boolean) => {
+    const next = merge ? addRows(b, d.items).basket : { ...EMPTY_BASKET, items: d.items, reason: d.reason };
+    put(next);
+    setDrOpen(false);
+    toast(merge ? `초안 ‘${d.name}’을(를) 바구니에 합쳤습니다` : `초안 ‘${d.name}’을(를) 불러왔습니다`, 'success');
+  };
+  const drDel = (d: Draft) => {
+    const L = removeDraft(drafts, d.id);
+    writeDrafts(localStorage, props.uid, L);
+    setDrafts(L);
+  };
+
+  const showForm = (k: FormKind) => !chg && kind === k;
+  const dmName = domainName(dm);
+  const onForm = () => setDirty(true);
+
+  return (
+    <aside className="rpanel wide open" id="pn-request" aria-label="바구니 · 신청하기">
+      <div className="rp-head">
+        <div className="t">
+          <h2>바구니 · 신청하기</h2>
+          <button className="iconbtn close u-w-28 u-h-28" type="button" aria-label="바구니 닫기 — 담은 항목은 그대로" title="바구니 닫기 — 담은 항목은 그대로" onClick={props.onClose}>
+            <Icon name="x" size={16} />
+          </button>
+        </div>
+        <div className="u-mt-4 u-flex u-gap-8 u-ai-c">
+          <span className="caption muted" id="bk-saved">
+            {rows.length ? `자동 저장됨 · ${b.at ? new Date(b.at).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' }) : ''} · 다른 화면에서 담은 항목도 여기 모입니다` : '바구니가 비어 있습니다'}
+          </span>
+          <span className="grow" />
+          <button className="btn ghost sm" type="button" id="dr-save" onClick={drSave}>
+            초안으로 보관
+          </button>
+          <span className="u-rel">
+            <button className="btn ghost sm" type="button" id="dr-open" aria-haspopup="true" aria-expanded={drOpen} onClick={() => setDrOpen((x) => !x)}>
+              초안 <span className="num" id="dr-n">{drafts.length || ''}</span>
+            </button>
+            <div className={drOpen ? 'menu open' : 'menu'} id="dr-menu" role="menu" hidden={!drOpen}>
+              {drafts.map((d) => (
+                <div className="mi u-col u-ai-c" role="menuitem" key={d.id}>
+                  <div className="u-w-full">
+                    <b>{d.name}</b>
+                    <div className="caption muted">
+                      {d.items.length}건 · {d.at.slice(0, 16).replace('T', ' ')}
+                    </div>
+                  </div>
+                  <div className="flex u-w-full u-gap-4 u-mb-8">
+                    <button className="btn sm" type="button" onClick={() => drLoad(d, false)}>
+                      불러오기
+                    </button>
+                    <button className="btn sm" type="button" onClick={() => drLoad(d, true)}>
+                      바구니에 합치기
+                    </button>
+                    <span className="grow" />
+                    <button className="btn sm ghost" type="button" aria-label={`${d.name} 지우기`} onClick={() => drDel(d)}>
+                      지우기
+                    </button>
+                  </div>
+                </div>
+              ))}
+              <div className="caption muted u-p-8">{drafts.length ? '이 브라우저에 계정별로 저장됩니다' : '보관한 초안이 없습니다'}</div>
+            </div>
+          </span>
+        </div>
+        <div className="u-mt-8 u-flex u-gap-8 rq-kinds" role="group" aria-label="새 항목 종류">
+          {FORM_KINDS.map(([k, l]) => (
+            <button
+              key={k}
+              type="button"
+              className={!chg && kind === k ? 'chip on' : 'chip'}
+              aria-pressed={!chg && kind === k}
+              data-rq={k === 'entity-term' ? 'entity' : k}
+              onClick={() => {
+                setKind(k);
+                setChg(null);
+                setErr(null);
+              }}
+            >
+              {l}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div className="rp-body" ref={bodyRef}>
+        {chg ? (
+          <div className="rq-form" data-rq="chg">
+            <div id="chg-body">
+              <div className="banner info u-mb-12">
+                <Icon name="info" size={14} />
+                <div className="grow">
+                  <b>{chg.name}</b>{' '}
+                  <span className="caption muted">
+                    {DICT_KIND_NAME[chg.kind]} · {chg.id} · V{chg.ver}
+                  </span>
+                  <div className="caption">바꾸고 싶은 칸만 고치세요 — 바뀐 칸만 신청에 담깁니다.</div>
+                </div>
+              </div>
+              {fields.map((f, i) => {
+                const v = cv[f.l] ?? f.cur;
+                const mod = !!changed[f.l];
+                const on = (val: string) => {
+                  setCv((x) => ({ ...x, [f.l]: val }));
+                  setDirty(true);
+                };
+                return (
+                  <div className={mod ? 'chgrow mod' : 'chgrow'} data-l={f.l} key={f.l}>
+                    <label htmlFor={`cf-${i}`} className="caption">
+                      {f.l}
+                    </label>
+                    {f.ui === 'area' ? (
+                      <textarea className="input" id={`cf-${i}`} rows={2} value={v} onFocus={selAll} onChange={(e) => on(e.target.value)} />
+                    ) : f.ui === 'yn' ? (
+                      <select className="input" id={`cf-${i}`} value={v} onChange={(e) => on(e.target.value)}>
+                        <option value="N">아니오</option>
+                        <option value="Y">예</option>
+                      </select>
+                    ) : (
+                      <input className={/영문약어명|도메인명/.test(f.l) ? 'input mono' : 'input'} id={`cf-${i}`} value={v} onFocus={selAll} onChange={(e) => on(e.target.value)} />
+                    )}
+                    <div className="cur">지금: {f.cur || '(빈 값)'}</div>
+                  </div>
+                );
+              })}
+              <div className="flex">
+                <button className="btn ghost sm" type="button" id="cf-cancel" onClick={() => (setChg(null), setDirty(false))}>
+                  닫기
+                </button>
+                <span className="grow" />
+                <span className="caption muted" id="cf-n">
+                  {nChanged ? `바뀐 칸 ${nChanged}개` : '바뀐 칸 없음'}
+                </span>
+                <button className="btn" type="button" id="cf-ok" onClick={chgOk}>
+                  바구니에 반영
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : null}
+        <div className="rq-form" data-rq="entity" hidden={!showForm('entity-term')} onInput={onForm}>
+          <div className="field">
+            <label htmlFor="en-name">엔터티명 *</label>
+            <input className="input" id="en-name" aria-invalid={inv('en-name')} value={en.name} onFocus={selAll} onChange={(e) => setEn({ ...en, name: e.target.value })} />
+            <span className="help">마지막 단어가 엔터티 분류어(기본 · 내역 · 이력 · 관계)이면 물리명 접미가 정해집니다 — 예: 산출물기본 → DLVRBL_M</span>
+          </div>
+          <div className="card u-bg2 u-mb-12">
+            <div className="caption muted">분석 결과</div>
+            <div id="en-res" className="u-mt-4">
+              {enAnalysis ? enAnalysis.parts.map((p) => p.w).join(' + ') : '—'}
+            </div>
+          </div>
+          <div className="field">
+            <label htmlFor="en-abbr">영문약어명 *</label>
+            <input className="input mono" id="en-abbr" aria-invalid={inv('en-abbr')} value={enAnalysis?.abbr ?? en.abbr} readOnly={!!enAnalysis} onFocus={selAll} onChange={(e) => setEn({ ...en, abbr: e.target.value })} />
+            {!check.ready ? <span className="help">자동 분석 준비 중 — 영문약어명을 직접 쓰세요(신청 때 서버가 검사합니다)</span> : null}
+          </div>
+          <div className="field">
+            <label htmlFor="en-desc">설명</label>
+            <textarea className="input" id="en-desc" rows={2} value={en.desc} onChange={(e) => setEn({ ...en, desc: e.target.value })} />
+          </div>
+          <div className="flex">
+            <span className="grow" />
+            <button className="btn" type="button" id="add-entity" onClick={() => add(entityRow({ ...en, abbr: enAnalysis?.abbr ?? en.abbr, ...(enAnalysis ? { parts: enAnalysis.parts.map((p) => p.w) } : {}) }), () => setEn(E0))}>
+              바구니에 담기
+            </button>
+          </div>
+        </div>
+        <div className="rq-form" data-rq="domain" hidden={!showForm('domain')} onInput={onForm}>
+          <div className="field-row">
+            <div className="field">
+              <label htmlFor="dm-grp">도메인 그룹 *</label>
+              <input className="input" id="dm-grp" aria-invalid={inv('dm-grp')} value={dm.group} onFocus={selAll} onChange={(e) => setDm({ ...dm, group: e.target.value })} />
+            </div>
+            <div className="field">
+              <label htmlFor="dm-fw">
+                도메인분류 * <span className="faint">도메인 이름의 앞부분 · 연결 형식단어</span>
+              </label>
+              <input className="input" id="dm-fw" aria-invalid={inv('dm-fw')} value={dm.cls} onFocus={selAll} onChange={(e) => setDm({ ...dm, cls: e.target.value })} />
+            </div>
+          </div>
+          <div className="field-row">
+            <div className="field">
+              <label htmlFor="dm-type">논리 타입 *</label>
+              <select className="input" id="dm-type" value={dm.type} onChange={(e) => setDm({ ...dm, type: e.target.value })}>
+                {DOMAIN_TYPES.map((t) => (
+                  <option key={t.ab} value={t.ab}>
+                    {t.ab} · {t.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="field">
+              <label htmlFor="dm-len">길이 *</label>
+              <input className="input mono" id="dm-len" aria-invalid={inv('dm-len')} value={dm.len} onFocus={selAll} onChange={(e) => setDm({ ...dm, len: e.target.value })} />
+            </div>
+            <div className="field">
+              <label htmlFor="dm-sc">
+                소수점 <span className="faint">정밀도 타입만</span>
+              </label>
+              <input className="input mono" id="dm-sc" placeholder="—" value={dm.scale} onFocus={selAll} onChange={(e) => setDm({ ...dm, scale: e.target.value })} />
+            </div>
+          </div>
+          <div className="card u-bg2 u-mb-12">
+            <div className="caption muted">자동 생성 · 형식단어 + 축약명 + 길이</div>
+            <div className="flex">
+              <b className="mono" id="dm-name" style={{ fontSize: 15 }}>
+                {dmName}
+              </b>
+            </div>
+          </div>
+          <div className="field-row">
+            <div className="field">
+              <label htmlFor="dm-allow">허용 값 범위 · 포맷</label>
+              <input className="input mono" id="dm-allow" value={dm.allow} onFocus={selAll} onChange={(e) => setDm({ ...dm, allow: e.target.value })} />
+            </div>
+            <div className="field">
+              <label htmlFor="dm-sec">보안 속성</label>
+              <select className="input" id="dm-sec" value={dm.sec} onChange={(e) => setDm({ ...dm, sec: e.target.value })}>
+                {['없음', '개인정보', '개인정보 · 암호화(양방향)', '개인정보 · 암호화(단방향)'].map((o) => (
+                  <option key={o}>{o}</option>
+                ))}
+              </select>
+              <span className="help">이 도메인을 쓰는 속성이 상속합니다</span>
+            </div>
+          </div>
+          <div className="field">
+            <label htmlFor="dm-desc">설명</label>
+            <textarea className="input" id="dm-desc" rows={2} value={dm.desc} onChange={(e) => setDm({ ...dm, desc: e.target.value })} />
+          </div>
+          <div className="caption u-danger u-mb-8" id="dm-err">
+            {err && err.field.startsWith('dm-') ? err.text : ''}
+          </div>
+          <div className="flex">
+            <span className="grow" />
+            <button className="btn" type="button" id="add-domain" onClick={() => add(domainRow(dm), () => setDm(D0))}>
+              바구니에 담기
+            </button>
+          </div>
+        </div>
+        <div className="rq-form" data-rq="word" hidden={!showForm('word')} onInput={onForm}>
+          <div className="field-row">
+            <div className="field">
+              <label htmlFor="wd-name">단어명 *</label>
+              <input className="input" id="wd-name" aria-invalid={inv('wd-name')} value={w.name} onFocus={selAll} onChange={(e) => setW({ ...w, name: e.target.value })} />
+            </div>
+            <div className="field">
+              <label htmlFor="wd-abbr">영문약어명 *</label>
+              <input className="input mono" id="wd-abbr" aria-invalid={inv('wd-abbr')} value={w.abbr} onFocus={selAll} onChange={(e) => setW({ ...w, abbr: e.target.value })} />
+            </div>
+          </div>
+          <div className="field-row">
+            <div className="field">
+              <label htmlFor="wd-eng">영문명</label>
+              <input className="input" id="wd-eng" value={w.eng} onFocus={selAll} onChange={(e) => setW({ ...w, eng: e.target.value })} />
+            </div>
+            <div className="field">
+              <label htmlFor="wd-fmt">형식단어</label>
+              <select className="input" id="wd-fmt" value={w.fmt} onChange={(e) => setW({ ...w, fmt: e.target.value })}>
+                <option value="N">아니오</option>
+                <option value="Y">예 — 용어의 끝에 오는 분류어</option>
+              </select>
+            </div>
+          </div>
+          <div className="field-row">
+            <div className="field">
+              <label htmlFor="wd-syn">
+                이음동의어 <span className="faint">쉼표로 구분 · 검색하면 이 단어로 안내</span>
+              </label>
+              <input className="input" id="wd-syn" value={w.syn} onChange={(e) => setW({ ...w, syn: e.target.value })} />
+            </div>
+            <div className="field">
+              <label htmlFor="wd-forbid">
+                금칙어 <span className="faint">쓰면 안 되는 표기</span>
+              </label>
+              <input className="input" id="wd-forbid" value={w.forbid} onChange={(e) => setW({ ...w, forbid: e.target.value })} />
+            </div>
+          </div>
+          <div className="field">
+            <label htmlFor="wd-desc">설명</label>
+            <input className="input" id="wd-desc" value={w.desc} onChange={(e) => setW({ ...w, desc: e.target.value })} />
+          </div>
+          <div className="caption u-danger u-mb-8" id="wd-err">
+            {err && err.field.startsWith('wd-') ? err.text : ''}
+          </div>
+          <div className="flex u-mt-8">
+            <span className="grow" />
+            <button className="btn" type="button" id="add-word" onClick={() => add(wordRow(w), () => setW(W0))}>
+              바구니에 담기
+            </button>
+          </div>
+        </div>
+        <div className="rq-form" data-rq="term" hidden={!showForm('term')} onInput={onForm}>
+          <div className="field">
+            <label htmlFor="tm-name">용어명 *</label>
+            <input
+              className="input"
+              id="tm-name"
+              placeholder="예: 산출물제출일자"
+              aria-invalid={inv('tm-name')}
+              value={tm.name}
+              onFocus={selAll}
+              onChange={(e) => setTm({ ...tm, name: e.target.value, dom: tm.dom && tm.dom !== domGuess(tm.name) ? tm.dom : domGuess(e.target.value) })}
+            />
+            <span className="help">입력을 멈추면 자동으로 분석합니다</span>
+          </div>
+          <div className="section-t">
+            분석 결과 <span className="badge" id="tm-n">{analysis ? (analysis.ok ? '후보 1' : '확인 필요') : '—'}</span>
+          </div>
+          <div id="tm-cands">{analysis ? <div className="cand on">{analysis.parts.map((p) => (p.unknown ? `${p.w}?` : p.w)).join(' + ')}</div> : null}</div>
+          <div className="field-row u-mt-12">
+            <div className="field">
+              <label htmlFor="tm-abbr">용어 영문약어명 *</label>
+              <input className="input mono" id="tm-abbr" aria-invalid={inv('tm-abbr')} value={analysis?.ok ? analysis.abbr : tm.abbr} readOnly={!!analysis?.ok} onFocus={selAll} onChange={(e) => setTm({ ...tm, abbr: e.target.value })} />
+              <span className="help" id="tm-abbr-h">
+                {check.ready ? '구성 단어 약어를 _로 결합' : '자동 분석 준비 중 — 영문약어명을 직접 쓰세요(신청 때 서버가 검사합니다)'}
+              </span>
+            </div>
+            <div className="field">
+              <label htmlFor="tm-dom">
+                도메인 * <span className="faint">마지막 형식단어 기준 추천</span>
+              </label>
+              <select className="input mono" id="tm-dom" aria-invalid={inv('tm-dom')} value={tm.dom} onChange={(e) => setTm({ ...tm, dom: e.target.value })}>
+                <option value="">(고르세요)</option>
+                {[...TERM_DOMAINS, ...(tm.dom && !(TERM_DOMAINS as readonly string[]).includes(tm.dom) ? [tm.dom] : [])].map((d) => (
+                  <option key={d}>{d}</option>
+                ))}
+              </select>
+            </div>
+          </div>
+          <div className="field">
+            <label htmlFor="tm-desc">설명</label>
+            <textarea className="input" id="tm-desc" rows={2} placeholder="예: 산출물을 발주처에 제출한 날짜" value={tm.desc} onChange={(e) => setTm({ ...tm, desc: e.target.value })} />
+          </div>
+          <div className="flex">
+            <span className="grow" />
+            <button
+              className="btn"
+              type="button"
+              id="add-term"
+              onClick={() =>
+                add(
+                  termRow({
+                    ...tm,
+                    abbr: analysis?.ok ? analysis.abbr : tm.abbr,
+                    ...(analysis ? { parts: analysis.parts.map((p) => p.w), from: `분해: ${analysis.parts.map((p) => p.w).join(' + ')}` } : {}),
+                  }),
+                  () => setTm(T0),
+                )
+              }
+            >
+              바구니에 담기
+            </button>
+          </div>
+        </div>
+        <div className="hr" />
+        <div className="caption muted u-mt-8">
+          여러 건을 한 번에 쓰려면{' '}
+          <a
+            href="/dict-grid"
+            onClick={(e) => {
+              e.preventDefault();
+              void nav('/dict-grid');
+            }}
+          >
+            직접 등록
+          </a>{' '}
+          — 표에서 쓰고 정상 행만 이 바구니로 보냅니다.
+        </div>
+        <div className="section-t">
+          바구니 <span className="badge" id="q-n">{rows.length}</span> <span className="caption muted">자동 저장 · 신청하면 이 목록 그대로 결재 문서가 됩니다 · 단어 → 도메인 → 용어 순으로 정렬</span>
+        </div>
+        <table className="tbl qtbl">
+          <thead>
+            <tr>
+              <th>항목</th>
+              <th className="qst">상태</th>
+              <th className="qact">
+                <span className="sr-only">작업</span>
+              </th>
+            </tr>
+          </thead>
+          <tbody id="q-body">
+            {rows.length ? (
+              rows.map((r) => <QueueRow key={r.key} r={r} mark={marks[r.key]} onDel={() => put(removeRow(b, r.key))} onEdit={() => editRow(r)} onWhy={(v) => setWhy(r.key, v)} />)
+            ) : (
+              <tr className="er">
+                <td colSpan={3} className="caption muted u-tc u-p-16">
+                  위에서 입력하고 [바구니에 담기]를 누르거나, 목록에서 항목을 골라 담으세요
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+        <div className="field u-mt-12">
+          <label htmlFor="rq-why">
+            신청 사유 * <span className="faint">1~1,000자</span>
+          </label>
+          <textarea
+            className="input"
+            id="rq-why"
+            rows={2}
+            placeholder="예: 요구사항관리 산출물 제출 관리 기능 추가"
+            aria-invalid={whyErr ? true : undefined}
+            aria-describedby={whyErr ? 'rq-why-err' : undefined}
+            value={b.reason}
+            onChange={(e) => {
+              save({ ...b, reason: e.target.value });
+              setWhyErr('');
+            }}
+          />
+          {whyErr ? (
+            <span className="help u-danger" id="rq-why-err">
+              {whyErr}
+            </span>
+          ) : null}
+        </div>
+        <div className="section-t">결재선</div>
+        <div className="approval-line">
+          <div className="al-step">
+            <span className="pt" />
+            <div>
+              <b>DA 승인</b> <span className="caption faint">필수 · 템플릿</span>
+              <div className="caption muted" id="da-cnt">
+                처리할 DA는 신청 뒤 결재함에서 확인합니다
+              </div>
+            </div>
+          </div>
+          <div className="al-step" id="rq-final">
+            <span className="pt" />
+            <div>
+              <b>최종 승인 (기관 담당자)</b> <span className="caption faint">기관 설정 사용 중</span>
+              <div className="caption muted" id="ow-cnt">
+                기관 결재 정책대로 — 신청 뒤 결재함에서 확인합니다
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div className="rp-foot">
+        <span className="grow" />
+        <button className="btn" type="button" onClick={props.onClose}>
+          취소
+        </button>
+        <DimButton id="rq-go" className="btn primary" reason={busy ? '신청하는 중입니다' : block} onClick={() => void submit()}>
+          {rows.length ? `${rows.length}건 신청하기` : '신청하기'}
+        </DimButton>
+      </div>
+    </aside>
+  );
+}
+
+function QueueRow({ r, mark, onDel, onEdit, onWhy }: { r: BasketRow; mark?: string; onDel: () => void; onEdit: () => void; onWhy: (v: string) => void }) {
+  const tag = `${OP_LABEL[r.op]} · ${DICT_KIND_NAME[r.kind]}`;
+  const ks = Object.keys(r.chg ?? {});
+  let sub: ReactNode;
+  let st: ReactNode;
+  if (r.op === 'retire' || r.op === 'delete') {
+    sub = <input className="input u-mt-4" data-why={r.key} aria-label={`${r.name} ${OP_LABEL[r.op]} 사유`} placeholder={`${OP_LABEL[r.op]} 사유 *`} value={r.why ?? ''} onChange={(e) => onWhy(e.target.value)} />;
+    st = <span className="caption muted">사유 필수</span>;
+  } else if (r.op === 'change') {
+    sub = ks.length ? (
+      ks.map((k) => (
+        <div className="caption" key={k}>
+          <b>{k}</b> <span className="old-v">{r.chg![k]![0] || '(빈 값)'}</span> → {r.chg![k]![1] || '(빈 값)'}
+        </div>
+      ))
+    ) : (
+      <span className="caption u-warning">바꾼 칸이 없습니다 — [고치기]</span>
+    );
+    st = ks.length ? <span className="badge b-success">칸 {ks.length}</span> : <span className="badge b-warning">확인</span>;
+  } else {
+    sub = (
+      <>
+        <div className="caption">
+          <span className="mono">{r.abbr ?? ''}</span>
+          {r.dom ? (
+            <>
+              {' '}
+              · <span className="mono">{r.dom}</span>
+            </>
+          ) : null}
+        </div>
+        {r.dep?.length ? <div className="caption muted">함께 올린 {r.dep.join(' · ')} 다음에 판정</div> : null}
+        {r.from ? <div className="caption faint">{r.from}</div> : null}
+      </>
+    );
+    st = <span className="caption muted">통과</span>;
+  }
+  return (
+    <tr data-key={r.key} className={mark ? 'sel' : undefined}>
+      <td className="qitem">
+        <div className="qline">
+          <span className="badge">{tag}</span>
+          <b>{r.name}</b>
+        </div>
+        {sub}
+        {mark ? <div className="caption u-danger">{mark}</div> : null}
+      </td>
+      <td className="qst">{mark ? <span className="badge b-danger">{mark === '다른 신청이 진행 중' ? '진행 중' : '확인'}</span> : st}</td>
+      <td className="qact">
+        {r.op === 'add' ? (
+          <button className="iconbtn sm" type="button" data-edit={r.key} aria-label={`${r.name} 폼으로 불러와 고치기`} title="폼으로 불러와 고치기" onClick={onEdit}>
+            <Icon name="edit" size={14} />
+          </button>
+        ) : null}
+        <button className="iconbtn sm" type="button" data-del={r.key} aria-label={`${r.name} 바구니에서 빼기`} title="바구니에서 빼기" onClick={onDel}>
+          <Icon name="x" size={14} />
+        </button>
+      </td>
+    </tr>
+  );
+}

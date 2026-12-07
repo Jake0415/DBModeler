@@ -1,0 +1,54 @@
+/**
+ * 변경 폼(MD-15 · DX-01 — 목업 openChg 533줄) — 항목의 고칠 수 있는 칸과 지금 값. 바뀐 칸만 신청에 담긴다.
+ * 칸 이름은 목업 EDIT_FIELDS(app.js 1100줄). 상세 응답에 없는 칸(적용 범위 · 물리 타입 · 보안 속성 상세)은 계약이 생기면.
+ */
+import type { DictItemDetail, DictSearchItem } from '@neodb/api-client';
+import type { DictKind } from '@neodb/domain';
+import { newRowKey, type BasketRow, type FieldChange } from './basket';
+
+export interface ChgField {
+  l: string;
+  cur: string;
+  /** 여러 줄 입력 · 고르기 */
+  ui?: 'area' | 'yn';
+}
+
+const names: Readonly<Record<DictKind, string>> = { word: '단어명', term: '용어명', 'entity-term': '엔터티명', domain: '도메인명', code: '코드명' };
+
+export function chgFields(d: DictItemDetail): ChgField[] {
+  const nm: ChgField = { l: names[d.kind], cur: d.name };
+  const desc: ChgField = { l: '설명', cur: d.description, ui: 'area' };
+  const eng: ChgField = { l: '영문명', cur: d.eng };
+  const abbr: ChgField = { l: '영문약어명', cur: d.abbr };
+  if (d.kind === 'word')
+    return [nm, abbr, eng, { l: '형식단어', cur: d.word?.isFormat ? 'Y' : 'N', ui: 'yn' }, desc, { l: '이음동의어', cur: d.synonyms.join(', ') }, { l: '금칙어', cur: d.forbidden.join(', ') }];
+  if (d.kind === 'term') return [nm, abbr, { l: '도메인', cur: d.relations.domain?.name ?? '' }, eng, desc];
+  if (d.kind === 'entity-term') return [nm, abbr, eng, desc];
+  if (d.kind === 'domain') return [nm, { l: '허용 값', cur: d.domain?.allowed ?? '' }, { l: '도메인그룹', cur: d.domain?.group ?? '' }, desc];
+  return [nm, eng, desc];
+}
+
+/** 바뀐 칸만 — 값은 앞뒤 공백 제외로 비교 */
+export function chgOf(fields: readonly ChgField[], values: Readonly<Record<string, string>>): Record<string, FieldChange> {
+  const out: Record<string, FieldChange> = {};
+  for (const f of fields) {
+    const v = (values[f.l] ?? f.cur).trim();
+    if (v !== f.cur.trim()) out[f.l] = [f.cur, v];
+  }
+  return out;
+}
+
+/** 대상 항목 → 바구니 행(변경 · 사용 중지 · 삭제) */
+export function opRow(d: Pick<DictSearchItem, 'id' | 'kind' | 'name' | 'ver'>, op: 'change' | 'retire' | 'delete', chg?: Record<string, FieldChange>): BasketRow {
+  const r: BasketRow = { key: newRowKey(), kind: d.kind, op, id: d.id, ver: d.ver, name: d.name };
+  if (op === 'change') r.chg = chg ?? {};
+  else r.why = '';
+  return r;
+}
+
+/** 같은 값 일괄 변경에서 고를 수 있는 칸 — 검색 결과 줄에 지금 값이 있는 칸만(설명 · 영문약어명) */
+export function sameFields(L: ReadonlyArray<Pick<DictSearchItem, 'kind'>>): string[] {
+  if (!L.length) return [];
+  return L.every((x) => x.kind !== 'domain') ? ['설명', '영문약어명'] : ['설명'];
+}
+export const sameCur = (x: Pick<DictSearchItem, 'description' | 'abbr'>, f: string) => (f === '영문약어명' ? x.abbr : x.description);

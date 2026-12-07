@@ -27,6 +27,12 @@ import { DEFAULT_COND, FIRST_PAGE, condCount, nextParam, type PageParam, condPar
 import { codeValueRows, kvRows, relationRows, relationTotal } from './detail';
 import { ListError, eulReul, failText, retryNextPage } from './fail';
 import { addSaved, loadSaved, removeSaved, savedLink, storeSaved, type Saved } from './saved';
+import { addRows, newRowKey, type Basket } from './request/basket';
+import { useBasket } from './request/basketStore';
+import { opRow, sameFields } from './request/change';
+import { DimButton, REQ_PARAM, RequestPanel, type FormKind, type PanelOpen } from './request/RequestPanel';
+import { SameDialog } from './request/SameDialog';
+import { isBareSel, pendingDoc, useResolveSel } from './request/sel';
 
 /** 경로 가드 403의 need · what — dict.view는 역할 *(모든 역할) */
 export const DICT_NEED = '모든 역할';
@@ -46,6 +52,18 @@ const COLS = 8;
 const ST = { active: { t: '유효', c: 'badge b-success' }, retired: { t: '사용 중지', c: 'badge' } } as const;
 
 let opened = 0;
+/** 결과 체크 칸 — 기관 항목만(목업 pickable 276줄). 진행 중 신청은 검색 줄에 없어 상세 · 서버 409로 막는다 */
+const pickable = (it: DictSearchItem) => it.src === 'org';
+const pickWhy = (it: DictSearchItem) => (it.src === 'common' ? '공통 표준은 신청할 수 없습니다' : '고를 수 없는 상태');
+const formKind = (k: DictKind): FormKind => (k === 'code' ? 'term' : k);
+const gridHref = (L: ReadonlyArray<{ kind: DictKind; id: string }>) => `/dict-grid?mode=edit&ids=${L.map((d) => encodeURIComponent(d.id)).join(',')}`;
+/** 주소 → 패널: ?req=<종류>(screen-manifest) · ?basket=1(상단 바 바구니) */
+function reqOf(search: string, nonce: number): PanelOpen | null {
+  const p = new URLSearchParams(search);
+  const r = p.get('req');
+  if (r && REQ_PARAM[r]) return { kind: REQ_PARAM[r], nonce };
+  return p.get('basket') === '1' ? { kind: 'term', nonce } : null;
+}
 const selOf = (it: { kind: DictKind; id: string }) => `${it.kind}/${it.id}`;
 function parseSel(sel: string): { kind: DictKind; id: string } | null {
   const i = sel.indexOf('/');
@@ -114,6 +132,23 @@ export function DictionaryPage() {
   const focusAfter = useRef(false);
   const sentinel = useRef<HTMLTableRowElement>(null);
   const canRequest = canNow(me, 'dict.request', today);
+  const [basket, saveBasket] = useBasket(me.id);
+  const [rq, setRq] = useState<PanelOpen | null>(() => (canRequest ? reqOf(loc.search, 1) : null));
+  const [picked, setPicked] = useState<ReadonlySet<string>>(() => new Set());
+  const [same, setSame] = useState(false);
+  const { resolved } = useResolveSel(sel);
+  // F-308: ?sel={ID} 단독 — 종류를 찾으면 ‘{종류}/{id}’로 바꿔 연다. 못 찾거나 꼴이 틀리면 ‘찾을 수 없거나 볼 권한이 없습니다’(BH-dictionary-060)
+  useEffect(() => {
+    if (resolved) setSel(resolved);
+  }, [resolved]);
+  // ?req=<종류> · ?basket=1(상단 바 바구니) — 같은 화면에서 주소가 바뀌어도 패널을 연다
+  const reqSeen = useRef(loc.search);
+  useEffect(() => {
+    if (loc.search === reqSeen.current) return;
+    reqSeen.current = loc.search;
+    const r = canRequest ? reqOf(loc.search, Date.now()) : null;
+    if (r) setRq(r);
+  }, [loc.search, canRequest]);
 
   // L-2: 입력 뒤 150ms에 거른다 — 사람이 바꾼 검색은 선택 항목을 푼다(목업 input 처리)
   useEffect(() => {
@@ -306,6 +341,80 @@ export function DictionaryPage() {
     change({ src: s === 'common' ? 'org' : 'common' });
   };
   const open = (it: { kind: DictKind; id: string }) => setSel(selOf(it));
+
+  // 바구니 · 신청(PN-12 · MD-13 · MD-16)
+  const cols = COLS + (canRequest ? 1 : 0);
+  const openReq = (kind: FormKind = 'term') => setRq({ kind, nonce: Date.now() });
+  const closeReq = () => {
+    setRq(null);
+    const p = new URLSearchParams(loc.search);
+    if (p.has('req') || p.has('basket')) {
+      p.delete('req');
+      p.delete('basket');
+      const next = p.toString() ? `?${p.toString()}` : '';
+      reqSeen.current = next;
+      void nav({ pathname: loc.pathname, search: next, hash: loc.hash }, { replace: true });
+    }
+    document.getElementById('b-req')?.focus();
+  };
+  const drawnPickable = rows.filter(pickable).map(selOf);
+  const allPicked = drawnPickable.length > 0 && drawnPickable.every((k) => picked.has(k));
+  const somePicked = drawnPickable.some((k) => picked.has(k));
+  const pickedItems = rows.filter((it) => picked.has(selOf(it)));
+  const hiddenPicked = picked.size - pickedItems.length;
+  const togglePick = (k: string, on: boolean) =>
+    setPicked((x) => {
+      const n = new Set(x);
+      if (on) n.add(k);
+      else n.delete(k);
+      return n;
+    });
+  const pickAll = (on: boolean) =>
+    setPicked((x) => {
+      const n = new Set(x);
+      for (const k of drawnPickable) if (on) n.add(k);
+      else n.delete(k);
+      return n;
+    });
+  /** 사용 중지 · 삭제 담기(목업 basketAct) — 기관 항목만, 같은 항목은 건너뜀 */
+  const basketAct = (items: ReadonlyArray<Pick<DictSearchItem, 'id' | 'kind' | 'name' | 'ver' | 'src'>>, op: 'retire' | 'delete', bulk: boolean) => {
+    const ok = items.filter((x) => x.src === 'org');
+    const res = addRows({ ...basket, id: basket.id ?? newRowKey() }, ok.map((d) => opRow(d, op)));
+    saveBasket(res.basket);
+    if (bulk) setPicked(new Set());
+    openReq();
+    const label = op === 'retire' ? '사용 중지' : '삭제';
+    toast(`${label} ${res.added}건을 바구니에 담았습니다${res.skipped ? ` · 이미 담긴 ${res.skipped}건 제외` : ''}${items.length - ok.length ? ` · 담을 수 없는 ${items.length - ok.length}건 제외(사용 중 · 공통 · 진행 중)` : ''} — 사유를 적으세요`, 'info');
+  };
+  /** [변경 담기] — 하나면 변경 폼, 여럿이면 직접 등록 표(값이 서로 다르므로) */
+  const bulkChg = async () => {
+    const L = pickedItems;
+    if (L.length > 1) return void nav(gridHref(L));
+    const it = L[0];
+    if (!it) return;
+    const r = await api.call('dictionaryGetItem', { path: { kind: it.kind, id: it.id } });
+    if (!r.ok) return toast(failText(new ListError(r.status, r.error)), 'danger');
+    setPicked(new Set());
+    setRq({ kind: formKind(it.kind), chg: r.data, nonce: Date.now() });
+  };
+  const applySame = (f: string, list: Array<{ it: DictSearchItem; cur: string; next: string }>) => {
+    let n = 0;
+    let skip = 0;
+    let b: Basket = { ...basket, id: basket.id ?? newRowKey() };
+    for (const { it, cur, next } of list) {
+      if (b.items.some((x) => x.id === it.id && x.op !== 'change')) {
+        skip++;
+        continue;
+      }
+      b = addRows(b, [opRow(it, 'change', { [f]: [cur, next] })]).basket;
+      n++;
+    }
+    saveBasket(b);
+    setSame(false);
+    setPicked(new Set());
+    openReq();
+    toast(`${f}${eulReul(f)} ${n}건 바꾸는 변경을 바구니에 담았습니다${skip ? ` · 사용 중지 · 삭제로 담긴 ${skip}건 제외` : ''}`, 'success');
+  };
   const onSearchKey = (e: KeyboardEvent<HTMLInputElement>) => {
     const r = rowsRef.current?.querySelector<HTMLTableRowElement>('tr[data-id]');
     if (!r) return;
@@ -369,12 +478,12 @@ export function DictionaryPage() {
   const cur = editions.data?.items.find((e) => e.current) ?? editions.data?.items[0];
 
   let body: ReactNode;
-  if (list.isError && !list.isFetchNextPageError) body = <FailRow error={list.error} onRetry={() => void list.refetch()} />;
-  else if (!pages) body = <Skeleton />;
+  if (list.isError && !list.isFetchNextPageError) body = <FailRow error={list.error} cols={cols} onRetry={() => void list.refetch()} />;
+  else if (!pages) body = <Skeleton cols={cols} />;
   else if (rows.length === 0)
     body = (
       <tr className="er none">
-        <td colSpan={COLS} className="u-tc" style={{ padding: 40 }}>
+        <td colSpan={cols} className="u-tc" style={{ padding: 40 }}>
           {q ? (
             <>
               <span className="et">‘{q}’에 맞는 표준이 없습니다</span>
@@ -401,6 +510,20 @@ export function DictionaryPage() {
           const k = selOf(it);
           return (
             <tr key={k} className={sel === k ? 'click sel' : 'click'} data-id={k} tabIndex={0} aria-selected={sel === k} onClick={() => open(it)} onKeyDown={(e) => onRowKey(e, it)}>
+              {canRequest ? (
+                <td className="ck" onClick={(e) => e.stopPropagation()}>
+                  <input
+                    type="checkbox"
+                    data-ck={k}
+                    aria-label={`${it.name} 선택`}
+                    checked={picked.has(k)}
+                    aria-disabled={pickable(it) ? undefined : true}
+                    title={pickable(it) ? undefined : pickWhy(it)}
+                    onKeyDown={(e) => e.stopPropagation()}
+                    onChange={(e) => (pickable(it) ? togglePick(k, e.target.checked) : toast(pickWhy(it), 'info'))}
+                  />
+                </td>
+              ) : null}
               <td>
                 <span className={ST[it.status].c}>{ST[it.status].t}</span>
               </td>
@@ -423,10 +546,10 @@ export function DictionaryPage() {
             </tr>
           );
         })}
-        {list.isFetchNextPageError ? <FailRow error={list.error} onRetry={() => retryNextPage(qc, listKey, list.error, list.fetchNextPage)} /> : null}
+        {list.isFetchNextPageError ? <FailRow error={list.error} cols={cols} onRetry={() => retryNextPage(qc, listKey, list.error, list.fetchNextPage)} /> : null}
         {list.hasNextPage ? (
           <tr ref={sentinel} aria-hidden="true">
-            <td colSpan={COLS} className="caption muted u-tc">
+            <td colSpan={cols} className="caption muted u-tc">
               {list.isFetchingNextPage ? '불러오는 중' : ''}
             </td>
           </tr>
@@ -441,6 +564,19 @@ export function DictionaryPage() {
         <span className="badge" id="dictver">
           {editions.data ? headBadge(editions.data.items) : ''}
         </span>
+        {canRequest ? (
+          <div className="actions">
+            <button className="btn primary" type="button" id="b-req" aria-expanded={!!rq} onClick={() => openReq()}>
+              <Icon name="basket" />
+              바구니 · 신청
+              {basket.items.length ? (
+                <span className="fcount" id="bk-n">
+                  {basket.items.length}
+                </span>
+              ) : null}
+            </button>
+          </div>
+        ) : null}
       </div>
       {orgEmpty && cur ? (
         <div className="pad u-pb-0">
@@ -592,10 +728,50 @@ export function DictionaryPage() {
           <div className="sr-only" role="status">
             {live}
           </div>
+          {canRequest && picked.size ? (
+            <div className="bulkbar" id="bulk" role="region" aria-label="선택한 항목 일괄 처리">
+              <b id="bulk-n">{picked.size}건 선택{hiddenPicked ? `(필터로 숨은 ${hiddenPicked}건 포함)` : ''}</b>
+              <span className="caption muted">기관 항목만 고를 수 있습니다 · 진행 중 신청이 있는 항목은 제외</span>
+              <span className="grow" />
+              <button className="btn sm" type="button" id="bk-grid" onClick={() => void nav(gridHref(pickedItems))}>
+                표에서 고치기
+              </button>
+              <button className="btn sm" type="button" id="bk-chg" onClick={() => void bulkChg()}>
+                변경 담기
+              </button>
+              <button className="btn sm" type="button" id="bk-same" onClick={() => (sameFields(pickedItems).length ? setSame(true) : toast('고른 항목에 공통으로 바꿀 수 있는 칸이 없습니다 — 종류를 맞춰 고르세요', 'info'))}>
+                같은 값 일괄 변경…
+              </button>
+              <button className="btn sm" type="button" id="bk-unuse" onClick={() => basketAct(pickedItems.filter((x) => x.status === 'active'), 'retire', true)}>
+                사용 중지 담기
+              </button>
+              <button className="btn sm" type="button" id="bk-del" onClick={() => basketAct(pickedItems, 'delete', true)}>
+                삭제 담기
+              </button>
+              <button className="btn ghost sm" type="button" id="bk-clear" onClick={() => setPicked(new Set())}>
+                선택 해제
+              </button>
+            </div>
+          ) : null}
           <div className="scroll">
             <table className="tbl">
               <thead>
                 <tr>
+                  {canRequest ? (
+                    <th className="ck">
+                      <input
+                        type="checkbox"
+                        id="ck-all"
+                        aria-label="보이는 기관 항목 모두 선택"
+                        ref={(el) => {
+                          if (el) el.indeterminate = !allPicked && somePicked;
+                        }}
+                        checked={allPicked}
+                        disabled={!drawnPickable.length}
+                        onChange={(e) => pickAll(e.target.checked)}
+                      />
+                    </th>
+                  ) : null}
                   <th>상태</th>
                   <th>종류</th>
                   <th>출처</th>
@@ -612,7 +788,22 @@ export function DictionaryPage() {
             </table>
           </div>
         </div>
-        {sel ? <DetailPanel sel={sel} known={!!selKey} q={detail} canRequest={canRequest} onClose={() => setSel('')} onGo={(r) => open(r)} /> : null}
+        {rq && canRequest ? (
+          <RequestPanel uid={me.id} open={rq} onClose={closeReq} />
+        ) : sel && (selKey || !isBareSel(sel) || resolved === null) ? (
+          <DetailPanel
+            sel={sel}
+            known={!!selKey}
+            q={detail}
+            canRequest={canRequest}
+            onClose={() => setSel('')}
+            onGo={(r) => open(r)}
+            onAct={(d, op) => basketAct([d], op, false)}
+            onChg={(d) => setRq({ kind: formKind(d.kind), chg: d, nonce: Date.now() })}
+            onCopy={(d) => setRq({ kind: formKind(d.kind), copy: d, nonce: Date.now() })}
+          />
+        ) : null}
+        {same ? <SameDialog items={pickedItems} onClose={() => setSame(false)} onApply={applySame} /> : null}
       </div>
     </>
   );
@@ -632,6 +823,9 @@ function DetailPanel(props: {
   canRequest: boolean;
   onClose: () => void;
   onGo: (r: { kind: DictKind; id: string }) => void;
+  onAct: (d: DictItemDetail, op: 'retire' | 'delete') => void;
+  onChg: (d: DictItemDetail) => void;
+  onCopy: (d: DictItemDetail) => void;
 }) {
   const [tab, setTab] = useState('hist');
   const { data: d } = props.q;
@@ -684,6 +878,14 @@ function DetailPanel(props: {
       </aside>
     );
   const common = d.src === 'common';
+  // 복사해서 신규(MD-19 · BH-dictionary-099) — 코드 · 코드값 폼은 P3라 코드는 없음
+  const copyBtn =
+    d.kind !== 'code' ? (
+      <button className="btn sm" type="button" id="copy-new" title="이 항목 값으로 새 기관 항목 신청을 시작합니다" onClick={() => props.onCopy(d)}>
+        <Icon name="copy" size={12} />
+        복사해서 신규
+      </button>
+    ) : null;
   const rel = relationRows(d);
   const vals = codeValueRows(d);
   const go = (r: { kind: DictKind; id: string }) => (e: MouseEvent) => {
@@ -793,20 +995,77 @@ function DetailPanel(props: {
             )
           ) : null}
           {tab === 'use' ? <div className="caption muted">{d.usages.length ? `사용처 ${d.usages.length}곳` : '저장된 작업 모델에서 쓰지 않습니다(안 씀).'}</div> : null}
-          {tab === 'req' ? <div className="caption muted">{d.pending.length ? `진행 중 신청 ${d.pending.length}건` : '진행 중 신청이 없습니다.'}</div> : null}
+          {tab === 'req' ? (
+            d.pending.length ? (
+              d.pending.map((p, i) => {
+                const doc = pendingDoc(p);
+                return (
+                  <div className="banner info" key={doc ?? i}>
+                    <Icon name="info" size={14} />
+                    <div className="grow">
+                      <b>{doc ?? '다른 신청'}</b> 진행 중 — 같은 항목의 새 신청은 막힙니다(MD-10).{doc ? ' 신청 내용은 누구나 읽을 수 있습니다.' : ''}
+                    </div>
+                    {doc ? (
+                      <Link className="btn sm" to={`/approvals?doc=${encodeURIComponent(doc)}`}>
+                        신청 내용 보기
+                      </Link>
+                    ) : null}
+                  </div>
+                );
+              })
+            ) : (
+              <div className="caption muted">진행 중 신청이 없습니다.</div>
+            )
+          ) : null}
         </TabPanel>
       </div>
       <div className="rp-foot">
         {!props.canRequest ? (
           <span className="caption muted">{RO_FOOT}</span>
         ) : common ? (
-          <span className="caption muted">공통 표준은 신청할 수 없습니다</span>
+          <>
+            <span className="caption muted">공통 표준은 신청할 수 없습니다</span>
+            <span className="grow" />
+            {copyBtn}
+          </>
+        ) : d.pending.length ? (
+          <span className="grow u-flex u-gap-8 u-ai-c" data-slot="request">
+            <span className="caption muted">{pendingDoc(d.pending[0]!) ?? '다른 신청'} 진행 중이라 새 신청 불가</span>
+            <span className="grow" />
+            {copyBtn}
+          </span>
         ) : (
-          <span className="grow" data-slot="request" />
+          <span className="grow u-flex u-gap-8 u-ai-c" data-slot="request">
+            <DimButton id="del-req" className="btn sm" reason={delBlock(d)} onClick={() => props.onAct(d, 'delete')}>
+              삭제 담기
+            </DimButton>
+            {copyBtn}
+            <span className="grow" />
+            {d.status === 'active' ? (
+              <button className="btn sm" type="button" id="unuse-req" onClick={() => props.onAct(d, 'retire')}>
+                사용 중지 담기
+              </button>
+            ) : null}
+            {d.kind !== 'code' ? (
+              <button className="btn primary sm" type="button" id="chg-req" onClick={() => props.onChg(d)}>
+                변경 담기
+              </button>
+            ) : null}
+          </span>
         )}
       </div>
     </aside>
   );
+}
+
+/** 삭제 담기를 막는 이유(BH-dictionary-097) — 참조가 남은 단어 · 도메인(연관 건수는 서버 응답). 용어는 막지 않음(FB-4) */
+function delBlock(d: DictItemDetail): string | null {
+  if (d.kind !== 'word' && d.kind !== 'domain') return null;
+  const parts = [
+    [d.relations.terms.total, '용어'],
+    [d.relations.codes.total, '코드'],
+  ].filter(([n]) => (n as number) > 0).map(([n, l]) => `${l} ${n}개`);
+  return parts.length ? `${parts.join(' · ')}가 이 ${DICT_KIND_NAME[d.kind]}를 써서 삭제할 수 없습니다(사용 중지를 쓰세요)` : null;
 }
 
 export function CodeValues({ vals }: { vals: ReturnType<typeof codeValueRows> }) {

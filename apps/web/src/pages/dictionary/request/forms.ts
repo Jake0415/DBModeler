@@ -101,3 +101,22 @@ export function entityRow(f: EntityForm): FormResult {
   if (f.parts?.length) row.parts = f.parts;
   return { row };
 }
+
+/** 용어 폼 도메인 목록(목업 tm-dom 옵션) */
+export const TERM_DOMAINS = ['연월일C8', '명V100', 'ID V10', '코드C2', '내용V1000', '금액N15', '일련번호N10', '여부C1'] as const;
+
+/** 분류어 도메인 추천(ST-R05 · 목업 domGuess) — 용어명 끝의 분류어(마지막 형식단어)로 도메인을 먼저 고른다 */
+export function domGuess(name: string): string {
+  const n = name.trim();
+  const M: ReadonlyArray<[string, string]> = [
+    ['일자', '연월일C8'],
+    ['명', '명V100'],
+    ['ID', 'ID V10'],
+    ['코드', '코드C2'],
+    ['내용', '내용V1000'],
+    ['금액', '금액N15'],
+    ['순번', '일련번호N10'],
+    ['여부', '여부C1'],
+  ];
+  return M.find(([s]) => n.endsWith(s))?.[1] ?? '명V100';
+}

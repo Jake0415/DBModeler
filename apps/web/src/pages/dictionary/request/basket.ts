@@ -33,6 +33,8 @@ export interface BasketRow {
 }
 
 export interface Basket {
+  /** 바구니 묶음 ID — 신청 문서 key(dict:<id>). 같은 바구니 재시도가 같은 본문이 되게 담을 때 한 번 정하고, 신청이 끝나면 비운다 */
+  id?: string;
   items: BasketRow[];
   reason: string;
   /** 약어 중복 허용 사유(MD-01 📝) */
@@ -64,7 +66,9 @@ export function readBasket(storage: Storage, uid: string): Basket {
     const o: unknown = JSON.parse(raw);
     if (!isRec(o)) return EMPTY_BASKET;
     const items = Array.isArray(o.items) ? o.items.map(rowOf).filter((x): x is BasketRow => x !== null) : [];
-    return { items, reason: str(o.reason), dupWhy: str(o.dupWhy), at: str(o.at) };
+    const b: Basket = { items, reason: str(o.reason), dupWhy: str(o.dupWhy), at: str(o.at) };
+    if (typeof o.id === 'string' && o.id) b.id = o.id;
+    return b;
   } catch {
     return EMPTY_BASKET;
   }
