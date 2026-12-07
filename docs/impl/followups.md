@@ -413,5 +413,6 @@
 | F-406 | T-P2-205b 리뷰(TP2205b-03) | 2026-12-08 | 중간 | apps/web/src/pages/dict-history/DictHistoryPage.tsx:59 | VALIDATION_FORMAT field=page이면 일반 쪽 형식 오류에도 10,000건 상한 안내 — 상한 응답에만 안내 + 회귀 시험 | [속도] P3 | 열림 |
 | F-407 | T-P2-205b 리뷰(TP2205b-04) | 2026-12-08 | 중간 | apps/web/src/pages/dictionary/request/RequestPanel.tsx:225 | 영문약어명 빈 채로 담기 뒤 설명만 고쳐도 약어명 필수 문구 · aria-invalid가 사라짐 — 그 칸을 고칠 때만 지움 | [속도] P3 | 열림 |
 | F-408 | T-P2-205b 리뷰(TP2205b-05) | 2026-12-08 | 중간 | apps/web/src/pages/dict-history/DictHistoryPage.tsx:144 | 여러 쪽 받은 뒤 신청 상세 갔다 돌아오면 스크롤 위치를 잃음(목록 표준 L-3) | [속도] P3 | 열림 |
+| F-409 | T-P2-203b 수정 1 보고 | 2026-12-08 | 중간 | packages/contracts(미리 검사 계약) · apps/api/src/dict/dict-check.ctx.ts | 미리 검사(/dictionary/check)는 바뀐 칸 정보가 없어 변경 행도 전체 검사 — 신청 검사(바뀐 칸 기준)보다 엄격할 수 있음. 계약에 바뀐 칸을 넣어 맞춤. 분류(class) 변경도 원본을 읽지 않아 전체 검사 | [속도] P3 | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
