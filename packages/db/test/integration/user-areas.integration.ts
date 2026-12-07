@@ -126,4 +126,13 @@ describe('iam.user_areas · doc_history 서버 이력 act(0010)', () => {
     const r4 = await app.db.transaction((tx) => replaceUserAreas(tx, 'ua2', [], 'tadm'));
     expect(r4).toEqual({ added: [], removed: [fi] });
   });
+
+  it('[FB-7] 도우미 — 대소문자가 섞인 같은 UUID는 같은 영역으로 본다(소문자로 맞춘 뒤 비교 — 23505 · 헛 변경 없음, TP2605a-03)', async () => {
+    const r1 = await app.db.transaction((tx) => replaceUserAreas(tx, 'ua3', [hr.toUpperCase(), hr], 'tadm'));
+    expect(r1).toEqual({ added: [hr], removed: [] });
+    const r2 = await app.db.transaction((tx) => replaceUserAreas(tx, 'ua3', [hr.toUpperCase()], 'tadm'));
+    expect(r2).toEqual({ added: [], removed: [] });
+    const r3 = await app.db.transaction((tx) => replaceUserAreas(tx, 'ua3', [], 'tadm'));
+    expect(r3).toEqual({ added: [], removed: [hr] });
+  });
 });
