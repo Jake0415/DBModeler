@@ -53,6 +53,7 @@
 | [ERD 저장 규칙 Q-S1 ~ Q-S3](../ux/review/erd-save-rules/01-check.md) | 논리·물리 동기화 신청 막음 · 복구 사본 30일/확정까지 · 서버본 바뀌면 비교 후 적용 | 목업 동작 · 설계 변경 | 아니오 | 확인됨 | 확인 — 권장안대로 (사용자 2026-11-27) |
 | [F-022](followups.md) | 1366×768 가로 스크롤 — 최소폭 1600 유지 여부 | 화면 틀 결정 | 아니오 | 확인됨 | 확인 — 1600 유지 (사용자 2026-11-26) |
 | [D-001](decisions/D-001-flow-mockup.md) | 처음 표준화 흐름 목업 — 수정 5회 상한 뒤 남은 높음 2건 | 자체 결정: R6-1 기각(목업 일시 초안) · R6-2 보류(목업 동작 — 구현 T-P2-406에서 사양대로, F-019) | 아니오 | 확인됨 | 뒤집기 — R6-2 지금 고침 (사용자 2026-11-26) |
+| [D-042](decisions/D-042-p2-406-603-port-before-collab.md) | 406 · 603을 403 · 602 전에 포트로 먼저(D-041 방식) · 406 셋으로 나눔 · 406a 의존성 | 확인 — 조정자 결정(위임 모드) · 사후 검토 대기 |
 | 모델 화면 담당 모델 변경 | 처음 표준화 흐름 수정 2회차(L3) | Fable 5.2 사용 한도(11/29 07시 재설정)로 중단 → **Opus 5.5 · high로 이어 감** | 아니오 | 확인됨 | 확인 — Opus 5.5로 이어 가기 (사용자 2026-11-26) |
 | [고객 모델 요청 M-1 ~ M-9](../ux/review/model-requests/01-summary.md) | 중복 속성 해소 · 엑셀 최소 검증 · ‘추가만’ · PK 삭제 · 모델 검증 · 승인본 DDL · 표기 · 우선순위(LG-R07 · LG-R05 → W1) | 목업 동작 변경 + 26 §6-1 · 6-2 결정 변경 + 우선순위 변경 | 아니오 | 확인됨 | 확인 — 9개 모두 권장안대로, 목업 반영 지시 (사용자 2026-11-25) |
 
@@ -186,6 +187,11 @@
 | T-P2-206b | 206이 찾은 결함 2건 — ?redo= 다시 신청(FE) · 자기 승인 최종 단계 추가 이력(BE) | P2 | FE + BE | L1 | 병합됨 | 206과 함께 b30e433 | claude-opus-5-5 · medium | [지시서](specs/T-P2-206b.md) |
 | T-P2-703 | DDL 출력(기본 = 최신 확정본) · 게이트 B(SC-37) · 산출물(SC-38) · 준수율 — D-041 | P2 | FE | L2 | 병합됨 | e5898ee · G4 build · tc · lint · vitest 181파일 3739 통과 | claude-opus-5-5 · medium | [지시서](specs/T-P2-703.md) |
 | T-P2-303 | 엑셀 정의서 가져오기 화면(SC-36a) | P2 | FE | L2 | 병합됨 | a126cbe · G4 build · tc · lint · vitest 185파일 3808 · 통합 486 통과 | claude-opus-5-5 · medium | [지시서](specs/T-P2-303.md) |
+| T-P2-601b | 601 남은 계약 — 확정본 docId 규칙(F-449) · NOTIFY at 연도(F-450) | P2 | 계약 | L1 | 대기 | — | claude-opus-5-5 · medium | [지시서](specs/T-P2-601b.md) |
+| T-P2-406a | 모델 캔버스 의존성(@xyflow/react · elkjs · model-doc · yjs) · vitest 별칭 | P2 | 계약 | L1 | 대기 | — | claude-opus-5-5 · medium | [지시서](specs/T-P2-406a.md) · D-042 |
+| T-P2-406 | 모델 캔버스 틀 · 엔터티/속성 편집 · IE 표기 · 밀도 · 성능(포트, D-042) | P2 | FE | L3 | 대기(406a 뒤) | — | claude-opus-5-5 · medium | [지시서](specs/T-P2-406.md) |
+| T-P2-406c | 관계 · FK · LG-R07 · PK 삭제 · 물리 전환 · 게이트 A | P2 | FE | L3 | 대기(406 뒤) | — | claude-opus-5-5 · medium | [지시서](specs/T-P2-406c.md) |
+| T-P2-406g | 표 보기 · 사전 탭 · 다이어그램 보기 · 트리 · Ctrl+F | P2 | FE | L2 | 대기(406 뒤) | — | claude-opus-5-5 · medium | [지시서](specs/T-P2-406g.md) |
 | T-P2-601 | 스냅샷 · 해시 · 버전 상태 스키마 + API 계약(0009 · exports 포함 — D-040) | P2 | 계약 | L3 | 병합 대기 | 재리뷰 2 높음 1(R2-01 확정본 docId — 계약 설명 · 602 동작) → 병합을 막지 않고 601b(계약 L1) + 602 필수로(F-449), 낮음 1 F-450. 막힌 경로(602 · 603 · 605 · 702 · 501)를 풀기 위함 | claude-opus-5-5 · medium | [지시서](specs/T-P2-601.md) |
 | T-P2-701 | 산출물 · 표준 검사 계약(STD_STATUSES · CONFLICT_GATE_BLOCKED · F-010) | P2 | 계약 | L3 | 병합됨 | 수정 3 · 재리뷰 3 통과 · G4 통과(생성물 갱신 443f54b) | claude-opus-5-5 · medium | [지시서](specs/T-P2-701.md) |
 | T-P2-403a | apps/collab 앱 틀 · 의존성(@hocuspocus/server 4.9.0 · yjs) · 잠금 파일 | P2 | 계약 | L1 | 병합 | 통과 | claude-opus-5-5 · medium | [지시서](specs/T-P2-403a.md) · worktree t-p2-403a · 403 시작 조건(조정자 추가 2026-12-08) · 구현 fa23039 · 조정자 확인 · 병합 1f331f0(G4 build · typecheck · lint · vitest 3215 통과, main npm install) |
