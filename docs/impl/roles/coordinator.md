@@ -74,6 +74,7 @@
    - 회차는 원래 작업 ID 기준으로 합산해 progress에 적는다. 그 뒤 **재리뷰는 이전 지적 + 고친 부분만**(지시서에 직전 검토 SHA), 실패했던 검증만 다시 돌린다.
 4. **상향**(계획 §5.4): 처음 · 수정 1 · 2 = Opus medium / Sol medium, **수정 3 · 4 · 5 = Opus high / Sol high**. 난이도와 상관없다. Fable · Astra 쓰지 않음.
 4-1. **속도 규칙(2026-12-07, 계획 §5.6)**: 도구 · 운영 작업(시험 도구 · CI · scripts · infra — 이미지 · 설치 묶음 · 스캔 · nginx 등, 제품 화면 · API · 권한이 아닌 작업)은 수정 2 뒤 막는 실패가 남으면 원인 점검 없이 바로 결정(채택 · 범위 축소) → 결정 기록 · followups. 재리뷰 새 지적은 치명 · 이번 수정의 회귀만 막는 실패. W1 경로 밖 강화 · 운영 작업은 P6으로 미룸. 넘긴 것은 모두 followups에 `[속도]`(원래 심각도 · 처리 시점) — G5 · G6 · G7에서 시험 계획 ‘미룬 항목 확인’대로 확인.
+4-2. **관문(G5 묶음 끝 · G6 단계 끝 · G7 최종) 실행은 최대 2회**(2026-12-07 사용자 지시 — G6 한 번에 약 1시간 + 보강 작업 하루). 2회째도 실패하면 3회째를 돌리지 않는다: 조정자가 남은 실패를 결정 기록(D-xxx)에 적고, 실패 항목마다 followups에 `[속도]`(원래 심각도 · 처리 시점 = 다음 관문)로 올린 뒤 **다음 단계로 바로 넘어간다**. 남은 실패를 고치는 작업은 다음 단계 작업과 함께 돌리고 다음 관문에서 확인한다(G6은 P1 ~ Pn 누적이라 앞 단계 행도 다시 판정). G7은 다음이 없으므로 2회 뒤 남은 실패는 결정 기록 + 사람 확인 체크리스트로. 판정 조건(관문 기준)은 낮추지 않는다 — 실행 횟수만 제한한다. 관문 1회째 실패 → 막는 실패만 고치는 작업 → 2회째. 2회째 실패 → 결정 기록 · followups · 다음 단계 시작(남은 실패 고침 작업은 다음 단계 작업과 병렬).
 5. **수정 3회 뒤 원인 점검**(계획 §5.5): 나아지는 중이면 4 · 5회, 아니면 사양 · 계약 · 크기 · 환경 · 의견 충돌에 맞게 중단하고 다른 처리.
 6. **5회 뒤 자체 결정** → `docs/impl/decisions/D-<번호>-<작업ID>.md`([양식](../decisions/D-000-template.md)) + progress ‘확인 필요’. 민감 영역도 위임 모드에서는 결정하고 진행. 결정별 다음 동작:
    - 채택: 남은 지적을 후속에 올리고 나머지 병합 조건을 확인한 뒤 병합
@@ -85,7 +86,7 @@
 
 ## 6. 병합 (main 체크아웃에서)
 - 조건: 막는 실패 0 · 권한 감사 통과(해당 시) · UX 큰 불일치 0(화면) · E2E 통과(E2E 틀 이후) · 빌드 · 테스트 통과 · **`git diff --stat main...<브랜치> -- e2e/rbac/perm-matrix.json docs/impl/rbac-matrix.md`가 비어 있음**(사람이 승인한 권한표 변경만 예외).
-- `git merge --no-ff <브랜치>` → `npm run build` · `npm test` → `git push origin main`. 충돌 · 실패면 병합을 되돌리고(`git merge --abort` 또는 병합 커밋 revert) 원인 작업에 수정을 보낸다.
+- `git merge --no-ff <브랜치>` → `npm run build` · `npm run lint` · `npx vitest run --exclude scripts/test/release-bundle.test.ts`(시험 층 규칙 — 전체 `npm test`·`trace:test`는 G6 · G7만) → `git push origin main`. 충돌 · 실패면 병합을 되돌리고(`git merge --abort` 또는 병합 커밋 revert) 원인 작업에 수정을 보낸다.
 - 병합한 worktree는 **`orca worktree rm --worktree <선택자> --run-hooks --delete-branch --json`**으로 지운다. `--run-hooks`가 있어야 아카이브 스크립트(`worktree-env.ps1 -Drop`)가 그 worktree의 전용 DB를 지운다(없으면 건너뜀 — 2026-11-25 확인). 스크립트가 실패하면 삭제도 멈추니 원인(개발 DB 컨테이너 꺼짐 등)을 고치고 다시 실행한다. `--run-hooks` 없이 이미 지웠다면 main에서 `worktree-env.ps1 -Prune -Target <지운 worktree 경로>`로 그 하나만 정리한다. 보류 worktree · 브랜치는 지우지 않는다.
 
 ## 7. 권한표 변경 (사람 승인 뒤)

@@ -267,7 +267,7 @@
 | F-260 | T-P1-15a 재리뷰 5(TP115A-14) · D-026 | 2026-12-07 | 치명 | infra/neodb.sh:630 | [속도] 게시하는 releases · 버전 폴더가 호출자 umask를 따름 — root가 umask 000으로 실행하면 0777로 게시돼 비root가 버전 폴더를 바꿀 수 있고 설치기가 그 Compose 파일을 root로 읽는다. 제안: 설치 시작에 umask 022 고정 + 게시 직전 게시 트리 실제 권한 · 소유 검사, INSTALL.md 안내 | P6(설치기 마무리 — **출고 전 필수**) | 열림 |
 | F-261 | T-P1-15a 재리뷰 5(TP115A-04 미해결 · 회귀) · D-026 | 2026-12-07 | 높음 | infra/neodb.sh:430 | [속도] 같은 st_dev의 별도 bind mount가 장치 비교를 통과(경계를 넘는 mv가 복사+삭제로 바뀌면 되돌림에서 게시 파일이 남음) · 홈이 다른 장치를 가리키는 허용된 링크면 링크 자체 장치를 읽어 정상 게시 거부. 제안: 실제 디렉터리 장치 검사 · 복사로 바뀌지 않는 rename | P6(설치기 마무리 — 출고 전 필수) | 열림 |
 | F-262 | T-P1-15a 재리뷰 5(TP115A-09 중간 · 15 낮음) · D-026 | 2026-12-07 | 중간 | infra/neodb.sh:185 · infra/release/INSTALL.md:43 | [속도] ① 쓰기 가능한 묶음을 (: <>) 로 한 번 연 뒤 exec에서 다시 연다 — 첫 fd를 검사 · 복사까지 유지 ② 문서는 sticky 폴더를 TMPDIR로 못 쓴다고 하나 코드는 root 소유 sticky를 허용 — 예외를 문서에 | P6(설치기 마무리) | 열림 |
-| F-263 | P1 G6(main 7229843) · T-P1-15a | 2026-12-07 | 중간 | scripts/test/release-bundle.test.ts | [속도] 묶음 시험이 vitest 단위 실행에서 약 30분(2181초) — 관문 · CI가 멈춘 듯 보이고 메모리 부담. 묶음 생성 한 번을 시험 사이에 공유하거나 느린 시험을 별도 명령(ci:slow)으로 분리 | P6(설치기 마무리) | 열림 |
+| F-263 | P1 G6(main 7229843) · T-P1-15a | 2026-12-07 | 중간 | scripts/test/release-bundle.test.ts | [속도] 묶음 시험이 vitest 단위 실행에서 약 30분(2181초) — 관문 · CI가 멈춘 듯 보이고 메모리 부담. 묶음 생성 한 번을 시험 사이에 공유하거나 느린 시험을 별도 명령(ci:slow)으로 분리 | P2(T-P2-009 — 시험 층 규칙으로 앞당김) | 열림 |
 | F-264 | T-P1-25 리뷰(TP125-01) | 2026-12-07 | 중간 | e2e/rbac/standard-content-audit.spec.ts:64 | R-15 허용 계정 시험이 로그인한 계정의 ID · 역할을 /auth/me로 대조하지 않음 — 다른 허용 역할 세션이어도 통과 | P1 끝(G7 전) | 열림 |
 | F-265 | T-P1-25 리뷰(TP125-02) | 2026-12-07 | 중간 | e2e/rbac/standard-content-audit.spec.ts:106 | R-15 거부 계정 검사가 permissions.spec.ts와 중복 — 한 곳으로(permissions.spec의 템플릿 제목 [R-15]는 정적 수집에서 빠짐) | P1 끝(G7 전) | 열림 |
 | F-266 | T-P1-21 리뷰 중간 7(TP121-05 ~ 11) | 2026-12-07 | 중간 | e2e/behaviors/login.spec.ts | 원문: specs/T-P1-21-fix1.md ‘리뷰 결과 원문’ 절 | P1 끝(G7 전) | 열림 |
@@ -277,11 +277,35 @@
 | F-270 | D-027 · T-P1-25(R-04 화면 · API) | 2026-12-07 | 중간 | e2e/rbac/permissions.spec.ts | R-04의 변경 API 403 · 화면 흐리게+이유를 P2(T-P2-401) · P3(사전 · 도메인 그룹) 권한 감사에서 surface-map에 넣어 확인 | P2 · P3 권한 감사 | 열림 |
 | F-271 | T-P1-27 · D-027 덧붙임 1 | 2026-12-07 | 낮음 | apps/api/src/auth/auth.controller.ts | 잠긴 뒤 계속 틀리면 잠금 연장마다 ‘계정 잠김’ 감사가 다시 남음 — 목업은 처음 잠길 때만. 감사를 줄이지 않는 쪽으로 유지, 감사 화면 소음이면 묶어 보이기 검토 | P4(감사 고도화) | 열림 |
 | F-272 | T-P1-27 리뷰(TP127-02) | 2026-12-07 | 중간 | apps/api/test/audit/audit-list.test.ts:219 | 옛 act ‘로그인 잠김’이 역할 · 권한 칩 · 필터에 남는 호환성 단언(kindOfAct · actsOfKind)을 복원 | P1 끝(G7 전) | 열림 |
-| F-273 | T-P1-23 재리뷰 1(TP123-R-01) | 2026-12-07 | 중간 | e2e/behaviors/uir.spec.ts:267 | [속도] UIR-07 ‘종류 더보기’ 선택 뒤 선택값 · 주소만 확인 — kind=model 조회 요청이나 걸러진 목록까지 확인 | P1 끝(G6 — T-P1-28) | 열림 |
+| F-273 | T-P1-23 재리뷰 1(TP123-R-01) | 2026-12-07 | 중간 | e2e/behaviors/uir.spec.ts:267 | [속도] UIR-07 ‘종류 더보기’ 선택 뒤 선택값 · 주소만 확인 — kind=model 조회 요청이나 걸러진 목록까지 확인 | P1 끝(G6 — T-P1-28) | 닫음(T-P1-28 병합 · 시험 추가) |
 | F-274 | T-P1-26 수정 1(TP126-01) | 2026-12-07 | 낮음 | docs/ux/mockups/assets/app.css:695 · apps/web/src/styles/neodb.css:634 | 목업 CSS의 옛 규칙 .toast .ic { color:#fff }가 app.js 3722줄 toast() 색 표(v8 상태 색 선 아이콘)와 어긋남 — 구현은 색 표를 따름. UX가 목업 CSS 옛 줄 정리 | P1 끝(UX) | 열림 |
 | F-275 | T-P1-22 재리뷰 2(TP122-R2-01) · D-027 덧붙임 2 | 2026-12-07 | 높음 | apps/web 상단 바 #gsearch · e2e/behaviors/error.spec.ts:145 | [속도] P1 앱의 #gsearch 단추가 처리기 없이 눌림 — BH-error-008 시험이 ‘검색창 없음’만 단언(진입점 부재 · 비활성 단언 불가). 전체 검색 구현 때 BH-_shell-019와 함께 진입점 상태를 단언하고, 그 전에 손대면 비활성 + 이유(UIR-03) | P3 | 열림 |
-| F-276 | T-P1-24 재리뷰 1(TP124-R01) | 2026-12-07 | 중간 | e2e/behaviors/screens-p1.spec.ts:189 | [속도] 감사 검색 뒤 전체 건수 N이 잘못 늘어도 통과 — 같은 데이터 · 기간에서 검색 전후 N 일치 단언(BH-audit-010) | P1 끝(G6 — T-P1-28) | 열림 |
-| F-277 | T-P1-24 재리뷰 1(TP124-R02) | 2026-12-07 | 중간 | e2e/behaviors/screens-p1.spec.ts:212 · 232 | [속도] 역할 칩 · 감리 검사가 행 전체에서 허용 단어를 찾음 — 사유에 단어가 있는 비허용 행도 통과. 행위 셀 단언(BH-audit-003 · 012) | P1 끝(G6 — T-P1-28) | 열림 |
-| F-278 | T-P1-24 재리뷰 1(TP124-R03) | 2026-12-07 | 중간 | e2e/behaviors/screens-p1.spec.ts:157 | [속도] serial 모드라 검색 시험 실패 시 독립 검사도 건너뜀 — serial 제거(workers 1 유지) | P1 끝(G6 — T-P1-28) | 열림 |
+| F-276 | T-P1-24 재리뷰 1(TP124-R01) | 2026-12-07 | 중간 | e2e/behaviors/screens-p1.spec.ts:189 | [속도] 감사 검색 뒤 전체 건수 N이 잘못 늘어도 통과 — 같은 데이터 · 기간에서 검색 전후 N 일치 단언(BH-audit-010) | P1 끝(G6 — T-P1-28) | 닫음(T-P1-28 병합 · 시험 추가) |
+| F-277 | T-P1-24 재리뷰 1(TP124-R02) | 2026-12-07 | 중간 | e2e/behaviors/screens-p1.spec.ts:212 · 232 | [속도] 역할 칩 · 감리 검사가 행 전체에서 허용 단어를 찾음 — 사유에 단어가 있는 비허용 행도 통과. 행위 셀 단언(BH-audit-003 · 012) | P1 끝(G6 — T-P1-28) | 닫음(T-P1-28 병합 · 시험 추가) |
+| F-278 | T-P1-24 재리뷰 1(TP124-R03) | 2026-12-07 | 중간 | e2e/behaviors/screens-p1.spec.ts:157 | [속도] serial 모드라 검색 시험 실패 시 독립 검사도 건너뜀 — serial 제거(workers 1 유지) | P1 끝(G6 — T-P1-28) | 닫음(T-P1-28 병합 · 시험 추가) |
+| F-279 | P1 G6 2차 · D-029 | 2026-12-07 | 높음 | e2e/behaviors/login.spec.ts · error.spec.ts | [속도] G6 2회 뒤 남은 관문 실패 — 뒤 단계 BH fixme 4개(BH-login-004 · 018 · 029 · BH-_shell-019)가 건너뜀 4 · 실행 사실 없음 2. 고침 = T-P1-28 | P2 첫 관문(G5, 늦어도 P2 G6) | 닫음(T-P1-28 병합 · P2 첫 관문에서 확인) |
+| F-280 | T-P2-402 리뷰(TP2402-06) | 2026-12-07 | 중간 | packages/model-doc/src/snapshot.ts:102 | fromSnapshot이 입력 schemaVer를 현재 상수로 덮어씀 — 지원 판은 보존, 범위 밖은 거부 | P2 403 전 | 열림 |
+| F-281 | T-P2-402 리뷰(TP2402-07) | 2026-12-07 | 중간 | packages/model-doc/test/concurrent.test.ts:19 | 같은 갱신 집합을 다른 순서로 적용해 결과 비교하는 시험 없음 · 지움 ‖ 관계 이음 경쟁은 지움 먼저만 | P2 403 | 열림 |
+| F-282 | T-P2-401 리뷰(TP2401-03) | 2026-12-07 | 중간 | packages/rules/src/naming.ts:86 | 기본 미리보기가 첫 FK에 _FK1 — 목업 일반 FK는 _FK, 역할명 FK는 관계 그룹 접미사(settings.html:105 · app.js:782). 미리보기 · 산출물 FK 이름 규칙 시험 고정 | P2 405 · 406 | 열림 |
+| F-283 | T-P2-101 보고 | 2026-12-07 | 높음 | infra/compose.prod.yml:61 · infra/docker/api.Dockerfile | 운영 initdb --locale=C에서 한글 trigram 없음(사전 검색 순차) · 운영 이미지에 seed-data 없음(db:seed 실패) | P2 T-P2-010 | 닫음 — T-P2-010 채택(D-031), 병합은 101 뒤 |
+| F-284 | T-P2-101 보고 | 2026-12-07 | 낮음 | packages/rules/src/dict-search.ts · packages/db/src/dict-seed.ts | worktree 접합 때문에 둔 domain 상수 · chosung 사본 — main에서 import로 바꾸기 | P2 102 | 열림 |
+| F-285 | T-P2-101 · 401 보고 | 2026-12-07 | 낮음 | packages/api-client(src/cli) | api:check에 조각 모드(허용 목록 인자) 없음 — 조각 검사는 항상 C10 실패 | P2 계약 묶음 끝 | 열림 |
+| F-286 | T-P2-402 재리뷰 1 | 2026-12-07 | 중간 | packages/model-doc/src/validate.ts:151 | FK 손상 비교 키에 양 끝 엔터티 id 없음 — 같은 속성 id 쌍으로 관계를 다른 엔터티로 옮기면 손상 대상 변화를 구분 못 함 | P2 403 | 열림 |
+| F-287 | T-P2-101 리뷰 | 2026-12-07 | 중간 | packages/api-client/contract/fragments/dict.openapi.json:16 · 264 | 계약은 page+cursor 400인데 규칙은 page=1+cursor 허용 · 상세 400 예시에 q | P2 102 | 열림 |
+| F-288 | T-P2-101 리뷰 | 2026-12-07 | 중간 | packages/db/test/dict-seed.test.ts:85 | 목업 원본 재변환 결과 = 커밋된 seed JSON 비교 시험 없음 · C-S041/11103 중복 의미 첫 값만 적재 예외 기록 | P2 102 | 열림 |
+| F-289 | T-P2-101 리뷰 | 2026-12-07 | 중간 | packages/db/src/dict-seed.ts:284 | 판 커밋 뒤 GIN 정리 · ANALYZE 실패 시 같은 해시 재실행이 후처리도 건너뜀 | P2 102 | 열림 |
+| F-290 | T-P2-402 재리뷰 3 | 2026-12-07 | 중간 | packages/model-doc/src/fkplan.ts:61 | 이미 PK인 속성 use 행에 row.pk=true면 적용이 ord · nn을 안 쓰는데도 그 칸 변경으로 stale — 실제 PK 승격일 때만 ord, 승격 또는 nn 명시일 때만 nn 비교 | P2 403 | 열림 |
+| F-291 | 조정자 G4(T-P2-402 병합) | 2026-12-07 | 중간 | scripts/test/scan-images.test.ts | 전체 vitest 병렬 부하에서 TP118B-07 · TP118B-03 시험이 기본 5초 시간 제한을 넘김(단독도 부하 때 5.8초로 실패 — 2026-12-07 101 · 010 병합 G4) — 시험별 timeout 늘리기 | 다음 도구 작업(시험별 timeout) | 열림 |
+| F-292 | D-030 | 2026-12-07 | 낮음 | docs/arch/01-backend-architecture-v1.md §4.2 · docs/spec/da-feature-spec/23-performance-spike.md §6-1 | 사전 항목 표 search_extra 생성 열 + trigram 색인(D-030)을 설계 · 성능 문서에 반영 | P2 묶음 끝 | 열림 |
+| F-293 | T-P2-010 재리뷰 2 **[속도]** | 2026-12-07 | 치명 | infra/release/INSTALL.md:136 | §7 방법 ①: 표준 볼륨에서 서비스를 다 연 뒤 행 수 비교 · 차이 나면 임시 볼륨 복귀 → 전환 직후 커밋 손실 가능. PostgreSQL만 띄워 확인 뒤 쓰기 서비스 열기. **P6 전까지 §7 운영 사용 금지**(D-031) | P6(F-259와 함께 · G7 체크리스트) | 열림 |
+| F-294 | T-P2-010 재리뷰 2 **[속도]** | 2026-12-07 | 치명 | infra/release/INSTALL.md:148 | §7 방법 ② 전환 후 되돌리기가 서비스 재개 뒤의 새 DB(neodb_bad)를 지워 새 커밋 손실 가능 — 전환 후 DB 보존 · 새 커밋 이관 확인 뒤 정리(D-031) | P6(F-259와 함께 · G7 체크리스트) | 열림 |
+| F-295 | T-P2-200 보고 | 2026-12-07 | 중간 | infra/compose.prod.yml:26 · infra/docker/*.Dockerfile | 운영 compose job-worker · worker 이미지 연결 · 배포 때 worker:install 순서 | P2 201(outbox) 병합 뒤 도구 작업 | 열림 |
+| F-296 | T-P2-200 보고 | 2026-12-07 | 낮음 | scripts/worktree-env.ps1 | WORKER_HEALTH_PORT(기본 4330)를 worktree마다 배정하지 않음 — 여러 worktree 동시 실행 때 충돌 · 공용 통합 시험 헬퍼 위치(지금 apps/api/test/integration/pg.ts) | P2 묶음 끝 | 열림 |
+| F-297 | T-P2-101 수정 1 · D-030 | 2026-12-07 | 중간 | packages/db/test/integration/dict-search-perf.integration.ts | 여러 단어 p95 13.1ms(1.7만) · 초성 2자 p95 20.2ms(5만) — 23 §6-1 밖 수치, API 경로로 다시 재기 | P2 104 | 열림 |
+| F-298 | T-P2-101 수정 1 보고 | 2026-12-07 | 중간 | packages/rules/src/dict-search.ts · 목업 dictionary.html:291 | 목업 결과 순위(금칙어 → 정확 → 앞부분 → 부분)를 계약은 이름 · id 순(키셋)으로 — 순위 정렬 없음 · 기관 항목 과거명(old) 검색 칸 없음 | P2 102(순위) · 변경 내역 작업(과거명) | 열림 |
+| F-299 | T-P2-200 리뷰 | 2026-12-07 | 중간 | apps/worker/src/install.ts:18 | pgboss 모든 표에 쓰기 권한 — 런타임이 읽기만 하는 버전 표 등은 SELECT만(최소 권한) | P2 201 | 열림 |
+| F-300 | T-P2-200 리뷰 | 2026-12-07 | 중간 | apps/worker/src/runtime.ts:127 | 종료 유예 초과로 재시도 상태가 된 작업이 AbortSignal에 즉시 반응하면 stop() 전에 집계에서 빠져 시간 초과 로그 누락 | P2 201 | 열림 |
+| F-301 | T-P2-200 리뷰 | 2026-12-07 | 중간 | apps/worker/test/integration/worker.test.ts:41 | 정상 종료 시험이 1.5초 안에 폴링 · HTTP가 끝나야 통과 — 부하 시 불안정(Promise로 제어) | P2 201(200 수정 1에서 고치면 닫음) | 닫음 — T-P2-200 수정 1(236b7e0)에서 고침 |
+| F-302 | T-P2-101 재리뷰 1(TP2101-R01) | 2026-12-07 | 높음 | packages/rules/src/dict-search.ts:157 | 6단어 이상 검색어는 5번째 이후를 이어 붙여 단어별로 맞는 항목이 빠짐(예 T-C00001 설명 6단어) — 넘는 단어 버리기+안내 또는 길이 상한 안 단어별 조건 유지(D-030 덧붙임 2) | P2 102 | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).

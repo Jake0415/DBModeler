@@ -18,7 +18,7 @@
 - 커밋은 자기 브랜치에만. 메시지: `이모지 type(범위): 요약` + 본문(무엇 · 왜 · 검증) + 마지막 줄 `작업: <Task ID> · 모델: <모델 · effort> · 회차: <처음|수정 n>`. main에 병합하거나 push하지 않는다(조정자가 한다).
 - 사용자에게 보이는 글 · 문서 · 커밋 본문은 한국어.
 - **완료라고 하기 전에 실행 증거**: ‘통과’ · ‘고침’ · ‘동작함’은 그 턴에 실제로 돌린 명령과 결과(통과 n · 실패 n · 건너뜀 n, 종료 코드)를 보고에 붙일 때만 쓴다. 이전 실행 · 추측 · ‘아마’는 증거가 아니다.
-- **시험 결과 기록**(T-P0-05 병합 뒤부터): 제출 전 `npm run test:record -- --task <Task ID> --gate G1 --round <처음|n>`으로 요약 파일(`docs/impl/test-runs/`)을 만들어 같이 커밋하고, 보고에 그 경로를 붙인다([시험 계획 §6-1](../03-test-plan.md)).
+- **시험 결과 기록**: 작업 제출(G1)에서는 `trace:test` · `test:record`를 하지 않는다 — 전체 시험(`trace:test` — vitest 전체 + 통합 + Playwright)은 **단계 끝 관문(G6 · G7)에서만** 돈다. ① 작업 제출(G1) = `npm run typecheck` · `npm run lint` · **바뀐 패키지 · 앱의 vitest**(`VITEST_MAX_FORKS=2 npx vitest run <바뀐 경로>`, release-bundle 제외) · DB · API 작업이면 `npm run test:integration` · 맡은 E2E 파일만 `npx playwright test <파일>` · 바꾼 파일 커버리지 80% · RED→GREEN 증거 — 명령마다 통과 · 실패 · 건너뜀 수를 보고에 적는다. **G1에서 `trace:test` · `test:record`는 하지 않는다**(지시서에 남은 옛 문구보다 이 규칙이 우선). ② 수정 회차 = 실패했던 시험 + 고친 범위만 다시. ③ 병합(G4) = 조정자가 main에서 `npm run build` · `npm run lint` · `npx vitest run --exclude scripts/test/release-bundle.test.ts`(약 1 ~ 2분). ④ 설치 묶음 시험(release-bundle, 약 30분)은 `infra/release` · 설치 스크립트를 바꾼 작업과 G6 · G7에서만. 시험 결과 요약 파일(`docs/impl/test-runs/`)은 조정자가 관문(G6 · G7)에서 만든다([시험 계획 §6-1](../03-test-plan.md)).
 - **시험 안티패턴 금지**: 모의 객체(mock)의 동작만 확인하는 시험 · 시험만을 위한 제품 코드 분기 · 실패하는 시험을 skip · fixme · 기대값 바꾸기로 통과시키기 · 단언 없는 시험. 버그를 고치면 그 버그를 재현하는 시험을 먼저 실패로 확인한 뒤 고친다.
 
 ## 2-1. 추적 ID (빠지면 실패 — 계획 §15)

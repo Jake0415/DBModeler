@@ -153,8 +153,7 @@ test.describe('설정 › 사용자 · 역할', () => {
 });
 
 test.describe('감사 로그', () => {
-  // 표지 기록을 넣은 뒤 차례로 — 건수 비교가 같은 파일의 다른 시험과 겹치지 않게
-  test.describe.configure({ mode: 'serial' });
+  // 표지 기록은 묶음 시작에 한 번 넣는다(beforeAll). 차례 실행(serial)은 두지 않는다 — 시험마다 서로의 결과에 기대지 않고, 실행 순서는 playwright.config.ts workers: 1(F-278)
   const MARK = `E2E-TP124-${Date.now()}`;
   test.beforeAll(async () => {
     const c = new pg.Client({ connectionString: databaseUrl() });
@@ -166,7 +165,9 @@ test.describe('감사 로그', () => {
     }
   });
   const head = (page: Page) => main(page).locator('#alh b').first();
-  test('[SC-58] DA(tda) — 보존 5년 배지 · 표 열, 검색어로 거르면 주소에 q= 가 남고 Esc 로 지우면 다시 그려진다', async ({ page, accountAuth }) => {
+  // 데이터 행의 행위(act) 셀 — 표 열 순서 일시 · 사용자 · 종류(act) · 대상 · …(목업 audit.html 37줄). colspan 행(빈 결과 · 이어 받기 표지)은 뺀다
+  const actCells = (rows: ReturnType<Page['locator']>) => rows.filter({ hasNot: rows.page().locator('td[colspan]') }).locator('td:nth-child(3)');
+  test('[SC-58] DA(tda) — 보존 5년 배지 · 표 열, 검색어로 거르면 주소에 q= 가 남고 Esc 로 지우면 다시 그려진다 (F-276)', async ({ page, accountAuth }) => {
     await open(page, accountAuth, 'tda', '/audit');
     await expect(main(page).getByText('보존 5년', { exact: true })).toBeVisible();
     const table = main(page).getByRole('table').first();
@@ -185,16 +186,16 @@ test.describe('감사 로그', () => {
     await expect(rows).toHaveCount(1);
     await expect(rows.first()).toContainText('시험 계정 재생성');
     await expect.poll(() => new URL(page.url()).searchParams.get('q')).toBe('재생성');
-    await expect(head(page)).toHaveText(/^\d+건 중 1건$/);
-    expect(Number((await head(page).innerText()).split('건')[0])).toBeGreaterThanOrEqual(before);
+    // 같은 데이터 · 같은 기간에서 검색은 결과 수만 줄이고 전체 N은 그대로(목업 audit.html 89줄 ‘{기간 안 N}건 중 {걸린 수}건’, F-276)
+    await expect(head(page)).toHaveText(`${before}건 중 1건`);
     await search.press('Escape');
     await expect(search).toHaveValue('');
     await expect(rows).toHaveCount(total);
     await expect(page).not.toHaveURL(/[?&]q=/);
-    await expect(head(page)).toHaveText(/^\d+건$/);
+    await expect(head(page)).toHaveText(`${before}건`);
   });
 
-  test('[SC-58] 칩 ‘역할·권한’은 그 종류(로그인 · 계정)만 남기고 칩이 켜지며 주소에 f=role, ‘영구 삭제’는 빈 결과 · ‘모두 지우기’로 되돌린다', async ({ page, accountAuth }) => {
+  test('[SC-58] 칩 ‘역할·권한’은 그 종류(로그인 · 계정)만 남기고 칩이 켜지며 주소에 f=role, ‘영구 삭제’는 빈 결과 · ‘모두 지우기’로 되돌린다 (F-277)', async ({ page, accountAuth }) => {
     await open(page, accountAuth, 'tda', '/audit');
     const rows = main(page).getByRole('table').first().locator('tbody tr');
     await expect(rows.filter({ hasText: '로그인' }).first()).toBeVisible();
@@ -208,8 +209,10 @@ test.describe('감사 로그', () => {
     await expect(rows.filter({ hasText: '로그인' }).first()).toBeVisible();
     await expect(rows.filter({ hasText: MARK })).toHaveCount(0);
     await expect(head(page)).toHaveText(/^\d+건 중 \d+건$/);
-    // 빈 줄(이어 받기 표지 행)은 빼고 본다
-    for (const t of (await rows.allInnerTexts()).filter((x) => x.trim())) expect(t).toMatch(/역할|계정|사용자|인증|비밀번호|잠금|로그인|최초 관리자/);
+    // 행위(act) 셀(3열 ‘종류’)만 본다 — 대상 · 내용 · 사유 글에 든 단어로 통과하지 않게. 빈 줄(이어 받기 표지 행 · colspan)은 뺀다(F-277)
+    const roleActs = await actCells(rows).allInnerTexts();
+    expect(roleActs.length).toBeGreaterThan(0);
+    for (const act of roleActs) expect(act).toMatch(/역할|계정|사용자|인증|비밀번호|잠금|로그인|최초 관리자/);
     // 영구 삭제는 목록에 늘 없다(영구 삭제 기록 표는 뒤 작업 — kinds.ts) — 빈 결과 안내만 본다
     await main(page).getByRole('button', { name: '영구 삭제', exact: true }).click();
     await expect.poll(() => new URL(page.url()).searchParams.get('f')).toBe('purge');
@@ -220,7 +223,7 @@ test.describe('감사 로그', () => {
     await expect(rows.filter({ hasText: '로그인' }).first()).toBeVisible();
   });
 
-  test('[SC-58] 감리(taud)는 ‘감리 보기 — 조회 범위 …’ 띠가 보이고, 모델러(tmod)는 403(what=감사 로그)으로 바뀐다', async ({ page, accountAuth }) => {
+  test('[SC-58] 감리(taud)는 ‘감리 보기 — 조회 범위 …’ 띠가 보이고, 모델러(tmod)는 403(what=감사 로그)으로 바뀐다 (F-277)', async ({ page, accountAuth }) => {
     await open(page, accountAuth, 'taud', '/audit');
     await expect(main(page).getByText(/감리 보기 — 조회 범위/)).toBeVisible();
     await expect(main(page).getByText('기관 관리 기록(설정 · 계정)은 기관 담당자에게 요청하세요.', { exact: false })).toBeVisible();
@@ -229,7 +232,10 @@ test.describe('감사 로그', () => {
     await expect(rows.filter({ hasText: MARK })).toHaveCount(1);
     await expect(rows.filter({ hasText: '로그인' })).toHaveCount(0);
     await expect(rows.filter({ hasText: '시험 계정 재생성' })).toHaveCount(0);
-    for (const t of (await rows.allInnerTexts()).filter((x) => x.trim())) expect(t).toMatch(/내려받기|공표|사전 반영/);
+    // 행위(act) 셀만 — 목업 audOnly(63줄) /^내려받기|공표|사전 반영/ 와 같은 판정(F-277)
+    const audActs = await actCells(rows).allInnerTexts();
+    expect(audActs.length).toBeGreaterThan(0);
+    for (const act of audActs) expect(act.trim()).toMatch(/^내려받기|공표|사전 반영/);
     await page.context().clearCookies();
     await open(page, accountAuth, 'tmod', '/audit');
     await expect(page).toHaveURL(/\/error\?code=403/);

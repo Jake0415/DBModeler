@@ -17,9 +17,9 @@ import type { Pool } from 'pg';
 // 개발 compose와 같은 초기화 SQL(infra/postgres/initdb)로 역할을 만든 컨테이너에 소유 계정으로 마이그레이션한 뒤, 역할마다 실제로 붙어 본다.
 
 const migrations = fileURLToPath(new URL('../../migrations', import.meta.url));
+/** 마이그레이션 전체 수(journal) — 새 마이그레이션(0003 dict 등)이 생겨도 그대로 맞는다 */
+const ALL_MIGRATIONS = (JSON.parse(readFileSync(join(migrations, 'meta/_journal.json'), 'utf8')) as { entries: unknown[] }).entries.length;
 type Conn = { db: Db; pool: Pool };
-/** 저장소 마이그레이션 수(journal) — 새 마이그레이션이 생겨도 시험을 고치지 않게(T-P2-401: 0004 catalog · types · model) */
-const MIGRATION_COUNT = (JSON.parse(readFileSync(join(migrations, 'meta/_journal.json'), 'utf8')) as { entries: unknown[] }).entries.length;
 
 /** 권한 거부(42501 insufficient_privilege) */
 async function denied(p: Promise<unknown>): Promise<void> {
@@ -166,15 +166,15 @@ describe('DB 역할 · 권한 — 초기화 SQL로 역할을 만든 컨테이너
     ]);
   });
 
-  it('업무 스키마(iam · audit · catalog · types · model)는 neodb_app USAGE가 있고 모든 스키마 · 개체 소유는 neodb_owner · pg_trgm이 있다', async () => {
+  it('업무 스키마(iam · audit · dict · catalog · types · model)는 neodb_app USAGE가 있고 모든 스키마 · 개체 소유는 neodb_owner · pg_trgm이 있다', async () => {
     const r = await su.pool.query(`select
       (select string_agg(nspname, ',' order by nspname) from pg_namespace where nspname not like 'pg\\_%' and nspname not in ('information_schema', 'public')
          and has_schema_privilege('neodb_app', oid, 'USAGE')) as app_usage,
-      (select count(*)::int from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname in ('iam', 'audit', 'drizzle', 'catalog', 'types', 'model')
+      (select count(*)::int from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname in ('iam', 'audit', 'drizzle', 'dict', 'catalog', 'types', 'model')
          and c.relkind in ('r', 'p', 'S') and c.relowner <> 'neodb_owner'::regrole) as foreign_owned,
       (select extname from pg_extension where extname = 'pg_trgm') as trgm,
       pg_get_userbyid((select datdba from pg_database where datname = current_database())) as db_owner`);
-    expect(r.rows[0]).toEqual({ app_usage: 'audit,catalog,iam,model,types', foreign_owned: 0, trgm: 'pg_trgm', db_owner: 'neodb_owner' });
+    expect(r.rows[0]).toEqual({ app_usage: 'audit,catalog,dict,iam,model,types', foreign_owned: 0, trgm: 'pg_trgm', db_owner: 'neodb_owner' });
   });
 
   it('소유 계정 사전 점검은 통과하고, 앱 계정으로 붙으면 이유를 보이며 멈춘다', async () => {
@@ -369,7 +369,7 @@ describe('DB 역할 · 권한 — 초기화 SQL로 역할을 만든 컨테이너
         alter default privileges for role neodb_owner grant all on tables to neodb_app, public`);
 
       await migrate(d.o.db, { migrationsFolder: migrations });
-      expect(await applied(d.o)).toBe(MIGRATION_COUNT);
+      expect(await applied(d.o)).toBe(ALL_MIGRATIONS);
       const a = createDb(pg.uri('neodb_app', 'neodb_overgrant'), 1);
       try {
         await a.db.transaction((tx) => insertAudit(tx, { act: '0002 뒤 앱 행' }));
@@ -416,7 +416,7 @@ describe('DB 역할 · 권한 — 초기화 SQL로 역할을 만든 컨테이너
       expect(r.exitCode, r.output).toBe(0);
       expect(r.output).toMatch(/역할 소속 회수: pg_write_all_data ← neodb_app/);
       await migrate(d.o.db, { migrationsFolder: migrations });
-      expect(await applied(d.o)).toBe(MIGRATION_COUNT);
+      expect(await applied(d.o)).toBe(ALL_MIGRATIONS);
     } finally {
       await su.pool.query("do $$ begin if exists (select 1 from pg_auth_members where roleid = 'pg_write_all_data'::regrole and member = 'neodb_app'::regrole) then revoke pg_write_all_data from neodb_app; end if; end $$");
       await d.end();
@@ -504,7 +504,7 @@ describe('DB 역할 · 권한 — 초기화 SQL로 역할을 만든 컨테이너
       // 준 쪽에서 모두 회수하면 적용된다 — 허용 표와 같은 기본 권한(재부여 옵션 없는 SELECT)은 남아도 된다
       await asSuper('alter default privileges for role neodb in schema audit grant select on tables to neodb_app');
       await migrate(d.o.db, { migrationsFolder: migrations });
-      expect(await applied(d.o)).toBe(MIGRATION_COUNT);
+      expect(await applied(d.o)).toBe(ALL_MIGRATIONS);
       expect(await regrantable(d.s)).toBe(0);
     } finally { await d.end(); }
   }, 120_000);
@@ -524,7 +524,7 @@ describe('DB 역할 · 권한 — 초기화 SQL로 역할을 만든 컨테이너
         alter default privileges for role neodb_owner grant execute on functions to neodb_app with grant option`);
       expect(await regrantable(d.s)).toBeGreaterThan(8); // 0002 전에는 재부여 옵션이 있다
       await migrate(d.o.db, { migrationsFolder: migrations });
-      expect(await applied(d.o)).toBe(MIGRATION_COUNT);
+      expect(await applied(d.o)).toBe(ALL_MIGRATIONS);
       expect(await regrantable(d.s)).toBe(0);
       const p = (await d.s.pool.query(`select
           has_table_privilege('neodb_app', 'audit.events', 'SELECT') as sel,

@@ -152,6 +152,8 @@ orca orchestration check --wait --types worker_done,escalation,question --timeou
 - 도구 · 운영 작업(시험 도구 · CI · scripts · infra — 이미지 · 설치 묶음 · 스캔 · nginx 등, 제품 화면 · API · 권한이 아닌 작업)은 **수정 2회까지**. 그 뒤 막는 실패가 남으면 원인 점검(§5.5) 없이 조정자 결정(채택 · 범위 축소) → 결정 기록 · followups.
 - W1 경로(S0 ~ S6) 밖의 강화 · 운영 작업은 **P6으로 미룬다**. 단계 관문에 꼭 필요한 최소분만 그 단계에서.
 - 동시 실행 4 ~ 5개(공용 패키지 · 잠금 파일을 건드리는 계약 작업만 하나씩).
+- **관문(G5 묶음 끝 · G6 단계 끝 · G7 최종) 실행은 최대 2회**(2026-12-07 사용자 지시 — G6 한 번에 약 1시간 + 보강 작업 하루). 2회째도 실패하면 3회째를 돌리지 않는다: 조정자가 남은 실패를 결정 기록(D-xxx)에 적고, 실패 항목마다 followups에 `[속도]`(원래 심각도 · 처리 시점 = 다음 관문)로 올린 뒤 **다음 단계로 바로 넘어간다**. 남은 실패를 고치는 작업은 다음 단계 작업과 함께 돌리고 다음 관문에서 확인한다(G6은 P1 ~ Pn 누적이라 앞 단계 행도 다시 판정). G7은 다음이 없으므로 2회 뒤 남은 실패는 결정 기록 + 사람 확인 체크리스트로. 판정 조건(관문 기준)은 낮추지 않는다 — 실행 횟수만 제한한다.
+- **시험 층 줄이기(2026-12-07 사용자 지시 — 전체 시험 반복 금지)**: 전체 시험(`trace:test` — vitest 전체 + 통합 + Playwright)은 **단계 끝 관문(G6 · G7)에서만** 돈다. ① 작업 제출(G1) = `npm run typecheck` · `npm run lint` · **바뀐 패키지 · 앱의 vitest**(`VITEST_MAX_FORKS=2 npx vitest run <바뀐 경로>`, release-bundle 제외) · DB · API 작업이면 `npm run test:integration` · 맡은 E2E 파일만 `npx playwright test <파일>` · 바꾼 파일 커버리지 80% · RED→GREEN 증거 — 명령마다 통과 · 실패 · 건너뜀 수를 보고에 적는다. **G1에서 `trace:test` · `test:record`는 하지 않는다**(지시서에 남은 옛 문구보다 이 규칙이 우선). ② 수정 회차 = 실패했던 시험 + 고친 범위만 다시. ③ 병합(G4) = 조정자가 main에서 `npm run build` · `npm run lint` · `npx vitest run --exclude scripts/test/release-bundle.test.ts`(약 1 ~ 2분). ④ 설치 묶음 시험(release-bundle, 약 30분)은 `infra/release` · 설치 스크립트를 바꾼 작업과 G6 · G7에서만.
 - 관문(G1 ~ G7) 기준은 낮추지 않는다 — 리뷰를 줄인 만큼 E2E · 권한 감사 · 관문에서 잡는다.
 
 ### 5.5 수정 3회 뒤 원인 점검

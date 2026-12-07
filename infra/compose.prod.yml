@@ -56,9 +56,13 @@ services:
       POSTGRES_USER: postgres
       # 슈퍼유저 비밀번호는 파일로(공식 이미지의 *_FILE). 역할 4개는 SCRAM 검증값 파일(F-147 — 이미지의 00-neodb-role-secrets.sh)
       POSTGRES_PASSWORD_FILE: /run/secrets/neodb-secret-db-super
-      # 인코딩 · 정렬은 개발과 같게(§6.1). 컨테이너 안 접속도 비밀번호 없이 열어 두지 않는다:
+      # 인코딩 UTF8 · 정렬(LC_COLLATE)은 C(바이트 순 — 색인 순서가 OS glibc 판에 묶이지 않는다).
+      # 문자 분류(LC_CTYPE)만 C.utf8(T-P2-010): C면 pg_trgm이 한글을 글자로 보지 않아 show_trgm('고객번') = {} —
+      #   사전 한글 · 초성 검색이 trigram 색인을 못 쓴다(검색 성능 23 §6-1). --locale=C · --locale-provider=builtin(C.UTF-8)은 쓰지 않는다(한글 trigram이 빈다).
+      #   시험: packages/db/test/integration/prod-locale.integration.ts가 이 줄을 그대로 읽어 클러스터를 만든다. 기존 C 클러스터는 infra/release/INSTALL.md §7.
+      # 컨테이너 안 접속도 비밀번호 없이 열어 두지 않는다:
       # 유닉스 소켓 = peer(OS 사용자 postgres만), TCP = scram-sha-256(127.0.0.1 포함 — 기본값 trust를 쓰지 않는다)
-      POSTGRES_INITDB_ARGS: "--encoding=UTF8 --locale=C --auth-local=peer --auth-host=scram-sha-256"
+      POSTGRES_INITDB_ARGS: "--encoding=UTF8 --lc-collate=C --lc-ctype=C.utf8 --auth-local=peer --auth-host=scram-sha-256"
       NEODB_PERMS_CHECK: ${NEODB_PERMS_CHECK:-enforce}
     secrets:
       - neodb-secret-db-super

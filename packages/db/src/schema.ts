@@ -116,6 +116,7 @@ export const auditEvents = audit.table(
     index('events_actor_idx').on(t.actorId),
   ],
 );
+export * from './schema-dict.js';
 
 /** catalog · types · model(T-P2-401) */
 export * from './schema-catalog.js';
