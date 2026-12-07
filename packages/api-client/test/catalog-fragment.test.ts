@@ -2,8 +2,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { TEST_ACCOUNTS } from '@neodb/domain';
-import { actorOf, denyCodeOf, matrixCtx, type PermId } from '@neodb/rules';
+import { SYSTEM_CODE_RE, TEST_ACCOUNTS } from '@neodb/domain';
+import { actorOf, denyCodeOf, lookupDenyCode, matrixCtx, visibleSystems, type PermId } from '@neodb/rules';
 import { main as checkMain } from '../src/cli/check.js';
 import { DEFAULT_INPUT, PACKAGE_ROOT } from '../src/cli/shared.js';
 
@@ -14,8 +14,12 @@ import { DEFAULT_INPUT, PACKAGE_ROOT } from '../src/cli/shared.js';
  */
 const FRAGMENT = resolve(PACKAGE_ROOT, 'contract/fragments/catalog.openapi.json');
 const EMPTY_OPEN = resolve(PACKAGE_ROOT, 'test/fixtures/empty.open-operations.json');
-type Op = { operationId: string; 'x-perm': unknown; 'x-errors': string[]; parameters?: Array<{ $ref?: string }>; requestBody?: unknown };
-const doc = JSON.parse(readFileSync(FRAGMENT, 'utf8')) as { paths: Record<string, Record<string, Op>>; components: { schemas: Record<string, { properties?: Record<string, unknown>; additionalProperties?: unknown; required?: string[] }> } };
+type Resp = { $ref?: string; description?: string; content?: Record<string, { example?: { code?: string }; examples?: Record<string, { value?: { code?: string; field?: string } }> }> };
+type Op = { operationId: string; summary?: string; description?: string; 'x-perm': unknown; 'x-errors': string[]; parameters?: Array<{ $ref?: string }>; requestBody?: unknown; responses: Record<string, Resp> };
+const doc = JSON.parse(readFileSync(FRAGMENT, 'utf8')) as {
+  paths: Record<string, Record<string, Op>>;
+  components: { schemas: Record<string, { properties?: Record<string, { pattern?: string }>; additionalProperties?: unknown; required?: string[] }>; parameters: Record<string, { schema?: { pattern?: string } }> };
+};
 const ops = Object.entries(doc.paths).flatMap(([path, item]) => Object.entries(item).map(([method, op]) => ({ ...op, method: method.toUpperCase(), path })));
 const op = (id: string) => {
   const o = ops.find((x) => x.operationId === id);
@@ -49,6 +53,32 @@ describe('catalog 계약 조각 — operation · x-perm · x-errors', () => {
     expect(op('areasUpdateInfo')['x-errors']).toEqual(expect.arrayContaining(['CONFLICT_STALE_REVISION', 'CONFLICT_DUPLICATE', 'FORBIDDEN_SCOPE']));
     expect(op('typesUpdateSystemMap')['x-errors']).toEqual(expect.arrayContaining(['FORBIDDEN_SCOPE', 'CONFLICT_STALE_REVISION', 'VALIDATION_FORMAT']));
     expect(op('catalogPreviewNaming')['x-errors']).not.toContain('CONFLICT_STALE_REVISION');
+  });
+
+  it('[TP2401-01][ST-R02] 시스템 코드 형식 — 경로 · 등록 본문 pattern이 도메인 SYSTEM_CODE_RE와 같고 목업(영문 대문자로 시작, 대문자 · 숫자 2 ~ 10자, 밑줄 없음)을 따른다', () => {
+    expect(SYSTEM_CODE_RE.source).toBe('^[A-Z][A-Z0-9]{1,9}$');
+    const patterns = [doc.components.parameters.SystemCode.schema?.pattern, doc.components.schemas.SystemCreate.properties?.code.pattern];
+    for (const p of patterns) {
+      expect(p).toBe(SYSTEM_CODE_RE.source);
+      const re = new RegExp(p as string);
+      for (const ok of ['ERP', 'A1', 'RQMS', 'ABCDEFGHIJ']) expect(re.test(ok)).toBe(true);
+      for (const bad of ['A_B', 'ABCDEFGHIJK', 'A', '1AB', 'erp', 'ERP-1']) expect(re.test(bad)).toBe(false);
+    }
+  });
+
+  it('[TP2401-01][ST-R02] 시스템 등록 · 수정 — 코드 중복 · 활성 시스템 이름 중복 · 다른 시스템 코드와 같은 이름을 409 CONFLICT_DUPLICATE로 돌려준다(수정 PATCH 포함)', () => {
+    const codes409 = (id: string) => {
+      const c = op(id).responses['409']?.content?.['application/json'];
+      return { ex: Object.values(c?.examples ?? {}).map((e) => e.value), one: c?.example };
+    };
+    for (const id of ['catalogCreateSystem', 'catalogUpdateSystem']) {
+      expect(op(id)['x-errors']).toContain('CONFLICT_DUPLICATE');
+      const dup = codes409(id).ex.filter((v) => v?.code === 'CONFLICT_DUPLICATE');
+      expect(dup.map((v) => v?.field).sort()).toEqual(id === 'catalogCreateSystem' ? ['code', 'name', 'name'] : ['name', 'name']);
+      expect(op(id).description).toMatch(/활성 시스템.*이름.*409 CONFLICT_DUPLICATE/);
+      expect(op(id).description).toMatch(/다른 시스템의 코드와 같은 이름.*409 CONFLICT_DUPLICATE/);
+    }
+    expect(codes409('catalogUpdateSystem').ex.map((v) => v?.code)).toContain('CONFLICT_STALE_REVISION');
   });
 
   it('[ST-R02] 바꾸는 요청은 If-Match, 새로 만드는 POST는 Idempotency-Key — 미리보기는 저장 없음(둘 다 없음)', () => {
@@ -127,7 +157,7 @@ const TABLE: Array<{ ops: string[]; perm: PermId; system?: string; want: Record<
     want: { tadm: F, tda: null, tda2: S, tmod: F, tmodin: F, town: F, town2: F, taud: F, tview: F, texp: F, tdatmp: null, tstop: F, tmulti: null, tbiz: F },
   },
   {
-    ops: ['catalogListSystems', 'catalogGetSystem', 'areasList', 'areasGet', 'typesGetSystemMap', 'catalogPreviewNaming'], perm: 'model.view', system: 'RQMS',
+    ops: ['catalogGetSystem', 'areasList', 'areasGet', 'typesGetSystemMap', 'catalogPreviewNaming'], perm: 'model.view', system: 'RQMS',
     want: { tadm: null, tda: null, tda2: null, tmod: S, tmodin: null, town: null, town2: null, taud: S, tview: null, texp: F, tdatmp: null, tstop: F, tmulti: null, tbiz: null },
   },
 ];
@@ -143,4 +173,49 @@ describe('권한 영향 — x-perm × canUser(시험 계정 전체)', () => {
       expect(got).toEqual(row.want);
     });
   }
+});
+
+/** 직접 조회 operation — 대상 시스템(또는 영역)을 주소로 연다 */
+const LOOKUP_OPS = ['catalogGetSystem', 'areasList', 'areasGet', 'typesGetSystemMap', 'catalogPreviewNaming'];
+
+describe('[TP2401-02] model.view — 목록(걸러짐)과 직접 조회(403 · 404)를 따로 판정한다(15-rbac model.view · 29-rbac-r2 R-11 · §13.2)', () => {
+  const actors = TEST_ACCOUNTS.map((a) => actorOf(a));
+  const ctx = matrixCtx(actors);
+  const all = (v: Want | 'NOT_FOUND') => Object.fromEntries(TEST_ACCOUNTS.map((a) => [a.id, v]));
+
+  it('[TP2401-02][RP-R01] 시스템 목록 — 범위 밖 시스템은 403이 아니라 목록에서 빠진다(외주 모델러 · 감리도 목록 요청은 허용)', () => {
+    expect(op('catalogListSystems')['x-perm']).toBe('model.view');
+    const listCode = Object.fromEntries(actors.map((u) => [u.id, denyCodeOf(ctx, u, 'model.view')]));
+    expect(listCode).toEqual({ ...all(null), texp: F, tstop: F });
+    const seen = Object.fromEntries(actors.map((u) => [u.id, visibleSystems(ctx, u, 'model.view', ['ERP', 'RQMS'])]));
+    expect(seen).toEqual({
+      tadm: ['ERP', 'RQMS'], tda: ['ERP', 'RQMS'], tda2: ['ERP', 'RQMS'], tmod: ['ERP'], tmodin: ['ERP', 'RQMS'], town: ['ERP', 'RQMS'], town2: ['ERP', 'RQMS'],
+      taud: ['ERP'], tview: ['ERP', 'RQMS'], texp: [], tdatmp: ['ERP', 'RQMS'], tstop: [], tmulti: ['ERP', 'RQMS'], tbiz: ['ERP', 'RQMS'],
+    });
+  });
+
+  it('[TP2401-02][RP-R01] 직접 조회 — 담당 밖 시스템은 403 FORBIDDEN_SCOPE, 없는 대상은 담당 시스템 범위 계정 403 FORBIDDEN_SCOPE · 기관 전체 범위 계정만 404', () => {
+    const outScope = Object.fromEntries(actors.map((u) => [u.id, lookupDenyCode(ctx, u, 'model.view', { system: 'RQMS' }, true)]));
+    expect(outScope).toEqual({ ...all(null), tmod: S, taud: S, texp: F, tstop: F });
+    const missing = Object.fromEntries(actors.map((u) => [u.id, lookupDenyCode(ctx, u, 'model.view', { system: 'NOPE' }, false)]));
+    expect(missing).toEqual({ ...all('NOT_FOUND'), tmod: S, taud: S, texp: F, tstop: F });
+    const own = Object.fromEntries(actors.map((u) => [u.id, lookupDenyCode(ctx, u, 'model.view', { system: 'ERP' }, true)]));
+    expect(own).toEqual({ ...all(null), texp: F, tstop: F });
+  });
+
+  it('[TP2401-02] 계약 — 목록은 FORBIDDEN_SCOPE · NOT_FOUND가 없고 “걸러진다”를 적는다, 직접 조회 operation은 403 · 404 선택 조건을 적는다', () => {
+    const list = op('catalogListSystems');
+    expect(list['x-errors']).not.toContain('FORBIDDEN_SCOPE');
+    expect(list['x-errors']).not.toContain('NOT_FOUND');
+    expect(list.description).toMatch(/조회 범위 밖 시스템은 목록에서 빠진다.*403이 아니다/);
+    expect(list.responses['403'].description).toMatch(/범위 밖 시스템은 403이 아니라 목록에서 빠진다/);
+    for (const id of LOOKUP_OPS) {
+      const o = op(id);
+      expect(o['x-errors']).toEqual(expect.arrayContaining(['FORBIDDEN', 'FORBIDDEN_SCOPE', 'NOT_FOUND']));
+      expect(o.description, id).toMatch(/담당 시스템 범위 계정은 담당 밖 · 없는 대상 모두 403 FORBIDDEN_SCOPE/);
+      expect(o.description, id).toMatch(/기관 전체 범위 계정만 없는 대상 404 NOT_FOUND/);
+      expect(o.responses['403'].description, id).toMatch(/403 FORBIDDEN_SCOPE/);
+      expect(o.responses['404'].description, id).toMatch(/기관 전체 범위 계정만/);
+    }
+  });
 });

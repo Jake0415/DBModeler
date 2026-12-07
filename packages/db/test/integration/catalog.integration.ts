@@ -25,6 +25,17 @@ async function pgCode(p: Promise<unknown>): Promise<string> {
   return 'ok';
 }
 
+/** 오류 코드 · 제약 이름 — 409 CONFLICT_DUPLICATE로 바꿀 때 BE가 제약 이름으로 칸(code · name)을 가린다 */
+async function pgErr(p: Promise<unknown>): Promise<string> {
+  try {
+    await p;
+  } catch (e) {
+    const x = e as { code?: string; constraint?: string; cause?: { code?: string; constraint?: string } };
+    return `${x.code ?? x.cause?.code ?? 'unknown'} ${x.constraint ?? x.cause?.constraint ?? ''}`;
+  }
+  return 'ok';
+}
+
 const sys = (code: string, dbms: 'Oracle' | 'Tibero' | 'PostgreSQL' | 'MySQL' = 'Oracle') => ({ code, name: `${code} 시스템`, dbms, schemaName: code });
 
 describe('catalog · types · model 스키마(0004)', () => {
@@ -80,6 +91,29 @@ describe('catalog · types · model 스키마(0004)', () => {
     expect(await pgCode(app.pool.query("insert into catalog.systems (code, name, dbms, schema_name) values ('X1', 'x', 'DB2', 'X')"))).toBe('23514');
     const [row] = await app.db.select().from(systems).where(eq(systems.code, 'ERP'));
     expect(row).toMatchObject({ dbms: 'Oracle', namingTemplateId: 'default', namingTemplateVer: 1, finalModel: true, rev: 1, deletedAt: null, deletedBy: null, purgeAt: null });
+  });
+
+  it('[TP2401-01][ST-R02] 시스템 코드 형식 — 영문 대문자로 시작하는 대문자 · 숫자 2 ~ 10자만(밑줄 · 11자 이상 거부)', async () => {
+    for (const bad of ['A_B', 'ABCDEFGHIJK', 'A', '1AB']) expect(await pgErr(app.db.insert(systems).values(sys(bad))), bad).toBe('23514 systems_code_ck');
+    await app.db.insert(systems).values(sys('ABCDEFGHIJ'));
+  });
+
+  it('[TP2401-01][ST-R02] 시스템 이름 — 활성 시스템끼리 같은 이름 거부 · 삭제 보관 중이면 허용 · 다른 시스템의 코드와 같은 이름 거부(등록 · 수정 모두)', async () => {
+    await app.db.insert(systems).values({ ...sys('NMA'), name: '중복 이름' });
+    expect(await pgErr(app.db.insert(systems).values({ ...sys('NMB'), name: '중복 이름' }))).toBe('23505 systems_live_name_uq');
+    await app.db.update(systems).set({ deletedAt: new Date() }).where(eq(systems.code, 'NMA'));
+    await app.db.insert(systems).values({ ...sys('NMB'), name: '중복 이름' });
+    // 이름 = 다른 시스템 코드(삭제 보관 중 코드 포함), 코드 = 다른 시스템 이름
+    expect(await pgErr(app.db.insert(systems).values({ ...sys('NMC'), name: 'NMA' }))).toBe('23505 systems_name_code_uq');
+    await app.db.insert(systems).values({ ...sys('NMD'), name: 'NME' });
+    expect(await pgErr(app.db.insert(systems).values(sys('NME')))).toBe('23505 systems_name_code_uq');
+    // 수정(PATCH)도 같은 제약
+    await app.db.insert(systems).values({ ...sys('NMF'), name: 'F 이름' });
+    expect(await pgErr(app.db.update(systems).set({ name: '중복 이름' }).where(eq(systems.code, 'NMF')))).toBe('23505 systems_live_name_uq');
+    expect(await pgErr(app.db.update(systems).set({ name: 'NMB' }).where(eq(systems.code, 'NMF')))).toBe('23505 systems_name_code_uq');
+    // 자기 코드와 같은 이름은 허용(목업은 자기 자신을 빼고 비교)
+    await app.db.update(systems).set({ name: 'NMF' }).where(eq(systems.code, 'NMF'));
+    expect((await app.db.select().from(systems).where(eq(systems.code, 'NMF')))[0]?.name).toBe('NMF');
   });
 
   it('[MD-40] 시스템은 대상 DBMS · 기본 스키마 · 명명 템플릿(판) · 모델 확정 최종 승인 사용을 가진다 — 사전 선택 칸 없음(기관 공용)', async () => {
