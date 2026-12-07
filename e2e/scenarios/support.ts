@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { parseEnv } from 'node:util';
-import { expect, type APIResponse, type Page, type Response } from '@playwright/test';
+import { expect, type APIResponse, type Browser, type Locator, type Page, type Response } from '@playwright/test';
 
 /** 목업 assets/app.js 41줄 ROLE_NAME */
 export const ROLE_NAME: Record<string, string> = { modeler: '모델러', biz: '업무 담당자', da: 'DA', owner: '기관 담당자', admin: 'Admin', auditor: '감리' };
@@ -57,4 +57,209 @@ export async function expect403Screen(page: Page, what: string, need: string, ro
   await expect(box.locator('p')).toHaveText(`${josa(what)} ${need} 역할이 필요합니다. 지금 역할: ${roleLine(roles)}.`);
   await expect(box.getByRole('link', { name: '역할 변경 요청', exact: true })).toBeVisible();
   await expect(box.getByRole('link', { name: '홈으로', exact: true })).toBeVisible();
+}
+
+// ── 결재 시나리오 도우미(T-P2-206 S-02 · S-03 · S-04) — 화면 조작으로만 상태를 만든다. API는 확인(GET) · 거부 경로 확인에만 ──
+// 기대 근거: 목업 dictionary.html(바구니 · 신청 rq-go) · approvals.html(바닥 702 ~ 712 · MO-22 ~ 25) · settings.html(기관 › 결재).
+
+/** 역할별 브라우저 컨텍스트 — 로그인 화면을 실제로 한 번 거친다 */
+export async function openAs(browser: Browser, baseURL: string | undefined, id: string): Promise<Page> {
+  const page = await (await browser.newContext({ baseURL })).newPage();
+  expect((await loginWith(page, id, testPassword())).status(), `${id} 로그인`).toBe(200);
+  await expect(page.getByRole('navigation', { name: '주 메뉴' })).toBeVisible();
+  return page;
+}
+
+/** 단계별 스크린샷 — test-results/s206/<시나리오>-<단계>-<계정>.png(커밋하지 않음) */
+export async function shot(page: Page, name: string): Promise<void> {
+  await page.screenshot({ path: resolve(__dirname, '../../test-results/s206', `${name}.png`), fullPage: false }).catch(() => undefined);
+}
+
+export interface NewWord { name: string; abbr: string; eng?: string }
+
+/** 사전 바구니에 새 단어를 담는다(신청 화면 단어 칸 → 바구니에 담기) */
+export async function basketWords(page: Page, words: readonly NewWord[]): Promise<void> {
+  if (!/\/dictionary/.test(page.url())) await page.goto('/dictionary');
+  const panel = page.getByRole('complementary', { name: '바구니 · 신청하기' });
+  if (!(await panel.isVisible())) await page.locator('#b-req').click();
+  await expect(panel).toBeVisible();
+  const rows = page.locator('#q-body tr[data-key]');
+  for (const w of words) {
+    const before = await rows.count();
+    if (await panel.locator('.rq-form[data-rq="word"]').isHidden()) await panel.locator('[data-rq="word"].chip').click();
+    await page.locator('#wd-name').fill(w.name);
+    await page.locator('#wd-abbr').fill(w.abbr);
+    await page.locator('#wd-eng').fill(w.eng ?? `${w.abbr} Word`);
+    await page.locator('#add-word').click();
+    await expect(rows, `${w.name} 바구니에 담김`).toHaveCount(before + 1);
+  }
+}
+
+/** 바구니의 항목을 사유와 함께 신청한다 → POST 201 · 결재함(?new=1&doc=)으로. 문서 번호를 돌려준다 */
+export async function submitBasket(page: Page, why: string): Promise<string> {
+  await page.locator('#rq-why').fill(why);
+  if (await page.locator('#dup-why').isVisible()) await page.locator('#dup-why').fill('시험용 새 단어');
+  const created = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/v1/approvals' && r.request().method() === 'POST');
+  const go = page.locator('#rq-go');
+  await expect(go).toBeEnabled({ timeout: 15_000 });
+  await go.click();
+  // 경고가 있으면 버튼이 ‘경고 확인 후 신청하기’로 바뀐다 — 한 번 더(목업 rq-go)
+  await page.waitForTimeout(500);
+  if ((await go.isVisible()) && (await go.textContent())?.includes('경고 확인')) await go.click();
+  const res = await created;
+  expect(res.status(), `신청 POST — ${await res.text()}`).toBe(201);
+  const id = ((await res.json()) as { id: string }).id;
+  await expect(page).toHaveURL(/\/approvals\?/);
+  return id;
+}
+
+export async function requestWords(page: Page, words: readonly NewWord[], why: string): Promise<string> {
+  await page.goto('/dictionary');
+  await basketWords(page, words);
+  return submitBasket(page, why);
+}
+
+export interface ApprDoc {
+  id: string;
+  step: string;
+  rev: number;
+  req: string;
+  myTurn: boolean;
+  line: { steps: string[] };
+  items: Array<{ key: string; name: string; status: string; rejectWhy?: string | null }>;
+  history: Array<{ act: string; step: string; label: string; who: string; self: boolean; why: string }>;
+  actions: Record<string, boolean>;
+}
+/** 상세 API(확인용 GET) */
+export async function getDoc(page: Page, id: string): Promise<{ status: number; doc: ApprDoc | null }> {
+  const r = await page.request.get(`/api/v1/approvals/${encodeURIComponent(id)}`);
+  return { status: r.status(), doc: r.ok() ? ((await r.json()) as ApprDoc) : null };
+}
+/**
+ * 상자 목록의 문서 번호(확인용 GET). 목록은 dict.view · model.view가 있으면 모든 상자가 200(approvals.controller list — 볼 수 없는 문서만 빠진다),
+ * 없으면 403 FORBIDDEN_STALE_PERMISSION. 조회 실패를 ‘문서 없음’으로 읽어 부재 검사가 거짓 통과하지 않게, 기대 상태(기본 200)를 단언한다(TP2206-03).
+ * 200이면 문서 번호 배열, 거부가 기대되면(expectStatus ≠ 200) 빈 배열.
+ */
+export async function boxIds(page: Page, box: 'queue' | 'mine' | 'cc' | 'all', expectStatus = 200): Promise<string[]> {
+  const r = await page.request.get(`/api/v1/approvals?box=${box}&limit=100`);
+  expect(r.status(), `GET /api/v1/approvals?box=${box} — ${await r.text()}`).toBe(expectStatus);
+  if (expectStatus !== 200) return [];
+  return ((await r.json()) as { items: Array<{ id: string }> }).items.map((x) => x.id);
+}
+
+/** 결재함 상자 화면을 열고 그 상자의 행 문서 번호 */
+export async function boxRows(page: Page, box: 'queue' | 'mine' | 'cc' | 'all'): Promise<string[]> {
+  await page.goto(`/approvals?box=${box}`);
+  await expect(page.locator('#rows')).toBeVisible();
+  await expect(page.locator('#rows')).not.toHaveAttribute('aria-busy', 'true');
+  await page.waitForLoadState('networkidle');
+  return page.locator('#rows tr[data-id]').evaluateAll((trs) => trs.map((t) => t.getAttribute('data-id') ?? ''));
+}
+
+/** 상세 열기(?doc=) — 결재 문서 패널 */
+export async function openDoc(page: Page, id: string): Promise<Locator> {
+  await page.goto(`/approvals?doc=${encodeURIComponent(id)}`);
+  const pn = page.getByRole('complementary', { name: '결재 문서' });
+  await expect(pn).toBeVisible();
+  return pn;
+}
+
+const isAct = (id: string, act: string) => (r: Response) => new URL(r.url()).pathname === `/api/v1/approvals/${id}/${act}` && r.request().method() === 'POST';
+
+/** 상세 바닥 [승인] → MO-24 승인(의견 선택) → 응답 */
+export async function approveInPanel(page: Page, id: string, note = ''): Promise<Response> {
+  await page.locator('#btn-apr').click();
+  const dlg = page.locator('#mo-apr');
+  await expect(dlg).toBeVisible();
+  if (note) await dlg.locator('#apr-note').fill(note);
+  const [res] = await Promise.all([page.waitForResponse(isAct(id, 'approve')), dlg.getByRole('button', { name: '승인', exact: true }).click()]);
+  return res;
+}
+
+/** 상세 [반려] → MO-23(사유 빈칸이면 확인 막힘) → 사유 입력 → 반려 */
+export async function rejectInPanel(page: Page, id: string, why: string, opener?: Locator): Promise<{ res: Response; blockedEmpty: boolean }> {
+  await (opener ?? page.locator('#pn-doc [data-open="mo-reject"]').first()).click();
+  const dlg = page.locator('#mo-reject');
+  await expect(dlg).toBeVisible();
+  const ok = dlg.getByRole('button', { name: '반려', exact: true });
+  await dlg.locator('#rej-why').fill('');
+  const blockedEmpty = (await ok.getAttribute('aria-disabled')) === 'true';
+  await dlg.locator('#rej-why').fill(why);
+  const [res] = await Promise.all([page.waitForResponse(isAct(id, 'reject')), ok.click()]);
+  return { res, blockedEmpty };
+}
+
+/** 마지막 토스트 글 */
+export async function lastToast(page: Page): Promise<string> {
+  const t = page.locator('.toast').last();
+  await expect(t).toBeVisible();
+  return (await t.textContent())?.trim() ?? '';
+}
+
+export interface Policy { ver: number; finalDict: boolean; selfAppr: boolean; updatedAt: string | null; updatedBy: string | null }
+export async function readPolicy(page: Page): Promise<Policy> {
+  const r = await page.request.get('/api/v1/approval-policy');
+  expect(r.status(), '결재 정책 조회').toBe(200);
+  return (await r.json()) as Policy;
+}
+
+/** 설정 › 기관 › 결재에서 정책을 바꾸고 사유를 넣어 저장(바뀔 것이 없으면 아무것도 안 함) — 저장 응답 상태 */
+export async function savePolicy(page: Page, want: { finalDict?: boolean; selfAppr?: boolean }, why: string): Promise<number | null> {
+  await page.goto('/settings#org');
+  const fin = page.locator('#fin-dict');
+  await expect(fin).toBeVisible();
+  await expect(fin).toBeEnabled();
+  let n = 0;
+  if (want.finalDict !== undefined && (await fin.isChecked()) !== want.finalDict) {
+    await fin.setChecked(want.finalDict);
+    n++;
+  }
+  if (want.selfAppr !== undefined) {
+    const r = page.locator(want.selfAppr ? '#self-on' : '#self-off');
+    if (!(await r.isChecked())) {
+      await r.check();
+      n++;
+    }
+  }
+  if (!n) return null;
+  await page.locator('#sb-save').click();
+  const dlg = page.getByRole('dialog', { name: '결재 정책 저장' });
+  await expect(dlg).toBeVisible();
+  await dlg.getByLabel('변경 사유').fill(why);
+  const [res] = await Promise.all([
+    page.waitForResponse((r) => new URL(r.url()).pathname === '/api/v1/approval-policy' && r.request().method() !== 'GET'),
+    dlg.getByRole('button', { name: '저장', exact: true }).click(),
+  ]);
+  return res.status();
+}
+
+export interface AuditEv { act: string; target: string; why: string; result?: string; actor: { id: string | null; name?: string | null }; at: string }
+/** 감사 조회(확인용 GET) — 검색어로 좁힌 행 */
+export async function auditRows(page: Page, q: string): Promise<AuditEv[]> {
+  const r = await page.request.get(`/api/v1/audit/events?q=${encodeURIComponent(q)}&limit=100`);
+  expect(r.status(), '감사 조회').toBe(200);
+  return ((await r.json()) as { items: AuditEv[] }).items;
+}
+
+/** 파일 끝(afterAll): 결재 정책을 화면(설정 › 기관 › 결재)으로 시작 상태로 되돌린다 — 앞 단계가 실패해도 돈다 */
+export async function restorePolicy(adm: Page | undefined, start: Policy | undefined, why: string): Promise<void> {
+  if (!adm || !start) return;
+  const st = await savePolicy(adm, { finalDict: start.finalDict, selfAppr: start.selfAppr }, why);
+  if (st !== null) expect(st, '정책 되돌림 저장').toBe(200);
+  const now = await readPolicy(adm);
+  expect({ finalDict: now.finalDict, selfAppr: now.selfAppr }, '시작 정책으로 되돌림').toEqual({ finalDict: start.finalDict, selfAppr: start.selfAppr });
+}
+
+/**
+ * 목업 · 문서와 다른 점을 모은다 — 흐름의 뒤 단계를 막지 않게 그 자리에서 실패시키지 않고, 파일 끝 시험이 한꺼번에 판정한다(s13의 감사 판정과 같은 방식).
+ * check가 던지면 그 첫 줄을 label과 함께 gaps에 넣고 false.
+ */
+export async function noteGap(gaps: string[], label: string, check: () => Promise<unknown>): Promise<boolean> {
+  try {
+    await check();
+    return true;
+  } catch (e) {
+    gaps.push(`${label} — ${String((e as Error).message ?? e).split('\n').filter((l) => /Expected|Received|expected|received/.test(l)).slice(0, 2).join(' / ') || String(e).split('\n')[0]}`);
+    return false;
+  }
 }

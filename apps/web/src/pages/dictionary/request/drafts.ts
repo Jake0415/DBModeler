@@ -28,11 +28,13 @@ export function readDrafts(storage: Storage, uid: string): Draft[] {
   }
 }
 
-export function writeDrafts(storage: Storage, uid: string, list: readonly Draft[]): void {
+/** 저장하면 true — 저장 공간이 꽉 차는 등으로 못 쓰면 false(부른 쪽이 바구니를 바꾸기 전에 확인한다 — TP2206-01) */
+export function writeDrafts(storage: Storage, uid: string, list: readonly Draft[]): boolean {
   try {
     storage.setItem(draftStorageKey(uid), JSON.stringify(list));
+    return true;
   } catch {
-    /* 저장 공간이 꽉 참 */
+    return false;
   }
 }
 

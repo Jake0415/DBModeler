@@ -1,0 +1,97 @@
+/**
+ * ?redo=<문서 번호> 다시 신청(목업 dictionary.html 824 ~ 835 · CL10-03) — 반려 · 회수된 내 문서의 항목 · 사유로 바구니를 다시 채운다.
+ * 문서 내용은 결재 조회(approvalsGet)로 읽는다. 항목 반려 표시는 버리고 모든 항목을 담는다(목업 delete o.rej). 신청하면 새 신청번호.
+ */
+import type { ApprovalDetail, ApprovalItem } from '@neodb/api-client';
+import type { DictKind } from '@neodb/domain';
+import { newRowKey, type BasketRow, type FieldChange } from './basket';
+import { DATA_TYPE_OF } from './values';
+
+/** 목업 STEP_NAME(app.js 209줄) */
+export const REDO_STEP_NAME: Readonly<Record<string, string>> = { da: 'DA 승인', biz: '업무 검토', final: '최종 승인', done: '완료', withdrawn: '회수됨', rejected: '반려됨' };
+
+/** 다시 신청할 수 있나 — 내가 올린 사전 문서이고 반려 · 회수로 끝났을 때만 */
+export const canRedo = (d: Pick<ApprovalDetail, 'type' | 'req' | 'step'>, meId: string): boolean =>
+  d.type === 'dict' && d.req === meId && (d.step === 'rejected' || d.step === 'withdrawn');
+
+/** 막힐 때 안내 — 목업 문구 그대로 */
+export const redoDenyText = (d: Pick<ApprovalDetail, 'id' | 'step'>) => `${d.id}는 내가 보완할 수 있는 상태가 아닙니다(${REDO_STEP_NAME[d.step] ?? d.step})`;
+/** 못 찾음 · 볼 권한 없음(404) — 사전 상세(BH-dictionary-060)와 같은 꼴 */
+export const redoMissingText = (id: string) => `${id} 문서를 찾을 수 없거나 볼 권한이 없습니다`;
+
+/** 띠 — ‘<번호> 보완해서 다시 신청’ · 상태 · 마지막 의견 */
+export interface RedoBanner {
+  id: string;
+  stepName: string;
+  why: string;
+}
+export function redoBanner(d: Pick<ApprovalDetail, 'id' | 'step' | 'history'>): RedoBanner {
+  const last = d.history[d.history.length - 1];
+  return { id: d.id, stepName: REDO_STEP_NAME[d.step] ?? d.step, why: last?.why ?? '' };
+}
+
+const s = (v: unknown): string => (v == null ? '' : Array.isArray(v) ? v.map(String).join(', ') : typeof v === 'boolean' ? (v ? 'Y' : 'N') : String(v));
+const NAME_LABEL: Readonly<Record<DictKind, string>> = { word: '단어명', term: '용어명', 'entity-term': '엔터티명', domain: '도메인명', code: '코드명' };
+const TYPE_LETTER = Object.fromEntries(Object.entries(DATA_TYPE_OF).map(([k, v]) => [v, k]));
+
+/** 보안 속성 칸 글(values.ts secAfter의 역) */
+function secText(a: Record<string, unknown>): string {
+  if (!a.personal) return '없음';
+  if (!a.encrypted) return '개인정보';
+  return /단방향/.test(s(a.encryptMethod)) ? '개인정보 · 암호화(단방향)' : '개인정보 · 암호화(양방향)';
+}
+const physText = (a: Record<string, unknown>) => (a.length == null ? s(a.dataType) : `${s(a.dataType)}(${s(a.length)}${a.scale == null ? '' : `,${s(a.scale)}`})`);
+
+/** 변경 after → 폼 칸(values.ts fieldAfter의 역). before에 같은 칸이 있으면 지금 값으로 */
+function chgOf(kind: DictKind, before: Record<string, unknown>, after: Record<string, unknown>): Record<string, FieldChange> {
+  const out: Record<string, FieldChange> = {};
+  const put = (l: string, b: string, v: string) => (out[l] = [b, v]);
+  const one: Readonly<Record<string, string>> = { name: NAME_LABEL[kind], abbr: '영문약어명', eng: '영문명', description: '설명', synonyms: '이음동의어', forbidden: '금칙어', isFormat: '형식단어', dom: '도메인', allowed: '허용 값' };
+  for (const [k, l] of Object.entries(one)) if (k in after) put(l, s(before[k]), s(after[k]));
+  if ('dataType' in after || 'length' in after || 'scale' in after) put('물리 타입', 'dataType' in before ? physText(before) : '', physText(after));
+  if ('personal' in after || 'encrypted' in after) put('보안 속성', 'personal' in before ? secText(before) : '', secText(after));
+  return out;
+}
+
+/** 신규 after → 폼 값(values.ts addAfter의 역 — forms.ts vals 칸 이름) */
+function valsOf(after: Record<string, unknown>): Record<string, string> {
+  const o: Record<string, string> = {};
+  const put = (k: string, v: unknown) => {
+    const t = s(v);
+    if (t) o[k] = t;
+  };
+  put('eng', after.eng);
+  put('desc', after.description);
+  put('syn', after.synonyms);
+  put('forbid', after.forbidden);
+  if (typeof after.isFormat === 'boolean') o.fmt = after.isFormat ? 'Y' : 'N';
+  if (after.dataType != null) o.dataType = TYPE_LETTER[s(after.dataType)] ?? s(after.dataType);
+  put('len', after.length);
+  put('scale', after.scale);
+  put('allow', after.allowed);
+  if ('personal' in after && after.personal) o.sec = secText(after);
+  return o;
+}
+
+/** 문서 항목 → 바구니 행(새 행 키 — 신청하면 새 문서) */
+export function redoRows(items: readonly ApprovalItem[]): BasketRow[] {
+  return [...items]
+    .sort((a, b) => a.seq - b.seq)
+    .map((it) => {
+      const after = (it.after ?? {}) as Record<string, unknown>;
+      const r: BasketRow = { key: newRowKey(), kind: it.kind, op: it.op, name: it.name };
+      if (it.abbr) r.abbr = it.abbr;
+      if (it.op !== 'add') {
+        if (it.itemId) r.id = it.itemId;
+        if (it.itemVer != null) r.ver = it.itemVer;
+      }
+      if (it.op === 'add') {
+        if (typeof after.dom === 'string' && after.dom) r.dom = after.dom;
+        if (Array.isArray(after.parts) && after.parts.length) r.parts = after.parts.map(String);
+        const v = valsOf(after);
+        if (Object.keys(v).length) r.vals = v;
+      } else if (it.op === 'change') r.chg = chgOf(it.kind, (it.before ?? {}) as Record<string, unknown>, after);
+      else r.why = s(after.why);
+      return r;
+    });
+}

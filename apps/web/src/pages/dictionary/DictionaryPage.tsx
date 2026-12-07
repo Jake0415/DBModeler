@@ -9,9 +9,9 @@
  * - 저장한 검색: 사용자별 브라우저 저장(saved.ts) · 상세 하단은 dict.request가 없으면 ‘조회 전용’ 안내, 있으면 버튼 자리(동작은 T-P2-204)
  * - 401 · 403은 공통 갈래(session/authRedirect). 신청 · 바구니 · 일괄 · 공표 · 내려받기는 다른 작업 몫이라 그리지 않는다.
  */
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
+import { useContext, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 import { useInfiniteQuery, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link, Navigate, useLocation, useNavigate } from 'react-router';
+import { Link, Navigate, UNSAFE_DataRouterContext, useLocation, useNavigate } from 'react-router';
 import type { CommonEditionList, DictItemDetail, DictSearchItem, DictSearchPage } from '@neodb/api-client';
 import { DICT_KIND_NAME, DICT_SRC_NAME, SEARCH_OFFSET_MAX, type DictKind, type DictSrc } from '@neodb/domain';
 import { useApi, useMeData, useToday } from '../../context';
@@ -27,8 +27,10 @@ import { DEFAULT_COND, FIRST_PAGE, condCount, nextParam, type PageParam, condPar
 import { codeValueRows, kvRows, relationRows, relationTotal } from './detail';
 import { ListError, eulReul, failText, retryNextPage } from './fail';
 import { addSaved, loadSaved, removeSaved, savedLink, storeSaved, type Saved } from './saved';
-import { addRows, newRowKey, type Basket } from './request/basket';
-import { useBasket } from './request/basketStore';
+import { EMPTY_BASKET, addRows, newRowKey, type Basket } from './request/basket';
+import { basketSnapshot, saveBasketNow, useBasket } from './request/basketStore';
+import { addDraft, readDrafts, writeDrafts } from './request/drafts';
+import { canRedo, redoBanner, redoDenyText, redoMissingText, redoRows } from './request/redo';
 import { opRow, sameFields } from './request/change';
 import { DimButton, REQ_PARAM, RequestPanel, type FormKind, type PanelOpen } from './request/RequestPanel';
 import { SameDialog } from './request/SameDialog';
@@ -65,6 +67,8 @@ function reqOf(search: string, nonce: number): PanelOpen | null {
   if (r && REQ_PARAM[r]) return { kind: REQ_PARAM[r], nonce };
   return p.get('basket') === '1' ? { kind: 'term', nonce } : null;
 }
+/** 자동 보관 초안 이름의 시각 — 목업 nowStr(YYYY-MM-DD HH:mm) */
+const stamp = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 const selOf = (it: { kind: DictKind; id: string }) => `${it.kind}/${it.id}`;
 function parseSel(sel: string): { kind: DictKind; id: string } | null {
   const i = sel.indexOf('/');
@@ -154,6 +158,63 @@ export function DictionaryPage() {
     const r = canRequest ? reqOf(loc.search, Date.now()) : null;
     if (r) setRq(r);
   }, [loc.search, canRequest]);
+  // ?redo=<문서 번호> — 반려 · 회수된 내 문서를 바구니 · 사유로 다시 채운다(목업 824 ~ 835). 처리 뒤 주소에서 redo를 지운다.
+  // TP2206-02: 지금 주소의 redo 문서에 대한 응답만 반영한다 — redo가 바뀌거나 화면을 떠나면 그 요청은 취소 · 무시하고, 지울 때도 라우터의 지금 주소에서 그 redo만 지운다.
+  const redoId = canRequest ? new URLSearchParams(loc.search).get('redo') : null;
+  // TP2206-R1-01: 렌더 값(loc)과 effect 정리(live)는 라우터 이동 직후 · 다시 그리기 전에는 이전 화면을 가리킨다 — 반영 · 주소 변경 직전에는 라우터의 지금 위치를 읽는다
+  const dataRouter = useContext(UNSAFE_DataRouterContext)?.router;
+  const routerNow = useRef(() => dataRouter?.state.location ?? window.location);
+  routerNow.current = () => dataRouter?.state.location ?? window.location;
+  const redoPath = useRef(loc.pathname);
+  redoPath.current = loc.pathname;
+  useEffect(() => {
+    if (!redoId) return;
+    const ctl = new AbortController();
+    let live = true;
+    const path0 = redoPath.current;
+    /** 라우터의 지금 위치가 이 요청을 보낸 화면(경로)과 redo 문서 그대로인가 */
+    const stillMine = () => {
+      const l = routerNow.current();
+      return l.pathname === path0 && new URLSearchParams(l.search).get('redo') === redoId;
+    };
+    const clearRedo = () => {
+      if (!stillMine()) return;
+      const l = routerNow.current();
+      const p = new URLSearchParams(l.search);
+      p.delete('redo');
+      const next = p.toString() ? `?${p.toString()}` : '';
+      reqSeen.current = next;
+      void nav({ pathname: l.pathname, search: next, hash: l.hash }, { replace: true });
+    };
+    void (async () => {
+      const r = await api.call('approvalsGet', { path: { id: redoId }, signal: ctl.signal }).catch((e: unknown) => {
+        if (live) throw e;
+        return null; // 취소한 요청(redo가 바뀌었거나 화면을 떠남) — 조용히 끝낸다
+      });
+      if (!live || !r || !stillMine()) return;
+      try {
+        if (!r.ok) return toast(r.status === 404 || r.status === 403 ? redoMissingText(redoId) : failText(new ListError(r.status, r.error)), r.status === 404 || r.status === 403 ? 'info' : 'danger');
+        const d = r.data;
+        if (!canRedo(d, me.id)) return toast(redoDenyText(d), 'info');
+        const cur = basketSnapshot(me.id);
+        if (cur.items.length) {
+          const now = new Date();
+          const L = addDraft(readDrafts(localStorage, me.id), `자동 보관 · ${stamp(now)}`, cur, now, newRowKey());
+          // TP2206-01: 보관을 못 하면 지금 바구니 · 사유를 지우지 않는다(목업 829 ~ 831 — 보관한 뒤에만 바구니를 바꾼다)
+          if (!writeDrafts(localStorage, me.id, L)) return toast('지금 바구니를 초안으로 보관하지 못해 보완 신청을 열지 않았습니다 — 저장 공간이 부족합니다. 초안을 정리한 뒤 다시 여세요', 'danger');
+          toast('보완 신청을 열면서 지금 바구니는 초안으로 보관했습니다', 'info');
+        }
+        saveBasketNow(me.id, { ...EMPTY_BASKET, items: redoRows(d.items), reason: d.why });
+        setRq({ kind: 'term', redo: redoBanner(d), nonce: Date.now() });
+      } finally {
+        clearRedo();
+      }
+    })();
+    return () => {
+      live = false;
+      ctl.abort();
+    };
+  }, [redoId]);
 
   // L-2: 입력 뒤 150ms에 거른다 — 사람이 바꾼 검색은 선택 항목을 푼다(목업 input 처리)
   useEffect(() => {

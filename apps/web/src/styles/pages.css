@@ -216,3 +216,18 @@ h2.xi-h:focus { outline:none; }
 .xi-rv { border:0; margin:10px 0 0; padding:0; min-width:0; } .xi-rv legend { padding:0; font-size:13px; } .xi-rv label { margin-top:4px; }
 .xi-diff { margin:6px 0 0; padding-left:16px; font-size:12px; color:var(--fg-2); line-height:20px; }
 .ih-tbl td { vertical-align:top; } .ih-head { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:8px; }
+/* 산출물(SC-38 — 목업 outputs.html 13 ~ 21줄) */
+.ocards { display:grid; grid-template-columns:repeat(auto-fill, minmax(260px, 1fr)); gap:12px; }
+.ocard { border:1px solid var(--border); border-radius:var(--r-lg); background:var(--surface); padding:14px; cursor:pointer; display:flex; flex-direction:column; gap:6px; }
+.ocard:hover { border-color:var(--border-strong); }
+.ocard.on { border-color:var(--ink); box-shadow:0 0 0 1px var(--ink); }
+.ocard .f { display:flex; gap:4px; margin-top:auto; }
+button.ocard { font:inherit; color:inherit; text-align:left; width:100%; }
+button.ocard .caption, button.ocard b { display:block; }
+.prev { border:1px solid var(--ds-gray-400); border-radius:var(--r-lg); overflow:auto; font-size:14px; }
+.prev .ph { background:var(--surface); padding:10px 16px; font-weight:600; border-bottom:1px solid var(--ds-gray-400); }
+/* DDL · 산출물의 흐린 버튼(지금만 못 함 — aria-disabled + 이유) */
+#pn-gateb .btn[aria-disabled="true"], #pn-out .btn[aria-disabled="true"], #recent .btn[aria-disabled="true"] { opacity:.5; cursor:not-allowed; }
+.prev table { width:100%; border-collapse:collapse; }
+.prev td, .prev th { border-bottom:1px solid var(--ds-gray-400); padding:0 16px; height:44px; text-align:left; white-space:nowrap; }
+.prev th { font-weight:400; color:var(--fg-2); background:var(--ds-gray-100); }

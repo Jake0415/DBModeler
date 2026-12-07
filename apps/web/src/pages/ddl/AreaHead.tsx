@@ -1,0 +1,93 @@
+/**
+ * 영역 화면(DDL · 산출물) 공용 — 영역 읽기(catalog areasGet) · 경로(시스템 / 영역) · ‘영역 화면’ 메뉴(목업 app.js areaNav 1793줄 — 모델 · 표준 맞추기 · DDL · 산출물).
+ * 사본을 주소로 연 경우(?snap=) 모델 · DDL · 산출물 링크에 &snap=을 유지하고 표준 맞추기 툴팁에 ‘· 작업본 기준’(BH-ddl-003).
+ * 영역 · 시스템 읽기 실패: 403 FORBIDDEN_SCOPE는 오류 화면(need ‘이 시스템 조회 범위’), 그 밖은 catalog 공통 처리(CatalogFail).
+ */
+import { useQuery } from '@tanstack/react-query';
+import { Link, Navigate } from 'react-router';
+import type { Area, System } from '@neodb/api-client';
+import { useApi } from '../../context';
+import { forbiddenPath } from '../../session/authRedirect';
+import { CatalogFail } from '../system/CatalogFail';
+import { CATALOG_KEY, CatalogError, useSystem } from '../system/useCatalog';
+
+export const NEED_VIEW = '이 시스템 조회 범위';
+
+export function useArea(areaId: string | null) {
+  const api = useApi();
+  return useQuery({
+    queryKey: [...CATALOG_KEY, 'area', areaId ?? ''],
+    enabled: !!areaId,
+    queryFn: async ({ signal }): Promise<Area> => {
+      const r = await api.call('areasGet', { path: { areaId: areaId! }, signal });
+      if (!r.ok) throw new CatalogError(r.status, r.error);
+      return r.data;
+    },
+  });
+}
+
+/** 영역 + 그 시스템. 다 읽으면 ready */
+export function useAreaSystem(areaId: string | null): { area?: Area; system?: System; error: unknown; retry: () => void } {
+  const a = useArea(areaId);
+  const s = useSystem(a.data?.systemCode ?? null);
+  return {
+    area: a.data,
+    system: s.data,
+    error: a.error ?? s.error,
+    retry: () => {
+      if (a.error) void a.refetch();
+      if (s.error) void s.refetch();
+    },
+  };
+}
+
+/** 영역 · 시스템 읽기 실패 — 범위 밖은 오류 화면(what = ‘<시스템> DDL’ · ‘<시스템> 산출물’), 그 밖은 공통 처리 */
+export function AreaFail({ error, onRetry, what }: { error: unknown; onRetry: () => void; what: string }) {
+  if (error instanceof CatalogError && error.status === 403 && error.error.code === 'FORBIDDEN_SCOPE') return <Navigate to={forbiddenPath(NEED_VIEW, what)} replace />;
+  return <CatalogFail error={error} onRetry={onRetry} />;
+}
+
+export type AreaScreen = 'model' | 'std' | 'ddl' | 'out';
+
+export function AreaCrumbs({ area, system }: { area: Area; system: System }) {
+  const sysHref = `/system?system=${encodeURIComponent(system.code)}`;
+  return (
+    <nav className="crumbs" aria-label="경로">
+      <Link id="crumb-sys" to={sysHref}>
+        {system.name}
+      </Link>
+      <span className="sl" aria-hidden="true">
+        /
+      </span>
+      <Link to={`${sysHref}#area-${encodeURIComponent(area.id)}`} title="시스템 홈 · 이 업무 영역">
+        <span id="crumb-area">{area.name}</span>
+      </Link>
+      <span className="sl" aria-hidden="true">
+        /
+      </span>
+    </nav>
+  );
+}
+
+export function AreaNav({ area, here, snap }: { area: Area; here: AreaScreen; snap: string | null }) {
+  const a = encodeURIComponent(area.id);
+  const sn = snap ? `&snap=${encodeURIComponent(snap)}` : '';
+  const items: Array<[AreaScreen, string, string]> = [
+    ['model', `/model?area=${a}${sn}`, '모델'],
+    ['std', `/standardize?area=${a}`, '표준 맞추기'],
+    ['ddl', `/ddl?area=${a}${sn}`, 'DDL'],
+    ['out', `/outputs?area=${a}${sn}`, '산출물'],
+  ];
+  return (
+    <nav className="anav" aria-label={`${area.name} 화면`}>
+      {items.map(([k, href, label]) => {
+        const tip = k === 'std' && snap ? '표준 맞추기 · 작업본 기준' : label;
+        return (
+          <Link key={k} className={`anav-i${k === here ? ' on' : ''}`} to={href} aria-current={k === here ? 'page' : undefined} title={tip}>
+            <span>{label}</span>
+          </Link>
+        );
+      })}
+    </nav>
+  );
+}
