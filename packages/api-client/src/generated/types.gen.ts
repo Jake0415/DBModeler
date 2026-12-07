@@ -346,6 +346,10 @@ export type CommonEditionList = {
 };
 
 export type CreateUserRequest = {
+    /**
+     * 할당 업무 영역 id — 업무 담당자 역할에만(아니면 400 field areas) · 담당 시스템 안 영역만(400) · 없거나 삭제된 영역 400. 넓히면 기관 담당자 확인 필요(409 needs_owner_confirm, detail.areas — D-017 임시 동작, 일부만 저장하지 않음), 줄이기 · 비우기는 바로 적용되고 그 사람의 열린 세션이 끝난다. 업무 담당자 역할을 빼면 할당도 비운다
+     */
+    areas?: Array<string>;
     company: string;
     /**
      * 영문 소문자로 시작 · 소문자 · 숫자 · . _ - · 4~20자(대문자는 소문자로 바꿔 저장) · 중복 · 삭제된 계정의 ID 불가
@@ -1449,9 +1453,13 @@ export type TypeRules = {
 };
 
 /**
- * 보낸 칸만 바꾼다. ID · 할당 업무 영역 · 사업 · 인증 방식은 받지 않는다(400). 자기 자신은 이름 · 회사 · 부서 · 연락처만
+ * 보낸 칸만 바꾼다. ID · 사업 · 인증 방식은 받지 않는다(400). 자기 자신은 이름 · 회사 · 부서 · 연락처만
  */
 export type UpdateUserRequest = {
+    /**
+     * 할당 업무 영역 id — 업무 담당자 역할에만(아니면 400 field areas) · 담당 시스템 안 영역만(400) · 없거나 삭제된 영역 400. 넓히면 기관 담당자 확인 필요(409 needs_owner_confirm, detail.areas — D-017 임시 동작, 일부만 저장하지 않음), 줄이기 · 비우기는 바로 적용되고 그 사람의 열린 세션이 끝난다. 업무 담당자 역할을 빼면 할당도 비운다
+     */
+    areas?: Array<string>;
     company?: string;
     kind?: 'in' | 'out' | 'aud';
     mail?: string;
@@ -1478,6 +1486,10 @@ export type UpdateUserResult = {
 };
 
 export type UserItem = {
+    /**
+     * 할당 업무 영역 id(업무 담당자만 — 업무 검토 결재 범위, FB-7). 업무 담당자가 아니면 빈 배열
+     */
+    areas: Array<string>;
     /**
      * 인증 방식
      */

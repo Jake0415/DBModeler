@@ -88,7 +88,7 @@ export const SCHEMAS = {
   // ---- 설정 › 사용자(T-P1-05) — pw_hash · sess_rev는 어디에도 없다
   UserItem: {
     type: 'object',
-    required: ['id', 'name', 'company', 'org', 'phone', 'mail', 'roles', 'systems', 'auth', 'status', 'kind', 'until', 'viewScope', 'viewWhy', 'pwTemp', 'pwAt', 'fails', 'lockUntil', 'createdAt', 'lastLogin'],
+    required: ['id', 'name', 'company', 'org', 'phone', 'mail', 'roles', 'systems', 'areas', 'auth', 'status', 'kind', 'until', 'viewScope', 'viewWhy', 'pwTemp', 'pwAt', 'fails', 'lockUntil', 'createdAt', 'lastLogin'],
     properties: {
       id: { ...str, description: '로그인 ID(소문자) — 바꿀 수 없다' },
       name: str,
@@ -98,6 +98,7 @@ export const SCHEMAS = {
       mail: { ...str, description: '이메일(소문자)' },
       roles: { type: 'array', items: { type: 'string', enum: [...ROLES] }, description: '역할 — 빈 배열 = 조회만' },
       systems: { type: 'array', items: str, description: '담당 시스템 코드 목록 또는 ["전체"]' },
+      areas: { type: 'array', items: { ...str, format: 'uuid' }, description: '할당 업무 영역 id(업무 담당자만 — 업무 검토 결재 범위, FB-7). 업무 담당자가 아니면 빈 배열' },
       auth: { type: 'string', enum: ['local', 'sso'], description: '인증 방식' },
       status: { type: 'string', enum: ['active', 'stopped', 'locked'] },
       kind: { type: 'string', enum: ['in', 'out', 'aud'], description: '소속 — 내부 · 외주 · 감리' },
@@ -134,6 +135,7 @@ export const SCHEMAS = {
       roles: { type: 'array', items: { type: 'string', enum: [...ROLES] }, description: '하나 이상 — 비우려면 viewOnly: true. 높은 역할(업무 담당자 · DA · 기관 담당자 · Admin · 감리)은 지금 409(Q-6), 기관 담당자가 0명일 때 첫 기관 담당자만 바로' },
       viewOnly: { ...bool, description: '[조회만] — 역할 없이 보기만' },
       systems: { type: 'array', items: str, minItems: 1, description: '담당 시스템 코드 또는 ["전체"]' },
+      areas: { type: 'array', items: { ...str, format: 'uuid' }, maxItems: 50, description: '할당 업무 영역 id — 업무 담당자 역할에만(아니면 400 field areas) · 담당 시스템 안 영역만(400) · 없거나 삭제된 영역 400. 넓히면 기관 담당자 확인 필요(409 needs_owner_confirm, detail.areas — D-017 임시 동작, 일부만 저장하지 않음), 줄이기 · 비우기는 바로 적용되고 그 사람의 열린 세션이 끝난다. 업무 담당자 역할을 빼면 할당도 비운다' },
       kind: { type: 'string', enum: ['in', 'out', 'aud'], default: 'in' },
       until: { ...strOrNull, format: 'date', description: '사용 기한 — 외주 · 감리는 필수' },
       viewScope: { type: ['string', 'null'], enum: ['org', 'sys', null], description: '조회 범위 — 소속 기본값과 다르면 예외(사유 필수)' },
@@ -143,7 +145,7 @@ export const SCHEMAS = {
   UpdateUserRequest: {
     type: 'object',
     additionalProperties: false,
-    description: '보낸 칸만 바꾼다. ID · 할당 업무 영역 · 사업 · 인증 방식은 받지 않는다(400). 자기 자신은 이름 · 회사 · 부서 · 연락처만',
+    description: '보낸 칸만 바꾼다. ID · 사업 · 인증 방식은 받지 않는다(400). 자기 자신은 이름 · 회사 · 부서 · 연락처만',
     properties: {
       company: str,
       org: str,
@@ -153,6 +155,7 @@ export const SCHEMAS = {
       roles: { type: 'array', items: { type: 'string', enum: [...ROLES] } },
       viewOnly: { ...bool, description: 'roles: []를 보낼 때 [조회만] 표시' },
       systems: { type: 'array', items: str, minItems: 1 },
+      areas: { type: 'array', items: { ...str, format: 'uuid' }, maxItems: 50, description: '할당 업무 영역 id — 업무 담당자 역할에만(아니면 400 field areas) · 담당 시스템 안 영역만(400) · 없거나 삭제된 영역 400. 넓히면 기관 담당자 확인 필요(409 needs_owner_confirm, detail.areas — D-017 임시 동작, 일부만 저장하지 않음), 줄이기 · 비우기는 바로 적용되고 그 사람의 열린 세션이 끝난다. 업무 담당자 역할을 빼면 할당도 비운다' },
       kind: { type: 'string', enum: ['in', 'out', 'aud'] },
       until: { ...strOrNull, format: 'date' },
       viewScope: { type: ['string', 'null'], enum: ['org', 'sys', null] },

@@ -35,10 +35,10 @@ export type HighGate =
   | { kind: 'ok' }
   /** 첫 기관 담당자 — 바로 적용 + 감사 ‘첫 기관 담당자 지정’ */
   | { kind: 'boot' }
-  /** 기관 담당자 확인이 필요한 부분 — 새로 주는 높은 역할 · 넓히는 담당 시스템 */
-  | { kind: 'needs_owner_confirm'; roles: Role[]; systems: string[] };
+  /** 기관 담당자 확인이 필요한 부분 — 새로 주는 높은 역할 · 넓히는 담당 시스템 · 넓히는 할당 업무 영역(F7-01) */
+  | { kind: 'needs_owner_confirm'; roles: Role[]; systems: string[]; areas: string[] };
 
-type Grant = Pick<UserState, 'roles' | 'systems'>;
+type Grant = Pick<UserState, 'roles' | 'systems'> & { areas?: readonly string[] };
 const isHigh = (r: Role) => HIGH_ROLES.includes(r);
 
 /** 사용 중 기관 담당자로 세는 데 쓰는 대상의 상태 · 사용 기한 */
@@ -61,10 +61,15 @@ export function highRoleGate(prev: Grant | null, next: Grant, o: { activeOwners:
   const prevRoles = prev?.roles ?? [];
   const add = next.roles.filter((r) => isHigh(r) && !prevRoles.includes(r));
   const sysAdd = prev && !prev.systems.includes(ALL_SYSTEMS) ? next.systems.filter((c) => !prev.systems.includes(c)) : [];
-  const widen = !!prev && next.roles.some((r) => isHigh(r) && prevRoles.includes(r)) && sysAdd.length > 0;
+  // 할당 업무 영역 넓히기 = 업무 검토 권한 넓히기(F7-01 — 목업 gateHigh 526 · 527줄). 업무 담당자를 새로 주면 영역도 확인 요청에 함께
+  const prevAreas = prev?.areas ?? [];
+  const areaAdd = next.roles.includes('biz') ? (next.areas ?? []).filter((a) => !prevAreas.includes(a)) : [];
+  const sysWiden = !!prev && next.roles.some((r) => isHigh(r) && prevRoles.includes(r)) && sysAdd.length > 0;
+  const areaWiden = !!prev && prevRoles.includes('biz') && areaAdd.length > 0;
+  const widen = sysWiden || areaWiden;
   if (!add.length && !widen) return { kind: 'ok' };
   if (o.activeOwners === 0 && add.length === 1 && add[0] === 'owner' && !widen && countsAsActiveOwner(o.targetAfter, o.today)) return { kind: 'boot' };
-  return { kind: 'needs_owner_confirm', roles: add, systems: widen ? sysAdd : [] };
+  return { kind: 'needs_owner_confirm', roles: add, systems: sysWiden ? sysAdd : [], areas: areaAdd };
 }
 
 /** 잠근 뒤 DB에서 다시 읽은 실행자 — sess_rev · lock_until은 판정에만 쓰고 어디에도 내보내지 않는다 */
@@ -114,32 +119,39 @@ export interface UserChange {
   rolesRemoved: boolean;
   /** 담당 시스템을 줄였다 — 세션을 끝낸다(목업 702줄) */
   systemsReduced: boolean;
+  /** 할당 업무 영역을 줄였다(비우기 포함) — 세션을 끝낸다(목업 702줄 · F7-03) */
+  areasReduced: boolean;
 }
 
-export function describeUserChange(prev: UserState, next: UserState): UserChange {
+/** areaName = 영역 id → 이름(감사 문구 — 없으면 id 그대로) */
+export function describeUserChange(prev: UserState, next: UserState, areaName: (id: string) => string = (id) => id): UserChange {
   const roleChg = !same(prev.roles, next.roles);
   const sysChg = !same(prev.systems, next.systems);
+  const areaChg = !same(prev.areas, next.areas);
+  const areaText = (xs: readonly string[]) => xs.map(areaName).join(', ') || '—';
   const acctChg = acctText(prev) !== acctText(next) || prev.viewWhy !== next.viewWhy;
   const infoChg = INFO_KEYS.filter((k) => prev[k] !== next[k]);
   const why = [
     roleChg ? `역할 ${roleText(prev.roles)} → ${roleText(next.roles)}` : '',
     sysChg ? `담당 ${sysText(prev.systems)} → ${sysText(next.systems)}` : '',
+    areaChg ? `할당 업무 영역 ${areaText(prev.areas)} → ${areaText(next.areas)}` : '', // 목업 709줄 · F7-05
     acctChg ? `${acctText(prev)} → ${acctText(next)}` : '',
     infoChg.length ? `${infoChg.map((k) => FIELD_LABEL[k]).join(' · ')} 수정` : '',
   ].filter(Boolean).join(' · ');
   const act: UserAct = roleChg ? '역할 변경' : sysChg ? '담당 시스템 변경' : acctChg ? '소속 · 기한 · 조회 범위 변경' : '사용자 정보 수정';
   return {
-    changed: roleChg || sysChg || acctChg || infoChg.length > 0,
+    changed: roleChg || sysChg || areaChg || acctChg || infoChg.length > 0,
     act,
     why,
     rolesRemoved: prev.roles.some((r) => !next.roles.includes(r)),
     systemsReduced: !next.systems.includes(ALL_SYSTEMS) && prev.systems.some((s) => !next.systems.includes(s)),
+    areasReduced: prev.areas.some((a) => !next.areas.includes(a)),
   };
 }
 
 /** 자기 보호 칸(15:75 · 14:46) — 역할 · 담당 시스템 · 소속 · 기한 · 조회 범위가 바뀌는가(연락처 · 이름 · 회사 · 부서는 허용) */
 export function selfProtectedChange(prev: UserState, next: UserState): boolean {
-  return !same(prev.roles, next.roles) || !same(prev.systems, next.systems) || prev.kind !== next.kind || prev.until !== next.until
+  return !same(prev.roles, next.roles) || !same(prev.systems, next.systems) || !same(prev.areas, next.areas) || prev.kind !== next.kind || prev.until !== next.until
     || prev.viewScope !== next.viewScope || prev.viewWhy !== next.viewWhy;
 }
 

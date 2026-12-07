@@ -1,7 +1,7 @@
 import { and, desc, eq, inArray, isNull, sql, type SQL } from 'drizzle-orm';
 import { latestApprovalPolicy, schema, type DbTx } from '@neodb/db';
 import {
-  APPR_REVIEW_STEPS, apprActLabel, type Actor, type ApprAct, type ApprItemStatus, type ApprovalDoc, type ApprovalPolicy, type DictItemOp, type DictKind,
+  APPR_REVIEW_STEPS, apprActLabel, type Actor, type ApprHistAct, type ApprItemStatus, type ApprovalDoc, type ApprovalPolicy, type DictItemOp, type DictKind,
   type DocHistoryEntry, type DocType, type LineStep, type Role, type Step,
 } from '@neodb/domain';
 import { canUserSeeDoc, orgPolicyOf, type DocVisibility, type RulesCtx, type VisClause } from '@neodb/rules';
@@ -17,7 +17,7 @@ import type { Db } from '../common/db.provider.js';
  *   lastApproverNot{step, ids} → 그 단계의 마지막 승인 이력(act = 'approve', at 최신)의 who · for_id가 ids에 없음(없으면 참)
  */
 type Q = Db | DbTx;
-const D = schema.documents, H = schema.docHistory, I = schema.docItems, U = schema.users, UR = schema.userRoles, US = schema.userSystems;
+const D = schema.documents, H = schema.docHistory, I = schema.docItems, U = schema.users, UR = schema.userRoles, US = schema.userSystems, UA = schema.userAreas;
 
 /* ---------- 열람 범위 → SQL ---------- */
 
@@ -53,15 +53,19 @@ export function visibilitySql(v: DocVisibility): SQL {
 
 /* ---------- 판정 입력 ---------- */
 
-/** 사용자 전체(활성 · 중지 포함 — 결재 후보 · 위임 계산용). 위임(deleg) · 업무 영역 할당(areas) 표는 아직 없다(P4 · 605) */
+/**
+ * 사용자 전체(활성 · 중지 포함 — 결재 후보 · 위임 계산용). 할당 업무 영역(areas — iam.user_areas, T-P2-605)은 영역 id 문자열(소문자 uuid) 순.
+ * 위임(deleg) 표는 아직 없다(P4). 판정마다 같은 트랜잭션에서 다시 읽는다(설계 §13.4 · F7-03).
+ */
 export async function loadUsers(db: Q): Promise<Array<Actor & { sessRev: number }>> {
   const rows = await db.select({
     u: U,
     roles: sql<Role[]>`coalesce((select array_agg(r.role) from ${UR} r where r.user_id = ${U.id}), '{}')`,
     systems: sql<string[]>`coalesce((select array_agg(y.system_code) from ${US} y where y.user_id = ${U.id}), '{}')`,
+    areas: sql<string[]>`coalesce((select array_agg(a.area_id::text order by a.area_id) from ${UA} a where a.user_id = ${U.id}), '{}')`,
   }).from(U);
-  return rows.map(({ u, roles, systems }) => ({
-    id: u.id, name: u.name, roles, systems, status: u.status, kind: u.kind, until: u.until ?? undefined, viewScope: u.viewScope ?? undefined, pwTemp: u.pwTemp, sessRev: u.sessRev,
+  return rows.map(({ u, roles, systems, areas }) => ({
+    id: u.id, name: u.name, roles, systems, areas, status: u.status, kind: u.kind, until: u.until ?? undefined, viewScope: u.viewScope ?? undefined, pwTemp: u.pwTemp, sessRev: u.sessRev,
   }));
 }
 
@@ -93,10 +97,12 @@ export async function loadRulesCtx(db: Q): Promise<{ ctx: RulesCtx; policy: Poli
 export interface DocRow {
   id: string; type: DocType; step: Step; line: LineStep[]; systemCode: string | null; policyVer: number; req: string; cc: string[];
   key: string; area: string | null; title: string; why: string; rev: number; createdAt: Date; doneAt: Date | null;
+  /** 모델: 제출한 모델 버전 · 제출 사본(부수 효과 포트 — model-effects.ts). 사전: null */
+  modelVer: number | null; snapshotId: string | null; snapshotHash: string | null;
   /** 신청 시각을 DB 정밀도(마이크로초) 그대로 — UTC ISO 'YYYY-MM-DDTHH:MI:SS.ffffffZ'(목록 커서 · 대기함 쪽 나눔. Date는 밀리초로 줄어든다) */
   createdUs: string;
 }
-export interface HistRow { docId: string; at: Date; step: Step; act: ApprAct | 'submit'; who: string; forId: string | null; self: boolean; why: string; items: string[] }
+export interface HistRow { docId: string; at: Date; step: Step; act: ApprHistAct | 'submit'; who: string; forId: string | null; self: boolean; why: string; items: string[] }
 export interface ItemRow {
   key: string; seq: number; kind: DictKind; op: DictItemOp; itemId: string | null; itemVer: number | null; name: string; abbr: string;
   after: Record<string, unknown> | null; before: Record<string, unknown> | null; dep: string[]; status: ApprItemStatus; rejectWhy: string | null;
@@ -105,6 +111,7 @@ export interface ItemRow {
 export const DOC_COLS = {
   id: D.id, type: D.type, step: D.step, line: D.line, systemCode: D.systemCode, policyVer: D.policyVer, req: D.req, cc: D.cc,
   key: D.key, area: D.area, title: D.title, why: D.why, rev: D.rev, createdAt: D.createdAt, doneAt: D.doneAt,
+  modelVer: D.modelVer, snapshotId: D.snapshotId, snapshotHash: D.snapshotHash,
   createdUs: sql<string>`to_char(${D.createdAt} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`,
 };
 

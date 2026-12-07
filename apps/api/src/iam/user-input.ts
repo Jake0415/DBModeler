@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { ALL_SYSTEMS, ROLES, type AccountKind, type Role, type ViewScope } from '@neodb/domain';
-import { fail } from '../common/errors.js';
+import { AppError, fail } from '../common/errors.js';
 
 /**
  * 설정 › 사용자(SC-42) 입력 해석 — 목업 docs/ux/mockups/settings.html 589 ~ 603줄 problems() · 14-user-account-auth 31 ~ 36줄.
@@ -35,7 +35,7 @@ const VIEW_SCOPES: readonly ViewScope[] = ['org', 'sys'];
 /** 칸 이름 → 화면 이름(문구 자리표시 label) — 목업 F 배열 · 594 ~ 603줄 */
 export const FIELD_LABEL: Readonly<Record<string, string>> = {
   id: 'ID', company: '회사명', org: '부서명', name: '이름', phone: '전화번호', mail: '이메일',
-  roles: '역할', systems: '담당 시스템', until: '사용 기한', viewWhy: '조회 범위 예외 사유', why: '사유',
+  roles: '역할', systems: '담당 시스템', areas: '할당 업무 영역', until: '사용 기한', viewWhy: '조회 범위 예외 사유', why: '사유',
 };
 
 /** 사용자 한 명의 바꿀 수 있는 상태(정규화 뒤) */
@@ -49,6 +49,8 @@ export interface UserState {
   roles: Role[];
   /** 글자 순 · ‘전체’가 있으면 ['전체'] 하나 */
   systems: string[];
+  /** 할당 업무 영역(catalog.areas.id 소문자 · 정렬) — 업무 담당자(biz)만(FB-7 §1). 판정 입력 Actor.areas */
+  areas: string[];
   kind: AccountKind;
   until: string | null;
   /** 예외만 저장 — 소속 기본값(내부 = 기관 전체, 외주 · 감리 = 담당 시스템)과 같으면 null */
@@ -91,6 +93,21 @@ function systemList(v: unknown): string[] {
   return list.sort();
 }
 
+/** 영역 id(uuid) — 대소문자를 가리지 않아 소문자로 맞춘다(@neodb/db replaceUserAreas와 같게) */
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+function areaList(v: unknown): string[] {
+  const list = [...new Set(strList(v, 'areas').map((a) => a.toLowerCase()))];
+  if (list.some((a) => !UUID_RE.test(a))) throw badFormat('areas');
+  return list.sort();
+}
+
+/** 목업 settings.html 601줄 */
+export const AREAS_BIZ_ONLY_MSG = '할당 업무 영역은 업무 담당자 역할에만 둡니다';
+/** 목업 settings.html 602줄 — 담당 시스템 밖 영역 이름들 */
+export const areasOutsideMsg = (names: readonly string[]) => `담당 시스템 밖 업무 영역은 할당할 수 없습니다 — ${names.join(', ')}`;
+/** 할당 업무 영역 검사 오류(400 VALIDATION_FORMAT · field areas) — 문구는 목업 그대로 */
+export const areasError = (message: string, detail?: Record<string, unknown>) => new AppError(400, 'VALIDATION_FORMAT', message, 'areas', detail);
+
 function oneOf<T extends string>(v: unknown, list: readonly T[], field: string, nullable: true): T | null;
 function oneOf<T extends string>(v: unknown, list: readonly T[], field: string, nullable?: false): T;
 function oneOf<T extends string>(v: unknown, list: readonly T[], field: string, nullable = false): T | null {
@@ -102,19 +119,20 @@ function oneOf<T extends string>(v: unknown, list: readonly T[], field: string, 
 /** 소속 기본 조회 범위(rules viewScopeOf와 같은 규칙) */
 export const defaultViewScope = (kind: AccountKind): ViewScope => (kind === 'out' || kind === 'aud' ? 'sys' : 'org');
 
-const STATE_KEYS = ['company', 'org', 'name', 'phone', 'mail', 'roles', 'systems', 'kind', 'until', 'viewScope', 'viewWhy'] as const;
+const STATE_KEYS = ['company', 'org', 'name', 'phone', 'mail', 'roles', 'systems', 'areas', 'kind', 'until', 'viewScope', 'viewWhy'] as const;
 const CREATE_KEYS: readonly string[] = ['id', ...STATE_KEYS, 'viewOnly'];
 const PATCH_KEYS: readonly string[] = [...STATE_KEYS, 'viewOnly'];
 
 /** 칸 하나씩 모양 확인 · 정규화(검사는 checkState에서) */
 function readFields(body: Record<string, unknown>, allowed: readonly string[]): UserPatch & { id?: string } {
-  for (const k of Object.keys(body)) if (!allowed.includes(k)) throw malformed(k); // areas · projectId · auth 등 — 표가 없거나 받지 않는 칸
+  for (const k of Object.keys(body)) if (!allowed.includes(k)) throw malformed(k); // projectId · auth 등 — 표가 없거나 받지 않는 칸
   const out: UserPatch & { id?: string } = {};
   if ('id' in body) out.id = text(body.id, 'id').toLowerCase();
   for (const k of ['company', 'org', 'name', 'phone'] as const) if (k in body) out[k] = text(body[k], k);
   if ('mail' in body) out.mail = text(body.mail, 'mail').toLowerCase();
   if ('roles' in body) out.roles = roleList(body.roles);
   if ('systems' in body) out.systems = systemList(body.systems);
+  if ('areas' in body) out.areas = areaList(body.areas);
   if ('kind' in body) out.kind = oneOf(body.kind, KINDS, 'kind');
   if ('until' in body) out.until = textOrNull(body.until, 'until');
   if ('viewScope' in body) out.viewScope = oneOf(body.viewScope, VIEW_SCOPES, 'viewScope', true);
@@ -139,6 +157,7 @@ function checkState(s: UserState): UserState {
   if (!PHONE_RE.test(s.phone)) throw badFormat('phone');
   if (s.mail.length > MAIL_MAX || !MAIL_RE.test(s.mail) || s.mail.includes('..')) throw badFormat('mail');
   if (!s.systems.length) throw requiredSelect('systems');
+  if (s.areas.length && !s.roles.includes('biz')) throw areasError(AREAS_BIZ_ONLY_MSG);
   if (s.until !== null && !validDate(s.until)) throw badFormat('until');
   if (s.kind !== 'in' && !s.until) throw requiredSelect('until');
   const viewScope = s.viewScope === defaultViewScope(s.kind) ? null : s.viewScope;
@@ -155,7 +174,7 @@ export function parseCreateUser(body: unknown): CreateUserInput {
   if (!f.id) throw required('id');
   const state: UserState = {
     company: f.company ?? '', org: f.org ?? '', name: f.name ?? '', phone: f.phone ?? '', mail: f.mail ?? '',
-    roles: f.roles ?? [], systems: f.systems ?? [], kind: f.kind ?? 'in', until: f.until ?? null,
+    roles: f.roles ?? [], systems: f.systems ?? [], areas: f.areas ?? [], kind: f.kind ?? 'in', until: f.until ?? null,
     viewScope: f.viewScope ?? null, viewWhy: f.viewWhy ?? null,
   };
   // 필수 칸(목업 F 순서) → ID 형식 → 나머지
@@ -178,6 +197,8 @@ export function parseUpdateUser(body: unknown): UserPatch {
 export function mergeUserPatch(cur: UserState, p: UserPatch): UserState {
   const next: UserState = { ...cur };
   for (const k of STATE_KEYS) if (p[k] !== undefined) (next as unknown as Record<string, unknown>)[k] = p[k];
+  // 업무 담당자 역할을 빼면 할당도 비운다(areas를 함께 보내지 않았을 때 — 보냈으면 checkState가 400)
+  if (!next.roles.includes('biz') && p.areas === undefined) next.areas = [];
   const viewScope = next.viewScope === defaultViewScope(next.kind) ? null : next.viewScope;
   return { ...next, viewScope, viewWhy: viewScope ? next.viewWhy : null };
 }
