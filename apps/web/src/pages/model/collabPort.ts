@@ -235,6 +235,7 @@ export function memoryPort(opts: MemoryPortOptions = {}): CollabPort & { control
           if (timer) clearTimeout(timer);
           subs.clear();
           control.session = null;
+          doc.destroy();
         },
       };
       control.session = session;

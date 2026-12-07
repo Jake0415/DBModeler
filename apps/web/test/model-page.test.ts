@@ -37,23 +37,47 @@ const TERMS: DictSearchItem[] = [
   { id: 't2', name: '고객등급명', abbr: 'CUST_GRD_NM', description: '', domainName: '명V100', kind: 'term', src: 'common', status: 'active', ver: 1 },
 ];
 
-async function open(path: string, who = 'tmod', o: { port?: MemoryPortOptions; areas?: ReturnType<typeof area>[]; setup?: (f: ReturnType<typeof fakeCatalog>) => void } = {}) {
+type OpenOpts = {
+  port?: MemoryPortOptions;
+  areas?: ReturnType<typeof area>[];
+  systems?: ReturnType<typeof sys>[];
+  setup?: (f: ReturnType<typeof fakeCatalog>) => void;
+  strict?: boolean;
+  /** 엔터티 용어 검색 응답을 늦출 때 — 이 약속이 풀릴 때 응답 */
+  entityGate?: Promise<void>;
+};
+const ENT_TERMS: DictSearchItem[] = [
+  { id: 'et1', name: '배송기본', abbr: 'DLV_B', description: '', domainName: null, kind: 'entity-term', src: 'org', status: 'active', ver: 1 },
+  { id: 'et2', name: '배송이력', abbr: 'DLV_H', description: '', domainName: null, kind: 'entity-term', src: 'org', status: 'active', ver: 1 },
+];
+const DOMAIN_OF: Record<string, string> = { t1: 'd-code2', t2: 'd-name100' };
+const DOMAINS: Record<string, { dataType: string; length: number | null; scale: number | null }> = { 'd-code2': { dataType: 'C', length: 2, scale: null }, 'd-name100': { dataType: 'V', length: 100, scale: null } };
+async function open(path: string, who = 'tmod', o: OpenOpts = {}) {
   const mp = useMemoryPort({ seed: sampleSnapshot(), ...o.port });
   restores.push(mp.restore);
-  const f = fakeCatalog(meOf(who), [ERP, RQ], o.areas ?? [area({ id: 'a0', systemCode: 'ERP', name: '보관', off: true }), A1, area({ id: 'r1', systemCode: 'RQMS', name: '요구사항' })]);
+  const f = fakeCatalog(meOf(who), o.systems ?? [ERP, RQ], o.areas ?? [area({ id: 'a0', systemCode: 'ERP', name: '보관', off: true }), A1, area({ id: 'r1', systemCode: 'RQMS', name: '요구사항' })]);
   o.setup?.(f);
   const base = f.responder;
-  const responder: typeof base = (url, init) => {
+  const responder: typeof base = async (url, init) => {
     const u = new URL(url, 'http://x');
     if (u.pathname === '/api/v1/dictionary/search') {
       const q = u.searchParams.get('q') ?? '';
       const kind = u.searchParams.get('kind');
-      const items = kind === 'entity-term' ? (q === '배송기본' ? [{ ...TERMS[0]!, name: '배송기본', abbr: 'DLV_B', kind: 'entity-term' as const }] : []) : TERMS.filter((t) => t.name.includes(q));
+      if (kind === 'entity-term' && o.entityGate) await o.entityGate;
+      const items = kind === 'entity-term' ? ENT_TERMS.filter((t) => t.name.includes(q)) : TERMS.filter((t) => t.name.includes(q));
       return { status: 200, body: { items, mode: 'contains', nextCursor: null, total: items.length } };
+    }
+    // 용어 상세 → 연관 도메인 → 도메인 상세(타입 · 길이 · 소수점 — TP2406-07)
+    const seg = u.pathname.split('/'); // ['', 'api', 'v1', 'dictionary', kind, id]
+    if (seg.length === 6 && seg[3] === 'dictionary' && (seg[4] === 'term' || seg[4] === 'domain')) {
+      const id = decodeURIComponent(seg[5]!);
+      if (seg[4] === 'term') return DOMAIN_OF[id] ? { status: 200, body: { id, kind: 'term', relations: { domain: { id: DOMAIN_OF[id], name: DOMAIN_OF[id], abbr: '', kind: 'domain' } } } } : { status: 404, body: { code: 'NOT_FOUND', message: 'x' } };
+      const d = DOMAINS[id];
+      return d ? { status: 200, body: { id, kind: 'domain', domain: d } } : { status: 404, body: { code: 'NOT_FOUND', message: 'x' } };
     }
     return base(url, init);
   };
-  const view = renderApp(path, responder);
+  const view = renderApp(path, responder, undefined, undefined, { strict: o.strict });
   return { f, view, control: mp.control };
 }
 const ready = () => waitFor(() => expect($('#world .react-flow__node') ?? $('#cv-start')).toBeTruthy());
@@ -175,7 +199,7 @@ describe('편집 — 엔터티 · 속성 · 메모 · 되돌리기', () => {
     fireEvent.click(screen.getByRole('button', { name: '직접 그리기' }));
     expect($('#hint')!.textContent).toBe('엔터티를 놓을 곳을 클릭하세요 · Enter = 보이는 곳 가운데 · Esc 취소');
     key('Enter');
-    const inp = await waitFor(() => screen.getByRole('textbox', { name: '엔터티 이름' }));
+    const inp = await waitFor(() => screen.getByRole('combobox', { name: '엔터티 이름' }));
     fireEvent.change(inp, { target: { value: '배송' } });
     fireEvent.keyDown(inp, { key: 'Enter' });
     await waitFor(() => expect(liveItems(docOf(control)).entities.map((e) => e.name)).toEqual(['배송']));
@@ -187,11 +211,11 @@ describe('편집 — 엔터티 · 속성 · 메모 · 되돌리기', () => {
     const { control } = await open('/model?area=a1');
     await ready();
     fireEvent.doubleClick($('.react-flow__pane')!);
-    let inp = await waitFor(() => screen.getByRole('textbox', { name: '엔터티 이름' }));
+    let inp = await waitFor(() => screen.getByRole('combobox', { name: '엔터티 이름' }));
     fireEvent.keyDown(inp, { key: 'Enter' });
     await waitFor(() => expect(toasts()).toContain('엔터티 추가를 취소했습니다'));
     fireEvent.doubleClick($('.react-flow__pane')!);
-    inp = await waitFor(() => screen.getByRole('textbox', { name: '엔터티 이름' }));
+    inp = await waitFor(() => screen.getByRole('combobox', { name: '엔터티 이름' }));
     fireEvent.change(inp, { target: { value: '배송기본' } });
     fireEvent.keyDown(inp, { key: 'Enter' });
     await waitFor(() => expect(liveItems(docOf(control)).entities.find((e) => e.name === '배송기본')?.phys).toBe('DLV_B'));
@@ -203,13 +227,13 @@ describe('편집 — 엔터티 · 속성 · 메모 · 되돌리기', () => {
     fireEvent.click(node('e-cust'));
     expect($('#sel-info')!.textContent).toBe('선택: 고객');
     key('F2');
-    let inp = screen.getByRole('textbox', { name: '엔터티 이름' }) as HTMLInputElement;
+    let inp = screen.getByRole('combobox', { name: '엔터티 이름' }) as HTMLInputElement;
     expect(inp.value).toBe('고객');
     fireEvent.change(inp, { target: { value: '회원' } });
     fireEvent.keyDown(inp, { key: 'Escape' });
     expect(liveItems(docOf(control)).entities[0]!.name).toBe('고객');
     key('F2');
-    inp = screen.getByRole('textbox', { name: '엔터티 이름' }) as HTMLInputElement;
+    inp = screen.getByRole('combobox', { name: '엔터티 이름' }) as HTMLInputElement;
     fireEvent.change(inp, { target: { value: '회원' } });
     fireEvent.keyDown(inp, { key: 'Enter', isComposing: true, keyCode: 229 });
     expect(liveItems(docOf(control)).entities[0]!.name).toBe('고객');
@@ -229,8 +253,8 @@ describe('편집 — 엔터티 · 속성 · 메모 · 되돌리기', () => {
     fireEvent.keyDown(inp, { key: 'ArrowDown' });
     fireEvent.keyDown(inp, { key: 'Enter' });
     const ord = () => liveItems(docOf(control)).entities.find((e) => e.id === 'e-ord')!;
-    expect(ord().attrs.at(-1)).toMatchObject({ name: '고객등급', phys: 'CUST_GRD', dom: '코드C2' });
-    expect(toasts()).toContain('‘고객등급’ 용어를 적용했습니다 · CUST_GRD');
+    await waitFor(() => expect(ord().attrs.at(-1)).toMatchObject({ name: '고객등급', phys: 'CUST_GRD', dom: '코드C2', type: 'C', len: 2, scale: null }));
+    expect(toasts()).toContain('‘고객등급’ 용어를 적용했습니다 · CUST_GRD · C(2)');
     inp = screen.getByRole('combobox', { name: '속성 이름' });
     fireEvent.keyDown(inp, { key: 'Escape' });
     expect(screen.queryByRole('combobox', { name: '속성 이름' })).toBeNull();
@@ -290,7 +314,7 @@ describe('편집 — 엔터티 · 속성 · 메모 · 되돌리기', () => {
     const btn = undoBtn();
     fireEvent.click(node('e-ord'));
     key('F2');
-    const inp = screen.getByRole('textbox', { name: '엔터티 이름' });
+    const inp = screen.getByRole('combobox', { name: '엔터티 이름' });
     fireEvent.change(inp, { target: { value: '주문서' } });
     fireEvent.keyDown(inp, { key: 'Enter' });
     fireEvent.click(btn);
@@ -598,7 +622,7 @@ describe('포트 상태 — 저장 · 잠김 · 끊김 · 접속자', () => {
     fireEvent.click(node('e-cust'));
     key('F2');
     expect(toasts()).toContain('다른 탭에서 이 버전을 먼저 저장했습니다 — 덮어쓰지 않도록 편집을 막았습니다. 새로고침하세요');
-    expect(screen.queryByRole('textbox', { name: '엔터티 이름' })).toBeNull();
+    expect(screen.queryByRole('combobox', { name: '엔터티 이름' })).toBeNull();
   });
   it('[BH-model-033][BH-model-034][BH-model-035][BH-model-426][BH-model-428] 확정 · 권한 회수 · 영역 정리 알림 문구', async () => {
     const { control } = await open('/model?area=a1', 'tmod', { port: { canKeep: true, ackDelay: 60000 } });
@@ -737,5 +761,181 @@ describe('자동 배치 · 표시 · 크기', () => {
   it('[BH-model-185][LG-R05] IE 끝 모양 4종 marker', () => {
     const { container } = render(createElement(IeMarkers));
     expect([...container.querySelectorAll('marker')].map((m) => m.id)).toEqual(['m-many', 'm-one', 'm-many0', 'm-one0']);
+  });
+});
+
+describe('수정 1 — 리뷰 TP2406-01 ~ 07', () => {
+  it('[TP2406-01][MD-50][BH-model-118] StrictMode(effect 두 번)에서도 캔버스 갱신 · 되돌리기가 동작', async () => {
+    const { control } = await open('/model?area=a1', 'tmod', { strict: true });
+    await ready();
+    fireEvent.click(node('e-cust'));
+    key('F2');
+    const inp = screen.getByRole('combobox', { name: '엔터티 이름' });
+    fireEvent.change(inp, { target: { value: '회원' } });
+    fireEvent.keyDown(inp, { key: 'Enter' });
+    await waitFor(() => expect(node('e-cust').querySelector('.title')!.textContent).toBe('회원'));
+    key('z', { ctrlKey: true });
+    expect(toasts()).toContain('내 편집 1건을 되돌렸습니다 · 다른 사람의 편집은 그대로입니다');
+    await waitFor(() => expect(node('e-cust').querySelector('.title')!.textContent).toBe('고객'));
+    expect(liveItems(docOf(control)).entities[0]!.name).toBe('고객');
+  });
+  it('[TP2406-02][BH-model-120][BH-model-428] 잠긴 뒤 토스트 [실행 취소]는 문서를 바꾸지 않는다', async () => {
+    const { control } = await open('/model?area=a1');
+    await ready();
+    fireEvent.click(node('e-prod'));
+    key('Delete');
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '삭제' }));
+    const btn = screen.getAllByRole('button', { name: '실행 취소' }).at(-1)!;
+    act(() => control.lock('revoked'));
+    fireEvent.click(btn);
+    expect(liveItems(docOf(control)).entities.map((e) => e.id)).not.toContain('e-prod');
+    expect(toasts()).toContain('편집 권한이 바뀌었습니다(다른 탭에서 역할 · 담당 시스템이 회수됨) — 새로고침하면 조회 전용으로 열립니다');
+  });
+  it('[TP2406-02][BH-model-156] 사전을 기다리는 사이 잠기면 새 엔터티를 만들지 않는다', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const { control } = await open('/model?area=a1', 'tmod', { entityGate: gate });
+    await ready();
+    fireEvent.doubleClick($('.react-flow__pane')!);
+    const inp = await waitFor(() => screen.getByRole('combobox', { name: '엔터티 이름' }));
+    fireEvent.change(inp, { target: { value: '배송' } });
+    fireEvent.keyDown(inp, { key: 'Enter' });
+    act(() => control.lock('stale-tab'));
+    await act(async () => {
+      release();
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect(liveItems(docOf(control)).entities.map((e) => e.name)).not.toContain('배송');
+  });
+  it('[TP2406-02][BH-model-106] 배치 계산 중 잠기면 결과를 쓰지 않는다', async () => {
+    let finish!: (g: unknown) => void;
+    restores.push(setLayoutEngineFactory(async () => ({ layout: (g: unknown) => new Promise((r) => (finish = () => r(g))) }) as unknown as LayoutEngine));
+    const { control } = await open('/model?area=a1');
+    await ready();
+    fireEvent.click($('#b-layout')!);
+    fireEvent.click(screen.getByRole('button', { name: '자동 배치 적용' }));
+    await waitFor(() => expect(finish).toBeTypeOf('function'));
+    let n = 0;
+    docOf(control).on('update', () => n++);
+    act(() => control.lock('revoked'));
+    await act(async () => {
+      finish(null);
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect(n).toBe(0);
+  });
+  it('[TP2406-03][BH-model-118] 내가 만든 엔터티에 다른 사람이 속성을 더한 뒤 되돌리기 = 되돌리지 않고 안내', async () => {
+    const { control } = await open('/model?area=a1');
+    await ready();
+    fireEvent.doubleClick($('.react-flow__pane')!);
+    const inp = await waitFor(() => screen.getByRole('combobox', { name: '엔터티 이름' }));
+    fireEvent.change(inp, { target: { value: '배송' } });
+    fireEvent.keyDown(inp, { key: 'Enter' });
+    await waitFor(() => expect(liveItems(docOf(control)).entities.some((e) => e.name === '배송')).toBe(true));
+    const id = liveItems(docOf(control)).entities.find((e) => e.name === '배송')!.id;
+    fireEvent.keyDown(screen.getByPlaceholderText('식별자 입력 · Enter'), { key: 'Escape' });
+    act(() =>
+      control.remote((d) => {
+        const attrs = (d.getMap('entities').get(id) as import('yjs').Map<unknown>).get('attrs') as import('yjs').Map<unknown>;
+        const m = new (attrs.constructor as new () => import('yjs').Map<unknown>)();
+        m.set('id', 'a-remote');
+        m.set('name', '배송번호');
+        m.set('ord', 1);
+        attrs.set('a-remote', m);
+      }),
+    );
+    key('z', { ctrlKey: true });
+    expect(toasts()).toContain('다른 사람이 그 뒤에 같은 항목을 고쳐 이 편집은 되돌리지 않았습니다 — 그 항목을 직접 고치세요');
+    expect(liveItems(docOf(control)).entities.find((e) => e.id === id)!.attrs.map((a) => a.id)).toEqual(['a-remote']);
+  });
+  it('[TP2406-04][BH-model-107] 계산 중 영역을 바꾸면 늦은 결과는 이전 문서에 쓰지 않고 작업자를 끝낸다 · 정상 완료도 작업자를 끝낸다', async () => {
+    let finish!: (g: unknown) => void;
+    const stop = vi.fn();
+    restores.push(setLayoutEngineFactory(async () => ({ layout: (g: unknown) => new Promise((r) => (finish = () => r(g))), terminate: stop }) as unknown as LayoutEngine));
+    const a2 = area({ id: 'a2', name: '급여', systemCode: 'ERP' });
+    const { control, view } = await open('/model?area=a1', 'tmod', { areas: [A1, a2] });
+    await ready();
+    const old = docOf(control);
+    let n = 0;
+    old.on('update', () => n++);
+    fireEvent.click($('#b-layout')!);
+    fireEvent.click(screen.getByRole('button', { name: '자동 배치 적용' }));
+    await waitFor(() => expect(finish).toBeTypeOf('function'));
+    await view.go('/model?area=a2');
+    await waitFor(() => expect($('h1')!.textContent).toBe('급여'));
+    expect(stop).toHaveBeenCalled();
+    await act(async () => {
+      finish({ children: [{ id: 'e-cust', x: 500, y: 500 }] });
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect(n).toBe(0);
+    // 정상 완료
+    stop.mockClear();
+    await ready();
+    fireEvent.click($('#b-layout')!);
+    fireEvent.click(screen.getByRole('button', { name: '자동 배치 적용' }));
+    await waitFor(() => expect($('#b-layout')!.textContent).toBe('배치 계산 중…'));
+    await act(async () => {
+      finish({ children: [] });
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    await waitFor(() => expect(toasts()).toContain('계층 자동 배치를 적용했습니다 · 모든 접속자에게 반영 · Ctrl+Z로 되돌리기'));
+    expect(stop).toHaveBeenCalled();
+  });
+  it('[TP2406-05][BH-model-001] 첫 시스템이 편집 불가여도 다음 시스템의 편집할 수 있는 영역으로', async () => {
+    await open('/model', 'tmod', { systems: [RQ, ERP], areas: [area({ id: 'r1', systemCode: 'RQMS', name: '요구사항' }), A1] });
+    await waitFor(() => expect(loc()).toBe('/model?area=a1'));
+  });
+  it('[TP2406-05][BH-model-001] 편집할 수 있는 첫 시스템에 편집할 영역이 없으면(보관함뿐) 다음 시스템의 영역으로', async () => {
+    await open('/model', 'tmod', {
+      systems: [ERP, RQ],
+      areas: [area({ id: 'a0', systemCode: 'ERP', name: '보관', off: true }), area({ id: 'r1', systemCode: 'RQMS', name: '요구사항' })],
+      setup: (f) => f.me!.systems.push('RQMS'),
+    });
+    await waitFor(() => expect(loc()).toBe('/model?area=r1'));
+  });
+  it('[TP2406-05][BH-model-001] 편집할 수 있는 영역이 없으면 볼 수 있는 첫 영역 · 영역이 없으면 빈 상태', async () => {
+    await open('/model', 'tview', { systems: [RQ, ERP], areas: [area({ id: 'r1', systemCode: 'RQMS', name: '요구사항' }), A1] });
+    await waitFor(() => expect(loc()).toBe('/model?area=r1'));
+    cleanup();
+    await open('/model', 'tmod', { areas: [] });
+    await waitFor(() => expect(screen.getByText('열 수 있는 업무 영역이 없습니다')).toBeTruthy());
+  });
+  it('[TP2406-06][BH-model-149][BH-model-151] 새 엔터티 이름 입력 중 엔터티 용어 제안 → ↓ Enter = 이름 · 물리명 채우고 식별자 입력으로', async () => {
+    const { control } = await open('/model?area=a1');
+    await ready();
+    fireEvent.doubleClick($('.react-flow__pane')!);
+    const inp = await waitFor(() => screen.getByRole('combobox', { name: '엔터티 이름' }));
+    fireEvent.change(inp, { target: { value: '배송' } });
+    const lb = await waitFor(() => screen.getByRole('listbox', { name: '엔터티 용어 제안' }));
+    expect(within(lb).getAllByRole('option').map((o) => o.textContent)).toEqual(['배송기본DLV_B', '배송이력DLV_H']);
+    fireEvent.keyDown(inp, { key: 'ArrowDown' });
+    fireEvent.keyDown(inp, { key: 'ArrowDown' });
+    fireEvent.keyDown(inp, { key: 'Enter' });
+    await waitFor(() => expect(liveItems(docOf(control)).entities.find((e) => e.name === '배송이력')?.phys).toBe('DLV_H'));
+    expect(screen.getByPlaceholderText('식별자 입력 · Enter')).toBeTruthy();
+    expect(toasts()).toContain('엔터티 용어 ‘배송이력’을 적용했습니다 · DLV_H — 식별자를 입력하세요');
+  });
+  it('[TP2406-06][BH-model-154] 제안 목록이 열린 채 Esc = 추가 취소', async () => {
+    await open('/model?area=a1');
+    await ready();
+    fireEvent.doubleClick($('.react-flow__pane')!);
+    const inp = await waitFor(() => screen.getByRole('combobox', { name: '엔터티 이름' }));
+    fireEvent.change(inp, { target: { value: '배송' } });
+    await waitFor(() => screen.getByRole('listbox', { name: '엔터티 용어 제안' }));
+    fireEvent.keyDown(inp, { key: 'Escape' });
+    expect(toasts()).toContain('엔터티 추가를 취소했습니다');
+    expect(screen.queryByRole('combobox', { name: '엔터티 이름' })).toBeNull();
+  });
+  it('[TP2406-07][BH-model-165] 기존 속성에 용어를 적용하면 도메인 타입 · 길이 · 소수점으로 바뀐다(이전 값이 남지 않음)', async () => {
+    const { control } = await open('/model?area=a1');
+    await ready();
+    fireEvent.doubleClick(node('e-cust').querySelector('[data-a="a-amt"]')!);
+    const inp = screen.getByRole('combobox', { name: '속성 이름' });
+    fireEvent.change(inp, { target: { value: '고객등급명' } });
+    await waitFor(() => expect(within(screen.getByRole('listbox', { name: '용어 제안' })).getAllByRole('option')[0]!.textContent).toContain('CUST_GRD_NM'));
+    fireEvent.keyDown(inp, { key: 'ArrowDown' });
+    fireEvent.keyDown(inp, { key: 'Enter' });
+    await waitFor(() => expect(liveItems(docOf(control)).entities[0]!.attrs.find((a) => a.id === 'a-amt')).toMatchObject({ name: '고객등급명', phys: 'CUST_GRD_NM', dom: '명V100', type: 'V', len: 100, scale: null }));
   });
 });

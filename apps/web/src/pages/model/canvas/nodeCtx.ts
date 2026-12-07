@@ -17,7 +17,8 @@ export interface NodeActions {
   focusEntity(id: string): void;
   clickEntity(id: string): void;
   renameStart(id: string): void;
-  renameCommit(id: string, value: string): void;
+  /** term = 엔터티 용어 제안에서 고른 것(물리명 = 약어) */
+  renameCommit(id: string, value: string, term?: DictSearchItem | null): void;
   renameCancel(id: string): void;
   attrStart(eid: string, aid: string): void;
   attrCommit(eid: string, aid: string | null, value: string, o: AttrCommitOpts): void;
@@ -26,6 +27,8 @@ export interface NodeActions {
   memoDelete(id: string): void;
   search(q: string, similar: boolean): Promise<DictSearchItem[]>;
   candidate(word: string): void;
+  /** 엔터티 용어 검색(이름 입력 칸 제안 — BH-model-149) */
+  searchEntity(q: string): Promise<DictSearchItem[]>;
 }
 export const NodeActionsContext = createContext<NodeActions | null>(null);
 export function useNodeActions(): NodeActions {

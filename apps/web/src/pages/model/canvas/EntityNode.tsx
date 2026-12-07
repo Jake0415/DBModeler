@@ -5,30 +5,56 @@
  * - 통합: 논리명 │ 물리명 │ 타입.
  * 글자는 React 글자로만(BH-model-497 — dangerouslySetInnerHTML 금지). 머리(.nh)를 끌면 엔터티 이동, 몸통을 끌면 화면 이동.
  */
-import { memo, useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { memo, useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
+import type { DictSearchItem } from '@neodb/api-client';
 import { Handle, Position, type NodeProps } from '@xyflow/react';
 import type { AttrSnap } from '@neodb/model-doc';
 import { hooks } from '../registry';
 import { NameAssist } from './NameAssist';
 import { useNodeActions } from './nodeCtx';
-import { PENDING, type EntityNodeData } from './toFlow';
+import type { EntityNodeData } from './toFlow';
 
+/**
+ * 엔터티 이름 입력 + 엔터티 용어 제안(BH-model-149 · 157 — 목업 #ent-terms 목록). 입력하면 사전 엔터티 용어를 찾아(0.12초 뒤) 이름 · 약어를 보여 주고,
+ * 고르면 이름과 물리명(약어)을 채워 확정한다 — 새 엔터티는 이어서 식별자 입력 행. ↑↓ 이동 · Enter 고름/확정 · Esc 취소, 한글 조합 중 Enter · Esc는 입력기에만.
+ */
 function Title({ id, name }: { id: string; name: string }) {
   const act = useNodeActions();
+  const lid = useId();
   const [v, setV] = useState(name);
+  const [list, setList] = useState<DictSearchItem[]>([]);
+  const [on, setOn] = useState(-1);
   const done = useRef(false);
   const ref = useRef<HTMLInputElement>(null);
   useEffect(() => {
     ref.current?.focus();
     ref.current?.select();
   }, []);
+  useEffect(() => {
+    const q = v.trim();
+    setOn(-1);
+    if (!q || q === name) return setList([]);
+    let live = true;
+    const t = setTimeout(() => void act.searchEntity(q).then((r) => live && setList(r.slice(0, 20))), 120);
+    return () => {
+      live = false;
+      clearTimeout(t);
+    };
+  }, [v, name, act]);
+  const commit = (term: DictSearchItem | null) => {
+    if (done.current) return;
+    done.current = true;
+    act.renameCommit(id, term ? term.name : v, term);
+  };
   const onKey = (e: KeyboardEvent<HTMLInputElement>) => {
     e.stopPropagation();
     if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-    if (e.key === 'Enter') {
+    if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && list.length) {
       e.preventDefault();
-      done.current = true;
-      act.renameCommit(id, v);
+      setOn((i) => (e.key === 'ArrowDown' ? (i + 1) % list.length : (i - 1 + list.length) % list.length));
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      commit(on >= 0 ? (list[on] ?? null) : (list.find((t) => t.name === v.trim()) ?? null));
     } else if (e.key === 'Escape') {
       e.preventDefault();
       done.current = true;
@@ -36,22 +62,43 @@ function Title({ id, name }: { id: string; name: string }) {
     }
   };
   return (
-    <input
-      ref={ref}
-      className="ren-in nopan nodrag"
-      value={v}
-      aria-label="엔터티 이름"
-      placeholder="엔터티 이름 · 예: 산출물검수기본"
-      autoComplete="off"
-      onChange={(e) => setV(e.target.value)}
-      onKeyDown={onKey}
-      onBlur={() => {
-        if (done.current) return;
-        done.current = true;
-        if (id === PENDING) act.renameCommit(id, v);
-        else act.renameCommit(id, v);
-      }}
-    />
+    <span className="attr-wrap">
+      <input
+        ref={ref}
+        className="ren-in nopan nodrag"
+        value={v}
+        aria-label="엔터티 이름"
+        placeholder="엔터티 이름 · 예: 산출물검수기본"
+        autoComplete="off"
+        role="combobox"
+        aria-expanded={list.length > 0}
+        aria-controls={`${lid}-l`}
+        aria-activedescendant={on >= 0 ? `${lid}-${on}` : undefined}
+        onChange={(e) => setV(e.target.value)}
+        onKeyDown={onKey}
+        onBlur={() => commit(null)}
+      />
+      {list.length > 0 && (
+        <div className="acl attr-acl nopan nodrag nowheel" role="listbox" id={`${lid}-l`} aria-label="엔터티 용어 제안">
+          {list.map((t, i) => (
+            <div
+              key={t.id}
+              id={`${lid}-${i}`}
+              role="option"
+              aria-selected={i === on}
+              className={`o${i === on ? ' on' : ''}`}
+              onMouseDown={(e) => {
+                e.preventDefault();
+                commit(t);
+              }}
+            >
+              <span>{t.name}</span>
+              <span className="m">{t.abbr}</span>
+            </div>
+          ))}
+        </div>
+      )}
+    </span>
   );
 }
 

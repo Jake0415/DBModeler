@@ -188,3 +188,81 @@ export function createUndo(doc: Y.Doc): Y.UndoManager {
   });
   return um;
 }
+
+/* ---------- 되돌리기 안전 확인(TP2406-03) ---------- */
+export type UndoCheck = 'ok' | 'none' | 'remote';
+export interface RemoteGuard {
+  /** 맨 위 되돌리기(다시 실행) 항목을 지금 되돌려도 되나 — 그 항목이 닿은 엔터티 · 관계 · 메모 · 보기를 그 뒤 다른 사람이 고쳤으면 remote */
+  check(kind: 'undo' | 'redo'): UndoCheck;
+  destroy(): void;
+}
+
+/** 변경이 닿은 최상위 항목 키(e:엔터티 · r:관계 · m:메모 · v:보기 id) */
+function touchedKeys(doc: Y.Doc, changed: Map<Y.AbstractType<unknown>, unknown>): Set<string> {
+  const tops = new Map<unknown, string>([
+    [entitiesMap(doc), 'e'],
+    [relationsMap(doc), 'r'],
+    [memosMap(doc), 'm'],
+    [viewsMap(doc), 'v'],
+  ]);
+  const out = new Set<string>();
+  for (const [type, ev] of changed) {
+    let t: Y.AbstractType<unknown> = type;
+    let child: Y.AbstractType<unknown> | null = null;
+    while (t._item && t._item.parent) {
+      child = t;
+      t = t._item.parent as Y.AbstractType<unknown>;
+    }
+    const pre = tops.get(t);
+    if (!pre) continue;
+    if (child?._item?.parentSub) out.add(`${pre}:${child._item.parentSub}`);
+    else {
+      // 최상위 맵 자체의 키 변경(항목 추가 · 제거)
+      const keys = (ev as Array<{ keysChanged?: Set<string> }> | Set<string | null> | undefined) ?? [];
+      for (const e of keys as Iterable<unknown>) {
+        if (typeof e === 'string') out.add(`${pre}:${e}`);
+        // 조상 목록에는 깊은 변경의 사건도 들어 있다 — 최상위 맵이 대상인 사건의 키만
+        else if (e && typeof e === 'object' && 'keysChanged' in e && (e as unknown as { target: unknown }).target === t) (e as { keysChanged: Set<string> }).keysChanged.forEach((k) => out.add(`${pre}:${k}`));
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * 되돌리기 항목마다 닿은 키 · 시점을 적고, 내 편집 · 되돌리기가 아닌(다른 사람) 변경이 닿은 키의 시점을 따로 적는다.
+ * 되돌리기는 Yjs가 그 항목의 삽입을 통째로 지우므로, 그 뒤 다른 사람이 같은 항목에 더한 것까지 지워질 수 있다 — 그럴 때는 되돌리지 않는다.
+ */
+export function remoteGuard(doc: Y.Doc, um: Y.UndoManager): RemoteGuard {
+  let seq = 0;
+  const remoteAt = new Map<string, number>();
+  const onAdded = (e: { stackItem: { meta: Map<string, unknown> }; changedParentTypes: Map<Y.AbstractType<unknown>, Y.YEvent<never>[]> }) => {
+    const prev = e.stackItem.meta.get('keys') as Set<string> | undefined;
+    const keys = touchedKeys(doc, e.changedParentTypes as unknown as Map<Y.AbstractType<unknown>, unknown>);
+    prev?.forEach((k) => keys.add(k));
+    e.stackItem.meta.set('keys', keys);
+    e.stackItem.meta.set('seq', seq);
+  };
+  const onTx = (tx: Y.Transaction) => {
+    seq += 1;
+    if (tx.origin === LOCAL || tx.origin === um) return;
+    for (const k of touchedKeys(doc, tx.changed as unknown as Map<Y.AbstractType<unknown>, unknown>)) remoteAt.set(k, seq);
+  };
+  um.on('stack-item-added', onAdded as never);
+  doc.on('afterTransaction', onTx);
+  return {
+    check(kind) {
+      const st = kind === 'undo' ? um.undoStack : um.redoStack;
+      const top = st[st.length - 1];
+      if (!top) return 'none';
+      const keys = (top.meta.get('keys') as Set<string> | undefined) ?? new Set<string>();
+      const at = (top.meta.get('seq') as number | undefined) ?? 0;
+      for (const k of keys) if ((remoteAt.get(k) ?? -1) > at) return 'remote';
+      return 'ok';
+    },
+    destroy() {
+      um.off('stack-item-added', onAdded as never);
+      doc.off('afterTransaction', onTx);
+    },
+  };
+}

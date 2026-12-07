@@ -422,3 +422,22 @@ describe('메모리 포트(memoryPort)', () => {
     expect(viewsMap(s.doc).size).toBe(1);
   });
 });
+
+describe('되돌리기 안전 확인(remoteGuard — TP2406-03)', () => {
+  it('[TP2406-03][BH-model-118] 내 편집이 닿은 항목을 그 뒤 다른 사람이 고치면 remote, 다른 항목이면 ok, 없으면 none', () => {
+    const doc = docOf();
+    const um = ed.createUndo(doc);
+    const g = ed.remoteGuard(doc, um);
+    expect(g.check('undo')).toBe('none');
+    const id = ed.createEntity(doc, { name: '배송', x: 0, y: 0 });
+    doc.transact(() => (doc.getMap('entities').get('e-ord') as Y.Map<unknown>).set('name', '주문서'), REMOTE);
+    expect(g.check('undo')).toBe('ok');
+    doc.transact(() => (doc.getMap('entities').get(id) as Y.Map<unknown>).set('desc', '남이 씀'), REMOTE);
+    expect(g.check('undo')).toBe('remote');
+    ed.renameEntity(doc, 'e-prod', '제품');
+    expect(g.check('undo')).toBe('ok');
+    um.undo();
+    expect(g.check('redo')).toBe('ok');
+    g.destroy();
+  });
+});
