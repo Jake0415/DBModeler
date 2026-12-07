@@ -77,6 +77,22 @@ describe('planModelDef — 새 영역', () => {
     expect(planSignature(a.plan)).not.toBe(planSignature(b.plan));
   });
 
+  it('[RV-R02][TP2302-04] 열람 범위 밖 영역의 부모는 asReference로 골라도 take 불가 · 관계 없음 · 문제에 원본 타입 · 컬럼명이 남지 않는다', () => {
+    const secret = ent('s1', 'CMM_CODE', '비밀코드', [['sa', 'SECRET_KEY1', true], ['sb', 'SECRET_KEY2', true]]);
+    secret.attrs[0]!.type = 'NUMBER';
+    const areas = [area(HIDDEN, '비밀영역', { visible: false, confirmed: { ver: 3, entities: [secret] } })];
+    const r = planModelDef(input(FILE, { areas }, { asReference: ['CMM_CODE'] }));
+    expect(r.plan.relations.filter((x) => x.child === 'CODE_M')).toEqual([]);
+    const w = r.issues.filter((i) => i.tablePhys === null && i.code === 'REF_OTHER_UNAVAILABLE');
+    expect(w).toHaveLength(1);
+    expect(modelDefIssueMsg('REF_OTHER_UNAVAILABLE', w[0]!.params)).toContain('열람 권한 밖');
+    const text = JSON.stringify(r);
+    for (const leak of ['SECRET_KEY', 'NUMBER', '비밀', 's1']) expect(text).not.toContain(leak);
+    // 같은 이름이 볼 수 있는 영역 확정본에도 있으면 그쪽을 부모로
+    const vis = planModelDef(input(FILE, { areas: [...areas, area(OTHER, '공통', { confirmed: { ver: 1, entities: [ent('c1', 'CMM_CODE', '공통코드', [['ca', 'CD', true]])] } })] }, { asReference: ['CMM_CODE'] }));
+    expect(vis.plan.relations.find((x) => x.child === 'CODE_M')).toMatchObject({ parentAreaId: OTHER, parentEntityId: 'c1', take: true });
+  });
+
   it('[RV-R02] 참조 문제 = 경고(관계 없음) — 없는 테이블 · 없는 컬럼 · PK 아님 · 짝 없음', () => {
     const r = planModelDef(input([
       ['A_M', '가', '', 'K', '키', 'VARCHAR2', '5', '', 'Y', 'Y'],

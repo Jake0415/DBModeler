@@ -102,7 +102,7 @@ export function draftDiff(t: ModelDefDraftTable, e: PlanEntity): string[] {
 }
 
 interface SysEnt { area: PlanArea; source: 'working' | 'confirmed'; ver: number | null; e: PlanEntity; label: string }
-interface Parent { kind: 'file' | 'target' | 'other'; p: string; areaId: string | null; id: string | null; ok: boolean; why: string; areaLabel: string; cols: Array<{ p: string; t: string; pk: boolean }> }
+interface Parent { kind: 'file' | 'target' | 'other'; p: string; areaId: string | null; id: string | null; ok: boolean; hidden?: boolean; why: string; areaLabel: string; cols: Array<{ p: string; t: string; pk: boolean }> }
 
 const BLOCK_CODES_DUP = /^(DUP_|CASE_ONLY_DIFF$|SYSTEM_TABLE_TAKEN$)/;
 
@@ -209,22 +209,26 @@ export function planModelDef(input: ModelDefPlanInput): ModelDefPlanResult {
       const te = (tgt.working?.entities ?? []).find((e) => lowName(e.phys) === lowName(name));
       if (te) return { kind: 'target', p: te.phys, areaId: tgt.areaId, id: te.id, ok: true, why: '', areaLabel: tgt.name, cols: te.attrs.map((a) => ({ p: a.phys, t: attrType(a), pk: a.pk })) };
     }
-    let fallback: Parent | null = null;
+    // 다른 영역 — 올린 사람이 열람할 수 있는 영역만 부모로(TP2302-04 · §13.2 · 26 §2 R2-01). 볼 수 없는 영역에만 있으면 이름 · 컬럼 · 타입을 쓰지 않고 not_visible
+    let fallback: Parent | null = null, hiddenHit = false;
     for (const a of input.areas) {
       if (a.areaId === input.areaId) continue;
-      const label = a.visible ? a.name : HIDDEN_AREA;
-      const ce = a.confirmed?.entities.find((e) => !e.ref && lowName(e.phys) === lowName(name));
-      if (ce) return { kind: 'other', p: ce.phys, areaId: a.areaId, id: ce.id, ok: true, why: '', areaLabel: label, cols: ce.attrs.map((x) => ({ p: x.phys, t: attrType(x), pk: x.pk })) };
+      const hit = (es: PlanEntity[] | undefined) => es?.find((e) => !e.ref && lowName(e.phys) === lowName(name));
+      if (!a.visible) { if (hit(a.confirmed?.entities) || hit(a.working?.entities)) hiddenHit = true; continue; }
+      const ce = hit(a.confirmed?.entities);
+      if (ce) return { kind: 'other', p: ce.phys, areaId: a.areaId, id: ce.id, ok: true, hidden: false, why: '', areaLabel: a.name, cols: ce.attrs.map((x) => ({ p: x.phys, t: attrType(x), pk: x.pk })) };
       if (!fallback) {
-        const oe = a.working?.entities.find((e) => !e.ref && lowName(e.phys) === lowName(name));
+        const oe = hit(a.working?.entities);
         if (oe) fallback = {
-          kind: 'other', p: a.visible ? oe.phys : name, areaId: a.areaId, id: null, ok: false, areaLabel: label,
-          why: a.confirmed ? `${label} 확정본에 이 테이블이 없습니다(작업 중에 새로 만든 테이블)` : `${label}에 확정본이 없어 참조할 수 없습니다`,
+          kind: 'other', p: oe.phys, areaId: a.areaId, id: null, ok: false, hidden: false, areaLabel: a.name,
+          why: a.confirmed ? `${a.name} 확정본에 이 테이블이 없습니다(작업 중에 새로 만든 테이블)` : `${a.name}에 확정본이 없어 참조할 수 없습니다`,
           cols: oe.attrs.map((x) => ({ p: x.phys, t: attrType(x), pk: x.pk })),
         };
       }
     }
-    return fallback;
+    if (fallback) return fallback;
+    if (hiddenHit) return { kind: 'other', p: name, areaId: null, id: null, ok: false, hidden: true, areaLabel: HIDDEN_AREA, why: `참조 테이블 ${quoteJosa(name, '은/는')} 열람 권한 밖의 업무 영역에 있어 참조로 가져올 수 없습니다`, cols: [] };
+    return null;
   };
   const asRef = new Set(choices.asReference.map(lowName));
   const relations: PlanRelation[] = [];
@@ -236,6 +240,7 @@ export function planModelDef(input: ModelDefPlanInput): ModelDefPlanResult {
       if (!rt || !rc) { W('REF_PAIR_INCOMPLETE', c.at, rt ? '참조 컬럼' : '참조 테이블'); continue; }
       const par = findParent(rt);
       if (!par) { W('REF_TABLE_NOT_FOUND', c.at, '참조 테이블', { table: quoteJosa(rt, '이/가'), inTarget: tgt ? ' 대상 영역에도' : '' }); continue; }
+      if (par.hidden) { W('REF_OTHER_UNAVAILABLE', c.at, '참조 테이블', { why: par.why }); continue; }
       const pc = par.cols.find((x) => lowName(x.p) === lowName(rc));
       if (!pc) { W('REF_COLUMN_NOT_FOUND', c.at, '참조 컬럼', { column: quoteJosa(rc, '이/가'), parent: par.p }); continue; }
       if (!pc.pk) { W('REF_NOT_PK', c.at, '참조 컬럼', { ref: quoteJosa(`${par.p}.${pc.p}`, '이/가') }); continue; }
@@ -253,7 +258,7 @@ export function planModelDef(input: ModelDefPlanInput): ModelDefPlanResult {
       const parPk = g.par.cols.filter((x) => x.pk).map((x) => x.p), missing = parPk.filter((p) => !g.cols.some((x) => x.pc === p));
       if (missing.length) { W('REF_PARTIAL_PK', g.cols[0]!.c.at, '참조 컬럼', { parent: g.par.p, count: parPk.length, missing: missing.join(', ') }); continue; }
       const status = isOk(t) || wide ? 'new' : 'skip';
-      const take = g.par.kind !== 'other' ? true : g.par.ok && asRef.has(lowName(g.par.p));
+      const take = g.par.kind !== 'other' ? true : g.par.ok && !g.par.hidden && asRef.has(lowName(g.par.p));
       const rel: PlanRelation = {
         child: t.phys, parentKind: g.par.kind, parentPhys: g.par.p, parentAreaId: g.par.areaId, parentEntityId: g.par.id,
         columns: g.cols.map((x) => ({ col: x.c.phys, parentCol: x.pc })), status, take,

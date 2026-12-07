@@ -303,7 +303,8 @@ export class ModelImportsService {
     const [area] = await tx.insert(AREA).values({ systemCode: b.systemCode, name: b.areaName!, description: '', createdBy: actor.id }).returning({ id: AREA.id });
     const areaId = area!.id, ver = 1;
     const others = new Map<string, PlanEntity>();
-    for (const a of ctx.areas) for (const e of a.confirmed?.entities ?? []) others.set(`${a.areaId}/${e.id}`, e);
+    // 참조 엔터티로 옮길 원본 — 올린 사람이 열람할 수 있는 영역 확정본만(TP2302-04 — 계획도 못 보는 부모는 take하지 않는다)
+    for (const a of ctx.areas) if (a.visible) for (const e of a.confirmed?.entities ?? []) others.set(`${a.areaId}/${e.id}`, e);
     const { sheets: _s, ...draft } = d.draft as unknown as StoredDraft;
     const built = buildNewAreaDoc({ systemCode: b.systemCode, areaId, ver, batchId: b.id, draft: draft as ModelDefDraft, plan, otherEntities: others });
     const changeBatchId = randomUUID();
