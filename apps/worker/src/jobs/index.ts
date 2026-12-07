@@ -1,20 +1,53 @@
-// 제품 작업 등록표 — 작업은 여기에만 더한다(T-P2-201 outbox 전달 · T-P2-502 투영 …). 이름 · 재시도 · 시간 제한 규칙은 ./registry.ts.
+// 제품 작업 등록표 — 작업은 여기에만 더한다(T-P2-201 outbox 전달 · T-P2-302 엑셀 정의서 읽기 · T-P2-502 투영 …). 이름 · 재시도 · 시간 제한 규칙은 ./registry.ts.
 // 큐를 더하거나 재시도 · 시간 제한을 바꾸면 `npm run worker:install`(소유 계정)을 다시 실행해야 런타임이 시작된다.
 import pg from 'pg';
-import { createOutboxDispatchJob } from './outbox.js';
-import { createRegistry, type JobDefinition } from './registry.js';
+import { createDb, type Db } from '@neodb/db';
+import { createIntakeOutboxHandler, createIntakeReadJob, filesDir } from '../intake/read-model-def.js';
+import { startOutboxWake, type OutboxWake } from '../intake/wake.js';
+import { createOutboxDispatchJob, OUTBOX_DISPATCH } from './outbox.js';
+import { createRegistry, type JobDefinition, type JobSender } from './registry.js';
+
+const dbUrl = (): string => {
+  const url = process.env.DATABASE_URL?.trim();
+  if (!url) throw new Error('DATABASE_URL이 없습니다 — 작업은 앱 계정(neodb_app) 주소로만 DB에 붙습니다');
+  return url;
+};
 
 /** 작업이 쓰는 앱 계정 풀 — 처음 쓸 때 DATABASE_URL(neodb_app)로 만든다. 놀면 프로세스 종료를 막지 않는다 */
 let pool: pg.Pool | undefined;
 const appPool = (): pg.Pool => {
-  if (!pool) {
-    const url = process.env.DATABASE_URL?.trim();
-    if (!url) throw new Error('DATABASE_URL이 없습니다 — 작업은 앱 계정(neodb_app) 주소로만 DB에 붙습니다');
-    pool = new pg.Pool({ connectionString: url, max: 2, allowExitOnIdle: true, application_name: 'neodb-worker-jobs' });
-  }
+  pool ??= new pg.Pool({ connectionString: dbUrl(), max: 2, allowExitOnIdle: true, application_name: 'neodb-worker-jobs' });
   return pool;
 };
+/** 엑셀 정의서 읽기가 쓰는 drizzle(앱 계정) */
+let intakeDb: Db | undefined;
+const appDb = (): Db => (intakeDb ??= createDb(dbUrl(), 2).db);
 
-export const productionJobs: readonly JobDefinition<never>[] = [createOutboxDispatchJob(appPool) as JobDefinition<never>];
+/** 시작된 pg-boss — 런타임이 bind로 넘긴다(outbox 처리기가 읽기 작업을 넣는다) */
+let sender: JobSender | undefined;
+const getSender = (): JobSender => {
+  if (!sender) throw new Error('worker가 아직 준비되지 않았습니다 — 작업을 보낼 수 없습니다');
+  return sender;
+};
 
-export const productionRegistry = () => createRegistry(productionJobs);
+const intakeRead = createIntakeReadJob(() => ({ db: appDb(), filesDir: filesDir() }));
+
+export const productionJobs: readonly JobDefinition<never>[] = [
+  createOutboxDispatchJob(appPool, { 'intake.read': createIntakeOutboxHandler({ getSender, getDb: appDb, job: intakeRead }) }) as JobDefinition<never>,
+  intakeRead as JobDefinition<never>,
+];
+
+let wake: OutboxWake | undefined;
+
+export const productionRegistry = () => createRegistry(productionJobs, {
+  bind: (s) => {
+    sender = s;
+    // D-038 ④ — outbox를 넣은 트랜잭션의 pg_notify를 받아 전달 작업을 바로 넣는다(1분 cron은 안전망)
+    wake ??= startOutboxWake({ url: dbUrl(), onWake: () => s.send(OUTBOX_DISPATCH, {}, {}) });
+  },
+  unbind: async () => {
+    await wake?.stop();
+    wake = undefined;
+    sender = undefined;
+  },
+});

@@ -854,6 +854,138 @@ export type DictWordFields = {
     isFormat: boolean;
 };
 
+/**
+ * 쓰지 않은 값과 출처 행(26 §3-1 · A-5)
+ */
+export type DraftAlt = {
+    at: SourceAt;
+    value: string;
+};
+
+export type DraftColumn = {
+    at: SourceAt;
+    defaultValue: string | null;
+    desc: string | null;
+    fkCand: {
+        column: string | null;
+        table: string;
+    } | null;
+    len: string | null;
+    logical: string;
+    phys: string;
+    pk: boolean;
+    required: boolean;
+    scale: string | null;
+    t: string;
+};
+
+export type DraftTable = {
+    at: SourceAt;
+    columns: Array<DraftColumn>;
+    desc: string | null;
+    /**
+     * 다른 행의 다른 설명(목업 xDiff.d)
+     */
+    descAlts: Array<DraftAlt>;
+    /**
+     * 채택한 첫 행 값
+     */
+    logical: string;
+    /**
+     * 다른 행의 다른 논리명(목업 xDiff.n)
+     */
+    logicalAlts: Array<DraftAlt>;
+    phys: string;
+};
+
+/**
+ * @neodb/rules mapHeaders 열 하나
+ */
+export type HeaderColumn = {
+    header: string;
+    index: number;
+    key: string | null;
+    status: 'auto' | 'override' | 'ignored' | 'duplicate';
+};
+
+/**
+ * domain ImportBasis — 판정 근거(§13.7). namingTemplateId · namingTemplateVer = catalog.systems의 명명 템플릿(naming_templates (id, ver)), typeMapRev = types.type_maps.rev(시스템 매핑이 없으면 null). editionVer · rulesVer · dictRev는 P3 사전 세대 전까지 null. 적용 직전 재판정에서 domain basisChanges로 비교한다
+ */
+export type ImportBasis = {
+    dictRev: number | null;
+    editionVer: number | null;
+    namingTemplateId: string | null;
+    namingTemplateVer: number | null;
+    rulesVer: string | null;
+    typeMapRev: number | null;
+};
+
+/**
+ * domain ImportChoices
+ */
+export type ImportChoices = {
+    asReference: Array<string>;
+    revive: {
+        [key: string]: 'revive' | 'new';
+    };
+    skipBlocked: boolean;
+};
+
+export type ImportIssue = {
+    /**
+     * domain IMPORT_ISSUE_CODES
+     */
+    code: string;
+    col: string;
+    lv: ImportIssueLevel;
+    msg: string;
+    n: number;
+    params: {
+        [key: string]: unknown;
+    } | null;
+    row: number;
+    sheet: string;
+    tablePhys: string | null;
+    whole: boolean;
+};
+
+/**
+ * domain IMPORT_ISSUE_LEVELS — 오류(막음) · 오류 · 제외 · 건너뜀 · 경고
+ */
+export type ImportIssueLevel = 'err' | 'excluded' | 'skip' | 'warn';
+
+export type ImportIssuePage = {
+    items: Array<ImportIssue>;
+    nextCursor: string | null;
+};
+
+/**
+ * domain INTAKE_STATUSES — reading → ready | failed → applying → applied → undone, 적용 전 버리기 = discarded
+ */
+export type ImportStatus = 'reading' | 'ready' | 'failed' | 'applying' | 'applied' | 'discarded' | 'undone';
+
+/**
+ * 미리보기 요약 — 등록 가능 n · 등록 불가 n(중복 n) · 컬럼 n · 만들 관계 n · 막는 오류 n · 경고 n(26 §2 ④)
+ */
+export type ImportSummary = {
+    blocking: number;
+    columns: number;
+    dup: number;
+    errors: number;
+    excluded: number;
+    ok: number;
+    relations: number;
+    revived: number;
+    skipped: number;
+    tables: number;
+    warns: number;
+};
+
+/**
+ * domain IMPORT_TARGETS — 기본 new_area
+ */
+export type ImportTarget = 'new_area' | 'existing_area';
+
 export type LogicalType = {
     ab: string;
     arg: 'n' | 'p,s' | 'f' | '';
@@ -899,6 +1031,175 @@ export type Me = {
      * 사용 기한(YYYY-MM-DD)
      */
     until: string | null;
+};
+
+/**
+ * domain ModelDefDraft — 파일 중립 모양
+ */
+export type ModelDefDraft = {
+    tables: Array<DraftTable>;
+    ver: number;
+};
+
+/**
+ * domain ModelDefPlanView — 저장 계획(ModelDefPlan)을 viewPlan으로 거른 응답 모양. 저장 모양: matches = 범위 밖 포함 전체 + 대상마다 fileDiff, relations = 전체, hiddenMatches · hiddenRelations · 테이블 fileDiff 없음
+ */
+export type ModelDefPlanView = {
+    areaId: string | null;
+    /**
+     * 부모가 열람 범위 밖인 관계 수
+     */
+    hiddenRelations: number;
+    relations: Array<PlanRelation>;
+    summary: {
+        blocking: number;
+        columns: number;
+        dup: number;
+        errors: number;
+        excluded: number;
+        ok: number;
+        relations: number;
+        revived: number;
+        skipped: number;
+        warns: number;
+    };
+    tables: Array<PlanTable>;
+    target: ImportTarget;
+};
+
+/**
+ * intake.batches 한 행(저장 키 file_key는 내보내지 않는다)
+ */
+export type ModelImport = {
+    appliedAt: string | null;
+    areaId: string | null;
+    areaName: string | null;
+    baseSeq: number | null;
+    baseVer: number | null;
+    basis: ImportBasis;
+    by: string;
+    byName: string;
+    changeBatchId: string | null;
+    choices: ImportChoices;
+    createdAt: string;
+    errorCode: string | null;
+    fileBytes: number;
+    fileName: string;
+    fileSha256: string;
+    id: string;
+    kind: 'model_def';
+    progress: number;
+    rev: number;
+    status: ImportStatus;
+    systemCode: string;
+    target: ImportTarget;
+    updatedAt: string;
+};
+
+export type ModelImportChoicesUpdate = {
+    areaId?: string;
+    areaName?: string;
+    choices: ImportChoices;
+    target?: ImportTarget;
+};
+
+export type ModelImportCommit = {
+    planSeq: number;
+};
+
+export type ModelImportCommitResult = {
+    areaId: string;
+    changeBatchId: string;
+    created: {
+        area: boolean;
+        columns: number;
+        relations: number;
+        revived: number;
+        tables: number;
+    };
+    ver: number;
+};
+
+export type ModelImportDetail = {
+    batch: ModelImport;
+    sheets: Array<SheetMapping>;
+    summary: ImportSummary | null;
+};
+
+export type ModelImportHistoryEntry = {
+    appliedAt: string;
+    by: string;
+    byName: string;
+    changeBatchId: string;
+    excluded: number;
+    fileName: string;
+    id: string;
+    status: 'applied' | 'undone';
+    tables: number;
+    undoable: boolean;
+};
+
+export type ModelImportHistoryPage = {
+    items: Array<ModelImportHistoryEntry>;
+    nextCursor: string | null;
+};
+
+export type ModelImportPlan = {
+    batchId: string;
+    /**
+     * domain importCommitGate
+     */
+    commitGate: 'ok' | 'blocked' | 'empty' | 'needChoice';
+    draft: ModelDefDraft;
+    draftVer: number;
+    plan: ModelDefPlanView;
+    planSeq: number;
+    plannedAt: string;
+};
+
+export type ModelImportUndo = {
+    /**
+     * 가져온 뒤 고친 항목 중 함께 지울 항목 id(기본 남김)
+     */
+    alsoRemove?: Array<string>;
+    dryRun: boolean;
+    /**
+     * dryRun 응답의 seq — 실행 때 필수
+     */
+    seq?: number;
+};
+
+export type ModelImportUndoResult = {
+    areaDeleted: boolean;
+    changeBatchId: string | null;
+    dryRun: boolean;
+    edited: Array<{
+        at: string;
+        by: string;
+        byName: string;
+        itemId: string;
+        name: string;
+        removed: boolean;
+    }>;
+    relations: number;
+    remove: number;
+    seq: number;
+};
+
+export type ModelImportUpload = {
+    /**
+     * target = existing_area일 때 필수
+     */
+    areaId?: string;
+    /**
+     * target = new_area(기본)일 때 필수 — 새 업무 영역 이름
+     */
+    areaName?: string;
+    /**
+     * .xlsx 파일(10MiB 이하)
+     */
+    file: Blob | File;
+    target?: ImportTarget;
 };
 
 export type ModelVersion = {
@@ -960,6 +1261,101 @@ export type NamingTemplateRef = {
 
 export type Ok = {
     ok: true;
+};
+
+/**
+ * IMPORT_PLAN_CHANGED detail.changes 한 줄
+ */
+export type PlanChange = {
+    after: string;
+    before: string;
+    table: string;
+    why: string;
+};
+
+/**
+ * IMPORT_PLAN_CHANGED detail
+ */
+export type PlanChangedDetail = {
+    basis: Array<'namingTemplateId' | 'namingTemplateVer' | 'typeMapRev' | 'editionVer' | 'rulesVer' | 'dictRev'>;
+    changes: Array<PlanChange>;
+};
+
+/**
+ * 볼 수 있는 일치 대상 하나와 파일의 차이(26 §8-2) — 같은 영역 · 같은 물리명 우선(목업 357줄)
+ */
+export type PlanFileDiff = {
+    areaId: string;
+    entityId: string;
+    items: Array<string>;
+};
+
+/**
+ * 일치 대상(열람 범위 안만 — 저장 모양은 범위 밖 포함 전체 + 대상별 fileDiff)
+ */
+export type PlanMatch = {
+    areaId: string;
+    entityId: string;
+    samePhys: boolean;
+    source: 'working' | 'confirmed';
+    ver: number | null;
+};
+
+/**
+ * domain PlanRelation — 파일 참조 열로 만들 관계(file = 같은 파일 · target = 기존 부모 연결 · other = 다른 영역 참조). 관계 키 = domain planRelationKey(연결 컬럼 포함)
+ */
+export type PlanRelation = {
+    child: string;
+    columns: Array<{
+        col: string;
+        parentCol: string;
+    }>;
+    parentAreaId: string | null;
+    parentEntityId: string | null;
+    parentKind: 'file' | 'target' | 'other';
+    parentPhys: string;
+    status: 'new' | 'skip';
+    take: boolean;
+};
+
+/**
+ * 되살리기 후보 — 지운 항목 · 기준 확정본
+ */
+export type PlanRevive = {
+    entityId: string;
+    source: 'deleted' | 'confirmed';
+    ver: number | null;
+};
+
+export type PlanTable = {
+    action: 'add' | 'skip' | 'revive' | 'exclude';
+    fileDiff: PlanFileDiff | null;
+    /**
+     * 열람 범위 밖 일치 대상 수
+     */
+    hiddenMatches: number;
+    issues: Array<number>;
+    matches: Array<PlanMatch>;
+    phys: string;
+    revive: PlanRevive | null;
+    /**
+     * 되살리기 후보가 있을 때 선택(revive = 원래 엔터티로 · new = 새로 추가), 후보 없으면 null
+     */
+    reviveChoice: 'revive' | 'new' | null;
+};
+
+export type SheetMapping = {
+    columns: Array<HeaderColumn>;
+    data: boolean;
+    legacy: boolean;
+    missing: Array<string>;
+    req: string;
+    sheet: string;
+};
+
+export type SourceAt = {
+    row: number;
+    sheet: string;
 };
 
 export type StopUserRequest = {
@@ -1745,6 +2141,55 @@ export type AreasUpdateInfoResponses = {
 
 export type AreasUpdateInfoResponse = AreasUpdateInfoResponses[keyof AreasUpdateInfoResponses];
 
+export type ModelImportsListByAreaData = {
+    body?: never;
+    path: {
+        areaId: string;
+    };
+    query?: {
+        limit?: number;
+        /**
+         * 앞 페이지 응답의 nextCursor. 첫 페이지는 비운다
+         */
+        cursor?: string;
+    };
+    url: '/api/v1/areas/{areaId}/model-imports';
+};
+
+export type ModelImportsListByAreaErrors = {
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN · FORBIDDEN_SCOPE
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type ModelImportsListByAreaError = ModelImportsListByAreaErrors[keyof ModelImportsListByAreaErrors];
+
+export type ModelImportsListByAreaResponses = {
+    /**
+     * 이력 한 페이지
+     */
+    200: ModelImportHistoryPage;
+};
+
+export type ModelImportsListByAreaResponse = ModelImportsListByAreaResponses[keyof ModelImportsListByAreaResponses];
+
 export type AuditLogListEventsData = {
     body?: never;
     path?: never;
@@ -2212,6 +2657,419 @@ export type DictionaryGetItemResponses = {
 
 export type DictionaryGetItemResponse = DictionaryGetItemResponses[keyof DictionaryGetItemResponses];
 
+export type ModelImportsGetData = {
+    body?: never;
+    path: {
+        /**
+         * 가져오기 묶음 id(intake.batches.id)
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/model-imports/{id}';
+};
+
+export type ModelImportsGetErrors = {
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN · FORBIDDEN_SCOPE
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type ModelImportsGetError = ModelImportsGetErrors[keyof ModelImportsGetErrors];
+
+export type ModelImportsGetResponses = {
+    /**
+     * 묶음 상세
+     */
+    200: ModelImportDetail;
+};
+
+export type ModelImportsGetResponse = ModelImportsGetResponses[keyof ModelImportsGetResponses];
+
+export type ModelImportsUpdateChoicesData = {
+    body: ModelImportChoicesUpdate;
+    headers: {
+        /**
+         * 읽을 때 받은 묶음 rev(ETag). 다르면 409 CONFLICT_STALE_REVISION
+         */
+        'If-Match': string;
+    };
+    path: {
+        /**
+         * 가져오기 묶음 id(intake.batches.id)
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/model-imports/{id}/choices';
+};
+
+export type ModelImportsUpdateChoicesErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — CONFLICT_STALE_REVISION · CONFLICT_DUPLICATE · CONFLICT_STATE · LOCK_HELD
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type ModelImportsUpdateChoicesError = ModelImportsUpdateChoicesErrors[keyof ModelImportsUpdateChoicesErrors];
+
+export type ModelImportsUpdateChoicesResponses = {
+    /**
+     * 다시 계획한 묶음
+     */
+    200: ModelImportDetail;
+};
+
+export type ModelImportsUpdateChoicesResponse = ModelImportsUpdateChoicesResponses[keyof ModelImportsUpdateChoicesResponses];
+
+export type ModelImportsCommitData = {
+    body: ModelImportCommit;
+    headers: {
+        /**
+         * 같은 제출 재시도를 한 번만 처리하는 키(0006)
+         */
+        'Idempotency-Key': string;
+        /**
+         * 읽을 때 받은 묶음 rev(ETag). 다르면 409 CONFLICT_STALE_REVISION
+         */
+        'If-Match': string;
+    };
+    path: {
+        /**
+         * 가져오기 묶음 id(intake.batches.id)
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/model-imports/{id}/commit';
+};
+
+export type ModelImportsCommitErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — CONFLICT_STALE_REVISION · CONFLICT_DUPLICATE · CONFLICT_STATE · IMPORT_PLAN_CHANGED · IMPORT_BLOCKED · LOCK_HELD
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+};
+
+export type ModelImportsCommitError = ModelImportsCommitErrors[keyof ModelImportsCommitErrors];
+
+export type ModelImportsCommitResponses = {
+    /**
+     * 적용함
+     */
+    200: ModelImportCommitResult;
+};
+
+export type ModelImportsCommitResponse = ModelImportsCommitResponses[keyof ModelImportsCommitResponses];
+
+export type ModelImportsDiscardData = {
+    body?: never;
+    headers: {
+        /**
+         * 읽을 때 받은 묶음 rev(ETag). 다르면 409 CONFLICT_STALE_REVISION
+         */
+        'If-Match': string;
+    };
+    path: {
+        /**
+         * 가져오기 묶음 id(intake.batches.id)
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/model-imports/{id}/discard';
+};
+
+export type ModelImportsDiscardErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — CONFLICT_STALE_REVISION · CONFLICT_STATE
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type ModelImportsDiscardError = ModelImportsDiscardErrors[keyof ModelImportsDiscardErrors];
+
+export type ModelImportsDiscardResponses = {
+    /**
+     * 버린 묶음
+     */
+    200: ModelImport;
+};
+
+export type ModelImportsDiscardResponse = ModelImportsDiscardResponses[keyof ModelImportsDiscardResponses];
+
+export type ModelImportsListIssuesData = {
+    body?: never;
+    path: {
+        /**
+         * 가져오기 묶음 id(intake.batches.id)
+         */
+        id: string;
+    };
+    query?: {
+        limit?: number;
+        /**
+         * 앞 페이지 응답의 nextCursor. 첫 페이지는 비운다
+         */
+        cursor?: string;
+        lv?: ImportIssueLevel;
+    };
+    url: '/api/v1/model-imports/{id}/issues';
+};
+
+export type ModelImportsListIssuesErrors = {
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN · FORBIDDEN_SCOPE
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type ModelImportsListIssuesError = ModelImportsListIssuesErrors[keyof ModelImportsListIssuesErrors];
+
+export type ModelImportsListIssuesResponses = {
+    /**
+     * 문제 한 페이지
+     */
+    200: ImportIssuePage;
+};
+
+export type ModelImportsListIssuesResponse = ModelImportsListIssuesResponses[keyof ModelImportsListIssuesResponses];
+
+export type ModelImportsGetPlanData = {
+    body?: never;
+    path: {
+        /**
+         * 가져오기 묶음 id(intake.batches.id)
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/model-imports/{id}/plan';
+};
+
+export type ModelImportsGetPlanErrors = {
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN · FORBIDDEN_SCOPE
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — CONFLICT_STATE
+     */
+    409: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type ModelImportsGetPlanError = ModelImportsGetPlanErrors[keyof ModelImportsGetPlanErrors];
+
+export type ModelImportsGetPlanResponses = {
+    /**
+     * 초안과 계획(응답 모양 — 열람 범위로 거른 ModelDefPlanView)
+     */
+    200: ModelImportPlan;
+};
+
+export type ModelImportsGetPlanResponse = ModelImportsGetPlanResponses[keyof ModelImportsGetPlanResponses];
+
+export type ModelImportsUndoData = {
+    body: ModelImportUndo;
+    headers: {
+        /**
+         * 같은 제출 재시도를 한 번만 처리하는 키(0006)
+         */
+        'Idempotency-Key': string;
+        /**
+         * 읽을 때 받은 묶음 rev(ETag). 다르면 409 CONFLICT_STALE_REVISION
+         */
+        'If-Match': string;
+    };
+    path: {
+        /**
+         * 가져오기 묶음 id(intake.batches.id)
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/model-imports/{id}/undo';
+};
+
+export type ModelImportsUndoErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — CONFLICT_STALE_REVISION · CONFLICT_DUPLICATE · CONFLICT_STATE · IMPORT_PLAN_CHANGED · LOCK_HELD
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+};
+
+export type ModelImportsUndoError = ModelImportsUndoErrors[keyof ModelImportsUndoErrors];
+
+export type ModelImportsUndoResponses = {
+    /**
+     * 취소 계획(dryRun) 또는 취소 결과
+     */
+    200: ModelImportUndoResult;
+};
+
+export type ModelImportsUndoResponse = ModelImportsUndoResponses[keyof ModelImportsUndoResponses];
+
 export type CatalogListSystemsData = {
     body?: never;
     path?: never;
@@ -2535,6 +3393,70 @@ export type AreasCreateResponses = {
 };
 
 export type AreasCreateResponse = AreasCreateResponses[keyof AreasCreateResponses];
+
+export type ModelImportsUploadData = {
+    body: ModelImportUpload;
+    headers: {
+        /**
+         * 같은 제출 재시도를 한 번만 처리하는 키(0006)
+         */
+        'Idempotency-Key': string;
+    };
+    path: {
+        /**
+         * 시스템 코드(도메인 SYSTEM_CODE_RE)
+         */
+        code: string;
+    };
+    query?: never;
+    url: '/api/v1/systems/{code}/model-imports';
+};
+
+export type ModelImportsUploadErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_FORMAT · VALIDATION_FILE_TYPE · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — CONFLICT_DUPLICATE · CONFLICT_STATE · LOCK_HELD
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_FILE_TOO_LARGE · VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type ModelImportsUploadError = ModelImportsUploadErrors[keyof ModelImportsUploadErrors];
+
+export type ModelImportsUploadResponses = {
+    /**
+     * 묶음을 만들었고 읽는 중
+     */
+    202: ModelImport;
+};
+
+export type ModelImportsUploadResponse = ModelImportsUploadResponses[keyof ModelImportsUploadResponses];
 
 export type CatalogPreviewNamingData = {
     body: NamingPreviewRequest;

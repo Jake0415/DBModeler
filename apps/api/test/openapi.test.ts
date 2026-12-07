@@ -59,12 +59,16 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
       'GET /api/v1/approvals approvalsList',
       'GET /api/v1/approvals/{id} approvalsGet',
       'GET /api/v1/areas/{areaId} areasGet',
+      'GET /api/v1/areas/{areaId}/model-imports modelImportsListByArea',
       'GET /api/v1/audit/events auditLogListEvents',
       'GET /api/v1/auth/me authGetMe',
       'GET /api/v1/dictionary/changes dictionaryListChanges',
       'GET /api/v1/dictionary/common-editions dictionaryListCommonEditions',
       'GET /api/v1/dictionary/search dictionarySearchItems',
       'GET /api/v1/dictionary/{kind}/{id} dictionaryGetItem',
+      'GET /api/v1/model-imports/{id} modelImportsGet',
+      'GET /api/v1/model-imports/{id}/issues modelImportsListIssues',
+      'GET /api/v1/model-imports/{id}/plan modelImportsGetPlan',
       'GET /api/v1/systems catalogListSystems',
       'GET /api/v1/systems/{code} catalogGetSystem',
       'GET /api/v1/systems/{code}/areas areasList',
@@ -83,8 +87,12 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
       'POST /api/v1/auth/logout authLogout',
       'POST /api/v1/auth/password authChangePassword',
       'POST /api/v1/dictionary/check dictionaryCheckItems',
+      'POST /api/v1/model-imports/{id}/commit modelImportsCommit',
+      'POST /api/v1/model-imports/{id}/discard modelImportsDiscard',
+      'POST /api/v1/model-imports/{id}/undo modelImportsUndo',
       'POST /api/v1/systems catalogCreateSystem',
       'POST /api/v1/systems/{code}/areas areasCreate',
+      'POST /api/v1/systems/{code}/model-imports modelImportsUpload',
       'POST /api/v1/systems/{code}/naming-preview catalogPreviewNaming',
       'POST /api/v1/users iamCreateUser',
       'POST /api/v1/users/{id}/password-reset iamResetUserPassword',
@@ -92,6 +100,7 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
       'POST /api/v1/users/{id}/stop iamStopUser',
       'POST /api/v1/users/{id}/unlock iamUnlockUser',
       'PUT /api/v1/approval-policy approvalsUpdatePolicy',
+      'PUT /api/v1/model-imports/{id}/choices modelImportsUpdateChoices',
       'PUT /api/v1/systems/{code}/type-map typesUpdateSystemMap',
     ]);
   });
@@ -165,7 +174,7 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
 describe('x-perm 대조 — 가드 메타데이터 ↔ 내보낸 문서(F-113)', () => {
   it('커밋된 apps/api/openapi/openapi.json의 모든 operation x-perm = 가드 메타데이터(값 다름 0 · 문서에 없음 0 · 라우트 없음 0 · 표시 빠짐 0)', () => {
     const file = JSON.parse(readFileSync(OPENAPI_FILE, 'utf8')) as Doc;
-    expect(routes.filter((r) => !r.excluded).length).toBe(38);
+    expect(routes.filter((r) => !r.excluded).length).toBe(47);
     expect(comparePerms(routes, file)).toEqual([]);
   });
 
@@ -202,6 +211,16 @@ describe('x-perm 대조 — 가드 메타데이터 ↔ 내보낸 문서(F-113)',
       'PATCH /api/v1/areas/{areaId}': 'area.info',
       'GET /api/v1/systems/{code}/type-map': 'model.view',
       'PUT /api/v1/systems/{code}/type-map': 'type.map',
+      // T-P2-302 엑셀 정의서 가져오기 — 쓰기 model.edit(새 영역이면 서비스가 area.create까지), 조회 model.view
+      'POST /api/v1/systems/{code}/model-imports': 'model.edit',
+      'GET /api/v1/model-imports/{id}': 'model.view',
+      'GET /api/v1/model-imports/{id}/issues': 'model.view',
+      'GET /api/v1/model-imports/{id}/plan': 'model.view',
+      'PUT /api/v1/model-imports/{id}/choices': 'model.edit',
+      'POST /api/v1/model-imports/{id}/commit': 'model.edit',
+      'POST /api/v1/model-imports/{id}/discard': 'model.edit',
+      'POST /api/v1/model-imports/{id}/undo': 'model.edit',
+      'GET /api/v1/areas/{areaId}/model-imports': 'model.view',
       'GET /api/v1/users': 'users',
       'POST /api/v1/users': 'users',
       'GET /api/v1/users/{id}': 'users',
@@ -289,7 +308,7 @@ describe('내보내기 · 계약 검사', () => {
     const dir = mkdtempSync(join(tmpdir(), 'neodb-openapi-'));
     try {
       const file = join(dir, 'sub', 'openapi.json');
-      expect(await writeOpenApiDocument(file)).toBe(38);
+      expect(await writeOpenApiDocument(file)).toBe(47);
       expect(readFileSync(file, 'utf8')).toBe(serializeDocument(built));
     } finally {
       rmSync(dir, { recursive: true, force: true });
