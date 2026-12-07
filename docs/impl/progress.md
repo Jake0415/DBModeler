@@ -184,6 +184,7 @@
 | T-P2-302 | 엑셀 정의서 가져오기 BE — 업로드 · 스트리밍 읽기 · 검증 · 계획 · 적용 · 취소 | P2 | BE | L3 | 병합됨 | 수정 3 · 재리뷰 3 통과 · G4 통과(multipart 등록 수정 91cd2c2 — 통합 486 · vitest 3,658) | claude-opus-5-5 · medium | [지시서](specs/T-P2-302.md) · D-038 · 301 · 302a 병합 뒤 |
 | T-P2-206 | 시나리오 S-02 · S-03 · S-04(사전 신청 → 결재 → 반영 · 반려 · 회수 · 재신청 · 자기 승인) | P2 | 역할 시나리오 | L2 | 진행 중 | — | claude-opus-5-5 · medium | [지시서](specs/T-P2-206.md) |
 | T-P2-703 | DDL 출력(기본 = 최신 확정본) · 게이트 B(SC-37) · 산출물(SC-38) · 준수율 — D-041 | P2 | FE | L2 | 진행 중 | — | claude-opus-5-5 · medium | [지시서](specs/T-P2-703.md) |
+| T-P2-303 | 엑셀 정의서 가져오기 화면(SC-36a) | P2 | FE | L2 | 진행 중 | — | claude-opus-5-5 · medium | [지시서](specs/T-P2-303.md) |
 | T-P2-601 | 스냅샷 · 해시 · 버전 상태 스키마 + API 계약(0009 · exports 포함 — D-040) | P2 | 계약 | L3 | 리뷰 중 | 구현 완료 4696013 · 스스로 정한 것 1 ~ 11 채택 | claude-opus-5-5 · medium | [지시서](specs/T-P2-601.md) |
 | T-P2-701 | 산출물 · 표준 검사 계약(STD_STATUSES · CONFLICT_GATE_BLOCKED · F-010) | P2 | 계약 | L3 | 병합됨 | 수정 3 · 재리뷰 3 통과 · G4 통과(생성물 갱신 443f54b) | claude-opus-5-5 · medium | [지시서](specs/T-P2-701.md) |
 | T-P2-403a | apps/collab 앱 틀 · 의존성(@hocuspocus/server 4.9.0 · yjs) · 잠금 파일 | P2 | 계약 | L1 | 병합 | 통과 | claude-opus-5-5 · medium | [지시서](specs/T-P2-403a.md) · worktree t-p2-403a · 403 시작 조건(조정자 추가 2026-12-08) · 구현 fa23039 · 조정자 확인 · 병합 1f331f0(G4 build · typecheck · lint · vitest 3215 통과, main npm install) |
