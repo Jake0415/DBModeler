@@ -2,7 +2,8 @@ import 'reflect-metadata';
 import { describe, expect, it } from 'vitest';
 import { MetadataScanner, Reflector } from '@nestjs/core';
 import { ApiHeader } from '@nestjs/swagger';
-import { IDEMPOTENCY_HEADER, idempotencyConfig, idempotencySpec } from '../src/common/idempotency.interceptor.js';
+import { IDEMPOTENCY_HEADER, heartbeatMs, idempotencyConfig, idempotencyScopeCheck, idempotencySpec, storableStatus } from '../src/common/idempotency.interceptor.js';
+import { AreasController, CatalogController } from '../src/catalog/catalog.controller.js';
 import { buildOpenApiDocument } from '../src/openapi/document.js';
 import { operationIdOf } from '../src/openapi/operation-id.js';
 import { controllersOf } from '../src/openapi/routes.js';
@@ -42,6 +43,25 @@ describe('적용 대상 판별 — 계약의 Idempotency-Key 머리에서(하드
       .map((op) => op.operationId);
     expect(detected.sort()).toEqual(inDoc.sort());
     expect(detected).toEqual(expect.arrayContaining(['catalogCreateSystem', 'areasCreate']));
+  });
+});
+
+describe('대상 범위 검사 등록(TP2011-01)', () => {
+  it('[TP2011-01] 대상 범위가 있는 operation(영역 만들기)은 범위 검사를 등록하고, 대상 없는 operation(시스템 등록)은 등록하지 않는다', () => {
+    expect(typeof idempotencyScopeCheck(reflector, AreasController.prototype.create)).toBe('function');
+    expect(idempotencyScopeCheck(reflector, CatalogController.prototype.createSystem)).toBeUndefined();
+  });
+});
+
+describe('저장 · 하트비트(TP2011-02 · 04)', () => {
+  it('[TP2011-04] 실제 응답 상태가 2xx일 때만 저장한다', () => {
+    expect([200, 201, 204].map(storableStatus)).toEqual([true, true, true]);
+    expect([199, 302, 304, 400, 409, 500].map(storableStatus)).toEqual([false, false, false, false, false, false]);
+  });
+  it('[TP2011-02] 하트비트 주기 = 처리 중 설정값의 1/3(최소 50ms) — 설정값 안에 두 번 넘게 갱신', () => {
+    expect(heartbeatMs(60_000)).toBe(20_000);
+    expect(heartbeatMs(600)).toBe(200);
+    expect(heartbeatMs(10)).toBe(50);
   });
 });
 

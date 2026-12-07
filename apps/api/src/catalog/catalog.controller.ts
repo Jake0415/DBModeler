@@ -4,6 +4,7 @@ import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { Actor } from '@neodb/domain';
 import { Can, CurrentActor } from '../auth/guards.js';
 import { Errors } from '../common/error-meta.js';
+import { IdempotencyScope } from '../common/idempotency.interceptor.js';
 import { ref } from '../openapi/schemas.js';
 import { CATALOG_OPS as OPS } from './catalog-contract.js';
 import { CatalogService, type WriteOrigin } from './catalog.service.js';
@@ -111,6 +112,9 @@ export class AreasController {
   @ApiOperation({ tags: ['areas'], summary: OPS.areasCreate.summary })
   @ApiParam(OPS.areasCreate.params.code)
   @ApiHeader(OPS.areasCreate.params['Idempotency-Key'])
+  // 같은 키 재생 · 차지 전에 대상 시스템 범위를 다시 본다(TP2011-01 — 담당을 잃으면 저장된 201을 다시 주지 않고 403 FORBIDDEN_SCOPE)
+  @IdempotencyScope(({ moduleRef, req, actor }) =>
+    moduleRef.get(CatalogService, { strict: false }).assertAreaCreateScope(actor, (req.params as { code?: string } | undefined)?.code ?? ''))
   @ApiBody({ schema: ref('AreaCreate') })
   @ApiCreatedResponse({ description: '만듦 — 모델 버전 ver 1 · edit', schema: ref('Area') })
   @Post('systems/:code/areas')

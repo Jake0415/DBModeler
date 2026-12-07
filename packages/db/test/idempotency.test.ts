@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { getTableConfig } from 'drizzle-orm/pg-core';
-import { canonicalJson, decideClaim, isValidIdempotencyKey, requestFingerprint } from '../src/idempotency.js';
+import { canonicalJson, canonicalQuery, decideClaim, isValidIdempotencyKey, requestFingerprint } from '../src/idempotency.js';
 import { IDEMPOTENCY_KEY_MAX, idempotencyKeys } from '../src/schema-api.js';
 
 // T-P2-011 공용 멱등 키 — 지문 정규화 · 차지 판정(순수). DB 동작은 integration/idempotency.integration
@@ -21,6 +21,17 @@ describe('멱등 키 표 정의', () => {
 });
 
 describe('요청 지문', () => {
+  it('[TP2011-03] 동작을 바꾸는 쿼리도 지문에 — 매개변수 순서만 다르면 같은 지문, 값이 다르거나 없으면 다른 지문', () => {
+    const fp = (query: string) => requestFingerprint({ method: 'POST', path: '/api/v1/x', query, body: { a: 1 } });
+    expect(fp('b=2&a=1')).toBe(fp('a=1&b=2'));
+    expect(fp('?a=1&b=2')).toBe(fp('a=1&b=2'));
+    expect(fp('a=1&b=3')).not.toBe(fp('a=1&b=2'));
+    expect(fp('a=1')).not.toBe(fp(''));
+    // 쿼리 없음 = 빈 쿼리 = 매개변수를 주지 않음
+    expect(fp('')).toBe(requestFingerprint({ method: 'POST', path: '/api/v1/x', body: { a: 1 } }));
+    expect(canonicalQuery('z=1&a=2&a=1&m=%20x')).toBe('a=1&a=2&m=+x&z=1');
+    expect(canonicalQuery(undefined)).toBe('');
+  });
   it('[F-324] 키 순서만 다른 같은 본문 = 같은 지문(중첩 객체 포함, 배열 순서는 그대로)', () => {
     const a = requestFingerprint({ method: 'POST', path: '/api/v1/systems', body: { code: 'ERP', name: 'E', opt: { b: 1, a: [1, 2] } } });
     const b = requestFingerprint({ method: 'post', path: '/api/v1/systems', body: { opt: { a: [1, 2], b: 1 }, name: 'E', code: 'ERP' } });

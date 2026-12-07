@@ -1,9 +1,11 @@
-import { type CallHandler, type ExecutionContext, Injectable, Logger, type NestInterceptor } from '@nestjs/common';
-import { HTTP_CODE_METADATA } from '@nestjs/common/constants.js';
-import { Reflector } from '@nestjs/core';
+import { type CallHandler, type ExecutionContext, Injectable, Logger, type NestInterceptor, SetMetadata } from '@nestjs/common';
+import { ModuleRef, Reflector } from '@nestjs/core';
 import type { FastifyReply, FastifyRequest } from 'fastify';
-import { type Observable, catchError, from, mergeMap, of } from 'rxjs';
-import { claimIdempotency, completeIdempotency, isValidIdempotencyKey, releaseIdempotency, requestFingerprint, type IdempotencyScope } from '@neodb/db';
+import { type Observable, catchError, finalize, from, mergeMap, of } from 'rxjs';
+import type { Actor } from '@neodb/domain';
+import {
+  claimIdempotency, completeIdempotency, isValidIdempotencyKey, releaseIdempotency, requestFingerprint, touchIdempotency, type IdempotencyScope as KeyScope,
+} from '@neodb/db';
 import { operationIdOf } from '../openapi/operation-id.js';
 import { type Db, InjectDb } from './db.provider.js';
 import { fail } from './errors.js';
@@ -19,12 +21,20 @@ import { fail } from './errors.js';
  * - 범위 = (로그인 사용자 id, operationId, 키). 지문 = SHA-256(메서드 + 경로 + 키 순서를 맞춘 본문).
  * - 같은 키 + 같은 지문 + 끝남 → 첫 응답 그대로(상태 코드 · 본문 · Location · ETag), 업무는 다시 실행하지 않는다.
  * - 같은 키 + 다른 지문(끝남) · 같은 키 처리 중 → 409 CONFLICT_DUPLICATE(detail.reason = idempotency_key_reused | idempotency_in_progress). 새 오류 코드 없음.
- * - 업무 실패(4xx · 5xx 예외)는 저장하지 않고 행을 지운다 → 같은 키로 다시 시도할 수 있다.
+ * - 업무 실패(4xx · 5xx 예외)와 실제 응답 상태가 2xx가 아닌 응답은 저장하지 않고 행을 지운다 → 같은 키로 다시 시도할 수 있다(TP2011-04).
+ * - 지문에는 정규화한 쿼리도 넣는다 — 쿼리가 동작을 바꿀 수 있으므로 쿼리만 다른 재사용도 409(TP2011-03).
  *
  * 순서: 전역 가드(AppGuard — 세션 · 출처 · 권한) 뒤에 돈다(Nest 요청 수명 주기 — 가드 → 인터셉터). 권한 없는 요청은 키를 저장하기 전에 403.
+ * 대상 범위(TP2011-01): 가드는 대상 없이 권한만 본다. 대상(시스템 등)이 있는 operation은 `@IdempotencyScope(검사)`로 서비스의 범위 검사를 등록하고,
+ * 인터셉터가 **차지 · 재생 전에** 그 검사를 부른다 — 담당을 잃은 사용자가 같은 키로 저장된 성공 응답(201 · 본문)을 다시 받지 못한다(15-rbac.md 대상 범위).
+ * 검사를 등록하지 않은 operation(대상 없음 — 시스템 등록)은 가드만으로 충분하다. 방식을 데코레이터로 고른 이유: 서비스마다 claim 순서를 지키는
+ * 도우미를 부르게 하면 operation이 늘 때 빠뜨리기 쉽고, 데코레이터는 계약 머리(@ApiHeader) 옆에 붙어 한곳에서 보인다 — 검사 본문은 서비스 것을 그대로 부른다.
+ *
+ * 실행 중 보호(TP2011-02): 처리 중에는 staleMs/3마다 하트비트(touchIdempotency)로 claimed_at을 갱신한다 — 오래 걸려도 다시 차지되지 않는다.
+ * 끝남 · 해제 · 하트비트는 차지 토큰이 같을 때만 적용된다.
  *
  * 트랜잭션 한계(packages/db idempotency.ts 머리 참고): 차지 · 끝남 기록은 업무 트랜잭션과 따로다. 업무 커밋 뒤 끝남 기록 전에 죽으면 행이 처리 중으로 남고,
- * staleMs(IDEMPOTENCY_STALE_SEC)가 지나면 다음 재시도가 다시 차지해 업무를 한 번 더 부른다 — 그때 중복 생성은 업무 고유 제약 409가 막는다.
+ * 하트비트가 끊긴 뒤 staleMs(IDEMPOTENCY_STALE_SEC)가 지나면 다음 재시도가 다시 차지해 업무를 한 번 더 부른다 — 그때 중복 생성은 업무 고유 제약 409가 막는다.
  */
 
 export const IDEMPOTENCY_HEADER = 'Idempotency-Key';
@@ -38,7 +48,7 @@ export const SWAGGER_API_HEADERS = 'swagger/apiHeaders';
 export interface IdempotencyConfig {
   /** 키 보관 기간(ms) — 05 §1 ‘BE 설정값’. IDEMPOTENCY_TTL_HOURS(기본 24) */
   ttlMs: number;
-  /** 처리 중 행을 다시 차지할 수 있게 되는 시간(ms). IDEMPOTENCY_STALE_SEC(기본 60) */
+  /** 하트비트가 이만큼 끊긴 처리 중 행을 다시 차지할 수 있다(ms). IDEMPOTENCY_STALE_SEC(기본 60) */
   staleMs: number;
 }
 
@@ -61,6 +71,24 @@ export function idempotencySpec(reflector: Reflector, handler: object, controlle
   return h ? { required: h.required === true } : null;
 }
 
+/** 하트비트 주기 — 처리 중 설정값의 1/3(설정값 안에 두 번 넘게 갱신), 최소 50ms */
+export const heartbeatMs = (staleMs: number): number => Math.max(50, Math.floor(staleMs / 3));
+
+/** 저장할 응답 — 실제 응답 상태가 2xx일 때만(TP2011-04) */
+export const storableStatus = (status: number): boolean => status >= 200 && status < 300;
+
+/**
+ * 대상 범위 검사 — 요청에서 대상(경로의 시스템 코드 등)을 꺼내 서비스의 범위 검사를 그대로 부른다. 범위 밖이면 그 오류(403 FORBIDDEN_SCOPE 등)를 던진다.
+ * moduleRef로 서비스를 얻는다(데코레이터 인자에는 주입이 없다).
+ */
+export type IdempotencyScopeCheck = (c: { req: FastifyRequest; actor: Actor; moduleRef: ModuleRef }) => Promise<unknown>;
+export const IDEMPOTENCY_SCOPE_CHECK = 'neodb:idempotencyScopeCheck';
+/** 대상이 있는 멱등 operation에 — 인터셉터가 차지 · 재생 전에 부른다(TP2011-01) */
+export const IdempotencyScope = (check: IdempotencyScopeCheck) => SetMetadata(IDEMPOTENCY_SCOPE_CHECK, check);
+/** 핸들러에 등록한 범위 검사 — 없으면 undefined */
+export const idempotencyScopeCheck = (reflector: Reflector, handler: object): IdempotencyScopeCheck | undefined =>
+  reflector.get<IdempotencyScopeCheck | undefined>(IDEMPOTENCY_SCOPE_CHECK, handler as never);
+
 /** 다시 줄 응답 머리 — 생성 응답이 다는 것만 */
 const REPLAY_HEADERS = ['location', 'etag'] as const;
 
@@ -71,9 +99,10 @@ const duplicate = (reason: 'idempotency_key_reused' | 'idempotency_in_progress')
 @Injectable()
 export class IdempotencyInterceptor implements NestInterceptor {
   private readonly log = new Logger('Idempotency');
-  private readonly cfg = idempotencyConfig();
+  /** 설정값 — 시험이 처리 중 설정값을 줄여 장시간 실행을 재현할 수 있게 인스턴스 값으로 둔다 */
+  readonly cfg: IdempotencyConfig = idempotencyConfig();
 
-  constructor(private readonly reflector: Reflector, @InjectDb() private readonly db: Db) {}
+  constructor(private readonly reflector: Reflector, @InjectDb() private readonly db: Db, private readonly moduleRef: ModuleRef) {}
 
   intercept(ctx: ExecutionContext, next: CallHandler): Observable<unknown> {
     if (ctx.getType() !== 'http') return next.handle();
@@ -89,14 +118,20 @@ export class IdempotencyInterceptor implements NestInterceptor {
       return next.handle();
     }
     if (!isValidIdempotencyKey(raw)) throw badKey();
-    const userId = req.session?.actor.id;
-    if (!userId) return next.handle(); // 공개 operation — 범위를 정할 사용자가 없다(지금 계약에는 없음)
+    const actor = req.session?.actor;
+    if (!actor) return next.handle(); // 공개 operation — 범위를 정할 사용자가 없다(지금 계약에는 없음)
 
-    const scope: IdempotencyScope = { userId, operationId: operationIdOf(ctx.getClass().name, handler.name), key: raw };
-    const fingerprint = requestFingerprint({ method: req.method, path: req.url.split('?')[0] ?? req.url, body: req.body });
-    const okStatus = this.reflector.get<number | undefined>(HTTP_CODE_METADATA, handler) ?? (req.method === 'POST' ? 201 : 200);
+    const scope: KeyScope = { userId: actor.id, operationId: operationIdOf(ctx.getClass().name, handler.name), key: raw };
+    const q = req.url.indexOf('?');
+    const fingerprint = requestFingerprint({ method: req.method, path: q < 0 ? req.url : req.url.slice(0, q), query: q < 0 ? '' : req.url.slice(q + 1), body: req.body });
+    const scopeCheck = idempotencyScopeCheck(this.reflector, handler);
+    const cfg = { ...this.cfg };
 
-    return from(claimIdempotency(this.db, { ...scope, fingerprint, ...this.cfg })).pipe(
+    const claimed = (async () => {
+      if (scopeCheck) await scopeCheck({ req, actor, moduleRef: this.moduleRef }); // 대상 범위 밖이면 차지 · 재생 없이 그 오류(TP2011-01)
+      return claimIdempotency(this.db, { ...scope, fingerprint, ...cfg });
+    })();
+    return from(claimed).pipe(
       mergeMap((claim) => {
         if (claim.kind === 'replay') {
           for (const [k, v] of Object.entries(claim.response.headers)) void reply.header(k, v);
@@ -105,28 +140,49 @@ export class IdempotencyInterceptor implements NestInterceptor {
         }
         if (claim.kind === 'conflict') throw duplicate('idempotency_key_reused');
         if (claim.kind === 'in_progress') throw duplicate('idempotency_in_progress');
+        const own = { ...scope, token: claim.token };
+        // 하트비트 — 처리 중인 동안 claimed_at 갱신(실행 중 다시 차지 방지 · TP2011-02). 끝나면(성공 · 실패 · 취소) 멈춘다
+        const beat = setInterval(() => {
+          touchIdempotency(this.db, own).catch((e: unknown) => this.log.warn(`멱등 키 하트비트 실패(${scope.operationId}): ${msg(e)}`));
+        }, heartbeatMs(cfg.staleMs));
+        beat.unref();
         return next.handle().pipe(
           mergeMap(async (body: unknown) => {
+            clearInterval(beat);
+            // 실제 응답 상태 — Nest는 인터셉터 전에 @HttpCode(없으면 POST 201)를 정하고, 핸들러가 바꿀 수 있다
+            const status = reply.statusCode;
+            if (!storableStatus(status)) {
+              await this.release(own); // 2xx가 아닌 응답은 저장하지 않는다(TP2011-04)
+              return body;
+            }
             const headers: Record<string, string> = {};
             for (const h of REPLAY_HEADERS) {
               const v = reply.getHeader(h);
               if (v !== undefined) headers[h] = String(v);
             }
             try {
-              await completeIdempotency(this.db, { ...scope, fingerprint, response: { status: okStatus, body: body ?? null, headers } });
+              await completeIdempotency(this.db, { ...own, response: { status, body: body ?? null, headers } });
             } catch (e) {
               // 업무는 끝났다 — 응답은 그대로 준다. 행은 처리 중으로 남아 staleMs 뒤 다시 차지된다(머리 주석의 한계)
-              this.log.warn(`멱등 키 끝남 기록 실패(${scope.operationId}): ${e instanceof Error ? e.message : String(e)}`);
+              this.log.warn(`멱등 키 끝남 기록 실패(${scope.operationId}): ${msg(e)}`);
             }
             return body;
           }),
           catchError(async (err: unknown) => {
-            try { await releaseIdempotency(this.db, { ...scope, fingerprint }); }
-            catch (e) { this.log.warn(`멱등 키 해제 실패(${scope.operationId}): ${e instanceof Error ? e.message : String(e)}`); }
+            clearInterval(beat);
+            await this.release(own);
             throw err;
           }),
+          finalize(() => clearInterval(beat)),
         );
       }),
     );
   }
+
+  private async release(own: KeyScope & { token: string }): Promise<void> {
+    try { await releaseIdempotency(this.db, own); }
+    catch (e) { this.log.warn(`멱등 키 해제 실패(${own.operationId}): ${msg(e)}`); }
+  }
 }
+
+const msg = (e: unknown): string => (e instanceof Error ? e.message : String(e));

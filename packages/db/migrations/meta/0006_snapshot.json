@@ -4256,6 +4256,12 @@
           "primaryKey": false,
           "notNull": true
         },
+        "claim_token": {
+          "name": "claim_token",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
         "state": {
           "name": "state",
           "type": "text",

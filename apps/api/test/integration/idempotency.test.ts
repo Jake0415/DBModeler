@@ -4,6 +4,7 @@ import { schema } from '@neodb/db';
 // 운영 시드(기본 논리 타입 · DBMS 기본 매핑 · 기본 명명 판) — @neodb/db 색인에 아직 내보내지 않아 파일에서 바로
 import { seedCatalogDefaults } from '../../../../packages/db/src/catalog-seed.js';
 import type { Role } from '@neodb/domain';
+import { IdempotencyInterceptor } from '../../src/common/idempotency.interceptor.js';
 import { IdempotencySweeper } from '../../src/common/idempotency.sweeper.js';
 import { PW, addUser, appUrl, startApi, type Reply, type TestApi } from './api.js';
 import { startMigratedPg, type TestPg } from './pg.js';
@@ -48,7 +49,8 @@ describe('통합: 공용 멱등 키(T-P2-011)', () => {
     await mk('tadm2', ['admin'], ['전체']);
     await mk('tda', ['da'], ['ERP']);
     await mk('tview', [], []);
-    for (const id of ['tadm', 'tadm2', 'tda', 'tview']) {
+    await mk('tda3', ['da'], ['ERP']);
+    for (const id of ['tadm', 'tadm2', 'tda', 'tview', 'tda3']) {
       const r = await api.login(id, PW);
       expect(r.status, `${id} 로그인`).toBe(200);
       ck[id] = r.cookie!;
@@ -125,6 +127,69 @@ describe('통합: 공용 멱등 키(T-P2-011)', () => {
     expect(await pg.db.select({ id: AREA.id }).from(AREA).where(and(eq(AREA.systemCode, 'ERP'), eq(AREA.name, '회계')))).toHaveLength(1);
   });
 
+  it('[TP2011-01] 담당을 잃은 뒤 새 세션 + 기존 키 → 저장된 201 · 영역 본문을 다시 주지 않고 403 FORBIDDEN_SCOPE(재생 · 차지 전에 대상 범위 검사)', async () => {
+    const key = newKey();
+    const first = await post('/systems/ERP/areas', { who: 'tda3', body: { name: '담당회수' }, key });
+    expect(first.status, JSON.stringify(first.body)).toBe(201);
+    // 담당 회수 → 새 세션
+    await pg.db.delete(US).where(and(eq(US.userId, 'tda3'), eq(US.systemCode, 'ERP')));
+    const login = await api.login('tda3', PW);
+    expect(login.status).toBe(200);
+    ck.tda3 = login.cookie!;
+    const again = await post('/systems/ERP/areas', { who: 'tda3', body: { name: '담당회수' }, key });
+    expect(again.status, JSON.stringify(again.body)).toBe(403);
+    expect(again.body).toMatchObject({ code: 'FORBIDDEN_SCOPE' });
+    expect(again.body.id).toBeUndefined();
+    expect(again.body.name).toBeUndefined();
+    expect(again.headers.etag).toBeUndefined();
+    // 저장된 성공 행은 그대로(범위 검사는 키를 건드리지 않는다)
+    expect((await keyRows(key))[0]).toMatchObject({ state: 'done', respStatus: 201 });
+  });
+
+  it('[TP2011-02] 장시간 실행 중인 요청은 처리 중 설정값이 지나도 다시 차지되지 않는다(하트비트) — 같은 키 재시도 409 · 업무는 한 번만', async () => {
+    const icpt = api.app.get(IdempotencyInterceptor);
+    const saved = { ...icpt.cfg };
+    icpt.cfg.staleMs = 600; // 하트비트 200ms
+    const key = newKey();
+    let release!: () => void;
+    const held = new Promise<void>((r) => { release = r; });
+    let locked!: () => void;
+    const lockTaken = new Promise<void>((r) => { locked = r; });
+    // 업무가 시스템 행 잠금을 기다리게 해 '오래 걸리는 요청'을 만든다
+    const holder = pg.db.transaction(async (tx) => {
+      await tx.select({ c: SYS.code }).from(SYS).where(eq(SYS.code, 'ERP')).for('update');
+      locked();
+      await held;
+    });
+    try {
+      await lockTaken;
+      const slow = post('/systems/ERP/areas', { who: 'tadm', body: { name: '오래걸림' }, key });
+      await new Promise((r) => setTimeout(r, 1_500)); // 처리 중 설정값(600ms)의 2배 넘게
+      expect((await keyRows(key))[0]).toMatchObject({ state: 'processing' });
+      const retry = await post('/systems/ERP/areas', { who: 'tadm', body: { name: '오래걸림' }, key });
+      expect(retry.status, JSON.stringify(retry.body)).toBe(409);
+      expect(retry.body).toMatchObject({ code: 'CONFLICT_DUPLICATE', detail: { reason: 'idempotency_in_progress' } });
+      release();
+      await holder;
+      const r = await slow;
+      expect(r.status, JSON.stringify(r.body)).toBe(201);
+      expect((await keyRows(key))[0]).toMatchObject({ state: 'done', respStatus: 201, respBody: { id: r.body.id } });
+      expect(await pg.db.select({ id: AREA.id }).from(AREA).where(and(eq(AREA.systemCode, 'ERP'), eq(AREA.name, '오래걸림')))).toHaveLength(1);
+    } finally {
+      release();
+      await holder.catch(() => undefined);
+      Object.assign(icpt.cfg, saved);
+    }
+  });
+
+  it('[TP2011-03] 쿼리가 다르면 같은 키 + 같은 본문도 다른 요청 → 409(idempotency_key_reused)', async () => {
+    const key = newKey();
+    expect((await post('/systems', { who: 'tadm', body: sysBody('IDQ'), key })).status).toBe(201);
+    const q = await post('/systems?mode=other', { who: 'tadm', body: sysBody('IDQ'), key });
+    expect(q.status).toBe(409);
+    expect(q.body).toMatchObject({ code: 'CONFLICT_DUPLICATE', detail: { reason: 'idempotency_key_reused' } });
+  });
+
   it('[F-324] 만료 뒤에는 같은 키를 새 요청으로 쓸 수 있다(다른 본문도 만듦)', async () => {
     const key = newKey();
     expect((await post('/systems', { who: 'tadm', body: sysBody('IDG'), key })).status).toBe(201);
@@ -177,7 +242,7 @@ describe('통합: 공용 멱등 키(T-P2-011)', () => {
 
   it('[F-324] 처리 중 행 — 오래되지 않으면 409(처리 중), 설정값(기본 60초)보다 오래되면 다시 차지해 실행', async () => {
     const key = newKey();
-    const base = { userId: 'tadm', operationId: 'catalogCreateSystem', key, fingerprint: 'x'.repeat(64), state: 'processing' as const, expiresAt: sql`now() + interval '1 hour'` };
+    const base = { userId: 'tadm', operationId: 'catalogCreateSystem', key, fingerprint: 'x'.repeat(64), claimToken: 'other-request', state: 'processing' as const, expiresAt: sql`now() + interval '1 hour'` };
     await pg.db.insert(IK).values(base);
     const busy = await post('/systems', { who: 'tadm', body: sysBody('IDM'), key });
     expect(busy.status).toBe(409);

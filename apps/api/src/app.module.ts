@@ -21,10 +21,10 @@ import { UsersService } from './iam/users.service.js';
   imports: [DbModule, AuditLogModule, DictModule, CatalogModule],
   // 설정 › 사용자(iam/ — T-P1-05)는 회수(SessionService) · 같은 트랜잭션 감사(AuditService)를 같은 인스턴스로 써야 해서 여기에 함께 둔다
   controllers: [HealthController, AuthController, IamController],
-  providers: [SessRevListener, SessionService, SessionSweeper, IdempotencySweeper, AuditService, UsersService, { provide: APP_GUARD, useClass: AppGuard },
+  providers: [SessRevListener, SessionService, SessionSweeper, IdempotencySweeper, IdempotencyInterceptor, AuditService, UsersService, { provide: APP_GUARD, useClass: AppGuard },
     // 오류 응답은 모두 domain 모양(F-138) — 프레임워크 기본 응답(404 · 본문 해석 · 처리 못 한 예외)까지
     { provide: APP_FILTER, useClass: DomainErrorFilter },
     // 계약에 Idempotency-Key가 있는 operation만 — 같은 키 재전송 = 첫 응답(05 §1 · T-P2-011). 가드 뒤에 돈다
-    { provide: APP_INTERCEPTOR, useClass: IdempotencyInterceptor }],
+    { provide: APP_INTERCEPTOR, useExisting: IdempotencyInterceptor }],
 })
 export class AppModule {}

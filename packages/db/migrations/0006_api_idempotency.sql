@@ -5,6 +5,7 @@ CREATE TABLE "api"."idempotency_keys" (
 	"operation_id" text NOT NULL,
 	"key" text NOT NULL,
 	"fingerprint" text NOT NULL,
+	"claim_token" text NOT NULL,
 	"state" text DEFAULT 'processing' NOT NULL,
 	"resp_status" integer,
 	"resp_body" jsonb,
