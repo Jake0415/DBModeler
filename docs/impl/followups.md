@@ -294,5 +294,6 @@
 | F-287 | T-P2-101 리뷰 | 2026-12-07 | 중간 | packages/api-client/contract/fragments/dict.openapi.json:16 · 264 | 계약은 page+cursor 400인데 규칙은 page=1+cursor 허용 · 상세 400 예시에 q | P2 102 | 열림 |
 | F-288 | T-P2-101 리뷰 | 2026-12-07 | 중간 | packages/db/test/dict-seed.test.ts:85 | 목업 원본 재변환 결과 = 커밋된 seed JSON 비교 시험 없음 · C-S041/11103 중복 의미 첫 값만 적재 예외 기록 | P2 102 | 열림 |
 | F-289 | T-P2-101 리뷰 | 2026-12-07 | 중간 | packages/db/src/dict-seed.ts:284 | 판 커밋 뒤 GIN 정리 · ANALYZE 실패 시 같은 해시 재실행이 후처리도 건너뜀 | P2 102 | 열림 |
+| F-290 | T-P2-402 재리뷰 3 | 2026-12-07 | 중간 | packages/model-doc/src/fkplan.ts:61 | 이미 PK인 속성 use 행에 row.pk=true면 적용이 ord · nn을 안 쓰는데도 그 칸 변경으로 stale — 실제 PK 승격일 때만 ord, 승격 또는 nn 명시일 때만 nn 비교 | P2 403 | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
