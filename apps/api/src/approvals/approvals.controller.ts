@@ -1,0 +1,157 @@
+import { Body, Controller, Get, Headers, HttpCode, Param, Post, Put, Query, Req, Res } from '@nestjs/common';
+import { ApiBody, ApiCreatedResponse, ApiHeader, ApiOkResponse, ApiOperation, ApiParam, ApiQuery } from '@nestjs/swagger';
+import type { FastifyReply, FastifyRequest } from 'fastify';
+import type { Actor } from '@neodb/domain';
+import { Can, CurrentActor } from '../auth/guards.js';
+import { Errors } from '../common/error-meta.js';
+import { ref } from '../openapi/schemas.js';
+import { APPROVALS_OPS as OPS } from './approvals-contract.js';
+import { parseIdempotencyKey } from './approvals-input.js';
+import { ApprovalsService, type WriteOrigin } from './approvals.service.js';
+
+/** 쓰기 요청의 출처 — 감사 IP와 이 요청 세션의 rev(잠근 뒤 실행자 재확인) */
+const origin = (req: FastifyRequest): WriteOrigin => ({ ip: req.ip ?? null, rev: req.session?.rev ?? null });
+/** 응답 rev(정책은 ver)를 ETag로도 — api-client가 다음 변경 요청의 If-Match로 쓴다 */
+const withEtag = async <T extends { rev: number } | { ver: number }>(reply: FastifyReply, p: Promise<T>): Promise<T> => {
+  const r = await p;
+  void reply.header('ETag', String('rev' in r ? r.rev : r.ver));
+  return r;
+};
+
+/**
+ * 결재(T-P2-202) — 사전 신청 · 결재함 목록 · 상세 · 승인 · 반려 · 항목별 반려 · 회수 · 결재 정책.
+ * 계약 조각 packages/api-client/contract/fragments/approvals.openapi.json 그대로(operationId = approvals{핸들러}).
+ * 권한: 가드(@Can — 배열은 05 §1-1 OR 판정) + 서비스 실행 직전 재검사(업무 잠금 → 실행자 행 재검사 → apprTransition).
+ * 볼 수 없는 문서는 403이 아니라 404 NOT_FOUND(@neodb/domain APPR_HIDDEN_ERROR · 설계 §13.2).
+ */
+@Controller()
+export class ApprovalsController {
+  constructor(private readonly svc: ApprovalsService) {}
+
+  // T-P2-011 공용 Idempotency-Key 인터셉터 자리 — 병합 전에는 헤더 형식 검사만(없으면 400 · 128자 넘으면 400)
+  @Can('dict.request')
+  @Errors('FORBIDDEN_STALE_PERMISSION', 'VALIDATION_REQUIRED_INPUT', 'VALIDATION_REQUIRED_SELECT', 'VALIDATION_FORMAT', 'VALIDATION_MALFORMED', 'CONFLICT_DUPLICATE', 'CONFLICT_STALE_REVISION', 'CONFLICT_STATE', 'SERVER_INTERNAL', 'SERVER_AUDIT_FAILED')
+  @ApiOperation({ tags: ['approvals'], summary: OPS.approvalsCreate.summary, description: OPS.approvalsCreate.description })
+  @ApiHeader(OPS.approvalsCreate.params['Idempotency-Key'])
+  @ApiBody({ schema: ref('ApprovalCreate') })
+  @ApiCreatedResponse({ description: '신청함 — 결재선 스냅샷 · 예약 · 신청 이력', schema: ref('ApprovalDetail') })
+  @Post('approvals')
+  create(
+    @CurrentActor() me: Actor, @Body() body: unknown, @Headers('idempotency-key') idem: string | undefined,
+    @Req() req: FastifyRequest, @Res({ passthrough: true }) reply: FastifyReply,
+  ) {
+    parseIdempotencyKey(idem);
+    return withEtag(reply, this.svc.create(me, body, origin(req)));
+  }
+
+  @Can('dict.view', 'model.view')
+  @Errors('FORBIDDEN_STALE_PERMISSION', 'VALIDATION_FORMAT', 'SERVER_INTERNAL')
+  @ApiOperation({ tags: ['approvals'], summary: OPS.approvalsList.summary, description: OPS.approvalsList.description })
+  @ApiQuery(OPS.approvalsList.params.box)
+  @ApiQuery(OPS.approvalsList.params.type)
+  @ApiQuery(OPS.approvalsList.params.step)
+  @ApiQuery(OPS.approvalsList.params.cursor)
+  @ApiQuery(OPS.approvalsList.params.limit)
+  @ApiOkResponse({ description: '결재 문서 한 페이지 — 볼 수 없는 문서는 빠진다(건수에도 안 셈)', schema: ref('ApprovalPage') })
+  @Get('approvals')
+  list(@CurrentActor() me: Actor, @Query() query: Record<string, unknown>) {
+    return this.svc.list(me, query ?? {});
+  }
+
+  @Can('dict.view', 'model.view')
+  @Errors('FORBIDDEN_STALE_PERMISSION', 'NOT_FOUND', 'SERVER_INTERNAL')
+  @ApiOperation({ tags: ['approvals'], summary: OPS.approvalsGet.summary, description: OPS.approvalsGet.description })
+  @ApiParam(OPS.approvalsGet.params.id)
+  @ApiOkResponse({ description: '결재 문서', schema: ref('ApprovalDetail') })
+  @Get('approvals/:id')
+  get(@CurrentActor() me: Actor, @Param('id') id: string, @Res({ passthrough: true }) reply: FastifyReply) {
+    return withEtag(reply, this.svc.get(me, id));
+  }
+
+  @Can('appr.da', 'appr.biz', 'appr.final')
+  @Errors('FORBIDDEN_STALE_PERMISSION', 'NOT_FOUND', 'VALIDATION_REQUIRED_INPUT', 'VALIDATION_FORMAT', 'VALIDATION_MALFORMED', 'CONFLICT_STALE_REVISION', 'CONFLICT_STATE', 'SERVER_INTERNAL', 'SERVER_AUDIT_FAILED')
+  @ApiOperation({ tags: ['approvals'], summary: OPS.approvalsApprove.summary, description: OPS.approvalsApprove.description })
+  @ApiParam(OPS.approvalsApprove.params.id)
+  @ApiHeader(OPS.approvalsApprove.params['If-Match'])
+  @ApiBody({ schema: ref('ApprovalActBody') })
+  @ApiOkResponse({ description: '승인함(마지막 단계면 반영까지)', schema: ref('ApprovalDetail') })
+  @HttpCode(200)
+  @Post('approvals/:id/approve')
+  approve(
+    @CurrentActor() me: Actor, @Param('id') id: string, @Headers('if-match') ifMatch: string | undefined, @Body() body: unknown,
+    @Req() req: FastifyRequest, @Res({ passthrough: true }) reply: FastifyReply,
+  ) {
+    return withEtag(reply, this.svc.act(me, id, 'approve', ifMatch, body, origin(req)));
+  }
+
+  @Can('appr.da', 'appr.biz', 'appr.final')
+  @Errors('FORBIDDEN_STALE_PERMISSION', 'NOT_FOUND', 'VALIDATION_REQUIRED_INPUT', 'VALIDATION_FORMAT', 'VALIDATION_MALFORMED', 'CONFLICT_STALE_REVISION', 'CONFLICT_STATE', 'SERVER_INTERNAL', 'SERVER_AUDIT_FAILED')
+  @ApiOperation({ tags: ['approvals'], summary: OPS.approvalsReject.summary, description: OPS.approvalsReject.description })
+  @ApiParam(OPS.approvalsReject.params.id)
+  @ApiHeader(OPS.approvalsReject.params['If-Match'])
+  @ApiBody({ schema: ref('ApprovalRejectBody') })
+  @ApiOkResponse({ description: '반려함', schema: ref('ApprovalDetail') })
+  @HttpCode(200)
+  @Post('approvals/:id/reject')
+  reject(
+    @CurrentActor() me: Actor, @Param('id') id: string, @Headers('if-match') ifMatch: string | undefined, @Body() body: unknown,
+    @Req() req: FastifyRequest, @Res({ passthrough: true }) reply: FastifyReply,
+  ) {
+    return withEtag(reply, this.svc.act(me, id, 'reject', ifMatch, body, origin(req)));
+  }
+
+  @Can('appr.da', 'appr.final')
+  @Errors('FORBIDDEN_STALE_PERMISSION', 'NOT_FOUND', 'VALIDATION_REQUIRED_INPUT', 'VALIDATION_REQUIRED_SELECT', 'VALIDATION_FORMAT', 'VALIDATION_MALFORMED', 'CONFLICT_STALE_REVISION', 'CONFLICT_STATE', 'SERVER_INTERNAL', 'SERVER_AUDIT_FAILED')
+  @ApiOperation({ tags: ['approvals'], summary: OPS.approvalsRejectItems.summary, description: OPS.approvalsRejectItems.description })
+  @ApiParam(OPS.approvalsRejectItems.params.id)
+  @ApiHeader(OPS.approvalsRejectItems.params['If-Match'])
+  @ApiBody({ schema: ref('ApprovalRejectItemsBody') })
+  @ApiOkResponse({ description: '항목별 반려함(남은 항목이 없으면 문서 반려)', schema: ref('ApprovalDetail') })
+  @HttpCode(200)
+  @Post('approvals/:id/reject-items')
+  rejectItems(
+    @CurrentActor() me: Actor, @Param('id') id: string, @Headers('if-match') ifMatch: string | undefined, @Body() body: unknown,
+    @Req() req: FastifyRequest, @Res({ passthrough: true }) reply: FastifyReply,
+  ) {
+    return withEtag(reply, this.svc.act(me, id, 'reject_items', ifMatch, body, origin(req)));
+  }
+
+  @Can('dict.request', 'model.submit')
+  @Errors('FORBIDDEN_STALE_PERMISSION', 'NOT_FOUND', 'VALIDATION_REQUIRED_INPUT', 'VALIDATION_FORMAT', 'VALIDATION_MALFORMED', 'CONFLICT_STALE_REVISION', 'CONFLICT_STATE', 'SERVER_INTERNAL', 'SERVER_AUDIT_FAILED')
+  @ApiOperation({ tags: ['approvals'], summary: OPS.approvalsWithdraw.summary, description: OPS.approvalsWithdraw.description })
+  @ApiParam(OPS.approvalsWithdraw.params.id)
+  @ApiHeader(OPS.approvalsWithdraw.params['If-Match'])
+  @ApiBody({ schema: ref('ApprovalWithdrawBody') })
+  @ApiOkResponse({ description: '회수함', schema: ref('ApprovalDetail') })
+  @HttpCode(200)
+  @Post('approvals/:id/withdraw')
+  withdraw(
+    @CurrentActor() me: Actor, @Param('id') id: string, @Headers('if-match') ifMatch: string | undefined, @Body() body: unknown,
+    @Req() req: FastifyRequest, @Res({ passthrough: true }) reply: FastifyReply,
+  ) {
+    return withEtag(reply, this.svc.act(me, id, 'withdraw', ifMatch, body, origin(req)));
+  }
+
+  @Can('settings')
+  @Errors('FORBIDDEN_STALE_PERMISSION', 'SERVER_INTERNAL')
+  @ApiOperation({ tags: ['approvals'], summary: OPS.approvalsGetPolicy.summary, description: OPS.approvalsGetPolicy.description })
+  @ApiOkResponse({ description: '지금 결재 정책(저장 전이면 ver 0 기본값)', schema: ref('ApprovalPolicy') })
+  @Get('approval-policy')
+  getPolicy(@CurrentActor() me: Actor, @Res({ passthrough: true }) reply: FastifyReply) {
+    return withEtag(reply, this.svc.getPolicy(me));
+  }
+
+  @Can('settings')
+  @Errors('FORBIDDEN_STALE_PERMISSION', 'VALIDATION_REQUIRED_INPUT', 'VALIDATION_FORMAT', 'VALIDATION_MALFORMED', 'CONFLICT_STALE_REVISION', 'SERVER_INTERNAL', 'SERVER_AUDIT_FAILED')
+  @ApiOperation({ tags: ['approvals'], summary: OPS.approvalsUpdatePolicy.summary, description: OPS.approvalsUpdatePolicy.description })
+  @ApiHeader(OPS.approvalsUpdatePolicy.params['If-Match'])
+  @ApiBody({ schema: ref('ApprovalPolicyUpdate') })
+  @ApiOkResponse({ description: '새 판으로 저장함', schema: ref('ApprovalPolicy') })
+  @Put('approval-policy')
+  updatePolicy(
+    @CurrentActor() me: Actor, @Headers('if-match') ifMatch: string | undefined, @Body() body: unknown,
+    @Req() req: FastifyRequest, @Res({ passthrough: true }) reply: FastifyReply,
+  ) {
+    return withEtag(reply, this.svc.updatePolicy(me, ifMatch, body, origin(req)));
+  }
+}
