@@ -58,10 +58,10 @@ describe('저장 · 하트비트(TP2011-02 · 04)', () => {
     expect([200, 201, 204].map(storableStatus)).toEqual([true, true, true]);
     expect([199, 302, 304, 400, 409, 500].map(storableStatus)).toEqual([false, false, false, false, false, false]);
   });
-  it('[TP2011-02] 하트비트 주기 = 처리 중 설정값의 1/3(최소 50ms) — 설정값 안에 두 번 넘게 갱신', () => {
+  it('[TP2011-02] 하트비트 주기 = 처리 중 설정값(하한 적용)의 1/3 — 설정값 안에 세 번 갱신', () => {
     expect(heartbeatMs(60_000)).toBe(20_000);
     expect(heartbeatMs(600)).toBe(200);
-    expect(heartbeatMs(10)).toBe(50);
+    expect(heartbeatMs(10)).toBe(166); // 하한(500ms)을 적용한 1/3
   });
 });
 

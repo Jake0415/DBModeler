@@ -31,7 +31,8 @@ import { fail } from './errors.js';
  * 도우미를 부르게 하면 operation이 늘 때 빠뜨리기 쉽고, 데코레이터는 계약 머리(@ApiHeader) 옆에 붙어 한곳에서 보인다 — 검사 본문은 서비스 것을 그대로 부른다.
  *
  * 실행 중 보호(TP2011-02): 처리 중에는 staleMs/3마다 하트비트(touchIdempotency)로 claimed_at을 갱신한다 — 오래 걸려도 다시 차지되지 않는다.
- * 끝남 · 해제 · 하트비트는 차지 토큰이 같을 때만 적용된다.
+ * 끝남 · 해제 · 하트비트는 차지 토큰이 같을 때만 적용된다. 하트비트는 끝남 기록 · 해제가 **끝난 뒤** 멈춘다 — 그 기록이 늦어도 그사이 다시 차지되지 않는다(TP2011-R1-01).
+ * 처리 중 설정값에는 하한(MIN_STALE_MS)이 있다 — 더 작은 값은 하한으로 올리고 시작 시 경고한다(하트비트가 설정값 안에 세 번 돌 수 있게).
  *
  * 트랜잭션 한계(packages/db idempotency.ts 머리 참고): 차지 · 끝남 기록은 업무 트랜잭션과 따로다. 업무 커밋 뒤 끝남 기록 전에 죽으면 행이 처리 중으로 남고,
  * 하트비트가 끊긴 뒤 staleMs(IDEMPOTENCY_STALE_SEC)가 지나면 다음 재시도가 다시 차지해 업무를 한 번 더 부른다 — 그때 중복 생성은 업무 고유 제약 409가 막는다.
@@ -57,9 +58,19 @@ const positive = (raw: string | undefined, dflt: number): number => {
   return raw !== undefined && raw.trim() !== '' && Number.isFinite(n) && n > 0 ? n : dflt;
 };
 
-/** 설정값 읽기 — 비었거나 0 이하 · 숫자가 아니면 기본값 */
+/** 하트비트 최소 주기(ms) */
+export const HEARTBEAT_MIN_MS = 50;
+/**
+ * 처리 중 설정값 하한(ms) — 하트비트(설정값의 1/3)가 최소 주기보다 넉넉하고, 첫 하트비트 전에 다시 차지되지 않게(TP2011-R1-01).
+ * 하트비트 최소 주기 × 3(150ms)보다 크게 잡아 DB 갱신 지연도 견딘다. 더 작은 설정은 거부하지 않고 하한으로 올린다(설정 실수로 API가 뜨지 않는 것보다 낫다 · 경고 남김).
+ */
+export const MIN_STALE_MS = 500;
+/** 하한을 적용한 처리 중 설정값 */
+export const effectiveStaleMs = (staleMs: number): number => Math.max(MIN_STALE_MS, staleMs);
+
+/** 설정값 읽기 — 비었거나 0 이하 · 숫자가 아니면 기본값, 처리 중 설정값은 하한(MIN_STALE_MS)으로 올림 */
 export function idempotencyConfig(env: Record<string, string | undefined> = process.env): IdempotencyConfig {
-  return { ttlMs: positive(env.IDEMPOTENCY_TTL_HOURS, 24) * 3_600_000, staleMs: positive(env.IDEMPOTENCY_STALE_SEC, 60) * 1_000 };
+  return { ttlMs: positive(env.IDEMPOTENCY_TTL_HOURS, 24) * 3_600_000, staleMs: effectiveStaleMs(positive(env.IDEMPOTENCY_STALE_SEC, 60) * 1_000) };
 }
 
 /** 핸들러의 계약 머리 중 Idempotency-Key — 없으면 null(적용 안 함). required는 계약 값(빠졌으면 OpenAPI 기본처럼 선택) */
@@ -71,8 +82,8 @@ export function idempotencySpec(reflector: Reflector, handler: object, controlle
   return h ? { required: h.required === true } : null;
 }
 
-/** 하트비트 주기 — 처리 중 설정값의 1/3(설정값 안에 두 번 넘게 갱신), 최소 50ms */
-export const heartbeatMs = (staleMs: number): number => Math.max(50, Math.floor(staleMs / 3));
+/** 하트비트 주기 — 하한을 적용한 처리 중 설정값의 1/3(설정값 안에 세 번 갱신, 최소 HEARTBEAT_MIN_MS 이상) */
+export const heartbeatMs = (staleMs: number): number => Math.max(HEARTBEAT_MIN_MS, Math.floor(effectiveStaleMs(staleMs) / 3));
 
 /** 저장할 응답 — 실제 응답 상태가 2xx일 때만(TP2011-04) */
 export const storableStatus = (status: number): boolean => status >= 200 && status < 300;
@@ -102,7 +113,12 @@ export class IdempotencyInterceptor implements NestInterceptor {
   /** 설정값 — 시험이 처리 중 설정값을 줄여 장시간 실행을 재현할 수 있게 인스턴스 값으로 둔다 */
   readonly cfg: IdempotencyConfig = idempotencyConfig();
 
-  constructor(private readonly reflector: Reflector, @InjectDb() private readonly db: Db, private readonly moduleRef: ModuleRef) {}
+  constructor(private readonly reflector: Reflector, @InjectDb() private readonly db: Db, private readonly moduleRef: ModuleRef) {
+    const raw = Number(process.env.IDEMPOTENCY_STALE_SEC) * 1_000;
+    if (Number.isFinite(raw) && raw > 0 && raw < MIN_STALE_MS) {
+      this.log.warn(`IDEMPOTENCY_STALE_SEC(${process.env.IDEMPOTENCY_STALE_SEC})가 하한보다 작아 ${MIN_STALE_MS / 1_000}초로 올립니다`);
+    }
+  }
 
   intercept(ctx: ExecutionContext, next: CallHandler): Observable<unknown> {
     if (ctx.getType() !== 'http') return next.handle();
@@ -125,7 +141,7 @@ export class IdempotencyInterceptor implements NestInterceptor {
     const q = req.url.indexOf('?');
     const fingerprint = requestFingerprint({ method: req.method, path: q < 0 ? req.url : req.url.slice(0, q), query: q < 0 ? '' : req.url.slice(q + 1), body: req.body });
     const scopeCheck = idempotencyScopeCheck(this.reflector, handler);
-    const cfg = { ...this.cfg };
+    const cfg = { ...this.cfg, staleMs: effectiveStaleMs(this.cfg.staleMs) }; // 시험이 인스턴스 값을 바꿔도 하한 적용
 
     const claimed = (async () => {
       if (scopeCheck) await scopeCheck({ req, actor, moduleRef: this.moduleRef }); // 대상 범위 밖이면 차지 · 재생 없이 그 오류(TP2011-01)
@@ -141,42 +157,53 @@ export class IdempotencyInterceptor implements NestInterceptor {
         if (claim.kind === 'conflict') throw duplicate('idempotency_key_reused');
         if (claim.kind === 'in_progress') throw duplicate('idempotency_in_progress');
         const own = { ...scope, token: claim.token };
-        // 하트비트 — 처리 중인 동안 claimed_at 갱신(실행 중 다시 차지 방지 · TP2011-02). 끝나면(성공 · 실패 · 취소) 멈춘다
+        // 하트비트 — 처리 중인 동안 claimed_at 갱신(실행 중 다시 차지 방지 · TP2011-02). 끝남 기록 · 해제가 끝난 뒤(또는 취소 시) 멈춘다(TP2011-R1-01)
         const beat = setInterval(() => {
           touchIdempotency(this.db, own).catch((e: unknown) => this.log.warn(`멱등 키 하트비트 실패(${scope.operationId}): ${msg(e)}`));
         }, heartbeatMs(cfg.staleMs));
         beat.unref();
         return next.handle().pipe(
           mergeMap(async (body: unknown) => {
-            clearInterval(beat);
-            // 실제 응답 상태 — Nest는 인터셉터 전에 @HttpCode(없으면 POST 201)를 정하고, 핸들러가 바꿀 수 있다
-            const status = reply.statusCode;
-            if (!storableStatus(status)) {
-              await this.release(own); // 2xx가 아닌 응답은 저장하지 않는다(TP2011-04)
-              return body;
-            }
-            const headers: Record<string, string> = {};
-            for (const h of REPLAY_HEADERS) {
-              const v = reply.getHeader(h);
-              if (v !== undefined) headers[h] = String(v);
-            }
             try {
-              await completeIdempotency(this.db, { ...own, response: { status, body: body ?? null, headers } });
-            } catch (e) {
-              // 업무는 끝났다 — 응답은 그대로 준다. 행은 처리 중으로 남아 staleMs 뒤 다시 차지된다(머리 주석의 한계)
-              this.log.warn(`멱등 키 끝남 기록 실패(${scope.operationId}): ${msg(e)}`);
+              return await this.finish(own, reply, body);
+            } finally {
+              clearInterval(beat);
             }
-            return body;
           }),
           catchError(async (err: unknown) => {
-            clearInterval(beat);
-            await this.release(own);
+            try {
+              await this.release(own);
+            } finally {
+              clearInterval(beat);
+            }
             throw err;
           }),
-          finalize(() => clearInterval(beat)),
+          finalize(() => clearInterval(beat)), // 취소(구독 해제) 대비
         );
       }),
     );
+  }
+
+  /** 성공 응답 처리 — 2xx면 끝남 기록, 아니면 해제. 하트비트는 부르는 쪽이 이 함수가 끝난 뒤 멈춘다 */
+  private async finish(own: KeyScope & { token: string }, reply: FastifyReply, body: unknown): Promise<unknown> {
+    // 실제 응답 상태 — Nest는 인터셉터 전에 @HttpCode(없으면 POST 201)를 정하고, 핸들러가 바꿀 수 있다
+    const status = reply.statusCode;
+    if (!storableStatus(status)) {
+      await this.release(own); // 2xx가 아닌 응답은 저장하지 않는다(TP2011-04)
+      return body;
+    }
+    const headers: Record<string, string> = {};
+    for (const h of REPLAY_HEADERS) {
+      const v = reply.getHeader(h);
+      if (v !== undefined) headers[h] = String(v);
+    }
+    try {
+      await completeIdempotency(this.db, { ...own, response: { status, body: body ?? null, headers } });
+    } catch (e) {
+      // 업무는 끝났다 — 응답은 그대로 준다. 행은 처리 중으로 남아 staleMs 뒤 다시 차지된다(머리 주석의 한계)
+      this.log.warn(`멱등 키 끝남 기록 실패(${own.operationId}): ${msg(e)}`);
+    }
+    return body;
   }
 
   private async release(own: KeyScope & { token: string }): Promise<void> {
