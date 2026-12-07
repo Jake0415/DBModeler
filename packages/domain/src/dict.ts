@@ -37,6 +37,8 @@ export const SEARCH_LIMIT_MAX = 200;
 export const SEARCH_QUERY_MAX = 100;
 /** 키셋 커서 문자열 길이 상한 — 이보다 길면 깨진 커서로 본다 */
 export const SEARCH_CURSOR_MAX = 1024;
+/** 여러 단어 검색의 단어 수 상한 — 넘는 단어는 마지막 단어에 붙인다(SQL 조건 수 상한) */
+export const SEARCH_WORDS_MAX = 5;
 
 /** 총건수 상한 안내 문구(23 §6-1) */
 export const searchCapMessage = (cap = SEARCH_COUNT_CAP): string => `${cap.toLocaleString('en-US')}건 이상 — 더 입력하세요`;

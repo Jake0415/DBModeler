@@ -3,7 +3,7 @@
   "info": {
     "title": "NeoDB API — 계약 조각: 표준 사전 검색 · 상세 · 공통표준 판(T-P2-101)",
     "version": "0.1.0",
-    "description": "05-api-contract §1 계약 조각. BE(T-P2-102 검색 · 상세, T-P2-103 공통표준 보기)가 이대로 구현하고 api:export한 실제 문서에서 생성물을 만든다(이 조각으로 api:generate 하지 않는다). 권한: 세 operation 모두 dict.view(PERMS 역할 * · 범위 org — 로그인한 모든 계정, 조회만 계정 포함). 이 작업에서 403 FORBIDDEN이 나는 역할은 없어 x-errors에 FORBIDDEN을 넣지 않았다. 403은 임시 비밀번호 변경 전용 세션(SESSION_PASSWORD_CHANGE_REQUIRED)뿐. 검색 규칙: @neodb/rules normalizeSearchQuery · planSearch · planPage · capTotal(23-performance-spike §6-1 — 빈 검색 = 전체, 2글자 이하 = 앞부분 일치, 3글자 이상 = 부분 일치, 초성만 = 초성 열, 총건수 1,000건 상한, OFFSET 1만 건 뒤는 cursor). 사전은 서버에 하나다(ST-R01) — 사용자 · 프로젝트 사전을 고르는 매개변수가 없다."
+    "description": "05-api-contract §1 계약 조각. BE(T-P2-102 검색 · 상세, T-P2-103 공통표준 보기)가 이대로 구현하고 api:export한 실제 문서에서 생성물을 만든다(이 조각으로 api:generate 하지 않는다). 권한: 세 operation 모두 dict.view(PERMS 역할 * · 범위 org — 로그인한 모든 계정, 조회만 계정 포함). 이 작업에서 403 FORBIDDEN이 나는 역할은 없어 x-errors에 FORBIDDEN을 넣지 않았다. 403은 임시 비밀번호 변경 전용 세션(SESSION_PASSWORD_CHANGE_REQUIRED)뿐. 검색 규칙: @neodb/rules normalizeSearchQuery · planSearch · planPage · capTotal(23-performance-spike §6-1 — 빈 검색 = 전체, 2글자 이하 = 앞부분 일치, 3글자 이상 = 부분 일치, 초성만 = 초성 열, 찾는 열 · 여러 단어 결합은 q 매개변수 설명, 총건수 1,000건 상한, OFFSET 1만 건 뒤는 cursor). 사전은 서버에 하나다(ST-R01) — 사용자 · 프로젝트 사전을 고르는 매개변수가 없다."
   },
   "paths": {
     "/api/v1/dictionary/search": {
@@ -13,7 +13,7 @@
           "dictionary"
         ],
         "summary": "사전 통합 검색(SC-10) — 단어 · 도메인 · 용어 · 엔터티 용어 · 코드",
-        "description": "정렬 = 이름 · id 오름차순. 쪽(page)은 OFFSET(1만 건까지), 그 뒤는 앞 응답의 nextCursor(키셋). page와 cursor를 함께 주면 400 VALIDATION_FORMAT(field cursor), 깨진 cursor는 400 VALIDATION_MALFORMED. total은 검색어가 있으면 1,000건까지만 세고 넘으면 totalCapped = true(화면: ‘1,000건 이상 — 더 입력하세요’), 빈 검색(전체)은 정확한 건수.",
+        "description": "정렬 = 이름 · id 오름차순. 쪽(page)은 OFFSET(1만 건까지), 그 뒤는 앞 응답의 nextCursor(키셋). 2쪽 이상(page ≥ 2)과 cursor를 함께 주면 400 VALIDATION_FORMAT(field cursor — page = 1 · 생략은 cursor와 함께 줄 수 있다), 깨진 cursor는 400 VALIDATION_MALFORMED. total은 검색어가 있으면 1,000건까지만 세고 넘으면 totalCapped = true(화면: ‘1,000건 이상 — 더 입력하세요’), 빈 검색(전체)은 정확한 건수.",
         "x-perm": "dict.view",
         "x-errors": [
           "AUTH_REQUIRED",
@@ -33,7 +33,7 @@
               "type": "string",
               "maxLength": 100
             },
-            "description": "검색어 — 앞뒤 공백을 지우고 NFC로 맞춘 뒤 100자까지(넘으면 VALIDATION_FORMAT field q). 비우면 전체"
+            "description": "검색어 — 앞뒤 공백을 지우고 NFC로 맞춘 뒤 100자까지(넘으면 VALIDATION_FORMAT field q). 비우면 전체. 찾는 열(@neodb/rules planSearch · SEARCH_COLUMNS_RULE, 목업 dictionary.html match1 · match): 이름 · 영문약어(대문자로 비교) · 초성(초성만 입력했을 때) — 색인 3열, 그리고 3글자 이상일 때만 영문명 · 설명 · 이음동의어 · 금칙어(DB 생성 열 search_extra 하나 — 공백을 지워 이은 값, trigram 색인, D-030). 2글자 이하는 이름 · 영문약어 앞부분 일치만(초성 2자는 초성 앞부분 일치). 여러 단어(공백으로 나눔, 5개까지 — 넘는 단어는 마지막 단어에 붙임) = 붙여 쓴 검색어(‘고객 번호’ → 고객번호)로 맞거나, 단어마다 모두 맞아야 함(AND — 단어 하나는 한 열 안에서). 단어마다 비교는 3글자 이상 단어가 하나라도 있으면 모든 단어를 부분 일치, 모두 2글자 이하면 단어마다 앞부분 일치. 이름 · 약어 · 영문 · 설명 · 이음동의어 · 금칙어 부분 일치는 대소문자를 가리지 않는다."
           },
           {
             "name": "kind",
@@ -261,8 +261,8 @@
                   "VALIDATION_FORMAT": {
                     "value": {
                       "code": "VALIDATION_FORMAT",
-                      "message": "검색하지 않았습니다. 검색어는 100자까지입니다. 검색어를 줄여 다시 입력하세요",
-                      "field": "q"
+                      "message": "열지 않았습니다. 사전 항목 종류를 알 수 없습니다. 목록에서 항목을 다시 고르세요",
+                      "field": "kind"
                     }
                   }
                 }

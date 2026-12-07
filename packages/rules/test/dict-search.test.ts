@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  DICT_KINDS, DICT_SRC, SEARCH_COUNT_CAP, SEARCH_CURSOR_MAX, SEARCH_LIMIT_DEFAULT, SEARCH_LIMIT_MAX, SEARCH_OFFSET_MAX, SEARCH_PREFIX_MAX_LEN, SEARCH_QUERY_MAX, TEST_ACCOUNTS,
+  DICT_KINDS, DICT_SRC, SEARCH_COUNT_CAP, SEARCH_CURSOR_MAX, SEARCH_LIMIT_DEFAULT, SEARCH_LIMIT_MAX, SEARCH_OFFSET_MAX, SEARCH_PREFIX_MAX_LEN, SEARCH_QUERY_MAX, SEARCH_WORDS_MAX, TEST_ACCOUNTS,
 } from '@neodb/domain';
 import {
   actorOf,
@@ -9,6 +9,7 @@ import {
   DICT_KINDS_RULE,
   DICT_SRC_RULE,
   SEARCH_RULE_NUMBERS,
+  SEARCH_COLUMNS_RULE,
   chosungOf,
   decodeSearchCursor,
   encodeSearchCursor,
@@ -94,34 +95,111 @@ describe('isChosungOnly — 초성만 입력', () => {
   });
 });
 
-describe('planSearch — 모드 판정(23 §6-1)', () => {
+describe('planSearch — 모드 판정(23 §6-1) · 검색 대상 열 · 여러 단어(목업 dictionary.html match1 · match)', () => {
+  const IDX = ['name', 'abbr'];
+  /** 계획의 첫 갈래 첫 조건 */
+  const one = (q: string) => {
+    const p = planSearch(q);
+    if (p.mode === 'all') throw new Error('모드');
+    return p.anyOf[0]![0]!;
+  };
+  const cols = (q: string) => one(q).any.map((m) => m.col);
+
   it('[ST-R03] 0글자 = 전체(검색 조건 없음 · 정확한 총건수)', () => {
     expect(planSearch('')).toEqual({ mode: 'all', countCap: null });
   });
-  it('1글자 = 앞부분 일치', () => {
-    expect(planSearch('고')).toEqual({ mode: 'prefix', on: 'text', q: '고', like: '고%', abbrLike: null, countCap: SEARCH_COUNT_CAP });
+  it('1글자 = 앞부분 일치 — 색인 열(이름)만, 약어에 올 수 없는 글자면 약어 열은 보지 않는다', () => {
+    expect(planSearch('고')).toEqual({
+      mode: 'prefix', q: '고', countCap: SEARCH_COUNT_CAP,
+      anyOf: [[{ word: '고', mode: 'prefix', any: [{ col: 'name', op: 'like', pattern: '고%' }] }]],
+    });
   });
-  it('2글자 = 앞부분 일치(trigram이 듣지 않는 길이)', () => {
-    expect(planSearch('고객')).toMatchObject({ mode: 'prefix', on: 'text', like: '고객%' });
+  it('2글자 = 앞부분 일치(trigram이 듣지 않는 길이) — search_extra(영문 · 설명 · 이음동의어 · 금칙어)는 보지 않는다', () => {
+    expect(one('고객')).toMatchObject({ mode: 'prefix', any: [{ col: 'name', op: 'like', pattern: '고객%' }] });
+    expect(one('cu').any).toEqual([
+      { col: 'name', op: 'like', pattern: 'cu%' },
+      { col: 'abbr', op: 'like', pattern: 'CU%' },
+    ]);
   });
-  it('3글자 이상 = 부분 일치', () => {
-    expect(planSearch('고객번')).toEqual({ mode: 'contains', on: 'text', q: '고객번', like: '%고객번%', abbrLike: null, countCap: SEARCH_COUNT_CAP });
+  it('3글자 이상 = 부분 일치 — 색인 3열(이름 · 약어) 먼저, 그다음 search_extra(영문 · 설명 · 이음동의어 · 금칙어 — D-030)', () => {
+    const c = one('고객번');
+    expect(c.mode).toBe('contains');
+    expect(c.any.map((m) => m.col)).toEqual(['name', 'search_extra']);
+    expect(c.any[0]).toEqual({ col: 'name', op: 'ilike', pattern: '%고객번%' });
+    expect(cols('cust')).toEqual([...IDX, 'search_extra']);
+    expect(SEARCH_COLUMNS_RULE.indexed).toEqual(['name', 'abbr', 'chosung']);
+    expect(SEARCH_COLUMNS_RULE.extra).toEqual(['eng', 'description', 'synonyms', 'forbidden']);
+    expect(SEARCH_COLUMNS_RULE.extraColumn).toBe('search_extra');
   });
-  it('초성만 2자 = 초성 열 앞부분 일치, 3자 = 초성 열 부분 일치(약어는 보지 않음)', () => {
-    expect(planSearch('ㄱㄱ')).toEqual({ mode: 'prefix', on: 'chosung', q: 'ㄱㄱ', like: 'ㄱㄱ%', abbrLike: null, countCap: SEARCH_COUNT_CAP });
-    expect(planSearch('ㄱㄱㅂ')).toMatchObject({ mode: 'contains', on: 'chosung', like: '%ㄱㄱㅂ%', abbrLike: null });
+  it('[TP2101-01] 원본 이음동의어로 찾는다 — 1회섭취참고량이름은 search_extra(이음동의어 포함) 부분 일치 대상', () => {
+    const c = one('1회섭취참고량이름');
+    expect(c.any).toContainEqual({ col: 'search_extra', op: 'ilike', pattern: '%1회섭취참고량이름%' });
+  });
+  it('[TP2101-01] 원본 4열은 search_extra 한 열로 — 열마다 따로 OR하지 않는다(색인 없는 열이 OR에 끼면 순차 검색)', () => {
+    const c = one('고객번호');
+    expect(c.any.filter((m) => m.col === 'search_extra')).toHaveLength(1);
+    expect(c.any.map((m) => m.col).some((k) => (SEARCH_COLUMNS_RULE.extra as readonly string[]).includes(k))).toBe(false);
+  });
+  it('초성만 2자 = 초성 열 앞부분 일치, 3자 = 초성 열 부분 일치(이름 · 약어 · search_extra는 보지 않음)', () => {
+    expect(planSearch('ㄱㄱ')).toEqual({
+      mode: 'prefix', q: 'ㄱㄱ', countCap: SEARCH_COUNT_CAP,
+      anyOf: [[{ word: 'ㄱㄱ', mode: 'prefix', any: [{ col: 'chosung', op: 'like', pattern: 'ㄱㄱ%' }] }]],
+    });
+    expect(one('ㄱㄱㅂ')).toEqual({ word: 'ㄱㄱㅂ', mode: 'contains', any: [{ col: 'chosung', op: 'like', pattern: '%ㄱㄱㅂ%' }] });
   });
   it('영문 약어: 약어 열 패턴은 대문자(약어는 대문자로 저장) · 이름 열 패턴은 그대로', () => {
-    expect(planSearch('cust')).toEqual({ mode: 'contains', on: 'text', q: 'cust', like: '%cust%', abbrLike: '%CUST%', countCap: SEARCH_COUNT_CAP });
-    expect(planSearch('cu')).toMatchObject({ mode: 'prefix', like: 'cu%', abbrLike: 'CU%' });
+    expect(one('cust').any.slice(0, 2)).toEqual([
+      { col: 'name', op: 'ilike', pattern: '%cust%' },
+      { col: 'abbr', op: 'ilike', pattern: '%CUST%' },
+    ]);
   });
-  it('약어에 올 수 없는 글자(한글 · 공백 · 기호)가 섞이면 약어 열은 보지 않는다', () => {
-    expect(planSearch('고객 번호')).toMatchObject({ abbrLike: null });
-    expect(planSearch('CUST-NO')).toMatchObject({ abbrLike: null });
+  it('약어에 올 수 없는 글자(한글 · 기호)가 섞이면 약어 열은 보지 않는다', () => {
+    expect(cols('CUST-NO')).not.toContain('abbr');
+    expect(cols('고객번')).not.toContain('abbr');
   });
   it('% _ 는 이스케이프된 패턴으로 — 약어 _ 는 그대로 찾는다', () => {
-    expect(planSearch('10%')).toMatchObject({ mode: 'contains', like: '%10\\%%' });
-    expect(planSearch('cust_no')).toMatchObject({ like: '%cust\\_no%', abbrLike: '%CUST\\_NO%' });
+    expect(one('10%').any[0]).toMatchObject({ pattern: '%10\\%%' });
+    expect(one('cust_no').any.slice(0, 2).map((m) => m.pattern)).toEqual(['%cust\\_no%', '%CUST\\_NO%']);
+  });
+  it('[TP2101-01] 여러 단어 = (붙여 쓴 검색어) 또는 (단어마다 AND — 단어 하나는 한 열 안에서 맞아야 함)', () => {
+    const p = planSearch('고객 번호');
+    if (p.mode === 'all') throw new Error('모드');
+    expect(p.q).toBe('고객 번호');
+    expect(p.anyOf).toHaveLength(2);
+    expect(p.anyOf[0]!.map((c) => c.word)).toEqual(['고객번호']); // 붙여 쓴 형태(목업: "고객 번호" → 고객번호)
+    expect(p.anyOf[0]![0]!.mode).toBe('contains');
+    expect(p.anyOf[1]!.map((c) => c.word)).toEqual(['고객', '번호']);
+  });
+  it('[TP2101-01] 여러 단어에 3자 이상 단어가 있으면 모든 단어를 부분 일치 — 짧은 단어는 긴 단어가 고른 결과를 거르기만 한다', () => {
+    const p = planSearch('번호 고객관리');
+    if (p.mode === 'all') throw new Error('모드');
+    const each = p.anyOf[1]!;
+    expect(each.map((c) => [c.word, c.mode])).toEqual([['번호', 'contains'], ['고객관리', 'contains']]);
+    expect(each[0]!.any.map((m) => m.col)).toEqual(['name', 'search_extra']);
+    expect(each[0]!.any[0]!.pattern).toBe('%번호%');
+  });
+  it('[TP2101-01] 여러 단어가 모두 2자 이하면 단어마다 앞부분 일치(색인 열만) — 색인 없이 전체를 훑지 않는다', () => {
+    const p = planSearch('고 번');
+    if (p.mode === 'all') throw new Error('모드');
+    expect(p.mode).toBe('prefix'); // 붙여 쓴 형태도 2자 = 앞부분 일치
+    expect(p.anyOf[0]).toEqual([{ word: '고번', mode: 'prefix', any: [{ col: 'name', op: 'like', pattern: '고번%' }] }]);
+    expect(p.anyOf[1]!.map((c) => [c.word, c.mode, c.any.map((m) => m.col).join()])).toEqual([['고', 'prefix', 'name'], ['번', 'prefix', 'name']]);
+  });
+  it('[TP2101-01] 초성 단어는 단어마다 초성 열 — 붙여 쓴 초성도 초성 열', () => {
+    const p = planSearch('ㄱㄱ ㅂㅎ');
+    if (p.mode === 'all') throw new Error('모드');
+    expect(p.anyOf[0]).toEqual([{ word: 'ㄱㄱㅂㅎ', mode: 'contains', any: [{ col: 'chosung', op: 'like', pattern: '%ㄱㄱㅂㅎ%' }] }]);
+    expect(p.anyOf[1]!.map((c) => c.any.map((m) => m.col).join())).toEqual(['chosung', 'chosung']);
+  });
+  it(`[TP2101-01] 단어는 ${SEARCH_RULE_NUMBERS.wordsMax}개까지 — 넘는 단어는 버리지 않고 마지막 단어에 붙인다(조건 수 상한)`, () => {
+    const p = planSearch('가나다 라 마 바 사 아');
+    if (p.mode === 'all') throw new Error('모드');
+    expect(p.anyOf[1]!.map((c) => c.word)).toEqual(['가나다', '라', '마', '바', '사아']);
+  });
+  it('여러 단어 갈래가 붙여 쓴 검색어와 같으면(단어 하나) 갈래는 하나', () => {
+    const p = planSearch('고객번호');
+    if (p.mode === 'all') throw new Error('모드');
+    expect(p.anyOf).toHaveLength(1);
   });
 });
 
@@ -212,7 +290,7 @@ describe('domain 상수와 같다(rules 사본 — worktree 접합 대비)', () 
   it('검색 숫자 · 종류 · 출처가 @neodb/domain dict.ts와 같다', () => {
     expect(SEARCH_RULE_NUMBERS).toEqual({
       countCap: SEARCH_COUNT_CAP, prefixMaxLen: SEARCH_PREFIX_MAX_LEN, offsetMax: SEARCH_OFFSET_MAX,
-      limitDefault: SEARCH_LIMIT_DEFAULT, limitMax: SEARCH_LIMIT_MAX, queryMax: SEARCH_QUERY_MAX, cursorMax: SEARCH_CURSOR_MAX,
+      limitDefault: SEARCH_LIMIT_DEFAULT, limitMax: SEARCH_LIMIT_MAX, queryMax: SEARCH_QUERY_MAX, cursorMax: SEARCH_CURSOR_MAX, wordsMax: SEARCH_WORDS_MAX,
     });
     expect(DICT_KINDS_RULE).toEqual(DICT_KINDS);
     expect(DICT_SRC_RULE).toEqual(DICT_SRC);

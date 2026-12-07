@@ -110,4 +110,19 @@ describe('사전 계약 조각 — 내용', () => {
     for (const k of ['forbidden', 'synonyms', 'enactRound', 'ver']) expect(d, k).toHaveProperty(k);
     expect(Object.keys(doc.components.schemas.DictSecurity!.properties!)).toEqual(['personal', 'protectLevel', 'encrypted', 'encryptMethod']);
   });
+
+  it('[TP2101-01] 검색어 q 설명에 찾는 열(이름 · 약어 · 초성 + 3자 이상 영문 · 설명 · 이음동의어 · 금칙어 = search_extra)과 여러 단어 결합 규칙이 있다', () => {
+    const s = ops.find((o) => o.operationId === 'dictionarySearchItems')!;
+    const q = s.parameters!.find((p) => p.name === 'q') as unknown as { description: string };
+    for (const w of ['이름', '영문약어', '초성', '3글자 이상', '영문명', '설명', '이음동의어', '금칙어', 'search_extra', '2글자 이하', '붙여 쓴 검색어', 'AND', '5개까지'])
+      expect(q.description, w).toContain(w);
+  });
+
+  it('[TP2101-04] page = 1 · 생략은 cursor와 함께 줄 수 있고 2쪽 이상만 거부(planPage와 같음) · 상세 400 예시는 종류(kind)', () => {
+    const s = ops.find((o) => o.operationId === 'dictionarySearchItems')!;
+    expect(s.description).toContain('2쪽 이상(page ≥ 2)과 cursor를 함께 주면 400 VALIDATION_FORMAT');
+    const g = doc.paths['/api/v1/dictionary/{kind}/{id}']!.get! as unknown as { responses: Record<string, { content: { 'application/json': { examples: Record<string, { value: { field?: string } }> } } }> };
+    const ex = Object.values(g.responses['400']!.content['application/json'].examples).map((e) => e.value.field);
+    expect(ex).toEqual(['kind']);
+  });
 });
