@@ -36,6 +36,8 @@
               "IMPORT_PLAN_CHANGED",
               "IMPORT_BLOCKED",
               "CONFLICT_GATE_BLOCKED",
+              "CONFLICT_FROZEN",
+              "VALIDATION_MODEL_CHECK",
               "LOCK_HELD",
               "SERVER_INTERNAL",
               "SERVER_UNAVAILABLE",
