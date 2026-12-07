@@ -98,6 +98,36 @@ export type ChangePasswordRequest = {
     next: string;
 };
 
+export type CommonEdition = {
+    baseDate: string;
+    codes: number;
+    /**
+     * 지금 쓰는 판
+     */
+    current: boolean;
+    domains: number;
+    entityTerms: number;
+    loadedAt: string;
+    /**
+     * 제정차수(8 = ‘8차(2025.11)’)
+     */
+    round: number;
+    /**
+     * 원본 SHA-256
+     */
+    sourceHash: string;
+    terms: number;
+    /**
+     * 판 — 예 2025.11
+     */
+    ver: string;
+    words: number;
+};
+
+export type CommonEditionList = {
+    items: Array<CommonEdition>;
+};
+
 export type CreateUserRequest = {
     company: string;
     /**
@@ -136,6 +166,240 @@ export type CreateUserRequest = {
      */
     viewScope?: 'org' | 'sys' | null;
     viewWhy?: string | null;
+};
+
+export type DictCodeFields = {
+    codeType: string;
+    /**
+     * 관리 기관
+     */
+    orgName: string;
+    /**
+     * 원본이 코드값 일부만 실음
+     */
+    partial: boolean;
+    scope: 'common' | 'system';
+    structure: 'flat' | 'tree';
+    targetSystem: string | null;
+    values: Array<DictCodeValue>;
+};
+
+export type DictCodeValue = {
+    meaning: string;
+    parentValue: string | null;
+    sort: number;
+    status: DictStatus;
+    validFrom: string | null;
+    validTo: string | null;
+    /**
+     * 코드값(앞자리 0 보존)
+     */
+    value: string;
+};
+
+export type DictDomainFields = {
+    /**
+     * 허용값
+     */
+    allowed: string;
+    dataType: string;
+    domainClass: string | null;
+    group: string | null;
+    length: number | null;
+    scale: number | null;
+    security: DictSecurity;
+    /**
+     * 표현형식
+     */
+    showFmt: string;
+    /**
+     * 저장형식
+     */
+    storeFmt: string;
+    unit: string;
+};
+
+export type DictItemDetail = {
+    abbr: string;
+    /**
+     * kind = code일 때만
+     */
+    code: DictCodeFields | null;
+    description: string;
+    /**
+     * kind = domain일 때만
+     */
+    domain: DictDomainFields | null;
+    /**
+     * 공통 항목의 판(기관 항목은 null)
+     */
+    editionVer: string | null;
+    /**
+     * 제정차수 원문
+     */
+    enactRound: string;
+    /**
+     * 영문명
+     */
+    eng: string;
+    /**
+     * 금칙어
+     */
+    forbidden: Array<string>;
+    /**
+     * 변경 이력 — 지금 빈 배열. T-P2-201(dict.changes)이 채운다
+     */
+    history: Array<{
+        [key: string]: unknown;
+    }>;
+    id: string;
+    kind: DictKind;
+    name: string;
+    /**
+     * 진행 중 신청 · 예약 — 지금 빈 배열. T-P2-201(item_reservations · 결재 문서)이 채운다
+     */
+    pending: Array<{
+        [key: string]: unknown;
+    }>;
+    relations: DictRelations;
+    src: DictSrc;
+    status: DictStatus;
+    /**
+     * 이음동의어
+     */
+    synonyms: Array<string>;
+    /**
+     * kind = term일 때만(엔터티 용어는 null — 도메인 · 허용값이 없다)
+     */
+    term: DictTermFields | null;
+    updatedAt: string;
+    /**
+     * 사용처 — 지금 빈 배열. P2 ④ 모델 속성 색인(attr_idx) 작업이 채운다
+     */
+    usages: Array<{
+        [key: string]: unknown;
+    }>;
+    /**
+     * 항목 버전 — 수정 신청 · 예약의 기대 버전(§13.4)
+     */
+    ver: number;
+    /**
+     * kind = word일 때만
+     */
+    word: DictWordFields | null;
+};
+
+export type DictItemRef = {
+    /**
+     * 영문약어(도메인은 빈 문자열)
+     */
+    abbr: string;
+    id: string;
+    kind: DictKind;
+    name: string;
+};
+
+/**
+ * 사전 항목 종류 — 엔터티 용어(entity-term)는 도메인이 없다(ST-R06)
+ */
+export type DictKind = 'word' | 'domain' | 'term' | 'entity-term' | 'code';
+
+export type DictRelationList = {
+    /**
+     * 한 쪽(limit건) — 빈 검색은 이름순, 검색어가 있으면 순위순(D-032)
+     */
+    items: Array<DictItemRef>;
+    total: number;
+};
+
+/**
+ * 연관 — 단어: 그 단어를 쓰는 용어 · 형식단어면 같은 분류 도메인 / 용어 · 엔터티 용어: 구성 단어(순서) · 도메인 · 연결 코드 / 도메인: 그 도메인의 용어 · 코드 / 코드: 연결 용어 · 도메인
+ */
+export type DictRelations = {
+    codes: DictRelationList;
+    domain: DictItemRef | null;
+    terms: DictRelationList;
+    words: DictRelationList;
+};
+
+export type DictSearchItem = {
+    abbr: string;
+    description: string;
+    /**
+     * 용어 · 코드의 도메인 이름(그 밖은 null)
+     */
+    domainName: string | null;
+    id: string;
+    kind: DictKind;
+    name: string;
+    src: DictSrc;
+    status: DictStatus;
+    /**
+     * 항목 버전
+     */
+    ver: number;
+};
+
+export type DictSearchPage = {
+    items: Array<DictSearchItem>;
+    /**
+     * 적용한 검색 모드(planSearch) — 화면 안내용
+     */
+    mode: 'all' | 'prefix' | 'contains';
+    /**
+     * 다음 쪽 cursor(빈 검색만 — 이름 · id 키셋) — 마지막 쪽이거나 검색어가 있으면 null(D-032)
+     */
+    nextCursor: string | null;
+    /**
+     * 총건수 — 검색어가 있으면 1,000까지만 센다
+     */
+    total: number;
+    /**
+     * true = 1,000건을 넘음(‘1,000건 이상 — 더 입력하세요’)
+     */
+    totalCapped: boolean;
+};
+
+/**
+ * 도메인 보안 속성(ST-R10)
+ */
+export type DictSecurity = {
+    encryptMethod: string | null;
+    encrypted: boolean;
+    personal: boolean;
+    protectLevel: string | null;
+};
+
+/**
+ * 출처 — 공통(공통표준 판) · 기관
+ */
+export type DictSrc = 'common' | 'org';
+
+/**
+ * 상태 — 사용 · 폐기
+ */
+export type DictStatus = 'active' | 'retired';
+
+export type DictTermFields = {
+    /**
+     * 허용값
+     */
+    allowed: string;
+    showFmt: string;
+    storeFmt: string;
+};
+
+export type DictWordFields = {
+    /**
+     * 도메인 분류 이름
+     */
+    domainClass: string | null;
+    entitySuffix: string | null;
+    entityWord: boolean;
+    /**
+     * 형식단어
+     */
+    isFormat: boolean;
 };
 
 export type LoginRequest = {
@@ -517,6 +781,151 @@ export type AuthChangePasswordResponses = {
 };
 
 export type AuthChangePasswordResponse = AuthChangePasswordResponses[keyof AuthChangePasswordResponses];
+
+export type DictionaryListCommonEditionsData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/dictionary/common-editions';
+};
+
+export type DictionaryListCommonEditionsErrors = {
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN
+     */
+    403: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type DictionaryListCommonEditionsError = DictionaryListCommonEditionsErrors[keyof DictionaryListCommonEditionsErrors];
+
+export type DictionaryListCommonEditionsResponses = {
+    /**
+     * 공통표준 판 목록
+     */
+    200: CommonEditionList;
+};
+
+export type DictionaryListCommonEditionsResponse = DictionaryListCommonEditionsResponses[keyof DictionaryListCommonEditionsResponses];
+
+export type DictionarySearchItemsData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * 앞 쪽 응답의 nextCursor(키셋 — 정렬 키 이름 · id). 첫 쪽은 비운다. 빈 검색에서만 쓴다(검색어와 함께 주면 400 VALIDATION_FORMAT field cursor — D-032)
+         */
+        cursor?: string;
+        /**
+         * 쪽 크기(밖이면 VALIDATION_FORMAT field limit)
+         */
+        limit?: number;
+        /**
+         * 쪽(1부터) — (page − 1) × limit + limit ≤ 10,000. 넘으면 VALIDATION_FORMAT field page(cursor로 넘긴다)
+         */
+        page?: number;
+        /**
+         * 출처 필터 — 공통 · 기관(모르는 값 = VALIDATION_FORMAT field src)
+         */
+        src?: 'all' | 'common' | 'org';
+        /**
+         * 종류 필터(모르는 값 = VALIDATION_FORMAT field kind)
+         */
+        kind?: 'all' | 'word' | 'domain' | 'term' | 'entity-term' | 'code';
+        /**
+         * 검색어 — 앞뒤 공백을 지우고 NFC로 맞춘 뒤 100자까지(넘으면 VALIDATION_FORMAT field q). 비우면 전체. 찾는 열(@neodb/rules planSearch · SEARCH_COLUMNS_RULE, 목업 dictionary.html match1 · match): 이름 · 영문약어(대문자로 비교) · 초성(초성만 입력했을 때) — 색인 3열, 그리고 3글자 이상일 때만 영문명 · 설명 · 이음동의어 · 금칙어(DB 생성 열 search_extra 하나 — 공백을 지워 이은 값, trigram 색인, D-030). 2글자 이하는 이름 · 영문약어 앞부분 일치만(초성 2자는 초성 앞부분 일치). 여러 단어(공백으로 나눔, 앞 5단어까지 — 넘는 단어는 버림(F-302, 화면은 ‘앞 5단어로 찾았습니다’ 안내)) = 붙여 쓴 검색어(‘고객 번호’ → 고객번호)로 맞거나, 단어마다 모두 맞아야 함(AND — 단어 하나는 한 열 안에서). 단어마다 비교는 3글자 이상 단어가 하나라도 있으면 모든 단어를 부분 일치, 모두 2글자 이하면 단어마다 앞부분 일치. 이름 · 약어 · 영문 · 설명 · 이음동의어 · 금칙어 부분 일치는 대소문자를 가리지 않는다.
+         */
+        q?: string;
+    };
+    url: '/api/v1/dictionary/search';
+};
+
+export type DictionarySearchItemsErrors = {
+    /**
+     * 오류 — VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN
+     */
+    403: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type DictionarySearchItemsError = DictionarySearchItemsErrors[keyof DictionarySearchItemsErrors];
+
+export type DictionarySearchItemsResponses = {
+    /**
+     * 검색 결과 한 쪽
+     */
+    200: DictSearchPage;
+};
+
+export type DictionarySearchItemsResponse = DictionarySearchItemsResponses[keyof DictionarySearchItemsResponses];
+
+export type DictionaryGetItemData = {
+    body?: never;
+    path: {
+        /**
+         * 항목 종류
+         */
+        kind: 'word' | 'domain' | 'term' | 'entity-term' | 'code';
+        /**
+         * 항목 id(공통표준 = W-C0001 · T-C00001 · D-C001 · C-S001)
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/dictionary/{kind}/{id}';
+};
+
+export type DictionaryGetItemErrors = {
+    /**
+     * 오류 — VALIDATION_FORMAT
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type DictionaryGetItemError = DictionaryGetItemErrors[keyof DictionaryGetItemErrors];
+
+export type DictionaryGetItemResponses = {
+    /**
+     * 항목 상세
+     */
+    200: DictItemDetail;
+};
+
+export type DictionaryGetItemResponse = DictionaryGetItemResponses[keyof DictionaryGetItemResponses];
 
 export type IamListUsersData = {
     body?: never;
