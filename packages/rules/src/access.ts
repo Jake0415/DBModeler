@@ -67,15 +67,21 @@ export function canUser(ctx: RulesCtx, u: Actor | undefined, pid: PermId, t?: Ta
   return !!sk && inScope(u, sk);
 }
 
+/**
+ * 단계 승인이 아닌 이력 문구 — 취소 · 실패, 그리고 서버 이력 attach_final(‘자기 승인 — 최종 승인 단계 추가’, domain apprActLabel · 목업 903줄).
+ * biz_unassigned(‘업무 검토 담당자 없음 — 할당 필요’)는 ‘승인’이 없어 처음부터 걸리지 않는다(T-P2-605a · F-438).
+ */
+const NOT_STEP_APPROVAL = /취소|실패|단계 추가/;
+
 /** DA 단계의 실제 승인자와 (대리였다면) 원 담당자 */
 export function daIds(d: ApprovalDoc): string[] {
-  const h = (d.hist ?? []).filter((x) => x.step === 'da' && /승인/.test(x.act) && !/취소|실패/.test(x.act)).slice(-1)[0];
+  const h = (d.hist ?? []).filter((x) => x.step === 'da' && /승인/.test(x.act) && !NOT_STEP_APPROVAL.test(x.act)).slice(-1)[0];
   return h ? [h.whoId, h.forId].filter((x): x is string => !!x) : [];
 }
 
 /** 업무 검토 단계의 실제 승인자와 (대리였다면) 원 담당자 — FB-7 */
 export function bizIds(d: ApprovalDoc): string[] {
-  const h = (d.hist ?? []).filter((x) => x.step === 'biz' && /승인/.test(x.act) && !/취소|실패/.test(x.act)).slice(-1)[0];
+  const h = (d.hist ?? []).filter((x) => x.step === 'biz' && /승인/.test(x.act) && !NOT_STEP_APPROVAL.test(x.act)).slice(-1)[0];
   return h ? [h.whoId, h.forId].filter((x): x is string => !!x) : [];
 }
 

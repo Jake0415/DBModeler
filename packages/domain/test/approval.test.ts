@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  APPR_ACTS, APPR_DENY_ERROR, APPR_DENY_REASONS, APPR_HIDDEN_ERROR, APPR_STEPS, DEFAULT_APPROVAL_POLICY, OUTBOX_MAX_ATTEMPTS, OUTBOX_TOPICS,
+  APPR_ACTS, APPR_HIST_ACTS, APPR_SYS_ACTS, APPR_DENY_ERROR, APPR_DENY_REASONS, APPR_HIDDEN_ERROR, APPR_STEPS, DEFAULT_APPROVAL_POLICY, OUTBOX_MAX_ATTEMPTS, OUTBOX_TOPICS,
   apprActLabel, apprDocKey, isErrorCode, outboxRetryDelaySec,
 } from '../src/index.js';
 
@@ -27,6 +27,23 @@ describe('결재 계약 상수', () => {
     expect(apprActLabel('final', 'withdraw')).toBe('회수');
     expect(apprActLabel('final', 'recheck_fail')).toBe('재검사 실패');
     for (const act of APPR_ACTS.filter((a) => a !== 'approve')) expect(apprActLabel('da', act)).not.toMatch(/승인/);
+    // 서버 이력 act 중 attach_final만 ‘승인’이 들어간다(목업 903줄) — rules daIds가 ‘단계 추가’로 거른다
+    expect(apprActLabel('biz', 'biz_unassigned')).not.toMatch(/승인/);
+  });
+
+  it('[F-438][FB-7][R-02] 서버가 남기는 이력 act는 사용자 요청 행위와 나뉜다 — 전이표 · 요청 act에 없다', () => {
+    expect(APPR_SYS_ACTS).toEqual(['attach_final', 'biz_unassigned']);
+    expect(APPR_HIST_ACTS).toEqual([...APPR_ACTS, ...APPR_SYS_ACTS]);
+    for (const a of APPR_SYS_ACTS) expect((APPR_ACTS as readonly string[]).includes(a), a).toBe(false);
+  });
+
+  it('[F-438][R-02] attach_final 문구 = 목업 903줄(단계와 상관없음)', () => {
+    expect(apprActLabel('da', 'attach_final')).toBe('자기 승인 — 최종 승인 단계 추가');
+    expect(apprActLabel(undefined, 'attach_final')).toBe('자기 승인 — 최종 승인 단계 추가');
+  });
+
+  it('[FB-7] biz_unassigned 문구 = 목업 910줄', () => {
+    expect(apprActLabel('biz', 'biz_unassigned')).toBe('업무 검토 담당자 없음 — 할당 필요');
   });
 
   it('[ARCH-13.4] 문서 key — 모델 = 영역마다, 사전 = 바구니마다 · 기본 정책', () => {

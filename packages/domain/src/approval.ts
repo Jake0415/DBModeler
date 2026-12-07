@@ -22,8 +22,24 @@ export const APPR_DOC_TYPES = ['dict', 'model'] as const satisfies readonly DocT
 export const APPR_ACTS = ['approve', 'reject', 'reject_items', 'withdraw', 'recheck_fail'] as const;
 export type ApprAct = (typeof APPR_ACTS)[number];
 
-/** 이력 문구 — @neodb/rules daIds · bizIds가 ‘승인’(취소 · 실패 아님)으로 단계 승인자를 찾는다. 바꾸면 그 정규식도 함께 */
-export function apprActLabel(step: Step | undefined, act: ApprAct): string {
+/**
+ * 서버가 남기는 이력 act(T-P2-605a) — 사용자가 요청하는 행위가 아니라 전이표 · 요청 본문에는 없다. 결재 처리 트랜잭션이 이력에만 쓴다.
+ *   attach_final    자기 승인으로 최종 단계를 붙였다(효과 line.attach_final — 그 승인과 같은 트랜잭션, step da · who = 승인자 · why = R-02 문구, F-438)
+ *   biz_unassigned  업무 검토 단계로 넘어갔는데 결재할 수 있는 할당자(approversFor biz)가 0명(step biz · who = 그 전이를 만든 승인자, FB-7)
+ */
+export const APPR_SYS_ACTS = ['attach_final', 'biz_unassigned'] as const;
+export type ApprSysAct = (typeof APPR_SYS_ACTS)[number];
+/** 결재 이력 act 전체(appr.doc_history.act — DB는 신청 submit 하나 더) */
+export const APPR_HIST_ACTS = [...APPR_ACTS, ...APPR_SYS_ACTS] as const;
+export type ApprHistAct = (typeof APPR_HIST_ACTS)[number];
+/** attach_final 이력 사유(목업 approvals.html 903줄) */
+export const APPR_ATTACH_FINAL_WHY = '자기 승인한 문서는 최종 승인을 거칩니다(R-02)';
+
+/**
+ * 이력 문구 — @neodb/rules daIds · bizIds가 ‘승인’(취소 · 실패 · 단계 추가 아님)으로 단계 승인자를 찾는다. 바꾸면 그 정규식도 함께.
+ * attach_final 문구에는 ‘승인’이 들어 있어(목업 903줄) rules가 ‘단계 추가’로 거른다.
+ */
+export function apprActLabel(step: Step | undefined, act: ApprHistAct): string {
   const s = step === 'biz' ? '업무 검토' : step === 'final' ? '최종' : 'DA';
   switch (act) {
     case 'approve':
@@ -36,6 +52,10 @@ export function apprActLabel(step: Step | undefined, act: ApprAct): string {
       return '회수';
     case 'recheck_fail':
       return '재검사 실패';
+    case 'attach_final':
+      return '자기 승인 — 최종 승인 단계 추가';
+    case 'biz_unassigned':
+      return '업무 검토 담당자 없음 — 할당 필요';
   }
 }
 
