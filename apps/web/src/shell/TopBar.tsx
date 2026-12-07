@@ -13,6 +13,7 @@ import { BellIcon, Icon, Mark, SearchIcon } from './icons';
 import { DimLink } from './Reason';
 import { UserMenu } from './UserMenu';
 import { ORG_NAME } from '../lib/buildInfo';
+import { useBasket } from '../pages/dictionary/request/basketStore';
 
 function MenuItems({ items, pathname, close }: { items: ResolvedEntry[]; pathname: string; close: () => void }) {
   return (
@@ -64,11 +65,10 @@ function TopItem({ item, on, pathname }: { item: ResolvedTop; on: boolean; pathn
   );
 }
 
-/**
- * 바구니에 담긴 건수 — 바구니 담기(P2②)가 생기면 그 저장소의 건수를 돌려준다. 지금은 담을 곳이 없어 0건(BH-_shell-027)
- */
+/** 바구니에 담긴 건수 — 사용자별 바구니 저장소(사전 바구니 · 직접 등록이 담음). 같은 탭 · 다른 탭의 변경을 따라간다(BH-_shell-027 · BH-dictionary-012) */
 export function useBasketCount(): number {
-  return 0;
+  const me = useMeData();
+  return useBasket(me.id)[0].items.length;
 }
 
 /** 표준 사전 바구니 버튼 — 목업 app.js 3539줄: 문구에 건수, 0건이면 점 없음(BH-_shell-027) */

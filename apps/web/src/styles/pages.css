@@ -63,6 +63,96 @@
 .sys-kv { max-width:720px; margin-bottom:24px; }
 .tbl tr.area-hl > td { background:var(--ds-blue-100); } .tbl tr.area-hl > td:first-child { box-shadow:inset 3px 0 0 var(--info); }
 
+/* 표준 사전 바구니 · 신청 · 일괄 처리(PN-12 · T-P2-204) — 목업 dictionary.html <style> 그대로 */
+  mark { background:color-mix(in srgb, var(--warning) 40%, transparent); color:inherit; border-radius:2px; }
+  .mt { font-size:12px; padding:0 6px; border-radius:9999px; background:var(--ds-gray-100); color:var(--fg-2); margin-left:4px; }
+  .menu { position:absolute; right:0; top:40px; background:var(--surface); border-radius:var(--r-xl); box-shadow:var(--menu-shadow); padding:6px; width:340px; display:none; z-index:40; }
+  .menu.open { display:block; }
+  .fchips { display:flex; }   /* popover · count · applied chips are the shared part in app.css; here the chips keep their own line behaviour */
+  .menu .mi { display:flex; align-items:center; min-height:36px; width:100%; text-align:left; border:0; background:none; padding:0 8px; border-radius:6px; cursor:pointer; font:14px var(--font-sans); color:var(--fg); }
+  .menu .mi:hover { background:var(--ds-gray-100); } .menu .mi:focus-visible { background:var(--ds-gray-100); outline:none; box-shadow:0 0 0 2px var(--focus); }
+  .bulkbar { display:flex; align-items:center; gap:8px; padding:8px 12px; margin:0 0 8px; border:1px solid var(--ds-blue-400); border-radius:var(--r-md); background:var(--surface-2); }
+  .bulkbar[hidden] { display:none; }
+  th.ck, td.ck { width:32px; padding-right:0; }
+  /* basket table fits the panel (usability B1): 2-line item · narrow status · icon actions */
+  /* usability B2: opened from the badge → the basket first, the entry forms folded */
+  #pn-request.bk-first .rq-form, #pn-request.bk-first .rq-kinds { display:none !important; }
+  .qtbl { table-layout:fixed; width:100%; }
+  .qtbl td, .qtbl th { white-space:normal; vertical-align:top; }
+  .qtbl .qst { width:104px; } .qtbl .qact { width:68px; text-align:right; }
+  .qtbl .qline { display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
+  .qtbl .qitem .caption { overflow-wrap:anywhere; }
+  .chgrow { display:grid; grid-template-columns:96px 1fr; gap:8px; align-items:start; margin-bottom:8px; }
+  .chgrow.mod .input { border-color:var(--ds-blue-700); box-shadow:0 0 0 1px var(--ds-blue-700); }
+  .chgrow .cur { grid-column:2; font-size:12px; color:var(--fg-3); margin-top:-4px; }
+  #dl-menu { width:340px; } #dl-menu .mi { flex-direction:column; align-items:flex-start; gap:2px; text-align:left; }   /* title over its caption (the shared .mi row squeezed the title to ~90px) */
+  .tl { border-left:2px solid var(--border); margin-left:6px; padding-left:14px; }
+  .tl .ev { position:relative; padding-bottom:14px; }
+  .tl .ev::before { content:''; position:absolute; left:-21px; top:4px; width:10px; height:10px; border-radius:50%; background:var(--surface); border:2px solid var(--ds-gray-1000); }
+  #mo-pub .modal { width:560px; }   /* fixed widths live in the page style (17 §6.2) */
+
+/* 직접 등록(SC-11 · T-P2-204) — 목업 dict-grid.html <style> 그대로 */
+  .gtop { padding:12px 20px 0; display:flex; flex-direction:column; gap:8px; flex:none; }
+  .gtop .banner[hidden], .gbar[hidden], .esearch[hidden] { display:none; }
+  .flowrow { display:flex; align-items:center; gap:12px; }
+  .flowline { display:flex; align-items:center; gap:6px; font-size:14px; color:var(--fg-2); }
+  .flowline .ic { width:14px; height:14px; }
+  .tabs.ktabs { margin:8px 0 0; padding:0 20px; flex:none; }
+  .ktabs .stepn { display:inline-grid; place-items:center; width:18px; height:18px; border-radius:50%; box-shadow:0 0 0 1px var(--ds-gray-500); font-size:12px; line-height:18px; margin-right:6px; color:var(--fg-3); }
+  .ktabs button.on .stepn { box-shadow:0 0 0 1px var(--ds-gray-1000); color:var(--fg); }
+  .ktabs .terr { font-size:12px; color:var(--danger); margin-left:6px; }
+  .gbar, .esearch { display:flex; align-items:center; gap:8px; padding:10px 20px 0; flex:none; flex-wrap:wrap; }
+  .esearch { flex-direction:column; align-items:stretch; }
+  .esearch .srow { display:flex; align-items:center; gap:8px; }
+  .esearch .srow .input { width:280px; }
+  .esearch select.input { width:140px; }
+  .eres { max-height:208px; overflow:auto; border:1px solid var(--ds-gray-400); border-radius:var(--r-md); }
+  .eres .tbl { border:0; border-radius:0; }
+  .eres .tbl td, .eres .tbl th { height:32px; }
+  .gscroll { flex:1; min-height:0; overflow:auto; padding:10px 20px 16px; }
+  .tbl.grid { width:auto; min-width:100%; }
+  .tbl.grid th { padding:0 8px; white-space:nowrap; }
+  .tbl.grid td { padding:0; height:auto; }
+  .tbl.grid td.cc { border-right:1px solid var(--border); }
+  .w-xs { min-width:72px; } .w-s { min-width:128px; } .w-m { min-width:176px; } .w-l { min-width:240px; }
+  .gi { display:block; width:100%; height:32px; border:0; background:transparent; padding:0 8px; font:14px var(--font-sans); color:var(--fg); border-radius:0; }
+  .gi.mono { font-family:var(--font-mono); font-size:13px; }
+  .gi:focus { outline:2px solid var(--focus); outline-offset:-2px; background:var(--surface); }
+  .gi:disabled { color:var(--fg-3); background:var(--surface-2); cursor:not-allowed; }
+  .gi::placeholder { color:var(--fg-3); }
+  td.cc.chg { box-shadow:inset 0 0 0 2px var(--ds-blue-700); }
+  td.cc.wn { box-shadow:inset 0 0 0 1px var(--ds-amber-700); background:var(--ds-amber-100); }
+  td.cc.er { box-shadow:inset 0 0 0 1px var(--ds-red-700); background:var(--ds-red-100); }
+  td.cc.chg.er { box-shadow:inset 0 0 0 2px var(--ds-red-700); }
+  .calc { display:block; padding:0 8px; line-height:32px; color:var(--fg-2); white-space:nowrap; }
+  .tbl.grid td.c-st { min-width:104px; padding:0 8px; }
+  .tbl.grid td.c-no, .tbl.grid th.c-no { width:40px; text-align:right; color:var(--fg-3); padding:0 8px; font-variant-numeric:tabular-nums; cursor:pointer; }
+  .tbl.grid td.c-act { padding:0 4px; white-space:nowrap; }
+  .tbl.grid tr.gr.sel td { background:var(--ds-blue-100); }
+  .tbl.grid tr.gr.locked td.cc { background:var(--surface-2); }
+  .tbl.grid tr.mrow td { padding:2px 8px 8px 152px; white-space:normal; font-size:12px; line-height:18px; }
+  .tbl.grid tr.gr.hasm td { border-bottom-color:transparent; }
+  .msg { display:inline-flex; gap:4px; margin-right:14px; }
+  .msg .ml { font-weight:500; }
+  .msg.er { color:var(--danger); } .msg.wn { color:var(--warning-deep); }
+  .anl { display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin-top:4px; }
+  .wchip { display:inline-flex; gap:4px; align-items:center; height:22px; padding:0 8px; border-radius:9999px; box-shadow:0 0 0 1px var(--ds-gray-400); font-size:12px; color:var(--fg); }
+  .wchip .mono { font-size:12px; color:var(--fg-2); }
+  .wchip.unk { box-shadow:0 0 0 1px var(--ds-red-700); color:var(--ds-red-900); }
+  .wchip.nw { box-shadow:0 0 0 1px var(--ds-blue-700); }
+  .gfoot { display:flex; align-items:center; gap:8px; padding:10px 20px; border-top:1px solid var(--border); background:var(--surface); flex:none; }
+  .gfoot .grow { flex:1; }
+  .gfoot .cnt { display:flex; gap:12px; font-size:14px; color:var(--fg-2); font-variant-numeric:tabular-nums; }
+  .bkn { margin-left:2px; min-width:18px; height:18px; padding:0 5px; border-radius:9999px; background:var(--ds-gray-1000); color:var(--on-ink); font:500 12px/18px var(--font-sans); }
+  .bkn[hidden] { display:none; }
+  .khint { padding:8px 20px 0; flex:none; }
+  .khint[hidden], .vpane[hidden] { display:none; }
+  .vpane { flex:none; display:flex; flex-direction:column; gap:8px; max-height:300px; padding:10px 20px 12px; border-top:1px solid var(--border); }
+  .vhead { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+  .vscroll { min-height:0; overflow:auto; }
+  .vmsg { font-size:12px; line-height:18px; }
+  .bkseg { flex:none; }
+  .gfoot .btn[hidden], .gtop .banner .btn[hidden] { display:none; }
 /* 결재함(SC-20) · 문서 상세(PN-21) — 목업 approvals.html 12 ~ 47줄 <style> 그대로(사전 문서에 쓰는 것만, T-P2-205) */
 .diff-old{color:var(--danger-deep);text-decoration:line-through}.diff-new{color:var(--success-deep);font-weight:500}
 .foot-zone { display:flex; align-items:center; gap:8px; }

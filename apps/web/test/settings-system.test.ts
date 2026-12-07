@@ -184,6 +184,26 @@ describe('시스템 등록 창', () => {
     expect($('#sr-code').getAttribute('aria-invalid')).toBe('true');
     expect(screen.getByRole('dialog', { name: '시스템 등록' })).toBeTruthy();
   });
+  it('[F-318][BH-settings-064] 네트워크 실패 뒤 같은 내용 재시도는 같은 Idempotency-Key, 내용을 바꾸면 새 키', async () => {
+    const { f } = await openReg();
+    f.queue.createSystem = ['network', 'network'];
+    fill({ 'sr-name': '산출물관리', 'sr-code': 'DLV', 'sr-schema': 'DLV' });
+    fireEvent.click($('#sr-ok'));
+    const send = async (n: number) => {
+      const reg = screen.queryByRole('button', { name: '등록' });
+      if (reg) fireEvent.click(reg);
+      await waitFor(() => expect(sentOf(f, 'POST', '/api/v1/systems').length).toBe(n));
+      await waitFor(() => expect(document.querySelector('.toast')).not.toBeNull());
+      await new Promise((r) => setTimeout(r, 30));
+    };
+    await send(1);
+    await send(2);
+    fill({ 'sr-desc': '설명 바꿈' });
+    await send(3);
+    const keys = sentOf(f, 'POST', '/api/v1/systems').map((s) => s.headers.get('idempotency-key'));
+    expect(keys[1]).toBe(keys[0]);
+    expect(keys[2]).not.toBe(keys[0]);
+  });
   it('[BH-settings-057][BH-settings-060] 화면 검사 — 같은 이름 · 같은 코드', async () => {
     await openReg();
     fill({ 'sr-name': '통합ERP', 'sr-code': 'ERP', 'sr-schema': 'X' });

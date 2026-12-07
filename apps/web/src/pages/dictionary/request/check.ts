@@ -1,0 +1,166 @@
+/**
+ * 신청 검사 포트(D-036) — 판정은 @neodb/rules checkItem(T-P2-201b — 목업 app.js 1183줄과 같은 판정 · 문구) 하나로. 화면은 규칙을 다시 만들지 않는다.
+ * - 사전 문맥(ctx — 사전 항목 · 열린 신청 · 정책 · 분류 · 타입)이 있으면: checkItem 전체 + decomposeName 분해(ready = true)
+ * - 문맥이 아직 없으면(서버 미리 검사 API 202b 연결 전): 정책 필드 규칙(itemRuleProblems — 사전이 필요 없는 칸 규칙)만, 분해는 없음(ready = false).
+ *   사전이 필요한 판정(같은 이름 · 금칙어 · 약어 겹침 · 미등록 단어 · 도메인 · 분류)은 빈 사전으로 돌리면 틀린 막음이 나오므로 돌리지 않는다 — 신청 때 서버 재검사가 막는다.
+ * 202b가 병합되면 dictionaryCheckItems 결과로 ctx를 채워 rulesCheckPort(ctx)를 넘긴다.
+ */
+import { defaultCheckPolicy, type CheckItem, type CheckProblem } from '@neodb/domain';
+import { checkItem, decomposeName, itemRuleProblems, type CheckCtxInput } from '@neodb/rules';
+import type { BasketRow } from './basket';
+
+export type { CheckProblem };
+
+/** 분해 결과 — 구성 단어 · 결합 약어 · 미등록 단어 */
+export interface Analysis {
+  parts: Array<{ w: string; abbr?: string; unknown?: boolean; basket?: boolean; ok?: boolean }>;
+  abbr: string;
+  ok: boolean;
+  /** 1음절 분해 의심 */
+  sus: boolean;
+}
+
+export interface DictCheckPort {
+  /** 사전 문맥이 붙었나 — false면 화면은 ‘자동 분석 준비 중’ 안내 */
+  readonly ready: boolean;
+  check(row: BasketRow, batch: readonly BasketRow[]): CheckProblem[];
+  analyze(name: string, kind: 'term' | 'entity-term', batch: readonly BasketRow[]): Analysis | null;
+}
+
+/** 사전 문맥 — batch · self는 포트가 채운다 */
+export type CheckCtx = Omit<CheckCtxInput, 'batch' | 'self'>;
+
+const list = (s: string | undefined) =>
+  (s ?? '')
+    .split(',')
+    .map((x) => x.trim())
+    .filter(Boolean);
+
+/** 바뀐 칸(변경 폼 칸 이름) → 바뀐 뒤 값 */
+const after = (r: BasketRow, ...labels: string[]) => {
+  for (const l of labels) {
+    const c = r.chg?.[l];
+    if (c) return c[1];
+  }
+  return undefined;
+};
+
+/** 바구니 행 → 검사 입력(CheckItem). 변경 행은 바뀐 뒤 값을 싣는다 */
+export function toCheckItem(r: BasketRow): CheckItem {
+  const v = r.vals ?? {};
+  const o: CheckItem = { key: r.key, kind: r.kind, op: r.op, name: after(r, '단어명', '용어명', '엔터티명', '도메인명') ?? r.name };
+  if (r.id) o.id = r.id;
+  const abbr = after(r, '영문약어명') ?? r.abbr;
+  if (abbr !== undefined) o.abbr = abbr;
+  const eng = after(r, '영문명') ?? v.eng;
+  if (eng) o.eng = eng;
+  const desc = after(r, '설명') ?? v.desc;
+  if (desc) o.desc = desc;
+  const dom = after(r, '도메인') ?? r.dom;
+  if (dom) o.dom = dom;
+  if (r.kind === 'word') {
+    const fmt = after(r, '형식단어') ?? v.fmt;
+    if (fmt) o.isFormat = fmt === 'Y';
+    const syn = list(after(r, '이음동의어') ?? v.syn);
+    const forbid = list(after(r, '금칙어') ?? v.forbid);
+    if (syn.length) o.syn = syn;
+    if (forbid.length) o.forbid = forbid;
+  }
+  if (r.kind === 'domain') {
+    const dg = after(r, '도메인그룹') ?? v.group;
+    if (dg) o.dg = dg;
+  }
+  return o;
+}
+
+/** 사전 문맥으로 검사 — ctx가 null이면 정책 필드 규칙만(위 설명) */
+export function rulesCheckPort(ctx: CheckCtx | null): DictCheckPort {
+  const pol = ctx?.policy ?? defaultCheckPolicy();
+  if (!ctx)
+    return {
+      ready: false,
+      check: (row) => (row.op === 'retire' || row.op === 'delete' || !row.name.trim() ? [] : itemRuleProblems({ ...toCheckItem(row), kind: row.kind === 'entity-term' ? 'term' : row.kind }, pol)),
+      analyze: () => null,
+    };
+  return {
+    ready: true,
+    check(row, batch) {
+      if (row.op === 'retire' || row.op === 'delete') return [];
+      const it = toCheckItem(row);
+      const others = batch.filter((b) => b.key !== row.key).map(toCheckItem);
+      return checkItem(it, { ...ctx, batch: others, ...(row.op === 'add' || !row.id ? {} : { self: row.id }) });
+    },
+    analyze(name, kind, batch) {
+      const n = name.trim();
+      if (!n) return null;
+      const sfx = kind === 'entity-term' ? pol.model.entitySuffix.filter((x) => x.w).find((x) => n.endsWith(x.w) && n.length > x.w.length) : undefined;
+      const head = sfx ? n.slice(0, -sfx.w.length) : n;
+      const words = batch.filter((b) => b.kind === 'word').map(toCheckItem);
+      const dc = decomposeName(head, { ...ctx, batch: words }, words);
+      const sep = pol.naming.sep;
+      const inBatch = new Set(words.map((w) => w.name));
+      const parts = dc.parts.map((p) => ({ ...p, ...(inBatch.has(p.w) ? { basket: true } : {}) }));
+      const unknown = parts.some((p) => p.unknown);
+      const abbr = parts.map((p) => p.abbr || '?').join(sep) + (sfx ? sep + sfx.a : '');
+      return { parts, abbr, ok: !unknown, sus: dc.sus };
+    },
+  };
+}
+
+/** D-036: 사전 문맥(202b 서버 미리 검사)이 붙기 전 기본 — 정책 필드 규칙만 */
+export const DEFAULT_CHECK: DictCheckPort = rulesCheckPort(null);
+
+export const blocking = (ps: readonly CheckProblem[]) => ps.filter((p) => p.lvl === 'block');
+export const warnings = (ps: readonly CheckProblem[]) => ps.filter((p) => p.lvl === 'warn');
+
+/* ---------- 서버 미리 검사(dictionaryCheckItems — POST /api/v1/dictionary/check, T-P2-202b) ----------
+ * 서버가 DB에서 ctx를 채워 같은 rules checkItems로 판정한다. 화면은 rules 포트 결과를 바로 보이고(즉시 표시), 서버 결과가 오면 그것으로 바꾼다 —
+ * 제출 전에는 서버 결과가 기준(목업 rq-go 686줄 checkDictDoc). 서버가 답하지 못하면(501 · 네트워크 · 5xx) 화면 결과로 진행하고 신청 때 서버 재검사가 막는다.
+ */
+import type { DictCheckRequest, DictCheckResult } from '@neodb/api-client';
+
+/** 요청 본문 — 바구니 행 그대로(변경 행은 바뀐 뒤 값) */
+export function checkBody(rows: readonly BasketRow[]): DictCheckRequest {
+  return { items: rows.map(toCheckItem) as DictCheckRequest['items'] };
+}
+/** 같은 바구니면 같은 서명 — 서버 결과가 지금 바구니의 것인지 가린다. 행 사유(why) · 판(ver)까지 넣어 제출 직전 비교에도 쓴다(R1-02) */
+export const checkSig = (rows: readonly BasketRow[]): string => JSON.stringify(checkBody(rows).items.map((it, i) => [it, rows[i]!.why ?? '', rows[i]!.ver ?? null]));
+
+/** 계약 꼴 — 필수 칸만(선택 칸은 있어도 없어도 된다) */
+export type ResultShape =
+  | 'string'
+  | 'integer'
+  | 'boolean'
+  | { readonly enum: readonly string[] }
+  | { readonly array: ResultShape }
+  | { readonly obj: Readonly<Record<string, ResultShape>> };
+/**
+ * DictCheckResult 계약(dict-changes OpenAPI)의 필수 칸 전부 — 결과 policyVer · blocking · results[], 항목 key · problems[], 문제 f · lvl · msg(R3-02).
+ * 웹은 계약 JSON을 싣지 않으므로 손 목록이다 — dict-request-fix4 시험이 OpenAPI required를 따라가 만든 꼴과 같은지 대조한다(계약에 필수 칸이 늘면 시험이 깨진다).
+ */
+export const CHECK_RESULT_SHAPE: ResultShape = {
+  obj: {
+    policyVer: 'integer',
+    blocking: 'boolean',
+    results: { array: { obj: { key: 'string', problems: { array: { obj: { f: 'string', msg: 'string', lvl: { enum: ['block', 'warn'] } } } } } } },
+  },
+};
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+function fits(v: unknown, s: ResultShape): boolean {
+  if (s === 'string') return typeof v === 'string';
+  if (s === 'integer') return Number.isInteger(v);
+  if (s === 'boolean') return typeof v === 'boolean';
+  if ('enum' in s) return typeof v === 'string' && s.enum.includes(v);
+  if ('array' in s) return Array.isArray(v) && v.every((x) => fits(x, s.array));
+  return isObj(v) && Object.entries(s.obj).every(([k, c]) => k in v && fits(v[k], c));
+}
+/** 2xx 응답 본문이 계약 필수 칸을 모두 갖춘 검사 결과인지(CHECK_RESULT_SHAPE). 아니면 null(막음 — 일시 장애가 아니다) */
+export function readCheckResult(data: unknown): DictCheckResult | null {
+  return fits(data, CHECK_RESULT_SHAPE) ? (data as DictCheckResult) : null;
+}
+export const CHECK_READ_FAIL = '검사 결과를 읽지 못했습니다 — 다시 시도하세요';
+
+/** 서버 결과 → 항목 키별 문제 */
+export function problemsByKey(res: DictCheckResult): Record<string, CheckProblem[]> {
+  return Object.fromEntries(res.results.map((r) => [r.key, r.problems as CheckProblem[]]));
+}
