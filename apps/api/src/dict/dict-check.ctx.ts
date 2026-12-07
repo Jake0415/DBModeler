@@ -8,6 +8,7 @@ import {
 import { canUserSeeDoc, checkItem, type CheckCtxInput, type RulesCtx } from '@neodb/rules';
 import type { Db } from '../common/db.provider.js';
 import { DOC_COLS, loadHist, toApprovalDoc, type DocRow } from '../approvals/approvals.sql.js';
+import { KIND_TABLE } from './dict.sql.js';
 
 /**
  * 사전 신청 검사 ctx 조립 · 판정(T-P2-202b, D-036) — 미리 검사(dictionaryCheckItems) · 신청 재검사(approvalsCreate) · 반영 직전 재검사(203)가 같이 쓴다.
@@ -27,7 +28,6 @@ const tarr = (xs: readonly string[]) => sql`array[${sql.join(xs.map((x) => sql`$
 export const COMMON_LOCKED_MSG = '공통 표준은 기관에서 바꿀 수 없음(공통표준 새 판은 공통표준 관리에서 신청)';
 export const COMMON_CLASS_LOCKED_MSG = '공통 분류는 기관에서 바꿀 수 없음';
 
-const KIND_TABLE: Record<Exclude<CheckKind, 'class'>, string> = { word: 'words', domain: 'domains', term: 'terms', 'entity-term': 'entity_terms', code: 'codes' };
 
 const opOf = (it: Pick<CheckItem, 'op' | 'id'>): DictItemOp => it.op ?? (it.id ? 'change' : 'add');
 const strs = (v: unknown): string[] | undefined => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : undefined);
@@ -98,7 +98,7 @@ export async function loadCheckEnv(db: Q, me: Actor, rctx: RulesCtx, items: read
   const targets = items.filter((it) => opOf(it) !== 'add' && it.id);
   for (const k of [...new Set(targets.map((t) => t.kind))]) {
     const ids = targets.filter((t) => t.kind === k).map((t) => t.id!);
-    const table = k === 'class' ? 'domain_classes' : KIND_TABLE[k];
+    const table = k === 'class' ? 'domain_classes' : KIND_TABLE[k].table;
     const hit = rows<{ id: string }>(await db.execute(sql`select id from ${sql.raw(`dict.${table}`)} where src = 'common' and id = any(${tarr(ids)})`));
     for (const h of hit) common.add(`${k}:${h.id}`);
   }
