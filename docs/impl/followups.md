@@ -328,8 +328,14 @@
 | F-321 | T-P2-405 리뷰(TP2405-09) | 2026-12-07 | 중간 | apps/web SystemTab.tsx:130 | 명명 미리보기 요청 실패 시 이전 결과가 현재 입력 결과처럼 남음 | P2 묶음 끝 | 열림 |
 | F-322 | T-P2-404 보고 · D-033 | 2026-12-07 | 중간 | catalog.openapi.json catalogUpdateSystem x-errors | D-033 되돌리기 플래그(NEODB_POLICY_LOOSEN_REQUIRES_CONFIRM → 409)를 넣으려면 조각 x-errors에 CONFLICT_STATE 추가 필요 — 지금은 플래그 없음(바로 적용 + 감사만) | P2 계약 묶음 끝(T-P2-101b) · 늦어도 P4 두 사람 확인 | 열림 |
 | F-323 | T-P2-404 보고 | 2026-12-07 | 낮음 | packages/db src/index · apps/api test/integration/catalog.test.ts | seedCatalogDefaults가 @neodb/db 색인에서 안 내보내져 통합 시험이 상대 경로로 가져옴 | P2 계약 묶음 끝 | 열림 |
-| F-324 | T-P2-404 보고 | 2026-12-07 | 중간 | apps/api catalog · 공통 | Idempotency-Key를 계약에 필수로 적었지만 서버는 저장 · 중복 억제를 하지 않음(저장 표 없음 — 고유 제약 409로 대신). F-318(화면 키 재사용)과 같이 처리 | P2 묶음 끝(공통 멱등 저장 결정) | 열림 |
+| F-324 | T-P2-404 보고 | 2026-12-07 | 높음(404 리뷰 TP2404-01) | apps/api catalog · 공통 | Idempotency-Key를 계약에 필수로 적었지만 서버는 저장 · 중복 억제를 하지 않음(저장 표 없음 — 고유 제약 409로 대신). F-318(화면 키 재사용)과 같이 처리 | T-P2-011 공용 멱등 키(D-034) | 열림 |
 | F-325 | T-P2-009 리뷰(TP2009-02) | 2026-12-07 | 중간 | scripts/test/release-bundle.test.ts:301 · 583 | 시간 초과 · Promise.all 한 분기 실패 뒤에도 남은 실행이 계속 — afterAll 폴더 삭제와 경합 · 멈춘 자식이 슬롯 점유. 009 수정 1에서 함께면 닫음 | 다음 도구 작업 | 열림 |
 | F-326 | T-P2-009 리뷰(TP2009-03) | 2026-12-07 | 낮음 | scripts/test/release-bundle.test.ts:454 | 이미지 표가 없을 때 가짜 docker inspect가 예전처럼 stderr에 파일 열기 오류를 내지 않음(종료 코드 · 결과는 같음) | 다음 도구 작업 | 열림 |
+| F-327 | T-P2-404 리뷰(TP2404-04) | 2026-12-07 | 중간 | apps/api catalog.service.ts:240 | 시스템 · 영역 PATCH가 일부만 바뀌어도 모든 정보 칸을 UPDATE — UPDATE OF name 트리거가 쓸데없이 실행. 바뀐 칸 + rev만 | P2 묶음 끝(404 수정에서 함께면 닫음) | 열림 |
+| F-328 | T-P2-404 리뷰(TP2404-05) | 2026-12-07 | 중간 | apps/api catalog.service.ts:417 | JSONB 규칙과 입력의 속성 순서 차이로 JSON.stringify 비교가 같은 규칙을 변경으로 판정 → rev 증가 · 감사 추가 | P2 묶음 끝(404 수정에서 함께면 닫음) | 열림 |
+| F-329 | T-P2-404 리뷰(TP2404-06) | 2026-12-07 | 중간 | apps/api catalog-input.ts:126 | 일반 객체로 옮길 때 프로토타입 이름과 겹치는 키가 빠져 미등록 축약명 400 검사에서 빠질 수 있음 | P2 묶음 끝(404 수정에서 함께면 닫음) | 열림 |
+| F-330 | T-P2-404 리뷰(TP2404-07) | 2026-12-07 | 중간 | apps/api catalog.service.ts:282 | 명명 미리보기 표본 생략 시 고정 표본 — 조각은 그 시스템 작업본에서 고르라고 함(모델 문서 생긴 뒤) | P2 묶음 끝(404 수정에서 함께면 닫음) | 열림 |
+| F-331 | T-P2-404 리뷰(TP2404-08) | 2026-12-07 | 중간 | apps/api catalog-input.ts:100 | 빈 문자열 · 공백 owner가 null로 바뀌어 담당 해제 — 명시적 null만 해제, 빈 값은 400 field owner | P2 묶음 끝(404 수정에서 함께면 닫음) | 열림 |
+| F-332 | T-P2-404 리뷰(TP2404-09) | 2026-12-07 | 낮음 | apps/api catalog-input.ts:194 | 비정규 base64url도 같은 cursor로 해석 | P2 묶음 끝(404 수정에서 함께면 닫음) | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
