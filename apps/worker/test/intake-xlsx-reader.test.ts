@@ -113,6 +113,58 @@ describe('readModelDefXlsx', () => {
   });
 });
 
+/** 시트 하나짜리 통합 문서(워크북 · rels · 시트 XML 직접) — 셀 주소를 마음대로 쓴다 */
+function rawBook(sheetXml: string): string {
+  return makeZip([
+    { name: '[Content_Types].xml', data: Buffer.from('<Types/>') },
+    { name: 'xl/workbook.xml', data: Buffer.from('<workbook><sheets><sheet name="S" sheetId="1" r:id="rId1"/></sheets></workbook>') },
+    { name: 'xl/_rels/workbook.xml.rels', data: Buffer.from('<Relationships><Relationship Id="rId1" Type="ws" Target="worksheets/sheet1.xml"/></Relationships>') },
+    { name: 'xl/worksheets/sheet1.xml', data: Buffer.from(`<worksheet><sheetData>${sheetXml}</sheetData></worksheet>`) },
+  ]);
+}
+
+describe('[TP2302-01] 열 주소 · 셀 폭탄 — 배열에 쓰기 전에 막는다', () => {
+  it('[RV-R02] 엑셀 상한(XFD = 16,384열)을 넘는 열 주소는 FILE_UNREADABLE', async () => {
+    const f = rawBook('<row r="1"><c r="A1" t="inlineStr"><is><t>a</t></is></c><c r="ZZZZZZZ1" t="inlineStr"><is><t>x</t></is></c></row>');
+    expect(await code(readModelDefXlsx(f, { limits: BIG }))).toBe('FILE_UNREADABLE');
+  });
+
+  it('[RV-R02] 큰 열 주소(XFD)는 빈칸을 채우지 않는다 — 정의서에 필요 없는 먼 열은 버리고 행은 짧게', async () => {
+    const r = await readModelDefXlsx(rawBook('<row r="1"><c r="A1" t="inlineStr"><is><t>a</t></is></c><c r="C1" t="inlineStr"><is><t>c</t></is></c><c r="XFD1" t="inlineStr"><is><t>far</t></is></c></row>'), { limits: BIG });
+    expect(r.sheets[0]!.rows).toEqual([{ n: 1, cells: ['a', null, 'c'] }]);
+    expect(r.cells).toBe(3); // 버린 셀도 셀 수에는 센다
+  });
+
+  it('[RV-R02] 한 행에 셀이 상한을 넘으면 행 끝까지 가지 않고 FILE_TOO_MANY_CELLS', async () => {
+    const cells = Array.from({ length: 50 }, (_, i) => `<c r="${String.fromCharCode(65 + (i % 26))}${i < 26 ? '' : 'A'}1" t="inlineStr"><is><t>v</t></is></c>`).join('');
+    expect(await code(readModelDefXlsx(rawBook(`<row r="1">${cells}</row>`), { limits: { ...BIG, cells: 10 } }))).toBe('FILE_TOO_MANY_CELLS');
+  });
+});
+
+describe('[TP2302-02] 마감 · 중단 신호 — 스트림 안에서 바로 끊는다', () => {
+  const bigEntry = () => makeZip([...SKELETON, { name: 'xl/media/big.bin', data: Buffer.from(Array.from({ length: 2_000_000 }, (_, i) => (i * 7919) % 251)) }]);
+  it('[RV-R02] 압축 검사 중 한 항목을 읽는 동안 마감이 지나면 FILE_READ_TIMEOUT(항목 사이에서만 보지 않음)', async () => {
+    let t = 0;
+    expect(await code(readModelDefXlsx(bigEntry(), { limits: { ...BIG, readMs: 10 }, now: () => t++ }))).toBe('FILE_READ_TIMEOUT');
+  });
+  it('[RV-R02] 읽는 중 중단 신호가 오면 진행 중 스트림을 끊고 성공으로 끝나지 않는다', async () => {
+    const ac = new AbortController();
+    let calls = 0;
+    expect(await code(readModelDefXlsx(bigEntry(), { limits: BIG, signal: ac.signal, now: () => { if (++calls === 3) ac.abort(); return 0; } }))).toBe('FILE_READ_TIMEOUT');
+  });
+  it('[RV-R02] 공유 문자열을 읽는 동안에도 마감을 본다', async () => {
+    const si = Array.from({ length: 30_000 }, (_, i) => `<si><t>문자열${i}</t></si>`).join('');
+    const f = makeZip([
+      { name: '[Content_Types].xml', data: Buffer.from('<Types/>') },
+      { name: 'xl/workbook.xml', data: Buffer.from('<workbook><sheets/></workbook>') },
+      { name: 'xl/sharedStrings.xml', data: Buffer.from(`<sst>${si}</sst>`) },
+    ]);
+    let t = 0, phase = 0;
+    const r = readModelDefXlsx(f, { limits: { ...BIG, readMs: 1000 }, now: () => (phase ? (t += 100) : t), onProgress: () => { phase = 1; } });
+    expect(await code(r)).toBe('FILE_READ_TIMEOUT');
+  });
+});
+
 describe('도우미', () => {
   it('[RV-R02] sheetNames — 시트 파일 번호 → 이름(엔터티 풀기)', () => {
     expect(sheetNames('<sheets><sheet name="A &amp; B" sheetId="1" r:id="rId2"/></sheets>', '<Relationship Id="rId2" Type="x" Target="worksheets/sheet7.xml"/>')).toEqual([{ no: '7', name: 'A & B' }]);

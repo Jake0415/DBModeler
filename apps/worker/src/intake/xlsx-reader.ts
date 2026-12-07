@@ -55,11 +55,42 @@ type Zip = InstanceType<typeof StreamZip.async>;
 type Entries = Record<string, { size: number; isDirectory: boolean; name: string }>;
 
 /** zip 항목 → UTF-8 글자 조각(StringDecoder — 조각 경계에서 한글이 깨지지 않게). onBytes = 읽은 바이트 */
-async function* entryText(zip: Zip, name: string, onBytes: (n: number) => void): AsyncGenerator<string> {
+async function* entryText(zip: Zip, name: string, onBytes: (n: number) => void, g: Guard): AsyncGenerator<string> {
   const dec = new StringDecoder('utf8');
-  for await (const b of await zip.stream(name)) { onBytes((b as Buffer).length); const t = dec.write(b as Buffer); if (t) yield t; }
-  const rest = dec.end();
-  if (rest) yield rest;
+  const s = (await zip.stream(name)) as unknown as Readable;
+  const off = g.attach(s);
+  try {
+    for await (const b of s) { g.check(); onBytes((b as Buffer).length); const t = dec.write(b as Buffer); if (t) yield t; }
+    g.check();
+    const rest = dec.end();
+    if (rest) yield rest;
+  } finally { off(); s.destroy(); }
+}
+
+/**
+ * 공통 마감 · 중단(TP2302-02) — check()는 조각마다 부르고, 중단 신호 · 실제 시간 마감이 오면 붙어 있는 스트림을 그 자리에서 끊는다.
+ * 시계(now)는 시험이 주입한다 — 실제 타이머(readMs)는 시계와 별개로 하나 더 둔다(스트림이 조각을 내지 않고 멈춰도 끊는다).
+ */
+interface Guard { check(): void; attach(s: Readable): () => void; dispose(): void }
+function makeGuard(o: ReadOptions): Guard {
+  const now = o.now ?? Date.now;
+  const t0 = now();
+  let reason: XlsxReadError | null = null;
+  const live = new Set<Readable>();
+  const stop = (e: XlsxReadError) => { reason ??= e; for (const s of live) s.destroy(reason); };
+  const onAbort = () => stop(fail('FILE_READ_TIMEOUT', '작업이 중단되었습니다'));
+  o.signal?.addEventListener('abort', onAbort, { once: true });
+  const timer = setTimeout(() => stop(fail('FILE_READ_TIMEOUT', `처리 시간 ${o.limits.readMs}ms를 넘었습니다`)), o.limits.readMs);
+  timer.unref?.();
+  return {
+    check() {
+      if (reason) throw reason;
+      if (o.signal?.aborted) { onAbort(); throw reason!; }
+      if (now() - t0 > o.limits.readMs) { stop(fail('FILE_READ_TIMEOUT', `처리 시간 ${o.limits.readMs}ms를 넘었습니다`)); throw reason!; }
+    },
+    attach(s) { live.add(s); if (reason) s.destroy(reason); return () => { live.delete(s); }; },
+    dispose() { clearTimeout(timer); o.signal?.removeEventListener('abort', onAbort); live.clear(); },
+  };
 }
 
 interface SaxEvent { eventType: 'opentag' | 'text' | 'closetag'; value: { name?: string; attributes?: Record<string, string> } | string }
@@ -67,7 +98,7 @@ type ParseSax = (it: AsyncIterable<string>) => AsyncGenerator<SaxEvent[]>;
 const parseSax = parseSaxCjs as unknown as ParseSax;
 
 /** ①② zip 검사 — 열린 zip · 항목 · 실제로 풀린 바이트 합계 · 시트 이름을 돌려준다(부르는 쪽이 닫는다) */
-export async function inspectZip(file: string, limits: ReadLimits, check: () => void): Promise<{ zip: Zip; entries: Entries; unzipped: number; names: Array<{ no: string; name: string }> }> {
+export async function inspectZip(file: string, limits: ReadLimits, g: Guard): Promise<{ zip: Zip; entries: Entries; unzipped: number; names: Array<{ no: string; name: string }> }> {
   let zip: Zip;
   let entries: Entries;
   try {
@@ -85,39 +116,55 @@ export async function inspectZip(file: string, limits: ReadLimits, check: () => 
     if (list.some((e) => /(^|\/)vbaProject\.bin$/i.test(e.name))) throw fail('FILE_UNREADABLE', '매크로가 든 파일입니다');
     let actual = 0;
     for (const e of list) {
-      check();
+      g.check();
       const s = (await zip.stream(e.name)) as unknown as Readable;
+      const off = g.attach(s);
       await new Promise<void>((resolve, reject) => {
         s.on('data', (b: Buffer) => {
+          try { g.check(); } catch (err) { s.destroy(); reject(err); return; }
           actual += b.length;
           if (actual > limits.unzippedBytes) { s.destroy(); reject(fail('FILE_UNZIP_TOO_LARGE', `실제 압축 해제 크기가 상한 ${limits.unzippedBytes}를 넘습니다(중앙 디렉터리 값과 다름)`)); }
         });
         s.on('end', resolve);
         // 선언 크기보다 더 풀리는 항목(크기를 속인 zip) — node-stream-zip이 크기 불일치로 끊는다
         s.on('error', (err) => reject(err instanceof XlsxReadError ? err : /size|length/i.test(err.message) ? fail('FILE_UNZIP_TOO_LARGE', `압축 해제 크기가 선언과 다릅니다: ${err.message}`) : fail('FILE_UNREADABLE', `압축을 풀 수 없습니다: ${err.message}`)));
-      });
+      }).finally(off);
     }
+    g.check();
     const rels = has('xl/_rels/workbook.xml.rels') ? (await zip.entryData('xl/_rels/workbook.xml.rels')).toString('utf8') : '';
-    return { zip, entries, unzipped: actual, names: sheetNames((await zip.entryData('xl/workbook.xml')).toString('utf8'), rels) };
+    const names = sheetNames((await zip.entryData('xl/workbook.xml')).toString('utf8'), rels);
+    g.check();
+    return { zip, entries, unzipped: actual, names };
   } catch (e) {
     await zip.close().catch(() => {});
     throw e;
   }
 }
 
-const colIndex = (ref: string | undefined, fallback: number): number => {
-  const m = /^([A-Z]+)/i.exec(ref ?? '');
-  if (!m) return fallback;
+/** 엑셀 열 상한(XFD) */
+export const XLSX_MAX_COLS = 16_384;
+/** 정의서에 쓰는 열 — 이보다 먼 열은 셀 수에만 세고 보관하지 않는다(양식 14 · 예전 18열 + 여유) */
+export const MODEL_DEF_KEEP_COLS = 256;
+
+/** 열 주소 → 0부터 번호(배열에 쓰기 전에 엑셀 상한 검사 — TP2302-01). 주소가 없으면 앞 칸 다음 */
+export const colIndex = (ref: string | undefined, fallback: number): number => {
+  const m = /^([A-Z]{1,3})\d/i.exec(ref ?? '');
+  if (!m) {
+    if (ref && /^[A-Z]/i.test(ref)) throw fail('FILE_UNREADABLE', `셀 주소가 틀렸습니다: ${ref.slice(0, 20)}`);
+    if (fallback >= XLSX_MAX_COLS) throw fail('FILE_UNREADABLE', '열이 엑셀 상한(16,384)을 넘습니다');
+    return fallback;
+  }
   let n = 0;
   for (const ch of m[1]!.toUpperCase()) n = n * 26 + (ch.charCodeAt(0) - 64);
+  if (n > XLSX_MAX_COLS) throw fail('FILE_UNREADABLE', `열 주소 ${m[1]}가 엑셀 상한(XFD)을 넘습니다`);
   return n - 1;
 };
 
 /** 공유 문자열(sst) — 서식 글자는 이어 붙이고 읽는 법(rPh)은 뺀다 */
-async function readSharedStrings(src: AsyncIterable<string>): Promise<string[]> {
+async function readSharedStrings(src: AsyncIterable<string>, g: Guard): Promise<string[]> {
   const out: string[] = [];
   let cur: string | null = null, inT = false, inPh = 0;
-  for await (const evs of parseSax(src)) for (const e of evs) {
+  for await (const evs of parseSax(src)) for (const e of (g.check(), evs)) {
     if (e.eventType === 'opentag') {
       const n = (e.value as { name: string }).name;
       if (n === 'si') cur = '';
@@ -139,11 +186,11 @@ async function readSharedStrings(src: AsyncIterable<string>): Promise<string[]> 
 export async function readModelDefXlsx(file: string, o: ReadOptions): Promise<ReadResult> {
   const now = o.now ?? Date.now;
   const t0 = now();
-  const check = () => {
-    if (o.signal?.aborted) throw fail('FILE_READ_TIMEOUT', '작업이 중단되었습니다');
-    if (now() - t0 > o.limits.readMs) throw fail('FILE_READ_TIMEOUT', `처리 시간 ${o.limits.readMs}ms를 넘었습니다`);
-  };
-  const { zip, entries, unzipped, names } = await inspectZip(file, o.limits, check);
+  const g = makeGuard(o);
+  const check = () => g.check();
+  let opened: Awaited<ReturnType<typeof inspectZip>>;
+  try { opened = await inspectZip(file, o.limits, g); } catch (e) { g.dispose(); throw e; }
+  const { zip, entries, unzipped, names } = opened;
   try {
     const sheetFile = (no: string) => `xl/worksheets/sheet${no}.xml`;
     const parts = names.filter((x) => entries[sheetFile(x.no)]);
@@ -151,33 +198,35 @@ export async function readModelDefXlsx(file: string, o: ReadOptions): Promise<Re
     const total = [...parts.map((x) => entries[sheetFile(x.no)]!.size), sst ? entries[sst]!.size : 0].reduce((a, b) => a + b, 0) || 1;
     let read = 0;
     const onBytes = (n: number) => { read += n; o.onProgress?.(Math.min(99, Math.floor((read / total) * 100))); };
-    const strings = sst ? await readSharedStrings(entryText(zip, sst, onBytes)) : [];
+    const strings = sst ? await readSharedStrings(entryText(zip, sst, onBytes, g), g) : [];
     const sheets: SheetRows[] = [];
     let rows = 0, cells = 0;
     for (const p of parts) {
       check();
       const sh: SheetRows = { name: p.name, rows: [] };
       sheets.push(sh);
-      let row: { n: number; cells: Array<string | null> } | null = null;
+      // 행은 희소하게(빈칸을 미리 채우지 않음 — TP2302-01), 행 끝에서 보관 열(MODEL_DEF_KEEP_COLS) 안만 촘촘하게
+      let row: { n: number; cells: Map<number, string | null>; filled: number } | null = null;
       let c: { i: number; t: string; v: string | null } | null = null;
       let inV = false, inIsT = false, lastRow = 0, nextCol = 0;
       const endRow = () => {
         if (!row) return;
-        const filled = row.cells.filter((v) => v != null && v !== '').length;
-        if (filled) {
+        if (row.filled) {
           rows += 1;
-          cells += filled;
-          if (rows > o.limits.rows || cells > o.limits.cells) throw fail('FILE_TOO_MANY_CELLS', `행 ${rows} · 셀 ${cells} — 상한 행 ${o.limits.rows} · 셀 ${o.limits.cells}`);
-          sh.rows.push(row);
+          if (rows > o.limits.rows) throw fail('FILE_TOO_MANY_CELLS', `행 ${rows} — 상한 ${o.limits.rows}`);
+          const width = Math.max(0, ...row.cells.keys()) + 1;
+          const dense: Array<string | null> = [];
+          for (let i = 0; i < width; i++) dense.push(row.cells.get(i) ?? null);
+          sh.rows.push({ n: row.n, cells: dense });
         }
         row = null;
       };
-      for await (const evs of parseSax(entryText(zip, sheetFile(p.no), onBytes))) {
+      for await (const evs of parseSax(entryText(zip, sheetFile(p.no), onBytes, g))) {
         check();
         for (const e of evs) {
           if (e.eventType === 'opentag') {
             const v = e.value as { name: string; attributes: Record<string, string> };
-            if (v.name === 'row') { const r = Number(v.attributes.r); lastRow = Number.isInteger(r) && r > 0 ? r : lastRow + 1; row = { n: lastRow, cells: [] }; nextCol = 0; }
+            if (v.name === 'row') { const r = Number(v.attributes.r); lastRow = Number.isInteger(r) && r > 0 ? r : lastRow + 1; row = { n: lastRow, cells: new Map(), filled: 0 }; nextCol = 0; }
             else if (v.name === 'c' && row) { c = { i: colIndex(v.attributes.r, nextCol), t: v.attributes.t ?? 'n', v: null }; nextCol = c.i + 1; }
             else if (v.name === 'v' && c) { inV = true; c.v = ''; }
             else if (v.name === 't' && c && c.t === 'inlineStr') { inIsT = true; c.v ??= ''; }
@@ -190,8 +239,13 @@ export async function readModelDefXlsx(file: string, o: ReadOptions): Promise<Re
             else if (n === 'c' && c && row) {
               // 수식(<f>)은 계산하지 않는다 — 저장된 결과값(<v>)만, 없으면 빈칸
               const val = c.v == null ? null : c.t === 's' ? strings[Number(c.v)] ?? null : c.t === 'b' ? (c.v === '1' ? 'TRUE' : 'FALSE') : c.t === 'e' ? null : c.v;
-              while (row.cells.length < c.i) row.cells.push(null);
-              row.cells[c.i] = val;
+              if (val != null && val !== '') {
+                // 셀 수는 셀마다 센다 — 행 끝까지 기다리지 않는다(한 행에 수백만 셀)
+                cells += 1;
+                row.filled += 1;
+                if (cells > o.limits.cells) throw fail('FILE_TOO_MANY_CELLS', `셀 ${cells} — 상한 ${o.limits.cells}`);
+              }
+              if (c.i < MODEL_DEF_KEEP_COLS) row.cells.set(c.i, val);
               c = null;
             } else if (n === 'row') endRow();
           }
@@ -199,11 +253,13 @@ export async function readModelDefXlsx(file: string, o: ReadOptions): Promise<Re
       }
       endRow();
     }
+    check(); // 완료 직전에도 마감 · 중단을 본다
     return { sheets, rows, cells, unzippedBytes: unzipped, ms: now() - t0 };
   } catch (e) {
     if (e instanceof XlsxReadError) throw e;
     throw fail('FILE_UNREADABLE', `엑셀을 읽을 수 없습니다: ${e instanceof Error ? e.message : String(e)}`);
   } finally {
+    g.dispose();
     await zip.close().catch(() => {});
   }
 }
