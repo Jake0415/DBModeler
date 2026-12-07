@@ -426,5 +426,8 @@
 | F-419 | T-P2-302 보고 | 2026-12-08 | 중간 | apps/api · apps/worker plan-context.ts | plan-context가 api · worker에 두 벌 — 공용 패키지로, 502 투영 뒤 투영 사용 | [속도] P6 | 열림 |
 | F-420 | T-P2-302 보고 | 2026-12-08 | 중간 | apps/collab(403b) | 다른 영역 재생을 갱신 하나씩 적용하면 제곱으로 느림(1000건 97초) — Y.mergeUpdates 뒤 한 번 적용(302는 0.5초로 고침). collab 재생도 확인 | [속도] 403b | 열림 |
 | F-421 | T-P2-302 보고 | 2026-12-08 | 낮음 | apps/api/src/model-imports/apply.ts | 영역째 가져오기 취소는 restore 묶음을 만들지 않아 change_batches.undone_by가 빔(응답 changeBatchId null) | [속도] P3 | 열림 |
+| F-422 | T-P2-302 리뷰(TP2302-06) | 2026-12-08 | 높음 | apps/api/src/model-imports/model-imports.service.ts:275 · access.ts:124 | 403b 이음매에서 api가 버전 행 FOR UPDATE를 잡은 채 collab 쓰기를 기다림 — collab의 change_batches · 체크포인트 · 갱신 삽입이 같은 버전 FK 잠금을 기다려 교착, 잠금만 빼면 collab 저장 뒤 api 감사 · 상태 갱신 실패 시 갈라짐(항목 취소도 같음). 403b 쓰기 트랜잭션에 잠금 · 재검사 · 모델 저장 · 업무 상태 · 감사를 모으고 재시도 계약 명시(D-038 ③-㉡) | [속도] 403b(지시서에 넣음) | 열림 |
+| F-423 | T-P2-302 리뷰(TP2302-08) | 2026-12-08 | 중간 | apps/worker/src/runtime.ts:137 | 정상 종료에서 실행 중 작업을 기다리기 전에 unbind가 sender를 해제 — 처리 중 intake.read outbox 행이 실패로 기록돼 재시도 횟수 소모. LISTEN 먼저 닫고 작업 끝난 뒤 해제 | [속도] P6 | 열림 |
+| F-424 | T-P2-302 리뷰(TP2302-09) | 2026-12-08 | 중간 | apps/worker/src/intake/xlsx-reader.ts:38 | 워크북 · 관계 메타데이터 정규식이 네임스페이스 접두 · 작은따옴표 속성을 인식 못 함 — 정상 시트 파일이 빈 정의서로 처리될 수 있음. SAX로 읽기 | [속도] P3 | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
