@@ -104,17 +104,20 @@ function UsersTab({ vault, leave }: { vault: IssueVault; leave: Leave }) {
   const holding = dirty || issuing || !!unseen;
   const { blocker, report, drafts } = leave;
   useLayoutEffect(() => () => report(NO_HOLD), [report]);
-  const blockerRef = useRef(blocker);
-  blockerRef.current = blocker;
   // 기존 계정 저장(PATCH) 성공 — 확인 창이 열려 있으면 막았던 이동을 이어 간다(TP109-10). 등록 · 발급 성공은 여기로 오지 않는다(TP109-15).
-  // 시스템 탭 초안이 남아 있으면 이어 가지 않고 확인 창(시스템 변경 문구)을 남긴다
-  const onSaved = useCallback(() => {
-    const b = blockerRef.current;
-    if (b.state !== 'blocked') return;
+  // 시스템 탭 초안이 남아 있으면 이어 가지 않고 확인 창(시스템 변경 문구)을 남긴다.
+  // 알림 순간에는 판단하지 않는다(F-343 — 시스템 탭 TP2405-R3-01과 같은 방식): 라우터는 차단 상태를 바로 바꾸고 다시 그리기는 전환으로 미루므로
+  // 그때 읽는 차단 상태는 옛것일 수 있다. ‘저장됨’만 전환으로 세우고, 그려진 최신 차단 상태를 보는 effect가 처리한다
+  const [savedHit, setSavedHit] = useState(false);
+  const onSaved = useCallback(() => startTransition(() => setSavedHit(true)), []);
+  useEffect(() => {
+    if (!savedHit) return;
+    setSavedHit(false);
+    if (blocker.state !== 'blocked') return;
     setDirty(false);
     if (drafts.size) return;
-    b.proceed();
-  }, [drafts]);
+    blocker.proceed();
+  }, [savedHit, blocker, drafts]);
 
   // 목록 다시 읽기 실패 — 받은 목록이 있으면 그대로 두고 오류는 토스트로(한 번)
   const shownErr = useRef<unknown>(null);

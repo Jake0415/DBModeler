@@ -263,7 +263,7 @@ export function footView(d: ApprovalDetail, me: Me, today: string, m: Marks, kee
   } else if (d.step === 'done') {
     const last = d.history[d.history.length - 1];
     right = { kind: 'text', text: `완료${last ? ` · ${fmtAt(last.at)} ${whoOf(last)}` : ''}` };
-  } else if (live) {
+  } else if (isLive(d.step)) {
     right = { kind: 'text', text: `지금은 ${STEP_ROLE[d.step]} 차례입니다${canNow(me, STEP_PERM[d.step], today) ? '' : ' · 내 역할로는 조회만 가능'}` };
   } else right = { kind: 'text', text: `${STEP_NAME[d.step]}. 더 처리할 일이 없습니다` };
   const left: FootLeft = mine && live && a.withdraw ? { kind: 'withdraw' } : mine && (d.step === 'rejected' || d.step === 'withdrawn') ? { kind: 'redo', href: `/dictionary?redo=${encodeURIComponent(d.id)}` } : null;

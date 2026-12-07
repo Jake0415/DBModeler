@@ -838,6 +838,25 @@ describe('수정 2 — 재리뷰 1 높음 TP109-07 ~ 10 · UX-1', () => {
     expect(f.users[1]!.name).toBe('저장할 이름');
   });
 
+  it('[F-343][TP109-10] 이동이 막힌 직후(확인 창을 그리기 전) 계정 저장이 성공해도 막힌 이동을 이어 간다 — 그려진 최신 차단 상태로', async () => {
+    const f = fakeIam(meOf('tadm'), USERS());
+    const { s, responder } = held(f, (url, m) => m === 'PATCH' && url.includes('/api/v1/users/tmod'));
+    const view = renderApp('/settings?user=tmod', responder);
+    await waitFor(() => expect(panelTitle()).toBe('시험 모델러(외주)'));
+    type($('#uf-name'), '저장할 이름');
+    fireEvent.click($('#uf-save')!);
+    await waitFor(() => expect(s.hit).toBe(true));
+    await act(async () => {
+      // 라우터는 바로 막는다 — 다시 그리기는 act가 끝난 뒤. 그 사이 저장 응답이 처리된다
+      void view.router.navigate('/mypage');
+      s.release();
+      for (let i = 0; i < 100 && f.users[1]!.name !== '저장할 이름'; i++) await new Promise((r) => setTimeout(r, 10));
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    await waitFor(() => expect(location()).toBe('/mypage'));
+    expect(discardDlg()).toBeNull();
+  });
+
   it('[TP109-10][BH-settings-141] 저장 응답 대기 중 확인 창이 열린 뒤 저장이 실패하면 창 그대로(이동 안 함)', async () => {
     const f = fakeIam(meOf('tadm'), USERS());
     f.queue.patch = [{ status: 500, body: { code: 'SERVER_INTERNAL', message: 'x' } }];

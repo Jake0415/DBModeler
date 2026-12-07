@@ -1,0 +1,152 @@
+// 결재(approvals) + 인증 가짜 서버 — 화면 시험용(catalogServer.ts 방식). 모양은 계약 조각(approvals.openapi.json) 그대로.
+// 문서마다 이 사용자에게 보이는 상자(boxes)를 정한다 — 열람 판정 · 대기함 판정은 서버(202) 몫이라 시험이 답을 정한다. boxes가 비면 볼 수 없는 문서(404).
+// 전이는 If-Match ≠ rev면 409, actions에 없으면 403, 성공하면 단계 · 이력 · rev를 바꾸고 actions를 지운다. 차례 응답(queue)이 있으면 그것을 먼저 준다.
+import type { ApprovalDetail, ApprovalHistoryEntry, ApprovalItem, ApprovalPolicy, ApprovalStep, ApprovalSummary, Me } from '@neodb/api-client';
+import type { Responder } from './render';
+
+export type Box = 'queue' | 'mine' | 'cc' | 'all';
+export type Canned = { status: number; body?: unknown } | 'network' | Promise<{ status: number; body?: unknown }>;
+export interface FakeDoc {
+  doc: ApprovalDetail;
+  /** 이 사용자에게 보이는 상자 — all은 자동(하나라도 있으면) */
+  boxes: Box[];
+}
+export interface FakeAppr {
+  responder: Responder;
+  me: Me | null;
+  docs: FakeDoc[];
+  policy: ApprovalPolicy;
+  pageSize: number;
+  /** 요청별 차례 응답 — 키: list · get · approve · reject · rejectItems · withdraw · getPolicy · updatePolicy */
+  queue: Partial<Record<string, Canned[]>>;
+  sent: Array<{ url: string; method: string; body: unknown; headers: Headers }>;
+}
+
+export const NOT_FOUND = { status: 404, body: { code: 'NOT_FOUND', message: '찾지 못했습니다. 찾는 대상이 없습니다. 주소를 확인하세요' } };
+export const STALE = { status: 409, body: { code: 'CONFLICT_STALE_REVISION', message: '저장하지 않았습니다. 그사이 다른 사람이 먼저 바꿨습니다. 최신 상태를 다시 불러온 뒤 고치세요' } };
+export const FORBIDDEN = { status: 403, body: { code: 'FORBIDDEN', message: '하지 않았습니다. 권한이 없습니다. 담당자에게 문의하세요' } };
+
+export const item = (o: Partial<ApprovalItem> & { key: string; name: string }): ApprovalItem => ({ abbr: '', dep: [], itemId: null, itemVer: null, kind: 'word', op: 'add', rejectWhy: null, seq: 1, status: 'pending', ...o });
+export const hist = (o: Partial<ApprovalHistoryEntry> & Pick<ApprovalHistoryEntry, 'act' | 'step'>): ApprovalHistoryEntry => ({ at: '2026-12-06T02:03:00.000Z', forId: null, items: [], label: '', self: false, who: 'tda', whoName: '시험 DA', why: '', ...o });
+export const NO_ACTS = { approve: false, reject: false, rejectItems: false, withdraw: false };
+export const DECIDE = { approve: true, reject: true, rejectItems: true, withdraw: false };
+export const doc = (o: Partial<ApprovalDetail> & { id: string }): ApprovalDetail => ({
+  area: null,
+  createdAt: '2026-12-05T01:00:00.000Z',
+  doneAt: null,
+  line: { policyVer: 1, steps: ['da', 'final'], systemCode: null },
+  myTurn: false,
+  req: 'tmod',
+  reqName: '시험 모델러(외주)',
+  rev: 1,
+  step: 'da',
+  title: `제목 ${o.id}`,
+  type: 'dict',
+  actions: { ...NO_ACTS },
+  cc: [],
+  history: [],
+  items: [item({ key: 'k1', name: '고객', abbr: 'CUST' }), item({ key: 'k2', name: '고객번호', kind: 'term', dep: ['고객'], seq: 2 })],
+  why: '신청 사유입니다',
+  ...o,
+});
+const summaryOf = (d: ApprovalDetail): ApprovalSummary => {
+  const { actions: _a, cc: _c, history: _h, items: _i, why: _w, ...s } = d;
+  return s;
+};
+const json = (init: RequestInit): unknown => (typeof init.body === 'string' ? (JSON.parse(init.body) as unknown) : undefined);
+const nextOf = (d: ApprovalDetail): ApprovalStep => {
+  const i = d.line.steps.indexOf(d.step as never);
+  return d.line.steps[i + 1] ?? 'done';
+};
+
+export function fakeAppr(me: Me | null, docs: FakeDoc[] = [], policy: Partial<ApprovalPolicy> = {}): FakeAppr {
+  const f: FakeAppr = {
+    me,
+    docs: docs.map((x) => ({ doc: structuredClone(x.doc), boxes: [...x.boxes] })),
+    policy: { finalDict: true, selfAppr: false, updatedAt: null, updatedBy: null, ver: 0, ...policy },
+    pageSize: 50,
+    queue: {},
+    sent: [],
+    responder: (url, init) => {
+      const method = init.method ?? 'GET';
+      const body = json(init);
+      const headers = new Headers(init.headers);
+      f.sent.push({ url, method, body, headers });
+      const u = new URL(url, 'http://x');
+      const path = u.pathname;
+      const take = (k: string) => {
+        const r = f.queue[k]?.shift();
+        if (r === 'network') throw new TypeError('Failed to fetch');
+        return r;
+      };
+      if (path === '/api/v1/auth/me') return f.me ? { status: 200, body: f.me } : { status: 401, body: { code: 'AUTH_REQUIRED', message: 'x' } };
+      if (path === '/api/v1/approval-policy' && method === 'GET') return take('getPolicy') ?? { status: 200, body: f.policy };
+      if (path === '/api/v1/approval-policy' && method === 'PUT') {
+        const r = take('updatePolicy');
+        if (r) return r;
+        if (headers.get('if-match') !== String(f.policy.ver)) return STALE;
+        const b = body as { finalDict: boolean; selfAppr: boolean };
+        f.policy = { finalDict: b.finalDict, selfAppr: b.selfAppr, ver: f.policy.ver + 1, updatedAt: '2026-12-07T03:00:00.000Z', updatedBy: f.me?.id ?? null };
+        return { status: 200, body: f.policy };
+      }
+      if (path === '/api/v1/approvals' && method === 'GET') {
+        const r = take('list');
+        if (r) return r;
+        const box = (u.searchParams.get('box') ?? 'queue') as Box;
+        const list = f.docs.filter((x) => (box === 'all' ? x.boxes.length > 0 : x.boxes.includes(box))).map((x) => summaryOf(x.doc));
+        const start = Number(u.searchParams.get('cursor') ?? 0);
+        const next = start + f.pageSize < list.length ? String(start + f.pageSize) : null;
+        return { status: 200, body: { items: list.slice(start, start + f.pageSize), nextCursor: next } };
+      }
+      const m = /^\/api\/v1\/approvals\/([^/]+)(?:\/(approve|reject|reject-items|withdraw))?$/.exec(path);
+      if (!m) return NOT_FOUND;
+      const x = f.docs.find((y) => y.doc.id === decodeURIComponent(m[1]!) && y.boxes.length > 0);
+      const op = m[2];
+      if (!op) return take('get') ?? (x ? { status: 200, body: x.doc } : NOT_FOUND);
+      const key = op === 'reject-items' ? 'rejectItems' : op;
+      const r = take(key);
+      if (r) return r;
+      if (!x) return NOT_FOUND;
+      const d = x.doc;
+      if (headers.get('if-match') !== String(d.rev)) return STALE;
+      const why = (body as { why?: string }).why ?? '';
+      const me2 = f.me!;
+      const base = { at: '2026-12-07T04:00:00.000Z', who: me2.id, whoName: me2.name, why };
+      if (op === 'approve') {
+        if (!d.actions.approve) return FORBIDDEN;
+        const self = d.req === me2.id;
+        d.history.push(hist({ ...base, act: 'approve', step: d.step, self }));
+        if (self && d.step === 'da' && !d.line.steps.includes('final')) d.line = { ...d.line, steps: [...d.line.steps, 'final'] };
+        d.step = nextOf(d);
+        if (d.step === 'done') {
+          d.doneAt = base.at;
+          d.items = d.items.map((it) => (it.status === 'pending' ? { ...it, status: 'applied' } : it));
+        }
+      } else if (op === 'reject') {
+        if (!d.actions.reject) return FORBIDDEN;
+        d.history.push(hist({ ...base, act: 'reject', step: d.step }));
+        d.step = 'rejected';
+      } else if (op === 'reject-items') {
+        if (!d.actions.rejectItems) return FORBIDDEN;
+        const keys = (body as { items: string[] }).items;
+        d.items = d.items.map((it) => (keys.includes(it.key) ? { ...it, status: 'rejected', rejectWhy: why } : it));
+        d.history.push(hist({ ...base, act: 'reject_items', step: d.step, items: keys }));
+        d.rev += 1;
+        return { status: 200, body: d };
+      } else {
+        if (!d.actions.withdraw) return FORBIDDEN;
+        d.history.push(hist({ ...base, act: 'withdraw', step: d.step }));
+        d.step = 'withdrawn';
+      }
+      d.rev += 1;
+      d.myTurn = false;
+      d.actions = { ...NO_ACTS };
+      x.boxes = x.boxes.filter((b) => b !== 'queue');
+      return { status: 200, body: d };
+    },
+  };
+  return f;
+}
+
+/** 보낸 요청 중 경로(검색 빼고)와 방법이 맞는 것 */
+export const sentOf = (f: FakeAppr, method: string, path: string) => f.sent.filter((s) => s.method === method && new URL(s.url, 'http://x').pathname === path);

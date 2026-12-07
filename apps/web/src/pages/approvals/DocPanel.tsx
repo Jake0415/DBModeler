@@ -1,0 +1,737 @@
+/**
+ * 결재 문서 상세(PN-21) — 목업 approvals.html panel() 683 ~ 820줄.
+ * - 머리: 신청번호 · 유형 · 상태 배지 · 제목 · 요약 줄 · 신청 · 참조, 결재선(lineView) · 신청 사유
+ * - 탭: 항목(항목별 반려 표시 · 의존 · 거르기) · 검사 결과(checkPort — D-036) · 처리 이력. 영향 탭은 계약에 사용처 칸이 없어 그리지 않는다
+ * - 바닥: footView — 서버 actions 그대로(숨김), 지금 차례가 아니면 이유 문구
+ * - 항목 반려 표시는 승인 전까지 이 화면에만 — 같은 탭 새로고침에도 남게 sessionStorage(문서 · 단계별, 목업 A3)
+ * 없거나 볼 수 없는 문서(404 — §13.2)는 ‘문서를 찾을 수 없습니다’ + 신청번호 찾기(BH-approvals-039 · 042 · 043).
+ */
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
+import { Link } from 'react-router';
+import type { ApprovalDetail, ApprovalItem, Me } from '@neodb/api-client';
+import { DICT_KIND_NAME, apprActLabel } from '@neodb/domain';
+import { Icon } from '../../shell/icons';
+import { useToast } from '../../shell/Toast';
+import {
+  STEP_NAME,
+  STEP_ROLE,
+  STEP_STATE,
+  TYPE_NAME,
+  allRejected,
+  depsOf,
+  docAge,
+  docLate,
+  fmtAt,
+  fmtDate,
+  footView,
+  isLive,
+  lineView,
+  newMarks,
+  rejTotal,
+  stepTag,
+  type Box,
+  type Keeps,
+  type Marks,
+} from './apprRules';
+import { dictCheck } from './checkPort';
+
+/* ---------- 항목 반려 표시 보관(같은 탭 · 문서 + 단계) ---------- */
+type Stored = { m: Marks; keep: Keeps };
+const mkKey = (d: Pick<ApprovalDetail, 'id' | 'step'>) => `apr-marks:${d.id}:${d.step}`;
+export function readStored(d: Pick<ApprovalDetail, 'id' | 'step'>): Stored | null {
+  try {
+    const o = JSON.parse(sessionStorage.getItem(mkKey(d)) ?? 'null') as Stored | null;
+    return o && o.m && Object.keys(o.m).length ? o : null;
+  } catch {
+    return null;
+  }
+}
+export function writeStored(d: Pick<ApprovalDetail, 'id' | 'step'>, s: Stored) {
+  try {
+    if (Object.keys(s.m).length) sessionStorage.setItem(mkKey(d), JSON.stringify(s));
+    else sessionStorage.removeItem(mkKey(d));
+  } catch {
+    /* 저장소를 못 쓰면 이 화면에만 */
+  }
+}
+export const dropStored = (d: Pick<ApprovalDetail, 'id' | 'step'>) => writeStored(d, { m: {}, keep: {} });
+
+const OP_NAME: Readonly<Record<ApprovalItem['op'], string>> = { add: '추가', change: '변경', retire: '사용 중지', delete: '삭제' };
+const OP_CLS: Readonly<Record<ApprovalItem['op'], string>> = { add: 'b-success', change: 'b-info', retire: 'b-warning', delete: 'b-danger' };
+const opKey = (it: ApprovalItem) => (it.op === 'add' ? 'add' : it.op === 'change' ? 'chg' : 'off');
+const IFS = [
+  ['all', '전체'],
+  ['add', '추가'],
+  ['chg', '변경'],
+  ['off', '사용 중지/삭제'],
+  ['fail', '검사 실패'],
+  ['rjm', '반려 표시'],
+] as const;
+type IfKey = (typeof IFS)[number][0];
+const show = (v: unknown): string => (v === null || v === undefined || v === '' ? '' : Array.isArray(v) ? v.map(show).join(', ') : typeof v === 'object' ? JSON.stringify(v) : String(v));
+
+/* ---------- 막다른 곳 ---------- */
+function DeadEnd(p: { id: string; hq: boolean; onClose: () => void; onFind: (id: string) => Promise<boolean>; onBox: (b: Box) => void }) {
+  const [q, setQ] = useState('');
+  const [msg, setMsg] = useState('');
+  const inRef = useRef<HTMLInputElement>(null);
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    const v = q.trim().toUpperCase();
+    if (!v) return inRef.current?.focus();
+    if (!(await p.onFind(v))) {
+      setMsg(`${v} 신청을 찾을 수 없거나 볼 수 없습니다.`);
+      inRef.current?.select();
+    }
+  };
+  return (
+    <>
+      <div className="rp-head">
+        <div className="t">
+          <span className="mono">{p.id}</span>
+          <button type="button" className="iconbtn close u-w-28 u-h-28 u-r-md" id="pn-x" aria-label="닫기" onClick={p.onClose}>
+            <Icon name="x" />
+          </button>
+        </div>
+        <h2 className="u-mt-8">문서를 찾을 수 없습니다</h2>
+      </div>
+      <div className="rp-body">
+        <div className="banner">
+          <Icon name="info" />
+          <div>{p.id} 결재 문서가 없거나 삭제됐습니다. 신청번호로 다시 찾거나 목록으로 돌아가세요.</div>
+        </div>
+        <form className="u-flex u-gap-8 u-mt-16" id="de-f" autoComplete="off" onSubmit={(e) => void submit(e)}>
+          <input className="input u-flex-1" id="de-q" ref={inRef} placeholder="신청번호 (예: REQ-2026-0001)" aria-label="신청번호로 찾기" value={q} onChange={(e) => setQ(e.target.value)} />
+          <button className="btn" type="submit">
+            <Icon name="search" size={14} /> 찾기
+          </button>
+        </form>
+        <div className="caption u-danger" id="de-m" role="status">
+          {msg}
+        </div>
+        <div className="u-flex u-gap-8 u-mt-8">
+          <button type="button" className="btn sm" id="de-mine" onClick={() => p.onBox('mine')}>
+            내 신청으로
+          </button>
+          {p.hq && (
+            <button type="button" className="btn sm ghost" id="de-list" onClick={() => p.onBox('queue')}>
+              결재함 목록으로
+            </button>
+          )}
+        </div>
+      </div>
+    </>
+  );
+}
+
+/* ---------- 결재선 ---------- */
+function Line({ d }: { d: ApprovalDetail }) {
+  const v = lineView(d);
+  return (
+    <>
+      <ol className="approval-line h" aria-label={`결재선 ${v.steps.length}단계`}>
+        {v.steps.map((s) => (
+          <li key={s.key} className={`al-step ${s.cls}`} aria-current={s.cls === 'cur' ? 'step' : undefined}>
+            <span className="pt">{s.cls === 'done' ? <Icon name="check" size={12} /> : s.cls === 'rej' ? <Icon name="x" size={12} /> : null}</span>
+            <div className="al-t">
+              <span className="sr-only">{STEP_STATE[s.cls]}: </span>
+              <b>{s.label}</b>
+              {s.self && <span className="badge b-violet sm"> 자기 승인</span>}
+              <div className="caption muted">
+                {s.rej ? (
+                  <>
+                    <b className="u-danger">반려</b>
+                    {s.sub.slice('반려'.length)}
+                  </>
+                ) : s.mine ? (
+                  <b className="u-accent">{s.sub}</b>
+                ) : (
+                  s.sub
+                )}
+              </div>
+            </div>
+          </li>
+        ))}
+      </ol>
+      <div className="caption faint al-note">
+        <Icon name="info" size={12} />
+        {v.note}
+      </div>
+    </>
+  );
+}
+
+/* ---------- 항목 ---------- */
+interface ItemsProps {
+  d: ApprovalDetail;
+  canMk: boolean;
+  marks: Marks;
+  keep: Keeps;
+  fails: ReadonlySet<string>;
+  resume: Stored | null;
+  onMark: (key: string, why: string) => void;
+  onUnmark: (key: string) => void;
+  onDepRej: (key: string) => void;
+  onDepKeep: (key: string) => void;
+  onResume: () => void;
+  onClear: () => void;
+  focusKey: string | null;
+}
+function ItemCard({ it, i, p, editing, setEditing }: { it: ApprovalItem; i: number; p: ItemsProps; editing: boolean; setEditing: (k: string | null) => void }) {
+  const toast = useToast();
+  const [why, setWhy] = useState('');
+  const inRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (editing) inRef.current?.focus();
+  }, [editing]);
+  const marked = p.marks[it.key] != null;
+  const rej = it.status === 'rejected';
+  const kind = DICT_KIND_NAME[it.kind] ?? '항목';
+  const confirm = () => {
+    const w = why.trim();
+    if (!w) {
+      toast('반려 사유를 입력해야 합니다', 'danger');
+      inRef.current?.focus();
+      return;
+    }
+    p.onMark(it.key, w);
+    setWhy('');
+    setEditing(null);
+  };
+  const onKey = (e: KeyboardEvent) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      confirm();
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      setEditing(null);
+    }
+  };
+  const fields =
+    it.op === 'change' && it.before && it.after
+      ? Object.keys(it.after)
+          .filter((k) => show(it.before![k]) !== show(it.after![k]))
+          .map((k) => (
+            <div key={k}>
+              <span className="fk">{k}</span> <span className="diff-old">{show(it.before![k]) || '(빈 값)'}</span> → <b className="diff-new">{show(it.after![k])}</b>
+            </div>
+          ))
+      : [];
+  const spec = [it.abbr, show(it.after?.domain), show(it.after?.eng)].filter(Boolean).join(' · ');
+  const deps = marked && p.canMk ? depsOf(p.d, it.key, p.marks, p.keep) : [];
+  const no = i + 1;
+  return (
+    <div className={`it-row${rej || marked ? ' rej' : ''}`} role="listitem" data-i={i} data-key={it.key}>
+      <div className="it-l1">
+        <span className="no mono">{no}</span>
+        <span className={`badge ${OP_CLS[it.op]}`}>
+          {kind} {OP_NAME[it.op]}
+        </span>
+        <span className="it-nm">{it.name}</span>
+        {it.itemId && (
+          <Link className="mono faint caption" to={`/dictionary?sel=${encodeURIComponent(it.itemId)}`}>
+            {it.itemId}
+          </Link>
+        )}
+        {p.fails.has(it.key) && <span className="badge b-danger">검사 실패</span>}
+        {it.dep.length > 0 && <span className="caption muted">함께 신청한 단어 {it.dep.join(' · ')}에 의존</span>}
+        <span className="grow" />
+        {p.canMk && !rej && !marked && !editing && (
+          <button type="button" className="btn sm ghost" data-rej={it.key} aria-label={`${no}행 ${kind} ${it.name} 항목 반려`} onClick={() => setEditing(it.key)}>
+            <Icon name="x" size={12} /> 이 항목 반려
+          </button>
+        )}
+        {p.canMk && marked && (
+          <button type="button" className="btn sm ghost" data-unrej={it.key} aria-label={`${no}행 ${it.name} 반려 취소`} onClick={() => p.onUnmark(it.key)}>
+            반려 취소
+          </button>
+        )}
+      </div>
+      {(fields.length > 0 || spec) && <div className="it-l2">{fields.length ? fields : <div className="mono">{spec}</div>}</div>}
+      {rej ? (
+        <div className="it-l3 caption">
+          <span className="badge b-danger">반려</span> <span className="rej-why">{it.rejectWhy ?? ''}</span>
+        </div>
+      ) : marked ? (
+        <div className="it-l3 caption">
+          <span className="badge b-danger">반려 표시</span> <span className="rej-why">{p.marks[it.key]}</span>
+        </div>
+      ) : editing ? (
+        <div className="it-l3 rej-f">
+          <input className="input" id="rej-in" ref={inRef} maxLength={80} placeholder="반려 사유 (필수 · Enter 반려 · Esc 취소)" aria-label={`${no}행 ${it.name} 반려 사유`} value={why} onChange={(e) => setWhy(e.target.value)} onKeyDown={onKey} />
+          <button type="button" className="btn sm danger" data-rej-ok={it.key} onClick={confirm}>
+            반려
+          </button>
+          <button type="button" className="btn sm ghost" data-rej-no={it.key} onClick={() => setEditing(null)}>
+            취소
+          </button>
+        </div>
+      ) : null}
+      {deps.length > 0 && (
+        <div className="banner warning dep-ban" role="status">
+          <Icon name="warn" />
+          <div className="grow">
+            이 {kind}에 기대는 <b>{deps.length}건</b>({deps.map((x) => x.name).join(', ')}) — 함께 반려하지 않으면 승인 재검사에서 걸립니다
+          </div>
+          <button type="button" className="btn sm danger" data-dep-rej={it.key} onClick={() => p.onDepRej(it.key)}>
+            함께 반려 {deps.length}건
+          </button>
+          <button type="button" className="btn sm ghost" data-dep-keep={it.key} onClick={() => p.onDepKeep(it.key)}>
+            그대로 둠
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Items(p: ItemsProps) {
+  const { d } = p;
+  const [f, setF] = useState<IfKey>('all');
+  const [q, setQ] = useState('');
+  const [editing, setEditing] = useState<string | null>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  // 표시 · 취소 뒤 포커스(목업 repaint) — 반려 표시 → [반려 취소](의존이 있으면 [함께 반려]), 취소 → [이 항목 반려]
+  useEffect(() => {
+    if (!p.focusKey) return;
+    const [k, what] = p.focusKey.split('|');
+    listRef.current?.querySelector<HTMLElement>(`[${what}="${CSS.escape(k!)}"]`)?.focus();
+  }, [p.focusKey]);
+  if (!d.items.length)
+    return (
+      <div className="banner danger">
+        <Icon name="err" />
+        <div>이 문서에는 반영할 항목이 없습니다. 승인해도 사전이 바뀌지 않습니다. 반려 후 항목을 담아 다시 신청해야 합니다.</div>
+      </div>
+    );
+  const prior = d.items.filter((it) => it.status === 'rejected').length;
+  const cnt: Record<IfKey, number> = { all: d.items.length, add: 0, chg: 0, off: 0, fail: p.fails.size, rjm: 0 };
+  for (const it of d.items) {
+    cnt[opKey(it)] += 1;
+    if (it.status === 'rejected' || p.marks[it.key] != null) cnt.rjm += 1;
+  }
+  const qq = q.trim().toLowerCase();
+  const hit = (it: ApprovalItem) =>
+    (f === 'all' || (f === 'fail' ? p.fails.has(it.key) : f === 'rjm' ? it.status === 'rejected' || p.marks[it.key] != null : opKey(it) === f)) && (!qq || it.name.toLowerCase().includes(qq) || it.abbr.toLowerCase().includes(qq));
+  const rows = d.items.map((it, i) => [it, i] as const).filter(([it]) => hit(it));
+  const filtered = f !== 'all' || !!qq;
+  const fName = IFS.find((x) => x[0] === f)![1];
+  const clear = () => {
+    setF('all');
+    setQ('');
+  };
+  return (
+    <>
+      {p.resume && (
+        <div className="banner warning u-mb-8" role="status">
+          <Icon name="warn" />
+          <div className="grow">
+            이 문서에 저장되지 않은 <b>반려 표시 {Object.keys(p.resume.m).length}건</b>이 남아 있습니다 (
+            {Object.keys(p.resume.m)
+              .map((k) => d.items.find((x) => x.key === k)?.name ?? '')
+              .join(', ')}
+            ).
+          </div>
+          <button type="button" className="btn sm" id="mk-resume" onClick={p.onResume}>
+            이어서
+          </button>
+          <button type="button" className="btn sm ghost" id="mk-clear" onClick={p.onClear}>
+            지우기
+          </button>
+        </div>
+      )}
+      {p.canMk ? (
+        <div className="caption muted u-mb-8">
+          일부 항목만 문제가 있으면 항목마다 <b>[이 항목 반려]</b>로 빼고 나머지를 승인할 수 있습니다. 반려한 항목은 반영하지 않고 신청자 바구니로 돌려보냅니다.
+        </div>
+      ) : prior ? (
+        <div className="caption muted u-mb-8">항목 {prior}건은 결재 중 반려돼 반영하지 않습니다(신청자 바구니로 돌아감).</div>
+      ) : null}
+      <div className="itf">
+        <div className="search">
+          <Icon name="search" size={14} />
+          <input
+            className="input"
+            id="itf-q"
+            placeholder="항목 이름 · 약어 찾기"
+            aria-label="항목 이름, 약어로 찾기"
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape' && q) {
+                e.stopPropagation();
+                setQ('');
+              }
+            }}
+          />
+        </div>
+        <span className="flex u-gap-8" role="group" aria-label="항목 거르기">
+          {IFS.map(([k, l]) => (
+            <button key={k} type="button" className={`chip${f === k ? ' on' : ''}`} data-itf={k} aria-pressed={f === k} onClick={() => setF(k)}>
+              {l} <span className="n">{cnt[k]}</span>
+            </button>
+          ))}
+        </span>
+      </div>
+      <div className="listhead u-p-0 u-mb-8" id="itf-m">
+        <b className="u-fg">{filtered ? `${d.items.length}건 중 ${rows.length}건` : `항목 ${d.items.length}건`}</b> · 신청 순
+        {filtered && (
+          <span className="fchips">
+            {qq && (
+              <button type="button" className="fchip" aria-label="검색어 지우기" onClick={() => setQ('')}>
+                검색: {q.trim()}
+                <Icon name="x" size={12} />
+              </button>
+            )}
+            {f !== 'all' && (
+              <button type="button" className="fchip" aria-label={`${fName} 필터 지우기`} onClick={() => setF('all')}>
+                {fName}
+                <Icon name="x" size={12} />
+              </button>
+            )}
+          </span>
+        )}
+      </div>
+      <div className="itl" role="list" aria-label="신청 항목" ref={listRef}>
+        {rows.map(([it, i]) => (
+          <ItemCard key={it.key} it={it} i={i} p={p} editing={editing === it.key} setEditing={setEditing} />
+        ))}
+        {!rows.length && (
+          <div className="caption muted u-mt-8 u-tc" id="itf-empty">
+            <span className="et">필터에 맞는 항목이 없습니다</span>
+            <button type="button" className="btn sm ghost" id="itf-clr" onClick={clear}>
+              모두 지우기
+            </button>
+          </div>
+        )}
+      </div>
+    </>
+  );
+}
+
+/* ---------- 검사 결과(D-036 포트) ---------- */
+function Checks({ d, marks }: { d: ApprovalDetail; marks: Marks }) {
+  if (d.step === 'done') {
+    const applied = d.items.filter((it) => it.status === 'applied').length;
+    return (
+      <div className="banner">
+        <Icon name="check" />
+        <div>
+          최종 승인 때 검사를 통과해 반영했습니다. 반영 {applied}건. 반영 뒤 바뀐 내용은 <Link to="/dict-history">표준 사전 변경 내역</Link>에서 확인하세요.
+        </div>
+      </div>
+    );
+  }
+  const live = d.items.filter((it) => it.status !== 'rejected' && marks[it.key] == null);
+  if (!live.length) return <div className="caption muted">검사할 항목이 없습니다.</div>;
+  const rejected = new Set(d.items.filter((it) => !live.includes(it)).map((it) => it.key));
+  const R = dictCheck(d, rejected);
+  const n = R ? R.filter((r) => r.problems.length).length : 0;
+  return (
+    <>
+      <table className="tbl">
+        <thead>
+          <tr>
+            <th>항목</th>
+            <th>구분</th>
+            <th>현재 사전 기준</th>
+          </tr>
+        </thead>
+        <tbody>
+          {d.items.map((it, i) => {
+            const r = R?.[i];
+            return (
+              <tr key={it.key}>
+                <td>{it.name}</td>
+                <td>{OP_NAME[it.op]}</td>
+                <td>
+                  {rejected.has(it.key) ? (
+                    <span className="caption muted">검사 제외 · 반려</span>
+                  ) : !r ? (
+                    <span className="caption muted">검사 제외 · 검사 규칙 준비 중</span>
+                  ) : r.problems.length ? (
+                    <span className="u-danger">
+                      실패 {r.problems.length}건 · {r.problems.join(' · ')}
+                    </span>
+                  ) : (
+                    '통과'
+                  )}
+                  {r && r.warns.length > 0 && (
+                    <span className="u-warning">
+                      {' '}
+                      경고 {r.warns.length} · {r.warns.join(' · ')}
+                    </span>
+                  )}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+      <div className="caption muted u-mt-8">{n ? `${n}건 실패. DA 승인과 최종 승인 모두 이 검사를 다시 하며, 실패가 있으면 승인하지 않고 이력에 남깁니다. 반려해 보완을 요청하세요.` : '승인할 때마다(DA·최종) 현재 사전 기준으로 다시 검사합니다.'}</div>
+    </>
+  );
+}
+
+/* ---------- 처리 이력 ---------- */
+function History({ d }: { d: ApprovalDetail }) {
+  const rows = d.history.some((h) => h.act === 'submit') ? d.history : [{ act: 'submit' as const, at: d.createdAt, who: d.req, whoName: d.reqName, why: d.why, step: 'da' as const, self: false, label: '신청', items: [], forId: null }, ...d.history];
+  return (
+    <table className="tbl">
+      <tbody>
+        {rows.map((h, i) => (
+          <tr key={i}>
+            <td className="mono u-nowrap">{fmtAt(h.at)}</td>
+            <td>{h.whoName || h.who}</td>
+            <td>
+              {h.act === 'submit' ? '신청' : h.label || apprActLabel(h.step, h.act)}
+              {h.self && <span className="muted"> (자기 승인)</span>}
+            </td>
+            <td className="caption">{h.why}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+/* ---------- 패널 ---------- */
+export type PanelAct = { kind: 'approve' | 'self' | 'reject' | 'withdraw'; prefill?: string };
+export interface DocPanelProps {
+  id: string;
+  doc: ApprovalDetail | null | undefined;
+  loading: boolean;
+  failText: string | null;
+  onRetry: () => void;
+  me: Me;
+  today: string;
+  hq: boolean;
+  marks: Marks;
+  keep: Keeps;
+  resume: Stored | null;
+  setMarks: (m: Marks, keep: Keeps, focus?: string) => void;
+  onResume: () => void;
+  onClearStored: () => void;
+  focusKey: string | null;
+  onClose: () => void;
+  onFind: (id: string) => Promise<boolean>;
+  onBox: (b: Box) => void;
+  onAct: (a: PanelAct) => void;
+  headRef: React.RefObject<HTMLHeadingElement | null>;
+}
+type TabKey = 'items' | 'check' | 'hist';
+
+export function DocPanel(p: DocPanelProps) {
+  const [tab, setTab] = useState<TabKey>('items');
+  const toast = useToast();
+  useEffect(() => setTab('items'), [p.id]);
+  const d = p.doc;
+  if (d === null) return <DeadEnd id={p.id} hq={p.hq} onClose={p.onClose} onFind={p.onFind} onBox={p.onBox} />;
+  if (!d) {
+    return (
+      <div className="rp-body" aria-busy={p.loading || undefined}>
+        {p.failText && (
+          <div className="caption u-danger">
+            {p.failText}{' '}
+            <button type="button" className="btn sm ghost" onClick={p.onRetry}>
+              다시 시도
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  }
+  const canMk = d.type === 'dict' && d.actions.rejectItems && d.items.length > 0;
+  const m = canMk ? p.marks : {};
+  const fv = footView(d, p.me, p.today, m, p.keep);
+  const tag = stepTag(d);
+  const R = d.type === 'dict' && isLive(d.step) ? dictCheck(d, new Set(Object.keys(m))) : null;
+  const fails = new Set(R ? d.items.filter((_, i) => R[i]?.problems.length).map((it) => it.key) : []);
+  const guard = (run: () => void) => () => {
+    // 권한이 바뀐 뒤 들어온 조작(다른 탭 등) — 화면은 서버 actions로 다시 그려지지만 남은 버튼은 막는다(BH-approvals-071)
+    if (!canMk) return toast('지금 역할로는 이 문서의 항목을 반려할 수 없습니다', 'danger');
+    run();
+  };
+  const mark = (key: string, why: string) => p.setMarks({ ...p.marks, [key]: why }, p.keep, `${key}|${depsOf(d, key, { ...p.marks, [key]: why }, p.keep).length ? 'data-dep-rej' : 'data-unrej'}`);
+  const unmark = (key: string) => {
+    const nm = { ...p.marks };
+    delete nm[key];
+    const nk = Object.fromEntries(Object.entries(p.keep).filter(([k]) => !k.startsWith(`${key}>`))) as Keeps;
+    p.setMarks(nm, nk, `${key}|data-rej`);
+  };
+  const depRej = (key: string) => {
+    const base = d.items.find((x) => x.key === key)!;
+    const L = depsOf(d, key, p.marks, p.keep);
+    const nm = { ...p.marks };
+    for (const x of L) nm[x.key] = `‘${base.name}’ 반려에 따름 — ${p.marks[key] ?? ''}`;
+    p.setMarks(nm, p.keep, `${key}|data-unrej`);
+    toast(`‘${base.name}’에 기대는 ${L.length}건(${L.map((x) => x.name).join(', ')})을 함께 반려 표시했습니다`, 'info');
+  };
+  const depKeep = (key: string) => {
+    const nk: Record<string, true> = { ...p.keep };
+    for (const x of depsOf(d, key, p.marks, p.keep)) nk[`${key}>${x.key}`] = true;
+    p.setMarks(p.marks, nk, `${key}|data-unrej`);
+  };
+  const age = docAge(d, p.today);
+  const rj = rejTotal(d, m);
+  const tabs: Array<[TabKey, ReactNode]> = [
+    [
+      'items',
+      <>
+        항목 <span className="n">{d.items.length}</span>
+      </>,
+    ],
+    ['check', '검사 결과'],
+    [
+      'hist',
+      <>
+        처리 이력 <span className="n">{d.history.length + (d.history.some((h) => h.act === 'submit') ? 0 : 1)}</span>
+      </>,
+    ],
+  ];
+  const r = fv.right;
+  return (
+    <>
+      <div className="rp-head">
+        <div className="t">
+          <span className="mono">{d.id}</span>
+          <span className="muted">{TYPE_NAME[d.type]}</span>
+          <span className={`badge ${tag.cls}`}>{tag.label}</span>
+          <button type="button" className="iconbtn close u-w-28 u-h-28 u-r-md" id="pn-x" aria-label="닫기" onClick={p.onClose}>
+            <Icon name="x" />
+          </button>
+        </div>
+        <h2 className="u-mt-8" ref={p.headRef} tabIndex={-1}>
+          {d.title}
+        </h2>
+        {isLive(d.step) && (
+          <div className="sumline">
+            <span className={`badge ${d.myTurn ? 'b-info' : ''}`}>{d.myTurn ? '내 차례' : `${STEP_NAME[d.step]} 대기`}</span>
+            <span className="sep" aria-hidden="true" />
+            <span>
+              확인할 항목 <b>{d.items.length}</b>건{rj ? <span className="muted"> · 반려 {rj}</span> : null}
+            </span>
+            {R && (
+              <>
+                <span className="sep" aria-hidden="true" />
+                {fails.size ? (
+                  <button type="button" className="sumlink err" onClick={() => setTab('check')}>
+                    검사 실패 {fails.size}건
+                  </button>
+                ) : (
+                  <span>검사 통과</span>
+                )}
+              </>
+            )}
+            <span className="sep" aria-hidden="true" />
+            <span>
+              {age}일째{docLate(d, p.today) && <b className="u-danger"> · 기한 넘김</b>}
+            </span>
+          </div>
+        )}
+        <div className="caption muted">
+          신청 {d.reqName || d.req} · {fmtDate(d.createdAt)}
+          {d.cc.length > 0 && ` · 참조 ${d.cc.join(', ')}`}
+        </div>
+      </div>
+      <div className="rp-body">
+        <Line d={d} />
+        <div className="section-t">신청 사유</div>
+        <div>{d.why}</div>
+        <div className="tabs u-mt-12" role="tablist" aria-label="문서 내용">
+          {tabs.map(([k, l]) => (
+            <button key={k} type="button" role="tab" id={`dt-${k}`} aria-selected={tab === k} aria-controls={`dp-${k}`} className={tab === k ? 'on' : ''} data-tab={k} onClick={() => setTab(k)}>
+              {l}
+            </button>
+          ))}
+        </div>
+        <div className="pane on" role="tabpanel" id={`dp-${tab}`} aria-labelledby={`dt-${tab}`}>
+          {tab === 'items' && (
+            <Items
+              d={d}
+              canMk={canMk}
+              marks={m}
+              keep={p.keep}
+              fails={fails}
+              resume={canMk ? p.resume : null}
+              onMark={(k, w) => guard(() => mark(k, w))()}
+              onUnmark={(k) => guard(() => unmark(k))()}
+              onDepRej={(k) => guard(() => depRej(k))()}
+              onDepKeep={(k) => guard(() => depKeep(k))()}
+              onResume={p.onResume}
+              onClear={p.onClearStored}
+              focusKey={p.focusKey}
+            />
+          )}
+          {tab === 'check' && <Checks d={d} marks={m} />}
+          {tab === 'hist' && <History d={d} />}
+        </div>
+      </div>
+      <div className="rp-foot">
+        {fv.left?.kind === 'withdraw' ? (
+          <div className="foot-zone">
+            <span className="zl">신청자로서</span>
+            <button type="button" className="btn sm" id="btn-wd" onClick={() => p.onAct({ kind: 'withdraw' })}>
+              회수
+            </button>
+          </div>
+        ) : fv.left?.kind === 'redo' ? (
+          <div className="foot-zone">
+            <span className="zl">신청자로서</span>
+            <Link className="btn sm primary" to={fv.left.href}>
+              보완해서 다시 신청
+            </Link>
+            <span className="caption muted">새 신청번호로 만들어집니다</span>
+          </div>
+        ) : fv.kbd ? (
+          <span className="caption muted kbdh">
+            <kbd>J</kbd>
+            <kbd>K</kbd> 이동 <kbd>A</kbd> 승인 <kbd>R</kbd> 반려
+          </span>
+        ) : null}
+        <span className="grow" />
+        {r.kind === 'decide' ? (
+          <div className="foot-zone">
+            <span className="zl">{r.zone}</span>
+            {r.depN > 0 && (
+              <span className="caption u-warning" id="dep-warn">
+                <Icon name="warn" size={12} /> 의존 미처리 {r.depN}
+              </span>
+            )}
+            {r.reject && (
+              <button type="button" className="btn danger" data-open="mo-reject" onClick={() => p.onAct({ kind: 'reject' })}>
+                {r.reject}
+              </button>
+            )}
+            {r.approve && (
+              <button type="button" className="btn primary" id="btn-apr" onClick={() => p.onAct({ kind: r.self ? 'self' : 'approve' })}>
+                {r.approve}
+              </button>
+            )}
+          </div>
+        ) : r.kind === 'rejall' ? (
+          <div className="foot-zone">
+            <span className="caption muted">{r.text}</span>
+            <button type="button" className="btn danger" data-open="mo-reject" id="btn-rejall" onClick={() => p.onAct({ kind: 'reject', prefill: r.prefill })}>
+              {r.button}
+            </button>
+          </div>
+        ) : (
+          <span className="caption muted" id="foot-note">
+            {r.text}
+          </span>
+        )}
+      </div>
+    </>
+  );
+}
+
+/** 승인 · 자기 승인 창 문구에 쓸 단계 글(목업 751줄 — ‘ID · DA (항목 n건 반려 · N건 승인)’) */
+export function selfStepText(d: ApprovalDetail, marks: Marks): string {
+  const nm = newMarks(d, marks);
+  const okN = d.items.length - rejTotal(d, marks);
+  const role = isLive(d.step) ? STEP_ROLE[d.step] : STEP_NAME[d.step];
+  return `${d.id} · ${role}${nm ? ` (항목 ${nm}건 반려 · ${okN}건 승인)` : ''}`;
+}
+export { allRejected };
