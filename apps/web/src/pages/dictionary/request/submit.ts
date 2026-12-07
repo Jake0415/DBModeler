@@ -3,6 +3,7 @@
  * 규칙 검사(같은 이름 · 금칙어 · 약어 겹침 · 분해 …)는 화면이 다시 만들지 않는다 — 서버 400 · 409 detail을 항목별로 보여 준다(D-036 · check.ts 포트).
  */
 import { APPR_REASON_MAX, APPR_REASON_MIN, DICT_KIND_NAME, type ApiError, type DictItemOp, type DictKind } from '@neodb/domain';
+import type { ApprovalCreate, DictRequestItem } from '@neodb/api-client';
 import { failureText } from '../../../session/failure';
 import { orderRows, type BasketRow } from './basket';
 
@@ -44,20 +45,6 @@ export const FIELD_KEY: Readonly<Record<string, string>> = {
 /** 신규 폼 값 칸 → after 칸 */
 const VAL_KEY: Readonly<Record<string, string>> = { desc: 'description', syn: 'synonyms', forbid: 'forbidden', allow: 'allowed', sec: 'security' };
 
-/** 계약 DictRequestItem 꼴 — 생성물(approvals 조각)이 붙으면 그 타입으로 받는다 */
-export interface RequestItemOut {
-  key: string;
-  kind: DictKind;
-  op: DictItemOp;
-  itemId?: string;
-  itemVer?: number;
-  name: string;
-  abbr?: string;
-  dom?: string;
-  parts?: string[];
-  dupReason?: string;
-  after?: Record<string, string>;
-}
 
 function afterOf(r: BasketRow): Record<string, string> | undefined {
   const o: Record<string, string> = {};
@@ -70,15 +57,14 @@ function afterOf(r: BasketRow): Record<string, string> | undefined {
 }
 
 /** 신청 본문(계약 ApprovalCreate) — 의존 순서, 변경은 바뀐 칸만, 약어 중복 사유는 새 단어에 */
-export function requestBody(rows: readonly BasketRow[], why: string, dupWhy: string, basket: string) {
+export function requestBody(rows: readonly BasketRow[], why: string, dupWhy: string, basket: string): ApprovalCreate {
   const dup = dupWhy.trim();
-  const items = orderRows(rows).map((r): RequestItemOut => {
-    const o: RequestItemOut = { key: r.key, kind: r.kind, op: r.op };
+  const items = orderRows(rows).map((r): DictRequestItem => {
+    const o: DictRequestItem = { key: r.key, kind: r.kind, op: r.op, name: r.name };
     if (r.op !== 'add') {
       if (r.id !== undefined) o.itemId = r.id;
       if (r.ver !== undefined) o.itemVer = r.ver;
     }
-    o.name = r.name;
     if (r.op === 'add') {
       if (r.abbr !== undefined) o.abbr = r.abbr;
       if (r.dom) o.dom = r.dom;
@@ -89,7 +75,7 @@ export function requestBody(rows: readonly BasketRow[], why: string, dupWhy: str
     if (a) o.after = a;
     return o;
   });
-  return { type: 'dict' as const, basket, title: requestTitle(rows), why: why.trim(), items };
+  return { type: 'dict', basket, title: requestTitle(rows), why: why.trim(), items };
 }
 
 /** 실패 해석 — text = 토스트 · 경고, marks = 항목 키별 표시, field = 칸(why …), retry = 같은 키로 다시 시도, auth = 401(로그인으로) */

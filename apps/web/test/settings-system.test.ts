@@ -188,12 +188,13 @@ describe('시스템 등록 창', () => {
     const { f } = await openReg();
     f.queue.createSystem = ['network', 'network'];
     fill({ 'sr-name': '산출물관리', 'sr-code': 'DLV', 'sr-schema': 'DLV' });
+    fireEvent.click($('#sr-ok'));
     const send = async (n: number) => {
-      fireEvent.click($('#sr-ok'));
       const reg = screen.queryByRole('button', { name: '등록' });
       if (reg) fireEvent.click(reg);
       await waitFor(() => expect(sentOf(f, 'POST', '/api/v1/systems').length).toBe(n));
       await waitFor(() => expect(document.querySelector('.toast')).not.toBeNull());
+      await new Promise((r) => setTimeout(r, 30));
     };
     await send(1);
     await send(2);

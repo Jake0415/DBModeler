@@ -11,10 +11,10 @@ import { useApi } from '../../../context';
 import { Icon } from '../../../shell/icons';
 import { useToast } from '../../../shell/Toast';
 import { FormDialog } from '../../system/FormDialog';
+import { useIdempotency } from '../../../lib/idempotency';
 import { DBMS_OPTIONS, T, dbmsLabel, infoErrors, infoPatch, normalizeCode, regDoneText, regErrors, sysFailure, type RegField, type RegForm, type SysFailure } from './sysRules';
 
 type Errs = ReadonlyArray<readonly [string, string]>;
-const newKey = () => (typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `k${Date.now()}${Math.random()}`);
 
 /** 오류 요약(‘저장하지 않았습니다 — 오류 n건’ + 문구 줄) */
 function Summary({ id, list }: { id: string; list: Errs }) {
@@ -46,7 +46,7 @@ export function SystemRegDialog({ systems, onClose, onDone, onSession }: { syste
   const [f, setF] = useState<RegForm>({ name: '', code: '', description: '', dbms: 'Oracle', dbmsVersion: '', schema: '', ok: false });
   const [errs, setErrs] = useState<Errs>([]);
   const [busy, setBusy] = useState(false);
-  const key = useRef(newKey());
+  const idem = useIdempotency();
   const set = (k: keyof RegForm, v: string | boolean) => setF((x) => ({ ...x, [k]: v }));
   const show = (list: Errs) => {
     setErrs(list);
@@ -59,14 +59,13 @@ export function SystemRegDialog({ systems, onClose, onDone, onSession }: { syste
     if (list.length) return show(list);
     setBusy(true);
     const body = { code: f.code.trim(), name: f.name.trim(), description: f.description.trim(), dbms: f.dbms as System['dbms'], dbmsVersion: f.dbmsVersion.trim(), schema: f.schema.trim() };
-    const r = await api.call('catalogCreateSystem', { body, headers: { 'Idempotency-Key': key.current } });
-    setBusy(false);
+    const r = await api.call('catalogCreateSystem', { body, headers: { 'Idempotency-Key': idem.key(JSON.stringify(body)) } });
+    setBusy(false); idem.settle(r);
     if (r.ok) {
       onDone(r.data);
       toast(regDoneText(r.data.name), 'success');
       return;
     }
-    key.current = newKey();
     const x: SysFailure = sysFailure(r, 'reg');
     if (x.kind === 'session') return onSession(r);
     if (x.kind === 'field') show([[x.field, x.text]]);
