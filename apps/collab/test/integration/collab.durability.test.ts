@@ -207,6 +207,11 @@ describe('체크포인트 · 적재', () => {
     await waitFor(() => c.acked >= 3, 5000, '저장 2');
     const rows = await q<{ item_key: string; seq: string; user_id: string }>(`select item_key, seq, user_id from model.item_changes where area_id = $1 order by seq, item_key`, [area]);
     expect(rows).toEqual([{ item_key: 'e-x', seq: '1', user_id: 'mod' }, { item_key: 'a-x1', seq: '2', user_id: 'mod' }]);
+    // 수정 1(TP2403-06): 새 엔터티와 속성을 한 트랜잭션에서 → 같은 seq에 엔터티 행과 속성 행
+    addEntity(c.doc, { id: 'e-y', name: '함께', attrs: [{ id: 'a-y1', name: '하나' }, { id: 'a-y2', name: '둘' }] });
+    await waitFor(() => c.acked >= 4, 5000, '저장 3');
+    const r3 = await q<{ item_key: string }>(`select item_key from model.item_changes where area_id = $1 and seq = 3 order by item_key`, [area]);
+    expect(r3.map((r) => r.item_key)).toEqual(['a-y1', 'a-y2', 'e-y']);
   });
 
   it('[RP-R02] 묶음 확인(F-379 보완) — 묶음 행의 (영역, 버전)이 문서와 같을 때만 참', async () => {
@@ -216,6 +221,59 @@ describe('체크포인트 · 적재', () => {
     expect(await app.store.batchMatches(id, w.areas.hr2, 1)).toBe(false);
     expect(await app.store.batchMatches(id, w.areas.hr, 2)).toBe(false);
     expect(await app.store.batchMatches('99999999-2222-4333-8444-555555555555', w.areas.hr, 1)).toBe(false);
+  });
+});
+
+describe('수정 1 — 저장 멈춤 · 실패 뒤 재시도(TP2403-07)', () => {
+  it('[RP-R02][ARCH-13.1] 저장이 오류 없이 멈추면(표 잠금) 기한 뒤 save-failed · 조회 전용, 풀리면 결과를 확인해 seq 연속 · 커밋 뒤 ACK · 다시 쓰기', async () => {
+    const s = await startCollab(w.cfg({ COLLAB_SAVE_FAIL_MS: '800', COLLAB_SAVE_OP_TIMEOUT_MS: '200', COLLAB_RETRY_BASE_MS: '50', COLLAB_RETRY_MAX_MS: '200' }), () => undefined);
+    extra.push(s);
+    const area = await w.newArea('HR', '저장멈춤');
+    const c = await client(s, 'mod', docName(area, 1));
+    addEntity(c.doc, { id: 'e-0', name: '처음' });
+    await waitFor(() => c.acked >= 2, 5000, '처음 저장');
+    const lock = await w.pg.owner.pool.connect();
+    await lock.query('begin');
+    await lock.query('lock table model.ydoc_updates in access exclusive mode');
+    try {
+      addEntity(c.doc, { id: 'e-1', name: '멈춘 동안' });
+      await waitFor(() => c.of('save-failed').length > 0, 5000, 'save-failed');
+      expect(c.readOnly).toBe(true);
+      expect(c.acked).toBe(2); // 커밋 전에는 ACK 없음
+      addEntity(c.doc, { id: 'e-2', name: '잠긴 동안' });
+      await waitFor(() => c.of('reject').some((r) => r.reason === 'read-only'), 5000, '조회 전용 거부');
+    } finally {
+      await lock.query('commit');
+      lock.release();
+    }
+    await waitFor(() => c.acked >= 3 && c.readOnly === false, 8000, '복구 · ACK');
+    expect(c.lastAckSeq).toBe(2);
+    addEntity(c.doc, { id: 'e-3', name: '복구 뒤' });
+    await waitFor(() => c.acked >= 4, 5000, '복구 뒤 저장');
+    const seqs = (await q<{ seq: string }>(`select seq from model.ydoc_updates where area_id = $1 order by seq`, [area])).map((r) => Number(r.seq));
+    expect(seqs).toEqual([1, 2, 3]);
+    expect(c.lastAckSeq).toBe(3);
+  });
+
+  it('[RP-R02][ARCH-13.1] 저장이 오류로 실패하면(권한 회수) ACK 없이 다시 시도하고, 고쳐지면 순번 빈틈 없이 저장 · 그 뒤 ACK', async () => {
+    const s = await startCollab(w.cfg({ COLLAB_SAVE_FAIL_MS: '60000', COLLAB_RETRY_BASE_MS: '50', COLLAB_RETRY_MAX_MS: '200' }), () => undefined);
+    extra.push(s);
+    const area = await w.newArea('HR', '저장실패');
+    const c = await client(s, 'mod', docName(area, 1));
+    addEntity(c.doc, { id: 'e-0', name: '처음' });
+    await waitFor(() => c.acked >= 2, 5000, '처음 저장');
+    await q('revoke insert on model.ydoc_updates from neodb_app');
+    try {
+      for (let k = 1; k <= 3; k++) addEntity(c.doc, { id: `e-${k}`, name: `실패 중 ${k}` });
+      await new Promise((r) => setTimeout(r, 500));
+      expect(c.acked).toBe(2);
+    } finally {
+      await q('grant insert on model.ydoc_updates to neodb_app');
+    }
+    await waitFor(() => c.acked >= 5, 8000, '다시 시도 뒤 ACK');
+    const seqs = (await q<{ seq: string }>(`select seq from model.ydoc_updates where area_id = $1 order by seq`, [area])).map((r) => Number(r.seq));
+    expect(seqs).toEqual([1, 2, 3, 4]);
+    expect(c.lastAckSeq).toBe(4);
   });
 });
 

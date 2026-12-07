@@ -137,7 +137,7 @@ describe('쓰기 판정(권한 영향 ③) · 검증 거부', () => {
     b.destroy();
     addEntity(a2.doc, { id: 'e-dup', name: '고객' }); // 이름 중복
     addRelation(a2.doc, { id: 'r-nofk', from: 'e-1', to: 'e-dup', kind: 'nonid' }); // 미완성 FK(짝 없음)
-    await waitFor(() => a2.acked >= 2, 5000, '중복 · 미완성 FK 저장');
+    await waitFor(() => a2.acked >= 3, 5000, '중복 · 미완성 FK 저장'); // 첫 동기화 ACK 1 + 쓰기 2
     expect(await rows(area)).toBe(before + 2);
     expect(a.acked).toBe(acked);
     const c = (await connect('mod3', name)).client;
@@ -178,6 +178,112 @@ describe('쓰기 판정(권한 영향 ③) · 검증 거부', () => {
     const items = await w.sql<{ item_key: string }>(`select item_key from model.item_changes where area_id = $1 and user_id is null`, [area]);
     expect(items.map((i) => i.item_key)).toEqual(['r-ab']);
     expect(toSnapshot(b.doc).relations.map((r) => r.id)).toEqual([]); // 살아 있는 관계 없음
+    // 수정 1(TP2403-04): 사용자 갱신과 그 보정은 한 커밋(같은 xmin) · 연속 seq, 지운 쪽 ACK는 둘 다 커밋된 뒤의 순번
+    const last2 = await w.sql<{ seq: string; user_id: string | null; tx: string }>(
+      `select seq, user_id, xmin::text as tx from model.ydoc_updates where area_id = $1 order by seq desc limit 2`, [area]);
+    expect(last2.map((r) => r.user_id)).toEqual([null, 'mod']);
+    expect(Number(last2[0]!.seq)).toBe(Number(last2[1]!.seq) + 1);
+    expect(last2[0]!.tx).toBe(last2[1]!.tx);
+    await waitFor(() => a3.of('ack').length >= 2, 5000, '지운 쪽 ACK');
+    expect(a3.of('ack').at(-1)!.seq).toBe(Number(last2[0]!.seq));
+  });
+
+  it('[RP-R02][ARCH-13.1] 수정 1(TP2403-03) — 부모 속성 제자리 지움이 관계를 모른 채 오면 서버가 그 관계를 속성의 grp로 보정', async () => {
+    const area = await w.newArea('HR', '속성보정');
+    const name = docName(area, 1);
+    const a = (await connect('mod', name)).client;
+    addEntity(a.doc, { id: 'e-p', name: '부모', attrs: [{ id: 'a-pk', name: '키', pk: true }] });
+    addEntity(a.doc, { id: 'e-c', name: '자식', attrs: [{ id: 'a-fk', name: '키' }] });
+    await waitFor(() => a.acked >= 3, 5000, '준비');
+    const offline = new Y.Doc();
+    Y.applyUpdate(offline, Y.encodeStateAsUpdate(a.doc));
+    const sv = Y.encodeStateVector(offline);
+    ((entitiesMap(offline).get('e-p') as Y.Map<unknown>).get('attrs') as Y.Map<Y.Map<unknown>>).get('a-pk')!.set('del', { at: 't', by: 'mod', grp: 'g-attr' });
+    const tomb = Y.encodeStateAsUpdate(offline, sv);
+    addRelation(a.doc, { id: 'r-pc', from: 'e-p', to: 'e-c', kind: 'nonid', fk: [{ child: 'a-fk', parent: 'a-pk' }] });
+    await waitFor(() => a.acked >= 4, 5000, '관계 저장');
+    const b = (await connect('mod2', name)).client;
+    Y.applyUpdate(b.doc, tomb);
+    await waitFor(() => b.of('fixed').length > 0, 5000, '보정');
+    expect(b.of('fixed')[0]).toEqual({ t: 'fixed', ids: ['r-pc'], grp: 'g-attr' });
+    expect(b.of('reject')).toEqual([]);
+    expect(checkStructure(b.doc)).toEqual([]);
+  });
+});
+
+describe('수정 1 — 세션 무효화 · 회수 경합 · 문서 이름 정규화', () => {
+  it('[RP-R02][ARCH-13.1] TP2403-01 — API 로그아웃 뒤 다음 쓰기 거부 · 연결 닫힘 · 방송을 더 받지 않음', async () => {
+    const api = await startApi(w.appUrl);
+    try {
+      const area = await w.newArea('HR', '로그아웃');
+      const name = docName(area, 1);
+      const login = await api.login('mod2', PW);
+      const c = (await connect(null, name, { cookie: login.cookie! })).client;
+      const other = (await connect('mod', name)).client;
+      addEntity(c.doc, { id: 'e-before', name: '전' });
+      await waitFor(() => c.acked >= 2, 5000, '로그아웃 전 저장');
+      expect((await api.call('POST', '/api/v1/auth/logout', { cookie: login.cookie! })).status).toBe(200);
+      addEntity(c.doc, { id: 'e-after', name: '후' });
+      await waitFor(() => c.closeReasons.includes('session-revoked'), 5000, '로그아웃 닫힘');
+      expect(await rows(area, 'mod2')).toBe(1);
+      addEntity(other.doc, { id: 'e-other', name: '남의 편집' });
+      await waitFor(() => other.acked >= 2, 5000, '다른 연결 저장');
+      await new Promise((r) => setTimeout(r, 200));
+      expect(entitiesMap(c.doc).has('e-other')).toBe(false);
+      expect(entitiesMap(other.doc).has('e-after')).toBe(false);
+    } finally {
+      await api.app.close();
+    }
+  });
+
+  it('[RP-R02][ARCH-13.1] TP2403-01 — 토큰 교체(같은 쿠키로 다시 로그인) 뒤 옛 쿠키의 열린 연결도 닫힘', async () => {
+    const api = await startApi(w.appUrl);
+    try {
+      const login = await api.login('mod3', PW);
+      const c = (await connect(null, docName(w.areas.hr, 1), { cookie: login.cookie! })).client;
+      const again = await api.login('mod3', PW, login.cookie!);
+      expect(again.cookie).not.toBe(login.cookie);
+      addEntity(c.doc, { id: 'e-rot', name: '교체 뒤' });
+      await waitFor(() => c.closeReasons.includes('session-revoked'), 5000, '교체 닫힘');
+      expect(Number((await w.sql<{ n: string }>(`select count(*) as n from model.ydoc_updates where user_id = 'mod3' and area_id = $1`, [w.areas.hr]))[0]!.n)).toBe(0);
+    } finally {
+      await api.app.close();
+    }
+  });
+
+  it('[RP-R02][ARCH-13.1] TP2403-02 — 인증과 등록 사이(문서 적재 중)에 회수 NOTIFY가 오면 등록 직후 닫는다', async () => {
+    const area = await w.newArea('HR', '경합');
+    const tok = await w.newSession('bizin');
+    // 적재가 읽는 체크포인트 표를 잠가 인증 뒤 · 등록 전에서 멈춘다
+    const lock = await w.pg.owner.pool.connect();
+    await lock.query('begin');
+    await lock.query('lock table model.ydoc_checkpoints in access exclusive mode');
+    let released = false;
+    const release = async () => { if (!released) { released = true; await lock.query('commit'); lock.release(); } };
+    try {
+    const pending = TestClient.tryOpen({ url: app.url, name: docName(area, 1), cookie: tok, origin: origin() }, 15_000);
+    await new Promise((r) => setTimeout(r, 300)); // 인증은 끝나고 적재에서 기다리는 중
+    await w.sql(`update iam.users set sess_rev = sess_rev + 1 where id = 'bizin'`);
+    await w.sql(`select pg_notify('iam_sess_rev', $1)`, [JSON.stringify({ userId: 'bizin', rev: 0 })]);
+    await new Promise((r) => setTimeout(r, 300)); // 알림 처리(사용자 다시 읽기)가 끝나도록
+    await release();
+    const r = await pending.catch(() => null);
+    const cl = r?.client;
+    if (cl) open.push(cl);
+    await waitFor(() => !!cl && (cl.closeReasons.includes('session-revoked') || cl.authFailure === 'session-revoked'), 5000, '등록 직후 닫힘');
+    expect(app.ctls.get(docName(area, 1))?.connections().length ?? 0).toBe(0);
+    } finally {
+      await release();
+      w.tok.bizin = await w.newSession('bizin');
+    }
+  });
+
+  it('[RP-R02][ARCH-13.1] TP2403-05 — UUID 대문자 변형은 not-found(같은 영역 · 버전이 두 문서로 열리지 않음)', async () => {
+    const lower = docName(w.areas.hr, 1);
+    const upper = `model:${w.areas.hr.toUpperCase()}:1`;
+    expect((await connect('mod', upper)).denied).toBe('not-found');
+    expect(app.ctls.has(upper)).toBe(false);
+    expect((await connect('mod', lower)).denied).toBeNull();
   });
 });
 

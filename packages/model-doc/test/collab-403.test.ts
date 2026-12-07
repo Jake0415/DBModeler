@@ -65,6 +65,27 @@ describe('쓰기 검증 보강(§13.1 273줄)', () => {
   });
 });
 
+describe('수정 1 — 삭제 표시 속성을 가리키는 FK(TP2403-03)', () => {
+  const attrOf = (doc: Y.Doc, e: string, a: string) => (entitiesMap(doc).get(e)!.get('attrs') as Y.Map<Y.Map<unknown>>).get(a)!;
+  const tomb = { at: 't', by: 'u', grp: 'g-attr' };
+  it('[RP-R02][ARCH-13.1] 부모 속성이 제자리 지움이면 FK 짝은 dangling-fk', () => {
+    const { doc, cust, ord, custNo } = sample();
+    addRelation(doc, { id: 'r-1', from: cust, to: ord, kind: 'nonid', fk: [{ child: 'a-ord-cust', parent: custNo }] });
+    expect(checkStructure(doc)).toEqual([]);
+    const r = validateUpdate(doc, updateOf(doc, (p) => attrOf(p, cust, custNo).set('del', tomb)));
+    expect(r.issues.map((i) => [i.code, i.path])).toEqual([['dangling-fk', 'relations.r-1.fk.a-ord-cust']]);
+  });
+  it('[RP-R02][ARCH-13.1] 자식 속성이 제자리 지움이면 FK 짝은 dangling-fk · 그 FK를 새로 잇는 갱신도 거부', () => {
+    const { doc, cust, ord, custNo } = sample();
+    addRelation(doc, { id: 'r-1', from: cust, to: ord, kind: 'nonid', fk: [{ child: 'a-ord-cust', parent: custNo }] });
+    const r = validateUpdate(doc, updateOf(doc, (p) => attrOf(p, ord, 'a-ord-cust').set('del', tomb)));
+    expect(r.issues.map((i) => i.code)).toEqual(['dangling-fk']);
+    attrOf(doc, ord, 'a-ord-amt').set('del', tomb);
+    const link = validateUpdate(doc, updateOf(doc, (p) => (relationsMap(p).get('r-1')!.get('fk') as Y.Map<string>).set('a-ord-amt', custNo)));
+    expect(link.issues.map((i) => [i.code, i.path])).toEqual([['dangling-fk', 'relations.r-1.fk.a-ord-amt']]);
+  });
+});
+
 describe('F-280 — fromSnapshot은 지원 판을 보존하고 범위 밖은 거부한다', () => {
   it('[RP-R02] 지원 범위 = MIN_SCHEMA_VER ~ SCHEMA_VER 정수', () => {
     expect(MIN_SCHEMA_VER).toBe(1);
@@ -186,6 +207,8 @@ describe('항목 키 풀기(item_changes — §13.1 작업본 시점 표)', () =
     const pos = new Y.Map();
     expect(keysOf(doc, () => (doc.getMap('views').get('v-1') as Y.Map<unknown>).set('pos', pos))).toEqual(['v-1']);
     expect(keysOf(doc, () => pos.set(cust, { x: 1, y: 2 }))).toEqual(['v-1']);
+    // 수정 1(TP2403-06): 새 엔터티와 속성을 한 트랜잭션에서 만들면 하위 속성도 색인에 들어간다
+    expect(keysOf(doc, () => addEntity(doc, { id: 'e-new', name: '새', attrs: [{ id: 'a-n1', name: '하나' }, { id: 'a-n2', name: '둘' }] }))).toEqual(['a-n1', 'a-n2', 'e-new']);
     // meta는 항목이 아니다
     expect(keysOf(doc, () => metaMap(doc).set('ver', 2))).toEqual([]);
   });
@@ -196,7 +219,8 @@ describe('프로토콜 — 문서 이름(model:<areaId>:<ver>)', () => {
   it('[RP-R02] docName ↔ parseDocName 왕복', () => {
     expect(docName(area, 3)).toBe(`model:${area}:3`);
     expect(parseDocName(`model:${area}:3`)).toEqual({ areaId: area, ver: 3 });
-    expect(parseDocName(`model:${area.toUpperCase()}:1`)).toEqual({ areaId: area, ver: 1 });
+    // 수정 1(TP2403-05): 대문자 변형은 정규형이 아니다 — 같은 영역 · 버전이 두 Y.Doc으로 열리지 않게 거부(not-found)
+    expect(parseDocName(`model:${area.toUpperCase()}:1`)).toBeNull();
   });
   it('[RP-R02] 형식 밖은 null(서버는 not-found로 답한다)', () => {
     for (const bad of ['', 'model:', `model:${area}`, `model:${area}:0`, `model:${area}:01`, `model:${area}:1.5`, `model:not-a-uuid:1`, `doc:${area}:1`, `model:${area}:1:x`, `model:${area}:99999999999`]) {
