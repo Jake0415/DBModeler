@@ -290,5 +290,6 @@
 | F-283 | T-P2-101 보고 | 2026-12-07 | 높음 | infra/compose.prod.yml:61 · infra/docker/api.Dockerfile | 운영 initdb --locale=C에서 한글 trigram 없음(사전 검색 순차) · 운영 이미지에 seed-data 없음(db:seed 실패) | P2 T-P2-010 | 열림 |
 | F-284 | T-P2-101 보고 | 2026-12-07 | 낮음 | packages/rules/src/dict-search.ts · packages/db/src/dict-seed.ts | worktree 접합 때문에 둔 domain 상수 · chosung 사본 — main에서 import로 바꾸기 | P2 102 | 열림 |
 | F-285 | T-P2-101 · 401 보고 | 2026-12-07 | 낮음 | packages/api-client(src/cli) | api:check에 조각 모드(허용 목록 인자) 없음 — 조각 검사는 항상 C10 실패 | P2 계약 묶음 끝 | 열림 |
+| F-286 | T-P2-402 재리뷰 1 | 2026-12-07 | 중간 | packages/model-doc/src/validate.ts:151 | FK 손상 비교 키에 양 끝 엔터티 id 없음 — 같은 속성 id 쌍으로 관계를 다른 엔터티로 옮기면 손상 대상 변화를 구분 못 함 | P2 403 | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
