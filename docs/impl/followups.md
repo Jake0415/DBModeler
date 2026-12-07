@@ -409,5 +409,9 @@
 | F-402 | T-P2-204b 리뷰(TP2204b-02) | 2026-12-08 | 중간 | apps/web/src/pages/dictionary/request/values.ts:39 | 길이 · 소수가 PostgreSQL integer 범위를 넘어도(예: VARCHAR(2147483648)) 서버 정수 검사를 통과하고 반영 때 실패 — 바구니 담기 전 저장 가능 범위 검사(서버 pickAfter int도 상한) | [속도] P3(사전 일괄 · 도메인 묶음) | 열림 |
 | F-403 | T-P2-204b 리뷰(TP2204b-03) | 2026-12-08 | 중간 | e2e/behaviors/dict-request.spec.ts:40 | removeMarked가 시드 복원 · 잠금 해제 뒤 잠금 없이 DB에 쓰고 초기화 실패 때도 실행 — 정리를 시드 복원 훅에 맡기고 중복 삭제 제거 | [속도] G6 전(E2E 정리) | 열림 |
 | F-404 | T-P2-204b 리뷰(TP2204b-04) | 2026-12-08 | 중간 | e2e/behaviors/dict-request.spec.ts:78 | 미리 검사 경고가 500ms 뒤에 뜨면 확인 클릭을 놓쳐 POST 대기로 실패(불안정 위험) — POST 응답 또는 경고 확인 버튼 중 먼저 오는 쪽으로 분기 | [속도] G6 전(E2E 정리) | 열림 |
+| F-405 | T-P2-205b 리뷰(TP2205b-02) | 2026-12-08 | 중간 | e2e/fixtures/dict-changes-data.ts:9 | 표지 이름 접두가 결정된 E2E205B-와 다름(사전 이름 규칙이 하이픈을 막아 작업자가 바꿈 — 조정자 채택, 205b 지시서 결정 문구만 맞춤). NBSP 붙여 찾기 E2E는 이름 규칙상 만들 수 없음(F-400과 함께) | [속도] P3 | 열림 |
+| F-406 | T-P2-205b 리뷰(TP2205b-03) | 2026-12-08 | 중간 | apps/web/src/pages/dict-history/DictHistoryPage.tsx:59 | VALIDATION_FORMAT field=page이면 일반 쪽 형식 오류에도 10,000건 상한 안내 — 상한 응답에만 안내 + 회귀 시험 | [속도] P3 | 열림 |
+| F-407 | T-P2-205b 리뷰(TP2205b-04) | 2026-12-08 | 중간 | apps/web/src/pages/dictionary/request/RequestPanel.tsx:225 | 영문약어명 빈 채로 담기 뒤 설명만 고쳐도 약어명 필수 문구 · aria-invalid가 사라짐 — 그 칸을 고칠 때만 지움 | [속도] P3 | 열림 |
+| F-408 | T-P2-205b 리뷰(TP2205b-05) | 2026-12-08 | 중간 | apps/web/src/pages/dict-history/DictHistoryPage.tsx:144 | 여러 쪽 받은 뒤 신청 상세 갔다 돌아오면 스크롤 위치를 잃음(목록 표준 L-3) | [속도] P3 | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
