@@ -248,11 +248,13 @@ describe('수정 1 — 저장 멈춤 · 실패 뒤 재시도(TP2403-07)', () => 
     }
     await waitFor(() => c.acked >= 3 && c.readOnly === false, 8000, '복구 · ACK');
     expect(c.lastAckSeq).toBe(2);
-    addEntity(c.doc, { id: 'e-3', name: '복구 뒤' });
-    await waitFor(() => c.acked >= 4, 5000, '복구 뒤 저장');
+    // 거부된 편집(e-2)을 품은 문서는 그대로 쓸 수 없다(복구 사본으로 떼고 다시 받기 — 406) — 새 연결로 이어 쓴다
+    const c2 = await client(s, 'mod', docName(area, 1));
+    addEntity(c2.doc, { id: 'e-3', name: '복구 뒤' });
+    await waitFor(() => c2.acked >= 2, 5000, '복구 뒤 저장');
     const seqs = (await q<{ seq: string }>(`select seq from model.ydoc_updates where area_id = $1 order by seq`, [area])).map((r) => Number(r.seq));
     expect(seqs).toEqual([1, 2, 3]);
-    expect(c.lastAckSeq).toBe(3);
+    expect(c2.lastAckSeq).toBe(3);
   });
 
   it('[RP-R02][ARCH-13.1] 저장이 오류로 실패하면(권한 회수) ACK 없이 다시 시도하고, 고쳐지면 순번 빈틈 없이 저장 · 그 뒤 ACK', async () => {

@@ -40,7 +40,8 @@ export type Conn = Connection<Ctx>;
 /** 서버가 문서에 직접 쓰는 트랜잭션의 출처 — 보정(fix) · 적재(load) · 작업용 사본(trial · mirror) */
 export const ORIGIN = { load: 'collab:load', fix: 'collab:fix', trial: 'collab:trial', mirror: 'collab:mirror', server: 'collab:server' } as const;
 
-type UpdateEntry = { kind: 'update'; update: Uint8Array; conn: Conn | null; userId: string | null; batchId: string | null; keys: string[] };
+/** group = 같은 커밋에 함께 들어가야 하는 갱신 묶음(사용자 갱신 + 그 보정) — 저장 묶음을 나눌 때 가르지 않는다 */
+type UpdateEntry = { kind: 'update'; update: Uint8Array; conn: Conn | null; userId: string | null; batchId: string | null; keys: string[]; group?: number };
 type AckEntry = { kind: 'ack'; conn: Conn };
 type CheckpointEntry = { kind: 'checkpoint'; cpKind: ModelCheckpointKind; label: string | null; by: string | null; state: Uint8Array; done: (seq: number | Error) => void };
 type Entry = UpdateEntry | AckEntry | CheckpointEntry;
@@ -121,6 +122,11 @@ export class DocCtl implements VersionGate {
   private lastKeys: string[] = [];
   private readonly section = new WriteSection<Hold>(this.stats.serial);
   private readonly rates = new WeakMap<object, RateGate>();
+  /** 보정이 따르는 쓰기 — 사용자 갱신 · 보정 갱신을 모았다가 unstage에서 한 묶음(같은 커밋 · 연속 seq)으로 대기열에 넣는다 */
+  private staging: UpdateEntry[] | null = null;
+  private nextGroup = 1;
+  /** 진행 중인 저장 시도 — 끝날 때까지 같은 묶음으로 기다린다(멈춘 저장 위에 새 저장을 겹쳐 보내지 않음) */
+  private attempt: { first: number; n: number; rows: UpdateRow[]; p: Promise<Error | null>; at: number } | null = null;
 
   constructor(
     readonly name: string,
@@ -319,9 +325,10 @@ export class DocCtl implements VersionGate {
         if (!isLive(r)) continue;
         const ends: unknown[] = [r.get('from'), r.get('to')].map((x) => ents.get(String(x)));
         const deadEnd = ends.find((e) => !isLive(e));
-        const attrsOk = ends.every((e) => isLive(e));
-        if (attrsOk && !this.fkDangling(r)) continue; // 그사이 고쳐졌다
-        const grp = (deadEnd instanceof Y.Map ? (deadEnd.get('del') as DelMark | undefined)?.grp : undefined) ?? randomUUID();
+        const endsOk = ends.every((e) => isLive(e));
+        const fk = endsOk ? this.fkProblem(r) : { bad: false, grp: undefined };
+        if (endsOk && !fk.bad) continue; // 그사이 고쳐졌다
+        const grp = (deadEnd instanceof Y.Map ? (deadEnd.get('del') as DelMark | undefined)?.grp : undefined) ?? fk.grp ?? randomUUID();
         r.set('del', { at: new Date(this.now()).toISOString(), by: 'collab', grp } satisfies DelMark);
         byGrp.set(grp, [...(byGrp.get(grp) ?? []), id]);
       }
@@ -331,15 +338,25 @@ export class DocCtl implements VersionGate {
     return out;
   }
 
-  private fkDangling(r: Y.Map<unknown>): boolean {
+  /**
+   * FK 짝이 살아 있지 않은 속성을 가리키는가 — 검증(model-doc checkStructure)과 같은 기준(수정 1 TP2403-03: 맵에 없음 또는 제자리 지움).
+   * grp = 끊어진 끝 속성의 지움 grp(있으면 — 그 속성을 되살리면 관계도 함께 되살아나게)
+   */
+  private fkProblem(r: Y.Map<unknown>): { bad: boolean; grp: string | undefined } {
     const fk = r.get('fk');
-    if (!(fk instanceof Y.Map)) return false;
+    if (!(fk instanceof Y.Map)) return { bad: false, grp: undefined };
     const ents = entitiesMap(this.document);
     const attrsOf = (e: unknown) => (e instanceof Y.Map && e.get('attrs') instanceof Y.Map ? (e.get('attrs') as Y.Map<unknown>) : null);
     const child = attrsOf(ents.get(String(r.get('to')))), parent = attrsOf(ents.get(String(r.get('from'))));
     let bad = false;
-    (fk as Y.Map<unknown>).forEach((p, c) => { if (!child?.has(c) || !parent?.has(String(p))) bad = true; });
-    return bad;
+    let grp: string | undefined;
+    const check = (a: unknown): void => {
+      if (isLive(a)) return;
+      bad = true;
+      grp ??= a instanceof Y.Map ? (a.get('del') as DelMark | undefined)?.grp : undefined;
+    };
+    (fk as Y.Map<unknown>).forEach((p, c) => { check(child?.get(c)); check(parent?.get(String(p))); });
+    return { bad, grp };
   }
 
   broadcast(n: ServerNotice): void {
@@ -371,10 +388,27 @@ export class DocCtl implements VersionGate {
       const entry: UpdateEntry = { kind: 'update', update, conn: hasPending(this.document) ? null : conn, userId: conn ? conn.context.userId : null, batchId: null, keys: this.lastKeys };
       this.lastKeys = [];
       if (hold !== null) hold.entry = entry;
-      this.enqueue(entry);
+      if (this.staging !== null) this.staging.push(entry);
+      else this.enqueue(entry);
     } catch (e) {
       console.error('[collab] 갱신 수신 처리 실패', this.name, (e as Error).message);
     }
+  }
+
+  /** 보정이 따르는 쓰기를 받기로 했다(구간 안, 적용 전) — 그 쓰기와 보정 갱신을 모은다 */
+  stage(): void {
+    this.staging ??= [];
+  }
+
+  /** 모은 갱신을 한 묶음으로 대기열에 넣는다(afterHandleMessage — 보정 뒤, 던져도 finally에서) */
+  unstage(): void {
+    const g = this.staging;
+    this.staging = null;
+    if (!g || g.length === 0) return;
+    const group = this.nextGroup++;
+    for (const e of g) e.group = group;
+    this.queue.push(...g);
+    this.kick();
   }
 
   /** 서버가 이미 가진 내용의 쓰기 — 앞선 갱신이 저장된 뒤 ACK만 */
@@ -404,10 +438,15 @@ export class DocCtl implements VersionGate {
     while (this.queue.length > 0 && !this.dead) {
       const head = this.queue[0]!;
       if (head.kind === 'checkpoint') {
-        try {
-          await this.store.insertCheckpoint(this.areaId, this.ver, { seq: this.lastSeq, kind: head.cpKind, label: head.label, by: head.by, state: head.state, schemaVer: SCHEMA_VER });
-        } catch (e) {
-          if (this.failed(e)) head.done(e as Error);
+        const at = this.now();
+        const r = await settle(
+          this.store.insertCheckpoint(this.areaId, this.ver, { seq: this.lastSeq, kind: head.cpKind, label: head.label, by: head.by, state: head.state, schemaVer: SCHEMA_VER })
+            .then(() => null, (e: unknown) => e as Error),
+          this.cfg.saveOpTimeoutMs,
+        );
+        if (!r.done || r.value !== null) {
+          if (!r.done) this.failingSince ??= at;
+          this.failed(r.done ? r.value! : new Error(`체크포인트 저장이 ${this.cfg.saveOpTimeoutMs}ms 안에 끝나지 않음`));
           return;
         }
         this.queue.shift();
@@ -418,24 +457,37 @@ export class DocCtl implements VersionGate {
         head.done(this.lastSeq);
         continue;
       }
-      let n = 0, rowsN = 0;
-      while (n < this.queue.length && this.queue[n]!.kind !== 'checkpoint' && rowsN < MAX_BATCH) {
-        if (this.queue[n]!.kind === 'update') rowsN++;
-        n++;
+      // 진행 중인 시도가 있으면 그 묶음 그대로(대기열 앞은 성공 전까지 바뀌지 않는다)
+      let n: number;
+      if (this.attempt) n = this.attempt.n;
+      else {
+        n = 0;
+        let rowsN = 0;
+        const groupOf = (i: number) => { const e = this.queue[i]; return e && e.kind === 'update' ? e.group : undefined; };
+        while (n < this.queue.length && this.queue[n]!.kind !== 'checkpoint') {
+          const g = groupOf(n);
+          if (rowsN >= MAX_BATCH && (g === undefined || g !== groupOf(n - 1))) break; // 묶음(group)은 가르지 않는다
+          if (this.queue[n]!.kind === 'update') rowsN++;
+          n++;
+        }
       }
       const batch = this.queue.slice(0, n) as (UpdateEntry | AckEntry)[];
       const first = this.lastSeq + 1;
-      const rows: UpdateRow[] = [];
-      for (const e of batch) if (e.kind === 'update') rows.push({ seq: first + rows.length, userId: e.userId, batchId: e.batchId, update: e.update, keys: e.keys });
-      if (rows.length > 0) {
-        try {
-          await this.store.saveBatch(this.areaId, this.ver, rows);
-        } catch (e) {
-          this.failed(e);
-          return;
+      if (!this.attempt) {
+        const rows: UpdateRow[] = [];
+        for (const e of batch) if (e.kind === 'update') rows.push({ seq: first + rows.length, userId: e.userId, batchId: e.batchId, update: e.update, keys: e.keys });
+        if (rows.length > 0) {
+          const p = this.store.saveBatch(this.areaId, this.ver, rows).then(() => null, (e: unknown) => e as Error);
+          this.attempt = { first, n, rows, p, at: this.now() };
         }
-        this.lastSeq = first + rows.length - 1;
-        this.stats.stored += rows.length;
+      }
+      if (this.attempt) {
+        const rowsN = this.attempt.rows.length;
+        const r = await this.commitAttempt();
+        if (r === 'conflict') { this.ownerConflict(); return; }
+        if (r !== 'ok') { this.failed(r); return; }
+        this.lastSeq = first + rowsN - 1;
+        this.stats.stored += rowsN;
       }
       this.queue.splice(0, n);
       this.recovered();
@@ -450,12 +502,33 @@ export class DocCtl implements VersionGate {
     this.maybePeriodic();
   }
 
-  /** 저장 실패 처리 — 다른 쓰기 주인이면 true를 돌려주지 않고 내린다. 그 밖은 순서를 지켜 지수 대기 뒤 다시(ACK 없음). 계속 실패면 조회 전용 */
-  private failed(e: unknown): boolean {
-    if (seqConflict(e)) {
-      this.ownerConflict();
-      return true;
+  /**
+   * 진행 중인 저장 시도의 결과(TP2403-07). saveOpTimeoutMs 안에 끝나지 않으면 실패로 세고 시도는 그대로 둔다(다음 차례에 같은 시도를 다시 기다린다 —
+   * 멈춘 저장이 늦게 커밋돼도 겹쳐 쓰지 않는다). 오류면 커밋 결과가 불명확할 수 있으므로(연결이 커밋 뒤 끊김 · 늦게 커밋된 앞 시도) DB를 다시 읽어 확인한다:
+   * 같은 순번에 같은 바이트가 모두 있으면 커밋됨 · 다른 내용이 있거나 순번 경합이면 다른 쓰기 주인 · 아무것도 없으면 다시 시도.
+   */
+  private async commitAttempt(): Promise<'ok' | 'conflict' | Error> {
+    const a = this.attempt!;
+    const r = await settle(a.p, this.cfg.saveOpTimeoutMs);
+    if (!r.done) {
+      this.failingSince ??= a.at;
+      return new Error(`저장이 ${this.cfg.saveOpTimeoutMs}ms 안에 끝나지 않음(결과를 계속 기다림)`);
     }
+    this.attempt = null;
+    if (r.value === null) return 'ok';
+    try {
+      const got = await this.store.readUpdates(this.areaId, this.ver, a.first, a.first + a.rows.length - 1);
+      const same = got.length === a.rows.length && got.every((g, i) => Buffer.compare(g.update, Buffer.from(a.rows[i]!.update)) === 0 && g.seq === a.first + i);
+      if (same) return 'ok';
+      if (got.length > 0 || seqConflict(r.value)) return 'conflict';
+    } catch {
+      // 확인하지 못함 — 다음 시도에서 다시(같은 순번이면 경합으로 드러나고 그때 다시 확인한다)
+    }
+    return r.value;
+  }
+
+  /** 저장 실패 처리 — 순서를 지켜 지수 대기 뒤 다시(ACK 없음). saveFailMs 넘게(진행 중인 멈춘 저장 포함) 실패면 조회 전용 + save-failed */
+  private failed(e: unknown): boolean {
     this.flushError = e as Error;
     this.failures++;
     if (this.failures === 1) console.error(`[collab] 저장 실패 — ${this.name}: ${(e as Error).message}(다시 시도, ACK 보류)`);
@@ -487,6 +560,8 @@ export class DocCtl implements VersionGate {
     this.dead = true;
     const lost = this.pendingUpdates;
     this.queue.length = 0;
+    this.attempt = null;
+    this.staging = null;
     console.error(`[collab] 쓰기 주인 충돌 — ${this.name} 문서를 내린다(저장 안 된 갱신 ${lost}건은 클라이언트가 다시 보낸다)`);
     this.cancelIdle();
     for (const c of this.connections()) c.close({ code: 4409, reason: 'owner-conflict' });
@@ -532,9 +607,11 @@ export class DocCtl implements VersionGate {
     if (this.dead) return Promise.reject(new Error('문서가 내려가는 중입니다'));
     if (hasPending(this.document)) return Promise.reject(new Error('보류가 남은 문서는 체크포인트를 뜨지 않습니다'));
     return new Promise<number>((resolve, reject) => {
-      this.enqueue({
-        kind: 'checkpoint', cpKind: kind, label: opts.label ?? null, by: opts.by ?? null, state: Y.encodeStateAsUpdate(this.document),
-        done: (r) => (r instanceof Error ? reject(r) : resolve(r)),
+      void this.door(() => {
+        this.enqueue({
+          kind: 'checkpoint', cpKind: kind, label: opts.label ?? null, by: opts.by ?? null, state: Y.encodeStateAsUpdate(this.document),
+          done: (r) => (r instanceof Error ? reject(r) : resolve(r)),
+        });
       });
     });
   }
@@ -580,6 +657,16 @@ export class DocCtl implements VersionGate {
   drifted(): void {
     this.stats.drift++;
     this.cloneShadow();
+  }
+}
+
+/** 약속이 ms 안에 끝나면 그 값(p는 거절하지 않는 약속이어야 한다) */
+async function settle<T>(p: Promise<T>, ms: number): Promise<{ done: true; value: T } | { done: false }> {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    return await Promise.race([p.then((value) => ({ done: true as const, value })), new Promise<{ done: false }>((r) => { timer = setTimeout(() => r({ done: false }), ms); })]);
+  } finally {
+    clearTimeout(timer);
   }
 }
 

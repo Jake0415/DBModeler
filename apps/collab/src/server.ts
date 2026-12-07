@@ -44,6 +44,27 @@ export interface CollabServer {
   shutdown(): Promise<{ unsaved: number; ms: number }>;
 }
 
+/** 원시 메시지가 동기화 쓰기(SyncStep2 · Update)인가 — [주소 varString][종류 varUint = 0 Sync][하위형 varUint] */
+export function isWriteMessage(raw: Uint8Array): boolean {
+  let i = 0;
+  const uint = (): number => {
+    let n = 0, mult = 1;
+    for (;;) {
+      if (i >= raw.length) return -1;
+      const b = raw[i++]!;
+      n += (b & 0x7f) * mult;
+      if (b < 0x80) return n;
+      mult *= 128;
+    }
+  };
+  const len = uint();
+  if (len < 0) return false;
+  i += len;
+  if (uint() !== 0) return false;
+  const sub = uint();
+  return sub === SYNC_STEP2 || sub === SYNC_UPDATE;
+}
+
 export async function startCollab(cfg: CollabConfig, log: (msg: string) => void = (m) => console.info(m)): Promise<CollabServer> {
   const { db, pool } = createDb(cfg.databaseUrl, 8);
   const store = new Store(db, pool);
@@ -75,6 +96,44 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
     }
   }
   const revocation = new RevocationListener(pool, onUserChanged);
+
+  /** 등록 직후 재판정 — 세션 행 · 사용자(회수 rev · 중지 · 기한 · 역할 · 담당)를 DB에서 다시 읽는다. 쓸 수 없으면 닫을 사유 */
+  async function recheck(ctx: Ctx, documentName: string): Promise<'session-revoked' | 'not-found' | null> {
+    if (!(await sessionStillThere(ctx.sessionId))) return 'session-revoked';
+    await revocation.refresh(ctx.userId); // users 표를 최신으로(onUserChanged가 이미 붙은 다른 연결도 처리)
+    const today = todayStr();
+    if (revoked(ctx, today)) return 'session-revoked';
+    const ctl = ctls.get(documentName);
+    if (ctl && !canView(ctx.actor, ctl.systemCode, today)) return 'not-found';
+    return null;
+  }
+
+  // ── 세션 행 감시(수정 1 TP2403-01): API 로그아웃 · 토큰 교체는 세션 행만 지우고 rev를 바꾸지 않는다 ──
+  // 쓰기 메시지는 매번 · 그 밖은 sessionCheckMs마다 세션 행이 남아 있는지 본다. 없으면 그 세션의 모든 연결을 session-revoked로 닫는다.
+  const sessionChecked = new Map<string, number>();
+  const goneSessions = new Set<string>();
+  function closeSession(sessionId: string): void {
+    goneSessions.add(sessionId);
+    sessionChecked.delete(sessionId);
+    for (const ctl of ctls.values()) for (const c of ctl.connections()) if (c.context.sessionId === sessionId) c.close({ code: 4401, reason: 'session-revoked' });
+  }
+  async function sessionStillThere(sessionId: string): Promise<boolean> {
+    if (goneSessions.has(sessionId)) return false;
+    const live = await store.liveSessions([sessionId]);
+    if (!live.has(sessionId)) { closeSession(sessionId); return false; }
+    sessionChecked.set(sessionId, Date.now());
+    return true;
+  }
+  const sessionTimer = setInterval(() => {
+    const ids = new Set<string>();
+    for (const ctl of ctls.values()) for (const c of ctl.connections()) ids.add(c.context.sessionId);
+    if (ids.size === 0) return;
+    store.liveSessions([...ids]).then((live) => {
+      const now = Date.now();
+      for (const id of ids) { if (live.has(id)) sessionChecked.set(id, now); else closeSession(id); }
+    }).catch(() => undefined); // DB를 못 읽으면 다음 주기에(쓰기 메시지는 매번 확인하므로 그쪽에서 막힌다)
+  }, cfg.sessionCheckMs);
+  sessionTimer.unref();
   async function health() {
     const down = shuttingDown;
     const dbOk = down ? false : await store.ping();
@@ -126,6 +185,7 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
       const a = judgeAccess(v.actor, target, today);
       if ('deny' in a || !name || !target) throw deny('not-found', 4404);
       revocation.track(v.actor.id);
+      sessionChecked.set(row!.sessionId, Date.now());
       const ctl = ctls.get(documentName);
       connectionConfig.readOnly = a.readOnly || (ctl ? ctl.dead || ctl.shuttingDown || ctl.saveFailed : false);
       return {
@@ -157,6 +217,10 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
     async connected({ connection, documentName, context }) {
       const ctl = ctls.get(documentName);
       const c = connection as Conn;
+      // 수정 1(TP2403-02): 인증 ~ 등록 사이(문서 적재 중)에 온 회수 · 역할 변경 · 로그아웃을 등록 직후에 다시 본다 — 이제 닫을 목록(문서 연결)에 들어 있다
+      const ctx0 = context as Ctx;
+      const why = await recheck(ctx0, documentName);
+      if (why) { c.close({ code: why === 'not-found' ? 4404 : 4401, reason: why }); return; }
       // 이 연결에만: 서버가 붙인 연결 id(결론 14)
       c.sendStateless(notice({ t: 'hello', conn: connId(c) }));
       if (!ctl) return;
@@ -168,13 +232,16 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
     },
 
     // ── 메시지마다 자격 확인(§13.6 · 권한 영향 ④) — 메모리만 본다 ──
-    async beforeHandleMessage({ context, documentName }) {
+    async beforeHandleMessage({ context, documentName, update }) {
       const ctx = context as Ctx;
       const today = todayStr();
-      if (revoked(ctx, today)) throw deny('session-revoked', 4401);
+      if (revoked(ctx, today) || goneSessions.has(ctx.sessionId)) throw deny('session-revoked', 4401);
       if (ctx.expiresAt <= Date.now()) throw deny('session-expired', 4401);
       const ctl = ctls.get(documentName);
       if (ctl && !canView(ctx.actor, ctl.systemCode, today)) throw deny('not-found', 4404);
+      // 세션 행(로그아웃 · 토큰 교체) — 쓰기 메시지는 매번, 그 밖은 확인한 지 sessionCheckMs가 지났을 때. 쓰기 구간 밖이라 기다려도 된다
+      const stale = Date.now() - (sessionChecked.get(ctx.sessionId) ?? 0) > cfg.sessionCheckMs;
+      if ((stale || isWriteMessage(update)) && !(await sessionStillThere(ctx.sessionId))) throw deny('session-revoked', 4401);
     },
 
     // ── 쓰기 게이트 ──
@@ -215,6 +282,7 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
         const t = ctl.trial(payload);
         if (!t.ok) return refuse(t.reason, t.issues);
         if (t.changed) ctl.markDailyFirst(today);
+        if (t.fix.length > 0) ctl.stage(); // 사용자 갱신 + 보정을 한 저장으로(수정 1 TP2403-04)
         c.readOnly = false;
         hold.accepted = true;
         hold.changed = t.changed;
@@ -253,6 +321,7 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
         if (hold.changed) { ctl.drifted(); return; } // 자체 검사: 사본만 앞섰다
         ctl.enqueueAck(c); // 서버가 이미 가진 내용 — 앞선 갱신 저장 뒤 ACK만
       } finally {
+        ctl.unstage();
         ctl.leave(hold);
         c.readOnly = ctl.blockReason(context as Ctx, todayStr()) !== null;
       }
@@ -288,6 +357,7 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
     const deadline = t0 + cfg.shutdownMs;
     const left = () => Math.max(0, deadline - Date.now());
     shuttingDown = true;
+    clearInterval(sessionTimer);
     const today = todayStr();
     for (const ctl of ctls.values()) { ctl.shuttingDown = true; ctl.sweep(today); }
     const saved = await within(Promise.all([...ctls.values()].map(async (ctl) => { await ctl.flush(); await ctl.maybePeriodic(true); })), left());

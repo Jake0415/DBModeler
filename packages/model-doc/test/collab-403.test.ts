@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import * as Y from 'yjs';
 import {
-  MIN_SCHEMA_VER, SCHEMA_VER, addAttr, addEntity, addRelation, canonicalize, checkFkPlan, checkStructure, deleteEntity, docName, entitiesMap,
+  MIN_SCHEMA_VER, SCHEMA_VER, addAttr, addEntity, addRelation, canonicalize, createDoc, checkFkPlan, checkStructure, deleteEntity, docName, entitiesMap,
   fromSnapshot, isSupportedSchemaVer, itemKeysOfTransaction, metaMap, parseDocName, parseNotice, relationsMap, toSnapshot, validateUpdate, type FkPlan,
 } from '../src/index.js';
 import { clone, sample } from './fixtures.js';
@@ -236,5 +236,19 @@ describe('프로토콜 — 알림 읽기', () => {
     expect(parseNotice('{"t":"ack","seq":3,"n":2}')).toEqual({ t: 'ack', seq: 3, n: 2 });
     expect(parseNotice('{"t":"hello","conn":"c-1"}')).toEqual({ t: 'hello', conn: 'c-1' });
     for (const bad of ['', 'not json', 'null', '1', '{"x":1}', '{"t":1}']) expect(parseNotice(bad)).toBeNull();
+  });
+});
+
+describe('항목 키 — 원격 갱신(수정 1)', () => {
+  it('[RP-R02] 최상위 맵을 아직 꺼내지 않은 문서에 원격 갱신으로 새 엔터티 · 속성이 와도 키를 푼다', () => {
+    const a = createDoc({ systemCode: 'HR', area: 'x', ver: 1 });
+    const b = new Y.Doc();
+    Y.applyUpdate(b, Y.encodeStateAsUpdate(a));
+    const sv = Y.encodeStateVector(a);
+    addEntity(a, { id: 'e-r', name: 'n', attrs: [{ id: 'a-r1', name: 'm' }] });
+    let keys: string[] = [];
+    b.on('afterTransaction', (tr: Y.Transaction) => { keys = itemKeysOfTransaction(tr); });
+    Y.applyUpdate(b, Y.encodeStateAsUpdate(a, sv));
+    expect(keys).toEqual(['a-r1', 'e-r']);
   });
 });

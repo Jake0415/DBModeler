@@ -75,6 +75,8 @@ afterAll(async () => {
 
 const serverDoc = () => server.hocuspocus.documents.get('doc')!;
 const hooksOf = (who: string) => calls.filter((c) => c.who === who).map((c) => c.hook);
+/** 그 연결의 쓰기 메시지(beforeSync:2)가 afterHandleMessage까지 끝났는가 */
+const writeDone = (who: string) => { const h = hooksOf(who), at = h.indexOf('beforeSync:2'); return at >= 0 && h[at + 1] === 'afterHandleMessage'; };
 
 describe('Hocuspocus 4.9.0 훅 계약', () => {
   it('[RP-R02] ① 설치된 판이 4.9.0이다(올리면 이 시험 · 쓰기 구간을 다시 본다)', () => {
@@ -99,33 +101,35 @@ describe('Hocuspocus 4.9.0 훅 계약', () => {
 
   it('[RP-R02][ARCH-13.1] ③ beforeSync가 던져도 afterHandleMessage가 불린다 · beforeHandleMessage가 던지면 둘 다 불리지 않는다', async () => {
     const c = connect('C');
-    await waitFor(() => c.state.synced);
+    await waitFor(() => c.state.synced && hooksOf('C').includes('beforeSync:1')); // 서버가 첫 동기화 응답까지 처리한 뒤
     ctl.throwSync = 'C';
     calls.length = 0;
     c.doc.getMap('m').set('c', 1);
-    await waitFor(() => hooksOf('C').includes('afterHandleMessage'));
-    expect(hooksOf('C')).toEqual(['beforeHandleMessage', 'beforeSync:2', 'afterHandleMessage']);
+    await waitFor(() => writeDone('C'));
+    // 그 쓰기 메시지의 차례만 본다(같은 연결의 다른 메시지 — 인식 정보 등 — 가 앞뒤에 섞일 수 있다)
+    const hc = hooksOf('C'), at = hc.indexOf('beforeSync:2');
+    expect(hc.slice(at - 1, at + 2)).toEqual(['beforeHandleMessage', 'beforeSync:2', 'afterHandleMessage']);
     await waitFor(() => c.state.closes.includes('unsupported-sync-type'));
     ctl.throwSync = '';
 
     const d = connect('D');
-    await waitFor(() => d.state.synced);
+    await waitFor(() => d.state.synced && hooksOf('D').includes('beforeSync:1'));
     ctl.throwMessage = 'D';
     calls.length = 0;
     d.doc.getMap('m').set('d', 1);
     await waitFor(() => d.state.closes.includes('session-revoked'));
-    expect(hooksOf('D')).toEqual(['beforeHandleMessage']);
+    expect(hooksOf('D').filter((h) => h.startsWith('beforeSync'))).toEqual([]); // 던진 메시지는 판정 · 적용 단계에 가지 않는다
     expect(serverDoc().getMap('m').has('d')).toBe(false);
     ctl.throwMessage = '';
   });
 
   it('[RP-R02][ARCH-13.1] ④ beforeSync에서 readOnly면 반영하지 않는다 · ⑤ 인증 거부 사유는 provider에 문자열로 온다', async () => {
     const e = connect('E');
-    await waitFor(() => e.state.synced);
+    await waitFor(() => e.state.synced && hooksOf('E').includes('beforeSync:1'));
     ctl.readOnly = 'E';
     calls.length = 0;
     e.doc.getMap('m').set('e', 1);
-    await waitFor(() => hooksOf('E').includes('afterHandleMessage'));
+    await waitFor(() => writeDone('E'));
     expect(serverDoc().getMap('m').has('e')).toBe(false);
     ctl.readOnly = '';
     const x = connect('deny');

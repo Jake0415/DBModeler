@@ -113,7 +113,8 @@ export function checkStructure(doc: Y.Doc): Issue[] {
       for (const [ak, a] of sorted(attrs)) {
         const ap = `${p}.attrs.${ak}`;
         if (!item(c, ak, a, ap)) continue;
-        attrIds.add(ak);
+        // FK 짝은 살아 있는 속성만 가리킬 수 있다 — 제자리 지움(del) 속성도 끊어진 끝이다(수정 1 TP2403-03)
+        if (live(a)) attrIds.add(ak);
         c.req(a, 'name', isStr, ap);
         c.req(a, 'ord', isNum, ap);
         c.opt(a, 'phys', isStr, ap);

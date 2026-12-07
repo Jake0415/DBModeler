@@ -51,6 +51,20 @@ export class Store {
     return { areaId, ver, seq: cp.seq, kind: cp.kind, label: cp.label, by: cp.by, state: Buffer.from(cp.state), schemaVer: cp.schemaVer };
   }
 
+  /** 순번 구간의 갱신(오름차순) — 커밋 결과가 불명확할 때 다시 읽어 확인한다 */
+  async readUpdates(areaId: string, ver: number, from: number, to: number): Promise<{ seq: number; update: Buffer }[]> {
+    const r = await this.pool.query(
+      `select seq, update from model.ydoc_updates where area_id = $1 and ver = $2 and seq between $3 and $4 order by seq`, [areaId, ver, from, to]);
+    return r.rows.map((x: { seq: string; update: Buffer }) => ({ seq: Number(x.seq), update: x.update }));
+  }
+
+  /** 세션 행 가운데 아직 있는 것(로그아웃 · 토큰 교체 · 만료 청소로 지워진 것은 빠진다) — 읽기만 */
+  async liveSessions(ids: readonly string[]): Promise<Set<string>> {
+    if (ids.length === 0) return new Set();
+    const r = await this.pool.query(`select id from iam.sessions where id = any($1::text[])`, [ids]);
+    return new Set(r.rows.map((x: { id: string }) => x.id));
+  }
+
   /** 그 버전의 마지막 daily_first 시각(없으면 null) */
   async lastDailyFirst(areaId: string, ver: number): Promise<Date | null> {
     const r = await this.pool.query(`select max(at) as at from model.ydoc_checkpoints where area_id = $1 and ver = $2 and kind = 'daily_first'`, [areaId, ver]);

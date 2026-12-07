@@ -24,6 +24,10 @@ export interface CollabConfig {
   /** 저장 재시도 대기(지수) 처음 · 최대 */
   retryBaseMs: number;
   retryMaxMs: number;
+  /** 저장 시도 하나를 기다리는 시간 — 넘으면 실패로 세고 같은 시도를 계속 기다린다(멈춘 저장도 saveFailMs에 든다) */
+  saveOpTimeoutMs: number;
+  /** 세션 행 확인 주기 — 로그아웃 · 토큰 교체(세션 행 삭제)를 열린 연결에 반영. 쓰기 메시지는 매번 확인 */
+  sessionCheckMs: number;
   /** 정상 종료에 쓰는 최대 시간 */
   shutdownMs: number;
   /** 세션 유휴 만료(분) — api와 같은 SESSION_IDLE_MIN */
@@ -60,6 +64,8 @@ export function loadConfig(env: Env = process.env): CollabConfig {
     saveFailMs: num(env, 'COLLAB_SAVE_FAIL_MS', 30_000, 1),
     retryBaseMs: num(env, 'COLLAB_RETRY_BASE_MS', 100, 1),
     retryMaxMs: num(env, 'COLLAB_RETRY_MAX_MS', 5_000, 1),
+    saveOpTimeoutMs: num(env, 'COLLAB_SAVE_OP_TIMEOUT_MS', 10_000, 1),
+    sessionCheckMs: num(env, 'COLLAB_SESSION_CHECK_MS', 2_000, 1),
     shutdownMs: num(env, 'COLLAB_SHUTDOWN_MS', 10_000, 1),
     sessionIdleMin: num(env, 'SESSION_IDLE_MIN', 30, 1),
   };

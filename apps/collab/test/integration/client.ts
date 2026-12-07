@@ -49,8 +49,9 @@ export class TestClient {
   /** 접속 + 첫 동기화. 거부되면 { denied } */
   static async tryOpen(o: ClientOptions, ms = 10_000): Promise<{ client: TestClient; denied: string | null }> {
     const c = new TestClient(o);
-    await waitFor(() => c.synced || c.authFailure !== null, ms, `접속(${o.name})`);
-    return { client: c, denied: c.synced ? null : c.authFailure };
+    // 성공 = 첫 동기화 + state 알림(등록 직후 재판정 뒤에 온다). 인증 뒤 등록 직후에 닫히는 경우도 끝으로 본다 — 그때 denied = 닫기 사유
+    await waitFor(() => (c.synced && c.of('state').length > 0) || c.authFailure !== null || c.closeReasons.some((r) => r !== ''), ms, `접속(${o.name})`);
+    return { client: c, denied: c.synced ? null : (c.authFailure ?? c.closeReasons.find((r) => r !== '') ?? null) };
   }
 
   static async open(o: ClientOptions): Promise<TestClient> {

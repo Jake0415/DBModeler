@@ -58,9 +58,10 @@ export function docName(areaId: string, ver: number): string {
   return `model:${a}:${ver}`;
 }
 
-/** 문서 이름 → 영역 · 버전. 형식 밖이면 null(서버는 not-found로 답한다) */
+/** 문서 이름 → 영역 · 버전. 형식 밖 · 정규형 아님(대문자)이면 null(서버는 not-found로 답한다) */
 export function parseDocName(name: string): { areaId: string; ver: number } | null {
-  const m = /^model:([0-9a-fA-F-]{36}):([0-9]+)$/.exec(name);
+  // 정규형(소문자 UUID)만 — 대소문자 변형을 받으면 같은 영역 · 버전이 다른 Y.Doc으로 열린다(수정 1 TP2403-05)
+  const m = /^model:([0-9a-f-]{36}):([0-9]+)$/.exec(name);
   if (!m) return null;
   const areaId = m[1]!.toLowerCase();
   if (!UUID.test(areaId) || !VER.test(m[2]!)) return null;
