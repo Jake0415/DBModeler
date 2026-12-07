@@ -185,7 +185,7 @@
 | T-P2-206 | 시나리오 S-02 · S-03 · S-04(사전 신청 → 결재 → 반영 · 반려 · 회수 · 재신청 · 자기 승인) | P2 | 역할 시나리오 | L2 | 병합됨 | b30e433 · G4 build · tc · lint 통과, vitest 1건 불안정(재실행에서 다른 1건 — 둘 다 단독 통과, F-447) | claude-opus-5-5 · medium | [지시서](specs/T-P2-206.md) |
 | T-P2-206b | 206이 찾은 결함 2건 — ?redo= 다시 신청(FE) · 자기 승인 최종 단계 추가 이력(BE) | P2 | FE + BE | L1 | 병합됨 | 206과 함께 b30e433 | claude-opus-5-5 · medium | [지시서](specs/T-P2-206b.md) |
 | T-P2-703 | DDL 출력(기본 = 최신 확정본) · 게이트 B(SC-37) · 산출물(SC-38) · 준수율 — D-041 | P2 | FE | L2 | 병합됨 | e5898ee · G4 build · tc · lint · vitest 181파일 3739 통과 | claude-opus-5-5 · medium | [지시서](specs/T-P2-703.md) |
-| T-P2-303 | 엑셀 정의서 가져오기 화면(SC-36a) | P2 | FE | L2 | 병합 중 | 재리뷰 1 높음 3 — 경계 사례 · 서버가 막음 → 조정자 하향 F-448, 채택 | claude-opus-5-5 · medium | [지시서](specs/T-P2-303.md) |
+| T-P2-303 | 엑셀 정의서 가져오기 화면(SC-36a) | P2 | FE | L2 | 병합됨 | a126cbe · G4 build · tc · lint · vitest 185파일 3808 · 통합 486 통과 | claude-opus-5-5 · medium | [지시서](specs/T-P2-303.md) |
 | T-P2-601 | 스냅샷 · 해시 · 버전 상태 스키마 + API 계약(0009 · exports 포함 — D-040) | P2 | 계약 | L3 | 병합 대기 | 재리뷰 2 높음 1(R2-01 확정본 docId — 계약 설명 · 602 동작) → 병합을 막지 않고 601b(계약 L1) + 602 필수로(F-449), 낮음 1 F-450. 막힌 경로(602 · 603 · 605 · 702 · 501)를 풀기 위함 | claude-opus-5-5 · medium | [지시서](specs/T-P2-601.md) |
 | T-P2-701 | 산출물 · 표준 검사 계약(STD_STATUSES · CONFLICT_GATE_BLOCKED · F-010) | P2 | 계약 | L3 | 병합됨 | 수정 3 · 재리뷰 3 통과 · G4 통과(생성물 갱신 443f54b) | claude-opus-5-5 · medium | [지시서](specs/T-P2-701.md) |
 | T-P2-403a | apps/collab 앱 틀 · 의존성(@hocuspocus/server 4.9.0 · yjs) · 잠금 파일 | P2 | 계약 | L1 | 병합 | 통과 | claude-opus-5-5 · medium | [지시서](specs/T-P2-403a.md) · worktree t-p2-403a · 403 시작 조건(조정자 추가 2026-12-08) · 구현 fa23039 · 조정자 확인 · 병합 1f331f0(G4 build · typecheck · lint · vitest 3215 통과, main npm install) |
