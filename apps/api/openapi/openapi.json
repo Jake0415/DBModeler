@@ -35,6 +35,7 @@
               "CONFLICT_STATE",
               "IMPORT_PLAN_CHANGED",
               "IMPORT_BLOCKED",
+              "CONFLICT_GATE_BLOCKED",
               "LOCK_HELD",
               "SERVER_INTERNAL",
               "SERVER_UNAVAILABLE",

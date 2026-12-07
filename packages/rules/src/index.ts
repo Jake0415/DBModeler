@@ -14,3 +14,6 @@ export * from './dict-changes.js';
 export * from './header-map.js';
 export * from './model-def-check.js';
 export * from './model-def-plan.js';
+export * from './ddl.js';
+export * from './gate-b.js';
+export * from './compliance.js';
