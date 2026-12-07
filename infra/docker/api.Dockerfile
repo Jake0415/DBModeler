@@ -77,6 +77,8 @@ COPY --from=build /app/packages/db/dist/ /app/packages/db/dist/
 COPY --from=build /app/apps/api/dist/ /app/apps/api/dist/
 # db-migrate가 읽는 마이그레이션 SQL · 기록(packages/db/dist/scripts/migrate.js → ../../migrations)
 COPY packages/db/migrations/ /app/packages/db/migrations/
+# 운영 db:seed가 읽는 공통표준 판 파일(T-P2-010 — packages/db/dist/scripts/seed.js → ../../seed-data/common-<판>.json). 없으면 '공통표준 판 파일이 없습니다'로 실패
+COPY packages/db/seed-data/ /app/packages/db/seed-data/
 COPY --chmod=0755 infra/docker/api-entrypoint.sh /usr/local/bin/neodb-api-entrypoint
 # 빌드 PC의 줄 끝과 무관하게 LF(#! 줄 보호)
 RUN sed -i 's/\r$//' /usr/local/bin/neodb-api-entrypoint
