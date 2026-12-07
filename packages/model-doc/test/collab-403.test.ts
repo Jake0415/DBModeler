@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import * as Y from 'yjs';
 import {
   MIN_SCHEMA_VER, SCHEMA_VER, addAttr, addEntity, addRelation, canonicalize, checkFkPlan, checkStructure, deleteEntity, docName, entitiesMap,
-  fromSnapshot, isSupportedSchemaVer, itemKeysOfTransaction, metaMap, parseDocName, relationsMap, toSnapshot, validateUpdate, type FkPlan,
+  fromSnapshot, isSupportedSchemaVer, itemKeysOfTransaction, metaMap, parseDocName, parseNotice, relationsMap, toSnapshot, validateUpdate, type FkPlan,
 } from '../src/index.js';
 import { clone, sample } from './fixtures.js';
 
@@ -204,5 +204,13 @@ describe('프로토콜 — 문서 이름(model:<areaId>:<ver>)', () => {
     }
     expect(() => docName('x', 1)).toThrow();
     expect(() => docName(area, 0)).toThrow();
+  });
+});
+
+describe('프로토콜 — 알림 읽기', () => {
+  it('[RP-R02] parseNotice는 t가 있는 JSON 객체만 알림으로 읽고 나머지는 null', () => {
+    expect(parseNotice('{"t":"ack","seq":3,"n":2}')).toEqual({ t: 'ack', seq: 3, n: 2 });
+    expect(parseNotice('{"t":"hello","conn":"c-1"}')).toEqual({ t: 'hello', conn: 'c-1' });
+    for (const bad of ['', 'not json', 'null', '1', '{"x":1}', '{"t":1}']) expect(parseNotice(bad)).toBeNull();
   });
 });
