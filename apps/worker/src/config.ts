@@ -1,0 +1,76 @@
+// worker 설정 — 환경 변수만(.env.example · docs/arch/02-dev-setup.md). 값이 없거나 틀리면 이유를 모두 보이며 시작 실패.
+export type Env = Record<string, string | undefined>;
+
+export interface WorkerConfig {
+  /** 런타임 DB 주소 — 앱 계정 neodb_app(DDL 권한 없음) */
+  databaseUrl: string;
+  /** 작업마다 동시에 처리할 수(pg-boss localConcurrency) */
+  concurrency: number;
+  /** 상태 확인 HTTP 포트(0 = 빈 포트) */
+  healthPort: number;
+  /** 정상 종료 때 실행 중 작업을 기다리는 최대 초 */
+  shutdownTimeoutSec: number;
+}
+
+export interface InstallConfig {
+  /** 소유 계정 주소(neodb_owner) — 스키마 설치 · 큐 만들기 · GRANT */
+  ownerUrl: string;
+  /** 권한을 받을 앱 계정 — DATABASE_URL의 사용자 */
+  appRole: string;
+}
+
+export const WORKER_DEFAULTS = Object.freeze({ concurrency: 2, healthPort: 4330, shutdownTimeoutSec: 30 });
+
+export class ConfigError extends Error {
+  override name = 'ConfigError';
+}
+
+function pgUrl(env: Env, key: string, problems: string[]): URL | undefined {
+  const raw = env[key]?.trim();
+  if (!raw) { problems.push(`${key}이 없습니다`); return undefined; }
+  let u: URL;
+  try { u = new URL(raw); } catch { problems.push(`${key}이 postgres:// 주소가 아닙니다`); return undefined; }
+  if (u.protocol !== 'postgres:' && u.protocol !== 'postgresql:') { problems.push(`${key}이 postgres:// 주소가 아닙니다`); return undefined; }
+  return u;
+}
+
+function int(env: Env, key: string, def: number, min: number, max: number, problems: string[]): number {
+  const raw = env[key]?.trim();
+  if (raw === undefined || raw === '') return def;
+  if (!/^-?\d+$/.test(raw) || Number(raw) < min || Number(raw) > max) {
+    problems.push(`${key}=${raw} — ${min} ~ ${max} 정수여야 합니다`);
+    return def;
+  }
+  return Number(raw);
+}
+
+const fail = (problems: string[], hint: string) => {
+  if (problems.length) throw new ConfigError(`worker 설정 오류: ${problems.join(' · ')} (${hint})`);
+};
+
+export function loadWorkerConfig(env: Env): WorkerConfig {
+  const problems: string[] = [];
+  const url = pgUrl(env, 'DATABASE_URL', problems);
+  const concurrency = int(env, 'WORKER_CONCURRENCY', WORKER_DEFAULTS.concurrency, 1, 16, problems);
+  const healthPort = int(env, 'WORKER_HEALTH_PORT', WORKER_DEFAULTS.healthPort, 0, 65535, problems);
+  const shutdownTimeoutSec = int(env, 'WORKER_SHUTDOWN_TIMEOUT_SEC', WORKER_DEFAULTS.shutdownTimeoutSec, 1, 300, problems);
+  fail(problems, '.env.example · docs/arch/02-dev-setup.md 참고');
+  void url;
+  return { databaseUrl: env.DATABASE_URL!.trim(), concurrency, healthPort, shutdownTimeoutSec };
+}
+
+const SAFE_ROLE = /^[a-z_][a-z0-9_]{0,62}$/;
+
+export function loadInstallConfig(env: Env): InstallConfig {
+  const problems: string[] = [];
+  const owner = pgUrl(env, 'DATABASE_OWNER_URL', problems);
+  const app = pgUrl(env, 'DATABASE_URL', problems);
+  let appRole = '';
+  if (owner && app) {
+    appRole = decodeURIComponent(app.username);
+    if (!SAFE_ROLE.test(appRole)) problems.push(`DATABASE_URL의 계정 이름 '${appRole}'이 안전한 식별자(소문자 · 숫자 · _)가 아닙니다`);
+    else if (appRole === decodeURIComponent(owner.username)) problems.push(`DATABASE_URL과 DATABASE_OWNER_URL이 같은 계정(${appRole})입니다 — 런타임은 앱 계정(neodb_app)이어야 합니다`);
+  }
+  fail(problems, '설치 명령은 소유 계정 주소와 앱 계정 주소가 둘 다 필요합니다');
+  return { ownerUrl: env.DATABASE_OWNER_URL!.trim(), appRole };
+}

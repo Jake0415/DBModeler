@@ -62,6 +62,18 @@ npm run dev:api               # http://localhost:4310/api/v1  (healthz · readyz
 - 통합 시험(`apps/*/test/integration`)은 `npm test`에 들어가지 않는다. 컨테이너 이미지는 `infra/docker-compose.dev.yml`의 고정값(`postgres:…@sha256:…`)을 그대로 읽는다 — 이미지를 바꾸면 그 파일 한 곳만.
 - 끝낼 때 `npm run db:down`(데이터는 `infra/data/pg`에 남는다).
 
+## 작업 worker (T-P2-200 — `apps/worker`, pg-boss 12)
+```
+npm run worker:install        # 소유 계정(DATABASE_OWNER_URL)으로 pg-boss 스키마 설치 · 큐 만들기 · neodb_app 권한 — 다시 실행 안전
+npm run dev:worker            # 앱 계정(DATABASE_URL = neodb_app)으로 시작 — 상태 확인 http://localhost:4330/healthz · /readyz
+```
+- **설치 먼저**: 런타임은 `neodb_app`으로 스키마 변경 없이 시작한다(`migrate: false` · `createSchema: false` · `reindex: false`). 설치를 안 했거나 pg-boss 판이 올라 스키마가 낮으면, 또는 등록표에 큐를 더하거나 재시도 · 시간 제한을 바꾸면 이유(‘`npm run worker:install`을 먼저 실행하세요’)를 보이며 시작 실패 — 설치 명령을 다시 돌린다.
+- 설치 명령이 하는 일: ① pg-boss가 자체 스키마 `pgboss`(소유 = `neodb_owner`)에 표 · 함수를 만들거나 판을 올린다 ② `apps/worker/src/jobs/index.ts` 등록표의 큐를 만들고(`partition: false` — 표를 만들지 않는 행 추가) 설정을 맞춘다 ③ `neodb_app`에 `pgboss` 스키마 USAGE · 모든 표 SELECT/INSERT/UPDATE/DELETE · 시퀀스 USAGE/SELECT/UPDATE · 함수 EXECUTE를 다시 준다(CREATE · TRUNCATE 없음, PUBLIC은 회수). 권한 받을 계정 = `DATABASE_URL`의 사용자(소유 계정과 같으면 실패). `packages/db` 마이그레이션은 쓰지 않는다.
+- 환경 변수(`.env.example`): `DATABASE_URL`(필수) · `WORKER_CONCURRENCY`(작업마다 동시 처리 수, 1 ~ 16, 기본 2) · `WORKER_HEALTH_PORT`(0 ~ 65535, 기본 4330, 0 = 빈 포트) · `WORKER_SHUTDOWN_TIMEOUT_SEC`(1 ~ 300, 기본 30). 없거나 틀리면 이유를 모두 보이며 시작 실패. worktree 여럿에서 동시에 띄우면 `WORKER_HEALTH_PORT`를 서로 다르게 준다.
+- 정상 종료: Ctrl+C · SIGTERM → `/readyz` 503 · 새 작업 받기 중지 → 실행 중 작업을 `WORKER_SHUTDOWN_TIMEOUT_SEC`까지 기다림 → pg-boss 정지 → 종료 코드 0. 넘기면 남은 작업은 pg-boss가 재시도 규칙대로 `retry` · `failed`로 돌려놓고 이유를 로그에 남긴다. 두 번째 신호는 즉시 종료(코드 1).
+- 작업 더하기: `defineJob({ name: '<모듈>.<동작>', timeoutSec, retry?, dedupeKey?, handler })`(`apps/worker/src/jobs/registry.ts`)으로 정의하고 `jobs/index.ts` 목록에 넣는다 → `npm run worker:install`. 재시도를 다 쓴 작업은 `failed` 상태로 남는다(실패 목록 — `pgboss.job`의 `state = 'failed'`, 화면은 아직 없음).
+- 로그는 한 줄 JSON(`at` · `level` · `svc: worker` · `msg`). 운영 compose(`job-worker`) · Dockerfile 연결은 아직 없다.
+
 ## worktree (Orca 작업)
 - 준비: `scripts/worktree-env.ps1`(Orca 설정 스크립트 `-Seed -TestAccounts`) — worktree 전용 DB · 포트 · `.env`와 **의존성 접합**. main 체크아웃에서는 실행되지 않는다.
 - DB 역할(T-P1-17): 공용 개발 컨테이너에 역할 4개를 맞추고(`10-roles.sql`, 다시 실행 안전), worktree DB를 `neodb_owner` 소유로 만든 뒤 `20-database.sql`(기존 worktree DB면 개체 소유도 이전)을 돌린다. `.env`에 `DATABASE_URL`(neodb_app) · `DATABASE_OWNER_URL`(neodb_owner) 두 주소를 쓴다.

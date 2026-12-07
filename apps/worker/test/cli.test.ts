@@ -1,0 +1,32 @@
+import { EventEmitter } from 'node:events';
+import { describe, expect, it } from 'vitest';
+import { runInstall, runWorker } from '../src/cli.js';
+import { createLogger } from '../src/log.js';
+import { productionJobs, productionRegistry } from '../src/jobs/index.js';
+
+const sink = () => {
+  const lines: string[] = [];
+  return { lines, log: createLogger({ write: (s: string) => { lines.push(s); return true; } }) };
+};
+
+describe('명령 본체', () => {
+  it('[T-P2-200] worker 설정이 틀리면 이유를 로그에 남기고 종료 코드 1', async () => {
+    const { lines, log } = sink();
+    const exits: number[] = [];
+    const w = await runWorker({ env: { WORKER_CONCURRENCY: '0' }, proc: new EventEmitter(), exit: (c) => { exits.push(c); }, log });
+    expect(w).toBeUndefined();
+    expect(exits).toEqual([1]);
+    expect(JSON.parse(lines.at(-1)!).msg).toMatch(/DATABASE_URL이 없습니다.*WORKER_CONCURRENCY=0/);
+  });
+
+  it('[T-P2-200] 설치 명령은 소유 계정 주소가 없으면 1 + 이유', async () => {
+    const { lines, log } = sink();
+    expect(await runInstall({ env: { DATABASE_URL: 'postgres://neodb_app:x@h/d' }, log })).toBe(1);
+    expect(JSON.parse(lines.at(-1)!).msg).toMatch(/worker 설치 실패: .*DATABASE_OWNER_URL이 없습니다/);
+  });
+
+  it('[T-P2-200] 제품 등록표는 아직 비어 있다(작업은 T-P2-201 · 502가 더한다)', () => {
+    expect(productionJobs).toEqual([]);
+    expect(productionRegistry().list()).toEqual([]);
+  });
+});
