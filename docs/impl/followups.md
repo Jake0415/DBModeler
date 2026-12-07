@@ -470,5 +470,7 @@
 | F-463 | T-P2-603 리뷰(TP2603-07) | 2026-12-08 | 중간 | apps/web ConfirmPanel.tsx · WithdrawDialog.tsx | 신청 제목이 시스템명 100 + 영역명 100 + 버전으로 200자를 넘을 수 있음 · 신청 · 회수 사유 1,000자 입력 검사 없음(서버 422로만) | 제목 자르기(버전 보존) · 사유 길이 안내 | 604 전 | 열림 |
 | F-464 | T-P2-603 재리뷰 1(TP2603-R1-02) | 2026-12-08 | 중간 | apps/web pages/approvals/model/DiffDialog.tsx | [더 보기] 다음 쪽 조회가 잠깐 실패하면 이미 읽은 변경분 · 버튼이 사라지고 ‘사본 없음’ 안내 — 기존 결과 유지 + 다시 시도 | FE 작은 수정 | 604 전 | 열림 |
 | F-465 | T-P2-302c 리뷰 | 2026-12-08 | 중간 | apps/api/test model-imports | 시험 보강 — 감사 ‘업무 영역 만들기’ after.description 단언 없음(TP2302c-01) · 1000자 자르기 시험이 한글만 써 코드포인트 경계(😀) 확인 안 함(TP2302c-02) | 다음 model-imports 작업 때 | 403b | 열림 |
+| F-466 | T-P2-406 작업자 | 2026-12-08 | 중간 | packages/model-doc transactAtomic | 쓰기 한 건마다 사본에 전체 문서를 인코딩 · 적용 — 300엔터티 약 0.1초 · 500 약 0.15초 멈춤(끌기 놓기 · 입력 확정). 그림자 문서 유지 + 상태 벡터 차분 적용 등으로 문서 크기와 무관하게 | 계약(model-doc) 소작업 — 406w 전후 | P2 끝 전(G6 성능 행) | 열림 |
+| F-467 | T-P2-406 작업자 | 2026-12-08 | 중간 | packages/model-doc 쓰기 API | 화면 쪽 edits.ts에 둔 쓰기(renameEntity · setAttr · moveAttr · deleteAttr · 메모 · setPositions · createEntity)를 model-doc 공용 쓰기로 올리기 + RESERVED_VIEWS 상수 · 속성 기본값 · 메모 작성자 · 엔터티 분류 칸 | 계약 소작업(F-451 · F-453과 함께) | P3 | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
