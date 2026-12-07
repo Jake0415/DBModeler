@@ -217,7 +217,7 @@
           "model-versions"
         ],
         "summary": "모델 확정 신청(PN-38) — 고정 → 검증 → 커밋",
-        "description": "설계 §13.1 · D-040. 트랜잭션 주인 = modeling(§13.5). ① API가 collab 내부 RPC freeze(areaId, ver, key = Idempotency-Key)로 고정 — collab이 새 쓰기를 거부하고 대기 갱신을 내구 저장한 뒤 { seq, at, hash }를 돌려주고, API가 model_versions 고정 칸(frozen_* · freeze_key · freeze_expires_at = at + MODEL_FREEZE_TTL_SEC 기본 600초)을 기록 + NOTIFY model_version_state(frozen). ② 고정 순번까지의 문서로 model-doc toSnapshot → @neodb/rules snapshotHash로 해시를 다시 계산해 고정 해시와 맞춰 보고(다르면 500 · 고정 해제), 모델 검증 재검사(막음 0건이어야 — 아니면 422 VALIDATION_MODEL_CHECK, detail = { block, warn, items }, 고정 해제 unfreeze(check_failed)). ③ 한 트랜잭션에서 신청마다 새 model.snapshots 행(같은 내용이면 해시는 같아도 그 신청의 고정 순번 · 타입 규칙 판 · 명명 템플릿 판 · 비교 기준 base_ver · base_hash를 가진다 — TP2601-03) · appr.documents(type = model, snapshot_id · snapshot_hash, 결재선 = lineFor 스냅샷) · 버전 state = review · snapshot_id + 고정 칸 비움 · 감사 · 알림 outbox를 커밋하고 NOTIFY(review). 커밋 실패면 unfreeze(commit_failed). 같은 Idempotency-Key 재시도는 같은 결과(201 같은 본문, 0006). 같은 키 다른 본문 · 처리 중이면 409 CONFLICT_DUPLICATE(field Idempotency-Key). 다른 키로 이미 고정 중이면 409 CONFLICT_FROZEN, 버전이 edit가 아니면(결재 중 · 확정됨) 409 CONFLICT_STATE, expectedRev가 다르거나 고정 순번이 expectedSeq보다 크면(그사이 남의 저장) 409 CONFLICT_STALE_REVISION(detail.frozenSeq — 고정은 풀고 돌려준다), collab에 닿지 못하면 503 SERVER_UNAVAILABLE. 권한: model.submit(모델러) + 그 시스템 담당(범위 밖 403 FORBIDDEN_SCOPE). 회수는 이 경로가 아니라 approvals POST /api/v1/approvals/{id}/withdraw(approvalsWithdraw — x-perm에 model.submit 포함)를 쓴다 — 회수 · 반려되면 버전은 edit로(snapshot_id 비움, 문서는 계속 스냅샷을 가리킴).",
+        "description": "설계 §13.1 · D-040. 트랜잭션 주인 = modeling(§13.5). ① API가 collab 내부 RPC freeze(areaId, ver, key = Idempotency-Key)로 고정 — collab이 새 쓰기를 거부하고 대기 갱신을 내구 저장한 뒤 { seq, at, hash }를 돌려주고, API가 model_versions 고정 칸(frozen_* · freeze_key · freeze_expires_at = at + MODEL_FREEZE_TTL_SEC 기본 600초)을 기록 + NOTIFY model_version_state(frozen). ② 고정 순번까지의 문서로 model-doc toSnapshot → @neodb/rules snapshotHash로 해시를 다시 계산해 고정 해시와 맞춰 보고(다르면 500 · 고정 해제), 모델 검증 재검사(막음 0건이어야 — 아니면 422 VALIDATION_MODEL_CHECK, detail = { block, warn, items }, 고정 해제 unfreeze(check_failed)). ③ 한 트랜잭션에서 신청마다 새 model.snapshots 행(같은 내용이면 해시는 같아도 그 신청의 고정 순번 · 타입 규칙 판 · 명명 템플릿 판 · 비교 기준 base_ver · base_hash를 가진다 — TP2601-03) · appr.documents(type = model, snapshot_id · snapshot_hash, 결재선 = lineFor 스냅샷) · 버전 state = review · snapshot_id + 고정 칸 비움 · 감사 · 알림 outbox를 커밋하고 NOTIFY(review). 커밋 실패면 unfreeze(commit_failed). 같은 Idempotency-Key 재시도는 같은 결과(201 같은 본문, 0006). 같은 키 다른 본문 · 처리 중이면 409 CONFLICT_DUPLICATE(field Idempotency-Key). 다른 키로 이미 고정 중이면 409 CONFLICT_FROZEN, 버전이 edit가 아니면(결재 중 · 확정됨) 409 CONFLICT_STATE, expectedRev가 다르거나 고정 순번이 expectedSeq보다 크면(그사이 남의 저장) 409 CONFLICT_STALE_REVISION(detail.frozenSeq — 고정은 풀고 돌려준다), collab에 닿지 못하면 503 SERVER_UNAVAILABLE. 권한: model.submit(모델러) + 그 시스템 담당(범위 밖 403 FORBIDDEN_SCOPE). 회수는 이 경로가 아니라 approvals POST /api/v1/approvals/{id}/withdraw(approvalsWithdraw — x-perm에 model.submit 포함)를 쓴다 — 회수 · 반려되면 버전은 edit로(snapshot_id 비움, 문서는 계속 스냅샷을 가리킴). 재검사(T-P2-602a) = @neodb/rules modelCheck(고정 순번 스냅샷의 살아 있는 항목, { policy: 검수 기준 v{check_ver}(신청 때 판 — 새 스냅샷 행의 check_ver로 고정, 승인 재검사 §13.3이 같은 판으로 다시 계산), judge: 그 시점 사전으로 stdJudge → stdJudgeMap, phys: 마지막 [물리에 반영] 물리 모델(model-doc에 기준이 생기기 전에는 null — sync 0건 · syncBasis none), editing: false }). 422 detail = ModelCheckBlockedDetail { block, warn, items(grp std · name · struct · sync — 순서는 목업 modelCheck와 같음), stdJudged, syncBasis } — 막음 0건이어도 stdJudged가 false면(사전을 읽지 못함) 신청을 막고 503으로 돌려준다(표준 판정 없이 통과시키지 않음). collab 내부 RPC 전송은 @neodb/domain collab-rpc.ts(POST {COLLAB_RPC_URL}/internal/v1/freeze · unfreeze, 비밀 헤더 · X-Request-Id, freeze 10초 넘으면 503 SERVER_UNAVAILABLE).",
         "x-perm": "model.submit",
         "x-errors": [
           "AUTH_REQUIRED",
@@ -466,7 +466,7 @@
             }
           },
           "422": {
-            "description": "모델 검증 막음 — 막는 항목 목록(목업 modelCheck)",
+            "description": "모델 검증 막음 — detail = ModelCheckBlockedDetail(@neodb/rules modelCheck 결과: block · warn · items · stdJudged · syncBasis)",
             "content": {
               "application/json": {
                 "schema": {
@@ -480,16 +480,18 @@
                       "detail": {
                         "block": 2,
                         "warn": 0,
+                        "stdJudged": true,
+                        "syncBasis": "phys",
                         "items": [
                           {
-                            "grp": "name",
-                            "code": "DUP-PHYS",
+                            "grp": "struct",
+                            "code": "dupCol",
                             "lvl": "block",
                             "e": "e1",
                             "en": "사원",
                             "ai": "a12",
                             "a": "부서번호",
-                            "msg": "같은 엔터티에 물리명 DEPT_NO가 두 번 있습니다"
+                            "msg": "컬럼 물리명 DEPT_NO — ‘소속부서번호’(DEPT_NO)과 같음(대소문자 무시)"
                           },
                           {
                             "grp": "sync",
@@ -499,8 +501,8 @@
                             "en": "부서",
                             "ai": null,
                             "a": null,
-                            "msg": "논리 모델 변경이 물리 모델에 반영되지 않았습니다",
-                            "sync": "e2.name"
+                            "msg": "엔터티명 부서정보 → 부서 — 물리에 반영 대기",
+                            "sync": "E:e2"
                           }
                         ]
                       }
@@ -1231,6 +1233,14 @@
             ],
             "description": "@neodb/domain MODEL_SNAPSHOT_ORIGINS — legacy = 0009 이전 행을 채운 이전 판(본문은 빈 제출본, 화면은 그 자리에서 계산 — 02-flows 368)"
           },
+          "checkVer": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "description": "재검사에 쓴 검수 기준 판(CheckPolicy.ver — 0011 model.snapshots.check_ver). submit이면 1 이상, legacy는 null. 승인 재검사(§13.3)가 이 판으로 다시 계산. 602 서버는 늘 채운다(선택 칸 — 0011 이전 응답과 호환)"
+          },
           "by": {
             "type": "string"
           },
@@ -1544,6 +1554,117 @@
               }
             ],
             "description": "비교 기준 확정본 해시"
+          }
+        }
+      },
+      "ModelCheckItem": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "grp",
+          "code",
+          "lvl",
+          "e",
+          "en",
+          "ai",
+          "a",
+          "msg"
+        ],
+        "description": "모델 검증 항목(@neodb/domain ModelCheckItem — 목업 modelCheck item). code 예: std entPhys · entRule · attrStd · attrGone · attrRule · xtype / name entDef · entDefShort · attrDef · attrDefShort · nameDup / struct noPk · noRel · phys · pkNn · fkMiss · fkType · mn · dupCol · dupTable · dupEnt / sync syncPend",
+        "properties": {
+          "grp": {
+            "type": "string",
+            "enum": [
+              "std",
+              "name",
+              "struct",
+              "sync"
+            ]
+          },
+          "code": {
+            "type": "string"
+          },
+          "lvl": {
+            "type": "string",
+            "enum": [
+              "block",
+              "warn"
+            ]
+          },
+          "e": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "엔터티 id"
+          },
+          "en": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "엔터티 이름"
+          },
+          "ai": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "속성 id"
+          },
+          "a": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "속성 이름"
+          },
+          "msg": {
+            "type": "string"
+          },
+          "sync": {
+            "type": "string",
+            "description": "sync 항목의 미동기화 키(E:엔터티 · A:엔터티:속성 · R:관계)"
+          },
+          "rel": {
+            "type": "string",
+            "description": "관계 항목(fkMiss · fkType · mn)의 관계 id"
+          }
+        }
+      },
+      "ModelCheckBlockedDetail": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "block",
+          "warn",
+          "items"
+        ],
+        "description": "422 VALIDATION_MODEL_CHECK detail(@neodb/domain ModelCheckBlockedDetail). stdJudged = 표준 판정을 했는가(false면 std 항목 0건), syncBasis = 동기화 기준(phys 마지막 물리 반영본 · none 기준 없음 — sync 0건)",
+        "properties": {
+          "block": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "warn": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ModelCheckItem"
+            }
+          },
+          "stdJudged": {
+            "type": "boolean"
+          },
+          "syncBasis": {
+            "type": "string",
+            "enum": [
+              "phys",
+              "none"
+            ]
           }
         }
       }

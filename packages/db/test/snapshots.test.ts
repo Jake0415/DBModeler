@@ -5,7 +5,7 @@ import { MODEL_SNAPSHOT_ORIGINS, DBMS_LIST, DDL_DOWNLOADABLE_BASIS, DDL_PRESETS,
 // 표 정의는 schema.ts에서 읽는다(schema-catalog ↔ schema.ts 순환 — 진입을 schema.ts로, 앱의 index.ts와 같은 순서)
 import {
   DDL_PRESETS_DB, EXPORT_API_COLUMNS, EXPORT_BASIS_KINDS_DB, EXPORT_DBMS_DB, EXPORT_INTERNAL_COLUMNS, EXPORT_KINDS_DB, EXPORT_STATUSES_DB, EXPORT_UPDATABLE_COLS,
-  SNAPSHOT_ORIGINS_DB, documents, modelVersions, outputExports, snapshots,
+  SNAPSHOT_ORIGINS_DB, changeBatches, documents, itemChanges, modelVersions, outputExports, snapshots, ydocUpdates,
 } from '../src/schema.js';
 
 // T-P2-601 스냅샷 · 고정 칸 · 산출물 기록 정의(drizzle — 마이그레이션 0009가 여기서 생성). DB 동작은 integration/snapshots.integration.ts.
@@ -17,6 +17,26 @@ const fks = (t: PgTable) => cfg(t).foreignKeys.map((f) => {
   return `${f.getName()}: ${r.columns.map((c) => c.name).join(',')} → ${cfg(r.foreignTable).schema}.${cfg(r.foreignTable).name}(${r.foreignColumns.map((c) => c.name).join(',')})`;
 }).sort();
 
+describe('0011 표 정의(T-P2-602a)', () => {
+  it('[ARCH-13.3] model.snapshots.check_ver — 검수 기준 판 칸 · 검사 제약(601 제약 이름 그대로)', () => {
+    expect(checks(snapshots)).toEqual(expect.arrayContaining(['snapshots_base_ck', 'snapshots_check_ver_ck', 'snapshots_origin_ck']));
+    expect(cfg(snapshots).columns.find((c) => c.name === 'check_ver')).toMatchObject({ notNull: false, columnType: 'PgInteger' });
+  });
+
+  it('[F-379] 묶음 외래 키 3곳 = (area_id, ver, id) 복합 참조 · 대상 고유 제약', () => {
+    expect(cfg(changeBatches).uniqueConstraints.map((u) => u.getName())).toContain('change_batches_id_area_ver_uq');
+    expect(fks(changeBatches)).toContain('change_batches_undone_by_fk: area_id,ver,undone_by → model.change_batches(area_id,ver,id)');
+    expect(fks(itemChanges)).toContain('item_changes_batch_fk: area_id,ver,batch_id → model.change_batches(area_id,ver,id)');
+    expect(fks(ydocUpdates)).toContain('ydoc_updates_batch_fk: area_id,ver,batch_id → model.change_batches(area_id,ver,id)');
+  });
+
+  it('[F-379] 0011 SQL — 고유 제약을 외래 키보다 먼저 · 데이터를 지우는 문장 없음', () => {
+    const sqlText = readFileSync(new URL('../migrations/0011_snapshot_check_ver.sql', import.meta.url), 'utf8');
+    expect(sqlText.indexOf('change_batches_id_area_ver_uq" UNIQUE')).toBeLessThan(sqlText.indexOf('ADD CONSTRAINT "change_batches_undone_by_fk"'));
+    expect(sqlText).not.toMatch(/\b(DELETE FROM|TRUNCATE|DROP TABLE|DROP COLUMN)\b/i);
+  });
+});
+
 describe('0009 표 정의', () => {
   it('[RP-R01] model_versions 고정 칸 여섯 + snapshot_id · 검사 제약 세 개', () => {
     expect(colNames(modelVersions)).toEqual(expect.arrayContaining(['frozen_seq', 'frozen_hash', 'frozen_at', 'frozen_by', 'freeze_key', 'freeze_expires_at', 'snapshot_id']));
@@ -26,7 +46,7 @@ describe('0009 표 정의', () => {
 
   it('[RP-R01] model.snapshots — 칸 · 고유 · 외래 키', () => {
     expect(cfg(snapshots).schema).toBe('model');
-    expect(colNames(snapshots)).toEqual(['id', 'area_id', 'ver', 'hash', 'body', 'seq', 'type_rules_ver', 'naming_template_id', 'naming_template_ver', 'base_ver', 'base_hash', 'origin', 'by', 'at']);
+    expect(colNames(snapshots)).toEqual(['id', 'area_id', 'ver', 'hash', 'body', 'seq', 'type_rules_ver', 'naming_template_id', 'naming_template_ver', 'base_ver', 'base_hash', 'origin', 'check_ver', 'by', 'at']);
     // [TP2601-03] 신청마다 새 행 — (영역, 버전, 해시) 고유 없음
     expect(cfg(snapshots).uniqueConstraints.map((u) => u.getName()).sort()).toEqual(['snapshots_id_area_ver_uq', 'snapshots_id_hash_uq']);
     expect(SNAPSHOT_ORIGINS_DB).toEqual(MODEL_SNAPSHOT_ORIGINS);

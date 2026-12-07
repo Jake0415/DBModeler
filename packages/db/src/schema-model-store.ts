@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { bigint, check, customType, foreignKey, index, integer, pgSchema, primaryKey, text, timestamp, uuid } from 'drizzle-orm/pg-core';
+import { bigint, check, customType, foreignKey, index, integer, pgSchema, primaryKey, text, timestamp, unique, uuid } from 'drizzle-orm/pg-core';
 import { modelVersions } from './schema-catalog.js';
 
 // model 스키마 이름만 여기서 다시 잡는다(schema-catalog의 model과 같은 'model') — T-P2-601에서 schema-appr → schema-snapshots → schema-catalog → schema.ts 순환이 생겨,
@@ -48,7 +48,10 @@ export const changeBatches = model.table(
   },
   (t) => [
     foreignKey({ name: 'change_batches_version_fk', columns: [t.areaId, t.ver], foreignColumns: [modelVersions.areaId, modelVersions.ver] }).onDelete('cascade'),
-    foreignKey({ name: 'change_batches_undone_by_fk', columns: [t.undoneBy], foreignColumns: [t.id] }),
+    /** 묶음 참조 복합 외래 키 대상 — 참조하는 쪽과 같은 (영역, 버전)의 묶음만(F-379) */
+    unique('change_batches_id_area_ver_uq').on(t.areaId, t.ver, t.id),
+    /** 취소 묶음은 같은 (영역, 버전)의 묶음만(F-379 — 0011, undone_by가 null이면 검사하지 않음) */
+    foreignKey({ name: 'change_batches_undone_by_fk', columns: [t.areaId, t.ver, t.undoneBy], foreignColumns: [t.areaId, t.ver, t.id] }),
     check('change_batches_kind_ck', sql`${t.kind} in ${inList(MODEL_BATCH_KINDS_DB)}`),
     check('change_batches_seq_ck', sql`${t.seqFrom} > 0 and (${t.seqTo} is null or ${t.seqFrom} <= ${t.seqTo})`),
     index('change_batches_at_idx').on(t.areaId, t.ver, t.at),
@@ -73,7 +76,7 @@ export const ydocUpdates = model.table(
   (t) => [
     primaryKey({ name: 'ydoc_updates_pkey', columns: [t.areaId, t.ver, t.seq] }),
     foreignKey({ name: 'ydoc_updates_version_fk', columns: [t.areaId, t.ver], foreignColumns: [modelVersions.areaId, modelVersions.ver] }).onDelete('cascade'),
-    foreignKey({ name: 'ydoc_updates_batch_fk', columns: [t.batchId], foreignColumns: [changeBatches.id] }),
+    foreignKey({ name: 'ydoc_updates_batch_fk', columns: [t.areaId, t.ver, t.batchId], foreignColumns: [changeBatches.areaId, changeBatches.ver, changeBatches.id] }),
     check('ydoc_updates_seq_ck', sql`${t.seq} > 0`),
   ],
 );
@@ -123,7 +126,7 @@ export const itemChanges = model.table(
   (t) => [
     primaryKey({ name: 'item_changes_pkey', columns: [t.areaId, t.ver, t.itemKey, t.seq] }),
     foreignKey({ name: 'item_changes_version_fk', columns: [t.areaId, t.ver], foreignColumns: [modelVersions.areaId, modelVersions.ver] }).onDelete('cascade'),
-    foreignKey({ name: 'item_changes_batch_fk', columns: [t.batchId], foreignColumns: [changeBatches.id] }),
+    foreignKey({ name: 'item_changes_batch_fk', columns: [t.areaId, t.ver, t.batchId], foreignColumns: [changeBatches.areaId, changeBatches.ver, changeBatches.id] }),
     check('item_changes_seq_ck', sql`${t.seq} > 0`),
     index('item_changes_seq_idx').on(t.areaId, t.ver, t.seq),
   ],

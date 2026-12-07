@@ -78,6 +78,13 @@
       "when": 1796679889775,
       "tag": "0010_user_areas_hist_acts",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1796686042428,
+      "tag": "0011_snapshot_check_ver",
+      "breakpoints": true
     }
   ]
 }
