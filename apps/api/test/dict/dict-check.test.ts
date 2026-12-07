@@ -1,7 +1,7 @@
 import type { HttpException } from '@nestjs/common';
 import { describe, expect, it } from 'vitest';
 import { defaultCheckPolicy, type Actor, type CheckItem } from '@neodb/domain';
-import { COMMON_CLASS_LOCKED_MSG, COMMON_LOCKED_MSG, runChecks, toCheckItem, type CheckEnv } from '../../src/dict/dict-check.ctx.js';
+import { COMMON_CLASS_LOCKED_MSG, COMMON_LOCKED_MSG, openFor, runChecks, toCheckItem, type CheckEnv } from '../../src/dict/dict-check.ctx.js';
 import { parseChangesQuery, parseCheckRequest } from '../../src/dict/dict-check.input.js';
 import { DictCheckService } from '../../src/dict/dict-check.service.js';
 import { itemCheckFail } from '../../src/approvals/item-check.port.js';
@@ -47,6 +47,23 @@ describe('[T-P2-202b] ctx 판정 — runChecks', () => {
     const msgs = runChecks(items, env({ open }))[0]!.problems.filter((p) => p.f === 'name' && p.lvl === 'block').map((p) => p.msg);
     expect(msgs).toContain('REQ-B에서 같은 이름을 신청 중');
     expect(msgs).not.toContain('같은 이름으로 다른 신청이 진행 중입니다');
+  });
+  it('[TP2202b-01] 용어 분해에는 결재 중 신규 단어(다른 문서 · 못 보는 문서 포함)를 쓴다 — 미등록이 아니라 승인 전 경고', () => {
+    const open = [{ doc: null, item: { kind: 'word' as const, op: 'add' as const, name: '대기', abbr: 'PEND' } }];
+    const dict = [{ id: 'W-2', kind: 'word' as const, name: '번호', abbr: 'NO', ver: 1, status: 'active' as const, isFormat: true }, { id: 'D-1', kind: 'domain' as const, name: '번호V20', abbr: '', ver: 1, status: 'active' as const }];
+    const [t, e] = runChecks([{ key: 't', kind: 'term', name: '대기번호', abbr: 'PEND_NO', dom: '번호V20' }, { key: 'e', kind: 'entity-term', name: '대기번호정보', abbr: 'PEND_NO_I' }], env({ dict, open }));
+    expect(t!.problems).toEqual([{ f: 'name', msg: '승인 전 단어: 대기', lvl: 'warn' }]);
+    expect(e!.problems.filter((p) => p.lvl === 'block')).toEqual([]);
+    expect(e!.problems).toContainEqual({ f: 'name', msg: '승인 전 단어: 대기', lvl: 'warn' });
+  });
+  it('[TP2202b-01][F-362] openFor — 같은 종류를 앞에(번호 선택), 용어 · 엔터티 용어만 그 뒤에 신규 단어, 그 밖 종류는 같은 종류만', () => {
+    const w = { doc: 'REQ-W', item: { kind: 'word' as const, op: 'add' as const, name: '가' } };
+    const t = { doc: 'REQ-T', item: { kind: 'term' as const, op: 'add' as const, name: '가' } };
+    const c = { doc: 'REQ-C', item: { kind: 'code' as const, op: 'add' as const, name: '가' } };
+    expect(openFor([w, t, c], { kind: 'term', name: '가' }).map((o) => o.doc)).toEqual(['REQ-T', 'REQ-W']);
+    expect(openFor([w, t, c], { kind: 'entity-term', name: '가' }).map((o) => o.doc)).toEqual(['REQ-W']);
+    expect(openFor([w, t, c], { kind: 'code', name: '가' }).map((o) => o.doc)).toEqual(['REQ-C']);
+    expect(openFor([w, t, c], { kind: 'word', name: '가' }).map((o) => o.doc)).toEqual(['REQ-W']);
   });
   it('[F-365] 변경 · 미사용 · 삭제 대상이 공통 표준이면 맨 앞에 막음(분류는 분류 문구) · 추가 · 기관 항목은 아님', () => {
     const items: CheckItem[] = [

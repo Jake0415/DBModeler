@@ -1,10 +1,11 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { schema } from '@neodb/db';
-import { defaultCheckPolicy, type CheckDictEntry, type CheckItem, type CheckType, type Role } from '@neodb/domain';
+import { defaultCheckPolicy, type Actor, type CheckDictEntry, type CheckItem, type CheckType, type Role } from '@neodb/domain';
 import { checkItems } from '@neodb/rules';
 import { seedCatalogDefaults } from '../../../../packages/db/src/catalog-seed.js';
 import { COMMON_LOCKED_MSG } from '../../src/dict/dict-check.ctx.js';
+import { DictCheckService } from '../../src/dict/dict-check.service.js';
 import { PW, addUser, appUrl, startApi, type Reply, type TestApi } from './api.js';
 import { startMigratedPg, type TestPg } from './pg.js';
 
@@ -25,6 +26,7 @@ const ACCOUNTS: Record<string, MkUser> = {
   tbiz: { roles: ['biz'], systems: ['ERP'] },
   texp: { roles: ['modeler'], systems: ['ERP'], kind: 'out' },
   tstop: { roles: ['modeler'], systems: ['ERP'] },
+  tstale: { roles: ['modeler'], systems: ['ERP'] },
 };
 const NINE = ['tadm', 'tda', 'tda2', 'tmod', 'tmodin', 'town', 'taud', 'tview', 'tbiz'];
 
@@ -133,12 +135,41 @@ describe('통합: 사전 미리 검사 · 변경 내역(T-P2-202b)', () => {
     });
 
     it('[F-362] 결재 중 항목은 검사 항목과 같은 종류만 — 다른 종류(못 보는 문서)의 번호 대신 같은 종류 문서 번호', async () => {
-      const a = await submit('tbiz', [{ key: 'w', kind: 'word', op: 'add', name: '고객번호', abbr: 'CUSTNO' }]); // tmod는 못 봄 · 종류 word
+      // tmod는 못 보는 다른 종류(코드) 같은 이름 — 단어였다면 분해(TP2202b-01)에도 쓰여 약어 조합이 바뀌므로 코드로. 단어 섞임 순서는 단위 시험(openFor)
+      const a = await submit('tbiz', [{ key: 'c', kind: 'code', op: 'add', name: '고객번호', abbr: 'CUST_NO_CD', after: { vals: [{ v: '1', nm: '일' }] } }]);
       const b = await submit('tmod', [{ key: 't', kind: 'term', op: 'add', name: '고객번호', abbr: 'CUST_NO', dom: '번호V20' }]);
       const r = await check('tmod', [{ key: 't', kind: 'term', name: '고객번호', abbr: 'CUST_NO', dom: '번호V20' }]);
       const ps = (r.body.results as Array<{ problems: Array<{ msg: string; lvl: string }> }>)[0]!.problems.filter((p) => p.lvl === 'block').map((p) => p.msg);
       expect(ps).toEqual([`${b.id}에서 같은 이름을 신청 중`]);
       expect(JSON.stringify(r.body)).not.toContain(a.id);
+    });
+
+    it('[TP2202b-01] 결재 중 신규 단어를 분해에 쓴다 — 그 단어를 포함한 용어는 미등록이 아니라 승인 전 경고(막음 아님) · 같은 용어 신청 201', async () => {
+      await submit('tmod', [{ key: 'w', kind: 'word', op: 'add', name: '대기구성', abbr: 'PENDW' }]);
+      const term = { key: 't', kind: 'term', name: '대기구성번호', abbr: 'PENDW_NO', dom: '번호V20' };
+      for (const who of ['tmod', 'tmodin']) { // 문서를 못 보는 사람(tmodin)도 분해는 같다 — 번호는 문구에 없다
+        const r = await check(who, [term]);
+        expect(r.status, JSON.stringify(r.body)).toBe(200);
+        expect(r.body, who).toMatchObject({ blocking: false, results: [{ key: 't', problems: [{ f: 'name', msg: '승인 전 단어: 대기구성', lvl: 'warn' }] }] });
+      }
+      const s = await req('POST', '/approvals', { who: 'tmodin', body: newBody([{ ...term, op: 'add' }]) });
+      expect(s.status, JSON.stringify(s.body)).toBe(201);
+    });
+
+    it('[TP2202b-02] 가드 뒤 DB에서 신청 권한이 회수되면 서비스 재검사가 403 FORBIDDEN_STALE_PERMISSION — 판정 없이 멈춘다', async () => {
+      const body = { items: [{ key: 'r', kind: 'word', name: '회수단어', abbr: 'REVW' }] };
+      expect((await check('tstale', body.items)).status).toBe(200); // 회수 전 — 허용
+      await pg.owner.pool.query(`delete from iam.user_roles where user_id = 'tstale'`);
+      // HTTP: 가드가 지금 역할을 보므로 가드에서 403 FORBIDDEN
+      expect((await check('tstale', body.items)).body).toMatchObject({ code: 'FORBIDDEN' });
+      // 가드를 지난 뒤(가드가 본 실행자 = 회수 전 값) — 서비스가 지금 DB로 다시 보고 403 FORBIDDEN_STALE_PERMISSION(approvals F-351 시험과 같은 방식)
+      const svc = api.app.get(DictCheckService, { strict: false });
+      const staleActor = { id: 'tstale', name: '시험 tstale', roles: ['modeler'], systems: ['ERP'], status: 'active', kind: 'in', pwTemp: false } as unknown as Actor;
+      const out = await svc.check(staleActor, body).then((v) => ({ ok: v }), (e: { getStatus(): number; getResponse(): J }) => ({ status: e.getStatus(), body: e.getResponse() }));
+      expect(out).toMatchObject({ status: 403, body: { code: 'FORBIDDEN_STALE_PERMISSION', detail: { perm: 'dict.request' } } });
+      expect('ok' in out).toBe(false); // 판정 결과(results · blocking) 없음
+      // 권한이 있는 실행자는 같은 경로로 판정을 받는다
+      await expect(svc.check({ ...(staleActor as object), id: 'tmod' } as Actor, body)).resolves.toMatchObject({ policyVer: 3, results: [{ key: 'r' }] });
     });
 
     it('[F-365] 공통 표준 항목을 바꾸는 신청은 막음 — 미리 검사 · 신청 재검사 둘 다(목업 문구)', async () => {

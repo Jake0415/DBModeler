@@ -103,12 +103,13 @@ export async function loadCheckEnv(db: Q, me: Actor, rctx: RulesCtx, items: read
     for (const h of hit) common.add(`${k}:${h.id}`);
   }
 
-  // 결재 중 추가 항목(같은 이름) — 열람 판정
+  // 결재 중 추가 항목 — 같은 이름(이름 충돌) + 신규 단어 전부(분해 — 승인 전 단어, TP2202b-01). 열람 판정
   let open: CheckOpenItem[] = [];
-  if (names.length) {
+  const nameCond = names.length ? sql`(${I.name} = any(${tarr(names)}) or ${I.kind} = 'word')` : sql`${I.kind} = 'word'`;
+  {
     const its = await db.select({ docId: I.docId, key: I.key, kind: I.kind, op: I.op, itemId: I.itemId, name: I.name, abbr: I.abbr, after: I.after })
       .from(I).innerJoin(D, sql`${D.id} = ${I.docId}`)
-      .where(sql`${D.type} = 'dict' and ${D.step} = any(${tarr(APPR_REVIEW_STEPS)}) and ${I.status} <> 'rejected' and ${I.op} = 'add' and ${I.name} = any(${tarr(names)})`)
+      .where(sql`${D.type} = 'dict' and ${D.step} = any(${tarr(APPR_REVIEW_STEPS)}) and ${I.status} <> 'rejected' and ${I.op} = 'add' and ${nameCond}`)
       .orderBy(D.createdAt, D.id, I.seq);
     if (its.length) {
       const ids = [...new Set(its.map((x) => x.docId))];
@@ -126,8 +127,18 @@ export async function loadCheckEnv(db: Q, me: Actor, rctx: RulesCtx, items: read
 
 /**
  * 항목마다 판정 — rules checkItem(나머지 항목 = batch, 변경 · 미사용 · 삭제는 자기 자신 제외 = self — rules checkItems와 같은 조립) +
- * F-362(open을 그 항목 종류로) + F-365(공통 표준 대상 막음, 맨 앞).
+ * F-362(이름 충돌은 그 항목 종류의 결재 중 항목으로) + TP2202b-01(용어 · 엔터티 용어 분해에는 결재 중 신규 단어도) + F-365(공통 표준 대상 막음, 맨 앞).
  */
+/**
+ * 항목 하나에 넘길 결재 중 항목 — 같은 종류(이름 충돌 · 문서 번호 선택, F-362)를 앞에, 용어 · 엔터티 용어면 그 뒤에 다른 종류의 신규 단어(분해 입력, TP2202b-01).
+ * rules checkItem은 충돌을 '같은 이름 · 같은 종류'로 보고 문서 번호는 같은 이름의 첫 항목에서 고르므로, 같은 종류를 앞에 두면 단어가 섞여도 번호를 다른 종류 문서에서 고르지 않는다.
+ * 단어가 아닌 다른 종류(도메인 · 코드 · 분류)는 분해를 하지 않으니 같은 종류만.
+ */
+export function openFor(open: readonly CheckOpenItem[], it: CheckItem): CheckOpenItem[] {
+  const same = open.filter((o) => o.item.kind === it.kind);
+  return it.kind === 'term' || it.kind === 'entity-term' ? [...same, ...open.filter((o) => o.item.kind === 'word')] : same;
+}
+
 export function runChecks(items: readonly CheckItem[], env: CheckEnv): Array<{ key: string; problems: CheckProblem[] }> {
   const open = env.ctx.open ?? [];
   return items.map((it) => {
@@ -135,7 +146,7 @@ export function runChecks(items: readonly CheckItem[], env: CheckEnv): Array<{ k
     const lock: CheckProblem[] = op !== 'add' && it.id && env.common.has(`${it.kind}:${it.id}`)
       ? [{ f: 'name', msg: it.kind === 'class' ? COMMON_CLASS_LOCKED_MSG : COMMON_LOCKED_MSG, lvl: 'block', rule: 'dict.commonLocked' }]
       : [];
-    const problems = checkItem(it, { ...env.ctx, open: open.filter((o) => o.item.kind === it.kind), batch: items, self: op === 'add' ? undefined : it.id });
+    const problems = checkItem(it, { ...env.ctx, open: openFor(open, it), batch: items, self: op === 'add' ? undefined : it.id });
     return { key: it.key ?? '', problems: [...lock, ...problems] };
   });
 }
