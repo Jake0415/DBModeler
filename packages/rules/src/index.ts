@@ -12,3 +12,6 @@ export * from './appr-visibility.js';
 export * from './dict-check.js';
 export * from './dict-changes.js';
 export * from './header-map.js';
+export * from './ddl.js';
+export * from './gate-b.js';
+export * from './compliance.js';

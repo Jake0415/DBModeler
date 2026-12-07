@@ -1,5 +1,6 @@
 import {
   defaultCheckPolicy,
+  type Dbms,
   type CheckClass,
   type CheckDictEntry,
   type CheckGroup,
@@ -56,6 +57,8 @@ export function josa(w: string, pair: string): string {
 }
 
 const FIELD_LABEL: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  entity: { name: '엔터티명', phys: '테이블명(물리)' },
+  attr: { name: '속성명', phys: '컬럼명(물리)' },
   word: { name: '단어명', abbr: '단어 영문약어명', eng: '영문명', desc: '설명' },
   domain: { name: '도메인명', desc: '설명' },
   term: { name: '용어명', abbr: '용어 영문약어명', desc: '설명' },
@@ -88,6 +91,20 @@ const RESERVED: Readonly<Record<CheckPolicy['dbms'], ReadonlySet<string>>> = {
 /** DBMS 예약어(목업 isReserved — 대문자로 비교) */
 export const isReservedWord = (v: string, dbms: CheckPolicy['dbms'] = 'oracle'): boolean => RESERVED[dbms].has(String(v).toUpperCase());
 
+/**
+ * MySQL / MariaDB 예약어(MySQL 8.0 reserved 표 — T-P2-701 조정자 판단: 목업은 ‘PostgreSQL 아니면 Oracle’, 401이 이미 MySQL 64자로 갈랐으므로 같은 방식).
+ */
+const MYSQL_RESERVED: ReadonlySet<string> = new Set(
+  'ACCESSIBLE ADD ALL ALTER ANALYZE AND AS ASC ASENSITIVE BEFORE BETWEEN BIGINT BINARY BLOB BOTH BY CALL CASCADE CASE CHANGE CHAR CHARACTER CHECK COLLATE COLUMN CONDITION CONSTRAINT CONTINUE CONVERT CREATE CROSS CUBE CUME_DIST CURRENT_DATE CURRENT_TIME CURRENT_TIMESTAMP CURRENT_USER CURSOR DATABASE DATABASES DAY_HOUR DAY_MICROSECOND DAY_MINUTE DAY_SECOND DEC DECIMAL DECLARE DEFAULT DELAYED DELETE DENSE_RANK DESC DESCRIBE DETERMINISTIC DISTINCT DISTINCTROW DIV DOUBLE DROP DUAL EACH ELSE ELSEIF EMPTY ENCLOSED ESCAPED EXCEPT EXISTS EXIT EXPLAIN FALSE FETCH FIRST_VALUE FLOAT FLOAT4 FLOAT8 FOR FORCE FOREIGN FROM FULLTEXT FUNCTION GENERATED GET GRANT GROUP GROUPING GROUPS HAVING HIGH_PRIORITY HOUR_MICROSECOND HOUR_MINUTE HOUR_SECOND IF IGNORE IN INDEX INFILE INNER INOUT INSENSITIVE INSERT INT INT1 INT2 INT3 INT4 INT8 INTEGER INTERSECT INTERVAL INTO IO_AFTER_GTIDS IO_BEFORE_GTIDS IS ITERATE JOIN JSON_TABLE KEY KEYS KILL LAG LAST_VALUE LATERAL LEAD LEADING LEAVE LEFT LIKE LIMIT LINEAR LINES LOAD LOCALTIME LOCALTIMESTAMP LOCK LONG LONGBLOB LONGTEXT LOOP LOW_PRIORITY MASTER_BIND MASTER_SSL_VERIFY_SERVER_CERT MATCH MAXVALUE MEDIUMBLOB MEDIUMINT MEDIUMTEXT MIDDLEINT MINUTE_MICROSECOND MINUTE_SECOND MOD MODIFIES NATURAL NOT NO_WRITE_TO_BINLOG NTH_VALUE NTILE NULL NUMERIC OF ON OPTIMIZE OPTIMIZER_COSTS OPTION OPTIONALLY OR ORDER OUT OUTER OUTFILE OVER PARTITION PERCENT_RANK PRECISION PRIMARY PROCEDURE PURGE RANGE RANK READ READS READ_WRITE REAL RECURSIVE REFERENCES REGEXP RELEASE RENAME REPEAT REPLACE REQUIRE RESIGNAL RESTRICT RETURN REVOKE RIGHT RLIKE ROW ROWS ROW_NUMBER SCHEMA SCHEMAS SECOND_MICROSECOND SELECT SENSITIVE SEPARATOR SET SHOW SIGNAL SMALLINT SPATIAL SPECIFIC SQL SQLEXCEPTION SQLSTATE SQLWARNING SQL_BIG_RESULT SQL_CALC_FOUND_ROWS SQL_SMALL_RESULT SSL STARTING STORED STRAIGHT_JOIN SYSTEM TABLE TERMINATED THEN TINYBLOB TINYINT TINYTEXT TO TRAILING TRIGGER TRUE UNDO UNION UNIQUE UNLOCK UNSIGNED UPDATE USAGE USE USING UTC_DATE UTC_TIME UTC_TIMESTAMP VALUES VARBINARY VARCHAR VARCHARACTER VARYING VIRTUAL WHEN WHERE WHILE WINDOW WITH WRITE XOR YEAR_MONTH ZEROFILL'.split(' '),
+);
+const dbmsOf = (d: Dbms | CheckPolicy['dbms']): Dbms => (d === 'oracle' ? 'Oracle' : d === 'postgresql' ? 'PostgreSQL' : d);
+/** DBMS 4종 예약어 — Oracle · Tibero(= Oracle 표) · PostgreSQL · MySQL(MariaDB 포함). 대문자로 비교 */
+export function isDbmsReserved(v: string, dbms: Dbms): boolean {
+  const u = String(v).toUpperCase();
+  if (dbms === 'MySQL') return MYSQL_RESERVED.has(u);
+  return RESERVED[dbms === 'PostgreSQL' ? 'postgresql' : 'oracle'].has(u);
+}
+
 type RuleKind = keyof CheckPolicy['fields'];
 
 /**
@@ -96,14 +113,26 @@ type RuleKind = keyof CheckPolicy['fields'];
  */
 export function ruleProblems(k: RuleKind, f: string, value: unknown, pol: CheckPolicy, o: { f?: string; dbms?: CheckPolicy['dbms'] } = {}): CheckProblem[] {
   const r = (pol.fields[k] as Record<string, FieldRule | undefined>)[f];
+  return fieldRuleProblems(k, f, r, value, pol.ver, o.f || f, o.dbms || pol.dbms);
+}
+
+/**
+ * 모델 이름 규칙(엔터티명 · 테이블명(물리) · 속성명 · 컬럼명(물리) — 목업 entRuleProblems · attrRuleProblems, f = 'n' | 'p').
+ * 예약어 판정은 DBMS 4종 표(Tibero = Oracle). 게이트 B · 준수율이 쓴다(T-P2-701).
+ */
+export function modelRuleProblems(kind: 'entity' | 'attr', field: 'name' | 'phys', rule: FieldRule | undefined, value: unknown, ver: number, dbms: Dbms): CheckProblem[] {
+  return fieldRuleProblems(kind, field, rule, value, ver, field === 'phys' ? 'p' : 'n', dbms);
+}
+
+function fieldRuleProblems(k: string, f: string, r: FieldRule | undefined, value: unknown, ver: number, fOut: string, dbms: Dbms | CheckPolicy['dbms']): CheckProblem[] {
   const out: CheckProblem[] = [];
   if (!r || r.lvl === 'off') return out;
   const lvl = r.lvl;
   const v = String(value == null ? '' : value).trim().normalize('NFC');
   if (!v || v === '—') return out;
   const L = FIELD_LABEL[k]?.[f] ?? f;
-  const tag = `(검수 기준 v${pol.ver})`;
-  const P = (rule: string, msg: string) => out.push({ f: o.f || f, rule: `${k}.${f}.${rule}`, k, field: f, lvl, msg: `${msg}${tag}`, ver: pol.ver });
+  const tag = `(검수 기준 v${ver})`;
+  const P = (rule: string, msg: string) => out.push({ f: fOut, rule: `${k}.${f}.${rule}`, k, field: f, lvl, msg: `${msg}${tag}`, ver });
   const chars = Array.from(v);
   const len = chars.length;
   if (r.max && len > r.max) P('max', `${L} ${len}자 — ${r.max}자 초과`);
@@ -120,8 +149,8 @@ export function ruleProblems(k: RuleKind, f: string, value: unknown, pol: CheckP
     const m = v.match(/([\p{P}\p{S}])\1/u);
     if (m) P('double', `${L}에 특수문자 ${m[0]} 연속`);
   }
-  const dbms = o.dbms || pol.dbms;
-  if (r.noReserved && isReservedWord(v, dbms)) P('reserved', `${L} '${v}'은(는) ${dbms === 'postgresql' ? 'PostgreSQL' : 'Oracle'} 예약어`);
+  const d = dbmsOf(dbms);
+  if (r.noReserved && isDbmsReserved(v, d)) P('reserved', `${L} '${v}'은(는) ${d === 'Tibero' ? 'Oracle' : d} 예약어`);
   return out;
 }
 
