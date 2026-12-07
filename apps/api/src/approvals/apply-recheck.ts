@@ -111,12 +111,20 @@ export function applyLockKeys(items: readonly RecheckItem[], finals?: ReadonlyMa
   for (const it of items) {
     if (it.op === 'add') keys.add(`dict.org_id:${it.kind}`);
     const fin = finals ? finals.get(it.key)?.nameAbbr : finalNameAbbr(it);
-    if (fin) keys.add(finalLockKey(it.kind, fin));
+    if (fin) for (const k of finalLockKeys(it.kind, fin)) keys.add(k);
   }
   return [...keys].sort();
 }
 
-export const finalLockKey = (kind: DictKind, fin: { name: string; abbr: string }): string => `dict.final:${kind}:${reserveNorm(fin.name)}:${reserveNorm(fin.abbr)}`;
+/**
+ * 최종 이름 · 약어 잠금 키(TP2203b-03) — 신청 검사(rules checkItem)가 이름만 같아도 · 약어만 같아도 막으므로 (이름, 약어) 조합이 아니라 이름 키 · 약어 키를 따로 잡는다
+ * (이름만 같은 두 변경이 서로 다른 키를 잡고 둘 다 반영되지 않게). 엔터티 용어는 용어와 이름 공간이 같다(rules sameKind). 빈 약어(도메인)는 약어 키 없음.
+ */
+export const finalLockKeys = (kind: DictKind, fin: { name: string; abbr: string }): string[] => {
+  const space = kind === 'entity-term' ? 'term' : kind;
+  const abbr = reserveNorm(fin.abbr);
+  return [`dict.final:${space}:name:${reserveNorm(fin.name)}`, ...(abbr ? [`dict.final:${space}:abbr:${abbr}`] : [])];
+};
 
 /** 같은 신청 앞 순서의 신규 항목을 가리키는 참조(쓰기 때 새 id로 바뀐다) */
 export const NEW_REF = 'new:';
@@ -300,9 +308,14 @@ export function itemCheckInputs(items: readonly RecheckItem[], finals: ReadonlyM
     const fin = finals.get(it.key);
     const row = it.itemId ? f.current.get(factKey(it.kind, it.itemId)) : undefined;
     const na = fin?.nameAbbr ?? (row ? { name: row.name, abbr: row.abbr } : { name: it.name.trim(), abbr: it.abbr.trim() });
-    const { name: _n, abbr: _a, scope: _s, targetSystem: _t, dom, parts, dupReason, ...rest } = it.after ?? {};
+    const src = it.after ?? {};
+    const { name: _n, abbr: _a, scope: _s, targetSystem: _t, dom, parts, dupReason, ...rest } = src;
     const after: Record<string, unknown> = { ...rest };
-    if (it.kind === 'code' && fin && 'scope' in fin) {
+    // 변경은 신청이 바꾼 칸만 after에 남긴다(TP2203b-02 — 신청 검사가 원본 대비 바뀐 칸의 새 위반만 본다). 값은 최종 값
+    const change = it.op === 'change';
+    if (change && fin?.nameAbbr && typeof src.name === 'string' && src.name.trim()) after.name = na.name;
+    if (change && fin?.nameAbbr && typeof src.abbr === 'string') after.abbr = na.abbr;
+    if (it.kind === 'code' && fin && 'scope' in fin && (!change || 'scope' in src || 'targetSystem' in src)) {
       after.scope = fin.scope;
       if (fin.targetSystem) after.targetSystem = fin.targetSystem;
     }

@@ -40,10 +40,10 @@ const s = (v: unknown): string | undefined => (typeof v === 'string' ? v : undef
  * 코드 scope('common' | 'system' — 공백 · 빈 값은 판정 없음) · targetSystem · values[{ value, meaning }].
  * 출력 = rules CheckItem 내부 모양(desc · syn · forbid · codeScope · sys · vals[{ v, nm }]). 계약에 없는 칸은 읽지 않는다.
  */
-export function toCheckItem(r: { key: string; kind: CheckKind; op: DictItemOp; itemId?: string | null; name: string; abbr?: string; dom?: string; after?: Record<string, unknown> | null }): CheckItem {
+export function toCheckItem(r: { key: string; kind: CheckKind; op: DictItemOp; itemId?: string | null; name: string; abbr?: string; dom?: string; parts?: readonly string[]; after?: Record<string, unknown> | null }): CheckInput {
   const a = r.after ?? {};
   // 변경 항목은 바뀐 뒤 값으로 검사한다(CheckItem 계약) — 반영과 같이 after.name · after.abbr가 있으면 그것(앞뒤 공백은 다듬는다)
-  const out: CheckItem = { key: r.key, kind: r.kind, op: r.op, name: s(a.name)?.trim() || r.name, abbr: s(a.abbr)?.trim() || (r.abbr ?? '') };
+  const out: CheckInput = { key: r.key, kind: r.kind, op: r.op, name: s(a.name)?.trim() || r.name, abbr: s(a.abbr)?.trim() || (r.abbr ?? '') };
   if (r.itemId) out.id = r.itemId;
   const dom = r.dom ?? s(a.dom);
   if (dom) out.dom = dom;
@@ -60,8 +60,16 @@ export function toCheckItem(r: { key: string; kind: CheckKind; op: DictItemOp; i
     if (Array.isArray(a.values)) {
       out.vals = a.values
         .filter((v): v is { value: string; meaning?: unknown } => !!v && typeof v === 'object' && typeof (v as { value?: unknown }).value === 'string')
-        .map((v) => ({ v: v.value, nm: typeof v.meaning === 'string' ? v.meaning : '' }));
+        // 저장(apply.sql pickAfter)과 같은 정규화 값 — 앞뒤 공백 정리(TP2203b-04)
+        .map((v) => ({ v: v.value.trim(), nm: typeof v.meaning === 'string' ? v.meaning.trim() : '' }));
     }
+  }
+  // 변경이 바꾼 칸(TP2203b-02 — runChecks가 원본 대비 새 위반만 고른다). 칸 이름 = 신청 값 키(+ 항목 칸 dom · parts)
+  if (r.op === 'change') {
+    const chg = Object.keys(a).filter((k) => k in CHG_PROP || k === 'parts');
+    if (r.dom && !chg.includes('dom')) chg.push('dom');
+    if (r.parts && !chg.includes('parts')) chg.push('parts');
+    out.chg = chg;
   }
   return out;
 }
@@ -82,6 +90,42 @@ export interface CheckEnv {
   ctx: Omit<CheckCtxInput, 'batch' | 'self'>;
   /** 공통 표준 대상 — `${kind}:${id}` */
   common: Set<string>;
+  /** 변경 대상의 지금 사전 값(원본 — `${kind}:${id}`, TP2203b-02). 반영 재검사에서는 잠근 행을 같은 트랜잭션에서 읽은 값 */
+  orig?: Map<string, CheckItem>;
+}
+
+/** 검사 항목 + 신청이 바꾼 칸(after 키 · dom · parts — 변경만). 없으면 바뀐 칸 정보 없음(미리 검사 입력 — 전체 검사) */
+export type CheckInput = CheckItem & { chg?: string[] };
+
+const nz = (v: string | null | undefined): string | undefined => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
+
+/** 변경 대상 원본(TP2203b-02) — 바꾸지 않은 칸의 최종값. 분류(class)는 원본 없이 전체 검사 */
+export async function loadOriginals(db: Q, items: readonly CheckItem[]): Promise<Map<string, CheckItem>> {
+  const out = new Map<string, CheckItem>();
+  const ids = (k: CheckKind) => [...new Set(items.filter((it) => it.kind === k && opOf(it) === 'change' && it.id).map((it) => it.id!))];
+  type Row = { id: string; name: string; abbr: string; eng: string; description: string; synonyms?: string[]; forbidden?: string[]; is_format?: boolean; cls?: string | null; dg?: string | null; dom?: string | null; scope?: string; target_system?: string | null };
+  const put = (kind: CheckKind, r: Row) => {
+    const it: CheckItem = { kind, id: r.id, op: 'change', name: r.name, abbr: r.abbr, eng: r.eng, desc: r.description };
+    if (kind === 'word') Object.assign(it, { syn: r.synonyms ?? [], forbid: r.forbidden ?? [], isFormat: !!r.is_format, ...(r.cls ? { cls: r.cls } : {}) });
+    if (r.dg) it.dg = r.dg;
+    if (r.dom) it.dom = r.dom;
+    if (kind === 'code') {
+      if (r.scope === 'common' || r.scope === 'system') it.codeScope = r.scope;
+      const sys = nz(r.target_system);
+      if (sys) it.sys = sys;
+    }
+    out.set(`${kind}:${r.id}`, it);
+  };
+  const q = async (kind: CheckKind, text: (arr: ReturnType<typeof tarr>) => ReturnType<typeof sql>) => {
+    const xs = ids(kind);
+    if (xs.length) for (const r of (await db.execute(text(tarr(xs)))).rows as Row[]) put(kind, r);
+  };
+  await q('word', (a) => sql`select w.id, w.name, w.abbr, w.eng, w.description, w.synonyms, w.forbidden, w.is_format, c.name as cls from dict.words w left join dict.domain_classes c on c.id = w.domain_class_id where w.id = any(${a})`);
+  await q('domain', (a) => sql`select d.id, d.name, d.abbr, d.eng, d.description, g.name as dg from dict.domains d left join dict.domain_groups g on g.id = d.group_id where d.id = any(${a})`);
+  await q('term', (a) => sql`select t.id, t.name, t.abbr, t.eng, t.description, m.name as dom from dict.terms t left join dict.domains m on m.id = t.domain_id where t.id = any(${a})`);
+  await q('entity-term', (a) => sql`select id, name, abbr, eng, description from dict.entity_terms where id = any(${a})`);
+  await q('code', (a) => sql`select c.id, c.name, c.abbr, c.eng, c.description, c.scope, c.target_system, m.name as dom from dict.codes c left join dict.domains m on m.id = c.domain_id where c.id = any(${a})`);
+  return out;
 }
 
 /** 검사 ctx를 DB에서 채운다 — 읽기만. me = 열람 판정에 쓸 실행자(지금 DB 기준), rctx = 판정 입력(loadRulesCtx) */
@@ -145,7 +189,7 @@ export async function loadCheckEnv(db: Q, me: Actor, rctx: RulesCtx, items: read
     }
   }
 
-  return { ctx: { dict, open, policy: defaultCheckPolicy(), classes, groups, types, sysName }, common };
+  return { ctx: { dict, open, policy: defaultCheckPolicy(), classes, groups, types, sysName }, common, orig: await loadOriginals(db, items) };
 }
 
 /**
@@ -162,14 +206,64 @@ export function openFor(open: readonly CheckOpenItem[], it: CheckItem): CheckOpe
   return it.kind === 'term' || it.kind === 'entity-term' ? [...same, ...open.filter((o) => o.item.kind === 'word')] : same;
 }
 
-export function runChecks(items: readonly CheckItem[], env: CheckEnv): Array<{ key: string; problems: CheckProblem[] }> {
+/** 신청 값 칸(after 키) → 검사 항목 속성 — 변경의 최종값 = 원본 + 이 칸들만 신청 값 */
+const CHG_PROP: Record<string, ReadonlyArray<keyof CheckItem>> = {
+  name: ['name'], abbr: ['abbr'], eng: ['eng'], description: ['desc'], synonyms: ['syn'], forbidden: ['forbid'], isFormat: ['isFormat'],
+  dom: ['dom'], values: ['vals'], scope: ['codeScope'], targetSystem: ['sys'],
+};
+/** 신청 값 칸 → 그 칸이 바뀌면 볼 문제 칸(rules CheckProblem.f) — 연동 칸 포함(도메인 → 코드값 길이, 동의어 · 금칙어 → 이름 겹침, 단어 구성 → 이름 · 약어) */
+const CHG_FIELDS: Record<string, readonly string[]> = {
+  name: ['name'], abbr: ['abbr'], eng: ['eng'], description: ['desc'], synonyms: ['syn'], forbidden: ['syn', 'name'], isFormat: ['fmt', 'name'],
+  dom: ['dom', 'vals'], values: ['vals'], scope: ['scope'], targetSystem: ['scope'], parts: ['name', 'abbr'],
+};
+/** 목업 app.js 1336줄 sig — 같은 규칙 위반이면 약어 · 숫자가 달라도 같은 문제로 본다 */
+const sigOf = (p: CheckProblem) => `${p.f}|${p.msg.replace(/[A-Z0-9_]+/g, '#')}`;
+
+/** 변경 최종값(TP2203b-02) — 잠근 원본(바꾸지 않은 칸 · 용어 · 코드의 도메인) 위에 신청이 바꾼 칸만. 코드값은 신청 값 또는 지금 사전 값(fillCodeValues) */
+function mergeChange(orig: CheckItem, it: CheckInput, chg: readonly string[]): CheckItem {
+  const m: CheckItem = { ...orig, kind: it.kind, ...(it.key !== undefined ? { key: it.key } : {}), ...(it.op ? { op: it.op } : {}), ...(it.id ? { id: it.id } : {}) };
+  const rec = m as unknown as Record<string, unknown>;
+  for (const c of chg) for (const p of CHG_PROP[c] ?? []) {
+    if (it[p] === undefined) delete rec[p];
+    else rec[p] = it[p];
+  }
+  if (it.kind === 'code' && it.vals !== undefined) m.vals = it.vals;
+  return m;
+}
+
+/** 바뀐 칸 → 볼 문제 칸(목업 app.js 1333 ~ 1334줄: 이름이 바뀌면 약어도, 용어 · 엔터티 용어는 약어가 바뀌면 이름도) */
+function changedFields(kind: CheckKind, chg: readonly string[]): Set<string> {
+  const f = new Set(chg.flatMap((c) => CHG_FIELDS[c] ?? [c]));
+  if (f.has('name')) f.add('abbr');
+  if (f.has('abbr') && (kind === 'term' || kind === 'entity-term')) f.add('name');
+  return f;
+}
+
+/**
+ * 항목마다 판정(신청 검사 · 반영 재검사 · 미리 검사 공통 — 목업 app.js checkDictDoc 1315 ~ 1338줄):
+ *   F-365 공통 표준 대상 막음(맨 앞, 변경 · 사용 중지 · 삭제).
+ *   사용 중지 · 삭제(TP2203b-01): 이름 · 약어 · 명명 규칙을 보지 않는다(대상 상태 · 판 · 의존성은 신청 editState · 반영 recheckApply가 본다).
+ *   변경 + 원본(env.orig) + 바뀐 칸(chg — 신청 · 반영 입력)(TP2203b-02): 최종값 = 원본 + 바뀐 칸, 바뀐 칸 · 연동 칸의 문제 중 원본에 없던 것만.
+ *   그 밖(추가 · 미리 검사 입력처럼 바뀐 칸 정보가 없는 변경): rules checkItem 결과 전체.
+ */
+export function runChecks(items: readonly CheckInput[], env: CheckEnv): Array<{ key: string; problems: CheckProblem[] }> {
   const open = env.ctx.open ?? [];
-  return items.map((it) => {
+  const origOf = (it: CheckInput) => (opOf(it) === 'change' && it.id && it.chg ? env.orig?.get(`${it.kind}:${it.id}`) : undefined);
+  // batch도 최종값으로(같이 작성 중인 행과 이름 겹침 · 분해 입력) — checkItem은 batch에서 자기 자신을 참조로 뺀다
+  const eff = items.map((it) => { const o = origOf(it); return o ? mergeChange(o, it, it.chg!) : it; });
+  return items.map((it, i) => {
     const op = opOf(it);
     const lock: CheckProblem[] = op !== 'add' && it.id && env.common.has(`${it.kind}:${it.id}`)
       ? [{ f: 'name', msg: it.kind === 'class' ? COMMON_CLASS_LOCKED_MSG : COMMON_LOCKED_MSG, lvl: 'block', rule: 'dict.commonLocked' }]
       : [];
-    const problems = checkItem(it, { ...env.ctx, open: openFor(open, it), batch: items, self: op === 'add' ? undefined : it.id });
-    return { key: it.key ?? '', problems: [...lock, ...problems] };
+    if (op === 'retire' || op === 'delete') return { key: it.key ?? '', problems: lock };
+    const cur = eff[i]!;
+    const self = op === 'add' ? undefined : it.id;
+    const problems = checkItem(cur, { ...env.ctx, open: openFor(open, cur), batch: eff, self });
+    const orig = origOf(it);
+    if (!orig) return { key: it.key ?? '', problems: [...lock, ...problems] };
+    const fields = changedFields(it.kind, it.chg!);
+    const before = new Set(checkItem(orig, { ...env.ctx, open: openFor(open, orig), batch: [], self }).filter((p) => p.lvl === 'block').map(sigOf));
+    return { key: it.key ?? '', problems: [...lock, ...problems.filter((p) => fields.has(p.f) && !(p.lvl === 'block' && before.has(sigOf(p))))] };
   });
 }

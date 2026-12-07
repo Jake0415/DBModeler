@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Actor } from '@neodb/domain';
 import type { RulesCtx } from '@neodb/rules';
-import { computeFinals, factKey, itemCheckInputs, mergeCheckProblems, type ApplyFacts, type RecheckItem } from '../../src/approvals/apply-recheck.js';
+import { applyLockKeys, computeFinals, factKey, itemCheckInputs, mergeCheckProblems, type ApplyFacts, type RecheckItem } from '../../src/approvals/apply-recheck.js';
 import { changeSet } from '../../src/approvals/apply.sql.js';
 import type { ApplyInput } from '../../src/approvals/apply.port.js';
 import type { ItemCheckPort, ItemCheckResult } from '../../src/approvals/item-check.port.js';
@@ -37,7 +37,8 @@ describe('[F-378][D-036] 반영 재검사 신청 검사 입력 = 최종 값(item
     const f = facts({ current: new Map([[factKey('word', 'W-1'), { id: 'W-1', kind: 'word', ver: 2, status: 'active', name: '옛이름', abbr: 'ORIG' }]]) });
     const [x] = itemCheckInputs([c], computeFinals([c], f), f);
     expect(x).toMatchObject({ key: c.key, kind: 'word', op: 'change', itemId: 'W-1', itemVer: 2, name: '새이름', abbr: 'ORIG' });
-    expect(x!.after).toEqual({ eng: 'New' });
+    // 바뀐 칸 표시(수정 1 TP2203b-02): 신청이 바꾼 이름은 after에 최종값으로 남긴다 — 약어는 바꾸지 않았으므로 after에 없음
+    expect(x!.after).toEqual({ name: '새이름', eng: 'New' });
   });
 
   it('[F-378] 이름을 안 바꾸는 변경 · 사용 중지는 사전 원본 이름 · 약어로, 신규는 다듬은 신청 값 · dom · parts · 사유는 그대로', () => {
@@ -141,5 +142,17 @@ describe('[D-039] 신청 시 after 형식 검사', () => {
   it('[D-039] 형식이 맞는 신청(코드 values · 공백 scope 포함)은 그대로 통과', () => {
     const r = parseApprovalCreate({ ...base, items: [{ key: 'c', kind: 'code', op: 'add', name: '코드', abbr: 'CD', after: { scope: ' ', values: [{ value: '1', meaning: '하나' }] } }] });
     expect(r.items).toHaveLength(1);
+  });
+});
+
+describe('[TP2203b-03] 최종 잠금 키 = 이름 키 · 약어 키 따로(이름만 같은 두 변경도 같은 키에서 차례로)', () => {
+  it('[TP2203b-03] 동명 · 다른 약어 변경 두 건은 같은 이름 키를 잡는다 · 엔터티 용어는 용어와 이름 공간이 같다 · 빈 약어는 키 없음', () => {
+    const a = it0({ kind: 'word', op: 'change', name: '가', abbr: 'A1', itemId: 'W-1', itemVer: 1, after: { name: '같은이름' } });
+    const b = it0({ kind: 'word', op: 'change', name: '나', abbr: 'B1', itemId: 'W-2', itemVer: 1, after: { name: '같은이름' } });
+    const ka = applyLockKeys([a]), kb = applyLockKeys([b]);
+    expect(ka).toEqual(['dict.final:word:abbr:A1', 'dict.final:word:name:같은이름']);
+    expect(ka.filter((k) => kb.includes(k))).toEqual(['dict.final:word:name:같은이름']);
+    expect(applyLockKeys([it0({ kind: 'entity-term', op: 'add', name: '고객', abbr: 'CUST' })])).toContain('dict.final:term:name:고객');
+    expect(applyLockKeys([it0({ kind: 'domain', op: 'add', name: '번호V10', abbr: '' })])).toEqual(['dict.final:domain:name:번호V10', 'dict.org_id:domain']);
   });
 });
