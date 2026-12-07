@@ -316,5 +316,6 @@
 | F-309 | T-P2-103 리뷰(TP2103-05) | 2026-12-07 | 중간 | apps/web DictionaryPage.tsx:245 | 기관 출처 · 종류별 보조 건수 요청의 401 · 403이 공통 오류 처리에서 빠짐 — 기관 total=0과 조회 실패 구분(BH-211) | P2 묶음 끝 | 열림 |
 | F-310 | T-P2-102 보고 | 2026-12-07 | 낮음 | apps/api dict.sql.ts | 금칙어 순위는 이름 · 약어로만 우선을 가림 — 목업 match1은 영문 · 설명 · 이음동의어도 금칙어보다 먼저 봄 | P2 104 확인 | 102 수정 1에서 함께(TP2102-01) |
 | F-311 | T-P2-102 리뷰(TP2102-03) | 2026-12-07 | 중간 | apps/api dict.service.ts:75 | ROLLBACK이 실패해도 연결을 풀에 정상 반환 — 실패 시 연결 폐기 · 재사용 안 됨 시험(SET LOCAL enable_sort 범위) | P2 묶음 끝 | 열림 |
+| F-312 | T-P2-405 질문 | 2026-12-07 | 중간 | packages/api-client/contract/fragments/catalog.openapi.json | 영역 담당 모델러 후보 목록(system.html 179줄 — 그 시스템을 model.edit 할 수 있는 사용자) 계약 없음 → 405는 (정하지 않음) · 지금 담당 · 나만. GET /systems/{code}/editors(model.view) 추가 | P2 계약 묶음 끝(T-P2-101b) | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
