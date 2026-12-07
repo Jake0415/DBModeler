@@ -270,7 +270,10 @@ describe('수정 1 — 세션 무효화 · 회수 경합 · 문서 이름 정규
     const r = await pending.catch(() => null);
     const cl = r?.client;
     if (cl) open.push(cl);
-    await waitFor(() => !!cl && (cl.closeReasons.includes('session-revoked') || cl.authFailure === 'session-revoked'), 5000, '등록 직후 닫힘');
+    // 수정 2(TP2403-R1-02): 재판정이 끝나기 전에는 등록 · 메시지 처리 · 방송이 없다 — 인증 단계에서 거부된다
+    await waitFor(() => !!cl && cl.authFailure !== null, 5000, '인증 단계 거부');
+    expect(cl!.authFailure).toBe('session-revoked');
+    expect(cl!.synced).toBe(false);
     expect(app.ctls.get(docName(area, 1))?.connections().length ?? 0).toBe(0);
     } finally {
       await release();
@@ -284,6 +287,70 @@ describe('수정 1 — 세션 무효화 · 회수 경합 · 문서 이름 정규
     expect((await connect('mod', upper)).denied).toBe('not-found');
     expect(app.ctls.has(upper)).toBe(false);
     expect((await connect('mod', lower)).denied).toBeNull();
+  });
+});
+
+describe('수정 2 — 쓰기 경로 세션 확인 · 재판정 전 보류(TP2403-R1-01 · 02)', () => {
+  /** 원시 프레임: [주소][종류][Sync 하위형 2 = Update][갱신] — 종류 4 = SyncReply */
+  function syncFrame(name: string, type: number, update: Uint8Array): Uint8Array {
+    const out: number[] = [];
+    const uint = (n: number) => { while (n > 127) { out.push((n & 127) | 128); n = Math.floor(n / 128); } out.push(n); };
+    const nameBytes = new TextEncoder().encode(name);
+    uint(nameBytes.length); out.push(...nameBytes);
+    uint(type); uint(2); uint(update.length); out.push(...update);
+    return new Uint8Array(out);
+  }
+
+  it('[RP-R02][ARCH-13.1] 로그아웃 뒤 SyncReply(종류 4)로 보낸 갱신도 세션 확인에 걸려 거부 — DB 행 늘지 않음 · 닫힘', async () => {
+    const api = await startApi(w.appUrl);
+    try {
+      const area = await w.newArea('HR', '싱크응답');
+      const name = docName(area, 1);
+      const login = await api.login('mod2', PW);
+      const c = (await connect(null, name, { cookie: login.cookie! })).client;
+      addEntity(c.doc, { id: 'e-1', name: '전' });
+      await waitFor(() => c.acked >= 2, 5000, '로그아웃 전 저장');
+      expect((await api.call('POST', '/api/v1/auth/logout', { cookie: login.cookie! })).status).toBe(200);
+      const offline = new Y.Doc();
+      Y.applyUpdate(offline, Y.encodeStateAsUpdate(c.doc));
+      const sv = Y.encodeStateVector(offline);
+      addEntity(offline, { id: 'e-sr', name: '싱크응답으로' });
+      const ws = (c.socket as unknown as { webSocket: WebSocket }).webSocket;
+      ws.send(syncFrame(name, 4, Y.encodeStateAsUpdate(offline, sv)));
+      await waitFor(() => c.closeReasons.includes('session-revoked'), 5000, '닫힘');
+      expect(await rows(area, 'mod2')).toBe(1);
+    } finally {
+      await api.app.close();
+    }
+  });
+
+  it('[RP-R02][ARCH-13.1] 재판정 중 들어온 메시지는 처리되지 않고, 재판정 조회가 실패하면 닫는다(fail closed)', async () => {
+    const area = await w.newArea('HR', '재판정실패');
+    const name = docName(area, 1);
+    const lock = await w.pg.owner.pool.connect();
+    await lock.query('begin');
+    await lock.query('lock table model.ydoc_checkpoints in access exclusive mode');
+    let released = false;
+    const release = async () => { if (!released) { released = true; await lock.query('commit'); lock.release(); } };
+    try {
+      // 미리 편집을 품은 문서로 접속 — 첫 동기화 응답에 실려 대기열에 쌓인다
+      const pre = new Y.Doc();
+      addEntity(pre, { id: 'e-held', name: '보류된 편집' });
+      const pending = TestClient.tryOpen({ url: app.url, name, cookie: w.tok.mod3, origin: origin(), doc: pre }, 15_000);
+      await new Promise((r) => setTimeout(r, 300)); // 첫 판정은 끝나고 적재(잠금)에서 기다리는 중
+      await w.sql('revoke select on iam.user_systems from neodb_app');
+      await release();
+      const r = await pending;
+      open.push(r.client);
+      expect(r.denied).toBe('session-invalid');
+      expect(r.client.synced).toBe(false);
+    } finally {
+      await release();
+      await w.sql('grant select on iam.user_systems to neodb_app');
+    }
+    expect(await rows(area)).toBe(0);
+    const a = (await connect('mod', name)).client;
+    expect(entitiesMap(a.doc).has('e-held')).toBe(false);
   });
 });
 
