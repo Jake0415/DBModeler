@@ -21,7 +21,7 @@ import { CatalogFail } from '../system/CatalogFail';
 import { useAreas, useSystem, useSystems } from '../system/useCatalog';
 import { DoneCard, History } from './Done';
 import { POLL_MS, STEPS, T, areaReason, countsOf, createAccess, defaultAreaName, editAccess, failedText, fileProblem, footOf, isStop, navOf, uploadFailText, type Step } from './importRules';
-import { Preview, StateBadges, type Pre, type Tab } from './Preview';
+import { Preview, StateBadges, optimistic, type Pre, type Tab } from './Preview';
 import { uploadModelImport } from './uploadPort';
 import { useImportFail, type Failed } from './useImportFail';
 
@@ -331,9 +331,13 @@ function ImportFlow({ system }: { system: System }) {
   const onChoices = async (choices: ModelImport['choices'], sel: string, after?: () => void) => {
     if (!pre || busy) return;
     setBusy(true);
+    // 고른 값을 바로 보인다(서버 답이 오면 그 계획으로 바뀌고, 실패하면 되돌린다)
+    const before = pre;
+    setPre(optimistic(pre, choices));
     try {
       const r = await api.call('modelImportsUpdateChoices', { path: { id: pre.batch.id }, body: { choices }, headers: { 'If-Match': String(pre.batch.rev) } });
       if (!r.ok) {
+        setPre(before);
         if (handled(r)) return;
         if (r.error.code === 'CONFLICT_STALE_REVISION') {
           toast(formatMessage('error.conflict.staleRevision'), 'danger');

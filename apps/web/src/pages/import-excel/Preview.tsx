@@ -26,6 +26,26 @@ export function tabsOf(pre: Pre): Array<[Tab, string, number | null]> {
   return t;
 }
 
+/** 고른 값(choices)을 서버 답 전에 화면에 먼저 — 빼고 가져오기 체크 · 참조로 가져오기 체크 · 되살리기 라디오가 누른 대로 보이게 */
+export function optimistic(pre: Pre, choices: ImportChoices): Pre {
+  const ref = new Set(choices.asReference.map(low));
+  return {
+    ...pre,
+    batch: { ...pre.batch, choices },
+    plan: {
+      ...pre.plan,
+      plan: {
+        ...pre.plan.plan,
+        relations: pre.plan.plan.relations.map((r) => (r.parentKind === 'other' && r.status === 'new' ? { ...r, take: ref.has(low(r.parentPhys)) } : r)),
+        tables: pre.plan.plan.tables.map((t) => {
+          const v = choices.revive[t.phys];
+          return t.revive && v && (t.action === 'add' || t.action === 'revive') ? { ...t, action: v === 'revive' ? 'revive' : 'add', reviveChoice: v } : t;
+        }),
+      },
+    },
+  };
+}
+
 /** 상태 배지 줄 */
 export function StateBadges({ pre }: { pre: Pre }) {
   const c = countsOf(pre.plan, pre.issues);
