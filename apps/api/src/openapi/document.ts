@@ -8,6 +8,7 @@ import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { ERRORS, MESSAGES, placeholdersOf, formatMessage, type ErrorCode } from '@neodb/domain';
 import { AppModule } from '../app.module.js';
 import { collectRoutes, configureApp, controllersOf, errorStatuses } from './routes.js';
+import { operationIdOf } from './operation-id.js';
 import { SCHEMAS } from './schemas.js';
 
 /** 내보낸 문서 위치 — `npm run api:check` · `api:generate`의 기본 입력(05 §4) */
@@ -15,11 +16,9 @@ export const OPENAPI_FILE = fileURLToPath(new URL('../../openapi/openapi.json', 
 
 const pkg = createRequire(import.meta.url)('../../package.json') as { version: string };
 
-const lowerFirst = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
-const upperFirst = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
-/** operationId = {모듈}{동사}{대상}(05 §1) — 모듈은 컨트롤러 이름(AuthController → auth), 동사 · 대상은 핸들러 이름(getMe → GetMe) */
-export const operationIdOf = (controllerKey: string, methodKey: string) => `${lowerFirst(controllerKey.replace(/Controller$/, ''))}${upperFirst(methodKey)}`;
+/** operationId 규칙은 operation-id.ts 한 곳 — 기존 import 경로를 위해 다시 내보낸다 */
+export { operationIdOf };
 
 /** 오류 예시 — 문구는 domain 문구 그대로, 자리표시는 `{이름}`으로 남긴다(값은 상황마다 다르다) */
 function errorExample(code: ErrorCode) {

@@ -43,6 +43,13 @@
       "when": 1796639805672,
       "tag": "0005_appr_outbox",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796644132722,
+      "tag": "0006_api_idempotency",
+      "breakpoints": true
     }
   ]
 }
