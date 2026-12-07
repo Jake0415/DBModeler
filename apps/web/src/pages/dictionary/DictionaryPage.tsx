@@ -268,8 +268,8 @@ export function DictionaryPage() {
   });
   const refetching = list.isPlaceholderData;
   // T-P2-103d: 결과 표는 창 가상화 — 보이는 행 + 위아래 여유분만 그린다
-  const vr = useVirtualRows(rows.length, scrollRef, rowsRef);
-  // ?sel로 연(또는 고른) 항목이 받은 행 안에 있으면 한 번 보이도록 스크롤 — 그 뒤 이어 받기로는 다시 끌어오지 않는다
+  const vr = useVirtualRows(rows.length, scrollRef, rowsRef, (i) => (rows[i] ? selOf(rows[i]) : undefined));
+  // ?sel로 연(또는 고른) 항목을 받은 행에서 처음 찾았을 때 한 번 보이도록 스크롤 — 뒤 쪽에서 들어와도 찾은 그때(TP2103d-03). 찾은 뒤에는 다시 끌어오지 않는다
   const revealed = useRef<string | null>(null);
   useEffect(() => {
     if (!sel) {
@@ -277,9 +277,10 @@ export function DictionaryPage() {
       return;
     }
     if (!pages || revealed.current === sel) return;
-    revealed.current = sel;
     const i = rows.findIndex((it) => selOf(it) === sel);
-    if (i >= 0) vr.reveal(i, false);
+    if (i < 0) return;
+    revealed.current = sel;
+    vr.reveal(i, false);
   }, [sel, pages, rows, vr]);
   const live = useLiveCount(first && !refetching ? liveText(first) : null);
   const { hasNextPage, isFetching, isFetchingNextPage, isFetchNextPageError, fetchNextPage } = list;
@@ -529,7 +530,8 @@ export function DictionaryPage() {
   };
   const onSearchKey = (e: KeyboardEvent<HTMLInputElement>) => {
     const r = rows[0];
-    if (!r || list.isError) return;
+    // TP2103d-04: 결과 행을 보여 줄 수 없는 오류(첫 쪽 실패)에서만 막는다 — 이어 받기 실패면 받은 행으로 이동 · 열기
+    if (!r || (list.isError && !list.isFetchNextPageError)) return;
     if (e.key === 'ArrowDown') {
       e.preventDefault();
       vr.reveal(0, true);
@@ -622,15 +624,17 @@ export function DictionaryPage() {
   else
     body = (
       <>
-        {vr.start > 0 ? (
-          <tr className="vpad vpad-t" aria-hidden="true">
-            <td colSpan={cols} style={{ height: vr.start * vr.rowH, padding: 0, border: 0 }} />
-          </tr>
-        ) : null}
-        {rows.slice(vr.start, vr.end).map((it, j) => {
+        {vr.segs.map((s) => {
+          if ('pad' in s)
+            return (
+              <tr key={s.cls} className={`vpad ${s.cls}`} aria-hidden="true">
+                <td colSpan={cols} style={{ height: s.pad * vr.rowH, padding: 0, border: 0 }} />
+              </tr>
+            );
+          const i = s.row;
+          const it = rows[i]!;
           const m = matchNote(it, q);
           const k = selOf(it);
-          const i = vr.start + j;
           return (
             <tr key={k} className={sel === k ? 'click sel' : 'click'} data-id={k} aria-rowindex={i + 2} tabIndex={0} aria-selected={sel === k} onClick={() => open(it)} onKeyDown={(e) => onRowKey(e, it, i)}>
               {canRequest ? (
@@ -669,11 +673,6 @@ export function DictionaryPage() {
             </tr>
           );
         })}
-        {vr.end < rows.length ? (
-          <tr className="vpad vpad-b" aria-hidden="true">
-            <td colSpan={cols} style={{ height: (rows.length - vr.end) * vr.rowH, padding: 0, border: 0 }} />
-          </tr>
-        ) : null}
         {list.isFetchNextPageError ? <FailRow error={list.error} cols={cols} onRetry={() => retryNextPage(qc, listKey, list.error, list.fetchNextPage)} /> : null}
         {list.hasNextPage ? (
           <tr ref={sentinel} className="more" aria-hidden="true">
@@ -915,7 +914,7 @@ export function DictionaryPage() {
                   <th>버전</th>
                 </tr>
               </thead>
-              <tbody id="rows" ref={rowsRef}>
+              <tbody id="rows" ref={rowsRef} onFocus={vr.onFocus} onBlur={vr.onBlur}>
                 {body}
               </tbody>
             </table>

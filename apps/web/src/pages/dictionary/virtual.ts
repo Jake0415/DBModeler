@@ -35,16 +35,40 @@ export function scrollFor(i: number, rowH: number, bodyTop: number, scrollTop: n
   return null;
 }
 
+/** 그릴 차례 — 여유 칸(pad, 행 수) 또는 행 번호. 첫 여유 칸은 vpad-t, 끝 여유 칸은 vpad-b, 고정 행 사이는 vpad-m */
+export type Seg = { pad: number; cls: 'vpad-t' | 'vpad-m' | 'vpad-b' } | { row: number };
+
+/** 창 [start, end)에 고정 행(pin — 포커스가 있는 행)을 더해 여유 칸과 행을 차례로 */
+export function segments(n: number, start: number, end: number, pin: number | null): Seg[] {
+  const idx: number[] = [];
+  if (pin !== null && pin >= 0 && pin < n && pin < start) idx.push(pin);
+  for (let i = start; i < Math.min(end, n); i++) idx.push(i);
+  if (pin !== null && pin >= 0 && pin < n && pin >= end) idx.push(pin);
+  const out: Seg[] = [];
+  let prev = 0;
+  for (const i of idx) {
+    if (i > prev) out.push({ pad: i - prev, cls: prev === 0 ? 'vpad-t' : 'vpad-m' });
+    out.push({ row: i });
+    prev = i + 1;
+  }
+  if (n > prev) out.push({ pad: n - prev, cls: 'vpad-b' });
+  return out;
+}
+
 /**
  * 스크롤 상자(scrollRef, position:relative) 안 표 몸통(bodyRef)의 n행 중 그릴 구간.
  * reveal(i, focus)는 i번째 행이 보이도록 스크롤하고(창 밖이면 그 행을 그려) 필요하면 포커스를 옮긴다.
+ * 포커스가 있는 행(행 · 체크 칸)은 마우스 · 스크롤 막대로 창 밖에 나가도 DOM에 남긴다(TP2103d-01 — 포커스가 body로 빠지지 않게).
+ * keyOf(i)는 i번째 행의 키 — 목록이 바뀌어 같은 번호에 다른 행이 오면 고정을 푼다.
  */
-export function useVirtualRows(n: number, scrollRef: RefObject<HTMLElement | null>, bodyRef: RefObject<HTMLElement | null>) {
+export function useVirtualRows(n: number, scrollRef: RefObject<HTMLElement | null>, bodyRef: RefObject<HTMLElement | null>, keyOf: (i: number) => string | undefined) {
   const [win, setWin] = useState<Win>({ start: 0, end: 0 });
+  const [rowHState, setRowH] = useState(FALLBACK_ROW);
   const rowH = useRef(FALLBACK_ROW);
   const nRef = useRef(n);
   nRef.current = n;
   const pending = useRef<number | null>(null);
+  const [active, setActive] = useState<{ idx: number; key: string } | null>(null);
 
   const geom = useCallback(() => {
     const sc = scrollRef.current;
@@ -65,6 +89,8 @@ export function useVirtualRows(n: number, scrollRef: RefObject<HTMLElement | nul
     if (!g) return;
     const w = windowRange(nRef.current, rowH.current, g.sc.scrollTop - g.bodyTop, g.viewH);
     setWin((p) => (p.start === w.start && p.end === w.end ? p : w));
+    // TP2103d-02: 구간이 같아도 행 높이(밀도 --row)가 바뀌면 여유 칸 높이를 다시 그린다
+    setRowH((p) => (Math.abs(p - rowH.current) < 0.5 ? p : rowH.current));
   }, [geom]);
 
   const focusAt = (body: HTMLElement, i: number) => {
@@ -125,13 +151,36 @@ export function useVirtualRows(n: number, scrollRef: RefObject<HTMLElement | nul
     if (!sc) return;
     sc.addEventListener('scroll', measure, { passive: true });
     window.addEventListener('resize', measure);
+    // TP2103d-02: 스크롤 영역 크기 · 몸통 높이(밀도 --row로 행 높이가 바뀜)가 바뀌면 바로 다시 잰다
+    const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => measure());
+    ro?.observe(sc);
+    if (bodyRef.current) ro?.observe(bodyRef.current);
     return () => {
       sc.removeEventListener('scroll', measure);
       window.removeEventListener('resize', measure);
+      ro?.disconnect();
     };
-  }, [scrollRef, measure]);
+  }, [scrollRef, bodyRef, measure]);
+
+  // 포커스가 표 몸통 행(또는 그 안의 체크 칸)에 들어오면 그 행을 고정, 몸통 밖으로 나가면 푼다
+  const onFocus = useCallback((e: { target: EventTarget | null }) => {
+    const tr = e.target instanceof Element ? e.target.closest<HTMLElement>('tr[aria-rowindex][data-id]') : null;
+    if (!tr) return;
+    const idx = Number(tr.getAttribute('aria-rowindex')) - 2;
+    const key = tr.dataset.id ?? '';
+    setActive((p) => (p && p.idx === idx && p.key === key ? p : { idx, key }));
+  }, []);
+  const onBlur = useCallback(
+    (e: { relatedTarget: EventTarget | null }) => {
+      const to = e.relatedTarget;
+      if (to instanceof Node && bodyRef.current?.contains(to)) return;
+      setActive(null);
+    },
+    [bodyRef],
+  );
 
   const start = Math.min(win.start, n);
   const end = Math.min(win.end, n);
-  return { start, end, rowH: rowH.current, reveal };
+  const pin = active && active.idx < n && keyOf(active.idx) === active.key ? active.idx : null;
+  return { start, end, rowH: rowHState, reveal, segs: segments(n, start, end, pin), onFocus, onBlur };
 }

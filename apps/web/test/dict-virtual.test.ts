@@ -1,13 +1,13 @@
 // @vitest-environment jsdom
 // T-P2-103d 사전 목록 가상화(03-test-plan §3-1 · 23 §6 #3 — 그리는 행 약 40개) — 창 계산 단위 + 1만 행 화면.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, configure, fireEvent, waitFor } from '@testing-library/react';
+import { act, cleanup, configure, fireEvent, screen, waitFor } from '@testing-library/react';
 import type { DictSearchItem } from '@neodb/api-client';
 import { renderApp } from './render';
 import { fakeAuth } from './authServer';
 import { meOf } from './fixtures';
 import { fakeDict, searchItem } from './dictServer';
-import { scrollFor, windowRange } from '../src/pages/dictionary/virtual';
+import { scrollFor, segments, windowRange } from '../src/pages/dictionary/virtual';
 
 configure({ asyncUtilTimeout: 8000 });
 
@@ -125,5 +125,90 @@ describe('[SC-10] 사전 목록 가상화 — 1만 행', () => {
     setup('/dictionary?sel=term/T-150');
     await waitFor(() => expect(document.querySelector('#rows tr[data-id="term/T-150"]')).not.toBeNull());
     expect(dataRows().length).toBeLessThanOrEqual(60);
+  });
+});
+
+describe('수정 1(TP2103d-01 ~ 04)', () => {
+  it('[TP2103d-01] segments — 포커스 행(pin)이 창 밖이면 그 자리에 고정 행 + 사이 여유 칸', () => {
+    expect(segments(100, 50, 60, 3)).toEqual([{ pad: 3, cls: 'vpad-t' }, { row: 3 }, { pad: 46, cls: 'vpad-m' }, ...Array.from({ length: 10 }, (_, j) => ({ row: 50 + j })), { pad: 40, cls: 'vpad-b' }]);
+    expect(segments(100, 0, 2, 99)).toEqual([{ row: 0 }, { row: 1 }, { pad: 97, cls: 'vpad-m' }, { row: 99 }]);
+    expect(segments(5, 0, 5, 2)).toEqual([0, 1, 2, 3, 4].map((row) => ({ row })));
+  });
+
+  const scrollTo = (px: number) => {
+    const sc = scroller();
+    Object.defineProperty(sc, 'scrollTop', { configurable: true, value: px });
+    fireEvent.scroll(sc);
+  };
+  it('[TP2103d-01] 포커스된 행은 스크롤로 창 밖에 나가도 DOM에 남아 포커스를 지키고, ↓로 이어서 이동', async () => {
+    setup();
+    await waitFor(() => expect(dataRows().length).toBeGreaterThan(0));
+    const r0 = document.querySelector<HTMLElement>('#rows tr[data-id="term/T-0"]')!;
+    r0.focus();
+    scrollTo(150 * 36);
+    await waitFor(() => expect(dataRows().map(idxOf)).toContain(150));
+    expect(document.querySelector('#rows tr[data-id="term/T-0"]')).not.toBeNull();
+    expect((document.activeElement as HTMLElement).dataset.id).toBe('term/T-0');
+    expect(dataRows().length).toBeLessThanOrEqual(61);
+    fireEvent.keyDown(document.activeElement!, { key: 'ArrowDown' });
+    await waitFor(() => expect((document.activeElement as HTMLElement).dataset.id).toBe('term/T-1'));
+  });
+  it('[TP2103d-01] 포커스된 체크 칸도 창 밖에 나가도 DOM에 남는다', async () => {
+    setup();
+    await waitFor(() => expect(document.querySelector('[data-ck="term/T-1"]')).not.toBeNull());
+    const ck = document.querySelector<HTMLInputElement>('[data-ck="term/T-1"]')!;
+    ck.focus();
+    scrollTo(150 * 36);
+    await waitFor(() => expect(dataRows().map(idxOf)).toContain(150));
+    expect(document.activeElement).toBe(document.querySelector('[data-ck="term/T-1"]'));
+    expect(document.activeElement).not.toBe(document.body);
+  });
+  it('[TP2103d-02] 행 높이(밀도 --row)가 바뀌면 크기 감시로 다시 재고, 구간이 같아도 여유 칸 높이에 반영', async () => {
+    const ros: Array<() => void> = [];
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(private cb: () => void) {}
+        observe() {
+          ros.push(this.cb);
+        }
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    setup();
+    await waitFor(() => expect(dataRows().length).toBeGreaterThan(0));
+    const pad = () => parseFloat(document.querySelector<HTMLElement>('#rows tr.vpad-b td')!.style.height);
+    const rest = 200 - dataRows().length;
+    expect(pad()).toBe(rest * 36);
+    const spy = vi.spyOn(HTMLTableRowElement.prototype, 'getBoundingClientRect').mockReturnValue({ height: 44, width: 0, top: 0, left: 0, right: 0, bottom: 44, x: 0, y: 0, toJSON: () => ({}) } as DOMRect);
+    expect(ros.length).toBeGreaterThan(0);
+    act(() => ros.forEach((f) => f()));
+    await waitFor(() => expect(pad()).toBe((200 - dataRows().length) * 44));
+    spy.mockRestore();
+  });
+  it('[TP2103d-03] ?sel 대상이 두 번째 쪽에서 처음 들어와도 찾은 그때 보이도록 스크롤', async () => {
+    const f = setup('/dictionary?sel=term/T-250');
+    await waitFor(() => expect(dataRows().length).toBeGreaterThan(0));
+    expect(document.querySelector('#rows tr[data-id="term/T-250"]')).toBeNull();
+    await waitFor(() => expect(ioCallbacks.length).toBeGreaterThan(0));
+    act(() => ioCallbacks.forEach((fire) => fire()));
+    await waitFor(() => expect(f.searches.filter((q) => q.get('cursor') === '200').length).toBe(1));
+    await waitFor(() => expect(document.querySelector('#rows tr[data-id="term/T-250"]')).not.toBeNull());
+    expect(dataRows().length).toBeLessThanOrEqual(60);
+  });
+  it('[TP2103d-04] 이어 받기가 실패해도 받은 행으로 검색칸 ↓ · Enter가 동작', async () => {
+    const f = setup();
+    await waitFor(() => expect(dataRows().length).toBeGreaterThan(0));
+    f.queue.search = [{ status: 400, body: { code: 'VALIDATION_MALFORMED', message: '검색하지 않았습니다. 목록 위치(cursor)를 읽을 수 없습니다. 처음 쪽부터 다시 검색하세요', field: 'cursor' } }];
+    await waitFor(() => expect(ioCallbacks.length).toBeGreaterThan(0));
+    act(() => ioCallbacks.forEach((fire) => fire()));
+    await waitFor(() => expect(document.querySelector('#rows tr.er.fail')).not.toBeNull());
+    const box = screen.getByRole('textbox', { name: '사전 검색' });
+    box.focus();
+    fireEvent.keyDown(box, { key: 'ArrowDown' });
+    await waitFor(() => expect((document.activeElement as HTMLElement).dataset.id).toBe('term/T-0'));
+    fireEvent.keyDown(box, { key: 'Enter' });
+    await waitFor(() => expect(screen.getByTestId('location').textContent).toMatch(/sel=term(%2F|\/)T-0/));
   });
 });
