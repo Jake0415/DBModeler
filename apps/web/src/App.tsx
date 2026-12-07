@@ -14,6 +14,7 @@ import { MyPage } from './pages/mypage/MyPage';
 import { ScreenPlaceholder } from './pages/Placeholders';
 import { AuditPage } from './pages/audit/AuditPage';
 import { DICT_NEED, DICT_WHAT, DictionaryPage } from './pages/dictionary/DictionaryPage';
+import { DictGridPage, GRID_WHAT } from './pages/dict-grid/DictGridPage';
 import { STD_WHAT, StdCommonPage } from './pages/std-common/StdCommonPage';
 import { AUDIT_NEED, AUDIT_WHAT } from './pages/audit/filters';
 import { SettingsPage } from './pages/settings/SettingsPage';
@@ -54,6 +55,12 @@ function screenElement(s: Screen): ReactNode {
     return (
       <RequirePerm perm="dict.view" need={DICT_NEED} what={DICT_WHAT}>
         <DictionaryPage />
+      </RequirePerm>
+    );
+  if (s.path === '/dict-grid')
+    return (
+      <RequirePerm perm="dict.view" need={DICT_NEED} what={GRID_WHAT}>
+        <DictGridPage />
       </RequirePerm>
     );
   if (s.path === '/std-common')
