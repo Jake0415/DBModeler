@@ -7,7 +7,7 @@ import pg from 'pg';
 import { createDb } from '@neodb/db';
 import { startRolePg, type RolePg } from '../../../api/test/integration/pg.js';
 import { createRegistry, defineJob } from '../../src/jobs/registry.js';
-import { installWorkerSchema } from '../../src/install.js';
+import { installWorkerSchema, RUNTIME_TABLE_PRIVILEGES } from '../../src/install.js';
 import { createWorker, WorkerStartError, type Worker } from '../../src/runtime.js';
 import { createLogger } from '../../src/log.js';
 import { PgBoss } from 'pg-boss';
@@ -42,7 +42,17 @@ const failJob = defineJob({ name: 'test.fail', timeoutSec: 30, retry: { limit: 1
 const keyedJob = defineJob<{ eventId: string }>({ name: 'test.keyed', timeoutSec: 30, dedupeKey: (d) => `ev:${d.eventId}`, handler: async () => { runs.keyed! += 1; await keyedGate; } });
 const slowJob = defineJob({ name: 'test.slow', timeoutSec: 30, handler: async () => { slowStarted = true; await slowGate; slowFinished = true; } });
 const stuckJob = defineJob({ name: 'test.stuck', timeoutSec: 30, retry: { limit: 2, delaySec: 60, backoff: false }, handler: () => new Promise<void>(() => {}) });
-const registry = createRegistry([okJob, failJob, keyedJob, slowJob, stuckJob]);
+// F-300: 중단 신호(AbortSignal)에 바로 반응해 끝나는 작업 — 종료 대기 초과 뒤 집계에서 빠지면 안 된다
+let abortableStarted = false;
+let abortableAborted = false;
+const abortableJob = defineJob({
+  name: 'test.abortable', timeoutSec: 30, retry: { limit: 2, delaySec: 60, backoff: false },
+  handler: (_d, ctx) => new Promise<void>((_, reject) => {
+    abortableStarted = true;
+    ctx.signal.addEventListener('abort', () => { abortableAborted = true; reject(new Error('중단 신호')); }, { once: true });
+  }),
+});
+const registry = createRegistry([okJob, failJob, keyedJob, slowJob, stuckJob, abortableJob]);
 
 const appUrl = () => rpg.uri('neodb_app');
 const ownerUrl = () => rpg.uri('neodb_owner');
@@ -106,6 +116,25 @@ describe('worker 통합', () => {
     const [q] = await superQuery<{ policy: string; retry_limit: number; expire_seconds: number }>(
       "SELECT policy, retry_limit, expire_seconds FROM pgboss.queue WHERE name = 'test.keyed'");
     expect(q).toEqual({ policy: 'exclusive', retry_limit: 3, expire_seconds: 30 });
+  });
+
+  it('[F-299] neodb_app 권한 — 런타임이 쓰는 pg-boss 표만 쓰기, 나머지(구독 등)는 SELECT만 · 모르는 표 없음(pg-boss 판 올림 감시)', async () => {
+    const rows = await superQuery<{ t: string; parent: string | null; s: boolean; i: boolean; u: boolean; d: boolean }>(`SELECT c.relname AS t,
+        (SELECT p.relname FROM pg_inherits h JOIN pg_class p ON p.oid = h.inhparent WHERE h.inhrelid = c.oid) AS parent,
+        has_table_privilege('neodb_app', c.oid, 'SELECT') AS s, has_table_privilege('neodb_app', c.oid, 'INSERT') AS i,
+        has_table_privilege('neodb_app', c.oid, 'UPDATE') AS u, has_table_privilege('neodb_app', c.oid, 'DELETE') AS d
+      FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'pgboss' AND c.relkind IN ('r', 'p') ORDER BY 1`);
+    const unknown = rows.filter((r) => !((r.parent ?? r.t) in RUNTIME_TABLE_PRIVILEGES));
+    expect(unknown.map((r) => r.t)).toEqual([]);
+    for (const r of rows) {
+      const want = RUNTIME_TABLE_PRIVILEGES[r.parent ?? r.t]!.privs;
+      expect({ t: r.t, s: r.s, i: r.i, u: r.u, d: r.d }).toEqual({ t: r.t, s: true, i: want.includes('INSERT'), u: want.includes('UPDATE'), d: want.includes('DELETE') });
+    }
+    const by = Object.fromEntries(rows.map((r) => [r.t, r]));
+    expect(by.subscription).toMatchObject({ s: true, i: false, u: false, d: false });
+    expect(by.version).toMatchObject({ s: true, i: false, u: true, d: false });
+    expect(by.queue).toMatchObject({ s: true, i: true, u: true, d: false });
+    expect(by.job_common).toMatchObject({ s: true, i: true, u: true, d: true });
   });
 
   it('[T-P2-200] 재시도 지연 상한 — 시작 검사가 비교하고, 정의에서 빼고 재설치하면 DB 값이 지워진다(TP2200-03)', async () => {
@@ -226,6 +255,22 @@ describe('worker 통합', () => {
     // pg-boss failWip: 남은 작업을 실패로 처리 — 재시도가 남았으면 retry 상태(재시도 횟수는 다음에 가져갈 때 오른다)
     expect(row!.state).toBe('retry');
     expect(records().some((r) => r.level === 'warn' && /대기 시간\(1초\)을 넘겨/.test(r.msg))).toBe(true);
+  });
+
+  it('[F-300] 종료 대기 초과로 중단 신호를 받자마자 끝나는 작업도 남긴 작업으로 세고 시간 초과 로그를 남긴다', async () => {
+    abortableStarted = false;
+    const before = lines.length;
+    const w = createWorker({ config: config({ shutdownTimeoutSec: 1 }), registry, log, pollingIntervalSec: 0.5 });
+    await w.start();
+    const id = await w.send('test.abortable', {});
+    await until(() => abortableStarted);
+    const result = await w.stop('시험 대기 초과(중단 신호 반응)');
+    expect(abortableAborted).toBe(true);
+    expect(result).toEqual({ abandoned: 1 });
+    const [row] = await superQuery<{ state: string }>('SELECT state FROM pgboss.job WHERE id = $1', [id]);
+    expect(row!.state).toBe('retry');
+    const mine = lines.slice(before).map((l) => JSON.parse(l) as { level: string; msg: string });
+    expect(mine.some((r) => r.level === 'warn' && /대기 시간\(1초\)을 넘겨 실행 중 작업 1건/.test(r.msg))).toBe(true);
   });
 
   it('[T-P2-200] 명령 본체 — 설치(0) → worker 시작 → SIGTERM → 정상 종료 코드 0', async () => {

@@ -72,10 +72,10 @@ describe('dict 스키마 · 공통표준 판 적재(0003)', () => {
   });
 
 
-  it('0003 적용: dict 스키마 표 9개 · 모두 neodb_owner 소유', async () => {
+  it('0003 적용: dict 스키마 표 9개(+ 0005 item_reservations — T-P2-201) · 모두 neodb_owner 소유', async () => {
     const r = await owner.pool.query(`select string_agg(c.relname, ',' order by c.relname) as t, bool_and(c.relowner = 'neodb_owner'::regrole) as own
       from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = 'dict' and c.relkind = 'r'`);
-    expect(r.rows[0]).toEqual({ t: 'code_values,codes,common_editions,domain_classes,domain_groups,domains,entity_terms,terms,words', own: true });
+    expect(r.rows[0]).toEqual({ t: 'code_values,codes,common_editions,domain_classes,domain_groups,domains,entity_terms,item_reservations,terms,words', own: true });
   });
 
   it('[ST-R10] 시드 적재 건수 = 단어 3,284 · 용어 13,176 · 도메인 129 · 코드 59종 · 엔터티 용어 0 + 판 기록(해시 · 판 · 기준일)', async () => {

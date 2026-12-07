@@ -46,6 +46,8 @@ export function createWorker(opts: WorkerOptions): Worker {
   let health: HealthServer | undefined;
   let stopping: Promise<StopResult> | undefined;
   const inflight = new Set<string>();
+  /** F-300: 종료 대기를 넘긴 작업 — 중단 신호에 바로 반응해 inflight에서 먼저 빠져도 남긴 작업으로 센다 */
+  const overdue = new Set<string>();
 
   const readiness = async (): Promise<Readiness> => {
     if (state === 'stopping' || state === 'stopped') return { ok: false, reason: '종료 중' };
@@ -86,6 +88,8 @@ export function createWorker(opts: WorkerOptions): Worker {
           throw e;
         } finally {
           inflight.delete(job.id);
+          // 종료 중에 중단 신호로 끝났다 = pg-boss가 종료 대기 초과로 실패 처리(failWip)한 작업(F-300)
+          if (state === 'stopping' && job.signal.aborted) overdue.add(job.id);
         }
       }
     });
@@ -124,8 +128,16 @@ export function createWorker(opts: WorkerOptions): Worker {
     const timeoutSec = config.shutdownTimeoutSec;
     log.info('정상 종료 시작 — 새 작업 받기를 멈추고 실행 중 작업을 기다립니다', { reason, inflight: inflight.size, timeoutSec });
     // graceful: 새 작업 받기 중지 → 실행 중 handler를 timeout까지 기다림 → 남은 작업은 실패 처리(재시도 규칙대로 retry · failed) → 연결 닫기
-    await boss?.stop({ graceful: true, timeout: timeoutSec * 1000, close: true });
-    const abandoned = inflight.size;
+    // 대기 시간이 다 되면 그때 실행 중인 작업을 기록한다(F-300 — 신호에 반응해 stop() 전에 끝나도 집계에 남는다)
+    const deadline = setTimeout(() => { for (const id of inflight) overdue.add(id); }, timeoutSec * 1000);
+    deadline.unref?.();
+    try {
+      await boss?.stop({ graceful: true, timeout: timeoutSec * 1000, close: true });
+    } finally {
+      clearTimeout(deadline);
+    }
+    for (const id of inflight) overdue.add(id);
+    const abandoned = overdue.size;
     if (abandoned > 0) {
       log.warn(`종료 대기 시간(${timeoutSec}초)을 넘겨 실행 중 작업 ${abandoned}건을 남기고 종료합니다 — pg-boss가 재시도 규칙대로 돌려놓았습니다`, { reason });
     }

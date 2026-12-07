@@ -1,0 +1,197 @@
+/**
+ * 결재 계약(T-P2-201) — 설계 01 §4.2 appr 표 · §5.2 상태 머신 · §13.2 열람 · §13.4 전이표 · 사전 항목 예약 · §13.5 outbox.
+ * 판정 함수는 @neodb/rules(approval-flow · dict-reserve · appr-visibility · appr-policy), 표는 @neodb/db(schema-appr).
+ * 이어받는 작업: 202(상태 머신 실행 · 열람 필터) · 203(최종 승인 트랜잭션 · outbox 쓰기) · 204(신청 화면) · 205(결재함 · 결재 정책 설정).
+ */
+import type { ErrorCode } from './errors.js';
+import type { DictKind } from './dict.js';
+import type { DocType, LineStep, Step } from './index.js';
+
+/* ---------- 상태 · 행위 ---------- */
+
+/** 결재 중 단계 */
+export const APPR_REVIEW_STEPS = ['da', 'biz', 'final'] as const satisfies readonly LineStep[];
+/** 끝난 단계 */
+export const APPR_DONE_STEPS = ['done', 'rejected', 'withdrawn'] as const satisfies readonly Step[];
+export const APPR_STEPS = [...APPR_REVIEW_STEPS, ...APPR_DONE_STEPS] as const satisfies readonly Step[];
+export const APPR_DOC_TYPES = ['dict', 'model'] as const satisfies readonly DocType[];
+
+/**
+ * 결재 행위 — 승인 · 반려 · 항목별 반려(사전만) · 회수(신청자) · 재검사 실패(승인 직전 재검사가 막음 — 반영 없이 이력만, §13.4)
+ */
+export const APPR_ACTS = ['approve', 'reject', 'reject_items', 'withdraw', 'recheck_fail'] as const;
+export type ApprAct = (typeof APPR_ACTS)[number];
+
+/** 이력 문구 — @neodb/rules daIds · bizIds가 ‘승인’(취소 · 실패 아님)으로 단계 승인자를 찾는다. 바꾸면 그 정규식도 함께 */
+export function apprActLabel(step: Step | undefined, act: ApprAct): string {
+  const s = step === 'biz' ? '업무 검토' : step === 'final' ? '최종' : 'DA';
+  switch (act) {
+    case 'approve':
+      return `${s} 승인`;
+    case 'reject':
+      return `${s} 반려`;
+    case 'reject_items':
+      return '항목 반려';
+    case 'withdraw':
+      return '회수';
+    case 'recheck_fail':
+      return '재검사 실패';
+  }
+}
+
+/**
+ * 부수 효과 이름 — 전이표가 돌려주고 실행은 트랜잭션 주인(203 · 202)이 같은 트랜잭션에서 한다.
+ *   dict.apply                사전 반영(새 항목 V1 · 기존 항목 버전 +1 · 변경 내역) — 사전 문서 마지막 승인
+ *   model.confirm             모델 버전 review → confirmed — 모델 문서 마지막 승인(601 · 605)
+ *   reservations.release      문서의 사전 항목 예약 모두 해제(끝남 · 반려 · 회수)
+ *   reservations.release_items 반려한 항목의 예약만 해제(부분 반려)
+ *   dict.recheck_dependents   반려 항목에 기대던 같은 문서 항목 다시 검사(MD-14 의존)
+ *   model.version_edit        모델 버전 review → edit(반려 · 회수 — versionTransition과 같은 결과)
+ *   line.attach_final         자기 승인 → 최종 단계 자동 부착(29 R-02)
+ *   notify                    알림 outbox 행(topic appr.notify)
+ */
+export const APPR_EFFECTS = [
+  'dict.apply',
+  'model.confirm',
+  'reservations.release',
+  'reservations.release_items',
+  'dict.recheck_dependents',
+  'model.version_edit',
+  'line.attach_final',
+  'notify',
+] as const;
+export type ApprEffect = (typeof APPR_EFFECTS)[number];
+
+/**
+ * 전이 거부 이유 → 오류 코드. 판정 순서는 @neodb/rules apprTransition 설명.
+ *   NOT_ALLOWED    전이표에 없는 조합(예: 모델 문서 항목별 반려 · 사전 문서 업무 검토)
+ *   STALE_REVISION If-Match rev가 지금 문서 rev와 다름(경합)
+ *   FINISHED       끝난 문서(done · rejected · withdrawn)에 행위
+ *   STEP_MISMATCH  요청이 본 단계와 지금 단계가 다름
+ *   NOT_REQUESTER  회수는 신청자만
+ *   NOT_ACTOR      이 단계를 처리할 수 없는 사람(canUserAct — 자기 승인 · 위임 · 독립성)
+ *   REASON_REQUIRED 사유 필수 행위인데 사유 없음(1 ~ 1,000자)
+ *   ITEMS_REQUIRED 항목별 반려인데 항목 없음
+ *   ITEMS_UNKNOWN  문서에 없거나 이미 반려된 항목
+ */
+export const APPR_DENY_REASONS = [
+  'NOT_ALLOWED',
+  'STALE_REVISION',
+  'FINISHED',
+  'STEP_MISMATCH',
+  'NOT_REQUESTER',
+  'NOT_ACTOR',
+  'REASON_REQUIRED',
+  'ITEMS_REQUIRED',
+  'ITEMS_UNKNOWN',
+] as const;
+export type ApprDenyReason = (typeof APPR_DENY_REASONS)[number];
+
+export const APPR_DENY_ERROR: Readonly<Record<ApprDenyReason, ErrorCode>> = {
+  NOT_ALLOWED: 'CONFLICT_STATE',
+  STALE_REVISION: 'CONFLICT_STALE_REVISION',
+  FINISHED: 'CONFLICT_STATE',
+  STEP_MISMATCH: 'CONFLICT_STATE',
+  NOT_REQUESTER: 'FORBIDDEN',
+  NOT_ACTOR: 'FORBIDDEN',
+  REASON_REQUIRED: 'VALIDATION_REQUIRED_INPUT',
+  ITEMS_REQUIRED: 'VALIDATION_REQUIRED_SELECT',
+  ITEMS_UNKNOWN: 'VALIDATION_FORMAT',
+};
+
+/** 사유 길이(MD-01 — 1 ~ 1,000자, 앞뒤 공백 제외) */
+export const APPR_REASON_MIN = 1;
+export const APPR_REASON_MAX = 1000;
+
+/** 항목 상태 — 대기 · 항목별 반려 · 반영됨 */
+export const APPR_ITEM_STATUS = ['pending', 'rejected', 'applied'] as const;
+export type ApprItemStatus = (typeof APPR_ITEM_STATUS)[number];
+
+/** 결재함 탭 — 대기함(내 차례) · 내 신청 · 참조함 · 전체(볼 수 있는 문서 — 끝난 문서는 조회 범위) */
+export const APPR_BOXES = ['queue', 'mine', 'cc', 'all'] as const;
+export type ApprBox = (typeof APPR_BOXES)[number];
+
+/**
+ * 볼 수 없는 문서의 응답 — 문서 종류마다 한 가지(§13.2). 결재 중 문서의 존재 자체를 숨기므로 403이 아니라 404 NOT_FOUND:
+ * 403(FORBIDDEN_SCOPE)이면 ‘그 번호의 문서가 결재 중’이라는 사실이 드러나고, 없는 번호(404)와 구별된다.
+ */
+export const APPR_HIDDEN_ERROR: Readonly<Record<DocType, ErrorCode>> = { dict: 'NOT_FOUND', model: 'NOT_FOUND' };
+
+/** 같은 key 진행 중 문서는 하나(부분 고유 색인) — 모델 = 영역마다 하나, 사전 = 같은 바구니 · 엑셀 묶음 두 번 제출 막음 */
+export function apprDocKey(k: { type: 'model'; area: string } | { type: 'dict'; basket: string }): string {
+  return k.type === 'model' ? `model:${k.area}` : `dict:${k.basket}`;
+}
+
+/* ---------- 결재 정책(MD-41) ---------- */
+
+/** 기관 결재 정책 한 판 — appr.org_policies 행. 모델 최종 승인은 시스템별(catalog.systems.final_model) */
+export interface ApprovalPolicy {
+  /** 정책 판(1부터, 저장마다 +1) — 결재선 스냅샷의 policy_ver */
+  ver: number;
+  /** 사전 신청 최종 승인 사용 */
+  finalDict: boolean;
+  /** 자기 승인 허용(허용하면 최종 승인 자동 부착 — 29 R-02) */
+  selfAppr: boolean;
+}
+
+/** 정책이 하나도 저장되지 않았을 때 — 사전 최종 승인 사용 · 자기 승인 허용(목업 getOrg 기본) */
+export const DEFAULT_APPROVAL_POLICY: Readonly<ApprovalPolicy> = Object.freeze({ ver: 0, finalDict: true, selfAppr: true });
+
+/* ---------- 사전 신청 항목 · 예약(§13.4 · MD-01 ~ 05 · MD-14) ---------- */
+
+/** 신청 동작 — 추가(신규) · 변경 · 미사용 · 삭제 */
+export const DICT_ITEM_OPS = ['add', 'change', 'retire', 'delete'] as const;
+export type DictItemOp = (typeof DICT_ITEM_OPS)[number];
+
+/** 사전 신청 한 항목(바구니 · 직접 등록 · 엑셀) — 판정에 필요한 칸만 */
+export interface DictBasketItem {
+  /** 문서 안 항목 키 */
+  key: string;
+  kind: DictKind;
+  op: DictItemOp;
+  /** 변경 · 미사용 · 삭제: 대상 항목 ID */
+  id?: string;
+  /** 변경 · 미사용 · 삭제: 읽을 때의 항목 버전(기대 버전) */
+  ver?: number;
+  name: string;
+  /** 영문약어(도메인은 빈 문자열) */
+  abbr?: string;
+  /** 용어: 도메인 이름 */
+  dom?: string;
+  /** 용어 · 엔터티 용어: 분해한 단어 이름들(분석 결과 — 같은 신청의 새 단어 의존 판정) */
+  parts?: string[];
+  /** basketOrder가 채움 — 같은 신청 안에서 먼저 판정할 항목 이름(‘함께 신청한 ○○ 다음에 판정’) */
+  dep?: string[];
+}
+
+/**
+ * 예약 키 — 수정(변경 · 미사용 · 삭제) = 항목 ID + 기대 버전, 신규 = 종류 + 정규화 이름 + 정규화 약어.
+ * 신규 키에 약어를 넣는 이유(MD-01): 단어명 · 약어가 둘 다 같으면 막고(⛔), 한쪽만 같으면 사유와 함께 허용(📝)이므로
+ * 이름만으로 고유 제약을 걸면 허용해야 할 ‘이름 같고 약어 다른’ 신청이 막힌다. 둘 다 같은 경우만 DB가 막는다.
+ */
+export type ReservationKey =
+  | { res: 'edit'; kind: DictKind; itemId: string; expectedVer: number }
+  | { res: 'new'; kind: DictKind; nameKey: string; abbrKey: string };
+
+/* ---------- outbox(§13.5) ---------- */
+
+/** topic — 받는 쪽 처리기는 worker outbox.dispatch의 topic별 자리. W1은 처리기 없음(전달 표시만) */
+export const OUTBOX_TOPICS = ['appr.notify', 'dict.applied'] as const;
+export type OutboxTopic = (typeof OUTBOX_TOPICS)[number];
+
+/** outbox 행 쓰기 입력 — bizKey가 같으면 두 번째는 쓰지 않는다(중복 억제) */
+export interface OutboxWrite {
+  /** 업무 키 — 예 `appr:<문서>:<rev>:notify` */
+  bizKey: string;
+  topic: OutboxTopic;
+  payload: Record<string, unknown>;
+}
+
+/** 행 전달 시도 상한 — 넘으면 실패 목록(failed_at) */
+export const OUTBOX_MAX_ATTEMPTS = 5;
+export const OUTBOX_RETRY_BASE_SEC = 30;
+export const OUTBOX_RETRY_MAX_SEC = 3600;
+
+/** 다음 시도까지 지연 초 — 30 × 2^(시도 − 1), 최대 1시간 */
+export const outboxRetryDelaySec = (attempts: number): number =>
+  Math.min(OUTBOX_RETRY_MAX_SEC, OUTBOX_RETRY_BASE_SEC * 2 ** Math.max(0, attempts - 1));
