@@ -98,12 +98,25 @@ export interface DdlResult {
 /* ---------- 도움 ---------- */
 
 const VALID = /^[A-Z][A-Z0-9_]*$/;
-/** 따옴표 없는 식별자 규칙(DBMS별) — 스키마 · 명명 템플릿으로 만든 제약 이름 검사(TP2701-01). 테이블 · 컬럼 물리명은 더 좁은 VALID */
+/**
+ * 따옴표 없는 식별자 규칙(DBMS 문서 기준 — TP2701-01 · R1-04). SQL에 넣는 모든 식별자(스키마 · 범위 밖 부모 · 비교 사본 이름 · 생성한 제약 이름)를 본다.
+ * 테이블 · 컬럼 물리명(이번 모델)은 더 좁은 VALID(표준 물리명 규칙)로 따로 본다.
+ * - Oracle · Tibero: 데이터베이스 문자 집합의 글자로 시작, 글자 · 숫자 · _ $ # (한글 등 다국어 글자 허용)
+ * - PostgreSQL: 글자(유니코드 문자) · _ 로 시작, 글자 · 숫자 · _ $
+ * - MySQL: ASCII 글자 · 숫자 · $ _ 와 U+0080 ~ U+FFFF, 숫자만으로 된 이름은 안 됨
+ * 길이: Oracle · Tibero · PostgreSQL = UTF-8 바이트, MySQL = 글자(DBMS_NAME_MAX).
+ */
 const IDENT_RE: Readonly<Record<Dbms, RegExp>> = {
-  Oracle: /^[A-Za-z][A-Za-z0-9_$#]*$/,
-  Tibero: /^[A-Za-z][A-Za-z0-9_$#]*$/,
-  PostgreSQL: /^[A-Za-z_][A-Za-z0-9_$]*$/,
-  MySQL: /^(?![0-9]+$)[A-Za-z0-9_$]+$/,
+  Oracle: /^\p{L}[\p{L}\p{N}_$#]*$/u,
+  Tibero: /^\p{L}[\p{L}\p{N}_$#]*$/u,
+  PostgreSQL: /^[\p{L}_][\p{L}\p{N}_$]*$/u,
+  MySQL: /^(?![0-9]+$)[0-9A-Za-z$_\u0080-￿]+$/u,
+};
+/** UTF-8 바이트 수(브라우저 · 서버 공통 — TextEncoder · Buffer 없이) */
+const utf8Len = (s: string): number => {
+  let n = 0;
+  for (const ch of s) { const c = ch.codePointAt(0)!; n += c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4; }
+  return n;
 };
 const bad = (p: string | null | undefined) => !p || p === '—';
 const U = (s: string) => String(s).toUpperCase();
@@ -239,12 +252,27 @@ export function buildDdl(i: DdlInput): DdlResult {
   };
   const tS = (a: DdlAttr) => typeOf(a).t ?? '—';
   const lenCheck = (name: string, subject: string, fix: GateBFix, at: { entityId?: string; attrId?: string; relId?: string }) => {
-    if (name.length > max) F('GB-NAME-LEN', 'block', 'GB-NAME-LEN', { subject, name, len: name.length, dbms: i.dbms, max }, fix, at);
+    if (i.dbms !== 'MySQL' && utf8Len(name) !== name.length) {
+      const b = utf8Len(name);
+      if (b > max) F('GB-NAME-LEN', 'block', 'GB-NAME-LEN.byte', { subject, name, len: b, dbms: i.dbms, max }, fix, at);
+    } else if (name.length > max) F('GB-NAME-LEN', 'block', 'GB-NAME-LEN', { subject, name, len: name.length, dbms: i.dbms, max }, fix, at);
   };
   /** TP2701-01: SQL에 그대로 쓰는 식별자(스키마 · 생성한 제약 이름) — 따옴표 없는 식별자 규칙 · 예약어 */
   const identCheck = (name: string, subject: string, fix: GateBFix, at: { entityId?: string; attrId?: string; relId?: string } = {}) => {
     if (!IDENT_RE[i.dbms].test(name)) F('GB-IDENT', 'block', 'GB-IDENT', { subject, name: name === '' ? '(빈 값)' : name, dbms: i.dbms }, fix, at);
     else if (isDbmsReserved(name, i.dbms)) F('GB-RESERVED', 'block', 'GB-RESERVED', { subject, name, dbms: i.dbms }, fix, at);
+  };
+  /**
+   * TP2701-R1-01: SQL 문장에 넣는 식별자는 출처(범위 안 · 밖 · 비교 사본)와 무관하게 모두 이 함수를 거친다 — 길이 · 따옴표 없는 식별자 규칙 · 예약어.
+   * 이번 모델의 테이블 · 컬럼 물리명은 점검 단계(VALID)에서 이미 봤으므로(okNames) 두 번 말하지 않는다.
+   */
+  const okNames = new Set<string>();
+  const seenId = new Set<string>();
+  const sqlId = (name: string, subject: string, fix: GateBFix, at: { entityId?: string; attrId?: string; relId?: string } = {}): string => {
+    if (okNames.has(name)) return name;
+    const k = `${name}|${subject}`;
+    if (!seenId.has(k)) { seenId.add(k); lenCheck(name, subject, fix, at); identCheck(name, subject, fix, at); }
+    return name;
   };
   identCheck(SCH, '스키마', null);
   lenCheck(SCH, '스키마', null, {});
@@ -252,6 +280,8 @@ export function buildDdl(i: DdlInput): DdlResult {
   /* 점검 — 테이블 · 컬럼(목업 206 ~ 222줄) */
   const pol = i.policy;
   for (const e of target) {
+    okNames.add(e.phys);
+    for (const a of e.attrs) okNames.add(a.phys);
     const tblOk = !bad(e.phys) && VALID.test(e.phys);
     if (!tblOk) F('GB-TBL-PHYS', 'block', 'GB-TBL-PHYS', { entity: e.name, state: bad(e.phys) ? '없음' : '무효' }, 'std', { entityId: e.id });
     else {
@@ -357,13 +387,19 @@ export function buildDdl(i: DdlInput): DdlResult {
     };
     const all = ents.map(renOf).filter((x): x is NonNullable<typeof x> => !!x);
     const mine = all.filter((r) => inTarget.has(r.e.id));
-    const outside = all.filter((r) => !inTarget.has(r.e.id));
+    const emittedFrom = new Set(mine.map((r) => U(r.from)));
     for (const r of mine) {
       // TP2701-03: 새 이름이 직전 확정본에서 지운 테이블의 이름이면(DROP을 내지 않으므로 운영 DB에 남아 있음) 차단 — 맞바꾸기 · 연쇄(점유자도 이름을 비움)만 허용
+      // TP2701-R1-03: 점유자의 이름을 비우는 RENAME이 이번 출력(mine)에 실제로 있을 때만 허용 — 범위 밖이거나 새 이름이 없어 안 나오면 GB-RENAME-ORDER
       const own = pairs.get(r.e.id)!.o;
-      if (P.some((x) => x !== own && !used.has(x) && !bad(x.phys) && U(x.phys) === U(r.to))) F('GB-RENAME-DROPPED', 'block', 'GB-RENAME-DROPPED', { entity: r.e.name, to: r.to }, 'model', { entityId: r.e.id });
-      const pre = outside.find((o) => U(o.from) === U(r.to));
-      if (pre) F('GB-RENAME-ORDER', 'block', 'GB-RENAME-ORDER', { entity: r.e.name, from: pre.from, to: pre.to }, 'model', { entityId: r.e.id });
+      sqlId(r.from, r.e.name, 'model', { entityId: r.e.id });
+      const occ = P.find((x) => x !== own && !bad(x.phys) && U(x.phys) === U(r.to));
+      if (!occ || emittedFrom.has(U(r.to))) continue;
+      if (!used.has(occ)) F('GB-RENAME-DROPPED', 'block', 'GB-RENAME-DROPPED', { entity: r.e.name, to: r.to }, 'model', { entityId: r.e.id });
+      else {
+        const holder = ents.find((x) => pairs.get(x.id)?.o === occ);
+        F('GB-RENAME-ORDER', 'block', 'GB-RENAME-ORDER', { entity: r.e.name, from: occ.phys, to: holder && !bad(holder.phys) ? holder.phys : '—' }, 'model', { entityId: r.e.id });
+      }
     }
     const taken = [...P.map((x) => x.phys), ...ents.map((x) => x.phys), ...(i.takenNames ?? [])].filter((p) => !bad(p));
     const TR = orderRenames(mine.map((r) => ({ from: r.from, to: r.to })), taken);
@@ -410,7 +446,17 @@ export function buildDdl(i: DdlInput): DdlResult {
       step((a, x) => !(a.id && x.id) && x.name === a.name);
       const colRen = e.attrs.map((a) => { const p = AP.get(a.id); return p && !p.re ? { from: p.o.phys, to: a.phys, own: p.o, a } : null; })
         .filter((r): r is { from: string; to: string; own: DdlAttr; a: DdlAttr } => !!r && !bad(r.from) && !bad(r.to) && r.from !== r.to);
-      for (const r of colRen) if (old.some((x) => x !== r.own && !usedA.has(x) && !bad(x.phys) && U(x.phys) === U(r.to))) F('GB-RENAME-DROPPED', 'block', 'GB-RENAME-DROPPED.col', { entity: e.name, to: r.to }, 'model', { entityId: e.id, attrId: r.a.id });
+      const colFrom = new Set(colRen.map((r) => U(r.from)));
+      for (const r of colRen) {
+        sqlId(r.from, `${e.name}.${r.a.name}`, 'model', { entityId: e.id, attrId: r.a.id });
+        const occ = old.find((x) => x !== r.own && !bad(x.phys) && U(x.phys) === U(r.to));
+        if (!occ || colFrom.has(U(r.to))) continue;
+        if (!usedA.has(occ)) F('GB-RENAME-DROPPED', 'block', 'GB-RENAME-DROPPED.col', { entity: e.name, to: r.to }, 'model', { entityId: e.id, attrId: r.a.id });
+        else {
+          const holder = e.attrs.find((a) => AP.get(a.id)?.o === occ);
+          F('GB-RENAME-ORDER', 'block', 'GB-RENAME-ORDER.col', { entity: e.name, to: r.to, from: occ.phys, next: holder && !bad(holder.phys) ? holder.phys : '—' }, 'model', { entityId: e.id, attrId: r.a.id });
+        }
+      }
       const CR = orderRenames(
         colRen.map((r) => ({ from: r.from, to: r.to })),
         [...old.map((x) => x.phys), ...e.attrs.map((a) => a.phys)].filter((p) => !bad(p)),
@@ -507,7 +553,7 @@ export function buildDdl(i: DdlInput): DdlResult {
         // TP2701-04: 삭제 규칙 NULL로 — 자식 FK 컬럼이 NOT NULL · PK이면 제약 추가가 실패한다(DBMS 공통)
         const notNull = x.ca.filter((a) => a.nn || a.pk);
         if (x.r.onDelete === 'setnull' && notNull.length) F('GB-FK-SETNULL', 'block', 'GB-FK-SETNULL', { child: c.name, parent: x.p.name, cols: notNull.map((a) => a.phys).join(', ') }, 'model', { entityId: c.id, relId: x.r.id });
-        L(`ALTER TABLE ${SCH}.${c.phys} ADD CONSTRAINT ${x.name} FOREIGN KEY (${x.cols.join(', ')}) REFERENCES ${SCH}.${x.p.phys} (${x.pcols.join(', ')})${onDeleteClause(x.r.onDelete)};`, c.id);
+        L(`ALTER TABLE ${SCH}.${c.phys} ADD CONSTRAINT ${x.name} FOREIGN KEY (${x.cols.join(', ')}) REFERENCES ${SCH}.${sqlId(x.p.phys, `${c.name} → ${x.p.name}`, 'model', { entityId: c.id, relId: x.r.id })} (${x.pcols.map((pc) => sqlId(pc, `${c.name} → ${x.p.name}`, 'model', { entityId: c.id, relId: x.r.id })).join(', ')})${onDeleteClause(x.r.onDelete)};`, c.id);
       }
       notes.sort((a, b) => cmp(a.key, b.key)).forEach((n) => L(n.text, c.id));
     }
