@@ -9,9 +9,9 @@
  * - 저장한 검색: 사용자별 브라우저 저장(saved.ts) · 상세 하단은 dict.request가 없으면 ‘조회 전용’ 안내, 있으면 버튼 자리(동작은 T-P2-204)
  * - 401 · 403은 공통 갈래(session/authRedirect). 신청 · 바구니 · 일괄 · 공표 · 내려받기는 다른 작업 몫이라 그리지 않는다.
  */
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
+import { useContext, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 import { useInfiniteQuery, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link, Navigate, useLocation, useNavigate } from 'react-router';
+import { Link, Navigate, UNSAFE_DataRouterContext, useLocation, useNavigate } from 'react-router';
 import type { CommonEditionList, DictItemDetail, DictSearchItem, DictSearchPage } from '@neodb/api-client';
 import { DICT_KIND_NAME, DICT_SRC_NAME, SEARCH_OFFSET_MAX, type DictKind, type DictSrc } from '@neodb/domain';
 import { useApi, useMeData, useToday } from '../../context';
@@ -161,16 +161,26 @@ export function DictionaryPage() {
   // ?redo=<문서 번호> — 반려 · 회수된 내 문서를 바구니 · 사유로 다시 채운다(목업 824 ~ 835). 처리 뒤 주소에서 redo를 지운다.
   // TP2206-02: 지금 주소의 redo 문서에 대한 응답만 반영한다 — redo가 바뀌거나 화면을 떠나면 그 요청은 취소 · 무시하고, 지울 때도 라우터의 지금 주소에서 그 redo만 지운다.
   const redoId = canRequest ? new URLSearchParams(loc.search).get('redo') : null;
-  const locNow = useRef(loc);
-  locNow.current = loc;
+  // TP2206-R1-01: 렌더 값(loc)과 effect 정리(live)는 라우터 이동 직후 · 다시 그리기 전에는 이전 화면을 가리킨다 — 반영 · 주소 변경 직전에는 라우터의 지금 위치를 읽는다
+  const dataRouter = useContext(UNSAFE_DataRouterContext)?.router;
+  const routerNow = useRef(() => dataRouter?.state.location ?? window.location);
+  routerNow.current = () => dataRouter?.state.location ?? window.location;
+  const redoPath = useRef(loc.pathname);
+  redoPath.current = loc.pathname;
   useEffect(() => {
     if (!redoId) return;
     const ctl = new AbortController();
     let live = true;
+    const path0 = redoPath.current;
+    /** 라우터의 지금 위치가 이 요청을 보낸 화면(경로)과 redo 문서 그대로인가 */
+    const stillMine = () => {
+      const l = routerNow.current();
+      return l.pathname === path0 && new URLSearchParams(l.search).get('redo') === redoId;
+    };
     const clearRedo = () => {
-      const l = locNow.current;
+      if (!stillMine()) return;
+      const l = routerNow.current();
       const p = new URLSearchParams(l.search);
-      if (p.get('redo') !== redoId) return;
       p.delete('redo');
       const next = p.toString() ? `?${p.toString()}` : '';
       reqSeen.current = next;
@@ -181,7 +191,7 @@ export function DictionaryPage() {
         if (live) throw e;
         return null; // 취소한 요청(redo가 바뀌었거나 화면을 떠남) — 조용히 끝낸다
       });
-      if (!live || !r) return;
+      if (!live || !r || !stillMine()) return;
       try {
         if (!r.ok) return toast(r.status === 404 || r.status === 403 ? redoMissingText(redoId) : failText(new ListError(r.status, r.error)), r.status === 404 || r.status === 403 ? 'info' : 'danger');
         const d = r.data;

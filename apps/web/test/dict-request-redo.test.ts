@@ -201,6 +201,27 @@ describe('사전 ?redo= 다시 신청', () => {
   });
 });
 
+describe('redo 응답 — 라우터 이동 직후(새 화면 렌더 · effect 정리 전) 경합', () => {
+  it('[S-03][MD-21] 라우터가 결재함으로 바뀐 직후 · 정리 전에 A 응답이 와도 바구니 · 주소를 바꾸지 않는다(TP2206-R1-01)', async () => {
+    let doneA!: (d: ApprovalDetail) => void;
+    const slowA = new Promise<ApprovalDetail>((res) => (doneA = res));
+    const v = renderApp('/dictionary?redo=REQ-A', server({ 'REQ-A': slowA }));
+    await waitFor(() => expect(v.calls.some((c) => c.url.includes('/approvals/REQ-A'))).toBe(true));
+    // act 밖에서 라우터만 바꾼다 — React는 아직 새 주소를 그리지 않았고 이전 effect도 정리 전
+    void v.router.navigate('/approvals?tab=mine');
+    for (let i = 0; i < 5; i++) await Promise.resolve();
+    expect(v.router.state.location.pathname).toBe('/approvals');
+    doneA(doc('REQ-A'));
+    for (let i = 0; i < 50; i++) await Promise.resolve();
+    expect(basket().items).toHaveLength(0);
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 50));
+    });
+    expect(basket().items).toHaveLength(0);
+    expect(v.router.state.location.pathname + v.router.state.location.search).toBe('/approvals?tab=mine');
+  });
+});
+
 describe('writeDrafts — 저장 성공 여부', () => {
   it('[MD-18] 저장되면 true, 저장 공간이 꽉 차 실패하면 false(TP2206-01)', () => {
     expect(writeDrafts(localStorage, 'tmod', [])).toBe(true);
