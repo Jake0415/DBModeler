@@ -232,6 +232,24 @@ describe('수정 2(TP2205-R1-02) — 전체 건수의 받는 중 · 실패를 �
     await waitFor(() => expect(head()).toContain('2건 중 0건'));
     expect($('#rows')?.textContent).toContain('대기 2건이 필터에 가려져 있습니다.');
   });
+  it('[TP2205-R2-02][L-5][L-6] 전체 건수를 한 번 받은 뒤 재조회만 실패하면 옛 건수 대신 실패 표시 · 다시 시도, 성공하면 새 건수', async () => {
+    const f = fakeAppr(meOf('tda'), qDocs());
+    let fail = false;
+    const view = renderApp('/approvals', gated(f, () => (fail ? { status: 500, body: { code: 'INTERNAL', message: '불러오지 못했습니다. 잠시 뒤 다시 시도하세요' } } : undefined)), '2026-12-07');
+    await waitRows(2);
+    await view.go('/approvals?step=final');
+    await waitFor(() => expect(head()).toContain('2건 중 1건'));
+    // 그사이 대기 문서가 하나 늘었다 — 전체 건수 재조회만 실패
+    f.docs.push({ doc: { ...B, id: 'REQ-2026-0099' }, boxes: ['queue'] });
+    fail = true;
+    await act(async () => void (await view.queryClient.invalidateQueries({ queryKey: ['approvals', 'list'] })));
+    await waitFor(() => expect(head()).toContain('전체 건수를 불러오지 못했습니다'));
+    expect(head()).not.toContain('2건 중 1건');
+    fail = false;
+    fireEvent.click(within($('#alh')!).getByRole('button', { name: '다시 시도' }));
+    await waitFor(() => expect(head()).toContain('3건 중 1건'));
+    expect(within($('#alh')!).queryByRole('button', { name: '다시 시도' })).toBeNull();
+  });
 });
 
 describe('단축키', () => {

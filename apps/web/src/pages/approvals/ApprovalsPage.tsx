@@ -370,7 +370,8 @@ export function ApprovalsPage() {
   if (redirect && listQ.error?.status === 401) return <Navigate to={redirect.to} replace state={redirect.state} />;
 
   // 전체 건수 = 거르지 않은 상자 목록. 서버 필터(유형 · 단계) 중에는 그 조회가 따로 늦거나 실패할 수 있다 — 일치 건수로 메우지 않는다(TP2205-R1-02)
-  const tot: number | 'loading' | 'fail' = cur.data ? cur.data.items.length : cur.error ? 'fail' : 'loading';
+  // 재조회 실패는 캐시된 옛 건수보다 앞선다 — 옛 건수를 남기지 않고 실패 + [다시 시도](L-5 · L-6, TP2205-R2-02). 다시 시도 중에는 ‘불러오는 중’
+  const tot: number | 'loading' | 'fail' = cur.error ? (cur.isFetching ? 'loading' : 'fail') : cur.data ? cur.data.items.length : 'loading';
   const filtered = !!(st.q.trim() || st.type || st.step);
   const nF = (st.type ? 1 : 0) + (st.step ? 1 : 0);
   const queueTotal = queueQ.data ? queueQ.data.items.length : null;

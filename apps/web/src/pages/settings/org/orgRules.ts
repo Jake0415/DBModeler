@@ -7,6 +7,12 @@ import type { ApprovalPolicy } from '@neodb/api-client';
 /** 편집값 — 사용자가 고친 칸만 든다(고치지 않은 칸은 늘 서버의 최신 정책을 따른다 — TP2205-01) */
 export type OrgDraft = Partial<Pick<ApprovalPolicy, 'finalDict' | 'selfAppr'>>;
 export type OrgPolicy = Required<OrgDraft>;
+/**
+ * 저장 · 409 정리 상태(잠금) — 탭이 언마운트돼도 남게 설정 페이지가 든다(TP2205-R2-01).
+ * saving = 저장 요청 중, rebasing = 409 뒤 최신 정책을 받는 중, failed = 최신 정책을 받지 못함(다시 시도 전까지 잠김).
+ * base · mine = 저장 시점의 정책 · 편집값(최신 판 위에 다시 얹을 것)
+ */
+export type OrgSync = { phase: 'saving' } | { phase: 'rebasing' | 'failed'; base: OrgPolicy; mine: OrgDraft | null } | null;
 const ORG_KEYS = ['finalDict', 'selfAppr'] as const;
 export const ORG_FIELD_NAME: Readonly<Record<(typeof ORG_KEYS)[number], string>> = { finalDict: '사전 신청 최종 승인', selfAppr: '자기 승인' };
 

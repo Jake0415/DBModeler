@@ -20,7 +20,7 @@ import { useToast } from '../../../shell/Toast';
 import { reasonError } from '../../approvals/apprRules';
 import { sysFailure } from '../system/sysRules';
 import { useAllUsers } from '../useUsers';
-import { finText, lastChangeText, orgDirtyN, orgEdit, orgRebase, orgView, type OrgDraft } from './orgRules';
+import { finText, lastChangeText, orgDirtyN, orgEdit, orgRebase, orgView, type OrgDraft, type OrgPolicy, type OrgSync } from './orgRules';
 
 export const POLICY_KEY = ['approvals', 'policy'] as const;
 const hhmm = () => {
@@ -112,7 +112,17 @@ function ReasonDialog({ busy, onOk, onClose }: { busy: boolean; onOk: (why: stri
   );
 }
 
-export function OrgTab({ draft, setDraft }: { draft: OrgDraft | null; setDraft: (d: OrgDraft | null) => void }) {
+export function OrgTab({
+  draft,
+  setDraft,
+  sync,
+  setSync,
+}: {
+  draft: OrgDraft | null;
+  setDraft: (d: OrgDraft | null) => void;
+  sync: OrgSync;
+  setSync: (s: OrgSync) => void;
+}) {
   const api = useApi();
   const qc = useQueryClient();
   const me = useMeData();
@@ -123,11 +133,31 @@ export function OrgTab({ draft, setDraft }: { draft: OrgDraft | null; setDraft: 
   const q = usePolicy();
   const users = useAllUsers(canNow(me, 'users', today));
   const [asking, setAsking] = useState(false);
-  const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState<string | null>(null);
-  /** 409 뒤 최신 정책을 받아 다시 얹는 중 — 끝날 때까지 편집 · 되돌리기 · 저장을 잠근다(TP2205-R1-01) */
-  const [rebasing, setRebasing] = useState(false);
-  const locked = busy || rebasing;
+  /** 저장 중 · 409 뒤 최신 정책을 받는 중 · 받지 못함 — 끝날 때까지 편집 · 되돌리기 · 저장을 잠근다(TP2205-R1-01).
+   *  상태는 설정 페이지가 들어 탭을 오가도 남는다(TP2205-R2-01). 요청은 탭이 사라져도 이어 가 페이지 상태를 고친다 */
+  const busy = sync?.phase === 'saving';
+  const rebasing = sync?.phase === 'rebasing';
+  const failed = sync?.phase === 'failed' ? sync : null;
+  const locked = sync !== null;
+  const toLogin = (r: { status: number; error: Parameters<typeof authRedirect>[1] }) => {
+    const to = authRedirect(r.status, r.error, safeReturnTo(loc.pathname + loc.search + loc.hash));
+    void nav(to ? to.to : '/login', { replace: true, state: to?.state ?? null });
+  };
+  /** 409 뒤 — 캐시가 아니라 서버의 최신 판을 직접 받는다. 받지 못하면 캐시 정책을 최신으로 쓰지 않고 잠근 채 [다시 시도](TP2205-R2-01) */
+  const resync = async (base: OrgPolicy, mine: OrgDraft | null) => {
+    setSync({ phase: 'rebasing', base, mine });
+    const r = await api.call('approvalsGetPolicy', {});
+    if (!r.ok) {
+      if (sysFailure(r, 'save').kind === 'session') return toLogin(r);
+      return setSync({ phase: 'failed', base, mine });
+    }
+    qc.setQueryData(POLICY_KEY, r.data);
+    const rb = orgRebase(base, r.data, mine);
+    setDraft(rb.draft);
+    setSync(null);
+    if (rb.clash.length) toast(`다른 관리자가 ${rb.clash.join(' · ')}도 바꿨습니다. 최신 값을 확인한 뒤 다시 고르세요`, 'info');
+  };
   if (q.error) return <div className="pad u-danger" id="org-err">{failureSentence('불러오지 못했습니다')}</div>;
   const p = q.data;
   if (!p) return <div className="pad" aria-busy="true" />;
@@ -142,30 +172,24 @@ export function OrgTab({ draft, setDraft }: { draft: OrgDraft | null; setDraft: 
   const nameOf = (id: string) => users.data?.find((u) => u.id === id)?.name ?? id;
   const last = lastChangeText(p, nameOf);
   const save = async (why: string) => {
-    setBusy(true);
+    setSync({ phase: 'saving' });
     const r = await api.call('approvalsUpdatePolicy', { body: { ...cur, why }, headers: { 'If-Match': String(p.ver) } });
-    setBusy(false);
     setAsking(false);
     if (r.ok) {
       qc.setQueryData(POLICY_KEY, r.data);
       setDraft(null);
+      setSync(null);
       setSaved(hhmm());
       return;
     }
     const x = sysFailure(r, 'save');
     if (x.kind === 'session') {
-      const to = authRedirect(r.status, r.error, safeReturnTo(loc.pathname + loc.search + loc.hash));
-      return void nav(to ? to.to : '/login', { replace: true, state: to?.state ?? null });
+      setSync(null);
+      return toLogin(r);
     }
     toast(x.text, 'danger');
-    if (r.status !== 409) return;
-    setRebasing(true);
-    const fresh = (await q.refetch()).data;
-    if (!fresh) return void setRebasing(false);
-    const rb = orgRebase(p, fresh, draft);
-    setDraft(rb.draft);
-    setRebasing(false);
-    if (rb.clash.length) toast(`다른 관리자가 ${rb.clash.join(' · ')}도 바꿨습니다. 최신 값을 확인한 뒤 다시 고르세요`, 'info');
+    if (r.status !== 409) return setSync(null);
+    await resync(p, draft);
   };
   return (
     <div className="set-wrap">
@@ -215,12 +239,17 @@ export function OrgTab({ draft, setDraft }: { draft: OrgDraft | null; setDraft: 
           <a href="/audit">자기 승인 기록 → 감사 로그</a>
         </div>
       </div>
-      <div className={`setbar${n || saved ? ' show' : ''}`} id="setbar" role="region" aria-label="저장하지 않은 변경">
+      <div className={`setbar${n || saved || sync ? ' show' : ''}`} id="setbar" role="region" aria-label="저장하지 않은 변경">
         <span id="sb-msg" aria-live="polite">
           {rebasing ? (
             <span className="savest">
               <span className="sdot run" />
               최신 정책을 확인하는 중
+            </span>
+          ) : failed ? (
+            <span className="savest">
+              <span className="sdot err" />
+              {failureSentence('최신 정책을 확인하지 못했습니다')}
             </span>
           ) : n ? (
             <span className="savest">
@@ -235,6 +264,11 @@ export function OrgTab({ draft, setDraft }: { draft: OrgDraft | null; setDraft: 
           ) : null}
         </span>
         <span className="grow" />
+        {failed && (
+          <button type="button" className="btn" id="sb-retry" onClick={() => void resync(failed.base, failed.mine)}>
+            다시 시도
+          </button>
+        )}
         {n > 0 && (
           <>
             <button

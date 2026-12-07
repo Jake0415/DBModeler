@@ -35,7 +35,7 @@ import { useAllUsers, useListFailure } from './useUsers';
 import { SystemTab } from './system/SystemTab';
 import { SysDrafts } from './system/sysDrafts';
 import { OrgTab } from './org/OrgTab';
-import type { OrgDraft } from './org/orgRules';
+import type { OrgDraft, OrgSync } from './org/orgRules';
 
 const USERS_TAB: TabDef = { id: 'users', label: '사용자 · 역할' };
 /** 시스템 탭(SC-41, T-P2-405) — settings 권한일 때 */
@@ -356,6 +356,8 @@ export function SettingsPage() {
   hold.current = uh.holding;
   // 기관 탭(결재 정책) 편집값 — 탭을 바꿔도 남고, 이 페이지를 떠나면 버린다
   const [orgDraft, setOrgDraft] = useState<OrgDraft | null>(null);
+  // 기관 탭의 저장 · 409 정리 상태(잠금) — 탭을 오가도 남아, 최신 정책을 받기 전에는 돌아와도 잠겨 있다(TP2205-R2-01)
+  const [orgSync, setOrgSync] = useState<OrgSync>(null);
   const orgRef = useRef(false);
   orgRef.current = !!orgDraft;
   const orgDirty = useCallback(() => orgRef.current, []);
@@ -414,7 +416,7 @@ export function SettingsPage() {
           <TabPanel scope="st" id={tab} className="st-pane">
             {tab === 'users' && <UsersTab vault={vault} leave={leave} />}
             {tab === 'sys' && <SystemTab drafts={sysDrafts} />}
-            {tab === 'org' && <OrgTab draft={orgDraft} setDraft={setOrgDraft} />}
+            {tab === 'org' && <OrgTab draft={orgDraft} setDraft={setOrgDraft} sync={orgSync} setSync={setOrgSync} />}
           </TabPanel>
         </>
       )}
