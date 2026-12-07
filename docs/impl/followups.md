@@ -342,5 +342,7 @@
 | F-335 | T-P2-009 재리뷰 1(TP2009-R1-01) | 2026-12-07 | 중간 | scripts/test/release-bundle.test.ts | 시간 초과 정리가 비Windows에서 자손 프로세스 그룹까지 끝내지 않음(지금 시험은 Windows에서만 돎) | P6 | 열림 |
 | F-336 | T-P2-009 재리뷰 1(TP2009-R1-02) | 2026-12-07 | 낮음 | scripts/test/release-bundle.test.ts | 끝난 자식의 PID가 재사용되면 taskkill이 다른 프로세스를 끝낼 수 있음 — 끝남 여부 확인 뒤 종료 | P6 | 열림 |
 | F-337 | D-035 | 2026-12-07 | 중간 | infra/release/neodb.sh | [속도] 신뢰 경계(소유자 · 권한) stat 검사 결과 캐시로 설치 묶음 시험 300초 목표 — 보안 검사 동작 변경이라 TOCTOU 검토 함께 | P6 | 열림 |
+| F-338 | T-P2-201 리뷰(TP2201-04) | 2026-12-07 | 중간 | apps/worker/src/jobs/outbox.ts:67 | 처리기 부수 효과 성공 뒤 배치 커밋 실패 시 같은 biz_key로 재호출 — 재호출 가능 계약 명시 · 업무 키 중복 억제 시험 | 처리기 붙는 작업(T-P2-203) | 열림 |
+| F-339 | T-P2-201 리뷰(TP2201-05) | 2026-12-07 | 중간 | apps/worker/src/runtime.ts:132 | F-300 abandoned 집계 타이머가 pg-boss 종료 유예보다 먼저 시작 — 유예 안에 끝난 작업도 abandoned로 셀 수 있음 | P2 worker 작업 | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
