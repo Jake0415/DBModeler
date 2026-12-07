@@ -204,6 +204,14 @@ export class ModelImportsService {
     return { ver: v.ver, seq: (await loadDoc(tx, a.id, v.ver))?.seq ?? 0 };
   }
 
+  /**
+   * 멱등 키 차지 · 재생 전 대상 범위 검사(TP2302-03 · TP2011-01) — 적용 = model.edit(+ 새 영역이면 area.create), 취소 = model.edit.
+   * 회수된 사용자가 같은 키로 저장된 성공 응답을 다시 받지 못한다.
+   */
+  async assertWriteScope(actor: Actor, rawId: string, op: 'commit' | 'undo'): Promise<void> {
+    await this.writable(actor, rawId, op === 'commit' ? '모델 엑셀 가져오기' : '모델 엑셀 가져오기 취소', null, op === 'undo' ? 'existing_area' : undefined);
+  }
+
   // ---- 선택 바꾸기(PUT choices)
 
   async updateChoices(actor: Actor, rawId: string, ifMatch: string | undefined, body: unknown, origin: WriteOrigin): Promise<ModelImportDetailDto> {

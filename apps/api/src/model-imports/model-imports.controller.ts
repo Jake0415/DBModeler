@@ -95,6 +95,7 @@ export class ModelImportsController {
 
   @Can('model.edit')
   @Errors(...VIEW, ...WRITE, 'VALIDATION_FORMAT', 'CONFLICT_STALE_REVISION', 'CONFLICT_STATE', 'CONFLICT_DUPLICATE', 'LOCK_HELD', 'IMPORT_PLAN_CHANGED', 'IMPORT_BLOCKED', 'SERVER_AUDIT_FAILED')
+  @IdempotencyScope(({ req, actor, moduleRef }) => moduleRef.get(ModelImportsService, { strict: false }).assertWriteScope(actor, String((req.params as { id?: string }).id ?? ''), 'commit'))
   @ApiOperation({ tags: ['model-imports'], summary: OPS.modelImportsCommit.summary, description: OPS.modelImportsCommit.description })
   @ApiParam(OPS.modelImportsCommit.params.id)
   @ApiHeader(OPS.modelImportsCommit.params['If-Match'])
@@ -121,6 +122,7 @@ export class ModelImportsController {
 
   @Can('model.edit')
   @Errors(...VIEW, ...WRITE, 'CONFLICT_DUPLICATE', 'VALIDATION_FORMAT', 'CONFLICT_STALE_REVISION', 'CONFLICT_STATE', 'LOCK_HELD', 'IMPORT_PLAN_CHANGED', 'SERVER_AUDIT_FAILED')
+  @IdempotencyScope(({ req, actor, moduleRef }) => moduleRef.get(ModelImportsService, { strict: false }).assertWriteScope(actor, String((req.params as { id?: string }).id ?? ''), 'undo'))
   @ApiOperation({ tags: ['model-imports'], summary: OPS.modelImportsUndo.summary, description: OPS.modelImportsUndo.description })
   @ApiParam(OPS.modelImportsUndo.params.id)
   @ApiHeader(OPS.modelImportsUndo.params['If-Match'])

@@ -52,6 +52,7 @@ const ACCOUNTS: Record<string, MkUser> = {
   tadm: { roles: ['admin'], systems: ['전체'] },
   tmod: { roles: ['modeler'], systems: ['ERP'] },
   tmod2: { roles: ['modeler'], systems: ['ERP'] },
+  tmod3: { roles: ['modeler'], systems: ['ERP'] },
   tbiz: { roles: ['biz'], systems: ['ERP'] },
   tda: { roles: ['da'], systems: ['ERP'] },
   thr: { roles: ['modeler'], systems: ['HR'] },
@@ -271,6 +272,20 @@ describe('통합: 엑셀 정의서 가져오기 BE(T-P2-302)', () => {
     expect(hook.fired).toBe(true);
     expect(r.body.code).toBe('FORBIDDEN_STALE_PERMISSION');
     expect((await pg.db.select().from(B)).length).toBe(before);
+  });
+
+  it('[RV-R02][TP2302-03] 성공한 적용 · 취소 미리 보기 뒤 담당을 회수하면 같은 멱등 키로 다시 보내도 저장된 성공을 재생하지 않고 403', async () => {
+    const { id, rev } = await uploadReady('tmod3', { areaName: '회수 뒤 재생' }, [['RPL_M', '재생', '', 'K', '키', 'VARCHAR2', '5', '', 'Y', 'Y']]);
+    const c = await req('POST', `/model-imports/${id}/commit`, { who: 'tmod3', body: { planSeq: 0 }, ifMatch: rev, idem: 'rp-c' });
+    expect(c.status, JSON.stringify(c.body)).toBe(200);
+    const d = await req('POST', `/model-imports/${id}/undo`, { who: 'tmod3', body: { dryRun: true }, ifMatch: rev + 1, idem: 'rp-u' });
+    expect(d.status, JSON.stringify(d.body)).toBe(200);
+    await pg.db.delete(US).where(and(eq(US.userId, 'tmod3'), eq(US.systemCode, 'ERP')));
+    const c2 = await req('POST', `/model-imports/${id}/commit`, { who: 'tmod3', body: { planSeq: 0 }, ifMatch: rev, idem: 'rp-c' });
+    expect(c2.status).toBe(403);
+    expect(c2.body.code).toBe('FORBIDDEN_SCOPE');
+    const d2 = await req('POST', `/model-imports/${id}/undo`, { who: 'tmod3', body: { dryRun: true }, ifMatch: rev + 1, idem: 'rp-u' });
+    expect(d2.status).toBe(403);
   });
 
   it('[RV-R02] ⑤ 상한 · 형식 — 크기 초과 413 · .xlsx 아님 · zip 아님 400 · 이름 중복 409 · 멱등 재생 · 다른 파일 같은 키 409', async () => {
