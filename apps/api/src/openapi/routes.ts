@@ -1,9 +1,10 @@
 import cookie from '@fastify/cookie';
+import multipart from '@fastify/multipart';
 import { RequestMethod } from '@nestjs/common';
 import { MODULE_METADATA, METHOD_METADATA, PATH_METADATA } from '@nestjs/common/constants.js';
 import { MetadataScanner, NestFactory, Reflector } from '@nestjs/core';
 import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
-import { ERROR_CODES, ERRORS, type ErrorCode } from '@neodb/domain';
+import { ERROR_CODES, ERRORS, MODEL_DEF_LIMITS, type ErrorCode } from '@neodb/domain';
 import { readPermMeta, type PermMark } from '../auth/perm-meta.js';
 import { ERRORS_META } from '../common/error-meta.js';
 import { MALFORMED_STATUSES } from '../common/error.filter.js';
@@ -13,9 +14,13 @@ import { REQUEST_ID_HEADER } from '../common/request-id.js';
 export const API_PREFIX = 'api/v1';
 export const PREFIX_EXCLUDE = ['healthz', 'readyz'];
 
-/** 앱 공통 설정(쿠키 · 전역 접두어) — main.ts · 문서 내보내기 · 등록 라우트 대조가 같이 쓴다 */
+/** 앱 공통 설정(쿠키 · multipart · 전역 접두어) — main.ts · 문서 내보내기 · 등록 라우트 대조가 같이 쓴다 */
 export async function configureApp(app: NestFastifyApplication): Promise<void> {
   await app.register(cookie);
+  // 엑셀 정의서 올리기(T-P2-302)의 multipart 해석기 — 앱을 만들 때(Nest 초기화 전) 등록한다.
+  // 모듈 onModuleInit에서 등록하면 Fastify 플러그인 순서가 바뀌어 본문 해석 오류(FST_ERR_CTP_*)가 전역 예외 필터를 지나지 않는다.
+  // 본문을 미리 읽지 않고(req.parts) 한도는 올리기 경로가 정한다(UploadReceiver)
+  await app.register(multipart, { limits: { fileSize: MODEL_DEF_LIMITS.fileBytes, files: 1, fields: 8, fieldSize: 1024, parts: 10 } });
   // 모든 응답에 요청 ID(T-P1-16f) — 값은 genReqId(adapterOptions)가 정한 req.id, 오류 로그 · 5xx 본문과 같다
   app.getHttpAdapter().getInstance().addHook('onRequest', (req, reply, done) => {
     void reply.header(REQUEST_ID_HEADER, req.id);
