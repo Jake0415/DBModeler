@@ -409,7 +409,7 @@ describe('③ 검사 · 미리보기', () => {
 });
 
 describe('반영', () => {
-  it('[BH-import-excel-073][BH-import-excel-074][BH-import-excel-096][UIR-05] [가져오기] = commit(If-Match · planSeq · Idempotency-Key) → 완료 문구 · [표준 맞추기] 주소에 imp= · [모델 열기]', async () => {
+  it('[RV-R02][BH-import-excel-073][BH-import-excel-074][BH-import-excel-096][UIR-05] [가져오기] = commit(If-Match · planSeq · Idempotency-Key) → 완료 문구 · [표준 맞추기] 주소에 imp= · [모델 열기]', async () => {
     const { imp } = setup();
     await toPreview();
     next();

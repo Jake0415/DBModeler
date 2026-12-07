@@ -90,7 +90,7 @@ async function toPreview(page: Page, file: string, buffer: Buffer, areaName?: st
   await expect(page.locator('#xi-sum .k').first()).toHaveText('등록 가능');
 }
 
-test('[SC-36a][UIR-04][UIR-05][BH-import-excel-001][BH-import-excel-003][BH-import-excel-014][BH-import-excel-049][BH-import-excel-073][BH-import-excel-074][BH-import-excel-096][MS-import-excel-1] 새 영역 정상 — tmod: 진행률 → 요약 · 탭 → 가져오기 → 완료 · [표준 맞추기] 주소에 imp=', async ({ page, accountAuth }) => {
+test('[SC-36a][RV-R02][UIR-04][UIR-05][BH-import-excel-001][BH-import-excel-003][BH-import-excel-014][BH-import-excel-049][BH-import-excel-073][BH-import-excel-074][BH-import-excel-096][MS-import-excel-1] 새 영역 정상 — tmod: 진행률 → 요약 · 탭 → 가져오기 → 완료 · [표준 맞추기] 주소에 imp=', async ({ page, accountAuth }) => {
   test.setTimeout(120_000);
   await open(page, accountAuth, 'tmod');
   await expect(page).toHaveTitle('모델 엑셀 가져오기(정의서) · NeoDB');
@@ -141,7 +141,7 @@ test('[BH-import-excel-095][BH-import-excel-063][BH-import-excel-061][BH-import-
   await expect(page.locator('#xi-done')).toContainText('막혀서 뺀 테이블 2');
 });
 
-test('[BH-import-excel-020][BH-import-excel-057][BH-import-excel-094][BH-import-excel-084][BH-import-excel-062][F-014][MS-import-excel-2] 기존 영역 추가만 — tbiz: ‘새 업무 영역’ 흐리게 + 이유 · 추가 계획 탭 · 건너뜀 배지', async ({ page, accountAuth }) => {
+test('[RV-R02][BH-import-excel-020][BH-import-excel-057][BH-import-excel-094][BH-import-excel-084][BH-import-excel-062][F-014][MS-import-excel-2] 기존 영역 추가만 — tbiz: ‘새 업무 영역’ 흐리게 + 이유 · 추가 계획 탭 · 건너뜀 배지', async ({ page, accountAuth }) => {
   test.setTimeout(120_000);
   await open(page, accountAuth, 'tbiz');
   await put(page, 'E2E추가.xlsx', await defXlsx(addRows('E2E303_DEPT_M')));
