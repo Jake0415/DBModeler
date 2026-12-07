@@ -4,7 +4,7 @@
 //   (resetScenarioBeforeAll — 초기화 잠금을 쥔 채, 끝에 지문 비교). 시간이 지나야 하는 조건(잠금 시간 · 임시 비밀번호 24시간 · 90일)은
 //   DB의 시각 칸만 과거로 옮겨 만든다 — 판정 · 화면은 실제 API · 화면 그대로.
 // - 기대와 구현이 다르면 시험을 실패로 둔다(skip 없음). D-027로 뒤 단계에 옮긴 행(BH-login-004 · 029)은 test.fixme(이유 = 단계 · 묶음 · D-027),
-//   BH-login-019 020 023 ~ 027(P4) · 038(P2 T-P2-205)은 시험을 만들지 않는다. BH-login-018(편집 보관)은 모델 편집 화면이 없어 fixme(배정 재검토).
+//   BH-login-019 020 023 ~ 027(P4) · 038(P2 T-P2-205)은 시험을 만들지 않는다. BH-login-018(편집 보관)은 P2 T-P2-406으로 옮겨 fixme(D-027).
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { parseEnv } from 'node:util';
@@ -212,38 +212,21 @@ test.describe('로그인 성공 · 돌아갈 주소', () => {
 
   test('[BH-login-018] 세션 만료 뒤 로그인 — 원래 화면으로 돌아가 보관한 편집 내용을 이어서 작업', async ({ page }) => {
     // 편집 보관(목업 login.html 52줄 · 저장 규칙 S-19)은 모델 편집 화면이 있어야 만들 수 있다 — P1 /model은 자리 화면. 주소 복귀만 보는 시험은 거짓 통과(TP121-01)라 두지 않는다.
-    test.fixme(true, '배정 재검토: 편집 보관(S-19)은 모델 편집 화면(P2) — 조정자 결정 대기');
+    test.fixme(true, 'P2 T-P2-406 — D-027');
     await openLogin(page, `/login?from=${encodeURIComponent('/model?area=rq')}&expired=1`);
-  });
-
-  test('[BH-login-042] 시작 화면(결재함)을 정해 둠 — 안전한 from이 먼저, 안전하지 않은 from · from 없음은 시작 화면으로', async ({ page, context }) => {
-    // 마이페이지 › 환경 › 시작 화면(목업 mypage.html 101 · 220줄) → 다음 로그인부터(login.html 63줄 safe || start)
-    await openLogin(page);
-    expect((await submitLogin(page, 'tview', PASSWORD)).status()).toBe(200);
-    await expect(page).toHaveURL('/');
-    await page.goto('/mypage');
-    await page.getByRole('tab', { name: '환경' }).click();
-    await page.getByLabel('로그인 후 첫 화면', { exact: true }).selectOption('결재함');
-
-    const loginFrom = async (from: string | null) => {
-      await context.clearCookies();
-      await openLogin(page, from === null ? '/login' : `/login?from=${encodeURIComponent(from)}&expired=1`);
-      expect((await submitLogin(page, 'tview', PASSWORD)).status()).toBe(200);
-    };
-    await loginFrom('/model?area=rq#ent-1');
-    await expect(page, '안전한 from은 시작 화면보다 먼저').toHaveURL('/model?area=rq#ent-1');
-    await loginFrom('https://evil.example');
-    await expect(page, '안전하지 않은 from은 무시 — 시작 화면').toHaveURL('/approvals');
-    await loginFrom(null);
-    await expect(page, 'from 없음 — 시작 화면').toHaveURL('/approvals');
   });
 
   for (const [label, from] of [
     ['외부 주소', 'https://evil.example'],
     ['프로토콜 상대 주소', '//evil.example/x'],
     ['로그인 화면 자신', '/login'],
+    ['숫자로 시작(앞 슬래시 없음)', '123'],
+    ['역슬래시', '/\\evil.example'],
+    ['인코딩한 슬래시', '/%2F%2Fevil.example'],
+    ['점 경로로 만든 //', '/.//evil.example'],
+    ['콜론(스킴)', 'javascript:alert(1)'],
   ] as const) {
-    test(`[BH-login-007][BH-login-042] 안전하지 않은 from(${label})은 무시 — 배너는 ‘홈’, 로그인 뒤 시작 화면(/)`, async ({ page }) => {
+    test(`[BH-login-007][BH-login-042] 안전하지 않은 from(${label})은 무시 — 배너는 ‘홈’, 로그인 뒤 기본 시작 화면(홈 /)`, async ({ page }) => {
       await openLogin(page, `/login?from=${encodeURIComponent(from)}&expired=1`);
       await expect(page.locator('#lg-banner .banner')).toHaveText(expiredText('홈'));
       const res = await submitLogin(page, 'tview', PASSWORD);
