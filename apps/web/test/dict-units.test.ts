@@ -63,7 +63,7 @@ describe('건수 줄(L-5) · 단어 수 안내(F-302)', () => {
   it(`[F-302] ${SEARCH_WORDS_MAX}단어까지는 안내 없음, 넘으면 안내 한 줄`, () => {
     expect(wordsNote('가 나 다 라 마')).toBeNull();
     expect(wordsNote('  ')).toBeNull();
-    expect(wordsNote('가 나 다 라 마 바')).toBe('검색어는 5단어까지 나눠 찾습니다 — 6번째 단어부터는 5번째 단어에 붙여 찾았습니다');
+    expect(wordsNote('가 나 다 라 마 바')).toBe('검색어가 5단어를 넘어 앞 5단어로 찾았습니다');
   });
 });
 

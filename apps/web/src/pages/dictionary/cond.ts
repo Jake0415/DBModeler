@@ -86,11 +86,11 @@ export function contextText(c: Cond, mode: 'all' | 'prefix' | 'contains'): strin
   return isFiltered(c) ? '필터 결과' : '전체 사전';
 }
 
-/** F-302 — 단어 수 상한을 넘으면 안내 한 줄(서버는 넘는 단어를 마지막 단어에 붙인다 — 계약 q 설명). 목업 없음 — 디자인 가이드 §11 형식 */
+/** F-302 — 단어 수 상한을 넘으면 안내 한 줄(서버는 앞 5단어까지만 쓰고 넘는 단어는 버린다 — 계약 q 설명 정정, 조정자 답 3). 목업 없음 — 디자인 가이드 §11 형식 */
 export function wordsNote(q: string): string | null {
   const n = q.trim().split(/\s+/).filter(Boolean).length;
   if (n <= SEARCH_WORDS_MAX) return null;
-  return `검색어는 ${SEARCH_WORDS_MAX}단어까지 나눠 찾습니다 — ${SEARCH_WORDS_MAX + 1}번째 단어부터는 ${SEARCH_WORDS_MAX}번째 단어에 붙여 찾았습니다`;
+  return `검색어가 ${SEARCH_WORDS_MAX}단어를 넘어 앞 ${SEARCH_WORDS_MAX}단어로 찾았습니다`;
 }
 
 const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
