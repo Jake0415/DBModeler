@@ -94,6 +94,8 @@ export interface UserForm {
   roles: Role[];
   viewOnly: boolean;
   systems: string[];
+  /** 할당 업무 영역 id — 업무 담당자만(FB-7 · 목업 632 ~ 634줄) */
+  areas: string[];
 }
 
 /** 새 등록 양식 — 회사명 기본값 ‘한국데이터진흥원’(목업 611줄) */
@@ -111,6 +113,7 @@ export const emptyForm = (): UserForm => ({
   roles: [],
   viewOnly: false,
   systems: [],
+  areas: [],
 });
 
 /** 저장된 계정 → 양식 */
@@ -128,6 +131,7 @@ export const formOf = (u: UserItem): UserForm => ({
   roles: [...u.roles],
   viewOnly: u.roles.length === 0,
   systems: [...u.systems],
+  areas: [...(u.areas ?? [])],
 });
 
 /** 외주 · 감리에게 담당 ‘전체’ — 한 번 알리고, 다시 저장하면 그대로(목업 606줄) */
@@ -146,7 +150,22 @@ export const FIELD_LABEL: Record<string, string> = {
   until: '사용 기한',
   scwhy: '조회 범위 예외 사유',
   kind: '소속',
+  areas: '할당 업무 영역',
 };
+
+/** 할당 업무 영역 선택지 — 업무 영역(catalog areasList, 사용 중지 제외) */
+export interface AreaOption {
+  id: string;
+  name: string;
+  systemCode: string;
+  /** 시스템 이름(목업 633줄 ‘시스템 › 영역’) */
+  systemName: string;
+}
+/** 목업 settings.html 601 · 602줄 */
+export const AREAS_BIZ_ONLY = '할당 업무 영역은 업무 담당자 역할에만 둡니다';
+export const areasOutside = (names: readonly string[]) => `담당 시스템 밖 업무 영역은 할당할 수 없습니다 — ${names.join(', ')}`;
+/** 할당 업무 영역 칸 설명(목업 632줄) — 업무 담당자가 아니면 흐리게 하는 이유로도 쓴다 */
+export const AREAS_HINT = '업무 담당자만 — 업무 검토 결재를 하는 영역(수정은 담당 시스템 안 모든 영역)';
 
 const REQUIRED: ReadonlyArray<[keyof UserForm, string]> = [
   ['company', '회사명을'],
@@ -164,6 +183,8 @@ export interface ProblemOptions {
   editingId: string | null;
   /** ALL_NOTE를 이미 알렸나 */
   allAck: boolean;
+  /** 할당 업무 영역 선택지(담당 시스템 밖 검사 — 목업 602줄). 없으면 그 검사는 서버(400)에 맡긴다 */
+  areaOptions?: readonly AreaOption[];
 }
 
 /** 양식 검증 — 목업 586 ~ 607줄 problems. 칸 → 문구(칸 순서) */
@@ -182,6 +203,11 @@ export function formProblems(f: UserForm, o: ProblemOptions): Record<string, str
   }
   if (!f.roles.length && !f.viewOnly) P.roles = '역할을 하나 이상 고르거나 [조회만]을 고르세요';
   if (!f.systems.length) P.systems = '담당 시스템을 하나 이상 고르세요';
+  if (f.areas.length && (f.viewOnly || !f.roles.includes('biz'))) P.areas = AREAS_BIZ_ONLY;
+  else if (f.areas.length && o.areaOptions && !f.systems.includes(ALL_SYSTEMS)) {
+    const out = f.areas.map((a) => o.areaOptions!.find((x) => x.id === a)).filter((x): x is AreaOption => !!x && !f.systems.includes(x.systemCode));
+    if (out.length) P.areas = areasOutside(out.map((x) => x.name));
+  }
   if (f.kind !== 'in' && !f.until) P.until = '외주 · 감리 계정은 사용 기한이 필요합니다';
   if (f.scx && !f.scwhy.trim()) P.scwhy = '조회 범위 예외의 사유를 적으세요';
   if (!P.systems && f.kind !== 'in' && f.systems.includes(ALL_SYSTEMS) && !o.allAck) P.systems = ALL_NOTE;
@@ -205,6 +231,7 @@ export function createBody(f: UserForm): CreateUserRequest {
     roles: f.viewOnly ? [] : [...f.roles],
     viewOnly: f.viewOnly && f.roles.length === 0,
     systems: [...f.systems],
+    ...(f.areas.length ? { areas: [...f.areas] } : {}),
     until: f.until || null,
     viewScope,
     viewWhy: viewScope ? f.scwhy.trim() : null,
@@ -237,6 +264,7 @@ export function patchOf(prev: UserItem, f: UserForm, self: boolean): UpdateUserR
     if (!roles.length) out.viewOnly = true;
   }
   if (!sameSet(f.systems, prev.systems)) out.systems = [...f.systems];
+  if (!sameSet(f.areas, prev.areas ?? [])) out.areas = [...f.areas];
   return out;
 }
 
@@ -253,6 +281,7 @@ const GROUPS: ReadonlyArray<readonly [(f: UserForm) => string, readonly (keyof U
   [(f) => `${f.kind}|${scopeOf(f) ?? ''}|${scopeOf(f) ? f.scwhy.trim() : ''}`, ['kind', 'viewScope', 'viewWhy']],
   [(f) => sorted(f.viewOnly ? [] : f.roles), ['roles', 'viewOnly']],
   [(f) => sorted(f.systems), ['systems']],
+  [(f) => sorted(f.areas), ['areas']],
 ];
 
 /**

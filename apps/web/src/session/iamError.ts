@@ -5,7 +5,7 @@
  * - 409 CONFLICT_STATE → detail.reason별 목업 문구(settings.html 696 · 722줄), needs_owner_confirm은 서버 문구(Q-6 보류)
  * - 409 CONFLICT_DUPLICATE · 400 VALIDATION_*(field) → 그 칸. 소문자 · 모르는 code는 서버 문구를 받을 수 없어(api-client가 버림) §11.2 실패 문구
  */
-import { formatMessage, type ApiError } from '@neodb/domain';
+import { ROLE_NAME, formatMessage, type ApiError, type Role } from '@neodb/domain';
 import { isPwChangeOnly, rawCodeOf, type Failed } from './authError';
 import { failureSentence } from './failure';
 
@@ -13,7 +13,7 @@ export type IamAction = 'create' | 'save' | 'reset' | 'unlock' | 'resume' | 'sto
 export type IamFailure = { kind: 'session' } | { kind: 'stale'; text: string } | { kind: 'text'; text: string } | { kind: 'field'; field: FormField; text: string };
 
 /** 양식 칸 — settings 화면의 uf-* 칸 이름 */
-export type FormField = 'company' | 'org' | 'name' | 'phone' | 'mail' | 'id' | 'kind' | 'until' | 'scwhy' | 'roles' | 'systems';
+export type FormField = 'company' | 'org' | 'name' | 'phone' | 'mail' | 'id' | 'kind' | 'until' | 'scwhy' | 'roles' | 'systems' | 'areas';
 
 /** 실패 문구의 첫 문장(§11.2 ‘{동작}하지 않았습니다’) */
 const HEAD: Record<IamAction, string> = {
@@ -50,6 +50,7 @@ const FIELD: Readonly<Record<string, FormField>> = {
   roles: 'roles',
   viewOnly: 'roles',
   systems: 'systems',
+  areas: 'areas',
 };
 
 /** 목업 settings.html 696 · 722줄 */
@@ -60,6 +61,19 @@ export const RESERVED_ID = '삭제된 계정이 쓰던 ID라 다시 쓸 수 없�
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const reasonOf = (e: ApiError): string | null => (isRecord(e.detail) && typeof e.detail.reason === 'string' ? e.detail.reason : null);
+
+/**
+ * 높은 역할 · 넓히기 409(D-017 임시 동작) — 할당 업무 영역 넓히기가 들어 있으면 목업 546 · 553줄 꼴 ‘무엇 — 기관 담당자 확인 필요’,
+ * 아니면 서버 문구 그대로(Q-6 보류 — 기존 동작).
+ */
+function ownerConfirmText(e: ApiError): string {
+  const d = isRecord(e.detail) ? e.detail : {};
+  const list = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
+  if (!list(d.areas).length) return e.message;
+  const roles = list(d.roles).map((r) => ROLE_NAME[r as Role] ?? r);
+  const parts = [roles.join(' · '), list(d.systems).length ? '담당 시스템 넓히기' : '', '할당 업무 영역 넓히기'].filter(Boolean);
+  return `${parts.join(' · ')} — 기관 담당자 확인 필요(확인 흐름이 생기기 전이라 저장하지 않았습니다)`;
+}
 
 export function iamFailure(r: Failed | undefined, action: IamAction): IamFailure {
   const fail = (err?: Pick<ApiError, 'message'>): IamFailure => ({ kind: 'text', text: failureSentence(HEAD[action], err) });
@@ -79,7 +93,7 @@ export function iamFailure(r: Failed | undefined, action: IamAction): IamFailure
     case 'CONFLICT_STATE': {
       const reason = reasonOf(e);
       if (reason === 'last_admin') return { kind: 'text', text: action === 'stop' ? LAST_ADMIN_STOP : LAST_ADMIN_ROLE };
-      if (reason === 'needs_owner_confirm') return { kind: 'text', text: e.message };
+      if (reason === 'needs_owner_confirm') return { kind: 'text', text: ownerConfirmText(e) };
       return { kind: 'text', text: formatMessage('error.conflict.state', { action: ACTION_WORD[action] }) };
     }
     case 'CONFLICT_DUPLICATE': {
