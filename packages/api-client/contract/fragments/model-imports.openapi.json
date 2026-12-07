@@ -779,7 +779,7 @@
           "model-imports"
         ],
         "summary": "모델 초안 · 추가 계획 — 테이블 탭 · 추가 계획 탭",
-        "description": "권한: modelImportsGet과 같다. 초안은 파일 중립 모양(타입 · 길이 · 소수점 따로, 26 §1) — 안정 id는 적용 때 발급한다. 테이블 논리명 · 설명은 채택한 첫 행 값이고, 다른 행의 다른 값은 logicalAlts · descAlts(값 · 출처 행)로 남긴다(26 §3-1 · A-5 — 목업 566 · 576줄 xDiff). **저장 모양과 응답 모양이 다르다**: 저장 계획(intake.model_drafts.plan = domain ModelDefPlan)은 테이블마다 일치 대상 전체(건너뜀 복수 일치 — 범위 밖 영역 포함) · 되살리기 출처(deleted / confirmed)를 담아 서버 재판정(domain planSignature — 목업 planSig 434 · 435줄과 같은 범위)에 쓰고, 이 응답은 domain viewPlan으로 거른 ModelDefPlanView — 열람 범위 밖 일치는 hiddenMatches 개수만, 범위 밖 부모 연결 · 참조 후보는 뺀다. commitGate = domain importCommitGate(ok · blocked · empty · needChoice): 새 영역에 막힌 테이블이 있고 skipBlocked가 아니면 needChoice, **기존 영역은 막힌 테이블을 자동으로 빼고 ok**(26 §8-3 · R2-06). 계획 = 테이블마다 add · skip · revive · exclude + 부모 연결 · 참조 엔터티 후보 · 요약. planSeq = 계획을 계산한 작업본 seq(새 영역 0) — 적용(commit)에 그대로 보낸다. 묶음이 ready가 아니면 409 CONFLICT_STATE. 범위 밖 영역의 이름은 계획에 넣지 않는다(§13.2 · R2-01).",
+        "description": "권한: modelImportsGet과 같다. 초안은 파일 중립 모양(타입 · 길이 · 소수점 따로, 26 §1) — 안정 id는 적용 때 발급한다. 테이블 논리명 · 설명은 채택한 첫 행 값이고, 다른 행의 다른 값은 logicalAlts · descAlts(값 · 출처 행)로 남긴다(26 §3-1 · A-5 — 목업 566 · 576줄 xDiff). **저장 모양과 응답 모양이 다르다**: 저장 계획(intake.model_drafts.plan = domain ModelDefPlan)은 테이블마다 일치 대상 전체(건너뜀 복수 일치 — 범위 밖 영역 포함) · 되살리기 출처(deleted / confirmed)를 담아 서버 재판정(domain planSignature — 목업 planSig 434 · 435줄과 같은 범위)에 쓰고, 이 응답은 domain viewPlan으로 거른 ModelDefPlanView — 열람 범위 밖 일치는 hiddenMatches 개수만, 범위 밖 부모의 관계는 hiddenRelations 개수만, 차이(fileDiff)는 **볼 수 있는 일치 대상 하나의 것만**(같은 영역 · 같은 물리명 우선 → 아니면 볼 수 있고 내용을 읽은 첫 대상, 목업 357줄 — 없으면 null; 범위 밖 엔터티의 이름 · 컬럼은 응답에 남지 않는다, 26 §2 R2-01). 계획 서명 범위: add(적용 테이블) · out(빼는 테이블 + 일치 대상 전체 또는 bad) · link(만들고 고른 관계 — 관계 키(연결 컬럼 포함) + 부모 엔터티 id) · rev(되살리기 후보가 있는 적용 테이블마다 출처/id 또는 new). commitGate = domain importCommitGate(ok · blocked · empty · needChoice): 새 영역에 막힌 테이블이 있고 skipBlocked가 아니면 needChoice, **기존 영역은 막힌 테이블을 자동으로 빼고 ok**(26 §8-3 · R2-06). 계획 = 테이블마다 add · skip · revive · exclude + 부모 연결 · 참조 엔터티 후보 · 요약. planSeq = 계획을 계산한 작업본 seq(새 영역 0) — 적용(commit)에 그대로 보낸다. 묶음이 ready가 아니면 409 CONFLICT_STATE. 범위 밖 영역의 이름은 계획에 넣지 않는다(§13.2 · R2-01).",
         "x-perm": "model.view",
         "x-errors": [
           "AUTH_REQUIRED",
@@ -914,30 +914,48 @@
                       "commitGate": "needChoice",
                       "plan": {
                         "target": "new_area",
+                        "areaId": null,
                         "tables": [
                           {
                             "phys": "EMP_M",
                             "action": "add",
                             "matches": [],
-                            "hiddenMatches": 0,
                             "revive": null,
+                            "reviveChoice": null,
                             "issues": [],
-                            "fileDiff": []
+                            "hiddenMatches": 0,
+                            "fileDiff": null
                           },
                           {
                             "phys": "DEPT_M",
                             "action": "exclude",
                             "matches": [],
-                            "hiddenMatches": 0,
                             "revive": null,
+                            "reviveChoice": null,
                             "issues": [
                               2
                             ],
-                            "fileDiff": []
+                            "hiddenMatches": 0,
+                            "fileDiff": null
                           }
                         ],
-                        "parentLinks": [],
-                        "refCandidates": [],
+                        "relations": [
+                          {
+                            "child": "EMP_M",
+                            "parentKind": "file",
+                            "parentPhys": "DEPT_M",
+                            "parentAreaId": null,
+                            "parentEntityId": null,
+                            "columns": [
+                              {
+                                "col": "DEPT_CD",
+                                "parentCol": "DEPT_CD"
+                              }
+                            ],
+                            "status": "new",
+                            "take": true
+                          }
+                        ],
                         "summary": {
                           "ok": 1,
                           "excluded": 1,
@@ -949,7 +967,8 @@
                           "blocking": 0,
                           "errors": 1,
                           "warns": 1
-                        }
+                        },
+                        "hiddenRelations": 0
                       }
                     }
                   },
@@ -1060,26 +1079,29 @@
                       "commitGate": "ok",
                       "plan": {
                         "target": "existing_area",
+                        "areaId": "3b6f2e1d-8c4a-4f7b-b2d9-61a0c5e7f824",
                         "tables": [
                           {
                             "phys": "EMP_M",
                             "action": "add",
                             "matches": [],
-                            "hiddenMatches": 0,
                             "revive": null,
+                            "reviveChoice": null,
                             "issues": [],
-                            "fileDiff": []
+                            "hiddenMatches": 0,
+                            "fileDiff": null
                           },
                           {
                             "phys": "DEPT_M",
                             "action": "exclude",
                             "matches": [],
-                            "hiddenMatches": 0,
                             "revive": null,
+                            "reviveChoice": null,
                             "issues": [
                               2
                             ],
-                            "fileDiff": []
+                            "hiddenMatches": 0,
+                            "fileDiff": null
                           },
                           {
                             "phys": "CMM_CODE",
@@ -1089,55 +1111,83 @@
                                 "areaId": "3b6f2e1d-8c4a-4f7b-b2d9-61a0c5e7f824",
                                 "entityId": "e-cmm-1",
                                 "source": "working",
-                                "ver": null
+                                "ver": null,
+                                "samePhys": true
                               }
                             ],
-                            "hiddenMatches": 1,
                             "revive": null,
+                            "reviveChoice": null,
                             "issues": [
                               5
                             ],
-                            "fileDiff": [
-                              "컬럼 추가 USE_YN"
-                            ]
+                            "hiddenMatches": 1,
+                            "fileDiff": {
+                              "areaId": "3b6f2e1d-8c4a-4f7b-b2d9-61a0c5e7f824",
+                              "entityId": "e-cmm-1",
+                              "items": [
+                                "컬럼 추가 USE_YN"
+                              ]
+                            }
                           },
                           {
                             "phys": "EMP_H",
                             "action": "revive",
                             "matches": [],
-                            "hiddenMatches": 0,
                             "revive": {
                               "source": "deleted",
                               "entityId": "e-emph-1",
                               "ver": null
                             },
+                            "reviveChoice": "revive",
                             "issues": [],
-                            "fileDiff": []
+                            "hiddenMatches": 0,
+                            "fileDiff": null
+                          },
+                          {
+                            "phys": "EMP_A",
+                            "action": "add",
+                            "matches": [],
+                            "revive": {
+                              "source": "confirmed",
+                              "entityId": "e-empa-1",
+                              "ver": 3
+                            },
+                            "reviveChoice": "new",
+                            "issues": [],
+                            "hiddenMatches": 0,
+                            "fileDiff": null
                           }
                         ],
-                        "parentLinks": [
+                        "relations": [
                           {
                             "child": "EMP_M",
+                            "parentKind": "target",
+                            "parentPhys": "CMM_CODE",
                             "parentAreaId": "3b6f2e1d-8c4a-4f7b-b2d9-61a0c5e7f824",
-                            "parentEntityId": "e-dept-1",
+                            "parentEntityId": "e-cmm-1",
                             "columns": [
-                              "DEPT_CD"
-                            ]
+                              {
+                                "col": "GRADE_CD",
+                                "parentCol": "CD"
+                              }
+                            ],
+                            "status": "new",
+                            "take": true
                           }
                         ],
-                        "refCandidates": [],
                         "summary": {
-                          "ok": 2,
+                          "ok": 3,
                           "excluded": 1,
                           "dup": 1,
                           "skipped": 1,
                           "revived": 1,
-                          "columns": 4,
+                          "columns": 6,
                           "relations": 1,
                           "blocking": 0,
                           "errors": 1,
                           "warns": 2
-                        }
+                        },
+                        "hiddenRelations": 1
                       }
                     }
                   }
@@ -3469,7 +3519,8 @@
           "areaId",
           "entityId",
           "source",
-          "ver"
+          "ver",
+          "samePhys"
         ],
         "additionalProperties": false,
         "properties": {
@@ -3492,9 +3543,12 @@
               "integer",
               "null"
             ]
+          },
+          "samePhys": {
+            "type": "boolean"
           }
         },
-        "description": "일치 대상(열람 범위 안만)"
+        "description": "일치 대상(열람 범위 안만 — 저장 모양은 범위 밖 포함 전체 + 대상별 fileDiff)"
       },
       "PlanRevive": {
         "type": "object",
@@ -3522,7 +3576,32 @@
             ]
           }
         },
-        "description": "되살리기 출처 — 지운 항목 · 기준 확정본"
+        "description": "되살리기 후보 — 지운 항목 · 기준 확정본"
+      },
+      "PlanFileDiff": {
+        "type": "object",
+        "required": [
+          "areaId",
+          "entityId",
+          "items"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "areaId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "entityId": {
+            "type": "string"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "description": "볼 수 있는 일치 대상 하나와 파일의 차이(26 §8-2) — 같은 영역 · 같은 물리명 우선(목업 357줄)"
       },
       "PlanTable": {
         "type": "object",
@@ -3532,6 +3611,7 @@
           "matches",
           "hiddenMatches",
           "revive",
+          "reviveChoice",
           "issues",
           "fileDiff"
         ],
@@ -3570,6 +3650,18 @@
               }
             ]
           },
+          "reviveChoice": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "revive",
+              "new",
+              null
+            ],
+            "description": "되살리기 후보가 있을 때 선택(revive = 원래 엔터티로 · new = 새로 추가), 후보 없으면 null"
+          },
           "issues": {
             "type": "array",
             "items": {
@@ -3578,20 +3670,98 @@
             }
           },
           "fileDiff": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PlanFileDiff"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
+      },
+      "PlanRelation": {
+        "type": "object",
+        "required": [
+          "child",
+          "parentKind",
+          "parentPhys",
+          "parentAreaId",
+          "parentEntityId",
+          "columns",
+          "status",
+          "take"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "child": {
+            "type": "string"
+          },
+          "parentKind": {
+            "type": "string",
+            "enum": [
+              "file",
+              "target",
+              "other"
+            ]
+          },
+          "parentPhys": {
+            "type": "string"
+          },
+          "parentAreaId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "parentEntityId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "columns": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "col",
+                "parentCol"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "col": {
+                  "type": "string"
+                },
+                "parentCol": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "new",
+              "skip"
+            ]
+          },
+          "take": {
+            "type": "boolean"
+          }
+        },
+        "description": "domain PlanRelation — 파일 참조 열로 만들 관계(file = 같은 파일 · target = 기존 부모 연결 · other = 다른 영역 참조). 관계 키 = domain planRelationKey(연결 컬럼 포함)"
       },
       "ModelDefPlanView": {
         "type": "object",
         "required": [
           "target",
+          "areaId",
           "tables",
-          "parentLinks",
-          "refCandidates",
+          "relations",
+          "hiddenRelations",
           "summary"
         ],
         "additionalProperties": false,
@@ -3599,66 +3769,29 @@
           "target": {
             "$ref": "#/components/schemas/ImportTarget"
           },
+          "areaId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
           "tables": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/PlanTable"
             }
           },
-          "parentLinks": {
+          "relations": {
             "type": "array",
             "items": {
-              "type": "object",
-              "required": [
-                "child",
-                "parentAreaId",
-                "parentEntityId",
-                "columns"
-              ],
-              "additionalProperties": false,
-              "properties": {
-                "child": {
-                  "type": "string"
-                },
-                "parentAreaId": {
-                  "type": "string",
-                  "format": "uuid"
-                },
-                "parentEntityId": {
-                  "type": "string"
-                },
-                "columns": {
-                  "type": "array",
-                  "items": {
-                    "type": "string"
-                  }
-                }
-              }
+              "$ref": "#/components/schemas/PlanRelation"
             }
           },
-          "refCandidates": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "required": [
-                "phys",
-                "areaId",
-                "entityId"
-              ],
-              "additionalProperties": false,
-              "properties": {
-                "phys": {
-                  "type": "string"
-                },
-                "areaId": {
-                  "type": "string",
-                  "format": "uuid"
-                },
-                "entityId": {
-                  "type": "string"
-                }
-              }
-            }
+          "hiddenRelations": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "부모가 열람 범위 밖인 관계 수"
           },
           "summary": {
             "type": "object",
@@ -3719,7 +3852,7 @@
             }
           }
         },
-        "description": "domain ModelDefPlanView — 저장 계획(ModelDefPlan)을 viewPlan으로 거른 응답 모양. 저장 모양은 matches가 범위 밖 포함 전체이고 hiddenMatches가 없다"
+        "description": "domain ModelDefPlanView — 저장 계획(ModelDefPlan)을 viewPlan으로 거른 응답 모양. 저장 모양: matches = 범위 밖 포함 전체 + 대상마다 fileDiff, relations = 전체, hiddenMatches · hiddenRelations · 테이블 fileDiff 없음"
       },
       "ModelImportPlan": {
         "type": "object",

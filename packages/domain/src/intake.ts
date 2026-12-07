@@ -261,15 +261,21 @@ export interface ModelDefDraft {
 
 export type ModelDefPlanAction = 'add' | 'skip' | 'revive' | 'exclude';
 
-/** 일치 대상 — 작업본(working) 또는 유효 확정본(confirmed)의 엔터티. ver = 확정본이면 그 버전 */
+/**
+ * 일치 대상 — 작업본(working) 또는 유효 확정본(confirmed)의 엔터티. ver = 확정본이면 그 버전.
+ * samePhys = 물리명이 같음(아니면 논리명 일치). fileDiff = 이 대상과 파일의 다른 점(26 §8-2 — 컬럼 추가 · 빠짐 · 타입 · 길이 · 필수 · PK · 논리명 · 설명),
+ * 엔터티 내용을 읽을 수 없으면(확정본 사본 없음 등) null. 저장 계획은 대상마다 차이를 두고, 응답은 볼 수 있는 대상 하나의 차이만 고른다(viewPlan).
+ */
 export interface PlanMatch {
   areaId: string;
   entityId: string;
   source: 'working' | 'confirmed';
   ver: number | null;
+  samePhys: boolean;
+  fileDiff: string[] | null;
 }
 
-/** 되살리기 출처 — 지운 항목(deleted, 작업본) · 기준 확정본에만 있음(confirmed) */
+/** 되살리기 후보 — 지운 항목(deleted, 작업본) · 기준 확정본에만 있음(confirmed) */
 export interface PlanRevive {
   source: 'deleted' | 'confirmed';
   entityId: string;
@@ -277,20 +283,42 @@ export interface PlanRevive {
 }
 
 /**
- * 저장 계획의 테이블(서버 비교용 — 열람 범위로 거르지 않은 전체). 목업 planSig()(434 · 435줄)와 같은 비교 범위:
- * 추가 집합 · 빼는 테이블과 그 일치 대상 전체(건너뜀 복수 일치) · 되살리기 집합과 출처 · 새로 잇는 관계.
+ * 저장 계획의 테이블(서버 비교용 — 열람 범위로 거르지 않은 전체). 목업 planSig()(434 · 435줄)와 같은 비교 범위.
+ * revive = 되살리기 후보(없으면 null), reviveChoice = 후보가 있을 때 사용자 선택(revive = 원래 엔터티로 · new = 새로 추가, 후보 없으면 null).
+ * action: revive 선택이면 'revive', new 선택이면 'add'.
  */
 export interface ModelDefPlanTable {
   phys: string;
   action: ModelDefPlanAction;
   /** 건너뜀 · 일치 판정 대상 전체(같은 시스템 모든 영역 — 범위 밖 포함) */
   matches: PlanMatch[];
-  /** action = revive일 때(사용자가 new를 고르면 null · action add) */
   revive: PlanRevive | null;
+  reviveChoice: 'revive' | 'new' | null;
   /** 제외 · 건너뜀 이유 문제 번호(batch_issues.n) */
   issues: number[];
-  /** 살아 있는 같은 테이블과 파일의 다른 점(26 §8-2 ‘파일과 다른 점 n’ — 컬럼 추가 · 빠짐 · 타입 · 길이 · 필수 · PK · 논리명 · 설명) */
-  fileDiff: string[];
+}
+
+/**
+ * 파일 참조 열로 만들 관계(목업 rels — 385 ~ 397줄). parentKind: file = 같은 파일의 테이블 · target = 대상 영역의 기존 엔터티(기존 부모 연결) ·
+ * other = 같은 시스템 다른 영역 엔터티(참조로 가져오기). columns = 연결 컬럼(자식 컬럼 → 부모 컬럼, 파일 순서).
+ * status new = 만든다 · skip = 자식 테이블이 빠져 만들지 않음. take = 사용자가 고름(other만 끌 수 있다 — 나머지는 항상 true).
+ */
+export interface PlanRelation {
+  child: string;
+  parentKind: 'file' | 'target' | 'other';
+  parentPhys: string;
+  /** target · other의 영역 id(file은 null) */
+  parentAreaId: string | null;
+  /** 부모 엔터티 id(file은 적용 때 발급이라 null) */
+  parentEntityId: string | null;
+  columns: Array<{ col: string; parentCol: string }>;
+  status: 'new' | 'skip';
+  take: boolean;
+}
+
+/** 관계 키 — 목업 `${t.p}|${par.area || par.kind}|${par.p}|${cols}`(연결 컬럼 포함) */
+export function planRelationKey(r: PlanRelation): string {
+  return `${r.child}|${r.parentAreaId ?? r.parentKind}|${r.parentPhys}|${r.columns.map((c) => c.col).join(',')}`;
 }
 
 export interface ModelDefPlanSummary {
@@ -311,11 +339,10 @@ export interface ModelDefPlanSummary {
 /** 저장 계획(intake.model_drafts.plan — 응답에 그대로 내보내지 않는다. 응답은 viewPlan으로 거른 ModelDefPlanView) */
 export interface ModelDefPlan {
   target: ImportTarget;
+  /** 대상 영역(기존 영역 — 새 영역은 null). 차이 비교 대상 고르기(같은 영역 우선)에 쓴다 */
+  areaId: string | null;
   tables: ModelDefPlanTable[];
-  /** 기존 부모 엔터티에 이을 관계(자식 표 물리명 → 부모 엔터티 id) */
-  parentLinks: Array<{ child: string; parentAreaId: string; parentEntityId: string; columns: string[] }>;
-  /** 참조 엔터티 후보 — 다른 영역의 같은 물리명 엔터티 */
-  refCandidates: Array<{ phys: string; areaId: string; entityId: string }>;
+  relations: PlanRelation[];
   summary: ModelDefPlanSummary;
 }
 
@@ -335,49 +362,64 @@ export function importCommitGate(target: ImportTarget, s: Pick<ModelDefPlanSumma
 }
 
 const sorted = (xs: string[]) => [...xs].sort();
+const applied = (t: ModelDefPlanTable) => t.action === 'add' || t.action === 'revive';
 
 /**
- * 계획 서명 — 적용 직전 다시 계산한 계획과 같은지(목업 planSig 434 · 435줄). seq · 문제 번호 · 요약 수는 넣지 않는다(seq가 움직여도 계획이 같으면 적용).
+ * 계획 서명 — 적용 직전 다시 계산한 계획과 같은지(목업 planSig 434 · 435줄과 같은 범위):
+ * add = 적용할 테이블 · out = 빼는 테이블 + 일치 대상 전체(area/id) 또는 ‘bad’ ·
+ * link = 만들고(status new) 고른(take) 관계 전부 — 관계 키(연결 컬럼 포함) + 부모 엔터티 id ·
+ * rev = 되살리기 후보가 있는 적용 테이블마다 출처/id 또는 ‘new’. seq · 순서 · 문제 번호 · 요약 · 차이 목록은 넣지 않는다.
  */
 export function planSignature(p: ModelDefPlan): string {
-  const add = sorted(p.tables.filter((t) => t.action === 'add' || t.action === 'revive').map((t) => t.phys));
-  const out = sorted(p.tables.filter((t) => t.action === 'skip' || t.action === 'exclude')
-    .map((t) => `${t.phys}:${t.action === 'skip' ? sorted(t.matches.map((m) => `${m.areaId}/${m.entityId}/${m.source}`)).join(',') : 'bad'}`));
-  const link = sorted(p.parentLinks.map((l) => `${l.child}>${l.parentEntityId}`));
-  const rev = sorted(p.tables.filter((t) => t.action === 'revive').map((t) => `${t.phys}:${t.revive ? `${t.revive.source}/${t.revive.entityId}` : 'new'}`));
+  const add = sorted(p.tables.filter(applied).map((t) => t.phys));
+  const out = sorted(p.tables.filter((t) => !applied(t))
+    .map((t) => `${t.phys}:${t.matches.length ? sorted(t.matches.map((m) => `${m.areaId}/${m.entityId}`)).join(',') : 'bad'}`));
+  const link = sorted(p.relations.filter((r) => r.status === 'new' && r.take).map((r) => `${planRelationKey(r)}>${r.parentEntityId ?? ''}`));
+  const rev = sorted(p.tables.filter((t) => applied(t) && t.revive)
+    .map((t) => `${t.phys}:${t.reviveChoice === 'new' ? 'new' : `${t.revive!.source}/${t.revive!.entityId}`}`));
   return JSON.stringify({ add, out, link, rev });
 }
 
-/** 응답용 일치 대상 — 열람 범위 밖 영역은 이름 · id를 숨기고 개수만(§13.2 · R2-01) */
-export interface PlanMatchView {
-  areaId: string;
-  entityId: string;
-  source: 'working' | 'confirmed';
-  ver: number | null;
-}
+/** 응답용 일치 대상 — 차이 목록은 빼고(fileDiff는 테이블에 하나만) */
+export type PlanMatchView = Omit<PlanMatch, 'fileDiff'>;
 
 export interface ModelDefPlanTableView extends Omit<ModelDefPlanTable, 'matches'> {
+  /** 열람 범위 안 일치 대상만 */
   matches: PlanMatchView[];
   /** 열람 범위 밖 일치 대상 수(‘열람 권한 밖의 업무 영역에 있습니다’) */
   hiddenMatches: number;
+  /** 볼 수 있는 일치 대상 하나와 파일의 차이(목업 357줄 — 같은 영역 · 같은 물리명 우선, 아니면 볼 수 있고 내용을 읽은 첫 대상). 없으면 null */
+  fileDiff: { areaId: string; entityId: string; items: string[] } | null;
 }
 
-export interface ModelDefPlanView extends Omit<ModelDefPlan, 'tables' | 'parentLinks' | 'refCandidates'> {
+export interface ModelDefPlanView extends Omit<ModelDefPlan, 'tables' | 'relations'> {
   tables: ModelDefPlanTableView[];
-  parentLinks: ModelDefPlan['parentLinks'];
-  refCandidates: ModelDefPlan['refCandidates'];
+  /** 부모가 열람 범위 안인 관계만(file 부모는 항상) */
+  relations: PlanRelation[];
+  /** 열람 범위 밖 부모 관계 수 */
+  hiddenRelations: number;
 }
 
-/** 저장 계획 → 응답 모양. visible = 보는 사람이 열람할 수 있는 영역 id. 범위 밖 일치 · 부모 연결 · 참조 후보는 빼고 일치는 개수만 남긴다 */
+/**
+ * 저장 계획 → 응답 모양(§13.2 · 26 §2 R2-01). visible = 보는 사람이 열람할 수 있는 영역 id.
+ * 범위 밖 일치 · 관계는 빼고 개수만, 차이(fileDiff)는 **볼 수 있는 대상의 것만** — 범위 밖 엔터티의 이름 · 컬럼이 응답에 남지 않는다.
+ */
 export function viewPlan(p: ModelDefPlan, visible: ReadonlySet<string>): ModelDefPlanView {
+  const relVisible = (r: PlanRelation) => r.parentAreaId === null || visible.has(r.parentAreaId);
   return {
     ...p,
     tables: p.tables.map((t) => {
       const shown = t.matches.filter((m) => visible.has(m.areaId));
-      return { ...t, matches: shown, hiddenMatches: t.matches.length - shown.length };
+      const pick = shown.find((m) => m.fileDiff && m.areaId === p.areaId && m.samePhys) ?? shown.find((m) => m.fileDiff);
+      return {
+        ...t,
+        matches: shown.map(({ fileDiff: _d, ...m }) => m),
+        hiddenMatches: t.matches.length - shown.length,
+        fileDiff: pick ? { areaId: pick.areaId, entityId: pick.entityId, items: pick.fileDiff! } : null,
+      };
     }),
-    parentLinks: p.parentLinks.filter((l) => visible.has(l.parentAreaId)),
-    refCandidates: p.refCandidates.filter((r) => visible.has(r.areaId)),
+    relations: p.relations.filter(relVisible),
+    hiddenRelations: p.relations.filter((r) => !relVisible(r)).length,
   };
 }
 

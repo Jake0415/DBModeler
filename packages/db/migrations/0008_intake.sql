@@ -1,5 +1,5 @@
 -- T-P2-301 가져오기(intake) 스키마(설계 §4.2 131줄 · §5.4 · §13.7): 엑셀 정의서 가져오기 묶음 · 문제 · 모델 초안. 1) drizzle 생성분 2) 역할 권한(손으로 씀).
--- W1은 표 3개만 — 사전 엑셀 일괄 · 후보 큐(batch_rows · baselines · candidates · candidate_locations)는 P3. 데이터를 지우는 변경 없음(새 스키마).
+-- W1은 표 3개만 + outbox.events 주제에 intake.read(엑셀 읽기 작업 넘기기 — events_topic_ck 바꿈, T-P2-301 수정 2) — 사전 엑셀 일괄 · 후보 큐(batch_rows · baselines · candidates · candidate_locations)는 P3. 데이터를 지우는 변경 없음(새 스키마).
 CREATE SCHEMA "intake";
 --> statement-breakpoint
 CREATE TABLE "intake"."batch_issues" (
@@ -64,6 +64,7 @@ CREATE TABLE "intake"."model_drafts" (
 	CONSTRAINT "model_drafts_plan_seq_ck" CHECK ("intake"."model_drafts"."plan_seq" >= 0)
 );
 --> statement-breakpoint
+ALTER TABLE "outbox"."events" DROP CONSTRAINT "events_topic_ck";--> statement-breakpoint
 ALTER TABLE "intake"."batch_issues" ADD CONSTRAINT "batch_issues_batch_fk" FOREIGN KEY ("batch_id") REFERENCES "intake"."batches"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "intake"."batches" ADD CONSTRAINT "batches_system_fk" FOREIGN KEY ("system_code") REFERENCES "catalog"."systems"("code") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "intake"."batches" ADD CONSTRAINT "batches_area_fk" FOREIGN KEY ("area_id") REFERENCES "catalog"."areas"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
@@ -73,6 +74,7 @@ ALTER TABLE "intake"."model_drafts" ADD CONSTRAINT "model_drafts_batch_fk" FOREI
 CREATE INDEX "batch_issues_lv_idx" ON "intake"."batch_issues" USING btree ("batch_id","lv","n");--> statement-breakpoint
 CREATE INDEX "batches_system_idx" ON "intake"."batches" USING btree ("system_code","created_at" DESC NULLS LAST);--> statement-breakpoint
 CREATE INDEX "batches_area_idx" ON "intake"."batches" USING btree ("area_id","created_at" DESC NULLS LAST);--> statement-breakpoint
+ALTER TABLE "outbox"."events" ADD CONSTRAINT "events_topic_ck" CHECK ("outbox"."events"."topic" in ('appr.notify', 'dict.applied', 'intake.read'));--> statement-breakpoint
 
 -- 2) 역할 권한(0004 규칙 — 새 업무 스키마는 같은 마이그레이션에서 USAGE · 기본 권한. 0002는 새 스키마에 기본 권한을 주지 않는다).
 --    소유 = 이 마이그레이션을 실행한 neodb_owner. 앞으로 이 스키마에 생길 표의 기본 권한은 0004와 같은 줄(앱 DML · 읽기 전용 SELECT)로 두고,

@@ -180,7 +180,7 @@ describe('model-imports 계약 조각 — operation · x-perm · x-errors', () =
   };
   type PlanEx = {
     commitGate: string;
-    plan: { target: ImportTarget; tables: Array<{ action: string; hiddenMatches: number }>; summary: { ok: number; excluded: number; blocking: number; errors: number } };
+    plan: { target: ImportTarget; areaId: string | null; hiddenRelations: number; relations: Array<{ columns: unknown[] }>; tables: Array<{ action: string; hiddenMatches: number; reviveChoice: string | null; fileDiff: { areaId: string; items: string[] } | null }>; summary: { ok: number; excluded: number; blocking: number; errors: number } };
     draft: { tables: Array<{ logicalAlts: unknown[] }> };
   };
   type ErrEx = { code: string; field?: string; detail?: { need?: string; basis?: string[]; reason?: string; changes?: unknown[] } };
@@ -244,6 +244,29 @@ describe('model-imports 계약 조각 — operation · x-perm · x-errors', () =
       expect(errs(id, '400').some((v) => v.code === 'VALIDATION_REQUIRED_INPUT' && v.field === 'If-Match'), id).toBe(true);
     }
     expect(op('modelImportsUndo')['x-errors']).toContain('CONFLICT_DUPLICATE');
+  });
+
+
+  it('[ARCH-13.7][TP2301-R1-01] 계획 응답 차이 — 볼 수 있는 대상(대상 영역 우선)의 fileDiff만, 범위 밖 대상 차이 · 관계는 개수만', () => {
+    const e = plans().existingArea!;
+    const skip = e.plan.tables.find((t) => t.action === 'skip')!;
+    expect(skip.hiddenMatches).toBeGreaterThanOrEqual(1);
+    expect(skip.fileDiff?.areaId).toBe(e.plan.areaId);
+    for (const t of e.plan.tables.filter((x) => x.action !== 'skip')) expect(t.fileDiff).toBeNull();
+    expect(e.plan.hiddenRelations).toBe(1);
+    expect(deref(S.PlanTable!).properties!.fileDiff!.oneOf!.map((x) => deref(x).type)).toEqual(['object', 'null']);
+    expect(op('modelImportsGetPlan').description).toContain('볼 수 있는 일치 대상 하나의 것만');
+  });
+
+  it('[ARCH-13.7][TP2301-R1-02] 계획 — 관계(연결 컬럼 · 부모 · 고름)와 되살리기 선택(revive · new)이 응답 · 서명 범위에 있다', () => {
+    const rel = deref(S.PlanRelation!);
+    expect(rel.required).toEqual(['child', 'parentKind', 'parentPhys', 'parentAreaId', 'parentEntityId', 'columns', 'status', 'take']);
+    expect(deref(S.ModelDefPlanView!).required).toEqual(expect.arrayContaining(['relations', 'hiddenRelations', 'areaId']));
+    expect(deref(S.ModelDefPlanView!).properties!.parentLinks).toBeUndefined();
+    const e = plans().existingArea!;
+    expect(e.plan.tables.map((t) => t.reviveChoice)).toEqual(expect.arrayContaining(['revive', 'new']));
+    expect(e.plan.relations[0]!.columns.length).toBeGreaterThan(0);
+    expect(op('modelImportsGetPlan').description).toContain('관계 키(연결 컬럼 포함) + 부모 엔터티 id');
   });
 
   it('[ARCH-13.7] 조각이 계약 검사(api:check 규칙 C1 ~ C13)를 통과한다', async () => {

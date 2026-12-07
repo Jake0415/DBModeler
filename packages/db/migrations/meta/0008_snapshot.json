@@ -1,5 +1,5 @@
 {
-  "id": "285f50e9-a13f-436d-b82e-62a4711df1bc",
+  "id": "25d689a4-c362-480d-aa95-74985e716aa9",
   "prevId": "77cb52c5-b941-4e4c-badd-805edec37659",
   "version": "7",
   "dialect": "postgresql",
@@ -4219,7 +4219,7 @@
         },
         "events_topic_ck": {
           "name": "events_topic_ck",
-          "value": "\"outbox\".\"events\".\"topic\" in ('appr.notify', 'dict.applied')"
+          "value": "\"outbox\".\"events\".\"topic\" in ('appr.notify', 'dict.applied', 'intake.read')"
         },
         "events_biz_key_ck": {
           "name": "events_biz_key_ck",

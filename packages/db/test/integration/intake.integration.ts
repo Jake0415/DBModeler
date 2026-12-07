@@ -126,6 +126,11 @@ describe('intake 스키마(0008)', () => {
     expect(rows[0]).toEqual({ b: false, r: true, bu: false });
   });
 
+  it('[ARCH-13.7] outbox 주제 intake.read 행을 넣을 수 있다(0008 events_topic_ck) · 모르는 주제는 거부', async () => {
+    expect(await pgErr(app.pool.query("insert into outbox.events (biz_key, topic) values ('intake:read:1', 'intake.read')"))).toBe('ok');
+    expect(await pgErr(app.pool.query("insert into outbox.events (biz_key, topic) values ('x', 'intake.nope')"))).toBe('23514 events_topic_ck');
+  });
+
   it('[ARCH-13.7] 묶음을 지우면(소유 계정 — 정리 작업) 문제 · 초안도 함께 지워진다', async () => {
     const [b] = await app.db.insert(intakeBatches).values(batch()).returning();
     await app.db.insert(intakeBatchIssues).values({ batchId: b!.id, n: 1, lv: 'warn', sheet: '', row: 0, col: '', code: 'LEGACY_TEMPLATE', msg: 'x' });

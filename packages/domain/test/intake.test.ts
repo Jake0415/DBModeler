@@ -3,7 +3,7 @@ import {
   ERRORS, IMPORT_ISSUE_CODES, IMPORT_ISSUE_LEVELS, IMPORT_TARGETS, INTAKE_BATCH_KINDS, INTAKE_STATUSES, MESSAGES, MODEL_DEF_DRAFT_VER,
   MODEL_DEF_HEADER_SPEC, MODEL_DEF_LIMITS, MODEL_DEF_SKIP_SHEETS, apiError, checkMessage, httpStatusOf, importIssueLevelOf, isFileSha256,
   uploadFileKey, type MessageKey, IMPORT_BASIS_KEYS, basisChanges, importCommitGate, importIssueParams, modelImportFingerprintBody, planSignature, viewPlan,
-  type ImportBasis, type ModelDefPlan,
+  planRelationKey, type ImportBasis, type ModelDefPlan, type PlanMatch, type PlanRelation,
 } from '../src/index.js';
 
 // T-P2-301 엑셀 정의서 가져오기 계약 — domain 상수 · 명세 · 오류 코드(목업 import-excel.html 156 ~ 160 · 776 ~ 777줄, 26 §1 · §3-1 · §8)
@@ -134,38 +134,70 @@ describe('수정 1 — 적용 판정 · 대안 · 근거 · 계획 서명 · 멱
   });
 
   const A1 = 'a1', A2 = 'a2';
+  const M = (areaId: string, entityId: string, o: Partial<PlanMatch> = {}): PlanMatch => ({ areaId, entityId, source: 'working', ver: null, samePhys: true, fileDiff: null, ...o });
   const plan = (over: Partial<ModelDefPlan> = {}): ModelDefPlan => ({
     target: 'existing_area',
+    areaId: A1,
     tables: [
-      { phys: 'EMP_M', action: 'add', matches: [], revive: null, issues: [], fileDiff: [] },
-      { phys: 'DEPT_M', action: 'skip', matches: [{ areaId: A1, entityId: 'e1', source: 'working', ver: null }, { areaId: A2, entityId: 'e9', source: 'confirmed', ver: 4 }], revive: null, issues: [3], fileDiff: ['컬럼 추가 X'] },
-      { phys: 'EMP_H', action: 'revive', matches: [], revive: { source: 'deleted', entityId: 'e5', ver: null }, issues: [], fileDiff: [] },
+      { phys: 'EMP_M', action: 'add', matches: [], revive: null, reviveChoice: null, issues: [] },
+      { phys: 'DEPT_M', action: 'skip', matches: [M(A1, 'e1', { fileDiff: ['컬럼 추가 X'] }), M(A2, 'e9', { source: 'confirmed', ver: 4, fileDiff: ['비밀 컬럼 SALARY 빠짐'] })], revive: null, reviveChoice: null, issues: [3] },
+      { phys: 'EMP_H', action: 'revive', matches: [], revive: { source: 'deleted', entityId: 'e5', ver: null }, reviveChoice: 'revive', issues: [] },
     ],
-    parentLinks: [{ child: 'EMP_M', parentAreaId: A2, parentEntityId: 'e9', columns: ['DEPT_CD'] }],
-    refCandidates: [{ phys: 'CMM_CODE', areaId: A2, entityId: 'e7' }],
-    summary: { ok: 2, excluded: 0, dup: 0, skipped: 1, revived: 1, columns: 10, relations: 1, blocking: 0, errors: 0, warns: 0 },
+    relations: [
+      { child: 'EMP_M', parentKind: 'target', parentPhys: 'DEPT_M', parentAreaId: A1, parentEntityId: 'e1', columns: [{ col: 'DEPT_CD', parentCol: 'DEPT_CD' }], status: 'new', take: true },
+      { child: 'EMP_M', parentKind: 'other', parentPhys: 'CMM_CODE', parentAreaId: A2, parentEntityId: 'e7', columns: [{ col: 'GRADE_CD', parentCol: 'CD' }], status: 'new', take: true },
+    ],
+    summary: { ok: 2, excluded: 0, dup: 0, skipped: 1, revived: 1, columns: 10, relations: 2, blocking: 0, errors: 0, warns: 0 },
     ...over,
   });
+  const mapT = (p: ModelDefPlan, phys: string, f: (t: ModelDefPlan['tables'][number]) => ModelDefPlan['tables'][number]) => ({ ...p, tables: p.tables.map((t) => (t.phys === phys ? f(t) : t)) });
+  const mapR = (p: ModelDefPlan, i: number, f: (r: PlanRelation) => PlanRelation) => ({ ...p, relations: p.relations.map((r, j) => (j === i ? f(r) : r)) });
 
-  it('[ARCH-13.7][TP2301-04] 계획 서명 — 일치 대상 전체 · 되살리기 출처까지 비교, 순서 · 요약 수 · 문제 번호는 무시', () => {
+  it('[ARCH-13.7][TP2301-04] 계획 서명 — 일치 대상 전체 · 되살리기 출처까지 비교, 순서 · 요약 수 · 문제 번호 · 차이는 무시', () => {
     const p = plan();
-    expect(planSignature({ ...p, tables: [...p.tables].reverse(), summary: { ...p.summary, warns: 9 } })).toBe(planSignature(p));
-    const t = p.tables.map((x) => ({ ...x, issues: [99] }));
-    expect(planSignature({ ...p, tables: t })).toBe(planSignature(p));
-    const moreMatch = p.tables.map((x) => (x.phys === 'DEPT_M' ? { ...x, matches: [...x.matches, { areaId: 'a3', entityId: 'e2', source: 'working' as const, ver: null }] } : x));
-    expect(planSignature({ ...p, tables: moreMatch })).not.toBe(planSignature(p));
-    const otherSrc = p.tables.map((x) => (x.phys === 'EMP_H' ? { ...x, revive: { source: 'confirmed' as const, entityId: 'e5', ver: 4 } } : x));
-    expect(planSignature({ ...p, tables: otherSrc })).not.toBe(planSignature(p));
+    expect(planSignature({ ...p, tables: [...p.tables].reverse(), relations: [...p.relations].reverse(), summary: { ...p.summary, warns: 9 } })).toBe(planSignature(p));
+    expect(planSignature(mapT(p, 'DEPT_M', (t) => ({ ...t, issues: [99], matches: t.matches.map((m) => ({ ...m, fileDiff: ['다름'] })) })))).toBe(planSignature(p));
+    expect(planSignature(mapT(p, 'DEPT_M', (t) => ({ ...t, matches: [...t.matches, M('a3', 'e2')] })))).not.toBe(planSignature(p));
+    expect(planSignature(mapT(p, 'EMP_H', (t) => ({ ...t, revive: { source: 'confirmed', entityId: 'e5', ver: 4 } })))).not.toBe(planSignature(p));
   });
 
-  it('[ARCH-13.7][TP2301-04] 응답 모양 — 열람 범위 밖 일치 · 부모 연결 · 참조 후보는 빼고 개수만', () => {
+  it('[ARCH-13.7][TP2301-R1-02] 계획 서명 — 연결 컬럼 · 다른 영역 참조 부모 · 되살리기↔새로 추가 선택 · 참조 고름이 바뀌면 달라진다', () => {
+    const p = plan(), sig = planSignature(p);
+    expect(planRelationKey(p.relations[0]!)).toBe('EMP_M|a1|DEPT_M|DEPT_CD');
+    expect(planSignature(mapR(p, 0, (r) => ({ ...r, columns: [{ col: 'DEPT_NO', parentCol: 'DEPT_CD' }] })))).not.toBe(sig);
+    expect(planSignature(mapR(p, 1, (r) => ({ ...r, parentAreaId: 'a3', parentEntityId: 'e8' })))).not.toBe(sig);
+    expect(planSignature(mapR(p, 1, (r) => ({ ...r, parentEntityId: 'e8' })))).not.toBe(sig);
+    expect(planSignature(mapR(p, 1, (r) => ({ ...r, take: false })))).not.toBe(sig);
+    expect(planSignature(mapT(p, 'EMP_H', (t) => ({ ...t, action: 'add', reviveChoice: 'new' })))).not.toBe(sig);
+    // 만들지 않는 관계(status skip)는 서명 밖
+    expect(planSignature({ ...p, relations: [...p.relations, { ...p.relations[0]!, child: 'X_T', status: 'skip' }] })).toBe(sig);
+  });
+
+  it('[ARCH-13.7][TP2301-04] 응답 모양 — 열람 범위 밖 일치 · 관계는 빼고 개수만', () => {
     const v = viewPlan(plan(), new Set([A1]));
     const dept = v.tables.find((x) => x.phys === 'DEPT_M')!;
-    expect(dept.matches).toEqual([{ areaId: A1, entityId: 'e1', source: 'working', ver: null }]);
+    expect(dept.matches).toEqual([{ areaId: A1, entityId: 'e1', source: 'working', ver: null, samePhys: true }]);
     expect(dept.hiddenMatches).toBe(1);
-    expect(v.parentLinks).toEqual([]);
-    expect(v.refCandidates).toEqual([]);
+    expect(v.relations.map((r) => r.parentPhys)).toEqual(['DEPT_M']);
+    expect(v.hiddenRelations).toBe(1);
     expect(viewPlan(plan(), new Set([A1, A2])).tables.find((x) => x.phys === 'DEPT_M')!.hiddenMatches).toBe(0);
+  });
+
+  it('[ARCH-13.7][TP2301-R1-01] 차이 — 범위 밖 일치만 있으면 null, 범위 안 + 밖이면 범위 안 대상 차이만(같은 영역 · 같은 물리명 우선)', () => {
+    const onlyOut = mapT(plan(), 'DEPT_M', (t) => ({ ...t, matches: [t.matches[1]!] }));
+    const d0 = viewPlan(onlyOut, new Set([A1])).tables.find((x) => x.phys === 'DEPT_M')!;
+    expect(d0.fileDiff).toBeNull();
+    expect(d0.hiddenMatches).toBeGreaterThanOrEqual(1);
+    expect(JSON.stringify(viewPlan(onlyOut, new Set([A1])))).not.toContain('SALARY');
+    const d1 = viewPlan(plan(), new Set([A1])).tables.find((x) => x.phys === 'DEPT_M')!;
+    expect(d1.fileDiff).toEqual({ areaId: A1, entityId: 'e1', items: ['컬럼 추가 X'] });
+    expect(JSON.stringify(viewPlan(plan(), new Set([A1])))).not.toContain('SALARY');
+    // 둘 다 보이면 대상 영역 · 같은 물리명이 먼저(순서가 뒤여도)
+    const rev = mapT(plan(), 'DEPT_M', (t) => ({ ...t, matches: [...t.matches].reverse() }));
+    expect(viewPlan(rev, new Set([A1, A2])).tables.find((x) => x.phys === 'DEPT_M')!.fileDiff?.entityId).toBe('e1');
+    // 대상 영역 대상의 내용을 못 읽었으면(fileDiff null) 볼 수 있는 다음 대상
+    const noRead = mapT(plan(), 'DEPT_M', (t) => ({ ...t, matches: t.matches.map((m) => (m.areaId === A1 ? { ...m, fileDiff: null } : m)) }));
+    expect(viewPlan(noRead, new Set([A1, A2])).tables.find((x) => x.phys === 'DEPT_M')!.fileDiff?.entityId).toBe('e9');
   });
 
   it('[ARCH-13.7][TP2301-05] 올리기 멱등 지문 본문 — 파일 해시 + 정규화한 대상, 같은 키 다른 파일은 다른 지문', () => {
