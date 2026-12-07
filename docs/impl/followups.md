@@ -314,6 +314,22 @@
 | F-307 | T-P2-103 리뷰(TP2103-03) | 2026-12-07 | 높음 | dict.openapi.json DictSearchItem · apps/web cond.ts | 금칙어로 맞은 결과에 그 금칙어 · 대체 표준 안내(BH-dictionary-025) — 검색 응답에 일치 사유 · 값이 없어 화면이 ‘다른 칸’으로 표시. 계약 확장 필요(103 막는 실패에서 뺌 — 계약 없음) | P2 계약 묶음 끝(T-P2-101b) | 열림 |
 | F-308 | T-P2-103 리뷰(TP2103-04) | 2026-12-07 | 중간 | apps/web DictionaryPage.tsx:54 | sel이 ‘종류/ID’여야 상세가 열림 — 목업 ?sel={ID} 단독 링크 호환(BH-dictionary-060) | P2 묶음 끝(다른 화면에서 사전 링크를 걸 때) | 열림 |
 | F-309 | T-P2-103 리뷰(TP2103-05) | 2026-12-07 | 중간 | apps/web DictionaryPage.tsx:245 | 기관 출처 · 종류별 보조 건수 요청의 401 · 403이 공통 오류 처리에서 빠짐 — 기관 total=0과 조회 실패 구분(BH-211) | P2 묶음 끝 | 열림 |
-| F-310 | T-P2-102 보고 | 2026-12-07 | 낮음 | apps/api dict.sql.ts | 금칙어 순위는 이름 · 약어로만 우선을 가림 — 목업 match1은 영문 · 설명 · 이음동의어도 금칙어보다 먼저 봄 | P2 104 확인 | 열림 |
+| F-310 | T-P2-102 보고 | 2026-12-07 | 낮음 | apps/api dict.sql.ts | 금칙어 순위는 이름 · 약어로만 우선을 가림 — 목업 match1은 영문 · 설명 · 이음동의어도 금칙어보다 먼저 봄 | P2 104 확인 | 102 수정 1에서 함께(TP2102-01) |
+| F-311 | T-P2-102 리뷰(TP2102-03) | 2026-12-07 | 중간 | apps/api dict.service.ts:75 | ROLLBACK이 실패해도 연결을 풀에 정상 반환 — 실패 시 연결 폐기 · 재사용 안 됨 시험(SET LOCAL enable_sort 범위) | P2 묶음 끝 | 열림 |
+| F-312 | T-P2-405 질문 | 2026-12-07 | 중간 | packages/api-client/contract/fragments/catalog.openapi.json | 영역 담당 모델러 후보 목록(system.html 179줄 — 그 시스템을 model.edit 할 수 있는 사용자) 계약 없음 → 405는 (정하지 않음) · 지금 담당 · 나만. GET /systems/{code}/editors(model.view) 추가 | P2 계약 묶음 끝(T-P2-101b) | 열림 |
+| F-313 | T-P2-103 재리뷰 1(TP2103-R1-02) | 2026-12-07 | 중간 | apps/web StdCommonPage.tsx:54 | 공통표준 보기가 같은 경로의 tab · q · sel 주소 변경을 복원하지 않음(목록 표준 L-3) — 103 수정 2에서 함께 고치면 닫음 | P2 묶음 끝 | 닫음(103 병합) |
+| F-314 | T-P2-103 재리뷰 2(TP2103-R2-01) | 2026-12-07 | 중간 | apps/web StdCommonPage.tsx:137 | 같은 검색어로 이력 탭을 다녀오면 새 표 끝 행에 감시가 다시 걸리지 않을 수 있음(목록 표준 L-7) — 감시 대상 행이 바뀌면 다시 등록 | P2 104(E2E에서 확인) | 열림 |
+| F-315 | T-P2-103 재리뷰 2(TP2103-R2-02) | 2026-12-07 | 낮음 | apps/web StdCommonPage.tsx:70 | sel=C-1 → code=C-1 이동 때 주소 정규화를 건너뜀(목록 표준 L-3) | P2 묶음 끝 | 열림 |
+| F-316 | T-P2-405 보고 | 2026-12-07 | 중간 | catalog.openapi.json · apps/web system · settings | catalog 계약에 없는 칸: 영역 테이블 · 컬럼 수 · 준수율 · 미준수 · 예외 · 수정일 / 작성 상태(작업 전 · 완료) · 검토 단계 · 결재 문서 번호 · 시작 · 완료일(BH-system-076 · 077) / 시스템 담당 모델러 유무(014) · 담당 이름 / 시스템 사용 중지 칸(settings-045) / 시스템 컬럼 · 표시 옵션(050) / 영역별 최종 승인(052) / 타입 정책 판(049) / 명명 템플릿 영향 컬럼 수(046). 준수율 · 테이블 수는 ⑤ · ⑦ 투영 뒤 | P3 검토(계약 확장) — 일부 P2 ⑤ · ⑦ | 열림 |
+| F-317 | T-P2-405 보고 | 2026-12-07 | 낮음 | apps/web 셸 · SystemPage · SystemTab | 상단 바 시스템 고르기가 없어 /system은 ?system=로 정하고 설정 [추가]는 항상 보임(BH-settings-053) · 저장 바 [변경 보기] · 탭 점 없음 · 담당 칸이 사용자 id로 표시 | 상단 바 시스템 고르기 도입 작업 · P2 묶음 끝 | 열림 |
+| F-318 | T-P2-405 리뷰(TP2405-06) | 2026-12-07 | 중간 | apps/web SystemPage.tsx:95 · SystemDialogs.tsx:69 | 영역 생성 · 시스템 등록이 네트워크 오류에도 Idempotency-Key를 바꿈 — 결과 불명확한 동안 같은 본문에 같은 키(05-api-contract §2) | P2 묶음 끝(405 수정에서 함께면 닫음) | 열림 |
+| F-319 | T-P2-405 리뷰(TP2405-07) | 2026-12-07 | 중간 | apps/web test/catalogServer.ts:53 | 가짜 catalog 서버의 표준 논리 타입 dbms 빠짐 · 새 Tibero 시스템 기본 매핑이 Oracle — 계약 모양과 어긋남 | P2 묶음 끝 | 열림 |
+| F-320 | T-P2-405 리뷰(TP2405-08) | 2026-12-07 | 중간 | apps/web SystemPage.tsx:312 | #area- 뒤 잘못 인코딩된 값이면 decodeURIComponent 예외로 화면이 멈춤 | P2 묶음 끝 | 열림 |
+| F-321 | T-P2-405 리뷰(TP2405-09) | 2026-12-07 | 중간 | apps/web SystemTab.tsx:130 | 명명 미리보기 요청 실패 시 이전 결과가 현재 입력 결과처럼 남음 | P2 묶음 끝 | 열림 |
+| F-322 | T-P2-404 보고 · D-033 | 2026-12-07 | 중간 | catalog.openapi.json catalogUpdateSystem x-errors | D-033 되돌리기 플래그(NEODB_POLICY_LOOSEN_REQUIRES_CONFIRM → 409)를 넣으려면 조각 x-errors에 CONFLICT_STATE 추가 필요 — 지금은 플래그 없음(바로 적용 + 감사만) | P2 계약 묶음 끝(T-P2-101b) · 늦어도 P4 두 사람 확인 | 열림 |
+| F-323 | T-P2-404 보고 | 2026-12-07 | 낮음 | packages/db src/index · apps/api test/integration/catalog.test.ts | seedCatalogDefaults가 @neodb/db 색인에서 안 내보내져 통합 시험이 상대 경로로 가져옴 | P2 계약 묶음 끝 | 열림 |
+| F-324 | T-P2-404 보고 | 2026-12-07 | 중간 | apps/api catalog · 공통 | Idempotency-Key를 계약에 필수로 적었지만 서버는 저장 · 중복 억제를 하지 않음(저장 표 없음 — 고유 제약 409로 대신). F-318(화면 키 재사용)과 같이 처리 | P2 묶음 끝(공통 멱등 저장 결정) | 열림 |
+| F-325 | T-P2-009 리뷰(TP2009-02) | 2026-12-07 | 중간 | scripts/test/release-bundle.test.ts:301 · 583 | 시간 초과 · Promise.all 한 분기 실패 뒤에도 남은 실행이 계속 — afterAll 폴더 삭제와 경합 · 멈춘 자식이 슬롯 점유. 009 수정 1에서 함께면 닫음 | 다음 도구 작업 | 열림 |
+| F-326 | T-P2-009 리뷰(TP2009-03) | 2026-12-07 | 낮음 | scripts/test/release-bundle.test.ts:454 | 이미지 표가 없을 때 가짜 docker inspect가 예전처럼 stderr에 파일 열기 오류를 내지 않음(종료 코드 · 결과는 같음) | 다음 도구 작업 | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
