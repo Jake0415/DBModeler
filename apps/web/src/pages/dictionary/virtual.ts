@@ -74,8 +74,10 @@ export function useVirtualRows(n: number, scrollRef: RefObject<HTMLElement | nul
     const sc = scrollRef.current;
     const body = bodyRef.current;
     if (!sc || !body) return null;
-    const tr = body.querySelector<HTMLElement>('tr[data-id]');
-    const h = tr?.getBoundingClientRect().height ?? 0;
+    // 행 높이 = 디자인 가이드 표 행 높이(--row, 밀도별). 내용 때문에 더 높아진 행 하나를 재서 쓰면 창마다 추정이 흔들려 구간이 오간다 —
+    // --row를 못 읽을 때만 그린 행을 잰다
+    const css = parseFloat(getComputedStyle(body).getPropertyValue('--row'));
+    const h = css > 0 ? css : (body.querySelector<HTMLElement>('tr[data-id]')?.getBoundingClientRect().height ?? 0);
     if (h > 0) rowH.current = h;
     const table = body.closest('table');
     // 스크롤 상자가 기준(position:relative) — 표 위치 + 몸통 위치(= 머리 행 높이)

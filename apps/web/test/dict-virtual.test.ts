@@ -212,3 +212,33 @@ describe('수정 1(TP2103d-01 ~ 04)', () => {
     await waitFor(() => expect(screen.getByTestId('location').textContent).toMatch(/sel=term(%2F|\/)T-0/));
   });
 });
+
+it('[SC-10] 스크롤 상자는 스크롤 앵커를 끈다 — 행이 붙을 때 브라우저가 끝 감시 행을 화면에 붙잡아 이어 받기가 저절로 끝없이 일어나지 않게', async () => {
+  setup();
+  await waitFor(() => expect(dataRows().length).toBeGreaterThan(0));
+  expect(scroller().style.overflowAnchor).toBe('none');
+});
+
+it('[TP2103d-02] 행 높이는 --row(밀도) 기준 — 내용 때문에 더 높은 행이 창 첫 행이어도 추정이 흔들리지 않는다', async () => {
+  const ros: Array<() => void> = [];
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(private cb: () => void) {}
+      observe() {
+        ros.push(this.cb);
+      }
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  setup();
+  await waitFor(() => expect(dataRows().length).toBeGreaterThan(0));
+  const spy = vi.spyOn(HTMLTableRowElement.prototype, 'getBoundingClientRect').mockReturnValue({ height: 41, width: 0, top: 0, left: 0, right: 0, bottom: 41, x: 0, y: 0, toJSON: () => ({}) } as DOMRect);
+  document.documentElement.style.setProperty('--row', '32px');
+  act(() => ros.forEach((f) => f()));
+  const pad = () => parseFloat(document.querySelector<HTMLElement>('#rows tr.vpad-b td')!.style.height);
+  await waitFor(() => expect(pad()).toBe((200 - dataRows().length) * 32));
+  document.documentElement.style.removeProperty('--row');
+  spy.mockRestore();
+});

@@ -885,7 +885,7 @@ export function DictionaryPage() {
               </button>
             </div>
           ) : null}
-          <div className="scroll" ref={scrollRef} style={{ position: 'relative' }}>
+          <div className="scroll" ref={scrollRef} style={{ position: 'relative', overflowAnchor: 'none' }}>
             <table className="tbl" aria-rowcount={rows.length ? Math.max(first?.total ?? 0, rows.length) + 1 : undefined}>
               <thead>
                 <tr aria-rowindex={1}>
