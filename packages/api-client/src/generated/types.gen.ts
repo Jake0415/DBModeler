@@ -342,6 +342,64 @@ export type CommonEditionList = {
     items: Array<CommonEdition>;
 };
 
+export type Compliance = {
+    bad: number;
+    basis: DdlBasis;
+    /**
+     * 선택 칸(F-439 · ST-R08) — 엔터티별 대상 · 미준수 수 + 위반 바로가기. 엔터티 이름 순
+     */
+    entities?: Array<ComplianceEntity>;
+    ex: number;
+    gone: number;
+    na: number;
+    /**
+     * 끈 규칙 수(미적용 규칙 n개)
+     */
+    off: number;
+    /**
+     * floor(준수 / 분모 × 100) — 분모 0이면 null(미산정)
+     */
+    rate: number | null;
+    req: number;
+    rule: number;
+    tot: number;
+};
+
+/**
+ * 엔터티별 준수 — 전체 Compliance와 같은 규칙(@neodb/rules complianceOf)을 그 엔터티 속성에만
+ */
+export type ComplianceEntity = {
+    /**
+     * 미준수 속성 수
+     */
+    bad: number;
+    entityId: string;
+    /**
+     * 논리명
+     */
+    name: string;
+    /**
+     * 물리명 — 없으면 null
+     */
+    phys?: string | null;
+    /**
+     * 대상(분모에 드는) 속성 수
+     */
+    tot: number;
+    /**
+     * 미준수 속성 바로가기(bad개)
+     */
+    violations: Array<ComplianceViolationLink>;
+};
+
+/**
+ * 위반 바로가기 — 모델 화면의 그 속성으로(?focus=)
+ */
+export type ComplianceViolationLink = {
+    attrId: string;
+    entityId: string;
+};
+
 export type CreateUserRequest = {
     company: string;
     /**
@@ -386,6 +444,125 @@ export type CreateUserRequest = {
  * 등록 뒤 변경 불가(‘MySQL / MariaDB’는 MySQL)
  */
 export type Dbms = 'Oracle' | 'Tibero' | 'PostgreSQL' | 'MySQL';
+
+export type DdlBasis = {
+    /**
+     * 결재 문서 id — review = 그 제출 사본의 진행 중 문서, ended = 반려 · 회수 문서, confirmed = 이 사본을 가리키는 완료 문서 중 호출자가 열람할 수 있는 문서 중 가장 최근(at · id 내림차순, F-449). 호출자가 그 결재 문서를 열람할 수 있을 때만 채우고, 아니면 null(확정본은 문서를 못 봐도 그대로 허용). 결재 문서 없는 시드 확정본 · 작업본도 null
+     */
+    docId: string | null;
+    kind: DdlBasisKind;
+    /**
+     * kind = confirmed일 때만 true(M-7)
+     */
+    official: boolean;
+    /**
+     * 사본 내용 sha256(601) — 작업본은 null
+     */
+    snapshotHash: string | null;
+    /**
+     * 선택 칸(F-439) — kind = ended일 때만: 반려됨(rejected) · 회수됨(withdrawn) 배지 · 띠(domain DDL_ENDED_STEPS · DDL_ENDED_STEP_NAME). 다른 kind는 생략
+     */
+    step?: 'rejected' | 'withdrawn';
+    ver: number;
+};
+
+/**
+ * confirmed 확정본(공식) · review 결재 중 제출 사본(검토용) · work 작업본(미리보기만) · ended 반려 · 회수 사본(미리보기만)
+ */
+export type DdlBasisKind = 'confirmed' | 'review' | 'work' | 'ended';
+
+export type DdlDownloadRequest = {
+    /**
+     * 기준 사본 종류 전체를 받는다 — 내려받을 수 있는 기준은 confirmed · review(DDL_DOWNLOADABLE_BASIS)뿐이고 work · ended는 업무 상태 검사에서 409 CONFLICT_STATE(TP2701-08)
+     */
+    basis?: 'confirmed' | 'review' | 'work' | 'ended';
+    comments?: boolean;
+    /**
+     * 미리 본 사본의 snapshotHash — 다르면 409 CONFLICT_STALE_REVISION(BH-ddl-039)
+     */
+    expectedHash: string;
+    fk?: boolean;
+    preset: DdlPreset;
+    /**
+     * 개인정보 컬럼이 든 내려받기의 사유(29 R-14) — 필요한데 없으면 400 VALIDATION_REQUIRED_INPUT(field reason)
+     */
+    reason?: string;
+    scope: DdlScope;
+    snap?: string;
+    tables?: Array<string>;
+    ver?: number;
+};
+
+export type DdlGateView = {
+    basis: DdlBasis;
+    gate: GateB;
+};
+
+export type DdlPreset = 'create' | 'alter';
+
+/**
+ * §13.7 — 같은 확정본 · 같은 판이면 같은 결과
+ */
+export type DdlProvenance = {
+    namingTemplate: NamingTemplateRef;
+    /**
+     * domain DDL_RENDERER_VER
+     */
+    rendererVer: number;
+    snapshotHash: string | null;
+    typeRulesVer: number;
+};
+
+export type DdlScope = 'area' | 'pick' | 'sys';
+
+/**
+ * 범위 고르기 상자의 테이블 한 줄(BH-ddl-007)
+ */
+export type DdlTable = {
+    /**
+     * 엔터티 id(model-doc 안정 id)
+     */
+    id: string;
+    /**
+     * 논리명
+     */
+    name: string;
+    /**
+     * 물리명(테이블 이름) — 없으면 null
+     */
+    phys: string | null;
+};
+
+export type DdlView = {
+    basis: DdlBasis;
+    /**
+     * domain ddlFileName — 내려받을 때 이름
+     */
+    fileName: string;
+    gate: GateB;
+    lineCount: number;
+    /**
+     * 선택 칸(F-434) — 응답 sql의 물리 줄마다(sql을 \n으로 나눈 줄, F-413 — 길이 = lineCount) 그 줄이 속한 테이블의 엔터티 id(@neodb/rules DdlLine.entityId), 없으면 null. ?focus= 강조(BH-ddl-026)
+     */
+    lineEntity?: Array<string | null>;
+    /**
+     * 선택 칸(F-439) — 범위 안 개인정보 컬럼 수. 1 이상이면 화면이 내려받기 사유 칸을 미리 띄운다(R-14)
+     */
+    piiCount?: number;
+    provenance: DdlProvenance;
+    /**
+     * @neodb/rules ddl().text(BOM 없음)
+     */
+    sql: string;
+    /**
+     * 선택 칸(F-434) — 물리에 반영하지 않은 논리 변경 건수(작업본, BH-ddl-042). model-doc에 물리 미반영 표시가 없어 702는 보내지 않는다(칸 생략 → 화면이 띠를 숨김). 406c 동기화 칸이 생기면 채운다
+     */
+    syncPending?: number;
+    /**
+     * 선택 칸(F-434) — 그 기준 사본의 범위 안 엔터티(참조 사본 제외), 물리명 순(물리명 없는 것은 뒤에 논리명 순). 선택한 테이블 고르기(BH-ddl-007)
+     */
+    tables?: Array<DdlTable>;
+};
 
 export type DictChange = {
     act: 'add' | 'change' | 'retire' | 'delete';
@@ -898,6 +1075,94 @@ export type DraftTable = {
     phys: string;
 };
 
+export type Export = {
+    areaId: string;
+    at: string;
+    basisKind: 'confirmed' | 'review';
+    by: string;
+    /**
+     * 선택 칸(F-439) — 만든 사람 이름(by = 사용자 id). 계정이 지워졌으면 생략
+     */
+    byName?: string;
+    bytes: number | null;
+    dbms: 'Oracle' | 'Tibero' | 'PostgreSQL' | 'MySQL';
+    docId: string | null;
+    fileName: string;
+    fileSha256: string | null;
+    id: string;
+    kind: ExportKind;
+    lineCount: number | null;
+    namingTemplate: NamingTemplateRef;
+    /**
+     * scope · tables · comments · fk 등 만든 옵션
+     */
+    options: {
+        [key: string]: unknown;
+    };
+    /**
+     * 개인정보 컬럼 수(사유 필수 판단)
+     */
+    piiCols: number;
+    preset: 'create' | 'alter' | null;
+    reason: string | null;
+    rendererVer: number;
+    snapshotHash: string;
+    status: ExportStatus;
+    systemCode: string;
+    typeRulesVer: number;
+    ver: number;
+};
+
+export type ExportCreate = {
+    /**
+     * work · ended는 409 CONFLICT_STATE(내려받기와 같은 규칙)
+     */
+    basis?: 'confirmed' | 'review' | 'work' | 'ended';
+    /**
+     * 지금은 테이블 정의서(xlsx)만 — DDL은 POST …/ddl/download
+     */
+    kind: 'table_def';
+    reason?: string;
+    snap?: string;
+    ver?: number;
+};
+
+export type ExportKind = 'ddl' | 'table_def';
+
+export type ExportPage = {
+    items: Array<Export>;
+    nextCursor: string | null;
+};
+
+export type ExportStatus = 'queued' | 'running' | 'done' | 'failed';
+
+export type GateB = {
+    block: Array<GateBFinding>;
+    counts: {
+        block: number;
+        relations: number;
+        tables: number;
+        warn: number;
+    };
+    warn: Array<GateBFinding>;
+};
+
+export type GateBFinding = {
+    attrId?: string;
+    entityId?: string;
+    /**
+     * 고칠 곳(BH-ddl-020) — model 모델에서 열기 · std 표준 맞추기(작업본만)
+     */
+    fix: 'model' | 'std' | null;
+    /**
+     * domain GATE_B_RULES
+     */
+    id: 'GB-SCOPE-SYS' | 'GB-EMPTY' | 'GB-TBL-PHYS' | 'GB-COL-PHYS' | 'GB-COL-TYPE' | 'GB-INVARIANT' | 'GB-NAME-LEN' | 'GB-RESERVED' | 'GB-RENAME-ORDER' | 'GB-RENAME-TMP' | 'GB-RENAME-DROPPED' | 'GB-IDENT' | 'GB-FK-SETNULL' | 'GB-POLICY' | 'GB-STD-EXC' | 'GB-STD-NONCOMP' | 'GB-FK-MISSING' | 'GB-READD';
+    lvl: 'block' | 'warn';
+    msg: string;
+    relId?: string;
+};
+
 /**
  * @neodb/rules mapHeaders 열 하나
  */
@@ -1251,9 +1516,6 @@ export type NamingTemplate = {
     table: string;
 };
 
-/**
- * 산출물에 남길 템플릿 판(§13.7)
- */
 export type NamingTemplateRef = {
     id: string;
     ver: number;
@@ -2141,6 +2403,367 @@ export type AreasUpdateInfoResponses = {
 
 export type AreasUpdateInfoResponse = AreasUpdateInfoResponses[keyof AreasUpdateInfoResponses];
 
+export type OutputsGetComplianceData = {
+    body?: never;
+    path: {
+        areaId: string;
+    };
+    query?: {
+        /**
+         * 결재 문서 id(basis = review · ended — 그 제출 사본, BH-ddl-027)
+         */
+        snap?: string;
+        /**
+         * 확정본 버전(basis = confirmed — 이전 확정본 고르기, BH-ddl-033)
+         */
+        ver?: number;
+        /**
+         * 기준 사본 — 비우면 그 영역의 최신 확정본(공식, BH-ddl-032). 확정본이 없으면 작업본 미리보기(작업 버전이 결재 중이면 볼 수 있는 사람에게 제출 사본)
+         */
+        basis?: 'confirmed' | 'review' | 'work' | 'ended';
+    };
+    url: '/api/v1/areas/{areaId}/compliance';
+};
+
+export type OutputsGetComplianceErrors = {
+    /**
+     * 오류 — VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN · FORBIDDEN_SCOPE
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type OutputsGetComplianceError = OutputsGetComplianceErrors[keyof OutputsGetComplianceErrors];
+
+export type OutputsGetComplianceResponses = {
+    /**
+     * 성공
+     */
+    200: Compliance;
+};
+
+export type OutputsGetComplianceResponse = OutputsGetComplianceResponses[keyof OutputsGetComplianceResponses];
+
+export type OutputsGetDdlData = {
+    body?: never;
+    path: {
+        areaId: string;
+    };
+    query?: {
+        /**
+         * FK 포함(CREATE에서만)
+         */
+        fk?: boolean;
+        comments?: boolean;
+        /**
+         * scope = pick일 때 엔터티 id를 쉼표로
+         */
+        tables?: string;
+        /**
+         * sys(시스템 전체)는 조회용 — 게이트 B 차단 GB-SCOPE-SYS
+         */
+        scope?: 'area' | 'pick' | 'sys';
+        preset?: 'create' | 'alter';
+        /**
+         * 결재 문서 id(basis = review · ended — 그 제출 사본, BH-ddl-027)
+         */
+        snap?: string;
+        /**
+         * 확정본 버전(basis = confirmed — 이전 확정본 고르기, BH-ddl-033)
+         */
+        ver?: number;
+        /**
+         * 기준 사본 — 비우면 그 영역의 최신 확정본(공식, BH-ddl-032). 확정본이 없으면 작업본 미리보기(작업 버전이 결재 중이면 볼 수 있는 사람에게 제출 사본)
+         */
+        basis?: 'confirmed' | 'review' | 'work' | 'ended';
+    };
+    url: '/api/v1/areas/{areaId}/ddl';
+};
+
+export type OutputsGetDdlErrors = {
+    /**
+     * 오류 — VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN · FORBIDDEN_SCOPE
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type OutputsGetDdlError = OutputsGetDdlErrors[keyof OutputsGetDdlErrors];
+
+export type OutputsGetDdlResponses = {
+    /**
+     * 성공
+     */
+    200: DdlView;
+};
+
+export type OutputsGetDdlResponse = OutputsGetDdlResponses[keyof OutputsGetDdlResponses];
+
+export type OutputsDownloadDdlData = {
+    body: DdlDownloadRequest;
+    path: {
+        areaId: string;
+    };
+    query?: never;
+    url: '/api/v1/areas/{areaId}/ddl/download';
+};
+
+export type OutputsDownloadDdlErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — CONFLICT_STALE_REVISION · CONFLICT_STATE · CONFLICT_GATE_BLOCKED
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type OutputsDownloadDdlError = OutputsDownloadDdlErrors[keyof OutputsDownloadDdlErrors];
+
+export type OutputsDownloadDdlResponses = {
+    /**
+     * SQL 파일
+     */
+    200: string;
+};
+
+export type OutputsDownloadDdlResponse = OutputsDownloadDdlResponses[keyof OutputsDownloadDdlResponses];
+
+export type OutputsGetDdlGateData = {
+    body?: never;
+    path: {
+        areaId: string;
+    };
+    query?: {
+        /**
+         * FK 포함(CREATE에서만)
+         */
+        fk?: boolean;
+        comments?: boolean;
+        /**
+         * scope = pick일 때 엔터티 id를 쉼표로
+         */
+        tables?: string;
+        /**
+         * sys(시스템 전체)는 조회용 — 게이트 B 차단 GB-SCOPE-SYS
+         */
+        scope?: 'area' | 'pick' | 'sys';
+        preset?: 'create' | 'alter';
+        /**
+         * 결재 문서 id(basis = review · ended — 그 제출 사본, BH-ddl-027)
+         */
+        snap?: string;
+        /**
+         * 확정본 버전(basis = confirmed — 이전 확정본 고르기, BH-ddl-033)
+         */
+        ver?: number;
+        /**
+         * 기준 사본 — 비우면 그 영역의 최신 확정본(공식, BH-ddl-032). 확정본이 없으면 작업본 미리보기(작업 버전이 결재 중이면 볼 수 있는 사람에게 제출 사본)
+         */
+        basis?: 'confirmed' | 'review' | 'work' | 'ended';
+    };
+    url: '/api/v1/areas/{areaId}/ddl/gate';
+};
+
+export type OutputsGetDdlGateErrors = {
+    /**
+     * 오류 — VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN · FORBIDDEN_SCOPE
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type OutputsGetDdlGateError = OutputsGetDdlGateErrors[keyof OutputsGetDdlGateErrors];
+
+export type OutputsGetDdlGateResponses = {
+    /**
+     * 성공
+     */
+    200: DdlGateView;
+};
+
+export type OutputsGetDdlGateResponse = OutputsGetDdlGateResponses[keyof OutputsGetDdlGateResponses];
+
+export type ExportsListData = {
+    body?: never;
+    path: {
+        areaId: string;
+    };
+    query?: {
+        limit?: number;
+        /**
+         * 앞 페이지 응답의 nextCursor. 첫 페이지는 비운다
+         */
+        cursor?: string;
+    };
+    url: '/api/v1/areas/{areaId}/exports';
+};
+
+export type ExportsListErrors = {
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN · FORBIDDEN_SCOPE
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type ExportsListError = ExportsListErrors[keyof ExportsListErrors];
+
+export type ExportsListResponses = {
+    /**
+     * 성공
+     */
+    200: ExportPage;
+};
+
+export type ExportsListResponse = ExportsListResponses[keyof ExportsListResponses];
+
+export type ExportsCreateData = {
+    body: ExportCreate;
+    headers: {
+        /**
+         * 같은 제출 재시도를 한 번만 처리하는 키(0006)
+         */
+        'Idempotency-Key': string;
+    };
+    path: {
+        areaId: string;
+    };
+    query?: never;
+    url: '/api/v1/areas/{areaId}/exports';
+};
+
+export type ExportsCreateErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — CONFLICT_DUPLICATE · CONFLICT_STATE
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type ExportsCreateError = ExportsCreateErrors[keyof ExportsCreateErrors];
+
+export type ExportsCreateResponses = {
+    /**
+     * 작업을 만들었다
+     */
+    202: Export;
+};
+
+export type ExportsCreateResponse = ExportsCreateResponses[keyof ExportsCreateResponses];
+
 export type ModelImportsListByAreaData = {
     body?: never;
     path: {
@@ -2656,6 +3279,102 @@ export type DictionaryGetItemResponses = {
 };
 
 export type DictionaryGetItemResponse = DictionaryGetItemResponses[keyof DictionaryGetItemResponses];
+
+export type ExportsGetData = {
+    body?: never;
+    path: {
+        /**
+         * outputs.exports.id
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/exports/{id}';
+};
+
+export type ExportsGetErrors = {
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN · FORBIDDEN_SCOPE
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type ExportsGetError = ExportsGetErrors[keyof ExportsGetErrors];
+
+export type ExportsGetResponses = {
+    /**
+     * 성공
+     */
+    200: Export;
+};
+
+export type ExportsGetResponse = ExportsGetResponses[keyof ExportsGetResponses];
+
+export type ExportsDownloadFileData = {
+    body?: never;
+    path: {
+        /**
+         * outputs.exports.id
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/exports/{id}/file';
+};
+
+export type ExportsDownloadFileErrors = {
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — CONFLICT_STATE
+     */
+    409: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type ExportsDownloadFileError = ExportsDownloadFileErrors[keyof ExportsDownloadFileErrors];
+
+export type ExportsDownloadFileResponses = {
+    /**
+     * 파일
+     */
+    200: string;
+};
+
+export type ExportsDownloadFileResponse = ExportsDownloadFileResponses[keyof ExportsDownloadFileResponses];
 
 export type ModelImportsGetData = {
     body?: never;
