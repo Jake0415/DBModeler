@@ -13,7 +13,7 @@
           "model-imports"
         ],
         "summary": "엑셀 정의서 올리기 — 묶음을 만들고 읽기를 시작한다(202)",
-        "description": "권한: model.edit(담당 시스템). 대상이 새 업무 영역(target = new_area, 기본)이면 추가로 area.create(목업 import-excel.html 153 · 629줄) — 없으면 403 FORBIDDEN. 파일: .xlsx만(400 VALIDATION_FILE_TYPE), 10485760바이트(10MiB)를 넘으면 413 VALIDATION_FILE_TOO_LARGE — 업로드 단계에서 막는다. 압축 해제 크기(104857600) · 행(100000) · 셀(2000000) · 처리 시간(120000ms) 상한은 읽는 중에 보고 넘으면 묶음을 failed로(문제 FILE_UNZIP_TOO_LARGE · FILE_TOO_MANY_CELLS · FILE_READ_TIMEOUT, whole). 입력 근거 고정(§13.7): 서버가 sha256을 계산해 uploads/<yyyy>/<mm>/<sha256>.xlsx(불변 키)에 저장하고, 기존 영역이면 대상 작업본의 (ver, seq)와 판정 근거(basis)를 묶음에 남긴다. 기존 영역(existing_area + areaId): 대상 버전이 작업 중(edit)이 아니면 409 CONFLICT_STATE(확정본 — 새 작업 버전을 먼저 시작), 결재 중이면 409 LOCK_HELD(26 §2 ⑥). 범위 밖 영역 · 시스템은 403 FORBIDDEN_SCOPE. 새 영역(new_area + areaName): 이름 1 ~ 100자(areas_name_ck), 같은 시스템에 같은 이름이 있으면 409 CONFLICT_DUPLICATE. 영역은 적용(commit) 때 만든다. 응답 202 = 묶음(status reading). 진행률은 GET /api/v1/model-imports/{id}로 본다. 같은 Idempotency-Key 재시도는 같은 묶음을 돌려준다(0006).",
+        "description": "권한: model.edit(담당 시스템). 대상이 새 업무 영역(target = new_area, 기본)이면 추가로 area.create(목업 import-excel.html 153 · 629줄) — 없으면 403 FORBIDDEN. 파일: .xlsx만(400 VALIDATION_FILE_TYPE), 10485760바이트(10MiB)를 넘으면 413 VALIDATION_FILE_TOO_LARGE — 업로드 단계에서 막는다. 압축 해제 크기(104857600) · 행(100000) · 셀(2000000) · 처리 시간(120000ms) 상한은 읽는 중에 보고 넘으면 묶음을 failed로(문제 FILE_UNZIP_TOO_LARGE · FILE_TOO_MANY_CELLS · FILE_READ_TIMEOUT, whole). 입력 근거 고정(§13.7): 서버가 sha256을 계산해 uploads/<yyyy>/<mm>/<sha256>.xlsx(불변 키)에 저장하고, 기존 영역이면 대상 작업본의 (ver, seq)와 판정 근거(basis)를 묶음에 남긴다. 기존 영역(existing_area + areaId): 대상 버전이 작업 중(edit)이 아니면 409 CONFLICT_STATE(확정본 — 새 작업 버전을 먼저 시작), 결재 중이면 409 LOCK_HELD(26 §2 ⑥). 범위 밖 영역 · 시스템은 403 FORBIDDEN_SCOPE. 새 영역(new_area + areaName): 이름 1 ~ 100자(areas_name_ck), 같은 시스템에 같은 이름이 있으면 409 CONFLICT_DUPLICATE. 영역은 적용(commit) 때 만든다. 응답 202 = 묶음(status reading). 진행률은 GET /api/v1/model-imports/{id}로 본다. 멱등(0006): multipart라 요청 지문은 req.body가 아니라 **서버가 계산한 파일 SHA-256 + 정규화한 target · areaId · areaName**(domain modelImportFingerprintBody의 결과를 db requestFingerprint의 body로 — method · 경로는 그대로)이다. 정규화: target 기본 new_area, new_area면 areaId 무시 · areaName NFC + 앞뒤 공백 제거, existing_area면 areaName 무시 · areaId 소문자. 같은 키 + 같은 지문 재시도는 같은 묶음(202 재생), 같은 키 + 다른 파일 · 다른 대상은 409 CONFLICT_DUPLICATE(field Idempotency-Key, detail.reason idempotency_key_reused).",
         "x-perm": "model.edit",
         "x-errors": [
           "AUTH_REQUIRED",
@@ -89,7 +89,9 @@
                   "baseVer": null,
                   "baseSeq": null,
                   "basis": {
+                    "namingTemplateId": "default",
                     "namingTemplateVer": 3,
+                    "typeMapRev": 7,
                     "editionVer": null,
                     "rulesVer": null,
                     "dictRev": null
@@ -257,6 +259,16 @@
                       "code": "LOCK_HELD",
                       "message": "결재 중이라 편집할 수 없습니다 — 회수하거나 결재가 끝난 뒤 편집하세요"
                     }
+                  },
+                  "CONFLICT_DUPLICATE_idempotency": {
+                    "value": {
+                      "code": "CONFLICT_DUPLICATE",
+                      "message": "등록하지 않았습니다. 같은 요청이 이미 있습니다. 다른 값을 입력하세요",
+                      "field": "Idempotency-Key",
+                      "detail": {
+                        "reason": "idempotency_key_reused"
+                      }
+                    }
                   }
                 }
               }
@@ -362,7 +374,9 @@
                     "baseVer": null,
                     "baseSeq": null,
                     "basis": {
+                      "namingTemplateId": "default",
                       "namingTemplateVer": 3,
+                      "typeMapRev": 7,
                       "editionVer": null,
                       "rulesVer": null,
                       "dictRev": null
@@ -765,7 +779,7 @@
           "model-imports"
         ],
         "summary": "모델 초안 · 추가 계획 — 테이블 탭 · 추가 계획 탭",
-        "description": "권한: modelImportsGet과 같다. 초안은 파일 중립 모양(타입 · 길이 · 소수점 따로, 26 §1) — 안정 id는 적용 때 발급한다. 계획 = 테이블마다 add · skip · revive · exclude + 부모 연결 · 참조 엔터티 후보 · 요약. planSeq = 계획을 계산한 작업본 seq(새 영역 0) — 적용(commit)에 그대로 보낸다. 묶음이 ready가 아니면 409 CONFLICT_STATE. 범위 밖 영역의 이름은 계획에 넣지 않는다(§13.2 · R2-01).",
+        "description": "권한: modelImportsGet과 같다. 초안은 파일 중립 모양(타입 · 길이 · 소수점 따로, 26 §1) — 안정 id는 적용 때 발급한다. 테이블 논리명 · 설명은 채택한 첫 행 값이고, 다른 행의 다른 값은 logicalAlts · descAlts(값 · 출처 행)로 남긴다(26 §3-1 · A-5 — 목업 566 · 576줄 xDiff). **저장 모양과 응답 모양이 다르다**: 저장 계획(intake.model_drafts.plan = domain ModelDefPlan)은 테이블마다 일치 대상 전체(건너뜀 복수 일치 — 범위 밖 영역 포함) · 되살리기 출처(deleted / confirmed)를 담아 서버 재판정(domain planSignature — 목업 planSig 434 · 435줄과 같은 범위)에 쓰고, 이 응답은 domain viewPlan으로 거른 ModelDefPlanView — 열람 범위 밖 일치는 hiddenMatches 개수만, 범위 밖 부모 연결 · 참조 후보는 뺀다. commitGate = domain importCommitGate(ok · blocked · empty · needChoice): 새 영역에 막힌 테이블이 있고 skipBlocked가 아니면 needChoice, **기존 영역은 막힌 테이블을 자동으로 빼고 ok**(26 §8-3 · R2-06). 계획 = 테이블마다 add · skip · revive · exclude + 부모 연결 · 참조 엔터티 후보 · 요약. planSeq = 계획을 계산한 작업본 seq(새 영역 0) — 적용(commit)에 그대로 보낸다. 묶음이 ready가 아니면 409 CONFLICT_STATE. 범위 밖 영역의 이름은 계획에 넣지 않는다(§13.2 · R2-01).",
         "x-perm": "model.view",
         "x-errors": [
           "AUTH_REQUIRED",
@@ -786,99 +800,345 @@
         ],
         "responses": {
           "200": {
-            "description": "초안과 계획",
+            "description": "초안과 계획(응답 모양 — 열람 범위로 거른 ModelDefPlanView)",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ModelImportPlan"
                 },
-                "example": {
-                  "batchId": "7d1c9a52-3f0e-4b8a-9a61-2c5e8f0d4b13",
-                  "draftVer": 1,
-                  "planSeq": 0,
-                  "plannedAt": "2026-12-08T01:20:09Z",
-                  "draft": {
-                    "ver": 1,
-                    "tables": [
-                      {
-                        "phys": "EMP_M",
-                        "logical": "사원기본",
-                        "desc": null,
-                        "at": {
-                          "sheet": "테이블 설계",
-                          "row": 2
-                        },
-                        "columns": [
+                "examples": {
+                  "newArea": {
+                    "value": {
+                      "batchId": "7d1c9a52-3f0e-4b8a-9a61-2c5e8f0d4b13",
+                      "draftVer": 1,
+                      "planSeq": 0,
+                      "plannedAt": "2026-12-08T01:20:09Z",
+                      "draft": {
+                        "ver": 1,
+                        "tables": [
                           {
-                            "phys": "EMP_NO",
-                            "logical": "사원번호",
-                            "t": "VARCHAR2",
-                            "len": "10",
-                            "scale": null,
-                            "pk": true,
-                            "required": true,
-                            "defaultValue": null,
-                            "desc": null,
-                            "fkCand": null,
-                            "xDiff": [],
+                            "phys": "EMP_M",
+                            "logical": "사원기본",
+                            "desc": "사원 기본 정보",
                             "at": {
                               "sheet": "테이블 설계",
                               "row": 2
-                            }
+                            },
+                            "logicalAlts": [
+                              {
+                                "value": "사원 기본",
+                                "at": {
+                                  "sheet": "테이블 설계",
+                                  "row": 4
+                                }
+                              }
+                            ],
+                            "descAlts": [
+                              {
+                                "value": "",
+                                "at": {
+                                  "sheet": "테이블 설계",
+                                  "row": 4
+                                }
+                              }
+                            ],
+                            "columns": [
+                              {
+                                "phys": "EMP_NO",
+                                "logical": "사원번호",
+                                "t": "VARCHAR2",
+                                "len": "10",
+                                "scale": null,
+                                "pk": true,
+                                "required": true,
+                                "defaultValue": null,
+                                "desc": null,
+                                "fkCand": null,
+                                "at": {
+                                  "sheet": "테이블 설계",
+                                  "row": 2
+                                }
+                              },
+                              {
+                                "phys": "DEPT_CD",
+                                "logical": "부서코드",
+                                "t": "VARCHAR2",
+                                "len": "4",
+                                "scale": null,
+                                "pk": false,
+                                "required": false,
+                                "defaultValue": null,
+                                "desc": null,
+                                "fkCand": {
+                                  "table": "DEPT_M",
+                                  "column": "DEPT_CD"
+                                },
+                                "at": {
+                                  "sheet": "테이블 설계",
+                                  "row": 3
+                                }
+                              }
+                            ]
                           },
                           {
-                            "phys": "DEPT_CD",
-                            "logical": "부서코드",
-                            "t": "VARCHAR2",
-                            "len": "4",
-                            "scale": null,
-                            "pk": false,
-                            "required": false,
-                            "defaultValue": null,
+                            "phys": "DEPT_M",
+                            "logical": "부서기본",
                             "desc": null,
-                            "fkCand": {
-                              "table": "DEPT_M",
-                              "column": "DEPT_CD"
-                            },
-                            "xDiff": [],
                             "at": {
                               "sheet": "테이블 설계",
-                              "row": 3
-                            }
+                              "row": 5
+                            },
+                            "logicalAlts": [],
+                            "descAlts": [],
+                            "columns": [
+                              {
+                                "phys": "DEPT_CD",
+                                "logical": "부서코드",
+                                "t": "VARCHAR2",
+                                "len": "4",
+                                "scale": null,
+                                "pk": true,
+                                "required": true,
+                                "defaultValue": null,
+                                "desc": null,
+                                "fkCand": null,
+                                "at": {
+                                  "sheet": "테이블 설계",
+                                  "row": 5
+                                }
+                              }
+                            ]
                           }
                         ]
-                      }
-                    ]
-                  },
-                  "plan": {
-                    "tables": [
-                      {
-                        "phys": "EMP_M",
-                        "action": "add",
-                        "entityId": null,
-                        "issues": []
                       },
-                      {
-                        "phys": "DEPT_M",
-                        "action": "exclude",
-                        "entityId": null,
-                        "issues": [
-                          2
-                        ]
+                      "commitGate": "needChoice",
+                      "plan": {
+                        "target": "new_area",
+                        "tables": [
+                          {
+                            "phys": "EMP_M",
+                            "action": "add",
+                            "matches": [],
+                            "hiddenMatches": 0,
+                            "revive": null,
+                            "issues": [],
+                            "fileDiff": []
+                          },
+                          {
+                            "phys": "DEPT_M",
+                            "action": "exclude",
+                            "matches": [],
+                            "hiddenMatches": 0,
+                            "revive": null,
+                            "issues": [
+                              2
+                            ],
+                            "fileDiff": []
+                          }
+                        ],
+                        "parentLinks": [],
+                        "refCandidates": [],
+                        "summary": {
+                          "ok": 1,
+                          "excluded": 1,
+                          "dup": 1,
+                          "skipped": 0,
+                          "revived": 0,
+                          "columns": 2,
+                          "relations": 0,
+                          "blocking": 0,
+                          "errors": 1,
+                          "warns": 1
+                        }
                       }
-                    ],
-                    "parentLinks": [],
-                    "refCandidates": [],
-                    "summary": {
-                      "ok": 1,
-                      "excluded": 1,
-                      "dup": 1,
-                      "skipped": 0,
-                      "revived": 0,
-                      "columns": 2,
-                      "relations": 0,
-                      "errors": 1,
-                      "warns": 1
+                    }
+                  },
+                  "existingArea": {
+                    "value": {
+                      "batchId": "7d1c9a52-3f0e-4b8a-9a61-2c5e8f0d4b13",
+                      "draftVer": 1,
+                      "planSeq": 418,
+                      "plannedAt": "2026-12-08T01:25:00Z",
+                      "draft": {
+                        "ver": 1,
+                        "tables": [
+                          {
+                            "phys": "EMP_M",
+                            "logical": "사원기본",
+                            "desc": "사원 기본 정보",
+                            "at": {
+                              "sheet": "테이블 설계",
+                              "row": 2
+                            },
+                            "logicalAlts": [
+                              {
+                                "value": "사원 기본",
+                                "at": {
+                                  "sheet": "테이블 설계",
+                                  "row": 4
+                                }
+                              }
+                            ],
+                            "descAlts": [
+                              {
+                                "value": "",
+                                "at": {
+                                  "sheet": "테이블 설계",
+                                  "row": 4
+                                }
+                              }
+                            ],
+                            "columns": [
+                              {
+                                "phys": "EMP_NO",
+                                "logical": "사원번호",
+                                "t": "VARCHAR2",
+                                "len": "10",
+                                "scale": null,
+                                "pk": true,
+                                "required": true,
+                                "defaultValue": null,
+                                "desc": null,
+                                "fkCand": null,
+                                "at": {
+                                  "sheet": "테이블 설계",
+                                  "row": 2
+                                }
+                              },
+                              {
+                                "phys": "DEPT_CD",
+                                "logical": "부서코드",
+                                "t": "VARCHAR2",
+                                "len": "4",
+                                "scale": null,
+                                "pk": false,
+                                "required": false,
+                                "defaultValue": null,
+                                "desc": null,
+                                "fkCand": {
+                                  "table": "DEPT_M",
+                                  "column": "DEPT_CD"
+                                },
+                                "at": {
+                                  "sheet": "테이블 설계",
+                                  "row": 3
+                                }
+                              }
+                            ]
+                          },
+                          {
+                            "phys": "DEPT_M",
+                            "logical": "부서기본",
+                            "desc": null,
+                            "at": {
+                              "sheet": "테이블 설계",
+                              "row": 5
+                            },
+                            "logicalAlts": [],
+                            "descAlts": [],
+                            "columns": [
+                              {
+                                "phys": "DEPT_CD",
+                                "logical": "부서코드",
+                                "t": "VARCHAR2",
+                                "len": "4",
+                                "scale": null,
+                                "pk": true,
+                                "required": true,
+                                "defaultValue": null,
+                                "desc": null,
+                                "fkCand": null,
+                                "at": {
+                                  "sheet": "테이블 설계",
+                                  "row": 5
+                                }
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      "commitGate": "ok",
+                      "plan": {
+                        "target": "existing_area",
+                        "tables": [
+                          {
+                            "phys": "EMP_M",
+                            "action": "add",
+                            "matches": [],
+                            "hiddenMatches": 0,
+                            "revive": null,
+                            "issues": [],
+                            "fileDiff": []
+                          },
+                          {
+                            "phys": "DEPT_M",
+                            "action": "exclude",
+                            "matches": [],
+                            "hiddenMatches": 0,
+                            "revive": null,
+                            "issues": [
+                              2
+                            ],
+                            "fileDiff": []
+                          },
+                          {
+                            "phys": "CMM_CODE",
+                            "action": "skip",
+                            "matches": [
+                              {
+                                "areaId": "3b6f2e1d-8c4a-4f7b-b2d9-61a0c5e7f824",
+                                "entityId": "e-cmm-1",
+                                "source": "working",
+                                "ver": null
+                              }
+                            ],
+                            "hiddenMatches": 1,
+                            "revive": null,
+                            "issues": [
+                              5
+                            ],
+                            "fileDiff": [
+                              "컬럼 추가 USE_YN"
+                            ]
+                          },
+                          {
+                            "phys": "EMP_H",
+                            "action": "revive",
+                            "matches": [],
+                            "hiddenMatches": 0,
+                            "revive": {
+                              "source": "deleted",
+                              "entityId": "e-emph-1",
+                              "ver": null
+                            },
+                            "issues": [],
+                            "fileDiff": []
+                          }
+                        ],
+                        "parentLinks": [
+                          {
+                            "child": "EMP_M",
+                            "parentAreaId": "3b6f2e1d-8c4a-4f7b-b2d9-61a0c5e7f824",
+                            "parentEntityId": "e-dept-1",
+                            "columns": [
+                              "DEPT_CD"
+                            ]
+                          }
+                        ],
+                        "refCandidates": [],
+                        "summary": {
+                          "ok": 2,
+                          "excluded": 1,
+                          "dup": 1,
+                          "skipped": 1,
+                          "revived": 1,
+                          "columns": 4,
+                          "relations": 1,
+                          "blocking": 0,
+                          "errors": 1,
+                          "warns": 2
+                        }
+                      }
                     }
                   }
                 }
@@ -1111,7 +1371,9 @@
                     "baseVer": 2,
                     "baseSeq": 418,
                     "basis": {
+                      "namingTemplateId": "default",
                       "namingTemplateVer": 3,
+                      "typeMapRev": 7,
                       "editionVer": null,
                       "rulesVer": null,
                       "dictRev": null
@@ -1364,7 +1626,7 @@
           "model-imports"
         ],
         "summary": "적용 — 작업본에 변경 묶음 하나로(§5.4 · §13.1)",
-        "description": "권한: model.edit(담당 시스템). 새 영역 대상이면 추가로 area.create — 적용 직전 다시 본다(목업 629줄, 없으면 403 FORBIDDEN). If-Match = 묶음 rev, 본문 planSeq = 받은 계획의 planSeq. 적용 직전 다시 판정(26 §8-1 · R2-07): 계획이 같으면 seq가 움직였어도 적용하고, 다르면 409 IMPORT_PLAN_CHANGED(detail.changes = 바뀐 목록)로 멈춘다 — 묶음은 ready로 남고 새 계획이 저장된다. 전체 막음(파일 자체 오류 · 시스템 테이블명 유일 — 저장 직전 재검사 포함, 26 §8-3)이 남으면 409 IMPORT_BLOCKED. 막힌 테이블이 있는데 skipBlocked가 아니어도 409 IMPORT_BLOCKED. 대상 버전이 작업 중이 아니면 409 CONFLICT_STATE, 결재 중이면 409 LOCK_HELD. 새 영역 이름이 그사이 겹치면 409 CONFLICT_DUPLICATE. 적용 = 새 영역이면 영역을 만들고(ver 1 작업본 — 0004 트리거) · before_import 시점 기록 · 한 Y 트랜잭션 · model.change_batches(kind import_excel, file_hash = 파일 해시)에 만든 항목 id · 순번 구간. 쓰기는 collab 쓰기 주인(§13.1)을 거친다 — 경로는 T-P2-302 · 403. 감사 ‘모델 엑셀 가져오기’. 응답 created = 새 영역을 만들었는지 + 만든 수. 같은 Idempotency-Key 재시도는 같은 결과.",
+        "description": "권한: model.edit(담당 시스템). 새 영역 대상이면 추가로 area.create — 적용 직전 다시 본다(목업 629줄, 없으면 403 FORBIDDEN). If-Match = 묶음 rev, 본문 planSeq = 받은 계획의 planSeq. 적용 직전 다시 판정(26 §8-1 · R2-07): 계획이 같으면 seq가 움직였어도 적용하고, 다르면 409 IMPORT_PLAN_CHANGED(detail.changes = 바뀐 목록, detail.basis = 바뀐 근거 칸 — 명명 템플릿 id · 버전 · 타입 매핑 rev 등, domain basisChanges)로 멈춘다 — 묶음은 ready로 남고 새 근거 · 새 계획이 저장된다. 비교는 domain planSignature(일치 대상 전체 · 되살리기 출처 포함)로 한다. 전체 막음(파일 자체 오류 · 시스템 테이블명 유일 — 저장 직전 재검사 포함, 26 §8-3)이 남으면 409 IMPORT_BLOCKED. 가져올 테이블이 하나도 없어도 409 IMPORT_BLOCKED. **새 영역**에 막힌 테이블이 있는데 skipBlocked가 아니면 409 IMPORT_BLOCKED(detail.need = skipBlocked). **기존 영역은 막힌 테이블을 자동으로 빼고 정상 테이블만 적용한다**(26 §8-3 · R2-06, 목업 360 · 432줄 — domain importCommitGate). 대상 버전이 작업 중이 아니면 409 CONFLICT_STATE, 결재 중이면 409 LOCK_HELD. 새 영역 이름이 그사이 겹치면 409 CONFLICT_DUPLICATE. 적용 = 새 영역이면 영역을 만들고(ver 1 작업본 — 0004 트리거) · before_import 시점 기록 · 한 Y 트랜잭션 · model.change_batches(kind import_excel, file_hash = 파일 해시)에 만든 항목 id · 순번 구간. 쓰기는 collab 쓰기 주인(§13.1)을 거친다 — 경로는 T-P2-302 · 403. 감사 ‘모델 엑셀 가져오기’. 응답 created = 새 영역을 만들었는지 + 만든 수. 같은 Idempotency-Key 재시도는 같은 결과.",
         "x-perm": "model.edit",
         "x-errors": [
           "AUTH_REQUIRED",
@@ -1378,6 +1640,7 @@
           "SERVER_INTERNAL",
           "SESSION_ORIGIN_MISMATCH",
           "FORBIDDEN_STALE_PERMISSION",
+          "VALIDATION_REQUIRED_INPUT",
           "VALIDATION_FORMAT",
           "CONFLICT_STALE_REVISION",
           "CONFLICT_STATE",
@@ -1446,6 +1709,13 @@
                     "value": {
                       "code": "VALIDATION_MALFORMED",
                       "message": "요청을 처리하지 않았습니다. 요청 내용이 올바르지 않습니다. 새로고침한 뒤 다시 시도하세요"
+                    }
+                  },
+                  "VALIDATION_REQUIRED_INPUT": {
+                    "value": {
+                      "code": "VALIDATION_REQUIRED_INPUT",
+                      "message": "If-Match를 입력하세요",
+                      "field": "If-Match"
                     }
                   },
                   "VALIDATION_FORMAT": {
@@ -1586,6 +1856,9 @@
                       "code": "IMPORT_PLAN_CHANGED",
                       "message": "가져오지 않았습니다. 그사이 대상 영역이 바뀌어 가져오기 계획이 달라졌습니다. 바뀐 목록을 확인한 뒤 다시 가져오세요",
                       "detail": {
+                        "basis": [
+                          "typeMapRev"
+                        ],
                         "changes": [
                           {
                             "table": "DEPT_M",
@@ -1609,6 +1882,26 @@
                       "message": "가져오지 않았습니다. 파일 전체를 막는 오류가 남아 있습니다. 문제 탭에서 막는 오류를 확인하세요",
                       "detail": {
                         "whole": 1
+                      }
+                    }
+                  },
+                  "IMPORT_BLOCKED_needChoice": {
+                    "value": {
+                      "code": "IMPORT_BLOCKED",
+                      "message": "가져오지 않았습니다. 파일 전체를 막는 오류가 남아 있습니다. 문제 탭에서 막는 오류를 확인하세요",
+                      "detail": {
+                        "need": "skipBlocked",
+                        "excluded": 1
+                      }
+                    }
+                  },
+                  "CONFLICT_DUPLICATE_idempotency": {
+                    "value": {
+                      "code": "CONFLICT_DUPLICATE",
+                      "message": "등록하지 않았습니다. 같은 요청이 이미 있습니다. 다른 값을 입력하세요",
+                      "field": "Idempotency-Key",
+                      "detail": {
+                        "reason": "idempotency_key_reused"
                       }
                     }
                   }
@@ -1664,6 +1957,7 @@
           "SERVER_INTERNAL",
           "SESSION_ORIGIN_MISMATCH",
           "FORBIDDEN_STALE_PERMISSION",
+          "VALIDATION_REQUIRED_INPUT",
           "CONFLICT_STALE_REVISION",
           "CONFLICT_STATE"
         ],
@@ -1706,7 +2000,9 @@
                   "baseVer": null,
                   "baseSeq": null,
                   "basis": {
+                    "namingTemplateId": "default",
                     "namingTemplateVer": 3,
+                    "typeMapRev": 7,
                     "editionVer": null,
                     "rulesVer": null,
                     "dictRev": null
@@ -1732,6 +2028,13 @@
                     "value": {
                       "code": "VALIDATION_MALFORMED",
                       "message": "요청을 처리하지 않았습니다. 요청 내용이 올바르지 않습니다. 새로고침한 뒤 다시 시도하세요"
+                    }
+                  },
+                  "VALIDATION_REQUIRED_INPUT": {
+                    "value": {
+                      "code": "VALIDATION_REQUIRED_INPUT",
+                      "message": "If-Match를 입력하세요",
+                      "field": "If-Match"
                     }
                   }
                 }
@@ -1894,6 +2197,8 @@
           "SERVER_INTERNAL",
           "SESSION_ORIGIN_MISMATCH",
           "FORBIDDEN_STALE_PERMISSION",
+          "VALIDATION_REQUIRED_INPUT",
+          "CONFLICT_DUPLICATE",
           "VALIDATION_FORMAT",
           "CONFLICT_STALE_REVISION",
           "CONFLICT_STATE",
@@ -1979,6 +2284,13 @@
                     "value": {
                       "code": "VALIDATION_MALFORMED",
                       "message": "요청을 처리하지 않았습니다. 요청 내용이 올바르지 않습니다. 새로고침한 뒤 다시 시도하세요"
+                    }
+                  },
+                  "VALIDATION_REQUIRED_INPUT": {
+                    "value": {
+                      "code": "VALIDATION_REQUIRED_INPUT",
+                      "message": "If-Match를 입력하세요",
+                      "field": "If-Match"
                     }
                   },
                   "VALIDATION_FORMAT": {
@@ -2089,6 +2401,16 @@
                   "$ref": "#/components/schemas/ApiError"
                 },
                 "examples": {
+                  "CONFLICT_DUPLICATE": {
+                    "value": {
+                      "code": "CONFLICT_DUPLICATE",
+                      "message": "등록하지 않았습니다. 같은 요청이 이미 있습니다. 다른 값을 입력하세요",
+                      "field": "Idempotency-Key",
+                      "detail": {
+                        "reason": "idempotency_key_reused"
+                      }
+                    }
+                  },
                   "CONFLICT_STALE_REVISION": {
                     "value": {
                       "code": "CONFLICT_STALE_REVISION",
@@ -2458,14 +2780,28 @@
       "ImportBasis": {
         "type": "object",
         "required": [
+          "namingTemplateId",
           "namingTemplateVer",
+          "typeMapRev",
           "editionVer",
           "rulesVer",
           "dictRev"
         ],
         "additionalProperties": false,
         "properties": {
+          "namingTemplateId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "namingTemplateVer": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "typeMapRev": {
             "type": [
               "integer",
               "null"
@@ -2490,7 +2826,7 @@
             ]
           }
         },
-        "description": "domain ImportBasis — 판정 근거(§13.7). editionVer · rulesVer · dictRev는 P3 사전 세대 전까지 null"
+        "description": "domain ImportBasis — 판정 근거(§13.7). namingTemplateId · namingTemplateVer = catalog.systems의 명명 템플릿(naming_templates (id, ver)), typeMapRev = types.type_maps.rev(시스템 매핑이 없으면 null). editionVer · rulesVer · dictRev는 P3 사전 세대 전까지 null. 적용 직전 재판정에서 domain basisChanges로 비교한다"
       },
       "ImportChoices": {
         "type": "object",
@@ -2964,7 +3300,6 @@
           "defaultValue",
           "desc",
           "fkCand",
-          "xDiff",
           "at"
         ],
         "additionalProperties": false,
@@ -3034,16 +3369,27 @@
               }
             ]
           },
-          "xDiff": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
           "at": {
             "$ref": "#/components/schemas/SourceAt"
           }
         }
+      },
+      "DraftAlt": {
+        "type": "object",
+        "required": [
+          "value",
+          "at"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "value": {
+            "type": "string"
+          },
+          "at": {
+            "$ref": "#/components/schemas/SourceAt"
+          }
+        },
+        "description": "쓰지 않은 값과 출처 행(26 §3-1 · A-5)"
       },
       "DraftTable": {
         "type": "object",
@@ -3051,6 +3397,8 @@
           "phys",
           "logical",
           "desc",
+          "logicalAlts",
+          "descAlts",
           "columns",
           "at"
         ],
@@ -3060,13 +3408,28 @@
             "type": "string"
           },
           "logical": {
-            "type": "string"
+            "type": "string",
+            "description": "채택한 첫 행 값"
           },
           "desc": {
             "type": [
               "string",
               "null"
             ]
+          },
+          "logicalAlts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DraftAlt"
+            },
+            "description": "다른 행의 다른 논리명(목업 xDiff.n)"
+          },
+          "descAlts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DraftAlt"
+            },
+            "description": "다른 행의 다른 설명(목업 xDiff.d)"
           },
           "columns": {
             "type": "array",
@@ -3100,13 +3463,77 @@
         },
         "description": "domain ModelDefDraft — 파일 중립 모양"
       },
+      "PlanMatch": {
+        "type": "object",
+        "required": [
+          "areaId",
+          "entityId",
+          "source",
+          "ver"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "areaId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "entityId": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "working",
+              "confirmed"
+            ]
+          },
+          "ver": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "description": "일치 대상(열람 범위 안만)"
+      },
+      "PlanRevive": {
+        "type": "object",
+        "required": [
+          "source",
+          "entityId",
+          "ver"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "source": {
+            "type": "string",
+            "enum": [
+              "deleted",
+              "confirmed"
+            ]
+          },
+          "entityId": {
+            "type": "string"
+          },
+          "ver": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "description": "되살리기 출처 — 지운 항목 · 기준 확정본"
+      },
       "PlanTable": {
         "type": "object",
         "required": [
           "phys",
           "action",
-          "entityId",
-          "issues"
+          "matches",
+          "hiddenMatches",
+          "revive",
+          "issues",
+          "fileDiff"
         ],
         "additionalProperties": false,
         "properties": {
@@ -3122,10 +3549,25 @@
               "exclude"
             ]
           },
-          "entityId": {
-            "type": [
-              "string",
-              "null"
+          "matches": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PlanMatch"
+            }
+          },
+          "hiddenMatches": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "열람 범위 밖 일치 대상 수"
+          },
+          "revive": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PlanRevive"
+              },
+              {
+                "type": "null"
+              }
             ]
           },
           "issues": {
@@ -3134,12 +3576,19 @@
               "type": "integer",
               "minimum": 1
             }
+          },
+          "fileDiff": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         }
       },
-      "ModelDefPlan": {
+      "ModelDefPlanView": {
         "type": "object",
         "required": [
+          "target",
           "tables",
           "parentLinks",
           "refCandidates",
@@ -3147,6 +3596,9 @@
         ],
         "additionalProperties": false,
         "properties": {
+          "target": {
+            "$ref": "#/components/schemas/ImportTarget"
+          },
           "tables": {
             "type": "array",
             "items": {
@@ -3159,6 +3611,7 @@
               "type": "object",
               "required": [
                 "child",
+                "parentAreaId",
                 "parentEntityId",
                 "columns"
               ],
@@ -3166,6 +3619,10 @@
               "properties": {
                 "child": {
                   "type": "string"
+                },
+                "parentAreaId": {
+                  "type": "string",
+                  "format": "uuid"
                 },
                 "parentEntityId": {
                   "type": "string"
@@ -3213,6 +3670,7 @@
               "revived",
               "columns",
               "relations",
+              "blocking",
               "errors",
               "warns"
             ],
@@ -3246,6 +3704,10 @@
                 "type": "integer",
                 "minimum": 0
               },
+              "blocking": {
+                "type": "integer",
+                "minimum": 0
+              },
               "errors": {
                 "type": "integer",
                 "minimum": 0
@@ -3257,7 +3719,7 @@
             }
           }
         },
-        "description": "domain ModelDefPlan"
+        "description": "domain ModelDefPlanView — 저장 계획(ModelDefPlan)을 viewPlan으로 거른 응답 모양. 저장 모양은 matches가 범위 밖 포함 전체이고 hiddenMatches가 없다"
       },
       "ModelImportPlan": {
         "type": "object",
@@ -3267,7 +3729,8 @@
           "planSeq",
           "plannedAt",
           "draft",
-          "plan"
+          "plan",
+          "commitGate"
         ],
         "additionalProperties": false,
         "properties": {
@@ -3291,7 +3754,17 @@
             "$ref": "#/components/schemas/ModelDefDraft"
           },
           "plan": {
-            "$ref": "#/components/schemas/ModelDefPlan"
+            "$ref": "#/components/schemas/ModelDefPlanView"
+          },
+          "commitGate": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "blocked",
+              "empty",
+              "needChoice"
+            ],
+            "description": "domain importCommitGate"
           }
         }
       },
@@ -3387,6 +3860,37 @@
             }
           }
         }
+      },
+      "PlanChangedDetail": {
+        "type": "object",
+        "required": [
+          "basis",
+          "changes"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "basis": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "namingTemplateId",
+                "namingTemplateVer",
+                "typeMapRev",
+                "editionVer",
+                "rulesVer",
+                "dictRev"
+              ]
+            }
+          },
+          "changes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PlanChange"
+            }
+          }
+        },
+        "description": "IMPORT_PLAN_CHANGED detail"
       },
       "PlanChange": {
         "type": "object",

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { ERROR_CODES, IMPORT_ISSUE_LEVELS, IMPORT_TARGETS, INTAKE_STATUSES, MODEL_DEF_LIMITS, httpStatusOf } from '@neodb/domain';
+import { ERROR_CODES, IMPORT_BASIS_KEYS, IMPORT_ISSUE_LEVELS, IMPORT_TARGETS, INTAKE_STATUSES, MODEL_DEF_LIMITS, httpStatusOf, importCommitGate, type ImportTarget } from '@neodb/domain';
 import { main as checkMain } from '../src/cli/check.js';
 import { PACKAGE_ROOT } from '../src/cli/shared.js';
 
@@ -136,7 +136,7 @@ describe('model-imports 계약 조각 — operation · x-perm · x-errors', () =
     const b = deref(S.ModelImport!);
     for (const k of ['fileName', 'fileSha256', 'fileBytes', 'baseVer', 'baseSeq', 'basis', 'rev', 'status', 'progress', 'target']) expect(b.required, k).toContain(k);
     expect(b.properties!.fileSha256!.pattern).toBe('^[0-9a-f]{64}$');
-    expect(Object.keys(deref(S.ImportBasis!).properties!)).toEqual(['namingTemplateVer', 'editionVer', 'rulesVer', 'dictRev']);
+    expect(Object.keys(deref(S.ImportBasis!).properties!)).toEqual([...IMPORT_BASIS_KEYS]);
   });
 
   it('[ARCH-13.7] 적용 — 200 { areaId, ver, changeBatchId, created }, 계획 바뀜 409의 detail에 바뀐 목록', () => {
@@ -170,6 +170,80 @@ describe('model-imports 계약 조각 — operation · x-perm · x-errors', () =
       const m = ok.content?.['application/json'];
       expect(m?.example ?? m?.examples, o.operationId).toBeDefined();
     }
+  });
+
+
+  // 수정 1(Sol 리뷰 TP2301-01 ~ 06)
+  const exOf = (id: string, st: string) => {
+    const m = op(id).responses[st]!.content!['application/json']!;
+    return Object.fromEntries(Object.entries(m.examples ?? {}).map(([k, e]) => [k, e.value])) as Record<string, unknown>;
+  };
+  type PlanEx = {
+    commitGate: string;
+    plan: { target: ImportTarget; tables: Array<{ action: string; hiddenMatches: number }>; summary: { ok: number; excluded: number; blocking: number; errors: number } };
+    draft: { tables: Array<{ logicalAlts: unknown[] }> };
+  };
+  type ErrEx = { code: string; field?: string; detail?: { need?: string; basis?: string[]; reason?: string; changes?: unknown[] } };
+  const plans = () => exOf('modelImportsGetPlan', '200') as Record<string, PlanEx>;
+  const errs = (id: string, st: string) => Object.values(exOf(id, st)) as ErrEx[];
+
+  it('[ARCH-13.7][TP2301-01] 기존 영역 — 막힌 테이블 1 + 정상 1이면 자동으로 빼고 적용 가능(commitGate ok), 새 영역은 선택 필요', () => {
+    const ex = plans();
+    const e = ex.existingArea!, n = ex.newArea!;
+    expect(e.plan.target).toBe('existing_area');
+    expect(e.plan.tables.filter((t) => t.action === 'exclude')).toHaveLength(1);
+    expect(e.plan.tables.some((t) => t.action === 'add')).toBe(true);
+    for (const x of [e, n]) expect(importCommitGate(x.plan.target, x.plan.summary, { skipBlocked: false })).toBe(x.commitGate);
+    expect(e.commitGate).toBe('ok');
+    expect(n.commitGate).toBe('needChoice');
+    expect(op('modelImportsCommit').description).toMatch(/기존 영역은 막힌 테이블을 자동으로 빼고/);
+    expect(op('modelImportsCommit').description).toContain('**새 영역**에 막힌 테이블이 있는데 skipBlocked가 아니면 409 IMPORT_BLOCKED');
+    expect(errs('modelImportsCommit', '409').some((v) => v.code === 'IMPORT_BLOCKED' && v.detail?.need === 'skipBlocked')).toBe(true);
+  });
+
+  it('[ARCH-13.7][TP2301-02] 초안 테이블에 논리명 · 설명 대안 두 목록(값 · 출처 행), 컬럼 xDiff 없음', () => {
+    const t = deref(S.DraftTable!);
+    expect(t.required).toEqual(expect.arrayContaining(['logicalAlts', 'descAlts']));
+    expect(deref(t.properties!.logicalAlts!.items!).required).toEqual(['value', 'at']);
+    expect(deref(S.DraftColumn!).properties!.xDiff).toBeUndefined();
+    const emp = plans().newArea!.draft.tables[0]!;
+    expect(emp.logicalAlts[0]).toEqual({ value: '사원 기본', at: { sheet: '테이블 설계', row: 4 } });
+  });
+
+  it('[ARCH-13.7][TP2301-03] 근거에 명명 템플릿 id · 버전 · 타입 매핑 rev — 계획 바뀜 detail.basis로 돌려준다', () => {
+    expect(deref(S.ImportBasis!).required).toEqual(expect.arrayContaining(['namingTemplateId', 'namingTemplateVer', 'typeMapRev']));
+    expect(deref(S.PlanChangedDetail!).properties!.basis!.items!.enum).toEqual([...IMPORT_BASIS_KEYS]);
+    const changed = errs('modelImportsCommit', '409').find((v) => v.code === 'IMPORT_PLAN_CHANGED')!;
+    expect(violations(changed.detail, S.PlanChangedDetail!)).toEqual([]);
+    expect(changed.detail?.basis).toEqual(['typeMapRev']);
+    expect(op('modelImportsCommit').description).toMatch(/명명 템플릿 id · 버전 · 타입 매핑 rev/);
+  });
+
+  it('[ARCH-13.7][TP2301-04] 계획 — 저장 모양(일치 대상 전체 · 되살리기 출처)과 응답 모양(범위로 거름 · hiddenMatches)을 구분', () => {
+    const pt = deref(S.PlanTable!);
+    expect(pt.required).toEqual(expect.arrayContaining(['matches', 'hiddenMatches', 'revive', 'fileDiff']));
+    expect(deref(S.PlanRevive!).properties!.source!.enum).toEqual(['deleted', 'confirmed']);
+    expect(deref(S.PlanMatch!).properties!.source!.enum).toEqual(['working', 'confirmed']);
+    expect(op('modelImportsGetPlan').description).toMatch(/저장 모양과 응답 모양이 다르다/);
+    expect(op('modelImportsGetPlan').description).toMatch(/planSignature/);
+    const skip = plans().existingArea!.plan.tables.find((t) => t.action === 'skip')!;
+    expect(skip.hiddenMatches).toBe(1);
+  });
+
+  it('[ARCH-13.7][TP2301-05] 올리기 멱등 — 지문 = 파일 SHA-256 + 정규화한 대상, 같은 키 다른 파일은 409 CONFLICT_DUPLICATE', () => {
+    expect(op('modelImportsUpload').description).toContain('서버가 계산한 파일 SHA-256 + 정규화한 target · areaId · areaName');
+    expect(op('modelImportsUpload').description).toMatch(/modelImportFingerprintBody/);
+    const dup = errs('modelImportsUpload', '409').filter((v) => v.code === 'CONFLICT_DUPLICATE');
+    expect(dup.map((v) => v.field).sort()).toEqual(['Idempotency-Key', 'areaName']);
+    expect(dup.find((v) => v.field === 'Idempotency-Key')?.detail).toEqual({ reason: 'idempotency_key_reused' });
+  });
+
+  it('[ARCH-13.7][TP2301-06] If-Match 없음 400 VALIDATION_REQUIRED_INPUT(적용 · 버리기 · 취소) · 취소 키 재사용 409 CONFLICT_DUPLICATE', () => {
+    for (const id of ['modelImportsCommit', 'modelImportsDiscard', 'modelImportsUndo']) {
+      expect(op(id)['x-errors'], id).toContain('VALIDATION_REQUIRED_INPUT');
+      expect(errs(id, '400').some((v) => v.code === 'VALIDATION_REQUIRED_INPUT' && v.field === 'If-Match'), id).toBe(true);
+    }
+    expect(op('modelImportsUndo')['x-errors']).toContain('CONFLICT_DUPLICATE');
   });
 
   it('[ARCH-13.7] 조각이 계약 검사(api:check 규칙 C1 ~ C13)를 통과한다', async () => {

@@ -34,6 +34,8 @@ export interface ImportIssueDef {
   whole: boolean;
   /** 화면 문구(목업 그대로) — `{이름}` 자리표시는 batch_issues.params로 채운다 */
   msg: string;
+  /** 문구에 없는 params 칸(화면 · 결과 파일이 쓰는 값) */
+  extra?: readonly string[];
   /** 근거 — 목업 줄 · 문서 절 */
   basis: string;
 }
@@ -67,8 +69,8 @@ export const IMPORT_ISSUE_CODES = {
   // 경고 — 가져온 뒤 모델 검증에서 다시 본다
   SHEET_INDEX_SKIPPED: { lv: 'warn', whole: false, msg: '인덱스 시트는 가져오지 않습니다 — 모델 화면에서 편집하세요', basis: `${MX} 238줄` },
   LEGACY_TEMPLATE: { lv: 'warn', whole: false, msg: '예전 양식으로 읽었습니다 — 테이블 물리명이 빈 행은 바로 위 테이블에 붙습니다. 표준용어 · 원천 열은 가져오지 않습니다', basis: `${MX} 243줄` },
-  TABLE_LOGICAL_DIFFERS: { lv: 'warn', whole: false, msg: '‘{table}’의 논리명이 {row}행(‘{first}’)과 다릅니다 — {row}행 값으로 가져옵니다', basis: `${MX} check()` },
-  TABLE_DESC_DIFFERS: { lv: 'warn', whole: false, msg: '‘{table}’의 설명이 {row}행과 다릅니다 — {row}행 값으로 가져옵니다', basis: `${MX} check()` },
+  TABLE_LOGICAL_DIFFERS: { lv: 'warn', whole: false, msg: '‘{table}’의 논리명이 {firstRow}행(‘{first}’)과 다릅니다 — {firstRow}행 값으로 가져옵니다', extra: ['value'], basis: `${MX} 316줄 — firstRow = 채택한 첫 행, 비교 행은 batch_issues.row, value = 그 행의 값(빈칸이면 first도 ‘빈칸’)` },
+  TABLE_DESC_DIFFERS: { lv: 'warn', whole: false, msg: '‘{table}’의 설명이 {firstRow}행과 다릅니다 — {firstRow}행 값으로 가져옵니다', extra: ['value'], basis: `${MX} 317줄 — firstRow = 채택한 첫 행, 비교 행은 batch_issues.row, value = 그 행의 값` },
   LENGTH_NOT_NUMBER: { lv: 'warn', whole: false, msg: '길이 · 소수점 자리수가 숫자가 아닙니다 — 원본 그대로 가져옵니다', basis: `${MX} check()` },
   LENGTH_MISSING: { lv: 'warn', whole: false, msg: '{type}에 길이가 없습니다', basis: `${MX} check()` },
   TYPE_NOT_MAPPED: { lv: 'warn', whole: false, msg: '{type} 이 시스템({dbms})의 데이터타입 매핑에 없는 타입입니다 — 그대로 가져옵니다', basis: `${MX} check()` },
@@ -78,6 +80,12 @@ export const IMPORT_ISSUE_CODES = {
   ENTITY_NAME_OTHER_AREA: { lv: 'warn', whole: false, msg: '엔터티명 {name}이 같은 시스템 다른 업무 영역({where})에 있습니다 — 가져온 뒤 이름을 구분하세요', basis: '26 §3-1 표 아래 문단(처음 업로드 논리명은 경고)' },
 } as const satisfies Record<string, ImportIssueDef>;
 export type ImportIssueCode = keyof typeof IMPORT_ISSUE_CODES;
+
+/** 문제 코드의 params 칸 = 문구 자리표시 + extra(302가 채워 batch_issues.params에) */
+export function importIssueParams(code: ImportIssueCode): string[] {
+  const d: ImportIssueDef = IMPORT_ISSUE_CODES[code];
+  return [...new Set([...[...d.msg.matchAll(/\{(\w+)\}/g)].map((m) => m[1]!), ...(d.extra ?? [])])];
+}
 
 export function importIssueLevelOf(code: ImportIssueCode): ImportIssueLevel {
   return IMPORT_ISSUE_CODES[code].lv;
@@ -163,19 +171,30 @@ export function uploadFileKey(sha256: string, at: Date): string {
 }
 
 /**
- * 판정 근거(§13.7 ‘입력 근거 고정’) — 묶음에 함께 남겨 적용 직전 다시 판정할 때 무엇이 바뀌었는지 가린다.
- * namingTemplateVer = 시스템 명명 템플릿 버전(catalog.naming_templates). editionVer · rulesVer · dictRev는 P3 사전 세대 전까지 null(자리만).
+ * 판정 근거(§13.7 ‘입력 근거 고정’) — 묶음에 함께 남겨 적용 직전 다시 판정할 때 무엇이 바뀌었는지 가린다(basisChanges).
+ * namingTemplateId · namingTemplateVer = 시스템이 쓰는 명명 템플릿(catalog.systems naming_template_id · naming_template_ver → naming_templates (id, ver)).
+ * typeMapRev = 시스템 타입 매핑 rev(types.type_maps.rev — 행이 없으면 기본 매핑이라 null).
+ * editionVer · rulesVer · dictRev는 P3 사전 세대 전까지 null(자리만).
  */
 export interface ImportBasis {
+  namingTemplateId: string | null;
   namingTemplateVer: number | null;
+  typeMapRev: number | null;
   editionVer: number | null;
   rulesVer: string | null;
   dictRev: number | null;
 }
 
+export const IMPORT_BASIS_KEYS = ['namingTemplateId', 'namingTemplateVer', 'typeMapRev', 'editionVer', 'rulesVer', 'dictRev'] as const satisfies readonly (keyof ImportBasis)[];
+
+/** 두 근거에서 다른 칸(IMPORT_BASIS_KEYS 순서). 하나라도 있으면 다시 판정한 계획을 비교하고, 계획이 다르면 IMPORT_PLAN_CHANGED detail.basis에 이 목록 */
+export function basisChanges(before: ImportBasis, now: ImportBasis): (keyof ImportBasis)[] {
+  return IMPORT_BASIS_KEYS.filter((k) => (before[k] ?? null) !== (now[k] ?? null));
+}
+
 /** 사용자 선택(26 §8-2 · §8-3) — PUT choices로 바꾸면 다시 계획한다 */
 export interface ImportChoices {
-  /** 막힌 테이블만 빼고 가져오기(처음 업로드도 가능 — 전체 막음은 남는다) */
+  /** 막힌 테이블만 빼고 가져오기 — **새 영역만** 고른다(26 §8-3 W-8). 기존 영역은 막힌 테이블을 자동으로 뺀다(R2-06) — 값은 무시 */
   skipBlocked: boolean;
   /** 참조로 가져오기(다른 영역 엔터티를 참조 엔터티로) — 표 물리명 목록 */
   asReference: string[];
@@ -194,6 +213,12 @@ export interface SourceAt {
   row: number;
 }
 
+/** 쓰지 않은 값 하나와 그 출처 행(26 §3-1 · A-5 — 첫 행 값을 채택하고 나머지는 모델 검증에서 행마다 고른다) */
+export interface DraftAlt {
+  value: string;
+  at: SourceAt;
+}
+
 /** 초안 컬럼 — 타입 · 길이 · 소수점은 따로(26 §1 저장 — `NUMBER(5,2)`는 나눠 넣음) */
 export interface ModelDefDraftColumn {
   phys: string;
@@ -208,15 +233,19 @@ export interface ModelDefDraftColumn {
   desc: string | null;
   /** 참조 열(관계 후보 — 관계를 못 만들면 모델 검증에서 다시 보인다) */
   fkCand: { table: string; column: string | null } | null;
-  /** 같은 이름이 작업본에 살아 있을 때 파일과 다른 점(26 §8-2 ‘파일과 다른 점 n’) */
-  xDiff: string[];
   at: SourceAt;
 }
 
+/**
+ * 초안 테이블. logical · desc = 채택한 첫 행 값(at). 다른 행의 다른 값은 버리지 않고 대안 목록으로 둔다 —
+ * 목업 566 · 576줄 xDiff { n: 논리명 대안, d: 설명 대안 }(같은 값은 한 번). 적용 때 엔터티 xDiff로 옮긴다.
+ */
 export interface ModelDefDraftTable {
   phys: string;
   logical: string;
   desc: string | null;
+  logicalAlts: DraftAlt[];
+  descAlts: DraftAlt[];
   columns: ModelDefDraftColumn[];
   at: SourceAt;
 }
@@ -232,21 +261,137 @@ export interface ModelDefDraft {
 
 export type ModelDefPlanAction = 'add' | 'skip' | 'revive' | 'exclude';
 
+/** 일치 대상 — 작업본(working) 또는 유효 확정본(confirmed)의 엔터티. ver = 확정본이면 그 버전 */
+export interface PlanMatch {
+  areaId: string;
+  entityId: string;
+  source: 'working' | 'confirmed';
+  ver: number | null;
+}
+
+/** 되살리기 출처 — 지운 항목(deleted, 작업본) · 기준 확정본에만 있음(confirmed) */
+export interface PlanRevive {
+  source: 'deleted' | 'confirmed';
+  entityId: string;
+  ver: number | null;
+}
+
+/**
+ * 저장 계획의 테이블(서버 비교용 — 열람 범위로 거르지 않은 전체). 목업 planSig()(434 · 435줄)와 같은 비교 범위:
+ * 추가 집합 · 빼는 테이블과 그 일치 대상 전체(건너뜀 복수 일치) · 되살리기 집합과 출처 · 새로 잇는 관계.
+ */
 export interface ModelDefPlanTable {
   phys: string;
   action: ModelDefPlanAction;
-  /** 되살리기 · 건너뜀 대상 엔터티 id(작업본 · 지운 항목 · 기준 확정본) */
-  entityId: string | null;
+  /** 건너뜀 · 일치 판정 대상 전체(같은 시스템 모든 영역 — 범위 밖 포함) */
+  matches: PlanMatch[];
+  /** action = revive일 때(사용자가 new를 고르면 null · action add) */
+  revive: PlanRevive | null;
   /** 제외 · 건너뜀 이유 문제 번호(batch_issues.n) */
   issues: number[];
+  /** 살아 있는 같은 테이블과 파일의 다른 점(26 §8-2 ‘파일과 다른 점 n’ — 컬럼 추가 · 빠짐 · 타입 · 길이 · 필수 · PK · 논리명 · 설명) */
+  fileDiff: string[];
 }
 
-/** 추가 계획(§5.4 — 추가 · 건너뜀 · 되살리기 · 제외 · 부모 연결 · 참조 엔터티 후보). 적용 직전 다시 계산해 같지 않으면 IMPORT_PLAN_CHANGED */
+export interface ModelDefPlanSummary {
+  ok: number;
+  excluded: number;
+  dup: number;
+  skipped: number;
+  revived: number;
+  columns: number;
+  relations: number;
+  /** 전체를 막는 오류 수(whole) */
+  blocking: number;
+  /** 테이블만 막는 오류 수 */
+  errors: number;
+  warns: number;
+}
+
+/** 저장 계획(intake.model_drafts.plan — 응답에 그대로 내보내지 않는다. 응답은 viewPlan으로 거른 ModelDefPlanView) */
 export interface ModelDefPlan {
+  target: ImportTarget;
   tables: ModelDefPlanTable[];
   /** 기존 부모 엔터티에 이을 관계(자식 표 물리명 → 부모 엔터티 id) */
-  parentLinks: Array<{ child: string; parentEntityId: string; columns: string[] }>;
+  parentLinks: Array<{ child: string; parentAreaId: string; parentEntityId: string; columns: string[] }>;
   /** 참조 엔터티 후보 — 다른 영역의 같은 물리명 엔터티 */
   refCandidates: Array<{ phys: string; areaId: string; entityId: string }>;
-  summary: { ok: number; excluded: number; dup: number; skipped: number; revived: number; columns: number; relations: number; errors: number; warns: number };
+  summary: ModelDefPlanSummary;
+}
+
+/**
+ * 적용 판정(26 §8-3 · R2-06 · 목업 432줄 need · 360줄):
+ * blocked = 전체 막음 남음 · empty = 가져올 테이블 없음 → 둘 다 IMPORT_BLOCKED.
+ * needChoice = **새 영역**에 막힌 테이블이 있는데 [막힌 테이블만 빼고 가져오기]를 고르지 않음 → IMPORT_BLOCKED.
+ * 기존 영역은 막힌 테이블을 자동으로 빼고 정상 테이블을 적용한다(ok).
+ */
+export type ImportCommitGate = 'ok' | 'blocked' | 'empty' | 'needChoice';
+
+export function importCommitGate(target: ImportTarget, s: Pick<ModelDefPlanSummary, 'ok' | 'excluded' | 'blocking' | 'errors'>, choices: Pick<ImportChoices, 'skipBlocked'>): ImportCommitGate {
+  if (s.blocking > 0) return 'blocked';
+  if (target === 'new_area' && (s.excluded > 0 || s.errors > 0) && !choices.skipBlocked) return 'needChoice';
+  if (s.ok <= 0) return 'empty';
+  return 'ok';
+}
+
+const sorted = (xs: string[]) => [...xs].sort();
+
+/**
+ * 계획 서명 — 적용 직전 다시 계산한 계획과 같은지(목업 planSig 434 · 435줄). seq · 문제 번호 · 요약 수는 넣지 않는다(seq가 움직여도 계획이 같으면 적용).
+ */
+export function planSignature(p: ModelDefPlan): string {
+  const add = sorted(p.tables.filter((t) => t.action === 'add' || t.action === 'revive').map((t) => t.phys));
+  const out = sorted(p.tables.filter((t) => t.action === 'skip' || t.action === 'exclude')
+    .map((t) => `${t.phys}:${t.action === 'skip' ? sorted(t.matches.map((m) => `${m.areaId}/${m.entityId}/${m.source}`)).join(',') : 'bad'}`));
+  const link = sorted(p.parentLinks.map((l) => `${l.child}>${l.parentEntityId}`));
+  const rev = sorted(p.tables.filter((t) => t.action === 'revive').map((t) => `${t.phys}:${t.revive ? `${t.revive.source}/${t.revive.entityId}` : 'new'}`));
+  return JSON.stringify({ add, out, link, rev });
+}
+
+/** 응답용 일치 대상 — 열람 범위 밖 영역은 이름 · id를 숨기고 개수만(§13.2 · R2-01) */
+export interface PlanMatchView {
+  areaId: string;
+  entityId: string;
+  source: 'working' | 'confirmed';
+  ver: number | null;
+}
+
+export interface ModelDefPlanTableView extends Omit<ModelDefPlanTable, 'matches'> {
+  matches: PlanMatchView[];
+  /** 열람 범위 밖 일치 대상 수(‘열람 권한 밖의 업무 영역에 있습니다’) */
+  hiddenMatches: number;
+}
+
+export interface ModelDefPlanView extends Omit<ModelDefPlan, 'tables' | 'parentLinks' | 'refCandidates'> {
+  tables: ModelDefPlanTableView[];
+  parentLinks: ModelDefPlan['parentLinks'];
+  refCandidates: ModelDefPlan['refCandidates'];
+}
+
+/** 저장 계획 → 응답 모양. visible = 보는 사람이 열람할 수 있는 영역 id. 범위 밖 일치 · 부모 연결 · 참조 후보는 빼고 일치는 개수만 남긴다 */
+export function viewPlan(p: ModelDefPlan, visible: ReadonlySet<string>): ModelDefPlanView {
+  return {
+    ...p,
+    tables: p.tables.map((t) => {
+      const shown = t.matches.filter((m) => visible.has(m.areaId));
+      return { ...t, matches: shown, hiddenMatches: t.matches.length - shown.length };
+    }),
+    parentLinks: p.parentLinks.filter((l) => visible.has(l.parentAreaId)),
+    refCandidates: p.refCandidates.filter((r) => visible.has(r.areaId)),
+  };
+}
+
+/**
+ * 올리기 멱등 지문 본문(multipart) — 요청 지문 = 서버가 계산한 파일 SHA-256 + 정규화한 target · areaId · areaName.
+ * 302는 이 결과를 db requestFingerprint의 body로 넘긴다(인터셉터의 req.body는 multipart에서 파일을 담지 못한다).
+ * 같은 키 + 다른 파일(또는 다른 대상) → 409 CONFLICT_DUPLICATE(detail.reason idempotency_key_reused — 0006 규칙).
+ * 정규화: target 기본 new_area · new_area면 areaId null + areaName NFC · 앞뒤 공백 제거 · existing_area면 areaName null + areaId 소문자.
+ */
+export function modelImportFingerprintBody(i: { fileSha256: string; target?: string | null; areaId?: string | null; areaName?: string | null }): {
+  fileSha256: string; target: ImportTarget; areaId: string | null; areaName: string | null;
+} {
+  if (!isFileSha256(i.fileSha256)) throw new Error('파일 해시는 소문자 16진수 64자입니다');
+  const target: ImportTarget = i.target == null || i.target === '' ? 'new_area' : (IMPORT_TARGETS as readonly string[]).includes(i.target) ? (i.target as ImportTarget) : (() => { throw new Error(`대상 값이 틀렸습니다: ${i.target}`); })();
+  if (target === 'new_area') return { fileSha256: i.fileSha256, target, areaId: null, areaName: i.areaName == null ? null : i.areaName.normalize('NFC').trim() };
+  return { fileSha256: i.fileSha256, target, areaId: i.areaId == null ? null : i.areaId.trim().toLowerCase(), areaName: null };
 }
