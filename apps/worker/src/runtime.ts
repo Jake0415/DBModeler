@@ -1,0 +1,160 @@
+// worker 런타임 — 설정 → pg-boss 시작(앱 계정, 스키마 변경 없음) → 등록된 작업 연결 → 상태 확인 → 정상 종료.
+import { PgBoss, type JobWithMetadata } from 'pg-boss';
+import type { WorkerConfig } from './config.js';
+import { runtimeBossOptions } from './boss.js';
+import { startHealthServer, type HealthServer, type Readiness } from './health.js';
+import { queueOptions, sendJob, type JobDefinition, type JobRegistry } from './jobs/registry.js';
+import { errText, type Logger, createLogger } from './log.js';
+
+export type WorkerState = 'idle' | 'starting' | 'ready' | 'stopping' | 'stopped';
+
+export class WorkerStartError extends Error {
+  override name = 'WorkerStartError';
+}
+
+export interface WorkerOptions {
+  config: WorkerConfig;
+  registry: JobRegistry;
+  log?: Logger;
+  /** 새 작업 확인 주기 초(pg-boss pollingIntervalSeconds, 0.5 이상). 기본 2 */
+  pollingIntervalSec?: number;
+}
+
+export interface StopResult {
+  /** 종료 대기 시간을 넘겨 끝나지 못한 작업 수 — pg-boss가 재시도 규칙대로 돌려놓는다 */
+  abandoned: number;
+}
+
+export interface Worker {
+  start(): Promise<void>;
+  stop(reason: string): Promise<StopResult>;
+  state(): WorkerState;
+  healthPort(): number;
+  send(name: string, data: object): Promise<string | null>;
+  findJob(name: string, id: string): Promise<JobWithMetadata | undefined>;
+  /** 실패 목록 — 재시도를 다 쓴 작업(state = failed) */
+  failedJobs(name: string): Promise<JobWithMetadata[]>;
+}
+
+const INSTALL_HINT = '소유 계정으로 `npm run worker:install`을 먼저 실행하세요(런타임 계정 neodb_app은 DDL을 하지 않습니다)';
+
+export function createWorker(opts: WorkerOptions): Worker {
+  const { config, registry } = opts;
+  const log = opts.log ?? createLogger();
+  let state: WorkerState = 'idle';
+  let boss: PgBoss | undefined;
+  let health: HealthServer | undefined;
+  let stopping: Promise<StopResult> | undefined;
+  const inflight = new Set<string>();
+
+  const readiness = async (): Promise<Readiness> => {
+    if (state === 'stopping' || state === 'stopped') return { ok: false, reason: '종료 중' };
+    if (state !== 'ready' || !boss) return { ok: false, reason: '시작 중' };
+    await boss.getDb().executeSql('SELECT 1');
+    return { ok: true };
+  };
+
+  const def = (name: string): JobDefinition => {
+    const d = registry.get(name);
+    if (!d) throw new Error(`등록되지 않은 작업 '${name}'`);
+    return d;
+  };
+
+  async function checkQueues(b: PgBoss) {
+    const problems: string[] = [];
+    for (const d of registry.list()) {
+      const q = await b.getQueue(d.name);
+      const want = queueOptions(d);
+      if (!q) problems.push(`큐 '${d.name}'이 없습니다`);
+      else if (q.policy !== want.policy || q.retryLimit !== want.retryLimit || q.retryDelay !== want.retryDelay
+        || q.retryBackoff !== want.retryBackoff || (q.retryDelayMax ?? null) !== (want.retryDelayMax ?? null)
+        || q.expireInSeconds !== want.expireInSeconds) {
+        problems.push(`큐 '${d.name}'의 설정이 정의와 다릅니다`);
+      }
+    }
+    if (problems.length) throw new WorkerStartError(`worker 시작 실패: ${problems.join(' · ')} — ${INSTALL_HINT}`);
+  }
+
+  async function attach(b: PgBoss, d: JobDefinition) {
+    await b.work<object>(d.name, { localConcurrency: config.concurrency, pollingIntervalSeconds: opts.pollingIntervalSec ?? 2 }, async (jobs) => {
+      for (const job of jobs) {
+        inflight.add(job.id);
+        try {
+          await d.handler(job.data, { id: job.id, name: job.name, retryCount: job.retryCount, signal: job.signal });
+        } catch (e) {
+          log.warn('작업 실패', { job: d.name, id: job.id, retryCount: job.retryCount, err: errText(e) });
+          throw e;
+        } finally {
+          inflight.delete(job.id);
+        }
+      }
+    });
+  }
+
+  async function start() {
+    if (state !== 'idle') throw new WorkerStartError(`이미 ${state} 상태입니다`);
+    state = 'starting';
+    try {
+      health = await startHealthServer({ port: config.healthPort, readiness });
+      const b = new PgBoss(runtimeBossOptions(config.databaseUrl));
+      boss = b;
+      b.on('error', (e) => log.error('pg-boss 오류', { err: errText(e) }));
+      b.on('warning', (w) => log.warn('pg-boss 경고', { warning: (w as { message?: string }).message }));
+      try {
+        await b.start();
+      } catch (e) {
+        const msg = errText(e);
+        if (/not installed|requires migrations/i.test(msg)) throw new WorkerStartError(`worker 시작 실패: pg-boss 스키마가 설치되지 않았거나 판이 낮습니다(${msg}) — ${INSTALL_HINT}`);
+        throw new WorkerStartError(`worker 시작 실패: pg-boss 시작 오류(${msg})`);
+      }
+      await checkQueues(b);
+      for (const d of registry.list()) await attach(b, d);
+      state = 'ready';
+      log.info('worker 준비됨', { jobs: registry.list().map((d) => d.name), healthPort: health.port, concurrency: config.concurrency });
+    } catch (e) {
+      await boss?.stop({ graceful: false }).catch(() => {});
+      await health?.close();
+      state = 'stopped';
+      throw e;
+    }
+  }
+
+  async function doStop(reason: string): Promise<StopResult> {
+    state = 'stopping';
+    const timeoutSec = config.shutdownTimeoutSec;
+    log.info('정상 종료 시작 — 새 작업 받기를 멈추고 실행 중 작업을 기다립니다', { reason, inflight: inflight.size, timeoutSec });
+    // graceful: 새 작업 받기 중지 → 실행 중 handler를 timeout까지 기다림 → 남은 작업은 실패 처리(재시도 규칙대로 retry · failed) → 연결 닫기
+    await boss?.stop({ graceful: true, timeout: timeoutSec * 1000, close: true });
+    const abandoned = inflight.size;
+    if (abandoned > 0) {
+      log.warn(`종료 대기 시간(${timeoutSec}초)을 넘겨 실행 중 작업 ${abandoned}건을 남기고 종료합니다 — pg-boss가 재시도 규칙대로 돌려놓았습니다`, { reason });
+    }
+    await health?.close();
+    state = 'stopped';
+    log.info('worker 종료됨', { reason, abandoned });
+    return { abandoned };
+  }
+
+  return {
+    start,
+    stop: (reason) => {
+      if (state === 'stopped') return Promise.resolve({ abandoned: 0 });
+      stopping ??= doStop(reason);
+      return stopping;
+    },
+    state: () => state,
+    healthPort: () => health?.port ?? 0,
+    send: async (name, data) => {
+      if (!boss || state !== 'ready') throw new Error(`worker가 준비되지 않았습니다(${state})`);
+      return sendJob(boss, def(name), data);
+    },
+    findJob: async (name, id) => {
+      if (!boss) throw new Error('worker가 시작되지 않았습니다');
+      return (await boss.findJobs<object>(def(name).name, { id }))[0];
+    },
+    failedJobs: async (name) => {
+      if (!boss) throw new Error('worker가 시작되지 않았습니다');
+      return (await boss.findJobs<object>(def(name).name)).filter((j) => j.state === 'failed');
+    },
+  };
+}
