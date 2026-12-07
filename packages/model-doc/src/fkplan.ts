@@ -9,18 +9,14 @@ import type { RelationInput } from './schema.js';
 /** 미리보기 당시 값 — 적용 직전 문서와 다르면 ‘stale’(재검토). 준 칸만 비교한다. */
 export interface AttrExpect {
   name?: string; phys?: string; type?: string | null; len?: number | null; scale?: number | null; pk?: boolean;
-  dom?: string | null; nn?: boolean; ord?: number;
+  dom?: string | null; nn?: boolean; ord?: number; desc?: string;
 }
 
 /** 지금 문서의 속성 상태 — 미리보기 때 계획의 expect로 담는다(TP2402-04). 없거나 지운 속성이면 undefined. */
 export function attrExpect(doc: Y.Doc, entity: string, attr: string): Required<AttrExpect> | undefined {
   const a = attrsOf(doc, entity)?.get(attr);
   if (!a || !isLive(a)) return undefined;
-  return {
-    name: String(a.get('name') ?? ''), phys: String(a.get('phys') ?? ''),
-    type: (a.get('type') ?? null) as string | null, len: (a.get('len') ?? null) as number | null, scale: (a.get('scale') ?? null) as number | null,
-    pk: a.get('pk') === true, dom: (a.get('dom') ?? null) as string | null, nn: a.get('nn') === true, ord: a.get('ord') as number,
-  };
+  return Object.fromEntries(EXPECT_KEYS.map((k) => [k, cur(a, k)])) as unknown as Required<AttrExpect>;
 }
 
 export interface FkPlanRow {
@@ -50,9 +46,12 @@ export type ApplyResult = { ok: true; relations: string[]; used: string[]; made:
 
 const norm = (v: unknown) => String(v ?? '').trim().toLowerCase();
 const physKey = (v: unknown) => { const n = norm(v); return n === '' || n === '—' ? null : n; };
-const EXPECT_KEYS = ['name', 'phys', 'type', 'len', 'scale', 'pk', 'dom', 'nn', 'ord'] as const;
-/** 적용이 읽거나 바꾸는 칸 — 계획의 expect에 반드시 담는다(TP2402-04). 부모 키: 이름 · 타입 · 도메인을 복사, 사용할 속성: 타입 · 도메인 · 필수를 덮어씀. */
-const PARENT_NEED = ['name', 'phys', 'type', 'len', 'scale', 'pk', 'dom'] as const;
+const EXPECT_KEYS = ['name', 'phys', 'type', 'len', 'scale', 'pk', 'dom', 'nn', 'ord', 'desc'] as const;
+/**
+ * 적용이 읽거나 바꾸는 칸 — 계획의 expect에 반드시 담는다(TP2402-04 · R01). 부모 키: 새 FK에 타입 · 길이 · 소수 · 도메인 · 정의(desc)를 복사
+ * (목업 fkApply 898 — 정의가 키와 함께 간다), 사용할 속성: 타입 · 도메인 · 필수를 덮어씀.
+ */
+const PARENT_NEED = ['name', 'phys', 'type', 'len', 'scale', 'pk', 'dom', 'desc'] as const;
 const USE_NEED = ['name', 'phys', 'type', 'len', 'scale', 'pk', 'dom', 'nn'] as const;
 type ExpectKey = (typeof EXPECT_KEYS)[number];
 
@@ -62,7 +61,16 @@ function liveAttrs(doc: Y.Doc, entity: string): Map<string, YMap> {
   return out;
 }
 
-const cur = (a: YMap, k: ExpectKey) => (k === 'pk' || k === 'nn' ? a.get(k) === true : a.get(k) ?? null);
+/**
+ * 속성 칸의 정규화된 값 — 미리보기(attrExpect)와 적용 직전 비교(differs)가 **같은 함수**를 쓴다(TP2402-R02).
+ * 문자열 칸(name · phys · desc)은 생략 = '' (validate: phys · desc 선택, makeAttr 기본값 ''), 참 거짓은 생략 = false, 나머지는 생략 = null.
+ */
+function cur(a: YMap, k: ExpectKey): string | number | boolean | null {
+  const v = a.get(k);
+  if (k === 'pk' || k === 'nn') return v === true;
+  if (k === 'name' || k === 'phys' || k === 'desc') return String(v ?? '');
+  return (v ?? null) as string | number | null;
+}
 function differs(a: YMap, expect: AttrExpect | undefined): string[] {
   if (!expect) return [];
   return EXPECT_KEYS.filter((k) => expect[k] !== undefined && cur(a, k) !== expect[k]);

@@ -4,7 +4,7 @@ import * as Y from 'yjs';
 import { addAttr, addEntity, addRelation, applyFkPlan, checkFkPlan, toSnapshot, transactAtomic, type FkPlan } from '../src/index.js';
 import { countUpdates, sample } from './fixtures.js';
 
-const custKey = { attr: 'a-cust-no', expect: { name: '고객번호', phys: 'CUST_NO', type: 'V', len: 20, scale: null, pk: true, dom: 'd-no' } };
+const custKey = { attr: 'a-cust-no', expect: { name: '고객번호', phys: 'CUST_NO', type: 'V', len: 20, scale: null, pk: true, dom: 'd-no', desc: '고객 식별 번호' } };
 const newRel = { id: 'r-new', from: 'e-cust', to: 'e-ord', kind: 'nonid' as const, name: '주문함' };
 
 const attrOf = (doc: Y.Doc, e: string, a: string) => toSnapshot(doc).entities.find((x) => x.id === e)?.attrs.find((x) => x.id === a);
