@@ -1,0 +1,437 @@
+// @vitest-environment jsdom
+// T-P2-603 /model 화면 부품(꽂는 자리 fixture) — 머리 [확정 신청] 9계정 · 보류 · 검증 패널 틀 · PN-38 신청(201 · 409 · 422 · 403 · 네트워크 재시도) · 회수 · ?snap= 열람 판정 · ⋯ 메뉴.
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import type { ModelCheckItem } from '@neodb/domain';
+import { formatMessage } from '@neodb/domain';
+import { meOf } from './fixtures';
+import { renderConfirm } from './modelConfirmHarness';
+import { AREA, AREA2, err, fakeVersions, meta, modelDoc, sentOf, snapshot, ver, type FakeVersions } from './modelVersionsServer';
+import type { ModelConfirmHost } from '../src/pages/model-confirm/types';
+import type { ModelCheckPort } from '../src/pages/model-confirm/modelCheckPort';
+
+afterEach(() => cleanup());
+
+const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySelector<T>(s);
+const btn = () => $<HTMLButtonElement>('#confirm-btn');
+const toastText = () => [...document.querySelectorAll('#toasts [role]')].map((t) => t.textContent ?? '').join(' | ');
+const loc = () => screen.getByTestId('location').textContent ?? '';
+const waitVersions = (f: FakeVersions) => waitFor(() => expect(sentOf(f, 'GET', `/api/v1/areas/${AREA}/versions`).length).toBeGreaterThan(0));
+const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+const open = async (who: string, f: FakeVersions, o: { host?: Partial<ModelConfirmHost>; path?: string; check?: ModelCheckPort } = {}) => {
+  const v = renderConfirm(meOf(who, '2026-12-08'), f.responder, o);
+  await waitVersions(f);
+  await settle();
+  return v;
+};
+const ITEMS: ModelCheckItem[] = [
+  { grp: 'std', code: 'attrStd', lvl: 'block', e: 'e1', en: '사원', ai: 'a12', a: '사원명', msg: '표준이 아닌 속성입니다' },
+  { grp: 'name', code: 'defEmpty', lvl: 'block', e: 'e2', en: '부서', ai: null, a: null, msg: '엔터티 정의가 없습니다' },
+  { grp: 'struct', code: 'relNone', lvl: 'warn', e: 'e2', en: '부서', ai: null, a: null, msg: '관계 없는 엔터티입니다' },
+];
+
+describe('머리 [확정 신청] — 9계정(F-014 · R-17)', () => {
+  it('[BH-model-054][BH-model-055][F-014] tmod · tmulti(담당 ERP) = 보임 · 주 버튼', async () => {
+    for (const who of ['tmod', 'tmulti']) {
+      const f = fakeVersions(meOf(who));
+      await open(who, f);
+      await waitFor(() => expect(btn()?.textContent).toBe('확정 신청'));
+      expect(btn()!.className).toContain('primary');
+      expect(btn()!.getAttribute('aria-disabled')).toBeNull();
+      cleanup();
+    }
+  });
+  it('[BH-model-056][F-014] tmodin(담당 밖 RQMS) = 흐리게 + aria-disabled + 툴팁, 누르면 같은 문구 토스트', async () => {
+    const f = fakeVersions(meOf('tmodin'));
+    await open('tmodin', f, { host: { systemCode: 'RQMS', systemName: '품질관리' } });
+    await waitFor(() => expect(btn()?.getAttribute('aria-disabled')).toBe('true'));
+    expect(btn()!.getAttribute('data-tip')).toBe('담당 시스템이 아니라 확정 신청할 수 없습니다');
+    expect(btn()!.getAttribute('aria-label')).toBe('확정 신청 (불가: 담당 시스템이 아니라 확정 신청할 수 없습니다)');
+    fireEvent.click(btn()!);
+    await waitFor(() => expect(toastText()).toContain('담당 시스템이 아니라 확정 신청할 수 없습니다'));
+    expect($('#pn-confirm')).toBeNull();
+  });
+  it('[BH-model-057][F-014][R-17] 역할 없음(tbiz · tda · town · taud · tview · tadm) = 숨김', async () => {
+    for (const who of ['tbiz', 'tda', 'town', 'taud', 'tview', 'tadm']) {
+      const f = fakeVersions(meOf(who));
+      await open(who, f);
+      expect(btn(), who).toBeNull();
+      cleanup();
+    }
+  });
+  it('[BH-model-509][BH-model-494][BH-model-498] 보류 · 엔터티 없음 · 띠 주 버튼 — 흐리게 + 이유 토스트 / 보조 버튼', async () => {
+    let f = fakeVersions(meOf('tmod'));
+    await open('tmod', f, { host: { save: { serverSeq: 128, unsaved: null, localCopies: 0, syncPending: 0, offline: true } } });
+    await waitFor(() => expect(btn()?.getAttribute('aria-disabled')).toBe('true'));
+    expect(btn()!.getAttribute('aria-label')).toBe('확정 신청 (지금은 보류: 연결이 끊겨 있습니다 — 다시 연결해 서버 저장이 확인된 뒤 신청하세요)');
+    fireEvent.click(btn()!);
+    await waitFor(() => expect(toastText()).toContain('연결이 끊겨 있습니다'));
+    cleanup();
+    f = fakeVersions(meOf('tmod'));
+    await open('tmod', f, { host: { entityCount: 0 } });
+    await waitFor(() => expect(btn()?.getAttribute('data-tip')).toBe('엔터티가 없어 확정 신청할 수 없습니다 — 먼저 모델을 등록하세요'));
+    cleanup();
+    f = fakeVersions(meOf('tmod'));
+    await open('tmod', f, { host: { flowbandPrimary: true } });
+    await waitFor(() => expect(btn()?.textContent).toBe('확정 신청'));
+    expect(btn()!.className).not.toContain('primary');
+  });
+  it('[BH-model-054] 고정 중 — ‘확정 신청 처리 중’ 흐리게', async () => {
+    const f = fakeVersions(meOf('tmod'), { versions: [ver({ ver: 4, freeze: { state: 'frozen', seq: 130, at: '2026-12-08T01:00:00.000Z', by: 'tmulti', expiresAt: '2026-12-08T01:10:00.000Z' } })] });
+    await open('tmod', f);
+    await waitFor(() => expect(btn()?.getAttribute('data-tip')).toBe('확정 신청 처리 중 — 잠시 뒤 결재함에서 확인하세요'));
+  });
+});
+
+describe('모델 검증 패널 틀(조정자 결정 ④ · F-009)', () => {
+  it('[BH-model-054][BH-model-342][BH-model-330][F-009] 차단 n 배지 → 누르면 패널, 머리 ‘차단 n · 경고 n’ = 배지 수, 묶음 넷, 첫 항목 초점', async () => {
+    const f = fakeVersions(meOf('tmod'));
+    await open('tmod', f, { check: () => ITEMS });
+    await waitFor(() => expect(btn()?.querySelector('.cb-n')?.textContent).toBe('2'));
+    fireEvent.click(btn()!);
+    await waitFor(() => expect($('#pn-check')).not.toBeNull());
+    expect($('#ck-n')!.textContent).toBe('차단 2');
+    expect($('#ck-w')!.textContent).toBe('경고 1');
+    expect([...document.querySelectorAll('#pn-check details.mc-g')].map((d) => d.getAttribute('data-g'))).toEqual(['std', 'name', 'struct', 'sync']);
+    expect($('#pn-check details[data-g="sync"]')!.textContent).toContain('문제 없음');
+    expect(document.activeElement?.textContent).toBe('사원.사원명');
+    expect($('#pn-check')!.textContent).not.toContain('막음');
+  });
+  it('[BH-model-448] 등급 거르기 칩 — 칩마다 건수, 고른 등급만, 묶음 머리 수는 그대로', async () => {
+    const f = fakeVersions(meOf('tmod'));
+    await open('tmod', f, { check: () => ITEMS });
+    fireEvent.click(screen.getByText('모델 검증 열기'));
+    await waitFor(() => expect($('#pn-check')).not.toBeNull());
+    const chips = () => [...document.querySelectorAll('#pn-check [data-mcf]')].map((c) => [c.textContent, c.getAttribute('aria-pressed')]);
+    expect(chips()).toEqual([['전체 3', 'true'], ['차단 2', 'false'], ['경고 1', 'false']]);
+    fireEvent.click($('#pn-check [data-mcf="warn"]')!);
+    expect([...document.querySelectorAll('#pn-check [data-ckgo]')].map((b) => b.textContent)).toEqual(['부서']);
+    expect($('#pn-check details[data-g="std"] summary')!.textContent).toContain('차단 1');
+  });
+  it('[BH-model-343] 항목 이름 → host.onFocus(엔터티, 속성), 패널은 열린 채 · [고치기] 링크 자리', async () => {
+    const onFocus = vi.fn();
+    const f = fakeVersions(meOf('tmod'));
+    await open('tmod', f, { check: () => ITEMS, host: { onFocus } });
+    fireEvent.click(screen.getByText('모델 검증 열기'));
+    await waitFor(() => expect($('#pn-check')).not.toBeNull());
+    fireEvent.click(screen.getByText('사원.사원명'));
+    expect(onFocus).toHaveBeenCalledWith('e1', 'a12');
+    fireEvent.click(screen.getByText('부서', { selector: '[data-ckgo]:not([data-ckai])' }));
+    expect(onFocus).toHaveBeenLastCalledWith('e2', undefined);
+    expect($('#pn-check')).not.toBeNull();
+    expect($('#pn-check details[data-g="std"] a')!.getAttribute('href')).toBe(`/standardize?area=${AREA}&f=todo&e=e1&a=a12`);
+  });
+  it('[BH-model-346][BH-model-332] 차단이 남으면 [확정 신청 계속 (차단 n건)] 흐리게 + 이유(aria-describedby) · [다시 검사] 토스트', async () => {
+    const f = fakeVersions(meOf('tmod'));
+    await open('tmod', f, { check: () => ITEMS });
+    fireEvent.click(screen.getByText('모델 검증 열기'));
+    await waitFor(() => expect($('#ck-go')).not.toBeNull());
+    expect($('#ck-go')!.textContent).toBe('확정 신청 계속 (차단 2건)');
+    expect($('#ck-go')!.getAttribute('aria-disabled')).toBe('true');
+    expect($('#ck-go')!.getAttribute('aria-describedby')).toBe('ck-go-why');
+    expect($('#ck-go-why')!.textContent).toBe('차단 2건이 남아 있습니다 — 모두 풀면 신청할 수 있습니다');
+    fireEvent.click($('#ck-go')!);
+    expect($('#pn-confirm')).toBeNull();
+    fireEvent.click(screen.getByText('다시 검사'));
+    await waitFor(() => expect(toastText()).toContain('모델 검증을 다시 실행했습니다 — 차단 2 · 경고 1'));
+  });
+  it('[BH-model-347][BH-model-349] 차단 0 — 성공 띠, [확정 신청 계속] → PN-38 · 닫기는 초점을 머리 버튼으로', async () => {
+    const f = fakeVersions(meOf('tmod'));
+    await open('tmod', f, { check: () => [ITEMS[2]!] });
+    fireEvent.click(screen.getByText('모델 검증 열기'));
+    await waitFor(() => expect($('#pn-check')).not.toBeNull());
+    expect($('#pn-check')!.textContent).toContain('차단이 없습니다 — 확정 신청을 이어서 할 수 있습니다.');
+    expect($('#ck-go')!.getAttribute('aria-disabled')).toBeNull();
+    fireEvent.click($('#ck-go')!);
+    await waitFor(() => expect($('#pn-confirm')).not.toBeNull());
+    expect($('#pn-check')).toBeNull();
+    fireEvent.click(screen.getByText('모델 검증 열기'));
+    fireEvent.click($('#pn-check button[aria-label="닫기"]')!);
+    expect($('#pn-check')).toBeNull();
+    expect(document.activeElement).toBe(btn());
+  });
+  it('[BH-model-330][D-036] 검증 규칙 없음(포트 null) — ‘검증 규칙 준비 중’, [확정 신청 계속] 켬, 머리 버튼은 배지 없이 PN-38로', async () => {
+    const f = fakeVersions(meOf('tmod'));
+    await open('tmod', f);
+    await waitFor(() => expect(btn()?.textContent).toBe('확정 신청'));
+    fireEvent.click(screen.getByText('모델 검증 열기'));
+    await waitFor(() => expect($('#pn-check')).not.toBeNull());
+    expect($('#pn-check')!.textContent).toContain('검증 규칙 준비 중 — 확정 신청 때 서버가 다시 검사합니다');
+    expect($('#ck-n')!.textContent).toBe('차단 —');
+    expect($('#ck-go')!.textContent).toBe('확정 신청 계속');
+    fireEvent.click(btn()!);
+    await waitFor(() => expect($('#pn-confirm')).not.toBeNull());
+  });
+  it('[BH-model-453] 확정 신청 권한 없음 → [확정 신청 계속] 숨김, 검토 중이면 흐리게 + 이유', async () => {
+    let f = fakeVersions(meOf('tda'));
+    await open('tda', f, { check: () => [] });
+    fireEvent.click(screen.getByText('모델 검증 열기'));
+    await waitFor(() => expect($('#pn-check')).not.toBeNull());
+    expect($('#ck-go')).toBeNull();
+    cleanup();
+    f = fakeVersions(meOf('tmod'), { versions: [ver({ ver: 4, state: 'review', docId: null, snapshot: null }), ver({ ver: 3, state: 'confirmed', snapshot: meta({ ver: 3 }), docId: 'AP-2026-0012' })] });
+    await open('tmod', f, { check: () => [] });
+    fireEvent.click(screen.getByText('모델 검증 열기'));
+    await waitFor(() => expect($('#ck-go-why')?.textContent).toBe('검토 중이라 다시 신청할 수 없습니다'));
+  });
+});
+
+describe('PN-38 확정 신청', () => {
+  const openConfirm = async (f: FakeVersions, o: { host?: Partial<ModelConfirmHost> } = {}) => {
+    await open('tmod', f, o);
+    await waitFor(() => expect(btn()?.textContent).toBe('확정 신청'));
+    fireEvent.click(btn()!);
+    await waitFor(() => expect($('#pn-confirm')).not.toBeNull());
+  };
+  const submit = async (why = '인사 테이블 추가에 따른 확정') => {
+    fireEvent.change($('#cf-why')!, { target: { value: why } });
+    await act(async () => {
+      fireEvent.click($('#cf-go')!);
+    });
+    await settle();
+  };
+  it('[BH-model-350][BH-model-352][BH-model-353][PN-38] 부제 · 수치(계약 없음 ‘—’) · 결재선(시스템 설정 최종 승인) · 참조 없음 · 안내', async () => {
+    const f = fakeVersions(meOf('tmod'));
+    await openConfirm(f);
+    expect($('#cf-sub')!.textContent).toBe('통합ERP › 인사관리 · v4');
+    expect($('#cf-rate')!.textContent).toBe('—');
+    expect($('#cf-exc')!.textContent).toBe('—');
+    expect($('#cf-base')!.textContent).toBe('v3 확정본 대비');
+    await waitFor(() => expect($('#cf-final')).not.toBeNull());
+    expect($('#pn-confirm')!.textContent).toContain('DA 승인');
+    expect($('#cf-ccl')!.textContent).toBe('없음');
+    expect($('#pn-confirm')!.textContent).toContain('신청하면 이 업무 영역은 검토 중이 되어 접속 중인 모든 사람에게 조회 전용으로 바뀝니다');
+    cleanup();
+    const g = fakeVersions(meOf('tmod'), { system: { code: 'ERP', name: '통합ERP', finalModel: false } });
+    await openConfirm(g, { host: { stats: { rate: 96, ex: [{ item: '사원.사원명', phys: 'EMP_NM', why: '기관 고유 용어' }], diff: '엔터티 +1 · 변경 2' } } });
+    await waitFor(() => expect(sentOf(g, 'GET', '/api/v1/systems/ERP').length).toBe(1));
+    await settle();
+    expect($('#cf-final')).toBeNull();
+    expect([$('#cf-rate')!.textContent, $('#cf-exc')!.textContent, $('#cf-diff')!.textContent]).toEqual(['96%', '1', '엔터티 +1 · 변경 2']);
+    expect($('#cf-ex')!.textContent).toContain('기관 고유 용어');
+  });
+  it('[BH-model-356] 신청 사유가 비면 [확정 신청] 비활성', async () => {
+    const f = fakeVersions(meOf('tmod'));
+    await openConfirm(f);
+    expect($<HTMLButtonElement>('#cf-go')!.disabled).toBe(true);
+    fireEvent.change($('#cf-why')!, { target: { value: '   ' } });
+    expect($<HTMLButtonElement>('#cf-go')!.disabled).toBe(true);
+    fireEvent.change($('#cf-why')!, { target: { value: '사유' } });
+    expect($<HTMLButtonElement>('#cf-go')!.disabled).toBe(false);
+  });
+  it('[BH-model-357][BH-model-535][PN-38] 201 — 본문(expectedRev · expectedSeq · 제목 · 사유) · 키 · 알림 · 다시 읽어 검토 중([회수])', async () => {
+    const f = fakeVersions(meOf('tmod'));
+    await openConfirm(f);
+    await submit();
+    const s = sentOf(f, 'POST', `/api/v1/areas/${AREA}/versions/4/submit`);
+    expect(s).toHaveLength(1);
+    expect(s[0]!.body).toEqual({ expectedRev: 3, expectedSeq: 128, title: '통합ERP › 인사관리 v4 확정', why: '인사 테이블 추가에 따른 확정' });
+    expect(s[0]!.headers.get('idempotency-key')).toMatch(/.{8,}/);
+    await waitFor(() => expect(toastText()).toContain('확정 신청 AP-2026-0031 — 1단계 담당에게 알렸습니다. 결재가 끝날 때까지 이 업무 영역은 조회 전용입니다'));
+    expect($('#pn-confirm')).toBeNull();
+    await waitFor(() => expect(btn()?.textContent).toBe('회수'));
+    expect($('#ban-lock')!.textContent).toContain('검토 중 · AP-2026-0031');
+    expect($('#ver')!.textContent).toBe('v4 · 검토 중');
+  });
+  it('[BH-model-359] 422 — 토스트 + [모델 검증 열기] → 서버 항목으로 패널 · 머리 배지도 서버 수', async () => {
+    const f = fakeVersions(meOf('tmod'));
+    await openConfirm(f);
+    f.queue.submit = [err(422, 'VALIDATION_MODEL_CHECK', '확정 신청하지 않았습니다. 모델 검증에 막는 항목 1건이 있습니다. 막는 항목을 고친 뒤 다시 신청하세요', { block: 1, warn: 1, items: [ITEMS[0], ITEMS[2]] })];
+    await submit();
+    await waitFor(() => expect(toastText()).toContain('제출 직전 재검사: 차단 1건 — 확정 신청할 수 없습니다. 모델 검증에서 확인하세요'));
+    fireEvent.click(screen.getByText('모델 검증 열기', { selector: '#pn-confirm button' }));
+    await waitFor(() => expect($('#pn-check')).not.toBeNull());
+    expect($('#ck-n')!.textContent).toBe('차단 1');
+    expect(btn()!.querySelector('.cb-n')?.textContent).toBe('1');
+  });
+  it('[BH-model-360] 409 STALE — 토스트 + [새로고침]', async () => {
+    const onReload = vi.fn();
+    const f = fakeVersions(meOf('tmod'));
+    await openConfirm(f, { host: { onReload } });
+    f.queue.submit = [err(409, 'CONFLICT_STALE_REVISION', 'x', { frozenSeq: 131, expectedSeq: 128 })];
+    await submit();
+    await waitFor(() => expect(toastText()).toContain('다른 탭에서 이 버전이 더 최근에 저장됐습니다'));
+    fireEvent.click(screen.getByText('새로고침'));
+    expect(onReload).toHaveBeenCalled();
+  });
+  it('[BH-model-358][BH-model-362] 409 DUPLICATE · FROZEN · 403 · 403 권한 바뀜 문구', async () => {
+    const f = fakeVersions(meOf('tmod'));
+    await openConfirm(f);
+    f.queue.submit = [
+      err(409, 'CONFLICT_DUPLICATE', 'x', { docId: 'AP-2026-0020' }),
+      err(409, 'CONFLICT_FROZEN', '확정 신청하지 않았습니다. 이 버전의 다른 확정 신청이 처리 중입니다. 잠시 뒤 결재함에서 확인하세요'),
+      err(403, 'FORBIDDEN', '모델러만 모델 확정 신청할 수 있습니다'),
+      err(403, 'FORBIDDEN_STALE_PERMISSION', '권한이 바뀌었습니다 — 새로고침한 뒤 다시 하세요'),
+    ];
+    await submit();
+    await waitFor(() => expect(toastText()).toContain('이미 진행 중인 확정 신청 AP-2026-0020이 있습니다'));
+    await submit('사유 2');
+    await waitFor(() => expect(toastText()).toContain('이 버전의 다른 확정 신청이 처리 중입니다'));
+    await submit('사유 3');
+    await waitFor(() => expect(toastText()).toContain('확정 신청 권한이 없습니다 — 담당 시스템의 모델러만 신청합니다'));
+    await submit('사유 4');
+    await waitFor(() => expect(toastText()).toContain(formatMessage('error.permission.changed')));
+  });
+  it('[F-318][PN-38] 네트워크 실패 → 같은 본문이면 같은 Idempotency-Key로 다시 → 201', async () => {
+    const f = fakeVersions(meOf('tmod'));
+    await openConfirm(f);
+    f.queue.submit = ['network'];
+    await submit();
+    await waitFor(() => expect(toastText()).toContain('확정 신청하지 않았습니다.'));
+    await submit();
+    const s = sentOf(f, 'POST', `/api/v1/areas/${AREA}/versions/4/submit`);
+    expect(s).toHaveLength(2);
+    expect(s[1]!.headers.get('idempotency-key')).toBe(s[0]!.headers.get('idempotency-key'));
+    await waitFor(() => expect(toastText()).toContain('확정 신청 AP-2026-0031'));
+  });
+  it('[BH-model-359][PN-38] 제출 직전 검사 — 화면 검증에 차단이 있으면 보내지 않음', async () => {
+    const f = fakeVersions(meOf('tmod'));
+    await open('tmod', f, { check: () => ITEMS });
+    fireEvent.click(screen.getByText('모델 검증 열기'));
+    await waitFor(() => expect($('#pn-check')).not.toBeNull());
+    // 차단이 있어도 PN-38을 직접 연 경우(예: 다른 탭에서 차단이 생김)
+    await act(async () => {
+      fireEvent.click($('#ck-go')!);
+    });
+    expect($('#pn-confirm')).toBeNull();
+    expect(sentOf(f, 'POST', `/api/v1/areas/${AREA}/versions/4/submit`)).toHaveLength(0);
+  });
+  it('[BH-model-364] [취소] · [×] — 패널 닫기', async () => {
+    const f = fakeVersions(meOf('tmod'));
+    await openConfirm(f);
+    fireEvent.click(screen.getByText('취소'));
+    expect($('#pn-confirm')).toBeNull();
+  });
+});
+
+describe('회수(MO — #mo-wd)', () => {
+  const REVIEW = () =>
+    fakeVersions(meOf('tmod'), {
+      versions: [ver({ ver: 4, state: 'review', docId: 'AP-2026-0031', snapshot: meta({ ver: 4, id: 'aaaaaaaa-1f0e-4d9c-8b7a-000000000004' }) }), ver({ ver: 3, state: 'confirmed', snapshot: meta({ ver: 3 }), docId: 'AP-2026-0012' })],
+      snapshots: [{ snap: snapshot({ meta: meta({ ver: 4, id: 'aaaaaaaa-1f0e-4d9c-8b7a-000000000004' }), kind: 'review', docId: 'AP-2026-0031' }), visible: true }],
+      docs: [{ doc: modelDoc({ id: 'AP-2026-0031', req: 'tmod', rev: 2, actions: { approve: false, reject: false, rejectItems: false, withdraw: true } }), visible: true }],
+    });
+  it('[BH-model-058][BH-model-365][BH-model-366][BH-model-367] [회수] → 창 문구 · 사유 빔 비활성 → If-Match rev → 알림 · 다시 편집', async () => {
+    const f = REVIEW();
+    await open('tmod', f);
+    await waitFor(() => expect(btn()?.textContent).toBe('회수'));
+    fireEvent.click(btn()!);
+    expect($('#mo-wd h3')!.textContent).toBe('확정 신청 회수 · AP-2026-0031');
+    expect($('#wd-desc')!.textContent).toBe('AP-2026-0031 결재가 취소되고, 이 업무 영역의 잠금이 풀려 모든 접속자가 다시 편집할 수 있습니다.');
+    expect($('#mo-wd label')!.textContent).toBe('회수 사유 *');
+    expect($<HTMLButtonElement>('#wd-go')!.disabled).toBe(true);
+    fireEvent.change($('#wd-why')!, { target: { value: '수정할 곳이 있음' } });
+    await act(async () => {
+      fireEvent.click($('#wd-go')!);
+    });
+    await settle();
+    const s = sentOf(f, 'POST', '/api/v1/approvals/AP-2026-0031/withdraw');
+    expect(s[0]!.headers.get('if-match')).toBe('2');
+    expect(s[0]!.body).toEqual({ why: '수정할 곳이 있음' });
+    await waitFor(() => expect(toastText()).toContain('AP-2026-0031 확정 신청을 회수했습니다 — 다시 편집할 수 있습니다'));
+    expect($('#mo-wd')).toBeNull();
+    await waitFor(() => expect(btn()?.textContent).toBe('확정 신청'));
+  });
+  it('[BH-model-368] 409 · 권한 바뀜 — 문구', async () => {
+    const f = REVIEW();
+    await open('tmod', f);
+    await waitFor(() => expect(btn()?.textContent).toBe('회수'));
+    f.queue.withdraw = [err(409, 'CONFLICT_STATE', 'x'), err(403, 'FORBIDDEN_STALE_PERMISSION', 'x')];
+    for (const text of ['회수할 수 있는 신청이 아닙니다 — 상태가 바뀌었을 수 있습니다', formatMessage('error.permission.changed')]) {
+      fireEvent.click(btn()!);
+      fireEvent.change($('#wd-why')!, { target: { value: '사유' } });
+      await act(async () => {
+        fireEvent.click($('#wd-go')!);
+      });
+      await waitFor(() => expect(toastText()).toContain(text));
+    }
+  });
+  it('[BH-model-059] 검토 중 — 신청자가 아니면 숨김(결재선이라 사본은 봄)', async () => {
+    const f = REVIEW();
+    f.docs[0]!.doc.req = 'tmulti';
+    await open('tmod', f);
+    await waitFor(() => expect($('#ban-lock')?.textContent).toContain('검토 중 · AP-2026-0031'));
+    expect(btn()).toBeNull();
+  });
+});
+
+describe('확정본 · 제출 사본 보기(?snap=)', () => {
+  it('[BH-model-006] 빈 값 · 없는 문서 · 모델 문서 아님 — ‘열 수 없음’ + 위험 띠 + [결재함], [확정 신청] 숨김', async () => {
+    for (const [path, value] of [[`/model?area=${AREA}&snap=`, '(빈 값)'], [`/model?area=${AREA}&snap=REQ-0000`, 'REQ-0000']] as const) {
+      const f = fakeVersions(meOf('tmod'));
+      await open('tmod', f, { path });
+      await waitFor(() => expect($('#ver')!.textContent).toBe('열 수 없음'));
+      expect($('#ban-lock')!.className).toContain('danger');
+      expect($('#ban-lock')!.textContent).toBe(`${value} — 이 업무 영역의 모델 확정 문서가 아니거나 없는 문서입니다. 작업본을 대신 보여 주지 않습니다.결재함`);
+      expect($('#ban-lock a')!.getAttribute('href')).toBe('/approvals');
+      expect(btn()).toBeNull();
+      cleanup();
+    }
+    const f = fakeVersions(meOf('tmod'), {}, (url) => (url.includes('/approvals/REQ-2026-0016') ? { status: 200, body: modelDoc({ id: 'REQ-2026-0016', type: 'dict' }) } : { status: 404, body: { code: 'NOT_FOUND', message: 'x' } }));
+    await open('tmod', f, { path: `/model?area=${AREA}&snap=REQ-2026-0016` });
+    await waitFor(() => expect($('#ver')!.textContent).toBe('열 수 없음'));
+  });
+  it('[BH-model-005] 다른 영역 문서 — 그 영역 주소로 바뀜', async () => {
+    const f = fakeVersions(meOf('tmod'), { docs: [{ doc: modelDoc({ id: 'AP-2026-0040', area: AREA2 }), visible: true }] });
+    await open('tmod', f, { path: `/model?area=${AREA}&snap=AP-2026-0040` });
+    await waitFor(() => expect(loc()).toBe(`/model?area=${AREA2}&snap=AP-2026-0040`));
+  });
+  it('[BH-model-007] 문서는 보이지만 사본을 못 봄 — ‘열람 제한’ + 결재 중 · 회수 문구, [결재 보기] · [확정 신청] 숨김', async () => {
+    for (const [step, text] of [['da', '는 결재 중입니다 — 결재 중인 제출본은 신청자와 결재 담당자만 볼 수 있습니다.'], ['withdrawn', '는 볼 수 없는 제출본입니다 — 신청자 · 결재선 · 열람 권한이 있는 사람만 볼 수 있습니다.']] as const) {
+      const f = fakeVersions(meOf('tmod'), {
+        docs: [{ doc: modelDoc({ id: 'AP-2026-0031', step }), visible: true }],
+        snapshots: [{ snap: snapshot({ meta: meta({ ver: 4, id: 'bbbbbbbb-1f0e-4d9c-8b7a-000000000004' }), docId: 'AP-2026-0031' }), visible: false }],
+        extras: true,
+      });
+      await open('tmod', f, { path: `/model?area=${AREA}&snap=AP-2026-0031` });
+      await waitFor(() => expect($('#ver')!.textContent).toBe('열람 제한'));
+      expect($('#ban-lock')!.textContent).toBe(`AP-2026-0031${text}`);
+      expect($('#ban-lock a')).toBeNull();
+      expect(btn()).toBeNull();
+      cleanup();
+    }
+  });
+  it('[BH-model-004][BH-model-063] 이전 확정본 사본 — 배지 · 띠(작업 버전 다름) · [v4 작업 버전 열기] · 본문은 사본', async () => {
+    const f = fakeVersions(meOf('tmod'), { docs: [{ doc: modelDoc({ id: 'AP-2026-0012', step: 'done' }), visible: true }] });
+    await open('tmod', f, { path: `/model?area=${AREA}&snap=AP-2026-0012` });
+    await waitFor(() => expect($('#ver')!.textContent).toBe('v3 확정본'));
+    expect($('#ban-lock')!.textContent).toBe('AP-2026-0012 · v3 확정본 — 신청 시점에 저장된 사본 그대로 조회 전용으로 보여 줍니다. 지금 작업 버전은 v4입니다.결재 보기');
+    expect($('#ban-lock a')!.getAttribute('href')).toBe('/approvals?doc=AP-2026-0012');
+    expect(btn()!.textContent).toBe('v4 작업 버전 열기');
+    expect(btn()!.getAttribute('href')).toBe(`/model?area=${AREA}`);
+    const q = sentOf(f, 'GET', `/api/v1/areas/${AREA}/versions/3/snapshot`);
+    expect(new URL(q[0]!.url, 'http://x').searchParams.get('snapshotId')).toBe(meta({ ver: 3 }).id);
+  });
+  it('[BH-model-008][BH-model-499] 검토 중 영역을 신청자 · 결재선이 아닌 사람이 열기 — 마지막 확정본 / 없으면 열람 제한', async () => {
+    let f = fakeVersions(meOf('tmulti'), { versions: [ver({ ver: 4, state: 'review', docId: null, snapshot: null }), ver({ ver: 3, state: 'confirmed', snapshot: meta({ ver: 3 }), docId: 'AP-2026-0012' })] });
+    await open('tmulti', f);
+    await waitFor(() => expect($('#ver')!.textContent).toBe('v3 확정본'));
+    expect($('#ban-lock')!.textContent).toBe('v4는 결재 중이라 신청자와 결재 담당자만 볼 수 있습니다. 마지막 확정본 v3을 조회 전용으로 보여 줍니다.');
+    expect(sentOf(f, 'GET', `/api/v1/areas/${AREA}/versions/3/snapshot`)).toHaveLength(1);
+    expect(btn()).toBeNull();
+    cleanup();
+    f = fakeVersions(meOf('tmulti'), { versions: [ver({ ver: 1, state: 'review', docId: null, snapshot: null })], latestConfirmed: null, snapshots: [] });
+    await open('tmulti', f);
+    await waitFor(() => expect($('#ver')!.textContent).toBe('열람 제한'));
+  });
+  it('[BH-model-124][BH-model-060][BH-model-045][F-449] 확정본 — 띠 · [v4 작업 시작] 흐리게 ‘준비 중’ · ⋯ ‘v3 확정본 보기’', async () => {
+    const f = fakeVersions(meOf('tmod'), { versions: [ver({ ver: 3, state: 'confirmed', snapshot: meta({ ver: 3 }), docId: 'AP-2026-0012' })] });
+    await open('tmod', f);
+    await waitFor(() => expect($('#ver')!.textContent).toBe('확정 v3'));
+    expect($('#ban-lock')!.textContent).toBe('v3 확정본 · AP-2026-0012 — 확정된 모델은 고칠 수 없습니다. 이어서 작업하려면 다음 작업 버전을 여세요.결재 이력');
+    expect(btn()!.textContent).toBe('v4 작업 시작');
+    expect(btn()!.getAttribute('aria-disabled')).toBe('true');
+    fireEvent.click(btn()!);
+    await waitFor(() => expect(toastText()).toContain('다음 작업 버전 시작은 준비 중입니다'));
+    cleanup();
+    const g = fakeVersions(meOf('tmod'));
+    await open('tmod', g);
+    await waitFor(() => expect($('#moremenu a')).not.toBeNull());
+    expect($('#moremenu a')!.textContent).toBe('v3 확정본 보기');
+    expect($('#moremenu a')!.getAttribute('href')).toBe(`/model?area=${AREA}&snap=AP-2026-0012`);
+    cleanup();
+    const h = fakeVersions(meOf('tmod'), { versions: [ver({ ver: 4 }), ver({ ver: 3, state: 'confirmed', snapshot: meta({ ver: 3 }), docId: null })] });
+    await open('tmod', h);
+    expect($('#moremenu a')).toBeNull();
+  });
+});

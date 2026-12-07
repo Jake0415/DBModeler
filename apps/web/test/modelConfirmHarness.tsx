@@ -1,0 +1,92 @@
+// /model 화면 대신 603 부품만 꽂아 그리는 도우미 — 꽂는 자리 계약(types.ts)을 고정 값(fixture host)으로 채운다(406이 꽂기 전, D-042 ③).
+// 오른쪽 패널 자리는 이 도우미가 갖고(ctl.panel), 주소의 ?snap= · ?area=를 host에 넣는다(다른 영역 주소로 바뀌는 것을 볼 수 있게).
+import { useState } from 'react';
+import { render } from '@testing-library/react';
+import { QueryClient } from '@tanstack/react-query';
+import { MemoryRouter, useLocation } from 'react-router';
+import { createApiClient, type Me } from '@neodb/api-client';
+import { AppProviders } from '../src/App';
+import { MeContext } from '../src/context';
+import { ToastProvider, Toasts } from '../src/shell/Toast';
+import { CheckPanel } from '../src/pages/model-confirm/CheckPanel';
+import { ConfirmButton, ConfirmMoreItems } from '../src/pages/model-confirm/ConfirmButton';
+import { ConfirmPanel } from '../src/pages/model-confirm/ConfirmPanel';
+import { SnapBadge, SnapBanner } from '../src/pages/model-confirm/SnapBanner';
+import { useConfirmCtl } from '../src/pages/model-confirm/useConfirmCtl';
+import type { ModelCheckPort } from '../src/pages/model-confirm/modelCheckPort';
+import type { ConfirmPanelName, ModelConfirmHost } from '../src/pages/model-confirm/types';
+import type { Responder } from './render';
+import { AREA } from './modelVersionsServer';
+
+export const hostOf = (o: Partial<ModelConfirmHost> = {}): ModelConfirmHost => ({
+  areaId: AREA,
+  systemCode: 'ERP',
+  systemName: '통합ERP',
+  areaName: '인사관리',
+  ver: 4,
+  entityCount: 3,
+  save: { serverSeq: 128, unsaved: null, localCopies: 0, syncPending: 0, offline: false },
+  snap: null,
+  onFocus: () => {},
+  onOpenPanel: () => {},
+  flowbandPrimary: false,
+  ...o,
+});
+
+function Host(p: { host: ModelConfirmHost; check?: ModelCheckPort }) {
+  const loc = useLocation();
+  const sp = new URLSearchParams(loc.search);
+  const [, setPanel] = useState<ConfirmPanelName>(null);
+  const host: ModelConfirmHost = {
+    ...p.host,
+    areaId: sp.get('area') ?? p.host.areaId,
+    snap: sp.has('snap') ? (sp.get('snap') ?? '') : p.host.snap,
+    onOpenPanel: (n) => {
+      setPanel(n);
+      p.host.onOpenPanel(n);
+    },
+  };
+  const ctl = useConfirmCtl(host, p.check ? { check: p.check } : {});
+  return (
+    <>
+      <output data-testid="location">{loc.pathname + loc.search}</output>
+      <span className="badge mono" id="ver">
+        <SnapBadge ctl={ctl} fallback="v4 작업 중" />
+      </span>
+      <div className="head">
+        <ConfirmButton ctl={ctl} />
+        <button type="button" id="open-check" onClick={() => ctl.open('check')}>
+          모델 검증 열기
+        </button>
+      </div>
+      <div role="menu" id="moremenu">
+        <ConfirmMoreItems ctl={ctl} />
+      </div>
+      <SnapBanner ctl={ctl} />
+      {ctl.panel === 'check' && <CheckPanel ctl={ctl} />}
+      {ctl.panel === 'confirm' && <ConfirmPanel ctl={ctl} />}
+    </>
+  );
+}
+
+export function renderConfirm(me: Me, responder: Responder, o: { host?: Partial<ModelConfirmHost>; path?: string; check?: ModelCheckPort; today?: string } = {}) {
+  const api = createApiClient({
+    fetch: async (u, init = {}) => {
+      const r = await responder(String(u), init);
+      return r instanceof Response ? r : new Response(r.body === undefined ? null : JSON.stringify(r.body), { status: r.status, headers: { 'content-type': 'application/json' } });
+    },
+  });
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <AppProviders api={api} queryClient={qc} today={() => o.today ?? '2026-12-08'}>
+      <MeContext.Provider value={me}>
+        <ToastProvider>
+          <MemoryRouter initialEntries={[o.path ?? `/model?area=${AREA}`]}>
+            <Host host={hostOf(o.host)} {...(o.check ? { check: o.check } : {})} />
+            <Toasts />
+          </MemoryRouter>
+        </ToastProvider>
+      </MeContext.Provider>
+    </AppProviders>,
+  );
+}

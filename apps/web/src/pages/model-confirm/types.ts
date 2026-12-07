@@ -1,0 +1,60 @@
+/**
+ * 꽂는 자리 계약(T-P2-603 ↔ T-P2-406 · 406c · 406w — 조정자 결정 D-042 ③).
+ * /model 화면(406 몫 — pages/model/**)이 이 값을 채워 603 부품을 꽂는다:
+ *  - 머리 `#confirm-btn` 자리: <ConfirmButton ctl={ctl} />  (+ ⋯ 메뉴 안: <ConfirmMoreItems ctl={ctl} />)
+ *  - 머리 버전 배지 `#ver` 자리: <SnapBadge ctl={ctl} fallback="v5 작업 중" />
+ *  - 캔버스 위 잠금 띠 `#ban-lock` 자리: <SnapBanner ctl={ctl} />  — 읽을 사본 본문은 ctl.snap.body(406 캔버스가 조회 전용으로 그림)
+ *  - 오른쪽 패널: ctl.panel === 'check' → <CheckPanel ctl={ctl} />, 'confirm' → <ConfirmPanel ctl={ctl} />  (회수 창은 ConfirmButton이 띄운다)
+ *  ctl = useConfirmCtl(host). 603 시험은 고정 값(fixture host)으로 그린다.
+ */
+
+/** 저장 상태 — 제출 직전 검사 · 보류 이유(목업 submitHold 2212줄) */
+export interface ModelSaveState {
+  /** 서버 저장이 확인된 마지막 순번 — 신청 본문 expectedSeq */
+  serverSeq: number;
+  /** 서버에 저장되지 않은 편집의 이유(예: ‘저장 대기’) — 없으면 null */
+  unsaved: string | null;
+  /** 이 버전의 브라우저 보관본 수 */
+  localCopies: number;
+  /** 물리에 반영하지 않은 논리 변경 수 — 모르면 null */
+  syncPending: number | null;
+  /** 연결이 끊겨 있나(406 collab 연결 상태) */
+  offline: boolean;
+}
+
+/** 오른쪽 패널 이름 — null = 603 패널 닫기(406은 엔터티 패널로 돌아가거나 접는다, BH-model-349) */
+export type ConfirmPanelName = 'check' | 'confirm' | null;
+
+/** PN-38 수치 — 계약에 없다(406이 화면에서 계산해 주면 그리고, 없으면 ‘—’) */
+export interface ConfirmStats {
+  /** 준수율(%) */
+  rate?: number;
+  /** 표준 예외 — 항목(엔터티.속성) · 물리명 · 사유 */
+  ex?: Array<{ item: string; phys: string; why: string }>;
+  /** 확정본 대비 비교 글(예: ‘엔터티 +2 · 변경 5’) */
+  diff?: string;
+}
+
+export interface ModelConfirmHost {
+  areaId: string;
+  systemCode: string;
+  systemName: string;
+  areaName: string;
+  /** 지금 화면의 작업 버전 */
+  ver: number;
+  /** 참조 사본을 뺀 엔터티 수 — 0이면 [확정 신청] 흐리게(BH-model-494) */
+  entityCount: number;
+  save: ModelSaveState;
+  /** 주소의 ?snap= — 없으면 null, 빈 값이면 '' */
+  snap: string | null;
+  /** 검증 항목 이름 → 캔버스에서 그 엔터티(속성) 선택(BH-model-343) */
+  onFocus(entityId: string, attrId?: string): void;
+  /** 오른쪽 패널 열기 · 닫기 — 406이 패널 자리를 갖고 ctl.panel로 무엇을 그릴지 정한다 */
+  onOpenPanel(name: ConfirmPanelName): void;
+  /** ‘처음 표준화’ 띠가 이 단계의 주 버튼을 갖고 있나 — 그러면 [확정 신청]은 보조 버튼(BH-model-498) */
+  flowbandPrimary: boolean;
+  /** 예시 화면(?state= · ?big=) — 저장 · 신청하지 않음 */
+  demo?: boolean;
+  /** PN-38 수치(선택) */
+  stats?: ConfirmStats;
+}
