@@ -2136,6 +2136,9 @@
               "GB-RESERVED",
               "GB-RENAME-ORDER",
               "GB-RENAME-TMP",
+              "GB-RENAME-DROPPED",
+              "GB-IDENT",
+              "GB-FK-SETNULL",
               "GB-POLICY",
               "GB-STD-EXC",
               "GB-STD-NONCOMP",
@@ -2292,9 +2295,11 @@
             "type": "string",
             "enum": [
               "confirmed",
-              "review"
+              "review",
+              "work",
+              "ended"
             ],
-            "description": "내려받을 수 있는 기준만(DDL_DOWNLOADABLE_BASIS) — work · ended는 409 CONFLICT_STATE"
+            "description": "기준 사본 종류 전체를 받는다 — 내려받을 수 있는 기준은 confirmed · review(DDL_DOWNLOADABLE_BASIS)뿐이고 work · ended는 업무 상태 검사에서 409 CONFLICT_STATE(TP2701-08)"
           },
           "ver": {
             "type": "integer",
@@ -2435,8 +2440,11 @@
             "type": "string",
             "enum": [
               "confirmed",
-              "review"
-            ]
+              "review",
+              "work",
+              "ended"
+            ],
+            "description": "work · ended는 409 CONFLICT_STATE(내려받기와 같은 규칙)"
           },
           "ver": {
             "type": "integer",

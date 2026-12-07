@@ -6,7 +6,7 @@ import type { Dbms } from '@neodb/domain';
  *
  * | 항목 | Oracle · Tibero | PostgreSQL | MySQL / MariaDB |
  * |---|---|---|---|
- * | 문자열 | '' 두 번 | '' 두 번 | '' 두 번 + \ → \\ |
+ * | 문자열 | '' 두 번 | '' 두 번 · 역슬래시가 있으면 E''(\ → \\ · ' → \') | '' 두 번 + \ → \\ |
  * | 표 · 컬럼 주석 | COMMENT ON TABLE/COLUMN | COMMENT ON TABLE/COLUMN | 컬럼 COMMENT '…' · 표 ) COMMENT='…' |
  * | 표 이름 변경 | ALTER TABLE s.a RENAME TO b | 같음 | RENAME TABLE s.a TO s.b |
  * | 컬럼 이름 변경 | ALTER TABLE … RENAME COLUMN a TO b | 같음 | 같음(MySQL 8.0 · MariaDB 10.5+) |
@@ -58,8 +58,16 @@ const oracle = (dbms: Dbms): DdlDialect => ({
   inlineColumnComment: () => '',
 });
 
+/**
+ * PostgreSQL 문자열 — 역슬래시가 있으면 E'' 문자열(\ → \\ · ' → \')로: standard_conforming_strings가 off인 세션에서도 값이 그대로 남는다(TP2701-02).
+ * 역슬래시가 없으면 일반 ''(설정과 무관하게 같은 뜻).
+ */
+const pgStr = (s: string) => (s.includes('\\') ? `E'${s.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'` : q2(s));
 const postgresql: DdlDialect = {
   ...oracle('PostgreSQL'),
+  str: pgStr,
+  tableComment: (s, t, x) => `COMMENT ON TABLE ${s}.${t} IS ${pgStr(x)};`,
+  columnComment: (s, t, c, x) => `COMMENT ON COLUMN ${s}.${t}.${c} IS ${pgStr(x)};`,
   addColumn: (s, t, d) => `ALTER TABLE ${s}.${t} ADD COLUMN ${d};`,
   modifyType: (s, t, c, ty) => `ALTER TABLE ${s}.${t} ALTER COLUMN ${c} TYPE ${ty};`,
   modifyDefault: (s, t, c, d) => (d === null ? `ALTER TABLE ${s}.${t} ALTER COLUMN ${c} DROP DEFAULT;` : `ALTER TABLE ${s}.${t} ALTER COLUMN ${c} SET DEFAULT ${d};`),
