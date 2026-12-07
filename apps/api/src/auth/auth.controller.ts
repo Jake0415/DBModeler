@@ -97,7 +97,11 @@ export class AuthController implements OnModuleInit {
       // 없는 ID · SSO · 중지 계정도 같은 조건부 UPDATE를 보낸다(조건에 걸려 0행 — TPF138-01). 0행이면 아무것도 쓰지 않고 감사도 없이 응답은 그대로
       await this.db.transaction(async (tx) => {
         const hit = await this.sessions.recordLoginFailure(tx, u ?? { id, pwHash: null, status: 'active', fails: 0, sessRev: -1 }, LOCK_FAILS, LOCK_MIN);
-        if (hit && u) await this.audit.write({ actorId: id, actorName: u.name, act: hit.locked ? '로그인 잠김' : '로그인 실패', kind: 'admin', result: 'denied', ip: req.ip }, tx);
+        if (hit && u) {
+          // 잠김은 목업 login.html 84줄 그대로 — act ‘계정 잠김’ · 대상 ‘이름 (아이디)’ · 사유 ‘비밀번호 N회 실패’(BH-login-011)
+          const lock = hit.locked ? { act: '계정 잠김', target: `${u.name} (${u.id})`, why: `비밀번호 ${LOCK_FAILS}회 실패` } : { act: '로그인 실패' };
+          await this.audit.write({ actorId: id, actorName: u.name, ...lock, kind: 'admin', result: 'denied', ip: req.ip }, tx);
+        }
       });
       throw await invalid();
     }

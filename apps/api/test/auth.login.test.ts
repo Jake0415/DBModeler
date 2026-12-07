@@ -166,3 +166,45 @@ describe('[TPF138-01] 로그인 실패 응답 — 최소 응답 시간 바닥', 
     expect(ok.ms).toBeLessThan(FLOOR);
   });
 });
+
+// T-P1-27 수정 1 — TP127-01: 5회째 실패로 잠기면 감사는 act ‘계정 잠김’ · 대상 ‘이름 (아이디)’ · 사유 ‘비밀번호 5회 실패’(목업 login.html 84줄, BH-login-011)
+describe('[BH-login-011] 로그인 잠김 — 감사 기록 문구', () => {
+  const verify = vi.mocked(argon.verify);
+  let rows: unknown[];
+  const recordLoginFailure = vi.fn();
+  const tx = { tx: true };
+  const db = {
+    select: () => ({ from: () => ({ where: async () => rows }) }),
+    transaction: async (fn: (t: unknown) => Promise<unknown>) => fn(tx),
+  };
+  const audit = { write: vi.fn(async () => undefined) };
+  const ctl = new AuthController(db as never, { recordLoginFailure } as never, audit as never);
+  const req = { ip: '10.0.0.9', cookies: {}, headers: {} } as never;
+  const res = { setCookie: vi.fn() } as never;
+  const kim = { id: 'kim', name: '김민수', auth: 'local', pwHash: '$argon2id$v=19$m=19456,t=2,p=1$c2FsdHNhbHQ$aGFzaGhhc2hoYXNo', status: 'active', fails: 4, sessRev: 0, pwTemp: false, until: null, lockUntil: null };
+  const login = () => ctl.login({ id: 'kim', password: 'Wrong!pass1' }, req, res).then(() => 'ok', (e: { getResponse(): unknown }) => e.getResponse());
+
+  beforeAll(() => ctl.onModuleInit());
+  beforeEach(() => { recordLoginFailure.mockReset(); audit.write.mockClear(); verify.mockImplementation(async () => false); });
+  afterAll(() => { verify.mockImplementation(realVerify); });
+
+  it('[BH-login-011] 5회째 실패로 잠김 — 같은 트랜잭션에서 act ‘계정 잠김’ · target ‘김민수 (kim)’ · why ‘비밀번호 5회 실패’ · 거절로 한 건', async () => {
+    rows = [kim];
+    recordLoginFailure.mockResolvedValueOnce({ locked: true });
+    expect(await login()).toEqual(apiError('AUTH_INVALID_CREDENTIALS'));
+    expect(recordLoginFailure).toHaveBeenCalledWith(tx, kim, 5, expect.any(Number));
+    expect(audit.write).toHaveBeenCalledTimes(1);
+    expect(audit.write).toHaveBeenCalledWith(
+      { actorId: 'kim', actorName: '김민수', act: '계정 잠김', target: '김민수 (kim)', why: '비밀번호 5회 실패', kind: 'admin', result: 'denied', ip: '10.0.0.9' },
+      tx,
+    );
+  });
+
+  it('[BH-login-011] 잠기지 않은 실패 — act ‘로그인 실패’ · 대상 · 사유 없음', async () => {
+    rows = [{ ...kim, fails: 1 }];
+    recordLoginFailure.mockResolvedValueOnce({ locked: false });
+    expect(await login()).toEqual(apiError('AUTH_INVALID_CREDENTIALS'));
+    expect(audit.write).toHaveBeenCalledTimes(1);
+    expect(audit.write).toHaveBeenCalledWith({ actorId: 'kim', actorName: '김민수', act: '로그인 실패', kind: 'admin', result: 'denied', ip: '10.0.0.9' }, tx);
+  });
+});
