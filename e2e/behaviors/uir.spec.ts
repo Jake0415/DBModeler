@@ -246,7 +246,7 @@ test.describe('UIR-07 선택 컨트롤 — 검색 가능 · 고르면 즉시 반
     await expect(main.getByRole('button', { name: /^적용$/ })).toHaveCount(0);
   });
 
-  test('[UIR-07] 선택 상자는 입력으로 찾는다 — 감사 로그 ‘기간’ · ‘종류 더보기’에 글자를 치면 맞는 항목이 골라지고 [적용] 없이 바로 다시 조회된다', async ({ page, accountAuth }) => {
+  test('[UIR-07] 선택 상자는 입력으로 찾는다 — 감사 로그 ‘기간’ · ‘종류 더보기’에 글자를 치면 맞는 항목이 골라지고 [적용] 없이 바로 다시 조회된다 (F-273)', async ({ page, accountAuth }) => {
     // P1의 선택 컨트롤은 짧은 목록의 기본 선택 상자(목업 audit.html 31 · 71줄 select) — 검색 = 입력한 글자로 후보 찾기(type-ahead).
     // 긴 목록 검색 콤보(F-26 분류 · F-40 그리드 드롭다운)는 P1 화면에 없다(완료 보고에 적음).
     await signIn(page, accountAuth.login, 'tadm');
@@ -263,12 +263,33 @@ test.describe('UIR-07 선택 컨트롤 — 검색 가능 · 고르면 즉시 반
     await expect(per).toHaveValue('0');
     await expect(main.getByText(/전체 기간 · 최근 순/)).toBeVisible();
     await expect(page).toHaveURL(/per=0/);
-    // 종류 더보기: ‘모’ → 모델 확정 — 바로 걸러지고 주소에 남는다
+    // 종류 더보기: ‘모’ → 모델 확정 — kind=model 로 바로 다시 조회되고(요청 쿼리) 걸러진 목록에는 종류(act 셀)가 모델인 행만 남는다(F-273)
+    const rows = main.getByRole('table').first().locator('tbody tr');
+    // 거르기 전: 모델이 아닌 기록(방금 로그인한 기록)이 보인다 — 걸러진 뒤 빠졌는지 비교하려고
+    await expect(rows.filter({ hasText: '로그인' }).first()).toBeVisible();
     const more = page.getByRole('combobox', { name: '종류 더보기' });
     await more.focus();
-    await typeChar(page, '모');
+    const [kindRes] = await Promise.all([
+      page.waitForResponse((r) => {
+        const u = new URL(r.url());
+        return u.pathname === '/api/v1/audit/events' && u.searchParams.get('kind') === 'model' && r.request().method() === 'GET';
+      }),
+      typeChar(page, '모'),
+    ]);
+    expect(kindRes.status()).toBe(200);
+    const kindUrl = new URL(kindRes.url());
+    expect(kindUrl.searchParams.get('period')).toBe('all'); // 앞에서 고른 기간은 그대로
     await expect(more).toHaveValue('model');
     await expect(page).toHaveURL(/f=model/);
+    // 응답 행(첫 페이지)도 모두 모델 종류 — 목업 audit.html 70줄 KN.model = ‘모델 확정’
+    const items = ((await kindRes.json()) as { items: { act: string }[] }).items;
+    for (const it of items) expect(it.act).toMatch(/모델/);
+    // 화면: 모델이 아닌 기록은 빠지고, 남은 데이터 행의 종류(act) 셀은 모두 모델. 모델 기록이 없으면 빈 결과 안내(목업 86줄)
+    await expect(rows.filter({ hasText: '로그인' })).toHaveCount(0);
+    const dataRows = rows.filter({ has: page.locator('td:nth-child(3)') }).filter({ hasNot: page.locator('td[colspan]') });
+    await expect(dataRows).toHaveCount(items.length);
+    for (const act of await dataRows.locator('td:nth-child(3)').allInnerTexts()) expect(act).toMatch(/모델/);
+    if (items.length === 0) await expect(main.getByText('필터에 맞는 기록이 없습니다')).toBeVisible();
     await expect(main.getByRole('button', { name: /^적용$/ })).toHaveCount(0);
   });
 });
