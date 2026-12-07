@@ -1,0 +1,114 @@
+import { sql, type SQL } from 'drizzle-orm';
+import type { DbTx } from './audit.js';
+import type { Db } from './index.js';
+
+/**
+ * 사전 변경 내역(SC-16, dict-history.html) 조회 도우미(T-P2-201b, D-036) — GET /api/v1/dictionary/changes(dictionaryListChanges)가 부른다.
+ * 원천 = appr.doc_items(status applied · before/after) + appr.documents(type dict · step done · done_at · req · key). 새 표 없음(dict.changes는 P3).
+ *   처리자 = 그 문서의 마지막 승인(doc_history act approve) — 직접 반영(데이터 보완)은 수행자 자신.
+ *   반영 구분 = documents.key가 DICT_DIRECT_KEY_PREFIX_DB로 시작하면 direct(데이터 보완), 아니면 approved(사용자 변경 승인).
+ * 매개변수 해석(검색어 정규화 · 기간 → since · 쪽)은 @neodb/rules parseDictChangeQuery · dictChangeSince, 칸별 전후는 dictChangeFields(API가 before/after로).
+ * 값 목록은 @neodb/domain dict-check.ts와 같다(worktree 접합 때문에 import 없이 — schema.ts와 같은 처리, 같음은 시험이 확인).
+ */
+
+/** @neodb/domain DICT_DIRECT_KEY_PREFIX와 같은 값 */
+export const DICT_DIRECT_KEY_PREFIX_DB = 'dict-direct:';
+
+export interface DictChangeFilterDb {
+  /** 정규화된 검색어(빈 문자열 = 전체) — 항목 이름 · 항목 ID · 신청번호 · 처리자 ID · 처리자 이름 부분 일치, 대소문자 무시 */
+  q: string;
+  act: 'all' | 'add' | 'change' | 'retire' | 'publish';
+  /** 이 시각 이후 반영(null = 제한 없음) */
+  since: Date | null;
+  offset: number;
+  limit: number;
+}
+
+export interface DictChangeRowDb {
+  /** 반영 시각(ISO) */
+  at: string;
+  item: string;
+  itemId: string | null;
+  kind: 'word' | 'domain' | 'term' | 'entity-term' | 'code';
+  act: 'add' | 'change' | 'retire' | 'delete';
+  origin: 'approved' | 'direct';
+  ver: number | null;
+  before: Record<string, unknown> | null;
+  after: Record<string, unknown> | null;
+  docId: string;
+  itemKey: string;
+  req: string;
+  reqName: string | null;
+  by: string | null;
+  byName: string | null;
+  /** 공표 차수 — 공표 기록(P3) 전까지 늘 null */
+  pub: number | null;
+}
+
+const escLike = (s: string) => s.replace(/[\\%_]/gu, (c) => `\\${c}`);
+
+/** 목록 한 쪽 + total(필터 뒤 건수) + base(기간만 적용한 건수 — 목업 ‘base건 중 R건’). 정렬 = 반영 시각 · 신청번호 · 항목 순서 내림차순(최근 순) */
+export async function listDictChanges(db: Db | DbTx, f: DictChangeFilterDb): Promise<{ items: DictChangeRowDb[]; total: number; base: number }> {
+  const period: SQL = f.since ? sql`and d.done_at >= ${f.since.toISOString()}::timestamptz` : sql``;
+  const from = sql`from appr.doc_items di
+    join appr.documents d on d.id = di.doc_id
+    left join lateral (select h.who from appr.doc_history h where h.doc_id = d.id and h.act = 'approve' order by h.at desc, h.id desc limit 1) h on true
+    left join iam.users ub on ub.id = h.who
+    left join iam.users ur on ur.id = d.req
+    where d.type = 'dict' and d.step = 'done' and di.status = 'applied' ${period}`;
+  const pat = `%${escLike(f.q)}%`;
+  const search: SQL = f.q
+    ? sql`and (di.name ilike ${pat} or coalesce(di.item_id, di.after->>'id', '') ilike ${pat} or d.id ilike ${pat} or coalesce(h.who, '') ilike ${pat} or coalesce(ub.name, '') ilike ${pat})`
+    : sql``;
+  const act: SQL = f.act === 'all' ? sql`` : f.act === 'publish' ? sql`and false` : sql`and di.op = ${f.act}`;
+  const where = sql`${from} ${act} ${search}`;
+
+  const counted = await db.execute<{ total: string; base: string }>(
+    sql`select (select count(*) ${where}) as total, (select count(*) ${from}) as base`,
+  );
+  const rows = await db.execute<{
+    at: Date | string;
+    item: string;
+    item_id: string | null;
+    kind: DictChangeRowDb['kind'];
+    op: DictChangeRowDb['act'];
+    doc_key: string;
+    item_ver: number | null;
+    before: Record<string, unknown> | null;
+    after: Record<string, unknown> | null;
+    doc_id: string;
+    item_key: string;
+    req: string;
+    req_name: string | null;
+    by: string | null;
+    by_name: string | null;
+  }>(sql`select d.done_at as at, coalesce(di.after->>'name', di.name) as item, coalesce(di.item_id, di.after->>'id') as item_id, di.kind, di.op,
+      d.key as doc_key, di.item_ver, di.before, di.after, di.doc_id, di.key as item_key, d.req, ur.name as req_name, h.who as by, ub.name as by_name
+    ${where}
+    order by d.done_at desc, di.doc_id desc, di.seq desc
+    limit ${f.limit} offset ${f.offset}`);
+
+  const items = rows.rows.map((r): DictChangeRowDb => {
+    const afterVer = r.after && typeof r.after.ver === 'number' ? r.after.ver : null;
+    return {
+      at: new Date(r.at).toISOString(),
+      item: r.item,
+      itemId: r.item_id,
+      kind: r.kind,
+      act: r.op,
+      origin: r.doc_key.startsWith(DICT_DIRECT_KEY_PREFIX_DB) ? 'direct' : 'approved',
+      ver: afterVer ?? (r.op === 'add' ? 1 : r.item_ver == null ? null : r.item_ver + 1),
+      before: r.before,
+      after: r.after,
+      docId: r.doc_id,
+      itemKey: r.item_key,
+      req: r.req,
+      reqName: r.req_name,
+      by: r.by,
+      byName: r.by_name,
+      pub: null,
+    };
+  });
+  const c = counted.rows[0]!;
+  return { items, total: Number(c.total), base: Number(c.base) };
+}

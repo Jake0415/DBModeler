@@ -1,0 +1,393 @@
+import {
+  defaultCheckPolicy,
+  type CheckClass,
+  type CheckDictEntry,
+  type CheckGroup,
+  type CheckItem,
+  type CheckOpenItem,
+  type CheckPolicy,
+  type CheckProblem,
+  type CheckType,
+  type FieldRule,
+  type RuleCharClass,
+  type RuleLevel,
+} from '@neodb/domain';
+
+/**
+ * 사전 신청 검사(T-P2-201b, D-036) — 목업 assets/app.js 1183줄 checkItem과 같은 판정 · 같은 문구 · 같은 순서.
+ * 순수 함수: 사전 · 열린 신청 · 정책 · 분류 · 타입은 ctx로 받는다(DB · DOM 없음). 서버(202 · 203)는 DB에서, 화면(204)은 dictionaryCheckItems 결과로.
+ * 대조 시험(packages/rules/test/dict-check.test.ts)이 목업 원본 소스를 그대로 돌린 결과와 사례마다 같은지 본다.
+ *
+ * 목업과 다른 점(데이터 모양만): 종류 entity → entity-term · 상태 사용/미사용/삭제 보관 → active/retired/archived · 형식단어 'Y' → isFormat ·
+ *   코드 적용 범위 '시스템' → codeScope 'system'. 목업 knownDomains의 고정 이름 목록(목업 시드 대용)은 넣지 않는다 — 아는 도메인 = ctx.dict의 반영된 사용 중 도메인.
+ */
+
+/** 검사 ctx — 서버는 DB에서, 화면은 API 결과로 채운다 */
+export interface CheckCtxInput {
+  /**
+   * 사전 항목 — 판정에 쓰는 것: 단어 전부(분해 · 약어 · 금칙어 · 이음동의어) · 검사할 이름과 같은 이름의 항목(종류 무관) · 도메인 전부(아는 도메인).
+   * 서버는 이 범위만 읽어도 결과가 같다.
+   */
+  dict: readonly CheckDictEntry[];
+  /** 결재 진행 중(da · biz · final) 사전 문서의 반려되지 않은 항목 — 자기 문서는 뺀다 */
+  open?: readonly CheckOpenItem[];
+  /** 검수 기준 — 없으면 defaultCheckPolicy() */
+  policy?: CheckPolicy;
+  classes?: readonly CheckClass[];
+  groups?: readonly CheckGroup[];
+  types?: readonly CheckType[];
+  /** 시스템 코드 → 이름(전용 타입 문구) */
+  sysName?: Readonly<Record<string, string>>;
+  /** 같이 작성 중인 다른 행(바구니 · 표 · 엑셀) — 검사하는 항목 자신(같은 객체)은 빠진다 */
+  batch?: readonly CheckItem[];
+  /** 변경 검사: 자기 자신(항목 ID)은 비교에서 뺀다 */
+  self?: string;
+}
+
+/* ---------- 문구 도우미 ---------- */
+
+/** 조사 — 마지막 글자에 받침이 있으면 앞 것(목업 josa) */
+export function josa(w: string, pair: string): string {
+  const s = String(w);
+  const c = s.charCodeAt(s.length - 1);
+  const has = c >= 0xac00 && c <= 0xd7a3 && (c - 0xac00) % 28 > 0;
+  const [a, b] = pair.split('/');
+  return s + (has ? a : b);
+}
+
+const FIELD_LABEL: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  word: { name: '단어명', abbr: '단어 영문약어명', eng: '영문명', desc: '설명' },
+  domain: { name: '도메인명', desc: '설명' },
+  term: { name: '용어명', abbr: '용어 영문약어명', desc: '설명' },
+  code: { abbr: '영문 코드명', name: '코드명', value: '코드값', valueName: '코드값명' },
+};
+const CHARS: Readonly<Record<RuleCharClass, [string, RegExp]>> = {
+  hangul: ['한글', /^[가-힣ㄱ-ㅎㅏ-ㅣ]$/u],
+  upper: ['영문 대문자', /^[A-Z]$/u],
+  lower: ['영문 소문자', /^[a-z]$/u],
+  digit: ['숫자', /^[0-9]$/u],
+  space: ['공백', /^ $/u],
+};
+const isSym = (c: string) => /^[\p{P}\p{S}]$/u.test(c);
+
+/** 규칙을 말로 — "영문 대문자 · 숫자 · 특수문자 _ -"(목업 ruleCharsText) */
+export function ruleCharsText(r: FieldRule): string {
+  const c = r.chars == null ? ['제한 없음'] : r.chars.map((x) => CHARS[x][0]);
+  const s = r.special === 'all' ? '특수문자 전체' : r.special.length ? `특수문자 ${r.special.join(' ')}` : '';
+  return [...c, s].filter(Boolean).join(' · ') || '허용 문자 없음';
+}
+
+const RESERVED: Readonly<Record<CheckPolicy['dbms'], ReadonlySet<string>>> = {
+  oracle: new Set(
+    'ACCESS ADD ALL ALTER AND ANY AS ASC AUDIT BETWEEN BY CHAR CHECK CLUSTER COLUMN COMMENT COMPRESS CONNECT CREATE CURRENT DATE DECIMAL DEFAULT DELETE DESC DISTINCT DROP ELSE EXCLUSIVE EXISTS FILE FLOAT FOR FROM GRANT GROUP HAVING IDENTIFIED IMMEDIATE IN INCREMENT INDEX INITIAL INSERT INTEGER INTERSECT INTO IS LEVEL LIKE LOCK LONG MAXEXTENTS MINUS MODE MODIFY NOT NULL NUMBER OF OFFLINE ON ONLINE OPTION OR ORDER PRIOR PUBLIC RAW RENAME RESOURCE REVOKE ROW ROWID ROWNUM ROWS SELECT SESSION SET SHARE SIZE SMALLINT START SYNONYM SYSDATE TABLE THEN TO TRIGGER UID UNION UNIQUE UPDATE USER VALIDATE VALUES VARCHAR VARCHAR2 VIEW WHENEVER WHERE WITH'.split(' '),
+  ),
+  postgresql: new Set(
+    'ALL ANALYSE ANALYZE AND ANY ARRAY AS ASC ASYMMETRIC BOTH CASE CAST CHECK COLLATE COLUMN CONSTRAINT CREATE CURRENT_DATE CURRENT_ROLE CURRENT_TIME CURRENT_TIMESTAMP CURRENT_USER DEFAULT DEFERRABLE DESC DISTINCT DO ELSE END EXCEPT FALSE FETCH FOR FOREIGN FROM GRANT GROUP HAVING IN INITIALLY INTERSECT INTO LATERAL LEADING LIMIT LOCALTIME LOCALTIMESTAMP NOT NULL OFFSET ON ONLY OR ORDER PLACING PRIMARY REFERENCES RETURNING SELECT SESSION_USER SOME SYMMETRIC TABLE THEN TO TRAILING TRUE UNION UNIQUE USER USING VARIADIC WHEN WHERE WINDOW WITH'.split(' '),
+  ),
+};
+/** DBMS 예약어(목업 isReserved — 대문자로 비교) */
+export const isReservedWord = (v: string, dbms: CheckPolicy['dbms'] = 'oracle'): boolean => RESERVED[dbms].has(String(v).toUpperCase());
+
+type RuleKind = keyof CheckPolicy['fields'];
+
+/**
+ * 칸 하나의 필드 규칙 판정(목업 ruleProblems) — 끈 규칙(off)은 아무 말도 하지 않는다. 빈 값 · '—'도 말하지 않는다(비어 있음은 checkItem이 따로).
+ * 문구 끝에 ‘(검수 기준 vN)’.
+ */
+export function ruleProblems(k: RuleKind, f: string, value: unknown, pol: CheckPolicy, o: { f?: string; dbms?: CheckPolicy['dbms'] } = {}): CheckProblem[] {
+  const r = (pol.fields[k] as Record<string, FieldRule | undefined>)[f];
+  const out: CheckProblem[] = [];
+  if (!r || r.lvl === 'off') return out;
+  const lvl = r.lvl;
+  const v = String(value == null ? '' : value).trim().normalize('NFC');
+  if (!v || v === '—') return out;
+  const L = FIELD_LABEL[k]?.[f] ?? f;
+  const tag = `(검수 기준 v${pol.ver})`;
+  const P = (rule: string, msg: string) => out.push({ f: o.f || f, rule: `${k}.${f}.${rule}`, k, field: f, lvl, msg: `${msg}${tag}`, ver: pol.ver });
+  const chars = Array.from(v);
+  const len = chars.length;
+  if (r.max && len > r.max) P('max', `${L} ${len}자 — ${r.max}자 초과`);
+  if (r.min && len < r.min) P('min', `${L} ${len}자 — ${r.min}자 이상`);
+  if (/\s/u.test(v) && !(r.chars == null || r.chars.includes('space'))) P('space', `${L}에 공백이 있음`);
+  const bad = [
+    ...new Set(
+      chars.filter((c) => !/\s/u.test(c) && (isSym(c) ? !(r.special === 'all' || r.special.includes(c)) : !(r.chars == null || r.chars.some((x) => CHARS[x][1].test(c))))),
+    ),
+  ];
+  if (bad.length) P('chars', `${L}에 허용되지 않은 문자 ${bad.slice(0, 5).join(' ')} — 허용: ${ruleCharsText(r)}`);
+  if (r.noLeadDigit && /^[0-9]/u.test(v)) P('lead', `${josa(L, '은/는')} 숫자로 시작할 수 없음`);
+  if (r.noDoubleSep) {
+    const m = v.match(/([\p{P}\p{S}])\1/u);
+    if (m) P('double', `${L}에 특수문자 ${m[0]} 연속`);
+  }
+  const dbms = o.dbms || pol.dbms;
+  if (r.noReserved && isReservedWord(v, dbms)) P('reserved', `${L} '${v}'은(는) ${dbms === 'postgresql' ? 'PostgreSQL' : 'Oracle'} 예약어`);
+  return out;
+}
+
+/** 항목의 칸 전부 필드 규칙(목업 itemRuleProblems) — 엔터티 용어는 용어 규칙, 도메인분류는 규칙 없음 */
+export function itemRuleProblems(it: CheckItem, pol: CheckPolicy): CheckProblem[] {
+  const k = it.kind === 'entity-term' ? 'term' : it.kind;
+  const F: Partial<Record<RuleKind, Record<string, unknown>>> = {
+    word: { name: it.name, abbr: it.abbr, eng: it.eng, desc: it.desc },
+    domain: { name: it.name, desc: it.desc },
+    term: { name: it.name, abbr: it.abbr, desc: it.desc },
+    code: { abbr: it.abbr, name: it.name },
+  };
+  if (k === 'class') return [];
+  const out = Object.entries(F[k]!).flatMap(([f, v]) => ruleProblems(k, f, v, pol));
+  if (k === 'code') for (const x of it.vals ?? []) out.push(...ruleProblems('code', 'value', x.v, pol, { f: 'vals' }), ...ruleProblems('code', 'valueName', x.nm, pol, { f: 'vals' }));
+  return out;
+}
+
+/* ---------- 사전 조회(ctx 위에서) ---------- */
+
+/** 신청 동작(목업 opOf) — 미사용 · 삭제는 그대로, id가 있고 추가가 아니면 변경, 나머지는 추가 */
+const opOf = (it: CheckItem) => (it.op === 'retire' || it.op === 'delete' ? it.op : it.id && it.op !== 'add' ? 'change' : 'add');
+const isWordEntry = (x: CheckDictEntry) => x.kind === 'word';
+const okEntry = (x: CheckDictEntry) => x.ver > 0 && x.status === 'active';
+
+interface WordInfo {
+  w: string;
+  abbr?: string;
+  ok?: boolean;
+  cls?: string;
+  unknown?: boolean;
+}
+/** 분해 결과 한 조각 — unknown = 사전 · 신청 · 바구니 어디에도 없는 글자 묶음 */
+export type DecomposePart = WordInfo;
+export interface DecomposeResult {
+  parts: DecomposePart[];
+  /** 1음절 분해 의심(명 · 자 제외) */
+  sus: boolean;
+}
+
+function wordMap(dict: readonly CheckDictEntry[]): Map<string, WordInfo> {
+  const map = new Map<string, WordInfo>();
+  for (const x of dict) if (isWordEntry(x)) map.set(x.name, { w: x.name, abbr: x.abbr, ok: okEntry(x), cls: x.cls });
+  return map;
+}
+
+/**
+ * 이름 → 단어 분해(목업 decompose) — 사전 단어 위에 결재 중 신규 단어(승인 전), 그 위에 같이 작성 중인 단어(바구니 — 변경 단어는 바뀐 이름 · 약어,
+ * 옛 이름은 빠짐 · 결정 Q1). 앞에서부터 가장 긴 단어, 모르는 글자는 묶어 unknown 한 조각.
+ * extra를 주지 않으면 ctx.batch의 단어 행.
+ */
+export function decomposeName(name: string, ctx: CheckCtxInput, extra: readonly CheckItem[] = (ctx.batch ?? []).filter((b) => b.kind === 'word')): DecomposeResult {
+  const base = wordMap(ctx.dict);
+  const baseKeys = [...base.keys()].sort((a, b) => b.length - a.length);
+  const ov = new Map<string, WordInfo>();
+  const gone = new Set<string>();
+  const cur = (n: string) => (ov.has(n) ? ov.get(n) : gone.has(n) ? undefined : base.get(n));
+  for (const o of ctx.open ?? []) {
+    if (o.item.kind !== 'word' || (o.item.op ?? 'add') !== 'add') continue;
+    const c = cur(o.item.name);
+    if (!c) ov.set(o.item.name, { w: o.item.name, abbr: o.item.abbr, ok: false });
+    else if (!c.ok) ov.set(o.item.name, { ...c });
+  }
+  for (const x of extra) {
+    if (!x) continue;
+    const w = x;
+    if (x.id && opOf(x) === 'change') {
+      const d = ctx.dict.find((y) => y.id === x.id);
+      if (!d) continue;
+      if (w.name !== d.name) {
+        gone.add(d.name);
+        ov.delete(d.name);
+      }
+    }
+    if (w.name && w.abbr) ov.set(w.name, { w: w.name, abbr: w.abbr, ok: true });
+  }
+  const okeys = [...ov.keys()].sort((a, b) => b.length - a.length);
+  const parts: DecomposePart[] = [];
+  let i = 0;
+  let unknown = '';
+  while (i < name.length) {
+    const k1 = okeys.find((w) => name.startsWith(w, i));
+    const k2 = baseKeys.find((w) => !gone.has(w) && name.startsWith(w, i));
+    const k = !k1 ? k2 : !k2 ? k1 : k2.length > k1.length ? k2 : k1;
+    if (k) {
+      if (unknown) {
+        parts.push({ w: unknown, unknown: true });
+        unknown = '';
+      }
+      parts.push(cur(k)!);
+      i += k.length;
+    } else {
+      unknown += name[i];
+      i++;
+    }
+  }
+  if (unknown) parts.push({ w: unknown, unknown: true });
+  return { parts, sus: parts.some((p) => !p.unknown && p.w.length === 1 && !['명', '자'].includes(p.w)) };
+}
+
+/** 도메인명 → 분류 · 축약명 · 길이 · 소수점(목업 parseDomName — 축약명은 등록된 타입 중 끝에서 3 ~ 1자, 소수점 구분 ',' 또는 '_') */
+export function parseDomName(n: string, types: readonly CheckType[]): { cls: string; ab: string; len: string; sc: string } | null {
+  const m = String(n || '').trim().match(/^(.*?)([A-Z]+)(\d*)(?:[,_](\d+))?$/u);
+  if (!m) return null;
+  const run = m[2]!;
+  const abs = new Set(types.map((t) => t.ab));
+  let ab = '';
+  for (let k = Math.min(3, run.length); k >= 1; k--)
+    if (abs.has(run.slice(-k))) {
+      ab = run.slice(-k);
+      break;
+    }
+  if (!ab) return null;
+  const cls = (m[1]! + run.slice(0, run.length - ab.length)).trim();
+  return cls ? { cls, ab, len: m[3] || '', sc: m[4] || '' } : null;
+}
+
+const escRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+const entitySuffixes = (pol: CheckPolicy) => pol.model.entitySuffix.filter((x) => x.w);
+const entitySuffixRe = (pol: CheckPolicy) => new RegExp(`(${entitySuffixes(pol).map((x) => escRe(x.w)).join('|') || '\\uFFFF'})$`, 'u');
+
+/* ---------- checkItem ---------- */
+
+/**
+ * 신청 항목 한 줄 검사 — [{ f, msg, lvl }]. 목업 checkItem과 같은 순서:
+ *   이름 비어 있음(여기서 끝) → 필드 규칙(정책) → 같은 이름(사전 · 결재 중 신규) → 바구니 이름 겹침 → 금칙어 → 종류별
+ *   (단어: 약어 비어 있음 · 겹침 · 비슷함 · 형식단어 분류 · 이음동의어/금칙어 겹침 / 용어 · 엔터티 용어: 분해 미등록 · 승인 전 · 1음절 · 약어 조합 · 도메인 ·
+ *    형식단어 끝 · 분류 · 엔터티 분류어 / 도메인: 도메인명 형식 · 타입 · 분류 · 그룹 / 도메인분류 / 코드).
+ * ctx.self = 변경 대상 자신(비교에서 뺌) · ctx.batch = 같이 작성 중인 다른 행(항목 자신은 같은 객체로 빠진다).
+ */
+export function checkItem(it: CheckItem, ctx: CheckCtxInput): CheckProblem[] {
+  const out: CheckProblem[] = [];
+  const pol = ctx.policy ?? defaultCheckPolicy();
+  const dict = ctx.dict;
+  const batch = (ctx.batch ?? []).filter((b) => b !== it);
+  const B = (f: string, msg: string) => out.push({ f, msg, lvl: 'block' });
+  const Wn = (f: string, msg: string) => out.push({ f, msg, lvl: 'warn' });
+  const LV = (lvl: RuleLevel, f: string, msg: string, rule: string) => {
+    if (lvl !== 'off') out.push({ f, msg, lvl, rule, ver: pol.ver });
+  };
+  const name = (it.name || '').trim();
+  const k = it.kind;
+  const live = (x: CheckDictEntry) => x.ver > 0 && x.status !== 'archived' && x.id !== ctx.self;
+  const openNew = (ctx.open ?? []).filter((x) => opOf(x.item) === 'add');
+  const classes = ctx.classes ?? [];
+  const groups = ctx.groups ?? [];
+  const types = ctx.types ?? [];
+  const words = wordMap(dict);
+  const formatWords = () => [...new Set([...classes.filter((c) => c.active).map((c) => c.fw), ...dict.filter((x) => isWordEntry(x) && x.isFormat && okEntry(x)).map((x) => x.name)])];
+  const classOfFw = (fw: string): CheckClass | undefined => {
+    const c = classes.find((x) => x.fw === fw && x.active);
+    if (c) return c;
+    const w = words.get(fw);
+    return w && w.cls ? classes.find((x) => x.name === w.cls && x.active) : undefined;
+  };
+
+  if (!name) {
+    B('name', '이름이 비어 있음');
+    return out;
+  }
+  if (k !== 'class') out.push(...itemRuleProblems({ ...it, kind: k === 'entity-term' ? 'term' : k }, pol));
+  const sameKind = (x: CheckDictEntry) => x.kind === k || (k === 'entity-term' && x.kind === 'term');
+  const same = dict.find((x) => sameKind(x) && x.name === name && live(x));
+  if (same) B('name', `같은 이름이 사전에 있음(${same.id}) — 변경으로`);
+  else if (openNew.some((x) => x.item.name === name && (!x.item.kind || x.item.kind === k))) B('name', `${openNew.find((x) => x.item.name === name)!.doc}에서 같은 이름을 신청 중`);
+  if (batch.some((b) => b.kind === k && (b.name || '').trim() === name)) B('name', '같이 작성 중인 행과 이름이 겹침');
+  const forb = dict.find((x) => isWordEntry(x) && (x.forbid ?? []).includes(name));
+  if (forb) B('name', `금칙어 — '${forb.name}'을(를) 쓰세요`);
+  const abbr = (it.abbr || '').trim();
+
+  if (k === 'word') {
+    if (!abbr) B('abbr', '영문약어명이 비어 있음');
+    else {
+      const dup =
+        dict.find((x) => isWordEntry(x) && x.abbr === abbr && x.name !== name && live(x)) ?? batch.find((b) => b.kind === 'word' && b.abbr === abbr && b.name !== name);
+      if (dup) B('abbr', `약어 ${abbr}${josa(abbr, '을/를').slice(-1)} '${dup.name}'${josa(dup.name, '이/가').slice(-1)} 씀`);
+      else {
+        const sim = dict.find(
+          (x) => isWordEntry(x) && live(x) && x.abbr !== abbr && abbr.length >= 3 && (x.abbr.startsWith(abbr.slice(0, 4)) || abbr.startsWith(x.abbr.slice(0, 4))),
+        );
+        if (sim) Wn('abbr', `비슷한 약어 ${sim.name} ${sim.abbr} — 다르면 중복 허용 사유`);
+      }
+    }
+    if (it.isFormat && !it.cls && !classOfFw(name)) Wn('fmt', '형식단어 — 연결할 도메인분류를 고르면 도메인 등록 때 바로 씁니다');
+    for (const s of [...(it.syn ?? []), ...(it.forbid ?? [])])
+      if (dict.some((x) => isWordEntry(x) && live(x) && (x.name === s || (x.syn ?? []).includes(s) || (x.forbid ?? []).includes(s)))) B('syn', `동의어 · 금칙어 '${s}'가 다른 단어와 겹침`);
+  }
+
+  if (k === 'term' || k === 'entity-term') {
+    const batchWords = batch.filter((b) => b.kind === 'word');
+    const dc = decomposeName(k === 'entity-term' ? name.replace(entitySuffixRe(pol), '') : name, ctx, batchWords);
+    const unk = dc.parts.filter((p) => p.unknown).map((p) => p.w);
+    const pend = dc.parts.filter((p) => !p.unknown && !p.ok && !batch.some((b) => b.kind === 'word' && b.name === p.w)).map((p) => p.w);
+    if (unk.length) B('name', `미등록 단어: ${unk.join(', ')} — 단어를 같이 작성하세요`);
+    if (pend.length) Wn('name', `승인 전 단어: ${pend.join(', ')}`);
+    const NL = pol.naming;
+    const sep = NL.sep;
+    if (dc.sus) LV(NL.splitSuspectLvl, 'name', '1음절 분해 의심 — 단어 구성을 확인하세요', 'naming.splitSuspect');
+    const sfx = k === 'entity-term' ? entitySuffixes(pol).find((x) => name.endsWith(x.w))?.a : '';
+    const want = dc.parts.map((p) => p.abbr || '?').join(sep) + (sfx ? sep + sfx : '');
+    if (abbr && !unk.length && abbr !== want) LV(NL.composeLvl, 'abbr', `영문약어명은 단어 약어 조합 ${want}여야 함`, 'naming.compose');
+    if (k === 'term') {
+      const dm = (it.dom || '').trim();
+      const known = new Set(dict.filter((x) => x.kind === 'domain' && okEntry(x)).map((x) => x.name));
+      if (!dm) B('dom', '도메인이 비어 있음');
+      else if (!known.has(dm) && !batch.some((b) => b.kind === 'domain' && b.name === dm)) B('dom', `도메인 '${dm}'이 사전에 없음`);
+      const last = dc.parts[dc.parts.length - 1];
+      const fws = formatWords().concat(batch.filter((b) => b.kind === 'word' && b.isFormat).map((b) => b.name));
+      if (last && !fws.includes(last.w)) LV(NL.endsWithFormatWordLvl, 'name', `형식단어로 끝나지 않음(끝 단어 '${last.w}')`, 'naming.endsWithFormatWord');
+      else if (last && dm) {
+        const c = classOfFw(last.w);
+        if (c && !dm.startsWith(c.name) && !dm.startsWith(last.w)) Wn('dom', `끝 단어 '${last.w}'의 분류는 '${c.name}' — 도메인 ${dm}과 다름`);
+      }
+    }
+    if (k === 'entity-term' && !entitySuffixRe(pol).test(name))
+      LV(pol.model.entitySuffixLvl, 'name', `엔터티 분류어(${entitySuffixes(pol).map((x) => x.w).join(' · ')})로 끝나지 않음`, 'naming.entitySuffix');
+  }
+
+  if (k === 'domain') {
+    const pd = parseDomName(name, types);
+    if (!pd) B('name', '도메인명은 분류명 + 축약명(데이터 타입 · 축약명에 등록된 것) + 길이[,소수점] — 예: 금액N15, 금액N18,2, 일시T3');
+    else {
+      const { cls, ab: ty, len, sc } = pd;
+      const tt: Partial<CheckType> = types.find((t) => t.ab === ty) ?? {};
+      if (tt.active === false) B('name', `축약명 ${ty}(${tt.n})는 사용 중지된 타입입니다`);
+      if ((tt.arg === 'n' || tt.arg === 'p,s') && !len) B('name', `${ty} 타입은 길이가 필요`);
+      if (sc && tt.arg !== 'p,s') B('name', '소수점은 정밀도 · 소수점(p,s) 타입만');
+      if (tt.arg === '' && len) B('name', `${ty} 타입은 길이를 쓰지 않음`);
+      if (tt.arg === 'f' && len && +len > 9) B('name', `${ty} 타입의 길이는 초 아래 자릿수 0~9`);
+      if (tt.scope && tt.scope !== '공통' && (it.scope || '공통') !== tt.scope) B('name', `${ty}는 ${ctx.sysName?.[tt.scope] ?? tt.scope} 전용 타입 — 도메인도 같은 시스템 전용으로만 만들 수 있음`);
+      const c: { group?: string } | undefined = classes.find((x) => x.name === cls && x.active) ?? batch.find((b) => b.kind === 'class' && b.name === cls);
+      if (!c) B('name', `도메인분류 '${cls}'가 없음 — 분류를 같이 작성하세요`);
+      else if (it.dg && c.group) {
+        const g = groups.find((x) => x.id === c.group);
+        if (g && g.name !== it.dg) B('dg', `분류 '${cls}'의 그룹은 '${g.name}'`);
+      }
+    }
+  }
+
+  if (k === 'class') {
+    if (classes.some((x) => x.name === name && x.active)) B('name', '같은 이름의 분류가 있음');
+    if (!it.fw) B('fw', '연결 형식단어가 비어 있음');
+    else if (!formatWords().includes(it.fw) && !batch.some((b) => b.kind === 'word' && b.name === it.fw && b.isFormat)) B('fw', `'${it.fw}'은 형식단어가 아님`);
+    if (!it.group || !groups.some((g) => g.id === it.group && g.active)) B('group', '도메인 그룹을 고르세요');
+  }
+
+  if (k === 'code') {
+    const vals = it.vals ?? [];
+    const len = +(String(it.dom || '').match(/\d+$/u) ?? [0])[0]!;
+    if (!abbr) B('abbr', '영문 코드명이 비어 있음');
+    if (!vals.length) B('vals', '코드값이 없음');
+    const dup = vals.map((v) => v.v).filter((v, i, a) => a.indexOf(v) !== i);
+    if (dup.length) B('vals', `코드값 중복: ${[...new Set(dup)].join(', ')}`);
+    if (len) {
+      const bad = vals.filter((v) => String(v.v).length !== len);
+      if (bad.length) B('vals', `도메인 ${it.dom} 길이 ${len}자와 다른 값: ${bad.map((v) => v.v).join(', ')}`);
+    }
+    if (it.codeScope === 'system' && !it.sys) B('scope', '시스템 코드인데 대상 시스템이 없음');
+  }
+  return out;
+}
+
+/** 여러 항목을 한 번에(POST /dictionary/check · 신청 재검사) — 항목마다 나머지 항목이 batch. ctx.batch는 무시한다 */
+export function checkItems(items: readonly CheckItem[], ctx: Omit<CheckCtxInput, 'batch' | 'self'>): Array<{ key: string | undefined; problems: CheckProblem[] }> {
+  return items.map((it) => ({ key: it.key, problems: checkItem(it, { ...ctx, batch: items, self: opOf(it) === 'add' ? undefined : it.id }) }));
+}
+
+/** 막는 문제가 있는가 — 제출 · 승인 직전 재검사의 판정 */
+export const hasBlocking = (ps: readonly CheckProblem[]): boolean => ps.some((p) => p.lvl === 'block');
