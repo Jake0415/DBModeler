@@ -52,14 +52,17 @@ describe('migrate · seed · db:roles 스크립트 — 실제 DB(역할 컨테�
   it('seed: 최초 관리자를 만들고(감사 행 포함) 로그에 DB 비밀번호가 없다 — 만든 행은 앱 계정으로 읽힌다', async () => {
     const exit = await run('seed');
     await vi.waitFor(() => expect(text()).toMatch(/최초 관리자 admin를 만들었습니다/), { timeout: 60_000 });
+    // 운영 시드는 이어서 공통표준 판을 적재한다(T-P2-101) — 끝날 때까지 기다린다(기다리지 않으면 다음 시험 · 컨테이너 정지가 적재 연결을 끊는다)
+    await vi.waitFor(() => expect(text()).toMatch(/공통표준 판 2025\.11을 적재했습니다 — 단어 3,284 · 용어 13,176/), { timeout: 120_000 });
     for (const s of SECRETS) expect(text()).not.toContain(s);
     expect(exit).not.toHaveBeenCalled();
     const app = createDb(pg.uri('neodb_app'), 1);
     try {
       expect((await app.pool.query("select count(*)::int as n from iam.users where id = 'admin'")).rows[0].n).toBe(1);
       expect((await app.pool.query("select count(*)::int as n from audit.events where act = '최초 관리자 발급'")).rows[0].n).toBe(1);
+      expect((await app.pool.query('select count(*)::int as n from dict.terms')).rows[0].n).toBe(13176);
     } finally { await app.pool.end(); }
-  }, 90_000);
+  }, 180_000);
 
   it('migrate: 소유 주소가 앱 계정을 가리키면 사전 점검이 이유를 보이며 멈춘다(종료 코드 1)', async () => {
     process.env.DATABASE_OWNER_URL = pg.uri('neodb_app');
