@@ -6,3 +6,5 @@ export * from './atomic.js';
 export * from './fkplan.js';
 export * from './deletion.js';
 export * from './invariants.js';
+export * from './items.js';
+export * from './protocol.js';

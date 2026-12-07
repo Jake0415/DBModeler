@@ -5,8 +5,11 @@
 import * as Y from 'yjs';
 import { REL_KINDS, TOP } from './schema.js';
 
-export type IssueCode = 'format' | 'missing-field' | 'missing-id' | 'dangling-relation' | 'dangling-fk';
-/** ref = 참조 손상의 대상(끊어진 끝의 엔터티 id · FK 짝 ‘자식 → 부모’) — 같은 자리라도 대상이 바뀌면 새 손상이다(TP2402-03). */
+export type IssueCode = 'format' | 'missing-field' | 'missing-id' | 'dangling-relation' | 'dangling-fk' | 'ref-modified';
+/**
+ * ref = 참조 손상의 대상(끊어진 끝의 엔터티 id · FK 짝 ‘부모 엔터티:부모 속성 → 자식 엔터티:자식 속성’) — 같은 자리라도 대상이 바뀌면 새 손상이다
+ * (TP2402-03 · F-286: 같은 속성 id 쌍으로 관계 끝을 다른 엔터티로 옮겨도 새 손상).
+ */
 export interface Issue { code: IssueCode; path: string; message: string; ref?: string }
 export interface ValidateResult { ok: boolean; issues: Issue[] }
 
@@ -23,6 +26,7 @@ const MSG: Record<IssueCode, string> = {
   'missing-id': '안정 id가 없거나 키와 다릅니다',
   'dangling-relation': '관계가 없거나 지운 엔터티를 끝으로 가리킵니다',
   'dangling-fk': 'FK 짝이 그 엔터티에 없는 속성을 가리킵니다',
+  'ref-modified': '참조 사본(다른 영역 엔터티)은 고칠 수 없습니다',
 };
 
 class Collector {
@@ -148,7 +152,7 @@ export function checkStructure(doc: Y.Doc): Issue[] {
       const childAttrs = ents.get(to as string)!.attrs, parentAttrs = ents.get(from as string)!.attrs;
       for (const [child, parent] of sorted(fk)) {
         if (!isStr(parent)) c.add('format', `${p}.fk.${child}`);
-        else if (!childAttrs.has(child) || !parentAttrs.has(parent)) c.add('dangling-fk', `${p}.fk.${child}`, `${child} → ${parent}`, `${child}→${parent}`);
+        else if (!childAttrs.has(child) || !parentAttrs.has(parent)) c.add('dangling-fk', `${p}.fk.${child}`, `${child} → ${parent}`, `${String(from)}:${parent}→${String(to)}:${child}`);
       }
     }
   }
@@ -198,6 +202,38 @@ export function validateUpdate(doc: Y.Doc, update: Uint8Array): ValidateResult {
   } catch (e) {
     return { ok: false, issues: [{ code: 'format', path: '', message: `${MSG.format} — 갱신을 읽을 수 없습니다(${(e as Error).message})` }] };
   }
-  const issues = checkStructure(trial).filter((i) => !before.has(key(i)));
+  const issues = [...checkStructure(trial).filter((i) => !before.has(key(i))), ...refCopyIssues(doc, trial)];
   return { ok: issues.length === 0, issues };
+}
+
+/** 값을 키 정렬 문자열로(지문 비교용) */
+function stable(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(stable).join(',')}]`;
+  if (v && typeof v === 'object') return `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${stable((v as Record<string, unknown>)[k])}`).join(',')}}`;
+  return JSON.stringify(v) ?? 'null';
+}
+/** 엔터티 내용 지문 — 제자리 지움 표시(del)는 뺀다(참조 사본을 지우는 것은 고침이 아니다) */
+function entityPrint(e: Y.Map<unknown>): string {
+  const j = e.toJSON() as Record<string, unknown>;
+  delete j.del;
+  return stable(j);
+}
+const refOf = (e: Y.Map<unknown>) => e.get('ref') ?? null;
+
+/**
+ * 참조 사본 수정(§13.1 273줄) — 갱신 전에 있던 엔터티 가운데 ① 참조 사본(ref 있음)의 내용(이름 · 물리명 · 설명 · ref · 속성)이 바뀜
+ * ② 보통 엔터티가 참조 사본으로 바뀜. 지우기(del) · 새 참조 사본 더하기는 고침이 아니다. 원본 doc은 이미 있는 공유 타입만 읽는다(TP2402-02).
+ */
+function refCopyIssues(doc: Y.Doc, trial: Y.Doc): Issue[] {
+  const c = new Collector();
+  const t = doc.share.get('entities');
+  if (!(t instanceof Y.Map)) return c.issues;
+  const before = t as Y.Map<unknown>, after = trial.getMap('entities');
+  for (const id of [...before.keys()].sort()) {
+    const b = before.get(id), a = after.get(id);
+    if (!(b instanceof Y.Map) || !(a instanceof Y.Map)) continue;
+    const wasRef = refOf(b) !== null;
+    if ((wasRef && entityPrint(b) !== entityPrint(a)) || (!wasRef && refOf(a) !== null)) c.add('ref-modified', `entities.${id}`);
+  }
+  return c.issues;
 }

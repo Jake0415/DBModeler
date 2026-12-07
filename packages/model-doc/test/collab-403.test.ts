@@ -182,7 +182,10 @@ describe('항목 키 풀기(item_changes — §13.1 작업본 시점 표)', () =
     expect(keysOf(doc, () => (relationsMap(doc).get('r-1')!.get('fk') as Y.Map<string>).set('a-ord-cust', custNo))).toEqual(['r-1']);
     // 엔터티 지움 = 엔터티 + 그 관계를 같은 트랜잭션에서
     expect(keysOf(doc, () => deleteEntity(doc, ord, { by: 'u' }))).toEqual([ord, 'r-1'].sort());
-    expect(keysOf(doc, () => { doc.getMap('views').set('v-1', new Y.Map()); doc.getMap('memos').set('m-1', new Y.Map()); })).toEqual(['m-1', 'v-1']);
+    expect(keysOf(doc, () => doc.transact(() => { doc.getMap('views').set('v-1', new Y.Map()); doc.getMap('memos').set('m-1', new Y.Map()); }))).toEqual(['m-1', 'v-1']);
+    const pos = new Y.Map();
+    expect(keysOf(doc, () => (doc.getMap('views').get('v-1') as Y.Map<unknown>).set('pos', pos))).toEqual(['v-1']);
+    expect(keysOf(doc, () => pos.set(cust, { x: 1, y: 2 }))).toEqual(['v-1']);
     // meta는 항목이 아니다
     expect(keysOf(doc, () => metaMap(doc).set('ver', 2))).toEqual([]);
   });
