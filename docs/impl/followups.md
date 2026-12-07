@@ -403,5 +403,6 @@
 | F-396 | T-P2-302 질문(조정자 답) | 2026-12-08 | 중간 | packages/rules/src/model-def-check.ts MODEL_DEF_EXTRA_ISSUES | 가져오기 경고 코드(PK 없음 · 참조 경고 9종 — NOREL)가 domain IMPORT_ISSUE_CODES 밖 보조 표에 있음 — 계약 담당이 domain으로 옮기기(문구 · 코드 그대로) | [속도] P2 계약 묶음 끝(303 전 또는 601 계약 때) | 열림 |
 | F-397 | T-P2-302 · 403 · 302a 작업자 | 2026-12-08 | 중간 | scripts/worktree-env.ps1 · worktree node_modules | worktree node_modules가 main 체크아웃으로 접합돼 @neodb/* 가 main dist로 풀림 — 공용 패키지에 새 내보내기를 더한 작업은 worktree typecheck · dev 실행이 main 기준(작업자마다 paths 우회). worktree 전용 설치 또는 paths 자동화 | [속도] P6(도구) — 그때까지 병합 G4(main build)에서 확인 | 열림 |
 | F-398 | T-P2-204b 질문(조정자 답) | 2026-12-08 | 중간 | apps/api/src/approvals/apply.sql.ts FIELDS · apps/web 신청 after | ① 도메인그룹 · 분류(group_id · class_id)가 반영 FIELDS에 없어 신청 값으로 못 바꿈 — BE에 groupId · classId 반영 추가 뒤 FE가 이름→id로 보냄 ② 신규 도메인 논리 타입 약어 매핑(C · V · N · D · T · L · B → CHAR · VARCHAR · NUMERIC · DATETIME · TIMESTAMP · CLOB · BLOB)을 타입 매핑(types.type_maps) 표준 이름과 맞추기 | [속도] P3(사전 일괄 · 도메인 묶음) | 열림 |
+| F-399 | T-P2-403 수정 1 작업자 | 2026-12-08 | 중간 | apps/api auth/session.service · apps/collab server | 로그아웃 · 토큰 교체 뒤 collab 읽기 연결이 최대 COLLAB_SESSION_CHECK_MS(2초) 동안 방송을 더 받음(쓰기는 즉시 막힘) — api가 세션 삭제 때 NOTIFY를 보내 즉시 닫기 | [속도] P6(F-390 세션 판정 공용화와 함께) | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
