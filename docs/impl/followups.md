@@ -420,7 +420,7 @@
 | F-413 | T-P2-701 리뷰(TP2701-09) | 2026-12-08 | 중간 | packages/rules/src/ddl.ts:471 | 표 · 컬럼 주석에 개행이 있으면 SQL 실제 줄 수가 lineCount보다 많아 미리보기 줄 번호가 어긋날 수 있음 — 물리 줄 단위로 결과 · 줄 수 구성 | [속도] 702 | 열림 |
 | F-414 | T-P2-203b 수정 2 보고 | 2026-12-08 | 중간 | apps/api/src/dict/dict-check.ctx.ts · packages/rules | 신규 코드에서 scope는 비우고 targetSystem만 주면 최종값이 common + 대상 시스템 — 반영 재검사는 막지만 신청 검사는 막지 않을 수 있음(신청 201 → 최종 승인 409). 신청 검사에 같은 규칙 | [속도] P3 | 열림 |
 | F-415 | T-P2-701 수정 2 보고 | 2026-12-08 | 중간 | apps/api/src/catalog/catalog-input.ts:59 · packages/domain | 시스템 스키마 검사(1 ~ 63자 아무 글자)가 DBMS 따옴표 없는 식별자 규칙 · 바이트 상한(Oracle · Tibero 30바이트, PostgreSQL 63바이트, MySQL 64자)과 다름 — 등록은 되나 DDL은 GB-IDENT로 막힘. 등록 검사를 같은 규칙으로 | [속도] P3 | 열림 |
-| F-416 | T-P2-302 보고 | 2026-12-08 | 중간 | apps/api/src/audit/kinds.ts | ACT_KIND에 모델 엑셀 올리기 · 가져오기 · 버리기 · 가져오기 취소를 model 종류로 등록 | [속도] 303 | 열림 |
+| F-416 | T-P2-302 보고 | 2026-12-08 | 중간 | apps/api/src/audit/kinds.ts | ACT_KIND에 모델 엑셀 올리기 · 가져오기 · 버리기 · 가져오기 취소를 model 종류로 등록 | 303 수정 1(조정자 예외) | 진행 중 |
 | F-417 | T-P2-302 보고 | 2026-12-08 | 중간 | packages/model-doc(AttrInput) | AttrInput에 defaultValue · fkCand, 엔터티 xDiff(logicalAlts · descAlts) 칸 없음 — 엑셀 적용 때 버려짐 | [속도] 403b | 열림 |
 | F-418 | T-P2-302 보고 | 2026-12-08 | 낮음 | packages/rules/src/model-def-check.ts | 길이 칸이 숫자가 아니면 len null(원본 보존 안 됨). 행 상한 100,000은 머리글 행 포함(데이터 99,999) | [속도] P3 | 열림 |
 | F-419 | T-P2-302 보고 | 2026-12-08 | 중간 | apps/api · apps/worker plan-context.ts | plan-context가 api · worker에 두 벌 — 공용 패키지로, 502 투영 뒤 투영 사용 | [속도] P6 | 열림 |
@@ -441,5 +441,14 @@
 | F-434 | D-041 · T-P2-703 지시서 작성 | 2026-12-08 | 중간(계약) | outputs 계약 DdlView에 테이블 목록 · 줄별 entityId · 물리 미반영 건수가 없음(BH-ddl-007 · 026 · 042) | 702 지시서에 계약 조각 보강 + 첫 커밋 = 껍데기 + 생성물 | 702 | 열림 |
 | F-435 | T-P2-303 지시서 작성 | 2026-12-08 | 낮음(계약) | api-client fetch.ts가 본문을 늘 JSON으로 보내 multipart(modelImportsUpload)를 api.call로 못 부름 — 303은 포트에서 fetch + FormData | api-client가 FormData 본문을 그대로 통과 | P3 | 열림 |
 | F-436 | T-P2-303 지시서 작성 | 2026-12-08 | 중간(계약) | BH-import-excel-090(표준 예상 띠, P2) — 계약 ImportSummary에 표준 예상 값 없음 | 302 계약 보강 + 303 화면 | 504 전 | 열림 |
+| F-437 | T-P2-206 시나리오 보고 | 2026-12-08 | 중간(권한) | 변경 내역(/dict-history · dictionary/changes)에 tmod가 볼 수 없는 결재 문서 번호(docId)가 보임 — ‘문서 번호는 열람 판정대로’와 맞는지 | 권한 감사에서 판정(숨길지 · 번호만 허용) | P2 권한 감사(G6 전) | 열림 |
+| F-438 | T-P2-206 시나리오(S-04 판정 7) · 206b 질문 | 2026-12-08 | 중간 | 자기 승인 뒤 처리 이력에 ‘자기 승인 — 최종 승인 단계 추가’ 행이 없음(목업 approvals.html 903) — 이력 act가 DB CHECK · domain APPR_ACTS · 생성 타입으로 고정돼 새 종류(attach_final)는 계약 변경 필요. 그때까지 S-04 판정 시험 1건 실패 | 605 계약에서 act attach_final 추가(마이그레이션 · domain · 생성물) → BE가 같은 트랜잭션으로 행 삽입 | T-P2-605(G6 전) | 열림 |
+| F-439 | T-P2-703 구현 보고 | 2026-12-08 | 중간(계약) | outputs 계약에 화면이 쓰는 칸이 더 없음 — DdlBasis.step · 403/409 detail.step(반려 · 회수 구분) · 결재 중 제출 사본 docId · 확정본 결재 문서 id · Compliance 엔터티별 행 · 위반 바로가기 · Export 만든 사람 이름 · 테이블 정의서 미리보기 · 개인정보 사유 입력 | 702 지시서 계약 보강(F-434와 함께) · 704 E2E 사례 목록은 703 보고에 있음 | 702 | 열림 |
+| F-440 | T-P2-601 리뷰(TP2601-07) | 2026-12-08 | 중간 | outputs.exports의 영역 · 버전 · 결재 문서가 실제 산출 스냅샷과 달라도 개별 외래 키는 통과 | 702에서 쓸 때 영역 · 버전 ↔ 스냅샷 · 검토용은 결재 문서 스냅샷과 대조(서비스 검사 또는 복합 외래 키) | 702 | 열림 |
+| F-441 | T-P2-206 리뷰(TP2206-04) | 2026-12-08 | 낮음(UX) | 신청 완료 [바로 검토] 링크 — 02-flows §4.2는 링크, 목업 approvals.html 1009 · 구현은 띠(문장)만 | UX가 목업 · 흐름 문서 중 하나로 맞춤(목업이 사양이라 지금은 띠 유지) | P3 | 열림 |
+| F-442 | T-P2-703 리뷰(TP2703-06) | 2026-12-08 | 중간 | 가짜 서버(apps/web/test/outputsServer.ts) Export 응답을 스키마대로(필수 칸 · UUID) · 파일 응답 상태별 409 | 702 병합 뒤 실제 계약 타입으로 바꿀 때(F-433과 함께) | 704 전 | 열림 |
+| F-443 | T-P2-303 리뷰(TP2303-05) | 2026-12-08 | 높음 | 가져오기 취소 미리보기에서 가져온 뒤 고친 항목 목록 표시(기본 남김) · 선택 id를 alsoRemove로 dryRun · 실행에 — 지금은 개수만 | 항목 단위 취소는 D-038로 collab 묶음 적용 의존 | [속도] 403b 뒤(P2 관문 전) | 열림 |
+| F-444 | T-P2-303 리뷰(TP2303-07) | 2026-12-08 | 중간 | import-excel uploadPort.ts:39 — 헤더 뒤 본문 전송이 끊기면 res.text() 예외로 공통 실패 안내를 건너뜀 | 본문 읽기 실패도 네트워크 결과로(같은 키 재시도) — F-435 공용화 때 | P3 | 열림 |
+| F-445 | T-P2-303 리뷰(TP2303-08) | 2026-12-08 | 중간 | import-excel E2E — UIR-04는 읽는 중 문구만, 완료 링크 imp 값을 실제 묶음 id와 비교 안 함 | 진행률 값 · imp 값 단언 | 504 E2E 때 | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
