@@ -5,8 +5,9 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { TEST_ACCOUNTS } from '@neodb/domain';
 import { chosungOf, encodeSearchCursor } from '@neodb/rules';
 import { loadCommonEdition, unpackEdition, type PackedEdition } from '../../../../packages/db/src/dict-seed.js';
-import { parseSearchQuery } from '../../src/dict/dict.query.js';
+import { encodeDictCursor, parseSearchQuery } from '../../src/dict/dict.query.js';
 import { buildSearchSql } from '../../src/dict/dict.sql.js';
+import { buildSearchSql as legacySearchSql } from '../fixtures/dict-search-legacy.sql.js';
 import { AUTH_REQUIRED, PW, addUser, appUrl, startApi, type Reply, type TestApi } from './api.js';
 import { startMigratedPg, type TestPg } from './pg.js';
 
@@ -326,5 +327,96 @@ describe('[T-P2-102] 실행 계획 — 참고 SQL과 같은 색인 사용(F-297 
     expect(ch2.index.every((i) => i.startsWith('terms_chosung_'))).toBe(true);
     const multi = await planOf('참고량 1회섭취');
     expect(multi.seqTerms).toBe(false);
+  });
+});
+describe('[T-P2-102b] 검색 성능 구조 — 고치기 전 · 뒤 같은 결과 · 실행 계획', () => {
+  type SqlText = { text: string; values: unknown[] };
+  type PlanNode = Record<string, unknown> & { Plans?: PlanNode[] };
+  /** 서비스와 같은 경로 — 읽기 전용 트랜잭션, 빈 검색은 enable_sort off(dict.service.ts sortedByIndex) */
+  async function inTx<T>(st: SqlText, sortOff: boolean, prefix = ''): Promise<T> {
+    const c = await pg.pool.connect();
+    try {
+      await c.query('begin read only');
+      if (sortOff) await c.query('set local enable_sort = off');
+      const row = (await c.query(`${prefix}${st.text}`, st.values)).rows[0] as T;
+      await c.query('commit');
+      return row;
+    } catch (e) {
+      await c.query('rollback').catch(() => {});
+      throw e;
+    } finally {
+      c.release();
+    }
+  }
+  const run = (st: SqlText, all: boolean) => inTx<{ counted: number; rows: unknown[] }>(st, all);
+  const planOf = async (st: SqlText, all: boolean): Promise<PlanNode> =>
+    (await inTx<{ 'QUERY PLAN': { Plan: PlanNode }[] }>(st, all, 'explain (analyze, format json) '))['QUERY PLAN'][0]!.Plan;
+  const nodes = (n: PlanNode): PlanNode[] => [n, ...(n.Plans ?? []).flatMap(nodes)];
+  const ordered = async () =>
+    (await pg.pool.query<{ name: string; id: string; kind: 'word' | 'domain' | 'term' | 'entity-term' | 'code' }>(`select name, id, kind from (select name, id, 'word' as kind from dict.words
+      union all select name, id, 'domain' from dict.domains union all select name, id, 'term' from dict.terms union all select name, id, 'entity-term' from dict.entity_terms
+      union all select name, id, 'code' from dict.codes) u order by name, id, kind`)).rows;
+
+  it('[T-P2-102b] 검색어 · 쪽 · 종류 · 출처 · cursor마다 새 SQL과 고치기 전 SQL(5d423d0)의 건수 · 순서 · 칸이 같다', async () => {
+    const names = (await pg.pool.query<{ name: string }>(`select name from dict.terms where name ~ '^[가-힣]{4,}$' order by id`)).rows.map((r) => r.name);
+    const mixed = (await pg.pool.query<{ name: string }>(`select name from dict.terms where name ~ '[A-Za-z0-9]' and name ~ '[가-힣]' order by id limit 20`)).rows.map((r) => r.name);
+    const cases: Record<string, string>[] = [
+      ...['의이름', 'ㄱㄱ', '공', 'ㄱㄴㅇ', '일련번', '고객', '자', '가', 'ㄱ', 'API', 'URL', '코드', '관리', '정보', '번호', 'ㅂㅎ', '디폴트', '고객 번호', '참고량 1회섭취', 'cust', '1회', '여부', '일자', '주소'].map((q) => ({ q })),
+      ...Array.from({ length: 30 }, (_, i) => names[(i * 397) % names.length]!).flatMap((n) => [{ q: n.slice(1, 4) }, { q: n.slice(0, 2) }, { q: chosungOf(n).slice(0, 3) }]),
+      ...mixed.flatMap((n) => [{ q: n.slice(0, 2) }, { q: chosungOf(n).slice(0, 2) }]),
+      { q: '정보', page: '2', limit: '200' }, { q: '코드', page: '3', limit: '50' }, { q: '관리', page: '4', limit: '30' },
+      { q: '의이름', page: '5', limit: '200' }, { q: '의이름', page: '6', limit: '200' }, { q: 'ㄱㄱ', page: '2', limit: '100' }, { q: '자', page: '2', limit: '150' },
+      { q: '번호', kind: 'term' }, { q: '코드', kind: 'code' }, { q: '코드', kind: 'domain', src: 'common' }, { q: '고객', src: 'org' },
+      {}, { page: '3', limit: '50' }, { kind: 'term', page: '10', limit: '200' }, { kind: 'word' }, { src: 'common', page: '50', limit: '200' },
+    ];
+    const all = await ordered();
+    for (const i of [0, 1, 1000, 8000, all.length - 300, all.length - 2]) {
+      const r = all[i]!;
+      cases.push({ cursor: encodeDictCursor({ name: r.name, kind: r.kind, id: r.id }), limit: '200' });
+    }
+    expect(cases.length).toBeGreaterThan(150);
+    let rowsCompared = 0;
+    for (const raw of cases) {
+      const q = parseSearchQuery(raw);
+      const isAll = q.plan.mode === 'all';
+      const before = await run(legacySearchSql(q), isAll);
+      const after = await run(buildSearchSql(q), isAll);
+      expect(after, JSON.stringify(raw)).toEqual(before);
+      rowsCompared += before.rows.length;
+    }
+    expect(rowsCompared).toBeGreaterThan(5_000);
+  });
+
+  it('[F-333] 빈 검색 cursor — 표마다 (name, id) 색인 순서로 창 끝까지만 읽고 병합한다(terms 순차 검색 · 전체 정렬 없음)', async () => {
+    const all = await ordered();
+    for (const i of [1000, all.length - 400]) {
+      const r = all[i]!;
+      const plan = await planOf(buildSearchSql(parseSearchQuery({ cursor: encodeDictCursor({ name: r.name, kind: r.kind, id: r.id }), limit: '200' })), true);
+      const ns = nodes(plan);
+      // 키셋(이름) 조건으로 terms를 순차 검색하지 않는다 — 건수 가지(조건 없음)는 새 DB에서 순차 검색일 수 있어 보지 않는다
+      expect(ns.some((n) => n['Relation Name'] === 'terms' && n['Node Type'] === 'Seq Scan' && String(n.Filter ?? '').includes('name'))).toBe(false);
+      // 한 쪽을 고르는 키셋 가지(색인 조건에 name) — 건수 가지(select 1 from dict.terms)는 다른 색인만 훑는다
+      const terms = ns.filter((n) => n['Relation Name'] === 'terms' && String(n['Index Cond'] ?? '').includes('name'));
+      expect(terms.length).toBeGreaterThan(0);
+      expect(terms.every((n) => n['Node Type'] !== 'Seq Scan' && n['Index Name'] === 'terms_sort')).toBe(true);
+      // 창 끝 = 0 + 201 + 4 — 1.3만 건 표를 끝까지 읽지 않는다
+      expect(Math.max(...terms.map((n) => Number(n['Actual Rows'])))).toBeLessThanOrEqual(205);
+      expect(ns.some((n) => n['Node Type'] === 'Merge Append')).toBe(true);
+    }
+  });
+
+  it('[T-P2-102b] 순위 검색 — 기본 정렬 규칙(이름)으로 정렬하는 행은 쪽 경계 (rk, nlen) 묶음 후보뿐(일치 전체가 아니다)', async () => {
+    for (const q of ['의이름', 'ㄱㄱ', '공', '자']) {
+      const plan = await planOf(buildSearchSql(parseSearchQuery({ q, limit: '200' })), false);
+      const ns = nodes(plan);
+      const hits = Number(ns.find((n) => n['Subplan Name'] === 'CTE hits')!['Actual Rows']);
+      // 이름(기본 정렬 규칙 — COLLATE "C"가 아닌 x.name)을 정렬 키로 가진 정렬 노드의 입력 행 수
+      const nameSorts = ns.filter((n) => String(n['Node Type']).endsWith('Sort') && ((n['Sort Key'] as string[] | undefined) ?? []).some((k) => /^[a-z]+[.]name$/.test(k)));
+      expect(nameSorts.length, q).toBeGreaterThan(0);
+      const sorted = Math.max(...nameSorts.map((n) => Number(n.Plans![0]!['Actual Rows'])));
+      console.log(`[순위 정렬] ${q} — 일치 ${hits}건 중 이름 정렬 ${sorted}건`);
+      expect(hits, q).toBeGreaterThan(200);
+      expect(sorted, q).toBeLessThan(hits);
+    }
   });
 });
