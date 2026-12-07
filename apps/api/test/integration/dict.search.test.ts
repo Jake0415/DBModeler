@@ -62,13 +62,13 @@ afterAll(async () => {
 });
 
 describe('[T-P2-102] 사전 검색 API', () => {
-  it('[ST-R03] 빈 검색 = 전체 — 정확한 건수 16,648(공통 판, 상한 없음) · 이름 · id 순 50건 · 다음 쪽 cursor', async () => {
+  it('[ST-R03] 빈 검색 = 전체 — 정확한 건수 16,648(공통 판, 상한 없음) · 이름 · id · 종류 순 50건 · 다음 쪽 cursor', async () => {
     const p = await search({});
     expect(p).toMatchObject({ total: COMMON_TOTAL, totalCapped: false, mode: 'all' });
     expect(p.items).toHaveLength(50);
-    expect(p.nextCursor).toBe(encodeSearchCursor({ name: p.items[49]!.name, id: p.items[49]!.id }));
-    const order = (await pg.pool.query<{ id: string }>(`select id from (select id, name from dict.words union all select id, name from dict.domains union all select id, name from dict.terms
-      union all select id, name from dict.entity_terms union all select id, name from dict.codes) u order by name, id limit 50`)).rows.map((r) => r.id);
+    expect(p.nextCursor).toBe(encodeSearchCursor({ name: p.items[49]!.name, id: `${p.items[49]!.kind}:${p.items[49]!.id}` })); // id 칸 = 종류:id(TP2102-02)
+    const order = (await pg.pool.query<{ id: string }>(`select id from (select id, name, 'word' as kind from dict.words union all select id, name, 'domain' from dict.domains union all select id, name, 'term' from dict.terms
+      union all select id, name, 'entity-term' from dict.entity_terms union all select id, name, 'code' from dict.codes) u order by name, id, kind limit 50`)).rows.map((r) => r.id);
     expect(p.items.map((i) => i.id)).toEqual(order);
     expect((await search({ src: 'common' })).total).toBe(COMMON_TOTAL);
     expect((await search({ src: 'org' })).total).toBe(0);
@@ -78,8 +78,8 @@ describe('[T-P2-102] 사전 검색 API', () => {
     const p200 = await search({ page: '200', limit: '50' });
     expect(p200.nextCursor).not.toBeNull();
     const after = await search({ cursor: p200.nextCursor! });
-    const want = (await pg.pool.query<{ id: string }>(`select id from (select id, name from dict.words union all select id, name from dict.domains union all select id, name from dict.terms
-      union all select id, name from dict.entity_terms union all select id, name from dict.codes) u order by name, id offset 10000 limit 50`)).rows.map((r) => r.id);
+    const want = (await pg.pool.query<{ id: string }>(`select id from (select id, name, 'word' as kind from dict.words union all select id, name, 'domain' from dict.domains union all select id, name, 'term' from dict.terms
+      union all select id, name, 'entity-term' from dict.entity_terms union all select id, name, 'code' from dict.codes) u order by name, id, kind offset 10000 limit 50`)).rows.map((r) => r.id);
     expect(after.items.map((i) => i.id)).toEqual(want);
     expect(after.total).toBe(COMMON_TOTAL);
     const r = await get('/search?page=201&limit=50');
@@ -143,6 +143,57 @@ describe('[T-P2-102] 사전 검색 API', () => {
     expect(q.items[0]!.name).toBe('고객번호');
     for (let k = 1; k < q.items.length; k++) if (ranks[k] === ranks[k - 1]) expect(q.items[k]!.name.length).toBeGreaterThanOrEqual(q.items[k - 1]!.name.length);
     expect(q.nextCursor).toBeNull(); // 검색어가 있으면 cursor 없음(D-032)
+  });
+
+  it('[TP2102-01] 여러 단어 — 첫 단어가 금칙어로 맞은 항목이 금칙어 순위(0)로 맨 위', async () => {
+    const ins = (id: string, name: string, cols: Record<string, string | string[]>) => {
+      const keys = Object.keys(cols);
+      return pg.owner.pool.query(`insert into dict.words (id, src, name, chosung${keys.map((k) => `, ${k}`).join('')}) values ($1, 'org', $2, $3${keys.map((_, i) => `, $${i + 4}`).join('')})`, [id, name, chosungOf(name), ...Object.values(cols)]);
+    };
+    // A: 첫 단어 '뷁꽑쀍'은 금칙어로만, 둘째 단어 '퓛뛟읅'은 설명으로 맞음 — 붙여 쓴 말 '뷁꽑쀍퓛뛟읅'은 어디에도 없음
+    await ins('W-ZR01', '랅헿쿪긿앍이름길게', { forbidden: ['뷁꽑쀍'], description: '퓛뛟읅 설명' });
+    // B: 첫 단어가 이름으로 맞음(금칙어 아님) — 이름이 짧아 순위가 같으면 먼저
+    await ins('W-ZR02', '뷁꽑쀍짧', { description: '퓛뛟읅' });
+    const p = await search({ q: '뷁꽑쀍 퓛뛟읅' });
+    expect(p.items.map((i) => i.id)).toEqual(['W-ZR01', 'W-ZR02']);
+    await pg.owner.pool.query(`delete from dict.words where id like 'W-ZR%'`);
+  });
+
+  it('[TP2102-01 · F-310] 영문명 · 설명 · 이음동의어에서 먼저 맞은 항목은 금칙어에도 있어도 금칙어 순위가 아니다', async () => {
+    const ins = (id: string, name: string, eng: string, description: string, synonyms: string[], forbidden: string[]) =>
+      pg.owner.pool.query('insert into dict.words (id, src, name, chosung, eng, description, synonyms, forbidden) values ($1, \'org\', $2, $3, $4, $5, $6, $7)', [id, name, chosungOf(name), eng, description, synonyms, forbidden]);
+    await ins('W-ZF01', '퀣', '', '', [], ['쀏뙭퓺']); // 금칙어로만 맞음 → 0
+    await ins('W-ZF02', '쀏뙭퓺집합', '', '', [], []); // 이름 앞부분 → 2
+    await ins('W-ZF03', '퀣A', 'xx쀏뙭퓺', '', [], ['쀏뙭퓺']); // 영문명이 먼저 → 3
+    await ins('W-ZF04', '퀣B', '', '쀏뙭퓺 설명', [], ['쀏뙭퓺']); // 설명이 먼저 → 3
+    await ins('W-ZF05', '퀣C', '', '', ['쀏뙭 퓺'], ['쀏뙭퓺']); // 이음동의어(공백 흡수)가 먼저 → 3
+    const p = await search({ q: '쀏뙭퓺' });
+    expect(p.items.map((i) => i.id)).toEqual(['W-ZF01', 'W-ZF02', 'W-ZF03', 'W-ZF04', 'W-ZF05']);
+    await pg.owner.pool.query(`delete from dict.words where id like 'W-ZF%'`);
+  });
+
+  it('[TP2102-02] 빈 검색 cursor — 다른 표에 이름 · id가 같은 두 행이 쪽 경계에 걸려도 건너뛰지 않는다(정렬 이름 · id · 종류) · OFFSET 쪽도 같은 순서', async () => {
+    await pg.owner.pool.query(`insert into dict.words (id, src, name, chosung) values ('ZZ-DUP', 'org', '뀱중복경계', 'ㄲㅈㅂㄱㄱ')`);
+    await pg.owner.pool.query(`insert into dict.domains (id, src, name, chosung, data_type) values ('ZZ-DUP', 'org', '뀱중복경계', 'ㄲㅈㅂㄱㄱ', 'VARCHAR')`);
+    const all = (await pg.pool.query<{ id: string; kind: string }>(`select id, kind from (select id, name, 'word' as kind from dict.words where src = 'org' union all select id, name, 'domain' from dict.domains where src = 'org'
+      union all select id, name, 'term' from dict.terms where src = 'org' union all select id, name, 'entity-term' from dict.entity_terms where src = 'org' union all select id, name, 'code' from dict.codes where src = 'org') u order by name, id, kind`)).rows;
+    const at = all.findIndex((r) => r.id === 'ZZ-DUP');
+    expect(all[at + 1]).toEqual({ id: 'ZZ-DUP', kind: 'word' }); // domain < word
+    // 첫 쪽이 첫 행(domain)에서 끝나도록 — 다음 쪽은 같은 이름 · id의 word부터
+    const p1 = await search({ src: 'org', limit: String(at + 1) });
+    expect(p1.items.at(-1)).toMatchObject({ id: 'ZZ-DUP', kind: 'domain' });
+    const seen = p1.items.map((i) => `${i.kind}:${i.id}`);
+    let cursor = p1.nextCursor;
+    while (cursor) {
+      const p = await search({ src: 'org', limit: '200', cursor });
+      seen.push(...p.items.map((i) => `${i.kind}:${i.id}`));
+      cursor = p.nextCursor;
+    }
+    expect(seen).toEqual(all.map((r) => `${r.kind}:${r.id}`));
+    // OFFSET 쪽(쪽 크기 1) — 같은 이름 · id 두 행이 쪽마다 하나씩 domain → word
+    for (const [pg1, kind] of [[at + 1, 'domain'], [at + 2, 'word']] as const) expect((await search({ src: 'org', limit: '1', page: String(pg1) })).items[0]).toMatchObject({ id: 'ZZ-DUP', kind });
+    await pg.owner.pool.query(`delete from dict.words where id = 'ZZ-DUP'`);
+    await pg.owner.pool.query(`delete from dict.domains where id = 'ZZ-DUP'`);
   });
 
   it('종류 · 출처 필터 — 고른 종류만 · 용어는 도메인 이름', async () => {

@@ -47,10 +47,12 @@ describe('[T-P2-102] 사전 검색 입력 판정(parseSearchQuery)', () => {
     expect(errOf(() => parseSearchQuery({ cursor: 'eyJ4Ijox' })).body).toMatchObject({ code: 'VALIDATION_MALFORMED', field: 'cursor' });
   });
 
-  it('[F-287] page ≥ 2 + cursor → 400 VALIDATION_FORMAT field cursor, page 1 + cursor는 키셋', () => {
-    const cursor = encodeSearchCursor({ name: '가', id: 'W-C0001' });
+  it('[F-287] page ≥ 2 + cursor → 400 VALIDATION_FORMAT field cursor, page 1 + cursor는 키셋(TP2102-02 — id 칸 = 종류:id)', () => {
+    const cursor = encodeSearchCursor({ name: '가', id: 'word:W-C0001' });
     expect(errOf(() => parseSearchQuery({ page: '2', cursor })).body).toMatchObject({ code: 'VALIDATION_FORMAT', field: 'cursor' });
-    expect(parseSearchQuery({ page: '1', cursor }).page).toEqual({ ok: true, kind: 'keyset', after: { name: '가', id: 'W-C0001' }, limit: 50 });
+    expect(parseSearchQuery({ page: '1', cursor }).page).toEqual({ ok: true, kind: 'keyset', after: { name: '가', id: 'word:W-C0001' }, limit: 50 });
+    expect(parseSearchQuery({ cursor }).after).toEqual({ name: '가', kind: 'word', id: 'W-C0001' });
+    expect(parseSearchQuery({}).after).toBeNull();
   });
 
   it('[D-032] 검색어 + cursor → 400 VALIDATION_FORMAT field cursor(순위는 cursor에 담지 못한다)', () => {

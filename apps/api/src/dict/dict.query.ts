@@ -1,6 +1,6 @@
 import { HttpStatus } from '@nestjs/common';
 import { SEARCH_WORDS_MAX, type DictKind, type DictSearchKind, type DictSearchSrc, type ErrorCode } from '@neodb/domain';
-import { normalizeSearchQuery, parseDictKind, parseSearchFilters, planPage, planSearch, type PagePlan, type RuleFail, type SearchPlan } from '@neodb/rules';
+import { encodeSearchCursor, normalizeSearchQuery, parseDictKind, parseSearchFilters, planPage, planSearch, type PagePlan, type RuleFail, type SearchPlan } from '@neodb/rules';
 import { AppError } from '../common/errors.js';
 
 /** 검색 입력을 판정한 결과 — 규칙(@neodb/rules)의 계획을 그대로 담는다(규칙을 다시 만들지 않는다) */
@@ -9,6 +9,24 @@ export interface DictSearchQuery {
   kind: DictSearchKind;
   src: DictSearchSrc;
   page: Extract<PagePlan, { ok: true }>;
+  /** 빈 검색 키셋 위치 — cursor를 줬을 때만(TP2102-02: 정렬 키 (name, id, kind)) */
+  after: DictCursorKey | null;
+}
+
+/**
+ * 빈 검색 정렬 키 — (name, id, kind). 표마다 PK가 따로라 이름 · id만으로는 전역 유일하지 않다(TP2102-02).
+ * cursor는 규칙(encodeSearchCursor — base64url(JSON [name, id]))의 형식 그대로 쓰고, id 칸에 '종류:id'를 담는다(종류 값에는 ':'가 없다).
+ */
+export interface DictCursorKey { name: string; kind: DictKind; id: string }
+
+export const encodeDictCursor = (k: DictCursorKey): string => encodeSearchCursor({ name: k.name, id: `${k.kind}:${k.id}` });
+
+/** 규칙이 읽은 cursor의 id 칸('종류:id') → 정렬 키. 틀리면 null(400 VALIDATION_MALFORMED) */
+export function dictCursorKey(after: { name: string; id: string }): DictCursorKey | null {
+  const i = after.id.indexOf(':');
+  const kind = i > 0 ? parseDictKind(after.id.slice(0, i)) : null;
+  const id = after.id.slice(i + 1);
+  return kind && id ? { name: after.name, kind, id } : null;
 }
 
 /** 400 다음 행동 — 칸마다(디자인 가이드 §11.2: 무엇을 안 했나 · 왜 · 어떻게) */
@@ -42,11 +60,16 @@ export function parseSearchQuery(raw: Record<string, unknown>): DictSearchQuery 
   const f = parseSearchFilters({ kind: one(raw, 'kind'), src: one(raw, 'src') });
   if (!f.ok) throw fromRule(f);
   const cursor = one(raw, 'cursor');
-  // D-032 — 검색어가 있으면 순위 정렬이라 cursor(이름 · id 키셋)가 순서를 담지 못한다: page로만 넘긴다
+  // D-032 — 검색어가 있으면 순위 정렬이라 cursor(이름 · 종류 · id 키셋)가 순서를 담지 못한다: page로만 넘긴다
   if (n.q !== '' && cursor) throw searchFail('VALIDATION_FORMAT', 'cursor', '검색어가 있으면 목록 위치(cursor)를 쓰지 않고 쪽(page)으로 넘깁니다');
   const page = planPage({ page: one(raw, 'page'), limit: one(raw, 'limit'), cursor });
   if (!page.ok) throw fromRule(page);
-  return { plan: planSearch(keepWords(n.q)), kind: f.kind, src: f.src, page };
+  let after: DictCursorKey | null = null;
+  if (page.kind === 'keyset') {
+    after = dictCursorKey(page.after);
+    if (!after) throw searchFail('VALIDATION_MALFORMED', 'cursor', '목록 위치(cursor)를 읽을 수 없습니다');
+  }
+  return { plan: planSearch(keepWords(n.q)), kind: f.kind, src: f.src, page, after };
 }
 
 const ID_MAX = 64;

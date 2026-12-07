@@ -1,11 +1,11 @@
 import { HttpStatus, Inject, Injectable } from '@nestjs/common';
 import { apiError, type Actor, type DictKind, type DictSearchItem } from '@neodb/domain';
-import { canUser, capTotal, encodeSearchCursor } from '@neodb/rules';
+import { canUser, capTotal } from '@neodb/rules';
 import type { Pool } from 'pg';
 import { baseCtx } from '../auth/guards.js';
 import { POOL } from '../common/db.provider.js';
 import { AppError, fail } from '../common/errors.js';
-import type { DictSearchQuery } from './dict.query.js';
+import { encodeDictCursor, type DictSearchQuery } from './dict.query.js';
 import { buildSearchSql, KIND_TABLE } from './dict.sql.js';
 
 export interface DictSearchPage {
@@ -49,11 +49,11 @@ export class DictService {
     let items = row.rows;
     let nextCursor: string | null = null;
     if (q.plan.mode === 'all') {
-      // 빈 검색은 한 쪽 + 1건을 읽었다 — 넘친 1건이 있으면 마지막 행의 (이름, id)가 다음 쪽 cursor
+      // 빈 검색은 한 쪽 + 1건을 읽었다 — 넘친 1건이 있으면 마지막 행의 (이름, id, 종류)가 다음 쪽 cursor(TP2102-02)
       if (items.length > q.page.limit) {
         items = items.slice(0, q.page.limit);
         const last = items[items.length - 1]!;
-        nextCursor = encodeSearchCursor({ name: last.name, id: last.id });
+        nextCursor = encodeDictCursor({ name: last.name, kind: last.kind, id: last.id });
       }
     }
     return { items, total, totalCapped, nextCursor, mode: q.plan.mode };

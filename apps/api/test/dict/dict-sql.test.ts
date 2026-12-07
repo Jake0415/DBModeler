@@ -1,30 +1,50 @@
 import 'reflect-metadata';
 import { describe, expect, it } from 'vitest';
 import { encodeSearchCursor } from '@neodb/rules';
-import { parseSearchQuery } from '../../src/dict/dict.query.js';
+import { dictCursorKey, encodeDictCursor, parseSearchQuery } from '../../src/dict/dict.query.js';
 import { buildSearchSql, rankSql } from '../../src/dict/dict.sql.js';
 
 const build = (raw: Record<string, string>) => buildSearchSql(parseSearchQuery(raw));
 const rank = (q: string) => {
   const values: unknown[] = [];
-  const text = rankSql(parseSearchQuery({ q }), (v) => (values.push(v), `$${values.length}`));
+  // 같은 값은 같은 번호(buildSearchSql의 binder와 같음)
+  const text = rankSql(parseSearchQuery({ q }), (v) => { const i = values.indexOf(v); if (i < 0) values.push(v); return `$${i < 0 ? values.length : i + 1}`; });
   return { text, values };
 };
 
 describe('[T-P2-102] 사전 검색 SQL 조립', () => {
-  it('[ST-R03] 빈 검색 — 5개 표 정확한 건수(상한 없음) + 이름 · id 순 한 쪽(limit + 1)', () => {
+  it('[ST-R03 · TP2102-02] 빈 검색 — 5개 표 정확한 건수(상한 없음) + 이름 · id · 종류 순 한 쪽(limit + 1) — 색인 순 창(앞 0 · 뒤 4건 여유) 안에서만 종류 정렬', () => {
     const { text, values } = build({});
     expect(text).toContain('select (select count(*)::int from (select 1 from dict.words union all select 1 from dict.domains union all select 1 from dict.terms union all select 1 from dict.entity_terms union all select 1 from dict.codes) c)');
-    expect(text).toContain('order by name, id offset $1 limit $2');
+    expect(text).toContain('order by name, id limit $1) w order by name, id, kind limit $2');
     expect(text).not.toContain('hits'); // 상한 집계 없음
-    expect(values).toEqual([0, 51]);
+    expect(values).toEqual([55, 51]);
+    // 3쪽(OFFSET 100) — 창은 96부터 59건(앞 4 + 51 + 뒤 4), 창 안에서 4건 뒤부터 51건
+    const p3 = build({ page: '3', limit: '50' });
+    expect(p3.text).toContain('order by name, id offset $1 limit $2) w order by name, id, kind offset $3 limit $4');
+    expect(p3.values).toEqual([96, 59, 4, 51]);
+    // 종류 하나(표 하나)면 묶음이 없어 여유분 0
+    const one = build({ page: '3', limit: '50', kind: 'term' });
+    expect(one.text).toContain('order by name, id offset $1 limit $2) w order by name, id, kind limit $2');
+    expect(one.values).toEqual([100, 51]);
   });
 
-  it('빈 검색 + cursor — 키셋 (name, id) > (이름, id), OFFSET 없음', () => {
-    const { text, values } = build({ cursor: encodeSearchCursor({ name: '고객', id: 'T-C00009' }) });
-    expect(text).toContain('(name, id) > ($1, $2)');
+  it('[TP2102-02] 빈 검색 + cursor — 키셋 (name, id, kind): 뒤 종류 (name, id) >= · 같거나 앞 종류 (name, id) >, OFFSET 없음', () => {
+    const { text, values } = build({ cursor: encodeDictCursor({ name: '고객', kind: 'term', id: 'T-C00009' }) });
+    expect(text).toContain('from dict.words where (name, id) >= ($1, $2)'); // word > term
+    expect(text).toContain('from dict.domains where (name, id) > ($1, $2)'); // domain < term
+    expect(text).toContain('from dict.terms where (name, id) > ($1, $2)');
+    expect(text).toContain('from dict.entity_terms where (name, id) > ($1, $2)');
+    expect(text).toContain('from dict.codes where (name, id) > ($1, $2)');
+    expect(text).toContain('order by name, id limit $3) w order by name, id, kind limit $4');
     expect(text).not.toContain('offset');
-    expect(values).toEqual(['고객', 'T-C00009', 51]);
+    expect(values).toEqual(['고객', 'T-C00009', 55, 51]);
+  });
+
+  it('[TP2102-02] cursor id 칸 = 종류:id — 종류가 없거나 모르면 400 VALIDATION_MALFORMED(field cursor)', () => {
+    expect(dictCursorKey({ name: 'a', id: 'entity-term:E:1' })).toEqual({ name: 'a', kind: 'entity-term', id: 'E:1' });
+    for (const id of ['T-C00009', 'bogus:T1', ':T1', 'term:']) expect(dictCursorKey({ name: 'a', id })).toBeNull();
+    expect(() => build({ cursor: encodeSearchCursor({ name: '고객', id: 'T-C00009' }) })).toThrow(expect.objectContaining({ response: expect.objectContaining({ code: 'VALIDATION_MALFORMED', field: 'cursor' }) }));
   });
 
   it('종류 필터 = 표 고르기 · 출처 필터 = src 조건(값은 자리표시)', () => {
@@ -67,17 +87,30 @@ describe('[T-P2-102] 사전 검색 SQL 조립', () => {
     expect(build({ q: '고객번', page: '6', limit: '180' }).values.slice(-2)).toEqual([900, 100]);
   });
 
-  it('[F-298] 순위 — 금칙어 0 → 이름 · 약어 정확 1 → 앞부분 2 → 부분 3(3글자 이상)', () => {
+  it('[F-298 · TP2102-01 · F-310] 순위 — 금칙어 0(이름 · 약어 · 영문 · 설명 · 이음동의어에서 먼저 맞지 않음) → 이름 · 약어 정확 1 → 앞부분 2 → 부분 3', () => {
     const r = rank('고객번호');
+    const one = (c: string) => `replace(coalesce(h.${c}, ''), ' ', '') ilike $3`;
     expect(r.text).toBe(
-      "case when exists (select 1 from unnest(h.forbidden) f where replace(f, ' ', '') ilike $5) and not (h.name ilike $6 or h.abbr ilike $7) then 0 when h.name = $1 or h.abbr = $2 then 1 when h.name like $3 or h.abbr like $4 then 2 else 3 end",
+      `case when (not (${['name', 'abbr', 'eng', 'description'].map(one).join(' or ')} or exists (select 1 from unnest(h.synonyms) v where replace(v, ' ', '') ilike $3)) and exists (select 1 from unnest(h.forbidden) v where replace(v, ' ', '') ilike $3)) then 0 when h.name = $1 or h.abbr = $1 then 1 when h.name like $2 or h.abbr like $2 then 2 else 3 end`,
     );
-    expect(r.values).toEqual(['고객번호', '고객번호', '고객번호%', '고객번호%', '%고객번호%', '%고객번호%', '%고객번호%']);
+    expect(r.values).toEqual(['고객번호', '고객번호%', '%고객번호%']); // 같은 값은 같은 자리표시(한글은 대문자로 바꿔도 같다)
     expect(rank('cust').values).toContain('CUST'); // 약어는 대문자로 비교
   });
 
+  it('[TP2102-01] 여러 단어 — 붙여 쓴 말로 맞았으면 그 말의 금칙어 판정, 아니면 첫 단어의 금칙어 판정(목업 match first)', () => {
+    const r = rank('고객 번호값');
+    expect(r.text).toMatch(/^case when \(coalesce\(\(h\.name ilike \$\d+ or h\.search_extra ilike \$\d+\), false\) and \(not .+\)\) or \(not coalesce\(.+\), false\) and \(not .+\)\) then 0 when/);
+    expect(r.values).toContain('%고객번호값%'); // 붙여 쓴 말
+    expect(r.values).toContain('%고객%'); // 첫 단어(3자 이상 단어가 있어 모든 단어가 부분 일치)
+    expect(r.values).not.toContain('%번호값%'); // 둘째 단어는 순위에 쓰지 않는다
+    // 단어가 모두 2자 이하면 단어 갈래는 앞부분 일치 — 첫 단어 금칙어 판정 없음, 붙여 쓴 말(3자 이상)만
+    const s = rank('고객 번호');
+    expect(s.values).not.toContain('%고객%');
+    expect(s.text).toContain('then 0 when');
+  });
+
   it('[F-298] 순위 — 2글자는 금칙어 순위 없음 · 초성만은 초성 정확 · 앞부분 · 여러 단어는 붙여 쓴 말 기준', () => {
-    expect(rank('고객').text).toBe('case when h.name = $1 or h.abbr = $2 then 1 when h.name like $3 or h.abbr like $4 then 2 else 3 end');
+    expect(rank('고객').text).toBe('case when h.name = $1 or h.abbr = $1 then 1 when h.name like $2 or h.abbr like $2 then 2 else 3 end');
     expect(rank('ㄱㄱㅂ').text).toBe('case when h.chosung = $1 then 1 when h.chosung like $2 then 2 else 3 end');
     expect(rank('고객 번호').values).toContain('고객번호');
     expect(rankSql(parseSearchQuery({}), () => '$1')).toBe('0');
