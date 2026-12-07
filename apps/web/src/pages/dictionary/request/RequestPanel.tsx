@@ -223,10 +223,17 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
       }
       return;
     }
+    setBusy(true);
+    // BH-dictionary-012: 다른 탭에서 사용자가 바뀌었으면(같은 세션 쿠키) 처리하지 않는다
+    const who = await api.call('authGetMe', {});
+    if (who.ok && who.data.id !== props.uid) {
+      setBusy(false);
+      toast(`다른 탭에서 사용자가 바뀌었습니다(지금 ${who.data.name}) — 새로고침한 뒤 다시 처리하세요`, 'danger');
+      return;
+    }
     const bid = b.id ?? newRowKey();
     if (!b.id) save({ ...b, id: bid });
     const body = requestBody(rows, b.reason, b.dupWhy, bid);
-    setBusy(true);
     const r = await api.call('approvalsCreate', { body, headers: { 'Idempotency-Key': idem.key(JSON.stringify(body)) } });
     setBusy(false);
     idem.settle(r);

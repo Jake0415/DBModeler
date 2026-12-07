@@ -488,6 +488,13 @@ export function DictionaryPage() {
             <>
               <span className="et">‘{q}’에 맞는 표준이 없습니다</span>
               <div className="caption muted u-mb-8">필터를 지우고 다시 찾거나, 없으면 등록 신청하세요.</div>
+              {canRequest ? (
+                <>
+                  <button className="btn sm primary" type="button" id="req-q" onClick={() => setRq({ kind: 'term', name: q, nonce: Date.now() })}>
+                    ‘{q}’ 등록 신청
+                  </button>{' '}
+                </>
+              ) : null}
             </>
           ) : condCount(cond) ? (
             <span className="et">필터에 맞는 항목이 없습니다</span>
