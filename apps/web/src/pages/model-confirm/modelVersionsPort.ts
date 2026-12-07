@@ -106,8 +106,8 @@ export async function listVersions(api: ApiClient, areaId: string): Promise<Port
 }
 
 /** modelVersionsSubmit — POST …/versions/{ver}/submit(model.submit · Idempotency-Key) */
-export async function submitVersion(api: ApiClient, areaId: string, ver: number, body: ModelSubmitRequest, idempotencyKey: string, signal?: AbortSignal): Promise<PortResult<ModelSubmitResult>> {
-  return wrap<ModelSubmitResult>(await api.request('POST', '/api/v1/areas/{areaId}/versions/{ver}/submit', { path: { areaId, ver }, body, idempotencyKey, ...(signal ? { signal } : {}) }));
+export async function submitVersion(api: ApiClient, areaId: string, ver: number, body: ModelSubmitRequest, idempotencyKey: string): Promise<PortResult<ModelSubmitResult>> {
+  return wrap<ModelSubmitResult>(await api.request('POST', '/api/v1/areas/{areaId}/versions/{ver}/submit', { path: { areaId, ver }, body, idempotencyKey }));
 }
 
 /** modelVersionsGetSnapshot — snapshotId 우선, hash만이면 결재 중 > 확정 > 최근, 둘 다 없으면 그 버전의 지금 사본 */

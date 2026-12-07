@@ -30,7 +30,7 @@ export function ConfirmPanel({ ctl }: { ctl: ConfirmCtl }) {
   const h = ctl.host;
   const base = ctl.cur?.baseVer ?? ctl.versions?.latestConfirmed ?? null;
   const ex = h.stats?.ex;
-  // TP2603-01 · R1-01: 요청마다 토큰 — 대상(영역 · 작업 버전)이 바뀌거나 패널을 닫거나 사라지면 무효화(abort)
+  // TP2603-01 · R1-01: 요청마다 토큰 — 대상(영역 · 작업 버전)이 바뀌거나 패널을 닫거나 사라지면 무효화(보낸 신청은 끊지 않는다 — R2-01)
   const token = useRequestToken();
   const targetKey = `${h.areaId}|${h.ver}`;
   const { cancel } = token;
@@ -40,7 +40,7 @@ export function ConfirmPanel({ ctl }: { ctl: ConfirmCtl }) {
     setProblem(null);
     setBusy(false);
   }, [targetKey, cancel]);
-  /** 무효화된 신청 — 서버에 반영됐을 수 있으니 그 영역 버전 목록만 다시 읽는다(화면 효과 없음) */
+  /** 무효화된 신청 — 응답을 받은 뒤 그 영역 버전 목록만 다시 읽는다(화면 효과 없음, R2-01) */
   const settleStale = (areaId: string) => void qc.invalidateQueries({ queryKey: versionsKey(areaId), refetchType: 'all' });
   const close = () => {
     token.cancel();
@@ -67,12 +67,14 @@ export function ConfirmPanel({ ctl }: { ctl: ConfirmCtl }) {
     setBusy(true);
     setProblem(null);
     try {
-      // abort된 요청은 예외로 끝난다 — 무효화된 요청이면 null로 받아 다시 읽기만
-      const r = await submitVersion(api, t.areaId, t.ver, body, idem.key(JSON.stringify(body)), ticket.signal).catch((e: unknown) => {
-        if (!ticket.current()) return null;
+      // R2-01: 보낸 신청은 끊지 않는다 — 응답(성공 · 실패 · 예외)을 받은 뒤에만 다시 읽는다
+      let r: Awaited<ReturnType<typeof submitVersion>>;
+      try {
+        r = await submitVersion(api, t.areaId, t.ver, body, idem.key(JSON.stringify(body)));
+      } catch (e) {
+        if (!ticket.current()) return settleStale(t.areaId);
         throw e;
-      });
-      if (!r) return settleStale(t.areaId);
+      }
       // 무효화된 요청(닫음 · 대상 바뀜 · A → B → A 포함)은 화면에 반영하지 않는다
       if (!ticket.current()) return settleStale(t.areaId);
       const out = submitOutcome(r);

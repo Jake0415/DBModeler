@@ -358,6 +358,23 @@ describe('PN-38 확정 신청', () => {
     expect($('#pn-confirm')).not.toBeNull();
     expect(toastText()).not.toContain('확정 신청 AP-2026-0031');
   });
+  it('[TP2603-R2-01] 신청 중 패널을 닫아도 보낸 신청은 끊지 않음 — 응답 전에는 버전 목록 다시 읽기 없음, 응답 뒤 1번', async () => {
+    const f = fakeVersions(meOf('tmod'));
+    await openConfirm(f);
+    const answer = await sendDeferred(f);
+    const listed = sentOf(f, 'GET', `/api/v1/areas/${AREA}/versions`).length;
+    fireEvent.click(screen.getByText('취소'));
+    expect($('#pn-confirm')).toBeNull();
+    await settle();
+    await settle();
+    expect(sentOf(f, 'GET', `/api/v1/areas/${AREA}/versions`)).toHaveLength(listed);
+    await answer(OK201);
+    await settle();
+    await waitFor(() => expect(sentOf(f, 'GET', `/api/v1/areas/${AREA}/versions`)).toHaveLength(listed + 1));
+    await settle();
+    expect(sentOf(f, 'GET', `/api/v1/areas/${AREA}/versions`)).toHaveLength(listed + 1);
+    expect(toastText()).not.toContain('확정 신청 AP-2026-0031');
+  });
   it('[TP2603-02][PN-38] 화면 작업 버전(host.ver)과 서버 지금 버전이 다르면 보내지 않고 다시 읽기 안내', async () => {
     const f = fakeVersions(meOf('tmod'));
     await openConfirm(f, { host: { ver: 5 } });
@@ -465,6 +482,31 @@ describe('회수(MO — #mo-wd)', () => {
     await act(async () => answer({ status: 202, body: { ...f.docs[0]!.doc, step: 'withdrawn' } }));
     await settle();
     expect($('#mo-wd')).not.toBeNull();
+    expect(toastText()).not.toContain('확정 신청을 회수했습니다');
+  });
+  it('[TP2603-R2-01] 회수 중 창을 닫아도 보낸 회수는 끊지 않음 — 응답 전에는 버전 목록 다시 읽기 없음, 응답 뒤 1번', async () => {
+    const f = REVIEW();
+    await open('tmod', f);
+    await waitFor(() => expect(btn()?.textContent).toBe('회수'));
+    fireEvent.click(btn()!);
+    let answer!: (r: { status: number; body?: unknown }) => void;
+    f.queue.withdraw = [new Promise((r) => (answer = r))];
+    fireEvent.change($('#wd-why')!, { target: { value: '사유' } });
+    await act(async () => {
+      fireEvent.click($('#wd-go')!);
+    });
+    expect(sentOf(f, 'POST', '/api/v1/approvals/AP-2026-0031/withdraw')).toHaveLength(1);
+    const listed = sentOf(f, 'GET', `/api/v1/areas/${AREA}/versions`).length;
+    fireEvent.click(screen.getByText('취소', { selector: '#mo-wd button' }));
+    expect($('#mo-wd')).toBeNull();
+    await settle();
+    await settle();
+    expect(sentOf(f, 'GET', `/api/v1/areas/${AREA}/versions`)).toHaveLength(listed);
+    await act(async () => answer({ status: 202, body: { ...f.docs[0]!.doc, step: 'withdrawn' } }));
+    await settle();
+    await waitFor(() => expect(sentOf(f, 'GET', `/api/v1/areas/${AREA}/versions`)).toHaveLength(listed + 1));
+    await settle();
+    expect(sentOf(f, 'GET', `/api/v1/areas/${AREA}/versions`)).toHaveLength(listed + 1);
     expect(toastText()).not.toContain('확정 신청을 회수했습니다');
   });
   it('[BH-model-059] 검토 중 — 신청자가 아니면 숨김(결재선이라 사본은 봄)', async () => {

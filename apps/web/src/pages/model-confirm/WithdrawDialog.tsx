@@ -48,19 +48,19 @@ export function WithdrawDialog({ target, onClose }: { target: WithdrawTarget; on
   };
   const go = async () => {
     if (busy || !why.trim()) return;
-    // R1-01: 이 창의 요청 토큰 — 창을 닫거나(다시 열면 새 창) 사라지면 무효화 · abort, 늦은 응답은 이 창 밖에 효과를 내지 않는다
+    // R1-01: 이 창의 요청 토큰 — 창을 닫거나(다시 열면 새 창) 사라지면 무효화, 늦은 응답은 이 창 밖에 효과를 내지 않는다
+    // R2-01: 보낸 회수는 끊지 않는다 — 응답(성공 · 실패 · 예외)을 받은 뒤에만 그 영역 버전 목록을 다시 읽는다
     const ticket = token.start();
     const settleStale = () => void qc.invalidateQueries({ queryKey: versionsKey(target.areaId), refetchType: 'all' });
     setBusy(true);
     try {
-      // abort된 요청은 예외로 끝난다 — 무효화된 요청이면 null로 받아 다시 읽기만
-      const r = await api
-        .call('approvalsWithdraw', { path: { id: docId }, body: { why: why.trim() }, headers: { 'If-Match': String(target.rev) }, signal: ticket.signal })
-        .catch((e: unknown) => {
-          if (!ticket.current()) return null;
-          throw e;
-        });
-      if (!r) return settleStale();
+      let r: Awaited<ReturnType<typeof api.call<'approvalsWithdraw'>>>;
+      try {
+        r = await api.call('approvalsWithdraw', { path: { id: docId }, body: { why: why.trim() }, headers: { 'If-Match': String(target.rev) } });
+      } catch (e) {
+        if (!ticket.current()) return settleStale();
+        throw e;
+      }
       if (!ticket.current()) return settleStale();
       const out = withdrawOutcome(r.ok ? { ok: true, status: r.status } : { ok: false, status: r.status, error: r.error }, docId);
       toast(out.text, out.ok ? 'info' : 'danger');

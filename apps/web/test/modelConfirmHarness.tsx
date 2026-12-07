@@ -81,8 +81,18 @@ function Host(p: { host: ModelConfirmHost; check?: ModelCheckPort }) {
 
 export function renderConfirm(me: Me, responder: Responder, o: { host?: Partial<ModelConfirmHost>; path?: string; check?: ModelCheckPort; today?: string } = {}) {
   const api = createApiClient({
+    // 진짜 fetch처럼 abort 신호를 존중한다 — abort되면 응답을 기다리지 않고 AbortError로 끝난다(R2-01)
     fetch: async (u, init = {}) => {
-      const r = await responder(String(u), init);
+      const sig = init.signal;
+      const aborted = () => new DOMException('The operation was aborted.', 'AbortError');
+      if (sig?.aborted) throw aborted();
+      const pending = Promise.resolve(responder(String(u), init));
+      const r = sig
+        ? await new Promise<Awaited<typeof pending>>((resolve, reject) => {
+            sig.addEventListener('abort', () => reject(aborted()), { once: true });
+            pending.then(resolve, reject);
+          })
+        : await pending;
       return r instanceof Response ? r : new Response(r.body === undefined ? null : JSON.stringify(r.body), { status: r.status, headers: { 'content-type': 'application/json' } });
     },
   });
