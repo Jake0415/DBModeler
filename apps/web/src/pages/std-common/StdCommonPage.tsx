@@ -51,9 +51,29 @@ export function StdCommonPage() {
     const t = setTimeout(() => setQ(text.trim()), 150);
     return () => clearTimeout(t);
   }, [text, q]);
+  // L-3: 주소 ↔ 상태(사전 화면과 같은 규칙). 같은 경로에서 주소가 바뀌면(링크 · 뒤로/앞으로 가기 · 주소 창) 새 주소의 tab · q · sel을 되살리고,
+  // 상태가 바뀌면 이 화면 키만 replace로 맞춘다. 화면이 스스로 쓴 주소(wrote)는 한 번만 ‘내 것’으로 넘겨 주소 → 상태 → 주소가 돌지 않게 한다(TP2103-R1-02)
+  const seen = useRef(loc.search);
+  const wrote = useRef<string | null>(null);
   useEffect(() => {
+    if (loc.search !== seen.current) {
+      seen.current = loc.search;
+      const mine = loc.search === wrote.current;
+      wrote.current = null;
+      if (!mine) {
+        const r = readStd(loc.search);
+        setTab(r.tab);
+        setText(r.q);
+        setQ(r.q.trim());
+        setSel(r.sel);
+        return;
+      }
+    }
     const next = writeStd(loc.search, { tab, q, sel });
-    if (next !== loc.search) void nav({ pathname: loc.pathname, search: next, hash: loc.hash }, { replace: true });
+    if (next !== loc.search) {
+      wrote.current = next;
+      void nav({ pathname: loc.pathname, search: next, hash: loc.hash }, { replace: true });
+    }
   }, [tab, q, sel, loc.pathname, loc.search, loc.hash, nav]);
   useEffect(() => {
     if (!focusAfter.current) return;
@@ -103,16 +123,18 @@ export function StdCommonPage() {
   });
 
   const rows = useMemo<DictSearchItem[]>(() => (list.data?.pages ?? []).flatMap((p) => p.items), [list.data]);
-  const { hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage } = list;
+  const { hasNextPage, isFetching, isFetchingNextPage, isFetchNextPageError, fetchNextPage } = list;
   useEffect(() => {
     const el = sentinel.current;
-    if (!el || !hasNextPage || isFetchNextPageError || typeof IntersectionObserver === 'undefined') return;
+    // TP2103-R1-01: 받는 중(400 뒤 첫 쪽 다시 받기 포함)에는 감시하지 않는다 — 이어 받기가 첫 쪽 요청을 취소하고 옛 cursor를 다시 보내지 않게.
+    // 받기가 끝나면 다시 감시를 걸고, 그때 표 끝이 보이면 새로 받은 쪽의 cursor로 이어 받는다
+    if (!el || !hasNextPage || isFetching || isFetchNextPageError || typeof IntersectionObserver === 'undefined') return;
     const io = new IntersectionObserver((es) => {
-      if (es.some((e) => e.isIntersecting) && !isFetchingNextPage) void fetchNextPage();
+      if (es.some((e) => e.isIntersecting) && !isFetchingNextPage) void fetchNextPage({ cancelRefetch: false });
     });
     io.observe(el);
     return () => io.disconnect();
-  }, [hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage, rows.length]);
+  }, [hasNextPage, isFetching, isFetchingNextPage, isFetchNextPageError, fetchNextPage, rows.length]);
 
   const here = safeReturnTo(loc.pathname + loc.search + loc.hash);
   for (const e of [list.error, editions.error, detail.error, all.error]) {

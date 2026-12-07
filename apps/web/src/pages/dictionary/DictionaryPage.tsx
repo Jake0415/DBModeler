@@ -214,18 +214,20 @@ export function DictionaryPage() {
   }, [pages]);
   const refetching = list.isPlaceholderData;
   const live = useLiveCount(first && !refetching ? liveText(first) : null);
-  const { hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage } = list;
+  const { hasNextPage, isFetching, isFetchingNextPage, isFetchNextPageError, fetchNextPage } = list;
 
   // L-7: 표 끝 감시 행에 닿으면 다음 쪽 — 이어 받기 실패가 보이는 동안은 멈춘다([다시 시도]로만)
   useEffect(() => {
     const el = sentinel.current;
-    if (!el || !hasNextPage || isFetchNextPageError || typeof IntersectionObserver === 'undefined') return;
+    // TP2103-R1-01: 받는 중(400 뒤 첫 쪽 다시 받기 포함)에는 감시하지 않는다 — 이어 받기가 첫 쪽 요청을 취소하고 옛 cursor를 다시 보내지 않게.
+    // 받기가 끝나면 다시 감시를 걸고, 그때 표 끝이 보이면 새로 받은 쪽의 cursor로 이어 받는다
+    if (!el || !hasNextPage || isFetching || isFetchNextPageError || typeof IntersectionObserver === 'undefined') return;
     const io = new IntersectionObserver((es) => {
-      if (es.some((e) => e.isIntersecting) && !isFetchingNextPage) void fetchNextPage();
+      if (es.some((e) => e.isIntersecting) && !isFetchingNextPage) void fetchNextPage({ cancelRefetch: false });
     });
     io.observe(el);
     return () => io.disconnect();
-  }, [hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage, rows.length]);
+  }, [hasNextPage, isFetching, isFetchingNextPage, isFetchNextPageError, fetchNextPage, rows.length]);
 
   // 지운 뒤 포커스 — 남은 조건 칩, 없으면 [필터](목업 335줄)
   useEffect(() => {
