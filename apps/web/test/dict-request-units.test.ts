@@ -8,6 +8,7 @@ import { addDraft, readDrafts, removeDraft, writeDrafts } from '../src/pages/dic
 import { checkReason, requestBody, requestTitle, submitFailure } from '../src/pages/dictionary/request/submit';
 import { domainName, domainRow, entityRow, termRow, wordRow } from '../src/pages/dictionary/request/forms';
 import { applySame, samePreview } from '../src/pages/dictionary/request/same';
+import { pendingDoc } from '../src/pages/dictionary/request/sel';
 
 class Mem implements Storage {
   m = new Map<string, string>();
@@ -251,5 +252,12 @@ describe('같은 값 일괄 변경(목업 #mo-same — DX-18)', () => {
   it('[MD-16][BH-dictionary-071] 미리보기 — 바뀌는 항목만', () => {
     const p = samePreview([{ id: 'a', name: 'A', cur: '설명' }, { id: 'b', name: 'B', cur: '새 값' }], 'set', '', '새 값');
     expect(p).toEqual([{ id: 'a', name: 'A', cur: '설명', next: '새 값' }]);
+  });
+});
+
+describe('진행 중 신청 칸(202 pendingForItem)', () => {
+  it('[MD-10][BH-dictionary-092] 볼 수 있는 문서는 docId, 못 보는 문서는 null(R-07)', () => {
+    expect(pendingDoc({ visible: true, docId: 'REQ-2026-0009' })).toBe('REQ-2026-0009');
+    expect(pendingDoc({ visible: false, docId: null })).toBeNull();
   });
 });

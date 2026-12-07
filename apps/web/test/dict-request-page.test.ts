@@ -24,7 +24,7 @@ const DETAILS = [
   detailOf('term', { id: 'T-1' }),
   detailOf('word', { id: 'W-1', name: '고객', abbr: 'CUST', ver: 2 }),
   detailOf('code', { id: 'C-1' }),
-  detailOf('word', { id: 'W-P', name: '진행', abbr: 'PRG', pending: [{ doc: 'REQ-2026-0009' }] }),
+  detailOf('word', { id: 'W-P', name: '진행', abbr: 'PRG', pending: [{ visible: true, docId: 'REQ-2026-0009', step: 'da', op: 'change', req: 'tda', reqName: '시험 DA' }] }),
 ];
 
 function server(id = 'tmod', opts: { meAfter?: string } = {}) {

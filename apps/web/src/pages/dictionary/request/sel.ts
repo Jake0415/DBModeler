@@ -29,8 +29,8 @@ export function useResolveSel(sel: string): { resolved: string | null | undefine
   return { resolved: bare ? (q.isFetched ? (q.data ?? null) : undefined) : undefined };
 }
 
-/** 상세 pending 한 줄의 문서 번호 — 열람 판정으로 숨겨졌으면 null(‘다른 신청이 진행 중’만, R-07). 칸 이름 doc(202와 맞춤) */
+/** 상세 pending 한 줄의 문서 번호 — 202 pendingForItem의 docId. 열람 판정으로 못 보는 문서는 null(‘다른 신청이 진행 중’만, R-07) */
 export function pendingDoc(p: Record<string, unknown>): string | null {
-  const v = p.doc ?? p.docId;
+  const v = p.docId;
   return typeof v === 'string' && v ? v : null;
 }
