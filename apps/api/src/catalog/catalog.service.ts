@@ -80,7 +80,7 @@ async function loadActor(db: Db | DbTx, id: string): Promise<(Actor & { sessRev:
 /**
  * catalog(T-P2-404) — 시스템 · 업무 영역 · 명명 템플릿 · 시스템 타입 매핑.
  * 권한은 두 번: 컨트롤러 가드(@Can — 대상 없이) + 여기서 실행 직전 대상 시스템까지(denyCodeOf · lookupDenyCode — 범위 밖 403 FORBIDDEN_SCOPE · 범위 안 없음 404).
- * 쓰기는 트랜잭션 안에서 실행자를 DB에서 다시 읽어 같은 판정(그사이 권한 회수 → 403 FORBIDDEN_STALE_PERMISSION, 세션 rev 바뀜 → 401 SESSION_REVOKED).
+ * 쓰기는 트랜잭션 안에서 업무 잠금을 얻은 뒤 실행자를 DB에서 다시 읽어 같은 판정(그사이 권한 회수 → 403 FORBIDDEN_STALE_PERMISSION, 세션 rev 바뀜 → 401 SESSION_REVOKED).
  * 감사는 업무 변경과 같은 트랜잭션(§13.5) — 감사 쓰기가 실패하면 전부 되돌리고 500 SERVER_AUDIT_FAILED.
  */
 @Injectable()
@@ -120,16 +120,19 @@ export class CatalogService {
   }
 
   /**
-   * 쓰기 트랜잭션 — 맨 앞에서 실행자를 DB에서 다시 읽어 같은 권한 · 대상으로 판정한다(가드 뒤 그사이 회수 · 중지 · 기한).
-   * 고유 제약 위반(경합)은 409로, 그 밖의 오류는 그대로.
+   * 쓰기 트랜잭션 — ① lock: 업무 잠금(권고 잠금 · 대상 행 FOR UPDATE)을 먼저 얻고 대상 시스템을 알려 준다 →
+   * ② 잠금을 얻은 **뒤** 실행자를 DB에서 다시 읽어 같은 권한 · 대상으로 판정(TP2404-02 — 잠금 대기 중 회수 · 중지 · 기한 · 세션 회수) →
+   * ③ fn: 쓰기. 고유 제약 위반(경합)은 409로, 그 밖의 오류는 그대로.
    */
-  private async write<T>(actor: Actor, origin: WriteOrigin, pid: PermId, system: string | null, fn: (tx: DbTx) => Promise<T>, dup?: (constraint: string) => AppError): Promise<T> {
+  private async write<L, T>(
+    actor: Actor, origin: WriteOrigin, pid: PermId,
+    lock: (tx: DbTx) => Promise<{ system: string | null; locked: L }>, fn: (tx: DbTx, locked: L) => Promise<T>, dup?: (constraint: string) => AppError,
+  ): Promise<T> {
     try {
       return await this.db.transaction(async (tx) => {
-        const fresh = await loadActor(tx, actor.id);
-        if (!fresh || origin.rev === null || fresh.sessRev !== origin.rev) throw fail('SESSION_REVOKED', undefined, { detail: { reason: 'stale' } });
-        if (!canUser(this.ctx(), fresh, pid, system ? { system } : undefined)) throw fail('FORBIDDEN_STALE_PERMISSION');
-        return fn(tx);
+        const { system, locked } = await lock(tx);
+        await this.recheckActor(tx, actor, origin, pid, system);
+        return fn(tx, locked);
       });
     } catch (e) {
       if (e instanceof AppError) throw e;
@@ -137,6 +140,17 @@ export class CatalogService {
       if (c !== null && dup) throw dup(c);
       throw e;
     }
+  }
+
+  /**
+   * 실행 직전 재검사(같은 트랜잭션) — 실행자 사용자 행을 FOR SHARE로 잠근 뒤(회수 · 중지는 sess_rev를 올리는 UPDATE라 이 트랜잭션이 끝날 때까지 기다린다)
+   * 새 문장으로 다시 읽는다(READ COMMITTED — 잠금 대기 중 커밋된 회수가 보인다). 세션 rev가 다르면 401 SESSION_REVOKED, 권한 · 범위가 없으면 403 FORBIDDEN_STALE_PERMISSION.
+   */
+  private async recheckActor(tx: DbTx, actor: Actor, origin: WriteOrigin, pid: PermId, system: string | null): Promise<void> {
+    await tx.select({ id: U.id }).from(U).where(eq(U.id, actor.id)).for('share');
+    const fresh = await loadActor(tx, actor.id);
+    if (!fresh || origin.rev === null || fresh.sessRev !== origin.rev) throw fail('SESSION_REVOKED', undefined, { detail: { reason: 'stale' } });
+    if (!canUser(this.ctx(), fresh, pid, system ? { system } : undefined)) throw fail('FORBIDDEN_STALE_PERMISSION');
   }
 
   private async audit(tx: DbTx, actor: Actor, origin: WriteOrigin, a: { act: string; target: string; why: string; sysCode: string; kind?: 'admin' | 'work'; before?: AuditValues | null; after?: AuditValues | null }, verb: string) {
@@ -160,7 +174,7 @@ export class CatalogService {
 
   /**
    * 시스템 목록 — 조회 범위 안 시스템만(visibleSystems — 범위 밖은 403이 아니라 빠진다, R-11).
-   * 정렬: 담당 시스템 먼저 → 이름(한국어 순) → 코드(R-18 — 첫 화면이 담당 시스템을 고르게). 시스템 수는 적어 걸러 낸 뒤 자른다(cursor = 마지막 코드).
+   * 정렬: 담당 시스템 먼저 → 이름(한국어 순) → 코드(R-18 — 첫 화면이 담당 시스템을 고르게, D-034 — 조각 정렬 문구도 이 순서). 시스템 수는 적어 걸러 낸 뒤 자른다(cursor = 마지막 코드 — 정렬 전체에서 그 다음부터라 쪽 경계에서 빠짐 · 겹침 없음).
    */
   async listSystems(actor: Actor, raw: Record<string, unknown>): Promise<{ items: SystemDto[]; nextCursor: string | null }> {
     const d = denyCodeOf(this.ctx(), actor, 'model.view');
@@ -187,8 +201,10 @@ export class CatalogService {
     const d = denyCodeOf(this.ctx(), actor, 'settings');
     if (d) throw this.deny(d, '시스템 등록', 'settings');
     const s = parseSystemCreate(body);
-    return this.write(actor, origin, 'settings', null, async (tx) => {
+    return this.write(actor, origin, 'settings', async (tx) => {
       await tx.execute(sql`select pg_advisory_xact_lock(hashtext('catalog.systems'))`);
+      return { system: null, locked: null };
+    }, async (tx) => {
       await this.assertSystemUnique(tx, { code: s.code, name: s.name });
       await tx.insert(SYS).values({ code: s.code, name: s.name, description: s.description, dbms: s.dbms, dbmsVersion: s.dbmsVersion, schemaName: s.schema, finalModel: s.finalModel, createdBy: actor.id });
       const types = await this.logicalTypes(tx);
@@ -225,10 +241,12 @@ export class CatalogService {
     const code = await this.systemGate(actor, 'settings', systemCodeOrNull(rawCode), '시스템 정보 수정');
     const rev = parseIfMatch(ifMatch);
     const p = parseSystemUpdate(body);
-    return this.write(actor, origin, 'settings', code, async (tx) => {
+    return this.write(actor, origin, 'settings', async (tx) => {
       await tx.execute(sql`select pg_advisory_xact_lock(hashtext('catalog.systems'))`);
       const [locked] = await tx.select({ rev: SYS.rev }).from(SYS).where(and(eq(SYS.code, code), isNull(SYS.deletedAt))).for('update');
       if (!locked) throw notFound();
+      return { system: code, locked };
+    }, async (tx, locked) => {
       if (locked.rev !== rev) throw stale();
       const cur = await this.findSystem(tx, code);
       const info = { name: p.name ?? cur.name, description: p.description ?? cur.description, dbmsVersion: p.dbmsVersion ?? cur.dbmsVersion, schema: p.schema ?? cur.schema };
@@ -318,7 +336,7 @@ export class CatalogService {
   async createArea(actor: Actor, rawCode: string, body: unknown, origin: WriteOrigin): Promise<AreaDto> {
     const code = await this.systemGate(actor, 'area.create', systemCodeOrNull(rawCode), '업무 영역 만들기');
     const p = parseAreaCreate(body);
-    return this.write(actor, origin, 'area.create', code, async (tx) => {
+    return this.write(actor, origin, 'area.create', async () => ({ system: code, locked: null }), async (tx) => {
       await this.assertOwner(tx, p.owner, code);
       const [row] = await tx.insert(AREA).values({ systemCode: code, name: p.name, description: p.description, owner: p.owner, createdBy: actor.id }).returning({ id: AREA.id });
       await this.audit(tx, actor, origin, {
@@ -334,15 +352,17 @@ export class CatalogService {
     const a = await this.areaGate(actor, 'area.info', rawId, '업무 영역 정보 수정');
     const rev = parseIfMatch(ifMatch);
     const p = parseAreaUpdate(body);
-    return this.write(actor, origin, 'area.info', a.systemCode, async (tx) => {
-      const [locked] = await tx.select({ rev: AREA.rev, name: AREA.name, description: AREA.description, owner: AREA.owner }).from(AREA)
+    return this.write(actor, origin, 'area.info', async (tx) => {
+      const [locked] = await tx.select({ rev: AREA.rev, name: AREA.name, description: AREA.description, owner: AREA.owner, systemCode: AREA.systemCode }).from(AREA)
         .where(and(eq(AREA.id, a.id), isNull(AREA.deletedAt))).for('update');
       if (!locked) throw notFound();
+      return { system: locked.systemCode, locked }; // 잠근 행의 소속 시스템으로 재검사
+    }, async (tx, locked) => {
       if (locked.rev !== rev) throw stale();
       const next = { name: p.name ?? locked.name, description: p.description ?? locked.description, owner: p.owner === undefined ? locked.owner : p.owner };
       const keys = (['name', 'description', 'owner'] as const).filter((k) => next[k] !== locked[k]);
       if (!keys.length) return this.findArea(tx, a.id);
-      if (next.owner !== locked.owner) await this.assertOwner(tx, next.owner, a.systemCode);
+      if (next.owner !== locked.owner) await this.assertOwner(tx, next.owner, locked.systemCode);
       await tx.update(AREA).set({ ...next, rev: locked.rev + 1 }).where(eq(AREA.id, a.id));
       const LB = { name: '이름', description: '설명', owner: '담당' } as const;
       const names = await this.userNames(tx, [locked.owner, next.owner]);
@@ -400,12 +420,15 @@ export class CatalogService {
     const code = await this.systemGate(actor, 'type.map', systemCodeOrNull(rawCode), '타입 매핑 수정');
     const rev = parseIfMatch(ifMatch);
     const p = parseTypeMapUpdate(body);
-    return this.write(actor, origin, 'type.map', code, async (tx) => {
+    return this.write(actor, origin, 'type.map', async (tx) => {
       const [s] = await tx.select({ dbms: SYS.dbms }).from(SYS).where(eq(SYS.code, code));
       if (!s) throw notFound();
       await tx.insert(TM).values({ systemCode: code, rules: {} }).onConflictDoNothing();
-      const [locked] = await tx.select({ rules: TM.rules, rev: TM.rev }).from(TM).where(eq(TM.systemCode, code)).for('update');
-      if (locked!.rev !== rev) throw stale();
+      const [row] = await tx.select({ rules: TM.rules, rev: TM.rev }).from(TM).where(eq(TM.systemCode, code)).for('update');
+      return { system: code, locked: { ...row!, dbms: s.dbms } };
+    }, async (tx, locked) => {
+      const s = { dbms: locked.dbms };
+      if (locked.rev !== rev) throw stale();
       const fit = new Map((await this.logicalTypes(tx)).filter((t) => typeFits(t, code, s.dbms)).map((t) => [t.ab, t]));
       for (const [ab, list] of Object.entries(p.rules)) {
         const t = fit.get(ab);
@@ -413,10 +436,10 @@ export class CatalogService {
         const err = typeRulesError(list, t);
         if (err) throw badFormat(ab, err);
       }
-      const before = (locked!.rules ?? {}) as TypeMap;
+      const before = (locked.rules ?? {}) as TypeMap;
       const changed = Object.keys(p.rules).filter((ab) => JSON.stringify(before[ab] ?? null) !== JSON.stringify(p.rules[ab]));
       if (!changed.length) return this.typeMapOf(tx, code);
-      await tx.update(TM).set({ rules: { ...before, ...p.rules }, rev: locked!.rev + 1, updatedAt: new Date(), updatedBy: actor.id }).where(eq(TM.systemCode, code));
+      await tx.update(TM).set({ rules: { ...before, ...p.rules }, rev: locked.rev + 1, updatedAt: new Date(), updatedBy: actor.id }).where(eq(TM.systemCode, code));
       await this.audit(tx, actor, origin, {
         act: '데이터 타입 — 시스템 매핑 변경', target: `${code} · ${changed.join(', ')}`, why: p.reason, sysCode: code,
         before: Object.fromEntries(changed.map((ab) => [ab, (before[ab] ?? null) as unknown as AuditValues[string]])),

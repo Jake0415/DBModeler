@@ -97,7 +97,9 @@ function owner(o: Obj): string | null | undefined {
   const v = o.owner;
   if (v === undefined || v === null) return v;
   if (typeof v !== 'string') throw badFormat('owner');
-  return v.trim() || null;
+  const id = v.trim();
+  if (!id) throw badFormat('owner', '담당을 비우려면 null을 보냅니다'); // F-331 — 빈 문자열이 담당 해제가 되지 않게
+  return id;
 }
 export interface AreaCreateInput { name: string; description: string; owner: string | null }
 export function parseAreaCreate(v: unknown): AreaCreateInput {

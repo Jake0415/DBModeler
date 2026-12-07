@@ -56,7 +56,7 @@ describe('[T-P2-404] 입력 해석 — 영역 · 타입 매핑 · 미리보기 �
     expect(parseAreaCreate({ name: ' 인사 ' })).toEqual({ name: '인사', description: '', owner: null });
     expect(err(() => parseAreaCreate({ name: '   ' }))).toMatchObject({ code: 'VALIDATION_REQUIRED_INPUT', field: 'name' });
     expect(err(() => parseAreaCreate({ name: 'a', owner: 3 }))).toMatchObject({ code: 'VALIDATION_FORMAT', field: 'owner' });
-    expect(parseAreaCreate({ name: 'a', owner: ' ' }).owner).toBeNull();
+    expect(err(() => parseAreaCreate({ name: 'a', owner: ' ' }))).toMatchObject({ code: 'VALIDATION_FORMAT', field: 'owner' }); // F-331 — 빈 담당은 해제가 아니라 400
   });
   it('영역 수정: 빈 본문 400 · 담당 null 허용 · 모르는 칸 400', () => {
     expect(err(() => parseAreaUpdate({}))).toMatchObject({ code: 'VALIDATION_MALFORMED' });

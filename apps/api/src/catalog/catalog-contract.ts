@@ -625,7 +625,7 @@ export const CATALOG_OPS = {
         "name": "cursor",
         "in": "query",
         "required": false,
-        "description": "앞 페이지 응답의 nextCursor. 첫 페이지는 비운다",
+        "description": "앞 페이지 응답의 nextCursor(그 페이지 마지막 항목의 키 — 목록 정렬 순서에서 그 다음부터). 첫 페이지는 비운다",
         "schema": {
           "type": "string"
         }
@@ -718,7 +718,7 @@ export const CATALOG_OPS = {
         "name": "cursor",
         "in": "query",
         "required": false,
-        "description": "앞 페이지 응답의 nextCursor. 첫 페이지는 비운다",
+        "description": "앞 페이지 응답의 nextCursor(그 페이지 마지막 항목의 키 — 목록 정렬 순서에서 그 다음부터). 첫 페이지는 비운다",
         "schema": {
           "type": "string"
         }

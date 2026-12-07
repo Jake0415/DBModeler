@@ -375,4 +375,125 @@ describe('통합: catalog API(T-P2-404)', () => {
       expect(await pg.db.select().from(AREA).where(and(eq(AREA.systemCode, 'ERP'), like(AREA.name, '행렬-%')))).toHaveLength(4);
     });
   });
+  describe('수정 1 — 잠금 뒤 재검사(TP2404-02) · 쪽 경계(TP2404-03)', () => {
+    /** 다른 연결이 행 잠금을 잡은 동안 요청을 보내고, 요청이 잠금을 기다리는 것을 확인한 뒤 between()을 커밋하고 잠금을 푼다 */
+    async function whileLocked(lockSql: string, args: unknown[], send: () => Promise<Reply>, between: () => Promise<unknown>): Promise<Reply> {
+      const holder = await pg.pool.connect();
+      try {
+        await holder.query('begin');
+        await holder.query(lockSql, args);
+        const p = send();
+        const waiting = async () => (await pg.pool.query<{ n: number }>("select count(*)::int as n from pg_stat_activity where wait_event_type = 'Lock'")).rows[0]!.n;
+        for (let i = 0; i < 100 && (await waiting()) < 1; i++) await new Promise((r) => setTimeout(r, 50));
+        expect(await waiting(), '요청이 업무 잠금을 기다려야 한다').toBeGreaterThanOrEqual(1);
+        await between();
+        await holder.query('commit');
+        return await p;
+      } finally {
+        holder.release();
+      }
+    }
+    async function login(id: string, o: MkUser): Promise<void> {
+      await mk(id, o);
+      const r = await api.login(id, PW);
+      expect(r.status).toBe(200);
+      ck[id] = r.cookie!;
+    }
+
+    it('업무 영역 수정 — 잠금 대기 중 역할 회수 → 잠금을 얻은 뒤 재검사로 403 FORBIDDEN_STALE_PERMISSION · 아무것도 안 바뀜 · 감사 없음', async () => {
+      await login('trv1', { roles: ['modeler'], systems: ['ERP'] });
+      const id = (await createArea('ERP', '경합영역1', 'tadm')).body.id as string;
+      const r = await whileLocked('select 1 from catalog.areas where id = $1 for update', [id],
+        () => req('PATCH', `/areas/${id}`, { who: 'trv1', ifMatch: 1, body: { name: '경합영역1-바뀜' } }),
+        () => pg.db.delete(schema.userRoles).where(eq(schema.userRoles.userId, 'trv1')));
+      expect(r.status, JSON.stringify(r.body)).toBe(403);
+      expect(r.body).toMatchObject({ code: 'FORBIDDEN_STALE_PERMISSION' });
+      const [row] = await pg.db.select({ name: AREA.name, rev: AREA.rev }).from(AREA).where(eq(AREA.id, id));
+      expect(row).toEqual({ name: '경합영역1', rev: 1 });
+      expect((await auditsOf(`(${id})`)).map((a) => a.act)).toEqual(['업무 영역 만들기']);
+    });
+
+    it('업무 영역 수정 — 잠금 대기 중 담당 시스템 회수 → 403 FORBIDDEN_STALE_PERMISSION', async () => {
+      await login('trv2', { roles: ['modeler'], systems: ['ERP'] });
+      const id = (await createArea('ERP', '경합영역2', 'tadm')).body.id as string;
+      const r = await whileLocked('select 1 from catalog.areas where id = $1 for update', [id],
+        () => req('PATCH', `/areas/${id}`, { who: 'trv2', ifMatch: 1, body: { description: '바뀜' } }),
+        () => pg.db.delete(US).where(eq(US.userId, 'trv2')));
+      expect(r.body).toMatchObject({ code: 'FORBIDDEN_STALE_PERMISSION' });
+      expect((await pg.db.select({ d: AREA.description }).from(AREA).where(eq(AREA.id, id)))[0]!.d).toBe('');
+    });
+
+    it('타입 매핑 수정 — 잠금 대기 중 세션 회수(sess_rev 올림) → 401 SESSION_REVOKED · 매핑 그대로', async () => {
+      await login('trv3', { roles: ['da'], systems: ['ERP'] });
+      const before = (await req('GET', '/systems/ERP/type-map', { who: 'trv3' })).body;
+      const ab = Object.keys(before.rules as object)[0]!;
+      const r = await whileLocked('select 1 from types.type_maps where system_code = $1 for update', ['ERP'],
+        () => req('PUT', '/systems/ERP/type-map', { who: 'trv3', ifMatch: before.rev as number, body: { rules: { [ab]: (before.rules as Record<string, unknown>)[ab] }, reason: '경합' } }),
+        () => pg.db.update(schema.users).set({ sessRev: 99 }).where(eq(schema.users.id, 'trv3')));
+      expect(r.status, JSON.stringify(r.body)).toBe(401);
+      expect(r.body).toMatchObject({ code: 'SESSION_REVOKED' });
+      expect((await pg.db.select({ rev: TM.rev }).from(TM).where(eq(TM.systemCode, 'ERP')))[0]!.rev).toBe(before.rev);
+    });
+
+    it('시스템 정보 수정 — 잠금 대기 중 Admin 역할 회수 → 403 · 회수가 없으면 같은 경로로 200(대조)', async () => {
+      await login('trv4', { roles: ['admin'], systems: ['전체'] });
+      const cur = (await req('GET', '/systems/HR', { who: 'trv4' })).body;
+      const ok = await whileLocked('select 1 from catalog.systems where code = $1 for update', ['HR'],
+        () => req('PATCH', '/systems/HR', { who: 'trv4', ifMatch: cur.rev as number, body: { description: '대조' } }), async () => undefined);
+      expect(ok.status, JSON.stringify(ok.body)).toBe(200);
+      const r = await whileLocked('select 1 from catalog.systems where code = $1 for update', ['HR'],
+        () => req('PATCH', '/systems/HR', { who: 'trv4', ifMatch: ok.body.rev as number, body: { description: '회수 뒤' } }),
+        () => pg.db.delete(schema.userRoles).where(eq(schema.userRoles.userId, 'trv4')));
+      expect(r.body).toMatchObject({ code: 'FORBIDDEN_STALE_PERMISSION' });
+      expect((await pg.db.select({ d: SYS.description }).from(SYS).where(eq(SYS.code, 'HR')))[0]!.d).toBe('대조');
+    });
+
+    /** limit을 바꿔 가며 끝까지 넘긴 결과가 한 번에 받은 목록과 같아야 한다(빠짐 · 겹침 없음) */
+    async function walk(url: string, who: string, key: 'code' | 'id'): Promise<void> {
+      const all = ((await req('GET', `${url}?limit=200`, { who })).body.items as Array<Record<string, string>>).map((x) => x[key]);
+      for (const limit of [1, 2, 3]) {
+        const got: string[] = [];
+        let cursor: string | null = null;
+        for (let i = 0; i < 100; i++) {
+          const r = await req('GET', `${url}?limit=${limit}${cursor ? `&cursor=${cursor}` : ''}`, { who });
+          expect(r.status, JSON.stringify(r.body)).toBe(200);
+          got.push(...(r.body.items as Array<Record<string, string>>).map((x) => x[key]!));
+          cursor = r.body.nextCursor as string | null;
+          if (!cursor) break;
+        }
+        expect(got, `limit ${limit}`).toEqual(all);
+        expect(new Set(got).size).toBe(got.length);
+      }
+    }
+
+    it('[R-18] 시스템 목록 쪽 경계 — 담당/비담당 경계 · 정렬상 같은 이름(NFC/NFD)에서 빠짐 · 겹침 없음, 순서 = 담당 먼저 → 이름 → 코드', async () => {
+      const same = '동명시스템';
+      await createSystem('PGB', { name: same.normalize('NFC') });
+      await createSystem('PGA', { name: same.normalize('NFD') }); // 바이트는 달라 저장되지만 한국어 정렬에서는 같은 이름 → 코드로 가른다
+      await createSystem('PGC', { name: '가나다' });
+      await login('tpg', { roles: ['modeler'], systems: ['PGC', 'PGB'] });
+      const items = (await req('GET', '/systems?limit=200', { who: 'tpg' })).body.items as Array<{ code: string; name: string }>;
+      expect(items.slice(0, 2).map((x) => x.code)).toEqual(['PGC', 'PGB']); // 담당 먼저(그 안에서 이름 순)
+      const rest = items.slice(2);
+      const ko = new Intl.Collator('ko');
+      expect(rest.map((x) => x.code)).toEqual([...rest].sort((a, b) => ko.compare(a.name, b.name) || (a.code < b.code ? -1 : 1)).map((x) => x.code));
+      expect(rest.findIndex((x) => x.code === 'PGA')).toBeGreaterThanOrEqual(0); // 비담당 PGA는 이름이 같은 PGB(담당)와 떨어져 비담당 쪽에
+      await walk('/systems', 'tpg', 'code');
+      await walk('/systems', 'tadm', 'code');
+    });
+
+    it('업무 영역 목록 쪽 경계 — 정렬상 같은 이름(NFC/NFD)은 id로 갈라 빠짐 · 겹침 없음', async () => {
+      for (const n of ['나영역', '가영역'.normalize('NFC'), '가영역'.normalize('NFD'), '다영역']) expect((await createArea('PGC', n, 'tadm')).status).toBe(201);
+      const items = (await req('GET', '/systems/PGC/areas?limit=200', { who: 'tpg' })).body.items as Array<{ id: string; name: string }>;
+      expect(items.map((x) => x.name.normalize('NFC'))).toEqual(['가영역', '가영역', '나영역', '다영역']);
+      expect(items[0]!.id < items[1]!.id).toBe(true);
+      await walk('/systems/PGC/areas', 'tpg', 'id');
+    });
+
+    it('[F-331] 담당에 빈 문자열은 400(담당 해제는 null만)', async () => {
+      const id = (await createArea('ERP', '빈담당', 'tadm')).body.id as string;
+      expect((await req('PATCH', `/areas/${id}`, { who: 'tadm', ifMatch: 1, body: { owner: '  ' } })).body).toMatchObject({ code: 'VALIDATION_FORMAT', field: 'owner' });
+      expect((await createArea('ERP', '빈담당2', 'tadm', { owner: '' })).body).toMatchObject({ code: 'VALIDATION_FORMAT', field: 'owner' });
+    });
+  });
 });
