@@ -11,8 +11,10 @@
   },
   "dependencies": {
     "@fastify/cookie": "^11.0.2",
+    "@fastify/multipart": "10.1.9",
     "@neodb/db": "0.1.0",
     "@neodb/domain": "0.1.0",
+    "@neodb/model-doc": "0.1.0",
     "@neodb/rules": "0.1.0",
     "@nestjs/common": "^12.6.3",
     "@nestjs/core": "^12.6.3",
@@ -21,6 +23,7 @@
     "@node-rs/argon2": "^2.0.2",
     "drizzle-orm": "^0.45.4",
     "reflect-metadata": "^0.2.2",
-    "rxjs": "^7.8.2"
+    "rxjs": "^7.8.2",
+    "yjs": "13.6"
   }
 }

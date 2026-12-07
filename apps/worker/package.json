@@ -10,7 +10,14 @@
     "dev": "tsc -b && node --env-file-if-exists=../../.env dist/main.js"
   },
   "dependencies": {
+    "@neodb/db": "0.1.0",
+    "@neodb/domain": "0.1.0",
+    "@neodb/model-doc": "0.1.0",
+    "@neodb/rules": "0.1.0",
+    "exceljs": "4.4.0",
+    "node-stream-zip": "1.17.0",
     "pg": "^8.23.1",
-    "pg-boss": "^12.41.0"
+    "pg-boss": "^12.41.0",
+    "yjs": "13.6"
   }
 }
