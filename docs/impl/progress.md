@@ -188,11 +188,11 @@
 | T-P2-703 | DDL 출력(기본 = 최신 확정본) · 게이트 B(SC-37) · 산출물(SC-38) · 준수율 — D-041 | P2 | FE | L2 | 병합됨 | e5898ee · G4 build · tc · lint · vitest 181파일 3739 통과 | claude-opus-5-5 · medium | [지시서](specs/T-P2-703.md) |
 | T-P2-303 | 엑셀 정의서 가져오기 화면(SC-36a) | P2 | FE | L2 | 병합됨 | a126cbe · G4 build · tc · lint · vitest 185파일 3808 · 통합 486 통과 | claude-opus-5-5 · medium | [지시서](specs/T-P2-303.md) |
 | T-P2-601b | 601 남은 계약 — 확정본 docId 규칙(F-449) · NOTIFY at 연도(F-450) | P2 | 계약 | L1 | 대기 | — | claude-opus-5-5 · medium | [지시서](specs/T-P2-601b.md) |
-| T-P2-406a | 모델 캔버스 의존성(@xyflow/react · elkjs · model-doc · yjs) · vitest 별칭 | P2 | 계약 | L1 | 대기 | — | claude-opus-5-5 · medium | [지시서](specs/T-P2-406a.md) · D-042 |
+| T-P2-406a | 모델 캔버스 의존성(@xyflow/react · elkjs · model-doc · yjs) · vitest 별칭 | P2 | 계약 | L1 | 진행 중 | 시작 | claude-opus-5-5 · medium | [지시서](specs/T-P2-406a.md) · D-042 |
 | T-P2-406 | 모델 캔버스 틀 · 엔터티/속성 편집 · IE 표기 · 밀도 · 성능(포트, D-042) | P2 | FE | L3 | 대기(406a 뒤) | — | claude-opus-5-5 · medium | [지시서](specs/T-P2-406.md) |
 | T-P2-406c | 관계 · FK · LG-R07 · PK 삭제 · 물리 전환 · 게이트 A | P2 | FE | L3 | 대기(406 뒤) | — | claude-opus-5-5 · medium | [지시서](specs/T-P2-406c.md) |
 | T-P2-406g | 표 보기 · 사전 탭 · 다이어그램 보기 · 트리 · Ctrl+F | P2 | FE | L2 | 대기(406 뒤) | — | claude-opus-5-5 · medium | [지시서](specs/T-P2-406g.md) |
-| T-P2-603 | 확정 신청(PN-38) · 검증 패널 틀 · 결재함 모델 문서 · 제출 사본 탭(포트, D-042) | P2 | FE | L2 | 대기(601 G4 뒤) | — | claude-opus-5-5 · medium | [지시서](specs/T-P2-603.md) |
+| T-P2-603 | 확정 신청(PN-38) · 검증 패널 틀 · 결재함 모델 문서 · 제출 사본 탭(포트, D-042) | P2 | FE | L2 | 진행 중 | 시작(포트, D-042) | claude-opus-5-5 · medium | [지시서](specs/T-P2-603.md) |
 | T-P2-702 | outputs BE — DDL · 테이블 정의서(worker) · 준수율 · 내려받기 감사 | P2 | BE | L3 | 대기(601b 뒤 — 702a는 601b에 합침) | — | claude-opus-5-5 · medium | [지시서](specs/T-P2-702.md) |
 | T-P2-703b | 703 화면 임시 손 타입 · 가짜 서버를 실제 계약 타입으로(F-433 · F-442 · F-446) | P2 | FE | L1 | 대기(702 뒤, 704 전) | — | claude-opus-5-5 · medium | [지시서](specs/T-P2-702.md) |
 | T-P2-605a | 업무 검토 계약 — iam.user_areas · act attach_final · biz_unassigned(F-438) | P2 | 계약 | L2 | 대기(601b 뒤 — 마이그레이션 0010) | — | claude-opus-5-5 · medium | [지시서](specs/T-P2-605a.md) |
@@ -201,7 +201,7 @@
 | T-P2-602c | collab VersionGate pin/unpin · RPC 서버 · 결재 중 연결 닫기 · 만료 정리 | P2 | 공동 편집 | L4 | 대기(403 · 601b · 602a 뒤) | — | claude-opus-5-5 · medium | [지시서](specs/T-P2-602c.md) |
 | T-P2-602 | 확정 신청 BE — 고정 → 검증 → 커밋 · F-449 · 사본 선택 | P2 | BE | L4 | 대기(601b · 602a · 605 뒤, 제출 통합은 602c 뒤) | — | claude-opus-5-5 · medium | [지시서](specs/T-P2-602.md) |
 | T-P2-603w | 603 포트 → 602 생성물 타입 · 실제 연결 확인 | P2 | FE | L1 | 대기(602 뒤, 604 전) | — | claude-opus-5-5 · medium | [지시서](specs/T-P2-603.md) |
-| T-P2-601 | 스냅샷 · 해시 · 버전 상태 스키마 + API 계약(0009 · exports 포함 — D-040) | P2 | 계약 | L3 | 병합 대기 | 재리뷰 2 높음 1(R2-01 확정본 docId — 계약 설명 · 602 동작) → 병합을 막지 않고 601b(계약 L1) + 602 필수로(F-449), 낮음 1 F-450. 막힌 경로(602 · 603 · 605 · 702 · 501)를 풀기 위함 | claude-opus-5-5 · medium | [지시서](specs/T-P2-601.md) |
+| T-P2-601 | 스냅샷 · 해시 · 버전 상태 스키마 + API 계약(0009 · exports 포함 — D-040) | P2 | 계약 | L3 | 병합됨 | 4bc4b48 + 생성 파일 수정 병합 · G4 build · tc · lint · 통합 499 · api:check, 실패했던 openapi.test 재실행 통과(13파일 220) | claude-opus-5-5 · medium | [지시서](specs/T-P2-601.md) |
 | T-P2-701 | 산출물 · 표준 검사 계약(STD_STATUSES · CONFLICT_GATE_BLOCKED · F-010) | P2 | 계약 | L3 | 병합됨 | 수정 3 · 재리뷰 3 통과 · G4 통과(생성물 갱신 443f54b) | claude-opus-5-5 · medium | [지시서](specs/T-P2-701.md) |
 | T-P2-403a | apps/collab 앱 틀 · 의존성(@hocuspocus/server 4.9.0 · yjs) · 잠금 파일 | P2 | 계약 | L1 | 병합 | 통과 | claude-opus-5-5 · medium | [지시서](specs/T-P2-403a.md) · worktree t-p2-403a · 403 시작 조건(조정자 추가 2026-12-08) · 구현 fa23039 · 조정자 확인 · 병합 1f331f0(G4 build · typecheck · lint · vitest 3215 통과, main npm install) |
 | T-P2-403 | collab 서버 — 인증 · 조회 범위 · 쓰기 검증 · 내구 저장 · 체크포인트 · 저장 ACK | P2 | 공동 편집 | L4 | 진행 | 수정 2 — 재리뷰 1 치명 2 · 높음 3(01 · 02 · 04 · 07 남은 부분) | claude-opus-5-5 · medium | [지시서](specs/T-P2-403.md) · 403a 병합 뒤 시작 · 406이 model-doc protocol.ts를 공용 프로토콜로 씀(조정자 동의) |
