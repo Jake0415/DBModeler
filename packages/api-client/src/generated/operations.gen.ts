@@ -3,7 +3,7 @@
 
 import type { ErrorCode } from '@neodb/domain';
 import type { PermId } from '@neodb/rules';
-import type { AuditLogListEventsData, AuditLogListEventsResponses, AuthChangePasswordData, AuthChangePasswordResponses, AuthGetMeData, AuthGetMeResponses, AuthLoginData, AuthLoginResponses, AuthLogoutData, AuthLogoutResponses, IamCreateUserData, IamCreateUserResponses, IamGetUserData, IamGetUserResponses, IamListUsersData, IamListUsersResponses, IamResetUserPasswordData, IamResetUserPasswordResponses, IamResumeUserData, IamResumeUserResponses, IamStopUserData, IamStopUserResponses, IamUnlockUserData, IamUnlockUserResponses, IamUpdateUserData, IamUpdateUserResponses } from './types.gen.js';
+import type { AuditLogListEventsData, AuditLogListEventsResponses, AuthChangePasswordData, AuthChangePasswordResponses, AuthGetMeData, AuthGetMeResponses, AuthLoginData, AuthLoginResponses, AuthLogoutData, AuthLogoutResponses, DictionaryGetItemData, DictionaryGetItemResponses, DictionaryListCommonEditionsData, DictionaryListCommonEditionsResponses, DictionarySearchItemsData, DictionarySearchItemsResponses, IamCreateUserData, IamCreateUserResponses, IamGetUserData, IamGetUserResponses, IamListUsersData, IamListUsersResponses, IamResetUserPasswordData, IamResetUserPasswordResponses, IamResumeUserData, IamResumeUserResponses, IamStopUserData, IamStopUserResponses, IamUnlockUserData, IamUnlockUserResponses, IamUpdateUserData, IamUpdateUserResponses } from './types.gen.js';
 
 /** 권한 표시(x-perm) — 권한 id · 권한 id 배열(그중 하나면 됨, 서비스가 다시 판정) · 공개 · 로그인만 */
 export type OperationPerm = PermId | readonly PermId[] | '@public' | '@session';
@@ -23,6 +23,9 @@ export const OPERATIONS = {
   authGetMe: { method: "GET", url: "/api/v1/auth/me", perm: "@session", errors: ["AUTH_REQUIRED", "SESSION_EXPIRED", "SESSION_REVOKED", "SERVER_INTERNAL"] },
   authLogin: { method: "POST", url: "/api/v1/auth/login", perm: "@public", errors: ["AUTH_INVALID_CREDENTIALS", "AUTH_ACCOUNT_LOCKED", "AUTH_ACCOUNT_STOPPED", "AUTH_ACCOUNT_EXPIRED", "AUTH_TEMP_PASSWORD_EXPIRED", "SESSION_ORIGIN_MISMATCH", "VALIDATION_MALFORMED", "SERVER_INTERNAL"] },
   authLogout: { method: "POST", url: "/api/v1/auth/logout", perm: "@session", errors: ["AUTH_REQUIRED", "SESSION_EXPIRED", "SESSION_REVOKED", "SESSION_ORIGIN_MISMATCH", "VALIDATION_MALFORMED", "SERVER_INTERNAL"] },
+  dictionaryGetItem: { method: "GET", url: "/api/v1/dictionary/{kind}/{id}", perm: "dict.view", errors: ["AUTH_REQUIRED", "SESSION_EXPIRED", "SESSION_REVOKED", "SESSION_PASSWORD_CHANGE_REQUIRED", "FORBIDDEN", "VALIDATION_FORMAT", "NOT_FOUND", "SERVER_INTERNAL"] },
+  dictionaryListCommonEditions: { method: "GET", url: "/api/v1/dictionary/common-editions", perm: "dict.view", errors: ["AUTH_REQUIRED", "SESSION_EXPIRED", "SESSION_REVOKED", "SESSION_PASSWORD_CHANGE_REQUIRED", "FORBIDDEN", "SERVER_INTERNAL"] },
+  dictionarySearchItems: { method: "GET", url: "/api/v1/dictionary/search", perm: "dict.view", errors: ["AUTH_REQUIRED", "SESSION_EXPIRED", "SESSION_REVOKED", "SESSION_PASSWORD_CHANGE_REQUIRED", "FORBIDDEN", "VALIDATION_FORMAT", "VALIDATION_MALFORMED", "SERVER_INTERNAL"] },
   iamCreateUser: { method: "POST", url: "/api/v1/users", perm: "users", errors: ["AUTH_REQUIRED", "SESSION_EXPIRED", "SESSION_REVOKED", "SESSION_PASSWORD_CHANGE_REQUIRED", "SESSION_ORIGIN_MISMATCH", "FORBIDDEN", "FORBIDDEN_STALE_PERMISSION", "VALIDATION_REQUIRED_INPUT", "VALIDATION_REQUIRED_SELECT", "VALIDATION_FORMAT", "VALIDATION_MALFORMED", "CONFLICT_DUPLICATE", "CONFLICT_STATE", "SERVER_INTERNAL", "SERVER_AUDIT_FAILED"] },
   iamGetUser: { method: "GET", url: "/api/v1/users/{id}", perm: "users", errors: ["AUTH_REQUIRED", "SESSION_EXPIRED", "SESSION_REVOKED", "SESSION_PASSWORD_CHANGE_REQUIRED", "FORBIDDEN", "NOT_FOUND", "SERVER_INTERNAL"] },
   iamListUsers: { method: "GET", url: "/api/v1/users", perm: "users", errors: ["AUTH_REQUIRED", "SESSION_EXPIRED", "SESSION_REVOKED", "SESSION_PASSWORD_CHANGE_REQUIRED", "FORBIDDEN", "VALIDATION_MALFORMED", "SERVER_INTERNAL"] },
@@ -42,6 +45,9 @@ export interface OperationTypes {
   authGetMe: { data: AuthGetMeData; responses: AuthGetMeResponses };
   authLogin: { data: AuthLoginData; responses: AuthLoginResponses };
   authLogout: { data: AuthLogoutData; responses: AuthLogoutResponses };
+  dictionaryGetItem: { data: DictionaryGetItemData; responses: DictionaryGetItemResponses };
+  dictionaryListCommonEditions: { data: DictionaryListCommonEditionsData; responses: DictionaryListCommonEditionsResponses };
+  dictionarySearchItems: { data: DictionarySearchItemsData; responses: DictionarySearchItemsResponses };
   iamCreateUser: { data: IamCreateUserData; responses: IamCreateUserResponses };
   iamGetUser: { data: IamGetUserData; responses: IamGetUserResponses };
   iamListUsers: { data: IamListUsersData; responses: IamListUsersResponses };

@@ -166,15 +166,15 @@ describe('DB 역할 · 권한 — 초기화 SQL로 역할을 만든 컨테이너
     ]);
   });
 
-  it('업무 스키마(iam · audit · dict — 0003)는 neodb_app USAGE가 있고 모든 스키마 · 개체 소유는 neodb_owner · pg_trgm이 있다', async () => {
+  it('업무 스키마(iam · audit · dict · catalog · types · model)는 neodb_app USAGE가 있고 모든 스키마 · 개체 소유는 neodb_owner · pg_trgm이 있다', async () => {
     const r = await su.pool.query(`select
       (select string_agg(nspname, ',' order by nspname) from pg_namespace where nspname not like 'pg\\_%' and nspname not in ('information_schema', 'public')
          and has_schema_privilege('neodb_app', oid, 'USAGE')) as app_usage,
-      (select count(*)::int from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname in ('iam', 'audit', 'drizzle')
+      (select count(*)::int from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname in ('iam', 'audit', 'drizzle', 'dict', 'catalog', 'types', 'model')
          and c.relkind in ('r', 'p', 'S') and c.relowner <> 'neodb_owner'::regrole) as foreign_owned,
       (select extname from pg_extension where extname = 'pg_trgm') as trgm,
       pg_get_userbyid((select datdba from pg_database where datname = current_database())) as db_owner`);
-    expect(r.rows[0]).toEqual({ app_usage: 'audit,dict,iam', foreign_owned: 0, trgm: 'pg_trgm', db_owner: 'neodb_owner' });
+    expect(r.rows[0]).toEqual({ app_usage: 'audit,catalog,dict,iam,model,types', foreign_owned: 0, trgm: 'pg_trgm', db_owner: 'neodb_owner' });
   });
 
   it('소유 계정 사전 점검은 통과하고, 앱 계정으로 붙으면 이유를 보이며 멈춘다', async () => {

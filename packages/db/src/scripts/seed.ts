@@ -7,6 +7,7 @@ import { eq } from 'drizzle-orm';
 import { createDb, describeDbTarget, formatDbError, ownerDbUrl, type Db } from '../index.js';
 import { describeLoad, editionFiles, loadCommonEdition, unpackEdition, type PackedEdition } from '../dict-seed.js';
 import { ownerPreflight } from '../roles.js';
+import { seedCatalogDefaults } from '../catalog-seed.js';
 import { users, userRoles, userSystems, auditEvents } from '../schema.js';
 
 /**
@@ -14,6 +15,7 @@ import { users, userRoles, userSystems, auditEvents } from '../schema.js';
  *  1) 최초 관리자 한 명만 — 운영 설치에서 목업 계정은 만들지 않는다 (§13.6).
  *     임시 비밀번호는 한 번만 출력하고, 첫 로그인에서 바꾸기 전에는 비밀번호 변경만 할 수 있다.
  *  2) 공통표준 판(packages/db/seed-data/common-<판>.json — T-P2-101). 같은 판 · 같은 원본이면 건너뛴다.
+ *  3) 기본 논리 타입 · DBMS 기본 매핑 · 기본 명명 템플릿(T-P2-401). 있는 행은 그대로.
  */
 async function seedAdmin(db: Db): Promise<void> {
   const id = (process.env.SEED_ADMIN_ID ?? 'admin').toLowerCase();
@@ -48,6 +50,9 @@ async function main() {
     await ownerPreflight(pool);
     await seedAdmin(db);
     await seedCommonEditions(db);
+    // 기본 논리 타입 · DBMS 기본 매핑 · 기본 명명 템플릿(T-P2-401) — 다시 실행 안전, 관리자가 이미 있어도 돈다(공통표준 판 다음)
+    const cat = await seedCatalogDefaults(db);
+    console.log(`기본 타입 · 매핑 · 명명 템플릿: 논리 타입 ${cat.logicalTypes} · DBMS 매핑 ${cat.defaultTypeMaps} · 템플릿 ${cat.namingTemplates}건 추가(있는 행은 그대로)`);
   } finally { await pool.end(); }
 }
 main().catch((e) => { console.error(formatDbError(e)); process.exit(1); });

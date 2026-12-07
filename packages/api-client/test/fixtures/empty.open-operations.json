@@ -1,0 +1,4 @@
+{
+  "$comment": "공개 · 세션 전용 operation이 없는 계약 조각(contract/fragments/*.openapi.json) 검사용 빈 허용 목록 — 조각에는 @public · @session operation이 없다(T-P2-401).",
+  "operations": []
+}
