@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { render } from '@testing-library/react';
 import { QueryClient } from '@tanstack/react-query';
-import { MemoryRouter, useLocation } from 'react-router';
+import { MemoryRouter, useLocation, useNavigate } from 'react-router';
 import { createApiClient, type Me } from '@neodb/api-client';
 import { AppProviders } from '../src/App';
 import { MeContext } from '../src/context';
@@ -16,7 +16,7 @@ import { useConfirmCtl } from '../src/pages/model-confirm/useConfirmCtl';
 import type { ModelCheckPort } from '../src/pages/model-confirm/modelCheckPort';
 import type { ConfirmPanelName, ModelConfirmHost } from '../src/pages/model-confirm/types';
 import type { Responder } from './render';
-import { AREA } from './modelVersionsServer';
+import { AREA, AREA2 } from './modelVersionsServer';
 
 export const hostOf = (o: Partial<ModelConfirmHost> = {}): ModelConfirmHost => ({
   areaId: AREA,
@@ -35,6 +35,7 @@ export const hostOf = (o: Partial<ModelConfirmHost> = {}): ModelConfirmHost => (
 
 function Host(p: { host: ModelConfirmHost; check?: ModelCheckPort }) {
   const loc = useLocation();
+  const nav = useNavigate();
   const sp = new URLSearchParams(loc.search);
   const [, setPanel] = useState<ConfirmPanelName>(null);
   const host: ModelConfirmHost = {
@@ -50,6 +51,9 @@ function Host(p: { host: ModelConfirmHost; check?: ModelCheckPort }) {
   return (
     <>
       <output data-testid="location">{loc.pathname + loc.search}</output>
+      <button type="button" id="go-area" onClick={() => void nav(`/model?area=${AREA2}`)}>
+        다른 영역
+      </button>
       <span className="badge mono" id="ver">
         <SnapBadge ctl={ctl} fallback="v4 작업 중" />
       </span>

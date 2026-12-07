@@ -232,6 +232,20 @@ export function preSubmit(i: { hold: string | null; block: number | null; access
   return { ok: true };
 }
 
+/* ---------- 보낼 대상 고정(TP2603-02) ---------- */
+export const STALE_TARGET = '작업 버전이 바뀌었습니다 — 최신 상태를 다시 불러온 뒤 신청하세요';
+/**
+ * 경로(areaId · ver) · expectedRev · expectedSeq가 같은 작업 버전에서 온 값인지 — host.save.serverSeq는 host.ver의 순번이고,
+ * expectedRev는 서버 지금 버전(cur)의 rev다. 둘이 같은 edit 버전이 아니면 보내지 않는다.
+ */
+export function submitTarget(
+  host: { areaId: string; ver: number; save: Pick<ModelSaveState, 'serverSeq'> },
+  cur: ModelVersionSummary | null,
+): { ok: true; areaId: string; ver: number; expectedRev: number; expectedSeq: number } | { ok: false; text: string } {
+  if (!cur || cur.state !== 'edit' || cur.ver !== host.ver) return { ok: false, text: STALE_TARGET };
+  return { ok: true, areaId: host.areaId, ver: cur.ver, expectedRev: cur.rev, expectedSeq: host.save.serverSeq };
+}
+
 /* ---------- 신청 · 회수 결과 ---------- */
 export type SubmitOutcome =
   | { kind: 'ok'; text: string; docId: string }

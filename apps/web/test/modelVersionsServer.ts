@@ -1,13 +1,14 @@
 // 모델 버전 · 확정 신청 · 스냅샷(model-versions.openapi.json) + 모델 결재 문서 조회 · 회수 + catalog 시스템 가짜 서버 — 화면 시험용(outputsServer.ts 방식).
 // 모양은 계약 조각 스키마 · 예시 그대로(해시 `sha256:` + 64자 · UUID · 필수 칸 — F-442). 계약 밖 선택 칸(D-042 ②)은 extras가 켜져 있을 때만 채운다.
-// 열람 판정은 서버(602) 몫이라 시험이 답을 정한다 — 문서 · 사본 · 항목마다 visible. 못 보면 404(존재를 숨김 — APPR_HIDDEN_ERROR).
+// 열람 판정은 서버(602) 몫이라 시험이 문서마다 visible로 답을 정한다 — 못 보면 404(존재를 숨김 — APPR_HIDDEN_ERROR, 없는 문서와 같은 응답).
+// 사본 · 항목의 열람은 계약(modelVersionsGetSnapshot 설명)대로 연결 문서를 따른다 — 확정본은 조회 범위 안 누구나(문서 링크가 없어도), 그 밖은 연결 문서를 볼 수 있을 때만.
 // 그 밖의 경로는 fallback(예: fakeAppr 결재 서버)으로 넘긴다.
 import type { ApprovalDetail, Me } from '@neodb/api-client';
 import type { ModelSnapshotMeta } from '@neodb/domain';
 import type { ModelSnapshot, ModelVersionSummary, SnapshotItemRow } from '../src/pages/model-confirm/modelVersionsPort';
 import type { Responder } from './render';
 
-export type Canned = { status: number; body?: unknown } | 'network';
+export type Canned = { status: number; body?: unknown } | 'network' | Promise<{ status: number; body?: unknown }>;
 
 export const AREA = '7d1c0e2a-4b5f-4c6d-8e9f-0a1b2c3d4e5f';
 export const AREA2 = '8e2d1f3b-5c6a-4d7e-9fa0-1b2c3d4e5f60';
@@ -91,8 +92,10 @@ export interface FakeVersions {
   areaId: string;
   versions: ModelVersionSummary[];
   latestConfirmed: number | null;
-  /** 사본 — visible = 이 사람이 열람할 수 있나 */
-  snapshots: Array<{ snap: ModelSnapshot; visible: boolean }>;
+  /** 사본 — 열람은 연결 문서를 따른다(seeSnap) */
+  snapshots: Array<{ snap: ModelSnapshot }>;
+  /** 작업본의 지금 저장 순번 — 고정 순번이 이것(expectedSeq보다 크면 409 CONFLICT_STALE_REVISION) */
+  seq: number;
   /** 모델 결재 문서 — visible이 아니면 404 */
   docs: Array<{ doc: ApprovalDetail; visible: boolean }>;
   /** 제출 사본 항목 — 문서별, 없으면 404 */
@@ -112,13 +115,14 @@ const json = (init: RequestInit): unknown => (typeof init.body === 'string' ? (J
 export const err = (status: number, code: string, message: string, detail?: unknown) => ({ status, body: detail === undefined ? { code, message } : { code, message, detail } });
 export const NOT_FOUND = err(404, 'NOT_FOUND', '요청을 처리하지 않았습니다. 찾는 대상이 없습니다 — 삭제됐거나 다른 곳으로 옮겨졌을 수 있습니다. 목록을 새로고침하거나 홈에서 다시 시작하세요');
 
-export function fakeVersions(me: Me | null, o: Partial<Pick<FakeVersions, 'versions' | 'latestConfirmed' | 'snapshots' | 'docs' | 'items' | 'system' | 'extras'>> = {}, fallback?: Responder): FakeVersions {
+export function fakeVersions(me: Me | null, o: Partial<Pick<FakeVersions, 'versions' | 'latestConfirmed' | 'snapshots' | 'docs' | 'items' | 'system' | 'extras' | 'seq'>> = {}, fallback?: Responder): FakeVersions {
   const f: FakeVersions = {
     me,
     areaId: AREA,
     versions: o.versions ?? [ver({ ver: 4 }), ver({ ver: 3, state: 'confirmed', snapshot: meta({ ver: 3 }), docId: 'AP-2026-0012' })],
     latestConfirmed: o.latestConfirmed === undefined ? 3 : o.latestConfirmed,
-    snapshots: o.snapshots ?? [{ snap: snapshot({ meta: meta({ ver: 3 }), kind: 'confirmed', docId: 'AP-2026-0012' }), visible: true }],
+    snapshots: o.snapshots ?? [{ snap: snapshot({ meta: meta({ ver: 3 }), kind: 'confirmed', docId: 'AP-2026-0012' }) }],
+    seq: o.seq ?? 128,
     docs: o.docs ?? [],
     items: o.items ?? {},
     system: o.system ?? { code: 'ERP', name: '통합ERP', finalModel: true },
@@ -140,6 +144,8 @@ export function fakeVersions(me: Me | null, o: Partial<Pick<FakeVersions, 'versi
         return r;
       };
       const record = () => f.sent.push({ url, method, body: b, headers });
+      /** 계약: 확정본 = 조회 범위 안 누구나, 결재 중 · 반려 · 회수 사본 = 연결 문서를 볼 수 있는 사람만(문서가 이 서버에 없으면 결재 서버가 보여 주는 문서) */
+      const seeSnap = (sn: ModelSnapshot) => sn.kind === 'confirmed' || (f.docs.find((d) => d.doc.id === sn.docId)?.visible ?? true);
       if (path === '/api/v1/auth/me') return f.me ? { status: 200, body: f.me } : err(401, 'AUTH_REQUIRED', 'x');
       if (path === `/api/v1/systems/${f.system.code}` && method === 'GET') {
         record();
@@ -162,16 +168,16 @@ export function fakeVersions(me: Me | null, o: Partial<Pick<FakeVersions, 'versi
         if (!v) return NOT_FOUND;
         const req = b as { expectedRev: number; expectedSeq: number; title: string; why: string };
         if (v.state !== 'edit') return err(409, 'CONFLICT_STATE', '확정 신청하지 않았습니다. 그사이 상태가 바뀌었습니다. 최신 상태로 다시 불러온 뒤 다시 하세요', { state: v.state });
-        if (req.expectedRev !== v.rev) return err(409, 'CONFLICT_STALE_REVISION', '저장하지 않았습니다. 그사이 다른 사람이 먼저 바꿨습니다. 최신 상태를 다시 불러온 뒤 고치세요', { frozenSeq: 131, expectedSeq: req.expectedSeq });
+        if (req.expectedRev !== v.rev || req.expectedSeq < f.seq) return err(409, 'CONFLICT_STALE_REVISION', '저장하지 않았습니다. 그사이 다른 사람이 먼저 바꿨습니다. 최신 상태를 다시 불러온 뒤 고치세요', { frozenSeq: f.seq, expectedSeq: req.expectedSeq });
         const docId = 'AP-2026-0031';
         const sm = meta({ ver: v.ver, id: uuid(900 + v.ver), hash: hash('7'), by: f.me?.id ?? 'tmod' });
-        const result = { docId, snapshotId: sm.id, snapshotHash: sm.hash, frozenSeq: req.expectedSeq };
+        const result = { docId, snapshotId: sm.id, snapshotHash: sm.hash, frozenSeq: f.seq };
         f.idem.set(key, { sig, result });
         v.state = 'review';
         v.snapshot = sm;
         v.docId = docId;
         v.rev += 1;
-        f.snapshots.push({ snap: snapshot({ meta: sm, kind: 'review', docId }), visible: true });
+        f.snapshots.push({ snap: snapshot({ meta: sm, kind: 'review', docId }) });
         f.docs.push({ doc: modelDoc({ id: docId, req: f.me?.id ?? 'tmod', reqName: f.me?.name ?? '', actions: { approve: false, reject: false, rejectItems: false, withdraw: true } }), visible: true });
         return { status: 201, body: result };
       }
@@ -185,7 +191,7 @@ export function fakeVersions(me: Me | null, o: Partial<Pick<FakeVersions, 'versi
         const h = q.get('hash');
         const L = f.snapshots.filter((x) => x.snap.meta.ver === vn && (!sid || x.snap.meta.id === sid) && (!h || x.snap.meta.hash === h));
         const cur = !sid && !h ? f.versions.find((x) => x.ver === vn)?.snapshot?.id : null;
-        const hit = (cur ? L.filter((x) => x.snap.meta.id === cur) : L).find((x) => x.visible) ?? null;
+        const hit = (cur ? L.filter((x) => x.snap.meta.id === cur) : L).find((x) => seeSnap(x.snap)) ?? null;
         return hit ? { status: 200, body: hit.snap } : NOT_FOUND;
       }
       m = /^\/api\/v1\/approvals\/([^/]+)\/snapshot\/items$/.exec(path);

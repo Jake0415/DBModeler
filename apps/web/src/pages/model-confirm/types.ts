@@ -3,7 +3,8 @@
  * /model 화면(406 몫 — pages/model/**)이 이 값을 채워 603 부품을 꽂는다:
  *  - 머리 `#confirm-btn` 자리: <ConfirmButton ctl={ctl} />  (+ ⋯ 메뉴 안: <ConfirmMoreItems ctl={ctl} />)
  *  - 머리 버전 배지 `#ver` 자리: <SnapBadge ctl={ctl} fallback="v5 작업 중" />
- *  - 캔버스 위 잠금 띠 `#ban-lock` 자리: <SnapBanner ctl={ctl} />  — 읽을 사본 본문은 ctl.snap.body(406 캔버스가 조회 전용으로 그림)
+ *  - 캔버스 위 잠금 띠 `#ban-lock` 자리: <SnapBanner ctl={ctl} />  — 읽을 사본 본문은 ctl.view.snapshot?.body(view.kind가 snap · review · confirmed · reviewHidden일 때,
+ *    406 캔버스가 조회 전용으로 그림). view.kind가 bad · hidden · unknown이면 캔버스를 비운다(작업본으로 대신하지 않음)
  *  - 오른쪽 패널: ctl.panel === 'check' → <CheckPanel ctl={ctl} />, 'confirm' → <ConfirmPanel ctl={ctl} />  (회수 창은 ConfirmButton이 띄운다)
  *  ctl = useConfirmCtl(host). 603 시험은 고정 값(fixture host)으로 그린다.
  */
@@ -18,7 +19,10 @@ export interface ModelSaveState {
   localCopies: number;
   /** 물리에 반영하지 않은 논리 변경 수 — 모르면 null */
   syncPending: number | null;
-  /** 연결이 끊겨 있나(406 collab 연결 상태) */
+  /**
+   * 신청을 보류할 연결 상태인가 — 406 collab 연결 상태(connecting · online · offline) 중 online이 아니면 true
+   * (연결 중 · 끊김 모두 서버 저장 확인 전이라 보류 — 목업 submitHold ‘연결이 끊겨 있습니다 …’)
+   */
   offline: boolean;
 }
 

@@ -5,17 +5,19 @@
  * ⋯ 메뉴의 ‘v<기준> 확정본 보기’(BH-model-045 — 확정 문서가 있고 docId가 보일 때만, F-449)는 ConfirmMoreItems.
  * ‘v<기준> 확정본과 비교’(043)는 비교 수 계산이 계약에 없어 그리지 않는다.
  */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
 import { useToast } from '../../shell/Toast';
 import { buttonView } from './confirmRules';
 import type { ConfirmCtl } from './useConfirmCtl';
-import { WithdrawDialog } from './WithdrawDialog';
+import { WithdrawDialog, type WithdrawTarget } from './WithdrawDialog';
 
 export function ConfirmButton({ ctl }: { ctl: ConfirmCtl }) {
   const toast = useToast();
-  const [wd, setWd] = useState(false);
+  // TP2603-01: 회수 창은 연 시점의 대상(영역 · 문서 · rev)을 쥔다. 영역이 바뀌면 닫는다
+  const [wd, setWd] = useState<WithdrawTarget | null>(null);
   const h = ctl.host;
+  useEffect(() => setWd(null), [h.areaId]);
   const v = buttonView({
     access: ctl.access,
     demo: !!h.demo,
@@ -37,9 +39,11 @@ export function ConfirmButton({ ctl }: { ctl: ConfirmCtl }) {
   const onClick = () => {
     if (v.dim) return toast(v.dim, 'info');
     if (v.action === 'check' || v.action === 'confirm') ctl.open(v.action);
-    else if (v.action === 'withdraw') setWd(true);
+    else if (v.action === 'withdraw') {
+      const id = ctl.view.kind === 'review' ? ctl.view.docId : null;
+      if (id && ctl.reviewDoc?.id === id) setWd({ areaId: h.areaId, docId: id, rev: ctl.reviewDoc.rev });
+    }
   };
-  const docId = ctl.view.kind === 'review' ? ctl.view.docId : null;
   return (
     <>
       <button
@@ -55,7 +59,7 @@ export function ConfirmButton({ ctl }: { ctl: ConfirmCtl }) {
         {v.label}
         {v.badge ? <span className="cb-n">{v.badge}</span> : null}
       </button>
-      {wd && docId && <WithdrawDialog ctl={ctl} docId={docId} onClose={() => setWd(false)} />}
+      {wd && wd.areaId === h.areaId && <WithdrawDialog ctl={ctl} target={wd} onClose={() => setWd(null)} />}
     </>
   );
 }

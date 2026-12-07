@@ -1,7 +1,7 @@
 // T-P2-603 확정 신청 순수 판정 — 9계정 권한(F-014 · R-17) · 보류 이유 · 머리 버튼 상태 기계 · [확정 신청 계속] · 제출 직전 검사 순서 · 신청 · 회수 결과 · 사본 배지 · 띠.
 import { describe, expect, it } from 'vitest';
 import { formatMessage } from '@neodb/domain';
-import { buttonView, checkGoView, holdReason, preSubmit, snapBadge, snapBanner, submitAccess, submitOutcome, withdrawOutcome, type ButtonInput, type SnapView } from '../src/pages/model-confirm/confirmRules';
+import { buttonView, checkGoView, holdReason, preSubmit, snapBadge, snapBanner, submitAccess, submitOutcome, submitTarget, withdrawOutcome, type ButtonInput, type SnapView } from '../src/pages/model-confirm/confirmRules';
 import { checkCounts } from '../src/pages/model-confirm/modelCheckPort';
 import { checkItemsOf } from '../src/pages/model-confirm/modelVersionsPort';
 import type { ModelSaveState } from '../src/pages/model-confirm/types';
@@ -223,5 +223,16 @@ describe('사본 배지 · 잠금 띠(목업 2821 ~ 2860줄)', () => {
     expect(snapBadge({ kind: 'work' })).toBeNull();
     expect(snapBanner({ kind: 'work' })).toBeNull();
     expect(snapBanner({ kind: 'loading' })).toBeNull();
+  });
+});
+
+describe('보낼 대상 고정(TP2603-02)', () => {
+  const host = { areaId: 'A1', ver: 4, save: SAVE };
+  it('[TP2603-02][PN-38] 경로 · expectedRev · expectedSeq는 같은 작업 버전에서 — 아니면 보내지 않음', () => {
+    expect(submitTarget(host, ver({ ver: 4, rev: 3 }))).toEqual({ ok: true, areaId: 'A1', ver: 4, expectedRev: 3, expectedSeq: 128 });
+    const stale = { ok: false, text: '작업 버전이 바뀌었습니다 — 최신 상태를 다시 불러온 뒤 신청하세요' };
+    expect(submitTarget({ ...host, ver: 5 }, ver({ ver: 4 }))).toEqual(stale);
+    expect(submitTarget(host, ver({ ver: 4, state: 'review' }))).toEqual(stale);
+    expect(submitTarget(host, null)).toEqual(stale);
   });
 });

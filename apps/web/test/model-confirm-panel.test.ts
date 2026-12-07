@@ -296,6 +296,44 @@ describe('PN-38 확정 신청', () => {
     expect($('#pn-confirm')).toBeNull();
     expect(sentOf(f, 'POST', `/api/v1/areas/${AREA}/versions/4/submit`)).toHaveLength(0);
   });
+  it('[TP2603-01][PN-38] 영역을 바꾼 뒤 늦게 온 신청 응답은 지금 패널을 덮지 않음 — 알림 · 다시 읽기 없음, 입력은 새 대상으로 비움', async () => {
+    const f = fakeVersions(meOf('tmod'));
+    await openConfirm(f);
+    let answer!: (r: { status: number; body?: unknown }) => void;
+    f.queue.submit = [new Promise((r) => (answer = r))];
+    fireEvent.change($('#cf-why')!, { target: { value: '늦은 응답' } });
+    await act(async () => {
+      fireEvent.click($('#cf-go')!);
+    });
+    fireEvent.click($('#go-area')!);
+    await waitFor(() => expect(loc()).toBe(`/model?area=${AREA2}`));
+    await settle();
+    const listed = sentOf(f, 'GET', `/api/v1/areas/${AREA}/versions`).length;
+    await act(async () => {
+      answer({ status: 201, body: { docId: 'AP-2026-0031', snapshotId: '5d4c3b2a-1f0e-4d9c-8b7a-000000000001', snapshotHash: `sha256:${'7'.repeat(64)}`, frozenSeq: 128 } });
+    });
+    await settle();
+    expect(toastText()).not.toContain('확정 신청 AP-2026-0031');
+    expect(sentOf(f, 'GET', `/api/v1/areas/${AREA}/versions`).length).toBe(listed);
+    if ($('#cf-why')) expect($<HTMLTextAreaElement>('#cf-why')!.value).toBe('');
+  });
+  it('[TP2603-02][PN-38] 화면 작업 버전(host.ver)과 서버 지금 버전이 다르면 보내지 않고 다시 읽기 안내', async () => {
+    const f = fakeVersions(meOf('tmod'));
+    await openConfirm(f, { host: { ver: 5 } });
+    const listed = sentOf(f, 'GET', `/api/v1/areas/${AREA}/versions`).length;
+    await submit();
+    expect(sentOf(f, 'POST', `/api/v1/areas/${AREA}/versions/4/submit`)).toHaveLength(0);
+    expect(sentOf(f, 'POST', `/api/v1/areas/${AREA}/versions/5/submit`)).toHaveLength(0);
+    await waitFor(() => expect(toastText()).toContain('작업 버전이 바뀌었습니다 — 최신 상태를 다시 불러온 뒤 신청하세요'));
+    await waitFor(() => expect(sentOf(f, 'GET', `/api/v1/areas/${AREA}/versions`).length).toBeGreaterThan(listed));
+  });
+  it('[TP2603-02][TP2603-05][BH-model-360] rev가 같아도 저장 순번이 뒤처지면(expectedSeq < 고정 순번) 409 STALE', async () => {
+    const f = fakeVersions(meOf('tmod'), { seq: 131 });
+    await openConfirm(f);
+    await submit();
+    expect(sentOf(f, 'POST', `/api/v1/areas/${AREA}/versions/4/submit`)[0]!.body).toMatchObject({ expectedRev: 3, expectedSeq: 128 });
+    await waitFor(() => expect(toastText()).toContain('다른 탭에서 이 버전이 더 최근에 저장됐습니다'));
+  });
   it('[BH-model-364] [취소] · [×] — 패널 닫기', async () => {
     const f = fakeVersions(meOf('tmod'));
     await openConfirm(f);
@@ -308,7 +346,7 @@ describe('회수(MO — #mo-wd)', () => {
   const REVIEW = () =>
     fakeVersions(meOf('tmod'), {
       versions: [ver({ ver: 4, state: 'review', docId: 'AP-2026-0031', snapshot: meta({ ver: 4, id: 'aaaaaaaa-1f0e-4d9c-8b7a-000000000004' }) }), ver({ ver: 3, state: 'confirmed', snapshot: meta({ ver: 3 }), docId: 'AP-2026-0012' })],
-      snapshots: [{ snap: snapshot({ meta: meta({ ver: 4, id: 'aaaaaaaa-1f0e-4d9c-8b7a-000000000004' }), kind: 'review', docId: 'AP-2026-0031' }), visible: true }],
+      snapshots: [{ snap: snapshot({ meta: meta({ ver: 4, id: 'aaaaaaaa-1f0e-4d9c-8b7a-000000000004' }), kind: 'review', docId: 'AP-2026-0031' }) }],
       docs: [{ doc: modelDoc({ id: 'AP-2026-0031', req: 'tmod', rev: 2, actions: { approve: false, reject: false, rejectItems: false, withdraw: true } }), visible: true }],
     });
   it('[BH-model-058][BH-model-365][BH-model-366][BH-model-367] [회수] → 창 문구 · 사유 빔 비활성 → If-Match rev → 알림 · 다시 편집', async () => {
@@ -346,6 +384,28 @@ describe('회수(MO — #mo-wd)', () => {
       await waitFor(() => expect(toastText()).toContain(text));
     }
   });
+  it('[TP2603-01][BH-model-365] 회수 창은 연 시점의 대상(문서 · rev)을 쥐고, 영역을 바꾸면 닫힘', async () => {
+    const f = REVIEW();
+    await open('tmod', f);
+    await waitFor(() => expect(btn()?.textContent).toBe('회수'));
+    fireEvent.click(btn()!);
+    expect($('#mo-wd h3')!.textContent).toBe('확정 신청 회수 · AP-2026-0031');
+    fireEvent.click($('#go-area')!);
+    await waitFor(() => expect(loc()).toBe(`/model?area=${AREA2}`));
+    expect($('#mo-wd')).toBeNull();
+    cleanup();
+    // 연 뒤 문서가 다시 읽혀 rev가 바뀌어도 보낸 If-Match는 연 시점 rev(서버가 409로 막는다)
+    const g = REVIEW();
+    await open('tmod', g);
+    await waitFor(() => expect(btn()?.textContent).toBe('회수'));
+    fireEvent.click(btn()!);
+    g.docs[0]!.doc.rev = 7;
+    fireEvent.change($('#wd-why')!, { target: { value: '사유' } });
+    await act(async () => {
+      fireEvent.click($('#wd-go')!);
+    });
+    expect(sentOf(g, 'POST', '/api/v1/approvals/AP-2026-0031/withdraw')[0]!.headers.get('if-match')).toBe('2');
+  });
   it('[BH-model-059] 검토 중 — 신청자가 아니면 숨김(결재선이라 사본은 봄)', async () => {
     const f = REVIEW();
     f.docs[0]!.doc.req = 'tmulti';
@@ -376,20 +436,42 @@ describe('확정본 · 제출 사본 보기(?snap=)', () => {
     await open('tmod', f, { path: `/model?area=${AREA}&snap=AP-2026-0040` });
     await waitFor(() => expect(loc()).toBe(`/model?area=${AREA2}&snap=AP-2026-0040`));
   });
-  it('[BH-model-007] 문서는 보이지만 사본을 못 봄 — ‘열람 제한’ + 결재 중 · 회수 문구, [결재 보기] · [확정 신청] 숨김', async () => {
-    for (const [step, text] of [['da', '는 결재 중입니다 — 결재 중인 제출본은 신청자와 결재 담당자만 볼 수 있습니다.'], ['withdrawn', '는 볼 수 없는 제출본입니다 — 신청자 · 결재선 · 열람 권한이 있는 사람만 볼 수 있습니다.']] as const) {
+  it('[BH-model-007][F-449][TP2603-03] 숨겨진 문서(결재 중 · 회수 — 404)와 없는 문서(404)는 같은 화면 — 존재를 드러내지 않음', async () => {
+    const seen: Array<[string, string, string | null]> = [];
+    for (const [id, step, visible] of [['AP-2026-0031', 'da', false], ['AP-2026-0032', 'withdrawn', false], ['AP-2026-0099', 'da', null]] as const) {
       const f = fakeVersions(meOf('tmod'), {
-        docs: [{ doc: modelDoc({ id: 'AP-2026-0031', step }), visible: true }],
-        snapshots: [{ snap: snapshot({ meta: meta({ ver: 4, id: 'bbbbbbbb-1f0e-4d9c-8b7a-000000000004' }), docId: 'AP-2026-0031' }), visible: false }],
-        extras: true,
+        docs: visible === null ? [] : [{ doc: modelDoc({ id, step }), visible }],
+        snapshots: [{ snap: snapshot({ meta: meta({ ver: 4, id: 'bbbbbbbb-1f0e-4d9c-8b7a-000000000004' }), docId: id }) }],
       });
-      await open('tmod', f, { path: `/model?area=${AREA}&snap=AP-2026-0031` });
-      await waitFor(() => expect($('#ver')!.textContent).toBe('열람 제한'));
-      expect($('#ban-lock')!.textContent).toBe(`AP-2026-0031${text}`);
-      expect($('#ban-lock a')).toBeNull();
+      await open('tmod', f, { path: `/model?area=${AREA}&snap=${id}` });
+      await waitFor(() => expect($('#ver')!.textContent).toBe('열 수 없음'));
+      seen.push([$('#ver')!.textContent!, $('#ban-lock')!.textContent!.replace(id, '<문서>'), $('#ban-lock a')?.getAttribute('href') ?? null]);
+      expect($('#ban-lock')!.textContent).not.toContain('결재 중');
       expect(btn()).toBeNull();
       cleanup();
     }
+    expect(new Set(seen.map((x) => JSON.stringify(x))).size).toBe(1);
+    expect(seen[0]).toEqual(['열 수 없음', '<문서> — 이 업무 영역의 모델 확정 문서가 아니거나 없는 문서입니다. 작업본을 대신 보여 주지 않습니다.결재함', '/approvals']);
+  });
+  it('[F-449][BH-model-124][TP2603-03] 문서 링크(docId)가 없는 확정본도 model.view면 열람 — 사본을 읽고 문서 링크만 숨김', async () => {
+    const f = fakeVersions(meOf('taud'), {
+      versions: [ver({ ver: 3, state: 'confirmed', snapshot: meta({ ver: 3 }), docId: null })],
+      snapshots: [{ snap: snapshot({ meta: meta({ ver: 3 }), kind: 'confirmed', docId: null }) }],
+    });
+    await open('taud', f);
+    await waitFor(() => expect($('#ver')!.textContent).toBe('확정 v3'));
+    expect($('#ban-lock')!.textContent).toBe('v3 확정본 — 확정된 모델은 고칠 수 없습니다. 이어서 작업하려면 다음 작업 버전을 여세요.');
+    expect($('#ban-lock a')).toBeNull();
+    const s = sentOf(f, 'GET', `/api/v1/areas/${AREA}/versions/3/snapshot`);
+    expect(s).toHaveLength(1);
+    // 검토 중 영역을 남이 열 때 마지막 확정본(문서 링크 없음)도 같은 규칙으로 열린다
+    cleanup();
+    const g = fakeVersions(meOf('taud'), {
+      versions: [ver({ ver: 4, state: 'review', docId: null, snapshot: null }), ver({ ver: 3, state: 'confirmed', snapshot: meta({ ver: 3 }), docId: null })],
+      snapshots: [{ snap: snapshot({ meta: meta({ ver: 3 }), kind: 'confirmed', docId: null }) }],
+    });
+    await open('taud', g);
+    await waitFor(() => expect($('#ver')!.textContent).toBe('v3 확정본'));
   });
   it('[BH-model-004][BH-model-063] 이전 확정본 사본 — 배지 · 띠(작업 버전 다름) · [v4 작업 버전 열기] · 본문은 사본', async () => {
     const f = fakeVersions(meOf('tmod'), { docs: [{ doc: modelDoc({ id: 'AP-2026-0012', step: 'done' }), visible: true }] });

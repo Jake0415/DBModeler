@@ -2,7 +2,7 @@
  * 확정본 · 제출 사본 열람 판정(목업 model.html 276 ~ 290 · 2700 · 2821 ~ 2850줄 — BH-model-004 ~ 008 · 123 · 124 · 499).
  * - ?snap= 빈 값 · 모델 문서 아님 · 없는(또는 존재를 숨긴 — 404 APPR_HIDDEN_ERROR) 문서 = ‘열 수 없음’(작업본으로 대신하지 않음)
  * - 다른 영역 문서 = 그 영역 주소로 바꿈(approvalsGet area)
- * - 문서는 보이지만 사본 404 = ‘열람 제한’(결재 중 · 반려/회수 문구)
+ * - 숨겨진 문서 · 사본(404)은 없는 문서와 같은 ‘열 수 없음’(존재를 드러내지 않음 — F-449 계약), 403(권한 · 범위 밖)만 ‘열람 제한’
  * - 볼 수 있으면 modelVersionsGetSnapshot(문서의 snapshotId 우선 — 계약에 없으면 버전 목록에서 그 문서의 버전 · 사본)
  * - ?snap= 없이 검토 중 영역을 신청자 · 결재선이 아닌 사람(버전 snapshot = null)이 열면 마지막 확정본, 없으면 ‘열람 제한’
  * 캔버스 그리기는 406(조회 전용 — snapshot.body).
@@ -50,7 +50,9 @@ export async function loadSnapView(api: ApiClient, areaId: string, snap: string 
   if (!ver) return { kind: 'unknown', docId: snap };
   const s = await getSnapshot(api, areaId, ver, { snapshotId: ex.snapshotId ?? item?.snapshot?.id ?? null, hash: ex.snapshotHash ?? null });
   if (!s.ok) {
-    if (s.status === 404 || s.status === 403) return { kind: 'hidden', docId: snap, live: isLive(doc.step) };
+    // 계약(F-449 · TP2601-05): 숨겨진 사본과 없는 사본은 같은 404 — 존재를 드러내지 않고 ‘열 수 없음’과 같게. 403은 공통 거절(권한 · 범위 밖)
+    if (s.status === 404) return { kind: 'bad', value: snap };
+    if (s.status === 403) return { kind: 'hidden', docId: snap, live: isLive(doc.step) };
     throw new SnapLoadError(s.error.message);
   }
   const latestDocId = list.items.find((x) => x.ver === list.latestConfirmed)?.docId ?? null;

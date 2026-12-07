@@ -38,8 +38,8 @@ function serve(who: string, docs: FakeDoc[], o: Partial<Parameters<typeof fakeVe
     {
       versions: [ver({ ver: 4, state: 'review', docId: 'AP-2026-0031', snapshot: S4 }), ver({ ver: 3, state: 'confirmed', snapshot: meta({ ver: 3, hash: hash('b') }), docId: 'AP-2026-0012' })],
       snapshots: [
-        { snap: snapshot({ meta: S4, docId: 'AP-2026-0031' }), visible: true },
-        { snap: snapshot({ meta: meta({ ver: 3, hash: hash('b') }), kind: 'confirmed', docId: 'AP-2026-0012', body: body() }), visible: true },
+        { snap: snapshot({ meta: S4, docId: 'AP-2026-0031' }) },
+        { snap: snapshot({ meta: meta({ ver: 3, hash: hash('b') }), kind: 'confirmed', docId: 'AP-2026-0012', body: body() }) },
       ],
       items: { 'AP-2026-0031': ROWS, 'AP-2026-0012': ROWS.map((r) => ({ ...r, change: 'same' as const })) },
       ...o,
@@ -167,7 +167,7 @@ describe('제출 사본 항목 탭(159 ~ 161)', () => {
     await openDoc('tmod', 'AP-2026-0031', [{ doc: LIVE, boxes: ['mine'] }], {
       versions: [ver({ ver: 1, state: 'review', docId: 'AP-2026-0031', snapshot: S1 })],
       latestConfirmed: null,
-      snapshots: [{ snap: snapshot({ meta: S1, docId: 'AP-2026-0031' }), visible: true }],
+      snapshots: [{ snap: snapshot({ meta: S1, docId: 'AP-2026-0031' }) }],
       items: { 'AP-2026-0031': [row({ attrId: 'a11', attr: '사원번호', change: 'add' })] },
     });
     fireEvent.click(tab('snapitems')!);
@@ -208,7 +208,7 @@ describe('MO-26 비교 창 · 바닥 · 결과 문구', () => {
     await openDoc('tmod', 'AP-2026-0031', [{ doc: LIVE, boxes: ['mine'] }], {
       versions: [ver({ ver: 1, state: 'review', docId: 'AP-2026-0031', snapshot: S1 })],
       latestConfirmed: null,
-      snapshots: [{ snap: snapshot({ meta: S1, docId: 'AP-2026-0031' }), visible: true }],
+      snapshots: [{ snap: snapshot({ meta: S1, docId: 'AP-2026-0031' }) }],
       items: { 'AP-2026-0031': [row({ attrId: 'a11', attr: '사원번호', change: 'add' })] },
     });
     await waitFor(() => expect($('#pn-doc .linkrow button')?.textContent).toBe('직전 확정본 대비 변경'));
@@ -218,6 +218,33 @@ describe('MO-26 비교 창 · 바닥 · 결과 문구', () => {
     await openDoc('tmod', 'AP-2026-0031', [{ doc: LIVE, boxes: ['mine'] }], { items: {} });
     fireEvent.click($('#pn-doc .linkrow button')!);
     await waitFor(() => expect($('#diff-body')?.textContent).toContain('이 문서에는 볼 수 있는 제출 모델 사본이 없습니다'));
+  });
+  it('[TP2603-04][BH-approvals-133] 기준 사본 조회 실패 — 정상 비교처럼 보이지 않고 ‘비교할 수 없음’ + 이유', async () => {
+    for (const [canned, reason] of [
+      [{ status: 404, body: { code: 'NOT_FOUND', message: 'x' } }, '사본이 없거나 볼 수 없습니다'],
+      [{ status: 500, body: { code: 'SERVER_INTERNAL', message: '요청을 처리하지 못했습니다. 일시적인 오류입니다. 잠시 후 다시 시도하세요' } }, '요청을 처리하지 못했습니다. 일시적인 오류입니다. 잠시 후 다시 시도하세요'],
+    ] as const) {
+      const { f } = await openDoc('tmod', 'AP-2026-0031', [{ doc: LIVE, boxes: ['mine'] }]);
+      f.queue.snapshot = [canned];
+      await waitFor(() => expect($('#pn-doc .linkrow button')?.textContent).toBe('v3 대비 변경'));
+      fireEvent.click($('#pn-doc .linkrow button')!);
+      await waitFor(() => expect($('#diff-body')?.textContent).toContain('v3 확정본 사본을 읽지 못해 비교할 수 없습니다'));
+      expect($('#diff-body')!.textContent).toContain(reason);
+      expect(document.querySelectorAll('#diff-body tbody tr').length).toBe(0);
+      cleanup();
+    }
+  });
+  it('[TP2603-04][BH-approvals-133] 변경분이 한 쪽을 넘으면 잘림을 보이고 [더 보기]로 이어서 조회', async () => {
+    const many = Array.from({ length: 60 }, (_, i) => row({ attrId: `x${i}`, attr: `속성${i}`, change: 'add' as const }));
+    const { f } = await openDoc('tmod', 'AP-2026-0031', [{ doc: LIVE, boxes: ['mine'] }], { items: { 'AP-2026-0031': many } });
+    await waitFor(() => expect($('#pn-doc .linkrow button')?.textContent).toBe('v3 대비 변경'));
+    fireEvent.click($('#pn-doc .linkrow button')!);
+    await waitFor(() => expect(document.querySelectorAll('#diff-body tbody tr').length).toBe(50));
+    expect($('#diff-body')!.textContent).toContain('변경 60건 중 50건을 보였습니다');
+    fireEvent.click(screen.getByText('더 보기', { selector: '#diff-body button' }));
+    await waitFor(() => expect(document.querySelectorAll('#diff-body tbody tr').length).toBe(60));
+    expect(queryOf(itemsReq(f, 'AP-2026-0031').at(-1)!)).toMatchObject({ changed: 'true', cursor: '50' });
+    expect($('#diff-body')!.textContent).not.toContain('건을 보였습니다');
   });
   it('[BH-approvals-097] 완료 문서 — ‘이 확정본으로 DDL’ · ‘v3 확정본 보기’, DDL 링크는 머리에서 빠짐', async () => {
     await openDoc('tmod', 'AP-2026-0012', [{ doc: DONE, boxes: ['mine'] }]);

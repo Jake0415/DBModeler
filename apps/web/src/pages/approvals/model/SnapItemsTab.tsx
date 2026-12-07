@@ -15,19 +15,22 @@ import type { ModelDocInfo } from './useModelDocInfo';
 
 class Gone extends Error {}
 
-/** 직전 확정본 사본 색인 — 비교 기준이 없거나 못 읽으면 빈 색인 */
-export function useBaseIndex(d: ApprovalDetail, base: number | null, baseHash: string | null, on: boolean): Map<string, BaseAttr> | null {
+/** 직전 확정본 사본 조회 실패의 이유(TP2603-04) — 404는 계약대로 ‘없음 · 볼 수 없음’을 가리지 않는다 */
+export const baseFailReason = (status: number, message: string): string => (status === 404 ? '사본이 없거나 볼 수 없습니다' : status === 0 ? '서버에 닿지 못했습니다' : message);
+
+/** 직전 확정본 사본 색인 — idx = 읽은 색인(읽기 전 null), error = 못 읽은 이유(정상 비교처럼 보이지 않게) */
+export function useBaseIndex(d: ApprovalDetail, base: number | null, baseHash: string | null, on: boolean): { idx: Map<string, BaseAttr> | null; error: string | null } {
   const api = useApi();
   const q = useQuery({
     queryKey: ['snap-base', d.area, base, baseHash],
     queryFn: async () => {
       const r = await getSnapshot(api, d.area ?? '', base!, { hash: baseHash });
-      return r.ok ? baseIndex(r.data.body) : new Map<string, BaseAttr>();
+      return r.ok ? { idx: baseIndex(r.data.body), error: null } : { idx: null, error: baseFailReason(r.status, r.error.message) };
     },
     enabled: on && !!d.area && !!base,
     staleTime: Infinity,
   });
-  return q.data ?? null;
+  return q.data ?? { idx: null, error: null };
 }
 
 const CLS: Readonly<Partial<Record<CellKey, string>>> = { column: 'mono', type: 'mono', len: 'num', scale: 'num', desc: 'si-d' };
@@ -52,7 +55,8 @@ export function SnapItemsTab({ d, info }: { d: ApprovalDetail; info: ModelDocInf
   const first = pages[0];
   const rows: SnapshotItemRow[] = pages.flatMap((p) => p.items);
   const base = first ? first.baseVer : info.base;
-  const idx = useBaseIndex(d, base, first?.baseHash ?? info.baseHash, rows.some((r) => r.change === 'change'));
+  const bq = useBaseIndex(d, base, first?.baseHash ?? info.baseHash, rows.some((r) => r.change === 'change'));
+  const idx = bq.idx;
   if (iq.error instanceof Gone || info.gone) return <div className="caption muted">볼 수 없는 문서입니다 — 제출 사본 항목을 보여 주지 않습니다.</div>;
   if (info.legacy) return <div className="caption muted">제출 사본 없음(이전 판)</div>;
   const filtered = !!q.trim() || only;
@@ -94,6 +98,7 @@ export function SnapItemsTab({ d, info }: { d: ApprovalDetail; info: ModelDocInf
       <div className="caption muted u-mb-8">
         {d.step === 'done' ? '확정본' : '제출 사본'}({fmtAt(info.at ?? d.createdAt)})의 항목입니다 — 조회 전용.{' '}
         {base ? `바뀐 칸은 강조하고 아래에 v${base} 확정본 값을 보입니다.` : '직전 확정본 사본이 없어 변경 표시는 하지 않습니다.'}
+        {bq.error && <span className="u-warning"> v{base} 확정본 사본을 읽지 못해 앞 값을 보이지 않습니다 — {bq.error}</span>}
       </div>
       <div className="itf">
         <div className="search">

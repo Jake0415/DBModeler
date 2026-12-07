@@ -9,7 +9,15 @@ import { useToast } from '../../shell/Toast';
 import { withdrawOutcome } from './confirmRules';
 import type { ConfirmCtl } from './useConfirmCtl';
 
-export function WithdrawDialog({ ctl, docId, onClose }: { ctl: ConfirmCtl; docId: string; onClose: () => void }) {
+/** 연 시점의 대상 — 열린 뒤 화면 상태가 바뀌어도 이 문서 · rev로 보낸다(서버가 rev로 막는다) */
+export interface WithdrawTarget {
+  areaId: string;
+  docId: string;
+  rev: number;
+}
+
+export function WithdrawDialog({ ctl, target, onClose }: { ctl: ConfirmCtl; target: WithdrawTarget; onClose: () => void }) {
+  const { docId } = target;
   const api = useApi();
   const toast = useToast();
   const [why, setWhy] = useState('');
@@ -35,15 +43,14 @@ export function WithdrawDialog({ ctl, docId, onClose }: { ctl: ConfirmCtl; docId
     trapTab(e, boxRef.current);
   };
   const go = async () => {
-    const d = ctl.reviewDoc;
-    if (busy || !why.trim() || !d) return;
+    if (busy || !why.trim()) return;
     setBusy(true);
     try {
-      const r = await api.call('approvalsWithdraw', { path: { id: docId }, body: { why: why.trim() }, headers: { 'If-Match': String(d.rev) } });
+      const r = await api.call('approvalsWithdraw', { path: { id: docId }, body: { why: why.trim() }, headers: { 'If-Match': String(target.rev) } });
       const out = withdrawOutcome(r.ok ? { ok: true, status: r.status } : { ok: false, status: r.status, error: r.error }, docId);
       toast(out.text, out.ok ? 'info' : 'danger');
       onClose();
-      await ctl.refresh();
+      if (ctl.host.areaId === target.areaId) await ctl.refresh();
     } finally {
       setBusy(false);
     }
