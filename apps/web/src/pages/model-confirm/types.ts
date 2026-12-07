@@ -57,4 +57,6 @@ export interface ModelConfirmHost {
   demo?: boolean;
   /** PN-38 수치(선택) */
   stats?: ConfirmStats;
+  /** [새로고침](BH-model-360 — 그사이 남이 저장) — 없으면 페이지 새로 고침 */
+  onReload?: () => void;
 }

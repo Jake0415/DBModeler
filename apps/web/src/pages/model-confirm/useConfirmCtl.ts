@@ -1,4 +1,118 @@
-import type { ModelCheckPort } from './modelCheckPort';
+/**
+ * 확정 신청 컨트롤러 — 꽂는 자리(host)에서 603 부품 넷이 같이 쓰는 상태 하나.
+ * 버전 목록(modelVersionsList) · 사본 열람 판정(useSnapView) · 검토 중 문서(내 신청 · 회수 rev) · 권한(canUser) · 검증 항목(포트 → 서버 422가 있으면 그것) · 열린 패널.
+ */
+import { useCallback, useMemo, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import type { ApprovalDetail, Me } from '@neodb/api-client';
+import type { ModelCheckItem } from '@neodb/domain';
+import { useApi, useMeData, useToday } from '../../context';
+import type { Access } from '../../session/access';
+import { holdReason, submitAccess, type SnapView } from './confirmRules';
+import { checkCounts, modelCheck, type ModelCheckPort } from './modelCheckPort';
+import { listVersions, type ModelVersionList, type ModelVersionSummary } from './modelVersionsPort';
 import type { ConfirmPanelName, ModelConfirmHost } from './types';
-export interface ConfirmCtl { host: ModelConfirmHost; panel: ConfirmPanelName; open(name: ConfirmPanelName): void }
-export function useConfirmCtl(host: ModelConfirmHost, _o: { check?: ModelCheckPort } = {}): ConfirmCtl { return { host, panel: null, open: () => {} }; }
+import { useSnapView } from './useSnapView';
+
+export interface ConfirmCtl {
+  host: ModelConfirmHost;
+  me: Me;
+  access: Access;
+  versions: ModelVersionList | null;
+  /** 지금(가장 높은) 버전 */
+  cur: ModelVersionSummary | null;
+  view: SnapView;
+  /** 검토 중 문서 — 내 신청 판정 · 회수 If-Match */
+  reviewDoc: ApprovalDetail | null;
+  /** 시스템 설정 ‘모델 확정 최종 승인’ — 모르면 null */
+  finalModel: boolean | null;
+  /** 검증 항목 — 서버 422가 있으면 그것, 아니면 포트(null = 규칙 없음) */
+  items: ModelCheckItem[] | null;
+  block: number | null;
+  hold: string | null;
+  panel: ConfirmPanelName;
+  open(name: ConfirmPanelName): void;
+  setServerItems(items: ModelCheckItem[] | null): void;
+  /** [다시 검사] — 포트를 다시 돌려 서버 항목을 지운다 */
+  recheck(): ModelCheckItem[] | null;
+  /** 신청 · 회수 뒤 다시 읽기 */
+  refresh(): Promise<void>;
+}
+
+export const versionsKey = (areaId: string) => ['model-versions', areaId] as const;
+
+export function useConfirmCtl(host: ModelConfirmHost, o: { check?: ModelCheckPort } = {}): ConfirmCtl {
+  const api = useApi();
+  const me = useMeData();
+  const today = useToday();
+  const qc = useQueryClient();
+  const check = o.check ?? modelCheck;
+  const vq = useQuery({
+    queryKey: versionsKey(host.areaId),
+    queryFn: async () => {
+      const r = await listVersions(api, host.areaId);
+      if (!r.ok) throw new Error(r.error.message);
+      return r.data;
+    },
+  });
+  const versions = vq.data ?? null;
+  const cur = versions?.items[0] ?? null;
+  const view = useSnapView(host.areaId, host.snap, versions, vq.dataUpdatedAt);
+  const reviewId = host.snap === null && cur?.state === 'review' ? cur.docId : null;
+  const dq = useQuery({
+    queryKey: ['model-review-doc', reviewId, vq.dataUpdatedAt],
+    queryFn: async () => {
+      const r = await api.call('approvalsGet', { path: { id: reviewId! } });
+      return r.ok ? r.data : null;
+    },
+    enabled: !!reviewId,
+  });
+  const sq = useQuery({
+    queryKey: ['model-confirm-system', host.systemCode],
+    queryFn: async () => {
+      const r = await api.call('catalogGetSystem', { path: { code: host.systemCode } });
+      return r.ok ? r.data.finalModel : null;
+    },
+    enabled: !!host.systemCode,
+  });
+  const [panel, setPanel] = useState<ConfirmPanelName>(null);
+  const [serverItems, setServerItems] = useState<ModelCheckItem[] | null>(null);
+  const [nonce, setNonce] = useState(0);
+  const portItems = useMemo(() => (nonce >= 0 ? check({ areaId: host.areaId, ver: host.ver }) : null), [check, host.areaId, host.ver, nonce]);
+  const items = serverItems ?? portItems;
+  const access = useMemo(() => submitAccess(me, host.systemCode, today), [me, host.systemCode, today]);
+  const { onOpenPanel } = host;
+  const open = useCallback(
+    (name: ConfirmPanelName) => {
+      setPanel(name);
+      onOpenPanel(name);
+    },
+    [onOpenPanel],
+  );
+  const recheck = () => {
+    setServerItems(null);
+    setNonce((n) => n + 1);
+    return check({ areaId: host.areaId, ver: host.ver });
+  };
+  const refresh = async () => {
+    await qc.invalidateQueries({ queryKey: versionsKey(host.areaId) });
+  };
+  return {
+    host,
+    me,
+    access,
+    versions,
+    cur,
+    view,
+    reviewDoc: dq.data ?? null,
+    finalModel: sq.data ?? null,
+    items,
+    block: items ? checkCounts(items).block : null,
+    hold: holdReason(host.save),
+    panel,
+    open,
+    setServerItems,
+    recheck,
+    refresh,
+  };
+}

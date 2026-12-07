@@ -116,7 +116,7 @@ describe('모델 검증 패널 틀(조정자 결정 ④ · F-009)', () => {
     await waitFor(() => expect($('#pn-check')).not.toBeNull());
     fireEvent.click(screen.getByText('사원.사원명'));
     expect(onFocus).toHaveBeenCalledWith('e1', 'a12');
-    fireEvent.click(screen.getByText('부서', { selector: '[data-ckgo]:not([data-ckai])' }));
+    fireEvent.click(screen.getAllByText('부서', { selector: '[data-ckgo]:not([data-ckai])' })[0]!);
     expect(onFocus).toHaveBeenLastCalledWith('e2', undefined);
     expect($('#pn-check')).not.toBeNull();
     expect($('#pn-check details[data-g="std"] a')!.getAttribute('href')).toBe(`/standardize?area=${AREA}&f=todo&e=e1&a=a12`);
