@@ -244,13 +244,17 @@ export function DictionaryPage() {
     const onDown = (e: globalThis.MouseEvent) => {
       const t = e.target as Node;
       if (pop && !popRef.current?.contains(t) && !fbtnRef.current?.contains(t)) setPop(false);
-      if (ss.open && !ssRef.current?.contains(t)) {
-        // 바깥 클릭 → 닫고, 포커스가 메뉴 안이거나 갈 곳이 없으면 [저장한 검색]으로 돌려 놓는다
-        const a = document.activeElement;
-        const back = !a || a === document.body || !!ssRef.current?.contains(a);
-        setSs((x) => ({ ...x, open: false }));
-        if (back) ssBtnRef.current?.focus();
-      }
+    };
+    // 저장한 검색은 목업처럼 바깥 click으로 닫는다(dictionary.html 770줄) — 키보드로 바깥 버튼을 눌러도 click이 온다.
+    // click 때는 브라우저 기본 포커스 이동이 끝나 있다: 바깥 컨트롤이 포커스를 받았으면 그대로 두고,
+    // 본문 · 메뉴 안에 남았으면 [저장한 검색]으로 돌린다. 메뉴 안 클릭은 노드가 지워져도 경로(composedPath)로 가린다.
+    const onClick = (e: globalThis.MouseEvent) => {
+      const box = ssRef.current;
+      if (!ss.open || !box || e.composedPath().includes(box)) return;
+      const a = document.activeElement;
+      const back = !a || a === document.body || box.contains(a);
+      setSs((x) => ({ ...x, open: false }));
+      if (back) ssBtnRef.current?.focus();
     };
     const onKey = (e: globalThis.KeyboardEvent) => {
       if (e.key === 'Escape' && pop) {
@@ -263,9 +267,11 @@ export function DictionaryPage() {
       }
     };
     document.addEventListener('mousedown', onDown);
+    document.addEventListener('click', onClick);
     document.addEventListener('keydown', onKey);
     return () => {
       document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('click', onClick);
       document.removeEventListener('keydown', onKey);
     };
   }, [pop, ss.open]);

@@ -490,10 +490,54 @@ describe('저장한 검색(MD-36 · BH-dictionary-053 ~ 057)', () => {
     fireEvent.click(btn);
     expect(btn.getAttribute('aria-expanded')).toBe('true');
     btn.blur();
-    fireEvent.mouseDown(document.querySelector('#lh') as HTMLElement);
+    realClick(document.querySelector('#lh') as HTMLElement);
     await waitFor(() => expect(btn.getAttribute('aria-expanded')).toBe('false'));
     expect(menu.hidden).toBe(true);
     expect(document.activeElement).toBe(btn);
+  });
+  // 브라우저 기본 동작 흉내(userEvent.click과 같은 순서): mousedown → 포커스 이동(못 받으면 본문) → mouseup → click
+  const realClick = (el: HTMLElement) => {
+    fireEvent.mouseDown(el);
+    const f = el.closest<HTMLElement>('button, input, select, textarea, a[href], [tabindex]');
+    if (f) f.focus();
+    else (document.activeElement as HTMLElement | null)?.blur();
+    fireEvent.mouseUp(el);
+    fireEvent.click(el);
+  };
+  it('[TP2103b-01] 바깥 버튼 클릭 → 닫힘 · 포커스는 그 버튼 / 포커스 못 받는 제목 클릭 → 닫힘 · 포커스 [저장한 검색]', async () => {
+    renderApp('/dictionary', server().responder);
+    const btn = await screen.findByRole('button', { name: '저장한 검색' });
+    const menu = document.querySelector('#ss-menu') as HTMLElement;
+    const other = screen.getByRole('button', { name: '검색 도움말' });
+    fireEvent.click(btn);
+    (document.querySelector('#ss-name') as HTMLElement).focus();
+    realClick(other);
+    await waitFor(() => expect(btn.getAttribute('aria-expanded')).toBe('false'));
+    expect(menu.hidden).toBe(true);
+    expect(document.activeElement).toBe(other);
+    // 포커스 못 받는 제목: 본문으로 풀린 포커스를 [저장한 검색]으로
+    fireEvent.keyDown(document, { key: 'Escape' });
+    fireEvent.click(btn);
+    expect(btn.getAttribute('aria-expanded')).toBe('true');
+    (document.querySelector('#ss-name') as HTMLElement).focus();
+    realClick(document.querySelector('#lh') as HTMLElement);
+    await waitFor(() => expect(btn.getAttribute('aria-expanded')).toBe('false'));
+    expect(document.activeElement).toBe(btn);
+  });
+  it('[TP2103b-01] 키보드(Tab → Enter)로 바깥 컨트롤 활성화 → 닫힘 · 포커스 그 컨트롤 / mousedown만으로는 닫히지 않음', async () => {
+    renderApp('/dictionary', server().responder);
+    const btn = await screen.findByRole('button', { name: '저장한 검색' });
+    const other = screen.getByRole('button', { name: '검색 도움말' });
+    fireEvent.click(btn);
+    // mousedown만(끌기 시작 등)으로는 닫지 않는다 — 목업은 click
+    fireEvent.mouseDown(document.querySelector('#lh') as HTMLElement);
+    expect(btn.getAttribute('aria-expanded')).toBe('true');
+    // Tab으로 바깥 버튼에 포커스 → Enter(버튼 기본 동작 = click)
+    other.focus();
+    fireEvent.keyDown(other, { key: 'Enter' });
+    fireEvent.click(other, { detail: 0 });
+    await waitFor(() => expect(btn.getAttribute('aria-expanded')).toBe('false'));
+    expect(document.activeElement).toBe(other);
   });
   it('[BH-dictionary-053] 조건이 없으면 이름 칸 · [저장]이 흐리고 ‘저장할 조건이 없습니다’', async () => {
     renderApp('/dictionary', server().responder);
