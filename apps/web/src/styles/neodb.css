@@ -509,6 +509,11 @@ input[type=checkbox]:focus-visible, input[type=radio]:focus-visible { outline:2p
 /* list standard: [필터 ▾] popover · filter count · applied-filter chips — one shared part (was in dictionary.html only, so other lists rendered them unstyled) */
 .menu.fpop { position:absolute; top:40px; left:0; right:auto; width:340px; padding:12px 12px 8px; background:var(--surface); border-radius:var(--r-xl); box-shadow:var(--menu-shadow); display:none; z-index:40; }
 .menu.fpop.open { display:block; }
+/* [저장한 검색 ▾] 메뉴 — 목업 dictionary.html 14 ~ 18줄(닫힘이 기본, .open일 때만). 규칙이 없어 늘 펼쳐져 1280에서 가로로 넘쳤다(F-340) */
+.menu.ssmenu { position:absolute; right:0; top:40px; width:340px; padding:6px; background:var(--surface); border-radius:var(--r-xl); box-shadow:var(--menu-shadow); display:none; z-index:40; }
+.menu.ssmenu.open { display:block; }
+.menu.ssmenu .mi { display:flex; align-items:center; min-height:36px; width:100%; padding:0 8px; border-radius:6px; font:14px var(--font-sans); color:var(--fg); }
+.menu.ssmenu .mi:hover { background:var(--ds-gray-100); }
 .fpop .frow { display:grid; grid-template-columns:88px 1fr; align-items:center; gap:8px; min-height:40px; font-size:14px; }
 .fpop .fl { color:var(--fg-2); } .fpop .fv { display:flex; gap:6px; flex-wrap:wrap; }
 .fpop .ffoot { display:flex; align-items:center; gap:8px; border-top:1px solid var(--ds-gray-400); margin:8px -12px 0; padding:8px 12px 0; }

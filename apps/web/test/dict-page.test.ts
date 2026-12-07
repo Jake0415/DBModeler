@@ -462,6 +462,39 @@ describe('오류 갈래 — 공통 오류 처리', () => {
 });
 
 describe('저장한 검색(MD-36 · BH-dictionary-053 ~ 057)', () => {
+  it('[F-340][BH-dictionary-053] 처음엔 닫힌 버튼(메뉴 숨김 · aria-expanded=false) · 누르면 열림 · Esc / 바깥 클릭 → 닫힘 · 포커스 버튼으로', async () => {
+    renderApp('/dictionary', server().responder);
+    const btn = await screen.findByRole('button', { name: '저장한 검색' });
+    const menu = document.querySelector('#ss-menu') as HTMLElement;
+    expect(btn.getAttribute('aria-haspopup')).toBe('true');
+    expect(btn.getAttribute('aria-expanded')).toBe('false');
+    expect(menu.getAttribute('role')).toBe('menu');
+    expect(menu.hidden).toBe(true);
+    expect(menu.className).not.toContain('open');
+    expect(screen.queryByRole('textbox', { name: '저장할 검색 이름' })).toBeNull();
+    expect(btn.querySelector('svg')).not.toBeNull();
+    expect(screen.getByRole('button', { name: '필터' }).querySelector('svg')).not.toBeNull();
+    // 누르면 열림
+    fireEvent.click(btn);
+    expect(btn.getAttribute('aria-expanded')).toBe('true');
+    expect(menu.hidden).toBe(false);
+    expect(menu.className).toContain('open');
+    expect(screen.getByRole('textbox', { name: '저장할 검색 이름' })).toBeTruthy();
+    // Esc → 닫힘 · 포커스 버튼
+    (document.querySelector('#ss-name') as HTMLElement).focus();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    await waitFor(() => expect(btn.getAttribute('aria-expanded')).toBe('false'));
+    expect(menu.hidden).toBe(true);
+    expect(document.activeElement).toBe(btn);
+    // 다시 열고 바깥 클릭 → 닫힘 · 포커스 버튼
+    fireEvent.click(btn);
+    expect(btn.getAttribute('aria-expanded')).toBe('true');
+    btn.blur();
+    fireEvent.mouseDown(document.querySelector('#lh') as HTMLElement);
+    await waitFor(() => expect(btn.getAttribute('aria-expanded')).toBe('false'));
+    expect(menu.hidden).toBe(true);
+    expect(document.activeElement).toBe(btn);
+  });
   it('[BH-dictionary-053] 조건이 없으면 이름 칸 · [저장]이 흐리고 ‘저장할 조건이 없습니다’', async () => {
     renderApp('/dictionary', server().responder);
     fireEvent.click(await screen.findByRole('button', { name: '저장한 검색' }));
