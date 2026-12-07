@@ -7,7 +7,8 @@ import { StringDecoder } from 'node:string_decoder';
 // exceljs의 SAX 도우미(saxes 감쌈) — exceljs 의존 안의 모듈
 import parseSaxCjs from 'exceljs/lib/utils/parse-sax.js';
 import StreamZip from 'node-stream-zip';
-import type { SheetRows } from '@neodb/rules';
+import { MODEL_DEF_HEADER_SPEC } from '@neodb/domain';
+import { mapHeaders, type SheetRows } from '@neodb/rules';
 
 export interface ReadLimits { unzippedBytes: number; rows: number; cells: number; readMs: number }
 
@@ -143,8 +144,6 @@ export async function inspectZip(file: string, limits: ReadLimits, g: Guard): Pr
 
 /** 엑셀 열 상한(XFD) */
 export const XLSX_MAX_COLS = 16_384;
-/** 정의서에 쓰는 열 — 이보다 먼 열은 셀 수에만 세고 보관하지 않는다(양식 14 · 예전 18열 + 여유) */
-export const MODEL_DEF_KEEP_COLS = 256;
 
 /** 열 주소 → 0부터 번호(배열에 쓰기 전에 엑셀 상한 검사 — TP2302-01). 주소가 없으면 앞 칸 다음 */
 export const colIndex = (ref: string | undefined, fallback: number): number => {
@@ -205,7 +204,9 @@ export async function readModelDefXlsx(file: string, o: ReadOptions): Promise<Re
       check();
       const sh: SheetRows = { name: p.name, rows: [] };
       sheets.push(sh);
-      // 행은 희소하게(빈칸을 미리 채우지 않음 — TP2302-01), 행 끝에서 보관 열(MODEL_DEF_KEEP_COLS) 안만 촘촘하게
+      // 행은 희소하게(빈칸을 미리 채우지 않음 — TP2302-01). 1행(머리글)은 모두 보관해 촘촘하게(최대 XFD 한 행),
+      // 데이터 행은 머리글 이름으로 연결된 열(header-map — 키가 있는 열)만 보관하고 빈칸 없는 희소 배열로(TP2302-R1-01 — 열 개수로 버리지 않음)
+      let keep: Set<number> | null = null;
       let row: { n: number; cells: Map<number, string | null>; filled: number } | null = null;
       let c: { i: number; t: string; v: string | null } | null = null;
       let inV = false, inIsT = false, lastRow = 0, nextCol = 0;
@@ -214,10 +215,17 @@ export async function readModelDefXlsx(file: string, o: ReadOptions): Promise<Re
         if (row.filled) {
           rows += 1;
           if (rows > o.limits.rows) throw fail('FILE_TOO_MANY_CELLS', `행 ${rows} — 상한 ${o.limits.rows}`);
-          const width = Math.max(0, ...row.cells.keys()) + 1;
-          const dense: Array<string | null> = [];
-          for (let i = 0; i < width; i++) dense.push(row.cells.get(i) ?? null);
-          sh.rows.push({ n: row.n, cells: dense });
+          if (row.n === 1) {
+            const width = Math.max(0, ...row.cells.keys()) + 1;
+            const dense: Array<string | null> = [];
+            for (let i = 0; i < width; i++) dense.push(row.cells.get(i) ?? null);
+            sh.rows.push({ n: 1, cells: dense });
+            keep = new Set(mapHeaders(dense, MODEL_DEF_HEADER_SPEC).columns.filter((x) => x.key).map((x) => x.index));
+          } else {
+            const sparse: Array<string | null> = [];
+            for (const [i, v] of row.cells) sparse[i] = v;
+            sh.rows.push({ n: row.n, cells: sparse });
+          }
         }
         row = null;
       };
@@ -245,7 +253,7 @@ export async function readModelDefXlsx(file: string, o: ReadOptions): Promise<Re
                 row.filled += 1;
                 if (cells > o.limits.cells) throw fail('FILE_TOO_MANY_CELLS', `셀 ${cells} — 상한 ${o.limits.cells}`);
               }
-              if (c.i < MODEL_DEF_KEEP_COLS) row.cells.set(c.i, val);
+              if (row.n === 1 || keep?.has(c.i)) row.cells.set(c.i, val);
               c = null;
             } else if (n === 'row') endRow();
           }

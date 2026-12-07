@@ -55,14 +55,14 @@ const code = async (p: Promise<unknown>) => { try { await p; return 'ok'; } catc
 describe('readModelDefXlsx', () => {
   it('[RV-R02] 시트 · 행 읽기 — 워크북 순서, 빈 행 건너뜀(행 번호 유지), 수식은 저장된 결과값만(없으면 빈칸)', async () => {
     const f = await book({
-      '테이블 설계': [['테이블 물리명', '컬럼 물리명'], ['T_A', { formula: '"C"&"1"', result: 'C1' }], [], ['T_B', { formula: 'A2&"X"' }], ['한글 테이블', 3.5, true]],
+      '테이블 설계': [['테이블 물리명', '컬럼 물리명', '컬럼 논리명'], ['T_A', { formula: '"C"&"1"', result: 'C1' }], [], ['T_B', { formula: 'A2&"X"' }], ['한글 테이블', 3.5, true]],
       인덱스: [['IX']],
     });
     const seen: number[] = [];
     const r = await readModelDefXlsx(f, { limits: BIG, onProgress: (p) => seen.push(p) });
     expect(r.sheets.map((s) => s.name)).toEqual(['테이블 설계', '인덱스']);
     expect(r.sheets[0]!.rows).toEqual([
-      { n: 1, cells: ['테이블 물리명', '컬럼 물리명'] },
+      { n: 1, cells: ['테이블 물리명', '컬럼 물리명', '컬럼 논리명'] },
       { n: 2, cells: ['T_A', 'C1'] },
       { n: 4, cells: ['T_B', null] },
       { n: 5, cells: ['한글 테이블', '3.5', 'TRUE'] },
@@ -129,10 +129,28 @@ describe('[TP2302-01] 열 주소 · 셀 폭탄 — 배열에 쓰기 전에 막�
     expect(await code(readModelDefXlsx(f, { limits: BIG }))).toBe('FILE_UNREADABLE');
   });
 
-  it('[RV-R02] 큰 열 주소(XFD)는 빈칸을 채우지 않는다 — 정의서에 필요 없는 먼 열은 버리고 행은 짧게', async () => {
-    const r = await readModelDefXlsx(rawBook('<row r="1"><c r="A1" t="inlineStr"><is><t>a</t></is></c><c r="C1" t="inlineStr"><is><t>c</t></is></c><c r="XFD1" t="inlineStr"><is><t>far</t></is></c></row>'), { limits: BIG });
-    expect(r.sheets[0]!.rows).toEqual([{ n: 1, cells: ['a', null, 'c'] }]);
-    expect(r.cells).toBe(3); // 버린 셀도 셀 수에는 센다
+  it('[RV-R02] 큰 열 주소(XFD)는 빈칸을 채우지 않는다 — 데이터 행은 머리글로 연결된 열만 보관(머리글 없는 먼 열은 셀 수에만 셈)', async () => {
+    const r = await readModelDefXlsx(rawBook('<row r="1"><c r="A1" t="inlineStr"><is><t>테이블 물리명</t></is></c></row><row r="2"><c r="A2" t="inlineStr"><is><t>T_A</t></is></c><c r="XFD2" t="inlineStr"><is><t>far</t></is></c></row>'), { limits: BIG });
+    expect(r.sheets[0]!.rows[1]).toEqual({ n: 2, cells: ['T_A'] });
+    expect(r.sheets[0]!.rows[1]!.cells.length).toBe(1);
+    expect(r.cells).toBe(3);
+  });
+
+  it('[RV-R02][TP2302-R1-01] 300번째 열에 필수 머리글이 있어도 정상으로 읽는다(열 개수로 버리지 않음 · 데이터 행은 희소)', async () => {
+    const col = (i: number) => { let s = ''; for (let n = i + 1; n > 0; n = Math.floor((n - 1) / 26)) s = String.fromCharCode(65 + ((n - 1) % 26)) + s; return s; };
+    const c = (ref: string, v: string) => `<c r="${ref}" t="inlineStr"><is><t>${v}</t></is></c>`;
+    const heads: Array<[number, string, string]> = [[0, '테이블 물리명', 'T_A'], [1, '컬럼 물리명', 'C1'], [2, '컬럼 논리명', '하나'], [299, '컬럼 타입', 'VARCHAR2']];
+    const xml = `<row r="1">${heads.map(([i, h]) => c(`${col(i)}1`, h)).join('')}</row><row r="2">${heads.map(([i, , v]) => c(`${col(i)}2`, v)).join('')}</row>`;
+    const r = await readModelDefXlsx(rawBook(xml), { limits: BIG });
+    const [head, data] = r.sheets[0]!.rows;
+    expect(head!.cells[299]).toBe('컬럼 타입');
+    expect(data!.cells[299]).toBe('VARCHAR2');
+    expect(data!.cells[0]).toBe('T_A');
+    expect(Object.keys(data!.cells).length).toBe(4); // 빈칸을 채우지 않는다
+    const { checkModelDef } = await import('@neodb/rules');
+    const chk = checkModelDef(r.sheets);
+    expect(chk.issues.filter((x) => x.code === 'HEADER_MISSING')).toEqual([]);
+    expect(chk.draft.tables[0]!.columns[0]).toMatchObject({ phys: 'C1', t: 'VARCHAR2' });
   });
 
   it('[RV-R02] 한 행에 셀이 상한을 넘으면 행 끝까지 가지 않고 FILE_TOO_MANY_CELLS', async () => {
