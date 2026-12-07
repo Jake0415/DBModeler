@@ -8,6 +8,7 @@
 import { defaultCheckPolicy, type CheckItem, type CheckProblem } from '@neodb/domain';
 import { checkItem, decomposeName, itemRuleProblems, type CheckCtxInput } from '@neodb/rules';
 import type { BasketRow } from './basket';
+import { afterOf } from './values';
 
 export type { CheckProblem };
 
@@ -30,44 +31,31 @@ export interface DictCheckPort {
 /** 사전 문맥 — batch · self는 포트가 채운다 */
 export type CheckCtx = Omit<CheckCtxInput, 'batch' | 'self'>;
 
-const list = (s: string | undefined) =>
-  (s ?? '')
-    .split(',')
-    .map((x) => x.trim())
-    .filter(Boolean);
+const str = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined);
+const strs = (v: unknown): string[] | undefined => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : undefined);
 
-/** 바뀐 칸(변경 폼 칸 이름) → 바뀐 뒤 값 */
-const after = (r: BasketRow, ...labels: string[]) => {
-  for (const l of labels) {
-    const c = r.chg?.[l];
-    if (c) return c[1];
-  }
-  return undefined;
-};
-
-/** 바구니 행 → 검사 입력(CheckItem). 변경 행은 바뀐 뒤 값을 싣는다 */
+/**
+ * 바구니 행 → 검사 입력(CheckItem). 신청 본문과 같은 값(values.ts afterOf — 변경은 바뀐 뒤 값)에서 만든다 — 서버 toCheckItem(dict-check.ctx.ts)이 신청 after를 읽는 방식 그대로.
+ * 바뀌지 않은 약어 · 도메인은 지금 값(행 칸)을 싣는다(rules mergedOf). 도메인그룹(dg)은 서버 칸이 없어 신청에는 없고 화면 규칙 검사에만 쓴다.
+ */
 export function toCheckItem(r: BasketRow): CheckItem {
-  const v = r.vals ?? {};
-  const o: CheckItem = { key: r.key, kind: r.kind, op: r.op, name: after(r, '단어명', '용어명', '엔터티명', '도메인명') ?? r.name };
+  const a = (r.op === 'change' || r.op === 'add' ? afterOf(r) : undefined) ?? {};
+  const o: CheckItem = { key: r.key, kind: r.kind, op: r.op, name: str(a.name)?.trim() || r.name };
   if (r.id) o.id = r.id;
-  const abbr = after(r, '영문약어명') ?? r.abbr;
-  if (abbr !== undefined) o.abbr = abbr;
-  const eng = after(r, '영문명') ?? v.eng;
-  if (eng) o.eng = eng;
-  const desc = after(r, '설명') ?? v.desc;
-  if (desc) o.desc = desc;
-  const dom = after(r, '도메인') ?? r.dom;
+  o.abbr = str(a.abbr)?.trim() || (r.abbr ?? '');
+  const dom = str(a.dom) ?? r.dom;
   if (dom) o.dom = dom;
-  if (r.kind === 'word') {
-    const fmt = after(r, '형식단어') ?? v.fmt;
-    if (fmt) o.isFormat = fmt === 'Y';
-    const syn = list(after(r, '이음동의어') ?? v.syn);
-    const forbid = list(after(r, '금칙어') ?? v.forbid);
-    if (syn.length) o.syn = syn;
-    if (forbid.length) o.forbid = forbid;
-  }
+  const eng = str(a.eng);
+  if (eng !== undefined) o.eng = eng;
+  const desc = str(a.description);
+  if (desc !== undefined) o.desc = desc;
+  const syn = strs(a.synonyms);
+  if (syn) o.syn = syn;
+  const forbid = strs(a.forbidden);
+  if (forbid) o.forbid = forbid;
+  if (typeof a.isFormat === 'boolean') o.isFormat = a.isFormat;
   if (r.kind === 'domain') {
-    const dg = after(r, '도메인그룹') ?? v.group;
+    const dg = r.chg?.['도메인그룹']?.[1] ?? r.vals?.group;
     if (dg) o.dg = dg;
   }
   return o;

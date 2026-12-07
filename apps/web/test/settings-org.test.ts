@@ -337,3 +337,37 @@ describe('기관 탭 · 결재', () => {
     await waitFor(() => expect(loc()).toBe('/mypage'));
   });
 });
+
+describe('[F-363] 409 복구가 끝난 뒤 늦게 실패한 일반 조회', () => {
+  it('[F-363] 응답 순서 뒤집기 — 복구 성공이 먼저, 탭 왕복 때 시작된 일반 정책 조회 실패가 나중에 와도 #org-err로 화면을 가리지 않는다', async () => {
+    const { f } = await open();
+    await waitFor(() => expect($('#fin-dict')).not.toBeNull());
+    f.policy = { ...f.policy, ver: 4, finalDict: false };
+    let releaseRecover!: () => void;
+    let releaseGeneral!: () => void;
+    const fail500 = { status: 500, body: { code: 'SERVER_INTERNAL', message: 'x' } };
+    // 첫째 = 409 복구 요청(지연), 둘째 = 돌아왔을 때의 일반 조회(더 늦게 실패)
+    f.queue.getPolicy = [
+      new Promise((res) => (releaseRecover = () => res({ status: 200, body: f.policy }))),
+      new Promise((res) => (releaseGeneral = () => res(fail500))),
+    ];
+    fireEvent.click($('#self-on')!);
+    await saveWith('겸임자 지원');
+    await screen.findByText('최신 정책을 확인하는 중');
+    fireEvent.click(screen.getByRole('tab', { name: '시스템' }));
+    await waitFor(() => expect($('#fin-dict')).toBeNull());
+    fireEvent.click(await screen.findByRole('tab', { name: '기관' }));
+    await waitFor(() => expect(f.queue.getPolicy!.length).toBe(0));
+    releaseRecover();
+    await waitFor(() => expect(screen.queryByText('최신 정책을 확인하는 중')).toBeNull());
+    await act(async () => {
+      releaseGeneral();
+      await new Promise((r) => setTimeout(r, 30));
+    });
+    expect($('#org-err')).toBeNull();
+    expect($<HTMLInputElement>('#fin-dict')!.checked).toBe(false);
+    expect($<HTMLInputElement>('#self-on')!.checked).toBe(true);
+    expect($<HTMLInputElement>('#self-on')!.disabled).toBe(false);
+    expect($('#sb-msg')?.textContent).toContain('저장하지 않은 변경 1건');
+  });
+});

@@ -124,7 +124,7 @@ describe('앱 안 이동 때 세션 다시 확인(BH-_shell-059)', () => {
   it('[BH-_shell-059] 주 메뉴 이동(다른 경로)마다 나를 다시 묻는다 — 같은 경로의 검색(탭) 바꾸기 · 같은 경로 다시 그리기는 묻지 않는다', async () => {
     const f = fakeAuth(meOf('tda'));
     const view = renderApp('/dict-history', f.responder);
-    expect(await screen.findByRole('heading', { name: '변경 내역' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: '표준 사전 변경 내역' })).toBeTruthy();
     const base = meCalls(view.calls);
     expect(base).toBe(1);
     await view.go('/model');
@@ -143,7 +143,7 @@ describe('앱 안 이동 때 세션 다시 확인(BH-_shell-059)', () => {
   it('[BH-_shell-059] 회수된 세션(401 SESSION_REVOKED) — 메뉴로 다른 화면을 열면 그 화면을 그리지 않고 /login?revoked=1로', async () => {
     const f = fakeAuth(meOf('tda'));
     const view = renderApp('/dict-history', f.responder);
-    expect(await screen.findByRole('heading', { name: '변경 내역' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: '표준 사전 변경 내역' })).toBeTruthy();
     f.state.meError = { status: 401, body: { code: 'SESSION_REVOKED', message: 'x' } };
     const seen: string[] = [];
     const mo = new MutationObserver(() => {
@@ -182,19 +182,19 @@ describe('앱 안 이동 때 세션 다시 확인(BH-_shell-059)', () => {
     const f = fakeAuth(meOf('tda'));
     const { ctl, responder } = heldMe(f);
     const view = renderApp('/dict-history', responder);
-    expect(await screen.findByRole('heading', { name: '변경 내역' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: '표준 사전 변경 내역' })).toBeTruthy();
     const base = meCalls(view.calls);
     ctl.hold = true;
     await view.go('/model');
     await view.go(-1);
     await flush();
     expect(location()).toBe('/dict-history');
-    expect(screen.queryByRole('heading', { name: '변경 내역' }), '돌아온 A도 확인 전에는 열지 않는다').toBeNull();
+    expect(screen.queryByRole('heading', { name: '표준 사전 변경 내역' }), '돌아온 A도 확인 전에는 열지 않는다').toBeNull();
     expect(meCalls(view.calls), '경로에 들어올 때마다 요청 1건').toBe(base + 2);
     // B 확인의 늦은 성공은 A를 열지 않는다
     await act(async () => ctl.held[0]!(ok(f)));
     await flush();
-    expect(screen.queryByRole('heading', { name: '변경 내역' })).toBeNull();
+    expect(screen.queryByRole('heading', { name: '표준 사전 변경 내역' })).toBeNull();
     // A에 들어온 뒤 시작한 확인이 401 회수 → 로그인
     await act(async () => ctl.held[1]!(revoked));
     await waitFor(() => expect(location()).toBe('/login?from=%2Fdict-history&revoked=1'));
@@ -205,7 +205,7 @@ describe('앱 안 이동 때 세션 다시 확인(BH-_shell-059)', () => {
     const f = fakeAuth(meOf('tda'));
     const { ctl, responder } = heldMe(f);
     const view = renderApp('/dict-history', responder);
-    expect(await screen.findByRole('heading', { name: '변경 내역' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: '표준 사전 변경 내역' })).toBeTruthy();
     await view.go('/model');
     await waitFor(() => expect(document.querySelector('[data-screen="model.html"]')).not.toBeNull());
     const base = meCalls(view.calls);
@@ -227,7 +227,7 @@ describe('앱 안 이동 때 세션 다시 확인(BH-_shell-059)', () => {
     const f = fakeAuth(meOf('tda'));
     const { ctl, responder } = heldMe(f);
     const view = renderApp('/dict-history', responder);
-    expect(await screen.findByRole('heading', { name: '변경 내역' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: '표준 사전 변경 내역' })).toBeTruthy();
     const base = meCalls(view.calls);
     ctl.hold = true;
     await view.go('/model');
@@ -260,7 +260,7 @@ describe('앱 안 이동 때 세션 다시 확인(BH-_shell-059)', () => {
     await act(async () => ctl.held[0]!(ok(f)));
     await flush();
     expect(document.querySelector('[data-screen="model.html"]'), 'A 요청의 성공으로 B가 열리면 안 된다').toBeNull();
-    expect(screen.queryByRole('heading', { name: '변경 내역' })).toBeNull();
+    expect(screen.queryByRole('heading', { name: '표준 사전 변경 내역' })).toBeNull();
     await act(async () => ctl.held[1]!(ok(f)));
     await waitFor(() => expect(document.querySelector('[data-screen="model.html"]')).not.toBeNull());
     await flush();
@@ -287,7 +287,7 @@ describe('앱 안 이동 때 세션 다시 확인(BH-_shell-059)', () => {
     const f = fakeAuth(meOf('tda'));
     const { ctl, responder } = heldMe(f);
     const view = renderApp('/dict-history', responder);
-    expect(await screen.findByRole('heading', { name: '변경 내역' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: '표준 사전 변경 내역' })).toBeTruthy();
     ctl.hold = true;
     const seen: string[] = [];
     const mo = new MutationObserver(() => {
@@ -307,7 +307,7 @@ describe('앱 안 이동 때 세션 다시 확인(BH-_shell-059)', () => {
   it('[BH-_shell-059][TP113F-02][TP113F-06] 이동 때 확인이 500으로 실패 → 오류 화면 [다시 시도] — 캐시에 남은 오류가 아니라 이번 요청 결과로 판정해 한 번에 복구', async () => {
     const f = fakeAuth(meOf('tda'));
     const view = renderApp('/dict-history', f.responder);
-    expect(await screen.findByRole('heading', { name: '변경 내역' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: '표준 사전 변경 내역' })).toBeTruthy();
     f.state.meError = { status: 500, body: { code: 'internal', message: 'x' } };
     await view.go('/model');
     await waitFor(() => expect(location()).toBe('/error?code=500&from=%2Fmodel'));
@@ -334,7 +334,7 @@ describe('앱 안 이동 때 세션 다시 확인(BH-_shell-059)', () => {
       return f.responder(url, init);
     };
     const view = renderApp('/dict-history', responder);
-    expect(await screen.findByRole('heading', { name: '변경 내역' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: '표준 사전 변경 내역' })).toBeTruthy();
     down = true;
     await view.go('/model');
     await waitFor(() => expect(location()).toBe('/error?code=500&from=%2Fmodel'));
@@ -352,7 +352,7 @@ describe('앱 안 이동 때 세션 다시 확인(BH-_shell-059)', () => {
     const f = fakeAuth(meOf('tda'));
     const { ctl, responder } = heldMe(f);
     const view = renderApp('/dict-history', responder);
-    expect(await screen.findByRole('heading', { name: '변경 내역' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: '표준 사전 변경 내역' })).toBeTruthy();
     // 짧은 확인 — 스켈레톤이 한 번도 그려지지 않는다(깜빡임 없음)
     let flashed = false;
     const mo = new MutationObserver(() => {
