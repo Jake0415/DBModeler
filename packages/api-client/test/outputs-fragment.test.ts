@@ -167,6 +167,25 @@ describe('outputs 계약 조각 — operation · x-perm · x-errors', () => {
   });
 });
 
+describe('T-P2-601b 수정 1 — 설명 · 예시 · x-errors 일치', () => {
+  it('[OUT-R02][TP2601b-02] 설명 · 오류 예시에 나오는 오류 코드는 모두 그 operation의 x-errors 안', () => {
+    let seen = 0;
+    for (const o of ops) {
+      const xs = new Set(o['x-errors']);
+      const inText = [o.description ?? '', ...Object.values(o.responses).map((r) => (r as { description?: string }).description ?? '')].join(' ');
+      for (const c of ERROR_CODES) if (new RegExp(`\\b${c}\\b`).test(inText)) { seen++; expect(xs.has(c), `${o.operationId} 설명의 ${c}`).toBe(true); }
+      for (const [st, r] of Object.entries(o.responses)) {
+        if (!/^[45]/.test(st)) continue;
+        for (const m of Object.values(r.content ?? {})) for (const e of Object.values(m.examples ?? {})) {
+          const c = (e.value as { code: string }).code;
+          expect(xs.has(c), `${o.operationId} ${st} 예시 ${c}`).toBe(true);
+        }
+      }
+    }
+    expect(seen).toBeGreaterThan(10);
+  });
+});
+
 describe('T-P2-702a — 화면이 쓰는 선택 칸(F-434 · F-439) · 해시 꼴(F-432)', () => {
   const opt = (name: string, field: string) => {
     const s = S[name]!;
@@ -204,12 +223,14 @@ describe('T-P2-702a — 화면이 쓰는 선택 칸(F-434 · F-439) · 해시 �
       const ex = Object.values(r.content['application/json']!.examples!).map((e) => e.value as { code: string; detail?: { step?: string } });
       expect(ex.some((v) => v.code === 'FORBIDDEN' && v.detail?.step === 'rejected'), id).toBe(true);
     }
-    for (const id of ['outputsDownloadDdl', 'exportsCreate']) {
+    // [TP2601b-02] 내려받기의 ‘그사이 사본 상태가 바뀜’ = CONFLICT_STALE_REVISION(설명 · x-errors와 같게), 만들기는 x-errors에 있는 CONFLICT_STATE
+    for (const [id, code] of [['outputsDownloadDdl', 'CONFLICT_STALE_REVISION'], ['exportsCreate', 'CONFLICT_STATE']] as const) {
       const r = op(id).responses['409'] as unknown as { description: string; content: Record<string, Media> };
       expect(r.description, id).toMatch(/detail\.step/);
       const ex = Object.values(r.content['application/json']!.examples!).map((e) => e.value as { code: string; detail?: { step?: string } });
-      expect(ex.some((v) => v.code === 'CONFLICT_STATE' && v.detail?.step === 'withdrawn'), id).toBe(true);
+      expect(ex.some((v) => v.code === code && v.detail?.step === 'withdrawn'), id).toBe(true);
     }
+    expect((op('exportsCreate').responses['409'] as { description?: string }).description).not.toMatch(/CONFLICT_STALE_REVISION/);
   });
 
   it('[OUT-R02][F-439][ST-R08] Compliance.entities(엔터티별 대상 · 미준수 + 위반 바로가기) · Export.byName · 테이블 정의서 미리보기는 없음(P3)', () => {

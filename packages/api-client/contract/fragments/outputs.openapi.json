@@ -868,7 +868,7 @@
             }
           },
           "409": {
-            "description": "상태 충돌 · CONFLICT_STATE · CONFLICT_STALE_REVISION의 선택 칸 detail.step = 그사이 바뀐 결재 문서의 지금 단계 rejected · withdrawn · done(F-439 — 화면이 ‘(회수됨)’처럼 괄호로 붙인다)",
+            "description": "상태 충돌 · 그사이 사본 상태가 바뀐 CONFLICT_STALE_REVISION(BH-ddl-039)의 선택 칸 detail.step = 그사이 바뀐 결재 문서의 지금 단계 rejected · withdrawn · done(F-439 — 화면이 ‘(회수됨)’처럼 괄호로 붙인다)",
             "content": {
               "application/json": {
                 "schema": {
@@ -904,13 +904,13 @@
                       }
                     }
                   },
-                  "CONFLICT_STATE_STEP": {
+                  "CONFLICT_STALE_REVISION_STEP": {
                     "value": {
-                      "code": "CONFLICT_STATE",
-                      "message": "DDL을 내려받기하지 않았습니다. 그사이 상태가 바뀌었습니다. 최신 상태로 다시 불러온 뒤 다시 하세요",
+                      "code": "CONFLICT_STALE_REVISION",
+                      "message": "저장하지 않았습니다. 그사이 다른 사람이 먼저 바꿨습니다. 최신 상태를 다시 불러온 뒤 고치세요",
                       "detail": {
-                        "basis": "review",
-                        "reason": "state_changed",
+                        "expectedHash": "sha256:9f2c41d051a1840fc701d3294ec31eeb8aa8410663f05b635229ab73c547de7f",
+                        "currentHash": "sha256:9f2c41d051a1840fc701d3294ec31eeb8aa8410663f05b635229ab73c547de7f",
                         "step": "withdrawn"
                       }
                     }
@@ -1397,7 +1397,7 @@
             }
           },
           "409": {
-            "description": "상태 충돌 · CONFLICT_STATE · CONFLICT_STALE_REVISION의 선택 칸 detail.step = 그사이 바뀐 결재 문서의 지금 단계 rejected · withdrawn · done(F-439 — 화면이 ‘(회수됨)’처럼 괄호로 붙인다)",
+            "description": "상태 충돌 · CONFLICT_STATE의 선택 칸 detail.step = 그사이 바뀐 결재 문서의 지금 단계 rejected · withdrawn · done(F-439 — 화면이 ‘(회수됨)’처럼 괄호로 붙인다)",
             "content": {
               "application/json": {
                 "schema": {

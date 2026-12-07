@@ -129,7 +129,7 @@ export const DDL_ENDED_STEPS = ['rejected', 'withdrawn'] as const satisfies read
 
 /**
  * 테이블 정의서 작업 깨우기 pg NOTIFY 채널(T-P2-702 조정자 결정 ②) — 작업 줄 = outputs.exports 행(queued → running → done|failed).
- * API가 queued 행을 넣은 트랜잭션에서 pg_notify(채널, export id)로 worker를 깨운다. 알림은 신호일 뿐 — worker는 받으면(또는 1분 안전망) queued 행을 다시 읽어 집는다.
+ * API는 queued 행을 넣은 트랜잭션 안에서 pg_notify(채널, export id)를 부른다 — 알림은 커밋될 때 전달되고, 롤백되면 알림도 없다. 알림은 신호일 뿐 — worker는 받으면(또는 1분 안전망) queued 행을 다시 읽어 집는다.
  */
 export const EXPORT_QUEUE_CHANNEL = 'outputs_export_queued';
 

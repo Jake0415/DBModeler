@@ -186,6 +186,31 @@ describe('model-versions 계약 조각 — operation · x-perm · x-errors', () 
     expect(items).toMatch(/확정본 사본이어도 열람 판정은 경로의 그 결재 문서/);
   });
 
+  it('[RP-R01][TP2601b-01] 열람자 문장 = rules canUserSeeDoc 그대로 — 결재 중은 신청자 · 결재선, 끝난 문서(반려 · 회수 · 완료)는 + 참조자 · appr.viewall', () => {
+    for (const id of ['modelVersionsGetSnapshot', 'approvalsListSnapshotItems']) {
+      const d = op(id).description!;
+      expect(d, id).toMatch(/결재 중 문서 = 신청자 · 결재선/);
+      expect(d, id).toMatch(/끝난 문서\(반려 · 회수 · 완료\) = 신청자 · 결재선 · 참조자\(cc\) · 조회 범위 안 appr\.viewall 권한자/);
+      expect(d, id).not.toMatch(/반려 · 회수 사본\(ended\)은 그 결재 문서를 볼 수 있는 사람\(신청자 · 결재선/);
+      expect(d, id).not.toMatch(/끝난 문서 = 조회 범위\)/);
+    }
+  });
+
+  it('[RP-R01][TP2601b-02] 설명 · 오류 예시에 나오는 오류 코드는 모두 그 operation의 x-errors 안', () => {
+    for (const o of ops) {
+      const xs = new Set(o['x-errors']);
+      const inText = [o.description ?? '', ...Object.values(o.responses).map((r) => (r as { description?: string }).description ?? '')].join(' ');
+      for (const c of ERROR_CODES) if (new RegExp(`\\b${c}\\b`).test(inText)) expect(xs.has(c), `${o.operationId} 설명의 ${c}`).toBe(true);
+      for (const [st, r] of Object.entries(o.responses)) {
+        if (!/^[45]/.test(st)) continue;
+        for (const m of Object.values(r.content ?? {})) for (const e of Object.values(m.examples ?? {})) {
+          const c = (e.value as { code: string }).code;
+          expect(xs.has(c), `${o.operationId} ${st} 예시 ${c}`).toBe(true);
+        }
+      }
+    }
+  });
+
   it('[RP-R01][TP2601-06] 422 예시에 논리/물리 미동기화(sync · syncPend) 항목', () => {
     const v = op('modelVersionsSubmit').responses['422']!.content!['application/json']!.examples!.VALIDATION_MODEL_CHECK!.value as { detail: { items: Array<{ grp: string; code: string }> } };
     expect(v.detail.items.some((i) => i.grp === 'sync' && i.code === 'syncPend')).toBe(true);
