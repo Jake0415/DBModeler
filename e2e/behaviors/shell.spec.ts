@@ -36,14 +36,55 @@ test.describe('앱 셸 — 상단 바 · 좌측 내비', () => {
     await expect(bar.getByRole('button', { name: '전체 검색 (Ctrl+K)' })).toBeVisible();
     await expect(bar.getByRole('button', { name: /^알림/ })).toBeVisible();
     await expect(bar.getByRole('button', { name: '사용자 메뉴 · 시험 Admin' })).toHaveText('시');
-    // 홈 = 왼쪽 모델 트리 있음
-    await expect(page.getByRole('navigation', { name: '모델 트리' })).toBeAttached();
+    // 홈 = 왼쪽 모델 트리가 화면에 보인다
+    await expect(page.getByRole('navigation', { name: '모델 트리' })).toBeVisible();
 
     // 관리 계열(설정)은 트리 없이 전체 폭 · 상단 바는 그대로 · 로고 aria-current 없음
     await page.goto('/settings');
     await expect(page.getByRole('heading', { name: '설정' })).toBeVisible();
     await expect(page.getByRole('navigation', { name: '모델 트리' })).toHaveCount(0);
     await expect(bar.getByRole('link', { name: 'NeoDB 홈' })).not.toHaveAttribute('aria-current', 'page');
+  });
+
+  test('[SC-00][BH-_shell-001][BH-_shell-004][BH-_shell-006][BH-_shell-007] 주 메뉴를 누르면 — 표준 사전 드롭다운(항목 · 첫 항목 포커스 · 지금 화면 강조) · 모델 → 시스템 홈 · 결재함 → 결재함 · 로고 → 홈', async ({ page, accountAuth }) => {
+    // 목업 app.js 3530줄 DICT_TABS(2831줄) + 업로드 이력 — 구분선 포함 드롭다운
+    await signIn(page, accountAuth.login, 'tadm');
+    const bar = page.getByRole('banner');
+    const menu = bar.getByRole('navigation', { name: '주 메뉴' });
+    const dict = menu.getByRole('button', { name: '표준 사전' });
+    await dict.click();
+    await expect(dict).toHaveAttribute('aria-expanded', 'true');
+    const drop = page.locator(`[id="${await dict.getAttribute('aria-controls')}"]`);
+    await expect(drop).toBeVisible();
+    const labels = ['통합 검색', '사전 엑셀 일괄', '업로드 이력', '직접 등록', '후보 큐', '변경 내역', '도메인 그룹 · 분류', '데이터 타입 · 축약명', '공통표준 · 행정표준코드', '검수 기준'];
+    for (const l of labels) await expect(drop.getByRole('link', { name: new RegExp(`^${l}`) })).toBeVisible();
+    expect(await drop.locator('.sep').count(), '구분선').toBeGreaterThanOrEqual(3);
+    await expect(drop.getByRole('link', { name: '통합 검색' })).toBeFocused();
+    // 항목을 누르면 그 화면으로 이동, 다시 열면 지금 화면 항목이 강조된다
+    await drop.getByRole('link', { name: '통합 검색' }).click();
+    await expect(page).toHaveURL(/\/dictionary(\?|$)/);
+    await expect(page.getByRole('heading', { level: 1, name: '표준 사전 통합 검색' })).toBeVisible();
+    await expect(drop).toBeHidden();
+    await dict.click();
+    await expect(drop.getByRole('link', { name: '통합 검색' })).toHaveAttribute('aria-current', 'page');
+    await page.keyboard.press('Escape');
+
+    // 모델 → 시스템 홈(트리 있음)
+    await menu.getByRole('link', { name: '모델', exact: true }).click();
+    await expect(page).toHaveURL(/\/system(\?|$)/);
+    await expect(page.getByRole('heading', { level: 1, name: '시스템 홈' })).toBeVisible();
+    await expect(page.getByRole('navigation', { name: '모델 트리' })).toBeVisible();
+    // 결재함 → 결재함
+    await menu.getByRole('link', { name: /^결재함/ }).click();
+    await expect(page).toHaveURL(/\/approvals(\?|$)/);
+    await expect(page.getByRole('heading', { level: 1, name: '결재함' })).toBeVisible();
+    await expect(menu.getByRole('link', { name: /^결재함/ })).toHaveAttribute('aria-current', 'page');
+    // 로고 → 홈(aria-current=page)
+    const logo = bar.getByRole('link', { name: 'NeoDB 홈' });
+    await logo.click();
+    await expect(page).toHaveURL((u) => u.pathname === '/');
+    await expect(logo).toHaveAttribute('aria-current', 'page');
+    await expect(page.getByRole('navigation', { name: '모델 트리' })).toBeVisible();
   });
 
   test('[SC-00] 상단 바에 기관명 ‘한국데이터진흥원’이 로고 옆에 보인다', async ({ page, accountAuth }) => {
@@ -108,12 +149,20 @@ test.describe('사용자 메뉴 · 마이페이지', () => {
     await expect(page.getByRole('tabpanel').getByText(/비밀번호/).first()).toBeVisible();
   });
 
-  test('[PN-50] 사용자 메뉴 ‘로그아웃’ → 로그아웃 안내(셸 없음), 다시 보호 화면을 열면 로그인으로', async ({ page, accountAuth }) => {
+  test('[PN-50][BH-error-017] 사용자 메뉴 ‘로그아웃’ → 로그아웃 안내(셸 없음 · 문구 · [다시 로그인] → 로그인), 다시 보호 화면을 열면 로그인으로', async ({ page, accountAuth }) => {
     await signIn(page, accountAuth.login, 'tmodin');
     await page.getByRole('button', { name: /^사용자 메뉴 · / }).click();
     await page.getByRole('menu', { name: '사용자 메뉴' }).getByRole('menuitem', { name: '로그아웃' }).click();
     await expect(page).toHaveURL(/\/error\?code=logout/);
     await expect(page.getByRole('banner')).toHaveCount(0);
+    // 목업 error.html?code=logout · BH-error-017 문장
+    await expect(page.getByRole('heading', { level: 1, name: '로그아웃되었습니다' })).toBeVisible();
+    await expect(page.getByText('로그아웃', { exact: true })).toBeVisible();
+    await expect(page.getByText('공동 편집 중이던 업무 영역의 접속자 목록에서도 빠졌습니다.')).toBeVisible();
+    await page.getByRole('link', { name: '다시 로그인' }).click();
+    await expect(page).toHaveURL(/\/login/);
+    await expect(page.getByRole('button', { name: '로그인', exact: true })).toBeVisible();
+    // 세션은 끝났다 — 보호 화면은 로그인으로
     await page.goto('/mypage');
     await expect(page).toHaveURL(/\/login/);
   });

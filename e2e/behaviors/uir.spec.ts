@@ -57,11 +57,20 @@ test.describe('UIR-06 원시 오류 금지 — 원인 · 조치 문장', () => {
     await page.route('**/api/v1/audit/events**', (route) =>
       route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ statusCode: 500, error: 'Internal Server Error', message: leak, stack: leak }) }),
     );
-    await page.goto('/audit');
+    // 목록 요청이 실제로 500을 받았는지 확인
+    const [res] = await Promise.all([
+      page.waitForResponse((r) => new URL(r.url()).pathname.startsWith('/api/v1/audit/events')),
+      page.goto('/audit'),
+    ]);
+    expect(res.status()).toBe(500);
     await expect(page.getByRole('heading', { name: '감사 로그' })).toBeVisible();
     const main = page.getByRole('main');
-    // 원인 · 조치(다시 시도 · 잠시 후)를 알리는 문장이 보인다
-    await expect(main.getByText(/다시 시도|잠시 후|불러오지 못했습니다|처리하지 못했습니다/).first()).toBeVisible();
+    // 결과 · 원인 · 조치를 각각(messages error.server.internal — 목업 error.html 40줄 문장 구조)
+    const fail = main.getByRole('row').filter({ hasText: '불러오지 못했습니다' });
+    await expect(fail).toBeVisible();
+    await expect(fail).toContainText('일시적인 오류입니다');
+    await expect(fail).toContainText('잠시 후 다시 시도하세요');
+    await expect(fail.getByRole('button', { name: '다시 시도' })).toBeVisible();
     const text = await page.locator('#root').innerText();
     expect(text).not.toContain('AuditService');
     expect(text).not.toMatch(RAW);
@@ -76,6 +85,10 @@ test.describe('UIR-09 성공은 토스트 · 경고 아이콘 금지', () => {
     await expect(toast).toBeVisible();
     return toast;
   }
+  // 목업 app.js 2571 · 2573 · 2574줄 아이콘 path(경고 · 오류는 첫 path 앞부분)
+  const CHECK_D = 'M20 6 9 17l-5-5';
+  const WARN_D = 'm21.73 18-8-14';
+  const ERR_D = 'M15.31 2';
   const markColors = (toast: Locator) =>
     toast.evaluate((el) => {
       const probe = (v: string) => {
@@ -86,8 +99,11 @@ test.describe('UIR-09 성공은 토스트 · 경고 아이콘 금지', () => {
         s.remove();
         return c;
       };
-      const marks = [...el.querySelectorAll('svg')].map((s) => getComputedStyle(s).color);
-      return { marks, success: probe('--success'), warning: probe('--warning'), danger: probe('--danger') };
+      const svgs = [...el.querySelectorAll('svg')];
+      const marks = svgs.map((s) => getComputedStyle(s).color);
+      // 아이콘 모양 — 각 svg의 path d 목록(색과 별개로 어떤 기호인지)
+      const shapes = svgs.map((s) => [...s.querySelectorAll('path')].map((p) => p.getAttribute('d') ?? ''));
+      return { marks, shapes, success: probe('--success'), warning: probe('--warning'), danger: probe('--danger') };
     });
 
   test('[UIR-09] 오류 ID 복사 성공: 토스트(상태 알림)로 뜨고 경고 색 · 경고 기호가 없으며, 닫기 없이 잠시 뒤 사라진다', async ({ page, accountAuth, context }) => {
@@ -101,6 +117,13 @@ test.describe('UIR-09 성공은 토스트 · 경고 아이콘 금지', () => {
       expect(m).not.toBe(c.warning);
       expect(m).not.toBe(c.danger);
     }
+    // 모양: 성공 체크(목업 app.js 2571줄 check)가 보이고, 경고 삼각형(2573줄 warn) · 오류 팔각형(2574줄 err)은 없다
+    expect(c.shapes.some((ds) => ds.includes(CHECK_D)), '성공 체크 아이콘').toBe(true);
+    for (const ds of c.shapes) {
+      expect(ds.some((d) => d.startsWith(WARN_D)), '경고 아이콘').toBe(false);
+      expect(ds.some((d) => d.startsWith(ERR_D)), '오류 아이콘').toBe(false);
+    }
+    await expect(toast.locator('svg').filter({ has: page.locator(`path[d="${CHECK_D}"]`) }).first()).toBeVisible();
     expect(await toast.innerText()).not.toMatch(/[⚠❗]|경고|주의/);
     await expect(toast.getByRole('button', { name: '닫기' })).toHaveCount(0);
     await page.mouse.move(0, 0);
@@ -198,6 +221,14 @@ test.describe('UIR-08 편집은 패널 · 확인창은 파괴적 동작만', () 
   });
 });
 
+// 한글 한 글자 입력 — Playwright keyboard.press는 한글 키 이름을 모른다. CDP keyDown(text)는 실제 키 입력처럼 문자 이벤트를 만든다(선택 상자 type-ahead).
+async function typeChar(page: Page, ch: string) {
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: ch, text: ch, unmodifiedText: ch });
+  await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: ch });
+  await cdp.detach();
+}
+
 test.describe('UIR-07 선택 컨트롤 — 검색 가능 · 고르면 즉시 반영', () => {
   test('[UIR-07] 감사 로그 ‘기간’을 고르면 [적용] 없이 바로 다시 조회되고 요약 · 주소가 바뀐다', async ({ page, accountAuth }) => {
     await signIn(page, accountAuth.login, 'tadm');
@@ -215,18 +246,30 @@ test.describe('UIR-07 선택 컨트롤 — 검색 가능 · 고르면 즉시 반
     await expect(main.getByRole('button', { name: /^적용$/ })).toHaveCount(0);
   });
 
-  test('[UIR-07] 사용자 찾기: 입력하는 대로 목록이 바로 걸러진다(이름 · ID)', async ({ page, accountAuth }) => {
+  test('[UIR-07] 선택 상자는 입력으로 찾는다 — 감사 로그 ‘기간’ · ‘종류 더보기’에 글자를 치면 맞는 항목이 골라지고 [적용] 없이 바로 다시 조회된다', async ({ page, accountAuth }) => {
+    // P1의 선택 컨트롤은 짧은 목록의 기본 선택 상자(목업 audit.html 31 · 71줄 select) — 검색 = 입력한 글자로 후보 찾기(type-ahead).
+    // 긴 목록 검색 콤보(F-26 분류 · F-40 그리드 드롭다운)는 P1 화면에 없다(완료 보고에 적음).
     await signIn(page, accountAuth.login, 'tadm');
-    await page.goto('/settings');
-    const rows = page.getByRole('row').filter({ hasText: /^(?!이름)/ });
-    await expect(page.getByRole('row').filter({ hasText: 'tview' })).toBeVisible();
-    await page.getByRole('searchbox', { name: '사용자 찾기' }).fill('tda2');
-    await expect(page.getByRole('row').filter({ hasText: 'tview' })).toHaveCount(0);
-    await expect(page.getByRole('row').filter({ hasText: 'tda2' })).toBeVisible();
-    await expect(page.getByText(/명 중 1명/)).toBeVisible();
-    await page.getByRole('searchbox', { name: '사용자 찾기' }).fill('시험 감리');
-    await expect(page.getByRole('row').filter({ hasText: 'taud' })).toBeVisible();
-    expect(await rows.count()).toBeGreaterThan(0);
+    await page.goto('/audit');
+    const main = page.getByRole('main');
+    await expect(main.getByText(/최근 30일 · 최근 순/)).toBeVisible();
+    const per = page.getByRole('combobox', { name: '기간' });
+    await per.focus();
+    const [req] = await Promise.all([
+      page.waitForRequest((r) => r.url().includes('/api/v1/audit/events') && r.url().includes('period=all')),
+      typeChar(page, '전'),
+    ]);
+    expect(req.method()).toBe('GET');
+    await expect(per).toHaveValue('0');
+    await expect(main.getByText(/전체 기간 · 최근 순/)).toBeVisible();
+    await expect(page).toHaveURL(/per=0/);
+    // 종류 더보기: ‘모’ → 모델 확정 — 바로 걸러지고 주소에 남는다
+    const more = page.getByRole('combobox', { name: '종류 더보기' });
+    await more.focus();
+    await typeChar(page, '모');
+    await expect(more).toHaveValue('model');
+    await expect(page).toHaveURL(/f=model/);
+    await expect(main.getByRole('button', { name: /^적용$/ })).toHaveCount(0);
   });
 });
 
