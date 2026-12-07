@@ -192,6 +192,30 @@
 .itf { display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:8px; }
 .itf .search { flex:1 1 180px; min-width:160px; }
 
+/* 엑셀 정의서 가져오기(SC-36a · T-P2-303) — 목업 import-excel.html <style> 그대로(F-012 인라인 스타일 없음) */
+.xi-wrap { max-width:1200px; }
+.xi-card { border:1px solid var(--ds-gray-400); border-radius:var(--r-lg); padding:16px; background:var(--surface); }
+.xi-grid { display:grid; grid-template-columns:minmax(0, 1fr) minmax(0, 1fr); gap:16px; }
+.drop { display:flex; flex-direction:column; align-items:center; gap:4px; padding:36px 24px; border:2px dashed var(--ds-gray-500); border-radius:var(--r-xl); background:var(--surface); color:var(--fg-2); text-align:center; cursor:pointer; }
+.drop.over { border-color:var(--info); background:color-mix(in srgb, var(--info) 6%, var(--surface)); }
+.drop.dim { cursor:not-allowed; opacity:.6; }
+.drop b { color:var(--fg); font-size:15px; }
+.xi-sum { display:flex; flex-wrap:wrap; gap:8px 20px; align-items:baseline; }
+.xi-sum .k { font-size:12px; color:var(--fg-2); } .xi-sum .v { font:500 20px var(--font-mono); }
+.xi-sum .v.bad { color:var(--danger-deep); } .xi-sum .v.warn { color:var(--ds-amber-900); }
+.xi-tbl td.mono { white-space:nowrap; }
+.xi-dst { display:grid; gap:8px; }
+.xi-opt { display:flex; gap:10px; align-items:flex-start; padding:12px 14px; border:1px solid var(--ds-gray-400); border-radius:var(--r-md); }
+.xi-opt:has(> input:checked) { border-color:var(--ink); box-shadow:inset 0 0 0 1px var(--ink); }
+.xi-opt > input { margin-top:3px; }
+.xi-sub { margin-top:8px; display:grid; gap:6px; }
+.xi-sub[hidden] { display:none; }
+h2.xi-h:focus { outline:none; }
+.xi-in { max-width:360px; } .xi-foot { padding:12px 20px; } .xi-ul { padding-left:16px; } .xi-sum .xi-line { flex-basis:100%; }
+.xi-prog { width:160px; margin-left:8px; }
+.xi-rv { border:0; margin:10px 0 0; padding:0; min-width:0; } .xi-rv legend { padding:0; font-size:13px; } .xi-rv label { margin-top:4px; }
+.xi-diff { margin:6px 0 0; padding-left:16px; font-size:12px; color:var(--fg-2); line-height:20px; }
+.ih-tbl td { vertical-align:top; } .ih-head { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:8px; }
 /* 산출물(SC-38 — 목업 outputs.html 13 ~ 21줄) */
 .ocards { display:grid; grid-template-columns:repeat(auto-fill, minmax(260px, 1fr)); gap:12px; }
 .ocard { border:1px solid var(--border); border-radius:var(--r-lg); background:var(--surface); padding:14px; cursor:pointer; display:flex; flex-direction:column; gap:6px; }

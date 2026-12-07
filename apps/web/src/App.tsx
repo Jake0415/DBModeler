@@ -21,6 +21,7 @@ import { STD_WHAT, StdCommonPage } from './pages/std-common/StdCommonPage';
 import { AUDIT_NEED, AUDIT_WHAT } from './pages/audit/filters';
 import { SettingsPage } from './pages/settings/SettingsPage';
 import { SystemPage } from './pages/system/SystemPage';
+import { ImportExcelPage } from './pages/import-excel/ImportExcelPage';
 import { DdlPage } from './pages/ddl/DdlPage';
 import { OutputsPage } from './pages/outputs/OutputsPage';
 import { SETTINGS_NEED, SETTINGS_WHAT } from './pages/settings/userRules';
@@ -49,6 +50,8 @@ function screenElement(s: Screen): ReactNode {
       </RequirePerm>
     );
   if (s.path === '/system') return <SystemPage />;
+  // 엑셀 정의서 가져오기(SC-36a) — 경로는 세션만, 쓰기 권한은 화면이 canUser로(역할 없음 숨김 · 지금만 못 함 흐리게), 조회 범위는 서버
+  if (s.path === '/import-excel') return <ImportExcelPage />;
   // DDL 출력(SC-37) · 산출물(SC-38) — 보기 model.view(역할 전원), 조회 범위는 서버 403 FORBIDDEN_SCOPE
   if (s.path === '/ddl') return <DdlPage />;
   if (s.path === '/outputs') return <OutputsPage />;

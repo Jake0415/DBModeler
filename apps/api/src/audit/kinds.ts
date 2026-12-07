@@ -13,6 +13,7 @@ export const PURGE_ACT = '영구 삭제';
  * - apps/api auth.controller.ts: 로그인 · 로그인 실패 · 계정 잠김 · 비밀번호 변경(‘로그인 잠김’은 T-P1-27 전에 쌓인 옛 기록)
  * - packages/db seed.ts: 최초 관리자 발급 / test-accounts.ts: 시험 계정 재생성
  * - apps/api iam/users.service.ts: 설정 › 사용자(T-P1-05) — user-rules.ts USER_ACTS
+ * - apps/api model-imports: 모델 엑셀 올리기 · 가져오기 · 버리기 · 가져오기 취소(F-416 — model)
  * 계정 · 인증 기록은 역할·권한(목업 F2: /역할|계정|사용자|인증|비밀번호|잠금/ → role).
  * 표에 없는 act는 종류 없음 — ‘전체’에서만 보인다(목업 F2처럼 설정으로 넘기지 않는다).
  * 새 act를 쓰는 작업은 이 표와 시험(test/audit/audit-list.test.ts)에 한 줄을 더한다. domain으로 옮기는 것은 후속.
@@ -37,6 +38,11 @@ export const ACT_KIND: Readonly<Record<string, AuditListKind>> = Object.freeze({
   '계정 잠금 해제': 'role',
   '계정 사용 중지': 'role',
   '계정 다시 사용': 'role',
+  // T-P2-302 엑셀 정의서 가져오기(apps/api model-imports) — 모델 칩(F-416, T-P2-303 수정 1 조정자 예외)
+  '모델 엑셀 올리기': 'model',
+  '모델 엑셀 가져오기': 'model',
+  '모델 엑셀 가져오기 버리기': 'model',
+  '모델 엑셀 가져오기 취소': 'model',
 });
 
 /** act의 종류 — 표에 없으면 null */
