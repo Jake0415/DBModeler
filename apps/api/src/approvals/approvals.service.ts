@@ -117,12 +117,24 @@ export class ApprovalsService {
    * 세션 rev가 다르면 401 SESSION_REVOKED, 권한 묶음(OR) 중 하나도 없으면 403 FORBIDDEN_STALE_PERMISSION. 판정 입력(RulesCtx)은 이 뒤에 읽는다.
    */
   private async recheckActor(tx: DbTx, actor: Actor, origin: WriteOrigin, pids: readonly PermId[]): Promise<{ ctx: RulesCtx; me: Actor; policy: PolicyRow; names: Map<string, string> }> {
+    const r = await this.freshActor(tx, actor, origin, pids);
+    if (r.denied) throw r.denied;
+    return { ctx: r.ctx, me: r.me!, policy: r.policy, names: r.names };
+  }
+
+  /**
+   * 재검사 입력만 읽고 거부는 돌려준다(던지지 않음) — 전이(act)가 열람 판정을 먼저 한 뒤 던지게(TP2202-02: 못 보는 문서는 재검사 결과와 관계없이 404).
+   * me = 지금 DB의 실행자(사용자 행이 없으면 undefined).
+   */
+  private async freshActor(tx: DbTx, actor: Actor, origin: WriteOrigin, pids: readonly PermId[]) {
     await tx.select({ id: U.id }).from(U).where(eq(U.id, actor.id)).for('share');
     const { ctx, policy, users } = await loadRulesCtx(tx);
-    const fresh = users.get(actor.id);
-    if (!fresh || origin.rev === null || fresh.sessRev !== origin.rev) throw fail('SESSION_REVOKED', undefined, { detail: { reason: 'stale' } });
-    if (!pids.some((p) => canUser(baseCtx(), fresh, p))) throw fail('FORBIDDEN_STALE_PERMISSION');
-    return { ctx, me: fresh, policy, names: new Map([...users.values()].map((u) => [u.id, u.name])) };
+    const u = users.get(actor.id);
+    const me: Actor | undefined = u;
+    const denied: AppError | null = !u || origin.rev === null || u.sessRev !== origin.rev
+      ? fail('SESSION_REVOKED', undefined, { detail: { reason: 'stale' } })
+      : !pids.some((p) => canUser(baseCtx(), me, p)) ? fail('FORBIDDEN_STALE_PERMISSION') : null;
+    return { ctx, me, policy, denied, names: new Map([...users.values()].map((u) => [u.id, u.name])) };
   }
 
   private async lockText(tx: DbTx, text: string) {
@@ -152,9 +164,13 @@ export class ApprovalsService {
     };
   }
 
-  /** 상세 actions — apprTransition을 쓰기 없이 돌린 결과(화면 버튼 — 실행 때 다시 판정). 사유 칸은 있다고 보고 판정 */
+  /**
+   * 상세 actions — 쓰기 경로와 같은 조건: 행위 권한 묶음(ACT_PERMS — 가드 · 실행 직전 재검사) + apprTransition을 쓰기 없이 돌린 결과.
+   * 화면 버튼 — 실행 때 다시 판정. 사유 칸은 있다고 보고 판정(TP2202-03: 신청 권한을 잃은 신청자의 회수 버튼은 false)
+   */
   actionsOf(ctx: RulesCtx, me: Actor, flow: ApprFlowDoc) {
-    const tryAct = (act: ActKind, items?: string[]) => apprTransition(ctx, flow, { act, rev: flow.rev, why: '확인', ...(items ? { items } : {}) }, me).ok;
+    const tryAct = (act: ActKind, items?: string[]) =>
+      ACT_PERMS[act].some((p) => canUser(baseCtx(), me, p)) && apprTransition(ctx, flow, { act, rev: flow.rev, why: '확인', ...(items ? { items } : {}) }, me).ok;
     const firstPending = (flow.items ?? []).find((x) => x.status === 'pending')?.key;
     return { approve: tryAct('approve'), reject: tryAct('reject'), rejectItems: firstPending ? tryAct('reject_items', [firstPending]) : false, withdraw: tryAct('withdraw') };
   }
@@ -304,7 +320,7 @@ export class ApprovalsService {
       const page = rows.slice(0, q.limit);
       const hist = await loadHist(this.db, page.map((r) => r.id));
       const last = page[page.length - 1];
-      return { items: page.map((d) => this.summary(ctx, me, d, hist.get(d.id) ?? [], names)), nextCursor: rows.length > q.limit && last ? encodeCursor(iso(last.createdAt)!, last.id) : null };
+      return { items: page.map((d) => this.summary(ctx, me, d, hist.get(d.id) ?? [], names)), nextCursor: rows.length > q.limit && last ? encodeCursor(last.createdUs, last.id) : null };
     }
     // 대기함 = 지금 단계를 내가 처리할 수 있는 문서(canUserAct — 위임 · 자기 승인 정책 포함, R-06). SQL로 열람 · 결재 중을 거른 뒤 판정 → 쪽 나눔
     const rows = (await this.db.select(DOC_COLS).from(D).where(and(...where)).orderBy(...LIST_ORDER)) as DocRow[];
@@ -312,14 +328,14 @@ export class ApprovalsService {
     const mine = rows.filter((d) => canUserAct(ctx, me, toApprovalDoc(d, hist.get(d.id) ?? []), d.step));
     let from = 0;
     if (q.cursor) {
+      // (시각 마이크로초, 번호) 키셋 — createdUs와 커서 시각은 같은 고정 폭 UTC ISO라 문자열 비교 = 시각 비교
       const c = q.cursor;
-      const at = Date.parse(c.at);
-      from = mine.findIndex((d) => d.createdAt.getTime() < at || (d.createdAt.getTime() === at && d.id < c.id));
+      from = mine.findIndex((d) => d.createdUs < c.at || (d.createdUs === c.at && d.id < c.id));
       if (from < 0) from = mine.length;
     }
     const page = mine.slice(from, from + q.limit);
     const last = page[page.length - 1];
-    return { items: page.map((d) => this.summary(ctx, me, d, hist.get(d.id) ?? [], names)), nextCursor: from + q.limit < mine.length && last ? encodeCursor(iso(last.createdAt)!, last.id) : null };
+    return { items: page.map((d) => this.summary(ctx, me, d, hist.get(d.id) ?? [], names)), nextCursor: from + q.limit < mine.length && last ? encodeCursor(last.createdUs, last.id) : null };
   }
 
   /** 목록 WHERE — 모든 탭이 열람 범위(docVisibility → SQL) 안에서. 볼 수 없는 문서는 빠지고 건수에도 안 센다(목업 BOX 188줄) */
@@ -357,12 +373,14 @@ export class ApprovalsService {
       // ① 업무 잠금 — 문서 행
       const d = await loadDoc(tx, id, true);
       if (!d) throw notFound();
-      // ② 실행자 재검사(잠금 뒤 — 대기 중 권한 회수 · 세션 회수가 보인다)
-      const { ctx, me, names } = await this.recheckActor(tx, actor, origin, ACT_PERMS[act]);
+      // ② 실행자 재검사(잠금 뒤 — 대기 중 권한 회수 · 세션 회수가 보인다). 거부는 ③ 열람 판정 뒤에 던진다
+      const { ctx, me: fresh, names, denied } = await this.freshActor(tx, actor, origin, ACT_PERMS[act]);
       const [hist, items] = await Promise.all([loadHist(tx, [d.id]).then((m) => m.get(d.id) ?? []), loadItems(tx, d.id)]);
       const flow = this.flowDoc(d, hist, items);
-      // ③ 볼 수 없으면 판정 전에 404
-      if (!canUserSeeDoc(ctx, me, flow)) throw notFound();
+      // ③ 볼 수 없으면(지금 DB의 실행자 기준) 재검사 결과와 관계없이 없는 문서와 같은 404 — 403 · 401은 볼 수 있는 문서에서만(§13.2 · R-07, TP2202-02)
+      if (!fresh || !canUserSeeDoc(ctx, fresh, flow)) throw notFound();
+      if (denied) throw denied;
+      const me = fresh;
       // ④ 판정 — 위임 · 자기 승인 · 최종 독립성은 지금 정책 · 지금 사용자로 다시
       const r = apprTransition(ctx, flow, { act, rev, ...(body.step ? { step: body.step } : {}), ...(body.why !== undefined ? { why: body.why } : {}), ...(body.items ? { items: body.items } : {}) }, me);
       if (!r.ok) {
@@ -407,7 +425,8 @@ export class ApprovalsService {
     if (r.rejectedItems?.length) {
       await tx.update(I).set({ status: 'rejected', rejectWhy: why, rejectedBy: me.id, rejectedAt: sql`now()` }).where(and(eq(I.docId, d.id), inArray(I.key, r.rejectedItems)));
     }
-    if (r.effects.includes('reservations.release')) await tx.delete(R).where(eq(R.docId, d.id));
+    // 예약 해제 — 반려 · 회수(끝남)만 202. 마지막 승인 성공(dict.apply)의 해제는 반영 포트(203) 몫(apply.port.ts ‘나눔’, TP2202-06)
+    if (r.effects.includes('reservations.release') && !r.effects.includes('dict.apply')) await tx.delete(R).where(eq(R.docId, d.id));
     else if (r.effects.includes('reservations.release_items') && r.rejectedItems?.length) await tx.delete(R).where(and(eq(R.docId, d.id), inArray(R.itemKey, r.rejectedItems)));
     if (r.effects.includes('dict.recheck_dependents') && r.rejectedItems?.length) {
       const basket: DictBasketItem[] = items.filter((x) => x.status === 'pending').map((x) => ({ key: x.key, kind: x.kind, op: x.op, name: x.name, abbr: x.abbr, ...(x.dep.length ? { dep: [...x.dep] } : {}) }));

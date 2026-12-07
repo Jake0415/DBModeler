@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { APPR_DENY_REASONS, type Actor, type ApprovalDoc } from '@neodb/domain';
 import { canUser, docVisibility, selfApprovalHasFinal, type RulesCtx } from '@neodb/rules';
 import { baseCtx } from '../../src/auth/guards.js';
-import { parseActBody, parseApprovalCreate, parseIdempotencyKey, parseIfMatch, parseListQuery, parsePolicyUpdate } from '../../src/approvals/approvals-input.js';
+import { decodeCursor, encodeCursor, parseActBody, parseApprovalCreate, parseIdempotencyKey, parseIfMatch, parseListQuery, parsePolicyUpdate } from '../../src/approvals/approvals-input.js';
 import { clauseSql, histEntry, toApprovalDoc, visibilitySql } from '../../src/approvals/approvals.sql.js';
 import { SELF_NO_FINAL_MSG, SELF_OFF_MSG, denyError, policyAudits, reservationLockText } from '../../src/approvals/approvals.service.js';
 
@@ -176,6 +176,18 @@ describe('[T-P2-202] 9개 시험 계정 × operation 가드 기대 표(x-perm OR
       tview: { create: 403, list: 'ok', approve: 403, rejectItems: 403, withdraw: 403, policy: 403 },
       tbiz: { create: 'ok', list: 'ok', approve: 'ok', rejectItems: 403, withdraw: 'ok', policy: 403 },
     });
+  });
+});
+
+describe('[TP2202-01] 목록 커서 — DB 마이크로초 시각 보존', () => {
+  it('인코딩 → 해석이 마이크로초 6자리를 그대로 · 밀리초 이하 커서는 6자리로 맞춤 · 잘못된 시각 · 번호는 400', () => {
+    expect(decodeCursor(encodeCursor('2099-01-01T00:00:00.123456Z', 'REQ-2026-0001'))).toEqual({ at: '2099-01-01T00:00:00.123456Z', id: 'REQ-2026-0001' });
+    expect(decodeCursor(encodeCursor('2099-01-01T00:00:00.123Z', 'REQ-1'))).toEqual({ at: '2099-01-01T00:00:00.123000Z', id: 'REQ-1' });
+    expect(decodeCursor(encodeCursor('2099-01-01T00:00:00Z', 'REQ-1')).at).toBe('2099-01-01T00:00:00.000000Z');
+    expect(parseListQuery({ cursor: encodeCursor('2099-01-01T00:00:00.000001Z', 'REQ-1') }).cursor).toEqual({ at: '2099-01-01T00:00:00.000001Z', id: 'REQ-1' });
+    for (const [a, i] of [['2099-01-01T00:00:00.1234567Z', 'R'], ['2099-13-01T00:00:00Z', 'R'], ['2099-01-01 00:00:00Z', 'R'], ['2099-01-01T00:00:00.1Z', ''], ['2099-01-01T00:00:00.1Z', 'x'.repeat(65)]]) {
+      expect(err(() => decodeCursor(encodeCursor(a!, i!))), a).toMatchObject({ code: 'VALIDATION_FORMAT', field: 'cursor' });
+    }
   });
 });
 

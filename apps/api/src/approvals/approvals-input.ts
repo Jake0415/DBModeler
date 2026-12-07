@@ -198,12 +198,20 @@ export function parseListQuery(q: Record<string, unknown>): ApprListQuery {
   return { box, ...(type ? { type } : {}), ...(st ? { step: st } : {}), limit, cursor };
 }
 
-/** 커서 = 그 페이지 마지막 문서의 (신청 시각, 신청번호) — 정렬(신청 시각 최신 → 번호 큰 것)의 다음부터 */
+/**
+ * 커서 = 그 페이지 마지막 문서의 (신청 시각, 신청번호) — 정렬(신청 시각 최신 → 번호 큰 것)의 다음부터.
+ * 시각은 DB 마이크로초 그대로(UTC ISO, 소수 6자리 — DocRow.createdUs). 밀리초로 줄이면 같은 밀리초의 문서가 다음 쪽에서 빠진다(TP2202-01).
+ */
 export const encodeCursor = (at: string, id: string) => Buffer.from(JSON.stringify({ a: at, i: id }), 'utf8').toString('base64url');
-function decodeCursor(c: string): { at: string; id: string } {
+const CURSOR_AT = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,6}))?Z$/;
+/** 커서 해석 — 시각은 소수 6자리로 맞춘다(문자열 비교 = 시각 비교, DocRow.createdUs와 같은 모양) */
+export function decodeCursor(c: string): { at: string; id: string } {
   try {
     const v = JSON.parse(Buffer.from(c, 'base64url').toString('utf8')) as unknown;
-    if (isObj(v) && typeof v.a === 'string' && typeof v.i === 'string' && v.i.length <= 64 && !Number.isNaN(Date.parse(v.a))) return { at: v.a, id: v.i };
+    const m = isObj(v) && typeof v.a === 'string' ? CURSOR_AT.exec(v.a) : null;
+    if (m && isObj(v) && typeof v.i === 'string' && v.i.length >= 1 && v.i.length <= 64 && !Number.isNaN(Date.parse(`${m[1]}Z`))) {
+      return { at: `${m[1]}.${(m[2] ?? '').padEnd(6, '0')}Z`, id: v.i };
+    }
   } catch { /* 아래에서 400 */ }
   throw badFormat('cursor');
 }

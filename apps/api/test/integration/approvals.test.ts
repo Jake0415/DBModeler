@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { eq, inArray } from 'drizzle-orm';
+import { eq, inArray, sql } from 'drizzle-orm';
 import { schema } from '@neodb/db';
 import { seedCatalogDefaults } from '../../../../packages/db/src/catalog-seed.js';
 import type { Role } from '@neodb/domain';
@@ -253,6 +253,8 @@ describe('통합: 결재 API(T-P2-202)', () => {
       expect(f.status, JSON.stringify(f.body)).toBe(200);
       expect(f.body).toMatchObject({ step: 'done', rev: 3 });
       expect((await docRow(d.id)).doneAt).not.toBeNull();
+      // [TP2202-06] 최종 승인 성공의 예약 해제는 반영 포트(203) 몫 — 가짜 포트는 해제하지 않으므로 202가 지우지 않았으면 그대로
+      expect(await resOf(d.id)).toEqual(['w-진행단어']);
       const call = fake.calls.at(-1)!;
       expect(call).toMatchObject({ doc: { id: d.id, rev: 2, type: 'dict' }, actor: { id: 'town' }, items: [{ key: 'w-진행단어', status: 'pending' }] });
       expect((await histOf(d.id)).map((h) => [h.act, h.step, h.who])).toEqual([['submit', 'da', 'tmod'], ['approve', 'da', 'tda'], ['approve', 'final', 'town']]);
@@ -372,14 +374,65 @@ describe('통합: 결재 API(T-P2-202)', () => {
       expect((await histOf(d.id)).filter((h) => h.act !== 'submit')).toHaveLength(1);
     });
 
-    it('[ARCH-13.4] 문서 잠금 대기 중 실행자 역할 회수 → 잠근 뒤 재검사로 403 FORBIDDEN_STALE_PERMISSION · 쓰기 없음', async () => {
+    it('[ARCH-13.4][R-07] 문서 잠금 대기 중 실행자 역할 회수 → 그 문서를 더는 못 보면 없는 문서와 같은 404(존재 숨김) · 쓰기 없음', async () => {
       await login('tda3', { roles: ['da'], systems: ['ERP'] });
       const d = await submit('tmod', [word('회수경합')]);
+      // 가드를 통과한 요청이 없는 문서를 만났을 때의 응답(회수 뒤에는 가드가 먼저 403 — 경합 창 안의 응답만 비교한다)
+      const none = await act('tda3', 'REQ-1999-9999', 'approve', 1);
       const [r] = await whileDocLocked(d.id, [() => act('tda3', d.id, 'approve', 1)], () => pg.db.delete(schema.userRoles).where(eq(schema.userRoles.userId, 'tda3')));
-      expect(r!.status, JSON.stringify(r!.body)).toBe(403);
-      expect(r!.body).toMatchObject({ code: 'FORBIDDEN_STALE_PERMISSION' });
+      expect([r!.status, r!.body.code], JSON.stringify(r!.body)).toEqual([404, 'NOT_FOUND']);
+      expect([none.status, none.body.code]).toEqual([r!.status, r!.body.code]);
       expect(await docRow(d.id)).toMatchObject({ step: 'da', rev: 1 });
       expect(await histOf(d.id)).toHaveLength(1);
+    });
+
+    it('[ARCH-13.4][R-07] 잠금 대기 중 회수 — 볼 수 있는 문서만 403(권한) · 401(세션), 못 보는 문서는 세션 회수여도 404', async () => {
+      // 권한 회수: 신청자는 역할을 잃어도 자기 문서를 본다 → 403 FORBIDDEN_STALE_PERMISSION
+      await login('tmod3', { roles: ['modeler'], systems: ['ERP'], kind: 'out' });
+      const d = await submit('tmod3', [word('신청자회수')]);
+      const [w] = await whileDocLocked(d.id, [() => act('tmod3', d.id, 'withdraw', 1, { why: '회수' })], () => pg.db.delete(schema.userRoles).where(eq(schema.userRoles.userId, 'tmod3')));
+      expect([w!.status, w!.body.code], JSON.stringify(w!.body)).toEqual([403, 'FORBIDDEN_STALE_PERMISSION']);
+      expect(await docRow(d.id)).toMatchObject({ step: 'da', rev: 1 });
+      // 세션 회수: 볼 수 있는 문서(결재선 위 DA) → 401 SESSION_REVOKED
+      await login('tda4', { roles: ['da'], systems: ['ERP'] });
+      const d2 = await submit('tmod', [word('세션회수')]);
+      const bump = (id: string) => async () => { const u = (await pg.db.select({ r: schema.users.sessRev }).from(schema.users).where(eq(schema.users.id, id)))[0]!; await pg.db.update(schema.users).set({ sessRev: u.r + 1 }).where(eq(schema.users.id, id)); };
+      const [s] = await whileDocLocked(d2.id, [() => act('tda4', d2.id, 'approve', 1)], bump('tda4'));
+      expect([s!.status, s!.body.code], JSON.stringify(s!.body)).toEqual([401, 'SESSION_REVOKED']);
+      // 세션 회수: 못 보는 문서(사전 문서 결재선 밖 — 업무 담당자) → 404, 없는 문서와 같음
+      await login('tbiz2', { roles: ['biz'], systems: ['ERP'] });
+      const d3 = await submit('tmod', [word('세션회수2')]);
+      const [h] = await whileDocLocked(d3.id, [() => act('tbiz2', d3.id, 'approve', 1)], bump('tbiz2'));
+      expect([h!.status, h!.body.code], JSON.stringify(h!.body)).toEqual([404, 'NOT_FOUND']);
+      expect(await docRow(d2.id)).toMatchObject({ step: 'da', rev: 1 });
+      expect(await docRow(d3.id)).toMatchObject({ step: 'da', rev: 1 });
+    });
+
+    it('[TP2202-05][MD-20] 최종 승인 독립성 — owner를 겸한 신청자 · owner를 겸한 DA 승인자는 각각 403 · 문서 · 예약 그대로', async () => {
+      await setPolicy(true, true);
+      await login('townreq', { roles: ['modeler', 'owner'], systems: ['ERP'] });
+      await login('tdaown', { roles: ['da', 'owner'], systems: ['ERP'] });
+      try {
+        // 신청자 = owner
+        const a = await submit('townreq', [word('독립신청자')]);
+        expect((await act('tda', a.id, 'approve', 1, { step: 'da' })).status).toBe(200);
+        const ra = await act('townreq', a.id, 'approve', 2);
+        expect([ra.status, ra.body.code], JSON.stringify(ra.body)).toEqual([403, 'FORBIDDEN']);
+        expect(await docRow(a.id)).toMatchObject({ step: 'final', rev: 2 });
+        expect(await resOf(a.id)).toEqual(['w-독립신청자']);
+        // 1단계 DA 승인자 = owner
+        const b = await submit('tmod', [word('독립승인자')]);
+        expect((await act('tdaown', b.id, 'approve', 1, { step: 'da' })).status).toBe(200);
+        const rb = await act('tdaown', b.id, 'approve', 2);
+        expect([rb.status, rb.body.code], JSON.stringify(rb.body)).toEqual([403, 'FORBIDDEN']);
+        expect(await docRow(b.id)).toMatchObject({ step: 'final', rev: 2 });
+        expect(await resOf(b.id)).toEqual(['w-독립승인자']);
+        // 상세 버튼도 같은 판정
+        expect((await req('GET', `/approvals/${b.id}`, { who: 'tdaown' })).body.actions).toMatchObject({ approve: false });
+        expect((await histOf(b.id)).map((h) => h.act)).toEqual(['submit', 'approve']);
+      } finally {
+        await pg.db.delete(schema.userRoles).where(inArray(schema.userRoles.userId, ['townreq', 'tdaown']));
+      }
     });
   });
 
@@ -426,6 +479,40 @@ describe('통합: 결재 API(T-P2-202)', () => {
       await act('tda', d.id, 'reject', 1, { why: '끝' });
       for (const who of ['tda', 'town', 'taud']) expect((await req('GET', `/approvals/${d.id}`, { who })).status, who).toBe(200);
       expect((await req('GET', `/approvals/${d.id}`, { who: 'tview' })).status).toBe(404);
+    });
+
+    it('[TP2202-03] 신청 권한을 잃은 신청자 — 상세 actions.withdraw false(실제 회수 403과 같은 판정)', async () => {
+      await login('tmod5', { roles: ['modeler'], systems: ['ERP'], kind: 'out' });
+      const d = await submit('tmod5', [word('버튼회수')]);
+      expect((await req('GET', `/approvals/${d.id}`, { who: 'tmod5' })).body.actions).toMatchObject({ withdraw: true });
+      await pg.db.delete(schema.userRoles).where(eq(schema.userRoles.userId, 'tmod5'));
+      const g = await req('GET', `/approvals/${d.id}`, { who: 'tmod5' });
+      expect(g.status, JSON.stringify(g.body)).toBe(200);
+      expect(g.body.actions).toMatchObject({ withdraw: false });
+      expect((await act('tmod5', d.id, 'withdraw', 1, { why: '회수' })).status).toBe(403);
+    });
+
+    it('[TP2202-01] 목록 커서 — 같은 밀리초(같은 마이크로초 포함)에 만든 문서들도 쪽을 넘겨 빠짐 · 중복 없음(all · queue)', async () => {
+      const ds: string[] = [];
+      for (let i = 0; i < 6; i++) ds.push((await submit('tmod', [word(`같은시각${i}`)])).id);
+      // 앞으로 올 시각 하나의 같은 밀리초 안 — 두 쌍은 같은 마이크로초
+      const at = ['2099-01-01 00:00:00.123456+00', '2099-01-01 00:00:00.123456+00', '2099-01-01 00:00:00.123457+00', '2099-01-01 00:00:00.123999+00', '2099-01-01 00:00:00.123001+00', '2099-01-01 00:00:00.123001+00'];
+      for (let i = 0; i < ds.length; i++) await pg.owner.db.update(D).set({ createdAt: sql`${at[i]}::timestamptz` } as never).where(eq(D.id, ds[i]!));
+      for (const box of ['all', 'queue']) {
+        const full = ((await req('GET', `/approvals?box=${box}&limit=200`, { who: 'tda' })).body.items as J[]).map((x) => x.id as string);
+        for (const id of ds) expect(full, box).toContain(id);
+        for (const limit of [1, 2]) {
+          const got: string[] = [];
+          let cur: string | null = null;
+          do {
+            const r: Reply = await req('GET', `/approvals?box=${box}&limit=${limit}${cur ? `&cursor=${cur}` : ''}`, { who: 'tda' });
+            expect(r.status, JSON.stringify(r.body)).toBe(200);
+            got.push(...(r.body.items as J[]).map((x) => x.id as string));
+            cur = r.body.nextCursor as string | null;
+          } while (cur && got.length <= full.length);
+          expect(got, `${box} limit ${limit}`).toEqual(full);
+        }
+      }
     });
 
     it('목록 쪽 나눔 — limit · nextCursor로 빠짐 · 겹침 없이 전체 · 잘못된 커서 400', async () => {

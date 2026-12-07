@@ -93,6 +93,8 @@ export async function loadRulesCtx(db: Q): Promise<{ ctx: RulesCtx; policy: Poli
 export interface DocRow {
   id: string; type: DocType; step: Step; line: LineStep[]; systemCode: string | null; policyVer: number; req: string; cc: string[];
   key: string; area: string | null; title: string; why: string; rev: number; createdAt: Date; doneAt: Date | null;
+  /** 신청 시각을 DB 정밀도(마이크로초) 그대로 — UTC ISO 'YYYY-MM-DDTHH:MI:SS.ffffffZ'(목록 커서 · 대기함 쪽 나눔. Date는 밀리초로 줄어든다) */
+  createdUs: string;
 }
 export interface HistRow { docId: string; at: Date; step: Step; act: ApprAct | 'submit'; who: string; forId: string | null; self: boolean; why: string; items: string[] }
 export interface ItemRow {
@@ -103,6 +105,7 @@ export interface ItemRow {
 export const DOC_COLS = {
   id: D.id, type: D.type, step: D.step, line: D.line, systemCode: D.systemCode, policyVer: D.policyVer, req: D.req, cc: D.cc,
   key: D.key, area: D.area, title: D.title, why: D.why, rev: D.rev, createdAt: D.createdAt, doneAt: D.doneAt,
+  createdUs: sql<string>`to_char(${D.createdAt} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`,
 };
 
 export async function loadDoc(db: Q, id: string, forUpdate = false): Promise<DocRow | undefined> {
@@ -145,7 +148,7 @@ export const toApprovalDoc = (d: DocRow, hist: readonly HistRow[]): ApprovalDoc 
   hist: hist.map(histEntry),
 });
 
-/** 목록 정렬 — 신청 시각 최신 → 신청번호 큰 것. 커서 = 그 페이지 마지막 (시각, 번호) */
+/** 목록 정렬 — 신청 시각 최신 → 신청번호 큰 것. 커서 = 그 페이지 마지막 (시각 — 마이크로초 그대로(createdUs), 번호). 키셋 비교도 (시각, 번호) */
 export const LIST_ORDER = [desc(D.createdAt), desc(D.id)] as const;
 export const afterCursor = (c: { at: string; id: string }) => sql`(${D.createdAt}, ${D.id}) < (${c.at}::timestamptz, ${c.id})`;
 
