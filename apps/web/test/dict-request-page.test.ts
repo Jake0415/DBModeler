@@ -429,3 +429,70 @@ describe('직접 등록(SC-11)', () => {
     await waitFor(() => expect(readBasket(localStorage, 'tmod').items.map((x) => [x.key, x.abbr])).toEqual([['k1', 'SBMT']]));
   });
 });
+
+describe('보강 — 바구니 줄 고치기 · 초안 합치기 · 고치기 표', () => {
+  it('[MD-13][BH-dictionary-176] 신규 줄 [폼으로 불러와 고치기] → 그 종류 폼에 값이 돌아오고 바구니에서 빠진다', async () => {
+    await openPanel();
+    fireEvent.click($('[data-rq="domain"].chip')!);
+    type('dm-grp', '코드');
+    type('dm-fw', '코드');
+    fireEvent.click($('#add-domain')!);
+    await waitFor(() => expect(qRows()).toHaveLength(1));
+    fireEvent.click($('[data-rq="term"].chip')!);
+    fireEvent.click(screen.getByRole('button', { name: '코드C3 폼으로 불러와 고치기' }));
+    await waitFor(() => expect(qRows()).toHaveLength(0));
+    expect($('[data-rq="domain"].rq-form')!.hasAttribute('hidden')).toBe(false);
+    expect($<HTMLInputElement>('#dm-grp')!.value).toBe('코드');
+    expect(toastText()).toContain('폼으로 불러왔습니다');
+  });
+  it('[MD-18][BH-dictionary-206] 초안 [바구니에 합치기] — 지금 바구니에 더한다', async () => {
+    await openPanel();
+    await addWord('제출', 'SBMT');
+    fireEvent.click($('#dr-save')!);
+    await waitFor(() => expect(qRows()).toHaveLength(0));
+    await addWord('일자', 'DT');
+    fireEvent.click($('#dr-open')!);
+    fireEvent.click(screen.getByRole('button', { name: '바구니에 합치기' }));
+    await waitFor(() => expect(qRows()).toHaveLength(2));
+  });
+  it('[MD-15] 변경 폼 [닫기] · 바뀐 칸 없이 [바구니에 반영] → 담지 않음', async () => {
+    renderApp('/dictionary?sel=term%2FT-1', server().responder);
+    fireEvent.click(await screen.findByRole('button', { name: '변경 담기' }));
+    await screen.findByText('바구니에 반영');
+    fireEvent.click($('#cf-ok')!);
+    await waitFor(() => expect(toastText()).toContain('바뀐 칸이 없습니다'));
+    fireEvent.click($('#cf-cancel')!);
+    await waitFor(() => expect($('#chg-body')).toBeNull());
+    expect(qRows()).toHaveLength(0);
+  });
+  it('[SC-11][BH-dict-grid-064][BH-dict-grid-068][BH-dict-grid-077] 기존 항목 고치기 — 찾아 추가 · 칸 고침 · 변경 행 담기', async () => {
+    renderApp('/dict-grid?mode=edit', server().responder);
+    await screen.findByRole('heading', { level: 1, name: '직접 등록' });
+    fireEvent.change(screen.getByLabelText('고칠 항목 찾기 — 이름, 영문약어명, 초성'), { target: { value: '고객' } });
+    const add = await screen.findAllByRole('button', { name: '고칠 항목 추가' });
+    fireEvent.click(add[add.length - 1]!);
+    const desc = await screen.findByLabelText('고객 설명');
+    fireEvent.change(desc, { target: { value: '바뀐 설명' } });
+    await waitFor(() => expect($('#b-send-t')!.textContent).toBe('변경 행 바구니에 담기 (1)'));
+    fireEvent.click($('#b-send')!);
+    await waitFor(() => expect(readBasket(localStorage, 'tmod').items[0]).toMatchObject({ op: 'change', id: 'W-1', chg: { 설명: ['고객을 구별하는 번호', '바뀐 설명'] } }));
+    fireEvent.click($('#b-clear')!);
+    await screen.findByText('위에서 찾아 [고칠 항목 추가]를 누르세요');
+  });
+  it('[SC-11][BH-dict-grid-011][BH-dict-grid-055][BH-dict-grid-040][BH-dict-grid-008] 5행 추가 · 붙여넣기 되돌리기 · Ctrl+Enter · 종류 탭', async () => {
+    renderApp('/dict-grid', server().responder);
+    await screen.findByRole('heading', { level: 1, name: '직접 등록' });
+    fireEvent.click($('#b-add5')!);
+    await waitFor(() => expect(screen.getByLabelText('6행 단어명')).toBeTruthy());
+    fireEvent.paste(screen.getByLabelText('1행 단어명'), { clipboardData: { getData: () => '가\tGA\n' } });
+    await screen.findByText(/1행 붙여 넣었습니다/);
+    fireEvent.click($('#b-paste-undo')!);
+    await waitFor(() => expect(screen.getByLabelText<HTMLInputElement>('1행 단어명').value).toBe(''));
+    fireEvent.click(screen.getByRole('tab', { name: '3용어' }));
+    expect(screen.getByLabelText('1행 용어명')).toBeTruthy();
+    fireEvent.keyDown(screen.getByLabelText('1행 용어명'), { key: 'Enter', ctrlKey: true });
+    await waitFor(() => expect(screen.getByLabelText('2행 용어명')).toBeTruthy());
+    fireEvent.click($('#b-clear')!);
+    await waitFor(() => expect(screen.queryByLabelText('2행 단어명')).toBeNull());
+  });
+});
