@@ -1,0 +1,281 @@
+/**
+ * 확정 신청 판정(순수) — 머리 [확정 신청] 상태 기계 · 보류 이유 · 검증 패널 [확정 신청 계속] · 제출 직전 검사 순서 · 신청 · 회수 결과 문구 · 사본 열람 배지 · 띠.
+ * 목업 model.html 473 ~ 497(버튼) · 1286 ~ 1291(ck-go) · 1504 ~ 1525(cf-go) · 1526 ~ 1532(wd-go) · 2212(submitHold) · 2821 ~ 2860(잠금 띠 · 머리 버튼).
+ * 권한은 canUser 하나(session/access와 같은 두 번 묻기 — R-17): 역할 없음 = 숨김(F-014), 담당 밖 = 흐리게 + 이유(BH-model-056).
+ * 등급 용어는 ‘차단 · 경고’(F-009 — 목업 ‘막음’ 대신, 406c · 703과 같게).
+ */
+import type { ApprovalStep, Me } from '@neodb/api-client';
+import { formatMessage, type ModelCheckItem, type ModelSubmitResult } from '@neodb/domain';
+import { canUser, type RulesCtx } from '@neodb/rules';
+import { REASON_PW_TEMP, meToActor, type Access } from '../../session/access';
+import { failureSentence } from '../../session/failure';
+import { STEP_NAME } from '../approvals/apprRules';
+import { checkItemsOf, type ModelSnapshot, type ModelVersionSummary, type PortResult } from './modelVersionsPort';
+import type { ModelSaveState } from './types';
+
+/* ---------- 문구 ---------- */
+export const T = {
+  outOfScope: '담당 시스템이 아니라 확정 신청할 수 없습니다',
+  noPerm: '확정 신청 권한이 없습니다 — 담당 시스템의 모델러만 신청합니다',
+  empty: '엔터티가 없어 확정 신청할 수 없습니다 — 먼저 모델을 등록하세요',
+  demo: '예시 화면에서는 확정 신청할 수 없습니다',
+  frozen: '확정 신청 처리 중 — 잠시 뒤 결재함에서 확인하세요',
+  next: '다음 작업 버전 시작은 준비 중입니다',
+  review: '검토 중이라 다시 신청할 수 없습니다',
+  confirmed: '확정본입니다 — 다음 작업 버전에서 신청합니다',
+  stale: '다른 탭에서 이 버전이 더 최근에 저장됐습니다 — 이 탭의 내용으로는 확정 신청하지 않았습니다. 새로고침해서 최신 내용을 확인하세요',
+  notWithdrawable: '회수할 수 있는 신청이 아닙니다 — 상태가 바뀌었을 수 있습니다',
+} as const;
+const reCheck = (n: number) => `제출 직전 재검사: 차단 ${n}건 — 확정 신청할 수 없습니다. 모델 검증에서 확인하세요`;
+
+/* ---------- 권한(R-17 · F-014) ---------- */
+/** model.submit — 역할이 없으면 숨김, 담당 시스템 밖이면 흐리게 + 이유, 기한 · 임시 비밀번호(지금만)는 흐리게 + 그 이유 */
+export function submitAccess(me: Me, systemCode: string, today: string): Access {
+  const now = meToActor(me);
+  const ctx: RulesCtx = { today, org: { finalDict: true, finalModel: {} }, users: [now], systemOfArea: () => systemCode };
+  const t = { system: systemCode };
+  if (canUser(ctx, now, 'model.submit', t)) return { state: 'show' };
+  const { until: _until, pwTemp: _pwTemp, ...always } = now;
+  if (!canUser(ctx, always, 'model.submit')) return { state: 'hidden' };
+  if (!canUser(ctx, always, 'model.submit', t)) return { state: 'dim', reason: T.outOfScope };
+  if (now.until && now.until < today) return { state: 'dim', reason: formatMessage('error.auth.accountExpired', { until: now.until }) };
+  return { state: 'dim', reason: REASON_PW_TEMP };
+}
+
+/** 보류 이유(목업 submitHold) — 연결 끊김 → 서버 미저장 → 브라우저 보관본 → 물리 반영 대기 */
+export function holdReason(save: ModelSaveState): string | null {
+  if (save.offline) return '연결이 끊겨 있습니다 — 다시 연결해 서버 저장이 확인된 뒤 신청하세요';
+  if (save.unsaved !== null) return `서버에 저장되지 않은 편집이 있습니다(${save.unsaved || '저장 대기'}) — 서버 저장이 확인된 뒤 신청하세요`;
+  if (save.localCopies > 0) return `이 버전의 브라우저 보관본 ${save.localCopies}개가 있습니다 — [비교]로 옮기거나 버린 뒤 신청하세요`;
+  if (save.syncPending) return `물리에 반영하지 않은 논리 변경 ${save.syncPending}건이 있습니다 — [물리에 반영] 뒤 신청하세요(신청 때 차단)`;
+  return null;
+}
+
+/* ---------- 사본 열람 ---------- */
+export type SnapView =
+  | { kind: 'loading' }
+  /** 작업본 — 406 화면 그대로 */
+  | { kind: 'work' }
+  /** ?snap= 빈 값 · 모델 문서 아님 · 없음(존재를 숨긴 문서 포함) — BH-model-006 */
+  | { kind: 'bad'; value: string }
+  /** 문서는 보이지만 사본을 볼 수 없음 — BH-model-007 */
+  | { kind: 'hidden'; docId: string; live: boolean }
+  /** ?snap= 없이 검토 중 영역을 신청자 · 결재선이 아닌 사람이 열기 — 마지막 확정본(BH-model-008) */
+  | { kind: 'reviewHidden'; ver: number; base: number | null; snapshot: ModelSnapshot | null }
+  /** 검토 중(신청자 · 결재선) — BH-model-123 */
+  | { kind: 'review'; ver: number; docId: string | null; step: ApprovalStep | null; snapshot: ModelSnapshot | null }
+  /** 확정본(다음 버전 없음) — BH-model-124 */
+  | { kind: 'confirmed'; ver: number; docId: string | null; snapshot: ModelSnapshot | null }
+  /** ?snap=<문서> 사본 — BH-model-004 */
+  | { kind: 'snap'; ver: number; docId: string; done: boolean; step: ApprovalStep; snapshot: ModelSnapshot; workVer: number; workState: ModelVersionSummary['state'] | null; latestDocId: string | null }
+  /** 볼 수 있는 문서인데 사본 위치(ver · snapshotId)를 모름 — 계약에 없는 칸(D-042 ②) */
+  | { kind: 'unknown'; docId: string };
+
+/** 머리 버전 배지 — null = 406 기본(작업 중 배지) */
+export function snapBadge(v: SnapView): string | null {
+  switch (v.kind) {
+    case 'bad':
+    case 'unknown':
+      return '열 수 없음';
+    case 'hidden':
+      return '열람 제한';
+    case 'reviewHidden':
+      return v.base ? `v${v.base} 확정본` : '열람 제한';
+    case 'review':
+      return `v${v.ver} · 검토 중`;
+    case 'confirmed':
+      return `확정 v${v.ver}`;
+    case 'snap':
+      return `v${v.ver} ${v.done ? '확정본' : '제출 사본'}`;
+    default:
+      return null;
+  }
+}
+
+export interface SnapBannerView {
+  tone: 'info' | 'danger';
+  /** 굵게 쓸 머리 · 나머지 글 */
+  head: string;
+  text: string;
+  link: { label: string; to: string } | null;
+}
+const docLink = (label: string, id: string | null) => (id ? { label, to: `/approvals?doc=${encodeURIComponent(id)}` } : null);
+
+/** 잠금 띠(목업 2826 ~ 2850줄) — null = 띠 없음 */
+export function snapBanner(v: SnapView): SnapBannerView | null {
+  switch (v.kind) {
+    case 'bad':
+      return { tone: 'danger', head: v.value, text: ' — 이 업무 영역의 모델 확정 문서가 아니거나 없는 문서입니다. 작업본을 대신 보여 주지 않습니다.', link: { label: '결재함', to: '/approvals' } };
+    case 'unknown':
+      return { tone: 'danger', head: v.docId, text: ' — 이 문서의 제출 사본 위치를 알 수 없습니다. 작업본을 대신 보여 주지 않습니다.', link: docLink('결재 보기', v.docId) };
+    case 'hidden':
+      return {
+        tone: 'info',
+        head: v.docId,
+        text: v.live ? '는 결재 중입니다 — 결재 중인 제출본은 신청자와 결재 담당자만 볼 수 있습니다.' : '는 볼 수 없는 제출본입니다 — 신청자 · 결재선 · 열람 권한이 있는 사람만 볼 수 있습니다.',
+        link: null,
+      };
+    case 'reviewHidden':
+      return {
+        tone: 'info',
+        head: `v${v.ver}는 결재 중`,
+        text: `이라 신청자와 결재 담당자만 볼 수 있습니다. ${v.base ? `마지막 확정본 v${v.base}을 조회 전용으로 보여 줍니다.` : '아직 확정본이 없어 내용을 보여 주지 않습니다.'}`,
+        link: null,
+      };
+    case 'review':
+      return { tone: 'info', head: `검토 중 · ${v.docId ?? ''}`, text: `${v.step ? ` (${STEP_NAME[v.step]})` : ''} — 확정 신청으로 이 업무 영역은 모든 접속자에게 조회 전용입니다.`, link: docLink('결재 보기', v.docId) };
+    case 'confirmed':
+      return { tone: 'info', head: `v${v.ver} 확정본${v.docId ? ` · ${v.docId}` : ''}`, text: ' — 확정된 모델은 고칠 수 없습니다. 이어서 작업하려면 다음 작업 버전을 여세요.', link: docLink('결재 이력', v.docId) };
+    case 'snap':
+      return {
+        tone: 'info',
+        head: `${v.docId} · v${v.ver} ${v.done ? '확정본' : `제출 사본 (${STEP_NAME[v.step]})`}`,
+        text: ` — 신청 시점에 저장된 사본 그대로 조회 전용으로 보여 줍니다.${v.ver !== v.workVer ? ` 지금 작업 버전은 v${v.workVer}입니다.` : ''}`,
+        link: docLink('결재 보기', v.docId),
+      };
+    default:
+      return null;
+  }
+}
+
+/* ---------- 머리 버튼 ---------- */
+export interface ButtonInput {
+  access: Access;
+  demo: boolean;
+  entityCount: number;
+  save: ModelSaveState;
+  flowbandPrimary: boolean;
+  cur: ModelVersionSummary | null;
+  view: SnapView;
+  /** 검토 중 문서가 내 신청인가 — 모르면 null */
+  reviewMine: boolean | null;
+  /** 차단 수 — 검증 규칙이 없으면 null */
+  block: number | null;
+}
+export type ButtonAction = 'check' | 'confirm' | 'withdraw' | 'work' | 'next' | 'none';
+export type ButtonView =
+  | { kind: 'hidden' }
+  | { kind: 'button'; label: string; badge: number | null; primary: boolean; dim: string | null; ariaLabel: string; title: string; action: ButtonAction; href?: string };
+
+const HIDDEN: ButtonView = { kind: 'hidden' };
+const dimBtn = (label: string, reason: string, aria: string, title = ''): ButtonView => ({ kind: 'button', label, badge: null, primary: false, dim: reason, ariaLabel: aria, title, action: 'none' });
+/** [v<n+1> 작업 시작] — 다음 작업 버전 시작 API가 계약에 없어 흐리게 + ‘준비 중’(BH-model-060 ~ 062) */
+const nextBtn = (n: number, access: Access): ButtonView =>
+  access.state === 'hidden' ? HIDDEN : { kind: 'button', label: `v${n + 1} 작업 시작`, badge: null, primary: true, dim: T.next, ariaLabel: `v${n + 1} 작업 시작 (불가: ${T.next})`, title: T.next, action: 'next' };
+
+export function buttonView(i: ButtonInput): ButtonView {
+  const v = i.view;
+  if (v.kind === 'snap') {
+    // 확정본 사본 — 마지막 확정 문서 그 자체이고 다음 작업 버전이 없으면 [v<n+1> 작업 시작], 더 새 작업 버전이 있으면 [v<n> 작업 버전 열기](063)
+    if (v.done && v.workState === 'confirmed' && v.latestDocId === v.docId) return nextBtn(v.ver, i.access);
+    if (v.done && v.ver < v.workVer) return { kind: 'button', label: `v${v.workVer} 작업 버전 열기`, badge: null, primary: false, dim: null, ariaLabel: `v${v.workVer} 작업 버전 열기`, title: '', action: 'work', href: `/model?area=${v.snapshot.meta.areaId}` };
+    return HIDDEN;
+  }
+  if (v.kind === 'review') return i.reviewMine ? { kind: 'button', label: '회수', badge: null, primary: false, dim: null, ariaLabel: '회수', title: '', action: 'withdraw' } : HIDDEN;
+  if (v.kind === 'confirmed') return nextBtn(v.ver, i.access);
+  if (v.kind !== 'work' || !i.cur || i.cur.state !== 'edit') return HIDDEN;
+  if (i.access.state === 'hidden') return HIDDEN;
+  const primary = !i.flowbandPrimary;
+  if (i.demo) return dimBtn('확정 신청', T.demo, `확정 신청 (불가: ${T.demo})`);
+  if (i.access.state === 'dim') return dimBtn('확정 신청', i.access.reason, `확정 신청 (불가: ${i.access.reason})`);
+  if (i.cur.freeze?.state === 'frozen') return dimBtn('확정 신청', T.frozen, `확정 신청 (불가: ${T.frozen})`);
+  if (i.entityCount === 0) return dimBtn('확정 신청', T.empty, `확정 신청 (불가: ${T.empty})`);
+  const hold = holdReason(i.save);
+  if (hold) return dimBtn('확정 신청', hold, `확정 신청 (지금은 보류: ${hold})`, hold);
+  const n = i.block ?? 0;
+  if (n > 0)
+    return {
+      kind: 'button',
+      label: '확정 신청',
+      badge: n,
+      primary,
+      dim: null,
+      ariaLabel: `확정 신청 — 신청 전 풀 것 ${n}건, 모델 검증 열기`,
+      title: `신청 전에 풀 것 ${n}건 — 눌러서 모델 검증을 엽니다 · 편집과 저장은 막지 않습니다`,
+      action: 'check',
+    };
+  return { kind: 'button', label: '확정 신청', badge: null, primary, dim: null, ariaLabel: '확정 신청', title: '', action: 'confirm' };
+}
+
+/* ---------- 검증 패널 [확정 신청 계속](목업 1286 ~ 1291줄) ---------- */
+export interface CheckGoInput {
+  access: Access;
+  block: number | null;
+  hold: string | null;
+  state: ModelVersionSummary['state'] | null;
+  demo: boolean;
+}
+export function checkGoView(i: CheckGoInput): { hidden: boolean; label: string; why: string } {
+  const n = i.block ?? 0;
+  const why = n
+    ? `차단 ${n}건이 남아 있습니다 — 모두 풀면 신청할 수 있습니다`
+    : i.hold
+      ? i.hold
+      : i.state === 'review'
+        ? T.review
+        : i.state === 'confirmed'
+          ? T.confirmed
+          : i.demo
+            ? T.demo
+            : i.access.state === 'dim'
+              ? i.access.reason
+              : '';
+  return { hidden: i.access.state === 'hidden', label: n ? `확정 신청 계속 (차단 ${n}건)` : '확정 신청 계속', why };
+}
+
+/* ---------- 제출 직전 검사(목업 1504 ~ 1525줄 순서 — 보류 → 차단 → (그사이 저장 = 서버 expectedSeq) → 권한) ---------- */
+export type PreSubmit = { ok: true } | { ok: false; text: string; open: 'check' | null };
+export function preSubmit(i: { hold: string | null; block: number | null; access: Access }): PreSubmit {
+  if (i.hold) return { ok: false, text: `확정 신청을 보류했습니다 — ${i.hold}`, open: null };
+  if (i.block) return { ok: false, text: reCheck(i.block), open: 'check' };
+  if (i.access.state !== 'show') return { ok: false, text: T.noPerm, open: null };
+  return { ok: true };
+}
+
+/* ---------- 보낼 대상 고정(TP2603-02) ---------- */
+export const STALE_TARGET = '작업 버전이 바뀌었습니다 — 최신 상태를 다시 불러온 뒤 신청하세요';
+/**
+ * 경로(areaId · ver) · expectedRev · expectedSeq가 같은 작업 버전에서 온 값인지 — host.save.serverSeq는 host.ver의 순번이고,
+ * expectedRev는 서버 지금 버전(cur)의 rev다. 둘이 같은 edit 버전이 아니면 보내지 않는다.
+ */
+export function submitTarget(
+  host: { areaId: string; ver: number; save: Pick<ModelSaveState, 'serverSeq'> },
+  cur: ModelVersionSummary | null,
+): { ok: true; areaId: string; ver: number; expectedRev: number; expectedSeq: number } | { ok: false; text: string } {
+  if (!cur || cur.state !== 'edit' || cur.ver !== host.ver) return { ok: false, text: STALE_TARGET };
+  return { ok: true, areaId: host.areaId, ver: cur.ver, expectedRev: cur.rev, expectedSeq: host.save.serverSeq };
+}
+
+/* ---------- 신청 · 회수 결과 ---------- */
+export type SubmitOutcome =
+  | { kind: 'ok'; text: string; docId: string }
+  /** settled = 결과 확정(새 키) · false = 결과 모름(같은 키로 다시 — F-318) */
+  | { kind: 'toast'; text: string; action: 'check' | 'reload' | null; items: ModelCheckItem[] | null; refetch: boolean; settled: boolean };
+
+export function submitOutcome(r: PortResult<ModelSubmitResult>): SubmitOutcome {
+  if (r.ok) return { kind: 'ok', docId: r.data.docId, text: `확정 신청 ${r.data.docId} — 1단계 담당에게 알렸습니다. 결재가 끝날 때까지 이 업무 영역은 조회 전용입니다` };
+  const e = r.error;
+  const toast = (text: string, o: Partial<Extract<SubmitOutcome, { kind: 'toast' }>> = {}): SubmitOutcome => ({ kind: 'toast', text, action: null, items: null, refetch: false, settled: true, ...o });
+  if (r.status === 0 || r.status >= 500) return toast(failureSentence('확정 신청하지 않았습니다', r.status >= 500 && r.status !== 503 ? undefined : r.status === 503 ? e : undefined), { settled: false });
+  if (e.code === 'VALIDATION_MODEL_CHECK') {
+    const items = checkItemsOf(e) ?? [];
+    const block = (e.detail as { block?: number } | undefined)?.block ?? items.filter((x) => x.lvl === 'block').length;
+    return toast(reCheck(block), { action: 'check', items });
+  }
+  if (e.code === 'CONFLICT_DUPLICATE') {
+    const id = (e.detail as { docId?: unknown } | undefined)?.docId;
+    return toast(typeof id === 'string' ? `이미 진행 중인 확정 신청 ${id}이 있습니다` : '이미 진행 중인 확정 신청이 있습니다', { refetch: true });
+  }
+  if (e.code === 'CONFLICT_STALE_REVISION') return toast(T.stale, { action: 'reload', refetch: true });
+  if (e.code === 'CONFLICT_FROZEN' || e.code === 'CONFLICT_STATE') return toast(e.message, { refetch: true });
+  if (e.code === 'FORBIDDEN_STALE_PERMISSION') return toast(formatMessage('error.permission.changed'), { refetch: true });
+  if (r.status === 403) return toast(T.noPerm, { refetch: true });
+  return toast(e.message.split(/\.\s+/).length >= 3 ? e.message : failureSentence('확정 신청하지 않았습니다', e));
+}
+
+export function withdrawOutcome(r: { ok: boolean; status: number; error?: { code: string; message: string } }, docId: string): { ok: boolean; text: string } {
+  if (r.ok) return { ok: true, text: `${docId} 확정 신청을 회수했습니다 — 다시 편집할 수 있습니다` };
+  if (r.error?.code === 'FORBIDDEN_STALE_PERMISSION') return { ok: false, text: formatMessage('error.permission.changed') };
+  if (r.status === 404 || r.status === 409 || r.status === 403) return { ok: false, text: T.notWithdrawable };
+  return { ok: false, text: failureSentence('회수하지 않았습니다') };
+}

@@ -34,6 +34,10 @@ import {
   type Marks,
 } from './apprRules';
 import { dictCheck } from './checkPort';
+import { DiffDialog } from './model/DiffDialog';
+import { ModelChecksTab, ModelDoneLinks, ModelItemsTab, ModelLinkRow } from './model/ModelDocParts';
+import { SnapItemsTab } from './model/SnapItemsTab';
+import { useModelDocInfo } from './model/useModelDocInfo';
 
 /* ---------- 항목 반려 표시 보관(같은 탭 · 계정 + 문서 + 단계) ---------- */
 type Stored = { m: Marks; keep: Keeps };
@@ -521,12 +525,18 @@ export interface DocPanelProps {
   onAct: (a: PanelAct) => void;
   headRef: React.RefObject<HTMLHeadingElement | null>;
 }
-type TabKey = 'items' | 'check' | 'hist';
+type TabKey = 'items' | 'snapitems' | 'check' | 'hist';
 
 export function DocPanel(p: DocPanelProps) {
   const [tab, setTab] = useState<TabKey>('items');
   const toast = useToast();
-  useEffect(() => setTab('items'), [p.id]);
+  const [diffOpen, setDiffOpen] = useState(false);
+  useEffect(() => {
+    setTab('items');
+    setDiffOpen(false);
+  }, [p.id]);
+  // 모델 확정 문서(T-P2-603) — 사본 정보(버전 · 비교 기준 · 해시 · 변경 수). 사전 문서는 null
+  const info = useModelDocInfo(p.doc);
   const d = p.doc;
   if (d === null) return <DeadEnd id={p.id} hq={p.hq} onClose={p.onClose} onFind={p.onFind} onBox={p.onBox} />;
   if (!d) {
@@ -580,9 +590,10 @@ export function DocPanel(p: DocPanelProps) {
     [
       'items',
       <>
-        항목 <span className="n">{d.items.length}</span>
+        항목 {d.type === 'model' ? null : <span className="n">{d.items.length}</span>}
       </>,
     ],
+    ...(d.type === 'model' ? ([['snapitems', '제출 사본 항목']] as Array<[TabKey, ReactNode]>) : []),
     ['check', '검사 결과'],
     [
       'hist',
@@ -610,9 +621,15 @@ export function DocPanel(p: DocPanelProps) {
           <div className="sumline">
             <span className={`badge ${d.myTurn ? 'b-info' : ''}`}>{d.myTurn ? '내 차례' : `${STEP_NAME[d.step]} 대기`}</span>
             <span className="sep" aria-hidden="true" />
-            <span>
-              확인할 항목 <b>{d.items.length}</b>건{rj ? <span className="muted"> · 반려 {rj}</span> : null}
-            </span>
+            {info ? (
+              <span>
+                확인할 변경 <b>{info.changed ?? '—'}</b>건
+              </span>
+            ) : (
+              <span>
+                확인할 항목 <b>{d.items.length}</b>건{rj ? <span className="muted"> · 반려 {rj}</span> : null}
+              </span>
+            )}
             {R && (
               <>
                 <span className="sep" aria-hidden="true" />
@@ -635,6 +652,7 @@ export function DocPanel(p: DocPanelProps) {
           신청 {d.reqName || d.req} · {fmtAt(d.createdAt)}
           {d.cc.length > 0 && ` · 참조 ${d.cc.join(', ')}`}
         </div>
+        {info && <ModelLinkRow d={d} info={info} onDiff={() => setDiffOpen(true)} />}
       </div>
       <div className="rp-body">
         <Line d={d} />
@@ -648,7 +666,9 @@ export function DocPanel(p: DocPanelProps) {
           ))}
         </div>
         <div className="pane on" role="tabpanel" id={`dp-${tab}`} aria-labelledby={`dt-${tab}`}>
-          {tab === 'items' && (
+          {tab === 'items' && info && <ModelItemsTab d={d} info={info} />}
+          {tab === 'snapitems' && info && <SnapItemsTab d={d} info={info} />}
+          {tab === 'items' && !info && (
             <Items
               d={d}
               canMk={canMk}
@@ -665,7 +685,7 @@ export function DocPanel(p: DocPanelProps) {
               focusKey={p.focusKey}
             />
           )}
-          {tab === 'check' && <Checks d={d} marks={m} />}
+          {tab === 'check' && (info ? <ModelChecksTab d={d} /> : <Checks d={d} marks={m} />)}
           {tab === 'hist' && <History d={d} />}
         </div>
       </div>
@@ -718,12 +738,20 @@ export function DocPanel(p: DocPanelProps) {
               {r.button}
             </button>
           </div>
+        ) : info && d.step === 'done' ? (
+          <div className="foot-zone">
+            <span className="caption muted" id="foot-note">
+              {r.text}
+            </span>
+            <ModelDoneLinks d={d} info={info} />
+          </div>
         ) : (
           <span className="caption muted" id="foot-note">
             {r.text}
           </span>
         )}
       </div>
+      {diffOpen && info && <DiffDialog d={d} info={info} onClose={() => setDiffOpen(false)} />}
     </>
   );
 }

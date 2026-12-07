@@ -1,0 +1,151 @@
+/**
+ * 결재함 모델 확정 문서 부품 — 머리 링크 줄(048) · 항목 탭(076 ~ 078 · 167) · 검사 결과 탭(086) · 완료 바닥 링크(097).
+ * 계약에 없는 칸(신청 시점 준수율 · 미준수 · 예외 목록 · 검사 · 연결 용어 신청)은 문서에 있으면 그리고 없으면 ‘—’(D-042 ②).
+ */
+import { Link } from 'react-router';
+import type { ApprovalDetail } from '@neodb/api-client';
+import { Icon } from '../../../shell/icons';
+import { modelDocExtra } from '../../model-confirm/modelVersionsPort';
+import { fmtAt, isLive } from '../apprRules';
+import { diffLabel, doneLinks, modelHref, modelLinks } from './modelDocRules';
+import type { ModelDocInfo } from './useModelDocInfo';
+
+export function ModelLinkRow({ d, info, onDiff }: { d: ApprovalDetail; info: ModelDocInfo; onDiff: () => void }) {
+  const L = modelLinks(d, info.ver);
+  return (
+    <div className="linkrow">
+      <Link to={L[0]!.to}>
+        <Icon name="ext" />
+        {L[0]!.label}
+      </Link>
+      <button type="button" data-open="mo-diff" onClick={onDiff}>
+        <Icon name="compare" />
+        {diffLabel(info.base)}
+      </button>
+      {L.slice(1).map((x) => (
+        <Link key={x.label} to={x.to}>
+          <Icon name="table" />
+          {x.label}
+        </Link>
+      ))}
+    </div>
+  );
+}
+
+const dash = (v: number | undefined | null, suffix = '') => (v == null ? '—' : `${v}${suffix}`);
+
+export function ModelItemsTab({ d, info }: { d: ApprovalDetail; info: ModelDocInfo }) {
+  const ex = modelDocExtra(d);
+  return (
+    <>
+      <div className="mline">
+        <span>
+          <b>{dash(ex.rate, '%')}</b>준수율(신청 시점)
+        </span>
+        <span>
+          <b>{dash(ex.bad)}</b>미준수
+        </span>
+        <span>
+          <b>{ex.exList ? ex.exList.length : '—'}</b>예외
+        </span>
+        <span>
+          <b>{info.changed == null ? '—' : info.changed || '없음'}</b>
+          {diffLabel(info.base)}
+        </span>
+      </div>
+      <div className="caption muted" style={{ margin: '6px 0 8px' }}>
+        승인은 제출 사본({fmtAt(info.at ?? d.createdAt)})으로 판정합니다.{' '}
+        {info.legacy ? '제출 사본 없음(이전 판)' : <Link to={modelHref(d)}>제출 사본 보기</Link>}
+        {info.hash && (
+          <span className="u-ml-8">
+            내용 해시{' '}
+            <span className="mono" data-hash="">
+              {info.hash}
+            </span>
+          </span>
+        )}
+      </div>
+      {isLive(d.step) && (
+        <div className="caption muted u-mb-8">
+          <Icon name="info" size={12} /> 결재 중에는 이 업무 영역의 편집 · 가져오기 취소 · 작업본 되돌리기가 막힙니다. 회수 · 반려되면 다시 할 수 있습니다.
+        </div>
+      )}
+      <div className="section-t">
+        표준 예외 목록 <span className="badge b-violet">예외 {ex.exList ? ex.exList.length : '—'}</span>
+      </div>
+      <table className="tbl">
+        <thead>
+          <tr>
+            <th>위치</th>
+            <th>항목</th>
+            <th>사유</th>
+          </tr>
+        </thead>
+        <tbody>
+          {ex.exList?.length ? (
+            ex.exList.map((x) => (
+              <tr key={`${x.at}-${x.item}`}>
+                <td>{x.at}</td>
+                <td className="mono">{x.item}</td>
+                <td className="wrap">{x.why}</td>
+              </tr>
+            ))
+          ) : (
+            <tr className="er">
+              <td colSpan={3} className="caption muted">
+                {ex.exList ? '예외 없음' : '—'}
+              </td>
+            </tr>
+          )}
+        </tbody>
+      </table>
+    </>
+  );
+}
+
+/** 검사 결과 탭 — 신청 시점(문서 check, 계약에 없으면 ‘—’) · 재검사는 승인 때 서버(검증 규칙이 화면에 없음 — D-036 방식) */
+export function ModelChecksTab({ d }: { d: ApprovalDetail }) {
+  const ck = modelDocExtra(d).check;
+  return (
+    <div data-pane-model="check">
+      <div className="caption muted u-mb-8">
+        검수 기준: 신청 시점 {ck?.rulesVer ? `v${ck.rulesVer}` : '기록 없음'}
+        {ck ? '' : ' · 신청 시점 모델 검증 기록이 없습니다'}
+      </div>
+      <table className="tbl">
+        <thead>
+          <tr>
+            <th>검사</th>
+            <th>신청 시점{ck?.rulesVer ? ` (v${ck.rulesVer})` : ''}</th>
+            <th>제출 모델 재검사</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>모델 검증 차단</td>
+            <td>{ck ? `${ck.block}건` : '—'}</td>
+            <td rowSpan={2} className="caption muted">
+              검증 규칙 준비 중 — 승인 때 서버가 제출 사본을 다시 검사합니다
+            </td>
+          </tr>
+          <tr>
+            <td>모델 검증 경고</td>
+            <td>{ck ? `${ck.warn}건` : '—'}</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+export function ModelDoneLinks({ d, info }: { d: ApprovalDetail; info: ModelDocInfo }) {
+  return (
+    <>
+      {doneLinks(d, info.ver).map((x) => (
+        <Link key={x.label} className={`btn${x.primary ? ' primary' : ''}`} to={x.to}>
+          {x.label}
+        </Link>
+      ))}
+    </>
+  );
+}
