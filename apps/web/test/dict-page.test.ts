@@ -202,6 +202,31 @@ describe('SC-10 검색 → 목록 · 건수 줄', () => {
   });
 });
 
+describe('많은 행 — 검색어가 있을 때(D-032)', () => {
+  it('[BH-dictionary-030][ST-R03] 검색어가 있으면 cursor 없이 page=2 · 3으로 이어 받는다', async () => {
+    const many = Array.from({ length: 450 }, (_, i) => searchItem({ id: `X-${i}`, name: `고객${i}` }));
+    const s = server('tda', many);
+    renderApp('/dictionary?q=고객', s.responder);
+    await waitFor(() => expect(document.querySelectorAll('#rows tr[data-id]')).toHaveLength(200));
+    act(() => ioCallbacks.at(-1)!());
+    await waitFor(() => expect(document.querySelectorAll('#rows tr[data-id]')).toHaveLength(400));
+    expect(last(listCalls(s))).toEqual({ q: '고객', limit: '200', page: '2' });
+    act(() => ioCallbacks.at(-1)!());
+    await waitFor(() => expect(document.querySelectorAll('#rows tr[data-id]')).toHaveLength(450));
+    expect(listCalls(s).some((x) => x.get('cursor'))).toBe(false);
+    expect(document.querySelector('#rows tr.er.fail')).toBeNull();
+  });
+  it('[SC-18][ST-R03] 공통표준 코드 검색도 page로 이어 받는다', async () => {
+    const many = Array.from({ length: 250 }, (_, i) => searchItem({ id: `C-${i}`, kind: 'code', src: 'common', name: `코드${i}` }));
+    const s = server('tda', many);
+    renderApp('/std-common?q=코드', s.responder);
+    await waitFor(() => expect(document.querySelectorAll('#rows tr[data-id]')).toHaveLength(200));
+    act(() => ioCallbacks.at(-1)!());
+    await waitFor(() => expect(document.querySelectorAll('#rows tr[data-id]')).toHaveLength(250));
+    expect(last(listCalls(s))).toEqual({ kind: 'code', src: 'common', limit: '200', q: '코드', page: '2' });
+  });
+});
+
 describe('주소 복원(MD-36) · 상세(PN-11)', () => {
   it('[MD-36][BH-dictionary-052][BH-dictionary-060] 주소 q · kind · src · sel로 열면 같은 목록 · 상세가 열리고 다른 키는 남는다', async () => {
     const s = server();

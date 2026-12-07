@@ -1,7 +1,7 @@
 // 표준 사전(SC-10 · PN-11) · 공통표준(SC-18) 순수 함수 — 주소 ↔ 조건 · 건수 줄 · 단어 수 안내 · 강조 · 저장한 검색 · 상세 칸 · 판 표기.
 import { describe, expect, it } from 'vitest';
 import { SEARCH_WORDS_MAX, searchCapMessage, type DictItemRef } from '@neodb/domain';
-import { DEFAULT_COND, PAGE_LIMIT, condCount, condParams, contextText, countText, highlight, isFiltered, liveText, matchNote, readCond, searchQuery, wordsNote, writeCond } from '../src/pages/dictionary/cond';
+import { DEFAULT_COND, PAGE_LIMIT, nextParam, condCount, condParams, contextText, countText, highlight, isFiltered, liveText, matchNote, readCond, searchQuery, wordsNote, writeCond } from '../src/pages/dictionary/cond';
 import { SAVED_MAX, addSaved, loadSaved, nowStr, removeSaved, savedKey, savedLink, storeSaved } from '../src/pages/dictionary/saved';
 import { codeValueRows, domainFormat, kvRows, relationRows, relationTotal } from '../src/pages/dictionary/detail';
 import { editionLabel, headBadge, histRows, prevEdition, readStd, writeStd } from '../src/pages/std-common/edition';
@@ -31,7 +31,18 @@ describe('주소 ↔ 조건(L-3 · MD-36)', () => {
   it('[ST-R03] 목록 질의 — 빈 검색은 q 없이(전체), 전체 종류 · 출처는 보내지 않고, 쪽 크기는 계약 최대 200 · cursor는 이어 받기만', () => {
     expect(searchQuery(DEFAULT_COND)).toEqual({ limit: PAGE_LIMIT });
     expect(PAGE_LIMIT).toBe(200);
-    expect(searchQuery({ q: ' 고객 ', kind: 'word', src: 'org' }, 'c1')).toEqual({ q: '고객', kind: 'word', src: 'org', limit: 200, cursor: 'c1' });
+    expect(searchQuery({ q: ' 고객 ', kind: 'word', src: 'org' }, { page: 2, cursor: null })).toEqual({ q: '고객', kind: 'word', src: 'org', limit: 200, page: 2 });
+    expect(searchQuery(DEFAULT_COND, { page: 1, cursor: 'c1' })).toEqual({ limit: 200, cursor: 'c1' });
+  });
+  it('[ST-R03][BH-dictionary-030] 이어 받기(D-032) — 빈 검색은 nextCursor, 검색어가 있으면 page + 1(nextCursor는 늘 null) · 짧은 쪽이나 총건수에 닿으면 끝', () => {
+    const pg = (n: number, total: number, nextCursor: string | null = null) => ({ items: Array.from({ length: n }), total, nextCursor });
+    expect(nextParam(DEFAULT_COND, pg(200, 450, 'k200'), { page: 1, cursor: null }, 200)).toEqual({ page: 1, cursor: 'k200' });
+    expect(nextParam(DEFAULT_COND, pg(50, 450), { page: 1, cursor: 'k400' }, 450)).toBeUndefined();
+    const q = { ...DEFAULT_COND, q: '고객' };
+    expect(nextParam(q, pg(200, 450), { page: 1, cursor: null }, 200)).toEqual({ page: 2, cursor: null });
+    expect(nextParam(q, pg(200, 400), { page: 2, cursor: null }, 400)).toBeUndefined();
+    expect(nextParam(q, pg(120, 1000), { page: 3, cursor: null }, 520)).toBeUndefined();
+    expect(nextParam(q, pg(200, 1000), { page: 50, cursor: null }, 10000)).toBeUndefined();
   });
   it('[MD-36] 조건 수 · 거름 여부 · 링크 키', () => {
     expect(condCount(DEFAULT_COND)).toBe(0);

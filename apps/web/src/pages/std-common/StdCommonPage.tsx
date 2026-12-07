@@ -19,6 +19,7 @@ import { TabList, TabPanel } from '../../shell/Tabs';
 import { useDocTitle } from '../useDocTitle';
 import { CodeValues, DICT_NEED, Skeleton } from '../dictionary/DictionaryPage';
 import { codeValueRows } from '../dictionary/detail';
+import { FIRST_PAGE, PAGE_LIMIT, nextParam, searchQuery, type PageParam } from '../dictionary/cond';
 import { ListError, failText } from '../dictionary/fail';
 import { editionLabel, headBadge, histRows, prevEdition, readStd, writeStd, type StdTab } from './edition';
 
@@ -69,25 +70,24 @@ export function StdCommonPage() {
     retry: false,
     staleTime: 60_000,
   });
-  const search = async (qq: string, cursor: string | null, limit: number, signal: AbortSignal) => {
-    const query: { kind: 'code'; src: 'common'; limit: number; q?: string; cursor?: string } = { kind: 'code', src: 'common', limit };
-    if (qq) query.q = qq;
-    if (cursor) query.cursor = cursor;
-    const r = await api.call('dictionarySearchItems', { query, signal });
+  const condOf = (qq: string) => ({ q: qq, kind: 'code' as const, src: 'common' as const });
+  const search = async (qq: string, at: PageParam, limit: number, signal: AbortSignal) => {
+    const r = await api.call('dictionarySearchItems', { query: { ...searchQuery(condOf(qq), at), limit }, signal });
     if (!r.ok) throw new ListError(r.status, r.error);
     return r.data;
   };
   const list = useInfiniteQuery<DictSearchPage, ListError>({
     queryKey: ['std', 'codes', q],
-    initialPageParam: null as string | null,
-    queryFn: ({ pageParam, signal }) => search(q, pageParam as string | null, 200, signal),
-    getNextPageParam: (p) => p.nextCursor,
+    initialPageParam: FIRST_PAGE as PageParam,
+    queryFn: ({ pageParam, signal }) => search(q, pageParam as PageParam, PAGE_LIMIT, signal),
+    // D-032: 빈 검색은 nextCursor, 검색어가 있으면 page + 1
+    getNextPageParam: (p, pages, at) => nextParam(condOf(q), p, at as PageParam, pages.reduce((n, x) => n + x.items.length, 0)),
     placeholderData: (prev) => prev,
     retry: false,
     refetchOnWindowFocus: false,
   });
   // 조건이 있을 때 ‘{전체}종 중 {n}종’의 전체 — 빈 검색 limit 1
-  const all = useQuery<number, ListError>({ queryKey: ['std', 'codes-all'], queryFn: async ({ signal }) => (await search('', null, 1, signal)).total, retry: false, staleTime: 60_000 });
+  const all = useQuery<number, ListError>({ queryKey: ['std', 'codes-all'], queryFn: async ({ signal }) => (await search('', FIRST_PAGE, 1, signal)).total, retry: false, staleTime: 60_000 });
   const detail = useQuery<DictItemDetail, ListError>({
     queryKey: ['dict', 'item', `code/${sel}`],
     enabled: !!sel,

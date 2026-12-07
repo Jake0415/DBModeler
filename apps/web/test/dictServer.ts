@@ -1,7 +1,7 @@
 // 표준 사전 가짜 서버 — 화면 시험용(iamServer.ts 방식). 계약 dict.openapi.json 세 operation만:
 //   dictionarySearchItems(GET /api/v1/dictionary/search — q · kind · src · limit · cursor, 키셋 커서는 다음 위치 숫자)
 //   dictionaryGetItem(GET /api/v1/dictionary/{kind}/{id}) · dictionaryListCommonEditions(GET /api/v1/dictionary/common-editions)
-// 검색 판정은 서버 몫이라 여기서는 이름 · 약어 · 설명 포함(2글자 이하는 앞부분)만 흉내 낸다. 차례로 정한 응답(queue)이 있으면 그것을 먼저 준다.
+// 쪽 넘기기는 D-032대로(빈 검색 = cursor, 검색어 = page). 검색 판정은 서버 몫이라 여기서는 이름 · 약어 · 설명 포함(2글자 이하는 앞부분)만 흉내 낸다. 차례로 정한 응답(queue)이 있으면 그것을 먼저 준다.
 import type { CommonEdition, DictItemDetail, DictSearchItem, DictSearchPage, Me } from '@neodb/api-client';
 import type { DictKind } from '@neodb/domain';
 import type { Responder } from './render';
@@ -155,7 +155,10 @@ export function fakeDict(auth: { responder: Responder; me?: Me | null }, items: 
         const kind = q.get('kind') ?? 'all';
         const src = q.get('src') ?? 'all';
         const limit = Number(q.get('limit') ?? 50);
-        const start = Number(q.get('cursor') ?? 0);
+        const pageNo = Number(q.get('page') ?? 1);
+        // D-032: 검색어가 있으면 page로만(nextCursor 늘 null) — 검색어 + cursor, 2쪽 이상 + cursor는 400
+        if (q.get('cursor') && (text || pageNo > 1)) return { status: 400, body: { code: 'VALIDATION_FORMAT', message: '검색하지 않았습니다. 목록 위치를 확인하세요', field: 'cursor' } };
+        const start = q.get('cursor') ? Number(q.get('cursor')) : (pageNo - 1) * limit;
         const short = text.length > 0 && text.length <= 2;
         const hit = (it: DictSearchItem) =>
           !text || (short ? it.name.startsWith(text) || low(it.abbr).startsWith(low(text)) : [it.name, it.abbr, it.description].some((s) => low(s).includes(low(text))));
@@ -164,7 +167,7 @@ export function fakeDict(auth: { responder: Responder; me?: Me | null }, items: 
           items: all.slice(start, start + limit),
           total: all.length,
           totalCapped: false,
-          nextCursor: start + limit < all.length ? String(start + limit) : null,
+          nextCursor: !text && start + limit < all.length ? String(start + limit) : null,
           mode: !text ? 'all' : short ? 'prefix' : 'contains',
           ...f.over,
         };

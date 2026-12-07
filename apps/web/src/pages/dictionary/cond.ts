@@ -4,7 +4,7 @@
  * 계약 질의 칸은 q · kind · src · page · limit · cursor뿐이다 — 목업의 상태 · 그룹 · 변경일 등 팝오버 필터는 계약이 없어 만들지 않는다.
  * 검색 판정(2글자 이하 앞부분 · 초성 · 여러 단어)과 순서는 서버 몫이다 — 화면은 다시 거르거나 정렬하지 않는다(F-298).
  */
-import { DICT_KINDS, DICT_SRC, SEARCH_LIMIT_MAX, SEARCH_WORDS_MAX, searchCapMessage, type DictKind, type DictSrc } from '@neodb/domain';
+import { DICT_KINDS, DICT_SRC, SEARCH_LIMIT_MAX, SEARCH_OFFSET_MAX, SEARCH_WORDS_MAX, searchCapMessage, type DictKind, type DictSrc } from '@neodb/domain';
 import { isChosungOnly } from '@neodb/rules';
 
 export interface Cond {
@@ -58,15 +58,37 @@ export function writeCond(search: string, c: Cond, sel: string): string {
 export const condCount = (c: Cond): number => Object.keys(condParams(c)).length;
 export const isFiltered = (c: Cond): boolean => condCount(c) > 0;
 
-/** 목록 질의 — 빈 검색 = 전체(ST-R03), 전체 종류 · 출처는 보내지 않는다. 검색어는 앞뒤 공백만 뗀다(정규화는 서버) */
-export function searchQuery(c: Cond, cursor?: string | null): { q?: string; kind?: DictKind; src?: DictSrc; limit: number; cursor?: string } {
-  const out: { q?: string; kind?: DictKind; src?: DictSrc; limit: number; cursor?: string } = { limit: PAGE_LIMIT };
+/** 이어 받기 위치 — 첫 쪽은 { page: 1, cursor: null } */
+export interface PageParam {
+  page: number;
+  cursor: string | null;
+}
+export const FIRST_PAGE: PageParam = { page: 1, cursor: null };
+type Query = { q?: string; kind?: DictKind; src?: DictSrc; limit: number; page?: number; cursor?: string };
+
+/** 목록 질의 — 빈 검색 = 전체(ST-R03), 전체 종류 · 출처는 보내지 않는다. 검색어는 앞뒤 공백만 뗀다(정규화는 서버). page는 2쪽부터만 */
+export function searchQuery(c: Cond, at: PageParam = FIRST_PAGE): Query {
+  const out: Query = { limit: PAGE_LIMIT };
   const q = c.q.trim();
   if (q) out.q = q;
   if (c.kind) out.kind = c.kind;
   if (c.src) out.src = c.src;
-  if (cursor) out.cursor = cursor;
+  if (at.page > 1) out.page = at.page;
+  if (at.cursor) out.cursor = at.cursor;
   return out;
+}
+
+/** OFFSET으로 갈 수 있는 마지막 쪽 — (page − 1) × limit + limit ≤ 10,000(계약 page 설명) */
+const LAST_PAGE = Math.floor(SEARCH_OFFSET_MAX / PAGE_LIMIT);
+
+/**
+ * 다음 쪽(D-032) — 빈 검색은 앞 응답의 nextCursor(키셋), 검색어가 있으면 순위를 cursor에 담지 못해 page + 1(nextCursor는 늘 null).
+ * 받은 쪽이 쪽 크기보다 짧거나, 받은 행이 총건수(상한 1,000)에 닿거나, OFFSET 끝 쪽이면 끝(undefined).
+ */
+export function nextParam(c: Cond, last: { items: readonly unknown[]; total: number; nextCursor: string | null }, at: PageParam, loaded: number): PageParam | undefined {
+  if (!c.q.trim()) return last.nextCursor ? { page: 1, cursor: last.nextCursor } : undefined;
+  if (last.items.length < PAGE_LIMIT || loaded >= last.total || at.page >= LAST_PAGE) return undefined;
+  return { page: at.page + 1, cursor: null };
 }
 
 const fmt = (n: number) => n.toLocaleString('en-US');

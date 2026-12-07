@@ -1,7 +1,8 @@
 /**
  * 표준 사전 통합 검색(SC-10) + 상세 패널(PN-11) — 목업 docs/ux/mockups/dictionary.html. 경로 가드(RequirePerm dict.view — 역할 *)를 지난 사람만 그린다.
- * - 목록: dictionarySearchItems(q · kind · src · limit 200 · cursor) — 판정 · 순서는 서버 그대로(화면에서 다시 거르거나 정렬하지 않음, F-298)
- *   많은 행(L-7): 목업은 앞 500행만 그리지만 구현은 표 끝 감시 행에 닿으면 nextCursor로 이어 받아 끝까지 닿는다(조용히 자르지 않음)
+ * - 목록: dictionarySearchItems(q · kind · src · limit 200 · page | cursor) — 판정 · 순서는 서버 그대로(화면에서 다시 거르거나 정렬하지 않음, F-298)
+ *   많은 행(L-7): 목업은 앞 500행만 그리지만 구현은 표 끝 감시 행에 닿으면 이어 받아 끝까지 닿는다(조용히 자르지 않음) —
+ *   D-032: 빈 검색은 nextCursor(키셋), 검색어가 있으면 page(순위 정렬 · 총건수 상한 1,000건까지)
  * - 건수 줄은 응답 total · totalCapped(1,000건 상한 — searchCapMessage) · mode(2글자 이하 앞부분) 로(cond.ts)
  * - 주소 q · kind · src · sel(L-3 · MD-36): sel = ‘{종류}/{id}’(상세 경로 /dictionary/{kind}/{id}의 열쇠) — 다른 키는 그대로 둔다
  * - 필터 팝오버는 계약이 있는 출처(공통 · 기관)만 — 상태 · 그룹 · 변경일 등은 계약이 없어 만들지 않는다(보고 ‘미구현(계약 없음)’)
@@ -22,7 +23,7 @@ import { TabList, TabPanel, type TabDef } from '../../shell/Tabs';
 import { useToast } from '../../shell/Toast';
 import { useDocTitle } from '../useDocTitle';
 import { headBadge } from '../std-common/edition';
-import { DEFAULT_COND, condCount, condParams, contextText, countText, highlight, liveText, matchNote, readCond, searchQuery, wordsNote, writeCond, type Cond } from './cond';
+import { DEFAULT_COND, FIRST_PAGE, condCount, nextParam, type PageParam, condParams, contextText, countText, highlight, liveText, matchNote, readCond, searchQuery, wordsNote, writeCond, type Cond } from './cond';
 import { codeValueRows, kvRows, relationRows, relationTotal } from './detail';
 import { ListError, eulReul, failText } from './fail';
 import { addSaved, loadSaved, removeSaved, savedLink, storeSaved, type Saved } from './saved';
@@ -131,13 +132,14 @@ export function DictionaryPage() {
 
   const list = useInfiniteQuery<DictSearchPage, ListError>({
     queryKey: ['dict', 'search', condParams(cond), visit],
-    initialPageParam: null as string | null,
+    initialPageParam: FIRST_PAGE as PageParam,
     queryFn: async ({ pageParam, signal }) => {
-      const r = await api.call('dictionarySearchItems', { query: searchQuery(cond, pageParam as string | null), signal });
+      const r = await api.call('dictionarySearchItems', { query: searchQuery(cond, pageParam as PageParam), signal });
       if (!r.ok) throw new ListError(r.status, r.error);
       return r.data;
     },
-    getNextPageParam: (p) => p.nextCursor,
+    // D-032: 빈 검색은 nextCursor, 검색어가 있으면 page + 1
+    getNextPageParam: (p, all, at) => nextParam(cond, p, at as PageParam, all.reduce((n, x) => n + x.items.length, 0)),
     placeholderData: (prev) => prev,
     retry: false,
     refetchOnWindowFocus: false,
