@@ -5,7 +5,7 @@
 export const DICT_OPS = {
   "search": {
     "summary": "사전 통합 검색(SC-10) — 단어 · 도메인 · 용어 · 엔터티 용어 · 코드",
-    "description": "정렬 — 빈 검색 = 이름 · id 오름차순, 검색어가 있으면 순위(금칙어로 맞음 0 → 이름 · 영문약어 정확 1 → 앞부분 2 → 부분 3) · 이름 길이 · 이름 · id 오름차순(목업 dictionary.html 292 ~ 293줄, D-032). 쪽(page)은 OFFSET — 빈 검색은 1만 건까지, 그 뒤는 앞 응답의 nextCursor(키셋 — 이름 · id). 검색어가 있으면 순위를 cursor에 담지 못해 page로만 넘긴다: nextCursor는 늘 null, 총건수 상한(1,000건) 뒤 쪽은 빈 목록, 검색어와 cursor를 함께 주면 400 VALIDATION_FORMAT(field cursor). 2쪽 이상(page ≥ 2)과 cursor를 함께 주면 400 VALIDATION_FORMAT(field cursor — page = 1 · 생략은 cursor와 함께 줄 수 있다), 깨진 cursor는 400 VALIDATION_MALFORMED. total은 검색어가 있으면 1,000건까지만 세고 넘으면 totalCapped = true(화면: ‘1,000건 이상 — 더 입력하세요’), 빈 검색(전체)은 정확한 건수.",
+    "description": "정렬 — 빈 검색 = 이름 · 종류 · id 오름차순, 검색어가 있으면 순위(금칙어로 맞음 0 → 이름 · 영문약어 정확 1 → 앞부분 2 → 부분 3) · 이름 길이 · 이름 · id 오름차순(목업 dictionary.html 292 ~ 293줄, D-032). 쪽(page)은 OFFSET — 빈 검색은 1만 건까지, 그 뒤는 앞 응답의 nextCursor(키셋 — 이름 · 종류 · id, 표마다 id가 따로라 종류까지 넣어 전역 유일). 검색어가 있으면 순위를 cursor에 담지 못해 page로만 넘긴다: nextCursor는 늘 null, 총건수 상한(1,000건) 뒤 쪽은 빈 목록, 검색어와 cursor를 함께 주면 400 VALIDATION_FORMAT(field cursor). 2쪽 이상(page ≥ 2)과 cursor를 함께 주면 400 VALIDATION_FORMAT(field cursor — page = 1 · 생략은 cursor와 함께 줄 수 있다), 깨진 cursor는 400 VALIDATION_MALFORMED. total은 검색어가 있으면 1,000건까지만 세고 넘으면 totalCapped = true(화면: ‘1,000건 이상 — 더 입력하세요’), 빈 검색(전체)은 정확한 건수.",
     "params": {
       "q": {
         "name": "q",
@@ -71,7 +71,7 @@ export const DICT_OPS = {
       "cursor": {
         "name": "cursor",
         "required": false,
-        "description": "앞 쪽 응답의 nextCursor(키셋 — 정렬 키 이름 · id). 첫 쪽은 비운다. 빈 검색에서만 쓴다(검색어와 함께 주면 400 VALIDATION_FORMAT field cursor — D-032)",
+        "description": "앞 쪽 응답의 nextCursor(키셋 — 정렬 키 이름 · 종류 · id). 첫 쪽은 비운다. 빈 검색에서만 쓴다(검색어와 함께 주면 400 VALIDATION_FORMAT field cursor — D-032)",
         "schema": {
           "type": "string",
           "maxLength": 1024
