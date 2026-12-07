@@ -571,4 +571,34 @@ describe('통합: 최종 승인 반영(T-P2-203)', () => {
     expect(rs.map((r) => r.status).sort()).toEqual([200, 409]);
     expect((await owner(`select count(*)::int as n from dict.words where name = '동명새' and status = 'active'`)).rows[0]).toEqual({ n: 1 });
   });
+
+  /* ---------- T-P2-203b 수정 2 — 재리뷰 1 회귀 ---------- */
+  const submitRaw = (basket: string, items: unknown[]) => req('POST', '/approvals', { who: 'tmod', body: { type: 'dict', basket, title: basket, why: '시험', items } });
+
+  it('[TP2203b-R1-01] 이미 동명이 있는 단어를 또 다른 동명으로 바꾸는 신청 → 400(새 이름 충돌)', async () => {
+    await owner(`insert into dict.words (id, src, name, abbr, chosung) values ('W-X1101', 'org', '겹친옛이름', 'DUPA', ''), ('W-X1102', 'org', '겹친옛이름', 'DUPB', ''), ('W-X1103', 'org', '겹친새이름', 'DUPC', '')`);
+    const r = await submitRaw('b-r1-01', [{ key: 'c', kind: 'word', op: 'change', itemId: 'W-X1101', itemVer: 1, name: '겹친옛이름', abbr: 'DUPA', after: { name: '겹친새이름' } }]);
+    expect(r.status, JSON.stringify(r.body)).toBe(400);
+    expect(JSON.stringify(r.body)).toContain('같은 이름이 사전에 있음(W-X1103)');
+  });
+
+  it('[TP2203b-R1-02] 활성 코드값이 있는 코드를 빈 코드값 목록으로 바꾸는 신청 → 400 · 코드값 그대로', async () => {
+    await owner(`insert into dict.codes (id, src, name, abbr, chosung) values ('C-X1101', 'org', '값있는코드', 'HAS_VAL_CD', '')`);
+    await owner(`insert into dict.code_values (code_id, value, meaning, sort, status) values ('C-X1101', '1', '하나', 1, 'active')`);
+    const r = await submitRaw('b-r1-02', [{ key: 'c', kind: 'code', op: 'change', itemId: 'C-X1101', itemVer: 1, name: '값있는코드', abbr: 'HAS_VAL_CD', after: { values: [] } }]);
+    expect(r.status, JSON.stringify(r.body)).toBe(400);
+    expect(JSON.stringify(r.body)).toContain('코드값이 없음');
+    expect((await owner(`select count(*)::int as n from dict.code_values where code_id = 'C-X1101' and status = 'active'`)).rows[0]).toEqual({ n: 1 });
+  });
+
+  it('[TP2203b-R1-03] 기존 system 코드: 빈 scope + targetSystem null 신청은 400(반영과 같은 판정) · 빈 scope만 바꾸는 신청은 201 → 최종 승인 200', async () => {
+    await owner(`insert into dict.codes (id, src, name, abbr, chosung, scope, target_system) values ('C-X1102', 'org', '범위비움코드', 'SCP_EMPTY_CD', '', 'system', 'ERP')`);
+    await owner(`insert into dict.code_values (code_id, value, meaning, sort, status) values ('C-X1102', '1', '하나', 1, 'active')`);
+    const bad = await submitRaw('b-r1-03', [{ key: 'c', kind: 'code', op: 'change', itemId: 'C-X1102', itemVer: 1, name: '범위비움코드', abbr: 'SCP_EMPTY_CD', after: { scope: '', targetSystem: null } }]);
+    expect(bad.status, JSON.stringify(bad.body)).toBe(400);
+    expect(JSON.stringify(bad.body)).toContain('시스템 코드인데 대상 시스템이 없음');
+    const { f } = await flow([{ key: 'c', kind: 'code', op: 'change', itemId: 'C-X1102', itemVer: 1, name: '범위비움코드', abbr: 'SCP_EMPTY_CD', after: { scope: '', orgName: '기관3' } }]);
+    expect(f.status, JSON.stringify(f.body)).toBe(200);
+    expect((await owner(`select scope, target_system, org_name from dict.codes where id = 'C-X1102'`)).rows[0]).toEqual({ scope: 'system', target_system: 'ERP', org_name: '기관3' });
+  });
 });

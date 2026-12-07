@@ -9,6 +9,7 @@ import { canUserSeeDoc, checkItem, type CheckCtxInput, type RulesCtx } from '@ne
 import type { Db } from '../common/db.provider.js';
 import { DOC_COLS, loadHist, toApprovalDoc, type DocRow } from '../approvals/approvals.sql.js';
 import { KIND_TABLE } from './dict.sql.js';
+import { finalCodeScope } from '../approvals/apply-recheck.js';
 
 /**
  * 사전 신청 검사 ctx 조립 · 판정(T-P2-202b, D-036) — 미리 검사(dictionaryCheckItems) · 신청 재검사(approvalsCreate) · 반영 직전 재검사(203)가 같이 쓴다.
@@ -57,6 +58,7 @@ export function toCheckItem(r: { key: string; kind: CheckKind; op: DictItemOp; i
     if (scope === 'common' || scope === 'system') out.codeScope = scope;
     const sys = s(a.targetSystem)?.trim();
     if (sys) out.sys = sys;
+    if ('scope' in a || 'targetSystem' in a) out.scopeRaw = { ...('scope' in a ? { scope: a.scope } : {}), ...('targetSystem' in a ? { targetSystem: a.targetSystem } : {}) };
     if (Array.isArray(a.values)) {
       out.vals = a.values
         .filter((v): v is { value: string; meaning?: unknown } => !!v && typeof v === 'object' && typeof (v as { value?: unknown }).value === 'string')
@@ -85,6 +87,12 @@ export async function fillCodeValues(db: Q, items: CheckItem[]): Promise<void> {
   for (const it of need) it.vals = got.filter((g) => g.code_id === it.id).map((g) => ({ v: g.value, nm: g.meaning }));
 }
 
+async function fillOrigValues(db: Q, codes: CheckItem[]): Promise<void> {
+  if (!codes.length) return;
+  const got = (await db.execute(sql`select code_id, value, meaning from dict.code_values where status = 'active' and code_id = any(${tarr(codes.map((x) => x.id!))}) order by code_id, sort, value`)).rows as Array<{ code_id: string; value: string; meaning: string }>;
+  for (const c of codes) c.vals = got.filter((g) => g.code_id === c.id).map((g) => ({ v: g.value, nm: g.meaning }));
+}
+
 export interface CheckEnv {
   /** 항목마다 걸러 쓸 공통 ctx(open은 전체 — runChecks가 종류로 거른다) */
   ctx: Omit<CheckCtxInput, 'batch' | 'self'>;
@@ -95,7 +103,7 @@ export interface CheckEnv {
 }
 
 /** 검사 항목 + 신청이 바꾼 칸(after 키 · dom · parts — 변경만). 없으면 바뀐 칸 정보 없음(미리 검사 입력 — 전체 검사) */
-export type CheckInput = CheckItem & { chg?: string[] };
+export type CheckInput = CheckItem & { chg?: string[]; scopeRaw?: Record<string, unknown> };
 
 const nz = (v: string | null | undefined): string | undefined => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
 
@@ -125,6 +133,10 @@ export async function loadOriginals(db: Q, items: readonly CheckItem[]): Promise
   await q('term', (a) => sql`select t.id, t.name, t.abbr, t.eng, t.description, m.name as dom from dict.terms t left join dict.domains m on m.id = t.domain_id where t.id = any(${a})`);
   await q('entity-term', (a) => sql`select id, name, abbr, eng, description from dict.entity_terms where id = any(${a})`);
   await q('code', (a) => sql`select c.id, c.name, c.abbr, c.eng, c.description, c.scope, c.target_system, m.name as dom from dict.codes c left join dict.domains m on m.id = c.domain_id where c.id = any(${a})`);
+  // 원본 코드의 활성 코드값(TP2203b-R1-02 — 없으면 ‘코드값이 없음’이 원본 막음으로 보여 빈 목록 변경을 놓친다)
+  const codes = [...out.values()].filter((x) => x.kind === 'code');
+  for (const c of codes) c.vals = [];
+  await fillOrigValues(db, codes);
   return out;
 }
 
@@ -231,6 +243,24 @@ function mergeChange(orig: CheckItem, it: CheckInput, chg: readonly string[]): C
   return m;
 }
 
+/** rules checkItem 이름 충돌 문구(같은 이름이 사전에 있음 · 결재 중 같은 이름 · 같이 작성 중인 행 · 같은 이름의 분류) */
+const NAME_CLASH = /같은 이름|이름이 겹침/;
+
+/**
+ * 코드 최종 범위 · 대상 시스템(TP2203b-R1-03) — 반영 재검사(computeFinals)와 같은 함수(finalCodeScope)로. 신청에 scope · targetSystem 칸이 있을 때만,
+ * 변경은 원본이 있을 때만(미리 검사 입력은 그대로).
+ */
+function codeFinal(it: CheckInput, base: CheckItem, orig?: CheckItem): CheckItem {
+  if (it.kind !== 'code' || !it.scopeRaw || (opOf(it) === 'change' && !orig)) return base;
+  const fc = finalCodeScope(it.scopeRaw, orig ? { ...(orig.codeScope ? { scope: orig.codeScope } : {}), targetSystem: orig.sys ?? null } : undefined);
+  const m: CheckItem = { ...base };
+  if (fc.scope === 'common' || fc.scope === 'system') m.codeScope = fc.scope;
+  else delete m.codeScope;
+  if (fc.targetSystem) m.sys = fc.targetSystem;
+  else delete m.sys;
+  return m;
+}
+
 /** 바뀐 칸 → 볼 문제 칸(목업 app.js 1333 ~ 1334줄: 이름이 바뀌면 약어도, 용어 · 엔터티 용어는 약어가 바뀌면 이름도) */
 function changedFields(kind: CheckKind, chg: readonly string[]): Set<string> {
   const f = new Set(chg.flatMap((c) => CHG_FIELDS[c] ?? [c]));
@@ -250,7 +280,7 @@ export function runChecks(items: readonly CheckInput[], env: CheckEnv): Array<{ 
   const open = env.ctx.open ?? [];
   const origOf = (it: CheckInput) => (opOf(it) === 'change' && it.id && it.chg ? env.orig?.get(`${it.kind}:${it.id}`) : undefined);
   // batch도 최종값으로(같이 작성 중인 행과 이름 겹침 · 분해 입력) — checkItem은 batch에서 자기 자신을 참조로 뺀다
-  const eff = items.map((it) => { const o = origOf(it); return o ? mergeChange(o, it, it.chg!) : it; });
+  const eff = items.map((it) => { const o = origOf(it); return codeFinal(it, o ? mergeChange(o, it, it.chg!) : it, o); });
   return items.map((it, i) => {
     const op = opOf(it);
     const lock: CheckProblem[] = op !== 'add' && it.id && env.common.has(`${it.kind}:${it.id}`)
@@ -264,6 +294,9 @@ export function runChecks(items: readonly CheckInput[], env: CheckEnv): Array<{ 
     if (!orig) return { key: it.key ?? '', problems: [...lock, ...problems] };
     const fields = changedFields(it.kind, it.chg!);
     const before = new Set(checkItem(orig, { ...env.ctx, open: openFor(open, orig), batch: [], self }).filter((p) => p.lvl === 'block').map(sigOf));
-    return { key: it.key ?? '', problems: [...lock, ...problems.filter((p) => fields.has(p.f) && !(p.lvl === 'block' && before.has(sigOf(p))))] };
+    // 실제로 이름이 바뀌면 새 이름의 충돌은 원본 막음 비교와 따로 본다(목업 app.js 1329 ~ 1331 G5 — 원본도 동명 충돌이면 sig가 같아 놓치므로, TP2203b-R1-01)
+    const renamed = (cur.name || '').trim() !== (orig.name || '').trim();
+    const fresh = (p: CheckProblem) => renamed && p.f === 'name' && NAME_CLASH.test(p.msg);
+    return { key: it.key ?? '', problems: [...lock, ...problems.filter((p) => fields.has(p.f) && (fresh(p) || !(p.lvl === 'block' && before.has(sigOf(p)))))] };
   });
 }

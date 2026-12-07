@@ -102,6 +102,15 @@ export function finalScope(after: Record<string, unknown>, row?: Pick<CurrentRow
 }
 
 /**
+ * 코드 최종 적용 범위 · 대상 시스템(신청 검사 dict-check.ctx runChecks와 반영 재검사 computeFinals가 같이 쓰는 한 함수 — TP2203b-R1-03):
+ * scope = finalScope(빈 값 → 신규 common · 변경은 원본), targetSystem = 신청에 칸이 있으면 그 값(공백 · null → 없음 — 명시적으로 비움), 없으면 원본.
+ */
+export function finalCodeScope(after: Record<string, unknown>, row?: { scope?: 'common' | 'system'; targetSystem?: string | null }): { scope: unknown; targetSystem: string | null } {
+  const sysRaw = 'targetSystem' in after ? after.targetSystem : (row?.targetSystem ?? null);
+  return { scope: finalScope(after, row), targetSystem: typeof sysRaw === 'string' && sysRaw.trim() ? sysRaw.trim() : null };
+}
+
+/**
  * 이 문서 반영에 필요한 권고 잠금 키(TP2203-01 · 03) — 채번 종류(dict.org_id:<종류>) · 반영 뒤 최종 키(dict.final:<종류>:<정규화 이름>:<정규화 약어>).
  * 정렬 · 중복 제거한 순서 그대로 잡는다(apply.sql lockApply) — 모든 반영 트랜잭션이 같은 전역 순서라 권고 잠금끼리는 교착이 없다.
  * 최종 키 잠금 뒤에 살아 있는 행을 다시 읽으므로, 같은 최종 키를 만드는 다른 문서(신규 예약 키 ↔ 이름 변경 키가 달라 예약을 둘 다 통과한 경우)는 차례로 판정된다.
@@ -169,9 +178,9 @@ export function computeFinals(items: readonly RecheckItem[], f: ApplyFacts): Map
         fin.wordIds = ids;
       }
       if (it.kind === 'code') {
-        fin.scope = finalScope(a, row);
-        const sysRaw = 'targetSystem' in a ? a.targetSystem : (row?.targetSystem ?? null);
-        fin.targetSystem = typeof sysRaw === 'string' && sysRaw.trim() ? sysRaw.trim() : null;
+        const fc = finalCodeScope(a, row);
+        fin.scope = fc.scope;
+        fin.targetSystem = fc.targetSystem;
       }
     }
     if (it.op === 'add' && it.kind === 'word') newWords.set(it.name.trim(), `${NEW_REF}${it.key}`);
@@ -318,6 +327,7 @@ export function itemCheckInputs(items: readonly RecheckItem[], finals: ReadonlyM
     if (it.kind === 'code' && fin && 'scope' in fin && (!change || 'scope' in src || 'targetSystem' in src)) {
       after.scope = fin.scope;
       if (fin.targetSystem) after.targetSystem = fin.targetSystem;
+      else if ('targetSystem' in src) after.targetSystem = null; // 명시적으로 비운 대상 시스템은 신청 검사에도 비운 값으로(TP2203b-R1-03)
     }
     const out: DictRequestItemInput = { key: it.key, kind: it.kind, op: it.op, name: na.name, abbr: na.abbr, after };
     if (it.itemId) out.itemId = it.itemId;

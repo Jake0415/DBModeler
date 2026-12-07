@@ -82,11 +82,11 @@ describe('[T-P2-202b] ctx 판정 — runChecks', () => {
     expect(toCheckItem({ key: 'k', kind: 'word', op: 'change', itemId: 'W-1', name: '가', abbr: 'GA', after: { eng: 'Ga', description: '설명', synonyms: ['나'], forbidden: ['다'], isFormat: true, desc: 'x', syn: ['y'], cls: '번호' } }))
       .toEqual({ key: 'k', kind: 'word', op: 'change', id: 'W-1', name: '가', abbr: 'GA', eng: 'Ga', desc: '설명', syn: ['나'], forbid: ['다'], isFormat: true, chg: ['eng', 'description', 'synonyms', 'forbidden', 'isFormat'] }); // chg = 바뀐 칸(TP2203b-02)
     expect(toCheckItem({ key: 'k', kind: 'code', op: 'add', name: '가', after: { dom: '코드C1', scope: ' system ', targetSystem: ' ERP ', values: [{ value: '1', meaning: '일', sort: 1 }, { value: 2 }, { value: '3' }], vals: [{ v: 'x' }], codeScope: 'common' } }))
-      .toEqual({ key: 'k', kind: 'code', op: 'add', name: '가', abbr: '', dom: '코드C1', codeScope: 'system', sys: 'ERP', vals: [{ v: '1', nm: '일' }, { v: '3', nm: '' }] });
+      .toEqual({ key: 'k', kind: 'code', op: 'add', name: '가', abbr: '', dom: '코드C1', codeScope: 'system', sys: 'ERP', vals: [{ v: '1', nm: '일' }, { v: '3', nm: '' }], scopeRaw: { scope: ' system ', targetSystem: ' ERP ' } }); // scopeRaw = 범위 칸 원문(최종값은 finalCodeScope — TP2203b-R1-03)
     // 변경은 바뀐 뒤 값(after.name · after.abbr — 반영 최종 값과 같은 출처, 앞뒤 공백 다듬음)
     expect(toCheckItem({ key: 'k', kind: 'word', op: 'change', itemId: 'W-1', name: '옛', abbr: 'OLD', after: { name: ' 새이름　', abbr: 'NEW' } })).toMatchObject({ name: '새이름', abbr: 'NEW', id: 'W-1' });
     expect(toCheckItem({ key: 'k', kind: 'word', op: 'change', itemId: 'W-1', name: '옛', abbr: 'OLD', after: { name: '  ' } })).toMatchObject({ name: '옛', abbr: 'OLD' });
-    expect(toCheckItem({ key: 'k', kind: 'code', op: 'add', name: '가', after: { scope: '   ', targetSystem: '  ' } })).toEqual({ key: 'k', kind: 'code', op: 'add', name: '가', abbr: '' });
+    expect(toCheckItem({ key: 'k', kind: 'code', op: 'add', name: '가', after: { scope: '   ', targetSystem: '  ' } })).toEqual({ key: 'k', kind: 'code', op: 'add', name: '가', abbr: '', scopeRaw: { scope: '   ', targetSystem: '  ' } });
     expect(toCheckItem({ key: 'k', kind: 'word', op: 'add', name: '가', after: { scope: 'system', values: [{ value: '1', meaning: '일' }] } })).toEqual({ key: 'k', kind: 'word', op: 'add', name: '가', abbr: '' });
   });
   it('itemCheckFail — 400 VALIDATION_FORMAT field items · detail.items · reason은 막음만', () => {

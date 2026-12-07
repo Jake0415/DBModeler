@@ -156,3 +156,12 @@ describe('[TP2203b-03] 최종 잠금 키 = 이름 키 · 약어 키 따로(이�
     expect(applyLockKeys([it0({ kind: 'domain', op: 'add', name: '번호V10', abbr: '' })])).toEqual(['dict.final:domain:name:번호V10', 'dict.org_id:domain']);
   });
 });
+
+describe('[TP2203b-R1-03] 반영 입력은 명시적으로 비운 대상 시스템을 보존한다', () => {
+  it('[TP2203b-R1-03] 빈 scope + targetSystem null 변경 → after.targetSystem = null(신청 검사와 같은 최종값)', () => {
+    const c = it0({ kind: 'code', op: 'change', name: '범위코드', abbr: 'SCP_CD', itemId: 'C-2', itemVer: 1, after: { scope: '', targetSystem: null } });
+    const f = facts({ current: new Map([[factKey('code', 'C-2'), { id: 'C-2', kind: 'code', ver: 1, status: 'active', name: '범위코드', abbr: 'SCP_CD', scope: 'system', targetSystem: 'ERP' }]]) });
+    const [x] = itemCheckInputs([c], computeFinals([c], f), f);
+    expect(x!.after).toEqual({ scope: 'system', targetSystem: null });
+  });
+});

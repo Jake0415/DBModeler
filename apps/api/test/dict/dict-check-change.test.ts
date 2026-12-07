@@ -60,3 +60,30 @@ describe('[TP2203b-04] 코드값은 저장과 같은 정규화 값(앞뒤 공백
     expect(runChecks([c], env([])).flatMap((x) => x.problems).filter((p) => p.f === 'vals' && p.lvl === 'block')).toEqual([]);
   });
 });
+
+describe('[T-P2-203b 수정 2] 재리뷰 1 회귀', () => {
+  it('[TP2203b-R1-01] 이미 동명이 있는 단어를 또 다른 동명으로 바꾸면 새 이름 충돌을 막는다(원본 충돌과 문구 모양이 같아도)', () => {
+    const origW: CheckItem = { kind: 'word', id: 'W-1', name: '옛이름', abbr: 'OLDA' };
+    const dict = [W('W-1', '옛이름', 'OLDA'), W('W-2', '옛이름', 'OLDB'), W('W-3', '새이름', 'NEWC')];
+    const c = toCheckItem({ key: 'c', kind: 'word', op: 'change', itemId: 'W-1', name: '옛이름', abbr: 'OLDA', after: { name: '새이름' } });
+    expect(blocks(runChecks([c], env(dict, [['word:W-1', origW]])))[0]).toEqual(expect.arrayContaining(['같은 이름이 사전에 있음(W-3) — 변경으로']));
+    // 이름을 바꾸지 않는 변경은 원본에 있던 동명 충돌을 탓하지 않는다
+    const d = toCheckItem({ key: 'd', kind: 'word', op: 'change', itemId: 'W-1', name: '옛이름', abbr: 'OLDA', after: { description: '설명' } });
+    expect(blocks(runChecks([d], env(dict, [['word:W-1', origW]])))).toEqual([[]]);
+  });
+
+  it('[TP2203b-R1-02] 활성 코드값이 있는 코드(원본 vals)를 빈 목록으로 바꾸면 막는다', () => {
+    const origC: CheckItem = { kind: 'code', id: 'C-1', name: '값코드', abbr: 'VAL_CD', vals: [{ v: '1', nm: '하나' }] };
+    const c = toCheckItem({ key: 'c', kind: 'code', op: 'change', itemId: 'C-1', name: '값코드', abbr: 'VAL_CD', after: { values: [] } });
+    expect(blocks(runChecks([c], env([], [['code:C-1', origC]])))[0]).toContain('코드값이 없음');
+  });
+
+  it('[TP2203b-R1-03] 기존 system 코드에 빈 scope + targetSystem null → 반영과 같은 최종값(범위 = 원본 system, 대상 없음)으로 막는다', () => {
+    const origC: CheckItem = { kind: 'code', id: 'C-2', name: '범위코드', abbr: 'SCP_CD', codeScope: 'system', sys: 'ERP', vals: [{ v: '1', nm: '하나' }] };
+    const c = toCheckItem({ key: 'c', kind: 'code', op: 'change', itemId: 'C-2', name: '범위코드', abbr: 'SCP_CD', after: { scope: '', targetSystem: null } });
+    expect(blocks(runChecks([c], env([], [['code:C-2', origC]])))[0]).toContain('시스템 코드인데 대상 시스템이 없음');
+    // 빈 scope만(대상 시스템 그대로) → 원본 범위 · 원본 대상 시스템 → 통과
+    const ok = toCheckItem({ key: 'k', kind: 'code', op: 'change', itemId: 'C-2', name: '범위코드', abbr: 'SCP_CD', after: { scope: '  ' } });
+    expect(blocks(runChecks([ok], env([], [['code:C-2', origC]])))).toEqual([[]]);
+  });
+});
