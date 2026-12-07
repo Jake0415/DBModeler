@@ -86,7 +86,7 @@
 
 ## 6. 병합 (main 체크아웃에서)
 - 조건: 막는 실패 0 · 권한 감사 통과(해당 시) · UX 큰 불일치 0(화면) · E2E 통과(E2E 틀 이후) · 빌드 · 테스트 통과 · **`git diff --stat main...<브랜치> -- e2e/rbac/perm-matrix.json docs/impl/rbac-matrix.md`가 비어 있음**(사람이 승인한 권한표 변경만 예외).
-- `git merge --no-ff <브랜치>` → `npm run build` · `npm test` → `git push origin main`. 충돌 · 실패면 병합을 되돌리고(`git merge --abort` 또는 병합 커밋 revert) 원인 작업에 수정을 보낸다.
+- `git merge --no-ff <브랜치>` → `npm run build` · `npm run lint` · `npx vitest run --exclude scripts/test/release-bundle.test.ts`(시험 층 규칙 — 전체 `npm test`·`trace:test`는 G6 · G7만) → `git push origin main`. 충돌 · 실패면 병합을 되돌리고(`git merge --abort` 또는 병합 커밋 revert) 원인 작업에 수정을 보낸다.
 - 병합한 worktree는 **`orca worktree rm --worktree <선택자> --run-hooks --delete-branch --json`**으로 지운다. `--run-hooks`가 있어야 아카이브 스크립트(`worktree-env.ps1 -Drop`)가 그 worktree의 전용 DB를 지운다(없으면 건너뜀 — 2026-11-25 확인). 스크립트가 실패하면 삭제도 멈추니 원인(개발 DB 컨테이너 꺼짐 등)을 고치고 다시 실행한다. `--run-hooks` 없이 이미 지웠다면 main에서 `worktree-env.ps1 -Prune -Target <지운 worktree 경로>`로 그 하나만 정리한다. 보류 worktree · 브랜치는 지우지 않는다.
 
 ## 7. 권한표 변경 (사람 승인 뒤)
