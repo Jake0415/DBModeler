@@ -3,6 +3,12 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { buildOpenApiDocument } from '../../src/openapi/document.js';
+import { APPROVALS_SCHEMAS } from '../../src/approvals/approvals-contract.js';
+import { CATALOG_SCHEMAS } from '../../src/catalog/catalog-contract.js';
+import { DICT_SCHEMAS } from '../../src/dict/dict-schemas.js';
+import { DICT_CHANGES_SCHEMAS } from '../../src/dict/dict-changes-contract.js';
+import { MODEL_IMPORTS_SCHEMAS } from '../../src/model-imports/model-imports-contract.js';
+import { OUTPUTS_SCHEMAS } from '../../src/outputs/outputs-contract.js';
 
 /*
  * T-P2-702 — 계약 조각(outputs.openapi.json, T-P2-701 · 601b) ↔ 앱이 만든 OpenAPI 문서(model-imports-contract.test.ts와 같은 방식).
@@ -10,6 +16,10 @@ import { buildOpenApiDocument } from '../../src/openapi/document.js';
  */
 type Json = Record<string, unknown>;
 const fragment = JSON.parse(readFileSync(fileURLToPath(new URL('../../../../packages/api-client/contract/fragments/outputs.openapi.json', import.meta.url)), 'utf8')) as Json;
+/** 다른 조각이 주인인 공유 스키마 — 앱 문서에는 주인 조각의 모양 하나만 있다(G4: catalog NamingTemplateRef). outputs 조각의 다른 모양은 계약 담당이 맞출 일(보고) */
+const SHARED_OWNER: Record<string, string> = { NamingTemplateRef: 'catalog' };
+const fragmentOf = (name: string) => JSON.parse(readFileSync(fileURLToPath(new URL(`../../../../packages/api-client/contract/fragments/${name}.openapi.json`, import.meta.url)), 'utf8')) as Json;
+const expectedSchema = (n: string) => comps(SHARED_OWNER[n] ? fragmentOf(SHARED_OWNER[n]!) : fragment).schemas[n];
 let doc: Json;
 beforeAll(async () => { doc = (await buildOpenApiDocument()) as Json; }, 60_000);
 
@@ -54,6 +64,12 @@ describe('[OUT-R04][R-14] outputs 계약 조각 ↔ 앱 OpenAPI 문서', () => {
     }
   });
 
+  it('[OUT-R04] G4 — outputs 스키마 이름이 다른 모듈 스키마와 겹치지 않는다(같은 이름을 다른 모양으로 덮어쓰지 않음)', () => {
+    const others = new Set(Object.keys({ ...APPROVALS_SCHEMAS, ...CATALOG_SCHEMAS, ...DICT_SCHEMAS, ...DICT_CHANGES_SCHEMAS, ...MODEL_IMPORTS_SCHEMAS }));
+    expect(Object.keys(OUTPUTS_SCHEMAS).filter((k) => others.has(k))).toEqual([]);
+    expect(comps(doc).schemas.NamingTemplateRef).toEqual(comps(fragmentOf('catalog')).schemas.NamingTemplateRef);
+  });
+
   it('[R-14] x-errors 집합이 같다 — 응답 오류 코드가 조각 밖으로 나가지 않는다', () => {
     for (const o of OPS) expect([...(got(o)!['x-errors'] as string[])].sort(), String(o.op.operationId)).toEqual([...(o.op['x-errors'] as string[])].sort());
   });
@@ -70,7 +86,7 @@ describe('[OUT-R04][R-14] outputs 계약 조각 ↔ 앱 OpenAPI 문서', () => {
       expect(okContent(g), id).toEqual(okContent(o.op));
       expect(okHeaders(g), id).toEqual(okHeaders(o.op));
       expect(body(g), id).toEqual(body(o.op));
-      for (const n of reachable(fragment, [okContent(o.op), body(o.op)?.schema])) expect(comps(doc).schemas[n], n).toEqual(comps(fragment).schemas[n]);
+      for (const n of reachable(fragment, [okContent(o.op), body(o.op)?.schema])) expect(comps(doc).schemas[n], n).toEqual(expectedSchema(n));
     }
   });
 });

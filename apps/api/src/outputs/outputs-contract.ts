@@ -1,6 +1,7 @@
 /**
  * outputs 계약(T-P2-702) — 계약 조각 packages/api-client/contract/fragments/outputs.openapi.json(T-P2-701 · 601b)의 components.schemas(ApiError 제외 — schemas.ts 공용) ·
- * operation summary · description · 매개변수 · 성공 응답(파일 응답의 content · 헤더)을 그대로 옮겼다. 조각과 같은지는 test/outputs/outputs-contract.test.ts가 대조한다.
+ * operation summary · description · 매개변수 · 성공 응답(파일 응답의 content · 헤더)을 그대로 옮겼다.
+ * 다른 조각과 이름이 같은 공유 스키마는 옮기지 않는다 — NamingTemplateRef는 catalog 조각(CATALOG_SCHEMAS) 한 곳(G4 — 같은 이름을 다른 모양으로 덮어쓰지 않게). 조각과 같은지는 test/outputs/outputs-contract.test.ts가 대조한다.
  */
 export const OUTPUTS_SCHEMAS = {
   "DdlBasisKind": {
@@ -107,23 +108,7 @@ export const OUTPUTS_SCHEMAS = {
       }
     }
   },
-  "NamingTemplateRef": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": [
-      "id",
-      "ver"
-    ],
-    "properties": {
-      "id": {
-        "type": "string"
-      },
-      "ver": {
-        "type": "integer",
-        "minimum": 1
-      }
-    }
-  },
+
   "GateBFinding": {
     "type": "object",
     "additionalProperties": false,
