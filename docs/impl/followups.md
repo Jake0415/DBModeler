@@ -372,5 +372,7 @@
 | F-365 | T-P2-203 보고 | 2026-12-07 | 중간 | apps/api/src/approvals/apply-recheck.ts | 공통 표준 항목을 기관이 바꾸는 것 막기(목업 ‘공통 표준은 기관에서 바꿀 수 없음’) 미구현 | T-P2-202b(checkItem 포트 연결 때 신청 · 재검사 둘 다) | 열림 |
 | F-366 | T-P2-203 보고 | 2026-12-07 | 낮음 | packages/contracts apply.port.ts | ApplyResult 타입에 impacts(MD-11 영향) 칸 없음 — 결과 객체에 덧붙여만 둠 · doc_items (kind,item_id) 색인 없음 | P3(dict.changes · 계약 묶음 101b) | 열림 |
 | F-367 | T-P2-203 보고 | 2026-12-07 | 낮음 | apps/api/src/dict/dict.service.ts | 사전 상세 history 칸 { docId, title, op, ver, at, by, byName, before, after } — 205b 변경 내역 화면 · 상세 이력과 칸 이름 맞추기, 목업 ‘삭제 보관’ · V0 표시와 W1 retired 차이 | T-P2-205b | 열림 |
+| F-368 | T-P2-203 리뷰(TP2203-06) | 2026-12-07 | 중간 | apps/worker/src/install.ts | 등록표에서 뺀 예약 정리가 키 있는 옛 예약을 지우지 못하는데 removed로 표시(pg-boss unschedule(name)은 빈 키만) | [속도] 다음 worker 등록표 변경 작업 · 늦어도 P6 | 열림 |
+| F-369 | T-P2-203 리뷰(TP2203-07) | 2026-12-07 | 중간 | apps/worker/src/runtime.ts | 종료 중 일반 실행 제한에 걸린 작업도 중단 신호를 받아 abandoned로 셀 수 있음 — 실행 제한과 종료 유예 만료 구별 | [속도] P6 | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
