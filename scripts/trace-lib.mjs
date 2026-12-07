@@ -346,8 +346,26 @@ export function testDecls(src, file) {
 }
 
 const TEST_FILE = /\.(test|spec)\.(ts|tsx|js|mjs)$/;
-/** base 아래 dirs 의 시험 파일(node_modules · dist · 점 폴더 제외)과 선언 — trace-check 가 이 함수로만 수집한다. 파일은 base 기준 '/' 경로 */
-export function scanTestFiles(base = root, dirs = ['packages', 'apps', 'e2e', 'scripts']) {
+/* Playwright 가 모으지 않는 e2e 파일(T-P1-24) — playwright.config.ts 의 baseIgnore 와 같은 규칙을 여기에 옮겨 둔다.
+ * 설정 파일은 TypeScript(CommonJS 로 읽힘)라 이 .mjs 에서 불러올 수 없어 목록으로 둔다 — 설정의 baseIgnore 를 바꾸면 이 목록도
+ * 같이 바꾼다(scripts/test/trace-check.test.ts 가 두 곳의 패턴이 같은지 확인한다).
+ * - baseline/** : 목업 기준 스크린샷 폴더(시험 아님)
+ * - seed.spec.ts : Playwright Test Agents(planner · generator)의 화면 준비용 — E2E_AGENTS=1 일 때만 모은다
+ * 러너가 돌리지 않는 이 파일들을 시험 파일 목록에 넣으면 끝 관문이 ‘실행 사실 없음’으로 잘못 막는다(P1 G6 1차).
+ * 패턴은 testDir(e2e) 기준이고, Playwright 처럼 상대 패턴은 어느 깊이에서나 맞는다. */
+export const PLAYWRIGHT_IGNORE = ['baseline/**', 'seed.spec.ts'];
+export const PLAYWRIGHT_AGENT_IGNORE = ['baseline/**'];
+/** base 기준 '/' 경로 rel 이 Playwright 가 모으지 않는 e2e 파일인가 — env.E2E_AGENTS === '1' 이면 설정처럼 seed.spec.ts 를 모은다 */
+export function playwrightIgnored(rel, env = process.env) {
+  if (!rel.startsWith('e2e/')) return false;
+  const segs = rel.slice('e2e/'.length).split('/');
+  const name = segs.pop();
+  const patterns = env.E2E_AGENTS === '1' ? PLAYWRIGHT_AGENT_IGNORE : PLAYWRIGHT_IGNORE;
+  return patterns.some((pat) => (pat.endsWith('/**') ? segs.includes(pat.slice(0, -3)) : name === pat));
+}
+
+/** base 아래 dirs 의 시험 파일(node_modules · dist · 점 폴더 · Playwright 가 모으지 않는 e2e 파일 제외)과 선언 — trace-check 가 이 함수로만 수집한다. 파일은 base 기준 '/' 경로 */
+export function scanTestFiles(base = root, dirs = ['packages', 'apps', 'e2e', 'scripts'], env = process.env) {
   const files = [];
   const walk = (dir) => {
     if (!existsSync(dir)) return;
@@ -355,7 +373,10 @@ export function scanTestFiles(base = root, dirs = ['packages', 'apps', 'e2e', 's
       if (name === 'node_modules' || name === 'dist' || name.startsWith('.')) continue;
       const p = join(dir, name);
       if (statSync(p).isDirectory()) walk(p);
-      else if (TEST_FILE.test(name)) files.push(relative(base, p).replace(/\\/g, '/'));
+      else if (TEST_FILE.test(name)) {
+        const rel = relative(base, p).replace(/\\/g, '/');
+        if (!playwrightIgnored(rel, env)) files.push(rel);
+      }
     }
   };
   for (const d of dirs) walk(join(base, d));
