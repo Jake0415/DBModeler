@@ -6,6 +6,7 @@ import { APPR_REASON_MAX, APPR_REASON_MIN, DICT_KIND_NAME, type ApiError } from 
 import type { ApprovalCreate, DictRequestItem } from '@neodb/api-client';
 import { failureText } from '../../../session/failure';
 import { orderRows, type Basket, type BasketRow } from './basket';
+import { afterOf } from './values';
 
 /** 사유 — 앞뒤 공백 제외 1 ~ 1,000자. 통과면 null */
 export function checkReason(s: string): string | null {
@@ -24,7 +25,7 @@ export function requestTitle(rows: readonly BasketRow[]): string {
   return `${kinds} ${L[0]!.name}${L.length > 1 ? ` 외 ${L.length - 1}건` : ''} ${act}`;
 }
 
-/** 변경 폼 칸 이름 → 신청 값 칸(after) — 목업 EDIT_FIELDS(app.js 1100줄)의 이름 */
+/** 변경 폼 칸 이름 → 상세 · 검색 줄 칸 이름 — 같은 값 일괄 변경 · 표 편집이 지금 값을 찾을 때 쓴다(신청 값 after는 values.ts afterOf가 만든다) */
 export const FIELD_KEY: Readonly<Record<string, string>> = {
   단어명: 'name',
   용어명: 'name',
@@ -42,19 +43,6 @@ export const FIELD_KEY: Readonly<Record<string, string>> = {
   도메인그룹: 'group',
   '보안 속성': 'security',
 };
-/** 신규 폼 값 칸 → after 칸 */
-const VAL_KEY: Readonly<Record<string, string>> = { desc: 'description', syn: 'synonyms', forbid: 'forbidden', allow: 'allowed', sec: 'security' };
-
-
-function afterOf(r: BasketRow): Record<string, string> | undefined {
-  const o: Record<string, string> = {};
-  if (r.op === 'change') {
-    for (const [l, [, v]] of Object.entries(r.chg ?? {})) o[FIELD_KEY[l] ?? l] = v;
-  } else if (r.op === 'add') {
-    for (const [k, v] of Object.entries(r.vals ?? {})) if (v.trim()) o[VAL_KEY[k] ?? k] = v.trim();
-  } else if ((r.why ?? '').trim()) o.why = r.why!.trim();
-  return Object.keys(o).length ? o : undefined;
-}
 
 /** 신청 본문(계약 ApprovalCreate) — 의존 순서, 변경은 바뀐 칸만, 약어 중복 사유는 새 단어에 */
 /** dupKeys = 약어 중복 사유를 실을 행(비슷한 약어 경고가 있는 행 — F-374). 없으면 새 단어 모두 */
@@ -66,14 +54,15 @@ export function requestBody(rows: readonly BasketRow[], why: string, dupWhy: str
       if (r.id !== undefined) o.itemId = r.id;
       if (r.ver !== undefined) o.itemVer = r.ver;
     }
+    // 약어: 신규 = 신청 값, 변경 · 사용 중지 · 삭제 = 지금 약어(서버 toCheckItem · finalNameAbbr의 ‘신청 때 값’ — 없으면 ‘영문약어명이 비어 있음’으로 막힌다). 바뀐 약어는 after.abbr
+    if (r.abbr !== undefined) o.abbr = r.abbr;
     if (r.op === 'add') {
-      if (r.abbr !== undefined) o.abbr = r.abbr;
       if (r.dom) o.dom = r.dom;
       if (r.parts?.length) o.parts = r.parts;
       if (dup && r.kind === 'word' && (!dupKeys || dupKeys.has(r.key))) o.dupReason = dup;
     }
     const a = afterOf(r);
-    if (a) o.after = a;
+    if (a) o.after = a as DictRequestItem['after'];
     return o;
   });
   return { type: 'dict', basket, title: requestTitle(rows), why: why.trim(), items };

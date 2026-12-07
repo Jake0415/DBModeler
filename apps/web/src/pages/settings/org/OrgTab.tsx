@@ -152,6 +152,8 @@ export function OrgTab({
       if (sysFailure(r, 'save').kind === 'session') return toLogin(r);
       return setSync({ phase: 'failed', base, mine });
     }
+    // F-363: 복구 중 따로 시작된 일반 정책 조회는 취소한다 — 늦게 실패해도 복구한 화면을 #org-err로 다시 가리지 않게(취소된 조회는 이전 상태로 돌아간다)
+    await qc.cancelQueries({ queryKey: POLICY_KEY });
     qc.setQueryData(POLICY_KEY, r.data);
     const rb = orgRebase(base, r.data, mine);
     setDraft(rb.draft);
