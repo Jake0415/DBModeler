@@ -132,25 +132,46 @@ test.describe('세션 있음(tview)', () => {
     await expect(page).toHaveURL((u) => u.pathname === '/' && !u.search);
   });
 
-  test('[BH-error-008] 404 [검색으로 찾기] → 전체 검색 창(what 미리 채움) · 쓸 수 없으면 홈', async ({ page }) => {
+  test('[BH-error-008] 404 [검색으로 찾기] → 전체 검색 창(what 미리 채움 · 결과 바로 보임) · 쓸 수 없으면 홈', async ({ page }) => {
+    // 목업 error.html 56줄: window.gsearchOpen 이 있으면(셸의 전체 검색, app.js 2915줄) 창을 열고 what 으로 검색, 없으면 home.html.
+    // 검색을 쓸 수 있는지는 오류 화면 버튼과 따로, 같은 셸의 전체 검색 단추(Ctrl+K)를 눌러 정한다 — 쓸 수 있는데 홈으로 가면 실패.
     await page.goto('/error?code=404&what=REQ-2026-9999');
-    await err(page).getByRole('button', { name: '검색으로 찾기' }).click();
-    const dlg = page.getByRole('dialog');
-    // 전체 검색 창이 있으면 열리고 검색어가 채워져야 한다. 없으면(창을 쓸 수 없음) 홈으로 가야 한다 — 둘 중 하나가 아니면 실패
-    await expect.poll(async () => (await dlg.count()) > 0 || new URL(page.url()).pathname === '/', { message: '검색 창이 열리거나 홈으로 이동' }).toBe(true);
-    if ((await dlg.count()) > 0) {
-      await expect(dlg.getByRole('searchbox').or(dlg.getByRole('textbox')).first()).toHaveValue('REQ-2026-9999');
+    await expect(err(page).locator('.code')).toHaveText('404 · 찾을 수 없음');
+    const gs = page.getByRole('dialog', { name: '전체 검색', exact: true });
+    await page.locator('#gsearch').click();
+    const usable = await gs.waitFor({ state: 'visible', timeout: 2_000 }).then(() => true, () => false);
+    if (usable) {
+      await page.keyboard.press('Escape');
+      await page.goto('/error?code=404&what=REQ-2026-9999');
+    }
+    await err(page).getByRole('button', { name: '검색으로 찾기', exact: true }).click();
+    if (usable) {
+      // 검색 창 — 이름 ‘전체 검색’, 검색어 = what, 목록에 결과 또는 ‘검색 결과 없음’ 안내(빈 검색어 안내가 아님)
+      await expect(gs).toBeVisible();
+      await expect(page).toHaveURL((u) => u.pathname === '/error' && u.searchParams.get('code') === '404');
+      await expect(gs.getByRole('textbox', { name: '검색어' }).or(gs.getByRole('searchbox', { name: '검색어' }))).toHaveValue('REQ-2026-9999');
+      const list = gs.locator('#gs-list');
+      await expect(list).not.toBeEmpty();
+      await expect(list).not.toContainText('검색어를 입력하세요');
+      await expect(list.locator('[role="option"], a, .gs-item').or(list.getByText(/결과가 없|검색 결과 없음|찾지 못/)).first()).toBeVisible();
     } else {
+      await expect(gs).toHaveCount(0);
       await expect(page).toHaveURL((u) => u.pathname === '/' && !u.search);
     }
   });
 
   test('[BH-error-009] 404 [이전 화면] → 브라우저 뒤로 가기', async ({ page }) => {
-    await page.goto('/mypage');
-    await expect(page).toHaveURL(/\/mypage/);
-    await page.goto('/error?code=404');
-    await err(page).getByRole('button', { name: '이전 화면' }).click();
-    await expect(page).toHaveURL((u) => u.pathname === '/mypage');
+    // 직전 주소를 다른 오류 화면(500)으로 두어 고정 경로 이동과 구별하고, 앞으로 가기로 원래 404 항목이 history 에 남았는지(= 뒤로 가기) 확인
+    await page.goto('/error?code=500');
+    await expect(err(page).locator('.code')).toHaveText('500 · 일시적인 오류');
+    await page.goto('/error?code=404&what=PREV-9');
+    await expect(err(page).locator('.code')).toHaveText('404 · 찾을 수 없음');
+    await err(page).getByRole('button', { name: '이전 화면', exact: true }).click();
+    await expect(page).toHaveURL((u) => u.pathname === '/error' && u.search === '?code=500');
+    await expect(err(page).locator('.code')).toHaveText('500 · 일시적인 오류');
+    await page.goForward();
+    await expect(page).toHaveURL((u) => u.pathname === '/error' && u.searchParams.get('code') === '404' && u.searchParams.get('what') === 'PREV-9');
+    await expect(err(page).locator('.code')).toHaveText('404 · 찾을 수 없음');
   });
 
   test('[BH-error-011] 500 이전 화면을 알 수 없음 → ‘[다시 시도]는 홈으로 돌아갑니다.’, [다시 시도] = 홈, [홈으로] 없음', async ({ page }) => {
@@ -215,10 +236,15 @@ test.describe('세션 없음', () => {
     await expect(page).toHaveURL((u) => u.pathname === '/login' && u.searchParams.get('expired') === '1' && u.searchParams.get('from') === '/');
   });
 
-  test('[BH-error-017][BH-error-018] 사용자 메뉴 ‘로그아웃’ → 셸 없는 로그아웃 안내 · [다시 로그인] = /login, 세션이 끝남(API 401 · 화면은 로그인으로)', async ({ accountAuth, page }) => {
+  test('[BH-error-017][BH-error-018] 사용자 메뉴 ‘로그아웃’ → 셸 없는 로그아웃 안내 · [다시 로그인] = /login, 세션이 끝남(API 401 · 화면은 로그인으로)', async ({ accountAuth, page, browser, baseURL }) => {
     expect((await accountAuth.login(tmulti)).status()).toBe(200);
     await expect(shell(page)).toBeVisible();
     expect((await page.request.get('/api/v1/auth/me')).status()).toBe(200);
+    // 로그아웃 전 자격 증명(쿠키)을 별도 컨텍스트에 보존 — 브라우저가 쿠키만 지워도 통과하는 거짓 통과를 막는다
+    const saved = await page.context().storageState();
+    const other = await browser.newContext({ baseURL, storageState: saved });
+    try {
+      expect((await other.request.get('/api/v1/auth/me')).status(), '보존한 자격 증명은 로그아웃 전에는 유효').toBe(200);
     await page.getByRole('button', { name: /^사용자 메뉴/ }).click();
     await page.getByRole('menuitem', { name: '로그아웃', exact: true }).click();
     await expect(page).toHaveURL((u) => u.pathname === '/error' && u.searchParams.get('code') === 'logout');
@@ -226,8 +252,12 @@ test.describe('세션 없음', () => {
     await expect(err(page).locator('.code')).toHaveText('로그아웃');
     await expect(err(page).getByRole('heading', { level: 1 })).toHaveText('로그아웃되었습니다');
     await expect(err(page).locator('p')).toHaveText('공동 편집 중이던 업무 영역의 접속자 목록에서도 빠졌습니다.');
-    // BH-error-018 — 서버 세션이 끝났다
-    expect((await page.request.get('/api/v1/auth/me')).status()).toBe(401);
+      // BH-error-018 — 서버 세션이 끝났다: 같은 컨텍스트 + 로그아웃 전 쿠키를 그대로 보낸 별도 컨텍스트 모두 거부
+      expect((await page.request.get('/api/v1/auth/me')).status()).toBe(401);
+      expect((await other.request.get('/api/v1/auth/me')).status(), '로그아웃 전 자격 증명으로 재요청해도 거부').toBe(401);
+    } finally {
+      await other.close();
+    }
     await err(page).getByRole('link', { name: '다시 로그인', exact: true }).click();
     await expect(page).toHaveURL((u) => u.pathname === '/login');
     await page.goto('/');
