@@ -1,5 +1,6 @@
 import { ERROR_CODES, ROLES } from '@neodb/domain';
 import { AUDIT_LIST_KINDS } from '../audit/kinds.js';
+import { CATALOG_SCHEMAS } from '../catalog/catalog-contract.js';
 import { DICT_SCHEMAS } from '../dict/dict-schemas.js';
 
 /**
@@ -171,6 +172,7 @@ export const SCHEMAS = {
   StopUserRequest: { type: 'object', required: ['why'], properties: { why: { ...str, description: '사유(퇴사 · 전출 · 휴직) — 필수' } } },
   // ---- 표준 사전(T-P2-102) — 계약 조각 dict.openapi.json 그대로
   ...DICT_SCHEMAS,
+  ...CATALOG_SCHEMAS,
 } as const;
 
 export type SchemaName = keyof typeof SCHEMAS;

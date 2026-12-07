@@ -1,0 +1,858 @@
+/**
+ * catalog 계약(T-P2-404) — 계약 조각 packages/api-client/contract/fragments/catalog.openapi.json의 components.schemas(ApiError 제외 — schemas.ts 공용) ·
+ * operation summary · description · 매개변수를 그대로 옮겼다. 조각과 같은지는 test/catalog/catalog-contract.test.ts가 대조한다.
+ */
+export const CATALOG_SCHEMAS = {
+  "Dbms": {
+    "type": "string",
+    "enum": [
+      "Oracle",
+      "Tibero",
+      "PostgreSQL",
+      "MySQL"
+    ],
+    "description": "등록 뒤 변경 불가(‘MySQL / MariaDB’는 MySQL)"
+  },
+  "NamingTemplate": {
+    "type": "object",
+    "required": [
+      "table",
+      "pk",
+      "fk",
+      "index"
+    ],
+    "properties": {
+      "table": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 200
+      },
+      "pk": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 200
+      },
+      "fk": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 200
+      },
+      "index": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 200
+      }
+    },
+    "additionalProperties": false,
+    "description": "자리표시 %(EntityStdName) %(ClassSuffix) %(AreaAbbr) %(TableName) %(ChildTable) %(ParentTable) %(Seq)"
+  },
+  "NamingTemplateRef": {
+    "type": "object",
+    "required": [
+      "id",
+      "ver"
+    ],
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "ver": {
+        "type": "integer",
+        "minimum": 1
+      }
+    },
+    "description": "산출물에 남길 템플릿 판(§13.7)"
+  },
+  "System": {
+    "type": "object",
+    "required": [
+      "code",
+      "name",
+      "description",
+      "dbms",
+      "dbmsVersion",
+      "schema",
+      "naming",
+      "namingRef",
+      "finalModel",
+      "rev"
+    ],
+    "properties": {
+      "code": {
+        "type": "string"
+      },
+      "name": {
+        "type": "string"
+      },
+      "description": {
+        "type": "string"
+      },
+      "dbms": {
+        "$ref": "#/components/schemas/Dbms"
+      },
+      "dbmsVersion": {
+        "type": "string"
+      },
+      "schema": {
+        "type": "string",
+        "description": "기본 스키마"
+      },
+      "naming": {
+        "$ref": "#/components/schemas/NamingTemplate"
+      },
+      "namingRef": {
+        "$ref": "#/components/schemas/NamingTemplateRef"
+      },
+      "finalModel": {
+        "type": "boolean",
+        "description": "모델 확정 최종 승인(기관 담당자) 사용 — 시스템 단위(MD-40 · §13.4)"
+      },
+      "rev": {
+        "type": "integer",
+        "minimum": 1
+      }
+    }
+  },
+  "SystemPage": {
+    "type": "object",
+    "required": [
+      "items",
+      "nextCursor"
+    ],
+    "properties": {
+      "items": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/System"
+        }
+      },
+      "nextCursor": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    }
+  },
+  "SystemCreate": {
+    "type": "object",
+    "required": [
+      "code",
+      "name",
+      "dbms",
+      "schema"
+    ],
+    "properties": {
+      "code": {
+        "type": "string",
+        "pattern": "^[A-Z][A-Z0-9]{1,9}$"
+      },
+      "name": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 100
+      },
+      "description": {
+        "type": "string",
+        "maxLength": 1000
+      },
+      "dbms": {
+        "$ref": "#/components/schemas/Dbms"
+      },
+      "dbmsVersion": {
+        "type": "string",
+        "maxLength": 50
+      },
+      "schema": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 63
+      },
+      "finalModel": {
+        "type": "boolean",
+        "default": true
+      }
+    },
+    "additionalProperties": false
+  },
+  "SystemUpdate": {
+    "type": "object",
+    "required": [],
+    "properties": {
+      "name": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 100
+      },
+      "description": {
+        "type": "string",
+        "maxLength": 1000
+      },
+      "dbmsVersion": {
+        "type": "string",
+        "maxLength": 50
+      },
+      "schema": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 63
+      },
+      "finalModel": {
+        "type": "boolean"
+      },
+      "naming": {
+        "$ref": "#/components/schemas/NamingTemplate"
+      }
+    },
+    "additionalProperties": false,
+    "minProperties": 1,
+    "description": "dbms 칸은 없다 — 보내면 400 VALIDATION_FORMAT(field dbms)"
+  },
+  "ModelVersion": {
+    "type": "object",
+    "required": [
+      "ver",
+      "state",
+      "baseVer",
+      "rev"
+    ],
+    "properties": {
+      "ver": {
+        "type": "integer",
+        "minimum": 1
+      },
+      "state": {
+        "type": "string",
+        "enum": [
+          "edit",
+          "review",
+          "confirmed"
+        ]
+      },
+      "baseVer": {
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "rev": {
+        "type": "integer",
+        "minimum": 1
+      }
+    }
+  },
+  "Area": {
+    "type": "object",
+    "required": [
+      "id",
+      "systemCode",
+      "name",
+      "description",
+      "owner",
+      "off",
+      "rev",
+      "version"
+    ],
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "systemCode": {
+        "type": "string"
+      },
+      "name": {
+        "type": "string"
+      },
+      "description": {
+        "type": "string"
+      },
+      "owner": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "description": "담당 사용자 id"
+      },
+      "off": {
+        "type": "boolean"
+      },
+      "rev": {
+        "type": "integer",
+        "minimum": 1
+      },
+      "version": {
+        "$ref": "#/components/schemas/ModelVersion"
+      }
+    }
+  },
+  "AreaPage": {
+    "type": "object",
+    "required": [
+      "items",
+      "nextCursor"
+    ],
+    "properties": {
+      "items": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/Area"
+        }
+      },
+      "nextCursor": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    }
+  },
+  "AreaCreate": {
+    "type": "object",
+    "required": [
+      "name"
+    ],
+    "properties": {
+      "name": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 100
+      },
+      "description": {
+        "type": "string",
+        "maxLength": 1000
+      },
+      "owner": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "additionalProperties": false
+  },
+  "AreaUpdate": {
+    "type": "object",
+    "required": [],
+    "properties": {
+      "name": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 100
+      },
+      "description": {
+        "type": "string",
+        "maxLength": 1000
+      },
+      "owner": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "additionalProperties": false,
+    "minProperties": 1
+  },
+  "LogicalType": {
+    "type": "object",
+    "required": [
+      "ab",
+      "name",
+      "arg",
+      "kind",
+      "dbms",
+      "scope",
+      "status"
+    ],
+    "properties": {
+      "ab": {
+        "type": "string"
+      },
+      "name": {
+        "type": "string"
+      },
+      "arg": {
+        "type": "string",
+        "enum": [
+          "n",
+          "p,s",
+          "f",
+          ""
+        ]
+      },
+      "kind": {
+        "type": "string",
+        "enum": [
+          "std",
+          "add",
+          "dbms"
+        ]
+      },
+      "dbms": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "scope": {
+        "type": "string",
+        "description": "'공통' 또는 시스템 코드"
+      },
+      "status": {
+        "type": "string",
+        "enum": [
+          "사용",
+          "중지"
+        ]
+      }
+    }
+  },
+  "TypeRule": {
+    "type": "object",
+    "required": [
+      "lo",
+      "hi",
+      "t"
+    ],
+    "properties": {
+      "lo": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "minimum": 0
+      },
+      "hi": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "minimum": 0
+      },
+      "t": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 60
+      }
+    },
+    "additionalProperties": false
+  },
+  "TypeRules": {
+    "type": "object",
+    "additionalProperties": {
+      "type": "array",
+      "items": {
+        "$ref": "#/components/schemas/TypeRule"
+      }
+    },
+    "description": "논리 타입 축약명 → 규칙 목록"
+  },
+  "SystemTypeMap": {
+    "type": "object",
+    "required": [
+      "systemCode",
+      "dbms",
+      "types",
+      "rules",
+      "rev"
+    ],
+    "properties": {
+      "systemCode": {
+        "type": "string"
+      },
+      "dbms": {
+        "$ref": "#/components/schemas/Dbms"
+      },
+      "types": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/LogicalType"
+        }
+      },
+      "rules": {
+        "$ref": "#/components/schemas/TypeRules"
+      },
+      "rev": {
+        "type": "integer",
+        "minimum": 1
+      }
+    }
+  },
+  "TypeMapUpdate": {
+    "type": "object",
+    "required": [
+      "rules",
+      "reason"
+    ],
+    "properties": {
+      "rules": {
+        "$ref": "#/components/schemas/TypeRules"
+      },
+      "reason": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 500
+      }
+    },
+    "additionalProperties": false
+  },
+  "NamingSample": {
+    "type": "object",
+    "required": [
+      "entityStdName"
+    ],
+    "properties": {
+      "entityStdName": {
+        "type": "string",
+        "minLength": 1
+      },
+      "classSuffix": {
+        "type": "string"
+      },
+      "areaAbbr": {
+        "type": "string"
+      },
+      "parents": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "maxItems": 20
+      },
+      "indexCount": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 10
+      }
+    },
+    "additionalProperties": false
+  },
+  "NamingPreviewRequest": {
+    "type": "object",
+    "required": [
+      "template"
+    ],
+    "properties": {
+      "template": {
+        "$ref": "#/components/schemas/NamingTemplate"
+      },
+      "samples": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/NamingSample"
+        },
+        "maxItems": 50,
+        "description": "비우면 서버가 이 시스템 작업본에서 표본을 고른다"
+      }
+    },
+    "additionalProperties": false
+  },
+  "NamingPreviewRow": {
+    "type": "object",
+    "required": [
+      "sample",
+      "kind",
+      "before",
+      "after",
+      "changed",
+      "warn"
+    ],
+    "properties": {
+      "sample": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "kind": {
+        "type": "string",
+        "enum": [
+          "table",
+          "pk",
+          "fk",
+          "index"
+        ]
+      },
+      "before": {
+        "type": "string"
+      },
+      "after": {
+        "type": "string"
+      },
+      "changed": {
+        "type": "boolean"
+      },
+      "warn": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    }
+  },
+  "NamingPreview": {
+    "type": "object",
+    "required": [
+      "dbms",
+      "before",
+      "after",
+      "rows"
+    ],
+    "properties": {
+      "dbms": {
+        "$ref": "#/components/schemas/Dbms"
+      },
+      "before": {
+        "$ref": "#/components/schemas/NamingTemplate"
+      },
+      "after": {
+        "$ref": "#/components/schemas/NamingTemplate"
+      },
+      "rows": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/NamingPreviewRow"
+        }
+      }
+    }
+  }
+} as const;
+
+export const CATALOG_OPS = {
+  "catalogListSystems": {
+    "summary": "시스템 목록 — 조회 범위 밖 시스템은 빠진다(§13.2)",
+    "description": "조회 범위(model.view · 15-rbac · 29-rbac-r2 R-11 · 설계 §13.2): 조회 범위 밖 시스템은 목록에서 빠진다 — 403이 아니다(rules.visibleSystems). 403 FORBIDDEN은 목록 요청 자체가 막힐 때(역할 없음 · 중지 · 기한 — rules.denyCodeOf 대상 없이)만.",
+    "params": {
+      "cursor": {
+        "name": "cursor",
+        "in": "query",
+        "required": false,
+        "description": "앞 페이지 응답의 nextCursor. 첫 페이지는 비운다",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "limit": {
+        "name": "limit",
+        "in": "query",
+        "required": false,
+        "schema": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200,
+          "default": 50
+        }
+      }
+    }
+  },
+  "catalogCreateSystem": {
+    "summary": "시스템 등록 — dbms 필수 · 등록 뒤 변경 불가, 기본 타입 매핑 · 기본 명명 템플릿으로 시작",
+    "description": "이름 · 코드 충돌(settings.html 328 · 355줄): 같은 코드(삭제 보관 중 포함) · 활성 시스템(삭제 보관 중 아님)과 같은 이름 · 다른 시스템의 코드와 같은 이름 · 다른 시스템의 이름과 같은 코드는 409 CONFLICT_DUPLICATE(field code · name). DB 제약 systems_pkey · systems_live_name_uq · systems_name_code_uq(23505)를 409로 바꾼다.",
+    "params": {
+      "Idempotency-Key": {
+        "name": "Idempotency-Key",
+        "in": "header",
+        "required": true,
+        "description": "같은 제출 재시도를 한 번만 처리하는 키",
+        "schema": {
+          "type": "string",
+          "maxLength": 128
+        }
+      }
+    }
+  },
+  "catalogGetSystem": {
+    "summary": "시스템 상세(개요 — 명명 템플릿 · 모델 확정 최종 승인). 조회 범위 밖 코드는 존재와 상관없이 403 FORBIDDEN_SCOPE(존재를 알리지 않음), 범위 안(기관 전체 범위 또는 담당 코드)인데 없는 코드는 404",
+    "description": "직접 조회 범위 판정(model.view · 15-rbac · 29-rbac-r2 R-11 · 설계 §13.2 · 05 §1, rules.lookupDenyCode): 대상(시스템)이 없어도 먼저 권한을 본다 — 판정 순서 ① 역할 없음 · 중지 · 기한은 403 FORBIDDEN → ② 대상 코드가 계정 조회 범위 밖이면 존재 여부와 상관없이 403 FORBIDDEN_SCOPE(존재를 알리지 않음) → ③ 범위 안(기관 전체 범위 또는 담당 코드)인데 없으면 404 NOT_FOUND(범위 안 대상의 존재는 이미 볼 수 있는 정보).",
+    "params": {
+      "code": {
+        "name": "code",
+        "in": "path",
+        "required": true,
+        "description": "시스템 코드(참조 키) — 영문 대문자로 시작하는 대문자 · 숫자 2 ~ 10자(settings.html 328 · 329줄, 도메인 SYSTEM_CODE_RE · DB systems_code_ck와 같음)",
+        "schema": {
+          "type": "string",
+          "pattern": "^[A-Z][A-Z0-9]{1,9}$"
+        }
+      }
+    }
+  },
+  "catalogUpdateSystem": {
+    "summary": "시스템 정보 · 명명 템플릿 · 모델 확정 최종 승인 수정 — 본문에 dbms가 있으면 400 VALIDATION_FORMAT(field dbms, 바꿀 수 없음). 명명 템플릿을 바꾸면 새 판",
+    "description": "이름 충돌(settings.html 355줄): 다른 활성 시스템(삭제 보관 중 아님)과 같은 이름 · 다른 시스템의 코드와 같은 이름은 409 CONFLICT_DUPLICATE(field name). DB 제약 systems_live_name_uq · systems_name_code_uq(23505)를 409로 바꾼다. rev 어긋남은 409 CONFLICT_STALE_REVISION.",
+    "params": {
+      "code": {
+        "name": "code",
+        "in": "path",
+        "required": true,
+        "description": "시스템 코드(참조 키) — 영문 대문자로 시작하는 대문자 · 숫자 2 ~ 10자(settings.html 328 · 329줄, 도메인 SYSTEM_CODE_RE · DB systems_code_ck와 같음)",
+        "schema": {
+          "type": "string",
+          "pattern": "^[A-Z][A-Z0-9]{1,9}$"
+        }
+      },
+      "If-Match": {
+        "name": "If-Match",
+        "in": "header",
+        "required": true,
+        "description": "읽을 때 받은 rev(ETag). 다르면 409 CONFLICT_STALE_REVISION",
+        "schema": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  "areasList": {
+    "summary": "업무 영역 목록(시스템 홈) — 삭제 보관 중은 빠진다",
+    "description": "직접 조회 범위 판정(model.view · 15-rbac · 29-rbac-r2 R-11 · 설계 §13.2 · 05 §1, rules.lookupDenyCode): 대상(시스템)이 없어도 먼저 권한을 본다 — 판정 순서 ① 역할 없음 · 중지 · 기한은 403 FORBIDDEN → ② 대상 코드가 계정 조회 범위 밖이면 존재 여부와 상관없이 403 FORBIDDEN_SCOPE(존재를 알리지 않음) → ③ 범위 안(기관 전체 범위 또는 담당 코드)인데 없으면 404 NOT_FOUND(범위 안 대상의 존재는 이미 볼 수 있는 정보).",
+    "params": {
+      "code": {
+        "name": "code",
+        "in": "path",
+        "required": true,
+        "description": "시스템 코드(참조 키) — 영문 대문자로 시작하는 대문자 · 숫자 2 ~ 10자(settings.html 328 · 329줄, 도메인 SYSTEM_CODE_RE · DB systems_code_ck와 같음)",
+        "schema": {
+          "type": "string",
+          "pattern": "^[A-Z][A-Z0-9]{1,9}$"
+        }
+      },
+      "cursor": {
+        "name": "cursor",
+        "in": "query",
+        "required": false,
+        "description": "앞 페이지 응답의 nextCursor. 첫 페이지는 비운다",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "limit": {
+        "name": "limit",
+        "in": "query",
+        "required": false,
+        "schema": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200,
+          "default": 50
+        }
+      }
+    }
+  },
+  "areasCreate": {
+    "summary": "업무 영역 만들기 — 같은 트랜잭션에서 모델 버전 ver 1 · edit(DB 트리거). 이름은 시스템 안 유일(살아 있는 영역끼리)",
+    "params": {
+      "code": {
+        "name": "code",
+        "in": "path",
+        "required": true,
+        "description": "시스템 코드(참조 키) — 영문 대문자로 시작하는 대문자 · 숫자 2 ~ 10자(settings.html 328 · 329줄, 도메인 SYSTEM_CODE_RE · DB systems_code_ck와 같음)",
+        "schema": {
+          "type": "string",
+          "pattern": "^[A-Z][A-Z0-9]{1,9}$"
+        }
+      },
+      "Idempotency-Key": {
+        "name": "Idempotency-Key",
+        "in": "header",
+        "required": true,
+        "description": "같은 제출 재시도를 한 번만 처리하는 키",
+        "schema": {
+          "type": "string",
+          "maxLength": 128
+        }
+      }
+    }
+  },
+  "areasGet": {
+    "summary": "업무 영역 상세 + 현재 모델 버전(확정 안 된 버전, 없으면 마지막 확정 버전)",
+    "description": "직접 조회 범위 판정(model.view · 15-rbac · 29-rbac-r2 R-11 · 설계 §13.2 · 05 §1, rules.lookupDenyCode): 대상(업무 영역)이 없어도 먼저 권한을 본다 — 판정 순서 ① 역할 없음 · 중지 · 기한은 403 FORBIDDEN → ② 대상 코드가 계정 조회 범위 밖이면 존재 여부와 상관없이 403 FORBIDDEN_SCOPE(존재를 알리지 않음) → ③ 범위 안(기관 전체 범위 또는 담당 코드)인데 없으면 404 NOT_FOUND(범위 안 대상의 존재는 이미 볼 수 있는 정보). 없는 영역은 소속 시스템을 알 수 없어 담당 시스템 범위 계정에게는 범위 밖(403 FORBIDDEN_SCOPE)이다.",
+    "params": {
+      "areaId": {
+        "name": "areaId",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "format": "uuid"
+        }
+      }
+    }
+  },
+  "areasUpdateInfo": {
+    "summary": "업무 영역 이름 · 설명 · 담당 바꾸기 — If-Match rev, 어긋나면 409 CONFLICT_STALE_REVISION",
+    "params": {
+      "areaId": {
+        "name": "areaId",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "If-Match": {
+        "name": "If-Match",
+        "in": "header",
+        "required": true,
+        "description": "읽을 때 받은 rev(ETag). 다르면 409 CONFLICT_STALE_REVISION",
+        "schema": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  "typesGetSystemMap": {
+    "summary": "시스템 타입 매핑 — 이 시스템에 쓰는 논리 타입과 규칙(저장 안 된 칸은 DBMS 기본 규칙)",
+    "description": "직접 조회 범위 판정(model.view · 15-rbac · 29-rbac-r2 R-11 · 설계 §13.2 · 05 §1, rules.lookupDenyCode): 대상(시스템)이 없어도 먼저 권한을 본다 — 판정 순서 ① 역할 없음 · 중지 · 기한은 403 FORBIDDEN → ② 대상 코드가 계정 조회 범위 밖이면 존재 여부와 상관없이 403 FORBIDDEN_SCOPE(존재를 알리지 않음) → ③ 범위 안(기관 전체 범위 또는 담당 코드)인데 없으면 404 NOT_FOUND(범위 안 대상의 존재는 이미 볼 수 있는 정보).",
+    "params": {
+      "code": {
+        "name": "code",
+        "in": "path",
+        "required": true,
+        "description": "시스템 코드(참조 키) — 영문 대문자로 시작하는 대문자 · 숫자 2 ~ 10자(settings.html 328 · 329줄, 도메인 SYSTEM_CODE_RE · DB systems_code_ck와 같음)",
+        "schema": {
+          "type": "string",
+          "pattern": "^[A-Z][A-Z0-9]{1,9}$"
+        }
+      }
+    }
+  },
+  "typesUpdateSystemMap": {
+    "summary": "시스템 타입 매핑 수정(DA · 담당 시스템 · 사유 · 감사) — 규칙 검사(rules.typeRulesError) 실패는 400 VALIDATION_FORMAT(field = 논리 타입 축약명)",
+    "params": {
+      "code": {
+        "name": "code",
+        "in": "path",
+        "required": true,
+        "description": "시스템 코드(참조 키) — 영문 대문자로 시작하는 대문자 · 숫자 2 ~ 10자(settings.html 328 · 329줄, 도메인 SYSTEM_CODE_RE · DB systems_code_ck와 같음)",
+        "schema": {
+          "type": "string",
+          "pattern": "^[A-Z][A-Z0-9]{1,9}$"
+        }
+      },
+      "If-Match": {
+        "name": "If-Match",
+        "in": "header",
+        "required": true,
+        "description": "읽을 때 받은 rev(ETag). 다르면 409 CONFLICT_STALE_REVISION",
+        "schema": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  "catalogPreviewNaming": {
+    "summary": "명명 템플릿 미리보기 — 지금 템플릿(전)과 보낸 템플릿(후)의 이름 목록 · 길이 경고. 저장하지 않는다",
+    "description": "직접 조회 범위 판정(model.view · 15-rbac · 29-rbac-r2 R-11 · 설계 §13.2 · 05 §1, rules.lookupDenyCode): 대상(시스템)이 없어도 먼저 권한을 본다 — 판정 순서 ① 역할 없음 · 중지 · 기한은 403 FORBIDDEN → ② 대상 코드가 계정 조회 범위 밖이면 존재 여부와 상관없이 403 FORBIDDEN_SCOPE(존재를 알리지 않음) → ③ 범위 안(기관 전체 범위 또는 담당 코드)인데 없으면 404 NOT_FOUND(범위 안 대상의 존재는 이미 볼 수 있는 정보).",
+    "params": {
+      "code": {
+        "name": "code",
+        "in": "path",
+        "required": true,
+        "description": "시스템 코드(참조 키) — 영문 대문자로 시작하는 대문자 · 숫자 2 ~ 10자(settings.html 328 · 329줄, 도메인 SYSTEM_CODE_RE · DB systems_code_ck와 같음)",
+        "schema": {
+          "type": "string",
+          "pattern": "^[A-Z][A-Z0-9]{1,9}$"
+        }
+      }
+    }
+  }
+} as const;
