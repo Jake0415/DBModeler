@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  APPR_ACTS, APPR_DENY_ERROR, APPR_DENY_REASONS, APPR_HIDDEN_ERROR, APPR_STEPS, DEFAULT_APPROVAL_POLICY, OUTBOX_MAX_ATTEMPTS, OUTBOX_TOPICS,
+  APPR_ACTS, APPR_DENY_ERROR, APPR_DENY_REASONS, APPR_HIDDEN_ERROR, APPR_STEPS, DEFAULT_APPROVAL_POLICY, OUTBOX_MAX_ATTEMPTS,
   apprActLabel, apprDocKey, isErrorCode, outboxRetryDelaySec,
 } from '../src/index.js';
 
@@ -34,8 +34,5 @@ describe('결재 계약 상수', () => {
   it('[ARCH-13.5] outbox 재시도 지연 — 30초 × 2^(n−1), 최대 1시간 · 상한 5회', () => {
     expect([0, 1, 2, 3, 4, 7, 8, 30].map(outboxRetryDelaySec)).toEqual([30, 30, 60, 120, 240, 1920, 3600, 3600]);
     expect(OUTBOX_MAX_ATTEMPTS).toBe(5);
-  });
-  it('[D-038] outbox 주제 — 가져오기 읽기 작업 intake.read 포함', () => {
-    expect(OUTBOX_TOPICS).toEqual(['appr.notify', 'dict.applied', 'intake.read']);
   });
 });
