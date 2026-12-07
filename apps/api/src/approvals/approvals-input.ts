@@ -128,30 +128,17 @@ export function parseApprovalCreate(v: unknown): ApprovalCreateInput {
 
 export interface ApprActBodyInput { step?: LineStep; why?: string; items?: string[] }
 
-/** 행위별 본문 — 승인(사유 선택 · 자기 승인이면 전이표가 필수로) · 반려 · 항목별 반려 · 회수(사유 필수) */
+/**
+ * 행위별 본문 — 모양(모르는 칸 · 형식 · 길이)만 여기서 본다. 사유 필수 · 항목 필수는 판정 순서(rev → 끝남 → 단계 → 전이표 → 행위자 → 사유 → 항목)를 지키려고
+ * 전이표(apprTransition — REASON_REQUIRED · ITEMS_REQUIRED)가 판정한다. 공백만인 사유는 빈 사유('')로 넘긴다.
+ */
 export function parseActBody(act: Exclude<ApprAct, 'recheck_fail'>, v: unknown): ApprActBodyInput {
-  if (act === 'withdraw') {
-    const o = body(v, ['why']);
-    return { why: reasonOf(o) };
-  }
-  if (act === 'approve') {
-    const o = body(v ?? {}, ['step', 'why']);
-    const why = str(o, 'why', APPR_REASON_MAX);
-    const s = step(o);
-    return { ...(s ? { step: s } : {}), ...(why ? { why } : {}) };
-  }
-  if (act === 'reject') {
-    const o = body(v, ['step', 'why']);
-    const s = step(o);
-    return { ...(s ? { step: s } : {}), why: reasonOf(o) };
-  }
-  const o = body(v, ['step', 'why', 'items']);
+  const allowed = act === 'withdraw' ? ['why'] : act === 'reject_items' ? ['step', 'why', 'items'] : ['step', 'why'];
+  const o = body(v ?? {}, allowed);
   const s = step(o);
-  const why = reasonOf(o);
-  if (o.items === undefined) throw requiredSelect('items');
-  const items = strList(o, 'items', 1000);
-  if (!items || !items.length) throw requiredSelect('items');
-  return { ...(s ? { step: s } : {}), why, items };
+  const why = str(o, 'why', APPR_REASON_MAX);
+  const items = act === 'reject_items' ? strList(o, 'items', 1000) : undefined;
+  return { ...(s ? { step: s } : {}), ...(why !== undefined ? { why } : {}), ...(items ? { items } : {}) };
 }
 
 /* ---------- 결재 정책 ---------- */
@@ -170,13 +157,6 @@ export function parseIfMatch(v: string | undefined, min = 1): number {
   const t = v.trim().replace(/^W\//, '').replace(/^"(.*)"$/, '$1');
   if (!/^\d{1,15}$/.test(t) || Number(t) < min) throw badFormat('If-Match');
   return Number(t);
-}
-
-/** Idempotency-Key — 계약상 필수 · 128자까지(T-P2-011 공용 인터셉터 병합 전 형식 검사만) */
-export function parseIdempotencyKey(v: string | undefined): string {
-  if (v === undefined || !v.trim()) throw required('Idempotency-Key');
-  if (v.length > 128) throw badFormat('Idempotency-Key', '128자까지');
-  return v;
 }
 
 /* ---------- 목록 ---------- */
@@ -211,12 +191,24 @@ export function parseListQuery(q: Record<string, unknown>): ApprListQuery {
   return { box, ...(type ? { type } : {}), ...(st ? { step: st } : {}), limit, cursor };
 }
 
-/** 커서 = 그 페이지 마지막 문서의 (신청 시각, 신청번호) — 정렬(신청 시각 최신 → 번호 큰 것)의 다음부터 */
+/**
+ * 커서 = 그 페이지 마지막 문서의 (신청 시각, 신청번호) — 정렬(신청 시각 최신 → 번호 큰 것)의 다음부터.
+ * 시각은 DB 마이크로초 그대로(UTC ISO, 소수 6자리 — DocRow.createdUs). 밀리초로 줄이면 같은 밀리초의 문서가 다음 쪽에서 빠진다(TP2202-01).
+ */
 export const encodeCursor = (at: string, id: string) => Buffer.from(JSON.stringify({ a: at, i: id }), 'utf8').toString('base64url');
-function decodeCursor(c: string): { at: string; id: string } {
+const CURSOR_AT = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})\.(\d{6})Z$/;
+/**
+ * 커서 해석 — 시각은 소수 정확히 6자리만(문자열 비교 = 시각 비교, DocRow.createdUs와 같은 모양).
+ * 옛 밀리초 커서(.123Z)는 받지 않는다(TP2202-R1-01) — .123000Z로 맞추면 실제 경계가 .123456Z일 때 .123001Z 문서가 빠진다.
+ * 결재 API는 배포 전이라 옛 커서를 가진 클라이언트가 없다. 계약(approvalsList x-errors)에 맞춰 400 VALIDATION_FORMAT(field cursor).
+ */
+export function decodeCursor(c: string): { at: string; id: string } {
   try {
     const v = JSON.parse(Buffer.from(c, 'base64url').toString('utf8')) as unknown;
-    if (isObj(v) && typeof v.a === 'string' && typeof v.i === 'string' && v.i.length <= 64 && !Number.isNaN(Date.parse(v.a))) return { at: v.a, id: v.i };
+    const m = isObj(v) && typeof v.a === 'string' ? CURSOR_AT.exec(v.a) : null;
+    if (m && isObj(v) && typeof v.i === 'string' && v.i.length >= 1 && v.i.length <= 64 && !Number.isNaN(Date.parse(`${m[1]}Z`))) {
+      return { at: `${m[1]}.${m[2]}Z`, id: v.i };
+    }
   } catch { /* 아래에서 400 */ }
   throw badFormat('cursor');
 }

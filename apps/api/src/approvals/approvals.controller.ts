@@ -6,7 +6,7 @@ import { Can, CurrentActor } from '../auth/guards.js';
 import { Errors } from '../common/error-meta.js';
 import { ref } from '../openapi/schemas.js';
 import { APPROVALS_OPS as OPS } from './approvals-contract.js';
-import { parseIdempotencyKey } from './approvals-input.js';
+import { IdempotencyScope } from '../common/idempotency.interceptor.js';
 import { ApprovalsService, type WriteOrigin } from './approvals.service.js';
 
 /** 쓰기 요청의 출처 — 감사 IP와 이 요청 세션의 rev(잠근 뒤 실행자 재확인) */
@@ -28,19 +28,18 @@ const withEtag = async <T extends { rev: number } | { ver: number }>(reply: Fast
 export class ApprovalsController {
   constructor(private readonly svc: ApprovalsService) {}
 
-  // T-P2-011 공용 Idempotency-Key 인터셉터 자리 — 병합 전에는 헤더 형식 검사만(없으면 400 · 128자 넘으면 400)
   @Can('dict.request')
   @Errors('FORBIDDEN_STALE_PERMISSION', 'VALIDATION_REQUIRED_INPUT', 'VALIDATION_REQUIRED_SELECT', 'VALIDATION_FORMAT', 'VALIDATION_MALFORMED', 'CONFLICT_DUPLICATE', 'CONFLICT_STALE_REVISION', 'CONFLICT_STATE', 'SERVER_INTERNAL', 'SERVER_AUDIT_FAILED')
   @ApiOperation({ tags: ['approvals'], summary: OPS.approvalsCreate.summary, description: OPS.approvalsCreate.description })
   @ApiHeader(OPS.approvalsCreate.params['Idempotency-Key'])
+  // Idempotency-Key 형식 · 재생 · 다른 본문 409는 공용 인터셉터(T-P2-011). 차지 · 재생 전에 신청 권한을 지금 DB로 다시 본다(F-351)
+  @IdempotencyScope(({ moduleRef, req, actor }) => moduleRef.get(ApprovalsService, { strict: false }).assertCreateScope(actor, req.body))
   @ApiBody({ schema: ref('ApprovalCreate') })
   @ApiCreatedResponse({ description: '신청함 — 결재선 스냅샷 · 예약 · 신청 이력', schema: ref('ApprovalDetail') })
   @Post('approvals')
   create(
-    @CurrentActor() me: Actor, @Body() body: unknown, @Headers('idempotency-key') idem: string | undefined,
-    @Req() req: FastifyRequest, @Res({ passthrough: true }) reply: FastifyReply,
+    @CurrentActor() me: Actor, @Body() body: unknown, @Req() req: FastifyRequest, @Res({ passthrough: true }) reply: FastifyReply,
   ) {
-    parseIdempotencyKey(idem);
     return withEtag(reply, this.svc.create(me, body, origin(req)));
   }
 
