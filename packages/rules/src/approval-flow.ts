@@ -14,7 +14,7 @@ import {
   type Step,
   type Actor,
 } from '@neodb/domain';
-import { actingFor, canUserAct, expired, inReview, nextStep, type RulesCtx } from './access.js';
+import { actingFor, approversFor, canUserAct, expired, inReview, nextStep, type RulesCtx } from './access.js';
 import { versionTransition } from './model-version.js';
 
 /**
@@ -30,8 +30,10 @@ export interface ApprTransitionRow {
   actor: 'line' | 'requester';
   /** next = 결재선 다음 단계(nextStep) · same = 단계 그대로 · rejected · withdrawn */
   next: 'next' | 'same' | 'rejected' | 'withdrawn';
-  /** 사유 필수(1 ~ 1,000자) */
+  /** 사유 필수(1 ~ 1,000자 · 앞뒤 공백 제외) */
   why: boolean;
+  /** 자기 승인(신청자 = 처리자)이면 사유 필수 — 목업 MO-22 ‘자기 승인 사유 *’ */
+  selfWhy?: boolean;
   /** 실패 결과 — recheck_fail = 승인 직전 재검사가 막으면 recheck_fail 행(반영 없이 이력만) · deny = 거부(문서 그대로) */
   failure: 'recheck_fail' | 'deny';
   /** 부수 효과 */
@@ -52,13 +54,13 @@ const STEPS_OF: Record<DocType, readonly LineStep[]> = { dict: ['da', 'final'], 
 
 function rowsOf(type: DocType, step: LineStep): ApprTransitionRow[] {
   const rows: ApprTransitionRow[] = [
-    { type, step, act: 'approve', actor: 'line', next: 'next', why: false, failure: 'recheck_fail', effects: ['notify'], lastEffects: LAST[type] },
+    { type, step, act: 'approve', actor: 'line', next: 'next', why: false, selfWhy: true, failure: 'recheck_fail', effects: ['notify'], lastEffects: LAST[type] },
     { type, step, act: 'reject', actor: 'line', next: 'rejected', why: true, failure: 'deny', effects: CLOSE[type] },
   ];
   // 항목별 반려는 사전 문서만(모델 문서는 통째로 — 02-flows §4.2)
   if (type === 'dict') rows.push({ type, step, act: 'reject_items', actor: 'line', next: 'same', why: true, failure: 'deny', effects: ['reservations.release_items', 'dict.recheck_dependents', 'notify'] });
   rows.push(
-    { type, step, act: 'withdraw', actor: 'requester', next: 'withdrawn', why: false, failure: 'deny', effects: CLOSE[type] },
+    { type, step, act: 'withdraw', actor: 'requester', next: 'withdrawn', why: true, failure: 'deny', effects: CLOSE[type] },
     { type, step, act: 'recheck_fail', actor: 'line', next: 'same', why: false, failure: 'deny', effects: [] },
   );
   return rows;
@@ -126,8 +128,29 @@ const reasonOk = (why: string | undefined): why is string => {
 };
 
 /**
+ * 자기 승인(신청자 = DA)할 때 신청자가 아닌 최종 승인자가 끝까지 있는가 (29 R-02 · 15-rbac 69줄 · 목업 approvals.html 902줄).
+ * DA 승인 이력(me)을 넣은 뒤 결재선(최종 단계 부착)에서 업무 검토자(있으면 — 신청자 아님) → 최종 승인자(신청자 · 그 업무 검토자 아님) 조합을 찾는다.
+ * false면 apprTransition은 NOT_ACTOR(403 FORBIDDEN) — BE는 이 함수로 목업 문구
+ * ‘자기 승인은 신청자가 아닌 최종 승인자가 있을 때만 할 수 있습니다 — 다른 DA가 승인하거나 기관 담당자를 지정하세요’를 고른다.
+ */
+export function selfApprovalHasFinal(ctx: RulesCtx, doc: ApprovalDoc, me: Actor): boolean {
+  const line0 = doc.line ?? ['da', 'final'];
+  const line: LineStep[] = line0.includes('final') ? [...line0] : [...line0, 'final'];
+  const h1: DocHistoryEntry[] = [...(doc.hist ?? []), { step: 'da', act: 'DA 승인', whoId: me.id }];
+  const bizs: Array<Actor | null> = line0.includes('biz')
+    ? approversFor(ctx, { ...doc, line, step: 'biz', hist: h1 }, 'biz').filter((u) => u.id !== me.id)
+    : [null];
+  return bizs.some((b) =>
+    approversFor(ctx, { ...doc, line, hist: [...h1, ...(b ? [{ step: 'biz' as const, act: '업무 검토 승인', whoId: b.id }] : [])] }, 'final').some(
+      (u) => u.id !== me.id && (!b || u.id !== b.id),
+    ),
+  );
+}
+
+/**
  * 결재 행위 판정. 순서: ① rev 어긋남 STALE_REVISION → ② 끝난 문서 FINISHED → ③ 본 단계 다름 STEP_MISMATCH → ④ 전이표에 없음 NOT_ALLOWED
- * → ⑤ 행위자(회수 = 신청자 NOT_REQUESTER · 그 밖 = canUserAct NOT_ACTOR) → ⑥ 사유 REASON_REQUIRED → ⑦ 항목 ITEMS_REQUIRED · ITEMS_UNKNOWN.
+ * → ⑤ 행위자(회수 = 신청자 NOT_REQUESTER · 그 밖 = canUserAct NOT_ACTOR · 자기 승인은 신청자 아닌 최종 승인자 필수 selfApprovalHasFinal NOT_ACTOR)
+ * → ⑥ 사유 REASON_REQUIRED(반려 · 항목별 반려 · 회수 · 자기 승인 — 공백만이면 빈 사유) → ⑦ 항목 ITEMS_REQUIRED · ITEMS_UNKNOWN.
  * rev를 먼저 보는 이유: 경합에서 진 요청에는 ‘다시 읽으세요’가 맞는 답이다(권한 · 상태는 새 rev 기준으로 다시 판정).
  */
 export function apprTransition(ctx: RulesCtx, doc: ApprFlowDoc, input: ApprActInput, actor: Actor): ApprTransitionResult {
@@ -145,7 +168,9 @@ export function apprTransition(ctx: RulesCtx, doc: ApprFlowDoc, input: ApprActIn
     if (!canUserAct(ctx, actor, doc, step)) return no('NOT_ACTOR');
     forId = actingFor(ctx, actor, doc, step)?.id ?? null;
   }
-  if (row.why && !reasonOk(input.why)) return no('REASON_REQUIRED');
+  const self = row.actor === 'line' && actor.id === doc.req;
+  if (self && input.act === 'approve' && !selfApprovalHasFinal(ctx, doc, actor)) return no('NOT_ACTOR');
+  if ((row.why || (self && row.selfWhy)) && !reasonOk(input.why)) return no('REASON_REQUIRED');
 
   let rejectedItems: string[] | undefined;
   if (input.act === 'reject_items') {
@@ -156,7 +181,6 @@ export function apprTransition(ctx: RulesCtx, doc: ApprFlowDoc, input: ApprActIn
     rejectedItems = keys;
   }
 
-  const self = row.actor === 'line' && actor.id === doc.req;
   let line: LineStep[] = [...(doc.line ?? ['da', 'final'])];
   let effects: ApprEffect[] = [...row.effects];
   let to: Step;

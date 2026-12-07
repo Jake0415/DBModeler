@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { APPR_DENY_ERROR, TEST_ACCOUNTS, type Actor, type OrgPolicy } from '@neodb/domain';
-import { APPR_TRANSITIONS, actorOf, apprTransition, lineFor, matrixCtx, type ApprFlowDoc, type RulesCtx } from '@neodb/rules';
+import { APPR_TRANSITIONS, actorOf, apprTransition, approversFor, lineFor, matrixCtx, selfApprovalHasFinal, type ApprFlowDoc, type RulesCtx } from '@neodb/rules';
 
 // T-P2-201 결재 전이표(설계 §13.4 · §5.2 · 02-flows §4.1) — 데이터 · 순수 함수만. 실행(API · 트랜잭션)은 202 · 203.
 const base = TEST_ACCOUNTS.map((a) => actorOf(a));
@@ -62,9 +62,9 @@ describe('결재 전이 — 거부(먼저)', () => {
 
   it('[ARCH-13.4] 자기 승인 꺼짐 — 신청자 겸 DA(tmulti)는 자기 문서 1단계를 못 한다(NOT_ACTOR), 켜짐이면 할 수 있다', () => {
     const d = dictDoc({ req: 'tmulti' });
-    expect(deny(apprTransition(ctxOf({ selfAppr: false }), d, { act: 'approve', rev: 3 }, U('tmulti')))).toBe('NOT_ACTOR');
-    expect(deny(apprTransition(ctxOf({ selfAppr: true }), d, { act: 'approve', rev: 3 }, U('tmulti')))).toBe('ok');
-    expect(deny(apprTransition(ctx, d, { act: 'approve', rev: 3 }, U('tmulti')))).toBe('ok'); // 없으면 허용
+    expect(deny(apprTransition(ctxOf({ selfAppr: false }), d, { act: 'approve', rev: 3, why: '자기 승인 사유' }, U('tmulti')))).toBe('NOT_ACTOR');
+    expect(deny(apprTransition(ctxOf({ selfAppr: true }), d, { act: 'approve', rev: 3, why: '자기 승인 사유' }, U('tmulti')))).toBe('ok');
+    expect(deny(apprTransition(ctx, d, { act: 'approve', rev: 3, why: '자기 승인 사유' }, U('tmulti')))).toBe('ok'); // 없으면 허용
   });
 
   it('[ARCH-13.4] 최종 독립성 — 신청자인 기관 담당자 · 1단계 승인자인 기관 담당자는 최종 승인 · 반려를 못 한다', () => {
@@ -107,6 +107,96 @@ describe('결재 전이 — 거부(먼저)', () => {
   });
 });
 
+describe('자기 승인 · 회수 — 독립 최종 승인자 · 사유 (수정 1: TP2201-01 · 02)', () => {
+  /** 목업 approvals.html 902줄 자기 승인 판정을 그대로 옮긴 것(대조용) — DA 승인 이력을 넣은 뒤 업무 검토 · 최종 승인자 조합 */
+  function mockSelfOk(c: RulesCtx, d: ApprFlowDoc, me: Actor): boolean {
+    const h1 = [...(d.hist ?? []), { step: 'da' as const, act: 'DA 승인', whoId: me.id }];
+    const L1 = (d.line ?? ['da']).includes('final') ? (d.line ?? ['da', 'final']) : [...(d.line ?? ['da']), 'final' as const];
+    const bzs = (d.line ?? []).includes('biz') ? approversFor(c, { ...d, line: L1, step: 'biz', hist: h1 }, 'biz').filter((u) => u.id !== me.id) : [null];
+    return bzs.some((b) =>
+      approversFor(c, { ...d, line: L1, hist: [...h1, ...(b ? [{ step: 'biz' as const, act: '업무 검토 승인', whoId: b.id }] : [])] }, 'final').some((u) => u.id !== me.id && (!b || u.id !== b.id)),
+    );
+  }
+  const noOwner = users.filter((u) => !u.roles.includes('owner'));
+  const why = '자기 승인 사유';
+
+  it('[ARCH-13.4] 신청자가 아닌 최종 승인자가 없으면 자기 승인 거부(NOT_ACTOR · 403 FORBIDDEN) — 최종 단계가 이미 있어도 · 없어도 (29 R-02)', () => {
+    for (const line of [['da', 'final'], ['da']] as const) {
+      const d = dictDoc({ req: 'tmulti', line: [...line] });
+      const c = ctxOf({ finalDict: line.length === 2 }, noOwner);
+      expect(deny(apprTransition(c, d, { act: 'approve', rev: 3, why }, U('tmulti', noOwner))), line.join()).toBe('NOT_ACTOR');
+      expect(selfApprovalHasFinal(c, d, U('tmulti', noOwner))).toBe(false);
+    }
+    // 유일한 기관 담당자가 신청자 자신(DA + 기관 담당자) — 자기 승인할 수 없다
+    const onlyTdo = [...noOwner, tdo];
+    expect(deny(apprTransition(ctxOf({}, onlyTdo), dictDoc({ req: 'tdo' }), { act: 'approve', rev: 3, why }, U('tdo', onlyTdo)))).toBe('NOT_ACTOR');
+    // 다른 기관 담당자가 있으면 된다
+    expect(deny(apprTransition(ctx, dictDoc({ req: 'tdo' }), { act: 'approve', rev: 3, why }, U('tdo')))).toBe('ok');
+    // 남의 문서를 승인하는 DA는 이 검사와 상관없다(최종 승인자가 없어도 결재선대로)
+    expect(deny(apprTransition(ctxOf({}, noOwner), dictDoc(), { act: 'approve', rev: 3 }, U('tda', noOwner)))).toBe('ok');
+  });
+
+  it('[ARCH-13.4] 모델 자기 승인 — 업무 검토자 · 최종 승인자가 서로 다른 사람으로 끝까지 가야 한다(F7-07), 업무 검토자가 유일한 최종 승인자면 거부', () => {
+    const tbo: Actor = { id: 'tbo', name: '업무+기관 담당자', roles: ['biz', 'owner'], systems: ['ERP'], areas: ['e_hr'], status: 'active', kind: 'in' };
+    const only = [...noOwner.filter((u) => u.id !== 'tbiz'), tbo];
+    const c = ctxOf({}, only);
+    const line = lineFor(c, 'model', 'e_hr');
+    expect(line).toEqual(['da', 'biz', 'final']);
+    expect(deny(apprTransition(c, modelDoc({ req: 'tmulti', line }), { act: 'approve', rev: 7, why }, U('tmulti', only)))).toBe('NOT_ACTOR');
+    const ok = [...only, U('town')];
+    expect(deny(apprTransition(ctxOf({}, ok), modelDoc({ req: 'tmulti', line }), { act: 'approve', rev: 7, why }, U('tmulti', ok)))).toBe('ok');
+  });
+
+  it('[ARCH-13.4] 목업 판정(approvals.html 902줄)과 같은 결과 — 사용자 구성 × 문서 × 결재선 전 칸 대조', () => {
+    const tbo: Actor = { id: 'tbo', name: '업무+기관 담당자', roles: ['biz', 'owner'], systems: ['ERP'], areas: ['e_hr'], status: 'active', kind: 'in' };
+    const sets: Record<string, Actor[]> = {
+      all: users,
+      noOwner,
+      onlyTdo: [...noOwner, tdo],
+      onlyTown2: [...noOwner, U('town2')],
+      bizOwnerOnly: [...noOwner.filter((u) => u.id !== 'tbiz'), tbo],
+      bizOwnerPlus: [...noOwner, tbo],
+      stoppedOwner: [...noOwner, { ...U('town'), status: 'stopped' }],
+    };
+    let yes = 0;
+    let no = 0;
+    for (const [name, us] of Object.entries(sets)) {
+      const c = ctxOf({}, us);
+      for (const req of ['tmulti', 'tdo'].filter((id) => us.some((u) => u.id === id))) {
+        const me = U(req, us);
+        const docs = [dictDoc({ req }), dictDoc({ req, line: ['da'] }), modelDoc({ req, line: lineFor(c, 'model', 'e_hr') }), modelDoc({ req, line: ['da'] })];
+        for (const d of docs) {
+          const want = mockSelfOk(c, d, me);
+          if (want) yes++;
+          else no++;
+          const label = `${name} ${req} ${d.type} ${(d.line ?? []).join('>')}`;
+          expect(selfApprovalHasFinal(c, d, me), label).toBe(want);
+          expect(deny(apprTransition(c, d, { act: 'approve', rev: d.rev, why }, me)), label).toBe(want ? 'ok' : 'NOT_ACTOR');
+        }
+      }
+    }
+    expect(yes).toBeGreaterThan(0);
+    expect(no).toBeGreaterThan(0);
+  });
+
+  it('[ARCH-13.4][MD-01] 자기 승인 · 회수는 사유 필수(공백만 = 빈 사유) — 없으면 REASON_REQUIRED(400 VALIDATION_REQUIRED_INPUT), 남의 문서 승인은 사유 선택', () => {
+    for (const w of [undefined, '', '   ', 'x'.repeat(1001)]) {
+      const input = w === undefined ? {} : { why: w };
+      expect(deny(apprTransition(ctx, dictDoc({ req: 'tmulti' }), { act: 'approve', rev: 3, ...input }, U('tmulti'))), `self ${w?.length}`).toBe('REASON_REQUIRED');
+      expect(deny(apprTransition(ctx, dictDoc(), { act: 'withdraw', rev: 3, ...input }, U('tmod'))), `withdraw ${w?.length}`).toBe('REASON_REQUIRED');
+    }
+    expect(APPR_DENY_ERROR.REASON_REQUIRED).toBe('VALIDATION_REQUIRED_INPUT');
+    expect(deny(apprTransition(ctx, dictDoc({ req: 'tmulti' }), { act: 'approve', rev: 3, why: ' 사유 ' }, U('tmulti')))).toBe('ok');
+    expect(deny(apprTransition(ctx, dictDoc(), { act: 'withdraw', rev: 3, why: '잘못 신청' }, U('tmod')))).toBe('ok');
+    expect(deny(apprTransition(ctx, dictDoc(), { act: 'approve', rev: 3 }, U('tda')))).toBe('ok');
+    // 판정 순서 — 행위자 확인이 사유보다 먼저(남의 회수는 사유가 없어도 NOT_REQUESTER)
+    expect(deny(apprTransition(ctx, dictDoc(), { act: 'withdraw', rev: 3 }, U('tda')))).toBe('NOT_REQUESTER');
+    expect(deny(apprTransition(ctxOf({ selfAppr: false }), dictDoc({ req: 'tmulti' }), { act: 'approve', rev: 3 }, U('tmulti')))).toBe('NOT_ACTOR');
+    // 이력에는 앞뒤 공백을 뺀 사유
+    expect(apprTransition(ctx, dictDoc(), { act: 'withdraw', rev: 3, why: ' 잘못 신청 ' }, U('tmod'))).toMatchObject({ ok: true, hist: { why: '잘못 신청' } });
+  });
+});
+
 describe('결재 전이 — 허용', () => {
   it('[ARCH-13.4][MD-41] 사전 · 최종 승인 있음 — DA 승인 → final(알림), 최종 승인 → done(반영 · 예약 해제 · 알림)', () => {
     const r = apprTransition(ctx, dictDoc(), { act: 'approve', rev: 3 }, U('tda'));
@@ -125,9 +215,9 @@ describe('결재 전이 — 허용', () => {
 
   it('[ARCH-13.4] 자기 승인 — 최종 승인 없는 결재선이면 최종 단계를 자동 부착(line.attach_final), 있으면 그대로 final', () => {
     const c = ctxOf({ finalDict: false, selfAppr: true });
-    const r = apprTransition(c, dictDoc({ req: 'tmulti', line: ['da'] }), { act: 'approve', rev: 3 }, U('tmulti'));
+    const r = apprTransition(c, dictDoc({ req: 'tmulti', line: ['da'] }), { act: 'approve', rev: 3, why: '자기 승인 사유' }, U('tmulti'));
     expect(r).toMatchObject({ ok: true, to: 'final', line: ['da', 'final'], self: true, effects: ['line.attach_final', 'notify'] });
-    const r2 = apprTransition(ctx, dictDoc({ req: 'tmulti' }), { act: 'approve', rev: 3 }, U('tmulti'));
+    const r2 = apprTransition(ctx, dictDoc({ req: 'tmulti' }), { act: 'approve', rev: 3, why: '자기 승인 사유' }, U('tmulti'));
     expect(r2).toMatchObject({ ok: true, to: 'final', line: ['da', 'final'], self: true, effects: ['notify'] });
   });
 
@@ -161,12 +251,12 @@ describe('결재 전이 — 허용', () => {
 
   it('[ARCH-13.4] 회수 — 진행 중 어느 단계든 신청자만, 모델은 버전 edit 복귀', () => {
     for (const step of ['da', 'final'] as const) {
-      expect(apprTransition(ctx, dictDoc({ step, hist: step === 'final' ? daDone : [] }), { act: 'withdraw', rev: 3 }, U('tmod'))).toMatchObject({
+      expect(apprTransition(ctx, dictDoc({ step, hist: step === 'final' ? daDone : [] }), { act: 'withdraw', rev: 3, why: '회수 사유' }, U('tmod'))).toMatchObject({
         ok: true, to: 'withdrawn', effects: ['reservations.release', 'notify'], hist: { act: '회수', whoId: 'tmod' },
       });
     }
     const line = lineFor(ctx, 'model', 'e_hr');
-    expect(apprTransition(ctx, modelDoc({ line, step: 'biz', hist: daDone }), { act: 'withdraw', rev: 7 }, U('tmod'))).toMatchObject({
+    expect(apprTransition(ctx, modelDoc({ line, step: 'biz', hist: daDone }), { act: 'withdraw', rev: 7, why: '회수 사유' }, U('tmod'))).toMatchObject({
       ok: true, to: 'withdrawn', effects: ['model.version_edit', 'notify'], modelVersion: 'edit',
     });
   });
@@ -193,29 +283,29 @@ describe('결재 전이 — 허용', () => {
 
 describe('전이표 데이터', () => {
   it('[ARCH-13.4] 문서 유형 × 단계 × 행위 → 다음 · 행위자 · 필수 사유 · 실패 결과 · 부수 효과(전체)', () => {
-    const rows = APPR_TRANSITIONS.map((t) => `${t.type}:${t.step}:${t.act} ${t.actor} → ${t.next}${t.why ? ' 사유' : ''} 실패=${t.failure} [${t.effects.join(',')}]${t.lastEffects ? ` 마지막[${t.lastEffects.join(',')}]` : ''}`);
+    const rows = APPR_TRANSITIONS.map((t) => `${t.type}:${t.step}:${t.act} ${t.actor} → ${t.next}${t.why ? ' 사유' : ''}${t.selfWhy ? ' 자기 승인 사유' : ''} 실패=${t.failure} [${t.effects.join(',')}]${t.lastEffects ? ` 마지막[${t.lastEffects.join(',')}]` : ''}`);
     expect(rows).toEqual([
-      'dict:da:approve line → next 실패=recheck_fail [notify] 마지막[dict.apply,reservations.release,notify]',
+      'dict:da:approve line → next 자기 승인 사유 실패=recheck_fail [notify] 마지막[dict.apply,reservations.release,notify]',
       'dict:da:reject line → rejected 사유 실패=deny [reservations.release,notify]',
       'dict:da:reject_items line → same 사유 실패=deny [reservations.release_items,dict.recheck_dependents,notify]',
-      'dict:da:withdraw requester → withdrawn 실패=deny [reservations.release,notify]',
+      'dict:da:withdraw requester → withdrawn 사유 실패=deny [reservations.release,notify]',
       'dict:da:recheck_fail line → same 실패=deny []',
-      'dict:final:approve line → next 실패=recheck_fail [notify] 마지막[dict.apply,reservations.release,notify]',
+      'dict:final:approve line → next 자기 승인 사유 실패=recheck_fail [notify] 마지막[dict.apply,reservations.release,notify]',
       'dict:final:reject line → rejected 사유 실패=deny [reservations.release,notify]',
       'dict:final:reject_items line → same 사유 실패=deny [reservations.release_items,dict.recheck_dependents,notify]',
-      'dict:final:withdraw requester → withdrawn 실패=deny [reservations.release,notify]',
+      'dict:final:withdraw requester → withdrawn 사유 실패=deny [reservations.release,notify]',
       'dict:final:recheck_fail line → same 실패=deny []',
-      'model:da:approve line → next 실패=recheck_fail [notify] 마지막[model.confirm,notify]',
+      'model:da:approve line → next 자기 승인 사유 실패=recheck_fail [notify] 마지막[model.confirm,notify]',
       'model:da:reject line → rejected 사유 실패=deny [model.version_edit,notify]',
-      'model:da:withdraw requester → withdrawn 실패=deny [model.version_edit,notify]',
+      'model:da:withdraw requester → withdrawn 사유 실패=deny [model.version_edit,notify]',
       'model:da:recheck_fail line → same 실패=deny []',
-      'model:biz:approve line → next 실패=recheck_fail [notify] 마지막[model.confirm,notify]',
+      'model:biz:approve line → next 자기 승인 사유 실패=recheck_fail [notify] 마지막[model.confirm,notify]',
       'model:biz:reject line → rejected 사유 실패=deny [model.version_edit,notify]',
-      'model:biz:withdraw requester → withdrawn 실패=deny [model.version_edit,notify]',
+      'model:biz:withdraw requester → withdrawn 사유 실패=deny [model.version_edit,notify]',
       'model:biz:recheck_fail line → same 실패=deny []',
-      'model:final:approve line → next 실패=recheck_fail [notify] 마지막[model.confirm,notify]',
+      'model:final:approve line → next 자기 승인 사유 실패=recheck_fail [notify] 마지막[model.confirm,notify]',
       'model:final:reject line → rejected 사유 실패=deny [model.version_edit,notify]',
-      'model:final:withdraw requester → withdrawn 실패=deny [model.version_edit,notify]',
+      'model:final:withdraw requester → withdrawn 사유 실패=deny [model.version_edit,notify]',
       'model:final:recheck_fail line → same 실패=deny []',
     ]);
   });

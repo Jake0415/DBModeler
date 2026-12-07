@@ -13,11 +13,11 @@ import { PACKAGE_ROOT } from '../src/cli/shared.js';
  */
 const FRAGMENT = resolve(PACKAGE_ROOT, 'contract/fragments/approvals.openapi.json');
 const EMPTY_OPEN = resolve(PACKAGE_ROOT, 'test/fixtures/empty.open-operations.json');
-type Resp = { $ref?: string; description?: string; content?: Record<string, { examples?: Record<string, { value?: { code?: string; field?: string } }> }> };
+type Resp = { $ref?: string; description?: string; content?: Record<string, { examples?: Record<string, { value?: { code?: string; field?: string; message?: string } }> }> };
 type Op = { operationId: string; description?: string; 'x-perm': string | string[]; 'x-errors': string[]; parameters?: Array<{ $ref?: string }>; requestBody?: { required?: boolean }; responses: Record<string, Resp> };
 const doc = JSON.parse(readFileSync(FRAGMENT, 'utf8')) as {
   paths: Record<string, Record<string, Op>>;
-  components: { schemas: Record<string, { properties?: Record<string, { minLength?: number; maxLength?: number; enum?: string[] }>; required?: string[]; additionalProperties?: unknown }> };
+  components: { schemas: Record<string, { properties?: Record<string, { minLength?: number; maxLength?: number; pattern?: string; enum?: string[]; description?: string }>; required?: string[]; additionalProperties?: unknown }> };
 };
 const ops = Object.entries(doc.paths).flatMap(([path, item]) => Object.entries(item).map(([method, op]) => ({ ...op, method: method.toUpperCase(), path })));
 const op = (id: string) => {
@@ -70,6 +70,29 @@ describe('approvals 계약 조각 — operation · x-perm · x-errors', () => {
     expect(op('approvalsReject').requestBody?.required).toBe(true);
     // 전이 거부 이유 → 오류 코드가 모두 operation x-errors에 있다
     for (const code of new Set(Object.values(APPR_DENY_ERROR))) expect(op('approvalsRejectItems')['x-errors'], code).toContain(code);
+  });
+
+  it('[ARCH-13.4][MD-01] 회수 · 자기 승인은 사유 필수(공백만 = 빈 사유) — 400 VALIDATION_REQUIRED_INPUT(field why) · 회수 본문 why required · minLength 1 (TP2201-02)', () => {
+    const wd = doc.components.schemas.ApprovalWithdrawBody;
+    expect(wd.required).toEqual(['why']);
+    expect(wd.properties?.why).toMatchObject({ minLength: 1, maxLength: 1000, pattern: String.raw`\S` });
+    expect(op('approvalsWithdraw').requestBody?.required).toBe(true);
+    // 승인 본문은 남의 문서면 사유 선택 — 자기 승인일 때만 필수라 스키마 required가 아니라 설명 · 400 예시로 적는다
+    const act = doc.components.schemas.ApprovalActBody;
+    expect(act.required ?? []).not.toContain('why');
+    expect(act.properties?.why?.description).toMatch(/자기 승인.*필수/);
+    for (const id of ['approvalsApprove', 'approvalsWithdraw']) {
+      expect(op(id)['x-errors'], id).toContain('VALIDATION_REQUIRED_INPUT');
+      const why = Object.values(op(id).responses['400']?.content?.['application/json']?.examples ?? {}).map((e) => e.value).find((v) => v?.field === 'why');
+      expect(why?.code, id).toBe('VALIDATION_REQUIRED_INPUT');
+    }
+    expect(op('approvalsApprove').description).toMatch(/자기 승인.*사유 필수/);
+  });
+
+  it('[ARCH-13.4] 자기 승인 — 신청자가 아닌 최종 승인자가 없으면 403 FORBIDDEN(목업 문구) · 판정 selfApprovalHasFinal (TP2201-01)', () => {
+    const msgs = Object.values(op('approvalsApprove').responses['403']?.content?.['application/json']?.examples ?? {}).map((e) => e.value);
+    expect(msgs).toContainEqual({ code: 'FORBIDDEN', message: '자기 승인은 신청자가 아닌 최종 승인자가 있을 때만 할 수 있습니다 — 다른 DA가 승인하거나 기관 담당자를 지정하세요' });
+    expect(op('approvalsApprove').description).toMatch(/selfApprovalHasFinal/);
   });
 
   it('[ARCH-13.2] 숨김 응답은 문서 종류마다 404 NOT_FOUND 한 가지 — 상세 · 전이가 같은 설명, 목록은 403이 아니라 빠진다', () => {
@@ -148,7 +171,8 @@ describe('권한 영향 — 역할별 기대(시험 계정 전체)', () => {
   it('[ARCH-13.4] 자기 신청 DA 승인 — 자기 승인 허용이면 200(최종 자동 부착), 꺼짐이면 403', () => {
     const own = dictDa({ req: 'tmulti' });
     const tmulti = actors.find((u) => u.id === 'tmulti')!;
-    expect(outcome(ctxOf({ selfAppr: true }), tmulti, 'approvalsApprove', own, { act: 'approve', rev: 1 })).toBeNull();
+    expect(outcome(ctxOf({ selfAppr: true }), tmulti, 'approvalsApprove', own, { act: 'approve', rev: 1, why: '자기 승인 사유' })).toBeNull();
+    expect(outcome(ctxOf({ selfAppr: true }), tmulti, 'approvalsApprove', own, { act: 'approve', rev: 1, why: '  ' })).toBe('VALIDATION_REQUIRED_INPUT');
     expect(outcome(ctxOf({ selfAppr: false }), tmulti, 'approvalsApprove', own, { act: 'approve', rev: 1 })).toBe(F);
   });
 
@@ -167,11 +191,11 @@ describe('권한 영향 — 역할별 기대(시험 계정 전체)', () => {
   });
 
   it('[ARCH-13.4] 회수 — 신청자 200, 남은 403(볼 수 있음) · 404(볼 수 없음), rev 어긋남 409', () => {
-    const got = table((u) => outcome(ctx, u, 'approvalsWithdraw', dictDa(), { act: 'withdraw', rev: 1 }));
+    const got = table((u) => outcome(ctx, u, 'approvalsWithdraw', dictDa(), { act: 'withdraw', rev: 1, why: '회수 사유' }));
     expect(got).toEqual({ ...all(F), tmod: null, tdatmp: N, tbiz: N, tmodin: N });
     const tmod = actors.find((u) => u.id === 'tmod')!;
-    expect(outcome(ctx, tmod, 'approvalsWithdraw', dictDa(), { act: 'withdraw', rev: 0 })).toBe('CONFLICT_STALE_REVISION');
-    expect(outcome(ctx, tmod, 'approvalsWithdraw', dictDa({ step: 'done' }), { act: 'withdraw', rev: 1 })).toBe('CONFLICT_STATE');
+    expect(outcome(ctx, tmod, 'approvalsWithdraw', dictDa(), { act: 'withdraw', rev: 0, why: '회수 사유' })).toBe('CONFLICT_STALE_REVISION');
+    expect(outcome(ctx, tmod, 'approvalsWithdraw', dictDa({ step: 'done' }), { act: 'withdraw', rev: 1, why: '회수 사유' })).toBe('CONFLICT_STATE');
   });
 
   it('[MD-41] 결재 정책 조회 · 수정(settings) — Admin 200, 그 밖 403', () => {

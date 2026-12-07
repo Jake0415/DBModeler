@@ -180,8 +180,8 @@ export const itemReservations = dict.table(
     check('item_reservations_kind_ck', sql`${t.kind} in ${list(DICT_KINDS_DB)}`),
     check(
       'item_reservations_shape_ck',
-      sql`(${t.res} = 'edit' and ${t.itemId} is not null and ${t.expectedVer} >= 1 and ${t.nameKey} is null and ${t.abbrKey} is null)
-        or (${t.res} = 'new' and ${t.itemId} is null and ${t.expectedVer} is null and ${t.nameKey} <> '' and ${t.abbrKey} is not null)`,
+      sql`(${t.res} = 'edit' and ${t.itemId} is not null and ${t.expectedVer} is not null and ${t.expectedVer} >= 1 and ${t.nameKey} is null and ${t.abbrKey} is null)
+        or (${t.res} = 'new' and ${t.itemId} is null and ${t.expectedVer} is null and ${t.nameKey} is not null and ${t.nameKey} <> '' and ${t.abbrKey} is not null)`,
     ),
   ],
 );

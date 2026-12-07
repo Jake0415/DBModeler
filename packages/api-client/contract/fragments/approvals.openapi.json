@@ -406,7 +406,7 @@
           "approvals"
         ],
         "summary": "승인 — 지금 단계(DA · 업무 검토 · 최종). 마지막 단계면 같은 트랜잭션에서 반영(사전: 새 항목 V1 · 버전 +1 · 예약 해제)",
-        "description": "판정은 @neodb/rules apprTransition(전이표 APPR_TRANSITIONS) — 순서: rev 어긋남 409 CONFLICT_STALE_REVISION → 끝난 문서 · 본 단계 다름 · 전이표에 없음 409 CONFLICT_STATE → 행위자 403 FORBIDDEN(canUserAct — 자기 승인 정책 · 위임 · 최종 독립성: 신청자 · 1단계 승인자는 최종 승인 불가) → 사유 400 → 항목 400. 갱신은 UPDATE … WHERE id = $1 AND rev = $expected(진 쪽 409 CONFLICT_STALE_REVISION). 자기 승인(신청자 = DA, selfAppr 허용)이면 최종 단계를 자동으로 붙인다(line.attach_final). 실행 직전 재검사가 막으면 반영 없이 이력(recheck_fail)만 남기고 409 CONFLICT_STATE(detail.recheck = 문제 목록). 업무 검토(appr.biz) 단계 실행은 T-P2-605. 볼 수 없는 문서(결재 중인데 신청자 · 결재선이 아님, 끝났는데 조회 범위 밖)는 없는 문서와 똑같이 404 NOT_FOUND — 문서 종류(사전 · 모델)마다 한 가지(설계 §13.2, @neodb/domain APPR_HIDDEN_ERROR). 403이면 ‘그 번호의 문서가 결재 중’이라는 사실이 드러나므로 쓰지 않는다. 볼 수는 있지만 처리할 수 없는 사람은 403 FORBIDDEN.",
+        "description": "판정은 @neodb/rules apprTransition(전이표 APPR_TRANSITIONS) — 순서: rev 어긋남 409 CONFLICT_STALE_REVISION → 끝난 문서 · 본 단계 다름 · 전이표에 없음 409 CONFLICT_STATE → 행위자 403 FORBIDDEN(canUserAct — 자기 승인 정책 · 위임 · 최종 독립성: 신청자 · 1단계 승인자는 최종 승인 불가) → 사유 400 → 항목 400. 갱신은 UPDATE … WHERE id = $1 AND rev = $expected(진 쪽 409 CONFLICT_STALE_REVISION). 자기 승인(신청자 = DA, selfAppr 허용)이면 최종 단계를 자동으로 붙인다(line.attach_final). 자기 승인은 DA 승인 이력을 넣은 뒤 신청자가 아닌 업무 검토 · 최종 승인자 조합이 있어야 한다(@neodb/rules selfApprovalHasFinal — 없으면 403 FORBIDDEN, 목업 문구 ‘자기 승인은 신청자가 아닌 최종 승인자가 있을 때만 할 수 있습니다 — 다른 DA가 승인하거나 기관 담당자를 지정하세요’) · 사유 필수(앞뒤 공백 제외 1 ~ 1,000자, 공백만이면 400 VALIDATION_REQUIRED_INPUT · field why). 실행 직전 재검사가 막으면 반영 없이 이력(recheck_fail)만 남기고 409 CONFLICT_STATE(detail.recheck = 문제 목록). 업무 검토(appr.biz) 단계 실행은 T-P2-605. 볼 수 없는 문서(결재 중인데 신청자 · 결재선이 아님, 끝났는데 조회 범위 밖)는 없는 문서와 똑같이 404 NOT_FOUND — 문서 종류(사전 · 모델)마다 한 가지(설계 §13.2, @neodb/domain APPR_HIDDEN_ERROR). 403이면 ‘그 번호의 문서가 결재 중’이라는 사실이 드러나므로 쓰지 않는다. 볼 수는 있지만 처리할 수 없는 사람은 403 FORBIDDEN.",
         "x-perm": [
           "appr.da",
           "appr.biz",
@@ -480,6 +480,13 @@
                       "message": "처리하지 않았습니다. If-Match가 없습니다. 문서를 다시 읽은 뒤 하세요",
                       "field": "If-Match"
                     }
+                  },
+                  "whyRequired": {
+                    "value": {
+                      "code": "VALIDATION_REQUIRED_INPUT",
+                      "message": "자기 승인 사유를 입력해야 합니다",
+                      "field": "why"
+                    }
                   }
                 }
               }
@@ -500,6 +507,12 @@
                     "value": {
                       "code": "FORBIDDEN",
                       "message": "DA · 업무 담당자 · 기관 담당자만 결재할 수 있습니다"
+                    }
+                  },
+                  "selfNoFinal": {
+                    "value": {
+                      "code": "FORBIDDEN",
+                      "message": "자기 승인은 신청자가 아닌 최종 승인자가 있을 때만 할 수 있습니다 — 다른 DA가 승인하거나 기관 담당자를 지정하세요"
                     }
                   }
                 }
@@ -913,7 +926,7 @@
           "approvals"
         ],
         "summary": "회수 — 진행 중 어느 단계든 신청자만. 사전: 예약 모두 해제, 모델: 버전 edit 복귀",
-        "description": "판정은 @neodb/rules apprTransition(전이표 APPR_TRANSITIONS) — 순서: rev 어긋남 409 CONFLICT_STALE_REVISION → 끝난 문서 · 본 단계 다름 · 전이표에 없음 409 CONFLICT_STATE → 행위자 403 FORBIDDEN(canUserAct — 자기 승인 정책 · 위임 · 최종 독립성: 신청자 · 1단계 승인자는 최종 승인 불가) → 사유 400 → 항목 400. 갱신은 UPDATE … WHERE id = $1 AND rev = $expected(진 쪽 409 CONFLICT_STALE_REVISION). 신청자가 아니면 403 FORBIDDEN(문서를 볼 수 있을 때) · 404(볼 수 없을 때). 볼 수 없는 문서(결재 중인데 신청자 · 결재선이 아님, 끝났는데 조회 범위 밖)는 없는 문서와 똑같이 404 NOT_FOUND — 문서 종류(사전 · 모델)마다 한 가지(설계 §13.2, @neodb/domain APPR_HIDDEN_ERROR). 403이면 ‘그 번호의 문서가 결재 중’이라는 사실이 드러나므로 쓰지 않는다. 볼 수는 있지만 처리할 수 없는 사람은 403 FORBIDDEN.",
+        "description": "판정은 @neodb/rules apprTransition(전이표 APPR_TRANSITIONS) — 순서: rev 어긋남 409 CONFLICT_STALE_REVISION → 끝난 문서 · 본 단계 다름 · 전이표에 없음 409 CONFLICT_STATE → 행위자 403 FORBIDDEN(canUserAct — 자기 승인 정책 · 위임 · 최종 독립성: 신청자 · 1단계 승인자는 최종 승인 불가) → 사유 400 → 항목 400. 갱신은 UPDATE … WHERE id = $1 AND rev = $expected(진 쪽 409 CONFLICT_STALE_REVISION). 신청자가 아니면 403 FORBIDDEN(문서를 볼 수 있을 때) · 404(볼 수 없을 때). 볼 수 없는 문서(결재 중인데 신청자 · 결재선이 아님, 끝났는데 조회 범위 밖)는 없는 문서와 똑같이 404 NOT_FOUND — 문서 종류(사전 · 모델)마다 한 가지(설계 §13.2, @neodb/domain APPR_HIDDEN_ERROR). 403이면 ‘그 번호의 문서가 결재 중’이라는 사실이 드러나므로 쓰지 않는다. 볼 수는 있지만 처리할 수 없는 사람은 403 FORBIDDEN. 회수 사유 필수(앞뒤 공백 제외 1 ~ 1,000자, 공백만이면 400 VALIDATION_REQUIRED_INPUT · field why — 목업 MO-25 ‘회수 사유 *’).",
         "x-perm": [
           "dict.request",
           "model.submit"
@@ -944,7 +957,7 @@
           }
         ],
         "requestBody": {
-          "required": false,
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
@@ -985,6 +998,13 @@
                       "code": "VALIDATION_REQUIRED_INPUT",
                       "message": "처리하지 않았습니다. If-Match가 없습니다. 문서를 다시 읽은 뒤 하세요",
                       "field": "If-Match"
+                    }
+                  },
+                  "whyRequired": {
+                    "value": {
+                      "code": "VALIDATION_REQUIRED_INPUT",
+                      "message": "회수 사유를 입력해야 합니다",
+                      "field": "why"
                     }
                   }
                 }
@@ -1850,7 +1870,8 @@
           },
           "why": {
             "type": "string",
-            "maxLength": 1000
+            "maxLength": 1000,
+            "description": "승인 의견 — 남의 문서면 선택, 자기 승인(신청자 = 처리자)이면 필수(앞뒤 공백 제외 1 ~ 1,000자, 없거나 공백만이면 400 VALIDATION_REQUIRED_INPUT)"
           }
         }
       },
@@ -1899,11 +1920,17 @@
       },
       "ApprovalWithdrawBody": {
         "type": "object",
+        "required": [
+          "why"
+        ],
         "additionalProperties": false,
         "properties": {
           "why": {
             "type": "string",
-            "maxLength": 1000
+            "minLength": 1,
+            "maxLength": 1000,
+            "pattern": "\\S",
+            "description": "회수 사유 — 필수, 앞뒤 공백 제외 1 ~ 1,000자(공백만 = 빈 사유 400)"
           }
         }
       },

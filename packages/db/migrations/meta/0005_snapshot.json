@@ -4023,7 +4023,7 @@
         },
         "item_reservations_shape_ck": {
           "name": "item_reservations_shape_ck",
-          "value": "(\"dict\".\"item_reservations\".\"res\" = 'edit' and \"dict\".\"item_reservations\".\"item_id\" is not null and \"dict\".\"item_reservations\".\"expected_ver\" >= 1 and \"dict\".\"item_reservations\".\"name_key\" is null and \"dict\".\"item_reservations\".\"abbr_key\" is null)\n        or (\"dict\".\"item_reservations\".\"res\" = 'new' and \"dict\".\"item_reservations\".\"item_id\" is null and \"dict\".\"item_reservations\".\"expected_ver\" is null and \"dict\".\"item_reservations\".\"name_key\" <> '' and \"dict\".\"item_reservations\".\"abbr_key\" is not null)"
+          "value": "(\"dict\".\"item_reservations\".\"res\" = 'edit' and \"dict\".\"item_reservations\".\"item_id\" is not null and \"dict\".\"item_reservations\".\"expected_ver\" is not null and \"dict\".\"item_reservations\".\"expected_ver\" >= 1 and \"dict\".\"item_reservations\".\"name_key\" is null and \"dict\".\"item_reservations\".\"abbr_key\" is null)\n        or (\"dict\".\"item_reservations\".\"res\" = 'new' and \"dict\".\"item_reservations\".\"item_id\" is null and \"dict\".\"item_reservations\".\"expected_ver\" is null and \"dict\".\"item_reservations\".\"name_key\" is not null and \"dict\".\"item_reservations\".\"name_key\" <> '' and \"dict\".\"item_reservations\".\"abbr_key\" is not null)"
         }
       },
       "isRLSEnabled": false

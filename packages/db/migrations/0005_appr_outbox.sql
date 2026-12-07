@@ -81,8 +81,8 @@ CREATE TABLE "dict"."item_reservations" (
 	"abbr_key" text,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "item_reservations_kind_ck" CHECK ("dict"."item_reservations"."kind" in ('word', 'domain', 'term', 'entity-term', 'code')),
-	CONSTRAINT "item_reservations_shape_ck" CHECK (("dict"."item_reservations"."res" = 'edit' and "dict"."item_reservations"."item_id" is not null and "dict"."item_reservations"."expected_ver" >= 1 and "dict"."item_reservations"."name_key" is null and "dict"."item_reservations"."abbr_key" is null)
-        or ("dict"."item_reservations"."res" = 'new' and "dict"."item_reservations"."item_id" is null and "dict"."item_reservations"."expected_ver" is null and "dict"."item_reservations"."name_key" <> '' and "dict"."item_reservations"."abbr_key" is not null))
+	CONSTRAINT "item_reservations_shape_ck" CHECK (("dict"."item_reservations"."res" = 'edit' and "dict"."item_reservations"."item_id" is not null and "dict"."item_reservations"."expected_ver" is not null and "dict"."item_reservations"."expected_ver" >= 1 and "dict"."item_reservations"."name_key" is null and "dict"."item_reservations"."abbr_key" is null)
+        or ("dict"."item_reservations"."res" = 'new' and "dict"."item_reservations"."item_id" is null and "dict"."item_reservations"."expected_ver" is null and "dict"."item_reservations"."name_key" is not null and "dict"."item_reservations"."name_key" <> '' and "dict"."item_reservations"."abbr_key" is not null))
 );
 --> statement-breakpoint
 CREATE TABLE "appr"."org_policies" (
@@ -126,7 +126,7 @@ CREATE UNIQUE INDEX "item_reservations_new_uq" ON "dict"."item_reservations" USI
 CREATE UNIQUE INDEX "events_biz_key_uq" ON "outbox"."events" USING btree ("biz_key");--> statement-breakpoint
 CREATE INDEX "events_pending_idx" ON "outbox"."events" USING btree ("available_at","id") WHERE "outbox"."events"."delivered_at" is null and "outbox"."events"."failed_at" is null;--> statement-breakpoint
 CREATE INDEX "events_failed_idx" ON "outbox"."events" USING btree ("failed_at") WHERE "outbox"."events"."failed_at" is not null;--> statement-breakpoint
--- T-P2-201 SQL로만 만드는 것 ① 수정 예약 기대 버전 검사(설계 §13.4) — 항목의 지금 버전과 기대 버전이 다르거나 항목이 없으면
+-- T-P2-201 SQL로만 만드는 것 ① 수정 예약 기대 버전 검사(설계 §13.4) — 항목의 지금 버전과 기대 버전이 다르거나(기대 버전 NULL 포함 — IS DISTINCT FROM) 항목이 없으면
 --    23514(check_violation) · 제약 이름 item_reservations_expected_ver → BE가 409 CONFLICT_STALE_REVISION(@neodb/db reservationConflict).
 --    항목 행을 FOR SHARE로 잠가 예약과 동시에 일어나는 항목 수정(버전 +1)이 이 트랜잭션 끝까지 기다리게 한다.
 CREATE FUNCTION dict.item_reservations_check_ver() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -140,7 +140,7 @@ BEGIN
     WHEN 'entity-term' THEN SELECT ver INTO cur FROM dict.entity_terms WHERE id = NEW.item_id FOR SHARE;
     WHEN 'code' THEN SELECT ver INTO cur FROM dict.codes WHERE id = NEW.item_id FOR SHARE;
   END CASE;
-  IF cur IS NULL OR cur <> NEW.expected_ver THEN
+  IF cur IS NULL OR cur IS DISTINCT FROM NEW.expected_ver THEN
     RAISE EXCEPTION '수정 예약의 기대 버전이 항목의 지금 버전과 다릅니다(항목 %, 기대 %, 지금 %)', NEW.item_id, NEW.expected_ver, COALESCE(cur::text, '없음')
       USING ERRCODE = 'check_violation', CONSTRAINT = 'item_reservations_expected_ver';
   END IF;

@@ -69,8 +69,8 @@ export type ApprEffect = (typeof APPR_EFFECTS)[number];
  *   FINISHED       끝난 문서(done · rejected · withdrawn)에 행위
  *   STEP_MISMATCH  요청이 본 단계와 지금 단계가 다름
  *   NOT_REQUESTER  회수는 신청자만
- *   NOT_ACTOR      이 단계를 처리할 수 없는 사람(canUserAct — 자기 승인 · 위임 · 독립성)
- *   REASON_REQUIRED 사유 필수 행위인데 사유 없음(1 ~ 1,000자)
+ *   NOT_ACTOR      이 단계를 처리할 수 없는 사람(canUserAct — 자기 승인 · 위임 · 독립성 · 자기 승인인데 신청자 아닌 최종 승인자 없음)
+ *   REASON_REQUIRED 사유 필수 행위(반려 · 항목별 반려 · 회수 · 자기 승인)인데 사유 없음 · 공백만(1 ~ 1,000자)
  *   ITEMS_REQUIRED 항목별 반려인데 항목 없음
  *   ITEMS_UNKNOWN  문서에 없거나 이미 반려된 항목
  */

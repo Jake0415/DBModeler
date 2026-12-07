@@ -127,6 +127,29 @@ describe('appr · outbox · 예약 스키마(0005)', () => {
     expect(await pgErr(app.db.insert(itemReservations).values(reservationRow(d2.id!, 'e1', { res: 'edit', kind: 'word', itemId: 'W-ED1', expectedVer: 2 })))).toBe('ok');
   });
 
+  it('[ARCH-13.4][MD-01] 예약 · 문서 NULL 우회 거부 — 신규 예약 name_key NULL(CHECK · 고유 색인 우회) · 수정 예약 expected_ver NULL(CHECK · 트리거 우회) · done_at 불일치 (TP2201-03)', async () => {
+    const d = dictDoc('dict:null-1');
+    await app.db.insert(documents).values(d);
+    await app.db.insert(docItems).values([item(d.id!, 'n1'), item(d.id!, 'n2', { seq: 2 }), item(d.id!, 'e1', { op: 'change', itemId: 'W-NUL', itemVer: 1, seq: 3 })]);
+    await owner.db.insert(words).values({ id: 'W-NUL', src: 'org', name: '널', abbr: 'NUL', chosung: 'ㄴ', ver: 1 });
+    // 신규 예약 name_key NULL — 두 번 넣어도 고유 색인이 못 막으므로 CHECK에서 거부해야 한다
+    const nullName = (k: string) => app.pool.query(`insert into dict.item_reservations (doc_id, item_key, res, kind, name_key, abbr_key) values ($1, $2, 'new', 'word', null, 'X')`, [d.id, k]);
+    expect(await pgErr(nullName('n1'))).toBe('23514 item_reservations_shape_ck');
+    expect(await pgErr(nullName('n2'))).toBe('23514 item_reservations_shape_ck');
+    // 수정 예약 expected_ver NULL — CHECK(>= 1)와 트리거(<>)가 NULL을 통과시키면 안 된다
+    const nullVer = app.pool.query(`insert into dict.item_reservations (doc_id, item_key, res, kind, item_id, expected_ver) values ($1, 'e1', 'edit', 'word', 'W-NUL', null)`, [d.id]);
+    expect(await pgErr(nullVer)).toMatch(/^23514 item_reservations_(shape_ck|expected_ver)$/);
+    // 트리거 자체도 NULL 기대 버전을 거부(CHECK를 거치지 않는 갱신 — 같은 행을 NULL로 바꾸기)
+    expect(await pgErr(app.db.insert(itemReservations).values(reservationRow(d.id!, 'e1', { res: 'edit', kind: 'word', itemId: 'W-NUL', expectedVer: 1 })))).toBe('ok');
+    expect(await pgErr(app.pool.query(`update dict.item_reservations set expected_ver = null where doc_id = $1 and item_key = 'e1'`, [d.id]))).toMatch(/^23514 item_reservations_(shape_ck|expected_ver)$/);
+    const trig = await su.pool.query(`select prosrc from pg_proc where proname = 'item_reservations_check_ver'`);
+    expect(trig.rows[0].prosrc).toMatch(/IS DISTINCT FROM/);
+    // done_at 불일치 — 진행 중인데 done_at 있음 · 끝났는데 done_at 없음
+    expect(await pgErr(app.db.insert(documents).values(dictDoc('dict:done-1', { doneAt: new Date() })))).toBe('23514 documents_done_ck');
+    expect(await pgErr(app.db.insert(documents).values(dictDoc('dict:done-2', { step: 'done' })))).toBe('23514 documents_done_ck');
+    expect(await pgErr(app.db.update(documents).set({ step: 'rejected' }).where(eq(documents.id, d.id!)))).toBe('23514 documents_done_ck');
+  });
+
   it('[ARCH-13.5] outbox — 같은 업무 키 두 번째 쓰기는 억제(written false) · 업무 트랜잭션이 롤백되면 outbox 행도 없다', async () => {
     const first = await app.db.transaction((tx) => writeOutbox(tx, { bizKey: 'appr:D-1:2:notify', topic: 'appr.notify', payload: { doc: 'D-1' } }));
     const again = await app.db.transaction((tx) => writeOutbox(tx, { bizKey: 'appr:D-1:2:notify', topic: 'appr.notify', payload: { doc: 'D-1', x: 1 } }));
