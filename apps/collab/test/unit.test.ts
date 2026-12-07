@@ -92,7 +92,8 @@ describe('세션 판정(api session.service.ts resolve와 같은 답 — 읽기�
   };
   const j = (r: SessionRow | null, token: string | undefined = 't') => judgeSession(token, r, now, '2026-12-08', 30);
   it('[RP-R02][ARCH-13.1] 쿠키 없음 = session-invalid · 행 없음 = session-expired · 회수 rev = session-revoked · 변경 전용 = session-invalid', () => {
-    expect(j(base, undefined)).toEqual({ reason: 'session-invalid' });
+    expect(judgeSession(undefined, base, now, '2026-12-08', 30)).toEqual({ reason: 'session-invalid' });
+    expect(judgeSession('', base, now, '2026-12-08', 30)).toEqual({ reason: 'session-invalid' });
     expect(j(null)).toEqual({ reason: 'session-expired' });
     expect(j({ ...base, user: { ...base.user, sessRev: 4 } })).toEqual({ reason: 'session-revoked' });
     expect(j({ ...base, pwChangeOnly: true })).toEqual({ reason: 'session-invalid' });

@@ -1,0 +1,313 @@
+// collab 서버 조립 — Hocuspocus 4.9.0(`new Server({...})`) + 세션 쿠키 인증 · 접속 판정 · 쓰기 게이트 · 내구 저장 · /healthz · 정상 종료.
+// 시험이 포트 0으로 띄울 수 있게 함수로 둔다(main.ts가 환경 변수로 부른다).
+//
+// 훅 계약(Hocuspocus 4.9.0 — test/hooks.contract.test.ts가 고정):
+//  · onAuthenticate(연결 때 = 가드): 쿠키 neodb_sid → 세션 → 문서 이름 → 영역 · 버전 → model.view / model.edit 판정. 거부 사유는 DenyReason.
+//  · beforeHandleMessage(메시지마다 = 서비스 재검사, 메모리만): 세션 만료 · 회수 · 열람 범위.
+//  · beforeSync(쓰기 메시지마다, 쓰기 구간 진입): 재검사 → 크기 → 빈도 → 통째 반영 → 쓰기 검증 → 통과만 적용 · 방송.
+//  · afterHandleMessage(메시지마다 try/finally로 불림): 적용 확인 · 보정 트랜잭션 · 구간 해제.
+//  · onChange 훅은 쓰지 않는다(던지면 프로세스가 죽는다 — 결론 13).
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import type { Socket } from 'node:net';
+import { Server, type Document, type Hocuspocus } from '@hocuspocus/server';
+import * as Y from 'yjs';
+import { createDb } from '@neodb/db';
+import { parseDocName, type DenyReason, type ServerNotice } from '@neodb/model-doc';
+import { canView, judgeAccess } from './access.js';
+import { originAllowed } from './auth/origin.js';
+import { RevocationListener, type UserState } from './auth/revocation.js';
+import { SESSION_COOKIE, judgeSession, loadSession, parseCookie, toActor, todayStr, userRevoked } from './auth/session.js';
+import type { CollabConfig } from './config.js';
+import { hasPending } from './complete.js';
+import { DocCtl, connId, type Conn, type Ctx } from './doc-ctl.js';
+import { Store } from './store.js';
+
+const SYNC_STEP1 = 0;
+const SYNC_STEP2 = 1;
+const SYNC_UPDATE = 2;
+
+const notice = (n: ServerNotice): string => JSON.stringify(n);
+const deny = (reason: DenyReason, code = 4403): { code: number; reason: DenyReason } => ({ code, reason });
+
+export interface CollabServer {
+  /** 실제로 연 포트 */
+  port: number;
+  url: string;
+  hocuspocus: Hocuspocus<Ctx>;
+  store: Store;
+  revocation: RevocationListener;
+  /** 적재된 문서(문서 이름 → 제어) */
+  ctls: Map<string, DocCtl>;
+  /** 정상 종료 — 새 연결 거부 · /healthz 503 → 조회 전용 → 대기열 저장 · 마지막 periodic → server-shutdown으로 닫기. 저장 못 한 갱신 수 */
+  shutdown(): Promise<{ unsaved: number; ms: number }>;
+}
+
+export async function startCollab(cfg: CollabConfig, log: (msg: string) => void = (m) => console.info(m)): Promise<CollabServer> {
+  const { db, pool } = createDb(cfg.databaseUrl, 8);
+  const store = new Store(db, pool);
+  const ctls = new Map<string, DocCtl>();
+  /** 회수 알림으로 다시 읽은 사용자 상태(메시지마다 재검사에 쓴다) */
+  const users = new Map<string, UserState>();
+  let shuttingDown = false;
+
+  const revoked = (ctx: Ctx, today: string): boolean => {
+    const s = users.get(ctx.userId);
+    if (!s) return false;
+    return s.user === null || s.user.sessRev !== ctx.rev || userRevoked(s.user, today);
+  };
+
+  function onUserChanged(s: UserState): void {
+    users.set(s.userId, s);
+    const today = todayStr();
+    for (const ctl of ctls.values()) {
+      let touched = false;
+      for (const c of ctl.connections()) {
+        if (c.context.userId !== s.userId) continue;
+        if (revoked(c.context, today)) { c.close({ code: 4401, reason: 'session-revoked' }); continue; }
+        // 역할 · 담당 변경 — 다음 판정부터
+        if (s.user) c.context.actor = toActor(s.user);
+        if (!canView(c.context.actor, ctl.systemCode, today)) { c.close({ code: 4404, reason: 'not-found' }); continue; }
+        touched = true;
+      }
+      if (touched) ctl.sweep(today);
+    }
+  }
+  const revocation = new RevocationListener(pool, onUserChanged);
+  await revocation.start();
+
+  const server = new Server<Ctx>({
+    port: cfg.port,
+    address: cfg.host,
+    quiet: true,
+    stopOnSignals: false,
+    // 저장은 onStoreDocument가 아니라 문서마다 한 줄 흐름 — 디바운스는 내리기 판단만 늦추므로 짧게
+    debounce: 50,
+    maxDebounce: 200,
+    websocketOptions: { maxPayload: cfg.maxPayload },
+
+    async onRequest({ request, response }: { request: IncomingMessage; response: ServerResponse }) {
+      const path = (request.url ?? '').split('?')[0];
+      if (path === '/healthz') {
+        const dbOk = shuttingDown ? false : await store.ping();
+        const ok = !shuttingDown && dbOk && revocation.alive;
+        response.writeHead(ok ? 200 : 503, { 'Content-Type': 'application/json' });
+        response.end(JSON.stringify({ status: ok ? 'ok' : 'unavailable', db: dbOk, listener: revocation.alive, shuttingDown, docs: ctls.size }));
+      } else {
+        response.writeHead(404, { 'Content-Type': 'text/plain' });
+        response.end('not found');
+      }
+      throw null; // 기본 응답을 쓰지 않는다
+    },
+
+    async onUpgrade({ request, socket }: { request: IncomingMessage; socket: Socket }) {
+      const origin = request.headers.origin;
+      if (shuttingDown || !originAllowed(origin, request.headers.host)) {
+        socket.write(shuttingDown ? 'HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n' : 'HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+        socket.destroy();
+        throw null;
+      }
+    },
+
+    async onAuthenticate({ requestHeaders, documentName, connectionConfig }) {
+      if (shuttingDown) throw deny('server-shutdown', 4503);
+      const token = parseCookie(requestHeaders.get('cookie'), SESSION_COOKIE);
+      const today = todayStr();
+      const row = token ? await loadSession(pool, token) : null;
+      const v = judgeSession(token, row, Date.now(), today, cfg.sessionIdleMin);
+      if ('reason' in v) throw deny(v.reason, 4401);
+      const name = parseDocName(documentName);
+      const target = name ? await store.readTarget(name.areaId, name.ver) : null;
+      const a = judgeAccess(v.actor, target, today);
+      if ('deny' in a || !name || !target) throw deny('not-found', 4404);
+      revocation.track(v.actor.id);
+      const ctl = ctls.get(documentName);
+      connectionConfig.readOnly = a.readOnly || (ctl ? ctl.dead || ctl.shuttingDown || ctl.saveFailed : false);
+      return {
+        actor: v.actor, userId: v.actor.id, sessionId: row!.sessionId, rev: v.rev, expiresAt: v.expiresAt,
+        areaId: name.areaId, ver: name.ver, systemCode: target.systemCode, state: target.state,
+      } satisfies Ctx;
+    },
+
+    async onLoadDocument({ document, documentName, context }) {
+      const ctx = context as Ctx;
+      const ctl = new DocCtl(documentName, document, ctx.areaId, ctx.ver, ctx.systemCode, ctx.state, store, cfg);
+      try {
+        const r = await ctl.load();
+        log(`[collab] 적재 ${documentName} — 재생 ${r.replayed}건 · ${r.ms.toFixed(0)}ms · 순번 ${ctl.lastSeq}`);
+      } catch (e) {
+        ctl.dispose();
+        const why = (e as { reason?: string; detail?: string; message?: string });
+        log(`[collab] 적재 실패 ${documentName} — ${why.detail ?? why.message ?? String(e)}`);
+        throw deny('load-failed', 4500);
+      }
+      ctls.set(documentName, ctl);
+    },
+
+    async afterLoadDocument({ documentName, document }) {
+      const ctl = ctls.get(documentName);
+      if (ctl && ctl.document === document) ctl.attach();
+    },
+
+    async connected({ connection, documentName, context }) {
+      const ctl = ctls.get(documentName);
+      const c = connection as Conn;
+      // 이 연결에만: 서버가 붙인 연결 id(결론 14)
+      c.sendStateless(notice({ t: 'hello', conn: connId(c) }));
+      if (!ctl) return;
+      ctl.cancelIdle();
+      // 버전 상태는 문서별 메모리 — 연결 때 DB에서 읽은 값으로 맞춘다
+      await ctl.setState((context as Ctx).state);
+      c.readOnly = ctl.blockReason(c.context, todayStr()) !== null;
+      c.sendStateless(notice(ctl.stateNotice(c)));
+    },
+
+    // ── 메시지마다 자격 확인(§13.6 · 권한 영향 ④) — 메모리만 본다 ──
+    async beforeHandleMessage({ context, documentName }) {
+      const ctx = context as Ctx;
+      const today = todayStr();
+      if (revoked(ctx, today)) throw deny('session-revoked', 4401);
+      if (ctx.expiresAt <= Date.now()) throw deny('session-expired', 4401);
+      const ctl = ctls.get(documentName);
+      if (ctl && !canView(ctx.actor, ctl.systemCode, today)) throw deny('not-found', 4404);
+    },
+
+    // ── 쓰기 게이트 ──
+    async beforeSync({ connection, context, document, documentName, type, payload }) {
+      const ctl = ctls.get(documentName);
+      const c = connection as Conn;
+      const ctx = context as Ctx;
+      if (!ctl) throw deny('load-failed', 4500);
+      if (ctl.dead) throw deny('owner-conflict', 4409);
+      const today = todayStr();
+      if (type === SYNC_STEP1) {
+        c.readOnly = ctl.blockReason(ctx, today) !== null;
+        return; // 읽기 — 구간에 들어가지 않는다
+      }
+      if (type !== SYNC_STEP2 && type !== SYNC_UPDATE) {
+        ctl.countReject('unsupported-sync-type');
+        throw deny('unsupported-sync-type', 4400);
+      }
+      const entering = ctl.enter(c);
+      const hold = entering instanceof Promise ? await entering : entering;
+      try {
+        if (!ctl.keep(hold, document)) throw deny('load-failed', 4500);
+        // 새 내용이 없는 동기화 응답(SyncStep2)은 쓰기가 아니다 — 판정 · 빈도에 세지 않는다
+        if (type === SYNC_STEP2 && Y.snapshotContainsUpdate(Y.snapshot(document), payload)) {
+          c.readOnly = ctl.blockReason(ctx, today) !== null;
+          if (!c.readOnly) hold.accepted = true;
+          return;
+        }
+        // 1) 재검사(권한 ③ ④)
+        if (ctl.blockReason(ctx, today) !== null) return refuse('read-only');
+        // 2) 크기 상한
+        if (payload.byteLength > cfg.maxUpdateBytes) return refuse('update-too-large');
+        // 3) 빈도 상한
+        const rate = ctl.rateOf(c).take();
+        if (rate === 'close') { ctl.countReject('rate-limited'); throw deny('rate-limited', 4429); }
+        if (rate === 'limited') return refuse('rate-limited');
+        // 4) 통째 반영 · 5) 쓰기 검증(작업용 사본)
+        const t = ctl.trial(payload);
+        if (!t.ok) return refuse(t.reason, t.issues);
+        if (t.changed) ctl.markDailyFirst(today);
+        c.readOnly = false;
+        hold.accepted = true;
+        hold.changed = t.changed;
+        hold.fix = t.fix;
+      } catch (e) {
+        ctl.leave(hold);
+        throw e;
+      }
+
+      /** 이 메시지만 받지 않는다 — readOnly라 Hocuspocus가 반영하지 않는다(반영 · 저장 · 방송 · ACK 없음). afterHandleMessage가 되돌린다 */
+      function refuse(reason: Parameters<DocCtl['reject']>[1], issues?: Parameters<DocCtl['reject']>[2]): void {
+        c.readOnly = true;
+        ctl!.reject(c, reason, issues);
+      }
+    },
+
+    async afterHandleMessage({ connection, context, document, documentName }) {
+      const ctl = ctls.get(documentName);
+      const c = connection as Conn | undefined;
+      const hold = ctl && c ? ctl.holdOf(c) : null;
+      if (!ctl || !hold || !c) return;
+      try {
+        if (!hold.accepted) return;
+        if (hasPending(document)) {
+          // 자체 검사(일어나면 안 됨): 사본에서는 빠짐없이 반영된 묶음이 실제 문서에 보류를 남겼다 — 보류를 버리고 사본을 다시 만들고 연결을 끊는다
+          document.store.pendingStructs = null;
+          document.store.pendingDs = null;
+          ctl.drifted();
+          c.close({ code: 4500, reason: 'load-failed' });
+          return;
+        }
+        if (hold.fix.length > 0) {
+          for (const g of ctl.applyFix(hold.fix)) ctl.broadcast({ t: 'fixed', ids: g.ids, grp: g.grp });
+        }
+        if (hold.entry !== null) return; // 반영됨 — 저장 뒤 ACK
+        if (hold.changed) { ctl.drifted(); return; } // 자체 검사: 사본만 앞섰다
+        ctl.enqueueAck(c); // 서버가 이미 가진 내용 — 앞선 갱신 저장 뒤 ACK만
+      } finally {
+        ctl.leave(hold);
+        c.readOnly = ctl.blockReason(context as Ctx, todayStr()) !== null;
+      }
+    },
+
+    async beforeUnloadDocument({ documentName, document }) {
+      const ctl = ctls.get(documentName);
+      if (!ctl || ctl.document !== document || ctl.dead) return;
+      // 대기열을 비운다 — 실패하면 던져서 문서를 메모리에 남긴다(다시 시도는 저장 흐름이)
+      await ctl.flush();
+      await ctl.maybePeriodic(true);
+      if (!shuttingDown && cfg.unloadIdleMs > 0 && !ctl.idleElapsed) {
+        ctl.holdIdle(() => { void hocuspocus.unloadDocument(document); });
+        throw {}; // 이번 내리기는 멈춘다 — unloadIdleMs 뒤 다시
+      }
+    },
+
+    async afterUnloadDocument({ documentName }) {
+      const ctl = ctls.get(documentName);
+      if (ctl && ctl.document.isDestroyed) {
+        ctl.dispose();
+        ctls.delete(documentName);
+      }
+    },
+  });
+  const hocuspocus = server.hocuspocus;
+  await server.listen();
+  const port = server.address.port;
+  log(`[collab] 듣는 중 ${cfg.host}:${port}`);
+
+  async function shutdown(): Promise<{ unsaved: number; ms: number }> {
+    const t0 = Date.now();
+    const deadline = t0 + cfg.shutdownMs;
+    const left = () => Math.max(0, deadline - Date.now());
+    shuttingDown = true;
+    const today = todayStr();
+    for (const ctl of ctls.values()) { ctl.shuttingDown = true; ctl.sweep(today); }
+    const saved = await within(Promise.all([...ctls.values()].map(async (ctl) => { await ctl.flush(); await ctl.maybePeriodic(true); })), left());
+    const unsaved = [...ctls.values()].reduce((n, c) => n + c.pendingUpdates, 0);
+    if (!saved || unsaved > 0) log(`[collab] 종료 — 저장하지 못한 갱신 ${unsaved}건(클라이언트가 ACK 없는 편집을 다시 보낸다)`);
+    for (const ctl of ctls.values()) {
+      ctl.cancelIdle();
+      for (const c of ctl.connections()) c.close({ code: 4503, reason: 'server-shutdown' });
+    }
+    await within(server.destroy(), left());
+    await revocation.stop().catch(() => undefined);
+    await within(pool.end(), Math.max(left(), 500));
+    return { unsaved, ms: Date.now() - t0 };
+  }
+
+  return { port, url: `ws://127.0.0.1:${port}`, hocuspocus, store, revocation, ctls, shutdown };
+}
+
+/** 정한 시간 안에 끝나면 true(실패해도 끝난 것) */
+async function within(p: Promise<unknown>, ms: number): Promise<boolean> {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    return await Promise.race([p.then(() => true, () => true), new Promise<boolean>((r) => { timer = setTimeout(() => r(false), ms); })]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export type { Document };

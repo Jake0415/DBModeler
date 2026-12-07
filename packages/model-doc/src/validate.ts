@@ -184,28 +184,6 @@ export function checkStructure(doc: Y.Doc): Issue[] {
 
 const key = (i: Issue) => `${i.code}|${i.path}|${i.ref ?? ''}`;
 
-/**
- * 갱신 하나를 문서 사본에 적용해 보고, 그 갱신이 **새로 만든** 손상만 돌려준다(이미 있던 손상 때문에 문서가 잠기지 않게).
- * 원래 문서는 바꾸지 않는다. ok면 collab이 원래 문서에 적용 · 브로드캐스트한다.
- */
-export function validateUpdate(doc: Y.Doc, update: Uint8Array): ValidateResult {
-  // 원본에서 getMap을 부르면 최상위 공유 타입이 생기거나 구체화된다 — 기준 검사도 분리된 사본에서 한다(TP2402-02).
-  const state = Y.encodeStateAsUpdate(doc);
-  const base = new Y.Doc();
-  Y.applyUpdate(base, state);
-  const before = new Set(checkStructure(base).map(key));
-  base.destroy();
-  const trial = new Y.Doc();
-  try {
-    Y.applyUpdate(trial, state);
-    Y.applyUpdate(trial, update);
-  } catch (e) {
-    return { ok: false, issues: [{ code: 'format', path: '', message: `${MSG.format} — 갱신을 읽을 수 없습니다(${(e as Error).message})` }] };
-  }
-  const issues = [...checkStructure(trial).filter((i) => !before.has(key(i))), ...refCopyIssues(doc, trial)];
-  return { ok: issues.length === 0, issues };
-}
-
 /** 값을 키 정렬 문자열로(지문 비교용) */
 function stable(v: unknown): string {
   if (Array.isArray(v)) return `[${v.map(stable).join(',')}]`;
@@ -221,19 +199,52 @@ function entityPrint(e: Y.Map<unknown>): string {
 const refOf = (e: Y.Map<unknown>) => e.get('ref') ?? null;
 
 /**
- * 참조 사본 수정(§13.1 273줄) — 갱신 전에 있던 엔터티 가운데 ① 참조 사본(ref 있음)의 내용(이름 · 물리명 · 설명 · ref · 속성)이 바뀜
- * ② 보통 엔터티가 참조 사본으로 바뀜. 지우기(del) · 새 참조 사본 더하기는 고침이 아니다. 원본 doc은 이미 있는 공유 타입만 읽는다(TP2402-02).
+ * 검증 기준선 — 갱신 전 문서의 손상 키와 엔터티별 참조 사본 지문(보통 엔터티는 null).
+ * collab은 작업용 사본에서 이 기준선을 한 번 떠 두고, 사본에 갱신을 적용해 본 뒤 newIssuesSince로 새 손상만 본다(문서 복제 없이).
+ * 주의: 최상위 공유 타입을 만들 수 있으므로(getMap) 원본이 아닌 사본에서 부른다(TP2402-02).
  */
-function refCopyIssues(doc: Y.Doc, trial: Y.Doc): Issue[] {
+export interface StructureBaseline { keys: Set<string>; refs: Map<string, string | null> }
+
+export function structureBaseline(doc: Y.Doc): StructureBaseline {
+  const refs = new Map<string, string | null>();
+  doc.getMap('entities').forEach((e, id) => { if (e instanceof Y.Map) refs.set(id, refOf(e) !== null ? entityPrint(e) : null); });
+  return { keys: new Set(checkStructure(doc).map(key)), refs };
+}
+
+/**
+ * 기준선 뒤에 새로 생긴 손상 — 구조 · 참조 무결성(checkStructure의 새 키) + 참조 사본 수정(§13.1 273줄):
+ * 기준선에 있던 엔터티 가운데 ① 참조 사본의 내용(이름 · 물리명 · 설명 · ref · 속성)이 바뀜 ② 보통 엔터티가 참조 사본으로 바뀜.
+ * 지우기(del) · 새 참조 사본 더하기는 고침이 아니다.
+ */
+export function newIssuesSince(base: StructureBaseline, after: Y.Doc): Issue[] {
   const c = new Collector();
-  const t = doc.share.get('entities');
-  if (!(t instanceof Y.Map)) return c.issues;
-  const before = t as Y.Map<unknown>, after = trial.getMap('entities');
-  for (const id of [...before.keys()].sort()) {
-    const b = before.get(id), a = after.get(id);
-    if (!(b instanceof Y.Map) || !(a instanceof Y.Map)) continue;
-    const wasRef = refOf(b) !== null;
-    if ((wasRef && entityPrint(b) !== entityPrint(a)) || (!wasRef && refOf(a) !== null)) c.add('ref-modified', `entities.${id}`);
+  const ents = after.getMap('entities');
+  for (const id of [...base.refs.keys()].sort()) {
+    const a = ents.get(id), print = base.refs.get(id) ?? null;
+    if (!(a instanceof Y.Map)) continue;
+    if ((print !== null && entityPrint(a) !== print) || (print === null && refOf(a) !== null)) c.add('ref-modified', `entities.${id}`);
   }
-  return c.issues;
+  return [...checkStructure(after).filter((i) => !base.keys.has(key(i))), ...c.issues];
+}
+
+/**
+ * 갱신 하나를 문서 사본에 적용해 보고, 그 갱신이 **새로 만든** 손상만 돌려준다(이미 있던 손상 때문에 문서가 잠기지 않게).
+ * 원래 문서는 바꾸지 않는다. ok면 collab이 원래 문서에 적용 · 브로드캐스트한다.
+ */
+export function validateUpdate(doc: Y.Doc, update: Uint8Array): ValidateResult {
+  // 원본에서 getMap을 부르면 최상위 공유 타입이 생기거나 구체화된다 — 기준 검사도 분리된 사본에서 한다(TP2402-02).
+  const state = Y.encodeStateAsUpdate(doc);
+  const base = new Y.Doc();
+  Y.applyUpdate(base, state);
+  const before = structureBaseline(base);
+  base.destroy();
+  const trial = new Y.Doc();
+  try {
+    Y.applyUpdate(trial, state);
+    Y.applyUpdate(trial, update);
+  } catch (e) {
+    return { ok: false, issues: [{ code: 'format', path: '', message: `${MSG.format} — 갱신을 읽을 수 없습니다(${(e as Error).message})` }] };
+  }
+  const issues = newIssuesSince(before, trial);
+  return { ok: issues.length === 0, issues };
 }

@@ -35,8 +35,12 @@ export type ServerNotice =
   | { t: 'hello'; conn: string }
   /** 저장 ACK — 이 연결의 쓰기 메시지 n건이 내구 저장됨(커밋 뒤). seq = 그 저장 뒤 문서의 마지막 순번 */
   | { t: 'ack'; seq: number; n: number }
-  /** 쓰기 거부 — 반영하지 않음. seq = 그때 서버의 마지막 저장 순번. issues = 검증 거부일 때 손상 위치 */
-  | { t: 'reject'; reason: RejectReason; seq: number; issues?: { code: IssueCode; path: string }[] }
+  /**
+   * 쓰기 거부 — 반영하지 않음(§13.1 ‘거부’ 1). seq = 그때 서버의 마지막 저장 순번 · sv = 서버 상태 벡터(base64 — Y.encodeStateVector):
+   * 클라이언트는 Y.encodeStateAsUpdate(로컬, sv)로 서버에 들어가지 못한 편집을 떼어 복구 사본으로 옮기고 문서를 다시 받는다.
+   * issues = 검증 거부일 때 손상 위치
+   */
+  | { t: 'reject'; reason: RejectReason; seq: number; sv: string; issues?: { code: IssueCode; path: string }[] }
   /** 보정 트랜잭션 — 합쳐져 생긴 참조 손상을 서버가 고침(관계를 같은 grp로 제자리 지움). ids = 지운 관계 id */
   | { t: 'fixed'; ids: string[]; grp: string }
   /** 저장이 오래 실패해 문서를 조회 전용으로 잠금 — ACK 없는 편집은 복구 사본으로 */
