@@ -124,6 +124,8 @@ export const MESSAGES = {
   // 가져오기 — 적용 직전 다시 판정(26 §8-1 · §8-3)
   'error.import.planChanged': { kind: 'failure', text: '가져오지 않았습니다. 그사이 대상 영역이 바뀌어 가져오기 계획이 달라졌습니다. 바뀐 목록을 확인한 뒤 다시 가져오세요' },
   'error.import.blocked': { kind: 'failure', text: '가져오지 않았습니다. 파일 전체를 막는 오류가 남아 있습니다. 문제 탭에서 막는 오류를 확인하세요' },
+  // 산출물 — 출력 전 점검 차단(T-P2-701, 목업 ddl.html ‘차단 항목을 고쳐야 내려받을 수 있습니다’)
+  'error.output.gateBlocked': { kind: 'failure', text: '내려받지 않았습니다. 출력 전 점검에 차단 항목 {count}건이 있습니다. 차단 항목을 고친 뒤 다시 내려받으세요' },
   // 잠금(고정 중)
   'error.lock.held': {
     kind: 'notice',

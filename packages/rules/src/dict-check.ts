@@ -394,3 +394,5 @@ export function checkItems(items: readonly CheckItem[], ctx: Omit<CheckCtxInput,
 
 /** 막는 문제가 있는가 — 제출 · 승인 직전 재검사의 판정 */
 export const hasBlocking = (ps: readonly CheckProblem[]): boolean => ps.some((p) => p.lvl === 'block');
+
+export const isDbmsReserved = (_v: string, _d: string): boolean => { throw new Error('미구현'); };

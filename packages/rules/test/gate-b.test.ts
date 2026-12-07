@@ -1,0 +1,176 @@
+import { describe, expect, it } from 'vitest';
+import { readFileSync, readdirSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { GATE_B_RULES, type FieldRule } from '@neodb/domain';
+import { ddl, gateB, isDbmsReserved, type DdlModel } from '../src/index.js';
+import { A, E, input, model } from './fixtures/ddl/model.js';
+
+/** T-P2-701 게이트 B(출력 전 점검) — 목업 ddl.html 206 ~ 222 · 230 ~ 283줄, Q-3(문법 오류 차단 · 표준 위반 · FK 누락 경고). */
+const one = (attrs: ReturnType<typeof A>[], o: Partial<ReturnType<typeof E>> = {}): DdlModel => ({ entities: [E('t1', '표', 'T1', attrs, o)], relations: [] });
+const ids = (g: ReturnType<typeof gateB>, lvl: 'block' | 'warn') => g[lvl].map((f) => f.id);
+const PHYS_RULE: FieldRule = { lvl: 'block', max: 20, min: null, chars: ['upper', 'digit'], special: ['_'], noLeadDigit: true, noDoubleSep: true, noReserved: true };
+
+describe('게이트 B — 차단 규칙', () => {
+  it('[OUT-R02][BH-ddl-008] 시스템 전체 범위는 차단(조회용) — 테이블 없음 차단은 같이 나오지 않는다', () => {
+    const g = gateB(input('Oracle', { opts: { preset: 'create', comments: true, fk: true, scope: 'sys' } }));
+    expect(g.block.map((f) => [f.id, f.msg, f.fix])).toEqual([['GB-SCOPE-SYS', '시스템 전체는 조회용입니다 — 업무 영역별로 출력하세요', null]]);
+    expect(g.counts.tables).toBe(0);
+  });
+
+  it('[OUT-R02][BH-ddl-009] 고른 테이블이 없으면 차단 · 고른 테이블만 점검 · 출력', () => {
+    const g = gateB(input('Oracle', { opts: { preset: 'create', comments: true, fk: true, scope: 'pick', tables: [] } }));
+    expect(g.block.map((f) => f.msg)).toEqual(['출력할 테이블이 없습니다 — 범위를 고르세요']);
+    const r = ddl(input('Oracle', { opts: { preset: 'create', comments: true, fk: true, scope: 'pick', tables: ['e3'] } }));
+    expect(r.text).toContain('CREATE TABLE ERP.CUSTOMER');
+    expect(r.text).not.toContain('CREATE TABLE ERP.ORD');
+    expect(r.gate.counts.tables).toBe(1);
+  });
+
+  it('[OUT-R02][BH-ddl-016] 테이블 물리명 없음 · 무효, 컬럼 물리명 없음 · 무효(값), 타입 없음 — 고칠 곳 표준 · 모델', () => {
+    const m: DdlModel = {
+      entities: [
+        E('t1', '가', '', [A('c1', '일', '', 'V', 10), A('c2', '이', 'col2', 'V', 10), A('c3', '삼', 'C3', null, null), A('c4', '사', 'C4', 'ZZ', 5)]),
+        E('t2', '나', 'tbl', [A('d1', '일', 'D1', 'V', 10, { pk: true })]),
+        E('t3', '다', 'T3', [A('f1', '일', 'F1', 'V', null, { pk: true })]),
+      ],
+      relations: [],
+    };
+    const g = gateB(input('Oracle', { model: m }));
+    expect(g.block.map((f) => [f.id, f.msg, f.fix])).toEqual(expect.arrayContaining([
+      ['GB-TBL-PHYS', '가: 테이블 물리명 없음', 'std'],
+      ['GB-TBL-PHYS', '나: 테이블 물리명 무효', 'std'],
+      ['GB-COL-PHYS', '가.일: 물리명 없음', 'std'],
+      ['GB-COL-PHYS', '가.이: 물리명 무효(col2)', 'std'],
+      ['GB-COL-TYPE', '가.삼: 타입 없음', 'model'],
+      ['GB-COL-TYPE', '가.사: 타입 없음 — 매핑 없음(ZZ)', 'model'],
+      ['GB-COL-TYPE', '다.일: 타입 없음 — 길이 없음(V)', 'model'],
+    ]));
+    const f = g.block.find((x) => x.msg === '가.이: 물리명 무효(col2)')!;
+    expect([f.entityId, f.attrId, f.lvl]).toEqual(['t1', 'c2', 'block']);
+  });
+
+  it('[OUT-R02][BH-ddl-016] 모델 불변식(invariants) — 호출 쪽이 계산한 결과를 차단으로, 고른 테이블 것만', () => {
+    const m: DdlModel = { entities: [E('t1', '가', 'T1', [A('c1', '일', 'C1', 'V', 10), A('c2', '이', 'c1', 'V', 10)]), E('t2', '나', 'T2', [A('d1', '일', 'D1', 'V', 10)])], relations: [] };
+    const invariants = [
+      { code: 'attr-phys-dup', ids: ['c1', 'c2'], message: '가 안에 물리명이 같은 컬럼이 있습니다' },
+      { code: 'entity-name-dup', ids: ['t2', 'zz'], message: '엔터티명이 같은 엔터티가 있습니다' },
+    ];
+    const g = gateB(input('Oracle', { model: m, invariants }));
+    expect(g.block.filter((f) => f.id === 'GB-INVARIANT').map((f) => [f.msg, f.entityId, f.attrId])).toEqual([
+      ['가.일 · 이: 가 안에 물리명이 같은 컬럼이 있습니다', 't1', 'c1'],
+      ['나: 엔터티명이 같은 엔터티가 있습니다', 't2', undefined],
+    ]);
+    const picked = gateB(input('Oracle', { model: m, invariants, opts: { preset: 'create', comments: true, fk: true, scope: 'pick', tables: ['t1'] } }));
+    expect(picked.block.filter((f) => f.id === 'GB-INVARIANT')).toHaveLength(1);
+  });
+
+  it('[OUT-R02][BH-ddl-017] 이름 길이 상한 — Oracle · Tibero 30 · PostgreSQL 63 · MySQL 64(테이블 · 컬럼 · 생성한 PK · FK 이름) — 검수 기준 수준과 무관하게 차단', () => {
+    const t31 = `T${'A'.repeat(30)}`;
+    const c = (dbms: 'Oracle' | 'Tibero' | 'PostgreSQL' | 'MySQL', phys: string) => gateB(input(dbms, { model: one([A('c1', '일', 'C1', 'V', 10, { pk: true })], { phys }) }));
+    expect(c('Oracle', t31).block.map((f) => f.msg)).toContain(`표: 이름 ${t31} 31자 — Oracle 상한 30자를 넘습니다`);
+    expect(c('Tibero', t31).block.some((f) => f.id === 'GB-NAME-LEN')).toBe(true);
+    expect(c('PostgreSQL', t31).block.some((f) => f.id === 'GB-NAME-LEN')).toBe(false);
+    expect(c('PostgreSQL', `T${'A'.repeat(63)}`).block.some((f) => f.id === 'GB-NAME-LEN')).toBe(true);
+    expect(c('MySQL', `T${'A'.repeat(63)}`).block.some((f) => f.id === 'GB-NAME-LEN')).toBe(false);
+    expect(c('MySQL', `T${'A'.repeat(64)}`).block.some((f) => f.id === 'GB-NAME-LEN')).toBe(true);
+    // 테이블명 27자 → PK 이름 T…_PK 30자는 통과, 28자 → 31자 차단(생성한 이름)
+    expect(c('Oracle', `T${'A'.repeat(26)}`).block.some((f) => f.id === 'GB-NAME-LEN')).toBe(false);
+    const pk = c('Oracle', `T${'A'.repeat(27)}`).block.filter((f) => f.id === 'GB-NAME-LEN');
+    expect(pk.map((f) => f.msg)).toEqual([`표: 이름 T${'A'.repeat(27)}_PK 31자 — Oracle 상한 30자를 넘습니다`]);
+    // 생성한 FK 이름(자식_부모_FKn) — FK 포함일 때만
+    const m = model();
+    m.entities[2] = { ...m.entities[2]!, phys: 'CUSTOMER_MASTER_INFO' };
+    const fkOn = gateB(input('Oracle', { model: m }));
+    expect(fkOn.block.map((f) => f.msg)).toContain('주문항목 → 고객: 이름 ORD_ITEM_CUSTOMER_MASTER_INFO_FK1 33자 — Oracle 상한 30자를 넘습니다');
+    expect(gateB(input('Oracle', { model: m, opts: { preset: 'create', comments: true, fk: false, scope: 'area' } })).block.some((f) => f.id === 'GB-NAME-LEN')).toBe(false);
+  });
+
+  it('[OUT-R02][BH-ddl-017] 예약어 4종 — Oracle(Tibero 같음) · PostgreSQL · MySQL 표, 검수 기준과 무관하게 차단', () => {
+    expect(isDbmsReserved('level', 'Oracle')).toBe(true);
+    expect(isDbmsReserved('LEVEL', 'Tibero')).toBe(true);
+    expect(isDbmsReserved('LEVEL', 'PostgreSQL')).toBe(false);
+    expect(isDbmsReserved('LIMIT', 'PostgreSQL')).toBe(true);
+    expect(isDbmsReserved('KEY', 'MySQL')).toBe(true);
+    expect(isDbmsReserved('KEY', 'Oracle')).toBe(false);
+    const g = (dbms: 'Oracle' | 'PostgreSQL' | 'MySQL', col: string) => gateB(input(dbms, { model: one([A('c1', '일', col, 'V', 10, { pk: true })]) })).block.filter((f) => f.id === 'GB-RESERVED');
+    expect(g('Oracle', 'LEVEL').map((f) => f.msg)).toEqual(["표.일: 물리명 'LEVEL'은(는) Oracle 예약어"]);
+    expect(g('PostgreSQL', 'LEVEL')).toEqual([]);
+    expect(g('MySQL', 'KEY').map((f) => f.msg)).toEqual(["표.일: 물리명 'KEY'은(는) MySQL 예약어"]);
+    expect(gateB(input('Oracle', { model: one([A('c1', '일', 'C1', 'V', 10)], { phys: 'TABLE' }) })).block.map((f) => f.msg)).toContain("표: 물리명 'TABLE'은(는) Oracle 예약어");
+  });
+
+  it('[OUT-R02][BH-ddl-017] 검수 기준 물리명 규칙 — 규칙 수준대로 차단 · 경고(예약어는 GB-RESERVED 하나로)', () => {
+    const m = one([A('c1', '일', 'COL__X', 'V', 10, { pk: true }), A('c2', '이', 'LEVEL', 'V', 10)]);
+    const blockPol = { ver: 3, model: { entity: { phys: PHYS_RULE }, attr: { phys: PHYS_RULE } } };
+    const g = gateB(input('Oracle', { model: m, policy: blockPol }));
+    expect(g.block.filter((f) => f.id === 'GB-POLICY').map((f) => f.msg)).toEqual(['표.일: 컬럼명(물리)에 특수문자 __ 연속(검수 기준 v3)']);
+    expect(g.block.filter((f) => f.id === 'GB-RESERVED')).toHaveLength(1);
+    const warnPol = { ver: 3, model: { attr: { phys: { ...PHYS_RULE, lvl: 'warn' as const } } } };
+    const w = gateB(input('Oracle', { model: m, policy: warnPol }));
+    expect(w.warn.filter((f) => f.id === 'GB-POLICY').map((f) => [f.lvl, f.fix])).toEqual([['warn', 'std']]);
+    expect(w.block.some((f) => f.id === 'GB-POLICY')).toBe(false);
+    const off = gateB(input('Oracle', { model: m, policy: { ver: 3, model: { attr: { phys: { ...PHYS_RULE, lvl: 'off' as const } } } } }));
+    expect(off.block.concat(off.warn).some((f) => f.id === 'GB-POLICY')).toBe(false);
+  });
+
+  it('[OUT-R02][BH-ddl-040] 선택한 테이블 + ALTER — 범위 밖 테이블 이름 변경이 먼저 필요하면 차단', () => {
+    const mk = (a: string, b: string) => ({ entities: [E('t1', '일', a, [A('x', '아이디', 'ID', 'V', 10, { pk: true })]), E('t2', '이', b, [A('y', '아이디', 'ID', 'V', 10, { pk: true })])], relations: [] });
+    const g = gateB(input('Oracle', { model: mk('TB', 'TC'), base: mk('TA', 'TB'), opts: { preset: 'alter', comments: true, fk: true, scope: 'pick', tables: ['t1'] } }));
+    expect(g.block.map((f) => [f.id, f.msg, f.entityId, f.fix])).toEqual([['GB-RENAME-ORDER', '일: TB 이름 변경이 먼저 필요합니다 — 범위에 포함하세요(TB → TC)', 't1', 'model']]);
+  });
+
+  it('[OUT-R02][BH-ddl-041] 임시 이름 _TMP$1~99가 다 쓰이면 차단(테이블 · 컬럼 문구)', () => {
+    const taken = Array.from({ length: 99 }, (_, i) => `TA_TMP$${i + 1}`);
+    const mk = (a: string, b: string) => ({ entities: [E('t1', '일', a, [A('x', '아이디', 'ID', 'V', 10, { pk: true })]), E('t2', '이', b, [A('y', '아이디', 'ID', 'V', 10, { pk: true })])], relations: [] });
+    const g = gateB(input('Oracle', { model: mk('TB', 'TA'), base: mk('TA', 'TB'), takenNames: taken, opts: { preset: 'alter', comments: true, fk: true, scope: 'area' } }));
+    expect(g.block.map((f) => f.msg)).toEqual(['테이블 TA: 맞바꾸기에 쓸 임시 이름을 고를 수 없습니다(TA_TMP$1~99가 모두 쓰임) — 이름을 정리한 뒤 다시 만드세요']);
+    const cols = (p1: string, p2: string) => ({ entities: [E('t1', '표', 'T1', [A('c1', '가', p1, 'V', 10), A('c2', '나', p2, 'V', 10), ...Array.from({ length: 99 }, (_, i) => A(`k${i}`, `k${i}`, `CA_TMP$${i + 1}`, 'V', 1))])], relations: [] });
+    const gc = gateB(input('Oracle', { model: cols('CB', 'CA'), base: cols('CA', 'CB'), opts: { preset: 'alter', comments: true, fk: true, scope: 'area' } }));
+    expect(gc.block.filter((f) => f.id === 'GB-RENAME-TMP').map((f) => f.msg)).toEqual(['표: 컬럼 CA 맞바꾸기에 쓸 임시 이름을 고를 수 없습니다 — 이름을 정리한 뒤 다시 만드세요']);
+  });
+});
+
+describe('게이트 B — 경고 · 개수 · 내려받기', () => {
+  it('[OUT-R02][BH-ddl-016] 예외 = ‘비표준 · 예외 사유 있음’(고칠 곳 모델) · 조합 가능 · 미등록 = ‘미준수’(고칠 곳 표준)', () => {
+    const g = gateB(input('Oracle'));
+    expect(g.warn.map((f) => [f.id, f.msg, f.fix])).toEqual([
+      ['GB-STD-EXC', '고객.등급코드: 비표준 · 예외 사유 있음', 'model'],
+      ['GB-STD-NONCOMP', '주문항목.상품명: 미준수', 'std'],
+    ]);
+    expect(g.block).toEqual([]);
+    expect(g.counts).toEqual({ tables: 3, relations: 4, block: 0, warn: 2 });
+  });
+
+  it('[OUT-R02] 차단 0 ↔ 내려받기 가능 — ddl().gate와 gateB()가 같다', () => {
+    const ok = input('Oracle');
+    expect(gateB(ok)).toEqual(ddl(ok).gate);
+    expect(gateB(ok).block.length === 0).toBe(true);
+    const bad = input('Oracle', { model: one([A('c1', '일', '', 'V', 10)]) });
+    expect(gateB(bad).counts.block).toBeGreaterThan(0);
+    expect(gateB(bad)).toEqual(ddl(bad).gate);
+  });
+
+  it('[OUT-R02] 규칙 id가 domain GATE_B_RULES에 있고 수준이 맞다', () => {
+    const known = new Map(GATE_B_RULES.map((r) => [r.id as string, r.lvl as string]));
+    const all = [
+      gateB(input('Oracle', { opts: { preset: 'create', comments: true, fk: true, scope: 'sys' } })),
+      gateB(input('Oracle')),
+      gateB(input('Oracle', { model: one([A('c1', '일', '', null, null)], { phys: '' }) })),
+    ].flatMap((g) => [...g.block, ...g.warn]);
+    for (const f of all) {
+      expect(known.has(f.id), f.id).toBe(true);
+      const lvl = known.get(f.id)!;
+      if (lvl !== 'policy') expect(f.lvl).toBe(lvl);
+    }
+  });
+});
+
+describe('브라우저 공통', () => {
+  it('[OUT-R02] packages/rules/src에 Node 전용 API(node: · Buffer · process · require)가 없다', () => {
+    const dir = resolve(__dirname, '../src');
+    for (const f of readdirSync(dir).filter((x) => x.endsWith('.ts'))) {
+      const src = readFileSync(resolve(dir, f), 'utf8');
+      expect(src, f).not.toMatch(/from ['"]node:|\bBuffer\b|\bprocess\.|\brequire\(/);
+    }
+  });
+});
