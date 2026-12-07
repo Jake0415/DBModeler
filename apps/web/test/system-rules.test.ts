@@ -1,0 +1,189 @@
+// 시스템 홈(SC-30) 순수 함수 — 머리 배지 · 요약 · 상태 배지 · 작성 상태 칩 · 주소 · 새 영역 · 영역 정보 · 권한(9계정) · 오류 갈래
+import { describe, expect, it } from 'vitest';
+import { formatMessage } from '@neodb/domain';
+import { meOf, TODAY } from './fixtures';
+import {
+  AREA_DUP,
+  AREA_INFO_DENY,
+  CREATE_DENY,
+  NAME_REQUIRED,
+  WS_CHIPS,
+  addAreaAccess,
+  areaFailure,
+  areaInfoAccess,
+  canCreateName,
+  createdText,
+  excelHref,
+  filterByWs,
+  infoPatch,
+  josa,
+  ownerLabel,
+  ownerOptions,
+  readAct,
+  readWs,
+  stateBadge,
+  summaryOf,
+  sysBadge,
+  sysDocTitle,
+  verText,
+  withWs,
+} from '../src/pages/system/areaRules';
+
+const SYS = { code: 'ERP', name: '통합ERP', dbms: 'Oracle' as const, dbmsVersion: '19c', schema: 'ERP', finalModel: true, naming: { table: '%(EntityStdName)%(ClassSuffix)', pk: '%(TableName)_PK', fk: '%(ChildTable)_%(ParentTable)_FK%(Seq)', index: '%(TableName)_IX%(Seq)' } };
+const v = (state: 'edit' | 'review' | 'confirmed', ver = 1, baseVer: number | null = null) => ({ state, ver, baseVer, rev: 1 });
+const area = (id: string, state: 'edit' | 'review' | 'confirmed' = 'edit', over: Record<string, unknown> = {}) => ({ id, systemCode: 'ERP', name: `영역${id}`, description: '', owner: null as string | null, off: false, rev: 3, version: v(state), ...over });
+
+describe('머리 · 요약', () => {
+  it('[BH-system-001] 배지는 ‘DBMS 버전 · 스키마’, 브라우저 제목은 ‘<시스템> · 시스템 홈’', () => {
+    expect(sysBadge(SYS)).toBe('Oracle 19c · ERP');
+    expect(sysBadge({ ...SYS, dbmsVersion: '' })).toBe('Oracle · ERP');
+    expect(sysDocTitle('요구사항관리')).toBe('요구사항관리 · 시스템 홈 · NeoDB');
+  });
+  it('[BH-system-009][SC-30] 요약 — 영역 수 · 명명 템플릿(테이블) · 최종 승인 사용/안 함, 테이블 · 컬럼은 계약에 없어 ‘—’', () => {
+    expect(summaryOf(SYS, 7)).toEqual({ areas: '7', tc: '—', naming: '%(EntityStdName)%(ClassSuffix)', final: '사용' });
+    expect(summaryOf({ ...SYS, finalModel: false }, 0).final).toBe('안 함');
+  });
+});
+
+describe('상태 배지 · 작업 버전', () => {
+  it('[BH-system-019][BH-system-076] 상태 배지 — 작업 중 · 검토 중 · 확정 v{n}', () => {
+    expect(stateBadge(v('edit'))).toEqual({ t: '작업 중', cls: '' });
+    expect(stateBadge(v('review'))).toEqual({ t: '검토 중', cls: 'b-info' });
+    expect(stateBadge(v('confirmed', 3))).toEqual({ t: '확정 v3', cls: 'b-success' });
+  });
+  it('[BH-system-019] 작업 버전 — ‘v<작업> (v<기준> 확정 기준)’ 또는 ‘(확정본 없음)’', () => {
+    expect(verText(v('edit', 1, null))).toEqual({ main: 'v1', sub: '(확정본 없음)' });
+    expect(verText(v('edit', 3, 2))).toEqual({ main: 'v3', sub: '(v2 확정 기준)' });
+  });
+});
+
+describe('작성 상태 칩 · 주소', () => {
+  it('[BH-system-077] 칩은 계약 상태로 나눌 수 있는 것만 — 전체 · 작업 중 · 검토 중 · 확정', () => {
+    expect(WS_CHIPS.map(([, n]) => n)).toEqual(['전체', '작업 중', '검토 중', '확정']);
+  });
+  it('[BH-system-077] ?ws= 로 그 칩, 모르는 값은 전체 · 칩을 바꾸면 주소에 남김(다른 검색 값은 그대로)', () => {
+    expect(readWs('?ws=review')).toBe('review');
+    expect(readWs('?ws=doing')).toBe('doing');
+    expect(readWs('?ws=todo')).toBe('');
+    expect(readWs('')).toBe('');
+    expect(withWs('?system=ERP', 'confirmed')).toBe('?system=ERP&ws=confirmed');
+    expect(withWs('?system=ERP&ws=review', '')).toBe('?system=ERP');
+    expect(withWs('', '')).toBe('');
+  });
+  it('[BH-system-077] 칩으로 거른 행 — 그 상태의 영역만', () => {
+    const L = [area('a'), area('b', 'review'), area('c', 'confirmed'), area('d')];
+    expect(filterByWs(L, '').map((a) => a.id)).toEqual(['a', 'b', 'c', 'd']);
+    expect(filterByWs(L, 'doing').map((a) => a.id)).toEqual(['a', 'd']);
+    expect(filterByWs(L, 'review').map((a) => a.id)).toEqual(['b']);
+    expect(filterByWs(L, 'confirmed').map((a) => a.id)).toEqual(['c']);
+  });
+  it('[BH-system-052] ?area=<id>&act=edit 만 창을 연다(move · off는 W1 밖)', () => {
+    expect(readAct('?area=a1&act=edit')).toEqual({ area: 'a1', act: 'edit' });
+    expect(readAct('?area=a1&act=move')).toBeNull();
+    expect(readAct('?act=edit')).toBeNull();
+  });
+});
+
+describe('새 업무 영역', () => {
+  it('[BH-system-010] 공백만 입력하면 비어 있는 것', () => {
+    expect(canCreateName('')).toBe(false);
+    expect(canCreateName('   ')).toBe(false);
+    expect(canCreateName(' 산출물 ')).toBe(true);
+  });
+  it('[BH-system-015] 엑셀로 만들기 — 이름을 가지고, 비었으면 이름 없이', () => {
+    expect(excelHref(' 산출물 관리 ')).toBe('/import-excel?name=%EC%82%B0%EC%B6%9C%EB%AC%BC+%EA%B4%80%EB%A6%AC');
+    expect(excelHref('  ')).toBe('/import-excel');
+  });
+  it('[BH-system-011] 다음 화면 알림 문구', () => {
+    expect(createdText('산출물')).toBe('업무 영역 ‘산출물’을(를) 만들었습니다 — v1 작업 버전');
+  });
+  it('조사 — 받침 있음/없음 · 한글 아님', () => {
+    expect(josa('통합ERP', '이/가')).toBe('통합ERP이(가)');
+    expect(josa('요구사항관리', '이/가')).toBe('요구사항관리가');
+    expect(josa('인사', '을/를')).toBe('인사를');
+    expect(josa('회계팀', '을/를')).toBe('회계팀을');
+  });
+});
+
+describe('권한 — [+ 업무 영역](area.create) · ⋯ 영역 정보 수정(area.info), 9계정', () => {
+  const sysOf = (code: string) => ({ code, name: code === 'ERP' ? '통합ERP' : '요구사항관리' });
+  it('[BH-system-005][BH-system-006][BH-system-007] 모델러 · DA(담당) · Admin 보임 · 담당 밖 흐리게 + 이유 · 역할 없음 숨김', () => {
+    expect(addAreaAccess(meOf('tmod'), sysOf('ERP'), TODAY)).toEqual({ state: 'show' });
+    expect(addAreaAccess(meOf('tmodin'), sysOf('ERP'), TODAY)).toEqual({ state: 'show' });
+    expect(addAreaAccess(meOf('tda'), sysOf('ERP'), TODAY)).toEqual({ state: 'show' });
+    expect(addAreaAccess(meOf('tadm'), sysOf('RQMS'), TODAY)).toEqual({ state: 'show' });
+    expect(addAreaAccess(meOf('tda'), sysOf('RQMS'), TODAY)).toEqual({ state: 'dim', reason: '내 담당 시스템에 요구사항관리가 없어 업무 영역을 만들 수 없습니다' });
+    expect(addAreaAccess(meOf('tmodin'), sysOf('RQMS'), TODAY)).toEqual({ state: 'dim', reason: '내 담당 시스템에 요구사항관리가 없어 업무 영역을 만들 수 없습니다' });
+    for (const id of ['tbiz', 'town', 'taud', 'tview']) expect(addAreaAccess(meOf(id), sysOf('ERP'), TODAY)).toEqual({ state: 'hidden' });
+  });
+  it('[BH-system-006] 기한이 지난 모델러는 흐리게 + 기한 이유(역할은 있음)', () => {
+    const r = addAreaAccess(meOf('texp'), sysOf('ERP'), TODAY);
+    expect(r.state).toBe('dim');
+    expect(r.state === 'dim' && r.reason).toContain('사용 기한');
+  });
+  it('[BH-system-023][BH-system-024] 영역 정보 수정 — 모델러(담당) · Admin 보임, 모델러 담당 밖 흐리게 + 이유, DA · 업무 · 기관 · 감리 · 조회만 숨김(⋯ 없음)', () => {
+    const erp = area('a');
+    const rq = area('b', 'edit', { systemCode: 'RQMS' });
+    expect(areaInfoAccess(meOf('tmod'), erp, TODAY)).toEqual({ state: 'show' });
+    expect(areaInfoAccess(meOf('tadm'), rq, TODAY)).toEqual({ state: 'show' });
+    expect(areaInfoAccess(meOf('tmodin'), rq, TODAY)).toEqual({ state: 'dim', reason: AREA_INFO_DENY });
+    for (const id of ['tda', 'tbiz', 'town', 'taud', 'tview']) expect(areaInfoAccess(meOf(id), erp, TODAY)).toEqual({ state: 'hidden' });
+  });
+});
+
+describe('영역 정보 수정', () => {
+  it('[BH-system-027] 담당 후보 — (정하지 않음) + 지금 담당 + 나(편집 가능할 때) — 후보 목록 계약 없음(F-312)', () => {
+    const me = meOf('tmod');
+    expect(ownerOptions(null, me, true)).toEqual([
+      { value: '', label: '(정하지 않음)' },
+      { value: 'tmod', label: '시험 모델러(외주) (나)' },
+    ]);
+    expect(ownerOptions('kim', me, true).map((o) => o.value)).toEqual(['', 'kim', 'tmod']);
+    expect(ownerOptions('tmod', me, true).map((o) => o.value)).toEqual(['', 'tmod']);
+    expect(ownerOptions('kim', meOf('tadm'), false).map((o) => o.value)).toEqual(['', 'kim']);
+    expect(ownerLabel('tmod', me)).toBe('시험 모델러(외주) (나)');
+    expect(ownerLabel('kim', me)).toBe('kim');
+  });
+  it('[BH-system-030][BH-system-031] 바뀐 칸만 보낸다 — 바뀐 것 없음은 null, 이름은 앞뒤 공백 빼고', () => {
+    const a = area('a', 'edit', { name: '인사', description: '설명', owner: 'kim' });
+    expect(infoPatch(a, { name: ' 인사 ', description: '설명', owner: 'kim' })).toBeNull();
+    expect(infoPatch(a, { name: '인사관리', description: '설명', owner: 'kim' })).toEqual({ name: '인사관리' });
+    expect(infoPatch(a, { name: '인사', description: '새 설명', owner: '' })).toEqual({ description: '새 설명', owner: null });
+  });
+});
+
+describe('오류 갈래 — areasCreate · areasUpdateInfo', () => {
+  const err = (status: number, code: string, extra: Record<string, unknown> = {}) => ({ status, error: { code, message: '서버 문구. 원인. 다음', ...extra } as never });
+  it('[BH-system-013] 403 FORBIDDEN_SCOPE · FORBIDDEN(만들기) → ‘이 시스템에 업무 영역을 만들 권한이 없습니다’ 토스트', () => {
+    expect(areaFailure(err(403, 'FORBIDDEN_SCOPE'), 'create')).toEqual({ kind: 'toast', text: CREATE_DENY });
+    expect(areaFailure(err(403, 'FORBIDDEN'), 'create')).toEqual({ kind: 'toast', text: CREATE_DENY });
+  });
+  it('[BH-system-032] 403(저장) → ‘이 영역을 바꿀 권한이 없습니다(담당 모델러 · Admin)’', () => {
+    expect(areaFailure(err(403, 'FORBIDDEN_SCOPE'), 'save')).toEqual({ kind: 'toast', text: AREA_INFO_DENY });
+  });
+  it('[BH-system-012][BH-system-026] 403 FORBIDDEN_STALE_PERMISSION → 권한 바뀜 안내', () => {
+    expect(areaFailure(err(403, 'FORBIDDEN_STALE_PERMISSION'), 'create')).toEqual({ kind: 'toast', text: formatMessage('error.permission.changed') });
+  });
+  it('[BH-system-029] 409 이름 중복 → 이름 칸 오류', () => {
+    expect(areaFailure(err(409, 'CONFLICT_DUPLICATE', { field: 'name' }), 'save')).toEqual({ kind: 'field', text: AREA_DUP });
+    expect(areaFailure(err(409, 'CONFLICT_DUPLICATE'), 'create')).toEqual({ kind: 'field', text: AREA_DUP });
+  });
+  it('[BH-system-028] 400 이름 필수 → 이름 칸 ‘이름을 입력하세요’', () => {
+    expect(areaFailure(err(400, 'VALIDATION_REQUIRED_INPUT', { field: 'name' }), 'save')).toEqual({ kind: 'field', text: NAME_REQUIRED });
+  });
+  it('409 rev 경합 → 최신 상태를 다시 불러오라는 안내', () => {
+    expect(areaFailure(err(409, 'CONFLICT_STALE_REVISION'), 'save')).toEqual({ kind: 'toast', text: formatMessage('error.conflict.staleRevision') });
+  });
+  it('401 · 변경 전용 세션 → 세션 갈래', () => {
+    expect(areaFailure(err(401, 'SESSION_EXPIRED'), 'save')).toEqual({ kind: 'session' });
+    expect(areaFailure(err(403, 'SESSION_PASSWORD_CHANGE_REQUIRED'), 'create')).toEqual({ kind: 'session' });
+  });
+  it('네트워크 · 500 · 404 → §11.2 실패 문구', () => {
+    const t = areaFailure(undefined, 'create');
+    expect(t.kind === 'toast' && t.text.startsWith('만들지 않았습니다.')).toBe(true);
+    const s = areaFailure(err(500, 'SERVER_INTERNAL'), 'save');
+    expect(s.kind === 'toast' && s.text.startsWith('저장하지 않았습니다.')).toBe(true);
+    const n = areaFailure(err(404, 'NOT_FOUND'), 'save');
+    expect(n.kind === 'toast' && n.text.startsWith('저장하지 않았습니다.')).toBe(true);
+  });
+});
