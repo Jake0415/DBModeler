@@ -38,6 +38,8 @@ export interface CollabServer {
   revocation: RevocationListener;
   /** 적재된 문서(문서 이름 → 제어) */
   ctls: Map<string, DocCtl>;
+  /** /healthz 판정 — DB 응답 + LISTEN 연결 살아 있음 + 내리는 중 아님 */
+  health(): Promise<{ ok: boolean; db: boolean; listener: boolean; shuttingDown: boolean; docs: number }>;
   /** 정상 종료 — 새 연결 거부 · /healthz 503 → 조회 전용 → 대기열 저장 · 마지막 periodic → server-shutdown으로 닫기. 저장 못 한 갱신 수 */
   shutdown(): Promise<{ unsaved: number; ms: number }>;
 }
@@ -73,6 +75,11 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
     }
   }
   const revocation = new RevocationListener(pool, onUserChanged);
+  async function health() {
+    const down = shuttingDown;
+    const dbOk = down ? false : await store.ping();
+    return { ok: !down && !shuttingDown && dbOk && revocation.alive, db: dbOk, listener: revocation.alive, shuttingDown: down || shuttingDown, docs: ctls.size };
+  }
   await revocation.start();
 
   const server = new Server<Ctx>({
@@ -88,10 +95,9 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
     async onRequest({ request, response }: { request: IncomingMessage; response: ServerResponse }) {
       const path = (request.url ?? '').split('?')[0];
       if (path === '/healthz') {
-        const dbOk = shuttingDown ? false : await store.ping();
-        const ok = !shuttingDown && dbOk && revocation.alive;
-        response.writeHead(ok ? 200 : 503, { 'Content-Type': 'application/json' });
-        response.end(JSON.stringify({ status: ok ? 'ok' : 'unavailable', db: dbOk, listener: revocation.alive, shuttingDown, docs: ctls.size }));
+        const h = await health();
+        response.writeHead(h.ok ? 200 : 503, { 'Content-Type': 'application/json' });
+        response.end(JSON.stringify({ status: h.ok ? 'ok' : 'unavailable', ...h }));
       } else {
         response.writeHead(404, { 'Content-Type': 'text/plain' });
         response.end('not found');
@@ -297,7 +303,7 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
     return { unsaved, ms: Date.now() - t0 };
   }
 
-  return { port, url: `ws://127.0.0.1:${port}`, hocuspocus, store, revocation, ctls, shutdown };
+  return { port, url: `ws://127.0.0.1:${port}`, hocuspocus, store, revocation, ctls, health, shutdown };
 }
 
 /** 정한 시간 안에 끝나면 true(실패해도 끝난 것) */

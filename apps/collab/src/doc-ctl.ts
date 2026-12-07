@@ -395,7 +395,8 @@ export class DocCtl implements VersionGate {
 
   private kick(): void {
     if (this.flushing !== null || this.queue.length === 0 || this.retryTimer !== null || this.dead) return;
-    this.flushing = this.run().finally(() => { this.flushing = null; });
+    // 끝난 뒤 다시 본다 — run의 마지막 검사와 finally 사이에 들어온 항목이 멈춰 있지 않게
+    this.flushing = this.run().finally(() => { this.flushing = null; this.kick(); });
   }
 
   /** 대기열을 차례대로 저장 — 문서마다 한 번에 하나(순번 = 반영 순서). 던지지 않는다 */
@@ -457,6 +458,7 @@ export class DocCtl implements VersionGate {
     }
     this.flushError = e as Error;
     this.failures++;
+    if (this.failures === 1) console.error(`[collab] 저장 실패 — ${this.name}: ${(e as Error).message}(다시 시도, ACK 보류)`);
     this.failingSince ??= this.now();
     const delay = Math.min(this.cfg.retryMaxMs, this.cfg.retryBaseMs * 2 ** Math.min(this.failures - 1, 16));
     this.retryTimer = setTimeout(() => { this.retryTimer = null; this.kick(); }, delay);

@@ -1,0 +1,251 @@
+// T-P2-403 통합 — 실제 collab 서버(포트 0) + @hocuspocus/provider 클라이언트 + Testcontainers Postgres(0000 ~ 0007).
+// 인증 거부 사유 · Origin · 존재 숨김 · 조회 전용 · 검증 거부(저장 · 방송 없음) · 보정 트랜잭션 · 회수 · 역할 변경 · /healthz · 정상 종료.
+import http from 'node:http';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import * as Y from 'yjs';
+import {
+  addEntity, addRelation, checkStructure, deleteEntity, docName, entitiesMap, relationsMap, toSnapshot, type DelMark,
+} from '@neodb/model-doc';
+import { PW, startApi } from '../../../api/test/integration/api.js';
+import { startCollab, type CollabServer } from '../../src/server.js';
+import { TestClient, waitFor } from './client.js';
+import { startWorld, type World } from './setup.js';
+
+let w: World;
+let app: CollabServer;
+const open: TestClient[] = [];
+const origin = () => `http://127.0.0.1:${app.port}`;
+async function connect(who: string | null, name: string, o: { cookie?: string; origin?: string } = {}) {
+  const r = await TestClient.tryOpen({ url: app.url, name, cookie: o.cookie ?? (who ? w.tok[who] : undefined), origin: o.origin ?? origin() });
+  open.push(r.client);
+  return r;
+}
+const rows = async (area: string, user?: string | null) =>
+  Number((await w.sql<{ n: string }>(`select count(*) as n from model.ydoc_updates where area_id = $1 ${user === undefined ? '' : user === null ? 'and user_id is null' : 'and user_id = $2'}`, user ? [area, user] : [area]))[0]!.n);
+
+beforeAll(async () => {
+  w = await startWorld();
+  app = await startCollab(w.cfg(), () => undefined);
+}, 300_000);
+afterAll(async () => {
+  for (const c of open) c.destroy();
+  await app?.shutdown();
+  await w?.stop();
+});
+
+describe('인증(세션 쿠키 neodb_sid — 권한 영향 ①)', () => {
+  it('[RP-R02][ARCH-13.1] 쿠키 없음 session-invalid · 모르는 쿠키 session-expired · 회수 rev session-revoked · 중지 session-revoked · 변경 전용 session-invalid · 기한 지남 session-expired', async () => {
+    const name = docName(w.areas.hr, 1);
+    expect((await connect(null, name)).denied).toBe('session-invalid');
+    expect((await connect(null, name, { cookie: 'nope' })).denied).toBe('session-expired');
+    expect((await connect(null, name, { cookie: await w.newSession('mod', { rev: 99 }) })).denied).toBe('session-revoked');
+    expect((await connect('stopped', name)).denied).toBe('session-revoked');
+    expect((await connect('temp', name)).denied).toBe('session-invalid');
+    expect((await connect(null, name, { cookie: await w.newSession('mod', { expiresInMs: -1000 }) })).denied).toBe('session-expired');
+    expect((await connect(null, name, { cookie: await w.newSession('mod', { lastSeenAgoMs: 31 * 60_000 }) })).denied).toBe('session-expired');
+  });
+
+  it('[RP-R02] 실제 api 로그인 쿠키로 접속된다(같은 세션 저장 형식 · sha256)', async () => {
+    const api = await startApi(w.appUrl);
+    try {
+      const r = await api.login('mod2', PW);
+      expect(r.status).toBe(200);
+      const c = await connect(null, docName(w.areas.hr, 1), { cookie: r.cookie! });
+      expect(c.denied).toBeNull();
+      expect(c.client.readOnly).toBe(false);
+    } finally {
+      await api.app.close();
+    }
+  });
+
+  it('[RP-R02][ARCH-13.1] Origin이 요청 host와 다르면 업그레이드를 403으로 거부한다', async () => {
+    const status = (o: string) => new Promise<number>((resolve, reject) => {
+      const req = http.request({ host: '127.0.0.1', port: app.port, path: '/', headers: {
+        Connection: 'Upgrade', Upgrade: 'websocket', 'Sec-WebSocket-Version': '13', 'Sec-WebSocket-Key': 'dGhlIHNhbXBsZSBub25jZQ==', Origin: o,
+      } });
+      req.on('response', (res) => resolve(res.statusCode ?? 0));
+      req.on('upgrade', (res, sock) => { sock.destroy(); resolve(res.statusCode ?? 101); });
+      req.on('error', reject);
+      req.end();
+    });
+    expect(await status('http://evil.example')).toBe(403);
+    expect(await status('null')).toBe(403);
+    expect(await status(origin())).toBe(101);
+  });
+});
+
+describe('열람 범위 · 존재 숨김(권한 영향 ② · §13.2)', () => {
+  it('[RP-R02][ARCH-13.2] 범위 밖 · 없는 영역 · 지운 영역 · 없는 버전 · 형식 밖 이름은 모두 not-found(같은 답)', async () => {
+    const answers = [
+      (await connect('ext', docName(w.areas.hr, 1))).denied, // 감리 — 담당(FIN) 밖
+      (await connect('mod', docName('00000000-0000-4000-8000-000000000000', 1))).denied,
+      (await connect('mod', docName(w.areas.gone, 1))).denied,
+      (await connect('mod', docName(w.areas.hr, 2))).denied,
+      (await connect('mod', 'model:xyz:1')).denied,
+    ];
+    expect(answers).toEqual(['not-found', 'not-found', 'not-found', 'not-found', 'not-found']);
+    expect((await connect('ext', docName(w.areas.fin, 1))).denied).toBeNull(); // 담당 안은 열린다
+  });
+});
+
+describe('쓰기 판정(권한 영향 ③) · 검증 거부', () => {
+  it('[RP-R02][ARCH-13.1] 조회 전용 연결(DA · 담당 밖 biz · review 버전)의 쓰기는 read-only 거부 — DB 행 0 · 다른 연결에 방송 없음', async () => {
+    const name = docName(w.areas.hr2, 1);
+    const mod = (await connect('mod', name)).client;
+    const viewer = (await connect('viewer', name)).client;
+    const bizout = (await connect('bizout', name)).client;
+    const bizin = (await connect('bizin', name)).client;
+    expect([mod.readOnly, viewer.readOnly, bizout.readOnly, bizin.readOnly]).toEqual([false, true, true, false]);
+    addEntity(viewer.doc, { id: 'e-viewer', name: '몰래' });
+    addEntity(bizout.doc, { id: 'e-bizout', name: '몰래2' });
+    await waitFor(() => viewer.of('reject').length > 0 && bizout.of('reject').length > 0, 5000, '거부 알림');
+    expect(viewer.of('reject')[0]).toMatchObject({ reason: 'read-only' });
+    expect(typeof viewer.of('reject')[0]!.sv).toBe('string');
+    addEntity(bizin.doc, { id: 'e-bizin', name: '담당 biz' }); // biz는 담당 시스템 안 모든 영역 편집(FB-7a)
+    await waitFor(() => bizin.acked > 0 && mod.doc.getMap('entities').has('e-bizin'), 5000, 'biz 쓰기 반영');
+    expect(await rows(w.areas.hr2, 'viewer')).toBe(0);
+    expect(await rows(w.areas.hr2, 'bizout')).toBe(0);
+    expect(mod.doc.getMap('entities').has('e-viewer')).toBe(false);
+    expect(mod.doc.getMap('entities').has('e-bizout')).toBe(false);
+
+    const rv = (await connect('mod', docName(w.areas.review, 1))).client;
+    expect(rv.readOnly).toBe(true);
+    addEntity(rv.doc, { id: 'e-rv', name: '검토 중 편집' });
+    await waitFor(() => rv.of('reject').length > 0, 5000, 'review 거부');
+    expect(await rows(w.areas.review, 'mod')).toBe(0);
+  });
+
+  it('[RP-R02][ARCH-13.1] 참조 손상(없는 엔터티를 가리키는 관계) · 참조 사본 수정은 거부 — 저장 · 방송 · ACK 없음, 이름 중복 · 미완성 FK는 저장', async () => {
+    const area = await w.newArea('HR', '검증');
+    const name = docName(area, 1);
+    const a = (await connect('mod', name)).client;
+    const b = (await connect('mod2', name)).client;
+    addEntity(a.doc, { id: 'e-1', name: '고객' });
+    addEntity(a.doc, { id: 'e-ref', name: '참조', ref: { area: 'a-x', id: 'e-x' } });
+    await waitFor(() => a.acked >= 2 && b.doc.getMap('entities').has('e-ref'), 5000, '첫 쓰기');
+    const before = await rows(area);
+    const acked = a.acked;
+    addRelation(a.doc, { id: 'r-bad', from: 'e-1', to: 'e-none', kind: 'nonid' });
+    await waitFor(() => a.of('reject').length >= 1, 5000, '검증 거부');
+    expect(a.of('reject')[0]).toMatchObject({ reason: 'dangling-relation', issues: [{ code: 'dangling-relation', path: 'relations.r-bad.to' }] });
+    // 거부 알림을 받은 클라이언트는 복구 사본으로 떼어 내고 문서를 다시 받는다(§13.1 ‘거부’ 2) — 시험은 새 연결로 대신한다
+    a.destroy();
+    const a2 = (await connect('mod', name)).client;
+    (b.doc.getMap('entities').get('e-ref') as Y.Map<unknown>).set('name', '고침');
+    await waitFor(() => b.of('reject').length >= 1, 5000, '참조 사본 거부');
+    expect(b.of('reject')[0]).toMatchObject({ reason: 'ref-modified' });
+    b.destroy();
+    addEntity(a2.doc, { id: 'e-dup', name: '고객' }); // 이름 중복
+    addRelation(a2.doc, { id: 'r-nofk', from: 'e-1', to: 'e-dup', kind: 'nonid' }); // 미완성 FK(짝 없음)
+    await waitFor(() => a2.acked >= 2, 5000, '중복 · 미완성 FK 저장');
+    expect(await rows(area)).toBe(before + 2);
+    expect(a.acked).toBe(acked);
+    const c = (await connect('mod3', name)).client;
+    expect(relationsMap(c.doc).has('r-bad')).toBe(false);
+    expect(relationsMap(c.doc).has('r-nofk')).toBe(true);
+    expect((entitiesMap(c.doc).get('e-ref') as Y.Map<unknown>).get('name')).toBe('참조');
+  });
+
+  it('[RP-R02][ARCH-13.1] 보정 트랜잭션 — 지움(관계를 모름) ‖ 관계 이음이 합쳐진 손상을 서버가 같은 grp로 제자리 지움, user_id null 행 · 두 연결 알림', async () => {
+    const area = await w.newArea('HR', '보정');
+    const name = docName(area, 1);
+    const a = (await connect('mod', name)).client;
+    addEntity(a.doc, { id: 'e-a', name: 'A' });
+    addEntity(a.doc, { id: 'e-b', name: 'B' });
+    await waitFor(() => a.acked >= 2, 5000, '준비');
+    // A가 (관계를 모르는 채로) e-b를 지운 편집 — 오프라인 사본에서 만들어 B가 관계를 이은 뒤에 도착시킨다
+    const offline = new Y.Doc();
+    Y.applyUpdate(offline, Y.encodeStateAsUpdate(a.doc));
+    const sv = Y.encodeStateVector(offline);
+    deleteEntity(offline, 'e-b', { by: 'mod', grp: 'g-del' });
+    const delUpdate = Y.encodeStateAsUpdate(offline, sv);
+    const b = (await connect('mod2', name)).client;
+    addRelation(b.doc, { id: 'r-ab', from: 'e-a', to: 'e-b', kind: 'nonid' });
+    await waitFor(() => b.acked >= 2 && relationsMap(a.doc).has('r-ab'), 5000, 'B 관계 저장');
+    const fixedBefore = await rows(area, null);
+    // A의 문서는 관계를 이미 받았으므로, 관계를 모르는 지움은 A 문서가 아닌 새 연결(같은 사용자)로 보낸다
+    const a3 = (await connect('mod', name)).client;
+    Y.applyUpdate(a3.doc, delUpdate);
+    await waitFor(() => a.of('fixed').length > 0 && b.of('fixed').length > 0, 8000, '보정 알림');
+    expect(a.of('fixed')[0]).toEqual({ t: 'fixed', ids: ['r-ab'], grp: 'g-del' });
+    expect(b.of('fixed')[0]).toEqual({ t: 'fixed', ids: ['r-ab'], grp: 'g-del' });
+    await waitFor(() => ((relationsMap(b.doc).get('r-ab') as Y.Map<unknown> | undefined)?.get('del') as DelMark | undefined)?.grp === 'g-del', 5000, '보정 반영');
+    expect(checkStructure(b.doc)).toEqual([]);
+    expect(a3.of('reject')).toEqual([]); // 지움은 거부되지 않았다
+    expect(a3.of('fixed')[0]).toEqual({ t: 'fixed', ids: ['r-ab'], grp: 'g-del' });
+    await new Promise((r) => setTimeout(r, 300));
+    expect(await rows(area, null)).toBe(fixedBefore + 1);
+    const items = await w.sql<{ item_key: string }>(`select item_key from model.item_changes where area_id = $1 and user_id is null`, [area]);
+    expect(items.map((i) => i.item_key)).toEqual(['r-ab']);
+    expect(toSnapshot(b.doc).relations.map((r) => r.id)).toEqual([]); // 살아 있는 관계 없음
+  });
+});
+
+describe('회수 · 역할 변경(권한 영향 ④ · §13.6)', () => {
+  it('[RP-R02][ARCH-13.1] iam_sess_rev 알림 → 열린 연결을 session-revoked로 닫는다', async () => {
+    const tok = await w.newSession('mod3');
+    const c = (await connect(null, docName(w.areas.hr, 1), { cookie: tok })).client;
+    const t0 = performance.now();
+    await w.sql(`update iam.users set sess_rev = sess_rev + 1 where id = 'mod3'`);
+    await w.sql(`select pg_notify('iam_sess_rev', $1)`, [JSON.stringify({ userId: 'mod3', rev: 0 })]);
+    await waitFor(() => c.closeReasons.includes('session-revoked'), 5000, '회수 닫힘');
+    expect(performance.now() - t0).toBeLessThan(5000);
+    // 같은 쿠키로 다시 붙어도 회수
+    expect((await connect(null, docName(w.areas.hr, 1), { cookie: tok })).denied).toBe('session-revoked');
+    w.tok.mod3 = await w.newSession('mod3');
+  });
+
+  it('[RP-R02][ARCH-13.1] 역할 변경(회수 없이) 알림 → 다음 판정부터 조회 전용 — 쓰기는 read-only 거부', async () => {
+    const area = await w.newArea('HR', '역할변경');
+    const c = (await connect('bizin', docName(area, 1))).client;
+    expect(c.readOnly).toBe(false);
+    await w.sql(`delete from iam.user_roles where user_id = 'bizin'`);
+    await w.sql(`select pg_notify('iam_sess_rev', $1)`, [JSON.stringify({ userId: 'bizin', rev: 0 })]);
+    await waitFor(() => c.readOnly === true, 5000, '조회 전용 전환');
+    addEntity(c.doc, { id: 'e-late', name: '늦은 편집' });
+    await waitFor(() => c.of('reject').length > 0, 5000, '거부');
+    expect(c.of('reject')[0]!.reason).toBe('read-only');
+    expect(await rows(area, 'bizin')).toBe(0);
+    await w.sql(`insert into iam.user_roles (user_id, role) values ('bizin', 'biz')`);
+  });
+});
+
+describe('/healthz · LISTEN 다시 붙기', () => {
+  const get = (path: string) => new Promise<{ status: number; body: string }>((resolve, reject) => {
+    http.get({ host: '127.0.0.1', port: app.port, path }, (res) => {
+      let body = '';
+      res.on('data', (d) => { body += d; });
+      res.on('end', () => resolve({ status: res.statusCode ?? 0, body }));
+    }).on('error', reject);
+  });
+  it('[RP-R02] DB 응답 + LISTEN 살아 있음 → 200, LISTEN 끊김 → 503, 다시 붙으면 200 · 다른 경로 404', async () => {
+    expect((await get('/healthz')).status).toBe(200);
+    expect(JSON.parse((await get('/healthz')).body)).toMatchObject({ status: 'ok', db: true, listener: true });
+    app.revocation.dropForTest();
+    expect((await get('/healthz')).status).toBe(503);
+    await waitFor(() => app.revocation.alive, 5000, 'LISTEN 다시 붙음');
+    expect((await get('/healthz')).status).toBe(200);
+    expect((await get('/other')).status).toBe(404);
+  });
+});
+
+describe('정상 종료', () => {
+  it('[RP-R02][ARCH-13.1] 종료 → /healthz 503 · 조회 전용 · 대기열 저장 · 마지막 periodic · server-shutdown으로 닫기', async () => {
+    const app2 = await startCollab(w.cfg(), () => undefined);
+    const area = await w.newArea('HR', '종료');
+    const c = await TestClient.open({ url: app2.url, name: docName(area, 1), cookie: w.tok.mod, origin: `http://127.0.0.1:${app2.port}` });
+    open.push(c);
+    for (let i = 0; i < 30; i++) addEntity(c.doc, { id: `e-${i}`, name: `엔터티${i}` });
+    await waitFor(() => app2.ctls.get(docName(area, 1))!.stats.stored + app2.ctls.get(docName(area, 1))!.pendingUpdates >= 30, 5000, '반영');
+    const stopping = app2.shutdown();
+    expect((await app2.health()).ok).toBe(false);
+    const r = await stopping;
+    expect(r.unsaved).toBe(0);
+    expect(r.ms).toBeLessThan(10_000);
+    await waitFor(() => c.closeReasons.includes('server-shutdown'), 5000, '종료 닫기');
+    expect(await rows(area, 'mod')).toBe(30);
+    const cp = await w.sql<{ seq: string }>(`select max(seq) as seq from model.ydoc_checkpoints where area_id = $1 and kind = 'periodic'`, [area]);
+    const max = await w.sql<{ seq: string }>(`select max(seq) as seq from model.ydoc_updates where area_id = $1`, [area]);
+    expect(Number(cp[0]!.seq)).toBe(Number(max[0]!.seq));
+  });
+});
