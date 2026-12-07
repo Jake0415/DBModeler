@@ -329,7 +329,7 @@
 | F-322 | T-P2-404 보고 · D-033 | 2026-12-07 | 중간 | catalog.openapi.json catalogUpdateSystem x-errors | D-033 되돌리기 플래그(NEODB_POLICY_LOOSEN_REQUIRES_CONFIRM → 409)를 넣으려면 조각 x-errors에 CONFLICT_STATE 추가 필요 — 지금은 플래그 없음(바로 적용 + 감사만) | P2 계약 묶음 끝(T-P2-101b) · 늦어도 P4 두 사람 확인 | 열림 |
 | F-323 | T-P2-404 보고 | 2026-12-07 | 낮음 | packages/db src/index · apps/api test/integration/catalog.test.ts | seedCatalogDefaults가 @neodb/db 색인에서 안 내보내져 통합 시험이 상대 경로로 가져옴 | P2 계약 묶음 끝 | 열림 |
 | F-324 | T-P2-404 보고 | 2026-12-07 | 높음(404 리뷰 TP2404-01) | apps/api catalog · 공통 | Idempotency-Key를 계약에 필수로 적었지만 서버는 저장 · 중복 억제를 하지 않음(저장 표 없음 — 고유 제약 409로 대신). F-318(화면 키 재사용)과 같이 처리 | T-P2-011 공용 멱등 키(D-034) | 열림 |
-| F-325 | T-P2-009 리뷰(TP2009-02) | 2026-12-07 | 중간 | scripts/test/release-bundle.test.ts:301 · 583 | 시간 초과 · Promise.all 한 분기 실패 뒤에도 남은 실행이 계속 — afterAll 폴더 삭제와 경합 · 멈춘 자식이 슬롯 점유. 009 수정 1에서 함께면 닫음 | 다음 도구 작업 | 009 수정 1 193032e에서 고침 — 병합 시 닫음 |
+| F-325 | T-P2-009 리뷰(TP2009-02) | 2026-12-07 | 중간 | scripts/test/release-bundle.test.ts:301 · 583 | 시간 초과 · Promise.all 한 분기 실패 뒤에도 남은 실행이 계속 — afterAll 폴더 삭제와 경합 · 멈춘 자식이 슬롯 점유. 009 수정 1에서 함께면 닫음 | 다음 도구 작업 | 닫음 — 009 병합 0d4ab6a |
 | F-326 | T-P2-009 리뷰(TP2009-03) | 2026-12-07 | 낮음 | scripts/test/release-bundle.test.ts:454 | 이미지 표가 없을 때 가짜 docker inspect가 예전처럼 stderr에 파일 열기 오류를 내지 않음(종료 코드 · 결과는 같음) | 다음 도구 작업 | 열림 |
 | F-327 | T-P2-404 리뷰(TP2404-04) | 2026-12-07 | 중간 | apps/api catalog.service.ts:240 | 시스템 · 영역 PATCH가 일부만 바뀌어도 모든 정보 칸을 UPDATE — UPDATE OF name 트리거가 쓸데없이 실행. 바뀐 칸 + rev만 | P2 묶음 끝(404 수정에서 함께면 닫음) | 열림 |
 | F-328 | T-P2-404 리뷰(TP2404-05) | 2026-12-07 | 중간 | apps/api catalog.service.ts:417 | JSONB 규칙과 입력의 속성 순서 차이로 JSON.stringify 비교가 같은 규칙을 변경으로 판정 → rev 증가 · 감사 추가 | P2 묶음 끝(404 수정에서 함께면 닫음) | 열림 |
@@ -339,5 +339,8 @@
 | F-332 | T-P2-404 리뷰(TP2404-09) | 2026-12-07 | 낮음 | apps/api catalog-input.ts:194 | 비정규 base64url도 같은 cursor로 해석 | P2 묶음 끝(404 수정에서 함께면 닫음) | 열림 |
 | F-333 | T-P2-102 수정 1 보고 | 2026-12-07 | 낮음 | apps/api dict.sql.ts | 앞쪽 이름(예: ‘고객’) 빈 검색 cursor 질의를 플래너가 순차 검색 + top-N 정렬로 고름(약 170ms, 옛 코드부터) | P2 104(성능 재측정) | 열림 |
 | F-334 | T-P2-102 재리뷰 1(TP2102-R1-01) | 2026-12-07 | 중간 | packages/api-client/contract/fragments/dict.openapi.json:16 | 빈 검색 정렬 설명이 ‘이름 → 종류 → id’인데 실제 SQL은 ‘이름 → id → 종류’ — 설명 · 생성물 주석 정정 | P2 계약 묶음 끝(T-P2-101b) | 열림 |
+| F-335 | T-P2-009 재리뷰 1(TP2009-R1-01) | 2026-12-07 | 중간 | scripts/test/release-bundle.test.ts | 시간 초과 정리가 비Windows에서 자손 프로세스 그룹까지 끝내지 않음(지금 시험은 Windows에서만 돎) | P6 | 열림 |
+| F-336 | T-P2-009 재리뷰 1(TP2009-R1-02) | 2026-12-07 | 낮음 | scripts/test/release-bundle.test.ts | 끝난 자식의 PID가 재사용되면 taskkill이 다른 프로세스를 끝낼 수 있음 — 끝남 여부 확인 뒤 종료 | P6 | 열림 |
+| F-337 | D-035 | 2026-12-07 | 중간 | infra/release/neodb.sh | [속도] 신뢰 경계(소유자 · 권한) stat 검사 결과 캐시로 설치 묶음 시험 300초 목표 — 보안 검사 동작 변경이라 TOCTOU 검토 함께 | P6 | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
