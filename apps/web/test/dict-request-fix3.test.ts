@@ -76,7 +76,7 @@ describe('[R2-02] 제출 직전 비교 = 요청 본문 전체', () => {
     expect(f.sent).toHaveLength(0);
     fireEvent.click($('#rq-go')!);
     await waitFor(() => expect(f.sent).toHaveLength(1));
-    expect(f.sent[0]!.body.items[0]!.after).toEqual({ dataType: 'N' });
+    expect(f.sent[0]!.body.items[0]!.after).toEqual({ dataType: 'N', length: null, scale: null }); // 204b: 물리 타입은 dataType · length · scale로 나눠 보낸다(괄호 없음 = 길이 없음)
   });
 });
 
