@@ -383,7 +383,7 @@ export type DictSearchPage = {
      */
     mode: 'all' | 'prefix' | 'contains';
     /**
-     * 다음 쪽 cursor(빈 검색만 — 이름 · id 키셋) — 마지막 쪽이거나 검색어가 있으면 null(D-032)
+     * 다음 쪽 cursor(빈 검색만 — 이름 · 종류 · id 키셋) — 마지막 쪽이거나 검색어가 있으면 null(D-032)
      */
     nextCursor: string | null;
     /**
@@ -1102,7 +1102,7 @@ export type DictionarySearchItemsData = {
     path?: never;
     query?: {
         /**
-         * 앞 쪽 응답의 nextCursor(키셋 — 정렬 키 이름 · id). 첫 쪽은 비운다. 빈 검색에서만 쓴다(검색어와 함께 주면 400 VALIDATION_FORMAT field cursor — D-032)
+         * 앞 쪽 응답의 nextCursor(키셋 — 정렬 키 이름 · 종류 · id). 첫 쪽은 비운다. 빈 검색에서만 쓴다(검색어와 함께 주면 400 VALIDATION_FORMAT field cursor — D-032)
          */
         cursor?: string;
         /**
