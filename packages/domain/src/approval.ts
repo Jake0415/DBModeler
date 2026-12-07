@@ -176,7 +176,7 @@ export type ReservationKey =
 /* ---------- outbox(§13.5) ---------- */
 
 /** topic — 받는 쪽 처리기는 worker outbox.dispatch의 topic별 자리. W1은 처리기 없음(전달 표시만) */
-export const OUTBOX_TOPICS = ['appr.notify', 'dict.applied'] as const;
+export const OUTBOX_TOPICS = ['appr.notify', 'dict.applied', 'intake.read'] as const;
 export type OutboxTopic = (typeof OUTBOX_TOPICS)[number];
 
 /** outbox 행 쓰기 입력 — bizKey가 같으면 두 번째는 쓰지 않는다(중복 억제) */
