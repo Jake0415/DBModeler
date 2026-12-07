@@ -1,6 +1,45 @@
+/**
+ * 신청 초안(MD-18 · DX-03) — 이름 붙인 바구니 보관 · 불러오기 · 합치기 · 지우기. 사용자별 브라우저 저장
+ * (목업 app.js 1258 ~ 1260줄 getDrafts · dictionary.html 713줄 ~ — 서버 초안 계약 없음, 제품 설명의 ‘계정별 서버 저장’은 계약이 생기면).
+ */
 import type { Basket, BasketRow } from './basket';
-export interface Draft { id: string; name: string; at: string; items: BasketRow[]; reason: string }
-export const readDrafts = (_s: Storage, _u: string): Draft[] => [];
-export const writeDrafts = (_s: Storage, _u: string, _l: Draft[]) => undefined;
-export const addDraft = (l: Draft[], _n: string, _b: Basket, _d: Date, _id: string): Draft[] => l;
-export const removeDraft = (l: Draft[], _id: string) => l;
+
+export interface Draft {
+  id: string;
+  name: string;
+  /** 보관 시각(ISO) */
+  at: string;
+  items: BasketRow[];
+  reason: string;
+}
+
+export const draftStorageKey = (uid: string) => `neodb-dict-drafts-${uid}`;
+/** 초안 상한 — 오래된 것부터 밀려난다 */
+export const DRAFT_MAX = 20;
+
+const isRec = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+export function readDrafts(storage: Storage, uid: string): Draft[] {
+  try {
+    const o: unknown = JSON.parse(storage.getItem(draftStorageKey(uid)) ?? '[]');
+    return Array.isArray(o) ? o.filter((d): d is Draft => isRec(d) && typeof d.id === 'string' && typeof d.name === 'string' && Array.isArray(d.items)) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function writeDrafts(storage: Storage, uid: string, list: readonly Draft[]): void {
+  try {
+    storage.setItem(draftStorageKey(uid), JSON.stringify(list));
+  } catch {
+    /* 저장 공간이 꽉 참 */
+  }
+}
+
+/** 지금 바구니를 초안으로 — 새 초안이 맨 앞. 이름이 비면 ‘초안 n’ */
+export function addDraft(list: readonly Draft[], name: string, b: Basket, now: Date, id: string): Draft[] {
+  const nm = name.trim() || `초안 ${list.length + 1}`;
+  return [{ id, name: nm, at: now.toISOString(), items: b.items, reason: b.reason }, ...list].slice(0, DRAFT_MAX);
+}
+
+export const removeDraft = (list: readonly Draft[], id: string): Draft[] => list.filter((d) => d.id !== id);

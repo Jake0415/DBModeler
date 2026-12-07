@@ -1,11 +1,135 @@
-import type { DictItemOp, DictKind } from '@neodb/domain';
-export interface BasketRow { key: string; kind: DictKind; op: DictItemOp; id?: string; ver?: number; name: string; abbr?: string; dom?: string; parts?: string[]; dep?: string[]; vals?: Record<string, string>; chg?: Record<string, readonly [string, string]>; why?: string; from?: string }
-export interface Basket { items: BasketRow[]; reason: string; dupWhy: string; at: string }
-export const EMPTY_BASKET: Basket = { items: [], reason: '', dupWhy: '', at: '' };
-export const basketStorageKey = (_u: string) => 'x';
-export const readBasket = (_s: Storage, _u: string): Basket => EMPTY_BASKET;
-export const writeBasket = (_s: Storage, _u: string, b: Basket, _n: Date): Basket => b;
-export const addRows = (b: Basket, _r: BasketRow[]) => ({ basket: b, added: 0, skipped: 0, merged: 0 });
-export const removeRow = (b: Basket, _k: string) => b;
-export const orderRows = (r: BasketRow[]) => r;
-export const basketBlock = (_r: BasketRow[]): string | null => null;
+/**
+ * 사전 신청 바구니(MD-13 · DX-02 · 03 · 09) — 사용자별 브라우저 저장(목업 app.js 1126 ~ 1127줄 getBasket · saveBasket — 서버 바구니 계약 없음).
+ * 담은 것이 그대로 결재 문서가 된다. 순서는 rules basketOrder(목업 orderItems — 단어 → 도메인 → 용어 → 코드, 그다음 변경 · 미사용 · 삭제).
+ */
+import type { DictBasketItem, DictItemOp, DictKind } from '@neodb/domain';
+import { DICT_KINDS, DICT_ITEM_OPS } from '@neodb/domain';
+import { basketOrder } from '@neodb/rules';
+
+/** 바뀐 칸 — 목업 chg[칸 이름] = [지금, 바꿀 값] */
+export type FieldChange = readonly [string, string];
+
+/** 바구니 한 줄 — DictBasketItem(판정 칸) + 화면이 들고 있는 신청 값 */
+export interface BasketRow {
+  key: string;
+  kind: DictKind;
+  op: DictItemOp;
+  /** 변경 · 미사용 · 삭제: 대상 항목 ID · 읽을 때 버전 */
+  id?: string;
+  ver?: number;
+  name: string;
+  abbr?: string;
+  dom?: string;
+  parts?: string[];
+  dep?: string[];
+  /** 신규 값(영문명 eng · 설명 desc · 이음동의어 syn · 금칙어 forbid · 형식단어 fmt · 도메인 group · dataType · len · scale · allow · sec) */
+  vals?: Record<string, string>;
+  /** 변경: 바꾼 칸만 */
+  chg?: Record<string, FieldChange>;
+  /** 사용 중지 · 삭제 사유 */
+  why?: string;
+  /** 어디서 왔나(분해: … · 복사 · 직접 등록) — 바구니 줄 아래 흐린 글 */
+  from?: string;
+}
+
+export interface Basket {
+  items: BasketRow[];
+  reason: string;
+  /** 약어 중복 허용 사유(MD-01 📝) */
+  dupWhy: string;
+  /** 마지막 저장 시각(ISO) */
+  at: string;
+}
+
+export const EMPTY_BASKET: Basket = Object.freeze({ items: [], reason: '', dupWhy: '', at: '' }) as Basket;
+
+export const basketStorageKey = (uid: string) => `neodb-basket-${uid}`;
+
+/** 동작 이름 — 바구니 배지 · 토스트(목업 actLabel) */
+export const OP_LABEL: Readonly<Record<DictItemOp, string>> = { add: '신규', change: '변경', retire: '사용 중지', delete: '삭제' };
+
+const isRec = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+const str = (v: unknown) => (typeof v === 'string' ? v : '');
+
+function rowOf(v: unknown): BasketRow | null {
+  if (!isRec(v) || typeof v.key !== 'string' || typeof v.name !== 'string') return null;
+  if (!(DICT_KINDS as readonly unknown[]).includes(v.kind) || !(DICT_ITEM_OPS as readonly unknown[]).includes(v.op)) return null;
+  return v as unknown as BasketRow;
+}
+
+export function readBasket(storage: Storage, uid: string): Basket {
+  try {
+    const raw = storage.getItem(basketStorageKey(uid));
+    if (!raw) return EMPTY_BASKET;
+    const o: unknown = JSON.parse(raw);
+    if (!isRec(o)) return EMPTY_BASKET;
+    const items = Array.isArray(o.items) ? o.items.map(rowOf).filter((x): x is BasketRow => x !== null) : [];
+    return { items, reason: str(o.reason), dupWhy: str(o.dupWhy), at: str(o.at) };
+  } catch {
+    return EMPTY_BASKET;
+  }
+}
+
+export function writeBasket(storage: Storage, uid: string, b: Basket, now: Date): Basket {
+  const out = { ...b, at: now.toISOString() };
+  try {
+    storage.setItem(basketStorageKey(uid), JSON.stringify(out));
+  } catch {
+    /* 저장 공간이 꽉 참 — 화면 상태는 그대로 쓴다 */
+  }
+  return out;
+}
+
+export const newRowKey = () => `b${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+
+/** 같은 항목 — 같은 id, 신규끼리는 같은 종류 + 이름(목업 addToBasket) */
+const sameRow = (a: BasketRow, b: BasketRow) => (a.id ? a.id === b.id : !b.id && a.kind === b.kind && a.name === b.name);
+
+/** 담기 — 같은 항목은 건너뛰고, 같은 항목 변경 두 번은 칸별로 합친다(뒤 값이 이김) */
+export function addRows(b: Basket, rows: readonly BasketRow[]): { basket: Basket; added: number; skipped: number; merged: number } {
+  const items = b.items.map((x) => ({ ...x }));
+  let added = 0;
+  let skipped = 0;
+  let merged = 0;
+  for (const r of rows) {
+    const same = items.find((x) => sameRow(r, x));
+    if (same && r.id && same.op === 'change' && r.op === 'change') {
+      same.chg = { ...same.chg, ...r.chg };
+      merged++;
+    } else if (same) skipped++;
+    else {
+      items.push({ ...r });
+      added++;
+    }
+  }
+  return { basket: { ...b, items }, added, skipped, merged };
+}
+
+export const removeRow = (b: Basket, key: string): Basket => ({ ...b, items: b.items.filter((x) => x.key !== key) });
+
+const toItem = (r: BasketRow): DictBasketItem => {
+  const o: DictBasketItem = { key: r.key, kind: r.kind, op: r.op, name: r.name };
+  if (r.id !== undefined) o.id = r.id;
+  if (r.ver !== undefined) o.ver = r.ver;
+  if (r.abbr !== undefined) o.abbr = r.abbr;
+  if (r.dom !== undefined) o.dom = r.dom;
+  if (r.parts !== undefined) o.parts = r.parts;
+  return o;
+};
+
+/** 의존 순서 — rules basketOrder로 정렬하고 dep를 채운다. 화면 칸(vals · chg · why …)은 그대로 */
+export function orderRows(rows: readonly BasketRow[]): BasketRow[] {
+  const byKey = new Map(rows.map((r) => [r.key, r]));
+  return basketOrder(rows.map(toItem)).map((o) => {
+    const { dep: _old, ...r } = byKey.get(o.key)!;
+    return o.dep ? { ...r, dep: o.dep } : r;
+  });
+}
+
+/** 신청을 막는 이유(목업 queueBlock) — 없으면 null. 규칙 검사(checkItem)는 포트(check.ts — D-036) */
+export function basketBlock(rows: readonly BasketRow[]): string | null {
+  if (!rows.length) return '바구니가 비어 있습니다';
+  if (rows.some((r) => r.op === 'change' && !Object.keys(r.chg ?? {}).length)) return '변경 행에 바꾼 칸이 없습니다 — [고치기]로 값을 바꾸세요';
+  if (rows.some((r) => (r.op === 'retire' || r.op === 'delete') && !(r.why ?? '').trim())) return '사용 중지 · 삭제 사유를 입력하세요';
+  return null;
+}
