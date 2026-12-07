@@ -10,6 +10,7 @@
     "dev": "tsc -b && node --env-file-if-exists=../../.env dist/main.js"
   },
   "dependencies": {
+    "pg": "^8.23.1",
     "pg-boss": "^12.41.0"
   }
 }

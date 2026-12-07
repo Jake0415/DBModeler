@@ -61,3 +61,9 @@ describe('설치 설정', () => {
     expect(() => loadInstallConfig({ DATABASE_URL: 'postgres://Bad%22Role:pw@h/d', DATABASE_OWNER_URL: OWNER })).toThrow(/계정 이름/);
   });
 });
+
+describe('설치 설정 — 특수 역할(TP2200-01)', () => {
+  it.each(['public', 'PUBLIC'])('[T-P2-200] DATABASE_URL 사용자가 %s이면 실패', (u) => {
+    expect(() => loadInstallConfig({ DATABASE_URL: `postgres://${u}:pw@h/d`, DATABASE_OWNER_URL: OWNER })).toThrow(/PUBLIC/);
+  });
+});

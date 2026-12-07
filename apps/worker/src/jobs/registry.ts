@@ -14,7 +14,7 @@ export interface RetryPolicy {
   delaySec: number;
   /** 지수 백오프(지연 × 2^재시도 + 흔들림) */
   backoff: boolean;
-  /** 백오프 최대 지연 초(선택 — delaySec 이상 3600 이하) */
+  /** 백오프 최대 지연 초(선택 — backoff: true일 때만, delaySec 이상 3600 이하) */
   delayMaxSec?: number;
 }
 
@@ -74,6 +74,8 @@ export function defineJob<T extends object>(spec: JobSpec<T>): JobDefinition<T> 
   if (typeof retry.backoff !== 'boolean') problems.push('retry.backoff는 true · false여야 합니다');
   if (retry.delayMaxSec !== undefined && (!inRange(retry.delayMaxSec, RETRY_DELAY_RANGE) || retry.delayMaxSec < retry.delaySec)) {
     problems.push(`retry.delayMaxSec=${retry.delayMaxSec} — delaySec(${retry.delaySec}) 이상 ${RETRY_DELAY_RANGE.max} 이하 정수여야 합니다`);
+  } else if (retry.delayMaxSec !== undefined && retry.backoff === false) {
+    problems.push(`retry.delayMaxSec=${retry.delayMaxSec} — 최대 지연은 지수 백오프(backoff: true)일 때만 쓸 수 있습니다(pg-boss가 큐 설치를 거부)`);
   }
   if (problems.length) throw new JobDefinitionError(`${at} 등록 실패: ${problems.join(' · ')}`);
   const def: JobDefinition<T> = Object.freeze({

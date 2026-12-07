@@ -41,6 +41,7 @@ describe('작업 등록 규칙 — 시간 제한 · 재시도', () => {
     ['지연 음수', { delaySec: -1 }, /retry\.delaySec.*0 ~ 3600/],
     ['지연 초과', { delaySec: 3601 }, /retry\.delaySec/],
     ['최대 지연이 지연보다 작음', { delaySec: 60, delayMaxSec: 10 }, /retry\.delayMaxSec/],
+    ['백오프 없이 최대 지연(TP2200-02)', { backoff: false, delaySec: 10, delayMaxSec: 60 }, /retry\.delayMaxSec.*backoff/],
   ])('[T-P2-200] 재시도 범위 밖(%s)이면 실패한다', (_why, retry, msg) => {
     expect(() => defineJob({ ...base, retry })).toThrow(msg);
   });

@@ -35,10 +35,12 @@ let releaseKeyed!: () => void;
 const keyedGate = new Promise<void>((r) => { releaseKeyed = r; });
 let slowStarted = false;
 let slowFinished = false;
+let releaseSlow!: () => void;
+const slowGate = new Promise<void>((r) => { releaseSlow = r; });
 const okJob = defineJob<{ n: number }>({ name: 'test.ok', timeoutSec: 30, handler: async () => { runs.ok! += 1; } });
 const failJob = defineJob({ name: 'test.fail', timeoutSec: 30, retry: { limit: 1, delaySec: 0, backoff: false }, handler: async () => { runs.fail! += 1; throw new Error('일부러 실패'); } });
 const keyedJob = defineJob<{ eventId: string }>({ name: 'test.keyed', timeoutSec: 30, dedupeKey: (d) => `ev:${d.eventId}`, handler: async () => { runs.keyed! += 1; await keyedGate; } });
-const slowJob = defineJob({ name: 'test.slow', timeoutSec: 30, handler: async () => { slowStarted = true; await new Promise((r) => setTimeout(r, 1500)); slowFinished = true; } });
+const slowJob = defineJob({ name: 'test.slow', timeoutSec: 30, handler: async () => { slowStarted = true; await slowGate; slowFinished = true; } });
 const stuckJob = defineJob({ name: 'test.stuck', timeoutSec: 30, retry: { limit: 2, delaySec: 60, backoff: false }, handler: () => new Promise<void>(() => {}) });
 const registry = createRegistry([okJob, failJob, keyedJob, slowJob, stuckJob]);
 
@@ -72,6 +74,21 @@ describe('worker 통합', () => {
     expect(schemas[0]!.n).toBe('0');
   });
 
+  it.each([
+    ['특수 역할 public', 'public', /PUBLIC/],
+    ['특수 역할 PUBLIC', 'PUBLIC', /PUBLIC/],
+    ['소유 계정 자신', 'neodb_owner', /소유 계정/],
+    ['존재하지 않는 역할', 'neodb_nobody', /없습니다/],
+    ['superuser', 'SUPER', /superuser/],
+  ])('[T-P2-200] 권한 받을 대상이 %s이면 SQL을 실행하기 전에 거부한다(TP2200-01)', async (_why, role, msg) => {
+    const appRole = role === 'SUPER' ? decodeURIComponent(new URL(rpg.superUri()).username) : role;
+    const err = await installWorkerSchema({ ownerUrl: ownerUrl(), appRole, registry, log }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(Error);
+    expect((err as Error).message).toMatch(msg);
+    const schemas = await superQuery<{ n: string }>("SELECT count(*)::text AS n FROM pg_namespace WHERE nspname = 'pgboss'");
+    expect(schemas[0]!.n).toBe('0');
+  });
+
   it('[T-P2-200] 설치 명령(소유 계정)은 두 번 실행해도 안전하고 neodb_app에 DDL 없는 권한만 준다', async () => {
     const first = await installWorkerSchema({ ownerUrl: ownerUrl(), appRole: 'neodb_app', registry, log });
     const second = await installWorkerSchema({ ownerUrl: ownerUrl(), appRole: 'neodb_app', registry, log });
@@ -89,6 +106,30 @@ describe('worker 통합', () => {
     const [q] = await superQuery<{ policy: string; retry_limit: number; expire_seconds: number }>(
       "SELECT policy, retry_limit, expire_seconds FROM pgboss.queue WHERE name = 'test.keyed'");
     expect(q).toEqual({ policy: 'exclusive', retry_limit: 3, expire_seconds: 30 });
+  });
+
+  it('[T-P2-200] 재시도 지연 상한 — 시작 검사가 비교하고, 정의에서 빼고 재설치하면 DB 값이 지워진다(TP2200-03)', async () => {
+    const handler = async () => {};
+    const capped = createRegistry([defineJob({ name: 'test.capped', timeoutSec: 30, retry: { backoff: true, delaySec: 5, delayMaxSec: 120 }, handler })]);
+    const uncapped = createRegistry([defineJob({ name: 'test.capped', timeoutSec: 30, retry: { backoff: true, delaySec: 5 }, handler })]);
+    const recapped = createRegistry([defineJob({ name: 'test.capped', timeoutSec: 30, retry: { backoff: true, delaySec: 5, delayMaxSec: 300 }, handler })]);
+    const maxOf = async () => (await superQuery<{ m: number | null }>("SELECT retry_delay_max AS m FROM pgboss.queue WHERE name = 'test.capped'"))[0]!.m;
+    const startFails = async (reg: typeof capped) => {
+      const w = createWorker({ config: config(), registry: reg, log });
+      const err = await w.start().catch((e: unknown) => e);
+      if (!(err instanceof Error)) await w.stop('시험');
+      return err;
+    };
+    await installWorkerSchema({ ownerUrl: ownerUrl(), appRole: 'neodb_app', registry: capped, log });
+    expect(await maxOf()).toBe(120);
+    // DB에는 상한 120 — 상한 없는 정의 · 다른 상한 정의로 시작하면 설정 불일치로 실패
+    expect(await startFails(uncapped)).toBeInstanceOf(WorkerStartError);
+    expect(((await startFails(recapped)) as Error).message).toMatch(/설정이 정의와 다릅니다/);
+    // 상한을 뺀 정의로 재설치하면 DB 값이 null로 지워지고 시작 검사 통과
+    await installWorkerSchema({ ownerUrl: ownerUrl(), appRole: 'neodb_app', registry: uncapped, log });
+    expect(await maxOf()).toBeNull();
+    expect(await startFails(uncapped)).toBeUndefined();
+    expect(await startFails(capped)).toBeInstanceOf(WorkerStartError);
   });
 
   describe('런타임(neodb_app)', () => {
@@ -147,6 +188,11 @@ describe('worker 통합', () => {
       expect(during.status).toBe(503);
       expect(await during.json()).toEqual({ status: 'unavailable', reason: '종료 중' });
       expect(slowFinished).toBe(false);
+      // 종료는 실행 중 작업을 기다린다 — 문을 열기 전에는 끝나지 않는다(시간에 기대지 않음, TP2200-06)
+      const raced = await Promise.race([stopping.then(() => 'stopped'), new Promise((r) => setTimeout(() => r('waiting'), 300))]);
+      expect(raced).toBe('waiting');
+      expect(w.state()).toBe('stopping');
+      releaseSlow();
       const result = await stopping;
       expect(slowFinished).toBe(true);
       expect(result).toEqual({ abandoned: 0 });

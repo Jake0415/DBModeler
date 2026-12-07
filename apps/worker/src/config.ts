@@ -68,7 +68,8 @@ export function loadInstallConfig(env: Env): InstallConfig {
   let appRole = '';
   if (owner && app) {
     appRole = decodeURIComponent(app.username);
-    if (!SAFE_ROLE.test(appRole)) problems.push(`DATABASE_URL의 계정 이름 '${appRole}'이 안전한 식별자(소문자 · 숫자 · _)가 아닙니다`);
+    if (appRole.toLowerCase() === 'public') problems.push(`DATABASE_URL의 계정 이름 '${appRole}'은 특수 역할 PUBLIC(모든 역할)입니다 — 앱 계정(neodb_app)이어야 합니다`);
+    else if (!SAFE_ROLE.test(appRole)) problems.push(`DATABASE_URL의 계정 이름 '${appRole}'이 안전한 식별자(소문자 · 숫자 · _)가 아닙니다`);
     else if (appRole === decodeURIComponent(owner.username)) problems.push(`DATABASE_URL과 DATABASE_OWNER_URL이 같은 계정(${appRole})입니다 — 런타임은 앱 계정(neodb_app)이어야 합니다`);
   }
   fail(problems, '설치 명령은 소유 계정 주소와 앱 계정 주소가 둘 다 필요합니다');

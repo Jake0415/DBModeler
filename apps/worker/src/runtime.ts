@@ -67,7 +67,8 @@ export function createWorker(opts: WorkerOptions): Worker {
       const want = queueOptions(d);
       if (!q) problems.push(`큐 '${d.name}'이 없습니다`);
       else if (q.policy !== want.policy || q.retryLimit !== want.retryLimit || q.retryDelay !== want.retryDelay
-        || q.retryBackoff !== want.retryBackoff || q.expireInSeconds !== want.expireInSeconds) {
+        || q.retryBackoff !== want.retryBackoff || (q.retryDelayMax ?? null) !== (want.retryDelayMax ?? null)
+        || q.expireInSeconds !== want.expireInSeconds) {
         problems.push(`큐 '${d.name}'의 설정이 정의와 다릅니다`);
       }
     }
