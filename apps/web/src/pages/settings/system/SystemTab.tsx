@@ -23,6 +23,7 @@ import { CatalogFail } from '../../system/CatalogFail';
 import { systemsKey, useAreas, useSystems, useTypeMap } from '../../system/useCatalog';
 import { SystemInfoDialog, SystemRegDialog } from './SystemDialogs';
 import { DBMS_OPTIONS, T, namingChanges, previewLine, sysFailure, typeMapSummary, verSchema } from './sysRules';
+import { valOf, type SysDrafts } from './sysDrafts';
 
 /** 미리보기 표본 — 목업 105줄 ‘산출물기본 → 요구사항내역’ */
 const SAMPLE = [{ entityStdName: 'DLVRBL', classSuffix: '_M', parents: ['RQRM_D'] }];
@@ -110,15 +111,6 @@ function AreasRow({ code }: { code: string }) {
   );
 }
 
-/** 저장 전 편집값 — 시스템 코드별. 설정 페이지가 들고 있어 탭 · 시스템을 바꿨다 돌아와도 남는다(목업 settings.html 400 ~ 426줄 미저장 변경 추적, TP2405-04) */
-export type SysDrafts = Map<string, { nm: NamingTemplate; fin: boolean }>;
-
-/** 저장 성공 뒤 그 시스템의 초안 정리 — 새 저장값과 다른 편집이 없으면 지운다(시스템 코드 기준, 화면 전환과 무관) */
-export function settleDraft(drafts: SysDrafts, s: System): void {
-  const d = drafts.get(s.code);
-  if (d && !namingChanges(s.naming, d.nm) && d.fin === s.finalModel) drafts.delete(s.code);
-}
-
 /** 고른 시스템 하나의 편집 — 시스템이 바뀌면 다시 마운트, 저장 전 편집값은 drafts에서 이어 받는다 */
 function SystemPane({ system, drafts, onSaved }: { system: System; drafts: SysDrafts; onSaved: (s: System) => void }) {
   const api = useApi();
@@ -149,11 +141,11 @@ function SystemPane({ system, drafts, onSaved }: { system: System; drafts: SysDr
     };
   }, [api, nm, system.code]);
 
-  // 저장하지 않은 변경은 drafts에 남기고, 없으면 지운다 — 창 닫기 · 새로고침 확인은 설정 페이지가 drafts로 한다
+  // 입력이 바뀔 때마다 마지막 입력을 설정 페이지의 초안(drafts)에 알린다 — 지울지(되돌림 · 요청 중이면 남김)는 drafts가 정한다(TP2405-R2-01).
+  // 창 닫기 · 새로고침 · 이동 확인은 설정 페이지가 drafts로 한다
   useEffect(() => {
-    if (n) drafts.set(system.code, { nm, fin });
-    else drafts.delete(system.code);
-  }, [drafts, system.code, nm, fin, n]);
+    drafts.edit(system.code, valOf(system), { nm, fin });
+  }, [drafts, system, nm, fin]);
 
   const revert = () => {
     setNm(system.naming);
@@ -172,16 +164,18 @@ function SystemPane({ system, drafts, onSaved }: { system: System; drafts: SysDr
     if (namingChanges(system.naming, nm)) body.naming = nm;
     if (fin !== system.finalModel) body.finalModel = fin;
     setBusy(true);
+    drafts.submit(system.code, valOf(system), { nm, fin });
     const r = await api.call('catalogUpdateSystem', { path: { code: system.code }, body, headers: { 'If-Match': String(system.rev) } });
     setBusy(false);
     if (r.ok) {
-      // 제출한 초안을 정리한다 — 그사이 탭 · 시스템을 바꿔 이 폼이 닫혔어도(TP2405-R1-02, 목업 settings.html 413 ~ 429 · 462).
-      // 남은 초안이 새 저장값과 같으면 지우고, 요청 중 더 바뀐 편집이 있으면 남긴다(열려 있는 폼은 새 저장값으로 다시 센다)
-      settleDraft(drafts, r.data);
+      // 초안 정리는 drafts가 — 응답 저장값 === 지금 마지막 입력일 때만 지운다. 그사이 탭 · 시스템을 바꿔 이 폼이 닫혔어도 같다
+      // (TP2405-R1-02 · R2-01, 목업 settings.html 413 ~ 429 · 462). 열려 있는 폼은 새 저장값으로 다시 센다
+      drafts.settle(r.data);
       setSaved(hhmm());
       onSaved(r.data);
       return;
     }
+    drafts.fail(system.code);
     const x = sysFailure(r, 'save');
     if (x.kind === 'session') return onSession(r);
     toast(x.text, 'danger');

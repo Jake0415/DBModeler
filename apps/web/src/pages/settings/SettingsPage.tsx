@@ -16,7 +16,7 @@
  * - 발급 대기 중이거나 보이지 않은 발급 결과가 있으면 다른 화면으로의 이동(밀기 · 바꾸기 · 이력)도 미저장 확인과 같은 차단기로 묻는다(TP109-18)
  * 함께 지키는 규칙 줄(155 · 156줄)은 다른 탭의 내용이라 그리지 않는다.
  */
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react';
 import { useBlocker, useLocation, useSearchParams, type Blocker } from 'react-router';
 import type { UserItem } from '@neodb/api-client';
 import { ACCT_KIND, ROLE_NAME } from '@neodb/domain';
@@ -32,7 +32,8 @@ import { TempPasswordDialog } from './TempPasswordDialog';
 import { StatusBadges, UserPanel } from './UserPanel';
 import { STATUS_CHIPS, STATUS_NAME, decideSelection, filterUsers, sysNames, systemOptions, type StatusChip } from './userRules';
 import { useAllUsers, useListFailure } from './useUsers';
-import { SystemTab, type SysDrafts } from './system/SystemTab';
+import { SystemTab } from './system/SystemTab';
+import { SysDrafts } from './system/sysDrafts';
 
 const USERS_TAB: TabDef = { id: 'users', label: '사용자 · 역할' };
 /** 시스템 탭(SC-41, T-P2-405) — settings 권한일 때 */
@@ -335,8 +336,10 @@ export function SettingsPage() {
   const today = useToday();
   const [sp] = useSearchParams();
   const loc = useLocation();
-  // 시스템 탭의 저장 전 편집값(시스템별) — 탭 · 시스템을 바꿨다 돌아와도 남는다(BH-settings-045 · 048 · 052). 이 페이지를 떠나면 버린다
-  const [sysDrafts] = useState<SysDrafts>(() => new Map());
+  // 시스템 탭의 저장 전 편집값(시스템별 초안 — 마지막 입력 · 요청 중인 값 · 서버 기준값) — 탭 · 시스템을 바꿨다 돌아와도 남는다
+  // (BH-settings-045 · 048 · 052, TP2405-R2-01). 이 페이지를 떠나면 버린다. 초안 수가 바뀌면 다시 그린다(확인 창 문구)
+  const [sysDrafts] = useState(() => new SysDrafts());
+  const sysCount = useSyncExternalStore(sysDrafts.subscribe, () => sysDrafts.size);
   // 떠나기 확인은 이 페이지 하나에서(TP2405-R1-01) — 사용자 탭이 알리는 붙잡을 것(미저장 입력 · 발급 대기 · 보이지 않은 발급 결과, TP109-18)
   // 또는 시스템 탭 초안이 있으면, 어느 탭에 있든 창 닫기 · 새로고침은 브라우저 확인, 다른 화면으로 이동은 확인 창
   const [uh, setUh] = useState<UsersHold>(NO_HOLD);
@@ -355,9 +358,21 @@ export function SettingsPage() {
   }, [sysDrafts]);
   // 다른 화면으로 이동(앱 안 링크 · 뒤로 · 앞으로) — 라우터가 멈추고 확인을 묻는다. 같은 화면 안(해시 탭 · 검색)과 세션 종료 표지 이동은 묻지 않는다
   const blocker = useBlocker((args) => leaveNeedsConfirm(needsConfirm(), args));
+  const blockerRef = useRef(blocker);
+  blockerRef.current = blocker;
+  // 시스템 저장 성공으로 초안이 0이 되면(TP2405-R2-02) — 막힌 이동이 있고 사용자 탭에 붙잡을 것도 없으면 확인 창을 닫고 이어 간다.
+  // 저장 실패는 여기로 오지 않는다(확인 창 그대로)
+  useEffect(
+    () =>
+      sysDrafts.onDrained(() => {
+        const b = blockerRef.current;
+        if (b.state === 'blocked' && !hold.current) b.proceed();
+      }),
+    [sysDrafts],
+  );
   const leave: Leave = { blocker, report, drafts: sysDrafts };
   // 확인 창 문구 — 사용자 탭에 붙잡을 것이 있으면(또는 시스템 초안이 없으면) 계정 입력 문구, 시스템 초안만 있으면 시스템 변경 문구
-  const sysOnly = !uh.holding && sysDrafts.size > 0;
+  const sysOnly = !uh.holding && sysCount > 0;
   // 탭은 권한으로(15-rbac 113줄). 보이는 순서는 목업(시스템 · 사용자 · 역할), 해시가 없을 때 여는 탭은 지금처럼 사용자 · 역할(기관 탭은 뒤 작업)
   const tabs: TabDef[] = [...(canNow(me, 'settings', today) ? [SYS_TAB] : []), ...(canNow(me, 'users', today) ? [USERS_TAB] : [])];
   const byDefault = [...tabs].sort((a, b) => Number(b.id === 'users') - Number(a.id === 'users'));

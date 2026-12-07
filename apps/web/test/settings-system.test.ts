@@ -331,27 +331,28 @@ describe('수정 1 — 리뷰 지적(TP2405-03 · 04)', () => {
   });
 });
 
-describe('수정 2 — 재리뷰 지적(TP2405-R1-01 · 02)', () => {
-  const tab = (name: string) => screen.getByRole('tab', { name: new RegExp(`^${name}`) });
-  const home = () => document.querySelector<HTMLAnchorElement>('a[href="/"]')!;
-  /** ERP 저장(PATCH) 응답을 release() 할 때까지 늦춘다 */
-  const openGated = async () => {
-    const f = fakeCatalog(meOf('tadm'), [ERP, RQMS]);
-    let release!: () => void;
-    const gate = new Promise<void>((r) => (release = r));
-    renderApp('/settings#sys', (url, init) => (init.method === 'PATCH' && url.includes('/api/v1/systems/ERP') ? gate.then(() => f.responder(url, init)) : f.responder(url, init)));
-    await waitFor(() => expect(document.querySelector('#sys-pick')).not.toBeNull());
-    return { f, release };
-  };
-  const toUsersTab = async () => {
-    fireEvent.click(tab('사용자'));
-    await waitFor(() => expect(document.querySelector('#sys-pick')).toBeNull());
-  };
-  const toSysTab = async () => {
-    fireEvent.click(tab('시스템'));
-    await waitFor(() => expect(document.querySelector('#nm-pk')).not.toBeNull());
-  };
+/** 수정 2 · 3 공용 — 탭 · 홈 링크 · 저장(PATCH) 응답을 늦추는 열기 */
+const tab = (name: string) => screen.getByRole('tab', { name: new RegExp(`^${name}`) });
+const home = () => document.querySelector<HTMLAnchorElement>('a[href="/"]')!;
+/** ERP 저장(PATCH) 응답을 release() 할 때까지 늦춘다 */
+const openGated = async () => {
+  const f = fakeCatalog(meOf('tadm'), [ERP, RQMS]);
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  renderApp('/settings#sys', (url, init) => (init.method === 'PATCH' && url.includes('/api/v1/systems/ERP') ? gate.then(() => f.responder(url, init)) : f.responder(url, init)));
+  await waitFor(() => expect(document.querySelector('#sys-pick')).not.toBeNull());
+  return { f, release };
+};
+const toUsersTab = async () => {
+  fireEvent.click(tab('사용자'));
+  await waitFor(() => expect(document.querySelector('#sys-pick')).toBeNull());
+};
+const toSysTab = async () => {
+  fireEvent.click(tab('시스템'));
+  await waitFor(() => expect(document.querySelector('#nm-pk')).not.toBeNull());
+};
 
+describe('수정 2 — 재리뷰 지적(TP2405-R1-01 · 02)', () => {
   it('[TP2405-R1-01] 시스템 탭 편집 → 사용자 탭 → 다른 화면으로 이동하면 확인(취소면 머묾, 버리면 이동) · 창 닫기 확인도 유지', async () => {
     await open();
     expect(unloadBlocked()).toBe(false);
@@ -425,5 +426,100 @@ describe('수정 2 — 재리뷰 지적(TP2405-R1-01 · 02)', () => {
     expect($<HTMLInputElement>('#nm-pk').value).toBe('PK_%(TableName)');
     expect($<HTMLInputElement>('#fin-model-on').checked).toBe(false);
     expect($('#sb-msg').textContent).toBe('저장하지 않은 변경 1건 · 시스템');
+  });
+});
+
+describe('수정 3 — 재리뷰 2 지적(TP2405-R2-01 · 02) · 초안 상태는 설정 페이지 한 곳', () => {
+  const A = ERP.naming.pk;
+  const B = 'PK_%(TableName)';
+  const C = 'PK2_%(TableName)';
+  it('[TP2405-R2-01] A → B 저장 후 응답 전에 A로 되돌리고 탭을 바꾸면 — 성공 뒤에도 마지막 입력 A가 남고 차단 유지', async () => {
+    const { f, release } = await openGated();
+    fireEvent.change($('#nm-pk'), { target: { value: B } });
+    fireEvent.click(screen.getByRole('button', { name: '저장' }));
+    fireEvent.change($('#nm-pk'), { target: { value: A } });
+    await toUsersTab();
+    release();
+    await waitFor(() => expect(f.systems[0]!.naming.pk).toBe(B));
+    expect(unloadBlocked()).toBe(true);
+    await toSysTab();
+    expect($<HTMLInputElement>('#nm-pk').value).toBe(A);
+    expect($('#sb-msg').textContent).toBe('저장하지 않은 변경 1건 · 시스템');
+    await toUsersTab();
+    fireEvent.click(home());
+    expect(await screen.findByRole('dialog', { name: '저장하지 않은 변경' })).toBeTruthy();
+    expect(loc()).toBe('/settings');
+  });
+  it('[TP2405-R2-01] A → B 저장 후 응답 전에 A로 되돌리면(탭 그대로) — 성공 뒤 A · 변경 1건', async () => {
+    const { f, release } = await openGated();
+    fireEvent.change($('#nm-pk'), { target: { value: B } });
+    fireEvent.click(screen.getByRole('button', { name: '저장' }));
+    fireEvent.change($('#nm-pk'), { target: { value: A } });
+    expect(unloadBlocked()).toBe(true);
+    release();
+    await waitFor(() => expect(f.systems[0]!.naming.pk).toBe(B));
+    await waitFor(() => expect($('#sb-msg').textContent).toBe('저장하지 않은 변경 1건 · 시스템'));
+    expect($<HTMLInputElement>('#nm-pk').value).toBe(A);
+    expect(unloadBlocked()).toBe(true);
+  });
+  it('[TP2405-R2-01] 요청 중 추가 편집(A → B 저장 → C)은 탭을 바꿨다 돌아와도 C로 남음', async () => {
+    const { f, release } = await openGated();
+    fireEvent.change($('#nm-pk'), { target: { value: B } });
+    fireEvent.click(screen.getByRole('button', { name: '저장' }));
+    fireEvent.change($('#nm-pk'), { target: { value: C } });
+    await toUsersTab();
+    release();
+    await waitFor(() => expect(f.systems[0]!.naming.pk).toBe(B));
+    expect(unloadBlocked()).toBe(true);
+    await toSysTab();
+    expect($<HTMLInputElement>('#nm-pk').value).toBe(C);
+    expect($('#sb-msg').textContent).toBe('저장하지 않은 변경 1건 · 시스템');
+  });
+  it('[TP2405-R2-02] 저장 요청 중 사용자 탭에서 다른 화면으로 → 확인 창, 저장 성공으로 초안이 0이 되면 창을 닫고 이동을 이어 감', async () => {
+    const { f, release } = await openGated();
+    fireEvent.change($('#nm-pk'), { target: { value: B } });
+    fireEvent.click(screen.getByRole('button', { name: '저장' }));
+    await toUsersTab();
+    fireEvent.click(home());
+    expect(await screen.findByRole('dialog', { name: '저장하지 않은 변경' })).toBeTruthy();
+    expect(loc()).toBe('/settings');
+    release();
+    await waitFor(() => expect(loc()).toBe('/'));
+    expect(f.systems[0]!.naming.pk).toBe(B);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(unloadBlocked()).toBe(false);
+  });
+  it('[TP2405-R2-02] 저장 실패면 확인 창은 그대로 · 초안 유지', async () => {
+    const { f, release } = await openGated();
+    f.queue.updateSystem = [{ status: 403, body: { code: 'FORBIDDEN', message: 'x. y. z' } }];
+    fireEvent.change($('#nm-pk'), { target: { value: B } });
+    fireEvent.click(screen.getByRole('button', { name: '저장' }));
+    await toUsersTab();
+    fireEvent.click(home());
+    const dlg = await screen.findByRole('dialog', { name: '저장하지 않은 변경' });
+    release();
+    expect(await screen.findByText('Admin만 할 수 있습니다', { selector: '.toast *' })).toBeTruthy();
+    expect(screen.getByRole('dialog', { name: '저장하지 않은 변경' })).toBe(dlg);
+    expect(loc()).toBe('/settings');
+    expect(unloadBlocked()).toBe(true);
+    fireEvent.click(within(dlg).getByRole('button', { name: '취소' }));
+    await toSysTab();
+    expect($<HTMLInputElement>('#nm-pk').value).toBe(B);
+    expect($('#sb-msg').textContent).toBe('저장하지 않은 변경 1건 · 시스템');
+  });
+  it('[TP2405-R2-02] 초안이 남으면(요청 중 추가 편집) 저장 성공 뒤에도 확인 창 유지', async () => {
+    const { f, release } = await openGated();
+    fireEvent.change($('#nm-pk'), { target: { value: B } });
+    fireEvent.click(screen.getByRole('button', { name: '저장' }));
+    fireEvent.change($('#nm-pk'), { target: { value: C } });
+    await toUsersTab();
+    fireEvent.click(home());
+    const dlg = await screen.findByRole('dialog', { name: '저장하지 않은 변경' });
+    release();
+    await waitFor(() => expect(f.systems[0]!.naming.pk).toBe(B));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.getByRole('dialog', { name: '저장하지 않은 변경' })).toBe(dlg);
+    expect(loc()).toBe('/settings');
+    expect(unloadBlocked()).toBe(true);
   });
 });
