@@ -1,0 +1,218 @@
+import { sql } from 'drizzle-orm';
+import { bigint, bigserial, boolean, check, foreignKey, index, integer, jsonb, pgSchema, primaryKey, text, timestamp, uniqueIndex } from 'drizzle-orm/pg-core';
+import { dict } from './schema-dict.js';
+
+/**
+ * appr · outbox 스키마 + dict.item_reservations(T-P2-201, 설계 §4.2 appr 표 · §13.4 전이표 · 사전 항목 예약 · §13.5 outbox · MD-41 결재 정책).
+ * 값 목록은 @neodb/domain approval.ts와 같다(worktree 접합 때문에 import 없이 — schema.ts와 같은 처리, 같음은 시험이 확인).
+ * 만들지 않는 것: doc_snapshots(모델 제출본 — T-P2-601) · 결재선 템플릿 · 메일 설정 · 두 사람 확인(P4).
+ *
+ * 사람 칸(req · cc · who · for_id)은 iam.users 외래 키를 걸지 않는다 — 결재 기록은 계정을 지워도 남아야 하고(감사), 로그인 ID는 영구 예약(reserved_ids)이라 다시 쓰이지 않는다.
+ * SQL로만 만드는 것(마이그레이션 0005 끝): 수정 예약 기대 버전 검사 트리거 dict.item_reservations_check_ver · 스키마 권한.
+ */
+export const appr = pgSchema('appr');
+export const outbox = pgSchema('outbox');
+
+export const APPR_DOC_TYPES_DB = ['dict', 'model'] as const;
+export const APPR_STEPS_DB = ['da', 'biz', 'final', 'done', 'rejected', 'withdrawn'] as const;
+export const APPR_REVIEW_STEPS_DB = ['da', 'biz', 'final'] as const;
+export const APPR_ACTS_DB = ['approve', 'reject', 'reject_items', 'withdraw', 'recheck_fail', 'submit'] as const;
+export const APPR_ITEM_STATUS_DB = ['pending', 'rejected', 'applied'] as const;
+export const DICT_KINDS_DB = ['word', 'domain', 'term', 'entity-term', 'code'] as const;
+export const DICT_ITEM_OPS_DB = ['add', 'change', 'retire', 'delete'] as const;
+export const OUTBOX_TOPICS_DB = ['appr.notify', 'dict.applied'] as const;
+
+const list = (xs: readonly string[]) => sql.raw(`(${xs.map((x) => `'${x}'`).join(', ')})`);
+
+/**
+ * 기관 결재 정책(MD-41) — 저장마다 새 판(ver +1, 고치지 않고 쌓는다). 최신 판 = 지금 정책, 결재 문서는 신청 당시 판을 policy_ver로 가리킨다.
+ * 시스템별 모델 최종 승인은 catalog.systems.final_model(T-P2-401)을 읽는다(@neodb/rules orgPolicyOf).
+ */
+export const orgPolicies = appr.table(
+  'org_policies',
+  {
+    ver: integer('ver').primaryKey(),
+    /** 사전 신청 최종 승인 사용 */
+    finalDict: boolean('final_dict').notNull(),
+    /** 자기 승인 허용(허용하면 최종 승인 자동 부착 — 29 R-02) */
+    selfAppr: boolean('self_appr').notNull(),
+    why: text('why').notNull().default(''),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    createdBy: text('created_by'),
+  },
+  (t) => [check('org_policies_ver_ck', sql`${t.ver} >= 1`)],
+);
+
+/**
+ * 결재 문서 — 설계 §4.2. 결재선 스냅샷 = line(단계) · system_code(모델 — 신청 당시 시스템, ApprovalDoc.sysAt) · policy_ver(정책 판).
+ * 같은 key의 진행 중(da · biz · final) 문서는 하나 — 부분 고유 색인 documents_key_open_uq(끝나면 같은 key로 다시 신청할 수 있다).
+ * 전이는 UPDATE … WHERE id = $1 AND rev = $expected(낙관적 — 진 쪽은 409 CONFLICT_STALE_REVISION), 전이마다 rev + 1.
+ */
+export const documents = appr.table(
+  'documents',
+  {
+    /** 신청번호 */
+    id: text('id').primaryKey(),
+    type: text('type', { enum: APPR_DOC_TYPES_DB }).notNull(),
+    step: text('step', { enum: APPR_STEPS_DB }).notNull().default('da'),
+    /** 결재선 스냅샷 — da로 시작, da · biz · final만(자기 승인이면 final이 붙는다) */
+    line: text('line').array().notNull(),
+    /** 모델: 신청 당시 시스템 코드(최종 승인 설정 · 열람 범위 기준), 사전: null */
+    systemCode: text('system_code'),
+    /** 신청 당시 정책 판(appr.org_policies.ver, 정책 저장 전이면 0) */
+    policyVer: integer('policy_ver').notNull().default(0),
+    req: text('req').notNull(),
+    cc: text('cc').array().notNull().default(sql`'{}'::text[]`),
+    /** 업무 키 — @neodb/domain apprDocKey(모델 = model:<영역>, 사전 = dict:<바구니>) */
+    key: text('key').notNull(),
+    /** 모델: 업무 영역 */
+    area: text('area'),
+    /** 모델: 제출한 모델 버전(model.model_versions.ver) */
+    modelVer: integer('model_ver'),
+    title: text('title').notNull().default(''),
+    /** 신청 사유(1 ~ 1,000자) */
+    why: text('why').notNull(),
+    rev: bigint('rev', { mode: 'number' }).notNull().default(1),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+    /** 끝난 때(done · rejected · withdrawn) */
+    doneAt: timestamp('done_at', { withTimezone: true }),
+  },
+  (t) => [
+    uniqueIndex('documents_key_open_uq').on(t.key).where(sql`${t.step} in ${list(APPR_REVIEW_STEPS_DB)}`),
+    index('documents_req_idx').on(t.req),
+    index('documents_step_idx').on(t.step, t.createdAt),
+    index('documents_system_idx').on(t.systemCode),
+    check('documents_type_ck', sql`${t.type} in ${list(APPR_DOC_TYPES_DB)}`),
+    check('documents_step_ck', sql`${t.step} in ${list(APPR_STEPS_DB)}`),
+    check('documents_line_ck', sql`cardinality(${t.line}) between 1 and 3 and ${t.line}[1] = 'da' and ${t.line} <@ array['da','biz','final']::text[]`),
+    check('documents_target_ck', sql`(${t.type} = 'model' and ${t.systemCode} is not null and ${t.area} is not null) or (${t.type} = 'dict' and ${t.systemCode} is null and ${t.area} is null)`),
+    check('documents_why_ck', sql`char_length(btrim(${t.why})) between 1 and 1000`),
+    check('documents_rev_ck', sql`${t.rev} >= 1`),
+    check('documents_done_ck', sql`(${t.step} in ${list(APPR_REVIEW_STEPS_DB)}) = (${t.doneAt} is null)`),
+  ],
+);
+
+/** 문서 항목(사전 신청) — 의존 순서(seq — @neodb/rules basketOrder) · 항목별 반려 상태 */
+export const docItems = appr.table(
+  'doc_items',
+  {
+    docId: text('doc_id').notNull().references(() => documents.id, { onDelete: 'cascade' }),
+    key: text('key').notNull(),
+    seq: integer('seq').notNull(),
+    kind: text('kind', { enum: DICT_KINDS_DB }).notNull(),
+    op: text('op', { enum: DICT_ITEM_OPS_DB }).notNull(),
+    /** 변경 · 미사용 · 삭제: 대상 항목 ID · 읽을 때 버전 */
+    itemId: text('item_id'),
+    itemVer: integer('item_ver'),
+    name: text('name').notNull(),
+    abbr: text('abbr').notNull().default(''),
+    /** 신청 값 · 이전 값(항목별 전후 비교 — 02-flows §4.2 PN-21) */
+    after: jsonb('after').$type<Record<string, unknown>>(),
+    before: jsonb('before').$type<Record<string, unknown>>(),
+    /** 같은 신청 안에서 먼저 판정할 항목 이름(MD-14) */
+    dep: text('dep').array().notNull().default(sql`'{}'::text[]`),
+    status: text('status', { enum: APPR_ITEM_STATUS_DB }).notNull().default('pending'),
+    rejectWhy: text('reject_why'),
+    rejectedBy: text('rejected_by'),
+    rejectedAt: timestamp('rejected_at', { withTimezone: true }),
+  },
+  (t) => [
+    primaryKey({ name: 'doc_items_pkey', columns: [t.docId, t.key] }),
+    check('doc_items_kind_ck', sql`${t.kind} in ${list(DICT_KINDS_DB)}`),
+    check('doc_items_op_ck', sql`${t.op} in ${list(DICT_ITEM_OPS_DB)}`),
+    check('doc_items_status_ck', sql`${t.status} in ${list(APPR_ITEM_STATUS_DB)}`),
+    check('doc_items_ref_ck', sql`(${t.op} = 'add') = (${t.itemId} is null) and (${t.op} = 'add') = (${t.itemVer} is null)`),
+    check('doc_items_reject_ck', sql`(${t.status} = 'rejected') = (${t.rejectWhy} is not null)`),
+  ],
+);
+
+/** 결재 이력 — 추가만(신청 · 승인 · 반려 · 항목별 반려 · 회수 · 재검사 실패). 대리면 for_id = 원 담당자, 자기 승인이면 self */
+export const docHistory = appr.table(
+  'doc_history',
+  {
+    id: bigserial('id', { mode: 'number' }).primaryKey(),
+    docId: text('doc_id').notNull().references(() => documents.id),
+    at: timestamp('at', { withTimezone: true }).notNull().defaultNow(),
+    /** 행위가 일어난 단계 */
+    step: text('step', { enum: APPR_STEPS_DB }).notNull(),
+    act: text('act', { enum: APPR_ACTS_DB }).notNull(),
+    who: text('who').notNull(),
+    forId: text('for_id'),
+    self: boolean('self').notNull().default(false),
+    why: text('why').notNull().default(''),
+    /** 항목별 반려 대상 항목 키 */
+    items: text('items').array().notNull().default(sql`'{}'::text[]`),
+  },
+  (t) => [
+    index('doc_history_doc_idx').on(t.docId, t.at),
+    index('doc_history_who_idx').on(t.who),
+    check('doc_history_step_ck', sql`${t.step} in ${list(APPR_STEPS_DB)}`),
+    check('doc_history_act_ck', sql`${t.act} in ${list(APPR_ACTS_DB)}`),
+  ],
+);
+
+/**
+ * 사전 항목 예약(§13.4) — 서로 다른 신청이 같은 항목을 동시에 신청하면 DB가 하나만 받는다(고유 위반 23505 → 409 CONFLICT_DUPLICATE).
+ *   수정(res = edit): (종류, 항목 ID) 고유 + 기대 버전 — 넣을 때 트리거가 항목의 지금 버전과 비교(다르면 23514 · 제약 이름 item_reservations_expected_ver → 409 CONFLICT_STALE_REVISION)
+ *   신규(res = new): (종류, 정규화 이름, 정규화 약어) 고유 — @neodb/rules reservationKeys(MD-01: 이름 · 약어 둘 다 같을 때만 막는다)
+ * 해제 = 행 삭제(반려 · 회수 · 반영 · 항목별 반려 — 같은 트랜잭션). 문서가 지워지면 함께 지워진다.
+ */
+export const itemReservations = dict.table(
+  'item_reservations',
+  {
+    id: bigserial('id', { mode: 'number' }).primaryKey(),
+    docId: text('doc_id').notNull(),
+    itemKey: text('item_key').notNull(),
+    res: text('res', { enum: ['edit', 'new'] }).notNull(),
+    kind: text('kind', { enum: DICT_KINDS_DB }).notNull(),
+    itemId: text('item_id'),
+    expectedVer: integer('expected_ver'),
+    nameKey: text('name_key'),
+    abbrKey: text('abbr_key'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    foreignKey({ name: 'item_reservations_doc_item_fk', columns: [t.docId, t.itemKey], foreignColumns: [docItems.docId, docItems.key] }).onDelete('cascade'),
+    uniqueIndex('item_reservations_doc_item_uq').on(t.docId, t.itemKey),
+    uniqueIndex('item_reservations_edit_uq').on(t.kind, t.itemId).where(sql`${t.res} = 'edit'`),
+    uniqueIndex('item_reservations_new_uq').on(t.kind, t.nameKey, t.abbrKey).where(sql`${t.res} = 'new'`),
+    check('item_reservations_kind_ck', sql`${t.kind} in ${list(DICT_KINDS_DB)}`),
+    check(
+      'item_reservations_shape_ck',
+      sql`(${t.res} = 'edit' and ${t.itemId} is not null and ${t.expectedVer} is not null and ${t.expectedVer} >= 1 and ${t.nameKey} is null and ${t.abbrKey} is null)
+        or (${t.res} = 'new' and ${t.itemId} is null and ${t.expectedVer} is null and ${t.nameKey} is not null and ${t.nameKey} <> '' and ${t.abbrKey} is not null)`,
+    ),
+  ],
+);
+
+/**
+ * outbox(§13.5) — 공용 스키마 outbox: 결재 · 사전 · 모델 등 여러 모듈이 자기 업무 트랜잭션에서 쓰고 worker(outbox.dispatch)가 읽어 전달한다.
+ * appr 안에 두지 않는 이유: 쓰는 모듈이 여럿이고(§3 모듈은 자기 표만 — outbox는 모두의 공개 통로), 권한(worker가 전달 칸 갱신)을 업무 표와 나눈다.
+ * 업무 키(biz_key) 고유 — 같은 키 두 번째 쓰기는 무시(중복 억제, @neodb/db writeOutbox). 실패 목록 = failed_at이 있는 행.
+ */
+export const outboxEvents = outbox.table(
+  'events',
+  {
+    id: bigserial('id', { mode: 'number' }).primaryKey(),
+    bizKey: text('biz_key').notNull(),
+    topic: text('topic', { enum: OUTBOX_TOPICS_DB }).notNull(),
+    payload: jsonb('payload').$type<Record<string, unknown>>().notNull().default(sql`'{}'::jsonb`),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    /** 다음 전달 시도 가능 시각(재시도 지연) */
+    availableAt: timestamp('available_at', { withTimezone: true }).notNull().defaultNow(),
+    deliveredAt: timestamp('delivered_at', { withTimezone: true }),
+    attempts: integer('attempts').notNull().default(0),
+    lastError: text('last_error'),
+    /** 재시도를 다 써서 멈춘 때(실패 목록) */
+    failedAt: timestamp('failed_at', { withTimezone: true }),
+  },
+  (t) => [
+    uniqueIndex('events_biz_key_uq').on(t.bizKey),
+    index('events_pending_idx').on(t.availableAt, t.id).where(sql`${t.deliveredAt} is null and ${t.failedAt} is null`),
+    index('events_failed_idx').on(t.failedAt).where(sql`${t.failedAt} is not null`),
+    check('events_attempts_ck', sql`${t.attempts} >= 0`),
+    check('events_topic_ck', sql`${t.topic} in ${list(OUTBOX_TOPICS_DB)}`),
+    check('events_biz_key_ck', sql`char_length(${t.bizKey}) between 1 and 200`),
+  ],
+);
