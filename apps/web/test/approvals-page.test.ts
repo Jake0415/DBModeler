@@ -168,7 +168,47 @@ describe('도구 줄 · 목록', () => {
   });
 });
 
+describe('수정 1(TP2205-04) — 목록 끝까지 · 서버 필터', () => {
+  const many = (n: number): FakeDoc[] =>
+    Array.from({ length: n }, (_, i) => ({ doc: doc({ id: `REQ-2026-${String(i + 1).padStart(4, '0')}`, title: i === n - 1 ? '맨 끝 문서' : `신청 ${i + 1}`, step: i === n - 1 ? 'final' : 'da' }), boxes: ['mine'] as FakeDoc['boxes'] }));
+  it('[TP2205-04][L-7] 2,000건 넘는 상자 — 커서로 끝까지 이어 받아 첫 범위 밖 문서를 검색으로 찾는다', async () => {
+    const f = fakeAppr(meOf('tmod'), many(2105));
+    f.pageSize = 500;
+    renderApp('/approvals?box=mine&q=맨 끝', f.responder, '2026-12-07');
+    await waitRows(1);
+    expect(rowIds()).toEqual(['REQ-2026-2105']);
+    expect(document.body.textContent).toContain('2105건 중 1건');
+    expect(document.body.textContent).not.toContain('건만 받았습니다');
+    expect(sentOf(f, 'GET', '/api/v1/approvals').filter((x) => x.url.includes('box=mine')).length).toBe(5);
+  });
+  it('[TP2205-04] 단계 필터는 서버 질의(step=)로 — 첫 범위 밖 문서도 나온다', async () => {
+    const f = fakeAppr(meOf('tmod'), many(2105));
+    f.pageSize = 500;
+    renderApp('/approvals?box=mine&step=final', f.responder, '2026-12-07');
+    await waitRows(1);
+    expect(rowIds()).toEqual(['REQ-2026-2105']);
+    const q = sentOf(f, 'GET', '/api/v1/approvals').filter((x) => x.url.includes('step=final'));
+    expect(q.length).toBe(1);
+    expect(new URL(q[0]!.url, 'http://x').searchParams.get('box')).toBe('mine');
+  });
+});
+
 describe('단축키', () => {
+  it('[TP2205-06][L-9] 한 글자 단축키를 끄면 J · K · A · R가 아무것도 하지 않는다', async () => {
+    localStorage.setItem('dbm-single-keys', '0');
+    try {
+      await open('/approvals', 'tda', daDocs());
+      await waitFor(() => expect(loc()).toBe('/approvals?sel=REQ-2026-0016'));
+      await waitFor(() => expect($('#btn-apr')).not.toBeNull());
+      for (const key of ['j', 'k', 'a', 'r']) fireEvent.keyDown(document.activeElement ?? document.body, { key });
+      await act(async () => void (await new Promise((r) => setTimeout(r, 30))));
+      expect(loc()).toBe('/approvals?sel=REQ-2026-0016');
+      expect($('#mo-apr')).toBeNull();
+      expect($('#mo-reject')).toBeNull();
+    } finally {
+      localStorage.removeItem('dbm-single-keys');
+    }
+  });
   it('[BH-approvals-035][BH-approvals-036][BH-approvals-037][BH-approvals-038][BH-approvals-157] J · K 이동, A 승인 창, R 반려 창, 입력 칸 · 창 · 조합 키에서는 무시', async () => {
     await open('/approvals', 'tda', daDocs());
     await waitFor(() => expect(loc()).toBe('/approvals?sel=REQ-2026-0016'));
@@ -379,7 +419,7 @@ describe('처리 — 승인 · 자기 승인 · 반려 · 회수', () => {
     expect($('[data-key="k2"]')?.textContent).toContain('반려 표시 중복 용어');
     expect($('#btn-apr')?.textContent).toBe('1건 승인 · 1건 반려');
     expect(screen.getByRole('button', { name: '문서 전체 반려' })).toBeTruthy();
-    expect(JSON.parse(sessionStorage.getItem('apr-marks:REQ-2026-0016:da')!).m).toEqual({ k2: '중복 용어' });
+    expect(JSON.parse(sessionStorage.getItem('apr-marks:tda:REQ-2026-0016:da')!).m).toEqual({ k2: '중복 용어' });
     fireEvent.click($('#btn-apr')!);
     await waitFor(() => expect($('#apr-sum')?.textContent).toContain('항목 1건 반려 — 반영하지 않고 신청자(시험 모델러(외주)) 바구니로 돌려보냅니다.'));
     fireEvent.click(within($('#mo-apr')!).getByRole('button', { name: '승인' }));
@@ -389,7 +429,7 @@ describe('처리 — 승인 · 자기 승인 · 반려 · 회수', () => {
     expect(ri.headers.get('if-match')).toBe('1');
     expect(sentOf(f, 'POST', '/api/v1/approvals/REQ-2026-0016/approve')[0]!.headers.get('if-match')).toBe('2');
     await screen.findByText('DA 승인. 최종 승인 담당자에게 알렸습니다 · 항목 1건 반려(신청자 바구니로 돌려보냄)');
-    expect(sessionStorage.getItem('apr-marks:REQ-2026-0016:da')).toBeNull();
+    expect(sessionStorage.getItem('apr-marks:tda:REQ-2026-0016:da')).toBeNull();
   });
   it('[BH-approvals-067][BH-approvals-068][BH-approvals-069][BH-approvals-070] 반려 취소 · 의존 경고 · 함께 반려 · 그대로 둠', async () => {
     await open('/approvals?box=all&sel=REQ-2026-0016', 'tda', daDocs());
@@ -433,27 +473,27 @@ describe('처리 — 승인 · 자기 승인 · 반려 · 회수', () => {
     await waitFor(() => expect(sentOf(f, 'POST', '/api/v1/approvals/REQ-2026-0016/reject').length).toBe(1));
   });
   it('[BH-approvals-072][BH-approvals-073] 같은 탭 새로고침 뒤 남은 표시 — 이어서 · 지우기', async () => {
-    sessionStorage.setItem('apr-marks:REQ-2026-0016:da', JSON.stringify({ m: { k1: '남은 사유' }, keep: {} }));
+    sessionStorage.setItem('apr-marks:tda:REQ-2026-0016:da', JSON.stringify({ m: { k1: '남은 사유' }, keep: {} }));
     await open('/approvals?box=all&sel=REQ-2026-0016', 'tda', daDocs());
     await waitFor(() => expect(panelText()).toContain('이 문서에 저장되지 않은 반려 표시 1건이 남아 있습니다 (고객).'));
     fireEvent.click($('#mk-resume')!);
     await screen.findByText('반려 표시 1건을 이어서 처리합니다');
     expect($('[data-unrej="k1"]')).not.toBeNull();
     cleanup();
-    sessionStorage.setItem('apr-marks:REQ-2026-0016:da', JSON.stringify({ m: { k1: '남은 사유' }, keep: {} }));
+    sessionStorage.setItem('apr-marks:tda:REQ-2026-0016:da', JSON.stringify({ m: { k1: '남은 사유' }, keep: {} }));
     await open('/approvals?box=all&sel=REQ-2026-0016', 'tda', daDocs());
     await waitFor(() => expect($('#mk-clear')).not.toBeNull());
     fireEvent.click($('#mk-clear')!);
     await screen.findByText('남아 있던 반려 표시를 지웠습니다');
-    expect(sessionStorage.getItem('apr-marks:REQ-2026-0016:da')).toBeNull();
+    expect(sessionStorage.getItem('apr-marks:tda:REQ-2026-0016:da')).toBeNull();
     cleanup();
-    sessionStorage.setItem('apr-marks:REQ-2026-0016:da', JSON.stringify({ m: { k1: '남은 사유' }, keep: {} }));
+    sessionStorage.setItem('apr-marks:tda:REQ-2026-0016:da', JSON.stringify({ m: { k1: '남은 사유' }, keep: {} }));
     await open('/approvals?box=all&sel=REQ-2026-0016', 'tda', daDocs());
     await waitFor(() => expect($('#mk-resume')).not.toBeNull());
     fireEvent.click($('[data-rej="k2"]')!);
     fireEvent.change($('#rej-in')!, { target: { value: '새 사유' } });
     fireEvent.keyDown($('#rej-in')!, { key: 'Enter' });
-    await waitFor(() => expect(JSON.parse(sessionStorage.getItem('apr-marks:REQ-2026-0016:da')!).m).toEqual({ k1: '남은 사유', k2: '새 사유' }));
+    await waitFor(() => expect(JSON.parse(sessionStorage.getItem('apr-marks:tda:REQ-2026-0016:da')!).m).toEqual({ k1: '남은 사유', k2: '새 사유' }));
   });
   it('[BH-approvals-128][BH-approvals-129][MD-21] 회수 — 신청자 · 사유 필수 · 회수됨', async () => {
     const m = doc({ id: 'REQ-M', req: 'tmod', actions: { approve: false, reject: false, rejectItems: false, withdraw: true } });
@@ -521,6 +561,92 @@ describe('처리 — 승인 · 자기 승인 · 반려 · 회수', () => {
   });
 });
 
+describe('수정 1 — 처리 대상 고정 · 항목 반려 반영 · 초안 계정 분리', () => {
+  it('[TP2205-03] 반려 창을 연 채 뒤로 가기로 다른 문서가 선택되면 창을 닫고 그 문서로 보내지 않는다', async () => {
+    const { f, view } = await open('/approvals?box=all&sel=REQ-2026-0011', 'tda', daDocs());
+    await waitFor(() => expect($('#pn-doc h2')?.textContent).toBe('계좌 용어'));
+    fireEvent.click(screen.getByRole('button', { name: /대기함/ }));
+    await waitFor(() => expect(loc()).toBe('/approvals?sel=REQ-2026-0016'));
+    await waitFor(() => expect($('#pn-doc h2')?.textContent).toBe('고객 단어 신청'));
+    fireEvent.click(await screen.findByRole('button', { name: '반려' }));
+    await waitFor(() => expect($('#mo-reject h3')?.textContent).toBe('반려 · REQ-2026-0016'));
+    fireEvent.change($('#rej-why')!, { target: { value: '약어 확인 필요' } });
+    act(() => void view.go(-1));
+    await waitFor(() => expect(loc()).toBe('/approvals?box=all&sel=REQ-2026-0011'));
+    await waitFor(() => expect($('#pn-doc h2')?.textContent).toBe('계좌 용어'));
+    const m = $('#mo-reject');
+    if (m) fireEvent.click(within(m).getByRole('button', { name: '반려' }));
+    await act(async () => void (await new Promise((r) => setTimeout(r, 30))));
+    expect($('#mo-reject')).toBeNull();
+    expect(sentOf(f, 'POST', '/api/v1/approvals/REQ-2026-0011/reject').length).toBe(0);
+    expect(sentOf(f, 'POST', '/api/v1/approvals/REQ-2026-0016/reject').length).toBe(0);
+  });
+  it('[TP2205-02] 항목 반려 성공 뒤 승인이 5xx로 실패 → 상세를 다시 받아 확정된 반려를 보이고, 다음 승인은 새 rev로', async () => {
+    const { f } = await open('/approvals?box=all&sel=REQ-2026-0016', 'tda', daDocs());
+    await waitFor(() => expect($('[data-rej="k2"]')).not.toBeNull());
+    fireEvent.click($('[data-rej="k2"]')!);
+    fireEvent.change($('#rej-in')!, { target: { value: '중복 용어' } });
+    fireEvent.keyDown($('#rej-in')!, { key: 'Enter' });
+    await waitFor(() => expect($('#btn-apr')?.textContent).toBe('1건 승인 · 1건 반려'));
+    f.queue.approve = [{ status: 500, body: { code: 'SERVER_INTERNAL', message: 'x' } }];
+    const gets = sentOf(f, 'GET', '/api/v1/approvals/REQ-2026-0016').length;
+    fireEvent.click($('#btn-apr')!);
+    fireEvent.click(within($('#mo-apr')!).getByRole('button', { name: '승인' }));
+    await screen.findByText(/^승인하지 않았습니다\./);
+    expect(sentOf(f, 'POST', '/api/v1/approvals/REQ-2026-0016/reject-items').length).toBe(1);
+    await waitFor(() => expect(sentOf(f, 'GET', '/api/v1/approvals/REQ-2026-0016').length).toBeGreaterThan(gets));
+    // 확정된 반려 — 더는 고칠 수 있는 표시가 아니고 버튼도 남은 초안 없이
+    await waitFor(() => expect($('#btn-apr')?.textContent).toBe('승인'));
+    expect($('[data-unrej="k2"]')).toBeNull();
+    expect(sessionStorage.getItem('apr-marks:tda:REQ-2026-0016:da')).toBeNull();
+    fireEvent.click($('#btn-apr')!);
+    fireEvent.click(within($('#mo-apr')!).getByRole('button', { name: '승인' }));
+    await waitFor(() => expect(sentOf(f, 'POST', '/api/v1/approvals/REQ-2026-0016/approve').length).toBe(2));
+    expect(sentOf(f, 'POST', '/api/v1/approvals/REQ-2026-0016/reject-items').length).toBe(1);
+    expect(sentOf(f, 'POST', '/api/v1/approvals/REQ-2026-0016/approve')[1]!.headers.get('if-match')).toBe('2');
+  });
+  it('[TP2205-02] 두 사유 묶음 중 첫 항목 반려 성공 → 둘째 실패(400) — 첫 반려는 확정, 둘째 초안은 남고 다음 시도는 새 rev로', async () => {
+    const T = doc({ id: 'REQ-2026-0030', title: '세 항목', myTurn: true, actions: { ...DECIDE }, items: [item({ key: 'k1', name: '가' }), item({ key: 'k2', name: '나', seq: 2 }), item({ key: 'k3', name: '다', seq: 3 })] });
+    const { f } = await open('/approvals?box=all&sel=REQ-2026-0030', 'tda', [{ doc: T, boxes: ['queue'] }]);
+    const mark = async (k: string, why: string) => {
+      await waitFor(() => expect($(`[data-rej="${k}"]`)).not.toBeNull());
+      fireEvent.click($(`[data-rej="${k}"]`)!);
+      fireEvent.change($('#rej-in')!, { target: { value: why } });
+      fireEvent.keyDown($('#rej-in')!, { key: 'Enter' });
+      await waitFor(() => expect($(`[data-unrej="${k}"]`)).not.toBeNull());
+    };
+    await mark('k1', '사유 하나');
+    await mark('k2', '사유 둘');
+    await waitFor(() => expect($('#btn-apr')?.textContent).toBe('1건 승인 · 2건 반려'));
+    // 첫 묶음은 가짜 서버가 처리(차례 응답 없음), 둘째 묶음은 400
+    f.queue.rejectItems = [undefined as never, { status: 400, body: { code: 'VALIDATION_FORMAT', message: 'x' } }];
+    fireEvent.click($('#btn-apr')!);
+    fireEvent.click(within($('#mo-apr')!).getByRole('button', { name: '승인' }));
+    await screen.findByText(/^항목을 반려하지 않았습니다./);
+    expect(sentOf(f, 'POST', '/api/v1/approvals/REQ-2026-0030/reject-items').length).toBe(2);
+    await waitFor(() => expect($('[data-unrej="k1"]')).toBeNull());
+    expect($('[data-unrej="k2"]')).not.toBeNull();
+    expect($('#btn-apr')?.textContent).toBe('1건 승인 · 1건 반려');
+    expect(JSON.parse(sessionStorage.getItem('apr-marks:tda:REQ-2026-0030:da')!).m).toEqual({ k2: '사유 둘' });
+    fireEvent.click($('#btn-apr')!);
+    fireEvent.click(within($('#mo-apr')!).getByRole('button', { name: '승인' }));
+    await waitFor(() => expect(sentOf(f, 'POST', '/api/v1/approvals/REQ-2026-0030/approve').length).toBe(1));
+    const ri = sentOf(f, 'POST', '/api/v1/approvals/REQ-2026-0030/reject-items');
+    expect(ri.length).toBe(3);
+    expect(ri[2]!.body).toEqual({ items: ['k2'], why: '사유 둘', step: 'da' });
+    expect(ri[2]!.headers.get('if-match')).toBe('2');
+    expect(sentOf(f, 'POST', '/api/v1/approvals/REQ-2026-0030/approve')[0]!.headers.get('if-match')).toBe('3');
+  });
+  it('[TP2205-08] 같은 탭에서 계정을 바꾸면 앞 계정의 반려 초안이 보이지 않는다', async () => {
+    sessionStorage.setItem('apr-marks:tother:REQ-2026-0016:da', JSON.stringify({ m: { k1: '앞 계정 사유' }, keep: {} }));
+    await open('/approvals?box=all&sel=REQ-2026-0016', 'tda', daDocs());
+    await waitFor(() => expect($('[data-rej="k1"]')).not.toBeNull());
+    expect(panelText()).not.toContain('저장되지 않은 반려 표시');
+    expect($('[data-unrej="k1"]')).toBeNull();
+    expect($('#mk-resume')).toBeNull();
+  });
+});
+
 describe('새 신청 띠', () => {
   it('[BH-approvals-010] 내가 1단계를 처리할 수 있는 내 신청 → 띠 · 대기함', async () => {
     const S = doc({ id: 'REQ-N', title: '새 단어', req: 'tmulti', myTurn: true, actions: { ...DECIDE, withdraw: true } });
@@ -576,7 +702,7 @@ describe('9계정 표 — 상자 · 결재 버튼(서버 actions) · 끝난 문�
   it('[BH-approvals-032][R-17] 신청자 · 1단계 승인자인 기관 담당자 — 최종 단계 문서에 버튼 없이 이유', async () => {
     const d = doc({ id: 'REQ-F', step: 'final', req: 'town', history: [hist({ act: 'approve', step: 'da' })] });
     await open('/approvals?box=all&sel=REQ-F', 'town', [{ doc: d, boxes: ['mine'] }]);
-    await waitFor(() => expect($('#foot-note')?.textContent).toBe('지금은 기관 담당자 차례입니다'));
+    await waitFor(() => expect($('#foot-note')?.textContent).toBe('조회 전용 · 신청자는 최종 승인할 수 없습니다(최종 승인 독립성)'));
     expect($('#btn-apr')).toBeNull();
     act(() => void 0);
   });

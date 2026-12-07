@@ -13,6 +13,7 @@ import {
   docAge,
   emptyView,
   filterDocs,
+  finalBlock,
   footView,
   groupMarks,
   hasQueue,
@@ -218,9 +219,19 @@ describe('바닥 버튼 표 — 서버 actions × 역할(숨김 · 보임 · 이
     const f = footView(detail({ id: 'A', step: 'final' }), da, TODAY, {});
     expect(f.right).toEqual({ kind: 'text', text: '지금은 기관 담당자 차례입니다 · 내 역할로는 조회만 가능' });
   });
-  it('[BH-approvals-032] 신청자 · 1단계 승인자인 기관 담당자 — 최종 단계에서 버튼 없음(서버 actions)', () => {
+  it('[BH-approvals-032][TP2205-07] 신청자인 기관 담당자 — 최종 단계에서 버튼 없음(서버 actions) + 최종 승인 독립성 이유', () => {
     const f = footView(detail({ id: 'A', step: 'final', req: 'town' }), meOf('town'), TODAY, {});
-    expect(f.right).toEqual({ kind: 'text', text: '지금은 기관 담당자 차례입니다' });
+    expect(f.right).toEqual({ kind: 'text', text: '조회 전용 · 신청자는 최종 승인할 수 없습니다(최종 승인 독립성)' });
+  });
+  it('[BH-approvals-032][TP2205-07] 1단계 승인자인 기관 담당자 — 최종 단계에서 조회 전용 이유', () => {
+    const d = detail({ id: 'A', step: 'final', req: 'tmod', history: [h({ act: 'approve', step: 'da', who: 'town' })] });
+    expect(footView(d, meOf('town'), TODAY, {}).right).toEqual({ kind: 'text', text: '조회 전용 · 1단계 승인자는 최종 승인할 수 없습니다(최종 승인 독립성)' });
+    // 1단계를 다른 사람이 승인했으면 이유 없음 — 지금 차례 문구 그대로
+    const o = detail({ id: 'A', step: 'final', req: 'tmod', history: [h({ act: 'approve', step: 'da', who: 'tda' })] });
+    expect(footView(o, meOf('town'), TODAY, {}).right).toEqual({ kind: 'text', text: '지금은 기관 담당자 차례입니다' });
+    expect(finalBlock(o, 'town')).toBeNull();
+    // 최종 승인 권한이 없는 DA는 이유 대신 ‘조회만’
+    expect(footView(d, da, TODAY, {}).right).toEqual({ kind: 'text', text: '지금은 기관 담당자 차례입니다 · 내 역할로는 조회만 가능' });
   });
   it('[BH-approvals-093] actions.approve · reject면 결재 버튼 — 신청자면 ‘자기 승인’', () => {
     const acts = { approve: true, reject: true, rejectItems: true, withdraw: false };

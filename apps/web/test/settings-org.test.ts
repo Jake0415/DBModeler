@@ -6,7 +6,7 @@ import type { ApprovalPolicy } from '@neodb/api-client';
 import { renderApp, type Responder } from './render';
 import { fakeAppr, sentOf } from './apprServer';
 import { meOf, userItem } from './fixtures';
-import { finText, lastChangeText, orgDirtyN } from '../src/pages/settings/org/orgRules';
+import { finText, lastChangeText, orgDirtyN, orgEdit, orgRebase, orgView } from '../src/pages/settings/org/orgRules';
 
 afterEach(() => cleanup());
 
@@ -43,6 +43,51 @@ describe('순수 함수', () => {
     expect(orgDirtyN(POLICY, null)).toBe(0);
     expect(orgDirtyN(POLICY, { finalDict: true, selfAppr: false })).toBe(0);
     expect(orgDirtyN(POLICY, { finalDict: false, selfAppr: true })).toBe(2);
+  });
+});
+
+describe('수정 1(TP2205-01) — 고친 칸만 최신 정책 위에', () => {
+  const old = { finalDict: true, selfAppr: false };
+  it('편집값은 고친 칸만 — 저장값으로 돌아가면 빠지고, 보이는 값은 최신 정책 + 고친 칸', () => {
+    expect(orgEdit(old, null, { selfAppr: true })).toEqual({ selfAppr: true });
+    expect(orgEdit(old, { selfAppr: true }, { selfAppr: false })).toBeNull();
+    expect(orgView({ finalDict: false, selfAppr: false }, { selfAppr: true })).toEqual({ finalDict: false, selfAppr: true });
+    expect(orgDirtyN(old, { selfAppr: true })).toBe(1);
+  });
+  it('409 뒤 다시 얹기 — 남이 바꾼 다른 칸은 최신 값, 같은 칸을 남도 바꿨으면 내 편집을 빼고 알린다', () => {
+    expect(orgRebase(old, { finalDict: false, selfAppr: false }, { selfAppr: true })).toEqual({ draft: { selfAppr: true }, clash: [] });
+    expect(orgRebase(old, { finalDict: true, selfAppr: true }, { selfAppr: true })).toEqual({ draft: null, clash: ['자기 승인'] });
+    expect(orgRebase(old, { finalDict: false, selfAppr: true }, { finalDict: false, selfAppr: true })).toEqual({ draft: null, clash: ['사전 신청 최종 승인', '자기 승인'] });
+    expect(orgRebase(old, old, null)).toEqual({ draft: null, clash: [] });
+  });
+  it('[TP2205-01] 서로 다른 칸을 고친 두 관리자 — 재시도가 남이 바꾼 칸을 되돌리지 않는다', async () => {
+    const { f } = await open();
+    await waitFor(() => expect($('#fin-dict')).not.toBeNull());
+    // 다른 관리자가 그사이 최종 승인을 껐다(ver 4)
+    f.policy = { ...f.policy, ver: 4, finalDict: false };
+    fireEvent.click($('#self-on')!);
+    await saveWith('겸임자 지원');
+    await screen.findByText('저장하지 않았습니다. 그사이 다른 사람이 먼저 바꿨습니다. 최신 상태를 다시 불러온 뒤 고치세요');
+    await waitFor(() => expect($<HTMLInputElement>('#fin-dict')!.checked).toBe(false));
+    expect($<HTMLInputElement>('#self-on')!.checked).toBe(true);
+    expect($('#sb-msg')?.textContent).toContain('저장하지 않은 변경 1건');
+    await saveWith('겸임자 지원');
+    await waitFor(() => expect(sentOf(f, 'PUT', '/api/v1/approval-policy').length).toBe(2));
+    const s = sentOf(f, 'PUT', '/api/v1/approval-policy')[1]!;
+    expect(s.headers.get('if-match')).toBe('4');
+    expect(s.body).toEqual({ finalDict: false, selfAppr: true, why: '겸임자 지원' });
+    expect(f.policy).toMatchObject({ finalDict: false, selfAppr: true, ver: 5 });
+  });
+  it('[TP2205-01] 같은 칸을 남도 바꿨으면 내 편집을 빼고 다시 확인하라고 알린다', async () => {
+    const { f } = await open();
+    await waitFor(() => expect($('#fin-dict')).not.toBeNull());
+    f.policy = { ...f.policy, ver: 4, selfAppr: true };
+    fireEvent.click($('#self-on')!);
+    await saveWith('사유');
+    await screen.findByText('다른 관리자가 자기 승인도 바꿨습니다. 최신 값을 확인한 뒤 다시 고르세요');
+    expect($<HTMLInputElement>('#self-on')!.checked).toBe(true);
+    expect(screen.queryByRole('button', { name: '저장' })).toBeNull();
+    expect(sentOf(f, 'PUT', '/api/v1/approval-policy').length).toBe(1);
   });
 });
 

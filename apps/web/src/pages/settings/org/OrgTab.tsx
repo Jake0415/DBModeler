@@ -2,7 +2,8 @@
  * 설정 › 기관 탭 — 이 작업(T-P2-205)은 ‘결재’ 절 최소분만: 사전 신청 최종 승인(#fin-dict) · 자기 승인 허용/비허용(#self-on/#self-off) · 마지막 변경.
  * 목업 settings.html 57 ~ 84줄. 기관 정보 · 사업 · 결재선 템플릿 · 운영 목표 · 알림(P4)은 그리지 않는다.
  * - 저장 바: 저장하지 않은 변경 n건 · [되돌리기] · [저장] — 계약이 사유를 요구해 저장할 때 사유 창을 한 번 묻는다(목업 저장 바에는 사유 칸이 없음 — 보고)
- * - If-Match = 정책 판(ver). 409면 경합 안내 + 정책 다시 받기. 느슨해지는 변경(자기 승인 켜기 · 최종 승인 끄기)의 확인 요청(478 ~ 506줄)은 P4 — 바로 저장(202가 감사)
+ * - If-Match = 정책 판(ver). 409면 정책을 다시 받아 내가 고친 칸만 최신 판 위에 다시 얹는다(남이 바꾼 다른 칸은 되돌리지 않음).
+ *   같은 칸을 남도 바꿨으면 그 칸은 최신 값으로 두고 다시 확인하라고 알린다(TP2205-01). 느슨해지는 변경(자기 승인 켜기 · 최종 승인 끄기)의 확인 요청(478 ~ 506줄)은 P4 — 바로 저장(202가 감사)
  * - 편집값(draft)은 설정 페이지가 들고 있다 — 탭을 바꿔도 남고, 다른 화면으로 가면 페이지의 확인 창이 묻는다
  */
 import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
@@ -19,7 +20,7 @@ import { useToast } from '../../../shell/Toast';
 import { reasonError } from '../../approvals/apprRules';
 import { sysFailure } from '../system/sysRules';
 import { useAllUsers } from '../useUsers';
-import { finText, lastChangeText, orgDirtyN, type OrgDraft } from './orgRules';
+import { finText, lastChangeText, orgDirtyN, orgEdit, orgRebase, orgView, type OrgDraft } from './orgRules';
 
 export const POLICY_KEY = ['approvals', 'policy'] as const;
 const hhmm = () => {
@@ -127,12 +128,11 @@ export function OrgTab({ draft, setDraft }: { draft: OrgDraft | null; setDraft: 
   if (q.error) return <div className="pad u-danger" id="org-err">{failureSentence('불러오지 못했습니다')}</div>;
   const p = q.data;
   if (!p) return <div className="pad" aria-busy="true" />;
-  const cur: OrgDraft = draft ?? { finalDict: p.finalDict, selfAppr: p.selfAppr };
+  const cur = orgView(p, draft);
   const n = orgDirtyN(p, draft);
-  const edit = (patch: Partial<OrgDraft>) => {
-    const next = { ...cur, ...patch };
+  const edit = (patch: OrgDraft) => {
     setSaved(null);
-    setDraft(orgDirtyN(p, next) ? next : null);
+    setDraft(orgEdit(p, draft, patch));
   };
   const owners = users.data ? users.data.filter((u) => u.roles.includes('owner') && u.status === 'active').length : null;
   const nameOf = (id: string) => users.data?.find((u) => u.id === id)?.name ?? id;
@@ -153,8 +153,13 @@ export function OrgTab({ draft, setDraft }: { draft: OrgDraft | null; setDraft: 
       const to = authRedirect(r.status, r.error, safeReturnTo(loc.pathname + loc.search + loc.hash));
       return void nav(to ? to.to : '/login', { replace: true, state: to?.state ?? null });
     }
-    toast(x.kind === 'toast' ? x.text : x.text, 'danger');
-    if (r.status === 409) void q.refetch();
+    toast(x.text, 'danger');
+    if (r.status !== 409) return;
+    const fresh = (await q.refetch()).data;
+    if (!fresh) return;
+    const rb = orgRebase(p, fresh, draft);
+    setDraft(rb.draft);
+    if (rb.clash.length) toast(`다른 관리자가 ${rb.clash.join(' · ')}도 바꿨습니다. 최신 값을 확인한 뒤 다시 고르세요`, 'info');
   };
   return (
     <div className="set-wrap">

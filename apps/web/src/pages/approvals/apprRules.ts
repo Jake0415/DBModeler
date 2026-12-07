@@ -264,10 +264,33 @@ export function footView(d: ApprovalDetail, me: Me, today: string, m: Marks, kee
     const last = d.history[d.history.length - 1];
     right = { kind: 'text', text: `완료${last ? ` · ${fmtAt(last.at)} ${whoOf(last)}` : ''}` };
   } else if (isLive(d.step)) {
-    right = { kind: 'text', text: `지금은 ${STEP_ROLE[d.step]} 차례입니다${canNow(me, STEP_PERM[d.step], today) ? '' : ' · 내 역할로는 조회만 가능'}` };
+    const why = d.step === 'final' && canNow(me, 'appr.final', today) ? finalBlock(d, me.id) : null;
+    right = why
+      ? { kind: 'text', text: `조회 전용 · ${why}` }
+      : { kind: 'text', text: `지금은 ${STEP_ROLE[d.step]} 차례입니다${canNow(me, STEP_PERM[d.step], today) ? '' : ' · 내 역할로는 조회만 가능'}` };
   } else right = { kind: 'text', text: `${STEP_NAME[d.step]}. 더 처리할 일이 없습니다` };
   const left: FootLeft = mine && live && a.withdraw ? { kind: 'withdraw' } : mine && (d.step === 'rejected' || d.step === 'withdrawn') ? { kind: 'redo', href: `/dictionary?redo=${encodeURIComponent(d.id)}` } : null;
   return { left, right, kbd: decide && !left };
+}
+
+/**
+ * 최종 승인 독립성(15-rbac 107줄 · PERMS appr.final 주석) — 최종 승인 권한이 있어도 신청자 · 1단계 승인자는 최종 승인할 수 없다.
+ * 서버 actions가 버튼을 감추고, 화면은 그 이유만 조회 전용 문구로 보인다(TP2205-07). 해당 없으면 null
+ */
+export function finalBlock(d: Pick<ApprovalDetail, 'req' | 'line' | 'history'>, meId: string): string | null {
+  if (d.req === meId) return '신청자는 최종 승인할 수 없습니다(최종 승인 독립성)';
+  const first = d.line.steps[0];
+  if (first && first !== 'final' && d.history.some((h) => h.act === 'approve' && h.step === first && h.who === meId)) return '1단계 승인자는 최종 승인할 수 없습니다(최종 승인 독립성)';
+  return null;
+}
+
+/** L-9 · 목업 approvals.html 985줄 — 한 글자 단축키 사용(기본 켬, 단축키 도움말에서 끄면 'dbm-single-keys' = '0') */
+export function singleKeysOn(): boolean {
+  try {
+    return (localStorage.getItem('dbm-single-keys') ?? '1') === '1';
+  } catch {
+    return true;
+  }
 }
 
 /* ---------- 창 ---------- */

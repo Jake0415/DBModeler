@@ -93,7 +93,12 @@ export function fakeAppr(me: Me | null, docs: FakeDoc[] = [], policy: Partial<Ap
         const r = take('list');
         if (r) return r;
         const box = (u.searchParams.get('box') ?? 'queue') as Box;
-        const list = f.docs.filter((x) => (box === 'all' ? x.boxes.length > 0 : x.boxes.includes(box))).map((x) => summaryOf(x.doc));
+        const ty = u.searchParams.get('type');
+        const sp = u.searchParams.get('step');
+        const list = f.docs
+          .filter((x) => (box === 'all' ? x.boxes.length > 0 : x.boxes.includes(box)))
+          .filter((x) => (!ty || x.doc.type === ty) && (!sp || x.doc.step === sp))
+          .map((x) => summaryOf(x.doc));
         const start = Number(u.searchParams.get('cursor') ?? 0);
         const next = start + f.pageSize < list.length ? String(start + f.pageSize) : null;
         return { status: 200, body: { items: list.slice(start, start + f.pageSize), nextCursor: next } };

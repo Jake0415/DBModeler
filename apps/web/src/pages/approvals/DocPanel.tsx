@@ -3,7 +3,8 @@
  * - 머리: 신청번호 · 유형 · 상태 배지 · 제목 · 요약 줄 · 신청 · 참조, 결재선(lineView) · 신청 사유
  * - 탭: 항목(항목별 반려 표시 · 의존 · 거르기) · 검사 결과(checkPort — D-036) · 처리 이력. 영향 탭은 계약에 사용처 칸이 없어 그리지 않는다
  * - 바닥: footView — 서버 actions 그대로(숨김), 지금 차례가 아니면 이유 문구
- * - 항목 반려 표시는 승인 전까지 이 화면에만 — 같은 탭 새로고침에도 남게 sessionStorage(문서 · 단계별, 목업 A3)
+ * - 항목 반려 표시는 승인 전까지 이 화면에만 — 같은 탭 새로고침에도 남게 sessionStorage(계정 · 문서 · 단계별, 목업 A3)
+ *   키에 계정 ID를 넣어 같은 탭에서 계정을 바꾸면 앞 계정의 초안이 보이지 않는다(TP2205-08)
  * 없거나 볼 수 없는 문서(404 — §13.2)는 ‘문서를 찾을 수 없습니다’ + 신청번호 찾기(BH-approvals-039 · 042 · 043).
  */
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
@@ -34,26 +35,27 @@ import {
 } from './apprRules';
 import { dictCheck } from './checkPort';
 
-/* ---------- 항목 반려 표시 보관(같은 탭 · 문서 + 단계) ---------- */
+/* ---------- 항목 반려 표시 보관(같은 탭 · 계정 + 문서 + 단계) ---------- */
 type Stored = { m: Marks; keep: Keeps };
-const mkKey = (d: Pick<ApprovalDetail, 'id' | 'step'>) => `apr-marks:${d.id}:${d.step}`;
-export function readStored(d: Pick<ApprovalDetail, 'id' | 'step'>): Stored | null {
+type DocKey = Pick<ApprovalDetail, 'id' | 'step'>;
+export const mkKey = (d: DocKey, who: string) => `apr-marks:${who}:${d.id}:${d.step}`;
+export function readStored(d: DocKey, who: string): Stored | null {
   try {
-    const o = JSON.parse(sessionStorage.getItem(mkKey(d)) ?? 'null') as Stored | null;
+    const o = JSON.parse(sessionStorage.getItem(mkKey(d, who)) ?? 'null') as Stored | null;
     return o && o.m && Object.keys(o.m).length ? o : null;
   } catch {
     return null;
   }
 }
-export function writeStored(d: Pick<ApprovalDetail, 'id' | 'step'>, s: Stored) {
+export function writeStored(d: DocKey, who: string, s: Stored) {
   try {
-    if (Object.keys(s.m).length) sessionStorage.setItem(mkKey(d), JSON.stringify(s));
-    else sessionStorage.removeItem(mkKey(d));
+    if (Object.keys(s.m).length) sessionStorage.setItem(mkKey(d, who), JSON.stringify(s));
+    else sessionStorage.removeItem(mkKey(d, who));
   } catch {
     /* 저장소를 못 쓰면 이 화면에만 */
   }
 }
-export const dropStored = (d: Pick<ApprovalDetail, 'id' | 'step'>) => writeStored(d, { m: {}, keep: {} });
+export const dropStored = (d: DocKey, who: string) => writeStored(d, who, { m: {}, keep: {} });
 
 const OP_NAME: Readonly<Record<ApprovalItem['op'], string>> = { add: '추가', change: '변경', retire: '사용 중지', delete: '삭제' };
 const OP_CLS: Readonly<Record<ApprovalItem['op'], string>> = { add: 'b-success', change: 'b-info', retire: 'b-warning', delete: 'b-danger' };

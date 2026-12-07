@@ -39,6 +39,7 @@ import {
   nameOfReq,
   newBanner,
   readUrl,
+  singleKeysOn,
   sortDocs,
   stepTag,
   transitionFailure,
@@ -55,6 +56,7 @@ import { DocPanel, dropStored, readStored, selfStepText, writeStored, type Panel
 import { ApprError, apprKeys, useBoxList, useDoc, type BoxList } from './useAppr';
 
 const COLS = 8;
+type Dlg = PanelAct & { id: string; step: string; rev: number };
 const STEP_OPTS: Array<[string, string]> = [
   ['', '전체'],
   ['da', 'DA 승인'],
@@ -118,6 +120,10 @@ export function ApprovalsPage() {
   lists.cc = ccQ;
   lists.all = allQ;
   const cur = lists[st.box]!;
+  // 유형 · 단계 필터는 서버 질의로 받는다(TP2205-04). 상자 건수 · ‘N건 중’은 거르지 않은 상자 목록에서
+  const hasF = !!(st.type || st.step);
+  const curF = useBoxList(st.box, hasF, { type: st.type, step: st.step });
+  const src = hasF ? curF : cur;
   const docQ = useDoc(st.sel);
   const doc = docQ.data;
 
@@ -143,9 +149,9 @@ export function ApprovalsPage() {
 
   // L-9: 대기함만 첫 문서를 자동으로 연다 — 처음 열 때 · 대기함 버튼을 누를 때
   const autoPick = useRef(true);
-  const rows = useMemo(() => sortDocs(filterDocs(cur.data?.items ?? [], st), today), [cur.data, st.q, st.type, st.step, today]); // 거르기 조건이 바뀔 때만 다시 센다
+  const rows = useMemo(() => sortDocs(filterDocs(src.data?.items ?? [], st), today), [src.data, st.q, st.type, st.step, today]); // 거르기 조건이 바뀔 때만 다시 센다
   useEffect(() => {
-    if (!autoPick.current || !cur.data) return;
+    if (!autoPick.current || !src.data) return;
     autoPick.current = false;
     if (st.box === 'queue' && !st.sel && rows[0]) set({ sel: rows[0].id });
   });
@@ -167,25 +173,35 @@ export function ApprovalsPage() {
   const markKey = doc ? `${doc.id}:${doc.step}` : '';
   if (doc && (mk.id !== doc.id || mk.step !== doc.step)) {
     setMk({ id: doc.id, step: doc.step, m: {}, keep: {} });
-    setAskResume(readStored(doc) ? markKey : null);
+    setAskResume(readStored(doc, me.id) ? markKey : null);
+  } else if (doc && Object.keys(mk.m).some((k) => doc.items.find((it) => it.key === k)?.status === 'rejected')) {
+    // 서버에서 반려가 확정된 항목의 초안은 뺀다(TP2205-02) — 남은 초안만 표시 · 보관
+    const m = Object.fromEntries(Object.entries(mk.m).filter(([k]) => doc.items.find((it) => it.key === k)?.status !== 'rejected'));
+    setMk({ ...mk, m });
+    writeStored(doc, me.id, { m, keep: mk.keep });
   }
   const marks = doc && mk.id === doc.id ? mk.m : {};
   const keep = doc && mk.id === doc.id ? mk.keep : {};
-  const stored = doc && askResume === markKey ? readStored(doc) : null;
+  const stored = doc && askResume === markKey ? readStored(doc, me.id) : null;
   const setMarks = (m: Marks, k: Keeps, focus?: string) => {
     if (!doc) return;
     // 남은 표시에 답하지 않고 새로 표시하면 덮지 않고 합친다(BH-approvals-073)
     const base = stored ? { m: { ...stored.m, ...m }, keep: { ...stored.keep, ...k } } : { m, keep: k };
     setAskResume(null);
     setMk({ id: doc.id, step: doc.step, m: base.m, keep: base.keep });
-    writeStored(doc, base);
+    writeStored(doc, me.id, base);
     focusSeq.current += 1;
     setFocusKey(focus ? `${focus}|${focusSeq.current}` : null);
   };
 
   /* ---------- 처리 ---------- */
-  const [dlg, setDlg] = useState<PanelAct | null>(null);
+  // 창을 열 때 대상(문서 ID · 단계 · rev)을 고정한다 — 선택이 바뀌면 창을 닫는다(TP2205-03)
+  const [dlg, setDlg] = useState<Dlg | null>(null);
   const [busy, setBusy] = useState(false);
+  const dlgOn = !!doc && !!dlg && dlg.id === doc.id && dlg.step === doc.step;
+  useEffect(() => {
+    if (dlg && dlg.id !== st.sel) setDlg(null);
+  }, [dlg, st.sel]);
   const headRef = useRef<HTMLHeadingElement>(null);
   const focusAfter = useRef<string | null>(null);
   useEffect(() => {
@@ -211,11 +227,12 @@ export function ApprovalsPage() {
       return undefined;
     }
   };
-  const onActFail = async (r: Parameters<typeof transitionFailure>[0], kind: ActKind, d: ApprovalDetail, self?: boolean) => {
+  /** force = 결과가 불확실한 실패(통신 · 5xx) · 앞서 항목 반려가 확정된 뒤의 실패 — 상세를 다시 받아 확정된 반려와 남은 초안을 보인다(TP2205-02) */
+  const onActFail = async (r: NonNullable<Parameters<typeof transitionFailure>[0]>, kind: ActKind, d: ApprovalDetail, self?: boolean, force = false) => {
     const pre = transitionFailure(r, { kind, self, doc: d, me, nowStep: d.step });
-    if (pre.kind === 'session') return sessionNav(r!);
+    if (pre.kind === 'session') return sessionNav(r);
     let text = pre.text;
-    if (pre.refetch) {
+    if (pre.refetch || force || r.status === 0 || r.status >= 500) {
       const fresh = await refetchDoc(d.id);
       void qc.invalidateQueries({ queryKey: ['approvals', 'list'] });
       const f = transitionFailure(r, { kind, self, doc: d, me, nowStep: fresh === undefined ? d.step : fresh?.step ?? null });
@@ -224,7 +241,10 @@ export function ApprovalsPage() {
     toast(text, 'danger');
   };
   const run = async (kind: 'approve' | 'self' | 'reject' | 'withdraw', why: string) => {
-    if (!doc || busy) return;
+    if (!doc || busy || !dlg) return;
+    const target = dlg;
+    // 창을 연 문서 · 단계가 아니면 보내지 않는다(TP2205-03)
+    if (doc.id !== target.id || doc.step !== target.step) return setDlg(null);
     const d = doc;
     const nm = Object.fromEntries(Object.entries(marks).filter(([k]) => d.items.find((it) => it.key === k)?.status !== 'rejected'));
     if ((kind === 'approve' || kind === 'self') && allRejected(d, nm)) {
@@ -232,16 +252,18 @@ export function ApprovalsPage() {
       return toast('모든 항목이 반려돼 승인할 수 없습니다. 문서 반려로 처리하세요', 'danger');
     }
     setBusy(true);
-    let rev = d.rev;
+    let rev = target.rev;
     let back = 0;
     try {
       if ((kind === 'approve' || kind === 'self') && Object.keys(nm).length) {
         for (const g of groupMarks(nm)) {
-          const r = await api.call('approvalsRejectItems', { path: { id: d.id }, body: { items: g.items, why: g.why, step: d.step as 'da' }, headers: { 'If-Match': String(rev) } });
+          const r = await api.call('approvalsRejectItems', { path: { id: target.id }, body: { items: g.items, why: g.why, step: target.step as 'da' }, headers: { 'If-Match': String(rev) } });
           if (!r.ok) {
             setDlg(null);
-            return void (await onActFail(r, 'rejectItems', d));
+            return void (await onActFail(r, 'rejectItems', d, false, back > 0));
           }
+          // 성공 응답마다 상세에 반영한다 — 다음 시도가 옛 rev · 옛 항목 상태를 쓰지 않게(TP2205-02)
+          qc.setQueryData(apprKeys.doc(me.id, target.id), r.data);
           rev = r.data.rev;
           back += g.items.length;
         }
@@ -255,8 +277,8 @@ export function ApprovalsPage() {
             ? await api.call('approvalsWithdraw', { path: { id: d.id }, body: { why }, headers: H })
             : await api.call('approvalsApprove', { path: { id: d.id }, body: { ...(why ? { why } : {}), ...(step ? { step } : {}) }, headers: H });
       setDlg(null);
-      if (!r.ok) return void (await onActFail(r, kind === 'self' ? 'approve' : kind, d, kind === 'self'));
-      dropStored(d);
+      if (!r.ok) return void (await onActFail(r, kind === 'self' ? 'approve' : kind, d, kind === 'self', back > 0));
+      dropStored(d, me.id);
       setMk({ id: r.data.id, step: r.data.step, m: {}, keep: {} });
       qc.setQueryData(apprKeys.doc(me.id, d.id), r.data);
       await qc.invalidateQueries({ queryKey: ['approvals', 'list'] });
@@ -291,6 +313,8 @@ export function ApprovalsPage() {
       if (e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
       const t = e.target as HTMLElement | null;
       if (t?.closest?.('input, textarea, select, [contenteditable]') || document.querySelector('.overlay.open')) return;
+      // L-9 · 목업 985줄: 한 글자 단축키를 끈 사용자에게는 J · K · A · R를 처리하지 않는다(TP2205-06)
+      if (!singleKeysOn()) return;
       if (!(document.activeElement === document.body || t?.closest?.('#rows, #pn-doc, .main'))) return;
       const k = e.key.toLowerCase();
       const L = rowsRef.current;
@@ -340,12 +364,12 @@ export function ApprovalsPage() {
     afBtn.current?.focus();
   };
 
-  const listQ = cur;
+  const listQ = src;
   const live = useLiveCount(listQ.data ? `${rows.length}건` : null);
   const redirect = listQ.error ? authRedirect(listQ.error.status, listQ.error.error, safeReturnTo(loc.pathname + loc.search + loc.hash)) : null;
   if (redirect && listQ.error?.status === 401) return <Navigate to={redirect.to} replace state={redirect.state} />;
 
-  const tot = listQ.data?.items.length ?? 0;
+  const tot = cur.data?.items.length ?? listQ.data?.items.length ?? 0;
   const filtered = !!(st.q.trim() || st.type || st.step);
   const nF = (st.type ? 1 : 0) + (st.step ? 1 : 0);
   const queueTotal = queueQ.data?.items.length ?? 0;
@@ -495,7 +519,6 @@ export function ApprovalsPage() {
             {listQ.data && (
               <>
                 <b className="u-fg">{countLine(tot, rows.length, filtered)}</b> · 내 차례 우선 · 오래 머문 순
-                {listQ.data.truncated && <span className="caption muted"> · 앞 {tot}건만 받았습니다</span>}
                 {filtered && (
                   <span className="fchips">
                     {st.q.trim() && (
@@ -594,7 +617,7 @@ export function ApprovalsPage() {
               }}
               onClearStored={() => {
                 if (!doc) return;
-                dropStored(doc);
+                dropStored(doc, me.id);
                 setAskResume(null);
                 toast('남아 있던 반려 표시를 지웠습니다', 'info');
               }}
@@ -605,16 +628,16 @@ export function ApprovalsPage() {
                 autoPick.current = true;
                 set({ box: b, sel: null }, true);
               }}
-              onAct={(a) => setDlg(a)}
+              onAct={(a) => doc && setDlg({ ...a, id: doc.id, step: doc.step, rev: doc.rev })}
               headRef={headRef}
             />
           )}
         </aside>
       </div>
-      {doc && dlg?.kind === 'approve' && <ApproveDialog docId={doc.id} title={doc.title} summary={approveSummary(doc, nmCount)} busy={busy} onOk={(w) => void run('approve', w)} onClose={() => setDlg(null)} />}
-      {doc && dlg?.kind === 'self' && <SelfDialog stepText={selfStepText(doc, marks)} busy={busy} onOk={(w) => void run('self', w)} onClose={() => setDlg(null)} />}
-      {doc && dlg?.kind === 'reject' && <RejectDialog docId={doc.id} prefill={dlg.prefill} busy={busy} onOk={(w) => void run('reject', w)} onClose={() => setDlg(null)} />}
-      {doc && dlg?.kind === 'withdraw' && <WithdrawDialog docId={doc.id} busy={busy} onOk={(w) => void run('withdraw', w)} onClose={() => setDlg(null)} />}
+      {doc && dlgOn && dlg?.kind === 'approve' && <ApproveDialog docId={doc.id} title={doc.title} summary={approveSummary(doc, nmCount)} busy={busy} onOk={(w) => void run('approve', w)} onClose={() => setDlg(null)} />}
+      {doc && dlgOn && dlg?.kind === 'self' && <SelfDialog stepText={selfStepText(doc, marks)} busy={busy} onOk={(w) => void run('self', w)} onClose={() => setDlg(null)} />}
+      {doc && dlgOn && dlg?.kind === 'reject' && <RejectDialog docId={doc.id} prefill={dlg.prefill} busy={busy} onOk={(w) => void run('reject', w)} onClose={() => setDlg(null)} />}
+      {doc && dlgOn && dlg?.kind === 'withdraw' && <WithdrawDialog docId={doc.id} busy={busy} onOk={(w) => void run('withdraw', w)} onClose={() => setDlg(null)} />}
     </>
   );
 }
