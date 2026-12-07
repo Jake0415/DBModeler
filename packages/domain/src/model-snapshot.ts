@@ -130,7 +130,10 @@ const isIsoTime = (s: string): boolean => {
   const m = ISO_TIME_RE.exec(s);
   if (!m) return false;
   const [y, mo, d, h, mi, se] = m.slice(1, 7).map(Number) as [number, number, number, number, number, number];
-  const t = new Date(Date.UTC(y, mo - 1, d, h, mi, se));
+  // Date.UTC는 연도 0 ~ 99를 1900년대로 바꾸므로 setUTCFullYear로 다시 만든다(F-450)
+  const t = new Date(0);
+  t.setUTCFullYear(y, mo - 1, d);
+  t.setUTCHours(h, mi, se, 0);
   const sameFields = t.getUTCFullYear() === y && t.getUTCMonth() === mo - 1 && t.getUTCDate() === d && t.getUTCHours() === h && t.getUTCMinutes() === mi && t.getUTCSeconds() === se;
   const offsetOk = m[9] === undefined || (Number(m[9]) <= 23 && Number(m[10]) <= 59);
   return sameFields && offsetOk && !Number.isNaN(Date.parse(s));

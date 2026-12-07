@@ -172,6 +172,51 @@ describe('model-versions 계약 조각 — operation · x-perm · x-errors', () 
     expect(items).toMatch(/문서의 snapshot_id 한 행/);
   });
 
+  it('[RP-R01][F-449][TP2601-R2-01] 확정본 사본 = 모델 열람(model.view + 조회 범위)으로 허용 · docId는 호출자가 열람할 수 있는 문서 중 가장 최근일 때만', () => {
+    const d = op('modelVersionsGetSnapshot').description!;
+    expect(d).toMatch(/확정본\(kind confirmed\) 사본은 그 영역 모델 열람\(model\.view \+ 조회 범위\)으로 허용 — 연결 결재 문서 열람 여부와 무관/);
+    expect(d).toMatch(/결재 중 · 반려 · 회수 사본은 연결 결재 문서 열람으로 판정/);
+    expect(d).toMatch(/호출자가 열람할 수 있는 문서 중 가장 최근\(at · id 내림차순\)/);
+    expect(d).toMatch(/없으면 확정본은 docId 없이\(null\) 허용 · 그 밖은 404/);
+    expect(d).not.toMatch(/docId = 그 사본에 연결된 문서\(여럿이면 가장 최근\)/);
+    const docId = S.ModelSnapshot!.properties!.docId!;
+    expect(docId.type).toEqual(['string', 'null']);
+    expect((docId as { description?: string }).description).toMatch(/열람할 수 있을 때만/);
+    const items = op('approvalsListSnapshotItems').description!;
+    expect(items).toMatch(/확정본 사본이어도 열람 판정은 경로의 그 결재 문서/);
+  });
+
+  it('[RP-R01][TP2601b-01] 열람자 문장 = rules canUserSeeDoc 그대로 — 결재 중은 신청자 · 결재선, 끝난 문서(반려 · 회수 · 완료)는 + 참조자 · appr.viewall', () => {
+    for (const id of ['modelVersionsGetSnapshot', 'approvalsListSnapshotItems']) {
+      const d = op(id).description!;
+      expect(d, id).toMatch(/결재 중 문서 = 신청자 · 결재선/);
+      expect(d, id).toMatch(/끝난 문서\(반려 · 회수 · 완료\) = 신청자 · 결재선 · 참조자\(cc\) · 조회 범위 안 appr\.viewall 권한자/);
+      expect(d, id).not.toMatch(/반려 · 회수 사본\(ended\)은 그 결재 문서를 볼 수 있는 사람\(신청자 · 결재선/);
+      expect(d, id).not.toMatch(/끝난 문서 = 조회 범위\)/);
+      // [TP2601b-R1-01] 결재선 = rules onLine 그대로 — appr.da는 결재선과 무관, appr.final은 결재선에 final이 있거나 결재선 기록이 없을 때, appr.biz는 결재선에 biz가 있을 때
+      expect(d, id).toMatch(/열람 판정은 rules canUserSeeDoc과 같다/);
+      expect(d, id).toMatch(/appr\.da 권한자\(결재선 기록과 무관\)/);
+      expect(d, id).toMatch(/appr\.final 권한자\(결재선에 final이 있거나 결재선 기록이 없을 때\)/);
+      expect(d, id).toMatch(/appr\.biz 권한자\(결재선에 biz가 있을 때\)/);
+      expect(d, id).not.toMatch(/그 문서 결재선 단계\(appr\.da · appr\.biz · appr\.final\)의 결재 권한자/);
+    }
+  });
+
+  it('[RP-R01][TP2601b-02] 설명 · 오류 예시에 나오는 오류 코드는 모두 그 operation의 x-errors 안', () => {
+    for (const o of ops) {
+      const xs = new Set(o['x-errors']);
+      const inText = [o.description ?? '', ...Object.values(o.responses).map((r) => (r as { description?: string }).description ?? '')].join(' ');
+      for (const c of ERROR_CODES) if (new RegExp(`\\b${c}\\b`).test(inText)) expect(xs.has(c), `${o.operationId} 설명의 ${c}`).toBe(true);
+      for (const [st, r] of Object.entries(o.responses)) {
+        if (!/^[45]/.test(st)) continue;
+        for (const m of Object.values(r.content ?? {})) for (const e of Object.values(m.examples ?? {})) {
+          const c = (e.value as { code: string }).code;
+          expect(xs.has(c), `${o.operationId} ${st} 예시 ${c}`).toBe(true);
+        }
+      }
+    }
+  });
+
   it('[RP-R01][TP2601-06] 422 예시에 논리/물리 미동기화(sync · syncPend) 항목', () => {
     const v = op('modelVersionsSubmit').responses['422']!.content!['application/json']!.examples!.VALIDATION_MODEL_CHECK!.value as { detail: { items: Array<{ grp: string; code: string }> } };
     expect(v.detail.items.some((i) => i.grp === 'sync' && i.code === 'syncPend')).toBe(true);

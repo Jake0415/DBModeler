@@ -69,6 +69,10 @@ describe('NOTIFY model_version_state — collab에 상태 변경 알림(D-040 �
     expect(decodeModelVersionStateNotice(JSON.stringify({ ...n, at: '2026-12-08T01:00:00Z' }))).not.toBeNull();
     expect(() => encodeModelVersionStateNotice({ ...n, docId: 'x'.repeat(9000) })).toThrow(/8000/);
   });
+  it('[F-450][TP2601-R2-02] at 연도 0000 ~ 0099도 실제 있는 시각이면 받는다(Date.UTC는 0~99를 1900년대로 바꾼다) · 없는 날짜는 거른다', () => {
+    for (const at of ['0000-01-01T00:00:00Z', '0001-03-01T12:00:00Z', '0099-12-31T23:59:59.5+09:00', '0004-02-29T00:00:00Z']) expect(decodeModelVersionStateNotice(JSON.stringify({ ...n, at })), at).not.toBeNull();
+    expect(decodeModelVersionStateNotice(JSON.stringify({ ...n, at: '0001-02-29T00:00:00Z' }))).toBeNull();
+  });
 });
 
 describe('확정 신청 오류 코드 — 기존 재사용 + 새 코드 둘', () => {

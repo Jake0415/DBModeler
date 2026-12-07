@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  DDL_BASIS_KINDS, DDL_DOWNLOADABLE_BASIS, DDL_PRESETS, DDL_RENDERER_VER, DDL_SCOPES, ERRORS, EXPORT_KINDS, GATE_B_LEVELS, GATE_B_MESSAGES, GATE_B_RULES,
+  DDL_BASIS_KINDS, DDL_DOWNLOADABLE_BASIS, DDL_ENDED_STEPS, DDL_ENDED_STEP_NAME, EXPORT_QUEUE_CHANNEL, MODEL_VERSION_STATE_CHANNEL, DDL_PRESETS, DDL_RENDERER_VER, DDL_SCOPES, ERRORS, EXPORT_KINDS, GATE_B_LEVELS, GATE_B_MESSAGES, GATE_B_RULES,
   MESSAGES, STD_COMPLIANT, STD_STATUSES, apiError, checkMessage, ddlFileName, gateBMessage, httpStatusOf, type MessageKey,
 } from '../src/index.js';
 
@@ -48,5 +48,18 @@ describe('outputs 상수(T-P2-701)', () => {
     expect(Object.keys(MESSAGES)).toContain(key);
     expect(checkMessage(key)).toEqual([]);
     expect(apiError('CONFLICT_GATE_BLOCKED', { count: 3 }).message).toContain('차단 항목 3건');
+  });
+});
+
+describe('T-P2-702a — 반려 · 회수 단계 · 테이블 정의서 작업 깨우기 채널', () => {
+  it('[OUT-R04][F-439] DDL_ENDED_STEPS = 단계 이름 표의 키(rejected · withdrawn)', () => {
+    expect(DDL_ENDED_STEPS).toEqual(['rejected', 'withdrawn']);
+    expect(Object.keys(DDL_ENDED_STEP_NAME)).toEqual([...DDL_ENDED_STEPS]);
+  });
+
+  it('[OUT-R04] worker 깨우기 채널 — pg 식별자(소문자 · 63바이트 안) · 모델 버전 알림 채널과 다름', () => {
+    expect(EXPORT_QUEUE_CHANNEL).toBe('outputs_export_queued');
+    expect(EXPORT_QUEUE_CHANNEL).toMatch(/^[a-z_][a-z0-9_]{0,62}$/);
+    expect(EXPORT_QUEUE_CHANNEL).not.toBe(MODEL_VERSION_STATE_CHANNEL);
   });
 });
