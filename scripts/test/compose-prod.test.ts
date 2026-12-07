@@ -536,12 +536,57 @@ describe('[T-P2-010] INSTALL.md §7 로캘 전환 안내', () => {
     const restores = s.match(/pg_restore -U postgres -d \S+[^\n`]*/g) ?? [];
     expect(restores.length).toBe(2);
     for (const r of restores) expect(r).toMatch(/--exit-on-error --single-transaction/);
-    // ① 원본 볼륨은 사본을 만든 뒤에야 지우고, 사본 정리는 확인 절 이후 단계에서
-    expect(s.indexOf('docker volume create P-pgdata-old')).toBeLessThan(s.indexOf('docker volume rm P-pgdata`'));
     // ② 원본 DB 삭제는 바꿔 끼우기 뒤
     expect(s.indexOf('RENAME TO neodb_old')).toBeLessThan(s.indexOf('DROP DATABASE neodb_old'));
     // 확인 항목: 로캘 · 한글 trigram · 행 수 비교 · 되돌리기
-    for (const k of ['datctype', "show_trgm('고객번')", 'diff rows-before.txt rows-after.txt', '되돌리기(①)', '되돌리기(②)']) expect(s).toContain(k);
+    for (const k of ['datctype', "show_trgm('고객번')", 'diff rows-before.txt rows-after.txt', '되돌리기(①', '되돌리기(②-전', '되돌리기(②-후']) expect(s).toContain(k);
+  });
+  it('① 새 볼륨에 복원하고, 원본 볼륨 삭제는 복원 · 확인 뒤에만(TP2010-R01)', () => {
+    const s = sec();
+    const one = s.slice(s.indexOf('**① '), s.indexOf('**② '));
+    expect(one).toContain('name: P-pgdata-ctype');
+    const restore = one.indexOf('pg_restore -U postgres -d neodb ');
+    const check = one.indexOf('**확인**을 새 볼륨');
+    expect(restore).toBeGreaterThan(-1);
+    expect(restore).toBeLessThan(check);
+    // 원본 볼륨(P-pgdata — 뒤에 -ctype 등이 붙지 않은 것)을 지우거나 덮는 명령은 확인 뒤에만
+    const rms = [...one.matchAll(/docker volume rm P-pgdata(?![-\w])/g)].map((m) => m.index ?? -1);
+    expect(rms.length).toBe(1);
+    for (const i of rms) expect(i).toBeGreaterThan(check);
+    const writes = [...one.matchAll(/-v P-pgdata:\/to/g)].map((m) => m.index ?? -1);
+    for (const i of writes) expect(i).toBeGreaterThan(check);
+    // 확인 전 단계는 컨테이너만 지운다(볼륨 삭제 · -v 없음)
+    expect(one.slice(0, check)).not.toMatch(/down -v|rm -sfv|volume rm P-pgdata(?![-\w])/);
+  });
+  it('② 되돌리기는 전환 전(후보만 삭제) · 전환 후(이름 되돌리기)로 나뉘고 그때 있는 DB 이름만 쓴다(TP2010-R02)', () => {
+    const s = sec();
+    const pre = s.slice(s.indexOf('- 되돌리기(②-전'), s.indexOf('- 되돌리기(②-후'));
+    const post = s.slice(s.indexOf('- 되돌리기(②-후'), s.indexOf('**확인**', s.indexOf('- 되돌리기(②-후')));
+    expect(pre).toContain('DROP DATABASE IF EXISTS neodb_new');
+    expect(pre).not.toMatch(/RENAME|neodb_old|neodb_bad/);
+    expect(post).toMatch(/RENAME TO neodb_bad[\s\S]*ALLOW_CONNECTIONS true[\s\S]*neodb_old RENAME TO neodb"/);
+    expect(post).not.toContain('neodb_new');
+  });
+  it('compose 명령은 neodb.sh와 같은 -f · --env-file을 쓰고, 쓰기 중단 성공을 확인한 뒤 덤프(TP2010-R03)', () => {
+    const s = sec();
+    const sh = read('infra/neodb.sh');
+    expect(sh).toContain('docker compose -p "$NEODB_PROJECT" --env-file "$ENV_FILE_PATH" -f "$COMPOSE_FILE_PATH"');
+    expect(sh).toContain('COMPOSE_FILE_PATH="$REL_DIR/install/compose.prod.yml"');
+    expect(sh).toContain('ENV_FILE_PATH="$NEODB_HOME/neodb.env"');
+    const calls = s.match(/docker compose[^`\n]*/g) ?? [];
+    expect(calls.length).toBeGreaterThan(0);
+    for (const c of calls) {
+      expect(c).toContain('--env-file H/neodb.env');
+      expect(c).toContain('-f H/releases/V/install/compose.prod.yml');
+    }
+    expect(s).toContain('export COMPOSE_PROJECT_NAME=P NEODB_VERSION=TAG NEODB_SECRETS_DIR=');
+    // 정지 확인(running = postgres만) · 접속 0 확인이 덤프보다 먼저
+    const ps = s.indexOf('$DC ps --status running --services');
+    const zero = s.indexOf("count(*) FROM pg_stat_activity WHERE datname = 'neodb'");
+    const dump = s.indexOf('pg_dump -U postgres');
+    expect(ps).toBeGreaterThan(-1);
+    expect(ps).toBeLessThan(zero);
+    expect(zero).toBeLessThan(dump);
   });
   it('② 새 DB는 neodb_owner 소유 + 20-database.sql로 DB 권한을 다시 맞추고 datacl로 확인(TP2010-02)', () => {
     const s = sec();

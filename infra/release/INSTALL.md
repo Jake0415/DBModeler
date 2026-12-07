@@ -113,35 +113,41 @@ sudo NEODB_SIGN_PUBKEY=/etc/neodb/release-pub.pem NEODB_REQUIRE_SIGNATURE=1 sh n
 ## 7. 이미 C 로캘로 만든 DB 클러스터 (T-P2-010)
 이 판부터 운영 DB는 `--encoding=UTF8 --lc-collate=C --lc-ctype=C.utf8`로 만든다(`infra/compose.prod.yml` POSTGRES_INITDB_ARGS — 정렬은 C 그대로, 문자 분류만 유니코드). 이전 판(`--locale=C`)으로 이미 만든 클러스터는 initdb 인자가 다시 적용되지 않아 LC_CTYPE가 C로 남고, pg_trgm이 한글 trigram을 뽑지 않아(`SELECT show_trgm('고객번')` = `{}`) 사전 한글 · 초성 검색이 색인을 쓰지 못한다. 확인: `SELECT datcollate, datctype FROM pg_database WHERE datname = 'neodb'` — `C` · `C.utf8`이어야 한다. `datctype = C`이면 아래 ① · ② 중 하나로 고친다.
 
-아래에서 `P` = compose 프로젝트 이름(컨테이너 `P-postgres` · 볼륨 `P-pgdata`), `IMG` = 설치한 `neodb/postgres:<태그>`, `SQL` = `docker exec -i P-postgres psql -U postgres -v ON_ERROR_STOP=1`.
+아래에서 `P` = compose 프로젝트 이름(`NEODB_PROJECT`, 기본 `neodb` — 컨테이너 `P-postgres` · 볼륨 `P-pgdata`), `H` = 설치 홈(`NEODB_HOME`, 기본 `/opt/neodb`), `V` = 설치한 판(`readlink $H/current` = `releases/V`, 링크가 없으면 `cat $H/current-version`), `TAG` = 그 판의 이미지 태그(`$H/releases/V/release-manifest.json`의 `imageTag`), `IMG` = `neodb/postgres:TAG`, `SQL` = `docker exec -i P-postgres psql -U postgres -v ON_ERROR_STOP=1`.
 
-**공통 원칙** — 순서를 바꾸지 않는다. ⓐ 쓰기 중단이 덤프보다 먼저(덤프 시작 뒤에 멈추면 그 사이 커밋이 빠진다). ⓑ 복원은 오류에서 멈춘다(`pg_restore --exit-on-error --single-transaction`). ⓒ 복원한 데이터 · 로캘 · 권한 확인이 끝날 때까지 원본(볼륨 또는 DB)을 지우지 않는다. ⓓ 정리는 맨 마지막.
+**compose 명령** — 표준 설치(`infra/neodb.sh`의 `compose()`)와 같은 compose 파일 · 환경 파일 · 변수로만 부른다(`-f` · `--env-file`이 빠지면 다른 설정 · 빈 비밀 폴더로 해석된다). `neodb.sh`에는 아직 `install` 하위 명령만 있어 재사용할 명령이 없으므로 같은 인자를 직접 준다:
+   `export COMPOSE_PROJECT_NAME=P NEODB_VERSION=TAG NEODB_SECRETS_DIR=<비밀 폴더 — 기본 H/secrets>` → `DC="docker compose -p P --env-file H/neodb.env -f H/releases/V/install/compose.prod.yml"` (경로에 공백이 없어야 한다). 이하 `$DC …`는 이 명령이다. 먼저 `$DC config --services`가 `postgres` · `db-migrate` · `api` · `web`을 내는지 본다.
+
+**공통 원칙** — 순서를 바꾸지 않는다. ⓐ 쓰기 중단(서비스 정지 · 접속 0 확인)이 덤프보다 먼저(덤프 시작 뒤에 멈추면 그 사이 커밋이 빠진다). ⓑ 복원은 오류에서 멈춘다(`pg_restore --exit-on-error --single-transaction`). ⓒ 복원한 데이터 · 로캘 · 권한 확인이 끝날 때까지 원본(볼륨 또는 DB)은 이름도 바꾸지 않고 지우지도 않는다. ⓓ 정리는 맨 마지막.
 
 **공통 준비 (① · ② 모두, 덤프 전에)**
-1. 쓰기 중단: DB에 쓰는 서비스를 모두 멈춘다 — `docker compose -p P stop api`(설치돼 있으면 `erd-collab` · `job-worker`도 함께). postgres는 켜 둔다.
-2. 남은 접속 끊기 · 확인: `$SQL -d postgres -c "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = 'neodb' AND pid <> pg_backend_pid()"` → `$SQL -d postgres -Atc "SELECT count(*) FROM pg_stat_activity WHERE datname = 'neodb'"` = `0`. (`ALTER DATABASE neodb ALLOW_CONNECTIONS false`는 덤프하는 pg_dump 접속까지 막으므로 덤프가 끝난 뒤에만 쓴다.)
+1. 쓰기 중단: postgres 말고 모두 멈춘다 — `$DC stop api web db-migrate`(쓰는 서비스는 `api` · `db-migrate`, 나중 판에 `erd-collab` · `job-worker`가 있으면 함께). 확인: `$DC ps --status running --services` 출력이 `postgres` 한 줄뿐이어야 한다 — 다른 줄이 있으면 멈추고 원인을 본다(덤프로 넘어가지 않는다).
+2. 남은 접속 끊기 · 확인: `$SQL -d postgres -c "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = 'neodb' AND pid <> pg_backend_pid()"` → `$SQL -d postgres -Atc "SELECT count(*) FROM pg_stat_activity WHERE datname = 'neodb'"` = `0`. 0이 아니면 1부터 다시(덤프로 넘어가지 않는다). (`ALTER DATABASE neodb ALLOW_CONNECTIONS false`는 덤프하는 pg_dump 접속까지 막으므로 덤프가 끝난 뒤에만 쓴다.)
 3. 행 수 기록(복원 뒤 비교용): `$SQL -d neodb -At -f - < rowcount.sql > rows-before.txt` — `rowcount.sql`은 표마다 정확한 행 수를 센다:
    `SELECT table_schema || '.' || table_name || ' ' || (xpath('/row/c/text()', query_to_xml(format('SELECT count(*) AS c FROM %I.%I', table_schema, table_name), false, true, '')))[1]::text FROM information_schema.tables WHERE table_type = 'BASE TABLE' AND table_schema NOT IN ('pg_catalog', 'information_schema') ORDER BY 1;`
 4. 덤프(호스트 파일 — 백업으로도 보관): `docker exec P-postgres pg_dump -U postgres -d neodb -Fc > neodb-before-ctype.dump` → 종료 코드 0과 `docker exec -i P-postgres pg_restore -l < neodb-before-ctype.dump | head`로 목록이 읽히는지 확인.
 
-**① 클러스터를 다시 만든다** (원본 볼륨은 사본으로 남긴다)
-1. postgres를 멈추고 원본 볼륨을 통째로 복사: `docker compose -p P stop postgres` → `docker volume create P-pgdata-old` → `docker run --rm --user 0 --entrypoint cp -v P-pgdata:/from:ro -v P-pgdata-old:/to IMG -a /from/. /to/` → 두 볼륨 크기 비교(`docker run --rm --user 0 --entrypoint du -v P-pgdata:/a:ro -v P-pgdata-old:/b:ro IMG -s /a /b`).
-2. 사본이 맞을 때만: `docker compose -p P rm -f postgres` → `docker volume rm P-pgdata` → `docker compose -p P up -d postgres`(새 볼륨이라 initdb가 새 로캘 · 역할 · `20-database.sql` 권한으로 빈 `neodb`를 만든다 — healthy까지 기다린다).
-3. 복원: `docker exec -i P-postgres pg_restore -U postgres -d neodb --exit-on-error --single-transaction < neodb-before-ctype.dump` — 실패하면 아래 되돌리기.
-4. 아래 **확인**을 `neodb`에 대해 한다. 통과하면 `docker compose -p P up -d`로 서비스를 다시 띄운다.
-5. 정리(확인 · 서비스 정상 뒤에만): `docker volume rm P-pgdata-old`.
-- 되돌리기(①): `docker compose -p P stop` → `docker compose -p P rm -f postgres` → `docker volume rm P-pgdata` → `docker volume create P-pgdata` → `docker run --rm --user 0 --entrypoint cp -v P-pgdata-old:/from:ro -v P-pgdata:/to IMG -a /from/. /to/` → `docker compose -p P up -d`(원래 C 클러스터로 돌아간다).
+**① 새 볼륨에 클러스터를 다시 만든다** (원본 볼륨 `P-pgdata`는 확인이 끝날 때까지 그대로 둔다)
+1. 새 볼륨을 쓰는 덧붙임 파일 `pgdata-ctype.yml`을 만든다(compose 파일은 고치지 않는다):
+   `volumes:` / `  neodb-pgdata:` / `    name: P-pgdata-ctype` (세 줄, 들여쓰기 그대로). `DCN="$DC -f pgdata-ctype.yml"`.
+2. postgres를 새 볼륨으로 띄운다: `$DC rm -sf postgres`(컨테이너만 지운다 — 볼륨 `P-pgdata`는 그대로) → `$DCN up -d postgres`(빈 새 볼륨이라 initdb가 새 로캘 · 역할 · `20-database.sql` 권한으로 빈 `neodb`를 만든다 — healthy까지 기다린다). `docker volume ls`에 `P-pgdata`와 `P-pgdata-ctype`이 둘 다 있는지 본다.
+3. 복원: `docker exec -i P-postgres pg_restore -U postgres -d neodb --exit-on-error --single-transaction < neodb-before-ctype.dump` — 실패하면 아래 되돌리기(①).
+4. 아래 **확인**을 새 볼륨의 `neodb`에 대해 한다(행 수 · 로캘 · 한글 trigram · 소유 · DB 권한). 하나라도 다르면 되돌리기(①).
+5. 표준 볼륨 이름으로 옮긴다(4 통과 뒤에만 — 원본을 처음 지우는 단계): `$DCN down`(컨테이너 · 네트워크만 지운다, 볼륨은 그대로) → `docker volume rm P-pgdata`(원본 — 덤프 파일은 그대로 보관) → `$DC create postgres`(빈 `P-pgdata`를 compose가 만든다) → `docker run --rm --user 0 --entrypoint cp -v P-pgdata-ctype:/from:ro -v P-pgdata:/to IMG -a /from/. /to/` → `$DC up -d` → **확인**의 로캘 · 행 수를 `neodb`에 대해 한 번 더(다르면 `$DC down` 뒤 `$DCN up -d` — 확인된 새 볼륨으로 돌아간다).
+6. 정리(5의 다시 확인 · 서비스 정상 뒤에만): `docker volume rm P-pgdata-ctype` · `pgdata-ctype.yml` 삭제.
+- 되돌리기(①, 5 전 — 원본 볼륨이 그대로 있다): `$DCN down` → `$DC up -d`(원본 `P-pgdata`의 원래 C 클러스터로 돌아간다) → 원인을 본 뒤 `docker volume rm P-pgdata-ctype`.
 
-**② 클러스터는 두고 새 DB를 만든다** (원본 DB는 `neodb_old`로 남긴다)
+**② 클러스터는 두고 새 DB를 만든다** (원본 DB `neodb`는 바꿔 끼우기 전까지 그대로, 뒤에는 `neodb_old`로 남긴다)
 1. 새 DB를 소유자까지 지정해 만든다: `$SQL -d postgres -c "CREATE DATABASE neodb_new OWNER neodb_owner LC_COLLATE 'C' LC_CTYPE 'C.utf8' ENCODING 'UTF8' TEMPLATE template0"`.
 2. DB 수준 권한: 일반 `pg_dump`는 DB 소유자 · DB 권한(GRANT/REVOKE ON DATABASE)을 옮기지 않아 그대로 두면 PUBLIC CONNECT · TEMPORARY가 남는다. 이미지에 든 초기화 파일을 그대로 다시 쓴다 — `docker exec P-postgres psql -U postgres -d neodb_new -f /docker-entrypoint-initdb.d/20-database.sql`(원본 `infra/postgres/initdb/20-database.sql`: 소유 `neodb_owner` · `REVOKE ALL ON DATABASE … FROM PUBLIC` · 업무 역할 `neodb_app` · `neodb_ro` · `neodb_backup`에 `CONNECT`만 · `REVOKE CREATE ON SCHEMA public FROM PUBLIC`).
-3. 복원: `docker exec -i P-postgres pg_restore -U postgres -d neodb_new --exit-on-error --single-transaction < neodb-before-ctype.dump` — 실패하면 `DROP DATABASE neodb_new` 뒤 원인을 본다(원본 `neodb`는 그대로).
-4. 아래 **확인**을 `neodb_new`에 대해 한다.
-5. 바꿔 끼우기(접속이 0인지 다시 확인한 뒤): `$SQL -d postgres -c "ALTER DATABASE neodb RENAME TO neodb_old" -c "ALTER DATABASE neodb_new RENAME TO neodb" -c "ALTER DATABASE neodb_old ALLOW_CONNECTIONS false"`(원본에 실수로 쓰지 않게 잠근다) → `docker compose -p P up -d`.
+3. 복원: `docker exec -i P-postgres pg_restore -U postgres -d neodb_new --exit-on-error --single-transaction < neodb-before-ctype.dump` — 실패하면 되돌리기(②-전).
+4. 아래 **확인**을 `neodb_new`에 대해 한다. 하나라도 다르면 되돌리기(②-전).
+5. 바꿔 끼우기(4 통과 뒤에만, 공통 준비 1 · 2의 서비스 정지 · 접속 0을 다시 확인한 뒤): `$SQL -d postgres -c "ALTER DATABASE neodb RENAME TO neodb_old" -c "ALTER DATABASE neodb_new RENAME TO neodb" -c "ALTER DATABASE neodb_old ALLOW_CONNECTIONS false"`(원본에 실수로 쓰지 않게 잠근다) → `$DC up -d`.
 6. 정리(서비스 정상 확인 뒤에만): `$SQL -d postgres -c "DROP DATABASE neodb_old"`.
-- 되돌리기(②): `docker compose -p P stop api`(과 쓰는 서비스) → `$SQL -d postgres -c "ALTER DATABASE neodb RENAME TO neodb_bad" -c "ALTER DATABASE neodb_old ALLOW_CONNECTIONS true" -c "ALTER DATABASE neodb_old RENAME TO neodb"` → `docker compose -p P up -d`.
+- 되돌리기(②-전, 5 전 — 있는 DB: 원본 `neodb` · 후보 `neodb_new`): `$SQL -d postgres -c "DROP DATABASE IF EXISTS neodb_new"` → `$DC up -d`(원본 `neodb`는 손대지 않았다).
+- 되돌리기(②-후, 5 뒤 — 있는 DB: 새 `neodb` · 잠긴 원본 `neodb_old`): `$DC stop api web db-migrate` → 공통 준비 1 · 2로 정지 · 접속 0 확인 → `$SQL -d postgres -c "ALTER DATABASE neodb RENAME TO neodb_bad" -c "ALTER DATABASE neodb_old ALLOW_CONNECTIONS true" -c "ALTER DATABASE neodb_old RENAME TO neodb"` → `$DC up -d` → 원인을 본 뒤 `$SQL -d postgres -c "DROP DATABASE neodb_bad"`.
 
-**확인** (대상 DB = ①은 `neodb`, ②는 `neodb_new` — 하나라도 다르면 정리하지 말고 되돌린다)
+**확인** (대상 DB = ①은 새 볼륨 `P-pgdata-ctype`의 `neodb`, ②는 `neodb_new` — 하나라도 다르면 정리하지 말고 되돌린다)
 - 로캘: `SELECT datcollate, datctype FROM pg_database WHERE datname = '<대상>'` = `C` · `C.utf8`.
 - 한글 trigram: `$SQL -d <대상> -Atc "SELECT show_trgm('고객번')"`이 `{}`가 아니다.
 - 행 수: `$SQL -d <대상> -At -f - < rowcount.sql > rows-after.txt` → `diff rows-before.txt rows-after.txt` 출력 없음.
