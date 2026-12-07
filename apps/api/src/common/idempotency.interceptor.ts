@@ -33,8 +33,10 @@ import { fail } from './errors.js';
  * 실행 중 보호(TP2011-02): 처리 중에는 staleMs/3마다 하트비트(touchIdempotency)로 claimed_at을 갱신한다 — 오래 걸려도 다시 차지되지 않는다.
  * 끝남 · 해제 · 하트비트는 차지 토큰이 같을 때만 적용된다.
  * 하트비트 수명 규칙(TP2011-R1-01 · R2-01) — **하트비트는 끝남 기록 또는 해제 promise가 끝났을 때만 멈춘다.** 성공 · 업무 실패 · 응답 처리 예외 ·
- * 구독 해제(클라이언트 끊김) · 업무 없이 끝남 · next.handle() 동기 예외 어느 경로든 settleOnce가 만든 한 함수만 부른다 — 이미 시작한 끝남 · 해제가 있으면
- * 그것을, 없으면 해제를 시작해 기다린 뒤 하트비트를 끈다. 그사이 기록이 늦어도 같은 키는 다시 차지되지 않는다.
+ * 구독 해제(클라이언트 끊김) · next.handle() 동기 예외 어느 경로든 settleOnce가 만든 한 함수만 부른다 — 이미 시작한 끝남 · 해제가 있으면
+ * 그것이 끝난 뒤 하트비트를 끈다. 그사이 기록이 늦어도 같은 키는 다시 차지되지 않는다.
+ * 업무가 끝나기 전(마무리 시작 전) 구독 해제는 해제하지 않고 하트비트만 끈다 — 행은 처리 중으로 남아 staleMs 뒤에만 다시 차지된다.
+ * 즉시 재시도로 업무가 두 번 도는 것보다 그동안의 409(처리 중)가 낫다(조정자 판정, 멱등 키의 목적).
  * 처리 중 설정값에는 하한(MIN_STALE_MS)이 있다 — 더 작은 값은 하한으로 올리고 시작 시 경고한다(하트비트가 설정값 안에 세 번 돌 수 있게).
  *
  * 트랜잭션 한계(packages/db idempotency.ts 머리 참고): 차지 · 끝남 기록은 업무 트랜잭션과 따로다. 업무 커밋 뒤 끝남 기록 전에 죽으면 행이 처리 중으로 남고,
@@ -88,17 +90,27 @@ export function idempotencySpec(reflector: Reflector, handler: object, controlle
 /** 하트비트 주기 — 하한을 적용한 처리 중 설정값의 1/3(설정값 안에 세 번 갱신, 최소 HEARTBEAT_MIN_MS 이상) */
 export const heartbeatMs = (staleMs: number): number => Math.max(HEARTBEAT_MIN_MS, Math.floor(effectiveStaleMs(staleMs) / 3));
 
+/** settleOnce가 돌려주는 마무리 함수 */
+export interface Settle {
+  /** 처음 넘긴 일(끝남 기록 · 해제)만 실행하고 끝나면(실패해도) 정리한다. 다시 부르면 같은 promise */
+  (work: () => Promise<unknown>): Promise<void>;
+  /** 마무리를 시작하지 않고 그만둔다 — 아직 시작 전이면 정리만 하고 이후 일은 실행하지 않는다. 이미 시작했으면 그 promise(끝난 뒤 정리) */
+  abandon(): Promise<void>;
+}
+
 /**
  * 한 번만 실행하는 마무리(TP2011-R2-01) — 처음 부른 쪽이 넘긴 일(끝남 기록 · 해제)만 실행하고, 그 일이 끝나면 **실패해도** stop(하트비트 끄기)을 부른다.
  * 다시 부르면 넘긴 일은 무시하고 같은 promise를 돌려준다(이미 시작한 마무리를 기다린다). 돌려준 promise는 거부되지 않는다(실패는 onError로).
  */
-export function settleOnce(stop: () => void, onError: (e: unknown) => void): (work: () => Promise<unknown>) => Promise<void> {
+export function settleOnce(stop: () => void, onError: (e: unknown) => void): Settle {
   let settled: Promise<void> | undefined;
-  return (work) => (settled ??= (async () => {
+  const settle = (work: () => Promise<unknown>): Promise<void> => (settled ??= (async () => {
     try { await work(); }
     catch (e) { onError(e); }
     finally { stop(); }
   })());
+  settle.abandon = (): Promise<void> => (settled ??= (stop(), Promise.resolve()));
+  return settle;
 }
 
 /** 저장할 응답 — 실제 응답 상태가 2xx일 때만(TP2011-04) */
@@ -190,7 +202,9 @@ export class IdempotencyInterceptor implements NestInterceptor {
             await release(); // 이미 끝남 · 해제가 시작됐으면 그것을 기다린다
             throw err;
           }),
-          finalize(() => { void release(); }), // 구독 해제 · 업무 없이 끝남 — 시작한 마무리를 기다리거나 해제를 시작한 뒤 하트비트를 끈다
+          // 구독 해제 — 끝남 · 해제가 시작됐으면 그것이 끝난 뒤, 업무 진행 중이면 해제 없이 바로 하트비트를 끈다(행은 처리 중 · staleMs 뒤 재차지).
+          // 정상 · 실패 경로에서는 이미 settle이 끝나 아무 일도 하지 않는다.
+          finalize(() => { void settle.abandon(); }),
         );
       }),
     );

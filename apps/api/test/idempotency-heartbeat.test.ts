@@ -162,18 +162,40 @@ describe('[TP2011-R2-01] 하트비트 수명 — 끝남 · 해제 promise에만 
     expect(releaseFn).toHaveBeenCalledTimes(1);
   });
 
-  it('[TP2011-R2-01] 업무가 끝나기 전 구독 해제 → 해제를 시작하고 그것이 끝날 때까지 하트비트 유지', async () => {
+  it('[TP2011-R2-01] 업무가 끝나기 전 구독 해제 → 해제하지 않고 하트비트만 정지 · 행은 처리 중으로 남아 staleMs 뒤에만 재차지', async () => {
     const stale = 600;
-    db.releaseDelay = 2_000;
     const sub = make(stale).intercept(ctxOf(), { handle: () => new Observable<never>(() => undefined) } as unknown as CallHandler).subscribe();
-    await vi.advanceTimersByTimeAsync(0);
-    sub.unsubscribe();
-    expect(releaseFn).toHaveBeenCalledTimes(1);
-    await vi.advanceTimersByTimeAsync(1_900);
-    expect(retryVerdict(stale)).toBe('in_progress');
-    await vi.advanceTimersByTimeAsync(200);
-    expect(vi.getTimerCount()).toBe(0);
+    await vi.advanceTimersByTimeAsync(450); // 업무 진행 중 — 하트비트 몇 번
+    const n = db.touches.length;
+    expect(n).toBeGreaterThan(0);
+    sub.unsubscribe(); // 업무 진행 중 끊김 — 같은 키 즉시 재시도로 업무가 두 번 돌지 않게 해제하지 않는다
+    expect(vi.getTimerCount()).toBe(0); // 하트비트 정지
+    const last = db.touches.at(-1)!; // 마지막 하트비트 = claimed_at
+    await vi.advanceTimersByTimeAsync(last + stale - 10 - Date.now());
+    expect(db.touches.length).toBe(n);
+    expect(retryVerdict(stale)).toBe('in_progress'); // staleMs 전에는 409(처리 중)
+    await vi.advanceTimersByTimeAsync(20);
+    expect(retryVerdict(stale)).toBe('takeover'); // staleMs 뒤에만 다시 차지
+    expect(releaseFn).not.toHaveBeenCalled();
     expect(completeFn).not.toHaveBeenCalled();
+  });
+
+  it('[TP2011-R2-01] settle.abandon — 마무리 전이면 정리만 하고 이후 일은 실행하지 않음, 마무리 중이면 그 일이 끝난 뒤 정리', async () => {
+    const stop1 = vi.fn(); const work1 = vi.fn(async () => undefined);
+    const s1 = settleOnce(stop1, () => undefined);
+    s1.abandon();
+    expect(stop1).toHaveBeenCalledTimes(1);
+    await s1(work1);
+    expect(work1).not.toHaveBeenCalled();
+    expect(stop1).toHaveBeenCalledTimes(1);
+    const stop2 = vi.fn();
+    const s2 = settleOnce(stop2, () => undefined);
+    const p = s2(async () => { await new Promise((r) => setTimeout(r, 100)); });
+    expect(s2.abandon()).toBe(p);
+    expect(stop2).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(100);
+    await p;
+    expect(stop2).toHaveBeenCalledTimes(1);
   });
 
   it('[TP2011-R2-01] next.handle() 동기 예외 → 해제 뒤 타이머 0(누수 없음)', async () => {
