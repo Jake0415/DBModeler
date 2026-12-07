@@ -9,6 +9,7 @@ import { ATTR_PX, boundsOf, fitViewport, initialViewport, lodFor, readCvDensity,
 import { autoPos, positionsOf, relEnds, toFlow } from '../src/pages/model/canvas/toFlow';
 import { runLayout, type LayoutEngine } from '../src/pages/model/canvas/layout';
 import * as ed from '../src/pages/model/edits';
+import { createAttrQueue } from '../src/pages/model/attrQueue';
 import { LOCAL, REMOTE, memoryPort } from '../src/pages/model/collabPort';
 import { createDocView } from '../src/pages/model/docView';
 import {
@@ -439,5 +440,47 @@ describe('되돌리기 안전 확인(remoteGuard — TP2406-03)', () => {
     um.undo();
     expect(g.check('redo')).toBe('ok');
     g.destroy();
+  });
+});
+
+describe('엔터티별 속성 쓰기 대기열(TP2406R2-01)', () => {
+  const gate = () => {
+    let open!: () => void;
+    const p = new Promise<void>((r) => (open = r));
+    return { p, open };
+  };
+  it('[TP2406R2-01] 다른 줄은 기다리지 않고 · 같은 줄은 순서대로 · 비어 있으면 그 자리에서 실행', async () => {
+    const q = createAttrQueue();
+    const log: string[] = [];
+    const g = gate();
+    q.push('A', { run: async () => { await g.p; log.push('A1'); }, fallback: () => log.push('A1-fb') });
+    q.push('A', { run: async () => { log.push('A2'); }, fallback: () => log.push('A2-fb') });
+    q.push('B', { run: async () => { log.push('B1'); }, fallback: () => log.push('B1-fb') });
+    expect(log).toEqual(['B1']);
+    expect(q.pending('A')).toBe(2);
+    g.open();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(log).toEqual(['B1', 'A1', 'A2']);
+    expect(q.pending()).toBe(0);
+  });
+  it('[TP2406R2-01] flush = 끝나지 않은 일을 줄 순서대로 fallback · 늦은 응답은 settled로 쓰지 않음 · 실패해도 다음 일 계속', async () => {
+    const q = createAttrQueue();
+    const log: string[] = [];
+    const g = gate();
+    q.push('A', { run: async (settled) => { await g.p; if (!settled()) log.push('A1'); }, fallback: () => log.push('A1-fb') });
+    q.push('A', { run: async () => { log.push('A2'); }, fallback: () => { throw new Error('x'); } });
+    q.push('A', { run: async () => { log.push('A3'); }, fallback: () => log.push('A3-fb') });
+    expect(q.flush()).toBe(3);
+    expect(log).toEqual(['A1-fb', 'A3-fb']);
+    expect(q.flush()).toBe(0);
+    g.open();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(log).toEqual(['A1-fb', 'A3-fb']);
+    expect(q.pending()).toBe(0);
+    // 실패한 일도 줄을 막지 않는다
+    q.push('C', { run: async () => { throw new Error('boom'); }, fallback: () => undefined });
+    q.push('C', { run: async () => { log.push('C2'); }, fallback: () => undefined });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(log).toContain('C2');
   });
 });

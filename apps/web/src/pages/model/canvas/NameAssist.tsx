@@ -21,6 +21,8 @@ export function NameAssist({ eid, aid, initial, placeholder = '속성명 입력 
   const [simCount, setSimCount] = useState(0);
   const [on, setOn] = useState(-1);
   const done = useRef(false);
+  /** 비슷한 용어 요청 차례 — 입력이 바뀌거나 돌아가면 늘려 늦은 응답을 버린다(TP2406R2-02 · F-476) */
+  const simSeq = useRef(0);
   const ref = useRef<HTMLInputElement>(null);
   useEffect(() => {
     ref.current?.focus();
@@ -28,7 +30,9 @@ export function NameAssist({ eid, aid, initial, placeholder = '속성명 입력 
   }, []);
   useEffect(() => {
     const q = v.trim();
+    simSeq.current += 1;
     setSimilar(null);
+    setSimCount(0);
     setOn(-1);
     setTerms([]); // 이전 입력의 후보는 바로 비운다(TP2406R1-01)
     if (!q) return;
@@ -54,11 +58,13 @@ export function NameAssist({ eid, aid, initial, placeholder = '속성명 입력 
   const pick = (r: Row | undefined, shift: boolean) => {
     if (done.current) return;
     if (r?.k === 'similar') {
-      void act.search(q, true).then((s) => setSimilar(s.slice(0, 20)));
+      const n = ++simSeq.current;
+      void act.search(q, true).then((s) => n === simSeq.current && setSimilar(s.slice(0, 20)));
       setOn(-1);
       return;
     }
     if (r?.k === 'back') {
+      simSeq.current += 1;
       setSimilar(null);
       setOn(-1);
       return;

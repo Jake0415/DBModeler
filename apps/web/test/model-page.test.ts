@@ -54,6 +54,8 @@ type OpenOpts = {
   domainDelay?: (id: string) => Promise<void> | undefined;
   /** 용어 상세 조회 실패(500)로 둘 용어 id — 바꾸면 다음 요청부터 반영 */
   failTerms?: Set<string>;
+  /** 속성 용어 검색 응답을 늦출 때(검색어마다 — TP2406R2-02) */
+  termDelay?: (q: string) => Promise<void> | undefined;
 };
 const ENT_TERMS: DictSearchItem[] = [
   { id: 'et1', name: '배송기본', abbr: 'DLV_B', description: '', domainName: null, kind: 'entity-term', src: 'org', status: 'active', ver: 1 },
@@ -75,6 +77,7 @@ async function open(path: string, who = 'tmod', o: OpenOpts = {}) {
       const kind = u.searchParams.get('kind');
       if (kind === 'entity-term' && o.entityGate) await o.entityGate;
       if (kind === 'entity-term') await o.entityDelay?.(q);
+      else await o.termDelay?.(q);
       const items = kind === 'entity-term' ? ENT_TERMS.filter((t) => t.name.includes(q)) : TERMS.filter((t) => t.name.includes(q));
       return { status: 200, body: { items, mode: 'contains', nextCursor: null, total: items.length } };
     }
@@ -1068,5 +1071,105 @@ describe('수정 2 — 재리뷰 TP2406R1-01 ~ 03', () => {
     fireEvent.keyDown(inp, { key: 'Enter' });
     await waitFor(() => expect(liveItems(docOf(control)).entities[0]!.attrs.find((a) => a.id === 'a-amt')).toMatchObject({ name: '거래구분', phys: 'TRD_SE', dom: null, type: 'N', len: 15, scale: 2 }));
     expect(toasts()).toContain('‘거래구분’ 용어를 적용했습니다 · TRD_SE');
+  });
+});
+
+describe('수정 3 — 재리뷰 2 TP2406R2-01', () => {
+  const gateOf = () => {
+    let release!: () => void;
+    const p = new Promise<void>((r) => (release = r));
+    return { p, release };
+  };
+  /** 엔터티 eid에 새 속성 입력을 열고 — 용어를 고르면(abbr) 첫 후보로, 아니면 입력한 이름 그대로 확정 */
+  const addAttr = async (eid: string, name: string, abbr?: string) => {
+    fireEvent.click(node(eid));
+    key('Enter');
+    const inp = await waitFor(() => screen.getByRole('combobox', { name: '속성 이름' }));
+    fireEvent.change(inp, { target: { value: name } });
+    if (abbr) {
+      await waitFor(() => expect(within(screen.getByRole('listbox', { name: '용어 제안' })).getAllByRole('option')[0]!.textContent).toContain(abbr));
+      fireEvent.keyDown(inp, { key: 'ArrowDown' });
+    }
+    fireEvent.keyDown(inp, { key: 'Enter', shiftKey: true });
+  };
+  const attrsOf = (d: import('yjs').Doc, eid: string) => liveItems(d).entities.find((e) => e.id === eid)!.attrs;
+  it('[TP2406R2-01][BH-model-169] 다른 엔터티의 도메인 조회가 늦어도 용어 없는 직접 입력은 바로 문서에 반영', async () => {
+    const slow = gateOf();
+    const { control } = await open('/model?area=a1', 'tmod', { domainDelay: (id) => (id === 'd-code2' ? slow.p : undefined) });
+    await ready();
+    await addAttr('e-ord', '고객등급', 'CUST_GRD');
+    await addAttr('e-cust', '비고');
+    // A(주문)의 도메인 응답은 아직 — B(고객)는 기다리지 않는다
+    expect(attrsOf(docOf(control), 'e-cust').map((a) => a.name)).toContain('비고');
+    expect(attrsOf(docOf(control), 'e-ord').map((a) => a.name)).not.toContain('고객등급');
+    await act(async () => {
+      slow.release();
+      await new Promise((r) => setTimeout(r, 50));
+    });
+    expect(attrsOf(docOf(control), 'e-ord').find((a) => a.name === '고객등급')).toMatchObject({ phys: 'CUST_GRD', type: 'C', len: 2 });
+  });
+  it('[TP2406R2-01][BH-model-169] 조회를 기다리는 중 영역을 옮겨도 직접 입력은 남고 · 기다리던 속성은 이름 · 물리명만 반영하고 안내', async () => {
+    const slow = gateOf();
+    const a2 = area({ id: 'a2', name: '급여', systemCode: 'ERP' });
+    const { control, view } = await open('/model?area=a1', 'tmod', { areas: [A1, a2], domainDelay: (id) => (id === 'd-code2' ? slow.p : undefined) });
+    await ready();
+    const old = docOf(control);
+    const saves = control.saves;
+    await addAttr('e-ord', '고객등급', 'CUST_GRD');
+    await addAttr('e-cust', '비고');
+    await view.go('/model?area=a2');
+    await waitFor(() => expect($('h1')!.textContent).toBe('급여'));
+    expect(attrsOf(old, 'e-cust').map((a) => a.name)).toContain('비고');
+    expect(attrsOf(old, 'e-ord').find((a) => a.name === '고객등급')).toMatchObject({ phys: 'CUST_GRD', dom: '코드C2', type: null, len: null });
+    expect(control.saves).toBeGreaterThanOrEqual(saves + 2);
+    expect(toasts()).toContain('도메인을 기다리던 속성 1개는 타입 · 길이 없이 반영했습니다 — 속성 상세에서 고르세요');
+    // 늦게 온 응답은 닫힌 문서에 다시 쓰지 않는다
+    let n = 0;
+    old.on('update', () => n++);
+    await act(async () => {
+      slow.release();
+      await new Promise((r) => setTimeout(r, 50));
+    });
+    expect(n).toBe(0);
+  });
+  it('[TP2406R2-01][BH-model-171] 같은 엔터티 — 앞 속성이 조회를 기다리면 뒤의 직접 입력도 그 뒤에 (순서 유지)', async () => {
+    const slow = gateOf();
+    const { control } = await open('/model?area=a1', 'tmod', { domainDelay: (id) => (id === 'd-code2' ? slow.p : undefined) });
+    await ready();
+    await addAttr('e-ord', '고객등급', 'CUST_GRD');
+    await addAttr('e-ord', '비고');
+    expect(attrsOf(docOf(control), 'e-ord').map((a) => a.name)).not.toContain('비고');
+    await act(async () => {
+      slow.release();
+      await new Promise((r) => setTimeout(r, 50));
+    });
+    expect(attrsOf(docOf(control), 'e-ord').slice(-2).map((a) => a.name)).toEqual(['고객등급', '비고']);
+  });
+});
+
+describe('수정 3 — 넘김 TP2406R2-02 (F-476)', () => {
+  it('[TP2406R2-02][BH-model-168] ‘비슷한 용어 보기’ 응답 전에 검색어를 바꾸면 늦은 응답은 버린다 — 이전 후보가 다시 보이지 않음', async () => {
+    let release!: () => void;
+    let hold: Promise<void> | null = null;
+    await open('/model?area=a1', 'tmod', { termDelay: (q) => (q === '고객' ? (hold ?? undefined) : undefined) });
+    await ready();
+    fireEvent.click(node('e-ord'));
+    key('Enter');
+    const inp = screen.getByRole('combobox', { name: '속성 이름' });
+    fireEvent.change(inp, { target: { value: '고객등급x' } });
+    const lb = () => screen.getByRole('listbox', { name: '용어 제안' });
+    await waitFor(() => expect(within(lb()).getByText('비슷한 용어 2개 보기')).toBeTruthy());
+    hold = new Promise<void>((r) => (release = r));
+    fireEvent.mouseDown(within(lb()).getByText('비슷한 용어 2개 보기'));
+    fireEvent.change(inp, { target: { value: '거래x' } });
+    await waitFor(() => expect(within(lb()).getByText('비슷한 용어 2개 보기')).toBeTruthy());
+    await act(async () => {
+      release();
+      await new Promise((r) => setTimeout(r, 50));
+    });
+    const texts = within(lb()).getAllByRole('option').map((o) => o.textContent ?? '');
+    expect(texts.some((t) => t.includes('고객등급'))).toBe(false);
+    expect(texts.some((t) => t.includes('돌아가기'))).toBe(false);
+    expect(texts).toContain('단어 후보 등록 — ‘거래x’');
   });
 });

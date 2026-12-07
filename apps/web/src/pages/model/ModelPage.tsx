@@ -27,6 +27,7 @@ import { PENDING, positionsOf, snap, toFlow, type Layout } from './canvas/toFlow
 import { readCvDensity, type LodSel } from './canvas/lod';
 import { LOCAL, collabPort, docName, memoryPort, type ModelSession, type Participant } from './collabPort';
 import { DeleteEntityDialog } from './DeleteEntityDialog';
+import { createAttrQueue, type AttrJob } from './attrQueue';
 import { activeTerm, domainOfTerm, searchDict, type DomainType } from './dictPort';
 import { createDocView, type DocView } from './docView';
 import * as ed from './edits';
@@ -121,9 +122,12 @@ function ModelScreen({ area, system }: { area: Area; system: System }) {
     const port = perf ? memoryPort({ seed: makePerfSnapshot(perf, search.rels ?? 0, area.id), perf: true }) : collabPort();
     const s = port.open(docName(area.id, area.version.ver), meta, { id: me.id, name: me.name });
     const um = ed.createUndo(s.doc);
-    const o: OpenDoc = { session: s, view: createDocView(s.doc), um, rg: ed.remoteGuard(s.doc, um), closed: false };
+    const o: OpenDoc = { session: s, view: createDocView(s.doc), um, rg: ed.remoteGuard(s.doc, um), closed: false, beforeClose: new Set() };
     setOpen(o);
     return () => {
+      // 닫기 전에 — 기다리던 확정 입력을 지금 반영(TP2406R2-01)
+      for (const fn of [...o.beforeClose]) fn();
+      o.beforeClose.clear();
       o.closed = true;
       o.rg.destroy();
       o.um.destroy();
@@ -165,6 +169,8 @@ export interface OpenDoc {
   um: Y.UndoManager;
   rg: ed.RemoteGuard;
   closed: boolean;
+  /** 닫기 직전에 부를 일 — 아직 쓰지 못한 확정 입력을 반영(TP2406R2-01) */
+  beforeClose: Set<() => void>;
 }
 
 /* ---------- 편집기 ---------- */
@@ -469,24 +475,27 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
   /* ----- 노드 동작(값이 바뀌지 않는 문맥) ----- */
   const live$ = useRef({ items, canEdit, tool, guard, select, startAttr, edited, attrEdit, rename, pending, open, step });
   live$.current = { items, canEdit, tool, guard, select, startAttr, edited, attrEdit, rename, pending, open, step };
+  // 속성 쓰기 대기열 — 엔터티마다 한 줄: 같은 엔터티 안에서만 확정 순서를 지키고 다른 엔터티는 기다리지 않는다(TP2406R1-02 · R2-01)
+  const attrQ = useMemo(createAttrQueue, []);
+  /** 화면을 떠나며 조회 결과 없이 반영한 용어 속성 수 */
+  const waited = useRef(0);
+  // 화면을 떠날 때(영역 이동 · 닫기) — 기다리던 속성은 조회 결과 없이 반영하고 알린다(사용자가 확정한 입력이 말없이 사라지지 않게)
+  useEffect(() => {
+    const flush = () => {
+      if (open.closed) return;
+      waited.current = 0;
+      attrQ.flush();
+      if (waited.current) toast(`도메인을 기다리던 속성 ${waited.current}개는 타입 · 길이 없이 반영했습니다 — 속성 상세에서 고르세요`, 'info');
+    };
+    open.beforeClose.add(flush);
+    return () => {
+      open.beforeClose.delete(flush);
+      flush();
+    };
+  }, [open, attrQ, toast]);
   const nodeActions = useMemo<NodeActions>(() => {
     const L = () => live$.current;
     const entityOf = (id: string) => L().items.entities.find((e) => e.id === id);
-    // 속성 쓰기는 확정한 순서대로 한 줄로 — 앞 속성의 도메인 응답이 늦어도 순서 · 대상이 바뀌지 않게(TP2406R1-02)
-    // 기다리는 일이 없으면 바로 실행(용어 없는 입력은 그 자리에서 반영)
-    let attrQueue: Promise<void> = Promise.resolve();
-    let busy = 0;
-    const enqueue = (job: () => Promise<void>): Promise<void> => {
-      busy += 1;
-      const run = () =>
-        job()
-          .catch(() => undefined)
-          .finally(() => {
-            busy -= 1;
-          });
-      attrQueue = busy === 1 ? run() : attrQueue.then(run);
-      return attrQueue;
-    };
     const dragFrom = (key: string, start: { x: number; y: number }, ev: React.PointerEvent, done: (p: { x: number; y: number }) => void) => {
       const z = canvas.current?.zoom() ?? 1;
       const sx = ev.clientX, sy = ev.clientY;
@@ -581,26 +590,38 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
         const pk = !!ae?.pk;
         // 확정 순간의 기존 속성 지문 — 도메인을 기다리는 사이 다른 편집이 있으면 덮지 않는다(TP2406R1-02)
         const stamp = aid === null ? null : ed.attrStamp(doc, eid, aid);
-        const job = async (): Promise<void> => {
-          // 용어를 고르면 그 도메인의 타입 · 길이 · 소수점까지 한 번에(TP2406-07)
-          const r = t ? await domainOfTerm(api, t) : { ok: true as const, dt: null };
-          if (!L().guard()) return; // 기다리는 사이 잠겼거나 권한이 회수됐으면 쓰지 않는다(TP2406-02)
-          if (!r.ok) {
-            // 조회 실패 — 속성은 그대로 두고 다시 시도할 수 있게(TP2406R1-03)
-            return toast(`‘${t!.name}’ 용어의 도메인을 읽지 못해 속성을 바꾸지 않았습니다 — 다시 시도하세요`, 'danger', [{ label: '다시 시도', fn: () => void enqueue(job) }]);
-          }
+        /** 실제 쓰기 — dt = 도메인 상세(도메인 없는 용어 · 기다리지 않은 반영이면 null: 타입 · 길이 · 소수점은 그대로) · quiet = 화면을 떠나며 반영(개별 안내 생략) */
+        const write = (dt: DomainType | null, quiet: boolean) => {
           if (aid !== null && ed.attrStamp(doc, eid, aid) !== stamp) {
             return toast(t ? `그 사이 이 속성이 바뀌어 ‘${t.name}’ 용어를 적용하지 않았습니다 — 다시 고르세요` : '그 사이 이 속성이 바뀌어 이름을 바꾸지 않았습니다 — 다시 입력하세요', 'info');
           }
-          const dt: DomainType | null = r.dt;
-          // 도메인 없는 용어(정상 응답)면 타입 · 길이 · 소수점은 그대로
           const typed = t ? { phys: t.abbr, dom: t.domainName, ...(dt ? { type: dt.type, len: dt.len, scale: dt.scale } : {}) } : {};
           if (aid === null) ed.addAttribute(doc, eid, { name, phys: '', dom: null, ...typed, pk, nn: pk });
           else ed.setAttr(doc, eid, aid, { name, ...typed });
+          if (quiet) return;
           if (t) toast(`‘${t.name}’ 용어를 적용했습니다 · ${t.abbr}${dt?.type ? ` · ${dt.type}${dt.len !== null ? `(${dt.len}${dt.scale !== null ? `,${dt.scale}` : ''})` : ''}` : ''}`, 'success');
           else if (aid === null) toast('용어 없이 입력했습니다 — 미준수로 집계됩니다', 'info');
         };
-        void enqueue(job);
+        const job = (): AttrJob => ({
+          run: async (settled) => {
+            // 용어를 고르면 그 도메인의 타입 · 길이 · 소수점까지 한 번에(TP2406-07) — 용어가 없으면 기다리지 않고 그 자리에서 쓴다
+            const r = t ? await domainOfTerm(api, t) : { ok: true as const, dt: null };
+            if (settled()) return; // 기다리는 사이 화면을 떠나 이미 반영됨 — 닫힌 문서에 다시 쓰지 않는다(TP2406R2-01)
+            if (!L().guard()) return; // 기다리는 사이 잠겼거나 권한이 회수됐으면 쓰지 않는다(TP2406-02)
+            if (!r.ok) {
+              // 조회 실패 — 속성은 그대로 두고 다시 시도할 수 있게(TP2406R1-03)
+              return toast(`‘${t!.name}’ 용어의 도메인을 읽지 못해 속성을 바꾸지 않았습니다 — 다시 시도하세요`, 'danger', [{ label: '다시 시도', fn: () => attrQ.push(eid, job()) }]);
+            }
+            write(r.dt, false);
+          },
+          // 화면을 떠날 때 — 조회 결과 없이 이름 · 물리명 · 도메인 이름까지 반영(용어 없는 입력은 그대로 전부)
+          fallback: () => {
+            if (!L().guard()) return;
+            if (t) waited.current += 1;
+            write(null, true);
+          },
+        });
+        attrQ.push(eid, job());
       },
       attrCancel: () => setAttrEdit(null),
       memoCommit: (id, text) => {
