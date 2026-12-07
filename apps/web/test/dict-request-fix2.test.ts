@@ -7,7 +7,7 @@ import type { DictCheckRequest, DictSearchItem } from '@neodb/api-client';
 import { renderApp, type Responder } from './render';
 import { fakeAuth } from './authServer';
 import { meOf } from './fixtures';
-import { detailOf, fakeDict, searchItem } from './dictServer';
+import { detailOf, fakeDict, loadedRows, searchItem } from './dictServer';
 import { createdDoc, fakeRequest } from './dictRequestServer';
 import { renderPanel } from './panelHarness';
 import { rulesCheckPort } from '../src/pages/dictionary/request/check';
@@ -157,7 +157,7 @@ describe('[R1-03] 미리 검사 응답 상태', () => {
 });
 
 describe('[R1-04] 필터에 맞는 전체 고르기', () => {
-  const rowsReady = (n: number) => waitFor(() => expect(document.querySelectorAll('#rows tr[data-id]').length).toBe(n));
+  const rowsReady = (n: number) => waitFor(() => expect(loadedRows()).toBe(n));
   it('[TP2204-07][BH-dictionary-064] 다른 필터에서 고른 항목은 세지 않는다 — 버튼이 숨지 않는다', async () => {
     const terms = Array.from({ length: 10 }, (_, i) => searchItem({ id: `T-${100 + i}`, kind: 'term', name: `용어${i}`, abbr: `T${i}` }));
     const words = Array.from({ length: 205 }, (_, i) => searchItem({ id: `W-${100 + i}`, kind: 'word', name: `단어${i}`, abbr: `W${i}` }));
@@ -185,7 +185,7 @@ describe('[R1-04] 필터에 맞는 전체 고르기', () => {
 describe('[R1-05] 일괄 사용 중지 · 삭제 상세 확인 실패', () => {
   it('[TP2204-08][BH-dictionary-061] 상세를 못 읽은 항목은 담지 않고 ‘확인 실패’로 제외', async () => {
     page('/dictionary');
-    await waitFor(() => expect(document.querySelectorAll('#rows tr[data-id]').length).toBe(3));
+    await waitFor(() => expect(loadedRows()).toBe(3));
     fireEvent.click($('[data-ck="word/W-3"]')!); // 상세 없음(404)
     fireEvent.click($('[data-ck="term/T-1"]')!);
     fireEvent.click(screen.getByRole('button', { name: '사용 중지 담기' }));
