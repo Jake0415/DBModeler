@@ -369,5 +369,8 @@
 | F-362 | T-P2-201b 재리뷰 1 후속 후보 | 2026-12-07 | 중간 | packages/rules/src/dict-check.ts | 기존 중복 검사에서 충돌 확인과 문서 선택의 항목 종류(kind) 조건이 다름 — 다른 종류 문서가 선택될 수 있음 | T-P2-202b(ctx.open 조립 때 확인) | 열림 |
 | F-363 | T-P2-205 재리뷰 4(TP2205-R4-01) | 2026-12-07 | 중간 | apps/web/src/pages/settings/org/OrgTab.tsx | 409 복구 성공 뒤 늦게 실패한 일반 정책 조회가 설정 화면을 일반 오류로 다시 가릴 수 있음 — 복구 완료 때 진행 중 일반 조회 정리 · 응답 순서 회귀 시험 | P2 관문 전 FE 정리(T-P2-205b와 함께) | 열림 |
 | F-364 | T-P2-205 병합(937c7b6) | 2026-12-07 | 높음 | apps/web/src/pages/approvals | SC-16 변경 내역(dict-history) 화면 — 201b 계약(listDictChanges) · 202b API(GET /api/v1/dictionary/changes) 뒤로 미룸 | T-P2-205b(202b 병합 뒤) | 열림 |
+| F-365 | T-P2-203 보고 | 2026-12-07 | 중간 | apps/api/src/approvals/apply-recheck.ts | 공통 표준 항목을 기관이 바꾸는 것 막기(목업 ‘공통 표준은 기관에서 바꿀 수 없음’) 미구현 | T-P2-202b(checkItem 포트 연결 때 신청 · 재검사 둘 다) | 열림 |
+| F-366 | T-P2-203 보고 | 2026-12-07 | 낮음 | packages/contracts apply.port.ts | ApplyResult 타입에 impacts(MD-11 영향) 칸 없음 — 결과 객체에 덧붙여만 둠 · doc_items (kind,item_id) 색인 없음 | P3(dict.changes · 계약 묶음 101b) | 열림 |
+| F-367 | T-P2-203 보고 | 2026-12-07 | 낮음 | apps/api/src/dict/dict.service.ts | 사전 상세 history 칸 { docId, title, op, ver, at, by, byName, before, after } — 205b 변경 내역 화면 · 상세 이력과 칸 이름 맞추기, 목업 ‘삭제 보관’ · V0 표시와 W1 retired 차이 | T-P2-205b | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
