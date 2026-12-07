@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { chosungOf } from '@neodb/rules';
-import { chosung, convertCommon, packEdition, parseMockupSources, sourceHash, unpackEdition, type CommonEditionData } from '../src/dict-seed.js';
+import { chosung, convertCommon, describeLoad, editionFiles, formatPacked, packEdition, parseMockupSources, sourceHash, unpackEdition, type CommonEditionData } from '../src/dict-seed.js';
 
 // T-P2-101 공통표준 판 변환 — 원본: docs/ux/mockups/assets/std-common.js(2025.11) · std-codes.js(행정표준코드 59종)
 const asset = (f: string) => readFileSync(fileURLToPath(new URL(`../../../docs/ux/mockups/assets/${f}`, import.meta.url)), 'utf8');
@@ -102,5 +102,22 @@ describe('sourceHash · 압축 형식', () => {
     const p = packEdition(data);
     expect(() => unpackEdition({ ...p, format: 99 })).toThrow(/형식/);
     expect(() => unpackEdition({ ...p, tables: { ...p.tables, words: { cols: ['id'], rows: [] } } })).toThrow(/words/);
+  });
+});
+
+describe('seed-data 파일 글 · 파일 이름 · 적재 결과 문구', () => {
+  it('formatPacked 글을 JSON으로 읽으면 pack과 같고 · 행마다 한 줄', () => {
+    const p = packEdition(data);
+    const txt = formatPacked(p);
+    expect(JSON.parse(txt)).toEqual(JSON.parse(JSON.stringify(p)));
+    expect(txt.split('\n').length).toBeGreaterThan(data.terms.length);
+  });
+  it('editionFiles: common-<판>.json만 판 이름 순', () => {
+    expect(editionFiles(['common-2026.05.json', 'x.json', 'common-2025.11.json', 'common-..json.bak'])).toEqual(['common-2025.11.json', 'common-2026.05.json']);
+  });
+  it('describeLoad: 적재 · 건너뜀 문구', () => {
+    const counts = { words: 3284, terms: 13176, entityTerms: 0, domains: 129, codes: 59 };
+    expect(describeLoad({ status: 'loaded', ver: '2025.11', counts })).toBe('공통표준 판 2025.11을 적재했습니다 — 단어 3,284 · 용어 13,176 · 엔터티 용어 0 · 도메인 129 · 코드 59종');
+    expect(describeLoad({ status: 'skipped', ver: '2025.11', counts })).toContain('건너뜀');
   });
 });
