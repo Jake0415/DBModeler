@@ -71,6 +71,13 @@
       "when": 1796672642339,
       "tag": "0009_snapshots_exports",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796679889775,
+      "tag": "0010_user_areas_hist_acts",
+      "breakpoints": true
     }
   ]
 }

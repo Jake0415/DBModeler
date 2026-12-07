@@ -86,6 +86,26 @@ describe('시험 계정 시드 — 역할 컨테이너 · 소유 계정(리뷰 T
     expect(await count("select count(*)::int as n from audit.events where act = '시험 계정 재생성'")).toBe(2);
   });
 
+  it('[FB-7] tbiz 할당 업무 영역 = DB 영역(시스템 ERP · 이름 인사관리) 한 행 — 영역 · 시스템이 없으면 만들고, 두 번 돌려도 한 행(멱등) · 다른 계정은 할당 없음', async () => {
+    const hrArea = "select a.id from catalog.areas a where a.system_code = 'ERP' and a.name = '인사관리' and a.deleted_at is null";
+    await seed();
+    await seed();
+    expect(await count(`select count(*)::int as n from (${hrArea}) x`)).toBe(1);
+    expect(await count("select count(*)::int as n from catalog.systems where code = 'ERP'")).toBe(1);
+    const rows = (await app.pool.query<{ user_id: string; ok: boolean; by: string }>(
+      `select user_id, area_id in (${hrArea}) as ok, by from iam.user_areas order by user_id`)).rows;
+    expect(rows).toEqual([{ user_id: 'tbiz', ok: true, by: 'system:seed-test' }]);
+    expect(TEST_ACCOUNTS.filter((a) => a.areas?.length).map((a) => a.id)).toEqual(['tbiz']);
+  });
+
+  it('[FB-7] 영역이 이미 있으면(다른 경로로 만든 인사관리) 새로 만들지 않고 그 영역에 할당한다', async () => {
+    const before = (await app.pool.query<{ id: string }>("select id from catalog.areas where system_code = 'ERP' and name = '인사관리' and deleted_at is null")).rows;
+    expect(before).toHaveLength(1);
+    await seed();
+    const after = (await app.pool.query<{ area_id: string }>("select area_id from iam.user_areas where user_id = 'tbiz'")).rows;
+    expect(after).toEqual([{ area_id: before[0]!.id }]);
+  });
+
   it('같은 ID의 다른 계정(시험 메일이 아님)이 있으면 아무것도 바꾸지 않고 중단한다(한 트랜잭션)', async () => {
     const id = TEST_ACCOUNTS[1]!.id;
     await owner.pool.query("update iam.users set mail = 'real-person@corp.example' where id = $1", [id]);
@@ -108,6 +128,7 @@ describe('시험 계정 시드 — 역할 컨테이너 · 소유 계정(리뷰 T
   });
 
   it('기본 대상 판정(CLI 경로 runSeedTest)은 이 시험 컨테이너 주소를 붙기 전에 거부한다 — 개발 DB(localhost:55432 · neodb_*)만', async () => {
+    const runs = await count("select count(*)::int as n from audit.events where act = '시험 계정 재생성'");
     expect(() => assertDevDatabase(pg.uri('neodb_owner'))).toThrow(/개발 DB가 아닙니다/);
     await expect(seedTestAccounts({ url: pg.uri('neodb_owner'), password: PW })).rejects.toThrow(/개발 DB가 아닙니다/);
     const logs: string[] = [];
@@ -115,6 +136,6 @@ describe('시험 계정 시드 — 역할 컨테이너 · 소유 계정(리뷰 T
       .rejects.toThrow(/개발 DB가 아닙니다/);
     expect(logs.join('\n')).toMatch(new RegExp(`대상 DB: ${DB_NAME} \\(.*DATABASE_OWNER_URL · 사용자 neodb_owner\\)`));
     expect(logs.join('\n')).not.toContain(IT_ROLE_PASSWORDS.neodb_owner);
-    expect(await count("select count(*)::int as n from audit.events where act = '시험 계정 재생성'")).toBe(2); // 거부된 실행은 아무것도 남기지 않았다
+    expect(await count("select count(*)::int as n from audit.events where act = '시험 계정 재생성'")).toBe(runs); // 거부된 실행은 아무것도 남기지 않았다
   });
 });
