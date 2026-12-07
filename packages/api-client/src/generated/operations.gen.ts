@@ -3,7 +3,7 @@
 
 import type { ErrorCode } from '@neodb/domain';
 import type { PermId } from '@neodb/rules';
-import type { AuditLogListEventsData, AuditLogListEventsResponses, AuthChangePasswordData, AuthChangePasswordResponses, AuthGetMeData, AuthGetMeResponses, AuthLoginData, AuthLoginResponses, AuthLogoutData, AuthLogoutResponses, IamCreateUserData, IamCreateUserResponses, IamGetUserData, IamGetUserResponses, IamListUsersData, IamListUsersResponses, IamResetUserPasswordData, IamResetUserPasswordResponses, IamResumeUserData, IamResumeUserResponses, IamStopUserData, IamStopUserResponses, IamUnlockUserData, IamUnlockUserResponses, IamUpdateUserData, IamUpdateUserResponses } from './types.gen.js';
+import type { AreasCreateData, AreasCreateResponses, AreasGetData, AreasGetResponses, AreasListData, AreasListResponses, AreasUpdateInfoData, AreasUpdateInfoResponses, AuditLogListEventsData, AuditLogListEventsResponses, AuthChangePasswordData, AuthChangePasswordResponses, AuthGetMeData, AuthGetMeResponses, AuthLoginData, AuthLoginResponses, AuthLogoutData, AuthLogoutResponses, CatalogCreateSystemData, CatalogCreateSystemResponses, CatalogGetSystemData, CatalogGetSystemResponses, CatalogListSystemsData, CatalogListSystemsResponses, CatalogPreviewNamingData, CatalogPreviewNamingResponses, CatalogUpdateSystemData, CatalogUpdateSystemResponses, DictionaryGetItemData, DictionaryGetItemResponses, DictionaryListCommonEditionsData, DictionaryListCommonEditionsResponses, DictionarySearchItemsData, DictionarySearchItemsResponses, IamCreateUserData, IamCreateUserResponses, IamGetUserData, IamGetUserResponses, IamListUsersData, IamListUsersResponses, IamResetUserPasswordData, IamResetUserPasswordResponses, IamResumeUserData, IamResumeUserResponses, IamStopUserData, IamStopUserResponses, IamUnlockUserData, IamUnlockUserResponses, IamUpdateUserData, IamUpdateUserResponses, TypesGetSystemMapData, TypesGetSystemMapResponses, TypesUpdateSystemMapData, TypesUpdateSystemMapResponses } from './types.gen.js';
 
 /** 권한 표시(x-perm) — 권한 id · 권한 id 배열(그중 하나면 됨, 서비스가 다시 판정) · 공개 · 로그인만 */
 export type OperationPerm = PermId | readonly PermId[] | '@public' | '@session';
@@ -18,11 +18,23 @@ export interface OperationMeta {
 
 /** operationId → 메서드 · 주소 · 권한 · 오류 코드 */
 export const OPERATIONS = {
+  areasCreate: { method: "POST", url: "/api/v1/systems/{code}/areas", perm: "area.create", errors: ["AUTH_REQUIRED", "SESSION_EXPIRED", "SESSION_REVOKED", "SESSION_PASSWORD_CHANGE_REQUIRED", "SESSION_ORIGIN_MISMATCH", "FORBIDDEN", "FORBIDDEN_SCOPE", "FORBIDDEN_STALE_PERMISSION", "VALIDATION_REQUIRED_INPUT", "VALIDATION_FORMAT", "VALIDATION_MALFORMED", "NOT_FOUND", "CONFLICT_DUPLICATE", "SERVER_INTERNAL", "SERVER_AUDIT_FAILED"] },
+  areasGet: { method: "GET", url: "/api/v1/areas/{areaId}", perm: "model.view", errors: ["AUTH_REQUIRED", "SESSION_EXPIRED", "SESSION_REVOKED", "SESSION_PASSWORD_CHANGE_REQUIRED", "FORBIDDEN", "FORBIDDEN_SCOPE", "VALIDATION_MALFORMED", "NOT_FOUND", "SERVER_INTERNAL"] },
+  areasList: { method: "GET", url: "/api/v1/systems/{code}/areas", perm: "model.view", errors: ["AUTH_REQUIRED", "SESSION_EXPIRED", "SESSION_REVOKED", "SESSION_PASSWORD_CHANGE_REQUIRED", "FORBIDDEN", "FORBIDDEN_SCOPE", "VALIDATION_MALFORMED", "NOT_FOUND", "SERVER_INTERNAL"] },
+  areasUpdateInfo: { method: "PATCH", url: "/api/v1/areas/{areaId}", perm: "area.info", errors: ["AUTH_REQUIRED", "SESSION_EXPIRED", "SESSION_REVOKED", "SESSION_PASSWORD_CHANGE_REQUIRED", "SESSION_ORIGIN_MISMATCH", "FORBIDDEN", "FORBIDDEN_SCOPE", "FORBIDDEN_STALE_PERMISSION", "VALIDATION_REQUIRED_INPUT", "VALIDATION_FORMAT", "VALIDATION_MALFORMED", "NOT_FOUND", "CONFLICT_STALE_REVISION", "CONFLICT_DUPLICATE", "SERVER_INTERNAL", "SERVER_AUDIT_FAILED"] },
   auditLogListEvents: { method: "GET", url: "/api/v1/audit/events", perm: "audit.view", errors: ["AUTH_REQUIRED", "SESSION_EXPIRED", "SESSION_REVOKED", "SESSION_PASSWORD_CHANGE_REQUIRED", "FORBIDDEN", "VALIDATION_MALFORMED", "SERVER_INTERNAL"] },
   authChangePassword: { method: "POST", url: "/api/v1/auth/password", perm: "@session", errors: ["AUTH_REQUIRED", "AUTH_TEMP_PASSWORD_EXPIRED", "AUTH_PASSWORD_MISMATCH", "AUTH_PASSWORD_WEAK", "AUTH_PASSWORD_SAME", "SESSION_EXPIRED", "SESSION_REVOKED", "SESSION_ORIGIN_MISMATCH", "VALIDATION_MALFORMED", "SERVER_INTERNAL"] },
   authGetMe: { method: "GET", url: "/api/v1/auth/me", perm: "@session", errors: ["AUTH_REQUIRED", "SESSION_EXPIRED", "SESSION_REVOKED", "SERVER_INTERNAL"] },
   authLogin: { method: "POST", url: "/api/v1/auth/login", perm: "@public", errors: ["AUTH_INVALID_CREDENTIALS", "AUTH_ACCOUNT_LOCKED", "AUTH_ACCOUNT_STOPPED", "AUTH_ACCOUNT_EXPIRED", "AUTH_TEMP_PASSWORD_EXPIRED", "SESSION_ORIGIN_MISMATCH", "VALIDATION_MALFORMED", "SERVER_INTERNAL"] },
   authLogout: { method: "POST", url: "/api/v1/auth/logout", perm: "@session", errors: ["AUTH_REQUIRED", "SESSION_EXPIRED", "SESSION_REVOKED", "SESSION_ORIGIN_MISMATCH", "VALIDATION_MALFORMED", "SERVER_INTERNAL"] },
+  catalogCreateSystem: { method: "POST", url: "/api/v1/systems", perm: "settings", errors: ["AUTH_REQUIRED", "SESSION_EXPIRED", "SESSION_REVOKED", "SESSION_PASSWORD_CHANGE_REQUIRED", "SESSION_ORIGIN_MISMATCH", "FORBIDDEN", "FORBIDDEN_STALE_PERMISSION", "VALIDATION_REQUIRED_INPUT", "VALIDATION_REQUIRED_SELECT", "VALIDATION_FORMAT", "VALIDATION_MALFORMED", "CONFLICT_DUPLICATE", "SERVER_INTERNAL", "SERVER_AUDIT_FAILED"] },
+  catalogGetSystem: { method: "GET", url: "/api/v1/systems/{code}", perm: "model.view", errors: ["AUTH_REQUIRED", "SESSION_EXPIRED", "SESSION_REVOKED", "SESSION_PASSWORD_CHANGE_REQUIRED", "FORBIDDEN", "FORBIDDEN_SCOPE", "VALIDATION_MALFORMED", "NOT_FOUND", "SERVER_INTERNAL"] },
+  catalogListSystems: { method: "GET", url: "/api/v1/systems", perm: "model.view", errors: ["AUTH_REQUIRED", "SESSION_EXPIRED", "SESSION_REVOKED", "SESSION_PASSWORD_CHANGE_REQUIRED", "FORBIDDEN", "VALIDATION_MALFORMED", "SERVER_INTERNAL"] },
+  catalogPreviewNaming: { method: "POST", url: "/api/v1/systems/{code}/naming-preview", perm: "model.view", errors: ["AUTH_REQUIRED", "SESSION_EXPIRED", "SESSION_REVOKED", "SESSION_PASSWORD_CHANGE_REQUIRED", "SESSION_ORIGIN_MISMATCH", "FORBIDDEN", "FORBIDDEN_SCOPE", "VALIDATION_REQUIRED_INPUT", "VALIDATION_FORMAT", "VALIDATION_MALFORMED", "NOT_FOUND", "SERVER_INTERNAL"] },
+  catalogUpdateSystem: { method: "PATCH", url: "/api/v1/systems/{code}", perm: "settings", errors: ["AUTH_REQUIRED", "SESSION_EXPIRED", "SESSION_REVOKED", "SESSION_PASSWORD_CHANGE_REQUIRED", "SESSION_ORIGIN_MISMATCH", "FORBIDDEN", "FORBIDDEN_STALE_PERMISSION", "VALIDATION_REQUIRED_INPUT", "VALIDATION_FORMAT", "VALIDATION_MALFORMED", "NOT_FOUND", "CONFLICT_STALE_REVISION", "CONFLICT_DUPLICATE", "SERVER_INTERNAL", "SERVER_AUDIT_FAILED"] },
+  dictionaryGetItem: { method: "GET", url: "/api/v1/dictionary/{kind}/{id}", perm: "dict.view", errors: ["AUTH_REQUIRED", "SESSION_EXPIRED", "SESSION_REVOKED", "SESSION_PASSWORD_CHANGE_REQUIRED", "FORBIDDEN", "VALIDATION_FORMAT", "NOT_FOUND", "SERVER_INTERNAL"] },
+  dictionaryListCommonEditions: { method: "GET", url: "/api/v1/dictionary/common-editions", perm: "dict.view", errors: ["AUTH_REQUIRED", "SESSION_EXPIRED", "SESSION_REVOKED", "SESSION_PASSWORD_CHANGE_REQUIRED", "FORBIDDEN", "SERVER_INTERNAL"] },
+  dictionarySearchItems: { method: "GET", url: "/api/v1/dictionary/search", perm: "dict.view", errors: ["AUTH_REQUIRED", "SESSION_EXPIRED", "SESSION_REVOKED", "SESSION_PASSWORD_CHANGE_REQUIRED", "FORBIDDEN", "VALIDATION_FORMAT", "VALIDATION_MALFORMED", "SERVER_INTERNAL"] },
   iamCreateUser: { method: "POST", url: "/api/v1/users", perm: "users", errors: ["AUTH_REQUIRED", "SESSION_EXPIRED", "SESSION_REVOKED", "SESSION_PASSWORD_CHANGE_REQUIRED", "SESSION_ORIGIN_MISMATCH", "FORBIDDEN", "FORBIDDEN_STALE_PERMISSION", "VALIDATION_REQUIRED_INPUT", "VALIDATION_REQUIRED_SELECT", "VALIDATION_FORMAT", "VALIDATION_MALFORMED", "CONFLICT_DUPLICATE", "CONFLICT_STATE", "SERVER_INTERNAL", "SERVER_AUDIT_FAILED"] },
   iamGetUser: { method: "GET", url: "/api/v1/users/{id}", perm: "users", errors: ["AUTH_REQUIRED", "SESSION_EXPIRED", "SESSION_REVOKED", "SESSION_PASSWORD_CHANGE_REQUIRED", "FORBIDDEN", "NOT_FOUND", "SERVER_INTERNAL"] },
   iamListUsers: { method: "GET", url: "/api/v1/users", perm: "users", errors: ["AUTH_REQUIRED", "SESSION_EXPIRED", "SESSION_REVOKED", "SESSION_PASSWORD_CHANGE_REQUIRED", "FORBIDDEN", "VALIDATION_MALFORMED", "SERVER_INTERNAL"] },
@@ -31,17 +43,31 @@ export const OPERATIONS = {
   iamStopUser: { method: "POST", url: "/api/v1/users/{id}/stop", perm: "users", errors: ["AUTH_REQUIRED", "SESSION_EXPIRED", "SESSION_REVOKED", "SESSION_PASSWORD_CHANGE_REQUIRED", "SESSION_ORIGIN_MISMATCH", "FORBIDDEN", "FORBIDDEN_STALE_PERMISSION", "FORBIDDEN_SELF_ROLE_CHANGE", "VALIDATION_REQUIRED_INPUT", "VALIDATION_FORMAT", "VALIDATION_MALFORMED", "NOT_FOUND", "CONFLICT_STATE", "SERVER_INTERNAL", "SERVER_AUDIT_FAILED"] },
   iamUnlockUser: { method: "POST", url: "/api/v1/users/{id}/unlock", perm: "users", errors: ["AUTH_REQUIRED", "SESSION_EXPIRED", "SESSION_REVOKED", "SESSION_PASSWORD_CHANGE_REQUIRED", "SESSION_ORIGIN_MISMATCH", "FORBIDDEN", "FORBIDDEN_STALE_PERMISSION", "FORBIDDEN_SELF_ROLE_CHANGE", "VALIDATION_MALFORMED", "NOT_FOUND", "CONFLICT_STATE", "SERVER_INTERNAL", "SERVER_AUDIT_FAILED"] },
   iamUpdateUser: { method: "PATCH", url: "/api/v1/users/{id}", perm: "users", errors: ["AUTH_REQUIRED", "SESSION_EXPIRED", "SESSION_REVOKED", "SESSION_PASSWORD_CHANGE_REQUIRED", "SESSION_ORIGIN_MISMATCH", "FORBIDDEN", "FORBIDDEN_STALE_PERMISSION", "FORBIDDEN_SELF_ROLE_CHANGE", "VALIDATION_REQUIRED_INPUT", "VALIDATION_REQUIRED_SELECT", "VALIDATION_FORMAT", "VALIDATION_MALFORMED", "NOT_FOUND", "CONFLICT_DUPLICATE", "CONFLICT_STATE", "SERVER_INTERNAL", "SERVER_AUDIT_FAILED"] },
+  typesGetSystemMap: { method: "GET", url: "/api/v1/systems/{code}/type-map", perm: "model.view", errors: ["AUTH_REQUIRED", "SESSION_EXPIRED", "SESSION_REVOKED", "SESSION_PASSWORD_CHANGE_REQUIRED", "FORBIDDEN", "FORBIDDEN_SCOPE", "VALIDATION_MALFORMED", "NOT_FOUND", "SERVER_INTERNAL"] },
+  typesUpdateSystemMap: { method: "PUT", url: "/api/v1/systems/{code}/type-map", perm: "type.map", errors: ["AUTH_REQUIRED", "SESSION_EXPIRED", "SESSION_REVOKED", "SESSION_PASSWORD_CHANGE_REQUIRED", "SESSION_ORIGIN_MISMATCH", "FORBIDDEN", "FORBIDDEN_SCOPE", "FORBIDDEN_STALE_PERMISSION", "VALIDATION_REQUIRED_INPUT", "VALIDATION_FORMAT", "VALIDATION_MALFORMED", "NOT_FOUND", "CONFLICT_STALE_REVISION", "SERVER_INTERNAL", "SERVER_AUDIT_FAILED"] },
 } as const satisfies Record<string, OperationMeta>;
 
 export type OperationId = keyof typeof OPERATIONS;
 
 /** operationId → 요청(Data) · 응답(Responses, 상태 → 본문) 타입 */
 export interface OperationTypes {
+  areasCreate: { data: AreasCreateData; responses: AreasCreateResponses };
+  areasGet: { data: AreasGetData; responses: AreasGetResponses };
+  areasList: { data: AreasListData; responses: AreasListResponses };
+  areasUpdateInfo: { data: AreasUpdateInfoData; responses: AreasUpdateInfoResponses };
   auditLogListEvents: { data: AuditLogListEventsData; responses: AuditLogListEventsResponses };
   authChangePassword: { data: AuthChangePasswordData; responses: AuthChangePasswordResponses };
   authGetMe: { data: AuthGetMeData; responses: AuthGetMeResponses };
   authLogin: { data: AuthLoginData; responses: AuthLoginResponses };
   authLogout: { data: AuthLogoutData; responses: AuthLogoutResponses };
+  catalogCreateSystem: { data: CatalogCreateSystemData; responses: CatalogCreateSystemResponses };
+  catalogGetSystem: { data: CatalogGetSystemData; responses: CatalogGetSystemResponses };
+  catalogListSystems: { data: CatalogListSystemsData; responses: CatalogListSystemsResponses };
+  catalogPreviewNaming: { data: CatalogPreviewNamingData; responses: CatalogPreviewNamingResponses };
+  catalogUpdateSystem: { data: CatalogUpdateSystemData; responses: CatalogUpdateSystemResponses };
+  dictionaryGetItem: { data: DictionaryGetItemData; responses: DictionaryGetItemResponses };
+  dictionaryListCommonEditions: { data: DictionaryListCommonEditionsData; responses: DictionaryListCommonEditionsResponses };
+  dictionarySearchItems: { data: DictionarySearchItemsData; responses: DictionarySearchItemsResponses };
   iamCreateUser: { data: IamCreateUserData; responses: IamCreateUserResponses };
   iamGetUser: { data: IamGetUserData; responses: IamGetUserResponses };
   iamListUsers: { data: IamListUsersData; responses: IamListUsersResponses };
@@ -50,4 +76,6 @@ export interface OperationTypes {
   iamStopUser: { data: IamStopUserData; responses: IamStopUserResponses };
   iamUnlockUser: { data: IamUnlockUserData; responses: IamUnlockUserResponses };
   iamUpdateUser: { data: IamUpdateUserData; responses: IamUpdateUserResponses };
+  typesGetSystemMap: { data: TypesGetSystemMapData; responses: TypesGetSystemMapResponses };
+  typesUpdateSystemMap: { data: TypesUpdateSystemMapData; responses: TypesUpdateSystemMapResponses };
 }

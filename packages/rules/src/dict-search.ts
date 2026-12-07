@@ -1,0 +1,262 @@
+/*
+ * 사전 숫자 · 종류의 기준은 @neodb/domain dict.ts(SEARCH_* · DICT_KINDS · DICT_SRC)다. 여기 값은 그 사본 —
+ * 작업 worktree의 node_modules 접합이 @neodb/domain을 main 체크아웃 dist로 해석해 같은 작업에서 더한 내보내기를 tsc가 못 본다
+ * (packages/db schema.ts · audit.ts와 같은 처리). 두 쪽이 같은지는 test/dict-search.test.ts ‘domain 상수와 같다’가 확인한다.
+ * 병합 뒤 main에서 @neodb/domain import로 바꿔도 된다(followups).
+ */
+const DICT_KINDS = ['word', 'domain', 'term', 'entity-term', 'code'] as const;
+const DICT_SRC = ['common', 'org'] as const;
+export type DictKindRule = (typeof DICT_KINDS)[number];
+type DictKind = DictKindRule;
+type DictSearchKind = 'all' | DictKind;
+type DictSearchSrc = 'all' | (typeof DICT_SRC)[number];
+export const SEARCH_RULE_NUMBERS = {
+  countCap: 1000,
+  prefixMaxLen: 2,
+  offsetMax: 10_000,
+  limitDefault: 50,
+  limitMax: 200,
+  queryMax: 100,
+  cursorMax: 1024,
+  wordsMax: 5,
+} as const;
+const {
+  countCap: SEARCH_COUNT_CAP,
+  prefixMaxLen: SEARCH_PREFIX_MAX_LEN,
+  offsetMax: SEARCH_OFFSET_MAX,
+  limitDefault: SEARCH_LIMIT_DEFAULT,
+  limitMax: SEARCH_LIMIT_MAX,
+  queryMax: SEARCH_QUERY_MAX,
+  cursorMax: SEARCH_CURSOR_MAX,
+  wordsMax: SEARCH_WORDS_MAX,
+} = SEARCH_RULE_NUMBERS;
+export const DICT_KINDS_RULE: readonly DictKind[] = DICT_KINDS;
+export const DICT_SRC_RULE: readonly string[] = DICT_SRC;
+
+/**
+ * 사전 검색 규칙(T-P2-101) — 23-performance-spike §6-1 #1 · 목업 dictionary.html match1 · match(SC-10). 입력을 명시적으로 받는 순수 함수(DB 없음).
+ * BE(T-P2-102)는 planSearch · planPage 결과를 그대로 SQL로 옮긴다(SQL 적용 · 질의 작성은 T-P2-102 몫 — 이 작업은 계획 · 계약 · 규칙 시험까지):
+ *   계획.anyOf = 갈래들의 OR. 갈래 = 조건(SearchClause)들의 AND. 조건 = 열 비교(SearchMatch)들의 OR.
+ *   열 비교 = `열 op 패턴` — op like | ilike, pattern은 이스케이프된 LIKE 패턴(기본 이스케이프 문자 역슬래시 — escapeLike가 % _ \ 를 감쌌다).
+ *   색인: name · abbr · chosung은 trigram(부분 일치) · text_pattern_ops(앞부분 일치) 색인. 영문명 · 설명 · 이음동의어 · 금칙어는 DB 생성 열
+ *     search_extra(공백을 지워 줄바꿈으로 이은 값 — 목업 has의 띄어쓰기 흡수) 하나에 trigram 색인(D-030) — 부분 일치(3자 이상) 조건에만 들어간다.
+ *     2자 이하 · 앞부분 일치는 색인 3열(이름 · 약어 앞부분, 초성)만 본다(23 §6-1의 성능 기준).
+ *   총건수 = countCap이 있으면 (countCap + 1)건까지만 세고 capTotal로 자른다.
+ */
+
+/** 규칙 위반 — domain 오류 코드 + 입력 칸 */
+export interface RuleFail {
+  ok: false;
+  code: 'VALIDATION_FORMAT' | 'VALIDATION_MALFORMED';
+  field: string;
+  reason: string;
+}
+const fail = (code: RuleFail['code'], field: string, reason: string): RuleFail => ({ ok: false, code, field, reason });
+
+// eslint-disable-next-line no-control-regex
+const CONTROL = /[\u0000-\u001f\u007f]/;
+
+/** 검색어 정규화 — NFC · 앞뒤 공백 제거 · 안쪽 연속 공백 하나로 · 길이 상한(글자) · 제어 문자 거부 */
+export function normalizeSearchQuery(raw: string | undefined | null): { ok: true; q: string } | RuleFail {
+  const s = (raw ?? '').normalize('NFC');
+  if (CONTROL.test(s.replace(/[\t\n\r]/g, ' '))) return fail('VALIDATION_FORMAT', 'q', '검색어에 제어 문자가 있습니다');
+  const q = s.trim().replace(/\s+/g, ' ');
+  if ([...q].length > SEARCH_QUERY_MAX) return fail('VALIDATION_FORMAT', 'q', `검색어는 ${SEARCH_QUERY_MAX}자까지입니다`);
+  return { ok: true, q };
+}
+
+/** LIKE 패턴 이스케이프 — \ % _ 를 역슬래시로(PostgreSQL LIKE 기본 이스케이프 문자) */
+export const escapeLike = (s: string): string => s.replace(/[\\%_]/g, (c) => `\\${c}`);
+
+/** 초성 19자(호환 자모) — 한글 음절 초성 순서 */
+const CHOSUNG = 'ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ';
+const HANGUL_FIRST = 0xac00;
+const HANGUL_COUNT = 11172;
+const PER_CHOSUNG = 588; // 중성 21 × 종성 28
+
+/**
+ * 초성 열 값 — 한글 음절은 초성(받침 · 겹받침은 버림), 그 밖의 글자(영문 · 숫자 · 기호 · 자모)는 그대로. NFC로 맞춘 뒤 센다.
+ * DB 시드(packages/db dict-seed.ts chosung)가 같은 규칙을 쓴다 — 두 쪽이 같은지 packages/db 시험이 공통표준 전체로 확인한다.
+ */
+export function chosungOf(name: string): string {
+  let out = '';
+  for (const ch of name.normalize('NFC')) {
+    const n = ch.codePointAt(0)! - HANGUL_FIRST;
+    out += n >= 0 && n < HANGUL_COUNT ? CHOSUNG[Math.floor(n / PER_CHOSUNG)] : ch;
+  }
+  return out;
+}
+
+/** 초성(19자)으로만 된 검색어인가 — 받침 전용 겹자음(ㄳ 등) · 모음은 초성이 아니다 */
+export const isChosungOnly = (q: string): boolean => q.length > 0 && [...q].every((c) => CHOSUNG.includes(c));
+
+/** 약어 열에 올 수 있는 글자만 — 약어는 대문자 · 숫자 · _ 로 저장된다 */
+const ABBR_CHARS = /^[A-Za-z0-9_]+$/;
+
+/**
+ * 검색 대상 — 색인 3열(이름 · 영문약어 · 초성) + 3자 이상일 때 원본 열 4개(영문명 · 설명 · 이음동의어 · 금칙어, 목업 match1의 순서).
+ * 원본 4열은 DB 생성 열 extraColumn(search_extra) 하나로 찾는다(D-030 — 4열을 따로 OR하면 색인이 없어 순차 검색, 23 §6-1을 깸).
+ */
+export const SEARCH_COLUMNS_RULE = {
+  indexed: ['name', 'abbr', 'chosung'],
+  extra: ['eng', 'description', 'synonyms', 'forbidden'],
+  extraColumn: 'search_extra',
+} as const;
+export type SearchColumn = (typeof SEARCH_COLUMNS_RULE.indexed)[number] | typeof SEARCH_COLUMNS_RULE.extraColumn;
+
+/** 열 하나 비교 — 이스케이프된 LIKE 패턴 */
+export interface SearchMatch {
+  col: SearchColumn;
+  /** like = 대소문자 구분(앞부분 일치 · 초성 — text_pattern_ops 색인), ilike = 구분 없음(부분 일치 — trigram 색인) */
+  op: 'like' | 'ilike';
+  pattern: string;
+}
+/** 단어 하나의 조건 — any 중 하나라도 맞으면 참(단어 하나는 한 열 안에서 맞아야 한다) */
+export interface SearchClause {
+  word: string;
+  mode: 'prefix' | 'contains';
+  any: SearchMatch[];
+}
+export type SearchPlan =
+  | { mode: 'all'; countCap: null }
+  | {
+      /** 붙여 쓴 검색어의 모드 — 2자 이하 = 앞부분 일치 · 3자 이상 = 부분 일치 */
+      mode: 'prefix' | 'contains';
+      q: string;
+      /** 갈래들의 OR — 갈래 = 조건들의 AND. [0] = 붙여 쓴 검색어, [1] = 단어마다(여러 단어일 때만) */
+      anyOf: SearchClause[][];
+      countCap: number;
+    };
+
+const lenOf = (s: string) => [...s].length;
+
+/**
+ * 단어 하나의 조건. 초성만 = 초성 열. 그 밖에는 이름 · 약어(약어에 올 수 있는 글자일 때, 대문자 패턴) +
+ * 부분 일치일 때만 search_extra(영문 · 설명 · 이음동의어 · 금칙어 — 공백을 지운 값).
+ */
+function clauseOf(word: string, mode: 'prefix' | 'contains'): SearchClause {
+  const wrap = (s: string) => (mode === 'prefix' ? `${escapeLike(s)}%` : `%${escapeLike(s)}%`);
+  if (isChosungOnly(word)) return { word, mode, any: [{ col: 'chosung', op: 'like', pattern: wrap(word) }] };
+  const op = mode === 'prefix' ? 'like' : 'ilike';
+  const any: SearchMatch[] = [{ col: 'name', op, pattern: wrap(word) }];
+  if (ABBR_CHARS.test(word)) any.push({ col: 'abbr', op, pattern: wrap(word.toUpperCase()) });
+  if (mode === 'contains') any.push({ col: SEARCH_COLUMNS_RULE.extraColumn, op: 'ilike', pattern: wrap(word) });
+  return { word, mode, any };
+}
+const modeOf = (s: string): 'prefix' | 'contains' => (lenOf(s) <= SEARCH_PREFIX_MAX_LEN ? 'prefix' : 'contains');
+
+/**
+ * 검색 계획 — 빈 검색 = 전체 · 2글자 이하 = 앞부분 일치(색인 열만) · 3글자 이상 = 부분 일치 · 초성만 = 초성 열. q는 normalizeSearchQuery 결과.
+ * 여러 단어(공백으로 나뉨, 목업 match): (붙여 쓴 검색어 — "고객 번호" → 고객번호) 또는 (단어마다 AND). 단어마다 갈래는
+ * 3자 이상 단어가 하나라도 있으면 모든 단어를 부분 일치(긴 단어의 trigram 색인이 고르고 짧은 단어는 거르기만), 모두 2자 이하면 단어마다 앞부분 일치.
+ * 단어는 SEARCH_WORDS_MAX개까지 — 넘는 단어는 마지막 단어에 붙인다.
+ */
+export function planSearch(q: string): SearchPlan {
+  if (q === '') return { mode: 'all', countCap: null };
+  const split = q.split(' ').filter(Boolean);
+  const words = split.length > SEARCH_WORDS_MAX ? [...split.slice(0, SEARCH_WORDS_MAX - 1), split.slice(SEARCH_WORDS_MAX - 1).join('')] : split;
+  const joined = words.join('');
+  const mode = modeOf(joined);
+  const anyOf: SearchClause[][] = [[clauseOf(joined, mode)]];
+  if (words.length > 1) {
+    const anyLong = words.some((w) => modeOf(w) === 'contains');
+    anyOf.push(words.map((w) => clauseOf(w, anyLong ? 'contains' : 'prefix')));
+  }
+  return { mode, q, anyOf, countCap: SEARCH_COUNT_CAP };
+}
+
+/** 총건수 자르기 — counted는 (cap + 1)건까지 센 값. cap이 null이면 정확한 건수 */
+export function capTotal(counted: number, cap: number | null): { total: number; totalCapped: boolean } {
+  if (cap === null || counted <= cap) return { total: counted, totalCapped: false };
+  return { total: cap, totalCapped: true };
+}
+
+/** 키셋 정렬 키 — 정렬은 (name, id) 오름차순 */
+export interface SearchCursorKey {
+  name: string;
+  id: string;
+}
+
+
+const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+/** UTF-8 바이트 — Buffer · TextEncoder 없이(브라우저 · 서버 공용 순수 함수, lib ES2023만) */
+const utf8Bytes = (s: string): number[] => {
+  const out: number[] = [];
+  encodeURIComponent(s).replace(/%([0-9A-F]{2})|[^%]/g, (m, h: string | undefined) => (out.push(h ? parseInt(h, 16) : m.charCodeAt(0)), ''));
+  return out;
+};
+const toB64Url = (bytes: number[]): string => {
+  let out = '';
+  for (let i = 0; i < bytes.length; i += 3) {
+    const n = (bytes[i]! << 16) | ((bytes[i + 1] ?? 0) << 8) | (bytes[i + 2] ?? 0);
+    const len = Math.min(3, bytes.length - i) + 1;
+    for (let j = 0; j < len; j++) out += B64[(n >> (18 - 6 * j)) & 63];
+  }
+  return out;
+};
+/** base64url → 문자열. 형식이 틀리거나 UTF-8이 아니면 예외 */
+const fromB64Url = (s: string): string => {
+  if (s.length % 4 === 1) throw new Error('base64 길이');
+  const bytes: number[] = [];
+  for (let i = 0; i < s.length; i += 4) {
+    const chunk = s.slice(i, i + 4);
+    let n = 0;
+    for (let j = 0; j < 4; j++) n = (n << 6) | (j < chunk.length ? B64.indexOf(chunk[j]!) : 0);
+    bytes.push((n >> 16) & 255);
+    if (chunk.length > 2) bytes.push((n >> 8) & 255);
+    if (chunk.length > 3) bytes.push(n & 255);
+  }
+  return decodeURIComponent(bytes.map((b) => '%' + b.toString(16).padStart(2, '0')).join(''));
+};
+
+/** 커서 = base64url(JSON [name, id]) — 화면은 내용을 보지 않고 다음 요청에 그대로 돌려준다 */
+export const encodeSearchCursor = (k: SearchCursorKey): string => toB64Url(utf8Bytes(JSON.stringify([k.name, k.id])));
+
+export function decodeSearchCursor(cursor: string): { ok: true; after: SearchCursorKey } | RuleFail {
+  const bad = fail('VALIDATION_MALFORMED', 'cursor', '목록 위치(cursor)를 읽을 수 없습니다');
+  if (cursor.length === 0 || cursor.length > SEARCH_CURSOR_MAX || !/^[A-Za-z0-9_-]+$/.test(cursor)) return bad;
+  let v: unknown;
+  try { v = JSON.parse(fromB64Url(cursor)); } catch { return bad; }
+  if (!Array.isArray(v) || v.length !== 2 || typeof v[0] !== 'string' || typeof v[1] !== 'string' || v[1] === '') return bad;
+  return { ok: true, after: { name: v[0], id: v[1] } };
+}
+
+const toInt = (v: string | number | undefined): number | null | undefined => {
+  if (v === undefined || v === '') return undefined;
+  if (typeof v === 'number') return Number.isInteger(v) ? v : null;
+  return /^\d+$/.test(v) ? Number(v) : null;
+};
+
+export type PagePlan =
+  | { ok: true; kind: 'offset'; offset: number; limit: number }
+  | { ok: true; kind: 'keyset'; after: SearchCursorKey; limit: number };
+
+/** 쪽 계획 — 쪽(1부터) · 쪽 크기(기본 50 · 최대 200) · 커서. OFFSET은 1만 건까지, 그 뒤는 커서(키셋) */
+export function planPage(p: { page?: string | number; limit?: string | number; cursor?: string }): PagePlan | RuleFail {
+  const rawLimit = toInt(p.limit);
+  const limit = rawLimit === undefined ? SEARCH_LIMIT_DEFAULT : rawLimit;
+  if (limit === null || limit < 1 || limit > SEARCH_LIMIT_MAX) return fail('VALIDATION_FORMAT', 'limit', `쪽 크기는 1 ~ ${SEARCH_LIMIT_MAX} 사이 정수입니다`);
+  const rawPage = toInt(p.page);
+  const page = rawPage === undefined ? 1 : rawPage;
+  if (page === null || page < 1) return fail('VALIDATION_FORMAT', 'page', '쪽은 1 이상 정수입니다');
+  if (p.cursor !== undefined && p.cursor !== '') {
+    if (page > 1) return fail('VALIDATION_FORMAT', 'cursor', '쪽(page)과 목록 위치(cursor)는 함께 줄 수 없습니다');
+    const c = decodeSearchCursor(p.cursor);
+    return c.ok ? { ok: true, kind: 'keyset', after: c.after, limit } : c;
+  }
+  const offset = (page - 1) * limit;
+  if (offset + limit > SEARCH_OFFSET_MAX) return fail('VALIDATION_FORMAT', 'page', `${SEARCH_OFFSET_MAX.toLocaleString('en-US')}건 뒤는 목록 위치(cursor)로 넘깁니다`);
+  return { ok: true, kind: 'offset', offset, limit };
+}
+
+/** 상세 경로 종류 — 모르는 값이면 null(BE: 404가 아니라 400 VALIDATION_FORMAT) */
+export const parseDictKind = (v: string | undefined): DictKind | null => ((DICT_KINDS as readonly string[]).includes(v ?? '') ? (v as DictKind) : null);
+
+/** 검색 필터 — kind = all | 종류, src = all | common | org. 사전은 서버에 하나라 사용자 · 프로젝트 사전 선택값이 없다(ST-R01) */
+export function parseSearchFilters(p: { kind?: string; src?: string }): { ok: true; kind: DictSearchKind; src: DictSearchSrc } | RuleFail {
+  const kind = p.kind || 'all';
+  if (kind !== 'all' && !parseDictKind(kind)) return fail('VALIDATION_FORMAT', 'kind', `종류는 all · ${DICT_KINDS.join(' · ')} 중 하나입니다`);
+  const src = p.src || 'all';
+  if (src !== 'all' && !(DICT_SRC as readonly string[]).includes(src)) return fail('VALIDATION_FORMAT', 'src', '출처는 all · common · org 중 하나입니다');
+  return { ok: true, kind: kind as DictSearchKind, src: src as DictSearchSrc };
+}

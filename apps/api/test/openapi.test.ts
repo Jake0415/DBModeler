@@ -9,7 +9,8 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { ERROR_CODES, ERRORS, type Actor } from '@neodb/domain';
 import { runCheck } from '../../../packages/api-client/src/cli/shared.js';
 import { AppModule } from '../src/app.module.js';
-import { AppGuard, Can, Public, PwChangeAllowed } from '../src/auth/guards.js';
+import { canUser } from '@neodb/rules';
+import { AppGuard, Can, Public, PwChangeAllowed, baseCtx } from '../src/auth/guards.js';
 import { SessionOnly, readPermMeta } from '../src/auth/perm-meta.js';
 import { Errors } from '../src/common/error-meta.js';
 import { buildOpenApiDocument, serializeDocument, writeOpenApiDocument } from '../src/openapi/document.js';
@@ -54,19 +55,33 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
   it('operationId는 {모듈}{동사}{대상} — 지금 라우트 전부', () => {
     const got = ops(built).map((o) => `${o.method} ${o.path} ${o.op.operationId}`).sort();
     expect(got).toEqual([
+      'GET /api/v1/areas/{areaId} areasGet',
       'GET /api/v1/audit/events auditLogListEvents',
       'GET /api/v1/auth/me authGetMe',
+      'GET /api/v1/dictionary/common-editions dictionaryListCommonEditions',
+      'GET /api/v1/dictionary/search dictionarySearchItems',
+      'GET /api/v1/dictionary/{kind}/{id} dictionaryGetItem',
+      'GET /api/v1/systems catalogListSystems',
+      'GET /api/v1/systems/{code} catalogGetSystem',
+      'GET /api/v1/systems/{code}/areas areasList',
+      'GET /api/v1/systems/{code}/type-map typesGetSystemMap',
       'GET /api/v1/users iamListUsers',
       'GET /api/v1/users/{id} iamGetUser',
+      'PATCH /api/v1/areas/{areaId} areasUpdateInfo',
+      'PATCH /api/v1/systems/{code} catalogUpdateSystem',
       'PATCH /api/v1/users/{id} iamUpdateUser',
       'POST /api/v1/auth/login authLogin',
       'POST /api/v1/auth/logout authLogout',
       'POST /api/v1/auth/password authChangePassword',
+      'POST /api/v1/systems catalogCreateSystem',
+      'POST /api/v1/systems/{code}/areas areasCreate',
+      'POST /api/v1/systems/{code}/naming-preview catalogPreviewNaming',
       'POST /api/v1/users iamCreateUser',
       'POST /api/v1/users/{id}/password-reset iamResetUserPassword',
       'POST /api/v1/users/{id}/resume iamResumeUser',
       'POST /api/v1/users/{id}/stop iamStopUser',
       'POST /api/v1/users/{id}/unlock iamUnlockUser',
+      'PUT /api/v1/systems/{code}/type-map typesUpdateSystemMap',
     ]);
   });
 
@@ -139,7 +154,7 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
 describe('x-perm 대조 — 가드 메타데이터 ↔ 내보낸 문서(F-113)', () => {
   it('커밋된 apps/api/openapi/openapi.json의 모든 operation x-perm = 가드 메타데이터(값 다름 0 · 문서에 없음 0 · 라우트 없음 0 · 표시 빠짐 0)', () => {
     const file = JSON.parse(readFileSync(OPENAPI_FILE, 'utf8')) as Doc;
-    expect(routes.filter((r) => !r.excluded).length).toBe(13);
+    expect(routes.filter((r) => !r.excluded).length).toBe(27);
     expect(comparePerms(routes, file)).toEqual([]);
   });
 
@@ -151,6 +166,20 @@ describe('x-perm 대조 — 가드 메타데이터 ↔ 내보낸 문서(F-113)',
       'POST /api/v1/auth/password': '@session',
       'GET /api/v1/auth/me': '@session',
       'GET /api/v1/audit/events': 'audit.view',
+      'GET /api/v1/dictionary/search': 'dict.view',
+      'GET /api/v1/dictionary/common-editions': 'dict.view',
+      'GET /api/v1/dictionary/{kind}/{id}': 'dict.view',
+      'GET /api/v1/systems': 'model.view',
+      'POST /api/v1/systems': 'settings',
+      'GET /api/v1/systems/{code}': 'model.view',
+      'PATCH /api/v1/systems/{code}': 'settings',
+      'POST /api/v1/systems/{code}/naming-preview': 'model.view',
+      'GET /api/v1/systems/{code}/areas': 'model.view',
+      'POST /api/v1/systems/{code}/areas': 'area.create',
+      'GET /api/v1/areas/{areaId}': 'model.view',
+      'PATCH /api/v1/areas/{areaId}': 'area.info',
+      'GET /api/v1/systems/{code}/type-map': 'model.view',
+      'PUT /api/v1/systems/{code}/type-map': 'type.map',
       'GET /api/v1/users': 'users',
       'POST /api/v1/users': 'users',
       'GET /api/v1/users/{id}': 'users',
@@ -216,7 +245,7 @@ describe('x-perm 대조 — 가드 메타데이터 ↔ 내보낸 문서(F-113)',
     };
     for (const r of routes.filter((x) => !x.excluded)) {
       expect(await run(r, null)).toBe(r.perm === '@public' ? true : 401);
-      expect(await run(r, { actor, pwChangeOnly: false, sessionId: 's' })).toBe(r.perm === '@public' || r.perm === '@session' ? true : 403);
+      expect(await run(r, { actor, pwChangeOnly: false, sessionId: 's' })).toBe(r.perm === '@public' || r.perm === '@session' || (r.perm !== undefined && canUser(baseCtx(), actor, r.perm)) ? true : 403); // 역할 *(dict.view)은 역할 없는 계정도 허용
       const pwOk = readPermMeta(new Reflector(), [r.handler, r.controller]).pwChangeAllowed;
       if (r.perm !== '@public') expect(await run(r, { actor, pwChangeOnly: true, sessionId: 's' })).toBe(pwOk ? (r.perm === '@session' ? true : 403) : 403);
     }
@@ -238,7 +267,7 @@ describe('내보내기 · 계약 검사', () => {
     const dir = mkdtempSync(join(tmpdir(), 'neodb-openapi-'));
     try {
       const file = join(dir, 'sub', 'openapi.json');
-      expect(await writeOpenApiDocument(file)).toBe(13);
+      expect(await writeOpenApiDocument(file)).toBe(27);
       expect(readFileSync(file, 'utf8')).toBe(serializeDocument(built));
     } finally {
       rmSync(dir, { recursive: true, force: true });

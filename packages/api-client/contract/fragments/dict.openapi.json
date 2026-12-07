@@ -1,0 +1,1174 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "NeoDB API — 계약 조각: 표준 사전 검색 · 상세 · 공통표준 판(T-P2-101)",
+    "version": "0.1.0",
+    "description": "05-api-contract §1 계약 조각. BE(T-P2-102 검색 · 상세, T-P2-103 공통표준 보기)가 이대로 구현하고 api:export한 실제 문서에서 생성물을 만든다(이 조각으로 api:generate 하지 않는다). 권한: 세 operation 모두 dict.view(PERMS 역할 * · 범위 org — 로그인한 모든 계정, 조회만 계정 포함). 이 작업에서 403 FORBIDDEN이 나는 역할은 없어 x-errors에 FORBIDDEN을 넣지 않았다. 403은 임시 비밀번호 변경 전용 세션(SESSION_PASSWORD_CHANGE_REQUIRED)뿐. 검색 규칙: @neodb/rules normalizeSearchQuery · planSearch · planPage · capTotal(23-performance-spike §6-1 — 빈 검색 = 전체, 2글자 이하 = 앞부분 일치, 3글자 이상 = 부분 일치, 초성만 = 초성 열, 찾는 열 · 여러 단어 결합은 q 매개변수 설명, 총건수 1,000건 상한, OFFSET 1만 건 뒤는 cursor). 사전은 서버에 하나다(ST-R01) — 사용자 · 프로젝트 사전을 고르는 매개변수가 없다."
+  },
+  "paths": {
+    "/api/v1/dictionary/search": {
+      "get": {
+        "operationId": "dictionarySearchItems",
+        "tags": [
+          "dictionary"
+        ],
+        "summary": "사전 통합 검색(SC-10) — 단어 · 도메인 · 용어 · 엔터티 용어 · 코드",
+        "description": "정렬 — 빈 검색 = 이름 · id 오름차순, 검색어가 있으면 순위(금칙어로 맞음 0 → 이름 · 영문약어 정확 1 → 앞부분 2 → 부분 3) · 이름 길이 · 이름 · id 오름차순(목업 dictionary.html 292 ~ 293줄, D-032). 쪽(page)은 OFFSET — 빈 검색은 1만 건까지, 그 뒤는 앞 응답의 nextCursor(키셋 — 이름 · id). 검색어가 있으면 순위를 cursor에 담지 못해 page로만 넘긴다: nextCursor는 늘 null, 총건수 상한(1,000건) 뒤 쪽은 빈 목록, 검색어와 cursor를 함께 주면 400 VALIDATION_FORMAT(field cursor). 2쪽 이상(page ≥ 2)과 cursor를 함께 주면 400 VALIDATION_FORMAT(field cursor — page = 1 · 생략은 cursor와 함께 줄 수 있다), 깨진 cursor는 400 VALIDATION_MALFORMED. total은 검색어가 있으면 1,000건까지만 세고 넘으면 totalCapped = true(화면: ‘1,000건 이상 — 더 입력하세요’), 빈 검색(전체)은 정확한 건수.",
+        "x-perm": "dict.view",
+        "x-errors": [
+          "AUTH_REQUIRED",
+          "SESSION_EXPIRED",
+          "SESSION_REVOKED",
+          "SESSION_PASSWORD_CHANGE_REQUIRED",
+          "VALIDATION_FORMAT",
+          "VALIDATION_MALFORMED",
+          "SERVER_INTERNAL"
+        ],
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 100
+            },
+            "description": "검색어 — 앞뒤 공백을 지우고 NFC로 맞춘 뒤 100자까지(넘으면 VALIDATION_FORMAT field q). 비우면 전체. 찾는 열(@neodb/rules planSearch · SEARCH_COLUMNS_RULE, 목업 dictionary.html match1 · match): 이름 · 영문약어(대문자로 비교) · 초성(초성만 입력했을 때) — 색인 3열, 그리고 3글자 이상일 때만 영문명 · 설명 · 이음동의어 · 금칙어(DB 생성 열 search_extra 하나 — 공백을 지워 이은 값, trigram 색인, D-030). 2글자 이하는 이름 · 영문약어 앞부분 일치만(초성 2자는 초성 앞부분 일치). 여러 단어(공백으로 나눔, 앞 5단어까지 — 넘는 단어는 버림(F-302, 화면은 ‘앞 5단어로 찾았습니다’ 안내)) = 붙여 쓴 검색어(‘고객 번호’ → 고객번호)로 맞거나, 단어마다 모두 맞아야 함(AND — 단어 하나는 한 열 안에서). 단어마다 비교는 3글자 이상 단어가 하나라도 있으면 모든 단어를 부분 일치, 모두 2글자 이하면 단어마다 앞부분 일치. 이름 · 약어 · 영문 · 설명 · 이음동의어 · 금칙어 부분 일치는 대소문자를 가리지 않는다."
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "all",
+                "word",
+                "domain",
+                "term",
+                "entity-term",
+                "code"
+              ],
+              "default": "all"
+            },
+            "description": "종류 필터(모르는 값 = VALIDATION_FORMAT field kind)"
+          },
+          {
+            "name": "src",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "all",
+                "common",
+                "org"
+              ],
+              "default": "all"
+            },
+            "description": "출처 필터 — 공통 · 기관(모르는 값 = VALIDATION_FORMAT field src)"
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1
+            },
+            "description": "쪽(1부터) — (page − 1) × limit + limit ≤ 10,000. 넘으면 VALIDATION_FORMAT field page(cursor로 넘긴다)"
+          },
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/Cursor"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "검색 결과 한 쪽",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DictSearchPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "오류 — VALIDATION_FORMAT · VALIDATION_MALFORMED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "VALIDATION_FORMAT": {
+                    "value": {
+                      "code": "VALIDATION_FORMAT",
+                      "message": "검색하지 않았습니다. 검색어는 100자까지입니다. 검색어를 줄여 다시 입력하세요",
+                      "field": "q"
+                    }
+                  },
+                  "VALIDATION_MALFORMED": {
+                    "value": {
+                      "code": "VALIDATION_MALFORMED",
+                      "message": "검색하지 않았습니다. 목록 위치(cursor)를 읽을 수 없습니다. 처음 쪽부터 다시 검색하세요",
+                      "field": "cursor"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "AUTH_REQUIRED": {
+                    "value": {
+                      "code": "AUTH_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 로그인이 필요합니다. 로그인한 뒤 다시 시도하세요"
+                    }
+                  },
+                  "SESSION_EXPIRED": {
+                    "value": {
+                      "code": "SESSION_EXPIRED",
+                      "message": "요청을 처리하지 않았습니다. 세션이 만료됐습니다. 다시 로그인하세요"
+                    }
+                  },
+                  "SESSION_REVOKED": {
+                    "value": {
+                      "code": "SESSION_REVOKED",
+                      "message": "요청을 처리하지 않았습니다. 이 기기의 세션이 로그아웃됐습니다. 다시 로그인하세요"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "오류 — SESSION_PASSWORD_CHANGE_REQUIRED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "SESSION_PASSWORD_CHANGE_REQUIRED": {
+                    "value": {
+                      "code": "SESSION_PASSWORD_CHANGE_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 임시 비밀번호로 로그인했습니다. 새 비밀번호를 먼저 정하세요"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "오류 — SERVER_INTERNAL",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "SERVER_INTERNAL": {
+                    "value": {
+                      "code": "SERVER_INTERNAL",
+                      "message": "요청을 처리하지 못했습니다. 일시적인 오류입니다. 잠시 후 다시 시도하세요"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/dictionary/{kind}/{id}": {
+      "get": {
+        "operationId": "dictionaryGetItem",
+        "tags": [
+          "dictionary"
+        ],
+        "summary": "사전 항목 상세(PN-11) — 기본 칸 · 연관(단어 ↔ 용어 ↔ 도메인 · 코드)",
+        "description": "kind가 종류 5개 밖이면 400 VALIDATION_FORMAT(field kind), 그 종류에 id가 없으면 404 NOT_FOUND. 사용처(usages) · 이력(history) · 진행 중 신청(pending)은 지금 빈 배열 자리 — usages = 모델 속성 색인 작업(P2 ④ attr_idx), history · pending = T-P2-201(변경 내역 · 항목 예약)이 채운다.",
+        "x-perm": "dict.view",
+        "x-errors": [
+          "AUTH_REQUIRED",
+          "SESSION_EXPIRED",
+          "SESSION_REVOKED",
+          "SESSION_PASSWORD_CHANGE_REQUIRED",
+          "VALIDATION_FORMAT",
+          "NOT_FOUND",
+          "SERVER_INTERNAL"
+        ],
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "word",
+                "domain",
+                "term",
+                "entity-term",
+                "code"
+              ]
+            },
+            "description": "항목 종류"
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "description": "항목 id(공통표준 = W-C0001 · T-C00001 · D-C001 · C-S001)"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "항목 하나",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DictItemDetail"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "오류 — VALIDATION_FORMAT",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "VALIDATION_FORMAT": {
+                    "value": {
+                      "code": "VALIDATION_FORMAT",
+                      "message": "열지 않았습니다. 사전 항목 종류를 알 수 없습니다. 목록에서 항목을 다시 고르세요",
+                      "field": "kind"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "AUTH_REQUIRED": {
+                    "value": {
+                      "code": "AUTH_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 로그인이 필요합니다. 로그인한 뒤 다시 시도하세요"
+                    }
+                  },
+                  "SESSION_EXPIRED": {
+                    "value": {
+                      "code": "SESSION_EXPIRED",
+                      "message": "요청을 처리하지 않았습니다. 세션이 만료됐습니다. 다시 로그인하세요"
+                    }
+                  },
+                  "SESSION_REVOKED": {
+                    "value": {
+                      "code": "SESSION_REVOKED",
+                      "message": "요청을 처리하지 않았습니다. 이 기기의 세션이 로그아웃됐습니다. 다시 로그인하세요"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "오류 — SESSION_PASSWORD_CHANGE_REQUIRED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "SESSION_PASSWORD_CHANGE_REQUIRED": {
+                    "value": {
+                      "code": "SESSION_PASSWORD_CHANGE_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 임시 비밀번호로 로그인했습니다. 새 비밀번호를 먼저 정하세요"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "오류 — NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "NOT_FOUND": {
+                    "value": {
+                      "code": "NOT_FOUND",
+                      "message": "요청을 처리하지 않았습니다. 찾는 대상이 없습니다 — 삭제됐거나 다른 곳으로 옮겨졌을 수 있습니다. 목록을 새로고침하거나 홈에서 다시 시작하세요"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "오류 — SERVER_INTERNAL",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "SERVER_INTERNAL": {
+                    "value": {
+                      "code": "SERVER_INTERNAL",
+                      "message": "요청을 처리하지 못했습니다. 일시적인 오류입니다. 잠시 후 다시 시도하세요"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/dictionary/common-editions": {
+      "get": {
+        "operationId": "dictionaryListCommonEditions",
+        "tags": [
+          "dictionary"
+        ],
+        "summary": "공통표준 판 목록 · 건수(SC-18 보기 — 새 판 올리기 dict.common은 P3)",
+        "description": "판 이름 내림차순(최신 판이 먼저, current = true).",
+        "x-perm": "dict.view",
+        "x-errors": [
+          "AUTH_REQUIRED",
+          "SESSION_EXPIRED",
+          "SESSION_REVOKED",
+          "SESSION_PASSWORD_CHANGE_REQUIRED",
+          "SERVER_INTERNAL"
+        ],
+        "responses": {
+          "200": {
+            "description": "판 목록",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommonEditionList"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "AUTH_REQUIRED": {
+                    "value": {
+                      "code": "AUTH_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 로그인이 필요합니다. 로그인한 뒤 다시 시도하세요"
+                    }
+                  },
+                  "SESSION_EXPIRED": {
+                    "value": {
+                      "code": "SESSION_EXPIRED",
+                      "message": "요청을 처리하지 않았습니다. 세션이 만료됐습니다. 다시 로그인하세요"
+                    }
+                  },
+                  "SESSION_REVOKED": {
+                    "value": {
+                      "code": "SESSION_REVOKED",
+                      "message": "요청을 처리하지 않았습니다. 이 기기의 세션이 로그아웃됐습니다. 다시 로그인하세요"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "오류 — SESSION_PASSWORD_CHANGE_REQUIRED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "SESSION_PASSWORD_CHANGE_REQUIRED": {
+                    "value": {
+                      "code": "SESSION_PASSWORD_CHANGE_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 임시 비밀번호로 로그인했습니다. 새 비밀번호를 먼저 정하세요"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "오류 — SERVER_INTERNAL",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "SERVER_INTERNAL": {
+                    "value": {
+                      "code": "SERVER_INTERNAL",
+                      "message": "요청을 처리하지 못했습니다. 일시적인 오류입니다. 잠시 후 다시 시도하세요"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "parameters": {
+      "Cursor": {
+        "name": "cursor",
+        "in": "query",
+        "required": false,
+        "schema": {
+          "type": "string",
+          "maxLength": 1024
+        },
+        "description": "앞 쪽 응답의 nextCursor(키셋 — 정렬 키 이름 · id). 첫 쪽은 비운다. 빈 검색에서만 쓴다(검색어와 함께 주면 400 VALIDATION_FORMAT field cursor — D-032)"
+      },
+      "Limit": {
+        "name": "limit",
+        "in": "query",
+        "required": false,
+        "schema": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200,
+          "default": 50
+        },
+        "description": "쪽 크기(밖이면 VALIDATION_FORMAT field limit)"
+      }
+    },
+    "schemas": {
+      "ApiError": {
+        "type": "object",
+        "required": [
+          "code",
+          "message"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "packages/domain ERROR_CODES 중 하나"
+          },
+          "message": {
+            "type": "string",
+            "description": "디자인 가이드 §11.2 형식 문구"
+          },
+          "field": {
+            "type": "string",
+            "description": "입력 칸 이름"
+          },
+          "detail": {}
+        }
+      },
+      "DictKind": {
+        "type": "string",
+        "enum": [
+          "word",
+          "domain",
+          "term",
+          "entity-term",
+          "code"
+        ],
+        "description": "사전 항목 종류 — 엔터티 용어(entity-term)는 도메인이 없다(ST-R06)"
+      },
+      "DictSrc": {
+        "type": "string",
+        "enum": [
+          "common",
+          "org"
+        ],
+        "description": "출처 — 공통(공통표준 판) · 기관"
+      },
+      "DictStatus": {
+        "type": "string",
+        "enum": [
+          "active",
+          "retired"
+        ],
+        "description": "상태 — 사용 · 폐기"
+      },
+      "DictItemRef": {
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "name",
+          "abbr"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/DictKind"
+          },
+          "name": {
+            "type": "string"
+          },
+          "abbr": {
+            "type": "string",
+            "description": "영문약어(도메인은 빈 문자열)"
+          }
+        }
+      },
+      "DictSearchItem": {
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "src",
+          "status",
+          "name",
+          "abbr",
+          "domainName",
+          "description",
+          "ver"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/DictKind"
+          },
+          "src": {
+            "$ref": "#/components/schemas/DictSrc"
+          },
+          "status": {
+            "$ref": "#/components/schemas/DictStatus"
+          },
+          "name": {
+            "type": "string"
+          },
+          "abbr": {
+            "type": "string"
+          },
+          "domainName": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "용어 · 코드의 도메인 이름(그 밖은 null)"
+          },
+          "description": {
+            "type": "string"
+          },
+          "ver": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "항목 버전"
+          }
+        }
+      },
+      "DictSearchPage": {
+        "type": "object",
+        "required": [
+          "items",
+          "total",
+          "totalCapped",
+          "nextCursor",
+          "mode"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DictSearchItem"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "총건수 — 검색어가 있으면 1,000까지만 센다"
+          },
+          "totalCapped": {
+            "type": "boolean",
+            "description": "true = 1,000건을 넘음(‘1,000건 이상 — 더 입력하세요’)"
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "다음 쪽 cursor(빈 검색만 — 이름 · id 키셋) — 마지막 쪽이거나 검색어가 있으면 null(D-032)"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "all",
+              "prefix",
+              "contains"
+            ],
+            "description": "적용한 검색 모드(planSearch) — 화면 안내용"
+          }
+        }
+      },
+      "DictRelationList": {
+        "type": "object",
+        "required": [
+          "items",
+          "total"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DictItemRef"
+            },
+            "maxItems": 50,
+            "description": "한 쪽(limit건) — 빈 검색은 이름순, 검색어가 있으면 순위순(D-032)"
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "DictSecurity": {
+        "type": "object",
+        "required": [
+          "personal",
+          "protectLevel",
+          "encrypted",
+          "encryptMethod"
+        ],
+        "description": "도메인 보안 속성(ST-R10)",
+        "properties": {
+          "personal": {
+            "type": "boolean"
+          },
+          "protectLevel": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "encrypted": {
+            "type": "boolean"
+          },
+          "encryptMethod": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "DictWordFields": {
+        "type": "object",
+        "required": [
+          "isFormat",
+          "domainClass",
+          "entityWord",
+          "entitySuffix"
+        ],
+        "properties": {
+          "isFormat": {
+            "type": "boolean",
+            "description": "형식단어"
+          },
+          "domainClass": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "도메인 분류 이름"
+          },
+          "entityWord": {
+            "type": "boolean"
+          },
+          "entitySuffix": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "DictDomainFields": {
+        "type": "object",
+        "required": [
+          "group",
+          "domainClass",
+          "dataType",
+          "length",
+          "scale",
+          "unit",
+          "allowed",
+          "storeFmt",
+          "showFmt",
+          "security"
+        ],
+        "properties": {
+          "group": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "domainClass": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "dataType": {
+            "type": "string"
+          },
+          "length": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "scale": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "unit": {
+            "type": "string"
+          },
+          "allowed": {
+            "type": "string",
+            "description": "허용값"
+          },
+          "storeFmt": {
+            "type": "string",
+            "description": "저장형식"
+          },
+          "showFmt": {
+            "type": "string",
+            "description": "표현형식"
+          },
+          "security": {
+            "$ref": "#/components/schemas/DictSecurity"
+          }
+        }
+      },
+      "DictTermFields": {
+        "type": "object",
+        "required": [
+          "allowed",
+          "storeFmt",
+          "showFmt"
+        ],
+        "properties": {
+          "allowed": {
+            "type": "string",
+            "description": "허용값"
+          },
+          "storeFmt": {
+            "type": "string"
+          },
+          "showFmt": {
+            "type": "string"
+          }
+        }
+      },
+      "DictCodeValue": {
+        "type": "object",
+        "required": [
+          "value",
+          "meaning",
+          "parentValue",
+          "sort",
+          "validFrom",
+          "validTo",
+          "status"
+        ],
+        "properties": {
+          "value": {
+            "type": "string",
+            "description": "코드값(앞자리 0 보존)"
+          },
+          "meaning": {
+            "type": "string"
+          },
+          "parentValue": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sort": {
+            "type": "integer"
+          },
+          "validFrom": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "validTo": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "status": {
+            "$ref": "#/components/schemas/DictStatus"
+          }
+        }
+      },
+      "DictCodeFields": {
+        "type": "object",
+        "required": [
+          "scope",
+          "targetSystem",
+          "structure",
+          "codeType",
+          "orgName",
+          "partial",
+          "values"
+        ],
+        "properties": {
+          "scope": {
+            "type": "string",
+            "enum": [
+              "common",
+              "system"
+            ]
+          },
+          "targetSystem": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "structure": {
+            "type": "string",
+            "enum": [
+              "flat",
+              "tree"
+            ]
+          },
+          "codeType": {
+            "type": "string"
+          },
+          "orgName": {
+            "type": "string",
+            "description": "관리 기관"
+          },
+          "partial": {
+            "type": "boolean",
+            "description": "원본이 코드값 일부만 실음"
+          },
+          "values": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DictCodeValue"
+            }
+          }
+        }
+      },
+      "DictRelations": {
+        "type": "object",
+        "required": [
+          "words",
+          "terms",
+          "domain",
+          "codes"
+        ],
+        "description": "연관 — 단어: 그 단어를 쓰는 용어 · 형식단어면 같은 분류 도메인 / 용어 · 엔터티 용어: 구성 단어(순서) · 도메인 · 연결 코드 / 도메인: 그 도메인의 용어 · 코드 / 코드: 연결 용어 · 도메인",
+        "properties": {
+          "words": {
+            "$ref": "#/components/schemas/DictRelationList"
+          },
+          "terms": {
+            "$ref": "#/components/schemas/DictRelationList"
+          },
+          "domain": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DictItemRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "codes": {
+            "$ref": "#/components/schemas/DictRelationList"
+          }
+        }
+      },
+      "DictItemDetail": {
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "src",
+          "editionVer",
+          "status",
+          "ver",
+          "name",
+          "abbr",
+          "eng",
+          "description",
+          "synonyms",
+          "forbidden",
+          "enactRound",
+          "updatedAt",
+          "word",
+          "domain",
+          "term",
+          "code",
+          "relations",
+          "usages",
+          "history",
+          "pending"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/DictKind"
+          },
+          "src": {
+            "$ref": "#/components/schemas/DictSrc"
+          },
+          "editionVer": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "공통 항목의 판(기관 항목은 null)"
+          },
+          "status": {
+            "$ref": "#/components/schemas/DictStatus"
+          },
+          "ver": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "항목 버전 — 수정 신청 · 예약의 기대 버전(§13.4)"
+          },
+          "name": {
+            "type": "string"
+          },
+          "abbr": {
+            "type": "string"
+          },
+          "eng": {
+            "type": "string",
+            "description": "영문명"
+          },
+          "description": {
+            "type": "string"
+          },
+          "synonyms": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "이음동의어"
+          },
+          "forbidden": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "금칙어"
+          },
+          "enactRound": {
+            "type": "string",
+            "description": "제정차수 원문"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "word": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DictWordFields"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "kind = word일 때만"
+          },
+          "domain": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DictDomainFields"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "kind = domain일 때만"
+          },
+          "term": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DictTermFields"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "kind = term일 때만(엔터티 용어는 null — 도메인 · 허용값이 없다)"
+          },
+          "code": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DictCodeFields"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "kind = code일 때만"
+          },
+          "relations": {
+            "$ref": "#/components/schemas/DictRelations"
+          },
+          "usages": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            },
+            "description": "사용처 — 지금 빈 배열. P2 ④ 모델 속성 색인(attr_idx) 작업이 채운다"
+          },
+          "history": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            },
+            "description": "변경 이력 — 지금 빈 배열. T-P2-201(dict.changes)이 채운다"
+          },
+          "pending": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            },
+            "description": "진행 중 신청 · 예약 — 지금 빈 배열. T-P2-201(item_reservations · 결재 문서)이 채운다"
+          }
+        }
+      },
+      "CommonEdition": {
+        "type": "object",
+        "required": [
+          "ver",
+          "round",
+          "baseDate",
+          "words",
+          "terms",
+          "entityTerms",
+          "domains",
+          "codes",
+          "sourceHash",
+          "loadedAt",
+          "current"
+        ],
+        "properties": {
+          "ver": {
+            "type": "string",
+            "description": "판 — 예 2025.11"
+          },
+          "round": {
+            "type": "integer",
+            "description": "제정차수(8 = ‘8차(2025.11)’)"
+          },
+          "baseDate": {
+            "type": "string",
+            "format": "date"
+          },
+          "words": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "terms": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "entityTerms": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "domains": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "codes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "sourceHash": {
+            "type": "string",
+            "description": "원본 SHA-256"
+          },
+          "loadedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "current": {
+            "type": "boolean",
+            "description": "지금 쓰는 판"
+          }
+        }
+      },
+      "CommonEditionList": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CommonEdition"
+            }
+          }
+        }
+      }
+    }
+  }
+}

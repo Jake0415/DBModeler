@@ -28,6 +28,37 @@ export type ApiError = {
     requestId?: string;
 };
 
+export type Area = {
+    description: string;
+    id: string;
+    name: string;
+    off: boolean;
+    /**
+     * 담당 사용자 id
+     */
+    owner: string | null;
+    rev: number;
+    systemCode: string;
+    version: ModelVersion;
+};
+
+export type AreaCreate = {
+    description?: string;
+    name: string;
+    owner?: string | null;
+};
+
+export type AreaPage = {
+    items: Array<Area>;
+    nextCursor: string | null;
+};
+
+export type AreaUpdate = {
+    description?: string;
+    name?: string;
+    owner?: string | null;
+};
+
 export type AuditEventPage = {
     counts: {
         /**
@@ -98,6 +129,36 @@ export type ChangePasswordRequest = {
     next: string;
 };
 
+export type CommonEdition = {
+    baseDate: string;
+    codes: number;
+    /**
+     * 지금 쓰는 판
+     */
+    current: boolean;
+    domains: number;
+    entityTerms: number;
+    loadedAt: string;
+    /**
+     * 제정차수(8 = ‘8차(2025.11)’)
+     */
+    round: number;
+    /**
+     * 원본 SHA-256
+     */
+    sourceHash: string;
+    terms: number;
+    /**
+     * 판 — 예 2025.11
+     */
+    ver: string;
+    words: number;
+};
+
+export type CommonEditionList = {
+    items: Array<CommonEdition>;
+};
+
 export type CreateUserRequest = {
     company: string;
     /**
@@ -138,6 +199,258 @@ export type CreateUserRequest = {
     viewWhy?: string | null;
 };
 
+/**
+ * 등록 뒤 변경 불가(‘MySQL / MariaDB’는 MySQL)
+ */
+export type Dbms = 'Oracle' | 'Tibero' | 'PostgreSQL' | 'MySQL';
+
+export type DictCodeFields = {
+    codeType: string;
+    /**
+     * 관리 기관
+     */
+    orgName: string;
+    /**
+     * 원본이 코드값 일부만 실음
+     */
+    partial: boolean;
+    scope: 'common' | 'system';
+    structure: 'flat' | 'tree';
+    targetSystem: string | null;
+    values: Array<DictCodeValue>;
+};
+
+export type DictCodeValue = {
+    meaning: string;
+    parentValue: string | null;
+    sort: number;
+    status: DictStatus;
+    validFrom: string | null;
+    validTo: string | null;
+    /**
+     * 코드값(앞자리 0 보존)
+     */
+    value: string;
+};
+
+export type DictDomainFields = {
+    /**
+     * 허용값
+     */
+    allowed: string;
+    dataType: string;
+    domainClass: string | null;
+    group: string | null;
+    length: number | null;
+    scale: number | null;
+    security: DictSecurity;
+    /**
+     * 표현형식
+     */
+    showFmt: string;
+    /**
+     * 저장형식
+     */
+    storeFmt: string;
+    unit: string;
+};
+
+export type DictItemDetail = {
+    abbr: string;
+    /**
+     * kind = code일 때만
+     */
+    code: DictCodeFields | null;
+    description: string;
+    /**
+     * kind = domain일 때만
+     */
+    domain: DictDomainFields | null;
+    /**
+     * 공통 항목의 판(기관 항목은 null)
+     */
+    editionVer: string | null;
+    /**
+     * 제정차수 원문
+     */
+    enactRound: string;
+    /**
+     * 영문명
+     */
+    eng: string;
+    /**
+     * 금칙어
+     */
+    forbidden: Array<string>;
+    /**
+     * 변경 이력 — 지금 빈 배열. T-P2-201(dict.changes)이 채운다
+     */
+    history: Array<{
+        [key: string]: unknown;
+    }>;
+    id: string;
+    kind: DictKind;
+    name: string;
+    /**
+     * 진행 중 신청 · 예약 — 지금 빈 배열. T-P2-201(item_reservations · 결재 문서)이 채운다
+     */
+    pending: Array<{
+        [key: string]: unknown;
+    }>;
+    relations: DictRelations;
+    src: DictSrc;
+    status: DictStatus;
+    /**
+     * 이음동의어
+     */
+    synonyms: Array<string>;
+    /**
+     * kind = term일 때만(엔터티 용어는 null — 도메인 · 허용값이 없다)
+     */
+    term: DictTermFields | null;
+    updatedAt: string;
+    /**
+     * 사용처 — 지금 빈 배열. P2 ④ 모델 속성 색인(attr_idx) 작업이 채운다
+     */
+    usages: Array<{
+        [key: string]: unknown;
+    }>;
+    /**
+     * 항목 버전 — 수정 신청 · 예약의 기대 버전(§13.4)
+     */
+    ver: number;
+    /**
+     * kind = word일 때만
+     */
+    word: DictWordFields | null;
+};
+
+export type DictItemRef = {
+    /**
+     * 영문약어(도메인은 빈 문자열)
+     */
+    abbr: string;
+    id: string;
+    kind: DictKind;
+    name: string;
+};
+
+/**
+ * 사전 항목 종류 — 엔터티 용어(entity-term)는 도메인이 없다(ST-R06)
+ */
+export type DictKind = 'word' | 'domain' | 'term' | 'entity-term' | 'code';
+
+export type DictRelationList = {
+    /**
+     * 한 쪽(limit건) — 빈 검색은 이름순, 검색어가 있으면 순위순(D-032)
+     */
+    items: Array<DictItemRef>;
+    total: number;
+};
+
+/**
+ * 연관 — 단어: 그 단어를 쓰는 용어 · 형식단어면 같은 분류 도메인 / 용어 · 엔터티 용어: 구성 단어(순서) · 도메인 · 연결 코드 / 도메인: 그 도메인의 용어 · 코드 / 코드: 연결 용어 · 도메인
+ */
+export type DictRelations = {
+    codes: DictRelationList;
+    domain: DictItemRef | null;
+    terms: DictRelationList;
+    words: DictRelationList;
+};
+
+export type DictSearchItem = {
+    abbr: string;
+    description: string;
+    /**
+     * 용어 · 코드의 도메인 이름(그 밖은 null)
+     */
+    domainName: string | null;
+    id: string;
+    kind: DictKind;
+    name: string;
+    src: DictSrc;
+    status: DictStatus;
+    /**
+     * 항목 버전
+     */
+    ver: number;
+};
+
+export type DictSearchPage = {
+    items: Array<DictSearchItem>;
+    /**
+     * 적용한 검색 모드(planSearch) — 화면 안내용
+     */
+    mode: 'all' | 'prefix' | 'contains';
+    /**
+     * 다음 쪽 cursor(빈 검색만 — 이름 · id 키셋) — 마지막 쪽이거나 검색어가 있으면 null(D-032)
+     */
+    nextCursor: string | null;
+    /**
+     * 총건수 — 검색어가 있으면 1,000까지만 센다
+     */
+    total: number;
+    /**
+     * true = 1,000건을 넘음(‘1,000건 이상 — 더 입력하세요’)
+     */
+    totalCapped: boolean;
+};
+
+/**
+ * 도메인 보안 속성(ST-R10)
+ */
+export type DictSecurity = {
+    encryptMethod: string | null;
+    encrypted: boolean;
+    personal: boolean;
+    protectLevel: string | null;
+};
+
+/**
+ * 출처 — 공통(공통표준 판) · 기관
+ */
+export type DictSrc = 'common' | 'org';
+
+/**
+ * 상태 — 사용 · 폐기
+ */
+export type DictStatus = 'active' | 'retired';
+
+export type DictTermFields = {
+    /**
+     * 허용값
+     */
+    allowed: string;
+    showFmt: string;
+    storeFmt: string;
+};
+
+export type DictWordFields = {
+    /**
+     * 도메인 분류 이름
+     */
+    domainClass: string | null;
+    entitySuffix: string | null;
+    entityWord: boolean;
+    /**
+     * 형식단어
+     */
+    isFormat: boolean;
+};
+
+export type LogicalType = {
+    ab: string;
+    arg: 'n' | 'p,s' | 'f' | '';
+    dbms: string | null;
+    kind: 'std' | 'add' | 'dbms';
+    name: string;
+    /**
+     * '공통' 또는 시스템 코드
+     */
+    scope: string;
+    status: '사용' | '중지';
+};
+
 export type LoginRequest = {
     id: string;
     password: string;
@@ -172,6 +485,63 @@ export type Me = {
     until: string | null;
 };
 
+export type ModelVersion = {
+    baseVer: number | null;
+    rev: number;
+    state: 'edit' | 'review' | 'confirmed';
+    ver: number;
+};
+
+export type NamingPreview = {
+    after: NamingTemplate;
+    before: NamingTemplate;
+    dbms: Dbms;
+    rows: Array<NamingPreviewRow>;
+};
+
+export type NamingPreviewRequest = {
+    /**
+     * 비우면 서버가 이 시스템 작업본에서 표본을 고른다
+     */
+    samples?: Array<NamingSample>;
+    template: NamingTemplate;
+};
+
+export type NamingPreviewRow = {
+    after: string;
+    before: string;
+    changed: boolean;
+    kind: 'table' | 'pk' | 'fk' | 'index';
+    sample: number;
+    warn: string | null;
+};
+
+export type NamingSample = {
+    areaAbbr?: string;
+    classSuffix?: string;
+    entityStdName: string;
+    indexCount?: number;
+    parents?: Array<string>;
+};
+
+/**
+ * 자리표시 %(EntityStdName) %(ClassSuffix) %(AreaAbbr) %(TableName) %(ChildTable) %(ParentTable) %(Seq)
+ */
+export type NamingTemplate = {
+    fk: string;
+    index: string;
+    pk: string;
+    table: string;
+};
+
+/**
+ * 산출물에 남길 템플릿 판(§13.7)
+ */
+export type NamingTemplateRef = {
+    id: string;
+    ver: number;
+};
+
 export type Ok = {
     ok: true;
 };
@@ -183,12 +553,84 @@ export type StopUserRequest = {
     why: string;
 };
 
+export type System = {
+    code: string;
+    dbms: Dbms;
+    dbmsVersion: string;
+    description: string;
+    /**
+     * 모델 확정 최종 승인(기관 담당자) 사용 — 시스템 단위(MD-40 · §13.4)
+     */
+    finalModel: boolean;
+    name: string;
+    naming: NamingTemplate;
+    namingRef: NamingTemplateRef;
+    rev: number;
+    /**
+     * 기본 스키마
+     */
+    schema: string;
+};
+
+export type SystemCreate = {
+    code: string;
+    dbms: Dbms;
+    dbmsVersion?: string;
+    description?: string;
+    finalModel?: boolean;
+    name: string;
+    schema: string;
+};
+
+export type SystemPage = {
+    items: Array<System>;
+    nextCursor: string | null;
+};
+
+export type SystemTypeMap = {
+    dbms: Dbms;
+    rev: number;
+    rules: TypeRules;
+    systemCode: string;
+    types: Array<LogicalType>;
+};
+
+/**
+ * dbms 칸은 없다 — 보내면 400 VALIDATION_FORMAT(field dbms)
+ */
+export type SystemUpdate = {
+    dbmsVersion?: string;
+    description?: string;
+    finalModel?: boolean;
+    name?: string;
+    naming?: NamingTemplate;
+    schema?: string;
+};
+
 export type TempPasswordResult = {
     /**
      * 12자 임시 비밀번호(24시간) — 이 응답에만 한 번. 다시 볼 수 없다
      */
     tempPassword: string;
     user: UserItem;
+};
+
+export type TypeMapUpdate = {
+    reason: string;
+    rules: TypeRules;
+};
+
+export type TypeRule = {
+    hi: number | null;
+    lo: number | null;
+    t: string;
+};
+
+/**
+ * 논리 타입 축약명 → 규칙 목록
+ */
+export type TypeRules = {
+    [key: string]: Array<TypeRule>;
 };
 
 /**
@@ -295,6 +737,110 @@ export type UserPage = {
      */
     nextCursor: string | null;
 };
+
+export type AreasGetData = {
+    body?: never;
+    path: {
+        areaId: string;
+    };
+    query?: never;
+    url: '/api/v1/areas/{areaId}';
+};
+
+export type AreasGetErrors = {
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN · FORBIDDEN_SCOPE
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type AreasGetError = AreasGetErrors[keyof AreasGetErrors];
+
+export type AreasGetResponses = {
+    /**
+     * 업무 영역
+     */
+    200: Area;
+};
+
+export type AreasGetResponse = AreasGetResponses[keyof AreasGetResponses];
+
+export type AreasUpdateInfoData = {
+    body: AreaUpdate;
+    headers: {
+        /**
+         * 읽을 때 받은 rev(ETag). 다르면 409 CONFLICT_STALE_REVISION
+         */
+        'If-Match': string;
+    };
+    path: {
+        areaId: string;
+    };
+    query?: never;
+    url: '/api/v1/areas/{areaId}';
+};
+
+export type AreasUpdateInfoErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — CONFLICT_STALE_REVISION · CONFLICT_DUPLICATE
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+};
+
+export type AreasUpdateInfoError = AreasUpdateInfoErrors[keyof AreasUpdateInfoErrors];
+
+export type AreasUpdateInfoResponses = {
+    /**
+     * 저장함(바뀐 것이 없으면 저장 없이 지금 값)
+     */
+    200: Area;
+};
+
+export type AreasUpdateInfoResponse = AreasUpdateInfoResponses[keyof AreasUpdateInfoResponses];
 
 export type AuditLogListEventsData = {
     body?: never;
@@ -517,6 +1063,639 @@ export type AuthChangePasswordResponses = {
 };
 
 export type AuthChangePasswordResponse = AuthChangePasswordResponses[keyof AuthChangePasswordResponses];
+
+export type DictionaryListCommonEditionsData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/dictionary/common-editions';
+};
+
+export type DictionaryListCommonEditionsErrors = {
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN
+     */
+    403: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type DictionaryListCommonEditionsError = DictionaryListCommonEditionsErrors[keyof DictionaryListCommonEditionsErrors];
+
+export type DictionaryListCommonEditionsResponses = {
+    /**
+     * 공통표준 판 목록
+     */
+    200: CommonEditionList;
+};
+
+export type DictionaryListCommonEditionsResponse = DictionaryListCommonEditionsResponses[keyof DictionaryListCommonEditionsResponses];
+
+export type DictionarySearchItemsData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * 앞 쪽 응답의 nextCursor(키셋 — 정렬 키 이름 · id). 첫 쪽은 비운다. 빈 검색에서만 쓴다(검색어와 함께 주면 400 VALIDATION_FORMAT field cursor — D-032)
+         */
+        cursor?: string;
+        /**
+         * 쪽 크기(밖이면 VALIDATION_FORMAT field limit)
+         */
+        limit?: number;
+        /**
+         * 쪽(1부터) — (page − 1) × limit + limit ≤ 10,000. 넘으면 VALIDATION_FORMAT field page(cursor로 넘긴다)
+         */
+        page?: number;
+        /**
+         * 출처 필터 — 공통 · 기관(모르는 값 = VALIDATION_FORMAT field src)
+         */
+        src?: 'all' | 'common' | 'org';
+        /**
+         * 종류 필터(모르는 값 = VALIDATION_FORMAT field kind)
+         */
+        kind?: 'all' | 'word' | 'domain' | 'term' | 'entity-term' | 'code';
+        /**
+         * 검색어 — 앞뒤 공백을 지우고 NFC로 맞춘 뒤 100자까지(넘으면 VALIDATION_FORMAT field q). 비우면 전체. 찾는 열(@neodb/rules planSearch · SEARCH_COLUMNS_RULE, 목업 dictionary.html match1 · match): 이름 · 영문약어(대문자로 비교) · 초성(초성만 입력했을 때) — 색인 3열, 그리고 3글자 이상일 때만 영문명 · 설명 · 이음동의어 · 금칙어(DB 생성 열 search_extra 하나 — 공백을 지워 이은 값, trigram 색인, D-030). 2글자 이하는 이름 · 영문약어 앞부분 일치만(초성 2자는 초성 앞부분 일치). 여러 단어(공백으로 나눔, 앞 5단어까지 — 넘는 단어는 버림(F-302, 화면은 ‘앞 5단어로 찾았습니다’ 안내)) = 붙여 쓴 검색어(‘고객 번호’ → 고객번호)로 맞거나, 단어마다 모두 맞아야 함(AND — 단어 하나는 한 열 안에서). 단어마다 비교는 3글자 이상 단어가 하나라도 있으면 모든 단어를 부분 일치, 모두 2글자 이하면 단어마다 앞부분 일치. 이름 · 약어 · 영문 · 설명 · 이음동의어 · 금칙어 부분 일치는 대소문자를 가리지 않는다.
+         */
+        q?: string;
+    };
+    url: '/api/v1/dictionary/search';
+};
+
+export type DictionarySearchItemsErrors = {
+    /**
+     * 오류 — VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN
+     */
+    403: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type DictionarySearchItemsError = DictionarySearchItemsErrors[keyof DictionarySearchItemsErrors];
+
+export type DictionarySearchItemsResponses = {
+    /**
+     * 검색 결과 한 쪽
+     */
+    200: DictSearchPage;
+};
+
+export type DictionarySearchItemsResponse = DictionarySearchItemsResponses[keyof DictionarySearchItemsResponses];
+
+export type DictionaryGetItemData = {
+    body?: never;
+    path: {
+        /**
+         * 항목 종류
+         */
+        kind: 'word' | 'domain' | 'term' | 'entity-term' | 'code';
+        /**
+         * 항목 id(공통표준 = W-C0001 · T-C00001 · D-C001 · C-S001)
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/dictionary/{kind}/{id}';
+};
+
+export type DictionaryGetItemErrors = {
+    /**
+     * 오류 — VALIDATION_FORMAT
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type DictionaryGetItemError = DictionaryGetItemErrors[keyof DictionaryGetItemErrors];
+
+export type DictionaryGetItemResponses = {
+    /**
+     * 항목 상세
+     */
+    200: DictItemDetail;
+};
+
+export type DictionaryGetItemResponse = DictionaryGetItemResponses[keyof DictionaryGetItemResponses];
+
+export type CatalogListSystemsData = {
+    body?: never;
+    path?: never;
+    query?: {
+        limit?: number;
+        /**
+         * 앞 페이지 응답의 nextCursor. 첫 페이지는 비운다
+         */
+        cursor?: string;
+    };
+    url: '/api/v1/systems';
+};
+
+export type CatalogListSystemsErrors = {
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN
+     */
+    403: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type CatalogListSystemsError = CatalogListSystemsErrors[keyof CatalogListSystemsErrors];
+
+export type CatalogListSystemsResponses = {
+    /**
+     * 시스템 한 페이지
+     */
+    200: SystemPage;
+};
+
+export type CatalogListSystemsResponse = CatalogListSystemsResponses[keyof CatalogListSystemsResponses];
+
+export type CatalogCreateSystemData = {
+    body: SystemCreate;
+    headers: {
+        /**
+         * 같은 제출 재시도를 한 번만 처리하는 키
+         */
+        'Idempotency-Key': string;
+    };
+    path?: never;
+    query?: never;
+    url: '/api/v1/systems';
+};
+
+export type CatalogCreateSystemErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_REQUIRED_SELECT · VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — CONFLICT_DUPLICATE
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+};
+
+export type CatalogCreateSystemError = CatalogCreateSystemErrors[keyof CatalogCreateSystemErrors];
+
+export type CatalogCreateSystemResponses = {
+    /**
+     * 등록함
+     */
+    201: System;
+};
+
+export type CatalogCreateSystemResponse = CatalogCreateSystemResponses[keyof CatalogCreateSystemResponses];
+
+export type CatalogGetSystemData = {
+    body?: never;
+    path: {
+        /**
+         * 시스템 코드(참조 키) — 영문 대문자로 시작하는 대문자 · 숫자 2 ~ 10자(settings.html 328 · 329줄, 도메인 SYSTEM_CODE_RE · DB systems_code_ck와 같음)
+         */
+        code: string;
+    };
+    query?: never;
+    url: '/api/v1/systems/{code}';
+};
+
+export type CatalogGetSystemErrors = {
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN · FORBIDDEN_SCOPE
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type CatalogGetSystemError = CatalogGetSystemErrors[keyof CatalogGetSystemErrors];
+
+export type CatalogGetSystemResponses = {
+    /**
+     * 시스템
+     */
+    200: System;
+};
+
+export type CatalogGetSystemResponse = CatalogGetSystemResponses[keyof CatalogGetSystemResponses];
+
+export type CatalogUpdateSystemData = {
+    body: SystemUpdate;
+    headers: {
+        /**
+         * 읽을 때 받은 rev(ETag). 다르면 409 CONFLICT_STALE_REVISION
+         */
+        'If-Match': string;
+    };
+    path: {
+        /**
+         * 시스템 코드(참조 키) — 영문 대문자로 시작하는 대문자 · 숫자 2 ~ 10자(settings.html 328 · 329줄, 도메인 SYSTEM_CODE_RE · DB systems_code_ck와 같음)
+         */
+        code: string;
+    };
+    query?: never;
+    url: '/api/v1/systems/{code}';
+};
+
+export type CatalogUpdateSystemErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — CONFLICT_STALE_REVISION · CONFLICT_DUPLICATE
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+};
+
+export type CatalogUpdateSystemError = CatalogUpdateSystemErrors[keyof CatalogUpdateSystemErrors];
+
+export type CatalogUpdateSystemResponses = {
+    /**
+     * 저장함(바뀐 것이 없으면 저장 · 감사 없이 지금 값)
+     */
+    200: System;
+};
+
+export type CatalogUpdateSystemResponse = CatalogUpdateSystemResponses[keyof CatalogUpdateSystemResponses];
+
+export type AreasListData = {
+    body?: never;
+    path: {
+        /**
+         * 시스템 코드(참조 키) — 영문 대문자로 시작하는 대문자 · 숫자 2 ~ 10자(settings.html 328 · 329줄, 도메인 SYSTEM_CODE_RE · DB systems_code_ck와 같음)
+         */
+        code: string;
+    };
+    query?: {
+        limit?: number;
+        /**
+         * 앞 페이지 응답의 nextCursor. 첫 페이지는 비운다
+         */
+        cursor?: string;
+    };
+    url: '/api/v1/systems/{code}/areas';
+};
+
+export type AreasListErrors = {
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN · FORBIDDEN_SCOPE
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type AreasListError = AreasListErrors[keyof AreasListErrors];
+
+export type AreasListResponses = {
+    /**
+     * 업무 영역 한 페이지
+     */
+    200: AreaPage;
+};
+
+export type AreasListResponse = AreasListResponses[keyof AreasListResponses];
+
+export type AreasCreateData = {
+    body: AreaCreate;
+    headers: {
+        /**
+         * 같은 제출 재시도를 한 번만 처리하는 키
+         */
+        'Idempotency-Key': string;
+    };
+    path: {
+        /**
+         * 시스템 코드(참조 키) — 영문 대문자로 시작하는 대문자 · 숫자 2 ~ 10자(settings.html 328 · 329줄, 도메인 SYSTEM_CODE_RE · DB systems_code_ck와 같음)
+         */
+        code: string;
+    };
+    query?: never;
+    url: '/api/v1/systems/{code}/areas';
+};
+
+export type AreasCreateErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — CONFLICT_DUPLICATE
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+};
+
+export type AreasCreateError = AreasCreateErrors[keyof AreasCreateErrors];
+
+export type AreasCreateResponses = {
+    /**
+     * 만듦 — 모델 버전 ver 1 · edit
+     */
+    201: Area;
+};
+
+export type AreasCreateResponse = AreasCreateResponses[keyof AreasCreateResponses];
+
+export type CatalogPreviewNamingData = {
+    body: NamingPreviewRequest;
+    path: {
+        /**
+         * 시스템 코드(참조 키) — 영문 대문자로 시작하는 대문자 · 숫자 2 ~ 10자(settings.html 328 · 329줄, 도메인 SYSTEM_CODE_RE · DB systems_code_ck와 같음)
+         */
+        code: string;
+    };
+    query?: never;
+    url: '/api/v1/systems/{code}/naming-preview';
+};
+
+export type CatalogPreviewNamingErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type CatalogPreviewNamingError = CatalogPreviewNamingErrors[keyof CatalogPreviewNamingErrors];
+
+export type CatalogPreviewNamingResponses = {
+    /**
+     * 미리보기(저장 없음)
+     */
+    200: NamingPreview;
+};
+
+export type CatalogPreviewNamingResponse = CatalogPreviewNamingResponses[keyof CatalogPreviewNamingResponses];
+
+export type TypesGetSystemMapData = {
+    body?: never;
+    path: {
+        /**
+         * 시스템 코드(참조 키) — 영문 대문자로 시작하는 대문자 · 숫자 2 ~ 10자(settings.html 328 · 329줄, 도메인 SYSTEM_CODE_RE · DB systems_code_ck와 같음)
+         */
+        code: string;
+    };
+    query?: never;
+    url: '/api/v1/systems/{code}/type-map';
+};
+
+export type TypesGetSystemMapErrors = {
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN · FORBIDDEN_SCOPE
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type TypesGetSystemMapError = TypesGetSystemMapErrors[keyof TypesGetSystemMapErrors];
+
+export type TypesGetSystemMapResponses = {
+    /**
+     * 시스템 타입 매핑
+     */
+    200: SystemTypeMap;
+};
+
+export type TypesGetSystemMapResponse = TypesGetSystemMapResponses[keyof TypesGetSystemMapResponses];
+
+export type TypesUpdateSystemMapData = {
+    body: TypeMapUpdate;
+    headers: {
+        /**
+         * 읽을 때 받은 rev(ETag). 다르면 409 CONFLICT_STALE_REVISION
+         */
+        'If-Match': string;
+    };
+    path: {
+        /**
+         * 시스템 코드(참조 키) — 영문 대문자로 시작하는 대문자 · 숫자 2 ~ 10자(settings.html 328 · 329줄, 도메인 SYSTEM_CODE_RE · DB systems_code_ck와 같음)
+         */
+        code: string;
+    };
+    query?: never;
+    url: '/api/v1/systems/{code}/type-map';
+};
+
+export type TypesUpdateSystemMapErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — CONFLICT_STALE_REVISION
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+};
+
+export type TypesUpdateSystemMapError = TypesUpdateSystemMapErrors[keyof TypesUpdateSystemMapErrors];
+
+export type TypesUpdateSystemMapResponses = {
+    /**
+     * 저장함
+     */
+    200: SystemTypeMap;
+};
+
+export type TypesUpdateSystemMapResponse = TypesUpdateSystemMapResponses[keyof TypesUpdateSystemMapResponses];
 
 export type IamListUsersData = {
     body?: never;
