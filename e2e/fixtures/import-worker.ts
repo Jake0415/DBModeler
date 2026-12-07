@@ -1,0 +1,43 @@
+// 읽기 작업 worker(intake.read_model_def) 띄우기 · 끄기 — Playwright webServer에는 worker가 없다.
+// e2e/behaviors/import-excel.spec.ts 41 ~ 68줄과 같은 방식(T-P2-304 S-15에서 옮김): pg-boss 스키마 설치(worker:install) → dist/main.js 실행 → ‘worker 준비됨’ 기다림.
+import { spawn, execFileSync, type ChildProcess } from 'node:child_process';
+import { resolve } from 'node:path';
+
+const ROOT = resolve(__dirname, '../..');
+
+/** worker를 띄우고 준비될 때까지 기다린다(건강 확인 포트는 아무 빈 포트) */
+export async function startImportWorker(timeoutMs = 60_000): Promise<ChildProcess> {
+  const win = process.platform === 'win32';
+  execFileSync(win ? 'npm.cmd' : 'npm', ['run', 'worker:install'], { cwd: ROOT, stdio: 'ignore', shell: win });
+  const worker = spawn(process.execPath, ['--env-file-if-exists=.env', 'apps/worker/dist/main.js'], {
+    cwd: ROOT,
+    env: { ...process.env, WORKER_HEALTH_PORT: '0' },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  await new Promise<void>((ok, bad) => {
+    const t = setTimeout(() => bad(new Error(`worker가 ${timeoutMs / 1000}초 안에 준비되지 않았습니다`)), timeoutMs);
+    worker.stdout!.on('data', (b: Buffer) => {
+      if (b.toString().includes('worker 준비됨')) {
+        clearTimeout(t);
+        ok();
+      }
+    });
+    worker.stderr!.on('data', () => undefined);
+    worker.on('exit', (code) => {
+      clearTimeout(t);
+      bad(new Error(`worker가 끝났습니다(종료 코드 ${code})`));
+    });
+  });
+  return worker;
+}
+
+/** worker를 끈다 — Windows는 프로세스 트리째(taskkill /T /F). 이미 끝났으면 아무것도 안 함 */
+export function stopImportWorker(worker: ChildProcess | null | undefined): void {
+  if (!worker?.pid || worker.exitCode !== null) return;
+  try {
+    if (process.platform === 'win32') execFileSync('taskkill', ['/pid', String(worker.pid), '/T', '/F'], { stdio: 'ignore' });
+    else worker.kill('SIGTERM');
+  } catch {
+    // 이미 끝난 worker
+  }
+}
