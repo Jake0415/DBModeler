@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyLockKeys, computeFinals, lockPlan, lockPlanCovers, recheckApply, factKey, type ApplyFacts, type RecheckItem } from '../../src/approvals/apply-recheck.js';
+import { applyLockKeys, computeFinals, dupKey, finalNameAbbr, lockPlan, lockPlanCovers, recheckApply, factKey, type ApplyFacts, type ItemFinal, type RecheckItem } from '../../src/approvals/apply-recheck.js';
 import { ORG_ID, addValues, applyBizKey, changeSet, nextOrgIdSql, orgId, pickAfter, snap } from '../../src/approvals/apply.sql.js';
 
 // T-P2-203 단위 — 반영 직전 재검사 판정(설계 §13.4 · 목업 app.js checkDictDoc 1283 ~ 1338줄) · 사전 반영 값 만들기(종류 5개 × add · change · retire · delete)
@@ -135,7 +135,10 @@ describe('[T-P2-203] 사전 반영 값(apply.sql)', () => {
 
   const refs = { domainId: 'D-O001', wordIds: ['W-O0001', 'W-C0002'] };
   const add = (kind: 'word' | 'domain' | 'term' | 'entity-term' | 'code', after: Record<string, unknown> = {}) =>
-    addValues(kind, { name: '고객번호', abbr: 'CUST_NO', after }, 'ID-1', refs);
+    addValues(kind, after, { nameAbbr: { name: '고객번호', abbr: 'CUST_NO' }, missingWords: [] }, 'ID-1', refs);
+  /** 쓰기 값은 최종 값(computeFinals와 같은 finalNameAbbr)에서 — 칸 목록만 신청 값 */
+  const cs = (kind: 'word' | 'domain' | 'term' | 'entity-term' | 'code', it: { name: string; abbr: string; after: Record<string, unknown> | null }, op: 'change' | 'retire' | 'delete' = 'change') =>
+    changeSet(kind, it.after, { nameAbbr: finalNameAbbr({ op, ...it }), missingWords: [] }, refs, op);
 
   it('[ARCH-13.4] add × 종류 5개 — 새 행(기관 출처 · V1 · 사용 · 초성) + 종류별 칸', () => {
     const common = { id: 'ID-1', src: 'org', editionVer: null, status: 'active', ver: 1, name: '고객번호', abbr: 'CUST_NO', chosung: 'ㄱㄱㅂㅎ' };
@@ -149,17 +152,17 @@ describe('[T-P2-203] 사전 반영 값(apply.sql)', () => {
   });
 
   it('[ARCH-13.4] change × 종류 5개 — 신청 값의 칸만 바꾼다(이름이 바뀌면 초성도) · ver는 서비스가 +1', () => {
-    expect(changeSet('word', { name: '고객', abbr: 'CUST', after: { eng: 'Customer' } }, refs)).toEqual({ eng: 'Customer' });
-    expect(changeSet('word', { name: '고객', abbr: 'CUST', after: { name: '손님', abbr: 'GUEST' } }, refs)).toEqual({ name: '손님', abbr: 'GUEST', chosung: 'ㅅㄴ' });
-    expect(changeSet('domain', { name: 'd', abbr: '', after: { length: 20 } }, refs)).toEqual({ length: 20 });
-    expect(changeSet('term', { name: 't', abbr: 'T', after: { dom: '번호V10', parts: ['고객'] } }, refs)).toEqual({ domainId: 'D-O001', wordIds: ['W-O0001', 'W-C0002'] });
-    expect(changeSet('entity-term', { name: 'e', abbr: 'E', after: { parts: ['고객'] } }, refs)).toEqual({ wordIds: ['W-O0001', 'W-C0002'] });
-    expect(changeSet('code', { name: 'c', abbr: 'C', after: { orgName: '기관', dom: '코드C2' } }, refs)).toEqual({ orgName: '기관', domainId: 'D-O001' });
+    expect(cs('word', { name: '고객', abbr: 'CUST', after: { eng: 'Customer' } })).toEqual({ eng: 'Customer' });
+    expect(cs('word', { name: '고객', abbr: 'CUST', after: { name: '손님', abbr: 'GUEST' } })).toEqual({ name: '손님', abbr: 'GUEST', chosung: 'ㅅㄴ' });
+    expect(cs('domain', { name: 'd', abbr: '', after: { length: 20 } })).toEqual({ length: 20 });
+    expect(cs('term', { name: 't', abbr: 'T', after: { dom: '번호V10', parts: ['고객'] } })).toEqual({ domainId: 'D-O001', wordIds: ['W-O0001', 'W-C0002'] });
+    expect(cs('entity-term', { name: 'e', abbr: 'E', after: { parts: ['고객'] } })).toEqual({ wordIds: ['W-O0001', 'W-C0002'] });
+    expect(cs('code', { name: 'c', abbr: 'C', after: { orgName: '기관', dom: '코드C2' } })).toEqual({ orgName: '기관', domainId: 'D-O001' });
   });
 
   it('[ARCH-13.4] retire · delete × 종류 5개 — 상태만 사용 중지(물리 삭제 없음 · 영구 삭제는 P3)', () => {
     for (const kind of ['word', 'domain', 'term', 'entity-term', 'code'] as const) {
-      for (const op of ['retire', 'delete'] as const) expect(changeSet(kind, { name: 'x', abbr: 'X', after: null }, refs, op)).toEqual({ status: 'retired' });
+      for (const op of ['retire', 'delete'] as const) expect(cs(kind, { name: 'x', abbr: 'X', after: null }, op)).toEqual({ status: 'retired' });
     }
   });
 
@@ -252,5 +255,59 @@ describe('[T-P2-203 수정 2] 최종 값 하나(computeFinals · lockPlan)', () 
     const c = it0({ kind: 'code', op: 'add', name: '공백코드', abbr: 'BLANK_CD', after: { scope: 'common', targetSystem: '  ' } });
     expect(computeFinals([c], facts()).get(c.key)).toMatchObject({ scope: 'common', targetSystem: null });
     expect(recheckApply([c], facts()).problems).toEqual([]);
+  });
+});
+
+describe('[T-P2-203 수정 3] 쓰기 · 신규 중복 재검사 · scope도 최종 값 하나만 쓴다(R2-01)', () => {
+  const refs0 = { domainId: null, wordIds: [] };
+  const word1 = (name: string, abbr: string) => [factKey('word', 'W-1'), { id: 'W-1', kind: 'word' as const, ver: 1, status: 'active' as const, name, abbr }] as const;
+
+  it('[R2-01] 신규 이름 · 약어의 앞뒤 공백(전각 공백 포함)은 최종 값에서 다듬고, 쓰기 값 = 최종 값(전각 글자는 그대로 · 비교만 NFKC)', () => {
+    const a = it0({ kind: 'word', op: 'add', name: '　 고객ＡＢ ', abbr: ' CUST_AB　' });
+    const fin = computeFinals([a], facts()).get(a.key)!;
+    expect(fin.nameAbbr).toEqual({ name: '고객ＡＢ', abbr: 'CUST_AB' });
+    expect(addValues('word', a.after, fin, 'W-O0001', refs0)).toMatchObject({ name: '고객ＡＢ', abbr: 'CUST_AB', chosung: 'ㄱㄱＡＢ' });
+    expect(lockPlan([a], computeFinals([a], facts())).keys).toContain('dict.final:word:고객AB:CUST_AB');
+  });
+
+  it('[R2-01] 신규 중복 재검사는 최종 값의 이름 · 약어로 판정한다(요청 이름 · 약어를 다시 읽지 않는다)', () => {
+    const a = it0({ kind: 'word', op: 'add', name: '요청이름', abbr: 'REQ' });
+    const finals = new Map<string, ItemFinal>([[a.key, { nameAbbr: { name: '최종이름', abbr: 'FIN' }, missingWords: [] }]]);
+    expect(recheckApply([a], facts({ liveDup: new Map([[dupKey('word', '최종이름', 'FIN'), 'W-C0001']]) }), finals).problems.map((p) => p.message)).toEqual([expect.stringContaining('(W-C0001)')]);
+    expect(recheckApply([a], facts({ liveDup: new Map([[dupKey('word', '요청이름', 'REQ'), 'W-C0002']]) }), finals).problems).toEqual([]);
+    const b = it0({ kind: 'word', op: 'add', name: ' Ｒ２고객　', abbr: 'ｒ２＿ｃｕｓｔ' });
+    expect(recheckApply([b], facts({ liveDup: new Map([[dupKey('word', 'R2고객', 'R2_CUST'), 'W-C0003']]) })).problems.map((p) => p.message)).toEqual([expect.stringContaining('(W-C0003)')]);
+  });
+
+  it('[R2-01] 코드 scope 공백 · 빈 문자열 · null은 기본값(신규 common · 변경은 사전 원본), 앞뒤 공백은 다듬는다 — 재검사 통과 · 쓰기 값도 같은 값', () => {
+    const a = it0({ kind: 'code', op: 'add', name: '공백범위', abbr: 'BS', after: { scope: '  ' } });
+    const b = it0({ kind: 'code', op: 'add', name: '시스템범위', abbr: 'SS', after: { scope: ' system ', targetSystem: ' ERP ' } });
+    const n = it0({ kind: 'code', op: 'add', name: '널범위', abbr: 'NS', after: { scope: null } });
+    const c = it0({ kind: 'code', op: 'change', name: '기존', abbr: 'EX', itemId: 'C-1', itemVer: 1, after: { scope: '' } });
+    const f = facts({ current: new Map([[factKey('code', 'C-1'), { id: 'C-1', kind: 'code', ver: 1, status: 'active', name: '기존', abbr: 'EX', scope: 'system', targetSystem: 'ERP' }]]) });
+    const fin = computeFinals([a, b, n, c], f);
+    expect(fin.get(a.key)).toMatchObject({ scope: 'common', targetSystem: null });
+    expect(fin.get(b.key)).toMatchObject({ scope: 'system', targetSystem: 'ERP' });
+    expect(fin.get(n.key)).toMatchObject({ scope: 'common', targetSystem: null });
+    expect(fin.get(c.key)).toMatchObject({ scope: 'system', targetSystem: 'ERP' });
+    expect(recheckApply([a, b, n, c], f, fin).problems).toEqual([]);
+    expect(addValues('code', a.after, fin.get(a.key)!, 'C-O001', refs0)).toMatchObject({ scope: 'common', targetSystem: null });
+    expect(addValues('code', b.after, fin.get(b.key)!, 'C-O002', refs0)).toMatchObject({ scope: 'system', targetSystem: 'ERP' });
+    expect(changeSet('code', c.after, fin.get(c.key)!, refs0)).toEqual({ scope: 'system' });
+    // 정규화로도 맞출 수 없는 값은 형식 오류(recheck_fail — 500 아님)
+    const bad = it0({ kind: 'code', op: 'add', name: '틀린범위', abbr: 'BAD', after: { scope: 'global' } });
+    expect(recheckApply([bad], facts()).problems).toEqual([{ key: bad.key, message: '신청 값 형식이 맞지 않음: scope' }]);
+  });
+
+  it('[R2-01] 부분 변경 — 갱신 칸 목록은 요청에 있는 칸만, 그 칸의 값은 최종 값(이름만 바꾸면 약어 칸은 쓰지 않는다)', () => {
+    const f = facts({ current: new Map([word1('옛', 'REAL')]) });
+    const c = it0({ kind: 'word', op: 'change', name: '옛', abbr: 'WRONG', itemId: 'W-1', itemVer: 1, after: { name: ' 새　' } });
+    const fin = computeFinals([c], f).get(c.key)!;
+    expect(fin.nameAbbr).toEqual({ name: '새', abbr: 'REAL' });
+    expect(changeSet('word', c.after, fin, refs0)).toEqual({ name: '새', chosung: 'ㅅ' });
+    const d = it0({ kind: 'word', op: 'change', name: '옛', abbr: 'WRONG', itemId: 'W-1', itemVer: 1, after: { abbr: ' NEW ' } });
+    const finD = computeFinals([d], f).get(d.key)!;
+    expect(finD.nameAbbr).toEqual({ name: '옛', abbr: 'NEW' });
+    expect(changeSet('word', d.after, finD, refs0)).toEqual({ abbr: 'NEW' });
   });
 });

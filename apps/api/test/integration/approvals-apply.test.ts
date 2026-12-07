@@ -406,4 +406,46 @@ describe('통합: 최종 승인 반영(T-P2-203)', () => {
       { codeId: 'C-X601', value: '02', meaning: '완료', parentValue: null, sort: 2, validFrom: null, validTo: null, status: 'active' },
     ]);
   });
+  it('[R2-01] 신규 이름 · 약어에 앞뒤 공백(전각 공백) · 전각 글자 — 재검사 판정과 저장 값이 같은 최종 값', async () => {
+    await owner(`insert into dict.words (id, src, name, abbr, chosung) values ('W-X0701', 'org', 'R2고객', 'R2_CUST', '')`);
+    // 제출 검증이 다듬은 뒤의 저장 행을 직접 고쳐 반영 경로만 본다(앞뒤 공백 · 전각 공백)
+    const pad = (id: string) => owner(`update appr.doc_items set name = $2 || name || ' ', abbr = ' ' || abbr || $3 where doc_id = $1`, [id, String.fromCharCode(0x3000) + ' ', String.fromCharCode(0x3000)]);
+    const dup = await approved([word('Ｒ２고객', 'ｒ２＿ｃｕｓｔ')]);
+    await pad(dup);
+    const r = await act('town', dup, 2);
+    expect(r.status, JSON.stringify(r.body)).toBe(409);
+    expect(r.body).toMatchObject({ detail: { recheck: [{ message: expect.stringContaining('(W-X0701)') }] } });
+    const okId = await approved([word('Ｒ２새고객', 'Ｒ２＿ＮＥＷ')]);
+    await pad(okId);
+    const ok = await act('town', okId, 2);
+    expect(ok.status, JSON.stringify(ok.body)).toBe(200);
+    const it = (await itemsOf(okId))[0]!;
+    expect((await owner(`select name, abbr from dict.words where id = $1`, [(it.after as J).id])).rows[0]).toEqual({ name: 'Ｒ２새고객', abbr: 'Ｒ２＿ＮＥＷ' });
+    expect(it.after).toMatchObject({ name: 'Ｒ２새고객', abbr: 'Ｒ２＿ＮＥＷ' });
+  });
+
+  it('[R2-01] 코드 scope 공백 · 빈 문자열 → 500 없이 기본값(신규 common · 변경은 사전 값), 앞뒤 공백 scope는 다듬어 저장', async () => {
+    const vals = [{ value: '1', meaning: '하나' }];
+    const { f } = await flow([
+      { key: 'a', kind: 'code', op: 'add', name: 'R2공백범위코드', abbr: 'R2_BS_CD', after: { scope: '  ', values: vals } },
+      { key: 'b', kind: 'code', op: 'add', name: 'R2시스템범위코드', abbr: 'R2_SS_CD', after: { scope: ' system ', targetSystem: ' ERP ', values: vals } },
+    ]);
+    expect(f.status, JSON.stringify(f.body)).toBe(200);
+    expect((await owner(`select name, scope, target_system from dict.codes where name like 'R2%범위코드' order by name`)).rows).toEqual([
+      { name: 'R2공백범위코드', scope: 'common', target_system: null },
+      { name: 'R2시스템범위코드', scope: 'system', target_system: 'ERP' },
+    ]);
+    await owner(`insert into dict.codes (id, src, name, abbr, chosung, scope, target_system) values ('C-X701', 'org', 'R2기존시스템코드', 'R2_EX_CD', '', 'system', 'ERP')`);
+    const g = await flow([{ key: 'c', kind: 'code', op: 'change', itemId: 'C-X701', itemVer: 1, name: 'R2기존시스템코드', abbr: 'R2_EX_CD', after: { scope: '', orgName: '기관2' } }]);
+    expect(g.f.status, JSON.stringify(g.f.body)).toBe(200);
+    expect((await owner(`select scope, target_system, org_name, ver from dict.codes where id = 'C-X701'`)).rows[0]).toEqual({ scope: 'system', target_system: 'ERP', org_name: '기관2', ver: 2 });
+  });
+
+  it('[R2-01] 이름만 바꾸는 변경(요청 약어 ≠ 사전 약어) → 저장 약어는 사전 원본 그대로 · 이름은 다듬은 최종 값', async () => {
+    await owner(`insert into dict.words (id, src, name, abbr, chosung) values ('W-X0702', 'org', 'R2옛단어', 'R2_REAL', '')`);
+    const { id, f } = await flow([{ key: 'c', kind: 'word', op: 'change', itemId: 'W-X0702', itemVer: 1, name: 'R2옛단어', abbr: 'R2_WRONG', after: { name: ' R2새단어　' } }]);
+    expect(f.status, JSON.stringify(f.body)).toBe(200);
+    expect((await owner(`select name, abbr, ver from dict.words where id = 'W-X0702'`)).rows[0]).toEqual({ name: 'R2새단어', abbr: 'R2_REAL', ver: 2 });
+    expect((await itemsOf(id))[0]!.after).toMatchObject({ name: 'R2새단어', abbr: 'R2_REAL' });
+  });
 });

@@ -78,14 +78,24 @@ const josaUl = (w: string): string => {
   return c >= 0 && c < 11172 && c % 28 !== 0 ? '을' : '를';
 };
 
-/** 반영 뒤 최종 이름 · 약어(신규 = 신청 값, 이름 바꾸는 변경 = 신청 값 ?? 신청 때 값). 이름 · 약어가 그대로인 변경 · 사용 중지 · 삭제는 null */
+/**
+ * 반영 뒤 최종 이름 · 약어(신규 = 신청 값, 이름 바꾸는 변경 = 신청 칸 ?? 사전 원본 행 ?? 신청 때 값). 이름 · 약어가 그대로인 변경 · 사용 중지 · 삭제는 null.
+ * 값 정규화(R2-01): 앞뒤 공백(전각 공백 포함 — JS trim)만 다듬어 저장 값 그대로를 돌려준다. 전각 · 대소문자는 저장 값에 남기고 비교(중복 · 잠금 키)만 reserveNorm(NFKC · 공백 제거 · 대문자).
+ */
 export function finalNameAbbr(it: Pick<RecheckItem, 'op' | 'name' | 'abbr' | 'after'>, row?: { name: string; abbr: string }): { name: string; abbr: string } | null {
-  if (it.op === 'add') return { name: it.name, abbr: it.abbr };
+  if (it.op === 'add') return { name: it.name.trim(), abbr: it.abbr.trim() };
   if (it.op !== 'change') return null;
   const name = strOf(it.after?.name);
   const abbr = typeof it.after?.abbr === 'string' ? it.after.abbr.trim() : undefined;
   if (!name && abbr === undefined) return null;
-  return { name: name ?? row?.name ?? it.name, abbr: abbr ?? row?.abbr ?? it.abbr };
+  return { name: name ?? row?.name ?? it.name.trim(), abbr: abbr ?? row?.abbr ?? it.abbr.trim() };
+}
+
+/** 코드 적용 범위 최종 값(R2-01 — targetSystem과 같은 규칙): 칸 없음 · null · 공백 · 빈 문자열 → 기본값(신규 common · 변경은 사전 원본), 글자는 앞뒤 공백 정리. 정규화로도 맞지 않는 값은 그대로 두어 pickAfter 형식 오류(recheck_fail)로 막는다 */
+export function finalScope(after: Record<string, unknown>, row?: Pick<CurrentRow, 'scope'>): unknown {
+  const raw = 'scope' in after ? after.scope : undefined;
+  const v = typeof raw === 'string' ? raw.trim() : raw;
+  return v === undefined || v === null || v === '' ? (row?.scope ?? 'common') : v;
 }
 
 /**
@@ -111,7 +121,8 @@ export const NEW_REF = 'new:';
 /**
  * 항목 하나의 ‘최종 값’(R1 원칙 — 재검사 · 잠금 · 쓰기가 모두 이것만 쓴다):
  *   nameAbbr: 반영 뒤 이름 · 약어(신규 · 이름 바꾸는 변경 — 요청 칸 ?? 사전 원본 행) · domainId / wordIds: 최종 참조(요청에 dom · parts가 있을 때만 —
- *   같은 신청 앞 순서 신규 = new:<항목 키>, 아니면 같은 이름의 살아 있는 행 중 id가 가장 작은 것) · scope / targetSystem: 코드 최종 적용 범위(빈 문자열 → null 정규화)
+ *   같은 신청 앞 순서 신규 = new:<항목 키>, 아니면 같은 이름의 살아 있는 행 중 id가 가장 작은 것) · scope / targetSystem: 코드 최종 적용 범위(finalScope · 공백 대상 시스템 → null)
+ * 쓰기(apply.sql addValues · changeSet)는 ‘어느 칸을 쓰는가’만 신청 값으로 정하고, 이름 · 약어 · scope · targetSystem · 참조 칸에 쓰는 값은 모두 이것에서 가져온다(R2-01).
  */
 export interface ItemFinal {
   nameAbbr: { name: string; abbr: string } | null;
@@ -147,7 +158,7 @@ export function computeFinals(items: readonly RecheckItem[], f: ApplyFacts): Map
         fin.wordIds = ids;
       }
       if (it.kind === 'code') {
-        fin.scope = 'scope' in a ? a.scope : (row?.scope ?? 'common');
+        fin.scope = finalScope(a, row);
         const sysRaw = 'targetSystem' in a ? a.targetSystem : (row?.targetSystem ?? null);
         fin.targetSystem = typeof sysRaw === 'string' && sysRaw.trim() ? sysRaw.trim() : null;
       }
@@ -224,12 +235,13 @@ export function recheckApply(items: readonly RecheckItem[], f: ApplyFacts, final
   };
 
   for (const it of sorted) {
-    const after = it.after ?? {};
     const picked = pickAfter(it.kind, it.after);
     if (it.op === 'add') {
-      inDoc(it, finOf(it).nameAbbr);
-      dupCheck(it, it.name, it.abbr, null);
-      if (it.kind === 'domain' && !strOf(after.dataType)) block(it, '데이터 타입이 없음');
+      // R2-01 — 신규 중복도 최종 값(쓰기와 같은 이름 · 약어)으로
+      const fin = finOf(it).nameAbbr;
+      inDoc(it, fin);
+      if (fin) dupCheck(it, fin.name, fin.abbr, null);
+      if (it.kind === 'domain' && !(typeof picked.fields.dataType === 'string' && picked.fields.dataType)) block(it, '데이터 타입이 없음');
       if (it.kind === 'code') scopeCheck(it);
     } else {
       const row = it.itemId ? f.current.get(factKey(it.kind, it.itemId)) : undefined;

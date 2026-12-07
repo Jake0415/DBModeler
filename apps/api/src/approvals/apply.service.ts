@@ -72,20 +72,19 @@ export class ApplyService implements ApprApplyPort {
     const lines: string[] = [];
     for (const it of ordered) {
       const t = DICT_TABLES[it.kind];
-      const after = it.after ?? {};
       // 최종 값 그대로(재검사 · 잠금과 같은 값) — 같은 신청 신규 참조(new:<항목 키>)만 새 id로 바꾼다
       const fin = finals.get(it.key)!;
       const real = (id: string) => (id.startsWith(NEW_REF) ? newIds.get(id.slice(NEW_REF.length))! : id);
       const refs: ApplyRefs = { domainId: fin.domainId ? real(fin.domainId) : null, wordIds: (fin.wordIds ?? []).map(real) };
-      const codeFinal = it.kind === 'code' && it.op !== 'retire' && it.op !== 'delete' && 'targetSystem' in after ? { targetSystem: fin.targetSystem ?? null } : {};
       let before: Record<string, unknown> | null = null;
       let row: Record<string, unknown>;
       if (it.op === 'add') {
         const id = newIds.get(it.key)!;
-        [row] = (await tx.insert(t).values({ ...addValues(it.kind, it, id, refs), ...codeFinal } as never).returning()) as Array<Record<string, unknown>>;
+        [row] = (await tx.insert(t).values(addValues(it.kind, it.after, fin, id, refs) as never).returning()) as Array<Record<string, unknown>>;
       } else {
         before = rows.get(factKey(it.kind, it.itemId!))!;
-        const set = { ...changeSet(it.kind, it, refs, it.op), ...codeFinal };
+        // 갱신 칸 목록은 신청 값, 값은 최종 값(이름 · 약어 · scope · targetSystem · 참조 — R2-01)
+        const set = changeSet(it.kind, it.after, fin, refs, it.op);
         // 잠근 행 · 같은 버전만(재검사와 같은 조건) — 0행이면 던져 전체 롤백
         const got = (await tx.update(t).set({ ...set, ver: sql`${t.ver} + 1`, updatedAt: sql`now()` } as never)
           .where(and(eq(t.id, it.itemId!), eq(t.ver, it.itemVer!))).returning()) as Array<Record<string, unknown>>;

@@ -4,7 +4,7 @@ import type { DictItemOp, DictKind } from '@neodb/domain';
 import { chosungOf, reserveNorm } from '@neodb/rules';
 import type { Db } from '../common/db.provider.js';
 import { KIND_TABLE } from '../dict/dict.sql.js';
-import { dupKey, factKey, type ApplyFacts, type CurrentRow, type RecheckItem } from './apply-recheck.js';
+import { dupKey, factKey, finalNameAbbr, type ApplyFacts, type CurrentRow, type ItemFinal, type RecheckItem } from './apply-recheck.js';
 
 /**
  * 사전 반영 SQL · 값(T-P2-203) — 반영 포트(apply.service)가 같은 트랜잭션 핸들로 부른다.
@@ -53,7 +53,8 @@ const okType = (k: Kind, v: unknown): boolean => {
     case 'int': return v === null || (Number.isInteger(v) && (v as number) >= 0);
     case 'bool': return typeof v === 'boolean';
     case 'strArr': return Array.isArray(v) && v.every((x) => typeof x === 'string');
-    case 'scope': return v === 'common' || v === 'system';
+    // 공백 · 빈 문자열 · null은 기본값으로 정규화(apply-recheck finalScope) — 쓰는 값은 최종 값
+    case 'scope': return v === null || (typeof v === 'string' && ['', 'common', 'system'].includes(v.trim()));
     case 'structure': return v === 'flat' || v === 'tree';
   }
 };
@@ -86,32 +87,44 @@ export function pickAfter(kind: DictKind, after: Record<string, unknown> | null 
 }
 
 export interface ApplyRefs { domainId: string | null; wordIds: string[] }
-interface NameAbbrAfter { name: string; abbr: string; after: Record<string, unknown> | null }
 
-/** add — 새 행 값(기관 출처 · 판 없음 · V1 · 사용 · 초성) */
-export function addValues(kind: DictKind, it: NameAbbrAfter, id: string, refs: ApplyRefs): Record<string, unknown> {
-  const name = it.name.trim();
+/** 최종 값으로 쓰는 칸(이름 · 약어 · scope · targetSystem · 참조)을 뺀 일반 칸 — 신청 값 형식 그대로(pickAfter) */
+function plainFields(kind: DictKind, after: Record<string, unknown> | null | undefined): Record<string, unknown> {
+  const { scope: _scope, targetSystem: _sys, ...rest } = pickAfter(kind, after).fields;
+  return rest;
+}
+
+/**
+ * add — 새 행 값(기관 출처 · 판 없음 · V1 · 사용 · 초성). 이름 · 약어 · 코드 scope · targetSystem은 최종 값(fin — computeFinals) 그대로(R2-01).
+ * 참조(refs)는 apply.service가 fin.domainId · wordIds의 new:<항목 키>만 새 id로 바꾼 값.
+ */
+export function addValues(kind: DictKind, after: Record<string, unknown> | null, fin: ItemFinal, id: string, refs: ApplyRefs): Record<string, unknown> {
+  const name = fin.nameAbbr?.name ?? '';
   const v: Record<string, unknown> = {
-    id, src: 'org', editionVer: null, status: 'active', ver: 1, name, abbr: it.abbr.trim(), chosung: chosungOf(name), ...pickAfter(kind, it.after).fields,
+    id, src: 'org', editionVer: null, status: 'active', ver: 1, name, abbr: fin.nameAbbr?.abbr ?? '', chosung: chosungOf(name), ...plainFields(kind, after),
   };
+  if (kind === 'code') Object.assign(v, { scope: fin.scope, targetSystem: fin.targetSystem ?? null });
   if (kind === 'term' || kind === 'code') v.domainId = refs.domainId;
   if (kind === 'term' || kind === 'entity-term') v.wordIds = refs.wordIds;
   return v;
 }
 
-/** change — 신청 값에 있는 칸만(이름이 바뀌면 초성도 · 참조는 dom · parts가 있을 때만). retire · delete — 사용 중지(삭제도 W1은 같은 처리, 영구 삭제는 P3) */
-export function changeSet(kind: DictKind, it: NameAbbrAfter, refs: ApplyRefs, op: DictItemOp = 'change'): Record<string, unknown> {
+/**
+ * change — 갱신 칸 목록은 신청 값에 있는 칸만(이름이 바뀌면 초성도 · 참조는 dom · parts가 있을 때만), 그 칸에 쓰는 값은 최종 값(fin — R2-01:
+ * 이름만 바꾸면 약어 칸은 쓰지 않아 사전 원본 그대로). retire · delete — 사용 중지(삭제도 W1은 같은 처리, 영구 삭제는 P3)
+ */
+export function changeSet(kind: DictKind, after: Record<string, unknown> | null, fin: ItemFinal, refs: ApplyRefs, op: DictItemOp = 'change'): Record<string, unknown> {
   if (op === 'retire' || op === 'delete') return { status: 'retired' };
-  const after = it.after ?? {};
+  const a = after ?? {};
   const set: Record<string, unknown> = {};
-  const name = typeof after.name === 'string' && after.name.trim() ? after.name.trim() : undefined;
-  const abbr = typeof after.abbr === 'string' ? after.abbr.trim() : undefined;
-  if (name) Object.assign(set, { name });
-  if (abbr !== undefined) set.abbr = abbr;
-  if (name) set.chosung = chosungOf(name);
-  Object.assign(set, pickAfter(kind, it.after).fields);
-  if ((kind === 'term' || kind === 'code') && typeof after.dom === 'string' && after.dom.trim()) set.domainId = refs.domainId;
-  if ((kind === 'term' || kind === 'entity-term') && Array.isArray(after.parts)) set.wordIds = refs.wordIds;
+  const na = fin.nameAbbr;
+  if (na && typeof a.name === 'string' && a.name.trim()) Object.assign(set, { name: na.name, chosung: chosungOf(na.name) });
+  if (na && typeof a.abbr === 'string') set.abbr = na.abbr;
+  Object.assign(set, plainFields(kind, a));
+  if (kind === 'code' && 'scope' in a) set.scope = fin.scope;
+  if (kind === 'code' && 'targetSystem' in a) set.targetSystem = fin.targetSystem ?? null;
+  if ((kind === 'term' || kind === 'code') && typeof a.dom === 'string' && a.dom.trim()) set.domainId = refs.domainId;
+  if ((kind === 'term' || kind === 'entity-term') && Array.isArray(a.parts)) set.wordIds = refs.wordIds;
   return set;
 }
 
@@ -177,11 +190,9 @@ export async function loadFacts(tx: DbTx, items: readonly RecheckItem[]): Promis
     const names = new Set<string>();
     for (const x of items) {
       if (x.kind !== kind) continue;
-      if (x.op === 'add') names.add(reserveNorm(x.name));
-      else if (x.op === 'change') {
-        const n = typeof x.after?.name === 'string' && x.after.name.trim() ? x.after.name : facts.current.get(factKey(kind, x.itemId ?? ''))?.name;
-        if (n && (typeof x.after?.name === 'string' || typeof x.after?.abbr === 'string')) names.add(reserveNorm(n));
-      }
+      // 최종 이름(R2-01 — computeFinals와 같은 finalNameAbbr · 같은 사전 원본 행)
+      const fin = finalNameAbbr(x, x.itemId ? facts.current.get(factKey(kind, x.itemId)) : undefined);
+      if (fin) names.add(reserveNorm(fin.name));
     }
     if (!names.size) continue;
     const got = await rowsOf<{ id: string; name: string; abbr: string }>(tx.execute(sql`select id, name, abbr from ${ident(KIND_TABLE_NAME[kind])}
