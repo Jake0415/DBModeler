@@ -303,5 +303,8 @@
 | F-296 | T-P2-200 보고 | 2026-12-07 | 낮음 | scripts/worktree-env.ps1 | WORKER_HEALTH_PORT(기본 4330)를 worktree마다 배정하지 않음 — 여러 worktree 동시 실행 때 충돌 · 공용 통합 시험 헬퍼 위치(지금 apps/api/test/integration/pg.ts) | P2 묶음 끝 | 열림 |
 | F-297 | T-P2-101 수정 1 · D-030 | 2026-12-07 | 중간 | packages/db/test/integration/dict-search-perf.integration.ts | 여러 단어 p95 13.1ms(1.7만) · 초성 2자 p95 20.2ms(5만) — 23 §6-1 밖 수치, API 경로로 다시 재기 | P2 104 | 열림 |
 | F-298 | T-P2-101 수정 1 보고 | 2026-12-07 | 중간 | packages/rules/src/dict-search.ts · 목업 dictionary.html:291 | 목업 결과 순위(금칙어 → 정확 → 앞부분 → 부분)를 계약은 이름 · id 순(키셋)으로 — 순위 정렬 없음 · 기관 항목 과거명(old) 검색 칸 없음 | P2 102(순위) · 변경 내역 작업(과거명) | 열림 |
+| F-299 | T-P2-200 리뷰 | 2026-12-07 | 중간 | apps/worker/src/install.ts:18 | pgboss 모든 표에 쓰기 권한 — 런타임이 읽기만 하는 버전 표 등은 SELECT만(최소 권한) | P2 201 | 열림 |
+| F-300 | T-P2-200 리뷰 | 2026-12-07 | 중간 | apps/worker/src/runtime.ts:127 | 종료 유예 초과로 재시도 상태가 된 작업이 AbortSignal에 즉시 반응하면 stop() 전에 집계에서 빠져 시간 초과 로그 누락 | P2 201 | 열림 |
+| F-301 | T-P2-200 리뷰 | 2026-12-07 | 중간 | apps/worker/test/integration/worker.test.ts:41 | 정상 종료 시험이 1.5초 안에 폴링 · HTTP가 끝나야 통과 — 부하 시 불안정(Promise로 제어) | P2 201(200 수정 1에서 고치면 닫음) | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
