@@ -1,0 +1,99 @@
+import { sql } from 'drizzle-orm';
+import { bigint, check, foreignKey, index, integer, jsonb, pgSchema, text, timestamp, uuid } from 'drizzle-orm/pg-core';
+import { documents } from './schema-appr.js';
+import { snapshots } from './schema-snapshots.js';
+
+/**
+ * T-P2-601 — outputs 스키마 · 산출물 기록(설계 §5.5 ‘모든 내려받기는 outputs.exports + 감사’ · §13.7 산출 판 기록 · 29 R-14 · T-P2-701.md 24줄 메모 · D-040 ⑤).
+ * 칸은 701 계약 조각 Export 스키마(contract/fragments/outputs.openapi.json)와 짝이 맞는다 — 대응 표는 시험(test/outputs-exports.test.ts)이 확인한다.
+ * **덧붙이기 전용에 가깝게**: 앱 계정은 SELECT · INSERT + UPDATE(status · file_key · file_sha256 · bytes · line_count)만, DELETE 없음.
+ * 상태 전이(queued → running → done | failed, queued → done | failed)와 끝난 행(done · failed) 고정 · 그 밖 칸 고정은 트리거 outputs.exports_guard(0009 SQL).
+ * 시스템 · 영역은 외래 키를 걸지 않는다 — 내려받기 기록은 대상을 지워도 남아야 한다(감사 근거, appr.documents 사람 칸과 같은 이유).
+ * 값 목록은 @neodb/domain(EXPORT_KINDS · EXPORT_STATUSES · DDL_PRESETS · DDL_DOWNLOADABLE_BASIS)과 같다 — *_DB로 두고 시험이 비교한다.
+ */
+export const outputs = pgSchema('outputs');
+
+export const EXPORT_KINDS_DB = ['ddl', 'table_def'] as const;
+export const EXPORT_STATUSES_DB = ['queued', 'running', 'done', 'failed'] as const;
+export const EXPORT_BASIS_KINDS_DB = ['confirmed', 'review'] as const;
+export const DDL_PRESETS_DB = ['create', 'alter'] as const;
+export const EXPORT_DBMS_DB = ['Oracle', 'Tibero', 'PostgreSQL', 'MySQL'] as const;
+/** 앱 계정이 UPDATE할 수 있는 칸(0009 GRANT UPDATE(…)) */
+export const EXPORT_UPDATABLE_COLS = ['status', 'file_key', 'file_sha256', 'bytes', 'line_count'] as const;
+
+const inList = (xs: readonly string[]) => sql.raw(`(${xs.map((x) => `'${x}'`).join(', ')})`);
+
+export const outputExports = outputs.table(
+  'exports',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    kind: text('kind', { enum: EXPORT_KINDS_DB }).notNull(),
+    systemCode: text('system_code').notNull(),
+    areaId: uuid('area_id').notNull(),
+    ver: integer('ver').notNull(),
+    /** 기준 — 확정본 · 결재 중 제출 사본(내려받을 수 있는 기준만, DDL_DOWNLOADABLE_BASIS) */
+    basisKind: text('basis_kind', { enum: EXPORT_BASIS_KINDS_DB }).notNull(),
+    /** 결재 문서(제출 사본이면 필수) */
+    docId: text('doc_id'),
+    snapshotId: uuid('snapshot_id').notNull(),
+    /** 스냅샷 해시 64자(API는 sha256: 접두) */
+    snapshotHash: text('snapshot_hash').notNull(),
+    dbms: text('dbms', { enum: EXPORT_DBMS_DB }).notNull(),
+    /** DDL만 — create · alter */
+    preset: text('preset', { enum: DDL_PRESETS_DB }),
+    /** scope · tables · comments · fk 등 만든 옵션 */
+    options: jsonb('options').$type<Record<string, unknown>>().notNull().default(sql`'{}'::jsonb`),
+    typeRulesVer: integer('type_rules_ver').notNull(),
+    namingTemplateId: text('naming_template_id').notNull(),
+    namingTemplateVer: integer('naming_template_ver').notNull(),
+    rendererVer: integer('renderer_ver').notNull(),
+    /** 파일 저장 키(worker가 만든 파일 — 바로 내려받는 DDL은 없음) */
+    fileKey: text('file_key'),
+    fileName: text('file_name').notNull(),
+    fileSha256: text('file_sha256'),
+    bytes: bigint('bytes', { mode: 'number' }),
+    lineCount: integer('line_count'),
+    /** 개인정보 컬럼 목록(29 R-14 — 있으면 사유 필수). API piiCols = 개수 */
+    piiCols: text('pii_cols').array().notNull().default(sql`'{}'::text[]`),
+    reason: text('reason'),
+    by: text('by').notNull(),
+    at: timestamp('at', { withTimezone: true }).notNull().defaultNow(),
+    status: text('status', { enum: EXPORT_STATUSES_DB }).notNull().default('queued'),
+  },
+  (t) => [
+    foreignKey({ name: 'exports_snapshot_fk', columns: [t.snapshotId, t.snapshotHash], foreignColumns: [snapshots.id, snapshots.hash] }),
+    foreignKey({ name: 'exports_doc_fk', columns: [t.docId], foreignColumns: [documents.id] }),
+    index('exports_area_at_idx').on(t.areaId, t.at),
+    index('exports_doc_idx').on(t.docId),
+    index('exports_by_at_idx').on(t.by, t.at),
+    check('exports_kind_ck', sql`${t.kind} in ${inList(EXPORT_KINDS_DB)}`),
+    check('exports_status_ck', sql`${t.status} in ${inList(EXPORT_STATUSES_DB)}`),
+    check('exports_basis_ck', sql`${t.basisKind} in ${inList(EXPORT_BASIS_KINDS_DB)} and (${t.basisKind} <> 'review' or ${t.docId} is not null)`),
+    check('exports_dbms_ck', sql`${t.dbms} in ${inList(EXPORT_DBMS_DB)}`),
+    check('exports_preset_ck', sql`(${t.preset} is null or ${t.preset} in ${inList(DDL_PRESETS_DB)}) and ((${t.kind} = 'ddl') = (${t.preset} is not null))`),
+    check('exports_hash_ck', sql`${t.snapshotHash} ~ '^[0-9a-f]{64}$' and (${t.fileSha256} is null or ${t.fileSha256} ~ '^[0-9a-f]{64}$')`),
+    check(
+      'exports_ver_ck',
+      sql`${t.ver} >= 1 and ${t.typeRulesVer} >= 0 and ${t.namingTemplateVer} >= 1 and ${t.rendererVer} >= 1
+        and (${t.bytes} is null or ${t.bytes} >= 0) and (${t.lineCount} is null or ${t.lineCount} >= 0)`,
+    ),
+    check('exports_pii_reason_ck', sql`cardinality(${t.piiCols}) = 0 or length(btrim(coalesce(${t.reason}, ''))) > 0`),
+    check('exports_done_ck', sql`${t.status} <> 'done' or (${t.fileSha256} is not null and ${t.bytes} is not null)`),
+    check('exports_file_name_ck', sql`length(btrim(${t.fileName})) between 1 and 255`),
+    check('exports_by_ck', sql`length(btrim(${t.by})) > 0`),
+  ],
+);
+
+/**
+ * 701 계약 조각 Export 스키마(API 칸) → outputs.exports 칸 대응 표(702가 행 ↔ 응답을 바꿀 때 쓴다).
+ * 바꿔 쓰는 칸: snapshotHash = 'sha256:' + snapshot_hash(@neodb/domain snapHashLabel) · namingTemplate = { id: naming_template_id, ver: naming_template_ver } ·
+ * piiCols = cardinality(pii_cols)(목록은 감사 · 사유 판단에 쓰고 응답은 개수) · at = ISO 시각.
+ */
+export const EXPORT_API_COLUMNS = {
+  id: ['id'], kind: ['kind'], systemCode: ['system_code'], areaId: ['area_id'], ver: ['ver'], basisKind: ['basis_kind'], docId: ['doc_id'],
+  snapshotHash: ['snapshot_hash'], dbms: ['dbms'], preset: ['preset'], options: ['options'], typeRulesVer: ['type_rules_ver'],
+  namingTemplate: ['naming_template_id', 'naming_template_ver'], rendererVer: ['renderer_ver'], fileName: ['file_name'], fileSha256: ['file_sha256'],
+  bytes: ['bytes'], lineCount: ['line_count'], piiCols: ['pii_cols'], reason: ['reason'], by: ['by'], at: ['at'], status: ['status'],
+} as const satisfies Record<string, readonly string[]>;
+/** API에 내보내지 않는 칸 — 스냅샷 id(해시와 짝 · 외래 키) · 파일 저장 키(내부 경로) */
+export const EXPORT_INTERNAL_COLUMNS = ['snapshot_id', 'file_key'] as const;

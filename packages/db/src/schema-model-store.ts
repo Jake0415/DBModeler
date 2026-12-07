@@ -1,6 +1,10 @@
 import { sql } from 'drizzle-orm';
-import { bigint, check, customType, foreignKey, index, integer, primaryKey, text, timestamp, uuid } from 'drizzle-orm/pg-core';
-import { model, modelVersions } from './schema-catalog.js';
+import { bigint, check, customType, foreignKey, index, integer, pgSchema, primaryKey, text, timestamp, uuid } from 'drizzle-orm/pg-core';
+import { modelVersions } from './schema-catalog.js';
+
+// model 스키마 이름만 여기서 다시 잡는다(schema-catalog의 model과 같은 'model') — T-P2-601에서 schema-appr → schema-snapshots → schema-catalog → schema.ts 순환이 생겨,
+// schema-appr를 먼저 읽는 진입(시험 · 도우미)에서도 평가 중인 catalog 값을 즉시 쓰지 않게 한다. 버전 외래 키는 drizzle이 지연 평가.
+const model = pgSchema('model');
 
 /**
  * T-P2-402b — 모델 저장 표(설계 §13.1 ‘작업본 시점 · 되돌리기’ — §4.2 `model.ydocs`를 대체).

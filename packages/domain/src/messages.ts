@@ -126,6 +126,9 @@ export const MESSAGES = {
   'error.import.blocked': { kind: 'failure', text: '가져오지 않았습니다. 파일 전체를 막는 오류가 남아 있습니다. 문제 탭에서 막는 오류를 확인하세요' },
   // 산출물 — 출력 전 점검 차단(T-P2-701, 목업 ddl.html ‘차단 항목을 고쳐야 내려받을 수 있습니다’)
   'error.output.gateBlocked': { kind: 'failure', text: '내려받지 않았습니다. 출력 전 점검에 차단 항목 {count}건이 있습니다. 차단 항목을 고친 뒤 다시 내려받으세요' },
+  // 모델 확정 신청(T-P2-601)
+  'error.model.frozen': { kind: 'failure', text: '확정 신청하지 않았습니다. 이 버전의 다른 확정 신청이 처리 중입니다. 잠시 뒤 결재함에서 확인하세요' },
+  'error.model.checkBlocked': { kind: 'failure', text: '확정 신청하지 않았습니다. 모델 검증에 막는 항목 {count}건이 있습니다. 막는 항목을 고친 뒤 다시 신청하세요' },
   // 잠금(고정 중)
   'error.lock.held': {
     kind: 'notice',

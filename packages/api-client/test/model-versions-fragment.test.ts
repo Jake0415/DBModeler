@@ -1,0 +1,211 @@
+import { describe, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import {
+  ERROR_CODES, MODEL_CHECK_GROUPS, MODEL_CHECK_LEVELS, MODEL_FREEZE_STATES, MODEL_SNAPSHOT_KINDS, MODEL_VERSION_STATES, SNAP_HASH_LABEL_RE, httpStatusOf,
+} from '@neodb/domain';
+import { PERM_IDS } from '@neodb/rules';
+import { main as checkMain } from '../src/cli/check.js';
+import { PACKAGE_ROOT } from '../src/cli/shared.js';
+
+/**
+ * T-P2-601 model-versions 계약 조각(contract/fragments/model-versions.openapi.json) — 05 §1 조각 규칙.
+ * 602(BE 고정 → 검증 → 커밋) · 603(FE PN-38) · 702(산출물 기준 사본)가 이어받으므로 예시가 스키마에 맞는지 · enum이 domain 상수와 같은지까지 본다.
+ * api:check에는 조각 모드가 없어(F-285) 빈 허용 목록으로 C1 ~ C13을 돌린다.
+ */
+const FRAGMENT = resolve(PACKAGE_ROOT, 'contract/fragments/model-versions.openapi.json');
+const EMPTY_OPEN = resolve(PACKAGE_ROOT, 'test/fixtures/empty.open-operations.json');
+type Schema = {
+  $ref?: string; type?: string | string[]; enum?: unknown[]; required?: string[]; properties?: Record<string, Schema>; items?: Schema;
+  additionalProperties?: boolean | Schema; pattern?: string; minimum?: number; maximum?: number; minLength?: number; maxLength?: number;
+  oneOf?: Schema[]; format?: string; const?: unknown;
+};
+type Media = { schema?: Schema; example?: unknown; examples?: Record<string, { value?: unknown }> };
+type Op = {
+  operationId: string; description?: string; 'x-perm': string | string[]; 'x-errors': string[];
+  parameters?: Array<{ $ref?: string; name?: string; in?: string; schema?: Schema }>;
+  requestBody?: { required?: boolean; content: Record<string, Media> };
+  responses: Record<string, { $ref?: string; content?: Record<string, Media> }>;
+};
+const doc = JSON.parse(readFileSync(FRAGMENT, 'utf8')) as {
+  paths: Record<string, Record<string, Op>>;
+  components: { schemas: Record<string, Schema>; parameters: Record<string, { name: string; schema: Schema }> };
+};
+const ops = Object.entries(doc.paths).flatMap(([path, item]) => Object.entries(item).map(([method, op]) => ({ ...op, method: method.toUpperCase(), path })));
+const op = (id: string) => {
+  const o = ops.find((x) => x.operationId === id);
+  if (!o) throw new Error(`operation 없음: ${id}`);
+  return o;
+};
+const S = doc.components.schemas;
+const deref = (s: Schema): Schema => (s.$ref ? deref(S[s.$ref.replace('#/components/schemas/', '')]!) : s);
+
+/** 예시가 스키마에 맞는지 — 조각이 쓰는 키워드만(type · enum · const · required · properties · additionalProperties · items · pattern · 범위 · 길이 · oneOf) */
+function violations(value: unknown, schema: Schema, at = '$'): string[] {
+  const s = deref(schema);
+  if (s.oneOf) {
+    const ok = s.oneOf.filter((x) => violations(value, x, at).length === 0).length;
+    return ok === 1 ? [] : [`${at}: oneOf ${ok}개 맞음`];
+  }
+  const out: string[] = [];
+  const types = s.type === undefined ? [] : Array.isArray(s.type) ? s.type : [s.type];
+  const typeOf = (v: unknown) => (v === null ? 'null' : Array.isArray(v) ? 'array' : Number.isInteger(v) ? 'integer' : typeof v);
+  if (types.length && !types.some((t) => t === typeOf(value) || (t === 'number' && typeof value === 'number'))) return [`${at}: 타입 ${typeOf(value)} ∉ ${types.join('|')}`];
+  if (s.const !== undefined && value !== s.const) out.push(`${at}: const`);
+  if (s.enum && !s.enum.includes(value)) out.push(`${at}: enum ${String(value)}`);
+  if (typeof value === 'string') {
+    if (s.pattern && !new RegExp(s.pattern).test(value)) out.push(`${at}: pattern`);
+    if (s.minLength !== undefined && value.length < s.minLength) out.push(`${at}: minLength`);
+    if (s.maxLength !== undefined && value.length > s.maxLength) out.push(`${at}: maxLength`);
+    if (s.format === 'uuid' && !/^[0-9a-f-]{36}$/.test(value)) out.push(`${at}: uuid`);
+  }
+  if (typeof value === 'number') {
+    if (s.minimum !== undefined && value < s.minimum) out.push(`${at}: minimum`);
+    if (s.maximum !== undefined && value > s.maximum) out.push(`${at}: maximum`);
+  }
+  if (Array.isArray(value) && s.items) value.forEach((v, i) => out.push(...violations(v, s.items!, `${at}[${i}]`)));
+  if (value && typeof value === 'object' && !Array.isArray(value)) {
+    const o = value as Record<string, unknown>;
+    for (const r of s.required ?? []) if (!(r in o)) out.push(`${at}.${r}: 필수 칸 없음`);
+    for (const [k, v] of Object.entries(o)) {
+      const p = s.properties?.[k];
+      if (p) out.push(...violations(v, p, `${at}.${k}`));
+      else if (s.additionalProperties === false) out.push(`${at}.${k}: 정의에 없는 칸`);
+      else if (typeof s.additionalProperties === 'object') out.push(...violations(v, s.additionalProperties, `${at}.${k}`));
+    }
+  }
+  return out;
+}
+
+
+describe('model-versions 계약 조각 — operation · x-perm · x-errors', () => {
+  it('[RP-R01] operation 목록(경로 · 메서드 · operationId · x-perm) — 권한 id는 PERMS에 있는 것만(model.confirm 같은 새 id 없음)', () => {
+    expect(ops.map((o) => `${o.method} ${o.path} ${o.operationId} ${JSON.stringify(o['x-perm'])}`).sort()).toEqual([
+      'GET /api/v1/approvals/{docId}/snapshot/items approvalsListSnapshotItems "model.view"',
+      'GET /api/v1/areas/{areaId}/versions modelVersionsList "model.view"',
+      'GET /api/v1/areas/{areaId}/versions/{ver}/snapshot modelVersionsGetSnapshot "model.view"',
+      'POST /api/v1/areas/{areaId}/versions/{ver}/submit modelVersionsSubmit "model.submit"',
+    ]);
+    for (const o of ops) for (const p of [o['x-perm']].flat()) expect(PERM_IDS as readonly string[]).toContain(p);
+  });
+
+  it('[RP-R01] 회수 경로는 만들지 않는다 — approvals approvalsWithdraw(x-perm에 model.submit)를 쓴다', () => {
+    expect(ops.some((o) => o.path.endsWith('/withdraw'))).toBe(false);
+    const appr = JSON.parse(readFileSync(resolve(PACKAGE_ROOT, 'contract/fragments/approvals.openapi.json'), 'utf8')) as { paths: Record<string, Record<string, Op>> };
+    expect(appr.paths['/api/v1/approvals/{id}/withdraw']!.post!['x-perm']).toContain('model.submit');
+    expect(op('modelVersionsSubmit').description).toMatch(/approvalsWithdraw/);
+  });
+
+  it('[RP-R01] 확정 신청 오류 — 고정 중 409 CONFLICT_FROZEN · 결재 중 409 CONFLICT_STATE · 작업본 바뀜 409 CONFLICT_STALE_REVISION · 모델 검증 422 · collab 503 · 403', () => {
+    for (const o of ops) for (const c of o['x-errors']) expect(ERROR_CODES as readonly string[], `${o.operationId} ${c}`).toContain(c);
+    for (const o of ops) expect(o['x-errors'], o.operationId).toEqual(expect.arrayContaining(['FORBIDDEN', 'FORBIDDEN_SCOPE', 'NOT_FOUND']));
+    const s = op('modelVersionsSubmit');
+    expect(s['x-errors']).toEqual(expect.arrayContaining(['CONFLICT_FROZEN', 'CONFLICT_STATE', 'CONFLICT_STALE_REVISION', 'CONFLICT_DUPLICATE', 'VALIDATION_MODEL_CHECK', 'SERVER_UNAVAILABLE', 'FORBIDDEN_STALE_PERMISSION', 'SERVER_AUDIT_FAILED']));
+    expect(httpStatusOf('VALIDATION_MODEL_CHECK')).toBe(422);
+    expect(Object.keys(s.responses).sort()).toEqual(['201', '400', '401', '403', '404', '409', '422', '500', '503']);
+    const blocked = s.responses['422']!.content!['application/json']!.examples!.VALIDATION_MODEL_CHECK!.value as { detail: { block: number; items: Array<{ grp: string; lvl: string }> } };
+    expect(blocked.detail.block).toBeGreaterThan(0);
+    for (const it2 of blocked.detail.items) {
+      expect(MODEL_CHECK_GROUPS as readonly string[]).toContain(it2.grp);
+      expect(MODEL_CHECK_LEVELS as readonly string[]).toContain(it2.lvl);
+    }
+  });
+
+  it('[RP-R01] 확정 신청 — Idempotency-Key 필수 · expectedRev · expectedSeq · 사유 필수 · 201 { docId · snapshotId · snapshotHash · frozenSeq }', () => {
+    const s = op('modelVersionsSubmit');
+    expect((s.parameters ?? []).map((p) => p.$ref)).toContain('#/components/parameters/IdempotencyKey');
+    expect(S.ModelSubmitRequest!.required).toEqual(['expectedRev', 'expectedSeq', 'title', 'why']);
+    expect(S.ModelSubmitRequest!.properties!.why!.maxLength).toBe(1000);
+    expect(S.ModelSubmitResult!.required).toEqual(['docId', 'snapshotId', 'snapshotHash', 'frozenSeq']);
+    expect(s.requestBody?.required).toBe(true);
+  });
+
+  it('[RP-R01] 값 목록 · 해시 표기 — 버전 상태 · 고정 상태 · 사본 종류가 domain 상수와 같고, 해시는 sha256: + 64자', () => {
+    expect(S.ModelVersionState!.enum).toEqual([...MODEL_VERSION_STATES]);
+    expect(S.ModelFreezeState!.enum).toEqual([...MODEL_FREEZE_STATES]);
+    expect(S.ModelSnapshotKind!.enum).toEqual([...MODEL_SNAPSHOT_KINDS]);
+    expect(S.SnapHashLabel!.pattern).toBe(SNAP_HASH_LABEL_RE.source);
+  });
+
+  it('[RP-R01] 열람 범위(§13.2) — 결재 중 제출 사본은 신청자 · 결재선만이라는 설명이 목록 · 사본 · 항목 operation에 있다', () => {
+    for (const id of ['modelVersionsList', 'modelVersionsGetSnapshot', 'approvalsListSnapshotItems']) expect(op(id).description, id).toMatch(/결재선/);
+    expect(op('modelVersionsGetSnapshot').description).toMatch(/마지막 확정본/);
+    expect(op('approvalsListSnapshotItems').parameters!.map((p) => p.name ?? p.$ref)).toEqual(expect.arrayContaining(['q', 'changed']));
+  });
+
+  it('[RP-R01][TP2601-03] 재신청마다 새 스냅샷 행 — 기존 스냅샷 재사용 문구 없음', () => {
+    const d = op('modelVersionsSubmit').description!;
+    expect(d).not.toMatch(/재사용/);
+    expect(d).toMatch(/신청마다 새 model[.]snapshots 행/);
+  });
+
+  it('[RP-R01][TP2601-04] 비교 기준 = 제출 버전의 직전 확정본(신청 때 기록) — 영역의 최신 확정본이 아니다', () => {
+    expect(S.ModelSnapshotMeta!.required).toEqual(expect.arrayContaining(['baseVer', 'baseHash', 'origin']));
+    expect(S.SnapshotItemPage!.required).toEqual(expect.arrayContaining(['baseVer', 'baseHash']));
+    const d = op('approvalsListSnapshotItems').description!;
+    expect(d).toMatch(/신청 때 기록한/);
+    expect(d).not.toMatch(/마지막 confirmed/);
+    expect(JSON.stringify(S.SnapshotItemChange)).not.toMatch(/최신/);
+  });
+
+  it('[RP-R01][TP2601-05] 문서별 열람 거절은 404(존재를 숨김) — 403은 권한 없음 · 범위 밖 영역만', () => {
+    for (const id of ['modelVersionsGetSnapshot', 'approvalsListSnapshotItems']) {
+      const o = op(id);
+      expect(o.description, id).toMatch(/404/);
+      const ex403 = Object.values(o.responses['403']!.content!['application/json']!.examples!).map((e) => JSON.stringify(e.value));
+      for (const e of ex403) expect(e, id).not.toMatch(/결재선|신청자|제출 사본/);
+      expect(o.description, id).not.toMatch(/403 FORBIDDEN —|아니면 403 FORBIDDEN/);
+    }
+  });
+
+  it('[RP-R01][TP2601-R1-02] 사본 고르기 — snapshotId 조회 인자 · hash만 올 때 선택 순서 · 열람 판정은 그 사본에 연결된 결재 문서', () => {
+    const o = op('modelVersionsGetSnapshot');
+    const p = o.parameters!.find((x) => x.name === 'snapshotId');
+    expect(p?.in).toBe('query');
+    expect(p?.schema?.format).toBe('uuid');
+    const d = o.description!;
+    expect(d).toMatch(/선택 순서/);
+    expect(d).toMatch(/결재 중 > 확정 > 가장 최근/);
+    expect(d).toMatch(/그 사본에 연결된 결재 문서/);
+    expect(d).toMatch(/snapshotId와 hash가 둘 다/);
+    const items = op('approvalsListSnapshotItems').description!;
+    expect(items).toMatch(/문서의 snapshot_id 한 행/);
+  });
+
+  it('[RP-R01][TP2601-06] 422 예시에 논리/물리 미동기화(sync · syncPend) 항목', () => {
+    const v = op('modelVersionsSubmit').responses['422']!.content!['application/json']!.examples!.VALIDATION_MODEL_CHECK!.value as { detail: { items: Array<{ grp: string; code: string }> } };
+    expect(v.detail.items.some((i) => i.grp === 'sync' && i.code === 'syncPend')).toBe(true);
+  });
+
+  it('[RP-R01] 모든 예시(요청 · 응답)가 자기 스키마에 맞고 오류 예시 code가 그 상태와 맞는다', () => {
+    let n = 0;
+    for (const o of ops) {
+      const medias: Array<[string, Media]> = [
+        ...Object.entries(o.responses).flatMap(([st, r]) => Object.values(r.content ?? {}).map((m) => [st, m] as [string, Media])),
+        ...Object.values(o.requestBody?.content ?? {}).map((m) => ['req', m] as [string, Media]),
+      ];
+      for (const [st, m] of medias) {
+        const values = [m.example, ...Object.values(m.examples ?? {}).map((e) => e.value)].filter((v) => v !== undefined);
+        for (const v of values) {
+          n++;
+          expect(violations(v, m.schema!), `${o.operationId} ${st}`).toEqual([]);
+          if (/^[45]/.test(st)) expect(httpStatusOf((v as { code: string }).code), `${o.operationId} ${st}`).toBe(Number(st));
+        }
+      }
+      const ok = Object.entries(o.responses).find(([st]) => st.startsWith('2'))![1];
+      expect(ok.content?.['application/json']?.example, o.operationId).toBeDefined();
+    }
+    expect(n).toBeGreaterThan(30);
+  });
+
+  it('[RP-R01] 조각이 계약 검사(api:check 규칙 C1 ~ C13)를 통과한다', async () => {
+    const out: string[] = [];
+    const l = vi.spyOn(console, 'log').mockImplementation((...a: unknown[]) => void out.push(a.join(' ')));
+    const e = vi.spyOn(console, 'error').mockImplementation((...a: unknown[]) => void out.push(a.join(' ')));
+    const code = await checkMain([FRAGMENT], { openOperationsFile: EMPTY_OPEN });
+    l.mockRestore();
+    e.mockRestore();
+    expect(out.join('\n')).toContain('계약 검사 통과 — operation 4개');
+    expect(code).toBe(0);
+  });
+});

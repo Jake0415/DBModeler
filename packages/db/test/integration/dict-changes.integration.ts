@@ -8,6 +8,7 @@ import { listDictChanges, DICT_DIRECT_KEY_PREFIX_DB } from '../../src/dict-chang
 import { docHistory, docItems, documents, users } from '../../src/schema.js';
 import type { Pool } from 'pg';
 import { parseDictChangeQuery } from '@neodb/rules';
+import { ensureArea, insertSnapshot } from './snapshot-fixture.js';
 
 // T-P2-201b 사전 변경 내역(SC-16) 조회 도우미 — 원천 appr.doc_items(applied) + appr.documents(done) 실제 DB 시험(앱 계정으로 읽기).
 const migrations = fileURLToPath(new URL('../../migrations', import.meta.url));
@@ -32,6 +33,7 @@ describe('listDictChanges — 변경 내역 목록(0000 ~ 현재 마이그레이
       { id: 'tda', name: '이데이터', mail: 'tda@example.test' },
       { id: 'town', name: '박책임', mail: 'town@example.test' },
     ]);
+    const snap = await insertSnapshot(app.pool, { areaId: await ensureArea(app.pool) }); // 0009: 모델 문서는 제출 사본 필수
     // 1) 결재를 거친 신청 — 단어 추가 · 단어 미사용(DA 승인 → 최종 승인), 반려된 항목 하나
     await db.insert(documents).values([
       { id: 'REQ-1', type: 'dict', line: ['da', 'final'], req: 'tmod', key: 'dict:b1', why: '신규 단어', step: 'done', doneAt: T('2026-12-05T02:00:00Z') },
@@ -39,7 +41,7 @@ describe('listDictChanges — 변경 내역 목록(0000 ~ 현재 마이그레이
       { id: 'REQ-3', type: 'dict', line: ['da', 'final'], req: 'tmod', key: 'dict:b3', why: '진행 중', step: 'final' },
       { id: 'REQ-4', type: 'dict', line: ['da', 'final'], req: 'tmod', key: 'dict:b4', why: '반려됨', step: 'rejected', doneAt: T('2026-12-06T00:00:00Z') },
       { id: 'DIR-1', type: 'dict', line: ['da'], req: 'tda', key: `${DICT_DIRECT_KEY_PREFIX_DB}r1`, why: '오타 보완', step: 'done', doneAt: T('2026-12-06T01:00:00Z') },
-      { id: 'M-1', type: 'model', line: ['da'], req: 'tmod', key: 'model:A', why: '모델', step: 'done', systemCode: 'S1', area: 'A', doneAt: T('2026-12-06T02:00:00Z') },
+      { id: 'M-1', type: 'model', line: ['da'], req: 'tmod', key: 'model:A', why: '모델', step: 'done', systemCode: 'S1', area: 'A', doneAt: T('2026-12-06T02:00:00Z'), snapshotId: snap.id, snapshotHash: snap.hash },
     ]);
     await db.insert(docItems).values([
       { docId: 'REQ-1', key: 'i1', seq: 1, kind: 'word', op: 'add', name: '산출물', abbr: 'OTPT', status: 'applied', after: { id: 'W-100', ver: 1, name: '산출물', abbr: 'OTPT' } },
