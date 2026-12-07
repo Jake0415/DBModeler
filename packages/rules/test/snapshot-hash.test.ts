@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createHash } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+import ts from 'typescript';
 import { canonicalJson, sha256Hex, snapshotHash, submissionOf, type SubmissionSource } from '@neodb/rules';
 
 // T-P2-601 정규화 제출본 · 스냅샷 해시(설계 §13.1 확정 신청 = 고정 → 검증 → 커밋 · 304 지운 항목 제외 · 02-flows 368 snapHash · D-040 ④)
@@ -121,5 +123,27 @@ describe('snapshotHash — 정규화 제출본 해시', () => {
       expect(seen.has(h)).toBe(false);
       seen.add(h);
     }
+  });
+});
+
+describe('[TP2601-02] 입력 형 — model-doc Snapshot(toSnapshot 결과)을 그대로 받는다', () => {
+  it('[RP-R01][TP2601-02] snapshotHash(toSnapshot(doc))가 타입 검사를 통과한다(컴파일러로 확인)', () => {
+    const file = fileURLToPath(new URL('./fixtures/snapshot-hash-types.ts', import.meta.url));
+    const program = ts.createProgram([file], {
+      strict: true, noEmit: true, target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.NodeNext, moduleResolution: ts.ModuleResolutionKind.NodeNext,
+      exactOptionalPropertyTypes: true, noUncheckedIndexedAccess: true, skipLibCheck: true, types: [],
+    });
+    const diags = ts.getPreEmitDiagnostics(program).map((d) => ts.flattenDiagnosticMessageText(d.messageText, " "));
+    expect(diags).toEqual([]);
+  }, 60_000);
+});
+
+describe('[TP2601-08][TP2601-09] 정규화 경계', () => {
+  it('[RP-R01][TP2601-08] NFC로 바꾸면 같아지는 키가 한 객체에 둘이면 오류(어느 값을 쓸지 정할 수 없음)', () => {
+    expect(() => canonicalJson({ 'e\u0301': 1, '\u00e9': 2 })).toThrow(/NFC/);
+    expect(canonicalJson({ '\u00e9': 1 })).toBe(canonicalJson({ 'e\u0301': 1 }));
+  });
+  it('[RP-R01][TP2601-09] 짝 없는 서로게이트는 U+FFFD로 — node:crypto(UTF-8)와 같은 값', () => {
+    for (const c of ['\ud800', 'a\udc00b', '\ud83d', '\ud83d\ude00\ud800']) expect(sha256Hex(c), JSON.stringify(c)).toBe(nodeSha(c));
   });
 });

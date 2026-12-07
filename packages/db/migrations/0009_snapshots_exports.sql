@@ -1,5 +1,5 @@
--- T-P2-601 확정 신청 고정 · 스냅샷 · 산출물 기록(D-040 · 설계 §13.1 · §13.5 · §13.7 · §5.5). 1) drizzle 생성분 2) 손으로 쓴 것: 버전 → 스냅샷 외래 키 · 불변 트리거 · 산출물 전이 트리거 · 역할 권한.
--- 데이터를 지우는 변경 없음 — 칸 · 표 · 제약 · 트리거 추가만. 기존 버전 행은 모두 edit · 고정 없음 · 스냅샷 없음이라 새 검사 제약을 만족한다(review · confirmed 행이 있는 DB는 이 마이그레이션이 멈춘다 — 스냅샷 없이 상태만 바뀐 행이라 손으로 정리해야 한다).
+-- T-P2-601 확정 신청 고정 · 스냅샷 · 산출물 기록(D-040 · 설계 §13.1 · §13.5 · §13.7 · §5.5). 1) drizzle 생성분 + 1-a) 0009 이전 행 채우기(제약 앞) 2) 손으로 쓴 것: 버전 → 스냅샷 외래 키 · 불변 트리거 · 이전 판 표시 보호 · 산출물 전이 트리거 · 역할 권한.
+-- 데이터를 지우는 변경 없음 — 칸 · 표 · 제약 · 트리거 추가와 새 칸 채우기만. 0008까지 쓰던 review · confirmed 버전 · model 결재 문서는 1-a)가 이전 판(legacy) 스냅샷으로 채운 뒤 제약을 건다(TP2601-01).
 CREATE SCHEMA "outputs";
 --> statement-breakpoint
 CREATE TABLE "model"."snapshots" (
@@ -12,9 +12,11 @@ CREATE TABLE "model"."snapshots" (
 	"type_rules_ver" integer DEFAULT 0 NOT NULL,
 	"naming_template_id" text,
 	"naming_template_ver" integer,
+	"base_ver" integer,
+	"base_hash" text,
+	"origin" text DEFAULT 'submit' NOT NULL,
 	"by" text NOT NULL,
 	"at" timestamp with time zone DEFAULT now() NOT NULL,
-	CONSTRAINT "snapshots_area_ver_hash_uq" UNIQUE("area_id","ver","hash"),
 	CONSTRAINT "snapshots_id_area_ver_uq" UNIQUE("id","area_id","ver"),
 	CONSTRAINT "snapshots_id_hash_uq" UNIQUE("id","hash"),
 	CONSTRAINT "snapshots_hash_ck" CHECK ("model"."snapshots"."hash" ~ '^[0-9a-f]{64}$'),
@@ -22,6 +24,8 @@ CREATE TABLE "model"."snapshots" (
 	CONSTRAINT "snapshots_type_rules_ver_ck" CHECK ("model"."snapshots"."type_rules_ver" >= 0),
 	CONSTRAINT "snapshots_naming_ck" CHECK (("model"."snapshots"."naming_template_id" is null) = ("model"."snapshots"."naming_template_ver" is null)),
 	CONSTRAINT "snapshots_body_ck" CHECK (jsonb_typeof("model"."snapshots"."body") = 'object'),
+	CONSTRAINT "snapshots_base_ck" CHECK (("model"."snapshots"."base_ver" is null and "model"."snapshots"."base_hash" is null) or ("model"."snapshots"."base_ver" is not null and "model"."snapshots"."base_hash" is not null and "model"."snapshots"."base_ver" < "model"."snapshots"."ver" and "model"."snapshots"."base_hash" ~ '^[0-9a-f]{64}$')),
+	CONSTRAINT "snapshots_origin_ck" CHECK ("model"."snapshots"."origin" in ('submit', 'legacy')),
 	CONSTRAINT "snapshots_by_ck" CHECK (length(btrim("model"."snapshots"."by")) > 0)
 );
 --> statement-breakpoint
@@ -75,6 +79,7 @@ ALTER TABLE "model"."model_versions" ADD COLUMN "freeze_expires_at" timestamp wi
 ALTER TABLE "model"."model_versions" ADD COLUMN "snapshot_id" uuid;--> statement-breakpoint
 ALTER TABLE "appr"."documents" ADD COLUMN "snapshot_id" uuid;--> statement-breakpoint
 ALTER TABLE "appr"."documents" ADD COLUMN "snapshot_hash" text;--> statement-breakpoint
+ALTER TABLE "appr"."documents" ADD COLUMN "snapshot_legacy" boolean DEFAULT false NOT NULL;--> statement-breakpoint
 ALTER TABLE "model"."snapshots" ADD CONSTRAINT "snapshots_version_fk" FOREIGN KEY ("area_id","ver") REFERENCES "model"."model_versions"("area_id","ver") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "model"."snapshots" ADD CONSTRAINT "snapshots_naming_fk" FOREIGN KEY ("naming_template_id","naming_template_ver") REFERENCES "catalog"."naming_templates"("id","ver") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "outputs"."exports" ADD CONSTRAINT "exports_snapshot_fk" FOREIGN KEY ("snapshot_id","snapshot_hash") REFERENCES "model"."snapshots"("id","hash") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
@@ -85,13 +90,44 @@ CREATE INDEX "exports_doc_idx" ON "outputs"."exports" USING btree ("doc_id");-->
 CREATE INDEX "exports_by_at_idx" ON "outputs"."exports" USING btree ("by","at");--> statement-breakpoint
 ALTER TABLE "appr"."documents" ADD CONSTRAINT "documents_snapshot_fk" FOREIGN KEY ("snapshot_id","snapshot_hash") REFERENCES "model"."snapshots"("id","hash") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 CREATE INDEX "documents_snapshot_idx" ON "appr"."documents" USING btree ("snapshot_id");--> statement-breakpoint
+-- 1-a) 0009 이전 행 채우기(TP2601-01) — 원본 사본(Y.Doc 갱신)은 SQL로 풀 수 없으므로 ‘이전 판’ 스냅샷으로 채운다: origin = legacy, seq = 0, 본문 = 빈 제출본 + legacy 표시,
+--      해시 = 그 본문의 @neodb/rules snapshotHash(= 빈 제출본 '{"entities":[],"memos":[],"relations":[],"views":[]}'의 sha256 — 업그레이드 시험이 같은 값을 확인).
+--      화면은 이전 판이면 보여 주는 사본으로 그 자리에서 계산한다(02-flows §5.5 368). 지우거나 바꾸는 기존 값 없음.
+-- ① review · confirmed 버전 — 버전마다 이전 판 하나를 만들고 snapshot_id로 잇는다
+WITH legacy AS (
+  INSERT INTO "model"."snapshots" ("area_id", "ver", "hash", "body", "seq", "by", "origin")
+  SELECT v."area_id", v."ver", encode(sha256(convert_to('{"entities":[],"memos":[],"relations":[],"views":[]}', 'UTF8')), 'hex'),
+         '{"schemaVer":1,"entities":[],"relations":[],"views":[],"memos":[],"legacy":{"migration":"0009","reason":"0009 이전 판 — 원본 사본 없음"}}'::jsonb, 0, 'migration-0009', 'legacy'
+    FROM "model"."model_versions" v WHERE v."state" IN ('review', 'confirmed') AND v."snapshot_id" IS NULL
+  RETURNING "id", "area_id", "ver"
+)
+UPDATE "model"."model_versions" v SET "snapshot_id" = l."id" FROM legacy l WHERE v."area_id" = l."area_id" AND v."ver" = l."ver";--> statement-breakpoint
+-- ② model 문서가 가리키는 edit 버전(반려 · 회수된 문서) — 그 버전에 이전 판이 없으면 하나 만든다(버전의 snapshot_id는 edit라 그대로 비움)
+INSERT INTO "model"."snapshots" ("area_id", "ver", "hash", "body", "seq", "by", "origin")
+SELECT DISTINCT v."area_id", v."ver", encode(sha256(convert_to('{"entities":[],"memos":[],"relations":[],"views":[]}', 'UTF8')), 'hex'),
+       '{"schemaVer":1,"entities":[],"relations":[],"views":[],"memos":[],"legacy":{"migration":"0009","reason":"0009 이전 판 — 원본 사본 없음"}}'::jsonb, 0, 'migration-0009', 'legacy'
+  FROM "appr"."documents" d
+  JOIN "model"."model_versions" v ON d."area" ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' AND v."area_id" = d."area"::uuid AND v."ver" = d."model_ver"
+ WHERE d."type" = 'model' AND d."snapshot_id" IS NULL AND v."snapshot_id" IS NULL
+   AND NOT EXISTS (SELECT 1 FROM "model"."snapshots" s WHERE s."area_id" = v."area_id" AND s."ver" = v."ver");--> statement-breakpoint
+-- ③ 찾을 수 있는 model 문서 → 그 버전의 스냅샷(버전이 가리키는 것 먼저, 없으면 그 버전의 이전 판)
+UPDATE "appr"."documents" d SET "snapshot_id" = s."id", "snapshot_hash" = s."hash"
+  FROM "model"."model_versions" v, LATERAL (
+    SELECT x."id", x."hash" FROM "model"."snapshots" x WHERE x."area_id" = v."area_id" AND x."ver" = v."ver"
+     ORDER BY (x."id" = v."snapshot_id") DESC NULLS LAST, x."at", x."id" LIMIT 1) s
+ WHERE d."type" = 'model' AND d."snapshot_id" IS NULL
+   AND d."area" ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' AND v."area_id" = d."area"::uuid AND v."ver" = d."model_ver";--> statement-breakpoint
+-- ④ 영역 · 버전을 찾지 못한 옛 model 문서 → 이전 판 표시 + 이전 판 해시(snapshot_id 없음)
+UPDATE "appr"."documents" SET "snapshot_legacy" = true, "snapshot_hash" = encode(sha256(convert_to('{"entities":[],"memos":[],"relations":[],"views":[]}', 'UTF8')), 'hex')
+ WHERE "type" = 'model' AND "snapshot_id" IS NULL;--> statement-breakpoint
 ALTER TABLE "model"."model_versions" ADD CONSTRAINT "model_versions_freeze_ck" CHECK (("model"."model_versions"."frozen_seq" is null and "model"."model_versions"."frozen_hash" is null and "model"."model_versions"."frozen_at" is null and "model"."model_versions"."frozen_by" is null and "model"."model_versions"."freeze_key" is null and "model"."model_versions"."freeze_expires_at" is null)
         or ("model"."model_versions"."frozen_seq" is not null and "model"."model_versions"."frozen_hash" is not null and "model"."model_versions"."frozen_at" is not null and "model"."model_versions"."frozen_by" is not null and "model"."model_versions"."freeze_key" is not null
           and "model"."model_versions"."freeze_expires_at" is not null and "model"."model_versions"."frozen_seq" >= 0 and "model"."model_versions"."frozen_hash" ~ '^[0-9a-f]{64}$' and length(btrim("model"."model_versions"."frozen_by")) > 0
           and length("model"."model_versions"."freeze_key") between 1 and 128 and "model"."model_versions"."freeze_expires_at" > "model"."model_versions"."frozen_at"));--> statement-breakpoint
 ALTER TABLE "model"."model_versions" ADD CONSTRAINT "model_versions_freeze_edit_ck" CHECK ("model"."model_versions"."frozen_seq" is null or "model"."model_versions"."state" = 'edit');--> statement-breakpoint
 ALTER TABLE "model"."model_versions" ADD CONSTRAINT "model_versions_snapshot_ck" CHECK (("model"."model_versions"."state" = 'edit') = ("model"."model_versions"."snapshot_id" is null));--> statement-breakpoint
-ALTER TABLE "appr"."documents" ADD CONSTRAINT "documents_snapshot_ck" CHECK (("appr"."documents"."type" = 'model') = ("appr"."documents"."snapshot_id" is not null) and ("appr"."documents"."snapshot_id" is null) = ("appr"."documents"."snapshot_hash" is null));--> statement-breakpoint
+ALTER TABLE "appr"."documents" ADD CONSTRAINT "documents_snapshot_ck" CHECK (("appr"."documents"."type" = 'model' and "appr"."documents"."snapshot_hash" is not null and (("appr"."documents"."snapshot_id" is not null and not "appr"."documents"."snapshot_legacy") or ("appr"."documents"."snapshot_id" is null and "appr"."documents"."snapshot_legacy")))
+        or ("appr"."documents"."type" = 'dict' and "appr"."documents"."snapshot_id" is null and "appr"."documents"."snapshot_hash" is null and not "appr"."documents"."snapshot_legacy"));--> statement-breakpoint
 
 -- 2-1) 버전 → 스냅샷(서로 가리키는 표라 drizzle 정의 밖) — 버전의 snapshot_id는 같은 (영역, 버전)의 스냅샷만
 ALTER TABLE "model"."model_versions" ADD CONSTRAINT "model_versions_snapshot_fk" FOREIGN KEY ("snapshot_id","area_id","ver") REFERENCES "model"."snapshots"("id","area_id","ver") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
@@ -105,6 +141,22 @@ $$;--> statement-breakpoint
 CREATE TRIGGER snapshots_immutable BEFORE UPDATE OR DELETE ON model.snapshots FOR EACH ROW EXECUTE FUNCTION model.snapshots_immutable();--> statement-breakpoint
 CREATE TRIGGER snapshots_no_truncate BEFORE TRUNCATE ON model.snapshots FOR EACH STATEMENT EXECUTE FUNCTION model.snapshots_immutable();--> statement-breakpoint
 REVOKE ALL ON FUNCTION model.snapshots_immutable() FROM PUBLIC, neodb_app, neodb_ro, neodb_backup;--> statement-breakpoint
+
+-- 2-2b) 이전 판 표시 보호(TP2601-01) — snapshot_legacy는 0009 채우기만 켠다. 새 문서에서 켜거나, 기존 문서에서 바꾸면 막는다(소유 계정 포함).
+CREATE FUNCTION appr.documents_snapshot_legacy_guard() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF TG_OP = 'INSERT' AND NEW.snapshot_legacy THEN
+    RAISE EXCEPTION '이전 판 표시는 0009 마이그레이션만 켭니다(문서 %) — 새 model 문서는 스냅샷을 붙이세요', NEW.id USING ERRCODE = 'restrict_violation';
+  END IF;
+  IF TG_OP = 'UPDATE' AND NEW.snapshot_legacy IS DISTINCT FROM OLD.snapshot_legacy THEN
+    RAISE EXCEPTION '이전 판 표시는 바꿀 수 없습니다(문서 %)', OLD.id USING ERRCODE = 'restrict_violation';
+  END IF;
+  RETURN NEW;
+END
+$$;--> statement-breakpoint
+CREATE TRIGGER documents_snapshot_legacy_guard BEFORE INSERT OR UPDATE OF snapshot_legacy ON appr.documents FOR EACH ROW EXECUTE FUNCTION appr.documents_snapshot_legacy_guard();--> statement-breakpoint
+REVOKE ALL ON FUNCTION appr.documents_snapshot_legacy_guard() FROM PUBLIC, neodb_app, neodb_ro, neodb_backup;
+--> statement-breakpoint
 
 -- 2-3) 산출물 기록 — 덧붙이기 전용에 가깝게: 상태 전이(queued → running → done | failed, queued → done | failed)만, 끝난 행(done · failed)은 고정,
 --      UPDATE로 바꿀 수 있는 칸은 status · file_key · file_sha256 · bytes · line_count(앱 계정 칸 권한과 같음), 지우기 없음.

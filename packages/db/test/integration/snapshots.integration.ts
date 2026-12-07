@@ -101,10 +101,20 @@ describe('스냅샷 · 고정 · 산출물 기록(0009)', () => {
     expect(await pgErr(ro.pool.query("insert into model.snapshots (area_id, ver, hash, body, seq, by) values ($1, 1, $2, '{}', 1, 'x')", [area, hashOf('ro')]))).toBe('25006'); // 읽기 전용 계정은 읽기 전용 트랜잭션이 기본(0002) — 권한(SELECT만)은 아래 권한 표 시험
   });
 
-  it('[RP-R01] 스냅샷 칸 제약 — (영역, 버전, 해시) 고유 · 해시 64자 · 없는 버전 · 명명 템플릿 짝 · 본문은 객체', async () => {
+  it('[RP-R01][TP2601-03][TP2601-04] 스냅샷 칸 제약 — 같은 내용 재신청도 새 행 · 해시 64자 · 없는 버전 · 명명 템플릿 짝 · 본문은 객체 · 비교 기준(직전 확정본) 짝', async () => {
     const h = hashOf('dup');
-    await insertSnapshot(app.pool, { areaId: area, hash: h });
-    expect(await pgErr(insertSnapshot(app.pool, { areaId: area, hash: h }))).toBe('23505 snapshots_area_ver_hash_uq');
+    const first = await insertSnapshot(app.pool, { areaId: area, hash: h, seq: 5 });
+    // [TP2601-03] 회수 · 반려 뒤 같은 내용으로 다시 신청하면 새 행(자기 고정 순번 · 산출 판) — (영역, 버전, 해시) 고유 없음
+    const again = await insertSnapshot(app.pool, { areaId: area, hash: h, seq: 9 });
+    expect(again.id).not.toBe(first.id);
+    const uq = await su.pool.query<{ n: number }>("select count(*)::int n from pg_constraint where conname = 'snapshots_area_ver_hash_uq'");
+    expect(uq.rows[0]!.n).toBe(0);
+    // [TP2601-04] 비교 기준 = 제출 버전의 직전 확정본(base_ver · base_hash 둘 다 또는 둘 다 없음, base_ver < ver)
+    const ins = (base: [number | null, string | null], ver = 1) => app.pool.query("insert into model.snapshots (area_id, ver, hash, body, seq, by, base_ver, base_hash) values ($1, $2, $3, '{}', 1, 'x', $4, $5)", [area, ver, hashOf(String(Math.random())), base[0], base[1]]);
+    expect(await pgErr(ins([null, hashOf('b')]))).toBe('23514 snapshots_base_ck');
+    expect(await pgErr(ins([1, hashOf('b')]))).toBe('23514 snapshots_base_ck');
+    expect(await pgErr(ins([null, null]))).toBe('ok');
+    expect(await pgErr(app.pool.query("insert into model.snapshots (area_id, ver, hash, body, seq, by, origin) values ($1, 1, $2, '{}', 1, 'x', 'import')", [area, hashOf('o')]))).toBe('23514 snapshots_origin_ck');
     expect(await pgErr(insertSnapshot(app.pool, { areaId: area, hash: 'sha256:abc' }))).toBe('23514 snapshots_hash_ck');
     expect(await pgErr(insertSnapshot(app.pool, { areaId: area, ver: 9 }))).toBe('23503 snapshots_version_fk');
     expect(await pgErr(insertSnapshot(app.pool, { areaId: area, seq: -1 }))).toBe('23514 snapshots_seq_ck');

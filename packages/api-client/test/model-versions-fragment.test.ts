@@ -133,6 +133,36 @@ describe('model-versions 계약 조각 — operation · x-perm · x-errors', () 
     expect(op('approvalsListSnapshotItems').parameters!.map((p) => p.name ?? p.$ref)).toEqual(expect.arrayContaining(['q', 'changed']));
   });
 
+  it('[RP-R01][TP2601-03] 재신청마다 새 스냅샷 행 — 기존 스냅샷 재사용 문구 없음', () => {
+    const d = op('modelVersionsSubmit').description!;
+    expect(d).not.toMatch(/재사용/);
+    expect(d).toMatch(/신청마다 새 model[.]snapshots 행/);
+  });
+
+  it('[RP-R01][TP2601-04] 비교 기준 = 제출 버전의 직전 확정본(신청 때 기록) — 영역의 최신 확정본이 아니다', () => {
+    expect(S.ModelSnapshotMeta!.required).toEqual(expect.arrayContaining(['baseVer', 'baseHash', 'origin']));
+    expect(S.SnapshotItemPage!.required).toEqual(expect.arrayContaining(['baseVer', 'baseHash']));
+    const d = op('approvalsListSnapshotItems').description!;
+    expect(d).toMatch(/신청 때 기록한/);
+    expect(d).not.toMatch(/마지막 confirmed/);
+    expect(JSON.stringify(S.SnapshotItemChange)).not.toMatch(/최신/);
+  });
+
+  it('[RP-R01][TP2601-05] 문서별 열람 거절은 404(존재를 숨김) — 403은 권한 없음 · 범위 밖 영역만', () => {
+    for (const id of ['modelVersionsGetSnapshot', 'approvalsListSnapshotItems']) {
+      const o = op(id);
+      expect(o.description, id).toMatch(/404/);
+      const ex403 = Object.values(o.responses['403']!.content!['application/json']!.examples!).map((e) => JSON.stringify(e.value));
+      for (const e of ex403) expect(e, id).not.toMatch(/결재선|신청자|제출 사본/);
+      expect(o.description, id).not.toMatch(/403 FORBIDDEN —|아니면 403 FORBIDDEN/);
+    }
+  });
+
+  it('[RP-R01][TP2601-06] 422 예시에 논리/물리 미동기화(sync · syncPend) 항목', () => {
+    const v = op('modelVersionsSubmit').responses['422']!.content!['application/json']!.examples!.VALIDATION_MODEL_CHECK!.value as { detail: { items: Array<{ grp: string; code: string }> } };
+    expect(v.detail.items.some((i) => i.grp === 'sync' && i.code === 'syncPend')).toBe(true);
+  });
+
   it('[RP-R01] 모든 예시(요청 · 응답)가 자기 스키마에 맞고 오류 예시 code가 그 상태와 맞는다', () => {
     let n = 0;
     for (const o of ops) {

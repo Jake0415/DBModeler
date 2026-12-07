@@ -15,9 +15,14 @@ const modelNs = pgSchema('model');
  *
  * body = model-doc toSnapshot 결과 그대로(메타 · 참조 사본 내용 포함 — 다음 작업 버전을 fromSnapshot으로 시작하는 원본).
  * hash = @neodb/rules snapshotHash(body) = sha256(키 정렬 JSON(submissionOf(body))) 64자 — 메타 · imp · 지운 항목 · 참조 사본 내용은 해시에 들지 않는다.
- * (area_id, ver, hash) 고유 — 같은 버전을 같은 내용으로 다시 신청하면(반려 · 회수 뒤) 새 행을 만들지 않고 기존 스냅샷을 쓴다(602).
+ * 신청마다 새 행(TP2601-03) — 반려 · 회수 뒤 같은 내용으로 다시 신청해도 그 신청의 고정 순번 · 산출 규칙 판 · 비교 기준을 가진 새 행. 해시는 같을 수 있다(고유 제약 없음).
+ * 비교 기준(TP2601-04) = 제출 버전의 직전 확정본(model_versions.base_ver의 스냅샷) 버전 · 해시를 신청 때 기록 — 결재함 [제출 사본 항목] ‘변경분’이 뒤에 확정이 더 생겨도 흔들리지 않는다.
+ * origin: submit(확정 신청) · legacy(0009 이전 행을 채운 이전 판 — 본문은 빈 제출본 + legacy 표시, 02-flows 368 ‘옛 문서는 보여 주는 사본으로 계산’).
  * 버전 행을 지우면(영역 영구 삭제) 스냅샷이 막는다(no action) — 결재 문서가 가리키는 감사 근거라서. 보관 · 정리 방식은 P6(영역 영구 삭제 작업).
  */
+/** 스냅샷 출처 — @neodb/domain MODEL_SNAPSHOT_ORIGINS와 같다 */
+export const SNAPSHOT_ORIGINS_DB = ['submit', 'legacy'] as const;
+
 export const snapshots = modelNs.table(
   'snapshots',
   {
@@ -35,11 +40,14 @@ export const snapshots = modelNs.table(
     /** 신청 때 시스템 명명 템플릿 판(§13.7) — 둘 다 있거나 둘 다 없다 */
     namingTemplateId: text('naming_template_id'),
     namingTemplateVer: integer('naming_template_ver'),
+    /** 비교 기준 — 제출 버전의 직전 확정 버전 · 그 스냅샷 해시(첫 버전 · 이전 판은 없음) */
+    baseVer: integer('base_ver'),
+    baseHash: text('base_hash'),
+    origin: text('origin', { enum: SNAPSHOT_ORIGINS_DB }).notNull().default('submit'),
     by: text('by').notNull(),
     at: timestamp('at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
-    unique('snapshots_area_ver_hash_uq').on(t.areaId, t.ver, t.hash),
     /** model_versions.snapshot_id 복합 외래 키 대상 — 버전과 스냅샷의 (영역, 버전)이 같아야 한다 */
     unique('snapshots_id_area_ver_uq').on(t.id, t.areaId, t.ver),
     /** appr.documents · outputs.exports (snapshot_id, snapshot_hash) 복합 외래 키 대상 — 문서의 해시가 스냅샷 해시와 같아야 한다 */
@@ -52,6 +60,8 @@ export const snapshots = modelNs.table(
     check('snapshots_type_rules_ver_ck', sql`${t.typeRulesVer} >= 0`),
     check('snapshots_naming_ck', sql`(${t.namingTemplateId} is null) = (${t.namingTemplateVer} is null)`),
     check('snapshots_body_ck', sql`jsonb_typeof(${t.body}) = 'object'`),
+    check('snapshots_base_ck', sql`(${t.baseVer} is null and ${t.baseHash} is null) or (${t.baseVer} is not null and ${t.baseHash} is not null and ${t.baseVer} < ${t.ver} and ${t.baseHash} ~ '^[0-9a-f]{64}$')`),
+    check('snapshots_origin_ck', sql`${t.origin} in ('submit', 'legacy')`),
     check('snapshots_by_ck', sql`length(btrim(${t.by})) > 0`),
   ],
 );

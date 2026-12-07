@@ -82,6 +82,11 @@ export const documents = appr.table(
     snapshotId: uuid('snapshot_id'),
     /** 모델: 제출 사본 해시 64자 — snapshots.hash와 같아야 한다(복합 외래 키). 결재함 · DDL · 산출물이 같은 값(02-flows 368) */
     snapshotHash: text('snapshot_hash'),
+    /**
+     * 0009 이전 model 문서 중 영역 · 버전을 찾지 못해 스냅샷을 붙이지 못한 것(TP2601-01) — snapshot_id 없이 이전 판 해시만. 마이그레이션만 켠다:
+     * 새 문서 · 수정으로 켜거나 끄는 것은 트리거 appr.documents_snapshot_legacy_guard가 막는다(0009 SQL).
+     */
+    snapshotLegacy: boolean('snapshot_legacy').notNull().default(false),
   },
   (t) => [
     uniqueIndex('documents_key_open_uq').on(t.key).where(sql`${t.step} in ${list(APPR_REVIEW_STEPS_DB)}`),
@@ -96,7 +101,11 @@ export const documents = appr.table(
     check('documents_rev_ck', sql`${t.rev} >= 1`),
     foreignKey({ name: 'documents_snapshot_fk', columns: [t.snapshotId, t.snapshotHash], foreignColumns: [snapshots.id, snapshots.hash] }),
     index('documents_snapshot_idx').on(t.snapshotId),
-    check('documents_snapshot_ck', sql`(${t.type} = 'model') = (${t.snapshotId} is not null) and (${t.snapshotId} is null) = (${t.snapshotHash} is null)`),
+    check(
+      'documents_snapshot_ck',
+      sql`(${t.type} = 'model' and ${t.snapshotHash} is not null and ((${t.snapshotId} is not null and not ${t.snapshotLegacy}) or (${t.snapshotId} is null and ${t.snapshotLegacy})))
+        or (${t.type} = 'dict' and ${t.snapshotId} is null and ${t.snapshotHash} is null and not ${t.snapshotLegacy})`,
+    ),
     check('documents_done_ck', sql`(${t.step} in ${list(APPR_REVIEW_STEPS_DB)}) = (${t.doneAt} is null)`),
   ],
 );

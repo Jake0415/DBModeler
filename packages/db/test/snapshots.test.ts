@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { getTableConfig, type PgTable } from 'drizzle-orm/pg-core';
-import { DBMS_LIST, DDL_DOWNLOADABLE_BASIS, DDL_PRESETS, EXPORT_KINDS, EXPORT_STATUSES, MODEL_VERSION_STATES } from '@neodb/domain';
+import { MODEL_SNAPSHOT_ORIGINS, DBMS_LIST, DDL_DOWNLOADABLE_BASIS, DDL_PRESETS, EXPORT_KINDS, EXPORT_STATUSES, MODEL_VERSION_STATES } from '@neodb/domain';
 // 표 정의는 schema.ts에서 읽는다(schema-catalog ↔ schema.ts 순환 — 진입을 schema.ts로, 앱의 index.ts와 같은 순서)
 import {
   DDL_PRESETS_DB, EXPORT_API_COLUMNS, EXPORT_BASIS_KINDS_DB, EXPORT_DBMS_DB, EXPORT_INTERNAL_COLUMNS, EXPORT_KINDS_DB, EXPORT_STATUSES_DB, EXPORT_UPDATABLE_COLS,
-  documents, modelVersions, outputExports, snapshots,
+  SNAPSHOT_ORIGINS_DB, documents, modelVersions, outputExports, snapshots,
 } from '../src/schema.js';
 
 // T-P2-601 스냅샷 · 고정 칸 · 산출물 기록 정의(drizzle — 마이그레이션 0009가 여기서 생성). DB 동작은 integration/snapshots.integration.ts.
@@ -26,8 +26,10 @@ describe('0009 표 정의', () => {
 
   it('[RP-R01] model.snapshots — 칸 · 고유 · 외래 키', () => {
     expect(cfg(snapshots).schema).toBe('model');
-    expect(colNames(snapshots)).toEqual(['id', 'area_id', 'ver', 'hash', 'body', 'seq', 'type_rules_ver', 'naming_template_id', 'naming_template_ver', 'by', 'at']);
-    expect(cfg(snapshots).uniqueConstraints.map((u) => u.getName()).sort()).toEqual(['snapshots_area_ver_hash_uq', 'snapshots_id_area_ver_uq', 'snapshots_id_hash_uq']);
+    expect(colNames(snapshots)).toEqual(['id', 'area_id', 'ver', 'hash', 'body', 'seq', 'type_rules_ver', 'naming_template_id', 'naming_template_ver', 'base_ver', 'base_hash', 'origin', 'by', 'at']);
+    // [TP2601-03] 신청마다 새 행 — (영역, 버전, 해시) 고유 없음
+    expect(cfg(snapshots).uniqueConstraints.map((u) => u.getName()).sort()).toEqual(['snapshots_id_area_ver_uq', 'snapshots_id_hash_uq']);
+    expect(SNAPSHOT_ORIGINS_DB).toEqual(MODEL_SNAPSHOT_ORIGINS);
     expect(fks(snapshots)).toEqual([
       'snapshots_naming_fk: naming_template_id,naming_template_ver → catalog.naming_templates(id,ver)',
       'snapshots_version_fk: area_id,ver → model.model_versions(area_id,ver)',

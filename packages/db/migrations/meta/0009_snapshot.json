@@ -1,5 +1,5 @@
 {
-  "id": "dc67bddb-ab48-4004-8672-171390e2f790",
+  "id": "68e3a5bd-35d9-4130-b1ec-ba87349bcbb9",
   "prevId": "25d689a4-c362-480d-aa95-74985e716aa9",
   "version": "7",
   "dialect": "postgresql",
@@ -3815,6 +3815,13 @@
           "type": "text",
           "primaryKey": false,
           "notNull": false
+        },
+        "snapshot_legacy": {
+          "name": "snapshot_legacy",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
         }
       },
       "indexes": {
@@ -3949,7 +3956,7 @@
         },
         "documents_snapshot_ck": {
           "name": "documents_snapshot_ck",
-          "value": "(\"appr\".\"documents\".\"type\" = 'model') = (\"appr\".\"documents\".\"snapshot_id\" is not null) and (\"appr\".\"documents\".\"snapshot_id\" is null) = (\"appr\".\"documents\".\"snapshot_hash\" is null)"
+          "value": "(\"appr\".\"documents\".\"type\" = 'model' and \"appr\".\"documents\".\"snapshot_hash\" is not null and ((\"appr\".\"documents\".\"snapshot_id\" is not null and not \"appr\".\"documents\".\"snapshot_legacy\") or (\"appr\".\"documents\".\"snapshot_id\" is null and \"appr\".\"documents\".\"snapshot_legacy\")))\n        or (\"appr\".\"documents\".\"type\" = 'dict' and \"appr\".\"documents\".\"snapshot_id\" is null and \"appr\".\"documents\".\"snapshot_hash\" is null and not \"appr\".\"documents\".\"snapshot_legacy\")"
         },
         "documents_done_ck": {
           "name": "documents_done_ck",
@@ -5544,6 +5551,25 @@
           "primaryKey": false,
           "notNull": false
         },
+        "base_ver": {
+          "name": "base_ver",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "base_hash": {
+          "name": "base_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "origin": {
+          "name": "origin",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'submit'"
+        },
         "by": {
           "name": "by",
           "type": "text",
@@ -5623,15 +5649,6 @@
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
-        "snapshots_area_ver_hash_uq": {
-          "name": "snapshots_area_ver_hash_uq",
-          "nullsNotDistinct": false,
-          "columns": [
-            "area_id",
-            "ver",
-            "hash"
-          ]
-        },
         "snapshots_id_area_ver_uq": {
           "name": "snapshots_id_area_ver_uq",
           "nullsNotDistinct": false,
@@ -5671,6 +5688,14 @@
         "snapshots_body_ck": {
           "name": "snapshots_body_ck",
           "value": "jsonb_typeof(\"model\".\"snapshots\".\"body\") = 'object'"
+        },
+        "snapshots_base_ck": {
+          "name": "snapshots_base_ck",
+          "value": "(\"model\".\"snapshots\".\"base_ver\" is null and \"model\".\"snapshots\".\"base_hash\" is null) or (\"model\".\"snapshots\".\"base_ver\" is not null and \"model\".\"snapshots\".\"base_hash\" is not null and \"model\".\"snapshots\".\"base_ver\" < \"model\".\"snapshots\".\"ver\" and \"model\".\"snapshots\".\"base_hash\" ~ '^[0-9a-f]{64}$')"
+        },
+        "snapshots_origin_ck": {
+          "name": "snapshots_origin_ck",
+          "value": "\"model\".\"snapshots\".\"origin\" in ('submit', 'legacy')"
         },
         "snapshots_by_ck": {
           "name": "snapshots_by_ck",

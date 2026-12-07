@@ -57,6 +57,9 @@
                         "typeRulesVer": 4,
                         "namingTemplateId": "default",
                         "namingTemplateVer": 1,
+                        "baseVer": 2,
+                        "baseHash": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+                        "origin": "submit",
                         "by": "u-modeler-1",
                         "at": "2026-12-08T09:00:00Z"
                       },
@@ -77,6 +80,9 @@
                         "typeRulesVer": 4,
                         "namingTemplateId": "default",
                         "namingTemplateVer": 1,
+                        "baseVer": 1,
+                        "baseHash": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+                        "origin": "submit",
                         "by": "u-modeler-1",
                         "at": "2026-12-08T09:00:00Z"
                       },
@@ -136,7 +142,7 @@
             }
           },
           "403": {
-            "description": "권한 없음 · 범위 밖 · 결재 중 제출 사본(신청자 · 결재선만)",
+            "description": "권한 없음 · 범위 밖 영역(문서별 열람 거절은 404)",
             "content": {
               "application/json": {
                 "schema": {
@@ -211,7 +217,7 @@
           "model-versions"
         ],
         "summary": "모델 확정 신청(PN-38) — 고정 → 검증 → 커밋",
-        "description": "설계 §13.1 · D-040. 트랜잭션 주인 = modeling(§13.5). ① API가 collab 내부 RPC freeze(areaId, ver, key = Idempotency-Key)로 고정 — collab이 새 쓰기를 거부하고 대기 갱신을 내구 저장한 뒤 { seq, at, hash }를 돌려주고, API가 model_versions 고정 칸(frozen_* · freeze_key · freeze_expires_at = at + MODEL_FREEZE_TTL_SEC 기본 600초)을 기록 + NOTIFY model_version_state(frozen). ② 고정 순번까지의 문서로 model-doc toSnapshot → @neodb/rules snapshotHash로 해시를 다시 계산해 고정 해시와 맞춰 보고(다르면 500 · 고정 해제), 모델 검증 재검사(막음 0건이어야 — 아니면 422 VALIDATION_MODEL_CHECK, detail = { block, warn, items }, 고정 해제 unfreeze(check_failed)). ③ 한 트랜잭션에서 model.snapshots(같은 (영역, 버전, 해시)가 있으면 그 행 재사용) · appr.documents(type = model, snapshot_id · snapshot_hash, 결재선 = lineFor 스냅샷) · 버전 state = review · snapshot_id + 고정 칸 비움 · 감사 · 알림 outbox를 커밋하고 NOTIFY(review). 커밋 실패면 unfreeze(commit_failed). 같은 Idempotency-Key 재시도는 같은 결과(201 같은 본문, 0006). 같은 키 다른 본문 · 처리 중이면 409 CONFLICT_DUPLICATE(field Idempotency-Key). 다른 키로 이미 고정 중이면 409 CONFLICT_FROZEN, 버전이 edit가 아니면(결재 중 · 확정됨) 409 CONFLICT_STATE, expectedRev가 다르거나 고정 순번이 expectedSeq보다 크면(그사이 남의 저장) 409 CONFLICT_STALE_REVISION(detail.frozenSeq — 고정은 풀고 돌려준다), collab에 닿지 못하면 503 SERVER_UNAVAILABLE. 권한: model.submit(모델러) + 그 시스템 담당(범위 밖 403 FORBIDDEN_SCOPE). 회수는 이 경로가 아니라 approvals POST /api/v1/approvals/{id}/withdraw(approvalsWithdraw — x-perm에 model.submit 포함)를 쓴다 — 회수 · 반려되면 버전은 edit로(snapshot_id 비움, 문서는 계속 스냅샷을 가리킴).",
+        "description": "설계 §13.1 · D-040. 트랜잭션 주인 = modeling(§13.5). ① API가 collab 내부 RPC freeze(areaId, ver, key = Idempotency-Key)로 고정 — collab이 새 쓰기를 거부하고 대기 갱신을 내구 저장한 뒤 { seq, at, hash }를 돌려주고, API가 model_versions 고정 칸(frozen_* · freeze_key · freeze_expires_at = at + MODEL_FREEZE_TTL_SEC 기본 600초)을 기록 + NOTIFY model_version_state(frozen). ② 고정 순번까지의 문서로 model-doc toSnapshot → @neodb/rules snapshotHash로 해시를 다시 계산해 고정 해시와 맞춰 보고(다르면 500 · 고정 해제), 모델 검증 재검사(막음 0건이어야 — 아니면 422 VALIDATION_MODEL_CHECK, detail = { block, warn, items }, 고정 해제 unfreeze(check_failed)). ③ 한 트랜잭션에서 신청마다 새 model.snapshots 행(같은 내용이면 해시는 같아도 그 신청의 고정 순번 · 타입 규칙 판 · 명명 템플릿 판 · 비교 기준 base_ver · base_hash를 가진다 — TP2601-03) · appr.documents(type = model, snapshot_id · snapshot_hash, 결재선 = lineFor 스냅샷) · 버전 state = review · snapshot_id + 고정 칸 비움 · 감사 · 알림 outbox를 커밋하고 NOTIFY(review). 커밋 실패면 unfreeze(commit_failed). 같은 Idempotency-Key 재시도는 같은 결과(201 같은 본문, 0006). 같은 키 다른 본문 · 처리 중이면 409 CONFLICT_DUPLICATE(field Idempotency-Key). 다른 키로 이미 고정 중이면 409 CONFLICT_FROZEN, 버전이 edit가 아니면(결재 중 · 확정됨) 409 CONFLICT_STATE, expectedRev가 다르거나 고정 순번이 expectedSeq보다 크면(그사이 남의 저장) 409 CONFLICT_STALE_REVISION(detail.frozenSeq — 고정은 풀고 돌려준다), collab에 닿지 못하면 503 SERVER_UNAVAILABLE. 권한: model.submit(모델러) + 그 시스템 담당(범위 밖 403 FORBIDDEN_SCOPE). 회수는 이 경로가 아니라 approvals POST /api/v1/approvals/{id}/withdraw(approvalsWithdraw — x-perm에 model.submit 포함)를 쓴다 — 회수 · 반려되면 버전은 edit로(snapshot_id 비움, 문서는 계속 스냅샷을 가리킴).",
         "x-perm": "model.submit",
         "x-errors": [
           "AUTH_REQUIRED",
@@ -470,9 +476,9 @@
                   "VALIDATION_MODEL_CHECK": {
                     "value": {
                       "code": "VALIDATION_MODEL_CHECK",
-                      "message": "확정 신청하지 않았습니다. 모델 검증에 막는 항목 1건이 있습니다. 막는 항목을 고친 뒤 다시 신청하세요",
+                      "message": "확정 신청하지 않았습니다. 모델 검증에 막는 항목 2건이 있습니다. 막는 항목을 고친 뒤 다시 신청하세요",
                       "detail": {
-                        "block": 1,
+                        "block": 2,
                         "warn": 0,
                         "items": [
                           {
@@ -484,6 +490,17 @@
                             "ai": "a12",
                             "a": "부서번호",
                             "msg": "같은 엔터티에 물리명 DEPT_NO가 두 번 있습니다"
+                          },
+                          {
+                            "grp": "sync",
+                            "code": "syncPend",
+                            "lvl": "block",
+                            "e": "e2",
+                            "en": "부서",
+                            "ai": null,
+                            "a": null,
+                            "msg": "논리 모델 변경이 물리 모델에 반영되지 않았습니다",
+                            "sync": "e2.name"
                           }
                         ]
                       }
@@ -545,7 +562,7 @@
           "model-versions"
         ],
         "summary": "확정본 · 제출 사본 읽기(§5.5 · 6.1 getModelData) — ?hash=로 특정 사본",
-        "description": "hash가 없으면 그 버전의 지금 스냅샷(review = 제출 사본, confirmed = 확정본 — model_versions.snapshot_id). edit 버전은 스냅샷이 없어 404(작업본은 WS /collab). hash가 있으면 그 버전의 그 해시 사본(반려 · 회수된 사본 포함 — kind = ended), 없으면 404. 권한: model.view + 열람 범위(범위 밖 403 FORBIDDEN_SCOPE). §13.2 324: 결재 중 제출 사본(kind = review)과 반려 · 회수 사본(ended)은 그 결재 문서를 볼 수 있는 사람(신청자 · 결재선 — rules canUserSeeDoc)만, 아니면 403 FORBIDDEN — 화면은 마지막 확정본으로 돌린다. 확정본은 조회 범위 안 누구나.",
+        "description": "hash가 없으면 그 버전의 지금 스냅샷(review = 제출 사본, confirmed = 확정본 — model_versions.snapshot_id). edit 버전은 스냅샷이 없어 404(작업본은 WS /collab). hash가 있으면 그 버전의 그 해시 사본(반려 · 회수된 사본 포함 — kind = ended), 없으면 404. 권한: model.view + 열람 범위(범위 밖 403 FORBIDDEN_SCOPE). §13.2 324: 결재 중 제출 사본(kind = review)과 반려 · 회수 사본(ended)은 그 결재 문서를 볼 수 있는 사람(신청자 · 결재선 — rules canUserSeeDoc)만, 아니면 404 NOT_FOUND(문서 존재를 숨김 — APPR_HIDDEN_ERROR · approvalsGet과 같음, TP2601-05) — 화면은 마지막 확정본으로 돌린다. 403은 문서와 상관없는 공통 거절(권한 없음 FORBIDDEN · 범위 밖 영역 FORBIDDEN_SCOPE)만. 확정본은 조회 범위 안 누구나.",
         "x-perm": "model.view",
         "x-errors": [
           "AUTH_REQUIRED",
@@ -594,6 +611,9 @@
                     "typeRulesVer": 4,
                     "namingTemplateId": "default",
                     "namingTemplateVer": 1,
+                    "baseVer": 2,
+                    "baseHash": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+                    "origin": "submit",
                     "by": "u-modeler-1",
                     "at": "2026-12-08T09:00:00Z"
                   },
@@ -671,7 +691,7 @@
             }
           },
           "403": {
-            "description": "권한 없음 · 범위 밖 · 결재 중 제출 사본(신청자 · 결재선만)",
+            "description": "권한 없음 · 범위 밖 영역(문서별 열람 거절은 404)",
             "content": {
               "application/json": {
                 "schema": {
@@ -687,7 +707,7 @@
                   "FORBIDDEN": {
                     "value": {
                       "code": "FORBIDDEN",
-                      "message": "신청자 · 결재선만 결재 중 제출 사본을 볼 수 있습니다"
+                      "message": "모델러 · 업무 담당자 · DA · 기관 담당자 · Admin · 감리만 모델을 조회할 수 있습니다"
                     }
                   },
                   "FORBIDDEN_SCOPE": {
@@ -746,7 +766,7 @@
           "model-versions"
         ],
         "summary": "결재함 [제출 사본 항목] 탭 — 엔터티 · 속성 줄 목록(찾기 · 변경분만 · 쪽 나눔)",
-        "description": "02-flows §5.5 561. 모델 문서(type = model)의 snapshot_id 사본을 엔터티 · 속성 한 줄씩(엔터티 이름 → 속성 순서) 펼친다. 참조 사본 엔터티는 뺀다. change = 직전 확정본(그 영역의 마지막 confirmed 버전 스냅샷) 대비, changed = true면 add · change · del만. 열람: rules canUserSeeDoc(결재 중 = 신청자 · 결재선, 끝난 문서 = 조회 범위) — 볼 수 없거나 사전 문서면 404 NOT_FOUND(APPR_HIDDEN_ERROR — 존재를 숨김). 권한: model.view.",
+        "description": "02-flows §5.5 561. 모델 문서(type = model)의 snapshot_id 사본을 엔터티 · 속성 한 줄씩(엔터티 이름 → 속성 순서) 펼친다. 참조 사본 엔터티는 뺀다. change = 그 사본에 신청 때 기록한 비교 기준(제출 버전의 직전 확정본 — snapshots.base_ver · base_hash) 대비(TP2601-04 — 영역의 최신 확정본이 아니다: 확정 직후 자기 자신이나 뒤 버전과 비교하지 않는다), changed = true면 add · change · del만. 이전 판(origin = legacy) 사본은 줄이 없다. 열람: rules canUserSeeDoc(결재 중 = 신청자 · 결재선, 끝난 문서 = 조회 범위) — 볼 수 없거나 사전 문서면 404 NOT_FOUND(APPR_HIDDEN_ERROR — 존재를 숨김, TP2601-05). 403은 권한 없음 · 범위 밖 영역만. 권한: model.view.",
         "x-perm": "model.view",
         "x-errors": [
           "AUTH_REQUIRED",
@@ -831,7 +851,8 @@
                   "nextCursor": null,
                   "total": 2,
                   "snapshotHash": "sha256:7baf81d351d627c3165f70e65629e820ee6bd1a804e45e49dcdef6cb5dc2df06",
-                  "baseVer": 2
+                  "baseVer": 2,
+                  "baseHash": "sha256:1111111111111111111111111111111111111111111111111111111111111111"
                 }
               }
             }
@@ -892,7 +913,7 @@
             }
           },
           "403": {
-            "description": "권한 없음 · 범위 밖 · 결재 중 제출 사본(신청자 · 결재선만)",
+            "description": "권한 없음 · 범위 밖 영역(문서별 열람 거절은 404)",
             "content": {
               "application/json": {
                 "schema": {
@@ -1122,6 +1143,9 @@
           "typeRulesVer",
           "namingTemplateId",
           "namingTemplateVer",
+          "baseVer",
+          "baseHash",
+          "origin",
           "by",
           "at"
         ],
@@ -1162,6 +1186,33 @@
               "null"
             ],
             "minimum": 1
+          },
+          "baseVer": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "description": "비교 기준 — 제출 버전의 직전 확정 버전(model_versions.base_ver), 신청 때 기록(TP2601-04). 첫 버전 · 이전 판은 null"
+          },
+          "baseHash": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SnapHashLabel"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "비교 기준 확정본의 해시(신청 때 기록)"
+          },
+          "origin": {
+            "type": "string",
+            "enum": [
+              "submit",
+              "legacy"
+            ],
+            "description": "@neodb/domain MODEL_SNAPSHOT_ORIGINS — legacy = 0009 이전 행을 채운 이전 판(본문은 빈 제출본, 화면은 그 자리에서 계산 — 02-flows 368)"
           },
           "by": {
             "type": "string"
@@ -1361,7 +1412,7 @@
           "del",
           "same"
         ],
-        "description": "직전 확정본 대비(안정 id로 짝짓기 — 목업 compOf · WR-17). 직전 확정본이 없으면 모두 add"
+        "description": "그 사본의 비교 기준(신청 때 기록한 직전 확정본 baseVer · baseHash) 대비 — 안정 id로 짝짓기(목업 compOf · WR-17). 비교 기준이 없으면 모두 add"
       },
       "SnapshotItemRow": {
         "type": "object",
@@ -1434,7 +1485,8 @@
           "nextCursor",
           "total",
           "snapshotHash",
-          "baseVer"
+          "baseVer",
+          "baseHash"
         ],
         "properties": {
           "items": {
@@ -1462,7 +1514,18 @@
               "integer",
               "null"
             ],
-            "description": "비교한 직전 확정 버전"
+            "description": "비교 기준 — 사본에 기록된 직전 확정 버전(뒤에 확정이 더 생겨도 바뀌지 않는다)"
+          },
+          "baseHash": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SnapHashLabel"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "비교 기준 확정본 해시"
           }
         }
       }

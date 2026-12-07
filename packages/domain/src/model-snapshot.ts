@@ -123,6 +123,10 @@ export interface ModelVersionStateNotice {
   at: string;
 }
 
+/** ISO 8601 날짜-시각(UTC Z 또는 ±hh:mm)이고 실제로 있는 시각인지 */
+const ISO_TIME_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?(Z|[+-]\d{2}:\d{2})$/;
+const isIsoTime = (s: string): boolean => ISO_TIME_RE.test(s) && !Number.isNaN(Date.parse(s));
+
 const utf8Len = (s: string): number => {
   let n = 0;
   for (const ch of s) {
@@ -157,7 +161,7 @@ export function decodeModelVersionStateNotice(payload: string): ModelVersionStat
     nullable(o.seq, (y) => Number.isInteger(y) && (y as number) >= 0) &&
     nullable(o.hash, (y) => typeof y === 'string' && isSnapshotHash(y)) &&
     nullable(o.docId, (y) => typeof y === 'string') &&
-    typeof o.at === 'string';
+    typeof o.at === 'string' && isIsoTime(o.at);
   if (!valid) return null;
   return {
     areaId: o.areaId as string, ver: o.ver as number, event: o.event as ModelVersionStateEvent, state: o.state as ModelVersionState,
@@ -167,8 +171,8 @@ export function decodeModelVersionStateNotice(payload: string): ModelVersionStat
 
 /* ---------- 모델 검증(확정 신청 재검사 — 422 VALIDATION_MODEL_CHECK detail) ---------- */
 
-/** 목업 modelCheck item.grp — 표준 · 이름 · 구조 */
-export const MODEL_CHECK_GROUPS = ['std', 'name', 'struct'] as const;
+/** 목업 modelCheck item.grp — 표준 · 이름 · 구조 · 논리/물리 미동기화(syncPend — app.js 2065, 저장 규칙 2 · 4: 신청을 막고 저장은 막지 않음) */
+export const MODEL_CHECK_GROUPS = ['std', 'name', 'struct', 'sync'] as const;
 export type ModelCheckGroup = (typeof MODEL_CHECK_GROUPS)[number];
 export const MODEL_CHECK_LEVELS = ['block', 'warn'] as const;
 export type ModelCheckLevel = (typeof MODEL_CHECK_LEVELS)[number];
@@ -185,6 +189,8 @@ export interface ModelCheckItem {
   ai: string | null;
   a: string | null;
   msg: string;
+  /** sync 항목: 미동기화 키(목업 d.key) */
+  sync?: string;
 }
 /** 422 VALIDATION_MODEL_CHECK의 detail */
 export interface ModelCheckBlockedDetail { block: number; warn: number; items: ModelCheckItem[] }
@@ -220,10 +226,18 @@ export interface ModelSnapshotMeta {
   typeRulesVer: number;
   namingTemplateId: string | null;
   namingTemplateVer: number | null;
+  /** 비교 기준 — 제출 버전의 직전 확정 버전 · 해시(sha256: 접두), 없으면 null(TP2601-04) */
+  baseVer: number | null;
+  baseHash: string | null;
+  origin: ModelSnapshotOrigin;
   by: string;
   at: string;
 }
 
 /** 확정 신청 · 제출 사본 응답의 ‘어떤 사본인가’ — §13.2: 결재 중엔 결재선 · 신청자만 제출 사본, 그 밖은 마지막 확정본 */
 export const MODEL_SNAPSHOT_KINDS = ['confirmed', 'review', 'ended'] as const;
+
+/** 스냅샷 출처 — submit 확정 신청 · legacy 0009 이전 행을 채운 이전 판(빈 제출본 + legacy 표시, 화면은 그 자리 계산 — 02-flows 368) */
+export const MODEL_SNAPSHOT_ORIGINS = ['submit', 'legacy'] as const;
+export type ModelSnapshotOrigin = (typeof MODEL_SNAPSHOT_ORIGINS)[number];
 export type ModelSnapshotKind = (typeof MODEL_SNAPSHOT_KINDS)[number];

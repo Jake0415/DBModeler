@@ -18,11 +18,13 @@
 
 type Obj = Record<string, unknown>;
 
-export interface SubmissionAttr { id: string; [k: string]: unknown }
-export interface SubmissionEntity { id: string; ref?: { area: string; id: string } | null; attrs: SubmissionAttr[]; [k: string]: unknown }
-export interface SubmissionRelation { id: string; from: string; to: string; fk: Array<{ child: string; parent: string }>; [k: string]: unknown }
-export interface SubmissionView { id: string; pos: Array<{ entity: string; x: number; y: number }>; [k: string]: unknown }
-export interface SubmissionMemo { id: string; [k: string]: unknown }
+// 필요한 칸만 적은 구조 형(문자열 인덱스 시그니처 없음 — model-doc Snapshot의 interface들이 그대로 들어온다, TP2601-02). 나머지 칸은 그대로 해시에 들어간다.
+// readonly 배열로 받아 Snapshot · 제출본(submissionOf 결과) 둘 다 넘길 수 있게 한다.
+export interface SubmissionAttr { readonly id: string }
+export interface SubmissionEntity { readonly id: string; readonly ref?: { readonly area: string; readonly id: string } | null; readonly attrs?: readonly SubmissionAttr[] }
+export interface SubmissionRelation { readonly id: string; readonly from: string; readonly to: string; readonly fk: ReadonlyArray<{ readonly child: string; readonly parent: string }> }
+export interface SubmissionView { readonly id: string; readonly pos: ReadonlyArray<{ readonly entity: string; readonly x: number; readonly y: number }> }
+export interface SubmissionMemo { readonly id: string }
 
 /** submissionOf 입력 — model-doc Snapshot과 같은 모양(지운 항목이 섞여 있어도 된다) */
 export interface SubmissionSource {
@@ -46,6 +48,9 @@ export interface Submission {
 export const SUBMISSION_DROP_KEYS: readonly string[] = ['del', 'imp', 'edit', 'orig', 'rev', 'seedCopy', 'fresh'];
 const DROP = new Set(SUBMISSION_DROP_KEYS);
 
+/** 구조 형 값을 칸 표로 본다(interface에는 인덱스 시그니처가 없어 바로 바꿀 수 없다) */
+const asObj = (x: object): Obj => x as unknown as Obj;
+
 const isDeleted = (x: unknown): boolean => {
   if (!x || typeof x !== 'object') return true;
   const d = (x as Obj).del;
@@ -67,25 +72,25 @@ export function submissionOf(snap: SubmissionSource): Submission {
   const entities = liveEntities
     .map((e) => {
       if (e.ref) return { id: e.id, ref: { area: e.ref.area, id: e.ref.id } };
-      const attrs = (e.attrs ?? []).filter((a) => !isDeleted(a)).map((a) => strip(a as Obj));
-      return { ...strip(e as Obj, ['attrs']), id: e.id, attrs };
+      const attrs = (e.attrs ?? []).filter((a) => !isDeleted(a)).map((a) => strip(asObj(a)));
+      return { ...strip(asObj(e), ['attrs']), id: e.id, attrs };
     })
     .sort(byId);
   const relations = (snap.relations ?? [])
     .filter((r) => !isDeleted(r) && ids.has(r.from) && ids.has(r.to))
     .map((r) => ({
-      ...strip(r as Obj, ['fk']),
+      ...strip(asObj(r), ['fk']),
       fk: [...(r.fk ?? [])].map((p) => ({ child: p.child, parent: p.parent })).sort((a, b) => cmp(a.child, b.child) || cmp(a.parent, b.parent)),
     }))
     .sort(byId);
   const views = (snap.views ?? [])
     .filter((v) => !isDeleted(v))
     .map((v) => ({
-      ...strip(v as Obj, ['pos']),
+      ...strip(asObj(v), ['pos']),
       pos: (v.pos ?? []).filter((p) => ids.has(p.entity)).map((p) => ({ entity: p.entity, x: p.x, y: p.y })).sort((a, b) => cmp(a.entity, b.entity)),
     }))
     .sort(byId);
-  const memos = (snap.memos ?? []).filter((m) => !isDeleted(m)).map((m) => strip(m as Obj)).sort(byId);
+  const memos = (snap.memos ?? []).filter((m) => !isDeleted(m)).map((m) => strip(asObj(m))).sort(byId);
   return { entities, relations, views, memos };
 }
 
@@ -102,9 +107,16 @@ function canon(v: unknown): string | undefined {
   if (typeof v === 'object') {
     const o = v as Obj;
     const parts: string[] = [];
-    for (const k of Object.keys(o).sort()) {
-      const c = canon(o[k]);
-      if (c !== undefined) parts.push(`${JSON.stringify(k.normalize('NFC'))}:${c}`);
+    // 키는 NFC로 바꾼 뒤 정렬 — 바꾸고 나서 같아지는 키가 둘이면 어느 값을 쓸지 정할 수 없어 오류(TP2601-08)
+    const keys = new Map<string, string>();
+    for (const k of Object.keys(o)) {
+      const n = k.normalize('NFC');
+      if (keys.has(n)) throw new Error(`정규화할 수 없는 객체입니다(NFC로 같아지는 키 ${JSON.stringify(n)}가 둘)`);
+      keys.set(n, k);
+    }
+    for (const n of [...keys.keys()].sort()) {
+      const c = canon(o[keys.get(n)!]);
+      if (c !== undefined) parts.push(`${JSON.stringify(n)}:${c}`);
     }
     return `{${parts.join(',')}}`;
   }
@@ -129,7 +141,9 @@ const K = new Uint32Array([
 function utf8(s: string): number[] {
   const out: number[] = [];
   for (const ch of s) {
-    const c = ch.codePointAt(0)!;
+    const cp = ch.codePointAt(0)!;
+    // 짝 없는 서로게이트는 U+FFFD(TextEncoder · node:crypto와 같음 — TP2601-09)
+    const c = cp >= 0xd800 && cp <= 0xdfff ? 0xfffd : cp;
     if (c < 0x80) out.push(c);
     else if (c < 0x800) out.push(0xc0 | (c >> 6), 0x80 | (c & 63));
     else if (c < 0x10000) out.push(0xe0 | (c >> 12), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63));
