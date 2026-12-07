@@ -123,3 +123,6 @@ export * from './schema-catalog.js';
 
 /** appr · outbox · dict.item_reservations(T-P2-201) */
 export * from './schema-appr.js';
+
+/** api — 멱등 키 등 API 공용 시설(T-P2-011) */
+export * from './schema-api.js';
