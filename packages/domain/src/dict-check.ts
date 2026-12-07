@@ -108,9 +108,13 @@ export interface CheckType {
   scope: string;
 }
 
-/** 열린(결재 진행 중) 신청 항목 — 항목별 반려된 항목은 넣지 않는다(목업 openItems). 자기 문서는 빼고 넣는다 */
+/**
+ * 열린(결재 진행 중) 신청 항목 — 항목별 반려된 항목은 넣지 않는다(목업 openItems). 자기 문서는 빼고 넣는다.
+ * doc = 신청번호 — 검사하는 사람이 그 문서를 볼 수 있을 때만(@neodb/rules canUserSeeDoc — 202 pendingForItem과 같은 기준).
+ * 볼 수 없으면 null: 겹침 판정(막음)은 그대로, 문구는 번호 없이 ‘같은 이름으로 다른 신청이 진행 중입니다’(TP2201b-01). 신청자 · 단계도 넣지 않는다.
+ */
 export interface CheckOpenItem {
-  doc: string;
+  doc: string | null;
   item: CheckItem;
 }
 

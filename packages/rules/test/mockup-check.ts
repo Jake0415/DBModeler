@@ -45,6 +45,8 @@ const MARKERS = [
   'window.entitySuffixes = ',
   'window.entitySuffixRe = ',
   'const opOf = ',
+  'const FIELD = ',
+  'window.mergedOf = ',
   'window.typeOf = ',
   'window.parseDomName = ',
   'window.formatWords = ',
@@ -63,8 +65,16 @@ const ACT = { add: '추가', change: '변경', retire: '미사용', delete: '삭
 const K = (k: string) => (k === 'entity-term' ? 'entity' : k);
 
 const mockEntry = (x: CheckDictEntry) => ({ id: x.id, k: K(x.kind), name: x.name, abbr: x.abbr, ver: x.ver, st: ST[x.status], syn: x.syn ?? [], forbid: x.forbid ?? [], fmt: x.isFormat ? 'Y' : 'N', cls: x.cls });
-export function mockItem(it: CheckItem): W {
+/** 변경 행은 목업 바구니처럼 chg { 칸 이름: [전, 후] }(목업 mergedOf가 읽는 모양)도 싣는다 — 사전에 있는 대상만 */
+export function mockItem(it: CheckItem, dict: readonly CheckDictEntry[] = []): W {
   const o: W = { k: K(it.kind), name: it.name };
+  const d = it.op === 'change' && it.id ? dict.find((x) => x.id === it.id) : undefined;
+  if (d) {
+    const chg: Record<string, [string, string]> = {};
+    if (it.name !== d.name) chg['단어명'] = [d.name, it.name];
+    if ((it.abbr ?? '') !== d.abbr) chg['영문약어명'] = [d.abbr, it.abbr ?? ''];
+    o.chg = chg;
+  }
   if (it.op) o.act = ACT[it.op];
   if (it.id) o.id = it.id;
   for (const f of ['abbr', 'eng', 'desc', 'dom', 'cls', 'syn', 'forbid', 'dg', 'fw', 'group', 'vals', 'sys'] as const) if (it[f] !== undefined) o[f] = it[f];
@@ -81,7 +91,7 @@ export function mockupCheck(item: CheckItem, ctx: CheckCtxInput, policy: CheckPo
   w.store = { get: () => String(Math.random()) }; // wordIndex 캐시를 매번 새로
   w.COMMON_WORDS = {}; // 공통 단어는 ctx.dict 항목으로 넣는다
   w.getDict = () => ctx.dict.map(mockEntry);
-  w.openItems = () => (ctx.open ?? []).map((o) => ({ doc: o.doc, it: mockItem(o.item) }));
+  w.openItems = () => (ctx.open ?? []).map((o) => ({ doc: o.doc, it: mockItem(o.item, ctx.dict) }));
   w.getGroups = () => ({
     classes: (ctx.classes ?? []).map((c) => ({ name: c.name, fw: c.fw, group: c.group, st: c.active ? '사용' : '미사용' })),
     groups: (ctx.groups ?? []).map((g) => ({ id: g.id, name: g.name, st: g.active ? '사용' : '미사용' })),
@@ -91,7 +101,7 @@ export function mockupCheck(item: CheckItem, ctx: CheckCtxInput, policy: CheckPo
   new Function('W', `with (W) {\n${MOCKUP_SOURCE}\n}`)(w);
   const POLICY_DEFAULT = w.POLICY_DEFAULT as () => W;
   w.getPolicy = () => (policy ? JSON.parse(JSON.stringify(policy)) : Object.assign(POLICY_DEFAULT(), { ver: 3 }));
-  const mi = mockItem(item);
-  const batch = (ctx.batch ?? []).map((b) => (b === item ? mi : mockItem(b)));
+  const mi = mockItem(item, ctx.dict);
+  const batch = (ctx.batch ?? []).map((b) => (b === item ? mi : mockItem(b, ctx.dict)));
   return (w.checkItem as (it: W, c: W) => CheckProblem[])(mi, { batch, self: ctx.self });
 }

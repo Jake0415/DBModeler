@@ -146,6 +146,13 @@ const CASES: Case[] = [
   { name: '코드값 중복 · 길이 다름 · 시스템 대상 없음', item: code('거래구분', 'TRD_SE', { dom: '코드C2', vals: [{ v: '01', nm: '입금' }, { v: '01', nm: '출금' }, { v: '3', nm: '이체' }], codeScope: 'system' }) },
   { name: '코드값 · 코드값명 규칙', item: code('거래구분#', 'TRD_SE', { vals: [{ v: '가1', nm: '입금[현금]' }] }) },
   { name: '코드 정상', item: code('거래구분', 'TRD_SE', { dom: '코드C2', vals: [{ v: '01', nm: '입금' }], codeScope: 'system', sys: 'SYS1' }) },
+  // 바구니에서 단어 이름 · 약어를 바꾼 뒤 그 단어로 분해(목업 mergedOf · chg — TP2201b-04)
+  { name: '바구니 변경 — 단어 이름 바꿈(고객→손님) 뒤 새 이름으로 분해', item: term('손님번호', 'CUST_NO', '번호V20'), ctx: { batch: [word('손님', 'CUST', { op: 'change', id: 'W-1' })] } },
+  { name: '바구니 변경 — 이름 바꾼 단어의 옛 이름은 미등록', item: term('고객계좌번호', 'CUST_ACNT_NO', '번호V20'), ctx: { batch: [word('손님', 'CUST', { op: 'change', id: 'W-1' })] } },
+  { name: '바구니 변경 — 약어만 바꿈(ACNT→ACCT) 뒤 새 약어로 조합 맞음', item: term('계좌번호', 'ACCT_NO', '번호V20'), ctx: { batch: [word('계좌', 'ACCT', { op: 'change', id: 'W-6' })] } },
+  { name: '바구니 변경 — 약어만 바꿈 뒤 옛 약어 조합은 막음', item: term('계좌번호', 'ACNT_NO', '번호V20'), ctx: { batch: [word('계좌', 'ACCT', { op: 'change', id: 'W-6' })] } },
+  { name: '바구니 변경 — 이름 · 약어 둘 다 바꿈(계좌→통장 BNKB)', item: term('통장번호', 'BNKB_NO', '번호V20'), ctx: { batch: [word('통장', 'BNKB', { op: 'change', id: 'W-6' })] } },
+  { name: '바구니 변경 — 엔터티 용어도 바뀐 단어로', item: ent('통장기본', 'BNKB_M'), ctx: { batch: [word('통장', 'BNKB', { op: 'change', id: 'W-6' })] } },
   // 정책을 바꾸면 판정이 바뀐다
   { name: '정책 — 조합 규칙 끔 · 약어 4자 · 구분자 없음 · 엔터티 분류어 막음', item: term('계좌번호', 'ACNTNUMB', '번호V20'), ctx: { policy: offCompose } },
   { name: '정책 — 단어 약어 4자 초과', item: word('주소', 'ADDRS'), ctx: { policy: offCompose } },
@@ -157,6 +164,8 @@ describe('checkItem — 목업 원본과 같은 판정 · 같은 문구(사례 �
     expect(MOCKUP_SOURCE).toContain('window.checkItem = (it, ctx = {}) =>');
     expect(MOCKUP_SOURCE).toContain('window.decompose = (name, extra) =>');
     expect(MOCKUP_SOURCE).toContain('window.ruleProblems = ');
+    expect(MOCKUP_SOURCE).toContain('window.mergedOf = (d, it) =>'); // TP2201b-04 — 바구니 변경 값(chg)도 목업 원본으로
+    expect(MOCKUP_SOURCE).toContain('const FIELD = {');
   });
 
   it.each(CASES)('[MD-01] $name', ({ item, ctx }) => {
@@ -175,6 +184,15 @@ describe('checkItem — 목업 원본과 같은 판정 · 같은 문구(사례 �
 
 describe('checkItem — 문구 직접 확인(대조와 별개로 사양 문장 고정)', () => {
   const run = (item: CheckItem, ctx: Partial<CheckCtxInput> = {}) => checkItem(item, { ...BASE, ...ctx });
+  it('[TP2201b-01] 결재 중 신규와 겹침 — 볼 수 있는 문서는 신청번호, 볼 수 없는 문서(doc null)는 번호 없이 일반 문구 · 막음은 그대로', () => {
+    const open = (doc: string | null) => [{ doc, item: { kind: 'word' as const, name: '예금', abbr: 'DPST', op: 'add' as const } }];
+    expect(run(word('예금', 'DEPO'), { open: open('REQ-2026-0009') })).toContainEqual({ f: 'name', msg: 'REQ-2026-0009에서 같은 이름을 신청 중', lvl: 'block' });
+    const hidden = run(word('예금', 'DEPO'), { open: open(null) });
+    expect(hidden).toContainEqual({ f: 'name', msg: '같은 이름으로 다른 신청이 진행 중입니다', lvl: 'block' });
+    expect(JSON.stringify(hidden)).not.toMatch(/REQ-/);
+    // 분해의 승인 전 단어도 같은 경고(단어 이름만 — 문서 정보 없음)
+    expect(run(term('예금금액', 'DPST_AMT', '금액N15'), { open: open(null) })).toContainEqual({ f: 'name', msg: '승인 전 단어: 예금', lvl: 'warn' });
+  });
   it('[MD-01] 같은 이름 → 변경으로 · 결재 중 신규 · 바구니 · 금칙어', () => {
     expect(run(word('고객', 'CSTMR'))).toContainEqual({ f: 'name', msg: '같은 이름이 사전에 있음(W-1) — 변경으로', lvl: 'block' });
     expect(run(word('예금', 'DEPO'))).toContainEqual({ f: 'name', msg: 'REQ-2026-0009에서 같은 이름을 신청 중', lvl: 'block' });

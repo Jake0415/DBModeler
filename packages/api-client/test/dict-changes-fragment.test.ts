@@ -71,6 +71,34 @@ describe('dict-changes 계약 조각 — operation · x-perm · x-errors', () =>
     expect(codesOf('dictionaryListChanges', '400').every((c) => c === 'VALIDATION_FORMAT')).toBe(true);
   });
 
+  it('[TP2201b-01] 미리 검사 — 결재 중 문서 번호는 볼 수 있는 문서(canUserSeeDoc)만, 못 보는 문서는 번호 없는 일반 문구(설명 · 스키마 · 예시)', () => {
+    const c = op('dictionaryCheckItems');
+    expect(c.description).toMatch(/canUserSeeDoc/);
+    expect(c.description).toMatch(/같은 이름으로 다른 신청이 진행 중입니다/);
+    expect(c.description).not.toMatch(/목업과 같음 — ‘REQ-/);
+    expect((S.DictCheckProblem!.properties!.msg as { description?: string }).description).toMatch(/canUserSeeDoc/);
+    const ex = (c.responses['200']?.content?.['application/json'] as { examples?: Record<string, { value: { results: Array<{ problems: Array<{ msg: string }> }> } }> }).examples!;
+    expect(ex.visible!.value.results[0]!.problems[0]!.msg).toBe('REQ-2026-0009에서 같은 이름을 신청 중');
+    expect(ex.hidden!.value.results[0]!.problems[0]!.msg).toBe('같은 이름으로 다른 신청이 진행 중입니다');
+    expect(JSON.stringify(ex.hidden)).not.toMatch(/REQ-/);
+  });
+
+  it('[TP2201b-02] 변경 내역 — 쪽 번호 방식은 05 §1 커서 규칙의 예외로 명시 · 최대 page × limit 10,000건 · 넘으면 400 page', () => {
+    const l = op('dictionaryListChanges');
+    expect(l.description).toMatch(/05-api-contract §1 커서 규칙의 예외/);
+    expect(l.description).toMatch(/10,000건/);
+    expect(codesOf('dictionaryListChanges', '400')).toContain('VALIDATION_FORMAT');
+    const page = Object.values(l.responses['400']!.content!['application/json']!.examples!).find((e) => e.value?.field === 'page');
+    expect(page?.value?.code).toBe('VALIDATION_FORMAT');
+  });
+
+  it('[TP2201b-03] 변경 내역 검색 — 낱말별 AND · 표시 이름(반영 뒤) · 전각 정규화를 매개변수 설명에', () => {
+    const q = op('dictionaryListChanges').parameters!.find((x) => x.name === 'q') as { description?: string };
+    expect(q.description).toMatch(/AND/);
+    expect(q.description).toMatch(/반영 뒤/);
+    expect(q.description).toMatch(/전각/);
+  });
+
   it('조각이 계약 검사(api:check 규칙 C1 ~ C13)를 통과한다', async () => {
     const out: string[] = [];
     const lg = vi.spyOn(console, 'log').mockImplementation((...a: unknown[]) => void out.push(a.join(' ')));

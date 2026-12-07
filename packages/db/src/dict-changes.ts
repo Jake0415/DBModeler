@@ -15,8 +15,12 @@ import type { Db } from './index.js';
 export const DICT_DIRECT_KEY_PREFIX_DB = 'dict-direct:';
 
 export interface DictChangeFilterDb {
-  /** 정규화된 검색어(빈 문자열 = 전체) — 항목 이름 · 항목 ID · 신청번호 · 처리자 ID · 처리자 이름 부분 일치, 대소문자 무시 */
-  q: string;
+  /**
+   * 검색 낱말(@neodb/rules parseDictChangeQuery words — 정규화 · 소문자, 빈 목록 = 전체). 목록 표준 L-2(목업 listMatch 'doc'):
+   * 낱말마다 한 칸 안에서 부분 일치(칸의 공백을 지운 값도, 대소문자 무시), 모든 낱말 AND. 낱말이 둘 이상이면 붙여 쓴 낱말이 한 칸에 맞아도 일치.
+   * 칸 = 표시 이름(반영 뒤 after.name) · 신청 때 이름 · 영문약어(반영 뒤 · 신청 때) · 항목 ID · 신청번호 · 처리자 ID · 처리자 이름.
+   */
+  words: readonly string[];
   act: 'all' | 'add' | 'change' | 'retire' | 'publish';
   /** 이 시각 이후 반영(null = 제한 없음) */
   since: Date | null;
@@ -56,10 +60,24 @@ export async function listDictChanges(db: Db | DbTx, f: DictChangeFilterDb): Pro
     left join iam.users ub on ub.id = h.who
     left join iam.users ur on ur.id = d.req
     where d.type = 'dict' and d.step = 'done' and di.status = 'applied' ${period}`;
-  const pat = `%${escLike(f.q)}%`;
-  const search: SQL = f.q
-    ? sql`and (di.name ilike ${pat} or coalesce(di.item_id, di.after->>'id', '') ilike ${pat} or d.id ilike ${pat} or coalesce(h.who, '') ilike ${pat} or coalesce(ub.name, '') ilike ${pat})`
-    : sql``;
+  const fields = [
+    sql`coalesce(di.after->>'name', di.name)`,
+    sql`di.name`,
+    sql`coalesce(di.after->>'abbr', di.abbr)`,
+    sql`di.abbr`,
+    sql`coalesce(di.item_id, di.after->>'id', '')`,
+    sql`d.id`,
+    sql`coalesce(h.who, '')`,
+    sql`coalesce(ub.name, '')`,
+  ];
+  /** 낱말 하나 — 어느 한 칸에(칸 그대로 또는 칸의 공백을 지운 값) 부분 일치 */
+  const one = (w: string): SQL => {
+    const pat = `%${escLike(w)}%`;
+    return sql`(${sql.join(fields.map((c) => sql`${c} ilike ${pat} or regexp_replace(${c}, '\\s', '', 'g') ilike ${pat}`), sql` or `)})`;
+  };
+  const words = f.words.filter(Boolean);
+  const every = words.length ? sql`(${sql.join(words.map(one), sql` and `)})` : null;
+  const search: SQL = !every ? sql`` : words.length > 1 ? sql`and (${one(words.join(''))} or ${every})` : sql`and ${every}`;
   const act: SQL = f.act === 'all' ? sql`` : f.act === 'publish' ? sql`and false` : sql`and di.op = ${f.act}`;
   const where = sql`${from} ${act} ${search}`;
 

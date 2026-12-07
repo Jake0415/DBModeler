@@ -6,10 +6,20 @@ import { checkItems, dictChangeFields, dictChangeSince, hasBlocking, parseDictCh
 
 describe('변경 내역 목록 매개변수 — parseDictChangeQuery', () => {
   it('기본 = 종류 전체 · 최근 30일 · 1쪽 50건', () => {
-    expect(parseDictChangeQuery({})).toEqual({ ok: true, q: '', act: 'all', per: '30', offset: 0, limit: 50 });
+    expect(parseDictChangeQuery({})).toEqual({ ok: true, q: '', words: [], act: 'all', per: '30', offset: 0, limit: 50 });
   });
   it('검색어 정규화 · 종류 · 기간 · 쪽', () => {
-    expect(parseDictChangeQuery({ q: '  REQ  2026 ', act: 'retire', per: 'pub', page: '3', limit: '20' })).toEqual({ ok: true, q: 'REQ 2026', act: 'retire', per: 'pub', offset: 40, limit: 20 });
+    expect(parseDictChangeQuery({ q: '  REQ  2026 ', act: 'retire', per: 'pub', page: '3', limit: '20' })).toEqual({ ok: true, q: 'req 2026', words: ['req', '2026'], act: 'retire', per: 'pub', offset: 40, limit: 20 });
+  });
+  it('[TP2201b-03] 검색 낱말 — 전각 영숫자 · 전각 공백 · 연속 공백 정규화, 소문자, 공백으로 나눈 낱말(목업 listMatch normQ)', () => {
+    expect(parseDictChangeQuery({ q: '　ＲＥＱ－2026　 산출물  ' })).toMatchObject({ ok: true, q: 'req-2026 산출물', words: ['req-2026', '산출물'] });
+    expect(parseDictChangeQuery({ q: 'ㄱㄴ' })).toMatchObject({ words: ['ㄱㄴ'] }); // 호환 자모는 그대로(NFKC 아님)
+    expect(parseDictChangeQuery({ q: 'Status  CLASS' })).toMatchObject({ words: ['status', 'class'] }); // 영문 s도 그대로 · 연속 공백 하나
+  });
+  it('[TP2201b-02] 쪽 번호 방식 상한 — page × limit 10,000건까지, 넘으면 VALIDATION_FORMAT(page) · 기간으로 좁히라는 안내', () => {
+    expect(parseDictChangeQuery({ page: '200', limit: '50' })).toMatchObject({ ok: true, offset: 9950, limit: 50 });
+    expect(parseDictChangeQuery({ page: '201', limit: '50' })).toMatchObject({ ok: false, code: 'VALIDATION_FORMAT', field: 'page', reason: '10,000건 뒤는 기간 · 검색으로 좁혀 보세요' });
+    expect(parseDictChangeQuery({ page: '51', limit: '200' })).toMatchObject({ ok: false, field: 'page' });
   });
   it('모르는 값 · 범위 밖은 VALIDATION_FORMAT + 칸', () => {
     expect(parseDictChangeQuery({ act: 'delete' })).toMatchObject({ ok: false, code: 'VALIDATION_FORMAT', field: 'act' });

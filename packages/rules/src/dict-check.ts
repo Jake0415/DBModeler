@@ -29,7 +29,7 @@ export interface CheckCtxInput {
    * 서버는 이 범위만 읽어도 결과가 같다.
    */
   dict: readonly CheckDictEntry[];
-  /** 결재 진행 중(da · biz · final) 사전 문서의 반려되지 않은 항목 — 자기 문서는 뺀다 */
+  /** 결재 진행 중(da · biz · final) 사전 문서의 반려되지 않은 항목 — 자기 문서는 뺀다. 검사하는 사람이 볼 수 없는 문서는 doc: null(canUserSeeDoc) */
   open?: readonly CheckOpenItem[];
   /** 검수 기준 — 없으면 defaultCheckPolicy() */
   policy?: CheckPolicy;
@@ -286,7 +286,10 @@ export function checkItem(it: CheckItem, ctx: CheckCtxInput): CheckProblem[] {
   const sameKind = (x: CheckDictEntry) => x.kind === k || (k === 'entity-term' && x.kind === 'term');
   const same = dict.find((x) => sameKind(x) && x.name === name && live(x));
   if (same) B('name', `같은 이름이 사전에 있음(${same.id}) — 변경으로`);
-  else if (openNew.some((x) => x.item.name === name && (!x.item.kind || x.item.kind === k))) B('name', `${openNew.find((x) => x.item.name === name)!.doc}에서 같은 이름을 신청 중`);
+  else if (openNew.some((x) => x.item.name === name && (!x.item.kind || x.item.kind === k))) {
+    const doc = openNew.find((x) => x.item.name === name)!.doc;
+    B('name', doc ? `${doc}에서 같은 이름을 신청 중` : '같은 이름으로 다른 신청이 진행 중입니다'); // 볼 수 없는 문서는 번호 없이(TP2201b-01)
+  }
   if (batch.some((b) => b.kind === k && (b.name || '').trim() === name)) B('name', '같이 작성 중인 행과 이름이 겹침');
   const forb = dict.find((x) => isWordEntry(x) && (x.forbid ?? []).includes(name));
   if (forb) B('name', `금칙어 — '${forb.name}'을(를) 쓰세요`);

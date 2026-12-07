@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { fileURLToPath } from 'node:url';
+import { eq } from 'drizzle-orm';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { startRolePg, type RolePg } from '../../../../apps/api/test/integration/pg.js';
 import { createDb, type Db } from '../../src/index.js';
@@ -69,14 +70,14 @@ describe('listDictChanges — 변경 내역 목록(0000 ~ 현재 마이그레이
   });
 
   it('반영된 사전 항목만(끝난 사전 문서 · applied) — 최근 순 · 같은 문서는 반영 순서 거꾸로', async () => {
-    const r = await listDictChanges(app.db, { q: '', act: 'all', since: null, offset: 0, limit: 50 });
+    const r = await listDictChanges(app.db, { words: [], act: 'all', since: null, offset: 0, limit: 50 });
     expect(r.items.map((x) => `${x.docId}/${x.item}`)).toEqual(['DIR-1/고객', 'REQ-1/예치', 'REQ-1/산출물', 'REQ-2/산출서']);
     expect(r.total).toBe(4);
     expect(r.base).toBe(4);
   });
 
   it('행 모양 — 항목 ID(추가는 after.id) · 버전 · 반영 구분 · 전후 값(칸별 전후는 API가 @neodb/rules dictChangeFields로) · 신청자 · 처리자(마지막 승인) 이름', async () => {
-    const r = await listDictChanges(app.db, { q: '', act: 'all', since: null, offset: 0, limit: 50 });
+    const r = await listDictChanges(app.db, { words: [], act: 'all', since: null, offset: 0, limit: 50 });
     const by = Object.fromEntries(r.items.map((x) => [`${x.docId}/${x.item}`, x]));
     expect(by['REQ-1/산출물']).toMatchObject({ itemId: 'W-100', kind: 'word', act: 'add', ver: 1, origin: 'approved', before: null, req: 'tmod', reqName: '김모델', by: 'town', byName: '박책임', pub: null });
     expect(by['REQ-1/산출물']!.at).toBe('2026-12-05T02:00:00.000Z');
@@ -85,14 +86,14 @@ describe('listDictChanges — 변경 내역 목록(0000 ~ 현재 마이그레이
   });
 
   it('기간(since) — total은 필터 뒤, base는 기간만 적용한 건수', async () => {
-    const r = await listDictChanges(app.db, { q: '', act: 'add', since: T('2026-11-07T15:00:00Z'), offset: 0, limit: 50 });
+    const r = await listDictChanges(app.db, { words: [], act: 'add', since: T('2026-11-07T15:00:00Z'), offset: 0, limit: 50 });
     expect(r.items.map((x) => x.item)).toEqual(['예치', '산출물']);
     expect(r.total).toBe(2);
     expect(r.base).toBe(3);
   });
 
   it('종류 필터 — retire · change · publish(공표 기록 P3 전까지 빈 목록)', async () => {
-    const q = (act: 'retire' | 'change' | 'publish') => listDictChanges(app.db, { q: '', act, since: null, offset: 0, limit: 50 });
+    const q = (act: 'retire' | 'change' | 'publish') => listDictChanges(app.db, { words: [], act, since: null, offset: 0, limit: 50 });
     expect((await q('retire')).items.map((x) => x.item)).toEqual(['산출서']);
     expect((await q('change')).items.map((x) => x.item)).toEqual(['고객']);
     const p = await q('publish');
@@ -102,7 +103,7 @@ describe('listDictChanges — 변경 내역 목록(0000 ~ 현재 마이그레이
   });
 
   it('검색 — 항목 이름 · 항목 ID · 신청번호 · 처리자 ID · 처리자 이름(부분 일치 · 대소문자 무시 · LIKE 기호는 글자로)', async () => {
-    const q = async (s: string) => (await listDictChanges(app.db, { q: s, act: 'all', since: null, offset: 0, limit: 50 })).items.map((x) => x.item);
+    const q = async (s: string) => (await listDictChanges(app.db, { words: s.toLowerCase().split(' ').filter(Boolean), act: 'all', since: null, offset: 0, limit: 50 })).items.map((x) => x.item);
     expect(await q('산출')).toEqual(['산출물', '산출서']);
     expect(await q('w-10')).toEqual(['예치', '산출물']);
     expect(await q('req-2')).toEqual(['산출서']);
@@ -112,14 +113,38 @@ describe('listDictChanges — 변경 내역 목록(0000 ~ 현재 마이그레이
     expect(await q('_')).toEqual([]);
   });
 
+  it('[TP2201b-03] 낱말별 AND — 두 낱말이 서로 다른 칸(이름 · 처리자 이름)에 있으면 일치, 한 낱말이 어디에도 없으면 빠짐', async () => {
+    const q = async (...w: string[]) => (await listDictChanges(app.db, { words: w, act: 'all', since: null, offset: 0, limit: 50 })).items.map((x) => x.item);
+    expect(await q('산출', '박책임')).toEqual(['산출물']);
+    expect(await q('산출', '이데이터')).toEqual(['산출서']);
+    expect(await q('산출', '없는낱말')).toEqual([]);
+    expect(await q('otpt', 'req-1')).toEqual(['산출물']); // 영문약어 · 신청번호, 대소문자 무시
+  });
+
+  it('[TP2201b-03] 이름이 바뀐 행은 새 이름(반영 뒤 표시 이름)으로도 찾는다 · 옛 이름 · 붙여 쓴 낱말도', async () => {
+    const db = app.db;
+    await db.insert(documents).values({ id: 'REQ-5', type: 'dict', line: ['da'], req: 'tmod', key: 'dict:b5', why: '이름 정정', step: 'done', doneAt: T('2025-01-01T00:00:00Z') });
+    await db.insert(docItems).values({
+      docId: 'REQ-5', key: 'i1', seq: 1, kind: 'term', op: 'change', itemId: 'T-9', itemVer: 1, name: '고객 주소', abbr: 'CUST_ADDR', status: 'applied',
+      before: { id: 'T-9', ver: 1, name: '고객 주소' }, after: { id: 'T-9', ver: 2, name: '고객거주지주소', abbr: 'CUST_RSDNC_ADDR' },
+    });
+    const q = async (...w: string[]) => (await listDictChanges(db, { words: w, act: 'all', since: null, offset: 0, limit: 50 })).items.map((x) => x.item);
+    expect(await q('거주지')).toEqual(['고객거주지주소']);
+    expect(await q('rsdnc')).toEqual(['고객거주지주소']);
+    expect(await q('고객주소')).toEqual(['고객거주지주소']); // 옛 이름 '고객 주소'의 공백을 지운 값
+    expect(await q('거주', '지주소')).toEqual(['고객거주지주소']); // 붙여 쓴 '거주지주소'
+    await db.delete(docItems).where(eq(docItems.docId, 'REQ-5'));
+    await db.delete(documents).where(eq(documents.id, 'REQ-5'));
+  });
+
   it('쪽 — offset · limit, total은 전체', async () => {
-    const r = await listDictChanges(app.db, { q: '', act: 'all', since: null, offset: 1, limit: 2 });
+    const r = await listDictChanges(app.db, { words: [], act: 'all', since: null, offset: 1, limit: 2 });
     expect(r.items.map((x) => x.item)).toEqual(['예치', '산출물']);
     expect(r.total).toBe(4);
   });
 
   it('읽기 전용 계정(neodb_ro)도 읽을 수 있다(조회만 — 새 권한 없음)', async () => {
-    const r = await listDictChanges(ro.db, { q: '', act: 'all', since: null, offset: 0, limit: 1 });
+    const r = await listDictChanges(ro.db, { words: [], act: 'all', since: null, offset: 0, limit: 1 });
     expect(r.total).toBe(4);
   });
 });

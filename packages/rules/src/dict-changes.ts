@@ -25,18 +25,38 @@ const toInt = (v: string | number | undefined): number | null | undefined => {
 
 export interface DictChangeQuery {
   ok: true;
-  /** 검색어(NFC · 앞뒤 공백 제거 · 안쪽 공백 하나) — 항목 이름 · 항목 ID · 신청번호 · 처리자(ID · 이름) 부분 일치, 대소문자 무시 */
+  /** 정규화한 검색어(changeSearchNorm — 소문자 · 안쪽 공백 하나) */
   q: string;
+  /**
+   * 검색 낱말(목록 표준 L-2 · 목업 listMatch 'doc'): 낱말마다 한 칸 안에서 부분 일치(칸의 공백을 지운 값도), 모든 낱말 AND.
+   * 낱말이 둘 이상이면 붙여 쓴 낱말(‘고객 번호’ → 고객번호)이 한 칸에 맞아도 일치. 칸 = 표시 이름(반영 뒤) · 신청 때 이름 · 영문약어 · 항목 ID · 신청번호 · 처리자 ID · 처리자 이름.
+   */
+  words: string[];
   act: DictChangeActFilter;
   per: DictChangePeriod;
   offset: number;
   limit: number;
 }
 
+/**
+ * 검색어 정규화(목업 listMatch normQ) — NFC · 전각 영숫자 · 기호(！ ~ ～) → 반각 · 전각 공백 → 공백 · 소문자 · 연속 공백 하나 · 앞뒤 공백 제거.
+ * NFKC는 쓰지 않는다(호환 자모 ㄱ ~ ㅎ가 바뀌어 초성 검색이 깨진다 — 목업 주석).
+ */
+export function changeSearchNorm(s: string): string {
+  return s
+    .normalize('NFC')
+    .replace(/[！-～]/gu, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0))
+    .replace(/\u3000/gu, ' ')
+    .toLowerCase()
+    .replace(/\s+/gu, ' ')
+    .trim();
+}
+
 /** 목록 매개변수 — q · act(all · add · change · retire · publish) · per(7 · 30 · pub · all, 기본 30) · page(1부터) · limit(기본 50 · 최대 200). OFFSET 1만 건까지 */
 export function parseDictChangeQuery(p: { q?: string; act?: string; per?: string; page?: string | number; limit?: string | number }): DictChangeQuery | RuleFail {
   const q = normalizeSearchQuery(p.q);
   if (!q.ok) return q;
+  const qn = changeSearchNorm(q.q);
   const act = (p.act || 'all') as DictChangeActFilter;
   if (!DICT_CHANGE_ACT_FILTERS.includes(act)) return fail('act', `변경 종류는 ${DICT_CHANGE_ACT_FILTERS.join(' · ')} 중 하나입니다`);
   const per = (p.per || DICT_CHANGE_PERIOD_DEFAULT) as DictChangePeriod;
@@ -48,8 +68,9 @@ export function parseDictChangeQuery(p: { q?: string; act?: string; per?: string
   const page = rawPage === undefined ? 1 : rawPage;
   if (page === null || page < 1) return fail('page', '쪽은 1 이상 정수입니다');
   const offset = (page - 1) * limit;
+  // 05-api-contract §1 커서 규칙의 예외(TP2201b-02 · 조정자 판정): 목업 dict-history.html이 쪽 번호 방식 — page × limit 10,000건까지. 커서는 P6
   if (offset + limit > SEARCH_OFFSET_MAX) return fail('page', `${SEARCH_OFFSET_MAX.toLocaleString('en-US')}건 뒤는 기간 · 검색으로 좁혀 보세요`);
-  return { ok: true, q: q.q, act, per, offset, limit };
+  return { ok: true, q: qn, words: qn ? qn.split(' ') : [], act, per, offset, limit };
 }
 
 /** 한국 표준시(UTC+9, 일광 절약 없음) — 목업의 ‘오늘’은 기관 현지 날짜 */
