@@ -275,5 +275,6 @@
 | F-268 | T-P1-23 리뷰 중간 3 | 2026-12-07 | 중간 | e2e/behaviors/shell.spec.ts · uir.spec.ts | 원문: specs/T-P1-23-fix1.md ‘리뷰 결과 원문’ 절 | P1 끝(G7 전) | 열림 |
 | F-269 | T-P1-24 리뷰 중간 4 | 2026-12-07 | 중간 | e2e/behaviors/screens-p1.spec.ts | 원문: specs/T-P1-24-fix1.md ‘리뷰 결과 원문’ 절 | P1 끝(G7 전) | 열림 |
 | F-270 | D-027 · T-P1-25(R-04 화면 · API) | 2026-12-07 | 중간 | e2e/rbac/permissions.spec.ts | R-04의 변경 API 403 · 화면 흐리게+이유를 P2(T-P2-401) · P3(사전 · 도메인 그룹) 권한 감사에서 surface-map에 넣어 확인 | P2 · P3 권한 감사 | 열림 |
+| F-271 | T-P1-27 · D-027 덧붙임 1 | 2026-12-07 | 낮음 | apps/api/src/auth/auth.controller.ts | 잠긴 뒤 계속 틀리면 잠금 연장마다 ‘계정 잠김’ 감사가 다시 남음 — 목업은 처음 잠길 때만. 감사를 줄이지 않는 쪽으로 유지, 감사 화면 소음이면 묶어 보이기 검토 | P4(감사 고도화) | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).

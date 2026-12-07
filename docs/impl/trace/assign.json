@@ -200,6 +200,7 @@
         "BH-login-027":  { "phase":  "P4", "tasks":  [ "P4:SSO · 메일 · 기한 만료" ] },
         "BH-login-029":  { "phase":  "P4", "tasks":  [ "P4:SSO · 메일 · 기한 만료" ] },
         "BH-login-038":  { "phase":  "P2", "tasks":  [ "T-P2-205" ] },
+        "BH-login-018":  { "phase":  "P2", "tasks":  [ "T-P1-08", "T-P2-406" ] },
         "BH-_shell-114":  { "decision":  "Q-4" },
         "BH-_shell-115":  { "decision":  "Q-4" },
         "BH-_shell-116":  { "decision":  "Q-4" },

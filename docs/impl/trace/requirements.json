@@ -1,6 +1,6 @@
 {
  "note": "자동 생성 — node scripts/trace-extract.mjs. 직접 고치지 말고 출처 문서 · assign.json · behaviors/*.json 을 고친다.",
- "inputsHash": "2a248e18b91367472b06a0c5b13da499f4b6246d56e2f48102fa9cd5f2cac219",
+ "inputsHash": "ddc05ad57a15172b4eaad4a0143f359449278415fa1b719e1e1dd4c90cd73af0",
  "rows": [
   {
    "id": "DG-R01",
@@ -28982,9 +28982,10 @@
    ],
    "verify": "e2e",
    "source": "docs/impl/trace/behaviors/login.json",
-   "phase": "P1",
+   "phase": "P2",
    "tasks": [
-    "T-P1-08"
+    "T-P1-08",
+    "T-P2-406"
    ]
   },
   {
