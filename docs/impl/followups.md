@@ -400,5 +400,7 @@
 | F-393 | T-P2-403 작업자 | 2026-12-08 | 중간 | apps/collab auth/session | 세션 유휴 만료를 접속 때만 봄(collab은 last_seen 갱신 안 함) — 오래 편집만 하는 사용자의 api 유휴 만료와 어긋남 · web 주기 요청 또는 api 결정 | T-P2-406(편집 화면) | 열림 |
 | F-394 | T-P2-403 리뷰(TP2403-08) | 2026-12-08 | 중간 | apps/collab/src/auth/session.ts:51 · apps/api/src/auth/session.service.ts:137 | 만료와 rev 불일치가 함께면 collab = session-expired, API = SESSION_REVOKED — 거부 사유 우선순위 맞추고 판정표에 중복 조건 | [속도] F-390(세션 판정 공용화)과 함께 P6 | 열림 |
 | F-395 | T-P2-403 리뷰(TP2403-09) | 2026-12-08 | 중간 | apps/collab/src/server.ts:265 | 마지막 연결이 떠날 때 flush 실패 시 유휴 내리기가 다시 예약되지 않아 연결 없는 문서가 메모리에 남음 — 재시도 성공 뒤 연결 수 확인 · 내리기 예약 | [속도] T-P2-403b | 열림 |
+| F-396 | T-P2-302 질문(조정자 답) | 2026-12-08 | 중간 | packages/rules/src/model-def-check.ts MODEL_DEF_EXTRA_ISSUES | 가져오기 경고 코드(PK 없음 · 참조 경고 9종 — NOREL)가 domain IMPORT_ISSUE_CODES 밖 보조 표에 있음 — 계약 담당이 domain으로 옮기기(문구 · 코드 그대로) | [속도] P2 계약 묶음 끝(303 전 또는 601 계약 때) | 열림 |
+| F-397 | T-P2-302 · 403 · 302a 작업자 | 2026-12-08 | 중간 | scripts/worktree-env.ps1 · worktree node_modules | worktree node_modules가 main 체크아웃으로 접합돼 @neodb/* 가 main dist로 풀림 — 공용 패키지에 새 내보내기를 더한 작업은 worktree typecheck · dev 실행이 main 기준(작업자마다 paths 우회). worktree 전용 설치 또는 paths 자동화 | [속도] P6(도구) — 그때까지 병합 G4(main build)에서 확인 | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
