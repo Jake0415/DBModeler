@@ -2,7 +2,7 @@
 // 결재함(SC-20) · 문서 상세(PN-21) 화면 — 가짜 결재 서버로 상자 · 주소 · 목록 · 상세 · 승인 · 자기 승인 · 반려 · 항목별 반려 · 회수 · 오류 · 9계정 표.
 import { afterEach, describe, expect, it } from 'vitest';
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { renderApp } from './render';
+import { renderApp, type Responder } from './render';
 import { DECIDE, FORBIDDEN, NOT_FOUND, STALE, doc, fakeAppr, hist, item, sentOf, type FakeDoc } from './apprServer';
 import { meOf } from './fixtures';
 
@@ -190,6 +190,47 @@ describe('수정 1(TP2205-04) — 목록 끝까지 · 서버 필터', () => {
     const q = sentOf(f, 'GET', '/api/v1/approvals').filter((x) => x.url.includes('step=final'));
     expect(q.length).toBe(1);
     expect(new URL(q[0]!.url, 'http://x').searchParams.get('box')).toBe('mine');
+  });
+});
+
+describe('수정 2(TP2205-R1-02) — 전체 건수의 받는 중 · 실패를 따로', () => {
+  /** 거르지 않은 대기함 조회만 gate가 정한 답으로(없으면 보통 답) */
+  const gated = (f: ReturnType<typeof fakeAppr>, gate: (url: string, init: RequestInit) => ReturnType<Responder> | undefined) => (url: string, init: RequestInit) => {
+    const u = new URL(url, 'http://x');
+    const plainQueue = u.pathname === '/api/v1/approvals' && (init.method ?? 'GET') === 'GET' && (u.searchParams.get('box') ?? 'queue') === 'queue' && !u.searchParams.get('type') && !u.searchParams.get('step');
+    const g = plainQueue ? gate(url, init) : undefined;
+    return g ?? f.responder(url, init);
+  };
+  const qDocs = (): FakeDoc[] => [
+    { doc: { ...A, step: 'final' }, boxes: ['queue'] },
+    { doc: B, boxes: ['queue'] },
+  ];
+  const head = () => $('#alh')?.textContent ?? '';
+  it('[TP2205-R1-02][L-5] 필터 결과가 전체 조회보다 먼저 오면 전체 건수 자리에 일치 건수를 쓰지 않고 ‘불러오는 중’', async () => {
+    const f = fakeAppr(meOf('tda'), qDocs());
+    let release!: () => void;
+    const hold = new Promise<void>((r) => (release = r));
+    renderApp('/approvals?step=final', gated(f, (url, init) => hold.then(() => f.responder(url, init))), '2026-12-07');
+    await waitRows(1);
+    expect(head()).not.toContain('1건 중 1건');
+    expect(head()).toContain('전체 건수 불러오는 중');
+    release();
+    await waitFor(() => expect(head()).toContain('2건 중 1건'));
+  });
+  it('[TP2205-R1-02][L-6] 일치 0건 — 전체 조회가 오기 전에도 ‘처리할 결재가 없습니다’가 아니라 필터 해제, 전체 조회 실패는 다시 시도', async () => {
+    const f = fakeAppr(meOf('tda'), qDocs());
+    let fail = true;
+    renderApp('/approvals?step=done', gated(f, () => (fail ? { status: 500, body: { code: 'INTERNAL', message: '불러오지 못했습니다. 잠시 뒤 다시 시도하세요' } } : undefined)), '2026-12-07');
+    await waitFor(() => expect($('#rows tr.er')).not.toBeNull());
+    expect($('#rows')?.textContent).not.toContain('처리할 결재가 없습니다');
+    expect($('#rows tr.er')?.className).toContain('none');
+    expect(within($('#rows')!).getByRole('button', { name: '모두 지우기' })).toBeTruthy();
+    await waitFor(() => expect(head()).toContain('전체 건수를 불러오지 못했습니다'));
+    expect(head()).not.toContain('0건 중 0건');
+    fail = false;
+    fireEvent.click(within($('#alh')!).getByRole('button', { name: '다시 시도' }));
+    await waitFor(() => expect(head()).toContain('2건 중 0건'));
+    expect($('#rows')?.textContent).toContain('대기 2건이 필터에 가려져 있습니다.');
   });
 });
 

@@ -125,12 +125,16 @@ export function OrgTab({ draft, setDraft }: { draft: OrgDraft | null; setDraft: 
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState<string | null>(null);
+  /** 409 뒤 최신 정책을 받아 다시 얹는 중 — 끝날 때까지 편집 · 되돌리기 · 저장을 잠근다(TP2205-R1-01) */
+  const [rebasing, setRebasing] = useState(false);
+  const locked = busy || rebasing;
   if (q.error) return <div className="pad u-danger" id="org-err">{failureSentence('불러오지 못했습니다')}</div>;
   const p = q.data;
   if (!p) return <div className="pad" aria-busy="true" />;
   const cur = orgView(p, draft);
   const n = orgDirtyN(p, draft);
   const edit = (patch: OrgDraft) => {
+    if (locked) return;
     setSaved(null);
     setDraft(orgEdit(p, draft, patch));
   };
@@ -155,10 +159,12 @@ export function OrgTab({ draft, setDraft }: { draft: OrgDraft | null; setDraft: 
     }
     toast(x.text, 'danger');
     if (r.status !== 409) return;
+    setRebasing(true);
     const fresh = (await q.refetch()).data;
-    if (!fresh) return;
+    if (!fresh) return void setRebasing(false);
     const rb = orgRebase(p, fresh, draft);
     setDraft(rb.draft);
+    setRebasing(false);
     if (rb.clash.length) toast(`다른 관리자가 ${rb.clash.join(' · ')}도 바꿨습니다. 최신 값을 확인한 뒤 다시 고르세요`, 'info');
   };
   return (
@@ -171,7 +177,7 @@ export function OrgTab({ draft, setDraft }: { draft: OrgDraft | null; setDraft: 
         </div>
         <div className="flex">
           <label className="flex">
-            <input type="checkbox" id="fin-dict" checked={cur.finalDict} onChange={(e) => edit({ finalDict: e.target.checked })} /> <span id="fin-dict-t">{finText(cur.finalDict, owners)}</span>
+            <input type="checkbox" id="fin-dict" disabled={locked} checked={cur.finalDict} onChange={(e) => edit({ finalDict: e.target.checked })} /> <span id="fin-dict-t">{finText(cur.finalDict, owners)}</span>
           </label>
         </div>
         <div className="aside">
@@ -189,13 +195,13 @@ export function OrgTab({ draft, setDraft }: { draft: OrgDraft | null; setDraft: 
         </div>
         <div className="self-opt" role="radiogroup" aria-label="자기 승인">
           <label className="flex">
-            <input type="radio" name="self-appr" id="self-on" value="1" checked={cur.selfAppr} onChange={() => edit({ selfAppr: true })} />{' '}
+            <input type="radio" name="self-appr" id="self-on" value="1" disabled={locked} checked={cur.selfAppr} onChange={() => edit({ selfAppr: true })} />{' '}
             <span>
               <b>허용</b>(기본) — 사유 필수 · 자기 승인한 문서는 <b>최종 승인을 반드시 거침</b>(신청자 아닌 최종 승인자가 있을 때만) · 이력과 감사 로그에 ‘자기 승인’ 표시
             </span>
           </label>
           <label className="flex">
-            <input type="radio" name="self-appr" id="self-off" value="0" checked={!cur.selfAppr} onChange={() => edit({ selfAppr: false })} />{' '}
+            <input type="radio" name="self-appr" id="self-off" value="0" disabled={locked} checked={!cur.selfAppr} onChange={() => edit({ selfAppr: false })} />{' '}
             <span>
               <b>비허용</b> — 자기 신청은 같은 단계의 다른 결재자가 승인(직무 분리) · 대기함에도 뜨지 않음
             </span>
@@ -211,7 +217,12 @@ export function OrgTab({ draft, setDraft }: { draft: OrgDraft | null; setDraft: 
       </div>
       <div className={`setbar${n || saved ? ' show' : ''}`} id="setbar" role="region" aria-label="저장하지 않은 변경">
         <span id="sb-msg" aria-live="polite">
-          {n ? (
+          {rebasing ? (
+            <span className="savest">
+              <span className="sdot run" />
+              최신 정책을 확인하는 중
+            </span>
+          ) : n ? (
             <span className="savest">
               <span className="sdot run" />
               저장하지 않은 변경 <b className="mono">{n}</b>건 · 기관
@@ -231,14 +242,16 @@ export function OrgTab({ draft, setDraft }: { draft: OrgDraft | null; setDraft: 
               className="btn"
               id="sb-revert"
               title="저장하지 않은 변경을 마지막 저장값으로 되돌립니다"
+              disabled={locked}
               onClick={() => {
+                if (locked) return;
                 setDraft(null);
                 toast('마지막 저장값으로 되돌렸습니다', 'info');
               }}
             >
               되돌리기
             </button>
-            <button type="button" className="btn primary" id="sb-save" disabled={busy} onClick={() => setAsking(true)}>
+            <button type="button" className="btn primary" id="sb-save" disabled={locked} onClick={() => setAsking(true)}>
               저장
             </button>
           </>

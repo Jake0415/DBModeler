@@ -369,10 +369,11 @@ export function ApprovalsPage() {
   const redirect = listQ.error ? authRedirect(listQ.error.status, listQ.error.error, safeReturnTo(loc.pathname + loc.search + loc.hash)) : null;
   if (redirect && listQ.error?.status === 401) return <Navigate to={redirect.to} replace state={redirect.state} />;
 
-  const tot = cur.data?.items.length ?? listQ.data?.items.length ?? 0;
+  // 전체 건수 = 거르지 않은 상자 목록. 서버 필터(유형 · 단계) 중에는 그 조회가 따로 늦거나 실패할 수 있다 — 일치 건수로 메우지 않는다(TP2205-R1-02)
+  const tot: number | 'loading' | 'fail' = cur.data ? cur.data.items.length : cur.error ? 'fail' : 'loading';
   const filtered = !!(st.q.trim() || st.type || st.step);
   const nF = (st.type ? 1 : 0) + (st.step ? 1 : 0);
-  const queueTotal = queueQ.data?.items.length ?? 0;
+  const queueTotal = queueQ.data ? queueQ.data.items.length : null;
   const empty = emptyView(st.box, queueTotal, filtered);
   const clearAll = () => {
     setText('');
@@ -518,7 +519,16 @@ export function ApprovalsPage() {
           <div className="listhead" id="alh">
             {listQ.data && (
               <>
-                <b className="u-fg">{countLine(tot, rows.length, filtered)}</b> · 내 차례 우선 · 오래 머문 순
+                <b className="u-fg">{countLine(tot, rows.length, filtered)}</b>
+                {filtered && tot === 'fail' && (
+                  <>
+                    {' '}
+                    <button className="btn sm ghost" type="button" onClick={() => void cur.refetch()}>
+                      다시 시도
+                    </button>
+                  </>
+                )}{' '}
+                · 내 차례 우선 · 오래 머문 순
                 {filtered && (
                   <span className="fchips">
                     {st.q.trim() && (

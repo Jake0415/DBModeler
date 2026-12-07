@@ -151,10 +151,16 @@ describe('목록 거르기 · 정렬 · 건수 줄 · 빈 결과', () => {
   it('[BH-approvals-021] 조건이 있으면 ‘전체 N건 중 M건’, 없으면 ‘M건’', () => {
     expect(countLine(10, 3, true)).toBe('10건 중 3건');
     expect(countLine(10, 10, false)).toBe('10건');
+    expect(countLine('loading', 3, true)).toBe('3건 · 전체 건수 불러오는 중');
+    expect(countLine('fail', 0, true)).toBe('0건 · 전체 건수를 불러오지 못했습니다');
+    expect(countLine('fail', 4, false)).toBe('4건');
   });
   it('[BH-approvals-026][BH-approvals-028][BH-approvals-029] 빈 결과 문구', () => {
     expect(emptyView('queue', 3, true)).toEqual({ kind: 'none', head: '필터에 맞는 대기 문서가 없습니다', rest: '대기 3건이 필터에 가려져 있습니다.', clear: true });
     expect(emptyView('queue', 0, false)).toEqual({ kind: 'done', head: '지금 처리할 결재가 없습니다', rest: '새 신청이 들어오면 알림으로 알려 드립니다.', clear: false });
+    // TP2205-R1-02 — 대기함 전체 건수를 아직 모르거나 0이어도 필터가 있으면 done이 아니라 필터 해제
+    expect(emptyView('queue', null, true)).toEqual({ kind: 'none', head: '필터에 맞는 대기 문서가 없습니다', rest: '', clear: true });
+    expect(emptyView('queue', 0, true)).toEqual({ kind: 'none', head: '필터에 맞는 대기 문서가 없습니다', rest: '', clear: true });
     expect(emptyView('mine', 0, true)).toEqual({ kind: 'none', head: '필터에 맞는 문서가 없습니다', rest: '', clear: true });
     expect(emptyView('cc', 0, false)).toEqual({ kind: 'none', head: '필터에 맞는 문서가 없습니다', rest: '', clear: false });
   });

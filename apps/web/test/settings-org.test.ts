@@ -78,6 +78,34 @@ describe('수정 1(TP2205-01) — 고친 칸만 최신 정책 위에', () => {
     expect(s.body).toEqual({ finalDict: false, selfAppr: true, why: '겸임자 지원' });
     expect(f.policy).toMatchObject({ finalDict: false, selfAppr: true, ver: 5 });
   });
+  it('[TP2205-R1-01] 409 뒤 최신 정책을 받는 동안 편집 · 되돌리기 · 저장을 잠그고, 끝나면 저장 시점 편집만 다시 얹는다', async () => {
+    const { f } = await open();
+    await waitFor(() => expect($('#fin-dict')).not.toBeNull());
+    f.policy = { ...f.policy, ver: 4, finalDict: false };
+    let release!: () => void;
+    f.queue.getPolicy = [new Promise((res) => (release = () => res({ status: 200, body: f.policy })))];
+    fireEvent.click($('#self-on')!);
+    await saveWith('겸임자 지원');
+    await screen.findByText('최신 정책을 확인하는 중');
+    expect($<HTMLInputElement>('#fin-dict')!.disabled).toBe(true);
+    expect($<HTMLInputElement>('#self-on')!.disabled).toBe(true);
+    expect($<HTMLInputElement>('#self-off')!.disabled).toBe(true);
+    expect($<HTMLButtonElement>('#sb-revert')!.disabled).toBe(true);
+    expect($<HTMLButtonElement>('#sb-save')!.disabled).toBe(true);
+    // 잠긴 동안 누른 것은 반영되지 않는다
+    fireEvent.click($('#sb-revert')!);
+    fireEvent.click($('#self-off')!);
+    expect($<HTMLInputElement>('#self-on')!.checked).toBe(true);
+    release();
+    await waitFor(() => expect(screen.queryByText('최신 정책을 확인하는 중')).toBeNull());
+    expect($<HTMLInputElement>('#fin-dict')!.checked).toBe(false);
+    expect($<HTMLInputElement>('#self-on')!.checked).toBe(true);
+    expect($<HTMLInputElement>('#self-on')!.disabled).toBe(false);
+    expect($('#sb-msg')?.textContent).toContain('저장하지 않은 변경 1건');
+    // 끝난 뒤 되돌리기는 다시 된다
+    fireEvent.click($('#sb-revert')!);
+    expect($<HTMLInputElement>('#self-on')!.checked).toBe(false);
+  });
   it('[TP2205-01] 같은 칸을 남도 바꿨으면 내 편집을 빼고 다시 확인하라고 알린다', async () => {
     const { f } = await open();
     await waitFor(() => expect($('#fin-dict')).not.toBeNull());

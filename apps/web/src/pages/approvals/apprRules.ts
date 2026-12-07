@@ -119,12 +119,16 @@ export function sortDocs<T extends ApprovalSummary>(list: readonly T[], today: s
     .sort(([a, i], [b, j]) => Number(b.myTurn) - Number(a.myTurn) || (docAge(b, today) ?? -1) - (docAge(a, today) ?? -1) || i - j)
     .map(([d]) => d);
 }
-export const countLine = (tot: number, shown: number, active: boolean): string => (active ? `${tot}건 중 ${shown}건` : `${shown}건`);
+/** 건수 줄(L-5). 거른 결과가 거르지 않은 전체 조회보다 먼저 오거나 전체 조회가 실패하면 전체 건수 자리에 일치 건수를 쓰지 않는다(TP2205-R1-02) */
+export const countLine = (tot: number | 'loading' | 'fail', shown: number, active: boolean): string =>
+  !active ? `${shown}건` : tot === 'loading' ? `${shown}건 · 전체 건수 불러오는 중` : tot === 'fail' ? `${shown}건 · 전체 건수를 불러오지 못했습니다` : `${tot}건 중 ${shown}건`;
 
 export type EmptyView = { kind: 'none' | 'done'; head: string; rest: string; clear: boolean };
 /** 빈 결과(목업 drawRows 264줄) — 대기함이 비었을 때 ‘처리한 이력이 있으면’ 문구(027)는 목록 계약에 이력이 없어 쓰지 않는다 */
-export function emptyView(box: Box, queueTotal: number, filtered: boolean): EmptyView {
-  if (box === 'queue' && queueTotal > 0) return { kind: 'none', head: '필터에 맞는 대기 문서가 없습니다', rest: `대기 ${queueTotal}건이 필터에 가려져 있습니다.`, clear: true };
+/** queueTotal = 거르지 않은 대기함 건수, 아직 모르면(받는 중 · 실패) null. ‘처리할 결재가 없습니다’(done)는 필터 없는 기본 상태가 비었을 때만(L-6) */
+export function emptyView(box: Box, queueTotal: number | null, filtered: boolean): EmptyView {
+  if (box === 'queue' && filtered && queueTotal !== null && queueTotal > 0) return { kind: 'none', head: '필터에 맞는 대기 문서가 없습니다', rest: `대기 ${queueTotal}건이 필터에 가려져 있습니다.`, clear: true };
+  if (box === 'queue' && filtered) return { kind: 'none', head: '필터에 맞는 대기 문서가 없습니다', rest: '', clear: true };
   if (box === 'queue') return { kind: 'done', head: '지금 처리할 결재가 없습니다', rest: '새 신청이 들어오면 알림으로 알려 드립니다.', clear: false };
   return { kind: 'none', head: '필터에 맞는 문서가 없습니다', rest: '', clear: filtered };
 }
