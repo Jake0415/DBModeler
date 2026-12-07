@@ -93,6 +93,7 @@ CREATE INDEX "documents_snapshot_idx" ON "appr"."documents" USING btree ("snapsh
 -- 1-a) 0009 이전 행 채우기(TP2601-01) — 원본 사본(Y.Doc 갱신)은 SQL로 풀 수 없으므로 ‘이전 판’ 스냅샷으로 채운다: origin = legacy, seq = 0, 본문 = 빈 제출본 + legacy 표시,
 --      해시 = 그 본문의 @neodb/rules snapshotHash(= 빈 제출본 '{"entities":[],"memos":[],"relations":[],"views":[]}'의 sha256 — 업그레이드 시험이 같은 값을 확인).
 --      화면은 이전 판이면 보여 주는 사본으로 그 자리에서 계산한다(02-flows §5.5 368). 지우거나 바꾸는 기존 값 없음.
+--      UUID가 아닌 area(목업 키 등)는 CASE WHEN 형식 검사 THEN area::uuid END로만 바꾼다 — SQL AND는 평가 순서를 보장하지 않아 변환이 먼저 돌면 멈춘다(TP2601-R1-01). 맞지 않으면 NULL → 조인 안 됨 → ④ 이전 판 표시.
 -- ① review · confirmed 버전 — 버전마다 이전 판 하나를 만들고 snapshot_id로 잇는다
 WITH legacy AS (
   INSERT INTO "model"."snapshots" ("area_id", "ver", "hash", "body", "seq", "by", "origin")
@@ -107,7 +108,7 @@ INSERT INTO "model"."snapshots" ("area_id", "ver", "hash", "body", "seq", "by", 
 SELECT DISTINCT v."area_id", v."ver", encode(sha256(convert_to('{"entities":[],"memos":[],"relations":[],"views":[]}', 'UTF8')), 'hex'),
        '{"schemaVer":1,"entities":[],"relations":[],"views":[],"memos":[],"legacy":{"migration":"0009","reason":"0009 이전 판 — 원본 사본 없음"}}'::jsonb, 0, 'migration-0009', 'legacy'
   FROM "appr"."documents" d
-  JOIN "model"."model_versions" v ON d."area" ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' AND v."area_id" = d."area"::uuid AND v."ver" = d."model_ver"
+  JOIN "model"."model_versions" v ON v."area_id" = CASE WHEN d."area" ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN d."area"::uuid END AND v."ver" = d."model_ver"
  WHERE d."type" = 'model' AND d."snapshot_id" IS NULL AND v."snapshot_id" IS NULL
    AND NOT EXISTS (SELECT 1 FROM "model"."snapshots" s WHERE s."area_id" = v."area_id" AND s."ver" = v."ver");--> statement-breakpoint
 -- ③ 찾을 수 있는 model 문서 → 그 버전의 스냅샷(버전이 가리키는 것 먼저, 없으면 그 버전의 이전 판)
@@ -116,7 +117,7 @@ UPDATE "appr"."documents" d SET "snapshot_id" = s."id", "snapshot_hash" = s."has
     SELECT x."id", x."hash" FROM "model"."snapshots" x WHERE x."area_id" = v."area_id" AND x."ver" = v."ver"
      ORDER BY (x."id" = v."snapshot_id") DESC NULLS LAST, x."at", x."id" LIMIT 1) s
  WHERE d."type" = 'model' AND d."snapshot_id" IS NULL
-   AND d."area" ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' AND v."area_id" = d."area"::uuid AND v."ver" = d."model_ver";--> statement-breakpoint
+   AND v."area_id" = CASE WHEN d."area" ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN d."area"::uuid END AND v."ver" = d."model_ver";--> statement-breakpoint
 -- ④ 영역 · 버전을 찾지 못한 옛 model 문서 → 이전 판 표시 + 이전 판 해시(snapshot_id 없음)
 UPDATE "appr"."documents" SET "snapshot_legacy" = true, "snapshot_hash" = encode(sha256(convert_to('{"entities":[],"memos":[],"relations":[],"views":[]}', 'UTF8')), 'hex')
  WHERE "type" = 'model' AND "snapshot_id" IS NULL;--> statement-breakpoint

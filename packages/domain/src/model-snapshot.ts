@@ -124,8 +124,17 @@ export interface ModelVersionStateNotice {
 }
 
 /** ISO 8601 날짜-시각(UTC Z 또는 ±hh:mm)이고 실제로 있는 시각인지 */
-const ISO_TIME_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?(Z|[+-]\d{2}:\d{2})$/;
-const isIsoTime = (s: string): boolean => ISO_TIME_RE.test(s) && !Number.isNaN(Date.parse(s));
+const ISO_TIME_RE = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(\.\d{1,9})?(Z|[+-](\d{2}):(\d{2}))$/;
+/** 형식 + 실제 있는 시각 — Date.parse가 보정하는 2월 30일 · 24시 같은 값은 거른다(적힌 칸을 UTC로 다시 만들어 같은지 비교, TP2601-10) */
+const isIsoTime = (s: string): boolean => {
+  const m = ISO_TIME_RE.exec(s);
+  if (!m) return false;
+  const [y, mo, d, h, mi, se] = m.slice(1, 7).map(Number) as [number, number, number, number, number, number];
+  const t = new Date(Date.UTC(y, mo - 1, d, h, mi, se));
+  const sameFields = t.getUTCFullYear() === y && t.getUTCMonth() === mo - 1 && t.getUTCDate() === d && t.getUTCHours() === h && t.getUTCMinutes() === mi && t.getUTCSeconds() === se;
+  const offsetOk = m[9] === undefined || (Number(m[9]) <= 23 && Number(m[10]) <= 59);
+  return sameFields && offsetOk && !Number.isNaN(Date.parse(s));
+};
 
 const utf8Len = (s: string): number => {
   let n = 0;

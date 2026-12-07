@@ -66,4 +66,11 @@ describe('0009 표 정의', () => {
     for (const c of mapped) expect(cols, c).toContain(c);
     expect([...cols].sort()).toEqual([...new Set([...mapped, ...EXPORT_INTERNAL_COLUMNS])].sort());
   });
+
+  it('[RP-R01][TP2601-R1-01] 0009 채우기 — area::uuid 변환은 모두 CASE WHEN 형식 검사 THEN … END 안(AND 평가 순서에 기대지 않음)', () => {
+    const sql0009 = readFileSync(new URL('../migrations/0009_snapshots_exports.sql', import.meta.url), 'utf8');
+    const casts = [...sql0009.matchAll(/"area"::uuid/g)].map((m) => sql0009.slice(Math.max(0, m.index - 120), m.index + 20));
+    expect(casts.length).toBeGreaterThanOrEqual(2);
+    for (const c of casts) expect(c, c).toMatch(/CASE WHEN d\."area" ~\* '[^']+' THEN d\."area"::uuid/);
+  });
 });

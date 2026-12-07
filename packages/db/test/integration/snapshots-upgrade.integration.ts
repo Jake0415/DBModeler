@@ -65,6 +65,9 @@ describe('[TP2601-01] 0008 → 0009 업그레이드 — 기존 review · confirm
     await doc('M-OLD', areaA, 1, 'done'); // 시드 확정본 v1을 승인한 문서
     await doc('M-EDIT', areaB, 1, 'rejected'); // 반려돼 edit로 돌아간 버전의 문서
     await doc('M-X', 'e_hr', 5, 'done'); // 영역 · 버전을 찾을 수 없는 옛 문서(목업 키)
+    // [TP2601-R1-01] UUID가 아닌 area인데 model_ver는 실제 버전(1 · 2)과 같아 조인 후보가 되는 문서 — area::uuid를 먼저 평가하면 업그레이드가 멈춘다
+    await doc('M-Y1', 'e_hr', 1, 'done');
+    await doc('M-Y2', 'AREA-NOT-UUID', 2, 'rejected');
     await q(`insert into appr.documents (id, type, step, line, req, key, why, done_at) values ('D-1', 'dict', 'done', '{da}', 'tmod', 'dict:b', '사전', now())`);
     await migrate(owner.db, { migrationsFolder: migrations });
   });
@@ -77,7 +80,7 @@ describe('[TP2601-01] 0008 → 0009 업그레이드 — 기존 review · confirm
   it('[RP-R01][TP2601-01] 0009가 멈추지 않고 적용되고 지운 행이 없다', async () => {
     const n = await owner.pool.query<{ m: number; v: number; d: number }>(
       'select (select count(*) from drizzle.__drizzle_migrations)::int m, (select count(*) from model.model_versions)::int v, (select count(*) from appr.documents)::int d');
-    expect(n.rows[0]).toEqual({ m: 10, v: 3, d: 5 });
+    expect(n.rows[0]).toEqual({ m: 10, v: 3, d: 7 });
   });
 
   it('[RP-R01][TP2601-01] review · confirmed 버전은 이전 판 스냅샷을 받는다 — 해시 = 빈 제출본의 snapshotHash(rules와 같은 값), 출처 legacy', async () => {
@@ -102,6 +105,8 @@ describe('[TP2601-01] 0008 → 0009 업그레이드 — 기존 review · confirm
     expect(by['M-OLD']).toMatchObject({ ver: 1, legacy: false, same: true });
     expect(by['M-EDIT']).toMatchObject({ ver: 1, legacy: false, same: true });
     expect(by['M-X']).toMatchObject({ ver: null, legacy: true, hash: snapshotHash(LEGACY_BODY) });
+    expect(by['M-Y1']).toMatchObject({ ver: null, legacy: true, hash: snapshotHash(LEGACY_BODY) });
+    expect(by['M-Y2']).toMatchObject({ ver: null, legacy: true, hash: snapshotHash(LEGACY_BODY) });
     expect(by['D-1']).toMatchObject({ ver: null, legacy: false, hash: null });
     const v = await owner.pool.query<{ ok: boolean }>(
       `select (select snapshot_id from model.model_versions where area_id = $1 and ver = 2) = (select snapshot_id from appr.documents where id = 'M-OK') ok`, [areaA]);

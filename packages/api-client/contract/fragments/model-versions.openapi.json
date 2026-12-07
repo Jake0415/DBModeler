@@ -561,8 +561,8 @@
         "tags": [
           "model-versions"
         ],
-        "summary": "확정본 · 제출 사본 읽기(§5.5 · 6.1 getModelData) — ?hash=로 특정 사본",
-        "description": "hash가 없으면 그 버전의 지금 스냅샷(review = 제출 사본, confirmed = 확정본 — model_versions.snapshot_id). edit 버전은 스냅샷이 없어 404(작업본은 WS /collab). hash가 있으면 그 버전의 그 해시 사본(반려 · 회수된 사본 포함 — kind = ended), 없으면 404. 권한: model.view + 열람 범위(범위 밖 403 FORBIDDEN_SCOPE). §13.2 324: 결재 중 제출 사본(kind = review)과 반려 · 회수 사본(ended)은 그 결재 문서를 볼 수 있는 사람(신청자 · 결재선 — rules canUserSeeDoc)만, 아니면 404 NOT_FOUND(문서 존재를 숨김 — APPR_HIDDEN_ERROR · approvalsGet과 같음, TP2601-05) — 화면은 마지막 확정본으로 돌린다. 403은 문서와 상관없는 공통 거절(권한 없음 FORBIDDEN · 범위 밖 영역 FORBIDDEN_SCOPE)만. 확정본은 조회 범위 안 누구나.",
+        "summary": "확정본 · 제출 사본 읽기(§5.5 · 6.1 getModelData) — ?snapshotId= · ?hash=로 특정 사본",
+        "description": "사본 고르기(TP2601-R1-02 — 신청마다 새 행이라 같은 ver · hash에 사본이 여럿일 수 있다): ① snapshotId가 있으면 그 사본 한 행(그 버전 것이 아니면 404). snapshotId와 hash가 둘 다 오면 그 사본의 해시가 hash와 같아야 하고, 다르면 404. ② hash만 오면 그 버전 · 그 해시 사본 중 열람할 수 있는 것에서 선택 순서 결재 중 > 확정 > 가장 최근(at · id 내림차순) — 결재 중 = 진행 중(da · biz · final) 문서가 가리키는 사본, 확정 = 그 버전이 confirmed이고 model_versions.snapshot_id인 사본, 나머지(반려 · 회수 사본 · 이전 판) = kind ended. 열람할 수 있는 것이 없으면 404. ③ 둘 다 없으면 그 버전의 지금 스냅샷(review = 제출 사본, confirmed = 확정본 — model_versions.snapshot_id), edit 버전은 404(작업본은 WS /collab). 열람 판정은 그 사본에 연결된 결재 문서(appr.documents.snapshot_id = 그 사본) 기준 — 연결 문서가 진행 중이거나 반려 · 회수면 그 문서를 볼 수 있는 사람만, 확정본이면 조회 범위 안 누구나. 응답 meta.id = 고른 사본 id, docId = 그 사본에 연결된 문서(여럿이면 가장 최근). 권한: model.view + 열람 범위(범위 밖 403 FORBIDDEN_SCOPE). §13.2 324: 결재 중 제출 사본(kind = review)과 반려 · 회수 사본(ended)은 그 결재 문서를 볼 수 있는 사람(신청자 · 결재선 — rules canUserSeeDoc)만, 아니면 404 NOT_FOUND(문서 존재를 숨김 — APPR_HIDDEN_ERROR · approvalsGet과 같음, TP2601-05) — 화면은 마지막 확정본으로 돌린다. 403은 문서와 상관없는 공통 거절(권한 없음 FORBIDDEN · 범위 밖 영역 FORBIDDEN_SCOPE)만. 확정본은 조회 범위 안 누구나.",
         "x-perm": "model.view",
         "x-errors": [
           "AUTH_REQUIRED",
@@ -584,13 +584,23 @@
             "$ref": "#/components/parameters/Ver"
           },
           {
+            "name": "snapshotId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "특정 사본 한 행(model.snapshots.id — 결재 문서 · 산출물 기록이 가리키는 값). 가장 먼저 쓴다"
+          },
+          {
             "name": "hash",
             "in": "query",
             "required": false,
             "schema": {
               "$ref": "#/components/schemas/SnapHashLabel"
             },
-            "description": "특정 사본 — 'sha256:' + 64자(결재 문서 · DDL 머리 주석의 값)"
+            "description": "사본 해시 — 'sha256:' + 64자(결재 문서 · DDL 머리 주석의 값). 같은 해시 사본이 여럿이면 설명의 선택 순서"
           }
         ],
         "responses": {
@@ -648,6 +658,13 @@
                       "code": "VALIDATION_FORMAT",
                       "message": "저장하지 않았습니다. hash 형식이 맞지 않습니다. 고친 뒤 다시 저장하세요",
                       "field": "hash"
+                    }
+                  },
+                  "snapshotId": {
+                    "value": {
+                      "code": "VALIDATION_FORMAT",
+                      "message": "저장하지 않았습니다. snapshotId 형식이 맞지 않습니다. 고친 뒤 다시 저장하세요",
+                      "field": "snapshotId"
                     }
                   },
                   "VALIDATION_MALFORMED": {
@@ -766,7 +783,7 @@
           "model-versions"
         ],
         "summary": "결재함 [제출 사본 항목] 탭 — 엔터티 · 속성 줄 목록(찾기 · 변경분만 · 쪽 나눔)",
-        "description": "02-flows §5.5 561. 모델 문서(type = model)의 snapshot_id 사본을 엔터티 · 속성 한 줄씩(엔터티 이름 → 속성 순서) 펼친다. 참조 사본 엔터티는 뺀다. change = 그 사본에 신청 때 기록한 비교 기준(제출 버전의 직전 확정본 — snapshots.base_ver · base_hash) 대비(TP2601-04 — 영역의 최신 확정본이 아니다: 확정 직후 자기 자신이나 뒤 버전과 비교하지 않는다), changed = true면 add · change · del만. 이전 판(origin = legacy) 사본은 줄이 없다. 열람: rules canUserSeeDoc(결재 중 = 신청자 · 결재선, 끝난 문서 = 조회 범위) — 볼 수 없거나 사전 문서면 404 NOT_FOUND(APPR_HIDDEN_ERROR — 존재를 숨김, TP2601-05). 403은 권한 없음 · 범위 밖 영역만. 권한: model.view.",
+        "description": "02-flows §5.5 561. 모델 문서(type = model)의 snapshot_id 한 행(문서의 snapshot_id 한 행 — 해시로 고르지 않으므로 같은 해시 사본이 여럿이어도 정해진다, TP2601-R1-02)을 엔터티 · 속성 한 줄씩(엔터티 이름 → 속성 순서) 펼친다. 참조 사본 엔터티는 뺀다. change = 그 사본에 신청 때 기록한 비교 기준(제출 버전의 직전 확정본 — snapshots.base_ver · base_hash) 대비(TP2601-04 — 영역의 최신 확정본이 아니다: 확정 직후 자기 자신이나 뒤 버전과 비교하지 않는다), changed = true면 add · change · del만. 이전 판(origin = legacy) 사본은 줄이 없다. 열람: rules canUserSeeDoc(결재 중 = 신청자 · 결재선, 끝난 문서 = 조회 범위) — 볼 수 없거나 사전 문서면 404 NOT_FOUND(APPR_HIDDEN_ERROR — 존재를 숨김, TP2601-05). 403은 권한 없음 · 범위 밖 영역만. 권한: model.view.",
         "x-perm": "model.view",
         "x-errors": [
           "AUTH_REQUIRED",

@@ -158,6 +158,20 @@ describe('model-versions 계약 조각 — operation · x-perm · x-errors', () 
     }
   });
 
+  it('[RP-R01][TP2601-R1-02] 사본 고르기 — snapshotId 조회 인자 · hash만 올 때 선택 순서 · 열람 판정은 그 사본에 연결된 결재 문서', () => {
+    const o = op('modelVersionsGetSnapshot');
+    const p = o.parameters!.find((x) => x.name === 'snapshotId');
+    expect(p?.in).toBe('query');
+    expect(p?.schema?.format).toBe('uuid');
+    const d = o.description!;
+    expect(d).toMatch(/선택 순서/);
+    expect(d).toMatch(/결재 중 > 확정 > 가장 최근/);
+    expect(d).toMatch(/그 사본에 연결된 결재 문서/);
+    expect(d).toMatch(/snapshotId와 hash가 둘 다/);
+    const items = op('approvalsListSnapshotItems').description!;
+    expect(items).toMatch(/문서의 snapshot_id 한 행/);
+  });
+
   it('[RP-R01][TP2601-06] 422 예시에 논리/물리 미동기화(sync · syncPend) 항목', () => {
     const v = op('modelVersionsSubmit').responses['422']!.content!['application/json']!.examples!.VALIDATION_MODEL_CHECK!.value as { detail: { items: Array<{ grp: string; code: string }> } };
     expect(v.detail.items.some((i) => i.grp === 'sync' && i.code === 'syncPend')).toBe(true);
