@@ -441,5 +441,6 @@
 | F-434 | D-041 · T-P2-703 지시서 작성 | 2026-12-08 | 중간(계약) | outputs 계약 DdlView에 테이블 목록 · 줄별 entityId · 물리 미반영 건수가 없음(BH-ddl-007 · 026 · 042) | 702 지시서에 계약 조각 보강 + 첫 커밋 = 껍데기 + 생성물 | 702 | 열림 |
 | F-435 | T-P2-303 지시서 작성 | 2026-12-08 | 낮음(계약) | api-client fetch.ts가 본문을 늘 JSON으로 보내 multipart(modelImportsUpload)를 api.call로 못 부름 — 303은 포트에서 fetch + FormData | api-client가 FormData 본문을 그대로 통과 | P3 | 열림 |
 | F-436 | T-P2-303 지시서 작성 | 2026-12-08 | 중간(계약) | BH-import-excel-090(표준 예상 띠, P2) — 계약 ImportSummary에 표준 예상 값 없음 | 302 계약 보강 + 303 화면 | 504 전 | 열림 |
+| F-437 | T-P2-206 시나리오 보고 | 2026-12-08 | 중간(권한) | 변경 내역(/dict-history · dictionary/changes)에 tmod가 볼 수 없는 결재 문서 번호(docId)가 보임 — ‘문서 번호는 열람 판정대로’와 맞는지 | 권한 감사에서 판정(숨길지 · 번호만 허용) | P2 권한 감사(G6 전) | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
