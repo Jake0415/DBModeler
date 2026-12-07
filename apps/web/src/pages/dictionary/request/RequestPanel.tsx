@@ -91,6 +91,8 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
   const [tm, setTm] = useState(T0);
   const [en, setEn] = useState(E0);
   const [err, setErr] = useState<{ field: string; text: string } | null>(null);
+  /** 담기 때 단어 폼 오류가 생긴 그때의 폼 값 — 값을 고치면 그 필수 입력 오류는 지난 것(F-382) */
+  const [errW, setErrW] = useState<typeof w | null>(null);
   const [marks, setMarks] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [dirty, setDirty] = useState(false);
@@ -178,6 +180,7 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
   const add = async (r: FormResult, reset: () => void) => {
     if ('error' in r) {
       setErr({ field: r.field, text: r.error });
+      setErrW(w);
       toast(r.error, 'danger');
       document.getElementById(r.field)?.focus();
       return;
@@ -218,7 +221,9 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
 
   const analysis = kind === 'term' && tm.name.trim() ? check.analyze(tm.name.trim(), 'term', b.items) : null;
   const enAnalysis = kind === 'entity-term' && en.name.trim() ? check.analyze(en.name.trim(), 'entity-term', b.items) : null;
-  const inv = (id: string) => (err?.field === id ? true : undefined);
+  // 단어 폼 칸 오류는 그때 값 그대로일 때만(F-382 — 고치면 사라진다)
+  const wdErr = err && err.field.startsWith('wd-') && errW === w ? err : null;
+  const inv = (id: string) => ((id.startsWith('wd-') ? wdErr : err)?.field === id ? true : undefined);
   // 입력하는 동안 칸 규칙(rules — 검수 기준)을 폼 아래에 바로(TP2204-10 · BH-dictionary-137). 담기 때의 판정과 같은 포트
   const wordLive = useMemo(() => {
     const name = w.name.trim();
@@ -727,7 +732,8 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
             <input className="input" id="wd-desc" value={w.desc} onChange={(e) => setW({ ...w, desc: e.target.value })} />
           </div>
           <div className="caption u-danger u-mb-8" id="wd-err" role="status">
-            {err && err.field.startsWith('wd-') ? err.text : wordLive.map((p) => p.msg).join(' · ')}
+            {/* 실시간 칸 규칙이 먼저, 없을 때만 담기 때의 필수 입력 오류(F-382) */}
+            {wordLive.length ? wordLive.map((p) => p.msg).join(' · ') : (wdErr?.text ?? '')}
           </div>
           <div className="flex u-mt-8">
             <span className="grow" />
