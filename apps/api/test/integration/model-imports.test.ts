@@ -298,13 +298,13 @@ describe('통합: 엑셀 정의서 가져오기 BE(T-P2-302)', () => {
   }
 
   it('[RV-R02][TP2302-07] 취소 미리 보기 — 가져온 뒤 고친 항목은 기본 남김(삭제 수 · 관계 수에서 뺌), 고친 시각은 마지막 변경 저장 시각(date-time)', async () => {
-    const a = await applied('고친 뒤 취소', FILE);
+    const a = await applied('고친 뒤 취소', FILE.map((r) => r.map((x) => x.replace('EMP_M', 'ED_EMP_M').replace('DEPT_M', 'ED_DEPT_M'))));
     const doc = new Y.Doc();
     const at = new Date('2026-12-08T03:04:05.000Z');
     // 다른 사람이 seq 2에서 DEPT_M(부모 엔터티)을 고침 — 갱신 내용은 비어 있어도 색인으로 가린다
     await pg.db.insert(YU).values({ areaId: a.areaId, ver: 1, seq: 2, userId: 'tbiz', at, update: Buffer.from(Y.encodeStateAsUpdate(doc)) });
     const live = await (async () => { const d = new Y.Doc(); const [cp] = await pg.db.select().from(CP).where(eq(CP.areaId, a.areaId)); Y.applyUpdate(d, new Uint8Array(cp!.state)); for (const u of await pg.db.select().from(YU).where(eq(YU.areaId, a.areaId))) Y.applyUpdate(d, new Uint8Array(u.update)); return liveItems(d); })();
-    const dept = live.entities.find((e) => e.phys === 'DEPT_M')!;
+    const dept = live.entities.find((e) => e.phys === 'ED_DEPT_M')!;
     await pg.db.insert(IC).values({ areaId: a.areaId, ver: 1, itemKey: dept.id, seq: 2, userId: 'tbiz' });
     const r = await req('POST', `/model-imports/${a.id}/undo`, { who: 'tmod', body: { dryRun: true }, ifMatch: a.rev, idem: 'ed-1' });
     expect(r.status, JSON.stringify(r.body)).toBe(200);
