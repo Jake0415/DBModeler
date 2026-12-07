@@ -123,8 +123,8 @@ import type { DictCheckRequest, DictCheckResult } from '@neodb/api-client';
 export function checkBody(rows: readonly BasketRow[]): DictCheckRequest {
   return { items: rows.map(toCheckItem) as DictCheckRequest['items'] };
 }
-/** 같은 바구니면 같은 서명 — 서버 결과가 지금 바구니의 것인지 가린다 */
-export const checkSig = (rows: readonly BasketRow[]): string => JSON.stringify(checkBody(rows).items);
+/** 같은 바구니면 같은 서명 — 서버 결과가 지금 바구니의 것인지 가린다. 행 사유(why) · 판(ver)까지 넣어 제출 직전 비교에도 쓴다(R1-02) */
+export const checkSig = (rows: readonly BasketRow[]): string => JSON.stringify(checkBody(rows).items.map((it, i) => [it, rows[i]!.why ?? '', rows[i]!.ver ?? null]));
 
 /** 서버 결과 → 항목 키별 문제 */
 export function problemsByKey(res: DictCheckResult): Record<string, CheckProblem[]> {

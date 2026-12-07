@@ -13,7 +13,7 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEve
 import { useInfiniteQuery, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, Navigate, useLocation, useNavigate } from 'react-router';
 import type { CommonEditionList, DictItemDetail, DictSearchItem, DictSearchPage } from '@neodb/api-client';
-import { DICT_KIND_NAME, DICT_SRC_NAME, type DictKind, type DictSrc } from '@neodb/domain';
+import { DICT_KIND_NAME, DICT_SRC_NAME, SEARCH_OFFSET_MAX, type DictKind, type DictSrc } from '@neodb/domain';
 import { useApi, useMeData, useToday } from '../../context';
 import { canNow } from '../../session/access';
 import { authRedirect } from '../../session/authRedirect';
@@ -136,6 +136,8 @@ export function DictionaryPage() {
   const [rq, setRq] = useState<PanelOpen | null>(() => (canRequest ? reqOf(loc.search, 1) : null));
   /** 고른 항목 — 필터로 숨어도 일괄 대상이므로 항목 값까지 들고 있는다(TP2204-07) */
   const [picked, setPicked] = useState<ReadonlyMap<string, DictSearchItem>>(() => new Map());
+  /** [필터에 맞는 전체 고르기]로 고른 키 — 어느 필터(condParams)에서 골랐는지와 함께(R1-04: 지금 필터의 선택만 센다) */
+  const [fullPick, setFullPick] = useState<{ sig: string; keys: ReadonlySet<string> } | null>(null);
   const [same, setSame] = useState(false);
   const { resolved } = useResolveSel(sel);
   // F-308: ?sel={ID} 단독 — 종류를 찾으면 ‘{종류}/{id}’로 바꿔 연다. 못 찾거나 꼴이 틀리면 ‘찾을 수 없거나 볼 권한이 없습니다’(BH-dictionary-060)
@@ -393,24 +395,39 @@ export function DictionaryPage() {
       return n;
     });
   const allOrg = orgCount.data ?? 0;
+  // 지금 필터에 맞는 선택만 센다 — 그린 행 중 고른 것 + 이 필터에서 [전체 고르기]로 고른 것(다른 필터에서 고른 항목은 빼고, R1-04)
+  const condSig = JSON.stringify(condParams(cond));
+  const inFilterPicked = new Set(drawnPickable.filter((k) => picked.has(k)));
+  if (fullPick && fullPick.sig === condSig) for (const k of fullPick.keys) if (picked.has(k)) inFilterPicked.add(k);
   const pickAllFiltered = async () => {
     const got: DictSearchItem[] = [];
     let at: PageParam = FIRST_PAGE;
     const oc: Cond = { ...cond, src: 'org' };
-    for (let guard = 0; guard < 20; guard++) {
+    let more = false;
+    // 검색 계약 상한(SEARCH_OFFSET_MAX = 10,000건)까지 이어 받는다 — 쪽 수로 끊지 않는다
+    for (;;) {
       const r = await api.call('dictionarySearchItems', { query: searchQuery(oc, at) });
       if (!r.ok) return toast(failText(new ListError(r.status, r.error)), 'danger');
       got.push(...r.data.items);
       const nx = nextParam(oc, r.data, at, got.length);
-      if (!nx) break;
+      more = !!nx || r.data.totalCapped === true || got.length < r.data.total;
+      if (!nx || got.length >= SEARCH_OFFSET_MAX) break;
       at = nx;
     }
+    const capped = got.length >= SEARCH_OFFSET_MAX && more;
+    const take = got.slice(0, SEARCH_OFFSET_MAX).filter(pickable);
     setPicked((x) => {
       const n = new Map(x);
-      for (const it of got.filter(pickable)) n.set(selOf(it), it);
+      for (const it of take) n.set(selOf(it), it);
       return n;
     });
-    toast(`필터에 맞는 기관 항목 ${got.length.toLocaleString('en-US')}건을 골랐습니다 — 화면에 그리지 않은 항목도 포함됩니다`, 'info');
+    setFullPick({ sig: condSig, keys: new Set(take.map(selOf)) });
+    toast(
+      capped
+        ? `앞 ${SEARCH_OFFSET_MAX.toLocaleString('en-US')}건만 골랐습니다 — 필터에 맞는 기관 항목이 검색 상한보다 많습니다. 조건을 좁혀 나머지를 고르세요`
+        : `필터에 맞는 기관 항목 ${take.length.toLocaleString('en-US')}건을 골랐습니다 — 화면에 그리지 않은 항목도 포함됩니다`,
+      'info',
+    );
   };
   /**
    * 사용 중지 · 삭제 담기(목업 basketAct 524줄) — 기관 항목만, 같은 항목은 건너뜀. 일괄은 항목 상세를 읽어
@@ -431,7 +448,11 @@ export function DictionaryPage() {
       }
       ok = org.filter((d, i) => {
         const x = details[i];
-        if (!x) return true; // 상세를 못 읽으면 담고 신청 때 서버 재검사에 맡긴다
+        if (!x) {
+          // 상세를 못 읽으면 진행 중 신청 · 참조를 확인할 수 없다 — 담지 않고 이유와 함께 뺀다(R1-05)
+          why.push(`${d.name}: 확인 실패`);
+          return false;
+        }
         const pend = x.pending[0];
         if (pend) {
           why.push(`${d.name}: ${pendingDoc(pend) ?? '다른 신청'} 진행 중`);
@@ -813,7 +834,7 @@ export function DictionaryPage() {
           {canRequest && picked.size ? (
             <div className="bulkbar" id="bulk" role="region" aria-label="선택한 항목 일괄 처리">
               <b id="bulk-n">{picked.size}건 선택{hiddenPicked ? `(필터로 숨은 ${hiddenPicked}건 포함)` : ''}</b>
-              {allPicked && allOrg > picked.size ? (
+              {allPicked && allOrg > inFilterPicked.size && inFilterPicked.size < SEARCH_OFFSET_MAX ? (
                 <button className="btn ghost sm" type="button" id="bk-allf" onClick={() => void pickAllFiltered()}>
                   필터에 맞는 전체 {allOrg.toLocaleString('en-US')}건 고르기
                 </button>

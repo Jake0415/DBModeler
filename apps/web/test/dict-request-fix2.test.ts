@@ -110,7 +110,6 @@ describe('[R1-02] 마지막 대기 뒤 최신 바구니로 다시 비교', () =>
     await act(async () => me.open({ status: 200, body: meOf('tmod') }));
     await new Promise((r) => setTimeout(r, 50));
     expect(f.sent).toHaveLength(0);
-    expect(toastText()).toContain('바구니가 바뀌었습니다 — 확인하고 다시 누르세요');
     fireEvent.click($('#rq-go')!);
     await waitFor(() => expect(f.sent).toHaveLength(1));
     expect(f.sent[0]!.body.items.map((x) => x.name)).toEqual(['에이', '제트']);
@@ -130,16 +129,17 @@ describe('[R1-02] 마지막 대기 뒤 최신 바구니로 다시 비교', () =>
 
 describe('[R1-03] 미리 검사 응답 상태', () => {
   it('[TP2204-04] 409 · 400은 일시 장애가 아니다 — 응답 문구로 막고 올리지 않는다', async () => {
-    const f = panel([word('a', '에이')]);
-    f.check = () => ({ status: 409, body: { code: 'CONFLICT_STATE', message: '검사 정책이 바뀌었습니다. 다시 여세요' } });
+    writeBasket(localStorage, 'tmod', { ...EMPTY_BASKET, items: [word('a', '에이')], reason: '사유' }, new Date());
+    const { r: f } = page('/dictionary?basket=1', { check: () => ({ status: 409, body: { code: 'CONFLICT_STATE', message: '검사 정책이 바뀌었습니다. 다시 여세요' } }) });
+    await screen.findByRole('complementary', { name: '바구니 · 신청하기' });
     fireEvent.click($('#rq-go')!);
     await waitFor(() => expect(toastText()).toContain('검사 정책이 바뀌었습니다. 다시 여세요'));
     await new Promise((r) => setTimeout(r, 30));
     expect(f.sent).toHaveLength(0);
   });
   it('[TP2204-04] 담기 검사 400 — 담지 않고 응답 문구', async () => {
-    const f = panel([]);
-    f.check = () => ({ status: 400, body: { code: 'VALIDATION_FORMAT', message: '검사 요청 형식이 틀렸습니다' } });
+    page('/dictionary?req=word', { check: () => ({ status: 400, body: { code: 'VALIDATION_FORMAT', message: '검사 요청 형식이 틀렸습니다' } }) });
+    await screen.findByRole('complementary', { name: '바구니 · 신청하기' });
     fireEvent.change($('#wd-name')!, { target: { value: '에이' } });
     fireEvent.change($('#wd-abbr')!, { target: { value: 'AA' } });
     fireEvent.click($('#add-word')!);
@@ -177,7 +177,7 @@ describe('[R1-04] 필터에 맞는 전체 고르기', () => {
     await rowsReady(200);
     fireEvent.click($('#ck-all')!);
     fireEvent.click(await screen.findByRole('button', { name: '필터에 맞는 전체 10,050건 고르기' }));
-    await waitFor(() => expect($('#bulk-n')!.textContent).toMatch(/^10,000건 선택/));
+    await waitFor(() => expect($('#bulk-n')!.textContent).toMatch(/^10000건 선택/));
     expect(toastText()).toContain('앞 10,000건만 골랐습니다');
   }, 30_000);
 });

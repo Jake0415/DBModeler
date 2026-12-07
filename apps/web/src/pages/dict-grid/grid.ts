@@ -7,6 +7,8 @@ import type { DictItemDetail } from '@neodb/api-client';
 import { orderRows, type BasketRow } from '../dictionary/request/basket';
 import { chgFields, chgOf, type ChgField } from '../dictionary/request/change';
 import { domainRow, entityRow, termRow, wordRow, type FormResult } from '../dictionary/request/forms';
+import { DEFAULT_CHECK, blocking } from '../dictionary/request/check';
+import { FIELD_KEY } from '../dictionary/request/submit';
 
 export type GridKind = 'word' | 'domain' | 'term' | 'entity-term';
 export const GRID_KINDS: ReadonlyArray<[GridKind, string]> = [
@@ -178,18 +180,21 @@ export const addKeysOf = (items: readonly BasketRow[]): string[] => items.filter
 /**
  * [바구니에 반영](BH-dict-grid-084) — 원래 행 키로 구분한다: 고친 정상 행은 그 항목을 바꾸고, 표에서 지우거나 비운 행은 바구니에서 빼고,
  * 오류 행은 바구니의 원래 내용을 그대로, 표에 새로 쓴 정상 행은 더한다. 변경 행은 바뀐 칸만 남기고, 바뀐 칸이 없어지면 뺀다.
- * cur = 반영하는 순간의 바구니(다른 탭이 그사이 담은 것도 그대로 둔다).
+ * cur = 반영하는 순간의 바구니(다른 탭이 그사이 담은 것도 그대로 둔다). 그 바구니에 없는 원래 행 키는 되살리지 않고(gone),
+ * 이미 담긴 같은 이름 · 종류의 새 행은 건너뛰며(skipped), 변경 행은 칸 규칙을 어기면 앞 값을 남기고 오류(bad — 이름: 문구)로 센다(R1-06).
  */
 export function reflectBasket(
   cur: readonly BasketRow[],
   rows: Readonly<Record<GridKind, readonly GridRow[]>>,
   loaded: readonly string[],
   edits: readonly BkEdit[],
-): { items: BasketRow[]; changed: number; removed: number; errors: number } {
+): { items: BasketRow[]; changed: number; removed: number; errors: number; skipped: number; bad: string[] } {
   let items = cur.map((x) => ({ ...x }));
   let changed = 0;
   let removed = 0;
   let errors = 0;
+  let skipped = 0;
+  const bad: string[] = [];
   const seen = new Set<string>();
   const drop = (key: string) => {
     if (items.some((x) => x.key === key)) {
@@ -208,10 +213,16 @@ export function reflectBasket(
       if (s.s !== 'ok') return;
       const res = rowResult(k, r);
       if (!('row' in res)) return;
-      const row = r.bkey ? { ...res.row, key: r.bkey } : res.row;
-      const at = items.findIndex((x) => x.key === row.key);
-      if (at >= 0) items[at] = row;
-      else items.push(row);
+      if (r.bkey) {
+        const at = items.findIndex((x) => x.key === r.bkey);
+        if (at < 0) return; // 반영 전에 다른 곳에서 빠진 행 — 되살리지 않는다
+        items[at] = { ...res.row, key: r.bkey };
+        changed++;
+        return;
+      }
+      const row = res.row;
+      if (items.some((x) => x.kind === row.kind && x.name.trim() === row.name.trim())) return void skipped++;
+      items.push(row);
       changed++;
     });
   }
@@ -222,10 +233,18 @@ export function reflectBasket(
     else {
       const at = items.findIndex((x) => x.key === e.key);
       if (at >= 0) {
-        items[at] = { ...items[at]!, chg };
-        changed++;
+        const next = { ...items[at]!, chg };
+        const fs = new Set(Object.keys(chg).map((l) => (FIELD_KEY[l] === 'description' ? 'desc' : (FIELD_KEY[l] ?? l))));
+        const ps = blocking(DEFAULT_CHECK.check(next, [])).filter((p) => fs.has(p.f));
+        if (ps.length) {
+          errors++;
+          bad.push(`${e.name}: ${ps.map((p) => p.msg).join(', ')}`);
+        } else {
+          items[at] = next;
+          changed++;
+        }
       }
     }
   }
-  return { items, changed, removed, errors };
+  return { items, changed, removed, errors, skipped, bad };
 }

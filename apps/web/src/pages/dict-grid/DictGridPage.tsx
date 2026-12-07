@@ -15,7 +15,7 @@ import { canNow } from '../../session/access';
 import { Icon } from '../../shell/icons';
 import { useToast } from '../../shell/Toast';
 import { useDocTitle } from '../useDocTitle';
-import { addRows, newRowKey, type Basket } from '../dictionary/request/basket';
+import { addRows, newRowKey } from '../dictionary/request/basket';
 import { basketSnapshot, useBasket } from '../dictionary/request/basketStore';
 import { opRow } from '../dictionary/request/change';
 import { GRID_COLS, GRID_KINDS, addKeysOf, blankRow, editChg, editRowOf, editsFromBasket, isBlank, okRows, pasteInto, reflectBasket, rowStates, rowsFromBasket, type BkEdit, type EditRow, type GridKind, type GridRow } from './grid';
@@ -50,7 +50,8 @@ export function DictGridPage() {
   const loc = useLocation();
   const qs = new URLSearchParams(loc.search);
   const RO = !canNow(me, 'dict.request', today);
-  const [basket, saveBasket, updateBasket] = useBasket(me.id);
+  // 바구니 쓰기는 모두 함수형(updateBasket — 쓰는 순간의 바구니 위에, R1-01)
+  const [basket, , updateBasket] = useBasket(me.id);
   const [mode, setMode] = useState<Mode>(() => (qs.get('mode') === 'basket' ? 'basket' : qs.get('mode') === 'edit' ? 'edit' : 'new'));
   const [tab, setTab] = useState<GridKind>('word');
   const [rows, setRows] = useState<Record<GridKind, GridRow[]>>(() => loadRows(me.id));
@@ -179,33 +180,41 @@ export function DictGridPage() {
     if (RO) return;
     if (mode === 'edit') {
       if (!editOk.length) return toast('담을 행이 없습니다', 'info');
-      let b: Basket = { ...basket, id: basket.id ?? newRowKey() };
-      const res = addRows(
-        b,
-        editOk.map((r) => opRow(r.item, 'change', editChg(r))),
-      );
-      b = res.basket;
-      saveBasket(b);
+      const add = editOk.map((r) => opRow(r.item, 'change', editChg(r)));
+      let res = { added: 0, merged: 0, skipped: 0 };
+      updateBasket((cur) => {
+        const r = addRows({ ...cur, id: cur.id ?? newRowKey() }, add);
+        res = r;
+        return r.basket;
+      });
       setEdit((L) => L.map((r) => (editOk.includes(r) ? { ...r, sent: true } : r)));
       toast(`${res.added + res.merged}건을 바구니에 담았습니다${res.merged ? `(이미 담긴 변경 ${res.merged}건은 칸별로 합침)` : ''}${res.skipped ? ` · ${res.skipped}건은 이미 바구니에 있어 건너뜀` : ''}`, 'success');
       return;
     }
     if (mode === 'basket') {
       // 바구니에 반영 — 원래 행 키로 고침 · 삭제 · 비움 · 오류를 가른다(reflectBasket). 반영하는 순간의 바구니 위에
-      let res = { changed: 0, removed: 0, errors: 0 };
+      let res: ReturnType<typeof reflectBasket> = { items: [], changed: 0, removed: 0, errors: 0, skipped: 0, bad: [] };
       updateBasket((cur) => {
         const r = reflectBasket(cur.items, bk ?? emptyRows(), bkLoaded, bkEdits);
         res = r;
         return { ...cur, id: cur.id ?? newRowKey(), items: r.items };
       });
       loadBk(basketSnapshot(me.id).items);
-      toast(`바구니에 ${res.changed}건을 반영했습니다${res.removed ? ` · ${res.removed}건은 바구니에서 뺐습니다` : ''}${res.errors ? ` · 오류 ${res.errors}행은 바구니의 원래 내용을 남겼습니다` : ''}`, 'success');
+      toast(
+        `바구니에 ${res.changed}건을 반영했습니다${res.removed ? ` · ${res.removed}건은 바구니에서 뺐습니다` : ''}${res.skipped ? ` · 이미 바구니에 있는 같은 항목 ${res.skipped}건은 건너뜀` : ''}${res.errors ? ` · 오류 ${res.errors}행은 바구니의 원래 내용을 남겼습니다` : ''}`,
+        res.bad.length ? 'danger' : 'success',
+      );
+      if (res.bad.length) toast(`규칙에 맞지 않아 앞 값을 남겼습니다 — ${res.bad.join(' · ')}`, 'danger');
       return;
     }
     const list = GRID_KINDS.flatMap(([k]) => okRows(k, rows[k]));
     if (!list.length) return toast(nErr ? `담을 행이 없습니다 — 오류 ${nErr}행을 먼저 고치세요` : '담을 행이 없습니다', 'info');
-    const res = addRows({ ...basket, id: basket.id ?? newRowKey() }, list.map((x) => x.row));
-    saveBasket(res.basket);
+    let res = { added: 0, merged: 0, skipped: 0 };
+    updateBasket((cur) => {
+      const r = addRows({ ...cur, id: cur.id ?? newRowKey() }, list.map((x) => x.row));
+      res = r;
+      return r.basket;
+    });
     const sent = new Set(list.map((x) => x.rid));
     setRows((R) => Object.fromEntries(GRID_KINDS.map(([k]) => [k, R[k].map((r) => (sent.has(r.rid) ? { ...r, sent: true } : r))])) as Record<GridKind, GridRow[]>);
     toast(`${res.added}건을 바구니에 담았습니다${res.skipped ? ` · ${res.skipped}건은 이미 바구니에 있어 건너뜀` : ''}${nErr ? ` · 오류 ${nErr}행은 남겨 두었습니다` : ''}`, 'success');

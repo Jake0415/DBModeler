@@ -151,22 +151,25 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
 
   /**
    * 서버 미리 검사(dictionaryCheckItems) — probs = 항목 키별 문제. 401 · 403은 일시 장애가 아니다(TP2204-04): auth · forbidden으로 돌려 막는다.
-   * 일시 장애(네트워크 · 5xx · 501 껍데기)만 null — 화면 결과로 진행하고 신청 때 서버 재검사에 맡긴다.
+   * 일시 장애(네트워크 · 5xx · 501 껍데기 — 아래 목록)만 null — 화면 결과로 진행하고 신청 때 서버 재검사에 맡긴다.
+   * 그 밖의 상태(400 · 409 · 422 …)는 막고 응답 문구를 보인다(R1-03).
    */
-  type ServerAnswer = { probs: Record<string, CheckProblem[]> } | { stop: 'auth'; status: number; error: { code: string; message: string } } | { stop: 'forbidden' } | null;
+  type ServerAnswer = { probs: Record<string, CheckProblem[]> } | { stop: 'auth'; status: number; error: { code: string; message: string } } | { stop: 'forbidden' } | { stop: 'error'; text: string } | null;
   const serverCheck = async (list: readonly BasketRow[]): Promise<ServerAnswer> => {
     if (!list.length) return { probs: {} };
     const r = await api.call('dictionaryCheckItems', { body: checkBody(list) });
     if (r.ok) return Array.isArray(r.data?.results) ? { probs: problemsByKey(r.data) } : null;
     if (r.status === 401) return { stop: 'auth', status: r.status, error: r.error };
     if (r.status === 403) return r.error.code === 'SESSION_PASSWORD_CHANGE_REQUIRED' ? { stop: 'auth', status: r.status, error: r.error } : { stop: 'forbidden' };
-    return null;
+    if (r.status === 0 || r.status >= 500) return null; // 네트워크 · 5xx(501 포함)만 일시 장애
+    return { stop: 'error', text: r.error.message || '미리 검사를 하지 못했습니다' };
   };
   /** 막는 답이면 처리하고 true */
   const stopped = (a: ServerAnswer): boolean => {
     if (!a || !('stop' in a)) return false;
     if (a.stop === 'auth') goLogin(a.status, a.error);
-    else toast(FORBIDDEN_TEXT, 'danger');
+    else if (a.stop === 'forbidden') toast(FORBIDDEN_TEXT, 'danger');
+    else toast(a.text, 'danger');
     return true;
   };
   const add = async (r: FormResult, reset: () => void) => {
@@ -288,7 +291,10 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
     // 입력이 멈춘 뒤(사유 · 바구니 줄 고침) 한 번
     const t = setTimeout(() => {
       void serverCheck(rows).then((p) => {
-        if (live && p && 'probs' in p) setServer({ sig, probs: p.probs });
+        if (!live || !p) return;
+        if ('probs' in p) setServer({ sig, probs: p.probs });
+        // 401 · 403은 누르기를 기다리지 않고 같은 처리(R1-03) — 그 밖의 상태는 누를 때 막는다
+        else if (p.stop !== 'error') stopped(p);
       });
     }, 400);
     return () => {
@@ -379,18 +385,24 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
       toast(`다른 탭에서 사용자가 바뀌었습니다(지금 ${who.data.name}) — 새로고침한 뒤 다시 처리하세요`, 'danger');
       return;
     }
-    const bid = latest.id ?? newRowKey();
-    if (!latest.id) update((cur) => ({ ...cur, id: cur.id ?? bid }));
+    // 모든 대기가 끝난 뒤 본문을 만들기 직전에 최신 바구니로 다시 비교 — 바뀌었으면 올리지 않고 새 누름을 기다린다(R1-02 · BH-dictionary-195)
+    const fin = basketSnapshot(props.uid);
+    if (checkSig(orderRows(fin.items)) !== startSig || fin.reason !== latest.reason || fin.dupWhy !== latest.dupWhy) {
+      toast('바구니가 바뀌었습니다 — 확인하고 다시 누르세요', 'info');
+      return;
+    }
+    const bid = fin.id ?? newRowKey();
+    if (!fin.id) update((cur) => ({ ...cur, id: cur.id ?? bid }));
     const dupKeys = new Set(lrows.filter((r) => (probsNow[r.key] ?? []).some(isDupWarn)).map((r) => r.key));
-    const body = requestBody(lrows, latest.reason, latest.dupWhy, bid, dupKeys);
+    const body = requestBody(lrows, fin.reason, fin.dupWhy, bid, dupKeys);
     const r = await api.call('approvalsCreate', { body, headers: { 'Idempotency-Key': idem.key(JSON.stringify(body)) } });
     idem.settle(r);
     if (r.ok) {
-      // 실제로 올린 행만 뺀다 — 기다리는 사이 담은 행은 남는다(TP2204-01)
+      // 최신 바구니에서 실제로 올린 행 키만 뺀다 — 기다리는 사이 담은 행 · 고친 사유 칸은 남는다(TP2204-01 · R1-01)
       const sent = new Set(body.items.map((x) => x.key));
       upd((cur) => {
         const left = cur.items.filter((x) => !sent.has(x.key));
-        return left.length ? { ...EMPTY_BASKET, items: left } : { ...EMPTY_BASKET };
+        return left.length ? { ...EMPTY_BASKET, items: left, reason: cur.reason, dupWhy: cur.dupWhy } : { ...EMPTY_BASKET };
       });
       setDirty(false);
       void nav(`/approvals?new=1&doc=${encodeURIComponent(r.data.id)}`);
