@@ -367,5 +367,7 @@
 | F-360 | T-P2-201b 리뷰(TP2201b-05) | 2026-12-07 | 중간 | packages/domain/src/dict-check.ts | 직접 반영(dict-direct:)의 실행 권한 · 감사 분류 · 결재 상세 표시(합성 자기 승인과 실제 승인 구분, 설계 §5.2 · R-02) 미정 | 직접 반영 구현(T-P2-202b · 205 SC-16)에서 명시 | 열림 |
 | F-361 | T-P2-201b 리뷰(TP2201b-06) | 2026-12-07 | 중간 | packages/db/src/dict-changes.ts | 변경 내역 건수 · 페이지를 같은 스냅샷에서 읽기, done_at 기준 색인 필요성 실행 계획 확인 · 커서 방식(TP2201b-02 예외) | [속도] P6 | 열림 |
 | F-362 | T-P2-201b 재리뷰 1 후속 후보 | 2026-12-07 | 중간 | packages/rules/src/dict-check.ts | 기존 중복 검사에서 충돌 확인과 문서 선택의 항목 종류(kind) 조건이 다름 — 다른 종류 문서가 선택될 수 있음 | T-P2-202b(ctx.open 조립 때 확인) | 열림 |
+| F-363 | T-P2-205 재리뷰 4(TP2205-R4-01) | 2026-12-07 | 중간 | apps/web/src/pages/settings/org/OrgTab.tsx | 409 복구 성공 뒤 늦게 실패한 일반 정책 조회가 설정 화면을 일반 오류로 다시 가릴 수 있음 — 복구 완료 때 진행 중 일반 조회 정리 · 응답 순서 회귀 시험 | P2 관문 전 FE 정리(T-P2-205b와 함께) | 열림 |
+| F-364 | T-P2-205 병합(937c7b6) | 2026-12-07 | 높음 | apps/web/src/pages/approvals | SC-16 변경 내역(dict-history) 화면 — 201b 계약(listDictChanges) · 202b API(GET /api/v1/dictionary/changes) 뒤로 미룸 | T-P2-205b(202b 병합 뒤) | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
