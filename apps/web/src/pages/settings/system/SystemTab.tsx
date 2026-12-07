@@ -10,15 +10,13 @@
  */
 import { useEffect, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { Link, useBlocker, useLocation, useNavigate } from 'react-router';
+import { Link, useLocation, useNavigate } from 'react-router';
 import type { System } from '@neodb/api-client';
 import type { NamingTemplate } from '@neodb/domain';
 import { namingTemplateErrors } from '@neodb/rules';
 import { useApi } from '../../../context';
 import { authRedirect } from '../../../session/authRedirect';
 import { safeReturnTo } from '../../../session/returnTo';
-import { leaveNeedsConfirm } from '../../../session/sessionExit';
-import { ConfirmDialog } from '../../../shell/ConfirmDialog';
 import { Icon } from '../../../shell/icons';
 import { useToast } from '../../../shell/Toast';
 import { CatalogFail } from '../../system/CatalogFail';
@@ -115,6 +113,12 @@ function AreasRow({ code }: { code: string }) {
 /** 저장 전 편집값 — 시스템 코드별. 설정 페이지가 들고 있어 탭 · 시스템을 바꿨다 돌아와도 남는다(목업 settings.html 400 ~ 426줄 미저장 변경 추적, TP2405-04) */
 export type SysDrafts = Map<string, { nm: NamingTemplate; fin: boolean }>;
 
+/** 저장 성공 뒤 그 시스템의 초안 정리 — 새 저장값과 다른 편집이 없으면 지운다(시스템 코드 기준, 화면 전환과 무관) */
+export function settleDraft(drafts: SysDrafts, s: System): void {
+  const d = drafts.get(s.code);
+  if (d && !namingChanges(s.naming, d.nm) && d.fin === s.finalModel) drafts.delete(s.code);
+}
+
 /** 고른 시스템 하나의 편집 — 시스템이 바뀌면 다시 마운트, 저장 전 편집값은 drafts에서 이어 받는다 */
 function SystemPane({ system, drafts, onSaved }: { system: System; drafts: SysDrafts; onSaved: (s: System) => void }) {
   const api = useApi();
@@ -171,6 +175,9 @@ function SystemPane({ system, drafts, onSaved }: { system: System; drafts: SysDr
     const r = await api.call('catalogUpdateSystem', { path: { code: system.code }, body, headers: { 'If-Match': String(system.rev) } });
     setBusy(false);
     if (r.ok) {
+      // 제출한 초안을 정리한다 — 그사이 탭 · 시스템을 바꿔 이 폼이 닫혔어도(TP2405-R1-02, 목업 settings.html 413 ~ 429 · 462).
+      // 남은 초안이 새 저장값과 같으면 지우고, 요청 중 더 바뀐 편집이 있으면 남긴다(열려 있는 폼은 새 저장값으로 다시 센다)
+      settleDraft(drafts, r.data);
       setSaved(hhmm());
       onSaved(r.data);
       return;
@@ -293,8 +300,7 @@ function SystemPane({ system, drafts, onSaved }: { system: System; drafts: SysDr
 
 export function SystemTab({ drafts }: { drafts: SysDrafts }) {
   const loc = useLocation();
-  // 저장하지 않은 편집이 있는 채 다른 화면으로 → 확인 창(탭 전환은 같은 경로라 묻지 않고 편집값을 남긴다)
-  const blocker = useBlocker((args) => leaveNeedsConfirm(drafts.size > 0, args));
+  // 저장하지 않은 편집(drafts)이 있는 채 떠나기 확인은 설정 페이지가 한다(TP2405-R1-01) — 탭 전환은 같은 경로라 묻지 않고 편집값을 남긴다
   const qc = useQueryClient();
   const onSession = useSessionNav();
   const q = useSystems();
@@ -355,18 +361,6 @@ export function SystemTab({ drafts }: { drafts: SysDrafts }) {
           onSaved={(s) => {
             setDlg(null);
             put(s);
-          }}
-        />
-      )}
-      {blocker.state === 'blocked' && (
-        <ConfirmDialog
-          title="저장하지 않은 변경"
-          body="시스템 설정에 저장하지 않은 변경이 있습니다. 버리면 되돌릴 수 없습니다."
-          ok="버리고 이동"
-          onCancel={() => blocker.reset()}
-          onOk={() => {
-            drafts.clear();
-            blocker.proceed();
           }}
         />
       )}

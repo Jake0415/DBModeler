@@ -11,6 +11,13 @@ afterEach(() => cleanup());
 const ERP = sys({ code: 'ERP', name: '통합ERP', description: '전사 자원 관리', schema: 'ERP', rev: 3 });
 const RQMS = sys({ code: 'RQMS', name: '요구사항관리', dbms: 'PostgreSQL', dbmsVersion: '16', schema: 'RQMS', finalModel: false });
 const loc = () => screen.getByTestId('location').textContent;
+const hashOf = () => screen.getByTestId('location-hash').textContent;
+/** 창 닫기 · 새로고침 확인이 걸렸는지 — beforeunload를 보내 막혔는지 본다 */
+const unloadBlocked = () => {
+  const e = new Event('beforeunload', { cancelable: true });
+  window.dispatchEvent(e);
+  return e.defaultPrevented;
+};
 const $ = <T extends HTMLElement>(s: string) => document.querySelector<T>(s)!;
 const open = async (path = '/settings#sys', who = 'tadm') => {
   const f = fakeCatalog(meOf(who), [ERP, RQMS], [area({ id: 'a1', name: '인사관리' }), area({ id: 'a2', name: '회계' })]);
@@ -272,10 +279,12 @@ describe('수정 1 — 리뷰 지적(TP2405-03 · 04)', () => {
     fireEvent.click(tab('시스템'));
     await waitFor(() => expect(tab('시스템').getAttribute('aria-selected')).toBe('true'));
     expect(loc()).toBe('/settings?tab=users');
+    expect(hashOf()).toBe('#sys');
     await waitFor(() => expect(document.querySelector('#sys-pick')).not.toBeNull());
     fireEvent.click(tab('사용자'));
     await waitFor(() => expect(tab('사용자').getAttribute('aria-selected')).toBe('true'));
     expect(loc()).toBe('/settings?tab=users');
+    expect(hashOf()).toBe('#users');
   });
   it('[TP2405-03] 목업 별칭 #system으로 열면 시스템 탭', async () => {
     await open('/settings#system');
@@ -319,5 +328,102 @@ describe('수정 1 — 리뷰 지적(TP2405-03 · 04)', () => {
     fireEvent.click($('#sys-area-add'));
     fireEvent.click(within(await screen.findByRole('dialog', { name: '저장하지 않은 변경' })).getByRole('button', { name: '버리고 이동' }));
     await waitFor(() => expect(loc()).toBe('/system?system=ERP'));
+  });
+});
+
+describe('수정 2 — 재리뷰 지적(TP2405-R1-01 · 02)', () => {
+  const tab = (name: string) => screen.getByRole('tab', { name: new RegExp(`^${name}`) });
+  const home = () => document.querySelector<HTMLAnchorElement>('a[href="/"]')!;
+  /** ERP 저장(PATCH) 응답을 release() 할 때까지 늦춘다 */
+  const openGated = async () => {
+    const f = fakeCatalog(meOf('tadm'), [ERP, RQMS]);
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    renderApp('/settings#sys', (url, init) => (init.method === 'PATCH' && url.includes('/api/v1/systems/ERP') ? gate.then(() => f.responder(url, init)) : f.responder(url, init)));
+    await waitFor(() => expect(document.querySelector('#sys-pick')).not.toBeNull());
+    return { f, release };
+  };
+  const toUsersTab = async () => {
+    fireEvent.click(tab('사용자'));
+    await waitFor(() => expect(document.querySelector('#sys-pick')).toBeNull());
+  };
+  const toSysTab = async () => {
+    fireEvent.click(tab('시스템'));
+    await waitFor(() => expect(document.querySelector('#nm-pk')).not.toBeNull());
+  };
+
+  it('[TP2405-R1-01] 시스템 탭 편집 → 사용자 탭 → 다른 화면으로 이동하면 확인(취소면 머묾, 버리면 이동) · 창 닫기 확인도 유지', async () => {
+    await open();
+    expect(unloadBlocked()).toBe(false);
+    fireEvent.change($('#nm-pk'), { target: { value: 'PK_%(TableName)' } });
+    await toUsersTab();
+    expect(unloadBlocked()).toBe(true);
+    fireEvent.click(home());
+    const dlg = await screen.findByRole('dialog', { name: '저장하지 않은 변경' });
+    expect(dlg.textContent).toContain('시스템 설정에 저장하지 않은 변경이 있습니다');
+    fireEvent.click(within(dlg).getByRole('button', { name: '취소' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(loc()).toBe('/settings');
+    // 머문 뒤 시스템 탭으로 돌아오면 편집값 그대로
+    await toSysTab();
+    expect($<HTMLInputElement>('#nm-pk').value).toBe('PK_%(TableName)');
+    await toUsersTab();
+    fireEvent.click(home());
+    fireEvent.click(within(await screen.findByRole('dialog', { name: '저장하지 않은 변경' })).getByRole('button', { name: '버리고 이동' }));
+    await waitFor(() => expect(loc()).toBe('/'));
+    expect(unloadBlocked()).toBe(false);
+  });
+  it('[TP2405-R1-01] 초안이 없으면 사용자 탭에서 이동해도 묻지 않음', async () => {
+    await open();
+    await toUsersTab();
+    expect(unloadBlocked()).toBe(false);
+    fireEvent.click(home());
+    await waitFor(() => expect(loc()).toBe('/'));
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+  it('[TP2405-R1-02] 저장 응답 전에 탭을 바꿔도 성공하면 초안이 지워짐 — 새로고침 · 이동 확인 없음, 돌아오면 저장값', async () => {
+    const { f, release } = await openGated();
+    fireEvent.change($('#nm-pk'), { target: { value: 'PK_%(TableName)' } });
+    fireEvent.click(screen.getByRole('button', { name: '저장' }));
+    await toUsersTab();
+    expect(unloadBlocked()).toBe(true);
+    release();
+    await waitFor(() => expect(f.systems[0]!.naming.pk).toBe('PK_%(TableName)'));
+    await waitFor(() => expect(unloadBlocked()).toBe(false));
+    await toSysTab();
+    expect($<HTMLInputElement>('#nm-pk').value).toBe('PK_%(TableName)');
+    expect($('#setbar').classList.contains('show')).toBe(false);
+    await toUsersTab();
+    fireEvent.click(home());
+    await waitFor(() => expect(loc()).toBe('/'));
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+  it('[TP2405-R1-02] 저장 응답 전에 시스템을 바꿔도 성공하면 초안이 지워짐', async () => {
+    const { f, release } = await openGated();
+    fireEvent.change($('#nm-pk'), { target: { value: 'PK_%(TableName)' } });
+    fireEvent.click(screen.getByRole('button', { name: '저장' }));
+    fireEvent.change($('#sys-pick'), { target: { value: 'RQMS' } });
+    await waitFor(() => expect($<HTMLInputElement>('#nm-pk').value).toBe(RQMS.naming.pk));
+    release();
+    await waitFor(() => expect(f.systems[0]!.naming.pk).toBe('PK_%(TableName)'));
+    await waitFor(() => expect(unloadBlocked()).toBe(false));
+    fireEvent.change($('#sys-pick'), { target: { value: 'ERP' } });
+    await waitFor(() => expect($<HTMLInputElement>('#nm-pk').value).toBe('PK_%(TableName)'));
+    expect($('#setbar').classList.contains('show')).toBe(false);
+  });
+  it('[TP2405-R1-02] 요청 중 더 바꾼 편집은 성공 뒤에도 남음(탭을 바꿨다 돌아와도)', async () => {
+    const { f, release } = await openGated();
+    fireEvent.change($('#nm-pk'), { target: { value: 'PK_%(TableName)' } });
+    fireEvent.click(screen.getByRole('button', { name: '저장' }));
+    fireEvent.click($('#fin-model-on'));
+    await toUsersTab();
+    release();
+    await waitFor(() => expect(f.systems[0]!.naming.pk).toBe('PK_%(TableName)'));
+    expect(f.systems[0]!.finalModel).toBe(true);
+    expect(unloadBlocked()).toBe(true);
+    await toSysTab();
+    expect($<HTMLInputElement>('#nm-pk').value).toBe('PK_%(TableName)');
+    expect($<HTMLInputElement>('#fin-model-on').checked).toBe(false);
+    expect($('#sb-msg').textContent).toBe('저장하지 않은 변경 1건 · 시스템');
   });
 });

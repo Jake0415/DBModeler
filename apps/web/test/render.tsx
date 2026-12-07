@@ -16,7 +16,12 @@ export type Responder = (url: string, init: RequestInit) => Answer | Promise<Ans
 /** 지금 주소를 시험에서 읽을 수 있게 숨은 칸에 적는다 */
 function LocationProbe() {
   const l = useLocation();
-  return <output data-testid="location">{l.pathname + l.search}</output>;
+  return (
+    <>
+      <output data-testid="location">{l.pathname + l.search}</output>
+      <output data-testid="location-hash">{l.hash}</output>
+    </>
+  );
 }
 
 /** 시험이 주소 창 · 뒤로 가기처럼 이동할 수 있게 navigate를 바깥에 건넨다 */

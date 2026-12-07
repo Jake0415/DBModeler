@@ -17,7 +17,7 @@
  * 함께 지키는 규칙 줄(155 · 156줄)은 다른 탭의 내용이라 그리지 않는다.
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
-import { useBlocker, useLocation, useSearchParams } from 'react-router';
+import { useBlocker, useLocation, useSearchParams, type Blocker } from 'react-router';
 import type { UserItem } from '@neodb/api-client';
 import { ACCT_KIND, ROLE_NAME } from '@neodb/domain';
 import { useMeData, useToday } from '../../context';
@@ -40,6 +40,8 @@ const SYS_TAB: TabDef = { id: 'sys', label: '시스템' };
 /** 해시 별칭 — 목업 206줄 HASH_TAB 중 이 작업의 탭 */
 const HASH_ALIAS: Readonly<Record<string, string>> = { user: 'users', auth: 'users', system: 'sys' };
 const DISCARD_BODY = '이 계정에 저장하지 않은 입력이 있습니다. 버리면 되돌릴 수 없습니다.';
+const SYS_TITLE = '저장하지 않은 변경';
+const SYS_BODY = '시스템 설정에 저장하지 않은 변경이 있습니다. 버리면 되돌릴 수 없습니다.';
 
 const pad = (n: number) => String(n).padStart(2, '0');
 /** 마지막 접속 — 목업 lastOf(‘11/17 18:20’) 꼴, 없으면 ‘—’ */
@@ -51,7 +53,13 @@ function lastOf(iso: string | null): string {
 
 type Ask = { ok: string; run: () => void } | null;
 
-function UsersTab({ vault }: { vault: IssueVault }) {
+/** 사용자 탭이 설정 페이지에 알리는 것 — 붙잡을 것(미저장 입력 · 발급 대기 · 보이지 않은 발급 결과) · 임시 비밀번호 창이 보이는 중 */
+type UsersHold = { holding: boolean; tempOpen: boolean };
+const NO_HOLD: UsersHold = { holding: false, tempOpen: false };
+/** 설정 페이지 수준의 떠나기 확인(TP2405-R1-01) — 차단기 하나 · 사용자 탭의 알림 · 시스템 탭 초안 */
+type Leave = { blocker: Blocker; report: (h: UsersHold) => void; drafts: SysDrafts };
+
+function UsersTab({ vault, leave }: { vault: IssueVault; leave: Leave }) {
   const me = useMeData();
   const today = useToday();
   const toast = useToast();
@@ -91,27 +99,21 @@ function UsersTab({ vault }: { vault: IssueVault }) {
   };
 
   /** 떠나기 전에 물을 것 — 저장하지 않은 입력, 발급 대기 중, 보이지 않은 발급 결과(TP109-18) */
+  // 창 닫기 · 새로고침 · 다른 화면으로 이동의 확인은 설정 페이지의 차단기 하나가 한다(TP2405-R1-01) — 여기서는 붙잡을 것만 알린다
   const holding = dirty || issuing || !!unseen;
-  useEffect(() => {
-    if (!holding) return;
-    const onBefore = (e: BeforeUnloadEvent) => {
-      e.preventDefault();
-      e.returnValue = '';
-    };
-    window.addEventListener('beforeunload', onBefore);
-    return () => window.removeEventListener('beforeunload', onBefore);
-  }, [holding]);
-  // 다른 화면으로 이동(앱 안 링크 · 뒤로 · 앞으로) — 라우터가 멈추고 확인을 묻는다. 같은 화면 안(해시 탭 · 검색)과 세션 종료 표지 이동은 묻지 않는다
-  const blocker = useBlocker((args) => leaveNeedsConfirm(holding, args));
+  const { blocker, report, drafts } = leave;
+  useLayoutEffect(() => () => report(NO_HOLD), [report]);
   const blockerRef = useRef(blocker);
   blockerRef.current = blocker;
-  // 기존 계정 저장(PATCH) 성공 — 확인 창이 열려 있으면 막았던 이동을 이어 간다(TP109-10). 등록 · 발급 성공은 여기로 오지 않는다(TP109-15)
+  // 기존 계정 저장(PATCH) 성공 — 확인 창이 열려 있으면 막았던 이동을 이어 간다(TP109-10). 등록 · 발급 성공은 여기로 오지 않는다(TP109-15).
+  // 시스템 탭 초안이 남아 있으면 이어 가지 않고 확인 창(시스템 변경 문구)을 남긴다
   const onSaved = useCallback(() => {
     const b = blockerRef.current;
     if (b.state !== 'blocked') return;
     setDirty(false);
+    if (drafts.size) return;
     b.proceed();
-  }, []);
+  }, [drafts]);
 
   // 목록 다시 읽기 실패 — 받은 목록이 있으면 그대로 두고 오류는 토스트로(한 번)
   const shownErr = useRef<unknown>(null);
@@ -142,6 +144,7 @@ function UsersTab({ vault }: { vault: IssueVault }) {
   // 임시 비밀번호 창 — 보관소에 값이 있고 지금 선택이 발급 대상일 때. 창이 보인 뒤 선택이 바뀌면(어떤 경로든) 값을 지운다
   const owner = curMode === 'new' ? NEW_TARGET : pick;
   const tempOpen = !sessionEnded && !!shown && shown.forId === owner;
+  useLayoutEffect(() => report({ holding, tempOpen }), [report, holding, tempOpen]);
   useLayoutEffect(() => {
     if (!shown) return;
     if (tempOpen) {
@@ -303,18 +306,6 @@ function UsersTab({ vault }: { vault: IssueVault }) {
         </aside>
       </div>
       <TempPasswordDialog name={tempOpen ? shown!.user.name : null} value={tempOpen ? vault.value() : null} onClose={() => vault.close()} />
-      {blocker.state === 'blocked' && !tempOpen && (
-        <ConfirmDialog
-          title="저장하지 않은 입력"
-          body={DISCARD_BODY}
-          ok="버리고 이동"
-          onCancel={() => blocker.reset()}
-          onOk={() => {
-            setDirty(false);
-            blocker.proceed();
-          }}
-        />
-      )}
       {ask && (
         <ConfirmDialog
           title="저장하지 않은 입력"
@@ -346,15 +337,27 @@ export function SettingsPage() {
   const loc = useLocation();
   // 시스템 탭의 저장 전 편집값(시스템별) — 탭 · 시스템을 바꿨다 돌아와도 남는다(BH-settings-045 · 048 · 052). 이 페이지를 떠나면 버린다
   const [sysDrafts] = useState<SysDrafts>(() => new Map());
+  // 떠나기 확인은 이 페이지 하나에서(TP2405-R1-01) — 사용자 탭이 알리는 붙잡을 것(미저장 입력 · 발급 대기 · 보이지 않은 발급 결과, TP109-18)
+  // 또는 시스템 탭 초안이 있으면, 어느 탭에 있든 창 닫기 · 새로고침은 브라우저 확인, 다른 화면으로 이동은 확인 창
+  const [uh, setUh] = useState<UsersHold>(NO_HOLD);
+  const report = useCallback((h: UsersHold) => setUh((p) => (p.holding === h.holding && p.tempOpen === h.tempOpen ? p : h)), []);
+  const hold = useRef(false);
+  hold.current = uh.holding;
+  const needsConfirm = () => hold.current || sysDrafts.size > 0;
   useEffect(() => {
     const onBefore = (e: BeforeUnloadEvent) => {
-      if (!sysDrafts.size) return;
+      if (!hold.current && !sysDrafts.size) return;
       e.preventDefault();
       e.returnValue = '';
     };
     window.addEventListener('beforeunload', onBefore);
     return () => window.removeEventListener('beforeunload', onBefore);
   }, [sysDrafts]);
+  // 다른 화면으로 이동(앱 안 링크 · 뒤로 · 앞으로) — 라우터가 멈추고 확인을 묻는다. 같은 화면 안(해시 탭 · 검색)과 세션 종료 표지 이동은 묻지 않는다
+  const blocker = useBlocker((args) => leaveNeedsConfirm(needsConfirm(), args));
+  const leave: Leave = { blocker, report, drafts: sysDrafts };
+  // 확인 창 문구 — 사용자 탭에 붙잡을 것이 있으면(또는 시스템 초안이 없으면) 계정 입력 문구, 시스템 초안만 있으면 시스템 변경 문구
+  const sysOnly = !uh.holding && sysDrafts.size > 0;
   // 탭은 권한으로(15-rbac 113줄). 보이는 순서는 목업(시스템 · 사용자 · 역할), 해시가 없을 때 여는 탭은 지금처럼 사용자 · 역할(기관 탭은 뒤 작업)
   const tabs: TabDef[] = [...(canNow(me, 'settings', today) ? [SYS_TAB] : []), ...(canNow(me, 'users', today) ? [USERS_TAB] : [])];
   const byDefault = [...tabs].sort((a, b) => Number(b.id === 'users') - Number(a.id === 'users'));
@@ -374,10 +377,23 @@ export function SettingsPage() {
         <>
           <TabList scope="st" label="설정" tabs={tabs} current={tab} onSelect={setTab} />
           <TabPanel scope="st" id={tab} className="st-pane">
-            {tab === 'users' && <UsersTab vault={vault} />}
+            {tab === 'users' && <UsersTab vault={vault} leave={leave} />}
             {tab === 'sys' && <SystemTab drafts={sysDrafts} />}
           </TabPanel>
         </>
+      )}
+      {/* 막힌 이동의 확인 창 하나(어느 탭에서든) — 임시 비밀번호 창이 보이는 동안은 숨김(닫으면 다시 묻는다, TP109-15) */}
+      {blocker.state === 'blocked' && !uh.tempOpen && (
+        <ConfirmDialog
+          title={sysOnly ? SYS_TITLE : '저장하지 않은 입력'}
+          body={sysOnly ? SYS_BODY : DISCARD_BODY}
+          ok="버리고 이동"
+          onCancel={() => blocker.reset()}
+          onOk={() => {
+            sysDrafts.clear();
+            blocker.proceed();
+          }}
+        />
       )}
     </>
   );
