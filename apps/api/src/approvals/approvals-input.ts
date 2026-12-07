@@ -1,0 +1,225 @@
+import { APPR_BOXES, APPR_DOC_TYPES, APPR_REASON_MAX, APPR_STEPS, DICT_ITEM_OPS, DICT_KINDS, type ApprAct, type ApprBox, type DictItemOp, type DictKind, type DocType, type LineStep, type Step } from '@neodb/domain';
+import { fail } from '../common/errors.js';
+
+/**
+ * approvals 요청 해석(T-P2-202) — 계약 조각 스키마(ApprovalCreate · DictRequestItem · ApprovalActBody · ApprovalRejectBody ·
+ * ApprovalRejectItemsBody · ApprovalWithdrawBody · ApprovalPolicyUpdate)와 목록 질의대로.
+ * 오류: 필수 칸 400 VALIDATION_REQUIRED_INPUT/SELECT · 형식 400 VALIDATION_FORMAT · 모양이 틀린 본문 400 VALIDATION_MALFORMED(모두 field).
+ * 사유는 앞뒤 공백을 뺀 1 ~ 1,000자(공백만 = 빈 사유 400 VALIDATION_REQUIRED_INPUT · field why). 결재 행위의 사유 필수 여부는 전이표(apprTransition)가 정한다.
+ */
+const LABEL: Record<string, string> = {
+  type: '문서 종류', basket: '바구니', title: '제목', why: '사유', cc: '참조자', items: '항목', step: '단계', finalDict: '사전 신청 최종 승인', selfAppr: '자기 승인',
+  key: '항목 키', kind: '항목 종류', op: '신청 동작', itemId: '항목 ID', itemVer: '항목 버전', name: '이름', abbr: '영문약어', dom: '도메인', parts: '구성 단어',
+  dupReason: '중복 허용 사유', after: '신청 값', 'If-Match': 'If-Match', 'Idempotency-Key': 'Idempotency-Key', box: '결재함', cursor: '커서', limit: '건수',
+};
+const label = (f: string) => LABEL[f.replace(/^items\[\d+\]\./, '')] ?? f;
+export const malformed = (field?: string) => fail('VALIDATION_MALFORMED', undefined, field ? { field } : {});
+export const required = (field: string) => fail('VALIDATION_REQUIRED_INPUT', { label: label(field) }, { field });
+export const requiredSelect = (field: string) => fail('VALIDATION_REQUIRED_SELECT', { label: label(field) }, { field });
+export const badFormat = (field: string, reason?: string) => fail('VALIDATION_FORMAT', { label: label(field) }, { field, ...(reason ? { detail: { reason } } : {}) });
+
+type Obj = Record<string, unknown>;
+const isObj = (v: unknown): v is Obj => !!v && typeof v === 'object' && !Array.isArray(v);
+function body(v: unknown, allowed: readonly string[], prefix = ''): Obj {
+  if (!isObj(v)) throw malformed(prefix ? prefix.replace(/\.$/, '') : undefined);
+  for (const k of Object.keys(v)) if (!allowed.includes(k)) throw malformed(`${prefix}${k}`);
+  return v;
+}
+/** 글자 칸 — 없으면 undefined, 글자가 아니면 400 형식, 앞뒤 공백 정리 · NUL 거부 · 상한 */
+function str(o: Obj, k: string, max: number, field = k): string | undefined {
+  const v = o[k];
+  if (v === undefined) return undefined;
+  if (typeof v !== 'string' || v.includes('\u0000')) throw badFormat(field);
+  const t = v.trim();
+  if (t.length > max) throw badFormat(field, `${max}자까지`);
+  return t;
+}
+function need(o: Obj, k: string, max: number, field = k): string {
+  const v = str(o, k, max, field);
+  if (!v) throw required(field);
+  return v;
+}
+function strList(o: Obj, k: string, maxItems: number, field = k): string[] | undefined {
+  const v = o[k];
+  if (v === undefined) return undefined;
+  if (!Array.isArray(v) || v.length > maxItems || v.some((x) => typeof x !== 'string' || !x.trim() || x.length > 200 || x.includes('\u0000'))) throw badFormat(field);
+  return [...new Set((v as string[]).map((x) => x.trim()))];
+}
+function bool(o: Obj, k: string): boolean {
+  const v = o[k];
+  if (v === undefined) throw requiredSelect(k);
+  if (typeof v !== 'boolean') throw badFormat(k);
+  return v;
+}
+function step(o: Obj): LineStep | undefined {
+  const v = o.step;
+  if (v === undefined) return undefined;
+  if (v !== 'da' && v !== 'biz' && v !== 'final') throw badFormat('step');
+  return v;
+}
+
+/** 사유 — 앞뒤 공백 제외 1 ~ 1,000자(공백만이면 빈 사유) */
+export const reasonOf = (o: Obj, k = 'why'): string => need(o, k, APPR_REASON_MAX);
+
+/* ---------- 신청 ---------- */
+
+export interface DictRequestItemInput {
+  key: string; kind: DictKind; op: DictItemOp; itemId?: string; itemVer?: number; name: string; abbr: string;
+  dom?: string; parts?: string[]; dupReason?: string; after?: Record<string, unknown>;
+}
+export interface ApprovalCreateInput { type: 'dict'; basket: string; title: string; why: string; cc: string[]; items: DictRequestItemInput[] }
+
+const ITEM_KEYS = ['key', 'kind', 'op', 'itemId', 'itemVer', 'name', 'abbr', 'dom', 'parts', 'dupReason', 'after'] as const;
+
+function parseItem(v: unknown, i: number): DictRequestItemInput {
+  const p = `items[${i}].`;
+  const o = body(v, ITEM_KEYS, p);
+  const key = need(o, 'key', 64, `${p}key`);
+  if (o.kind === undefined || o.kind === '') throw requiredSelect(`${p}kind`);
+  if (typeof o.kind !== 'string' || !(DICT_KINDS as readonly string[]).includes(o.kind)) throw badFormat(`${p}kind`);
+  if (o.op === undefined || o.op === '') throw requiredSelect(`${p}op`);
+  if (typeof o.op !== 'string' || !(DICT_ITEM_OPS as readonly string[]).includes(o.op)) throw badFormat(`${p}op`);
+  const op = o.op as DictItemOp;
+  const out: DictRequestItemInput = { key, kind: o.kind as DictKind, op, name: need(o, 'name', 200, `${p}name`), abbr: str(o, 'abbr', 200, `${p}abbr`) ?? '' };
+  if (op === 'add') {
+    if (o.itemId !== undefined || o.itemVer !== undefined) throw badFormat(o.itemId !== undefined ? `${p}itemId` : `${p}itemVer`, '추가 항목에는 항목 ID · 버전이 없습니다');
+  } else {
+    out.itemId = need(o, 'itemId', 64, `${p}itemId`);
+    if (o.itemVer === undefined) throw required(`${p}itemVer`);
+    if (!Number.isInteger(o.itemVer) || (o.itemVer as number) < 1) throw badFormat(`${p}itemVer`);
+    out.itemVer = o.itemVer as number;
+  }
+  const dom = str(o, 'dom', 200, `${p}dom`);
+  if (dom) out.dom = dom;
+  const parts = strList(o, 'parts', 30, `${p}parts`);
+  if (parts) out.parts = parts;
+  const dupReason = str(o, 'dupReason', APPR_REASON_MAX, `${p}dupReason`);
+  if (dupReason) out.dupReason = dupReason;
+  if (o.after !== undefined) {
+    if (!isObj(o.after)) throw badFormat(`${p}after`);
+    out.after = o.after;
+  }
+  return out;
+}
+
+export function parseApprovalCreate(v: unknown): ApprovalCreateInput {
+  const o = body(v, ['type', 'basket', 'title', 'why', 'cc', 'items']);
+  if (o.type === undefined || o.type === '') throw requiredSelect('type');
+  // 이 operation은 사전만(모델 확정 문서는 modeling — T-P2-601)
+  if (o.type !== 'dict') throw badFormat('type', '사전 신청(dict)만 받습니다');
+  const basket = need(o, 'basket', 128);
+  const title = need(o, 'title', 200);
+  const why = reasonOf(o);
+  const cc = strList(o, 'cc', 20) ?? [];
+  if (o.items === undefined) throw requiredSelect('items');
+  if (!Array.isArray(o.items)) throw badFormat('items');
+  if (!o.items.length) throw requiredSelect('items');
+  if (o.items.length > 1000) throw badFormat('items', '1,000건까지');
+  const items = o.items.map(parseItem);
+  const seen = new Set<string>();
+  items.forEach((it, i) => {
+    if (seen.has(it.key)) throw badFormat(`items[${i}].key`, '같은 항목 키가 두 번 있습니다');
+    seen.add(it.key);
+  });
+  return { type: 'dict', basket, title, why, cc, items };
+}
+
+/* ---------- 결재 행위 ---------- */
+
+export interface ApprActBodyInput { step?: LineStep; why?: string; items?: string[] }
+
+/** 행위별 본문 — 승인(사유 선택 · 자기 승인이면 전이표가 필수로) · 반려 · 항목별 반려 · 회수(사유 필수) */
+export function parseActBody(act: Exclude<ApprAct, 'recheck_fail'>, v: unknown): ApprActBodyInput {
+  if (act === 'withdraw') {
+    const o = body(v, ['why']);
+    return { why: reasonOf(o) };
+  }
+  if (act === 'approve') {
+    const o = body(v ?? {}, ['step', 'why']);
+    const why = str(o, 'why', APPR_REASON_MAX);
+    const s = step(o);
+    return { ...(s ? { step: s } : {}), ...(why ? { why } : {}) };
+  }
+  if (act === 'reject') {
+    const o = body(v, ['step', 'why']);
+    const s = step(o);
+    return { ...(s ? { step: s } : {}), why: reasonOf(o) };
+  }
+  const o = body(v, ['step', 'why', 'items']);
+  const s = step(o);
+  const why = reasonOf(o);
+  if (o.items === undefined) throw requiredSelect('items');
+  const items = strList(o, 'items', 1000);
+  if (!items || !items.length) throw requiredSelect('items');
+  return { ...(s ? { step: s } : {}), why, items };
+}
+
+/* ---------- 결재 정책 ---------- */
+
+export interface PolicyUpdateInput { finalDict: boolean; selfAppr: boolean; why: string }
+export function parsePolicyUpdate(v: unknown): PolicyUpdateInput {
+  const o = body(v, ['finalDict', 'selfAppr', 'why']);
+  return { finalDict: bool(o, 'finalDict'), selfAppr: bool(o, 'selfAppr'), why: reasonOf(o) };
+}
+
+/* ---------- 머리 ---------- */
+
+/** If-Match — 읽을 때 받은 rev(정책은 ver — 0 허용). 따옴표 · W/ 허용 */
+export function parseIfMatch(v: string | undefined, min = 1): number {
+  if (v === undefined || !v.trim()) throw required('If-Match');
+  const t = v.trim().replace(/^W\//, '').replace(/^"(.*)"$/, '$1');
+  if (!/^\d{1,15}$/.test(t) || Number(t) < min) throw badFormat('If-Match');
+  return Number(t);
+}
+
+/** Idempotency-Key — 계약상 필수 · 128자까지(T-P2-011 공용 인터셉터 병합 전 형식 검사만) */
+export function parseIdempotencyKey(v: string | undefined): string {
+  if (v === undefined || !v.trim()) throw required('Idempotency-Key');
+  if (v.length > 128) throw badFormat('Idempotency-Key', '128자까지');
+  return v;
+}
+
+/* ---------- 목록 ---------- */
+
+export const LIST_LIMIT_DEFAULT = 50;
+export const LIST_LIMIT_MAX = 200;
+export interface ApprListQuery { box: ApprBox; type?: DocType; step?: Step; limit: number; cursor: { at: string; id: string } | null }
+
+/** 목록 질의 — 깨지면 400 VALIDATION_FORMAT(조각 approvalsList x-errors) */
+export function parseListQuery(q: Record<string, unknown>): ApprListQuery {
+  for (const k of Object.keys(q)) if (!['box', 'type', 'step', 'limit', 'cursor'].includes(k)) throw badFormat(k);
+  const one = (k: string, list: readonly string[]): string | undefined => {
+    const v = q[k];
+    if (v === undefined || v === '') return undefined;
+    if (typeof v !== 'string' || !list.includes(v)) throw badFormat(k);
+    return v;
+  };
+  const box = (one('box', APPR_BOXES) ?? 'queue') as ApprBox;
+  const type = one('type', APPR_DOC_TYPES) as DocType | undefined;
+  const st = one('step', APPR_STEPS) as Step | undefined;
+  let limit = LIST_LIMIT_DEFAULT;
+  if (q.limit !== undefined) {
+    if (typeof q.limit !== 'string' || !/^\d{1,4}$/.test(q.limit)) throw badFormat('limit');
+    limit = Number(q.limit);
+    if (limit < 1 || limit > LIST_LIMIT_MAX) throw badFormat('limit');
+  }
+  let cursor: ApprListQuery['cursor'] = null;
+  if (q.cursor !== undefined && q.cursor !== '') {
+    if (typeof q.cursor !== 'string') throw badFormat('cursor');
+    cursor = decodeCursor(q.cursor);
+  }
+  return { box, ...(type ? { type } : {}), ...(st ? { step: st } : {}), limit, cursor };
+}
+
+/** 커서 = 그 페이지 마지막 문서의 (신청 시각, 신청번호) — 정렬(신청 시각 최신 → 번호 큰 것)의 다음부터 */
+export const encodeCursor = (at: string, id: string) => Buffer.from(JSON.stringify({ a: at, i: id }), 'utf8').toString('base64url');
+function decodeCursor(c: string): { at: string; id: string } {
+  try {
+    const v = JSON.parse(Buffer.from(c, 'base64url').toString('utf8')) as unknown;
+    if (isObj(v) && typeof v.a === 'string' && typeof v.i === 'string' && v.i.length <= 64 && !Number.isNaN(Date.parse(v.a))) return { at: v.a, id: v.i };
+  } catch { /* 아래에서 400 */ }
+  throw badFormat('cursor');
+}
+
+/** 경로의 신청번호 — 1 ~ 64자가 아니면 없는 문서와 같게(404) */
+export const docIdOrNull = (id: string): string | null => (id.length >= 1 && id.length <= 64 && !id.includes('\u0000') ? id : null);

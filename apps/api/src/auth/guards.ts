@@ -4,7 +4,7 @@ import type { FastifyRequest } from 'fastify';
 import { ERRORS, ROLE_NAME, type Actor } from '@neodb/domain';
 import { canUser, permOf, type RulesCtx } from '@neodb/rules';
 import { AppError, fail } from '../common/errors.js';
-import { readPermMeta } from './perm-meta.js';
+import { permIdsOf, readPermMeta } from './perm-meta.js';
 import { SESSION_COOKIE, SessionService, todayStr, type SessionInfo } from './session.service.js';
 
 declare module 'fastify' {
@@ -52,10 +52,13 @@ export class AppGuard implements CanActivate {
     req.session = r.session;
     if (req.session.pwChangeOnly && !pwChangeAllowed) throw fail('SESSION_PASSWORD_CHANGE_REQUIRED');
     // '@session' · 표시 없음(undefined)은 세션만 확인한다
-    if (perm !== undefined && perm !== '@session' && !canUser(baseCtx(), req.session.actor, perm)) {
-      const p = permOf(perm);
-      const who = p.roles.filter((r) => r !== '*').map((r) => ROLE_NAME[r as keyof typeof ROLE_NAME]).join(' · ');
-      // 문구는 서버 글자 그대로 — domain error.permission.forbidden({roles}만 {action}할 수 있습니다)에 PERMS 명사구가 맞지 않는다(판정 ② · F-177)
+    // 권한 id 배열(05 §1-1 OR)은 그중 하나라도 있으면 통과 — 어느 것이 맞는지는 서비스가 대상 상태로 다시 판정(T-P2-202)
+    const pids = permIdsOf(perm);
+    const actor = req.session.actor;
+    if (pids.length && !pids.some((pid) => canUser(baseCtx(), actor, pid))) {
+      const p = permOf(pids[0]!);
+      const who = [...new Set(pids.flatMap((pid) => permOf(pid).roles).filter((r) => r !== '*'))].map((r) => ROLE_NAME[r as keyof typeof ROLE_NAME]).join(' · ');
+      // 문구는 서버 글자 그대로 — domain error.permission.forbidden({roles}만 {action}할 수 있습니다)에 PERMS 명사구가 맞지 않는다(판정 ② · F-177). 배열이면 이름은 첫 id
       throw new AppError(ERRORS.FORBIDDEN.status, 'FORBIDDEN', `${who}만 할 수 있습니다 — ${p.n}`, undefined, { perm });
     }
     return true;

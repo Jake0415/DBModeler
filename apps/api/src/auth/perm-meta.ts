@@ -12,10 +12,11 @@ export const PUBLIC = 'neodb:public';
 export const Public = () => SetMetadata(PUBLIC, true);
 export const CAN = 'neodb:can';
 /**
- * @Can('dict.request') — 권한표의 id 하나. 대상 범위가 필요한 판정은 서비스 안에서 다시 한다.
- * 여러 id 중 하나(05 §1-1 OR 판정 · x-perm 배열)는 가드가 지원하기 전이라 받지 않는다.
+ * @Can('dict.request') — 권한표의 id. 대상 범위가 필요한 판정은 서비스 안에서 다시 한다.
+ * id를 여럿 주면 05 §1-1 OR 판정(x-perm 배열 — 그중 하나가 있으면 가드 통과, 어느 것이 맞는지는 서비스가 대상 상태로, T-P2-202).
+ * 하나면 지금처럼 단일 값(문자열)으로 적는다.
  */
-export const Can = (pid: PermId) => SetMetadata(CAN, pid);
+export const Can = (pid: PermId, ...more: PermId[]) => SetMetadata(CAN, more.length ? [pid, ...more] : pid);
 export const PW_CHANGE_OK = 'neodb:pwchange';
 /** 임시 비밀번호 변경 전용 세션도 부를 수 있는 경로 */
 export const PwChangeAllowed = () => SetMetadata(PW_CHANGE_OK, true);
@@ -26,8 +27,12 @@ export const SESSION_ONLY = 'neodb:session';
  */
 export const SessionOnly = () => SetMetadata(SESSION_ONLY, true);
 
-/** x-perm 값 — 단일 값(배열은 가드 OR 판정을 지원할 때) */
-export type PermMark = '@public' | '@session' | PermId;
+/** x-perm 값 — 단일 값 또는 권한 id 배열(OR 판정, 05 §1-1) */
+export type PermMark = '@public' | '@session' | PermId | readonly PermId[];
+
+/** 표시가 가리키는 권한 id 목록(공개 · 세션 · 표시 없음은 빈 목록) */
+export const permIdsOf = (m: PermMark | undefined): readonly PermId[] =>
+  m === undefined || m === '@public' || m === '@session' ? [] : typeof m === 'string' ? [m] : m;
 
 export interface PermMeta {
   /** x-perm 값 — 표시가 없으면 undefined(가드는 세션만 확인 · 대조 시험과 계약 검사는 실패로 잡는다) */
@@ -46,7 +51,7 @@ export function readPermMeta(reflector: Reflector, targets: Target): PermMeta {
   const meta = <T>(k: string) => reflector.getAllAndOverride<T>(k, targets);
   const pwChangeAllowed = !!meta<boolean>(PW_CHANGE_OK);
   if (meta<boolean>(PUBLIC)) return { perm: '@public', pwChangeAllowed };
-  const pid = meta<PermId>(CAN);
+  const pid = meta<PermId | readonly PermId[]>(CAN);
   if (pid) return { perm: pid, pwChangeAllowed };
   if (meta<boolean>(SESSION_ONLY)) return { perm: '@session', pwChangeAllowed };
   return { perm: undefined, pwChangeAllowed };

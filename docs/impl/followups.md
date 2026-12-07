@@ -351,5 +351,7 @@
 | F-344 | T-P2-105 재리뷰 1 | 2026-12-07 | 낮음 | e2e/scenarios/s14-dict-view.spec.ts:57 | 204에서 접근성 이름만 있는 신청 컨트롤이 생기면 REQUEST_SLOTS 셀렉터가 못 잡을 수 있음 — 204 때 셀렉터 갱신 | T-P2-204 | 열림 |
 | F-345 | T-P2-201 재리뷰 1(TP2201-R1-01) | 2026-12-07 | 중간 | packages/rules/src/approval-flow.ts:125 | 사유 길이를 전이 함수는 UTF-16 단위(trim().length), 계약 maxLength는 코드 포인트로 셈 — 이모지 501개 사유가 계약 통과 · 함수 400. 기준 맞추고 경계 시험 | T-P2-101b 계약 묶음 | 열림 |
 | F-346 | T-P2-103b 재리뷰 1(TP2103b-R1-01) | 2026-12-07 | 낮음 | apps/web/test/dict-page.test.ts:513 | 기본 조건에서 저장 이름 입력이 비활성이라 메뉴 안 포커스 시작 사례가 실제로 메뉴 안에서 시작하지 않음 — 조건을 넣고 activeElement 확인 | T-P2-204 | 열림 |
+| F-347 | T-P2-011 보고 | 2026-12-07 | 중간 | apps/api iam · iamCreateUser | 사용자 만들기 POST에 Idempotency-Key 없음 — 응답에 임시 비밀번호가 실려 본문 저장(24시간)은 부적합. 조정자 추천: 키는 받되 재전송은 409로만 답하고 본문 저장 안 함(인터셉터 옵션) + 웹 UserPanel 키 전송 | T-P2-101b 계약 묶음 | 열림 |
+| F-348 | T-P2-011 보고 | 2026-12-07 | 낮음 | docs/arch/05-api-contract.md:91 | §2 예시가 approve에 idempotencyKey를 쓰지만 전이는 If-Match rev 경합으로 막음(조각에 매개변수 없음이 맞음) — 예시 문구 정정(설계 문서 담당) | P2 관문 전 | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
