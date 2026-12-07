@@ -324,15 +324,86 @@ describe('통합: 최종 승인 반영(T-P2-203)', () => {
     expect(f.status, JSON.stringify(f.body)).toBe(200);
     const it = (await itemsOf(id))[0]!;
     expect((it.before as J).values).toEqual([
-      { value: '01', meaning: '접수', parentValue: null, sort: 1, status: 'active' },
-      { value: '02', meaning: '처리', parentValue: null, sort: 2, status: 'active' },
-      { value: '03', meaning: '옛값', parentValue: null, sort: 3, status: 'retired' },
+      { codeId: 'C-X102', value: '01', meaning: '접수', parentValue: null, sort: 1, validFrom: null, validTo: null, status: 'active' },
+      { codeId: 'C-X102', value: '02', meaning: '처리', parentValue: null, sort: 2, validFrom: null, validTo: null, status: 'active' },
+      { codeId: 'C-X102', value: '03', meaning: '옛값', parentValue: null, sort: 3, validFrom: null, validTo: null, status: 'retired' },
     ]);
     expect((it.after as J).values).toEqual([
-      { value: '01', meaning: '접수됨', parentValue: null, sort: 1, status: 'active' },
-      { value: '02', meaning: '처리', parentValue: null, sort: 2, status: 'retired' },
-      { value: '03', meaning: '옛값', parentValue: null, sort: 3, status: 'retired' },
-      { value: '04', meaning: '보류', parentValue: null, sort: 4, status: 'active' },
+      { codeId: 'C-X102', value: '01', meaning: '접수됨', parentValue: null, sort: 1, validFrom: null, validTo: null, status: 'active' },
+      { codeId: 'C-X102', value: '02', meaning: '처리', parentValue: null, sort: 2, validFrom: null, validTo: null, status: 'retired' },
+      { codeId: 'C-X102', value: '03', meaning: '옛값', parentValue: null, sort: 3, validFrom: null, validTo: null, status: 'retired' },
+      { codeId: 'C-X102', value: '04', meaning: '보류', parentValue: null, sort: 4, validFrom: null, validTo: null, status: 'active' },
+    ]);
+  });
+
+  /** 시험 연결이 SQL(행 잠금)을 쥔 채 sends를 보내고, 요청이 그 잠금을 기다리는 것을 확인한 뒤 커밋 */
+  async function whileRowLocked(lockSql: string, sends: Array<() => Promise<Reply>>): Promise<Reply[]> {
+    const holder = await pg.owner.pool.connect();
+    try {
+      await holder.query('begin');
+      const pid = (await holder.query<{ pid: number }>('select pg_backend_pid() as pid')).rows[0]!.pid;
+      await holder.query(lockSql);
+      const ps = sends.map((s) => s());
+      let n = 0;
+      for (let i = 0; i < 200 && n < sends.length; i++) {
+        n = (await pg.pool.query<{ n: number }>('select count(*)::int as n from pg_stat_activity where $1 = any(pg_blocking_pids(pid))', [pid])).rows[0]!.n;
+        if (n < sends.length) await new Promise((r) => setTimeout(r, 25));
+      }
+      expect(n, '최종 승인이 시험의 행 잠금을 기다려야 한다').toBe(sends.length);
+      await holder.query('commit');
+      return await Promise.all(ps);
+    } finally {
+      await holder.query('rollback').catch(() => undefined);
+      holder.release();
+    }
+  }
+
+  it('[R1-01] 이름만 바꾸는 변경(요청 약어 ≠ 사전 약어) vs 다른 문서 신규 — 같은 최종 이름 · 약어 → 동시 승인 하나만 반영', async () => {
+    await owner(`insert into dict.words (id, src, name, abbr, chosung) values ('W-X0201', 'org', 'R1옛이름', 'R1SAME', '')`);
+    const a = await approved([word('R1새이름', 'R1SAME')]);
+    const b = await approved([{ key: 'c', kind: 'word', op: 'change', itemId: 'W-X0201', itemVer: 1, name: 'R1옛이름', abbr: 'R1WRONG', after: { name: 'R1새이름' } }]);
+    const rs = await whileAdvisory('dict.final:word:R1새이름:R1SAME', [() => act('town', a, 2), () => act('town', b, 2)]);
+    expect(rs.map((r) => r.status).sort()).toEqual([200, 409]);
+    expect((await owner(`select count(*)::int as n from dict.words where name = 'R1새이름' and abbr = 'R1SAME' and status = 'active'`)).rows[0]).toEqual({ n: 1 });
+  });
+
+  it('[R1-02] 동명 도메인 둘 중 새 용어가 참조하지 않는 쪽의 사용 중지는 통과', async () => {
+    await owner(`insert into dict.domains (id, src, name, abbr, chosung, data_type) values ('D-X401', 'org', '동명D', '', '', 'CHAR'), ('D-X402', 'org', '동명D', '', '', 'CHAR')`);
+    const { id, f } = await flow([
+      { key: 't', kind: 'term', op: 'add', name: '동명참조용어', abbr: 'SN_REF_T', dom: '동명D' },
+      { key: 'd', kind: 'domain', op: 'retire', itemId: 'D-X402', itemVer: 1, name: '동명D', abbr: '' },
+    ]);
+    expect(f.status, JSON.stringify(f.body)).toBe(200);
+    expect((await owner(`select domain_id from dict.terms where name = '동명참조용어'`)).rows[0]).toEqual({ domain_id: 'D-X401' });
+    expect((await owner(`select status from dict.domains where id = 'D-X402'`)).rows[0]).toEqual({ status: 'retired' });
+    expect(id).toBeTruthy();
+  });
+
+  it('[R1-03] 참조 후보가 잠금 대기 중 사용 중지되면(동명 다른 행으로 바뀜) 안 잠근 행으로 반영하지 않고 recheck_fail', async () => {
+    await owner(`insert into dict.domains (id, src, name, abbr, chosung, data_type) values ('D-X501', 'org', '후보D', '', '', 'CHAR'), ('D-X502', 'org', '후보D', '', '', 'CHAR')`);
+    const id = await approved([{ key: 't', kind: 'term', op: 'add', name: '후보참조용어', abbr: 'CAND_REF_T', dom: '후보D' }]);
+    const [r] = await whileRowLocked(`select 1 from dict.domains where id = 'D-X501' for update; update dict.domains set status = 'retired' where id = 'D-X501'`, [() => act('town', id, 2)]);
+    expect(r!.status, JSON.stringify(r!.body)).toBe(409);
+    expect(r!.body).toMatchObject({ code: 'CONFLICT_STATE', detail: { recheck: [{ message: '반영 직전 다른 변경으로 이름 · 참조 대상이 바뀜 — 다시 승인하세요' }] } });
+    expect((await owner(`select count(*)::int as n from dict.terms where name = '후보참조용어'`)).rows[0]).toEqual({ n: 0 });
+  });
+
+  it('[R1-04] 공통 코드에 대상 시스템 공백 입력 → 500 없이 반영 · 대상 시스템 null', async () => {
+    const { f } = await flow([{ key: 'c', kind: 'code', op: 'add', name: '공백대상코드', abbr: 'BLANK_SYS_CD', after: { scope: 'common', targetSystem: '   ', values: [{ value: '1', meaning: '하나' }] } }]);
+    expect(f.status, JSON.stringify(f.body)).toBe(200);
+    expect((await owner(`select scope, target_system from dict.codes where name = '공백대상코드'`)).rows[0]).toEqual({ scope: 'common', target_system: null });
+  });
+
+  it('[R1-05] 코드값 이력 스냅샷은 행 전체 칸(유효 시작 · 종료일 포함)', async () => {
+    await owner(`insert into dict.codes (id, src, name, abbr, chosung) values ('C-X601', 'org', '기간코드', 'PRD_CD', '')`);
+    await owner(`insert into dict.code_values (code_id, value, meaning, sort, valid_from, valid_to, status) values ('C-X601', '01', '접수', 1, '2026-01-01', '2026-12-31', 'active')`);
+    const { id, f } = await flow([{ key: 'c', kind: 'code', op: 'change', itemId: 'C-X601', itemVer: 1, name: '기간코드', abbr: 'PRD_CD', after: { values: [{ value: '02', meaning: '완료', sort: 2 }] } }]);
+    expect(f.status, JSON.stringify(f.body)).toBe(200);
+    const it = (await itemsOf(id))[0]!;
+    expect((it.before as J).values).toEqual([{ codeId: 'C-X601', value: '01', meaning: '접수', parentValue: null, sort: 1, validFrom: '2026-01-01', validTo: '2026-12-31', status: 'active' }]);
+    expect((it.after as J).values).toEqual([
+      { codeId: 'C-X601', value: '01', meaning: '접수', parentValue: null, sort: 1, validFrom: '2026-01-01', validTo: '2026-12-31', status: 'retired' },
+      { codeId: 'C-X601', value: '02', meaning: '완료', parentValue: null, sort: 2, validFrom: null, validTo: null, status: 'active' },
     ]);
   });
 });

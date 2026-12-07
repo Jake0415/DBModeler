@@ -1,4 +1,4 @@
-import { inArray, sql, type SQL } from 'drizzle-orm';
+import { eq, inArray, sql, type SQL } from 'drizzle-orm';
 import { schema, type DbTx } from '@neodb/db';
 import type { DictItemOp, DictKind } from '@neodb/domain';
 import { chosungOf, reserveNorm } from '@neodb/rules';
@@ -143,28 +143,20 @@ export async function lockApply(tx: DbTx, keys: readonly string[]): Promise<void
   for (const k of keys) await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${k}))`);
 }
 
-const KIND_RANK: Record<DictKind, number> = { word: 0, domain: 1, term: 2, 'entity-term': 3, code: 4 };
 
-/** 재검사 사실 — 잠금 순서 규칙 ②(수정 대상 FOR UPDATE · 새 참조 FOR KEY SHARE, (종류 순위, id) 순) 뒤 읽는다 */
+/** 사전 행 잠금 — 잠금 순서 규칙 ②: lockPlan이 정한 (종류 순위, id) 순서 그대로(수정 대상 FOR UPDATE · 최종 참조 FOR KEY SHARE) */
+export async function lockRows(tx: DbTx, rows: ReadonlyArray<{ kind: DictKind; id: string; update: boolean }>): Promise<void> {
+  for (const l of rows) await tx.execute(sql`select 1 from ${ident(KIND_TABLE_NAME[l.kind])} where id = ${l.id} ${sql.raw(l.update ? 'for update' : 'for key share')}`);
+}
+
+/**
+ * 재검사 사실(잠그지 않고 읽기만) — apply.service가 잠금 전에 한 번(잠금 목록 = 최종 값 계산용), 잠금 뒤에 한 번(판정 · 쓰기용) 부른다.
+ * 참조 후보 규칙(최종 참조 ID): 같은 이름의 살아 있는 행 중 id가 가장 작은 것(words · domains 맵) — apply-recheck computeFinals가 이 맵만 쓴다.
+ */
 export async function loadFacts(tx: DbTx, items: readonly RecheckItem[]): Promise<{ facts: ApplyFacts; rows: Map<string, Record<string, unknown>> }> {
   const facts: ApplyFacts = { current: new Map(), liveDup: new Map(), words: new Map(), domains: new Map(), dependents: new Map() };
   const rows = new Map<string, Record<string, unknown>>();
   const kinds = Object.keys(KIND_TABLE_NAME) as DictKind[];
-  const strs0 = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string').map((x) => x.trim()) : []);
-  const refItems = items.filter((x) => x.op === 'add' || x.op === 'change');
-  const refWords = [...new Set(refItems.flatMap((x) => (x.kind === 'term' || x.kind === 'entity-term' ? strs0(x.after?.parts) : [])))];
-  const refDoms = [...new Set(refItems.flatMap((x) => ((x.kind === 'term' || x.kind === 'code') && typeof x.after?.dom === 'string' && x.after.dom.trim() ? [x.after.dom.trim()] : [])))];
-  const refIds = async (table: string, names: string[]) => (names.length ? rowsOf<{ id: string; name: string }>(tx.execute(sql`select id, name from ${ident(table)} where status = 'active' and name in ${names} order by id`)) : Promise.resolve([]));
-  const locks = new Map<string, { kind: DictKind; id: string; update: boolean }>();
-  for (const x of items) if (x.op !== 'add' && x.itemId) locks.set(factKey(x.kind, x.itemId), { kind: x.kind, id: x.itemId, update: true });
-  for (const [kind, table, names] of [['word', 'words', refWords], ['domain', 'domains', refDoms]] as const) {
-    const first = new Map<string, string>();
-    for (const r of await refIds(table, names)) if (!first.has(r.name)) first.set(r.name, r.id);
-    for (const id of first.values()) if (!locks.has(factKey(kind, id))) locks.set(factKey(kind, id), { kind, id, update: false });
-  }
-  for (const l of [...locks.values()].sort((a, b) => KIND_RANK[a.kind] - KIND_RANK[b.kind] || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))) {
-    await tx.execute(sql`select 1 from ${ident(KIND_TABLE_NAME[l.kind])} where id = ${l.id} ${sql.raw(l.update ? 'for update' : 'for key share')}`);
-  }
   for (const kind of kinds) {
     const ids = [...new Set(items.filter((x) => x.kind === kind && x.op !== 'add' && x.itemId).map((x) => x.itemId!))].sort();
     if (!ids.length) continue;
@@ -225,8 +217,10 @@ export async function loadFacts(tx: DbTx, items: readonly RecheckItem[]): Promis
 }
 
 /** 코드값 전체(사용 중지 포함) — 이력 스냅샷(TP2203-05) */
-export async function codeValueRows(tx: DbTx, codeId: string): Promise<Array<{ value: string; meaning: string; parentValue: string | null; sort: number; status: string }>> {
-  return rowsOf(tx.execute(sql`select value, meaning, parent_value as "parentValue", sort, status from dict.code_values where code_id = ${codeId} order by sort, value`));
+export async function codeValueRows(tx: DbTx, codeId: string): Promise<Array<Record<string, unknown>>> {
+  // 행 전체(칸 목록을 고정하지 않는다 — R1-05: 유효 시작 · 종료일 등 모든 칸). code_values에는 검색 전용 생성 열이 없다 — snap이 공통 규칙으로 걸러 낸다
+  const got = (await tx.select().from(schema.codeValues).where(eq(schema.codeValues.codeId, codeId)).orderBy(schema.codeValues.sort, schema.codeValues.value)) as Array<Record<string, unknown>>;
+  return got.map(snap);
 }
 
 /** 새 기관 항목 id n개 — 종류별 권고 잠금(lockApply가 먼저 잡은 것 — 잠금 순서 규칙 ③) 뒤 최댓값 + 1부터 */

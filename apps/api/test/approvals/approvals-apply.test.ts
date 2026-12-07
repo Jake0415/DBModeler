@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyLockKeys, recheckApply, factKey, type ApplyFacts, type RecheckItem } from '../../src/approvals/apply-recheck.js';
+import { applyLockKeys, computeFinals, lockPlan, lockPlanCovers, recheckApply, factKey, type ApplyFacts, type RecheckItem } from '../../src/approvals/apply-recheck.js';
 import { ORG_ID, addValues, applyBizKey, changeSet, nextOrgIdSql, orgId, pickAfter, snap } from '../../src/approvals/apply.sql.js';
 
 // T-P2-203 단위 — 반영 직전 재검사 판정(설계 §13.4 · 목업 app.js checkDictDoc 1283 ~ 1338줄) · 사전 반영 값 만들기(종류 5개 × add · change · retire · delete)
@@ -221,5 +221,36 @@ describe('[T-P2-203 수정 1] 재검사 보강', () => {
       { key: b.key, message: '시스템 코드인데 대상 시스템이 없음' },
       { key: c.key, message: '공통 코드에는 대상 시스템을 둘 수 없음' },
     ]);
+  });
+});
+
+describe('[T-P2-203 수정 2] 최종 값 하나(computeFinals · lockPlan)', () => {
+  it('[R1-01] 이름만 바꾸는 변경의 최종 키는 사전 원본 약어(요청 약어가 아님) — 잠금 키도 같은 값', () => {
+    const c = it0({ kind: 'word', op: 'change', name: '옛', abbr: 'WRONG', itemId: 'W-1', itemVer: 1, after: { name: '새' } });
+    const f = facts({ current: new Map([[factKey('word', 'W-1'), { id: 'W-1', kind: 'word', ver: 1, status: 'active', name: '옛', abbr: 'REAL' }]]) });
+    const fin = computeFinals([c], f);
+    expect(fin.get(c.key)!.nameAbbr).toEqual({ name: '새', abbr: 'REAL' });
+    expect(lockPlan([c], fin)).toEqual({ keys: ['dict.final:word:새:REAL'], rows: [{ kind: 'word', id: 'W-1', update: true }] });
+  });
+
+  it('[R1-02] 참조는 최종 참조 ID로 비교 — 동명 도메인 중 참조하지 않는 쪽의 사용 중지는 막지 않는다', () => {
+    const t = it0({ kind: 'term', op: 'add', name: '동명용어', abbr: 'SN_T', after: { dom: '동명D' } });
+    const d = it0({ kind: 'domain', op: 'retire', name: '동명D', itemId: 'D-2', itemVer: 1 });
+    const f = facts({ current: new Map([[factKey('domain', 'D-2'), { id: 'D-2', kind: 'domain', ver: 1, status: 'active', name: '동명D', abbr: '' }]]), domains: new Map([['동명D', 'D-1']]) });
+    expect(recheckApply([t, d], f).problems).toEqual([]);
+    expect(lockPlan([t, d], computeFinals([t, d], f)).rows).toEqual([{ kind: 'domain', id: 'D-1', update: false }, { kind: 'domain', id: 'D-2', update: true }]);
+  });
+
+  it('[R1-03] 잠금 뒤 다시 계산한 참조 후보가 잡은 잠금 밖이면 lockPlanCovers가 거짓', () => {
+    const t = it0({ kind: 'term', op: 'add', name: '후보용어', abbr: 'CAND_T', after: { dom: '후보D' } });
+    const held = lockPlan([t], computeFinals([t], facts({ domains: new Map([['후보D', 'D-1']]) })));
+    expect(lockPlanCovers(held, lockPlan([t], computeFinals([t], facts({ domains: new Map([['후보D', 'D-1']]) }))))).toBe(true);
+    expect(lockPlanCovers(held, lockPlan([t], computeFinals([t], facts({ domains: new Map([['후보D', 'D-2']]) }))))).toBe(false);
+  });
+
+  it('[R1-04] 코드 대상 시스템 공백은 최종 값에서 null로 한 번 정규화 — 공통 코드 공백 입력은 통과', () => {
+    const c = it0({ kind: 'code', op: 'add', name: '공백코드', abbr: 'BLANK_CD', after: { scope: 'common', targetSystem: '  ' } });
+    expect(computeFinals([c], facts()).get(c.key)).toMatchObject({ scope: 'common', targetSystem: null });
+    expect(recheckApply([c], facts()).problems).toEqual([]);
   });
 });

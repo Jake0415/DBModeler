@@ -5,8 +5,8 @@ import { DICT_KIND_NAME, type DictBasketItem, type DictKind } from '@neodb/domai
 import { basketOrder } from '@neodb/rules';
 import { fail } from '../common/errors.js';
 import type { ApplyInput, ApplyItem, ApplyResult, ApprApplyPort } from './apply.port.js';
-import { applyLockKeys, factKey, recheckApply, type ApplyImpact, type RecheckItem } from './apply-recheck.js';
-import { addValues, allocOrgIds, applyBizKey, changeSet, codeValueRows, DICT_TABLES, loadFacts, lockApply, pickAfter, snap, type ApplyRefs } from './apply.sql.js';
+import { computeFinals, factKey, lockPlan, lockPlanCovers, NEW_REF, recheckApply, type ApplyImpact, type RecheckItem } from './apply-recheck.js';
+import { addValues, allocOrgIds, applyBizKey, changeSet, codeValueRows, DICT_TABLES, loadFacts, lockApply, lockRows, pickAfter, snap, type ApplyRefs } from './apply.sql.js';
 import { APPR_ITEM_CHECK, type ItemCheckPort } from './item-check.port.js';
 
 const I = schema.docItems, R = schema.itemReservations, D = schema.documents, CV = schema.codeValues;
@@ -43,10 +43,18 @@ export class ApplyService implements ApprApplyPort {
       });
 
     // ② 재검사 — DB 사실(수정 대상 행 잠금) + 신청 검사 포트(D-036: checkItem 계약 T-P2-201b 전에는 막음 없음)
-    // 잠금 순서 규칙(apply.sql lockApply 머리): ① 권고 잠금(채번 · 반영 뒤 최종 키, 정렬) → ② 사전 행((종류, id) 순) → ③ 쓰기
-    await lockApply(tx, applyLockKeys(ordered));
+    // 잠금 순서 규칙(apply.sql lockApply 머리): ① 권고 잠금(채번 · 반영 뒤 최종 키, 정렬) → ② 사전 행((종류, id) 순) → ③ 쓰기.
+    // 최종 값(이름 · 약어 · 참조 ID · scope · targetSystem)을 잠금 전 사실로 한 번 계산해 잠금 목록을 정하고, 잠근 뒤 다시 계산한 값이 그 잠금 안에 있어야 진행(R1 원칙 · R1-03)
+    const pre = await loadFacts(tx, ordered);
+    const held = lockPlan(ordered, computeFinals(ordered, pre.facts));
+    await lockApply(tx, held.keys);
+    await lockRows(tx, held.rows);
     const { facts, rows } = await loadFacts(tx, ordered);
-    const { problems, impacts } = recheckApply(ordered, facts);
+    const finals = computeFinals(ordered, facts);
+    if (!lockPlanCovers(held, lockPlan(ordered, finals))) {
+      return { ok: false, reason: 'recheck_fail', problems: [{ key: ordered[0]?.key ?? '-', message: '반영 직전 다른 변경으로 이름 · 참조 대상이 바뀜 — 다시 승인하세요' }] };
+    }
+    const { problems, impacts } = recheckApply(ordered, facts, finals);
     const checked = await this.itemCheck.check(tx, ordered.map((x) => ({
       key: x.key, kind: x.kind, op: x.op, name: x.name, abbr: x.abbr, ...(x.itemId ? { itemId: x.itemId } : {}), ...(x.itemVer ? { itemVer: x.itemVer } : {}), ...(x.after ? { after: x.after } : {}),
     })));
@@ -60,26 +68,24 @@ export class ApplyService implements ApprApplyPort {
       const ids = await allocOrgIds(tx, kind, adds.length);
       adds.forEach((x, i) => newIds.set(x.key, ids[i]!));
     }
-    const createdWords = new Map<string, string>(), createdDomains = new Map<string, string>();
     const applied: ApplyOk['applied'] = [];
     const lines: string[] = [];
     for (const it of ordered) {
       const t = DICT_TABLES[it.kind];
       const after = it.after ?? {};
-      const refs: ApplyRefs = {
-        domainId: typeof after.dom === 'string' && after.dom.trim() ? (createdDomains.get(after.dom.trim()) ?? facts.domains.get(after.dom.trim()) ?? null) : null,
-        wordIds: Array.isArray(after.parts) ? (after.parts as unknown[]).filter((w): w is string => typeof w === 'string').map((w) => createdWords.get(w.trim()) ?? facts.words.get(w.trim())).filter((w): w is string => !!w) : [],
-      };
+      // 최종 값 그대로(재검사 · 잠금과 같은 값) — 같은 신청 신규 참조(new:<항목 키>)만 새 id로 바꾼다
+      const fin = finals.get(it.key)!;
+      const real = (id: string) => (id.startsWith(NEW_REF) ? newIds.get(id.slice(NEW_REF.length))! : id);
+      const refs: ApplyRefs = { domainId: fin.domainId ? real(fin.domainId) : null, wordIds: (fin.wordIds ?? []).map(real) };
+      const codeFinal = it.kind === 'code' && it.op !== 'retire' && it.op !== 'delete' && 'targetSystem' in after ? { targetSystem: fin.targetSystem ?? null } : {};
       let before: Record<string, unknown> | null = null;
       let row: Record<string, unknown>;
       if (it.op === 'add') {
         const id = newIds.get(it.key)!;
-        [row] = (await tx.insert(t).values(addValues(it.kind, it, id, refs) as never).returning()) as Array<Record<string, unknown>>;
-        if (it.kind === 'word') createdWords.set(it.name.trim(), id);
-        if (it.kind === 'domain') createdDomains.set(it.name.trim(), id);
+        [row] = (await tx.insert(t).values({ ...addValues(it.kind, it, id, refs), ...codeFinal } as never).returning()) as Array<Record<string, unknown>>;
       } else {
         before = rows.get(factKey(it.kind, it.itemId!))!;
-        const set = changeSet(it.kind, it, refs, it.op);
+        const set = { ...changeSet(it.kind, it, refs, it.op), ...codeFinal };
         // 잠근 행 · 같은 버전만(재검사와 같은 조건) — 0행이면 던져 전체 롤백
         const got = (await tx.update(t).set({ ...set, ver: sql`${t.ver} + 1`, updatedAt: sql`now()` } as never)
           .where(and(eq(t.id, it.itemId!), eq(t.ver, it.itemVer!))).returning()) as Array<Record<string, unknown>>;
