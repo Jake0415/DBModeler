@@ -13,6 +13,7 @@ import { HomePage } from './pages/home/HomePage';
 import { MyPage } from './pages/mypage/MyPage';
 import { ScreenPlaceholder } from './pages/Placeholders';
 import { AuditPage } from './pages/audit/AuditPage';
+import { DictHistoryPage, HISTORY_WHAT } from './pages/dict-history/DictHistoryPage';
 import { ApprovalsPage } from './pages/approvals/ApprovalsPage';
 import { DICT_NEED, DICT_WHAT, DictionaryPage } from './pages/dictionary/DictionaryPage';
 import { DictGridPage, GRID_WHAT } from './pages/dict-grid/DictGridPage';
@@ -64,6 +65,13 @@ function screenElement(s: Screen): ReactNode {
     return (
       <RequirePerm perm="dict.view" need={DICT_NEED} what={GRID_WHAT}>
         <DictGridPage />
+      </RequirePerm>
+    );
+  // 표준 사전 변경 내역(SC-16) — 메뉴 · 경로 dict.view(역할 전원)
+  if (s.path === '/dict-history')
+    return (
+      <RequirePerm perm="dict.view" need={DICT_NEED} what={HISTORY_WHAT}>
+        <DictHistoryPage />
       </RequirePerm>
     );
   if (s.path === '/std-common')

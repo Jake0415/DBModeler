@@ -1,5 +1,6 @@
 import { APPR_BOXES, APPR_DOC_TYPES, APPR_REASON_MAX, APPR_STEPS, DICT_ITEM_OPS, DICT_KINDS, type ApprAct, type ApprBox, type DictItemOp, type DictKind, type DocType, type LineStep, type Step } from '@neodb/domain';
-import { fail } from '../common/errors.js';
+import { AppError, fail } from '../common/errors.js';
+import { pickAfter } from './apply.sql.js';
 
 /**
  * approvals 요청 해석(T-P2-202) — 계약 조각 스키마(ApprovalCreate · DictRequestItem · ApprovalActBody · ApprovalRejectBody ·
@@ -120,6 +121,11 @@ export function parseApprovalCreate(v: unknown): ApprovalCreateInput {
   items.forEach((it, i) => {
     if (seen.has(it.key)) throw badFormat(`items[${i}].key`, '같은 항목 키가 두 번 있습니다');
     seen.add(it.key);
+  });
+  // D-039 — after 형식(반영 때 사전 칸에 넣을 수 있는가 — apply.sql pickAfter와 같은 판정)을 신청 때 막는다(마지막 승인 반영에서야 실패하지 않게)
+  items.forEach((it, i) => {
+    const bad = pickAfter(it.kind, it.after).problems[0];
+    if (bad) throw new AppError(400, 'VALIDATION_FORMAT', `신청 값 형식이 맞지 않습니다 — ${bad}`, `items[${i}].after.${bad}`);
   });
   return { type: 'dict', basket, title, why, cc, items };
 }

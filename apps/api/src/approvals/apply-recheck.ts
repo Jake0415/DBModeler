@@ -1,7 +1,9 @@
 import { DICT_KIND_NAME, type DictItemOp, type DictKind } from '@neodb/domain';
 import { reserveNorm } from '@neodb/rules';
+import type { CheckProblem } from '@neodb/domain';
 import type { ApplyProblem } from './apply.port.js';
 import { pickAfter } from './apply.sql.js';
+import type { DictRequestItemInput } from './approvals-input.js';
 
 /**
  * 반영 직전 재검사(T-P2-203, 설계 §13.4 · 목업 app.js checkDictDoc 1283 ~ 1338줄) — 순수 함수. DB 사실(ApplyFacts)은 apply.sql loadFacts가 같은 트랜잭션에서 읽는다
@@ -14,7 +16,8 @@ import { pickAfter } from './apply.sql.js';
  *   신규 도메인 데이터 타입 없음 · 코드값 중복 · 신청 값 형식 틀림(사전 표 칸에 넣을 수 없음)
  *   쓰는 용어 · 코드가 있는 단어 · 도메인의 삭제(목업 FB-4 — ‘사용 중지를 쓰세요’)
  * 영향 표시(impacts — 막지 않음, MD-11): 쓰는 용어가 있는 단어 · 도메인의 변경 · 사용 중지 → 감사 · dict.applied outbox에 담는다.
- * 신청 검사 규칙 전체(rules checkItem — 금칙어 · 형식단어 · 명명)는 신청 검사 포트(APPR_ITEM_CHECK, D-036)로 apply.service가 더한다.
+ * 신청 검사 규칙 전체(rules checkItem — 금칙어 · 형식단어 · 명명 · F-365 공통 표준 막음)는 apply.service가 같은 트랜잭션 · 같은 잠금 뒤 신청 검사 포트(APPR_ITEM_CHECK, D-036)로
+ * 더한다(T-P2-203b · F-378): 입력 = 최종 값(itemCheckInputs) · ctx = 반영 시점 판정 입력 · 결과는 mergeCheckProblems로 이 재검사 문제와 합친다.
  */
 
 export interface RecheckItem {
@@ -99,6 +102,15 @@ export function finalScope(after: Record<string, unknown>, row?: Pick<CurrentRow
 }
 
 /**
+ * 코드 최종 적용 범위 · 대상 시스템(신청 검사 dict-check.ctx runChecks와 반영 재검사 computeFinals가 같이 쓰는 한 함수 — TP2203b-R1-03):
+ * scope = finalScope(빈 값 → 신규 common · 변경은 원본), targetSystem = 신청에 칸이 있으면 그 값(공백 · null → 없음 — 명시적으로 비움), 없으면 원본.
+ */
+export function finalCodeScope(after: Record<string, unknown>, row?: { scope?: 'common' | 'system'; targetSystem?: string | null }): { scope: unknown; targetSystem: string | null } {
+  const sysRaw = 'targetSystem' in after ? after.targetSystem : (row?.targetSystem ?? null);
+  return { scope: finalScope(after, row), targetSystem: typeof sysRaw === 'string' && sysRaw.trim() ? sysRaw.trim() : null };
+}
+
+/**
  * 이 문서 반영에 필요한 권고 잠금 키(TP2203-01 · 03) — 채번 종류(dict.org_id:<종류>) · 반영 뒤 최종 키(dict.final:<종류>:<정규화 이름>:<정규화 약어>).
  * 정렬 · 중복 제거한 순서 그대로 잡는다(apply.sql lockApply) — 모든 반영 트랜잭션이 같은 전역 순서라 권고 잠금끼리는 교착이 없다.
  * 최종 키 잠금 뒤에 살아 있는 행을 다시 읽으므로, 같은 최종 키를 만드는 다른 문서(신규 예약 키 ↔ 이름 변경 키가 달라 예약을 둘 다 통과한 경우)는 차례로 판정된다.
@@ -108,12 +120,20 @@ export function applyLockKeys(items: readonly RecheckItem[], finals?: ReadonlyMa
   for (const it of items) {
     if (it.op === 'add') keys.add(`dict.org_id:${it.kind}`);
     const fin = finals ? finals.get(it.key)?.nameAbbr : finalNameAbbr(it);
-    if (fin) keys.add(finalLockKey(it.kind, fin));
+    if (fin) for (const k of finalLockKeys(it.kind, fin)) keys.add(k);
   }
   return [...keys].sort();
 }
 
-export const finalLockKey = (kind: DictKind, fin: { name: string; abbr: string }): string => `dict.final:${kind}:${reserveNorm(fin.name)}:${reserveNorm(fin.abbr)}`;
+/**
+ * 최종 이름 · 약어 잠금 키(TP2203b-03) — 신청 검사(rules checkItem)가 이름만 같아도 · 약어만 같아도 막으므로 (이름, 약어) 조합이 아니라 이름 키 · 약어 키를 따로 잡는다
+ * (이름만 같은 두 변경이 서로 다른 키를 잡고 둘 다 반영되지 않게). 엔터티 용어는 용어와 이름 공간이 같다(rules sameKind). 빈 약어(도메인)는 약어 키 없음.
+ */
+export const finalLockKeys = (kind: DictKind, fin: { name: string; abbr: string }): string[] => {
+  const space = kind === 'entity-term' ? 'term' : kind;
+  const abbr = reserveNorm(fin.abbr);
+  return [`dict.final:${space}:name:${reserveNorm(fin.name)}`, ...(abbr ? [`dict.final:${space}:abbr:${abbr}`] : [])];
+};
 
 /** 같은 신청 앞 순서의 신규 항목을 가리키는 참조(쓰기 때 새 id로 바뀐다) */
 export const NEW_REF = 'new:';
@@ -158,9 +178,9 @@ export function computeFinals(items: readonly RecheckItem[], f: ApplyFacts): Map
         fin.wordIds = ids;
       }
       if (it.kind === 'code') {
-        fin.scope = finalScope(a, row);
-        const sysRaw = 'targetSystem' in a ? a.targetSystem : (row?.targetSystem ?? null);
-        fin.targetSystem = typeof sysRaw === 'string' && sysRaw.trim() ? sysRaw.trim() : null;
+        const fc = finalCodeScope(a, row);
+        fin.scope = fc.scope;
+        fin.targetSystem = fc.targetSystem;
       }
     }
     if (it.op === 'add' && it.kind === 'word') newWords.set(it.name.trim(), `${NEW_REF}${it.key}`);
@@ -285,4 +305,54 @@ export function recheckApply(items: readonly RecheckItem[], f: ApplyFacts, final
     }
   }
   return { problems, impacts };
+}
+
+/**
+ * 반영 재검사의 신청 검사 입력(T-P2-203b · F-378) — 신청 원문이 아니라 최종 값(fix3 ‘최종 값은 한 번 계산’ 원칙).
+ * 이름 · 약어 = computeFinals nameAbbr ?? 사전 원본 행(이름을 안 바꾸는 변경 · 사용 중지 · 삭제) ?? 신청 때 값 · 코드 scope · targetSystem = 최종 값(빈 대상 시스템 → 없음) ·
+ * dom = 최종 도메인 이름 · parts · dupReason은 신청 값. after의 name · abbr · scope · targetSystem은 최종 값으로 바꿔 넣는다(신청 검사가 after 칸을 우선 읽으므로).
+ */
+export function itemCheckInputs(items: readonly RecheckItem[], finals: ReadonlyMap<string, ItemFinal>, f: ApplyFacts): DictRequestItemInput[] {
+  return items.map((it) => {
+    const fin = finals.get(it.key);
+    const row = it.itemId ? f.current.get(factKey(it.kind, it.itemId)) : undefined;
+    const na = fin?.nameAbbr ?? (row ? { name: row.name, abbr: row.abbr } : { name: it.name.trim(), abbr: it.abbr.trim() });
+    const src = it.after ?? {};
+    const { name: _n, abbr: _a, scope: _s, targetSystem: _t, dom, parts, dupReason, ...rest } = src;
+    const after: Record<string, unknown> = { ...rest };
+    // 변경은 신청이 바꾼 칸만 after에 남긴다(TP2203b-02 — 신청 검사가 원본 대비 바뀐 칸의 새 위반만 본다). 값은 최종 값
+    const change = it.op === 'change';
+    if (change && fin?.nameAbbr && typeof src.name === 'string' && src.name.trim()) after.name = na.name;
+    if (change && fin?.nameAbbr && typeof src.abbr === 'string') after.abbr = na.abbr;
+    if (it.kind === 'code' && fin && 'scope' in fin && (!change || 'scope' in src || 'targetSystem' in src)) {
+      after.scope = fin.scope;
+      if (fin.targetSystem) after.targetSystem = fin.targetSystem;
+      else if ('targetSystem' in src) after.targetSystem = null; // 명시적으로 비운 대상 시스템은 신청 검사에도 비운 값으로(TP2203b-R1-03)
+    }
+    const out: DictRequestItemInput = { key: it.key, kind: it.kind, op: it.op, name: na.name, abbr: na.abbr, after };
+    if (it.itemId) out.itemId = it.itemId;
+    if (it.itemVer !== null) out.itemVer = it.itemVer;
+    const d = fin?.domName ?? strOf(dom);
+    if (d) out.dom = d;
+    if (Array.isArray(parts)) out.parts = listOf(parts);
+    const why = strOf(dupReason);
+    if (why) out.dupReason = why;
+    return out;
+  });
+}
+
+/**
+ * 재검사 문제 + 신청 검사 막음(T-P2-203b) — 같은 key는 한 항목(신청 검사 막음 문구를 이어 붙임), 새 key는 뒤에. 문구는 포트 결과 msg 그대로(미리 검사 · 신청 검사와 같은 출처).
+ * 경고(lvl warn)는 막지 않으므로 넣지 않는다.
+ */
+export function mergeCheckProblems(problems: readonly ApplyProblem[], blocked: ReadonlyArray<{ key: string; problems: readonly CheckProblem[] }>): ApplyProblem[] {
+  const out = problems.map((p) => ({ ...p }));
+  for (const b of blocked) {
+    const msg = [...new Set(b.problems.filter((p) => p.lvl === 'block').map((p) => p.msg))].join(', ');
+    if (!msg) continue;
+    const hit = out.find((p) => p.key === b.key);
+    if (!hit) out.push({ key: b.key, message: msg });
+    else if (!hit.message.includes(msg)) hit.message = `${hit.message} · ${msg}`;
+  }
+  return out;
 }

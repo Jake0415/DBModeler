@@ -396,7 +396,7 @@ describe('임시 비밀번호 변경 단계', () => {
     expect(await screen.findByText('비밀번호를 바꿨습니다')).toBeTruthy();
     // 4초 안에 다른 화면으로 — 그 화면에는 보이지 않는다
     await view.go('/dict-history');
-    expect(await screen.findByRole('heading', { name: '변경 내역' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: '표준 사전 변경 내역' })).toBeTruthy();
     expect(screen.queryByText('비밀번호를 바꿨습니다')).toBeNull();
     // 뒤로 가기(history 이동)로 도착 화면에 돌아와도 다시 뜨지 않는다
     await view.go(-1);

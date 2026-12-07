@@ -1,0 +1,108 @@
+/**
+ * 바구니 행 → 신청 값(after) — 반영(apps/api approvals/apply.sql.ts pickAfter FIELDS) · 신청 검사(dict-check.ctx.ts toCheckItem)가 읽는 칸 이름 · 형식 그대로(D-039 · T-P2-204b).
+ * 공통 eng · description(문자열) · synonyms · forbidden(문자열 배열), 단어 isFormat(boolean), 도메인 dataType · length · scale(정수) · allowed · personal · encrypted(boolean) · encryptMethod,
+ * 이름 · 약어 · 참조는 name · abbr · dom(변경의 바뀐 뒤 값). 미리 검사(check.ts toCheckItem)도 이 값에서 만든다 — 두 본문이 같은 값을 본다.
+ *
+ * 서버에 칸이 없는 폼 값(도메인그룹 · 도메인분류)은 보내지 않는다. 보안 속성 · 논리 타입 · 물리 타입 해석은 조정자 답(추천안 채택 — 그룹 · 분류 반영은 followups F-398).
+ */
+import type { DictKind } from '@neodb/domain';
+import type { BasketRow } from './basket';
+
+export type AfterValues = Record<string, unknown>;
+
+/** 이음동의어 · 금칙어 입력 — 쉼표로 구분(목업 wd-syn ‘쉼표로 구분’), 앞뒤 공백 · 빈 칸 제외 */
+export const splitList = (s: string | undefined): string[] =>
+  (s ?? '')
+    .split(',')
+    .map((x) => x.trim())
+    .filter(Boolean);
+
+/** 0 이상 정수 문자열 → 수, 아니면 undefined */
+const intOf = (s: string | undefined): number | undefined => (/^\d+$/.test((s ?? '').trim()) ? Number((s ?? '').trim()) : undefined);
+
+/** 논리 타입 약어(폼 dm-type) → 사전 dataType(시드 CHAR · VARCHAR · NUMERIC · DATETIME 표기) */
+export const DATA_TYPE_OF: Readonly<Record<string, string>> = { C: 'CHAR', V: 'VARCHAR', N: 'NUMERIC', D: 'DATETIME', T: 'TIMESTAMP', L: 'CLOB', B: 'BLOB' };
+
+/** 보안 속성 고르기 → personal · encrypted · encryptMethod(change.ts secOf의 역 — encryptMethod에 ‘단방향’ · ‘양방향’) */
+export function secAfter(s: string): AfterValues {
+  const v = s.trim();
+  if (!v || v === '없음') return { personal: false, encrypted: false, encryptMethod: null };
+  if (!v.includes('암호화')) return { personal: true, encrypted: false, encryptMethod: null };
+  return { personal: true, encrypted: true, encryptMethod: v.includes('단방향') ? '단방향' : '양방향' };
+}
+
+/** 물리 타입 표기 ‘VARCHAR(100)’ · ‘NUMERIC(9,2)’ · ‘DATETIME’ → dataType · length · scale. 형식이 다르면 dataType 글 그대로 */
+export function physAfter(s: string): AfterValues {
+  const v = s.trim();
+  const m = /^([A-Za-z][A-Za-z0-9_ ]*?)\s*(?:\(\s*(\d+)\s*(?:,\s*(\d+)\s*)?\))?$/.exec(v);
+  if (!m) return { dataType: v };
+  return { dataType: m[1]!.trim(), length: m[2] === undefined ? null : Number(m[2]), scale: m[3] === undefined ? null : Number(m[3]) };
+}
+
+const NAME_LABELS = new Set(['단어명', '용어명', '엔터티명', '도메인명', '코드명']);
+
+/** 변경 폼 칸 하나(목업 EDIT_FIELDS 칸 이름 · 바뀐 뒤 값) → after 칸. 서버에 칸이 없는 것(도메인그룹)은 빈 객체 */
+export function fieldAfter(label: string, v: string): AfterValues {
+  if (NAME_LABELS.has(label)) return { name: v };
+  switch (label) {
+    case '영문약어명':
+      return { abbr: v };
+    case '영문명':
+      return { eng: v };
+    case '설명':
+      return { description: v };
+    case '이음동의어':
+      return { synonyms: splitList(v) };
+    case '금칙어':
+      return { forbidden: splitList(v) };
+    case '형식단어':
+      return { isFormat: v.trim() === 'Y' };
+    case '도메인':
+      return { dom: v };
+    case '물리 타입':
+      return physAfter(v);
+    case '허용 값':
+      return { allowed: v };
+    case '보안 속성':
+      return secAfter(v);
+    default:
+      return {};
+  }
+}
+
+/** 신규 폼 값(forms.ts vals — 빈 값은 이미 빠짐) → after 칸 */
+function addAfter(kind: DictKind, vals: Readonly<Record<string, string>>): AfterValues {
+  const o: AfterValues = {};
+  const v = (k: string) => (vals[k] ?? '').trim();
+  if (v('eng')) o.eng = v('eng');
+  if (v('desc')) o.description = v('desc');
+  if (kind === 'word') {
+    if (v('fmt')) o.isFormat = v('fmt') === 'Y';
+    const syn = splitList(vals.syn);
+    const forbid = splitList(vals.forbid);
+    if (syn.length) o.synonyms = syn;
+    if (forbid.length) o.forbidden = forbid;
+  }
+  if (kind === 'domain') {
+    const ty = v('dataType');
+    if (ty) o.dataType = DATA_TYPE_OF[ty] ?? ty;
+    const len = intOf(vals.len);
+    const sc = intOf(vals.scale);
+    if (len !== undefined) o.length = len;
+    if (sc !== undefined) o.scale = sc;
+    if (v('allow')) o.allowed = v('allow');
+    if (v('sec')) Object.assign(o, secAfter(v('sec')));
+  }
+  return o;
+}
+
+/** 행 → 신청 값. 변경은 바뀐 칸만(빈 값으로 바꾼 칸도 — 지우기), 신규는 빈 값 제외, 사용 중지 · 삭제는 사유(why — 서버는 모르는 칸이라 반영하지 않고 신청 기록에 남는다) */
+export function afterOf(r: BasketRow): AfterValues | undefined {
+  let o: AfterValues = {};
+  if (r.op === 'change') {
+    for (const [l, [, v]] of Object.entries(r.chg ?? {})) o = { ...o, ...fieldAfter(l, v) };
+  } else if (r.op === 'add') {
+    o = addAfter(r.kind, r.vals ?? {});
+  } else if ((r.why ?? '').trim()) o.why = r.why!.trim();
+  return Object.keys(o).length ? o : undefined;
+}

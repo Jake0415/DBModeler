@@ -102,7 +102,7 @@ describe('상단 바 — 권한별 메뉴', () => {
     const dict = await screen.findByRole('button', { name: '표준 사전' });
     expect(dict.classList.contains('on')).toBe(true);
     expect(dict.getAttribute('aria-current')).toBe('true');
-    expect(screen.getByRole('heading', { level: 1, name: '변경 내역' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { level: 1, name: '표준 사전 변경 내역' })).toBeTruthy();
   });
 });
 
