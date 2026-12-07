@@ -65,6 +65,8 @@ describe('0009 표 정의', () => {
     const mapped = Object.values(EXPORT_API_COLUMNS).flat();
     for (const c of mapped) expect(cols, c).toContain(c);
     expect([...cols].sort()).toEqual([...new Set([...mapped, ...EXPORT_INTERNAL_COLUMNS])].sort());
+    // [F-439] byName은 표 칸이 아니라 by → iam 사용자 이름 조인으로 얻는 파생 값(원천 칸 by)
+    expect(EXPORT_API_COLUMNS.byName).toEqual(['by']);
   });
 
   it('[RP-R01][TP2601-R1-01] 0009 채우기 — area::uuid 변환은 모두 CASE WHEN 형식 검사 THEN … END 안(AND 평가 순서에 기대지 않음)', () => {
