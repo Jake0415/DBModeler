@@ -28,7 +28,7 @@ function mount(items: BasketRow[], check: DictCheckPort) {
 
 describe('바구니 패널 · rules 검사', () => {
   const port = rulesCheckPort({ dict: DICT });
-  it('[D-036][MD-06][PN-12][BH-dictionary-180] 줄 상태 — 막힘 문구 · 제출하면 ‘고쳐야 올릴 수 있습니다’ 배너, 요청하지 않음', async () => {
+  it('[D-036][MD-06][PN-12][BH-dictionary-180][BH-dictionary-194] 줄 상태 — 막힘 문구 · 제출하면 ‘고쳐야 올릴 수 있습니다’ 배너, 요청하지 않음', async () => {
     const f = mount([{ key: 't', kind: 'term', op: 'add', name: '모름번호', abbr: 'X_NO', dom: '번호V20' }], port);
     expect($('[data-key="t"] .qst')!.textContent).toBe('막힘');
     expect($('[data-key="t"]')!.textContent).toContain('미등록 단어: 모름 — 단어를 같이 작성하세요');
@@ -37,7 +37,7 @@ describe('바구니 패널 · rules 검사', () => {
     expect($('#rq-warn')!.className).toContain('danger');
     expect(f.sent).toHaveLength(0);
   });
-  it('[D-036][MD-01][BH-dictionary-185] 비슷한 약어 — 중복 허용 사유 칸이 생기고, 비면 신청 비활성 · 쓰면 경고가 답한 것으로 보고 제출', async () => {
+  it('[D-036][MD-01][BH-dictionary-182][BH-dictionary-185] 비슷한 약어 — 중복 허용 사유 칸이 생기고, 비면 신청 비활성 · 쓰면 경고가 답한 것으로 보고 제출', async () => {
     const f = mount([{ key: 'w', kind: 'word', op: 'add', name: '고객사', abbr: 'CUSTM' }], port);
     expect($('[data-key="w"] .qst')!.textContent).toBe('경고');
     expect($('#dup-why')).not.toBeNull();
@@ -49,7 +49,7 @@ describe('바구니 패널 · rules 검사', () => {
     await waitFor(() => expect(f.sent).toHaveLength(1));
     expect(f.sent[0]!.body.items[0]!.dupReason).toBe('다른 뜻');
   });
-  it('[D-036][PN-12][BH-dictionary-187] 경고만 있으면 — 첫 누름은 경고 배너, 한 번 더 누르면 신청', async () => {
+  it('[D-036][PN-12][BH-dictionary-187][BH-dictionary-195] 경고만 있으면 — 첫 누름은 경고 배너, 한 번 더 누르면 신청', async () => {
     const f = mount([{ key: 'x', kind: 'term', op: 'add', name: '번호고객', abbr: 'NO_CUST', dom: '번호V20' }], port);
     expect($('[data-key="x"] .qst')!.textContent).toBe('경고');
     expect($('[data-key="x"]')!.textContent).toContain('형식단어로 끝나지 않음');

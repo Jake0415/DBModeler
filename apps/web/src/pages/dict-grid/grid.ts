@@ -160,3 +160,72 @@ export function rowsFromBasket(k: GridKind, items: readonly BasketRow[]): GridRo
       return { rid: newRid(), v: o, bkey: x.key };
     });
 }
+
+/* ---------- 바구니 표(?mode=basket — 목업 loadBasket · reflect, TP2204-09) ---------- */
+
+/** 바구니 변경 행의 편집 — 칸마다 [지금, 바꿀 값] */
+export interface BkEdit {
+  key: string;
+  name: string;
+  kind: BasketRow['kind'];
+  chg: Record<string, readonly [string, string]>;
+}
+export const editsFromBasket = (items: readonly BasketRow[]): BkEdit[] =>
+  items.filter((x) => x.op === 'change').map((x) => ({ key: x.key, name: x.name, kind: x.kind, chg: { ...(x.chg ?? {}) } }));
+/** 처음 불러온 신규 행 키(이 표가 맡는 종류) — 표에서 지운 행을 바구니에서도 빼려고 */
+export const addKeysOf = (items: readonly BasketRow[]): string[] => items.filter((x) => x.op === 'add' && GRID_KINDS.some(([k]) => k === x.kind)).map((x) => x.key);
+
+/**
+ * [바구니에 반영](BH-dict-grid-084) — 원래 행 키로 구분한다: 고친 정상 행은 그 항목을 바꾸고, 표에서 지우거나 비운 행은 바구니에서 빼고,
+ * 오류 행은 바구니의 원래 내용을 그대로, 표에 새로 쓴 정상 행은 더한다. 변경 행은 바뀐 칸만 남기고, 바뀐 칸이 없어지면 뺀다.
+ * cur = 반영하는 순간의 바구니(다른 탭이 그사이 담은 것도 그대로 둔다).
+ */
+export function reflectBasket(
+  cur: readonly BasketRow[],
+  rows: Readonly<Record<GridKind, readonly GridRow[]>>,
+  loaded: readonly string[],
+  edits: readonly BkEdit[],
+): { items: BasketRow[]; changed: number; removed: number; errors: number } {
+  let items = cur.map((x) => ({ ...x }));
+  let changed = 0;
+  let removed = 0;
+  let errors = 0;
+  const seen = new Set<string>();
+  const drop = (key: string) => {
+    if (items.some((x) => x.key === key)) {
+      items = items.filter((x) => x.key !== key);
+      removed++;
+    }
+  };
+  for (const [k] of GRID_KINDS) {
+    const L = rows[k];
+    const st = rowStates(k, L);
+    L.forEach((r, i) => {
+      if (r.bkey) seen.add(r.bkey);
+      const s = st[i]!;
+      if (s.s === 'err') return void errors++;
+      if (s.s === 'blank') return r.bkey ? drop(r.bkey) : undefined;
+      if (s.s !== 'ok') return;
+      const res = rowResult(k, r);
+      if (!('row' in res)) return;
+      const row = r.bkey ? { ...res.row, key: r.bkey } : res.row;
+      const at = items.findIndex((x) => x.key === row.key);
+      if (at >= 0) items[at] = row;
+      else items.push(row);
+      changed++;
+    });
+  }
+  for (const key of loaded) if (!seen.has(key)) drop(key);
+  for (const e of edits) {
+    const chg = Object.fromEntries(Object.entries(e.chg).filter(([, [a, b]]) => b.trim() !== a.trim()).map(([l, [a, b]]) => [l, [a, b.trim()] as const]));
+    if (!Object.keys(chg).length) drop(e.key);
+    else {
+      const at = items.findIndex((x) => x.key === e.key);
+      if (at >= 0) {
+        items[at] = { ...items[at]!, chg };
+        changed++;
+      }
+    }
+  }
+  return { items, changed, removed, errors };
+}

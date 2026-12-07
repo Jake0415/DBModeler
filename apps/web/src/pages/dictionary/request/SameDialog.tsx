@@ -6,6 +6,15 @@ import { FormDialog } from '../../system/FormDialog';
 import { sameCur, sameFields } from './change';
 import { SAME_MODES, samePreview, type SameMode } from './same';
 import { DimButton } from './RequestPanel';
+import { DEFAULT_CHECK, blocking } from './check';
+import { FIELD_KEY } from './submit';
+
+/** 바뀐 값이 칸 규칙(rules itemRuleProblems — 검수 기준)을 어기는가 — 그 칸의 막는 문구들(목업 samePrev: 규칙에 걸린 행은 보이고 빠진다 · TP2204-11) */
+function sameProblems(it: DictSearchItem, f: string, cur: string, next: string): string[] {
+  const key = FIELD_KEY[f] === 'description' ? 'desc' : (FIELD_KEY[f] ?? f);
+  const ps = DEFAULT_CHECK.check({ key: it.id, kind: it.kind, op: 'change', id: it.id, ver: it.ver, name: it.name, abbr: it.abbr, chg: { [f]: [cur, next] } }, []);
+  return blocking(ps).filter((p) => p.f === key).map((p) => p.msg);
+}
 
 export function SameDialog(props: { items: DictSearchItem[]; onClose: () => void; onApply: (field: string, rows: Array<{ it: DictSearchItem; cur: string; next: string }>) => void }) {
   const F = sameFields(props.items);
@@ -13,7 +22,9 @@ export function SameDialog(props: { items: DictSearchItem[]; onClose: () => void
   const [m, setM] = useState<SameMode>('set');
   const [find, setFind] = useState('');
   const [v, setV] = useState('');
-  const prev = useMemo(() => samePreview(props.items.map((it) => ({ id: it.id, name: it.name, cur: sameCur(it, f), it })), m, find, v), [props.items, f, m, find, v]);
+  const all = useMemo(() => samePreview(props.items.map((it) => ({ id: it.id, name: it.name, cur: sameCur(it, f), it })), m, find, v).map((x) => ({ ...x, bad: sameProblems(x.it, f, x.cur, x.next) })), [props.items, f, m, find, v]);
+  const prev = all.filter((x) => !x.bad.length);
+  const out = all.length - prev.length;
   return (
     <FormDialog
       id="mo-same"
@@ -28,7 +39,7 @@ export function SameDialog(props: { items: DictSearchItem[]; onClose: () => void
           <button className="btn" type="button" onClick={props.onClose}>
             취소
           </button>
-          <DimButton id="same-go" className="btn primary" reason={prev.length ? null : '바뀌는 항목이 없습니다'} onClick={() => props.onApply(f, prev.map((x) => ({ it: x.it, cur: x.cur, next: x.next })))}>
+          <DimButton id="same-go" className="btn primary" reason={prev.length ? null : out ? '모든 행이 규칙에 걸려 담을 수 없습니다' : '바뀌는 항목이 없습니다'} onClick={() => props.onApply(f, prev.map((x) => ({ it: x.it, cur: x.cur, next: x.next })))}>
             바구니에 담기
           </DimButton>
         </>
@@ -68,7 +79,7 @@ export function SameDialog(props: { items: DictSearchItem[]; onClose: () => void
         </div>
       </div>
       <div className="section-t">
-        미리보기 <span className="badge" id="same-n">{prev.length}</span>
+        미리보기 <span className="badge" id="same-n">{prev.length}{out ? ` · 제외 ${out}` : ''}</span>
       </div>
       <div className="scroll u-mh-240">
         <table className="tbl">
@@ -80,12 +91,15 @@ export function SameDialog(props: { items: DictSearchItem[]; onClose: () => void
             </tr>
           </thead>
           <tbody id="same-prev">
-            {prev.length ? (
-              prev.map((x) => (
-                <tr key={x.id}>
+            {all.length ? (
+              all.map((x) => (
+                <tr key={x.id} className={x.bad.length ? 'u-op-50' : undefined}>
                   <td>{x.name}</td>
                   <td className="old-v">{x.cur || '(빈 값)'}</td>
-                  <td>{x.next || '(빈 값)'}</td>
+                  <td>
+                    {x.next || '(빈 값)'}
+                    {x.bad.length ? <div className="caption u-danger">{x.bad.join(' · ')} — 제외</div> : null}
+                  </td>
                 </tr>
               ))
             ) : (

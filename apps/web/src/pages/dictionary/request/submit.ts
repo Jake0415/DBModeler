@@ -57,7 +57,8 @@ function afterOf(r: BasketRow): Record<string, string> | undefined {
 }
 
 /** 신청 본문(계약 ApprovalCreate) — 의존 순서, 변경은 바뀐 칸만, 약어 중복 사유는 새 단어에 */
-export function requestBody(rows: readonly BasketRow[], why: string, dupWhy: string, basket: string): ApprovalCreate {
+/** dupKeys = 약어 중복 사유를 실을 행(비슷한 약어 경고가 있는 행 — F-374). 없으면 새 단어 모두 */
+export function requestBody(rows: readonly BasketRow[], why: string, dupWhy: string, basket: string, dupKeys?: ReadonlySet<string>): ApprovalCreate {
   const dup = dupWhy.trim();
   const items = orderRows(rows).map((r): DictRequestItem => {
     const o: DictRequestItem = { key: r.key, kind: r.kind, op: r.op, name: r.name };
@@ -69,7 +70,7 @@ export function requestBody(rows: readonly BasketRow[], why: string, dupWhy: str
       if (r.abbr !== undefined) o.abbr = r.abbr;
       if (r.dom) o.dom = r.dom;
       if (r.parts?.length) o.parts = r.parts;
-      if (dup && r.kind === 'word') o.dupReason = dup;
+      if (dup && r.kind === 'word' && (!dupKeys || dupKeys.has(r.key))) o.dupReason = dup;
     }
     const a = afterOf(r);
     if (a) o.after = a;

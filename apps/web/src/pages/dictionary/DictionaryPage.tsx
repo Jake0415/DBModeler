@@ -132,9 +132,10 @@ export function DictionaryPage() {
   const focusAfter = useRef(false);
   const sentinel = useRef<HTMLTableRowElement>(null);
   const canRequest = canNow(me, 'dict.request', today);
-  const [basket, saveBasket] = useBasket(me.id);
+  const [basket, , updateBasket] = useBasket(me.id);
   const [rq, setRq] = useState<PanelOpen | null>(() => (canRequest ? reqOf(loc.search, 1) : null));
-  const [picked, setPicked] = useState<ReadonlySet<string>>(() => new Set());
+  /** 고른 항목 — 필터로 숨어도 일괄 대상이므로 항목 값까지 들고 있는다(TP2204-07) */
+  const [picked, setPicked] = useState<ReadonlyMap<string, DictSearchItem>>(() => new Map());
   const [same, setSame] = useState(false);
   const { resolved } = useResolveSel(sel);
   // F-308: ?sel={ID} 단독 — 종류를 찾으면 ‘{종류}/{id}’로 바꿔 연다. 못 찾거나 꼴이 틀리면 ‘찾을 수 없거나 볼 권한이 없습니다’(BH-dictionary-060)
@@ -248,6 +249,19 @@ export function DictionaryPage() {
     const seen = new Set<string>();
     return (pages ?? []).flatMap((p) => p.items).filter((it) => (seen.has(selOf(it)) ? false : (seen.add(selOf(it)), true)));
   }, [pages]);
+  // 훅은 조기 return 앞에 — 그린 기관 행을 모두 골랐는가(전체 고르기 건수 질의를 켤 때만)
+  const allPickedEarly = rows.some(pickable) && rows.filter(pickable).every((it) => picked.has(selOf(it)));
+  // [필터에 맞는 전체 n건 고르기](목업 drawBulk 330줄 · BH-dictionary-064) — 그린 행을 모두 골랐는데 필터에 맞는 기관 항목이 더 있을 때
+  const orgCount = useQuery<number, ListError>({
+    queryKey: ['dict', 'org-count', condParams(cond)],
+    enabled: canRequest && allPickedEarly,
+    queryFn: async ({ signal }) => {
+      const r = await api.call('dictionarySearchItems', { query: { ...searchQuery(cond), src: 'org', limit: 1 }, signal });
+      if (!r.ok) throw new ListError(r.status, r.error);
+      return r.data.total;
+    },
+    retry: false,
+  });
   const refetching = list.isPlaceholderData;
   const live = useLiveCount(first && !refetching ? liveText(first) : null);
   const { hasNextPage, isFetching, isFetchingNextPage, isFetchNextPageError, fetchNextPage } = list;
@@ -359,32 +373,89 @@ export function DictionaryPage() {
   };
   const drawnPickable = rows.filter(pickable).map(selOf);
   const allPicked = drawnPickable.length > 0 && drawnPickable.every((k) => picked.has(k));
+
   const somePicked = drawnPickable.some((k) => picked.has(k));
-  const pickedItems = rows.filter((it) => picked.has(selOf(it)));
-  const hiddenPicked = picked.size - pickedItems.length;
-  const togglePick = (k: string, on: boolean) =>
+  const pickedItems = [...picked.values()];
+  const shownKeys = new Set(rows.map(selOf));
+  const hiddenPicked = pickedItems.filter((it) => !shownKeys.has(selOf(it))).length;
+  const togglePick = (it: DictSearchItem, on: boolean) =>
     setPicked((x) => {
-      const n = new Set(x);
-      if (on) n.add(k);
-      else n.delete(k);
+      const n = new Map(x);
+      if (on) n.set(selOf(it), it);
+      else n.delete(selOf(it));
       return n;
     });
   const pickAll = (on: boolean) =>
     setPicked((x) => {
-      const n = new Set(x);
-      for (const k of drawnPickable) if (on) n.add(k);
-      else n.delete(k);
+      const n = new Map(x);
+      for (const it of rows.filter(pickable)) if (on) n.set(selOf(it), it);
+      else n.delete(selOf(it));
       return n;
     });
-  /** 사용 중지 · 삭제 담기(목업 basketAct) — 기관 항목만, 같은 항목은 건너뜀 */
-  const basketAct = (items: ReadonlyArray<Pick<DictSearchItem, 'id' | 'kind' | 'name' | 'ver' | 'src'>>, op: 'retire' | 'delete', bulk: boolean) => {
-    const ok = items.filter((x) => x.src === 'org');
-    const res = addRows({ ...basket, id: basket.id ?? newRowKey() }, ok.map((d) => opRow(d, op)));
-    saveBasket(res.basket);
-    if (bulk) setPicked(new Set());
+  const allOrg = orgCount.data ?? 0;
+  const pickAllFiltered = async () => {
+    const got: DictSearchItem[] = [];
+    let at: PageParam = FIRST_PAGE;
+    const oc: Cond = { ...cond, src: 'org' };
+    for (let guard = 0; guard < 20; guard++) {
+      const r = await api.call('dictionarySearchItems', { query: searchQuery(oc, at) });
+      if (!r.ok) return toast(failText(new ListError(r.status, r.error)), 'danger');
+      got.push(...r.data.items);
+      const nx = nextParam(oc, r.data, at, got.length);
+      if (!nx) break;
+      at = nx;
+    }
+    setPicked((x) => {
+      const n = new Map(x);
+      for (const it of got.filter(pickable)) n.set(selOf(it), it);
+      return n;
+    });
+    toast(`필터에 맞는 기관 항목 ${got.length.toLocaleString('en-US')}건을 골랐습니다 — 화면에 그리지 않은 항목도 포함됩니다`, 'info');
+  };
+  /**
+   * 사용 중지 · 삭제 담기(목업 basketAct 524줄) — 기관 항목만, 같은 항목은 건너뜀. 일괄은 항목 상세를 읽어
+   * 진행 중 신청이 있는 항목 · (삭제) 참조가 남은 단어 · 도메인을 빼고 이유를 알린다(TP2204-08 · BH-dictionary-061 · 097)
+   */
+  const basketAct = async (items: ReadonlyArray<Pick<DictSearchItem, 'id' | 'kind' | 'name' | 'ver' | 'src'>>, op: 'retire' | 'delete', bulk: boolean) => {
+    const org = items.filter((x) => x.src === 'org');
+    const why: string[] = [];
+    let ok = org;
+    if (bulk) {
+      const details: Array<DictItemDetail | null> = [];
+      for (let i = 0; i < org.length; i += 10) {
+        const part = await Promise.all(org.slice(i, i + 10).map(async (d) => {
+          const r = await api.call('dictionaryGetItem', { path: { kind: d.kind, id: d.id } });
+          return r.ok ? r.data : null;
+        }));
+        details.push(...part);
+      }
+      ok = org.filter((d, i) => {
+        const x = details[i];
+        if (!x) return true; // 상세를 못 읽으면 담고 신청 때 서버 재검사에 맡긴다
+        const pend = x.pending[0];
+        if (pend) {
+          why.push(`${d.name}: ${pendingDoc(pend) ?? '다른 신청'} 진행 중`);
+          return false;
+        }
+        const blockWhy = op === 'delete' ? delBlock(x) : null;
+        if (blockWhy) {
+          why.push(`${d.name}: ${blockWhy}`);
+          return false;
+        }
+        return true;
+      });
+    }
+    let res = { added: 0, skipped: 0 };
+    updateBasket((cur) => {
+      const r = addRows({ ...cur, id: cur.id ?? newRowKey() }, ok.map((d) => opRow(d, op)));
+      res = r;
+      return r.basket;
+    });
+    if (bulk) setPicked(new Map());
     openReq();
     const label = op === 'retire' ? '사용 중지' : '삭제';
-    toast(`${label} ${res.added}건을 바구니에 담았습니다${res.skipped ? ` · 이미 담긴 ${res.skipped}건 제외` : ''}${items.length - ok.length ? ` · 담을 수 없는 ${items.length - ok.length}건 제외(사용 중 · 공통 · 진행 중)` : ''} — 사유를 적으세요`, 'info');
+    const out = items.length - ok.length;
+    toast(`${label} ${res.added}건을 바구니에 담았습니다${res.skipped ? ` · 이미 담긴 ${res.skipped}건 제외` : ''}${out ? ` · 담을 수 없는 ${out}건 제외(${why.length ? why.join(' · ') : '공통'})` : ''} — 사유를 적으세요`, 'info');
   };
   /** [변경 담기] — 하나면 변경 폼, 여럿이면 직접 등록 표(값이 서로 다르므로) */
   const bulkChg = async () => {
@@ -394,24 +465,28 @@ export function DictionaryPage() {
     if (!it) return;
     const r = await api.call('dictionaryGetItem', { path: { kind: it.kind, id: it.id } });
     if (!r.ok) return toast(failText(new ListError(r.status, r.error)), 'danger');
-    setPicked(new Set());
+    setPicked(new Map());
     setRq({ kind: formKind(it.kind), chg: r.data, nonce: Date.now() });
   };
   const applySame = (f: string, list: Array<{ it: DictSearchItem; cur: string; next: string }>) => {
     let n = 0;
     let skip = 0;
-    let b: Basket = { ...basket, id: basket.id ?? newRowKey() };
-    for (const { it, cur, next } of list) {
-      if (b.items.some((x) => x.id === it.id && x.op !== 'change')) {
-        skip++;
-        continue;
+    updateBasket((now) => {
+      let b: Basket = { ...now, id: now.id ?? newRowKey() };
+      n = 0;
+      skip = 0;
+      for (const { it, cur, next } of list) {
+        if (b.items.some((x) => x.id === it.id && x.op !== 'change')) {
+          skip++;
+          continue;
+        }
+        b = addRows(b, [opRow(it, 'change', { [f]: [cur, next] })]).basket;
+        n++;
       }
-      b = addRows(b, [opRow(it, 'change', { [f]: [cur, next] })]).basket;
-      n++;
-    }
-    saveBasket(b);
+      return b;
+    });
     setSame(false);
-    setPicked(new Set());
+    setPicked(new Map());
     openReq();
     toast(`${f}${eulReul(f)} ${n}건 바꾸는 변경을 바구니에 담았습니다${skip ? ` · 사용 중지 · 삭제로 담긴 ${skip}건 제외` : ''}`, 'success');
   };
@@ -527,7 +602,7 @@ export function DictionaryPage() {
                     disabled={!pickable(it)}
                     title={pickable(it) ? undefined : pickWhy(it)}
                     onKeyDown={(e) => e.stopPropagation()}
-                    onChange={(e) => togglePick(k, e.target.checked)}
+                    onChange={(e) => togglePick(it, e.target.checked)}
                   />
                 </td>
               ) : null}
@@ -738,6 +813,11 @@ export function DictionaryPage() {
           {canRequest && picked.size ? (
             <div className="bulkbar" id="bulk" role="region" aria-label="선택한 항목 일괄 처리">
               <b id="bulk-n">{picked.size}건 선택{hiddenPicked ? `(필터로 숨은 ${hiddenPicked}건 포함)` : ''}</b>
+              {allPicked && allOrg > picked.size ? (
+                <button className="btn ghost sm" type="button" id="bk-allf" onClick={() => void pickAllFiltered()}>
+                  필터에 맞는 전체 {allOrg.toLocaleString('en-US')}건 고르기
+                </button>
+              ) : null}
               <span className="caption muted">기관 항목만 고를 수 있습니다 · 진행 중 신청이 있는 항목은 제외</span>
               <span className="grow" />
               <button className="btn sm" type="button" id="bk-grid" onClick={() => void nav(gridHref(pickedItems))}>
@@ -749,13 +829,13 @@ export function DictionaryPage() {
               <button className="btn sm" type="button" id="bk-same" onClick={() => (sameFields(pickedItems).length ? setSame(true) : toast('고른 항목에 공통으로 바꿀 수 있는 칸이 없습니다 — 종류를 맞춰 고르세요', 'info'))}>
                 같은 값 일괄 변경…
               </button>
-              <button className="btn sm" type="button" id="bk-unuse" onClick={() => basketAct(pickedItems.filter((x) => x.status === 'active'), 'retire', true)}>
+              <button className="btn sm" type="button" id="bk-unuse" onClick={() => void basketAct(pickedItems.filter((x) => x.status === 'active'), 'retire', true)}>
                 사용 중지 담기
               </button>
-              <button className="btn sm" type="button" id="bk-del" onClick={() => basketAct(pickedItems, 'delete', true)}>
+              <button className="btn sm" type="button" id="bk-del" onClick={() => void basketAct(pickedItems, 'delete', true)}>
                 삭제 담기
               </button>
-              <button className="btn ghost sm" type="button" id="bk-clear" onClick={() => setPicked(new Set())}>
+              <button className="btn ghost sm" type="button" id="bk-clear" onClick={() => setPicked(new Map())}>
                 선택 해제
               </button>
             </div>
@@ -805,7 +885,7 @@ export function DictionaryPage() {
             canRequest={canRequest}
             onClose={() => setSel('')}
             onGo={(r) => open(r)}
-            onAct={(d, op) => basketAct([d], op, false)}
+            onAct={(d, op) => void basketAct([d], op, false)}
             onChg={(d) => setRq({ kind: formKind(d.kind), chg: d, nonce: Date.now() })}
             onCopy={(d) => setRq({ kind: formKind(d.kind), copy: d, nonce: Date.now() })}
           />

@@ -12,18 +12,19 @@ import { DICT_KIND_NAME } from '@neodb/domain';
 import { useApi } from '../../../context';
 import { useIdempotency } from '../../../lib/idempotency';
 import { authRedirect } from '../../../session/authRedirect';
+import { exitState } from '../../../session/sessionExit';
 import { safeReturnTo } from '../../../session/returnTo';
 import { Icon } from '../../../shell/icons';
 import { Reason } from '../../../shell/Reason';
 import { useToast } from '../../../shell/Toast';
 import { eulReul } from '../fail';
 import { addRows, basketBlock, EMPTY_BASKET, newRowKey, OP_LABEL, orderRows, removeRow, type Basket, type BasketRow } from './basket';
-import { useBasket } from './basketStore';
-import { chgFields, chgOf, opRow } from './change';
+import { basketSnapshot, useBasket } from './basketStore';
+import { chgFields, chgOf, opRow, SEC_OPTIONS, valuesOfRow } from './change';
 import { blocking, checkBody, checkSig, DEFAULT_CHECK, problemsByKey, warnings, type CheckProblem, type DictCheckPort } from './check';
 import { addDraft, readDrafts, removeDraft, writeDrafts, type Draft } from './drafts';
 import { domainName, domainRow, domGuess, DOMAIN_TYPES, entityRow, termRow, TERM_DOMAINS, wordRow, type FormResult } from './forms';
-import { checkReason, requestBody, submitFailure } from './submit';
+import { checkReason, FORBIDDEN_TEXT, requestBody, submitFailure } from './submit';
 
 export type FormKind = 'word' | 'domain' | 'term' | 'entity-term';
 export const FORM_KINDS: ReadonlyArray<[FormKind, string]> = [
@@ -81,7 +82,7 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
   const nav = useNavigate();
   const loc = useLocation();
   const check = props.check ?? DEFAULT_CHECK;
-  const [b, save] = useBasket(props.uid);
+  const [b, , update] = useBasket(props.uid);
   const [kind, setKind] = useState<FormKind>(props.open.kind);
   const [chg, setChg] = useState<DictItemDetail | null>(props.open.chg ?? null);
   const [cv, setCv] = useState<Record<string, string>>({});
@@ -105,7 +106,8 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
     const o = props.open;
     setKind(o.kind);
     setChg(o.chg ?? null);
-    setCv({});
+    // 이미 담긴 같은 항목의 변경 행이 있으면 그 값으로(TP2204-06)
+    setCv(o.chg ? valuesOfRow(basketSnapshot(props.uid).items.find((x) => x.id === o.chg!.id && x.op === 'change')) : {});
     setErr(null);
     const c = o.copy;
     if (c) {
@@ -136,16 +138,36 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
   }, [dirty]);
 
   const rows = useMemo(() => orderRows(b.items), [b.items]);
-  const put = (next: Basket) => {
-    save(next);
+  /** 바구니 고침은 모두 지금 저장된 바구니 위에(TP2204-01) */
+  const upd = (fn: (cur: Basket) => Basket) => {
+    update(fn);
     setMarks({});
   };
+  /** 401 — 공통 세션 종료 흐름(표지 + 로그인, SessionGate와 같은 갈래) */
+  const goLogin = (status: number, error: { code: string; message: string }) => {
+    const to = authRedirect(status, error, safeReturnTo(loc.pathname + loc.search));
+    void nav(to ? to.to : '/login', { replace: true, state: exitState((to?.state as object | null) ?? null) });
+  };
 
-  /** 서버 미리 검사(dictionaryCheckItems) — 항목 키별 문제. 답하지 못하면(501 · 401 · 네트워크 · 5xx) null */
-  const serverCheck = async (list: readonly BasketRow[]): Promise<Record<string, CheckProblem[]> | null> => {
-    if (!list.length) return {};
+  /**
+   * 서버 미리 검사(dictionaryCheckItems) — probs = 항목 키별 문제. 401 · 403은 일시 장애가 아니다(TP2204-04): auth · forbidden으로 돌려 막는다.
+   * 일시 장애(네트워크 · 5xx · 501 껍데기)만 null — 화면 결과로 진행하고 신청 때 서버 재검사에 맡긴다.
+   */
+  type ServerAnswer = { probs: Record<string, CheckProblem[]> } | { stop: 'auth'; status: number; error: { code: string; message: string } } | { stop: 'forbidden' } | null;
+  const serverCheck = async (list: readonly BasketRow[]): Promise<ServerAnswer> => {
+    if (!list.length) return { probs: {} };
     const r = await api.call('dictionaryCheckItems', { body: checkBody(list) });
-    return r.ok && Array.isArray(r.data?.results) ? problemsByKey(r.data) : null;
+    if (r.ok) return Array.isArray(r.data?.results) ? { probs: problemsByKey(r.data) } : null;
+    if (r.status === 401) return { stop: 'auth', status: r.status, error: r.error };
+    if (r.status === 403) return r.error.code === 'SESSION_PASSWORD_CHANGE_REQUIRED' ? { stop: 'auth', status: r.status, error: r.error } : { stop: 'forbidden' };
+    return null;
+  };
+  /** 막는 답이면 처리하고 true */
+  const stopped = (a: ServerAnswer): boolean => {
+    if (!a || !('stop' in a)) return false;
+    if (a.stop === 'auth') goLogin(a.status, a.error);
+    else toast(FORBIDDEN_TEXT, 'danger');
+    return true;
   };
   const add = async (r: FormResult, reset: () => void) => {
     if ('error' in r) {
@@ -161,29 +183,43 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
       return;
     }
     // 담을 때 서버 검사(사전 · 열린 신청까지) — 답하지 못하면 담고 신청 때 서버 재검사에 맡긴다
-    const sv = await serverCheck([...b.items, r.row]);
-    const sb = blocking(sv?.[r.row.key] ?? []);
+    const row = r.row;
+    const sv = await serverCheck([...b.items, row]);
+    if (stopped(sv)) return;
+    const sb = blocking(sv && 'probs' in sv ? (sv.probs[row.key] ?? []) : []);
     if (sb.length) {
       setErr({ field: '', text: sb[0]!.msg });
       toast(sb[0]!.msg, 'danger');
       return;
     }
-    const res = addRows({ ...b, id: b.id ?? newRowKey() }, [r.row]);
-    if (res.skipped) {
-      toast(`‘${r.row.name}’${r.row.name ? '은(는)' : ''} 이미 바구니에 있습니다`, 'info');
+    // 응답 시점의 바구니에 이 행만 더한다 — 기다리는 사이 다른 탭 · 화면이 담고 뺀 것은 그대로(TP2204-01)
+    let skipped = 0;
+    upd((cur) => {
+      const res = addRows({ ...cur, id: cur.id ?? newRowKey() }, [row]);
+      skipped = res.skipped;
+      return res.basket;
+    });
+    if (skipped) {
+      toast(`‘${row.name}’${row.name ? '은(는)' : ''} 이미 바구니에 있습니다`, 'info');
       return;
     }
-    put(res.basket);
     setErr(null);
     setDirty(false);
     reset();
-    toast(`‘${r.row.name}’${eulReul(r.row.name)} 바구니에 담았습니다`, 'success');
+    toast(`‘${row.name}’${eulReul(row.name)} 바구니에 담았습니다`, 'success');
     setTimeout(() => bodyRef.current?.querySelector<HTMLInputElement>('.rq-form:not([hidden]) input:not([readonly])')?.focus(), 0);
   };
 
   const analysis = kind === 'term' && tm.name.trim() ? check.analyze(tm.name.trim(), 'term', b.items) : null;
   const enAnalysis = kind === 'entity-term' && en.name.trim() ? check.analyze(en.name.trim(), 'entity-term', b.items) : null;
   const inv = (id: string) => (err?.field === id ? true : undefined);
+  // 입력하는 동안 칸 규칙(rules — 검수 기준)을 폼 아래에 바로(TP2204-10 · BH-dictionary-137). 담기 때의 판정과 같은 포트
+  const wordLive = useMemo(() => {
+    const name = w.name.trim();
+    const abbr = w.abbr.trim();
+    if (!name && !abbr) return [] as CheckProblem[];
+    return check.check({ key: '_live', kind: 'word', op: 'add', name: name || '_', abbr, vals: { eng: w.eng.trim(), desc: w.desc.trim() } }, b.items).filter((p) => p.f !== 'name' || !!name);
+  }, [w, b.items, check]);
 
   // 변경 폼
   const fields = chg ? chgFields(chg) : [];
@@ -200,18 +236,33 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
       toast(`‘${chg.name}’은(는) 이미 바구니에 ${OP_LABEL[other.op]}(으)로 있습니다 — 먼저 빼세요`, 'info');
       return;
     }
-    const cur = b.items.find((x) => x.id === chg.id && x.op === 'change');
-    const items = cur ? b.items.map((x) => (x === cur ? { ...x, chg: changed } : x)) : [...b.items, { ...opRow({ ...chg, domainName: chg.relations.domain?.name ?? null }, 'change', changed) }];
-    put({ ...b, id: b.id ?? newRowKey(), items });
+    const nrow = opRow({ ...chg, domainName: chg.relations.domain?.name ?? null }, 'change', changed);
+    upd((now) => {
+      const cur = now.items.find((x) => x.id === chg.id && x.op === 'change');
+      const items = cur ? now.items.map((x) => (x === cur ? { ...x, chg: changed } : x)) : [...now.items, nrow];
+      return { ...now, id: now.id ?? newRowKey(), items };
+    });
     toast(`‘${chg.name}’ 변경 — 칸 ${nChanged}개를 바구니에 반영했습니다`, 'success');
     setChg(null);
     setDirty(false);
   };
 
   // 바구니 줄 작업
-  const editRow = (r: BasketRow) => {
+  const editRow = async (r: BasketRow) => {
+    if (r.op === 'change' && r.id) {
+      // 변경 행 [고치기] — 항목 상세를 읽어 변경 폼을 앞서 담은 값으로 연다(TP2204-06 · BH-dictionary-180)
+      const d = await api.call('dictionaryGetItem', { path: { kind: r.kind, id: r.id } });
+      if (!d.ok) {
+        if (d.status === 401) goLogin(d.status, d.error);
+        else toast(`‘${r.name}’을(를) 불러오지 못했습니다 — 다시 시도하세요`, 'danger');
+        return;
+      }
+      setChg(d.data);
+      setCv(valuesOfRow(r));
+      return;
+    }
     if (r.op !== 'add') return;
-    put(removeRow(b, r.key));
+    upd((cur) => removeRow(cur, r.key));
     const k = r.kind as FormKind;
     setKind(k);
     setChg(null);
@@ -223,7 +274,7 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
     setDirty(true);
     toast(`‘${r.name}’${eulReul(r.name)} 폼으로 불러왔습니다 — 고친 뒤 [바구니에 담기]`, 'info');
   };
-  const setWhy = (key: string, why: string) => save({ ...b, items: b.items.map((x) => (x.key === key ? { ...x, why } : x)) });
+  const setWhy = (key: string, why: string) => update((cur) => ({ ...cur, items: cur.items.map((x) => (x.key === key ? { ...x, why } : x)) }));
 
   // 항목 검사(rules checkItem — check.ts 포트). 약어 중복 사유가 있으면 ‘비슷한 약어’ 경고는 답한 것으로 본다(목업 B3)
   const local = useMemo(() => Object.fromEntries(rows.map((r) => [r.key, check.check(r, rows)])) as Record<string, CheckProblem[]>, [rows, check]);
@@ -237,7 +288,7 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
     // 입력이 멈춘 뒤(사유 · 바구니 줄 고침) 한 번
     const t = setTimeout(() => {
       void serverCheck(rows).then((p) => {
-        if (live && p) setServer({ sig, probs: p });
+        if (live && p && 'probs' in p) setServer({ sig, probs: p.probs });
       });
     }, 400);
     return () => {
@@ -249,16 +300,18 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
   const isDupWarn = (p: CheckProblem) => p.lvl === 'warn' && p.f === 'abbr' && /비슷한 약어/.test(p.msg);
   const needDup = rows.some((r) => (probs[r.key] ?? []).some(isDupWarn));
   const [warn, setWarn] = useState<{ kind: 'block' | 'warn'; lines: Array<readonly [string, string[]]> } | null>(null);
-  const warnSeen = useRef('');
+  const warnShown = useRef('');
   useEffect(() => {
     setWarn(null);
-    warnSeen.current = '';
+    warnShown.current = '';
   }, [b.items]);
 
   // 신청
   const block = basketBlock(rows) ?? checkReason(b.reason) ?? (needDup && !b.dupWhy.trim() ? '신청 사유·중복 사유를 입력해야 올릴 수 있습니다' : null);
+  const submitting = useRef(false);
   const submit = async () => {
-    if (busy) return;
+    // 잠금(TP2204-02) — 검사 · 신청을 기다리는 동안 두 번째 누름은 무시한다(버튼도 비활성)
+    if (busy || submitting.current) return;
     if (block) {
       toast(block, 'danger');
       if (checkReason(b.reason)) {
@@ -267,50 +320,85 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
       }
       return;
     }
+    submitting.current = true;
+    setBusy(true);
+    try {
+      await submitLocked();
+    } finally {
+      submitting.current = false;
+      setBusy(false);
+    }
+  };
+  const submitLocked = async () => {
+    const startSig = sig;
     // 제출 검사 = 결재 재검사와 같은 규칙: 막는 문제는 올릴 수 없고, 경고는 한 번 더 누르면 올린다(목업 rq-go 686 ~ 700줄)
-    // 제출 전 서버 결과가 기준 — 지금 바구니의 결과가 없으면 새로 묻고, 답하지 못하면 화면 결과로(신청 때 서버가 다시 막음)
-    const fresh = server && server.sig === sig ? server.probs : await serverCheck(rows);
-    if (fresh) setServer({ sig, probs: fresh });
-    const P = fresh ?? local;
-    const bad = rows.map((r) => [r.name, blocking(P[r.key] ?? []).map((x) => x.msg)] as const).filter(([, m]) => m.length);
+    // 제출 전 서버 결과가 기준 — 지금 바구니의 결과가 없으면 새로 묻고, 일시 장애면 화면 결과로(신청 때 서버가 다시 막음)
+    let P = server && server.sig === startSig ? server.probs : null;
+    if (!P) {
+      const a = await serverCheck(rows);
+      if (stopped(a)) return;
+      if (a && 'probs' in a) {
+        P = a.probs;
+        setServer({ sig: startSig, probs: a.probs });
+      }
+    }
+    // 응답 뒤 최신 바구니로 다시 본다 — 그사이 바구니가 바뀌었으면 이번 누름은 올리지 않는다(TP2204-02)
+    const latest = basketSnapshot(props.uid);
+    const lrows = orderRows(latest.items);
+    if (checkSig(lrows) !== startSig) {
+      toast('바구니가 바뀌었습니다 — 확인하고 다시 누르세요', 'info');
+      return;
+    }
+    const probsNow = P ?? local;
+    const needDupNow = lrows.some((r) => (probsNow[r.key] ?? []).some(isDupWarn));
+    const blockNow = basketBlock(lrows) ?? checkReason(latest.reason) ?? (needDupNow && !latest.dupWhy.trim() ? '신청 사유·중복 사유를 입력해야 올릴 수 있습니다' : null);
+    if (blockNow) {
+      toast(blockNow, 'danger');
+      return;
+    }
+    const bad = lrows.map((r) => [r.name, blocking(probsNow[r.key] ?? []).map((x) => x.msg)] as const).filter(([, m]) => m.length);
     if (bad.length) {
+      warnShown.current = '';
       setWarn({ kind: 'block', lines: bad });
       return;
     }
-    const ws = rows
+    const ws = lrows
       .filter((r) => r.op === 'add')
-      .map((r) => [r.name, warnings(P[r.key] ?? []).filter((x) => !(b.dupWhy.trim() && isDupWarn(x))).map((x) => x.msg)] as const)
+      .map((r) => [r.name, warnings(probsNow[r.key] ?? []).filter((x) => !(latest.dupWhy.trim() && isDupWarn(x))).map((x) => x.msg)] as const)
       .filter(([, m]) => m.length);
     const wsig = JSON.stringify(ws);
-    if (ws.length && warnSeen.current !== wsig) {
-      warnSeen.current = wsig;
+    // 경고 확인은 그 경고를 보여 준 뒤의 새 누름만(BH-dictionary-187 · TP2204-02)
+    if (ws.length && warnShown.current !== wsig) {
+      warnShown.current = wsig;
       setWarn({ kind: 'warn', lines: ws });
       return;
     }
-    setBusy(true);
     // BH-dictionary-012: 다른 탭에서 사용자가 바뀌었으면(같은 세션 쿠키) 처리하지 않는다
     const who = await api.call('authGetMe', {});
     if (who.ok && who.data.id !== props.uid) {
-      setBusy(false);
       toast(`다른 탭에서 사용자가 바뀌었습니다(지금 ${who.data.name}) — 새로고침한 뒤 다시 처리하세요`, 'danger');
       return;
     }
-    const bid = b.id ?? newRowKey();
-    if (!b.id) save({ ...b, id: bid });
-    const body = requestBody(rows, b.reason, b.dupWhy, bid);
+    const bid = latest.id ?? newRowKey();
+    if (!latest.id) update((cur) => ({ ...cur, id: cur.id ?? bid }));
+    const dupKeys = new Set(lrows.filter((r) => (probsNow[r.key] ?? []).some(isDupWarn)).map((r) => r.key));
+    const body = requestBody(lrows, latest.reason, latest.dupWhy, bid, dupKeys);
     const r = await api.call('approvalsCreate', { body, headers: { 'Idempotency-Key': idem.key(JSON.stringify(body)) } });
-    setBusy(false);
     idem.settle(r);
     if (r.ok) {
-      save({ ...EMPTY_BASKET });
+      // 실제로 올린 행만 뺀다 — 기다리는 사이 담은 행은 남는다(TP2204-01)
+      const sent = new Set(body.items.map((x) => x.key));
+      upd((cur) => {
+        const left = cur.items.filter((x) => !sent.has(x.key));
+        return left.length ? { ...EMPTY_BASKET, items: left } : { ...EMPTY_BASKET };
+      });
       setDirty(false);
       void nav(`/approvals?new=1&doc=${encodeURIComponent(r.data.id)}`);
       return;
     }
-    const f = submitFailure(r.status, r.error, rows);
+    const f = submitFailure(r.status, r.error, lrows);
     if (f.auth) {
-      const to = authRedirect(r.status, r.error, safeReturnTo(loc.pathname + loc.search));
-      void nav(to ? to.to : '/login', { replace: true, state: to?.state ?? null });
+      goLogin(r.status, r.error);
       return;
     }
     setMarks(f.marks);
@@ -330,12 +418,11 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
     const L = addDraft(drafts, '', b, new Date(), newRowKey());
     writeDrafts(localStorage, props.uid, L);
     setDrafts(L);
-    save({ ...EMPTY_BASKET });
+    upd(() => ({ ...EMPTY_BASKET }));
     toast(`초안 ‘${L[0]!.name}’(으)로 보관했습니다 — 바구니를 비웠습니다`, 'success');
   };
   const drLoad = (d: Draft, merge: boolean) => {
-    const next = merge ? addRows(b, d.items).basket : { ...EMPTY_BASKET, items: d.items, reason: d.reason };
-    put(next);
+    upd((cur) => (merge ? addRows(cur, d.items).basket : { ...EMPTY_BASKET, items: d.items, reason: d.reason }));
     setDrOpen(false);
     toast(merge ? `초안 ‘${d.name}’을(를) 바구니에 합쳤습니다` : `초안 ‘${d.name}’을(를) 불러왔습니다`, 'success');
   };
@@ -444,6 +531,12 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
                     </label>
                     {f.ui === 'area' ? (
                       <textarea className="input" id={`cf-${i}`} rows={2} value={v} onFocus={selAll} onChange={(e) => on(e.target.value)} />
+                    ) : f.ui === 'sec' ? (
+                      <select className="input" id={`cf-${i}`} value={v} onChange={(e) => on(e.target.value)}>
+                        {SEC_OPTIONS.map((o) => (
+                          <option key={o}>{o}</option>
+                        ))}
+                      </select>
                     ) : f.ui === 'yn' ? (
                       <select className="input" id={`cf-${i}`} value={v} onChange={(e) => on(e.target.value)}>
                         <option value="N">아니오</option>
@@ -613,8 +706,8 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
             <label htmlFor="wd-desc">설명</label>
             <input className="input" id="wd-desc" value={w.desc} onChange={(e) => setW({ ...w, desc: e.target.value })} />
           </div>
-          <div className="caption u-danger u-mb-8" id="wd-err">
-            {err && err.field.startsWith('wd-') ? err.text : ''}
+          <div className="caption u-danger u-mb-8" id="wd-err" role="status">
+            {err && err.field.startsWith('wd-') ? err.text : wordLive.map((p) => p.msg).join(' · ')}
           </div>
           <div className="flex u-mt-8">
             <span className="grow" />
@@ -715,7 +808,7 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
           </thead>
           <tbody id="q-body">
             {rows.length ? (
-              rows.map((r) => <QueueRow key={r.key} r={r} mark={marks[r.key]} problems={probs[r.key] ?? []} onDel={() => put(removeRow(b, r.key))} onEdit={() => editRow(r)} onWhy={(v) => setWhy(r.key, v)} />)
+              rows.map((r) => <QueueRow key={r.key} r={r} mark={marks[r.key]} problems={probs[r.key] ?? []} onDel={() => upd((cur) => removeRow(cur, r.key))} onEdit={() => void editRow(r)} onWhy={(v) => setWhy(r.key, v)} />)
             ) : (
               <tr className="er">
                 <td colSpan={3} className="caption muted u-tc u-p-16">
@@ -730,7 +823,10 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
             <label htmlFor="dup-why" className="caption">
               약어 중복 허용 사유 * <span className="faint">비슷한 기존 약어가 있습니다</span>
             </label>
-            <textarea className="input" id="dup-why" rows={2} value={b.dupWhy} onChange={(e) => save({ ...b, dupWhy: e.target.value })} />
+            <textarea className="input" id="dup-why" rows={2} value={b.dupWhy} onChange={(e) => {
+                const v = e.target.value;
+                update((cur) => ({ ...cur, dupWhy: v }));
+              }} />
           </div>
         ) : null}
         {warn ? (
@@ -769,7 +865,8 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
             aria-describedby={whyErr ? 'rq-why-err' : undefined}
             value={b.reason}
             onChange={(e) => {
-              save({ ...b, reason: e.target.value });
+              const v = e.target.value;
+              update((cur) => ({ ...cur, reason: v }));
               setWhyErr('');
             }}
           />
@@ -813,7 +910,7 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
           취소
         </button>
         <button className="btn primary" type="button" id="rq-go" disabled={!!block || busy} aria-disabled={block || busy ? true : undefined} aria-busy={busy || undefined} title={block ?? undefined} onClick={() => void submit()}>
-          {rows.length ? `${rows.length}건 신청하기` : '신청하기'}
+          {warn?.kind === 'warn' ? '경고 확인 후 신청하기' : rows.length ? `${rows.length}건 신청하기` : '신청하기'}
         </button>
       </div>
     </aside>
@@ -884,6 +981,11 @@ function QueueRow({ r, mark, problems, onDel, onEdit, onWhy }: { r: BasketRow; m
       </td>
       <td className="qst">{mark ? <span className="badge b-danger">{mark === '다른 신청이 진행 중' ? '진행 중' : '확인'}</span> : st}</td>
       <td className="qact">
+        {r.op === 'change' ? (
+          <button className="iconbtn sm" type="button" data-edit={r.key} aria-label={`${r.name} 고치기`} title="고치기" onClick={onEdit}>
+            <Icon name="edit" size={14} />
+          </button>
+        ) : null}
         {r.op === 'add' ? (
           <button className="iconbtn sm" type="button" data-edit={r.key} aria-label={`${r.name} 폼으로 불러와 고치기`} title="폼으로 불러와 고치기" onClick={onEdit}>
             <Icon name="edit" size={14} />

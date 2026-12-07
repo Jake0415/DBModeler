@@ -268,7 +268,7 @@ describe('일괄 처리 막대 · 같은 값(MD-16)', () => {
     expect(qRows()[0]!.textContent).toContain('(표준)');
     expect(toastText()).toContain('설명을 2건 바꾸는 변경을 바구니에 담았습니다');
   });
-  it('[MD-16][BH-dictionary-064][BH-dict-grid-074] [표에서 고치기] → 직접 등록 기존 항목 고치기(?mode=edit&ids=)', async () => {
+  it('[MD-16][BH-dict-grid-074] [표에서 고치기] → 직접 등록 기존 항목 고치기(?mode=edit&ids=)', async () => {
     renderApp('/dictionary', server().responder);
     await rowsReady();
     fireEvent.click($('#ck-all')!);
@@ -332,7 +332,7 @@ describe('신청 제출(approvalsCreate — 목업 686 ~ 710줄)', () => {
     expect(s.r.sent[1]!.key).toBe(s.r.sent[0]!.key);
     expect(s.r.sent[1]!.body).toEqual(s.r.sent[0]!.body);
   });
-  it('[MD-10][BH-dictionary-195] 409 CONFLICT_DUPLICATE — 그 항목에 ‘다른 신청이 진행 중’ · 목업 토스트 · 다음 제출은 새 키', async () => {
+  it('[MD-10] 409 CONFLICT_DUPLICATE — 그 항목에 ‘다른 신청이 진행 중’ · 목업 토스트 · 다음 제출은 새 키', async () => {
     const s = await ready();
     const key = () => s.r.sent[0]!.body.items[0]!.key;
     s.r.queue.push({ status: 409, body: { code: 'CONFLICT_DUPLICATE', message: 'x. y. z', field: 'items', detail: { items: [] } } });

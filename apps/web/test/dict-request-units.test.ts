@@ -166,6 +166,11 @@ describe('신청 본문 · 제목(목업 686 ~ 710줄)', () => {
     expect(b.items[2]).toEqual({ key: 'r', kind: 'word', op: 'retire', itemId: 'W-1', itemVer: 2, name: '구분', after: { why: '안 씀' } });
   });
 
+  it('[MD-01][F-374][BH-dictionary-182] 중복 사유는 비슷한 약어 경고가 있는 행에만(dupKeys)', () => {
+    const rows = [word('제출', 'SBMT'), word('일자', 'DT')];
+    const b = requestBody(rows, '사유', '다른 뜻', 'bk', new Set([rows[1]!.key]));
+    expect(b.items.map((x) => x.dupReason)).toEqual([undefined, '다른 뜻']);
+  });
   it('[MD-01] 약어 중복 사유가 있으면 신규 항목에 dupReason', () => {
     const b = requestBody([word('제출', 'SBMT')], '사유', ' 비슷하지만 다른 뜻 ', 'bk');
     expect(b.items[0]!.dupReason).toBe('비슷하지만 다른 뜻');
@@ -176,7 +181,7 @@ describe('신청 실패 해석 — 400 · 401 · 403 · 409 세 가지 · 네트
   const rows: BasketRow[] = [word('제출', 'SBMT'), { ...term('제출일자', 'SBMT_DT'), key: 'b2' }];
   const err = (code: string, message: string, more: Record<string, unknown> = {}) => ({ code, message, ...more }) as never;
 
-  it('[MD-10][BH-dictionary-195] 409 CONFLICT_DUPLICATE detail.items → 그 항목에 ‘다른 신청이 진행 중’ · 목업 토스트', () => {
+  it('[MD-10] 409 CONFLICT_DUPLICATE detail.items → 그 항목에 ‘다른 신청이 진행 중’ · 목업 토스트', () => {
     const f = submitFailure(409, err('CONFLICT_DUPLICATE', 'x', { detail: { items: ['b2'] } }), rows);
     expect(f.marks).toEqual({ b2: '다른 신청이 진행 중' });
     expect(f.text).toBe('다른 신청이 먼저 들어왔습니다 — 제출일자. 그 항목을 바구니에서 빼고 다시 신청하세요');

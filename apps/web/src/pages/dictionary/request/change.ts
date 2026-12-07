@@ -10,10 +10,24 @@ export interface ChgField {
   l: string;
   cur: string;
   /** 여러 줄 입력 · 고르기 */
-  ui?: 'area' | 'yn';
+  ui?: 'area' | 'yn' | 'sec';
 }
 
 const names: Readonly<Record<DictKind, string>> = { word: '단어명', term: '용어명', 'entity-term': '엔터티명', domain: '도메인명', code: '코드명' };
+
+/** 보안 속성 고르기(목업 openChg 보안 속성 select) */
+export const SEC_OPTIONS = ['없음', '개인정보', '개인정보 · 암호화(양방향)', '개인정보 · 암호화(단방향)'] as const;
+const physOf = (d: DictItemDetail) => {
+  const x = d.domain;
+  if (!x) return '';
+  return x.length == null ? x.dataType : `${x.dataType}(${x.length}${x.scale == null ? '' : `,${x.scale}`})`;
+};
+const secOf = (d: DictItemDetail) => {
+  const sc = d.domain?.security;
+  if (!sc?.personal) return '없음';
+  if (!sc.encrypted) return '개인정보';
+  return /단방향|one/i.test(sc.encryptMethod ?? '') ? '개인정보 · 암호화(단방향)' : '개인정보 · 암호화(양방향)';
+};
 
 export function chgFields(d: DictItemDetail): ChgField[] {
   const nm: ChgField = { l: names[d.kind], cur: d.name };
@@ -24,9 +38,12 @@ export function chgFields(d: DictItemDetail): ChgField[] {
     return [nm, abbr, eng, { l: '형식단어', cur: d.word?.isFormat ? 'Y' : 'N', ui: 'yn' }, desc, { l: '이음동의어', cur: d.synonyms.join(', ') }, { l: '금칙어', cur: d.forbidden.join(', ') }];
   if (d.kind === 'term') return [nm, abbr, { l: '도메인', cur: d.relations.domain?.name ?? '' }, eng, desc];
   if (d.kind === 'entity-term') return [nm, abbr, eng, desc];
-  if (d.kind === 'domain') return [nm, { l: '허용 값', cur: d.domain?.allowed ?? '' }, { l: '도메인그룹', cur: d.domain?.group ?? '' }, desc];
+  if (d.kind === 'domain') return [nm, { l: '물리 타입', cur: physOf(d) }, { l: '허용 값', cur: d.domain?.allowed ?? '' }, { l: '도메인그룹', cur: d.domain?.group ?? '' }, { l: '보안 속성', cur: secOf(d), ui: 'sec' }, desc];
   return [nm, eng, desc];
 }
+
+/** 바구니에 담긴 변경 행의 바뀐 값 → 폼 값(다시 열면 앞서 담은 변경을 그대로 — TP2204-06) */
+export const valuesOfRow = (r: Pick<BasketRow, 'chg'> | undefined): Record<string, string> => Object.fromEntries(Object.entries(r?.chg ?? {}).map(([l, v]) => [l, v[1]]));
 
 /** 바뀐 칸만 — 값은 앞뒤 공백 제외로 비교 */
 export function chgOf(fields: readonly ChgField[], values: Readonly<Record<string, string>>): Record<string, FieldChange> {

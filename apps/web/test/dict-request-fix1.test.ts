@@ -2,8 +2,8 @@
 // T-P2-204 수정 1(Sol 리뷰) — 막는 실패 9건의 회귀 시험: 바구니 경합(01) · 제출 이중 누름(02) · 미리 검사 401/403(04) · 변경 행 다시 고치기(06) ·
 // 선택 건수와 일괄 대상(07) · 일괄 대상 제한(08) · 바구니 표 편집(09) · 입력 중 즉시 검사(10) · 같은 값 일괄 변경 검사(11)
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { act, cleanup, configure, fireEvent, screen, waitFor } from '@testing-library/react';
-import type { DictSearchItem } from '@neodb/api-client';
+import { act, cleanup, configure, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import type { DictCheckRequest, DictSearchItem } from '@neodb/api-client';
 import { renderApp, type Responder } from './render';
 import { fakeAuth } from './authServer';
 import { meOf } from './fixtures';
@@ -19,7 +19,6 @@ beforeEach(() => localStorage.clear());
 
 const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySelector<T>(s);
 const names = () => readBasket(localStorage, 'tmod').items.map((x) => x.name);
-const qRows = () => [...document.querySelectorAll('#q-body tr[data-key]')];
 const toastText = () => [...document.querySelectorAll('.toast')].map((t) => t.textContent ?? '').join(' | ');
 const ok = (body: { items: Array<{ key: string }> }) => ({ status: 200, body: { policyVer: 3, blocking: false, results: body.items.map((x) => ({ key: x.key, problems: [] })) } });
 /** 정해 둔 때 풀리는 응답 */
@@ -71,7 +70,7 @@ describe('[TP2204-01] 바구니 경합 — 응답 시점 바구니에 그 행만
 });
 
 describe('[TP2204-02] 제출 이중 누름', () => {
-  it('[TP2204-02][BH-dictionary-187][BH-dictionary-194] 검사 대기 중 두 번 눌러도 경고 확인 없이 제출되지 않는다 · 대기 중 버튼 비활성', async () => {
+  it('[TP2204-02][BH-dictionary-195] 검사 대기 중 두 번 눌러도 경고 확인 없이 제출되지 않는다 · 대기 중 버튼 비활성', async () => {
     const f = panel([word('a', '에이')]);
     const wait = later<{ status: number; body?: unknown }>();
     f.check = () => wait.p;
@@ -81,6 +80,7 @@ describe('[TP2204-02] 제출 이중 누름', () => {
     fireEvent.click($('#rq-go')!);
     await act(async () => wait.open({ status: 200, body: { policyVer: 3, blocking: false, results: [{ key: 'a', problems: [{ f: 'abbr', msg: '경고 하나', lvl: 'warn' }] }] } }));
     await waitFor(() => expect($('#rq-warn')?.textContent).toContain('경고 1건 — 확인했으면 한 번 더 누르세요'));
+    expect($('#rq-go')!.textContent).toBe('경고 확인 후 신청하기');
     await new Promise((r) => setTimeout(r, 30));
     expect(f.sent).toHaveLength(0);
     f.check = (b) => ({ status: 200, body: { policyVer: 3, blocking: false, results: b.items.map((x) => ({ key: x.key, problems: [{ f: 'abbr', msg: '경고 하나', lvl: 'warn' }] })) } });
@@ -101,7 +101,7 @@ const DETAILS = [
   detailOf('term', { id: 'T-1', ver: 3 }),
   detailOf('domain', { id: 'D-1', name: '번호V20', ver: 1 }),
 ];
-function page(path: string, opts: { check?: (b: never) => { status: number; body?: unknown }; items?: DictSearchItem[] } = {}) {
+function page(path: string, opts: { check?: (b: DictCheckRequest) => { status: number; body?: unknown }; items?: DictSearchItem[] } = {}) {
   const d = fakeDict(fakeAuth(meOf('tmod')), opts.items ?? ITEMS, DETAILS);
   const r = fakeRequest(d.responder as Responder);
   if (opts.check) r.check = opts.check;
@@ -144,7 +144,7 @@ describe('[TP2204-06] 변경 행 다시 고치기', () => {
     fireEvent.click(await screen.findByRole('button', { name: '변경 담기' }));
     await screen.findByText('바꾸고 싶은 칸만 고치세요 — 바뀐 칸만 신청에 담깁니다.');
     expect(($('#chg-body textarea') as HTMLTextAreaElement).value).toBe('손님');
-    fireEvent.change(screen.getByLabelText('영문명'), { target: { value: 'Client' } });
+    fireEvent.change(within($('#chg-body')!).getByLabelText('영문명'), { target: { value: 'Client' } });
     fireEvent.click($('#cf-ok')!);
     await waitFor(() => expect(Object.keys(readBasket(localStorage, 'tmod').items[0]!.chg ?? {}).sort()).toEqual(['설명', '영문명']));
   });
@@ -152,8 +152,8 @@ describe('[TP2204-06] 변경 행 다시 고치기', () => {
     page('/dictionary?sel=domain%2FD-1');
     fireEvent.click(await screen.findByRole('button', { name: '변경 담기' }));
     await screen.findByText('바꾸고 싶은 칸만 고치세요 — 바뀐 칸만 신청에 담깁니다.');
-    expect(screen.getByLabelText('물리 타입')).toBeTruthy();
-    expect(screen.getByLabelText('보안 속성')).toBeTruthy();
+    expect(within($('#chg-body')!).getByLabelText('물리 타입')).toBeTruthy();
+    expect(within($('#chg-body')!).getByLabelText('보안 속성').tagName).toBe('SELECT');
   });
 });
 
@@ -178,6 +178,7 @@ describe('[TP2204-07] 선택 건수와 일괄 대상', () => {
     const all = await screen.findByRole('button', { name: '필터에 맞는 전체 205건 고르기' });
     fireEvent.click(all);
     await waitFor(() => expect($('#bulk-n')!.textContent).toBe('205건 선택(필터로 숨은 5건 포함)'));
+    expect(toastText()).toContain('필터에 맞는 기관 항목 205건을 골랐습니다 — 화면에 그리지 않은 항목도 포함됩니다');
   });
 });
 

@@ -41,10 +41,16 @@ export function saveBasketNow(uid: string, b: Basket): Basket {
   return out;
 }
 
-/** 이 사용자의 바구니와 저장 함수 */
-export function useBasket(uid: string): [Basket, (next: Basket) => void] {
+/** 지금 저장된 바구니(다른 탭 · 앞선 저장 포함)에 고침을 적용해 저장 — 응답을 기다린 뒤 쓰는 곳은 이것으로(TP2204-01: 요청 시작 때 바구니를 통째로 쓰지 않음) */
+export function updateBasketNow(uid: string, fn: (cur: Basket) => Basket): Basket {
+  return saveBasketNow(uid, fn(basketSnapshot(uid)));
+}
+
+/** 이 사용자의 바구니 · 통째 저장 · 함수형 고침 */
+export function useBasket(uid: string): [Basket, (next: Basket) => void, (fn: (cur: Basket) => Basket) => void] {
   const sub = useCallback((cb: () => void) => subscribe(uid, cb), [uid]);
   const b = useSyncExternalStore(sub, () => basketSnapshot(uid), () => EMPTY_BASKET);
   const save = useCallback((next: Basket) => void saveBasketNow(uid, next), [uid]);
-  return [b, save];
+  const update = useCallback((fn: (cur: Basket) => Basket) => void updateBasketNow(uid, fn), [uid]);
+  return [b, save, update];
 }

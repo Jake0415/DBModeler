@@ -15,10 +15,10 @@ import { canNow } from '../../session/access';
 import { Icon } from '../../shell/icons';
 import { useToast } from '../../shell/Toast';
 import { useDocTitle } from '../useDocTitle';
-import { addRows, newRowKey, removeRow, type Basket } from '../dictionary/request/basket';
-import { useBasket } from '../dictionary/request/basketStore';
+import { addRows, newRowKey, type Basket } from '../dictionary/request/basket';
+import { basketSnapshot, useBasket } from '../dictionary/request/basketStore';
 import { opRow } from '../dictionary/request/change';
-import { GRID_COLS, GRID_KINDS, blankRow, editChg, editRowOf, isBlank, okRows, pasteInto, rowStates, rowsFromBasket, type EditRow, type GridKind, type GridRow } from './grid';
+import { GRID_COLS, GRID_KINDS, addKeysOf, blankRow, editChg, editRowOf, editsFromBasket, isBlank, okRows, pasteInto, reflectBasket, rowStates, rowsFromBasket, type BkEdit, type EditRow, type GridKind, type GridRow } from './grid';
 
 type Mode = 'new' | 'edit' | 'basket';
 const MODES: ReadonlyArray<[Mode, string]> = [
@@ -50,11 +50,21 @@ export function DictGridPage() {
   const loc = useLocation();
   const qs = new URLSearchParams(loc.search);
   const RO = !canNow(me, 'dict.request', today);
-  const [basket, saveBasket] = useBasket(me.id);
+  const [basket, saveBasket, updateBasket] = useBasket(me.id);
   const [mode, setMode] = useState<Mode>(() => (qs.get('mode') === 'basket' ? 'basket' : qs.get('mode') === 'edit' ? 'edit' : 'new'));
   const [tab, setTab] = useState<GridKind>('word');
   const [rows, setRows] = useState<Record<GridKind, GridRow[]>>(() => loadRows(me.id));
   const [bk, setBk] = useState<Record<GridKind, GridRow[]> | null>(null);
+  /** 바구니 표: 처음 불러온 신규 행 키 · 변경 행 편집 · 보기(추가 항목 / 변경 항목) — 목업 loadBasket · bview(BH-dict-grid-081 · 082) */
+  const [bkLoaded, setBkLoaded] = useState<string[]>([]);
+  const [bkEdits, setBkEdits] = useState<BkEdit[]>([]);
+  const [bkView, setBkView] = useState<'new' | 'edit'>('new');
+  const loadBk = (items: typeof basket.items) => {
+    setBk(Object.fromEntries(GRID_KINDS.map(([k]) => [k, rowsFromBasket(k, items)])) as Record<GridKind, GridRow[]>);
+    setBkLoaded(addKeysOf(items));
+    setBkEdits(editsFromBasket(items));
+    setBkView(addKeysOf(items).length || !items.some((x) => x.op === 'change') ? 'new' : 'edit');
+  };
   const [edit, setEdit] = useState<EditRow[]>([]);
   const [q, setQ] = useState('');
   const [paste, setPaste] = useState<{ text: string; undo: Record<GridKind, GridRow[]> } | null>(null);
@@ -71,9 +81,10 @@ export function DictGridPage() {
 
   // 바구니 열기 — 바구니의 추가 행을 표로(목업 loadBasket)
   useEffect(() => {
-    if (mode !== 'basket') return;
-    setBk((cur) => cur ?? (Object.fromEntries(GRID_KINDS.map(([k]) => [k, rowsFromBasket(k, basket.items)])) as Record<GridKind, GridRow[]>));
-  }, [mode, basket.items]);
+    if (mode !== 'basket' || bk) return;
+    loadBk(basket.items);
+    // 처음 한 번만 — 반영하지 않은 표의 고침을 바구니 변화로 덮지 않는다([다시 불러오기]로만)
+  }, [mode, bk]);
 
   // ?ids= — 사전 일괄 막대 [표에서 고치기] · [변경 담기](여럿)
   const ids = qs.get('ids');
@@ -180,21 +191,15 @@ export function DictGridPage() {
       return;
     }
     if (mode === 'basket') {
-      // 바구니에 반영 — 표의 정상 행으로 바구니의 추가 행을 바꾼다. 오류 행은 바구니의 원래 내용을 남긴다
-      let b: Basket = { ...basket, id: basket.id ?? newRowKey() };
-      let n = 0;
-      let errN = 0;
-      for (const [k] of GRID_KINDS) {
-        const L = bk?.[k] ?? [];
-        const st = rowStates(k, L);
-        errN += st.filter((x) => x.s === 'err').length;
-        const ok = okRows(k, L);
-        for (const x of ok) b = removeRow(b, x.row.key);
-        b = addRows(b, ok.map((x) => x.row)).basket;
-        n += ok.length;
-      }
-      saveBasket(b);
-      toast(`바구니에 ${n}건을 반영했습니다${errN ? ` · 오류 ${errN}행은 바구니의 원래 내용을 남겼습니다` : ''}`, 'success');
+      // 바구니에 반영 — 원래 행 키로 고침 · 삭제 · 비움 · 오류를 가른다(reflectBasket). 반영하는 순간의 바구니 위에
+      let res = { changed: 0, removed: 0, errors: 0 };
+      updateBasket((cur) => {
+        const r = reflectBasket(cur.items, bk ?? emptyRows(), bkLoaded, bkEdits);
+        res = r;
+        return { ...cur, id: cur.id ?? newRowKey(), items: r.items };
+      });
+      loadBk(basketSnapshot(me.id).items);
+      toast(`바구니에 ${res.changed}건을 반영했습니다${res.removed ? ` · ${res.removed}건은 바구니에서 뺐습니다` : ''}${res.errors ? ` · 오류 ${res.errors}행은 바구니의 원래 내용을 남겼습니다` : ''}`, 'success');
       return;
     }
     const list = GRID_KINDS.flatMap(([k]) => okRows(k, rows[k]));
@@ -251,7 +256,15 @@ export function DictGridPage() {
                 <div className="grow" id="bk-t">
                   바구니의 추가 항목 {basket.items.filter((x) => x.op === 'add').length}건을 표로 열었습니다 — 고친 뒤 [바구니에 반영]
                 </div>
-                <button className="btn sm" type="button" id="b-bk-reload" onClick={() => setBk(Object.fromEntries(GRID_KINDS.map(([k]) => [k, rowsFromBasket(k, basket.items)])) as Record<GridKind, GridRow[]>)}>
+                <div className="seg bkseg" role="group" aria-label="바구니 항목 보기" id="bview">
+                  <button type="button" data-v="new" className={bkView === 'new' ? 'on' : ''} aria-pressed={bkView === 'new'} onClick={() => setBkView('new')}>
+                    추가 항목 {bkLoaded.length}
+                  </button>
+                  <button type="button" data-v="edit" className={bkView === 'edit' ? 'on' : ''} aria-pressed={bkView === 'edit'} onClick={() => setBkView('edit')}>
+                    변경 항목 {bkEdits.length}
+                  </button>
+                </div>
+                <button className="btn sm" type="button" id="b-bk-reload" onClick={() => loadBk(basket.items)}>
                   다시 불러오기
                 </button>
               </div>
@@ -291,7 +304,47 @@ export function DictGridPage() {
               </div>
             </div>
           </div>
-          {mode !== 'edit' ? (
+          {mode === 'basket' && bkView === 'edit' ? (
+            <div className="gscroll">
+              <table className="tbl grid" id="grid">
+                <thead id="gh">
+                  <tr>
+                    <th>항목</th>
+                    <th>칸</th>
+                    <th>지금</th>
+                    <th>바꿀 값</th>
+                  </tr>
+                </thead>
+                <tbody id="gb">
+                  {bkEdits.length ? (
+                    bkEdits.flatMap((e) =>
+                      Object.entries(e.chg).map(([l, [before, after]], j) => (
+                        <tr key={`${e.key}-${l}`} className="gr">
+                          {j === 0 ? (
+                            <td rowSpan={Object.keys(e.chg).length}>
+                              <b>{e.name}</b>
+                              <div className="caption muted">변경 · {DICT_KIND_NAME[e.kind]}</div>
+                            </td>
+                          ) : null}
+                          <td className="caption">{l}</td>
+                          <td className="caption muted">{before || '(빈 값)'}</td>
+                          <td className={after.trim() !== before.trim() ? 'cc chg' : 'cc'}>
+                            <input className="gi" aria-label={`${e.name} ${l}`} disabled={RO} value={after} onChange={(ev) => setBkEdits((L) => L.map((x) => (x.key === e.key ? { ...x, chg: { ...x.chg, [l]: [before, ev.target.value] as const } } : x)))} />
+                          </td>
+                        </tr>
+                      )),
+                    )
+                  ) : (
+                    <tr className="er">
+                      <td colSpan={4} className="caption muted u-tc u-p-16">
+                        바구니에 변경 항목이 없습니다
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          ) : mode !== 'edit' ? (
             <>
               <div className="tabs ktabs" id="ktabs" role="tablist" aria-label="종류">
                 {GRID_KINDS.map(([k, l], i) => (
