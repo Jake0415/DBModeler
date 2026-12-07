@@ -429,5 +429,7 @@
 | F-422 | T-P2-302 리뷰(TP2302-06) | 2026-12-08 | 높음 | apps/api/src/model-imports/model-imports.service.ts:275 · access.ts:124 | 403b 이음매에서 api가 버전 행 FOR UPDATE를 잡은 채 collab 쓰기를 기다림 — collab의 change_batches · 체크포인트 · 갱신 삽입이 같은 버전 FK 잠금을 기다려 교착, 잠금만 빼면 collab 저장 뒤 api 감사 · 상태 갱신 실패 시 갈라짐(항목 취소도 같음). 403b 쓰기 트랜잭션에 잠금 · 재검사 · 모델 저장 · 업무 상태 · 감사를 모으고 재시도 계약 명시(D-038 ③-㉡) | [속도] 403b(지시서에 넣음) | 열림 |
 | F-423 | T-P2-302 리뷰(TP2302-08) | 2026-12-08 | 중간 | apps/worker/src/runtime.ts:137 | 정상 종료에서 실행 중 작업을 기다리기 전에 unbind가 sender를 해제 — 처리 중 intake.read outbox 행이 실패로 기록돼 재시도 횟수 소모. LISTEN 먼저 닫고 작업 끝난 뒤 해제 | [속도] P6 | 열림 |
 | F-424 | T-P2-302 리뷰(TP2302-09) | 2026-12-08 | 중간 | apps/worker/src/intake/xlsx-reader.ts:38 | 워크북 · 관계 메타데이터 정규식이 네임스페이스 접두 · 작은따옴표 속성을 인식 못 함 — 정상 시트 파일이 빈 정의서로 처리될 수 있음. SAX로 읽기 | [속도] P3 | 열림 |
+| F-425 | T-P2-701 재리뷰 3(TP2701-R3-01) | 2026-12-08 | 중간 | packages/rules/src/ddl.ts:240 | typeOf 캐시 키(JSON.stringify)에서 NaN · Infinity가 null과 같은 키가 됨 — 직접 호출 때 먼저 처리된 컬럼에 따라 물리 타입 · 길이 진단이 달라질 수 있음(공식 스냅샷은 null로 정규화하므로 실제 경로 영향 없음) | [속도] P6 | 열림 |
+| F-426 | T-P2-103d 리뷰(TP2103d-05) | 2026-12-08 | 중간 | apps/web/test/dictServer.ts:192 | loadedRows()가 그린 행 + 여유 칸 높이로 건수를 복원 — 이어 받은 새 행이 실제로 창에 안 그려지는 회귀를 놓칠 수 있음. 이어 받기 시험에서 새 구간으로 스크롤해 항목 · 순서 확인 | [속도] P3 | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
