@@ -22,7 +22,6 @@ import {
   docAge,
   docLate,
   fmtAt,
-  fmtDate,
   footView,
   isLive,
   lineView,
@@ -631,7 +630,7 @@ export function DocPanel(p: DocPanelProps) {
           </div>
         )}
         <div className="caption muted">
-          신청 {d.reqName || d.req} · {fmtDate(d.createdAt)}
+          신청 {d.reqName || d.req} · {fmtAt(d.createdAt)}
           {d.cc.length > 0 && ` · 참조 ${d.cc.join(', ')}`}
         </div>
       </div>

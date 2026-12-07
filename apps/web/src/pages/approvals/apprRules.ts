@@ -189,7 +189,7 @@ export function lineView(d: ApprovalDetail): { steps: LineStepView[]; note: stri
   const hasBiz = order.includes('biz');
   const hasF = order.includes('final');
   const steps: LineStepView[] = [
-    { key: 'req', label: '신청', cls: 'done', sub: `${nameOfReq(d)} · ${fmtDate(d.createdAt)}${wd && wdH ? ` · 회수 ${fmtAt(wdH.at)}` : ''}`, self: false, rej: false, mine: false },
+    { key: 'req', label: '신청', cls: 'done', sub: `${nameOfReq(d)} · ${fmtAt(d.createdAt)}${wd && wdH ? ` · 회수 ${fmtAt(wdH.at)}` : ''}`, self: false, rej: false, mine: false },
     view('da', 'DA 승인', 'DA'),
   ];
   if (hasBiz) steps.push(view('biz', '업무 검토', '업무 담당자(할당 영역)'));

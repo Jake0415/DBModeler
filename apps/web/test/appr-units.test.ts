@@ -30,6 +30,9 @@ import {
 const TODAY = '2026-12-07';
 /** 이력 시각(2026-12-06T02:03Z)의 이 기기 시간대 표시 — MM/DD HH:mm */
 const p2 = (n: number) => String(n).padStart(2, '0');
+const fmt = (d: Date) => `${p2(d.getMonth() + 1)}/${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}`;
+/** 신청 시각(2026-12-05T01:00Z) */
+const REQ_AT = fmt(new Date('2026-12-05T01:00:00.000Z'));
 const AT = ((d) => `${p2(d.getMonth() + 1)}/${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}`)(new Date('2026-12-06T02:03:00.000Z'));
 
 export const sum = (o: Partial<ApprovalSummary> & { id: string }): ApprovalSummary => ({
@@ -167,7 +170,7 @@ describe('결재선 표시(PN-21)', () => {
   it('[BH-approvals-050] 진행 중 — 신청 완료 · DA 진행 중(내 차례) · 최종 대기', () => {
     const v = lineView(detail({ id: 'A', myTurn: true }));
     expect(v.steps.map((s) => [s.label, s.cls, s.sub])).toEqual([
-      ['신청', 'done', '시험 모델러(외주) · 2026-12-05'],
+      ['신청', 'done', `시험 모델러(외주) · ${REQ_AT}`],
       ['DA 승인', 'cur', '내 차례'],
       ['최종 승인', '', '기관 담당자'],
     ]);
@@ -183,7 +186,7 @@ describe('결재선 표시(PN-21)', () => {
     expect(r.steps[1]).toMatchObject({ cls: 'rej', sub: '반려 · 시험 DA · ' + AT, rej: true });
     expect(r.steps[2]).toMatchObject({ cls: 'skip', sub: '진행 안 함 · 반려로 종료' });
     const w = lineView(detail({ id: 'A', step: 'withdrawn', history: [h({ act: 'withdraw', step: 'da', who: 'tmod' })] }));
-    expect(w.steps[0]!.sub).toBe('시험 모델러(외주) · 2026-12-05 · 회수 ' + AT);
+    expect(w.steps[0]!.sub).toBe(`시험 모델러(외주) · ${REQ_AT} · 회수 ${AT}`);
     expect(w.steps[1]).toMatchObject({ cls: 'skip', sub: '진행 안 함 · 회수' });
   });
   it('[BH-approvals-051] 자기 승인한 단계에 자기 승인 배지', () => {
