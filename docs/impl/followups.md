@@ -326,5 +326,8 @@
 | F-319 | T-P2-405 리뷰(TP2405-07) | 2026-12-07 | 중간 | apps/web test/catalogServer.ts:53 | 가짜 catalog 서버의 표준 논리 타입 dbms 빠짐 · 새 Tibero 시스템 기본 매핑이 Oracle — 계약 모양과 어긋남 | P2 묶음 끝 | 열림 |
 | F-320 | T-P2-405 리뷰(TP2405-08) | 2026-12-07 | 중간 | apps/web SystemPage.tsx:312 | #area- 뒤 잘못 인코딩된 값이면 decodeURIComponent 예외로 화면이 멈춤 | P2 묶음 끝 | 열림 |
 | F-321 | T-P2-405 리뷰(TP2405-09) | 2026-12-07 | 중간 | apps/web SystemTab.tsx:130 | 명명 미리보기 요청 실패 시 이전 결과가 현재 입력 결과처럼 남음 | P2 묶음 끝 | 열림 |
+| F-322 | T-P2-404 보고 · D-033 | 2026-12-07 | 중간 | catalog.openapi.json catalogUpdateSystem x-errors | D-033 되돌리기 플래그(NEODB_POLICY_LOOSEN_REQUIRES_CONFIRM → 409)를 넣으려면 조각 x-errors에 CONFLICT_STATE 추가 필요 — 지금은 플래그 없음(바로 적용 + 감사만) | P2 계약 묶음 끝(T-P2-101b) · 늦어도 P4 두 사람 확인 | 열림 |
+| F-323 | T-P2-404 보고 | 2026-12-07 | 낮음 | packages/db src/index · apps/api test/integration/catalog.test.ts | seedCatalogDefaults가 @neodb/db 색인에서 안 내보내져 통합 시험이 상대 경로로 가져옴 | P2 계약 묶음 끝 | 열림 |
+| F-324 | T-P2-404 보고 | 2026-12-07 | 중간 | apps/api catalog · 공통 | Idempotency-Key를 계약에 필수로 적었지만 서버는 저장 · 중복 억제를 하지 않음(저장 표 없음 — 고유 제약 409로 대신). F-318(화면 키 재사용)과 같이 처리 | P2 묶음 끝(공통 멱등 저장 결정) | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
