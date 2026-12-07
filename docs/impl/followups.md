@@ -337,7 +337,7 @@
 | F-330 | T-P2-404 리뷰(TP2404-07) | 2026-12-07 | 중간 | apps/api catalog.service.ts:282 | 명명 미리보기 표본 생략 시 고정 표본 — 조각은 그 시스템 작업본에서 고르라고 함(모델 문서 생긴 뒤) | P2 묶음 끝(404 수정에서 함께면 닫음) | 열림 |
 | F-331 | T-P2-404 리뷰(TP2404-08) | 2026-12-07 | 중간 | apps/api catalog-input.ts:100 | 빈 문자열 · 공백 owner가 null로 바뀌어 담당 해제 — 명시적 null만 해제, 빈 값은 400 field owner | P2 묶음 끝(404 수정에서 함께면 닫음) | 닫음 — 404 병합 1b1ceae |
 | F-332 | T-P2-404 리뷰(TP2404-09) | 2026-12-07 | 낮음 | apps/api catalog-input.ts:194 | 비정규 base64url도 같은 cursor로 해석 | P2 묶음 끝(404 수정에서 함께면 닫음) | 열림 |
-| F-333 | T-P2-102 수정 1 보고 | 2026-12-07 | 낮음 | apps/api dict.sql.ts | 앞쪽 이름(예: ‘고객’) 빈 검색 cursor 질의를 플래너가 순차 검색 + top-N 정렬로 고름(약 170ms, 옛 코드부터) | T-P2-102b(D-037 — 104 재측정: 5만 깊은 쪽 p95 약 1초) | 열림 |
+| F-333 | T-P2-102 수정 1 보고 | 2026-12-07 | 낮음 | apps/api dict.sql.ts | 앞쪽 이름(예: ‘고객’) 빈 검색 cursor 질의를 플래너가 순차 검색 + top-N 정렬로 고름(약 170ms, 옛 코드부터) | T-P2-102b(D-037 — 104 재측정: 5만 깊은 쪽 p95 약 1초) | 닫음 — T-P2-102b 3012b84(빈 cursor 195 → 6ms) |
 | F-334 | T-P2-102 재리뷰 1(TP2102-R1-01) | 2026-12-07 | 중간 | packages/api-client/contract/fragments/dict.openapi.json:16 | 빈 검색 정렬 설명이 ‘이름 → 종류 → id’인데 실제 SQL은 ‘이름 → id → 종류’ — 설명 · 생성물 주석 정정 | P2 계약 묶음 끝(T-P2-101b) | 열림 |
 | F-335 | T-P2-009 재리뷰 1(TP2009-R1-01) | 2026-12-07 | 중간 | scripts/test/release-bundle.test.ts | 시간 초과 정리가 비Windows에서 자손 프로세스 그룹까지 끝내지 않음(지금 시험은 Windows에서만 돎) | P6 | 열림 |
 | F-336 | T-P2-009 재리뷰 1(TP2009-R1-02) | 2026-12-07 | 낮음 | scripts/test/release-bundle.test.ts | 끝난 자식의 PID가 재사용되면 taskkill이 다른 프로세스를 끝낼 수 있음 — 끝남 여부 확인 뒤 종료 | P6 | 열림 |
