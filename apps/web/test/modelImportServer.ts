@@ -98,6 +98,10 @@ export interface FakeImports {
   sent: Array<{ op: string; id: string; ifMatch: string | null; key: string | null; body: unknown }>;
   /** 다음 업로드의 묶음 id들(차례로) */
   nextIds: string[];
+  /** 다음 commit에서 서버가 다시 계획한 결과가 다르다 — 실제 서버처럼 새 계획(planSeq + 1) · rev + 1을 저장하고 409 IMPORT_PLAN_CHANGED(model-imports.service.ts 270 ~ 275줄) */
+  planChangeOnCommit: ModelImportPlan | null;
+  /** 업로드 응답을 이 약속이 풀릴 때까지 늦춘다(늦게 온 응답 시험) */
+  uploadGate: Promise<void> | null;
 }
 
 const conflict = (code: string, message: string, detail?: unknown): Answer => ({ status: 409, body: { code, message, ...(detail === undefined ? {} : { detail }) } });
@@ -126,6 +130,8 @@ export function fakeImports(next: Responder): FakeImports {
     uploads: [],
     sent: [],
     nextIds: [],
+    planChangeOnCommit: null,
+    uploadGate: null,
     responder: async (url, init) => {
       const method = init.method ?? 'GET';
       const u = new URL(url, 'http://x');
@@ -147,6 +153,7 @@ export function fakeImports(next: Responder): FakeImports {
         });
         const key = headers.get('idempotency-key');
         f.uploads.push({ fields, fileName, key });
+        if (f.uploadGate) await f.uploadGate;
         const r = take('upload');
         if (r) return r;
         const id = f.nextIds.shift() ?? `imp-${f.uploads.length}`;
@@ -184,7 +191,9 @@ export function fakeImports(next: Responder): FakeImports {
         if (ifm !== String(b.rev)) return conflict('CONFLICT_STALE_REVISION', '저장하지 않았습니다. 그사이 다른 사람이 바꿨습니다. 새로고침한 뒤 다시 하세요');
         if (method === 'PUT' && op === 'choices') {
           const c = body as { choices: ModelImport['choices']; target?: ModelImport['target']; areaName?: string; areaId?: string };
+          // 실제 서버: 트랜잭션 안 재계획 → 계획 저장(planSeq + 1) · rev + 1
           Object.assign(b, { choices: c.choices, rev: b.rev + 1 });
+          f.plan = { ...f.plan, planSeq: f.plan.planSeq + 1 };
           if (c.target) Object.assign(b, { target: c.target, areaName: c.areaName ?? null, areaId: c.areaId ?? null });
           return { status: 200, body: { batch: { ...b }, sheets: [], summary: summaryOf(f.plan) } };
         }
@@ -194,6 +203,14 @@ export function fakeImports(next: Responder): FakeImports {
         }
         if (method === 'POST' && op === 'commit') {
           if (key && seen.has(key)) return seen.get(key)!;
+          // 실제 서버(model-imports.service.ts 265줄): 받은 planSeq가 저장 계획과 다르면 409 CONFLICT_STALE_REVISION
+          if ((body as { planSeq?: number }).planSeq !== f.plan.planSeq) return conflict('CONFLICT_STALE_REVISION', '저장하지 않았습니다. 그사이 다른 사람이 바꿨습니다. 새로고침한 뒤 다시 하세요');
+          if (f.planChangeOnCommit) {
+            f.plan = { ...f.planChangeOnCommit, batchId: b.id, planSeq: f.plan.planSeq + 1 };
+            f.planChangeOnCommit = null;
+            Object.assign(b, { rev: b.rev + 1 });
+            return conflict('IMPORT_PLAN_CHANGED', '가져오지 않았습니다. 그사이 계획이 바뀌었습니다. 바뀐 계획을 확인한 뒤 다시 하세요', { basis: [], changes: [{ table: 'EMP_M', before: '추가', after: '건너뜀' }] });
+          }
           Object.assign(b, { status: 'applied', rev: b.rev + 1, areaId: f.commitResult.areaId, changeBatchId: f.commitResult.changeBatchId });
           const ok = { status: 200, body: f.commitResult };
           if (key) seen.set(key, ok);
@@ -202,6 +219,8 @@ export function fakeImports(next: Responder): FakeImports {
         if (method === 'POST' && op === 'undo') {
           const ub = body as { dryRun: boolean; seq?: number };
           if (ub.dryRun) return { status: 200, body: f.undoPlan };
+          // 실제 서버(383 ~ 384줄): 확인 창의 seq와 지금 seq가 다르면 409 IMPORT_PLAN_CHANGED
+          if (ub.seq !== f.undoPlan.seq) return conflict('IMPORT_PLAN_CHANGED', '취소하지 않았습니다. 그사이 바뀌었습니다. 다시 확인하세요', { basis: [], changes: [] });
           Object.assign(b, { status: 'undone', rev: b.rev + 1 });
           return { status: 200, body: { ...f.undoPlan, dryRun: false, changeBatchId: 'cb-undo' } };
         }

@@ -9,7 +9,8 @@ import { meOf } from './fixtures';
 import { area, fakeCatalog, sys } from './catalogServer';
 import { fakeImports, histEntry, issue, planOf, ptable, sentOp, uploadFetch, xlsx, type FakeImports } from './modelImportServer';
 import { formatMessage } from '@neodb/domain';
-import { T } from '../src/pages/import-excel/importRules';
+import { IMPORT_NEED, IMPORT_WHAT, T } from '../src/pages/import-excel/importRules';
+import { forbiddenPath } from '../src/session/authRedirect';
 
 const AREAS: Area[] = [
   area({ id: 'e_hr', name: '인사관리' }),
@@ -219,6 +220,7 @@ describe('② 가져올 위치 · 업로드 · 읽기 진행', () => {
     imp.failCode = 'HEADER_MISSING';
     imp.issues = [issue({ lv: 'err', whole: true, code: 'HEADER_MISSING', msg: '필수 열 ‘컬럼 타입’이 없습니다 — 1행 머리글을 양식대로 두세요' })];
     await pick(xlsx('머리.xlsx'));
+    await waitFor(() => expect(stepNow()).toContain('가져올 위치'));
     next();
     await waitFor(() => expect($('#xi-ferr')!.textContent).toContain('‘머리.xlsx’ — 필수 열 ‘컬럼 타입’이 없습니다 — 1행 머리글을 양식대로 두세요'));
   });
@@ -408,6 +410,92 @@ describe('③ 검사 · 미리보기', () => {
   });
 });
 
+describe('수정 1 — 늦은 응답 · 낡은 미리보기 · 버리기 실패(TP2303-01 ~ 03)', () => {
+  it('[TP2303-01][BH-import-excel-011] 업로드 응답 전에 ①로 돌아가 다른 파일을 고르면 늦게 온 앞 업로드는 버리고 화면을 덮지 않는다 · 읽는 중 대상 입력 잠금', async () => {
+    let release!: () => void;
+    const { imp } = setup('tmod', { prep: (f) => ((f.uploadGate = new Promise<void>((r) => (release = r))), (f.nextIds = ['imp-old', 'imp-new'])) });
+    await pick(xlsx('앞.xlsx'));
+    await waitFor(() => expect(stepNow()).toContain('가져올 위치'));
+    next();
+    await waitFor(() => expect(imp.uploads).toHaveLength(1));
+    fireEvent.click($('#xi-back')!);
+    await waitFor(() => expect(stepNow()).toContain('파일'));
+    await pick(xlsx('뒤.xlsx'));
+    await waitFor(() => expect($('#xi-file-nm2')!.textContent).toBe('— 뒤.xlsx'));
+    imp.uploadGate = null;
+    release();
+    await waitFor(() => expect(sentOp(imp, 'discard').map((x) => x.id)).toEqual(['imp-old']));
+    expect(stepNow()).toContain('가져올 위치');
+    expect(sentOp(imp, 'get').filter((x) => x.id === 'imp-old')).toHaveLength(0);
+    imp.readsLeft = 1;
+    next();
+    await waitFor(() => expect($('#xi-foot')!.textContent).toContain('‘뒤.xlsx’ 읽는 중…'));
+    expect($<HTMLInputElement>('#xi-new')!.disabled).toBe(true);
+    expect($<HTMLInputElement>('#xi-dst-cur')!.disabled).toBe(true);
+    await waitFor(() => expect(stepNow()).toContain('검사 · 미리보기'), { timeout: 3000 });
+    expect($('#xi-dst-line')!.textContent).toContain('뒤.xlsx');
+  });
+
+  it('[TP2303-02] 선택 저장 뒤 계획 조회가 실패하면 낡은 미리보기로 [가져오기] 못 함 + 안내 · [다시 시도]로 최신을 받으면 가능', async () => {
+    const rv = { entityId: 'e9', source: 'deleted' as const, ver: null };
+    const { imp } = setup('tmod', { prep: (f) => (f.plan = planOf({ tables: [ptable({ phys: 'OLD_M', action: 'revive', revive: rv, reviveChoice: 'revive' })], summary: { revived: 1 } })) });
+    await toPreview();
+    expect($<HTMLButtonElement>('#xi-next')!.disabled).toBe(false);
+    imp.plan = planOf({ tables: [ptable({ phys: 'OLD_M', action: 'add', revive: rv, reviveChoice: 'new' })] });
+    imp.queue.plan = [{ status: 500, body: { code: 'SERVER_INTERNAL', message: '하지 않았습니다. 일시적인 오류입니다. 잠시 뒤 다시 하세요' } }];
+    fireEvent.click([...$('#xi-rev')!.querySelectorAll<HTMLInputElement>('input[type="radio"]')][1]!);
+    expect((await findEl('#xi-stale')).textContent).toContain(T.staleText);
+    expect($<HTMLButtonElement>('#xi-next')!.disabled).toBe(true);
+    next();
+    expect(sentOp(imp, 'commit')).toHaveLength(0);
+    fireEvent.click(screen.getByRole('button', { name: '다시 시도' }));
+    await waitFor(() => expect($('#xi-stale')).toBeNull());
+    await waitFor(() => expect($<HTMLButtonElement>('#xi-next')!.disabled).toBe(false));
+    expect($('#xi-rev')!.textContent).toContain('운영 DB에는 DROP/CREATE로 나갈 수 있습니다(데이터 이관');
+  });
+
+  it('[TP2303-02] ② 대상 바꾸기 저장 뒤 계획 조회가 실패하면 ③로 가지 않고, 다시 [다음]은 같은 대상이라도 최신 계획을 받는다', async () => {
+    const { imp } = setup();
+    await toPreview();
+    fireEvent.click($('#xi-back')!);
+    await waitFor(() => expect(stepNow()).toContain('가져올 위치'));
+    fireEvent.click($('#xi-dst-cur')!);
+    imp.plan = planOf({ target: 'existing_area', areaId: 'e_hr' });
+    imp.queue.plan = [{ status: 500, body: { code: 'SERVER_INTERNAL', message: '하지 않았습니다. 일시적인 오류입니다. 잠시 뒤 다시 하세요' } }];
+    next();
+    await waitFor(() => expect(sentOp(imp, 'choices')).toHaveLength(1));
+    await waitFor(() => expect($<HTMLButtonElement>('#xi-next')!.disabled).toBe(false));
+    expect(stepNow()).toContain('가져올 위치');
+    next();
+    await waitFor(() => expect(stepNow()).toContain('검사 · 미리보기'));
+    expect(sentOp(imp, 'choices')).toHaveLength(1);
+    await waitFor(() => expect(tabs()).toContain('추가 계획'));
+    expect($('#xi-stale')).toBeNull();
+  });
+
+  it('[TP2303-03][BH-import-excel-066] 버리기 409(rev 바뀜) → 최신 묶음을 읽어 다시 버림 · 그래도 실패면 묶음을 그대로 두고 안내', async () => {
+    const { imp } = setup();
+    await toPreview();
+    imp.queue.discard = [{ status: 409, body: { code: 'CONFLICT_STALE_REVISION', message: '저장하지 않았습니다. 그사이 다른 사람이 바꿨습니다. 새로고침한 뒤 다시 하세요' } }];
+    imp.batch!.rev += 1;
+    fireEvent.click(screen.getByRole('button', { name: '다른 파일 올리기' }));
+    await waitFor(() => expect(stepNow()).toContain('파일'));
+    expect(sentOp(imp, 'discard').map((x) => x.ifMatch)).toEqual(['2', '3']);
+    expect(imp.batch!.status).toBe('discarded');
+  });
+
+  it('[TP2303-03] 버리기가 끝내 실패(500)하면 파일을 바꾸지 않고 앞 묶음을 그대로 둔다 + 안내', async () => {
+    const { imp } = setup();
+    await toPreview();
+    imp.queue.discard = [{ status: 500, body: { code: 'SERVER_INTERNAL', message: '하지 않았습니다. 일시적인 오류입니다. 잠시 뒤 다시 하세요' } }];
+    fireEvent.click(screen.getByRole('button', { name: '다른 파일 올리기' }));
+    expect(await screen.findByText(T.discardFail)).toBeTruthy();
+    expect(stepNow()).toContain('검사 · 미리보기');
+    expect(imp.batch!.status).toBe('ready');
+    expect($<HTMLButtonElement>('#xi-next')!.disabled).toBe(false);
+  });
+});
+
 describe('반영', () => {
   it('[RV-R02][BH-import-excel-073][BH-import-excel-074][BH-import-excel-096][UIR-05] [가져오기] = commit(If-Match · planSeq · Idempotency-Key) → 완료 문구 · [표준 맞추기] 주소에 imp= · [모델 열기]', async () => {
     const { imp } = setup();
@@ -428,16 +516,48 @@ describe('반영', () => {
     await waitFor(() => expect(document.activeElement?.id).toBe('xi-done-t'));
   });
 
-  it('[BH-import-excel-070] 409 IMPORT_PLAN_CHANGED(기존 영역) → 계획 다시 받아 추가 계획 탭 초점 + 토스트, 완료로 가지 않음', async () => {
-    const plan = planOf({ target: 'existing_area', areaId: 'e_hr' });
-    const { imp } = setup('tbiz', { prep: (f) => ((f.plan = plan), (f.queue.commit = [{ status: 409, body: { code: 'IMPORT_PLAN_CHANGED', message: '가져오지 않았습니다. 계획이 바뀌었습니다. 다시 확인하세요', detail: { changes: [], basis: [] } } }])) });
+  it('[BH-import-excel-070][TP2303-06] 409 IMPORT_PLAN_CHANGED(기존 영역) → 서버가 저장한 새 계획 · rev를 다시 받아 추가 계획 탭 + 토스트 · 다시 누르면 새 rev · 새 planSeq로 반영', async () => {
+    const plan = planOf({ target: 'existing_area', areaId: 'e_hr', tables: [ptable({ phys: 'EMP_M' }), ptable({ phys: 'DEPT_M' })] });
+    const changed = planOf({ target: 'existing_area', areaId: 'e_hr', tables: [ptable({ phys: 'EMP_M', action: 'skip', matches: [{ areaId: 'e_hr', entityId: 'e1', samePhys: true, source: 'working', ver: 1 }] }), ptable({ phys: 'DEPT_M' })], summary: { skipped: 1, ok: 1 } });
+    const { imp } = setup('tbiz', { prep: (f) => ((f.plan = plan), (f.planChangeOnCommit = changed)) });
     await toPreview();
-    const before = sentOp(imp, 'plan').length;
     next();
     expect(await screen.findByText(T.planChangedToast)).toBeTruthy();
-    expect(sentOp(imp, 'plan').length).toBeGreaterThan(before);
     await waitFor(() => expect(document.activeElement?.id).toBe('xt-plan'));
+    await waitFor(() => expect($('#xi-plan')!.textContent).toContain('이미 있음 — 건너뜀 1 (EMP_M)'));
     expect(stepNow()).toContain('검사 · 미리보기');
+    expect($('#xi-foot')!.textContent).toBe('이미 있는 테이블 1개는 건너뛰고 1개를 추가합니다');
+    await waitFor(() => expect($<HTMLButtonElement>('#xi-next')!.disabled).toBe(false));
+    next();
+    await waitFor(() => expect(stepNow()).toContain('완료'));
+    const cs = sentOp(imp, 'commit');
+    expect(cs.map((x) => [x.ifMatch, (x.body as { planSeq: number }).planSeq])).toEqual([
+      ['2', 3],
+      ['3', 4],
+    ]);
+  });
+
+  it('[TP2303-06][SC-36a] 409 CONFLICT_STALE_REVISION(다른 탭이 묶음을 바꿈) → 최신 묶음 · 계획을 다시 받아 토스트, 다시 누르면 새 rev로 반영', async () => {
+    const { imp } = setup();
+    await toPreview();
+    imp.batch!.rev += 1;
+    imp.plan = { ...imp.plan, planSeq: imp.plan.planSeq + 1 };
+    next();
+    expect(await screen.findByText(formatMessage('error.conflict.staleRevision'))).toBeTruthy();
+    await waitFor(() => expect($<HTMLButtonElement>('#xi-next')!.disabled).toBe(false));
+    next();
+    await waitFor(() => expect(stepNow()).toContain('완료'));
+    expect(sentOp(imp, 'commit').map((x) => [x.ifMatch, (x.body as { planSeq: number }).planSeq])).toEqual([
+      ['2', 3],
+      ['3', 4],
+    ]);
+  });
+
+  it('[TP2303-04] 쓰기 403 FORBIDDEN_SCOPE(범위 밖) → 공통 403 화면(/error?code=403&need=…&what=…)', async () => {
+    setup('tmod', { prep: (f) => (f.queue.commit = [{ status: 403, body: { code: 'FORBIDDEN_SCOPE', message: '하지 않았습니다. 범위 밖입니다. 담당 시스템을 확인하세요' } }]) });
+    await toPreview();
+    next();
+    await waitFor(() => expect(location()).toBe(forbiddenPath(IMPORT_NEED, IMPORT_WHAT)));
   });
 
   it('[BH-import-excel-068] 409 IMPORT_BLOCKED → 다시 받아 문제 탭 + 토스트(목업 630줄)', async () => {

@@ -25,6 +25,7 @@ import { Preview, StateBadges, optimistic, type Pre, type Tab } from './Preview'
 import { uploadModelImport } from './uploadPort';
 import { useImportFail, type Failed } from './useImportFail';
 
+const DISCARDABLE = new Set<ModelImport['status']>(['reading', 'ready', 'failed']);
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 type Dst = { target: 'new_area'; areaName: string } | { target: 'existing_area'; areaId: string };
 interface Done {
@@ -105,6 +106,9 @@ function ImportFlow({ system }: { system: System }) {
   const [done, setDone] = useState<Done | null>(null);
   const [focus, setFocus] = useState<{ sel: string; n: number } | null>(null);
   const run = useRef(0);
+  const discarding = useRef(false);
+  /** 미리보기가 지금 묶음(id · rev)의 것인가 — 아니면 [가져오기]를 막고 [다시 시도](TP2303-02) */
+  const fresh = !!pre && !!batch && pre.batch.id === batch.id && pre.batch.rev === batch.rev;
   const fileRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -131,9 +135,21 @@ function ImportFlow({ system }: { system: System }) {
   };
 
   /* ---- 서버 호출 도우미 ---- */
-  const discard = async (b: ModelImport) => {
-    if (b.status !== 'reading' && b.status !== 'ready' && b.status !== 'failed') return;
-    await api.call('modelImportsDiscard', { path: { id: b.id }, headers: { 'If-Match': String(b.rev) } });
+  /** 묶음 버리기 — 409(rev · 상태가 바뀜)면 최신 상태를 읽어 아직 버릴 수 있는 묶음만 한 번 더. 못 버렸으면 false(화면은 그 묶음을 그대로 둔다) */
+  const discard = async (b: ModelImport): Promise<boolean> => {
+    let cur = b;
+    for (let i = 0; i < 2; i++) {
+      if (!DISCARDABLE.has(cur.status)) return true;
+      const r = await api.call('modelImportsDiscard', { path: { id: cur.id }, headers: { 'If-Match': String(cur.rev) } });
+      if (r.ok) return true;
+      if (handled(r)) return false;
+      if (r.status !== 409) break;
+      const g = await api.call('modelImportsGet', { path: { id: cur.id } });
+      if (!g.ok) break;
+      cur = g.data.batch;
+    }
+    toast(T.discardFail, 'danger');
+    return false;
   };
   const allIssues = async (id: string, lv?: 'err'): Promise<{ ok: true; items: ImportIssue[] } | { ok: false; r: Failed }> => {
     const items: ImportIssue[] = [];
@@ -153,9 +169,10 @@ function ImportFlow({ system }: { system: System }) {
     if (!handled(r, true)) toast(failureSentence('검사 결과를 받지 못했습니다', r.status >= 500 || r.status === 0 ? undefined : r.error), 'danger');
   };
   /** 계획 + 문제 목록을 받아 미리보기로. tok = 폴링 차례(그사이 다른 파일을 골랐으면 버림) */
-  const loadPreview = async (b: ModelImport, toStep3: boolean, tok?: number): Promise<Pre | null> => {
+  const loadPreview = async (b: ModelImport, toStep3: boolean, tok = run.current): Promise<Pre | null> => {
     const [p, is] = await Promise.all([api.call('modelImportsGetPlan', { path: { id: b.id } }), allIssues(b.id)]);
-    if (tok !== undefined && tok !== run.current) return null;
+    // 그사이 다른 파일 · 다른 요청으로 넘어갔으면 버린다(TP2303-01)
+    if (tok !== run.current) return null;
     if (!p.ok) return readFail(p), null;
     if (!is.ok) return readFail(is.r), null;
     const next: Pre = { batch: b, plan: p.data, issues: is.items };
@@ -170,8 +187,7 @@ function ImportFlow({ system }: { system: System }) {
     return next;
   };
   /** 읽는 중 묶음을 약 1초마다 다시 묻는다 — 늦게 끝난 앞 묶음(차례가 바뀜)은 버린다(BH-011) */
-  const poll = async (b0: ModelImport, fname: string) => {
-    const tok = ++run.current;
+  const poll = async (b0: ModelImport, fname: string, tok: number) => {
     setReading({ name: fname, pct: b0.progress });
     for (;;) {
       const r = await api.call('modelImportsGet', { path: { id: b0.id } });
@@ -206,17 +222,23 @@ function ImportFlow({ system }: { system: System }) {
   };
 
   /* ---- ① 파일 ---- */
-  const pickFile = (f: File | undefined) => {
-    if (!f || !canEdit) return;
+  const pickFile = async (f: File | undefined) => {
+    if (!f || !canEdit || discarding.current) return;
     const p = fileProblem(f);
     if (p) {
       setFerr(p);
       return;
     }
     setFerr('');
+    // 진행 중인 업로드 응답 · 폴링 · 미리보기는 이 차례로 무효(TP2303-01)
     run.current += 1;
     setReading(null);
-    if (batch) void discard(batch);
+    if (batch) {
+      discarding.current = true;
+      const ok = await discard(batch).finally(() => (discarding.current = false));
+      // 못 버렸으면 앞 묶음 · 파일을 그대로 둔다(TP2303-03)
+      if (!ok) return;
+    }
     setBatch(null);
     setPre(null);
     setFile(f);
@@ -302,26 +324,35 @@ function ImportFlow({ system }: { system: System }) {
     setBusy(true);
     try {
       if (batch && batch.status === 'ready') {
-        if (sameDst(batch, d) && pre) return go(3, '#xi-h3');
+        // 미리보기는 같은 묶음 · 같은 rev일 때만 다시 쓴다(TP2303-02)
+        if (sameDst(batch, d)) return fresh ? go(3, '#xi-h3') : void (await loadPreview(batch, true, ++run.current));
+        const tok = ++run.current;
         const r = await api.call('modelImportsUpdateChoices', { path: { id: batch.id }, body: { ...d, choices: batch.choices }, headers: { 'If-Match': String(batch.rev) } });
+        if (tok !== run.current) return;
         if (!r.ok) return dstFail(r, d.target === 'new_area');
         setBatch(r.data.batch);
-        await loadPreview(r.data.batch, true);
+        await loadPreview(r.data.batch, true, tok);
         return;
       }
       if (batch && batch.status === 'reading' && sameDst(batch, d)) {
-        void poll(batch, file.name);
+        void poll(batch, file.name, ++run.current);
         return;
       }
-      if (batch) void discard(batch);
+      if (batch && !(await discard(batch))) return;
       setBatch(null);
       const target: ImportTarget = d.target;
       const key = uploadIdem.key(`${file.name}:${file.size}:${file.lastModified}:${JSON.stringify(d)}`);
+      const tok = ++run.current;
       const r = await uploadModelImport({ system: system.code, file, target, idempotencyKey: key, ...(d.target === 'new_area' ? { areaName: d.areaName } : { areaId: d.areaId }) });
       uploadIdem.settle(r);
+      // 응답이 오기 전에 파일을 바꾸거나 ①로 돌아갔으면 이 묶음은 버리고 화면을 덮지 않는다(TP2303-01)
+      if (tok !== run.current) {
+        if (r.ok) void discard(r.data);
+        return;
+      }
       if (!r.ok) return dstFail(r, d.target === 'new_area');
       setBatch(r.data);
-      void poll(r.data, file.name);
+      void poll(r.data, file.name, tok);
     } finally {
       setBusy(false);
     }
@@ -335,7 +366,9 @@ function ImportFlow({ system }: { system: System }) {
     const before = pre;
     setPre(optimistic(pre, choices));
     try {
+      const tok = ++run.current;
       const r = await api.call('modelImportsUpdateChoices', { path: { id: pre.batch.id }, body: { choices }, headers: { 'If-Match': String(pre.batch.rev) } });
+      if (tok !== run.current) return;
       if (!r.ok) {
         setPre(before);
         if (handled(r)) return;
@@ -346,18 +379,31 @@ function ImportFlow({ system }: { system: System }) {
         return;
       }
       setBatch(r.data.batch);
-      if (await loadPreview(r.data.batch, false)) after?.();
+      if (await loadPreview(r.data.batch, false, tok)) after?.();
     } finally {
       setBusy(false);
       focusOn(sel);
     }
   };
   const reload = async (): Promise<Pre | null> => {
-    if (!pre) return null;
-    const g = await api.call('modelImportsGet', { path: { id: pre.batch.id } });
+    const id = batch?.id ?? pre?.batch.id;
+    if (!id) return null;
+    const tok = ++run.current;
+    const g = await api.call('modelImportsGet', { path: { id } });
+    if (tok !== run.current) return null;
     if (!g.ok) return readFail(g), null;
     setBatch(g.data.batch);
-    return loadPreview(g.data.batch, false);
+    return loadPreview(g.data.batch, false, tok);
+  };
+  /** 최신 계획 · 문제 목록을 못 받았을 때 [다시 시도] */
+  const retryPreview = async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      if (await reload()) focusOn('#xi-h3');
+    } finally {
+      setBusy(false);
+    }
   };
 
   /* ---- 반영 ---- */
@@ -365,7 +411,7 @@ function ImportFlow({ system }: { system: System }) {
   const isNewTarget = pre ? pre.plan.plan.target === 'new_area' : kind === 'new';
   const foot = pre && c ? footOf({ target: pre.plan.plan.target, gate: pre.plan.commitGate, c, canEdit, canCreate, sysOff: '' }) : { why: '', text: '' };
   const commit = async () => {
-    if (!pre || busy || foot.why) return;
+    if (!pre || !fresh || busy || foot.why) return;
     setBusy(true);
     try {
       // BH-071: 다른 탭에서 사용자가 바뀌었으면(같은 세션 쿠키) 가져오지 않는다
@@ -436,7 +482,13 @@ function ImportFlow({ system }: { system: System }) {
     setDone(null);
   };
   const again = async () => {
-    if (batch) await discard(batch);
+    if (busy) return;
+    if (batch) {
+      setBusy(true);
+      const ok = await discard(batch);
+      setBusy(false);
+      if (!ok) return;
+    }
     reset();
     go(1, '#xi-drop');
   };
@@ -450,7 +502,7 @@ function ImportFlow({ system }: { system: System }) {
   };
   const onNext = () => void (step === 2 ? nextFrom2() : step === 3 ? commit() : undefined);
   const nb = navOf(step);
-  const nextDisabled = busy || (step === 2 && (!!reading || !canEdit)) || (step === 3 && (!pre || !!foot.why));
+  const nextDisabled = busy || (step === 2 && (!!reading || !canEdit)) || (step === 3 && (!pre || !fresh || !!foot.why));
   const readingText = reading ? `‘${reading.name}’ 읽는 중… ${reading.pct}%` : '';
   const footText = step === 2 ? readingText : step === 3 ? foot.why || foot.text : '';
   const fileName = batch?.fileName || file?.name || '';
@@ -541,7 +593,7 @@ function ImportFlow({ system }: { system: System }) {
                     onDragLeave={(e) => onDrag(e, false)}
                     onDrop={(e) => {
                       onDrag(e, false);
-                      pickFile(e.dataTransfer.files[0]);
+                      void pickFile(e.dataTransfer.files[0]);
                     }}
                   >
                     <Icon name="upload" size={24} />
@@ -563,7 +615,7 @@ function ImportFlow({ system }: { system: System }) {
                     accept=".xlsx"
                     hidden
                     onChange={(e) => {
-                      pickFile(e.target.files?.[0]);
+                      void pickFile(e.target.files?.[0]);
                       e.target.value = '';
                     }}
                   />
@@ -618,6 +670,7 @@ function ImportFlow({ system }: { system: System }) {
                       className="input xi-in"
                       id="xi-new"
                       value={name}
+                      disabled={busy || !!reading}
                       aria-describedby="xi-new-e"
                       aria-invalid={nameErr ? 'true' : undefined}
                       onChange={(e) => {
@@ -647,6 +700,7 @@ function ImportFlow({ system }: { system: System }) {
                       className="input xi-in"
                       id="xi-area"
                       value={areaId}
+                      disabled={busy || !!reading}
                       aria-describedby="xi-area-e"
                       onChange={(e) => {
                         setAreaSel(e.target.value);
@@ -689,6 +743,15 @@ function ImportFlow({ system }: { system: System }) {
             <div className="caption muted u-mb-8" id="xi-dst-line">
               {pre ? `${fileName} → ${pre.plan.plan.target === 'new_area' ? `새 업무 영역 ‘${pre.batch.areaName ?? ''}’` : `${areaName(pre.plan.plan.areaId)} · 추가만`}` : ''}
             </div>
+            {pre && !fresh && batch ? (
+              <div className="banner danger u-mb-12" id="xi-stale" role="alert">
+                <Icon name="err" />
+                <div className="grow">{T.staleText}</div>
+                <button className="btn sm" type="button" id="xi-retry" disabled={busy} onClick={() => void retryPreview()}>
+                  다시 시도
+                </button>
+              </div>
+            ) : null}
             {pre ? (
               <Preview
                 pre={pre}

@@ -197,12 +197,64 @@ for (const id of ['tview', 'tda']) {
   });
 }
 
-test('[F-416] 감사 로그 — 올리기 · 가져오기 · 취소가 어떤 종류(kind)로 남는지 확인(보고용)', async () => {
+test('[F-416][TP2303-09] 감사 로그 종류 — 올리기 · 가져오기(반영) · 버리기 · 가져오기 취소를 각각 하고 각 감사 행이 model 종류', async () => {
+  test.setTimeout(120_000);
+  const mod = await apiAs('tmod');
+  let n = 0;
+  const upload = async (areaName: string, rows: Parameters<typeof defXlsx>[0]) => {
+    const r = await mod.post(`/api/v1/systems/${SYS.code}/model-imports`, {
+      headers: { 'idempotency-key': `e2e303-f416-${Date.now()}-${n++}` },
+      multipart: { target: 'new_area', areaName, file: { name: `${areaName}.xlsx`, mimeType: XLSX_MIME, buffer: await defXlsx(rows) } },
+    });
+    expect(r.status(), await r.text()).toBe(202);
+    const id = ((await r.json()) as { id: string }).id;
+    let b: { status: string; rev: number } = { status: 'reading', rev: 0 };
+    await expect
+      .poll(async () => {
+        b = ((await (await mod.get(`/api/v1/model-imports/${id}`)).json()) as { batch: { status: string; rev: number } }).batch;
+        return b.status;
+      }, { timeout: 60_000 })
+      .toBe('ready');
+    return { id, rev: b.rev };
+  };
+  const key = () => ({ 'idempotency-key': `e2e303-f416-${Date.now()}-${n++}` });
+  // 올리기 → 가져오기(반영) → 가져오기 취소
+  const a = await upload('E2E감사', okRows('E2E303K'));
+  const plan = (await (await mod.get(`/api/v1/model-imports/${a.id}/plan`)).json()) as { planSeq: number };
+  const c = await mod.post(`/api/v1/model-imports/${a.id}/commit`, { headers: { 'if-match': String(a.rev), ...key() }, data: { planSeq: plan.planSeq } });
+  expect(c.status(), await c.text()).toBe(200);
+  const revA = ((await (await mod.get(`/api/v1/model-imports/${a.id}`)).json()) as { batch: { rev: number } }).batch.rev;
+  const dry = await mod.post(`/api/v1/model-imports/${a.id}/undo`, { headers: { 'if-match': String(revA), ...key() }, data: { dryRun: true } });
+  expect(dry.status(), await dry.text()).toBe(200);
+  const u = await mod.post(`/api/v1/model-imports/${a.id}/undo`, { headers: { 'if-match': String(revA), ...key() }, data: { dryRun: false, seq: ((await dry.json()) as { seq: number }).seq } });
+  expect(u.status(), await u.text()).toBe(200);
+  // 올리기 → 버리기
+  const d = await upload('E2E감사버림', okRows('E2E303D'));
+  const x = await mod.post(`/api/v1/model-imports/${d.id}/discard`, { headers: { 'if-match': String(d.rev) } });
+  expect(x.status(), await x.text()).toBe(200);
+  await mod.dispose();
+
   const adm = await apiAs('tadm');
   const r = await adm.get('/api/v1/audit/events?limit=100');
   expect(r.status()).toBe(200);
-  const items = ((await r.json()) as { items: Array<{ act: string; kind: string | null; target: string; why: string }> }).items.filter((x) => /가져오기|import|업로드/i.test(`${x.act} ${x.why}`));
-  console.log(`[F-416] 감사 행: ${JSON.stringify(items.map((x) => ({ act: x.act, kind: x.kind, target: x.target })))}`);
-  expect(items.length).toBeGreaterThan(0);
+  const items = ((await r.json()) as { items: Array<{ act: string; kind: string | null; target: string }> }).items;
+  // 대상 글자: 올리기 · 버리기 = ‘<파일> (<묶음 id>)’, 새 영역 가져오기 · 영역째 취소 = ‘<영역 이름> (<영역 id>)’(apps/api model-imports)
+  const of = (act: string, key: string) => items.filter((it) => it.act === act && (it.target.includes(key) || it.target.startsWith(`${key} (`)));
+  for (const [act, id] of [
+    ['모델 엑셀 올리기', a.id],
+    ['모델 엑셀 가져오기', 'E2E감사'],
+    ['모델 엑셀 가져오기 취소', 'E2E감사'],
+    ['모델 엑셀 올리기', d.id],
+    ['모델 엑셀 가져오기 버리기', d.id],
+  ] as const) {
+    const rows = of(act, id);
+    expect(rows.length, `${act} (${id})`).toBeGreaterThan(0);
+    for (const row of rows) expect(row.kind, `${act} (${id})`).toBe('model');
+  }
+  // 모델 칩(kind=model) 질의에도 든다
+  const m = await adm.get('/api/v1/audit/events?limit=100&kind=model');
+  expect(m.status()).toBe(200);
+  const mk = ((await m.json()) as { items: Array<{ act: string }> }).items.map((it) => it.act);
+  expect(mk).toEqual(expect.arrayContaining(['모델 엑셀 올리기', '모델 엑셀 가져오기', '모델 엑셀 가져오기 버리기', '모델 엑셀 가져오기 취소']));
   await adm.dispose();
 });
