@@ -277,11 +277,11 @@
 | F-270 | D-027 · T-P1-25(R-04 화면 · API) | 2026-12-07 | 중간 | e2e/rbac/permissions.spec.ts | R-04의 변경 API 403 · 화면 흐리게+이유를 P2(T-P2-401) · P3(사전 · 도메인 그룹) 권한 감사에서 surface-map에 넣어 확인 | P2 · P3 권한 감사 | 열림 |
 | F-271 | T-P1-27 · D-027 덧붙임 1 | 2026-12-07 | 낮음 | apps/api/src/auth/auth.controller.ts | 잠긴 뒤 계속 틀리면 잠금 연장마다 ‘계정 잠김’ 감사가 다시 남음 — 목업은 처음 잠길 때만. 감사를 줄이지 않는 쪽으로 유지, 감사 화면 소음이면 묶어 보이기 검토 | P4(감사 고도화) | 열림 |
 | F-272 | T-P1-27 리뷰(TP127-02) | 2026-12-07 | 중간 | apps/api/test/audit/audit-list.test.ts:219 | 옛 act ‘로그인 잠김’이 역할 · 권한 칩 · 필터에 남는 호환성 단언(kindOfAct · actsOfKind)을 복원 | P1 끝(G7 전) | 열림 |
-| F-273 | T-P1-23 재리뷰 1(TP123-R-01) | 2026-12-07 | 중간 | e2e/behaviors/uir.spec.ts:267 | [속도] UIR-07 ‘종류 더보기’ 선택 뒤 선택값 · 주소만 확인 — kind=model 조회 요청이나 걸러진 목록까지 확인 | P1 끝(G7 전) | 열림 |
+| F-273 | T-P1-23 재리뷰 1(TP123-R-01) | 2026-12-07 | 중간 | e2e/behaviors/uir.spec.ts:267 | [속도] UIR-07 ‘종류 더보기’ 선택 뒤 선택값 · 주소만 확인 — kind=model 조회 요청이나 걸러진 목록까지 확인 | P1 끝(G6 — T-P1-28) | 열림 |
 | F-274 | T-P1-26 수정 1(TP126-01) | 2026-12-07 | 낮음 | docs/ux/mockups/assets/app.css:695 · apps/web/src/styles/neodb.css:634 | 목업 CSS의 옛 규칙 .toast .ic { color:#fff }가 app.js 3722줄 toast() 색 표(v8 상태 색 선 아이콘)와 어긋남 — 구현은 색 표를 따름. UX가 목업 CSS 옛 줄 정리 | P1 끝(UX) | 열림 |
 | F-275 | T-P1-22 재리뷰 2(TP122-R2-01) · D-027 덧붙임 2 | 2026-12-07 | 높음 | apps/web 상단 바 #gsearch · e2e/behaviors/error.spec.ts:145 | [속도] P1 앱의 #gsearch 단추가 처리기 없이 눌림 — BH-error-008 시험이 ‘검색창 없음’만 단언(진입점 부재 · 비활성 단언 불가). 전체 검색 구현 때 BH-_shell-019와 함께 진입점 상태를 단언하고, 그 전에 손대면 비활성 + 이유(UIR-03) | P3 | 열림 |
-| F-276 | T-P1-24 재리뷰 1(TP124-R01) | 2026-12-07 | 중간 | e2e/behaviors/screens-p1.spec.ts:189 | [속도] 감사 검색 뒤 전체 건수 N이 잘못 늘어도 통과 — 같은 데이터 · 기간에서 검색 전후 N 일치 단언(BH-audit-010) | P1 끝(G6) | 열림 |
-| F-277 | T-P1-24 재리뷰 1(TP124-R02) | 2026-12-07 | 중간 | e2e/behaviors/screens-p1.spec.ts:212 · 232 | [속도] 역할 칩 · 감리 검사가 행 전체에서 허용 단어를 찾음 — 사유에 단어가 있는 비허용 행도 통과. 행위 셀 단언(BH-audit-003 · 012) | P1 끝(G6) | 열림 |
-| F-278 | T-P1-24 재리뷰 1(TP124-R03) | 2026-12-07 | 중간 | e2e/behaviors/screens-p1.spec.ts:157 | [속도] serial 모드라 검색 시험 실패 시 독립 검사도 건너뜀 — serial 제거(workers 1 유지) | P1 끝(G6) | 열림 |
+| F-276 | T-P1-24 재리뷰 1(TP124-R01) | 2026-12-07 | 중간 | e2e/behaviors/screens-p1.spec.ts:189 | [속도] 감사 검색 뒤 전체 건수 N이 잘못 늘어도 통과 — 같은 데이터 · 기간에서 검색 전후 N 일치 단언(BH-audit-010) | P1 끝(G6 — T-P1-28) | 열림 |
+| F-277 | T-P1-24 재리뷰 1(TP124-R02) | 2026-12-07 | 중간 | e2e/behaviors/screens-p1.spec.ts:212 · 232 | [속도] 역할 칩 · 감리 검사가 행 전체에서 허용 단어를 찾음 — 사유에 단어가 있는 비허용 행도 통과. 행위 셀 단언(BH-audit-003 · 012) | P1 끝(G6 — T-P1-28) | 열림 |
+| F-278 | T-P1-24 재리뷰 1(TP124-R03) | 2026-12-07 | 중간 | e2e/behaviors/screens-p1.spec.ts:157 | [속도] serial 모드라 검색 시험 실패 시 독립 검사도 건너뜀 — serial 제거(workers 1 유지) | P1 끝(G6 — T-P1-28) | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).

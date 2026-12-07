@@ -1,0 +1,289 @@
+{
+ "schema": 2,
+ "file": "20261207-1249_P1-G6_수정1",
+ "run": "2026-12-07T03-49-15-057Z",
+ "at": "2026-12-07T03:49:15.059Z",
+ "finishedAt": "2026-12-07T04:32:26.570Z",
+ "durationSec": 2591.5,
+ "commit": "e8c89e90310355a6e13637cb17f7b62f6cb09d08",
+ "dirty": false,
+ "changedDuringRun": false,
+ "inputsHash": "ddc05ad57a15172b4eaad4a0143f359449278415fa1b719e1e1dd4c90cd73af0",
+ "gate": "G6",
+ "task": null,
+ "phase": "P1",
+ "round": "1",
+ "model": "",
+ "currentPhase": "P1",
+ "strictSkip": false,
+ "deferredOff": null,
+ "verdict": "실패",
+ "totals": {
+  "passed": 2757,
+  "failed": 0,
+  "skipped": 4,
+  "notRun": 0,
+  "flaky": 0,
+  "deferred": 75
+ },
+ "runners": {
+  "vitest": {
+   "exitCode": 0,
+   "result": true,
+   "passed": 2302,
+   "failed": 0,
+   "skipped": 0,
+   "notRun": 0,
+   "flaky": 0
+  },
+  "integration": {
+   "exitCode": 0,
+   "result": true,
+   "passed": 220,
+   "failed": 0,
+   "skipped": 0,
+   "notRun": 0,
+   "flaky": 0
+  },
+  "playwright": {
+   "exitCode": 0,
+   "result": true,
+   "passed": 235,
+   "failed": 0,
+   "skipped": 4,
+   "notRun": 0,
+   "flaky": 0,
+   "deferred": 75
+  }
+ },
+ "failures": [],
+ "flakyAttempts": [],
+ "deferred": {
+  "count": 75,
+  "items": [
+   {
+    "runner": "playwright",
+    "title": "[MS-approvals-1] 결재함 · 문서 상세 · 자기 승인 · 반려 — 대기함(김모델) @tmulti",
+    "ids": [
+     "MS-approvals-1"
+    ],
+    "file": "states/mockup-states.spec.ts",
+    "phases": [
+     "P2"
+    ]
+   },
+   {
+    "runner": "playwright",
+    "title": "[MS-approvals-2] 결재함 · 문서 상세 · 자기 승인 · 반려 — 엑셀 문서 @tmulti",
+    "ids": [
+     "MS-approvals-2"
+    ],
+    "file": "states/mockup-states.spec.ts",
+    "phases": [
+     "P2"
+    ]
+   },
+   {
+    "runner": "playwright",
+    "title": "[MS-approvals-3] 결재함 · 문서 상세 · 자기 승인 · 반려 — 모델 확정(리스크 v2) @tmulti",
+    "ids": [
+     "MS-approvals-3"
+    ],
+    "file": "states/mockup-states.spec.ts",
+    "phases": [
+     "P2"
+    ]
+   },
+   {
+    "runner": "playwright",
+    "title": "[MS-approvals-4] 결재함 · 문서 상세 · 자기 승인 · 반려 — 최종 승인 차례(이현업) @town",
+    "ids": [
+     "MS-approvals-4"
+    ],
+    "file": "states/mockup-states.spec.ts",
+    "phases": [
+     "P2"
+    ]
+   },
+   {
+    "runner": "playwright",
+    "title": "[MS-approvals-5] 결재함 · 문서 상세 · 자기 승인 · 반려 — 완료 문서 @tmulti",
+    "ids": [
+     "MS-approvals-5"
+    ],
+    "file": "states/mockup-states.spec.ts",
+    "phases": [
+     "P2"
+    ]
+   },
+   {
+    "runner": "playwright",
+    "title": "[MS-audit-1] 감사 로그 — DA로 보기 @tda",
+    "ids": [
+     "MS-audit-1"
+    ],
+    "file": "states/mockup-states.spec.ts",
+    "phases": [
+     "P4"
+    ]
+   },
+   {
+    "runner": "playwright",
+    "title": "[MS-candidates-1] 후보 큐 — DA로 보기 @tda",
+    "ids": [
+     "MS-candidates-1"
+    ],
+    "file": "states/mockup-states.spec.ts",
+    "phases": [
+     "P3"
+    ]
+   },
+   {
+    "runner": "playwright",
+    "title": "[MS-candidates-2] 후보 큐 — 모델러로 보기 @tmod",
+    "ids": [
+     "MS-candidates-2"
+    ],
+    "file": "states/mockup-states.spec.ts",
+    "phases": [
+     "P3"
+    ]
+   },
+   {
+    "runner": "playwright",
+    "title": "[MS-datatypes-1] 데이터 타입 · 축약명 — DA(이데이터) @tda",
+    "ids": [
+     "MS-datatypes-1"
+    ],
+    "file": "states/mockup-states.spec.ts",
+    "phases": [
+     "P3"
+    ]
+   },
+   {
+    "runner": "playwright",
+    "title": "[MS-datatypes-2] 데이터 타입 · 축약명 — 모델러(요청) @tmod",
+    "ids": [
+     "MS-datatypes-2"
+    ],
+    "file": "states/mockup-states.spec.ts",
+    "phases": [
+     "P3"
+    ]
+   },
+   {
+    "runner": "playwright",
+    "title": "[MS-datatypes-3] 데이터 타입 · 축약명 — 요청 처리 @tda",
+    "ids": [
+     "MS-datatypes-3"
+    ],
+    "file": "states/mockup-states.spec.ts",
+    "phases": [
+     "P3"
+    ]
+   },
+   {
+    "runner": "playwright",
+    "title": "[MS-db-catalog-1] DB 카탈로그(파일 수집 · 수집 이력 · 테이블/컬럼 · 모델 비교 · 표준 준수) — 수집(모델러 김모델) @tmulti",
+    "ids": [
+     "MS-db-catalog-1"
+    ],
+    "file": "states/mockup-states.spec.ts",
+    "phases": [
+     "P5"
+    ]
+   },
+   {
+    "runner": "playwright",
+    "title": "[MS-db-catalog-2] DB 카탈로그(파일 수집 · 수집 이력 · 테이블/컬럼 · 모델 비교 · 표준 준수) — 수집 이력 @tmulti",
+    "ids": [
+     "MS-db-catalog-2"
+    ],
+    "file": "states/mockup-states.spec.ts",
+    "phases": [
+     "P5"
+    ]
+   },
+   {
+    "runner": "playwright",
+    "title": "[MS-db-catalog-3] DB 카탈로그(파일 수집 · 수집 이력 · 테이블/컬럼 · 모델 비교 · 표준 준수) — 테이블 · 컬럼 @tmulti",
+    "ids": [
+     "MS-db-catalog-3"
+    ],
+    "file": "states/mockup-states.spec.ts",
+    "phases": [
+     "P5"
+    ]
+   },
+   {
+    "runner": "playwright",
+    "title": "[MS-db-catalog-4] DB 카탈로그(파일 수집 · 수집 이력 · 테이블/컬럼 · 모델 비교 · 표준 준수) — Admin(이데이터) — 원천 관리 @tadm",
+    "ids": [
+     "MS-db-catalog-4"
+    ],
+    "file": "states/mockup-states.spec.ts",
+    "phases": [
+     "P5"
+    ]
+   },
+   {
+    "runner": "playwright",
+    "title": "[MS-db-catalog-5] DB 카탈로그(파일 수집 · 수집 이력 · 테이블/컬럼 · 모델 비교 · 표준 준수) — 기관 담당자(이현업) — 보기만 @town",
+    "ids": [
+     "MS-db-catalog-5"
+    ],
+    "file": "states/mockup-states.spec.ts",
+    "phases": [
+     "P5"
+    ]
+   },
+   {
+    "runner": "playwright",
+    "title": "[MS-db-catalog-6] DB 카탈로그(파일 수집 · 수집 이력 · 테이블/컬럼 · 모델 비교 · 표준 준수) — 판 없음(통합ERP) @tmulti",
+    "ids": [
+     "MS-db-catalog-6"
+    ],
+    "file": "states/mockup-states.spec.ts",
+    "phases": [
+     "P5"
+    ]
+   },
+   {
+    "runner": "playwright",
+    "title": "[MS-db-catalog-7] DB 카탈로그(파일 수집 · 수집 이력 · 테이블/컬럼 · 모델 비교 · 표준 준수) — 모델 비교(확정본) @tmulti",
+    "ids": [
+     "MS-db-catalog-7"
+    ],
+    "file": "states/mockup-states.spec.ts",
+    "phases": [
+     "P5"
+    ]
+   },
+   {
+    "runner": "playwright",
+    "title": "[MS-db-catalog-8] DB 카탈로그(파일 수집 · 수집 이력 · 테이블/컬럼 · 모델 비교 · 표준 준수) — 모델 비교(작업본 · 다름만) @tmulti",
+    "ids": [
+     "MS-db-catalog-8"
+    ],
+    "file": "states/mockup-states.spec.ts",
+    "phases": [
+     "P5"
+    ]
+   },
+   {
+    "runner": "playwright",
+    "title": "[MS-db-catalog-9] DB 카탈로그(파일 수집 · 수집 이력 · 테이블/컬럼 · 모델 비교 · 표준 준수) — 표준 준수 @tmulti",
+    "ids": [
+     "MS-db-catalog-9"
+    ],
+    "file": "states/mockup-states.spec.ts",
+    "phases": [
+     "P5"
+    ]
+   }
+  ]
+ },
+ "problems": [
+  "건너뛴 시험 4"
+ ]
+}
