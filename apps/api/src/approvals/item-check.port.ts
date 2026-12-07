@@ -9,7 +9,7 @@ import type { DictRequestItemInput } from './approvals-input.js';
 /**
  * 신청 검사 포트(D-036, T-P2-202b) — 사전 신청 항목의 rules 신청 검사(checkItem — 목업 app.js 1183줄)를 부르는 곳은 여기 하나.
  * 미리 검사(POST /dictionary/check)와 같은 ctx 조립(dict/dict-check.ctx.ts — F-362 종류 기준 · F-365 공통 표준 막음)을 같은 트랜잭션으로 읽는다.
- * 부르는 시점: 신청 트랜잭션 안, 예약 키 잠금 · 실행자 재검사 뒤 · INSERT 전. 반영 직전 재검사(203 APPR_APPLY)도 같은 포트를 쓴다(203 병합 뒤 연결).
+ * 부르는 시점: 신청 트랜잭션 안, 예약 키 잠금 · 실행자 재검사 뒤 · INSERT 전. 반영 직전 재검사(203 APPR_APPLY — apply.service)도 같은 포트를 쓴다(T-P2-203b · F-378 — 최종 값 · 반영 시점 ctx · excludeDocId).
  */
 export const APPR_ITEM_CHECK = Symbol('APPR_ITEM_CHECK');
 

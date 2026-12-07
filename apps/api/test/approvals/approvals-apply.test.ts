@@ -196,7 +196,7 @@ describe('[T-P2-203 수정 1] 재검사 보강', () => {
       it0({ kind: 'word', op: 'change', name: '설명만', abbr: 'X', itemId: 'W-2', itemVer: 1, after: { eng: 'e' } }),
       it0({ kind: 'word', op: 'add', name: '고객', abbr: 'old' }),
     ];
-    expect(applyLockKeys(items)).toEqual(['dict.final:term:고객번호:CUST_NO', 'dict.final:word:고객:OLD', 'dict.org_id:term', 'dict.org_id:word']);
+    expect(applyLockKeys(items)).toEqual(['dict.final:term:abbr:CUST_NO', 'dict.final:term:name:고객번호', 'dict.final:word:abbr:OLD', 'dict.final:word:name:고객', 'dict.org_id:term', 'dict.org_id:word']); // 이름 키 · 약어 키 따로(TP2203b-03)
   });
 
   it('[TP2203-02] 같은 문서에서 참조를 새로 만드는 항목이 있으면 그 도메인 · 단어의 사용 중지 · 삭제를 막는다(반영 뒤 참조 기준)', () => {
@@ -233,7 +233,7 @@ describe('[T-P2-203 수정 2] 최종 값 하나(computeFinals · lockPlan)', () 
     const f = facts({ current: new Map([[factKey('word', 'W-1'), { id: 'W-1', kind: 'word', ver: 1, status: 'active', name: '옛', abbr: 'REAL' }]]) });
     const fin = computeFinals([c], f);
     expect(fin.get(c.key)!.nameAbbr).toEqual({ name: '새', abbr: 'REAL' });
-    expect(lockPlan([c], fin)).toEqual({ keys: ['dict.final:word:새:REAL'], rows: [{ kind: 'word', id: 'W-1', update: true }] });
+    expect(lockPlan([c], fin)).toEqual({ keys: ['dict.final:word:abbr:REAL', 'dict.final:word:name:새'], rows: [{ kind: 'word', id: 'W-1', update: true }] });
   });
 
   it('[R1-02] 참조는 최종 참조 ID로 비교 — 동명 도메인 중 참조하지 않는 쪽의 사용 중지는 막지 않는다', () => {
@@ -267,7 +267,7 @@ describe('[T-P2-203 수정 3] 쓰기 · 신규 중복 재검사 · scope도 최�
     const fin = computeFinals([a], facts()).get(a.key)!;
     expect(fin.nameAbbr).toEqual({ name: '고객ＡＢ', abbr: 'CUST_AB' });
     expect(addValues('word', a.after, fin, 'W-O0001', refs0)).toMatchObject({ name: '고객ＡＢ', abbr: 'CUST_AB', chosung: 'ㄱㄱＡＢ' });
-    expect(lockPlan([a], computeFinals([a], facts())).keys).toContain('dict.final:word:고객AB:CUST_AB');
+    expect(lockPlan([a], computeFinals([a], facts())).keys).toEqual(expect.arrayContaining(['dict.final:word:name:고객AB', 'dict.final:word:abbr:CUST_AB']));
   });
 
   it('[R2-01] 신규 중복 재검사는 최종 값의 이름 · 약어로 판정한다(요청 이름 · 약어를 다시 읽지 않는다)', () => {
