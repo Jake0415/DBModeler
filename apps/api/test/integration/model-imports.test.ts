@@ -124,7 +124,7 @@ describe('통합: 엑셀 정의서 가져오기 BE(T-P2-302)', () => {
   }, 300_000);
   afterAll(async () => { await api?.close(); await pg?.stop(); fs.rmSync(files, { recursive: true, force: true }); delete process.env.FILES_DIR; });
 
-  it('[RV-R02] ① 올리기 → 읽기 작업 → ready · 계획 → 적용(새 영역) → 작업본에 엔터티 · imp · change_batches · before_import → 취소(영역째 30일 보관)', async () => {
+  it('[RV-R02][BH-import-excel-068][T-P2-302c] ① 올리기 → 읽기 작업 → ready · 계획 → 적용(새 영역) → 작업본에 엔터티 · imp · change_batches · before_import → 취소(영역째 30일 보관)', async () => {
     const data = await xlsx();
     const u = await upload('tmod', { areaName: '인사 신규' }, { name: '../정의서.xlsx', data });
     expect(u.status, JSON.stringify(u.body)).toBe(202);
@@ -158,6 +158,10 @@ describe('통합: 엑셀 정의서 가져오기 BE(T-P2-302)', () => {
     // 같은 멱등 키 재전송 = 같은 결과
     const again = await req('POST', `/model-imports/${id}/commit`, { who: 'tmod', body: { planSeq: 0 }, ifMatch: 2, idem: 'c2' });
     expect(again.body).toEqual(c.body);
+    // [BH-import-excel-068][T-P2-302c] 새 영역 설명 = 엑셀 ‘<올린 파일 이름>’에서 가져옴(목업 import-excel.html 633줄)
+    const ag = await req('GET', `/areas/${areaId}`, { who: 'tmod' });
+    expect(ag.status).toBe(200);
+    expect(ag.body.description).toBe('엑셀 ‘정의서.xlsx’에서 가져옴');
     const [cb] = await pg.db.select().from(CB).where(eq(CB.id, c.body.changeBatchId as string));
     expect(cb).toMatchObject({ areaId, ver: 1, kind: 'import_excel', seqFrom: 1, seqTo: 1, fileHash: row!.fileSha256 });
     const [cp] = await pg.db.select().from(CP).where(and(eq(CP.areaId, areaId), eq(CP.kind, 'before_import')));

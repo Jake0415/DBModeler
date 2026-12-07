@@ -7,7 +7,7 @@ import { AppError } from '../../src/common/errors.js';
 import { buildNewAreaDoc } from '../../src/model-imports/apply.js';
 import { displayName } from '../../src/model-imports/upload.service.js';
 import { keyPath } from '../../src/model-imports/access.js';
-import { planChanges, undoRemoveSet } from '../../src/model-imports/model-imports.service.js';
+import { AREA_DESC_MAX, importedAreaDescription, planChanges, undoRemoveSet } from '../../src/model-imports/model-imports.service.js';
 import { parseChoicesUpdate, parseCommit, parseIfMatch, parseIssuesQuery, parseTarget, parseUndo } from '../../src/model-imports/model-imports-input.js';
 
 // T-P2-302 — 입력 검사 · 새 영역 문서 만들기(적용 ㉠) · 계획 차이 목록 · 경로 안전.
@@ -114,5 +114,17 @@ describe('[TP2302-R1-03] 가져오기 취소 — 최종 삭제 집합 하나', (
     const r = undoRemoveSet({ created, live, edited: new Set(['E', 'a2']), alsoRemove: ['E'] });
     expect(r.removed('E')).toBe(false);
     expect(r.remove.has('a3')).toBe(false);
+  });
+});
+
+describe('[BH-import-excel-068][T-P2-302c] 새 영역 설명', () => {
+  it('엑셀 ‘<파일 이름>’에서 가져옴 — 목업 문구 그대로', () => {
+    expect(importedAreaDescription('정의서.xlsx')).toBe('엑셀 ‘정의서.xlsx’에서 가져옴');
+  });
+  it('길면 파일 이름을 잘라 최대 길이 안에 맞춘다(글자 단위)', () => {
+    const d = importedAreaDescription(`${'가'.repeat(2000)}.xlsx`);
+    expect([...d].length).toBe(AREA_DESC_MAX);
+    expect(d.startsWith('엑셀 ‘가')).toBe(true);
+    expect(d.endsWith('…’에서 가져옴')).toBe(true);
   });
 });

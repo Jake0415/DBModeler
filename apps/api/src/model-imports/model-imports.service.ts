@@ -38,6 +38,16 @@ type DraftRow = typeof D.$inferSelect;
 export interface ImportSummaryDto extends ModelDefPlanSummary { tables: number }
 export interface ModelImportDetailDto { batch: ModelImportDto; sheets: SheetMapping[]; summary: ImportSummaryDto | null }
 
+/** 새 영역 설명 최대 길이(영역 만들기 계약 description maxLength) */
+export const AREA_DESC_MAX = 1000;
+/** 엑셀 가져오기로 만든 새 영역의 설명 — 목업 import-excel.html 633줄 `엑셀 ‘${FILE}’에서 가져옴`(BH-import-excel-068). 길면 파일 이름을 잘라 최대 길이 안에 맞춘다(글자 단위). */
+export function importedAreaDescription(fileName: string): string {
+  const head = '엑셀 ‘', tail = '’에서 가져옴';
+  const room = AREA_DESC_MAX - [...head].length - [...tail].length;
+  const name = [...fileName];
+  return head + (name.length > room ? name.slice(0, room - 1).join('') + '…' : fileName) + tail;
+}
+
 const ACTION_LABEL: Record<string, string> = { add: '추가', skip: '건너뜀(이미 있음)', revive: '되살리기', exclude: '제외' };
 
 /** 계획이 달라진 표 목록(조각 PlanChange) — 테이블 동작 · 일치 대상 · 되살리기 · 관계 */
@@ -300,7 +310,7 @@ export class ModelImportsService {
   private async applyNewArea(tx: DbTx, actor: Actor, origin: WriteOrigin, b: BatchRow, d: DraftRow, plan: ModelDefPlan, ctx: PlanContext) {
     const dup = await tx.select({ id: AREA.id }).from(AREA).where(and(eq(AREA.systemCode, b.systemCode), eq(AREA.name, b.areaName!)));
     if (dup.length) throw fail('CONFLICT_DUPLICATE', { label: '업무 영역 이름' }, { field: 'areaName' });
-    const [area] = await tx.insert(AREA).values({ systemCode: b.systemCode, name: b.areaName!, description: '', createdBy: actor.id }).returning({ id: AREA.id });
+    const [area] = await tx.insert(AREA).values({ systemCode: b.systemCode, name: b.areaName!, description: importedAreaDescription(b.fileName), createdBy: actor.id }).returning({ id: AREA.id });
     const areaId = area!.id, ver = 1;
     const others = new Map<string, PlanEntity>();
     // 참조 엔터티로 옮길 원본 — 올린 사람이 열람할 수 있는 영역 확정본만(TP2302-04 — 계획도 못 보는 부모는 take하지 않는다)
@@ -316,7 +326,7 @@ export class ModelImportsService {
     }
     await tx.update(B).set({ status: 'applied', areaId, appliedAt: new Date(), changeBatchId, rev: b.rev + 1, updatedAt: new Date() }).where(eq(B.id, b.id));
     const c = built.built.counts;
-    await audit(tx, actor, origin, { act: '업무 영역 만들기', target: `${b.areaName} (${areaId})`, sysCode: b.systemCode, why: `${b.systemCode} · v1 작업 버전 · 엑셀 가져오기 ${b.fileName}`, after: { name: b.areaName, description: '', owner: null } }, '만들');
+    await audit(tx, actor, origin, { act: '업무 영역 만들기', target: `${b.areaName} (${areaId})`, sysCode: b.systemCode, why: `${b.systemCode} · v1 작업 버전 · 엑셀 가져오기 ${b.fileName}`, after: { name: b.areaName, description: importedAreaDescription(b.fileName), owner: null } }, '만들');
     await audit(tx, actor, origin, {
       act: '모델 엑셀 가져오기', target: `${b.areaName} (${areaId})`, sysCode: b.systemCode,
       why: `${b.fileName} · 테이블 ${c.tables} · 컬럼 ${c.columns} · 관계 ${c.relations}${plan.summary.excluded ? ` · 제외 ${plan.summary.excluded}` : ''}`,
