@@ -3,7 +3,8 @@ import { apiError, type Actor, type DictKind, type DictSearchItem } from '@neodb
 import { canUser, capTotal } from '@neodb/rules';
 import type { Pool } from 'pg';
 import { baseCtx } from '../auth/guards.js';
-import { POOL } from '../common/db.provider.js';
+import { DB, POOL, type Db } from '../common/db.provider.js';
+import { pendingForItem } from '../approvals/approvals.sql.js';
 import { AppError, fail } from '../common/errors.js';
 import { encodeDictCursor, type DictSearchQuery } from './dict.query.js';
 import { buildSearchSql, KIND_TABLE } from './dict.sql.js';
@@ -31,7 +32,7 @@ const ymd = (v: unknown): string | null => (v === null || v === undefined ? null
  */
 @Injectable()
 export class DictService {
-  constructor(@Inject(POOL) private readonly pool: Pool) {}
+  constructor(@Inject(POOL) private readonly pool: Pool, @Inject(DB) private readonly db: Db) {}
 
   /** 서비스 재검사 — 가드(@Can('dict.view'))를 지나도 실행 직전에 다시(설계 §3 · §7, audit/scope.ts와 같은 방식) */
   private recheck(actor: Actor): void {
@@ -161,8 +162,8 @@ export class DictService {
       id: r.id, kind, src: r.src, editionVer: r.edition_ver ?? null, status: r.status, ver: r.ver, name: r.name, abbr: r.abbr, eng: r.eng, description: r.description,
       synonyms: r.synonyms ?? [], forbidden: r.forbidden ?? [], enactRound: r.enact_round, updatedAt: iso(r.updated_at),
       word, domain, term, code, relations: rel,
-      // 계약: 사용처(P2 ④ attr_idx) · 이력 · 진행 중 신청(T-P2-201)이 채울 때까지 빈 배열
-      usages: [], history: [], pending: [],
+      // 계약: 사용처(P2 ④ attr_idx) · 이력(T-P2-203)이 채울 때까지 빈 배열. 진행 중 신청 = 이 항목을 수정 예약한 결재 중 문서(열람 판정 — 못 보면 visible: false, T-P2-202)
+      usages: [], history: [], pending: await pendingForItem(this.db, actor, kind, id),
     };
   }
 }

@@ -128,30 +128,17 @@ export function parseApprovalCreate(v: unknown): ApprovalCreateInput {
 
 export interface ApprActBodyInput { step?: LineStep; why?: string; items?: string[] }
 
-/** 행위별 본문 — 승인(사유 선택 · 자기 승인이면 전이표가 필수로) · 반려 · 항목별 반려 · 회수(사유 필수) */
+/**
+ * 행위별 본문 — 모양(모르는 칸 · 형식 · 길이)만 여기서 본다. 사유 필수 · 항목 필수는 판정 순서(rev → 끝남 → 단계 → 전이표 → 행위자 → 사유 → 항목)를 지키려고
+ * 전이표(apprTransition — REASON_REQUIRED · ITEMS_REQUIRED)가 판정한다. 공백만인 사유는 빈 사유('')로 넘긴다.
+ */
 export function parseActBody(act: Exclude<ApprAct, 'recheck_fail'>, v: unknown): ApprActBodyInput {
-  if (act === 'withdraw') {
-    const o = body(v, ['why']);
-    return { why: reasonOf(o) };
-  }
-  if (act === 'approve') {
-    const o = body(v ?? {}, ['step', 'why']);
-    const why = str(o, 'why', APPR_REASON_MAX);
-    const s = step(o);
-    return { ...(s ? { step: s } : {}), ...(why ? { why } : {}) };
-  }
-  if (act === 'reject') {
-    const o = body(v, ['step', 'why']);
-    const s = step(o);
-    return { ...(s ? { step: s } : {}), why: reasonOf(o) };
-  }
-  const o = body(v, ['step', 'why', 'items']);
+  const allowed = act === 'withdraw' ? ['why'] : act === 'reject_items' ? ['step', 'why', 'items'] : ['step', 'why'];
+  const o = body(v ?? {}, allowed);
   const s = step(o);
-  const why = reasonOf(o);
-  if (o.items === undefined) throw requiredSelect('items');
-  const items = strList(o, 'items', 1000);
-  if (!items || !items.length) throw requiredSelect('items');
-  return { ...(s ? { step: s } : {}), why, items };
+  const why = str(o, 'why', APPR_REASON_MAX);
+  const items = act === 'reject_items' ? strList(o, 'items', 1000) : undefined;
+  return { ...(s ? { step: s } : {}), ...(why !== undefined ? { why } : {}), ...(items ? { items } : {}) };
 }
 
 /* ---------- 결재 정책 ---------- */
