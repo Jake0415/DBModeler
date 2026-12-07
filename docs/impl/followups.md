@@ -329,5 +329,7 @@
 | F-322 | T-P2-404 보고 · D-033 | 2026-12-07 | 중간 | catalog.openapi.json catalogUpdateSystem x-errors | D-033 되돌리기 플래그(NEODB_POLICY_LOOSEN_REQUIRES_CONFIRM → 409)를 넣으려면 조각 x-errors에 CONFLICT_STATE 추가 필요 — 지금은 플래그 없음(바로 적용 + 감사만) | P2 계약 묶음 끝(T-P2-101b) · 늦어도 P4 두 사람 확인 | 열림 |
 | F-323 | T-P2-404 보고 | 2026-12-07 | 낮음 | packages/db src/index · apps/api test/integration/catalog.test.ts | seedCatalogDefaults가 @neodb/db 색인에서 안 내보내져 통합 시험이 상대 경로로 가져옴 | P2 계약 묶음 끝 | 열림 |
 | F-324 | T-P2-404 보고 | 2026-12-07 | 중간 | apps/api catalog · 공통 | Idempotency-Key를 계약에 필수로 적었지만 서버는 저장 · 중복 억제를 하지 않음(저장 표 없음 — 고유 제약 409로 대신). F-318(화면 키 재사용)과 같이 처리 | P2 묶음 끝(공통 멱등 저장 결정) | 열림 |
+| F-325 | T-P2-009 리뷰(TP2009-02) | 2026-12-07 | 중간 | scripts/test/release-bundle.test.ts:301 · 583 | 시간 초과 · Promise.all 한 분기 실패 뒤에도 남은 실행이 계속 — afterAll 폴더 삭제와 경합 · 멈춘 자식이 슬롯 점유. 009 수정 1에서 함께면 닫음 | 다음 도구 작업 | 열림 |
+| F-326 | T-P2-009 리뷰(TP2009-03) | 2026-12-07 | 낮음 | scripts/test/release-bundle.test.ts:454 | 이미지 표가 없을 때 가짜 docker inspect가 예전처럼 stderr에 파일 열기 오류를 내지 않음(종료 코드 · 결과는 같음) | 다음 도구 작업 | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
