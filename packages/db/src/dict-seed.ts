@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { runInNewContext } from 'node:vm';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import type { Db } from './index.js';
 import { codes, codeValues, commonEditions, domainClasses, domainGroups, domains, entityTerms, terms, words } from './schema-dict.js';
 
@@ -280,6 +280,22 @@ const CHUNK = 1000;
  * (같은 판 이름으로 다른 내용 = 원본이 바뀜 — 새 판 올리기는 P3 dict.common 흐름).
  */
 export async function loadCommonEdition(db: Db, d: CommonEditionData): Promise<LoadResult> {
+  const r = await loadInTx(db, d);
+  if (r.status === 'loaded') await settleDictIndexes(db);
+  return r;
+}
+
+/**
+ * 적재 뒤 정리 — 빈 표에 만든 GIN 색인에 1.7만 건을 한 번에 넣으면 행이 GIN 대기 목록(fastupdate pending list)에 쌓이고,
+ * 자동 VACUUM 전까지 플래너가 trigram 색인을 비싸게 봐 순차 검색한다(통합 시험에서 확인). 대기 목록을 색인에 합치고 통계를 만든다.
+ */
+export async function settleDictIndexes(db: Db): Promise<void> {
+  await db.execute(sql`select gin_clean_pending_list(i.indexrelid) from pg_index i join pg_class c on c.oid = i.indexrelid
+    join pg_namespace n on n.oid = c.relnamespace join pg_am a on a.oid = c.relam where n.nspname = 'dict' and a.amname = 'gin'`);
+  await db.execute(sql`analyze dict.domain_groups, dict.domain_classes, dict.domains, dict.codes, dict.code_values, dict.words, dict.terms, dict.entity_terms`);
+}
+
+async function loadInTx(db: Db, d: CommonEditionData): Promise<LoadResult> {
   const { ver, round: _r, baseDate: _b, sourceHash: _h, ...counts } = d.edition;
   return db.transaction(async (tx) => {
     const got = await tx.select({ hash: commonEditions.sourceHash }).from(commonEditions).where(eq(commonEditions.ver, ver)).for('update');
