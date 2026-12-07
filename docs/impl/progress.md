@@ -185,7 +185,7 @@
 | T-P2-206 | 시나리오 S-02 · S-03 · S-04(사전 신청 → 결재 → 반영 · 반려 · 회수 · 재신청 · 자기 승인) | P2 | 역할 시나리오 | L2 | 수정 2 중 | 재리뷰 1 높음 1(02 덜 고침 — 라우터 이동 직후 경합) · 01 · 03 해결 | claude-opus-5-5 · medium | [지시서](specs/T-P2-206.md) |
 | T-P2-206b | 206이 찾은 결함 2건 — ?redo= 다시 신청(FE) · 자기 승인 최종 단계 추가 이력(BE) | P2 | FE + BE | L1 | 재리뷰 1 중 | 206 수정 1에 포함 | claude-opus-5-5 · medium | [지시서](specs/T-P2-206b.md) |
 | T-P2-703 | DDL 출력(기본 = 최신 확정본) · 게이트 B(SC-37) · 산출물(SC-38) · 준수율 — D-041 | P2 | FE | L2 | 재리뷰 2 중 | 수정 2 7276988 — R1 높음 4 고침, 웹 시험 67 통과 | claude-opus-5-5 · medium | [지시서](specs/T-P2-703.md) |
-| T-P2-303 | 엑셀 정의서 가져오기 화면(SC-36a) | P2 | FE | L2 | 리뷰 중 | 구현 c3b4eb9 — 단위 49 · E2E 8 통과, 커버리지 92% | claude-opus-5-5 · medium | [지시서](specs/T-P2-303.md) |
+| T-P2-303 | 엑셀 정의서 가져오기 화면(SC-36a) | P2 | FE | L2 | 수정 1 중 | 리뷰 높음 6 → 5 채택(05 → F-443, 403b 의존) · 중간 3(09는 F-416과 함께, 07 · 08 → F-444 · 445) | claude-opus-5-5 · medium | [지시서](specs/T-P2-303.md) |
 | T-P2-601 | 스냅샷 · 해시 · 버전 상태 스키마 + API 계약(0009 · exports 포함 — D-040) | P2 | 계약 | L3 | 수정 1 중 | 리뷰 높음 6(마이그레이션 기존 행 · 해시 입력 타입 · 재신청 스냅샷 재사용 · 비교 기준 · 403/404 · sync 그룹) · 중간 4(07 → F-440) | claude-opus-5-5 · medium | [지시서](specs/T-P2-601.md) |
 | T-P2-701 | 산출물 · 표준 검사 계약(STD_STATUSES · CONFLICT_GATE_BLOCKED · F-010) | P2 | 계약 | L3 | 병합됨 | 수정 3 · 재리뷰 3 통과 · G4 통과(생성물 갱신 443f54b) | claude-opus-5-5 · medium | [지시서](specs/T-P2-701.md) |
 | T-P2-403a | apps/collab 앱 틀 · 의존성(@hocuspocus/server 4.9.0 · yjs) · 잠금 파일 | P2 | 계약 | L1 | 병합 | 통과 | claude-opus-5-5 · medium | [지시서](specs/T-P2-403a.md) · worktree t-p2-403a · 403 시작 조건(조정자 추가 2026-12-08) · 구현 fa23039 · 조정자 확인 · 병합 1f331f0(G4 build · typecheck · lint · vitest 3215 통과, main npm install) |
