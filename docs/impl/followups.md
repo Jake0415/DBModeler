@@ -383,5 +383,8 @@
 | F-376 | T-P2-204 리뷰 | 2026-12-07 | 중간 | apps/web/src/pages/dictionary/request/RequestPanel.tsx:100 | 결과 불명확 실패 뒤 패널을 닫았다 열면 같은 바구니를 새 Idempotency-Key로 보냄(F-318 · 05-api-contract:31) | P2 관문 전 FE 정리 | 열림 |
 | F-377 | T-P2-204 리뷰 | 2026-12-07 | 중간 | apps/web/test/dict-request-page.test.ts:271 · 335 | 시험 태그 BH-dictionary-064 · 195가 실제 기대 동작과 다른 것을 검사(_common §2-1) | 204 수정 중 손이 닿으면, 아니면 P2 관문(추적 판정) 전 | 열림 |
 | F-378 | T-P2-202b 보고 | 2026-12-07 | 높음 | apps/api/src/approvals/apply-recheck.ts · item-check.port.ts | 최종 승인 반영 직전 재검사에 rules checkItem(RulesItemCheck.check) 미연결 — 203이 main에 없어서 | 203 병합 직후 작은 작업 T-P2-203b(BE) — P2 관문 전 필수 | 열림 |
+| F-379 | T-P2-402b 리뷰(TP2402b-01) | 2026-12-07 | 중간 | packages/db/migrations/0007_model_store.sql:60 | 묶음 외래 키 3곳이 id만 검사 — 다른 영역 · 버전 묶음 참조 가능, 남은 참조가 대상 영역 영구 삭제를 막을 수 있음 → (area_id, ver, id) 복합 참조 | 다음 model 마이그레이션 작업(403 · 602 쪽 계약) — 데이터 생기기 전에 | 열림 |
+| F-380 | T-P2-402b 리뷰(TP2402b-02) | 2026-12-07 | 중간 | packages/db/test/integration/model-store.integration.ts | 0007 중간 실패 롤백 · 재실행(journal 한 번) 시험 없음(시험 계획 §1 T4) | [속도] P6(마이그레이션 시험 보강 묶음) | 열림 |
+| F-381 | T-P2-202b 리뷰(TP2202b-03) | 2026-12-08 | 중간 | apps/api approvals.service.ts:231 — 사전 신청 문서 번호 잠금 안에서 검사 데이터 조회 · 최대 1,000항목 판정을 수행해 다른 바구니 신청도 대기. 잠금을 번호 발급 직전으로 옮길 수 있는지 검증 | [속도] P6(성능 조정) | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
