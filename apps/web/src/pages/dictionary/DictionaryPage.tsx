@@ -524,10 +524,10 @@ export function DictionaryPage() {
                     data-ck={k}
                     aria-label={`${it.name} 선택`}
                     checked={picked.has(k)}
-                    aria-disabled={pickable(it) ? undefined : true}
+                    disabled={!pickable(it)}
                     title={pickable(it) ? undefined : pickWhy(it)}
                     onKeyDown={(e) => e.stopPropagation()}
-                    onChange={(e) => (pickable(it) ? togglePick(k, e.target.checked) : toast(pickWhy(it), 'info'))}
+                    onChange={(e) => togglePick(k, e.target.checked)}
                   />
                 </td>
               ) : null}

@@ -26,7 +26,9 @@ const MODES: ReadonlyArray<[Mode, string]> = [
   ['edit', '기존 항목 고치기'],
   ['basket', '바구니 열기'],
 ];
-const emptyRows = (): Record<GridKind, GridRow[]> => ({ word: [blankRow('word')], domain: [blankRow('domain')], term: [blankRow('term')], 'entity-term': [blankRow('entity-term')] });
+/** 빈 탭은 빈 행 3개(BH-dict-grid-010) */
+const three = (k: GridKind) => [blankRow(k), blankRow(k), blankRow(k)];
+const emptyRows = (): Record<GridKind, GridRow[]> => ({ word: three('word'), domain: three('domain'), term: three('term'), 'entity-term': three('entity-term') });
 const gridKey = (uid: string) => `neodb-grid-${uid}`;
 
 function loadRows(uid: string): Record<GridKind, GridRow[]> {
@@ -127,6 +129,11 @@ export function DictGridPage() {
   const setCell = (i: number, f: string, val: string) => setCur(cur.map((r, j) => (j === i ? { ...r, v: { ...r.v, [f]: val }, sent: false } : r)));
   const addRow = (n = 1) => setCur([...cur, ...Array.from({ length: n }, () => blankRow(tab))]);
   const delRow = (i: number) => setCur(cur.length > 1 ? cur.filter((_, j) => j !== i) : [blankRow(tab)]);
+  /** 행 복제(BH-dict-grid-045) — 바로 아래 같은 값 새 행 */
+  const dupRow = (i: number) => {
+    setCur([...cur.slice(0, i + 1), { rid: blankRow(tab).rid, v: { ...cur[i]!.v } }, ...cur.slice(i + 1)]);
+    focusCell(i + 1, 0);
+  };
   const focusCell = (i: number, c: number) => setTimeout(() => gbRef.current?.querySelector<HTMLElement>(`[data-r="${i}"][data-c="${c}"]`)?.focus(), 0);
 
   // 키보드(목업 단축키): Enter 다음 행 같은 칸(마지막이면 새 행) · Ctrl+Enter 행 추가 · 빈 행 Delete 삭제
@@ -203,6 +210,7 @@ export function DictGridPage() {
     else setRows(emptyRows());
   };
 
+  const tabRows = (k: GridKind) => (mode === 'basket' ? (bk?.[k] ?? []) : rows[k]).filter((r) => !isBlank(r)).length;
   const tabErr = (k: GridKind) => allStates[GRID_KINDS.findIndex(([x]) => x === k)]!.filter((x) => x.s === 'err').length;
 
   return (
@@ -289,7 +297,7 @@ export function DictGridPage() {
                 {GRID_KINDS.map(([k, l], i) => (
                   <button key={k} type="button" role="tab" aria-selected={tab === k} className={tab === k ? 'on' : ''} data-k={k} onClick={() => setTab(k)}>
                     <span className="stepn">{i + 1}</span>
-                    {l}
+                    {l} <span className="num muted">{tabRows(k)}</span>
                     {tabErr(k) ? <span className="terr">오류 {tabErr(k)}</span> : null}
                   </button>
                 ))}
@@ -308,13 +316,13 @@ export function DictGridPage() {
                 <table className="tbl grid" id="grid">
                   <thead id="gh">
                     <tr>
+                      <th>상태</th>
                       <th className="c-no">#</th>
                       {cols.map((c) => (
                         <th key={c.f} className={`w-${c.w}`}>
                           {c.l}
                         </th>
                       ))}
-                      <th>상태</th>
                       <th>
                         <span className="sr-only">행 작업</span>
                       </th>
@@ -325,6 +333,9 @@ export function DictGridPage() {
                       const st = states[i]!;
                       return (
                         <tr key={r.rid} className="gr" data-rid={r.rid}>
+                          <td className="c-st">
+                            {st.s === 'ok' ? <span className="badge b-success">정상</span> : st.s === 'sent' ? <span className="badge">담김</span> : st.s === 'err' ? <span className="msg er">{st.msg}</span> : <span className="caption muted">빈 행</span>}
+                          </td>
                           <td className="c-no">{i + 1}</td>
                           {cols.map((c, j) => {
                             const bad = st.s === 'err' && st.f === c.f;
@@ -357,14 +368,16 @@ export function DictGridPage() {
                               </td>
                             );
                           })}
-                          <td className="c-st">
-                            {st.s === 'ok' ? <span className="badge b-success">정상</span> : st.s === 'sent' ? <span className="badge">담김</span> : st.s === 'err' ? <span className="msg er">{st.msg}</span> : <span className="caption muted">빈 행</span>}
-                          </td>
                           <td className="c-act">
                             {!RO ? (
-                              <button className="iconbtn sm" type="button" aria-label={`${i + 1}행 지우기`} title="행 지우기" onClick={() => delRow(i)}>
-                                <Icon name="x" size={14} />
-                              </button>
+                              <>
+                                <button className="iconbtn sm" type="button" aria-label={`${i + 1}행 복제`} title="행 복제" onClick={() => dupRow(i)}>
+                                  <Icon name="copy" size={14} />
+                                </button>
+                                <button className="iconbtn sm" type="button" aria-label={`${i + 1}행 삭제`} title="행 삭제" onClick={() => delRow(i)}>
+                                  <Icon name="x" size={14} />
+                                </button>
+                              </>
                             ) : null}
                           </td>
                         </tr>

@@ -707,13 +707,19 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
         </div>
       </div>
       <div className="rp-foot">
+        {/* 목업 updateNeeds(app.js 3742줄): 막는 이유는 발 영역 앞 글자(role=status), [신청하기]는 비활성 */}
+        {block && !busy ? (
+          <span className="needs-msg" data-btn="rq-go" role="status">
+            {block}
+          </span>
+        ) : null}
         <span className="grow" />
         <button className="btn" type="button" onClick={props.onClose}>
           취소
         </button>
-        <DimButton id="rq-go" className="btn primary" reason={busy ? '신청하는 중입니다' : block} onClick={() => void submit()}>
+        <button className="btn primary" type="button" id="rq-go" disabled={!!block || busy} aria-disabled={block || busy ? true : undefined} aria-busy={busy || undefined} title={block ?? undefined} onClick={() => void submit()}>
           {rows.length ? `${rows.length}건 신청하기` : '신청하기'}
-        </DimButton>
+        </button>
       </div>
     </aside>
   );
