@@ -55,6 +55,7 @@
 | [D-001](decisions/D-001-flow-mockup.md) | 처음 표준화 흐름 목업 — 수정 5회 상한 뒤 남은 높음 2건 | 자체 결정: R6-1 기각(목업 일시 초안) · R6-2 보류(목업 동작 — 구현 T-P2-406에서 사양대로, F-019) | 아니오 | 확인됨 | 뒤집기 — R6-2 지금 고침 (사용자 2026-11-26) |
 | [D-042](decisions/D-042-p2-406-603-port-before-collab.md) | 406 · 603을 403 · 602 전에 포트로 먼저(D-041 방식) · 406 셋으로 나눔 · 406a 의존성 | 확인 — 조정자 결정(위임 모드) · 사후 검토 대기 |
 | [D-043](decisions/D-043-p2-605a-seed-no-catalog.md) | 시험 계정 시드는 catalog 시스템 · 영역 · 할당을 만들지 않음 — tbiz 할당은 606이 605 할당 저장 API로(기존 E2E 가정 유지) | 확인 — 조정자 결정(위임 모드) · 사후 검토 대기 |
+| [D-044](decisions/D-044-p2-605-assign-widen-test-seed.md) | 업무 담당 할당 넓히기는 409 유지(목업 gateHigh · D-017), 시험 할당은 시드 명령 e2e:seed:areas(개발 · e2e DB만) — D-043의 ‘605 API로 할당’ 대체 | 확인 — 조정자 결정(위임 모드) · 사후 검토 대기 |
 | 모델 화면 담당 모델 변경 | 처음 표준화 흐름 수정 2회차(L3) | Fable 5.2 사용 한도(11/29 07시 재설정)로 중단 → **Opus 5.5 · high로 이어 감** | 아니오 | 확인됨 | 확인 — Opus 5.5로 이어 가기 (사용자 2026-11-26) |
 | [고객 모델 요청 M-1 ~ M-9](../ux/review/model-requests/01-summary.md) | 중복 속성 해소 · 엑셀 최소 검증 · ‘추가만’ · PK 삭제 · 모델 검증 · 승인본 DDL · 표기 · 우선순위(LG-R07 · LG-R05 → W1) | 목업 동작 변경 + 26 §6-1 · 6-2 결정 변경 + 우선순위 변경 | 아니오 | 확인됨 | 확인 — 9개 모두 권장안대로, 목업 반영 지시 (사용자 2026-11-25) |
 
@@ -190,14 +191,14 @@
 | T-P2-303 | 엑셀 정의서 가져오기 화면(SC-36a) | P2 | FE | L2 | 병합됨 | a126cbe · G4 build · tc · lint · vitest 185파일 3808 · 통합 486 통과 | claude-opus-5-5 · medium | [지시서](specs/T-P2-303.md) |
 | T-P2-601b | 601 남은 계약 — 확정본 docId 규칙(F-449) · NOTIFY at 연도(F-450) | P2 | 계약 | L1 | 병합됨 | c411408 · 236af2f · G4 build · tc · lint · integ 499 · api:check · vitest(db 대응 표 수정 뒤 재실행 355/355) · 수정 2 · 재리뷰 2 통과 | claude-opus-5-5 · medium | [지시서](specs/T-P2-601b.md) |
 | T-P2-406a | 모델 캔버스 의존성(@xyflow/react · elkjs · model-doc · yjs) · vitest 별칭 | P2 | 계약 | L1 | 병합됨 | 887f2f9 · G4 build · tc · lint · vitest 3848/3849(dict-history BH-015 불안정 — 단독 18/18, F-447) · 리뷰 통과(F-456) | claude-opus-5-5 · medium | [지시서](specs/T-P2-406a.md) · D-042 |
-| T-P2-406 | 모델 캔버스 틀 · 엔터티/속성 편집 · IE 표기 · 밀도 · 성능(포트, D-042) | P2 | FE | L3 | 수정 중 | 수정 4(opus high — 재리뷰 3 회귀 높음 1) | claude-opus-5-5 · medium | [지시서](specs/T-P2-406.md) |
+| T-P2-406 | 모델 캔버스 틀 · 엔터티/속성 편집 · IE 표기 · 밀도 · 성능(포트, D-042) | P2 | FE | L3 | 리뷰 중 | 재리뷰 4(sol high · 수정 4 08760e6) | claude-opus-5-5 · medium | [지시서](specs/T-P2-406.md) |
 | T-P2-406c | 관계 · FK · LG-R07 · PK 삭제 · 물리 전환 · 게이트 A | P2 | FE | L3 | 대기(406 뒤) | — | claude-opus-5-5 · medium | [지시서](specs/T-P2-406c.md) |
 | T-P2-406g | 표 보기 · 사전 탭 · 다이어그램 보기 · 트리 · Ctrl+F | P2 | FE | L2 | 대기(406 뒤) | — | claude-opus-5-5 · medium | [지시서](specs/T-P2-406g.md) |
 | T-P2-603 | 확정 신청(PN-38) · 검증 패널 틀 · 결재함 모델 문서 · 제출 사본 탭(포트, D-042) | P2 | FE | L2 | 병합됨 | 8265744 · G4 build · tc · lint · vitest 3949 · 수정 3 · 재리뷰 3 통과(F-462 ~ 464) | claude-opus-5-5 · medium | [지시서](specs/T-P2-603.md) |
 | T-P2-302c | 엑셀 가져오기 새 영역 설명(BH-import-excel-068 — 304 발견) | P2 | BE | L1 | 병합됨 | 416af6a · G4 build · tc · lint · vitest 3862 · integ 499 · 리뷰 통과(F-465) | claude-opus-5-5 · medium | [지시서](specs/T-P2-302c.md) |
 | T-P2-304 | 시나리오 S-15 엑셀 정의서 가져오기(역할 시나리오) | P2 | 역할 시나리오 QA | L2 | 병합됨 | d220a96 · S-15 12/12 · G4 build · tc · lint · vitest(불안정 2건 F-447 — 단독 68/68) · F-457(602 뒤) | claude-opus-5-5 · medium | [지시서](specs/T-P2-304.md) |
-| T-P2-702 | outputs BE — DDL · 테이블 정의서(worker) · 준수율 · 내려받기 감사 | P2 | BE | L3 | 리뷰 중 | 재리뷰 2(수정 2 43522ae) | claude-opus-5-5 · medium | [지시서](specs/T-P2-702.md) |
-| T-P2-703b | 703 화면 임시 손 타입 · 가짜 서버를 실제 계약 타입으로(F-433 · F-442 · F-446) | P2 | FE | L1 | 대기(702 뒤, 704 전) | — | claude-opus-5-5 · medium | [지시서](specs/T-P2-702.md) |
+| T-P2-702 | outputs BE — DDL · 테이블 정의서(worker) · 준수율 · 내려받기 감사 | P2 | BE | L3 | 병합 중 | 25fbd65 · G4 실행 중 | claude-opus-5-5 · medium | [지시서](specs/T-P2-702.md) |
+| T-P2-703b | 703 화면 임시 손 타입 · 가짜 서버를 실제 계약 타입으로(F-433 · F-442 · F-446) | P2 | FE | L1 | 대기(702 뒤, 704 전) | — | claude-opus-5-5 · medium | [지시서](specs/T-P2-703b.md) |
 | T-P2-605a | 업무 검토 계약 — iam.user_areas · act attach_final · biz_unassigned(F-438) | P2 | 계약 | L2 | 병합됨 | 8af6fe7 · G4 통과(vitest 3959 · 통합 508 · api:check) | claude-opus-5-5 · medium | [지시서](specs/T-P2-605a.md) |
 | T-P2-605 | 업무 검토 단계 BE + FE · 모델 문서 부수 효과 포트 | P2 | BE + FE | L3 | 진행 중 | opus medium 시작 | claude-opus-5-5 · medium | [지시서](specs/T-P2-605.md) |
 | T-P2-602a | modelCheck · stdJudge · check_ver · F-379 · collab RPC 상수 + 603 계약 공백(F-455) | P2 | 계약 | L3 | 진행 중 | opus medium 시작(마이그레이션 0011) | claude-opus-5-5 · medium | [지시서](specs/T-P2-602a.md) |
