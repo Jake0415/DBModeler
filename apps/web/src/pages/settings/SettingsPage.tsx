@@ -16,7 +16,7 @@
  * - 발급 대기 중이거나 보이지 않은 발급 결과가 있으면 다른 화면으로의 이동(밀기 · 바꾸기 · 이력)도 미저장 확인과 같은 차단기로 묻는다(TP109-18)
  * 함께 지키는 규칙 줄(155 · 156줄)은 다른 탭의 내용이라 그리지 않는다.
  */
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react';
+import { startTransition, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react';
 import { useBlocker, useLocation, useSearchParams, type Blocker } from 'react-router';
 import type { UserItem } from '@neodb/api-client';
 import { ACCT_KIND, ROLE_NAME } from '@neodb/domain';
@@ -358,18 +358,24 @@ export function SettingsPage() {
   }, [sysDrafts]);
   // 다른 화면으로 이동(앱 안 링크 · 뒤로 · 앞으로) — 라우터가 멈추고 확인을 묻는다. 같은 화면 안(해시 탭 · 검색)과 세션 종료 표지 이동은 묻지 않는다
   const blocker = useBlocker((args) => leaveNeedsConfirm(needsConfirm(), args));
-  const blockerRef = useRef(blocker);
-  blockerRef.current = blocker;
   // 시스템 저장 성공으로 초안이 0이 되면(TP2405-R2-02) — 막힌 이동이 있고 사용자 탭에 붙잡을 것도 없으면 확인 창을 닫고 이어 간다.
-  // 저장 실패는 여기로 오지 않는다(확인 창 그대로)
-  useEffect(
-    () =>
-      sysDrafts.onDrained(() => {
-        const b = blockerRef.current;
-        if (b.state === 'blocked' && !hold.current) b.proceed();
-      }),
-    [sysDrafts],
-  );
+  // 저장 실패는 여기로 오지 않는다(확인 창 그대로).
+  // 알림 순간에는 판단하지 않는다(TP2405-R3-01) — 라우터는 차단 상태를 바로 바꾸고 다시 그리기는 전환(startTransition)으로 미루므로
+  // 그때 보이는 차단 상태는 옛것일 수 있다. ‘초안이 비었다’만 상태로 남기고, 그려진 최신 차단 상태를 보는 effect가 처리한다.
+  // 표시도 전환으로 세운다 — 라우터의 미뤄진 차단 변화와 같은 렌더에 함께 그려지게(옛 ‘막힘’과 섞이지 않게).
+  // 알림은 상태만 바꾸므로 저장 흐름(저장 결과 캐시 반영)을 끊지 않는다
+  const [drained, setDrained] = useState(false);
+  useEffect(() => sysDrafts.onDrained(() => startTransition(() => setDrained(true))), [sysDrafts]);
+  useEffect(() => {
+    if (!drained) return;
+    // 그 뒤 새 초안이 생겼으면 이 표시는 끝 — 다음 이동은 다시 묻는다
+    if (sysCount > 0) return setDrained(false);
+    // 아직 막힌 이동이 그려지지 않았으면 기다린다(막힌 직후 렌더 전에 저장이 끝난 경우)
+    if (blocker.state !== 'blocked') return;
+    setDrained(false);
+    // 사용자 탭에 붙잡을 것이 있으면 확인 창을 남긴다(이어 가기는 계정 저장 성공이 맡는다, TP109-10)
+    if (!uh.holding) blocker.proceed();
+  }, [drained, sysCount, blocker, uh.holding]);
   const leave: Leave = { blocker, report, drafts: sysDrafts };
   // 확인 창 문구 — 사용자 탭에 붙잡을 것이 있으면(또는 시스템 초안이 없으면) 계정 입력 문구, 시스템 초안만 있으면 시스템 변경 문구
   const sysOnly = !uh.holding && sysCount > 0;

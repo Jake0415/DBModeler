@@ -170,9 +170,10 @@ function SystemPane({ system, drafts, onSaved }: { system: System; drafts: SysDr
     if (r.ok) {
       // 초안 정리는 drafts가 — 응답 저장값 === 지금 마지막 입력일 때만 지운다. 그사이 탭 · 시스템을 바꿔 이 폼이 닫혔어도 같다
       // (TP2405-R1-02 · R2-01, 목업 settings.html 413 ~ 429 · 462). 열려 있는 폼은 새 저장값으로 다시 센다
+      // 저장 결과의 목록 캐시 반영을 먼저 끝낸다 — 초안 정리 · 막힌 이동 처리와 분리(TP2405-R3-01)
+      onSaved(r.data);
       drafts.settle(r.data);
       setSaved(hhmm());
-      onSaved(r.data);
       return;
     }
     drafts.fail(system.code);

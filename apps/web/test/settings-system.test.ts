@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // 설정 › 시스템 탭(SC-41) 화면 — 가짜 catalog 서버로 시스템 고르기 · DBMS 고정 · 명명 템플릿 · 타입 매핑 요약 · 최종 승인 · 업무 영역 · 등록 · 정보 창 · 오류 · 403
 import { afterEach, describe, expect, it } from 'vitest';
-import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { renderApp } from './render';
 import { area, fakeCatalog, sentOf, sys, typeMap } from './catalogServer';
 import { meOf } from './fixtures';
@@ -521,5 +521,67 @@ describe('수정 3 — 재리뷰 2 지적(TP2405-R2-01 · 02) · 초안 상태�
     expect(screen.getByRole('dialog', { name: '저장하지 않은 변경' })).toBe(dlg);
     expect(loc()).toBe('/settings');
     expect(unloadBlocked()).toBe(true);
+  });
+});
+
+describe('수정 4 — 재리뷰 3 지적(TP2405-R3-01) · 막힌 이동은 그려진 최신 차단 상태로 처리', () => {
+  const B = 'PK_%(TableName)';
+  /** act 안에서 초안이 0이 될 때까지(저장 응답이 처리될 때까지) 기다린다 — act가 끝나기 전이라 라우터의 차단 상태 변화는 아직 그려지지 않는다 */
+  const untilDrained = async () => {
+    for (let i = 0; i < 100 && unloadBlocked(); i++) await new Promise((r) => setTimeout(r, 10));
+    expect(unloadBlocked()).toBe(false);
+  };
+  /** 처리되지 않은 예외(비동기 저장 흐름의 거부 포함)를 모은다 */
+  const catchRejections = () => {
+    const errs: unknown[] = [];
+    const on = (e: unknown) => errs.push(e);
+    process.on('unhandledRejection', on);
+    return { errs, off: () => process.off('unhandledRejection', on) };
+  };
+  it('[TP2405-R3-01] 이동이 막힌 직후(확인 창을 그리기 전) 저장이 성공해도 막힌 이동을 이어 감', async () => {
+    const { f, release } = await openGated();
+    fireEvent.change($('#nm-pk'), { target: { value: B } });
+    fireEvent.click(screen.getByRole('button', { name: '저장' }));
+    await toUsersTab();
+    await act(async () => {
+      home().click(); // 라우터는 바로 막는다 — 다시 그리기는 act가 끝난 뒤
+      release();
+      await untilDrained();
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(loc()).toBe('/settings');
+    });
+    await waitFor(() => expect(loc()).toBe('/'));
+    expect(f.systems[0]!.naming.pk).toBe(B);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(unloadBlocked()).toBe(false);
+  });
+  it('[TP2405-R3-01] 확인 창 취소 직후(다시 그리기 전) 저장이 성공하면 — 예외 없음 · 이동 없음 · 저장 결과 반영', async () => {
+    const { f, release } = await openGated();
+    fireEvent.change($('#nm-pk'), { target: { value: B } });
+    fireEvent.click(screen.getByRole('button', { name: '저장' }));
+    await toUsersTab();
+    fireEvent.click(home());
+    const dlg = await screen.findByRole('dialog', { name: '저장하지 않은 변경' });
+    const cancel = within(dlg).getByRole('button', { name: '취소' });
+    const rej = catchRejections();
+    try {
+      await act(async () => {
+        cancel.click(); // 라우터는 바로 차단을 푼다 — 다시 그리기는 act가 끝난 뒤
+        release();
+        await untilDrained();
+      });
+      await new Promise((r) => setTimeout(r, 50));
+      expect(rej.errs).toEqual([]);
+    } finally {
+      rej.off();
+    }
+    expect(f.systems[0]!.naming.pk).toBe(B);
+    expect(loc()).toBe('/settings');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    // 저장 결과가 목록 캐시에 반영됨 — 돌아오면 서버 저장값 B, 남은 변경 없음
+    await toSysTab();
+    expect($<HTMLInputElement>('#nm-pk').value).toBe(B);
+    expect($('#sb-msg').textContent).not.toMatch(/저장하지 않은 변경/);
+    expect(unloadBlocked()).toBe(false);
   });
 });
