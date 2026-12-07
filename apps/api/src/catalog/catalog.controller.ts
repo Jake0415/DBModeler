@@ -31,7 +31,7 @@ export class CatalogController {
   @ApiOperation({ tags: ['catalog'], summary: OPS.catalogListSystems.summary, description: OPS.catalogListSystems.description })
   @ApiQuery(OPS.catalogListSystems.params.cursor)
   @ApiQuery(OPS.catalogListSystems.params.limit)
-  @ApiOkResponse({ description: '시스템 한 페이지', schema: ref('SystemPage') })
+  @ApiOkResponse({ description: '시스템 한 페이지 — 담당 시스템 먼저 → 이름(한국어 순) → 코드(R-18)', schema: ref('SystemPage') })
   @Get()
   listSystems(@CurrentActor() me: Actor, @Query() query: Record<string, unknown>) {
     return this.svc.listSystems(me, query ?? {});
@@ -100,7 +100,7 @@ export class AreasController {
   @ApiParam(OPS.areasList.params.code)
   @ApiQuery(OPS.areasList.params.cursor)
   @ApiQuery(OPS.areasList.params.limit)
-  @ApiOkResponse({ description: '업무 영역 한 페이지', schema: ref('AreaPage') })
+  @ApiOkResponse({ description: '영역 한 페이지 — 이름(한국어 순) → id', schema: ref('AreaPage') })
   @Get('systems/:code/areas')
   list(@CurrentActor() me: Actor, @Param('code') code: string, @Query() query: Record<string, unknown>) {
     return this.svc.listAreas(me, code, query ?? {});

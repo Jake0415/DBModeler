@@ -1215,7 +1215,7 @@ export type CatalogListSystemsData = {
     query?: {
         limit?: number;
         /**
-         * 앞 페이지 응답의 nextCursor. 첫 페이지는 비운다
+         * 앞 페이지 응답의 nextCursor(그 페이지 마지막 항목의 키 — 목록 정렬 순서에서 그 다음부터). 첫 페이지는 비운다
          */
         cursor?: string;
     };
@@ -1245,7 +1245,7 @@ export type CatalogListSystemsError = CatalogListSystemsErrors[keyof CatalogList
 
 export type CatalogListSystemsResponses = {
     /**
-     * 시스템 한 페이지
+     * 시스템 한 페이지 — 담당 시스템 먼저 → 이름(한국어 순) → 코드(R-18)
      */
     200: SystemPage;
 };
@@ -1428,7 +1428,7 @@ export type AreasListData = {
     query?: {
         limit?: number;
         /**
-         * 앞 페이지 응답의 nextCursor. 첫 페이지는 비운다
+         * 앞 페이지 응답의 nextCursor(그 페이지 마지막 항목의 키 — 목록 정렬 순서에서 그 다음부터). 첫 페이지는 비운다
          */
         cursor?: string;
     };
@@ -1462,7 +1462,7 @@ export type AreasListError = AreasListErrors[keyof AreasListErrors];
 
 export type AreasListResponses = {
     /**
-     * 업무 영역 한 페이지
+     * 영역 한 페이지 — 이름(한국어 순) → id
      */
     200: AreaPage;
 };
