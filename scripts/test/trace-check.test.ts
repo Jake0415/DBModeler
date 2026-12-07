@@ -2,11 +2,11 @@
 // 수정 1: 제목을 정적으로 알 수 없는 예상된 실패 선언(TP003-01) · 관문 판정 한 함수(TP003-02)
 // 수정 2: 예상된 실패를 실행 사실(vitest 리포터 기록 vitest-tasks.json)로 판정 — 정적 수집은 실행 사실이 없는 파일의 보조(TP003-01 · 04 · 05 · 06)
 import { afterAll, describe, expect, it } from 'vitest';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 // @ts-expect-error — .mjs 도구 스크립트(타입 선언 없음)
-import { exemptStatus, gateVerdict, mockupExemptRows, runFactFiles, runFactProblems, scanTestFiles, taskStatus, testDecls, testOutcomes, untaggedNonPassing } from '../trace-lib.mjs';
+import { exemptStatus, gateVerdict, mockupExemptRows, PLAYWRIGHT_AGENT_IGNORE, PLAYWRIGHT_IGNORE, playwrightIgnored, runFactFiles, runFactProblems, scanTestFiles, taskStatus, testDecls, testOutcomes, untaggedNonPassing } from '../trace-lib.mjs';
 // @ts-expect-error — .mjs 도구 스크립트(타입 선언 없음)
 import { buildTaskFile, parseTaskFile } from '../vitest-task-reporter.mjs';
 
@@ -542,5 +542,65 @@ describe('runFactProblems — 끝 관문: 실행 사실 기록을 판정에 쓸 
   it('vitest 결과 파일이 없으면 수는 견주지 않는다(vitest 결과 없음은 다른 판정이 알린다)', () => {
     const tasks = facts(base, { [a]: [{ name: '하나' }] });
     expect(runFactProblems({ tasks, results: [playwright('home.spec.ts', [])], base })).toEqual([]);
+  });
+});
+
+describe('Playwright 가 모으지 않는 e2e 파일 — seed.spec.ts · baseline 은 시험 파일 목록에서 빠진다(T-P1-24, P1 G6 1차 ‘실행 사실 없음’)', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'trace-pw-ignore-'));
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+  const put = (rel: string, text = "test('보통', async () => {});\n") => { mkdirSync(dirname(join(dir, rel)), { recursive: true }); writeFileSync(join(dir, rel), text); };
+  put('e2e/seed.spec.ts', "test('seed', async () => {});\n");
+  put('e2e/agents/seed.spec.ts');
+  put('e2e/baseline/mockups.spec.ts');
+  put('e2e/smoke/login.spec.ts', "test('연기: /login 이 열린다', async () => {});\n");
+  put('e2e/seeds.spec.ts');
+  put('e2e/baseline-notes.spec.ts');
+  put('e2e/states/seed.spec.helper.spec.ts');
+  put('packages/a/test/seed.spec.ts');
+  put('scripts/test/baseline/x.test.ts');
+
+  it('playwright.config.ts 의 baseIgnore(일반 · E2E_AGENTS=1)와 같은 패턴이다 — 설정을 바꾸면 이 시험이 알린다', () => {
+    const config = readFileSync(join(process.cwd(), 'playwright.config.ts'), 'utf8');
+    const m = config.match(/const baseIgnore = process\.env\.E2E_AGENTS === '1' \? (\[[^\]]*\]) : (\[[^\]]*\]);/);
+    expect(m, 'playwright.config.ts 에 baseIgnore 정의가 있어야 한다').not.toBeNull();
+    const list = (s: string) => JSON.parse(s.replace(/'/g, '"'));
+    expect(list(m![1])).toEqual(PLAYWRIGHT_AGENT_IGNORE);
+    expect(list(m![2])).toEqual(PLAYWRIGHT_IGNORE);
+  });
+
+  it('seed.spec.ts(어느 깊이든) · baseline 폴더 아래만 빠지고, 비슷한 이름 · e2e 밖 파일은 남는다', () => {
+    const { files, decls } = scanTestFiles(dir, ['packages', 'e2e', 'scripts'], {});
+    expect([...files].sort()).toEqual([
+      'e2e/baseline-notes.spec.ts',
+      'e2e/seeds.spec.ts',
+      'e2e/smoke/login.spec.ts',
+      'e2e/states/seed.spec.helper.spec.ts',
+      'packages/a/test/seed.spec.ts',
+      'scripts/test/baseline/x.test.ts',
+    ]);
+    expect(decls.some((d: { file: string }) => d.file === 'e2e/seed.spec.ts')).toBe(false);
+    expect(playwrightIgnored('e2e/seed.spec.ts', {})).toBe(true);
+    expect(playwrightIgnored('e2e/baseline/a/b.spec.ts', {})).toBe(true);
+    expect(playwrightIgnored('e2e/smoke/login.spec.ts', {})).toBe(false);
+  });
+
+  it('E2E_AGENTS=1 이면 설정처럼 seed.spec.ts 를 모은다(baseline 은 여전히 뺀다)', () => {
+    const { files } = scanTestFiles(dir, ['e2e'], { E2E_AGENTS: '1' });
+    expect(files).toContain('e2e/seed.spec.ts');
+    expect(files).toContain('e2e/agents/seed.spec.ts');
+    expect(files).not.toContain('e2e/baseline/mockups.spec.ts');
+  });
+
+  it('끝난 실행에서 seed.spec.ts 는 실행 사실 없음으로 나오지 않고, 결과가 없는 다른 태그 없는 시험 파일은 그대로 나온다', () => {
+    const { files } = scanTestFiles(dir, ['packages', 'e2e', 'scripts'], {});
+    const tasks = facts(dir, Object.fromEntries(files.filter((f: string) => !f.startsWith('e2e/')).map((f: string) => [f, [{ name: '통과', line: 1 }]])));
+    const pw = playwright('smoke/login.spec.ts', [{ title: '연기: /login 이 열린다', results: [{ status: 'passed' }] }]);
+    const results = [{ ...pw, json: { ...pw.json, config: { rootDir: join(dir, 'e2e') } } }];
+    const out = untaggedNonPassing({ results, tasks, files, ids, base: dir });
+    expect(out.filter((x: Item) => x.status === 'no-run-facts').map((x: Item) => x.file).sort()).toEqual([
+      'e2e/baseline-notes.spec.ts',
+      'e2e/seeds.spec.ts',
+      'e2e/states/seed.spec.helper.spec.ts',
+    ]);
   });
 });
