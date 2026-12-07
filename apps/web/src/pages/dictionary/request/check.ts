@@ -112,3 +112,21 @@ export const DEFAULT_CHECK: DictCheckPort = rulesCheckPort(null);
 
 export const blocking = (ps: readonly CheckProblem[]) => ps.filter((p) => p.lvl === 'block');
 export const warnings = (ps: readonly CheckProblem[]) => ps.filter((p) => p.lvl === 'warn');
+
+/* ---------- 서버 미리 검사(dictionaryCheckItems — POST /api/v1/dictionary/check, T-P2-202b) ----------
+ * 서버가 DB에서 ctx를 채워 같은 rules checkItems로 판정한다. 화면은 rules 포트 결과를 바로 보이고(즉시 표시), 서버 결과가 오면 그것으로 바꾼다 —
+ * 제출 전에는 서버 결과가 기준(목업 rq-go 686줄 checkDictDoc). 서버가 답하지 못하면(501 · 네트워크 · 5xx) 화면 결과로 진행하고 신청 때 서버 재검사가 막는다.
+ */
+import type { DictCheckRequest, DictCheckResult } from '@neodb/api-client';
+
+/** 요청 본문 — 바구니 행 그대로(변경 행은 바뀐 뒤 값) */
+export function checkBody(rows: readonly BasketRow[]): DictCheckRequest {
+  return { items: rows.map(toCheckItem) as DictCheckRequest['items'] };
+}
+/** 같은 바구니면 같은 서명 — 서버 결과가 지금 바구니의 것인지 가린다 */
+export const checkSig = (rows: readonly BasketRow[]): string => JSON.stringify(checkBody(rows).items);
+
+/** 서버 결과 → 항목 키별 문제 */
+export function problemsByKey(res: DictCheckResult): Record<string, CheckProblem[]> {
+  return Object.fromEntries(res.results.map((r) => [r.key, r.problems as CheckProblem[]]));
+}

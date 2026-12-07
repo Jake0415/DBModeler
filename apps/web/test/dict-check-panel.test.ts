@@ -76,3 +76,48 @@ describe('바구니 패널 · rules 검사', () => {
     expect($('#tm-abbr-h')!.textContent).toContain('자동 분석 준비 중');
   });
 });
+
+describe('서버 미리 검사(dictionaryCheckItems — 202b)', () => {
+  const local = rulesCheckPort(null);
+  const answer = (pick: (key: string, name: string) => Array<{ f: string; msg: string; lvl: 'block' | 'warn' }>) => (body: { items: Array<{ key: string; name: string }> }) => {
+    const results = body.items.map((x) => ({ key: x.key, problems: pick(x.key, x.name) }));
+    return { status: 200, body: { policyVer: 3, blocking: results.some((r) => r.problems.some((p) => p.lvl === 'block')), results } };
+  };
+  it('[D-036][MD-01][BH-dictionary-180] 서버 결과가 오면 줄 상태를 그것으로 바꾼다(화면 결과는 즉시 표시용)', async () => {
+    const f = mount([{ key: 'w', kind: 'word', op: 'add', name: '고객', abbr: 'CUST' }], local);
+    expect($('[data-key="w"] .qst')!.textContent).toBe('통과');
+    f.check = answer(() => [{ f: 'name', msg: '같은 이름이 사전에 있음(W-1) — 변경으로', lvl: 'block' }]);
+    fireEvent.change($('#rq-why')!, { target: { value: '사유 바꿈' } });
+    // 처음 물음은 501(답 없음) — 제출하면 지금 바구니로 서버에 새로 묻고, 그 결과가 줄 상태가 된다
+    fireEvent.click($('#rq-go')!);
+    await waitFor(() => expect($('[data-key="w"] .qst')!.textContent).toBe('막힘'));
+    expect($('[data-key="w"]')!.textContent).toContain('같은 이름이 사전에 있음(W-1) — 변경으로');
+    expect(f.checks.at(-1)!.items[0]).toMatchObject({ key: 'w', kind: 'word', name: '고객', abbr: 'CUST' });
+  });
+  it('[D-036][PN-12][BH-dictionary-187] 제출 전 서버 결과가 기준 — 막음이면 신청하지 않는다', async () => {
+    const f = mount([{ key: 'w', kind: 'word', op: 'add', name: '고객', abbr: 'CUST' }], local);
+    f.check = answer(() => [{ f: 'name', msg: 'REQ-2026-0007에서 같은 이름을 신청 중', lvl: 'block' }]);
+    fireEvent.click($('#rq-go')!);
+    await waitFor(() => expect($('#rq-warn')!.textContent).toContain('REQ-2026-0007에서 같은 이름을 신청 중'));
+    expect(f.sent).toHaveLength(0);
+  });
+  it('[D-036][PN-12] 서버가 답하지 못하면(501 껍데기) 화면 결과로 진행 — 신청은 서버 재검사가 막는다', async () => {
+    const f = mount([{ key: 'w', kind: 'word', op: 'add', name: '고객', abbr: 'CUST' }], local);
+    fireEvent.click($('#rq-go')!);
+    await waitFor(() => expect(f.sent).toHaveLength(1));
+    expect(f.checks.length).toBeGreaterThan(0);
+  });
+  it('[D-036][MD-13][BH-dictionary-137] 담을 때 서버가 막으면 담지 않고 그 문구', async () => {
+    const f = mount([], local);
+    f.check = answer((_k, name) => (name === '금지' ? [{ f: 'name', msg: "금칙어 — '허용'을(를) 쓰세요", lvl: 'block' }] : []));
+    fireEvent.change($('#wd-name')!, { target: { value: '금지' } });
+    fireEvent.change($('#wd-abbr')!, { target: { value: 'BAN' } });
+    fireEvent.click($('#add-word')!);
+    await waitFor(() => expect(f.checks).toHaveLength(1));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(document.querySelectorAll('#q-body tr[data-key]').length).toBe(0);
+    fireEvent.change($('#wd-name')!, { target: { value: '허용' } });
+    fireEvent.click($('#add-word')!);
+    await waitFor(() => expect(document.querySelectorAll('#q-body tr[data-key]').length).toBe(1));
+  });
+});

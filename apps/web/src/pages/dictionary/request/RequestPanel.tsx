@@ -20,7 +20,7 @@ import { eulReul } from '../fail';
 import { addRows, basketBlock, EMPTY_BASKET, newRowKey, OP_LABEL, orderRows, removeRow, type Basket, type BasketRow } from './basket';
 import { useBasket } from './basketStore';
 import { chgFields, chgOf, opRow } from './change';
-import { blocking, DEFAULT_CHECK, warnings, type CheckProblem, type DictCheckPort } from './check';
+import { blocking, checkBody, checkSig, DEFAULT_CHECK, problemsByKey, warnings, type CheckProblem, type DictCheckPort } from './check';
 import { addDraft, readDrafts, removeDraft, writeDrafts, type Draft } from './drafts';
 import { domainName, domainRow, domGuess, DOMAIN_TYPES, entityRow, termRow, TERM_DOMAINS, wordRow, type FormResult } from './forms';
 import { checkReason, requestBody, submitFailure } from './submit';
@@ -141,7 +141,13 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
     setMarks({});
   };
 
-  const add = (r: FormResult, reset: () => void) => {
+  /** 서버 미리 검사(dictionaryCheckItems) — 항목 키별 문제. 답하지 못하면(501 · 401 · 네트워크 · 5xx) null */
+  const serverCheck = async (list: readonly BasketRow[]): Promise<Record<string, CheckProblem[]> | null> => {
+    if (!list.length) return {};
+    const r = await api.call('dictionaryCheckItems', { body: checkBody(list) });
+    return r.ok && Array.isArray(r.data?.results) ? problemsByKey(r.data) : null;
+  };
+  const add = async (r: FormResult, reset: () => void) => {
     if ('error' in r) {
       setErr({ field: r.field, text: r.error });
       toast(r.error, 'danger');
@@ -152,6 +158,14 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
     if (probs.length) {
       setErr({ field: '', text: probs[0]!.msg });
       toast(probs[0]!.msg, 'danger');
+      return;
+    }
+    // 담을 때 서버 검사(사전 · 열린 신청까지) — 답하지 못하면 담고 신청 때 서버 재검사에 맡긴다
+    const sv = await serverCheck([...b.items, r.row]);
+    const sb = blocking(sv?.[r.row.key] ?? []);
+    if (sb.length) {
+      setErr({ field: '', text: sb[0]!.msg });
+      toast(sb[0]!.msg, 'danger');
       return;
     }
     const res = addRows({ ...b, id: b.id ?? newRowKey() }, [r.row]);
@@ -212,7 +226,26 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
   const setWhy = (key: string, why: string) => save({ ...b, items: b.items.map((x) => (x.key === key ? { ...x, why } : x)) });
 
   // 항목 검사(rules checkItem — check.ts 포트). 약어 중복 사유가 있으면 ‘비슷한 약어’ 경고는 답한 것으로 본다(목업 B3)
-  const probs = useMemo(() => Object.fromEntries(rows.map((r) => [r.key, check.check(r, rows)])) as Record<string, CheckProblem[]>, [rows, check]);
+  const local = useMemo(() => Object.fromEntries(rows.map((r) => [r.key, check.check(r, rows)])) as Record<string, CheckProblem[]>, [rows, check]);
+  // 서버 결과(같은 바구니 서명일 때만)가 있으면 그것이 기준, 없으면 화면 결과(즉시 표시)
+  const sig = useMemo(() => checkSig(rows), [rows]);
+  const [server, setServer] = useState<{ sig: string; probs: Record<string, CheckProblem[]> } | null>(null);
+  const probs = server && server.sig === sig ? server.probs : local;
+  useEffect(() => {
+    if (!rows.length) return;
+    let live = true;
+    // 입력이 멈춘 뒤(사유 · 바구니 줄 고침) 한 번
+    const t = setTimeout(() => {
+      void serverCheck(rows).then((p) => {
+        if (live && p) setServer({ sig, probs: p });
+      });
+    }, 400);
+    return () => {
+      live = false;
+      clearTimeout(t);
+    };
+    // eslint 규칙 없음 — rows는 sig로 대신 본다
+  }, [sig]);
   const isDupWarn = (p: CheckProblem) => p.lvl === 'warn' && p.f === 'abbr' && /비슷한 약어/.test(p.msg);
   const needDup = rows.some((r) => (probs[r.key] ?? []).some(isDupWarn));
   const [warn, setWarn] = useState<{ kind: 'block' | 'warn'; lines: Array<readonly [string, string[]]> } | null>(null);
@@ -235,18 +268,22 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
       return;
     }
     // 제출 검사 = 결재 재검사와 같은 규칙: 막는 문제는 올릴 수 없고, 경고는 한 번 더 누르면 올린다(목업 rq-go 686 ~ 700줄)
-    const bad = rows.map((r) => [r.name, blocking(probs[r.key] ?? []).map((x) => x.msg)] as const).filter(([, m]) => m.length);
+    // 제출 전 서버 결과가 기준 — 지금 바구니의 결과가 없으면 새로 묻고, 답하지 못하면 화면 결과로(신청 때 서버가 다시 막음)
+    const fresh = server && server.sig === sig ? server.probs : await serverCheck(rows);
+    if (fresh) setServer({ sig, probs: fresh });
+    const P = fresh ?? local;
+    const bad = rows.map((r) => [r.name, blocking(P[r.key] ?? []).map((x) => x.msg)] as const).filter(([, m]) => m.length);
     if (bad.length) {
       setWarn({ kind: 'block', lines: bad });
       return;
     }
     const ws = rows
       .filter((r) => r.op === 'add')
-      .map((r) => [r.name, warnings(probs[r.key] ?? []).filter((x) => !(b.dupWhy.trim() && isDupWarn(x))).map((x) => x.msg)] as const)
+      .map((r) => [r.name, warnings(P[r.key] ?? []).filter((x) => !(b.dupWhy.trim() && isDupWarn(x))).map((x) => x.msg)] as const)
       .filter(([, m]) => m.length);
-    const sig = JSON.stringify(ws);
-    if (ws.length && warnSeen.current !== sig) {
-      warnSeen.current = sig;
+    const wsig = JSON.stringify(ws);
+    if (ws.length && warnSeen.current !== wsig) {
+      warnSeen.current = wsig;
       setWarn({ kind: 'warn', lines: ws });
       return;
     }
@@ -457,7 +494,7 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
           </div>
           <div className="flex">
             <span className="grow" />
-            <button className="btn" type="button" id="add-entity" onClick={() => add(entityRow({ ...en, abbr: enAnalysis?.abbr ?? en.abbr, ...(enAnalysis ? { parts: enAnalysis.parts.map((p) => p.w) } : {}) }), () => setEn(E0))}>
+            <button className="btn" type="button" id="add-entity" onClick={() => void add(entityRow({ ...en, abbr: enAnalysis?.abbr ?? en.abbr, ...(enAnalysis ? { parts: enAnalysis.parts.map((p) => p.w) } : {}) }), () => setEn(E0))}>
               바구니에 담기
             </button>
           </div>
@@ -529,7 +566,7 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
           </div>
           <div className="flex">
             <span className="grow" />
-            <button className="btn" type="button" id="add-domain" onClick={() => add(domainRow(dm), () => setDm(D0))}>
+            <button className="btn" type="button" id="add-domain" onClick={() => void add(domainRow(dm), () => setDm(D0))}>
               바구니에 담기
             </button>
           </div>
@@ -581,7 +618,7 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
           </div>
           <div className="flex u-mt-8">
             <span className="grow" />
-            <button className="btn" type="button" id="add-word" onClick={() => add(wordRow(w), () => setW(W0))}>
+            <button className="btn" type="button" id="add-word" onClick={() => void add(wordRow(w), () => setW(W0))}>
               바구니에 담기
             </button>
           </div>
@@ -635,7 +672,7 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
               type="button"
               id="add-term"
               onClick={() =>
-                add(
+                void add(
                   termRow({
                     ...tm,
                     abbr: analysis?.ok ? analysis.abbr : tm.abbr,

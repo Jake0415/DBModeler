@@ -85,3 +85,13 @@ describe('사전 문맥이 없을 때(202b 연결 전) — 정책 필드 규칙�
     expect(DEFAULT_CHECK.analyze('고객번호', 'term', [])).toBeNull();
   });
 });
+
+describe('서버 미리 검사 본문 · 결과(202b)', () => {
+  it('[D-036] 본문은 바구니 행 그대로(CheckItem), 결과는 항목 키별로 · 서명은 같은 바구니면 같다', async () => {
+    const { checkBody, checkSig, problemsByKey } = await import('../src/pages/dictionary/request/check');
+    const rows: BasketRow[] = [row({ kind: 'word', name: '제출', abbr: 'SBMT' }), { key: 'c', kind: 'term', op: 'change', id: 'T-1', ver: 1, name: '고객번호', abbr: 'CUST_NO', chg: { 설명: ['', '새'] } }];
+    expect(checkBody(rows).items.map((x) => [x.kind, x.op, x.name])).toEqual([['word', 'add', '제출'], ['term', 'change', '고객번호']]);
+    expect(checkSig(rows)).toBe(checkSig(rows.map((r) => ({ ...r }))));
+    expect(problemsByKey({ policyVer: 3, blocking: true, results: [{ key: 'c', problems: [{ f: 'name', msg: 'm', lvl: 'block' }] }] })).toEqual({ c: [{ f: 'name', msg: 'm', lvl: 'block' }] });
+  });
+});
