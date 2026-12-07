@@ -377,5 +377,10 @@
 | F-370 | T-P2-103c · 205 보고 | 2026-12-07 | 중간 | apps/web/test(login · dict-page 등) | apps/web vitest 전체 실행 때 무작위 1건 시간 의존 실패(포커스 · 디바운스, 단독 통과) — 가짜 시계 · 대기 조건으로 안정화 | [속도] P2 관문(G6) 전 | 열림 |
 | F-371 | T-P2-201b 재리뷰 2(TP2201b-R2-01) | 2026-12-07 | 중간 | packages/db/src/dict-changes.ts | 공백 제거식이 목업(app.js:3873)과 공백 분류가 달라 NBSP 등 유니코드 공백이 든 이름을 붙여 찾을 때 결과가 다를 수 있음 | [속도] T-P2-205b(변경 내역 화면 E2E 때 확인) | 열림 |
 | F-372 | T-P2-102b 보고 | 2026-12-07 | 중간 | packages/db(dict.* name · chosung · abbr 정렬 규칙) | 5만 행 검색 일부(초성 2·3자 · 통합 3자 · 이름 1자 · 캡) p95 soft 기준 초과(공유 DB 잡음 — 조용한 재측정은 기준 안). 근본 해결 = 정렬 규칙 en_US → ko-x-icu(목록 순서 바뀜 · 목업 가나다순과 대조) 계약 작업 | [속도] G6에서 5만 재판정, 넘으면 계약 작업 신설(P6 성능 조정과 함께) | 열림 |
+| F-373 | T-P2-204 보고 | 2026-12-07 | 중간 | packages/api-client contract dict-changes(DictCheckResult) · apps/web dict-grid | 미리 검사 응답에 분해 결과(parts · 결합 약어)가 없어 용어 · 엔터티 약어 자동 채움(MD-06 · 07 · ST-R05)을 못 함 — 계약에 분해 결과 추가 검토. 직접 등록 표(dict-grid) 행 검사도 서버 미리 검사에 연결 안 됨 | 계약 묶음 T-P2-101b 또는 P3 | 열림 |
+| F-374 | T-P2-204 리뷰 | 2026-12-07 | 중간 | apps/web/src/pages/dictionary/request/submit.ts:69 | 약어 중복 사유가 경고 행이 아닌 모든 신규 단어에 붙음(BH-dictionary-182 · 195) | 204 수정 중 손이 닿으면, 아니면 P2 관문 전 | 열림 |
+| F-375 | T-P2-204 리뷰 | 2026-12-07 | 중간 | apps/web/src/pages/dictionary/request/RequestPanel.tsx:750 | 검사 배너 항목 이름에서 해당 행으로 이동 · 포커스 안 됨(BH-dictionary-196) | P2 관문 전 FE 정리 | 열림 |
+| F-376 | T-P2-204 리뷰 | 2026-12-07 | 중간 | apps/web/src/pages/dictionary/request/RequestPanel.tsx:100 | 결과 불명확 실패 뒤 패널을 닫았다 열면 같은 바구니를 새 Idempotency-Key로 보냄(F-318 · 05-api-contract:31) | P2 관문 전 FE 정리 | 열림 |
+| F-377 | T-P2-204 리뷰 | 2026-12-07 | 중간 | apps/web/test/dict-request-page.test.ts:271 · 335 | 시험 태그 BH-dictionary-064 · 195가 실제 기대 동작과 다른 것을 검사(_common §2-1) | 204 수정 중 손이 닿으면, 아니면 P2 관문(추적 판정) 전 | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
