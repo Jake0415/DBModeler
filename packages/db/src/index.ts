@@ -173,3 +173,4 @@ export * from './audit.js';
 export * from './appr.js';
 export * from './idempotency.js';
 export * from './dict-changes.js';
+export * from './model-store.js';

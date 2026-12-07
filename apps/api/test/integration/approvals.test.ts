@@ -190,7 +190,7 @@ describe('통합: 결재 API(T-P2-202)', () => {
     it('[ARCH-13.4] 같은 신규 항목을 두 바구니가 동시에 → 하나만 201, 다른 하나 409 CONFLICT_DUPLICATE(detail.items)', async () => {
       const [a, b] = await Promise.all([
         req('POST', '/approvals', { who: 'tmod', body: newBody([{ key: 'x', kind: 'word', op: 'add', name: '동시단어', abbr: 'SAME' }]) }),
-        req('POST', '/approvals', { who: 'tmodin', body: newBody([{ key: 'y', kind: 'word', op: 'add', name: '동시 단어', abbr: 'same' }]) }),
+        req('POST', '/approvals', { who: 'tmodin', body: newBody([{ key: 'y', kind: 'word', op: 'add', name: '동시단어', abbr: 'SAME' }]) }),
       ]);
       expect([a.status, b.status].sort()).toEqual([201, 409]);
       const lost = a.status === 409 ? a : b;

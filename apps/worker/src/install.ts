@@ -1,6 +1,7 @@
 // 설치 명령(npm run worker:install) — 소유 계정(DATABASE_OWNER_URL)으로 실행. 다시 실행해도 안전하다.
 // ① pg-boss 스키마 설치 · 판 올림 ② 등록표의 큐 만들기 · 설정 맞추기(partition 없음 — 표를 만들지 않는 DML)
-// ③ 앱 계정에 스키마 USAGE · 표 SELECT + 런타임이 쓰는 표만 쓰기(F-299 근거 표) · 시퀀스 · 함수 실행 권한(CREATE · TRUNCATE 없음)
+// ③ 등록표의 예약(cron) 등록 · 정의에서 뺀 예약 지우기(T-P2-203 — outbox.dispatch 1분 깨우기, 다시 실행해도 예약 하나)
+// ④ 앱 계정에 스키마 USAGE · 표 SELECT + 런타임이 쓰는 표만 쓰기(F-299 근거 표) · 시퀀스 · 함수 실행 권한(CREATE · TRUNCATE 없음)
 import pg from 'pg';
 import { PgBoss } from 'pg-boss';
 import { installBossOptions, PGBOSS_SCHEMA } from './boss.js';
@@ -131,6 +132,33 @@ export interface InstallResult {
   queues: string[];
   /** 이번에 새로 만든 큐 */
   created: string[];
+  /** 예약(cron)을 등록한 작업 */
+  scheduled: string[];
+}
+
+/** pg-boss 예약 API 중 설치가 쓰는 것 — 시험은 가짜로 */
+export interface ScheduleBoss {
+  schedule(name: string, cron: string, data: object, options: { tz: string }): Promise<void>;
+  unschedule(name: string): Promise<void>;
+  getSchedules(): Promise<Array<{ name: string; key?: string; cron?: string }>>;
+}
+
+/**
+ * 예약 맞추기(T-P2-203) — 정의에 cron이 있으면 schedule(이름, cron, {}, UTC): pg-boss는 (이름, 키) 하나에 한 행(upsert)이라 다시 실행해도 예약 하나.
+ * 등록표에 있지만 cron이 없는 작업의 옛 예약은 지운다(등록표가 정본). 등록표 밖 예약은 건드리지 않는다.
+ * 설치(소유 계정)만 부른다 — 런타임(앱 계정)은 pgboss.schedule 표에 SELECT · UPDATE(실행 시각)만 있다(F-299 근거 표).
+ */
+export async function syncSchedules(boss: ScheduleBoss, registry: JobRegistry): Promise<{ scheduled: string[]; removed: string[] }> {
+  const scheduled: string[] = [];
+  for (const d of registry.list()) {
+    if (!d.cron) continue;
+    await boss.schedule(d.name, d.cron, {}, { tz: 'UTC' });
+    scheduled.push(d.name);
+  }
+  const plain = new Set(registry.list().filter((d) => !d.cron).map((d) => d.name));
+  const removed = [...new Set((await boss.getSchedules()).map((s) => s.name).filter((n) => plain.has(n)))];
+  for (const n of removed) await boss.unschedule(n);
+  return { scheduled, removed };
 }
 
 export async function installWorkerSchema(opts: { ownerUrl: string; appRole: string; registry: JobRegistry; log: Logger }): Promise<InstallResult> {
@@ -141,6 +169,7 @@ export async function installWorkerSchema(opts: { ownerUrl: string; appRole: str
   boss.on('error', (e) => log.error('pg-boss 오류(설치)', { err: errText(e) }));
   await boss.start();
   const created: string[] = [];
+  let scheduled: string[] = [];
   try {
     for (const def of registry.list()) {
       const want = queueOptions(def);
@@ -156,6 +185,7 @@ export async function installWorkerSchema(opts: { ownerUrl: string; appRole: str
         await boss.updateQueue(def.name, { ...settings, retryDelayMax: want.retryDelayMax ?? null });
       }
     }
+    scheduled = (await syncSchedules(boss as unknown as ScheduleBoss, registry)).scheduled;
     const db = boss.getDb();
     const tables = (await db.executeSql(TABLES_SQL, [PGBOSS_SCHEMA])).rows as BossTable[];
     for (const sql of grantStatements(opts.appRole, PGBOSS_SCHEMA, tables)) await db.executeSql(sql);
@@ -163,6 +193,6 @@ export async function installWorkerSchema(opts: { ownerUrl: string; appRole: str
     await boss.stop({ graceful: false });
   }
   const queues = registry.list().map((d) => d.name);
-  log.info('worker 스키마 설치 완료', { schema: PGBOSS_SCHEMA, appRole: opts.appRole, queues, created });
-  return { queues, created };
+  log.info('worker 스키마 설치 완료', { schema: PGBOSS_SCHEMA, appRole: opts.appRole, queues, created, scheduled });
+  return { queues, created, scheduled };
 }

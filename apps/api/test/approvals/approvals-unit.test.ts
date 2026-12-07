@@ -186,11 +186,14 @@ describe('[TP2202-01] 목록 커서 — DB 마이크로초 시각 보존', () =>
   });
 });
 
-describe('[T-P2-202] 임시 포트(203 · 201b 전)', () => {
-  it('반영 포트 임시 구현은 500 SERVER_INTERNAL ‘반영 준비 중(T-P2-203)’', async () => {
-    const { ApplyStub } = await import('../../src/approvals/apply.stub.js');
-    const e = await new ApplyStub().applyFinal().then(() => null, (x: HttpException) => x);
-    expect(e!.getStatus()).toBe(500);
-    expect(e!.getResponse()).toMatchObject({ code: 'SERVER_INTERNAL', message: expect.stringMatching(/반영 준비 중\(T-P2-203\)/) });
+describe('[T-P2-203] 포트 바인딩', () => {
+  it('[ARCH-13.4] 반영 포트는 apply.service(T-P2-203 — 임시 구현 삭제) · 신청 검사 포트(D-036)는 rules checkItem(RulesItemCheck — T-P2-202b)', async () => {
+    const { ApprovalsModule } = await import('../../src/approvals/approvals.module.js');
+    const { APPR_APPLY } = await import('../../src/approvals/apply.port.js');
+    const { ApplyService } = await import('../../src/approvals/apply.service.js');
+    const { APPR_ITEM_CHECK, RulesItemCheck } = await import('../../src/approvals/item-check.port.js');
+    const providers = Reflect.getMetadata('providers', ApprovalsModule) as Array<{ provide?: unknown; useClass?: unknown }>;
+    expect(providers.find((p) => p.provide === APPR_APPLY)?.useClass).toBe(ApplyService);
+    expect(providers.find((p) => p.provide === APPR_ITEM_CHECK)?.useClass).toBe(RulesItemCheck);
   });
 });

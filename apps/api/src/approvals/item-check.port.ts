@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import type { DbTx } from '@neodb/db';
 import type { Actor, CheckProblem } from '@neodb/domain';
 import { hasBlocking, type RulesCtx } from '@neodb/rules';
-import { loadCheckEnv, runChecks, toCheckItem } from '../dict/dict-check.ctx.js';
+import { fillCodeValues, loadCheckEnv, runChecks, toCheckItem } from '../dict/dict-check.ctx.js';
 import { fail } from '../common/errors.js';
 import type { DictRequestItemInput } from './approvals-input.js';
 
@@ -33,6 +33,7 @@ export interface ItemCheckPort {
 export class RulesItemCheck implements ItemCheckPort {
   async check(tx: DbTx, me: Actor, ctx: RulesCtx, items: readonly DictRequestItemInput[], excludeDocId?: string): Promise<ItemCheckResult[]> {
     const checks = items.map((it) => toCheckItem({ ...it, itemId: it.itemId ?? null }));
+    await fillCodeValues(tx, checks);
     const env = await loadCheckEnv(tx, me, ctx, checks, excludeDocId);
     return runChecks(checks, env).filter((r) => hasBlocking(r.problems));
   }

@@ -34,24 +34,47 @@ const strs = (v: unknown): string[] | undefined => (Array.isArray(v) ? v.filter(
 const s = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined);
 
 /**
- * 결재 문서 항목 · 신청 입력 → 검사 항목. after(신청 값)에서 CheckItem 칸을 읽는다(같은 이름 — eng · desc · syn · forbid · isFormat · cls · scope · dg · fw · group · vals · codeScope · sys,
- * 사전 표 칸 이름 description · synonyms · forbidden도 받는다).
+ * 결재 문서 항목 · 신청 입력 → 검사 항목(변환기). 입력 = approvalsCreate DictRequestItem 계약 — 항목 칸 name · abbr · dom(+ 저장된 after.dom) · itemId와
+ * after(신청 값 — 사전 상세 응답과 같은 camelCase, 반영(apply.sql pickAfter FIELDS · apply-recheck 최종 값)이 쓰는 그 모양): name · abbr(바뀐 뒤 — 없으면 항목 칸) ·
+ *   eng · description · synonyms · forbidden · isFormat,
+ * 코드 scope('common' | 'system' — 공백 · 빈 값은 판정 없음) · targetSystem · values[{ value, meaning }].
+ * 출력 = rules CheckItem 내부 모양(desc · syn · forbid · codeScope · sys · vals[{ v, nm }]). 계약에 없는 칸은 읽지 않는다.
  */
 export function toCheckItem(r: { key: string; kind: CheckKind; op: DictItemOp; itemId?: string | null; name: string; abbr?: string; dom?: string; after?: Record<string, unknown> | null }): CheckItem {
   const a = r.after ?? {};
-  const out: CheckItem = { key: r.key, kind: r.kind, op: r.op, name: r.name, abbr: r.abbr ?? '' };
+  // 변경 항목은 바뀐 뒤 값으로 검사한다(CheckItem 계약) — 반영과 같이 after.name · after.abbr가 있으면 그것(앞뒤 공백은 다듬는다)
+  const out: CheckItem = { key: r.key, kind: r.kind, op: r.op, name: s(a.name)?.trim() || r.name, abbr: s(a.abbr)?.trim() || (r.abbr ?? '') };
   if (r.itemId) out.id = r.itemId;
   const dom = r.dom ?? s(a.dom);
   if (dom) out.dom = dom;
   const eng = s(a.eng); if (eng !== undefined) out.eng = eng;
-  const desc = s(a.desc) ?? s(a.description); if (desc !== undefined) out.desc = desc;
-  const syn = strs(a.syn) ?? strs(a.synonyms); if (syn) out.syn = syn;
-  const forbid = strs(a.forbid) ?? strs(a.forbidden); if (forbid) out.forbid = forbid;
+  const desc = s(a.description); if (desc !== undefined) out.desc = desc;
+  const syn = strs(a.synonyms); if (syn) out.syn = syn;
+  const forbid = strs(a.forbidden); if (forbid) out.forbid = forbid;
   if (typeof a.isFormat === 'boolean') out.isFormat = a.isFormat;
-  for (const k of ['cls', 'scope', 'dg', 'fw', 'group', 'sys'] as const) { const v = s(a[k]); if (v !== undefined) out[k] = v; }
-  if (a.codeScope === 'common' || a.codeScope === 'system') out.codeScope = a.codeScope;
-  if (Array.isArray(a.vals)) out.vals = a.vals.filter((v): v is { v: string; nm: string } => !!v && typeof v === 'object' && typeof (v as { v: unknown }).v === 'string').map((v) => ({ v: v.v, nm: String(v.nm ?? '') }));
+  if (r.kind === 'code') {
+    const scope = s(a.scope)?.trim();
+    if (scope === 'common' || scope === 'system') out.codeScope = scope;
+    const sys = s(a.targetSystem)?.trim();
+    if (sys) out.sys = sys;
+    if (Array.isArray(a.values)) {
+      out.vals = a.values
+        .filter((v): v is { value: string; meaning?: unknown } => !!v && typeof v === 'object' && typeof (v as { value?: unknown }).value === 'string')
+        .map((v) => ({ v: v.value, nm: typeof v.meaning === 'string' ? v.meaning : '' }));
+    }
+  }
   return out;
+}
+
+/**
+ * 코드 변경 · 미사용 · 삭제 항목의 after에 values가 없으면(코드값을 바꾸지 않는 변경) 지금 사전의 사용 중 코드값을 검사 값으로 채운다 —
+ * 신청 값은 바뀌는 칸만 싣는데(반영 changeSet) rules는 바뀐 뒤 전체 값을 보므로 ‘코드값이 없음’으로 잘못 막지 않게.
+ */
+export async function fillCodeValues(db: Q, items: CheckItem[]): Promise<void> {
+  const need = items.filter((it) => it.kind === 'code' && opOf(it) !== 'add' && it.id && it.vals === undefined);
+  if (!need.length) return;
+  const got = (await db.execute(sql`select code_id, value, meaning from dict.code_values where status = 'active' and code_id = any(${tarr(need.map((x) => x.id!))}) order by code_id, sort, value`)).rows as Array<{ code_id: string; value: string; meaning: string }>;
+  for (const it of need) it.vals = got.filter((g) => g.code_id === it.id).map((g) => ({ v: g.value, nm: g.meaning }));
 }
 
 export interface CheckEnv {
