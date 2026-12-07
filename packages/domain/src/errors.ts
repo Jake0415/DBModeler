@@ -46,6 +46,9 @@ export const ERROR_DEFS = [
   { code: 'VALIDATION_REQUIRED_INPUT', area: 'validation', status: 400, key: 'error.validation.requiredInput', basis: '디자인 가이드 §11.2 필수 값 안내 · mockups/login.html(ID를 입력하세요)' },
   { code: 'VALIDATION_REQUIRED_SELECT', area: 'validation', status: 400, key: 'error.validation.requiredSelect', basis: '디자인 가이드 §11.2 필수 값 안내(목록 · 날짜는 고르세요)' },
   { code: 'VALIDATION_FORMAT', area: 'validation', status: 400, key: 'error.validation.format', basis: 'ux/14 31줄(형식이 틀리면 막는다) · apps/api common/errors.ts bad()' },
+  { code: 'VALIDATION_FILE_TYPE', area: 'validation', status: 400, key: 'error.validation.fileType', basis: 'mockups/import-excel.html 776줄(.xlsx만) · ux/26 §2 ③' },
+  // 크기 초과는 413(Payload Too Large) — 업로드 단계에서 막는다(목업 777줄 10MB · 설계 §5.4 · §13.7)
+  { code: 'VALIDATION_FILE_TOO_LARGE', area: 'validation', status: 413, key: 'error.validation.fileTooLarge', basis: 'mockups/import-excel.html 777줄(10MB) · ux/26 §2 ③' },
   { code: 'VALIDATION_MALFORMED', area: 'validation', status: 400, key: 'error.validation.malformed', basis: `${ARCH} §6 REST JSON(요청 본문 형식)` },
   // 찾을 수 없음 — 404
   { code: 'NOT_FOUND', area: 'not_found', status: 404, key: 'error.notFound', basis: 'mockups/error.html 37줄(404)' },
@@ -53,6 +56,9 @@ export const ERROR_DEFS = [
   { code: 'CONFLICT_STALE_REVISION', area: 'conflict', status: 409, key: 'error.conflict.staleRevision', basis: `${ARCH} §6 188줄(낙관적 잠금 If-Match: rev)` },
   { code: 'CONFLICT_DUPLICATE', area: 'conflict', status: 409, key: 'error.conflict.duplicate', basis: 'ux/14 사용자 등록(ID 중복) · mockups app.js 중복 검사' },
   { code: 'CONFLICT_STATE', area: 'conflict', status: 409, key: 'error.conflict.state', basis: `${ARCH} §6 189줄(오류 응답 · message = §11.2 실패 형식) · §13.4 결재 전이표(실패 결과 · 승인 · 회수 경쟁은 문서 리비전 비교)` },
+  // 가져오기 — 적용 직전 다시 판정(26 §8-1 · R2-07 · ${ARCH} §5.4 · §13.7). detail = 바뀐 목록
+  { code: 'IMPORT_PLAN_CHANGED', area: 'conflict', status: 409, key: 'error.import.planChanged', basis: `ux/26 §8-1(실행 직전 최신본과 다시 비교 — 바뀐 목록을 보이고 멈춤) · ${ARCH} §5.4` },
+  { code: 'IMPORT_BLOCKED', area: 'conflict', status: 409, key: 'error.import.blocked', basis: 'ux/26 §8-3(파일 자체 오류 · 시스템 테이블명 유일은 계속 전체를 막음) · mockups/import-excel.html 629줄' },
   // 잠금(고정 중) — 409: 설계 §6 오류 상태에 423이 없다 → 충돌 계열 HTTP, 코드 LOCK_HELD로 구분(조정자 방향 TP103-04)
   { code: 'LOCK_HELD', area: 'lock', status: 409, key: 'error.lock.held', basis: `mockups/assets/app.js 3278줄(‘결재 중이라 편집할 수 없습니다 — 회수하거나 결재가 끝난 뒤 편집하세요’) · ${ARCH} §6` },
   // 서버

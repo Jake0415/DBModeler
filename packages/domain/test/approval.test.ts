@@ -1,11 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import {
-  APPR_ACTS, APPR_DENY_ERROR, APPR_DENY_REASONS, APPR_HIDDEN_ERROR, APPR_STEPS, DEFAULT_APPROVAL_POLICY, OUTBOX_MAX_ATTEMPTS,
+  APPR_ACTS, APPR_DENY_ERROR, APPR_DENY_REASONS, APPR_HIDDEN_ERROR, APPR_STEPS, DEFAULT_APPROVAL_POLICY, OUTBOX_MAX_ATTEMPTS, OUTBOX_TOPICS,
   apprActLabel, apprDocKey, isErrorCode, outboxRetryDelaySec,
 } from '../src/index.js';
 
 // T-P2-201 결재 계약 상수 · 문구(설계 §13.4 · §13.5).
 describe('결재 계약 상수', () => {
+  it('[ARCH-13.4] outbox 주제 — 결재 알림 · 사전 반영 · 엑셀 가져오기 읽기(T-P2-301 수정 2)', () => {
+    expect(OUTBOX_TOPICS).toEqual(['appr.notify', 'dict.applied', 'intake.read']);
+  });
+
   it('[ARCH-13.4] 단계 · 행위 · 거부 이유 → 오류 코드(모두 domain 코드)', () => {
     expect(APPR_STEPS).toEqual(['da', 'biz', 'final', 'done', 'rejected', 'withdrawn']);
     expect(APPR_ACTS).toEqual(['approve', 'reject', 'reject_items', 'withdraw', 'recheck_fail']);
