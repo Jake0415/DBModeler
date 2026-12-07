@@ -193,6 +193,26 @@ describe('새 업무 영역 창', () => {
     expect(s.body).toEqual({ name: '산출물 관리' });
     expect(s.headers.get('idempotency-key')).toBeTruthy();
   });
+  it('[F-318][BH-system-011] 네트워크 실패 · 5xx 뒤 같은 이름 재시도는 같은 Idempotency-Key, 409 확정 뒤에는 새 키', async () => {
+    const { f } = await openNew('tda');
+    f.queue.createArea = ['network', { status: 503, body: { code: 'SERVER_INTERNAL', message: 'x. y. z' } }, { status: 409, body: { code: 'CONFLICT_DUPLICATE', message: 'x. y. z', field: 'name' } }];
+    fireEvent.change(name(), { target: { value: '산출물' } });
+    const click = async (n: number, last = false) => {
+      fireEvent.click(document.querySelector('#ma-go')!);
+      await waitFor(() => expect(sentOf(f, 'POST', '/api/v1/systems/ERP/areas').length).toBe(n));
+      if (last) return;
+      await new Promise((r) => setTimeout(r, 30));
+      await waitFor(() => expect(document.querySelector<HTMLButtonElement>('#ma-go')?.disabled).toBe(false));
+    };
+    await click(1);
+    await click(2);
+    await click(3);
+    await click(4, true);
+    const keys = sentOf(f, 'POST', '/api/v1/systems/ERP/areas').map((s) => s.headers.get('idempotency-key'));
+    expect(keys[1]).toBe(keys[0]);
+    expect(keys[2]).toBe(keys[0]);
+    expect(keys[3]).not.toBe(keys[0]);
+  });
   it('[BH-system-013] 실행 시점 403 → 만들지 않고 ‘이 시스템에 업무 영역을 만들 권한이 없습니다’', async () => {
     const { f } = await openNew();
     f.queue.createArea = [{ status: 403, body: { code: 'FORBIDDEN_SCOPE', message: 'x. y. z' } }];

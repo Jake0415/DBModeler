@@ -18,6 +18,7 @@ import { canNow, meToActor, rulesCtxFor } from '../../session/access';
 import { authRedirect } from '../../session/authRedirect';
 import { safeReturnTo } from '../../session/returnTo';
 import { DropMenu } from '../../shell/DropMenu';
+import { useIdempotency } from '../../lib/idempotency';
 import { Icon } from '../../shell/icons';
 import { Reason } from '../../shell/Reason';
 import { flashState, useToast } from '../../shell/Toast';
@@ -59,7 +60,6 @@ const safeDecode = (v: string): string | null => {
     return null;
   }
 };
-const newKey = () => (typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `k${Date.now()}${Math.random()}`);
 
 /** 응답 오류 → 세션이면 로그인 · 403 화면으로, 아니면 문구 */
 function useFailHandler() {
@@ -84,7 +84,7 @@ function NewAreaDialog({ system, onClose }: { system: System; onClose: () => voi
   const [name, setName] = useState('');
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
-  const key = useRef(newKey());
+  const idem = useIdempotency();
   const go = async () => {
     const nm = name.trim();
     if (!canCreateName(nm) || busy) return;
@@ -94,13 +94,13 @@ function NewAreaDialog({ system, onClose }: { system: System; onClose: () => voi
       return;
     }
     setBusy(true);
-    const r = await api.call('areasCreate', { path: { code: system.code }, body: { name: nm }, headers: { 'Idempotency-Key': key.current } });
+    const r = await api.call('areasCreate', { path: { code: system.code }, body: { name: nm }, headers: { 'Idempotency-Key': idem.key(JSON.stringify([system.code, nm])) } });
     setBusy(false);
+    idem.settle(r);
     if (r.ok) {
       void nav(`/model?area=${encodeURIComponent(r.data.id)}`, { state: flashState(createdText(nm)) });
       return;
     }
-    key.current = newKey();
     const f = areaFailure(r, 'create');
     const text = onFail(f, r);
     if (text === null) return;
