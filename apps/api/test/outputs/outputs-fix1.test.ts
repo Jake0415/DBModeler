@@ -26,6 +26,8 @@ describe('[OUT-R04] 수정 1 — 파일 이름 · 커서 · 적용 판', () => {
       cur(['9999-99-99T99:99:99.999999Z', ID]),
       cur([at, '0f8c2a6e-1b3d-4c5e-8f7a-9b0c1d2e3f4']), // 35자
       cur([at, 'zzzzzzzz-zzzz-zzzz-zzzz-zzzzzzzzzzzz']),
+      cur(['0000-01-01T00:00:00.000000Z', ID]), // 연도 0000(Postgres가 받지 않음 — R1-03)
+      '', // 빈 커서(R1-03)
       cur([at, ID, 'x']), cur({ at, id: ID }), 'not-base64-json',
     ]) expect(code(() => decodeCursor(bad)), bad).toBe('VALIDATION_MALFORMED:cursor');
   });

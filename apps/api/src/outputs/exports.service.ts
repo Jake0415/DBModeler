@@ -50,7 +50,8 @@ export function decodeCursor(c: string): { at: string; id: string } {
     const v = JSON.parse(Buffer.from(c, 'base64url').toString('utf8')) as unknown;
     if (Array.isArray(v) && v.length === 2 && typeof v[0] === 'string' && typeof v[1] === 'string') {
       const [at, id] = v as [string, string];
-      if (CURSOR_AT_RE.test(at) && CURSOR_ID_RE.test(id)) {
+      // 연도 0000은 Date가 받아도 Postgres timestamptz가 받지 않는다(R1-03) — 0001 ~ 9999만
+      if (CURSOR_AT_RE.test(at) && !at.startsWith('0000') && CURSOR_ID_RE.test(id)) {
         const d = new Date(`${at.slice(0, 23)}Z`);
         // 2026-02-30처럼 없는 날짜는 Date가 넘겨 계산하므로 다시 글로 맞춰 본다
         if (!Number.isNaN(d.getTime()) && d.toISOString().slice(0, 19) === at.slice(0, 19)) return { at, id };
@@ -122,7 +123,8 @@ export class ExportsService {
       limit = Number(limRaw);
     }
     if (q.cursor !== undefined && typeof q.cursor !== 'string') throw fail('VALIDATION_MALFORMED', undefined, { field: 'cursor' });
-    let cur = typeof q.cursor === 'string' && q.cursor ? decodeCursor(q.cursor) : null;
+    // 빈 커서(cursor=)도 400 — 없음과 구분한다(R1-03)
+    let cur = typeof q.cursor === 'string' ? decodeCursor(q.cursor) : null;
     const b = await basisCtx(this.db, me);
     const { area } = await areaFor(this.db, b, areaId, 'model.view', '산출물 기록을 조회');
     const atUs = sql<string>`to_char(${X.at} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;

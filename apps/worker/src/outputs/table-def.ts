@@ -9,6 +9,7 @@ import path from 'node:path';
 import ExcelJS from 'exceljs';
 import { and, asc, eq } from 'drizzle-orm';
 import type pg from 'pg';
+import { drizzle } from 'drizzle-orm/node-postgres';
 import { schema, type Db } from '@neodb/db';
 import type { LogicalType } from '@neodb/domain';
 import { physType } from '@neodb/rules';
@@ -107,9 +108,6 @@ const poolOf = (d: TableDefDeps): pg.Pool => {
   return p;
 };
 
-/** 잡은 행 + 임대(그 연결의 세션 잠금) — 끝나면 release */
-interface Lease { row: typeof X.$inferSelect; release(): Promise<void> }
-
 async function logicalTypes(db: Db): Promise<LogicalType[]> {
   return (await db.select().from(LT).orderBy(asc(LT.ab))).map((r) => ({
     ab: r.ab, name: r.name, arg: r.arg, kind: r.kind, scope: r.scope, status: r.status, ...(r.dbms ? { dbms: r.dbms } : {}),
@@ -122,60 +120,87 @@ const sha256File = (file: string) => new Promise<string>((res, rej) => {
   createReadStream(file).on('data', (b) => h.update(b)).on('error', rej).on('end', () => res(h.digest('hex')));
 });
 
-/** queued 행 하나를 잡아 running으로 + 같은 트랜잭션에서 임대 잠금 — 없으면 null */
-export async function claimTableDef(d: TableDefDeps): Promise<Lease | null> {
+/**
+ * 작업 연결 하나(TP2702R1-01 · 02) — 한 번 도는 동안 회수 · 잡기 · 임대 잠금 · 만들기의 조회 · 갱신을 모두 이 연결 하나로 한다.
+ * 동시 작업 n개는 연결 n개만 쓰므로 풀이 작아도 서로 기다리다 막히지 않는다(남는 작업은 연결이 날 때까지 기다릴 뿐).
+ * 빌린 직후 error 리스너를 단다 — 연결이 끊기면(쉬는 중 · XLSX 쓰는 중) 처리되지 않은 이벤트로 프로세스가 죽지 않고 그 작업만 멈춘다.
+ * 반환은 finally 한 곳에서 정확히 한 번: 문제가 없으면 release(), 연결 장애 · 잠금 해제 실패 · 예외면 release(err)로 버린다(세션 잠금도 함께 풀린다).
+ */
+export async function withJobConnection<T>(d: TableDefDeps, fn: (db: Db, c: pg.PoolClient, broken: () => Error | null) => Promise<T>): Promise<T> {
   const c = await poolOf(d).connect();
-  let id: string | undefined;
+  let broken: Error | null = null;
+  const onError = (err: Error) => {
+    broken ??= err;
+    d.log?.warn('테이블 정의서 작업 연결이 끊겼습니다 — 이 작업을 멈춥니다', { err: err.message });
+  };
+  c.on('error', onError);
+  let thrown: Error | null = null;
   try {
-    await c.query('begin');
+    const db = drizzle(c, { schema }) as unknown as Db;
+    return await fn(db, c, () => broken);
+  } catch (err) {
+    thrown = err instanceof Error ? err : new Error(String(err));
+    throw err;
+  } finally {
+    c.off('error', onError);
+    const bad: Error | null = broken ?? thrown;
+    c.release(bad ?? undefined);
+  }
+}
+
+const lockSql = 'select pg_advisory_lock($1, hashtext($2::text))';
+const unlockSql = 'select pg_advisory_unlock($1, hashtext($2::text))';
+
+/** queued 행 하나를 잡아 running으로 + 같은 트랜잭션에서 임대 잠금(이 연결의 세션) — 없으면 null. 행 조회도 같은 연결 */
+async function claimOn(c: pg.PoolClient, db: Db): Promise<typeof X.$inferSelect | null> {
+  let id: string | undefined;
+  await c.query('begin');
+  try {
     const r = await c.query<{ id: string }>(`
       update outputs.exports set status = 'running'
       where id = (select id from outputs.exports where status = 'queued' and kind = 'table_def' order by at, id for update skip locked limit 1)
       returning id`);
     id = r.rows[0]?.id;
-    if (id) await c.query('select pg_advisory_lock($1, hashtext($2::text))', [TABLE_DEF_LEASE_CLASS, id]);
+    if (id) await c.query(lockSql, [TABLE_DEF_LEASE_CLASS, id]);
     await c.query('commit');
-  } catch (e) {
+  } catch (err) {
     await c.query('rollback').catch(() => {});
-    c.release(true);
-    throw e;
+    throw err;
   }
-  if (!id) { c.release(); return null; }
-  const leaseId = id;
-  const release = async () => {
-    try { await c.query('select pg_advisory_unlock($1, hashtext($2::text))', [TABLE_DEF_LEASE_CLASS, leaseId]); c.release(); } catch { c.release(true); }
-  };
-  const [row] = await d.db.select().from(X).where(eq(X.id, leaseId));
-  if (!row) { await release(); return null; }
-  return { row, release };
+  if (!id) return null;
+  const [row] = await db.select().from(X).where(eq(X.id, id));
+  if (!row) { await c.query(unlockSql, [TABLE_DEF_LEASE_CLASS, id]); return null; }
+  return row;
+}
+
+/** 회수에 성공한 행의 파일 — 쓰던 .part와 이름을 바꾼 .xlsx 둘 다(TP2702R1-04: 이름을 바꾼 뒤 done 전에 죽은 경우) */
+async function removeFiles(d: TableDefDeps, id: string): Promise<void> {
+  for (const k of [`exports/${id}.xlsx.part`, `exports/${id}.xlsx`]) await fs.rm(keyPath(d.filesDir, k), { force: true }).catch(() => {});
 }
 
 /** 쥔 worker가 없는 running 행 회수 → failed(파일 지움). 임대 잠금을 잡을 수 있으면 쥔 쪽이 없다 */
-export async function reclaimStale(d: TableDefDeps): Promise<number> {
-  const rows = await d.db.select({ id: X.id }).from(X).where(and(eq(X.kind, 'table_def'), eq(X.status, 'running')));
-  if (!rows.length) return 0;
-  const c = await poolOf(d).connect();
+async function reclaimOn(d: TableDefDeps, c: pg.PoolClient): Promise<number> {
+  const rows = (await c.query<{ id: string }>("select id from outputs.exports where kind = 'table_def' and status = 'running'")).rows;
   let n = 0;
-  try {
-    for (const { id } of rows) {
-      const got = (await c.query<{ ok: boolean }>('select pg_try_advisory_lock($1, hashtext($2::text)) as ok', [TABLE_DEF_LEASE_CLASS, id])).rows[0]?.ok;
-      if (!got) continue;
-      try {
-        const r = await c.query("update outputs.exports set status = 'failed' where id = $1 and status = 'running'", [id]);
-        if (r.rowCount) {
-          n++;
-          await fs.rm(keyPath(d.filesDir, `exports/${id}.xlsx.part`), { force: true }).catch(() => {});
-          d.log?.warn('테이블 정의서 작업을 회수했습니다 — 쥔 worker가 없음', { exportId: id });
-        }
-      } finally {
-        await c.query('select pg_advisory_unlock($1, hashtext($2::text))', [TABLE_DEF_LEASE_CLASS, id]);
+  for (const { id } of rows) {
+    const got = (await c.query<{ ok: boolean }>('select pg_try_advisory_lock($1, hashtext($2::text)) as ok', [TABLE_DEF_LEASE_CLASS, id])).rows[0]?.ok;
+    if (!got) continue;
+    try {
+      const r = await c.query("update outputs.exports set status = 'failed' where id = $1 and status = 'running'", [id]);
+      if (r.rowCount) {
+        n++;
+        await removeFiles(d, id);
+        d.log?.warn('테이블 정의서 작업을 회수했습니다 — 쥔 worker가 없음', { exportId: id });
       }
+    } finally {
+      await c.query(unlockSql, [TABLE_DEF_LEASE_CLASS, id]);
     }
-  } finally {
-    c.release();
   }
   return n;
 }
+
+/** 회수만(작업 연결 하나) */
+export const reclaimStale = (d: TableDefDeps): Promise<number> => withJobConnection(d, (_db, c) => reclaimOn(d, c));
 
 /** 한 행 만들기 — done이면 파일 키, 실패면 failed(파일 지움) */
 export async function buildOne(d: TableDefDeps, row: typeof X.$inferSelect): Promise<'done' | 'failed'> {
@@ -214,20 +239,24 @@ export async function buildOne(d: TableDefDeps, row: typeof X.$inferSelect): Pro
   }
 }
 
-/** 한 번 돌기 — 쥔 worker가 없는 running 행 회수 → queued가 없을 때까지 하나씩(만드는 동안 임대를 쥔다) */
+/** 한 번 돌기 — 작업 연결 하나로 회수 → queued가 없을 때까지 하나씩(만드는 동안 그 연결이 임대를 쥔다) */
 export async function runTableDefQueue(d: TableDefDeps, o: { signal?: AbortSignal; max?: number } = {}): Promise<{ done: number; failed: number; stale: number }> {
-  const stale = await reclaimStale(d);
-  let done = 0, failed = 0;
-  for (let i = 0; i < (o.max ?? 1000) && !o.signal?.aborted; i++) {
-    const lease = await claimTableDef(d);
-    if (!lease) break;
-    try {
-      if ((await buildOne(d, lease.row)) === 'done') done++; else failed++;
-    } finally {
-      await lease.release();
+  return withJobConnection(d, async (db, c, broken) => {
+    const jd: TableDefDeps = { ...d, db };
+    const stale = await reclaimOn(d, c);
+    let done = 0, failed = 0;
+    for (let i = 0; i < (o.max ?? 1000) && !o.signal?.aborted; i++) {
+      const row = await claimOn(c, db);
+      if (!row) break;
+      // buildOne은 실패를 failed로 바꿔 돌려준다. 그래도 예외가 나면 withJobConnection이 연결을 버려 잠금이 함께 풀린다
+      if ((await buildOne(jd, row)) === 'done') done++; else failed++;
+      const err = broken();
+      // 연결이 끊겼으면 잠금 해제를 보내지 않는다 — 연결을 버리면 세션 잠금이 풀리고, 남은 running 행은 다른 worker가 회수한다
+      if (err) throw err;
+      await c.query(unlockSql, [TABLE_DEF_LEASE_CLASS, row.id]);
     }
-  }
-  return { done, failed, stale };
+    return { done, failed, stale };
+  });
 }
 
 export function createTableDefJob(getDeps: () => TableDefDeps): JobDefinition<Record<string, never>> {

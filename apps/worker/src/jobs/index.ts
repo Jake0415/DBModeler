@@ -7,6 +7,7 @@ import { startOutboxWake, type OutboxWake } from '../intake/wake.js';
 import { createTableDefJob, TABLE_DEF_JOB } from '../outputs/table-def.js';
 import { startExportWake, type ChannelWake } from '../outputs/table-def-wake.js';
 import { createLogger } from '../log.js';
+import { loadWorkerConfig, WORKER_DEFAULTS } from '../config.js';
 import { createOutboxDispatchJob, OUTBOX_DISPATCH } from './outbox.js';
 import { createRegistry, type JobDefinition, type JobSender } from './registry.js';
 
@@ -37,9 +38,13 @@ const intakeRead = createIntakeReadJob(() => ({ db: appDb(), filesDir: filesDir(
 /** 테이블 정의서 만들기(T-P2-702) — 작업 줄 = outputs.exports 행. pg_notify 깨우기 + 1분 cron 안전망 */
 /** 산출물 작업 로그(TP2702-10) — 한 줄 JSON에 산출물 id · 실패 원인(buildOne · reclaimStale · 깨우기가 쓴다) */
 const outputsLog = createLogger();
-/** 테이블 정의서 전용 drizzle(앱 계정, 연결 3) — 만드는 동안 임대 연결 하나를 쥐므로 엑셀 정의서 읽기 풀과 나눈다 */
+/**
+ * 테이블 정의서 전용 drizzle(앱 계정) — 작업 하나는 연결 하나만 쓴다(TP2702R1-01: 회수 · 잡기 · 임대 · 만들기 모두 그 연결).
+ * 풀 크기 = 동시 실행 수(WORKER_CONCURRENCY)라 동시 작업이 모두 연결을 얻는다. 엑셀 정의서 읽기 풀과 나눈다.
+ */
 let outputsDb: Db | undefined;
-const tableDefDb = (): Db => (outputsDb ??= createDb(dbUrl(), 3).db);
+const tableDefPoolSize = (): number => { try { return loadWorkerConfig(process.env).concurrency; } catch { return WORKER_DEFAULTS.concurrency; } };
+const tableDefDb = (): Db => (outputsDb ??= createDb(dbUrl(), tableDefPoolSize()).db);
 const tableDef = createTableDefJob(() => ({ db: tableDefDb(), filesDir: filesDir(), log: outputsLog }));
 
 export const productionJobs: readonly JobDefinition<never>[] = [

@@ -6,11 +6,11 @@ import ExcelJS from 'exceljs';
 import { and, eq, sql } from 'drizzle-orm';
 import * as Y from 'yjs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { schema } from '@neodb/db';
+import { createDb, schema } from '@neodb/db';
 import { SNAP_HASH_LABEL_RE, type Role } from '@neodb/domain';
 import { addEntity, createDoc, SCHEMA_VER } from '@neodb/model-doc';
 import { seedCatalogDefaults } from '../../../../packages/db/src/catalog-seed.js';
-import { runTableDefQueue, TABLE_DEF_LEASE_CLASS } from '../../../worker/src/outputs/table-def.js';
+import { runTableDefQueue, TABLE_DEF_LEASE_CLASS, withJobConnection } from '../../../worker/src/outputs/table-def.js';
 import { startExportWake } from '../../../worker/src/outputs/table-def-wake.js';
 import { insertExport, ExportMismatchError } from '../../src/outputs/outputs.sql.js';
 import { PW, addUser, appUrl, interleave, startApi, until, type TestApi } from './api.js';
@@ -462,6 +462,62 @@ describe('통합: outputs BE(T-P2-702)', () => {
     let stale = 0;
     await until(async () => { stale += (await runTableDefQueue({ db: pg.db, filesDir: files })).stale; return stale > 0; }, '연결이 끊긴 뒤 회수', 10_000);
     expect(stale).toBe(1);
+    expect((await pg.db.select({ s: X.status }).from(X).where(eq(X.id, id)))[0]!.s).toBe('failed');
+  });
+
+  it('[OUT-R04] 수정 2 TP2702R1-01 — 동시 작업 3건 · 풀 연결 3(동시 실행 수 = 풀 크기 경계)이 서로 기다려 막히지 않고 모두 끝난다', async () => {
+    const ids: string[] = [];
+    for (let i = 0; i < 3; i++) ids.push((await req('POST', `/areas/${A.a}/exports`, { who: 'tmod', body: { kind: 'table_def' }, idem: `td-conc-${i}` })).body.id as string);
+    const w = createDb(appUrl(pg), 3);
+    try {
+      const deps = { db: w.db, filesDir: files };
+      const all = Promise.all([0, 1, 2].map(() => runTableDefQueue(deps, { max: 1 })));
+      const timeout = new Promise<'막힘'>((r) => setTimeout(() => r('막힘'), 20_000));
+      const got = await Promise.race([all, timeout]);
+      expect(got).not.toBe('막힘');
+      const res = got as Array<{ done: number; failed: number }>;
+      expect(res.reduce((n, r) => n + r.done, 0)).toBe(3);
+      const st = await pg.db.select({ id: X.id, s: X.status }).from(X).where(sql`${X.id} in (${sql.join(ids.map((x) => sql`${x}::uuid`), sql`, `)})`);
+      expect(st.map((r) => r.s)).toEqual(['done', 'done', 'done']);
+      expect([w.pool.waitingCount, w.pool.totalCount - w.pool.idleCount]).toEqual([0, 0]);
+    } finally {
+      await w.pool.end();
+    }
+  }, 60_000);
+
+  it('[OUT-R04] 수정 2 TP2702R1-02 — 작업 연결 오류 이벤트(서버가 끊음) · 조회 실패 뒤에도 프로세스가 죽지 않고 풀 연결이 원상(크기 1 풀을 다시 빌릴 수 있다)', async () => {
+    const w = createDb(appUrl(pg), 1);
+    const warns: string[] = [];
+    const deps = { db: w.db, filesDir: files, log: { info: () => {}, warn: (m: string) => { warns.push(m); } } };
+    try {
+      // ① 연결이 끊김 — error 이벤트를 받고, 다음 조회가 실패하면 그 작업만 멈춘다
+      await expect(withJobConnection(deps, async (_db, c) => {
+        await pg.pool.query('select pg_terminate_backend($1)', [(c as unknown as { processID: number }).processID]);
+        await new Promise((r) => setTimeout(r, 300));
+        await c.query('select 1');
+      })).rejects.toThrow();
+      expect(warns.some((m) => m.includes('연결이 끊겼습니다'))).toBe(true);
+      // ② 조회 실패(없는 표) — 연결을 한 번만 돌려준다(버림)
+      await expect(withJobConnection(deps, (_db, c) => c.query('select * from outputs.no_such_table'))).rejects.toThrow();
+      expect([w.pool.waitingCount, w.pool.totalCount - w.pool.idleCount]).toEqual([0, 0]);
+      // ③ 같은 크기 1 풀에서 다시 빌려 일한다 — 새거나 막혔으면 여기서 멈춘다
+      const ok = await Promise.race([withJobConnection(deps, async (db) => (await db.select({ id: X.id }).from(X).limit(1)).length), new Promise<string>((r) => setTimeout(() => r('막힘'), 10_000))]);
+      expect(ok).toBe(1);
+    } finally {
+      await w.pool.end();
+    }
+  });
+
+  it('[OUT-R04] 수정 2 TP2702R1-04 — 이름을 바꾼 .xlsx까지 쓰고 done 전에 죽은 행을 회수하면 .part · .xlsx 둘 다 지운다', async () => {
+    const [src] = await pg.db.select().from(X).where(eq(X.kind, 'table_def')).limit(1);
+    const id = randomUUID();
+    const rest: Record<string, unknown> = { ...src! };
+    for (const k of ['id', 'at', 'status', 'fileKey', 'fileSha256', 'bytes']) delete rest[k];
+    await pg.owner.db.insert(X).values({ ...(rest as typeof src & object), id, status: 'running', fileKey: null, fileSha256: null, bytes: null });
+    fs.mkdirSync(path.join(files, 'exports'), { recursive: true });
+    for (const f of [`${id}.xlsx`, `${id}.xlsx.part`]) fs.writeFileSync(path.join(files, 'exports', f), 'x');
+    expect(await runTableDefQueue({ db: pg.db, filesDir: files })).toMatchObject({ stale: 1 });
+    expect([fs.existsSync(path.join(files, 'exports', `${id}.xlsx`)), fs.existsSync(path.join(files, 'exports', `${id}.xlsx.part`))]).toEqual([false, false]);
     expect((await pg.db.select({ s: X.status }).from(X).where(eq(X.id, id)))[0]!.s).toBe('failed');
   });
 
