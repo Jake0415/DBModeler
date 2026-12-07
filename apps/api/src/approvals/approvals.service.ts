@@ -405,7 +405,7 @@ export class ApprovalsService {
         const res = await this.apply.applyFinal(tx, {
           doc: { id: d.id, type: d.type, rev: Number(d.rev), req: d.req, policyVer: d.policyVer },
           items: items.map((x) => ({ key: x.key, seq: x.seq, kind: x.kind, op: x.op, itemId: x.itemId, itemVer: x.itemVer, name: x.name, abbr: x.abbr, dep: [...x.dep], after: x.after, status: x.status })),
-          actor: me, forId: r.forId, ip: origin.ip, now: new Date(),
+          actor: me, ctx, forId: r.forId, ip: origin.ip, now: new Date(),
         });
         if (!res.ok) {
           const why = res.problems.map((p) => `${p.key}: ${p.message}`).join(' · ').slice(0, 1000) || '재검사 실패';

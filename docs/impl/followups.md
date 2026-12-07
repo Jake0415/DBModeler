@@ -419,5 +419,15 @@
 | F-412 | T-P2-701 보고 | 2026-12-08 | 중간 | packages/rules/src/ddl.ts · apps/api(702) | ALTER 비교 확정본 타입도 지금 타입 규칙으로 다시 계산 — 그사이 규칙이 바뀌면 변경이 안 보임(§13.7 판 기록으로 702가 판단) | [속도] 702 | 열림 |
 | F-413 | T-P2-701 리뷰(TP2701-09) | 2026-12-08 | 중간 | packages/rules/src/ddl.ts:471 | 표 · 컬럼 주석에 개행이 있으면 SQL 실제 줄 수가 lineCount보다 많아 미리보기 줄 번호가 어긋날 수 있음 — 물리 줄 단위로 결과 · 줄 수 구성 | [속도] 702 | 열림 |
 | F-414 | T-P2-203b 수정 2 보고 | 2026-12-08 | 중간 | apps/api/src/dict/dict-check.ctx.ts · packages/rules | 신규 코드에서 scope는 비우고 targetSystem만 주면 최종값이 common + 대상 시스템 — 반영 재검사는 막지만 신청 검사는 막지 않을 수 있음(신청 201 → 최종 승인 409). 신청 검사에 같은 규칙 | [속도] P3 | 열림 |
+| F-415 | T-P2-701 수정 2 보고 | 2026-12-08 | 중간 | apps/api/src/catalog/catalog-input.ts:59 · packages/domain | 시스템 스키마 검사(1 ~ 63자 아무 글자)가 DBMS 따옴표 없는 식별자 규칙 · 바이트 상한(Oracle · Tibero 30바이트, PostgreSQL 63바이트, MySQL 64자)과 다름 — 등록은 되나 DDL은 GB-IDENT로 막힘. 등록 검사를 같은 규칙으로 | [속도] P3 | 열림 |
+| F-416 | T-P2-302 보고 | 2026-12-08 | 중간 | apps/api/src/audit/kinds.ts | ACT_KIND에 모델 엑셀 올리기 · 가져오기 · 버리기 · 가져오기 취소를 model 종류로 등록 | [속도] 303 | 열림 |
+| F-417 | T-P2-302 보고 | 2026-12-08 | 중간 | packages/model-doc(AttrInput) | AttrInput에 defaultValue · fkCand, 엔터티 xDiff(logicalAlts · descAlts) 칸 없음 — 엑셀 적용 때 버려짐 | [속도] 403b | 열림 |
+| F-418 | T-P2-302 보고 | 2026-12-08 | 낮음 | packages/rules/src/model-def-check.ts | 길이 칸이 숫자가 아니면 len null(원본 보존 안 됨). 행 상한 100,000은 머리글 행 포함(데이터 99,999) | [속도] P3 | 열림 |
+| F-419 | T-P2-302 보고 | 2026-12-08 | 중간 | apps/api · apps/worker plan-context.ts | plan-context가 api · worker에 두 벌 — 공용 패키지로, 502 투영 뒤 투영 사용 | [속도] P6 | 열림 |
+| F-420 | T-P2-302 보고 | 2026-12-08 | 중간 | apps/collab(403b) | 다른 영역 재생을 갱신 하나씩 적용하면 제곱으로 느림(1000건 97초) — Y.mergeUpdates 뒤 한 번 적용(302는 0.5초로 고침). collab 재생도 확인 | [속도] 403b | 열림 |
+| F-421 | T-P2-302 보고 | 2026-12-08 | 낮음 | apps/api/src/model-imports/apply.ts | 영역째 가져오기 취소는 restore 묶음을 만들지 않아 change_batches.undone_by가 빔(응답 changeBatchId null) | [속도] P3 | 열림 |
+| F-422 | T-P2-302 리뷰(TP2302-06) | 2026-12-08 | 높음 | apps/api/src/model-imports/model-imports.service.ts:275 · access.ts:124 | 403b 이음매에서 api가 버전 행 FOR UPDATE를 잡은 채 collab 쓰기를 기다림 — collab의 change_batches · 체크포인트 · 갱신 삽입이 같은 버전 FK 잠금을 기다려 교착, 잠금만 빼면 collab 저장 뒤 api 감사 · 상태 갱신 실패 시 갈라짐(항목 취소도 같음). 403b 쓰기 트랜잭션에 잠금 · 재검사 · 모델 저장 · 업무 상태 · 감사를 모으고 재시도 계약 명시(D-038 ③-㉡) | [속도] 403b(지시서에 넣음) | 열림 |
+| F-423 | T-P2-302 리뷰(TP2302-08) | 2026-12-08 | 중간 | apps/worker/src/runtime.ts:137 | 정상 종료에서 실행 중 작업을 기다리기 전에 unbind가 sender를 해제 — 처리 중 intake.read outbox 행이 실패로 기록돼 재시도 횟수 소모. LISTEN 먼저 닫고 작업 끝난 뒤 해제 | [속도] P6 | 열림 |
+| F-424 | T-P2-302 리뷰(TP2302-09) | 2026-12-08 | 중간 | apps/worker/src/intake/xlsx-reader.ts:38 | 워크북 · 관계 메타데이터 정규식이 네임스페이스 접두 · 작은따옴표 속성을 인식 못 함 — 정상 시트 파일이 빈 정의서로 처리될 수 있음. SAX로 읽기 | [속도] P3 | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).

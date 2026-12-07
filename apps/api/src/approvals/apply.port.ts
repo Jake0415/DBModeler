@@ -1,5 +1,6 @@
 import type { DbTx } from '@neodb/db';
 import type { Actor, ApprItemStatus, DictItemOp, DictKind } from '@neodb/domain';
+import type { RulesCtx } from '@neodb/rules';
 
 /**
  * 반영 포트(T-P2-202 ↔ T-P2-203 경계) — 사전 문서의 마지막 승인(전이표 lastEffects에 dict.apply)에서 상태 머신(approvals.service)이 부른다.
@@ -52,6 +53,8 @@ export interface ApplyInput {
   items: ApplyItem[];
   /** 마지막 승인자(재검사가 끝난 실행자) */
   actor: Actor;
+  /** 반영 시점 판정 입력(같은 트랜잭션에서 실행자 재검사 때 읽은 지금 정책 — 신청 때 판 아님). 반영 직전 신청 검사(APPR_ITEM_CHECK)가 쓴다(T-P2-203b) */
+  ctx: RulesCtx;
   /** 대리 처리면 원 담당자 */
   forId: string | null;
   /** 감사 IP */
