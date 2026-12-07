@@ -1173,3 +1173,49 @@ describe('수정 3 — 넘김 TP2406R2-02 (F-476)', () => {
     expect(texts).toContain('단어 후보 등록 — ‘거래x’');
   });
 });
+
+describe('수정 4 — 재리뷰 3 TP2406R3-01 · 02', () => {
+  const gateOf = () => {
+    let release!: () => void;
+    const p = new Promise<void>((r) => (release = r));
+    return { p, release };
+  };
+  const pickOnAmt = async (q: string, abbr: string) => {
+    fireEvent.doubleClick(node('e-cust').querySelector('[data-a="a-amt"]')!);
+    const inp = screen.getByRole('combobox', { name: '속성 이름' });
+    fireEvent.change(inp, { target: { value: q } });
+    await waitFor(() => expect(within(screen.getByRole('listbox', { name: '용어 제안' })).getAllByRole('option')[0]!.textContent).toContain(abbr));
+    fireEvent.keyDown(inp, { key: 'ArrowDown' });
+    fireEvent.keyDown(inp, { key: 'Enter' });
+  };
+  it('[TP2406R3-01][BH-model-169] 기존 속성(타입 · 길이 있음)에 용어 확정 뒤 조회 중 영역 이동 — 이름 · 물리명 · 도메인명 반영, 타입 · 길이 · 소수점은 비움', async () => {
+    const slow = gateOf();
+    const a2 = area({ id: 'a2', name: '급여', systemCode: 'ERP' });
+    const { control, view } = await open('/model?area=a1', 'tmod', { areas: [A1, a2], domainDelay: (id) => (id === 'd-code2' ? slow.p : undefined) });
+    await ready();
+    const old = docOf(control);
+    expect(liveItems(old).entities[0]!.attrs.find((a) => a.id === 'a-amt')).toMatchObject({ type: 'N', len: 15, scale: 2 });
+    await pickOnAmt('고객등급', 'CUST_GRD');
+    await view.go('/model?area=a2');
+    await waitFor(() => expect($('h1')!.textContent).toBe('급여'));
+    expect(liveItems(old).entities[0]!.attrs.find((a) => a.id === 'a-amt')).toMatchObject({ name: '고객등급', phys: 'CUST_GRD', dom: '코드C2', type: null, len: null, scale: null });
+    expect(toasts()).toContain('도메인을 기다리던 속성 1개는 타입 · 길이 없이 반영했습니다 — 속성 상세에서 고르세요');
+    slow.release();
+  });
+  it('[TP2406R3-02] 기다리는 사이 다른 편집으로 건너뛴 속성은 반영 수에 넣지 않고 따로 안내', async () => {
+    const slow = gateOf();
+    const a2 = area({ id: 'a2', name: '급여', systemCode: 'ERP' });
+    const { control, view } = await open('/model?area=a1', 'tmod', { areas: [A1, a2], domainDelay: (id) => (id === 'd-code2' ? slow.p : undefined) });
+    await ready();
+    const old = docOf(control);
+    await pickOnAmt('고객등급', 'CUST_GRD');
+    act(() => control.remote((d) => (((d.getMap('entities').get('e-cust') as import('yjs').Map<unknown>).get('attrs') as import('yjs').Map<import('yjs').Map<unknown>>).get('a-amt')!.set('name', '남이고침'))));
+    await view.go('/model?area=a2');
+    await waitFor(() => expect($('h1')!.textContent).toBe('급여'));
+    expect(liveItems(old).entities[0]!.attrs.find((a) => a.id === 'a-amt')).toMatchObject({ name: '남이고침', type: 'N', len: 15, scale: 2 });
+    const ts = toasts();
+    expect(ts.some((t) => t.startsWith('도메인을 기다리던 속성'))).toBe(false);
+    expect(ts).toContain('기다리는 사이 다른 편집이 있던 속성 1개는 반영하지 않았습니다 — 다시 입력하세요');
+    slow.release();
+  });
+});

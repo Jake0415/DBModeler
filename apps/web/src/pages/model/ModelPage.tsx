@@ -477,15 +477,17 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
   live$.current = { items, canEdit, tool, guard, select, startAttr, edited, attrEdit, rename, pending, open, step };
   // 속성 쓰기 대기열 — 엔터티마다 한 줄: 같은 엔터티 안에서만 확정 순서를 지키고 다른 엔터티는 기다리지 않는다(TP2406R1-02 · R2-01)
   const attrQ = useMemo(createAttrQueue, []);
-  /** 화면을 떠나며 조회 결과 없이 반영한 용어 속성 수 */
-  const waited = useRef(0);
+  /** 화면을 떠나며 — 조회 결과 없이 실제로 쓴 용어 속성 수 · 그 사이 다른 편집이 있어 건너뛴 속성 수(TP2406R3-02) */
+  const waited = useRef({ wrote: 0, skipped: 0 });
   // 화면을 떠날 때(영역 이동 · 닫기) — 기다리던 속성은 조회 결과 없이 반영하고 알린다(사용자가 확정한 입력이 말없이 사라지지 않게)
   useEffect(() => {
     const flush = () => {
       if (open.closed) return;
-      waited.current = 0;
+      waited.current = { wrote: 0, skipped: 0 };
       attrQ.flush();
-      if (waited.current) toast(`도메인을 기다리던 속성 ${waited.current}개는 타입 · 길이 없이 반영했습니다 — 속성 상세에서 고르세요`, 'info');
+      const { wrote, skipped } = waited.current;
+      if (wrote) toast(`도메인을 기다리던 속성 ${wrote}개는 타입 · 길이 없이 반영했습니다 — 속성 상세에서 고르세요`, 'info');
+      if (skipped) toast(`기다리는 사이 다른 편집이 있던 속성 ${skipped}개는 반영하지 않았습니다 — 다시 입력하세요`, 'info');
     };
     open.beforeClose.add(flush);
     return () => {
@@ -590,17 +592,25 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
         const pk = !!ae?.pk;
         // 확정 순간의 기존 속성 지문 — 도메인을 기다리는 사이 다른 편집이 있으면 덮지 않는다(TP2406R1-02)
         const stamp = aid === null ? null : ed.attrStamp(doc, eid, aid);
-        /** 실제 쓰기 — dt = 도메인 상세(도메인 없는 용어 · 기다리지 않은 반영이면 null: 타입 · 길이 · 소수점은 그대로) · quiet = 화면을 떠나며 반영(개별 안내 생략) */
-        const write = (dt: DomainType | null, quiet: boolean) => {
+        /**
+         * 실제 쓰기 — 결과: written · stale(그 사이 다른 편집이 있어 건너뜀).
+         * dt = 도메인 상세 · null = 도메인 없는 용어(타입 · 길이 · 소수점은 그대로) · 'clear' = 화면을 떠나며 조회 없이 반영(타입 · 길이 · 소수점은 비움 — TP2406R3-01).
+         * quiet = 개별 안내 생략(떠날 때는 모아서 한 번)
+         */
+        const write = (dt: DomainType | null | 'clear', quiet: boolean): 'written' | 'stale' => {
           if (aid !== null && ed.attrStamp(doc, eid, aid) !== stamp) {
-            return toast(t ? `그 사이 이 속성이 바뀌어 ‘${t.name}’ 용어를 적용하지 않았습니다 — 다시 고르세요` : '그 사이 이 속성이 바뀌어 이름을 바꾸지 않았습니다 — 다시 입력하세요', 'info');
+            if (!quiet) toast(t ? `그 사이 이 속성이 바뀌어 ‘${t.name}’ 용어를 적용하지 않았습니다 — 다시 고르세요` : '그 사이 이 속성이 바뀌어 이름을 바꾸지 않았습니다 — 다시 입력하세요', 'info');
+            return 'stale';
           }
-          const typed = t ? { phys: t.abbr, dom: t.domainName, ...(dt ? { type: dt.type, len: dt.len, scale: dt.scale } : {}) } : {};
+          const d = dt === 'clear' ? null : dt;
+          const dtv = dt === 'clear' ? { type: null, len: null, scale: null } : d ? { type: d.type, len: d.len, scale: d.scale } : {};
+          const typed = t ? { phys: t.abbr, dom: t.domainName, ...dtv } : {};
           if (aid === null) ed.addAttribute(doc, eid, { name, phys: '', dom: null, ...typed, pk, nn: pk });
           else ed.setAttr(doc, eid, aid, { name, ...typed });
-          if (quiet) return;
-          if (t) toast(`‘${t.name}’ 용어를 적용했습니다 · ${t.abbr}${dt?.type ? ` · ${dt.type}${dt.len !== null ? `(${dt.len}${dt.scale !== null ? `,${dt.scale}` : ''})` : ''}` : ''}`, 'success');
+          if (quiet) return 'written';
+          if (t) toast(`‘${t.name}’ 용어를 적용했습니다 · ${t.abbr}${d?.type ? ` · ${d.type}${d.len !== null ? `(${d.len}${d.scale !== null ? `,${d.scale}` : ''})` : ''}` : ''}`, 'success');
           else if (aid === null) toast('용어 없이 입력했습니다 — 미준수로 집계됩니다', 'info');
+          return 'written';
         };
         const job = (): AttrJob => ({
           run: async (settled) => {
@@ -614,11 +624,13 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
             }
             write(r.dt, false);
           },
-          // 화면을 떠날 때 — 조회 결과 없이 이름 · 물리명 · 도메인 이름까지 반영(용어 없는 입력은 그대로 전부)
+          // 화면을 떠날 때 — 조회 결과 없이 이름 · 물리명 · 도메인 이름 반영, 타입 · 길이 · 소수점은 비움(용어 없는 입력은 그대로 전부)
           fallback: () => {
             if (!L().guard()) return;
-            if (t) waited.current += 1;
-            write(null, true);
+            const res = write(t ? 'clear' : null, true);
+            // 실제로 쓴 용어 속성만 반영 수로 · 건너뛴 것은 따로(TP2406R3-02)
+            if (res === 'stale') waited.current.skipped += 1;
+            else if (t) waited.current.wrote += 1;
           },
         });
         attrQ.push(eid, job());
