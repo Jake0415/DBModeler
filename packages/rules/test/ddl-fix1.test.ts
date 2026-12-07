@@ -31,7 +31,7 @@ describe('[TP2701-02] PostgreSQL 문자열 인용', () => {
     const m = model();
     m.entities[2]!.attrs[3] = { ...m.entities[2]!.attrs[3]!, desc: "a\\b'c" };
     const t = ddl(input('PostgreSQL', { model: m })).text;
-    expect(t).toContain("COMMENT ON COLUMN ERP.CUSTOMER.EMAIL IS E'이메일 — a\\\\b\\'c';");
+    expect(t).toContain("COMMENT ON COLUMN ERP.CUSTOMER.EMAIL IS E'이메일 — a\\\\b''c';"); // 수정 2(TP2701-R1-02): 작은따옴표는 '' — backslash_quote=off에서도
     expect(t).toContain("COMMENT ON TABLE ERP.CUSTOMER IS '고객 — 고객 기본 정보';");
     // Oracle은 그대로('' 두 번, 역슬래시는 글자)
     expect(ddl(input('Oracle', { model: m })).text).toContain("IS '이메일 — a\\b''c';");
