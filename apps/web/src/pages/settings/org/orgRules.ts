@@ -10,9 +10,9 @@ export type OrgPolicy = Required<OrgDraft>;
 /**
  * 저장 · 409 정리 상태(잠금) — 탭이 언마운트돼도 남게 설정 페이지가 든다(TP2205-R2-01).
  * saving = 저장 요청 중, rebasing = 409 뒤 최신 정책을 받는 중, failed = 최신 정책을 받지 못함(다시 시도 전까지 잠김).
- * base · mine = 저장 시점의 정책 · 편집값(최신 판 위에 다시 얹을 것)
+ * base · mine = 저장 시점의 정책 · 편집값(최신 판 위에 다시 얹을 것). 복구 중 일반 조회의 캐시가 비어 있으면 base로 그린다(TP2205-R3-01)
  */
-export type OrgSync = { phase: 'saving' } | { phase: 'rebasing' | 'failed'; base: OrgPolicy; mine: OrgDraft | null } | null;
+export type OrgSync = { phase: 'saving' } | { phase: 'rebasing' | 'failed'; base: ApprovalPolicy; mine: OrgDraft | null } | null;
 const ORG_KEYS = ['finalDict', 'selfAppr'] as const;
 export const ORG_FIELD_NAME: Readonly<Record<(typeof ORG_KEYS)[number], string>> = { finalDict: '사전 신청 최종 승인', selfAppr: '자기 승인' };
 

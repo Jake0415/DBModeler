@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // 설정 › 기관 탭 › 결재(SC-40 — 205 최소분): 사전 신청 최종 승인 토글 · 자기 승인 허용/비허용 · 마지막 변경 · 저장 바(사유 · If-Match ver · 409) · 권한.
 import { afterEach, describe, expect, it } from 'vitest';
-import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import type { ApprovalPolicy } from '@neodb/api-client';
 import { renderApp, type Responder } from './render';
 import { fakeAppr, sentOf } from './apprServer';
@@ -137,6 +137,62 @@ describe('수정 1(TP2205-01) — 고친 칸만 최신 정책 위에', () => {
     expect($<HTMLInputElement>('#self-on')!.checked).toBe(true);
     expect($<HTMLInputElement>('#self-on')!.disabled).toBe(false);
     expect($('#sb-msg')?.textContent).toContain('저장하지 않은 변경 1건');
+    await saveWith('겸임자 지원');
+    await waitFor(() => expect(sentOf(f, 'PUT', '/api/v1/approval-policy').length).toBe(2));
+    expect(sentOf(f, 'PUT', '/api/v1/approval-policy')[1]!.headers.get('if-match')).toBe('4');
+  });
+  it('[TP2205-R3-01] 복구 요청 지연 중 탭 왕복 — 돌아와서 일반 정책 조회가 실패해도 오류 화면이 ‘확인 중’을 가리지 않고, 복구가 끝나면 풀린다', async () => {
+    const { f } = await open();
+    await waitFor(() => expect($('#fin-dict')).not.toBeNull());
+    f.policy = { ...f.policy, ver: 4, finalDict: false };
+    let release!: () => void;
+    const fail500 = { status: 500, body: { code: 'SERVER_INTERNAL', message: 'x' } };
+    // 첫째 = 409 복구 요청(지연), 둘째 = 돌아왔을 때의 일반 조회(실패)
+    f.queue.getPolicy = [new Promise((res) => (release = () => res({ status: 200, body: f.policy }))), fail500];
+    fireEvent.click($('#self-on')!);
+    await saveWith('겸임자 지원');
+    await screen.findByText('최신 정책을 확인하는 중');
+    fireEvent.click(screen.getByRole('tab', { name: '시스템' }));
+    await waitFor(() => expect($('#fin-dict')).toBeNull());
+    fireEvent.click(await screen.findByRole('tab', { name: '기관' }));
+    await waitFor(() => expect(f.queue.getPolicy!.length).toBe(0));
+    await act(async () => void (await new Promise((r) => setTimeout(r, 30))));
+    expect($('#org-err')).toBeNull();
+    expect(screen.getByText('최신 정책을 확인하는 중')).toBeTruthy();
+    expectLocked();
+    release();
+    await waitFor(() => expect(screen.queryByText('최신 정책을 확인하는 중')).toBeNull());
+    expect($('#org-err')).toBeNull();
+    expect($<HTMLInputElement>('#fin-dict')!.checked).toBe(false);
+    expect($<HTMLInputElement>('#self-on')!.checked).toBe(true);
+    expect($<HTMLInputElement>('#self-on')!.disabled).toBe(false);
+    expect($('#sb-msg')?.textContent).toContain('저장하지 않은 변경 1건');
+  });
+  it('[TP2205-R3-01] 복구 요청 실패 뒤 탭 왕복 + 일반 조회도 실패 — 잠긴 채 [다시 시도]가 보이고, 다시 시도가 복구 요청을 보내 성공하면 풀린다', async () => {
+    const { f } = await open();
+    await waitFor(() => expect($('#fin-dict')).not.toBeNull());
+    f.policy = { ...f.policy, ver: 4, finalDict: false };
+    const fail500 = { status: 500, body: { code: 'SERVER_INTERNAL', message: 'x' } };
+    f.queue.getPolicy = [fail500, fail500];
+    fireEvent.click($('#self-on')!);
+    await saveWith('겸임자 지원');
+    await screen.findByText(/^최신 정책을 확인하지 못했습니다/);
+    fireEvent.click(screen.getByRole('tab', { name: '시스템' }));
+    await waitFor(() => expect($('#fin-dict')).toBeNull());
+    fireEvent.click(await screen.findByRole('tab', { name: '기관' }));
+    await waitFor(() => expect(f.queue.getPolicy!.length).toBe(0));
+    await act(async () => void (await new Promise((r) => setTimeout(r, 30))));
+    expect($('#org-err')).toBeNull();
+    await screen.findByText(/^최신 정책을 확인하지 못했습니다/);
+    expectLocked();
+    const gets = sentOf(f, 'GET', '/api/v1/approval-policy').length;
+    fireEvent.click(screen.getByRole('button', { name: '다시 시도' }));
+    await waitFor(() => expect(screen.queryByText(/^최신 정책을 확인하지 못했습니다/)).toBeNull());
+    await waitFor(() => expect($<HTMLInputElement>('#self-on')!.disabled).toBe(false));
+    expect(sentOf(f, 'GET', '/api/v1/approval-policy').length).toBeGreaterThan(gets);
+    expect($('#org-err')).toBeNull();
+    expect($<HTMLInputElement>('#fin-dict')!.checked).toBe(false);
+    expect($<HTMLInputElement>('#self-on')!.checked).toBe(true);
     await saveWith('겸임자 지원');
     await waitFor(() => expect(sentOf(f, 'PUT', '/api/v1/approval-policy').length).toBe(2));
     expect(sentOf(f, 'PUT', '/api/v1/approval-policy')[1]!.headers.get('if-match')).toBe('4');

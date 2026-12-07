@@ -20,7 +20,7 @@ import { useToast } from '../../../shell/Toast';
 import { reasonError } from '../../approvals/apprRules';
 import { sysFailure } from '../system/sysRules';
 import { useAllUsers } from '../useUsers';
-import { finText, lastChangeText, orgDirtyN, orgEdit, orgRebase, orgView, type OrgDraft, type OrgPolicy, type OrgSync } from './orgRules';
+import { finText, lastChangeText, orgDirtyN, orgEdit, orgRebase, orgView, type OrgDraft, type OrgSync } from './orgRules';
 
 export const POLICY_KEY = ['approvals', 'policy'] as const;
 const hhmm = () => {
@@ -145,7 +145,7 @@ export function OrgTab({
     void nav(to ? to.to : '/login', { replace: true, state: to?.state ?? null });
   };
   /** 409 뒤 — 캐시가 아니라 서버의 최신 판을 직접 받는다. 받지 못하면 캐시 정책을 최신으로 쓰지 않고 잠근 채 [다시 시도](TP2205-R2-01) */
-  const resync = async (base: OrgPolicy, mine: OrgDraft | null) => {
+  const resync = async (base: ApprovalPolicy, mine: OrgDraft | null) => {
     setSync({ phase: 'rebasing', base, mine });
     const r = await api.call('approvalsGetPolicy', {});
     if (!r.ok) {
@@ -158,8 +158,11 @@ export function OrgTab({
     setSync(null);
     if (rb.clash.length) toast(`다른 관리자가 ${rb.clash.join(' · ')}도 바꿨습니다. 최신 값을 확인한 뒤 다시 고르세요`, 'info');
   };
-  if (q.error) return <div className="pad u-danger" id="org-err">{failureSentence('불러오지 못했습니다')}</div>;
-  const p = q.data;
+  // 화면 우선순위: 복구 상태(확인 중 / 실패 + [다시 시도]) > 일반 조회 오류 > 일반 화면(TP2205-R3-01).
+  // 복구 중에는 돌아와서 따로 시작된 일반 조회의 실패를 쓰지 않는다 — 잠금 · 표시는 복구 요청만 푼다(성공하면 캐시를 새 판으로 바꿔 오류도 지워진다)
+  const recovering = sync !== null && sync.phase !== 'saving' ? sync : null;
+  if (q.error && !recovering) return <div className="pad u-danger" id="org-err">{failureSentence('불러오지 못했습니다')}</div>;
+  const p = q.data ?? recovering?.base;
   if (!p) return <div className="pad" aria-busy="true" />;
   const cur = orgView(p, draft);
   const n = orgDirtyN(p, draft);
