@@ -29,7 +29,7 @@ const serverTimeout = 240_000;
 // 그 밖(DB를 다시 만들지 않는 시험 — 연기 · 뒤의 states 등)은 프로젝트 chromium 에서 병렬 그대로. 겹치면 fixture 가 DB 잠금(Postgres advisory lock —
 // e2e/fixtures/db-lock.ts)을 못 잡아 ‘병렬 초기화 — 설정 확인: chromium-db 프로젝트 workers 1’로 멈춘다(TP113-06).
 // 이 묶음을 병렬로 돌리면 파일마다 beforeAll 초기화가 엇갈려 DROP/CREATE 가 duplicate key 로 깨지고 다른 파일의 시험 중 DB 가 지워진다(T-P1-13s 재현) — 그래서 workers 1.
-const DB_RESET_DIRS = ['auth', 'scenarios', 'rbac'];
+const DB_RESET_DIRS = ['auth', 'scenarios', 'rbac', 'behaviors'];
 const dbResetFiles = DB_RESET_DIRS.map((d) => `**/e2e/${d}/**/*.spec.ts`);
 // 목업 기준 스크린샷(저장소 제외) — 시험이 아니다. 도우미 파일은 .spec. · .test. 이름을 쓰지 않는다(F-080).
 // seed.spec.ts 는 Playwright Test Agents(planner · generator)의 화면 준비용 — E2E_AGENTS=1(MCP 서버 · npm run e2e:agents)일 때만 모은다.

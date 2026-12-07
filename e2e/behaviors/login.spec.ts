@@ -3,7 +3,8 @@
 // - 계정 상태를 바꾸는 시험(잠금 · 실패 횟수 · 임시 비밀번호 기한 · 사용 중지)이 있어 파일 시작 · 끝에 DB를 시드 TEMPLATE으로 되돌린다
 //   (resetScenarioBeforeAll — 초기화 잠금을 쥔 채, 끝에 지문 비교). 시간이 지나야 하는 조건(잠금 시간 · 임시 비밀번호 24시간 · 90일)은
 //   DB의 시각 칸만 과거로 옮겨 만든다 — 판정 · 화면은 실제 API · 화면 그대로.
-// - 기대와 구현이 다르면 시험을 실패로 둔다(skip · fixme 없음). SSO · 비상 로그인 · 최근 업무 영역 시작 화면 행은 P1 기능이 없어 시험을 만들지 않았다(완료 보고 ‘배정 재검토’).
+// - 기대와 구현이 다르면 시험을 실패로 둔다(skip 없음). D-027로 뒤 단계에 옮긴 행(BH-login-004 · 029)은 test.fixme(이유 = 단계 · 묶음 · D-027),
+//   BH-login-019 020 023 ~ 027(P4) · 038(P2 T-P2-205)은 시험을 만들지 않는다. BH-login-018(편집 보관)은 모델 편집 화면이 없어 fixme(배정 재검토).
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { parseEnv } from 'node:util';
@@ -128,6 +129,7 @@ test.describe('로그인 화면 — 안내 띠(배너)', () => {
   const banners = (page: Page) => page.locator('#lg-banner .banner');
 
   test('[BH-login-004] ?fail=1 — 빨간 배너 SSO 실패 문구 + 오류 ID', async ({ page }) => {
+    test.fixme(true, 'P4:SSO · 메일 · 기한 만료 — D-027');
     await openLogin(page, '/login?fail=1');
     await expect(banners(page)).toHaveCount(1);
     await expect(banners(page)).toHaveClass(/\bdanger\b/);
@@ -200,12 +202,40 @@ test.describe('로그인 성공 · 돌아갈 주소', () => {
     await expect(page.getByRole('main')).toBeVisible();
   });
 
-  test('[BH-login-018][BH-login-042] ?expired=1&from=<화면> 으로 로그인 — 원래 화면 주소로 돌아간다', async ({ page }) => {
-    await openLogin(page, `/login?from=${encodeURIComponent('/model?area=rq')}&expired=1`);
+  test('[BH-login-042] ?expired=1&from=<화면 · 쿼리 · 해시> 로 로그인 — 쿼리 · 해시까지 그대로 원래 화면 주소로', async ({ page }) => {
+    await openLogin(page, `/login?from=${encodeURIComponent('/model?area=rq#ent-1')}&expired=1`);
     await expect(page.locator('#lg-banner .banner')).toHaveText(expiredText('모델'));
     const res = await submitLogin(page, 'tda', PASSWORD);
     expect(res.status()).toBe(200);
-    await expect(page).toHaveURL('/model?area=rq');
+    await expect(page).toHaveURL('/model?area=rq#ent-1');
+  });
+
+  test('[BH-login-018] 세션 만료 뒤 로그인 — 원래 화면으로 돌아가 보관한 편집 내용을 이어서 작업', async ({ page }) => {
+    // 편집 보관(목업 login.html 52줄 · 저장 규칙 S-19)은 모델 편집 화면이 있어야 만들 수 있다 — P1 /model은 자리 화면. 주소 복귀만 보는 시험은 거짓 통과(TP121-01)라 두지 않는다.
+    test.fixme(true, '배정 재검토: 편집 보관(S-19)은 모델 편집 화면(P2) — 조정자 결정 대기');
+    await openLogin(page, `/login?from=${encodeURIComponent('/model?area=rq')}&expired=1`);
+  });
+
+  test('[BH-login-042] 시작 화면(결재함)을 정해 둠 — 안전한 from이 먼저, 안전하지 않은 from · from 없음은 시작 화면으로', async ({ page, context }) => {
+    // 마이페이지 › 환경 › 시작 화면(목업 mypage.html 101 · 220줄) → 다음 로그인부터(login.html 63줄 safe || start)
+    await openLogin(page);
+    expect((await submitLogin(page, 'tview', PASSWORD)).status()).toBe(200);
+    await expect(page).toHaveURL('/');
+    await page.goto('/mypage');
+    await page.getByRole('tab', { name: '환경' }).click();
+    await page.getByLabel('로그인 후 첫 화면', { exact: true }).selectOption('결재함');
+
+    const loginFrom = async (from: string | null) => {
+      await context.clearCookies();
+      await openLogin(page, from === null ? '/login' : `/login?from=${encodeURIComponent(from)}&expired=1`);
+      expect((await submitLogin(page, 'tview', PASSWORD)).status()).toBe(200);
+    };
+    await loginFrom('/model?area=rq#ent-1');
+    await expect(page, '안전한 from은 시작 화면보다 먼저').toHaveURL('/model?area=rq#ent-1');
+    await loginFrom('https://evil.example');
+    await expect(page, '안전하지 않은 from은 무시 — 시작 화면').toHaveURL('/approvals');
+    await loginFrom(null);
+    await expect(page, 'from 없음 — 시작 화면').toHaveURL('/approvals');
   });
 
   for (const [label, from] of [
@@ -227,7 +257,19 @@ test.describe('로그인 성공 · 돌아갈 주소', () => {
     await failLogins(admin, 'tview', 2);
     expect((await userOf(admin, 'tview')).fails).toBe(2);
 
-    const [{ now: before }] = await sql<{ now: Date }>('SELECT now() - interval \'2 seconds\' AS now');
+    // 직전 로그인(바로 앞 몇 초 안)을 일부러 만들어 둔다 — 이번 로그인이 기록을 새로 남겼는지 전후 값 비교로만 판정(TP121-02)
+    const prev = await browser.newContext({ baseURL });
+    try {
+      expect((await prev.request.post(LOGIN_API, { data: { id: 'tview', password: PASSWORD } })).status(), '직전 로그인').toBe(200);
+    } finally {
+      await prev.close();
+    }
+    await failLogins(admin, 'tview', 2);
+    const before = await userOf(admin, 'tview');
+    expect(before.fails).toBe(2);
+    expect(before.lastLogin, '직전 로그인 기록').not.toBeNull();
+    const oldIds = (await sql<{ id: string }>('SELECT id FROM iam.sessions WHERE user_id = $1', ['tview'])).map((r) => r.id);
+
     await openLogin(page);
     const res = await submitLogin(page, 'tview', PASSWORD);
     expect(res.status()).toBe(200);
@@ -236,9 +278,13 @@ test.describe('로그인 성공 · 돌아갈 주소', () => {
     const u = await userOf(admin, 'tview');
     expect(u.fails).toBe(0);
     expect(u.lastLogin, '마지막 접속 시각').not.toBeNull();
-    expect(new Date(u.lastLogin!).getTime()).toBeGreaterThanOrEqual(before.getTime());
-    const sessions = await sql<{ n: number }>('SELECT count(*)::int AS n FROM iam.sessions WHERE user_id = $1 AND created_at >= $2', ['tview', before]);
-    expect(sessions[0]!.n, '새 세션 시작 시각').toBeGreaterThanOrEqual(1);
+    expect(Date.parse(u.lastLogin!), '마지막 접속 시각이 이번 로그인으로 갱신').toBeGreaterThan(Date.parse(before.lastLogin!));
+    const fresh = await sql<{ id: string; created_at: Date }>('SELECT id, created_at FROM iam.sessions WHERE user_id = $1 AND NOT (id = ANY($2::text[]))', [
+      'tview',
+      oldIds,
+    ]);
+    expect(fresh, '새 세션(이전에 없던 세션 ID)').toHaveLength(1);
+    expect(fresh[0]!.created_at.getTime(), '새 세션 시작 시각').toBeGreaterThan(Date.parse(before.lastLogin!));
   });
 });
 
@@ -323,6 +369,7 @@ test.describe('로그인 — 잠금 · 계정 상태', () => {
   });
 
   test('[BH-login-029] 비밀번호를 바꾼 지 90일이 지남 — 변경 폼 ‘비밀번호를 바꾼 지 N일이 지났습니다…’', async ({ page }) => {
+    test.fixme(true, 'P4:SSO · 메일 · 기한 만료 — D-027');
     await sql(`UPDATE iam.users SET pw_at = now() - interval '91 days' WHERE id = 'town'`);
     await openLogin(page);
     const res = await submitLogin(page, 'town', PASSWORD);
@@ -392,6 +439,26 @@ test.describe('임시 비밀번호 변경 폼(tdatmp)', () => {
       await expect(page.getByRole('alert')).toHaveText('계정 상태가 바뀌었습니다. 처음부터 다시 로그인하세요');
     } finally {
       await admin.post('/api/v1/users/tdatmp/resume');
+    }
+  });
+
+  test('[BH-login-034] 변경하는 사이 임시 비밀번호가 다시 발급됨 — 변경 폼을 닫고 로그인 폼 + ‘계정 상태가 바뀌었습니다…’', async ({ page, browser, baseURL }) => {
+    // 재발급은 tdatmp의 비밀번호를 바꾼다 — 끝나면 비밀번호 칸을 원래 값으로 되돌려 이 파일의 다른 시험(TEST_PASSWORD 로그인)에 영향이 없게
+    const [saved] = await sql<{ pw_hash: string; pw_temp: boolean; pw_temp_until: Date | null }>(
+      'SELECT pw_hash, pw_temp, pw_temp_until FROM iam.users WHERE id = $1',
+      ['tdatmp'],
+    );
+    await toChange(page);
+    const admin = await adminApi(browser, baseURL);
+    try {
+      const reissue = await admin.post('/api/v1/users/tdatmp/password-reset');
+      expect(reissue.status(), '관리자가 tdatmp 임시 비밀번호 다시 발급').toBe(200);
+      await submitChange(page, NEW_PW, NEW_PW);
+      await expect(page.getByLabel('ID', { exact: true })).toBeVisible();
+      await expect(page.getByLabel('새 비밀번호', { exact: true })).toBeHidden();
+      await expect(page.getByRole('alert')).toHaveText('계정 상태가 바뀌었습니다. 처음부터 다시 로그인하세요');
+    } finally {
+      await sql('UPDATE iam.users SET pw_hash = $2, pw_temp = $3, pw_temp_until = $4 WHERE id = $1', ['tdatmp', saved!.pw_hash, saved!.pw_temp, saved!.pw_temp_until]);
     }
   });
 });
