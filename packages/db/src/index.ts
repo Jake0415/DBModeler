@@ -171,3 +171,4 @@ export function createDb(url: string = appDbUrl(), max = 10): { db: Db; pool: Po
 }
 export * from './audit.js';
 export * from './appr.js';
+export * from './idempotency.js';
