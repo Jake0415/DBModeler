@@ -35,4 +35,10 @@ describe('[TP2401-02] lookupDenyCode — 직접 조회 응답 코드', () => {
     expect(lookupDenyCode(ctx, who('texp'), 'model.view', { system: 'NOPE' }, false)).toBe('FORBIDDEN');
     expect(lookupDenyCode(ctx, undefined, 'model.view', { system: 'ERP' }, true)).toBe('FORBIDDEN');
   });
+  it('[TP2401-R01] 담당 코드인데 없음 → NOT_FOUND(범위 안), 담당 밖 코드인데 없음 → FORBIDDEN_SCOPE(범위 밖), 역할 · 상태 거부가 먼저', () => {
+    expect(lookupDenyCode(ctx, who('tmod'), 'model.view', { system: 'ERP' }, false)).toBe('NOT_FOUND');
+    expect(lookupDenyCode(ctx, who('taud'), 'model.view', { system: 'ERP' }, false)).toBe('NOT_FOUND');
+    expect(lookupDenyCode(ctx, who('tmod'), 'model.view', { system: 'RQMS' }, false)).toBe('FORBIDDEN_SCOPE');
+    expect(lookupDenyCode(ctx, who('tstop'), 'model.view', { system: 'ERP' }, false)).toBe('FORBIDDEN');
+  });
 });

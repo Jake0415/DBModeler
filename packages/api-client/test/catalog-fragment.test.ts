@@ -203,6 +203,15 @@ describe('[TP2401-02] model.view — 목록(걸러짐)과 직접 조회(403 · 4
     expect(own).toEqual({ ...all(null), texp: F, tstop: F });
   });
 
+  it('[TP2401-R01] 직접 조회 판정 순서 — ① 역할 · 상태 403 FORBIDDEN → ② 범위 밖 코드는 존재와 상관없이 403 FORBIDDEN_SCOPE → ③ 범위 안인데 없으면 404', () => {
+    // 담당 코드(ERP)인데 없음(삭제됨) → 담당 시스템 범위 계정도 404 NOT_FOUND — 범위 안 대상의 존재는 이미 볼 수 있는 정보
+    const ownMissing = Object.fromEntries(actors.map((u) => [u.id, lookupDenyCode(ctx, u, 'model.view', { system: 'ERP' }, false)]));
+    expect(ownMissing).toEqual({ ...all('NOT_FOUND'), texp: F, tstop: F });
+    // 담당 밖 코드(RQMS)인데 없음 → 담당 시스템 범위 계정은 403 FORBIDDEN_SCOPE(존재를 알리지 않음)
+    const outMissing = Object.fromEntries(actors.map((u) => [u.id, lookupDenyCode(ctx, u, 'model.view', { system: 'RQMS' }, false)]));
+    expect(outMissing).toEqual({ ...all('NOT_FOUND'), tmod: S, taud: S, texp: F, tstop: F });
+  });
+
   it('[TP2401-02] 계약 — 목록은 FORBIDDEN_SCOPE · NOT_FOUND가 없고 “걸러진다”를 적는다, 직접 조회 operation은 403 · 404 선택 조건을 적는다', () => {
     const list = op('catalogListSystems');
     expect(list['x-errors']).not.toContain('FORBIDDEN_SCOPE');
@@ -212,10 +221,11 @@ describe('[TP2401-02] model.view — 목록(걸러짐)과 직접 조회(403 · 4
     for (const id of LOOKUP_OPS) {
       const o = op(id);
       expect(o['x-errors']).toEqual(expect.arrayContaining(['FORBIDDEN', 'FORBIDDEN_SCOPE', 'NOT_FOUND']));
-      expect(o.description, id).toMatch(/담당 시스템 범위 계정은 담당 밖 · 없는 대상 모두 403 FORBIDDEN_SCOPE/);
-      expect(o.description, id).toMatch(/기관 전체 범위 계정만 없는 대상 404 NOT_FOUND/);
-      expect(o.responses['403'].description, id).toMatch(/403 FORBIDDEN_SCOPE/);
-      expect(o.responses['404'].description, id).toMatch(/기관 전체 범위 계정만/);
+      expect(o.description, id).toMatch(/① 역할 없음 · 중지 · 기한은 403 FORBIDDEN → ② 대상 코드가 계정 조회 범위 밖이면 존재 여부와 상관없이 403 FORBIDDEN_SCOPE(존재를 알리지 않음) → ③ 범위 안(기관 전체 범위 또는 담당 코드)인데 없으면 404 NOT_FOUND/);
+      expect(o.description, id).not.toMatch(/기관 전체 범위 계정만/);
+      expect(o.responses['403'].description, id).toMatch(/조회 범위 밖이면 존재 여부와 상관없이 403 FORBIDDEN_SCOPE/);
+      expect(o.responses['404'].description, id).toMatch(/범위 안(기관 전체 범위 또는 담당 코드)인데 없으면 404 NOT_FOUND/);
+      expect(o.responses['404'].description, id).not.toMatch(/기관 전체 범위 계정만/);
     }
   });
 });
