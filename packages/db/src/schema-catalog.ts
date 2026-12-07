@@ -1,0 +1,159 @@
+import { sql } from 'drizzle-orm';
+import { bigint, boolean, check, foreignKey, integer, jsonb, pgSchema, primaryKey, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import { users } from './schema.js';
+
+/**
+ * T-P2-401 — catalog(시스템 · 업무 영역 · 명명 템플릿) · types(논리 타입 · 시스템 매핑, 최소) · model(모델 버전 상태) 스키마.
+ * 설계 §3 · §4.2 · §13.1(영역 · 시스템 삭제 30일 보관 칸만 — 삭제 · 되살리기 · 영구 삭제 동작은 뒤 작업) · §13.4(최종 승인은 시스템 단위).
+ * 마이그레이션 0004가 이 정의 + 손으로 쓴 SQL(dbms 변경 막는 트리거 · 영역 → ver 1 edit 트리거 · 역할 권한)을 담는다.
+ * jsonb 모양은 @neodb/domain(TypeRule · TypeMap)과 같은 구조 — worktree 접합 때문에 import 없이 구조 타입으로 둔다(schema.ts AuditJson과 같은 이유).
+ */
+export const catalog = pgSchema('catalog');
+export const types = pgSchema('types');
+export const model = pgSchema('model');
+
+type TypeRuleJson = { lo: number | null; hi: number | null; t: string };
+type TypeMapJson = Record<string, TypeRuleJson[]>;
+
+const DBMS_SQL = sql`('Oracle', 'Tibero', 'PostgreSQL', 'MySQL')`;
+
+/** 명명 템플릿 — (id, ver) 판마다 한 행, 바꾸면 새 판(산출물에 판을 남긴다 — §13.7 · PH-R03). 행은 바꾸지 않는다 */
+export const namingTemplates = catalog.table(
+  'naming_templates',
+  {
+    id: text('id').notNull(),
+    ver: integer('ver').notNull(),
+    tablePattern: text('table_pattern').notNull(),
+    pkPattern: text('pk_pattern').notNull(),
+    fkPattern: text('fk_pattern').notNull(),
+    indexPattern: text('index_pattern').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    createdBy: text('created_by'),
+  },
+  (t) => [primaryKey({ name: 'naming_templates_pkey', columns: [t.id, t.ver] }), check('naming_templates_ver_ck', sql`${t.ver} >= 1`)],
+);
+
+/** 시스템 — 코드가 기본 키 · 참조는 코드로(이름 변경 안전). 시스템 하나 = 기관 사전 하나(사전 선택 칸 없음 — MD-40 · ST-R02) */
+export const systems = catalog.table(
+  'systems',
+  {
+    code: text('code').primaryKey(),
+    name: text('name').notNull(),
+    description: text('description').notNull().default(''),
+    /** 등록 뒤 변경 불가 — 트리거 catalog.systems_dbms_immutable */
+    dbms: text('dbms', { enum: ['Oracle', 'Tibero', 'PostgreSQL', 'MySQL'] }).notNull(),
+    dbmsVersion: text('dbms_version').notNull().default(''),
+    /** 기본 스키마 */
+    schemaName: text('schema_name').notNull(),
+    namingTemplateId: text('naming_template_id').notNull().default('default'),
+    namingTemplateVer: integer('naming_template_ver').notNull().default(1),
+    /** 모델 확정 최종 승인 사용(MD-40 — 결재 정책 읽기는 T-P2-201) */
+    finalModel: boolean('final_model').notNull().default(true),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    createdBy: text('created_by'),
+    /** 낙관적 잠금 — 수정마다 +1 */
+    rev: bigint('rev', { mode: 'number' }).notNull().default(1),
+    deletedAt: timestamp('deleted_at', { withTimezone: true }),
+    deletedBy: text('deleted_by'),
+    purgeAt: timestamp('purge_at', { withTimezone: true }),
+  },
+  (t) => [
+    check('systems_code_ck', sql`${t.code} ~ '^[A-Z][A-Z0-9_]{1,19}$'`),
+    check('systems_dbms_ck', sql`${t.dbms} in ${DBMS_SQL}`),
+    foreignKey({ name: 'systems_naming_fk', columns: [t.namingTemplateId, t.namingTemplateVer], foreignColumns: [namingTemplates.id, namingTemplates.ver] }),
+  ],
+);
+
+/** 업무 영역 — 이름은 시스템 안 유일(살아 있는 것끼리). 만들면 트리거가 같은 트랜잭션에서 model_versions ver 1 · edit를 쓴다 */
+export const areas = catalog.table(
+  'areas',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    systemCode: text('system_code').notNull().references(() => systems.code, { onUpdate: 'restrict', onDelete: 'restrict' }),
+    name: text('name').notNull(),
+    description: text('description').notNull().default(''),
+    owner: text('owner').references(() => users.id, { onDelete: 'set null' }),
+    /** 사용 중지(area.manage — W1 밖, 칸만) */
+    off: boolean('off').notNull().default(false),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    createdBy: text('created_by'),
+    rev: bigint('rev', { mode: 'number' }).notNull().default(1),
+    deletedAt: timestamp('deleted_at', { withTimezone: true }),
+    deletedBy: text('deleted_by'),
+    purgeAt: timestamp('purge_at', { withTimezone: true }),
+  },
+  (t) => [
+    uniqueIndex('areas_live_name_uq').on(t.systemCode, t.name).where(sql`${t.deletedAt} is null`),
+    check('areas_name_ck', sql`length(btrim(${t.name})) between 1 and 100`),
+  ],
+);
+
+/** 모델 버전 — (영역, ver). 상태 edit → review → confirmed(전이 규칙은 @neodb/rules model-version), 확정 뒤 편집은 다음 ver 새 행 */
+export const modelVersions = model.table(
+  'model_versions',
+  {
+    areaId: uuid('area_id').notNull().references(() => areas.id, { onDelete: 'cascade' }),
+    ver: integer('ver').notNull(),
+    state: text('state', { enum: ['edit', 'review', 'confirmed'] }).notNull().default('edit'),
+    baseVer: integer('base_ver'),
+    rev: bigint('rev', { mode: 'number' }).notNull().default(1),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ name: 'model_versions_pkey', columns: [t.areaId, t.ver] }),
+    check('model_versions_state_ck', sql`${t.state} in ('edit', 'review', 'confirmed')`),
+    check('model_versions_ver_ck', sql`${t.ver} >= 1 and (${t.baseVer} is null or ${t.baseVer} < ${t.ver})`),
+    /** 영역마다 확정 안 된 버전은 하나 */
+    uniqueIndex('model_versions_open_uq').on(t.areaId).where(sql`${t.state} <> 'confirmed'`),
+  ],
+);
+
+/** 논리 타입(최소 — 타입 요청 · 규칙 판 이력 · 타입 화면은 P3) */
+export const logicalTypes = types.table(
+  'logical_types',
+  {
+    ab: text('ab').primaryKey(),
+    name: text('name').notNull(),
+    /** 길이 인자 — n · p,s · f · '' */
+    arg: text('arg', { enum: ['n', 'p,s', 'f', ''] }).notNull(),
+    kind: text('kind', { enum: ['std', 'add', 'dbms'] }).notNull(),
+    dbms: text('dbms', { enum: ['Oracle', 'Tibero', 'PostgreSQL', 'MySQL'] }),
+    /** '공통' 또는 시스템 코드 */
+    scope: text('scope').notNull().default('공통'),
+    status: text('status', { enum: ['사용', '중지'] }).notNull().default('사용'),
+    phys: jsonb('phys').$type<Record<string, string>>(),
+    description: text('description').notNull().default(''),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    createdBy: text('created_by'),
+  },
+  (t) => [
+    check('logical_types_ab_ck', sql`${t.ab} ~ '^[A-Z]{1,3}$'`),
+    check('logical_types_arg_ck', sql`${t.arg} in ('n', 'p,s', 'f', '')`),
+    check('logical_types_kind_ck', sql`${t.kind} in ('std', 'add', 'dbms')`),
+    check('logical_types_status_ck', sql`${t.status} in ('사용', '중지')`),
+    check('logical_types_dbms_ck', sql`(${t.kind} = 'dbms') = (${t.dbms} is not null) and (${t.dbms} is null or ${t.dbms} in ${DBMS_SQL})`),
+  ],
+);
+
+/** DBMS 기본 매핑(운영 시드 — 목업 RULES0). 시스템을 등록하면 이 값 + DBMS 전용 타입으로 시작한다 */
+export const defaultTypeMaps = types.table(
+  'default_type_maps',
+  {
+    dbms: text('dbms', { enum: ['Oracle', 'Tibero', 'PostgreSQL', 'MySQL'] }).primaryKey(),
+    rules: jsonb('rules').$type<TypeMapJson>().notNull(),
+  },
+  (t) => [check('default_type_maps_dbms_ck', sql`${t.dbms} in ${DBMS_SQL}`)],
+);
+
+/** 시스템별 매핑 — 시스템마다 한 행(논리 타입 축약명 → 규칙 목록). 저장 안 된 칸은 DBMS 기본 규칙(rules.physType) */
+export const typeMaps = types.table(
+  'type_maps',
+  {
+    systemCode: text('system_code').primaryKey().references(() => systems.code, { onUpdate: 'restrict', onDelete: 'cascade' }),
+    rules: jsonb('rules').$type<TypeMapJson>().notNull().default({}),
+    rev: bigint('rev', { mode: 'number' }).notNull().default(1),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedBy: text('updated_by'),
+  },
+);

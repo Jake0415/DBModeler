@@ -4,6 +4,7 @@ import { TEMP_PASSWORD_HOURS } from '@neodb/domain';
 import { eq } from 'drizzle-orm';
 import { createDb, describeDbTarget, formatDbError, ownerDbUrl } from '../index.js';
 import { ownerPreflight } from '../roles.js';
+import { seedCatalogDefaults } from '../catalog-seed.js';
 import { users, userRoles, userSystems, auditEvents } from '../schema.js';
 
 /**
@@ -17,6 +18,9 @@ async function main() {
   const name = process.env.SEED_ADMIN_NAME ?? '시스템 관리자';
   const { db, pool } = createDb(url, 1);
   await ownerPreflight(pool);
+  // 기본 논리 타입 · DBMS 기본 매핑 · 기본 명명 템플릿(T-P2-401) — 다시 실행 안전, 관리자가 이미 있어도 돈다
+  const cat = await seedCatalogDefaults(db);
+  console.log(`기본 타입 · 매핑 · 명명 템플릿: 논리 타입 ${cat.logicalTypes} · DBMS 매핑 ${cat.defaultTypeMaps} · 템플릿 ${cat.namingTemplates}건 추가(있는 행은 그대로)`);
   const exists = await db.select({ id: users.id }).from(users).where(eq(users.id, id));
   if (exists.length) { console.log(`이미 있습니다: ${id} — 아무것도 바꾸지 않았습니다`); await pool.end(); return; }
   const temp = randomBytes(9).toString('base64url') + '!7';
