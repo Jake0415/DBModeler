@@ -1516,6 +1516,9 @@ export type NamingTemplate = {
     table: string;
 };
 
+/**
+ * 산출물에 남길 템플릿 판(§13.7)
+ */
 export type NamingTemplateRef = {
     id: string;
     ver: number;
