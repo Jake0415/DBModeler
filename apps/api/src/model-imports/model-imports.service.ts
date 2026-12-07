@@ -27,7 +27,7 @@ import {
 import { loadActorRow, loadDoc, loadPlanContext, rulesCtx, type PlanContext } from './plan-context.js';
 import { canUser, lookupDenyCode } from '@neodb/rules';
 
-const IC = schema.itemChanges, CP = schema.ydocCheckpoints;
+const IC = schema.itemChanges, CP = schema.ydocCheckpoints, YU = schema.ydocUpdates;
 const stale = () => fail('CONFLICT_STALE_REVISION');
 const stateErr = (action: string, reason: string) => fail('CONFLICT_STATE', { action }, { detail: { reason } });
 
@@ -359,17 +359,27 @@ export class ModelImportsService {
       const created = new Set(cb.createdIds);
       const live = cur ? liveItems(cur.doc) : { entities: [], relations: [] };
       const liveIds = new Set<string>([...live.entities.flatMap((e) => [e.id, ...e.attrs.map((a) => a.id)]), ...live.relations.map((r) => r.id)]);
-      const remove = [...created].filter((id) => liveIds.has(id));
-      const createdEnt = new Set(live.entities.filter((e) => created.has(e.id)).map((e) => e.id));
-      const alsoRels = live.relations.filter((r) => !created.has(r.id) && (createdEnt.has(r.from) || createdEnt.has(r.to)));
-      // 가져온 뒤 고친 항목(가져오기 묶음 밖의 변경) — 기본 남김
-      const edits = cb.seqTo === null ? [] : await tx.select({ itemKey: IC.itemKey, userId: IC.userId, seq: IC.seq }).from(IC)
-        .where(and(eq(IC.areaId, cb.areaId), eq(IC.ver, cb.ver), gt(IC.seq, cb.seqTo), inArray(IC.itemKey, [...created].length ? [...created] : ['-'])));
+      // 가져온 뒤 고친 항목(가져오기 묶음 밖의 변경) — 기본 남김. 만든 id는 배열 인자 하나로(바인드 인자 한도 65,535 — TP2302-05)
+      const createdArr = [...created];
+      const edits = cb.seqTo === null || !createdArr.length ? [] : await tx.select({ itemKey: IC.itemKey, userId: IC.userId, seq: IC.seq, at: YU.at }).from(IC)
+        .leftJoin(YU, and(eq(YU.areaId, IC.areaId), eq(YU.ver, IC.ver), eq(YU.seq, IC.seq)))
+        .where(and(eq(IC.areaId, cb.areaId), eq(IC.ver, cb.ver), gt(IC.seq, cb.seqTo), sql`${IC.itemKey} = any(${sql.param(createdArr)}::text[])`));
       const names = new Map<string, string>(live.entities.flatMap((e) => [[e.id, e.name], ...e.attrs.map((a) => [a.id, `${e.name}.${a.name}`] as [string, string])]));
-      const lastEdit = new Map<string, { by: string; seq: number }>();
-      for (const e of edits) if (!lastEdit.has(e.itemKey) || lastEdit.get(e.itemKey)!.seq < e.seq) lastEdit.set(e.itemKey, { by: e.userId ?? '', seq: e.seq });
-      const userNames = new Map((lastEdit.size ? await tx.select({ id: schema.users.id, name: schema.users.name }).from(schema.users).where(inArray(schema.users.id, [...new Set([...lastEdit.values()].map((x) => x.by).filter(Boolean))].concat(['-']))) : []).map((u) => [u.id, u.name]));
-      const edited = [...lastEdit].map(([itemId, x]) => ({ itemId, name: names.get(itemId) ?? itemId, by: x.by, byName: userNames.get(x.by) ?? x.by, at: '', removed: p.alsoRemove.includes(itemId) }));
+      const lastEdit = new Map<string, { by: string; seq: number; at: Date | null }>();
+      for (const e of edits) if (liveIds.has(e.itemKey) && (!lastEdit.has(e.itemKey) || lastEdit.get(e.itemKey)!.seq < e.seq)) lastEdit.set(e.itemKey, { by: e.userId ?? '', seq: e.seq, at: e.at });
+      const byIds = [...new Set([...lastEdit.values()].map((x) => x.by).filter(Boolean))];
+      const userNames = new Map((byIds.length ? await tx.select({ id: schema.users.id, name: schema.users.name }).from(schema.users).where(sql`${schema.users.id} = any(${sql.param(byIds)}::text[])`) : []).map((u) => [u.id, u.name]));
+      // 실제로 지울 집합(TP2302-07) — 고친 항목 중 함께 지우기를 고르지 않은 것은 남긴다. 남는 엔터티의 속성 · 남는 속성의 엔터티도 함께 남는다
+      const entOfAttr = new Map(live.entities.flatMap((e) => e.attrs.map((a) => [a.id, e.id] as [string, string])));
+      const attrsOfEnt = new Map(live.entities.map((e) => [e.id, e.attrs.map((a) => a.id)]));
+      const keep = new Set([...lastEdit.keys()].filter((id) => !p.alsoRemove.includes(id)));
+      for (const id of [...keep]) { const e = entOfAttr.get(id); if (e && created.has(e)) keep.add(e); }
+      for (const id of [...keep]) for (const a of attrsOfEnt.get(id) ?? []) if (created.has(a)) keep.add(a);
+      const remove = createdArr.filter((id) => liveIds.has(id) && !keep.has(id));
+      const removeSet = new Set(remove);
+      const removedEnt = new Set(live.entities.filter((e) => removeSet.has(e.id)).map((e) => e.id));
+      const alsoRels = live.relations.filter((r) => !created.has(r.id) && (removedEnt.has(r.from) || removedEnt.has(r.to)));
+      const edited = [...lastEdit].map(([itemId, x]) => ({ itemId, name: names.get(itemId) ?? itemId, by: x.by, byName: userNames.get(x.by) ?? x.by, at: (x.at ?? cb.at).toISOString(), removed: p.alsoRemove.includes(itemId) }));
       // 새 영역 · 그 뒤 다른 편집 없음 · 영역 정보 그대로 · 결재 없음 · 다른 영역 참조 없음 → 영역째 삭제됨(30일 보관)
       const [area] = await tx.select({ rev: AREA.rev, name: AREA.name }).from(AREA).where(eq(AREA.id, cb.areaId)).for('update');
       const otherVers = await tx.select({ ver: MV.ver }).from(MV).where(and(eq(MV.areaId, cb.areaId), ne(MV.ver, cb.ver)));

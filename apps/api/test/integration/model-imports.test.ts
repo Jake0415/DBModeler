@@ -20,7 +20,7 @@ import { startMigratedPg, type TestPg } from './pg.js';
 // 가져오기 취소(영역째 30일 보관). 기존 영역 ‘추가만’ 계획 · 적용 직전 바뀜 409 · 권한 · 상한 · rev · 멱등 · 시스템 테이블명 유일.
 
 const B = schema.intakeBatches, I = schema.intakeBatchIssues, D = schema.intakeModelDrafts, AREA = schema.areas, CB = schema.changeBatches;
-const CP = schema.ydocCheckpoints, YU = schema.ydocUpdates, AE = schema.auditEvents, OB = schema.outboxEvents, US = schema.userSystems;
+const IC = schema.itemChanges, CP = schema.ydocCheckpoints, YU = schema.ydocUpdates, AE = schema.auditEvents, OB = schema.outboxEvents, US = schema.userSystems;
 const HEAD = MODEL_DEF_HEADER_SPEC.keys.map((k) => MODEL_DEF_HEADER_SPEC.labels[k]);
 const FILE = [
   ['EMP_M', '사원', '사원 기본', 'EMP_NO', '사원번호', 'VARCHAR2', '10', '', 'Y', 'Y'],
@@ -286,6 +286,45 @@ describe('통합: 엑셀 정의서 가져오기 BE(T-P2-302)', () => {
     expect(c2.body.code).toBe('FORBIDDEN_SCOPE');
     const d2 = await req('POST', `/model-imports/${id}/undo`, { who: 'tmod3', body: { dryRun: true }, ifMatch: rev + 1, idem: 'rp-u' });
     expect(d2.status).toBe(403);
+  });
+
+  /** 새 영역 적용까지 — 묶음 id · rev · 영역 · 변경 묶음 */
+  async function applied(name: string, rows: string[][]) {
+    const { id, rev } = await uploadReady('tmod', { areaName: name }, rows);
+    const c = await req('POST', `/model-imports/${id}/commit`, { who: 'tmod', body: { planSeq: 0 }, ifMatch: rev, idem: `ap-${Math.random()}` });
+    expect(c.status, JSON.stringify(c.body)).toBe(200);
+    const [cb] = await pg.db.select().from(CB).where(eq(CB.id, c.body.changeBatchId as string));
+    return { id, rev: rev + 1, areaId: c.body.areaId as string, cb: cb! };
+  }
+
+  it('[RV-R02][TP2302-07] 취소 미리 보기 — 가져온 뒤 고친 항목은 기본 남김(삭제 수 · 관계 수에서 뺌), 고친 시각은 마지막 변경 저장 시각(date-time)', async () => {
+    const a = await applied('고친 뒤 취소', FILE);
+    const doc = new Y.Doc();
+    const at = new Date('2026-12-08T03:04:05.000Z');
+    // 다른 사람이 seq 2에서 DEPT_M(부모 엔터티)을 고침 — 갱신 내용은 비어 있어도 색인으로 가린다
+    await pg.db.insert(YU).values({ areaId: a.areaId, ver: 1, seq: 2, userId: 'tbiz', at, update: Buffer.from(Y.encodeStateAsUpdate(doc)) });
+    const live = await (async () => { const d = new Y.Doc(); const [cp] = await pg.db.select().from(CP).where(eq(CP.areaId, a.areaId)); Y.applyUpdate(d, new Uint8Array(cp!.state)); for (const u of await pg.db.select().from(YU).where(eq(YU.areaId, a.areaId))) Y.applyUpdate(d, new Uint8Array(u.update)); return liveItems(d); })();
+    const dept = live.entities.find((e) => e.phys === 'DEPT_M')!;
+    await pg.db.insert(IC).values({ areaId: a.areaId, ver: 1, itemKey: dept.id, seq: 2, userId: 'tbiz' });
+    const r = await req('POST', `/model-imports/${a.id}/undo`, { who: 'tmod', body: { dryRun: true }, ifMatch: a.rev, idem: 'ed-1' });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    const kept = 1 + dept.attrs.length; // 고친 엔터티와 그 속성
+    const rels = live.relations.length; // EMP_M → DEPT_M 관계(가져온 것) — 남는 DEPT_M에 이어져 있어도 가져온 관계는 지운다
+    expect(r.body).toMatchObject({ dryRun: true, seq: 2, areaDeleted: false, remove: a.cb.createdIds.length - kept, relations: 0 });
+    expect(rels).toBe(1);
+    expect(r.body.edited).toEqual([{ itemId: dept.id, name: '부서', by: 'tbiz', byName: '시험 tbiz', at: at.toISOString(), removed: false }]);
+    // 함께 지우기를 고르면 삭제 수에 다시 들어간다
+    const r2 = await req('POST', `/model-imports/${a.id}/undo`, { who: 'tmod', body: { dryRun: false, seq: 1, alsoRemove: [dept.id] }, ifMatch: a.rev, idem: 'ed-2' });
+    expect(r2.body.code).toBe('IMPORT_PLAN_CHANGED');
+  });
+
+  it('[RV-R02][TP2302-05] 만든 항목 id가 7만 개인 묶음도 취소 미리 보기가 된다(바인드 인자 한도 65,535)', async () => {
+    const a = await applied('큰 묶음', [['BIG_M', '큰', '', 'K', '키', 'VARCHAR2', '5', '', 'Y', 'Y']]);
+    const many = [...a.cb.createdIds, ...Array.from({ length: 70_000 }, (_, i) => `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`)];
+    await pg.db.update(CB).set({ createdIds: many }).where(eq(CB.id, a.cb.id));
+    const r = await req('POST', `/model-imports/${a.id}/undo`, { who: 'tmod', body: { dryRun: true }, ifMatch: a.rev, idem: 'big-1' });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body).toMatchObject({ dryRun: true, remove: a.cb.createdIds.length, edited: [] });
   });
 
   it('[RV-R02] ⑤ 상한 · 형식 — 크기 초과 413 · .xlsx 아님 · zip 아님 400 · 이름 중복 409 · 멱등 재생 · 다른 파일 같은 키 409', async () => {
