@@ -104,3 +104,4 @@ export * from './catalog.js';
 export * from './approval.js';
 export * from './dict-check.js';
 export * from './model-store.js';
+export * from './intake.js';

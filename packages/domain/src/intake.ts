@@ -1,0 +1,252 @@
+/**
+ * 가져오기(intake) 계약 — T-P2-301 엑셀 정의서 가져오기(26-erd-excel-import · 목업 import-excel.html · 설계 §5.4 · §13.7 · §13.1).
+ * DB 검사 목록(packages/db schema-intake.ts의 *_DB)과 같아야 한다 — packages/db/test/intake.test.ts가 비교한다.
+ * 머리글 명세(HeaderSpec)는 공용 헤더 매핑(@neodb/rules mapHeaders)이 읽는다 — 사전 엑셀 일괄(P3 SC-13)도 같은 모양으로 명세를 둔다.
+ */
+
+/** 묶음 종류 — W1은 엑셀 정의서(model_def)만. 사전 일괄(P3) · DDL(W2)은 그때 넓힌다 */
+export const INTAKE_BATCH_KINDS = ['model_def'] as const;
+export type IntakeBatchKind = (typeof INTAKE_BATCH_KINDS)[number];
+
+/**
+ * 묶음 상태. reading(읽는 중 — progress) → ready(미리보기 가능) | failed(파일 자체 오류 · 한도 초과 — error_code) →
+ * applying(적용 중) → applied(적용됨 — change_batch_id) → undone(가져오기 취소됨). 적용 전 버리기 = discarded.
+ * 가져오기 이력(26 §8-1 ‘상태 적용/취소됨’)은 applied · undone 묶음을 보인다(F-026: 파일 오류로 failed가 된 묶음도 이력에 남길지는 302 · 303 화면 판단 — 행은 남는다).
+ */
+export const INTAKE_STATUSES = ['reading', 'ready', 'failed', 'applying', 'applied', 'discarded', 'undone'] as const;
+export type IntakeStatus = (typeof INTAKE_STATUSES)[number];
+
+/** 가져올 위치 — 새 업무 영역(기본, 처음 업로드) · 기존 업무 영역(추가만, M-4) */
+export const IMPORT_TARGETS = ['new_area', 'existing_area'] as const;
+export type ImportTarget = (typeof IMPORT_TARGETS)[number];
+
+/**
+ * 문제 탭 구분(목업 import-excel.html 460줄 LV): err = 오류(막음 — whole이면 파일 전체), excluded = 오류 · 제외(그 테이블만 뺌, 26 §8-3),
+ * skip = 이미 있음 · 건너뜀(355줄 — 중립 회색), warn = 경고(가져온 뒤 모델 검증에서 다시 봄).
+ */
+export const IMPORT_ISSUE_LEVELS = ['err', 'excluded', 'skip', 'warn'] as const;
+export type ImportIssueLevel = (typeof IMPORT_ISSUE_LEVELS)[number];
+
+export interface ImportIssueDef {
+  /** 기본 단계 — 행 단위 err는 ‘막힌 테이블만 빼고 가져오기’를 고르면 excluded로 저장한다 */
+  lv: ImportIssueLevel;
+  /** 파일 자체 오류 · 시스템 테이블명 유일 = 전체를 막는다(26 §8-3) */
+  whole: boolean;
+  /** 화면 문구(목업 그대로) — `{이름}` 자리표시는 batch_issues.params로 채운다 */
+  msg: string;
+  /** 근거 — 목업 줄 · 문서 절 */
+  basis: string;
+}
+
+const MX = 'mockups/import-excel.html';
+
+/**
+ * 문제 코드 — 문구는 목업 그대로(26 §3-1 · 목업 236 ~ 360줄). 행 · 열 · 시트는 batch_issues 칸에, 값은 params에.
+ * 302가 읽기 · 검증을 만들며 코드가 더 필요하면 계약 담당에게 요청한다(추측으로 늘리지 않음).
+ */
+export const IMPORT_ISSUE_CODES = {
+  // 파일 자체 — 전체를 막는다
+  FILE_UNREADABLE: { lv: 'err', whole: true, msg: '파일을 읽을 수 없습니다 — .xlsx로 저장해 다시 올리세요', basis: '26 §3-1 첫 행' },
+  FILE_UNZIP_TOO_LARGE: { lv: 'err', whole: true, msg: '파일을 읽을 수 없습니다 — .xlsx로 저장해 다시 올리세요', basis: '26 §2 ③(압축 해제 크기 SWS 100MiB) · 설계 §13.7' },
+  FILE_TOO_MANY_CELLS: { lv: 'err', whole: true, msg: '파일을 읽을 수 없습니다 — .xlsx로 저장해 다시 올리세요', basis: '설계 §13.7(셀 수 · 행 수 상한 — MODEL_DEF_LIMITS)' },
+  FILE_READ_TIMEOUT: { lv: 'err', whole: true, msg: '파일을 읽을 수 없습니다 — .xlsx로 저장해 다시 올리세요', basis: '설계 §13.7(처리 시간 상한)' },
+  HEADER_MISSING: { lv: 'err', whole: true, msg: '필수 열 ‘{label}’이 없습니다 — 1행 머리글을 양식대로 두세요', basis: `${MX} 240줄` },
+  NO_DATA: { lv: 'err', whole: true, msg: '테이블 데이터가 없습니다 — ‘테이블 설계’ 시트에 한 행 이상 쓰세요', basis: `${MX} 248줄` },
+  SYSTEM_TABLE_TAKEN: { lv: 'err', whole: true, msg: '‘{table}’은 같은 시스템 다른 업무 영역({where})에 있습니다. 물리명은 시스템 안에서 유일해야 합니다', basis: '26 §3-1(Q-F4 · F-013 · F-08) · §8-3' },
+  // 행 단위 오류 — 그 테이블을 막는다(빼고 가져오기 가능)
+  TABLE_NAME_NOT_REPEATED: { lv: 'err', whole: false, msg: '테이블 물리명은 모든 행에 반복해서 씁니다', basis: `${MX} 311줄 이후 check()` },
+  FIRST_TABLE_NAME_EMPTY: { lv: 'err', whole: false, msg: '이 시트 첫 테이블의 물리명이 비어 있습니다', basis: `${MX} check() — 예전 양식` },
+  REQUIRED_CELL_EMPTY: { lv: 'err', whole: false, msg: '{label}이 비어 있습니다', basis: `${MX} check() · 26 §3-1(필수 칸 빈 행)` },
+  DUP_ENTITY_NAME: { lv: 'err', whole: false, msg: '엔터티명 {name} — {rows} 중복({why})', basis: '26 §3-1 엔터티 중복' },
+  DUP_TABLE_NAME: { lv: 'err', whole: false, msg: '테이블명 {name} — {rows} 중복({why})', basis: '26 §3-1 테이블 물리명 중복' },
+  DUP_ATTR_NAME: { lv: 'err', whole: false, msg: '속성명 {name} — {rows} 중복({why})', basis: '26 §3-1 속성 중복' },
+  DUP_COLUMN_NAME: { lv: 'err', whole: false, msg: '컬럼명 {name} — {rows} 중복({why})', basis: '26 §3-1 컬럼 물리명 중복' },
+  CASE_ONLY_DIFF: { lv: 'err', whole: false, msg: '{a} {b} 대소문자만 다릅니다', basis: `${MX} check() · 26 §3-1 대소문자만 다른 테이블명` },
+  // 건너뜀
+  EXISTING_SKIPPED: { lv: 'skip', whole: false, msg: '{table}({name}) — 이미 있음 · 건너뜀: {where}', basis: `${MX} 355줄 · 26 §8-2` },
+  // 경고 — 가져온 뒤 모델 검증에서 다시 본다
+  SHEET_INDEX_SKIPPED: { lv: 'warn', whole: false, msg: '인덱스 시트는 가져오지 않습니다 — 모델 화면에서 편집하세요', basis: `${MX} 238줄` },
+  LEGACY_TEMPLATE: { lv: 'warn', whole: false, msg: '예전 양식으로 읽었습니다 — 테이블 물리명이 빈 행은 바로 위 테이블에 붙습니다. 표준용어 · 원천 열은 가져오지 않습니다', basis: `${MX} 243줄` },
+  TABLE_LOGICAL_DIFFERS: { lv: 'warn', whole: false, msg: '‘{table}’의 논리명이 {row}행(‘{first}’)과 다릅니다 — {row}행 값으로 가져옵니다', basis: `${MX} check()` },
+  TABLE_DESC_DIFFERS: { lv: 'warn', whole: false, msg: '‘{table}’의 설명이 {row}행과 다릅니다 — {row}행 값으로 가져옵니다', basis: `${MX} check()` },
+  LENGTH_NOT_NUMBER: { lv: 'warn', whole: false, msg: '길이 · 소수점 자리수가 숫자가 아닙니다 — 원본 그대로 가져옵니다', basis: `${MX} check()` },
+  LENGTH_MISSING: { lv: 'warn', whole: false, msg: '{type}에 길이가 없습니다', basis: `${MX} check()` },
+  TYPE_NOT_MAPPED: { lv: 'warn', whole: false, msg: '{type} 이 시스템({dbms})의 데이터타입 매핑에 없는 타입입니다 — 그대로 가져옵니다', basis: `${MX} check()` },
+  NAME_TOO_LONG: { lv: 'warn', whole: false, msg: '{max}자를 넘습니다({dbms} 이름 길이)', basis: `${MX} check()` },
+  RESERVED_WORD: { lv: 'warn', whole: false, msg: '{name} 예약어입니다', basis: `${MX} check()` },
+  FLAG_NOT_YN: { lv: 'warn', whole: false, msg: '‘{value}’ — {label}는 Y 또는 빈칸으로 쓰세요(아님으로 읽었습니다)', basis: `${MX} check() — PK · 필수` },
+  ENTITY_NAME_OTHER_AREA: { lv: 'warn', whole: false, msg: '엔터티명 {name}이 같은 시스템 다른 업무 영역({where})에 있습니다 — 가져온 뒤 이름을 구분하세요', basis: '26 §3-1 표 아래 문단(처음 업로드 논리명은 경고)' },
+} as const satisfies Record<string, ImportIssueDef>;
+export type ImportIssueCode = keyof typeof IMPORT_ISSUE_CODES;
+
+export function importIssueLevelOf(code: ImportIssueCode): ImportIssueLevel {
+  return IMPORT_ISSUE_CODES[code].lv;
+}
+
+/** 머리글 명세 — 공용 헤더 매핑(@neodb/rules mapHeaders)의 입력. 비교는 앞뒤 공백 제거 · NFC · 라틴 대소문자 무시 */
+export interface HeaderSpec<K extends string = string> {
+  /** 가져오는 키(양식 열 순서) */
+  keys: readonly K[];
+  /** 키 → 화면 라벨(양식 머리글) */
+  labels: Readonly<Record<K, string>>;
+  /** 없으면 파일 오류(HEADER_MISSING) — 화면 ‘필수 항목 n/m 연결’ */
+  required: readonly K[];
+  /** 머리글 → 키(라벨 · 키 자신 · 별칭). 값은 keys 또는 legacyKeys · inverted의 키 */
+  aliases: Readonly<Record<string, string>>;
+  /** 이 키가 하나라도 있으면 예전 양식(가져오지 않는 열) */
+  legacyKeys: readonly string[];
+  /** 뜻이 반대인 Y/N 열 → 대상 키(대상 열이 없을 때만 N → Y, 그 밖 → 빈 값) */
+  inverted: Readonly<Record<string, string>>;
+}
+
+const MODEL_DEF_KEYS = [
+  'table_name', 'table_logical_name', 'table_description', 'column_name', 'column_logical_name', 'data_type', 'length', 'scale',
+  'pk_yn', 'required', 'default_value', 'description', 'fk_ref_table', 'fk_ref_column',
+] as const;
+export type ModelDefKey = (typeof MODEL_DEF_KEYS)[number];
+
+const MODEL_DEF_LABELS: Record<ModelDefKey, string> = {
+  table_name: '테이블 물리명', table_logical_name: '테이블 논리명', table_description: '테이블 설명', column_name: '컬럼 물리명',
+  column_logical_name: '컬럼 논리명', data_type: '컬럼 타입', length: '길이', scale: '소수점 자리수', pk_yn: 'PK', required: '필수',
+  default_value: '기본값', description: '컬럼 설명', fk_ref_table: '참조 테이블', fk_ref_column: '참조 컬럼',
+};
+
+/**
+ * 엑셀 정의서 머리글 명세 — 목업 import-excel.html 156 ~ 159줄(KEYS · LABEL · REQ · ALIAS) 그대로.
+ * 라벨 · 키 자신은 별칭. NOT NULL 계열 → 필수(26 §1). 예전 18열 양식: NULL 허용 여부(뜻 반대 — N = 필수) · 표준용어 · 원천 열(가져오지 않음, 243줄).
+ * 목업 별칭의 ‘NOT NULL’ · ‘Not NULL’ · ‘not null’은 대소문자 무시 비교 하나로 합친다(조정자 판단).
+ */
+export const MODEL_DEF_HEADER_SPEC: HeaderSpec<ModelDefKey> = {
+  keys: MODEL_DEF_KEYS,
+  labels: MODEL_DEF_LABELS,
+  required: ['table_name', 'column_name', 'column_logical_name', 'data_type'],
+  aliases: {
+    ...Object.fromEntries(MODEL_DEF_KEYS.flatMap((k) => [[MODEL_DEF_LABELS[k], k], [k, k]])),
+    'NOT NULL': 'required', not_null: 'required',
+    'NULL 허용 여부': 'nullable', nullable: 'nullable',
+    표준용어명: 'std_term', '표준용어 영문약어명': 'std_abbr', '원천 테이블': 'src_table', '원천 컬럼': 'src_col',
+  },
+  legacyKeys: ['std_term', 'std_abbr', 'src_table', 'src_col'],
+  inverted: { nullable: 'required' },
+};
+
+/** 데이터가 아닌 시트 — 첫 행에 테이블 물리명 머리글이 없으면 건너뛴다(목업 160 · 236줄). ‘인덱스’ 시트는 경고 뒤 뺀다(SHEET_INDEX_SKIPPED) */
+export const MODEL_DEF_SKIP_SHEETS = ['ERD', '작성가이드', '검사 요약'] as const;
+export const MODEL_DEF_INDEX_SHEET = '인덱스';
+
+/**
+ * 한도 — fileBytes 10MiB(목업 777줄) · unzippedBytes 100MiB(26 §2 ③ SWS).
+ * rows · cells · readMs는 조정자 판단(§13.7이 상한을 요구하나 숫자 근거 없음 — 302가 측정한 뒤 조정).
+ * 설계 §5.4 ‘20MB · 10만 행’은 사전 엑셀 일괄 기준이라 여기 쓰지 않는다(§13 우선).
+ */
+export const MODEL_DEF_LIMITS = {
+  fileBytes: 10 * 1024 * 1024,
+  unzippedBytes: 100 * 1024 * 1024,
+  rows: 100_000,
+  cells: 2_000_000,
+  readMs: 120_000,
+} as const;
+
+/** 업로드 파일 이름 확장자 — .xlsx만(목업 776줄) */
+export const MODEL_DEF_FILE_EXT = '.xlsx';
+
+export const FILE_SHA256_RE = /^[0-9a-f]{64}$/;
+export function isFileSha256(s: string): boolean {
+  return FILE_SHA256_RE.test(s);
+}
+
+/** 불변 저장 키 — 인프라 03 §6.2 `uploads/<yyyy>/<mm>/<sha256>.xlsx`(UTC 연월). 같은 파일은 같은 키(내용 주소) */
+export function uploadFileKey(sha256: string, at: Date): string {
+  if (!isFileSha256(sha256)) throw new Error('파일 해시는 소문자 16진수 64자입니다');
+  const mm = String(at.getUTCMonth() + 1).padStart(2, '0');
+  return `uploads/${at.getUTCFullYear()}/${mm}/${sha256}${MODEL_DEF_FILE_EXT}`;
+}
+
+/**
+ * 판정 근거(§13.7 ‘입력 근거 고정’) — 묶음에 함께 남겨 적용 직전 다시 판정할 때 무엇이 바뀌었는지 가린다.
+ * namingTemplateVer = 시스템 명명 템플릿 버전(catalog.naming_templates). editionVer · rulesVer · dictRev는 P3 사전 세대 전까지 null(자리만).
+ */
+export interface ImportBasis {
+  namingTemplateVer: number | null;
+  editionVer: number | null;
+  rulesVer: string | null;
+  dictRev: number | null;
+}
+
+/** 사용자 선택(26 §8-2 · §8-3) — PUT choices로 바꾸면 다시 계획한다 */
+export interface ImportChoices {
+  /** 막힌 테이블만 빼고 가져오기(처음 업로드도 가능 — 전체 막음은 남는다) */
+  skipBlocked: boolean;
+  /** 참조로 가져오기(다른 영역 엔터티를 참조 엔터티로) — 표 물리명 목록 */
+  asReference: string[];
+  /** 되살리기 대상 표 물리명 → revive(원래 엔터티로 되살리기, 기본) | new(새로 추가) */
+  revive: Record<string, 'revive' | 'new'>;
+}
+
+export const DEFAULT_IMPORT_CHOICES: ImportChoices = { skipBlocked: false, asReference: [], revive: {} };
+
+/** 초안 모양 버전 — 모양을 바꾸면 올리고, 옛 초안은 다시 읽는다 */
+export const MODEL_DEF_DRAFT_VER = 1;
+
+/** 파일 위치(시트 · 1부터 행) */
+export interface SourceAt {
+  sheet: string;
+  row: number;
+}
+
+/** 초안 컬럼 — 타입 · 길이 · 소수점은 따로(26 §1 저장 — `NUMBER(5,2)`는 나눠 넣음) */
+export interface ModelDefDraftColumn {
+  phys: string;
+  logical: string;
+  /** 타입명(길이 뺀 것) */
+  t: string;
+  len: string | null;
+  scale: string | null;
+  pk: boolean;
+  required: boolean;
+  defaultValue: string | null;
+  desc: string | null;
+  /** 참조 열(관계 후보 — 관계를 못 만들면 모델 검증에서 다시 보인다) */
+  fkCand: { table: string; column: string | null } | null;
+  /** 같은 이름이 작업본에 살아 있을 때 파일과 다른 점(26 §8-2 ‘파일과 다른 점 n’) */
+  xDiff: string[];
+  at: SourceAt;
+}
+
+export interface ModelDefDraftTable {
+  phys: string;
+  logical: string;
+  desc: string | null;
+  columns: ModelDefDraftColumn[];
+  at: SourceAt;
+}
+
+/**
+ * 모델 초안 — 파일 중립 모양(model-doc 모양이 아님, 조정자 판단). 안정 id는 적용 때 newId로 발급하고 되살리기는 원래 id(§5.4).
+ * 변환(행 → 초안) 시험은 302 몫.
+ */
+export interface ModelDefDraft {
+  ver: typeof MODEL_DEF_DRAFT_VER;
+  tables: ModelDefDraftTable[];
+}
+
+export type ModelDefPlanAction = 'add' | 'skip' | 'revive' | 'exclude';
+
+export interface ModelDefPlanTable {
+  phys: string;
+  action: ModelDefPlanAction;
+  /** 되살리기 · 건너뜀 대상 엔터티 id(작업본 · 지운 항목 · 기준 확정본) */
+  entityId: string | null;
+  /** 제외 · 건너뜀 이유 문제 번호(batch_issues.n) */
+  issues: number[];
+}
+
+/** 추가 계획(§5.4 — 추가 · 건너뜀 · 되살리기 · 제외 · 부모 연결 · 참조 엔터티 후보). 적용 직전 다시 계산해 같지 않으면 IMPORT_PLAN_CHANGED */
+export interface ModelDefPlan {
+  tables: ModelDefPlanTable[];
+  /** 기존 부모 엔터티에 이을 관계(자식 표 물리명 → 부모 엔터티 id) */
+  parentLinks: Array<{ child: string; parentEntityId: string; columns: string[] }>;
+  /** 참조 엔터티 후보 — 다른 영역의 같은 물리명 엔터티 */
+  refCandidates: Array<{ phys: string; areaId: string; entityId: string }>;
+  summary: { ok: number; excluded: number; dup: number; skipped: number; revived: number; columns: number; relations: number; errors: number; warns: number };
+}

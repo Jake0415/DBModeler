@@ -98,6 +98,17 @@ export const MESSAGES = {
   'error.validation.requiredInput': { kind: 'required', text: '{label}을(를) 입력하세요' },
   'error.validation.requiredSelect': { kind: 'required', text: '{label}을(를) 고르세요' },
   'error.validation.format': { kind: 'failure', text: '저장하지 않았습니다. {label} 형식이 맞지 않습니다. 고친 뒤 다시 저장하세요' },
+  // 파일 올리기 — 목업 import-excel.html 776 · 777줄 그대로(file = 올린 파일 이름)
+  'error.validation.fileType': {
+    kind: 'notice',
+    text: '‘{file}’ — .xlsx 파일만 올릴 수 있습니다. 엑셀에서 ‘Excel 통합 문서(*.xlsx)’로 저장하세요',
+    mockup: { file: 'import-excel.html', line: 776, quote: '.xlsx 파일만 올릴 수 있습니다. 엑셀에서 ‘Excel 통합 문서(*.xlsx)’로 저장하세요' },
+  },
+  'error.validation.fileTooLarge': {
+    kind: 'notice',
+    text: '‘{file}’ — 10MB를 넘습니다. 불필요한 시트를 지워 주세요',
+    mockup: { file: 'import-excel.html', line: 777, quote: '10MB를 넘습니다. 불필요한 시트를 지워 주세요' },
+  },
   'error.validation.malformed': { kind: 'failure', text: '요청을 처리하지 않았습니다. 요청 내용이 올바르지 않습니다. 새로고침한 뒤 다시 시도하세요' },
   // 찾을 수 없음 — 목업 error.html 404
   'error.notFound': {
@@ -110,6 +121,9 @@ export const MESSAGES = {
   // 상태 충돌 — 서버가 거절한 경우(설계 §6 오류 형식 · §13.4 전이표 · 승인 · 회수 경쟁). 목업 app.js 3770줄 ‘다른 탭에서 상태가 바뀌었습니다 — …’는
   // 브라우저 storage 이벤트(다른 탭 알림)라 상황이 다르다 — 원인 · 다음 행동 표현만 살리고 ‘다른 탭에서’는 쓰지 않는다(재리뷰 1 TP103-01)
   'error.conflict.state': { kind: 'failure', text: '{action}하지 않았습니다. 그사이 상태가 바뀌었습니다. 최신 상태로 다시 불러온 뒤 다시 하세요' },
+  // 가져오기 — 적용 직전 다시 판정(26 §8-1 · §8-3)
+  'error.import.planChanged': { kind: 'failure', text: '가져오지 않았습니다. 그사이 대상 영역이 바뀌어 가져오기 계획이 달라졌습니다. 바뀐 목록을 확인한 뒤 다시 가져오세요' },
+  'error.import.blocked': { kind: 'failure', text: '가져오지 않았습니다. 파일 전체를 막는 오류가 남아 있습니다. 문제 탭에서 막는 오류를 확인하세요' },
   // 잠금(고정 중)
   'error.lock.held': {
     kind: 'notice',

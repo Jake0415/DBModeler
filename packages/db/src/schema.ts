@@ -129,3 +129,6 @@ export * from './schema-api.js';
 
 /** model 저장 표 — 갱신 · 체크포인트 · 항목 변경 · 변경 묶음(T-P2-402b) */
 export * from './schema-model-store.js';
+
+/** intake — 엑셀 정의서 가져오기 묶음 · 문제 · 모델 초안(T-P2-301) */
+export * from './schema-intake.js';

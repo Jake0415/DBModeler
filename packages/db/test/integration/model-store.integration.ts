@@ -51,7 +51,7 @@ describe('모델 저장 표(0007)', () => {
       "select table_schema || '.' || table_name as t from information_schema.tables where table_schema = 'model' order by 1");
     for (const t of TABLES) expect(rows.map((x) => x.t)).toContain(t);
     const j = await owner.pool.query<{ n: number }>('select count(*)::int as n from drizzle.__drizzle_migrations');
-    expect(j.rows[0]!.n).toBe(8);
+    expect(j.rows[0]!.n).toBeGreaterThanOrEqual(8); // 0008 이후(T-P2-301 intake)가 더해져도 0007까지는 적용돼 있다
   });
 
   it('[ARCH-13.1] 권한 — 갱신 · 항목 변경 · 체크포인트는 덧붙이기 전용, 묶음은 UPDATE까지(DELETE 없음), 읽기 전용은 SELECT만', async () => {
