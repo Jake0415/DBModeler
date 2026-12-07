@@ -213,7 +213,7 @@ export async function readModelDefXlsx(file: string, o: ReadOptions): Promise<Re
       sheets.push(sh);
       // 행은 희소하게(빈칸을 미리 채우지 않음 — TP2302-01). 1행(머리글)은 모두 보관해 촘촘하게(최대 XFD 한 행),
       // 데이터 행은 머리글 이름으로 연결된 열(header-map — 키가 있는 열)만 보관하고 빈칸 없는 희소 배열로(TP2302-R1-01 — 열 개수로 버리지 않음)
-      let keep: Set<number> | null = null;
+      let keep = null as Set<number> | null;
       let row: { n: number; cells: Map<number, string | null>; filled: number } | null = null;
       let c: { i: number; t: string; v: string | null } | null = null;
       let inV = false, inIsT = false, lastRow = 0, nextCol = 0;
