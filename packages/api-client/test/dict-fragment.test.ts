@@ -114,7 +114,7 @@ describe('사전 계약 조각 — 내용', () => {
   it('[TP2101-01] 검색어 q 설명에 찾는 열(이름 · 약어 · 초성 + 3자 이상 영문 · 설명 · 이음동의어 · 금칙어 = search_extra)과 여러 단어 결합 규칙이 있다', () => {
     const s = ops.find((o) => o.operationId === 'dictionarySearchItems')!;
     const q = s.parameters!.find((p) => p.name === 'q') as unknown as { description: string };
-    for (const w of ['이름', '영문약어', '초성', '3글자 이상', '영문명', '설명', '이음동의어', '금칙어', 'search_extra', '2글자 이하', '붙여 쓴 검색어', 'AND', '5개까지'])
+    for (const w of ['이름', '영문약어', '초성', '3글자 이상', '영문명', '설명', '이음동의어', '금칙어', 'search_extra', '2글자 이하', '붙여 쓴 검색어', 'AND', '앞 5단어까지', '넘는 단어는 버림'])
       expect(q.description, w).toContain(w);
   });
 
