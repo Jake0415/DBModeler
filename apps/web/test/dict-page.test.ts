@@ -7,7 +7,7 @@ import { searchCapMessage } from '@neodb/domain';
 import { renderApp } from './render';
 import { fakeAuth } from './authServer';
 import { meOf } from './fixtures';
-import { commonEdition, detailOf, fakeDict, searchItem } from './dictServer';
+import { commonEdition, detailOf, fakeDict, loadedRows, searchItem } from './dictServer';
 import { SAVED_MAX, savedKey } from '../src/pages/dictionary/saved';
 
 const location = () => screen.getByTestId('location').textContent ?? '';
@@ -217,13 +217,13 @@ describe('SC-10 검색 → 목록 · 건수 줄', () => {
     const many = Array.from({ length: 450 }, (_, i) => searchItem({ id: `X-${i}`, name: `항목${i}` }));
     const s = server('tda', many);
     renderApp('/dictionary', s.responder);
-    await waitFor(() => expect(document.querySelectorAll('#rows tr[data-id]')).toHaveLength(200));
+    await waitFor(() => expect(loadedRows()).toBe(200));
     expect(listhead()).toContain('450건');
     act(() => ioCallbacks.at(-1)!());
-    await waitFor(() => expect(document.querySelectorAll('#rows tr[data-id]')).toHaveLength(400));
+    await waitFor(() => expect(loadedRows()).toBe(400));
     expect(last(listCalls(s)).cursor).toBe('200');
     act(() => ioCallbacks.at(-1)!());
-    await waitFor(() => expect(document.querySelectorAll('#rows tr[data-id]')).toHaveLength(450));
+    await waitFor(() => expect(loadedRows()).toBe(450));
   });
 });
 
@@ -232,12 +232,12 @@ describe('많은 행 — 검색어가 있을 때(D-032)', () => {
     const many = Array.from({ length: 450 }, (_, i) => searchItem({ id: `X-${i}`, name: `고객${i}` }));
     const s = server('tda', many);
     renderApp('/dictionary?q=고객', s.responder);
-    await waitFor(() => expect(document.querySelectorAll('#rows tr[data-id]')).toHaveLength(200));
+    await waitFor(() => expect(loadedRows()).toBe(200));
     act(() => ioCallbacks.at(-1)!());
-    await waitFor(() => expect(document.querySelectorAll('#rows tr[data-id]')).toHaveLength(400));
+    await waitFor(() => expect(loadedRows()).toBe(400));
     expect(last(listCalls(s))).toEqual({ q: '고객', limit: '200', page: '2' });
     act(() => ioCallbacks.at(-1)!());
-    await waitFor(() => expect(document.querySelectorAll('#rows tr[data-id]')).toHaveLength(450));
+    await waitFor(() => expect(loadedRows()).toBe(450));
     expect(listCalls(s).some((x) => x.get('cursor'))).toBe(false);
     expect(document.querySelector('#rows tr.er.fail')).toBeNull();
   });
@@ -245,9 +245,9 @@ describe('많은 행 — 검색어가 있을 때(D-032)', () => {
     const many = Array.from({ length: 250 }, (_, i) => searchItem({ id: `C-${i}`, kind: 'code', src: 'common', name: `코드${i}` }));
     const s = server('tda', many);
     renderApp('/std-common?q=코드', s.responder);
-    await waitFor(() => expect(document.querySelectorAll('#rows tr[data-id]')).toHaveLength(200));
+    await waitFor(() => expect(loadedRows()).toBe(200));
     act(() => ioCallbacks.at(-1)!());
-    await waitFor(() => expect(document.querySelectorAll('#rows tr[data-id]')).toHaveLength(250));
+    await waitFor(() => expect(loadedRows()).toBe(250));
     expect(last(listCalls(s))).toEqual({ kind: 'code', src: 'common', limit: '200', q: '코드', page: '2' });
   });
 });
@@ -341,26 +341,26 @@ describe('오류 갈래 — 공통 오류 처리', () => {
     const many = Array.from({ length: 250 }, (_, i) => searchItem({ id: `X-${i}`, name: `항목${i}` }));
     const s = server('tda', many);
     renderApp('/dictionary', s.responder);
-    await waitFor(() => expect(document.querySelectorAll('#rows tr[data-id]')).toHaveLength(200));
+    await waitFor(() => expect(loadedRows()).toBe(200));
     s.queue.search = [{ status: 400, body: { code: 'VALIDATION_MALFORMED', message: '검색하지 않았습니다. 목록 위치(cursor)를 읽을 수 없습니다. 처음 쪽부터 다시 검색하세요', field: 'cursor' } }];
     act(() => ioCallbacks.at(-1)!());
     await waitFor(() => expect(document.querySelector('#rows tr.er.fail')).toBeTruthy());
     expect(document.querySelector('#rows tr.er.fail')!.textContent).toContain('불러오지 못했습니다');
-    expect(document.querySelectorAll('#rows tr[data-id]')).toHaveLength(200);
+    expect(loadedRows()).toBe(200);
     fireEvent.click(within(document.querySelector('#rows tr.er.fail') as HTMLElement).getByRole('button', { name: '다시 시도' }));
     // TP2103-02: 400 뒤에는 첫 쪽부터 다시(cursor 없음) — 받은 첫 쪽 행은 그대로, 다시 표 끝에 닿으면 이어 받는다
     await waitFor(() => expect(document.querySelector('#rows tr.er.fail')).toBeNull());
     expect(last(listCalls(s)).cursor).toBeUndefined();
-    expect(document.querySelectorAll('#rows tr[data-id]')).toHaveLength(200);
+    expect(loadedRows()).toBe(200);
     act(() => ioCallbacks.at(-1)!());
-    await waitFor(() => expect(document.querySelectorAll('#rows tr[data-id]')).toHaveLength(250));
+    await waitFor(() => expect(loadedRows()).toBe(250));
   });
   it('[TP2103-02][L-6] 깨진 cursor를 서버가 계속 거부해도 [다시 시도]는 필터를 둔 채 첫 쪽(cursor 없음)부터 다시 받는다', async () => {
     const many = Array.from({ length: 250 }, (_, i) => searchItem({ id: `X-${i}`, kind: 'word', name: `항목${i}` }));
     const s = server('tda', many);
     const { responder, bad } = badCursor(s);
     renderApp('/dictionary?kind=word', responder);
-    await waitFor(() => expect(document.querySelectorAll('#rows tr[data-id]')).toHaveLength(200));
+    await waitFor(() => expect(loadedRows()).toBe(200));
     act(() => ioCallbacks.at(-1)!());
     await waitFor(() => expect(document.querySelector('#rows tr.er.fail')).toBeTruthy());
     expect(bad()).toBe(1);
@@ -371,11 +371,11 @@ describe('오류 갈래 — 공통 오류 처리', () => {
     expect(again.cursor).toBeUndefined();
     expect(again.kind).toBe('word');
     await waitFor(() => expect(document.querySelector('#rows tr.er.fail')).toBeNull());
-    expect(document.querySelectorAll('#rows tr[data-id]')).toHaveLength(200);
+    expect(loadedRows()).toBe(200);
     expect(bad()).toBe(1);
     expect(location()).toBe('/dictionary?kind=word');
     act(() => ioCallbacks.at(-1)!());
-    await waitFor(() => expect(document.querySelectorAll('#rows tr[data-id]')).toHaveLength(250));
+    await waitFor(() => expect(loadedRows()).toBe(250));
     expect(bad()).toBe(1);
   });
   it('[TP2103-02][SC-18] 공통표준 코드 — 깨진 cursor 400 뒤 [다시 시도]는 첫 쪽부터', async () => {
@@ -383,7 +383,7 @@ describe('오류 갈래 — 공통 오류 처리', () => {
     const s = server('tda', many);
     const { responder, bad } = badCursor(s);
     renderApp('/std-common', responder);
-    await waitFor(() => expect(document.querySelectorAll('#rows tr[data-id]')).toHaveLength(200));
+    await waitFor(() => expect(loadedRows()).toBe(200));
     act(() => ioCallbacks.at(-1)!());
     await waitFor(() => expect(document.querySelector('#rows tr.er.fail')).toBeTruthy());
     const before = listCalls(s).length;
@@ -393,7 +393,7 @@ describe('오류 갈래 — 공통 오류 처리', () => {
     await waitFor(() => expect(document.querySelector('#rows tr.er.fail')).toBeNull());
     expect(bad()).toBe(1);
     act(() => ioCallbacks.at(-1)!());
-    await waitFor(() => expect(document.querySelectorAll('#rows tr[data-id]')).toHaveLength(250));
+    await waitFor(() => expect(loadedRows()).toBe(250));
   });
   it.each([
     ['사전', '/dictionary', (i: number) => searchItem({ id: `X-${i}`, name: `항목${i}` })],
@@ -402,7 +402,7 @@ describe('오류 갈래 — 공통 오류 처리', () => {
     const s = server('tda', Array.from({ length: 250 }, (_, i) => mk(i)));
     const { responder, bad, release } = badCursor(s, true);
     renderApp(path, responder);
-    await waitFor(() => expect(document.querySelectorAll('#rows tr[data-id]')).toHaveLength(200));
+    await waitFor(() => expect(loadedRows()).toBe(200));
     act(() => ioCallbacks.at(-1)!());
     await waitFor(() => expect(document.querySelector('#rows tr.er.fail')).toBeTruthy());
     const before = listCalls(s).length;
@@ -416,13 +416,13 @@ describe('오류 갈래 — 공통 오류 처리', () => {
     expect(bad()).toBe(1);
     expect(listCalls(s).slice(before).every((x) => !x.get('cursor'))).toBe(true);
     await act(async () => release());
-    await waitFor(() => expect(document.querySelectorAll('#rows tr[data-id]')).toHaveLength(200));
+    await waitFor(() => expect(loadedRows()).toBe(200));
     expect(document.querySelector('#rows tr.er.fail')).toBeNull();
     expect(bad()).toBe(1);
     // 첫 쪽이 그려진 뒤에는 새 cursor로 이어 받는다
     await waitFor(() => expect(ioCallbacks.length).toBeGreaterThan(0));
     act(() => ioCallbacks.at(-1)!());
-    await waitFor(() => expect(document.querySelectorAll('#rows tr[data-id]')).toHaveLength(250));
+    await waitFor(() => expect(loadedRows()).toBe(250));
     expect(bad()).toBe(1);
   });
   it('[SC-10] 첫 쪽 네트워크 실패 — ‘불러오지 못했습니다’ + [다시 시도] → 다시 받으면 목록', async () => {

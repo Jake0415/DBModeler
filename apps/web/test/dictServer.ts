@@ -187,3 +187,11 @@ export function fakeDict(auth: { responder: Responder; me?: Me | null }, items: 
   };
   return f;
 }
+
+/**
+ * T-P2-103d: 사전 결과 표가 받은 행 수 — 가상화로 DOM에는 창 안 행만 있으므로 그린 행 + 위아래 여유 칸(행 높이 36 — jsdom은 배치가 없어 기본값)으로 센다.
+ */
+export function loadedRows(): number {
+  const pad = (c: string) => parseFloat(document.querySelector<HTMLElement>(`#rows tr.${c} td`)?.style.height ?? '0') || 0;
+  return document.querySelectorAll('#rows tr[data-id]').length + Math.round((pad('vpad-t') + pad('vpad-b')) / 36);
+}

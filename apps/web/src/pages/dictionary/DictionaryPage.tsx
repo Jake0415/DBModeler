@@ -33,6 +33,7 @@ import { opRow, sameFields } from './request/change';
 import { DimButton, REQ_PARAM, RequestPanel, type FormKind, type PanelOpen } from './request/RequestPanel';
 import { SameDialog } from './request/SameDialog';
 import { isBareSel, pendingDoc, useResolveSel } from './request/sel';
+import { useVirtualRows } from './virtual';
 
 /** 경로 가드 403의 need · what — dict.view는 역할 *(모든 역할) */
 export const DICT_NEED = '모든 역할';
@@ -131,6 +132,7 @@ export function DictionaryPage() {
   const headRef = useRef<HTMLDivElement>(null);
   const focusAfter = useRef(false);
   const sentinel = useRef<HTMLTableRowElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
   const canRequest = canNow(me, 'dict.request', today);
   const [basket, , updateBasket] = useBasket(me.id);
   const [rq, setRq] = useState<PanelOpen | null>(() => (canRequest ? reqOf(loc.search, 1) : null));
@@ -265,6 +267,20 @@ export function DictionaryPage() {
     retry: false,
   });
   const refetching = list.isPlaceholderData;
+  // T-P2-103d: 결과 표는 창 가상화 — 보이는 행 + 위아래 여유분만 그린다
+  const vr = useVirtualRows(rows.length, scrollRef, rowsRef);
+  // ?sel로 연(또는 고른) 항목이 받은 행 안에 있으면 한 번 보이도록 스크롤 — 그 뒤 이어 받기로는 다시 끌어오지 않는다
+  const revealed = useRef<string | null>(null);
+  useEffect(() => {
+    if (!sel) {
+      revealed.current = null;
+      return;
+    }
+    if (!pages || revealed.current === sel) return;
+    revealed.current = sel;
+    const i = rows.findIndex((it) => selOf(it) === sel);
+    if (i >= 0) vr.reveal(i, false);
+  }, [sel, pages, rows, vr]);
   const live = useLiveCount(first && !refetching ? liveText(first) : null);
   const { hasNextPage, isFetching, isFetchingNextPage, isFetchNextPageError, fetchNextPage } = list;
 
@@ -512,27 +528,25 @@ export function DictionaryPage() {
     toast(`${f}${eulReul(f)} ${n}건 바꾸는 변경을 바구니에 담았습니다${skip ? ` · 사용 중지 · 삭제로 담긴 ${skip}건 제외` : ''}`, 'success');
   };
   const onSearchKey = (e: KeyboardEvent<HTMLInputElement>) => {
-    const r = rowsRef.current?.querySelector<HTMLTableRowElement>('tr[data-id]');
-    if (!r) return;
+    const r = rows[0];
+    if (!r || list.isError) return;
     if (e.key === 'ArrowDown') {
       e.preventDefault();
-      r.focus();
+      vr.reveal(0, true);
     } else if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
       e.preventDefault();
-      r.click();
+      open(r);
     }
   };
-  const onRowKey = (e: KeyboardEvent<HTMLTableRowElement>, it: DictSearchItem) => {
-    const tr = e.currentTarget;
+  // ↓ · ↑ · Home · End — 가상화로 그 행이 DOM에 없으면 보이도록 스크롤해 그린 뒤 포커스
+  const onRowKey = (e: KeyboardEvent<HTMLTableRowElement>, it: DictSearchItem, i: number) => {
+    const to = e.key === 'ArrowDown' ? (i + 1 < rows.length ? i + 1 : -1) : e.key === 'ArrowUp' ? i - 1 : e.key === 'Home' ? 0 : e.key === 'End' ? rows.length - 1 : -1;
     if (e.key === 'Enter') {
       e.preventDefault();
       open(it);
-    } else if (e.key === 'ArrowDown' && tr.nextElementSibling instanceof HTMLElement && tr.nextElementSibling.dataset.id) {
+    } else if (to >= 0) {
       e.preventDefault();
-      tr.nextElementSibling.focus();
-    } else if (e.key === 'ArrowUp' && tr.previousElementSibling instanceof HTMLElement) {
-      e.preventDefault();
-      tr.previousElementSibling.focus();
+      vr.reveal(to, true);
     }
   };
 
@@ -608,11 +622,17 @@ export function DictionaryPage() {
   else
     body = (
       <>
-        {rows.map((it) => {
+        {vr.start > 0 ? (
+          <tr className="vpad vpad-t" aria-hidden="true">
+            <td colSpan={cols} style={{ height: vr.start * vr.rowH, padding: 0, border: 0 }} />
+          </tr>
+        ) : null}
+        {rows.slice(vr.start, vr.end).map((it, j) => {
           const m = matchNote(it, q);
           const k = selOf(it);
+          const i = vr.start + j;
           return (
-            <tr key={k} className={sel === k ? 'click sel' : 'click'} data-id={k} tabIndex={0} aria-selected={sel === k} onClick={() => open(it)} onKeyDown={(e) => onRowKey(e, it)}>
+            <tr key={k} className={sel === k ? 'click sel' : 'click'} data-id={k} aria-rowindex={i + 2} tabIndex={0} aria-selected={sel === k} onClick={() => open(it)} onKeyDown={(e) => onRowKey(e, it, i)}>
               {canRequest ? (
                 <td className="ck" onClick={(e) => e.stopPropagation()}>
                   <input
@@ -649,9 +669,14 @@ export function DictionaryPage() {
             </tr>
           );
         })}
+        {vr.end < rows.length ? (
+          <tr className="vpad vpad-b" aria-hidden="true">
+            <td colSpan={cols} style={{ height: (rows.length - vr.end) * vr.rowH, padding: 0, border: 0 }} />
+          </tr>
+        ) : null}
         {list.isFetchNextPageError ? <FailRow error={list.error} cols={cols} onRetry={() => retryNextPage(qc, listKey, list.error, list.fetchNextPage)} /> : null}
         {list.hasNextPage ? (
-          <tr ref={sentinel} aria-hidden="true">
+          <tr ref={sentinel} className="more" aria-hidden="true">
             <td colSpan={cols} className="caption muted u-tc">
               {list.isFetchingNextPage ? '불러오는 중' : ''}
             </td>
@@ -861,10 +886,10 @@ export function DictionaryPage() {
               </button>
             </div>
           ) : null}
-          <div className="scroll">
-            <table className="tbl">
+          <div className="scroll" ref={scrollRef} style={{ position: 'relative' }}>
+            <table className="tbl" aria-rowcount={rows.length ? Math.max(first?.total ?? 0, rows.length) + 1 : undefined}>
               <thead>
-                <tr>
+                <tr aria-rowindex={1}>
                   {canRequest ? (
                     <th className="ck">
                       <input
