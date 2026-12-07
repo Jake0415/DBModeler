@@ -1,5 +1,5 @@
 /**
- * 설정(SC-42) — 목업 settings.html. 이 작업은 ‘사용자 · 역할’ 탭만(기관 · 시스템 · 권한표 · 인증 방식 줄은 뒤 작업 — 조정자 판정 ②).
+ * 설정(SC-42) — 목업 settings.html. ‘사용자 · 역할’ 탭 + ‘시스템’ 탭(SC-41 — system/SystemTab, T-P2-405). 기관 · 권한표 · 인증 방식 줄은 뒤 작업(조정자 판정 ②).
  * - 탭은 users 권한일 때만(15-rbac 113줄 — 역할 이름이 아니라 권한으로). 주소 #users · #user · #auth · ?tab=users · ?user=ID(206 ~ 210 · 511줄)
  * - 목록: iamListUsers 전체(useAllUsers) → 화면이 찾기 · 상태 칩으로 거른다(574 ~ 581줄). 행 클릭 · Enter → 오른쪽 패널
  * - 저장하지 않은 입력이 있으면: 다른 행 · [사용자 등록] → 확인 창, 다른 화면으로 이동(링크 · 뒤로 · 앞으로)은 useBlocker로 확인 창(TP109-04),
@@ -32,8 +32,11 @@ import { TempPasswordDialog } from './TempPasswordDialog';
 import { StatusBadges, UserPanel } from './UserPanel';
 import { STATUS_CHIPS, STATUS_NAME, decideSelection, filterUsers, sysNames, systemOptions, type StatusChip } from './userRules';
 import { useAllUsers, useListFailure } from './useUsers';
+import { SystemTab } from './system/SystemTab';
 
 const USERS_TAB: TabDef = { id: 'users', label: '사용자 · 역할' };
+/** 시스템 탭(SC-41, T-P2-405) — settings 권한일 때 */
+const SYS_TAB: TabDef = { id: 'sys', label: '시스템' };
 /** 해시 별칭 — 목업 206줄 HASH_TAB 중 이 작업의 탭 */
 const HASH_ALIAS: Readonly<Record<string, string>> = { user: 'users', auth: 'users' };
 const DISCARD_BODY = '이 계정에 저장하지 않은 입력이 있습니다. 버리면 되돌릴 수 없습니다.';
@@ -340,8 +343,10 @@ export function SettingsPage() {
   const me = useMeData();
   const today = useToday();
   const [sp] = useSearchParams();
-  const tabs: TabDef[] = canNow(me, 'users', today) ? [USERS_TAB] : [];
-  const [tab0, setTab] = useHashTab(tabs.length ? tabs : [USERS_TAB], HASH_ALIAS);
+  // 탭은 권한으로(15-rbac 113줄). 보이는 순서는 목업(시스템 · 사용자 · 역할), 해시가 없을 때 여는 탭은 지금처럼 사용자 · 역할(기관 탭은 뒤 작업)
+  const tabs: TabDef[] = [...(canNow(me, 'settings', today) ? [SYS_TAB] : []), ...(canNow(me, 'users', today) ? [USERS_TAB] : [])];
+  const byDefault = [...tabs].sort((a, b) => Number(b.id === 'users') - Number(a.id === 'users'));
+  const [tab0, setTab] = useHashTab(byDefault.length ? byDefault : [USERS_TAB], HASH_ALIAS);
   // ?tab=users — 해시가 없을 때 그 탭(목업 207줄)
   const tab = sp.get('tab') && tabs.some((t) => t.id === sp.get('tab')) ? (sp.get('tab') as string) : tab0;
   return (
@@ -354,6 +359,7 @@ export function SettingsPage() {
           <TabList scope="st" label="설정" tabs={tabs} current={tab} onSelect={setTab} />
           <TabPanel scope="st" id={tab} className="st-pane">
             {tab === 'users' && <UsersTab vault={vault} />}
+            {tab === 'sys' && <SystemTab />}
           </TabPanel>
         </>
       )}

@@ -15,6 +15,7 @@ import { ScreenPlaceholder } from './pages/Placeholders';
 import { AuditPage } from './pages/audit/AuditPage';
 import { AUDIT_NEED, AUDIT_WHAT } from './pages/audit/filters';
 import { SettingsPage } from './pages/settings/SettingsPage';
+import { SystemPage } from './pages/system/SystemPage';
 import { SETTINGS_NEED, SETTINGS_WHAT } from './pages/settings/userRules';
 import { SCREENS, type Screen } from './screens';
 import { RequirePerm } from './session/RequirePerm';
@@ -40,6 +41,7 @@ function screenElement(s: Screen): ReactNode {
         <SettingsPage />
       </RequirePerm>
     );
+  if (s.path === '/system') return <SystemPage />;
   if (s.path === '/audit')
     return (
       <RequirePerm perm="audit.view" need={AUDIT_NEED} what={AUDIT_WHAT}>
