@@ -87,13 +87,14 @@ export const outputExports = outputs.table(
 /**
  * 701 계약 조각 Export 스키마(API 칸) → outputs.exports 칸 대응 표(702가 행 ↔ 응답을 바꿀 때 쓴다).
  * 바꿔 쓰는 칸: snapshotHash = 'sha256:' + snapshot_hash(@neodb/domain snapHashLabel) · namingTemplate = { id: naming_template_id, ver: naming_template_ver } ·
- * piiCols = cardinality(pii_cols)(목록은 감사 · 사유 판단에 쓰고 응답은 개수) · at = ISO 시각.
+ * piiCols = cardinality(pii_cols)(목록은 감사 · 사유 판단에 쓰고 응답은 개수) · at = ISO 시각 ·
+ * byName(선택 칸, F-439) = by로 iam 사용자를 조인해 얻는 이름(표 칸이 아님 — 원천 칸 by, 계정이 지워졌으면 생략).
  */
 export const EXPORT_API_COLUMNS = {
   id: ['id'], kind: ['kind'], systemCode: ['system_code'], areaId: ['area_id'], ver: ['ver'], basisKind: ['basis_kind'], docId: ['doc_id'],
   snapshotHash: ['snapshot_hash'], dbms: ['dbms'], preset: ['preset'], options: ['options'], typeRulesVer: ['type_rules_ver'],
   namingTemplate: ['naming_template_id', 'naming_template_ver'], rendererVer: ['renderer_ver'], fileName: ['file_name'], fileSha256: ['file_sha256'],
-  bytes: ['bytes'], lineCount: ['line_count'], piiCols: ['pii_cols'], reason: ['reason'], by: ['by'], at: ['at'], status: ['status'],
+  bytes: ['bytes'], lineCount: ['line_count'], piiCols: ['pii_cols'], reason: ['reason'], by: ['by'], byName: ['by'], at: ['at'], status: ['status'],
 } as const satisfies Record<string, readonly string[]>;
 /** API에 내보내지 않는 칸 — 스냅샷 id(해시와 짝 · 외래 키) · 파일 저장 키(내부 경로) */
 export const EXPORT_INTERNAL_COLUMNS = ['snapshot_id', 'file_key'] as const;
