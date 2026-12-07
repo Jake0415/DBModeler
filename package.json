@@ -25,6 +25,7 @@
     "test:record": "node scripts/test-record.mjs",
     "scan:images": "node scripts/scan-images.mjs",
     "test:report": "node scripts/test-report.mjs",
+    "release:bundle": "node scripts/release-bundle.mjs",
     "typecheck": "tsc -b packages/domain packages/rules packages/db packages/api-client apps/api",
     "db:up": "docker compose -f infra/docker-compose.dev.yml up -d",
     "db:down": "docker compose -f infra/docker-compose.dev.yml down",

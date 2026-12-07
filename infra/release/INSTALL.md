@@ -1,0 +1,111 @@
+# NeoDB 설치 절차 (오프라인 묶음 — 망 분리 서버)
+
+> 기준: 인프라 03 §11 · §14 I-05 · I-08 · §17.3. 이 문서는 묶음(`docs/INSTALL.md`)에 함께 들어간다.
+> 이 판의 범위: **신규 설치(`neodb.sh install`)만.** 업그레이드 · 되돌리기 · 백업 · 복원 · 첫 관리자 발급은 다음 작업에서 더한다(지금은 ‘아직 없음’ 종료 2).
+
+## 1. 전제 (기관 제공)
+- 리눅스 x86-64(linux/amd64) 서버, Docker Engine 29 이상 · Docker Compose v2(5.x) — 엔진 · Compose 오프라인 패키지는 이 묶음에 없다.
+- `sh` · `tar` · `sha256sum`(또는 `shasum`) · `awk` · `sed` · `find` · `openssl`(서명 확인 때) · `curl` 또는 `wget`(HTTPS 입구 확인 — 없으면 건너뜀).
+- 인터넷 · 외부 레지스트리 접속은 필요 없다. 설치는 원격에서 아무것도 받지 않는다(`--pull never` + compose `pull_policy: never`).
+- TLS: 기관 인증서(내부 CA 체인 포함 PEM)와 개인 키(PEM).
+- 임시 공간: `TMPDIR`(기본 `/tmp`)에 여유 **묶음 크기 × 2 + 64MiB** 이상. 근거 — install은 묶음을 0700 임시 폴더로 사본 복사(크기 B)한 뒤 그 사본을 풀고(푼 파일 약 B) 사본을 지운다. 사본과 푼 파일이 함께 있는 순간이 가장 크므로 2B, 여기에 해시 목록 · 로그 · 파일 시스템 여유 64MiB. 예: 묶음 288MB → 약 640MB. 시작 전에 `df -Pk`로 확인해 모자라면 아무것도 바꾸지 않고 종료 1 — 넓은 곳을 `sudo TMPDIR=/var/tmp sh … install …`처럼 준다.
+- Docker 데이터 폴더(`/var/lib/docker`)에는 불러온 이미지(묶음 안 이미지 tar 합과 비슷한 크기 이상)가 따로 든다.
+
+## 2. 반입 확인
+1. 묶음 `neodb-<판>.tar`와 `neodb-<판>.tar.sha256`을 기관 반입 절차(매체 · 검사)로 들인다.
+2. `sha256sum -c neodb-<판>.tar.sha256` — 묶음 파일 전체 해시. 해시 값은 묶음과 **다른 경로**(승인 문서 등)로도 받아 대조한다.
+3. 서명(기관 요구 시 — 방식은 D-8 결정 전): 묶음 안 `SHA256SUMS.sig`가 있으면 공개 키를 **`--pubkey <공개 키 PEM>` 인자로** 주고 설치한다. 공개 키를 주거나 `--require-signature`를 주면 서명 없는 묶음은 거부된다(종료 3). 서명이 없는 묶음에는 `SIGNATURE-NONE.txt`가 들어 있다.
+   - `sudo`는 기본 정책(`env_reset`)이 환경 변수를 지운다 — `NEODB_SIGN_PUBKEY`를 `sudo` 밖에서 export하면 설치 스크립트에 닿지 않아 정상 서명 묶음도 거부된다. 인자로 주거나, 환경 변수로 줄 때는 `sudo` **뒤에** 적는다(아래 예).
+
+## 3. 설치
+```sh
+# 설치 스크립트를 묶음에서 꺼낸다(설치 때 스크립트가 묶음 전체를 다시 검증한다)
+tar -xf neodb-<판>.tar neodb-<판>/install/neodb.sh
+# 설치(기본 안내 — 인자로 넘긴다). TLS 원본은 기관 보관 위치 그대로 두고 경로만 준다
+sudo sh neodb-<판>/install/neodb.sh install --pubkey /etc/neodb/release-pub.pem --require-signature \
+  --tls-cert /etc/pki/neodb/기관인증서.pem --tls-key /etc/pki/neodb/기관개인키.pem neodb-<판>.tar
+# 서명 없는 묶음(D-8 결정 전)이면 --pubkey · --require-signature를 뺀다
+sudo sh neodb-<판>/install/neodb.sh install --tls-cert /etc/pki/neodb/기관인증서.pem --tls-key /etc/pki/neodb/기관개인키.pem neodb-<판>.tar
+# 환경 변수로 줄 때는 sudo 뒤에(sudo가 지우지 않게)
+sudo NEODB_SIGN_PUBKEY=/etc/neodb/release-pub.pem NEODB_REQUIRE_SIGNATURE=1 sh neodb-<판>/install/neodb.sh install --tls-cert … --tls-key … neodb-<판>.tar
+```
+- TLS: install은 원본을 비밀 폴더(`$NEODB_HOME/secrets/neodb-tls-cert` · `neodb-tls-key`)로 **복사하고 그 사본만** 소유 UID 101(nginx) · 0400으로 바꾼다. 원본의 소유 · 권한은 건드리지 않는다. 복사는 실행마다 새로 만든 비공개 임시 폴더(`mktemp -d`, 0700)를 거치고 그 폴더만 정리한다. **TLS 원본은 설치 홈 · 비밀 폴더 밖에 둔다** — 원본(링크를 따라간 실제 경로)이 설치 홈 · 비밀 폴더 안이거나 그 안 파일과 같은 파일(하드 링크)이면 아무것도 바꾸기 전에 거부한다(종료 1).
+- 환경 변수(`sudo` 뒤에 적는다): `NEODB_HOME`(기본 `/opt/neodb`) · `NEODB_PROJECT`(기본 `neodb`) · `NEODB_SECRETS_DIR`(기본 `$NEODB_HOME/secrets`) · `NEODB_READY_TIMEOUT`(기본 600초) · `NEODB_SIGN_PUBKEY`(= `--pubkey`) · `NEODB_REQUIRE_SIGNATURE=1`(= `--require-signature`) · `NEODB_TLS_CERT` · `NEODB_TLS_KEY`(= `--tls-cert` · `--tls-key`).
+- 설치 홈 하나에는 install 한 번 — `history` · `current` · `releases`가 있으면 프로젝트 이름이 달라도 거부한다(종료 1, 새 판은 upgrade 몫). 같은 홈에 install 두 개가 동시에 돌지 않게 `$NEODB_HOME/.install.lock`을 잡는다(진행 중인 설치가 없는데 남아 있으면 지우고 다시).
+- 포트 · 주소를 바꾸려면 설치 전에 `$NEODB_HOME/neodb.env`를 묶음의 `install/.env.example`을 본떠 만든다(있으면 그대로 쓴다).
+- **경로 규칙**(어긋나면 시작 전 종료 1 — 아무것도 바꾸지 않는다): `NEODB_HOME` · `NEODB_SECRETS_DIR` · `--tls-cert` · `--tls-key`는 **절대 경로**이고 `.` · `..` · 빈 구성 요소(`//` · 끝의 `/`) · 줄바꿈이 없어야 한다(예: `/opt/neodb` ○ · `/opt/neodb/` × · `/opt/x/../neodb` × · `neodb` ×).
+  - 비밀 폴더는 기본 위치(`$NEODB_HOME/secrets` — install이 만든다)를 쓴다. 다른 곳을 줄 때는 **이미 있는 폴더**여야 한다(install이 새 경로를 만들지 않는다).
+  - TLS 원본은 설치 홈 · 비밀 폴더의 **실제 경로**(링크를 따라간 뒤) 밖에 있어야 한다. install은 사전 점검 때, 그리고 설치 홈 · 비밀 폴더를 **만든 뒤 다시** 실제 경로로 확인하고, 겹치면 쓰기 전에 멈춘다(종료 1).
+- **신뢰 경계**(어긋나면 시작 전 종료 1 — 아무것도 바꾸지 않는다).
+  - 위협 모델: install은 **root로 실행**한다(root가 아니면 거부). 경로를 바꿀 수 있는 주체가 root뿐이면, 검사한 뒤 쓰기 전에 경로가 바뀌는 경합은 위협 모델 밖이다(root는 원래 무엇이든 할 수 있다). 그래서 install은 경합 구간을 하나씩 막지 않고, **root가 아닌 사용자가 바꿀 수 있는 경로를 처음부터 받지 않는다**(sshd `StrictModes`와 같은 생각).
+  - 거부 조건 — 아래 **경로 인벤토리**의 ‘설치 전에 있을 수 있는 경로’(묶음 원본 · `TMPDIR` · `--pubkey` · `NEODB_HOME` · `releases` · `neodb.env` · `NEODB_SECRETS_DIR` · `--tls-cert` · `--tls-key` — 비어 있어도)마다, 그 경로와 **모든 조상 폴더**(`/`까지)의 칸마다 같은 검사를 한다:
+    - root 소유(UID 0)가 아니다.
+    - 그룹 · 기타가 쓸 수 있다. 단 `/tmp`처럼 **sticky 비트가 있는 root 소유 폴더**는 그 아래 항목이 root 소유일 때만 지나간다(sticky 폴더 자신을 설치 홈 · `TMPDIR` 대상으로 줄 수는 없다 — 기본 `TMPDIR=/tmp`는 그 아래 root 소유 작업 폴더를 만들어 쓰므로 통과).
+    - 링크이면 링크 자체가 root 소유여야 하고, **따라간 실제 경로와 그 조상**도 같은 규칙으로 본다. 링크 대상이 비었거나 줄바꿈이 들어 있으면 거부한다(검사한 경로와 실제로 쓰는 경로가 달라지지 않게 — 링크 대상은 끝의 줄바꿈까지 그대로 읽는다).
+    - 묶음 원본 · TLS 원본 · `--pubkey` · `neodb.env`는 root 소유 **일반 파일**이어야 한다(그룹 · 기타 쓰기 가능이면 거부). 공개 키는 이 검사를 통과한 경로만 `openssl`에 넘긴다.
+  - install이 만드는 폴더(설치 홈 · 비밀 폴더)는 `mkdir -p`를 쓰지 않는다. 검증한 부모 아래에서 **한 칸씩** root가 `umask 077`로 만들고(새 폴더 0700), 칸마다 **바로** 소유 · 권한을 확인한 뒤 다음 칸을 만든다 — 그 사이 다른 사용자가 먼저 만들어 둔 칸이 있으면 그 안에 아무것도 만들지 않고 멈춘다. 작업 폴더 · 게시 임시 폴더도 만든 직후 같은 검사를 한다.
+  - 게시는 같은 파일 시스템 안 이름 바꾸기만 한다 — 이미 있는 `releases`가 설치 홈과 다른 파일 시스템(장치)이면 불러오기 · 게시 전에 거부한다(종료 1).
+
+### 경로 인벤토리 — install이 읽거나 쓰거나 실행하는 경로 전부(21항목)
+‘신뢰 경계’ = 위 규칙(같은 함수 `check_trust`). 신뢰된 폴더(root 소유 · 0700 또는 그룹 · 기타 쓰기 불가) 안에서 root가 만든 항목은 그 폴더의 신뢰로 덮는다.
+
+| # | 경로 | 쓰임 | 검사 시점 | 생성 방법 | 거부 조건(종료 1, 묶음 무결성은 3) |
+|---|---|---|---|---|---|
+| 1 | 묶음 원본(인자 — 상대 경로면 지금 폴더의 실제 경로를 붙임) | 한 번 열어(fd) 복사 | 시작 전 신뢰 경계(일반 파일) · 연 fd의 종류 | 운영자 | 없음(64) · 신뢰 경계 · fd가 일반 파일 아님 · 복사본 크기 다름 |
+| 2 | `TMPDIR`(기본 `/tmp`) | 작업 폴더의 부모 | 시작 전 신뢰 경계(있어야 함) | 운영자 · OS | 신뢰 경계 · 없음 · 여유 공간 모자람 |
+| 3 | 작업 폴더 `$TMPDIR/neodb-install.XXXXXX` | 묶음 사본 · 풀기 · 검사 | 만든 직후 신뢰 경계 | `mktemp -d`(umask 077) · 신호 지연 구간에서 장치:inode 기록 | 신뢰 경계 |
+| 4 | 작업 폴더 안(사본 · 풀린 파일 · 해시 목록 · 서명 · compose 파일 · `.env.example` · `DIGESTS` · 이미지 tar) | 검사 · `docker load` · 게시 전 compose | 작업 폴더의 신뢰(root 0700) + 서명 · 해시 · 항목 종류 | 풀기 | 서명 · 해시 · 항목 종류 · 이미지 대응(3) |
+| 5 | `--pubkey`(= `NEODB_SIGN_PUBKEY`) | `openssl dgst -verify`에 넘김 | 시작 전 신뢰 경계(일반 파일) | 운영자 | 경로 규칙 · 신뢰 경계 |
+| 6 | `NEODB_HOME`(기본 `/opt/neodb`) | 설치 홈 | 시작 전 신뢰 경계 · 만들며 칸마다 · 실제 경로 겹침 | 한 칸씩 `mkdir`(umask 077) | 경로 규칙 · 신뢰 경계 · 이미 설치됨 |
+| 7 | `$NEODB_HOME/.install.lock` | 설치 잠금 | 설치 홈 신뢰로 덮음 | `mkdir`(원자적) | 이미 있음(다른 설치 진행 중) |
+| 8 | `$NEODB_HOME/releases` | 게시 자리 | 시작 전 신뢰 경계(비어 있어도) · 게시 직전 다시 · 장치 대조 | 없으면 게시 임시 폴더 안 빈 폴더를 이름 바꾸기 | 신뢰 경계 · 링크 · 다른 파일 시스템 · 비어 있지 않음(이미 설치) |
+| 9 | `$NEODB_HOME/releases/<판>` | 설치 파일 | 게시 직전 없음 | 게시 임시 폴더에서 이름 바꾸기(장치:inode 기록 뒤) | 이미 있음 |
+| 10 | `$NEODB_HOME/current`(링크 → `releases/<판>`) · `current-version`(링크를 못 만들 때) | 현재 판 | 사전 점검 · 게시 직전 없음 | 게시 임시 폴더에서 이름 바꾸기 | 이미 있음 |
+| 11 | `$NEODB_HOME/neodb.env` | 설정 | 시작 전 신뢰 경계(있으면 일반 파일) · 게시 직전 다시 | 없으면 `.env.example`을 이름 바꾸기 | 신뢰 경계 · 일반 파일 아님 |
+| 12 | `$NEODB_HOME/.incoming.XXXXXX` | 게시 임시 폴더(releases와 같은 부모) | 만든 직후 신뢰 경계 · 장치 대조 | `mktemp -d` · 신호 지연 구간에서 장치:inode 기록 | 신뢰 경계 · 다른 파일 시스템 |
+| 13 | `$NEODB_HOME/history` | 설치 기록 | 사전 점검 없음 | 끝에 덧붙임(설치 홈 안) | 이미 있음(이미 설치) |
+| 14 | `NEODB_SECRETS_DIR`(기본 `$NEODB_HOME/secrets`) | 비밀 파일 · TLS 사본 | 시작 전 신뢰 경계 · 만들며 칸마다 · 실제 경로 겹침 | 한 칸씩 `mkdir`(umask 077) · `chmod 0700` | 경로 규칙 · 신뢰 경계 · 따로 줬는데 없음 |
+| 15 | 비밀 폴더의 `neodb-secret-*` | DB 비밀번호 · SCRAM | 비밀 폴더 신뢰로 덮음 | 묶음 비밀 도구(없는 것만) — 읽는 컨테이너 UID 소유 · 0400 | 도구 실패 |
+| 16 | `--tls-cert` · `--tls-key` 원본 | 읽기(복사) | 시작 전 신뢰 경계(일반 파일) · 겹침 세 시점 | 운영자 | 경로 규칙 · 신뢰 경계 · 설치 홈 · 비밀 폴더와 겹침 |
+| 17 | 비밀 폴더의 `.tls-install.XXXXXX` | TLS 사본을 거치는 임시 폴더 | 비밀 폴더 신뢰로 덮음 | `mktemp -d` · 신호 지연 구간에서 장치:inode 기록 | — |
+| 18 | 비밀 폴더의 `neodb-tls-cert` · `neodb-tls-key` | TLS 사본(UID 101 · 0400) | 사전 점검 · 비밀 폴더를 만든 뒤 | 임시 폴더에서 이름 바꾸기로 교체(옛 내용을 읽지 않음) | 자리가 링크 · 폴더 |
+| 19 | `releases/<판>/install/compose.prod.yml` | `docker compose -f`(게시 뒤) | 설치 홈 · releases 신뢰 + 해시 | 게시 | — |
+| 20 | `releases/<판>/tools` | 보조 컨테이너에 읽기 전용 마운트 | 설치 홈 · releases 신뢰 + 해시 | 게시 | — |
+| 21 | `neodb.sh` 자신 · root의 `PATH` 도구(`docker` · `openssl` · `tar` 등) · Docker 엔진 | 실행 | 범위 밖 — 운영자의 root 환경을 믿는다(아래 ‘남는 신뢰 가정’) | — | — |
+
+- 남는 신뢰 가정: (1) 운영자가 실행하는 `neodb.sh` 자신과 root의 `PATH` · Docker 엔진은 믿는다(root 환경이 오염되면 설치 스크립트로 막을 수 없다). (2) 비밀 파일(#15)과 TLS 사본(#18)은 설계상 읽는 컨테이너 UID(999 · 1000 · 101)가 소유한다 — 그 컨테이너 사용자는 자기 비밀 파일을 바꿀 수 있다(§17.3). (3) 묶음을 쓰기로 열 수 없는 읽기 전용 매체에서는 읽기로 연다(그런 매체는 root를 빼고 아무도 바꿀 수 없다).
+  - 해결 방법(운영자) — 오류 문구가 걸린 칸과 고칠 명령을 알려 준다. 예:
+    ```sh
+    # 설치 홈 위 폴더가 운영자 계정 소유이거나 그룹 쓰기 가능
+    sudo chown root:root /srv/apps && sudo chmod go-w /srv/apps
+    # TLS 원본이 운영자 계정 소유 · 그룹 쓰기 가능 — root 소유 보관 위치로 옮기거나 소유 · 권한을 고친다
+    sudo install -o root -g root -m 0644 ~/기관인증서.pem /etc/pki/neodb/기관인증서.pem
+    sudo install -o root -g root -m 0600 ~/기관개인키.pem /etc/pki/neodb/기관개인키.pem
+    ```
+    공유 폴더(`/tmp` 바로 아래 · 다른 사용자가 쓰는 폴더)를 설치 홈으로 쓰지 말고 `/opt/neodb`(기본)처럼 root 소유 폴더를 쓴다.
+
+## 4. install이 하는 일
+0. root 확인 · 경로 규칙 · 신뢰 경계 — 위 §3 ‘경로 규칙’ · ‘신뢰 경계’(어긋나면 시작 전 종료 1).
+1. 묶음 점검 — 원본을 **한 번만** 연다(fd — 읽기 · 쓰기로 열어 FIFO여도 막히지 않음, 읽기 전용 매체면 읽기로) → 그 fd가 일반 파일인지 · 크기(폴더 · 장치 · FIFO면 종료 1 — 연 뒤 경로가 바뀌어도 처음 연 파일만 읽는다) · `TMPDIR` 여유 공간(크기 × 2 + 64MiB, 모자라면 종료 1) → 같은 fd에서 잰 크기 + 1바이트까지만 읽어 작업 폴더(0700 · 신뢰 경계 확인)로 복사 → 판정은 **복사본**으로(일반 파일 · 크기 = 잰 크기 — 다르면 점검 중 바뀐 것으로 종료 1 · 여유 공간) → 그 사본만 검사 · 풀기 → tar 항목(일반 파일 · 폴더만 — 링크 · 장치 · FIFO 거부, 정규화된 경로 · 허용 문자만, 같은 경로 두 번 없음) → 풀기 → 풀린 결과에 파일 · 폴더 아닌 것 없음 → 서명(있을 때 · 서명 필수면 반드시) → `SHA256SUMS` 전체 해시 · 목록 밖 파일 없음. **어긋나면 아무것도 바꾸지 않고 종료 3.**
+2. 사전 점검 — docker · compose · TLS 원본(설치 홈 · 비밀 폴더와 실제 경로 · 같은 파일로 겹치지 않음 — 설치 홈을 만든 뒤 다시 확인) · 설치 잠금 · 설치 홈이 비어 있음 · 같은 프로젝트가 이미 없음(종료 1).
+3. 이미지 대응 — 플랫폼은 `linux/amd64`만(§17.3) · compose가 쓸 이미지 참조 전부 = `images/DIGESTS` 행 = 묶음의 이미지 tar, tar 안 태그 = 행의 참조. 빠짐 · 남음 · 중복이면 불러오기 전에 종료 3.
+4. `docker load` 전부 → 모든 참조의 `docker image inspect` 다이제스트 · 플랫폼을 명세와 대조(다르면 종료 3, 기동하지 않음).
+5. 설치 파일 · 기본 `neodb.env`(없을 때만) — 실행별 임시 폴더에 모두 준비한 뒤 마지막에 `neodb.env` · `$NEODB_HOME/releases/<판>` · `current`로 게시. 게시는 단계마다 **되돌릴 것(자리 · 장치:inode)을 먼저 기록하고 옮긴다** — 게시 도중 실패하거나 신호(Ctrl-C · `kill` · 터미널 끊김 = INT · TERM · HUP)를 받으면 기록한 것 중 **이 실행이 만든 것(장치:inode가 같은 것)만** 되돌린다(원래 있던 빈 `releases` 폴더 · 운영자 `neodb.env` 등은 그대로). 기록한 자리의 것이 바뀌어 있으면 지우지 않고 경고(확인한 뒤 직접 정리). 게시 완료는 값 하나로 표시하며, 그 뒤의 신호 · 실패는 되돌리지 않는다(설치된 그대로 원인을 본다). 준비 · 게시 중 실패하면 이 실행이 만든 것만 되돌리고 종료 1 — 흔적이 남지 않아 원인을 고친 뒤 다시 install 할 수 있다.
+6. 비밀 파일 — 묶음의 비밀 도구를 검증한 `neodb/api` 이미지 ID(`sha256:…` — 태그가 아님)의 node로 망 없이(`--pull never`) 실행: DB 비밀번호 5개 · SCRAM 검증값 4개를 **없는 것만** 만들고, 읽는 컨테이너 UID 소유 · 0400으로 맞춘다. TLS는 원본의 사본만 UID 101 · 0400. 비밀 폴더를 만들거나 0700으로 못 바꾸면 종료 1.
+7. 기동 직전 다이제스트 다시 확인 → `docker compose up -d --pull never` → 컨테이너마다 그 서비스의 기대 이미지 ID와 1:1 대조(다른 서비스 이미지 · 바뀐 태그면 멈추고 종료 3) · 서비스별 컨테이너 수 = 적용된 compose 설정(`docker compose config`의 서비스 목록 · `deploy.replicas`)의 기대 개수(복제본 · 서비스가 빠지면 멈추고 종료 1).
+8. 준비 대기 — 서비스마다 기대 개수만큼 running · healthy(api 복제본 2개 모두) · db-migrate 종료 0 · api 전부 `/readyz` 200 · web `/healthz` · HTTPS 입구 `/api/healthz`(compose가 실제로 게시한 주소 · 포트 — `docker compose port`, 모든 주소 게시면 루프백).
+9. 결과 요약 · `$NEODB_HOME/history`에 기록.
+
+## 5. 종료 코드
+| 코드 | 뜻 |
+|---|---|
+| 0 | 설치 · 준비 확인 성공 |
+| 1 | 설치 실패(root 아님 · 경로 규칙 · 신뢰 경계 · 사전 점검 · 이미 설치된 홈 · 잠금 · 불러오기 · 복사 · 기동 · 서비스별 컨테이너 수 · 준비 시간 초과) — 띄운 것은 그대로 두고 원인을 본다(`docker compose -p <프로젝트> logs`) |
+| 2 | 아직 없는 명령(upgrade · rollback · backup · restore · status · rotate-secrets · admin-bootstrap) |
+| 3 | 묶음 무결성 실패(해시 · 서명 · 경로 · 항목 종류 · 이미지 대응 · 다이제스트) |
+| 64 | 사용법 오류 |
+| 129 · 130 · 143 | 신호(HUP · INT · TERM)로 멈춤 — 게시가 끝나기 전이면 이 실행이 만든 것만 되돌렸다(같은 홈에 다시 install 가능) |
+
+## 6. 아직 없는 것 (이 묶음 판)
+- 이미지 `neodb/erd-collab` · `neodb/job-worker`(렌더러 Chromium · 한글 글꼴 포함) · `neodb/backup` — `docs/RELEASE.md` 목록에 ‘없음 — 해당 작업 뒤’.
+- 첫 관리자 발급(`neodb.sh admin-bootstrap`) · 백업 설정 · 업그레이드 · 되돌리기.
