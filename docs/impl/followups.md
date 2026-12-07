@@ -469,5 +469,6 @@
 | F-462 | T-P2-603 리뷰(TP2603-06) | 2026-12-08 | 중간 | apps/web pages/approvals/model/SnapItemsTab.tsx | 제출 사본 표 스타일 없음 — si-wrap(표 안 가로 스크롤) · si-chg(바뀐 칸 배경) · si-old(앞 값 줄) · si-del(지운 행 취소선), 목업 approvals.html 47 ~ 55줄 · BH-approvals-159 · 160 | UX 작은 불일치 — FE 묶음 | 604 전 | 열림 |
 | F-463 | T-P2-603 리뷰(TP2603-07) | 2026-12-08 | 중간 | apps/web ConfirmPanel.tsx · WithdrawDialog.tsx | 신청 제목이 시스템명 100 + 영역명 100 + 버전으로 200자를 넘을 수 있음 · 신청 · 회수 사유 1,000자 입력 검사 없음(서버 422로만) | 제목 자르기(버전 보존) · 사유 길이 안내 | 604 전 | 열림 |
 | F-464 | T-P2-603 재리뷰 1(TP2603-R1-02) | 2026-12-08 | 중간 | apps/web pages/approvals/model/DiffDialog.tsx | [더 보기] 다음 쪽 조회가 잠깐 실패하면 이미 읽은 변경분 · 버튼이 사라지고 ‘사본 없음’ 안내 — 기존 결과 유지 + 다시 시도 | FE 작은 수정 | 604 전 | 열림 |
+| F-465 | T-P2-302c 리뷰 | 2026-12-08 | 중간 | apps/api/test model-imports | 시험 보강 — 감사 ‘업무 영역 만들기’ after.description 단언 없음(TP2302c-01) · 1000자 자르기 시험이 한글만 써 코드포인트 경계(😀) 확인 안 함(TP2302c-02) | 다음 model-imports 작업 때 | 403b | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
