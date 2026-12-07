@@ -51,6 +51,15 @@ export interface DictChangeRowDb {
 
 const escLike = (s: string) => s.replace(/[\\%_]/gu, (c) => `\\${c}`);
 
+/** 전각 영숫자 · 기호(U+FF01 ~ U+FF5E) + 전각 공백(U+3000) → 반각(U+0021 ~ U+007E) + 공백 — translate 인자 */
+const FULL = String.fromCharCode(...Array.from({ length: 94 }, (_, i) => 0xff01 + i), 0x3000);
+const HALF = String.fromCharCode(...Array.from({ length: 94 }, (_, i) => 0x21 + i), 0x20);
+/**
+ * 비교 칸 정규화(TP2201b-R1-01) — 검색어와 같은 규칙(@neodb/rules changeSearchNorm · 목업 listMatch normQ): NFC → 전각 → 반각 → 소문자.
+ * 칸에 같은 정규화를 해야 전각으로 저장된 값(예 처리자 이름 ＡＢＣ)을 전각 · 반각 입력 둘 다로 찾는다.
+ */
+const normCol = (c: SQL): SQL => sql`lower(translate(normalize(${c}, NFC), ${FULL}, ${HALF}))`;
+
 /** 목록 한 쪽 + total(필터 뒤 건수) + base(기간만 적용한 건수 — 목업 ‘base건 중 R건’). 정렬 = 반영 시각 · 신청번호 · 항목 순서 내림차순(최근 순) */
 export async function listDictChanges(db: Db | DbTx, f: DictChangeFilterDb): Promise<{ items: DictChangeRowDb[]; total: number; base: number }> {
   const period: SQL = f.since ? sql`and d.done_at >= ${f.since.toISOString()}::timestamptz` : sql``;
@@ -70,10 +79,16 @@ export async function listDictChanges(db: Db | DbTx, f: DictChangeFilterDb): Pro
     sql`coalesce(h.who, '')`,
     sql`coalesce(ub.name, '')`,
   ];
-  /** 낱말 하나 — 어느 한 칸에(칸 그대로 또는 칸의 공백을 지운 값) 부분 일치 */
+  /** 낱말 하나 — 어느 한 칸에(정규화한 칸 그대로 또는 그 값에서 공백을 지운 값) 부분 일치. 낱말은 이미 같은 정규화를 거쳤다(@neodb/rules changeSearchNorm) */
   const one = (w: string): SQL => {
     const pat = `%${escLike(w)}%`;
-    return sql`(${sql.join(fields.map((c) => sql`${c} ilike ${pat} or regexp_replace(${c}, '\\s', '', 'g') ilike ${pat}`), sql` or `)})`;
+    return sql`(${sql.join(
+      fields.map((c) => {
+        const n = normCol(c);
+        return sql`${n} like ${pat} or regexp_replace(${n}, '\\s', '', 'g') like ${pat}`;
+      }),
+      sql` or `,
+    )})`;
   };
   const words = f.words.filter(Boolean);
   const every = words.length ? sql`(${sql.join(words.map(one), sql` and `)})` : null;

@@ -7,6 +7,7 @@ import { createDb, type Db } from '../../src/index.js';
 import { listDictChanges, DICT_DIRECT_KEY_PREFIX_DB } from '../../src/dict-changes.js';
 import { docHistory, docItems, documents, users } from '../../src/schema.js';
 import type { Pool } from 'pg';
+import { parseDictChangeQuery } from '@neodb/rules';
 
 // T-P2-201b 사전 변경 내역(SC-16) 조회 도우미 — 원천 appr.doc_items(applied) + appr.documents(done) 실제 DB 시험(앱 계정으로 읽기).
 const migrations = fileURLToPath(new URL('../../migrations', import.meta.url));
@@ -119,6 +120,31 @@ describe('listDictChanges — 변경 내역 목록(0000 ~ 현재 마이그레이
     expect(await q('산출', '이데이터')).toEqual(['산출서']);
     expect(await q('산출', '없는낱말')).toEqual([]);
     expect(await q('otpt', 'req-1')).toEqual(['산출물']); // 영문약어 · 신청번호, 대소문자 무시
+  });
+
+  it('[TP2201b-R1-01] 비교 칸도 검색어와 같은 정규화 — 전각으로 저장된 처리자 이름 · 표시 이름을 전각 입력 · 반각 입력 둘 다로 찾는다', async () => {
+    const db = app.db;
+    const FW = (s: string) => [...s].map((c) => (c === ' ' ? String.fromCharCode(0x3000) : String.fromCharCode(c.charCodeAt(0) + 0xfee0))).join('');
+    await db.insert(users).values({ id: 'tfw', name: FW('ABC Kim'), mail: 'tfw@example.test' });
+    await db.insert(documents).values({ id: 'REQ-6', type: 'dict', line: ['da'], req: 'tmod', key: 'dict:b6', why: '전각', step: 'done', doneAt: T('2025-02-01T00:00:00Z') });
+    await db.insert(docItems).values({ docId: 'REQ-6', key: 'i1', seq: 1, kind: 'word', op: 'add', name: FW('XYZ'), abbr: 'XYZ', status: 'applied', after: { id: 'W-60', ver: 1, name: `${FW('Data')}단어` } });
+    await db.insert(docHistory).values({ docId: 'REQ-6', step: 'da', act: 'approve', who: 'tfw', at: T('2025-02-01T00:00:00Z') });
+    const q = async (raw: string) => {
+      const p = parseDictChangeQuery({ q: raw, per: 'all' });
+      if (!p.ok) throw new Error(p.reason);
+      return (await listDictChanges(db, { words: p.words, act: 'all', since: null, offset: 0, limit: 50 })).items.map((x) => x.docId);
+    };
+    try {
+      expect(await q(FW('ABC'))).toEqual(['REQ-6']); // 전각 입력
+      expect(await q('abc')).toEqual(['REQ-6']); // 반각 입력 · 대소문자
+      expect(await q('abckim')).toEqual(['REQ-6']); // 전각 공백도 정규화한 뒤 공백 지운 값
+      expect(await q('data단어')).toEqual(['REQ-6']); // 전각으로 저장된 표시 이름(반영 뒤)
+      expect(await q(FW('xyz'))).toEqual(['REQ-6']); // 신청 때 이름
+    } finally {
+      await db.delete(docHistory).where(eq(docHistory.docId, 'REQ-6'));
+      await db.delete(docItems).where(eq(docItems.docId, 'REQ-6'));
+      await db.delete(documents).where(eq(documents.id, 'REQ-6'));
+    }
   });
 
   it('[TP2201b-03] 이름이 바뀐 행은 새 이름(반영 뒤 표시 이름)으로도 찾는다 · 옛 이름 · 붙여 쓴 낱말도', async () => {
