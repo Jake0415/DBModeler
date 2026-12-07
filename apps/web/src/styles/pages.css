@@ -53,6 +53,8 @@
 
 /* 토스트 표시 칸 — 목업 toast()의 아이콘 자리(app.js 3728줄) */
 .toast-mark { display:flex; margin-top:2px; }
+/* UIR-09: 표지 svg(.ic)는 표지 칸의 상태 색(Toast.tsx MARK — 성공 var(--success))을 따른다. neodb.css의 .toast .ic { color:#fff }(채운 원 표지용)를 이긴다 */
+.toast .toast-mark .ic { color:inherit; }
 /* 좁은 패널(380 · 420px)에서 제목 · 역할 이름이 글자 단위로 꺾이지 않게 — 설명이 다음 줄로 */
 #pn-acct .section-t { flex-wrap:wrap; row-gap:2px; }
 #pn-acct .rname { white-space:nowrap; }

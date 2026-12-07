@@ -10,7 +10,8 @@
  * - 화면을 떠나면(unmount) 보내던 요청을 끊고, 그 뒤 도착한 응답은 보관값 · 화면 상태 · 이동을 건드리지 않는다(리뷰 TP108-03).
  *   서버 세션이 바뀌었을 수 있으니 나 캐시만 무효로 해 지금 화면이 서버에 다시 묻게 한다.
  * - 배너: revoked(61줄) > fail(58줄 SSO 실패) > expired(59줄, 돌아갈 화면 이름은 글자로만).
- * 만들지 않음(계약에 없음): SSO 버튼 · 비상 로그인(65 ~ 72줄), 90일 변경 주기(95줄), 판 정보 꼬리(109줄).
+ * 만들지 않음(계약에 없음): SSO 버튼 · 비상 로그인(65 ~ 72줄), 90일 변경 주기(95줄).
+ * - 판 정보 꼬리(109줄) · 로고 옆 기관명: 빌드 때 값(lib/buildInfo — D-027, T-P1-26).
  * - 변경 성공: 106줄 flash ‘비밀번호를 바꿨습니다’(success) — 이동 상태(shell/Toast flashState)에 실어 다음 화면의 셸 토스트로 띄운다(BH-login-035 · F-163).
  */
 import { useEffect, useRef, useState, type FormEvent, type ReactNode, type RefObject } from 'react';
@@ -25,6 +26,7 @@ import { AUTH_DEFAULTS, pwProblems, pwRuleText } from '../session/pwRules';
 import { returnName, safeReturnTo } from '../session/returnTo';
 import { TransientSecret } from '../session/transientSecret';
 import { useDocTitle } from './useDocTitle';
+import { ORG_NAME, versionLine } from '../lib/buildInfo';
 
 type LoginField = 'id' | 'pw';
 type ChangeField = 'n1' | 'n2';
@@ -228,7 +230,7 @@ export function LoginPage() {
           <main className="lg" aria-labelledby="lg-t">
             <div className="brand u-fs-16">
               <Mark size={24} />
-              <span className="wm">NeoDB</span> <span className="caption muted">한국데이터진흥원</span>
+              <span className="wm">NeoDB</span> <span className="caption muted">{ORG_NAME}</span>
             </div>
             <h1 id="lg-t">로그인</h1>
             <div className="sub" id="lg-sub">
@@ -279,6 +281,9 @@ export function LoginPage() {
             <div id="lg-sso" hidden={stage !== 'login'} />
             <div className="caption muted u-mt-16" id="lg-help">
               비밀번호를 {AUTH_DEFAULTS.lockFails}번 틀리면 {AUTH_DEFAULTS.lockMin}분 동안 잠깁니다. 비밀번호를 잊었으면 관리자에게 초기화를 요청하세요(내선 1234).
+            </div>
+            <div className="foot" id="lg-foot">
+              {versionLine()}
             </div>
           </main>
         </div>
