@@ -11,11 +11,15 @@
   "dependencies": {
     "@neodb/api-client": "0.1.0",
     "@neodb/domain": "0.1.0",
+    "@neodb/model-doc": "0.1.0",
     "@neodb/rules": "0.1.0",
     "@tanstack/react-query": "5.108.4",
+    "@xyflow/react": "13.0.3",
+    "elkjs": "0.12.2",
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "react-router": "7.18.7"
+    "react-router": "7.18.7",
+    "yjs": "13.6"
   },
   "devDependencies": {
     "@testing-library/dom": "10.4.2",
