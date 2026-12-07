@@ -58,3 +58,7 @@
 /* 좁은 패널(380 · 420px)에서 제목 · 역할 이름이 글자 단위로 꺾이지 않게 — 설명이 다음 줄로 */
 #pn-acct .section-t { flex-wrap:wrap; row-gap:2px; }
 #pn-acct .rname { white-space:nowrap; }
+
+/* 시스템 홈(SC-30) — 목업 system.html 14 · 15줄 <style>(#area-<id>로 오면 강조 — 제품은 :target 대신 시스템 표 전용 .area-hl — 홈 레이아웃 .hl과 겹치지 않게) */
+.sys-kv { max-width:720px; margin-bottom:24px; }
+.tbl tr.area-hl > td { background:var(--ds-blue-100); } .tbl tr.area-hl > td:first-child { box-shadow:inset 3px 0 0 var(--info); }

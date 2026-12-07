@@ -1,0 +1,96 @@
+/**
+ * 시스템 탭의 저장 전 편집값(초안) — 설정 페이지 한 곳이 가진다(TP2405-04 · R1-01 · R1-02 · R2-01 · R2-02).
+ * 시스템 코드별 { 마지막 입력(last) · 저장 요청 중인 값(inFlight) · 서버 기준값(base) }.
+ * - 편집(edit): 요청 중이 아니고 마지막 입력 === 기준값이면 지운다(되돌림). 요청 중이면 기준값과 같아져도 지우지 않는다
+ * - 저장 성공(settle): 응답의 저장값 === 지금 마지막 입력일 때만 지운다. 다르면 마지막 입력을 남기고 기준값을 저장값으로
+ * - 저장 실패(fail): 초안을 그대로 둔다(요청 중 표시만 푼다)
+ * - 저장 성공으로 초안이 0이 되면 onDrained 구독자에게 알린다 — 설정 페이지가 열린 버리기 확인 창을 닫고 대기 중 이동을 이어 간다
+ * 화면 전환(탭 · 시스템 바꿈)과 무관하게 동작한다 — 편집 폼이 닫혀도 저장 응답은 여기로 온다.
+ */
+import type { System } from '@neodb/api-client';
+import type { NamingTemplate } from '@neodb/domain';
+import { namingChanges } from './sysRules';
+
+export type SysVal = { nm: NamingTemplate; fin: boolean };
+type Entry = { last: SysVal; inFlight: SysVal | null; base: SysVal };
+
+export const valOf = (s: System): SysVal => ({ nm: s.naming, fin: s.finalModel });
+const same = (a: SysVal, b: SysVal) => !namingChanges(a.nm, b.nm) && a.fin === b.fin;
+
+export class SysDrafts {
+  private readonly m = new Map<string, Entry>();
+  private readonly subs = new Set<() => void>();
+  private readonly drainSubs = new Set<() => void>();
+
+  /** 남은 초안 수 — 떠나기 확인(차단기 · beforeunload)은 이것 하나로 */
+  get size(): number {
+    return this.m.size;
+  }
+  /** 그 시스템의 마지막 입력 — 폼을 다시 열 때 이어 받는다 */
+  get(code: string): SysVal | undefined {
+    return this.m.get(code)?.last;
+  }
+  /** 초안 수가 바뀌면 알림(useSyncExternalStore용) */
+  subscribe = (f: () => void): (() => void) => {
+    this.subs.add(f);
+    return () => {
+      this.subs.delete(f);
+    };
+  };
+  /** 저장 성공으로 초안이 0이 되면 알림 */
+  onDrained(f: () => void): () => void {
+    this.drainSubs.add(f);
+    return () => {
+      this.drainSubs.delete(f);
+    };
+  }
+  private emit() {
+    for (const f of [...this.subs]) f();
+  }
+
+  /** 폼의 입력이 바뀜 — base는 지금 서버 기준값 */
+  edit(code: string, base: SysVal, last: SysVal): void {
+    const e = this.m.get(code);
+    const inFlight = e?.inFlight ?? null;
+    if (!inFlight && same(last, base)) {
+      if (e) {
+        this.m.delete(code);
+        this.emit();
+      }
+      return;
+    }
+    this.m.set(code, { last, inFlight, base });
+    if (!e) this.emit();
+  }
+  /** 저장 요청을 보냄 — 보낸 값을 요청 중인 값으로 */
+  submit(code: string, base: SysVal, val: SysVal): void {
+    const e = this.m.get(code);
+    const had = !!e;
+    this.m.set(code, { last: e?.last ?? val, inFlight: val, base });
+    if (!had) this.emit();
+  }
+  /** 저장 성공 — 응답 저장값과 마지막 입력이 같을 때만 지운다 */
+  settle(saved: System): void {
+    const e = this.m.get(saved.code);
+    if (!e) return;
+    const v = valOf(saved);
+    if (!same(e.last, v)) {
+      this.m.set(saved.code, { last: e.last, inFlight: null, base: v });
+      return;
+    }
+    this.m.delete(saved.code);
+    this.emit();
+    if (!this.m.size) for (const f of [...this.drainSubs]) f();
+  }
+  /** 저장 실패 — 초안은 그대로(요청 중 표시만 푼다) */
+  fail(code: string): void {
+    const e = this.m.get(code);
+    if (e) this.m.set(code, { ...e, inFlight: null });
+  }
+  /** 버리고 이동 */
+  clear(): void {
+    if (!this.m.size) return;
+    this.m.clear();
+    this.emit();
+  }
+}

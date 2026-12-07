@@ -17,6 +17,7 @@ import { DICT_NEED, DICT_WHAT, DictionaryPage } from './pages/dictionary/Diction
 import { STD_WHAT, StdCommonPage } from './pages/std-common/StdCommonPage';
 import { AUDIT_NEED, AUDIT_WHAT } from './pages/audit/filters';
 import { SettingsPage } from './pages/settings/SettingsPage';
+import { SystemPage } from './pages/system/SystemPage';
 import { SETTINGS_NEED, SETTINGS_WHAT } from './pages/settings/userRules';
 import { SCREENS, type Screen } from './screens';
 import { RequirePerm } from './session/RequirePerm';
@@ -42,6 +43,7 @@ function screenElement(s: Screen): ReactNode {
         <SettingsPage />
       </RequirePerm>
     );
+  if (s.path === '/system') return <SystemPage />;
   if (s.path === '/audit')
     return (
       <RequirePerm perm="audit.view" need={AUDIT_NEED} what={AUDIT_WHAT}>

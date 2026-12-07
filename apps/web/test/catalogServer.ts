@@ -1,0 +1,157 @@
+// catalog(시스템 · 업무 영역 · 타입 매핑 · 명명 미리보기) + 인증 가짜 서버 — 화면 시험용(iamServer.ts 방식). 모양은 계약 조각(catalog.openapi.json)의 스키마 그대로.
+// 목록은 커서로 나눠 주고, 쓰기 요청은 차례로 정한 응답(없으면 성공)을 준다. 성공한 쓰기는 목록에 반영하고 rev를 올린다(If-Match가 다르면 409). 보낸 요청을 남긴다.
+import type { Area, Me, NamingPreview, System, SystemTypeMap } from '@neodb/api-client';
+import { DEFAULT_NAMING_TEMPLATE } from '@neodb/domain';
+import { namingPreview } from '@neodb/rules';
+import type { Responder } from './render';
+
+export type Canned = { status: number; body?: unknown } | 'network';
+
+export interface FakeCatalog {
+  responder: Responder;
+  me: Me | null;
+  systems: System[];
+  areas: Area[];
+  maps: Record<string, SystemTypeMap>;
+  pageSize: number;
+  /** 요청별 차례 응답 — 키: systems · system · createSystem · updateSystem · areas · getArea · createArea · updateArea · typeMap · preview */
+  queue: Partial<Record<string, Canned[]>>;
+  sent: Array<{ url: string; method: string; body: unknown; headers: Headers }>;
+}
+
+const json = (init: RequestInit): unknown => (typeof init.body === 'string' ? (JSON.parse(init.body) as unknown) : undefined);
+const notFound = { status: 404, body: { code: 'NOT_FOUND', message: '찾지 못했습니다. 찾는 대상이 없습니다. 주소를 확인하세요' } };
+
+export const sys = (o: Partial<System> & { code: string }): System => ({
+  name: `시스템${o.code}`,
+  description: '',
+  dbms: 'Oracle',
+  dbmsVersion: '19c',
+  schema: o.code,
+  naming: { ...DEFAULT_NAMING_TEMPLATE },
+  namingRef: { id: 'default', ver: 1 },
+  finalModel: true,
+  rev: 1,
+  ...o,
+});
+
+export const area = (o: Partial<Area> & { id: string }): Area => ({
+  systemCode: 'ERP',
+  name: `영역${o.id}`,
+  description: '',
+  owner: null,
+  off: false,
+  rev: 1,
+  version: { ver: 1, state: 'edit', baseVer: null, rev: 1 },
+  ...o,
+});
+
+export const typeMap = (systemCode: string, over: Partial<SystemTypeMap> = {}): SystemTypeMap => ({
+  systemCode,
+  dbms: 'Oracle',
+  types: [
+    { ab: 'V', name: '가변 문자', arg: 'n', kind: 'std', scope: '공통', status: '사용' },
+    { ab: 'N', name: '숫자', arg: 'p,s', kind: 'std', scope: '공통', status: '사용' },
+    { ab: 'JS', name: 'JSON', arg: '', kind: 'dbms', dbms: 'Oracle', scope: '공통', status: '사용' },
+  ] as SystemTypeMap['types'],
+  rules: { V: [{ lo: 1, hi: null, t: 'VARCHAR2(n)' }], N: [{ lo: null, hi: null, t: 'NUMBER(p,s)' }] },
+  rev: 2,
+  ...over,
+});
+
+export function fakeCatalog(me: Me | null, systems: System[], areas: Area[] = []): FakeCatalog {
+  const f: FakeCatalog = {
+    me,
+    systems: systems.map((s) => ({ ...s })),
+    areas: areas.map((a) => ({ ...a })),
+    maps: {},
+    pageSize: 50,
+    queue: {},
+    sent: [],
+    responder: (url, init) => {
+      const method = init.method ?? 'GET';
+      const body = json(init);
+      const headers = new Headers(init.headers);
+      f.sent.push({ url, method, body, headers });
+      const u = new URL(url, 'http://x');
+      const path = u.pathname;
+      const take = (k: string) => {
+        const r = f.queue[k]?.shift();
+        if (r === 'network') throw new TypeError('Failed to fetch');
+        return r;
+      };
+      const page = <T,>(list: T[]) => {
+        const start = Number(u.searchParams.get('cursor') ?? 0);
+        const next = start + f.pageSize < list.length ? String(start + f.pageSize) : null;
+        return { status: 200, body: { items: list.slice(start, start + f.pageSize), nextCursor: next } };
+      };
+      const stale = (rev: number) => headers.get('if-match') !== String(rev);
+      const staleBody = { status: 409, body: { code: 'CONFLICT_STALE_REVISION', message: '저장하지 않았습니다. 그사이 다른 사람이 먼저 바꿨습니다. 최신 상태를 다시 불러온 뒤 고치세요' } };
+
+      if (path === '/api/v1/auth/me') return f.me ? { status: 200, body: f.me } : { status: 401, body: { code: 'AUTH_REQUIRED', message: 'x' } };
+      if (path === '/api/v1/systems' && method === 'GET') return take('systems') ?? page(f.systems);
+      if (path === '/api/v1/systems' && method === 'POST') {
+        const r = take('createSystem');
+        if (r) return r;
+        const b = body as Partial<System>;
+        const s = sys({ ...b, code: b.code!, description: b.description ?? '', dbmsVersion: b.dbmsVersion ?? '', finalModel: b.finalModel ?? true });
+        f.systems.push(s);
+        return { status: 201, body: s };
+      }
+      let m = /^\/api\/v1\/systems\/([^/]+)(?:\/(areas|type-map|naming-preview))?$/.exec(path);
+      if (m) {
+        const code = decodeURIComponent(m[1]!);
+        const s = f.systems.find((x) => x.code === code);
+        const sub = m[2];
+        if (!sub && method === 'GET') return take('system') ?? (s ? { status: 200, body: s } : notFound);
+        if (!sub && method === 'PATCH') {
+          const r = take('updateSystem');
+          if (r) return r;
+          if (!s) return notFound;
+          if (stale(s.rev)) return staleBody;
+          Object.assign(s, body as Partial<System>, { rev: s.rev + 1 });
+          return { status: 200, body: s };
+        }
+        if (sub === 'areas' && method === 'GET') return take('areas') ?? (s ? page(f.areas.filter((a) => a.systemCode === code)) : notFound);
+        if (sub === 'areas' && method === 'POST') {
+          const r = take('createArea');
+          if (r) return r;
+          const b = body as { name: string; description?: string };
+          const a = area({ id: `a${f.areas.length + 1}`, systemCode: code, name: b.name, description: b.description ?? '' });
+          f.areas.push(a);
+          return { status: 201, body: a };
+        }
+        if (sub === 'type-map') return take('typeMap') ?? { status: 200, body: f.maps[code] ?? typeMap(code) };
+        if (sub === 'naming-preview') {
+          const r = take('preview');
+          if (r) return r;
+          const b = body as { template: System['naming']; samples?: Parameters<typeof namingPreview>[2] };
+          const before = s?.naming ?? DEFAULT_NAMING_TEMPLATE;
+          const out: NamingPreview = { dbms: s?.dbms ?? 'Oracle', before, after: b.template, rows: namingPreview(before, b.template, b.samples ?? [], s?.dbms) };
+          return { status: 200, body: out };
+        }
+      }
+      m = /^\/api\/v1\/areas\/([^/]+)$/.exec(path);
+      if (m && method === 'GET') {
+        const r = take('getArea');
+        if (r) return r;
+        const a = f.areas.find((x) => x.id === decodeURIComponent(m![1]!));
+        return a ? { status: 200, body: a } : notFound;
+      }
+      if (m && method === 'PATCH') {
+        const r = take('updateArea');
+        if (r) return r;
+        const a = f.areas.find((x) => x.id === decodeURIComponent(m![1]!));
+        if (!a) return notFound;
+        if (stale(a.rev)) return staleBody;
+        Object.assign(a, body as Partial<Area>, { rev: a.rev + 1 });
+        return { status: 200, body: a };
+      }
+      return notFound;
+    },
+  };
+  return f;
+}
+
+/** 보낸 요청 중 경로(검색 빼고)와 방법이 맞는 것 */
+export const sentOf = (f: FakeCatalog, method: string, path: string) => f.sent.filter((s) => s.method === method && new URL(s.url, 'http://x').pathname === path);
