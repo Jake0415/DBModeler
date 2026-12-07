@@ -273,7 +273,7 @@ export function footView(d: ApprovalDetail, me: Me, today: string, m: Marks, kee
       ? { kind: 'text', text: `조회 전용 · ${why}` }
       : { kind: 'text', text: `지금은 ${STEP_ROLE[d.step]} 차례입니다${canNow(me, STEP_PERM[d.step], today) ? '' : ' · 내 역할로는 조회만 가능'}` };
   } else right = { kind: 'text', text: `${STEP_NAME[d.step]}. 더 처리할 일이 없습니다` };
-  const left: FootLeft = mine && live && a.withdraw ? { kind: 'withdraw' } : mine && (d.step === 'rejected' || d.step === 'withdrawn') ? { kind: 'redo', href: `/dictionary?redo=${encodeURIComponent(d.id)}` } : null;
+  const left: FootLeft = mine && live && a.withdraw ? { kind: 'withdraw' } : mine && (d.step === 'rejected' || d.step === 'withdrawn') ? { kind: 'redo', href: d.type === 'model' ? `/model?area=${encodeURIComponent(d.area ?? '')}` : `/dictionary?redo=${encodeURIComponent(d.id)}` } : null;
   return { left, right, kbd: decide && !left };
 }
 
@@ -346,6 +346,8 @@ export function transitionFailure(r: { status: number; error: ApiError } | undef
   if (status === 409) {
     const re = (e.detail as { recheck?: unknown } | undefined)?.recheck;
     if (c.kind === 'approve' && Array.isArray(re)) return { kind: 'toast', text: `재검사 실패 ${re.length}건. 사전에 반영하지 않았습니다. [검사 결과] 탭과 이력을 확인하고 반려하세요`, refetch: true };
+    // 모델 확정 — 연결 용어 신청 진행 중 · 제출 사본 재검사 실패는 서버 문구 그대로(BH-approvals-113 · 114, T-P2-603)
+    if (c.kind === 'approve' && c.doc.type === 'model' && e.code !== 'CONFLICT_STALE_REVISION' && e.message.split(/\.\s+/).length >= 3) return { kind: 'toast', text: e.message, refetch: true };
     return { kind: 'toast', text: stale, refetch: true };
   }
   if (e.code === 'FORBIDDEN_STALE_PERMISSION') return { kind: 'toast', text: formatMessage('error.permission.changed'), refetch: true };

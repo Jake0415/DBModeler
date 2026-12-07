@@ -196,7 +196,7 @@ export function fakeVersions(me: Me | null, o: Partial<Pick<FakeVersions, 'versi
         const id = decodeURIComponent(m[1]!);
         const all = f.items[id];
         const d = f.docs.find((x) => x.doc.id === id);
-        if (!all || !d?.visible) return NOT_FOUND;
+        if (!all || (d && !d.visible)) return NOT_FOUND;
         const qq = (q.get('q') ?? '').toLowerCase();
         const L = all.filter((x) => (q.get('changed') !== 'true' || x.change !== 'same') && (!qq || [x.entity, x.table, x.attr, x.column].some((s) => s.toLowerCase().includes(qq))));
         const start = Number(q.get('cursor') ?? 0);

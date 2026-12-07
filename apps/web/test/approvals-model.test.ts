@@ -1,0 +1,254 @@
+// @vitest-environment jsdom
+// T-P2-603 결재함 모델 확정 문서 — 머리 링크 줄 · 요약 줄 · 탭(제출 사본 항목) · 항목 탭(사본 해시) · 검사 결과 탭 · 제출 사본 항목(찾기 · 변경분만 · 더 보기 · 404) · MO-26 · 바닥 · 결과 알림.
+// 사전 문서 동작은 approvals-page.test.ts가 그대로 지킨다.
+import { afterEach, describe, expect, it } from 'vitest';
+import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { renderApp } from './render';
+import { DECIDE, fakeAppr, hist, type FakeDoc } from './apprServer';
+import { meOf } from './fixtures';
+import { AREA, body, fakeVersions, hash, meta, modelDoc, row, sentOf, snapshot, ver, queryOf, type FakeVersions } from './modelVersionsServer';
+import { resultText } from '../src/pages/approvals/ApprovalsPage';
+import { footView } from '../src/pages/approvals/apprRules';
+
+afterEach(() => {
+  cleanup();
+  sessionStorage.clear();
+});
+
+const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySelector<T>(s);
+const panel = () => $('#pn-doc')?.textContent ?? '';
+const tab = (k: string) => $<HTMLButtonElement>(`#pn-doc [data-tab="${k}"]`);
+const toastText = () => [...document.querySelectorAll('#toasts [role]')].map((t) => t.textContent ?? '').join(' | ');
+const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+
+const LIVE = modelDoc({ id: 'AP-2026-0031', step: 'da', req: 'tmod' });
+const DONE = modelDoc({ id: 'AP-2026-0012', step: 'done', req: 'tmod', doneAt: '2026-12-01T03:00:00.000Z', history: [hist({ act: 'approve', step: 'da' })] });
+const ROWS = [
+  row({ attrId: 'a11', attr: '사원번호', column: 'EMP_NO', change: 'same' }),
+  row({ attrId: 'a12', attr: '사원이름', column: 'EMP_NM', len: 100, change: 'change' }),
+  row({ attrId: 'a13', attr: '퇴사일', column: 'RETIRE_DT', type: 'D', len: null, change: 'add' }),
+  row({ entityId: 'e2', entity: '부서', table: 'TB_DEPT', attrId: 'a21', attr: '부서번호', column: 'DEPT_NO', change: 'del' }),
+];
+const S4 = meta({ ver: 4, id: 'cccccccc-1f0e-4d9c-8b7a-000000000004', hash: hash('7'), baseVer: 3, baseHash: hash('b') });
+
+function serve(who: string, docs: FakeDoc[], o: Partial<Parameters<typeof fakeVersions>[1]> = {}) {
+  const a = fakeAppr(meOf(who), docs);
+  const f = fakeVersions(
+    meOf(who),
+    {
+      versions: [ver({ ver: 4, state: 'review', docId: 'AP-2026-0031', snapshot: S4 }), ver({ ver: 3, state: 'confirmed', snapshot: meta({ ver: 3, hash: hash('b') }), docId: 'AP-2026-0012' })],
+      snapshots: [
+        { snap: snapshot({ meta: S4, docId: 'AP-2026-0031' }), visible: true },
+        { snap: snapshot({ meta: meta({ ver: 3, hash: hash('b') }), kind: 'confirmed', docId: 'AP-2026-0012', body: body() }), visible: true },
+      ],
+      items: { 'AP-2026-0031': ROWS, 'AP-2026-0012': ROWS.map((r) => ({ ...r, change: 'same' as const })) },
+      ...o,
+    },
+    a.responder,
+  );
+  return { a, f };
+}
+const openDoc = async (who: string, id: string, docs: FakeDoc[], o: Partial<Parameters<typeof fakeVersions>[1]> = {}) => {
+  const { a, f } = serve(who, docs, o);
+  renderApp(`/approvals?doc=${id}`, f.responder, '2026-12-08');
+  await waitFor(() => expect($('#pn-doc h2')?.textContent).toBeTruthy());
+  await settle();
+  return { a, f };
+};
+const itemsReq = (f: FakeVersions, id: string) => sentOf(f, 'GET', `/api/v1/approvals/${id}/snapshot/items`);
+
+describe('머리 · 요약 · 탭', () => {
+  it('[BH-approvals-048] 링크 줄 — ‘v4 모델 보기’ · ‘v3 대비 변경’ · ‘산출물’ · 결재 중이면 ‘DDL (검토용)’', async () => {
+    await openDoc('tmod', 'AP-2026-0031', [{ doc: LIVE, boxes: ['mine'] }]);
+    await waitFor(() => expect($('#pn-doc .linkrow')?.textContent).toContain('v4 모델 보기'));
+    const links = [...document.querySelectorAll('#pn-doc .linkrow a')].map((x) => [x.textContent, x.getAttribute('href')]);
+    expect(links).toEqual([
+      ['v4 모델 보기', `/model?area=${AREA}&snap=AP-2026-0031`],
+      ['산출물', `/outputs?area=${AREA}&snap=AP-2026-0031`],
+      ['DDL (검토용)', `/ddl?area=${AREA}&snap=AP-2026-0031`],
+    ]);
+    expect($('#pn-doc .linkrow button')!.textContent).toBe('v3 대비 변경');
+  });
+  it('[BH-approvals-047][BH-approvals-053] 요약 줄 ‘확인할 변경 N건’ · 탭(항목 · 제출 사본 항목 · 검사 결과 · 처리 이력)', async () => {
+    await openDoc('tmod', 'AP-2026-0031', [{ doc: LIVE, boxes: ['mine'] }]);
+    await waitFor(() => expect($('#pn-doc .sumline')?.textContent).toContain('확인할 변경 3건'));
+    expect([...document.querySelectorAll('#pn-doc [data-tab]')].map((t) => t.getAttribute('data-tab'))).toEqual(['items', 'snapitems', 'check', 'hist']);
+  });
+  it('[BH-approvals-053] 사전 문서에는 ‘제출 사본 항목’ 탭이 없다', async () => {
+    const dict = modelDoc({ id: 'REQ-2026-0016', type: 'dict', area: null, myTurn: true, actions: { ...DECIDE } });
+    await openDoc('tda', 'REQ-2026-0016', [{ doc: { ...dict, items: [{ abbr: 'CUST', dep: [], itemId: null, itemVer: null, kind: 'word', op: 'add', rejectWhy: null, seq: 1, status: 'pending', key: 'k1', name: '고객' }] }, boxes: ['queue'] }]);
+    expect(tab('snapitems')).toBeNull();
+    expect(tab('items')).not.toBeNull();
+  });
+});
+
+describe('항목 · 검사 결과 탭', () => {
+  it('[BH-approvals-076][BH-approvals-167] 항목 탭 — ‘승인은 제출 사본(일시)으로 판정합니다.’ + 제출 사본 보기 + 해시 sha256: 그대로 · 결재 중 안내', async () => {
+    await openDoc('tmod', 'AP-2026-0031', [{ doc: LIVE, boxes: ['mine'] }]);
+    await waitFor(() => expect(panel()).toContain('승인은 제출 사본('));
+    expect(panel()).toContain('으로 판정합니다.');
+    expect($('#pn-doc [data-hash]')!.textContent).toBe(hash('7'));
+    expect(screen.getByText('제출 사본 보기').getAttribute('href')).toBe(`/model?area=${AREA}&snap=AP-2026-0031`);
+    expect(panel()).toContain('결재 중에는 이 업무 영역의 편집 · 가져오기 취소 · 작업본 되돌리기가 막힙니다. 회수 · 반려되면 다시 할 수 있습니다.');
+    expect(panel()).toContain('표준 예외 목록');
+  });
+  it('[BH-approvals-078] 이전 판(legacy) 사본 — ‘제출 사본 없음(이전 판)’', async () => {
+    await openDoc('tmod', 'AP-2026-0031', [{ doc: { ...LIVE, snapshotLegacy: true } as never, boxes: ['mine'] }]);
+    await waitFor(() => expect(panel()).toContain('제출 사본 없음(이전 판)'));
+  });
+  it('[BH-approvals-086] 검사 결과 탭 — 신청 시점(계약에 없으면 ‘—’) · 재검사는 승인 때 서버', async () => {
+    await openDoc('tmod', 'AP-2026-0031', [{ doc: { ...LIVE, check: { block: 0, warn: 2, rulesVer: 3 } } as never, boxes: ['mine'] }]);
+    fireEvent.click(tab('check')!);
+    expect(panel()).toContain('검수 기준: 신청 시점 v3');
+    const cells = [...document.querySelectorAll('#pn-doc [data-pane-model="check"] tbody td')].map((t) => t.textContent);
+    expect(cells.slice(0, 2)).toEqual(['모델 검증 차단', '0건']);
+    expect(panel()).toContain('검증 규칙 준비 중 — 승인 때 서버가 제출 사본을 다시 검사합니다');
+  });
+});
+
+describe('제출 사본 항목 탭(159 ~ 161)', () => {
+  it('[BH-approvals-159][BH-approvals-160] 처음 열 때 한 번 읽기 · 엔터티 묶음 줄 + 속성 줄 · 배지(서버 change 그대로) · 바뀐 칸 앞 값 · 개수 줄', async () => {
+    const { f } = await openDoc('tmod', 'AP-2026-0031', [{ doc: LIVE, boxes: ['mine'] }]);
+    const before = itemsReq(f, 'AP-2026-0031').length;
+    fireEvent.click(tab('snapitems')!);
+    await waitFor(() => expect(document.querySelectorAll('#pn-doc .si-tbl tr[data-st]').length).toBe(4));
+    expect(itemsReq(f, 'AP-2026-0031').length).toBe(before + 1);
+    expect(panel()).toContain('제출 사본(');
+    expect(panel()).toContain('의 항목입니다 — 조회 전용. 바뀐 칸은 강조하고 아래에 v3 확정본 값을 보입니다.');
+    expect([...document.querySelectorAll('#pn-doc .si-tbl tr.si-e')].map((t) => t.textContent)).toEqual(['사원 TB_EMP', '삭제 부서 TB_DEPT']);
+    expect([...document.querySelectorAll('#pn-doc .si-tbl tr[data-st]')].map((t) => [t.getAttribute('data-st'), t.querySelector('.badge')?.textContent ?? ''])).toEqual([
+      ['same', ''],
+      ['change', '변경'],
+      ['add', '추가'],
+      ['del', '삭제'],
+    ]);
+    await waitFor(() => expect($('#pn-doc .si-chg')).not.toBeNull());
+    expect([...document.querySelectorAll('#pn-doc .si-chg')].map((c) => c.textContent)).toEqual(['변경 사원이름사원명 — v3 값', '10050 — v3 값']);
+    expect($('#si-m')!.textContent).toBe('엔터티 2 · 속성 4 · 변경 3');
+    expect($('.si-wrap .si-tbl')).not.toBeNull();
+    fireEvent.click(tab('items')!);
+    fireEvent.click(tab('snapitems')!);
+    await settle();
+    expect(itemsReq(f, 'AP-2026-0031').length).toBe(before + 1);
+  });
+  it('[BH-approvals-161] 찾기(입력 중 초점 유지 · Esc 지움) · ‘변경분만 k’(aria-pressed, changed=true) · 없으면 문구', async () => {
+    const { f } = await openDoc('tmod', 'AP-2026-0031', [{ doc: LIVE, boxes: ['mine'] }]);
+    fireEvent.click(tab('snapitems')!);
+    await waitFor(() => expect(document.querySelectorAll('#pn-doc .si-tbl tr[data-st]').length).toBe(4));
+    const q = $<HTMLInputElement>('#si-q')!;
+    q.focus();
+    fireEvent.change(q, { target: { value: 'dept' } });
+    await waitFor(() => expect(document.querySelectorAll('#pn-doc .si-tbl tr[data-st]').length).toBe(1));
+    expect(document.activeElement).toBe($('#si-q'));
+    expect(queryOf(itemsReq(f, 'AP-2026-0031').at(-1)!)).toMatchObject({ q: 'dept' });
+    expect($('#si-m')!.textContent).toContain('· 보이는 행 1 · 검색: dept');
+    fireEvent.keyDown(q, { key: 'Escape' });
+    await waitFor(() => expect(document.querySelectorAll('#pn-doc .si-tbl tr[data-st]').length).toBe(4));
+    expect($<HTMLInputElement>('#si-q')!.value).toBe('');
+    const only = $('#si-only')!;
+    expect(only.textContent).toBe('변경분만 3');
+    fireEvent.click(only);
+    await waitFor(() => expect(document.querySelectorAll('#pn-doc .si-tbl tr[data-st]').length).toBe(3));
+    expect($('#si-only')!.getAttribute('aria-pressed')).toBe('true');
+    expect(queryOf(itemsReq(f, 'AP-2026-0031').at(-1)!)).toMatchObject({ changed: 'true' });
+    fireEvent.change($('#si-q')!, { target: { value: '없는이름' } });
+    await waitFor(() => expect(panel()).toContain('조건에 맞는 항목이 없습니다'));
+  });
+  it('[BH-approvals-161] 더 보기(cursor) · 직전 확정본이 없으면 ‘변경분만’ 흐리게', async () => {
+    const many = Array.from({ length: 60 }, (_, i) => row({ attrId: `x${i}`, attr: `속성${i}` }));
+    const { f } = await openDoc('tmod', 'AP-2026-0031', [{ doc: LIVE, boxes: ['mine'] }], { items: { 'AP-2026-0031': many } });
+    fireEvent.click(tab('snapitems')!);
+    await waitFor(() => expect(document.querySelectorAll('#pn-doc .si-tbl tr[data-st]').length).toBe(50));
+    fireEvent.click(screen.getByText('더 보기'));
+    await waitFor(() => expect(document.querySelectorAll('#pn-doc .si-tbl tr[data-st]').length).toBe(60));
+    expect(queryOf(itemsReq(f, 'AP-2026-0031').at(-1)!)).toMatchObject({ cursor: '50' });
+    cleanup();
+    const S1 = meta({ ver: 1, id: 'dddddddd-1f0e-4d9c-8b7a-000000000001', baseVer: null, baseHash: null });
+    await openDoc('tmod', 'AP-2026-0031', [{ doc: LIVE, boxes: ['mine'] }], {
+      versions: [ver({ ver: 1, state: 'review', docId: 'AP-2026-0031', snapshot: S1 })],
+      latestConfirmed: null,
+      snapshots: [{ snap: snapshot({ meta: S1, docId: 'AP-2026-0031' }), visible: true }],
+      items: { 'AP-2026-0031': [row({ attrId: 'a11', attr: '사원번호', change: 'add' })] },
+    });
+    fireEvent.click(tab('snapitems')!);
+    await waitFor(() => expect($('#si-only')).not.toBeNull());
+    expect($<HTMLButtonElement>('#si-only')!.disabled).toBe(true);
+    expect($('#si-only')!.getAttribute('title')).toBe('직전 확정본 사본이 없어 비교할 수 없습니다');
+    expect(panel()).toContain('직전 확정본 사본이 없어 변경 표시는 하지 않습니다.');
+  });
+  it('[BH-approvals-159] 못 보는 문서(404) — ‘볼 수 없는 문서’', async () => {
+    await openDoc('tmod', 'AP-2026-0031', [{ doc: LIVE, boxes: ['mine'] }], { items: {} });
+    fireEvent.click(tab('snapitems')!);
+    await waitFor(() => expect(panel()).toContain('볼 수 없는 문서입니다'));
+  });
+});
+
+describe('MO-26 비교 창 · 바닥 · 결과 문구', () => {
+  it('[BH-approvals-133][BH-approvals-136] ‘v3 대비 변경’ — 제목 · 구분 · 대상 · 앞 값(직전 확정본 사본) · [ERD로 보기]', async () => {
+    const { f } = await openDoc('tmod', 'AP-2026-0031', [{ doc: LIVE, boxes: ['mine'] }]);
+    await waitFor(() => expect($('#pn-doc .linkrow button')?.textContent).toBe('v3 대비 변경'));
+    fireEvent.click($('#pn-doc .linkrow button')!);
+    await waitFor(() => expect($('#mo-diff')).not.toBeNull());
+    expect($('#mo-diff h3')!.textContent).toBe('v3 확정본 대비 변경 · v4 (AP-2026-0031)');
+    await waitFor(() => expect(document.querySelectorAll('#diff-body tbody tr').length).toBe(3));
+    expect([...document.querySelectorAll('#diff-body thead th')].map((t) => t.textContent)).toEqual(['구분', '대상', 'v3', 'v4']);
+    expect([...document.querySelectorAll('#diff-body tbody tr')].map((t) => [...t.querySelectorAll('td')].map((c) => c.textContent))).toEqual([
+      ['변경', '사원.사원이름', '사원명 · EMP_NM · V(50)', '사원이름 · EMP_NM · V(100)'],
+      ['추가', '사원.퇴사일', '—', '퇴사일 · RETIRE_DT · D'],
+      ['삭제', '부서.부서번호', '부서번호 · DEPT_NO · V(10)', '—'],
+    ]);
+    const s = sentOf(f, 'GET', `/api/v1/areas/${AREA}/versions/3/snapshot`).at(-1)!;
+    expect(queryOf(s)).toMatchObject({ hash: hash('b') });
+    expect($('#diff-erd')!.getAttribute('href')).toBe(`/model?area=${AREA}&snap=AP-2026-0031`);
+    fireEvent.click(screen.getAllByText('닫기', { selector: '#mo-diff button' })[0]!);
+    expect($('#mo-diff')).toBeNull();
+  });
+  it('[BH-approvals-134][BH-approvals-135] 직전 확정본 사본 없음 · 사본 없음(404)', async () => {
+    const S1 = meta({ ver: 1, id: 'dddddddd-1f0e-4d9c-8b7a-000000000001', baseVer: null, baseHash: null });
+    await openDoc('tmod', 'AP-2026-0031', [{ doc: LIVE, boxes: ['mine'] }], {
+      versions: [ver({ ver: 1, state: 'review', docId: 'AP-2026-0031', snapshot: S1 })],
+      latestConfirmed: null,
+      snapshots: [{ snap: snapshot({ meta: S1, docId: 'AP-2026-0031' }), visible: true }],
+      items: { 'AP-2026-0031': [row({ attrId: 'a11', attr: '사원번호', change: 'add' })] },
+    });
+    await waitFor(() => expect($('#pn-doc .linkrow button')?.textContent).toBe('직전 확정본 대비 변경'));
+    fireEvent.click($('#pn-doc .linkrow button')!);
+    await waitFor(() => expect($('#diff-body')?.textContent).toContain('직전 확정본 사본이 없어 비교할 수 없습니다. 제출 사본은 [ERD로 보기]에서 확인하세요.'));
+    cleanup();
+    await openDoc('tmod', 'AP-2026-0031', [{ doc: LIVE, boxes: ['mine'] }], { items: {} });
+    fireEvent.click($('#pn-doc .linkrow button')!);
+    await waitFor(() => expect($('#diff-body')?.textContent).toContain('이 문서에는 볼 수 있는 제출 모델 사본이 없습니다'));
+  });
+  it('[BH-approvals-097] 완료 문서 — ‘이 확정본으로 DDL’ · ‘v3 확정본 보기’, DDL 링크는 머리에서 빠짐', async () => {
+    await openDoc('tmod', 'AP-2026-0012', [{ doc: DONE, boxes: ['mine'] }]);
+    await waitFor(() => expect($('#pn-doc .rp-foot a')).not.toBeNull());
+    expect([...document.querySelectorAll('#pn-doc .rp-foot a')].map((x) => [x.textContent, x.getAttribute('href')])).toEqual([
+      ['이 확정본으로 DDL', `/ddl?area=${AREA}&snap=AP-2026-0012`],
+      ['v3 확정본 보기', `/model?area=${AREA}&snap=AP-2026-0012`],
+    ]);
+    expect([...document.querySelectorAll('#pn-doc .linkrow a')].map((x) => x.textContent)).not.toContain('DDL');
+  });
+  it('[BH-approvals-100] 내 반려 · 회수 모델 문서 — ‘보완해서 다시 신청’ = /model?area=', () => {
+    const d = modelDoc({ id: 'AP-2026-0031', step: 'withdrawn' });
+    expect(footView(d, meOf('tmod'), '2026-12-08', {}).left).toEqual({ kind: 'redo', href: `/model?area=${AREA}` });
+  });
+  it('[BH-approvals-119][BH-approvals-129] 모델 최종 승인 · 회수 알림 문구', () => {
+    const before = modelDoc({ id: 'AP-2026-0031', step: 'final' });
+    expect(resultText('approve', before, { ...before, step: 'done', ver: 4 } as never, 0)).toEqual({ text: 'AP-2026-0031 최종 승인. 확정본(v4)이 만들어졌습니다. 모델 화면에서 다음 작업 버전을 시작할 수 있습니다', type: 'success' });
+    expect(resultText('approve', before, { ...before, step: 'done' }, 0).text).toBe('AP-2026-0031 최종 승인. 확정본이 만들어졌습니다. 모델 화면에서 다음 작업 버전을 시작할 수 있습니다');
+    expect(resultText('withdraw', before, { ...before, step: 'withdrawn' }, 0)).toEqual({ text: '회수했습니다. 업무 영역 잠금이 풀려 다시 편집할 수 있습니다', type: 'info' });
+  });
+  it('[BH-approvals-113][BH-approvals-114] 모델 승인 실패 — 서버 문구 그대로', async () => {
+    const mine = modelDoc({ id: 'AP-2026-0031', step: 'da', req: 'tmod', myTurn: true, actions: { ...DECIDE, rejectItems: false } });
+    const { a } = await openDoc('tda', 'AP-2026-0031', [{ doc: mine, boxes: ['queue'] }]);
+    const msg = '승인하지 않았습니다. 재검사 실패. 제출된 모델에 미준수 2건이 있어 승인하지 않았습니다. 이력에 남겼습니다';
+    a.queue.approve = [{ status: 409, body: { code: 'CONFLICT_STATE', message: msg, detail: { recheck: 'model' } } }];
+    fireEvent.click($('#btn-apr')!);
+    await waitFor(() => expect($('#mo-apr, [role="dialog"]')).not.toBeNull());
+    const ok = [...document.querySelectorAll('[role="dialog"] .m-foot button')].at(-1) as HTMLButtonElement;
+    await act(async () => {
+      fireEvent.click(ok);
+    });
+    await waitFor(() => expect(toastText()).toContain(msg));
+  });
+});

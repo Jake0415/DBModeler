@@ -4,7 +4,7 @@
  */
 import { useCallback, useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import type { ApprovalDetail, Me } from '@neodb/api-client';
+import type { ApiClient, ApprovalDetail, Me } from '@neodb/api-client';
 import type { ModelCheckItem } from '@neodb/domain';
 import { useApi, useMeData, useToday } from '../../context';
 import type { Access } from '../../session/access';
@@ -40,6 +40,12 @@ export interface ConfirmCtl {
 }
 
 export const versionsKey = (areaId: string) => ['model-versions', areaId] as const;
+/** 버전 목록 조회(결재함 모델 문서도 같은 캐시를 쓴다) */
+export async function fetchVersions(api: ApiClient, areaId: string): Promise<ModelVersionList> {
+  const r = await listVersions(api, areaId);
+  if (!r.ok) throw new Error(r.error.message);
+  return r.data;
+}
 
 export function useConfirmCtl(host: ModelConfirmHost, o: { check?: ModelCheckPort } = {}): ConfirmCtl {
   const api = useApi();
@@ -49,11 +55,7 @@ export function useConfirmCtl(host: ModelConfirmHost, o: { check?: ModelCheckPor
   const check = o.check ?? modelCheck;
   const vq = useQuery({
     queryKey: versionsKey(host.areaId),
-    queryFn: async () => {
-      const r = await listVersions(api, host.areaId);
-      if (!r.ok) throw new Error(r.error.message);
-      return r.data;
-    },
+    queryFn: () => fetchVersions(api, host.areaId),
   });
   const versions = vq.data ?? null;
   const cur = versions?.items[0] ?? null;
