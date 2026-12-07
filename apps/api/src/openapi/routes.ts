@@ -160,8 +160,8 @@ function docOperations(doc: DocLike): Map<string, Record<string, unknown>> {
 
 /**
  * x-perm 대조 — 라우트(가드 메타데이터)와 문서 operation(메서드 + 경로)을 하나하나. 문제 줄 목록(없으면 빈 배열).
- * 권한 표시 없음 · 값 다름 · 문서에 없는 라우트 · 앱에 없는 operation 모두 문제다. x-perm은 단일 값만 같다고 본다
- * (배열 = 05 §1-1 OR 판정은 가드가 지원하기 전).
+ * 권한 표시 없음 · 값 다름 · 문서에 없는 라우트 · 앱에 없는 operation 모두 문제다. x-perm은 단일 값끼리 · 배열(05 §1-1 OR 판정)끼리
+ * 원소 · 순서가 모두 같을 때만 같다(단일 값과 한 칸 배열은 다르다).
  */
 export function comparePerms(routes: readonly RouteInfo[], doc: DocLike): string[] {
   const problems: string[] = [];
@@ -175,7 +175,7 @@ export function comparePerms(routes: readonly RouteInfo[], doc: DocLike): string
     // 가드는 표시 없는 라우트를 세션만으로 판정한다(지금 동작) — 문서 계약에서는 빠진 표시라 따로 실패시킨다
     if (r.perm === undefined) problems.push(`${key}: 권한 표시 없음 — @Public · @Can · @SessionOnly 중 하나를 붙이세요(가드는 지금 세션만 확인합니다)`);
     else if (!op) problems.push(`${key}: 문서에 없는 라우트입니다`);
-    else if (op['x-perm'] !== r.perm) problems.push(`${key}: x-perm 「${JSON.stringify(op['x-perm'] ?? null)}」이 가드의 「${JSON.stringify(r.perm)}」과 다릅니다`);
+    else if (JSON.stringify(op['x-perm'] ?? null) !== JSON.stringify(r.perm)) problems.push(`${key}: x-perm 「${JSON.stringify(op['x-perm'] ?? null)}」이 가드의 「${JSON.stringify(r.perm)}」과 다릅니다`);
   }
   for (const key of ops.keys()) if (!matched.has(key)) problems.push(`${key}: 앱에 없는 operation입니다`);
   return problems;

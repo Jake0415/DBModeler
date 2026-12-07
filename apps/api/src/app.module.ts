@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { APP_FILTER, APP_GUARD } from '@nestjs/core';
+import { ApprovalsModule } from './approvals/approvals.module.js';
 import { AuditLogModule } from './audit/audit-log.module.js';
 import { CatalogModule } from './catalog/catalog.module.js';
 import { DictModule } from './dict/dict.module.js';
@@ -16,7 +17,7 @@ import { IamController } from './iam/iam.controller.js';
 import { UsersService } from './iam/users.service.js';
 
 @Module({
-  imports: [DbModule, AuditLogModule, DictModule, CatalogModule],
+  imports: [DbModule, AuditLogModule, DictModule, CatalogModule, ApprovalsModule],
   // 설정 › 사용자(iam/ — T-P1-05)는 회수(SessionService) · 같은 트랜잭션 감사(AuditService)를 같은 인스턴스로 써야 해서 여기에 함께 둔다
   controllers: [HealthController, AuthController, IamController],
   providers: [SessRevListener, SessionService, SessionSweeper, AuditService, UsersService, { provide: APP_GUARD, useClass: AppGuard },

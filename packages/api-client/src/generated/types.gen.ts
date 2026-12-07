@@ -28,6 +28,189 @@ export type ApiError = {
     requestId?: string;
 };
 
+export type ApprovalActBody = {
+    /**
+     * 요청이 본 단계 — 지금 단계와 다르면 409 CONFLICT_STATE
+     */
+    step?: ApprovalLineStep;
+    /**
+     * 승인 의견 — 남의 문서면 선택, 자기 승인(신청자 = 처리자)이면 필수(앞뒤 공백 제외 1 ~ 1,000자, 없거나 공백만이면 400 VALIDATION_REQUIRED_INPUT)
+     */
+    why?: string;
+};
+
+export type ApprovalActions = {
+    approve: boolean;
+    reject: boolean;
+    rejectItems: boolean;
+    withdraw: boolean;
+};
+
+export type ApprovalCreate = {
+    /**
+     * 바구니 · 직접 등록 · 엑셀 묶음 ID — 문서 key(dict:<basket>), 같은 바구니 진행 중 두 번째 신청은 409
+     */
+    basket: string;
+    cc?: Array<string>;
+    items: Array<DictRequestItem>;
+    title: string;
+    type: 'dict';
+    /**
+     * 사유(앞뒤 공백 제외 1 ~ 1,000자)
+     */
+    why: string;
+};
+
+export type ApprovalDetail = ApprovalSummary & {
+    actions: ApprovalActions;
+    cc: Array<string>;
+    history: Array<ApprovalHistoryEntry>;
+    items: Array<ApprovalItem>;
+    why: string;
+};
+
+export type ApprovalDocType = 'dict' | 'model';
+
+export type ApprovalHistoryEntry = {
+    act: 'submit' | 'approve' | 'reject' | 'reject_items' | 'withdraw' | 'recheck_fail';
+    at: string;
+    /**
+     * 대리 처리면 원 담당자
+     */
+    forId: string | null;
+    /**
+     * 항목별 반려 대상
+     */
+    items: Array<string>;
+    /**
+     * 이력 문구(apprActLabel — 예 DA 승인)
+     */
+    label: string;
+    /**
+     * 자기 문서 승인
+     */
+    self: boolean;
+    step: ApprovalStep;
+    who: string;
+    whoName?: string;
+    why: string;
+};
+
+export type ApprovalItem = {
+    abbr: string;
+    after?: {
+        [key: string]: unknown;
+    } | null;
+    before?: {
+        [key: string]: unknown;
+    } | null;
+    /**
+     * 같은 신청 안에서 먼저 판정할 항목 이름(MD-14)
+     */
+    dep: Array<string>;
+    itemId: string | null;
+    itemVer: number | null;
+    key: string;
+    kind: DictKind;
+    name: string;
+    op: DictItemOp;
+    rejectWhy: string | null;
+    /**
+     * 의존 순서(basketOrder)
+     */
+    seq: number;
+    status: 'pending' | 'rejected' | 'applied';
+};
+
+/**
+ * 결재선 스냅샷 — 신청 당시(실제 자격은 실행 때 다시 평가)
+ */
+export type ApprovalLine = {
+    /**
+     * 신청 당시 결재 정책 판
+     */
+    policyVer: number;
+    steps: Array<ApprovalLineStep>;
+    /**
+     * 모델 문서: 신청 당시 시스템 코드, 사전: null
+     */
+    systemCode: string | null;
+};
+
+export type ApprovalLineStep = 'da' | 'biz' | 'final';
+
+export type ApprovalPage = {
+    items: Array<ApprovalSummary>;
+    nextCursor: string | null;
+};
+
+export type ApprovalPolicy = {
+    /**
+     * 사전 신청 최종 승인 사용
+     */
+    finalDict: boolean;
+    /**
+     * 자기 승인 허용(허용하면 최종 승인 자동 부착)
+     */
+    selfAppr: boolean;
+    updatedAt: string | null;
+    updatedBy: string | null;
+    /**
+     * 정책 판(저장 전 0)
+     */
+    ver: number;
+};
+
+export type ApprovalPolicyUpdate = {
+    finalDict: boolean;
+    selfAppr: boolean;
+    why: string;
+};
+
+export type ApprovalRejectBody = {
+    step?: ApprovalLineStep;
+    why: string;
+};
+
+export type ApprovalRejectItemsBody = {
+    items: Array<string>;
+    step?: ApprovalLineStep;
+    why: string;
+};
+
+/**
+ * 결재 중 = da · biz · final, 끝남 = done · rejected · withdrawn
+ */
+export type ApprovalStep = 'da' | 'biz' | 'final' | 'done' | 'rejected' | 'withdrawn';
+
+export type ApprovalSummary = {
+    area: string | null;
+    createdAt: string;
+    doneAt: string | null;
+    /**
+     * 신청번호
+     */
+    id: string;
+    line: ApprovalLine;
+    /**
+     * 지금 단계를 내가 처리할 수 있음(canUserAct)
+     */
+    myTurn: boolean;
+    req: string;
+    reqName?: string;
+    rev: number;
+    step: ApprovalStep;
+    title: string;
+    type: ApprovalDocType;
+};
+
+export type ApprovalWithdrawBody = {
+    /**
+     * 회수 사유 — 필수, 앞뒤 공백 제외 1 ~ 1,000자(공백만 = 빈 사유 400)
+     */
+    why: string;
+};
+
 export type Area = {
     description: string;
     id: string;
@@ -325,6 +508,11 @@ export type DictItemDetail = {
     word: DictWordFields | null;
 };
 
+/**
+ * 추가 · 변경 · 미사용 · 삭제
+ */
+export type DictItemOp = 'add' | 'change' | 'retire' | 'delete';
+
 export type DictItemRef = {
     /**
      * 영문약어(도메인은 빈 문자열)
@@ -356,6 +544,43 @@ export type DictRelations = {
     domain: DictItemRef | null;
     terms: DictRelationList;
     words: DictRelationList;
+};
+
+export type DictRequestItem = {
+    abbr?: string;
+    /**
+     * 신청 값(영문명 · 설명 · 이음동의어 · 금칙어 · 타입 등 — 신청 검사가 본다)
+     */
+    after?: {
+        [key: string]: unknown;
+    };
+    /**
+     * 용어: 도메인 이름
+     */
+    dom?: string;
+    /**
+     * 이름 · 약어 한쪽만 중복일 때 허용 사유(MD-01 📝)
+     */
+    dupReason?: string;
+    /**
+     * 변경 · 미사용 · 삭제: 대상 항목 ID(필수)
+     */
+    itemId?: string;
+    /**
+     * 변경 · 미사용 · 삭제: 읽을 때 항목 버전(기대 버전, 필수)
+     */
+    itemVer?: number;
+    /**
+     * 문서 안 항목 키
+     */
+    key: string;
+    kind: DictKind;
+    name: string;
+    op: DictItemOp;
+    /**
+     * 용어 · 엔터티 용어: 분해한 단어 이름(의존 판정)
+     */
+    parts?: Array<string>;
 };
 
 export type DictSearchItem = {
@@ -737,6 +962,493 @@ export type UserPage = {
      */
     nextCursor: string | null;
 };
+
+export type ApprovalsGetPolicyData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/approval-policy';
+};
+
+export type ApprovalsGetPolicyErrors = {
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type ApprovalsGetPolicyError = ApprovalsGetPolicyErrors[keyof ApprovalsGetPolicyErrors];
+
+export type ApprovalsGetPolicyResponses = {
+    /**
+     * 지금 결재 정책(저장 전이면 ver 0 기본값)
+     */
+    200: ApprovalPolicy;
+};
+
+export type ApprovalsGetPolicyResponse = ApprovalsGetPolicyResponses[keyof ApprovalsGetPolicyResponses];
+
+export type ApprovalsUpdatePolicyData = {
+    body: ApprovalPolicyUpdate;
+    headers: {
+        /**
+         * 읽을 때 받은 rev(ETag). 다르면 409 CONFLICT_STALE_REVISION
+         */
+        'If-Match': string;
+    };
+    path?: never;
+    query?: never;
+    url: '/api/v1/approval-policy';
+};
+
+export type ApprovalsUpdatePolicyErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — CONFLICT_STALE_REVISION
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+};
+
+export type ApprovalsUpdatePolicyError = ApprovalsUpdatePolicyErrors[keyof ApprovalsUpdatePolicyErrors];
+
+export type ApprovalsUpdatePolicyResponses = {
+    /**
+     * 새 판으로 저장함
+     */
+    200: ApprovalPolicy;
+};
+
+export type ApprovalsUpdatePolicyResponse = ApprovalsUpdatePolicyResponses[keyof ApprovalsUpdatePolicyResponses];
+
+export type ApprovalsListData = {
+    body?: never;
+    path?: never;
+    query?: {
+        limit?: number;
+        /**
+         * 앞 페이지 응답의 nextCursor. 첫 페이지는 비운다
+         */
+        cursor?: string;
+        step?: ApprovalStep;
+        type?: ApprovalDocType;
+        box?: 'queue' | 'mine' | 'cc' | 'all';
+    };
+    url: '/api/v1/approvals';
+};
+
+export type ApprovalsListErrors = {
+    /**
+     * 오류 — VALIDATION_FORMAT
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type ApprovalsListError = ApprovalsListErrors[keyof ApprovalsListErrors];
+
+export type ApprovalsListResponses = {
+    /**
+     * 결재 문서 한 페이지 — 볼 수 없는 문서는 빠진다(건수에도 안 셈)
+     */
+    200: ApprovalPage;
+};
+
+export type ApprovalsListResponse = ApprovalsListResponses[keyof ApprovalsListResponses];
+
+export type ApprovalsCreateData = {
+    body: ApprovalCreate;
+    headers: {
+        /**
+         * 같은 제출 재시도를 한 번만 처리하는 키
+         */
+        'Idempotency-Key': string;
+    };
+    path?: never;
+    query?: never;
+    url: '/api/v1/approvals';
+};
+
+export type ApprovalsCreateErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_REQUIRED_SELECT · VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — CONFLICT_STALE_REVISION · CONFLICT_DUPLICATE · CONFLICT_STATE
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+};
+
+export type ApprovalsCreateError = ApprovalsCreateErrors[keyof ApprovalsCreateErrors];
+
+export type ApprovalsCreateResponses = {
+    /**
+     * 신청함 — 결재선 스냅샷 · 예약 · 신청 이력
+     */
+    201: ApprovalDetail;
+};
+
+export type ApprovalsCreateResponse = ApprovalsCreateResponses[keyof ApprovalsCreateResponses];
+
+export type ApprovalsGetData = {
+    body?: never;
+    path: {
+        /**
+         * 신청번호
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/approvals/{id}';
+};
+
+export type ApprovalsGetErrors = {
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type ApprovalsGetError = ApprovalsGetErrors[keyof ApprovalsGetErrors];
+
+export type ApprovalsGetResponses = {
+    /**
+     * 결재 문서
+     */
+    200: ApprovalDetail;
+};
+
+export type ApprovalsGetResponse = ApprovalsGetResponses[keyof ApprovalsGetResponses];
+
+export type ApprovalsApproveData = {
+    body: ApprovalActBody;
+    headers: {
+        /**
+         * 읽을 때 받은 rev(ETag). 다르면 409 CONFLICT_STALE_REVISION
+         */
+        'If-Match': string;
+    };
+    path: {
+        /**
+         * 신청번호
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/approvals/{id}/approve';
+};
+
+export type ApprovalsApproveErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — CONFLICT_STALE_REVISION · CONFLICT_STATE
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+};
+
+export type ApprovalsApproveError = ApprovalsApproveErrors[keyof ApprovalsApproveErrors];
+
+export type ApprovalsApproveResponses = {
+    /**
+     * 승인함(마지막 단계면 반영까지)
+     */
+    200: ApprovalDetail;
+};
+
+export type ApprovalsApproveResponse = ApprovalsApproveResponses[keyof ApprovalsApproveResponses];
+
+export type ApprovalsRejectData = {
+    body: ApprovalRejectBody;
+    headers: {
+        /**
+         * 읽을 때 받은 rev(ETag). 다르면 409 CONFLICT_STALE_REVISION
+         */
+        'If-Match': string;
+    };
+    path: {
+        /**
+         * 신청번호
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/approvals/{id}/reject';
+};
+
+export type ApprovalsRejectErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — CONFLICT_STALE_REVISION · CONFLICT_STATE
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+};
+
+export type ApprovalsRejectError = ApprovalsRejectErrors[keyof ApprovalsRejectErrors];
+
+export type ApprovalsRejectResponses = {
+    /**
+     * 반려함
+     */
+    200: ApprovalDetail;
+};
+
+export type ApprovalsRejectResponse = ApprovalsRejectResponses[keyof ApprovalsRejectResponses];
+
+export type ApprovalsRejectItemsData = {
+    body: ApprovalRejectItemsBody;
+    headers: {
+        /**
+         * 읽을 때 받은 rev(ETag). 다르면 409 CONFLICT_STALE_REVISION
+         */
+        'If-Match': string;
+    };
+    path: {
+        /**
+         * 신청번호
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/approvals/{id}/reject-items';
+};
+
+export type ApprovalsRejectItemsErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_REQUIRED_SELECT · VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — CONFLICT_STALE_REVISION · CONFLICT_STATE
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+};
+
+export type ApprovalsRejectItemsError = ApprovalsRejectItemsErrors[keyof ApprovalsRejectItemsErrors];
+
+export type ApprovalsRejectItemsResponses = {
+    /**
+     * 항목별 반려함(남은 항목이 없으면 문서 반려)
+     */
+    200: ApprovalDetail;
+};
+
+export type ApprovalsRejectItemsResponse = ApprovalsRejectItemsResponses[keyof ApprovalsRejectItemsResponses];
+
+export type ApprovalsWithdrawData = {
+    body: ApprovalWithdrawBody;
+    headers: {
+        /**
+         * 읽을 때 받은 rev(ETag). 다르면 409 CONFLICT_STALE_REVISION
+         */
+        'If-Match': string;
+    };
+    path: {
+        /**
+         * 신청번호
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/approvals/{id}/withdraw';
+};
+
+export type ApprovalsWithdrawErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — CONFLICT_STALE_REVISION · CONFLICT_STATE
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+};
+
+export type ApprovalsWithdrawError = ApprovalsWithdrawErrors[keyof ApprovalsWithdrawErrors];
+
+export type ApprovalsWithdrawResponses = {
+    /**
+     * 회수함
+     */
+    200: ApprovalDetail;
+};
+
+export type ApprovalsWithdrawResponse = ApprovalsWithdrawResponses[keyof ApprovalsWithdrawResponses];
 
 export type AreasGetData = {
     body?: never;

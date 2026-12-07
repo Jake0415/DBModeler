@@ -1,5 +1,6 @@
 import { ERROR_CODES, ROLES } from '@neodb/domain';
 import { AUDIT_LIST_KINDS } from '../audit/kinds.js';
+import { APPROVALS_SCHEMAS } from '../approvals/approvals-contract.js';
 import { CATALOG_SCHEMAS } from '../catalog/catalog-contract.js';
 import { DICT_SCHEMAS } from '../dict/dict-schemas.js';
 
@@ -173,6 +174,8 @@ export const SCHEMAS = {
   // ---- 표준 사전(T-P2-102) — 계약 조각 dict.openapi.json 그대로
   ...DICT_SCHEMAS,
   ...CATALOG_SCHEMAS,
+  // ---- 결재(T-P2-202) — 계약 조각 approvals.openapi.json 그대로(DictKind는 dict 조각 것)
+  ...APPROVALS_SCHEMAS,
 } as const;
 
 export type SchemaName = keyof typeof SCHEMAS;
