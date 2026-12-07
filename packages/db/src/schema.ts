@@ -117,3 +117,6 @@ export const auditEvents = audit.table(
   ],
 );
 export * from './schema-dict.js';
+
+/** catalog · types · model(T-P2-401) */
+export * from './schema-catalog.js';
