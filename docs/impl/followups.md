@@ -299,5 +299,7 @@
 | F-292 | D-030 | 2026-12-07 | 낮음 | docs/arch/01-backend-architecture-v1.md §4.2 · docs/spec/da-feature-spec/23-performance-spike.md §6-1 | 사전 항목 표 search_extra 생성 열 + trigram 색인(D-030)을 설계 · 성능 문서에 반영 | P2 묶음 끝 | 열림 |
 | F-293 | T-P2-010 재리뷰 2 **[속도]** | 2026-12-07 | 치명 | infra/release/INSTALL.md:136 | §7 방법 ①: 표준 볼륨에서 서비스를 다 연 뒤 행 수 비교 · 차이 나면 임시 볼륨 복귀 → 전환 직후 커밋 손실 가능. PostgreSQL만 띄워 확인 뒤 쓰기 서비스 열기. **P6 전까지 §7 운영 사용 금지**(D-031) | P6(F-259와 함께 · G7 체크리스트) | 열림 |
 | F-294 | T-P2-010 재리뷰 2 **[속도]** | 2026-12-07 | 치명 | infra/release/INSTALL.md:148 | §7 방법 ② 전환 후 되돌리기가 서비스 재개 뒤의 새 DB(neodb_bad)를 지워 새 커밋 손실 가능 — 전환 후 DB 보존 · 새 커밋 이관 확인 뒤 정리(D-031) | P6(F-259와 함께 · G7 체크리스트) | 열림 |
+| F-295 | T-P2-200 보고 | 2026-12-07 | 중간 | infra/compose.prod.yml:26 · infra/docker/*.Dockerfile | 운영 compose job-worker · worker 이미지 연결 · 배포 때 worker:install 순서 | P2 201(outbox) 병합 뒤 도구 작업 | 열림 |
+| F-296 | T-P2-200 보고 | 2026-12-07 | 낮음 | scripts/worktree-env.ps1 | WORKER_HEALTH_PORT(기본 4330)를 worktree마다 배정하지 않음 — 여러 worktree 동시 실행 때 충돌 · 공용 통합 시험 헬퍼 위치(지금 apps/api/test/integration/pg.ts) | P2 묶음 끝 | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
