@@ -34,15 +34,20 @@ import { STATUS_CHIPS, STATUS_NAME, decideSelection, filterUsers, sysNames, syst
 import { useAllUsers, useListFailure } from './useUsers';
 import { SystemTab } from './system/SystemTab';
 import { SysDrafts } from './system/sysDrafts';
+import { OrgTab } from './org/OrgTab';
+import type { OrgDraft } from './org/orgRules';
 
 const USERS_TAB: TabDef = { id: 'users', label: '사용자 · 역할' };
 /** 시스템 탭(SC-41, T-P2-405) — settings 권한일 때 */
 const SYS_TAB: TabDef = { id: 'sys', label: '시스템' };
+/** 기관 탭(SC-40) — settings 권한일 때. T-P2-205는 ‘결재’ 절 최소분만 */
+const ORG_TAB: TabDef = { id: 'org', label: '기관' };
 /** 해시 별칭 — 목업 206줄 HASH_TAB 중 이 작업의 탭 */
 const HASH_ALIAS: Readonly<Record<string, string>> = { user: 'users', auth: 'users', system: 'sys' };
 const DISCARD_BODY = '이 계정에 저장하지 않은 입력이 있습니다. 버리면 되돌릴 수 없습니다.';
 const SYS_TITLE = '저장하지 않은 변경';
 const SYS_BODY = '시스템 설정에 저장하지 않은 변경이 있습니다. 버리면 되돌릴 수 없습니다.';
+const ORG_BODY = '기관 설정에 저장하지 않은 변경이 있습니다. 버리면 되돌릴 수 없습니다.';
 
 const pad = (n: number) => String(n).padStart(2, '0');
 /** 마지막 접속 — 목업 lastOf(‘11/17 18:20’) 꼴, 없으면 ‘—’ */
@@ -58,7 +63,7 @@ type Ask = { ok: string; run: () => void } | null;
 type UsersHold = { holding: boolean; tempOpen: boolean };
 const NO_HOLD: UsersHold = { holding: false, tempOpen: false };
 /** 설정 페이지 수준의 떠나기 확인(TP2405-R1-01) — 차단기 하나 · 사용자 탭의 알림 · 시스템 탭 초안 */
-type Leave = { blocker: Blocker; report: (h: UsersHold) => void; drafts: SysDrafts };
+type Leave = { blocker: Blocker; report: (h: UsersHold) => void; drafts: SysDrafts; orgDirty: () => boolean };
 
 function UsersTab({ vault, leave }: { vault: IssueVault; leave: Leave }) {
   const me = useMeData();
@@ -102,7 +107,7 @@ function UsersTab({ vault, leave }: { vault: IssueVault; leave: Leave }) {
   /** 떠나기 전에 물을 것 — 저장하지 않은 입력, 발급 대기 중, 보이지 않은 발급 결과(TP109-18) */
   // 창 닫기 · 새로고침 · 다른 화면으로 이동의 확인은 설정 페이지의 차단기 하나가 한다(TP2405-R1-01) — 여기서는 붙잡을 것만 알린다
   const holding = dirty || issuing || !!unseen;
-  const { blocker, report, drafts } = leave;
+  const { blocker, report, drafts, orgDirty } = leave;
   useLayoutEffect(() => () => report(NO_HOLD), [report]);
   // 기존 계정 저장(PATCH) 성공 — 확인 창이 열려 있으면 막았던 이동을 이어 간다(TP109-10). 등록 · 발급 성공은 여기로 오지 않는다(TP109-15).
   // 시스템 탭 초안이 남아 있으면 이어 가지 않고 확인 창(시스템 변경 문구)을 남긴다.
@@ -115,9 +120,9 @@ function UsersTab({ vault, leave }: { vault: IssueVault; leave: Leave }) {
     setSavedHit(false);
     if (blocker.state !== 'blocked') return;
     setDirty(false);
-    if (drafts.size) return;
+    if (drafts.size || orgDirty()) return;
     blocker.proceed();
-  }, [savedHit, blocker, drafts]);
+  }, [savedHit, blocker, drafts, orgDirty]);
 
   // 목록 다시 읽기 실패 — 받은 목록이 있으면 그대로 두고 오류는 토스트로(한 번)
   const shownErr = useRef<unknown>(null);
@@ -349,10 +354,15 @@ export function SettingsPage() {
   const report = useCallback((h: UsersHold) => setUh((p) => (p.holding === h.holding && p.tempOpen === h.tempOpen ? p : h)), []);
   const hold = useRef(false);
   hold.current = uh.holding;
-  const needsConfirm = () => hold.current || sysDrafts.size > 0;
+  // 기관 탭(결재 정책) 편집값 — 탭을 바꿔도 남고, 이 페이지를 떠나면 버린다
+  const [orgDraft, setOrgDraft] = useState<OrgDraft | null>(null);
+  const orgRef = useRef(false);
+  orgRef.current = !!orgDraft;
+  const orgDirty = useCallback(() => orgRef.current, []);
+  const needsConfirm = () => hold.current || sysDrafts.size > 0 || orgRef.current;
   useEffect(() => {
     const onBefore = (e: BeforeUnloadEvent) => {
-      if (!hold.current && !sysDrafts.size) return;
+      if (!hold.current && !sysDrafts.size && !orgRef.current) return;
       e.preventDefault();
       e.returnValue = '';
     };
@@ -377,13 +387,14 @@ export function SettingsPage() {
     if (blocker.state !== 'blocked') return;
     setDrained(false);
     // 사용자 탭에 붙잡을 것이 있으면 확인 창을 남긴다(이어 가기는 계정 저장 성공이 맡는다, TP109-10)
-    if (!uh.holding) blocker.proceed();
+    if (!uh.holding && !orgRef.current) blocker.proceed();
   }, [drained, sysCount, blocker, uh.holding]);
-  const leave: Leave = { blocker, report, drafts: sysDrafts };
+  const leave: Leave = { blocker, report, drafts: sysDrafts, orgDirty };
   // 확인 창 문구 — 사용자 탭에 붙잡을 것이 있으면(또는 시스템 초안이 없으면) 계정 입력 문구, 시스템 초안만 있으면 시스템 변경 문구
   const sysOnly = !uh.holding && sysCount > 0;
-  // 탭은 권한으로(15-rbac 113줄). 보이는 순서는 목업(시스템 · 사용자 · 역할), 해시가 없을 때 여는 탭은 지금처럼 사용자 · 역할(기관 탭은 뒤 작업)
-  const tabs: TabDef[] = [...(canNow(me, 'settings', today) ? [SYS_TAB] : []), ...(canNow(me, 'users', today) ? [USERS_TAB] : [])];
+  const orgOnly = !uh.holding && !sysCount && !!orgDraft;
+  // 탭은 권한으로(15-rbac 113줄). 보이는 순서는 목업(기관 · 시스템 · 사용자 · 역할), 해시가 없을 때 여는 탭은 지금처럼 사용자 · 역할(기관 탭은 #org로)
+  const tabs: TabDef[] = [...(canNow(me, 'settings', today) ? [ORG_TAB, SYS_TAB] : []), ...(canNow(me, 'users', today) ? [USERS_TAB] : [])];
   const byDefault = [...tabs].sort((a, b) => Number(b.id === 'users') - Number(a.id === 'users'));
   const [tab0, setTab] = useHashTab(byDefault.length ? byDefault : [USERS_TAB], HASH_ALIAS);
   // 해시가 우선(#sys · #system · #users …, 목업 206 ~ 209줄) — 맞는 해시가 없을 때만 ?tab=users(목업 207줄).
@@ -403,18 +414,20 @@ export function SettingsPage() {
           <TabPanel scope="st" id={tab} className="st-pane">
             {tab === 'users' && <UsersTab vault={vault} leave={leave} />}
             {tab === 'sys' && <SystemTab drafts={sysDrafts} />}
+            {tab === 'org' && <OrgTab draft={orgDraft} setDraft={setOrgDraft} />}
           </TabPanel>
         </>
       )}
       {/* 막힌 이동의 확인 창 하나(어느 탭에서든) — 임시 비밀번호 창이 보이는 동안은 숨김(닫으면 다시 묻는다, TP109-15) */}
       {blocker.state === 'blocked' && !uh.tempOpen && (
         <ConfirmDialog
-          title={sysOnly ? SYS_TITLE : '저장하지 않은 입력'}
-          body={sysOnly ? SYS_BODY : DISCARD_BODY}
+          title={sysOnly || orgOnly ? SYS_TITLE : '저장하지 않은 입력'}
+          body={sysOnly ? SYS_BODY : orgOnly ? ORG_BODY : DISCARD_BODY}
           ok="버리고 이동"
           onCancel={() => blocker.reset()}
           onOk={() => {
             sysDrafts.clear();
+            setOrgDraft(null);
             blocker.proceed();
           }}
         />

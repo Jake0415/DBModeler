@@ -1,0 +1,148 @@
+// @vitest-environment jsdom
+// 설정 › 기관 탭 › 결재(SC-40 — 205 최소분): 사전 신청 최종 승인 토글 · 자기 승인 허용/비허용 · 마지막 변경 · 저장 바(사유 · If-Match ver · 409) · 권한.
+import { afterEach, describe, expect, it } from 'vitest';
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import type { ApprovalPolicy } from '@neodb/api-client';
+import { renderApp, type Responder } from './render';
+import { fakeAppr, sentOf } from './apprServer';
+import { meOf, userItem } from './fixtures';
+import { finText, lastChangeText, orgDirtyN } from '../src/pages/settings/org/orgRules';
+
+afterEach(() => cleanup());
+
+const POLICY: ApprovalPolicy = { finalDict: true, selfAppr: false, ver: 3, updatedAt: '2026-12-01T02:00:00.000Z', updatedBy: 'tadm' };
+const loc = () => screen.getByTestId('location').textContent ?? '';
+const $ = <T extends HTMLElement>(s: string) => document.querySelector<T>(s);
+/** 결재 정책 + 사용자 목록(기관 담당자 수 · 마지막 변경 이름) */
+const open = async (path = '/settings#org', who = 'tadm', policy: Partial<ApprovalPolicy> = POLICY) => {
+  const f = fakeAppr(meOf(who), [], policy);
+  const users = [userItem({ id: 'tadm', name: '시험 Admin', roles: ['admin'] }), userItem({ id: 'town', roles: ['owner'] }), userItem({ id: 'town2', roles: ['owner'], status: 'stopped' })];
+  const responder: Responder = (url, init) => (new URL(url, 'http://x').pathname === '/api/v1/users' ? { status: 200, body: { items: users, nextCursor: null } } : f.responder(url, init));
+  const view = renderApp(path, responder, '2026-12-07');
+  return { f, view };
+};
+const saveWith = async (why: string) => {
+  fireEvent.click(screen.getByRole('button', { name: '저장' }));
+  const dlg = await screen.findByRole('dialog', { name: '결재 정책 저장' });
+  if (why) fireEvent.change(within(dlg).getByLabelText(/변경 사유/), { target: { value: why } });
+  fireEvent.click(within(dlg).getByRole('button', { name: '저장' }));
+  return dlg;
+};
+
+describe('순수 함수', () => {
+  it('[BH-settings-021] 사전 신청 최종 승인 옆 글 — 켬 = 사용 · 기관 담당자 n명, 끔 = DA 승인으로 반영', () => {
+    expect(finText(true, 1)).toBe('사용 · 기관 담당자 역할 1명');
+    expect(finText(true, null)).toBe('사용 · 기관 담당자 역할');
+    expect(finText(false, 3)).toBe('사용 안 함 — DA 승인으로 반영');
+  });
+  it('[BH-settings-024] 마지막 변경 — 이름 · 날짜, 기록이 없으면 빈 글', () => {
+    expect(lastChangeText(POLICY, (id) => (id === 'tadm' ? '시험 Admin' : id))).toBe('마지막 변경: 시험 Admin · 2026-12-01');
+    expect(lastChangeText({ ...POLICY, updatedAt: null, updatedBy: null }, (id) => id)).toBe('');
+  });
+  it('[BH-settings-039] 바뀐 것 수 — 같으면 0', () => {
+    expect(orgDirtyN(POLICY, null)).toBe(0);
+    expect(orgDirtyN(POLICY, { finalDict: true, selfAppr: false })).toBe(0);
+    expect(orgDirtyN(POLICY, { finalDict: false, selfAppr: true })).toBe(2);
+  });
+});
+
+describe('기관 탭 · 결재', () => {
+  it('[SC-40][BH-settings-021][BH-settings-023][BH-settings-024] Admin — 기관 탭(목업 순서 첫째), 결재 절만 · 정책 값 · 마지막 변경', async () => {
+    await open();
+    await waitFor(() => expect($<HTMLInputElement>('#fin-dict')).not.toBeNull());
+    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['기관', '시스템', '사용자 · 역할']);
+    expect(screen.getByRole('tab', { name: '기관' }).getAttribute('aria-selected')).toBe('true');
+    expect($<HTMLInputElement>('#fin-dict')!.checked).toBe(true);
+    await waitFor(() => expect($('#fin-dict-t')?.textContent).toBe('사용 · 기관 담당자 역할 1명'));
+    expect($<HTMLInputElement>('#self-off')!.checked).toBe(true);
+    expect($<HTMLInputElement>('#self-on')!.checked).toBe(false);
+    await waitFor(() => expect($('[data-last="결재선"]')?.textContent).toBe('마지막 변경: 시험 Admin · 2026-12-01'));
+    expect($('.set-wrap')?.textContent).toContain('저장하면 다음 신청부터 적용됩니다.');
+    expect($('.set-wrap')?.textContent).toContain('결재함의 [자기 승인] 버튼이 이 설정을 따릅니다.');
+    expect($('.set-wrap')?.textContent).not.toContain('결재선 템플릿');
+    expect($('#setbar')?.classList.contains('show')).toBe(false);
+  });
+  it('[BH-settings-021] 토글하면 옆 글이 바뀌고 저장 바에 변경 수', async () => {
+    await open();
+    await waitFor(() => expect($('#fin-dict')).not.toBeNull());
+    fireEvent.click($('#fin-dict')!);
+    expect($('#fin-dict-t')?.textContent).toBe('사용 안 함 — DA 승인으로 반영');
+    expect($('#sb-msg')?.textContent).toContain('저장하지 않은 변경 1건 · 기관');
+    fireEvent.click($('#self-on')!);
+    expect($('#sb-msg')?.textContent).toContain('저장하지 않은 변경 2건');
+    fireEvent.click(screen.getByRole('button', { name: '되돌리기' }));
+    expect($<HTMLInputElement>('#fin-dict')!.checked).toBe(true);
+    expect($<HTMLInputElement>('#self-off')!.checked).toBe(true);
+    await screen.findByText('마지막 저장값으로 되돌렸습니다');
+  });
+  it('[BH-settings-039][BH-settings-023] 저장 — 사유 필수 · If-Match ver · 바로 적용(느슨해지는 변경 확인 요청은 P4) · 저장됨', async () => {
+    const { f } = await open();
+    await waitFor(() => expect($('#fin-dict')).not.toBeNull());
+    fireEvent.click($('#self-on')!);
+    const dlg = await saveWith('');
+    expect(within(dlg).getByRole('button', { name: '저장' }).getAttribute('aria-disabled')).toBe('true');
+    expect(dlg.textContent).toContain('사유를 입력해야 합니다');
+    fireEvent.change(within(dlg).getByLabelText(/변경 사유/), { target: { value: '겸임자 업무 지원' } });
+    fireEvent.click(within(dlg).getByRole('button', { name: '저장' }));
+    await waitFor(() => expect(sentOf(f, 'PUT', '/api/v1/approval-policy').length).toBe(1));
+    const s = sentOf(f, 'PUT', '/api/v1/approval-policy')[0]!;
+    expect(s.headers.get('if-match')).toBe('3');
+    expect(s.body).toEqual({ finalDict: true, selfAppr: true, why: '겸임자 업무 지원' });
+    await waitFor(() => expect($('#sb-msg')?.textContent).toMatch(/저장됨 · \d\d:\d\d/));
+    expect($<HTMLInputElement>('#self-on')!.checked).toBe(true);
+    expect(f.policy.ver).toBe(4);
+  });
+  it('[BH-settings-039] 바뀐 것이 없으면 저장 버튼이 없다(저장 요청 없음)', async () => {
+    const { f } = await open();
+    await waitFor(() => expect($('#fin-dict')).not.toBeNull());
+    expect(screen.queryByRole('button', { name: '저장' })).toBeNull();
+    fireEvent.click($('#fin-dict')!);
+    fireEvent.click($('#fin-dict')!);
+    expect(screen.queryByRole('button', { name: '저장' })).toBeNull();
+    expect(sentOf(f, 'PUT', '/api/v1/approval-policy').length).toBe(0);
+  });
+  it('[BH-settings-039] 다른 사람이 먼저 바꿈(409) → 경합 안내 · 정책을 다시 받는다', async () => {
+    const { f } = await open();
+    await waitFor(() => expect($('#fin-dict')).not.toBeNull());
+    f.policy = { ...f.policy, ver: 4, selfAppr: true };
+    fireEvent.click($('#fin-dict')!);
+    await saveWith('사유');
+    await screen.findByText('저장하지 않았습니다. 그사이 다른 사람이 먼저 바꿨습니다. 최신 상태를 다시 불러온 뒤 고치세요');
+    await waitFor(() => expect(sentOf(f, 'GET', '/api/v1/approval-policy').length).toBeGreaterThanOrEqual(2));
+  });
+  it('[SC-40] 저장 실패(네트워크) → 오류 알림, 편집값 그대로', async () => {
+    const { f } = await open();
+    await waitFor(() => expect($('#fin-dict')).not.toBeNull());
+    f.queue.updatePolicy = ['network'];
+    fireEvent.click($('#fin-dict')!);
+    await saveWith('사유');
+    await screen.findByText(/^저장하지 않았습니다\./);
+    expect($<HTMLInputElement>('#fin-dict')!.checked).toBe(false);
+  });
+  it('[SC-40] 정책을 읽지 못하면 오류 글', async () => {
+    const f = fakeAppr(meOf('tadm'), [], POLICY);
+    f.queue.getPolicy = [{ status: 500, body: { code: 'SERVER_INTERNAL', message: 'x' } }];
+    renderApp('/settings#org', f.responder, '2026-12-07');
+    await waitFor(() => expect($('#org-err')?.textContent).toContain('불러오지 못했습니다'));
+  });
+  it('[SC-40][R-17] settings 권한 없음(조회만 · DA) → 기존 403 화면', async () => {
+    for (const who of ['tview', 'tda']) {
+      renderApp('/settings#org', fakeAppr(meOf(who)).responder, '2026-12-07');
+      await waitFor(() => expect(loc()).toBe('/error?code=403&need=Admin&what=%EC%84%A4%EC%A0%95'));
+      cleanup();
+    }
+  });
+  it('[SC-40] 저장하지 않은 기관 변경이 있으면 다른 화면으로 가기 전에 묻는다 · 탭을 바꿔도 남는다', async () => {
+    const { view } = await open();
+    await waitFor(() => expect($('#fin-dict')).not.toBeNull());
+    fireEvent.click($('#fin-dict')!);
+    fireEvent.click(screen.getByRole('tab', { name: '시스템' }));
+    fireEvent.click(await screen.findByRole('tab', { name: '기관' }));
+    await waitFor(() => expect($<HTMLInputElement>('#fin-dict')!.checked).toBe(false));
+    view.go('/mypage');
+    const dlg = await screen.findByRole('dialog', { name: '저장하지 않은 변경' });
+    expect(dlg.textContent).toContain('기관 설정에 저장하지 않은 변경이 있습니다. 버리면 되돌릴 수 없습니다.');
+    fireEvent.click(within(dlg).getByRole('button', { name: '버리고 이동' }));
+    await waitFor(() => expect(loc()).toBe('/mypage'));
+  });
+});

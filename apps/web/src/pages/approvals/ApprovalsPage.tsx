@@ -105,8 +105,7 @@ export function ApprovalsPage() {
   // 처음 열 때 주소를 정리한다(doc= → sel=, new · dup 지움 — 띠는 처음 값으로 그린다)
   useEffect(() => {
     if (init.isNew || new URLSearchParams(loc.search).has('doc')) set({});
-    // 한 번만
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // 한 번만(처음 연 주소)
   }, []);
 
   const lists: Partial<Record<Box, ReturnType<typeof useBoxList>>> = {};
@@ -144,7 +143,7 @@ export function ApprovalsPage() {
 
   // L-9: 대기함만 첫 문서를 자동으로 연다 — 처음 열 때 · 대기함 버튼을 누를 때
   const autoPick = useRef(true);
-  const rows = useMemo(() => sortDocs(filterDocs(cur.data?.items ?? [], st), today), [cur.data, st.q, st.type, st.step, today]); // eslint-disable-line react-hooks/exhaustive-deps
+  const rows = useMemo(() => sortDocs(filterDocs(cur.data?.items ?? [], st), today), [cur.data, st.q, st.type, st.step, today]); // 거르기 조건이 바뀔 때만 다시 센다
   useEffect(() => {
     if (!autoPick.current || !cur.data) return;
     autoPick.current = false;
