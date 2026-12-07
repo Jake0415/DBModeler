@@ -301,5 +301,7 @@
 | F-294 | T-P2-010 재리뷰 2 **[속도]** | 2026-12-07 | 치명 | infra/release/INSTALL.md:148 | §7 방법 ② 전환 후 되돌리기가 서비스 재개 뒤의 새 DB(neodb_bad)를 지워 새 커밋 손실 가능 — 전환 후 DB 보존 · 새 커밋 이관 확인 뒤 정리(D-031) | P6(F-259와 함께 · G7 체크리스트) | 열림 |
 | F-295 | T-P2-200 보고 | 2026-12-07 | 중간 | infra/compose.prod.yml:26 · infra/docker/*.Dockerfile | 운영 compose job-worker · worker 이미지 연결 · 배포 때 worker:install 순서 | P2 201(outbox) 병합 뒤 도구 작업 | 열림 |
 | F-296 | T-P2-200 보고 | 2026-12-07 | 낮음 | scripts/worktree-env.ps1 | WORKER_HEALTH_PORT(기본 4330)를 worktree마다 배정하지 않음 — 여러 worktree 동시 실행 때 충돌 · 공용 통합 시험 헬퍼 위치(지금 apps/api/test/integration/pg.ts) | P2 묶음 끝 | 열림 |
+| F-297 | T-P2-101 수정 1 · D-030 | 2026-12-07 | 중간 | packages/db/test/integration/dict-search-perf.integration.ts | 여러 단어 p95 13.1ms(1.7만) · 초성 2자 p95 20.2ms(5만) — 23 §6-1 밖 수치, API 경로로 다시 재기 | P2 104 | 열림 |
+| F-298 | T-P2-101 수정 1 보고 | 2026-12-07 | 중간 | packages/rules/src/dict-search.ts · 목업 dictionary.html:291 | 목업 결과 순위(금칙어 → 정확 → 앞부분 → 부분)를 계약은 이름 · id 순(키셋)으로 — 순위 정렬 없음 · 기관 항목 과거명(old) 검색 칸 없음 | P2 102(순위) · 변경 내역 작업(과거명) | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
