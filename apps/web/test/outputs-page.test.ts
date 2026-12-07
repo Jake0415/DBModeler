@@ -1,0 +1,158 @@
+// @vitest-environment jsdom
+// 산출물 화면(SC-38 최소분 · ST-R08) — 카드 · 오른쪽 패널(범위 · 기준 버전 · 형식 · 미리보기 · 안내) · 표준 준수검사 미리보기(준수율) ·
+// 테이블 정의서 만들기(Idempotency-Key 재사용 F-318 · 진행 상태) · 최근 만든 산출물(다시 받기) · DDL 카드 링크 · 권한 · P3 카드 흐리게.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { renderApp } from './render';
+import { complianceOf } from '@neodb/rules';
+import { MODEL_OK, exportItem, fakeOutputs, installFetch, queryOf, sentOf, type FakeOutputs } from './outputsServer';
+import { sys } from './catalogServer';
+import { meOf } from './fixtures';
+
+const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySelector<T>(s)!;
+const loc = () => screen.getByTestId('location').textContent;
+const EXPORTS = '/api/v1/areas/a1/exports';
+
+let clicks: string[] = [];
+beforeEach(() => {
+  clicks = [];
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+    clicks.push(this.download);
+  });
+  Object.defineProperty(URL, 'createObjectURL', { value: vi.fn(() => 'blob:x'), configurable: true });
+  Object.defineProperty(URL, 'revokeObjectURL', { value: vi.fn(), configurable: true });
+});
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+async function open(path: string, who = 'tmodin', setup?: (f: FakeOutputs) => void) {
+  const f = fakeOutputs(meOf(who));
+  setup?.(f);
+  installFetch(f);
+  renderApp(path, f.responder);
+  await waitFor(() => expect(document.querySelector('#o-ver option')).not.toBeNull());
+  return f;
+}
+
+describe('카드 · 패널', () => {
+  it('[SC-38] 카드 배치 · 기본 테이블 정의서 · 기준 버전 · 형식 · 확정본 안내 · 경로', async () => {
+    await open('/outputs?area=a1');
+    expect([...document.querySelectorAll('#cards .ocard b')].map((b) => b.textContent)).toEqual(['테이블 정의서', '표준 준수검사 결과', '용어 사용 현황', '개인정보 컬럼 목록', 'ERD', '모델 검토 결과', '변경 이력', 'DDL 스크립트']);
+    expect($('[data-k="tbl"]').getAttribute('aria-pressed')).toBe('true');
+    expect($('#o-title').textContent).toBe('테이블 정의서');
+    expect([...$<HTMLSelectElement>('#o-ver').options].map((o) => o.text)).toEqual(['v3 확정본 (공식)', 'v4 작업본 — 미리보기(승인 전)']);
+    expect([...$<HTMLSelectElement>('#o-fmt').options].map((o) => o.text)).toEqual(['xlsx', 'pdf']);
+    expect([...$<HTMLSelectElement>('#o-scope').options].map((o) => o.text)).toEqual(['업무 영역 · 인사관리', '선택한 테이블']);
+    expect($('#o-note').textContent).toBe('공식 산출물은 확정본으로만 만듭니다.');
+    expect($('#o-go').getAttribute('aria-disabled')).toBeNull();
+    expect($('#crumb-area').textContent).toBe('인사관리');
+    expect(screen.getByRole('link', { name: '산출물' }).getAttribute('aria-current')).toBe('page');
+  });
+  it('[ST-R08][SC-38] 표준 준수검사 결과 — 준수율 요약(서버 계산 그대로) · rate null = 미산정 · 만들기는 아직 없음(흐리게)', async () => {
+    const f = await open('/outputs?area=a1&k=cmp');
+    const c = complianceOf(MODEL_OK, { a11: { s: 'ok' }, a12: { s: 'ex' }, a13: { s: 'ok' }, a21: { s: 'ok' } });
+    await waitFor(() => expect($('#o-prev .ph').textContent).toBe(`요약 · 준수율 ${c.rate}% (미준수 ${c.bad}, 예외 ${c.ex}, 신청 중 ${c.req}, 비대상 ${c.na})`));
+    expect(queryOf(sentOf(f, 'GET', '/api/v1/areas/a1/compliance')[0]!)).toMatchObject({ basis: 'confirmed', ver: '3' });
+    expect($('#o-prev tbody').textContent).toBe(`이 영역 전체${c.tot}${c.bad}${c.ex}${c.na}${c.rate}%`);
+    expect($('#o-go').title).toBe('이 산출물은 아직 만들 수 없습니다 — 지금은 테이블 정의서만 만듭니다');
+    cleanup();
+    vi.unstubAllGlobals();
+    await open('/outputs?area=a1&k=cmp', 'tmodin', (g) => {
+      g.queue.compliance = [{ status: 200, body: { basis: { kind: 'confirmed', ver: 3, docId: null, snapshotHash: 'h', official: true }, rate: null, bad: 0, ex: 0, na: 2, req: 0, tot: 0, rule: 0, gone: 0, off: 1 } }];
+    });
+    await waitFor(() => expect($('#o-prev .ph').textContent).toBe('요약 · 준수율 미산정 (미준수 0, 예외 0, 신청 중 0, 비대상 2, 미적용 규칙 1개)'));
+  });
+  it('[SC-38] 기준을 작업본으로 — 안내 경고 · 만들기 흐리게 + 이유 · DDL 카드 링크가 기준을 따라감', async () => {
+    await open('/outputs?area=a1');
+    expect(screen.getByRole('link', { name: 'DDL 화면' }).getAttribute('href')).toBe('/ddl?area=a1&ver=3');
+    fireEvent.change($('#o-ver'), { target: { value: 'work' } });
+    expect($('#o-note').className).toBe('banner u-mt-12 warning');
+    expect($('#o-note').textContent).toBe('미리보기 — 승인 전(비공식). 작업본은 미리보기만 할 수 있습니다 — 공식 산출물은 승인된 확정본에서 만드세요.');
+    expect($('#o-go').getAttribute('aria-disabled')).toBe('true');
+    expect($('#o-go').title).toBe('승인된 확정본만 내려받을 수 있습니다');
+    expect(screen.getByRole('link', { name: 'DDL 화면' }).getAttribute('href')).toBe('/ddl?area=a1&src=work');
+    fireEvent.click($('#o-go'));
+    expect(await screen.findByText('승인된 확정본만 내려받을 수 있습니다 — 미리보기는 볼 수 있습니다')).toBeTruthy();
+  });
+  it('[SC-38] 아직 없는 카드(ERD 등 — P3) — 미리보기 안내 · 만들기 흐리게 + 이유 · 형식은 목업대로', async () => {
+    await open('/outputs?area=a1');
+    fireEvent.click($('[data-k="erd"]'));
+    expect($('#o-title').textContent).toBe('ERD');
+    expect([...$<HTMLSelectElement>('#o-fmt').options].map((o) => o.text)).toEqual(['pdf', 'png', 'svg']);
+    expect($('#o-go').getAttribute('aria-disabled')).toBe('true');
+    expect($('#o-go').title).toBe('이 산출물은 아직 만들 수 없습니다 — 지금은 테이블 정의서만 만듭니다');
+    expect($('#o-prev').textContent).toContain('이 산출물은 다음 단계에서 만듭니다');
+  });
+});
+
+describe('만들기 · 최근 산출물', () => {
+  it('[ST-R08][SC-38] 테이블 정의서 만들기 — Idempotency-Key · 진행 상태 · 끝나면 최근 목록 · 토스트', async () => {
+    const f = await open('/outputs?area=a1');
+    await waitFor(() => expect($('#recent').textContent).toContain('이 업무 영역에서 만든 산출물이 아직 없습니다'));
+    fireEvent.click($('#o-go'));
+    await waitFor(() => expect(sentOf(f, 'POST', EXPORTS)).toHaveLength(1));
+    const s = sentOf(f, 'POST', EXPORTS)[0]!;
+    expect(s.body).toEqual({ kind: 'table_def', basis: 'confirmed', ver: 3 });
+    expect(s.headers.get('idempotency-key')).toBeTruthy();
+    expect(await screen.findByText('ERP_a1_v3_테이블정의서.xlsx을(를) 만들었습니다 — 최근 만든 산출물에서 내려받으세요')).toBeTruthy();
+    await waitFor(() => expect($('#recent').textContent).toContain('테이블 정의서'));
+    expect(sentOf(f, 'GET', '/api/v1/exports/x1').length).toBeGreaterThan(0);
+  });
+  it('[F-318][SC-38] 결과가 불명확(네트워크)하면 다시 눌러도 같은 키 · 409는 알리고 다시 읽음', async () => {
+    const f = await open('/outputs?area=a1');
+    f.queue.createExport = ['network'];
+    fireEvent.click($('#o-go'));
+    expect(await screen.findByText(/^산출물을 만들지 않았습니다\. /)).toBeTruthy();
+    await waitFor(() => expect($('#o-go').getAttribute('aria-busy')).toBeNull());
+    fireEvent.click($('#o-go'));
+    await waitFor(() => expect(sentOf(f, 'POST', EXPORTS)).toHaveLength(2));
+    const [a, b] = sentOf(f, 'POST', EXPORTS);
+    expect(b!.headers.get('idempotency-key')).toBe(a!.headers.get('idempotency-key'));
+    await screen.findByText(/을\(를\) 만들었습니다/);
+    f.queue.createExport = [{ status: 409, body: { code: 'CONFLICT_STATE', message: '산출물을 만들지 않았습니다. 그사이 상태가 바뀌었습니다. 최신 상태로 다시 불러온 뒤 다시 하세요' } }];
+    const lists = sentOf(f, 'GET', EXPORTS).length;
+    await waitFor(() => expect($('#o-go').getAttribute('aria-busy')).toBeNull());
+    fireEvent.click($('#o-go'));
+    expect(await screen.findByText('산출물을 만들지 않았습니다. 그사이 상태가 바뀌었습니다. 최신 상태로 다시 불러온 뒤 다시 하세요')).toBeTruthy();
+    await waitFor(() => expect(sentOf(f, 'GET', EXPORTS).length).toBeGreaterThan(lists));
+    expect(sentOf(f, 'POST', EXPORTS)[2]!.headers.get('idempotency-key')).not.toBe(a!.headers.get('idempotency-key'));
+  });
+  it('[ST-R08] 최근 만든 산출물 — 행 · 다시 받기(파일 이름 = Content-Disposition) · 만드는 중 표시', async () => {
+    await open('/outputs?area=a1', 'tmodin', (f) => {
+      f.exports = [exportItem({ id: 'x9', fileName: 'ERP_a1_v3_테이블정의서.xlsx' }), exportItem({ id: 'x8', status: 'running', kind: 'ddl', basisKind: 'review', ver: 4 })];
+    });
+    await waitFor(() => expect(document.querySelectorAll('#recent tr')).toHaveLength(2));
+    const rows = [...document.querySelectorAll('#recent tr')];
+    expect(rows[0]!.textContent).toContain('테이블 정의서인사관리 · v3 확정본tmodin');
+    expect(rows[1]!.textContent).toContain('DDL 스크립트 (검토용)인사관리 · v4 제출 사본 — 검토용');
+    expect(rows[1]!.textContent).toContain('만드는 중');
+    fireEvent.click(screen.getByRole('button', { name: '내려받기' }));
+    await waitFor(() => expect(clicks).toEqual(['ERP_a1_v3_테이블정의서.xlsx']));
+  });
+});
+
+describe('권한', () => {
+  it('[SC-38] 조회 전용 · 담당 밖 모델러 — 만들기 흐리게 + 이유(산출물 문구), 다시 받기도 흐리게', async () => {
+    await open('/outputs?area=a1', 'tview', (f) => {
+      f.exports = [exportItem({ id: 'x9' })];
+    });
+    expect($('#o-go').title).toBe('조회 전용 — 내려받기는 모델러 · DA · 기관 담당자 · 감리');
+    await waitFor(() => expect(screen.getByRole('button', { name: '내려받기' }).getAttribute('aria-disabled')).toBe('true'));
+    cleanup();
+    vi.unstubAllGlobals();
+    await open('/outputs?area=a1', 'tmodin', (f) => {
+      f.system = sys({ code: 'RQMS', name: '요구사항관리', schema: 'RQMS' });
+      f.area.systemCode = 'RQMS';
+    });
+    expect($('#o-go').title).toBe('담당 시스템의 산출물만 내려받을 수 있습니다');
+  });
+  it('[SC-38] 조회 범위 밖(403 FORBIDDEN_SCOPE) → 오류 화면(what ‘<시스템> 산출물’)', async () => {
+    const f = fakeOutputs(meOf('tmod'));
+    f.queue.exports = [{ status: 403, body: { code: 'FORBIDDEN_SCOPE', message: 'x' } }];
+    renderApp('/outputs?area=a1', f.responder);
+    await waitFor(() => expect(loc()).toBe(`/error?code=403&need=${encodeURIComponent('이 시스템 조회 범위').replace(/%20/g, '+')}&what=${encodeURIComponent('통합ERP 산출물').replace(/%20/g, '+')}`));
+  });
+});

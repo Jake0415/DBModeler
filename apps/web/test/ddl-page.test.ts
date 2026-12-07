@@ -1,0 +1,428 @@
+// @vitest-environment jsdom
+// DDL 출력 화면(SC-37 · M-7) — 가짜 outputs 서버로 기준 4종 · 띠 · 기준 선택 · 범위 칩 · 프리셋 · 옵션 · SQL 미리보기 · 출력 전 점검(게이트 B) ·
+// 고칠 곳 링크 · 복사 · 내려받기(200 · 409 · 403 · 네트워크) · 권한(흐리게 + 이유) · 403 범위 밖 · 401 · 물리 미반영 띠 · ?focus= 강조.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { provenanceLine } from '@neodb/rules';
+import { renderApp } from './render';
+import { CONF, ENDED, MODEL_BLOCK, MODEL_OK, REVIEW, WORK, fakeOutputs, installFetch, queryOf, sentOf, type FakeOutputs } from './outputsServer';
+import { sys } from './catalogServer';
+import { meOf } from './fixtures';
+
+const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySelector<T>(s)!;
+const loc = () => screen.getByTestId('location').textContent;
+const DDL = '/api/v1/areas/a1/ddl';
+const sqlText = () => [...document.querySelectorAll('#sql .ln')].map((l) => l.textContent!.replace(/^\d+/, ''));
+
+let clicks: string[] = [];
+beforeEach(() => {
+  clicks = [];
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+    clicks.push(this.download);
+  });
+  Object.defineProperty(URL, 'createObjectURL', { value: vi.fn(() => 'blob:x'), configurable: true });
+  Object.defineProperty(URL, 'revokeObjectURL', { value: vi.fn(), configurable: true });
+});
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+async function open(path: string, who = 'tmodin', setup?: (f: FakeOutputs) => void) {
+  const f = fakeOutputs(meOf(who));
+  setup?.(f);
+  installFetch(f);
+  const view = renderApp(path, f.responder);
+  await waitFor(() => expect(document.querySelectorAll('#sql .ln').length).toBeGreaterThan(0));
+  return { f, view };
+}
+
+describe('기준 · 머리 · 띠(M-7)', () => {
+  it('[BH-ddl-032][SC-37] 기준 없이 열면 서버 기본 = 최신 확정본 — 배지(성공 색) · 경로 · 제목 툴팁 · 띠 없음', async () => {
+    const { f } = await open('/ddl?area=a1');
+    expect(queryOf(sentOf(f, 'GET', DDL)[0]!)).not.toHaveProperty('basis');
+    expect($('#vbadge').textContent).toBe('v3 확정본 · AP-2026-0012');
+    expect($('#vbadge').className).toBe('badge b-success');
+    expect($('#crumb-sys').textContent).toBe('통합ERP');
+    expect($('#crumb-area').textContent).toBe('인사관리');
+    expect($('#crumb-area').closest('a')!.getAttribute('href')).toBe('/system?system=ERP#area-a1');
+    expect($('h1').getAttribute('title')).toBe('Oracle 19c · 스키마 ERP');
+    expect($('#src-banner').hidden).toBe(true);
+    expect($('#dl').getAttribute('aria-disabled')).toBeNull();
+  });
+  it('[BH-ddl-036][BH-ddl-011] SQL은 서버 문장 그대로 · 줄 번호 · 출처 주석 · ‘-- 오류:’ 줄은 경고 색 · 마크업 해석 없음', async () => {
+    const { f } = await open('/ddl?area=a1');
+    expect(sqlText()[1]).toBe(provenanceLine(CONF));
+    expect($('#sql .ln i').textContent).toBe('1');
+    f.queue.ddl = [
+      {
+        status: 200,
+        body: { basis: CONF, sql: '-- 머리\n  NO <b>X</b>  -- 오류: 물리명 없음·무효\n', lineCount: 9, gate: { block: [], warn: [], counts: { tables: 1, relations: 0, block: 0, warn: 0 } }, provenance: { snapshotHash: null, typeRulesVer: 1, namingTemplate: { id: 'd', ver: 1 }, rendererVer: 1 }, fileName: 'x.sql' },
+      },
+    ];
+    fireEvent.click($('#o-cm'));
+    await waitFor(() => expect(sqlText()).toEqual(['-- 머리', '  NO <b>X</b>  -- 오류: 물리명 없음·무효']));
+    expect(document.querySelectorAll('#sql .ln')[1]!.className).toBe('ln warn');
+    expect(document.querySelector('#sql b')).toBeNull();
+  });
+  it('[BH-ddl-034] 작업본 — 경고 띠 · [v3 확정본으로 보기] · 내려받기 흐리게 + #dl-why 낭독 연결(F-011) · 눌러도 받지 않음 · 복사는 됨', async () => {
+    const { f } = await open('/ddl?area=a1&src=work');
+    expect(queryOf(sentOf(f, 'GET', DDL)[0]!).basis).toBe('work');
+    expect($('#vbadge').textContent).toBe('v4 작업본 — 미리보기 · 승인 전(비공식)');
+    expect($('#vbadge').className).toBe('badge b-warning');
+    expect($('#src-banner').className).toBe('banner warning u-mb-8');
+    expect($('#src-banner').textContent).toContain('미리보기 — 승인 전(비공식). 결재를 거치지 않은 작업본의 DDL입니다. 운영 반영용 DDL은 승인된 확정본에서 내려받으세요.');
+    expect(screen.getByRole('link', { name: 'v3 확정본으로 보기' }).getAttribute('href')).toBe('/ddl?area=a1');
+    expect($('#dl').getAttribute('aria-disabled')).toBe('true');
+    expect($('#dl').title).toBe('승인된 확정본만 내려받을 수 있습니다');
+    expect($('#dl').getAttribute('aria-describedby')).toBe('dl-why');
+    expect($('#dl-why').textContent).toBe('내려받기: 승인된 확정본만 내려받을 수 있습니다');
+    fireEvent.click($('#dl'));
+    expect(await screen.findByText('승인된 확정본만 내려받을 수 있습니다 — 미리보기는 볼 수 있습니다')).toBeTruthy();
+    expect(sentOf(f, 'POST', `${DDL}/download`)).toHaveLength(0);
+    expect($('#copy').getAttribute('aria-disabled')).toBeNull();
+  });
+  it('[BH-ddl-032] 확정본이 없으면 서버가 작업본 — ‘아직 확정본이 없어’ 띠, 확정본 링크 없음', async () => {
+    await open('/ddl?area=a1', 'tmodin', (f) => {
+      f.copies = { work: { basis: WORK, model: MODEL_OK } };
+      f.area.version = { ver: 1, state: 'edit', baseVer: null, rev: 1 };
+    });
+    expect($('#src-banner').textContent).toContain('아직 확정본이 없어 작업본 미리보기를 보여 줍니다 — 확정 신청이 승인되면 내려받을 수 있습니다.');
+    expect(screen.queryByRole('link', { name: /확정본으로 보기/ })).toBeNull();
+    expect([...$<HTMLSelectElement>('#basis').options].map((o) => o.text)).toEqual(['v1 작업본 — 미리보기(승인 전)']);
+  });
+  it('[BH-ddl-035][BH-ddl-027] 결재 중 제출 사본(신청자 · 결재 담당자) — info 띠 · 검토용 배지 · 내려받기 가능 · 기준 선택에 제출 사본', async () => {
+    const { f } = await open('/ddl?area=a1&snap=REQ-2026-0011', 'tmodin', (f) => {
+      f.copies['snap:REQ-2026-0011'] = { basis: REVIEW, model: MODEL_OK };
+      f.area.version = { ver: 4, state: 'review', baseVer: 3, rev: 1 };
+    });
+    expect(queryOf(sentOf(f, 'GET', DDL)[0]!).snap).toBe('REQ-2026-0011');
+    expect($('#vbadge').textContent).toBe('v4 제출 사본 · REQ-2026-0011 — 검토용');
+    expect($('#src-banner').className).toBe('banner info u-mb-8');
+    expect($('#src-banner').textContent).toContain('검토용 — 결재 중인 제출 사본(REQ-2026-0011). 신청자와 결재 담당자만 보고 내려받을 수 있습니다. 승인되면 이 사본이 확정본(공식)이 됩니다.');
+    expect($('#dl').getAttribute('aria-disabled')).toBeNull();
+    expect($<HTMLSelectElement>('#basis').value).toBe('snap:REQ-2026-0011');
+    expect([...$<HTMLSelectElement>('#basis').options].map((o) => o.text)).toEqual(['v3 확정본 (공식)', 'v4 제출 사본 — 검토용(결재 중)']);
+  });
+  it('[BH-ddl-038] 반려 · 회수 사본 — 띠 · 배지 · 내려받기 흐리게 + 이유', async () => {
+    await open('/ddl?area=a1&snap=REQ-2026-0009', 'tmodin', (f) => {
+      f.copies['snap:REQ-2026-0009'] = { basis: ENDED, model: MODEL_OK };
+    });
+    expect($('#vbadge').textContent).toBe('v4 제출 사본 · REQ-2026-0009 (회수됨)');
+    expect($('#src-banner').textContent).toContain('회수됨 제출 사본(REQ-2026-0009) — 공식 DDL이 아닙니다. 미리보기만 할 수 있습니다.');
+    expect($('#dl').title).toBe('반려 · 회수된 제출 사본은 내려받을 수 없습니다 — 미리보기만');
+  });
+  it('[BH-ddl-005][BH-ddl-004] 볼 수 없는 결재 중 사본(403 FORBIDDEN) — 빈 미리보기 · 열람 제한 배지 · 띠 · 토스트 · 내려받기 이유', async () => {
+    const f = fakeOutputs(meOf('tmodin'));
+    f.copies['snap:REQ-2026-0011'] = { basis: REVIEW, model: MODEL_OK, hidden: {} };
+    installFetch(f);
+    renderApp('/ddl?area=a1&snap=REQ-2026-0011', f.responder);
+    await waitFor(() => expect($('#vbadge')?.textContent).toBe('REQ-2026-0011 결재 중 · 열람 제한'));
+    expect($('#src-banner').textContent).toContain('REQ-2026-0011 결재 중 · 열람 제한. 결재 중인 제출본은 신청자와 결재 담당자만 볼 수 있습니다.');
+    expect(screen.getByRole('link', { name: 'v3 확정본으로 보기' })).toBeTruthy();
+    expect(await screen.findByText('결재 중인 제출본은 신청자와 결재 담당자만 볼 수 있습니다')).toBeTruthy();
+    expect($('#dl').title).toBe('결재 중인 제출 사본은 신청자와 결재 담당자만 내려받을 수 있습니다');
+    expect(document.querySelectorAll('#sql .ln')).toHaveLength(0);
+    expect($('#copy').getAttribute('aria-disabled')).toBe('true');
+    expect(loc()).toBe('/ddl?area=a1&snap=REQ-2026-0011');
+  });
+  it('[BH-ddl-038] 볼 수 없는 반려 사본(403 detail.step) — 반려됨 · 열람 제한', async () => {
+    const f = fakeOutputs(meOf('tmodin'));
+    f.copies['snap:REQ-2026-0009'] = { basis: ENDED, model: MODEL_OK, hidden: { step: 'rejected' } };
+    installFetch(f);
+    renderApp('/ddl?area=a1&snap=REQ-2026-0009', f.responder);
+    await waitFor(() => expect($('#vbadge')?.textContent).toBe('REQ-2026-0009 반려됨 · 열람 제한'));
+    expect($('#dl').title).toBe('그 결재 문서를 볼 수 있는 사람만 내려받을 수 있습니다');
+  });
+  it('[BH-ddl-033] 기준을 바꾸면 주소를 바꿔 다시 읽고 초점은 #basis에(F-011)', async () => {
+    const { f } = await open('/ddl?area=a1');
+    $<HTMLSelectElement>('#basis').focus();
+    fireEvent.change($('#basis'), { target: { value: 'work' } });
+    await waitFor(() => expect(loc()).toBe('/ddl?area=a1&src=work'));
+    await waitFor(() => expect($('#vbadge').textContent).toBe('v4 작업본 — 미리보기 · 승인 전(비공식)'));
+    expect(queryOf(sentOf(f, 'GET', DDL).at(-1)!).basis).toBe('work');
+    expect(document.activeElement).toBe($('#basis'));
+  });
+  it('[BH-ddl-003] 영역 화면 메뉴 — DDL 눌림, 사본이면 &snap= 유지 · 표준 맞추기 툴팁 ‘· 작업본 기준’', async () => {
+    await open('/ddl?area=a1');
+    const nav = screen.getByRole('navigation', { name: '인사관리 화면' });
+    const links = [...nav.querySelectorAll('a')];
+    expect(links.map((a) => a.textContent)).toEqual(['모델', '표준 맞추기', 'DDL', '산출물']);
+    expect(links.map((a) => a.getAttribute('href'))).toEqual(['/model?area=a1', '/standardize?area=a1', '/ddl?area=a1', '/outputs?area=a1']);
+    expect(links[2]!.getAttribute('aria-current')).toBe('page');
+    cleanup();
+    await open('/ddl?area=a1&snap=REQ-2026-0011', 'tmodin', (f) => {
+      f.copies['snap:REQ-2026-0011'] = { basis: REVIEW, model: MODEL_OK };
+    });
+    const l2 = [...screen.getByRole('navigation', { name: '인사관리 화면' }).querySelectorAll('a')];
+    expect(l2.map((a) => a.getAttribute('href'))).toEqual(['/model?area=a1&snap=REQ-2026-0011', '/standardize?area=a1', '/ddl?area=a1&snap=REQ-2026-0011', '/outputs?area=a1&snap=REQ-2026-0011']);
+    expect(l2[1]!.title).toBe('표준 맞추기 · 작업본 기준');
+  });
+});
+
+describe('범위 · 프리셋 · 옵션', () => {
+  it('[BH-ddl-006][UIR-02][OUT-R01][ST-R09] 칩 — 기본 업무 영역 전체(숫자 = 점검 counts.tables), 시스템 전체 숫자는 scope=sys 점검으로, ‘범위 *’', async () => {
+    const { f } = await open('/ddl?area=a1');
+    await waitFor(() => expect($('[data-sc="all"]').textContent).toBe('업무 영역 전체 (2)'));
+    expect($('[data-sc="all"]').getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByText('범위 *')).toBeTruthy();
+    await waitFor(() => expect(sentOf(f, 'GET', `${DDL}/gate`).some((s) => queryOf(s).scope === 'sys')).toBe(true));
+    await waitFor(() => expect($('[data-sc="sys"]').textContent).toMatch(/^시스템 전체 \(\d+\) · 조회$/));
+    expect($('[data-sc="pick"]').textContent).toBe('선택한 테이블 (0)');
+  });
+  it('[BH-ddl-008][OUT-R01] 시스템 전체 → 다시 읽고 차단 ‘시스템 전체는 조회용입니다’ · 복사 · 내려받기 흐리게', async () => {
+    const { f } = await open('/ddl?area=a1');
+    fireEvent.click($('[data-sc="sys"]'));
+    await waitFor(() => expect(queryOf(sentOf(f, 'GET', DDL).at(-1)!).scope).toBe('sys'));
+    await waitFor(() => expect($('#gb-body').textContent).toContain('시스템 전체는 조회용입니다 — 업무 영역별로 출력하세요'));
+    expect($('#gb-banner').className).toBe('banner danger');
+    expect($('#copy').getAttribute('aria-disabled')).toBe('true');
+    expect($('#copy').title).toBe('차단 항목을 고쳐야 복사할 수 있습니다');
+    expect($('#dl').title).toBe('차단 항목을 고쳐야 내려받을 수 있습니다');
+  });
+  it('[BH-ddl-007][BH-ddl-009][OUT-R01] 선택한 테이블 — 고르기 상자(물리명) · 0개면 차단 · 고르면 tables 쿼리 · 칩 숫자', async () => {
+    const { f } = await open('/ddl?area=a1');
+    fireEvent.click($('[data-sc="pick"]'));
+    await waitFor(() => expect($('#gb-body').textContent).toContain('출력할 테이블이 없습니다 — 범위를 고르세요'));
+    const sel = $<HTMLSelectElement>('#pick-t');
+    expect([...sel.options].map((o) => o.text)).toEqual(['EMP', 'DEPT']);
+    sel.options[0]!.selected = true;
+    fireEvent.change(sel);
+    await waitFor(() => expect(queryOf(sentOf(f, 'GET', DDL).at(-1)!).tables).toBe('e1'));
+    expect($('[data-sc="pick"]').textContent).toBe('선택한 테이블 (1)');
+  });
+  it('[BH-ddl-015][BH-ddl-014][BH-ddl-013] 프리셋 ALTER면 FK 끔(CREATE에서만) · 주석 끄면 COMMENT 문이 빠짐', async () => {
+    const { f } = await open('/ddl?area=a1');
+    expect(sqlText().some((l) => l.includes('COMMENT ON'))).toBe(true);
+    fireEvent.click($('#o-cm'));
+    await waitFor(() => expect(queryOf(sentOf(f, 'GET', DDL).at(-1)!).comments).toBe('false'));
+    await waitFor(() => expect(sqlText().some((l) => l.includes('COMMENT ON'))).toBe(false));
+    fireEvent.change($('#preset'), { target: { value: 'alter' } });
+    await waitFor(() => expect(queryOf(sentOf(f, 'GET', DDL).at(-1)!)).toMatchObject({ preset: 'alter', fk: 'false' }));
+    expect($<HTMLInputElement>('#o-fk').disabled).toBe(true);
+    expect($('#dl').getAttribute('aria-disabled')).toBeNull();
+  });
+});
+
+describe('출력 전 점검(게이트 B)', () => {
+  it('[OUT-R02][BH-ddl-016][BH-ddl-020][BH-ddl-021] 차단(작업본) — 띠 · 요약 · 표 · [모델에서 열기] · [표준 맞추기] · 버튼 흐리게', async () => {
+    await open('/ddl?area=a1&src=work', 'tmodin', (f) => {
+      f.copies.work = { basis: WORK, model: MODEL_BLOCK };
+    });
+    expect($('#gb-banner').className).toBe('banner danger');
+    expect($('#gb-text').textContent).toMatch(/^출력 전 점검: 차단 [1-9]\d* · 경고 \d+\. 차단 항목/);
+    expect($('#gb-body .mline').textContent).toMatch(/^3테이블1관계[1-9]\d*차단\d+경고$/);
+    const row = [...document.querySelectorAll('#gb-body tbody tr')].find((r) => r.textContent!.includes('임시표'))!;
+    expect(row.querySelector('.badge')!.textContent).toBe('차단');
+    expect(row.querySelector<HTMLAnchorElement>('a')!.getAttribute('href')).toBe('/model?area=a1&focus=e3');
+    expect([...row.querySelectorAll('a')].map((a) => a.textContent)).toEqual(['모델에서 열기', '표준 맞추기']);
+    expect($('#copy').getAttribute('aria-disabled')).toBe('true');
+    expect($('#dl').title).toBe('승인된 확정본만 내려받을 수 있습니다');
+  });
+  it('[OUT-R02][BH-ddl-020][BH-ddl-021] 사본에 차단 — 사본 문구 · [모델에서 열기]는 &snap= 유지 · [표준 맞추기] 없음', async () => {
+    await open('/ddl?area=a1&snap=REQ-2026-0011', 'tmodin', (f) => {
+      f.copies['snap:REQ-2026-0011'] = { basis: REVIEW, model: MODEL_BLOCK };
+    });
+    expect($('#gb-text').textContent).toContain('이 사본에 차단 항목');
+    const row = [...document.querySelectorAll('#gb-body tbody tr')].find((r) => r.textContent!.includes('임시표'))!;
+    expect([...row.querySelectorAll('a')].map((a) => [a.textContent, a.getAttribute('href')])).toEqual([['모델에서 열기', '/model?area=a1&focus=e3&snap=REQ-2026-0011']]);
+    expect($('#dl').title).toBe('차단 항목을 고쳐야 내려받을 수 있습니다');
+  });
+  it('[OUT-R02][BH-ddl-017] 경고만 — 노랑 띠 · 경고 행(서버 문구 그대로) · 차단 0이면 버튼 켬', async () => {
+    await open('/ddl?area=a1');
+    expect($('#gb-banner').className).toBe('banner warning');
+    expect($('#gb-text').textContent).toBe('출력 전 점검: 차단 0 · 경고 1. 표준 위반은 경고로 남고 예외 사유와 함께 출력합니다.');
+    expect($('#gb-body').textContent).toContain('사원.사원명: 비표준 · 예외 사유 있음');
+    expect($('#copy').getAttribute('aria-disabled')).toBeNull();
+    expect($('#gb-body').textContent).toContain('문법·물리명 누락은 차단, 표준 위반은 경고 + 예외 사유로 진행합니다.');
+  });
+  it('[OUT-R02] 문제 없음 — 초록 띠 · 표 ‘문제 없음’', async () => {
+    await open('/ddl?area=a1', 'tmodin', (f) => {
+      f.copies.conf = { basis: CONF, model: { ...MODEL_OK, extra: {} } };
+    });
+    expect($('#gb-banner').className).toBe('banner success');
+    expect($('#gb-body tbody').textContent).toBe('문제 없음');
+  });
+});
+
+describe('복사 · 내려받기', () => {
+  it('[BH-ddl-022] 복사 — sql 그대로 클립보드 · 토스트 줄 수(F-413) · 못 쓰면 ‘복사해서 쓰세요’', async () => {
+    const write = vi.fn(() => Promise.resolve());
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: write }, configurable: true });
+    await open('/ddl?area=a1');
+    const n = document.querySelectorAll('#sql .ln').length;
+    fireEvent.click($('#copy'));
+    expect(await screen.findByText(`SQL ${n}줄을 클립보드에 복사했습니다`)).toBeTruthy();
+    expect((write.mock.calls[0] as unknown as [string])[0].split('\n')).toHaveLength(n);
+    const prompt = vi.spyOn(window, 'prompt').mockReturnValue(null);
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: () => Promise.reject(new Error('no')) }, configurable: true });
+    fireEvent.click($('#copy'));
+    await waitFor(() => expect(prompt).toHaveBeenCalledWith('복사해서 쓰세요', (write.mock.calls[0] as unknown as [string])[0]));
+  });
+  it('[BH-ddl-023] 내려받기 200 — 본문(기준 · 옵션 · expectedHash = 받은 해시) · Content-Disposition 이름으로 저장 · 토스트', async () => {
+    const { f } = await open('/ddl?area=a1');
+    const n = document.querySelectorAll('#sql .ln').length;
+    fireEvent.click($('#dl'));
+    expect(await screen.findByText(`ERP_a1_v3.sql을(를) 내려받았습니다 — ${n}줄 · UTF-8 · 감사 로그에 기록`)).toBeTruthy();
+    expect(sentOf(f, 'POST', `${DDL}/download`)[0]!.body).toEqual({ basis: 'confirmed', ver: 3, preset: 'create', scope: 'area', comments: true, fk: true, expectedHash: 'sha256:9f2c41d0' });
+    expect(clicks).toEqual(['ERP_a1_v3.sql']);
+  });
+  it('[BH-ddl-023][BH-ddl-035] 검토용 사본 내려받기 — snap 본문 · 파일 이름 _REVIEW', async () => {
+    const { f } = await open('/ddl?area=a1&snap=REQ-2026-0011', 'tmodin', (f) => {
+      f.copies['snap:REQ-2026-0011'] = { basis: REVIEW, model: MODEL_OK };
+    });
+    fireEvent.click($('#dl'));
+    await waitFor(() => expect(clicks).toEqual(['ERP_a1_v4_REVIEW.sql']));
+    expect(sentOf(f, 'POST', `${DDL}/download`)[0]!.body).toMatchObject({ snap: 'REQ-2026-0011', expectedHash: 'sha256:77aa01' });
+  });
+  it('[BH-ddl-039] 409 세 가지 · 403 — 받지 않고 다시 읽어 오류 알림', async () => {
+    const cases: Array<[number, string, string]> = [
+      [409, 'CONFLICT_STALE_REVISION', 'v3 확정본이 바뀌어 내려받지 않았습니다 — 지금 상태로 다시 열었습니다'],
+      [409, 'CONFLICT_STATE', 'v3 확정본이 바뀌어 내려받지 않았습니다 — 지금 상태로 다시 열었습니다'],
+      [409, 'CONFLICT_GATE_BLOCKED', '내려받지 않았습니다. 출력 전 점검에 차단 항목이 있습니다. 차단 항목을 고친 뒤 다시 하세요'],
+      [403, 'FORBIDDEN_STALE_PERMISSION', '내려받기 권한이 바뀌어 내려받지 않았습니다 — 지금 권한으로 다시 열었습니다'],
+    ];
+    for (const [status, code, text] of cases) {
+      const { f } = await open('/ddl?area=a1', 'tmodin', (f) => {
+        f.copies.conf = { basis: { ...CONF, docId: null }, model: MODEL_OK };
+      });
+      const before = sentOf(f, 'GET', DDL).length;
+      f.queue.download = [{ status, body: { code, message: code === 'CONFLICT_GATE_BLOCKED' ? text : '요청을 처리하지 않았습니다. 원인. 다음' } }];
+      fireEvent.click($('#dl'));
+      expect(await screen.findByText(text)).toBeTruthy();
+      await waitFor(() => expect(sentOf(f, 'GET', DDL).length).toBeGreaterThan(before));
+      expect(clicks).toEqual([]);
+      cleanup();
+      vi.unstubAllGlobals();
+    }
+  });
+  it('[BH-ddl-039] 결재 중 사본 403 FORBIDDEN — 신청자 · 결재 담당자 문구 · 네트워크 실패는 다시 읽지 않음', async () => {
+    const { f } = await open('/ddl?area=a1&snap=REQ-2026-0011', 'tmodin', (f) => {
+      f.copies['snap:REQ-2026-0011'] = { basis: REVIEW, model: MODEL_OK };
+    });
+    f.queue.download = [{ status: 403, body: { code: 'FORBIDDEN', message: 'x' } }, 'network'];
+    fireEvent.click($('#dl'));
+    expect(await screen.findByText('결재 중인 제출 사본은 신청자와 결재 담당자만 내려받을 수 있습니다 — 지금 권한으로 다시 열었습니다')).toBeTruthy();
+    await waitFor(() => expect($('#dl').getAttribute('aria-busy')).toBeNull());
+    const before = sentOf(f, 'GET', DDL).length;
+    fireEvent.click($('#dl'));
+    expect(await screen.findByText(/^내려받지 않았습니다\. /)).toBeTruthy();
+    expect(sentOf(f, 'GET', DDL).length).toBe(before);
+  });
+});
+
+describe('권한(흐리게 + 이유)', () => {
+  it('[BH-ddl-024] 담당 시스템 밖 모델러 — 내려받기 흐리게 ‘담당 시스템의 DDL만’ · 미리보기 · 복사는 됨', async () => {
+    await open('/ddl?area=a1', 'tmodin', (f) => {
+      f.system = sys({ code: 'RQMS', name: '요구사항관리', schema: 'RQMS' });
+      f.area.systemCode = 'RQMS';
+    });
+    expect($('#dl').getAttribute('aria-disabled')).toBe('true');
+    expect($('#dl-why').textContent).toBe('내려받기: 담당 시스템의 DDL만 내려받을 수 있습니다');
+    expect($('#copy').getAttribute('aria-disabled')).toBeNull();
+    fireEvent.click($('#dl'));
+    expect(await screen.findByText('담당 시스템의 DDL만 내려받을 수 있습니다 — 미리보기는 볼 수 있습니다')).toBeTruthy();
+  });
+  it('[BH-ddl-025] out.export 없는 계정(조회 전용 · Admin) — ‘조회 전용 — 내려받기는 …’ · 눌러도 토스트만', async () => {
+    for (const who of ['tview', 'tadm']) {
+      const { f } = await open('/ddl?area=a1', who);
+      expect($('#dl').title).toBe('조회 전용 — 내려받기는 모델러 · DA · 기관 담당자 · 감리');
+      fireEvent.click($('#dl'));
+      expect(await screen.findByText('DDL 내려받기는 모델러 · DA · 기관 담당자 · 감리만 할 수 있습니다 — 조회 전용 계정은 미리보기만')).toBeTruthy();
+      expect(sentOf(f, 'POST', `${DDL}/download`)).toHaveLength(0);
+      cleanup();
+      vi.unstubAllGlobals();
+    }
+  });
+  it('[BH-ddl-001] 조회 범위 밖(403 FORBIDDEN_SCOPE) → 오류 화면(need · what) · 401 → 로그인', async () => {
+    const f = fakeOutputs(meOf('tmod'));
+    f.queue.ddl = [{ status: 403, body: { code: 'FORBIDDEN_SCOPE', message: 'x' } }];
+    renderApp('/ddl?area=a1', f.responder);
+    await waitFor(() => expect(loc()).toBe(`/error?code=403&need=${encodeURIComponent('이 시스템 조회 범위').replace(/%20/g, '+')}&what=${encodeURIComponent('통합ERP DDL').replace(/%20/g, '+')}`));
+    cleanup();
+    const g = fakeOutputs(meOf('tmod'));
+    g.queue.ddl = [{ status: 401, body: { code: 'SESSION_EXPIRED', message: 'x' } }];
+    renderApp('/ddl?area=a1', g.responder);
+    await waitFor(() => expect(loc()).toBe('/login?from=%2Fddl%3Farea%3Da1&expired=1'));
+  });
+});
+
+describe('영역 읽기 실패', () => {
+  it('[BH-ddl-001] 영역 자체가 범위 밖(403 FORBIDDEN_SCOPE) → 오류 화면 · 서버 오류는 [다시 시도] · 영역 없음은 404', async () => {
+    const f = fakeOutputs(meOf('tmod'));
+    f.queue.area = [{ status: 403, body: { code: 'FORBIDDEN_SCOPE', message: 'x' } }];
+    renderApp('/ddl?area=a1', f.responder);
+    await waitFor(() => expect(loc()).toBe(`/error?code=403&need=${encodeURIComponent('이 시스템 조회 범위').replace(/%20/g, '+')}&what=DDL`));
+    cleanup();
+    const g = fakeOutputs(meOf('tmodin'));
+    g.queue.area = [{ status: 500, body: { code: 'SERVER_INTERNAL', message: 'x' } }];
+    installFetch(g);
+    renderApp('/ddl?area=a1', g.responder);
+    fireEvent.click(await screen.findByRole('button', { name: '다시 시도' }));
+    await waitFor(() => expect(document.querySelectorAll('#sql .ln').length).toBeGreaterThan(0));
+    cleanup();
+    renderApp('/ddl', g.responder);
+    await waitFor(() => expect(loc()).toBe('/error?code=404'));
+  });
+});
+
+describe('계약 밖 선택 칸(D-041 ②) · 상태', () => {
+  it('[BH-ddl-042] 물리 미반영 n건 — 경고 띠 + [모델에서 반영](model.edit만)', async () => {
+    await open('/ddl?area=a1&src=work', 'tmodin', (f) => {
+      f.syncPending = 2;
+    });
+    expect($('#sync-banner').hidden).toBe(false);
+    expect($('#sync-banner').textContent).toContain('논리 변경 2건이 물리에 반영되지 않았습니다 — 이 DDL에는 빠져 있습니다');
+    expect(screen.getByRole('link', { name: '모델에서 반영' }).getAttribute('href')).toBe('/model?area=a1&mode=P');
+    cleanup();
+    vi.unstubAllGlobals();
+    await open('/ddl?area=a1&src=work', 'tview', (f) => {
+      f.syncPending = 2;
+    });
+    expect($('#sync-banner').hidden).toBe(false);
+    expect(screen.queryByRole('link', { name: '모델에서 반영' })).toBeNull();
+  });
+  it('[BH-ddl-026] ?focus=<엔터티> — 그 테이블 첫 줄 강조, 범위에 없으면 토스트', async () => {
+    await open('/ddl?area=a1&focus=e2');
+    await waitFor(() => expect(document.querySelector('#sql .ln.thl')?.textContent).toContain('DEPT'));
+    cleanup();
+    vi.unstubAllGlobals();
+    const f = fakeOutputs(meOf('tmodin'));
+    f.queue.ddl = [{ status: 200, body: { basis: CONF, sql: '-- 머리', lineCount: 1, gate: { block: [], warn: [], counts: { tables: 0, relations: 0, block: 0, warn: 0 } }, provenance: { snapshotHash: 'h', typeRulesVer: 1, namingTemplate: { id: 'd', ver: 1 }, rendererVer: 1 }, fileName: 'x.sql', tables: [{ id: 'e2', phys: 'DEPT', name: '부서' }], lineEntity: [null] } }];
+    installFetch(f);
+    renderApp('/ddl?area=a1&focus=e2', f.responder);
+    expect(await screen.findByText('‘부서’은(는) 지금 범위의 DDL에 없습니다')).toBeTruthy();
+  });
+  it('[BH-ddl-043][BH-ddl-044][BH-ddl-045][BH-ddl-037] 지움 · 물리 반영 대기 · 변경 없음 · 재추가 주석은 서버 문장 그대로 보여 줌', async () => {
+    const lines = ['-- 논리에서 지움 — 물리에 반영 대기(반영하면 이 테이블이 빠집니다)', '-- 변경 없음 — v3 확정본과 같습니다', '-- 재추가: 운영 데이터 확인 필요 (컬럼 X을(를) 지우고 다시 추가함)', 'ALTER TABLE ERP.EMP ADD CONSTRAINT F FOREIGN KEY (A) REFERENCES ERP.DEPT (A) ON DELETE CASCADE;'];
+    const f = fakeOutputs(meOf('tmodin'));
+    f.queue.ddl = [{ status: 200, body: { basis: WORK, sql: lines.join('\n'), lineCount: 4, gate: { block: [], warn: [{ id: 'GB-READD', lvl: 'warn', msg: '사원.X: 같은 컬럼명으로 다시 추가됨 — 운영 데이터 확인 필요', entityId: 'e1', attrId: 'a1', fix: 'model' }], counts: { tables: 2, relations: 1, block: 0, warn: 1 } }, provenance: { snapshotHash: null, typeRulesVer: 1, namingTemplate: { id: 'd', ver: 1 }, rendererVer: 1 }, fileName: 'x.sql' } }];
+    installFetch(f);
+    renderApp('/ddl?area=a1&src=work', f.responder);
+    await waitFor(() => expect(sqlText()).toEqual(lines));
+    expect($('#gb-body').textContent).toContain('사원.X: 같은 컬럼명으로 다시 추가됨 — 운영 데이터 확인 필요');
+    // 계약 밖 칸이 없으면 선택한 테이블 칩 · 물리 미반영 띠를 숨긴다
+    expect(document.querySelector('[data-sc="pick"]')).toBeNull();
+    expect($('#sync-banner').hidden).toBe(true);
+  });
+  it('[SC-37] 불러오기 실패 — 문구 + [다시 시도]로 다시 읽음 · 로딩 표시', async () => {
+    const f = fakeOutputs(meOf('tmodin'));
+    f.queue.ddl = [{ status: 500, body: { code: 'SERVER_INTERNAL', message: 'x' } }];
+    installFetch(f);
+    let release: () => void = () => {};
+    const held = new Promise<void>((r) => (release = r));
+    renderApp('/ddl?area=a1', async (url, init) => {
+      if (new URL(url, 'http://x').pathname === DDL) await held;
+      return f.responder(url, init);
+    });
+    expect(await screen.findByText('불러오는 중…')).toBeTruthy();
+    release();
+    const retry = await screen.findByRole('button', { name: '다시 시도' });
+    expect(screen.getByRole('alert').textContent).toContain('DDL을 불러오지 못했습니다');
+    await act(async () => {
+      fireEvent.click(retry);
+    });
+    await waitFor(() => expect(document.querySelectorAll('#sql .ln').length).toBeGreaterThan(0));
+  });
+});
