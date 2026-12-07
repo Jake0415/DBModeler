@@ -43,7 +43,8 @@ export function StdCommonPage() {
   const searchRef = useRef<HTMLInputElement>(null);
   const headRef = useRef<HTMLDivElement>(null);
   const focusAfter = useRef(false);
-  const sentinel = useRef<HTMLTableRowElement>(null);
+  // F-314: 표 끝 행은 탭 왕복 · 다시 그리기로 바뀐다 — 콜백 ref로 상태에 두어 바뀔 때마다 감시를 다시 건다(이전 감시는 정리 함수가 해제)
+  const [sentinel, setSentinel] = useState<HTMLTableRowElement | null>(null);
   const canCommon = canNow(me, 'dict.common', today);
 
   useEffect(() => {
@@ -125,7 +126,7 @@ export function StdCommonPage() {
   const rows = useMemo<DictSearchItem[]>(() => (list.data?.pages ?? []).flatMap((p) => p.items), [list.data]);
   const { hasNextPage, isFetching, isFetchingNextPage, isFetchNextPageError, fetchNextPage } = list;
   useEffect(() => {
-    const el = sentinel.current;
+    const el = sentinel;
     // TP2103-R1-01: 받는 중(400 뒤 첫 쪽 다시 받기 포함)에는 감시하지 않는다 — 이어 받기가 첫 쪽 요청을 취소하고 옛 cursor를 다시 보내지 않게.
     // 받기가 끝나면 다시 감시를 걸고, 그때 표 끝이 보이면 새로 받은 쪽의 cursor로 이어 받는다
     if (!el || !hasNextPage || isFetching || isFetchNextPageError || typeof IntersectionObserver === 'undefined') return;
@@ -134,7 +135,7 @@ export function StdCommonPage() {
     });
     io.observe(el);
     return () => io.disconnect();
-  }, [hasNextPage, isFetching, isFetchingNextPage, isFetchNextPageError, fetchNextPage, rows.length]);
+  }, [sentinel, hasNextPage, isFetching, isFetchingNextPage, isFetchNextPageError, fetchNextPage, rows.length]);
 
   const here = safeReturnTo(loc.pathname + loc.search + loc.hash);
   for (const e of [list.error, editions.error, detail.error, all.error]) {
@@ -207,7 +208,7 @@ export function StdCommonPage() {
           </tr>
         ) : null}
         {list.hasNextPage ? (
-          <tr ref={sentinel} aria-hidden="true">
+          <tr ref={setSentinel} aria-hidden="true">
             <td colSpan={COLS} className="caption muted u-tc">
               {list.isFetchingNextPage ? '불러오는 중' : ''}
             </td>

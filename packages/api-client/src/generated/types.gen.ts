@@ -387,6 +387,197 @@ export type CreateUserRequest = {
  */
 export type Dbms = 'Oracle' | 'Tibero' | 'PostgreSQL' | 'MySQL';
 
+export type DictChange = {
+    act: 'add' | 'change' | 'retire' | 'delete';
+    /**
+     * 반영 시각(문서 done_at)
+     */
+    at: string;
+    /**
+     * 처리자 ID(마지막 승인)
+     */
+    by: string | null;
+    byName: string | null;
+    /**
+     * 신청번호
+     */
+    docId: string;
+    fields: Array<DictChangeField>;
+    /**
+     * 항목 이름(반영 뒤)
+     */
+    item: string;
+    /**
+     * 항목 ID(추가는 반영 때 정해진 ID — after.id)
+     */
+    itemId: string | null;
+    kind: DictKind;
+    /**
+     * 반영 구분 — 사용자 변경 승인 · 데이터 보완
+     */
+    origin: 'approved' | 'direct';
+    /**
+     * 실린 공표 차수 — 공표 기록(P3) 전까지 null(미공표)
+     */
+    pub: number | null;
+    /**
+     * 신청자 ID
+     */
+    req: string;
+    reqName: string | null;
+    /**
+     * 반영 뒤 항목 버전(after.ver, 없으면 추가 1 · 그 밖 기대 버전 + 1)
+     */
+    ver: number | null;
+};
+
+export type DictChangeField = {
+    after: string;
+    /**
+     * 빈 값은 빈 문자열(화면 ‘(빈 값)’)
+     */
+    before: string;
+    field: string;
+    label: string;
+};
+
+export type DictChangePage = {
+    /**
+     * 기간만 적용한 건수
+     */
+    base: number;
+    items: Array<DictChange>;
+    /**
+     * 기간 시작(null = 제한 없음)
+     */
+    since: string | null;
+    /**
+     * 필터(검색어 · 종류)까지 적용한 건수
+     */
+    total: number;
+};
+
+/**
+ * @neodb/domain CheckItem — 변경 항목은 바뀐 뒤 값을 싣는다
+ */
+export type DictCheckItem = {
+    abbr?: string;
+    /**
+     * 단어: 연결 도메인분류 이름
+     */
+    cls?: string;
+    codeScope?: 'common' | 'system';
+    desc?: string;
+    /**
+     * 도메인: 도메인 그룹 이름
+     */
+    dg?: string;
+    /**
+     * 용어 · 코드: 도메인 이름
+     */
+    dom?: string;
+    eng?: string;
+    forbid?: Array<string>;
+    /**
+     * 도메인분류: 연결 형식단어
+     */
+    fw?: string;
+    /**
+     * 도메인분류: 도메인 그룹 id
+     */
+    group?: string;
+    /**
+     * 변경 · 미사용 · 삭제 대상 항목 ID
+     */
+    id?: string;
+    /**
+     * 단어: 형식단어
+     */
+    isFormat?: boolean;
+    /**
+     * 요청 안 항목 키(결과 짝짓기 — 겹치면 400)
+     */
+    key: string;
+    kind: DictCheckKind;
+    /**
+     * 비어 있으면 결과에 ‘이름이 비어 있음’(막음) — 400이 아니다
+     */
+    name: string;
+    /**
+     * 비우면 id가 없을 때 추가
+     */
+    op?: 'add' | 'change' | 'retire' | 'delete';
+    /**
+     * 도메인: 적용 시스템 코드(비우면 공통)
+     */
+    scope?: string;
+    syn?: Array<string>;
+    /**
+     * 코드: 대상 시스템(codeScope system이면 필수 — 없으면 결과에 막음)
+     */
+    sys?: string;
+    vals?: Array<{
+        nm: string;
+        v: string;
+    }>;
+};
+
+/**
+ * 사전 종류 + 도메인분류(class — 분류 신청 API는 P3, 판정은 같이)
+ */
+export type DictCheckKind = 'word' | 'domain' | 'term' | 'entity-term' | 'code' | 'class';
+
+/**
+ * @neodb/domain CheckProblem — 목업 checkItem 출력과 같은 모양
+ */
+export type DictCheckProblem = {
+    /**
+     * 칸 — name · abbr · dom · syn · fmt · vals · scope · dg · fw · group
+     */
+    f: string;
+    field?: string;
+    k?: string;
+    /**
+     * 막음(제출 불가) · 경고(사유와 함께 제출)
+     */
+    lvl: 'block' | 'warn';
+    /**
+     * 목업과 같은 문구(필드 규칙은 끝에 ‘(검수 기준 vN)’). 결재 중 문서의 신청번호는 검사하는 사람이 볼 수 있는 문서(canUserSeeDoc)일 때만 — 볼 수 없으면 ‘같은 이름으로 다른 신청이 진행 중입니다’(번호 · 신청자 · 단계 없음)
+     */
+    msg: string;
+    /**
+     * 규칙 id — 예 word.abbr.max · naming.compose
+     */
+    rule?: string;
+    /**
+     * 검수 기준 판
+     */
+    ver?: number;
+};
+
+export type DictCheckRequest = {
+    /**
+     * 이 신청 문서의 항목은 결재 중 항목에서 뺀다(내 신청을 고쳐 다시 검사할 때). 볼 수 없는 문서면 무시(정보 노출 없음)
+     */
+    docId?: string;
+    items: Array<DictCheckItem>;
+};
+
+export type DictCheckResult = {
+    /**
+     * 막는 문제가 하나라도 있는가(@neodb/rules hasBlocking)
+     */
+    blocking: boolean;
+    /**
+     * 판정에 쓴 검수 기준 판
+     */
+    policyVer: number;
+    results: Array<{
+        key: string;
+        problems: Array<DictCheckProblem>;
+    }>;
+};
+
 export type DictCodeFields = {
     codeType: string;
     /**
@@ -1775,6 +1966,106 @@ export type AuthChangePasswordResponses = {
 };
 
 export type AuthChangePasswordResponse = AuthChangePasswordResponses[keyof AuthChangePasswordResponses];
+
+export type DictionaryListChangesData = {
+    body?: never;
+    path?: never;
+    query?: {
+        limit?: number;
+        /**
+         * 쪽(1부터) — (page − 1) × limit + limit ≤ 10,000
+         */
+        page?: number;
+        /**
+         * 기간 — 최근 7일 · 최근 30일(기본) · 직전 공표 이후 · 전체 기간. N일 = 한국 날짜로 N일 전 0시부터(@neodb/rules dictChangeSince)
+         */
+        per?: '7' | '30' | 'pub' | 'all';
+        /**
+         * 변경 종류 칩 — 전체 · 추가 · 변경 · 사용 중지 · 공표(삭제는 전체에만 — 목업 칩과 같음)
+         */
+        act?: 'all' | 'add' | 'change' | 'retire' | 'publish';
+        /**
+         * 검색어(100자까지) — 목록 표준 L-2(목업 listMatch, TP2201b-03): NFC · 전각 영숫자 · 전각 공백 → 반각 · 소문자 · 연속 공백 하나로 맞춘 뒤 공백으로 나눈 낱말마다 한 칸 안에서 부분 일치(칸의 공백을 지운 값도), 모든 낱말 AND. 낱말이 둘 이상이면 붙여 쓴 낱말(‘고객 번호’ → 고객번호)이 한 칸에 맞아도 일치. 칸 = 표시 이름(반영 뒤 — 이름이 바뀐 행은 새 이름) · 신청 때 이름 · 영문약어 · 항목 ID · 신청번호 · 처리자 ID · 처리자 이름. % _ 는 글자 그대로
+         */
+        q?: string;
+    };
+    url: '/api/v1/dictionary/changes';
+};
+
+export type DictionaryListChangesErrors = {
+    /**
+     * 오류 — VALIDATION_FORMAT
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN
+     */
+    403: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type DictionaryListChangesError = DictionaryListChangesErrors[keyof DictionaryListChangesErrors];
+
+export type DictionaryListChangesResponses = {
+    /**
+     * 변경 내역 한 쪽
+     */
+    200: DictChangePage;
+};
+
+export type DictionaryListChangesResponse = DictionaryListChangesResponses[keyof DictionaryListChangesResponses];
+
+export type DictionaryCheckItemsData = {
+    body: DictCheckRequest;
+    path?: never;
+    query?: never;
+    url: '/api/v1/dictionary/check';
+};
+
+export type DictionaryCheckItemsErrors = {
+    /**
+     * 오류 — VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type DictionaryCheckItemsError = DictionaryCheckItemsErrors[keyof DictionaryCheckItemsErrors];
+
+export type DictionaryCheckItemsResponses = {
+    /**
+     * 항목마다 검사 결과(요청 순서 그대로)
+     */
+    200: DictCheckResult;
+};
+
+export type DictionaryCheckItemsResponse = DictionaryCheckItemsResponses[keyof DictionaryCheckItemsResponses];
 
 export type DictionaryListCommonEditionsData = {
     body?: never;

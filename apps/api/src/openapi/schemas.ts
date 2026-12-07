@@ -3,6 +3,7 @@ import { AUDIT_LIST_KINDS } from '../audit/kinds.js';
 import { APPROVALS_SCHEMAS } from '../approvals/approvals-contract.js';
 import { CATALOG_SCHEMAS } from '../catalog/catalog-contract.js';
 import { DICT_SCHEMAS } from '../dict/dict-schemas.js';
+import { DICT_CHANGES_SCHEMAS } from '../dict/dict-changes-contract.js';
 
 /**
  * OpenAPI components/schemas — 요청 · 응답 본문 모양(05 §1: PascalCase 이름 · camelCase 속성 · 없을 수 있는 값은 null 형식).
@@ -173,6 +174,8 @@ export const SCHEMAS = {
   StopUserRequest: { type: 'object', required: ['why'], properties: { why: { ...str, description: '사유(퇴사 · 전출 · 휴직) — 필수' } } },
   // ---- 표준 사전(T-P2-102) — 계약 조각 dict.openapi.json 그대로
   ...DICT_SCHEMAS,
+  // ---- 사전 신청 미리 검사 · 변경 내역(T-P2-202b, D-036) — 계약 조각 dict-changes.openapi.json 그대로(DictKind는 dict 조각 것)
+  ...DICT_CHANGES_SCHEMAS,
   ...CATALOG_SCHEMAS,
   // ---- 결재(T-P2-202) — 계약 조각 approvals.openapi.json 그대로(DictKind는 dict 조각 것)
   ...APPROVALS_SCHEMAS,
