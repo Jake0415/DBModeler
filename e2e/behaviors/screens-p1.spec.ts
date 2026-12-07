@@ -2,9 +2,13 @@
 // 기대: docs/ux/mockups/{home,mypage,settings,audit}.html + docs/impl/trace/behaviors/<화면>.json, P1 범위(01-task-list T-P1-09 · T-P1-10).
 // 상태 전수(e2e/states — MS 행)와 겹치지 않게 화면 고유 동작(역할별 구성 · 탭 · 거르기 · 검색 · 접고 펴기)을 본다.
 // 데이터를 바꾸지 않는다(비밀번호를 실제로 바꾸지 않음 · 저장하지 않음) — DB 초기화 없는 chromium 프로젝트에서 돈다.
+// 예외 하나(수정 1 · TP124-01 · 03): 감사 로그 묶음 시작에 표지 기록 1건(act ‘사전 반영’ · 담당 시스템 ERP · 대상 E2E-TP124-<시각>)을 쌓는다.
+// 감사 기록은 덧붙이기만 하는 표이고 시드 계정 지문(e2e/fixtures/scenario-db.ts)에 들지 않는다 — 감리가 볼 수 있는 기록이 P1 API에 아직 없어 직접 넣는다.
 import { expect, type Page } from '@playwright/test';
+import pg from 'pg';
 import { TEST_ACCOUNTS } from '../../packages/domain/src/test-accounts';
 import { test } from '../fixtures/account-auth';
+import { databaseUrl } from '../fixtures/scenario-db';
 
 // 비밀번호 입력 과정이 첨부에 남지 않게(state-check 와 같은 설정)
 test.use({ trace: 'off', screenshot: 'off', video: 'off', viewport: { width: 1920, height: 1080 } });
@@ -117,8 +121,25 @@ test.describe('설정 › 사용자 · 역할', () => {
     await expect(row('tadm')).toHaveCount(0);
     await main(page).getByRole('button', { name: '전체', exact: true }).click();
     await expect(row('tadm')).toBeVisible();
+    // 행을 누르면 오른쪽 패널에 그 계정 — 이름 · ID, 역할 체크(SC-42 중복 선택 가능), 담당 시스템(BH-settings-085 · 02-flows §6)
+    const panel = page.getByRole('complementary', { name: '계정' });
+    const expectPanel = async (id: string) => {
+      const a = TEST_ACCOUNTS.find((x) => x.id === id)!;
+      await expect(panel.getByRole('heading', { level: 2, name: a.name, exact: true })).toBeVisible();
+      await expect(panel.locator('dl.kv dt:text-is("ID") + dd')).toHaveText(id);
+      for (const r of ['modeler', 'biz', 'da', 'owner', 'admin', 'auditor'] as const) {
+        const box = panel.locator(`input[type=checkbox][data-role="${r}"]`);
+        if ((a.roles as readonly string[]).includes(r)) await expect(box).toBeChecked();
+        else await expect(box).not.toBeChecked();
+      }
+      const sys = panel.getByRole('group', { name: '담당 시스템' });
+      for (const c of a.systems) await expect(sys.locator(`input[type=checkbox][data-sys="${c}"]`)).toBeChecked();
+      await expect(sys.locator('input[type=checkbox]:checked')).toHaveCount(a.systems.length);
+    };
     await row('tda').click();
-    await expect(main(page).getByRole('heading', { level: 2, name: '시험 DA', exact: true })).toBeVisible();
+    await expectPanel('tda');
+    await row('tmulti').click();
+    await expectPanel('tmulti');
   });
 
   test('[SC-42] Admin 이 아닌 DA(tda)가 설정을 열면 403 화면(need=Admin · what=설정)으로 바뀌고 사용자 표가 보이지 않는다', async ({ page, accountAuth }) => {
@@ -132,6 +153,19 @@ test.describe('설정 › 사용자 · 역할', () => {
 });
 
 test.describe('감사 로그', () => {
+  // 표지 기록을 넣은 뒤 차례로 — 건수 비교가 같은 파일의 다른 시험과 겹치지 않게
+  test.describe.configure({ mode: 'serial' });
+  const MARK = `E2E-TP124-${Date.now()}`;
+  test.beforeAll(async () => {
+    const c = new pg.Client({ connectionString: databaseUrl() });
+    await c.connect();
+    try {
+      await c.query(`insert into audit.events (actor_id, actor_name, act, target, why, sys_code, kind) values ($1, $2, '사전 반영', $3, 'E2E 감리 범위 확인(T-P1-24)', 'ERP', 'work')`, ['tda', '시험 DA', MARK]);
+    } finally {
+      await c.end();
+    }
+  });
+  const head = (page: Page) => main(page).locator('#alh b').first();
   test('[SC-58] DA(tda) — 보존 5년 배지 · 표 열, 검색어로 거르면 주소에 q= 가 남고 Esc 로 지우면 다시 그려진다', async ({ page, accountAuth }) => {
     await open(page, accountAuth, 'tda', '/audit');
     await expect(main(page).getByText('보존 5년', { exact: true })).toBeVisible();
@@ -142,22 +176,43 @@ test.describe('감사 로그', () => {
     await expect(rows.filter({ hasText: '로그인' }).first()).toBeVisible();
     const total = await rows.count();
     expect(total).toBeGreaterThan(1);
+    // 개수 줄: 거르기 전 ‘N건’ → 검색 뒤 ‘N건 중 1건’(BH-audit-010). [내려받기]는 내보내기 API 전까지 그리지 않아(조정자 판정 ② · F-195) 건수를 볼 단추가 없다.
+    await expect(head(page)).toHaveText(/^\d+건$/);
+    const before = Number((await head(page).innerText()).replace('건', ''));
+    expect(before).toBeGreaterThanOrEqual(total);
     const search = main(page).getByRole('searchbox').or(main(page).getByPlaceholder(/찾기/)).first();
     await search.fill('재생성');
     await expect(rows).toHaveCount(1);
     await expect(rows.first()).toContainText('시험 계정 재생성');
-    await expect(page).toHaveURL(/[?&]q=/);
+    await expect.poll(() => new URL(page.url()).searchParams.get('q')).toBe('재생성');
+    await expect(head(page)).toHaveText(/^\d+건 중 1건$/);
+    expect(Number((await head(page).innerText()).split('건')[0])).toBeGreaterThanOrEqual(before);
     await search.press('Escape');
     await expect(search).toHaveValue('');
     await expect(rows).toHaveCount(total);
     await expect(page).not.toHaveURL(/[?&]q=/);
+    await expect(head(page)).toHaveText(/^\d+건$/);
   });
 
-  test('[SC-58] 칩 ‘영구 삭제’로 거르면 주소에 f= 가 남고 ‘필터에 맞는 기록이 없습니다’, ‘모두 지우기’로 되돌린다', async ({ page, accountAuth }) => {
+  test('[SC-58] 칩 ‘역할·권한’은 그 종류(로그인 · 계정)만 남기고 칩이 켜지며 주소에 f=role, ‘영구 삭제’는 빈 결과 · ‘모두 지우기’로 되돌린다', async ({ page, accountAuth }) => {
     await open(page, accountAuth, 'tda', '/audit');
     const rows = main(page).getByRole('table').first().locator('tbody tr');
     await expect(rows.filter({ hasText: '로그인' }).first()).toBeVisible();
+    // 전체에서는 종류가 다른 표지 기록(사전 반영)도 보인다
+    await expect(rows.filter({ hasText: MARK })).toHaveCount(1);
+    const roleChip = main(page).getByRole('button', { name: '역할·권한', exact: true });
+    await roleChip.click();
+    await expect(roleChip).toHaveAttribute('aria-pressed', 'true');
+    await expect(main(page).getByRole('button', { name: '전체', exact: true })).toHaveAttribute('aria-pressed', 'false');
+    await expect.poll(() => new URL(page.url()).searchParams.get('f')).toBe('role');
+    await expect(rows.filter({ hasText: '로그인' }).first()).toBeVisible();
+    await expect(rows.filter({ hasText: MARK })).toHaveCount(0);
+    await expect(head(page)).toHaveText(/^\d+건 중 \d+건$/);
+    // 빈 줄(이어 받기 표지 행)은 빼고 본다
+    for (const t of (await rows.allInnerTexts()).filter((x) => x.trim())) expect(t).toMatch(/역할|계정|사용자|인증|비밀번호|잠금|로그인|최초 관리자/);
+    // 영구 삭제는 목록에 늘 없다(영구 삭제 기록 표는 뒤 작업 — kinds.ts) — 빈 결과 안내만 본다
     await main(page).getByRole('button', { name: '영구 삭제', exact: true }).click();
+    await expect.poll(() => new URL(page.url()).searchParams.get('f')).toBe('purge');
     await expect(page).toHaveURL(/[?&]f=/);
     await expect(main(page).getByText('필터에 맞는 기록이 없습니다')).toBeVisible();
     await main(page).getByRole('button', { name: '모두 지우기' }).first().click();
@@ -169,6 +224,12 @@ test.describe('감사 로그', () => {
     await open(page, accountAuth, 'taud', '/audit');
     await expect(main(page).getByText(/감리 보기 — 조회 범위/)).toBeVisible();
     await expect(main(page).getByText('기관 관리 기록(설정 · 계정)은 기관 담당자에게 요청하세요.', { exact: false })).toBeVisible();
+    // 표: 담당 시스템(ERP)의 허용 기록(사전 반영 표지)은 남고, DA 에게 보이는 계정 기록(로그인 · 시험 계정 재생성)은 빠진다(BH-audit-003 · 목업 audOnly)
+    const rows = main(page).getByRole('table').first().locator('tbody tr');
+    await expect(rows.filter({ hasText: MARK })).toHaveCount(1);
+    await expect(rows.filter({ hasText: '로그인' })).toHaveCount(0);
+    await expect(rows.filter({ hasText: '시험 계정 재생성' })).toHaveCount(0);
+    for (const t of (await rows.allInnerTexts()).filter((x) => x.trim())) expect(t).toMatch(/내려받기|공표|사전 반영/);
     await page.context().clearCookies();
     await open(page, accountAuth, 'tmod', '/audit');
     await expect(page).toHaveURL(/\/error\?code=403/);
