@@ -6,14 +6,16 @@
  * - [확정 신청] = 제출 직전 검사(보류 → 차단 → 권한, 그사이 저장은 서버 expectedSeq) → modelVersionsSubmit(Idempotency-Key — 결과 모르면 같은 키, F-318)
  *   작업 완료 표시를 묻지 않는다(535). 서버가 고정 · 재검사 · 사본 · 해시를 문서에 남긴다(467 · 502).
  */
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { useApi } from '../../context';
 import { useIdempotency } from '../../lib/idempotency';
 import { Icon } from '../../shell/icons';
 import { useToast } from '../../shell/Toast';
 import { preSubmit, submitOutcome, submitTarget } from './confirmRules';
 import { submitVersion } from './modelVersionsPort';
-import type { ConfirmCtl } from './useConfirmCtl';
+import { useRequestToken } from './requestToken';
+import { versionsKey, type ConfirmCtl } from './useConfirmCtl';
 
 type Problem = { text: string; action: 'check' | 'reload' } | null;
 
@@ -21,22 +23,27 @@ export function ConfirmPanel({ ctl }: { ctl: ConfirmCtl }) {
   const api = useApi();
   const toast = useToast();
   const idem = useIdempotency();
+  const qc = useQueryClient();
   const [why, setWhy] = useState('');
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<Problem>(null);
   const h = ctl.host;
   const base = ctl.cur?.baseVer ?? ctl.versions?.latestConfirmed ?? null;
   const ex = h.stats?.ex;
-  // TP2603-01: 지금 대상(영역 · 작업 버전) — 늦게 온 응답은 보낸 대상과 같을 때만 화면에 반영한다
+  // TP2603-01 · R1-01: 요청마다 토큰 — 대상(영역 · 작업 버전)이 바뀌거나 패널을 닫거나 사라지면 무효화(abort)
+  const token = useRequestToken();
   const targetKey = `${h.areaId}|${h.ver}`;
-  const live = useRef(targetKey);
-  live.current = targetKey;
+  const { cancel } = token;
   useEffect(() => {
+    cancel();
     setWhy('');
     setProblem(null);
     setBusy(false);
-  }, [targetKey]);
+  }, [targetKey, cancel]);
+  /** 무효화된 신청 — 서버에 반영됐을 수 있으니 그 영역 버전 목록만 다시 읽는다(화면 효과 없음) */
+  const settleStale = (areaId: string) => void qc.invalidateQueries({ queryKey: versionsKey(areaId), refetchType: 'all' });
   const close = () => {
+    token.cancel();
     ctl.open(null);
     document.getElementById('confirm-btn')?.focus();
   };
@@ -55,14 +62,19 @@ export function ConfirmPanel({ ctl }: { ctl: ConfirmCtl }) {
       await ctl.refresh();
       return;
     }
-    const sent = targetKey;
+    const ticket = token.start();
     const body = { expectedRev: t.expectedRev, expectedSeq: t.expectedSeq, title: `${h.systemName} › ${h.areaName} v${t.ver} 확정`, why: why.trim() };
     setBusy(true);
     setProblem(null);
     try {
-      const r = await submitVersion(api, t.areaId, t.ver, body, idem.key(JSON.stringify(body)));
-      // 그사이 다른 영역 · 버전으로 바뀌었으면 이 응답은 지금 화면의 것이 아니다
-      if (live.current !== sent) return;
+      // abort된 요청은 예외로 끝난다 — 무효화된 요청이면 null로 받아 다시 읽기만
+      const r = await submitVersion(api, t.areaId, t.ver, body, idem.key(JSON.stringify(body)), ticket.signal).catch((e: unknown) => {
+        if (!ticket.current()) return null;
+        throw e;
+      });
+      if (!r) return settleStale(t.areaId);
+      // 무효화된 요청(닫음 · 대상 바뀜 · A → B → A 포함)은 화면에 반영하지 않는다
+      if (!ticket.current()) return settleStale(t.areaId);
       const out = submitOutcome(r);
       if (out.kind === 'ok') {
         idem.settle(r);
@@ -79,7 +91,7 @@ export function ConfirmPanel({ ctl }: { ctl: ConfirmCtl }) {
       if (out.action) setProblem({ text: out.text, action: out.action });
       if (out.refetch) await ctl.refresh();
     } finally {
-      if (live.current === sent) setBusy(false);
+      if (ticket.current()) setBusy(false);
     }
   };
   const onProblem = () => {

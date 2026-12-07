@@ -296,7 +296,7 @@ describe('PN-38 확정 신청', () => {
     expect($('#pn-confirm')).toBeNull();
     expect(sentOf(f, 'POST', `/api/v1/areas/${AREA}/versions/4/submit`)).toHaveLength(0);
   });
-  it('[TP2603-01][PN-38] 영역을 바꾼 뒤 늦게 온 신청 응답은 지금 패널을 덮지 않음 — 알림 · 다시 읽기 없음, 입력은 새 대상으로 비움', async () => {
+  it('[TP2603-01][PN-38] 영역을 바꾼 뒤 늦게 온 신청 응답은 지금 패널을 덮지 않음 — 알림 없음 · 신청한 영역 버전 목록만 다시 읽기(R1-01) · 입력은 새 대상으로 비움', async () => {
     const f = fakeVersions(meOf('tmod'));
     await openConfirm(f);
     let answer!: (r: { status: number; body?: unknown }) => void;
@@ -314,8 +314,49 @@ describe('PN-38 확정 신청', () => {
     });
     await settle();
     expect(toastText()).not.toContain('확정 신청 AP-2026-0031');
-    expect(sentOf(f, 'GET', `/api/v1/areas/${AREA}/versions`).length).toBe(listed);
+    await waitFor(() => expect(sentOf(f, 'GET', `/api/v1/areas/${AREA}/versions`).length).toBeGreaterThan(listed));
     if ($('#cf-why')) expect($<HTMLTextAreaElement>('#cf-why')!.value).toBe('');
+  });
+  const OK201 = { status: 201, body: { docId: 'AP-2026-0031', snapshotId: '5d4c3b2a-1f0e-4d9c-8b7a-000000000001', snapshotHash: `sha256:${'7'.repeat(64)}`, frozenSeq: 128 } };
+  const sendDeferred = async (f: FakeVersions) => {
+    let answer!: (r: { status: number; body?: unknown }) => void;
+    f.queue.submit = [new Promise((r) => (answer = r))];
+    fireEvent.change($('#cf-why')!, { target: { value: '늦은 응답' } });
+    await act(async () => {
+      fireEvent.click($('#cf-go')!);
+    });
+    return (r: { status: number; body?: unknown }) => act(async () => answer(r));
+  };
+  it('[TP2603-R1-01] ① 신청 중 패널을 닫고 다른 영역에서 다시 연 패널을 이전 응답이 닫지 않음 — 알림 없음, 신청한 영역 버전 목록만 다시 읽기', async () => {
+    const f = fakeVersions(meOf('tmod'));
+    await openConfirm(f);
+    const answer = await sendDeferred(f);
+    fireEvent.click(screen.getByText('취소'));
+    fireEvent.click($('#go-area')!);
+    await waitFor(() => expect(loc()).toBe(`/model?area=${AREA2}`));
+    fireEvent.click($('#open-confirm')!);
+    await waitFor(() => expect($('#pn-confirm')).not.toBeNull());
+    const listed = sentOf(f, 'GET', `/api/v1/areas/${AREA}/versions`).length;
+    await answer(OK201);
+    await settle();
+    expect($('#pn-confirm')).not.toBeNull();
+    expect(toastText()).not.toContain('확정 신청 AP-2026-0031');
+    await waitFor(() => expect(sentOf(f, 'GET', `/api/v1/areas/${AREA}/versions`).length).toBeGreaterThan(listed));
+  });
+  it('[TP2603-R1-01] ② A → B → A로 돌아와도 이전 요청의 응답은 받아들이지 않음 — 패널 그대로 · 알림 없음', async () => {
+    const f = fakeVersions(meOf('tmod'));
+    await openConfirm(f);
+    const answer = await sendDeferred(f);
+    fireEvent.click($('#go-area')!);
+    await waitFor(() => expect(loc()).toBe(`/model?area=${AREA2}`));
+    fireEvent.click($('#go-home')!);
+    await waitFor(() => expect(loc()).toBe(`/model?area=${AREA}`));
+    await settle();
+    expect($('#pn-confirm')).not.toBeNull();
+    await answer(OK201);
+    await settle();
+    expect($('#pn-confirm')).not.toBeNull();
+    expect(toastText()).not.toContain('확정 신청 AP-2026-0031');
   });
   it('[TP2603-02][PN-38] 화면 작업 버전(host.ver)과 서버 지금 버전이 다르면 보내지 않고 다시 읽기 안내', async () => {
     const f = fakeVersions(meOf('tmod'));
@@ -406,6 +447,26 @@ describe('회수(MO — #mo-wd)', () => {
     });
     expect(sentOf(g, 'POST', '/api/v1/approvals/AP-2026-0031/withdraw')[0]!.headers.get('if-match')).toBe('2');
   });
+  it('[TP2603-R1-01] ③ 회수 창을 닫고 다시 연 뒤 늦게 온 이전 회수 응답은 새 창을 닫지 않음 — 알림 없음', async () => {
+    const f = REVIEW();
+    await open('tmod', f);
+    await waitFor(() => expect(btn()?.textContent).toBe('회수'));
+    fireEvent.click(btn()!);
+    let answer!: (r: { status: number; body?: unknown }) => void;
+    f.queue.withdraw = [new Promise((r) => (answer = r))];
+    fireEvent.change($('#wd-why')!, { target: { value: '사유' } });
+    await act(async () => {
+      fireEvent.click($('#wd-go')!);
+    });
+    fireEvent.click(screen.getByText('취소', { selector: '#mo-wd button' }));
+    expect($('#mo-wd')).toBeNull();
+    fireEvent.click(btn()!);
+    expect($('#mo-wd')).not.toBeNull();
+    await act(async () => answer({ status: 202, body: { ...f.docs[0]!.doc, step: 'withdrawn' } }));
+    await settle();
+    expect($('#mo-wd')).not.toBeNull();
+    expect(toastText()).not.toContain('확정 신청을 회수했습니다');
+  });
   it('[BH-model-059] 검토 중 — 신청자가 아니면 숨김(결재선이라 사본은 봄)', async () => {
     const f = REVIEW();
     f.docs[0]!.doc.req = 'tmulti';
@@ -452,6 +513,14 @@ describe('확정본 · 제출 사본 보기(?snap=)', () => {
     }
     expect(new Set(seen.map((x) => JSON.stringify(x))).size).toBe(1);
     expect(seen[0]).toEqual(['열 수 없음', '<문서> — 이 업무 영역의 모델 확정 문서가 아니거나 없는 문서입니다. 작업본을 대신 보여 주지 않습니다.결재함', '/approvals']);
+  });
+  it('[TP2603-R1-03][F-449] 문서는 200인데 사본이 404여도 같은 ‘열 수 없음’', async () => {
+    const f = fakeVersions(meOf('tmod'), { docs: [{ doc: modelDoc({ id: 'AP-2026-0012', step: 'done' }), visible: true }] });
+    f.queue.snapshot = [err(404, 'NOT_FOUND', 'x')];
+    await open('tmod', f, { path: `/model?area=${AREA}&snap=AP-2026-0012` });
+    await waitFor(() => expect($('#ver')!.textContent).toBe('열 수 없음'));
+    expect($('#ban-lock')!.textContent).toBe('AP-2026-0012 — 이 업무 영역의 모델 확정 문서가 아니거나 없는 문서입니다. 작업본을 대신 보여 주지 않습니다.결재함');
+    expect(btn()).toBeNull();
   });
   it('[F-449][BH-model-124][TP2603-03] 문서 링크(docId)가 없는 확정본도 model.view면 열람 — 사본을 읽고 문서 링크만 숨김', async () => {
     const f = fakeVersions(meOf('taud'), {

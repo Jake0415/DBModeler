@@ -6,8 +6,10 @@ import { useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { useApi } from '../../context';
 import { inertOutside, trapTab } from '../../shell/modal';
 import { useToast } from '../../shell/Toast';
+import { useQueryClient } from '@tanstack/react-query';
 import { withdrawOutcome } from './confirmRules';
-import type { ConfirmCtl } from './useConfirmCtl';
+import { useRequestToken } from './requestToken';
+import { versionsKey } from './useConfirmCtl';
 
 /** 연 시점의 대상 — 열린 뒤 화면 상태가 바뀌어도 이 문서 · rev로 보낸다(서버가 rev로 막는다) */
 export interface WithdrawTarget {
@@ -16,10 +18,12 @@ export interface WithdrawTarget {
   rev: number;
 }
 
-export function WithdrawDialog({ ctl, target, onClose }: { ctl: ConfirmCtl; target: WithdrawTarget; onClose: () => void }) {
+export function WithdrawDialog({ target, onClose }: { target: WithdrawTarget; onClose: () => void }) {
   const { docId } = target;
   const api = useApi();
   const toast = useToast();
+  const qc = useQueryClient();
+  const token = useRequestToken();
   const [why, setWhy] = useState('');
   const [busy, setBusy] = useState(false);
   const boxRef = useRef<HTMLDivElement>(null);
@@ -44,15 +48,26 @@ export function WithdrawDialog({ ctl, target, onClose }: { ctl: ConfirmCtl; targ
   };
   const go = async () => {
     if (busy || !why.trim()) return;
+    // R1-01: 이 창의 요청 토큰 — 창을 닫거나(다시 열면 새 창) 사라지면 무효화 · abort, 늦은 응답은 이 창 밖에 효과를 내지 않는다
+    const ticket = token.start();
+    const settleStale = () => void qc.invalidateQueries({ queryKey: versionsKey(target.areaId), refetchType: 'all' });
     setBusy(true);
     try {
-      const r = await api.call('approvalsWithdraw', { path: { id: docId }, body: { why: why.trim() }, headers: { 'If-Match': String(target.rev) } });
+      // abort된 요청은 예외로 끝난다 — 무효화된 요청이면 null로 받아 다시 읽기만
+      const r = await api
+        .call('approvalsWithdraw', { path: { id: docId }, body: { why: why.trim() }, headers: { 'If-Match': String(target.rev) }, signal: ticket.signal })
+        .catch((e: unknown) => {
+          if (!ticket.current()) return null;
+          throw e;
+        });
+      if (!r) return settleStale();
+      if (!ticket.current()) return settleStale();
       const out = withdrawOutcome(r.ok ? { ok: true, status: r.status } : { ok: false, status: r.status, error: r.error }, docId);
       toast(out.text, out.ok ? 'info' : 'danger');
       onClose();
-      if (ctl.host.areaId === target.areaId) await ctl.refresh();
+      await qc.invalidateQueries({ queryKey: versionsKey(target.areaId), refetchType: 'all' });
     } finally {
-      setBusy(false);
+      if (ticket.current()) setBusy(false);
     }
   };
   const dim = !why.trim() || busy;

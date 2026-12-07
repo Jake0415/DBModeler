@@ -68,6 +68,8 @@ export function useConfirmCtl(host: ModelConfirmHost, o: { check?: ModelCheckPor
       return r.ok ? r.data : null;
     },
     enabled: !!reviewId,
+    // 다시 읽는 동안 이전 문서를 유지 — 열린 회수 창 · [회수] 버튼이 깜박여 사라지지 않게(R1-01)
+    placeholderData: (prev) => prev,
   });
   const sq = useQuery({
     queryKey: ['model-confirm-system', host.systemCode],

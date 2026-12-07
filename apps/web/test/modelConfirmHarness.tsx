@@ -54,6 +54,12 @@ function Host(p: { host: ModelConfirmHost; check?: ModelCheckPort }) {
       <button type="button" id="go-area" onClick={() => void nav(`/model?area=${AREA2}`)}>
         다른 영역
       </button>
+      <button type="button" id="go-home" onClick={() => void nav(`/model?area=${AREA}`)}>
+        원래 영역
+      </button>
+      <button type="button" id="open-confirm" onClick={() => ctl.open('confirm')}>
+        확정 신청 패널 열기
+      </button>
       <span className="badge mono" id="ver">
         <SnapBadge ctl={ctl} fallback="v4 작업 중" />
       </span>
