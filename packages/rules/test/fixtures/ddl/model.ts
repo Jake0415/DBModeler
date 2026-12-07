@@ -1,5 +1,13 @@
 import { DEFAULT_LOGICAL_TYPES, DEFAULT_NAMING_TEMPLATE, type Dbms } from '@neodb/domain';
-import type { DdlAttr, DdlEntity, DdlInput, DdlModel } from '../../../src/ddl.js';
+import type { StdStatus } from '@neodb/domain';
+import type { DdlAttr, DdlEntity, DdlInput, DdlRelation } from '../../../src/ddl.js';
+
+/** 시험에서 고쳐 쓰는 모델(DdlModel에 넣을 수 있는 쓰기 가능한 모양) */
+export interface MutModel {
+  entities: DdlEntity[];
+  relations: DdlRelation[];
+  extra?: { attrs?: Record<string, { def?: string; s?: StdStatus; exReason?: string }>; relations?: Record<string, { noFk?: string }>; entities?: Record<string, { uks?: string[][] }> };
+}
 
 /**
  * DDL 골든 고정 모델(T-P2-701) — 3테이블 + 참조 사본 1 + 지운 엔터티 · 관계.
@@ -11,7 +19,7 @@ export const A = (id: string, name: string, phys: string, type: string | null, l
 });
 export const E = (id: string, name: string, phys: string, attrs: DdlAttr[], o: Partial<DdlEntity> = {}): DdlEntity => ({ id, name, phys, desc: '', ref: null, attrs, ...o });
 
-export function model(): DdlModel {
+export function model(): MutModel {
   return {
     entities: [
       E('e1', '주문', 'ORD', [
@@ -57,7 +65,7 @@ export function model(): DdlModel {
 
 /** ALTER 비교 확정본(v2) — CUSTOMER는 CUST_M에서 이름 변경 · 컬럼 CUST_NAME → CUST_NM · GRADE_CD C(1) 기본값 '1' · EMAIL 없음,
  *  ORD는 그대로(변경 없음), ORD_ITEM은 같은 물리명 · 다른 id(재추가) + 컬럼 CUST_ID도 다른 id(재추가) */
-export function base(): DdlModel {
+export function base(): MutModel {
   const m = model();
   const [e1, e2, e3] = m.entities;
   return {

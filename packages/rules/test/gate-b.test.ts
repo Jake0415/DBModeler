@@ -2,12 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { GATE_B_RULES, type FieldRule } from '@neodb/domain';
-import { ddl, gateB, isDbmsReserved, type DdlModel } from '../src/index.js';
-import { A, E, input, model } from './fixtures/ddl/model.js';
+import { ddl, gateB, gateBPasses, isDbmsReserved, type DdlModel } from '../src/index.js';
+import { A, E, input, model, type MutModel } from './fixtures/ddl/model.js';
 
 /** T-P2-701 게이트 B(출력 전 점검) — 목업 ddl.html 206 ~ 222 · 230 ~ 283줄, Q-3(문법 오류 차단 · 표준 위반 · FK 누락 경고). */
-const one = (attrs: ReturnType<typeof A>[], o: Partial<ReturnType<typeof E>> = {}): DdlModel => ({ entities: [E('t1', '표', 'T1', attrs, o)], relations: [] });
-const ids = (g: ReturnType<typeof gateB>, lvl: 'block' | 'warn') => g[lvl].map((f) => f.id);
+const one = (attrs: ReturnType<typeof A>[], o: Partial<ReturnType<typeof E>> = {}): MutModel => ({ entities: [E('t1', '표', 'T1', attrs, o)], relations: [] });
 const PHYS_RULE: FieldRule = { lvl: 'block', max: 20, min: null, chars: ['upper', 'digit'], special: ['_'], noLeadDigit: true, noDoubleSep: true, noReserved: true };
 
 describe('게이트 B — 차단 규칙', () => {
@@ -67,12 +66,13 @@ describe('게이트 B — 차단 규칙', () => {
   it('[OUT-R02][BH-ddl-017] 이름 길이 상한 — Oracle · Tibero 30 · PostgreSQL 63 · MySQL 64(테이블 · 컬럼 · 생성한 PK · FK 이름) — 검수 기준 수준과 무관하게 차단', () => {
     const t31 = `T${'A'.repeat(30)}`;
     const c = (dbms: 'Oracle' | 'Tibero' | 'PostgreSQL' | 'MySQL', phys: string) => gateB(input(dbms, { model: one([A('c1', '일', 'C1', 'V', 10, { pk: true })], { phys }) }));
+    const tl = (g: ReturnType<typeof c>, phys: string) => g.block.some((f) => f.id === 'GB-NAME-LEN' && f.msg.startsWith(`표: 이름 ${phys} `));
     expect(c('Oracle', t31).block.map((f) => f.msg)).toContain(`표: 이름 ${t31} 31자 — Oracle 상한 30자를 넘습니다`);
-    expect(c('Tibero', t31).block.some((f) => f.id === 'GB-NAME-LEN')).toBe(true);
-    expect(c('PostgreSQL', t31).block.some((f) => f.id === 'GB-NAME-LEN')).toBe(false);
-    expect(c('PostgreSQL', `T${'A'.repeat(63)}`).block.some((f) => f.id === 'GB-NAME-LEN')).toBe(true);
-    expect(c('MySQL', `T${'A'.repeat(63)}`).block.some((f) => f.id === 'GB-NAME-LEN')).toBe(false);
-    expect(c('MySQL', `T${'A'.repeat(64)}`).block.some((f) => f.id === 'GB-NAME-LEN')).toBe(true);
+    expect(tl(c('Tibero', t31), t31)).toBe(true);
+    expect(tl(c('PostgreSQL', t31), t31)).toBe(false);
+    expect(tl(c('PostgreSQL', `T${'A'.repeat(63)}`), `T${'A'.repeat(63)}`)).toBe(true);
+    expect(tl(c('MySQL', `T${'A'.repeat(63)}`), `T${'A'.repeat(63)}`)).toBe(false);
+    expect(tl(c('MySQL', `T${'A'.repeat(64)}`), `T${'A'.repeat(64)}`)).toBe(true);
     // 테이블명 27자 → PK 이름 T…_PK 30자는 통과, 28자 → 31자 차단(생성한 이름)
     expect(c('Oracle', `T${'A'.repeat(26)}`).block.some((f) => f.id === 'GB-NAME-LEN')).toBe(false);
     const pk = c('Oracle', `T${'A'.repeat(27)}`).block.filter((f) => f.id === 'GB-NAME-LEN');
@@ -120,10 +120,10 @@ describe('게이트 B — 차단 규칙', () => {
   });
 
   it('[OUT-R02][BH-ddl-041] 임시 이름 _TMP$1~99가 다 쓰이면 차단(테이블 · 컬럼 문구)', () => {
-    const taken = Array.from({ length: 99 }, (_, i) => `TA_TMP$${i + 1}`);
+    const taken = Array.from({ length: 99 }, (_, i) => `TB_TMP$${i + 1}`);
     const mk = (a: string, b: string) => ({ entities: [E('t1', '일', a, [A('x', '아이디', 'ID', 'V', 10, { pk: true })]), E('t2', '이', b, [A('y', '아이디', 'ID', 'V', 10, { pk: true })])], relations: [] });
     const g = gateB(input('Oracle', { model: mk('TB', 'TA'), base: mk('TA', 'TB'), takenNames: taken, opts: { preset: 'alter', comments: true, fk: true, scope: 'area' } }));
-    expect(g.block.map((f) => f.msg)).toEqual(['테이블 TA: 맞바꾸기에 쓸 임시 이름을 고를 수 없습니다(TA_TMP$1~99가 모두 쓰임) — 이름을 정리한 뒤 다시 만드세요']);
+    expect(g.block.map((f) => f.msg)).toEqual(['테이블 TB: 맞바꾸기에 쓸 임시 이름을 고를 수 없습니다(TB_TMP$1~99가 모두 쓰임) — 이름을 정리한 뒤 다시 만드세요']);
     const cols = (p1: string, p2: string) => ({ entities: [E('t1', '표', 'T1', [A('c1', '가', p1, 'V', 10), A('c2', '나', p2, 'V', 10), ...Array.from({ length: 99 }, (_, i) => A(`k${i}`, `k${i}`, `CA_TMP$${i + 1}`, 'V', 1))])], relations: [] });
     const gc = gateB(input('Oracle', { model: cols('CB', 'CA'), base: cols('CA', 'CB'), opts: { preset: 'alter', comments: true, fk: true, scope: 'area' } }));
     expect(gc.block.filter((f) => f.id === 'GB-RENAME-TMP').map((f) => f.msg)).toEqual(['표: 컬럼 CA 맞바꾸기에 쓸 임시 이름을 고를 수 없습니다 — 이름을 정리한 뒤 다시 만드세요']);
@@ -144,9 +144,10 @@ describe('게이트 B — 경고 · 개수 · 내려받기', () => {
   it('[OUT-R02] 차단 0 ↔ 내려받기 가능 — ddl().gate와 gateB()가 같다', () => {
     const ok = input('Oracle');
     expect(gateB(ok)).toEqual(ddl(ok).gate);
-    expect(gateB(ok).block.length === 0).toBe(true);
+    expect(gateBPasses(gateB(ok))).toBe(true);
     const bad = input('Oracle', { model: one([A('c1', '일', '', 'V', 10)]) });
     expect(gateB(bad).counts.block).toBeGreaterThan(0);
+    expect(gateBPasses(gateB(bad))).toBe(false);
     expect(gateB(bad)).toEqual(ddl(bad).gate);
   });
 
@@ -170,7 +171,8 @@ describe('브라우저 공통', () => {
     const dir = resolve(__dirname, '../src');
     for (const f of readdirSync(dir).filter((x) => x.endsWith('.ts'))) {
       const src = readFileSync(resolve(dir, f), 'utf8');
-      expect(src, f).not.toMatch(/from ['"]node:|\bBuffer\b|\bprocess\.|\brequire\(/);
+      const code = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+      expect(code, f).not.toMatch(/from ['"]node:|\bBuffer\b|\bprocess\.|\brequire\(/);
     }
   });
 });

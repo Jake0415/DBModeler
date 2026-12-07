@@ -27,7 +27,7 @@ describe('complianceOf — compOf와 같은 식', () => {
   });
 
   it('[ARCH-13.7] 정책 block 위반은 미준수(rule) — 엔터티 물리명 · ok · req 속성 물리명, 끈 규칙 수(off)', () => {
-    const r = complianceOf(m, judge, { ver: 3, model: { entity: { phys: PHYS_BLOCK }, attr: { phys: PHYS_BLOCK } }, off: ['단어 설명'] });
+    const r = complianceOf(m, judge, { ver: 3, model: { entity: { phys: PHYS_BLOCK, name: { ...PHYS_BLOCK, lvl: 'off' } }, attr: { phys: PHYS_BLOCK } } });
     // d1 K__X(ok) → 특수문자 연속 block → rule
     expect(r.rule).toBe(1);
     expect(r.bad).toBe(4);

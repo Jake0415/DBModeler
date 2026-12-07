@@ -13,11 +13,12 @@ const DIR = resolve(__dirname, 'fixtures/ddl');
 const KEY: Record<Dbms, string> = { Oracle: 'oracle', Tibero: 'tibero', PostgreSQL: 'postgresql', MySQL: 'mysql' };
 function golden(name: string, text: string) {
   const f = resolve(DIR, `${name}.sql`);
-  if (process.env.DDL_GOLDEN_UPDATE === '1' || !existsSync(f)) writeFileSync(f, `${text}\n`, 'utf8');
+  if (process.env.DDL_GOLDEN_UPDATE === '1') writeFileSync(f, `${text}\n`, 'utf8');
+  expect(existsSync(f), `골든 없음: ${name}.sql — DDL_GOLDEN_UPDATE=1로 만든 뒤 내용을 검토`).toBe(true);
   expect(text).toBe(readFileSync(f, 'utf8').replace(/\r\n/g, '\n').replace(/\n$/, ''));
 }
 const alterIn = (d: Dbms, o: Partial<DdlInput> = {}) => input(d, { base: base(), opts: { preset: 'alter', comments: true, fk: true, scope: 'area' }, ...o });
-const stmts = (r: ReturnType<typeof ddl>) => r.lines.filter((l) => l.kind === 'stmt').map((l) => l.text);
+const stmts = (r: ReturnType<typeof ddl>) => r.lines.filter((l) => l.kind === 'stmt').map((l) => l.text.replace(/ -- .*$/, ''));
 
 describe('DDL 골든 — DBMS 4종 × CREATE · ALTER', () => {
   for (const d of DBMS_LIST) {
@@ -153,12 +154,12 @@ describe('ALTER — 짝짓기 · 이름 변경 순서 · 임시 이름 · 비교
     const cur = two([['t1', 'TB', '일'], ['t2', 'TA', '이']]);
     const old = two([['t1', 'TA', '일'], ['t2', 'TB', '이']]);
     const opts = { preset: 'alter' as const, comments: true, fk: true, scope: 'area' as const };
-    const r = ddl(input('Oracle', { model: cur, base: old, opts, takenNames: ['TA_TMP$1'] }));
+    const r = ddl(input('Oracle', { model: cur, base: old, opts, takenNames: ['TB_TMP$1'] }));
     expect(r.text).toContain('-- 테이블 이름 변경 2건 — 겹치지 않는 순서 · 맞바꾸기는 임시 이름을 거침');
-    expect(stmts(r).slice(0, 3)).toEqual(['ALTER TABLE ERP.TA RENAME TO TA_TMP$2;', 'ALTER TABLE ERP.TB RENAME TO TA;', 'ALTER TABLE ERP.TA_TMP$2 RENAME TO TB;']);
-    expect(r.lines.find((l) => l.text.startsWith('ALTER TABLE ERP.TA RENAME TO TA_TMP$2;'))!.text).toContain('-- 임시 이름');
+    expect(stmts(r).slice(0, 3)).toEqual(['ALTER TABLE ERP.TB RENAME TO TB_TMP$2;', 'ALTER TABLE ERP.TA RENAME TO TB;', 'ALTER TABLE ERP.TB_TMP$2 RENAME TO TA;']);
+    expect(r.lines.find((l) => l.text.startsWith('ALTER TABLE ERP.TB RENAME TO TB_TMP$2;'))!.text).toContain('-- 임시 이름');
     const my = ddl(input('MySQL', { model: cur, base: old, opts }));
-    expect(stmts(my)[0]).toBe('RENAME TABLE ERP.TA TO ERP.TA_TMP$1;');
+    expect(stmts(my)[0]).toBe('RENAME TABLE ERP.TB TO ERP.TB_TMP$1;');
   });
 
   it('[OUT-R02][BH-ddl-012] 컬럼 이름 맞바꾸기도 같은 규칙(그 테이블 컬럼 이름) — 테이블 문장 맨 앞', () => {

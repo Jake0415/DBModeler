@@ -1,17 +1,477 @@
-import type { Dbms, DdlBasisKind, DdlEndedStep, DdlPreset, DdlScope, GateBFix, GateBLevel, LogicalType, NamingTemplate, StdStatus } from '@neodb/domain';
-import type { SystemTypeMap } from './type-map.js';
-export interface DdlAttr { id: string; name: string; phys: string; type: string | null; len: number | null; scale: number | null; pk: boolean; nn: boolean; desc: string; del?: unknown }
+import {
+  DBMS_NAME_MAX, DDL_ENDED_STEP_NAME, gateBMessage,
+  type Dbms, type DdlBasisKind, type DdlEndedStep, type DdlPreset, type DdlScope, type FieldRule, type GateBFix, type GateBLevel, type GateBMessageKey,
+  type GateBRuleId, type LogicalType, type NamingTemplate, type StdStatus,
+} from '@neodb/domain';
+import { DDL_DIALECTS, onDeleteClause, type DdlDialect } from './ddl-dialects.js';
+import { isDbmsReserved, modelRuleProblems } from './dict-check.js';
+import { physName } from './naming.js';
+import { physType, type SystemTypeMap } from './type-map.js';
+
+/**
+ * DDL 변환(T-P2-701) — 설계 §5.5 `rules.ddl(snapshot, dbms, 명명 템플릿, 타입 매핑)`, 목업 ddl.html draw() 202 ~ 299줄.
+ * 브라우저 · 서버 공통 순수 함수(시각 · 난수 · Node API 없음) — 같은 입력이면 같은 글자(§13.7). 게이트 B(gateB)는 같은 계산의 점검 부분이다.
+ * 입력 모델은 @neodb/model-doc Snapshot의 구조적 부분집합(rules는 model-doc에 의존하지 않는다) — 스냅샷을 그대로 넘겨도 된다.
+ * 지운 항목(del 표시가 있는 작업본 투영)과 참조 사본(ref)은 DDL에서 뺀다(§13.1).
+ */
+
+/* ---------- 입력 ---------- */
+
+export interface DdlAttr {
+  id: string; name: string; phys: string;
+  /** 논리 타입 축약(예 V · N · D) — 물리 타입은 physType이 계산 */
+  type: string | null; len: number | null; scale: number | null;
+  pk: boolean; nn: boolean; desc: string;
+  del?: unknown;
+}
 export interface DdlEntity { id: string; name: string; phys: string; desc: string; ref?: { area: string; id: string } | null; attrs: DdlAttr[]; del?: unknown }
-export interface DdlRelation { id: string; from: string; to: string; kind: string; onDelete: string; fk: Array<{ child: string; parent: string }>; del?: unknown }
-export interface DdlExtra { attrs?: Record<string, { def?: string; s?: StdStatus; exReason?: string }>; relations?: Record<string, { noFk?: string }>; entities?: Record<string, { uks?: string[][] }> }
-export interface DdlModel { entities: DdlEntity[]; relations: DdlRelation[]; extra?: DdlExtra }
+/** 관계 — from = 부모, to = 자식(model-doc RelationSnap), fk = 자식 속성 id ↔ 부모 속성 id */
+export interface DdlRelation { id: string; from: string; to: string; kind: string; onDelete: string; fk: ReadonlyArray<{ child: string; parent: string }>; del?: unknown }
+
+/** model-doc에 아직 없는 칸(공동 편집 후속 — 칸이 생기면 여기서 옮긴다). 없으면 생략 */
+export interface DdlExtra {
+  /** 속성 id → 기본값(SQL 식 그대로) · 표준 상태 · 예외 사유 */
+  attrs?: Readonly<Record<string, { def?: string; s?: StdStatus; exReason?: string }>>;
+  /** 관계 id → FK 제외 사유 */
+  relations?: Readonly<Record<string, { noFk?: string }>>;
+  /** 엔터티 id → UK 열 묶음(속성 id 목록마다 UNIQUE 하나) */
+  entities?: Readonly<Record<string, { uks?: ReadonlyArray<readonly string[]> }>>;
+}
+export interface DdlModel { entities: readonly DdlEntity[]; relations: readonly DdlRelation[]; extra?: DdlExtra }
+
+/** 출처(머리 주석 둘째 줄 — BH-ddl-036). 스냅샷 해시는 601 몫, 여기서는 받은 값을 쓴다 */
 export interface DdlProvenance { kind: DdlBasisKind; ver: number; docId: string | null; snapshotHash: string | null; step?: DdlEndedStep }
-export interface DdlInput { model: DdlModel; base?: DdlModel | null; dbms: Dbms; schema: string; types: readonly LogicalType[]; typeMap?: SystemTypeMap; naming: NamingTemplate;
-  opts: { preset: DdlPreset; comments?: boolean; fk?: boolean; scope: DdlScope; tables?: readonly string[] };
+
+/** 게이트 B가 보는 검수 기준 — CheckPolicy에 모델 이름 규칙(목업 pol.model.entity · attr)을 더한 모양. 물리명 규칙만 게이트 B, 이름 규칙은 준수율도 */
+export interface DdlPolicy {
+  ver: number;
+  model?: { entity?: { name?: FieldRule; phys?: FieldRule }; attr?: { name?: FieldRule; phys?: FieldRule } };
+}
+
+export interface DdlOptions {
+  preset: DdlPreset;
+  /** 주석 포함(기본 켬 — BH-ddl-014) */
+  comments?: boolean;
+  /** FK 포함(기본 켬, CREATE에서만 — BH-ddl-015) */
+  fk?: boolean;
+  scope: DdlScope;
+  /** scope = pick일 때 고른 엔터티 id */
+  tables?: readonly string[];
+}
+
+export interface DdlInput {
+  model: DdlModel;
+  /** ALTER 비교 확정본 — 없으면 주석 + 전체 CREATE(BH-ddl-013) */
+  base?: DdlModel | null;
+  dbms: Dbms;
+  schema: string;
+  /** 논리 타입 목록(types.logical_types) */
+  types: readonly LogicalType[];
+  /** 시스템 타입 매핑 — 없으면 DBMS 기본 규칙 */
+  typeMap?: SystemTypeMap;
+  naming: NamingTemplate;
+  opts: DdlOptions;
   header: { system: string; area: string; badge: string; provenance: DdlProvenance; baseVer?: number | null };
-  invariants?: ReadonlyArray<{ code: string; ids: readonly string[]; message: string }>; policy?: unknown; takenNames?: readonly string[] }
-export interface Finding { id: string; lvl: GateBLevel; msg: string; entityId?: string; attrId?: string; relId?: string; fix: GateBFix }
+  /** modelInvariants 결과 — 호출 쪽이 계산(model-doc) */
+  invariants?: ReadonlyArray<{ code: string; ids: readonly string[]; message: string }>;
+  policy?: DdlPolicy;
+  /** 같은 시스템 다른 영역의 테이블명(확정본 · 작업본) — 임시 이름 고르기 */
+  takenNames?: readonly string[];
+}
+
+/* ---------- 출력 ---------- */
+
+export interface Finding { id: GateBRuleId; lvl: GateBLevel; msg: string; entityId?: string; attrId?: string; relId?: string; fix: GateBFix }
 export interface GateBResult { block: Finding[]; warn: Finding[]; counts: { tables: number; relations: number; block: number; warn: number } }
-export interface DdlResult { lines: Array<{ text: string; kind: 'stmt' | 'comment' | 'error'; entityId?: string }>; text: string; lineCount: number; gate: GateBResult; renames: Array<{ from: string; to: string; tmp: boolean }> }
-export function provenanceLine(_p: DdlProvenance): string { throw new Error('미구현'); }
-export function ddl(_i: DdlInput): DdlResult { throw new Error('미구현'); }
+export interface DdlLine { text: string; kind: 'stmt' | 'comment' | 'error'; entityId?: string }
+export interface DdlRename { from: string; to: string; tmp: boolean }
+export interface DdlResult {
+  lines: DdlLine[];
+  /** 줄을 \n으로 이음 · BOM 없음(BOM은 파일 쓰는 쪽 — 702) */
+  text: string;
+  lineCount: number;
+  gate: GateBResult;
+  /** 테이블 이름 변경(순서대로 — 임시 이름 포함) */
+  renames: DdlRename[];
+}
+
+/* ---------- 도움 ---------- */
+
+const VALID = /^[A-Z][A-Z0-9_]*$/;
+const bad = (p: string | null | undefined) => !p || p === '—';
+const U = (s: string) => String(s).toUpperCase();
+const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+/** 주석(--) 안 글자 — 줄바꿈은 공백(다음 줄이 문장이 되지 않게) */
+const oneLine = (s: unknown) => String(s ?? '').replace(/[\r\n\u2028\u2029]+/g, ' ');
+const disp = (p: string) => (bad(p) ? '—' : p);
+const nm = (x: { phys: string; name: string }) => (bad(x.phys) ? x.name : x.phys);
+const commentOf = (x: { name: string; desc: string }) => x.name + (x.desc ? ` — ${x.desc}` : '');
+const bv = (v: number | null | undefined) => (v == null ? '직전' : `v${v}`);
+
+interface Live { entities: DdlEntity[]; relations: DdlRelation[]; extra: DdlExtra }
+const live = (m: DdlModel): Live => ({
+  entities: m.entities.filter((e) => !e.del).map((e) => ({ ...e, attrs: e.attrs.filter((a) => !a.del) })),
+  relations: m.relations.filter((r) => !r.del),
+  extra: m.extra ?? {},
+});
+const byPhys = (a: DdlEntity, b: DdlEntity) => cmp(U(a.phys), U(b.phys)) || cmp(a.id, b.id);
+
+/** 출처 주석 줄(BH-ddl-036) */
+export function provenanceLine(p: DdlProvenance): string {
+  const h = oneLine(p.snapshotHash ?? '');
+  const doc = oneLine(p.docId ?? '');
+  switch (p.kind) {
+    case 'confirmed':
+      return `-- 공식 DDL · 기준 v${p.ver} 확정본 · ${p.docId ? `결재 ${doc}` : '결재 문서 기록 없음'} · 스냅숏 ${h}`;
+    case 'review':
+      return `-- 검토용 · 결재 중 제출 사본 ${doc} · 스냅숏 ${h} — 승인 전이라 운영에 반영하지 마세요`;
+    case 'ended':
+      return `-- ${DDL_ENDED_STEP_NAME[p.step ?? 'rejected']} 제출 사본 ${doc} · 스냅숏 ${h} — 공식 DDL 아님`;
+    default:
+      return '-- 미리보기 — 승인 전(비공식) · 결재 문서 없음 — 운영에 반영하지 마세요';
+  }
+}
+
+/** 겹치지 않는 이름 변경 순서(목업 orderRenames N-02 · N-03) — 연쇄는 뒤 것 먼저, 순환은 <이름>_TMP$n */
+function orderRenames(list: ReadonlyArray<{ from: string; to: string }>, taken: readonly string[]): { out: DdlRename[]; fail: string | null } {
+  const out: DdlRename[] = [];
+  const pend = list.map((r) => ({ ...r }));
+  const used = new Set(taken.map(U));
+  for (const r of list) { used.add(U(r.from)); used.add(U(r.to)); }
+  while (pend.length) {
+    const i = pend.findIndex((r) => !pend.some((o) => o !== r && U(o.from) === U(r.to)));
+    if (i >= 0) { const [r] = pend.splice(i, 1); out.push({ from: r!.from, to: r!.to, tmp: false }); continue; }
+    const r = pend[0]!;
+    let tmp: string | null = null;
+    for (let n = 1; n < 100; n++) { const c = `${r.from.slice(0, 23)}_TMP$${n}`; if (!used.has(U(c))) { tmp = c; break; } }
+    if (!tmp) return { out, fail: r.from };
+    used.add(U(tmp));
+    out.push({ from: r.from, to: tmp, tmp: true });
+    r.from = tmp;
+  }
+  return { out, fail: null };
+}
+
+type TypeOut = { t: string | null; why: '' | 'none' | 'nomap' | 'nolen' };
+
+/** FK 판정(목업 fkOf 760줄 — 스냅샷의 fk 짝으로) */
+type FkJudge = { st: 'none' | 'mn' } | { st: 'ex' | 'miss'; why: string } | { st: 'ok'; cols: string[]; pcols: string[] };
+function fkOf(r: DdlRelation, byId: Map<string, DdlEntity>, ex: DdlExtra): FkJudge {
+  const p = byId.get(r.from);
+  const c = byId.get(r.to);
+  if (!p || !c) return { st: 'none' };
+  if (r.kind === 'mn') return { st: 'mn' };
+  const noFk = ex.relations?.[r.id]?.noFk;
+  if (noFk) return { st: 'ex', why: noFk };
+  if (bad(p.phys) || bad(c.phys)) return { st: 'miss', why: `${bad(c.phys) ? c.name : p.name} 테이블 물리명 없음` };
+  const pk = p.attrs.filter((a) => a.pk);
+  if (!pk.length) return { st: 'miss', why: `${p.name} PK 없음` };
+  if (pk.some((a) => bad(a.phys))) return { st: 'miss', why: `${p.name} PK 물리명 없음` };
+  const cc = pk.map((k) => {
+    const pair = r.fk.find((x) => x.parent === k.id);
+    return pair ? c.attrs.find((a) => a.id === pair.child) : undefined;
+  });
+  if (cc.some((x) => !x || bad(x.phys))) {
+    const have = cc.filter((x) => x && !bad(x.phys)).length;
+    const why = r.from === r.to ? '재귀 관계 — 역할명 FK 컬럼 지정 필요'
+      : !r.fk.length ? 'FK 컬럼 없음'
+        : have ? `부모 PK ${pk.length}개 중 ${have}개만 대응 — 나머지 컬럼 지정 필요` : 'FK 컬럼 이름이 부모 PK와 다름(역할명) — 대응 컬럼 지정 필요';
+    return { st: 'miss', why };
+  }
+  return { st: 'ok', cols: cc.map((a) => a!.phys), pcols: pk.map((a) => a.phys) };
+}
+
+/* ---------- 본체 ---------- */
+
+/** DDL과 게이트 B를 한 번에 계산 — ddl() · gateB()가 같이 쓴다 */
+export function buildDdl(i: DdlInput): DdlResult {
+  const D: DdlDialect = DDL_DIALECTS[i.dbms];
+  const SCH = i.schema;
+  const max = DBMS_NAME_MAX[i.dbms];
+  const cm = i.opts.comments !== false;
+  const fkOn = i.opts.fk !== false;
+  const alter = i.opts.preset === 'alter';
+  const M = live(i.model);
+  const B = i.base ? live(i.base) : null;
+  const byId = new Map(M.entities.map((e) => [e.id, e]));
+  const ents = M.entities.filter((e) => !e.ref).sort(byPhys);
+  const picked = new Set(i.opts.tables ?? []);
+  const target = i.opts.scope === 'sys' ? [] : i.opts.scope === 'pick' ? ents.filter((e) => picked.has(e.id)) : ents;
+  const inTarget = new Set(target.map((e) => e.id));
+
+  const block: Finding[] = [];
+  const warn: Finding[] = [];
+  const F = (id: GateBRuleId, lvl: GateBLevel, key: GateBMessageKey, params: Record<string, string | number>, fix: GateBFix, at: { entityId?: string; attrId?: string; relId?: string } = {}) => {
+    const f: Finding = { id, lvl, msg: gateBMessage(key, params), fix };
+    if (at.entityId) f.entityId = at.entityId;
+    if (at.attrId) f.attrId = at.attrId;
+    if (at.relId) f.relId = at.relId;
+    (lvl === 'block' ? block : warn).push(f);
+  };
+  const lines: DdlLine[] = [];
+  const L = (text: string, entityId?: string) => {
+    const kind: DdlLine['kind'] = text.includes('-- 오류:') ? 'error' : text.startsWith('--') ? 'comment' : 'stmt';
+    lines.push(entityId ? { text, kind, entityId } : { text, kind });
+  };
+  const ex = (a: DdlAttr, x: DdlExtra = M.extra) => x.attrs?.[a.id] ?? {};
+
+  const typeCache = new Map<string, TypeOut>();
+  const typeOf = (a: DdlAttr): TypeOut => {
+    const k = `${a.type}|${a.len}|${a.scale}`;
+    const hit = typeCache.get(k);
+    if (hit) return hit;
+    let r: TypeOut;
+    if (!a.type) r = { t: null, why: 'none' };
+    else {
+      const lt = i.types.find((t) => t.ab === a.type);
+      const p = lt ? physType(lt, a.len, a.scale, i.dbms, i.typeMap) : null;
+      r = !p || p.type === null ? { t: null, why: 'nomap' } : { t: p.type, why: p.reason === 'NO_LENGTH' ? 'nolen' : '' };
+    }
+    typeCache.set(k, r);
+    return r;
+  };
+  const tS = (a: DdlAttr) => typeOf(a).t ?? '—';
+  const lenCheck = (name: string, subject: string, fix: GateBFix, at: { entityId?: string; attrId?: string; relId?: string }) => {
+    if (name.length > max) F('GB-NAME-LEN', 'block', 'GB-NAME-LEN', { subject, name, len: name.length, dbms: i.dbms, max }, fix, at);
+  };
+
+  /* 점검 — 테이블 · 컬럼(목업 206 ~ 222줄) */
+  const pol = i.policy;
+  for (const e of target) {
+    const tblOk = !bad(e.phys) && VALID.test(e.phys);
+    if (!tblOk) F('GB-TBL-PHYS', 'block', 'GB-TBL-PHYS', { entity: e.name, state: bad(e.phys) ? '없음' : '무효' }, 'std', { entityId: e.id });
+    else {
+      lenCheck(e.phys, e.name, 'std', { entityId: e.id });
+      if (isDbmsReserved(e.phys, i.dbms)) F('GB-RESERVED', 'block', 'GB-RESERVED', { subject: e.name, name: e.phys, dbms: i.dbms }, 'std', { entityId: e.id });
+    }
+    for (const a of e.attrs) {
+      const x = ex(a);
+      const at = { entityId: e.id, attrId: a.id };
+      const colOk = !bad(a.phys) && VALID.test(a.phys);
+      if (!colOk) F('GB-COL-PHYS', 'block', 'GB-COL-PHYS', { entity: e.name, attr: a.name, state: bad(a.phys) ? '없음' : `무효(${a.phys})` }, 'std', at);
+      else {
+        const t = typeOf(a);
+        if (t.why) F('GB-COL-TYPE', 'block', 'GB-COL-TYPE', { entity: e.name, attr: a.name, detail: t.why === 'nomap' ? ` — 매핑 없음(${a.type})` : t.why === 'nolen' ? ` — 길이 없음(${a.type})` : '' }, 'model', at);
+        else if (x.s === 'ex') F('GB-STD-EXC', 'warn', 'GB-STD-EXC', { entity: e.name, attr: a.name }, 'model', at);
+        else if (x.s === 'comb' || x.s === 'unreg') F('GB-STD-NONCOMP', 'warn', 'GB-STD-NONCOMP', { entity: e.name, attr: a.name }, 'std', at);
+        lenCheck(a.phys, `${e.name}.${a.name}`, 'std', at);
+        if (isDbmsReserved(a.phys, i.dbms)) F('GB-RESERVED', 'block', 'GB-RESERVED', { subject: `${e.name}.${a.name}`, name: a.phys, dbms: i.dbms }, 'std', at);
+      }
+    }
+  }
+  /* 검수 기준 물리명 규칙 — 그 규칙 수준대로(예약어는 GB-RESERVED 하나로) */
+  if (pol) {
+    for (const e of target) {
+      const ps = [
+        ...modelRuleProblems('entity', 'phys', pol.model?.entity?.phys, e.phys, pol.ver, i.dbms).map((p) => ({ p, a: null as DdlAttr | null })),
+        ...e.attrs.filter((a) => ex(a).s !== 'na').flatMap((a) => modelRuleProblems('attr', 'phys', pol.model?.attr?.phys, a.phys, pol.ver, i.dbms).map((p) => ({ p, a }))),
+      ];
+      for (const { p, a } of ps) {
+        if (p.rule?.endsWith('.reserved')) continue;
+        F('GB-POLICY', p.lvl, 'GB-POLICY', { subject: a ? `${e.name}.${a.name}` : e.name, message: p.msg }, 'std', a ? { entityId: e.id, attrId: a.id } : { entityId: e.id });
+      }
+    }
+  }
+  /* 모델 불변식 — 고른 테이블에 걸린 것만 */
+  if (i.invariants?.length && target.length) {
+    const attrOwner = new Map<string, { e: DdlEntity; a: DdlAttr }>();
+    for (const e of M.entities) for (const a of e.attrs) attrOwner.set(a.id, { e, a });
+    const relById = new Map(M.relations.map((r) => [r.id, r]));
+    for (const v of i.invariants) {
+      const es = v.ids.map((id) => byId.get(id)).filter((x): x is DdlEntity => !!x);
+      const as = v.ids.map((id) => attrOwner.get(id)).filter((x): x is { e: DdlEntity; a: DdlAttr } => !!x);
+      const rs = v.ids.map((id) => relById.get(id)).filter((x): x is DdlRelation => !!x);
+      if (es.length) {
+        const hit = es.find((e) => inTarget.has(e.id));
+        if (hit) F('GB-INVARIANT', 'block', 'GB-INVARIANT', { subject: es.map((e) => e.name).join(' · '), message: v.message }, 'model', { entityId: hit.id });
+      } else if (as.length) {
+        const hit = as.find((x) => inTarget.has(x.e.id));
+        if (hit) F('GB-INVARIANT', 'block', 'GB-INVARIANT', { subject: `${hit.e.name}.${as.filter((x) => x.e.id === hit.e.id).map((x) => x.a.name).join(' · ')}`, message: v.message }, 'model', { entityId: hit.e.id, attrId: hit.a.id });
+      } else if (rs.length) {
+        const r = rs[0]!;
+        const c = byId.get(r.to);
+        const p = byId.get(r.from);
+        if (c && inTarget.has(c.id)) F('GB-INVARIANT', 'block', 'GB-INVARIANT', { subject: `${c.name} → ${p?.name ?? ''}`, message: v.message }, 'model', { entityId: c.id, relId: r.id });
+      }
+    }
+  }
+
+  /* 머리 주석 */
+  const H = i.header;
+  L(`-- NeoDB · ${oneLine(H.system)} / ${oneLine(H.area)} · ${oneLine(H.badge)} · ${alter ? `변경분(ALTER) — ${bv(H.baseVer)} 확정본 대비` : '신규 생성(CREATE)'}`);
+  L(provenanceLine(H.provenance));
+  if (alter && !B) L(`-- 비교할 ${bv(H.baseVer)} 확정본 사본이 없어 전체를 CREATE로 냅니다`);
+
+  /* ALTER 짝짓기 — 엔터티 id → 물리명(물리명만 같으면 재추가) */
+  const pairs = new Map<string, { o: DdlEntity; re: boolean }>();
+  let renames: DdlRename[] = [];
+  if (alter && B) {
+    const P = B.entities.filter((x) => !x.ref).sort(byPhys);
+    const used = new Set<DdlEntity>();
+    for (const e of ents) { const o = P.find((x) => x.id === e.id); if (o) { pairs.set(e.id, { o, re: false }); used.add(o); } }
+    for (const e of ents) {
+      if (pairs.has(e.id) || bad(e.phys)) continue;
+      const o = P.find((x) => !used.has(x) && !bad(x.phys) && U(x.phys) === U(e.phys));
+      if (o) { pairs.set(e.id, { o, re: o.id !== e.id }); used.add(o); }
+    }
+    const renOf = (e: DdlEntity) => {
+      const pr = pairs.get(e.id);
+      return pr && !pr.re && !bad(pr.o.phys) && !bad(e.phys) && U(pr.o.phys) !== U(e.phys) ? { e, from: pr.o.phys, to: e.phys } : null;
+    };
+    const all = ents.map(renOf).filter((x): x is NonNullable<typeof x> => !!x);
+    const mine = all.filter((r) => inTarget.has(r.e.id));
+    const outside = all.filter((r) => !inTarget.has(r.e.id));
+    for (const r of mine) {
+      const pre = outside.find((o) => U(o.from) === U(r.to));
+      if (pre) F('GB-RENAME-ORDER', 'block', 'GB-RENAME-ORDER', { entity: r.e.name, from: pre.from, to: pre.to }, 'model', { entityId: r.e.id });
+    }
+    const taken = [...P.map((x) => x.phys), ...ents.map((x) => x.phys), ...(i.takenNames ?? [])].filter((p) => !bad(p));
+    const TR = orderRenames(mine.map((r) => ({ from: r.from, to: r.to })), taken);
+    if (TR.fail) F('GB-RENAME-TMP', 'block', 'GB-RENAME-TMP', { name: TR.fail, prefix: TR.fail.slice(0, 23) }, null);
+    renames = TR.out;
+    if (TR.out.length) {
+      L(`-- 테이블 이름 변경 ${TR.out.filter((r) => !r.tmp).length}건 — 겹치지 않는 순서${TR.out.some((r) => r.tmp) ? ' · 맞바꾸기는 임시 이름을 거침' : ''}`);
+      for (const r of TR.out) L(`${D.renameTable(SCH, r.from, r.to)}${r.tmp ? ' -- 임시 이름' : ''}`);
+    }
+  }
+
+  const colDef = (a: DdlAttr, withComment: boolean, pad = false) => {
+    const d = ex(a).def;
+    const rest = `${tS(a)}${d ? ` DEFAULT ${d}` : ''}${a.nn || a.pk ? ' NOT NULL' : ''}${withComment && D.inlineComments ? D.inlineColumnComment(commentOf(a)) : ''}`;
+    const p = disp(a.phys);
+    return pad ? `${p}${' '.repeat(Math.max(1, 20 - p.length))}${rest}` : `${p} ${rest}`;
+  };
+
+  /* 테이블마다 */
+  for (const e of target) {
+    const pr = pairs.get(e.id);
+    L(`-- ${oneLine(disp(e.phys))} ${oneLine(e.name)}`, e.id);
+    const n0 = lines.length;
+    if (alter && pr) {
+      const T = e.phys;
+      if (pr.re) {
+        L(`-- 재추가: 운영 데이터 확인 필요 (같은 물리명 ${e.phys}을(를) 지우고 다시 만든 엔터티 — 기존 테이블에 맞춰 ALTER로 냅니다)`, e.id);
+        F('GB-READD', 'warn', 'GB-READD', { entity: e.name }, 'model', { entityId: e.id });
+      }
+      // 속성 짝짓기 — 안정 id(양쪽) → 물리명 → (id 없을 때만) 논리명
+      const old = pr.o.attrs;
+      const AP = new Map<string, { o: DdlAttr; re: boolean }>();
+      const usedA = new Set<DdlAttr>();
+      const step = (test: (a: DdlAttr, x: DdlAttr) => boolean) => {
+        for (const a of e.attrs) {
+          if (AP.has(a.id)) continue;
+          const o = old.find((x) => !usedA.has(x) && test(a, x));
+          if (o) { AP.set(a.id, { o, re: !!(a.id && o.id && a.id !== o.id) }); usedA.add(o); }
+        }
+      };
+      step((a, x) => !!a.id && a.id === x.id);
+      step((a, x) => !bad(a.phys) && !bad(x.phys) && U(a.phys) === U(x.phys));
+      step((a, x) => !(a.id && x.id) && x.name === a.name);
+      const CR = orderRenames(
+        e.attrs.map((a) => { const p = AP.get(a.id); return p && !p.re ? { from: p.o.phys, to: a.phys } : null; })
+          .filter((r): r is { from: string; to: string } => !!r && !bad(r.from) && !bad(r.to) && r.from !== r.to),
+        [...old.map((x) => x.phys), ...e.attrs.map((a) => a.phys)].filter((p) => !bad(p)),
+      );
+      if (CR.fail) F('GB-RENAME-TMP', 'block', 'GB-RENAME-TMP.col', { entity: e.name, name: CR.fail }, null, { entityId: e.id });
+      for (const r of CR.out) L(`${D.renameColumn(SCH, T, r.from, r.to)}${r.tmp ? ' -- 임시 이름' : ''}`, e.id);
+      for (const a of e.attrs) {
+        const ap = AP.get(a.id);
+        if (ap?.re) {
+          L(`-- 재추가: 운영 데이터 확인 필요 (컬럼 ${a.phys}을(를) 지우고 다시 추가함)`, e.id);
+          F('GB-READD', 'warn', 'GB-READD.col', { entity: e.name, attr: a.name }, 'model', { entityId: e.id, attrId: a.id });
+        }
+        if (!ap) {
+          L(D.addColumn(SCH, T, colDef(a, cm)), e.id);
+          if (cm && !bad(a.phys) && !D.inlineComments) L(D.columnComment(SCH, T, a.phys, commentOf(a)), e.id);
+          continue;
+        }
+        const o = ap.o;
+        const od = ex(o, B!.extra).def ?? '';
+        const ad = ex(a).def ?? '';
+        const typeCh = tS(o) !== tS(a);
+        const defCh = od !== ad;
+        const cmtCh = cm && !bad(a.phys) && (o.name !== a.name || (o.desc || '') !== (a.desc || ''));
+        if (D.wholeColumnModify) {
+          if (typeCh || defCh || cmtCh) L(D.modifyWhole(SCH, T, colDef(a, cm)), e.id);
+          continue;
+        }
+        if (typeCh) L(D.modifyType(SCH, T, a.phys, tS(a)), e.id);
+        if (defCh) L(D.modifyDefault(SCH, T, a.phys, ad || null), e.id);
+        if (cmtCh) L(D.columnComment(SCH, T, a.phys, commentOf(a)), e.id);
+      }
+      if (lines.length === n0) L(`-- 변경 없음 — ${bv(H.baseVer)} 확정본과 같습니다`, e.id);
+      continue;
+    }
+    // CREATE
+    const els: Array<{ text: string; note: string }> = e.attrs.map((a) => {
+      const isBad = bad(a.phys) || !VALID.test(a.phys);
+      const x = ex(a);
+      return { text: `  ${colDef(a, cm, true)}`, note: isBad ? ' -- 오류: 물리명 없음·무효' : x.s === 'ex' ? ` -- 예외: ${oneLine(x.exReason ?? '')}` : '' };
+    });
+    const nCols = els.length;
+    const pk = e.attrs.filter((a) => a.pk).map((a) => a.phys);
+    const tblOk = !bad(e.phys) && VALID.test(e.phys);
+    if (pk.length) {
+      const pkName = physName(i.naming.pk, { tableName: e.phys, entityStdName: e.phys }).name;
+      if (tblOk) lenCheck(pkName, e.name, 'model', { entityId: e.id });
+      els.push({ text: `  CONSTRAINT ${pkName} PRIMARY KEY (${pk.join(', ')})`, note: '' });
+    }
+    const colPhys = new Map(e.attrs.map((a) => [a.id, a.phys]));
+    (M.extra.entities?.[e.id]?.uks ?? []).forEach((u, k) => {
+      const cols = u.map((id) => colPhys.get(id)).filter((p): p is string => !!p);
+      if (!cols.length) return;
+      const ukName = `${e.phys}_UK${k + 1}`;
+      if (tblOk) lenCheck(ukName, e.name, 'model', { entityId: e.id });
+      els.push({ text: `  CONSTRAINT ${ukName} UNIQUE (${cols.join(', ')})`, note: '' });
+    });
+    L(`CREATE TABLE ${SCH}.${disp(e.phys)} (`, e.id);
+    els.forEach((x, k) => {
+      L(`${x.text}${k < els.length - 1 ? ',' : ''}${x.note}`, e.id);
+      if (k === nCols - 1 && !pk.length) L('  -- PK 없음', e.id);
+    });
+    if (!nCols && !pk.length) L('  -- PK 없음', e.id);
+    L(D.createEnd(cm && D.inlineComments ? commentOf(e) : null), e.id);
+    if (cm && !D.inlineComments) {
+      L(D.tableComment(SCH, disp(e.phys), commentOf(e)), e.id);
+      for (const a of e.attrs) if (!bad(a.phys)) L(D.columnComment(SCH, disp(e.phys), a.phys, commentOf(a)), e.id);
+    }
+  }
+
+  /* FK — CREATE에서만(BH-ddl-015) */
+  if (fkOn && !alter) {
+    for (const c of target) {
+      const rels = M.relations.filter((r) => r.to === c.id && byId.has(r.from));
+      const ok: Array<{ r: DdlRelation; p: DdlEntity; cols: string[]; pcols: string[] }> = [];
+      const notes: Array<{ key: string; text: string }> = [];
+      for (const r of rels) {
+        const p = byId.get(r.from)!;
+        const f = fkOf(r, byId, M.extra);
+        if (f.st === 'ok') ok.push({ r, p, cols: f.cols, pcols: f.pcols });
+        else if (f.st === 'ex') notes.push({ key: `${U(nm(p))}|${r.id}`, text: `-- FK 제외: ${oneLine(nm(c))} → ${oneLine(nm(p))} · ${oneLine(f.why)}` });
+        else if (f.st === 'miss') {
+          notes.push({ key: `${U(nm(p))}|${r.id}`, text: `-- FK 누락: ${oneLine(nm(c))} → ${oneLine(nm(p))} · ${oneLine(f.why)}` });
+          F('GB-FK-MISSING', 'warn', 'GB-FK-MISSING', { child: c.name, parent: p.name, why: f.why }, 'model', { entityId: c.id, relId: r.id });
+        }
+      }
+      ok.sort((a, b) => cmp(U(a.p.phys), U(b.p.phys)) || cmp(a.r.id, b.r.id));
+      const named = ok.map((x, k) => ({ ...x, name: physName(i.naming.fk, { childTable: c.phys, parentTable: x.p.phys, tableName: c.phys, entityStdName: c.phys, seq: k + 1 }).name }));
+      named.sort((a, b) => cmp(a.name, b.name));
+      for (const x of named) {
+        lenCheck(x.name, `${c.name} → ${x.p.name}`, 'model', { entityId: c.id, relId: x.r.id });
+        L(`ALTER TABLE ${SCH}.${c.phys} ADD CONSTRAINT ${x.name} FOREIGN KEY (${x.cols.join(', ')}) REFERENCES ${SCH}.${x.p.phys} (${x.pcols.join(', ')})${onDeleteClause(x.r.onDelete)};`, c.id);
+      }
+      notes.sort((a, b) => cmp(a.key, b.key)).forEach((n) => L(n.text, c.id));
+    }
+  }
+
+  if (i.opts.scope === 'sys') F('GB-SCOPE-SYS', 'block', 'GB-SCOPE-SYS', {}, null);
+  else if (!target.length) F('GB-EMPTY', 'block', 'GB-EMPTY', {}, null);
+
+  const gate: GateBResult = { block, warn, counts: { tables: target.length, relations: M.relations.length, block: block.length, warn: warn.length } };
+  return { lines, text: lines.map((l) => l.text).join('\n'), lineCount: lines.length, gate, renames };
+}
+
+/** DDL 생성(설계 §5.5) — 문장 순서: 머리 주석 → (ALTER) 테이블 이름 변경 → 테이블마다 주석 · CREATE/ALTER · 주석 문 → FK(CREATE) */
+export function ddl(input: DdlInput): DdlResult {
+  return buildDdl(input);
+}
