@@ -10,7 +10,7 @@ import { schema } from '@neodb/db';
 import { SNAP_HASH_LABEL_RE, type Role } from '@neodb/domain';
 import { addEntity, createDoc, SCHEMA_VER } from '@neodb/model-doc';
 import { seedCatalogDefaults } from '../../../../packages/db/src/catalog-seed.js';
-import { runTableDefQueue } from '../../../worker/src/outputs/table-def.js';
+import { runTableDefQueue, TABLE_DEF_LEASE_CLASS } from '../../../worker/src/outputs/table-def.js';
 import { startExportWake } from '../../../worker/src/outputs/table-def-wake.js';
 import { insertExport, ExportMismatchError } from '../../src/outputs/outputs.sql.js';
 import { PW, addUser, appUrl, interleave, startApi, until, type TestApi } from './api.js';
@@ -19,6 +19,7 @@ import { startMigratedPg, type TestPg } from './pg.js';
 // T-P2-702 통합 — outputs BE를 실제 DB(Testcontainers · 앱 계정 neodb_app)로. 시드 확정본이 없어(0009 legacy만) 시험 안에서
 // model.snapshots(origin submit) · model_versions · appr.documents 행을 넣어 확정본 · 결재 중 · 회수 사본을 만든다.
 
+const TM = schema.typeMaps;
 const X = schema.outputExports, AE = schema.auditEvents, US = schema.userSystems, MV = schema.modelVersions, SNAP = schema.snapshots, D = schema.documents, CP = schema.ydocCheckpoints;
 
 interface Acc { roles: Role[]; systems: string[]; kind?: 'in' | 'out' | 'aud' }
@@ -137,7 +138,8 @@ describe('통합: outputs BE(T-P2-702)', () => {
     expect(v.status, JSON.stringify(v.body)).toBe(200);
     expect(v.body.basis).toEqual({ kind: 'confirmed', ver: 1, docId: 'AP-A1', snapshotHash: `sha256:${HASH.a1}`, official: true });
     expect(v.body.basis).toHaveProperty('snapshotHash', expect.stringMatching(SNAP_HASH_LABEL_RE));
-    expect(v.body.provenance).toEqual({ snapshotHash: `sha256:${HASH.a1}`, typeRulesVer: 0, namingTemplate: { id: 'default', ver: 1 }, rendererVer: 1 });
+    // typeRulesVer = 실제 적용한 판(TP2702-06) — 시스템을 만들면 타입 매핑 행이 rev 1로 생긴다(사본 행 type_rules_ver 0과 다름)
+    expect(v.body.provenance).toEqual({ snapshotHash: `sha256:${HASH.a1}`, typeRulesVer: 1, namingTemplate: { id: 'default', ver: 1 }, rendererVer: 1 });
     expect(v.body.fileName).toBe('ERP_주문관리_v1.sql');
     const sqlText = v.body.sql as string;
     expect(sqlText).toContain(`-- 공식 DDL · 기준 v1 확정본 · 결재 AP-A1 · 스냅숏 sha256:${HASH.a1}`);
@@ -367,6 +369,100 @@ describe('통합: outputs BE(T-P2-702)', () => {
     expect([r.status, r.body.code]).toEqual([403, 'FORBIDDEN_STALE_PERMISSION']);
     expect((await pg.db.select().from(X)).length).toBe(before);
     await pg.db.insert(US).values({ userId: 'tmodin', systemCode: 'ERP' });
+  });
+
+  it('[BH-ddl-005] 수정 1 TP2702-01 — 작업본 조회 중 제출이 커밋돼도 한 DB 시점에서 읽어 결재 중 내용이 결재선 밖으로 나가지 않는다', async () => {
+    const r = await area('ERP', '경합');
+    await version(r, 1, 'edit', null);
+    const d0 = createDoc({ systemCode: 'ERP', area: r, ver: 1 });
+    addEntity(d0, { name: '공개표', phys: 'PUBLIC_T', attrs: [{ name: '번호', phys: 'NO', type: 'N', len: 4, pk: true, nn: true }] });
+    await pg.owner.db.insert(CP).values({ areaId: r, ver: 1, seq: 0, kind: 'manual', state: Buffer.from(Y.encodeStateAsUpdate(d0)), schemaVer: SCHEMA_VER });
+    // 끼어드는 제출 — 상태(edit)를 읽은 직후 다른 연결에서 커밋: 제출 사본 · review · 결재 문서 + 그 순간의 본문(새 체크포인트)
+    const submit = async () => {
+      addEntity(d0, { name: '제출표', phys: 'SECRET_T', attrs: [{ name: '번호', phys: 'NO', type: 'N', len: 4, pk: true, nn: true }] });
+      await pg.owner.db.transaction(async (tx) => {
+        const hash = createHash('sha256').update(randomUUID()).digest('hex');
+        const [s] = await tx.insert(SNAP).values({ areaId: r, ver: 1, hash, body: M_REVIEW as unknown as Record<string, unknown>, seq: 1, namingTemplateId: 'default', namingTemplateVer: 1, by: 'tmod' }).returning();
+        await tx.update(MV).set({ state: 'review', snapshotId: s!.id }).where(and(eq(MV.areaId, r), eq(MV.ver, 1)));
+        await tx.insert(CP).values({ areaId: r, ver: 1, seq: 1, kind: 'manual', state: Buffer.from(Y.encodeStateAsUpdate(d0)), schemaVer: SCHEMA_VER });
+        await tx.insert(D).values({ id: 'RQ-R1', type: 'model', step: 'da', line: ['da'], systemCode: 'ERP', req: 'tmod', key: `model:${r}:RQ-R1`, area: r, modelVer: 1, why: '확정 신청', snapshotId: s!.id, snapshotHash: hash });
+      });
+    };
+    const hook = interleave(api.pool, 'after', /"model_versions"."state" <> /, submit);
+    const v = await req('GET', `/areas/${r}/ddl?basis=work`, { who: 'tmod2' });
+    hook.off();
+    expect(hook.fired).toBe(true);
+    expect(v.status, JSON.stringify(v.body)).toBe(200);
+    expect(v.body.sql).toContain('PUBLIC_T');
+    expect(v.body.sql).not.toContain('SECRET_T');
+    // 커밋 뒤 조회는 결재 중 — 결재선 밖은 403, 신청자는 제출 사본
+    expect((await req('GET', `/areas/${r}/ddl?basis=work`, { who: 'tmod2' })).status).toBe(403);
+    expect((await req('GET', `/areas/${r}/compliance?basis=work`, { who: 'tmod2' })).status).toBe(403);
+    expect(((await req('GET', `/areas/${r}/ddl`, { who: 'tmod' })).body.basis as { kind: string }).kind).toBe('review');
+  });
+
+  it('[BH-ddl-027] 수정 1 TP2702-02 — snap 문서의 연결 사본이 다른 영역이면 404(본문을 쓰지 않음)', async () => {
+    const [cs] = await pg.db.select().from(SNAP).where(eq(SNAP.areaId, A.c));
+    await doc('RQ-X', A.a, 1, { id: cs!.id, hash: cs!.hash }, 'da');
+    const r = await req('GET', `/areas/${A.a}/ddl?snap=RQ-X`, { who: 'tmod' });
+    expect([r.status, r.body.code]).toEqual([404, 'NOT_FOUND']);
+    expect((await req('GET', `/areas/${A.a}/compliance?snap=RQ-X`, { who: 'tmod' })).status).toBe(404);
+    expect((await dl('tmod', A.a, { snap: 'RQ-X', expectedHash: `sha256:${cs!.hash}` })).status).toBe(404);
+    await pg.owner.db.update(D).set({ step: 'withdrawn', doneAt: new Date() }).where(eq(D.id, 'RQ-X'));
+  });
+
+  it('[BH-ddl-032] 수정 1 TP2702-03 — 완료 문서로 골라도 F-449: docId = 같은 사본의 열람 가능한 가장 최근 완료 문서, 못 보면 null', async () => {
+    const f = await area('ERP', '여러문서');
+    const s = (await version(f, 1, 'confirmed', M_OK))!;
+    await pg.owner.db.insert(D).values([
+      { id: 'AP-F1', type: 'model', step: 'done', line: ['da'], systemCode: 'ERP', req: 'tmod', key: `model:${f}:1`, area: f, modelVer: 1, why: 'x', createdAt: new Date('2026-01-01T00:00:00Z'), doneAt: new Date(), snapshotId: s.id, snapshotHash: s.hash },
+      { id: 'AP-F2', type: 'model', step: 'done', line: ['da'], systemCode: 'ERP', req: 'tmod', key: `model:${f}:2`, area: f, modelVer: 1, why: 'x', createdAt: new Date('2026-02-01T00:00:00Z'), doneAt: new Date(), snapshotId: s.id, snapshotHash: s.hash },
+    ]);
+    const a1 = await req('GET', `/areas/${f}/ddl?snap=AP-F1`, { who: 'tmod' });
+    expect(a1.body.basis).toEqual({ kind: 'confirmed', ver: 1, docId: 'AP-F2', snapshotHash: `sha256:${s.hash}`, official: true });
+    expect(a1.body.sql).toContain('결재 AP-F2');
+    const other = await req('GET', `/areas/${f}/ddl?snap=AP-F1`, { who: 'tmod2' });
+    expect([other.status, (other.body.basis as { docId: unknown }).docId]).toEqual([200, null]);
+    const k = await req('GET', `/areas/${f}/compliance?snap=AP-F1`, { who: 'tmod2' });
+    expect(k.body.basis).toMatchObject({ kind: 'confirmed', docId: null });
+  });
+
+  it('[OUT-R04] 수정 1 TP2702-06 — 실제 적용한 타입 규칙 판(지금 매핑 판)을 응답 · 산출물 행에 기록, worker는 그사이 판이 바뀌면 failed', async () => {
+    await pg.owner.db.insert(TM).values({ systemCode: 'ERP', rules: {}, rev: 5 }).onConflictDoUpdate({ target: TM.systemCode, set: { rev: 5 } });
+    try {
+      const v = await req('GET', `/areas/${A.a}/ddl`, { who: 'tmod' });
+      expect((v.body.provenance as { typeRulesVer: number }).typeRulesVer).toBe(5);
+      const r = await dl('tmod', A.a, { expectedHash: `sha256:${HASH.a1}` });
+      expect(r.status).toBe(200);
+      expect((await pg.db.select({ t: X.typeRulesVer }).from(X).where(eq(X.id, r.headers['x-export-id']!)))[0]!.t).toBe(5);
+      const c = await req('POST', `/areas/${A.a}/exports`, { who: 'tmod', body: { kind: 'table_def' }, idem: 'td-tr' });
+      expect(c.body.typeRulesVer).toBe(5);
+      await pg.owner.db.update(TM).set({ rev: 6 }).where(eq(TM.systemCode, 'ERP'));
+      expect(await runTableDefQueue({ db: pg.db, filesDir: files })).toMatchObject({ done: 0, failed: 1 });
+      expect((await req('GET', `/exports/${c.body.id}`, { who: 'tmod' })).body.status).toBe('failed');
+    } finally {
+      await pg.owner.db.update(TM).set({ rev: 1 }).where(eq(TM.systemCode, 'ERP'));
+    }
+  });
+
+  it('[OUT-R04] 수정 1 TP2702-07 — 오래 대기한 뒤 막 시작한 running 행은 쥔 worker가 있으면 회수하지 않고, 쥔 쪽이 사라지면 회수한다', async () => {
+    const [src] = await pg.db.select().from(X).where(eq(X.kind, 'table_def')).limit(1);
+    const id = randomUUID();
+    const rest: Record<string, unknown> = { ...src! };
+    for (const k of ['id', 'at', 'status', 'fileKey', 'fileSha256', 'bytes']) delete rest[k];
+    await pg.owner.db.insert(X).values({ ...(rest as typeof src & object), id, status: 'running', fileKey: null, fileSha256: null, bytes: null, at: new Date(Date.now() - 3 * 3600_000) });
+    const holder = await pg.pool.connect();
+    try {
+      await holder.query('select pg_advisory_lock($1, hashtext($2::text))', [TABLE_DEF_LEASE_CLASS, id]);
+      expect(await runTableDefQueue({ db: pg.db, filesDir: files })).toMatchObject({ stale: 0 });
+      expect((await pg.db.select({ s: X.status }).from(X).where(eq(X.id, id)))[0]!.s).toBe('running');
+    } finally {
+      holder.release(true); // worker가 죽은 것처럼 — 연결이 끊기면 세션 잠금이 풀린다
+    }
+    let stale = 0;
+    await until(async () => { stale += (await runTableDefQueue({ db: pg.db, filesDir: files })).stale; return stale > 0; }, '연결이 끊긴 뒤 회수', 10_000);
+    expect(stale).toBe(1);
+    expect((await pg.db.select({ s: X.status }).from(X).where(eq(X.id, id)))[0]!.s).toBe('failed');
   });
 
   it('[R-14][BH-ddl-001][BH-ddl-024][BH-ddl-025] 권한 — 9계정 조회 · 내려받기 · 범위 밖 시스템 403 FORBIDDEN_SCOPE', async () => {

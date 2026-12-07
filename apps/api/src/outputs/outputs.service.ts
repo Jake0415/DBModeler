@@ -138,7 +138,17 @@ async function takenNames(db: Q, area: AreaInfo): Promise<string[]> {
   return (rows.rows ?? (rows as unknown as Array<{ phys: string | null }>)).map((r) => r.phys).filter((p): p is string => !!p);
 }
 
-export interface BuiltDdl { result: DdlResult; sql: string; lineCount: number; lineEntity: (string | null)[]; namingTemplate: { id: string; ver: number }; namingFallback: boolean }
+export interface BuiltDdl { result: DdlResult; sql: string; lineCount: number; lineEntity: (string | null)[]; namingTemplate: { id: string; ver: number }; namingFallback: boolean; typeRulesVer: number }
+
+/**
+ * 실제 적용한 타입 규칙 판(TP2702-06) — 타입 규칙 판 이력(P3)이 없어 사본의 판(type_rules_ver)으로 다시 계산할 수 없다.
+ * 계산은 늘 지금 시스템 타입 매핑(type_maps.rev, 저장한 매핑이 없으면 기본 규칙 = 0)으로 하므로 기록 · 응답도 그 판을 쓴다.
+ */
+export const appliedTypeRulesVer = (rev: number | null): number => rev ?? 0;
+
+/** DDL 파일 이름 — 스키마 · 영역 조각 모두 경로 글자 정리(TP2702-08) */
+export const ddlName = (system: Pick<SystemInfo, 'schemaName'>, area: Pick<AreaInfo, 'name'>, ver: number, basis: DdlBasisKind, preset: DdlPreset): string =>
+  ddlFileName({ schema: safeFilePart(system.schemaName), area: safeFilePart(area.name), ver, basis, preset });
 
 /** rules ddl() 입력을 모아 만든다 — 사본 행의 판(명명 템플릿)을 다시 읽고, 없으면 시스템의 지금 판(§13.7 — 보고) */
 export async function buildDdl(db: Q, area: AreaInfo, system: SystemInfo, b: Basis, opts: DdlOpts): Promise<BuiltDdl> {
@@ -168,7 +178,7 @@ export async function buildDdl(db: Q, area: AreaInfo, system: SystemInfo, b: Bas
   const lineEntity = physLineEntities(result.lines);
   const lineCount = physLineCount(result.text);
   if (lineEntity.length !== lineCount) throw new Error(`물리 줄 수가 맞지 않습니다(${lineEntity.length} ≠ ${lineCount})`);
-  return { result, sql: result.text, lineCount, lineEntity, namingTemplate: ref, namingFallback };
+  return { result, sql: result.text, lineCount, lineEntity, namingTemplate: ref, namingFallback, typeRulesVer: appliedTypeRulesVer(tm.rev) };
 }
 
 const byPhysThenName = (a: { phys: string; name: string; id: string }, b: { phys: string; name: string; id: string }) => {
@@ -214,44 +224,58 @@ export function exportGate(b: BasisCtx, area: AreaInfo, action: string): void {
 export class OutputsService {
   constructor(@InjectDb() private readonly db: Db) {}
 
+  /**
+   * 조회는 읽기 전용 REPEATABLE READ 트랜잭션 하나(TP2702-01) — 버전 상태 · 결재 문서 열람 판정 · 작업본 본문(체크포인트 + 갱신) · 사본을
+   * 한 DB 시점에서 읽는다. 상태 edit를 읽은 뒤 제출이 커밋돼도 같은 시점의 본문만 보므로 결재 중 내용이 결재선 밖으로 나가지 않는다.
+   */
+  private read<T>(fn: (tx: DbTx) => Promise<T>): Promise<T> {
+    return this.db.transaction(fn, { isolationLevel: 'repeatable read', accessMode: 'read only' });
+  }
+
   /** 조회 공통 — 범위 → 기준 사본 */
-  private async view(me: Actor, areaId: string, q: BasisQuery, action: string) {
-    const b = await basisCtx(this.db, me);
-    const { area, system } = await areaFor(this.db, b, areaId, 'model.view', action);
-    const basis = await resolveBasis(this.db, b, area, system, q);
+  private async view(tx: DbTx, me: Actor, areaId: string, q: BasisQuery, action: string) {
+    const b = await basisCtx(tx, me);
+    const { area, system } = await areaFor(tx, b, areaId, 'model.view', action);
+    const basis = await resolveBasis(tx, b, area, system, q);
     return { b, area, system, basis };
   }
 
   async getDdl(me: Actor, areaId: string, q: Record<string, unknown>) {
     const { basis: bq, opts } = parseDdlQuery(q);
-    const { area, system, basis } = await this.view(me, areaId, bq, 'DDL을 조회');
-    const built = await buildDdl(this.db, area, system, basis, opts);
+    return this.read(async (tx) => {
+    const { area, system, basis } = await this.view(tx, me, areaId, bq, 'DDL을 조회');
+    const built = await buildDdl(tx, area, system, basis, opts);
     const scoped = scopedEntities(basis.model, opts.scope, opts.tables);
-    const pii = piiColumns(scoped, await personalDomains(this.db));
+    const pii = piiColumns(scoped, await personalDomains(tx));
     const tables = basis.model.entities.filter((e) => !e.ref && !e.del).map((e) => ({ id: e.id, phys: e.phys, name: e.name })).sort(byPhysThenName)
       .map((e) => ({ id: e.id, phys: e.phys || null, name: e.name }));
     return {
       basis: basisDto(basis), sql: built.sql, lineCount: built.lineCount, gate: built.result.gate,
-      provenance: { snapshotHash: basis.snapshotHash, typeRulesVer: basis.typeRulesVer, namingTemplate: built.namingTemplate, rendererVer: DDL_RENDERER_VER },
-      fileName: ddlFileName({ schema: system.schemaName, area: safeFilePart(area.name), ver: basis.ver, basis: basis.kind, preset: opts.preset }),
+      provenance: { snapshotHash: basis.snapshotHash, typeRulesVer: built.typeRulesVer, namingTemplate: built.namingTemplate, rendererVer: DDL_RENDERER_VER },
+      fileName: ddlName(system, area, basis.ver, basis.kind, opts.preset),
       tables, lineEntity: built.lineEntity, piiCount: pii.length,
     };
+    });
   }
 
   async getDdlGate(me: Actor, areaId: string, q: Record<string, unknown>) {
     const { basis: bq, opts } = parseDdlQuery(q);
-    const { area, system, basis } = await this.view(me, areaId, bq, 'DDL 점검을 조회');
-    const built = await buildDdl(this.db, area, system, basis, opts);
-    return { basis: basisDto(basis), gate: built.result.gate };
+    return this.read(async (tx) => {
+      const { area, system, basis } = await this.view(tx, me, areaId, bq, 'DDL 점검을 조회');
+      const built = await buildDdl(tx, area, system, basis, opts);
+      return { basis: basisDto(basis), gate: built.result.gate };
+    });
   }
 
   async getCompliance(me: Actor, areaId: string, q: Record<string, unknown>) {
     const bq = parseBasisQuery(q);
-    const { system, basis } = await this.view(me, areaId, bq, '준수율을 조회');
+    return this.read(async (tx) => {
+    const { system, basis } = await this.view(tx, me, areaId, bq, '준수율을 조회');
     const judge = judgeOf(basis.model);
     const policy = compliancePolicy(system);
     const c = complianceOf(basis.model, judge, policy);
     return { basis: basisDto(basis), ...c, entities: complianceEntities(basis.model, judge, policy) };
+    });
   }
 
   /**
@@ -277,10 +301,10 @@ export class OutputsService {
       if (pii.length && !input.reason) throw fail('VALIDATION_REQUIRED_INPUT', { label: '사유' }, { field: 'reason', detail: { piiCount: pii.length } });
       await recheckActor(tx, me, o, [{ pid: 'out.export', system: system.code }]);
       const kind = basis.kind as 'confirmed' | 'review';
-      const fileName = ddlFileName({ schema: system.schemaName, area: safeFilePart(area.name), ver: basis.ver, basis: kind, preset: input.opts.preset });
+      const fileName = ddlName(system, area, basis.ver, kind, input.opts.preset);
       const buf = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(built.sql, 'utf8')]);
       const row = await insertExport(tx, {
-        kind: 'ddl', system, areaId: area.id, basis: { ...basis, namingTemplate: built.namingTemplate }, preset: input.opts.preset,
+        kind: 'ddl', system, areaId: area.id, basis: { ...basis, namingTemplate: built.namingTemplate, typeRulesVer: built.typeRulesVer }, preset: input.opts.preset,
         options: { scope: input.opts.scope, tables: input.opts.tables, comments: input.opts.comments, fk: input.opts.fk },
         fileName, fileSha256: createHash('sha256').update(buf).digest('hex'), bytes: buf.length, lineCount: built.lineCount, piiCols: pii,
         reason: input.reason, by: me.id, status: 'done', rendererVer: DDL_RENDERER_VER,

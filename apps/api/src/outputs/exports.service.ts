@@ -10,7 +10,8 @@ import { filesDir, keyPath, recheckActor } from '../model-imports/access.js';
 import { DOC_COLS, loadHist, toApprovalDoc, type DocRow } from '../approvals/approvals.sql.js';
 import { canUserSeeDoc } from '@neodb/rules';
 import { REVIEW_STEPS, areaFor, basisCtx, resolveBasis, type BasisCtx, type BasisQuery } from './basis.js';
-import { badFormat, checkDownloadable, exportGate, malformed, type FileReply, type WriteOrigin } from './outputs.service.js';
+import { systemTypeMap } from '../model-imports/plan-context.js';
+import { appliedTypeRulesVer, badFormat, checkDownloadable, exportGate, malformed, type FileReply, type WriteOrigin } from './outputs.service.js';
 import {
   contentDisposition, exportAct, exportWhy, insertExport, personalDomains, piiColumns, scopedEntities, tableDefFileName, toExport, userNames, writeAudit, type ExportDto, type ExportRow,
 } from './outputs.sql.js';
@@ -40,11 +41,21 @@ export function parseCreate(v: unknown): CreateInput {
 }
 
 /** 목록 커서 — (at 마이크로초 문자열, id) base64url */
-const encodeCursor = (at: string, id: string) => Buffer.from(JSON.stringify([at, id])).toString('base64url');
-function decodeCursor(c: string): { at: string; id: string } {
+export const encodeCursor = (at: string, id: string) => Buffer.from(JSON.stringify([at, id])).toString('base64url');
+const CURSOR_AT_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/;
+const CURSOR_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+/** 커서 해석(TP2702-09) — DB에 보내기 전에 시각(마이크로초 UTC · 실제 날짜) · UUID를 엄격히 본다. 틀리면 400 VALIDATION_MALFORMED(field cursor) */
+export function decodeCursor(c: string): { at: string; id: string } {
   try {
-    const [at, id] = JSON.parse(Buffer.from(c, 'base64url').toString('utf8')) as [unknown, unknown];
-    if (typeof at === 'string' && typeof id === 'string' && /^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(at) && /^[0-9a-f-]{36}$/.test(id)) return { at, id };
+    const v = JSON.parse(Buffer.from(c, 'base64url').toString('utf8')) as unknown;
+    if (Array.isArray(v) && v.length === 2 && typeof v[0] === 'string' && typeof v[1] === 'string') {
+      const [at, id] = v as [string, string];
+      if (CURSOR_AT_RE.test(at) && CURSOR_ID_RE.test(id)) {
+        const d = new Date(`${at.slice(0, 23)}Z`);
+        // 2026-02-30처럼 없는 날짜는 Date가 넘겨 계산하므로 다시 글로 맞춰 본다
+        if (!Number.isNaN(d.getTime()) && d.toISOString().slice(0, 19) === at.slice(0, 19)) return { at, id };
+      }
+    }
   } catch { /* 아래 */ }
   throw fail('VALIDATION_MALFORMED', undefined, { field: 'cursor' });
 }
@@ -90,8 +101,10 @@ export class ExportsService {
       const pii = piiColumns(scopedEntities(basis.model, 'area', []), await personalDomains(tx));
       if (pii.length && !input.reason) throw fail('VALIDATION_REQUIRED_INPUT', { label: '사유' }, { field: 'reason', detail: { piiCount: pii.length } });
       await recheckActor(tx, me, o, [{ pid: 'out.export', system: system.code }]);
+      // TP2702-06 — worker가 만들 때 쓰는 판 = 지금 시스템 타입 매핑 판(사본 판으로 다시 계산할 수 없다). worker는 그사이 판이 바뀌면 failed
+      const tm = await systemTypeMap(tx, system.code, system.dbms);
       const row = await insertExport(tx, {
-        kind: 'table_def', system, areaId: area.id, basis, preset: null, options: { scope: 'area' },
+        kind: 'table_def', system, areaId: area.id, basis: { ...basis, typeRulesVer: appliedTypeRulesVer(tm.rev) }, preset: null, options: { scope: 'area' },
         fileName: tableDefFileName({ area: area.name, ver: basis.ver, basis: basis.kind }), fileSha256: null, bytes: null, lineCount: null,
         piiCols: pii, reason: input.reason, by: me.id, status: 'queued', rendererVer: DDL_RENDERER_VER,
       });

@@ -183,10 +183,18 @@ async function docBasis(db: Q, b: BasisCtx, area: AreaInfo, sys: SystemInfo, doc
   const [d] = (lock ? await q.for('share') : await q) as DocRow[];
   if (!d || d.type !== 'model' || d.area !== area.id) throw fail('NOT_FOUND');
   const step = endedStep(d.step);
-  if (!(await canSee(db, b, d))) throw forbiddenCopy(step);
+  const kind: DdlBasisKind = isReview(d.step) ? 'review' : step ? 'ended' : 'confirmed';
   const [link] = await db.select({ snapshotId: D.snapshotId, snapshotHash: D.snapshotHash }).from(D).where(eq(D.id, d.id));
   const s = link?.snapshotId ? await snapshotRow(db, link.snapshotId) : null;
-  const kind: DdlBasisKind = isReview(d.step) ? 'review' : step ? 'ended' : 'confirmed';
+  // TP2702-02 — 문서의 영역뿐 아니라 연결된 사본의 영역 · 해시도 요청 영역 · 문서 연결과 같아야 한다(본문을 쓰기 전에). 다르면 404
+  if (s && (s.areaId !== area.id || s.hash !== link!.snapshotHash)) throw fail('NOT_FOUND');
+  if (kind === 'confirmed' && s) {
+    // TP2702-03 — 완료 문서로 골라도 확정본 규칙(F-449): 범위 안이면 열고, docId = 같은 사본을 가리키는 완료 문서 중 열람할 수 있는 가장 최근(없으면 null)
+    const v = await versionRow(db, area.id, s.ver, lock);
+    const shown = await confirmedDoc(db, b, s.id);
+    return { kind, ver: s.ver, docId: shown?.id ?? null, official: true, doc: shown, versionState: v?.state ?? null, ...fromSnapshot(s, sys) };
+  }
+  if (!(await canSee(db, b, d))) throw forbiddenCopy(step);
   if (!s) {
     // 사본 행이 없는 이전 판 문서(0009 — snapshot_legacy, 해시만) — 빈 모델로 보여 준다(게이트 B GB-EMPTY가 막는다)
     const hex = link?.snapshotHash ?? null;

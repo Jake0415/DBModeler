@@ -7,7 +7,8 @@ import { createReadStream } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import ExcelJS from 'exceljs';
-import { and, asc, eq, lt, sql } from 'drizzle-orm';
+import { and, asc, eq } from 'drizzle-orm';
+import type pg from 'pg';
 import { schema, type Db } from '@neodb/db';
 import type { LogicalType } from '@neodb/domain';
 import { physType } from '@neodb/rules';
@@ -18,8 +19,12 @@ import { systemTypeMap } from '../intake/plan-context.js';
 export const TABLE_DEF_JOB = 'outputs.table_def';
 /** 안전망 — 알림을 놓쳐도 1분 안에 */
 export const TABLE_DEF_CRON = '* * * * *';
-/** 만든 지 이만큼 지났는데 running인 행은 죽은 작업으로 보고 failed(worker가 도중에 꺼진 경우 — 시작 시각 칸이 없어 행의 at 기준, 작업 시간 제한 900초보다 넉넉히) */
-export const TABLE_DEF_STALE_MS = 60 * 60_000;
+/**
+ * 작업 임대(TP2702-07) — 행을 잡는 트랜잭션 안에서 세션 advisory 잠금(TABLE_DEF_LEASE_CLASS, hashtext(id))을 걸고, 만드는 동안 그 연결을 쥔다.
+ * worker가 죽으면 연결이 끊겨 잠금이 풀린다. 회수는 running 행 중 잠금을 잡을 수 있는 것(= 쥔 worker가 없음)만 failed로 — 큐 등록 시각(at)과 무관.
+ * 시작 시각 칸이 없어도(마이그레이션 없음) 오래 대기한 뒤 막 시작한 행을 다른 worker가 failed로 만들지 않는다.
+ */
+export const TABLE_DEF_LEASE_CLASS = 7020;
 export const TABLE_DEF_HEADERS = ['컬럼명', '논리명', '타입', 'PK', '필수', '기본값', '도메인', '정의'] as const;
 export const TABLE_DEF_LIST_HEADERS = ['번호', '테이블명', '논리명', '컬럼 수', '설명'] as const;
 export const TABLE_DEF_LIST_SHEET = '목록';
@@ -92,8 +97,18 @@ export interface TableDefDeps {
   db: Db;
   filesDir: string;
   log?: { info(m: string, f?: Record<string, unknown>): void; warn(m: string, f?: Record<string, unknown>): void };
-  now?: () => number;
+  /** 임대 연결을 꺼낼 풀 — 없으면 db의 $client(drizzle node-postgres) */
+  pool?: pg.Pool;
 }
+
+const poolOf = (d: TableDefDeps): pg.Pool => {
+  const p = d.pool ?? (d.db as unknown as { $client?: pg.Pool }).$client;
+  if (!p) throw new Error('테이블 정의서 작업에 DB 풀이 없습니다');
+  return p;
+};
+
+/** 잡은 행 + 임대(그 연결의 세션 잠금) — 끝나면 release */
+interface Lease { row: typeof X.$inferSelect; release(): Promise<void> }
 
 async function logicalTypes(db: Db): Promise<LogicalType[]> {
   return (await db.select().from(LT).orderBy(asc(LT.ab))).map((r) => ({
@@ -107,16 +122,59 @@ const sha256File = (file: string) => new Promise<string>((res, rej) => {
   createReadStream(file).on('data', (b) => h.update(b)).on('error', rej).on('end', () => res(h.digest('hex')));
 });
 
-/** queued 행 하나를 잡아 running으로 — 없으면 null */
-async function claim(db: Db): Promise<typeof X.$inferSelect | null> {
-  const r = await db.execute<{ id: string }>(sql`
-    update ${X} set status = 'running'
-    where id = (select id from ${X} where status = 'queued' and kind = 'table_def' order by at, id for update skip locked limit 1)
-    returning id`);
-  const id = (r.rows ?? [])[0]?.id;
-  if (!id) return null;
-  const [row] = await db.select().from(X).where(eq(X.id, id));
-  return row ?? null;
+/** queued 행 하나를 잡아 running으로 + 같은 트랜잭션에서 임대 잠금 — 없으면 null */
+export async function claimTableDef(d: TableDefDeps): Promise<Lease | null> {
+  const c = await poolOf(d).connect();
+  let id: string | undefined;
+  try {
+    await c.query('begin');
+    const r = await c.query<{ id: string }>(`
+      update outputs.exports set status = 'running'
+      where id = (select id from outputs.exports where status = 'queued' and kind = 'table_def' order by at, id for update skip locked limit 1)
+      returning id`);
+    id = r.rows[0]?.id;
+    if (id) await c.query('select pg_advisory_lock($1, hashtext($2::text))', [TABLE_DEF_LEASE_CLASS, id]);
+    await c.query('commit');
+  } catch (e) {
+    await c.query('rollback').catch(() => {});
+    c.release(true);
+    throw e;
+  }
+  if (!id) { c.release(); return null; }
+  const leaseId = id;
+  const release = async () => {
+    try { await c.query('select pg_advisory_unlock($1, hashtext($2::text))', [TABLE_DEF_LEASE_CLASS, leaseId]); c.release(); } catch { c.release(true); }
+  };
+  const [row] = await d.db.select().from(X).where(eq(X.id, leaseId));
+  if (!row) { await release(); return null; }
+  return { row, release };
+}
+
+/** 쥔 worker가 없는 running 행 회수 → failed(파일 지움). 임대 잠금을 잡을 수 있으면 쥔 쪽이 없다 */
+export async function reclaimStale(d: TableDefDeps): Promise<number> {
+  const rows = await d.db.select({ id: X.id }).from(X).where(and(eq(X.kind, 'table_def'), eq(X.status, 'running')));
+  if (!rows.length) return 0;
+  const c = await poolOf(d).connect();
+  let n = 0;
+  try {
+    for (const { id } of rows) {
+      const got = (await c.query<{ ok: boolean }>('select pg_try_advisory_lock($1, hashtext($2::text)) as ok', [TABLE_DEF_LEASE_CLASS, id])).rows[0]?.ok;
+      if (!got) continue;
+      try {
+        const r = await c.query("update outputs.exports set status = 'failed' where id = $1 and status = 'running'", [id]);
+        if (r.rowCount) {
+          n++;
+          await fs.rm(keyPath(d.filesDir, `exports/${id}.xlsx.part`), { force: true }).catch(() => {});
+          d.log?.warn('테이블 정의서 작업을 회수했습니다 — 쥔 worker가 없음', { exportId: id });
+        }
+      } finally {
+        await c.query('select pg_advisory_unlock($1, hashtext($2::text))', [TABLE_DEF_LEASE_CLASS, id]);
+      }
+    }
+  } finally {
+    c.release();
+  }
+  return n;
 }
 
 /** 한 행 만들기 — done이면 파일 키, 실패면 failed(파일 지움) */
@@ -131,6 +189,9 @@ export async function buildOne(d: TableDefDeps, row: typeof X.$inferSelect): Pro
     const [types, tm, doms] = await Promise.all([
       logicalTypes(d.db), systemTypeMap(d.db, row.systemCode, row.dbms), d.db.select({ id: DOM.id, name: DOM.name }).from(DOM),
     ]);
+    // TP2702-06 — 행에 적힌 판(만들기 때 적용할 판) = 지금 타입 매핑 판이어야 그 판으로 만든 것이다. 그사이 바뀌었으면 failed(다시 만들기)
+    const applied = tm.rev ?? 0;
+    if (applied !== row.typeRulesVer) throw new Error(`타입 규칙 판이 바뀌었습니다(행 ${row.typeRulesVer} · 지금 ${applied}) — 다시 만드세요`);
     const domName = new Map(doms.flatMap((x) => [[x.id, x.name] as const, [x.name, x.name] as const]));
     const body = s.body as unknown as TableDefModel;
     const model: TableDefModel = { entities: Array.isArray(body.entities) ? body.entities : [], ...(body.extra ? { extra: body.extra } : {}) };
@@ -153,18 +214,20 @@ export async function buildOne(d: TableDefDeps, row: typeof X.$inferSelect): Pro
   }
 }
 
-/** 한 번 돌기 — 오래 running인 행 정리 → queued가 없을 때까지 하나씩 */
+/** 한 번 돌기 — 쥔 worker가 없는 running 행 회수 → queued가 없을 때까지 하나씩(만드는 동안 임대를 쥔다) */
 export async function runTableDefQueue(d: TableDefDeps, o: { signal?: AbortSignal; max?: number } = {}): Promise<{ done: number; failed: number; stale: number }> {
-  const now = d.now ?? Date.now;
-  const stale = await d.db.update(X).set({ status: 'failed' })
-    .where(and(eq(X.kind, 'table_def'), eq(X.status, 'running'), lt(X.at, new Date(now() - TABLE_DEF_STALE_MS)))).returning({ id: X.id });
+  const stale = await reclaimStale(d);
   let done = 0, failed = 0;
   for (let i = 0; i < (o.max ?? 1000) && !o.signal?.aborted; i++) {
-    const row = await claim(d.db);
-    if (!row) break;
-    if ((await buildOne(d, row)) === 'done') done++; else failed++;
+    const lease = await claimTableDef(d);
+    if (!lease) break;
+    try {
+      if ((await buildOne(d, lease.row)) === 'done') done++; else failed++;
+    } finally {
+      await lease.release();
+    }
   }
-  return { done, failed, stale: stale.length };
+  return { done, failed, stale };
 }
 
 export function createTableDefJob(getDeps: () => TableDefDeps): JobDefinition<Record<string, never>> {
