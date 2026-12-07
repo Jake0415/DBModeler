@@ -268,5 +268,12 @@
 | F-261 | T-P1-15a 재리뷰 5(TP115A-04 미해결 · 회귀) · D-026 | 2026-12-07 | 높음 | infra/neodb.sh:430 | [속도] 같은 st_dev의 별도 bind mount가 장치 비교를 통과(경계를 넘는 mv가 복사+삭제로 바뀌면 되돌림에서 게시 파일이 남음) · 홈이 다른 장치를 가리키는 허용된 링크면 링크 자체 장치를 읽어 정상 게시 거부. 제안: 실제 디렉터리 장치 검사 · 복사로 바뀌지 않는 rename | P6(설치기 마무리 — 출고 전 필수) | 열림 |
 | F-262 | T-P1-15a 재리뷰 5(TP115A-09 중간 · 15 낮음) · D-026 | 2026-12-07 | 중간 | infra/neodb.sh:185 · infra/release/INSTALL.md:43 | [속도] ① 쓰기 가능한 묶음을 (: <>) 로 한 번 연 뒤 exec에서 다시 연다 — 첫 fd를 검사 · 복사까지 유지 ② 문서는 sticky 폴더를 TMPDIR로 못 쓴다고 하나 코드는 root 소유 sticky를 허용 — 예외를 문서에 | P6(설치기 마무리) | 열림 |
 | F-263 | P1 G6(main 7229843) · T-P1-15a | 2026-12-07 | 중간 | scripts/test/release-bundle.test.ts | [속도] 묶음 시험이 vitest 단위 실행에서 약 30분(2181초) — 관문 · CI가 멈춘 듯 보이고 메모리 부담. 묶음 생성 한 번을 시험 사이에 공유하거나 느린 시험을 별도 명령(ci:slow)으로 분리 | P6(설치기 마무리) | 열림 |
+| F-264 | T-P1-25 리뷰(TP125-01) | 2026-12-07 | 중간 | e2e/rbac/standard-content-audit.spec.ts:64 | R-15 허용 계정 시험이 로그인한 계정의 ID · 역할을 /auth/me로 대조하지 않음 — 다른 허용 역할 세션이어도 통과 | P1 끝(G7 전) | 열림 |
+| F-265 | T-P1-25 리뷰(TP125-02) | 2026-12-07 | 중간 | e2e/rbac/standard-content-audit.spec.ts:106 | R-15 거부 계정 검사가 permissions.spec.ts와 중복 — 한 곳으로(permissions.spec의 템플릿 제목 [R-15]는 정적 수집에서 빠짐) | P1 끝(G7 전) | 열림 |
+| F-266 | T-P1-21 리뷰 중간 7(TP121-05 ~ 11) | 2026-12-07 | 중간 | e2e/behaviors/login.spec.ts | 원문: specs/T-P1-21-fix1.md ‘리뷰 결과 원문’ 절 | P1 끝(G7 전) | 열림 |
+| F-267 | T-P1-22 리뷰 중간 3 | 2026-12-07 | 중간 | e2e/behaviors/error.spec.ts | 원문: specs/T-P1-22-fix1.md ‘리뷰 결과 원문’ 절 | P1 끝(G7 전) | 열림 |
+| F-268 | T-P1-23 리뷰 중간 3 | 2026-12-07 | 중간 | e2e/behaviors/shell.spec.ts · uir.spec.ts | 원문: specs/T-P1-23-fix1.md ‘리뷰 결과 원문’ 절 | P1 끝(G7 전) | 열림 |
+| F-269 | T-P1-24 리뷰 중간 4 | 2026-12-07 | 중간 | e2e/behaviors/screens-p1.spec.ts | 원문: specs/T-P1-24-fix1.md ‘리뷰 결과 원문’ 절 | P1 끝(G7 전) | 열림 |
+| F-270 | D-027 · T-P1-25(R-04 화면 · API) | 2026-12-07 | 중간 | e2e/rbac/permissions.spec.ts | R-04의 변경 API 403 · 화면 흐리게+이유를 P2(T-P2-401) · P3(사전 · 도메인 그룹) 권한 감사에서 surface-map에 넣어 확인 | P2 · P3 권한 감사 | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).

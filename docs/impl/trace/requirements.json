@@ -1,6 +1,6 @@
 {
  "note": "자동 생성 — node scripts/trace-extract.mjs. 직접 고치지 말고 출처 문서 · assign.json · behaviors/*.json 을 고친다.",
- "inputsHash": "3e97391050a983523b2963dd56aacef25e090ea1604a1602a256215e18141f39",
+ "inputsHash": "2a248e18b91367472b06a0c5b13da499f4b6246d56e2f48102fa9cd5f2cac219",
  "rows": [
   {
    "id": "DG-R01",
@@ -61,11 +61,11 @@
    "stage": "다이어그램",
    "wave": "W3",
    "source": "docs/spec/da-feature-spec/20-priority.md",
-   "phase": "P1",
+   "phase": "P2",
    "tasks": [
-    "T-P1-07"
+    "T-P2-204"
    ],
-   "note": "20 표: W0 공통 컴포넌트 규칙으로 흡수(입력창 기본값 전체 선택)",
+   "note": "D-027: 목업 사용처 dict-grid · dictionary(P2) — P1 화면에 기본값 전체 선택 입력 없음",
    "verify": "test"
   },
   {
@@ -624,12 +624,11 @@
    "title": "범위(전체/선택/주제영역)는 암묵 결정 금지",
    "basis": "F-22, OUT-02, LG-08",
    "source": "docs/spec/da-feature-spec/20-priority.md §2.2",
-   "phase": "P1",
+   "phase": "P2",
    "tasks": [
-    "T-P1-07",
-    "T-P1-16"
+    "T-P2-703"
    ],
-   "note": "공통 UI 규칙 — 공용 컴포넌트(T-P1-07)에서 구현, 상태 전수 E2E(T-P1-16)와 단계별 UX 비교로 모든 화면에 적용 확인",
+   "note": "D-027: 범위 고르기가 처음 쓰이는 화면 = DDL 출력 scope-chips(T-P2-703). 공통 규칙은 그 뒤 화면마다 UX 비교로 확인",
    "verify": "test"
   },
   {
@@ -652,12 +651,11 @@
    "title": "긴 작업은 비동기 + 진행률, UI 멈춤 금지",
    "basis": "F-20",
    "source": "docs/spec/da-feature-spec/20-priority.md §2.2",
-   "phase": "P1",
+   "phase": "P2",
    "tasks": [
-    "T-P1-07",
-    "T-P1-16"
+    "T-P2-303"
    ],
-   "note": "공통 UI 규칙 — 공용 컴포넌트(T-P1-07)에서 구현, 상태 전수 E2E(T-P1-16)와 단계별 UX 비교로 모든 화면에 적용 확인",
+   "note": "D-027: 긴 작업 진행률이 처음 쓰이는 화면 = 엑셀 정의서 가져오기(T-P2-303). 공통 규칙은 그 뒤 화면마다 UX 비교로 확인",
    "verify": "test"
   },
   {
@@ -666,12 +664,12 @@
    "title": "다단계 작업은 미리보기 → 확정 한 흐름 (숨은 단계 금지)",
    "basis": "F-21, F-31",
    "source": "docs/spec/da-feature-spec/20-priority.md §2.2",
-   "phase": "P1",
+   "phase": "P2",
    "tasks": [
-    "T-P1-07",
-    "T-P1-16"
+    "T-P2-303",
+    "T-P2-504"
    ],
-   "note": "공통 UI 규칙 — 공용 컴포넌트(T-P1-07)에서 구현, 상태 전수 E2E(T-P1-16)와 단계별 UX 비교로 모든 화면에 적용 확인",
+   "note": "D-027: 미리보기 → 확정이 처음 쓰이는 화면 = 엑셀 가져오기(T-P2-303) · 표준 맞추기(T-P2-504). 공통 규칙은 그 뒤 화면마다 UX 비교로 확인",
    "verify": "test"
   },
   {
@@ -757,9 +755,10 @@
    "kind": "UI",
    "title": "알림 센터 · 제품 정보(버전·빌드·릴리스 노트·라이선스) · 단축키",
    "source": "docs/ux/02-flows.md",
-   "phase": "P1",
+   "phase": "P3",
    "tasks": [
-    "T-P1-07"
+    "T-P1-07",
+    "P3:알림"
    ],
    "verify": "test"
   },
@@ -900,9 +899,10 @@
    "kind": "UI",
    "title": "알림 센터 · 제품 정보(버전·빌드·릴리스 노트·라이선스) · 단축키",
    "source": "docs/ux/02-flows.md",
-   "phase": "P1",
+   "phase": "P3",
    "tasks": [
-    "T-P1-07"
+    "T-P1-07",
+    "P3:알림"
    ],
    "verify": "test"
   },
@@ -28734,9 +28734,9 @@
    ],
    "verify": "e2e",
    "source": "docs/impl/trace/behaviors/login.json",
-   "phase": "P1",
+   "phase": "P4",
    "tasks": [
-    "T-P1-08"
+    "P4:SSO · 메일 · 기한 만료"
    ]
   },
   {
@@ -29001,9 +29001,9 @@
    ],
    "verify": "e2e",
    "source": "docs/impl/trace/behaviors/login.json",
-   "phase": "P1",
+   "phase": "P4",
    "tasks": [
-    "T-P1-08"
+    "P4:SSO · 메일 · 기한 만료"
    ]
   },
   {
@@ -29020,9 +29020,9 @@
    ],
    "verify": "e2e",
    "source": "docs/impl/trace/behaviors/login.json",
-   "phase": "P1",
+   "phase": "P4",
    "tasks": [
-    "T-P1-08"
+    "P4:SSO · 메일 · 기한 만료"
    ]
   },
   {
@@ -29074,9 +29074,9 @@
    ],
    "verify": "e2e",
    "source": "docs/impl/trace/behaviors/login.json",
-   "phase": "P1",
+   "phase": "P4",
    "tasks": [
-    "T-P1-08"
+    "P4:SSO · 메일 · 기한 만료"
    ]
   },
   {
@@ -29093,9 +29093,9 @@
    ],
    "verify": "e2e",
    "source": "docs/impl/trace/behaviors/login.json",
-   "phase": "P1",
+   "phase": "P4",
    "tasks": [
-    "T-P1-08"
+    "P4:SSO · 메일 · 기한 만료"
    ]
   },
   {
@@ -29110,9 +29110,9 @@
    ],
    "verify": "e2e",
    "source": "docs/impl/trace/behaviors/login.json",
-   "phase": "P1",
+   "phase": "P4",
    "tasks": [
-    "T-P1-08"
+    "P4:SSO · 메일 · 기한 만료"
    ]
   },
   {
@@ -29129,9 +29129,9 @@
    ],
    "verify": "e2e",
    "source": "docs/impl/trace/behaviors/login.json",
-   "phase": "P1",
+   "phase": "P4",
    "tasks": [
-    "T-P1-08"
+    "P4:SSO · 메일 · 기한 만료"
    ]
   },
   {
@@ -29149,9 +29149,9 @@
    ],
    "verify": "e2e",
    "source": "docs/impl/trace/behaviors/login.json",
-   "phase": "P1",
+   "phase": "P4",
    "tasks": [
-    "T-P1-08"
+    "P4:SSO · 메일 · 기한 만료"
    ]
   },
   {
@@ -29187,9 +29187,9 @@
    ],
    "verify": "e2e",
    "source": "docs/impl/trace/behaviors/login.json",
-   "phase": "P1",
+   "phase": "P4",
    "tasks": [
-    "T-P1-08"
+    "P4:SSO · 메일 · 기한 만료"
    ]
   },
   {
@@ -29352,9 +29352,9 @@
    ],
    "verify": "e2e",
    "source": "docs/impl/trace/behaviors/login.json",
-   "phase": "P1",
+   "phase": "P2",
    "tasks": [
-    "T-P1-08"
+    "T-P2-205"
    ]
   },
   {
