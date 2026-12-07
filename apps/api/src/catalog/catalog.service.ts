@@ -1,24 +1,447 @@
-import { HttpStatus, Injectable } from '@nestjs/common';
-import type { Actor } from '@neodb/domain';
-import { AppError } from '../common/errors.js';
+import { Injectable } from '@nestjs/common';
+import { and, asc, eq, isNull, ne, sql } from 'drizzle-orm';
+import { insertAudit, schema, type DbTx } from '@neodb/db';
+import { ROLE_NAME, type Actor, type AuditValues, type Dbms, type LogicalType, type NamingTemplate, type Role, type TypeMap } from '@neodb/domain';
+import { canUser, defaultTypeMap, defaultTypeRules, denyCodeOf, lookupDenyCode, namingPreview, permOf, typeFits, typeRulesError, visibleSystems, type NamingSample, type PermId, type RulesCtx } from '@neodb/rules';
+import { baseCtx } from '../auth/guards.js';
+import { InjectDb, type Db } from '../common/db.provider.js';
+import { AppError, fail } from '../common/errors.js';
+import {
+  areaIdOrNull, badFormat, encodeCursor, parseAreaCreate, parseAreaUpdate, parseIfMatch, parseListQuery, parseNamingPreview, parseSystemCreate,
+  parseSystemUpdate, parseTypeMapUpdate, systemCodeOrNull, type ListQuery,
+} from './catalog-input.js';
 
 /** 쓰기 요청의 출처 — 감사 IP와 이 요청 세션의 rev(세션이 없으면 null) */
 export interface WriteOrigin { ip: string | null; rev: number | null }
 
-const notYet = () => new AppError(HttpStatus.INTERNAL_SERVER_ERROR, 'SERVER_INTERNAL', '요청을 처리하지 못했습니다. 아직 구현하지 않았습니다. 잠시 후 다시 시도하세요');
+const SYS = schema.systems, AREA = schema.areas, MV = schema.modelVersions, NT = schema.namingTemplates, LT = schema.logicalTypes, TM = schema.typeMaps;
+const U = schema.users, UR = schema.userRoles, US = schema.userSystems;
 
-/** catalog — 껍데기(T-P2-404 첫 커밋: 계약 · 생성물만). 다음 커밋에서 채운다 */
+/** 응답 모양(계약 조각 System · Area · ModelVersion · SystemTypeMap) */
+export interface SystemDto {
+  code: string; name: string; description: string; dbms: Dbms; dbmsVersion: string; schema: string;
+  naming: NamingTemplate; namingRef: { id: string; ver: number }; finalModel: boolean; rev: number;
+}
+export interface ModelVersionDto { ver: number; state: 'edit' | 'review' | 'confirmed'; baseVer: number | null; rev: number }
+export interface AreaDto { id: string; systemCode: string; name: string; description: string; owner: string | null; off: boolean; rev: number; version: ModelVersionDto }
+export interface TypeMapDto { systemCode: string; dbms: Dbms; types: Array<Omit<LogicalType, 'phys' | 'description' | 'dbms'> & { dbms: string | null }>; rules: TypeMap; rev: number }
+
+/** 시스템마다 고친 명명 템플릿의 판 id(바꾸면 새 판 — §13.7). 등록 때는 기관 기본 판(default · 1)을 가리킨다 */
+export const systemTemplateId = (code: string) => `sys-${code}`;
+
+const SYS_COLS = {
+  code: SYS.code, name: SYS.name, description: SYS.description, dbms: SYS.dbms, dbmsVersion: SYS.dbmsVersion, schemaName: SYS.schemaName,
+  finalModel: SYS.finalModel, rev: SYS.rev, tid: SYS.namingTemplateId, tver: SYS.namingTemplateVer,
+  table: NT.tablePattern, pk: NT.pkPattern, fk: NT.fkPattern, index: NT.indexPattern,
+};
+type SysRow = { code: string; name: string; description: string; dbms: Dbms; dbmsVersion: string; schemaName: string; finalModel: boolean; rev: number; tid: string; tver: number; table: string; pk: string; fk: string; index: string };
+const toSystem = (r: SysRow): SystemDto => ({
+  code: r.code, name: r.name, description: r.description, dbms: r.dbms, dbmsVersion: r.dbmsVersion, schema: r.schemaName,
+  naming: { table: r.table, pk: r.pk, fk: r.fk, index: r.index }, namingRef: { id: r.tid, ver: r.tver }, finalModel: r.finalModel, rev: r.rev,
+});
+
+/** 영역의 현재 버전 — 확정 안 된 버전, 없으면 마지막 확정 버전(조각 areasGet) */
+const CUR_VER = sql<ModelVersionDto>`(select json_build_object('ver', v.ver, 'state', v.state, 'baseVer', v.base_ver, 'rev', v.rev)
+  from ${MV} v where v.area_id = ${AREA.id} order by (v.state <> 'confirmed') desc, v.ver desc limit 1)`;
+const AREA_COLS = { id: AREA.id, systemCode: AREA.systemCode, name: AREA.name, description: AREA.description, owner: AREA.owner, off: AREA.off, rev: AREA.rev, version: CUR_VER };
+type AreaRow = { id: string; systemCode: string; name: string; description: string; owner: string | null; off: boolean; rev: number; version: ModelVersionDto };
+const toArea = (r: AreaRow): AreaDto => ({ ...r, version: { ver: Number(r.version.ver), state: r.version.state, baseVer: r.version.baseVer, rev: Number(r.version.rev) } });
+
+/** 이름 순 — DB 정렬 규칙(en_US.utf8 등)과 상관없이 한국어 순서로(목록은 걸러 낸 뒤 앱에서 자른다) */
+const KO = new Intl.Collator('ko');
+const byName = (a: { name: string }, b: { name: string }) => KO.compare(a.name, b.name);
+
+const notFound = () => fail('NOT_FOUND');
+const stale = () => fail('CONFLICT_STALE_REVISION');
+const duplicate = (field: 'code' | 'name') => fail('CONFLICT_DUPLICATE', { label: field === 'code' ? '시스템 코드' : '이름' }, { field });
+
+function uniqueViolation(e: unknown): string | null {
+  let c: unknown = e;
+  for (let i = 0; i < 4 && c && typeof c === 'object'; i++) {
+    const o = c as { code?: unknown; constraint?: unknown; cause?: unknown };
+    if (o.code === '23505') return typeof o.constraint === 'string' ? o.constraint : '';
+    c = o.cause;
+  }
+  return null;
+}
+
+/** 실행자 · 담당 후보를 DB에서(사용자 · 역할 · 담당 시스템 한 문장 — session.service actorOf와 같은 모양) */
+async function loadActor(db: Db | DbTx, id: string): Promise<(Actor & { sessRev: number }) | null> {
+  const [r] = await db.select({
+    u: U,
+    roles: sql<Role[]>`coalesce((select array_agg(r.role) from ${UR} r where r.user_id = ${U.id}), '{}')`,
+    systems: sql<string[]>`coalesce((select array_agg(y.system_code) from ${US} y where y.user_id = ${U.id}), '{}')`,
+  }).from(U).where(eq(U.id, id));
+  if (!r) return null;
+  const u = r.u;
+  return { id: u.id, name: u.name, roles: r.roles, systems: r.systems, status: u.status, kind: u.kind, until: u.until ?? undefined, viewScope: u.viewScope ?? undefined, pwTemp: u.pwTemp, sessRev: u.sessRev };
+}
+
+/**
+ * catalog(T-P2-404) — 시스템 · 업무 영역 · 명명 템플릿 · 시스템 타입 매핑.
+ * 권한은 두 번: 컨트롤러 가드(@Can — 대상 없이) + 여기서 실행 직전 대상 시스템까지(denyCodeOf · lookupDenyCode — 범위 밖 403 FORBIDDEN_SCOPE · 범위 안 없음 404).
+ * 쓰기는 트랜잭션 안에서 실행자를 DB에서 다시 읽어 같은 판정(그사이 권한 회수 → 403 FORBIDDEN_STALE_PERMISSION, 세션 rev 바뀜 → 401 SESSION_REVOKED).
+ * 감사는 업무 변경과 같은 트랜잭션(§13.5) — 감사 쓰기가 실패하면 전부 되돌리고 500 SERVER_AUDIT_FAILED.
+ */
 @Injectable()
 export class CatalogService {
-  listSystems(_a: Actor, _q: Record<string, unknown>): Promise<unknown> { return Promise.reject(notYet()); }
-  createSystem(_a: Actor, _b: unknown, _o: WriteOrigin): Promise<{ rev: number }> { return Promise.reject(notYet()); }
-  getSystem(_a: Actor, _c: string): Promise<{ rev: number }> { return Promise.reject(notYet()); }
-  updateSystem(_a: Actor, _c: string, _m: string | undefined, _b: unknown, _o: WriteOrigin): Promise<{ rev: number }> { return Promise.reject(notYet()); }
-  previewNaming(_a: Actor, _c: string, _b: unknown): Promise<unknown> { return Promise.reject(notYet()); }
-  listAreas(_a: Actor, _c: string, _q: Record<string, unknown>): Promise<unknown> { return Promise.reject(notYet()); }
-  createArea(_a: Actor, _c: string, _b: unknown, _o: WriteOrigin): Promise<{ rev: number }> { return Promise.reject(notYet()); }
-  getArea(_a: Actor, _id: string): Promise<{ rev: number }> { return Promise.reject(notYet()); }
-  updateArea(_a: Actor, _id: string, _m: string | undefined, _b: unknown, _o: WriteOrigin): Promise<{ rev: number }> { return Promise.reject(notYet()); }
-  getTypeMap(_a: Actor, _c: string): Promise<{ rev: number }> { return Promise.reject(notYet()); }
-  updateTypeMap(_a: Actor, _c: string, _m: string | undefined, _b: unknown, _o: WriteOrigin): Promise<{ rev: number }> { return Promise.reject(notYet()); }
+  constructor(@InjectDb() private readonly db: Db) {}
+
+  // ---- 판정
+
+  private ctx(areaSystem: Record<string, string> = {}): RulesCtx {
+    return { ...baseCtx(), systemOfArea: (a) => areaSystem[a] ?? null };
+  }
+
+  /** 거부 코드 → 오류(FORBIDDEN 문구는 가드와 같은 결 — 조치 이름) */
+  private deny(code: 'FORBIDDEN' | 'FORBIDDEN_SCOPE' | 'NOT_FOUND', action: string, pid: PermId): AppError {
+    if (code === 'NOT_FOUND') return notFound();
+    if (code === 'FORBIDDEN_SCOPE') return fail('FORBIDDEN_SCOPE', { action });
+    const who = permOf(pid).roles.filter((r) => r !== '*').map((r) => ROLE_NAME[r as keyof typeof ROLE_NAME]).join(' · ') || '사용 중인 계정';
+    return fail('FORBIDDEN', { roles: who, action }, { detail: { perm: pid } });
+  }
+
+  /** 직접 조회 · 대상 시스템이 있는 쓰기 — 대상이 없어도 권한 먼저(lookupDenyCode). code = null(형식 틀림)은 없는 시스템 */
+  private async systemGate(actor: Actor, pid: PermId, code: string | null, action: string, tx: Db | DbTx = this.db): Promise<string> {
+    const exists = code !== null && (await tx.select({ c: SYS.code }).from(SYS).where(and(eq(SYS.code, code), isNull(SYS.deletedAt)))).length > 0;
+    const d = lookupDenyCode(this.ctx(), actor, pid, { system: code ?? '' }, exists);
+    if (d) throw this.deny(d, action, pid);
+    return code!;
+  }
+
+  /** 영역 직접 조회 · 쓰기 — 없는 영역은 소속 시스템을 몰라 담당 범위 계정에게는 범위 밖(lookupDenyCode 규칙) */
+  private async areaGate(actor: Actor, pid: PermId, rawId: string, action: string, tx: Db | DbTx = this.db): Promise<{ id: string; systemCode: string }> {
+    const id = areaIdOrNull(rawId);
+    const [row] = id ? await tx.select({ id: AREA.id, systemCode: AREA.systemCode }).from(AREA).where(and(eq(AREA.id, id), isNull(AREA.deletedAt))) : [];
+    const ctx = this.ctx(row ? { [row.id]: row.systemCode } : {});
+    const d = lookupDenyCode(ctx, actor, pid, { area: id ?? rawId }, !!row);
+    if (d) throw this.deny(d, action, pid);
+    return row!;
+  }
+
+  /**
+   * 쓰기 트랜잭션 — 맨 앞에서 실행자를 DB에서 다시 읽어 같은 권한 · 대상으로 판정한다(가드 뒤 그사이 회수 · 중지 · 기한).
+   * 고유 제약 위반(경합)은 409로, 그 밖의 오류는 그대로.
+   */
+  private async write<T>(actor: Actor, origin: WriteOrigin, pid: PermId, system: string | null, fn: (tx: DbTx) => Promise<T>, dup?: (constraint: string) => AppError): Promise<T> {
+    try {
+      return await this.db.transaction(async (tx) => {
+        const fresh = await loadActor(tx, actor.id);
+        if (!fresh || origin.rev === null || fresh.sessRev !== origin.rev) throw fail('SESSION_REVOKED', undefined, { detail: { reason: 'stale' } });
+        if (!canUser(this.ctx(), fresh, pid, system ? { system } : undefined)) throw fail('FORBIDDEN_STALE_PERMISSION');
+        return fn(tx);
+      });
+    } catch (e) {
+      if (e instanceof AppError) throw e;
+      const c = uniqueViolation(e);
+      if (c !== null && dup) throw dup(c);
+      throw e;
+    }
+  }
+
+  private async audit(tx: DbTx, actor: Actor, origin: WriteOrigin, a: { act: string; target: string; why: string; sysCode: string; kind?: 'admin' | 'work'; before?: AuditValues | null; after?: AuditValues | null }, verb: string) {
+    try {
+      await insertAudit(tx, { actor: { id: actor.id, name: actor.name }, ip: origin.ip, kind: a.kind ?? 'admin', act: a.act, target: a.target, why: a.why, sysCode: a.sysCode, before: a.before ?? null, after: a.after ?? null });
+    } catch {
+      throw fail('SERVER_AUDIT_FAILED', { verb });
+    }
+  }
+
+  // ---- 시스템
+
+  private sysQuery(db: Db | DbTx) {
+    return db.select(SYS_COLS).from(SYS).innerJoin(NT, and(eq(NT.id, SYS.namingTemplateId), eq(NT.ver, SYS.namingTemplateVer)));
+  }
+  private async findSystem(db: Db | DbTx, code: string): Promise<SystemDto> {
+    const [r] = await this.sysQuery(db).where(and(eq(SYS.code, code), isNull(SYS.deletedAt)));
+    if (!r) throw notFound();
+    return toSystem(r as SysRow);
+  }
+
+  /**
+   * 시스템 목록 — 조회 범위 안 시스템만(visibleSystems — 범위 밖은 403이 아니라 빠진다, R-11).
+   * 정렬: 담당 시스템 먼저 → 이름(한국어 순) → 코드(R-18 — 첫 화면이 담당 시스템을 고르게). 시스템 수는 적어 걸러 낸 뒤 자른다(cursor = 마지막 코드).
+   */
+  async listSystems(actor: Actor, raw: Record<string, unknown>): Promise<{ items: SystemDto[]; nextCursor: string | null }> {
+    const d = denyCodeOf(this.ctx(), actor, 'model.view');
+    if (d) throw this.deny(d, '시스템 조회', 'model.view');
+    const q = parseListQuery(raw);
+    const rows = (await this.sysQuery(this.db).where(isNull(SYS.deletedAt)).orderBy(asc(SYS.name), asc(SYS.code))).map((r) => toSystem(r as SysRow));
+    const vis = new Set(visibleSystems(this.ctx(), actor, 'model.view', rows.map((r) => r.code)));
+    const mine = new Set(actor.systems);
+    const sorted = rows.filter((r) => vis.has(r.code)).sort((a, b) => Number(mine.has(b.code)) - Number(mine.has(a.code)) || byName(a, b) || (a.code < b.code ? -1 : 1));
+    return page(sorted, q, (r) => r.code);
+  }
+
+  async getSystem(actor: Actor, rawCode: string): Promise<SystemDto> {
+    const code = await this.systemGate(actor, 'model.view', systemCodeOrNull(rawCode), '시스템 조회');
+    return this.findSystem(this.db, code);
+  }
+
+  /**
+   * 시스템 등록(settings · Admin) — 코드 형식 · 이름/코드 서로 겹침(settings.html 328 · 355줄 — 409 CONFLICT_DUPLICATE field) ·
+   * 같은 트랜잭션에서 그 DBMS의 기본 타입 매핑(rules.defaultTypeMap — BH-settings-064) + 감사 ‘시스템 등록’.
+   * 같은 코드(삭제 보관 중 · 사용 중지 포함)는 기본 키로 막힌다. 영구 삭제 코드 예약은 범위 밖(뒤 단계).
+   */
+  async createSystem(actor: Actor, body: unknown, origin: WriteOrigin): Promise<SystemDto> {
+    const d = denyCodeOf(this.ctx(), actor, 'settings');
+    if (d) throw this.deny(d, '시스템 등록', 'settings');
+    const s = parseSystemCreate(body);
+    return this.write(actor, origin, 'settings', null, async (tx) => {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext('catalog.systems'))`);
+      await this.assertSystemUnique(tx, { code: s.code, name: s.name });
+      await tx.insert(SYS).values({ code: s.code, name: s.name, description: s.description, dbms: s.dbms, dbmsVersion: s.dbmsVersion, schemaName: s.schema, finalModel: s.finalModel, createdBy: actor.id });
+      const types = await this.logicalTypes(tx);
+      await tx.insert(TM).values({ systemCode: s.code, rules: defaultTypeMap(s.dbms, types), updatedBy: actor.id });
+      const db = `${s.dbms} ${s.dbmsVersion}`.trim();
+      await this.audit(tx, actor, origin, {
+        act: '시스템 등록', target: `${s.name} (${s.code})`, why: `${db} · 스키마 ${s.schema} — DBMS는 바꿀 수 없음 · ${s.dbms} 기본 타입 매핑`, sysCode: s.code,
+        before: null, after: { code: s.code, name: s.name, description: s.description, dbms: s.dbms, dbmsVersion: s.dbmsVersion, schema: s.schema, finalModel: s.finalModel },
+      }, '등록하');
+      return this.findSystem(tx, s.code);
+    }, (c) => duplicate(c === 'systems_live_name_uq' ? 'name' : 'code'));
+  }
+
+  /** 이름 · 코드 겹침(목업 sr-go · si-go) — 코드 = 다른 시스템 코드(삭제 보관 포함) · 다른 시스템 이름, 이름 = 살아 있는 다른 시스템 이름 · 다른 시스템 코드 */
+  private async assertSystemUnique(tx: DbTx, o: { code?: string; name?: string; except?: string }) {
+    const other = o.except ? ne(SYS.code, o.except) : undefined;
+    if (o.code !== undefined) {
+      if ((await tx.select({ c: SYS.code }).from(SYS).where(eq(SYS.code, o.code))).length) throw duplicate('code');
+      if ((await tx.select({ c: SYS.code }).from(SYS).where(and(eq(SYS.name, o.code), other))).length) throw duplicate('code');
+    }
+    if (o.name !== undefined) {
+      if ((await tx.select({ c: SYS.code }).from(SYS).where(and(eq(SYS.name, o.name), isNull(SYS.deletedAt), other))).length) throw duplicate('name');
+      if ((await tx.select({ c: SYS.code }).from(SYS).where(and(eq(SYS.code, o.name), other))).length) throw duplicate('name');
+    }
+  }
+
+  /**
+   * 시스템 정보 · 명명 템플릿 · 모델 확정 최종 승인 칸 수정(settings) — If-Match rev, 본문 dbms 400(parseSystemUpdate).
+   * 바뀐 것이 없으면 저장 · 감사 없이 지금 값. 명명 템플릿을 바꾸면 그 시스템 판 id(sys-코드)의 새 판(행은 바꾸지 않는다).
+   * 감사(같은 트랜잭션): 정보 ‘시스템 정보 수정’ · 명명 ‘설정 변경 — 명명 템플릿’ · 최종 승인 칸 ‘설정 변경 — 결재선’(전 → 후).
+   * 최종 승인 끄기(느슨해지는 변경)는 바로 적용 + 감사(D-033 — 기관 담당자 두 사람 확인은 P4).
+   */
+  async updateSystem(actor: Actor, rawCode: string, ifMatch: string | undefined, body: unknown, origin: WriteOrigin): Promise<SystemDto> {
+    const code = await this.systemGate(actor, 'settings', systemCodeOrNull(rawCode), '시스템 정보 수정');
+    const rev = parseIfMatch(ifMatch);
+    const p = parseSystemUpdate(body);
+    return this.write(actor, origin, 'settings', code, async (tx) => {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext('catalog.systems'))`);
+      const [locked] = await tx.select({ rev: SYS.rev }).from(SYS).where(and(eq(SYS.code, code), isNull(SYS.deletedAt))).for('update');
+      if (!locked) throw notFound();
+      if (locked.rev !== rev) throw stale();
+      const cur = await this.findSystem(tx, code);
+      const info = { name: p.name ?? cur.name, description: p.description ?? cur.description, dbmsVersion: p.dbmsVersion ?? cur.dbmsVersion, schema: p.schema ?? cur.schema };
+      const infoChanged = info.name !== cur.name || info.description !== cur.description || info.dbmsVersion !== cur.dbmsVersion || info.schema !== cur.schema;
+      const namingChanged = !!p.naming && (Object.keys(p.naming) as (keyof NamingTemplate)[]).some((k) => p.naming![k] !== cur.naming[k]);
+      const finalChanged = p.finalModel !== undefined && p.finalModel !== cur.finalModel;
+      if (!infoChanged && !namingChanged && !finalChanged) return cur;
+      if (info.name !== cur.name) await this.assertSystemUnique(tx, { name: info.name, except: code });
+      const set: Partial<typeof SYS.$inferInsert> = { name: info.name, description: info.description, dbmsVersion: info.dbmsVersion, schemaName: info.schema, rev: cur.rev + 1 };
+      if (finalChanged) set.finalModel = p.finalModel!;
+      if (namingChanged) {
+        const tid = systemTemplateId(code);
+        const [m] = await tx.select({ v: sql<number>`coalesce(max(${NT.ver}), 0)::int` }).from(NT).where(eq(NT.id, tid));
+        const ver = m!.v + 1;
+        const n = p.naming!;
+        await tx.insert(NT).values({ id: tid, ver, tablePattern: n.table, pkPattern: n.pk, fkPattern: n.fk, indexPattern: n.index, createdBy: actor.id });
+        set.namingTemplateId = tid;
+        set.namingTemplateVer = ver;
+      }
+      await tx.update(SYS).set(set).where(eq(SYS.code, code));
+      const target = `${info.name} (${code})`;
+      if (infoChanged) {
+        const line = (x: { name: string; dbmsVersion: string; schema: string; description: string }) => `${x.name} · ${`${cur.dbms} ${x.dbmsVersion}`.trim()} · ${x.schema} · ${x.description}`;
+        await this.audit(tx, actor, origin, {
+          act: '시스템 정보 수정', target, why: `${line(cur)} → ${line(info)}`, sysCode: code,
+          before: { name: cur.name, description: cur.description, dbmsVersion: cur.dbmsVersion, schema: cur.schema }, after: { ...info },
+        }, '저장하');
+      }
+      if (namingChanged) {
+        await this.audit(tx, actor, origin, {
+          act: '설정 변경 — 명명 템플릿', target, why: `${cur.namingRef.id} 판 ${cur.namingRef.ver} → ${set.namingTemplateId} 판 ${set.namingTemplateVer}`, sysCode: code,
+          before: { ...cur.naming }, after: { ...p.naming! },
+        }, '저장하');
+      }
+      if (finalChanged) {
+        const on = (b: boolean) => (b ? '모델 확정 최종 승인 사용' : '모델 확정 최종 승인 안 함');
+        await this.audit(tx, actor, origin, {
+          act: '설정 변경 — 결재선', target, why: `${on(cur.finalModel)} → ${on(p.finalModel!)} · 다음 신청부터 결재선이 바뀝니다 · 진행 중 문서는 신청 때 결재선 그대로`, sysCode: code,
+          before: { finalModel: cur.finalModel }, after: { finalModel: p.finalModel! },
+        }, '저장하');
+      }
+      return this.findSystem(tx, code);
+    }, (c) => duplicate(c === 'systems_name_code_uq' || c === 'systems_live_name_uq' ? 'name' : 'code'));
+  }
+
+  /** 명명 미리보기 — 지금 템플릿(전) · 보낸 템플릿(후) 이름 목록 · 길이 경고(warn). 저장 없음. 표본이 없으면 이 시스템 영역 이름으로 고른다 */
+  async previewNaming(actor: Actor, rawCode: string, body: unknown): Promise<{ dbms: Dbms; before: NamingTemplate; after: NamingTemplate; rows: ReturnType<typeof namingPreview> }> {
+    const code = await this.systemGate(actor, 'model.view', systemCodeOrNull(rawCode), '명명 미리보기');
+    const p = parseNamingPreview(body);
+    const cur = await this.findSystem(this.db, code);
+    const samples: NamingSample[] = p.samples ?? DEFAULT_SAMPLES;
+    return { dbms: cur.dbms, before: cur.naming, after: p.template, rows: namingPreview(cur.naming, p.template, samples, cur.dbms) };
+  }
+
+  // ---- 업무 영역
+
+  async listAreas(actor: Actor, rawCode: string, raw: Record<string, unknown>): Promise<{ items: AreaDto[]; nextCursor: string | null }> {
+    const code = await this.systemGate(actor, 'model.view', systemCodeOrNull(rawCode), '업무 영역 조회');
+    const q = parseListQuery(raw);
+    const rows = (await this.db.select(AREA_COLS).from(AREA).where(and(eq(AREA.systemCode, code), isNull(AREA.deletedAt)))).map((r) => toArea(r as AreaRow))
+      .sort((a, b) => byName(a, b) || (a.id < b.id ? -1 : 1));
+    return page(rows, q, (r) => r.id);
+  }
+
+  async getArea(actor: Actor, rawId: string): Promise<AreaDto> {
+    const a = await this.areaGate(actor, 'model.view', rawId, '업무 영역 조회');
+    return this.findArea(this.db, a.id);
+  }
+
+  private async findArea(db: Db | DbTx, id: string): Promise<AreaDto> {
+    const [r] = await db.select(AREA_COLS).from(AREA).where(and(eq(AREA.id, id), isNull(AREA.deletedAt)));
+    if (!r) throw notFound();
+    return toArea(r as AreaRow);
+  }
+
+  /** 담당 자격(목업 BH-system-027 ‘이 시스템을 편집할 수 있는 사용자’) — canUser(model.edit, 그 시스템). 아니면 400 field owner */
+  private async assertOwner(tx: DbTx, owner: string | null, system: string) {
+    if (owner === null) return;
+    const u = await loadActor(tx, owner);
+    if (!u || !canUser(this.ctx(), u, 'model.edit', { system })) throw badFormat('owner', '이 시스템을 편집할 수 있는 사용자만 담당으로 정할 수 있습니다');
+  }
+
+  /**
+   * 업무 영역 만들기(area.create — 모델러 · DA · Admin, 담당 시스템 · Admin 전체) — 이름 앞뒤 공백 정리, 같은 시스템 안 살아 있는 이름 중복 409(areas_live_name_uq).
+   * 모델 버전 ver 1 · edit는 DB 트리거(areas_first_version)가 같은 트랜잭션에서 쓴다 — 앱은 넣지 않는다. 감사 ‘업무 영역 만들기’.
+   */
+  async createArea(actor: Actor, rawCode: string, body: unknown, origin: WriteOrigin): Promise<AreaDto> {
+    const code = await this.systemGate(actor, 'area.create', systemCodeOrNull(rawCode), '업무 영역 만들기');
+    const p = parseAreaCreate(body);
+    return this.write(actor, origin, 'area.create', code, async (tx) => {
+      await this.assertOwner(tx, p.owner, code);
+      const [row] = await tx.insert(AREA).values({ systemCode: code, name: p.name, description: p.description, owner: p.owner, createdBy: actor.id }).returning({ id: AREA.id });
+      await this.audit(tx, actor, origin, {
+        act: '업무 영역 만들기', target: `${p.name} (${row!.id})`, why: `${code} · v1 작업 버전`, sysCode: code, kind: 'work',
+        before: null, after: { name: p.name, description: p.description, owner: p.owner },
+      }, '만들');
+      return this.findArea(tx, row!.id);
+    }, () => fail('CONFLICT_DUPLICATE', { label: '업무 영역 이름' }, { field: 'name' }));
+  }
+
+  /** 업무 영역 이름 · 설명 · 담당(area.info — 모델러 · Admin) — If-Match rev, 바뀐 것 없으면 저장 없이 200. 감사 ‘업무 영역 정보 수정’(목업 app.js 302줄 문구) */
+  async updateArea(actor: Actor, rawId: string, ifMatch: string | undefined, body: unknown, origin: WriteOrigin): Promise<AreaDto> {
+    const a = await this.areaGate(actor, 'area.info', rawId, '업무 영역 정보 수정');
+    const rev = parseIfMatch(ifMatch);
+    const p = parseAreaUpdate(body);
+    return this.write(actor, origin, 'area.info', a.systemCode, async (tx) => {
+      const [locked] = await tx.select({ rev: AREA.rev, name: AREA.name, description: AREA.description, owner: AREA.owner }).from(AREA)
+        .where(and(eq(AREA.id, a.id), isNull(AREA.deletedAt))).for('update');
+      if (!locked) throw notFound();
+      if (locked.rev !== rev) throw stale();
+      const next = { name: p.name ?? locked.name, description: p.description ?? locked.description, owner: p.owner === undefined ? locked.owner : p.owner };
+      const keys = (['name', 'description', 'owner'] as const).filter((k) => next[k] !== locked[k]);
+      if (!keys.length) return this.findArea(tx, a.id);
+      if (next.owner !== locked.owner) await this.assertOwner(tx, next.owner, a.systemCode);
+      await tx.update(AREA).set({ ...next, rev: locked.rev + 1 }).where(eq(AREA.id, a.id));
+      const LB = { name: '이름', description: '설명', owner: '담당' } as const;
+      const names = await this.userNames(tx, [locked.owner, next.owner]);
+      const show = (k: (typeof keys)[number], v: string | null) => (k === 'owner' ? (v ? names[v] ?? v : '—') : v || '—');
+      await this.audit(tx, actor, origin, {
+        act: '업무 영역 정보 수정', target: `${next.name} (${a.id})`, why: keys.map((k) => `${LB[k]} ${show(k, locked[k])} → ${show(k, next[k])}`).join(' · '),
+        sysCode: a.systemCode, kind: 'work',
+        before: Object.fromEntries(keys.map((k) => [k, locked[k]])), after: Object.fromEntries(keys.map((k) => [k, next[k]])),
+      }, '저장하');
+      return this.findArea(tx, a.id);
+    }, () => fail('CONFLICT_DUPLICATE', { label: '업무 영역 이름' }, { field: 'name' }));
+  }
+
+  private async userNames(tx: DbTx, ids: (string | null)[]): Promise<Record<string, string>> {
+    const want = ids.filter((x): x is string => !!x);
+    if (!want.length) return {};
+    const rows = await tx.select({ id: U.id, name: U.name }).from(U).where(sql`${U.id} in ${want}`);
+    return Object.fromEntries(rows.map((r) => [r.id, r.name]));
+  }
+
+  // ---- 타입 매핑
+
+  private async logicalTypes(db: Db | DbTx): Promise<LogicalType[]> {
+    const rows = await db.select().from(LT).orderBy(asc(LT.ab));
+    return rows.map((r) => ({
+      ab: r.ab, name: r.name, arg: r.arg, kind: r.kind, scope: r.scope, status: r.status, ...(r.dbms ? { dbms: r.dbms } : {}),
+      ...(r.phys ? { phys: r.phys as LogicalType['phys'] } : {}), description: r.description,
+    }));
+  }
+
+  private async typeMapOf(db: Db | DbTx, code: string): Promise<TypeMapDto> {
+    const [s] = await db.select({ dbms: SYS.dbms }).from(SYS).where(eq(SYS.code, code));
+    if (!s) throw notFound();
+    const [m] = await db.select({ rules: TM.rules, rev: TM.rev }).from(TM).where(eq(TM.systemCode, code));
+    const fit = (await this.logicalTypes(db)).filter((t) => typeFits(t, code, s.dbms));
+    const stored = (m?.rules ?? {}) as TypeMap;
+    const rules: TypeMap = {};
+    for (const t of fit) rules[t.ab] = stored[t.ab] ?? defaultTypeRules(s.dbms, t);
+    return {
+      systemCode: code, dbms: s.dbms, rules, rev: m?.rev ?? 1,
+      types: fit.map((t) => ({ ab: t.ab, name: t.name, arg: t.arg, kind: t.kind, dbms: t.dbms ?? null, scope: t.scope, status: t.status })),
+    };
+  }
+
+  async getTypeMap(actor: Actor, rawCode: string): Promise<TypeMapDto> {
+    const code = await this.systemGate(actor, 'model.view', systemCodeOrNull(rawCode), '타입 매핑 조회');
+    return this.typeMapOf(this.db, code);
+  }
+
+  /**
+   * 시스템 타입 매핑 수정(type.map — DA · 담당 시스템) — 사유 필수 · If-Match rev. 키는 이 시스템에 쓰는 논리 타입만(아니면 400 field = 축약명),
+   * 규칙 검사 rules.typeRulesError(실패 400 VALIDATION_FORMAT field = 축약명, detail.reason). 보낸 칸만 바꾸고 나머지는 저장된 값 그대로. 감사 ‘데이터 타입 — 시스템 매핑 변경’.
+   */
+  async updateTypeMap(actor: Actor, rawCode: string, ifMatch: string | undefined, body: unknown, origin: WriteOrigin): Promise<TypeMapDto> {
+    const code = await this.systemGate(actor, 'type.map', systemCodeOrNull(rawCode), '타입 매핑 수정');
+    const rev = parseIfMatch(ifMatch);
+    const p = parseTypeMapUpdate(body);
+    return this.write(actor, origin, 'type.map', code, async (tx) => {
+      const [s] = await tx.select({ dbms: SYS.dbms }).from(SYS).where(eq(SYS.code, code));
+      if (!s) throw notFound();
+      await tx.insert(TM).values({ systemCode: code, rules: {} }).onConflictDoNothing();
+      const [locked] = await tx.select({ rules: TM.rules, rev: TM.rev }).from(TM).where(eq(TM.systemCode, code)).for('update');
+      if (locked!.rev !== rev) throw stale();
+      const fit = new Map((await this.logicalTypes(tx)).filter((t) => typeFits(t, code, s.dbms)).map((t) => [t.ab, t]));
+      for (const [ab, list] of Object.entries(p.rules)) {
+        const t = fit.get(ab);
+        if (!t) throw badFormat(ab, '이 시스템에 쓰지 않는 논리 타입입니다');
+        const err = typeRulesError(list, t);
+        if (err) throw badFormat(ab, err);
+      }
+      const before = (locked!.rules ?? {}) as TypeMap;
+      const changed = Object.keys(p.rules).filter((ab) => JSON.stringify(before[ab] ?? null) !== JSON.stringify(p.rules[ab]));
+      if (!changed.length) return this.typeMapOf(tx, code);
+      await tx.update(TM).set({ rules: { ...before, ...p.rules }, rev: locked!.rev + 1, updatedAt: new Date(), updatedBy: actor.id }).where(eq(TM.systemCode, code));
+      await this.audit(tx, actor, origin, {
+        act: '데이터 타입 — 시스템 매핑 변경', target: `${code} · ${changed.join(', ')}`, why: p.reason, sysCode: code,
+        before: Object.fromEntries(changed.map((ab) => [ab, (before[ab] ?? null) as unknown as AuditValues[string]])),
+        after: Object.fromEntries(changed.map((ab) => [ab, p.rules[ab] as unknown as AuditValues[string]])),
+      }, '저장하');
+      return this.typeMapOf(tx, code);
+    });
+  }
+}
+
+/** 표본이 없을 때(작업본 표본 고르기는 모델 문서가 생기는 P2-5xx 몫) — 목업 settings.html 미리보기와 같은 결의 고정 표본 */
+const DEFAULT_SAMPLES: NamingSample[] = [
+  { entityStdName: 'CUST', classSuffix: '_M', areaAbbr: 'CM', parents: [], indexCount: 1 },
+  { entityStdName: 'ORDR', classSuffix: '_T', areaAbbr: 'OD', parents: ['CUST_M'], indexCount: 1 },
+];
+
+/** 정렬된 전체에서 cursor(마지막 키) 다음부터 limit개 — 모르는 키는 400(VALIDATION_MALFORMED field cursor) */
+function page<T>(all: T[], q: ListQuery, key: (x: T) => string): { items: T[]; nextCursor: string | null } {
+  let from = 0;
+  if (q.cursor !== null) {
+    const i = all.findIndex((x) => key(x) === q.cursor);
+    if (i < 0) throw fail('VALIDATION_MALFORMED', undefined, { field: 'cursor' });
+    from = i + 1;
+  }
+  const items = all.slice(from, from + q.limit);
+  const more = from + q.limit < all.length;
+  return { items, nextCursor: more && items.length ? encodeCursor(key(items[items.length - 1]!)) : null };
 }
