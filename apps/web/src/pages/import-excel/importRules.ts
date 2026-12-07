@@ -1,0 +1,248 @@
+/**
+ * 엑셀 정의서 가져오기(SC-36a) 순수 규칙 — 목업 docs/ux/mockups/import-excel.html.
+ * 검사 규칙은 서버가 판정한다(문제 문구 = 서버 msg 그대로). 화면은 서버 요약 · 계획 · 적용 가능 판정(commitGate)을 목업 문구로 옮길 뿐이다.
+ */
+import type { Area, ImportIssue, ImportIssueLevel, ImportTarget, Me, ModelImportPlan, PlanTable } from '@neodb/api-client';
+import { canUser } from '@neodb/rules';
+import { accessFor, meToActor, rulesCtxFor, type Access } from '../../session/access';
+
+/** 올리기 상한 — 목업 779줄 · 계약 업로드 10MiB */
+export const MAX_BYTES = 10 * 1024 * 1024;
+/** 읽는 중 묶음 상태 다시 묻기 간격(약 1초 — UIR-04) */
+export const POLL_MS = 1000;
+export const STEPS = ['파일', '가져올 위치', '검사 · 미리보기', '완료'] as const;
+export type Step = 1 | 2 | 3 | 4;
+export type Gate = ModelImportPlan['commitGate'];
+
+/** 목업 문구 */
+export const T = {
+  title: '모델 엑셀 가져오기(정의서)',
+  noRole: '모델러가 담당 시스템에서만 가져올 수 있습니다',
+  noCreate: '업무 영역을 만들 권한이 없습니다',
+  nameRequired: '이름을 입력하세요',
+  nameDup: '이 시스템에 같은 이름의 업무 영역이 있습니다(보관함 포함)',
+  areaLocked: '이 업무 영역은 지금 올릴 수 없습니다',
+  noEditable: '편집할 수 있는 업무 영역이 없습니다',
+  nameOrPerm: '이름이 겹치거나 만들 권한이 없습니다',
+  blockedToast: '그사이 같은 시스템의 다른 영역이 바뀌어 다시 검사했습니다 — 막는 오류를 확인하세요. 가져오지 않았습니다',
+  planChangedToast: '그사이 모델이 바뀌어 추가 · 제외 · 되살릴 대상이나 부모 연결이 달라졌습니다 — 바뀐 추가 계획을 확인한 뒤 다시 누르세요',
+  recheckToast: '같은 파일을 지금 모델 기준으로 다시 검사했습니다',
+  undoLocked: '권한 · 결재 상태가 바뀌어 되돌릴 수 없습니다(편집 권한 회수 · 확정 신청 · 잠금) — 모델에서 직접 고치세요.',
+  undoEdited: '가져온 뒤 다른 편집이 있어 되돌릴 수 없습니다 — 모델에서 직접 고치세요.',
+  undoDone: '가져오기를 취소했습니다 — 가져오기 전 상태로 돌렸습니다',
+  addOnly:
+    '엑셀의 새 테이블만 추가합니다. 같은 시스템에 논리명 또는 물리명이 같은 테이블이 이미 있으면 그 테이블은 건너뛰고(파일과 다른 점은 미리보기에서 펼쳐 봅니다), 기존 테이블 · 관계는 바꾸지 않습니다. 이 영역에서 지운 테이블 · 확정본에만 있는 테이블은 원래 엔터티로 되살려 파일 값으로 채웁니다.',
+} as const;
+
+/* ---------- ① 파일 ---------- */
+const typeText = (name: string) => `‘${name}’ — .xlsx 파일만 올릴 수 있습니다. 엑셀에서 ‘Excel 통합 문서(*.xlsx)’로 저장하세요`;
+const sizeText = (name: string) => `‘${name}’ — 10MB를 넘습니다. 불필요한 시트를 지워 주세요`;
+
+/** 고른 파일 검사(목업 777 ~ 779줄) — 문제 없으면 '' */
+export function fileProblem(f: { name: string; size: number }): string {
+  if (!/\.xlsx$/i.test(f.name)) return typeText(f.name);
+  if (f.size > MAX_BYTES) return sizeText(f.name);
+  return '';
+}
+
+/** 서버 업로드 거절(400 VALIDATION_FILE_TYPE · 413 VALIDATION_FILE_TOO_LARGE)도 같은 배너 문구 — 그 밖 코드는 '' */
+export function uploadFailText(name: string, code: string): string {
+  if (code === 'VALIDATION_FILE_TYPE') return typeText(name);
+  if (code === 'VALIDATION_FILE_TOO_LARGE') return sizeText(name);
+  return '';
+}
+
+const FILE_CODES = new Set(['FILE_UNREADABLE', 'FILE_UNZIP_TOO_LARGE', 'FILE_TOO_MANY_CELLS', 'FILE_READ_TIMEOUT']);
+/** 읽기 실패(failed) 배너 — 파일 자체를 못 읽음 = 목업 해석 실패 문구(784줄), 그 밖 = 서버 문제 문구 그대로 */
+export function failedText(name: string, errorCode: string | null, msg: string | null): string {
+  if (errorCode && !FILE_CODES.has(errorCode) && msg) return `‘${name}’ — ${msg}`;
+  return `‘${name}’은(는) 엑셀 파일로 읽을 수 없습니다 — .xlsx로 다시 저장해 올리세요`;
+}
+
+/** 새 업무 영역 이름 자동값(목업 772줄) — ?name= 우선 */
+export function defaultAreaName(file: string, q: string | null): string {
+  if (q) return q;
+  return (
+    file
+      .replace(/\.xlsx$/i, '')
+      .replace(/[_-]?(양식|검사결과).*$/, '')
+      .slice(0, 40) || '엑셀 가져오기'
+  );
+}
+
+/** 아래 고정 줄 버튼(목업 405 · 406줄) */
+export function navOf(step: Step): { back: boolean; next: boolean; cancel: boolean; nextText: string } {
+  return { back: step === 2 || step === 3, next: step === 2 || step === 3, cancel: step !== 4, nextText: step === 2 ? '다음: 검사 · 미리보기' : '가져오기' };
+}
+
+/* ---------- ② 가져올 위치 ---------- */
+/** 기존 영역 고르기의 흐림 이유(목업 lockWhy 152줄) — '' = 고를 수 있음 */
+export function areaReason(a: Area, canEdit: boolean): string {
+  if (a.version.state === 'review') return '결재 중';
+  if (a.version.state === 'confirmed') return '확정본 — 새 작업 버전을 먼저 시작';
+  if (!canEdit) return '편집 권한 없음';
+  return '';
+}
+
+/* ---------- 권한 ---------- */
+/** model.edit(담당 시스템) — 역할 없음 숨김 · 지금만 못 함 흐리게 + 목업 412줄 이유 */
+export function editAccess(me: Me, system: string, today: string): Access {
+  const now = meToActor(me);
+  if (canUser(rulesCtxFor(now, today), now, 'model.edit', { system })) return { state: 'show' };
+  const base = accessFor(me, 'model.edit', today);
+  if (base.state !== 'show') return base;
+  return { state: 'dim', reason: T.noRole };
+}
+
+/** 새 업무 영역 = 추가로 area.create — 없으면 ‘새 업무 영역’ 흐리게 + 목업 414줄 이유(F-014 — 마지막 단계 전에 알림) */
+export function createAccess(me: Me, system: string, today: string): Access {
+  const now = meToActor(me);
+  if (canUser(rulesCtxFor(now, today), now, 'area.create', { system })) return { state: 'show' };
+  return { state: 'dim', reason: T.noCreate };
+}
+
+/* ---------- ③ 검사 · 미리보기 ---------- */
+export interface Counts {
+  /** 전체 막는 오류(파일 · 시스템 테이블명) */
+  e: number;
+  /** 테이블을 막는 오류 행 */
+  x: number;
+  /** 빠지는(막힌) 테이블 */
+  out: number;
+  dup: number;
+  ok: number;
+  rev: number;
+  skip: number;
+  w: number;
+  cols: number;
+  rels: number;
+  tables: number;
+  /** 같은 시스템 다른 영역과 물리명이 같아 막힌 테이블 수 */
+  sysN: number;
+}
+
+export function countsOf(p: ModelImportPlan, issues: readonly ImportIssue[]): Counts {
+  const s = p.plan.summary;
+  return {
+    e: s.blocking,
+    x: s.errors,
+    out: s.excluded,
+    dup: s.dup,
+    ok: s.ok,
+    rev: s.revived,
+    skip: s.skipped,
+    w: s.warns,
+    cols: s.columns,
+    rels: s.relations,
+    tables: p.plan.tables.length,
+    sysN: new Set(issues.filter((i) => i.code === 'SYSTEM_TABLE_TAKEN').map((i) => i.tablePhys ?? `${i.sheet}:${i.row}`)).size,
+  };
+}
+
+/** 지금은 아무것도 못 가져옴 — 전체 막음 또는 새 영역에서 막힌 테이블을 아직 빼지 않음 */
+export const isStop = (gate: Gate): boolean => gate === 'blocked' || gate === 'needChoice';
+
+/** 상태 배지(목업 444줄) */
+export function stateBadges(gate: Gate, c: Counts): Array<{ t: string; cls: string }> {
+  if (gate === 'blocked') return [{ t: '막는 오류 있음 — 가져올 수 없음', cls: 'b-danger' }];
+  if (gate === 'needChoice') return [{ t: `막힌 테이블 ${c.out || c.x} — 빼고 가져오기를 고르거나 고쳐 올리기`, cls: 'b-danger' }];
+  if (c.out) return [{ t: `제외 ${c.out} — 빼고 추가`, cls: 'b-warning' }, ...(c.skip ? [{ t: `건너뜀 ${c.skip}`, cls: '' }] : [])];
+  if (c.skip) return [{ t: `건너뜀 ${c.skip} — 이미 있음`, cls: '' }];
+  if (c.w) return [{ t: '경고만 있음', cls: 'b-warning' }];
+  return [{ t: '문제 없음', cls: 'b-success' }];
+}
+
+export interface Card {
+  k: string;
+  v: number;
+  cls?: 'bad' | 'warn';
+  sub?: string;
+}
+
+/** 요약 카드(목업 448 ~ 451줄 · F-012 막히면 등록 0 · 26 §8-3) */
+export function summaryCards(gate: Gate, c: Counts): Card[] {
+  const blocked = isStop(gate);
+  const noShow = blocked ? c.tables - c.skip : c.out;
+  const noSub = blocked ? `오류 ${c.out} · 함께 막힘 ${c.ok}` : c.out ? `오류 ${c.out - c.dup} · 중복 ${c.dup}` : '';
+  const out: Card[] = [{ k: '등록 가능', v: blocked ? 0 : c.ok, ...(blocked ? { sub: '전체 막힘' } : c.rev ? { sub: `되살림 ${c.rev}` } : {}) }];
+  if (c.skip) out.push({ k: '건너뜀', v: c.skip, sub: '이미 있음' });
+  out.push({ k: '제외', v: noShow, ...(noShow ? { cls: 'bad' as const } : {}), ...(noSub ? { sub: noSub } : {}) });
+  out.push({ k: '컬럼', v: c.cols }, { k: '만들 관계', v: c.rels });
+  const errN = c.e + (blocked ? c.x : 0);
+  out.push({ k: '막는 오류', v: errN, ...(c.e || blocked ? { cls: 'bad' as const } : {}) });
+  out.push({ k: '경고', v: c.w, ...(c.w ? { cls: 'warn' as const } : {}) });
+  return out;
+}
+
+/** 요약 아래 한 줄(목업 451줄 xi-line) */
+export function summaryLine(gate: Gate, c: Counts): string {
+  const blocked = isStop(gate);
+  const okShow = blocked ? 0 : c.ok;
+  const noShow = blocked ? c.tables - c.skip : c.out;
+  const noSub = blocked ? `오류 ${c.out} · 함께 막힘 ${c.ok}` : c.out ? `오류 ${c.out - c.dup} · 중복 ${c.dup}` : '';
+  const head = `등록 가능 ${okShow}${blocked && !c.e ? '(막힌 테이블을 빼거나 고칠 때까지 전체 막힘)' : blocked ? '(파일 형식 · 시스템 테이블명 중복 — 전체 막힘)' : c.rev ? `(그중 원래 엔터티로 되살림 ${c.rev})` : ''}`;
+  return [head, c.skip ? `건너뜀 ${c.skip}(이미 있음)` : '', `제외 ${noShow}${noSub ? `(${noSub})` : ''}`, c.w ? `경고 ${c.w} — 가져온 뒤 모델 검증에서 다시 봅니다` : ''].filter(Boolean).join(' · ');
+}
+
+/**
+ * 아래 줄 · [가져오기] 흐림(목업 foot 409 ~ 416줄) — why가 있으면 흐리게 + 빨간 이유, 없으면 text(무엇을 추가하나).
+ * 판정 = 서버 commitGate + 권한(canUser). 목업의 ‘[검사 결과 표시된 엑셀 내려받기]로 위치를 확인’ 꼬리는 그 버튼이 P5(053 · 064)라 뺐다.
+ */
+export function footOf(o: { target: ImportTarget; gate: Gate; c: Counts; canEdit: boolean; canCreate: boolean; sysOff: string }): { why: string; text: string } {
+  const { c, gate } = o;
+  const isNew = o.target === 'new_area';
+  const why = o.sysOff
+    ? o.sysOff
+    : !o.canEdit
+      ? T.noRole
+      : gate === 'blocked'
+        ? c.sysN
+          ? `같은 시스템 다른 업무 영역에 있는 테이블 물리명 ${c.sysN}개 — 물리명은 시스템 안에서 유일해야 해서 이 파일은 가져올 수 없습니다. 엑셀에서 물리명을 바꾼 뒤 다시 올리세요`
+          : `막는 오류 ${c.e}건(파일 형식)을 엑셀에서 고친 뒤 다시 올리세요`
+        : gate === 'needChoice'
+          ? `막는 오류가 있는 테이블 ${c.out}개${c.x && !c.out ? `(오류 ${c.x}건)` : ''} — 엑셀에서 고쳐 다시 올리거나, 위의 [막힌 테이블만 빼고 가져오기]를 고르세요`
+          : gate === 'empty'
+            ? isNew
+              ? '가져올 테이블이 없습니다'
+              : c.out
+                ? '추가할 테이블이 없습니다 — 모두 이미 있거나 오류 · 중복으로 빠집니다'
+                : '추가할 테이블이 없습니다 — 모두 이 시스템에 이미 있습니다'
+            : isNew && !o.canCreate
+              ? T.noCreate
+              : '';
+  if (why) return { why, text: '' };
+  const lead = [c.skip ? `이미 있는 테이블 ${c.skip}개는 건너뛰고` : '', c.out ? `막힌 테이블 ${c.out}개는 빼고` : ''].filter(Boolean).join(', ');
+  const main = `${lead}${lead ? ' ' : ''}${c.ok}개를 추가합니다${c.rev ? `(그중 지운 테이블 ${c.rev}개는 원래 엔터티로 되살림)` : ''}`;
+  return { why: '', text: [main, c.w ? `경고 ${c.w}건은 표시만 하고 가져옵니다` : ''].filter(Boolean).join(' · ') };
+}
+
+const ORD: Record<ImportIssueLevel, number> = { err: 0, excluded: 1, skip: 2, warn: 3 };
+/** 문제 탭 정렬(목업 455줄) — 오류 → 오류 · 제외 → 건너뜀 → 경고, 같은 구분은 행 순 */
+export const sortIssues = (list: readonly ImportIssue[]): ImportIssue[] => list.slice().sort((a, b) => ORD[a.lv] - ORD[b.lv] || a.row - b.row || a.n - b.n);
+
+/** 문제 구분 배지(목업 456줄) — 막힘이 아니면 오류 행은 그 테이블만 빠지는 ‘오류 · 제외’ */
+export function issueBadge(lv: ImportIssueLevel, stop: boolean): { t: string; cls: string } {
+  if (lv === 'err' && stop) return { t: '오류', cls: 'b-danger' };
+  if (lv === 'err' || lv === 'excluded') return { t: '오류 · 제외', cls: 'b-danger' };
+  if (lv === 'skip') return { t: '건너뜀', cls: '' };
+  return { t: '경고', cls: 'b-warning' };
+}
+
+/** 테이블 탭 점검 배지(목업 463 ~ 467줄) */
+export function tableCheck(t: PlanTable, stop: boolean, hasPk: boolean): { t: string; cls: string } {
+  if (t.action === 'skip') return { t: '건너뜀 — 이미 있음', cls: '' };
+  if (t.action === 'exclude') return { t: `오류 — ${stop ? '등록 불가' : '제외'}`, cls: 'b-danger' };
+  if (t.revive) {
+    if (t.action === 'revive') return { t: `되살림 — ${t.revive.source === 'deleted' ? '지운 테이블' : `v${t.revive.ver ?? ''} 확정본에 있음`}`, cls: 'b-info' };
+    return { t: '새로 추가 — DROP/CREATE 주의', cls: 'b-warning' };
+  }
+  return hasPk ? { t: '정상', cls: 'b-success' } : { t: 'PK 없음', cls: 'b-warning' };
+}
+
+/** 이력 시각 — 2026-12-08 10:02 꼴(이 브라우저 시간대) */
+export function stamp(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '—';
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
