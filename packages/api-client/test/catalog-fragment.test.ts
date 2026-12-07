@@ -194,7 +194,7 @@ describe('[TP2401-02] model.view — 목록(걸러짐)과 직접 조회(403 · 4
     });
   });
 
-  it('[TP2401-02][RP-R01] 직접 조회 — 담당 밖 시스템은 403 FORBIDDEN_SCOPE, 없는 대상은 담당 시스템 범위 계정 403 FORBIDDEN_SCOPE · 기관 전체 범위 계정만 404', () => {
+  it('[TP2401-02][RP-R01] 직접 조회 — 담당 밖 시스템은 403 FORBIDDEN_SCOPE, 없는 코드(NOPE)는 담당 시스템 범위 계정에겐 범위 밖이라 403 FORBIDDEN_SCOPE · 기관 전체 범위 계정은 404', () => {
     const outScope = Object.fromEntries(actors.map((u) => [u.id, lookupDenyCode(ctx, u, 'model.view', { system: 'RQMS' }, true)]));
     expect(outScope).toEqual({ ...all(null), tmod: S, taud: S, texp: F, tstop: F });
     const missing = Object.fromEntries(actors.map((u) => [u.id, lookupDenyCode(ctx, u, 'model.view', { system: 'NOPE' }, false)]));
@@ -221,10 +221,10 @@ describe('[TP2401-02] model.view — 목록(걸러짐)과 직접 조회(403 · 4
     for (const id of LOOKUP_OPS) {
       const o = op(id);
       expect(o['x-errors']).toEqual(expect.arrayContaining(['FORBIDDEN', 'FORBIDDEN_SCOPE', 'NOT_FOUND']));
-      expect(o.description, id).toMatch(/① 역할 없음 · 중지 · 기한은 403 FORBIDDEN → ② 대상 코드가 계정 조회 범위 밖이면 존재 여부와 상관없이 403 FORBIDDEN_SCOPE(존재를 알리지 않음) → ③ 범위 안(기관 전체 범위 또는 담당 코드)인데 없으면 404 NOT_FOUND/);
+      expect(o.description, id).toContain('① 역할 없음 · 중지 · 기한은 403 FORBIDDEN → ② 대상 코드가 계정 조회 범위 밖이면 존재 여부와 상관없이 403 FORBIDDEN_SCOPE(존재를 알리지 않음) → ③ 범위 안(기관 전체 범위 또는 담당 코드)인데 없으면 404 NOT_FOUND');
       expect(o.description, id).not.toMatch(/기관 전체 범위 계정만/);
       expect(o.responses['403'].description, id).toMatch(/조회 범위 밖이면 존재 여부와 상관없이 403 FORBIDDEN_SCOPE/);
-      expect(o.responses['404'].description, id).toMatch(/범위 안(기관 전체 범위 또는 담당 코드)인데 없으면 404 NOT_FOUND/);
+      expect(o.responses['404'].description, id).toContain('범위 안(기관 전체 범위 또는 담당 코드)인데 없으면 404 NOT_FOUND');
       expect(o.responses['404'].description, id).not.toMatch(/기관 전체 범위 계정만/);
     }
   });

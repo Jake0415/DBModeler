@@ -27,7 +27,7 @@ describe('[TP2401-02] lookupDenyCode — 직접 조회 응답 코드', () => {
     expect(lookupDenyCode(ctx, who('tmod'), 'model.view', { system: 'RQMS' }, true)).toBe('FORBIDDEN_SCOPE');
     expect(lookupDenyCode(ctx, who('tadm'), 'model.view', { system: 'RQMS' }, true)).toBe(denyCodeOf(ctx, who('tadm'), 'model.view', { system: 'RQMS' }));
   });
-  it('[TP2401-02] 없는 대상 — 담당 시스템 범위 계정은 FORBIDDEN_SCOPE(존재를 드러내지 않음), 기관 전체 범위 계정만 NOT_FOUND, 역할 없음은 FORBIDDEN', () => {
+  it('[TP2401-02] 없는 코드 — 담당 시스템 범위 계정에겐 범위 밖이라 FORBIDDEN_SCOPE(존재를 알리지 않음), 기관 전체 범위 계정은 NOT_FOUND, 역할 없음은 FORBIDDEN', () => {
     expect(lookupDenyCode(ctx, who('tmod'), 'model.view', { system: 'NOPE' }, false)).toBe('FORBIDDEN_SCOPE');
     expect(lookupDenyCode(ctx, who('taud'), 'model.view', { area: 'no-such-area' }, false)).toBe('FORBIDDEN_SCOPE');
     expect(lookupDenyCode(ctx, who('tmodin'), 'model.view', { system: 'NOPE' }, false)).toBe('NOT_FOUND');

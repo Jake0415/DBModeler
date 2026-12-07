@@ -191,8 +191,8 @@
         "tags": [
           "catalog"
         ],
-        "summary": "시스템 상세(개요 — 명명 템플릿 · 모델 확정 최종 승인). 조회 범위가 담당 시스템인 계정은 담당 밖 · 없는 코드 모두 403 FORBIDDEN_SCOPE(존재를 드러내지 않음), 기관 전체 범위 계정만 없는 코드 404",
-        "description": "직접 조회 범위 판정(model.view · 15-rbac · 29-rbac-r2 R-11 · 설계 §13.2 · 05 §1, rules.lookupDenyCode): 대상(시스템)이 없어도 먼저 권한을 본다. 역할 없음 · 중지 · 기한은 403 FORBIDDEN. 담당 시스템 범위 계정은 담당 밖 · 없는 대상 모두 403 FORBIDDEN_SCOPE(존재를 드러내지 않음), 기관 전체 범위 계정만 없는 대상 404 NOT_FOUND.",
+        "summary": "시스템 상세(개요 — 명명 템플릿 · 모델 확정 최종 승인). 조회 범위 밖 코드는 존재와 상관없이 403 FORBIDDEN_SCOPE(존재를 알리지 않음), 범위 안(기관 전체 범위 또는 담당 코드)인데 없는 코드는 404",
+        "description": "직접 조회 범위 판정(model.view · 15-rbac · 29-rbac-r2 R-11 · 설계 §13.2 · 05 §1, rules.lookupDenyCode): 대상(시스템)이 없어도 먼저 권한을 본다 — 판정 순서 ① 역할 없음 · 중지 · 기한은 403 FORBIDDEN → ② 대상 코드가 계정 조회 범위 밖이면 존재 여부와 상관없이 403 FORBIDDEN_SCOPE(존재를 알리지 않음) → ③ 범위 안(기관 전체 범위 또는 담당 코드)인데 없으면 404 NOT_FOUND(범위 안 대상의 존재는 이미 볼 수 있는 정보).",
         "x-perm": "model.view",
         "x-errors": [
           "AUTH_REQUIRED",
@@ -236,7 +236,7 @@
             "$ref": "#/components/responses/Error"
           },
           "403": {
-            "description": "권한 없음 403 FORBIDDEN(역할 · 중지 · 기한) · 담당(조회) 범위 밖 403 FORBIDDEN_SCOPE — 담당 시스템 범위 계정은 없는 대상도 403 FORBIDDEN_SCOPE(§13.2 · 05 §1)",
+            "description": "권한 없음 403 FORBIDDEN(역할 · 중지 · 기한) · 대상 코드가 조회 범위 밖이면 존재 여부와 상관없이 403 FORBIDDEN_SCOPE(존재를 알리지 않음 — §13.2 · 05 §1)",
             "content": {
               "application/json": {
                 "schema": {
@@ -260,7 +260,7 @@
             }
           },
           "404": {
-            "description": "없는 대상 — 기관 전체 범위 계정만 404 NOT_FOUND(담당 시스템 범위 계정은 403 FORBIDDEN_SCOPE)",
+            "description": "없는 대상 — 범위 안(기관 전체 범위 또는 담당 코드)인데 없으면 404 NOT_FOUND(범위 밖 코드는 존재와 상관없이 403 FORBIDDEN_SCOPE)",
             "content": {
               "application/json": {
                 "schema": {
@@ -431,7 +431,7 @@
           "areas"
         ],
         "summary": "업무 영역 목록(시스템 홈) — 삭제 보관 중은 빠진다",
-        "description": "직접 조회 범위 판정(model.view · 15-rbac · 29-rbac-r2 R-11 · 설계 §13.2 · 05 §1, rules.lookupDenyCode): 대상(시스템)이 없어도 먼저 권한을 본다. 역할 없음 · 중지 · 기한은 403 FORBIDDEN. 담당 시스템 범위 계정은 담당 밖 · 없는 대상 모두 403 FORBIDDEN_SCOPE(존재를 드러내지 않음), 기관 전체 범위 계정만 없는 대상 404 NOT_FOUND.",
+        "description": "직접 조회 범위 판정(model.view · 15-rbac · 29-rbac-r2 R-11 · 설계 §13.2 · 05 §1, rules.lookupDenyCode): 대상(시스템)이 없어도 먼저 권한을 본다 — 판정 순서 ① 역할 없음 · 중지 · 기한은 403 FORBIDDEN → ② 대상 코드가 계정 조회 범위 밖이면 존재 여부와 상관없이 403 FORBIDDEN_SCOPE(존재를 알리지 않음) → ③ 범위 안(기관 전체 범위 또는 담당 코드)인데 없으면 404 NOT_FOUND(범위 안 대상의 존재는 이미 볼 수 있는 정보).",
         "x-perm": "model.view",
         "x-errors": [
           "AUTH_REQUIRED",
@@ -473,7 +473,7 @@
             "$ref": "#/components/responses/Error"
           },
           "403": {
-            "description": "권한 없음 403 FORBIDDEN(역할 · 중지 · 기한) · 담당(조회) 범위 밖 403 FORBIDDEN_SCOPE — 담당 시스템 범위 계정은 없는 대상도 403 FORBIDDEN_SCOPE(§13.2 · 05 §1)",
+            "description": "권한 없음 403 FORBIDDEN(역할 · 중지 · 기한) · 대상 코드가 조회 범위 밖이면 존재 여부와 상관없이 403 FORBIDDEN_SCOPE(존재를 알리지 않음 — §13.2 · 05 §1)",
             "content": {
               "application/json": {
                 "schema": {
@@ -497,7 +497,7 @@
             }
           },
           "404": {
-            "description": "없는 대상 — 기관 전체 범위 계정만 404 NOT_FOUND(담당 시스템 범위 계정은 403 FORBIDDEN_SCOPE)",
+            "description": "없는 대상 — 범위 안(기관 전체 범위 또는 담당 코드)인데 없으면 404 NOT_FOUND(범위 밖 코드는 존재와 상관없이 403 FORBIDDEN_SCOPE)",
             "content": {
               "application/json": {
                 "schema": {
@@ -636,7 +636,7 @@
           "areas"
         ],
         "summary": "업무 영역 상세 + 현재 모델 버전(확정 안 된 버전, 없으면 마지막 확정 버전)",
-        "description": "직접 조회 범위 판정(model.view · 15-rbac · 29-rbac-r2 R-11 · 설계 §13.2 · 05 §1, rules.lookupDenyCode): 대상(업무 영역)이 없어도 먼저 권한을 본다. 역할 없음 · 중지 · 기한은 403 FORBIDDEN. 담당 시스템 범위 계정은 담당 밖 · 없는 대상 모두 403 FORBIDDEN_SCOPE(존재를 드러내지 않음), 기관 전체 범위 계정만 없는 대상 404 NOT_FOUND.",
+        "description": "직접 조회 범위 판정(model.view · 15-rbac · 29-rbac-r2 R-11 · 설계 §13.2 · 05 §1, rules.lookupDenyCode): 대상(업무 영역)이 없어도 먼저 권한을 본다 — 판정 순서 ① 역할 없음 · 중지 · 기한은 403 FORBIDDEN → ② 대상 코드가 계정 조회 범위 밖이면 존재 여부와 상관없이 403 FORBIDDEN_SCOPE(존재를 알리지 않음) → ③ 범위 안(기관 전체 범위 또는 담당 코드)인데 없으면 404 NOT_FOUND(범위 안 대상의 존재는 이미 볼 수 있는 정보). 없는 영역은 소속 시스템을 알 수 없어 담당 시스템 범위 계정에게는 범위 밖(403 FORBIDDEN_SCOPE)이다.",
         "x-perm": "model.view",
         "x-errors": [
           "AUTH_REQUIRED",
@@ -680,7 +680,7 @@
             "$ref": "#/components/responses/Error"
           },
           "403": {
-            "description": "권한 없음 403 FORBIDDEN(역할 · 중지 · 기한) · 담당(조회) 범위 밖 403 FORBIDDEN_SCOPE — 담당 시스템 범위 계정은 없는 대상도 403 FORBIDDEN_SCOPE(§13.2 · 05 §1)",
+            "description": "권한 없음 403 FORBIDDEN(역할 · 중지 · 기한) · 대상 코드가 조회 범위 밖이면 존재 여부와 상관없이 403 FORBIDDEN_SCOPE(존재를 알리지 않음 — §13.2 · 05 §1)",
             "content": {
               "application/json": {
                 "schema": {
@@ -704,7 +704,7 @@
             }
           },
           "404": {
-            "description": "없는 대상 — 기관 전체 범위 계정만 404 NOT_FOUND(담당 시스템 범위 계정은 403 FORBIDDEN_SCOPE)",
+            "description": "없는 대상 — 범위 안(기관 전체 범위 또는 담당 코드)인데 없으면 404 NOT_FOUND(범위 밖 코드는 존재와 상관없이 403 FORBIDDEN_SCOPE)",
             "content": {
               "application/json": {
                 "schema": {
@@ -854,7 +854,7 @@
           "types"
         ],
         "summary": "시스템 타입 매핑 — 이 시스템에 쓰는 논리 타입과 규칙(저장 안 된 칸은 DBMS 기본 규칙)",
-        "description": "직접 조회 범위 판정(model.view · 15-rbac · 29-rbac-r2 R-11 · 설계 §13.2 · 05 §1, rules.lookupDenyCode): 대상(시스템)이 없어도 먼저 권한을 본다. 역할 없음 · 중지 · 기한은 403 FORBIDDEN. 담당 시스템 범위 계정은 담당 밖 · 없는 대상 모두 403 FORBIDDEN_SCOPE(존재를 드러내지 않음), 기관 전체 범위 계정만 없는 대상 404 NOT_FOUND.",
+        "description": "직접 조회 범위 판정(model.view · 15-rbac · 29-rbac-r2 R-11 · 설계 §13.2 · 05 §1, rules.lookupDenyCode): 대상(시스템)이 없어도 먼저 권한을 본다 — 판정 순서 ① 역할 없음 · 중지 · 기한은 403 FORBIDDEN → ② 대상 코드가 계정 조회 범위 밖이면 존재 여부와 상관없이 403 FORBIDDEN_SCOPE(존재를 알리지 않음) → ③ 범위 안(기관 전체 범위 또는 담당 코드)인데 없으면 404 NOT_FOUND(범위 안 대상의 존재는 이미 볼 수 있는 정보).",
         "x-perm": "model.view",
         "x-errors": [
           "AUTH_REQUIRED",
@@ -898,7 +898,7 @@
             "$ref": "#/components/responses/Error"
           },
           "403": {
-            "description": "권한 없음 403 FORBIDDEN(역할 · 중지 · 기한) · 담당(조회) 범위 밖 403 FORBIDDEN_SCOPE — 담당 시스템 범위 계정은 없는 대상도 403 FORBIDDEN_SCOPE(§13.2 · 05 §1)",
+            "description": "권한 없음 403 FORBIDDEN(역할 · 중지 · 기한) · 대상 코드가 조회 범위 밖이면 존재 여부와 상관없이 403 FORBIDDEN_SCOPE(존재를 알리지 않음 — §13.2 · 05 §1)",
             "content": {
               "application/json": {
                 "schema": {
@@ -922,7 +922,7 @@
             }
           },
           "404": {
-            "description": "없는 대상 — 기관 전체 범위 계정만 404 NOT_FOUND(담당 시스템 범위 계정은 403 FORBIDDEN_SCOPE)",
+            "description": "없는 대상 — 범위 안(기관 전체 범위 또는 담당 코드)인데 없으면 404 NOT_FOUND(범위 밖 코드는 존재와 상관없이 403 FORBIDDEN_SCOPE)",
             "content": {
               "application/json": {
                 "schema": {
@@ -1061,7 +1061,7 @@
           "catalog"
         ],
         "summary": "명명 템플릿 미리보기 — 지금 템플릿(전)과 보낸 템플릿(후)의 이름 목록 · 길이 경고. 저장하지 않는다",
-        "description": "직접 조회 범위 판정(model.view · 15-rbac · 29-rbac-r2 R-11 · 설계 §13.2 · 05 §1, rules.lookupDenyCode): 대상(시스템)이 없어도 먼저 권한을 본다. 역할 없음 · 중지 · 기한은 403 FORBIDDEN. 담당 시스템 범위 계정은 담당 밖 · 없는 대상 모두 403 FORBIDDEN_SCOPE(존재를 드러내지 않음), 기관 전체 범위 계정만 없는 대상 404 NOT_FOUND.",
+        "description": "직접 조회 범위 판정(model.view · 15-rbac · 29-rbac-r2 R-11 · 설계 §13.2 · 05 §1, rules.lookupDenyCode): 대상(시스템)이 없어도 먼저 권한을 본다 — 판정 순서 ① 역할 없음 · 중지 · 기한은 403 FORBIDDEN → ② 대상 코드가 계정 조회 범위 밖이면 존재 여부와 상관없이 403 FORBIDDEN_SCOPE(존재를 알리지 않음) → ③ 범위 안(기관 전체 범위 또는 담당 코드)인데 없으면 404 NOT_FOUND(범위 안 대상의 존재는 이미 볼 수 있는 정보).",
         "x-perm": "model.view",
         "x-errors": [
           "AUTH_REQUIRED",
@@ -1110,7 +1110,7 @@
             "$ref": "#/components/responses/Error"
           },
           "403": {
-            "description": "권한 없음 403 FORBIDDEN(역할 · 중지 · 기한) · 담당(조회) 범위 밖 403 FORBIDDEN_SCOPE — 담당 시스템 범위 계정은 없는 대상도 403 FORBIDDEN_SCOPE(§13.2 · 05 §1)",
+            "description": "권한 없음 403 FORBIDDEN(역할 · 중지 · 기한) · 대상 코드가 조회 범위 밖이면 존재 여부와 상관없이 403 FORBIDDEN_SCOPE(존재를 알리지 않음 — §13.2 · 05 §1)",
             "content": {
               "application/json": {
                 "schema": {
@@ -1134,7 +1134,7 @@
             }
           },
           "404": {
-            "description": "없는 대상 — 기관 전체 범위 계정만 404 NOT_FOUND(담당 시스템 범위 계정은 403 FORBIDDEN_SCOPE)",
+            "description": "없는 대상 — 범위 안(기관 전체 범위 또는 담당 코드)인데 없으면 404 NOT_FOUND(범위 밖 코드는 존재와 상관없이 403 FORBIDDEN_SCOPE)",
             "content": {
               "application/json": {
                 "schema": {
