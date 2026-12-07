@@ -62,6 +62,8 @@ export interface FakeOutputs {
   exports: ExportItem[];
   /** 만들기 응답은 queued로 주고 저장은 done으로(다음 진행 조회에서 끝남) */
   autoDone: boolean;
+  /** 개인정보 컬럼이 들어 있어 사유(reason)가 필요한가 — 없으면 400 VALIDATION_REQUIRED_INPUT(field reason) */
+  piiReason: boolean;
   /** 요청별 차례 응답 — 키: area · system · ddl · gate · download · compliance · createExport · exports · export · file */
   queue: Partial<Record<string, Canned[]>>;
   sent: Array<{ url: string; method: string; body: unknown; headers: Headers }>;
@@ -97,6 +99,7 @@ export function fakeOutputs(me: Me | null, o: { copies?: Record<string, FakeCopy
     syncPending: 0,
     exports: [],
     autoDone: true,
+    piiReason: false,
     queue: {},
     sent: [],
     responder: (url, init) => {
@@ -186,6 +189,7 @@ export function fakeOutputs(me: Me | null, o: { copies?: Record<string, FakeCopy
       if (path === `/api/v1/areas/${f.area.id}/ddl/download` && method === 'POST') {
         const r = take('download');
         if (r) return r;
+        if (f.piiReason && !(body as { reason?: string }).reason) return { status: 400, body: { code: 'VALIDATION_REQUIRED_INPUT', message: '사유를 입력하세요', field: 'reason' } };
         const b = body as { basis?: DdlBasisKind; ver?: number; snap?: string; preset: DdlPreset; scope: DdlScope; tables?: string[]; comments?: boolean; fk?: boolean; expectedHash: string };
         const c = pick({ basis: b.basis ?? null, ver: b.ver ?? null, snap: b.snap ?? null });
         if (!isCopy(c)) return c;
@@ -207,6 +211,7 @@ export function fakeOutputs(me: Me | null, o: { copies?: Record<string, FakeCopy
       if (path === `/api/v1/areas/${f.area.id}/exports` && method === 'POST') {
         const r = take('createExport');
         if (r) return r;
+        if (f.piiReason && !(body as { reason?: string }).reason) return { status: 400, body: { code: 'VALIDATION_REQUIRED_INPUT', message: '사유를 입력하세요', field: 'reason' } };
         const b = body as { kind: 'table_def'; basis?: DdlBasisKind; ver?: number; snap?: string };
         const c = pick({ basis: b.basis ?? null, ver: b.ver ?? null, snap: b.snap ?? null });
         if (!isCopy(c)) return c;

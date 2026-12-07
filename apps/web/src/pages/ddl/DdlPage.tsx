@@ -12,7 +12,10 @@ import { canUser, gateBPasses } from '@neodb/rules';
 import type { DdlPreset, DdlScope } from '@neodb/domain';
 import { useApi, useMeData, useToday } from '../../context';
 import { meToActor, rulesCtxFor } from '../../session/access';
-import { authRedirect } from '../../session/authRedirect';
+import { authRedirect, forbiddenPath } from '../../session/authRedirect';
+import { ME_QUERY_KEY } from '../../session/SessionGate';
+import { CATALOG_KEY } from '../system/useCatalog';
+import { ReasonDialog, isReasonRequired } from './ReasonDialog';
 import { isPwChangeOnly } from '../../session/authError';
 import { failureSentence } from '../../session/failure';
 import { safeReturnTo } from '../../session/returnTo';
@@ -49,6 +52,8 @@ export class OutputsError extends Error {
     super(error.message);
   }
 }
+
+const STALE = '새 미리보기를 받는 중';
 
 const SCOPE_CHIP: Array<[string, DdlScope]> = [
   ['all', 'area'],
@@ -90,6 +95,7 @@ function DdlScreen({ areaId }: { areaId: string }) {
   const [comments, setComments] = useState(true);
   const [fk, setFk] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [ask, setAsk] = useState(false);
   const basisRef = useRef<HTMLSelectElement>(null);
   const focusTold = useRef<string | null>(null);
   const hiddenTold = useRef<string | null>(null);
@@ -99,10 +105,12 @@ function DdlScreen({ areaId }: { areaId: string }) {
   const bkey = JSON.stringify(basisQ);
   const ddlQ = useQuery({
     queryKey: ['outputs', 'ddl', areaId, bkey, opts],
-    queryFn: async ({ signal }): Promise<DdlView> => {
-      const r = await getDdl(api, areaId, basisQ, opts, signal);
+    /** 응답과 그 응답을 만든 조건을 함께 — 내려받기는 보이는 미리보기의 조건만 보낸다(TP2703-01) */
+    queryFn: async ({ signal }): Promise<{ view: DdlView; opts: DdlOptions }> => {
+      const sent: DdlOptions = { ...opts, tables: [...opts.tables] };
+      const r = await getDdl(api, areaId, basisQ, sent, signal);
       if (!r.ok) throw new OutputsError(r.status, r.error);
-      return r.data;
+      return { view: r.data, opts: sent };
     },
     placeholderData: (prev, prevQuery) => (prevQuery?.queryKey[3] === bkey ? prev : undefined),
   });
@@ -122,7 +130,10 @@ function DdlScreen({ areaId }: { areaId: string }) {
   const hiddenByServer = !!err && err.status === 403 && err.error.code === 'FORBIDDEN' && (!!search.snap || area!.version.state === 'review');
   const hiddenStep = hiddenByServer ? ((err!.error.detail as { step?: unknown } | undefined)?.step as 'rejected' | 'withdrawn' | undefined) : undefined;
   const hidden = hiddenByServer ? hiddenOf(search.snap, hiddenStep === 'rejected' || hiddenStep === 'withdrawn' ? hiddenStep : undefined, area!.version.ver) : null;
-  const view = hidden ? undefined : ddlQ.data;
+  const shown = hidden ? undefined : ddlQ.data;
+  const view = shown?.view;
+  /** 옵션을 바꾼 뒤 새 응답을 기다리는 동안 — 보이는 것은 이전 조건의 미리보기 · 점검 */
+  const stale = !!shown && ddlQ.isPlaceholderData;
 
   useEffect(() => {
     if (hidden && hiddenTold.current !== loc.search) {
@@ -165,8 +176,8 @@ function DdlScreen({ areaId }: { areaId: string }) {
   const gb = gate && view ? gbBannerOf(gate, view.basis.kind) : null;
   const hasPick = !!view?.tables;
   const chipLabel = (k: string) => (k === 'all' ? `업무 영역 전체 (${areaCount.data ?? 0})` : k === 'pick' ? `선택한 테이블 (${picked.length})` : `시스템 전체 (${sysCount.data ?? 0}) · 조회`);
-  const dlTitle = why || (blocked ? '차단 항목을 고쳐야 내려받을 수 있습니다' : '');
-  const copyDim = blocked || !lines.length;
+  const dlTitle = why || (stale ? STALE : blocked ? '차단 항목을 고쳐야 내려받을 수 있습니다' : '');
+  const copyDim = blocked || !lines.length || stale;
 
   const onBasis = (v: string) => {
     nav(ddlHref(areaId, v));
@@ -185,22 +196,24 @@ function DdlScreen({ areaId }: { areaId: string }) {
     }
   };
 
-  const onDownload = async () => {
-    if (busy || !view) return;
+  const onDownload = async (reason?: string) => {
+    if (busy || !view || !shown) return;
     if (why) {
       if (vs?.kind === 'confirmed' || vs?.kind === 'review') toast(access === 'scope' ? `${why} — 미리보기는 볼 수 있습니다` : 'DDL 내려받기는 모델러 · DA · 기관 담당자 · 감리만 할 수 있습니다 — 조회 전용 계정은 미리보기만', 'info');
       else toast(`${why} — 미리보기는 볼 수 있습니다`, 'info');
       return;
     }
-    if (blocked) return;
+    if (blocked || stale) return;
     setBusy(true);
+    const o = shown.opts;
     const body = {
       ...downloadBasisOf(view.basis),
-      preset,
-      scope,
-      ...(scope === 'pick' ? { tables: picked } : {}),
-      comments,
-      fk: preset === 'create' ? fk : false,
+      preset: o.preset,
+      scope: o.scope,
+      ...(o.scope === 'pick' ? { tables: [...o.tables] } : {}),
+      comments: o.comments,
+      fk: o.preset === 'create' ? o.fk : false,
+      ...(reason ? { reason } : {}),
       expectedHash: view.provenance.snapshotHash ?? view.basis.snapshotHash ?? '',
     };
     try {
@@ -215,9 +228,22 @@ function DdlScreen({ areaId }: { areaId: string }) {
         if (to) nav(to.to, { replace: true, state: to.state });
         return;
       }
+      if (isReasonRequired(r.status, r.error)) {
+        setAsk(true);
+        return;
+      }
+      if (r.status === 403 && r.error.code === 'FORBIDDEN_SCOPE') {
+        nav(forbiddenPath(NEED_VIEW, `${system!.name} DDL`), { replace: true });
+        return;
+      }
       const f = downloadFailOf(r.status, r.error, view.basis);
       toast(f.text, 'danger');
-      if (f.reload) void qc.invalidateQueries({ queryKey: ['outputs'] });
+      // 상태 · 권한이 바뀐 것 — 미리보기 · 점검과 함께 계정(권한 근거)과 영역 버전(기준 선택지)도 다시 읽는다(TP2703-03)
+      if (f.reload) {
+        void qc.invalidateQueries({ queryKey: ['outputs'] });
+        void qc.invalidateQueries({ queryKey: ME_QUERY_KEY });
+        void qc.invalidateQueries({ queryKey: [...CATALOG_KEY, 'area', areaId] });
+      }
     } finally {
       setBusy(false);
     }
@@ -365,7 +391,7 @@ function DdlScreen({ areaId }: { areaId: string }) {
             <div className="caption muted u-mt-8">문법 오류는 차단, 표준 위반은 경고 + 예외 사유로 진행합니다.</div>
           </div>
           <div className="rp-foot">
-            <button className="btn" id="copy" type="button" aria-disabled={copyDim || undefined} title={blocked ? '차단 항목을 고쳐야 복사할 수 있습니다' : undefined} onClick={() => void onCopy()}>
+            <button className="btn" id="copy" type="button" aria-disabled={copyDim || undefined} title={stale ? STALE : blocked ? '차단 항목을 고쳐야 복사할 수 있습니다' : undefined} onClick={() => void onCopy()}>
               복사
             </button>
             <span className="grow" />
@@ -381,6 +407,16 @@ function DdlScreen({ areaId }: { areaId: string }) {
             >
               내려받기 .sql
             </button>
+            {ask ? (
+              <ReasonDialog
+                title="개인정보 컬럼이 든 DDL 내려받기"
+                onCancel={() => setAsk(false)}
+                onOk={(v) => {
+                  setAsk(false);
+                  void onDownload(v);
+                }}
+              />
+            ) : null}
           </div>
         </aside>
       </div>
@@ -465,4 +501,3 @@ function GateTable({ areaId, basis, gate }: { areaId: string; basis: DdlBasis; g
     </>
   );
 }
-

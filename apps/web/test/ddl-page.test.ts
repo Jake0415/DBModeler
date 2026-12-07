@@ -201,7 +201,7 @@ describe('범위 · 프리셋 · 옵션', () => {
     fireEvent.change($('#preset'), { target: { value: 'alter' } });
     await waitFor(() => expect(queryOf(sentOf(f, 'GET', DDL).at(-1)!)).toMatchObject({ preset: 'alter', fk: 'false' }));
     expect($<HTMLInputElement>('#o-fk').disabled).toBe(true);
-    expect($('#dl').getAttribute('aria-disabled')).toBeNull();
+    await waitFor(() => expect($('#dl').getAttribute('aria-disabled')).toBeNull());
   });
 });
 
@@ -424,5 +424,77 @@ describe('계약 밖 선택 칸(D-041 ②) · 상태', () => {
       fireEvent.click(retry);
     });
     await waitFor(() => expect(document.querySelectorAll('#sql .ln').length).toBeGreaterThan(0));
+  });
+});
+
+describe('수정 1(TP2703)', () => {
+  /** 다음 DDL 요청을 붙잡아 두는 응답기 — 새 미리보기를 기다리는 동안 */
+  const holdable = (f: FakeOutputs) => {
+    const st = { hold: false, release: () => {} };
+    const responder: typeof f.responder = async (url, init) => {
+      if (st.hold && new URL(url, 'http://x').pathname === DDL) {
+        await new Promise<void>((r) => (st.release = r));
+      }
+      return f.responder(url, init);
+    };
+    return { st, responder };
+  };
+  it('[TP2703-01] 옵션을 바꾼 뒤 새 미리보기가 올 때까지 복사 · 내려받기 흐리게, 내려받기는 보이는 미리보기와 같은 조건', async () => {
+    const f = fakeOutputs(meOf('tmodin'));
+    installFetch(f);
+    const h = holdable(f);
+    renderApp('/ddl?area=a1', h.responder);
+    await waitFor(() => expect(document.querySelectorAll('#sql .ln').length).toBeGreaterThan(0));
+    h.st.hold = true;
+    fireEvent.click($('#o-cm'));
+    await waitFor(() => expect($('#dl').title).toBe('새 미리보기를 받는 중'));
+    expect($('#copy').getAttribute('aria-disabled')).toBe('true');
+    expect($('#copy').title).toBe('새 미리보기를 받는 중');
+    fireEvent.click($('#dl'));
+    fireEvent.click($('#copy'));
+    expect(sentOf(f, 'POST', `${DDL}/download`)).toHaveLength(0);
+    h.st.hold = false;
+    h.st.release();
+    await waitFor(() => expect($('#dl').getAttribute('aria-disabled')).toBeNull());
+    fireEvent.click($('#dl'));
+    await waitFor(() => expect(sentOf(f, 'POST', `${DDL}/download`)).toHaveLength(1));
+    expect(sentOf(f, 'POST', `${DDL}/download`)[0]!.body).toMatchObject({ comments: false, expectedHash: 'sha256:9f2c41d0' });
+  });
+  it('[TP2703-03] 403 · 409 뒤 계정 권한 · 영역 버전도 다시 읽어 버튼 · 선택지 갱신, FORBIDDEN_SCOPE는 범위 오류 화면', async () => {
+    const { f } = await open('/ddl?area=a1');
+    expect([...$<HTMLSelectElement>('#basis').options].map((o) => o.value)).toEqual(['conf', 'work']);
+    f.me = meOf('tview');
+    f.area = { ...f.area, version: { ver: 4, state: 'review', baseVer: 3, rev: 2 } };
+    f.queue.download = [{ status: 403, body: { code: 'FORBIDDEN_STALE_PERMISSION', message: 'x' } }];
+    fireEvent.click($('#dl'));
+    expect(await screen.findByText('내려받기 권한이 바뀌어 내려받지 않았습니다 — 지금 권한으로 다시 열었습니다')).toBeTruthy();
+    await waitFor(() => expect($('#dl').title).toBe('조회 전용 — 내려받기는 모델러 · DA · 기관 담당자 · 감리'));
+    await waitFor(() => expect([...$<HTMLSelectElement>('#basis').options].map((o) => o.value)).toEqual(['conf']));
+    cleanup();
+    vi.unstubAllGlobals();
+    const g = await open('/ddl?area=a1');
+    g.f.queue.download = [{ status: 403, body: { code: 'FORBIDDEN_SCOPE', message: 'x' } }];
+    fireEvent.click($('#dl'));
+    await waitFor(() => expect(loc()).toBe(`/error?code=403&need=${encodeURIComponent('이 시스템 조회 범위').replace(/%20/g, '+')}&what=${encodeURIComponent('통합ERP DDL').replace(/%20/g, '+')}`));
+  });
+  it('[TP2703-04] 서버가 개인정보 사유를 요구하면 사유 창 — 빈 값 · 500자 넘음 검사 · 사유를 넣어 다시 요청', async () => {
+    const { f } = await open('/ddl?area=a1', 'tmodin', (x) => {
+      x.piiReason = true;
+    });
+    fireEvent.click($('#dl'));
+    const dlg = await screen.findByRole('dialog', { name: '개인정보 컬럼이 든 DDL 내려받기' });
+    expect(dlg.textContent).toContain('내려받기 기록과 함께 감사 로그에 남습니다');
+    fireEvent.click(screen.getByRole('button', { name: '확인' }));
+    expect(screen.getByText('사유을(를) 적어 주세요')).toBeTruthy();
+    fireEvent.change($('#rsn-in'), { target: { value: 'x'.repeat(501) } });
+    fireEvent.click(screen.getByRole('button', { name: '확인' }));
+    expect(screen.getByText('사유는 500자까지 적을 수 있습니다')).toBeTruthy();
+    fireEvent.change($('#rsn-in'), { target: { value: '  감리 제출용  ' } });
+    fireEvent.click(screen.getByRole('button', { name: '확인' }));
+    await waitFor(() => expect(clicks).toEqual(['ERP_a1_v3.sql']));
+    const posts = sentOf(f, 'POST', `${DDL}/download`);
+    expect(posts).toHaveLength(2);
+    expect(posts[1]!.body).toMatchObject({ reason: '감리 제출용', expectedHash: 'sha256:9f2c41d0' });
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 });

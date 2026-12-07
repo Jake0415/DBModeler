@@ -18,7 +18,8 @@ import { useToast } from '../../shell/Toast';
 import { useDocTitle } from '../useDocTitle';
 import { AreaCrumbs, AreaFail, AreaNav, NEED_VIEW, useAreaSystem } from '../ddl/AreaHead';
 import { OutputsError } from '../ddl/DdlPage';
-import { confirmedVerOf, exportAccessOf } from '../ddl/ddlRules';
+import { confirmedVerOf, exportAccessOf, hiddenOf } from '../ddl/ddlRules';
+import { ReasonDialog, isReasonRequired } from '../ddl/ReasonDialog';
 import { createExport, downloadExportFile, getCompliance, getExport, listExports, saveBlob, type Compliance, type ExportItem } from '../ddl/outputsPort';
 import { OUT_CARDS, cardKeyOf, complianceSummaryOf, ddlCardHref, exportBasisOf, goWhyOf, noteOf, recentRowOf, verOptionsOf, type CardKey } from './outputsRules';
 
@@ -46,18 +47,43 @@ function OutputsScreen({ areaId }: { areaId: string }) {
   const snap = qp.get('snap');
   const { area, system } = useAreaSystem(areaId);
   const confVer = confirmedVerOf(area!.version);
-  const verOpts = useMemo(() => verOptionsOf(area!.version, snap), [area, snap]);
+  /** 서버가 열람을 거절한 주소의 사본 — 선택지에서 빼고 확정본 기준을 유지한다(TP2703-02) */
+  const [snapDenied, setSnapDenied] = useState(false);
+  const liveSnap = snapDenied ? null : snap;
+  const verOpts = useMemo(() => verOptionsOf(area!.version, liveSnap), [area, liveSnap]);
   const [card, setCard] = useState<CardKey>(() => cardKeyOf(qp.get('k')));
   const [ver, setVer] = useState<string>(() => (snap ? `snap:${snap}` : (verOpts[0]?.[0] ?? '')));
   const [making, setMaking] = useState<{ id: string; label: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [ask, setAsk] = useState(false);
   const [idem, setIdem] = useState<IdemState>(null);
   useDocTitle('산출물');
 
   const basisQ = exportBasisOf(ver, confVer);
-  const kind = kindOfValue(ver);
+  const isSnap = ver.startsWith('snap:');
+  /** 주소의 사본을 서버가 보여 주는지 먼저 확인(준수율 조회 — model.view + 열람 판정). 허용되면 그 기준 종류를 쓴다 */
+  const snapQ = useQuery({
+    queryKey: ['outputs', 'snapcheck', areaId, snap ?? ''],
+    enabled: !!snap && !snapDenied,
+    queryFn: async ({ signal }) => {
+      const r = await getCompliance(api, areaId, { snap: snap! }, signal);
+      if (!r.ok) throw new OutputsError(r.status, r.error);
+      return r.data;
+    },
+  });
+  const snapErr = snapQ.error instanceof OutputsError ? snapQ.error : null;
+  const snapRefused = !!snapErr && ((snapErr.status === 403 && snapErr.error.code === 'FORBIDDEN') || snapErr.status === 404);
+  useEffect(() => {
+    if (!snapRefused || snapDenied) return;
+    const st = (snapErr!.error.detail as { step?: unknown } | undefined)?.step;
+    setSnapDenied(true);
+    setVer((v) => (v.startsWith('snap:') ? (verOptionsOf(area!.version, null)[0]?.[0] ?? '') : v));
+    toast(snapErr!.status === 404 ? snapErr!.error.message : hiddenOf(snap, st === 'rejected' || st === 'withdrawn' ? st : undefined, area!.version.ver).toast, 'info');
+  }, [snapRefused, snapDenied, snapErr, snap, area, toast]);
+  const snapPending = isSnap && !snapQ.data;
+  const kind: DdlBasisKind = isSnap ? (snapQ.data?.basis.kind ?? 'review') : kindOfValue(ver);
   const access = exportAccessOf(me, today, system!.code);
-  const why = goWhyOf(card, kind, access);
+  const why = snapPending && card === 'tbl' ? '사본 열람을 확인하는 중' : goWhyOf(card, kind, access);
   const cardInfo = OUT_CARDS.find((c) => c.k === card)!;
   const verLabel = kind === 'confirmed' ? `v${confVer} 확정본` : kind === 'review' ? `${snap ?? ''} 제출 사본 — 검토용` : `v${area!.version.ver} 작업본`;
 
@@ -71,7 +97,7 @@ function OutputsScreen({ areaId }: { areaId: string }) {
   });
   const compQ = useQuery({
     queryKey: ['outputs', 'compliance', areaId, JSON.stringify(basisQ)],
-    enabled: card === 'cmp',
+    enabled: card === 'cmp' && !snapPending,
     queryFn: async ({ signal }) => {
       const r = await getCompliance(api, areaId, basisQ, signal);
       if (!r.ok) throw new OutputsError(r.status, r.error);
@@ -87,8 +113,22 @@ function OutputsScreen({ areaId }: { areaId: string }) {
       if (!r.ok) throw new OutputsError(r.status, r.error);
       return r.data;
     },
-    refetchInterval: (q) => (q.state.data && (q.state.data.status === 'done' || q.state.data.status === 'failed') ? false : 1000),
+    // 오류면 멈춘다 — 401 · 403 · 404는 끝내고, 그 밖은 [다시 시도](TP2703-05)
+    refetchInterval: (q) => (q.state.error || (q.state.data && (q.state.data.status === 'done' || q.state.data.status === 'failed')) ? false : 1000),
   });
+  const progErr = progQ.error instanceof OutputsError ? progQ.error : null;
+  const progFatal = !!progErr && (progErr.status === 401 || progErr.status === 403 || progErr.status === 404);
+  useEffect(() => {
+    if (!making || !progErr || !progFatal) return;
+    setMaking(null);
+    if (progErr.status === 401 || isPwChangeOnly(progErr.status, progErr.error)) {
+      const to = authRedirect(progErr.status, progErr.error, safeReturnTo(loc.pathname + loc.search));
+      if (to) nav(to.to, { replace: true, state: to.state });
+      return;
+    }
+    toast(progErr.error.message, 'danger');
+    void qc.invalidateQueries({ queryKey: ['outputs', 'exports', areaId] });
+  }, [making, progErr, progFatal, loc, nav, toast, qc, areaId]);
   useEffect(() => {
     const x = progQ.data;
     if (!making || !x || x.id !== making.id || (x.status !== 'done' && x.status !== 'failed')) return;
@@ -97,7 +137,7 @@ function OutputsScreen({ areaId }: { areaId: string }) {
     toast(x.status === 'done' ? `${x.fileName}을(를) 만들었습니다 — 최근 만든 산출물에서 내려받으세요` : `${x.fileName}을(를) 만들지 못했습니다 — 다시 만들어 보세요`, x.status === 'done' ? 'success' : 'danger');
   }, [progQ.data, making, qc, areaId, toast]);
 
-  const fail = [listQ.error, compQ.error].find((e): e is OutputsError => e instanceof OutputsError && (e.status === 401 || e.status === 403));
+  const fail = [listQ.error, compQ.error, snapRefused ? null : snapQ.error].find((e): e is OutputsError => e instanceof OutputsError && (e.status === 401 || e.status === 403));
   if (fail) {
     const to = authRedirect(fail.status, fail.error, safeReturnTo(loc.pathname + loc.search), fail.error.code === 'FORBIDDEN_SCOPE' ? { need: NEED_VIEW, what: `${system!.name} 산출물` } : undefined);
     if (to) return <Navigate to={to.to} state={to.state} replace />;
@@ -110,13 +150,13 @@ function OutputsScreen({ areaId }: { areaId: string }) {
     nav(`${loc.pathname}?${p.toString()}`, { replace: true });
   };
 
-  const onGo = async () => {
+  const onGo = async (reason?: string) => {
     if (busy || making) return;
     if (why) {
       toast(card !== 'tbl' ? why : kind === 'work' || access === 'scope' ? `${why} — 미리보기는 볼 수 있습니다` : '산출물 내려받기는 모델러 · DA · 기관 담당자 · 감리만 할 수 있습니다 — 조회 전용 계정은 미리보기만', 'info');
       return;
     }
-    const body = { kind: 'table_def' as const, ...basisQ };
+    const body = { kind: 'table_def' as const, ...basisQ, ...(reason ? { reason } : {}) };
     const k = idemKeyFor(idem, JSON.stringify(body));
     setBusy(true);
     try {
@@ -129,6 +169,10 @@ function OutputsScreen({ areaId }: { areaId: string }) {
       if (r.status === 401 || isPwChangeOnly(r.status, r.error)) {
         const to = authRedirect(r.status, r.error, safeReturnTo(loc.pathname + loc.search));
         if (to) nav(to.to, { replace: true, state: to.state });
+        return;
+      }
+      if (isReasonRequired(r.status, r.error)) {
+        setAsk(true);
         return;
       }
       const known = r.status > 0 && r.status < 500;
@@ -274,7 +318,7 @@ function OutputsScreen({ areaId }: { areaId: string }) {
               <div className="field">
                 <label htmlFor="o-fmt">형식</label>
                 <select className="input" id="o-fmt" key={card}>
-                  {cardInfo.fmts.map((f) => (
+                  {(card === 'tbl' ? ['xlsx'] : cardInfo.fmts).map((f) => (
                     <option key={f}>{f}</option>
                   ))}
                 </select>
@@ -304,7 +348,18 @@ function OutputsScreen({ areaId }: { areaId: string }) {
           </div>
           <div className="rp-foot">
             <span className="caption muted" id="o-prog">
-              {making ? `만드는 중… (${making.label})` : ''}
+              {making && progErr && !progFatal ? (
+                <>
+                  <span>진행 상태를 확인하지 못했습니다</span>{' '}
+                  <button type="button" className="btn sm ghost" onClick={() => void progQ.refetch()}>
+                    다시 시도
+                  </button>
+                </>
+              ) : making ? (
+                `만드는 중… (${making.label})`
+              ) : (
+                ''
+              )}
             </span>
             <span className="grow" />
             <button
@@ -319,6 +374,16 @@ function OutputsScreen({ areaId }: { areaId: string }) {
             >
               만들기
             </button>
+            {ask ? (
+              <ReasonDialog
+                title="개인정보 컬럼이 든 테이블 정의서 만들기"
+                onCancel={() => setAsk(false)}
+                onOk={(v) => {
+                  setAsk(false);
+                  void onGo(v);
+                }}
+              />
+            ) : null}
             {why ? (
               <span className="sr-only" id="o-why">
                 {why}

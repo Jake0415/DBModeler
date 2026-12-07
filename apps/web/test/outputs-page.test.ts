@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { renderApp } from './render';
 import { complianceOf } from '@neodb/rules';
-import { MODEL_OK, exportItem, fakeOutputs, installFetch, queryOf, sentOf, type FakeOutputs } from './outputsServer';
+import { MODEL_OK, REVIEW, exportItem, fakeOutputs, installFetch, queryOf, sentOf, type FakeOutputs } from './outputsServer';
 import { sys } from './catalogServer';
 import { meOf } from './fixtures';
 
@@ -44,7 +44,7 @@ describe('카드 · 패널', () => {
     expect($('[data-k="tbl"]').getAttribute('aria-pressed')).toBe('true');
     expect($('#o-title').textContent).toBe('테이블 정의서');
     expect([...$<HTMLSelectElement>('#o-ver').options].map((o) => o.text)).toEqual(['v3 확정본 (공식)', 'v4 작업본 — 미리보기(승인 전)']);
-    expect([...$<HTMLSelectElement>('#o-fmt').options].map((o) => o.text)).toEqual(['xlsx', 'pdf']);
+    expect([...$<HTMLSelectElement>('#o-fmt').options].map((o) => o.text)).toEqual(['xlsx']);
     expect([...$<HTMLSelectElement>('#o-scope').options].map((o) => o.text)).toEqual(['업무 영역 · 인사관리', '선택한 테이블']);
     expect($('#o-note').textContent).toBe('공식 산출물은 확정본으로만 만듭니다.');
     expect($('#o-go').getAttribute('aria-disabled')).toBeNull();
@@ -154,5 +154,74 @@ describe('권한', () => {
     f.queue.exports = [{ status: 403, body: { code: 'FORBIDDEN_SCOPE', message: 'x' } }];
     renderApp('/outputs?area=a1', f.responder);
     await waitFor(() => expect(loc()).toBe(`/error?code=403&need=${encodeURIComponent('이 시스템 조회 범위').replace(/%20/g, '+')}&what=${encodeURIComponent('통합ERP 산출물').replace(/%20/g, '+')}`));
+  });
+});
+
+describe('수정 1(TP2703)', () => {
+  it('[TP2703-02] 주소의 사본 — 열람 확인 전에는 만들기 흐리게, 거절되면 확정본 기준 유지 + 알림(오류 화면으로 가지 않음)', async () => {
+    const f = fakeOutputs(meOf('tmodin'));
+    f.copies['snap:REQ-2026-0011'] = { basis: REVIEW, model: MODEL_OK, hidden: {} };
+    installFetch(f);
+    let release: () => void = () => {};
+    const held = new Promise<void>((r) => (release = r));
+    renderApp('/outputs?area=a1&snap=REQ-2026-0011', async (url, init) => {
+      if (new URL(url, 'http://x').pathname === '/api/v1/areas/a1/compliance') await held;
+      return f.responder(url, init);
+    });
+    await waitFor(() => expect($('#o-go')?.title).toBe('사본 열람을 확인하는 중'));
+    expect($('#o-go').getAttribute('aria-disabled')).toBe('true');
+    release();
+    expect(await screen.findByText('결재 중인 제출본은 신청자와 결재 담당자만 볼 수 있습니다')).toBeTruthy();
+    await waitFor(() => expect($<HTMLSelectElement>('#o-ver').value).toBe('conf'));
+    expect([...$<HTMLSelectElement>('#o-ver').options].map((o) => o.value)).toEqual(['conf', 'work']);
+    expect($('#o-go').getAttribute('aria-disabled')).toBeNull();
+    expect(loc()).toBe('/outputs?area=a1&snap=REQ-2026-0011');
+  });
+  it('[TP2703-02] 볼 수 있는 사본 — 서버가 허용하면 그 사본으로 만들기(검토용 안내)', async () => {
+    const f = await open('/outputs?area=a1&snap=REQ-2026-0011', 'tmodin', (g) => {
+      g.copies['snap:REQ-2026-0011'] = { basis: REVIEW, model: MODEL_OK };
+    });
+    await waitFor(() => expect($('#o-go').getAttribute('aria-disabled')).toBeNull());
+    expect($<HTMLSelectElement>('#o-ver').value).toBe('snap:REQ-2026-0011');
+    expect($('#o-note').className).toBe('banner u-mt-12 info');
+    fireEvent.click($('#o-go'));
+    await waitFor(() => expect(sentOf(f, 'POST', EXPORTS)).toHaveLength(1));
+    expect(sentOf(f, 'POST', EXPORTS)[0]!.body).toEqual({ kind: 'table_def', snap: 'REQ-2026-0011' });
+  });
+  it('[TP2703-04] 테이블 정의서 만들기 — 사유를 요구하면 사유 창, 넣어 다시 요청', async () => {
+    const f = await open('/outputs?area=a1', 'tmodin', (g) => {
+      g.piiReason = true;
+    });
+    fireEvent.click($('#o-go'));
+    await screen.findByRole('dialog', { name: '개인정보 컬럼이 든 테이블 정의서 만들기' });
+    fireEvent.change($('#rsn-in'), { target: { value: '정기 보고' } });
+    fireEvent.click(screen.getByRole('button', { name: '확인' }));
+    await waitFor(() => expect(sentOf(f, 'POST', EXPORTS)).toHaveLength(2));
+    expect(sentOf(f, 'POST', EXPORTS)[1]!.body).toEqual({ kind: 'table_def', basis: 'confirmed', ver: 3, reason: '정기 보고' });
+    expect(await screen.findByText(/을\(를\) 만들었습니다/)).toBeTruthy();
+  });
+  it('[TP2703-05] 진행 조회 403 — 알림 · 조회 멈춤 · 만들기 풀림 / 401 — 로그인 / 500 — [다시 시도]', async () => {
+    const f = await open('/outputs?area=a1');
+    f.queue.export = [{ status: 403, body: { code: 'FORBIDDEN', message: '이 산출물을 볼 수 없습니다' } }];
+    fireEvent.click($('#o-go'));
+    expect(await screen.findByText('이 산출물을 볼 수 없습니다')).toBeTruthy();
+    await waitFor(() => expect($('#o-go').getAttribute('aria-busy')).toBeNull());
+    const n = sentOf(f, 'GET', '/api/v1/exports/x1').length;
+    await new Promise((r) => setTimeout(r, 1300));
+    expect(sentOf(f, 'GET', '/api/v1/exports/x1').length).toBe(n);
+    cleanup();
+    vi.unstubAllGlobals();
+    const g = await open('/outputs?area=a1');
+    g.queue.export = [{ status: 500, body: { code: 'SERVER_INTERNAL', message: 'x' } }];
+    fireEvent.click($('#o-go'));
+    expect(await screen.findByText('진행 상태를 확인하지 못했습니다')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '다시 시도' }));
+    expect(await screen.findByText(/을\(를\) 만들었습니다/)).toBeTruthy();
+    cleanup();
+    vi.unstubAllGlobals();
+    const h = await open('/outputs?area=a1');
+    h.queue.export = [{ status: 401, body: { code: 'SESSION_EXPIRED', message: 'x' } }];
+    fireEvent.click($('#o-go'));
+    await waitFor(() => expect(loc()).toBe('/login?from=%2Foutputs%3Farea%3Da1&expired=1'));
   });
 });
