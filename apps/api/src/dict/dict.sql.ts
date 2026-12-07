@@ -53,7 +53,8 @@ function forbiddenSql(cl: SearchClause, ph: (v: unknown) => string, h: string): 
   const p = ph(`%${escapeLike(cl.word.replace(/\s+/g, ''))}%`);
   const one = (col: string) => `replace(coalesce(${h}.${col}, ''), ' ', '') ilike ${p}`;
   const arr = (col: string) => `exists (select 1 from unnest(${h}.${col}) v where replace(v, ' ', '') ilike ${p})`;
-  return `(not (${['name', 'abbr', 'eng', 'description'].map(one).join(' or ')} or ${arr('synonyms')}) and ${arr('forbidden')})`;
+  // 금칙어 배열을 먼저 본다(T-P2-102b) — 대부분 빈 배열이라 바로 거짓으로 끝난다. 부작용 없는 참 · 거짓(널 없음) AND라 결과는 같다
+  return `(${arr('forbidden')} and not (${['name', 'abbr', 'eng', 'description'].map(one).join(' or ')} or ${arr('synonyms')}))`;
 }
 
 /**
@@ -108,9 +109,14 @@ function keysetOf(kind: DictKind, after: DictCursorKey, ph: (v: unknown) => stri
  * 한 쪽 창(TP2102-02) — 같은 (name, id) 묶음은 표 수(n)보다 클 수 없다(표마다 PK). 그래서 색인 순서 (name, id)로
  * [OFFSET − e, OFFSET + 쪽 + e) (e = min(n − 1, OFFSET) 앞 · n − 1 뒤)만 잘라 오고 그 안에서만 (name, id, kind)로 다시 정렬해 e건 뒤부터 한 쪽을 고른다.
  * 앞 경계에 걸친 묶음은 OFFSET 앞에 다 들어가고(묶음 길이 ≤ n) 뒤 경계에 걸친 묶음은 뒤 여유분 안에 다 들어오므로, 고른 행은 전체를 (name, id, kind)로 정렬한 것과 같다.
+ * T-P2-102b(F-333): 가지(표)마다 `order by name, id limit 창 끝`을 붙인다 — 창 끝 = OFFSET + 쪽 + n − 1이라 창에 드는 행은 어느 표에서든 그 표의 앞 창 끝 건 안에 있다.
+ * 가지마다 LIMIT이 있어야 플래너가 (name, id) 색인 순서 병합(Merge Append)을 고른다. 없으면 키셋 조건(행 비교)이 있을 때 표 전체를 읽어 정렬했다
+ * (EXPLAIN: 공통표준 1.66만 cursor ‘고객’ 195ms — 행 비교는 색인 안에서도 행마다 다시 비교하고, 한글 비교는 en_US 정렬 규칙에서 한 번에 수 µs).
  */
-function pageWindow(union: string, offset: number, take: number, n: number, ph: (v: unknown) => string): string {
+function pageWindow(branches: string[], offset: number, take: number, n: number, ph: (v: unknown) => string): string {
   const lead = Math.min(offset, n - 1);
+  // 표 하나면 병합이 없다 — 가지 LIMIT 없이 바깥 ORDER BY · LIMIT이 곧 색인 순서(한 SELECT에 ORDER BY를 두 번 둘 수도 없다)
+  const union = branches.length === 1 ? branches[0]! : ((end) => branches.map((b) => `(${b} order by name, id limit ${end})`).join(' union all '))(ph(offset + take + n - 1));
   const off = offset > 0 ? ` offset ${ph(offset - lead)}` : '';
   const lim = ph(lead + take + n - 1); // 자리표시 번호가 글 순서를 따르게
   const leadSql = lead > 0 ? ` offset ${ph(lead)}` : '';
@@ -123,10 +129,41 @@ const pageRows = (inner: string, order: string) =>
     'domainName', d.name, 'description', x.description, 'ver', x.ver) order by ${order}) from (${inner}) x left join dict.domains d on d.id = x.domain_id), '[]'::json)`;
 
 /**
+ * 검색어 한 쪽(T-P2-102b) — 순위 순 (rk, nlen, name, id)의 [offset, offset + limit) 행. 결과는 hits 전체를 그 순서로 정렬해 자른 것과 같다.
+ * - 이름 비교가 비싸다: DB 정렬 규칙(en_US.utf8, glibc)은 한글 글자 비교에 한 번 수 µs가 든다(C 정렬의 30 ~ 100배 — 공통표준 200행 정렬 17 ~ 27ms).
+ *   그래서 이름 비교 횟수를 줄인다(순서 · 정렬 규칙은 그대로).
+ * - ① 순위 · 이름 길이(정수)만으로 쪽 첫 행 · 끝 행의 (rk, nlen)을 찾는다(lo · hi — 정수 정렬이라 싸다). 쪽에 드는 행은 lo ≤ (rk, nlen) ≤ hi 안에만 있다.
+ * - ② 그 후보만 C 정렬(바이트 순 — 싸다) 열쇠 PRESORT로 먼저 늘어놓고, 진짜 순서(기본 정렬 규칙)는 row_number 창 함수의 정렬이 정한다. 정렬은 입력이 이미
+ *   정렬돼 있으면 한 번 훑고(이웃 비교 n − 1번) 끝나므로 두 순서가 같으면 싸고, 다르면 그 (rk, nlen) 묶음만 다시 정렬한다 — 결과는 늘 기본 정렬 규칙 순서.
+ * - ③ lo보다 앞 행 수만큼 건너뛰고(rn) limit건. 목록 JSON도 rn 순(정수)으로 묶는다.
+ */
+/**
+ * 기본 정렬 규칙(en_US.utf8) 순서를 흉내 내는 C 정렬 열쇠 — 정확할 필요는 없다(틀린 묶음은 창 함수 정렬이 다시 정렬). 같은 길이 안에서
+ * glibc는 한글 글자를 1단계 비교에서 빼고 보므로(한글만인 이름이 먼저, 그 밖은 영문 · 숫자 글자 순) 한글을 지운 글자(소문자) → 이름 바이트 순 → id.
+ * 공통표준 1.66만 건 전체에서 (이름 길이, 이 열쇠)와 (이름 길이, 기본 정렬 규칙) 순서가 한 건도 다르지 않다(T-P2-102b 측정).
+ */
+const PRESORT = `lower(regexp_replace(r.name, '[가-힣]', '', 'g')) collate "C", r.name collate "C", r.id collate "C"`;
+
+function rankedPage(rankExpr: () => string, offset: number, limit: number, ph: (v: unknown) => string): { ctes: string; rows: string } {
+  // 빈 쪽이면 순위 식도 만들지 않는다(자리표시 값만 남으면 bind 개수가 어긋난다)
+  if (limit <= 0) return { ctes: '', rows: `'[]'::json` };
+  const ctes = `,
+r as materialized (select h.*, ${rankExpr()} as rk, char_length(h.name) as nlen from hits h),
+b as (select lo.rk as lo_rk, lo.nlen as lo_nlen, hi.rk as hi_rk, hi.nlen as hi_nlen from (select 1) z
+  left join lateral (select rk, nlen from r order by rk, nlen offset ${ph(offset)} limit 1) lo on true
+  left join lateral (select rk, nlen from r order by rk, nlen offset ${ph(offset + limit - 1)} limit 1) hi on true),
+p as (select c.*, row_number() over (order by c.rk, c.nlen, c.name, c.id) as rn
+  from (select r.* from r, b where (r.rk, r.nlen) >= (b.lo_rk, b.lo_nlen) and (b.hi_rk is null or (r.rk, r.nlen) <= (b.hi_rk, b.hi_nlen))
+    order by r.rk, r.nlen, ${PRESORT} offset 0) c)`;
+  const inner = `select p.* from p where p.rn > ${ph(offset)} - (select count(*) from r, b where (r.rk, r.nlen) < (b.lo_rk, b.lo_nlen)) order by p.rn limit ${ph(limit)}`;
+  return { ctes, rows: pageRows(inner, 'x.rn') };
+}
+
+/**
  * 검색 질의 한 문장 — 결과 열: counted(정수) · rows(JSON 배열).
  * - 빈 검색: 정확한 건수(상한 없음) + 이름 · id · 종류 순 한 쪽(OFFSET 또는 키셋 (name, id, kind) > 커서 — keysetOf). 한 쪽은 limit + 1건(다음 쪽 있음 판정).
- *   표마다 (name, id) 색인(*_sort)이 있어 UNION ALL + ORDER BY + LIMIT이 병합 정렬로 끝나고, 종류 정렬은 작은 창 안에서만(pageWindow).
- * - 검색어: hits(5개 표 UNION ALL — 계획의 OR/AND 조건) → 건수는 (상한 + 1)건까지만 · 한 쪽은 순위 순 OFFSET(총건수 상한 안 — 그 뒤는 빈 쪽).
+ *   표마다 (name, id) 색인(*_sort)이 있어 가지별 LIMIT + UNION ALL + ORDER BY + LIMIT이 색인 순서 병합(Merge Append)으로 끝나고, 종류 정렬은 작은 창 안에서만(pageWindow).
+ * - 검색어: hits(5개 표 UNION ALL — 계획의 OR/AND 조건) → 건수는 (상한 + 1)건까지만 · 한 쪽은 순위 순 OFFSET(총건수 상한 안 — 그 뒤는 빈 쪽, rankedPage).
  */
 export function buildSearchSql(q: DictSearchQuery): SqlText {
   const { values, ph } = binder();
@@ -135,8 +172,8 @@ export function buildSearchSql(q: DictSearchQuery): SqlText {
   if (q.plan.mode === 'all') {
     const count = kinds.map((k) => `select 1 from dict.${KIND_TABLE[k].table}${srcCond.length ? ` where ${srcCond.join(' and ')}` : ''}`).join(' union all ');
     const after = q.after;
-    const union = kinds.map((k) => selectOf(k, [...srcCond, ...(after ? [keysetOf(k, after, ph)] : [])])).join(' union all ');
-    const inner = pageWindow(union, q.page.kind === 'offset' ? q.page.offset : 0, q.page.limit + 1, kinds.length, ph);
+    const branches = kinds.map((k) => selectOf(k, [...srcCond, ...(after ? [keysetOf(k, after, ph)] : [])]));
+    const inner = pageWindow(branches,q.page.kind === 'offset' ? q.page.offset : 0, q.page.limit + 1, kinds.length, ph);
     return { text: `select (select count(*)::int from (${count}) c) as counted, ${pageRows(inner, 'x.name, x.id, x.kind')} as rows`, values };
   }
   const plan = q.plan;
@@ -146,8 +183,8 @@ export function buildSearchSql(q: DictSearchQuery): SqlText {
   // 총건수 상한 안에서만 넘긴다 — 상한 뒤 쪽은 빈 목록(D-032)
   const limit = Math.max(0, Math.min(q.page.limit, plan.countCap - offset));
   const capPh = ph(plan.countCap + 1);
-  const inner = `select h.*, ${rankSql(q, ph)} as rk, char_length(h.name) as nlen from hits h order by rk, nlen, h.name, h.id offset ${ph(offset)} limit ${ph(limit)}`;
-  const text = `with hits as (\n  ${union}\n)
-select (select count(*)::int from (select 1 from hits limit ${capPh}) c) as counted, ${pageRows(inner, 'x.rk, x.nlen, x.name, x.id')} as rows`;
+  const page = rankedPage(() => rankSql(q, ph), offset, limit, ph);
+  const text = `with hits as (\n  ${union}\n)${page.ctes}
+select (select count(*)::int from (select 1 from hits limit ${capPh}) c) as counted, ${page.rows} as rows`;
   return { text, values };
 }
