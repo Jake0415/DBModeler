@@ -4,6 +4,8 @@ import pg from 'pg';
 import { createDb, type Db } from '@neodb/db';
 import { createIntakeOutboxHandler, createIntakeReadJob, filesDir } from '../intake/read-model-def.js';
 import { startOutboxWake, type OutboxWake } from '../intake/wake.js';
+import { createTableDefJob, TABLE_DEF_JOB } from '../outputs/table-def.js';
+import { startExportWake, type ChannelWake } from '../outputs/table-def-wake.js';
 import { createOutboxDispatchJob, OUTBOX_DISPATCH } from './outbox.js';
 import { createRegistry, type JobDefinition, type JobSender } from './registry.js';
 
@@ -31,23 +33,31 @@ const getSender = (): JobSender => {
 };
 
 const intakeRead = createIntakeReadJob(() => ({ db: appDb(), filesDir: filesDir() }));
+/** 테이블 정의서 만들기(T-P2-702) — 작업 줄 = outputs.exports 행. pg_notify 깨우기 + 1분 cron 안전망 */
+const tableDef = createTableDefJob(() => ({ db: appDb(), filesDir: filesDir() }));
 
 export const productionJobs: readonly JobDefinition<never>[] = [
   createOutboxDispatchJob(appPool, { 'intake.read': createIntakeOutboxHandler({ getSender, getDb: appDb, job: intakeRead }) }) as JobDefinition<never>,
   intakeRead as JobDefinition<never>,
+  tableDef as JobDefinition<never>,
 ];
 
 let wake: OutboxWake | undefined;
+let exportWake: ChannelWake | undefined;
 
 export const productionRegistry = () => createRegistry(productionJobs, {
   bind: (s) => {
     sender = s;
     // D-038 ④ — outbox를 넣은 트랜잭션의 pg_notify를 받아 전달 작업을 바로 넣는다(1분 cron은 안전망)
     wake ??= startOutboxWake({ url: dbUrl(), onWake: () => s.send(OUTBOX_DISPATCH, {}, {}) });
+    // T-P2-702 — queued 산출물 행을 넣은 트랜잭션의 pg_notify(EXPORT_QUEUE_CHANNEL)를 받아 바로 만든다
+    exportWake ??= startExportWake({ url: dbUrl(), onWake: () => s.send(TABLE_DEF_JOB, {}, {}) });
   },
   unbind: async () => {
     await wake?.stop();
     wake = undefined;
+    await exportWake?.stop();
+    exportWake = undefined;
     sender = undefined;
   },
 });

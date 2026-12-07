@@ -25,8 +25,8 @@ describe('명령 본체', () => {
     expect(JSON.parse(lines.at(-1)!).msg).toMatch(/worker 설치 실패: .*DATABASE_OWNER_URL이 없습니다/);
   });
 
-  it('[T-P2-200] 제품 등록표 — T-P2-201 outbox 전달 · T-P2-302 엑셀 정의서 읽기(502 투영이 더한다)', () => {
-    expect(productionJobs.map((j) => j.name)).toEqual(['outbox.dispatch', 'intake.read_model_def']);
-    expect(productionRegistry().list().map((j) => j.name)).toEqual(['outbox.dispatch', 'intake.read_model_def']);
+  it('[T-P2-200] 제품 등록표 — T-P2-201 outbox 전달 · T-P2-302 엑셀 정의서 읽기 · T-P2-702 테이블 정의서(502 투영이 더한다)', () => {
+    expect(productionJobs.map((j) => j.name)).toEqual(['outbox.dispatch', 'intake.read_model_def', 'outputs.table_def']);
+    expect(productionRegistry().list().map((j) => j.name)).toEqual(['outbox.dispatch', 'intake.read_model_def', 'outputs.table_def']);
   });
 });
