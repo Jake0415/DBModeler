@@ -10,7 +10,7 @@ export interface FakeRequest {
   queue: Canned[];
   sent: Array<{ body: ApprovalCreate; key: string | null }>;
   /** 서버 미리 검사 답 — 없으면 501 */
-  check?: (body: DictCheckRequest) => { status: number; body?: unknown };
+  check?: (body: DictCheckRequest) => { status: number; body?: unknown } | Promise<{ status: number; body?: unknown }>;
   checks: DictCheckRequest[];
 }
 
@@ -68,7 +68,7 @@ export function fakeRequest(next: Responder): FakeRequest {
         f.sent.push({ body, key });
         const r = f.queue.shift();
         if (r === 'network') throw new TypeError('Failed to fetch');
-        if (r && !(r instanceof Promise)) return r;
+        if (r) return r;
         if (key && seen.has(key)) return seen.get(key)!;
         const ok = { status: 201, body: createdDoc(body) };
         if (key) seen.set(key, ok);
