@@ -514,3 +514,44 @@ describe('[T-P1-19] neodb-web — compose 정책(03 §4 · §5.1 · §5.2 · §1
     expect(ig).toMatch(/^!infra\/nginx\/$/m);
   });
 });
+
+// [T-P2-010 수정 1] INSTALL.md §7 기존 C 로캘 클러스터 전환 안내 — 순서 · 권한 고정(TP2010-01 · 02)
+describe('[T-P2-010] INSTALL.md §7 로캘 전환 안내', () => {
+  const sec = () => {
+    const doc = read('infra/release/INSTALL.md');
+    const at = doc.indexOf('## 7. 이미 C 로캘로 만든 DB 클러스터');
+    expect(at).toBeGreaterThan(-1);
+    return doc.slice(at);
+  };
+  it('쓰기 중단 → 행 수 기록 → 덤프 순서, 복원은 오류에서 멈춤, 원본 정리는 확인 뒤(TP2010-01)', () => {
+    const s = sec();
+    const stop = s.indexOf('stop api');
+    const rows = s.indexOf('rows-before.txt');
+    const dump = s.indexOf('pg_dump -U postgres');
+    expect(stop).toBeGreaterThan(-1);
+    expect(stop).toBeLessThan(rows);
+    expect(rows).toBeLessThan(dump);
+    expect(s).toContain('pg_terminate_backend');
+    // 모든 복원이 오류에서 멈춘다
+    const restores = s.match(/pg_restore -U postgres -d \S+[^\n`]*/g) ?? [];
+    expect(restores.length).toBe(2);
+    for (const r of restores) expect(r).toMatch(/--exit-on-error --single-transaction/);
+    // ① 원본 볼륨은 사본을 만든 뒤에야 지우고, 사본 정리는 확인 절 이후 단계에서
+    expect(s.indexOf('docker volume create P-pgdata-old')).toBeLessThan(s.indexOf('docker volume rm P-pgdata`'));
+    // ② 원본 DB 삭제는 바꿔 끼우기 뒤
+    expect(s.indexOf('RENAME TO neodb_old')).toBeLessThan(s.indexOf('DROP DATABASE neodb_old'));
+    // 확인 항목: 로캘 · 한글 trigram · 행 수 비교 · 되돌리기
+    for (const k of ['datctype', "show_trgm('고객번')", 'diff rows-before.txt rows-after.txt', '되돌리기(①)', '되돌리기(②)']) expect(s).toContain(k);
+  });
+  it('② 새 DB는 neodb_owner 소유 + 20-database.sql로 DB 권한을 다시 맞추고 datacl로 확인(TP2010-02)', () => {
+    const s = sec();
+    expect(s).toMatch(/CREATE DATABASE neodb_new OWNER neodb_owner LC_COLLATE 'C' LC_CTYPE 'C\.utf8'/);
+    const grants = s.indexOf('psql -U postgres -d neodb_new -f /docker-entrypoint-initdb.d/20-database.sql');
+    expect(grants).toBeGreaterThan(-1);
+    expect(grants).toBeLessThan(s.indexOf('RENAME TO neodb_old'));
+    expect(s).toContain('datacl');
+    // 이미지에 그 파일이 실제로 들어간다
+    expect(read('infra/docker/postgres.Dockerfile')).toMatch(/COPY[^\n]*infra\/postgres\/initdb\/20-database\.sql[^\n]*\/docker-entrypoint-initdb\.d\//);
+    expect(read('infra/postgres/initdb/20-database.sql')).toMatch(/REVOKE ALL ON DATABASE %I FROM PUBLIC/);
+  });
+});
