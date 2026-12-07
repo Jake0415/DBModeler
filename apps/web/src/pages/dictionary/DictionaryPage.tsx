@@ -109,6 +109,7 @@ export function DictionaryPage() {
   const fbtnRef = useRef<HTMLButtonElement>(null);
   const popRef = useRef<HTMLDivElement>(null);
   const ssRef = useRef<HTMLSpanElement>(null);
+  const ssBtnRef = useRef<HTMLButtonElement>(null);
   const headRef = useRef<HTMLDivElement>(null);
   const focusAfter = useRef(false);
   const sentinel = useRef<HTMLTableRowElement>(null);
@@ -243,18 +244,34 @@ export function DictionaryPage() {
     const onDown = (e: globalThis.MouseEvent) => {
       const t = e.target as Node;
       if (pop && !popRef.current?.contains(t) && !fbtnRef.current?.contains(t)) setPop(false);
-      if (ss.open && !ssRef.current?.contains(t)) setSs((x) => ({ ...x, open: false }));
+    };
+    // 저장한 검색은 목업처럼 바깥 click으로 닫는다(dictionary.html 770줄) — 키보드로 바깥 버튼을 눌러도 click이 온다.
+    // click 때는 브라우저 기본 포커스 이동이 끝나 있다: 바깥 컨트롤이 포커스를 받았으면 그대로 두고,
+    // 본문 · 메뉴 안에 남았으면 [저장한 검색]으로 돌린다. 메뉴 안 클릭은 노드가 지워져도 경로(composedPath)로 가린다.
+    const onClick = (e: globalThis.MouseEvent) => {
+      const box = ssRef.current;
+      if (!ss.open || !box || e.composedPath().includes(box)) return;
+      const a = document.activeElement;
+      const back = !a || a === document.body || box.contains(a);
+      setSs((x) => ({ ...x, open: false }));
+      if (back) ssBtnRef.current?.focus();
     };
     const onKey = (e: globalThis.KeyboardEvent) => {
       if (e.key === 'Escape' && pop) {
         setPop(false);
         fbtnRef.current?.focus();
       }
+      if (e.key === 'Escape' && ss.open) {
+        setSs((x) => ({ ...x, open: false }));
+        ssBtnRef.current?.focus();
+      }
     };
     document.addEventListener('mousedown', onDown);
+    document.addEventListener('click', onClick);
     document.addEventListener('keydown', onKey);
     return () => {
       document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('click', onClick);
       document.removeEventListener('keydown', onKey);
     };
   }, [pop, ss.open]);
@@ -465,6 +482,9 @@ export function DictionaryPage() {
             </span>
             <span className="u-rel">
               <button ref={fbtnRef} className="btn" type="button" id="f-btn" aria-haspopup="dialog" aria-expanded={pop} aria-controls="f-pop" onClick={() => setPop((x) => !x)}>
+                <i data-ic="filter">
+                  <Icon name="filter" />
+                </i>
                 필터
                 {fN ? <span className="fcount" id="f-n">{fN}</span> : null}
               </button>
@@ -512,10 +532,13 @@ export function DictionaryPage() {
               </div>
             </span>
             <span className="u-rel" ref={ssRef}>
-              <button className="btn" type="button" id="ss-btn" aria-haspopup="true" aria-expanded={ss.open} onClick={ssOpen}>
+              <button ref={ssBtnRef} className="btn" type="button" id="ss-btn" aria-haspopup="true" aria-expanded={ss.open} onClick={ssOpen}>
+                <i data-ic="star">
+                  <Icon name="star" />
+                </i>
                 저장한 검색
               </button>
-              <div className={ss.open ? 'menu open' : 'menu'} id="ss-menu" role="menu">
+              <div className={ss.open ? 'menu ssmenu open' : 'menu ssmenu'} id="ss-menu" role="menu" hidden={!ss.open}>
                 {ss.list.map((s, i) => (
                   <div className="mi" key={`${i}-${s.name}`}>
                     <button className="btn ghost sm grow u-tl" type="button" data-ss={i} onClick={() => ssApply(s)}>
