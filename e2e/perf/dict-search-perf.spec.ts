@@ -274,7 +274,15 @@ test.describe('표준 사전 검색 성능 기준선(T11)', () => {
   test('[SC-10] 가상화 표(23 §6 #3) — 빈 검색으로 끝까지 내릴 때 DOM에 그린 결과 행 수 · (참고) 입력 → 행 그림 시간', async ({ page, accountAuth }) => {
     await accountAuth.login(TEST_ACCOUNTS.find((a) => a.id === 'tda')!);
     await page.waitForURL((u) => !u.pathname.startsWith('/login'));
+    // 첫 목록 응답(빈 검색 · cursor 없음)을 페이지 이동 전에 기다리기 시작한다 — 진행은 이 응답의 items · total · nextCursor로 초기화한다(TP2104-R1-01)
+    const isSearch = (r: { url(): string }) => new URL(r.url()).pathname === '/api/v1/dictionary/search';
+    // 목록 요청만 — 종류 칩 건수 요청(limit 1 · kind · src)은 제외
+    const isFirstList = (r: { url(): string }) => { const p = new URL(r.url()).searchParams; return isSearch(r) && !p.has('cursor') && !p.get('q') && !p.has('kind') && !p.has('src') && p.get('limit') !== '1'; };
+    const firstResp = page.waitForResponse(isFirstList);
     await page.goto('/dictionary');
+    const first = await firstResp;
+    expect(first.status(), '첫 목록 응답').toBe(200);
+    const firstBody = (await first.json()) as { items: unknown[]; total: number; nextCursor: string | null };
     await page.waitForLoadState('networkidle');
     const rows = (p: Page) => p.locator('main table').first().locator('tbody tr:has(td:nth-child(4))');
     await expect(rows(page).first()).toBeVisible();
@@ -284,11 +292,13 @@ test.describe('표준 사전 검색 성능 기준선(T11)', () => {
     const loadedTotal = Number(statusText.replace(/\D+/g, ''));
     // 진행 판정(TP2104-02): 이어 받기(cursor) 응답의 nextCursor가 null이 되거나 받은 건수가 전체에 닿을 때까지 — 또는 시간 상한까지 받은 건수.
     // DOM 결과 행 수는 판정에 쓰지 않고 따로 기록한다(가상화 표는 DOM 행 수가 일정할 수 있다).
-    const isCursor = (r: { url(): string }) => new URL(r.url()).pathname === '/api/v1/dictionary/search' && new URL(r.url()).searchParams.has('cursor');
-    const samplesDom: number[] = [];
-    let loaded = await rows(page).count(); // 첫 쪽(빈 검색 첫 응답 — cursor 없음)
+    const isCursor = (r: { url(): string }) => isSearch(r) && new URL(r.url()).searchParams.has('cursor');
+    // 받은 건수는 응답 기준, DOM 행 수는 따로 기록(가상화 표는 받은 건수보다 적게 그린다)
+    const domFirst = await rows(page).count();
+    const samplesDom: number[] = [domFirst];
+    let loaded = firstBody.items.length;
     let pages = 0;
-    let lastNext: string | null | undefined;
+    let lastNext: string | null = firstBody.nextCursor;
     let stalled = false;
     const LIMIT_MS = 240_000;
     const t0 = Date.now();
@@ -317,10 +327,11 @@ test.describe('표준 사전 검색 성능 기준선(T11)', () => {
     const domMax = Math.max(...samplesDom);
     const virtual = domMax <= 100 ? '가상화(그린 행 ≤ 100)' : '가상화 아님(받은 행을 모두 그림)';
     const progress = reachedEnd ? `끝까지 받음(nextCursor ${lastNext === null ? '소진' : '남음'})` : stalled ? '이어 받기 끊김' : `시간 상한 ${LIMIT_MS / 1000}s까지`;
-    console.log(`[가상화 표] 받은 행 ${loaded} / 전체 ${loadedTotal} · 이어 받기 ${pages}번 · ${progress} · ${elapsed}s · DOM 결과 행 최대 ${domMax} · 마지막 ${domNow} · ${virtual}`);
-    test.info().annotations.push({ type: 'perf virtual', description: `받은 행 ${loaded}/${loadedTotal} · 이어 받기 ${pages}번 · ${progress} · ${elapsed}s · DOM 결과 행 최대 ${domMax} · 마지막 ${domNow} · 기준(23 §6 #3) 약 40 · ${virtual}` });
+    console.log(`[가상화 표] 받은 행 ${loaded} / 전체 ${loadedTotal}(첫 응답 total ${firstBody.total}) · 첫 쪽 받은 ${firstBody.items.length} · DOM ${domFirst} · 이어 받기 ${pages}번 · ${progress} · ${elapsed}s · DOM 결과 행 최대 ${domMax} · 마지막 ${domNow} · ${virtual}`);
+    test.info().annotations.push({ type: 'perf virtual', description: `받은 행 ${loaded}/${loadedTotal}(첫 응답 total ${firstBody.total}) · 첫 쪽 받은 ${firstBody.items.length} · DOM ${domFirst} · 이어 받기 ${pages}번 · ${progress} · ${elapsed}s · DOM 결과 행 최대 ${domMax} · 마지막 ${domNow} · 기준(23 §6 #3) 약 40 · ${virtual}` });
     expect(loadedTotal, '전체 건수(결과 줄)').toBeGreaterThan(200);
     expect(stalled, `이어 받기가 끝 전에 끊기지 않아야 한다 — 받은 행 ${loaded}/${loadedTotal}`).toBe(false);
+    expect(firstBody.total, '첫 응답 total = 결과 줄 건수').toBe(loadedTotal);
     expect(pages, '이어 받기를 한 번 이상 함').toBeGreaterThan(0);
     if (reachedEnd) expect(loaded, '끝까지 받으면 받은 건수 = 전체').toBe(loadedTotal);
     // (참고) 화면 경로 — 검색어 입력 → 결과 행이 그려질 때까지(디바운스 150ms 포함). 판정에 쓰지 않는다.
