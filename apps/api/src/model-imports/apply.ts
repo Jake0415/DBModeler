@@ -35,7 +35,7 @@ export interface ModelApplyBatch {
 export interface ModelApplyPort {
   apply(areaId: string, ver: number, baseSeq: number, batch: ModelApplyBatch): Promise<{ seqFrom: number; seqTo: number; changeBatchId: string; createdIds: string[]; linkedRelIds: string[] }>;
   /** 항목 단위 가져오기 취소(grp = 묶음 id 제자리 지움 + before_restore · restore 묶음) */
-  undo(areaId: string, ver: number, seq: number, o: { changeBatchId: string; alsoRemove: string[]; by: string }): Promise<{ seqFrom: number; seqTo: number; changeBatchId: string }>;
+  undo(areaId: string, ver: number, seq: number, o: { changeBatchId: string; alsoRemove: string[]; /** 최종 삭제 집합(미리 보기와 같은 계산, TP2302-R1-03) */ removeIds: string[]; by: string }): Promise<{ seqFrom: number; seqTo: number; changeBatchId: string }>;
 }
 
 export const MODEL_APPLY_PORT = Symbol('MODEL_APPLY_PORT');

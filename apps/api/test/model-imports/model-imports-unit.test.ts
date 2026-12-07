@@ -7,7 +7,7 @@ import { AppError } from '../../src/common/errors.js';
 import { buildNewAreaDoc } from '../../src/model-imports/apply.js';
 import { displayName } from '../../src/model-imports/upload.service.js';
 import { keyPath } from '../../src/model-imports/access.js';
-import { planChanges } from '../../src/model-imports/model-imports.service.js';
+import { planChanges, undoRemoveSet } from '../../src/model-imports/model-imports.service.js';
 import { parseChoicesUpdate, parseCommit, parseIfMatch, parseIssuesQuery, parseTarget, parseUndo } from '../../src/model-imports/model-imports-input.js';
 
 // T-P2-302 — 입력 검사 · 새 영역 문서 만들기(적용 ㉠) · 계획 차이 목록 · 경로 안전.
@@ -91,5 +91,28 @@ describe('계획 차이 목록(IMPORT_PLAN_CHANGED detail.changes)', () => {
     expect(ch).toContainEqual({ table: 'A_M', before: '추가', after: '건너뜀(이미 있음)', why: '그사이 같은 이름의 엔터티가 생겼습니다' });
     expect(ch.some((x) => x.table === 'B_M' && x.why.includes('A_M'))).toBe(true);
     expect(planChanges(before, before)).toEqual([]);
+  });
+});
+
+describe('[TP2302-R1-03] 가져오기 취소 — 최종 삭제 집합 하나', () => {
+  const ent = (id: string, attrs: string[]) => ({ id, name: id, phys: id, desc: '', ref: null, imp: null, attrs: attrs.map((a) => ({ id: a, name: a, phys: a, type: null, len: null, scale: null, pk: false, nn: false, dom: null, desc: '', imp: null })) });
+  const live = { entities: [ent('E', ['a1', 'a2', 'a3']), ent('F', ['f1']), ent('OLD', ['o1'])], relations: [{ id: 'r1', from: 'OLD', to: 'E', kind: 'nonid' as const, name: '', card: '0n', opt: 'may', onDelete: 'none', imp: null, fk: [] }], views: [], memos: [] };
+  const created = new Set(['E', 'a1', 'a2', 'a3', 'F', 'f1']);
+  it('[RV-R02] 같은 엔터티의 속성 둘을 고치고 하나만 함께 지우기 — 고른 속성은 지우고(removed), 고르지 않은 속성과 그 엔터티는 남긴다', () => {
+    const r = undoRemoveSet({ created, live, edited: new Set(['a1', 'a2']), alsoRemove: ['a1'] });
+    expect([...r.remove].sort()).toEqual(['F', 'a1', 'f1']);
+    expect(r.removed('a1')).toBe(true);
+    expect(r.removed('a2')).toBe(false);
+    expect(r.relations).toBe(0); // E가 남아 OLD → E 관계는 지우지 않는다
+  });
+  it('[RV-R02] 고친 항목이 없으면 만든 것 전부 · 지우는 엔터티에 이어진 기존 관계 수', () => {
+    const r = undoRemoveSet({ created, live, edited: new Set(), alsoRemove: [] });
+    expect(r.remove.size).toBe(6);
+    expect(r.relations).toBe(1);
+  });
+  it('[RV-R02] 엔터티를 함께 지우기로 골라도 고르지 않은 고친 속성이 있으면 엔터티는 남고 removed false', () => {
+    const r = undoRemoveSet({ created, live, edited: new Set(['E', 'a2']), alsoRemove: ['E'] });
+    expect(r.removed('E')).toBe(false);
+    expect(r.remove.has('a3')).toBe(false);
   });
 });

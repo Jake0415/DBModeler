@@ -318,6 +318,24 @@ describe('통합: 엑셀 정의서 가져오기 BE(T-P2-302)', () => {
     expect(r2.body.code).toBe('IMPORT_PLAN_CHANGED');
   });
 
+  it('[RV-R02][TP2302-R1-03] 같은 엔터티의 속성 둘을 고치고 하나만 함께 지우기 — 미리 보기의 삭제 수 · 항목별 removed가 최종 삭제 집합과 같다', async () => {
+    const a = await applied('둘 고침', [['TWO_M', '둘', '', 'K', '키', 'VARCHAR2', '5', '', 'Y', 'Y'], ['TWO_M', '둘', '', 'X1', '하나', 'VARCHAR2', '5'], ['TWO_M', '둘', '', 'X2', '둘째', 'VARCHAR2', '5']]);
+    await pg.db.insert(YU).values({ areaId: a.areaId, ver: 1, seq: 2, userId: 'tbiz', update: Buffer.from(Y.encodeStateAsUpdate(new Y.Doc())) });
+    const d = new Y.Doc();
+    const [cp] = await pg.db.select().from(CP).where(eq(CP.areaId, a.areaId));
+    Y.applyUpdate(d, new Uint8Array(cp!.state));
+    for (const u of await pg.db.select().from(YU).where(eq(YU.areaId, a.areaId))) Y.applyUpdate(d, new Uint8Array(u.update));
+    const e = liveItems(d).entities.find((x) => x.phys === 'TWO_M')!;
+    const [x1, x2] = [e.attrs.find((t) => t.phys === 'X1')!, e.attrs.find((t) => t.phys === 'X2')!];
+    await pg.db.insert(IC).values([{ areaId: a.areaId, ver: 1, itemKey: x1.id, seq: 2, userId: 'tbiz' }, { areaId: a.areaId, ver: 1, itemKey: x2.id, seq: 2, userId: 'tbiz' }]);
+    const r = await req('POST', `/model-imports/${a.id}/undo`, { who: 'tmod', body: { dryRun: true, alsoRemove: [x1.id] }, ifMatch: a.rev, idem: `two-${Math.random()}` });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    const edited = Object.fromEntries((r.body.edited as Array<{ itemId: string; removed: boolean }>).map((x) => [x.itemId, x.removed]));
+    expect(edited).toEqual({ [x1.id]: true, [x2.id]: false });
+    // 남는 것 = TWO_M 엔터티 · X2 · 고치지 않은 K(엔터티가 남으면 그 속성도 남는다) → 지우는 것 = X1 하나
+    expect(r.body.remove).toBe(1);
+  });
+
   it('[RV-R02][TP2302-05] 만든 항목 id가 7만 개인 묶음도 취소 미리 보기가 된다(바인드 인자 한도 65,535)', async () => {
     const a = await applied('큰 묶음', [['BIG_M', '큰', '', 'K', '키', 'VARCHAR2', '5', '', 'Y', 'Y']]);
     const many = [...a.cb.createdIds, ...Array.from({ length: 70_000 }, (_, i) => `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`)];

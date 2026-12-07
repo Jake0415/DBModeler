@@ -370,30 +370,24 @@ export class ModelImportsService {
       const byIds = [...new Set([...lastEdit.values()].map((x) => x.by).filter(Boolean))];
       const userNames = new Map((byIds.length ? await tx.select({ id: schema.users.id, name: schema.users.name }).from(schema.users).where(sql`${schema.users.id} = any(${sql.param(byIds)}::text[])`) : []).map((u) => [u.id, u.name]));
       // 실제로 지울 집합(TP2302-07) — 고친 항목 중 함께 지우기를 고르지 않은 것은 남긴다. 남는 엔터티의 속성 · 남는 속성의 엔터티도 함께 남는다
-      const entOfAttr = new Map(live.entities.flatMap((e) => e.attrs.map((a) => [a.id, e.id] as [string, string])));
-      const attrsOfEnt = new Map(live.entities.map((e) => [e.id, e.attrs.map((a) => a.id)]));
-      const keep = new Set([...lastEdit.keys()].filter((id) => !p.alsoRemove.includes(id)));
-      for (const id of [...keep]) { const e = entOfAttr.get(id); if (e && created.has(e)) keep.add(e); }
-      for (const id of [...keep]) for (const a of attrsOfEnt.get(id) ?? []) if (created.has(a)) keep.add(a);
-      const remove = createdArr.filter((id) => liveIds.has(id) && !keep.has(id));
-      const removeSet = new Set(remove);
-      const removedEnt = new Set(live.entities.filter((e) => removeSet.has(e.id)).map((e) => e.id));
-      const alsoRels = live.relations.filter((r) => !created.has(r.id) && (removedEnt.has(r.from) || removedEnt.has(r.to)));
-      const edited = [...lastEdit].map(([itemId, x]) => ({ itemId, name: names.get(itemId) ?? itemId, by: x.by, byName: userNames.get(x.by) ?? x.by, at: (x.at ?? cb.at).toISOString(), removed: p.alsoRemove.includes(itemId) }));
+      // 미리 보기 · 실행이 같은 최종 삭제 집합 하나로 삭제 수 · 항목별 removed를 낸다(TP2302-R1-03)
+      const fin = undoRemoveSet({ created, live, edited: new Set(lastEdit.keys()), alsoRemove: p.alsoRemove });
+      const remove = [...fin.remove];
+      const edited = [...lastEdit].map(([itemId, x]) => ({ itemId, name: names.get(itemId) ?? itemId, by: x.by, byName: userNames.get(x.by) ?? x.by, at: (x.at ?? cb.at).toISOString(), removed: fin.removed(itemId) }));
       // 새 영역 · 그 뒤 다른 편집 없음 · 영역 정보 그대로 · 결재 없음 · 다른 영역 참조 없음 → 영역째 삭제됨(30일 보관)
       const [area] = await tx.select({ rev: AREA.rev, name: AREA.name }).from(AREA).where(eq(AREA.id, cb.areaId)).for('update');
       const otherVers = await tx.select({ ver: MV.ver }).from(MV).where(and(eq(MV.areaId, cb.areaId), ne(MV.ver, cb.ver)));
       const referenced = b.target === 'new_area' ? await this.referencedElsewhere(tx, b.systemCode, cb.areaId) : true;
       const wholeArea = b.target === 'new_area' && seq === (cb.seqTo ?? -1) && area?.rev === 1 && v.rev === 1 && !otherVers.length && !referenced;
-      const result = { dryRun: p.dryRun, seq, remove: remove.length, relations: alsoRels.length, areaDeleted: false, changeBatchId: null as string | null, edited };
+      const result = { dryRun: p.dryRun, seq, remove: remove.length, relations: fin.relations, areaDeleted: false, changeBatchId: null as string | null, edited };
       if (p.dryRun) return { ...result, areaDeleted: wholeArea };
       if (p.seq !== seq) throw fail('IMPORT_PLAN_CHANGED', undefined, { detail: { basis: [], changes: [{ table: area?.name ?? cb.areaId, before: `순번 ${p.seq}`, after: `순번 ${seq}`, why: '확인 창을 연 뒤 작업본이 바뀌었습니다' }] } });
       if (!wholeArea) {
         if (!this.applyPort) throw stateErr('취소하', 'collab_apply_pending');
-        const r = await this.applyPort.undo(cb.areaId, cb.ver, seq, { changeBatchId: cb.id, alsoRemove: p.alsoRemove, by: actor.id });
+        const r = await this.applyPort.undo(cb.areaId, cb.ver, seq, { changeBatchId: cb.id, alsoRemove: p.alsoRemove, removeIds: remove, by: actor.id });
         await tx.update(CB).set({ undoneBy: r.changeBatchId }).where(eq(CB.id, cb.id));
         await tx.update(B).set({ status: 'undone', rev: b.rev + 1, updatedAt: new Date() }).where(eq(B.id, b.id));
-        await audit(tx, actor, origin, { act: '모델 엑셀 가져오기 취소', target: `${b.fileName} (${b.id})`, sysCode: b.systemCode, why: `항목 ${remove.length} · 관계 ${alsoRels.length} 지움`, after: { changeBatchId: r.changeBatchId } }, '취소하');
+        await audit(tx, actor, origin, { act: '모델 엑셀 가져오기 취소', target: `${b.fileName} (${b.id})`, sysCode: b.systemCode, why: `항목 ${remove.length} · 관계 ${fin.relations} 지움`, after: { changeBatchId: r.changeBatchId } }, '취소하');
         return { ...result, changeBatchId: r.changeBatchId };
       }
       const purgeAt = sql`now() + interval '30 days'`;
@@ -420,3 +414,22 @@ export class ModelImportsService {
   }
 }
 
+/** 가져오기 취소의 최종 삭제 집합(TP2302-07 · R1-03) — 미리 보기 · 실행이 이 함수 하나를 쓴다.
+ * 남김 = 가져온 뒤 고친 항목 중 함께 지우기를 고르지 않은 것 + 남는 속성의 (가져온) 엔터티 + 남는 엔터티의 (가져온) 속성 중 함께 지우기를 고르지 않은 것.
+ * 지움 = 가져온 것 중 아직 있는 것 − 남김. 관계 = 지우는 엔터티에 이어진, 가져오지 않은 관계 수. */
+export function undoRemoveSet(o: {
+  created: ReadonlySet<string>;
+  live: { entities: ReadonlyArray<{ id: string; attrs: ReadonlyArray<{ id: string }> }>; relations: ReadonlyArray<{ id: string; from: string; to: string }> };
+  edited: ReadonlySet<string>;
+  alsoRemove: readonly string[];
+}): { remove: Set<string>; relations: number; removed: (id: string) => boolean } {
+  const chosen = new Set(o.alsoRemove);
+  const entOfAttr = new Map(o.live.entities.flatMap((e) => e.attrs.map((a) => [a.id, e.id] as [string, string])));
+  const keep = new Set([...o.edited].filter((id) => !chosen.has(id)));
+  for (const id of [...keep]) { const e = entOfAttr.get(id); if (e && o.created.has(e)) keep.add(e); }
+  for (const e of o.live.entities) if (keep.has(e.id)) for (const a of e.attrs) if (o.created.has(a.id) && !chosen.has(a.id)) keep.add(a.id);
+  const liveIds = new Set<string>([...o.live.entities.flatMap((e) => [e.id, ...e.attrs.map((a) => a.id)]), ...o.live.relations.map((r) => r.id)]);
+  const remove = new Set([...o.created].filter((id) => liveIds.has(id) && !keep.has(id)));
+  const relations = o.live.relations.filter((r) => !o.created.has(r.id) && (remove.has(r.from) || remove.has(r.to))).length;
+  return { remove, relations, removed: (id) => remove.has(id) };
+}

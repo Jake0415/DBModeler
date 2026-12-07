@@ -72,10 +72,11 @@ export function parseUndo(v: unknown): UndoInput {
   if (!isObj(v)) throw malformed();
   for (const k of Object.keys(v)) if (!['dryRun', 'seq', 'alsoRemove'].includes(k)) throw malformed(k);
   if (typeof v.dryRun !== 'boolean') throw required('dryRun');
-  if (v.dryRun) return { dryRun: true, seq: null, alsoRemove: [] };
-  const seq = seqOf(v.seq, 'seq');
   if (v.alsoRemove !== undefined && (!Array.isArray(v.alsoRemove) || v.alsoRemove.some((x) => typeof x !== 'string' || x.length > 100) || v.alsoRemove.length > 10_000)) throw malformed('alsoRemove');
-  return { dryRun: false, seq, alsoRemove: (v.alsoRemove as string[] | undefined) ?? [] };
+  const alsoRemove = (v.alsoRemove as string[] | undefined) ?? [];
+  // 미리 보기도 고른 함께 지우기를 받아 실행과 같은 최종 삭제 집합을 보여 준다(TP2302-R1-03)
+  if (v.dryRun) return { dryRun: true, seq: null, alsoRemove };
+  return { dryRun: false, seq: seqOf(v.seq, 'seq'), alsoRemove };
 }
 
 export const LIST_LIMIT_DEFAULT = 50;
