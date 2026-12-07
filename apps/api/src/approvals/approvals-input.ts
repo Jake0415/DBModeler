@@ -196,14 +196,18 @@ export function parseListQuery(q: Record<string, unknown>): ApprListQuery {
  * 시각은 DB 마이크로초 그대로(UTC ISO, 소수 6자리 — DocRow.createdUs). 밀리초로 줄이면 같은 밀리초의 문서가 다음 쪽에서 빠진다(TP2202-01).
  */
 export const encodeCursor = (at: string, id: string) => Buffer.from(JSON.stringify({ a: at, i: id }), 'utf8').toString('base64url');
-const CURSOR_AT = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,6}))?Z$/;
-/** 커서 해석 — 시각은 소수 6자리로 맞춘다(문자열 비교 = 시각 비교, DocRow.createdUs와 같은 모양) */
+const CURSOR_AT = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})\.(\d{6})Z$/;
+/**
+ * 커서 해석 — 시각은 소수 정확히 6자리만(문자열 비교 = 시각 비교, DocRow.createdUs와 같은 모양).
+ * 옛 밀리초 커서(.123Z)는 받지 않는다(TP2202-R1-01) — .123000Z로 맞추면 실제 경계가 .123456Z일 때 .123001Z 문서가 빠진다.
+ * 결재 API는 배포 전이라 옛 커서를 가진 클라이언트가 없다. 계약(approvalsList x-errors)에 맞춰 400 VALIDATION_FORMAT(field cursor).
+ */
 export function decodeCursor(c: string): { at: string; id: string } {
   try {
     const v = JSON.parse(Buffer.from(c, 'base64url').toString('utf8')) as unknown;
     const m = isObj(v) && typeof v.a === 'string' ? CURSOR_AT.exec(v.a) : null;
     if (m && isObj(v) && typeof v.i === 'string' && v.i.length >= 1 && v.i.length <= 64 && !Number.isNaN(Date.parse(`${m[1]}Z`))) {
-      return { at: `${m[1]}.${(m[2] ?? '').padEnd(6, '0')}Z`, id: v.i };
+      return { at: `${m[1]}.${m[2]}Z`, id: v.i };
     }
   } catch { /* 아래에서 400 */ }
   throw badFormat('cursor');

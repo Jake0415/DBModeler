@@ -283,6 +283,12 @@ describe('통합: 결재 API(T-P2-202)', () => {
       await expect(check!({ req: { body } as never, actor: { ...(staleActor as object), id: 'tmod' } as never, moduleRef })).resolves.toBeUndefined();
       expect(await pg.db.select({ id: D.id }).from(D).where(eq(D.req, 'tmod6'))).toHaveLength(1);
     });
+
+    it('[TP2202-R1-02] dict.request만 있는 계정(biz)이 새 키로 type:"model" → 403이 아니라 400 VALIDATION_FORMAT(field type) · 문서 없음', async () => {
+      const r = await req('POST', '/approvals', { who: 'tbiz', body: newBody([word('모델종류')], { type: 'model' }), idem: `appr-type-${++seq}` });
+      expect([r.status, r.body.code, r.body.field], JSON.stringify(r.body)).toEqual([400, 'VALIDATION_FORMAT', 'type']);
+      expect(await pg.db.select({ id: D.id }).from(D).where(eq(D.req, 'tbiz'))).toHaveLength(0);
+    });
   });
 
   describe('전이(승인 · 반려 · 항목별 반려 · 회수)', () => {
@@ -556,6 +562,12 @@ describe('통합: 결재 API(T-P2-202)', () => {
             cur = r.body.nextCursor as string | null;
           } while (cur && got.length <= full.length);
           expect(got, `${box} limit ${limit}`).toEqual(full);
+        }
+        // [TP2202-R1-01] 옛 밀리초 커서(.123Z · 소수 없음)는 400 VALIDATION_FORMAT(field cursor) — .123000Z로 맞추면 .123001Z 문서가 빠진다
+        for (const at of ['2099-01-01T00:00:00.123Z', '2099-01-01T00:00:00Z']) {
+          const old = Buffer.from(JSON.stringify({ a: at, i: ds[0] }), 'utf8').toString('base64url');
+          const r = await req('GET', `/approvals?box=${box}&limit=1&cursor=${old}`, { who: 'tda' });
+          expect([r.status, r.body.code, r.body.field], `${box} ${at}`).toEqual([400, 'VALIDATION_FORMAT', 'cursor']);
         }
       }
     });
