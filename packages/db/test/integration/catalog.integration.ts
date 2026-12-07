@@ -63,7 +63,10 @@ describe('catalog · types · model 스키마(0004)', () => {
       `select n.nspname || '.' || c.relname as t, pg_get_userbyid(c.relowner) as o from pg_class c join pg_namespace n on n.oid = c.relnamespace
         where n.nspname in ('catalog','types','model') and c.relkind = 'r' order by 1`);
     expect(rows.map((r) => r.t)).toEqual([
-      'catalog.areas', 'catalog.naming_templates', 'catalog.systems', 'model.model_versions', 'types.default_type_maps', 'types.logical_types', 'types.type_maps',
+      'catalog.areas', 'catalog.naming_templates', 'catalog.systems',
+      // model 저장 표 4개는 0007(T-P2-402b) — 마이그레이션 전체를 적용하므로 함께 보이고, 소유도 같아야 한다
+      'model.change_batches', 'model.item_changes', 'model.model_versions', 'model.ydoc_checkpoints', 'model.ydoc_updates',
+      'types.default_type_maps', 'types.logical_types', 'types.type_maps',
     ]);
     expect(new Set(rows.map((r) => r.o))).toEqual(new Set(['neodb_owner']));
     await expect(ownerPreflight(owner.pool)).resolves.toBeUndefined();

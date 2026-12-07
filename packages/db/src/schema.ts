@@ -126,3 +126,6 @@ export * from './schema-appr.js';
 
 /** api — 멱등 키 등 API 공용 시설(T-P2-011) */
 export * from './schema-api.js';
+
+/** model 저장 표 — 갱신 · 체크포인트 · 항목 변경 · 변경 묶음(T-P2-402b) */
+export * from './schema-model-store.js';
