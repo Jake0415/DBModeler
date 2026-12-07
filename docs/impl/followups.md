@@ -406,5 +406,8 @@
 | F-399 | T-P2-403 수정 1 작업자 | 2026-12-08 | 중간 | apps/api auth/session.service · apps/collab server | 로그아웃 · 토큰 교체 뒤 collab 읽기 연결이 최대 COLLAB_SESSION_CHECK_MS(2초) 동안 방송을 더 받음(쓰기는 즉시 막힘) — api가 세션 삭제 때 NOTIFY를 보내 즉시 닫기 | [속도] P6(F-390 세션 판정 공용화와 함께) | 열림 |
 | F-400 | T-P2-205b 질문(F-371 실측) | 2026-12-08 | 중간 | apps/api 사전 검색 SQL(regexp_replace s · normCol) | PG 18.7(en_US.utf8)에서 s · [[:space:]]가 NBSP(U+00A0)를 지우지 않아 ‘고객⍽번호’ 붙여 찾기가 목업(JS s)과 다름 — regexp에 U+00A0 포함 또는 정규화에서 NBSP→공백. 이름 규칙상 NBSP 이름은 결재 경로로 못 만들어 E2E 대신 SQL 단위 시험 | [속도] P3(사전 검색 강화) | 열림 |
 | F-401 | T-P2-205b 질문(F-367) | 2026-12-08 | 낮음 | packages/api-client 사전 상세 history 계약 | 상세 history가 타입 없는 object — 계약에 DictHistoryEntry(op · before · after · title · origin · pub) 타입을 넣고 FE 어댑터 fromDetailHistory의 typeof 확인을 생성 타입으로 | [속도] 다음 사전 계약 작업(P3) | 열림 |
+| F-402 | T-P2-204b 리뷰(TP2204b-02) | 2026-12-08 | 중간 | apps/web/src/pages/dictionary/request/values.ts:39 | 길이 · 소수가 PostgreSQL integer 범위를 넘어도(예: VARCHAR(2147483648)) 서버 정수 검사를 통과하고 반영 때 실패 — 바구니 담기 전 저장 가능 범위 검사(서버 pickAfter int도 상한) | [속도] P3(사전 일괄 · 도메인 묶음) | 열림 |
+| F-403 | T-P2-204b 리뷰(TP2204b-03) | 2026-12-08 | 중간 | e2e/behaviors/dict-request.spec.ts:40 | removeMarked가 시드 복원 · 잠금 해제 뒤 잠금 없이 DB에 쓰고 초기화 실패 때도 실행 — 정리를 시드 복원 훅에 맡기고 중복 삭제 제거 | [속도] G6 전(E2E 정리) | 열림 |
+| F-404 | T-P2-204b 리뷰(TP2204b-04) | 2026-12-08 | 중간 | e2e/behaviors/dict-request.spec.ts:78 | 미리 검사 경고가 500ms 뒤에 뜨면 확인 클릭을 놓쳐 POST 대기로 실패(불안정 위험) — POST 응답 또는 경고 확인 버튼 중 먼저 오는 쪽으로 분기 | [속도] G6 전(E2E 정리) | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
