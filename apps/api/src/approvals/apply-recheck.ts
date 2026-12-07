@@ -36,6 +36,9 @@ export interface CurrentRow {
   status: 'active' | 'retired';
   name: string;
   abbr: string;
+  /** 코드만 — 적용 범위 · 대상 시스템(TP2203-04 최종 값 검사) */
+  scope?: 'common' | 'system';
+  targetSystem?: string | null;
 }
 
 export interface ApplyFacts {
@@ -75,6 +78,31 @@ const josaUl = (w: string): string => {
   return c >= 0 && c < 11172 && c % 28 !== 0 ? '을' : '를';
 };
 
+/** 반영 뒤 최종 이름 · 약어(신규 = 신청 값, 이름 바꾸는 변경 = 신청 값 ?? 신청 때 값). 이름 · 약어가 그대로인 변경 · 사용 중지 · 삭제는 null */
+export function finalNameAbbr(it: Pick<RecheckItem, 'op' | 'name' | 'abbr' | 'after'>, row?: { name: string; abbr: string }): { name: string; abbr: string } | null {
+  if (it.op === 'add') return { name: it.name, abbr: it.abbr };
+  if (it.op !== 'change') return null;
+  const name = strOf(it.after?.name);
+  const abbr = typeof it.after?.abbr === 'string' ? it.after.abbr.trim() : undefined;
+  if (!name && abbr === undefined) return null;
+  return { name: name ?? row?.name ?? it.name, abbr: abbr ?? row?.abbr ?? it.abbr };
+}
+
+/**
+ * 이 문서 반영에 필요한 권고 잠금 키(TP2203-01 · 03) — 채번 종류(dict.org_id:<종류>) · 반영 뒤 최종 키(dict.final:<종류>:<정규화 이름>:<정규화 약어>).
+ * 정렬 · 중복 제거한 순서 그대로 잡는다(apply.sql lockApply) — 모든 반영 트랜잭션이 같은 전역 순서라 권고 잠금끼리는 교착이 없다.
+ * 최종 키 잠금 뒤에 살아 있는 행을 다시 읽으므로, 같은 최종 키를 만드는 다른 문서(신규 예약 키 ↔ 이름 변경 키가 달라 예약을 둘 다 통과한 경우)는 차례로 판정된다.
+ */
+export function applyLockKeys(items: readonly Pick<RecheckItem, 'kind' | 'op' | 'name' | 'abbr' | 'after'>[]): string[] {
+  const keys = new Set<string>();
+  for (const it of items) {
+    if (it.op === 'add') keys.add(`dict.org_id:${it.kind}`);
+    const fin = finalNameAbbr(it);
+    if (fin) keys.add(`dict.final:${it.kind}:${reserveNorm(fin.name)}:${reserveNorm(fin.abbr)}`);
+  }
+  return [...keys].sort();
+}
+
 export function recheckApply(items: readonly RecheckItem[], f: ApplyFacts): { problems: ApplyProblem[]; impacts: ApplyImpact[] } {
   const problems: ApplyProblem[] = [];
   const impacts: ApplyImpact[] = [];
@@ -87,13 +115,42 @@ export function recheckApply(items: readonly RecheckItem[], f: ApplyFacts): { pr
     if (hit && hit !== self) block(it, `같은 이름 · 약어의 ${kn(it.kind)}${josaI(kn(it.kind))} 이미 있음(${hit})`);
   };
   const domainKnown = (dom: string) => f.domains.has(dom) || newDomains.has(dom);
+  const sorted = [...items].sort((a, b) => a.seq - b.seq);
+  // TP2203-04 — 코드 최종 적용 범위 · 대상 시스템(codes_scope_ck · 목업 app.js 1289줄)
+  const scopeCheck = (it: RecheckItem, row: CurrentRow | undefined) => {
+    const a = it.after ?? {};
+    const scope = 'scope' in a ? a.scope : (row?.scope ?? 'common');
+    const sysRaw = 'targetSystem' in a ? a.targetSystem : (row?.targetSystem ?? null);
+    const sys = typeof sysRaw === 'string' && sysRaw.trim() ? sysRaw.trim() : null;
+    if (scope === 'system' && !sys) block(it, '시스템 코드인데 대상 시스템이 없음');
+    else if (scope === 'common' && sys) block(it, '공통 코드에는 대상 시스템을 둘 수 없음');
+  };
+  // TP2203-02 — 같은 문서에서 참조를 새로 만드는 항목(용어 · 엔터티 용어 · 코드의 dom · parts) — 이름 → 첫 항목 키
+  const refBy = { domain: new Map<string, string>(), word: new Map<string, string>() };
+  for (const it of sorted) {
+    if (it.op !== 'add' && it.op !== 'change') continue;
+    const dom = strOf(it.after?.dom);
+    if (dom && (it.kind === 'term' || it.kind === 'code') && !refBy.domain.has(dom)) refBy.domain.set(dom, it.key);
+    if (it.kind === 'term' || it.kind === 'entity-term') for (const w of listOf(it.after?.parts)) if (!refBy.word.has(w)) refBy.word.set(w, it.key);
+  }
+  // TP2203-01 — 같은 문서 안 반영 뒤 최종 키 → 앞 순서 항목 키
+  const finalKeys = new Map<string, string>();
+  const inDoc = (it: RecheckItem, fin: { name: string; abbr: string } | null) => {
+    if (!fin) return;
+    const k = dupKey(it.kind, fin.name, fin.abbr);
+    const prev = finalKeys.get(k);
+    if (prev) block(it, `같은 신청의 ${prev}와 반영 뒤 이름 · 약어가 같음`);
+    else finalKeys.set(k, it.key);
+  };
 
-  for (const it of [...items].sort((a, b) => a.seq - b.seq)) {
+  for (const it of sorted) {
     const after = it.after ?? {};
     const picked = pickAfter(it.kind, it.after);
     if (it.op === 'add') {
+      inDoc(it, finalNameAbbr(it));
       dupCheck(it, it.name, it.abbr, null);
       if (it.kind === 'domain' && !strOf(after.dataType)) block(it, '데이터 타입이 없음');
+      if (it.kind === 'code') scopeCheck(it, undefined);
     } else {
       const row = it.itemId ? f.current.get(factKey(it.kind, it.itemId)) : undefined;
       if (!row) {
@@ -105,7 +162,16 @@ export function recheckApply(items: readonly RecheckItem[], f: ApplyFacts): { pr
         continue;
       }
       if (it.op !== 'change' && row.status === 'retired') block(it, '이미 사용 중지된 항목');
-      if (it.op === 'change' && (strOf(after.name) || strOf(after.abbr))) dupCheck(it, strOf(after.name) ?? row.name, strOf(after.abbr) ?? row.abbr, row.id);
+      const fin = finalNameAbbr(it, row);
+      if (fin) {
+        dupCheck(it, fin.name, fin.abbr, row.id);
+        inDoc(it, fin);
+      }
+      if (it.op !== 'change' && (it.kind === 'domain' || it.kind === 'word')) {
+        const by = refBy[it.kind].get(row.name);
+        if (by) block(it, `같은 신청의 ${by}가 이 ${kn(it.kind)}${josaUl(kn(it.kind))} 참조 — 사용 중지 · 삭제할 수 없음`);
+      }
+      if (it.kind === 'code' && it.op === 'change') scopeCheck(it, row);
       const dep = it.kind === 'word' || it.kind === 'domain' ? f.dependents.get(factKey(it.kind, row.id)) : undefined;
       if (dep && dep.n > 0) {
         if (it.op === 'delete') block(it, `이 ${kn(it.kind)}${josaUl(kn(it.kind))} 쓰는 항목 ${dep.n}개(${dep.names.join(', ')})가 있어 삭제할 수 없음 — 사용 중지를 쓰세요`);

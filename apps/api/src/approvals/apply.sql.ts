@@ -132,20 +132,51 @@ const ident = (t: string) => sql.raw(`dict.${t}`);
 type Rows<T> = { rows: T[] };
 const rowsOf = async <T>(q: Promise<unknown>): Promise<T[]> => ((await q) as Rows<T>).rows;
 
-/** 재검사 사실 — 수정 대상 행은 FOR UPDATE(id 순 — 종류별), 나머지는 읽기만 */
+/**
+ * 잠금 순서 규칙(TP2203-03 — 반영 트랜잭션은 모두 이 순서로만 잠근다, 202의 문서 행 잠금 · 실행자 재검사 다음):
+ *   ① 권고 잠금 — applyLockKeys(채번 종류 dict.org_id:* · 반영 뒤 최종 키 dict.final:*)를 정렬된 순서로 모두(lockApply)
+ *   ② 사전 행 잠금 — 수정 대상(FOR UPDATE)과 새로 참조하는 단어 · 도메인(FOR KEY SHARE — 외래 키 검사가 잡을 잠금을 미리)을 한 목록으로 (종류 순위, id) 순서대로(loadFacts)
+ *   ③ 쓰기 — 이미 잡은 잠금 안에서만(채번 allocOrgIds의 권고 잠금은 ①에서 잡은 것을 다시 잡을 뿐 — 기다리지 않는다)
+ * 권고 잠금이 행 잠금보다 먼저라, 행 잠금을 쥔 채 권고 잠금을 기다리는 일이 없다(옛 순서: 행 FOR UPDATE → 채번 잠금 → 외래 키 잠금 = 교착).
+ */
+export async function lockApply(tx: DbTx, keys: readonly string[]): Promise<void> {
+  for (const k of keys) await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${k}))`);
+}
+
+const KIND_RANK: Record<DictKind, number> = { word: 0, domain: 1, term: 2, 'entity-term': 3, code: 4 };
+
+/** 재검사 사실 — 잠금 순서 규칙 ②(수정 대상 FOR UPDATE · 새 참조 FOR KEY SHARE, (종류 순위, id) 순) 뒤 읽는다 */
 export async function loadFacts(tx: DbTx, items: readonly RecheckItem[]): Promise<{ facts: ApplyFacts; rows: Map<string, Record<string, unknown>> }> {
   const facts: ApplyFacts = { current: new Map(), liveDup: new Map(), words: new Map(), domains: new Map(), dependents: new Map() };
   const rows = new Map<string, Record<string, unknown>>();
   const kinds = Object.keys(KIND_TABLE_NAME) as DictKind[];
+  const strs0 = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string').map((x) => x.trim()) : []);
+  const refItems = items.filter((x) => x.op === 'add' || x.op === 'change');
+  const refWords = [...new Set(refItems.flatMap((x) => (x.kind === 'term' || x.kind === 'entity-term' ? strs0(x.after?.parts) : [])))];
+  const refDoms = [...new Set(refItems.flatMap((x) => ((x.kind === 'term' || x.kind === 'code') && typeof x.after?.dom === 'string' && x.after.dom.trim() ? [x.after.dom.trim()] : [])))];
+  const refIds = async (table: string, names: string[]) => (names.length ? rowsOf<{ id: string; name: string }>(tx.execute(sql`select id, name from ${ident(table)} where status = 'active' and name in ${names} order by id`)) : Promise.resolve([]));
+  const locks = new Map<string, { kind: DictKind; id: string; update: boolean }>();
+  for (const x of items) if (x.op !== 'add' && x.itemId) locks.set(factKey(x.kind, x.itemId), { kind: x.kind, id: x.itemId, update: true });
+  for (const [kind, table, names] of [['word', 'words', refWords], ['domain', 'domains', refDoms]] as const) {
+    const first = new Map<string, string>();
+    for (const r of await refIds(table, names)) if (!first.has(r.name)) first.set(r.name, r.id);
+    for (const id of first.values()) if (!locks.has(factKey(kind, id))) locks.set(factKey(kind, id), { kind, id, update: false });
+  }
+  for (const l of [...locks.values()].sort((a, b) => KIND_RANK[a.kind] - KIND_RANK[b.kind] || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))) {
+    await tx.execute(sql`select 1 from ${ident(KIND_TABLE_NAME[l.kind])} where id = ${l.id} ${sql.raw(l.update ? 'for update' : 'for key share')}`);
+  }
   for (const kind of kinds) {
     const ids = [...new Set(items.filter((x) => x.kind === kind && x.op !== 'add' && x.itemId).map((x) => x.itemId!))].sort();
     if (!ids.length) continue;
     const t = DICT_TABLES[kind];
-    // 전체 행(drizzle 칸 이름) — 반영 전 값(before)으로도 쓴다
-    const got = await tx.select().from(t).where(inArray(t.id, ids)).orderBy(t.id).for('update');
+    // 전체 행(drizzle 칸 이름 — 이미 잠근 행) — 반영 전 값(before)으로도 쓴다
+    const got = await tx.select().from(t).where(inArray(t.id, ids)).orderBy(t.id);
     for (const r of got as Array<Record<string, unknown>>) {
       const id = String(r.id);
-      facts.current.set(factKey(kind, id), { id, kind, ver: Number(r.ver), status: r.status as CurrentRow['status'], name: String(r.name), abbr: String(r.abbr) });
+      facts.current.set(factKey(kind, id), {
+        id, kind, ver: Number(r.ver), status: r.status as CurrentRow['status'], name: String(r.name), abbr: String(r.abbr),
+        ...(kind === 'code' ? { scope: r.scope as 'common' | 'system', targetSystem: (r.targetSystem as string | null) ?? null } : {}),
+      });
       rows.set(factKey(kind, id), r);
     }
   }
@@ -193,7 +224,12 @@ export async function loadFacts(tx: DbTx, items: readonly RecheckItem[]): Promis
   return { facts, rows };
 }
 
-/** 새 기관 항목 id n개 — 종류별 권고 잠금(트랜잭션 끝까지) 뒤 최댓값 + 1부터 */
+/** 코드값 전체(사용 중지 포함) — 이력 스냅샷(TP2203-05) */
+export async function codeValueRows(tx: DbTx, codeId: string): Promise<Array<{ value: string; meaning: string; parentValue: string | null; sort: number; status: string }>> {
+  return rowsOf(tx.execute(sql`select value, meaning, parent_value as "parentValue", sort, status from dict.code_values where code_id = ${codeId} order by sort, value`));
+}
+
+/** 새 기관 항목 id n개 — 종류별 권고 잠금(lockApply가 먼저 잡은 것 — 잠금 순서 규칙 ③) 뒤 최댓값 + 1부터 */
 export async function allocOrgIds(tx: DbTx, kind: DictKind, n: number): Promise<string[]> {
   if (n <= 0) return [];
   const { table, pattern, prefixLen } = nextOrgIdSql(kind);

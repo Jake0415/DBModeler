@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { recheckApply, factKey, type ApplyFacts, type RecheckItem } from '../../src/approvals/apply-recheck.js';
+import { applyLockKeys, recheckApply, factKey, type ApplyFacts, type RecheckItem } from '../../src/approvals/apply-recheck.js';
 import { ORG_ID, addValues, applyBizKey, changeSet, nextOrgIdSql, orgId, pickAfter, snap } from '../../src/approvals/apply.sql.js';
 
 // T-P2-203 단위 — 반영 직전 재검사 판정(설계 §13.4 · 목업 app.js checkDictDoc 1283 ~ 1338줄) · 사전 반영 값 만들기(종류 5개 × add · change · retire · delete)
@@ -171,5 +171,55 @@ describe('[T-P2-203] 사전 반영 값(apply.sql)', () => {
 
   it('[ARCH-13.5] outbox 업무 키 — dict.applied:<문서 id>(202의 appr:<문서>:<rev>:notify와 겹치지 않음)', () => {
     expect(applyBizKey('REQ-2026-0001')).toBe('dict.applied:REQ-2026-0001');
+  });
+});
+
+describe('[T-P2-203 수정 1] 재검사 보강', () => {
+  it('[TP2203-01][ARCH-13.4] 같은 문서 안 두 항목의 반영 뒤 이름 · 약어가 같으면 뒤 항목을 막는다(신규 + 변경 · 변경 + 변경)', () => {
+    const a = it0({ kind: 'word', op: 'add', name: '새이름', abbr: 'NEW' });
+    const b = it0({ kind: 'word', op: 'change', name: '옛이름', abbr: 'OLD', itemId: 'W-O0001', itemVer: 1, after: { name: '새이름', abbr: 'NEW' } });
+    const c = it0({ kind: 'word', op: 'change', name: '옛이름2', abbr: 'NEW', itemId: 'W-O0002', itemVer: 1, after: { name: '새 이름' } });
+    const r = recheckApply([a, b, c], facts({ current: new Map([cur('word', 'W-O0001', 1), [factKey('word', 'W-O0002'), { id: 'W-O0002', kind: 'word', ver: 1, status: 'active', name: '옛이름2', abbr: 'NEW' }]]) }));
+    expect(r.problems).toEqual([
+      { key: b.key, message: `같은 신청의 ${a.key}와 반영 뒤 이름 · 약어가 같음` },
+      { key: c.key, message: `같은 신청의 ${a.key}와 반영 뒤 이름 · 약어가 같음` },
+    ]);
+  });
+
+  it('[TP2203-01][TP2203-03] 잠금 키 — 채번 종류 · 반영 뒤 최종 키(신규 · 이름 변경)를 정렬해 한 번씩', () => {
+    const items = [
+      it0({ kind: 'term', op: 'add', name: '고객번호', abbr: 'CUST_NO', after: { dom: 'D' } }),
+      it0({ kind: 'word', op: 'change', name: '옛', abbr: 'OLD', itemId: 'W-1', itemVer: 1, after: { name: '고객' } }),
+      it0({ kind: 'word', op: 'change', name: '설명만', abbr: 'X', itemId: 'W-2', itemVer: 1, after: { eng: 'e' } }),
+      it0({ kind: 'word', op: 'add', name: '고객', abbr: 'old' }),
+    ];
+    expect(applyLockKeys(items)).toEqual(['dict.final:term:고객번호:CUST_NO', 'dict.final:word:고객:OLD', 'dict.org_id:term', 'dict.org_id:word']);
+  });
+
+  it('[TP2203-02] 같은 문서에서 참조를 새로 만드는 항목이 있으면 그 도메인 · 단어의 사용 중지 · 삭제를 막는다(반영 뒤 참조 기준)', () => {
+    const t = it0({ kind: 'term', op: 'add', name: '고객일자', abbr: 'CUST_DT', after: { dom: '일자D', parts: ['고객'] } });
+    const d = it0({ kind: 'domain', op: 'retire', name: '일자D', itemId: 'D-O001', itemVer: 1 });
+    const w = it0({ kind: 'word', op: 'delete', name: '고객', itemId: 'W-O0001', itemVer: 1 });
+    const r = recheckApply([t, d, w], facts({
+      current: new Map([[factKey('domain', 'D-O001'), { id: 'D-O001', kind: 'domain', ver: 1, status: 'active', name: '일자D', abbr: '' }], [factKey('word', 'W-O0001'), { id: 'W-O0001', kind: 'word', ver: 1, status: 'active', name: '고객', abbr: 'CUST' }]]),
+      words: new Map([['고객', 'W-O0001']]), domains: new Map([['일자D', 'D-O001']]),
+    }));
+    expect(r.problems).toEqual([
+      { key: d.key, message: `같은 신청의 ${t.key}가 이 도메인을 참조 — 사용 중지 · 삭제할 수 없음` },
+      { key: w.key, message: `같은 신청의 ${t.key}가 이 단어를 참조 — 사용 중지 · 삭제할 수 없음` },
+    ]);
+  });
+
+  it('[TP2203-04] 코드 적용 범위 — 기존 값과 합친 최종 scope · targetSystem이 맞지 않으면 막는다', () => {
+    const a = it0({ kind: 'code', op: 'add', name: '시스템코드', abbr: 'S_CD', after: { scope: 'system' } });
+    const b = it0({ kind: 'code', op: 'change', name: '코드', abbr: 'C', itemId: 'C-O001', itemVer: 1, after: { targetSystem: null } });
+    const c = it0({ kind: 'code', op: 'change', name: '코드2', abbr: 'C2', itemId: 'C-O002', itemVer: 1, after: { targetSystem: 'ERP' } });
+    const row = (id: string, scope: 'common' | 'system', targetSystem: string | null) => [factKey('code', id), { id, kind: 'code' as const, ver: 1, status: 'active' as const, name: id, abbr: id, scope, targetSystem }] as const;
+    const r = recheckApply([a, b, c], facts({ current: new Map([row('C-O001', 'system', 'ERP'), row('C-O002', 'common', null)]) }));
+    expect(r.problems).toEqual([
+      { key: a.key, message: '시스템 코드인데 대상 시스템이 없음' },
+      { key: b.key, message: '시스템 코드인데 대상 시스템이 없음' },
+      { key: c.key, message: '공통 코드에는 대상 시스템을 둘 수 없음' },
+    ]);
   });
 });

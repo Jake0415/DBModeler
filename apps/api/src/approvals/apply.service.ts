@@ -5,8 +5,8 @@ import { DICT_KIND_NAME, type DictBasketItem, type DictKind } from '@neodb/domai
 import { basketOrder } from '@neodb/rules';
 import { fail } from '../common/errors.js';
 import type { ApplyInput, ApplyItem, ApplyResult, ApprApplyPort } from './apply.port.js';
-import { factKey, recheckApply, type ApplyImpact, type RecheckItem } from './apply-recheck.js';
-import { addValues, allocOrgIds, applyBizKey, changeSet, DICT_TABLES, loadFacts, pickAfter, snap, type ApplyRefs } from './apply.sql.js';
+import { applyLockKeys, factKey, recheckApply, type ApplyImpact, type RecheckItem } from './apply-recheck.js';
+import { addValues, allocOrgIds, applyBizKey, changeSet, codeValueRows, DICT_TABLES, loadFacts, lockApply, pickAfter, snap, type ApplyRefs } from './apply.sql.js';
 import { APPR_ITEM_CHECK, type ItemCheckPort } from './item-check.port.js';
 
 const I = schema.docItems, R = schema.itemReservations, D = schema.documents, CV = schema.codeValues;
@@ -43,6 +43,8 @@ export class ApplyService implements ApprApplyPort {
       });
 
     // ② 재검사 — DB 사실(수정 대상 행 잠금) + 신청 검사 포트(D-036: checkItem 계약 T-P2-201b 전에는 막음 없음)
+    // 잠금 순서 규칙(apply.sql lockApply 머리): ① 권고 잠금(채번 · 반영 뒤 최종 키, 정렬) → ② 사전 행((종류, id) 순) → ③ 쓰기
+    await lockApply(tx, applyLockKeys(ordered));
     const { facts, rows } = await loadFacts(tx, ordered);
     const { problems, impacts } = recheckApply(ordered, facts);
     const checked = await this.itemCheck.check(tx, ordered.map((x) => ({
@@ -84,11 +86,15 @@ export class ApplyService implements ApprApplyPort {
         if (!got.length) throw fail('CONFLICT_STALE_REVISION', undefined, { detail: { items: [it.key] } });
         row = got[0]!;
       }
+      // 코드값 이력(TP2203-05) — before = 반영 직전 코드값 전체(사용 중지 포함), after = 반영 뒤 실제 행(upsert · 사용 중지 결과)
       const values = it.kind === 'code' && it.op !== 'retire' && it.op !== 'delete' ? pickAfter('code', it.after).values : undefined;
+      const valuesBefore = values && it.op !== 'add' ? await codeValueRows(tx, String(row.id)) : undefined;
       if (values) await this.codeValues(tx, String(row.id), values);
-      const snapAfter = { ...snap(row), ...(values ? { values } : {}) };
+      const valuesAfter = values ? await codeValueRows(tx, String(row.id)) : undefined;
+      const snapAfter = { ...snap(row), ...(valuesAfter ? { values: valuesAfter } : {}) };
+      if (before && valuesBefore) before = { ...before, values: valuesBefore };
       // ④ 항목 반영 표시 — 변경 내역 원천(신규는 doc_items_ref_ck 때문에 item_id · item_ver 없이 after.id · after.ver)
-      await tx.update(I).set({ status: 'applied', before: before ? snap(before) : null, after: snapAfter, ...(it.op === 'add' ? {} : { itemVer: Number(row.ver) }) })
+      await tx.update(I).set({ status: 'applied', before: before ? snap(before) : null, after: snapAfter as Record<string, unknown>, ...(it.op === 'add' ? {} : { itemVer: Number(row.ver) }) })
         .where(and(eq(I.docId, doc.id), eq(I.key, it.key)));
       applied.push({ key: it.key, itemId: String(row.id), ver: Number(row.ver) });
       lines.push(`${row.id} ${row.name}(${DICT_KIND_NAME[it.kind as DictKind]} ${OP_NAME[it.op]} V${row.ver})`);
