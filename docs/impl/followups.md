@@ -288,12 +288,12 @@
 | F-281 | T-P2-402 리뷰(TP2402-07) | 2026-12-07 | 중간 | packages/model-doc/test/concurrent.test.ts:19 | 같은 갱신 집합을 다른 순서로 적용해 결과 비교하는 시험 없음 · 지움 ‖ 관계 이음 경쟁은 지움 먼저만 | P2 403 | 열림 |
 | F-282 | T-P2-401 리뷰(TP2401-03) | 2026-12-07 | 중간 | packages/rules/src/naming.ts:86 | 기본 미리보기가 첫 FK에 _FK1 — 목업 일반 FK는 _FK, 역할명 FK는 관계 그룹 접미사(settings.html:105 · app.js:782). 미리보기 · 산출물 FK 이름 규칙 시험 고정 | P2 405 · 406 | 열림 |
 | F-283 | T-P2-101 보고 | 2026-12-07 | 높음 | infra/compose.prod.yml:61 · infra/docker/api.Dockerfile | 운영 initdb --locale=C에서 한글 trigram 없음(사전 검색 순차) · 운영 이미지에 seed-data 없음(db:seed 실패) | P2 T-P2-010 | 닫음 — T-P2-010 채택(D-031), 병합은 101 뒤 |
-| F-284 | T-P2-101 보고 | 2026-12-07 | 낮음 | packages/rules/src/dict-search.ts · packages/db/src/dict-seed.ts | worktree 접합 때문에 둔 domain 상수 · chosung 사본 — main에서 import로 바꾸기 | P2 102 | 열림 |
+| F-284 | T-P2-101 보고 | 2026-12-07 | 낮음 | packages/rules/src/dict-search.ts · packages/db/src/dict-seed.ts | worktree 접합 때문에 둔 domain 상수 · chosung 사본 — main에서 import로 바꾸기 | P2 계약 묶음 끝(F-304) | 열림 |
 | F-285 | T-P2-101 · 401 보고 | 2026-12-07 | 낮음 | packages/api-client(src/cli) | api:check에 조각 모드(허용 목록 인자) 없음 — 조각 검사는 항상 C10 실패 | P2 계약 묶음 끝 | 열림 |
 | F-286 | T-P2-402 재리뷰 1 | 2026-12-07 | 중간 | packages/model-doc/src/validate.ts:151 | FK 손상 비교 키에 양 끝 엔터티 id 없음 — 같은 속성 id 쌍으로 관계를 다른 엔터티로 옮기면 손상 대상 변화를 구분 못 함 | P2 403 | 열림 |
 | F-287 | T-P2-101 리뷰 | 2026-12-07 | 중간 | packages/api-client/contract/fragments/dict.openapi.json:16 · 264 | 계약은 page+cursor 400인데 규칙은 page=1+cursor 허용 · 상세 400 예시에 q | P2 102 | 열림 |
-| F-288 | T-P2-101 리뷰 | 2026-12-07 | 중간 | packages/db/test/dict-seed.test.ts:85 | 목업 원본 재변환 결과 = 커밋된 seed JSON 비교 시험 없음 · C-S041/11103 중복 의미 첫 값만 적재 예외 기록 | P2 102 | 열림 |
-| F-289 | T-P2-101 리뷰 | 2026-12-07 | 중간 | packages/db/src/dict-seed.ts:284 | 판 커밋 뒤 GIN 정리 · ANALYZE 실패 시 같은 해시 재실행이 후처리도 건너뜀 | P2 102 | 열림 |
+| F-288 | T-P2-101 리뷰 | 2026-12-07 | 중간 | packages/db/test/dict-seed.test.ts:85 | 목업 원본 재변환 결과 = 커밋된 seed JSON 비교 시험 없음 · C-S041/11103 중복 의미 첫 값만 적재 예외 기록 | P2 계약 묶음 끝(F-304) | 열림 |
+| F-289 | T-P2-101 리뷰 | 2026-12-07 | 중간 | packages/db/src/dict-seed.ts:284 | 판 커밋 뒤 GIN 정리 · ANALYZE 실패 시 같은 해시 재실행이 후처리도 건너뜀 | P2 계약 묶음 끝(F-304) | 열림 |
 | F-290 | T-P2-402 재리뷰 3 | 2026-12-07 | 중간 | packages/model-doc/src/fkplan.ts:61 | 이미 PK인 속성 use 행에 row.pk=true면 적용이 ord · nn을 안 쓰는데도 그 칸 변경으로 stale — 실제 PK 승격일 때만 ord, 승격 또는 nn 명시일 때만 nn 비교 | P2 403 | 열림 |
 | F-291 | 조정자 G4(T-P2-402 병합) | 2026-12-07 | 중간 | scripts/test/scan-images.test.ts · apps/api/test/openapi-no-db.test.ts | 전체 vitest 병렬 부하에서 TP118B-07 · TP118B-03 시험이 기본 5초 시간 제한을 넘김(단독도 부하 때 5.8초로 실패 — 2026-12-07 101 · 010 병합 G4) — 시험별 timeout 늘리기(200 병합 G4에서 openapi-no-db 1건도 5초 초과, --testTimeout=30000이면 17/17 통과) | 다음 도구 작업(시험별 timeout) | 열림 |
 | F-292 | D-030 | 2026-12-07 | 낮음 | docs/arch/01-backend-architecture-v1.md §4.2 · docs/spec/da-feature-spec/23-performance-spike.md §6-1 | 사전 항목 표 search_extra 생성 열 + trigram 색인(D-030)을 설계 · 성능 문서에 반영 | P2 묶음 끝 | 열림 |
@@ -307,5 +307,7 @@
 | F-300 | T-P2-200 리뷰 | 2026-12-07 | 중간 | apps/worker/src/runtime.ts:127 | 종료 유예 초과로 재시도 상태가 된 작업이 AbortSignal에 즉시 반응하면 stop() 전에 집계에서 빠져 시간 초과 로그 누락 | P2 201 | 열림 |
 | F-301 | T-P2-200 리뷰 | 2026-12-07 | 중간 | apps/worker/test/integration/worker.test.ts:41 | 정상 종료 시험이 1.5초 안에 폴링 · HTTP가 끝나야 통과 — 부하 시 불안정(Promise로 제어) | P2 201(200 수정 1에서 고치면 닫음) | 닫음 — T-P2-200 수정 1(236b7e0)에서 고침 |
 | F-302 | T-P2-101 재리뷰 1(TP2101-R01) | 2026-12-07 | 높음 | packages/rules/src/dict-search.ts:157 | 6단어 이상 검색어는 5번째 이후를 이어 붙여 단어별로 맞는 항목이 빠짐(예 T-C00001 설명 6단어) — 넘는 단어 버리기+안내 또는 길이 상한 안 단어별 조건 유지(D-030 덧붙임 2) | P2 102 | 열림 |
+| F-303 | D-032 | 2026-12-07 | 낮음 | packages/rules/src/dict-search.ts(planPage) | 검색어 있는 목록 = 순위 + OFFSET, cursor는 빈 검색 전용(D-032) — rules 계획 함수 · 시험 정정 | P2 계약 묶음 끝 | 열림 |
+| F-304 | T-P2-102 지시서 | 2026-12-07 | 중간 | packages/db/src/dict-seed.ts · packages/rules | F-288 · F-289 · F-284는 packages 소관이라 102(BE)가 못 고침 — 계약 작업 T-P2-101b로 묶어 처리 | P2 계약 묶음 끝 | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
