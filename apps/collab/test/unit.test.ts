@@ -176,3 +176,12 @@ describe('통째 반영 검사(incomplete — 스파이크 collab.ts 95줄)', ()
     expect(incomplete(fresh, del[0]!)).toMatch(/삭제 대상/);
   });
 });
+
+describe('쓰기 메시지 판별(수정 2 TP2403-R1-01)', () => {
+  const frame = (type: number, sub: number) => new Uint8Array([3, 0x61, 0x62, 0x63, type, sub, 0]);
+  it('[RP-R02][ARCH-13.1] Sync · SyncReply의 SyncStep2 · Update만 쓰기 — SyncStep1 · 인식 정보 · 잘린 메시지는 아님', async () => {
+    const { isWriteMessage } = await import('../src/messages.js');
+    expect([frame(0, 1), frame(0, 2), frame(4, 1), frame(4, 2)].map(isWriteMessage)).toEqual([true, true, true, true]);
+    expect([frame(0, 0), frame(4, 0), frame(1, 2), frame(5, 1), new Uint8Array([9, 1]), new Uint8Array([])].map(isWriteMessage)).toEqual([false, false, false, false, false, false]);
+  });
+});

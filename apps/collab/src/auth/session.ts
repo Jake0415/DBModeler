@@ -85,3 +85,10 @@ export async function loadSession(pool: Pool, token: string): Promise<SessionRow
 /** 기관 기준 오늘(YYYY-MM-DD) — 서버 시간대(api todayStr과 같음, 기관 시간대 설정은 F-058) */
 export const todayStr = (d = new Date()): string =>
   `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+/** 사용자 한 명(역할 · 담당 포함) — 없으면 null. 조회 오류는 던진다(호출자가 연결을 닫는다 — fail closed) */
+export async function loadUser(pool: Pool, userId: string): Promise<UserRow | null> {
+  const r = await pool.query(`select ${USER_COLUMNS} from iam.users u where u.id = $1`, [userId]);
+  const row = r.rows[0] as Record<string, unknown> | undefined;
+  return row ? userFromRow(row) : null;
+}

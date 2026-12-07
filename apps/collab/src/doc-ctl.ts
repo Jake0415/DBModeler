@@ -8,7 +8,6 @@
 import { randomUUID } from 'node:crypto';
 import type { Connection, Document } from '@hocuspocus/server';
 import * as Y from 'yjs';
-import { seqConflict } from '@neodb/db';
 import type { Actor, ModelCheckpointKind } from '@neodb/domain';
 import {
   SCHEMA_VER, createDoc, entitiesMap, isLive, isSupportedSchemaVer, itemKeysOfTransaction, newIssuesSince, relationsMap, structureBaseline,
@@ -126,7 +125,11 @@ export class DocCtl implements VersionGate {
   private staging: UpdateEntry[] | null = null;
   private nextGroup = 1;
   /** 진행 중인 저장 시도 — 끝날 때까지 같은 묶음으로 기다린다(멈춘 저장 위에 새 저장을 겹쳐 보내지 않음) */
-  private attempt: { first: number; n: number; rows: UpdateRow[]; p: Promise<Error | null>; at: number } | null = null;
+  /**
+   * 진행 중인 저장 시도 — 커밋 결과가 확정될 때까지 **최초 묶음의 순번 범위 · 바이트를 그대로** 둔다(수정 2 TP2403-R1-05). 새 갱신은 다음 묶음.
+   * phase: pending = 저장 결과를 기다림 · verify = 오류로 끝나 커밋 여부를 DB에서 확인해야 함 · retry = 커밋되지 않음이 확인돼 같은 묶음을 다시 보냄
+   */
+  private attempt: { first: number; n: number; rows: UpdateRow[]; phase: 'pending' | 'verify' | 'retry'; p: Promise<Error | null> | null; err: Error | null; at: number } | null = null;
 
   constructor(
     readonly name: string,
@@ -477,8 +480,7 @@ export class DocCtl implements VersionGate {
         const rows: UpdateRow[] = [];
         for (const e of batch) if (e.kind === 'update') rows.push({ seq: first + rows.length, userId: e.userId, batchId: e.batchId, update: e.update, keys: e.keys });
         if (rows.length > 0) {
-          const p = this.store.saveBatch(this.areaId, this.ver, rows).then(() => null, (e: unknown) => e as Error);
-          this.attempt = { first, n, rows, p, at: this.now() };
+          this.attempt = { first, n, rows, phase: 'retry', p: null, err: null, at: this.now() };
         }
       }
       if (this.attempt) {
@@ -503,28 +505,45 @@ export class DocCtl implements VersionGate {
   }
 
   /**
-   * 진행 중인 저장 시도의 결과(TP2403-07). saveOpTimeoutMs 안에 끝나지 않으면 실패로 세고 시도는 그대로 둔다(다음 차례에 같은 시도를 다시 기다린다 —
-   * 멈춘 저장이 늦게 커밋돼도 겹쳐 쓰지 않는다). 오류면 커밋 결과가 불명확할 수 있으므로(연결이 커밋 뒤 끊김 · 늦게 커밋된 앞 시도) DB를 다시 읽어 확인한다:
-   * 같은 순번에 같은 바이트가 모두 있으면 커밋됨 · 다른 내용이 있거나 순번 경합이면 다른 쓰기 주인 · 아무것도 없으면 다시 시도.
+   * 진행 중인 저장 시도의 결과(TP2403-07 · 수정 2). 단계마다 saveOpTimeoutMs 기한 — 넘으면 실패로 세고(멈춘 시점부터 saveFailMs) 시도는 그대로 둔다.
+   *  · retry → 같은 묶음(같은 순번 · 바이트)을 보낸다 → pending
+   *  · pending → 성공이면 커밋됨. 오류면 커밋 여부가 불명확할 수 있으므로(커밋 뒤 연결 끊김 · 늦게 커밋된 앞 시도) verify
+   *  · verify → 같은 순번 범위를 다시 읽는다(수정 2 TP2403-R1-04: 이 조회에도 기한). 같은 바이트가 모두 있으면 커밋됨 · 다른 내용이 있으면 다른 쓰기 주인 ·
+   *    아무것도 없으면 커밋 안 됨 → retry. 조회가 실패 · 멈추면 verify에 머문다(묶음을 버리지 않는다 — 그래야 늦게 확인된 커밋을 경합으로 잘못 보지 않는다)
    */
   private async commitAttempt(): Promise<'ok' | 'conflict' | Error> {
     const a = this.attempt!;
-    const r = await settle(a.p, this.cfg.saveOpTimeoutMs);
-    if (!r.done) {
-      this.failingSince ??= a.at;
-      return new Error(`저장이 ${this.cfg.saveOpTimeoutMs}ms 안에 끝나지 않음(결과를 계속 기다림)`);
+    const ms = this.cfg.saveOpTimeoutMs;
+    if (a.phase === 'retry') {
+      a.p = this.store.saveBatch(this.areaId, this.ver, a.rows).then(() => null, (e: unknown) => e as Error);
+      a.phase = 'pending';
+      a.at = this.now();
     }
-    this.attempt = null;
-    if (r.value === null) return 'ok';
-    try {
-      const got = await this.store.readUpdates(this.areaId, this.ver, a.first, a.first + a.rows.length - 1);
-      const same = got.length === a.rows.length && got.every((g, i) => Buffer.compare(g.update, Buffer.from(a.rows[i]!.update)) === 0 && g.seq === a.first + i);
-      if (same) return 'ok';
-      if (got.length > 0 || seqConflict(r.value)) return 'conflict';
-    } catch {
-      // 확인하지 못함 — 다음 시도에서 다시(같은 순번이면 경합으로 드러나고 그때 다시 확인한다)
+    if (a.phase === 'pending') {
+      const r = await settle(a.p!, ms);
+      if (!r.done) {
+        this.failingSince ??= a.at;
+        return new Error(`저장이 ${ms}ms 안에 끝나지 않음(결과를 계속 기다림)`);
+      }
+      if (r.value === null) { this.attempt = null; return 'ok'; }
+      a.phase = 'verify';
+      a.err = r.value;
     }
-    return r.value;
+    const at = this.now();
+    const v = await settle(
+      this.store.readUpdates(this.areaId, this.ver, a.first, a.first + a.rows.length - 1).then((rows) => rows, (e: unknown) => e as Error),
+      ms,
+    );
+    if (!v.done || v.value instanceof Error) {
+      this.failingSince ??= at;
+      return v.done ? (v.value as Error) : new Error(`커밋 확인 조회가 ${ms}ms 안에 끝나지 않음`);
+    }
+    const got = v.value;
+    const same = got.length === a.rows.length && got.every((g, i) => g.seq === a.first + i && Buffer.compare(g.update, Buffer.from(a.rows[i]!.update)) === 0);
+    if (same) { this.attempt = null; return 'ok'; }
+    if (got.length > 0) { this.attempt = null; return 'conflict'; }
+    a.phase = 'retry'; // 커밋되지 않았다 — 같은 묶음으로 다시
+    return a.err ?? new Error('저장 실패');
   }
 
   /** 저장 실패 처리 — 순서를 지켜 지수 대기 뒤 다시(ACK 없음). saveFailMs 넘게(진행 중인 멈춘 저장 포함) 실패면 조회 전용 + save-failed */
@@ -586,7 +605,8 @@ export class DocCtl implements VersionGate {
    * force = 갱신이 하나라도 있으면(내리기 · 종료 전).
    */
   maybePeriodic(force = false): Promise<void> {
-    if (this.dead || this.queue.length > 0 || this.flushError !== null || hasPending(this.document)) return Promise.resolve();
+    // 보정 묶음을 모으는 중(stage ~ 대기열)에는 뜨지 않는다 — 문서에는 사용자 갱신이 이미 있는데 대기열에는 아직 없어 순번과 어긋난다(수정 2 TP2403-R1-03)
+    if (this.dead || this.staging !== null || this.queue.length > 0 || this.attempt !== null || this.flushError !== null || hasPending(this.document)) return Promise.resolve();
     const since = this.lastSeq - this.checkpointSeq;
     if (since <= 0) return Promise.resolve();
     if (!force && since < this.cfg.checkpointEvery && this.now() - this.lastCheckpointAt < this.cfg.checkpointIntervalMs) return Promise.resolve();

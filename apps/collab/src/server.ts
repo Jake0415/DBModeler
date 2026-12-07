@@ -16,15 +16,15 @@ import { parseDocName, type DenyReason, type ServerNotice } from '@neodb/model-d
 import { canView, judgeAccess } from './access.js';
 import { originAllowed } from './auth/origin.js';
 import { RevocationListener, type UserState } from './auth/revocation.js';
-import { SESSION_COOKIE, judgeSession, loadSession, parseCookie, toActor, todayStr, userRevoked } from './auth/session.js';
+import { SESSION_COOKIE, judgeSession, loadSession, loadUser, parseCookie, toActor, todayStr, userRevoked } from './auth/session.js';
 import type { CollabConfig } from './config.js';
 import { hasPending } from './complete.js';
 import { DocCtl, connId, type Conn, type Ctx } from './doc-ctl.js';
 import { Store } from './store.js';
+import { SYNC_STEP1, SYNC_STEP2, SYNC_UPDATE, isWriteMessage } from './messages.js';
 
-const SYNC_STEP1 = 0;
-const SYNC_STEP2 = 1;
-const SYNC_UPDATE = 2;
+export { isWriteMessage };
+
 
 const notice = (n: ServerNotice): string => JSON.stringify(n);
 const deny = (reason: DenyReason, code = 4403): { code: number; reason: DenyReason } => ({ code, reason });
@@ -42,27 +42,6 @@ export interface CollabServer {
   health(): Promise<{ ok: boolean; db: boolean; listener: boolean; shuttingDown: boolean; docs: number }>;
   /** 정상 종료 — 새 연결 거부 · /healthz 503 → 조회 전용 → 대기열 저장 · 마지막 periodic → server-shutdown으로 닫기. 저장 못 한 갱신 수 */
   shutdown(): Promise<{ unsaved: number; ms: number }>;
-}
-
-/** 원시 메시지가 동기화 쓰기(SyncStep2 · Update)인가 — [주소 varString][종류 varUint = 0 Sync][하위형 varUint] */
-export function isWriteMessage(raw: Uint8Array): boolean {
-  let i = 0;
-  const uint = (): number => {
-    let n = 0, mult = 1;
-    for (;;) {
-      if (i >= raw.length) return -1;
-      const b = raw[i++]!;
-      n += (b & 0x7f) * mult;
-      if (b < 0x80) return n;
-      mult *= 128;
-    }
-  };
-  const len = uint();
-  if (len < 0) return false;
-  i += len;
-  if (uint() !== 0) return false;
-  const sub = uint();
-  return sub === SYNC_STEP2 || sub === SYNC_UPDATE;
 }
 
 export async function startCollab(cfg: CollabConfig, log: (msg: string) => void = (m) => console.info(m)): Promise<CollabServer> {
@@ -97,15 +76,28 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
   }
   const revocation = new RevocationListener(pool, onUserChanged);
 
-  /** 등록 직후 재판정 — 세션 행 · 사용자(회수 rev · 중지 · 기한 · 역할 · 담당)를 DB에서 다시 읽는다. 쓸 수 없으면 닫을 사유 */
-  async function recheck(ctx: Ctx, documentName: string): Promise<'session-revoked' | 'not-found' | null> {
-    if (!(await sessionStillThere(ctx.sessionId))) return 'session-revoked';
-    await revocation.refresh(ctx.userId); // users 표를 최신으로(onUserChanged가 이미 붙은 다른 연결도 처리)
+  /**
+   * 등록 전 재판정(수정 2 TP2403-R1-02) — onAuthenticate 안에서 문서를 먼저 적재한 **뒤** 세션 행 · 사용자(회수 rev · 중지 · 기한 · 역할 · 담당)를
+   * DB에서 다시 읽어 판정한다. 이 판정이 끝나기 전에는 Hocuspocus가 연결을 등록하지 않으므로 그 연결의 메시지는 처리되지 않고(인증 전 대기열) 방송도 받지 않는다.
+   * 판정이 통과한 뒤 등록까지는 마이크로태스크뿐이라(적재된 문서를 돌려받기만) 그 사이에 알림 처리가 끼지 않는다. 조회가 실패하면 닫는다(fail closed).
+   */
+  async function verifyFresh(ctx: Ctx, documentName: string): Promise<{ readOnly: boolean }> {
+    let user;
+    try {
+      if (!(await sessionStillThere(ctx.sessionId))) throw deny('session-revoked', 4401);
+      user = await loadUser(pool, ctx.userId);
+    } catch (e) {
+      if (e && typeof e === 'object' && 'reason' in e) throw e;
+      throw deny('session-invalid', 4401);
+    }
+    users.set(ctx.userId, { userId: ctx.userId, user });
     const today = todayStr();
-    if (revoked(ctx, today)) return 'session-revoked';
+    if (!user || revoked(ctx, today)) throw deny('session-revoked', 4401);
+    ctx.actor = toActor(user);
     const ctl = ctls.get(documentName);
-    if (ctl && !canView(ctx.actor, ctl.systemCode, today)) return 'not-found';
-    return null;
+    const a = judgeAccess(ctx.actor, { systemCode: ctx.systemCode, state: ctl?.state ?? ctx.state }, today);
+    if ('deny' in a) throw deny('not-found', 4404);
+    return { readOnly: a.readOnly || (ctl ? ctl.dead || ctl.shuttingDown || ctl.saveFailed : false) };
   }
 
   // ── 세션 행 감시(수정 1 TP2403-01): API 로그아웃 · 토큰 교체는 세션 행만 지우고 rev를 바꾸지 않는다 ──
@@ -173,7 +165,7 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
       }
     },
 
-    async onAuthenticate({ requestHeaders, documentName, connectionConfig }) {
+    async onAuthenticate({ requestHeaders, documentName, connectionConfig, instance, request, socketId }) {
       if (shuttingDown) throw deny('server-shutdown', 4503);
       const token = parseCookie(requestHeaders.get('cookie'), SESSION_COOKIE);
       const today = todayStr();
@@ -186,12 +178,19 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
       if ('deny' in a || !name || !target) throw deny('not-found', 4404);
       revocation.track(v.actor.id);
       sessionChecked.set(row!.sessionId, Date.now());
-      const ctl = ctls.get(documentName);
-      connectionConfig.readOnly = a.readOnly || (ctl ? ctl.dead || ctl.shuttingDown || ctl.saveFailed : false);
-      return {
+      const ctx: Ctx = {
         actor: v.actor, userId: v.actor.id, sessionId: row!.sessionId, rev: v.rev, expiresAt: v.expiresAt,
         areaId: name.areaId, ver: name.ver, systemCode: target.systemCode, state: target.state,
-      } satisfies Ctx;
+      };
+      // 문서를 먼저 적재한다(등록은 아직) — 적재에 걸리는 시간 동안 온 회수 · 로그아웃 · 역할 변경을 아래 재판정이 본다
+      const doc = await instance.createDocument(documentName, request, socketId, connectionConfig, ctx);
+      try {
+        connectionConfig.readOnly = (await verifyFresh(ctx, documentName)).readOnly;
+      } catch (e) {
+        if (doc.getConnectionsCount() === 0) void instance.unloadDocument(doc); // 이 연결 때문에 적재한 문서 — 다른 연결이 없으면 내린다
+        throw e;
+      }
+      return ctx;
     },
 
     async onLoadDocument({ document, documentName, context }) {
@@ -217,10 +216,9 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
     async connected({ connection, documentName, context }) {
       const ctl = ctls.get(documentName);
       const c = connection as Conn;
-      // 수정 1(TP2403-02): 인증 ~ 등록 사이(문서 적재 중)에 온 회수 · 역할 변경 · 로그아웃을 등록 직후에 다시 본다 — 이제 닫을 목록(문서 연결)에 들어 있다
+      // 재판정은 등록 전(onAuthenticate)에 끝났다. 그 뒤 알림 처리가 이미 이 연결을 닫을 목록에 넣으므로 여기서는 메모리만 다시 본다
       const ctx0 = context as Ctx;
-      const why = await recheck(ctx0, documentName);
-      if (why) { c.close({ code: why === 'not-found' ? 4404 : 4401, reason: why }); return; }
+      if (revoked(ctx0, todayStr()) || goneSessions.has(ctx0.sessionId)) { c.close({ code: 4401, reason: 'session-revoked' }); return; }
       // 이 연결에만: 서버가 붙인 연결 id(결론 14)
       c.sendStateless(notice({ t: 'hello', conn: connId(c) }));
       if (!ctl) return;
