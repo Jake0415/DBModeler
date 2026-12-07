@@ -1,7 +1,7 @@
 // [T-P1-15a] 오프라인 설치 묶음(scripts/release-bundle-lib.mjs) · neodb.sh install 묶음 검증(infra/neodb.sh) 시험.
 // docker · git · openssl은 가짜 실행기로(실제 docker 없이 — prod-run 하니스 방식), neodb.sh는 bash로 실제 실행하되 PATH 앞에 가짜 docker를 둔다.
 // 실제 망 분리 설치 확인은 node scripts/release-install-check.mjs 실행 기록(docs/impl/test-runs/*_T-P1-15a_install-check.md)이다.
-import { spawn, spawnSync } from 'node:child_process';
+import { type ChildProcess, spawn, spawnSync } from 'node:child_process';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { cpus, tmpdir } from 'node:os';
@@ -30,7 +30,10 @@ const posixPath = (p: string) => (process.platform === 'win32' ? fwd(p).replace(
 
 let tmp = '';
 beforeAll(() => { tmp = mkdtempSync(join(tmpdir(), 'neodb-t15a-')); });
-afterAll(() => { if (tmp) rmSync(tmp, { recursive: true, force: true }); });
+afterAll(() => {
+  stopBash();
+  if (tmp) rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+});
 const fresh = (name: string) => { const d = join(tmp, `${name}-${Math.random().toString(36).slice(2, 8)}`); mkdirSync(d, { recursive: true }); return d; };
 
 /** docker save 꼴의 작은 tar(manifest.json · index.json · 설정 blob) — 다이제스트는 이름에서 만든다 */
@@ -297,25 +300,43 @@ function fixedStat(): string {
 const BASH_JOBS = Math.max(1, Number(process.env.NEODB_TEST_BASH_JOBS) || Math.min(8, Math.max(2, cpus().length - 2)));
 let bashBusy = 0;
 const bashWaiters: Array<() => void> = [];
-/** spawnSync 대신 — 결과(종료 코드 · 출력)는 같고, 기다리는 동안 다른 시험의 실행이 돈다. ms = 대기열을 뺀 실행 자체 시간 */
-async function bashRun(args: string[], o: { cwd: string; env: NodeJS.ProcessEnv }): Promise<{ status: number | null; stdout: string; stderr: string; ms: number }> {
-  while (bashBusy >= BASH_JOBS) await new Promise<void>((res) => bashWaiters.push(res));
+/** 실행 중인 bash — 정리(stopBash)에서 끝낸다 */
+const bashKids = new Set<ChildProcess>();
+let bashAborted = false;
+/** 실행 슬롯을 얻은 뒤 · 실행 전(onStart) 시점부터 ms를 잰다 — 구조 타이머처럼 실행 시간과 같은 시점에 시작해야 하는 일은 onStart에서 띄운다(TP2009-01).
+ *  spawnSync 대신 — 결과(종료 코드 · 출력)는 같고, 기다리는 동안 다른 시험의 실행이 돈다. ms = 대기열을 뺀 실행 자체 시간 */
+async function bashRun(args: string[], o: { cwd: string; env: NodeJS.ProcessEnv; onStart?: () => void }): Promise<{ status: number | null; stdout: string; stderr: string; ms: number }> {
+  while (bashBusy >= BASH_JOBS && !bashAborted) await new Promise<void>((res) => bashWaiters.push(res));
+  if (bashAborted) throw new Error('시험 정리 중 — 대기하던 bash 실행을 취소했다');
   bashBusy++;
   const t0 = Date.now();
   try {
+    o.onStart?.();
     return await new Promise((res, rej) => {
       const p = spawn(BASH, args, { cwd: o.cwd, env: o.env, stdio: ['ignore', 'pipe', 'pipe'] });
+      bashKids.add(p);
       let stdout = '';
       let stderr = '';
       p.stdout.setEncoding('utf8').on('data', (d: string) => { stdout += d; });
       p.stderr.setEncoding('utf8').on('data', (d: string) => { stderr += d; });
-      p.on('error', rej);
-      p.on('close', (status) => res({ status, stdout, stderr, ms: Date.now() - t0 }));
+      p.on('error', (e) => { bashKids.delete(p); rej(e); });
+      p.on('close', (status) => { bashKids.delete(p); res({ status, stdout, stderr, ms: Date.now() - t0 }); });
     });
   } finally {
     bashBusy--;
     bashWaiters.shift()?.();
   }
+}
+/** 정리(TP2009-02) — 시간 초과 · Promise.all 한 분기 실패 뒤 남은 실행이 임시 폴더 삭제와 겹치지 않게: 대기 작업은 취소하고 실행 중 자식(과 그 자손)은 끝낸다 */
+function stopBash(): void {
+  bashAborted = true;
+  for (const w of bashWaiters.splice(0)) w();
+  for (const p of bashKids) {
+    if (p.pid === undefined) continue;
+    if (process.platform === 'win32') spawnSync('taskkill', ['/T', '/F', '/PID', String(p.pid)], { stdio: 'ignore' });
+    else p.kill('SIGKILL');
+  }
+  bashKids.clear();
 }
 
 // bash 실행마다 묶음을 풀고 해시를 다시 계산한다 — 전체 시험이 함께 돌 때(윈도우 Git Bash) 기본 5초를 넘을 수 있어 넉넉히 준다
@@ -522,7 +543,7 @@ describe.concurrent('[T-P1-15a] neodb.sh install 수정 1 — 항목 유형 · �
   };
   const digestsOf = (base: string) => readFileSync(join(base, 'images/DIGESTS'), 'utf8');
   type Run = { code: number | null; out: string; err: string; docker: string; curl: string; home: string; secrets: string; leftovers: string[]; ms: number };
-  const run = async (args: string[], o: { env?: Record<string, string>; home?: string; secrets?: string; cpFail?: string; dfAvail?: string; sigKill?: string; cwd?: string } = {}): Promise<Run> => {
+  const run = async (args: string[], o: { env?: Record<string, string>; home?: string; secrets?: string; cpFail?: string; dfAvail?: string; sigKill?: string; cwd?: string; onStart?: () => void } = {}): Promise<Run> => {
     const id = Math.random().toString(36).slice(2, 8);
     const home = o.home ?? join(work, `home-${id}`);
     const secrets = o.secrets ?? join(home, 'secrets');
@@ -535,7 +556,7 @@ describe.concurrent('[T-P1-15a] neodb.sh install 수정 1 — 항목 유형 · �
     // Git Bash 래퍼(bin/bash.exe)는 PATH 앞에 /ucrt64/bin · /usr/bin을 붙인다 — 가짜 curl · cp가 가려지지 않게 bash 안에서 다시 앞에 둔다
     const bins = [...(o.sigKill ? [join(work, 'sigbin')] : []), ...(o.cpFail ? [join(work, 'cpbin')] : []), ...(o.dfAvail ? [join(work, 'dfbin')] : []), join(work, 'bin')].map(posixPath).join(':');
     const r = await bashRun([...SH_WRAP, fwd(join(ROOT, 'infra/neodb.sh')), ...args.map(posixPath)], {
-      encoding: 'utf8', cwd: o.cwd ?? work,
+      encoding: 'utf8', cwd: o.cwd ?? work, onStart: o.onStart,
       env: { ...process.env, FAKE_STAT_FIXED: fixedStat(), FAKE_TAR_GNU: TAR_GNU, NEODB_TEST_BINS: bins, NEODB_HOME: posixPath(home), NEODB_SECRETS_DIR: posixPath(secrets), ...(o.sigKill ? { FAKE_KILL_AFTER: o.sigKill } : {}), TMPDIR: posixPath(tmpd), DOCKER_LOG: fwd(log),
         CURL_LOG: fwd(clog), FAKE_STATE: fwd(state), NEODB_READY_TIMEOUT: '5', ...(o.cpFail ? { FAKE_CP_FAIL: o.cpFail } : {}), ...(o.dfAvail ? { FAKE_DF_AVAIL: o.dfAvail } : {}), ...o.env },
     });
@@ -1211,10 +1232,9 @@ describe.concurrent('[T-P1-15a] neodb.sh install 수정 1 — 항목 유형 · �
     const b = join(d, `${TOP}.tar`);
     writeFileSync(b, readFileSync(good));
     // df(공간 점검 — 예전 코드는 경로 검사 뒤 · 복사 전, 지금은 fd를 연 뒤)에서 원본 경로를 쓰는 쪽 없는 FIFO로 바꾼다
-    // 구조자는 시험에서 미리 띄운다(df 명령 치환 안에서 띄우면 윈도우에서는 치환이 그 프로세스를 기다린다)
-    spawnSync(BASH, ['-c', rescue(b)], { encoding: 'utf8' });
+    // 구조자는 시험에서 띄운다(df 명령 치환 안에서 띄우면 윈도우에서는 치환이 그 프로세스를 기다린다) — 실행 슬롯을 얻은 뒤 r.ms와 같은 시점에(TP2009-01)
     const hook = `rm -f '${posixPath(b)}'; mkfifo '${posixPath(b)}'`;
-    const r = await run(['install', ...tlsArgs(), b], { dfAvail: '999999999', env: { FAKE_DF_HOOK: hook } });
+    const r = await run(['install', ...tlsArgs(), b], { dfAvail: '999999999', env: { FAKE_DF_HOOK: hook }, onStart: () => { spawnSync(BASH, ['-c', rescue(b)], { encoding: 'utf8' }); } });
     const took = r.ms;
     expect(r.err).toBe('');
     expect(r.code).toBe(0);
@@ -1225,9 +1245,10 @@ describe.concurrent('[T-P1-15a] neodb.sh install 수정 1 — 항목 유형 · �
   it('[I-05][TP115A-09] 원본이 처음부터 쓰는 쪽 없는 FIFO면 막히지 않고 종료 1 · docker 0 · 아무것도 만들지 않음', async () => {
     const d = fresh('fifo0');
     const b = join(d, `${TOP}.tar`);
-    const mk = spawnSync(BASH, ['-c', `mkfifo '${posixPath(b)}'; ${rescue(b)}`], { encoding: 'utf8' });
+    const mk = spawnSync(BASH, ['-c', `mkfifo '${posixPath(b)}'`], { encoding: 'utf8' });
     expect(mk.status, mk.stderr).toBe(0);
-    const r = await run(['install', ...tlsArgs(), b]);
+    // 구조자는 실행 슬롯을 얻은 뒤 r.ms와 같은 시점에 띄운다(TP2009-01)
+    const r = await run(['install', ...tlsArgs(), b], { onStart: () => { spawnSync(BASH, ['-c', rescue(b)], { encoding: 'utf8' }); } });
     expect(r.ms).toBeLessThan(110_000);
     expect(r.code).toBe(1);
     // 신뢰 경계(묶음 — 일반 파일만)가 먼저 거부한다. 윈도우 FIFO는 권한이 666으로 보여 쓰기 가능 문구가 먼저 나올 수 있다(리눅스 확인은 망 분리 확인)
