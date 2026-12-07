@@ -189,10 +189,11 @@
 | T-P2-303 | 엑셀 정의서 가져오기 화면(SC-36a) | P2 | FE | L2 | 병합됨 | a126cbe · G4 build · tc · lint · vitest 185파일 3808 · 통합 486 통과 | claude-opus-5-5 · medium | [지시서](specs/T-P2-303.md) |
 | T-P2-601b | 601 남은 계약 — 확정본 docId 규칙(F-449) · NOTIFY at 연도(F-450) | P2 | 계약 | L1 | 리뷰 중 | a4d78ba · 처음 · 리뷰 | claude-opus-5-5 · medium | [지시서](specs/T-P2-601b.md) |
 | T-P2-406a | 모델 캔버스 의존성(@xyflow/react · elkjs · model-doc · yjs) · vitest 별칭 | P2 | 계약 | L1 | 병합됨 | 887f2f9 · G4 build · tc · lint · vitest 3848/3849(dict-history BH-015 불안정 — 단독 18/18, F-447) · 리뷰 통과(F-456) | claude-opus-5-5 · medium | [지시서](specs/T-P2-406a.md) · D-042 |
-| T-P2-406 | 모델 캔버스 틀 · 엔터티/속성 편집 · IE 표기 · 밀도 · 성능(포트, D-042) | P2 | FE | L3 | 대기(406a 뒤) | — | claude-opus-5-5 · medium | [지시서](specs/T-P2-406.md) |
+| T-P2-406 | 모델 캔버스 틀 · 엔터티/속성 편집 · IE 표기 · 밀도 · 성능(포트, D-042) | P2 | FE | L3 | 진행 중 | 시작 | claude-opus-5-5 · medium | [지시서](specs/T-P2-406.md) |
 | T-P2-406c | 관계 · FK · LG-R07 · PK 삭제 · 물리 전환 · 게이트 A | P2 | FE | L3 | 대기(406 뒤) | — | claude-opus-5-5 · medium | [지시서](specs/T-P2-406c.md) |
 | T-P2-406g | 표 보기 · 사전 탭 · 다이어그램 보기 · 트리 · Ctrl+F | P2 | FE | L2 | 대기(406 뒤) | — | claude-opus-5-5 · medium | [지시서](specs/T-P2-406g.md) |
 | T-P2-603 | 확정 신청(PN-38) · 검증 패널 틀 · 결재함 모델 문서 · 제출 사본 탭(포트, D-042) | P2 | FE | L2 | 진행 중 | 시작(포트, D-042) | claude-opus-5-5 · medium | [지시서](specs/T-P2-603.md) |
+| T-P2-304 | 시나리오 S-15 엑셀 정의서 가져오기(역할 시나리오) | P2 | 역할 시나리오 QA | L2 | 진행 중 | 시작 | claude-opus-5-5 · medium | [지시서](specs/T-P2-304.md) |
 | T-P2-702 | outputs BE — DDL · 테이블 정의서(worker) · 준수율 · 내려받기 감사 | P2 | BE | L3 | 대기(601b 뒤 — 702a는 601b에 합침) | — | claude-opus-5-5 · medium | [지시서](specs/T-P2-702.md) |
 | T-P2-703b | 703 화면 임시 손 타입 · 가짜 서버를 실제 계약 타입으로(F-433 · F-442 · F-446) | P2 | FE | L1 | 대기(702 뒤, 704 전) | — | claude-opus-5-5 · medium | [지시서](specs/T-P2-702.md) |
 | T-P2-605a | 업무 검토 계약 — iam.user_areas · act attach_final · biz_unassigned(F-438) | P2 | 계약 | L2 | 대기(601b 뒤 — 마이그레이션 0010) | — | claude-opus-5-5 · medium | [지시서](specs/T-P2-605a.md) |
