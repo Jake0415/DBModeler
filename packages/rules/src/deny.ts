@@ -16,3 +16,21 @@ export function denyCodeOf(ctx: RulesCtx, u: Actor | undefined, pid: PermId, t?:
   if (!roleOk || (u.pwTemp && APPROVAL_PERMS.includes(pid))) return 'FORBIDDEN';
   return 'FORBIDDEN_SCOPE';
 }
+
+/**
+ * 목록 거르기(15-rbac model.view · 29-rbac-r2 R-11 · §13.2) — 조회 범위 안 시스템만 입력 순서대로. 범위 밖 시스템은 403이 아니라 목록에서 빠진다.
+ * 목록 요청 자체의 거부(역할 없음 · 중지 · 기한)는 denyCodeOf(대상 없이)로 따로 판정한다.
+ */
+export function visibleSystems(ctx: RulesCtx, u: Actor | undefined, pid: PermId, codes: readonly string[]): string[] {
+  return codes.filter((code) => canUser(ctx, u, pid, { system: code }));
+}
+
+/**
+ * 직접 조회 응답 코드(§13.2 · 05 §1) — 주소로 대상(시스템 · 영역)을 열 때. 대상이 없어도 먼저 권한을 본다:
+ * 담당 시스템 범위 계정은 담당 밖 · 없는 대상 모두 FORBIDDEN_SCOPE(존재를 드러내지 않음), 기관 전체 범위 계정만 없는 대상 NOT_FOUND. 허용이면 null.
+ */
+export function lookupDenyCode(ctx: RulesCtx, u: Actor | undefined, pid: PermId, t: Target, exists: boolean): DenyCode | 'NOT_FOUND' | null {
+  const deny = denyCodeOf(ctx, u, pid, t);
+  if (deny) return deny;
+  return exists ? null : 'NOT_FOUND';
+}

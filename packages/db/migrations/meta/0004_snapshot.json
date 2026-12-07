@@ -1099,7 +1099,24 @@
           "notNull": false
         }
       },
-      "indexes": {},
+      "indexes": {
+        "systems_live_name_uq": {
+          "name": "systems_live_name_uq",
+          "columns": [
+            {
+              "expression": "name",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"catalog\".\"systems\".\"deleted_at\" is null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
       "foreignKeys": {
         "systems_naming_fk": {
           "name": "systems_naming_fk",
@@ -1124,7 +1141,7 @@
       "checkConstraints": {
         "systems_code_ck": {
           "name": "systems_code_ck",
-          "value": "\"catalog\".\"systems\".\"code\" ~ '^[A-Z][A-Z0-9_]{1,19}$'"
+          "value": "\"catalog\".\"systems\".\"code\" ~ '^[A-Z][A-Z0-9]{1,9}$'"
         },
         "systems_dbms_ck": {
           "name": "systems_dbms_ck",

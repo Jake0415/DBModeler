@@ -46,8 +46,11 @@ export interface NamingTemplateRef {
 
 /* ---------- 시스템 · 업무 영역 ---------- */
 
-/** 시스템 코드 형식 — 영문 대문자로 시작, 대문자 · 숫자 · 밑줄 2 ~ 20자(‘전체’ 같은 담당 시스템 특수값과 겹치지 않게) */
-export const SYSTEM_CODE_RE = /^[A-Z][A-Z0-9_]{1,19}$/;
+/**
+ * 시스템 코드 형식 — 목업 settings.html 328 · 329줄: 영문 대문자로 시작하는 대문자 · 숫자 2 ~ 10자(밑줄 없음).
+ * API pattern(catalog 계약 조각) · DB CHECK(systems_code_ck)와 같은 식이다(‘전체’ 같은 담당 시스템 특수값과 겹치지 않음).
+ */
+export const SYSTEM_CODE_RE = /^[A-Z][A-Z0-9]{1,9}$/;
 
 /** catalog.systems 한 행 — 시스템 하나 = 기관 사전 하나(사전 선택 칸 없음, MD-40 · ST-R02) */
 export interface CatalogSystem {

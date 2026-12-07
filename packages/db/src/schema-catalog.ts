@@ -33,7 +33,11 @@ export const namingTemplates = catalog.table(
   (t) => [primaryKey({ name: 'naming_templates_pkey', columns: [t.id, t.ver] }), check('naming_templates_ver_ck', sql`${t.ver} >= 1`)],
 );
 
-/** 시스템 — 코드가 기본 키 · 참조는 코드로(이름 변경 안전). 시스템 하나 = 기관 사전 하나(사전 선택 칸 없음 — MD-40 · ST-R02) */
+/**
+ * 시스템 — 코드가 기본 키 · 참조는 코드로(이름 변경 안전). 시스템 하나 = 기관 사전 하나(사전 선택 칸 없음 — MD-40 · ST-R02).
+ * 이름(settings.html 328 · 355줄): 살아 있는(삭제 보관 중 아닌) 시스템끼리 유일 — systems_live_name_uq,
+ * 다른 시스템의 코드와 같은 이름 · 다른 시스템의 이름과 같은 코드 거부 — 트리거 catalog.systems_name_code(0004 손으로 쓴 부분, 23505 systems_name_code_uq).
+ */
 export const systems = catalog.table(
   'systems',
   {
@@ -58,7 +62,8 @@ export const systems = catalog.table(
     purgeAt: timestamp('purge_at', { withTimezone: true }),
   },
   (t) => [
-    check('systems_code_ck', sql`${t.code} ~ '^[A-Z][A-Z0-9_]{1,19}$'`),
+    check('systems_code_ck', sql`${t.code} ~ '^[A-Z][A-Z0-9]{1,9}$'`),
+    uniqueIndex('systems_live_name_uq').on(t.name).where(sql`${t.deletedAt} is null`),
     check('systems_dbms_ck', sql`${t.dbms} in ${DBMS_SQL}`),
     foreignKey({ name: 'systems_naming_fk', columns: [t.namingTemplateId, t.namingTemplateVer], foreignColumns: [namingTemplates.id, namingTemplates.ver] }),
   ],
