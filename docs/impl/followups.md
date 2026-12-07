@@ -284,5 +284,7 @@
 | F-277 | T-P1-24 재리뷰 1(TP124-R02) | 2026-12-07 | 중간 | e2e/behaviors/screens-p1.spec.ts:212 · 232 | [속도] 역할 칩 · 감리 검사가 행 전체에서 허용 단어를 찾음 — 사유에 단어가 있는 비허용 행도 통과. 행위 셀 단언(BH-audit-003 · 012) | P1 끝(G6 — T-P1-28) | 닫음(T-P1-28 병합 · 시험 추가) |
 | F-278 | T-P1-24 재리뷰 1(TP124-R03) | 2026-12-07 | 중간 | e2e/behaviors/screens-p1.spec.ts:157 | [속도] serial 모드라 검색 시험 실패 시 독립 검사도 건너뜀 — serial 제거(workers 1 유지) | P1 끝(G6 — T-P1-28) | 닫음(T-P1-28 병합 · 시험 추가) |
 | F-279 | P1 G6 2차 · D-029 | 2026-12-07 | 높음 | e2e/behaviors/login.spec.ts · error.spec.ts | [속도] G6 2회 뒤 남은 관문 실패 — 뒤 단계 BH fixme 4개(BH-login-004 · 018 · 029 · BH-_shell-019)가 건너뜀 4 · 실행 사실 없음 2. 고침 = T-P1-28 | P2 첫 관문(G5, 늦어도 P2 G6) | 닫음(T-P1-28 병합 · P2 첫 관문에서 확인) |
+| F-280 | T-P2-402 리뷰(TP2402-06) | 2026-12-07 | 중간 | packages/model-doc/src/snapshot.ts:102 | fromSnapshot이 입력 schemaVer를 현재 상수로 덮어씀 — 지원 판은 보존, 범위 밖은 거부 | P2 403 전 | 열림 |
+| F-281 | T-P2-402 리뷰(TP2402-07) | 2026-12-07 | 중간 | packages/model-doc/test/concurrent.test.ts:19 | 같은 갱신 집합을 다른 순서로 적용해 결과 비교하는 시험 없음 · 지움 ‖ 관계 이음 경쟁은 지움 먼저만 | P2 403 | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
