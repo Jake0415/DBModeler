@@ -21,10 +21,10 @@ import { eulReul } from '../fail';
 import { addRows, basketBlock, EMPTY_BASKET, newRowKey, OP_LABEL, orderRows, removeRow, type Basket, type BasketRow } from './basket';
 import { basketSnapshot, useBasket } from './basketStore';
 import { chgFields, chgOf, opRow, SEC_OPTIONS, valuesOfRow } from './change';
-import { blocking, checkBody, checkSig, DEFAULT_CHECK, problemsByKey, warnings, type CheckProblem, type DictCheckPort } from './check';
+import { blocking, CHECK_READ_FAIL, checkBody, checkSig, DEFAULT_CHECK, problemsByKey, readCheckResult, warnings, type CheckProblem, type DictCheckPort } from './check';
 import { addDraft, readDrafts, removeDraft, writeDrafts, type Draft } from './drafts';
 import { domainName, domainRow, domGuess, DOMAIN_TYPES, entityRow, termRow, TERM_DOMAINS, wordRow, type FormResult } from './forms';
-import { checkReason, FORBIDDEN_TEXT, requestBody, submitFailure } from './submit';
+import { checkReason, FORBIDDEN_TEXT, requestBody, requestSig, submitFailure } from './submit';
 
 export type FormKind = 'word' | 'domain' | 'term' | 'entity-term';
 export const FORM_KINDS: ReadonlyArray<[FormKind, string]> = [
@@ -152,13 +152,16 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
   /**
    * 서버 미리 검사(dictionaryCheckItems) — probs = 항목 키별 문제. 401 · 403은 일시 장애가 아니다(TP2204-04): auth · forbidden으로 돌려 막는다.
    * 일시 장애(네트워크 · 5xx · 501 껍데기 — 아래 목록)만 null — 화면 결과로 진행하고 신청 때 서버 재검사에 맡긴다.
-   * 그 밖의 상태(400 · 409 · 422 …)는 막고 응답 문구를 보인다(R1-03).
+   * 그 밖의 상태(400 · 409 · 422 …)는 막고 응답 문구를 보인다(R1-03). 2xx인데 결과 꼴이 아니면 막고 다시 시도 안내(R2-03).
    */
   type ServerAnswer = { probs: Record<string, CheckProblem[]> } | { stop: 'auth'; status: number; error: { code: string; message: string } } | { stop: 'forbidden' } | { stop: 'error'; text: string } | null;
   const serverCheck = async (list: readonly BasketRow[]): Promise<ServerAnswer> => {
     if (!list.length) return { probs: {} };
     const r = await api.call('dictionaryCheckItems', { body: checkBody(list) });
-    if (r.ok) return Array.isArray(r.data?.results) ? { probs: problemsByKey(r.data) } : null;
+    if (r.ok) {
+      const res = readCheckResult(r.data);
+      return res ? { probs: problemsByKey(res) } : { stop: 'error', text: CHECK_READ_FAIL };
+    }
     if (r.status === 401) return { stop: 'auth', status: r.status, error: r.error };
     if (r.status === 403) return r.error.code === 'SESSION_PASSWORD_CHANGE_REQUIRED' ? { stop: 'auth', status: r.status, error: r.error } : { stop: 'forbidden' };
     if (r.status === 0 || r.status >= 500) return null; // 네트워크 · 5xx(501 포함)만 일시 장애
@@ -337,6 +340,8 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
   };
   const submitLocked = async () => {
     const startSig = sig;
+    // 제출 서명 = 이 누름이 올릴 본문 전체(R2-02) — 대기마다 최신 바구니로 같은 함수를 다시 계산해 비교한다
+    const startReq = requestSig(rows, b.reason, b.dupWhy);
     // 제출 검사 = 결재 재검사와 같은 규칙: 막는 문제는 올릴 수 없고, 경고는 한 번 더 누르면 올린다(목업 rq-go 686 ~ 700줄)
     // 제출 전 서버 결과가 기준 — 지금 바구니의 결과가 없으면 새로 묻고, 일시 장애면 화면 결과로(신청 때 서버가 다시 막음)
     let P = server && server.sig === startSig ? server.probs : null;
@@ -351,7 +356,7 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
     // 응답 뒤 최신 바구니로 다시 본다 — 그사이 바구니가 바뀌었으면 이번 누름은 올리지 않는다(TP2204-02)
     const latest = basketSnapshot(props.uid);
     const lrows = orderRows(latest.items);
-    if (checkSig(lrows) !== startSig) {
+    if (requestSig(lrows, latest.reason, latest.dupWhy) !== startReq) {
       toast('바구니가 바뀌었습니다 — 확인하고 다시 누르세요', 'info');
       return;
     }
@@ -387,7 +392,7 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
     }
     // 모든 대기가 끝난 뒤 본문을 만들기 직전에 최신 바구니로 다시 비교 — 바뀌었으면 올리지 않고 새 누름을 기다린다(R1-02 · BH-dictionary-195)
     const fin = basketSnapshot(props.uid);
-    if (checkSig(orderRows(fin.items)) !== startSig || fin.reason !== latest.reason || fin.dupWhy !== latest.dupWhy) {
+    if (requestSig(orderRows(fin.items), fin.reason, fin.dupWhy) !== startReq) {
       toast('바구니가 바뀌었습니다 — 확인하고 다시 누르세요', 'info');
       return;
     }

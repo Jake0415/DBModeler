@@ -126,6 +126,15 @@ export function checkBody(rows: readonly BasketRow[]): DictCheckRequest {
 /** 같은 바구니면 같은 서명 — 서버 결과가 지금 바구니의 것인지 가린다. 행 사유(why) · 판(ver)까지 넣어 제출 직전 비교에도 쓴다(R1-02) */
 export const checkSig = (rows: readonly BasketRow[]): string => JSON.stringify(checkBody(rows).items.map((it, i) => [it, rows[i]!.why ?? '', rows[i]!.ver ?? null]));
 
+/** 2xx 응답 본문이 검사 결과 꼴인지 — results 배열, 항목마다 key 글 · problems 배열(문제마다 msg 글)(R2-03). 아니면 null(막음 — 일시 장애가 아니다) */
+export function readCheckResult(data: unknown): DictCheckResult | null {
+  const obj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null;
+  if (!obj(data) || !Array.isArray(data.results)) return null;
+  const ok = data.results.every((r: unknown) => obj(r) && typeof r.key === 'string' && Array.isArray(r.problems) && r.problems.every((p: unknown) => obj(p) && typeof p.msg === 'string'));
+  return ok ? (data as unknown as DictCheckResult) : null;
+}
+export const CHECK_READ_FAIL = '검사 결과를 읽지 못했습니다 — 다시 시도하세요';
+
 /** 서버 결과 → 항목 키별 문제 */
 export function problemsByKey(res: DictCheckResult): Record<string, CheckProblem[]> {
   return Object.fromEntries(res.results.map((r) => [r.key, r.problems as CheckProblem[]]));

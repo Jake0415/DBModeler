@@ -79,6 +79,15 @@ export function requestBody(rows: readonly BasketRow[], why: string, dupWhy: str
   return { type: 'dict', basket, title: requestTitle(rows), why: why.trim(), items };
 }
 
+/** 키를 정렬한 JSON — 같은 값이면 칸 순서와 상관없이 같은 글 */
+const sortedJson = (v: unknown): string =>
+  JSON.stringify(v, (_k, x: unknown) => (isRec(x) ? Object.fromEntries(Object.keys(x).sort().map((k) => [k, x[k]])) : x));
+/**
+ * 제출 서명 = 이 바구니로 만들 신청 본문 전체(정렬된 JSON) — 칸 목록을 따로 고르지 않는다(R2-02). 검사 응답 뒤 · 모든 대기 뒤 · 본문 만들기 직전에 같은 함수로 비교한다.
+ * 바구니 id(첫 제출 때 정함)는 빼고, 약어 중복 사유는 모든 새 단어에 실은 꼴로 본다(어느 행에 실을지는 검사 결과가 정한다 — 사유 글 자체의 변경은 잡는다).
+ */
+export const requestSig = (rows: readonly BasketRow[], why: string, dupWhy: string): string => sortedJson(requestBody(rows, why, dupWhy, ''));
+
 /** 실패 해석 — text = 토스트 · 경고, marks = 항목 키별 표시, field = 칸(why …), retry = 같은 키로 다시 시도, auth = 401(로그인으로) */
 export interface SubmitFailure {
   text: string;
