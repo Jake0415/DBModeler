@@ -82,6 +82,15 @@ describe('catalog · types · model 스키마(0004)', () => {
     expect(row).toMatchObject({ dbms: 'Oracle', namingTemplateId: 'default', namingTemplateVer: 1, finalModel: true, rev: 1, deletedAt: null, deletedBy: null, purgeAt: null });
   });
 
+  it('[MD-40] 시스템은 대상 DBMS · 기본 스키마 · 명명 템플릿(판) · 모델 확정 최종 승인 사용을 가진다 — 사전 선택 칸 없음(기관 공용)', async () => {
+    await app.db.insert(systems).values({ ...sys('MD40', 'PostgreSQL'), schemaName: 'md40', finalModel: false, namingTemplateId: 'default', namingTemplateVer: 1 });
+    const [row] = await app.db.select().from(systems).where(eq(systems.code, 'MD40'));
+    expect(row).toMatchObject({ dbms: 'PostgreSQL', schemaName: 'md40', namingTemplateId: 'default', namingTemplateVer: 1, finalModel: false });
+    const { rows } = await su.pool.query<{ c: string }>("select column_name as c from information_schema.columns where table_schema = 'catalog' and table_name = 'systems'");
+    expect(rows.map((r) => r.c).filter((c) => /dict|edition/.test(c))).toEqual([]);
+    expect(await pgCode(app.db.insert(systems).values({ ...sys('MD41'), namingTemplateVer: 99 }))).toBe('23503'); // 없는 템플릿 판은 거부
+  });
+
   it('[ST-R02] DBMS는 등록 뒤 바꿀 수 없다 — 트리거가 앱 · 소유 계정 모두 막고, 다른 칸은 바뀐다', async () => {
     // 방식 근거: CHECK 제약은 바꾸기 전 값을 볼 수 없어 BEFORE UPDATE 트리거로 막는다(앱 검사만 믿지 않는다 — 다른 경로의 UPDATE도 막음)
     expect(await pgCode(app.db.update(systems).set({ dbms: 'PostgreSQL' }).where(eq(systems.code, 'ERP')))).toBe('23514');
