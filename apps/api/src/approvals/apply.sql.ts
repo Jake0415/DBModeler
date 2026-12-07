@@ -123,6 +123,8 @@ export function changeSet(kind: DictKind, after: Record<string, unknown> | null,
   Object.assign(set, plainFields(kind, a));
   if (kind === 'code' && 'scope' in a) set.scope = fin.scope;
   if (kind === 'code' && 'targetSystem' in a) set.targetSystem = fin.targetSystem ?? null;
+  // F-383 — 범위만 바꾸고 대상 시스템을 생략했을 때 최종 대상 시스템이 없음(사전 원본 빈 문자열 → null 정규화)이면 저장 값도 null로(codes_scope_ck)
+  else if (kind === 'code' && 'scope' in a && (fin.targetSystem ?? null) === null) set.targetSystem = null;
   if ((kind === 'term' || kind === 'code') && typeof a.dom === 'string' && a.dom.trim()) set.domainId = refs.domainId;
   if ((kind === 'term' || kind === 'entity-term') && Array.isArray(a.parts)) set.wordIds = refs.wordIds;
   return set;
