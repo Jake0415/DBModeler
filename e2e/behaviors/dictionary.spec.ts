@@ -621,7 +621,8 @@ test.describe('공통표준 · 행정표준코드(SC-18)', () => {
     await expect(page).not.toHaveURL(/[?&]sel=/);
   });
 
-  test('[SC-18][BH-std-common-014] tda(공통표준 신청 권한 · 진행 중 신청 없음) — 코드 상세 하단 [＋ 코드값 보완 담기]가 켜져 있다', async ({ page, accountAuth }) => {
+  // 조정자 판정(2026-12-07): 추적상 P3(coverage.md — 공통표준 신청)이라 지금은 건너뜀으로 둔다. P3 공통표준 신청 작업 때 fixme를 푼다.
+  test.fixme('[SC-18][BH-std-common-014] P3: 공통표준 신청 — BH-std-common-014 · tda(공통표준 신청 권한 · 진행 중 신청 없음) — 코드 상세 하단 [＋ 코드값 보완 담기]가 켜져 있다', async ({ page, accountAuth }) => {
     await open(page, accountAuth, 'tda', '/std-common?sel=C-S001');
     const p = page.getByRole('complementary', { name: '행정표준코드 상세' });
     await expect(p.getByRole('heading', { level: 2, name: '가족관계' })).toBeVisible();
