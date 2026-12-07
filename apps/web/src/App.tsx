@@ -21,6 +21,8 @@ import { STD_WHAT, StdCommonPage } from './pages/std-common/StdCommonPage';
 import { AUDIT_NEED, AUDIT_WHAT } from './pages/audit/filters';
 import { SettingsPage } from './pages/settings/SettingsPage';
 import { SystemPage } from './pages/system/SystemPage';
+import { DdlPage } from './pages/ddl/DdlPage';
+import { OutputsPage } from './pages/outputs/OutputsPage';
 import { SETTINGS_NEED, SETTINGS_WHAT } from './pages/settings/userRules';
 import { SCREENS, type Screen } from './screens';
 import { RequirePerm } from './session/RequirePerm';
@@ -47,6 +49,9 @@ function screenElement(s: Screen): ReactNode {
       </RequirePerm>
     );
   if (s.path === '/system') return <SystemPage />;
+  // DDL 출력(SC-37) · 산출물(SC-38) — 보기 model.view(역할 전원), 조회 범위는 서버 403 FORBIDDEN_SCOPE
+  if (s.path === '/ddl') return <DdlPage />;
+  if (s.path === '/outputs') return <OutputsPage />;
   // 결재함(SC-20) — 메뉴 · 경로는 세션만(nav/menu.ts — perm 없음), 실제 범위는 서버 열람 판정
   if (s.path === '/approvals') return <ApprovalsPage />;
   if (s.path === '/audit')

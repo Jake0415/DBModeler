@@ -23,6 +23,7 @@ import { basketSnapshot, updateBasketNow, useBasket } from './basketStore';
 import { chgFields, chgOf, opRow, SEC_OPTIONS, valuesOfRow } from './change';
 import { blocking, CHECK_READ_FAIL, checkBody, checkSig, DEFAULT_CHECK, problemsByKey, readCheckResult, warnings, type CheckProblem, type DictCheckPort } from './check';
 import { addDraft, readDrafts, removeDraft, writeDrafts, type Draft } from './drafts';
+import type { RedoBanner } from './redo';
 import { domainName, domainRow, domGuess, DOMAIN_TYPES, entityRow, termRow, TERM_DOMAINS, wordRow, type FormResult } from './forms';
 import { basketRequest, bodySig, checkReason, FORBIDDEN_TEXT, requestSig, submitFailure, type SubmitSnap } from './submit';
 
@@ -43,6 +44,8 @@ export interface PanelOpen {
   copy?: DictItemDetail;
   /** 검색어로 용어 신청 시작(목업 req-q) */
   name?: string;
+  /** ?redo= 다시 신청 띠(목업 dictionary.html 832줄) */
+  redo?: RedoBanner;
   nonce: number;
 }
 
@@ -111,6 +114,8 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
     // 이미 담긴 같은 항목의 변경 행이 있으면 그 값으로(TP2204-06)
     setCv(o.chg ? valuesOfRow(basketSnapshot(props.uid).items.find((x) => x.id === o.chg!.id && x.op === 'change')) : {});
     setErr(null);
+    // 여는 쪽이 초안을 보관했을 수 있다(?redo= 자동 보관)
+    setDrafts(readDrafts(localStorage, props.uid));
     const c = o.copy;
     if (c) {
       if (o.kind === 'word') setW({ ...W0, name: c.name, abbr: c.abbr, eng: c.eng });
@@ -529,6 +534,15 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
         </div>
       </div>
       <div className="rp-body" ref={bodyRef}>
+        {props.open.redo ? (
+          <div className="banner warning u-mb-12" id="rq-redo">
+            <Icon name="warn" size={14} />
+            <div>
+              <b>{props.open.redo.id} 보완해서 다시 신청</b> — {props.open.redo.stepName}
+              {props.open.redo.why ? ` · 의견: ${props.open.redo.why}` : ''}. 아래 바구니는 그 문서의 항목입니다. 고친 뒤 신청하면 <b>새 신청번호</b>가 만들어집니다.
+            </div>
+          </div>
+        ) : null}
         {chg ? (
           <div className="rq-form" data-rq="chg">
             <div id="chg-body">
