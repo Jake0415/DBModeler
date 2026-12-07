@@ -1,11 +1,12 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable } from '@nestjs/common';
 import { and, eq, notInArray, sql } from 'drizzle-orm';
 import { insertAudit, schema, writeOutbox, type DbTx } from '@neodb/db';
 import { DICT_KIND_NAME, type DictBasketItem, type DictKind } from '@neodb/domain';
 import { basketOrder } from '@neodb/rules';
 import { fail } from '../common/errors.js';
 import type { ApplyInput, ApplyItem, ApplyResult, ApprApplyPort } from './apply.port.js';
-import { computeFinals, factKey, lockPlan, lockPlanCovers, NEW_REF, recheckApply, type ApplyImpact, type RecheckItem } from './apply-recheck.js';
+import { computeFinals, factKey, itemCheckInputs, lockPlan, lockPlanCovers, mergeCheckProblems, NEW_REF, recheckApply, type ApplyImpact, type RecheckItem } from './apply-recheck.js';
+import { APPR_ITEM_CHECK, type ItemCheckPort } from './item-check.port.js';
 import { addValues, allocOrgIds, applyBizKey, changeSet, codeValueRows, DICT_TABLES, loadFacts, lockApply, lockRows, pickAfter, snap, type ApplyRefs } from './apply.sql.js';
 
 const I = schema.docItems, R = schema.itemReservations, D = schema.documents, CV = schema.codeValues;
@@ -28,6 +29,8 @@ export type ApplyOk = Extract<ApplyResult, { ok: true }> & { impacts: ApplyImpac
  */
 @Injectable()
 export class ApplyService implements ApprApplyPort {
+  constructor(@Inject(APPR_ITEM_CHECK) private readonly itemCheck: ItemCheckPort) {}
+
   async applyFinal(tx: DbTx, input: ApplyInput): Promise<ApplyResult> {
     const { doc, actor } = input;
     // ① 반영 대상 — 항목별 반려(rejected)는 빼고 의존 순서(MD-14)
@@ -39,8 +42,7 @@ export class ApplyService implements ApprApplyPort {
         return { key: x.key, seq: i + 1, kind: x.kind, op: x.op, itemId: x.itemId, itemVer: x.itemVer, name: x.name, abbr: x.abbr, after: x.after, src: x };
       });
 
-    // ② 재검사 — DB 사실(수정 대상 행 잠금). 신청 검사 포트(APPR_ITEM_CHECK — rules checkItem, T-P2-202b) 연결은 T-P2-203b(F-378) 몫:
-    //    202b 병합 전 이 자리는 NoItemCheck(막음 없음)였으므로 병합 뒤에도 같은 동작으로 둔다(포트를 부르지 않음)
+    // ② 재검사 — DB 사실(수정 대상 행 잠금) + 신청 검사 포트(APPR_ITEM_CHECK — rules checkItem, T-P2-203b · F-378: 같은 트랜잭션 · 같은 잠금 뒤 · 최종 값 · 지금 ctx)
     // 잠금 순서 규칙(apply.sql lockApply 머리): ① 권고 잠금(채번 · 반영 뒤 최종 키, 정렬) → ② 사전 행((종류, id) 순) → ③ 쓰기.
     // 최종 값(이름 · 약어 · 참조 ID · scope · targetSystem)을 잠금 전 사실로 한 번 계산해 잠금 목록을 정하고, 잠근 뒤 다시 계산한 값이 그 잠금 안에 있어야 진행(R1 원칙 · R1-03)
     const pre = await loadFacts(tx, ordered);
@@ -52,7 +54,10 @@ export class ApplyService implements ApprApplyPort {
     if (!lockPlanCovers(held, lockPlan(ordered, finals))) {
       return { ok: false, reason: 'recheck_fail', problems: [{ key: ordered[0]?.key ?? '-', message: '반영 직전 다른 변경으로 이름 · 참조 대상이 바뀜 — 다시 승인하세요' }] };
     }
-    const { problems, impacts } = recheckApply(ordered, facts, finals);
+    const { problems: rechecked, impacts } = recheckApply(ordered, facts, finals);
+    // 신청 검사(미리 검사 · 신청 검사와 같은 규칙 · 같은 문구) — 실행자 = 최종 승인자, ctx = 반영 시점 판정 입력, 이 문서는 결재 중 항목에서 뺀다(excludeDocId)
+    const blocked = await this.itemCheck.check(tx, actor, input.ctx, itemCheckInputs(ordered, finals, facts), doc.id);
+    const problems = mergeCheckProblems(rechecked, blocked);
     if (problems.length) return { ok: false, reason: 'recheck_fail', problems };
 
     // ③ 사전 반영 — 새 id는 종류 순서(단어 → 도메인 → 용어 · 엔터티 용어 → 코드)로 잠그고 받는다
