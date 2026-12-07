@@ -137,10 +137,10 @@
                     "kind": "confirmed",
                     "ver": 3,
                     "docId": "AP-2026-0012",
-                    "snapshotHash": "sha256:9f2c41d0",
+                    "snapshotHash": "sha256:9f2c41d051a1840fc701d3294ec31eeb8aa8410663f05b635229ab73c547de7f",
                     "official": true
                   },
-                  "sql": "-- NeoDB · ERP 시스템 / 주문관리 · v3 확정본 · 신규 생성(CREATE)\n-- 공식 DDL · 기준 v3 확정본 · 결재 AP-2026-0012 · 스냅숏 sha256:9f2c41d0\n-- ORD 주문\nCREATE TABLE ERP.ORD (\n  ORD_NO              NUMBER(10) NOT NULL,\n  CONSTRAINT ORD_PK PRIMARY KEY (ORD_NO)\n);",
+                  "sql": "-- NeoDB · ERP 시스템 / 주문관리 · v3 확정본 · 신규 생성(CREATE)\n-- 공식 DDL · 기준 v3 확정본 · 결재 AP-2026-0012 · 스냅숏 sha256:9f2c41d051a1840fc701d3294ec31eeb8aa8410663f05b635229ab73c547de7f\n-- ORD 주문\nCREATE TABLE ERP.ORD (\n  ORD_NO              NUMBER(10) NOT NULL,\n  CONSTRAINT ORD_PK PRIMARY KEY (ORD_NO)\n);",
                   "lineCount": 7,
                   "gate": {
                     "block": [],
@@ -170,7 +170,7 @@
                     }
                   },
                   "provenance": {
-                    "snapshotHash": "sha256:9f2c41d0",
+                    "snapshotHash": "sha256:9f2c41d051a1840fc701d3294ec31eeb8aa8410663f05b635229ab73c547de7f",
                     "typeRulesVer": 4,
                     "namingTemplate": {
                       "id": "default",
@@ -178,7 +178,20 @@
                     },
                     "rendererVer": 1
                   },
-                  "fileName": "ERP_ORD_v3.sql"
+                  "fileName": "ERP_ORD_v3.sql",
+                  "tables": [
+                    {
+                      "id": "e_order",
+                      "phys": "TB_ORDER",
+                      "name": "주문"
+                    },
+                    {
+                      "id": "e_order_item",
+                      "phys": "TB_ORDER_ITEM",
+                      "name": "주문상세"
+                    }
+                  ],
+                  "piiCount": 0
                 }
               }
             }
@@ -238,7 +251,7 @@
             }
           },
           "403": {
-            "description": "권한 없음 · 범위 밖",
+            "description": "권한 없음 · 범위 밖 · 사본 열람 제한(FORBIDDEN — 결재 중 제출 사본 · 반려 · 회수 사본을 그 결재 문서를 볼 수 없는 사람이 열 때, 결재 중인 작업 버전의 작업본 포함 §13.2). 선택 칸 detail.step = 그 사본의 단계 rejected · withdrawn(F-439 — 없으면 결재 중)",
             "content": {
               "application/json": {
                 "schema": {
@@ -261,6 +274,15 @@
                     "value": {
                       "code": "FORBIDDEN_SCOPE",
                       "message": "DDL을 조회하지 않았습니다. 담당 범위 밖의 대상입니다. 담당 시스템을 확인하거나 관리자에게 권한을 요청하세요"
+                    }
+                  },
+                  "FORBIDDEN_SNAPSHOT_HIDDEN": {
+                    "value": {
+                      "code": "FORBIDDEN",
+                      "message": "DDL을 조회하지 않았습니다. 반려됨 제출 사본은 그 결재 문서를 볼 수 있는 사람만 볼 수 있습니다. 마지막 확정본을 보세요",
+                      "detail": {
+                        "step": "rejected"
+                      }
                     }
                   }
                 }
@@ -439,7 +461,7 @@
                         "kind": "confirmed",
                         "ver": 3,
                         "docId": "AP-2026-0012",
-                        "snapshotHash": "sha256:9f2c41d0",
+                        "snapshotHash": "sha256:9f2c41d051a1840fc701d3294ec31eeb8aa8410663f05b635229ab73c547de7f",
                         "official": true
                       },
                       "gate": {
@@ -477,7 +499,7 @@
                         "kind": "confirmed",
                         "ver": 3,
                         "docId": "AP-2026-0012",
-                        "snapshotHash": "sha256:9f2c41d0",
+                        "snapshotHash": "sha256:9f2c41d051a1840fc701d3294ec31eeb8aa8410663f05b635229ab73c547de7f",
                         "official": true
                       },
                       "gate": {
@@ -560,7 +582,7 @@
             }
           },
           "403": {
-            "description": "권한 없음 · 범위 밖",
+            "description": "권한 없음 · 범위 밖 · 사본 열람 제한(FORBIDDEN — 결재 중 제출 사본 · 반려 · 회수 사본을 그 결재 문서를 볼 수 없는 사람이 열 때, 결재 중인 작업 버전의 작업본 포함 §13.2). 선택 칸 detail.step = 그 사본의 단계 rejected · withdrawn(F-439 — 없으면 결재 중)",
             "content": {
               "application/json": {
                 "schema": {
@@ -583,6 +605,15 @@
                     "value": {
                       "code": "FORBIDDEN_SCOPE",
                       "message": "DDL을 조회하지 않았습니다. 담당 범위 밖의 대상입니다. 담당 시스템을 확인하거나 관리자에게 권한을 요청하세요"
+                    }
+                  },
+                  "FORBIDDEN_SNAPSHOT_HIDDEN": {
+                    "value": {
+                      "code": "FORBIDDEN",
+                      "message": "DDL을 조회하지 않았습니다. 반려됨 제출 사본은 그 결재 문서를 볼 수 있는 사람만 볼 수 있습니다. 마지막 확정본을 보세요",
+                      "detail": {
+                        "step": "rejected"
+                      }
                     }
                   }
                 }
@@ -674,7 +705,7 @@
                 "scope": "area",
                 "comments": true,
                 "fk": true,
-                "expectedHash": "sha256:9f2c41d0"
+                "expectedHash": "sha256:9f2c41d051a1840fc701d3294ec31eeb8aa8410663f05b635229ab73c547de7f"
               }
             }
           }
@@ -702,7 +733,7 @@
                 "schema": {
                   "type": "string"
                 },
-                "example": "-- NeoDB · ERP 시스템 / 주문관리 · v3 확정본 · 신규 생성(CREATE)\n-- 공식 DDL · 기준 v3 확정본 · 결재 AP-2026-0012 · 스냅숏 sha256:9f2c41d0\n-- ORD 주문\nCREATE TABLE ERP.ORD (\n  ORD_NO              NUMBER(10) NOT NULL,\n  CONSTRAINT ORD_PK PRIMARY KEY (ORD_NO)\n);"
+                "example": "-- NeoDB · ERP 시스템 / 주문관리 · v3 확정본 · 신규 생성(CREATE)\n-- 공식 DDL · 기준 v3 확정본 · 결재 AP-2026-0012 · 스냅숏 sha256:9f2c41d051a1840fc701d3294ec31eeb8aa8410663f05b635229ab73c547de7f\n-- ORD 주문\nCREATE TABLE ERP.ORD (\n  ORD_NO              NUMBER(10) NOT NULL,\n  CONSTRAINT ORD_PK PRIMARY KEY (ORD_NO)\n);"
               }
             }
           },
@@ -768,7 +799,7 @@
             }
           },
           "403": {
-            "description": "권한 없음 · 범위 밖",
+            "description": "권한 없음 · 범위 밖 · 사본 열람 제한(FORBIDDEN — 결재 중 제출 사본 · 반려 · 회수 사본을 그 결재 문서를 볼 수 없는 사람이 열 때, 결재 중인 작업 버전의 작업본 포함 §13.2). 선택 칸 detail.step = 그 사본의 단계 rejected · withdrawn(F-439 — 없으면 결재 중)",
             "content": {
               "application/json": {
                 "schema": {
@@ -804,6 +835,15 @@
                       "code": "FORBIDDEN_STALE_PERMISSION",
                       "message": "권한이 바뀌었습니다 — 새로고침한 뒤 다시 하세요"
                     }
+                  },
+                  "FORBIDDEN_SNAPSHOT_HIDDEN": {
+                    "value": {
+                      "code": "FORBIDDEN",
+                      "message": "DDL을 내려받기하지 않았습니다. 반려됨 제출 사본은 그 결재 문서를 볼 수 있는 사람만 볼 수 있습니다. 마지막 확정본을 보세요",
+                      "detail": {
+                        "step": "rejected"
+                      }
+                    }
                   }
                 }
               }
@@ -828,7 +868,7 @@
             }
           },
           "409": {
-            "description": "상태 충돌",
+            "description": "상태 충돌 · CONFLICT_STATE · CONFLICT_STALE_REVISION의 선택 칸 detail.step = 그사이 바뀐 결재 문서의 지금 단계 rejected · withdrawn · done(F-439 — 화면이 ‘(회수됨)’처럼 괄호로 붙인다)",
             "content": {
               "application/json": {
                 "schema": {
@@ -850,8 +890,8 @@
                       "code": "CONFLICT_STALE_REVISION",
                       "message": "저장하지 않았습니다. 그사이 다른 사람이 먼저 바꿨습니다. 최신 상태를 다시 불러온 뒤 고치세요",
                       "detail": {
-                        "expectedHash": "sha256:9f2c41d0",
-                        "currentHash": "sha256:1b77e0aa"
+                        "expectedHash": "sha256:9f2c41d051a1840fc701d3294ec31eeb8aa8410663f05b635229ab73c547de7f",
+                        "currentHash": "sha256:1b77e0aaaf5fe5e615c38e3a546e15b869e8b3fd5c2e8458e605784ca291aa73"
                       }
                     }
                   },
@@ -861,6 +901,17 @@
                       "message": "내려받지 않았습니다. 출력 전 점검에 차단 항목 3건이 있습니다. 차단 항목을 고친 뒤 다시 내려받으세요",
                       "detail": {
                         "block": 3
+                      }
+                    }
+                  },
+                  "CONFLICT_STATE_STEP": {
+                    "value": {
+                      "code": "CONFLICT_STATE",
+                      "message": "DDL을 내려받기하지 않았습니다. 그사이 상태가 바뀌었습니다. 최신 상태로 다시 불러온 뒤 다시 하세요",
+                      "detail": {
+                        "basis": "review",
+                        "reason": "state_changed",
+                        "step": "withdrawn"
                       }
                     }
                   }
@@ -963,7 +1014,7 @@
                     "kind": "confirmed",
                     "ver": 3,
                     "docId": "AP-2026-0012",
-                    "snapshotHash": "sha256:9f2c41d0",
+                    "snapshotHash": "sha256:9f2c41d051a1840fc701d3294ec31eeb8aa8410663f05b635229ab73c547de7f",
                     "official": true
                   },
                   "rate": 82,
@@ -974,7 +1025,22 @@
                   "tot": 50,
                   "rule": 1,
                   "gone": 1,
-                  "off": 2
+                  "off": 2,
+                  "entities": [
+                    {
+                      "entityId": "e_order",
+                      "name": "주문",
+                      "phys": "TB_ORDER",
+                      "tot": 12,
+                      "bad": 1,
+                      "violations": [
+                        {
+                          "entityId": "e_order",
+                          "attrId": "a_order_memo"
+                        }
+                      ]
+                    }
+                  ]
                 }
               }
             }
@@ -1034,7 +1100,7 @@
             }
           },
           "403": {
-            "description": "권한 없음 · 범위 밖",
+            "description": "권한 없음 · 범위 밖 · 사본 열람 제한(FORBIDDEN — 결재 중 제출 사본 · 반려 · 회수 사본을 그 결재 문서를 볼 수 없는 사람이 열 때, 결재 중인 작업 버전의 작업본 포함 §13.2). 선택 칸 detail.step = 그 사본의 단계 rejected · withdrawn(F-439 — 없으면 결재 중)",
             "content": {
               "application/json": {
                 "schema": {
@@ -1057,6 +1123,15 @@
                     "value": {
                       "code": "FORBIDDEN_SCOPE",
                       "message": "준수율을 조회하지 않았습니다. 담당 범위 밖의 대상입니다. 담당 시스템을 확인하거나 관리자에게 권한을 요청하세요"
+                    }
+                  },
+                  "FORBIDDEN_SNAPSHOT_HIDDEN": {
+                    "value": {
+                      "code": "FORBIDDEN",
+                      "message": "준수율을 조회하지 않았습니다. 반려됨 제출 사본은 그 결재 문서를 볼 수 있는 사람만 볼 수 있습니다. 마지막 확정본을 보세요",
+                      "detail": {
+                        "step": "rejected"
+                      }
                     }
                   }
                 }
@@ -1167,7 +1242,7 @@
                   "ver": 3,
                   "basisKind": "confirmed",
                   "docId": "AP-2026-0012",
-                  "snapshotHash": "sha256:9f2c41d0",
+                  "snapshotHash": "sha256:9f2c41d051a1840fc701d3294ec31eeb8aa8410663f05b635229ab73c547de7f",
                   "dbms": "Oracle",
                   "preset": null,
                   "options": {},
@@ -1185,7 +1260,8 @@
                   "reason": null,
                   "by": "u-modeler-1",
                   "at": "2026-12-08T09:00:00Z",
-                  "status": "queued"
+                  "status": "queued",
+                  "byName": "김모델"
                 }
               }
             }
@@ -1252,7 +1328,7 @@
             }
           },
           "403": {
-            "description": "권한 없음 · 범위 밖",
+            "description": "권한 없음 · 범위 밖 · 사본 열람 제한(FORBIDDEN — 결재 중 제출 사본 · 반려 · 회수 사본을 그 결재 문서를 볼 수 없는 사람이 열 때, 결재 중인 작업 버전의 작업본 포함 §13.2). 선택 칸 detail.step = 그 사본의 단계 rejected · withdrawn(F-439 — 없으면 결재 중)",
             "content": {
               "application/json": {
                 "schema": {
@@ -1288,6 +1364,15 @@
                       "code": "FORBIDDEN_STALE_PERMISSION",
                       "message": "권한이 바뀌었습니다 — 새로고침한 뒤 다시 하세요"
                     }
+                  },
+                  "FORBIDDEN_SNAPSHOT_HIDDEN": {
+                    "value": {
+                      "code": "FORBIDDEN",
+                      "message": "산출물을 만들기하지 않았습니다. 반려됨 제출 사본은 그 결재 문서를 볼 수 있는 사람만 볼 수 있습니다. 마지막 확정본을 보세요",
+                      "detail": {
+                        "step": "rejected"
+                      }
+                    }
                   }
                 }
               }
@@ -1312,7 +1397,7 @@
             }
           },
           "409": {
-            "description": "상태 충돌",
+            "description": "상태 충돌 · CONFLICT_STATE · CONFLICT_STALE_REVISION의 선택 칸 detail.step = 그사이 바뀐 결재 문서의 지금 단계 rejected · withdrawn · done(F-439 — 화면이 ‘(회수됨)’처럼 괄호로 붙인다)",
             "content": {
               "application/json": {
                 "schema": {
@@ -1333,6 +1418,17 @@
                     "value": {
                       "code": "CONFLICT_DUPLICATE",
                       "message": "등록하지 않았습니다. 같은 Idempotency-Key가 이미 있습니다. 다른 값을 입력하세요"
+                    }
+                  },
+                  "CONFLICT_STATE_STEP": {
+                    "value": {
+                      "code": "CONFLICT_STATE",
+                      "message": "산출물을 만들기하지 않았습니다. 그사이 상태가 바뀌었습니다. 최신 상태로 다시 불러온 뒤 다시 하세요",
+                      "detail": {
+                        "basis": "review",
+                        "reason": "state_changed",
+                        "step": "withdrawn"
+                      }
                     }
                   }
                 }
@@ -1407,7 +1503,7 @@
                       "ver": 3,
                       "basisKind": "confirmed",
                       "docId": "AP-2026-0012",
-                      "snapshotHash": "sha256:9f2c41d0",
+                      "snapshotHash": "sha256:9f2c41d051a1840fc701d3294ec31eeb8aa8410663f05b635229ab73c547de7f",
                       "dbms": "Oracle",
                       "preset": null,
                       "options": {},
@@ -1425,7 +1521,8 @@
                       "reason": null,
                       "by": "u-modeler-1",
                       "at": "2026-12-08T09:00:00Z",
-                      "status": "done"
+                      "status": "done",
+                      "byName": "김모델"
                     }
                   ],
                   "nextCursor": null
@@ -1591,7 +1688,7 @@
                   "ver": 3,
                   "basisKind": "confirmed",
                   "docId": "AP-2026-0012",
-                  "snapshotHash": "sha256:9f2c41d0",
+                  "snapshotHash": "sha256:9f2c41d051a1840fc701d3294ec31eeb8aa8410663f05b635229ab73c547de7f",
                   "dbms": "Oracle",
                   "preset": null,
                   "options": {},
@@ -1609,7 +1706,8 @@
                   "reason": null,
                   "by": "u-modeler-1",
                   "at": "2026-12-08T09:00:00Z",
-                  "status": "running"
+                  "status": "running",
+                  "byName": "김모델"
                 }
               }
             }
@@ -2050,18 +2148,27 @@
               "string",
               "null"
             ],
-            "description": "결재 문서 id — 결재 문서 없는 시드 확정본 · 작업본은 null"
+            "description": "결재 문서 id — review = 그 제출 사본의 진행 중 문서, ended = 반려 · 회수 문서, confirmed = 이 사본을 가리키는 완료 문서 중 호출자가 열람할 수 있는 문서 중 가장 최근(at · id 내림차순, F-449). 호출자가 그 결재 문서를 열람할 수 있을 때만 채우고, 아니면 null(확정본은 문서를 못 봐도 그대로 허용). 결재 문서 없는 시드 확정본 · 작업본도 null"
           },
           "snapshotHash": {
             "type": [
               "string",
               "null"
             ],
-            "description": "사본 내용 sha256(601) — 작업본은 null"
+            "description": "사본 내용 sha256(601) — 작업본은 null",
+            "pattern": "^sha256:[0-9a-f]{64}$"
           },
           "official": {
             "type": "boolean",
             "description": "kind = confirmed일 때만 true(M-7)"
+          },
+          "step": {
+            "type": "string",
+            "enum": [
+              "rejected",
+              "withdrawn"
+            ],
+            "description": "선택 칸(F-439) — kind = ended일 때만: 반려됨(rejected) · 회수됨(withdrawn) 배지 · 띠(domain DDL_ENDED_STEPS · DDL_ENDED_STEP_NAME). 다른 kind는 생략"
           }
         }
       },
@@ -2080,7 +2187,8 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "pattern": "^sha256:[0-9a-f]{64}$"
           },
           "typeRulesVer": {
             "type": "integer",
@@ -2263,6 +2371,33 @@
           "fileName": {
             "type": "string",
             "description": "domain ddlFileName — 내려받을 때 이름"
+          },
+          "tables": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DdlTable"
+            },
+            "description": "선택 칸(F-434) — 그 기준 사본의 범위 안 엔터티(참조 사본 제외), 물리명 순(물리명 없는 것은 뒤에 논리명 순). 선택한 테이블 고르기(BH-ddl-007)"
+          },
+          "lineEntity": {
+            "type": "array",
+            "items": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "description": "선택 칸(F-434) — 응답 sql의 물리 줄마다(sql을 \\n으로 나눈 줄, F-413 — 길이 = lineCount) 그 줄이 속한 테이블의 엔터티 id(@neodb/rules DdlLine.entityId), 없으면 null. ?focus= 강조(BH-ddl-026)"
+          },
+          "syncPending": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "선택 칸(F-434) — 물리에 반영하지 않은 논리 변경 건수(작업본, BH-ddl-042). model-doc에 물리 미반영 표시가 없어 702는 보내지 않는다(칸 생략 → 화면이 띠를 숨김). 406c 동기화 칸이 생기면 채운다"
+          },
+          "piiCount": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "선택 칸(F-439) — 범위 안 개인정보 컬럼 수. 1 이상이면 화면이 내려받기 사유 칸을 미리 띄운다(R-14)"
           }
         }
       },
@@ -2334,7 +2469,8 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 128,
-            "description": "미리 본 사본의 snapshotHash — 다르면 409 CONFLICT_STALE_REVISION(BH-ddl-039)"
+            "description": "미리 본 사본의 snapshotHash — 다르면 409 CONFLICT_STALE_REVISION(BH-ddl-039)",
+            "pattern": "^sha256:[0-9a-f]{64}$"
           },
           "reason": {
             "type": "string",
@@ -2403,6 +2539,13 @@
             "type": "integer",
             "minimum": 0,
             "description": "끈 규칙 수(미적용 규칙 n개)"
+          },
+          "entities": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ComplianceEntity"
+            },
+            "description": "선택 칸(F-439 · ST-R08) — 엔터티별 대상 · 미준수 수 + 위반 바로가기. 엔터티 이름 순"
           }
         }
       },
@@ -2522,7 +2665,8 @@
             ]
           },
           "snapshotHash": {
-            "type": "string"
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$"
           },
           "dbms": {
             "type": "string",
@@ -2603,6 +2747,10 @@
           },
           "status": {
             "$ref": "#/components/schemas/ExportStatus"
+          },
+          "byName": {
+            "type": "string",
+            "description": "선택 칸(F-439) — 만든 사람 이름(by = 사용자 id). 계정이 지워졌으면 생략"
           }
         }
       },
@@ -2625,6 +2773,95 @@
               "string",
               "null"
             ]
+          }
+        }
+      },
+      "DdlTable": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "phys",
+          "name"
+        ],
+        "description": "범위 고르기 상자의 테이블 한 줄(BH-ddl-007)",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "엔터티 id(model-doc 안정 id)"
+          },
+          "phys": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "물리명(테이블 이름) — 없으면 null"
+          },
+          "name": {
+            "type": "string",
+            "description": "논리명"
+          }
+        }
+      },
+      "ComplianceViolationLink": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "entityId",
+          "attrId"
+        ],
+        "description": "위반 바로가기 — 모델 화면의 그 속성으로(?focus=)",
+        "properties": {
+          "entityId": {
+            "type": "string"
+          },
+          "attrId": {
+            "type": "string"
+          }
+        }
+      },
+      "ComplianceEntity": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "entityId",
+          "name",
+          "tot",
+          "bad",
+          "violations"
+        ],
+        "description": "엔터티별 준수 — 전체 Compliance와 같은 규칙(@neodb/rules complianceOf)을 그 엔터티 속성에만",
+        "properties": {
+          "entityId": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string",
+            "description": "논리명"
+          },
+          "phys": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "물리명 — 없으면 null"
+          },
+          "tot": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "대상(분모에 드는) 속성 수"
+          },
+          "bad": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "미준수 속성 수"
+          },
+          "violations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ComplianceViolationLink"
+            },
+            "description": "미준수 속성 바로가기(bad개)"
           }
         }
       }

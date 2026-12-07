@@ -562,7 +562,7 @@
           "model-versions"
         ],
         "summary": "확정본 · 제출 사본 읽기(§5.5 · 6.1 getModelData) — ?snapshotId= · ?hash=로 특정 사본",
-        "description": "사본 고르기(TP2601-R1-02 — 신청마다 새 행이라 같은 ver · hash에 사본이 여럿일 수 있다): ① snapshotId가 있으면 그 사본 한 행(그 버전 것이 아니면 404). snapshotId와 hash가 둘 다 오면 그 사본의 해시가 hash와 같아야 하고, 다르면 404. ② hash만 오면 그 버전 · 그 해시 사본 중 열람할 수 있는 것에서 선택 순서 결재 중 > 확정 > 가장 최근(at · id 내림차순) — 결재 중 = 진행 중(da · biz · final) 문서가 가리키는 사본, 확정 = 그 버전이 confirmed이고 model_versions.snapshot_id인 사본, 나머지(반려 · 회수 사본 · 이전 판) = kind ended. 열람할 수 있는 것이 없으면 404. ③ 둘 다 없으면 그 버전의 지금 스냅샷(review = 제출 사본, confirmed = 확정본 — model_versions.snapshot_id), edit 버전은 404(작업본은 WS /collab). 열람 판정은 그 사본에 연결된 결재 문서(appr.documents.snapshot_id = 그 사본) 기준 — 연결 문서가 진행 중이거나 반려 · 회수면 그 문서를 볼 수 있는 사람만, 확정본이면 조회 범위 안 누구나. 응답 meta.id = 고른 사본 id, docId = 그 사본에 연결된 문서(여럿이면 가장 최근). 권한: model.view + 열람 범위(범위 밖 403 FORBIDDEN_SCOPE). §13.2 324: 결재 중 제출 사본(kind = review)과 반려 · 회수 사본(ended)은 그 결재 문서를 볼 수 있는 사람(신청자 · 결재선 — rules canUserSeeDoc)만, 아니면 404 NOT_FOUND(문서 존재를 숨김 — APPR_HIDDEN_ERROR · approvalsGet과 같음, TP2601-05) — 화면은 마지막 확정본으로 돌린다. 403은 문서와 상관없는 공통 거절(권한 없음 FORBIDDEN · 범위 밖 영역 FORBIDDEN_SCOPE)만. 확정본은 조회 범위 안 누구나.",
+        "description": "사본 고르기(TP2601-R1-02 — 신청마다 새 행이라 같은 ver · hash에 사본이 여럿일 수 있다): ① snapshotId가 있으면 그 사본 한 행(그 버전 것이 아니면 404). snapshotId와 hash가 둘 다 오면 그 사본의 해시가 hash와 같아야 하고, 다르면 404. ② hash만 오면 그 버전 · 그 해시 사본 중 열람할 수 있는 것에서 선택 순서 결재 중 > 확정 > 가장 최근(at · id 내림차순) — 결재 중 = 진행 중(da · biz · final) 문서가 가리키는 사본, 확정 = 그 버전이 confirmed이고 model_versions.snapshot_id인 사본, 나머지(반려 · 회수 사본 · 이전 판) = kind ended. 열람할 수 있는 것이 없으면 404. ③ 둘 다 없으면 그 버전의 지금 스냅샷(review = 제출 사본, confirmed = 확정본 — model_versions.snapshot_id), edit 버전은 404(작업본은 WS /collab). 열람 판정(F-449 · TP2601-R2-01): 확정본(kind confirmed) 사본은 그 영역 모델 열람(model.view + 조회 범위)으로 허용 — 연결 결재 문서 열람 여부와 무관. 결재 중 · 반려 · 회수 사본은 연결 결재 문서 열람으로 판정(그 사본에 연결된 결재 문서 — appr.documents.snapshot_id = 그 사본, rules canUserSeeDoc — 못 보면 404). 한 사본에 문서가 여럿이면(0009 연결 규칙) 열람 판정 · docId 모두 호출자가 열람할 수 있는 문서 중 가장 최근(at · id 내림차순)으로 정하고, 없으면 확정본은 docId 없이(null) 허용 · 그 밖은 404. 응답 meta.id = 고른 사본 id, docId = 그렇게 고른 문서 — 호출자가 그 결재 문서를 열람할 수 있을 때만 채우고 아니면 null(볼 수 없는 문서 id를 내보내지 않는다). 권한: model.view + 열람 범위(범위 밖 403 FORBIDDEN_SCOPE). §13.2 324: 결재 중 제출 사본(kind = review)과 반려 · 회수 사본(ended)은 그 결재 문서를 볼 수 있는 사람(신청자 · 결재선 — rules canUserSeeDoc)만, 아니면 404 NOT_FOUND(문서 존재를 숨김 — APPR_HIDDEN_ERROR · approvalsGet과 같음, TP2601-05) — 화면은 마지막 확정본으로 돌린다. 403은 문서와 상관없는 공통 거절(권한 없음 FORBIDDEN · 범위 밖 영역 FORBIDDEN_SCOPE)만. 확정본은 조회 범위 안 누구나.",
         "x-perm": "model.view",
         "x-errors": [
           "AUTH_REQUIRED",
@@ -783,7 +783,7 @@
           "model-versions"
         ],
         "summary": "결재함 [제출 사본 항목] 탭 — 엔터티 · 속성 줄 목록(찾기 · 변경분만 · 쪽 나눔)",
-        "description": "02-flows §5.5 561. 모델 문서(type = model)의 snapshot_id 한 행(문서의 snapshot_id 한 행 — 해시로 고르지 않으므로 같은 해시 사본이 여럿이어도 정해진다, TP2601-R1-02)을 엔터티 · 속성 한 줄씩(엔터티 이름 → 속성 순서) 펼친다. 참조 사본 엔터티는 뺀다. change = 그 사본에 신청 때 기록한 비교 기준(제출 버전의 직전 확정본 — snapshots.base_ver · base_hash) 대비(TP2601-04 — 영역의 최신 확정본이 아니다: 확정 직후 자기 자신이나 뒤 버전과 비교하지 않는다), changed = true면 add · change · del만. 이전 판(origin = legacy) 사본은 줄이 없다. 열람: rules canUserSeeDoc(결재 중 = 신청자 · 결재선, 끝난 문서 = 조회 범위) — 볼 수 없거나 사전 문서면 404 NOT_FOUND(APPR_HIDDEN_ERROR — 존재를 숨김, TP2601-05). 403은 권한 없음 · 범위 밖 영역만. 권한: model.view.",
+        "description": "02-flows §5.5 561. 모델 문서(type = model)의 snapshot_id 한 행(문서의 snapshot_id 한 행 — 해시로 고르지 않으므로 같은 해시 사본이 여럿이어도 정해진다, TP2601-R1-02)을 엔터티 · 속성 한 줄씩(엔터티 이름 → 속성 순서) 펼친다. 참조 사본 엔터티는 뺀다. change = 그 사본에 신청 때 기록한 비교 기준(제출 버전의 직전 확정본 — snapshots.base_ver · base_hash) 대비(TP2601-04 — 영역의 최신 확정본이 아니다: 확정 직후 자기 자신이나 뒤 버전과 비교하지 않는다), changed = true면 add · change · del만. 이전 판(origin = legacy) 사본은 줄이 없다. 열람: rules canUserSeeDoc(결재 중 = 신청자 · 결재선, 끝난 문서 = 조회 범위) — 볼 수 없거나 사전 문서면 404 NOT_FOUND(APPR_HIDDEN_ERROR — 존재를 숨김, TP2601-05). 확정본 사본이어도 열람 판정은 경로의 그 결재 문서(canUserSeeDoc)로 한다 — 문서와 무관하게 확정본을 보려면 modelVersionsGetSnapshot(F-449). 403은 권한 없음 · 범위 밖 영역만. 권한: model.view.",
         "x-perm": "model.view",
         "x-errors": [
           "AUTH_REQUIRED",
@@ -1413,7 +1413,8 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "description": "그 사본에 연결된 결재 문서 중 호출자가 열람할 수 있는 가장 최근 문서(at · id 내림차순) — 호출자가 그 결재 문서를 열람할 수 있을 때만 채우고, 열람할 수 있는 문서가 없으면 null(확정본만 이 경우에도 허용, F-449)"
           },
           "body": {
             "type": "object",

@@ -67,6 +67,9 @@ describe('NOTIFY model_version_state — collab에 상태 변경 알림(D-040 �
     // [TP2601-10] Date.parse가 보정하는 없는 날짜(2월 30일 · 4월 31일 · 25시)도 거른다
     for (const at of ['', 'not-a-date', '2026-13-45T99:00:00Z', '12/08/2026', '2026-02-30T00:00:00Z', '2026-04-31T10:00:00+09:00', '2026-12-08T24:00:00Z']) expect(decodeModelVersionStateNotice(JSON.stringify({ ...n, at })), at).toBeNull();
     expect(decodeModelVersionStateNotice(JSON.stringify({ ...n, at: '2026-12-08T01:00:00Z' }))).not.toBeNull();
+    // [F-450][TP2601-R2-02] 연도 0000 ~ 0099도 실제 있는 시각이면 받는다(Date.UTC는 0~99를 1900년대로 바꾼다)
+    for (const at of ['0000-01-01T00:00:00Z', '0001-03-01T12:00:00Z', '0099-12-31T23:59:59.5+09:00', '0004-02-29T00:00:00Z']) expect(decodeModelVersionStateNotice(JSON.stringify({ ...n, at })), at).not.toBeNull();
+    expect(decodeModelVersionStateNotice(JSON.stringify({ ...n, at: '0001-02-29T00:00:00Z' }))).toBeNull();
     expect(() => encodeModelVersionStateNotice({ ...n, docId: 'x'.repeat(9000) })).toThrow(/8000/);
   });
 });

@@ -172,6 +172,20 @@ describe('model-versions 계약 조각 — operation · x-perm · x-errors', () 
     expect(items).toMatch(/문서의 snapshot_id 한 행/);
   });
 
+  it('[RP-R01][F-449][TP2601-R2-01] 확정본 사본 = 모델 열람(model.view + 조회 범위)으로 허용 · docId는 호출자가 열람할 수 있는 문서 중 가장 최근일 때만', () => {
+    const d = op('modelVersionsGetSnapshot').description!;
+    expect(d).toMatch(/확정본\(kind confirmed\) 사본은 그 영역 모델 열람\(model\.view \+ 조회 범위\)으로 허용 — 연결 결재 문서 열람 여부와 무관/);
+    expect(d).toMatch(/결재 중 · 반려 · 회수 사본은 연결 결재 문서 열람으로 판정/);
+    expect(d).toMatch(/호출자가 열람할 수 있는 문서 중 가장 최근\(at · id 내림차순\)/);
+    expect(d).toMatch(/없으면 확정본은 docId 없이\(null\) 허용 · 그 밖은 404/);
+    expect(d).not.toMatch(/docId = 그 사본에 연결된 문서\(여럿이면 가장 최근\)/);
+    const docId = S.ModelSnapshot!.properties!.docId!;
+    expect(docId.type).toEqual(['string', 'null']);
+    expect((docId as { description?: string }).description).toMatch(/열람할 수 있을 때만/);
+    const items = op('approvalsListSnapshotItems').description!;
+    expect(items).toMatch(/확정본 사본이어도 열람 판정은 경로의 그 결재 문서/);
+  });
+
   it('[RP-R01][TP2601-06] 422 예시에 논리/물리 미동기화(sync · syncPend) 항목', () => {
     const v = op('modelVersionsSubmit').responses['422']!.content!['application/json']!.examples!.VALIDATION_MODEL_CHECK!.value as { detail: { items: Array<{ grp: string; code: string }> } };
     expect(v.detail.items.some((i) => i.grp === 'sync' && i.code === 'syncPend')).toBe(true);
