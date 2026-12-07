@@ -196,11 +196,11 @@
 | T-P2-603 | 확정 신청(PN-38) · 검증 패널 틀 · 결재함 모델 문서 · 제출 사본 탭(포트, D-042) | P2 | FE | L2 | 병합됨 | 8265744 · G4 build · tc · lint · vitest 3949 · 수정 3 · 재리뷰 3 통과(F-462 ~ 464) | claude-opus-5-5 · medium | [지시서](specs/T-P2-603.md) |
 | T-P2-302c | 엑셀 가져오기 새 영역 설명(BH-import-excel-068 — 304 발견) | P2 | BE | L1 | 병합됨 | 416af6a · G4 build · tc · lint · vitest 3862 · integ 499 · 리뷰 통과(F-465) | claude-opus-5-5 · medium | [지시서](specs/T-P2-302c.md) |
 | T-P2-304 | 시나리오 S-15 엑셀 정의서 가져오기(역할 시나리오) | P2 | 역할 시나리오 QA | L2 | 병합됨 | d220a96 · S-15 12/12 · G4 build · tc · lint · vitest(불안정 2건 F-447 — 단독 68/68) · F-457(602 뒤) | claude-opus-5-5 · medium | [지시서](specs/T-P2-304.md) |
-| T-P2-702 | outputs BE — DDL · 테이블 정의서(worker) · 준수율 · 내려받기 감사 | P2 | BE | L3 | 수정 중 | 수정 1(리뷰 치명 1 · 높음 4 막음) | claude-opus-5-5 · medium | [지시서](specs/T-P2-702.md) |
+| T-P2-702 | outputs BE — DDL · 테이블 정의서(worker) · 준수율 · 내려받기 감사 | P2 | BE | L3 | 리뷰 중 | 재리뷰 1(수정 1 3cfecba) | claude-opus-5-5 · medium | [지시서](specs/T-P2-702.md) |
 | T-P2-703b | 703 화면 임시 손 타입 · 가짜 서버를 실제 계약 타입으로(F-433 · F-442 · F-446) | P2 | FE | L1 | 대기(702 뒤, 704 전) | — | claude-opus-5-5 · medium | [지시서](specs/T-P2-702.md) |
 | T-P2-605a | 업무 검토 계약 — iam.user_areas · act attach_final · biz_unassigned(F-438) | P2 | 계약 | L2 | 병합됨 | 8af6fe7 · G4 통과(vitest 3959 · 통합 508 · api:check) | claude-opus-5-5 · medium | [지시서](specs/T-P2-605a.md) |
-| T-P2-605 | 업무 검토 단계 BE + FE · 모델 문서 부수 효과 포트 | P2 | BE + FE | L3 | 대기(605a 뒤) | — | claude-opus-5-5 · medium | [지시서](specs/T-P2-605.md) |
-| T-P2-602a | modelCheck · stdJudge · check_ver · F-379 · collab RPC 상수 + 603 계약 공백(F-455) | P2 | 계약 | L3 | 대기(605a 뒤 — 마이그레이션) | — | claude-opus-5-5 · medium | [지시서](specs/T-P2-602a.md) |
+| T-P2-605 | 업무 검토 단계 BE + FE · 모델 문서 부수 효과 포트 | P2 | BE + FE | L3 | 진행 중 | opus medium 시작 | claude-opus-5-5 · medium | [지시서](specs/T-P2-605.md) |
+| T-P2-602a | modelCheck · stdJudge · check_ver · F-379 · collab RPC 상수 + 603 계약 공백(F-455) | P2 | 계약 | L3 | 진행 중 | opus medium 시작(마이그레이션 0011) | claude-opus-5-5 · medium | [지시서](specs/T-P2-602a.md) |
 | T-P2-602c | collab VersionGate pin/unpin · RPC 서버 · 결재 중 연결 닫기 · 만료 정리 | P2 | 공동 편집 | L4 | 대기(403 · 601b · 602a 뒤) | — | claude-opus-5-5 · medium | [지시서](specs/T-P2-602c.md) |
 | T-P2-602 | 확정 신청 BE — 고정 → 검증 → 커밋 · F-449 · 사본 선택 | P2 | BE | L4 | 대기(601b · 602a · 605 뒤, 제출 통합은 602c 뒤) | — | claude-opus-5-5 · medium | [지시서](specs/T-P2-602.md) |
 | T-P2-603w | 603 포트 → 602 생성물 타입 · 실제 연결 확인 | P2 | FE | L1 | 대기(602 뒤, 604 전) | — | claude-opus-5-5 · medium | [지시서](specs/T-P2-603.md) |
