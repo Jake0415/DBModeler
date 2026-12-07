@@ -80,22 +80,52 @@ test.describe('[SC-16] 표준 사전 변경 내역', () => {
     expect(await rows(page).locator('td:nth-child(8)').allTextContents()).toEqual([docs.chg, docs.chg, docs.add, docs.add]);
   });
 
-  test('[BH-dict-history-010][BH-dict-history-014][BH-dict-history-016] 검색 — 칸별(이름 · 항목 ID · 신청번호) · 대소문자 · 낱말 AND · 칩 · 주소 · Esc', async ({ page, accountAuth }) => {
+  test('[BH-dict-history-010][BH-dict-history-014][BH-dict-history-016] 검색 — 칸별(이름 · 항목 ID · 신청번호 · 처리자) · 대소문자 · 낱말 AND · 칩 · 주소 · Esc', async ({ page, accountAuth }) => {
     await open(page, accountAuth, 'tda', '/dict-history');
     await expect(rows(page)).toHaveCount(4);
-    await search(page).fill(ORD.toLowerCase());
-    await expect(rows(page)).toHaveCount(2);
+    const nameOf = (id: string) => TEST_ACCOUNTS.find((a) => a.id === id)!.name;
+    const town = nameOf('town');
+    const town2 = nameOf('town2');
+    // 행 열쇠 = 항목(이름 + ID) | 변경 | 신청번호 | 처리자. 검색어마다 그 검색어의 응답이 온 뒤 화면이 기대 집합과 같아질 때까지 본다.
+    // 검색 순서는 바로 앞 결과와 늘 다른 집합이 되게 짰다 — 이전 행으로는 통과하지 못한다(TP2205b-01)
+    const rowKeys = async () =>
+      (await rows(page).evaluateAll((trs) => trs.map((tr) => [...tr.querySelectorAll('td')].map((td) => td.textContent ?? ''))))
+        .map((c) => [c[1], c[3], c[7], c[8]].join('|'))
+        .sort();
+    const expectRows = (want: string[][]) => expect.poll(rowKeys).toEqual(want.map((w) => w.join('|')).sort());
+    const searchFor = async (q: string) => {
+      const res = page.waitForResponse((r) => {
+        const u = new URL(r.url());
+        return u.pathname === '/api/v1/dictionary/changes' && u.searchParams.get('q') === q.trim();
+      });
+      await search(page).fill(q);
+      expect((await res).status()).toBe(200);
+    };
+    const custAdd = [CUST + docs.cust, '추가', docs.add, town2];
+    const ordAdd = [ORD + docs.ord, '추가', docs.add, town2];
+    const custChg = [CUST + docs.cust, '변경', docs.chg, town];
+    const ordRet = [ORD + docs.ord, '사용 중지', docs.chg, town];
+    // 이름(소문자로 써도) — 주문 두 행
+    await searchFor(ORD.toLowerCase());
+    await expectRows([ordAdd, ordRet]);
     await expect(head(page)).toContainText('4건 중 2건');
     await expect(page.getByRole('button', { name: `검색: ${ORD.toLowerCase()} 필터 지우기` })).toBeVisible();
     await expect(page).toHaveURL(new RegExp(`q=${encodeURIComponent(ORD.toLowerCase())}`));
-    await search(page).fill(docs.add);
-    await expect(rows(page)).toHaveCount(2);
-    await search(page).fill(docs.cust);
-    await expect(rows(page)).toHaveCount(2);
+    // 신청번호 — 첫 문서의 추가 두 행
+    await searchFor(docs.add);
+    await expectRows([custAdd, ordAdd]);
+    // 항목 ID — 고객의 추가 · 변경
+    await searchFor(docs.cust);
+    await expectRows([custAdd, custChg]);
+    // 처리자 이름 — 첫 문서(최종 승인 town2)만. town 이름은 town2 이름 안에 있어 넷 다 나오므로 town2로 본다
+    await searchFor(town2);
+    await expectRows([custAdd, ordAdd]);
+    // 처리자 ID + 이름 낱말 AND — ‘town’은 처리자 ID town · town2 모두에 맞고 주문 이름과 함께면 주문 두 행
+    await searchFor(`town ${ORD}`);
+    await expectRows([ordAdd, ordRet]);
     // 낱말 AND — 두 낱말이 한 칸에 각각
-    await search(page).fill(`${MARK} 고객`);
-    await expect(rows(page)).toHaveCount(2);
-    await expect(rows(page).filter({ hasText: ORD })).toHaveCount(0);
+    await searchFor(`${MARK} 고객`);
+    await expectRows([custAdd, custChg]);
     await search(page).press('Escape');
     await expect(search(page)).toHaveValue('');
     await expect(rows(page)).toHaveCount(4);

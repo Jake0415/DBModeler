@@ -35,8 +35,8 @@ async function json<T>(r: Awaited<ReturnType<APIRequestContext['get']>>, what: s
   return (await r.json()) as T;
 }
 
-/** tmod 신청 → 결재선을 끝까지 승인(done) — 반환은 신청번호 */
-export async function applyRequest(baseURL: string, title: string, items: ReqItem[]): Promise<string> {
+/** tmod 신청 → 결재선을 끝까지 승인(done) — 반환은 신청번호. by로 단계별 승인자를 바꾼다(처리자 검색 자료) */
+export async function applyRequest(baseURL: string, title: string, items: ReqItem[], by: Partial<Record<Step, string>> = {}): Promise<string> {
   const ctxs = new Map<string, APIRequestContext>();
   const as = async (id: string) => {
     if (!ctxs.has(id)) ctxs.set(id, await apiAs(baseURL, id));
@@ -53,7 +53,7 @@ export async function applyRequest(baseURL: string, title: string, items: ReqIte
     );
     let doc = { id: made.id, rev: made.rev, step: made.step };
     for (let i = 0; i < 5 && doc.step !== 'done'; i++) {
-      const who = APPROVER[doc.step as Step];
+      const who = by[doc.step as Step] ?? APPROVER[doc.step as Step];
       if (!who) throw new Error(`${doc.id}: 모르는 단계 ${doc.step}`);
       doc = await json<typeof doc>(
         await (await as(who)).post(`/api/v1/approvals/${doc.id}/approve`, { headers: { 'If-Match': String(doc.rev) }, data: {} }),
@@ -88,14 +88,14 @@ export async function markedChanges(baseURL: string): Promise<ChangeRow[]> {
 
 /**
  * 표지 자료 — 문서 둘, 행 넷:
- * ① 추가 두 건(E2E205B고객 · E2E205B주문) ② 고객 설명 변경(기호 든 값 — BH-022) + 주문 사용 중지.
+ * ① 추가 두 건(E2E205B고객 · E2E205B주문 — 최종 승인 town2, 처리자 검색이 이 문서만 찾게) ② 고객 설명 변경(기호 든 값 — BH-022) + 주문 사용 중지.
  * 반환: 두 신청번호 · 항목 ID.
  */
 export async function seedChanges(baseURL: string) {
   const add = await applyRequest(baseURL, `${MARK} 추가`, [
     { key: 'a1', kind: 'word', op: 'add', name: `${MARK}고객`, abbr: 'QZXA' },
     { key: 'a2', kind: 'word', op: 'add', name: `${MARK}주문`, abbr: 'QZXB' },
-  ]);
+  ], { final: 'town2' });
   const rows = await markedChanges(baseURL);
   const idOf = (name: string) => {
     const r = rows.find((x) => x.item === name && x.act === 'add');
