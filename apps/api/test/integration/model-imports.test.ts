@@ -1,0 +1,312 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import ExcelJS from 'exceljs';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { and, eq, like } from 'drizzle-orm';
+import * as Y from 'yjs';
+import { schema } from '@neodb/db';
+import { MODEL_DEF_HEADER_SPEC, type Role } from '@neodb/domain';
+import { addEntity, createDoc, liveItems, SCHEMA_VER } from '@neodb/model-doc';
+// 운영 시드(기본 논리 타입 · DBMS 기본 매핑 · 기본 명명 판) — catalog.test.ts와 같이 파일에서 바로
+import { seedCatalogDefaults } from '../../../../packages/db/src/catalog-seed.js';
+import { runReadModelDef } from '../../../worker/src/intake/read-model-def.js';
+import { uploadLimits } from '../../src/model-imports/upload.service.js';
+import { PW, addUser, appUrl, interleave, startApi, type Reply, type TestApi } from './api.js';
+import { startMigratedPg, type TestPg } from './pg.js';
+
+// T-P2-302 통합 — 엑셀 정의서 가져오기 BE를 실제 DB(Testcontainers · 앱 계정 neodb_app)로:
+// 올리기(multipart · 해시 · 불변 키 · outbox) → worker 읽기 작업(runReadModelDef) → ready · 문제 · 계획 → 적용(새 영역 ㉠) → 작업본 재적재 · imp · change_batches · before_import →
+// 가져오기 취소(영역째 30일 보관). 기존 영역 ‘추가만’ 계획 · 적용 직전 바뀜 409 · 권한 · 상한 · rev · 멱등 · 시스템 테이블명 유일.
+
+const B = schema.intakeBatches, I = schema.intakeBatchIssues, D = schema.intakeModelDrafts, AREA = schema.areas, CB = schema.changeBatches;
+const CP = schema.ydocCheckpoints, YU = schema.ydocUpdates, AE = schema.auditEvents, OB = schema.outboxEvents, US = schema.userSystems;
+const HEAD = MODEL_DEF_HEADER_SPEC.keys.map((k) => MODEL_DEF_HEADER_SPEC.labels[k]);
+const FILE = [
+  ['EMP_M', '사원', '사원 기본', 'EMP_NO', '사원번호', 'VARCHAR2', '10', '', 'Y', 'Y'],
+  ['EMP_M', '사원', '사원 기본', 'DEPT_CD', '부서코드', 'VARCHAR2', '5', '', '', 'Y', '', '', 'DEPT_M', 'DEPT_CD'],
+  ['DEPT_M', '부서', '', 'DEPT_CD', '부서코드', 'VARCHAR2', '5', '', 'Y', 'Y'],
+  ['DEPT_M', '부서', '', 'DEPT_NM', '부서명', 'VARCHAR2', '100', '', '', 'Y'],
+];
+
+async function xlsx(rows: string[][] = FILE, head = HEAD): Promise<Buffer> {
+  const wb = new ExcelJS.Workbook();
+  const ws = wb.addWorksheet('테이블 설계');
+  ws.addRow(head);
+  for (const r of rows) ws.addRow(r);
+  return Buffer.from(await wb.xlsx.writeBuffer());
+}
+
+/** multipart 본문 — 파일 하나 + 필드 */
+function multipart(fields: Record<string, string>, file: { name: string; data: Buffer } | null): { payload: Buffer; headers: Record<string, string> } {
+  const bd = `----neodb${Math.random().toString(16).slice(2)}`;
+  const parts: Buffer[] = [];
+  for (const [k, v] of Object.entries(fields)) parts.push(Buffer.from(`--${bd}\r\nContent-Disposition: form-data; name="${k}"\r\n\r\n${v}\r\n`));
+  if (file) parts.push(Buffer.from(`--${bd}\r\nContent-Disposition: form-data; name="file"; filename="${file.name}"\r\nContent-Type: application/octet-stream\r\n\r\n`), file.data, Buffer.from('\r\n'));
+  parts.push(Buffer.from(`--${bd}--\r\n`));
+  return { payload: Buffer.concat(parts), headers: { 'content-type': `multipart/form-data; boundary=${bd}` } };
+}
+
+interface MkUser { roles?: Role[]; systems?: string[] }
+const ACCOUNTS: Record<string, MkUser> = {
+  tadm: { roles: ['admin'], systems: ['전체'] },
+  tmod: { roles: ['modeler'], systems: ['ERP'] },
+  tmod2: { roles: ['modeler'], systems: ['ERP'] },
+  tbiz: { roles: ['biz'], systems: ['ERP'] },
+  tda: { roles: ['da'], systems: ['ERP'] },
+  thr: { roles: ['modeler'], systems: ['HR'] },
+  tview: { roles: [], systems: [] },
+};
+
+describe('통합: 엑셀 정의서 가져오기 BE(T-P2-302)', () => {
+  let pg: TestPg;
+  let api: TestApi;
+  let files: string;
+  const ck: Record<string, string> = {};
+
+  async function req(method: 'GET' | 'POST' | 'PUT', url: string, o: { who?: string; body?: unknown; ifMatch?: string | number; idem?: string | false } = {}): Promise<Reply> {
+    const headers: Record<string, string> = {};
+    if (o.ifMatch !== undefined) headers['if-match'] = String(o.ifMatch);
+    if (o.idem) headers['idempotency-key'] = o.idem;
+    const res = await api.app.inject({ method, url: `/api/v1${url}`, headers, ...(o.body !== undefined ? { payload: o.body as object } : {}), ...(o.who ? { cookies: { neodb_sid: ck[o.who]! } } : {}) });
+    let body: Record<string, unknown> = {};
+    try { body = res.json(); } catch { body = { raw: res.body }; }
+    return { status: res.statusCode, body, cookie: null, headers: res.headers as Record<string, unknown>, raw: res.body };
+  }
+  async function upload(who: string, fields: Record<string, string>, file: { name: string; data: Buffer } | null, o: { code?: string; idem?: string } = {}): Promise<Reply> {
+    const m = multipart(fields, file);
+    const res = await api.app.inject({
+      method: 'POST', url: `/api/v1/systems/${o.code ?? 'ERP'}/model-imports`, payload: m.payload,
+      headers: { ...m.headers, 'idempotency-key': o.idem ?? `k-${Math.random()}` }, cookies: { neodb_sid: ck[who]! },
+    });
+    let body: Record<string, unknown> = {};
+    try { body = res.json(); } catch { body = { raw: res.body }; }
+    return { status: res.statusCode, body, cookie: null, headers: res.headers as Record<string, unknown>, raw: res.body };
+  }
+  const read = (id: string) => runReadModelDef({ db: pg.db, filesDir: files }, id);
+  async function uploadReady(who: string, fields: Record<string, string>, rows = FILE): Promise<{ id: string; rev: number }> {
+    const u = await upload(who, fields, { name: '정의서.xlsx', data: await xlsx(rows) });
+    expect(u.status, JSON.stringify(u.body)).toBe(202);
+    const id = u.body.id as string;
+    expect(await read(id)).toBe('ready');
+    const g = await req('GET', `/model-imports/${id}`, { who });
+    return { id, rev: (g.body.batch as { rev: number }).rev };
+  }
+  async function createArea(name: string): Promise<string> {
+    const r = await req('POST', '/systems/ERP/areas', { who: 'tadm', body: { name }, idem: `a-${Math.random()}` });
+    expect(r.status, JSON.stringify(r.body)).toBe(201);
+    return r.body.id as string;
+  }
+  /** 영역 작업본에 엔터티를 넣는다(collab이 쓴 것처럼 seq 0 체크포인트) */
+  async function seedDoc(areaId: string, ents: Array<{ phys: string; name: string; cols: Array<[string, boolean]> }>) {
+    const doc = createDoc({ systemCode: 'ERP', area: areaId, ver: 1 });
+    for (const e of ents) addEntity(doc, { name: e.name, phys: e.phys, attrs: e.cols.map(([p, pk]) => ({ name: p, phys: p, type: 'VARCHAR2', len: 5, pk, nn: pk })) });
+    await pg.db.insert(CP).values({ areaId, ver: 1, seq: 0, kind: 'manual', state: Buffer.from(Y.encodeStateAsUpdate(doc)), schemaVer: SCHEMA_VER });
+  }
+  const issues = async (id: string) => (await req('GET', `/model-imports/${id}/issues?limit=200`, { who: 'tmod' })).body.items as Array<{ code: string; lv: string; whole: boolean; msg: string }>;
+
+  beforeAll(async () => {
+    files = fs.mkdtempSync(path.join(os.tmpdir(), 'neodb-files-'));
+    process.env.FILES_DIR = files;
+    pg = await startMigratedPg();
+    await seedCatalogDefaults(pg.owner.db);
+    api = await startApi(appUrl(pg));
+    for (const [id, o] of Object.entries(ACCOUNTS)) {
+      await addUser(pg.db, { id, roles: o.roles ?? [] });
+      for (const s of o.systems ?? []) await pg.db.insert(US).values({ userId: id, systemCode: s });
+    }
+    for (const id of Object.keys(ACCOUNTS)) { const r = await api.login(id, PW); expect(r.status).toBe(200); ck[id] = r.cookie!; }
+    for (const [code, dbms] of [['ERP', 'Oracle'], ['HR', 'MySQL']] as const) {
+      const r = await req('POST', '/systems', { who: 'tadm', body: { code, name: `${code} 시스템`, dbms, dbmsVersion: '19c', schema: code.toLowerCase() }, idem: `s-${code}` });
+      expect(r.status, JSON.stringify(r.body)).toBe(201);
+    }
+  }, 300_000);
+  afterAll(async () => { await api?.close(); await pg?.stop(); fs.rmSync(files, { recursive: true, force: true }); delete process.env.FILES_DIR; });
+
+  it('[RV-R02] ① 올리기 → 읽기 작업 → ready · 계획 → 적용(새 영역) → 작업본에 엔터티 · imp · change_batches · before_import → 취소(영역째 30일 보관)', async () => {
+    const data = await xlsx();
+    const u = await upload('tmod', { areaName: '인사 신규' }, { name: '../정의서.xlsx', data });
+    expect(u.status, JSON.stringify(u.body)).toBe(202);
+    expect(u.body).toMatchObject({ status: 'reading', target: 'new_area', areaName: '인사 신규', fileName: '정의서.xlsx', fileBytes: data.length, rev: 1, choices: { skipBlocked: false, asReference: [], revive: {} } });
+    const id = u.body.id as string;
+    const [row] = await pg.db.select().from(B).where(eq(B.id, id));
+    expect(row!.fileKey).toMatch(/^uploads\/\d{4}\/\d{2}\/[0-9a-f]{64}\.xlsx$/);
+    expect(fs.existsSync(path.join(files, row!.fileKey))).toBe(true);
+    expect(fs.readdirSync(path.join(files, 'tmp'))).toEqual([]);
+    expect((await pg.db.select().from(OB).where(eq(OB.bizKey, `intake:${id}:read`)))[0]).toMatchObject({ topic: 'intake.read', payload: { batchId: id } });
+    expect((await pg.db.select({ act: AE.act }).from(AE).where(like(AE.target, `%${id}%`))).map((a) => a.act)).toEqual(['모델 엑셀 올리기']);
+    // 계획은 읽기 전이면 409
+    expect((await req('GET', `/model-imports/${id}/plan`, { who: 'tmod' })).body.code).toBe('CONFLICT_STATE');
+    expect(await read(id)).toBe('ready');
+    expect(await read(id)).toBe('skipped'); // 멱등 — 같은 작업을 다시 받아도 그대로
+    const g = await req('GET', `/model-imports/${id}`, { who: 'tmod' });
+    expect(g.status).toBe(200);
+    expect(g.body.batch).toMatchObject({ status: 'ready', progress: 100, rev: 2 });
+    expect(g.body.summary).toMatchObject({ tables: 2, ok: 2, excluded: 0, blocking: 0 });
+    expect((g.body.sheets as unknown[]).length).toBe(1);
+    const p = await req('GET', `/model-imports/${id}/plan`, { who: 'tmod' });
+    expect(p.status).toBe(200);
+    expect(p.body).toMatchObject({ planSeq: 0, commitGate: 'ok' });
+    expect((p.body.plan as { relations: unknown[] }).relations).toHaveLength(1);
+    // 적용 — rev 다름 409 → 맞는 rev 200
+    expect((await req('POST', `/model-imports/${id}/commit`, { who: 'tmod', body: { planSeq: 0 }, ifMatch: 1, idem: 'c1' })).body.code).toBe('CONFLICT_STALE_REVISION');
+    const c = await req('POST', `/model-imports/${id}/commit`, { who: 'tmod', body: { planSeq: 0 }, ifMatch: 2, idem: 'c2' });
+    expect(c.status, JSON.stringify(c.body)).toBe(200);
+    expect(c.body).toMatchObject({ ver: 1, created: { area: true, tables: 2, columns: 4, relations: 1, revived: 0 } });
+    const areaId = c.body.areaId as string;
+    // 같은 멱등 키 재전송 = 같은 결과
+    const again = await req('POST', `/model-imports/${id}/commit`, { who: 'tmod', body: { planSeq: 0 }, ifMatch: 2, idem: 'c2' });
+    expect(again.body).toEqual(c.body);
+    const [cb] = await pg.db.select().from(CB).where(eq(CB.id, c.body.changeBatchId as string));
+    expect(cb).toMatchObject({ areaId, ver: 1, kind: 'import_excel', seqFrom: 1, seqTo: 1, fileHash: row!.fileSha256 });
+    const [cp] = await pg.db.select().from(CP).where(and(eq(CP.areaId, areaId), eq(CP.kind, 'before_import')));
+    expect(cp!.seq).toBe(0);
+    // 작업본 재적재(체크포인트 + 갱신)
+    const doc = new Y.Doc();
+    Y.applyUpdate(doc, new Uint8Array(cp!.state));
+    for (const up of await pg.db.select().from(YU).where(eq(YU.areaId, areaId))) Y.applyUpdate(doc, new Uint8Array(up.update));
+    const live = liveItems(doc);
+    expect(live.entities.map((e) => e.phys).sort()).toEqual(['DEPT_M', 'EMP_M']);
+    expect(live.entities.every((e) => e.imp === id)).toBe(true);
+    expect(cb!.createdIds).toEqual(expect.arrayContaining(live.entities.map((e) => e.id)));
+    expect((await pg.db.select().from(B).where(eq(B.id, id)))[0]).toMatchObject({ status: 'applied', areaId, changeBatchId: cb!.id });
+    expect((await pg.db.select({ act: AE.act }).from(AE).where(like(AE.target, `%${areaId}%`))).map((a) => a.act).sort()).toEqual(['모델 엑셀 가져오기', '업무 영역 만들기']);
+    // 이력
+    const h = await req('GET', `/areas/${areaId}/model-imports`, { who: 'tview' });
+    expect(h.status).toBe(200);
+    expect(h.body.items).toEqual([expect.objectContaining({ id, status: 'applied', tables: 2, undoable: true })]);
+    // 취소 — 미리 보기 → 실행(영역째 삭제됨 30일)
+    const dry = await req('POST', `/model-imports/${id}/undo`, { who: 'tmod', body: { dryRun: true }, ifMatch: 3, idem: 'u1' });
+    expect(dry.status, JSON.stringify(dry.body)).toBe(200);
+    expect(dry.body).toMatchObject({ dryRun: true, seq: 1, areaDeleted: true, relations: 0, edited: [] });
+    expect(dry.body.remove).toBe(cb!.createdIds.length);
+    expect((await req('POST', `/model-imports/${id}/undo`, { who: 'tmod', body: { dryRun: false, seq: 0 }, ifMatch: 3, idem: 'u2' })).body.code).toBe('IMPORT_PLAN_CHANGED');
+    const un = await req('POST', `/model-imports/${id}/undo`, { who: 'tmod', body: { dryRun: false, seq: 1 }, ifMatch: 3, idem: 'u3' });
+    expect(un.status, JSON.stringify(un.body)).toBe(200);
+    expect(un.body).toMatchObject({ dryRun: false, areaDeleted: true });
+    const [ar] = await pg.db.select().from(AREA).where(eq(AREA.id, areaId));
+    expect(ar!.deletedAt).not.toBeNull();
+    expect(ar!.purgeAt!.getTime() - ar!.deletedAt!.getTime()).toBeGreaterThan(29 * 86400_000);
+    expect((await pg.db.select().from(B).where(eq(B.id, id)))[0]!.status).toBe('undone');
+  });
+
+  it('[RV-R02] ② 기존 영역 ‘추가만’ — 같은 물리명은 건너뜀(EXISTING_SKIPPED), 적용은 403b 전이라 409 CONFLICT_STATE', async () => {
+    const areaId = await createArea('기존 영역');
+    await seedDoc(areaId, [{ phys: 'EMP_M', name: '사원', cols: [['EMP_NO', true]] }]);
+    const { id, rev } = await uploadReady('tbiz', { target: 'existing_area', areaId });
+    const [row] = await pg.db.select().from(B).where(eq(B.id, id));
+    expect(row).toMatchObject({ baseVer: 1, baseSeq: 0 });
+    const p = await req('GET', `/model-imports/${id}/plan`, { who: 'tbiz' });
+    const tables = (p.body.plan as { tables: Array<{ phys: string; action: string; fileDiff: { items: string[] } | null }> }).tables;
+    expect(Object.fromEntries(tables.map((t) => [t.phys, t.action]))).toEqual({ EMP_M: 'skip', DEPT_M: 'add' });
+    expect(tables.find((t) => t.phys === 'EMP_M')!.fileDiff!.items).toContain('컬럼 추가 DEPT_CD(부서코드) — 파일에만 있음');
+    const sk = (await issues(id)).find((x) => x.code === 'EXISTING_SKIPPED')!;
+    expect(sk).toMatchObject({ lv: 'skip' });
+    expect(sk.msg).toBe('EMP_M(사원) — 이미 있음 · 건너뜀: 기존 영역 › 사원 EMP_M(물리명 일치 · 논리명 일치)');
+    const c = await req('POST', `/model-imports/${id}/commit`, { who: 'tbiz', body: { planSeq: 0 }, ifMatch: rev, idem: 'e1' });
+    expect(c.status).toBe(409);
+    expect(c.body).toMatchObject({ code: 'CONFLICT_STATE', detail: { reason: 'collab_apply_pending' } });
+    // 선택 바꾸기 → 재계획(rev + 1) · rev 다름 409
+    expect((await req('PUT', `/model-imports/${id}/choices`, { who: 'tbiz', body: { choices: { skipBlocked: false, asReference: [], revive: {} } }, ifMatch: rev + 5 })).body.code).toBe('CONFLICT_STALE_REVISION');
+    const ch = await req('PUT', `/model-imports/${id}/choices`, { who: 'tbiz', body: { choices: { skipBlocked: true, asReference: [], revive: {} } }, ifMatch: rev });
+    expect(ch.status, JSON.stringify(ch.body)).toBe(200);
+    expect(ch.body.batch).toMatchObject({ rev: rev + 1, choices: { skipBlocked: true } });
+    // 버리기
+    const d = await req('POST', `/model-imports/${id}/discard`, { who: 'tbiz', ifMatch: rev + 1 });
+    expect(d.status).toBe(200);
+    expect(d.body).toMatchObject({ status: 'discarded' });
+    expect((await pg.db.select().from(D).where(eq(D.batchId, id))).length).toBe(1); // 초안은 남는다
+  });
+
+  it('[RV-R02] ③ 적용 직전 작업본이 바뀌면 409 IMPORT_PLAN_CHANGED(새 계획 저장 · ready 그대로)', async () => {
+    const { id, rev } = await uploadReady('tmod', { areaName: '바뀜 영역' }, [['CHG_M', '바뀜', '', 'K', '키', 'VARCHAR2', '5', '', 'Y', 'Y']]);
+    const other = await createArea('끼어든 영역');
+    await seedDoc(other, [{ phys: 'CHG_M', name: '다른', cols: [['K', true]] }]);
+    const c = await req('POST', `/model-imports/${id}/commit`, { who: 'tmod', body: { planSeq: 0 }, ifMatch: rev, idem: 'p1' });
+    expect(c.status).toBe(409);
+    expect(c.body.code).toBe('IMPORT_PLAN_CHANGED');
+    expect((c.body.detail as { changes: Array<{ table: string }> }).changes).toEqual([expect.objectContaining({ table: 'CHG_M', before: '추가', after: '제외' })]);
+    const [b] = await pg.db.select().from(B).where(eq(B.id, id));
+    expect(b).toMatchObject({ status: 'ready', rev: rev + 1 });
+    expect((await issues(id)).some((x) => x.code === 'SYSTEM_TABLE_TAKEN')).toBe(true);
+    // ⑥ 다시 적용 → 시스템 테이블명 유일 = 전체 막음 409 IMPORT_BLOCKED
+    const c2 = await req('POST', `/model-imports/${id}/commit`, { who: 'tmod', body: { planSeq: 0 }, ifMatch: rev + 1, idem: 'p2' });
+    expect(c2.status).toBe(409);
+    expect(c2.body).toMatchObject({ code: 'IMPORT_BLOCKED', detail: { gate: 'blocked' } });
+  });
+
+  it('[RV-R02] ⑥ 처음 올릴 때부터 다른 영역 물리명 = SYSTEM_TABLE_TAKEN 전체 막음(F-013) · 막힌 테이블 선택 없음 = needChoice', async () => {
+    const other = await createArea('선점 영역');
+    await seedDoc(other, [{ phys: 'TAKEN_M', name: '선점', cols: [['K', true]] }]);
+    const { id, rev } = await uploadReady('tmod', { areaName: '충돌 영역' }, [['TAKEN_M', '선점', '', 'K', '키', 'VARCHAR2', '5', '', 'Y', 'Y']]);
+    const iss = await issues(id);
+    expect(iss.find((x) => x.code === 'SYSTEM_TABLE_TAKEN')).toMatchObject({ lv: 'err', whole: true });
+    expect(iss.find((x) => x.code === 'SYSTEM_TABLE_TAKEN')!.msg).toContain('선점 영역 › 선점');
+    expect((await req('POST', `/model-imports/${id}/commit`, { who: 'tmod', body: { planSeq: 0 }, ifMatch: rev, idem: 't1' })).body.code).toBe('IMPORT_BLOCKED');
+    const b = await uploadReady('tmod', { areaName: '막힌 영역' }, [...FILE.map((r) => r.map((x) => x.replace('EMP_M', 'EMP2_M').replace('DEPT_M', 'DEPT2_M'))), ['BAD_M', '나쁨', '', 'C', '', 'VARCHAR2', '1', '', 'Y']]);
+    const c = await req('POST', `/model-imports/${b.id}/commit`, { who: 'tmod', body: { planSeq: 0 }, ifMatch: b.rev, idem: 't2' });
+    expect(c.body).toMatchObject({ code: 'IMPORT_BLOCKED', detail: { gate: 'needChoice', need: 'skipBlocked', tables: ['BAD_M'] } });
+  });
+
+  it('[RV-R02] ④ 권한 — model.edit 없음 403 · 새 영역인데 area.create 없음 403 · 범위 밖 403 FORBIDDEN_SCOPE · model.view만 = 조회 200 · 쓰기 403', async () => {
+    const f = { name: 'a.xlsx', data: await xlsx() };
+    expect((await upload('tda', { areaName: 'x1' }, f)).body).toMatchObject({ code: 'FORBIDDEN', detail: { perm: 'model.edit' } });
+    expect((await upload('tbiz', { areaName: 'x2' }, f)).body).toMatchObject({ code: 'FORBIDDEN', detail: { perm: 'area.create' } });
+    expect((await upload('thr', { areaName: 'x3' }, f)).body.code).toBe('FORBIDDEN_SCOPE');
+    expect((await upload('tview', { areaName: 'x4' }, f)).status).toBe(403);
+    const { id, rev } = await uploadReady('tmod', { areaName: '조회 영역' });
+    expect((await req('GET', `/model-imports/${id}`, { who: 'tview' })).status).toBe(200);
+    expect((await req('GET', `/model-imports/${id}/plan`, { who: 'tview' })).status).toBe(200);
+    expect((await req('GET', `/model-imports/${id}/issues`, { who: 'tview' })).status).toBe(200);
+    expect((await req('POST', `/model-imports/${id}/discard`, { who: 'tview', ifMatch: rev })).status).toBe(403);
+    expect((await req('GET', `/model-imports/${id}`, { who: 'thr' })).status).toBe(200); // 내부 사용자 조회 범위 = 기관 전체
+    expect((await req('GET', '/model-imports/00000000-0000-4000-8000-000000000000', { who: 'tmod' })).status).toBe(404);
+  });
+
+  it('[RV-R02] ④ 트랜잭션 중 담당 회수 → 403 FORBIDDEN_STALE_PERMISSION(묶음 · 감사 남지 않음)', async () => {
+    const before = (await pg.db.select().from(B)).length;
+    const hook = interleave(api.pool, 'before', /for share/i, () => pg.db.delete(US).where(and(eq(US.userId, 'tmod2'), eq(US.systemCode, 'ERP'))));
+    const r = await upload('tmod2', { areaName: '회수 영역' }, { name: 'a.xlsx', data: await xlsx() });
+    hook.off();
+    expect(hook.fired).toBe(true);
+    expect(r.body.code).toBe('FORBIDDEN_STALE_PERMISSION');
+    expect((await pg.db.select().from(B)).length).toBe(before);
+  });
+
+  it('[RV-R02] ⑤ 상한 · 형식 — 크기 초과 413 · .xlsx 아님 · zip 아님 400 · 이름 중복 409 · 멱등 재생 · 다른 파일 같은 키 409', async () => {
+    const keep = uploadLimits.fileBytes;
+    uploadLimits.fileBytes = 2_000;
+    try {
+      const big = await upload('tmod', { areaName: '큰 파일' }, { name: 'big.xlsx', data: Buffer.concat([Buffer.from('PK\x03\x04'), Buffer.alloc(5_000)]) });
+      expect(big.status, big.raw).toBe(413);
+      expect(big.body.code).toBe('VALIDATION_FILE_TOO_LARGE');
+    } finally { uploadLimits.fileBytes = keep; }
+    expect(fs.readdirSync(path.join(files, 'tmp'))).toEqual([]);
+    expect((await upload('tmod', { areaName: 'csv' }, { name: 'a.csv', data: await xlsx() })).body.code).toBe('VALIDATION_FILE_TYPE');
+    expect((await upload('tmod', { areaName: 'zip아님' }, { name: 'a.xlsx', data: Buffer.from('hello world, not a zip') })).body.code).toBe('VALIDATION_FILE_TYPE');
+    expect((await upload('tmod', { areaName: '파일 없음' }, null)).status).toBe(400);
+    await createArea('이미 있는 이름');
+    expect((await upload('tmod', { areaName: '이미 있는 이름' }, { name: 'a.xlsx', data: await xlsx() })).body).toMatchObject({ code: 'CONFLICT_DUPLICATE', field: 'areaName' });
+    const data = await xlsx();
+    const a = await upload('tmod', { areaName: '멱등' }, { name: 'a.xlsx', data }, { idem: 'same-key' });
+    const b = await upload('tmod', { areaName: '멱등' }, { name: 'a.xlsx', data }, { idem: 'same-key' });
+    expect(a.status).toBe(202);
+    expect(b.status).toBe(202);
+    expect(b.body.id).toBe(a.body.id);
+    const c = await upload('tmod', { areaName: '멱등' }, { name: 'a.xlsx', data: await xlsx([['Z_M', '지', '', 'K', '키', 'VARCHAR2', '5', '', 'Y', 'Y']]) }, { idem: 'same-key' });
+    expect(c.body).toMatchObject({ code: 'CONFLICT_DUPLICATE', detail: { reason: 'idempotency_key_reused' } });
+  });
+
+  it('[RV-R02] 읽기 실패 — 필수 열 없음은 ready + 전체 막음 문제, zip 상한 초과는 failed + 문제 1행 · 버리기 가능', async () => {
+    const u = await uploadReady('tmod', { areaName: '머리글 없음' }, []);
+    expect((await issues(u.id)).map((x) => [x.code, x.whole])).toEqual([['NO_DATA', true]]);
+    const r = await upload('tmod', { areaName: '깨진 파일' }, { name: 'b.xlsx', data: Buffer.concat([Buffer.from('PK\x03\x04'), Buffer.alloc(100)]) });
+    expect(r.status).toBe(202);
+    expect(await read(r.body.id as string)).toBe('failed');
+    const [b] = await pg.db.select().from(B).where(eq(B.id, r.body.id as string));
+    expect(b).toMatchObject({ status: 'failed', errorCode: 'FILE_UNREADABLE' });
+    expect((await pg.db.select().from(I).where(eq(I.batchId, b!.id))).map((x) => [x.code, x.whole])).toEqual([['FILE_UNREADABLE', true]]);
+    expect((await req('GET', `/model-imports/${b!.id}/plan`, { who: 'tmod' })).body.code).toBe('CONFLICT_STATE');
+    expect((await req('POST', `/model-imports/${b!.id}/discard`, { who: 'tmod', ifMatch: b!.rev })).status).toBe(200);
+  });
+});

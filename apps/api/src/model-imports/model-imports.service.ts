@@ -1,0 +1,403 @@
+/**
+ * 엑셀 정의서 가져오기 — 조회 · 선택 바꾸기(재계획) · 적용 · 버리기 · 가져오기 취소(T-P2-302 할 일 6 ~ 11).
+ * 계획은 @neodb/rules planModelDef 하나(worker 첫 계획과 같은 함수) — 입력은 plan-context.ts가 DB에서 읽는다.
+ * 적용 경로(D-038): ㉠ 새 영역 = 이 트랜잭션에서 영역 · seq 0 before_import · seq 1 갱신 · change_batches 직접.
+ * ㉡ 기존 영역 · 항목 단위 취소 = collab 끝점(ModelApplyPort, T-P2-403b) — 포트가 없으면 409 CONFLICT_STATE(‘공동 편집 서버 준비 중’).
+ */
+import { randomUUID } from 'node:crypto';
+import { Inject, Injectable, Optional } from '@nestjs/common';
+import { and, asc, desc, eq, gt, inArray, isNull, ne, sql } from 'drizzle-orm';
+import { appendYdocUpdates, schema, type DbTx } from '@neodb/db';
+import {
+  basisChanges, DEFAULT_IMPORT_CHOICES, importCommitGate, planSignature, viewPlan,
+  type Actor, type ImportBasis, type ImportChoices, type ModelDefDraft, type ModelDefPlan, type ModelDefPlanSummary, type ModelDefPlanView,
+} from '@neodb/domain';
+import { SCHEMA_VER, liveItems } from '@neodb/model-doc';
+import { planFileIssuesOf, planModelDef, replanIssueRows, type IssueRow, type PlanEntity, type SheetMapping } from '@neodb/rules';
+import { InjectDb, type Db } from '../common/db.provider.js';
+import { AppError, fail } from '../common/errors.js';
+import { buildNewAreaDoc, MODEL_APPLY_PORT, type ModelApplyPort } from './apply.js';
+import {
+  AREA, B, CB, D, I, MV, SYS, audit, batchForView, deny, notFound, openVersion, recheckActor, toDto, uniqueViolation, userName, visibleAreas, writePerms,
+  type BatchRow, type ModelImportDto, type WriteOrigin,
+} from './access.js';
+import {
+  encodeCursor, parseChoicesUpdate, parseCommit, parseHistoryQuery, parseIfMatch, parseIssuesQuery, parseUndo, uuidOrNull, type TargetInput,
+} from './model-imports-input.js';
+import { loadActorRow, loadDoc, loadPlanContext, rulesCtx, type PlanContext } from './plan-context.js';
+import { canUser, lookupDenyCode } from '@neodb/rules';
+
+const IC = schema.itemChanges, CP = schema.ydocCheckpoints;
+const stale = () => fail('CONFLICT_STALE_REVISION');
+const stateErr = (action: string, reason: string) => fail('CONFLICT_STATE', { action }, { detail: { reason } });
+
+/** 저장 초안(draft jsonb) — ModelDefDraft + 시트별 머리글 연결(sheets, 저장 전용 — 응답 draft에서는 뺀다) */
+type StoredDraft = ModelDefDraft & { sheets?: SheetMapping[] };
+type DraftRow = typeof D.$inferSelect;
+
+export interface ImportSummaryDto extends ModelDefPlanSummary { tables: number }
+export interface ModelImportDetailDto { batch: ModelImportDto; sheets: SheetMapping[]; summary: ImportSummaryDto | null }
+
+const ACTION_LABEL: Record<string, string> = { add: '추가', skip: '건너뜀(이미 있음)', revive: '되살리기', exclude: '제외' };
+
+/** 계획이 달라진 표 목록(조각 PlanChange) — 테이블 동작 · 일치 대상 · 되살리기 · 관계 */
+export function planChanges(before: ModelDefPlan, after: ModelDefPlan): Array<{ table: string; before: string; after: string; why: string }> {
+  const out: Array<{ table: string; before: string; after: string; why: string }> = [];
+  const old = new Map(before.tables.map((t) => [t.phys, t]));
+  for (const t of after.tables) {
+    const o = old.get(t.phys);
+    if (!o) continue;
+    const ms = (x: typeof t) => x.matches.map((m) => `${m.areaId}/${m.entityId}`).sort().join(',');
+    const rv = (x: typeof t) => (x.revive ? `${x.revive.source}/${x.revive.entityId}:${x.reviveChoice}` : '');
+    if (o.action !== t.action) out.push({ table: t.phys, before: ACTION_LABEL[o.action]!, after: ACTION_LABEL[t.action]!, why: t.action === 'skip' ? '그사이 같은 이름의 엔터티가 생겼습니다' : t.action === 'exclude' ? '그사이 막는 문제가 생겼습니다' : '그사이 대상이 바뀌었습니다' });
+    else if (ms(o) !== ms(t)) out.push({ table: t.phys, before: ACTION_LABEL[o.action]!, after: ACTION_LABEL[t.action]!, why: '일치하는 엔터티가 바뀌었습니다' });
+    else if (rv(o) !== rv(t)) out.push({ table: t.phys, before: ACTION_LABEL[o.action]!, after: ACTION_LABEL[t.action]!, why: '되살릴 엔터티가 바뀌었습니다' });
+  }
+  const key = (p: ModelDefPlan) => new Map(p.relations.filter((r) => r.status === 'new' && r.take).map((r) => [`${r.child}|${r.parentAreaId ?? r.parentKind}|${r.parentPhys}|${r.columns.map((c) => c.col).join(',')}`, r]));
+  const a = key(before), b = key(after);
+  for (const [k, r] of b) if (!a.has(k) || a.get(k)!.parentEntityId !== r.parentEntityId) out.push({ table: r.child, before: a.has(k) ? '관계 연결' : '관계 없음', after: '관계 연결', why: `부모 ${r.parentPhys} 연결이 바뀌었습니다` });
+  for (const [k, r] of a) if (!b.has(k)) out.push({ table: r.child, before: '관계 연결', after: '관계 없음', why: `부모 ${r.parentPhys}에 더는 이을 수 없습니다` });
+  return out;
+}
+
+@Injectable()
+export class ModelImportsService {
+  constructor(@InjectDb() private readonly db: Db, @Optional() @Inject(MODEL_APPLY_PORT) private readonly applyPort?: ModelApplyPort) {}
+
+  // ---- 조회
+
+  async get(actor: Actor, rawId: string): Promise<ModelImportDetailDto> {
+    const b = await batchForView(this.db, actor, uuidOrNull(rawId), '가져오기 조회');
+    return this.detail(this.db, b);
+  }
+
+  private async detail(db: Db | DbTx, b: BatchRow): Promise<ModelImportDetailDto> {
+    const [d] = await db.select().from(D).where(eq(D.batchId, b.id));
+    const draft = d?.draft as unknown as StoredDraft | undefined;
+    const plan = d?.plan as unknown as ModelDefPlan | undefined;
+    return {
+      batch: toDto(b, await userName(db, b.by)),
+      sheets: draft?.sheets ?? [],
+      summary: plan && draft ? { tables: draft.tables.length, ...plan.summary } : null,
+    };
+  }
+
+  async listIssues(actor: Actor, rawId: string, raw: Record<string, unknown>): Promise<{ items: IssueRow[]; nextCursor: string | null }> {
+    const b = await batchForView(this.db, actor, uuidOrNull(rawId), '가져오기 조회');
+    const q = parseIssuesQuery(raw);
+    const after = q.cursor === null ? 0 : /^\d{1,9}$/.test(q.cursor) ? Number(q.cursor) : (() => { throw fail('VALIDATION_MALFORMED', undefined, { field: 'cursor' }); })();
+    const rows = await this.db.select().from(I)
+      .where(and(eq(I.batchId, b.id), gt(I.n, after), q.lv ? eq(I.lv, q.lv) : undefined))
+      .orderBy(asc(I.n)).limit(q.limit + 1);
+    const items = rows.slice(0, q.limit).map((r) => ({ n: r.n, lv: r.lv, whole: r.whole, sheet: r.sheet, row: r.row, col: r.col, code: r.code, msg: r.msg, params: r.params ?? null, tablePhys: r.tablePhys }));
+    return { items, nextCursor: rows.length > q.limit ? encodeCursor(String(items[items.length - 1]!.n)) : null };
+  }
+
+  async getPlan(actor: Actor, rawId: string): Promise<{ batchId: string; draftVer: number; planSeq: number; plannedAt: string; draft: ModelDefDraft; plan: ModelDefPlanView; commitGate: string }> {
+    const b = await batchForView(this.db, actor, uuidOrNull(rawId), '가져오기 조회');
+    if (b.status === 'reading' || b.status === 'failed') throw stateErr('계획 보기', b.status);
+    const [d] = await this.db.select().from(D).where(eq(D.batchId, b.id));
+    if (!d) throw stateErr('계획 보기', b.status);
+    return this.planView(actor, b, d);
+  }
+
+  private async planView(actor: Actor, b: BatchRow, d: DraftRow) {
+    const { sheets: _s, ...draft } = d.draft as unknown as StoredDraft;
+    const plan = d.plan as unknown as ModelDefPlan;
+    const visible = await visibleAreas(this.db, actor, b.systemCode);
+    const choices = { ...DEFAULT_IMPORT_CHOICES, ...(b.choices as Partial<ImportChoices>) };
+    return {
+      batchId: b.id, draftVer: d.draftVer, planSeq: d.planSeq, plannedAt: d.plannedAt.toISOString(),
+      draft: draft as ModelDefDraft, plan: viewPlan(plan, visible), commitGate: importCommitGate(b.target, plan.summary, choices),
+    };
+  }
+
+  async listByArea(actor: Actor, rawAreaId: string, raw: Record<string, unknown>) {
+    const id = uuidOrNull(rawAreaId);
+    const [a] = id ? await this.db.select({ id: AREA.id, systemCode: AREA.systemCode }).from(AREA).where(eq(AREA.id, id)) : [];
+    const d = lookupDenyCode(rulesCtx(a ? { [a.id]: a.systemCode } : {}), actor, 'model.view', { area: id ?? rawAreaId }, !!a);
+    if (d) throw deny(d, '가져오기 이력 조회', 'model.view');
+    const q = parseHistoryQuery(raw);
+    const rows = await this.db.select({ b: B, byName: schema.users.name, plan: D.plan }).from(B)
+      .leftJoin(schema.users, eq(schema.users.id, B.by)).leftJoin(D, eq(D.batchId, B.id))
+      .where(and(eq(B.areaId, a!.id), inArray(B.status, ['applied', 'undone'])))
+      .orderBy(desc(B.appliedAt), desc(B.id));
+    let from = 0;
+    if (q.cursor !== null) {
+      from = rows.findIndex((r) => r.b.id === q.cursor) + 1;
+      if (from === 0) throw fail('VALIDATION_MALFORMED', undefined, { field: 'cursor' });
+    }
+    const page = rows.slice(from, from + q.limit);
+    const items = page.map((r) => {
+      const s = (r.plan as unknown as ModelDefPlan | null)?.summary;
+      return {
+        id: r.b.id, fileName: r.b.fileName, by: r.b.by, byName: r.byName ?? r.b.by, appliedAt: (r.b.appliedAt ?? r.b.updatedAt).toISOString(), status: r.b.status as 'applied' | 'undone',
+        tables: s?.ok ?? 0, excluded: s?.excluded ?? 0, changeBatchId: r.b.changeBatchId ?? '', undoable: r.b.status === 'applied',
+      };
+    });
+    return { items, nextCursor: from + q.limit < rows.length && page.length ? encodeCursor(page[page.length - 1]!.b.id) : null };
+  }
+
+  // ---- 쓰기 공통
+
+  /** 쓰기 대상 묶음 — 권한(model.edit, 새 영역이면 area.create) · 범위 · 없음 */
+  private async writable(actor: Actor, rawId: string, action: string, target?: TargetInput | null, permTarget?: string): Promise<BatchRow> {
+    const id = uuidOrNull(rawId);
+    const [b] = id ? await this.db.select().from(B).where(eq(B.id, id)) : [];
+    if (!b) {
+      const d = lookupDenyCode(rulesCtx(), actor, 'model.edit', { system: '' }, false);
+      if (d && d !== 'NOT_FOUND') throw deny(d, action, 'model.edit');
+      throw notFound();
+    }
+    const tgt = permTarget ?? target?.target ?? b.target;
+    for (const pid of writePerms(tgt)) {
+      const ctx = rulesCtx(b.areaId ? { [b.areaId]: b.systemCode } : {});
+      if (!canUser(ctx, actor, pid, { system: b.systemCode })) {
+        const d = lookupDenyCode(ctx, actor, pid, { system: b.systemCode }, true);
+        throw deny(d ?? 'FORBIDDEN', action, pid);
+      }
+    }
+    return b;
+  }
+
+  /** 쓰기 트랜잭션 — 묶음 행 잠금 → 실행자 재검사 → rev 비교 → fn */
+  private async writeTx<T>(actor: Actor, origin: WriteOrigin, b0: BatchRow, rev: number, perms: string, fn: (tx: DbTx, b: BatchRow) => Promise<T>): Promise<T> {
+    return this.db.transaction(async (tx) => {
+      // 시스템 행 잠금 — 같은 시스템의 영역 만들기 · 다른 가져오기 적용과 직렬화(시스템 테이블명 유일 판정)
+      await tx.select({ c: SYS.code }).from(SYS).where(eq(SYS.code, b0.systemCode)).for('no key update');
+      const [b] = await tx.select().from(B).where(eq(B.id, b0.id)).for('update');
+      if (!b) throw notFound();
+      await recheckActor(tx, actor, origin, writePerms(perms).map((pid) => ({ pid, system: b.systemCode })));
+      if (b.rev !== rev) throw stale();
+      return fn(tx, b);
+    });
+  }
+
+  /** 재계획 — 최신 작업본 · 시스템 매핑 · 선택으로 같은 함수(planModelDef) */
+  private async replan(tx: DbTx, b: BatchRow, d: DraftRow, target: TargetInput, choices: ImportChoices): Promise<{ plan: ModelDefPlan; rows: IssueRow[]; ctx: PlanContext }> {
+    const viewer = await loadActorRow(tx, b.by);
+    const ctx = await loadPlanContext(tx, { systemCode: b.systemCode, targetAreaId: target.target === 'existing_area' ? target.areaId : null, viewer });
+    if (!ctx) throw notFound();
+    const old = await tx.select().from(I).where(eq(I.batchId, b.id)).orderBy(asc(I.n));
+    const rows0: IssueRow[] = old.map((r) => ({ n: r.n, lv: r.lv, whole: r.whole, sheet: r.sheet, row: r.row, col: r.col, code: r.code, msg: r.msg, params: r.params ?? null, tablePhys: r.tablePhys }));
+    const { sheets: _s, ...draft } = d.draft as unknown as StoredDraft;
+    const res = planModelDef({
+      draft: draft as ModelDefDraft, fileIssues: planFileIssuesOf(rows0), target: target.target, areaId: target.areaId,
+      areas: ctx.areas, dbms: ctx.dbms, dbmsLabel: ctx.dbmsLabel, typeNames: ctx.typeNames, choices,
+    });
+    return { plan: res.plan, rows: replanIssueRows(rows0, res), ctx };
+  }
+
+  private async savePlan(tx: DbTx, batchId: string, plan: ModelDefPlan, rows: IssueRow[], planSeq: number) {
+    await tx.delete(I).where(eq(I.batchId, batchId));
+    for (let i = 0; i < rows.length; i += 500) {
+      await tx.insert(I).values(rows.slice(i, i + 500).map((r) => ({ batchId, n: r.n, lv: r.lv, whole: r.whole, sheet: r.sheet, row: r.row, col: r.col, code: r.code, msg: r.msg, params: r.params, tablePhys: r.tablePhys })));
+    }
+    await tx.update(D).set({ plan: plan as unknown as Record<string, unknown>, planSeq, plannedAt: new Date() }).where(eq(D.batchId, batchId));
+  }
+
+  private async targetBase(tx: DbTx, b: BatchRow, t: TargetInput, action: string): Promise<{ ver: number; seq: number } | null> {
+    if (t.target !== 'existing_area') return null;
+    const [a] = await tx.select({ id: AREA.id }).from(AREA).where(and(eq(AREA.id, t.areaId!), eq(AREA.systemCode, b.systemCode), isNull(AREA.deletedAt))).for('share');
+    if (!a) throw notFound();
+    const v = await openVersion(tx, a.id, action, true);
+    return { ver: v.ver, seq: (await loadDoc(tx, a.id, v.ver))?.seq ?? 0 };
+  }
+
+  // ---- 선택 바꾸기(PUT choices)
+
+  async updateChoices(actor: Actor, rawId: string, ifMatch: string | undefined, body: unknown, origin: WriteOrigin): Promise<ModelImportDetailDto> {
+    const rev = parseIfMatch(ifMatch);
+    const p = parseChoicesUpdate(body);
+    const b0 = await this.writable(actor, rawId, '가져오기 선택 바꾸기', p.target);
+    if (p.target?.target === 'existing_area') {
+      const [a] = await this.db.select({ id: AREA.id, systemCode: AREA.systemCode }).from(AREA).where(and(eq(AREA.id, p.target.areaId!), isNull(AREA.deletedAt)));
+      const d = lookupDenyCode(rulesCtx(a ? { [a.id]: a.systemCode } : {}), actor, 'model.edit', { area: p.target.areaId! }, !!a && a.systemCode === b0.systemCode);
+      if (d) throw deny(d, '가져오기 선택 바꾸기', 'model.edit');
+    }
+    try {
+      return await this.writeTx(actor, origin, b0, rev, p.target?.target ?? b0.target, async (tx, b) => {
+        if (b.status !== 'ready') throw stateErr('선택을 바꾸', b.status);
+        const target: TargetInput = p.target ?? { target: b.target, areaId: b.areaId, areaName: b.areaName };
+        if (target.target === 'new_area' && target.areaName !== b.areaName) {
+          const dup = await tx.select({ id: AREA.id }).from(AREA).where(and(eq(AREA.systemCode, b.systemCode), eq(AREA.name, target.areaName!)));
+          if (dup.length) throw fail('CONFLICT_DUPLICATE', { label: '업무 영역 이름' }, { field: 'areaName' });
+        }
+        const base = await this.targetBase(tx, b, target, '선택을 바꾸');
+        const [d] = await tx.select().from(D).where(eq(D.batchId, b.id));
+        if (!d) throw stateErr('선택을 바꾸', b.status);
+        const r = await this.replan(tx, b, d, target, p.choices);
+        await this.savePlan(tx, b.id, r.plan, r.rows, base?.seq ?? 0);
+        const [nb] = await tx.update(B).set({
+          target: target.target, areaId: target.areaId, areaName: target.areaName, baseVer: base?.ver ?? null, baseSeq: base?.seq ?? null,
+          choices: p.choices as unknown as Record<string, unknown>, basis: r.ctx.basis as unknown as Record<string, unknown>, rev: b.rev + 1, updatedAt: new Date(),
+        }).where(eq(B.id, b.id)).returning();
+        return this.detail(tx, nb!);
+      });
+    } catch (e) {
+      if (e instanceof AppError) throw e;
+      if (uniqueViolation(e) !== null) throw fail('CONFLICT_DUPLICATE', { label: '업무 영역 이름' }, { field: 'areaName' });
+      throw e;
+    }
+  }
+
+  // ---- 적용(POST commit)
+
+  async commit(actor: Actor, rawId: string, ifMatch: string | undefined, body: unknown, origin: WriteOrigin) {
+    const rev = parseIfMatch(ifMatch);
+    const { planSeq } = parseCommit(body);
+    const b0 = await this.writable(actor, rawId, '모델 엑셀 가져오기');
+    type Out = { kind: 'changed'; detail: { basis: (keyof ImportBasis)[]; changes: ReturnType<typeof planChanges> } } | { kind: 'done'; result: { areaId: string; ver: number; changeBatchId: string; created: { area: boolean; tables: number; columns: number; relations: number; revived: number } } };
+    let out: Out;
+    try {
+      out = await this.writeTx<Out>(actor, origin, b0, rev, b0.target, async (tx, b) => {
+        if (b.status !== 'ready') throw stateErr('가져오', b.status);
+        const [d] = await tx.select().from(D).where(eq(D.batchId, b.id));
+        if (!d) throw stateErr('가져오', b.status);
+        if (d.planSeq !== planSeq) throw stale();
+        const target: TargetInput = { target: b.target, areaId: b.areaId, areaName: b.areaName };
+        // 기존 영역 = collab 쓰기 주인 경유(403b) — 포트가 없으면 막는다(D-038 범위 축소)
+        if (b.target === 'existing_area' && !this.applyPort) throw stateErr('가져오', 'collab_apply_pending');
+        const base = await this.targetBase(tx, b, target, '가져오');
+        const choices = { ...DEFAULT_IMPORT_CHOICES, ...(b.choices as Partial<ImportChoices>) };
+        const r = await this.replan(tx, b, d, target, choices);
+        const oldPlan = d.plan as unknown as ModelDefPlan;
+        const basis = basisChanges({ ...(b.basis as unknown as ImportBasis) }, r.ctx.basis);
+        if (planSignature(oldPlan) !== planSignature(r.plan)) {
+          // 다르면 새 근거 · 새 계획을 저장하고(ready 그대로) 409 — 트랜잭션은 커밋한다
+          await this.savePlan(tx, b.id, r.plan, r.rows, base?.seq ?? 0);
+          await tx.update(B).set({ basis: r.ctx.basis as unknown as Record<string, unknown>, baseSeq: base?.seq ?? b.baseSeq, rev: b.rev + 1, updatedAt: new Date() }).where(eq(B.id, b.id));
+          return { kind: 'changed', detail: { basis, changes: planChanges(oldPlan, r.plan) } };
+        }
+        const gate = importCommitGate(b.target, r.plan.summary, choices);
+        if (gate !== 'ok') throw fail('IMPORT_BLOCKED', undefined, { detail: { gate, ...(gate === 'needChoice' ? { need: 'skipBlocked', tables: r.plan.tables.filter((t) => t.action === 'exclude').map((t) => t.phys) } : {}) } });
+        if (b.target === 'existing_area') {
+          const res = await this.applyPort!.apply(b.areaId!, base!.ver, base!.seq, { batchId: b.id, kind: 'import_excel', fileHash: b.fileSha256, by: actor.id, draft: d.draft as unknown as ModelDefDraft, plan: r.plan });
+          await tx.update(B).set({ status: 'applied', appliedAt: new Date(), changeBatchId: res.changeBatchId, rev: b.rev + 1, updatedAt: new Date() }).where(eq(B.id, b.id));
+          await audit(tx, actor, origin, { act: '모델 엑셀 가져오기', target: `${b.fileName} (${b.id})`, sysCode: b.systemCode, why: `기존 업무 영역 ${b.areaId} · 추가만 · 테이블 ${r.plan.summary.ok}`, after: { changeBatchId: res.changeBatchId } }, '가져오');
+          return { kind: 'done', result: { areaId: b.areaId!, ver: base!.ver, changeBatchId: res.changeBatchId, created: { area: false, tables: r.plan.summary.ok, columns: r.plan.summary.columns, relations: r.plan.summary.relations, revived: r.plan.summary.revived } } };
+        }
+        return { kind: 'done', result: await this.applyNewArea(tx, actor, origin, b, d, r.plan, r.ctx) };
+      });
+    } catch (e) {
+      if (e instanceof AppError) throw e;
+      if (uniqueViolation(e) !== null) throw fail('CONFLICT_DUPLICATE', { label: '업무 영역 이름' }, { field: 'areaName' });
+      throw e;
+    }
+    if (out.kind === 'changed') throw fail('IMPORT_PLAN_CHANGED', undefined, { detail: out.detail });
+    return out.result;
+  }
+
+  /** ㉠ 새 영역 — 영역(ver 1 작업본은 0004 트리거) · change_batches · before_import(seq 0) · 갱신(seq 1) · 항목 변경 · 감사 */
+  private async applyNewArea(tx: DbTx, actor: Actor, origin: WriteOrigin, b: BatchRow, d: DraftRow, plan: ModelDefPlan, ctx: PlanContext) {
+    const dup = await tx.select({ id: AREA.id }).from(AREA).where(and(eq(AREA.systemCode, b.systemCode), eq(AREA.name, b.areaName!)));
+    if (dup.length) throw fail('CONFLICT_DUPLICATE', { label: '업무 영역 이름' }, { field: 'areaName' });
+    const [area] = await tx.insert(AREA).values({ systemCode: b.systemCode, name: b.areaName!, description: '', createdBy: actor.id }).returning({ id: AREA.id });
+    const areaId = area!.id, ver = 1;
+    const others = new Map<string, PlanEntity>();
+    for (const a of ctx.areas) for (const e of a.confirmed?.entities ?? []) others.set(`${a.areaId}/${e.id}`, e);
+    const { sheets: _s, ...draft } = d.draft as unknown as StoredDraft;
+    const built = buildNewAreaDoc({ systemCode: b.systemCode, areaId, ver, batchId: b.id, draft: draft as ModelDefDraft, plan, otherEntities: others });
+    const changeBatchId = randomUUID();
+    await tx.insert(CB).values({ id: changeBatchId, areaId, ver, kind: 'import_excel', by: actor.id, seqFrom: 1, seqTo: 1, createdIds: built.built.createdIds, linkedRelIds: built.built.linkedRelIds, fileHash: b.fileSha256 });
+    await tx.insert(CP).values({ areaId, ver, seq: 0, kind: 'before_import', label: `엑셀 가져오기 전 — ${b.fileName}`, by: actor.id, state: Buffer.from(built.before), schemaVer: SCHEMA_VER });
+    await appendYdocUpdates(tx, [{ areaId, ver, seq: 1, userId: actor.id, batchId: changeBatchId, update: Buffer.from(built.update) }]);
+    for (let i = 0; i < built.built.createdIds.length; i += 1000) {
+      await tx.insert(IC).values(built.built.createdIds.slice(i, i + 1000).map((itemKey) => ({ areaId, ver, itemKey, seq: 1, userId: actor.id, batchId: changeBatchId })));
+    }
+    await tx.update(B).set({ status: 'applied', areaId, appliedAt: new Date(), changeBatchId, rev: b.rev + 1, updatedAt: new Date() }).where(eq(B.id, b.id));
+    const c = built.built.counts;
+    await audit(tx, actor, origin, { act: '업무 영역 만들기', target: `${b.areaName} (${areaId})`, sysCode: b.systemCode, why: `${b.systemCode} · v1 작업 버전 · 엑셀 가져오기 ${b.fileName}`, after: { name: b.areaName, description: '', owner: null } }, '만들');
+    await audit(tx, actor, origin, {
+      act: '모델 엑셀 가져오기', target: `${b.areaName} (${areaId})`, sysCode: b.systemCode,
+      why: `${b.fileName} · 테이블 ${c.tables} · 컬럼 ${c.columns} · 관계 ${c.relations}${plan.summary.excluded ? ` · 제외 ${plan.summary.excluded}` : ''}`,
+      after: { batchId: b.id, changeBatchId, fileSha256: b.fileSha256, tables: c.tables, columns: c.columns, relations: c.relations },
+    }, '가져오');
+    return { areaId, ver, changeBatchId, created: { area: true, ...c } };
+  }
+
+  // ---- 버리기
+
+  async discard(actor: Actor, rawId: string, ifMatch: string | undefined, origin: WriteOrigin): Promise<ModelImportDto> {
+    const rev = parseIfMatch(ifMatch);
+    const b0 = await this.writable(actor, rawId, '가져오기 버리기');
+    const row = await this.writeTx(actor, origin, b0, rev, b0.target, async (tx, b) => {
+      if (!['reading', 'ready', 'failed'].includes(b.status)) throw stateErr('버리', b.status);
+      const [nb] = await tx.update(B).set({ status: 'discarded', rev: b.rev + 1, updatedAt: new Date() }).where(eq(B.id, b.id)).returning();
+      await audit(tx, actor, origin, { act: '모델 엑셀 가져오기 버리기', target: `${b.fileName} (${b.id})`, sysCode: b.systemCode, why: `${b.status} → 버림(초안은 남김)`, before: { status: b.status }, after: { status: 'discarded' } }, '버리');
+      return nb!;
+    });
+    return toDto(row, await userName(this.db, row.by));
+  }
+
+  // ---- 가져오기 취소
+
+  async undo(actor: Actor, rawId: string, ifMatch: string | undefined, body: unknown, origin: WriteOrigin) {
+    const rev = parseIfMatch(ifMatch);
+    const p = parseUndo(body);
+    const b0 = await this.writable(actor, rawId, '모델 엑셀 가져오기 취소', null, 'existing_area');
+    // 취소는 model.edit만(새 영역이라도 area.create는 묻지 않는다 — 26 §8-1)
+    return this.writeTx(actor, origin, b0, rev, 'existing_area', async (tx, b) => {
+      if (b.status !== 'applied' || !b.changeBatchId || !b.areaId) throw stateErr('취소하', b.status);
+      const [cb] = await tx.select().from(CB).where(eq(CB.id, b.changeBatchId));
+      if (!cb) throw stateErr('취소하', 'no_change_batch');
+      const [v] = await tx.select({ state: MV.state, rev: MV.rev }).from(MV).where(and(eq(MV.areaId, cb.areaId), eq(MV.ver, cb.ver))).for('update');
+      if (!v) throw notFound();
+      if (v.state === 'review') throw fail('LOCK_HELD', undefined, { detail: { reason: 'review' } });
+      if (v.state === 'confirmed') throw stateErr('취소하', 'confirmed');
+      const cur = await loadDoc(tx, cb.areaId, cb.ver);
+      const seq = cur?.seq ?? 0;
+      const created = new Set(cb.createdIds);
+      const live = cur ? liveItems(cur.doc) : { entities: [], relations: [] };
+      const liveIds = new Set<string>([...live.entities.flatMap((e) => [e.id, ...e.attrs.map((a) => a.id)]), ...live.relations.map((r) => r.id)]);
+      const remove = [...created].filter((id) => liveIds.has(id));
+      const createdEnt = new Set(live.entities.filter((e) => created.has(e.id)).map((e) => e.id));
+      const alsoRels = live.relations.filter((r) => !created.has(r.id) && (createdEnt.has(r.from) || createdEnt.has(r.to)));
+      // 가져온 뒤 고친 항목(가져오기 묶음 밖의 변경) — 기본 남김
+      const edits = cb.seqTo === null ? [] : await tx.select({ itemKey: IC.itemKey, userId: IC.userId, seq: IC.seq }).from(IC)
+        .where(and(eq(IC.areaId, cb.areaId), eq(IC.ver, cb.ver), gt(IC.seq, cb.seqTo), inArray(IC.itemKey, [...created].length ? [...created] : ['-'])));
+      const names = new Map<string, string>(live.entities.flatMap((e) => [[e.id, e.name], ...e.attrs.map((a) => [a.id, `${e.name}.${a.name}`] as [string, string])]));
+      const lastEdit = new Map<string, { by: string; seq: number }>();
+      for (const e of edits) if (!lastEdit.has(e.itemKey) || lastEdit.get(e.itemKey)!.seq < e.seq) lastEdit.set(e.itemKey, { by: e.userId ?? '', seq: e.seq });
+      const userNames = new Map((lastEdit.size ? await tx.select({ id: schema.users.id, name: schema.users.name }).from(schema.users).where(inArray(schema.users.id, [...new Set([...lastEdit.values()].map((x) => x.by).filter(Boolean))].concat(['-']))) : []).map((u) => [u.id, u.name]));
+      const edited = [...lastEdit].map(([itemId, x]) => ({ itemId, name: names.get(itemId) ?? itemId, by: x.by, byName: userNames.get(x.by) ?? x.by, at: '', removed: p.alsoRemove.includes(itemId) }));
+      // 새 영역 · 그 뒤 다른 편집 없음 · 영역 정보 그대로 · 결재 없음 · 다른 영역 참조 없음 → 영역째 삭제됨(30일 보관)
+      const [area] = await tx.select({ rev: AREA.rev, name: AREA.name }).from(AREA).where(eq(AREA.id, cb.areaId)).for('update');
+      const otherVers = await tx.select({ ver: MV.ver }).from(MV).where(and(eq(MV.areaId, cb.areaId), ne(MV.ver, cb.ver)));
+      const referenced = b.target === 'new_area' ? await this.referencedElsewhere(tx, b.systemCode, cb.areaId) : true;
+      const wholeArea = b.target === 'new_area' && seq === (cb.seqTo ?? -1) && area?.rev === 1 && v.rev === 1 && !otherVers.length && !referenced;
+      const result = { dryRun: p.dryRun, seq, remove: remove.length, relations: alsoRels.length, areaDeleted: false, changeBatchId: null as string | null, edited };
+      if (p.dryRun) return { ...result, areaDeleted: wholeArea };
+      if (p.seq !== seq) throw fail('IMPORT_PLAN_CHANGED', undefined, { detail: { basis: [], changes: [{ table: area?.name ?? cb.areaId, before: `순번 ${p.seq}`, after: `순번 ${seq}`, why: '확인 창을 연 뒤 작업본이 바뀌었습니다' }] } });
+      if (!wholeArea) {
+        if (!this.applyPort) throw stateErr('취소하', 'collab_apply_pending');
+        const r = await this.applyPort.undo(cb.areaId, cb.ver, seq, { changeBatchId: cb.id, alsoRemove: p.alsoRemove, by: actor.id });
+        await tx.update(CB).set({ undoneBy: r.changeBatchId }).where(eq(CB.id, cb.id));
+        await tx.update(B).set({ status: 'undone', rev: b.rev + 1, updatedAt: new Date() }).where(eq(B.id, b.id));
+        await audit(tx, actor, origin, { act: '모델 엑셀 가져오기 취소', target: `${b.fileName} (${b.id})`, sysCode: b.systemCode, why: `항목 ${remove.length} · 관계 ${alsoRels.length} 지움`, after: { changeBatchId: r.changeBatchId } }, '취소하');
+        return { ...result, changeBatchId: r.changeBatchId };
+      }
+      const purgeAt = sql`now() + interval '30 days'`;
+      await tx.update(AREA).set({ deletedAt: sql`now()`, deletedBy: actor.id, purgeAt, rev: (area?.rev ?? 1) + 1 }).where(eq(AREA.id, cb.areaId));
+      await tx.update(B).set({ status: 'undone', rev: b.rev + 1, updatedAt: new Date() }).where(eq(B.id, b.id));
+      await audit(tx, actor, origin, {
+        act: '모델 엑셀 가져오기 취소', target: `${area?.name ?? ''} (${cb.areaId})`, sysCode: b.systemCode,
+        why: `${b.fileName} · 새 업무 영역째 삭제됨(30일 보관 — 영역 id는 다시 쓰지 않음)`, before: { deletedAt: null }, after: { areaDeleted: true },
+      }, '취소하');
+      return { ...result, areaDeleted: true };
+    });
+  }
+
+  /** 같은 시스템 다른 영역 작업본이 이 영역 엔터티를 참조 엔터티(ref.area)로 쓰는가 */
+  private async referencedElsewhere(tx: DbTx, systemCode: string, areaId: string): Promise<boolean> {
+    const rows = await tx.select({ id: AREA.id }).from(AREA).where(and(eq(AREA.systemCode, systemCode), ne(AREA.id, areaId), isNull(AREA.deletedAt)));
+    for (const a of rows) {
+      const [open] = await tx.select({ ver: MV.ver }).from(MV).where(and(eq(MV.areaId, a.id), ne(MV.state, 'confirmed')));
+      if (!open) continue;
+      const doc = await loadDoc(tx, a.id, open.ver);
+      if (doc && liveItems(doc.doc).entities.some((e) => e.ref?.area === areaId)) return true;
+    }
+    return false;
+  }
+}
+

@@ -14,5 +14,5 @@ describe('OpenAPI 문서 생성 — DATABASE_URL 없이도 DB 연결 없이 만�
     const doc = (await buildOpenApiDocument()) as { openapi: string; paths: Record<string, unknown> };
     expect(doc.openapi).toBe('3.1.0');
     expect(Object.keys(doc.paths).length).toBeGreaterThan(0);
-  });
+  }, 30_000); // 모듈을 처음부터 다시 읽는다(resetModules) — 병렬 실행에서 5초 기본값을 넘는 일이 있다(T-P2-302 모듈 추가 뒤)
 });

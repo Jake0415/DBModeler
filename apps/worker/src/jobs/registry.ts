@@ -100,10 +100,16 @@ export function defineJob<T extends object>(spec: JobSpec<T>): JobDefinition<T> 
 export interface JobRegistry {
   list(): readonly JobDefinition[];
   get(name: string): JobDefinition | undefined;
+  /** 런타임이 pg-boss를 시작해 작업을 연결한 뒤 부른다 — 작업 보내기 · 깨우기(LISTEN)처럼 시작된 boss가 필요한 것(T-P2-302 · D-038 ④) */
+  bind?(sender: JobSender): Promise<void> | void;
+  /** 정상 종료 시작 때(boss 멈추기 전) */
+  unbind?(): Promise<void> | void;
 }
 
+export interface RegistryHooks { bind?: JobRegistry['bind']; unbind?: JobRegistry['unbind'] }
+
 /** 등록표 — 주입 가능(제품은 src/jobs/index.ts의 목록, 시험은 시험용 목록) */
-export function createRegistry(defs: readonly JobDefinition<never>[]): JobRegistry {
+export function createRegistry(defs: readonly JobDefinition<never>[], hooks: RegistryHooks = {}): JobRegistry {
   const byName = new Map<string, JobDefinition>();
   for (const d of defs as readonly JobDefinition[]) {
     if (!defined.has(d)) throw new JobDefinitionError(`작업 '${String(d?.name)}'은 defineJob으로 정의하지 않았습니다`);
@@ -111,7 +117,7 @@ export function createRegistry(defs: readonly JobDefinition<never>[]): JobRegist
     byName.set(d.name, d);
   }
   const list = Object.freeze([...byName.values()]);
-  return { list: () => list, get: (name) => byName.get(name) };
+  return { list: () => list, get: (name) => byName.get(name), ...(hooks.bind ? { bind: hooks.bind } : {}), ...(hooks.unbind ? { unbind: hooks.unbind } : {}) };
 }
 
 /** pg-boss 큐 설정(createQueue · updateQueue) — 정의를 그대로 옮긴다 */

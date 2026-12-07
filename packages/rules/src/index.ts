@@ -12,3 +12,5 @@ export * from './appr-visibility.js';
 export * from './dict-check.js';
 export * from './dict-changes.js';
 export * from './header-map.js';
+export * from './model-def-check.js';
+export * from './model-def-plan.js';
