@@ -324,7 +324,7 @@
 | F-317 | T-P2-405 보고 | 2026-12-07 | 낮음 | apps/web 셸 · SystemPage · SystemTab | 상단 바 시스템 고르기가 없어 /system은 ?system=로 정하고 설정 [추가]는 항상 보임(BH-settings-053) · 저장 바 [변경 보기] · 탭 점 없음 · 담당 칸이 사용자 id로 표시 | 상단 바 시스템 고르기 도입 작업 · P2 묶음 끝 | 열림 |
 | F-318 | T-P2-405 리뷰(TP2405-06) | 2026-12-07 | 중간 | apps/web SystemPage.tsx:95 · SystemDialogs.tsx:69 | 영역 생성 · 시스템 등록이 네트워크 오류에도 Idempotency-Key를 바꿈 — 결과 불명확한 동안 같은 본문에 같은 키(05-api-contract §2) | P2 묶음 끝(405 수정에서 함께면 닫음) | 열림 |
 | F-319 | T-P2-405 리뷰(TP2405-07) | 2026-12-07 | 중간 | apps/web test/catalogServer.ts:53 | 가짜 catalog 서버의 표준 논리 타입 dbms 빠짐 · 새 Tibero 시스템 기본 매핑이 Oracle — 계약 모양과 어긋남 | P2 묶음 끝 | 열림 |
-| F-320 | T-P2-405 리뷰(TP2405-08) | 2026-12-07 | 중간 | apps/web SystemPage.tsx:312 | #area- 뒤 잘못 인코딩된 값이면 decodeURIComponent 예외로 화면이 멈춤 | P2 묶음 끝 | 열림 |
+| F-320 | T-P2-405 리뷰(TP2405-08) | 2026-12-07 | 중간 | apps/web SystemPage.tsx:312 | #area- 뒤 잘못 인코딩된 값이면 decodeURIComponent 예외로 화면이 멈춤 | P2 묶음 끝 | 405 수정 1 325c597에서 고침 — 병합 시 닫음 |
 | F-321 | T-P2-405 리뷰(TP2405-09) | 2026-12-07 | 중간 | apps/web SystemTab.tsx:130 | 명명 미리보기 요청 실패 시 이전 결과가 현재 입력 결과처럼 남음 | P2 묶음 끝 | 열림 |
 | F-322 | T-P2-404 보고 · D-033 | 2026-12-07 | 중간 | catalog.openapi.json catalogUpdateSystem x-errors | D-033 되돌리기 플래그(NEODB_POLICY_LOOSEN_REQUIRES_CONFIRM → 409)를 넣으려면 조각 x-errors에 CONFLICT_STATE 추가 필요 — 지금은 플래그 없음(바로 적용 + 감사만) | P2 계약 묶음 끝(T-P2-101b) · 늦어도 P4 두 사람 확인 | 열림 |
 | F-323 | T-P2-404 보고 | 2026-12-07 | 낮음 | packages/db src/index · apps/api test/integration/catalog.test.ts | seedCatalogDefaults가 @neodb/db 색인에서 안 내보내져 통합 시험이 상대 경로로 가져옴 | P2 계약 묶음 끝 | 열림 |
