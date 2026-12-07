@@ -17,7 +17,8 @@ export const outbox = pgSchema('outbox');
 export const APPR_DOC_TYPES_DB = ['dict', 'model'] as const;
 export const APPR_STEPS_DB = ['da', 'biz', 'final', 'done', 'rejected', 'withdrawn'] as const;
 export const APPR_REVIEW_STEPS_DB = ['da', 'biz', 'final'] as const;
-export const APPR_ACTS_DB = ['approve', 'reject', 'reject_items', 'withdraw', 'recheck_fail', 'submit'] as const;
+/** 이력 act — domain APPR_HIST_ACTS(사용자 요청 행위 + 서버 이력 attach_final · biz_unassigned, T-P2-605a) + 신청 submit */
+export const APPR_ACTS_DB = ['approve', 'reject', 'reject_items', 'withdraw', 'recheck_fail', 'attach_final', 'biz_unassigned', 'submit'] as const;
 export const APPR_ITEM_STATUS_DB = ['pending', 'rejected', 'applied'] as const;
 export const DICT_KINDS_DB = ['word', 'domain', 'term', 'entity-term', 'code'] as const;
 export const DICT_ITEM_OPS_DB = ['add', 'change', 'retire', 'delete'] as const;
@@ -144,7 +145,7 @@ export const docItems = appr.table(
   ],
 );
 
-/** 결재 이력 — 추가만(신청 · 승인 · 반려 · 항목별 반려 · 회수 · 재검사 실패). 대리면 for_id = 원 담당자, 자기 승인이면 self */
+/** 결재 이력 — 추가만(신청 · 승인 · 반려 · 항목별 반려 · 회수 · 재검사 실패 · 서버 이력: 최종 단계 추가 · 업무 검토 할당자 없음). 대리면 for_id = 원 담당자, 자기 승인이면 self */
 export const docHistory = appr.table(
   'doc_history',
   {

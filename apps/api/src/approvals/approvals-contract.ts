@@ -2,6 +2,8 @@
  * approvals 계약(T-P2-202) — 계약 조각 packages/api-client/contract/fragments/approvals.openapi.json의 components.schemas(ApiError · DictKind 제외 — schemas.ts 공용 · dict 조각과 같은 이름) ·
  * operation summary · description · 매개변수($ref는 풀어서)를 그대로 옮겼다. 조각과 같은지는 test/approvals/approvals-contract.test.ts가 대조한다.
  */
+import { APPR_HIST_ACTS } from '@neodb/domain';
+
 export const APPROVALS_SCHEMAS = {
   "ApprovalDocType": {
     "type": "string",
@@ -96,14 +98,9 @@ export const APPROVALS_SCHEMAS = {
       },
       "act": {
         "type": "string",
-        "enum": [
-          "submit",
-          "approve",
-          "reject",
-          "reject_items",
-          "withdraw",
-          "recheck_fail"
-        ]
+        // 이력 act 값 목록 = 신청 submit + @neodb/domain APPR_HIST_ACTS(단일 출처 — T-P2-605a)
+        "enum": ["submit", ...APPR_HIST_ACTS],
+        "description": "이력 act. submit = 신청, approve · reject · reject_items · withdraw · recheck_fail = 사용자 요청 행위(전이표). 서버가 남기는 이력(요청 act로는 받지 않음 — T-P2-605a): attach_final = 자기 승인으로 최종 단계를 붙임 — 그 자기 승인 승인과 같은 트랜잭션, step da · who = 승인자 · why = 자기 승인한 문서는 최종 승인을 거칩니다(R-02) · label 자기 승인 — 최종 승인 단계 추가(F-438). biz_unassigned = 업무 검토 단계로 넘어갔는데 결재할 수 있는 할당자(approversFor biz)가 0명 — 그 전이와 같은 트랜잭션, step biz · who = 그 전이를 만든 승인자 · label 업무 검토 담당자 없음 — 할당 필요(FB-7)."
       },
       "label": {
         "type": "string",

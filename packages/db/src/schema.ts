@@ -136,3 +136,6 @@ export * from './schema-intake.js';
 /** 모델 스냅샷(불변) · outputs 산출물 기록(T-P2-601) */
 export * from './schema-snapshots.js';
 export * from './schema-outputs.js';
+
+/** iam.user_areas — 할당 업무 영역(T-P2-605a, FB-7) */
+export * from './schema-user-areas.js';

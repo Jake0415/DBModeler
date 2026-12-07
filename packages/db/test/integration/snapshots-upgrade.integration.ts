@@ -80,7 +80,10 @@ describe('[TP2601-01] 0008 → 0009 업그레이드 — 기존 review · confirm
   it('[RP-R01][TP2601-01] 0009가 멈추지 않고 적용되고 지운 행이 없다', async () => {
     const n = await owner.pool.query<{ m: number; v: number; d: number }>(
       'select (select count(*) from drizzle.__drizzle_migrations)::int m, (select count(*) from model.model_versions)::int v, (select count(*) from appr.documents)::int d');
-    expect(n.rows[0]).toEqual({ m: 10, v: 3, d: 7 });
+    // 적용 기록 = 저장소 마이그레이션 전부(0009 뒤 마이그레이션이 더해져도 맞게 — journal 항목 수, T-P2-605a 0010)
+    const all = (JSON.parse(readFileSync(join(migrations, 'meta', '_journal.json'), 'utf8')) as { entries: unknown[] }).entries.length;
+    expect(all).toBeGreaterThanOrEqual(10);
+    expect(n.rows[0]).toEqual({ m: all, v: 3, d: 7 });
   });
 
   it('[RP-R01][TP2601-01] review · confirmed 버전은 이전 판 스냅샷을 받는다 — 해시 = 빈 제출본의 snapshotHash(rules와 같은 값), 출처 legacy', async () => {

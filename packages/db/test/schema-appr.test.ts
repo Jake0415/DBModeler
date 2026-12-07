@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { getTableConfig, type PgTable } from 'drizzle-orm/pg-core';
-import { APPR_ACTS, APPR_ITEM_STATUS, APPR_REVIEW_STEPS, APPR_STEPS, DICT_ITEM_OPS, DICT_KINDS, OUTBOX_TOPICS } from '@neodb/domain';
+import { APPR_HIST_ACTS, APPR_ITEM_STATUS, APPR_REVIEW_STEPS, APPR_STEPS, DICT_ITEM_OPS, DICT_KINDS, OUTBOX_TOPICS } from '@neodb/domain';
 import { isOpenDocKeyConflict, reservationConflict, reservationRow } from '../src/appr.js';
 import {
   APPR_ACTS_DB, APPR_ITEM_STATUS_DB, APPR_REVIEW_STEPS_DB, APPR_STEPS_DB, DICT_ITEM_OPS_DB, DICT_KINDS_DB, OUTBOX_TOPICS_DB,
@@ -21,7 +21,7 @@ describe('appr · outbox 스키마 정의', () => {
   it('[ARCH-13.4] 값 목록이 @neodb/domain과 같다(이력 행위는 신청 submit 하나 더)', () => {
     expect(APPR_STEPS_DB).toEqual(APPR_STEPS);
     expect(APPR_REVIEW_STEPS_DB).toEqual(APPR_REVIEW_STEPS);
-    expect(APPR_ACTS_DB).toEqual([...APPR_ACTS, 'submit']);
+    expect(APPR_ACTS_DB).toEqual([...APPR_HIST_ACTS, 'submit']); // 서버 이력 act attach_final · biz_unassigned 포함(T-P2-605a · F-438)
     expect(APPR_ITEM_STATUS_DB).toEqual(APPR_ITEM_STATUS);
     expect(DICT_KINDS_DB).toEqual(DICT_KINDS);
     expect(DICT_ITEM_OPS_DB).toEqual(DICT_ITEM_OPS);

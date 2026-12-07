@@ -12,6 +12,8 @@ import { users, userRoles, userSystems, sessions, auditEvents } from './schema.j
  * - 다시 실행하면 같은 ID의 시드 계정을 지우고 새로 만든다(세션도 끝남) — 시나리오마다 같은 출발점.
  * - 비밀번호: 환경 변수 TEST_PASSWORD(.env.example 의 시험값). 시험 계정에만 쓴다.
  * - 위임(town2 대리인)은 스키마가 생기는 P4에서 추가한다(후속 F-001).
+ * - catalog 시스템 · 영역과 할당 업무 영역(iam.user_areas — TEST_ACCOUNTS areas)은 만들지 않는다(D-043): E2E가 ‘시드에 시스템 · 영역 없음’을 가정하고
+ *   tadm이 API로 만들며, tbiz 할당은 E2E가 할당 저장 API로 넣는다. 계정을 다시 만들면 그 계정의 할당은 함께 지워진다(CASCADE).
  * 판정(runSeedTest)과 본문(seedTestAccounts)을 함수로 나눈 것은 성공 경로를 시험 컨테이너에서 돌리기 위해서다(리뷰 TP117-06) —
  * CLI 경로의 개발 DB 보호(assertDevDatabase)는 그대로다.
  */

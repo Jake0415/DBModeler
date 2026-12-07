@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { APPR_DENY_ERROR, APPR_HIDDEN_ERROR, TEST_ACCOUNTS, type Actor, type ErrorCode } from '@neodb/domain';
+import { APPR_DENY_ERROR, APPR_HIDDEN_ERROR, APPR_HIST_ACTS, TEST_ACCOUNTS, type Actor, type ErrorCode } from '@neodb/domain';
 import { actorOf, apprTransition, canUserSeeDoc, denyCodeOf, matrixCtx, type ApprActInput, type ApprFlowDoc, type PermId, type RulesCtx } from '@neodb/rules';
 import { main as checkMain } from '../src/cli/check.js';
 import { PACKAGE_ROOT } from '../src/cli/shared.js';
@@ -110,6 +110,13 @@ describe('approvals 계약 조각 — operation · x-perm · x-errors', () => {
     expect(doc.components.schemas.ApprovalPolicyUpdate.required).toEqual(['finalDict', 'selfAppr', 'why']);
     expect(op('approvalsUpdatePolicy').description).toMatch(/admin\.confirm.*P4/);
     expect(Object.keys(doc.components.schemas.ApprovalPolicy.properties ?? {})).toEqual(['ver', 'finalDict', 'selfAppr', 'updatedAt', 'updatedBy']);
+  });
+
+  it('[F-438][FB-7][R-02] 이력 act enum = 신청 submit + domain 이력 act 전체(서버 이력 attach_final · biz_unassigned 포함) · 누가 언제 남기는지 설명', () => {
+    const act = doc.components.schemas.ApprovalHistoryEntry.properties?.act;
+    expect(act?.enum).toEqual(['submit', ...APPR_HIST_ACTS]);
+    expect(act?.description).toMatch(/attach_final.*같은 트랜잭션.*R-02/s);
+    expect(act?.description).toMatch(/biz_unassigned.*approversFor/s);
   });
 
   it('[ARCH-13.4] 조각이 계약 검사(api:check 규칙 C1 ~ C13)를 통과한다', async () => {
