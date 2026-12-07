@@ -1,0 +1,24 @@
+/**
+ * 모델 저장 표의 값 목록(T-P2-402b · 설계 §13.1 ‘작업본 시점 · 되돌리기’).
+ * DB 검사 목록(packages/db schema-model-store.ts의 *_DB)과 같아야 한다 — packages/db/test/model-store.test.ts가 비교한다.
+ */
+
+/**
+ * 체크포인트(시점) 종류.
+ * 자동 시점: before_import(가져오기 직전) · before_bulk(일괄 적용 직전) · before_restore(되돌리기 · 가져오기 취소 · 복구 적용 직전) · daily_first(하루 첫 저장).
+ * 수동: manual(이름 붙이기 — W2, 칸만). 서버용: periodic(재시작 재생용 — 목록에 안 보임) · submit(제출 고정).
+ */
+export const MODEL_CHECKPOINT_KINDS = ['before_import', 'before_bulk', 'before_restore', 'daily_first', 'manual', 'periodic', 'submit'] as const;
+export type ModelCheckpointKind = (typeof MODEL_CHECKPOINT_KINDS)[number];
+
+/** 시점 목록(되돌리기 화면)에 보이는 종류 — periodic · submit 제외 */
+export const MODEL_CHECKPOINT_LISTED = ['before_import', 'before_bulk', 'before_restore', 'daily_first', 'manual'] as const satisfies readonly ModelCheckpointKind[];
+export type ModelCheckpointListed = (typeof MODEL_CHECKPOINT_LISTED)[number];
+
+export function isListedCheckpoint(kind: ModelCheckpointKind): kind is ModelCheckpointListed {
+  return (MODEL_CHECKPOINT_LISTED as readonly string[]).includes(kind);
+}
+
+/** 변경 묶음 종류 — import_excel · import_ddl(가져오기) · bulk(일괄 적용) · restore(되돌리기 · 가져오기 취소 · 복구 적용) */
+export const MODEL_BATCH_KINDS = ['import_excel', 'import_ddl', 'bulk', 'restore'] as const;
+export type ModelBatchKind = (typeof MODEL_BATCH_KINDS)[number];
