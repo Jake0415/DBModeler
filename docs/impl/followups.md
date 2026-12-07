@@ -286,5 +286,6 @@
 | F-279 | P1 G6 2차 · D-029 | 2026-12-07 | 높음 | e2e/behaviors/login.spec.ts · error.spec.ts | [속도] G6 2회 뒤 남은 관문 실패 — 뒤 단계 BH fixme 4개(BH-login-004 · 018 · 029 · BH-_shell-019)가 건너뜀 4 · 실행 사실 없음 2. 고침 = T-P1-28 | P2 첫 관문(G5, 늦어도 P2 G6) | 닫음(T-P1-28 병합 · P2 첫 관문에서 확인) |
 | F-280 | T-P2-402 리뷰(TP2402-06) | 2026-12-07 | 중간 | packages/model-doc/src/snapshot.ts:102 | fromSnapshot이 입력 schemaVer를 현재 상수로 덮어씀 — 지원 판은 보존, 범위 밖은 거부 | P2 403 전 | 열림 |
 | F-281 | T-P2-402 리뷰(TP2402-07) | 2026-12-07 | 중간 | packages/model-doc/test/concurrent.test.ts:19 | 같은 갱신 집합을 다른 순서로 적용해 결과 비교하는 시험 없음 · 지움 ‖ 관계 이음 경쟁은 지움 먼저만 | P2 403 | 열림 |
+| F-282 | T-P2-401 리뷰(TP2401-03) | 2026-12-07 | 중간 | packages/rules/src/naming.ts:86 | 기본 미리보기가 첫 FK에 _FK1 — 목업 일반 FK는 _FK, 역할명 FK는 관계 그룹 접미사(settings.html:105 · app.js:782). 미리보기 · 산출물 FK 이름 규칙 시험 고정 | P2 405 · 406 | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
