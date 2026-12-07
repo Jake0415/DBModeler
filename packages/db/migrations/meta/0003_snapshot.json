@@ -714,6 +714,16 @@
           "notNull": true,
           "default": "''"
         },
+        "search_extra": {
+          "name": "search_extra",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "generated": {
+            "as": "dict.search_extra_of(eng, description, synonyms, forbidden)",
+            "type": "stored"
+          }
+        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -872,6 +882,21 @@
           "isUnique": false,
           "concurrently": false,
           "method": "btree",
+          "with": {}
+        },
+        "codes_extra_trgm": {
+          "name": "codes_extra_trgm",
+          "columns": [
+            {
+              "expression": "\"search_extra\" gin_trgm_ops",
+              "asc": true,
+              "isExpression": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "gin",
           "with": {}
         },
         "codes_sort": {
@@ -1301,6 +1326,16 @@
           "notNull": true,
           "default": "''"
         },
+        "search_extra": {
+          "name": "search_extra",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "generated": {
+            "as": "dict.search_extra_of(eng, description, synonyms, forbidden)",
+            "type": "stored"
+          }
+        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -1491,6 +1526,21 @@
           "method": "btree",
           "with": {}
         },
+        "domains_extra_trgm": {
+          "name": "domains_extra_trgm",
+          "columns": [
+            {
+              "expression": "\"search_extra\" gin_trgm_ops",
+              "asc": true,
+              "isExpression": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "gin",
+          "with": {}
+        },
         "domains_sort": {
           "name": "domains_sort",
           "columns": [
@@ -1678,6 +1728,16 @@
           "notNull": true,
           "default": "''"
         },
+        "search_extra": {
+          "name": "search_extra",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "generated": {
+            "as": "dict.search_extra_of(eng, description, synonyms, forbidden)",
+            "type": "stored"
+          }
+        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -1789,6 +1849,21 @@
           "isUnique": false,
           "concurrently": false,
           "method": "btree",
+          "with": {}
+        },
+        "entity_terms_extra_trgm": {
+          "name": "entity_terms_extra_trgm",
+          "columns": [
+            {
+              "expression": "\"search_extra\" gin_trgm_ops",
+              "asc": true,
+              "isExpression": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "gin",
           "with": {}
         },
         "entity_terms_sort": {
@@ -1957,6 +2032,16 @@
           "notNull": true,
           "default": "''"
         },
+        "search_extra": {
+          "name": "search_extra",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "generated": {
+            "as": "dict.search_extra_of(eng, description, synonyms, forbidden)",
+            "type": "stored"
+          }
+        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -2101,6 +2186,21 @@
           "isUnique": false,
           "concurrently": false,
           "method": "btree",
+          "with": {}
+        },
+        "terms_extra_trgm": {
+          "name": "terms_extra_trgm",
+          "columns": [
+            {
+              "expression": "\"search_extra\" gin_trgm_ops",
+              "asc": true,
+              "isExpression": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "gin",
           "with": {}
         },
         "terms_sort": {
@@ -2327,6 +2427,16 @@
           "notNull": true,
           "default": "''"
         },
+        "search_extra": {
+          "name": "search_extra",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "generated": {
+            "as": "dict.search_extra_of(eng, description, synonyms, forbidden)",
+            "type": "stored"
+          }
+        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -2463,6 +2573,21 @@
           "isUnique": false,
           "concurrently": false,
           "method": "btree",
+          "with": {}
+        },
+        "words_extra_trgm": {
+          "name": "words_extra_trgm",
+          "columns": [
+            {
+              "expression": "\"search_extra\" gin_trgm_ops",
+              "asc": true,
+              "isExpression": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "gin",
           "with": {}
         },
         "words_sort": {

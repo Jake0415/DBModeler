@@ -13,6 +13,15 @@ const migrations = fileURLToPath(new URL('../../migrations', import.meta.url));
 const seedFile = fileURLToPath(new URL('../../seed-data/common-2025.11.json', import.meta.url));
 type Conn = { db: Db; pool: Pool };
 
+/** 검색 계획(planSearch) 첫 조건에서 그 열의 패턴 */
+function patternOf(q: string, col: string): string {
+  const p = planSearch(q);
+  if (p.mode === 'all') throw new Error('모드');
+  const m = p.anyOf[0]![0]!.any.find((x) => x.col === col);
+  if (!m) throw new Error(`${q}: ${col} 열 조건 없음`);
+  return m.pattern;
+}
+
 /** drizzle이 감싼 오류에서 PostgreSQL 오류 코드 */
 async function pgCode(p: Promise<unknown>): Promise<string> {
   try { await p; } catch (e) {
@@ -26,6 +35,8 @@ async function pgCode(p: Promise<unknown>): Promise<string> {
   throw new Error('실패해야 하는데 성공했습니다');
 }
 
+const DICT_TABLES = ['common_editions', 'domain_groups', 'domain_classes', 'domains', 'codes', 'code_values', 'words', 'terms', 'entity_terms'] as const;
+
 describe('dict 스키마 · 공통표준 판 적재(0003)', () => {
   let pg: RolePg;
   let owner: Conn;
@@ -34,6 +45,10 @@ describe('dict 스키마 · 공통표준 판 적재(0003)', () => {
   let backup: Conn;
   let data: CommonEditionData;
   let first: Awaited<ReturnType<typeof loadCommonEdition>>;
+  /** 적재 후반(용어 마지막 묶음)에서 실패시킨 적재의 결과 — 오류 코드 · 실패 직후 표별 건수 */
+  let broken: { code: string; counts: Record<string, number> };
+
+  const count = async (t: string) => Number((await owner.pool.query(`select count(*)::int as n from dict.${t}`)).rows[0].n);
 
   beforeAll(async () => {
     pg = await startRolePg();
@@ -43,6 +58,12 @@ describe('dict 스키마 · 공통표준 판 적재(0003)', () => {
     ro = createDb(pg.uri('neodb_ro'), 1);
     backup = createDb(pg.uri('neodb_backup'), 1);
     data = unpackEdition(JSON.parse(readFileSync(seedFile, 'utf8')) as PackedEdition);
+    // [TP2101-02] 먼저 후반에 깨지는 적재: 용어 끝에 첫 용어를 한 번 더 넣어 마지막 묶음에서 기본키 위반(23505) — 그 앞의 판 · 도메인 · 코드 · 단어 · 용어 13묶음은 이미 넣은 뒤
+    const code = await pgCode(loadCommonEdition(owner.db, { ...data, terms: [...data.terms, data.terms[0]!] }));
+    const counts: Record<string, number> = {};
+    for (const t of DICT_TABLES) counts[t] = await count(t);
+    broken = { code, counts };
+    // 그다음 올바른 입력으로 재실행 — 아래 시험들이 쓰는 적재가 곧 재실행 성공의 증거
     first = await loadCommonEdition(owner.db, data); // 적재 직후 GIN 대기 목록 정리 · ANALYZE까지 적재 함수가 한다(손으로 analyze 하지 않음)
   });
   afterAll(async () => {
@@ -50,7 +71,6 @@ describe('dict 스키마 · 공통표준 판 적재(0003)', () => {
     await pg?.container.stop();
   });
 
-  const count = async (t: string) => Number((await owner.pool.query(`select count(*)::int as n from dict.${t}`)).rows[0].n);
 
   it('0003 적용: dict 스키마 표 9개 · 모두 neodb_owner 소유', async () => {
     const r = await owner.pool.query(`select string_agg(c.relname, ',' order by c.relname) as t, bool_and(c.relowner = 'neodb_owner'::regrole) as own
@@ -71,6 +91,13 @@ describe('dict 스키마 · 공통표준 판 적재(0003)', () => {
     expect(w).toEqual({ f: 19, s: 146, v: 1 });
     const cols = (await owner.pool.query("select string_agg(column_name, ',' order by column_name) as c from information_schema.columns where table_schema = 'dict' and table_name = 'domains' and column_name in ('personal','protect_level','encrypted','encrypt_method','enact_round','ver')")).rows[0].c;
     expect(cols.split(',').sort()).toEqual(['encrypt_method', 'encrypted', 'enact_round', 'personal', 'protect_level', 'ver'].sort());
+  });
+
+  it('[TP2101-02] 적재 후반에 실패하면 판 · 이미 넣은 행이 모두 롤백된다(표 9개 0건) → 올바른 입력으로 재실행하면 적재된다', () => {
+    expect(broken.code).toBe('23505');
+    expect(broken.counts).toEqual(Object.fromEntries(DICT_TABLES.map((t) => [t, 0])));
+    expect(first.status).toBe('loaded');
+    expect(first.counts.terms).toBe(13176);
   });
 
   it('같은 판을 두 번 적재하면 건너뛴다(건수 그대로) · 같은 판 다른 원본은 아무것도 바꾸지 않고 멈춘다', async () => {
@@ -151,29 +178,21 @@ describe('dict 스키마 · 공통표준 판 적재(0003)', () => {
   });
 
   it('3글자 이상 부분 일치는 trigram 색인(이름 · 약어 · 초성)을 쓴다 — 규칙(planSearch)의 패턴 그대로', async () => {
-    const p = planSearch('고객번');
-    if (p.mode === 'all') throw new Error('모드');
-    expect(await indexesOf('select id from dict.terms where name ilike $1', [p.like])).toContain('terms_name_trgm');
-    const a = planSearch('CUST');
-    if (a.mode === 'all') throw new Error('모드');
-    expect(await indexesOf('select id from dict.terms where abbr ilike $1', [a.abbrLike])).toContain('terms_abbr_trgm');
-    const c = planSearch('ㄱㄱㅂㅎ');
-    if (c.mode === 'all') throw new Error('모드');
-    expect(await indexesOf('select id from dict.terms where chosung like $1', [c.like])).toContain('terms_chosung_trgm');
-    const rows = (await owner.pool.query('select name from dict.terms where name ilike $1 order by name, id limit 3', [p.like])).rows;
+    const p = patternOf('고객번', 'name');
+    expect(await indexesOf('select id from dict.terms where name ilike $1', [p])).toContain('terms_name_trgm');
+    expect(await indexesOf('select id from dict.terms where abbr ilike $1', [patternOf('CUST', 'abbr')])).toContain('terms_abbr_trgm');
+    expect(await indexesOf('select id from dict.terms where chosung like $1', [patternOf('ㄱㄱㅂㅎ', 'chosung')])).toContain('terms_chosung_trgm');
+    const rows = (await owner.pool.query('select name from dict.terms where name ilike $1 order by name, id limit 3', [p])).rows;
     expect(rows.length).toBeGreaterThan(0);
     for (const r of rows) expect(r.name).toContain('고객번');
   });
 
   it('2글자 이하 앞부분 일치 · 초성 2자는 앞부분 색인(text_pattern_ops)을 쓴다', async () => {
-    const p = planSearch('고객');
-    if (p.mode === 'all') throw new Error('모드');
-    expect(await indexesOf('select id from dict.terms where name like $1', [p.like])).toContain('terms_name_prefix');
-    const c = planSearch('ㄱㄱ');
-    if (c.mode === 'all') throw new Error('모드');
-    const idx = await indexesOf('select id from dict.terms where chosung like $1', [c.like]);
+    expect(await indexesOf('select id from dict.terms where name like $1', [patternOf('고객', 'name')])).toContain('terms_name_prefix');
+    const c = patternOf('ㄱㄱ', 'chosung');
+    const idx = await indexesOf('select id from dict.terms where chosung like $1', [c]);
     expect(idx.some((i) => i.startsWith('terms_chosung_'))).toBe(true);
-    const rows = (await owner.pool.query('select name, chosung from dict.terms where chosung like $1 limit 5', [c.like])).rows;
+    const rows = (await owner.pool.query('select name, chosung from dict.terms where chosung like $1 limit 5', [c])).rows;
     for (const r of rows) expect(r.chosung.startsWith('ㄱㄱ')).toBe(true);
   });
 });

@@ -13,7 +13,7 @@ import { boolean, check, date, index, integer, pgSchema, primaryKey, text, times
  * 값 목록(DICT_SRC · DICT_STATUS)은 @neodb/domain dict.ts와 같다(worktree 접합 때문에 import 없이 — schema.ts와 같은 처리).
  *
  * 검색 색인(23 §6-1 #1): 검색 대상 표(단어 · 도메인 · 용어 · 엔터티 용어 · 코드)마다 name · abbr · chosung 세 열에 gin_trgm_ops,
- * 2글자 이하 앞부분 일치용으로 같은 세 열에 btree text_pattern_ops.
+ * 2글자 이하 앞부분 일치용으로 같은 세 열에 btree text_pattern_ops. 3자 이상 부분 일치의 영문 · 설명 · 이음동의어 · 금칙어는 생성 열 search_extra 하나에 gin_trgm_ops(D-030).
  *   검색용 표 하나(스파이크 bench.js의 dict_item)가 아니라 표마다 두는 이유: 항목 원본에 바로 색인하면 동기화(트리거 · 이중 쓰기 · 버전 경합)가 없고,
  *   종류 필터는 표 하나만 읽으면 된다. 통합 검색은 표마다 같은 조건 UNION ALL — 표마다 자기 색인을 쓴다(실행 계획은 통합 시험이 확인).
  */
@@ -59,13 +59,18 @@ const itemCols = () => ({
   synonyms: text('synonyms').array().notNull().default(sql`'{}'::text[]`),
   forbidden: text('forbidden').array().notNull().default(sql`'{}'::text[]`),
   enactRound: text('enact_round').notNull().default(''),
+  /**
+   * 검색용 생성 열(D-030) — 영문명 · 설명 · 이음동의어 · 금칙어를 공백을 지워 줄바꿈으로 이은 값. DB가 계산한다(불변 함수 dict.search_extra_of — 0003).
+   * 3자 이상 부분 일치에서 색인 없는 4열 대신 이 열 하나를 trigram으로 찾는다(@neodb/rules planSearch).
+   */
+  searchExtra: text('search_extra').generatedAlwaysAs(sql`dict.search_extra_of(eng, description, synonyms, forbidden)`),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });
 
-type ItemTable = { id: AnyPgColumn; src: AnyPgColumn; status: AnyPgColumn; editionVer: AnyPgColumn; ver: AnyPgColumn; name: AnyPgColumn; abbr: AnyPgColumn; chosung: AnyPgColumn };
+type ItemTable = { id: AnyPgColumn; src: AnyPgColumn; status: AnyPgColumn; editionVer: AnyPgColumn; ver: AnyPgColumn; name: AnyPgColumn; abbr: AnyPgColumn; chosung: AnyPgColumn; searchExtra: AnyPgColumn };
 
-/** 검색 색인 6개 + 항목 공통 제약 — 공통 항목은 판이 있고 기관 항목은 판이 없다 · 버전은 1 이상 */
+/** 검색 색인 7개(+ search_extra trigram — D-030) + 항목 공통 제약 — 공통 항목은 판이 있고 기관 항목은 판이 없다 · 버전은 1 이상 */
 const itemExtras = (p: string, t: ItemTable) => [
   index(`${p}_name_trgm`).using('gin', sql`${t.name} gin_trgm_ops`),
   index(`${p}_abbr_trgm`).using('gin', sql`${t.abbr} gin_trgm_ops`),
@@ -73,6 +78,7 @@ const itemExtras = (p: string, t: ItemTable) => [
   index(`${p}_name_prefix`).using('btree', sql`${t.name} text_pattern_ops`),
   index(`${p}_abbr_prefix`).using('btree', sql`${t.abbr} text_pattern_ops`),
   index(`${p}_chosung_prefix`).using('btree', sql`${t.chosung} text_pattern_ops`),
+  index(`${p}_extra_trgm`).using('gin', sql`${t.searchExtra} gin_trgm_ops`),
   index(`${p}_sort`).on(t.name, t.id),
   check(`${p}_src_edition_ck`, sql`(${t.src} = 'common') = (${t.editionVer} is not null)`),
   check(`${p}_ver_ck`, sql`${t.ver} >= 1`),

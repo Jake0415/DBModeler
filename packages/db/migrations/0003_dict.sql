@@ -1,5 +1,12 @@
 CREATE SCHEMA "dict";
 --> statement-breakpoint
+-- 검색용 생성 열(search_extra)의 계산 함수(D-030) — 영문명 · 설명 · 이음동의어 · 금칙어를 공백을 지워 줄바꿈으로 잇는다(빈 값은 건너뜀).
+--   IMMUTABLE(생성 열 조건 — array_to_string은 STABLE이라 식에 바로 쓸 수 없다, text[]의 출력은 바뀌지 않는다) · search_path 고정.
+--   줄바꿈은 검색어에 올 수 없어(제어 문자 거부 — normalizeSearchQuery) 값 경계를 넘는 일치가 생기지 않는다.
+CREATE FUNCTION "dict"."search_extra_of"(eng text, description text, synonyms text[], forbidden text[]) RETURNS text
+  LANGUAGE sql IMMUTABLE PARALLEL SAFE SET search_path = pg_catalog
+  AS $$ SELECT replace(concat_ws(chr(10), nullif(eng, ''), nullif(description, ''), nullif(array_to_string(synonyms, chr(10)), ''), nullif(array_to_string(forbidden, chr(10)), '')), ' ', '') $$;
+--> statement-breakpoint
 CREATE TABLE "dict"."code_values" (
 	"code_id" text NOT NULL,
 	"value" text NOT NULL,
@@ -249,6 +256,16 @@ CREATE INDEX "words_name_prefix" ON "dict"."words" USING btree ("name" text_patt
 CREATE INDEX "words_abbr_prefix" ON "dict"."words" USING btree ("abbr" text_pattern_ops);--> statement-breakpoint
 CREATE INDEX "words_chosung_prefix" ON "dict"."words" USING btree ("chosung" text_pattern_ops);--> statement-breakpoint
 CREATE INDEX "words_sort" ON "dict"."words" USING btree ("name","id");--> statement-breakpoint
+ALTER TABLE "dict"."codes" ADD COLUMN "search_extra" text GENERATED ALWAYS AS (dict.search_extra_of(eng, description, synonyms, forbidden)) STORED;--> statement-breakpoint
+ALTER TABLE "dict"."domains" ADD COLUMN "search_extra" text GENERATED ALWAYS AS (dict.search_extra_of(eng, description, synonyms, forbidden)) STORED;--> statement-breakpoint
+ALTER TABLE "dict"."entity_terms" ADD COLUMN "search_extra" text GENERATED ALWAYS AS (dict.search_extra_of(eng, description, synonyms, forbidden)) STORED;--> statement-breakpoint
+ALTER TABLE "dict"."terms" ADD COLUMN "search_extra" text GENERATED ALWAYS AS (dict.search_extra_of(eng, description, synonyms, forbidden)) STORED;--> statement-breakpoint
+ALTER TABLE "dict"."words" ADD COLUMN "search_extra" text GENERATED ALWAYS AS (dict.search_extra_of(eng, description, synonyms, forbidden)) STORED;--> statement-breakpoint
+CREATE INDEX "codes_extra_trgm" ON "dict"."codes" USING gin ("search_extra" gin_trgm_ops);--> statement-breakpoint
+CREATE INDEX "domains_extra_trgm" ON "dict"."domains" USING gin ("search_extra" gin_trgm_ops);--> statement-breakpoint
+CREATE INDEX "entity_terms_extra_trgm" ON "dict"."entity_terms" USING gin ("search_extra" gin_trgm_ops);--> statement-breakpoint
+CREATE INDEX "terms_extra_trgm" ON "dict"."terms" USING gin ("search_extra" gin_trgm_ops);--> statement-breakpoint
+CREATE INDEX "words_extra_trgm" ON "dict"."words" USING gin ("search_extra" gin_trgm_ops);--> statement-breakpoint
 -- dict 스키마 권한(T-P1-17 규칙 — 0002는 새 스키마에 기본 권한을 주지 않는다. 새 업무 스키마의 USAGE · 기본 권한은 그 스키마를 만드는 마이그레이션에서 준다).
 --   소유 = neodb_owner(이 마이그레이션을 실행하는 계정). 앱(neodb_app) = USAGE + 표 SELECT · INSERT · UPDATE · DELETE + 시퀀스 USAGE · SELECT(iam과 같은 수준),
 --   읽기 전용(neodb_ro) = USAGE + SELECT, 백업(neodb_backup) · PUBLIC = 없음. 먼저 회수하고 허용분만 재부여 옵션 없이 준다(0002와 같은 순서).
@@ -266,4 +283,7 @@ ALTER DEFAULT PRIVILEGES FOR ROLE neodb_owner IN SCHEMA dict REVOKE ALL ON SEQUE
 ALTER DEFAULT PRIVILEGES FOR ROLE neodb_owner IN SCHEMA dict REVOKE ALL ON FUNCTIONS FROM PUBLIC, neodb_app, neodb_ro, neodb_backup;--> statement-breakpoint
 ALTER DEFAULT PRIVILEGES FOR ROLE neodb_owner IN SCHEMA dict GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO neodb_app;--> statement-breakpoint
 ALTER DEFAULT PRIVILEGES FOR ROLE neodb_owner IN SCHEMA dict GRANT USAGE, SELECT ON SEQUENCES TO neodb_app;--> statement-breakpoint
-ALTER DEFAULT PRIVILEGES FOR ROLE neodb_owner IN SCHEMA dict GRANT SELECT ON TABLES TO neodb_ro;
+ALTER DEFAULT PRIVILEGES FOR ROLE neodb_owner IN SCHEMA dict GRANT SELECT ON TABLES TO neodb_ro;--> statement-breakpoint
+-- 생성 열 계산 함수: 앱 계정이 dict 표에 쓰면 PostgreSQL이 이 함수를 부른다 — 실행 권한은 앱 계정에만(0002 전역 회수 뒤 필요한 함수만 따로)
+REVOKE ALL ON FUNCTION "dict"."search_extra_of"(text, text, text[], text[]) FROM PUBLIC;--> statement-breakpoint
+GRANT EXECUTE ON FUNCTION "dict"."search_extra_of"(text, text, text[], text[]) TO neodb_app;
