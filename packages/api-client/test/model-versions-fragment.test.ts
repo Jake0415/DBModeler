@@ -193,6 +193,12 @@ describe('model-versions 계약 조각 — operation · x-perm · x-errors', () 
       expect(d, id).toMatch(/끝난 문서\(반려 · 회수 · 완료\) = 신청자 · 결재선 · 참조자\(cc\) · 조회 범위 안 appr\.viewall 권한자/);
       expect(d, id).not.toMatch(/반려 · 회수 사본\(ended\)은 그 결재 문서를 볼 수 있는 사람\(신청자 · 결재선/);
       expect(d, id).not.toMatch(/끝난 문서 = 조회 범위\)/);
+      // [TP2601b-R1-01] 결재선 = rules onLine 그대로 — appr.da는 결재선과 무관, appr.final은 결재선에 final이 있거나 결재선 기록이 없을 때, appr.biz는 결재선에 biz가 있을 때
+      expect(d, id).toMatch(/열람 판정은 rules canUserSeeDoc과 같다/);
+      expect(d, id).toMatch(/appr\.da 권한자\(결재선 기록과 무관\)/);
+      expect(d, id).toMatch(/appr\.final 권한자\(결재선에 final이 있거나 결재선 기록이 없을 때\)/);
+      expect(d, id).toMatch(/appr\.biz 권한자\(결재선에 biz가 있을 때\)/);
+      expect(d, id).not.toMatch(/그 문서 결재선 단계\(appr\.da · appr\.biz · appr\.final\)의 결재 권한자/);
     }
   });
 
