@@ -45,12 +45,17 @@ export function useMemoryPort(opts: MemoryPortOptions = {}) {
 /** React Flow가 jsdom에서 그리려면 필요한 가짜 */
 export function installFlowFakes(): void {
   const g = globalThis as unknown as Record<string, unknown>;
-  if (!g.ResizeObserver)
-    g.ResizeObserver = class {
-      observe() {}
-      unobserve() {}
-      disconnect() {}
-    };
+  // 크기를 재면 바로 알린다(React Flow는 잰 노드만 보이게 그린다)
+  g.ResizeObserver = class {
+    constructor(private cb: (e: unknown[]) => void) {}
+    observe(el: Element) {
+      this.cb([{ target: el, contentRect: { width: 1200, height: 800 } }]);
+    }
+    unobserve() {}
+    disconnect() {}
+  };
+  for (const [k, v] of [['offsetWidth', 240], ['offsetHeight', 120]] as const)
+    Object.defineProperty(HTMLElement.prototype, k, { configurable: true, get: () => v });
   g.DOMMatrixReadOnly = class {
     m22 = 1;
     constructor(t?: string) {

@@ -127,7 +127,7 @@ export function createDocView(doc: Y.Doc): DocView {
       else if (t === (memos as unknown)) memoCh = true;
     }
     // 최상위 entities 맵에서 키가 바뀐 경우(새 엔터티 · 통째 교체)
-    tx.changed.get(ents as unknown as Y.AbstractType<Y.YEvent<never>>)?.forEach((k) => k && touched.add(k));
+    (tx.changed as Map<unknown, Set<string | null>>).get(ents)?.forEach((k) => k && touched.add(k));
     if (!touched.size && !relCh && !viewCh && !memoCh) return;
     let entsChanged = false;
     for (const id of touched) {

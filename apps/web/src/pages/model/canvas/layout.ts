@@ -62,5 +62,16 @@ export async function runLayout(
 export async function workerEngine(): Promise<LayoutEngine> {
   const [{ default: ELK }, { default: workerUrl }] = await Promise.all([import('elkjs/lib/elk-api.js'), import('elkjs/lib/elk-worker.min.js?url')]);
   const elk = new ELK({ workerUrl });
-  return { layout: (g) => elk.layout(g as never) as Promise<ElkNode>, terminate: () => elk.terminateWorker() };
+  return { layout: (g) => elk.layout(g as never) as unknown as Promise<ElkNode>, terminate: () => elk.terminateWorker() };
+}
+
+let factory: () => Promise<LayoutEngine> = workerEngine;
+/** 지금 쓰는 엔진 — 시험은 동기 엔진(elk.bundled)을 끼운다 */
+export const layoutEngine = (): Promise<LayoutEngine> => factory();
+export function setLayoutEngineFactory(f: () => Promise<LayoutEngine>): () => void {
+  const prev = factory;
+  factory = f;
+  return () => {
+    factory = prev;
+  };
 }

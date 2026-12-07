@@ -1,0 +1,768 @@
+/**
+ * 모델 화면(SC-31 · /model) — 목업 docs/ux/mockups/model.html. 캔버스 · 엔터티/속성 편집 · IE 표기 · 표시 단계 · 자동 배치 · 300 엔터티.
+ * - 영역: ?area= (없거나 모르면 편집할 수 있는 첫 영역, 없으면 첫 영역 — BH-model-001). 범위 밖 = areasGet 403 → 오류 화면(002).
+ * - 문서: collabPort로 연 로컬 Y.Doc — 모든 쓰기는 edits.ts(transactAtomic · LOCAL). 실제 서버 연결은 T-P2-406w.
+ * - 권한: canUser 하나(modelRules.editAccessOf) + 편집을 시작할 때마다 실행 시점 확인(guard — 426 ~ 433).
+ * - ?perf=<n>&rels=<m>: 메모리 생성 모델 · ‘속도 측정 · 저장 안 함’ · window.__perf(첫 그림 · 프레임 시간).
+ */
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react';
+import { Navigate, useLocation, useNavigate } from 'react-router';
+import { ReactFlowProvider } from '@xyflow/react';
+import * as Y from 'yjs';
+import type { Area, DictSearchItem, System } from '@neodb/api-client';
+import { canUser } from '@neodb/rules';
+import { useApi, useMeData, useToday } from '../../context';
+import { meToActor, rulesCtxFor } from '../../session/access';
+import { useToast, type ToastAction } from '../../shell/Toast';
+import { viewportWidth } from '../../shell/treeMin';
+import { useDocTitle } from '../useDocTitle';
+import { AreaFail, useAreaSystem } from '../ddl/AreaHead';
+import { CatalogError, useAreas, useSystems } from '../system/useCatalog';
+import { josa } from '../system/areaRules';
+import { Canvas, type CanvasHandle } from './canvas/Canvas';
+import { CANCELLED, layoutEngine, runLayout } from './canvas/layout';
+import { NodeActionsContext, type NodeActions } from './canvas/nodeCtx';
+import { PENDING, positionsOf, snap, toFlow, type Layout } from './canvas/toFlow';
+import { readCvDensity, type LodSel } from './canvas/lod';
+import { LOCAL, collabPort, docName, memoryPort, type ModelSession, type Participant } from './collabPort';
+import { DeleteEntityDialog } from './DeleteEntityDialog';
+import { createDocView } from './docView';
+import * as ed from './edits';
+import { registerModelExtensions } from './ext';
+import { ModelHead } from './ModelHead';
+import { editAccessOf, lockToast, parseModelSearch, pickArea, runtimeBlock } from './modelRules';
+import { makePerfSnapshot } from './perfModel';
+import { RightPanel } from './panel/RightPanel';
+import { bannerItems, toolbarItems, type ModelActions, type ModelCtx, type Tool } from './registry';
+import { ConfirmDialog } from '../../shell/ConfirmDialog';
+import '@xyflow/react/dist/base.css';
+import '../../styles/model.css';
+
+registerModelExtensions();
+
+const jr = (w: string, p: '을/를' | '이/가' | '은/는') => josa(w, p).slice(w.length);
+const SINGLE_KEYS = 'neodb-single-keys';
+const singleKeysOn = () => {
+  try {
+    return (localStorage.getItem(SINGLE_KEYS) ?? '1') === '1';
+  } catch {
+    return true;
+  }
+};
+
+/* ---------- 영역 고르기 ---------- */
+export function ModelPage() {
+  const loc = useLocation();
+  const search = useMemo(() => parseModelSearch(loc.search), [loc.search]);
+  const { area, system, error, retry } = useAreaSystem(search.area);
+  const unknown = !search.area || (error instanceof CatalogError && error.status === 404);
+  if (unknown) return <AreaPicker />;
+  if (error) return <AreaFail error={error} onRetry={retry} what={`${system?.name ?? area?.systemCode ?? '이 시스템'} 모델`} />;
+  if (!area || !system) return <div className="page" id="content" aria-busy="true" />;
+  return <ModelScreen key={area.id} area={area} system={system} />;
+}
+
+/** area가 없거나 모를 때 — 편집할 수 있는 첫 영역(없으면 첫 영역)으로 주소를 바꾼다 */
+function AreaPicker() {
+  const me = useMeData();
+  const today = useToday();
+  const systems = useSystems();
+  const actor = meToActor(me);
+  const ctx = rulesCtxFor(actor, today);
+  const list = systems.data ?? [];
+  const sys = list.find((s) => canUser(ctx, actor, 'model.edit', { system: s.code })) ?? list[0] ?? null;
+  const areas = useAreas(sys?.code ?? null);
+  if (systems.error) return <AreaFail error={systems.error} onRetry={() => void systems.refetch()} what="모델" />;
+  if (areas.error) return <AreaFail error={areas.error} onRetry={() => void areas.refetch()} what={`${sys?.name ?? ''} 모델`} />;
+  if (systems.data && !sys) return <div className="page vempty">열 수 있는 업무 영역이 없습니다</div>;
+  if (!areas.data) return <div className="page" id="content" aria-busy="true" />;
+  const pick = pickArea(areas.data, (a) => !a.off && a.version.state === 'edit' && !!sys && canUser(ctx, actor, 'model.edit', { system: sys.code }));
+  if (!pick) return <div className="page vempty">열 수 있는 업무 영역이 없습니다</div>;
+  return <Navigate to={`/model?area=${encodeURIComponent(pick.id)}`} replace />;
+}
+
+/* ---------- 세션 열기 ---------- */
+function ModelScreen({ area, system }: { area: Area; system: System }) {
+  const loc = useLocation();
+  const search = useMemo(() => parseModelSearch(loc.search), [loc.search]);
+  const me = useMeData();
+  const [session, setSession] = useState<ModelSession | null>(null);
+  const perf = search.perf;
+  useEffect(() => {
+    const meta = { systemCode: system.code, area: area.id, ver: area.version.ver };
+    const port = perf ? memoryPort({ seed: makePerfSnapshot(perf, search.rels ?? 0, area.id), perf: true }) : collabPort();
+    const s = port.open(docName(area.id, area.version.ver), meta, { id: me.id, name: me.name });
+    setSession(s);
+    return () => s.close();
+    // 영역 · 버전 · 측정 모드가 바뀔 때만 다시 연다
+  }, [area.id, area.version.ver, perf]);
+  useDocTitle(`모델 · ${area.name} · NeoDB`);
+  if (!session) return <div className="page" id="content" aria-busy="true" />;
+  return (
+    <ReactFlowProvider>
+      <ModelEditor key={session.name + (perf ?? '')} session={session} area={area} system={system} focus={search.focus} focusAttr={search.attr} perf={!!perf} />
+    </ReactFlowProvider>
+  );
+}
+
+/** 속도 측정 — 첫 그림(ms)을 window.__perf.first에 */
+const recordFirst = (ms: number) => {
+  const w = window as unknown as { __perf?: { first: number | null; frames: number[] } };
+  w.__perf ??= { first: null, frames: [] };
+  w.__perf.first = ms;
+};
+
+const useStore = <T,>(sub: (fn: () => void) => () => void, get: () => T) => useSyncExternalStore(sub, get, get);
+
+/* ---------- 편집기 ---------- */
+function ModelEditor({ session, area, system, focus, focusAttr, perf }: { session: ModelSession; area: Area; system: System; focus: string | null; focusAttr: number | null; perf: boolean }) {
+  const me = useMeData();
+  const today = useToday();
+  const api = useApi();
+  const toast = useToast();
+  const nav = useNavigate();
+  const doc = session.doc;
+  const view = useMemo(() => createDocView(doc), [doc]);
+  useEffect(() => () => view.destroy(), [view]);
+  const items = useStore(view.subscribe, view.get);
+  const state = useStore(session.subscribe, session.getState);
+  const um = useMemo(() => ed.createUndo(doc), [doc]);
+  const [, bump] = useState(0);
+  useEffect(() => {
+    const f = () => bump((n) => n + 1);
+    um.on('stack-item-added', f);
+    um.on('stack-item-popped', f);
+    return () => {
+      um.off('stack-item-added', f);
+      um.off('stack-item-popped', f);
+      um.destroy();
+    };
+  }, [um]);
+
+  const lockRo = state.lock ? '이 탭에서는 더 편집할 수 없습니다 — 새로고침하세요' : null;
+  const access = editAccessOf({ me, today, system, area, readOnly: state.readOnly ?? lockRo, lock: state.lock });
+  const canEdit = access.state === 'show';
+
+  const [tool, setToolRaw] = useState<Tool>('select');
+  const [selected, setSelected] = useState<string | null>(null);
+  const [selAttr, setSelAttr] = useState<string | null>(null);
+  const [rename, setRename] = useState<string | null>(null);
+  const [attrEdit, setAttrEditRaw] = useState<{ eid: string; aid: string | null; pk?: boolean; seq?: number } | null>(null);
+  const attrSeq = useRef(0);
+  /** 새 행은 열 때마다 새 입력 칸(순번) */
+  const setAttrEdit = (v: { eid: string; aid: string | null; pk?: boolean } | null) => setAttrEditRaw(v ? { ...v, seq: ++attrSeq.current } : null);
+  const [pending, setPending] = useState<{ x: number; y: number } | null>(null);
+  const [drag, setDrag] = useState<ReadonlyMap<string, { x: number; y: number }>>(new Map());
+  const [fresh, setFresh] = useState<ReadonlyMap<string, string>>(new Map());
+  const [hint, setHint] = useState('');
+  const [live, setLive] = useState('');
+  const narrow = viewportWidth() < 1920;
+  const [panel, setPanel] = useState({ open: !narrow, pinned: false, wide: false });
+  const [lodSel, setLodSel] = useState<LodSel>('auto');
+  const [layout] = useState<Layout>('L');
+  const [viewId] = useState('all');
+  const [delAsk, setDelAsk] = useState<string | null>(null);
+  const [layoutAsk, setLayoutAsk] = useState(false);
+  const [layoutBusy, setLayoutBusy] = useState(false);
+  const [banOpen, setBanOpen] = useState(() => {
+    try {
+      return localStorage.getItem(`neodb-ban-open-${me.id}`) === '1';
+    } catch {
+      return false;
+    }
+  });
+  const layoutCtl = useRef<{ ctl: AbortController; why: 'user' | 'view' } | null>(null);
+  const canvas = useRef<CanvasHandle>(null);
+  const cvRef = useRef<HTMLDivElement>(null);
+  const lastOrigin = useRef<unknown>(null);
+  const prevItems = useRef(items);
+
+  const editing = useMemo(() => new Map<string, Participant>(state.others.filter((o) => o.editing && o.mode === 'edit').map((o) => [o.editing!, o])), [state.others]);
+  const reload = useCallback(() => window.location.reload(), []);
+
+  /* ----- 실행 시점 확인 ----- */
+  const guard = (): boolean => {
+    const msg = runtimeBlock(access, state.lock);
+    if (!msg) return true;
+    const acts: ToastAction[] = state.lock ? [{ label: '새로고침', fn: reload }] : [];
+    toast(msg, state.lock || access.state === 'dim' ? 'danger' : 'info', acts);
+    return false;
+  };
+  /** 실행 취소 단추가 붙은 편집 토스트 — 그 편집이 아직 마지막일 때만 되돌린다(BH-model-120) */
+  const edited = (text: string) => {
+    const item = um.undoStack[um.undoStack.length - 1];
+    toast(text, 'success', [
+      {
+        label: '실행 취소',
+        fn: () => {
+          if (!item || um.undoStack[um.undoStack.length - 1] !== item) return toast('이후에 다른 편집이 있어 이 작업만 따로 되돌릴 수 없습니다 — Ctrl+Z로 차례대로 되돌리세요', 'info');
+          um.undo();
+        },
+      },
+    ]);
+  };
+  const select = (id: string | null) => {
+    setSelected(id);
+    setSelAttr(null);
+    session.setLocal({ selected: id, editing: null });
+    if (narrow) setPanel((p) => (id ? { ...p, open: true } : p.pinned ? p : { ...p, open: false }));
+  };
+  const setTool = (t: Tool) => {
+    if (t !== 'select' && !guard()) return setToolRaw('select');
+    setToolRaw(t);
+    setHint(t === 'entity' ? '엔터티를 놓을 곳을 클릭하세요 · Enter = 보이는 곳 가운데 · Esc 취소' : t === 'memo' ? '메모를 놓을 곳을 클릭하세요' : '');
+    cvRef.current?.focus({ preventScroll: true });
+  };
+  const undo = () => {
+    if (!guard()) return;
+    if (!um.undo()) return toast('되돌릴 내 편집이 없습니다', 'info');
+    select(null);
+    toast('내 편집 1건을 되돌렸습니다 · 다른 사람의 편집은 그대로입니다', 'success');
+  };
+  const redo = () => {
+    if (!guard()) return;
+    if (!um.redo()) return toast('다시 실행할 편집이 없습니다', 'info');
+    toast('되돌린 편집을 다시 실행했습니다', 'success');
+  };
+  const startAttr = (eid: string) => {
+    if (!guard()) return;
+    const e = items.entities.find((x) => x.id === eid);
+    if (e?.ref) return toast(`‘${e.name}’${jr(e.name, '은/는')} 공통 영역의 참조 엔터티입니다 — 원본(공통)에서만 수정할 수 있습니다`, 'info');
+    if (selected !== eid) select(eid);
+    setAttrEdit({ eid, aid: null });
+  };
+  const askDelete = (id: string) => {
+    if (!guard()) return;
+    setDelAsk(id);
+  };
+  /** 보이는 곳 가운데의 빈 자리 — 겹치면 대각선으로 비켜(BH-model-150) */
+  const freeSpot = () => {
+    const c = canvas.current?.visibleCenter() ?? { x: 200, y: 200 };
+    const taken = [...positionsOf(items, viewId).values()];
+    let p = { x: snap(c.x - 100), y: snap(c.y - 60) };
+    for (let i = 0; i < 50 && taken.some((t) => Math.abs(t.x - p.x) < 40 && Math.abs(t.y - p.y) < 40); i++) p = { x: p.x + 32, y: p.y + 32 };
+    return p;
+  };
+  const placeEntity = (p: { x: number; y: number }) => {
+    if (!guard()) return;
+    setPending({ x: snap(p.x), y: snap(p.y) });
+    setToolRaw('select');
+    setHint('엔터티 이름을 입력하세요 · Enter 다음(식별자) · Esc 취소');
+  };
+  const reconnect = async () => {
+    const r = await session.reconnect();
+    if (!r.n) toast('다시 연결했습니다 — 끊긴 동안 내 편집이 없어 그대로입니다', 'success');
+    else if (r.ok) toast(`다시 연결했습니다 — 끊긴 동안 내 편집 ${r.n}건을 서버에 저장했습니다`, 'success');
+    else toast(`다시 연결했지만 서버에 저장하지 못했습니다(${r.why ?? '서버 저장 실패'}) — 편집은 화면에 있습니다. [다시 시도]를 누르세요`, 'danger');
+  };
+  const retrySave = () => {
+    if (session.retry()) toast('저장했습니다', 'success');
+  };
+  const autoLayout = () => {
+    if (!guard() || layoutBusy) return;
+    setLayoutAsk(true);
+  };
+  const runAutoLayout = async () => {
+    setLayoutAsk(false);
+    const ctl = new AbortController();
+    layoutCtl.current = { ctl, why: 'user' };
+    setLayoutBusy(true);
+    toast(`자동 배치 계산 중 — 엔터티 ${items.entities.length}개 · 별도 작업자에서 계산해 편집은 막지 않습니다`, 'info', [{ label: '취소', fn: () => ctl.abort() }]);
+    try {
+      const engine = await layoutEngine();
+      const pos = await runLayout(engine, items, (id) => {
+        const b = canvas.current?.boxOf(id);
+        return b ? { w: b.w, h: b.h } : { w: 240, h: 160 };
+      }, ctl.signal);
+      if (!guard()) return;
+      ed.setPositions(doc, viewId, pos);
+      toast('계층 자동 배치를 적용했습니다 · 모든 접속자에게 반영 · Ctrl+Z로 되돌리기', 'success');
+    } catch (err) {
+      if (err instanceof Error && err.message === CANCELLED)
+        toast(layoutCtl.current?.why === 'view' ? '보기가 바뀌어 자동 배치를 취소했습니다 — 위치는 그대로입니다' : '자동 배치를 취소했습니다 — 위치는 그대로입니다', 'info');
+      else toast('자동 배치를 계산하지 못했습니다 — 위치는 그대로입니다', 'danger');
+    } finally {
+      layoutCtl.current = null;
+      setLayoutBusy(false);
+    }
+  };
+  // 보기 · 배치가 바뀌면 계산 중인 자동 배치를 취소(BH-model-107)
+  useEffect(() => {
+    const c = layoutCtl.current;
+    if (c) {
+      c.why = 'view';
+      c.ctl.abort();
+    }
+  }, [viewId, layout]);
+
+  /* ----- 문서 갱신 따라가기: 다른 사람이 더한 속성(BH-model-146) ----- */
+  useEffect(() => {
+    const f = (tx: Y.Transaction) => {
+      lastOrigin.current = tx.origin;
+    };
+    doc.on('afterTransaction', f);
+    return () => doc.off('afterTransaction', f);
+  }, [doc]);
+  useEffect(() => {
+    const prev = prevItems.current;
+    prevItems.current = items;
+    if (prev === items || lastOrigin.current === LOCAL) return;
+    const before = new Map(prev.entities.map((e) => [e.id, new Set(e.attrs.map((a) => a.id))]));
+    const add = new Map<string, string>();
+    for (const e of items.entities) {
+      const b = before.get(e.id);
+      if (!b) continue; // 새 엔터티는 속성 알림 없음
+      const added = e.attrs.filter((a) => !b.has(a.id));
+      if (!added.length) continue;
+      add.set(e.id, added.map((a) => a.id).join(','));
+      const who = editing.get(e.id)?.name ?? '다른 사람';
+      toast(`${josa(who, '이/가')} ‘${e.name}’에 ‘${added[0]!.name}’${added.length > 1 ? ` 외 ${added.length - 1}개` : ''}을 추가했습니다`, 'info');
+    }
+    if (add.size) setFresh(add);
+  }, [items, editing, toast]);
+
+  /* ----- 포트 알림: 잠김 · 저장 실패(BH-model-030 · 032 ~ 035) ----- */
+  const lockKey = state.lock ? `${state.lock.reason}:${state.lock.ver ?? ''}` : '';
+  useEffect(() => {
+    if (!state.lock) return;
+    // 서버가 확인하지 않은 내 편집이 있으면 그 편집의 처리(032 ~ 035), 없으면 상태가 바뀌었다는 안내(426 · 428)
+    const text = state.unsaved > 0 ? lockToast(state.lock, area.version.ver, state.kept) : runtimeBlock(access, state.lock)!;
+    toast(text, 'danger', [{ label: '새로고침', fn: reload }]);
+    // 잠김 사유가 바뀔 때 한 번
+  }, [lockKey]);
+  const failed = state.save.retry;
+  useEffect(() => {
+    if (!failed) return;
+    const keep = state.kept ? '이 브라우저에 복구 사본으로 보관했습니다(마이페이지 › 복구 사본)' : '이 브라우저에도 보관하지 못했습니다 — 편집은 이 화면에만 있습니다';
+    toast(`서버에 저장하지 못했습니다 — 편집은 화면에 있고 ${keep}. [다시 시도]를 누르세요`, 'danger', [{ label: '다시 시도', fn: retrySave }]);
+  }, [failed]);
+  // 열 때 한 번 — 사용 중지 영역 안내(BH-model-003)
+  const openToast = access.state === 'dim' ? access.openToast : undefined;
+  useEffect(() => {
+    if (openToast) toast(openToast, 'info');
+  }, []);
+  // ?focus=<엔터티>&attr=<순번>(BH-model-009)
+  const focused = useRef(false);
+  useEffect(() => {
+    if (focused.current || !focus) return;
+    const e = items.entities.find((x) => x.id === focus);
+    if (!e) return;
+    focused.current = true;
+    setSelected(e.id);
+    setPanel((p) => ({ ...p, open: true }));
+    if (focusAttr) setSelAttr(e.attrs[focusAttr - 1]?.id ?? null);
+    setTimeout(() => canvas.current?.center(e.id), 0);
+  }, [focus, focusAttr, items]);
+  // 캔버스 밀도(마이페이지 › 환경 — 여기서는 읽기만, BH-model-461)
+  useEffect(() => {
+    document.documentElement.dataset.cvDensity = readCvDensity(typeof localStorage === 'undefined' ? null : localStorage);
+  }, []);
+  // 속도 측정(?perf) — 프레임 시간
+  useEffect(() => {
+    if (!perf) return;
+    const w = window as unknown as { __perf?: { first: number | null; frames: number[] } };
+    w.__perf ??= { first: null, frames: [] };
+    let last = performance.now(), raf = 0;
+    const tick = (t: number) => {
+      w.__perf!.frames.push(t - last);
+      if (w.__perf!.frames.length > 600) w.__perf!.frames.shift();
+      last = t;
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [perf]);
+
+  /* ----- 노드 동작(값이 바뀌지 않는 문맥) ----- */
+  const live$ = useRef({ items, canEdit, tool, guard, select, startAttr, edited, attrEdit, rename, pending });
+  live$.current = { items, canEdit, tool, guard, select, startAttr, edited, attrEdit, rename, pending };
+  const nodeActions = useMemo<NodeActions>(() => {
+    const L = () => live$.current;
+    const entityOf = (id: string) => L().items.entities.find((e) => e.id === id);
+    const dragFrom = (key: string, start: { x: number; y: number }, ev: React.PointerEvent, done: (p: { x: number; y: number }) => void) => {
+      const z = canvas.current?.zoom() ?? 1;
+      const sx = ev.clientX, sy = ev.clientY;
+      let moved: { x: number; y: number } | null = null;
+      const move = (e: PointerEvent) => {
+        moved = { x: snap(start.x + (e.clientX - sx) / z), y: snap(start.y + (e.clientY - sy) / z) };
+        setDrag(new Map([[key, moved]]));
+      };
+      const up = () => {
+        window.removeEventListener('pointermove', move);
+        window.removeEventListener('pointerup', up);
+        setDrag(new Map());
+        if (moved && (moved.x !== start.x || moved.y !== start.y) && L().guard()) done(moved);
+      };
+      window.addEventListener('pointermove', move);
+      window.addEventListener('pointerup', up);
+    };
+    const panFrom = (ev: React.PointerEvent) => {
+      let x = ev.clientX, y = ev.clientY;
+      const move = (e: PointerEvent) => {
+        canvas.current?.panBy(e.clientX - x, e.clientY - y);
+        x = e.clientX;
+        y = e.clientY;
+      };
+      const up = () => {
+        window.removeEventListener('pointermove', move);
+        window.removeEventListener('pointerup', up);
+      };
+      window.addEventListener('pointermove', move);
+      window.addEventListener('pointerup', up);
+    };
+    return {
+      canEdit: () => L().canEdit,
+      headDown: (id, ev) => {
+        if (ev.button !== 0 || id === PENDING || L().rename === id || (ev.target as Element).closest('input')) return;
+        // 조회 전용은 엔터티 대신 화면이 움직인다(BH-model-139)
+        if (!L().canEdit || L().tool !== 'select') return panFrom(ev);
+        const start = positionsOf(L().items, 'all').get(id);
+        if (!start) return;
+        dragFrom(id, start, ev, (p) => ed.setPositions(doc, 'all', new Map([[id, p]])));
+      },
+      memoDown: (id, ev) => {
+        if (ev.button !== 0 || (ev.target as Element).closest('button')) return;
+        const m = L().items.memos.find((x) => x.id === id);
+        if (!m || !L().canEdit) return panFrom(ev);
+        dragFrom(`memo:${id}`, { x: m.x, y: m.y }, ev, (p) => ed.moveMemo(doc, id, p.x, p.y));
+      },
+      focusEntity: (id) => {
+        if (id !== PENDING) L().select(id);
+      },
+      clickEntity: (id) => {
+        if (id !== PENDING && L().tool === 'select') L().select(id);
+      },
+      renameStart: (id) => {
+        const e = entityOf(id);
+        if (!e || !L().guard()) return;
+        if (e.ref) return toast(`‘${e.name}’${jr(e.name, '은/는')} 공통 영역의 참조 엔터티입니다 — 원본(공통)에서만 수정할 수 있습니다`, 'info');
+        setRename(id);
+      },
+      renameCommit: (id, value) => {
+        setRename(null);
+        if (id === PENDING) return void createPending(value);
+        const e = entityOf(id);
+        if (!e || value.trim() === e.name || !value.trim()) return;
+        if (!L().guard()) return;
+        if (ed.renameEntity(doc, id, value)) toast('이름을 바꿨습니다 · 엔터티 용어를 다시 확인합니다', 'success');
+      },
+      renameCancel: (id) => {
+        setRename(null);
+        if (id === PENDING) {
+          setPending(null);
+          setHint('');
+          toast('엔터티 추가를 취소했습니다', 'info');
+        }
+      },
+      attrStart: (eid, aid) => {
+        if (!L().canEdit) return;
+        if (!L().guard()) return;
+        setAttrEdit({ eid, aid });
+      },
+      attrCommit: (eid, aid, value, o) => {
+        const ae = L().attrEdit;
+        setAttrEdit(null);
+        const name = value.trim();
+        if (!L().guard()) return;
+        if (aid === null) {
+          if (!name) return;
+          const t = o.term;
+          const pk = !!ae?.pk;
+          ed.addAttribute(doc, eid, { name, phys: t?.abbr ?? '', dom: t?.domainName ?? null, pk, nn: pk });
+          toast(t ? `‘${t.name}’ 용어를 적용했습니다 · ${t.abbr}` : '용어 없이 입력했습니다 — 미준수로 집계됩니다', t ? 'success' : 'info');
+          if (!o.shift) setAttrEdit({ eid, aid: null });
+          return;
+        }
+        const a = entityOf(eid)?.attrs.find((x) => x.id === aid);
+        if (!a || !name || (name === a.name && !o.term)) return;
+        ed.setAttr(doc, eid, aid, o.term ? { name, phys: o.term.abbr, dom: o.term.domainName } : { name });
+      },
+      attrCancel: () => setAttrEdit(null),
+      memoCommit: (id, text) => {
+        if (L().guard()) ed.setMemoText(doc, id, text);
+      },
+      memoDelete: (id) => {
+        if (!L().guard()) return;
+        ed.deleteMemo(doc, id, me.id);
+        toast('메모를 삭제했습니다 · Ctrl+Z', 'success');
+      },
+      search: async (q, similar) => {
+        const r = await api.call('dictionarySearchItems', { query: { q: similar ? q.slice(0, 2) : q, kind: 'term', limit: similar ? 40 : 30 } }).catch(() => null);
+        if (!r || !r.ok) return [];
+        const list: DictSearchItem[] = r.data.items;
+        return similar ? list.filter((t) => !t.name.includes(q)).slice(0, 20) : list;
+      },
+      candidate: (word) => toast(`‘${word}’${jr(word, '은/는')} 사전 화면에서 단어 후보로 등록합니다`, 'info', [{ label: '후보 등록 열기', fn: () => void nav(`/dictionary?q=${encodeURIComponent(word)}`) }]),
+    };
+    // 문맥은 한 번만 — 바뀌는 값은 live$로 읽는다
+  }, [doc]);
+
+  /** 새 엔터티 이름 확정 — 사전 엔터티 용어면 물리명 채움(151) · 없으면 153, 이어 식별자 입력 행 */
+  const createPending = async (value: string) => {
+    const p = live$.current.pending;
+    const name = value.trim();
+    setPending(null);
+    setHint('');
+    if (!p) return;
+    if (!name || name === '새엔터티') return toast('엔터티 추가를 취소했습니다', 'info');
+    if (!live$.current.guard()) return;
+    const r = await api.call('dictionarySearchItems', { query: { q: name, kind: 'entity-term', limit: 5 } }).catch(() => null);
+    const hit = r && r.ok ? r.data.items.find((t) => t.name === name && t.status === 'active') : undefined;
+    const id = ed.createEntity(doc, { name, phys: hit?.abbr ?? '', x: p.x, y: p.y });
+    live$.current.select(id);
+    setAttrEdit({ eid: id, aid: null, pk: true });
+    toast(hit ? `엔터티 용어 ‘${name}’${jr(name, '을/를')} 적용했습니다 · ${hit.abbr} — 식별자를 입력하세요` : `‘${name}’ 엔터티를 만들었습니다 — 식별자를 입력하세요 · 엔터티 용어는 [표준 맞추기]에서 신청합니다`, 'success');
+  };
+
+  /* ----- Flow 노드 ----- */
+  const flow = useMemo(() => toFlow(items, { viewId, layout, selected, editing, rename, attrEdit, pending, fresh }), [items, viewId, layout, selected, editing, rename, attrEdit, pending, fresh]);
+  const nodes = useMemo(() => (drag.size ? flow.nodes.map((n) => (drag.has(n.id) ? { ...n, position: drag.get(n.id)! } : n)) : flow.nodes), [flow, drag]);
+
+  /* ----- 키보드(캔버스 안에서만 — BH-model-229) ----- */
+  const DIRS: Record<string, [number, number, string]> = { ArrowLeft: [-1, 0, '왼쪽'], ArrowRight: [1, 0, '오른쪽'], ArrowUp: [0, -1, '위'], ArrowDown: [0, 1, '아래'] };
+  const nearest = (id: string, dx: number, dy: number): string | null => {
+    const pos = positionsOf(items, viewId);
+    const o = pos.get(id);
+    if (!o) return null;
+    let best: string | null = null, bd = Infinity;
+    for (const [k, p] of pos) {
+      if (k === id) continue;
+      const vx = p.x - o.x, vy = p.y - o.y;
+      const along = vx * dx + vy * dy;
+      if (along <= 0) continue;
+      const d = along + Math.abs(vx * dy + vy * dx) * 2;
+      if (d < bd) {
+        bd = d;
+        best = k;
+      }
+    }
+    return best;
+  };
+  const focusNode = (id: string) => requestAnimationFrame(() => document.getElementById(`n-${id}`)?.focus({ preventScroll: true }));
+  const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
+    const t = e.target as HTMLElement;
+    if (e.defaultPrevented || t.closest('input, textarea, select, button, a, [contenteditable="true"], .rpanel, .cv-toolbar, .cv-zoom, .menu, [role="dialog"]')) return;
+    const k = e.key, mod = e.ctrlKey || e.metaKey;
+    if (k === 'Escape') {
+      setToolRaw('select');
+      setHint('');
+      return;
+    }
+    if (mod) {
+      const lk = k.toLowerCase();
+      if (lk === 'z') return e.preventDefault(), e.shiftKey ? redo() : undo();
+      if (lk === 'y') return e.preventDefault(), redo();
+      if (k === '=' || k === '+') return e.preventDefault(), canvas.current?.zoomBy(1);
+      if (k === '-') return e.preventDefault(), canvas.current?.zoomBy(-1);
+      if (k === '0') return e.preventDefault(), canvas.current?.zoomTo(1);
+      return;
+    }
+    if (e.shiftKey && e.code === 'Digit1') return e.preventDefault(), canvas.current?.fitAll();
+    if (e.shiftKey && e.code === 'Digit2') {
+      e.preventDefault();
+      if (!selected || !canvas.current?.fitSel(selected)) toast('맞출 엔터티를 먼저 고르세요 · 전체 맞춤은 Shift+1', 'info');
+      return;
+    }
+    const dir = DIRS[k];
+    if (dir && selected) {
+      e.preventDefault();
+      if (e.shiftKey) {
+        if (!guard()) return;
+        const p = positionsOf(items, viewId).get(selected)!;
+        ed.setPositions(doc, viewId, new Map([[selected, { x: p.x + dir[0] * 16, y: p.y + dir[1] * 16 }]]));
+        return;
+      }
+      const n = nearest(selected, dir[0], dir[1]);
+      if (!n) return setLive(`${dir[2]}에 엔터티가 없습니다`);
+      select(n);
+      canvas.current?.ensureVisible(n);
+      focusNode(n);
+      return;
+    }
+    if (k === 'Enter' && e.altKey && selected) return e.preventDefault(), startAttr(selected);
+    if (k === 'Enter') {
+      e.preventDefault();
+      if (tool === 'entity') return placeEntity(freeSpot());
+      if (selected) return startAttr(selected);
+      return;
+    }
+    if (k === 'Insert' && selected) return e.preventDefault(), startAttr(selected);
+    if (k === 'F2' && selected) return e.preventDefault(), nodeActions.renameStart(selected);
+    if ((k === 'Delete' || k === 'Backspace') && selected) return e.preventDefault(), askDelete(selected);
+    if (!singleKeysOn() || e.altKey) return;
+    const lk = k.toLowerCase();
+    if (lk === 'v') setTool('select');
+    else if (lk === 'e') setTool('entity');
+    else if (lk === 'm') setTool('memo');
+  };
+
+  /* ----- 확장 문맥 ----- */
+  const actions: ModelActions = {
+    setTool,
+    select,
+    guard,
+    setLayout: () => {},
+    setView: () => {},
+    toast: (t, type) => toast(t, type),
+    undo,
+    redo,
+    autoLayout,
+    reconnect: () => void reconnect(),
+    startAttr,
+    renameAttr: (eid, aid) => nodeActions.attrStart(eid, aid),
+    selectAttr: setSelAttr,
+    edited,
+  };
+  const ctx: ModelCtx = { me, area, system, doc, session, state, items, access, layout, viewId, tool, selected, selAttr, layoutBusy, canUndo: um.undoStack.length > 0, canRedo: um.redoStack.length > 0, actions };
+  const banners = bannerItems.map((b) => ({ id: b.id, el: b.render(ctx) })).filter((b) => b.el);
+  const shownBanners = banners.length > 1 && !banOpen ? banners.slice(0, 1) : banners;
+  const selEnt = items.entities.find((e) => e.id === selected);
+  const delEnt = delAsk ? items.entities.find((e) => e.id === delAsk) : undefined;
+  const others = state.others.filter((o) => o.mode === 'edit');
+  const empty = !items.entities.length && !pending;
+
+  return (
+    <div id="content" className={`page${access.state !== 'show' ? ' viewonly' : ''}`}>
+      <ModelHead me={me} area={area} system={system} state={state} access={access} onRetry={retrySave} />
+      <div className="compbar">
+        <span className="grow" />
+        <span className="caption faint" id="sel-info">
+          {selEnt ? `선택: ${selEnt.name}` : '선택 없음'}
+        </span>
+      </div>
+      <div className="page-body">
+        <div id="cv" ref={cvRef} tabIndex={0} className={`tool-${tool}${state.conn === 'offline' ? ' offline' : ''}`} onKeyDown={onKey} aria-label="모델 캔버스">
+          <div className="cv-toolbar" role="toolbar" aria-label="캔버스 도구">
+            {toolbarItems.map((i) => (
+              <span key={i.id} style={{ display: 'contents' }}>
+                {i.render(ctx)}
+              </span>
+            ))}
+          </div>
+          {hint && (
+            <div className="cv-hint" id="hint" role="status" aria-live="polite">
+              {hint}
+            </div>
+          )}
+          {!panel.open && (
+            <button type="button" className="rp-tab" id="rp-tab" title="우측 패널 열기" style={{ display: 'flex' }} onClick={() => setPanel((p) => ({ ...p, open: true, pinned: !selected }))}>
+              ‹ 패널
+            </button>
+          )}
+          {banners.length > 0 && (
+            <div className={`cv-banner${banners.length > 1 && !banOpen ? ' min' : ''}`} id="cv-banner">
+              {shownBanners.map((b) => (
+                <span key={b.id} style={{ display: 'contents' }}>
+                  {b.el}
+                </span>
+              ))}
+              {banners.length > 1 && (
+                <div className="ban-ctl">
+                  <button
+                    type="button"
+                    className="btn sm ghost ban-more"
+                    onClick={() => {
+                      setBanOpen(!banOpen);
+                      try {
+                        localStorage.setItem(`neodb-ban-open-${me.id}`, banOpen ? '0' : '1');
+                      } catch {
+                        /* 기억 못 해도 화면은 바뀐다 */
+                      }
+                    }}
+                  >
+                    {banOpen ? '접기' : `외 ${banners.length - 1}건`}
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+          <NodeActionsContext.Provider value={nodeActions}>
+            <Canvas
+              ref={canvas}
+              nodes={nodes}
+              edges={flow.edges}
+              uid={me.id}
+              lodSel={lodSel}
+              onLodSel={setLodSel}
+              bannerH={banners.length ? 40 : 0}
+              onHint={(t) => toast(t, 'info')}
+              perf={perf ? recordFirst : undefined}
+              onPaneClick={(p) => {
+                if (tool === 'entity') return placeEntity(p);
+                if (tool === 'memo') {
+                  if (!guard()) return;
+                  ed.createMemo(doc, { text: '', x: snap(p.x), y: snap(p.y), view: viewId });
+                  setToolRaw('select');
+                  setHint('');
+                  return;
+                }
+                if (selected) select(null);
+              }}
+              onPaneDouble={(p) => {
+                if (tool === 'select' && canEdit) placeEntity(p);
+              }}
+            />
+          </NodeActionsContext.Provider>
+          {empty && (
+            <div className="vempty cv-start" id="cv-start">
+              {canEdit ? (
+                <>
+                  <b>아직 엔터티가 없습니다 — 어떻게 시작할까요?</b>
+                  <div className="cv-start-b">
+                    <a className="btn primary" href={`/import-excel?area=${encodeURIComponent(area.id)}`} onClick={(e) => (e.preventDefault(), void nav(`/import-excel?area=${encodeURIComponent(area.id)}`))}>
+                      모델 엑셀로 시작
+                    </a>
+                    <a className="btn" href={`/import?area=${encodeURIComponent(area.id)}`} onClick={(e) => (e.preventDefault(), void nav(`/import?area=${encodeURIComponent(area.id)}`))}>
+                      DDL로 시작
+                    </a>
+                    <button type="button" className="btn" id="cv-start-draw" onClick={() => setTool('entity')}>
+                      직접 그리기
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <b>아직 엔터티가 없습니다</b>
+              )}
+            </div>
+          )}
+          <div className="sr-only" aria-live="polite" id="cv-live">
+            {live}
+          </div>
+        </div>
+        {panel.open && <RightPanel ctx={ctx} wide={panel.wide} onWide={() => setPanel((p) => ({ ...p, wide: !p.wide }))} onClose={() => setPanel((p) => ({ ...p, open: false, pinned: false }))} />}
+      </div>
+      {delEnt && (
+        <DeleteEntityDialog
+          entity={delEnt}
+          items={items}
+          editor={editing.get(delEnt.id) ?? null}
+          onCancel={() => setDelAsk(null)}
+          onOk={(childFk) => {
+            setDelAsk(null);
+            if (!guard()) return;
+            const r = ed.removeEntity(doc, delEnt.id, me.id, childFk);
+            if (!r.ok) return;
+            select(null);
+            const fk = r.attrs.length || items.relations.filter((x) => x.from === delEnt.id).reduce((n, x) => n + x.fk.length, 0);
+            edited(`‘${delEnt.name}’${jr(delEnt.name, '을/를')} 삭제했습니다 · 관계 ${r.relations.length}${fk ? ` · FK ${fk} ${childFk === 'delete' ? '삭제' : '일반 속성으로 유지'}` : ''}`);
+          }}
+        />
+      )}
+      {layoutAsk && (
+        <ConfirmDialog
+          title="계층 자동 배치"
+          danger={false}
+          ok="자동 배치 적용"
+          onCancel={() => setLayoutAsk(false)}
+          onOk={() => void runAutoLayout()}
+          body={
+            <p>
+              엔터티 위치를 계층에 맞춰 다시 놓습니다.
+              {others.length > 0 && ` 접속 중인 ${others.length}명(${others.map((o) => o.name).join(', ')})의 화면도 같이 바뀝니다.`} 적용 뒤 Ctrl+Z로 되돌릴 수 있습니다.
+            </p>
+          }
+        />
+      )}
+    </div>
+  );
+}

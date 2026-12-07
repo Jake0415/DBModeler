@@ -1,0 +1,72 @@
+/**
+ * 모델 화면 머리 — 경로(시스템 / 영역) · 영역 화면 메뉴 · 버전 배지 #ver · 저장 상태 #savest · 접속자 #avs · [⋯] · #confirm-btn 자리(603).
+ * 저장 · 접속자는 포트 값으로만 그린다(BH-model-029 ~ 031 · 037 · 038). 603 자리: #ver(SnapBadge) · ⋯ 메뉴(ConfirmMoreItems) · #confirm-btn(ConfirmButton) — 603w가 꽂는다.
+ */
+import { Link } from 'react-router';
+import type { Area, Me, System } from '@neodb/api-client';
+import { DropMenu } from '../../shell/DropMenu';
+import { AreaCrumbs, AreaNav } from '../ddl/AreaHead';
+import type { SessionState } from './collabPort';
+import { presenceLabel, saveLabel, verBadge, type EditAccess } from './modelRules';
+
+export function ModelHead({ me, area, system, state, access, onRetry }: { me: Me; area: Area; system: System; state: SessionState; access: EditAccess; onRetry(): void }) {
+  const badge = verBadge(area.version);
+  const ro = access.state === 'show' || state.lock ? null : { ver: area.version.ver, state: area.version.state, tip: access.state === 'hidden' ? access.tip : access.reason };
+  const save = saveLabel(state.save, ro);
+  const locked = area.version.state !== 'edit';
+  const myMode = access.state === 'show' ? 'edit' : 'view';
+  const presence = presenceLabel(state.others, myMode, state.conn, locked);
+  const a = encodeURIComponent(area.id);
+  return (
+    <div className={`page-header${state.conn === 'offline' ? ' offline' : ''}`}>
+      <AreaCrumbs area={area} system={system} />
+      <h1 className="crumb" title={area.name}>
+        <b>{area.name}</b>
+      </h1>
+      <AreaNav area={area} here="model" snap={null} />
+      <span className="badge mono" id="ver" title={badge.title}>
+        {badge.text}
+      </span>
+      <span className={`savest${save.dot === 'err' ? ' err' : save.dot === 'kept' ? ' kept' : ''}`} id="savest" aria-live="polite" title={save.title} data-state={save.dot}>
+        {save.dot !== 'none' && <span className={`sdot ${save.dot}`} />}
+        {save.text}
+        {save.retry && (
+          <button type="button" className="btn sm" id="save-retry" onClick={onRetry}>
+            다시 시도
+          </button>
+        )}
+      </span>
+      <div className="avs" id="avs" title="이 업무 영역에 접속한 사람">
+        <span id="av-list">
+          <span className="av" style={{ background: 'var(--ds-gray-1000)' }} title={`${me.name} · ${myMode === 'edit' ? '편집 중' : '조회'}`}>
+            {me.name.slice(-2, -1) || me.name[0]}
+          </span>
+          {state.others.map((o) => (
+            <span key={o.id} className={`av${o.mode === 'view' ? ' view' : ''}`} style={o.mode === 'edit' ? { background: o.color } : undefined} title={`${o.name} · ${o.mode === 'edit' ? '편집 중' : '조회'}`}>
+              {o.name[0]}
+            </span>
+          ))}
+        </span>
+        <span className="cap" id="avcap">
+          {presence}
+        </span>
+      </div>
+      <div className="actions">
+        <DropMenu label="⋯" ariaLabel="더 보기" buttonClass="btn u-w-32 u-p-0 u-jc-c" wrapClass="u-rel" role="menu" menuLabel="더 보기">
+          {(close) => (
+            <>
+              <Link className="mi" role="menuitem" to={`/import-excel?area=${a}`} onClick={close}>
+                모델 엑셀 가져오기
+              </Link>
+              <Link className="mi" role="menuitem" to={`/import?area=${a}`} onClick={close}>
+                DDL 가져오기
+              </Link>
+              {/* 이미지 내보내기 · 확정본과 비교 · 작업본 기록 · 지운 항목 · 가져오기 취소는 이 작업 밖(자리만 — 603w · 후속). 확정본이 없으면 비교 항목은 없다(BH-model-044) */}
+            </>
+          )}
+        </DropMenu>
+        <span id="confirm-slot" hidden />
+      </div>
+    </div>
+  );
+}

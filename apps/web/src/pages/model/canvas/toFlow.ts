@@ -51,6 +51,16 @@ export interface EntityNodeData extends Record<string, unknown> {
   fk: string;
   sel: boolean;
   remote: Participant | null;
+  /** 이름 입력 칸이 열렸나 */
+  rename: boolean;
+  /** 속성 이름 입력 — 속성 id · 새 행 '+<순번>'(행마다 새 입력 칸) · 없음 null */
+  attrEdit: string | null;
+  /** 새 행이 식별자(PK)인가 */
+  attrPk: boolean;
+  /** 탭이 머무는 엔터티(선택된 것, 없으면 첫 엔터티 — BH-model-220) */
+  tab: boolean;
+  /** 다른 사람이 막 더한 속성 id(쉼표로 이음 — BH-model-146) */
+  fresh: string;
 }
 export interface MemoNodeData extends Record<string, unknown> {
   memo: MemoSnap;
@@ -70,7 +80,14 @@ export interface FlowOptions {
   hiddenRels?: ReadonlySet<string>;
   /** 끌고 있는 엔터티의 임시 위치(문서에 쓰기 전) */
   drag?: ReadonlyMap<string, { x: number; y: number }>;
+  /** 이름을 고치는 엔터티(새 엔터티 = PENDING) */
+  rename?: string | null;
+  attrEdit?: { eid: string; aid: string | null; pk?: boolean; seq?: number } | null;
+  /** 아직 문서에 없는 새 엔터티 자리(이름을 확정하면 만든다) */
+  pending?: { x: number; y: number } | null;
+  fresh?: ReadonlyMap<string, string>;
 }
+export const PENDING = '__new';
 
 export function memosIn(items: LiveItems, viewId: string): MemoSnap[] {
   return items.memos.filter((m) => m.view === viewId || (viewId === 'all' && m.view === null));
@@ -80,11 +97,20 @@ export function toFlow(items: LiveItems, o: FlowOptions): { nodes: Node[]; edges
   const pos = positionsOf(items, o.viewId);
   const fkOf = new Map<string, string[]>();
   for (const r of items.relations) for (const p of r.fk) fkOf.set(r.to, [...(fkOf.get(r.to) ?? []), p.child]);
+  const tabId = o.selected && pos.has(o.selected) ? o.selected : (items.entities[0]?.id ?? null);
   const nodes: Node[] = items.entities.map((e) => {
     const sel = e.id === o.selected;
-    const data: EntityNodeData = { entity: e, layout: o.layout, fk: (fkOf.get(e.id) ?? []).sort().join(','), sel, remote: o.editing.get(e.id) ?? null };
+    const ae = o.attrEdit && o.attrEdit.eid === e.id ? o.attrEdit : null;
+    const data: EntityNodeData = {
+      entity: e, layout: o.layout, fk: (fkOf.get(e.id) ?? []).sort().join(','), sel, remote: o.editing.get(e.id) ?? null,
+      rename: o.rename === e.id, attrEdit: ae ? (ae.aid ?? `+${ae.seq ?? 0}`) : null, attrPk: !!ae?.pk, tab: e.id === tabId, fresh: o.fresh?.get(e.id) ?? '',
+    };
     return { id: e.id, type: 'entity', position: o.drag?.get(e.id) ?? pos.get(e.id)!, data, selected: sel, draggable: false, selectable: false, focusable: false };
   });
+  if (o.pending) {
+    const data: EntityNodeData = { entity: { id: PENDING, name: '', phys: '', desc: '', ref: null, imp: null, attrs: [] }, layout: o.layout, fk: '', sel: true, remote: null, rename: true, attrEdit: null, attrPk: false, tab: false, fresh: '' };
+    nodes.push({ id: PENDING, type: 'entity', position: o.pending, data, draggable: false, selectable: false, focusable: false });
+  }
   for (const m of memosIn(items, o.viewId)) {
     const data: MemoNodeData = { memo: m };
     nodes.push({ id: `memo:${m.id}`, type: 'memo', position: o.drag?.get(`memo:${m.id}`) ?? { x: m.x, y: m.y }, data, draggable: false, selectable: false, focusable: false });
