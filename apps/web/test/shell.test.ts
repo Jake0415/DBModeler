@@ -98,11 +98,11 @@ describe('상단 바 — 권한별 메뉴', () => {
   });
 
   it('지금 화면의 메뉴는 켜짐(on) + aria-current', async () => {
-    renderApp('/dictionary', meResponder('tmod'));
+    renderApp('/dict-history', meResponder('tmod'));
     const dict = await screen.findByRole('button', { name: '표준 사전' });
     expect(dict.classList.contains('on')).toBe(true);
     expect(dict.getAttribute('aria-current')).toBe('true');
-    expect(screen.getByRole('heading', { level: 1, name: '표준 사전 통합 검색' })).toBeTruthy();
+    expect(screen.getByRole('heading', { level: 1, name: '변경 내역' })).toBeTruthy();
   });
 });
 

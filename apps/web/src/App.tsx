@@ -13,6 +13,8 @@ import { HomePage } from './pages/home/HomePage';
 import { MyPage } from './pages/mypage/MyPage';
 import { ScreenPlaceholder } from './pages/Placeholders';
 import { AuditPage } from './pages/audit/AuditPage';
+import { DICT_NEED, DICT_WHAT, DictionaryPage } from './pages/dictionary/DictionaryPage';
+import { STD_WHAT, StdCommonPage } from './pages/std-common/StdCommonPage';
 import { AUDIT_NEED, AUDIT_WHAT } from './pages/audit/filters';
 import { SettingsPage } from './pages/settings/SettingsPage';
 import { SETTINGS_NEED, SETTINGS_WHAT } from './pages/settings/userRules';
@@ -44,6 +46,18 @@ function screenElement(s: Screen): ReactNode {
     return (
       <RequirePerm perm="audit.view" need={AUDIT_NEED} what={AUDIT_WHAT}>
         <AuditPage />
+      </RequirePerm>
+    );
+  if (s.path === '/dictionary')
+    return (
+      <RequirePerm perm="dict.view" need={DICT_NEED} what={DICT_WHAT}>
+        <DictionaryPage />
+      </RequirePerm>
+    );
+  if (s.path === '/std-common')
+    return (
+      <RequirePerm perm="dict.view" need={DICT_NEED} what={STD_WHAT}>
+        <StdCommonPage />
       </RequirePerm>
     );
   return <ScreenPlaceholder screen={s} />;
