@@ -381,15 +381,20 @@ describe('통합: catalog API(T-P2-404)', () => {
       const holder = await pg.pool.connect();
       try {
         await holder.query('begin');
+        const holderPid = (await holder.query<{ pid: number }>('select pg_backend_pid() as pid')).rows[0]!.pid;
         await holder.query(lockSql, args);
         const p = send();
-        const waiting = async () => (await pg.pool.query<{ n: number }>("select count(*)::int as n from pg_stat_activity where wait_event_type = 'Lock'")).rows[0]!.n;
-        for (let i = 0; i < 100 && (await waiting()) < 1; i++) await new Promise((r) => setTimeout(r, 50));
-        expect(await waiting(), '요청이 업무 잠금을 기다려야 한다').toBeGreaterThanOrEqual(1);
+        // 요청 세션 = pg_blocking_pids(pid)에 이 시험의 잠금 보유 세션 PID가 든 세션 — 요청이 바로 이 잠금에 막혔는지 직접 확인
+        const blocked = async () => (await pg.pool.query<{ pid: number }>('select pid from pg_stat_activity where $1 = any(pg_blocking_pids(pid))', [holderPid])).rows.map((r) => r.pid);
+        for (let i = 0; i < 100 && (await blocked()).length < 1; i++) await new Promise((r) => setTimeout(r, 50));
+        const [reqPid] = await blocked();
+        expect(reqPid, '요청이 시험의 업무 잠금을 기다려야 한다').toBeDefined();
+        expect((await pg.pool.query<{ b: number[] }>('select pg_blocking_pids($1) as b', [reqPid])).rows[0]!.b).toContain(holderPid);
         await between();
         await holder.query('commit');
         return await p;
       } finally {
+        await holder.query('rollback').catch(() => undefined); // 실패 경로에서 잠금을 남기지 않음(커밋 뒤에는 효과 없음)
         holder.release();
       }
     }
@@ -446,6 +451,50 @@ describe('통합: catalog API(T-P2-404)', () => {
         () => pg.db.delete(schema.userRoles).where(eq(schema.userRoles.userId, 'trv4')));
       expect(r.body).toMatchObject({ code: 'FORBIDDEN_STALE_PERMISSION' });
       expect((await pg.db.select({ d: SYS.description }).from(SYS).where(eq(SYS.code, 'HR')))[0]!.d).toBe('대조');
+    });
+
+    it('[TP2404-R1-01] 영역 만들기 — 시스템 행 잠금 대기 중 역할 회수 → 잠금을 얻은 뒤 재검사로 403 · 영역 행 없음 · 감사 없음', async () => {
+      await login('trv5', { roles: ['modeler'], systems: ['ERP'] });
+      const r = await whileLocked('select 1 from catalog.systems where code = $1 for update', ['ERP'],
+        () => createArea('ERP', '경합영역5', 'trv5'),
+        () => pg.db.delete(schema.userRoles).where(eq(schema.userRoles.userId, 'trv5')));
+      expect(r.status, JSON.stringify(r.body)).toBe(403);
+      expect(r.body).toMatchObject({ code: 'FORBIDDEN_STALE_PERMISSION' });
+      expect(await pg.db.select({ id: AREA.id }).from(AREA).where(eq(AREA.name, '경합영역5'))).toEqual([]);
+      expect(await auditsOf('경합영역5')).toEqual([]);
+    });
+
+    it('[TP2404-R1-01] 영역 만들기 — 시스템 단위 업무 잠금(FOR NO KEY UPDATE)과 직렬화 · 회수가 없으면 같은 경로로 201(대조)', async () => {
+      await login('trv6', { roles: ['modeler'], systems: ['ERP'] });
+      const r = await whileLocked('select 1 from catalog.systems where code = $1 for no key update', ['ERP'], () => createArea('ERP', '경합영역6', 'trv6'), async () => undefined);
+      expect(r.status, JSON.stringify(r.body)).toBe(201);
+    });
+
+    it('[TP2404-R1-02] 타입 매핑 수정(매핑 행 없음) — 시스템 단위 업무 잠금 대기 중 역할 회수 → 403 · 매핑 행을 만들지 않음', async () => {
+      await createSystem('TMX', { name: '매핑없음' });
+      await pg.owner.db.delete(TM).where(eq(TM.systemCode, 'TMX'));
+      await login('trv7', { roles: ['da'], systems: ['TMX'] });
+      const before = (await req('GET', '/systems/TMX/type-map', { who: 'trv7' })).body;
+      const ab = Object.keys(before.rules as object)[0]!;
+      const body = { rules: { [ab]: (before.rules as Record<string, unknown>)[ab] }, reason: '경합' };
+      const r = await whileLocked('select 1 from catalog.systems where code = $1 for no key update', ['TMX'],
+        () => req('PUT', '/systems/TMX/type-map', { who: 'trv7', ifMatch: 1, body }),
+        () => pg.db.delete(schema.userRoles).where(eq(schema.userRoles.userId, 'trv7')));
+      expect(r.status, JSON.stringify(r.body)).toBe(403);
+      expect(r.body).toMatchObject({ code: 'FORBIDDEN_STALE_PERMISSION' });
+      expect(await pg.db.select({ rev: TM.rev }).from(TM).where(eq(TM.systemCode, 'TMX'))).toEqual([]);
+    });
+
+    it('[TP2404-R1-02] 타입 매핑 수정(매핑 행 없음) — 재검사 통과 뒤 행을 만들어 저장 200 · rev 2 · 감사', async () => {
+      await login('trv8', { roles: ['da'], systems: ['TMX'] });
+      const before = (await req('GET', '/systems/TMX/type-map', { who: 'trv8' })).body;
+      const ab = Object.keys(before.rules as object)[0]!;
+      const list = (before.rules as Record<string, unknown[]>)[ab]!;
+      const r = await req('PUT', '/systems/TMX/type-map', { who: 'trv8', ifMatch: 1, body: { rules: { [ab]: list }, reason: '행 없음 저장' } });
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      const [row] = await pg.db.select({ rev: TM.rev }).from(TM).where(eq(TM.systemCode, 'TMX'));
+      expect(row).toEqual({ rev: 2 });
+      expect((await auditsOf('TMX · ')).map((a) => a.act)).toEqual(['데이터 타입 — 시스템 매핑 변경']);
     });
 
     /** limit을 바꿔 가며 끝까지 넘긴 결과가 한 번에 받은 목록과 같아야 한다(빠짐 · 겹침 없음) */

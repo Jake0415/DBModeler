@@ -153,6 +153,17 @@ export class CatalogService {
     if (!canUser(this.ctx(), fresh, pid, system ? { system } : undefined)) throw fail('FORBIDDEN_STALE_PERMISSION');
   }
 
+  /**
+   * 시스템 단위 업무 잠금 — 대상 시스템 행을 FOR NO KEY UPDATE로 잠근다(같은 시스템의 영역 만들기 · 타입 매핑 수정 · 시스템 정보 수정끼리 직렬화,
+   * 다른 표의 외래 키 검사(KEY SHARE)는 막지 않음). 실행자 재검사 · 어떤 INSERT · UPDATE보다 먼저 부른다(TP2404-R1-01 · 02). 없으면 404.
+   */
+  private async lockSystem(tx: DbTx, code: string, liveOnly: boolean): Promise<{ dbms: string }> {
+    const [s] = await tx.select({ dbms: SYS.dbms }).from(SYS)
+      .where(liveOnly ? and(eq(SYS.code, code), isNull(SYS.deletedAt)) : eq(SYS.code, code)).for('no key update');
+    if (!s) throw notFound();
+    return s;
+  }
+
   private async audit(tx: DbTx, actor: Actor, origin: WriteOrigin, a: { act: string; target: string; why: string; sysCode: string; kind?: 'admin' | 'work'; before?: AuditValues | null; after?: AuditValues | null }, verb: string) {
     try {
       await insertAudit(tx, { actor: { id: actor.id, name: actor.name }, ip: origin.ip, kind: a.kind ?? 'admin', act: a.act, target: a.target, why: a.why, sysCode: a.sysCode, before: a.before ?? null, after: a.after ?? null });
@@ -336,7 +347,10 @@ export class CatalogService {
   async createArea(actor: Actor, rawCode: string, body: unknown, origin: WriteOrigin): Promise<AreaDto> {
     const code = await this.systemGate(actor, 'area.create', systemCodeOrNull(rawCode), '업무 영역 만들기');
     const p = parseAreaCreate(body);
-    return this.write(actor, origin, 'area.create', async () => ({ system: code, locked: null }), async (tx) => {
+    return this.write(actor, origin, 'area.create', async (tx) => {
+      await this.lockSystem(tx, code, true); // 업무 잠금(TP2404-R1-01) — 실행자 재검사 · INSERT보다 먼저
+      return { system: code, locked: null };
+    }, async (tx) => {
       await this.assertOwner(tx, p.owner, code);
       const [row] = await tx.insert(AREA).values({ systemCode: code, name: p.name, description: p.description, owner: p.owner, createdBy: actor.id }).returning({ id: AREA.id });
       await this.audit(tx, actor, origin, {
@@ -421,11 +435,10 @@ export class CatalogService {
     const rev = parseIfMatch(ifMatch);
     const p = parseTypeMapUpdate(body);
     return this.write(actor, origin, 'type.map', async (tx) => {
-      const [s] = await tx.select({ dbms: SYS.dbms }).from(SYS).where(eq(SYS.code, code));
-      if (!s) throw notFound();
-      await tx.insert(TM).values({ systemCode: code, rules: {} }).onConflictDoNothing();
+      // 업무 잠금(TP2404-R1-02) — 시스템 행 잠금으로 매핑 행이 없는 경우까지 직렬화. 행 만들기(ON CONFLICT)는 실행자 재검사 뒤 fn에서
+      const s = await this.lockSystem(tx, code, false);
       const [row] = await tx.select({ rules: TM.rules, rev: TM.rev }).from(TM).where(eq(TM.systemCode, code)).for('update');
-      return { system: code, locked: { ...row!, dbms: s.dbms } };
+      return { system: code, locked: { rules: row?.rules ?? {}, rev: row?.rev ?? 1, missing: !row, dbms: s.dbms } };
     }, async (tx, locked) => {
       const s = { dbms: locked.dbms };
       if (locked.rev !== rev) throw stale();
@@ -439,6 +452,7 @@ export class CatalogService {
       const before = (locked.rules ?? {}) as TypeMap;
       const changed = Object.keys(p.rules).filter((ab) => JSON.stringify(before[ab] ?? null) !== JSON.stringify(p.rules[ab]));
       if (!changed.length) return this.typeMapOf(tx, code);
+      if (locked.missing) await tx.insert(TM).values({ systemCode: code, rules: {} }).onConflictDoNothing();
       await tx.update(TM).set({ rules: { ...before, ...p.rules }, rev: locked.rev + 1, updatedAt: new Date(), updatedBy: actor.id }).where(eq(TM.systemCode, code));
       await this.audit(tx, actor, origin, {
         act: '데이터 타입 — 시스템 매핑 변경', target: `${code} · ${changed.join(', ')}`, why: p.reason, sysCode: code,
