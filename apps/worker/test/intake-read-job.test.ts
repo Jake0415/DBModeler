@@ -26,7 +26,7 @@ describe('읽기 작업 정의', () => {
   });
 
   it('[RV-R02] 제품 등록표 — outbox 전달 · 읽기 작업 둘, bind/unbind 훅', () => {
-    expect(productionJobs.map((j) => j.name)).toEqual(['outbox.dispatch', INTAKE_READ_JOB]);
+    expect(productionJobs.map((j) => j.name)).toEqual(['outbox.dispatch', INTAKE_READ_JOB, 'outputs.table_def']);
     const r = productionRegistry();
     expect(typeof r.bind).toBe('function');
     expect(typeof r.unbind).toBe('function');

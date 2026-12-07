@@ -59,6 +59,10 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
       'GET /api/v1/approvals approvalsList',
       'GET /api/v1/approvals/{id} approvalsGet',
       'GET /api/v1/areas/{areaId} areasGet',
+      'GET /api/v1/areas/{areaId}/compliance outputsGetCompliance',
+      'GET /api/v1/areas/{areaId}/ddl outputsGetDdl',
+      'GET /api/v1/areas/{areaId}/ddl/gate outputsGetDdlGate',
+      'GET /api/v1/areas/{areaId}/exports exportsList',
       'GET /api/v1/areas/{areaId}/model-imports modelImportsListByArea',
       'GET /api/v1/audit/events auditLogListEvents',
       'GET /api/v1/auth/me authGetMe',
@@ -66,6 +70,8 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
       'GET /api/v1/dictionary/common-editions dictionaryListCommonEditions',
       'GET /api/v1/dictionary/search dictionarySearchItems',
       'GET /api/v1/dictionary/{kind}/{id} dictionaryGetItem',
+      'GET /api/v1/exports/{id} exportsGet',
+      'GET /api/v1/exports/{id}/file exportsDownloadFile',
       'GET /api/v1/model-imports/{id} modelImportsGet',
       'GET /api/v1/model-imports/{id}/issues modelImportsListIssues',
       'GET /api/v1/model-imports/{id}/plan modelImportsGetPlan',
@@ -83,6 +89,8 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
       'POST /api/v1/approvals/{id}/reject approvalsReject',
       'POST /api/v1/approvals/{id}/reject-items approvalsRejectItems',
       'POST /api/v1/approvals/{id}/withdraw approvalsWithdraw',
+      'POST /api/v1/areas/{areaId}/ddl/download outputsDownloadDdl',
+      'POST /api/v1/areas/{areaId}/exports exportsCreate',
       'POST /api/v1/auth/login authLogin',
       'POST /api/v1/auth/logout authLogout',
       'POST /api/v1/auth/password authChangePassword',
@@ -174,7 +182,7 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
 describe('x-perm 대조 — 가드 메타데이터 ↔ 내보낸 문서(F-113)', () => {
   it('커밋된 apps/api/openapi/openapi.json의 모든 operation x-perm = 가드 메타데이터(값 다름 0 · 문서에 없음 0 · 라우트 없음 0 · 표시 빠짐 0)', () => {
     const file = JSON.parse(readFileSync(OPENAPI_FILE, 'utf8')) as Doc;
-    expect(routes.filter((r) => !r.excluded).length).toBe(47);
+    expect(routes.filter((r) => !r.excluded).length).toBe(55);
     expect(comparePerms(routes, file)).toEqual([]);
   });
 
@@ -221,6 +229,14 @@ describe('x-perm 대조 — 가드 메타데이터 ↔ 내보낸 문서(F-113)',
       'POST /api/v1/model-imports/{id}/discard': 'model.edit',
       'POST /api/v1/model-imports/{id}/undo': 'model.edit',
       'GET /api/v1/areas/{areaId}/model-imports': 'model.view',
+      'GET /api/v1/areas/{areaId}/ddl': 'model.view',
+      'GET /api/v1/areas/{areaId}/ddl/gate': 'model.view',
+      'POST /api/v1/areas/{areaId}/ddl/download': 'out.export',
+      'GET /api/v1/areas/{areaId}/compliance': 'model.view',
+      'POST /api/v1/areas/{areaId}/exports': 'out.export',
+      'GET /api/v1/areas/{areaId}/exports': 'model.view',
+      'GET /api/v1/exports/{id}': 'model.view',
+      'GET /api/v1/exports/{id}/file': 'out.export',
       'GET /api/v1/users': 'users',
       'POST /api/v1/users': 'users',
       'GET /api/v1/users/{id}': 'users',
@@ -308,7 +324,7 @@ describe('내보내기 · 계약 검사', () => {
     const dir = mkdtempSync(join(tmpdir(), 'neodb-openapi-'));
     try {
       const file = join(dir, 'sub', 'openapi.json');
-      expect(await writeOpenApiDocument(file)).toBe(47);
+      expect(await writeOpenApiDocument(file)).toBe(55);
       expect(readFileSync(file, 'utf8')).toBe(serializeDocument(built));
     } finally {
       rmSync(dir, { recursive: true, force: true });

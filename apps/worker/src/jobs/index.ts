@@ -4,6 +4,10 @@ import pg from 'pg';
 import { createDb, type Db } from '@neodb/db';
 import { createIntakeOutboxHandler, createIntakeReadJob, filesDir } from '../intake/read-model-def.js';
 import { startOutboxWake, type OutboxWake } from '../intake/wake.js';
+import { createTableDefJob, TABLE_DEF_JOB } from '../outputs/table-def.js';
+import { startExportWake, type ChannelWake } from '../outputs/table-def-wake.js';
+import { createLogger } from '../log.js';
+import { loadWorkerConfig, WORKER_DEFAULTS } from '../config.js';
 import { createOutboxDispatchJob, OUTBOX_DISPATCH } from './outbox.js';
 import { createRegistry, type JobDefinition, type JobSender } from './registry.js';
 
@@ -31,23 +35,40 @@ const getSender = (): JobSender => {
 };
 
 const intakeRead = createIntakeReadJob(() => ({ db: appDb(), filesDir: filesDir() }));
+/** 테이블 정의서 만들기(T-P2-702) — 작업 줄 = outputs.exports 행. pg_notify 깨우기 + 1분 cron 안전망 */
+/** 산출물 작업 로그(TP2702-10) — 한 줄 JSON에 산출물 id · 실패 원인(buildOne · reclaimStale · 깨우기가 쓴다) */
+const outputsLog = createLogger();
+/**
+ * 테이블 정의서 전용 drizzle(앱 계정) — 작업 하나는 연결 하나만 쓴다(TP2702R1-01: 회수 · 잡기 · 임대 · 만들기 모두 그 연결).
+ * 풀 크기 = 동시 실행 수(WORKER_CONCURRENCY)라 동시 작업이 모두 연결을 얻는다. 엑셀 정의서 읽기 풀과 나눈다.
+ */
+let outputsDb: Db | undefined;
+const tableDefPoolSize = (): number => { try { return loadWorkerConfig(process.env).concurrency; } catch { return WORKER_DEFAULTS.concurrency; } };
+const tableDefDb = (): Db => (outputsDb ??= createDb(dbUrl(), tableDefPoolSize()).db);
+const tableDef = createTableDefJob(() => ({ db: tableDefDb(), filesDir: filesDir(), log: outputsLog }));
 
 export const productionJobs: readonly JobDefinition<never>[] = [
   createOutboxDispatchJob(appPool, { 'intake.read': createIntakeOutboxHandler({ getSender, getDb: appDb, job: intakeRead }) }) as JobDefinition<never>,
   intakeRead as JobDefinition<never>,
+  tableDef as JobDefinition<never>,
 ];
 
 let wake: OutboxWake | undefined;
+let exportWake: ChannelWake | undefined;
 
 export const productionRegistry = () => createRegistry(productionJobs, {
   bind: (s) => {
     sender = s;
     // D-038 ④ — outbox를 넣은 트랜잭션의 pg_notify를 받아 전달 작업을 바로 넣는다(1분 cron은 안전망)
     wake ??= startOutboxWake({ url: dbUrl(), onWake: () => s.send(OUTBOX_DISPATCH, {}, {}) });
+    // T-P2-702 — queued 산출물 행을 넣은 트랜잭션의 pg_notify(EXPORT_QUEUE_CHANNEL)를 받아 바로 만든다
+    exportWake ??= startExportWake({ url: dbUrl(), onWake: () => s.send(TABLE_DEF_JOB, {}, {}), log: outputsLog });
   },
   unbind: async () => {
     await wake?.stop();
     wake = undefined;
+    await exportWake?.stop();
+    exportWake = undefined;
     sender = undefined;
   },
 });

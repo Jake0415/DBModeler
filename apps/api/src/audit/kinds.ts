@@ -14,6 +14,7 @@ export const PURGE_ACT = '영구 삭제';
  * - packages/db seed.ts: 최초 관리자 발급 / test-accounts.ts: 시험 계정 재생성
  * - apps/api iam/users.service.ts: 설정 › 사용자(T-P1-05) — user-rules.ts USER_ACTS
  * - apps/api model-imports: 모델 엑셀 올리기 · 가져오기 · 버리기 · 가져오기 취소(F-416 — model)
+ * - apps/api outputs: 내려받기 — DDL · 테이블 정의서(검토용 포함, T-P2-702 — model)
  * 계정 · 인증 기록은 역할·권한(목업 F2: /역할|계정|사용자|인증|비밀번호|잠금/ → role).
  * 표에 없는 act는 종류 없음 — ‘전체’에서만 보인다(목업 F2처럼 설정으로 넘기지 않는다).
  * 새 act를 쓰는 작업은 이 표와 시험(test/audit/audit-list.test.ts)에 한 줄을 더한다. domain으로 옮기는 것은 후속.
@@ -43,6 +44,11 @@ export const ACT_KIND: Readonly<Record<string, AuditListKind>> = Object.freeze({
   '모델 엑셀 가져오기': 'model',
   '모델 엑셀 가져오기 버리기': 'model',
   '모델 엑셀 가져오기 취소': 'model',
+  // T-P2-702 산출물 내려받기(apps/api outputs — R-14) — 모델 칩(F-416 선례). 목업 audit.html F2 기본은 set이라 다르다(보고)
+  '내려받기 — DDL': 'model',
+  '내려받기 — DDL (검토용)': 'model',
+  '내려받기 — 테이블 정의서': 'model',
+  '내려받기 — 테이블 정의서 (검토용)': 'model',
 });
 
 /** act의 종류 — 표에 없으면 null */
