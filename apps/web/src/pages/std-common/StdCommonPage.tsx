@@ -1,0 +1,446 @@
+/**
+ * 공통표준 · 행정표준코드 보기(SC-18) — 목업 docs/ux/mockups/std-common.html. 경로 가드(RequirePerm dict.view)를 지난 사람만 그린다.
+ * - 머리 배지 · 현재 판 카드: dictionaryListCommonEditions(edition.ts) · [사전에서 공통 항목 보기] → /dictionary?src=공통
+ * - 행정표준코드 목록: dictionarySearchItems(kind=code · src=common · q, 서버 순서 그대로) — 계약 검색 결과에 없는 칸(코드값 수 · 소관기관 · 제정차수 · 연결 용어)은 ‘—’,
+ *   소관기관 선택 · 원문 칩은 계약 질의 칸이 없어 만들지 않는다. 코드 상세는 dictionaryGetItem(code) — 코드값 표 · 연결 용어 · 원문 일부 경고
+ * - 새 판 반영(dict.common · 코드값 보완 포함)은 P3 — 탭 자리 · 건수 칸만 두고(BH-std-common-003) 내용은 만들지 않는다
+ * - 적재 이력: 판 목록으로(초기 적재 · 보관 판). 주소 tab · q · sel(?code= 별칭)
+ */
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import { Link, Navigate, useLocation, useNavigate } from 'react-router';
+import type { CommonEditionList, DictItemDetail, DictSearchItem, DictSearchPage } from '@neodb/api-client';
+import { useApi, useMeData, useToday } from '../../context';
+import { canNow } from '../../session/access';
+import { authRedirect } from '../../session/authRedirect';
+import { safeReturnTo } from '../../session/returnTo';
+import { Icon } from '../../shell/icons';
+import { TabList, TabPanel } from '../../shell/Tabs';
+import { useDocTitle } from '../useDocTitle';
+import { CodeValues, DICT_NEED, Skeleton } from '../dictionary/DictionaryPage';
+import { codeValueRows } from '../dictionary/detail';
+import { ListError, failText } from '../dictionary/fail';
+import { editionLabel, headBadge, histRows, prevEdition, readStd, writeStd, type StdTab } from './edition';
+
+export const STD_WHAT = '공통표준 · 행정표준코드';
+const COLS = 7;
+const fmt = (n: number) => n.toLocaleString('en-US');
+
+export function StdCommonPage() {
+  useDocTitle('공통표준 · 행정표준코드 · NeoDB');
+  const api = useApi();
+  const me = useMeData();
+  const today = useToday();
+  const loc = useLocation();
+  const nav = useNavigate();
+  const [init] = useState(() => readStd(loc.search));
+  const [tab, setTab] = useState<StdTab>(init.tab);
+  const [text, setText] = useState(init.q);
+  const [q, setQ] = useState(init.q.trim());
+  const [sel, setSel] = useState(init.sel);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const headRef = useRef<HTMLDivElement>(null);
+  const focusAfter = useRef(false);
+  const sentinel = useRef<HTMLTableRowElement>(null);
+  const canCommon = canNow(me, 'dict.common', today);
+
+  useEffect(() => {
+    if (text.trim() === q) return;
+    const t = setTimeout(() => setQ(text.trim()), 150);
+    return () => clearTimeout(t);
+  }, [text, q]);
+  useEffect(() => {
+    const next = writeStd(loc.search, { tab, q, sel });
+    if (next !== loc.search) void nav({ pathname: loc.pathname, search: next, hash: loc.hash }, { replace: true });
+  }, [tab, q, sel, loc.pathname, loc.search, loc.hash, nav]);
+  useEffect(() => {
+    if (!focusAfter.current) return;
+    focusAfter.current = false;
+    (headRef.current?.querySelector<HTMLElement>('[data-sclr]') ?? searchRef.current)?.focus();
+  });
+
+  const editions = useQuery<CommonEditionList, ListError>({
+    queryKey: ['dict', 'editions'],
+    queryFn: async ({ signal }) => {
+      const r = await api.call('dictionaryListCommonEditions', { signal });
+      if (!r.ok) throw new ListError(r.status, r.error);
+      return r.data;
+    },
+    retry: false,
+    staleTime: 60_000,
+  });
+  const search = async (qq: string, cursor: string | null, limit: number, signal: AbortSignal) => {
+    const query: { kind: 'code'; src: 'common'; limit: number; q?: string; cursor?: string } = { kind: 'code', src: 'common', limit };
+    if (qq) query.q = qq;
+    if (cursor) query.cursor = cursor;
+    const r = await api.call('dictionarySearchItems', { query, signal });
+    if (!r.ok) throw new ListError(r.status, r.error);
+    return r.data;
+  };
+  const list = useInfiniteQuery<DictSearchPage, ListError>({
+    queryKey: ['std', 'codes', q],
+    initialPageParam: null as string | null,
+    queryFn: ({ pageParam, signal }) => search(q, pageParam as string | null, 200, signal),
+    getNextPageParam: (p) => p.nextCursor,
+    placeholderData: (prev) => prev,
+    retry: false,
+    refetchOnWindowFocus: false,
+  });
+  // 조건이 있을 때 ‘{전체}종 중 {n}종’의 전체 — 빈 검색 limit 1
+  const all = useQuery<number, ListError>({ queryKey: ['std', 'codes-all'], queryFn: async ({ signal }) => (await search('', null, 1, signal)).total, retry: false, staleTime: 60_000 });
+  const detail = useQuery<DictItemDetail, ListError>({
+    queryKey: ['dict', 'item', `code/${sel}`],
+    enabled: !!sel,
+    queryFn: async ({ signal }) => {
+      const r = await api.call('dictionaryGetItem', { path: { kind: 'code', id: sel }, signal });
+      if (!r.ok) throw new ListError(r.status, r.error);
+      return r.data;
+    },
+    retry: false,
+    refetchOnWindowFocus: false,
+  });
+
+  const rows = useMemo<DictSearchItem[]>(() => (list.data?.pages ?? []).flatMap((p) => p.items), [list.data]);
+  const { hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage } = list;
+  useEffect(() => {
+    const el = sentinel.current;
+    if (!el || !hasNextPage || isFetchNextPageError || typeof IntersectionObserver === 'undefined') return;
+    const io = new IntersectionObserver((es) => {
+      if (es.some((e) => e.isIntersecting) && !isFetchingNextPage) void fetchNextPage();
+    });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage, rows.length]);
+
+  const here = safeReturnTo(loc.pathname + loc.search + loc.hash);
+  for (const e of [list.error, editions.error, detail.error, all.error]) {
+    if (!e) continue;
+    const r = authRedirect(e.status, e.error, here, { need: DICT_NEED, what: STD_WHAT });
+    if (r) return <Navigate to={r.to} replace state={r.state} />;
+  }
+
+  const eds = editions.data?.items ?? [];
+  const cur = eds.find((e) => e.current) ?? eds[0];
+  const prev = prevEdition(eds);
+  const hist = histRows(eds);
+  const first = list.data?.pages[0];
+  const clear = () => {
+    setText('');
+    setQ('');
+    focusAfter.current = true;
+  };
+
+  let body: ReactNode;
+  if (list.isError && !list.isFetchNextPageError)
+    body = (
+      <tr className="er fail">
+        <td colSpan={COLS} className="caption muted u-tc u-p-24">
+          {failText(list.error)}{' '}
+          <button className="btn sm ghost" type="button" onClick={() => void list.refetch()}>
+            다시 시도
+          </button>
+        </td>
+      </tr>
+    );
+  else if (!list.data) body = <Skeleton cols={COLS} />;
+  else if (!rows.length)
+    body = (
+      <tr className="er none">
+        <td colSpan={COLS} className="caption muted u-tc u-p-32">
+          <span className="et">필터에 맞는 행정표준코드가 없습니다</span>
+          {q ? (
+            <button className="btn sm ghost" type="button" data-sclr="all" onClick={clear}>
+              모두 지우기
+            </button>
+          ) : null}
+        </td>
+      </tr>
+    );
+  else
+    body = (
+      <>
+        {rows.map((c) => (
+          <tr key={c.id} className={sel === c.id ? 'click sel' : 'click'} data-id={c.id} tabIndex={0} aria-selected={sel === c.id} onClick={() => setSel(c.id)} onKeyDown={(e) => e.key === 'Enter' && setSel(c.id)}>
+            <td>
+              <b>{c.name}</b>
+            </td>
+            <td className="mono">{c.abbr}</td>
+            <td className="mono">{c.domainName ?? ''}</td>
+            <td className="num faint">—</td>
+            <td className="faint">—</td>
+            <td className="faint">—</td>
+            <td className="num faint">—</td>
+          </tr>
+        ))}
+        {list.isFetchNextPageError ? (
+          <tr className="er fail">
+            <td colSpan={COLS} className="caption muted u-tc">
+              {failText(list.error)}{' '}
+              <button className="btn sm ghost" type="button" onClick={() => void list.fetchNextPage()}>
+                다시 시도
+              </button>
+            </td>
+          </tr>
+        ) : null}
+        {list.hasNextPage ? (
+          <tr ref={sentinel} aria-hidden="true">
+            <td colSpan={COLS} className="caption muted u-tc">
+              {list.isFetchingNextPage ? '불러오는 중' : ''}
+            </td>
+          </tr>
+        ) : null}
+      </>
+    );
+
+  const tabs = [
+    { id: 'codes', label: `행정표준코드 ${all.data !== undefined ? fmt(all.data) : ''}`.trim() },
+    { id: 'new', label: '새 판 반영' },
+    { id: 'hist', label: `적재 이력 ${hist.length}` },
+  ];
+
+  return (
+    <>
+      <div className="page-header">
+        <h1>공통표준 · 행정표준코드</h1>
+        <span className="badge b-common" id="sum">
+          {editions.data ? headBadge(eds) : ''}
+        </span>
+        <div className="actions">
+          <Link className="btn" to="/dictionary?src=공통">
+            <Icon name="search" size={14} />
+            사전에서 공통 항목 보기
+          </Link>
+        </div>
+      </div>
+      <div className="pad u-pb-0 sc-top">
+        <div className="card ed-card u-mb-12" id="ed-card" aria-label="현재 적용 판">
+          {cur ? (
+            <>
+              <span className="ed-t">공공데이터 공통표준 {editionLabel(cur)}</span>
+              <span className="ed-n">
+                단어 <b>{fmt(cur.words)}</b>
+              </span>
+              <span className="ed-n">
+                용어 <b>{fmt(cur.terms)}</b>
+              </span>
+              <span className="ed-n">
+                도메인 <b>{fmt(cur.domains)}</b>
+              </span>
+              <span className="ed-n">
+                행정표준코드 <b>{fmt(cur.codes)}</b>
+              </span>
+              <span className="ed-n">
+                적재 <b>{cur.loadedAt.slice(0, 10)}</b>
+              </span>
+              <span className="ed-sub">{prev ? `이전 판 ${editionLabel(prev)}(적재 이력에 보관)` : '행정안전부 배포 원문을 시스템이 적재한 판입니다 · 행정표준코드는 용어 시트의 ‘행정표준코드명’ 열에서 뽑았습니다'}</span>
+            </>
+          ) : editions.isError ? (
+            <span className="caption muted">{failText(editions.error)}</span>
+          ) : null}
+        </div>
+      </div>
+      <div className="scope">
+        <TabList scope="sc18" label="공통표준 화면" tabs={tabs} current={tab} onSelect={(t) => setTab(t as StdTab)} />
+        {tab === 'codes' ? (
+          <TabPanel scope="sc18" id="codes">
+            <div className="page-body">
+              <div className="main">
+                <div className="toolbar">
+                  <div className="search">
+                    <Icon name="search" size={14} />
+                    <input ref={searchRef} className="input" id="q" type="search" placeholder="코드명 · 영문 · 연결 용어 검색" aria-label="코드명 · 영문 · 연결 용어 검색" value={text} onChange={(e) => setText(e.target.value)} />
+                  </div>
+                </div>
+                <div className="listhead" id="lh" ref={headRef}>
+                  {q ? (
+                    <>
+                      <b className="u-fg">
+                        {all.data !== undefined ? `${fmt(all.data)}종 중 ` : ''}
+                        {first ? fmt(first.total) : '—'}종
+                      </b>{' '}
+                      <span className="fchips">
+                        <button type="button" className="fchip" data-sclr="q" aria-label={`검색: ${q} 필터 지우기`} onClick={clear}>
+                          검색: {q}
+                          <Icon name="x" size={12} />
+                        </button>
+                        <button type="button" className="btn ghost sm" data-sclr="all" onClick={clear}>
+                          모두 지우기
+                        </button>
+                      </span>
+                    </>
+                  ) : (
+                    <b className="u-fg">행정표준코드 {first ? fmt(first.total) : '—'}종</b>
+                  )}
+                </div>
+                <div className="sr-only" role="status">
+                  {first ? `${fmt(first.total)}종` : ''}
+                </div>
+                <div className="scroll">
+                  <table className="tbl">
+                    <thead>
+                      <tr>
+                        <th>코드명</th>
+                        <th>영문</th>
+                        <th>도메인</th>
+                        <th className="num">코드값 수</th>
+                        <th>소관기관</th>
+                        <th>제정차수</th>
+                        <th className="num">연결 용어</th>
+                      </tr>
+                    </thead>
+                    <tbody id="rows">{body}</tbody>
+                  </table>
+                </div>
+              </div>
+              {sel ? <CodePanel q={detail} canCommon={canCommon} onClose={() => setSel('')} /> : null}
+            </div>
+          </TabPanel>
+        ) : null}
+        {tab === 'new' ? (
+          <TabPanel scope="sc18" id="new" className="sc">
+            <div className="wrap">
+              {!canCommon ? (
+                <div className="banner u-mb-12">
+                  <Icon name="info" size={14} />
+                  <div>공통표준 새 판 신청은 DA · Admin만 작성합니다(지금 {me.name}) — 내용은 읽기만 할 수 있습니다</div>
+                </div>
+              ) : null}
+            </div>
+          </TabPanel>
+        ) : null}
+        {tab === 'hist' ? (
+          <TabPanel scope="sc18" id="hist" className="sc">
+            <div className="wrap">
+              <div className="caption muted">공통표준을 처음 적재한 기록과, 새 판을 반영하려고 올린 신청입니다. 새 판은 최종 승인되는 순간 현재 판이 됩니다.</div>
+              <table className="tbl">
+                <thead>
+                  <tr>
+                    <th>판</th>
+                    <th>구분</th>
+                    <th>문서</th>
+                    <th>상태</th>
+                    <th>일시</th>
+                    <th>올린 사람</th>
+                    <th>내용</th>
+                  </tr>
+                </thead>
+                <tbody id="h-rows">
+                  {hist.map((h) => (
+                    <tr key={h.ver}>
+                      <td className="mono">{h.ver}</td>
+                      <td>{h.kind}</td>
+                      <td className="faint">—</td>
+                      <td>
+                        <span className={h.state === '현재 판' ? 'badge b-success' : 'badge'}>{h.state}</span>
+                      </td>
+                      <td className="muted">{h.at}</td>
+                      <td>{h.by}</td>
+                      <td className="wrapc">{h.content}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </TabPanel>
+        ) : null}
+      </div>
+    </>
+  );
+}
+
+function CodePanel(props: { q: { data?: DictItemDetail; isError: boolean; error: ListError | null; refetch: () => unknown }; canCommon: boolean; onClose: () => void }) {
+  const c = props.q.data;
+  const close = (
+    <button className="iconbtn close u-w-28 u-h-28" type="button" aria-label="상세 닫기 — 코드는 그대로" title="상세 닫기 — 코드는 그대로" onClick={props.onClose}>
+      <Icon name="x" size={16} />
+    </button>
+  );
+  if (!c)
+    return (
+      <aside className="rpanel wide open" id="pn-code" aria-label="행정표준코드 상세">
+        <div className="rp-head">
+          <div className="t">
+            <span className="grow" />
+            {close}
+          </div>
+        </div>
+        <div className="rp-body caption muted">
+          {props.q.isError ? (
+            props.q.error?.status === 404 ? (
+              '찾을 수 없거나 볼 권한이 없습니다'
+            ) : (
+              <>
+                {failText(props.q.error)}{' '}
+                <button className="btn sm ghost" type="button" onClick={() => void props.q.refetch()}>
+                  다시 시도
+                </button>
+              </>
+            )
+          ) : (
+            '불러오는 중'
+          )}
+        </div>
+      </aside>
+    );
+  const partial = !!c.code?.partial;
+  const org = c.code?.orgName || '';
+  return (
+    <aside className="rpanel wide open" id="pn-code" aria-label="행정표준코드 상세">
+      <div className="rp-head">
+        <div className="t">
+          <span className="badge b-common">공통</span>
+          <span className="badge">행정표준코드</span>
+          {partial ? <span className="badge b-warning">원문 일부</span> : null}
+          {close}
+        </div>
+        <h2 className="u-mt-8">{c.name}</h2>
+        <div className="rp-sub">
+          {c.abbr} · {c.id}
+        </div>
+      </div>
+      <div className="rp-body">
+        <dl className="kv">
+          <dt>도메인</dt>
+          <dd className="mono">{c.relations.domain?.name ?? '—'}</dd>
+          <dt>소관기관</dt>
+          <dd>{org || '—'}</dd>
+          <dt>제정차수</dt>
+          <dd>{c.enactRound || '—'}</dd>
+          <dt>설명</dt>
+          <dd className="u-fw-400">{c.description || '—'}</dd>
+        </dl>
+        {partial ? (
+          <div className="banner warning u-mb-12">
+            <Icon name="warn" size={14} />
+            <div className="grow">
+              <b>소관기관 원본으로 보완 필요</b>
+              <div className="caption">
+                원문은 값 일부만 싣습니다 — 소관기관({org || '소관기관'}) 원본으로 코드값을 채우는 변경 신청을 올리세요. 공통 항목이라 일반 바구니가 아니라 <b>새 판 반영</b>(공통표준 신청)에 담깁니다.
+              </div>
+            </div>
+          </div>
+        ) : null}
+        <div className="section-t">
+          코드값 <span className="badge">{c.code?.values.length ?? 0}</span>
+        </div>
+        <CodeValues vals={codeValueRows(c)} />
+        <div className="section-t">
+          연결 용어 <span className="badge">{c.relations.terms.total}</span>
+        </div>
+        {c.relations.terms.items.length ? (
+          <ul className="tlist">
+            {c.relations.terms.items.map((t) => (
+              <li key={t.id}>
+                <Link to={`/dictionary?q=${encodeURIComponent(t.name)}`}>{t.name}</Link>
+                <span className="mono">{t.abbr}</span>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <div className="caption muted">연결된 용어가 없습니다.</div>
+        )}
+      </div>
+      <div className="rp-foot">{!props.canCommon ? <span className="caption muted grow">조회 전용 — 공통표준 보완은 DA · Admin만 담을 수 있습니다</span> : <span className="grow" />}</div>
+    </aside>
+  );
+}

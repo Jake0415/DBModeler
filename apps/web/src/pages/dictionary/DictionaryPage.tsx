@@ -1,0 +1,814 @@
+/**
+ * 표준 사전 통합 검색(SC-10) + 상세 패널(PN-11) — 목업 docs/ux/mockups/dictionary.html. 경로 가드(RequirePerm dict.view — 역할 *)를 지난 사람만 그린다.
+ * - 목록: dictionarySearchItems(q · kind · src · limit 200 · cursor) — 판정 · 순서는 서버 그대로(화면에서 다시 거르거나 정렬하지 않음, F-298)
+ *   많은 행(L-7): 목업은 앞 500행만 그리지만 구현은 표 끝 감시 행에 닿으면 nextCursor로 이어 받아 끝까지 닿는다(조용히 자르지 않음)
+ * - 건수 줄은 응답 total · totalCapped(1,000건 상한 — searchCapMessage) · mode(2글자 이하 앞부분) 로(cond.ts)
+ * - 주소 q · kind · src · sel(L-3 · MD-36): sel = ‘{종류}/{id}’(상세 경로 /dictionary/{kind}/{id}의 열쇠) — 다른 키는 그대로 둔다
+ * - 필터 팝오버는 계약이 있는 출처(공통 · 기관)만 — 상태 · 그룹 · 변경일 등은 계약이 없어 만들지 않는다(보고 ‘미구현(계약 없음)’)
+ * - 저장한 검색: 사용자별 브라우저 저장(saved.ts) · 상세 하단은 dict.request가 없으면 ‘조회 전용’ 안내, 있으면 버튼 자리(동작은 T-P2-204)
+ * - 401 · 403은 공통 갈래(session/authRedirect). 신청 · 바구니 · 일괄 · 공표 · 내려받기는 다른 작업 몫이라 그리지 않는다.
+ */
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
+import { useInfiniteQuery, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Link, Navigate, useLocation, useNavigate } from 'react-router';
+import type { CommonEditionList, DictItemDetail, DictSearchItem, DictSearchPage } from '@neodb/api-client';
+import { DICT_KIND_NAME, DICT_SRC_NAME, type DictKind, type DictSrc } from '@neodb/domain';
+import { useApi, useMeData, useToday } from '../../context';
+import { canNow } from '../../session/access';
+import { authRedirect } from '../../session/authRedirect';
+import { safeReturnTo } from '../../session/returnTo';
+import { Icon } from '../../shell/icons';
+import { TabList, TabPanel, type TabDef } from '../../shell/Tabs';
+import { useToast } from '../../shell/Toast';
+import { useDocTitle } from '../useDocTitle';
+import { headBadge } from '../std-common/edition';
+import { DEFAULT_COND, condCount, condParams, contextText, countText, highlight, liveText, matchNote, readCond, searchQuery, wordsNote, writeCond, type Cond } from './cond';
+import { codeValueRows, kvRows, relationRows, relationTotal } from './detail';
+import { ListError, eulReul, failText } from './fail';
+import { addSaved, loadSaved, removeSaved, savedLink, storeSaved, type Saved } from './saved';
+
+/** 경로 가드 403의 need · what — dict.view는 역할 *(모든 역할) */
+export const DICT_NEED = '모든 역할';
+export const DICT_WHAT = '표준 사전';
+const HELP = '이름 · 영문약어 · 영문명 · 이음동의어 · 금칙어 · 과거 이름 · 초성(ㅅㅊㅁ)으로 찾습니다. 2글자 이하는 앞부분 일치.';
+const RO_FOOT = '조회 전용 — 사전 품의(변경 · 사용 중지 · 삭제 · 복사해서 신규)는 모델러 · DA만 올릴 수 있습니다';
+/** 종류 칩 — 목업 300줄(전체 · 단어 · 용어 · 도메인 · 코드) */
+const CHIPS: ReadonlyArray<['' | DictKind, string]> = [
+  ['', '전체'],
+  ['word', '단어'],
+  ['term', '용어'],
+  ['domain', '도메인'],
+  ['code', '코드'],
+];
+const COLS = 8;
+/** 상태 이름 — 저장 값 사용 · 미사용을 화면에서 유효 · 사용 중지로(BH-dictionary-214) */
+const ST = { active: { t: '유효', c: 'badge b-success' }, retired: { t: '사용 중지', c: 'badge' } } as const;
+
+let opened = 0;
+const selOf = (it: { kind: DictKind; id: string }) => `${it.kind}/${it.id}`;
+function parseSel(sel: string): { kind: DictKind; id: string } | null {
+  const i = sel.indexOf('/');
+  if (i <= 0 || i === sel.length - 1) return null;
+  const kind = sel.slice(0, i);
+  return kind in DICT_KIND_NAME ? { kind: kind as DictKind, id: sel.slice(i + 1) } : null;
+}
+
+/** L-5: 숨은 status 칸 하나 — 입력이 멈춘 뒤 500ms에 한 번, 같은 글이면 다시 알리지 않음 */
+function useLiveCount(text: string | null) {
+  const [said, setSaid] = useState('');
+  useEffect(() => {
+    if (text === null) return;
+    const t = setTimeout(() => setSaid((prev) => (prev === text ? prev : text)), 500);
+    return () => clearTimeout(t);
+  }, [text]);
+  return said;
+}
+
+function Marked({ text, q }: { text: string; q: string }) {
+  return (
+    <>
+      {highlight(text, q).map((p, i) => (p.mark ? <mark key={i}>{p.text}</mark> : <span key={i}>{p.text}</span>))}
+    </>
+  );
+}
+
+function FailRow({ error, onRetry, cols = COLS }: { error: unknown; onRetry: () => void; cols?: number }) {
+  const [head, ...rest] = failText(error).split('. ');
+  return (
+    <tr className="er fail">
+      <td colSpan={cols} className="caption muted u-tc u-p-24">
+        <span className="et">{head}</span>
+        {rest.join('. ')}{' '}
+        <button className="btn sm ghost" type="button" onClick={onRetry}>
+          다시 시도
+        </button>
+      </td>
+    </tr>
+  );
+}
+
+export function DictionaryPage() {
+  useDocTitle('표준 사전 · NeoDB');
+  const api = useApi();
+  const qc = useQueryClient();
+  const toast = useToast();
+  const me = useMeData();
+  const today = useToday();
+  const loc = useLocation();
+  const nav = useNavigate();
+  const [visit] = useState(() => ++opened);
+  const [init] = useState(() => readCond(loc.search));
+  const [text, setText] = useState(init.cond.q);
+  const [cond, setCond] = useState<Cond>(init.cond);
+  const [sel, setSel] = useState(init.sel);
+  const [pop, setPop] = useState(false);
+  const [ss, setSs] = useState<{ open: boolean; list: Saved[]; name: string }>({ open: false, list: [], name: '' });
+  const searchRef = useRef<HTMLInputElement>(null);
+  const rowsRef = useRef<HTMLTableSectionElement>(null);
+  const fbtnRef = useRef<HTMLButtonElement>(null);
+  const popRef = useRef<HTMLDivElement>(null);
+  const ssRef = useRef<HTMLSpanElement>(null);
+  const headRef = useRef<HTMLDivElement>(null);
+  const focusAfter = useRef(false);
+  const sentinel = useRef<HTMLTableRowElement>(null);
+  const canRequest = canNow(me, 'dict.request', today);
+
+  // L-2: 입력 뒤 150ms에 거른다 — 사람이 바꾼 검색은 선택 항목을 푼다(목업 input 처리)
+  useEffect(() => {
+    if (text === cond.q) return;
+    const t = setTimeout(() => {
+      setCond((c) => ({ ...c, q: text }));
+      setSel('');
+    }, 150);
+    return () => clearTimeout(t);
+  }, [text, cond.q]);
+
+  // L-3: 이 목록 키만 replace로 맞춘다
+  useEffect(() => {
+    const next = writeCond(loc.search, cond, sel);
+    if (next !== loc.search) void nav({ pathname: loc.pathname, search: next, hash: loc.hash }, { replace: true });
+  }, [cond, sel, loc.pathname, loc.search, loc.hash, nav]);
+
+  const list = useInfiniteQuery<DictSearchPage, ListError>({
+    queryKey: ['dict', 'search', condParams(cond), visit],
+    initialPageParam: null as string | null,
+    queryFn: async ({ pageParam, signal }) => {
+      const r = await api.call('dictionarySearchItems', { query: searchQuery(cond, pageParam as string | null), signal });
+      if (!r.ok) throw new ListError(r.status, r.error);
+      return r.data;
+    },
+    getNextPageParam: (p) => p.nextCursor,
+    placeholderData: (prev) => prev,
+    retry: false,
+    refetchOnWindowFocus: false,
+  });
+  useEffect(() => () => void qc.cancelQueries({ queryKey: ['dict', 'search'], predicate: (q) => q.queryKey[3] === visit }), [qc, visit]);
+
+  // 머리 배지 · 빈 사전 안내 — 판 목록과 기관 출처 건수(limit 1)
+  const editions = useQuery<CommonEditionList, ListError>({
+    queryKey: ['dict', 'editions'],
+    queryFn: async ({ signal }) => {
+      const r = await api.call('dictionaryListCommonEditions', { signal });
+      if (!r.ok) throw new ListError(r.status, r.error);
+      return r.data;
+    },
+    retry: false,
+    staleTime: 60_000,
+  });
+  // 종류 칩의 종류별 전체 건수 + 기관 사전 건수(빈 사전 안내) — 빈 검색 limit 1
+  const countKeys: ReadonlyArray<{ kind?: DictKind; src?: DictSrc }> = [...CHIPS.map(([k]) => (k ? { kind: k } : {})), { src: 'org' as const }];
+  const counts = useQueries({
+    queries: countKeys.map((k) => ({
+      queryKey: ['dict', 'count', k],
+      queryFn: async ({ signal }: { signal: AbortSignal }) => {
+        const r = await api.call('dictionarySearchItems', { query: { ...k, limit: 1 }, signal });
+        if (!r.ok) throw new ListError(r.status, r.error);
+        return r.data.total;
+      },
+      retry: false,
+      staleTime: 60_000,
+    })),
+  });
+  const kindCount = (i: number) => counts[i]?.data;
+  const orgEmpty = counts[CHIPS.length]?.data === 0;
+
+  const selKey = parseSel(sel);
+  const detail = useQuery<DictItemDetail, ListError>({
+    queryKey: ['dict', 'item', sel],
+    enabled: !!selKey,
+    queryFn: async ({ signal }) => {
+      const r = await api.call('dictionaryGetItem', { path: { kind: selKey!.kind, id: selKey!.id }, signal });
+      if (!r.ok) throw new ListError(r.status, r.error);
+      return r.data;
+    },
+    retry: false,
+    refetchOnWindowFocus: false,
+  });
+
+  const pages = list.data?.pages;
+  const first = pages?.[0];
+  const rows = useMemo<DictSearchItem[]>(() => {
+    const seen = new Set<string>();
+    return (pages ?? []).flatMap((p) => p.items).filter((it) => (seen.has(selOf(it)) ? false : (seen.add(selOf(it)), true)));
+  }, [pages]);
+  const refetching = list.isPlaceholderData;
+  const live = useLiveCount(first && !refetching ? liveText(first) : null);
+  const { hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage } = list;
+
+  // L-7: 표 끝 감시 행에 닿으면 다음 쪽 — 이어 받기 실패가 보이는 동안은 멈춘다([다시 시도]로만)
+  useEffect(() => {
+    const el = sentinel.current;
+    if (!el || !hasNextPage || isFetchNextPageError || typeof IntersectionObserver === 'undefined') return;
+    const io = new IntersectionObserver((es) => {
+      if (es.some((e) => e.isIntersecting) && !isFetchingNextPage) void fetchNextPage();
+    });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage, rows.length]);
+
+  // 지운 뒤 포커스 — 남은 조건 칩, 없으면 [필터](목업 335줄)
+  useEffect(() => {
+    if (!focusAfter.current) return;
+    focusAfter.current = false;
+    const c = headRef.current?.querySelector<HTMLElement>('[data-clear]');
+    (c ?? fbtnRef.current)?.focus();
+  });
+
+  // 팝오버 · 저장한 검색: 바깥 클릭 · Esc로 닫기
+  useEffect(() => {
+    if (!pop && !ss.open) return;
+    const onDown = (e: globalThis.MouseEvent) => {
+      const t = e.target as Node;
+      if (pop && !popRef.current?.contains(t) && !fbtnRef.current?.contains(t)) setPop(false);
+      if (ss.open && !ssRef.current?.contains(t)) setSs((x) => ({ ...x, open: false }));
+    };
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key === 'Escape' && pop) {
+        setPop(false);
+        fbtnRef.current?.focus();
+      }
+    };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [pop, ss.open]);
+  useEffect(() => {
+    if (pop) popRef.current?.querySelector<HTMLElement>('button')?.focus();
+  }, [pop]);
+
+  const here = safeReturnTo(loc.pathname + loc.search + loc.hash);
+  for (const e of [list.error, detail.error, editions.error]) {
+    if (!e) continue;
+    const r = authRedirect(e.status, e.error, here, { need: DICT_NEED, what: DICT_WHAT });
+    if (r) return <Navigate to={r.to} replace state={r.state} />;
+  }
+
+  const change = (patch: Partial<Cond>) => {
+    setCond((c) => ({ ...c, ...patch }));
+    setSel('');
+  };
+  const clear = (k: 'q' | 'kind' | 'src' | 'all') => {
+    if (k === 'q' || k === 'all') setText('');
+    change(k === 'all' ? DEFAULT_COND : { [k]: '' });
+    focusAfter.current = true;
+  };
+  /** 출처 칩 — 켜고 끔. 둘 다 끄려 하면 그대로 두고 알림(목업 349줄) */
+  const toggleSrc = (s: DictSrc) => {
+    const on = !cond.src || cond.src === s;
+    if (!on) return change({ src: '' });
+    if (cond.src === s) {
+      toast('출처는 하나 이상 골라야 합니다', 'info');
+      return;
+    }
+    change({ src: s === 'common' ? 'org' : 'common' });
+  };
+  const open = (it: { kind: DictKind; id: string }) => setSel(selOf(it));
+  const onSearchKey = (e: KeyboardEvent<HTMLInputElement>) => {
+    const r = rowsRef.current?.querySelector<HTMLTableRowElement>('tr[data-id]');
+    if (!r) return;
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      r.focus();
+    } else if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+      e.preventDefault();
+      r.click();
+    }
+  };
+  const onRowKey = (e: KeyboardEvent<HTMLTableRowElement>, it: DictSearchItem) => {
+    const tr = e.currentTarget;
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      open(it);
+    } else if (e.key === 'ArrowDown' && tr.nextElementSibling instanceof HTMLElement && tr.nextElementSibling.dataset.id) {
+      e.preventDefault();
+      tr.nextElementSibling.focus();
+    } else if (e.key === 'ArrowUp' && tr.previousElementSibling instanceof HTMLElement) {
+      e.preventDefault();
+      tr.previousElementSibling.focus();
+    }
+  };
+
+  // 저장한 검색
+  const ssOpen = () => setSs((x) => ({ open: !x.open, list: loadSaved(localStorage, me.id), name: '' }));
+  const ssSave = () => {
+    const L = addSaved(ss.list, ss.name, cond, new Date());
+    storeSaved(localStorage, me.id, L);
+    setSs((x) => ({ ...x, list: L, name: '' }));
+    const nm = L[0]!.name;
+    toast(`검색 ‘${nm}’${eulReul(nm)} 저장했습니다`, 'success');
+  };
+  const ssApply = (s: Saved) => {
+    const c = readCond(`?${new URLSearchParams(s.c).toString()}`).cond;
+    setText(c.q);
+    setCond(c);
+    setSel('');
+    setSs((x) => ({ ...x, open: false }));
+  };
+  const ssDel = (i: number) => {
+    const L = removeSaved(ss.list, i);
+    storeSaved(localStorage, me.id, L);
+    setSs((x) => ({ ...x, list: L }));
+  };
+  const ssLink = (s: Saved) => {
+    void navigator.clipboard?.writeText(savedLink(window.location.origin, loc.pathname, s.c)).catch(() => undefined);
+    toast('검색 링크를 복사했습니다 — 같은 조건으로 열립니다', 'success');
+  };
+
+  const q = cond.q.trim();
+  const fchips: Array<['q' | 'kind' | 'src', string]> = [];
+  if (q) fchips.push(['q', `검색: ${q}`]);
+  if (cond.kind) fchips.push(['kind', `종류: ${DICT_KIND_NAME[cond.kind]}`]);
+  if (cond.src) fchips.push(['src', `출처: ${DICT_SRC_NAME[cond.src]}`]);
+  const fN = cond.src ? 1 : 0;
+  const ct = first && !refetching ? countText(first) : null;
+  const ctx = !condCount(cond) && orgEmpty ? '기관 사전이 비어 있어 공통표준만 보입니다' : contextText(cond, first?.mode ?? 'all');
+  const note = wordsNote(q);
+  const cur = editions.data?.items.find((e) => e.current) ?? editions.data?.items[0];
+
+  let body: ReactNode;
+  if (list.isError && !list.isFetchNextPageError) body = <FailRow error={list.error} onRetry={() => void list.refetch()} />;
+  else if (!pages) body = <Skeleton />;
+  else if (rows.length === 0)
+    body = (
+      <tr className="er none">
+        <td colSpan={COLS} className="u-tc" style={{ padding: 40 }}>
+          {q ? (
+            <>
+              <span className="et">‘{q}’에 맞는 표준이 없습니다</span>
+              <div className="caption muted u-mb-8">필터를 지우고 다시 찾거나, 없으면 등록 신청하세요.</div>
+            </>
+          ) : condCount(cond) ? (
+            <span className="et">필터에 맞는 항목이 없습니다</span>
+          ) : (
+            <span className="et">아직 사전 항목이 없습니다</span>
+          )}
+          {condCount(cond) ? (
+            <button className="btn sm ghost" type="button" id="clr" onClick={() => clear('all')}>
+              모두 지우기
+            </button>
+          ) : null}
+        </td>
+      </tr>
+    );
+  else
+    body = (
+      <>
+        {rows.map((it) => {
+          const m = matchNote(it, q);
+          const k = selOf(it);
+          return (
+            <tr key={k} className={sel === k ? 'click sel' : 'click'} data-id={k} tabIndex={0} aria-selected={sel === k} onClick={() => open(it)} onKeyDown={(e) => onRowKey(e, it)}>
+              <td>
+                <span className={ST[it.status].c}>{ST[it.status].t}</span>
+              </td>
+              <td>{DICT_KIND_NAME[it.kind]}</td>
+              <td>
+                <span className="muted">{DICT_SRC_NAME[it.src]}</span>
+              </td>
+              <td>
+                <b>
+                  <Marked text={it.name} q={q} />
+                </b>
+                {m ? <span className="mt">{m}</span> : null}
+              </td>
+              <td className="mono">
+                <Marked text={it.abbr} q={q} />
+              </td>
+              <td className="mono">{it.domainName ?? ''}</td>
+              <td>{it.description}</td>
+              <td className="mono">V{it.ver}</td>
+            </tr>
+          );
+        })}
+        {list.isFetchNextPageError ? <FailRow error={list.error} onRetry={() => void list.fetchNextPage()} /> : null}
+        {list.hasNextPage ? (
+          <tr ref={sentinel} aria-hidden="true">
+            <td colSpan={COLS} className="caption muted u-tc">
+              {list.isFetchingNextPage ? '불러오는 중' : ''}
+            </td>
+          </tr>
+        ) : null}
+      </>
+    );
+
+  return (
+    <>
+      <div className="page-header">
+        <h1>표준 사전</h1>
+        <span className="badge" id="dictver">
+          {editions.data ? headBadge(editions.data.items) : ''}
+        </span>
+      </div>
+      {orgEmpty && cur ? (
+        <div className="pad u-pb-0">
+          <div className="banner info">
+            <i data-ic="info">
+              <Icon name="info" size={14} />
+            </i>
+            <div className="grow">
+              <b>기관 사전이 비어 있습니다</b> — 공통표준 {cur.round}차({cur.ver}) 전체 {(cur.words + cur.terms + cur.entityTerms + cur.domains + cur.codes).toLocaleString('en-US')}건(단어 · 용어 · 도메인 · 행정표준코드)은 바로 검색해 쓸 수 있습니다. 기관 단어·용어는 엑셀 초기 적재나 등록 신청으로 시작하세요.
+            </div>
+            <Link className="btn sm primary" to="/excel-import?mode=init">
+              엑셀로 초기 적재
+            </Link>
+          </div>
+        </div>
+      ) : null}
+      <div className="page-body">
+        <div className="main">
+          <div className="toolbar">
+            <div className="search" style={{ flexBasis: 320 }}>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                <circle cx="11" cy="11" r="7" />
+                <path d="m20 20-3.5-3.5" />
+              </svg>
+              <input ref={searchRef} className="input" id="q" placeholder="이름·약어·초성 검색" aria-label="사전 검색" aria-describedby="q-help" value={text} onChange={(e) => setText(e.target.value)} onKeyDown={onSearchKey} />
+            </div>
+            <button className="btn ghost sm u-w-28 u-p-0" type="button" id="q-help-b" aria-label="검색 도움말" title={HELP} onClick={() => toast(HELP, 'info')}>
+              <Icon name="info" size={14} />
+            </button>
+            <span className="sr-only" id="q-help">
+              이름, 영문약어, 영문명, 이음동의어, 금칙어, 과거 이름, 초성으로 찾습니다
+            </span>
+            <span className="seg" id="kind-chips" role="group" aria-label="종류">
+              {CHIPS.map(([k, l], i) => (
+                <button key={k || 'all'} type="button" className={cond.kind === k ? 'on' : ''} aria-pressed={cond.kind === k} data-kind={k} onClick={() => change({ kind: k })}>
+                  {l} <span className="num muted">{kindCount(i)?.toLocaleString('en-US') ?? ''}</span>
+                </button>
+              ))}
+            </span>
+            <span className="u-rel">
+              <button ref={fbtnRef} className="btn" type="button" id="f-btn" aria-haspopup="dialog" aria-expanded={pop} aria-controls="f-pop" onClick={() => setPop((x) => !x)}>
+                필터
+                {fN ? <span className="fcount" id="f-n">{fN}</span> : null}
+              </button>
+              <div
+                ref={popRef}
+                className={pop ? 'menu fpop open' : 'menu fpop'}
+                id="f-pop"
+                role="dialog"
+                aria-label="상세 필터"
+                onBlur={(e) => {
+                  const to = e.relatedTarget as Node | null;
+                  if (to && !popRef.current?.contains(to) && to !== fbtnRef.current) setPop(false);
+                }}
+              >
+                <div className="frow">
+                  <span className="fl">출처</span>
+                  <span className="fv">
+                    {(['common', 'org'] as const).map((s) => {
+                      const on = !cond.src || cond.src === s;
+                      return (
+                        <button key={s} type="button" className={on ? 'chip on' : 'chip'} aria-pressed={on} data-src={DICT_SRC_NAME[s]} onClick={() => toggleSrc(s)}>
+                          {DICT_SRC_NAME[s]}
+                        </button>
+                      );
+                    })}
+                  </span>
+                </div>
+                <div className="ffoot">
+                  <button className="btn ghost sm" type="button" id="f-reset" onClick={() => change({ src: '' })}>
+                    필터 초기화
+                  </button>
+                  <span className="grow" />
+                  <button
+                    className="btn primary sm"
+                    type="button"
+                    id="f-done"
+                    onClick={() => {
+                      setPop(false);
+                      fbtnRef.current?.focus();
+                    }}
+                  >
+                    닫기
+                  </button>
+                </div>
+              </div>
+            </span>
+            <span className="u-rel" ref={ssRef}>
+              <button className="btn" type="button" id="ss-btn" aria-haspopup="true" aria-expanded={ss.open} onClick={ssOpen}>
+                저장한 검색
+              </button>
+              <div className={ss.open ? 'menu open' : 'menu'} id="ss-menu" role="menu">
+                {ss.list.map((s, i) => (
+                  <div className="mi" key={`${i}-${s.name}`}>
+                    <button className="btn ghost sm grow u-tl" type="button" data-ss={i} onClick={() => ssApply(s)}>
+                      {s.name}
+                      <span className="caption muted"> · {Object.keys(s.c).length}개 조건</span>
+                    </button>
+                    <button className="btn ghost sm" type="button" aria-label={`${s.name} 링크 복사`} onClick={() => ssLink(s)}>
+                      링크
+                    </button>
+                    <button className="btn ghost sm" type="button" aria-label={`${s.name} 지우기`} onClick={() => ssDel(i)}>
+                      지우기
+                    </button>
+                  </div>
+                ))}
+                <div className="ffoot u-p-8">
+                  <input className="input" id="ss-name" placeholder="지금 조건 이름" aria-label="저장할 검색 이름" disabled={!condCount(cond)} value={ss.name} onChange={(e) => setSs((x) => ({ ...x, name: e.target.value }))} />
+                  <button className="btn sm primary" type="button" id="ss-add" disabled={!condCount(cond)} title={condCount(cond) ? undefined : '저장할 조건이 없습니다'} onClick={ssSave}>
+                    저장
+                  </button>
+                </div>
+              </div>
+            </span>
+          </div>
+          <div className="listhead" id="lh" ref={headRef}>
+            {ct ? <b className="u-fg">{ct.count}</b> : <b className="u-fg">{list.isFetching ? '불러오는 중' : ''}</b>} · {ctx}
+            {ct?.cap ? (
+              <>
+                {' · '}
+                <b>{ct.cap}</b>
+              </>
+            ) : null}
+            {note ? <span className="caption muted"> · {note}</span> : null}{' '}
+            {fchips.length ? (
+              <span className="fchips">
+                {fchips.map(([k, l]) => (
+                  <button key={k} type="button" className="fchip" data-clear={k} aria-label={`${l} 필터 지우기`} onClick={() => clear(k)}>
+                    {l}
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                      <path d="M18 6 6 18M6 6l12 12" />
+                    </svg>
+                  </button>
+                ))}
+                <button type="button" className="btn ghost sm" data-clear="all" onClick={() => clear('all')}>
+                  모두 지우기
+                </button>
+              </span>
+            ) : null}{' '}
+            <span className="grow" /> <kbd>↑</kbd>
+            <kbd>↓</kbd> 이동 <kbd>Enter</kbd> 열기
+          </div>
+          <div className="sr-only" role="status">
+            {live}
+          </div>
+          <div className="scroll">
+            <table className="tbl">
+              <thead>
+                <tr>
+                  <th>상태</th>
+                  <th>종류</th>
+                  <th>출처</th>
+                  <th>이름</th>
+                  <th>영문약어</th>
+                  <th>도메인 / 형식</th>
+                  <th>영문명·설명</th>
+                  <th>버전</th>
+                </tr>
+              </thead>
+              <tbody id="rows" ref={rowsRef}>
+                {body}
+              </tbody>
+            </table>
+          </div>
+        </div>
+        {sel ? <DetailPanel sel={sel} known={!!selKey} q={detail} canRequest={canRequest} onClose={() => setSel('')} onGo={(r) => open(r)} /> : null}
+      </div>
+    </>
+  );
+}
+
+const TABS = (d: DictItemDetail): TabDef[] => [
+  { id: 'hist', label: `이력 ${d.history.length}` },
+  { id: 'rel', label: `연관 ${relationTotal(d)}` },
+  { id: 'use', label: `사용처 ${d.usages.length}` },
+  { id: 'req', label: `진행 중 신청 ${d.pending.length}` },
+];
+
+function DetailPanel(props: {
+  sel: string;
+  known: boolean;
+  q: { data?: DictItemDetail; error: ListError | null; isError: boolean; refetch: () => unknown };
+  canRequest: boolean;
+  onClose: () => void;
+  onGo: (r: { kind: DictKind; id: string }) => void;
+}) {
+  const [tab, setTab] = useState('hist');
+  const { data: d } = props.q;
+  useEffect(() => setTab('hist'), [props.sel]);
+  const close = (
+    <button className="iconbtn close u-w-28 u-h-28" type="button" aria-label="상세 닫기 — 항목은 그대로" title="상세 닫기 — 항목은 그대로" onClick={props.onClose}>
+      <Icon name="x" size={16} />
+    </button>
+  );
+  // L-3: 없는 sel(꼴이 틀림 · 404)은 ‘찾을 수 없거나 볼 권한이 없습니다’ + 목록으로
+  const notFound = !props.known || (props.q.isError && props.q.error?.status === 404);
+  if (notFound || props.q.isError)
+    return (
+      <aside className="rpanel open" id="pn-detail" aria-label="항목 상세">
+        <div className="rp-head">
+          <div className="t">
+            <span className="grow" />
+            {close}
+          </div>
+        </div>
+        <div className="rp-body">
+          {notFound ? (
+            <div className="caption muted">
+              찾을 수 없거나 볼 권한이 없습니다{' '}
+              <button className="btn sm ghost" type="button" onClick={props.onClose}>
+                목록으로
+              </button>
+            </div>
+          ) : (
+            <div className="caption muted">
+              {failText(props.q.error)}{' '}
+              <button className="btn sm ghost" type="button" onClick={() => void props.q.refetch()}>
+                다시 시도
+              </button>
+            </div>
+          )}
+        </div>
+      </aside>
+    );
+  if (!d)
+    return (
+      <aside className="rpanel open" id="pn-detail" aria-label="항목 상세" aria-busy="true">
+        <div className="rp-head">
+          <div className="t">
+            <span className="grow" />
+            {close}
+          </div>
+        </div>
+        <div className="rp-body caption muted">불러오는 중</div>
+      </aside>
+    );
+  const common = d.src === 'common';
+  const rel = relationRows(d);
+  const vals = codeValueRows(d);
+  const go = (r: { kind: DictKind; id: string }) => (e: MouseEvent) => {
+    e.preventDefault();
+    props.onGo(r);
+  };
+  return (
+    <aside className="rpanel open" id="pn-detail" aria-label="항목 상세">
+      <div className="rp-head">
+        <div className="t">
+          <span className={common ? 'badge b-common' : 'badge b-org'}>{DICT_SRC_NAME[d.src]}</span>
+          <span className="badge">{DICT_KIND_NAME[d.kind]}</span>
+          <span className={d.status === 'active' ? 'badge b-success' : 'badge'}>{ST[d.status].t}</span>
+          {close}
+        </div>
+        <h2 className="u-mt-8">{d.name}</h2>
+        <div className="rp-sub">
+          {[d.abbr, d.eng].filter((x) => x && x !== '—').join(' · ')} · <span className="mono">{d.id}</span>
+        </div>
+      </div>
+      <div className="rp-body">
+        {common ? (
+          <div className="banner u-mb-12">
+            <Icon name="info" size={14} />
+            <div>
+              <b>공통 표준</b> — 조회 전용입니다. 기관에서 바꿀 수 없습니다.
+            </div>
+          </div>
+        ) : null}
+        <dl className="kv">
+          {kvRows(d).map((r) => (
+            <div key={r.k} style={{ display: 'contents' }}>
+              <dt>{r.k}</dt>
+              <dd className={r.mono ? 'mono' : undefined}>{r.v}</dd>
+            </div>
+          ))}
+        </dl>
+        {d.code && d.code.codeType === '행정표준' ? (
+          <div className={d.code.partial ? 'banner warning u-mb-8' : 'banner u-mb-8'}>
+            <Icon name={d.code.partial ? 'warn' : 'info'} size={14} />
+            <div className="grow">
+              <b>행정표준코드</b> · 소관기관 {d.code.orgName || '—'} · 제정 {d.enactRound || '—'}
+              {d.code.partial ? <div className="caption">원문 일부 — 공통표준 원문(허용값)이 코드값을 일부만 싣습니다. 소관기관 원본으로 보완하려면 공통표준 · 행정표준코드 화면에서 새 판 신청으로 올립니다.</div> : null}
+              <div className="caption muted">
+                연결 용어{' '}
+                {d.relations.terms.items.length
+                  ? d.relations.terms.items.map((t, i) => (
+                      <span key={t.id}>
+                        {i ? ', ' : ''}
+                        <Link to={`/dictionary?q=${encodeURIComponent(t.name)}`}>{t.name}</Link>
+                      </span>
+                    ))
+                  : '—'}
+              </div>
+            </div>
+            <Link className="btn sm" to={`/std-common?code=${encodeURIComponent(d.id)}`}>
+              원문 보기
+            </Link>
+          </div>
+        ) : null}
+        {d.code ? (
+          <>
+            <div className="section-t">
+              코드값 <span className="badge">{vals.length}</span>
+              {d.code.partial ? (
+                <>
+                  {' '}
+                  <span className="badge b-warning">원문 일부</span>
+                </>
+              ) : null}{' '}
+              <span className="caption muted">
+                {d.code.scope === 'common' ? '공통' : '시스템'}
+                {d.code.targetSystem ? ` · ${d.code.targetSystem}` : ''} · {d.code.codeType || '자체'} 코드
+              </span>
+            </div>
+            <CodeValues vals={vals} />
+          </>
+        ) : null}
+        <TabList scope="pn11" label="항목 상세" tabs={TABS(d)} current={tab} onSelect={setTab} />
+        <TabPanel scope="pn11" id={tab}>
+          {tab === 'hist' ? <div className="caption muted">{d.history.length ? `이력 ${d.history.length}건` : '이력이 없습니다.'}</div> : null}
+          {tab === 'rel' ? (
+            rel.length ? (
+              <table className="tbl">
+                <thead>
+                  <tr>
+                    <th>관계</th>
+                    <th>항목</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {rel.map((r, i) => (
+                    <tr key={`${r.ref.kind}/${r.ref.id}/${i}`}>
+                      <td className="caption">{r.rel}</td>
+                      <td>
+                        <a href={`?sel=${encodeURIComponent(`${r.ref.kind}/${r.ref.id}`)}`} data-goto={`${r.ref.kind}/${r.ref.id}`} onClick={go(r.ref)}>
+                          {r.ref.name}
+                        </a>{' '}
+                        <span className="caption muted">{DICT_KIND_NAME[r.ref.kind]}</span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            ) : (
+              <div className="caption muted">연관 항목이 없습니다.</div>
+            )
+          ) : null}
+          {tab === 'use' ? <div className="caption muted">{d.usages.length ? `사용처 ${d.usages.length}곳` : '저장된 작업 모델에서 쓰지 않습니다(안 씀).'}</div> : null}
+          {tab === 'req' ? <div className="caption muted">{d.pending.length ? `진행 중 신청 ${d.pending.length}건` : '진행 중 신청이 없습니다.'}</div> : null}
+        </TabPanel>
+      </div>
+      <div className="rp-foot">
+        {!props.canRequest ? (
+          <span className="caption muted">{RO_FOOT}</span>
+        ) : common ? (
+          <span className="caption muted">공통 표준은 신청할 수 없습니다</span>
+        ) : (
+          <span className="grow" data-slot="request" />
+        )}
+      </div>
+    </aside>
+  );
+}
+
+export function CodeValues({ vals }: { vals: ReturnType<typeof codeValueRows> }) {
+  return (
+    <table className="tbl box u-mb-12">
+      <thead>
+        <tr>
+          <th>값</th>
+          <th>이름</th>
+          <th className="num">순서</th>
+          <th>상태</th>
+        </tr>
+      </thead>
+      <tbody>
+        {vals.length ? (
+          vals.map((v) => (
+            <tr key={v.value}>
+              <td className="mono">{v.value}</td>
+              <td>{v.meaning}</td>
+              <td className="num">{v.sort}</td>
+              <td>{v.status === '미사용' ? <span className="badge">미사용</span> : <span className="badge b-success">사용</span>}</td>
+            </tr>
+          ))
+        ) : (
+          <tr className="er">
+            <td colSpan={4} className="caption muted">
+              코드값이 없습니다
+            </td>
+          </tr>
+        )}
+      </tbody>
+    </table>
+  );
+}
+
+/** L-6 첫 로딩 — 표 모양 뼈대 */
+export function Skeleton({ cols = COLS }: { cols?: number }) {
+  return (
+    <>
+      {[0, 1, 2, 3, 4].map((i) => (
+        <tr key={i} aria-hidden="true" className="skel-row">
+          {Array.from({ length: cols }, (_, j) => (
+            <td key={j}>
+              <span className="skel" style={{ width: `${[40, 70, 55, 85, 60, 45][(i + j) % 6]}%` }} />
+            </td>
+          ))}
+        </tr>
+      ))}
+    </>
+  );
+}
