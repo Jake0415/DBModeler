@@ -69,7 +69,7 @@ export interface GridRow {
 
 export interface EditRow {
   rid: string;
-  item: Pick<DictItemDetail, 'id' | 'kind' | 'name' | 'ver'>;
+  item: Pick<DictItemDetail, 'id' | 'kind' | 'name' | 'ver' | 'abbr'> & { domainName?: string | null };
   fields: ChgField[];
   v: Record<string, string>;
   sent?: boolean;
@@ -146,7 +146,7 @@ export function okRows(k: GridKind, rows: readonly GridRow[]): Array<{ rid: stri
 }
 
 /** 기존 항목 고치기 행 */
-export const editRowOf = (d: DictItemDetail): EditRow => ({ rid: newRid(), item: { id: d.id, kind: d.kind, name: d.name, ver: d.ver }, fields: chgFields(d), v: {} });
+export const editRowOf = (d: DictItemDetail): EditRow => ({ rid: newRid(), item: { id: d.id, kind: d.kind, name: d.name, ver: d.ver, abbr: d.abbr, domainName: d.relations.domain?.name ?? null }, fields: chgFields(d), v: {} });
 export const editChg = (r: EditRow) => chgOf(r.fields, r.v);
 
 /** 바구니 → 표(바구니 열기 — 추가 행만, 그 종류) */

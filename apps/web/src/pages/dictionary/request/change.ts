@@ -38,9 +38,11 @@ export function chgOf(fields: readonly ChgField[], values: Readonly<Record<strin
   return out;
 }
 
-/** 대상 항목 → 바구니 행(변경 · 사용 중지 · 삭제) */
-export function opRow(d: Pick<DictSearchItem, 'id' | 'kind' | 'name' | 'ver'>, op: 'change' | 'retire' | 'delete', chg?: Record<string, FieldChange>): BasketRow {
+/** 대상 항목 → 바구니 행(변경 · 사용 중지 · 삭제). 지금 약어 · 도메인도 싣는다 — 검사(rules checkItem)는 바뀌지 않은 칸을 지금 값으로 본다(목업 mergedOf) */
+export function opRow(d: Pick<DictSearchItem, 'id' | 'kind' | 'name' | 'ver'> & { abbr?: string; domainName?: string | null }, op: 'change' | 'retire' | 'delete', chg?: Record<string, FieldChange>): BasketRow {
   const r: BasketRow = { key: newRowKey(), kind: d.kind, op, id: d.id, ver: d.ver, name: d.name };
+  if (d.abbr) r.abbr = d.abbr;
+  if (d.domainName) r.dom = d.domainName;
   if (op === 'change') r.chg = chg ?? {};
   else r.why = '';
   return r;

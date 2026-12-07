@@ -1,30 +1,114 @@
 /**
- * 신청 검사 포트(D-036) — 목업 checkItem(app.js 1183줄: 같은 이름 · 금칙어 · 약어 겹침 · 분해 미등록 단어 · 형식단어 · 명명 규칙 ·
- * 도메인 그룹 · 코드값)과 용어 · 엔터티 용어 분해(decompose)는 rules(T-P2-201b) 몫이다. 화면은 규칙을 다시 만들지 않고 이 포트 하나로 부른다.
- * 201b가 병합되면 DEFAULT_CHECK를 rules checkItem으로 바꿔 끼운다. 그 전에는 검사 없음 — 규칙 위반은 신청 때 서버 400 · 409 detail로 항목별로 보인다.
+ * 신청 검사 포트(D-036) — 판정은 @neodb/rules checkItem(T-P2-201b — 목업 app.js 1183줄과 같은 판정 · 문구) 하나로. 화면은 규칙을 다시 만들지 않는다.
+ * - 사전 문맥(ctx — 사전 항목 · 열린 신청 · 정책 · 분류 · 타입)이 있으면: checkItem 전체 + decomposeName 분해(ready = true)
+ * - 문맥이 아직 없으면(서버 미리 검사 API 202b 연결 전): 정책 필드 규칙(itemRuleProblems — 사전이 필요 없는 칸 규칙)만, 분해는 없음(ready = false).
+ *   사전이 필요한 판정(같은 이름 · 금칙어 · 약어 겹침 · 미등록 단어 · 도메인 · 분류)은 빈 사전으로 돌리면 틀린 막음이 나오므로 돌리지 않는다 — 신청 때 서버 재검사가 막는다.
+ * 202b가 병합되면 dictionaryCheckItems 결과로 ctx를 채워 rulesCheckPort(ctx)를 넘긴다.
  */
+import { defaultCheckPolicy, type CheckItem, type CheckProblem } from '@neodb/domain';
+import { checkItem, decomposeName, itemRuleProblems, type CheckCtxInput } from '@neodb/rules';
 import type { BasketRow } from './basket';
 
-export interface CheckProblem {
-  lvl: 'block' | 'warn';
-  msg: string;
-  /** 문제 칸(name · abbr …) */
-  f?: string;
-}
+export type { CheckProblem };
 
 /** 분해 결과 — 구성 단어 · 결합 약어 · 미등록 단어 */
 export interface Analysis {
-  parts: Array<{ w: string; abbr?: string; unknown?: boolean; basket?: boolean }>;
+  parts: Array<{ w: string; abbr?: string; unknown?: boolean; basket?: boolean; ok?: boolean }>;
   abbr: string;
   ok: boolean;
+  /** 1음절 분해 의심 */
+  sus: boolean;
 }
 
 export interface DictCheckPort {
-  /** 규칙 검사가 붙었나 — false면 화면은 ‘신청 때 서버가 검사’ 안내 */
+  /** 사전 문맥이 붙었나 — false면 화면은 ‘자동 분석 준비 중’ 안내 */
   readonly ready: boolean;
   check(row: BasketRow, batch: readonly BasketRow[]): CheckProblem[];
   analyze(name: string, kind: 'term' | 'entity-term', batch: readonly BasketRow[]): Analysis | null;
 }
 
-/** D-036: rules checkItem(T-P2-201b) 병합 전 — 검사 없음 */
-export const DEFAULT_CHECK: DictCheckPort = { ready: false, check: () => [], analyze: () => null };
+/** 사전 문맥 — batch · self는 포트가 채운다 */
+export type CheckCtx = Omit<CheckCtxInput, 'batch' | 'self'>;
+
+const list = (s: string | undefined) =>
+  (s ?? '')
+    .split(',')
+    .map((x) => x.trim())
+    .filter(Boolean);
+
+/** 바뀐 칸(변경 폼 칸 이름) → 바뀐 뒤 값 */
+const after = (r: BasketRow, ...labels: string[]) => {
+  for (const l of labels) {
+    const c = r.chg?.[l];
+    if (c) return c[1];
+  }
+  return undefined;
+};
+
+/** 바구니 행 → 검사 입력(CheckItem). 변경 행은 바뀐 뒤 값을 싣는다 */
+export function toCheckItem(r: BasketRow): CheckItem {
+  const v = r.vals ?? {};
+  const o: CheckItem = { key: r.key, kind: r.kind, op: r.op, name: after(r, '단어명', '용어명', '엔터티명', '도메인명') ?? r.name };
+  if (r.id) o.id = r.id;
+  const abbr = after(r, '영문약어명') ?? r.abbr;
+  if (abbr !== undefined) o.abbr = abbr;
+  const eng = after(r, '영문명') ?? v.eng;
+  if (eng) o.eng = eng;
+  const desc = after(r, '설명') ?? v.desc;
+  if (desc) o.desc = desc;
+  const dom = after(r, '도메인') ?? r.dom;
+  if (dom) o.dom = dom;
+  if (r.kind === 'word') {
+    const fmt = after(r, '형식단어') ?? v.fmt;
+    if (fmt) o.isFormat = fmt === 'Y';
+    const syn = list(after(r, '이음동의어') ?? v.syn);
+    const forbid = list(after(r, '금칙어') ?? v.forbid);
+    if (syn.length) o.syn = syn;
+    if (forbid.length) o.forbid = forbid;
+  }
+  if (r.kind === 'domain') {
+    const dg = after(r, '도메인그룹') ?? v.group;
+    if (dg) o.dg = dg;
+  }
+  return o;
+}
+
+/** 사전 문맥으로 검사 — ctx가 null이면 정책 필드 규칙만(위 설명) */
+export function rulesCheckPort(ctx: CheckCtx | null): DictCheckPort {
+  const pol = ctx?.policy ?? defaultCheckPolicy();
+  if (!ctx)
+    return {
+      ready: false,
+      check: (row) => (row.op === 'retire' || row.op === 'delete' || !row.name.trim() ? [] : itemRuleProblems({ ...toCheckItem(row), kind: row.kind === 'entity-term' ? 'term' : row.kind }, pol)),
+      analyze: () => null,
+    };
+  return {
+    ready: true,
+    check(row, batch) {
+      if (row.op === 'retire' || row.op === 'delete') return [];
+      const it = toCheckItem(row);
+      const others = batch.filter((b) => b.key !== row.key).map(toCheckItem);
+      return checkItem(it, { ...ctx, batch: others, ...(row.op === 'add' || !row.id ? {} : { self: row.id }) });
+    },
+    analyze(name, kind, batch) {
+      const n = name.trim();
+      if (!n) return null;
+      const sfx = kind === 'entity-term' ? pol.model.entitySuffix.filter((x) => x.w).find((x) => n.endsWith(x.w) && n.length > x.w.length) : undefined;
+      const head = sfx ? n.slice(0, -sfx.w.length) : n;
+      const words = batch.filter((b) => b.kind === 'word').map(toCheckItem);
+      const dc = decomposeName(head, { ...ctx, batch: words }, words);
+      const sep = pol.naming.sep;
+      const inBatch = new Set(words.map((w) => w.name));
+      const parts = dc.parts.map((p) => ({ ...p, ...(inBatch.has(p.w) ? { basket: true } : {}) }));
+      const unknown = parts.some((p) => p.unknown);
+      const abbr = parts.map((p) => p.abbr || '?').join(sep) + (sfx ? sep + sfx.a : '');
+      return { parts, abbr, ok: !unknown, sus: dc.sus };
+    },
+  };
+}
+
+/** D-036: 사전 문맥(202b 서버 미리 검사)이 붙기 전 기본 — 정책 필드 규칙만 */
+export const DEFAULT_CHECK: DictCheckPort = rulesCheckPort(null);
+
+export const blocking = (ps: readonly CheckProblem[]) => ps.filter((p) => p.lvl === 'block');
+export const warnings = (ps: readonly CheckProblem[]) => ps.filter((p) => p.lvl === 'warn');

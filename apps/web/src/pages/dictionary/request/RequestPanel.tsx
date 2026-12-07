@@ -19,8 +19,8 @@ import { useToast } from '../../../shell/Toast';
 import { eulReul } from '../fail';
 import { addRows, basketBlock, EMPTY_BASKET, newRowKey, OP_LABEL, orderRows, removeRow, type Basket, type BasketRow } from './basket';
 import { useBasket } from './basketStore';
-import { chgFields, chgOf } from './change';
-import { DEFAULT_CHECK, type DictCheckPort } from './check';
+import { chgFields, chgOf, opRow } from './change';
+import { blocking, DEFAULT_CHECK, warnings, type CheckProblem, type DictCheckPort } from './check';
 import { addDraft, readDrafts, removeDraft, writeDrafts, type Draft } from './drafts';
 import { domainName, domainRow, domGuess, DOMAIN_TYPES, entityRow, termRow, TERM_DOMAINS, wordRow, type FormResult } from './forms';
 import { checkReason, requestBody, submitFailure } from './submit';
@@ -187,7 +187,7 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
       return;
     }
     const cur = b.items.find((x) => x.id === chg.id && x.op === 'change');
-    const items = cur ? b.items.map((x) => (x === cur ? { ...x, chg: changed } : x)) : [...b.items, { key: newRowKey(), kind: chg.kind, op: 'change' as const, id: chg.id, ver: chg.ver, name: chg.name, chg: changed }];
+    const items = cur ? b.items.map((x) => (x === cur ? { ...x, chg: changed } : x)) : [...b.items, { ...opRow({ ...chg, domainName: chg.relations.domain?.name ?? null }, 'change', changed) }];
     put({ ...b, id: b.id ?? newRowKey(), items });
     toast(`‘${chg.name}’ 변경 — 칸 ${nChanged}개를 바구니에 반영했습니다`, 'success');
     setChg(null);
@@ -211,8 +211,19 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
   };
   const setWhy = (key: string, why: string) => save({ ...b, items: b.items.map((x) => (x.key === key ? { ...x, why } : x)) });
 
+  // 항목 검사(rules checkItem — check.ts 포트). 약어 중복 사유가 있으면 ‘비슷한 약어’ 경고는 답한 것으로 본다(목업 B3)
+  const probs = useMemo(() => Object.fromEntries(rows.map((r) => [r.key, check.check(r, rows)])) as Record<string, CheckProblem[]>, [rows, check]);
+  const isDupWarn = (p: CheckProblem) => p.lvl === 'warn' && p.f === 'abbr' && /비슷한 약어/.test(p.msg);
+  const needDup = rows.some((r) => (probs[r.key] ?? []).some(isDupWarn));
+  const [warn, setWarn] = useState<{ kind: 'block' | 'warn'; lines: Array<readonly [string, string[]]> } | null>(null);
+  const warnSeen = useRef('');
+  useEffect(() => {
+    setWarn(null);
+    warnSeen.current = '';
+  }, [b.items]);
+
   // 신청
-  const block = basketBlock(rows) ?? checkReason(b.reason);
+  const block = basketBlock(rows) ?? checkReason(b.reason) ?? (needDup && !b.dupWhy.trim() ? '신청 사유·중복 사유를 입력해야 올릴 수 있습니다' : null);
   const submit = async () => {
     if (busy) return;
     if (block) {
@@ -221,6 +232,22 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
         setWhyErr(checkReason(b.reason)!);
         document.getElementById('rq-why')?.focus();
       }
+      return;
+    }
+    // 제출 검사 = 결재 재검사와 같은 규칙: 막는 문제는 올릴 수 없고, 경고는 한 번 더 누르면 올린다(목업 rq-go 686 ~ 700줄)
+    const bad = rows.map((r) => [r.name, blocking(probs[r.key] ?? []).map((x) => x.msg)] as const).filter(([, m]) => m.length);
+    if (bad.length) {
+      setWarn({ kind: 'block', lines: bad });
+      return;
+    }
+    const ws = rows
+      .filter((r) => r.op === 'add')
+      .map((r) => [r.name, warnings(probs[r.key] ?? []).filter((x) => !(b.dupWhy.trim() && isDupWarn(x))).map((x) => x.msg)] as const)
+      .filter(([, m]) => m.length);
+    const sig = JSON.stringify(ws);
+    if (ws.length && warnSeen.current !== sig) {
+      warnSeen.current = sig;
+      setWarn({ kind: 'warn', lines: ws });
       return;
     }
     setBusy(true);
@@ -651,7 +678,7 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
           </thead>
           <tbody id="q-body">
             {rows.length ? (
-              rows.map((r) => <QueueRow key={r.key} r={r} mark={marks[r.key]} onDel={() => put(removeRow(b, r.key))} onEdit={() => editRow(r)} onWhy={(v) => setWhy(r.key, v)} />)
+              rows.map((r) => <QueueRow key={r.key} r={r} mark={marks[r.key]} problems={probs[r.key] ?? []} onDel={() => put(removeRow(b, r.key))} onEdit={() => editRow(r)} onWhy={(v) => setWhy(r.key, v)} />)
             ) : (
               <tr className="er">
                 <td colSpan={3} className="caption muted u-tc u-p-16">
@@ -661,6 +688,37 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
             )}
           </tbody>
         </table>
+        {needDup ? (
+          <div className="field u-mt-8">
+            <label htmlFor="dup-why" className="caption">
+              약어 중복 허용 사유 * <span className="faint">비슷한 기존 약어가 있습니다</span>
+            </label>
+            <textarea className="input" id="dup-why" rows={2} value={b.dupWhy} onChange={(e) => save({ ...b, dupWhy: e.target.value })} />
+          </div>
+        ) : null}
+        {warn ? (
+          <div className={warn.kind === 'block' ? 'banner danger u-mt-8' : 'banner warning u-mt-8'} id="rq-warn" role="alert">
+            <Icon name="warn" size={14} />
+            <div className="grow" id="rq-warn-t">
+              {warn.kind === 'block' ? (
+                <>
+                  <b>고쳐야 올릴 수 있습니다 — {warn.lines.length}건</b> (결재 단계에서도 같은 검사로 막힙니다)
+                </>
+              ) : (
+                <>
+                  <b>경고 {warn.lines.length}건 — 확인했으면 한 번 더 누르세요</b> (결재 문서에 ‘올릴 때 경고’로 남습니다)
+                </>
+              )}
+              <ul className="ag-imp">
+                {warn.lines.map(([n, m]) => (
+                  <li key={n}>
+                    {n}: {m.join(' · ')}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </div>
+        ) : null}
         <div className="field u-mt-12">
           <label htmlFor="rq-why">
             신청 사유 * <span className="faint">1~1,000자</span>
@@ -725,7 +783,9 @@ export function RequestPanel(props: { uid: string; open: PanelOpen; onClose: () 
   );
 }
 
-function QueueRow({ r, mark, onDel, onEdit, onWhy }: { r: BasketRow; mark?: string; onDel: () => void; onEdit: () => void; onWhy: (v: string) => void }) {
+function QueueRow({ r, mark, problems, onDel, onEdit, onWhy }: { r: BasketRow; mark?: string; problems: CheckProblem[]; onDel: () => void; onEdit: () => void; onWhy: (v: string) => void }) {
+  const bad = blocking(problems);
+  const ws = warnings(problems);
   const tag = `${OP_LABEL[r.op]} · ${DICT_KIND_NAME[r.kind]}`;
   const ks = Object.keys(r.chg ?? {});
   let sub: ReactNode;
@@ -762,6 +822,9 @@ function QueueRow({ r, mark, onDel, onEdit, onWhy }: { r: BasketRow; mark?: stri
     );
     st = <span className="caption muted">통과</span>;
   }
+  if (bad.length || ws.length) {
+    st = bad.length ? <span className="badge b-danger">막힘</span> : <span className="badge b-warning">경고</span>;
+  }
   return (
     <tr data-key={r.key} className={mark ? 'sel' : undefined}>
       <td className="qitem">
@@ -770,6 +833,16 @@ function QueueRow({ r, mark, onDel, onEdit, onWhy }: { r: BasketRow; mark?: stri
           <b>{r.name}</b>
         </div>
         {sub}
+        {bad.map((p, i) => (
+          <div className="caption u-danger" key={`b${i}`}>
+            {p.msg}
+          </div>
+        ))}
+        {ws.map((p, i) => (
+          <div className="caption u-warning" key={`w${i}`}>
+            {p.msg}
+          </div>
+        ))}
         {mark ? <div className="caption u-danger">{mark}</div> : null}
       </td>
       <td className="qst">{mark ? <span className="badge b-danger">{mark === '다른 신청이 진행 중' ? '진행 중' : '확인'}</span> : st}</td>
