@@ -187,7 +187,7 @@
 | T-P2-206b | 206이 찾은 결함 2건 — ?redo= 다시 신청(FE) · 자기 승인 최종 단계 추가 이력(BE) | P2 | FE + BE | L1 | 병합됨 | 206과 함께 b30e433 | claude-opus-5-5 · medium | [지시서](specs/T-P2-206b.md) |
 | T-P2-703 | DDL 출력(기본 = 최신 확정본) · 게이트 B(SC-37) · 산출물(SC-38) · 준수율 — D-041 | P2 | FE | L2 | 병합됨 | e5898ee · G4 build · tc · lint · vitest 181파일 3739 통과 | claude-opus-5-5 · medium | [지시서](specs/T-P2-703.md) |
 | T-P2-303 | 엑셀 정의서 가져오기 화면(SC-36a) | P2 | FE | L2 | 병합됨 | a126cbe · G4 build · tc · lint · vitest 185파일 3808 · 통합 486 통과 | claude-opus-5-5 · medium | [지시서](specs/T-P2-303.md) |
-| T-P2-601b | 601 남은 계약 — 확정본 docId 규칙(F-449) · NOTIFY at 연도(F-450) | P2 | 계약 | L1 | 리뷰 중 | 8d004df · 수정 2 · 재리뷰 2 | claude-opus-5-5 · medium | [지시서](specs/T-P2-601b.md) |
+| T-P2-601b | 601 남은 계약 — 확정본 docId 규칙(F-449) · NOTIFY at 연도(F-450) | P2 | 계약 | L1 | 병합됨 | c411408 · 236af2f · G4 build · tc · lint · integ 499 · api:check · vitest(db 대응 표 수정 뒤 재실행 355/355) · 수정 2 · 재리뷰 2 통과 | claude-opus-5-5 · medium | [지시서](specs/T-P2-601b.md) |
 | T-P2-406a | 모델 캔버스 의존성(@xyflow/react · elkjs · model-doc · yjs) · vitest 별칭 | P2 | 계약 | L1 | 병합됨 | 887f2f9 · G4 build · tc · lint · vitest 3848/3849(dict-history BH-015 불안정 — 단독 18/18, F-447) · 리뷰 통과(F-456) | claude-opus-5-5 · medium | [지시서](specs/T-P2-406a.md) · D-042 |
 | T-P2-406 | 모델 캔버스 틀 · 엔터티/속성 편집 · IE 표기 · 밀도 · 성능(포트, D-042) | P2 | FE | L3 | 진행 중 | 시작 | claude-opus-5-5 · medium | [지시서](specs/T-P2-406.md) |
 | T-P2-406c | 관계 · FK · LG-R07 · PK 삭제 · 물리 전환 · 게이트 A | P2 | FE | L3 | 대기(406 뒤) | — | claude-opus-5-5 · medium | [지시서](specs/T-P2-406c.md) |
