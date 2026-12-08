@@ -546,5 +546,8 @@
 | F-539 | T-P2-F479 재리뷰 1 TP2F479-R1-01 | 2026-12-08 | 중간 | apps/api/test/integration/outputs.test.ts:563 | 단절 주입이 서버 세션 잠금 해제까지 보장하지 않음 — 정리 늦으면 다음 큐 실행 stale 0(불안정 가능) · 종료 대기 있는 pg_terminate_backend | P2 G6 전 |
 | F-540 | T-P2-602 재리뷰 1 TP2602-R1-02 | 2026-12-08 | 중간 | apps/api/src/openapi/document.ts:77 | 내보낸 422 · 409 오류 예시에 전용 스키마 필수 detail · 키 충돌 field 누락 | 603w 전 |
 | F-541 | D-052 ② | 2026-12-08 | 낮음 | docs/ux/mockups/model.html:2874 · BH-model-037 | 조회 전용 툴팁 ‘모델러 역할만’ — FB-7 뒤 PERMS model.edit = 모델러 · 업무 담당자. 목업 문구 낡음(UX 수정) | P2 UX 정리 |
+| F-542 | T-P2-602c 재리뷰 1 TP2602c-R1-03 | 2026-12-08 | 중간 | apps/collab/src/freeze/service.ts:150 | resync 재시도 타이머가 실패마다 추가 · stop() 뒤 예약 콜백 실행 · 다시 적재 시 옛 타이머가 새 인스턴스에 실행 | 602c 수정 2에서 풀리면 닫음, 아니면 G6 전 |
+| F-543 | D-053 ⑤ | 2026-12-08 | 낮음 | apps/web · apps/api | 전체 되돌리기 ‘알림 센터에도’ 남기기 — 알림 센터 없음, collab 묶음 알림 mode:all만 | P3(알림 센터 생길 때) |
+| F-544 | D-053 | 2026-12-08 | 낮음 | apps/collab · worker | 30일 넘은 자동 시점을 하루 하나로 줄이기 | [속도] P6 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
