@@ -2,7 +2,7 @@
  * 확정 신청 컨트롤러 — 꽂는 자리(host)에서 603 부품 넷이 같이 쓰는 상태 하나.
  * 버전 목록(modelVersionsList) · 사본 열람 판정(useSnapView) · 검토 중 문서(내 신청 · 회수 rev) · 권한(canUser) · 검증 항목(포트 → 서버 422가 있으면 그것) · 열린 패널.
  */
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ApiClient, ApprovalDetail, Me } from '@neodb/api-client';
 import type { ModelCheckItem } from '@neodb/domain';
@@ -30,6 +30,8 @@ export interface ConfirmCtl {
   items: ModelCheckItem[] | null;
   block: number | null;
   hold: string | null;
+  /** 세션 실시간 잠금 이유(TP2603w-01) — 없으면 null */
+  lock: string | null;
   panel: ConfirmPanelName;
   open(name: ConfirmPanelName): void;
   setServerItems(items: ModelCheckItem[] | null): void;
@@ -93,6 +95,18 @@ export function useConfirmCtl(host: ModelConfirmHost, o: { check?: ModelCheckPor
     },
     [onOpenPanel],
   );
+  // TP2603w-01: 실시간 잠금이 바뀌면 버전 목록을 다시 읽는다(검토 중 · 확정 전환을 버튼 · 패널에 반영)
+  const lock = host.lock ?? null;
+  const lockSeen = useRef(lock);
+  useEffect(() => {
+    if (lockSeen.current === lock) return;
+    lockSeen.current = lock;
+    void qc.invalidateQueries({ queryKey: versionsKey(host.areaId) });
+  }, [lock, qc, host.areaId]);
+  // TP2603w-02: 같은 영역에서 사본 주소로 옮기면 열린 신청 · 검증 패널을 닫는다
+  useEffect(() => {
+    if (host.snap !== null) setPanel(null);
+  }, [host.snap]);
   const recheck = () => {
     setServerItems(null);
     setNonce((n) => n + 1);
@@ -113,6 +127,7 @@ export function useConfirmCtl(host: ModelConfirmHost, o: { check?: ModelCheckPor
     items,
     block: items ? checkCounts(items).block : null,
     hold: holdReason(host.save),
+    lock,
     panel,
     open,
     setServerItems,

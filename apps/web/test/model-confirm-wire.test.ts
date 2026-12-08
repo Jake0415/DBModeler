@@ -9,7 +9,8 @@ import { area, fakeCatalog, sys } from './catalogServer';
 import { meOf } from './fixtures';
 import { installFlowFakes, sampleSnapshot, useMemoryPort } from './modelFixtures';
 import { fakeVersions, meta, modelDoc, sentOf, snapshot, ver } from './modelVersionsServer';
-import { confirmHostOf, saveStateOf, snapOf } from '../src/pages/model-confirm/host';
+import { SNAP_RO, confirmHostOf, saveStateOf, snapOf } from '../src/pages/model-confirm/host';
+import { liveItems } from '@neodb/model-doc';
 import type { SessionState } from '../src/pages/model/collabPort';
 
 beforeAll(() => installFlowFakes());
@@ -51,8 +52,14 @@ async function open(path: string, who = 'tmod') {
   };
   renderApp(path, responder);
   await waitFor(() => expect($('#world .react-flow__node') ?? $('#cv-start')).toBeTruthy());
-  return fv;
+  return Object.assign(fv, { control: mp.control });
 }
+const confirmReady = () =>
+  waitFor(() => {
+    const el = $('#confirm-btn');
+    expect(el?.textContent).toBe('확정 신청');
+    return el!;
+  });
 
 describe('꽂는 자리 값(host.ts)', () => {
   const base: SessionState = { conn: 'online', save: { kind: 'ok', at: null, why: null, retry: false }, readOnly: null, lock: null, kept: false, unsaved: 0, others: [], ackSeq: 42 };
@@ -121,6 +128,43 @@ describe('/model 화면에 꽂음(S-25 ① ④)', () => {
     expect($('#ban-lock')!.textContent).toContain(`${DOC2} · v2 확정본`);
     expect($('#ban-lock')!.textContent).toContain('지금 작업 버전은 v3입니다');
     expect($('#ver')!.textContent).toBe('v2 확정본');
+  });
+  it('[TP2603w-01][BH-model-028] 저장 끝난 상태에서 실시간 잠금(검토 중) 수신 — [확정 신청] 흐리게 + 이유 · 열린 PN-38 제출 막음(요청 0건) · 버전 목록 다시 읽음', async () => {
+    const fv = await open('/model?area=a1', 'tmod');
+    fireEvent.click(await confirmReady());
+    await waitFor(() => expect($('#pn-confirm')).not.toBeNull());
+    fireEvent.change($('#cf-why')!, { target: { value: '사유' } });
+    const lists = sentOf(fv, 'GET', '/api/v1/areas/a1/versions').length;
+    act(() => fv.control.lock('review'));
+    await waitFor(() => expect($('#confirm-btn')!.getAttribute('aria-disabled')).toBe('true'));
+    expect($('#confirm-btn')!.getAttribute('data-tip')).toBe('v3은 확정 신청돼 결재 중입니다 — 이 탭에서는 확정 신청할 수 없습니다');
+    await waitFor(() => expect(sentOf(fv, 'GET', '/api/v1/areas/a1/versions').length).toBeGreaterThan(lists));
+    expect($('#cf-lock')!.textContent).toBe('v3은 확정 신청돼 결재 중입니다 — 이 탭에서는 확정 신청할 수 없습니다');
+    expect($<HTMLButtonElement>('#cf-go')!.disabled).toBe(true);
+    await act(async () => {
+      fireEvent.click($('#cf-go')!);
+    });
+    expect(sentOf(fv, 'POST', '/api/v1/areas/a1/versions/3/submit')).toHaveLength(0);
+  });
+  it('[TP2603w-02][BH-model-004] 담당 모델러가 ?snap=<이전 확정본>을 열면 조회 전용 — 편집 도구 흐리게 · 키보드 지우기도 문서를 바꾸지 않음', async () => {
+    const fv = await open(`/model?area=a1&snap=${DOC2}`, 'tmod');
+    await waitFor(() => expect($('#ban-lock')).not.toBeNull());
+    expect($('#b-undo')!.getAttribute('aria-disabled')).toBe('true');
+    expect(screen.getByRole('button', { name: /엔터티/ }).getAttribute('aria-disabled')).toBe('true');
+    const before = liveItems(fv.control.session!.doc).entities.map((e) => e.id);
+    fireEvent.click($('#n-e-cust')!);
+    fireEvent.keyDown($('#cv')!, { key: 'Delete' });
+    await waitFor(() => expect([...document.querySelectorAll('#toasts .toast .tx')].map((t) => t.textContent)).toContain(SNAP_RO));
+    expect(liveItems(fv.control.session!.doc).entities.map((e) => e.id)).toEqual(before);
+  });
+  it('[TP2603w-02] 같은 영역에서 사본 주소로 옮기면 열린 PN-38을 닫는다', async () => {
+    await open('/model?area=a1', 'tmod');
+    fireEvent.click(await confirmReady());
+    await waitFor(() => expect($('#pn-confirm')).not.toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: '더 보기' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'v2 확정본 보기' }));
+    await waitFor(() => expect($('#ban-lock')?.textContent).toContain('v2 확정본'));
+    expect($('#pn-confirm')).toBeNull();
   });
   it('[BH-model-006] /model?snap=(빈 값) — 위험 띠 ‘열 수 없음’(작업본으로 대신하지 않음)', async () => {
     await open('/model?area=a1&snap=', 'tmod');

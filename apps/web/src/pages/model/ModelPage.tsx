@@ -42,7 +42,7 @@ import { bannerItems, holdNow, waitHold, hooks, keyHandlers, overlays, toolbarIt
 import { ConfirmDialog } from '../../shell/ConfirmDialog';
 import { CheckPanel } from '../model-confirm/CheckPanel';
 import { ConfirmPanel } from '../model-confirm/ConfirmPanel';
-import { confirmHostOf } from '../model-confirm/host';
+import { SNAP_RO, confirmHostOf, snapOf } from '../model-confirm/host';
 import { useConfirmCtl } from '../model-confirm/useConfirmCtl';
 import { useModelG, useViewState } from './views/useModelG';
 import { itemsInView } from './views/viewModel';
@@ -209,7 +209,9 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
     };
   }, [um]);
 
-  const accessOf = (st: typeof state) => editAccessOf({ me, today, system, area, sysNames, readOnly: st.readOnly ?? (st.lock ? LOCK_RO : null), lock: st.lock });
+  // TP2603w-02: 사본 보기(?snap=) 주소는 진입 즉시 조회 전용 — 406w 읽기 전용 경로 그대로(도구 흐리게 · 쓰기 직전 확인 writeBlock)
+  const snapRO = snapOf(loc.search) !== null ? SNAP_RO : null;
+  const accessOf = (st: typeof state) => editAccessOf({ me, today, system, area, sysNames, readOnly: snapRO ?? st.readOnly ?? (st.lock ? LOCK_RO : null), lock: st.lock });
   const access = accessOf(state);
   const canEdit = access.state === 'show';
 

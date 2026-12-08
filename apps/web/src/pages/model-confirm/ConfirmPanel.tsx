@@ -49,7 +49,7 @@ export function ConfirmPanel({ ctl }: { ctl: ConfirmCtl }) {
   };
   const go = async () => {
     if (busy || !why.trim()) return;
-    const pre = preSubmit({ hold: ctl.hold, block: ctl.block, access: ctl.access });
+    const pre = preSubmit({ hold: ctl.hold, block: ctl.block, access: ctl.access, lock: ctl.lock });
     if (!pre.ok) {
       toast(pre.text, 'danger');
       if (pre.open) setProblem({ text: pre.text, action: 'check' });
@@ -193,6 +193,11 @@ export function ConfirmPanel({ ctl }: { ctl: ConfirmCtl }) {
             신청하면 이 업무 영역은 <b>검토 중</b>이 되어 <b>접속 중인 모든 사람</b>에게 조회 전용으로 바뀝니다. 회수하면 다시 편집할 수 있습니다.
           </div>
         </div>
+        {ctl.lock && (
+          <div className="banner danger" id="cf-lock" role="alert">
+            {ctl.lock}
+          </div>
+        )}
         {problem && (
           <div className="banner danger u-mt-12" role="alert">
             <Icon name="err" />
@@ -208,7 +213,7 @@ export function ConfirmPanel({ ctl }: { ctl: ConfirmCtl }) {
         <button type="button" className="btn" onClick={close}>
           취소
         </button>
-        <button type="button" className="btn primary" id="cf-go" disabled={!why.trim() || busy} aria-busy={busy || undefined} onClick={() => void go()}>
+        <button type="button" className="btn primary" id="cf-go" disabled={!why.trim() || busy || !!ctl.lock} aria-busy={busy || undefined} onClick={() => void go()}>
           확정 신청
         </button>
       </div>

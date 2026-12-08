@@ -20,6 +20,27 @@ export function saveStateOf(st: SessionState): ModelSaveState {
   };
 }
 
+/** 사본 보기(?snap=) 주소의 조회 전용 이유 — 406w 읽기 전용 경로(readOnly)로 편집 도구 · 쓰기를 막는다(TP2603w-02 · BH-model-004) */
+export const SNAP_RO = '확정본 · 제출 사본 보기는 조회 전용입니다 — 편집하려면 작업본을 여세요';
+
+/** 세션 실시간 잠금 → 확정 신청을 막는 이유(TP2603w-01) — 잠금이 없으면 null */
+export function lockReasonOf(lock: SessionState['lock'], ver: number): string | null {
+  if (!lock) return null;
+  switch (lock.reason) {
+    case 'review':
+      return `v${ver}은 확정 신청돼 결재 중입니다 — 이 탭에서는 확정 신청할 수 없습니다`;
+    case 'confirmed':
+    case 'next':
+      return `v${ver}은 확정됐습니다 — 이 탭에서는 확정 신청할 수 없습니다`;
+    case 'stale-tab':
+      return '다른 탭에서 이 버전을 먼저 저장했습니다 — 새로고침한 뒤 신청하세요';
+    case 'revoked':
+      return '편집 권한이 바뀌었습니다 — 새로고침한 뒤 확인하세요';
+    case 'area-gone':
+      return '이 업무 영역이 삭제되거나 사용 중지되었습니다 — 확정 신청할 수 없습니다';
+  }
+}
+
 /** 주소의 ?snap= — 없으면 null, 빈 값이면 '' */
 export const snapOf = (search: string): string | null => new URLSearchParams(search).get('snap');
 
@@ -45,6 +66,7 @@ export function confirmHostOf(i: HostInput): ModelConfirmHost {
     ver: i.area.version.ver,
     entityCount: i.entities.filter((e) => !e.ref).length,
     save: saveStateOf(i.state),
+    lock: lockReasonOf(i.state.lock, i.area.version.ver),
     snap: snapOf(i.search),
     onFocus: i.onFocus,
     onOpenPanel: i.onOpenPanel,
