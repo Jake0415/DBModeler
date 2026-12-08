@@ -196,7 +196,7 @@
 | T-P2-406a | 모델 캔버스 의존성(@xyflow/react · elkjs · model-doc · yjs) · vitest 별칭 | P2 | 계약 | L1 | 병합됨 | 887f2f9 · G4 build · tc · lint · vitest 3848/3849(dict-history BH-015 불안정 — 단독 18/18, F-447) · 리뷰 통과(F-456) | claude-opus-5-5 · medium | [지시서](specs/T-P2-406a.md) · D-042 |
 | T-P2-406 | 모델 캔버스 틀 · 엔터티/속성 편집 · IE 표기 · 밀도 · 성능(포트, D-042) | P2 | FE | L3 | 병합됨 | 0696d9a · G4 통과(vitest 4113 · 불안정 F-447 dict-page 단독 재실행 50 통과) | claude-opus-5-5 · medium | [지시서](specs/T-P2-406.md) |
 | T-P2-406c | 관계 · FK · LG-R07 · PK 삭제 · 물리 전환 · 게이트 A | P2 | FE | L3 | 진행 중 | worktree t-p2-406c · opus medium 시작(2026-12-08) | claude-opus-5-5 · medium | [지시서](specs/T-P2-406c.md) |
-| T-P2-406g | 표 보기 · 사전 탭 · 다이어그램 보기 · 트리 · Ctrl+F | P2 | FE | L2 | 진행 중 | worktree t-p2-406g · opus medium 시작(2026-12-08) | claude-opus-5-5 · medium | [지시서](specs/T-P2-406g.md) |
+| T-P2-406g | 표 보기 · 사전 탭 · 다이어그램 보기 · 트리 · Ctrl+F | P2 | FE | L2 | 리뷰 중 | 구현 완료 24d8180(72 + 관련 423 통과) · sol medium 리뷰 · 못 덮은 BH는 F-497 | claude-opus-5-5 · medium | [지시서](specs/T-P2-406g.md) |
 | T-P2-603 | 확정 신청(PN-38) · 검증 패널 틀 · 결재함 모델 문서 · 제출 사본 탭(포트, D-042) | P2 | FE | L2 | 병합됨 | 8265744 · G4 build · tc · lint · vitest 3949 · 수정 3 · 재리뷰 3 통과(F-462 ~ 464) | claude-opus-5-5 · medium | [지시서](specs/T-P2-603.md) |
 | T-P2-302c | 엑셀 가져오기 새 영역 설명(BH-import-excel-068 — 304 발견) | P2 | BE | L1 | 병합됨 | 416af6a · G4 build · tc · lint · vitest 3862 · integ 499 · 리뷰 통과(F-465) | claude-opus-5-5 · medium | [지시서](specs/T-P2-302c.md) |
 | T-P2-304 | 시나리오 S-15 엑셀 정의서 가져오기(역할 시나리오) | P2 | 역할 시나리오 QA | L2 | 병합됨 | d220a96 · S-15 12/12 · G4 build · tc · lint · vitest(불안정 2건 F-447 — 단독 68/68) · F-457(602 뒤) | claude-opus-5-5 · medium | [지시서](specs/T-P2-304.md) |
