@@ -1,21 +1,36 @@
 /**
- * 모델 검증 규칙 포트(D-036 방식 — checkPort.ts 선례). 머리 배지 · 모델 검증 패널 · 제출 직전 검사가 부르는 곳을 여기 하나로 모은다.
- * 검증 규칙 `rules.modelCheck`는 아직 없다(601 계약에 없음 — 602가 서버 재검사에 쓸 함수, 계약 담당이 만든다).
- * 그 전에는 null(검증 규칙 없음) — 패널은 ‘검증 규칙 준비 중’으로 그리고, 확정 신청 때 서버가 다시 검사한다(422 detail.items가 기준).
- * 필요한 모양: modelCheck(snapshot body, { inputRules, naming, dict }) → { block, warn, items: ModelCheckItem[] }.
+ * 모델 검증 규칙 포트(D-042 ④ · T-P2-603x). 머리 배지 · 모델 검증 패널 · 제출 직전 검사가 부르는 곳을 여기 하나로 모은다.
+ * 지금 작업본(406w 세션 문서의 liveItems) → @neodb/rules modelCheck(검수 기준 = domain defaultCheckPolicy — 서버 policyForCheckVer 기본값과 같음).
+ * 표준 판정(judge)은 화면에 판정 사전이 없어 부르지 않는다(구조 · 이름 · 정의 검사만 — entDef · noPk · noRel 등).
+ * 표준 차단(entPhys · attrStd)은 신청 때 서버 422 VALIDATION_MODEL_CHECK detail.items가 기준(useConfirmCtl.setServerItems).
+ * 작업본이 없으면(꽂는 자리가 items를 주지 않음) null — 패널은 ‘검증 규칙 준비 중’.
  */
-import type { ModelCheckItem } from '@neodb/domain';
+import { defaultCheckPolicy, type ModelCheckItem } from '@neodb/domain';
+import { toDdlExtra, type EntitySnap, type RelationSnap } from '@neodb/model-doc';
+import { modelCheck as rulesModelCheck, type ModelCheckModel } from '@neodb/rules';
+
+/** 검사할 작업본 — 살아 있는 항목(liveItems)만 */
+export interface ModelCheckItems {
+  entities: readonly EntitySnap[];
+  relations: readonly RelationSnap[];
+}
 
 export interface ModelCheckInput {
   areaId: string;
   ver: number;
+  items?: ModelCheckItems | null;
 }
 
-/** 지금 작업본의 검증 항목 — null = 검증 규칙이 아직 없음 */
+/** 지금 작업본의 검증 항목 — null = 검사할 작업본이 없음 */
 export type ModelCheckPort = (input: ModelCheckInput) => ModelCheckItem[] | null;
 
-// D-042 ④: rules.modelCheck가 생기면 이 한 줄을 그 함수로 바꾼다
-export const modelCheck: ModelCheckPort = () => null;
+const POLICY = defaultCheckPolicy();
+
+export const modelCheck: ModelCheckPort = (i) => {
+  if (!i.items) return null;
+  const model: ModelCheckModel = { entities: i.items.entities, relations: i.items.relations, extra: toDdlExtra(i.items) };
+  return rulesModelCheck(model, { policy: POLICY, judge: null, phys: null, editing: true }).items;
+};
 
 /** 차단 · 경고 수 */
 export function checkCounts(items: readonly ModelCheckItem[]): { block: number; warn: number } {

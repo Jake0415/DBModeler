@@ -84,7 +84,8 @@ export function useConfirmCtl(host: ModelConfirmHost, o: { check?: ModelCheckPor
   const [panel, setPanel] = useState<ConfirmPanelName>(null);
   const [serverItems, setServerItems] = useState<ModelCheckItem[] | null>(null);
   const [nonce, setNonce] = useState(0);
-  const portItems = useMemo(() => (nonce >= 0 ? check({ areaId: host.areaId, ver: host.ver }) : null), [check, host.areaId, host.ver, nonce]);
+  // 603x: 문서가 바뀔 때만(host.items 객체가 바뀔 때) 다시 계산 — 같은 문서면 결과 재사용
+  const portItems = useMemo(() => (nonce >= 0 ? check({ areaId: host.areaId, ver: host.ver, items: host.items }) : null), [check, host.areaId, host.ver, host.items, nonce]);
   const items = serverItems ?? portItems;
   const access = useMemo(() => submitAccess(me, host.systemCode, today), [me, host.systemCode, today]);
   const { onOpenPanel } = host;
@@ -111,7 +112,7 @@ export function useConfirmCtl(host: ModelConfirmHost, o: { check?: ModelCheckPor
   const recheck = () => {
     setServerItems(null);
     setNonce((n) => n + 1);
-    return check({ areaId: host.areaId, ver: host.ver });
+    return check({ areaId: host.areaId, ver: host.ver, items: host.items });
   };
   const refresh = async () => {
     await qc.invalidateQueries({ queryKey: versionsKey(host.areaId) });

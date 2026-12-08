@@ -10,7 +10,8 @@ import { meOf } from './fixtures';
 import { installFlowFakes, sampleSnapshot, useMemoryPort } from './modelFixtures';
 import { fakeVersions, meta, modelDoc, sentOf, snapshot, ver } from './modelVersionsServer';
 import { SNAP_RO, confirmHostOf, saveStateOf, snapOf } from '../src/pages/model-confirm/host';
-import { liveItems } from '@neodb/model-doc';
+import { liveItems, type AttrSnap, type EntitySnap } from '@neodb/model-doc';
+import { setAttr, setEntityDesc } from '../src/pages/model/edits';
 import type { SessionState } from '../src/pages/model/collabPort';
 
 beforeAll(() => installFlowFakes());
@@ -39,8 +40,24 @@ function versionsFor(who: string) {
   return f;
 }
 
-async function open(path: string, who = 'tmod') {
-  const mp = useMemoryPort({ seed: sampleSnapshot() });
+// 화면 모델 검증(603x)에 막음이 없는 작업본 — 고객(정의 · PK · 속성 정의). 관계 없음은 경고뿐
+const A = (o: Partial<AttrSnap> & Pick<AttrSnap, 'id' | 'name' | 'phys'>): AttrSnap => ({ type: 'V', len: 10, scale: null, pk: false, nn: false, dom: null, desc: '', imp: null, ...o });
+const CUST: EntitySnap = {
+  id: 'e-cust',
+  name: '고객',
+  phys: 'CUST',
+  desc: '고객 기본 정보를 담는 엔터티',
+  ref: null,
+  imp: null,
+  attrs: [A({ id: 'a-cno', name: '고객번호', phys: 'CUST_NO', pk: true, nn: true, desc: '고객을 구별하는 번호' }), A({ id: 'a-cnm', name: '고객명', phys: 'CUST_NM', len: 100, desc: '고객의 이름' })],
+};
+/** 사원 — 정의 없음 · PK 없음(entDef · noPk 막음 2) */
+const EMP: EntitySnap = { id: 'e-emp', name: '사원', phys: 'EMP', desc: '', ref: null, imp: null, attrs: [A({ id: 'a-enm', name: '사원명', phys: 'EMP_NM', desc: '사원의 이름' })] };
+const clean = (extra: EntitySnap[] = []) =>
+  sampleSnapshot({ entities: [CUST, ...extra], relations: [], views: [{ id: 'all', name: '전체', imp: null, pos: [{ entity: 'e-cust', x: 40, y: 40 }, ...extra.map((e, i) => ({ entity: e.id, x: 400 + i * 300, y: 40 }))] }] });
+
+async function open(path: string, who = 'tmod', seed = clean()) {
+  const mp = useMemoryPort({ seed });
   restores.push(mp.restore);
   const cat = fakeCatalog(meOf(who), [ERP], [A1]);
   const fv = versionsFor(who);
@@ -79,6 +96,44 @@ describe('꽂는 자리 값(host.ts)', () => {
     expect(h).toMatchObject({ areaId: 'a1', systemCode: 'ERP', systemName: '통합ERP', areaName: '인사관리', ver: 3, entityCount: 2, snap: 'AP-1', flowbandPrimary: false, demo: false });
     expect(snapOf('?area=a1')).toBeNull();
     expect(snapOf('?area=a1&snap=')).toBe('');
+  });
+});
+
+describe('화면 모델 검증 포트(T-P2-603x — rules.modelCheck)', () => {
+  it('[BH-model-054][BH-model-330][BH-model-342] 사원(정의 · PK 없음) → ‘확정 신청 2’(.cb-n) · 누르면 #pn-check(entDef · noPk) / 정의 · PK를 채우면 막음 0 → PN-38', async () => {
+    const fv = await open('/model?area=a1', 'tmod', clean([EMP]));
+    await waitFor(() => expect($('#confirm-btn .cb-n')?.textContent).toBe('2'));
+    expect($('#confirm-btn')!.getAttribute('aria-label')).toBe('확정 신청 — 신청 전 풀 것 2건, 모델 검증 열기');
+    fireEvent.click($('#confirm-btn')!);
+    await waitFor(() => expect($('#pn-check')).not.toBeNull());
+    expect($('#pn-confirm')).toBeNull();
+    const txt = $('#pn-check')!.textContent ?? '';
+    expect(txt).toContain('사원');
+    expect($('#ck-n')!.textContent).toContain('2');
+    // 고침 — 정의 · PK(다른 접속자의 편집으로 반영 — 문서 변경에 맞춰 다시 계산)
+    act(() =>
+      fv.control.remote((doc) => {
+        setEntityDesc(doc, 'e-emp', '회사에 고용된 직원 정보');
+        setAttr(doc, 'e-emp', 'a-enm', { pk: true, nn: true });
+      }),
+    );
+    await waitFor(() => expect($('#confirm-btn .cb-n')).toBeNull());
+    fireEvent.click(await confirmReady());
+    await waitFor(() => expect($('#pn-confirm')).not.toBeNull());
+  });
+  it('[BH-model-359] 화면 막음 0이어도 서버 422 detail.items(표준 항목)가 오면 #pn-check에 그 항목', async () => {
+    const fv = await open('/model?area=a1', 'tmod');
+    const item = { grp: 'std', lvl: 'block', code: 'attrStd', msg: '표준 용어가 아닙니다', e: 'e-cust', en: '고객', a: '고객명', ai: 'a-cnm' };
+    fv.queue.submit = [{ status: 422, body: { code: 'VALIDATION_MODEL_CHECK', message: '확정 신청하지 않았습니다. 모델 검증에서 막음이 있습니다. 모델 검증을 확인하세요', detail: { block: 1, warn: 0, items: [item] } } }];
+    fireEvent.click(await confirmReady());
+    await waitFor(() => expect($('#pn-confirm')).not.toBeNull());
+    fireEvent.change($('#cf-why')!, { target: { value: '사유' } });
+    await act(async () => {
+      fireEvent.click($('#cf-go')!);
+    });
+    const open2 = await screen.findByRole('button', { name: '모델 검증 열기' });
+    fireEvent.click(open2);
+    await waitFor(() => expect($('#pn-check')?.textContent).toContain('표준 용어가 아닙니다'));
   });
 });
 
