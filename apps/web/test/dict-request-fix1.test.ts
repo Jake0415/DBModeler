@@ -171,14 +171,16 @@ describe('[TP2204-07] 선택 건수와 일괄 대상', () => {
     await waitFor(() => expect(names().sort()).toEqual(['고객', '고객번호']));
   });
   it('[TP2204-07][MD-16][BH-dictionary-064] 보이는 행을 모두 고르면 [필터에 맞는 전체 n건 고르기]', async () => {
-    const many = Array.from({ length: 205 }, (_, i) => searchItem({ id: `W-${100 + i}`, kind: 'word', name: `단어${i}`, abbr: `W${i}` }));
+    // 머리 체크는 앞 500행까지(목업 CAP — 한 쪽 200건이라 3쪽 600행을 받는다) — 그보다 많을 때만 [전체 고르기]
+    const many = Array.from({ length: 705 }, (_, i) => searchItem({ id: `W-${100 + i}`, kind: 'word', name: `단어${i}`, abbr: `W${i}` }));
     page('/dictionary', { items: many });
     await rowsReady(200);
     fireEvent.click($('#ck-all')!);
-    const all = await screen.findByRole('button', { name: '필터에 맞는 전체 205건 고르기' });
+    await waitFor(() => expect($('#bulk-n')!.textContent).toBe('500건 선택'));
+    const all = await screen.findByRole('button', { name: '필터에 맞는 전체 705건 고르기' });
     fireEvent.click(all);
-    await waitFor(() => expect($('#bulk-n')!.textContent).toBe('205건 선택(필터로 숨은 5건 포함)'));
-    expect(toastText()).toContain('필터에 맞는 기관 항목 205건을 골랐습니다 — 화면에 그리지 않은 항목도 포함됩니다');
+    await waitFor(() => expect($('#bulk-n')!.textContent).toBe('705건 선택(필터로 숨은 105건 포함)'));
+    expect(toastText()).toContain('필터에 맞는 기관 항목 705건을 골랐습니다 — 화면에 그리지 않은 항목도 포함됩니다');
   });
 });
 
