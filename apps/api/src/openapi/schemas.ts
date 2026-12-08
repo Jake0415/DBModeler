@@ -6,6 +6,7 @@ import { DICT_SCHEMAS } from '../dict/dict-schemas.js';
 import { DICT_CHANGES_SCHEMAS } from '../dict/dict-changes-contract.js';
 import { MODEL_IMPORTS_SCHEMAS } from '../model-imports/model-imports-contract.js';
 import { OUTPUTS_SCHEMAS } from '../outputs/outputs-contract.js';
+import { MODEL_VERSIONS_SCHEMAS } from '../model-versions/model-versions-contract.js';
 
 /**
  * OpenAPI components/schemas — 요청 · 응답 본문 모양(05 §1: PascalCase 이름 · camelCase 속성 · 없을 수 있는 값은 null 형식).
@@ -188,6 +189,8 @@ export const SCHEMAS = {
   ...MODEL_IMPORTS_SCHEMAS,
   // ---- 산출물(T-P2-702) — 계약 조각 outputs.openapi.json 그대로
   ...OUTPUTS_SCHEMAS,
+  // ---- 모델 버전 · 확정 신청(T-P2-602) — 계약 조각 model-versions.openapi.json 그대로
+  ...MODEL_VERSIONS_SCHEMAS,
 } as const;
 
 export type SchemaName = keyof typeof SCHEMAS;

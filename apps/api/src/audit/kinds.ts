@@ -49,6 +49,11 @@ export const ACT_KIND: Readonly<Record<string, AuditListKind>> = Object.freeze({
   '내려받기 — DDL (검토용)': 'model',
   '내려받기 — 테이블 정의서': 'model',
   '내려받기 — 테이블 정의서 (검토용)': 'model',
+  // T-P2-602 모델 확정 신청(apps/api model-versions) — 목업 audit.html 31줄: 결재 이력은 결재(appr) 칩, 확정 신청 실패 · 작업 버전 시작은 모델 칩(F-416 선례)
+  '확정 신청': 'appr',
+  '재검사 실패': 'appr',
+  '확정 신청 실패 — 고정 해제': 'model',
+  '모델 작업 버전 시작': 'model',
 });
 
 /** act의 종류 — 표에 없으면 null */
