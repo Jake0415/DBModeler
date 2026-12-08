@@ -13,7 +13,7 @@ const W = (name: string, abbr: string, o: Partial<CheckDictEntry> = {}): CheckDi
 const T = (name: string, abbr: string, o: Partial<CheckDictEntry> = {}): CheckDictEntry => ({ id: `t-${name}`, kind: 'term', name, abbr, ver: 1, status: 'active', ...o });
 const entries: CheckDictEntry[] = [
   W('고객', 'CUST'), W('번호', 'NO'), W('명', 'NM'), W('등급', 'GRD'), W('코드', 'CD'), W('일', 'DAY'), W('주문', 'ORD'), W('기본', 'M'), W('Cust', 'CUSTX'),
-  T('고객번호', 'CUST_NO'), T('고객명', 'CUST_NM', { status: 'archived' }), T('주문번호', 'ORD_NO'), T('고객성명', 'CUST_FNM'),
+  T('고객번호', 'CUST_NO'), T('고객명', 'CUST_NM', { status: 'archived' }), T('주문번호', 'ORD_NO'), T('규칙위반', 'RULE_VIOL'), T('고객성명', 'CUST_FNM'),
   { id: 'et-주문기본', kind: 'entity-term', name: '주문기본', abbr: 'ORD_M', ver: 1, status: 'active' },
 ];
 const A = (id: string, name: string, o: Partial<ModelCheckAttr> = {}): ModelCheckAttr => ({ id, name, phys: id.toUpperCase(), type: 'V', len: 10, scale: null, pk: false, nn: false, desc: '충분히 긴 설명', ...o });
@@ -58,7 +58,7 @@ const jdict = {
   ],
   cands: ['배송지'],
 };
-const opts = { policy: defaultCheckPolicy(), docs: { D3: { step: 'da' } } };
+const opts = { policy: defaultCheckPolicy(), docs: { D3: { step: 'da', items: [{ kind: 'term', name: '진행중용어' }] } } };
 const adict: StdAlignDict = {
   terms: [
     { id: 't-고객번호', kind: 'term', name: '고객번호', abbr: 'CUST_NO', domainId: 'D-NO', codeId: null, ver: 1, status: 'active' },

@@ -2,6 +2,7 @@ import type { CheckDictEntry, CheckOpenItem, CheckPolicy, Dbms, StdJudgeCode, St
 import { decomposeName } from './dict-check.js';
 import type { ModelCheckModel, StdAttrJudge, StdJudgeMap } from './model-check.js';
 import { attrRuleProblems, firstBlock, noPhys } from './model-rules.js';
+import { ownDict, ownGet } from './own-keys.js';
 
 /**
  * 표준 판정(T-P2-602a) — 목업 app.js stdJudge 1843줄. 엔터티(테이블명이 없을 때) · 속성마다 한 행:
@@ -43,8 +44,13 @@ export interface StdJudgeDict {
   cands?: readonly string[];
 }
 
-/** 연결 신청 문서 — step = 결재 단계(done · rejected · withdrawn · 그 밖은 진행 중), rejected = 항목별 반려된 이름 */
-export interface StdJudgeDoc { step: string; rejected?: readonly string[] }
+/**
+ * 연결 신청 문서(사전 신청 문서만 — 부르는 쪽이 type = 'dict'로 읽는다) — step = 결재 단계(done · rejected · withdrawn · 그 밖은 진행 중),
+ * items = 추가 신청 항목(종류 · 이름 — 부르는 쪽이 사전 항목 변환(toCheckItem · openItemOf)과 같은 이름으로, 반려된 항목은 rejected: true).
+ * 연결은 같은 이름 · 종류(속성 = term, 엔터티 행 = entity-term) 항목이 items에 있을 때만 인정한다(TP2602s-01 · D-057) — 없으면 연결 없음(일반 판정).
+ * 반려는 그 맞은 항목의 상태로 본다(TP2602s-R1-01) — 맞은 항목이 모두 반려면 끝남(T-ENDED).
+ */
+export interface StdJudgeDoc { step: string; items?: ReadonlyArray<{ kind: string; name: string; rejected?: boolean }> }
 
 export interface StdJudgeOptions {
   /** 검수 기준(P-RULE — 속성 이름 규칙) */
@@ -91,10 +97,11 @@ export function stdJudge(model: ModelCheckModel, dict: StdJudgeDict, opts: StdJu
   const openTerm = (name: string, kind: 'term' | 'entity-term') => open.some((x) => x.item.kind === kind && x.item.name === name && (x.item.op ?? 'add') === 'add');
   const liveTerms = new Set(dict.entries.filter((x) => x.kind === 'term' && x.ver > 0 && x.status !== 'archived').map((x) => x.name));
   const gone = new Set([...dict.entries.filter((x) => x.kind === 'term' && x.status === 'archived').map((x) => x.name), ...(dict.purged ?? [])].filter((n) => !liveTerms.has(n)));
-  const linkState = (docId: string | undefined, name: string): Link => {
+  const linkState = (docId: string | undefined, name: string, kind: 'term' | 'entity-term'): Link => {
     const d = docId ? docs[docId] : undefined;
-    if (!d) return { s: 'none' };
-    if (d.rejected?.includes(name)) return { s: 'ended' };
+    const hit = d?.items?.filter((x) => x.kind === kind && x.name === name) ?? [];
+    if (!d || !hit.length) return { s: 'none' };
+    if (hit.every((x) => x.rejected)) return { s: 'ended' };
     return { s: d.step === 'done' ? 'done' : d.step === 'rejected' || d.step === 'withdrawn' ? 'ended' : 'live' };
   };
   const linked = (L: Link): Pick<StdJudgeRow, 'st' | 'code' | 's'> =>
@@ -102,12 +109,15 @@ export function stdJudge(model: ModelCheckModel, dict: StdJudgeDict, opts: StdJu
   const ctx = { dict: dict.entries, open };
   const rows: StdJudgeRow[] = [];
   const ex = model.extra ?? {};
+  // 같은 속성 id가 두 엔터티 이상에 있으면 extra.attrs[id]가 어느 속성 것인지 모른다 — 그 표시는 쓰지 않는다(TP2602s-04 · R1-02, 본문 extra 병합 경로 포함)
+  const seenA = new Set<string>(), dupA = new Set<string>();
+  for (const e of model.entities) for (const a of e.attrs) (seenA.has(a.id) ? dupA : seenA).add(a.id);
 
   for (const e of model.entities) {
     if (e.del != null || e.ref) continue;
     const entKey = `${e.name}.${e.name}`;
     const reqDoc = ex.entities?.[e.id]?.reqDoc;
-    const L = reqDoc ? linkState(reqDoc, e.name) : null;
+    const L = reqDoc ? linkState(reqDoc, e.name, 'entity-term') : null;
     const pushE = (o: Pick<StdJudgeRow, 'st' | 'code' | 's'>) => rows.push({ e: e.id, ent: e.name, key: entKey, a: e.name, ai: null, entRow: true, ...o });
     if (L && L.s !== 'none') pushE(linked(L));
     else if (noPhys(e.phys)) {
@@ -117,15 +127,22 @@ export function stdJudge(model: ModelCheckModel, dict: StdJudgeDict, opts: StdJu
 
     for (const a of e.attrs) {
       if (a.del != null) continue;
-      const mark = ex.attrs?.[a.id];
-      const ms = mark?.s;
+      const mark = dupA.has(a.id) ? undefined : ex.attrs?.[a.id];
+      // 문서 표시는 확인될 때만 인정한다(D-057 — §13.3 ‘원본(사전 · 신청)에서 다시 계산’). 아니면 표시 없음으로 보고 일반 판정:
+      //  ok = 같은 이름의 살아 있는 용어(문서 term이 있으면 그 id) 또는 사라진 용어(T-GONE) · ex = 공백을 뺀 사유 · req = 같은 이름 · 종류 항목을 품은 사전 신청 문서
+      const okTerm = dict.entries.some((x) => x.kind === 'term' && x.name === a.name && live(x) && (!mark?.term || x.id === mark.term));
+      const L = mark?.s === 'req' ? linkState(mark.reqDoc, a.name, 'term') : null;
+      const ms = mark?.s === 'ok' ? (okTerm || gone.has(a.name) ? 'ok' : undefined)
+        : mark?.s === 'ex' ? (mark.exReason?.trim() ? 'ex' : undefined)
+        : mark?.s === 'req' ? (L && L.s !== 'none' ? 'req' : undefined)
+        : mark?.s;
       const push = (o: Omit<StdJudgeRow, 'e' | 'ent' | 'key' | 'a' | 'ai'>) => rows.push({ e: e.id, ent: e.name, key: `${e.name}.${a.name}`, a: a.name, ai: a.id, ...o });
       // F-483: 연결 용어가 사라졌으면(ok) 규칙 위반이어도 gone을 함께 — 목업 app.js 2046줄처럼 modelCheck가 attrGone · attrRule을 순서대로 둘 다 낸다
       if ((ms === 'ok' || ms === 'req') && firstBlock(attrRuleProblems(a, opts.policy, opts.dbms ?? opts.policy.dbms))) { push({ st: 'rule', code: 'P-RULE', s: ms, ...(ms === 'ok' && gone.has(a.name) ? { gone: true as const } : {}) }); continue; }
       if (ms === 'ok') { push(gone.has(a.name) ? { st: 'comb', code: 'T-GONE', s: 'ok', gone: true } : { st: 'ok', code: 'OK', s: 'ok' }); continue; }
       if (ms === 'ex') { push({ st: 'ex', code: 'X-EX', s: 'ex' }); continue; }
       if (ms === 'na') { push({ st: 'na', code: 'X-NA', s: 'na' }); continue; }
-      if (ms === 'req') { push(linked(linkState(mark?.reqDoc, a.name))); continue; }
+      if (ms === 'req' && L) { push(linked(L)); continue; }
       if (stdNaMatch(a, NR)) { push({ st: 'na', code: 'X-NA-RULE', s: 'na' }); continue; }
       const dc = decomposeName(a.name, ctx, []);
       const unknown = dc.parts.filter((p) => p.unknown);
@@ -147,20 +164,24 @@ export function stdJudge(model: ModelCheckModel, dict: StdJudgeDict, opts: StdJu
 
 /**
  * 판정 행 → modelCheck judge(StdJudgeMap). attrs = 속성 id → { s, gone?, cand?, xt? }(complianceOf judge로도 그대로), entities = 엔터티 id → { req }.
+ * byEnt = 엔터티 id → 속성 id → 판정 — 같은 속성 id가 여러 엔터티에 있어도 각 속성 판정이 그 속성에만(modelCheck가 이것으로 찾는다, TP2602s-R1-02 · F-594).
  * xt = 표준 외 타입 표시(속성 id → 문구 — 타입 규칙 판정은 이 함수 밖, 있으면 xtype 경고).
  */
 export function stdJudgeMap(rows: readonly StdJudgeRow[], o: { xt?: Readonly<Record<string, string>> } = {}): StdJudgeMap {
-  const attrs: Record<string, StdAttrJudge> = {};
-  const entities: Record<string, { req: boolean }> = {};
+  // 프로토타입 없는 사전 · 자기 키만 — 엔터티 · 속성 id가 __proto__ · constructor여도 섞임 · 오염 없음(TP2602s-R2-01)
+  const attrs = ownDict<StdAttrJudge>();
+  const byEnt = ownDict<Record<string, StdAttrJudge>>();
+  const entities = ownDict<{ req: boolean }>();
   for (const r of rows) {
     if (r.entRow) { entities[r.e] = { req: r.st === 'req' }; continue; }
     if (r.ai === null) continue;
     const j: StdAttrJudge = { s: r.s };
     if (r.gone) j.gone = true;
     if (r.cand) j.cand = r.cand;
-    const xt = o.xt?.[r.ai];
+    const xt = ownGet(o.xt, r.ai);
     if (xt) j.xt = xt;
     attrs[r.ai] = j;
+    (ownGet(byEnt, r.e) ?? (byEnt[r.e] = ownDict<StdAttrJudge>()))[r.ai] = j;
   }
-  return { attrs, entities };
+  return { attrs, entities, byEnt };
 }

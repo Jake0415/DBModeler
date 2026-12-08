@@ -6,6 +6,7 @@ import {
 import { fkOf, type DdlAttr, type DdlEntity, type DdlExtra, type DdlModel, type DdlRelation } from './ddl.js';
 import { attrRuleProblems, descJudge, entityRuleProblems, firstBlock, josaAlt, noPhys, typeParts, typeStr } from './model-rules.js';
 import { STD_NA_RULES, stdNaMatch } from './std-judge.js';
+import { ownGet } from './own-keys.js';
 
 /**
  * 모델 검증(T-P2-602a) — 목업 app.js modelCheck 2023줄. 모델 화면 검증 패널(M-6) · 확정 신청 재검사(§13.1 ②) · 승인 재검사(§13.3)가 같은 함수.
@@ -32,7 +33,8 @@ export interface ModelCheckModel extends DdlModel { relations: readonly ModelChe
 export interface StdAttrJudge { s: StdStatus; gone?: boolean; cand?: string | null; xt?: string | null }
 /** 엔터티 판정 — req = 엔터티 용어 신청 중 */
 export interface StdEntityJudge { req: boolean }
-export interface StdJudgeMap { attrs: Readonly<Record<string, StdAttrJudge>>; entities: Readonly<Record<string, StdEntityJudge>> }
+/** attrs = 속성 id → 판정 · byEnt = 엔터티 id → 속성 id → 판정(있으면 modelCheck는 이것으로 찾는다 — 엔터티 간 같은 속성 id가 섞이지 않게, TP2602s-R1-02) */
+export interface StdJudgeMap { attrs: Readonly<Record<string, StdAttrJudge>>; entities: Readonly<Record<string, StdEntityJudge>>; byEnt?: Readonly<Record<string, Readonly<Record<string, StdAttrJudge>>>> }
 
 export interface ModelCheckOptions {
   /** 검수 기준(이름 규칙 model.entity · attr · 분류어 · modelInput) — 신청 재검사는 신청 때 판(check_ver) */
@@ -100,7 +102,7 @@ export function modelCheck(model: ModelCheckModel, opts: ModelCheckOptions): Mod
   for (const e of E) {
     if (e.ref) continue;
     if (judge) {
-      if (noPhys(e.phys)) add('std', 'entPhys', 'block', e, null, judge.entities[e.id]?.req ? '엔터티 용어 신청 중' : '엔터티 용어 미정');
+      if (noPhys(e.phys)) add('std', 'entPhys', 'block', e, null, ownGet(judge.entities, e.id)?.req ? '엔터티 용어 신청 중' : '엔터티 용어 미정');
       else { const rp = firstBlock(entityRuleProblems(e, pol, dbms)); if (rp) add('std', 'entRule', 'block', e, null, rp.msg); }
     }
     const ed = defOf(e.desc, e.name);
@@ -110,7 +112,8 @@ export function modelCheck(model: ModelCheckModel, opts: ModelCheckOptions): Mod
     if (!linked.has(e.id)) add('struct', 'noRel', 'warn', e, null, '다른 엔터티와 관계 없음');
 
     for (const a of e.attrs) {
-      const j = judge?.attrs[a.id];
+      // 자기 키만 읽는다 — 상속 속성(constructor · toString …)을 판정으로 쓰지 않는다(TP2602s-R2-01)
+      const j = judge ? (judge.byEnt ? ownGet(ownGet(judge.byEnt, e.id), a.id) : ownGet(judge.attrs, a.id)) : undefined;
       const s = j?.s;
       const naR = s === 'comb' || s === 'unreg' ? stdNaMatch(a, NR) : null;
       if (judge) {

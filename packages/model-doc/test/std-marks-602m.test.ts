@@ -207,6 +207,27 @@ describe('[D-050] toDdlExtra — 스냅샷 → rules DdlExtra와 같은 모양',
   });
 });
 
+describe('[TP2602s-04] toDdlExtra — 엔터티 간 같은 속성 id는 표시를 섞지 않는다', () => {
+  it('[TP2602s-04][F-572] 두 엔터티에 같은 속성 id → 그 id의 칸은 extra에서 뺀다(어느 엔터티 것인지 모름 — 표시 없이 이름 판정) · 다른 속성은 그대로', () => {
+    const doc = new Y.Doc();
+    addEntity(doc, { id: 'e1', name: '고객', phys: 'TB_CUST', attrs: [{ id: 'x1', name: '고객번호', phys: 'CUST_NO', type: 'V', len: 10 }, { id: 'u1', name: '고객명', phys: 'CUST_NM', type: 'V', len: 10 }] });
+    addEntity(doc, { id: 'e2', name: '주문', phys: 'TB_ORD', attrs: [{ id: 'x1', name: '주문번호', phys: 'ORD_NO', type: 'V', len: 10 }] });
+    setAttrStd(doc, 'e1', 'x1', { s: 'ex', exReason: '외부 칸' });
+    setAttrStd(doc, 'e1', 'u1', { s: 'na' });
+    expect(toDdlExtra(toSnapshot(doc))).toEqual({ attrs: { u1: { s: 'na' } } });
+    // 뒤 엔터티에 표시가 있어도(덮어쓰기 순서와 상관없이) 섞이지 않는다
+    setAttrStd(doc, 'e2', 'x1', { s: 'ok', term: 't-ord-no' });
+    expect(toDdlExtra(toSnapshot(doc)).attrs?.x1).toBeUndefined();
+  });
+  it('[TP2602s-R1-03] 같은 속성 id여도 기본값(def ← defaultValue)은 그대로 — 표준 표시만 뺀다(DDL DEFAULT 보존)', () => {
+    const doc = new Y.Doc();
+    addEntity(doc, { id: 'e1', name: '고객', phys: 'TB_CUST', attrs: [{ id: 'x1', name: '고객번호', phys: 'CUST_NO', type: 'V', len: 10, defaultValue: '0' }] });
+    addEntity(doc, { id: 'e2', name: '주문', phys: 'TB_ORD', attrs: [{ id: 'x1', name: '주문번호', phys: 'ORD_NO', type: 'V', len: 10 }] });
+    setAttrStd(doc, 'e1', 'x1', { s: 'ex', exReason: '외부 칸' });
+    expect(toDdlExtra(toSnapshot(doc))).toEqual({ attrs: { x1: { def: '0' } } });
+  });
+});
+
 describe('[D-050] 표준 상태 상수', () => {
   it('[D-050] DOC_STD_STATUSES가 @neodb/domain STD_STATUSES와 같다(값 · 순서)', () => {
     expect([...DOC_STD_STATUSES]).toEqual([...STD_STATUSES]);

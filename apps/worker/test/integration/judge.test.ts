@@ -6,8 +6,9 @@ import { fileURLToPath } from 'node:url';
 import pg from 'pg';
 import * as Y from 'yjs';
 import { appendYdocUpdates, createDb, markJudgeHead, readJudgeGens, writeJudgeRows, writeOutbox, type Db } from '@neodb/db';
-import { JUDGE_RULES_VER } from '@neodb/domain';
-import { addEntity, attrsOf, createDoc, toSnapshot, type AttrInput } from '@neodb/model-doc';
+import { defaultCheckPolicy, JUDGE_RULES_VER, stdReasonOf } from '@neodb/domain';
+import { addEntity, attrsOf, createDoc, setAttrStd, setEntityStd, toSnapshot, type AttrInput } from '@neodb/model-doc';
+import { checkModelOf, runModelCheck } from '../../../api/src/model-versions/model-check.ctx.js';
 import { startRolePg, type RolePg } from '../../../api/test/integration/pg.js';
 import { randomUUID } from 'node:crypto';
 import { ensureArea, hashOf } from '../../../../packages/db/test/integration/snapshot-fixture.js';
@@ -386,6 +387,46 @@ describe('[ARCH-13.3] 판정 투영 worker', () => {
     expect((await head(a))!.counts).toMatchObject({ done: 1, req: 1 });
   });
 
+  it('[F-572] 작업본 문서의 표준 표시(model-doc setAttrStd · setEntityStd) → toDdlExtra로 판정 — 예외 X-EX · 연결 신청 T-WAIT · 표시 없음은 이름 판정 · api 확정 신청 판정과 같다', async () => {
+    await app.pool.query("insert into appr.documents (id, type, line, req, key, why) values ('D-M1', 'dict', '{da}', 'tmod', 'dict:D-M1', '사전')");
+    await app.pool.query("insert into appr.doc_items (doc_id, key, seq, kind, op, name, abbr, after) values ('D-M1', 'k1', 1, 'term', 'add', '예치한도', 'DPS_LMT', '{}')");
+    const a = await ensureArea(app.pool, { system: 'JX' });
+    const w = new Work(a, 'JX').entity('e1', '예치', 'TB_DPS', [at('m1', '예치한도'), at('m2', '예치외부칸'), at('m3', '예치모름')]);
+    setAttrStd(w.doc, 'e1', 'm1', { s: 'req', reqDoc: 'D-M1' });
+    setAttrStd(w.doc, 'e1', 'm2', { s: 'ex', exReason: '외부 연계 칸' });
+    setEntityStd(w.doc, 'e1', { reqDoc: 'D-M1' });
+    await w.save();
+    await scan();
+    const r = await attrRows(a);
+    expect([r.m1!.st, r.m1!.code]).toEqual(['req', 'T-WAIT']);
+    expect([r.m2!.st, r.m2!.code]).toEqual(['ex', 'X-EX']);
+    expect([r.m3!.st, r.m3!.code]).toEqual(['unreg', 'W-UNREG']);
+    const x = Object.fromEntries((await q<{ item_id: string; reason: string | null; s: string | null }>('select item_id, reason, s from model.attr_idx where area_id = $1', [a])).map((v) => [v.item_id, v]));
+    expect([x.m1!.s, x.m2!.s]).toEqual(['req', 'ex']);
+    // api 확정 신청 검증(602 runModelCheck — 같은 스냅샷 · 같은 변환 toDdlExtra)과 상태 · code · reason이 같다
+    const run = await runModelCheck(app.db, checkModelOf(toSnapshot(w.doc) as unknown as Record<string, unknown>), defaultCheckPolicy());
+    const api = Object.fromEntries(run.rows.filter((v) => v.ai).map((v) => [v.ai!, [v.st, v.code, stdReasonOf(v.code, false)]]));
+    expect(api).toEqual(Object.fromEntries(['m1', 'm2', 'm3'].map((id) => [id, [r[id]!.st, r[id]!.code, x[id]!.reason]])));
+  });
+
+  it('[TP2602s-R1-01] 연결 항목 이름은 openItemOf와 같게(after.name 우선 · trim, 탭 포함) · 반려는 그 항목의 상태로 — api와 같은 판정', async () => {
+    const TAB = String.fromCharCode(9);
+    await app.pool.query("insert into appr.documents (id, type, step, line, req, key, why, done_at) values ('D-T6S1', 'dict', 'done', '{da}', 'tmod', 'dict:D-T6S1', '사전', now()), ('D-T6S2', 'dict', 'da', '{da}', 'tmod', 'dict:D-T6S2', '사전', null)");
+    await app.pool.query("insert into appr.doc_items (doc_id, key, seq, kind, op, name, abbr, after) values ('D-T6S1', 'k1', 1, 'term', 'add', '옛이름', 'OLD', $1)", [JSON.stringify({ name: TAB + '예치기간' + TAB })]);
+    await app.pool.query("insert into appr.doc_items (doc_id, key, seq, kind, op, name, abbr, after, status, reject_why, rejected_by, rejected_at) values ('D-T6S2', 'k1', 1, 'term', 'add', '옛이름', 'OLD', '{\"name\": \"예치금액\"}', 'rejected', '반려', 'tda', now())");
+    const a = await ensureArea(app.pool, { system: 'JT6' });
+    const w = new Work(a, 'JT6').entity('e1', '예치', 'TB_DPS2', [at('r1', '예치기간'), at('r2', '예치금액')]);
+    setAttrStd(w.doc, 'e1', 'r1', { s: 'req', reqDoc: 'D-T6S1' });
+    setAttrStd(w.doc, 'e1', 'r2', { s: 'req', reqDoc: 'D-T6S2' });
+    await w.save();
+    await scan();
+    const r = await attrRows(a);
+    expect([r.r1!.st, r.r1!.code]).toEqual(['ok', 'T-DONE']);
+    expect([r.r2!.st, r.r2!.code]).toEqual(['comb', 'T-ENDED']);
+    const run = await runModelCheck(app.db, checkModelOf(toSnapshot(w.doc) as unknown as Record<string, unknown>), defaultCheckPolicy());
+    expect(Object.fromEntries(run.rows.filter((v) => v.ai).map((v) => [v.ai!, v.code]))).toEqual({ r1: 'T-DONE', r2: 'T-ENDED' });
+  });
+
   describe('[ARCH-13.3] 사전 신청 전이 → appr.notify outbox → 영향 머리 stale → full → fresh(TP2502-01)', () => {
     const wakes: string[] = [];
     const sender: JobSender = { send: async (name) => { wakes.push(name); return 'id'; } };
@@ -594,6 +635,29 @@ describe('[ARCH-13.3] 판정 투영 worker', () => {
     const h = (await head(a))!;
     expect([h.rules_ver, h.state]).toEqual([JUDGE_RULES_VER + 1, 'fresh']);
     // 다른 사례에 섞이지 않게 이 영역을 삭제 보관(대상에서 빠짐)
+    await owner.pool.query('update catalog.areas set deleted_at = now() where id = $1', [a]);
+  });
+
+  it('[TP2602s-05][ARCH-13.3] JUDGE_RULES_VER = 2(문서 표시 확인 규칙) — 이전 판(1) fresh 투영을 기본 훑기가 새 판정으로 다시 짓는다', async () => {
+    expect(JUDGE_RULES_VER).toBe(2);
+    const a = await ensureArea(app.pool, { system: 'JV' });
+    const w = new Work(a, 'JV').entity('e1', '판올림', 'TB_RV2', [at('v1', '판올림칸'), at('v2', '판올림예외')]);
+    setAttrStd(w.doc, 'e1', 'v1', { s: 'ok' }); // 같은 이름 용어 없음 → 판 2에서는 표준 아님
+    setAttrStd(w.doc, 'e1', 'v2', { s: 'ex', exReason: '   ' }); // 공백 사유 → 판 2에서는 예외 아님
+    await w.save();
+    await scan({ rulesVer: 1 });
+    expect([(await head(a))!.rules_ver, (await head(a))!.state]).toEqual([1, 'fresh']);
+    // 판 1 투영(표시를 그대로 믿던 판정 — OK · X-EX)이 남아 있는 상태
+    await owner.pool.query("update model.attr_idx set code = case item_id when 'v1' then 'OK' else 'X-EX' end, st = case item_id when 'v1' then 'ok' else 'ex' end where area_id = $1", [a]);
+    expect([(await attrRows(a)).v1!.code, (await attrRows(a)).v2!.code]).toEqual(['OK', 'X-EX']);
+    const s = await scan();
+    expect(s.of(a)).toMatchObject({ asked: 'full', out: { mode: 'full', headMoved: true } });
+    const h = (await head(a))!;
+    expect([h.rules_ver, h.state]).toEqual([2, 'fresh']);
+    const r = await attrRows(a);
+    expect([r.v1!.code, r.v2!.code]).not.toContain('OK');
+    expect([r.v1!.code, r.v2!.code]).not.toContain('X-EX');
+    expect([r.v1!.st, r.v2!.st]).toEqual(['unreg', 'unreg']);
     await owner.pool.query('update catalog.areas set deleted_at = now() where id = $1', [a]);
   });
 

@@ -12,7 +12,7 @@ const T = (name: string, abbr: string, o: Partial<CheckDictEntry> = {}): CheckDi
 const entries: CheckDictEntry[] = [
   W('고객', 'CUST', { syn: ['손님'] }), W('번호', 'NO'), W('명', 'NM'), W('등급', 'GRD'), W('코드', 'CD'), W('일', 'DAY'), W('주문', 'ORD'), W('기본', 'M'),
   W('비속어', 'BAD', { forbid: ['욕설'] }),
-  T('고객번호', 'CUST_NO'), T('고객명', 'CUST_NM', { status: 'archived' }), T('주문번호', 'ORD_NO'),
+  T('고객번호', 'CUST_NO'), T('고객명', 'CUST_NM', { status: 'archived' }), T('주문번호', 'ORD_NO'), T('규칙위반', 'RULE_VIOL'),
   { id: 'et-주문기본', kind: 'entity-term', name: '주문기본', abbr: 'ORD_M', ver: 1, status: 'active' },
 ];
 const A = (id: string, name: string, o: Partial<ModelCheckAttr> = {}): ModelCheckAttr => ({ id, name, phys: id.toUpperCase(), type: 'V', len: 10, scale: null, pk: false, nn: false, desc: '충분히 긴 설명', ...o });
@@ -67,7 +67,11 @@ const dict = {
   ],
   cands: ['배송지'],
 };
-const docs = { D1: { step: 'done' }, D2: { step: 'rejected' }, D3: { step: 'da' }, D4: { step: 'done' } };
+const it_ = (kind: 'term' | 'entity-term', ...names: string[]) => names.map((name) => ({ kind, name }));
+const docs = {
+  D1: { step: 'done', items: it_('term', '신청한용어') }, D2: { step: 'rejected', items: it_('term', '반려된용어') },
+  D3: { step: 'da', items: it_('term', '진행중용어', '고객명') }, D4: { step: 'done', items: it_('entity-term', '결제기본') },
+};
 
 describe('rules.stdJudge', () => {
   it('[ARCH-13.3] 판정 이름은 02-flows 327줄 그대로 8가지', () => {
@@ -173,5 +177,126 @@ describe('rules.stdJudge — F-483 연결 용어 삭제 + 속성 이름 규칙 �
     // req 표시(신청 중) + 규칙 위반은 gone이 아니다(사라진 용어는 ok 연결에만)
     const m3: ModelCheckModel = { ...m2, extra: { ...m2.extra, attrs: { ...m2.extra!.attrs, a2: { s: 'req', reqDoc: 'D3' } } } };
     expect(stdJudge(m3, dict, { policy: defaultCheckPolicy(), docs }).find((r) => r.ai === 'a2')!.gone).toBeUndefined();
+  });
+});
+
+describe('rules.stdJudge — 문서 표시 확인(T-P2-602s 수정 1 · D-057)', () => {
+  const one = (attrs: ModelCheckAttr[], extra: ModelCheckModel['extra'], o: { entName?: string; entries?: CheckDictEntry[]; docs?: Record<string, { step: string; items?: Array<{ kind: string; name: string; rejected?: boolean }> }> } = {}) =>
+    stdJudge({ entities: [{ id: 'e1', name: o.entName ?? '고객기본', phys: o.entName ? '' : 'TB_CUST_M', desc: '고객 기본', ref: null, attrs }], relations: [], extra }, { entries: o.entries ?? entries }, { policy: defaultCheckPolicy(), docs: o.docs ?? {} });
+  it('[TP2602s-01][F-572] req 연결은 사전 신청 문서에 같은 이름 · 종류 항목이 있을 때만 — 문서 없음 · 항목 없음 · 다른 종류면 일반 판정', () => {
+    const m = (reqDoc: string) => ({ attrs: { x1: { s: 'req' as const, reqDoc } } });
+    const ds = { D1: { step: 'da', items: [{ kind: 'term', name: '고객등급코드' }] }, D2: { step: 'da', items: [{ kind: 'term', name: '다른용어' }] }, D3: { step: 'da', items: [{ kind: 'entity-term', name: '고객등급코드' }] }, D4: { step: 'da' } };
+    const r = (doc: string) => one([A('x1', '고객등급코드')], m(doc), { docs: ds })[0]!;
+    expect(r('D1')).toMatchObject({ st: 'req', code: 'T-WAIT', s: 'req' });
+    for (const d of ['NOPE', 'D2', 'D3', 'D4']) expect(r(d), d).toMatchObject({ st: 'comb', code: 'T-COMB', s: 'comb' });
+    // 엔터티 행도 entity-term 항목이 있어야
+    const ent = (doc: string) => one([], { entities: { e1: { reqDoc: doc } } }, { entName: '청구기본', docs: { E1: { step: 'done', items: [{ kind: 'entity-term', name: '청구기본' }] }, E2: { step: 'done', items: [{ kind: 'term', name: '청구기본' }] } } })[0]!;
+    expect(ent('E1')).toMatchObject({ code: 'T-DONE' });
+    expect(ent('E2')).toMatchObject({ code: 'E-NAME' });
+    // 잘못된 연결 → modelCheck 표준 막음(신청 · 승인 재검사가 같은 함수)
+    const bad = one([A('x1', '고객등급코드')], m('D2'), { docs: ds });
+    const mc = modelCheck({ entities: [{ id: 'e1', name: '고객기본', phys: 'TB_CUST_M', desc: '고객 기본', ref: null, attrs: [A('x1', '고객등급코드')] }], relations: [], extra: m('D2') }, { policy: defaultCheckPolicy(), judge: stdJudgeMap(bad) });
+    expect(mc.items.some((x) => x.ai === 'x1' && x.code === 'attrStd' && x.lvl === 'block')).toBe(true);
+  });
+  it('[TP2602s-02][F-572] ex는 공백을 뺀 사유가 있을 때만', () => {
+    const r = (exReason?: string) => one([A('x1', '고객등급코드')], { attrs: { x1: { s: 'ex', ...(exReason !== undefined ? { exReason } : {}) } } })[0]!;
+    expect(r('외부 연계')).toMatchObject({ st: 'ex', code: 'X-EX' });
+    for (const v of [undefined, '', '   ']) expect(r(v), String(v)).toMatchObject({ st: 'comb', code: 'T-COMB' });
+  });
+  it('[TP2602s-03][D-050] ok는 살아 있는 같은 이름 용어(term이 있으면 그 id)일 때만 · 보관 용어면 T-GONE', () => {
+    const r = (name: string, term?: string, es: CheckDictEntry[] = entries) => one([A('x1', name)], { attrs: { x1: { s: 'ok', ...(term ? { term } : {}) } } }, { entries: es })[0]!;
+    expect(r('고객번호')).toMatchObject({ st: 'ok', code: 'OK' });
+    expect(r('고객번호', 't-고객번호')).toMatchObject({ st: 'ok', code: 'OK' });
+    expect(r('고객번호', 't-주문번호')).toMatchObject({ st: 'okapply', code: 'T-HAVE', s: 'comb' }); // 다른 용어 id → 일반 판정
+    expect(r('고객등급코드')).toMatchObject({ st: 'comb', code: 'T-COMB' }); // 같은 이름 용어 없음
+    expect(r('고객번호', undefined, entries.map((x) => (x.name === '고객번호' && x.kind === 'term' ? { ...x, ver: 0 } : x)))).toMatchObject({ code: 'T-COMB' }); // 반영 전
+    expect(r('고객번호', undefined, entries.map((x) => (x.name === '고객번호' && x.kind === 'term' ? { ...x, kind: 'entity-term' as const } : x)))).toMatchObject({ code: 'T-COMB' }); // 다른 종류
+    expect(r('고객명')).toMatchObject({ st: 'comb', code: 'T-GONE', gone: true });
+  });
+});
+
+describe('rules.stdJudge — 재리뷰 1(T-P2-602s 수정 2)', () => {
+  it('[TP2602s-R1-01] 연결 항목의 반려는 종류 · 이름이 맞은 그 항목의 상태로 — 맞은 항목이 모두 반려면 T-ENDED, 하나라도 살아 있으면 문서 단계', () => {
+    const r = (items: Array<{ kind: string; name: string; rejected?: boolean }>, step = 'da') =>
+      stdJudge({ entities: [{ id: 'e1', name: '고객기본', phys: 'TB_CUST_M', desc: '고객 기본', ref: null, attrs: [A('x1', '고객등급코드')] }], relations: [], extra: { attrs: { x1: { s: 'req', reqDoc: 'D1' } } } },
+        { entries }, { policy: defaultCheckPolicy(), docs: { D1: { step, items } } })[0]!;
+    expect(r([{ kind: 'term', name: '고객등급코드', rejected: true }])).toMatchObject({ st: 'comb', code: 'T-ENDED' });
+    expect(r([{ kind: 'term', name: '고객등급코드', rejected: true }], 'done')).toMatchObject({ code: 'T-ENDED' });
+    expect(r([{ kind: 'term', name: '고객등급코드' }, { kind: 'term', name: '다른용어', rejected: true }], 'done')).toMatchObject({ st: 'ok', code: 'T-DONE' });
+    expect(r([{ kind: 'term', name: '고객등급코드', rejected: true }, { kind: 'term', name: '고객등급코드' }])).toMatchObject({ code: 'T-WAIT' });
+  });
+
+  it('[TP2602s-R1-02][F-594] 같은 속성 id가 두 엔터티에 — 판정은 (엔터티 id, 속성 id)로: 앞 미등록 속성의 attrStd 막음이 뒤 비대상 판정에 덮이지 않음', () => {
+    const m: ModelCheckModel = {
+      entities: [
+        { id: 'e1', name: '고객기본', phys: 'TB_CUST_M', desc: '고객 기본', ref: null, attrs: [A('x1', '알수없음', { pk: true, nn: true })] },
+        { id: 'e2', name: '주문기본', phys: 'TB_ORD_M', desc: '주문 기본', ref: null, attrs: [A('x1', '등록일시', { phys: 'REG_DT', pk: true, nn: true })] },
+      ],
+      relations: [],
+    };
+    const rows = stdJudge(m, { entries }, { policy: defaultCheckPolicy(), docs: {} });
+    expect(rows.filter((r) => !r.entRow).map((r) => [r.e, r.code])).toEqual([['e1', 'W-UNREG'], ['e2', 'X-NA-RULE']]);
+    const map = stdJudgeMap(rows);
+    expect(map.byEnt).toEqual({ e1: { x1: { s: 'unreg' } }, e2: { x1: { s: 'na' } } });
+    const r = modelCheck(m, { policy: defaultCheckPolicy(), judge: map });
+    expect(r.items.filter((x) => x.grp === 'std' && x.ai === 'x1').map((x) => [x.e, x.code, x.lvl])).toEqual([['e1', 'attrStd', 'block']]);
+  });
+
+  describe('[TP2602s-R2-01] 객체 상속 속성명과 겹치는 id — 판정 맵은 자기 키만(프로토타입 오염 · 엔터티 간 섞임 없음)', () => {
+    const own = (o: object, k: string) => Object.hasOwn(o, k);
+    const ents = (ids: readonly string[], ai: string): ModelCheckModel => ({
+      entities: ids.map((id, i) => ({
+        id, name: i === 0 ? '고객기본' : i === 1 ? '주문기본' : '사원기본', phys: i === 0 ? 'TB_CUST_M' : i === 1 ? 'TB_ORD_M' : 'TB_EMP_M', desc: '충분히 긴 정의', ref: null,
+        // 첫 엔터티만 미등록(막음), 나머지는 비대상(등록일시)
+        attrs: [i === 0 ? A(ai, '알수없음', { phys: 'UNK', pk: true, nn: true }) : A(ai, '등록일시', { phys: 'REG_DT', pk: true, nn: true })],
+      })),
+      relations: [],
+    });
+    const pristine = () => {
+      expect(Object.getOwnPropertyNames(Object.prototype).filter((k) => k === 'x1' || k === 'req' || k === 's')).toEqual([]);
+      expect(own(Object, 'x1') || own(Object.prototype.toString, 'x1')).toBe(false);
+      expect(({} as Record<string, unknown>).x1).toBeUndefined();
+    };
+
+    it.each([
+      [['__proto__', 'constructor', 'toString']],
+      [['constructor', '__proto__', 'toString']],
+      [['toString', 'constructor', '__proto__']],
+    ])('엔터티 id %j — byEnt가 엔터티마다 자기 판정 · Object.prototype 그대로 · 앞 엔터티만 막음', (ids) => {
+      const m = ents(ids, 'x1');
+      const map = stdJudgeMap(stdJudge(m, { entries }, { policy: defaultCheckPolicy(), docs: {} }));
+      pristine();
+      const byEnt = map.byEnt!;
+      for (const id of ids) expect(own(byEnt, id), id).toBe(true);
+      expect(ids.map((id) => [id, byEnt[id]!.x1?.s])).toEqual([[ids[0], 'unreg'], [ids[1], 'na'], [ids[2], 'na']]);
+      const r = modelCheck(m, { policy: defaultCheckPolicy(), judge: map });
+      pristine();
+      expect(r.items.filter((x) => x.grp === 'std' && x.ai === 'x1').map((x) => [x.e, x.code, x.lvl])).toEqual([[ids[0], 'attrStd', 'block']]);
+    });
+
+    it('속성 id __proto__ — 엔터티별로 자기 칸(프로토타입 바꿈 아님) · 엔터티 id __proto__와 겹쳐도 던지지 않음', () => {
+      for (const ids of [['e1', 'e2'], ['__proto__', 'e2'], ['e1', '__proto__']]) {
+        const m = ents(ids, '__proto__');
+        const map = stdJudgeMap(stdJudge(m, { entries }, { policy: defaultCheckPolicy(), docs: {} }));
+        pristine();
+        expect(own(map.attrs, '__proto__')).toBe(true);
+        expect(ids.map((id) => [id, own(map.byEnt![id]!, '__proto__'), map.byEnt![id]!['__proto__']?.s])).toEqual([[ids[0], true, 'unreg'], [ids[1], true, 'na']]);
+        const r = modelCheck(m, { policy: defaultCheckPolicy(), judge: map });
+        expect(r.items.filter((x) => x.grp === 'std' && x.ai === '__proto__').map((x) => [x.e, x.code, x.lvl])).toEqual([[ids[0], 'attrStd', 'block']]);
+      }
+    });
+  });
+
+  it('[TP2602s-R1-02] 같은 속성 id의 표시(본문 extra 병합으로 들어온 것 포함)는 어느 속성 것인지 몰라 판정에 쓰지 않는다', () => {
+    const m: ModelCheckModel = {
+      entities: [
+        { id: 'e1', name: '고객기본', phys: 'TB_CUST_M', desc: '고객 기본', ref: null, attrs: [A('x1', '알수없음'), A('y1', '예외속성')] },
+        { id: 'e2', name: '주문기본', phys: 'TB_ORD_M', desc: '주문 기본', ref: null, attrs: [A('x1', '주문번호')] },
+      ],
+      relations: [],
+      extra: { attrs: { x1: { s: 'ex', exReason: '외부' }, y1: { s: 'ex', exReason: '외부' } } },
+    };
+    const rows = stdJudge(m, { entries }, { policy: defaultCheckPolicy(), docs: {} });
+    expect(rows.filter((r) => !r.entRow).map((r) => [r.e, r.ai, r.code])).toEqual([['e1', 'x1', 'W-UNREG'], ['e1', 'y1', 'X-EX'], ['e2', 'x1', 'T-HAVE']]);
   });
 });

@@ -12,7 +12,7 @@ import {
   COLLAB_RPC_PATHS, COLLAB_RPC_SECRET_HEADER, decodeModelVersionStateNotice, defaultCheckPolicy,
   type ModelUnfreezeReason, type ModelVersionStateNotice, type Role,
 } from '@neodb/domain';
-import { addEntity, entitiesMap, initDoc, toSnapshot } from '@neodb/model-doc';
+import { addEntity, entitiesMap, initDoc, setAttrStd, toSnapshot } from '@neodb/model-doc';
 import { snapshotHash } from '@neodb/rules';
 import { seedCatalogDefaults } from '../../../../packages/db/src/catalog-seed.js';
 import { freezeKeyOf, freezeOwnerOf } from '../../src/model-versions/model-versions.service.js';
@@ -25,6 +25,7 @@ import { startMigratedPg, type TestPg } from './pg.js';
  * 그 순번까지 다시 만든 문서의 rules snapshotHash를 해시로 돌려준다(602c와 같은 계약). 실제 collab 연동은 602c 병합 뒤 따로.
  * 모델 내용은 model.ydoc_updates에 Y 갱신을 직접 넣어 만든다. 지금 model-doc 사본에는 표준 표시(s)가 없어 NA 규칙 이름(등록일시 · 수정일시)만 통과한다(보고).
  */
+const DI = schema.docItems;
 const D = schema.documents, H = schema.docHistory, O = schema.outboxEvents, AE = schema.auditEvents, MV = schema.modelVersions, SNAP = schema.snapshots, UA = schema.userAreas, UR = schema.userRoles;
 type Method = 'GET' | 'POST' | 'PATCH';
 interface MkUser { roles: Role[]; systems: string[] }
@@ -489,6 +490,8 @@ describe('통합: 확정 신청 · 모델 버전(T-P2-602)', () => {
     it('[ARCH-13.3] 신청 뒤 연결 용어 신청이 반려됨 → 최종 승인 409 detail.recheck · 이력 recheck_fail · 버전 review 그대로 / 다시 진행 중이면 승인 → 확정', async () => {
       // RQMS 대신 ERP 급여 영역 v1을 문서째 DB로(연결 용어 신청 표시가 있는 사본 — model-doc 사본에는 아직 표시 칸이 없어 직접 만든다)
       await pg.owner.db.insert(D).values({ id: 'REQ-2099-0100', type: 'dict', step: 'da', line: ['da', 'final'], req: 'tda', key: 'dict:b-100', title: '용어 신청', why: '용어' } as never);
+      // 연결은 같은 이름 · 종류(term) 항목을 품은 사전 신청일 때만(TP2602s-01)
+      await pg.owner.db.insert(DI).values({ docId: 'REQ-2099-0100', key: 'k1', seq: 1, kind: 'term', op: 'add', name: '고객번호', abbr: 'CUST_NO' } as never);
       const bodyJson = {
         schemaVer: 1, meta: { systemCode: 'ERP', area: ePay, ver: 1 }, relations: [], views: [], memos: [],
         entities: [{ id: 'p1', name: '급여정보', phys: 'TB_PAY', desc: '직원 급여의 지급 정보를 담는 엔터티', ref: null, attrs: [
@@ -518,8 +521,14 @@ describe('통합: 확정 신청 · 모델 버전(T-P2-602)', () => {
       expect((await pg.db.select({ act: H.act }).from(H).where(eq(H.docId, 'REQ-2099-0101')).orderBy(H.id)).map((h) => h.act)).toEqual(['submit', 'approve', 'recheck_fail']);
       expect(await verRow(ePay)).toMatchObject({ state: 'review' });
       expect((await pg.db.select({ step: D.step, rev: D.rev }).from(D).where(eq(D.id, 'REQ-2099-0101')))[0]).toMatchObject({ step: 'final', rev: 2 });
-      // 다시 진행 중 → 통과
+      // 다시 진행 중이지만 신청 항목 이름이 다름(잘못된 연결) → 재검사 막음(TP2602s-01)
       await pg.owner.db.update(D).set({ step: 'da', doneAt: null }).where(eq(D.id, 'REQ-2099-0100'));
+      await pg.owner.db.update(DI).set({ name: '다른용어' }).where(eq(DI.docId, 'REQ-2099-0100'));
+      const wrong = await req('POST', '/approvals/REQ-2099-0101/approve', { who: 'town', ifMatch: 2, body: {} });
+      expect(wrong.status, JSON.stringify(wrong.body)).toBe(409);
+      expect(wrong.body).toMatchObject({ code: 'CONFLICT_STATE', detail: { recheck: [{ key: '급여정보.고객번호' }] } });
+      // 같은 이름 항목 · 진행 중 → 통과
+      await pg.owner.db.update(DI).set({ name: '고객번호' }).where(eq(DI.docId, 'REQ-2099-0100'));
       const ok = await req('POST', '/approvals/REQ-2099-0101/approve', { who: 'town', ifMatch: 2, body: {} });
       expect(ok.status, JSON.stringify(ok.body)).toBe(200);
       expect(await verRow(ePay)).toMatchObject({ state: 'confirmed' });
@@ -750,6 +759,156 @@ describe('통합: 확정 신청 · 모델 버전(T-P2-602)', () => {
         if (prev) await pg.owner.db.update(TM).set({ rev: prev.rev, rules: prev.rules }).where(eq(TM.systemCode, 'ERP'));
         else await pg.owner.db.delete(TM).where(eq(TM.systemCode, 'ERP'));
       }
+    });
+  });
+
+  describe('표준 표시 → 판정 입력(F-572 · T-P2-602s)', () => {
+    it('[F-572][ARCH-13.1][ARCH-13.3] 표시 없는 미준수 속성 → 422 · 같은 속성에 예외(ex) · 연결 신청(req) 표시 → 201 · 신청 기록 exList · linkedReqs · 승인 재검사 통과 → 확정', async () => {
+      const a = await mkArea('표준표시');
+      await pg.owner.db.insert(D).values([
+        { id: 'REQ-2099-0300', type: 'dict', step: 'da', line: ['da', 'final'], req: 'tda', key: 'dict:b-300', title: '용어 신청', why: '용어' },
+        { id: 'REQ-2099-0301', type: 'dict', step: 'da', line: ['da', 'final'], req: 'tda', key: 'dict:b-301', title: '다른 용어 신청', why: '용어' },
+      ] as never);
+      // 0300 = 같은 이름 용어 항목(연결 인정) · 0301 = 다른 이름 항목만(잘못된 연결 — TP2602s-01)
+      await pg.owner.db.insert(DI).values([
+        { docId: 'REQ-2099-0300', key: 'k1', seq: 1, kind: 'term', op: 'add', name: '고객구분명', abbr: 'CUST_SE_NM' },
+        { docId: 'REQ-2099-0301', key: 'k1', seq: 1, kind: 'term', op: 'add', name: '고객유형명', abbr: 'CUST_TY_NM' },
+      ] as never);
+      await edit(a, 1, (doc) => {
+        goodModel(a, 1)(doc);
+        addEntity(doc, { id: 'e2', name: '고객정보', phys: 'TB_CUST', desc: '고객의 기본 정보를 담는 엔터티', attrs: [
+          { id: 'c1', name: '등록일시', phys: 'REG_DT', type: 'D', pk: true, nn: true, desc: '행을 등록한 일시' },
+          { id: 'c2', name: '고객번호', phys: 'CUST_NO', type: 'V', len: 10, desc: '고객을 구분하는 번호' },
+          { id: 'c3', name: '고객구분명', phys: 'CUST_SE_NM', type: 'V', len: 50, desc: '고객 구분의 이름' },
+        ] });
+      });
+      const no = await submit('tmod', a, 1, await body(a));
+      expect(no.status, JSON.stringify(no.body)).toBe(422);
+      const blocks = (no.body.detail as { items: Array<{ grp: string; code: string; lvl: string }> }).items.filter((i) => i.lvl === 'block');
+      expect(blocks.map((i) => [i.grp, i.code])).toEqual([['std', 'attrStd'], ['std', 'attrStd']]);
+      expect([await snapCount(a), await docCount(a)]).toEqual([0, 0]);
+      // 잘못된 연결(다른 이름 항목만 있는 신청 · 없는 문서) · 공백 예외 사유 → 표시를 인정하지 않아 그대로 422(TP2602s-01 · 02)
+      for (const [m2, m3] of [[{ s: 'ex', exReason: '   ' }, { s: 'req', reqDoc: 'REQ-2099-0301' }], [{ s: 'ex', exReason: '외부 연계 칸' }, { s: 'req', reqDoc: 'NOPE-1' }]] as const) {
+        await edit(a, 1, (doc) => { setAttrStd(doc, 'e2', 'c2', m2); setAttrStd(doc, 'e2', 'c3', m3); });
+        const bad = await submit('tmod', a, 1, await body(a));
+        expect(bad.status, JSON.stringify(bad.body)).toBe(422);
+        expect([await snapCount(a), await docCount(a)]).toEqual([0, 0]);
+      }
+      await edit(a, 1, (doc) => {
+        setAttrStd(doc, 'e2', 'c2', { s: 'ex', exReason: '외부 연계 칸' });
+        setAttrStd(doc, 'e2', 'c3', { s: 'req', reqDoc: 'REQ-2099-0300' });
+      });
+      const ok = await submit('tmod', a, 1, await body(a));
+      expect(ok.status, JSON.stringify(ok.body)).toBe(201);
+      const docId = ok.body.docId as string;
+      const [d] = await pg.db.select().from(D).where(eq(D.id, docId));
+      expect(d!.submitMeta).toMatchObject({
+        check: { block: 0 }, exList: [{ at: '고객정보', item: '고객번호', why: '외부 연계 칸' }],
+        linkedReqs: [{ item: '고객정보.고객구분명', entityId: 'e2', attrId: 'c3', docId: 'REQ-2099-0300' }],
+      });
+      expect(await verRow(a)).toMatchObject({ state: 'review', snapshotId: ok.body.snapshotId });
+      // 승인 재검사(§13.3) — 제출 사본 본문의 표시로 다시 판정해 통과 → 확정
+      const who: Record<string, string> = { da: 'tda', biz: 'tbiz', final: 'town' };
+      for (let i = 0; i < 4; i++) {
+        const [cur] = await pg.db.select({ step: D.step, rev: D.rev }).from(D).where(eq(D.id, docId));
+        if (!(cur!.step in who)) break;
+        const r = await req('POST', `/approvals/${docId}/approve`, { who: who[cur!.step]!, ifMatch: Number(cur!.rev), body: {} });
+        expect(r.status, `${cur!.step} ${JSON.stringify(r.body)}`).toBe(200);
+      }
+      expect((await pg.db.select({ act: H.act }).from(H).where(eq(H.docId, docId))).map((h) => h.act)).not.toContain('recheck_fail');
+      expect(await verRow(a)).toMatchObject({ state: 'confirmed' });
+    });
+
+    it('[TP2602s-R1-01] 연결 항목 이름은 사전 항목 변환과 같게(after.name 우선 · trim) · 반려는 그 항목의 상태로 — after.name ≠ name 반려 항목 → 422, 탭으로 둘러싼 after.name의 완료 신청 → 201', async () => {
+      const a = await mkArea('연결이름');
+      const TAB = String.fromCharCode(9);
+      await pg.owner.db.insert(D).values([
+        { id: 'REQ-2099-0310', type: 'dict', step: 'da', line: ['da', 'final'], req: 'tda', key: 'dict:b-310', title: '반려 항목', why: '용어' },
+        { id: 'REQ-2099-0311', type: 'dict', step: 'done', line: ['da', 'final'], req: 'tda', key: 'dict:b-311', title: '완료 신청', why: '용어', doneAt: new Date() },
+      ] as never);
+      await pg.owner.db.insert(DI).values([
+        { docId: 'REQ-2099-0310', key: 'k1', seq: 1, kind: 'term', op: 'add', name: '옛이름', abbr: 'OLD_NM', after: { name: '고객구분명' }, status: 'rejected', rejectWhy: '반려', rejectedBy: 'tda', rejectedAt: new Date() },
+        { docId: 'REQ-2099-0311', key: 'k1', seq: 1, kind: 'term', op: 'add', name: '옛이름', abbr: 'OLD_NM', after: { name: TAB + '고객구분명' + TAB } },
+      ] as never);
+      await edit(a, 1, (doc) => {
+        goodModel(a, 1)(doc);
+        addEntity(doc, { id: 'e2', name: '고객정보', phys: 'TB_CUST', desc: '고객의 기본 정보를 담는 엔터티', attrs: [
+          { id: 'c1', name: '등록일시', phys: 'REG_DT', type: 'D', pk: true, nn: true, desc: '행을 등록한 일시' },
+          { id: 'c3', name: '고객구분명', phys: 'CUST_SE_NM', type: 'V', len: 50, desc: '고객 구분의 이름' },
+        ] });
+        setAttrStd(doc, 'e2', 'c3', { s: 'req', reqDoc: 'REQ-2099-0310' });
+      });
+      const no = await submit('tmod', a, 1, await body(a));
+      expect(no.status, JSON.stringify(no.body)).toBe(422);
+      expect((no.body.detail as { items: Array<{ code: string; lvl: string; ai?: string }> }).items.filter((i) => i.lvl === 'block').map((i) => [i.code, i.ai])).toEqual([['attrStd', 'c3']]);
+      await edit(a, 1, (doc) => setAttrStd(doc, 'e2', 'c3', { s: 'req', reqDoc: 'REQ-2099-0311' }));
+      const ok = await submit('tmod', a, 1, await body(a));
+      expect(ok.status, JSON.stringify(ok.body)).toBe(201);
+    });
+
+    it('[TP2602s-R1-02][F-594] 같은 속성 id가 두 엔터티에(앞 미등록 · 뒤 비대상 + 반려 신청 req 표시) → 앞 속성 attrStd 막음 유지 · 신청 422 · 본문 extra 표시로도 승인 재검사 409', async () => {
+      const a = await mkArea('같은속성id');
+      await pg.owner.db.insert(D).values({ id: 'REQ-2099-0320', type: 'dict', step: 'rejected', line: ['da', 'final'], req: 'tda', key: 'dict:b-320', title: '반려 신청', why: '용어', doneAt: new Date() } as never);
+      await pg.owner.db.insert(DI).values({ docId: 'REQ-2099-0320', key: 'k1', seq: 1, kind: 'term', op: 'add', name: '수정일시', abbr: 'MDFCN_DT', status: 'rejected', rejectWhy: '반려', rejectedBy: 'tda', rejectedAt: new Date() } as never);
+      const ents = [
+        { id: 'e5', name: '고객정보', phys: 'TB_CUST', desc: '고객의 기본 정보를 담는 엔터티', attrs: [
+          { id: 'z0', name: '등록일시', phys: 'REG_DT', type: 'D' as const, pk: true, nn: true, desc: '행을 등록한 일시' },
+          { id: 'd1', name: '고객알수없음', phys: 'CUST_UNK', type: 'V' as const, len: 10, desc: '알 수 없는 고객 칸' },
+        ] },
+        { id: 'e6', name: '주문정보', phys: 'TB_ORD', desc: '주문의 기본 정보를 담는 엔터티', attrs: [
+          { id: 'z9', name: '등록일시', phys: 'REG_DT', type: 'D' as const, pk: true, nn: true, desc: '행을 등록한 일시' },
+          { id: 'd1', name: '수정일시', phys: 'MDFCN_DT', type: 'D' as const, desc: '행을 수정한 일시' },
+        ] },
+      ];
+      await edit(a, 1, (doc) => {
+        goodModel(a, 1)(doc);
+        for (const e of ents) addEntity(doc, e);
+        setAttrStd(doc, 'e6', 'd1', { s: 'req', reqDoc: 'REQ-2099-0320' });
+      });
+      const no = await submit('tmod', a, 1, await body(a));
+      expect(no.status, JSON.stringify(no.body)).toBe(422);
+      expect((no.body.detail as { items: Array<{ code: string; lvl: string; e: string; ai?: string }> }).items.filter((i) => i.lvl === 'block').map((i) => [i.e, i.ai, i.code])).toEqual([['e5', 'd1', 'attrStd']]);
+      // 승인 재검사(§13.3) — 제출 사본 본문 extra에 같은 id 표시(비대상)가 있어도 앞 속성에 쓰지 않는다
+      const bodyJson = {
+        schemaVer: 1, meta: { systemCode: 'ERP', area: a, ver: 1 }, relations: [], views: [], memos: [],
+        entities: ents.map((e) => ({ ...e, ref: null, attrs: e.attrs.map((x) => ({ len: null, scale: null, pk: false, nn: false, dom: null, ...x })) })),
+        extra: { attrs: { d1: { s: 'na' } } },
+      };
+      const hash = createHash('sha256').update('recheck-602s-r1-02').digest('hex');
+      const [s] = await pg.owner.db.insert(SNAP).values({ areaId: a, ver: 1, hash, body: bodyJson, seq: 0, by: 'tmod', origin: 'submit', checkVer: defaultCheckPolicy().ver }).returning({ id: SNAP.id });
+      await pg.owner.db.update(MV).set({ state: 'review', snapshotId: s!.id }).where(and(eq(MV.areaId, a), eq(MV.ver, 1)));
+      const meta = { v: 1, check: { block: 0, warn: 0, rulesVer: 3 }, rate: 100, bad: 0, exList: [], linkedReqs: [], diffCount: null };
+      await pg.owner.db.insert(D).values({
+        id: 'REQ-2099-0321', type: 'model', step: 'final', line: ['da', 'final'], systemCode: 'ERP', req: 'tmod', key: `model:${a}`, area: a, modelVer: 1,
+        title: '같은 id 확정', why: '확정 신청', snapshotId: s!.id, snapshotHash: hash, submitMeta: meta, rev: 2,
+      } as never);
+      await pg.owner.db.insert(H).values([{ docId: 'REQ-2099-0321', step: 'da', act: 'submit', who: 'tmod', why: '확정 신청' }, { docId: 'REQ-2099-0321', step: 'da', act: 'approve', who: 'tda', why: '' }]);
+      const r = await req('POST', '/approvals/REQ-2099-0321/approve', { who: 'town', ifMatch: 2, body: {} });
+      expect(r.status, JSON.stringify(r.body)).toBe(409);
+      expect(r.body).toMatchObject({ code: 'CONFLICT_STATE', detail: { recheck: [{ key: '고객정보.고객알수없음' }] } });
+      expect(await verRow(a)).toMatchObject({ state: 'review' });
+    });
+
+    it('[TP2602s-R2-01] 엔터티 id __proto__ · constructor · toString(같은 속성 id d1) → 앞 엔터티 attrStd 막음 유지 · 신청 422 · 서버 Object.prototype 그대로', async () => {
+      const a = await mkArea('상속속성id');
+      const ents = [
+        { id: '__proto__', name: '고객정보', phys: 'TB_CUST', desc: '고객의 기본 정보를 담는 엔터티', attrs: [
+          { id: 'z0', name: '등록일시', phys: 'REG_DT', type: 'D' as const, pk: true, nn: true, desc: '행을 등록한 일시' },
+          { id: 'd1', name: '고객알수없음', phys: 'CUST_UNK', type: 'V' as const, len: 10, desc: '알 수 없는 고객 칸' },
+        ] },
+        ...['constructor', 'toString'].map((id, i) => ({ id, name: i ? '부서정보' : '주문정보', phys: i ? 'TB_DEPT' : 'TB_ORD', desc: '기본 정보를 담는 엔터티입니다', attrs: [
+          { id: `z${i + 1}`, name: '등록일시', phys: 'REG_DT', type: 'D' as const, pk: true, nn: true, desc: '행을 등록한 일시' },
+          { id: 'd1', name: '수정일시', phys: 'MDFCN_DT', type: 'D' as const, desc: '행을 수정한 일시' },
+        ] })),
+      ];
+      await edit(a, 1, (doc) => {
+        goodModel(a, 1)(doc);
+        for (const e of ents) addEntity(doc, e);
+      });
+      const no = await submit('tmod', a, 1, await body(a));
+      expect(Object.getOwnPropertyNames(Object.prototype).filter((k) => ['d1', 'z0', 'z1', 'z2', 'req'].includes(k))).toEqual([]);
+      expect(no.status, JSON.stringify(no.body)).toBe(422);
+      expect((no.body.detail as { items: Array<{ code: string; lvl: string; e: string; ai?: string }> }).items.filter((i) => i.lvl === 'block').map((i) => [i.e, i.ai, i.code])).toEqual([['__proto__', 'd1', 'attrStd']]);
     });
   });
 });
