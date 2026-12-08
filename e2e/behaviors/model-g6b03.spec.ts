@@ -601,6 +601,22 @@ test.describe('엔터티 표시 — 논리 · 통합', () => {
     expect(Number((await badge.innerText()).replace(/\D/g, ''))).toBeGreaterThanOrEqual(1);
     await p.locator('#lp button[data-v="L"]').click();
   });
+
+  test('[BH-model-188] 통합 보기 — 관계선마다 FK 제약 이름(없으면 ‘FK 누락’ · ‘FK 제외’)', async () => {
+    const p = mod!;
+    await openModel(p, area);
+    const seg = p.locator('#lp button[data-v="A"]');
+    await expect(seg).toBeEnabled({ timeout: 15_000 });
+    await seg.click();
+    await expect(seg).toHaveAttribute('aria-pressed', 'true');
+    // 고객 → 주문(FK 고객번호가 있는 관계) — 선 위 글자에 FK 제약 이름
+    const e = edges(p);
+    await expect(e).toHaveCount(1);
+    const label = e.first().locator('text');
+    await expect(label.filter({ hasText: /FK|fk/ }), '관계선 위 FK 제약 이름 · FK 누락 · FK 제외 중 하나').not.toHaveCount(0);
+    await expect(label.filter({ hasText: /^(FK 누락|FK 제외)$/ }), 'FK가 있는 관계 = 제약 이름(누락 · 제외 아님)').toHaveCount(0);
+    await p.locator('#lp button[data-v="L"]').click();
+  });
 });
 
 /* ═════════ 4. 표시 단계 · 확대 막대 · 맞춤 키 ═════════ */
@@ -835,7 +851,7 @@ test.describe('관계 만들기 · 관계선(185 · 189 · 191 ~ 194 · 196)', (
     await expect(id, '식별 = 실선').not.toHaveClass(/\bdash\b/);
     const n0 = (await ids()).length - 2;
     // 재귀 — 같은 엔터티의 양 끝이 고리(곧은 선이 아님)
-    await link(p, 'nonid', '사원', '사원');
+    await link(p, 'nonid', '고객', '고객');
     const dw = p.locator('#dw');
     await expect(dw).toBeVisible();
     await dw.locator('[data-ok]').click();
@@ -870,13 +886,14 @@ test.describe('관계 만들기 · 관계선(185 · 189 · 191 ~ 194 · 196)', (
     const p = mod!;
     await openModel(p, area);
     const n0 = await edges(p).count();
+    const fk0 = await ent(p, '고객').locator('.ar[data-a]').filter({ hasText: '(FK)' }).count();
     await link(p, 'nonid', '쀍상품', '고객');
     const t = toast(p, '‘쀍상품’에 식별자가 없어 FK를 만들지 않았습니다(FK 대기) — 식별자를 정하면 FK가 채워집니다');
     await expect(t).toBeVisible({ timeout: 15_000 });
     await expect(t.getByRole('button', { name: '실행 취소' })).toBeVisible();
     await expect(t.getByRole('button', { name: '식별자 지정' })).toBeVisible();
     await expect(edges(p)).toHaveCount(n0 + 1);
-    await expect(ent(p, '고객').locator('.ar[data-a]').filter({ hasText: '(FK)' }), 'FK 없음').toHaveCount(0);
+    await expect(ent(p, '고객').locator('.ar[data-a]').filter({ hasText: '(FK)' }), 'FK를 만들지 않음(FK 수 그대로)').toHaveCount(fk0);
   });
 
   test('[BH-model-189] 관계선 클릭 → 엔터티 선택이 풀리고 우측 패널이 ‘관계’ 패널로', async () => {
@@ -1179,19 +1196,17 @@ test.describe('메모(211 ~ 215)', () => {
     await body.press('Escape');
     await expect(body, 'Esc = 입력 끝').not.toBeFocused();
     await savedServer(p);
+    // 안 바뀐 채 나가기 = 기록 없음 → Ctrl+Z는 본문 저장(그 한 건)을 되돌린다(되돌리기 기록은 이 화면 세션 것 — 새로 열기 전에 확인)
+    await body.focus(); // 메모 클릭은 포인터 결함으로 막힘(213 · 214에서 확인) — 본문 저장 규칙만 키보드 포커스로
+    await body.press('Escape');
+    await cvKey(p, 'Control+z');
+    await expect(body, 'Ctrl+Z 한 번 = 본문 저장 한 건이 되돌려짐(빈 본문)').toHaveValue('');
+    await cvKey(p, 'Control+y');
+    await expect(body).toHaveValue('저장할 본문');
+    await savedServer(p);
     // 서버 반영 — 새로 열어도 본문
     await openModel(p, area);
-    const again = memos(p).filter({ has: p.locator('textarea') });
-    await expect.poll(async () => (await again.locator('textarea').evaluateAll((ts) => ts.map((t) => (t as HTMLTextAreaElement).value))).includes('저장할 본문')).toBe(true);
-    // 안 바뀐 채 나가기 = 기록 없음 → Ctrl+Z는 본문 저장(그 한 건)을 되돌린다
-    const idx = await p.locator('.react-flow__node-memo textarea').evaluateAll((ts) => ts.findIndex((t) => (t as HTMLTextAreaElement).value === '저장할 본문'));
-    const target = p.locator('.react-flow__node-memo textarea').nth(idx);
-    await target.focus(); // 메모 클릭은 포인터 결함으로 막힘(213 · 214에서 확인) — 본문 저장 규칙만 키보드 포커스로
-    await target.press('Escape');
-    await cvKey(p, 'Control+z');
-    await expect(target, 'Ctrl+Z 한 번 = 본문 저장 한 건이 되돌려짐(빈 본문)').toHaveValue('');
-    await cvKey(p, 'Control+y');
-    await expect(target).toHaveValue('저장할 본문');
+    await expect.poll(() => p.locator('.react-flow__node-memo textarea').evaluateAll((ts) => ts.map((t) => (t as HTMLTextAreaElement).value))).toContain('저장할 본문');
   });
 
   test('[BH-model-213] 메모 머리 끌기 → 움직이고 놓으면 저장', async () => {
