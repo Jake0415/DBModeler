@@ -1148,7 +1148,7 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
             me={me.id}
             area={area.id}
             ver={area.version.ver}
-            ackSeq={state.ackSeq}
+            appliedSeq={state.appliedSeq ?? null}
             act={hasRole}
             why={workWhy}
             canRun={guard}

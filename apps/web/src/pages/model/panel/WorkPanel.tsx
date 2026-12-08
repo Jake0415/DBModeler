@@ -12,7 +12,7 @@ import type { ToastAction, ToastType } from '../../../shell/Toast';
 import { ConfirmDialog } from '../../../shell/ConfirmDialog';
 import { LOCAL } from '../collabPort';
 import { CompareDialog } from '../recover/CompareDialog';
-import { CheckpointError, PLAN_CHANGED_LAGGING, carryPick, historyCompare, restoreBaseSeq, type Checkpoint, type CheckpointMeta, type CheckpointPort, type HistoryCompare } from '../history/checkpointPort';
+import { CheckpointError, PLAN_CHANGED_LAGGING, RESTORE_SYNCING, carryPick, historyCompare, type Checkpoint, type CheckpointMeta, type CheckpointPort, type HistoryCompare } from '../history/checkpointPort';
 import { fmtAt } from '../recover/RecoverBand';
 import { impName } from '../imports/ImportUndo';
 import { countText, delGroups, restoreTrash } from '../trash/groups';
@@ -30,8 +30,8 @@ export interface WorkPanelProps {
   me: string;
   area: string;
   ver: number;
-  /** 이 세션의 마지막 저장 ACK 순번(되돌리기 baseSeq — D-065). 없으면 0으로 본다 */
-  ackSeq?: number;
+  /** 이 연결로 반영한 서버 저장 순번(세션 appliedSeq — collab seq 알림, F-624). null = 첫 알림 전 → 되돌리기 흐리게 */
+  appliedSeq: number | null;
   /** 편집 역할이 있나 — 없으면 하는 버튼 숨김(F-025) */
   act: boolean;
   /** 지금 못 하는 이유(523) — 있으면 흐리게 */
@@ -53,7 +53,7 @@ export function WorkPanel(p: WorkPanelProps) {
   const groups = delGroups(p.doc, { me: p.me, names: p.names });
   const [cpList, setCpList] = useState<CheckpointMeta[] | null>(null);
   /** 시점 비교 창 — dlg는 다시 비교해 그릴 때마다 올라 창을 새로 연다 */
-  const [cmp, setCmp] = useState<{ cp: Checkpoint; h: HistoryCompare; initial: { keys: string[]; lone: string[] }; baseSeq: number; note?: string; dlg: number } | null>(null);
+  const [cmp, setCmp] = useState<{ cp: Checkpoint; h: HistoryCompare; initial: { keys: string[]; lone: string[] }; baseSeq: number | null; note?: string; dlg: number } | null>(null);
   /** 비교 창의 지금 체크 상태 — 전체 되돌리기 409 재비교에도 넘긴다(TP2406r2-R1-03 · 목업 2569 D.picked()) */
   const picked = useRef<{ keys: string[]; lone: string[] }>({ keys: [], lone: [] });
   const [full, setFull] = useState<0 | 1 | 2>(0);
@@ -105,23 +105,40 @@ export function WorkPanel(p: WorkPanelProps) {
     const h = historyCompare(cp, p.doc, p.me);
     const initial = prev ? carryPick(prev, h) : { keys: h.initial, lone: [] };
     picked.current = initial;
-    // baseSeq는 이 비교를 만들 때 정해 비교에 묶는다 — 보낼 때 ACK 순번을 다시 읽지 않는다(TP2406r2-R1-02 · D-065)
-    const baseSeq = restoreBaseSeq(cp.baseSeq, p.ackSeq);
+    // baseSeq = 비교 문서(h)를 만든 같은 동기 구간의 collab 반영 순번 — 비교에 묶고 보낼 때 다시 읽지 않는다(TP2406r2-R1-02 · F-624).
+    // HTTP /changes toSeq(cp.baseSeq)는 Y.Doc이 아직 받지 못한 동료 편집 순번을 담을 수 있어 쓰지 않는다
+    const baseSeq = p.appliedSeq;
     setCmp((was) => ({ cp, h, initial, baseSeq, note, dlg: (was?.dlg ?? 0) + 1 }));
   };
+  // 반영 순번을 모른 채 연 비교 — 첫 seq 알림이 오면 그 순번과 지금 문서로 다시 비교해 묶는다(고른 것은 잇는다)
+  useEffect(() => {
+    if (!cmp || cmp.baseSeq !== null || p.appliedSeq === null) return;
+    const h = historyCompare(cmp.cp, p.doc, p.me);
+    const initial = carryPick({ sigs: cmp.h.sigs, keys: picked.current.keys, lone: picked.current.lone }, h);
+    picked.current = initial;
+    const baseSeq = p.appliedSeq;
+    setCmp((was) => (was ? { ...was, h, initial, baseSeq, dlg: was.dlg + 1 } : was));
+  }, [cmp, p.appliedSeq]);
+  /** 비교 창의 되돌리기를 막는 이유 — 결재 중 · 확정본(why)이 먼저, 그다음 동기화 중(반영 순번 모름) */
+  const rwhy = p.why ?? (cmp && cmp.baseSeq === null ? RESTORE_SYNCING : null);
+  const rdim = !!rwhy;
   const restoreCp = async (keys: string[] | 'all', lone: string[] = []): Promise<string | null> => {
     if (!cmp || blocked()) return null;
+    if (cmp.baseSeq === null) {
+      p.toast(RESTORE_SYNCING, 'info');
+      return null;
+    }
     // 서버와 같은 종속 규칙으로 맞춘 키만 보낸다(서버가 다시 맞춰 다르면 409 — D-053 ③)
     const ks = keys === 'all' ? 'all' : cmp.h.pick(keys, lone).keys;
     if (ks !== 'all' && !ks.length) return '되돌릴 항목을 고르세요';
-    // baseSeq = 이 비교를 만들 때 정한 값(비교 문서가 반영했다고 확실한 순번 이하 — TP2406r2-02 · R1-02 · D-065)
+    // baseSeq = 이 비교를 만들 때 잡은 반영 순번 — 그 뒤 커졌어도 그대로(서버가 base 뒤 변경을 409로 막음 — F-624)
     const baseSeq = cmp.baseSeq;
     const r = await p.cps!.restore({ area: p.area, ver: p.ver, cp: cmp.cp, baseSeq, keys: ks, doc: p.doc, by: p.me, origin: LOCAL });
     if (!r.ok) {
       setFull(0);
       // 그사이 저장본이 바뀜 — 다시 읽어 비교해 보여 주고 멈춘다(BH-model-521)
       if (r.again) {
-        // 낮춘 baseSeq로 막혔으면 아직 받지 못한 동료 편집 때문일 수 있다
+        // 반영 순번이 toSeq보다 작아 막혔으면 아직 받지 못한 동료 편집 때문일 수 있다
         const note = r.plan && baseSeq < cmp.cp.baseSeq ? PLAN_CHANGED_LAGGING : r.why;
         const sel = keys === 'all' ? picked.current : { keys, lone };
         await openCp(cmp.cp, note, { sigs: cmp.h.sigs, keys: sel.keys, lone: sel.lone });
@@ -297,23 +314,23 @@ export function WorkPanel(p: WorkPanelProps) {
         <CompareDialog
           key={cmp.dlg}
           title={`시점 비교 — ‘${cmp.cp.label}’ ↔ 지금 작업본 v${p.ver}`}
-          intro={<>그 시점으로 되돌리면 생길 변경입니다. 엔터티 행을 빼면 딸린 행(속성 · 관계 · 배치)도 함께 빠집니다.{p.act && !dim ? '' : <b> 지금은 되돌릴 수 없어 비교만 합니다.</b>}</>}
+          intro={<>그 시점으로 되돌리면 생길 변경입니다. 엔터티 행을 빼면 딸린 행(속성 · 관계 · 배치)도 함께 빠집니다.{p.act && !rdim ? '' : <b> 지금은 되돌릴 수 없어 비교만 합니다.</b>}</>}
           rows={cmp.h.rows}
           initial={cmp.initial}
           pick={cmp.h.pick}
           onPick={(keys, lone) => (picked.current = { keys, lone })}
           note={cmp.note}
           mode="history"
-          editable={p.act && !dim}
-          why={p.act && dim ? p.why : null}
+          editable={p.act && !rdim}
+          why={p.act && rdim ? rwhy : null}
           okLabel="고른 항목 되돌리기"
           emptyText="지금 작업본이 그 시점과 같습니다 — 되돌릴 것이 없습니다."
           onApply={(keys, lone) => restoreCp(keys, lone)}
           onClose={() => setCmp(null)}
           extra={
             p.act && cmp.h.rows.length ? (
-              // 523 — 결재 중 · 확정본이면 흐리게 + aria-disabled + 이유(목업 cpCompare cp-all)
-              <button type="button" className={`btn${dim ? ' disabled' : ''}`} id="cp-all" {...(dim ? { 'aria-disabled': true, 'aria-describedby': 'rc-why' } : {})} onClick={() => (dim ? p.toast(p.why!, 'info') : setFull(1))}>
+              // 523 — 결재 중 · 확정본 · 동기화 중이면 흐리게 + aria-disabled + 이유(목업 cpCompare cp-all)
+              <button type="button" className={`btn${rdim ? ' disabled' : ''}`} id="cp-all" {...(rdim ? { 'aria-disabled': true, 'aria-describedby': 'rc-why' } : {})} onClick={() => (rdim ? p.toast(rwhy!, 'info') : setFull(1))}>
                 전체 되돌리기…
               </button>
             ) : null

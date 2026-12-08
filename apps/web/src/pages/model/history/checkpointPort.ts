@@ -51,7 +51,7 @@ export interface RestoreReq {
   area: string;
   ver: number;
   cp: Checkpoint;
-  /** 보낼 baseSeq — restoreBaseSeq(cp.baseSeq, 세션 ACK 순번) */
+  /** 보낼 baseSeq — 비교를 만들 때 잡은 collab 반영 순번(세션 appliedSeq — F-624 · T-P2-406s). HTTP toSeq가 아니다 */
   baseSeq: number;
   /** 종속 규칙으로 맞춘 행 키 | 'all'(전체 되돌리기 — 두 번 확인 뒤, 남이 바꾼 항목까지) */
   keys: readonly string[] | 'all';
@@ -63,13 +63,8 @@ export interface RestoreReq {
 /** n = 바뀐 항목 수 · why = 창에 남길 문구 · again = 그사이 저장본이 바뀜(다시 읽어 비교해 보여 주고 멈춤 — BH-model-521) · plan = 409 RESTORE_PLAN_CHANGED */
 export type RestoreResult = { ok: true; n: number } | { ok: false; why: string; again?: boolean; plan?: boolean };
 
-/**
- * 되돌리기 baseSeq(D-065 · TP2406r2-02) — 비교 문서(브라우저 Y.Doc)가 반영했다고 확실한 순번 이하로 보낸다.
- * HTTP toSeq는 Y.Doc이 아직 받지 못한 동료 편집 순번을 담을 수 있어(그대로 보내면 서버 동료 편집 보호가 그 편집을 놓친다), 이 세션의 저장 ACK 순번과의 작은 값.
- * ACK 순번이 없으면(이 세션에서 쓴 적 없음) 0 — 그 뒤 바뀐 대상 항목은 서버가 409로 막는다(안전 쪽).
- * 정식 해결(collab 반영 순번 알림)은 T-P2-406s(F-624) — 그 뒤 이 함수만 바꾼다.
- */
-export const restoreBaseSeq = (toSeq: number, ackSeq: number | null | undefined): number => Math.min(toSeq, ackSeq ?? 0);
+/** 반영 순번을 아직 모를 때(첫 seq 알림 전 · 새 provider) 되돌리기를 흐리게 하는 이유 — 목업에 맞는 문구가 없어 정함(F-624) */
+export const RESTORE_SYNCING = '동기화 중이라 되돌릴 수 없습니다';
 /** baseSeq를 toSeq보다 낮춰 보냈는데 409 저장본 바뀜이면 — 문구는 F-622와 함께 정리 */
 export const PLAN_CHANGED_LAGGING = '다른 사람 편집을 아직 받지 못했을 수 있습니다 — 잠시 뒤 다시 하세요';
 /** 목록 · 조회 실패(403 · 5xx 등) — message = 목업 문구 */
