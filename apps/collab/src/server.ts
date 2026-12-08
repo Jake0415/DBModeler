@@ -30,6 +30,7 @@ import { freezeRoutes } from './freeze/route.js';
 import { FreezeService } from './freeze/service.js';
 import { StateListener } from './freeze/listener.js';
 import { SYNC_STEP1, SYNC_STEP2, SYNC_UPDATE, isWriteMessage } from './messages.js';
+import { gateSends, type SendGate } from './send-gate.js';
 
 export { isWriteMessage };
 
@@ -184,6 +185,37 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
     }
   }
 
+  /**
+   * 보내는 순간의 문(TP2602c-R2-01) — 막는 근거. 훅(admit)은 이른 거부이고, 문서 내용은 연결의 마지막 출구에서 동기로 다시 본다:
+   * 닫은 연결 · 문서에서 떨어진 연결 = 버림 · 열람 판정 중(읽기 문) · review인데 이 회차 확인 없음 = 붙듦(admit으로 판정 → 볼 수 없으면 review-hidden으로 닫고 거부로 셈).
+   * 메모리 값 비교만 한다(DB 조회는 붙든 뒤 admit에서만).
+   */
+  const MAX_HELD = 1024;
+  function sendGateOf(ctl: DocCtl): SendGate<Conn> {
+    return {
+      verdict(c) {
+        if (ctl.closedReason(c) !== null || !c.document.hasConnection(c)) return 'drop';
+        if (ctl.readGate !== null) return 'hold';
+        if (ctl.state === 'review' && c.context.reviewOk !== ctl.reviewEpoch) return 'hold';
+        return 'send';
+      },
+      settle: (c) => admit(ctl, c, c.context),
+      dropped: () => { ctl.countReject('send-blocked'); },
+      overflow: (c) => { ctl.closeConn(c, 4500, 'load-failed'); },
+      maxHeld: MAX_HELD,
+    };
+  }
+  /** 문서에 연결이 등록되는 순간(Connection 생성자 — 첫 send인 인식 정보 전) send를 감싼다 */
+  function gateDocSends(ctl: DocCtl, document: Document): void {
+    const gate = sendGateOf(ctl);
+    const add = document.addConnection.bind(document);
+    document.addConnection = (conn) => {
+      const r = add(conn);
+      gateSends(conn as Conn, gate);
+      return r;
+    };
+  }
+
   // ── 재판정 중인 연결(수정 3 TP2403R2-01): 문서 이름 → 수. 등록 전이라 getConnectionsCount()에 잡히지 않지만 문서를 쓰는 중으로 센다 ──
   // 이 수가 0이 아니면 문서를 내리지 않는다(거부된 연결 · 다른 연결의 닫힘이 내리려 해도). 통과한 연결은 등록(마이크로태스크)이 끝날 때까지 붙든다.
   const verifying = new Map<string, number>();
@@ -317,6 +349,7 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
       // 재판정을 통과한 연결이 등록하면서 새 인스턴스를 적재하려 한다 — 그 인스턴스는 판정하지 않았으므로 받지 않는다(수정 3 TP2403R2-01)
       if (ctx.doc !== undefined) throw deny('load-failed', 4500);
       const ctl = new DocCtl(documentName, document, ctx.areaId, ctx.ver, ctx.systemCode, ctx.state, store, cfg);
+      gateDocSends(ctl, document); // 보내는 순간의 문(TP2602c-R2-01) — 첫 연결 등록 전에
       try {
         const r = await ctl.load();
         log(`[collab] 적재 ${documentName} — 재생 ${r.replayed}건 · ${r.ms.toFixed(0)}ms · 순번 ${ctl.lastSeq}`);

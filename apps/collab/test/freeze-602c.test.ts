@@ -424,6 +424,25 @@ describe('수정 1 — 고정 해제는 DB 확인 뒤(TP2602c-04 · 05) · 열�
     expect(closed).toEqual(['load-failed']);
     expect(ctl.state).toBe('review');
   });
+
+  it('[F-542][TP2602c-R1-03] 진행 중이던 이전 인스턴스의 조회가 실패해도 현재 인스턴스의 다시 시도를 예약하지 않는다(현재 인스턴스는 적재 때 스스로 맞춘다)', async () => {
+    const f = fakeStore();
+    const { s, map } = svcOf(f);
+    map.set(NAME, makeCtl(f.store).ctl);
+    const st = f.store as unknown as { readVersion(a: string, v: number): Promise<VersionRow | null> };
+    const orig = st.readVersion.bind(f.store);
+    let calls = 0;
+    let fail!: (e: Error) => void;
+    st.readVersion = (a, v) => { calls++; return calls === 1 ? new Promise<VersionRow | null>((_, rej) => { fail = rej; }) : orig(a, v); };
+    const p = s.resync(NAME);
+    await until(() => calls === 1);
+    map.set(NAME, makeCtl(f.store).ctl); // 그사이 문서가 내려가고 새 인스턴스로 적재됨
+    fail(new Error('이전 인스턴스 조회 실패(흉내)'));
+    await p;
+    await new Promise((r) => setTimeout(r, 120)); // 다시 시도 기한(20 ~ 40ms)을 넘긴다
+    expect(calls).toBe(1);
+    expect((s as unknown as { retries: Map<string, unknown> }).retries.size).toBe(0);
+  });
 });
 
 describe('설정(T-P2-602c)', () => {

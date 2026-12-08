@@ -136,16 +136,20 @@ export class FreezeService {
    * DB를 읽지 못하면 다시 시도한다(지수 대기 — retryBaseMs ~ retryMaxMs, 문서가 내려갈 때까지). 메모리 고정 만료 확인이 한 번 실패해도 남지 않게(TP2602c-04)
    */
   resync(name: string): Promise<void> {
+    let used: DocCtl | undefined; // 이 차례가 맞춘 인스턴스 — 성공 · 실패 처리는 그 인스턴스 것만(F-542)
     const next = (this.chains.get(name) ?? Promise.resolve()).then(async () => {
       const ctl = this.d.ctls.get(name);
       if (!ctl || ctl.dead) { this.release(name); this.clearRetry(name); return; }
+      used = ctl;
       const row = await this.d.store.readVersion(ctl.areaId, ctl.ver);
       await this.apply(ctl, row);
-      this.clearRetry(name);
+      this.clearRetry(name, ctl);
     }).catch((e: unknown) => {
       // 문서(인스턴스)마다 다시 시도 타이머는 하나 — 성공 · 문서 내림(다른 인스턴스) · 서비스 종료 때 취소(F-542를 함께 정리)
       const ctl = this.d.ctls.get(name);
       if (this.stopped || !ctl) { this.clearRetry(name); return; }
+      // 이전 인스턴스의 실패 — 현재 인스턴스의 다시 시도로 옮기지 않는다(현재 인스턴스는 적재 때 DB로 맞췄다 · 제 실패는 제 차례가 예약한다)
+      if (used !== ctl) return;
       const prev = this.retries.get(name);
       const n = prev && prev.ctl === ctl ? prev.n + 1 : 1;
       if (prev) clearTimeout(prev.timer);
@@ -165,9 +169,10 @@ export class FreezeService {
     return next;
   }
 
-  private clearRetry(name: string): void {
+  /** 다시 시도 타이머를 지운다 — of를 주면 그 인스턴스의 타이머일 때만(이전 인스턴스의 성공이 현재 인스턴스의 다시 시도를 지우지 않게) */
+  private clearRetry(name: string, of?: DocCtl): void {
     const r = this.retries.get(name);
-    if (!r) return;
+    if (!r || (of !== undefined && r.ctl !== of)) return;
     clearTimeout(r.timer);
     this.retries.delete(name);
   }
