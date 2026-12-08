@@ -25,7 +25,7 @@
    | G6F09 | FE | model 트리 · trash · 머리 · 띠 · recover | 트리 행 · 지운 항목 · 머리 배지 · 복구 비교 |
    | G6F10 | BE | apps/api 모델 버전 · 산출물 | D-070 1(확정 때 다음 버전 자동 생성 제거 · 명시 시작) · 중복 신청 CONFLICT_DUPLICATE · 제출 사본 check 칸 · 사본 DDL 제출 당시 스키마 |
    | G6F11 | BE | apps/api 사전 · 결재 | usages 늘 [] · 영향 탭 자료 · 먼저 들어온 신청 충돌 코드 · DA 재검사 · 반려 항목 바구니 · 반려자 · 자기 승인 감사 종류 |
-   | G6F12 | 계약 → BE → FE | 작성 상태 FB-3 | model 528 · 530 ~ 534 · system 019 · 076 · 077 |
+   | G6F12 | 계약 → BE → FE | 작성 상태 FB-3 | model 528 · 530 ~ 534 · system 019 · 076 · 077 — **계약 1단계 결과 채택(2026-12-09)**: 경로는 기존 버전 규칙 PUT /areas/{areaId}/versions/{ver}/work(지시서의 /models/{id}/… 대체) · 오류는 있는 코드 CONFLICT_STALE_REVISION · LOCK_HELD · CONFLICT_STATE(새 코드 없음) · 권한 model.edit(PERMS 변경 없음) · 0017은 칸 5 + 제약만 더함(지우는 것 없음) · 읽기 칸(work · 테이블 수 · 담당 이름 · 결재 단계 · 신청 시각)은 새 조각 model-work에 ‘더할 칸’으로 두고 **기존 조각(model-versions · catalog) · 앱 사본 · types.gen으로 옮기는 일은 G6F12b가 맡는다 — 그 조각 파일에 한해 packages/api-client 쓰기 허용**(apps/api 대조 시험이 글자까지 비교해 계약 · BE를 한 작업에서 함께 바꿔야 G4가 안 깨짐. 되돌리기: 칸은 선택 칸이라 조각에서 빼면 됨) |
    | G6F13 | QA(도구) | e2e/states · 생성기 | MS 목업 예시 데이터 API 준비 + 생성기 P2 fixme 해제 · MS 단언 강도(TPG6B15-07 ~ 10) |
    | G6F14 | 계약 | api-client 조각 | 사전 검사 문맥 GET /dictionary/check-context(CheckCtxInput 모양 · dict.request · ETag) — G6F03 질문(msg_442a01177b8e) (A) 채택. BE 구현은 G6F11 7번, FE 연결은 F03 · F04 수정 회차 |
 2. **합격 시험 = 보강 E2E**: 수정 작업은 보강 브랜치에서 시험 파일을 가져와 쓰되 커밋하지 않는다. 시험은 고치지 않는다(목업과 다르면 보고).
