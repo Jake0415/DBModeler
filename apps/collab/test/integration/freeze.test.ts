@@ -12,7 +12,7 @@ import { addEntity, batchPath, docName, liveItems, toSnapshot, type BatchRequest
 import type { BatchKindHandler } from '../../src/batch/types.js';
 import { snapshotHash, submissionOf } from '@neodb/rules';
 import { addUser } from '../../../api/test/integration/api.js';
-import { replayUpdate } from '../../src/doc-ctl.js';
+import { replayUpdate, todayOf } from '../../src/doc-ctl.js';
 import { startCollab, type CollabServer } from '../../src/server.js';
 import { TestClient, waitFor } from './client.js';
 import { startWorld, type World } from './setup.js';
@@ -494,6 +494,60 @@ describe('통합: 확정 신청 고정 · 상태 반응(T-P2-602c)', () => {
     } finally {
       st.liveSessions = orig;
     }
+  });
+
+  /**
+   * 그 연결의 Hocuspocus beforeSync 콜백을 감싼다 — 서버 훅(admit 포함)이 끝난 직후 · readSyncStep1 직전에 after를 부른다(TP2602c-R2-01 가로채기).
+   * Hocuspocus는 연결을 만든 뒤 콜백을 대입하므로 대입을 가로챈다. 문서의 addConnection(서버가 감싼 것 포함) 위에 한 겹 더 씌운다.
+   */
+  function afterBeforeSync(s: CollabServer, name: string, who: string, after: (type: number) => Promise<void> | void): void {
+    const doc = s.ctls.get(name)!.document as unknown as { addConnection(c: unknown): unknown };
+    const add = doc.addConnection.bind(doc);
+    doc.addConnection = (conn: unknown) => {
+      const r = add(conn);
+      const c = conn as { context: { userId?: string }; callbacks: Record<string, unknown> };
+      if (c.context.userId === who) {
+        let inner = c.callbacks.beforeSync as (cn: unknown, p: { type: number }) => Promise<void>;
+        Object.defineProperty(c.callbacks, 'beforeSync', {
+          configurable: true,
+          get: () => async (cn: unknown, p: { type: number }) => { await inner(cn, p); await after(p.type); },
+          set: (fn: typeof inner) => { inner = fn; },
+        });
+      }
+      return r;
+    };
+  }
+
+  it('[ARCH-13.2][TP2602c-R2-01] 마지막 확인(beforeSync) 뒤 · SyncStep1 응답 전에 review로 바뀜 — 범위 밖 연결로 문서 내용이 한 바이트도 나가지 않고 review-hidden으로 닫힌다', async () => {
+    const area = await w.newArea('HR', '전송-경합');
+    const name = docName(area, 1);
+    const mod = await open('mod', area);
+    addEntity(mod.doc, { id: 'secret', name: '결재 대상', phys: 'SECRET' });
+    await waitFor(() => mod.lastAckSeq >= 1, 5000, 'ACK');
+    const r = await freeze(area, 'K-R201');
+    if (!r.ok) throw new Error('고정 실패');
+    await writeFreezeCols(area, r, 'K-R201');
+    const ctl = srv.ctls.get(name)!;
+    await waitFor(() => ctl.frozen?.source === 'db', 5000, 'DB 고정');
+    const before = ctl.stats.rejected['review-hidden'] ?? 0;
+    let armed = true;
+    afterBeforeSync(srv, name, 'biz2', async (type) => {
+      if (!armed || type !== 0) return; // SyncStep1(읽기)만
+      armed = false;
+      await commitReview(area, r, { notify: false }); // API 커밋(알림은 아직)
+      // review 전환이 바로 이 틈에 시작된다 — 첫 동기 구간(읽기 문 닫기)까지 여기서 돈다. 판정은 그 뒤 비동기로 이어진다
+      void (srv.freeze as unknown as { toReview(c: unknown, today: string): Promise<void> }).toReview(ctl, todayOf(Date.now()));
+    });
+    const late = await TestClient.tryOpen({ url: srv.url, name, cookie: w.tok.biz2 });
+    clients.push(late.client);
+    expect(armed).toBe(false);
+    expect(late.client.doc.getMap('entities').has('secret')).toBe(false);
+    expect(late.client.doc.getMap('entities').size).toBe(0); // 한 바이트도 — 받은 문서가 비어 있다
+    expect(late.denied).toBe('review-hidden');
+    await waitFor(() => (ctl.stats.rejected['review-hidden'] ?? 0) > before, 5000, '보내지 않은 응답을 거부로 셈');
+    // 신청자(mod)는 남아 review · readOnly
+    await waitFor(() => mod.of('state').at(-1)?.state === 'review', 5000, '신청자 review');
+    expect(mod.closeReasons.filter((x) => x !== '')).toEqual([]);
   });
 
   it('[F-108] 고정 중 회수 — 회수된 그 세션의 연결만 닫힘을 기다린다(누적 수에 기대지 않음) · 다른 연결은 고정 그대로', async () => {
