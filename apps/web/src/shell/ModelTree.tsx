@@ -5,11 +5,12 @@
  * [모델 | 사전] 탭(T-P2-406g · app.js 3482 ~ 3491): 모델 화면이 트리 자료를 올리면 탭이 생기고, 사전 탭은 모델 화면이 그 자리(#tp-dict)에 사전 칸을 그린다.
  *   좌우 화살표로 탭을 바꾼다(목업 Alt+1 · 2는 논리/물리 단축키와 겹쳐 두지 않음). 모델 탭의 #tr-tree에는 그 영역의 보기 · 엔터티 · 속성 행(ModelObjTree).
  * 시스템 바꾸기(D-054 · BH-_shell-080 · app.js 3132): 시스템 줄의 [▾] → 받은 시스템 목록(API가 model.view 범위로 거른 그대로 — 웹에서 따로 거르지 않음) → /system?system=<코드>.
- *   목록은 메뉴를 열 때 읽는다(시스템 목록 캐시 공유). 주소의 ?system=과 같은 항목이 지금 시스템(aria-current).
+ *   목록은 메뉴를 열 때 읽는다(캐시는 세션 사용자 · 범위가 바뀌면 비움 — SessionGate useMe). 화면이 연 시스템(curSys — openedSystem)이 지금 시스템(강조 · aria-current).
+ *   팝업 역할 menu · 항목 menuitem. 첫 조회 중에 열면 목록이 온 뒤 첫 항목으로 초점(↓ ↑ Home End는 DropMenu).
  * 초점: [«]를 누르면 [»]로, [»]를 누르면 [«]로 옮긴다(3477 · 3478줄). Ctrl+B는 초점을 옮기지 않는다(목업에 규칙 없음).
  */
 import { useEffect, useRef } from 'react';
-import { Link, useLocation } from 'react-router';
+import { Link } from 'react-router';
 import { useSystems } from '../pages/system/useCatalog';
 import { DropMenu } from './DropMenu';
 import { Icon } from './icons';
@@ -19,12 +20,20 @@ import { setDictHost, setTreeTab, useTreeBridge } from './treeCmdBus';
 /** 시스템 바꾸기 목록 — 메뉴가 열렸을 때만 그려지므로 그때 읽는다 */
 function SysItems({ cur, close }: { cur: string | null; close: () => void }) {
   const q = useSystems();
-  if (q.isPending) return <div className="mi caption muted" aria-busy="true">불러오는 중</div>;
-  if (q.error) return <div className="mi caption muted" role="alert">시스템 목록을 불러오지 못했습니다</div>;
+  const first = useRef<HTMLAnchorElement>(null);
+  const ready = !!q.data;
+  // 열 때 항목이 없었으면(첫 조회) 목록이 온 뒤 첫 항목으로 — 초점이 이미 메뉴 안이면 그대로(app.js 2626)
+  useEffect(() => {
+    const a = first.current;
+    if (!ready || !a || a.closest('.menu')?.contains(document.activeElement)) return;
+    a.focus();
+  }, [ready]);
+  if (q.isPending) return <div className="caption muted u-p-16" role="presentation" aria-busy="true">불러오는 중</div>;
+  if (q.error) return <div className="caption muted u-p-16" role="alert">시스템 목록을 불러오지 못했습니다</div>;
   return (
     <>
-      {q.data.map((s) => (
-        <Link key={s.code} className={`mi${s.code === cur ? ' on' : ''}`} to={`/system?system=${encodeURIComponent(s.code)}`} aria-current={s.code === cur ? 'true' : undefined} onClick={close}>
+      {q.data.map((s, i) => (
+        <Link key={s.code} ref={i === 0 ? first : undefined} role="menuitem" className={`mi${s.code === cur ? ' on' : ''}`} to={`/system?system=${encodeURIComponent(s.code)}`} aria-current={s.code === cur ? 'true' : undefined} onClick={close}>
           <span>{s.name}</span>
           <span className="caption muted u-ml-auto">{`${s.dbms} ${s.dbmsVersion}`.trim()}</span>
         </Link>
@@ -35,9 +44,8 @@ function SysItems({ cur, close }: { cur: string | null; close: () => void }) {
 
 const here = (pathname: string, to: string) => (pathname === to ? { className: 'on', 'aria-current': 'page' as const } : {});
 
-export function ModelTree({ min, onToggle, pathname }: { min: boolean; onToggle: () => void; pathname: string }) {
+export function ModelTree({ min, onToggle, pathname, curSys = null }: { min: boolean; onToggle: () => void; pathname: string; curSys?: string | null }) {
   const sysOn = here(pathname, '/system');
-  const curSys = new URLSearchParams(useLocation().search).get('system');
   const colRef = useRef<HTMLButtonElement>(null);
   const expRef = useRef<HTMLButtonElement>(null);
   /** 누른 단추가 숨으니 반대쪽 단추로 — 접힘이 화면에 반영된 뒤(숨은 요소에는 초점이 가지 않는다) */
@@ -95,7 +103,7 @@ export function ModelTree({ min, onToggle, pathname }: { min: boolean; onToggle:
                 <Icon name="db" size={14} />
                 <b>시스템 홈</b>
               </Link>
-              <DropMenu buttonClass="tsw" ariaLabel="시스템 바꾸기" label={<Icon name="down" size={14} />}>
+              <DropMenu buttonClass="tsw" ariaLabel="시스템 바꾸기" role="menu" menuLabel="시스템 바꾸기" label={<Icon name="down" size={14} />}>
                 {(close) => <SysItems cur={curSys} close={close} />}
               </DropMenu>
               {!tabs && colBtn}

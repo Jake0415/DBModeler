@@ -15,6 +15,7 @@ import { useIdempotency } from '../../lib/idempotency';
 import { meToActor, rulesCtxFor } from '../../session/access';
 import { failureSentence } from '../../session/failure';
 import { Icon } from '../../shell/icons';
+import { useOpenedSystem } from '../../shell/openedSystem';
 import { useToast } from '../../shell/Toast';
 import { useDocTitle } from '../useDocTitle';
 import { forbiddenPath } from '../../session/authRedirect';
@@ -45,6 +46,8 @@ interface Done {
  * 조회 범위는 두 값을 각각 검사한다(app.js 990): 어느 쪽이든 403 FORBIDDEN_SCOPE면 공통 403(need NEED_SCOPE · what ‘이 시스템’). 없는 시스템은 404, 없는 영역(404)은 무시(목업 그대로),
  * 영역 조회의 그 밖의 오류(일반 403 · 401 · 5xx · 네트워크)는 CatalogFail 공통 처리.
  */
+const isScope403 = (e: unknown): boolean => e instanceof CatalogError && e.status === 403 && e.error.code === 'FORBIDDEN_SCOPE';
+
 export function ImportExcelPage() {
   const loc = useLocation();
   const sp = new URLSearchParams(loc.search);
@@ -52,14 +55,16 @@ export function ImportExcelPage() {
   const ar = useArea(sp.get('area'));
   const req = useSystem(sysCode);
   const areaErr = ar.error instanceof CatalogError && ar.error.status === 404 ? null : ar.error;
-  const areaOut = areaErr instanceof CatalogError && areaErr.status === 403 && areaErr.error.code === 'FORBIDDEN_SCOPE';
+  // 두 값의 판정을 모두 마친 뒤 연다 — 어느 쪽이든 범위 밖이면 공통 403이 먼저(영역 일반 오류가 시스템 범위 밖을 가리지 않음)
+  const deciding = ar.isLoading || req.isLoading;
   const code = ar.data?.systemCode ?? sysCode;
-  const list = useSystems(!code && !ar.isLoading);
+  const list = useSystems(!code && !deciding);
   const one = useSystem(code);
   const q = code ? one : list;
-  const system: System | undefined = ar.isLoading ? undefined : code ? one.data : list.data?.[0];
+  const system: System | undefined = deciding ? undefined : code ? one.data : list.data?.[0];
   const scope = { need: NEED_SCOPE, what: SCOPE_WHAT };
-  if (areaOut) return <Navigate to={forbiddenPath(NEED_SCOPE, SCOPE_WHAT)} replace />;
+  if (isScope403(areaErr) || isScope403(req.error)) return <Navigate to={forbiddenPath(NEED_SCOPE, SCOPE_WHAT)} replace />;
+  if (deciding) return <div className="pad" aria-busy="true" />;
   if (areaErr) return <CatalogFail error={areaErr} onRetry={() => void ar.refetch()} />;
   if (req.error) return <CatalogFail error={req.error} onRetry={() => void req.refetch()} scope={scope} />;
   if (q.error) return <CatalogFail error={q.error} onRetry={() => void q.refetch()} scope={code ? { need: NEED_SCOPE, what: SCOPE_WHAT } : undefined} />;
@@ -71,6 +76,7 @@ export function ImportExcelPage() {
 }
 
 function ImportFlow({ system }: { system: System }) {
+  useOpenedSystem(system.code);
   useDocTitle(`${T.title} · NeoDB`);
   const api = useApi();
   const me = useMeData();

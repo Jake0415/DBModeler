@@ -18,6 +18,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Navigate, useLocation } from 'react-router';
 import type { Me } from '@neodb/api-client';
 import { MeContext, useApi } from '../context';
+import { CATALOG_KEY, systemsKey } from '../pages/system/useCatalog';
 import { Shell } from '../shell/Shell';
 import { authRedirect, withFrom } from './authRedirect';
 import { isPwChangeOnly } from './authError';
@@ -45,14 +46,27 @@ export class SessionError extends Error {
  * gate = 세션 확인(SessionGate)이 쓰는 형태 — 캐시가 있으면 마운트 · 오류 뒤 마운트에서 저절로 묻지 않고(조회 시작점은 확인 효과 하나),
  * 요청을 시작할 때 onStart를 부른다(어느 들어옴에 시작한 요청인지 기록 — TP113F-01).
  */
+/** 조회 범위를 정하는 나의 값 — 사용자 · 역할 · 담당 시스템 · 구분 */
+const viewerOf = (m: Me): string => JSON.stringify([m.id, [...m.roles].sort(), [...m.systems].sort(), m.kind]);
+
 export function useMe(gate?: { onStart: () => void }) {
   const api = useApi();
+  const qc = useQueryClient();
   return useQuery<Me, SessionError>({
     queryKey: ME_QUERY_KEY,
     queryFn: async ({ signal }) => {
       gate?.onStart();
       const r = await api.call('authGetMe', { signal });
       if (!r.ok) throw new SessionError(r.status, r.error.code, r.error.message, requestIdOf(r.error));
+      // 세션 사용자 · 조회 범위가 바뀌면(또는 처음 확인) 새 나를 그리기 전에 앞 범위의 catalog 캐시를 정리한다(TP2407f-R1-01 · D-054):
+      // 시스템 목록(시스템 바꾸기 · 기본 시스템이 쓰는 이름 목록)은 바로 지운다 — 범위 밖 이름이 잠시라도 보이지 않게. 목록을 쓰는 화면은 없으면 로딩으로 그린다.
+      // 그 밖의 catalog는 안 쓰는 것을 지우고, 열린 화면이 쓰는 것은 다시 읽는다(열린 화면의 시스템 · 영역을 비우지 않음 — 서버가 새 범위로 다시 판정).
+      const prev = qc.getQueryData<Me>(ME_QUERY_KEY);
+      if (!prev || viewerOf(prev) !== viewerOf(r.data)) {
+        qc.removeQueries({ queryKey: systemsKey(), exact: true });
+        qc.removeQueries({ queryKey: CATALOG_KEY, type: 'inactive' });
+        void qc.invalidateQueries({ queryKey: CATALOG_KEY });
+      }
       return r.data;
     },
     retry: false,

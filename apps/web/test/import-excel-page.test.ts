@@ -763,6 +763,26 @@ describe('조회 범위 밖 주소(app.js 990 공통 판정 — T-P2-407f)', () 
     await waitFor(() => expect(location()).toMatch(/^\/error\?code=403/));
     expect(query().get('need')).toBe(NEED);
   });
+  it('[TP2407f-01][R-11] ?system=<범위 밖>&area=<영역 500> — 영역 일반 오류가 시스템 범위 밖 403을 가리지 않음(403 먼저)', async () => {
+    const cat = fakeCatalog(meOf('tmod'), [sys({ code: 'ERP', name: '통합ERP' })], AREAS);
+    cat.queue.system = [scope403, scope403];
+    cat.queue.getArea = [{ status: 500, body: { code: 'SERVER_INTERNAL', message: '불러오지 못했습니다. 잠시 뒤 다시 시도하세요. 계속되면 관리자에게 문의하세요' } }];
+    renderApp('/import-excel?system=SCM&area=e_hr', cat.responder);
+    await waitFor(() => expect(location()).toMatch(/^.error.code=403/));
+    expect(query().get('need')).toBe(NEED);
+  });
+  it('[TP2407f-01] ?system=&area= — ?system= 조회가 끝나기 전에는 가져오기 화면을 열지 않음', async () => {
+    const cat = fakeCatalog(meOf('tmod'), [sys({ code: 'RQMS', name: '요구사항관리' }), sys({ code: 'ERP', name: '통합ERP' })], AREAS);
+    let release = () => {};
+    const gate = new Promise<void>((r) => (release = r));
+    renderApp('/import-excel?system=RQMS&area=e_hr', (url, init) => (new URL(url, 'http://x').pathname === '/api/v1/systems/RQMS' ? gate.then(() => cat.responder(url, init)) : cat.responder(url, init)));
+    await waitFor(() => expect(cat.sent.some((s) => s.url.includes('/api/v1/areas/e_hr'))).toBe(true));
+    await new Promise((r) => setTimeout(r, 50));
+    expect($('#xi-crumb')).toBeNull();
+    release();
+    const crumb = await findEl<HTMLAnchorElement>('#xi-crumb');
+    await waitFor(() => expect(crumb.textContent).toBe('통합ERP'));
+  });
   it('[TP2407f-02] ?area= 조회의 다른 오류 — 500은 실패 문구 + [다시 시도](가져오기 화면을 열지 않음) · 401은 로그인으로 · 404는 무시', async () => {
     const mk = () => fakeCatalog(meOf('tmod'), [sys({ code: 'ERP', name: '통합ERP' })], AREAS);
     let cat = mk();

@@ -8,6 +8,7 @@ import { Link, Navigate } from 'react-router';
 import type { Area, System } from '@neodb/api-client';
 import { useApi } from '../../context';
 import { forbiddenPath } from '../../session/authRedirect';
+import { useOpenedSystem } from '../../shell/openedSystem';
 import { CatalogFail } from '../system/CatalogFail';
 import { CATALOG_KEY, CatalogError, useSystem } from '../system/useCatalog';
 
@@ -30,6 +31,7 @@ export function useArea(areaId: string | null) {
 export function useAreaSystem(areaId: string | null): { area?: Area; system?: System; error: unknown; retry: () => void } {
   const a = useArea(areaId);
   const s = useSystem(a.data?.systemCode ?? null);
+  useOpenedSystem(s.data?.code);
   return {
     area: a.data,
     system: s.data,

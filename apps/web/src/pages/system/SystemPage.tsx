@@ -18,6 +18,7 @@ import { canNow, meToActor, rulesCtxFor } from '../../session/access';
 import { authRedirect } from '../../session/authRedirect';
 import { safeReturnTo } from '../../session/returnTo';
 import { DropMenu } from '../../shell/DropMenu';
+import { useOpenedSystem } from '../../shell/openedSystem';
 import { useIdempotency } from '../../lib/idempotency';
 import { Icon } from '../../shell/icons';
 import { Reason } from '../../shell/Reason';
@@ -316,6 +317,7 @@ function AreaMenu({ area, onEdit }: { area: Area; onEdit: () => void }) {
 
 /* ---------- 시스템 홈 ---------- */
 function SystemHome({ system }: { system: System }) {
+  useOpenedSystem(system.code);
   const me = useMeData();
   const today = useToday();
   const toast = useToast();

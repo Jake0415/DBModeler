@@ -1422,3 +1422,14 @@ describe('수정 4 — 재리뷰 3 TP2406R3-01 · 02', () => {
     slow.release();
   });
 });
+
+describe('시스템 바꾸기 — 영역 주소(TP2407f-R1-03)', () => {
+  it('[TP2407f-R1-03][D-054] /model?area=<RQMS 영역> — 트리의 지금 시스템 = 화면이 연 영역의 시스템(요구사항관리)', async () => {
+    await open('/model?area=r1', 'tmodin');
+    await ready();
+    fireEvent.click(screen.getByRole('button', { name: '시스템 바꾸기' }));
+    const items = () => [...document.querySelectorAll<HTMLAnchorElement>('.tsys .menu.open a.mi')];
+    await waitFor(() => expect(items()).toHaveLength(2));
+    expect(items().filter((a) => a.getAttribute('aria-current') === 'true').map((a) => a.querySelector('span')!.textContent)).toEqual(['요구사항관리']);
+  });
+});
