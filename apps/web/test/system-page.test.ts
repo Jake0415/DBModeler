@@ -519,3 +519,102 @@ describe('시스템 바꾸기 — 재리뷰 1(R1-01 ~ 03)', () => {
     expect(cur[0]!.className).toContain('on');
   });
 });
+
+describe('시스템 바꾸기 — 수정 3(R1-01 방식 바꿈: 메뉴는 열 때마다 지금 세션으로 새로 받고 공유 캐시를 그리지 않음)', () => {
+  const sw = () => screen.getByRole('button', { name: '시스템 바꾸기' });
+  const items = () => [...document.querySelectorAll<HTMLAnchorElement>('.tsys .menu.open a.mi')];
+  const names = () => items().map((a) => a.querySelector('span')!.textContent);
+  const menuText = () => document.querySelector('.tsys .menu')?.textContent ?? '';
+  
+  /** 지켜보는 동안 모델 트리 머리(.tsys)에 그 이름이 한 번이라도 그려졌는지 — DOM이 바뀔 때마다 본다 */
+  const watch = (name: string) => {
+    const seen = { hit: menuText().includes(name) };
+    const mo = new MutationObserver(() => {
+      if ((document.querySelector('.tsys')?.textContent ?? '').includes(name)) seen.hit = true;
+    });
+    mo.observe(document.body, { subtree: true, childList: true, characterData: true });
+    return { seen, stop: () => mo.disconnect() };
+  };
+  /** 길(pathname)마다 답을 잡아 두는 응답기 — arm(길)이면 release(길)까지 기다린다 */
+  const holding = (f: ReturnType<typeof fakeCatalog>) => {
+    const hits: string[] = [];
+    const gates = new Map<string, { p: Promise<void>; release: () => void }>();
+    const arm = (path: string) => {
+      let release = () => {};
+      const p = new Promise<void>((r) => (release = r));
+      gates.set(path, { p, release });
+    };
+    const release = (path: string) => {
+      const g = gates.get(path);
+      gates.delete(path);
+      g?.release();
+    };
+    const responder: typeof f.responder = (url, init) => {
+      const path = new URL(url, 'http://x').pathname;
+      hits.push(path);
+      const g = gates.get(path);
+      return g ? g.p.then(() => f.responder(url, init)) : f.responder(url, init);
+    };
+    return { arm, release, responder, sent: (path: string) => hits.filter((p) => p === path).length };
+  };
+  const firstOpen = async () => {
+    const f = fakeCatalog(meOf('tmod'), [ERP, RQMS], AREAS);
+    const h = holding(f);
+    renderApp('/system?system=ERP', h.responder);
+    await screen.findByRole('heading', { level: 1, name: '통합ERP' });
+    fireEvent.click(sw());
+    await waitFor(() => expect(names()).toEqual(['통합ERP', '요구사항관리']));
+    fireEvent.click(sw()); // 닫음 — 앞 목록이 어딘가에 남아 있는 상태
+    await waitFor(() => expect(sw().getAttribute('aria-expanded')).toBe('false'));
+    return { f, h };
+  };
+  it('[TP2407f-R1-01][D-054] 이전 목록이 남은 채 같은 탭의 계정이 바뀜(나 다시 묻기 없음) — 다시 열면 새로 받고, 앞 계정 이름은 한 번도 그리지 않음', async () => {
+    const { f, h } = await firstOpen();
+    f.me = meOf('taud');
+    f.systems = [ERP];
+    h.arm('/api/v1/systems');
+    const before = h.sent('/api/v1/systems');
+    const w = watch('요구사항관리');
+    fireEvent.click(sw());
+    expect(menuText()).toContain('불러오는 중');
+    await waitFor(() => expect(h.sent('/api/v1/systems')).toBe(before + 1));
+    h.release('/api/v1/systems');
+    await waitFor(() => expect(names()).toEqual(['통합ERP']));
+    w.stop();
+    expect(w.seen.hit).toBe(false);
+  });
+  it('[TP2407f-R1-01][D-054][R-11] 같은 계정의 조회 범위(viewScope)만 좁아짐 — 나 응답은 그대로여도 다시 열면 새 범위 목록만, 앞 범위 이름은 한 번도 그리지 않음', async () => {
+    const { f, h } = await firstOpen();
+    f.systems = [ERP]; // 기관 전체 → 담당 시스템(/auth/me에는 없는 값)
+    h.arm('/api/v1/systems');
+    const w = watch('요구사항관리');
+    fireEvent.click(sw());
+    expect(menuText()).toContain('불러오는 중');
+    h.release('/api/v1/systems');
+    await waitFor(() => expect(names()).toEqual(['통합ERP']));
+    w.stop();
+    expect(w.seen.hit).toBe(false);
+  });
+  it('[TP2407f-R1-01][D-054] 세션 확인 중 메뉴를 열면 ‘불러오는 중’만 — 목록 요청은 확인이 끝난 뒤 새 세션으로, 앞 계정 이름은 한 번도 그리지 않음', async () => {
+    const { f, h } = await firstOpen();
+    f.me = meOf('taud');
+    f.systems = [ERP];
+    h.arm('/api/v1/auth/me');
+    const meSent = () => h.sent('/api/v1/auth/me');
+    const me0 = meSent();
+    const w = watch('요구사항관리');
+    fireEvent.click(document.querySelector<HTMLAnchorElement>('a[href="/"]')!);
+    await waitFor(() => expect(loc()).toBe('/'));
+    await waitFor(() => expect(meSent()).toBe(me0 + 1)); // 확인 중(답을 잡아 둠)
+    const before = h.sent('/api/v1/systems');
+    fireEvent.click(sw());
+    expect(sw().getAttribute('aria-expanded')).toBe('true');
+    await new Promise((r) => setTimeout(r, 50));
+    expect(menuText()).toContain('불러오는 중');
+    expect(h.sent('/api/v1/systems')).toBe(before); // 확인 중에는 목록을 묻지 않음
+    h.release('/api/v1/auth/me');
+    await waitFor(() => expect(names()).toEqual(['통합ERP']));
+    w.stop();
+    expect(w.seen.hit).toBe(false);
+  });
+});

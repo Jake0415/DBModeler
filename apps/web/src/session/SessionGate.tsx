@@ -11,6 +11,7 @@
  * 그 들어옴 뒤에 시작한 나 요청의 답으로만 본문을 연다(TP113F-01 — 뒤로 · 앞으로 돌아온 경로도 새 들어옴, 앞 경로에서 시작한 요청은
  * 취소하고 새로 묻는다 → 늦게 온 이전 응답이 새 경로를 열지 않음). 답이 올 때까지 캐시에 남은 성공 · 오류로 판정하지 않는다(TP113F-02).
  * 확인 중에는 셸 본문 자리에 스켈레톤(목업 skel-ov · 디자인 가이드 §6.8 로딩)을 150ms 뒤에 보인다(TP113F-03 — 짧은 확인에서 깜빡이지 않게).
+ * 확인 중인지 · 확인을 마친 들어옴 번호는 SessionCheckContext로 셸에 건넨다(시스템 바꾸기 메뉴가 확인 중 요청 보류 · 확인마다 새로 받기 — TP2407f-R1-01).
  * 401 SESSION_REVOKED면 위 갈래대로 /login?revoked=1. 같은 경로의 검색 · 해시(화면 안 탭) · 다시 그리기는 다시 묻지 않는다 → 화면을 바꿀 때마다 나 요청 1건.
  */
 import { useEffect, useRef, useState } from 'react';
@@ -18,12 +19,12 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Navigate, useLocation } from 'react-router';
 import type { Me } from '@neodb/api-client';
 import { MeContext, useApi } from '../context';
-import { CATALOG_KEY, systemsKey } from '../pages/system/useCatalog';
 import { Shell } from '../shell/Shell';
 import { authRedirect, withFrom } from './authRedirect';
 import { isPwChangeOnly } from './authError';
 import { requestIdOf } from './requestId';
 import { safeReturnTo } from './returnTo';
+import { SessionCheckContext } from './sessionCheck';
 import { exitState } from './sessionExit';
 
 export const ME_QUERY_KEY = ['auth', 'me'] as const;
@@ -46,27 +47,14 @@ export class SessionError extends Error {
  * gate = 세션 확인(SessionGate)이 쓰는 형태 — 캐시가 있으면 마운트 · 오류 뒤 마운트에서 저절로 묻지 않고(조회 시작점은 확인 효과 하나),
  * 요청을 시작할 때 onStart를 부른다(어느 들어옴에 시작한 요청인지 기록 — TP113F-01).
  */
-/** 조회 범위를 정하는 나의 값 — 사용자 · 역할 · 담당 시스템 · 구분 */
-const viewerOf = (m: Me): string => JSON.stringify([m.id, [...m.roles].sort(), [...m.systems].sort(), m.kind]);
-
 export function useMe(gate?: { onStart: () => void }) {
   const api = useApi();
-  const qc = useQueryClient();
   return useQuery<Me, SessionError>({
     queryKey: ME_QUERY_KEY,
     queryFn: async ({ signal }) => {
       gate?.onStart();
       const r = await api.call('authGetMe', { signal });
       if (!r.ok) throw new SessionError(r.status, r.error.code, r.error.message, requestIdOf(r.error));
-      // 세션 사용자 · 조회 범위가 바뀌면(또는 처음 확인) 새 나를 그리기 전에 앞 범위의 catalog 캐시를 정리한다(TP2407f-R1-01 · D-054):
-      // 시스템 목록(시스템 바꾸기 · 기본 시스템이 쓰는 이름 목록)은 바로 지운다 — 범위 밖 이름이 잠시라도 보이지 않게. 목록을 쓰는 화면은 없으면 로딩으로 그린다.
-      // 그 밖의 catalog는 안 쓰는 것을 지우고, 열린 화면이 쓰는 것은 다시 읽는다(열린 화면의 시스템 · 영역을 비우지 않음 — 서버가 새 범위로 다시 판정).
-      const prev = qc.getQueryData<Me>(ME_QUERY_KEY);
-      if (!prev || viewerOf(prev) !== viewerOf(r.data)) {
-        qc.removeQueries({ queryKey: systemsKey(), exact: true });
-        qc.removeQueries({ queryKey: CATALOG_KEY, type: 'inactive' });
-        void qc.invalidateQueries({ queryKey: CATALOG_KEY });
-      }
       return r.data;
     },
     retry: false,
@@ -146,9 +134,11 @@ export function SessionGate() {
     if (!q.isSuccess || q.data.pwChangeRequired) return <div id="app" className="bare" aria-busy="true" />;
     return (
       <MeContext.Provider value={q.data}>
-        <Shell>
-          <CheckingBody />
-        </Shell>
+        <SessionCheckContext.Provider value={{ checking: true, epoch: checked }}>
+          <Shell>
+            <CheckingBody />
+          </Shell>
+        </SessionCheckContext.Provider>
       </MeContext.Provider>
     );
   }
@@ -164,7 +154,9 @@ export function SessionGate() {
   if (q.data.pwChangeRequired) return <Navigate to={withFrom('/login', here)} replace state={exitState(null)} />;
   return (
     <MeContext.Provider value={q.data}>
-      <Shell />
+      <SessionCheckContext.Provider value={{ checking: false, epoch: checked }}>
+        <Shell />
+      </SessionCheckContext.Provider>
     </MeContext.Provider>
   );
 }

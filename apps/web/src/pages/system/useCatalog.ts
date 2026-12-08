@@ -38,18 +38,21 @@ async function allPages<T>(get: (cursor: string | null) => Promise<{ items: T[];
 }
 const pageQuery = (cursor: string | null): { limit: number; cursor?: string } => (cursor ? { limit: LIMIT, cursor } : { limit: LIMIT });
 
+/** 시스템 목록 전부(조회 범위는 API가 거른 그대로) — 공유 캐시(useSystems)와 시스템 바꾸기 메뉴 전용 조회가 같이 쓴다 */
+export function fetchSystems(api: ReturnType<typeof useApi>, signal: AbortSignal): Promise<System[]> {
+  return allPages(async (cursor) => {
+    const r = await api.call('catalogListSystems', { query: pageQuery(cursor), signal });
+    if (!r.ok) throw new CatalogError(r.status, r.error);
+    return r.data;
+  });
+}
+
 export function useSystems(enabled = true) {
   const api = useApi();
   return useQuery({
     queryKey: systemsKey(),
     enabled,
-    queryFn: async ({ signal }): Promise<System[]> => {
-      return allPages(async (cursor) => {
-        const r = await api.call('catalogListSystems', { query: pageQuery(cursor), signal });
-        if (!r.ok) throw new CatalogError(r.status, r.error);
-        return r.data;
-      });
-    },
+    queryFn: ({ signal }): Promise<System[]> => fetchSystems(api, signal),
   });
 }
 

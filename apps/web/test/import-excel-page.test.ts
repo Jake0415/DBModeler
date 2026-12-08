@@ -783,6 +783,39 @@ describe('조회 범위 밖 주소(app.js 990 공통 판정 — T-P2-407f)', () 
     const crumb = await findEl<HTMLAnchorElement>('#xi-crumb');
     await waitFor(() => expect(crumb.textContent).toBe('통합ERP'));
   });
+  it('[TP2407f-01][R-11] 캐시된 ?system=을 다시 묻는 중(isFetching) — 영역이 먼저 와도 가져오기 화면을 열지 않고, 뒤늦은 시스템 403이면 공통 403(화면은 한 번도 열리지 않음)', async () => {
+    const cat = fakeCatalog(meOf('tmod'), [sys({ code: 'RQMS', name: '요구사항관리' }), sys({ code: 'ERP', name: '통합ERP' })], AREAS);
+    let held: { p: Promise<void>; release: () => void } | null = null;
+    const view = renderApp('/import-excel?system=RQMS', (url, init) => {
+      if (held && new URL(url, 'http://x').pathname === '/api/v1/systems/RQMS') {
+        const h = held;
+        return h.p.then(() => scope403); // 다시 묻는 RQMS는 범위 밖(조회 범위가 바뀜)
+      }
+      return cat.responder(url, init);
+    });
+    const crumb = await findEl<HTMLAnchorElement>('#xi-crumb'); // RQMS를 한 번 열어 캐시에 남김
+    await waitFor(() => expect(crumb.textContent).toBe('요구사항관리'));
+    view.go('/');
+    await waitFor(() => expect(location()).toBe('/'));
+    await waitFor(() => expect($('#xi-crumb')).toBeNull());
+    let release = () => {};
+    const p = new Promise<void>((r) => (release = r));
+    held = { p, release };
+    let opened = false;
+    const mo = new MutationObserver(() => {
+      if (document.querySelector('#xi-crumb')) opened = true;
+    });
+    mo.observe(document.body, { subtree: true, childList: true });
+    view.go('/import-excel?system=RQMS&area=e_hr');
+    await waitFor(() => expect(cat.sent.some((s) => s.url.includes('/api/v1/areas/e_hr'))).toBe(true));
+    await new Promise((r) => setTimeout(r, 80)); // 영역 · 영역의 시스템(ERP)은 이미 왔다
+    expect($('#xi-crumb')).toBeNull();
+    release();
+    await waitFor(() => expect(location()).toMatch(/^.error.code=403/));
+    mo.disconnect();
+    expect(opened).toBe(false);
+    expect(query().get('need')).toBe(NEED);
+  });
   it('[TP2407f-02] ?area= 조회의 다른 오류 — 500은 실패 문구 + [다시 시도](가져오기 화면을 열지 않음) · 401은 로그인으로 · 404는 무시', async () => {
     const mk = () => fakeCatalog(meOf('tmod'), [sys({ code: 'ERP', name: '통합ERP' })], AREAS);
     let cat = mk();

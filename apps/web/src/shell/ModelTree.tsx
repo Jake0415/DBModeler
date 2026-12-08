@@ -5,30 +5,49 @@
  * [모델 | 사전] 탭(T-P2-406g · app.js 3482 ~ 3491): 모델 화면이 트리 자료를 올리면 탭이 생기고, 사전 탭은 모델 화면이 그 자리(#tp-dict)에 사전 칸을 그린다.
  *   좌우 화살표로 탭을 바꾼다(목업 Alt+1 · 2는 논리/물리 단축키와 겹쳐 두지 않음). 모델 탭의 #tr-tree에는 그 영역의 보기 · 엔터티 · 속성 행(ModelObjTree).
  * 시스템 바꾸기(D-054 · BH-_shell-080 · app.js 3132): 시스템 줄의 [▾] → 받은 시스템 목록(API가 model.view 범위로 거른 그대로 — 웹에서 따로 거르지 않음) → /system?system=<코드>.
- *   목록은 메뉴를 열 때 읽는다(캐시는 세션 사용자 · 범위가 바뀌면 비움 — SessionGate useMe). 화면이 연 시스템(curSys — openedSystem)이 지금 시스템(강조 · aria-current).
+ *   목록은 메뉴를 열 때마다 그 순간의 세션으로 새로 받고(메뉴 전용 조회 — 시스템 목록 공유 캐시는 그리지 않음, TP2407f-R1-01), 답이 오기 전에는 ‘불러오는 중’만.
+ *   세션 확인 중(SessionGate)에 열면 요청을 보류하고, 확인을 마치면 그 세션으로 받는다 — 앞 계정 · 앞 조회 범위의 이름은 그리지 않는다.
+ *   화면이 연 시스템(curSys — openedSystem)이 지금 시스템(강조 · aria-current).
  *   팝업 역할 menu · 항목 menuitem. 첫 조회 중에 열면 목록이 온 뒤 첫 항목으로 초점(↓ ↑ Home End는 DropMenu).
  * 초점: [«]를 누르면 [»]로, [»]를 누르면 [«]로 옮긴다(3477 · 3478줄). Ctrl+B는 초점을 옮기지 않는다(목업에 규칙 없음).
  */
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router';
-import { useSystems } from '../pages/system/useCatalog';
+import { useApi } from '../context';
+import { fetchSystems } from '../pages/system/useCatalog';
+import { useSessionCheck } from '../session/sessionCheck';
 import { DropMenu } from './DropMenu';
 import { Icon } from './icons';
 import { ModelObjTree } from './ModelObjTree';
 import { setDictHost, setTreeTab, useTreeBridge } from './treeCmdBus';
 
-/** 시스템 바꾸기 목록 — 메뉴가 열렸을 때만 그려지므로 그때 읽는다 */
+/** 메뉴를 열 때마다 새 번호 — 메뉴 전용 조회의 키(열 때마다 다른 키라 앞서 받은 목록을 다시 쓰지 않는다) */
+let menuSeq = 0;
+
+/** 시스템 바꾸기 목록 — 메뉴가 열렸을 때만 그려지므로(열 때마다 새로 마운트) 그때 지금 세션으로 받는다 */
 function SysItems({ cur, close }: { cur: string | null; close: () => void }) {
-  const q = useSystems();
+  const api = useApi();
+  const sc = useSessionCheck();
+  const [open] = useState(() => ++menuSeq);
+  // 키 = 이 열림 + 확인을 마친 세션(epoch) — 확인 중에는 묻지 않고, 확인을 마칠 때마다 그 세션으로 새로. 닫으면 바로 버린다(gcTime 0)
+  const q = useQuery({
+    queryKey: ['shell', 'system-switch', open, sc.epoch],
+    enabled: !sc.checking,
+    queryFn: ({ signal }) => fetchSystems(api, signal),
+    gcTime: 0,
+    staleTime: Infinity,
+    retry: false,
+  });
   const first = useRef<HTMLAnchorElement>(null);
-  const ready = !!q.data;
+  const ready = !sc.checking && !!q.data;
   // 열 때 항목이 없었으면(첫 조회) 목록이 온 뒤 첫 항목으로 — 초점이 이미 메뉴 안이면 그대로(app.js 2626)
   useEffect(() => {
     const a = first.current;
     if (!ready || !a || a.closest('.menu')?.contains(document.activeElement)) return;
     a.focus();
   }, [ready]);
-  if (q.isPending) return <div className="caption muted u-p-16" role="presentation" aria-busy="true">불러오는 중</div>;
+  if (sc.checking || q.isPending) return <div className="caption muted u-p-16" role="presentation" aria-busy="true">불러오는 중</div>;
   if (q.error) return <div className="caption muted u-p-16" role="alert">시스템 목록을 불러오지 못했습니다</div>;
   return (
     <>
