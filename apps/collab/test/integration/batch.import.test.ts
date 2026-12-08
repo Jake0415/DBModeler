@@ -9,7 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import * as Y from 'yjs';
 import { COLLAB_RPC_PREFIX } from '@neodb/domain';
 import {
-  addEntity, addRelation, batchPath, batchRequestKey, canonicalize, createDoc, docName, entitiesMap, liveItems, SCHEMA_VER, type BatchRequest,
+  addEntity, addRelation, batchPath, batchRequestKey, canonicalize, createDoc, docName, entitiesMap, liveItems, relationsMap, SCHEMA_VER, type BatchRequest,
 } from '@neodb/model-doc';
 import { startCollab, type CollabServer } from '../../src/server.js';
 import type { BatchKindHandler } from '../../src/batch/types.js';
@@ -63,14 +63,14 @@ describe('통합: 서버 묶음 적용 끝점(T-P2-403b)', () => {
     await w.sql(`insert into model.ydoc_checkpoints (area_id, ver, seq, kind, state, schema_ver) values ($1, 1, 0, 'manual', $2, $3)`, [areaId, Buffer.from(Y.encodeStateAsUpdate(doc)), SCHEMA_VER]);
     return areaId;
   }
-  async function importBatch(areaId: string, tables: string[], o: { who?: string; target?: boolean } = {}) {
+  async function importBatch(areaId: string, tables: string[], o: { who?: string; target?: boolean; revive?: Record<string, string> } = {}) {
     const id = randomUUID();
     const draft = { ver: 1, tables: tables.map((t) => ({ phys: t, logical: `표 ${t}`, desc: null, logicalAlts: [], descAlts: [], columns: [
       { phys: 'ID', logical: '아이디', t: 'VARCHAR2', len: '10', scale: null, pk: true, required: true, defaultValue: null, desc: null, fkCand: null },
       { phys: 'GRD_CD', logical: '직급코드', t: 'VARCHAR2', len: '5', scale: null, pk: false, required: false, defaultValue: "'A'", desc: null, fkCand: null },
     ] })) };
     const plan = {
-      tables: tables.map((t) => ({ phys: t, action: 'add', revive: null })),
+      tables: tables.map((t) => (o.revive?.[t] ? { phys: t, action: 'revive', revive: { source: 'deleted', entityId: o.revive[t] } } : { phys: t, action: 'add', revive: null })),
       relations: o.target === false ? [] : tables.map((t) => ({ child: t, parentKind: 'target', parentPhys: 'GRD_M', parentAreaId: areaId, parentEntityId: `grd-${areaId}`, columns: [{ col: 'GRD_CD', parentCol: 'GRD_CD' }], status: 'new', take: true })),
     };
     await w.sql(`insert into intake.batches (id, kind, system_code, target, area_id, status, rev, by, file_name, file_key, file_sha256, file_bytes, base_ver, base_seq)
@@ -316,6 +316,43 @@ describe('통합: 서버 묶음 적용 끝점(T-P2-403b)', () => {
     expect(del).toBe(rcb);
     // 같은 키로 다시 = replayed
     expect((await post(areaId, req)).body).toMatchObject({ replayed: true, changeBatchId: rcb });
+  });
+
+  it('[F-501][26 §8-2][26 §8-1] 가져오기 → 취소 → 다시 가져오기(revive) — 관계 id · FK 짝 같음 · 중복 관계 0 · 다시 취소하면 같은 id로 제자리 지움', async () => {
+    const areaId = await existingArea('되살리기');
+    const undoReq = async (ib: { id: string }, cb: string, removeIds: string[], baseSeq: number) => ({
+      ...fixture, kind: 'restore', requestKey: batchRequestKey('restore', ib.id, 2), baseSeq, expect: { importBatchId: ib.id, importBatchRev: 2 },
+      actor: { id: 'mod', name: '시험 mod', sessRev: await sessRev('mod') },
+      audit: { act: '모델 엑셀 가져오기 취소', kind: 'work', target: `정의서.xlsx (${ib.id})`, why: `항목 ${removeIds.length}`, sysCode: 'HR' },
+      payload: { changeBatchId: cb, alsoRemove: [], removeIds },
+    });
+    const seqOf = async () => Number((await w.sql<{ s: string | null }>(`select max(seq_to) as s from model.change_batches where area_id = $1`, [areaId]))[0]!.s ?? 0);
+    const b1 = await importBatch(areaId, ['RV_A']);
+    const r1 = await post(areaId, await importReq(areaId, b1));
+    expect(r1.status, JSON.stringify(r1.body)).toBe(200);
+    const c = await open('mod', areaId);
+    const a1 = liveItems(c.doc).entities.find((e) => e.phys === 'RV_A')!;
+    const rel1 = liveItems(c.doc).relations.find((x) => x.to === a1.id)!;
+    expect(r1.body!.linkedRelIds).toEqual([rel1.id]);
+    const u1 = await post(areaId, await undoReq(b1, r1.body!.changeBatchId as string, [a1.id, ...a1.attrs.map((a) => a.id), rel1.id], await seqOf()));
+    expect(u1.status, JSON.stringify(u1.body)).toBe(200);
+    await waitFor(() => liveItems(c.doc).relations.length === 0, 10_000, '취소 반영');
+
+    const b2 = await importBatch(areaId, ['RV_A'], { revive: { RV_A: a1.id } });
+    const r2 = await post(areaId, await importReq(areaId, b2, { baseSeq: await seqOf() }));
+    expect(r2.status, JSON.stringify(r2.body)).toBe(200);
+    expect(r2.body!.linkedRelIds).toEqual([rel1.id]);
+    await waitFor(() => liveItems(c.doc).relations.length === 1, 10_000, '다시 가져오기 반영');
+    const live = liveItems(c.doc);
+    expect(live.entities.find((e) => e.phys === 'RV_A')!.attrs.map((a) => a.id)).toEqual(a1.attrs.map((a) => a.id));
+    expect(live.relations[0]).toMatchObject({ id: rel1.id, from: rel1.from, to: a1.id, fk: rel1.fk });
+    expect(relationsMap(c.doc).size).toBe(1); // 지운 채 남은 옛 관계 · 새 관계 중복 없음
+
+    const u2 = await post(areaId, await undoReq(b2, r2.body!.changeBatchId as string, [a1.id, ...a1.attrs.map((a) => a.id), rel1.id], await seqOf()));
+    expect(u2.status, JSON.stringify(u2.body)).toBe(200);
+    await waitFor(() => liveItems(c.doc).relations.length === 0, 10_000, '다시 취소 반영');
+    expect((relationsMap(c.doc).get(rel1.id)!.get('del') as { grp: string }).grp).toBe(u2.body!.changeBatchId);
+    expect(relationsMap(c.doc).size).toBe(1);
   });
 
   it('[RV-R02][ARCH-13.1] 연결 없는 문서도 적재해 적용 → 접속하면 보인다 · 재시작 뒤 적재에 묶음이 들어 있다', async () => {

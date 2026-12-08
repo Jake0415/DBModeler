@@ -3,7 +3,7 @@
 // 입력 타입은 필요한 칸만 적은 구조 타입이다 — @neodb/domain(ModelDefDraft · ModelDefPlan) · @neodb/rules(PlanEntity)를 가져오지 않는다(의존성 = yjs만).
 // 계획의 add 테이블 · revive 테이블 · new + take 관계만 쓴다. 살아 있는 기존 엔터티는 바꾸지 않는다(‘추가만’ — 목업 import-excel build M-4).
 import * as Y from 'yjs';
-import { addEntity, addRelation, attrsOf, entitiesMap, makeAttr, xDiffValue, type YMap } from './doc.js';
+import { addEntity, addRelation, attrsOf, entitiesMap, makeAttr, relationsMap, xDiffValue, type YMap } from './doc.js';
 import { reviveEntity } from './deletion.js';
 import { isLive } from './snapshot.js';
 import { newId as defaultNewId, type AttrInput, type DelMark, type FkCand, type RelKind } from './schema.js';
@@ -165,6 +165,7 @@ export function buildImport(doc: Y.Doc, input: ImportInput): BuiltImport {
       refs.set(key, ref);
       return ref;
     };
+    const reused = new Set<string>();
     for (const r of takes) {
       const child = placed.get(importLowName(r.child));
       if (!child) continue;
@@ -181,7 +182,19 @@ export function buildImport(doc: Y.Doc, input: ImportInput): BuiltImport {
       const kind: RelKind = self ? 'nonid' : cols.every((c) => c.pk) ? 'id' : 'nonid';
       const opt = self ? 'may' : cols.every((c) => c.required || c.pk) ? 'must' : 'may';
       const name = self && cols.some((c) => /^상위/.test(c.logical)) ? '상위' : '';
-      const rid = addRelation(doc, { id: nid(), from: parent.id, to: child.id, kind, name, opt, imp: input.batchId, fk });
+      // W-3 · WR-06(26 §8-2 · 목업 import-excel build): 같은 부모 · 자식 · FK 짝의 지운 관계가 있으면 그 id로 되살린다 — 없으면 새 id
+      const old = deletedRelation(doc, parent.id, child.id, fk, reused);
+      let rid: string;
+      if (old) {
+        reused.add(old.id);
+        old.r.delete('del');
+        old.r.set('kind', kind);
+        old.r.set('opt', opt);
+        old.r.set('card', '0n');
+        old.r.set('imp', input.batchId);
+        if (!String(old.r.get('name') ?? '')) old.r.set('name', name);
+        rid = old.id;
+      } else rid = addRelation(doc, { id: nid(), from: parent.id, to: child.id, kind, name, opt, imp: input.batchId, fk });
       created.push(rid);
       if (r.parentKind === 'target') linked.push(rid);
       relations += 1;
@@ -191,6 +204,24 @@ export function buildImport(doc: Y.Doc, input: ImportInput): BuiltImport {
 }
 
 const live = (m: unknown): boolean => isLive(m);
+
+/** FK 짝 집합의 비교 열쇠(자식 속성 id>부모 속성 id, 정렬) */
+const fkKey = (pairs: Iterable<readonly [string, string]>): string => [...pairs].map(([c, p]) => `${c}>${p}`).sort().join('|');
+
+/**
+ * 지운 관계 중 같은 부모 · 자식 · FK 짝(속성 id — 되살린 속성은 물리명으로 짝지어 원래 id를 쓰므로 같다)인 것 — 다시 가져오기 되살리기(F-501 · S-20).
+ * 같은 두 테이블 사이 FK가 둘이어도 짝으로 갈린다(WR-06). 이미 이번 묶음에 쓴 관계(used)는 빼고, 없으면 null.
+ */
+function deletedRelation(doc: Y.Doc, from: string, to: string, fk: ReadonlyArray<{ child: string; parent: string }>, used: ReadonlySet<string>): { id: string; r: YMap } | null {
+  const want = fkKey(fk.map((x) => [x.child, x.parent] as const));
+  let hit: { id: string; r: YMap } | null = null;
+  relationsMap(doc).forEach((r, id) => {
+    if (hit || live(r) || used.has(id) || r.get('from') !== from || r.get('to') !== to) return;
+    const m = r.get('fk');
+    if (m instanceof Y.Map && fkKey((m as Y.Map<string>).entries()) === want) hit = { id, r };
+  });
+  return hit;
+}
 
 /** 살아 있는 속성: 물리명(정규형) → 속성 id */
 function liveAttrsByName(e: unknown): Map<string, string> {
@@ -203,7 +234,8 @@ function liveAttrsByName(e: unknown): Map<string, string> {
 /**
  * revive · deleted — 같은 id를 되살리고 파일 컬럼으로 맞춘다(목업 import-excel revive): 같은 물리명 속성은 id를 지키고 칸을 파일 값으로,
  * 없으면 새 속성, 파일에 없는 살아 있는 속성은 새 grp로 지운다(‘다시 가져오기 · 파일에 없는 속성’). 이름 · 설명 · xDiff는 파일 값.
- * (목업의 WR-06 FK 표식 · 함께 돌아온 관계 유지(keepBack)는 옮기지 않았다 — 관계는 파일에서 다시 잇는다.)
+ * 관계는 파일에서 다시 잇되, 같은 부모 · 자식 · FK 짝의 지운 관계는 같은 id로 되살린다(deletedRelation — F-501). 모델 문서의 FK 연결은 관계의 fk 짝이라
+ * 목업의 WR-06 속성 FK 표식(fk · fkg · fkp · del.unfk) 옮기기는 따로 없다. reviveEntity가 관계를 함께 되살리지 않으므로 목업 keepBack(함께 돌아온 관계)도 해당 없음.
  */
 function reviveDeleted(doc: Y.Doc, id: string, t: ImportTable, input: ImportInput, nid: () => string): string {
   const e = entitiesMap(doc).get(id)!;
