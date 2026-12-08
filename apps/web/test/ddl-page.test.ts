@@ -681,6 +681,34 @@ describe('703b 수정 2 — 가짜 서버 판정 · 본문 검사를 702 실제�
     expect([d.status, (d.body as { basis?: { kind: string } }).basis?.kind]).toEqual([200, 'work']);
     expect((await call(f, `${DDL}?basis=review`)).status).toBe(404);
   });
+  it('[TP2704-01] 해시는 같고 사본 ID가 다른 사본 — 열린 버전 · 확정본 docId는 사본 ID로 대조(702 reviewDocOf · confirmedDoc snapshotId)', async () => {
+    // 결재 중: 같은 내용(해시)의 다른 사본에 더 최근 결재 중 문서가 있어도 열린 버전에 연결된 사본의 문서를 고른다
+    const f = fakeOutputs(meOf('tmodin'), { area: { version: { ver: 4, state: 'review', baseVer: 3, rev: 1 } } });
+    f.copies = {
+      'snap:REQ-2026-0011': { basis: REVIEW, model: MODEL_OK, snapshotId: 'S-OPEN', at: '2026-11-01T00:00:00Z' },
+      'snap:REQ-TWIN': { basis: { ...REVIEW, docId: 'REQ-TWIN' }, model: MODEL_OK, snapshotId: 'S-TWIN', at: '2026-12-01T00:00:00Z', hidden: {} },
+      work: { basis: WORK, model: MODEL_OK },
+    };
+    f.openSnap = 'S-OPEN';
+    const r = await call(f, `${DDL}?basis=review`);
+    expect([r.status, r.body.basis?.docId]).toEqual([200, 'REQ-2026-0011']);
+    expect((await call(f, `${DDL}?basis=work`)).status).toBe(200);
+    // 연결이 다른 사본이면 해시가 같아도 고르지 않는다
+    f.openSnap = 'S-NONE';
+    expect((await call(f, `${DDL}?basis=review`)).status).toBe(404);
+    // 확정본: 같은 해시의 다른 사본을 가리키는 더 최근 완료 문서의 docId를 붙이지 않는다
+    const g = fakeOutputs(meOf('tmodin'));
+    g.copies = {
+      conf: { basis: CONF, model: MODEL_OK, snapshotId: 'S-CONF' },
+      'snap:AP-2026-0012': { basis: CONF, model: MODEL_OK, snapshotId: 'S-CONF', at: '2026-11-01T00:00:00Z' },
+      'snap:AP-TWIN': { basis: { ...CONF, docId: 'AP-TWIN' }, model: MODEL_OK, snapshotId: 'S-TWIN', at: '2026-12-01T00:00:00Z' },
+    };
+    expect((await call(g, DDL)).body.basis?.docId).toBe('AP-2026-0012');
+    expect((await call(g, `${DDL}?basis=confirmed&ver=3`)).body.basis?.docId).toBe('AP-2026-0012');
+    expect((await call(g, `${DDL}?snap=AP-TWIN`)).body.basis?.docId).toBe('AP-TWIN');
+    delete g.copies['snap:AP-2026-0012'];
+    expect((await call(g, DDL)).body.basis?.docId).toBeNull();
+  });
   it('[TP2703b-03] 내려받기 본문 — 숫자 snap 400 VALIDATION_FORMAT · tables 2,000개 초과 400 VALIDATION_MALFORMED, 권한 없는 계정도 400이 먼저', async () => {
     const base = { preset: 'create', scope: 'area', expectedHash: CONF.snapshotHash };
     for (const who of ['tmodin', 'tview']) {

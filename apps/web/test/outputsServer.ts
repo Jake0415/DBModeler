@@ -51,6 +51,11 @@ export interface FakeCopy {
    * 완료 문서 snap은 막지 않고 docId만 바꾼다(702 basis.ts docBasis). 작업본(work)에는 쓰지 않는다 — 영역 버전이 review면 결재 중 제출 사본의 hidden으로 판정(702 workBasis).
    */
   hidden?: { step?: 'rejected' | 'withdrawn' };
+  /**
+   * 사본 ID(702 snapshots.id — approval_docs.snapshot_id · model_versions.snapshot_id). 내용이 같으면 해시가 같아도 별개 사본일 수 있어 대조는 이 값으로 한다(TP2704-01).
+   * 없으면 basis.snapshotHash를 사본 ID로 쓴다(사본마다 해시가 다른 기존 시험용 기본값).
+   */
+  snapshotId?: string;
   /** 결재 문서 만든 때(702 approval_docs.created_at) — 같은 사본 문서 중 '가장 최근'을 고를 때(at · docId 내림차순). 없으면 '' */
   at?: string;
 }
@@ -74,7 +79,7 @@ export interface FakeOutputs {
   piiAttrs: string[];
   /** 요청별 차례 응답 — 키: area · system · ddl · gate · download · compliance · createExport · exports · export · file */
   queue: Partial<Record<string, Canned[]>>;
-  /** 열린 버전에 연결된 사본 해시(702 model_versions.snapshot_id) — null이면 연결 없음(결재 중 사본을 고르지 않는다, F-496) */
+  /** 열린 버전에 연결된 사본 ID(702 model_versions.snapshot_id — FakeCopy.snapshotId, 없으면 해시와 대조) — null이면 연결 없음(결재 중 사본을 고르지 않는다, F-496) */
   openSnap: string | null;
   sent: Array<{ url: string; method: string; body: unknown; headers: Headers }>;
 }
@@ -192,6 +197,8 @@ export function fakeOutputs(me: Me | null, o: { copies?: Record<string, FakeCopy
         if (r && r.headers) return new Response(r.body === undefined ? null : typeof r.body === 'string' ? r.body : JSON.stringify(r.body), { status: r.status, headers: r.headers });
         return r;
       };
+      /** 사본 ID(702 snapshot_id) — 해시가 아니라 이 값으로 같은 사본을 찾는다(TP2704-01) */
+      const sid = (c: FakeCopy): string | null => c.snapshotId ?? c.basis.snapshotHash;
       const snaps = () => Object.entries(f.copies).filter(([k]) => k.startsWith('snap:')).map(([, c]) => c);
       /** 가장 최근 먼저(702 orderBy createdAt desc, id desc) */
       const newest = (a: FakeCopy, b: FakeCopy) => (b.at ?? '').localeCompare(a.at ?? '') || (b.basis.docId ?? '').localeCompare(a.basis.docId ?? '');
@@ -201,14 +208,14 @@ export function fakeOutputs(me: Me | null, o: { copies?: Record<string, FakeCopy
        */
       const reviewCopy = (): FakeCopy | undefined => {
         if (f.area.version.state !== 'review' || !f.openSnap) return undefined;
-        return snaps().filter((c) => c.basis.kind === 'review' && c.basis.snapshotHash === f.openSnap).sort(newest)[0];
+        return snaps().filter((c) => c.basis.kind === 'review' && sid(c) === f.openSnap).sort(newest)[0];
       };
       /** 702 resolveBasis — ① snap ② basis=confirmed&ver ③ basis=work ④ basis=review(결재 중 제출 사본) · ended(snap 필요) ⑤ 기본(최신 확정본 → 볼 수 있는 제출 사본 → 작업본) */
       const pick = (b: { basis?: string | null; ver?: number | null; snap?: string | null }): FakeCopy | Reply => {
         const hide = (c: FakeCopy | undefined): FakeCopy | Reply => (!c ? notFound : c.hidden ? forbiddenCopy(c.hidden.step) : c);
         /** 702 docBasis(TP2702-03) — 완료 문서는 확정본 규칙: 그 문서 열람과 상관없이 열고, docId = 같은 사본을 가리키는 볼 수 있는 완료 문서(없으면 null) */
         const confirmedSnap = (c: FakeCopy): FakeCopy => {
-          const shown = snaps().filter((x) => x.basis.kind === 'confirmed' && x.basis.snapshotHash === c.basis.snapshotHash).sort(newest).find((x) => !x.hidden);
+          const shown = snaps().filter((x) => x.basis.kind === 'confirmed' && sid(x) === sid(c)).sort(newest).find((x) => !x.hidden);
           return { ...c, basis: { ...c.basis, docId: shown?.basis.docId ?? null } };
         };
         /** 702 confirmedBasis — 확정 버전 사본도 같은 규칙: 같은 사본을 가리키는 볼 수 있는 완료 문서가 없으면 docId null(넣은 docId를 쓰지 않는다, F-496) */
