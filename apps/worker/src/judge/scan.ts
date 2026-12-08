@@ -54,7 +54,7 @@ export interface ScanPlan { gens: JudgeGensNow; targets: ScanTarget[]; decisions
  * 훑기 계획 — REPEATABLE READ · 읽기 전용 트랜잭션 하나에서 세대 · 대상 · 바뀐 참조 · 영향 항목을 같은 시점으로 읽는다
  * (세대와 바뀐 참조를 다른 시점에 읽으면 새 세대의 참조를 놓친 채 머리 세대만 올릴 수 있다).
  */
-export async function planScan(db: Db): Promise<ScanPlan> {
+export async function planScan(db: Db, rulesVer: number = JUDGE_RULES_VER): Promise<ScanPlan> {
   return db.transaction(async (tx) => {
     const gens = await readJudgeGens(tx);
     const targets = await loadScanTargets(tx);
@@ -72,7 +72,7 @@ export async function planScan(db: Db): Promise<ScanPlan> {
       }
       if (refs.size) for (const x of await affectedItems(tx, [...refs.values()])) affected.set(`${x.areaId}:${x.ver}`, (affected.get(`${x.areaId}:${x.ver}`) ?? 0) + 1);
     }
-    const decisions = targets.map((t) => decideTarget(t, gens, dirty, affected.get(`${t.areaId}:${t.ver}`) ?? 0, JUDGE_RULES_VER));
+    const decisions = targets.map((t) => decideTarget(t, gens, dirty, affected.get(`${t.areaId}:${t.ver}`) ?? 0, rulesVer));
     const [c] = rowsOf<{ n: string }>(await tx.execute(sql`select count(*) n from model.judge_dirty`));
     return { gens, targets, decisions, dirtyRows: Number(c?.n ?? 0) };
   }, { isolationLevel: 'repeatable read', accessMode: 'read only' });
@@ -98,7 +98,7 @@ export interface ScanResult { targets: number; sent: number; full: number; items
  */
 export async function runJudgeScan(deps: ScanDeps): Promise<ScanResult> {
   const t0 = Date.now();
-  const plan = await planScan(deps.db);
+  const plan = await planScan(deps.db, deps.rulesVer ?? JUDGE_RULES_VER);
   const out: ScanResult = { targets: plan.targets.length, sent: 0, full: 0, items: 0, marked: 0, staled: 0, dirtyDeleted: 0, dirtyLeft: 0, ms: 0 };
   for (let i = 0; i < plan.targets.length; i += 1) {
     const t = plan.targets[i]!;

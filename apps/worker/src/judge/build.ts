@@ -30,6 +30,8 @@ export interface JudgeRead {
   mode: JudgeBuildMode;
   items: string[];
   input: JudgeInput;
+  /** 이 작업의 판정 규칙 판(기준에 들어간다) */
+  rulesVer: number;
 }
 
 /** 읽는 도중 실패해도 실패 표시를 할 수 있게 원본 · 세대를 먼저 담는다 */
@@ -49,15 +51,15 @@ export async function readHead(db: Db | DbTx, areaId: string, ver: number): Prom
 }
 
 /** items로 지을 수 있나 — 머리 원본(종류 · 순번 · 해시) · 규칙 판이 지금과 같고 실패 · 첫 구축 중이 아닐 때만(다르면 full) */
-const itemsOk = (h: ScanHead | null, s: JudgeSource): h is ScanHead =>
-  !!h && h.rulesVer === JUDGE_RULES_VER && h.state !== 'failed' && h.state !== 'building' && h.srcKind === s.srcKind && h.srcSeq === s.srcSeq && h.snapHash === s.snapHash;
+const itemsOk = (h: ScanHead | null, s: JudgeSource, rulesVer: number): h is ScanHead =>
+  !!h && h.rulesVer === rulesVer && h.state !== 'failed' && h.state !== 'building' && h.srcKind === s.srcKind && h.srcSeq === s.srcSeq && h.snapHash === s.snapHash;
 
 /**
  * ① 읽기 — REPEATABLE READ · 읽기 전용 트랜잭션 하나(첫 문장이 세대 — 이 시점 스냅샷으로 원본 · 사전을 모두 본다).
  * items 요청은 이 스냅샷에서 영향 항목을 다시 찾는다(훑기 때보다 세대가 더 올랐으면 그 참조까지) — 원본 · 규칙 판이 머리와 다르거나 policy · * 가 있으면 full로 바꾼다.
  * 버전 · 영역이 없거나(지움) 확정본 스냅샷이 없으면 null.
  */
-export async function readJudge(db: Db, d: JudgeBuildData, part: Partial = { stage: 'source' }): Promise<JudgeRead | null> {
+export async function readJudge(db: Db, d: JudgeBuildData, part: Partial = { stage: 'source' }, rulesVer: number = JUDGE_RULES_VER): Promise<JudgeRead | null> {
   return db.transaction(async (tx) => {
     const gens = await readJudgeGens(tx);
     part.gens = gens;
@@ -68,7 +70,7 @@ export async function readJudge(db: Db, d: JudgeBuildData, part: Partial = { sta
     let mode: JudgeBuildMode = d.mode;
     let items: string[] = [];
     if (mode === 'items') {
-      if (!itemsOk(head, source)) mode = 'full';
+      if (!itemsOk(head, source, rulesVer)) mode = 'full';
       else {
         const refs = headDirty(head, await dirtySince(tx, { dict: head.dictGen, type: head.typeGen, policy: head.policyGen }));
         if (needsFull(refs)) mode = 'full';
@@ -83,7 +85,7 @@ export async function readJudge(db: Db, d: JudgeBuildData, part: Partial = { sta
       throw new JudgeInputError(`판정 입력(사전 · 정책)을 읽지 못했습니다: ${errText(e)}`);
     }
     part.stage = 'build';
-    return { source, gens, head, mode, items, input };
+    return { source, gens, head, mode, items, input, rulesVer };
   }, { isolationLevel: 'repeatable read', accessMode: 'read only' });
 }
 
@@ -96,7 +98,7 @@ export function computeJudge(r: JudgeRead): JudgeComputed {
   return { rows: projectRows(rows, model, r.input.terms, r.source.systemCode), refs: judgeRefs(rows, model, r.input.dict, r.input.terms), counts: { ...judgeCounts(rows) } };
 }
 
-export const basisOf = (s: Pick<JudgeSource, 'srcKind' | 'srcSeq' | 'snapHash'>, gens: JudgeGensNow): JudgeBasisInput => ({ srcKind: s.srcKind, srcSeq: s.srcSeq, snapHash: s.snapHash, gens, rulesVer: JUDGE_RULES_VER });
+export const basisOf = (s: Pick<JudgeSource, 'srcKind' | 'srcSeq' | 'snapHash'>, gens: JudgeGensNow, rulesVer: number = JUDGE_RULES_VER): JudgeBasisInput => ({ srcKind: s.srcKind, srcSeq: s.srcSeq, snapHash: s.snapHash, gens, rulesVer });
 
 export interface JudgeWriteOutcome { mode: JudgeBuildMode; written: number; skipped: number; headMoved: boolean }
 
@@ -106,7 +108,7 @@ export interface JudgeWriteOutcome { mode: JudgeBuildMode; written: number; skip
  * items: 영향 항목만 넘기고, 모델에 더는 없는 항목은 removeItemIds → 다 쓴 뒤 markJudgeHead(fresh · 전체 행 counts · built).
  */
 export async function writeJudge(db: Db, r: JudgeRead, c: JudgeComputed): Promise<JudgeWriteOutcome> {
-  const basis = basisOf(r.source, r.gens);
+  const basis = basisOf(r.source, r.gens, r.rulesVer);
   const head = { ...basis, areaId: r.source.areaId, ver: r.source.ver, counts: c.counts };
   return db.transaction(async (tx) => {
     if (r.mode === 'full') {
@@ -171,7 +173,7 @@ export async function runJudgeBuild(deps: JudgeDeps, d: JudgeBuildData): Promise
   const part: Partial = { stage: 'source' };
   const t0 = Date.now();
   try {
-    const r = await readJudge(deps.db, d, part);
+    const r = await readJudge(deps.db, d, part, deps.rulesVer ?? JUDGE_RULES_VER);
     if (!r) {
       deps.log.info('판정 투영 짓기 대상 없음 — 버전 · 영역이 없거나 확정본 스냅샷이 없습니다', { areaId: d.areaId, ver: d.ver });
       return null;
@@ -184,7 +186,7 @@ export async function runJudgeBuild(deps: JudgeDeps, d: JudgeBuildData): Promise
   } catch (e) {
     if (part.source && part.gens) {
       const errorCode = e instanceof JudgeInputError ? JUDGE_ERRORS.input : JUDGE_ERRORS.build;
-      await markJudgeHead(deps.db, d.areaId, d.ver, { basis: basisOf(part.source, part.gens), state: 'failed', errorCode })
+      await markJudgeHead(deps.db, d.areaId, d.ver, { basis: basisOf(part.source, part.gens, deps.rulesVer ?? JUDGE_RULES_VER), state: 'failed', errorCode })
         .catch((m: unknown) => deps.log.warn('판정 투영 실패 표시 실패', { areaId: d.areaId, ver: d.ver, err: errText(m) }));
     }
     deps.log.warn('판정 투영 짓기 실패 — 재시도', { areaId: d.areaId, ver: d.ver, stage: part.stage, err: errText(e) });

@@ -11,6 +11,7 @@ import { loadJudgeConfig, loadWorkerConfig, WORKER_DEFAULTS } from '../config.js
 import { createJudgeBuildJob, JUDGE_BUILD, judgeBuildKey } from '../judge/build.js';
 import { createJudgeScanJob } from '../judge/scan.js';
 import { createJudgeOutboxHandler, startJudgeWake, type JudgeWake } from '../judge/wake.js';
+import { createJudgeApprHandler } from '../judge/notify.js';
 import { createOutboxDispatchJob, OUTBOX_DISPATCH } from './outbox.js';
 import { createRegistry, type JobDefinition, type JobSender } from './registry.js';
 
@@ -62,6 +63,8 @@ export const productionJobs: readonly JobDefinition<never>[] = [
     'intake.read': createIntakeOutboxHandler({ getSender, getDb: appDb, job: intakeRead }),
     // T-P2-502 — 사전 반영 뒤 판정 훑기를 깨운다(멱등)
     'dict.applied': createJudgeOutboxHandler(getSender),
+    // T-P2-502 수정 1(TP2502-01) — 사전 신청 전이(등록 · 승인 · 반려 · 항목 반려 · 회수) → 영향 머리 stale + 훑기
+    'appr.notify': createJudgeApprHandler({ getDb: judgeDb, getSender, log: judgeLog }),
   }) as JobDefinition<never>,
   intakeRead as JobDefinition<never>,
   tableDef as JobDefinition<never>,
