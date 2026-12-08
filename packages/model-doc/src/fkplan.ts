@@ -58,8 +58,9 @@ type ExpectKey = (typeof EXPECT_KEYS)[number];
  */
 const BASE_NEED = ['name', 'phys', 'type', 'len', 'scale', 'pk', 'dom'] as const satisfies readonly ExpectKey[];
 const parentNeed = (row: FkPlanRow): ExpectKey[] => (row.choice === 'use' ? [...BASE_NEED] : [...BASE_NEED, 'desc']);
-const useNeed = (row: FkPlanRow): ExpectKey[] => [
-  ...BASE_NEED, ...(row.nn !== undefined || row.pk ? (['nn'] as const) : []), ...(row.pk ? (['ord'] as const) : []),
+/** promote = 이 행이 PK가 아닌 속성을 PK 묶음에 넣는다(실제 승격) — 이미 PK면 적용이 ord · nn을 쓰지 않으므로 비교하지 않는다(F-290) */
+const useNeed = (row: FkPlanRow, promote: boolean): ExpectKey[] => [
+  ...BASE_NEED, ...(row.nn !== undefined || promote ? (['nn'] as const) : []), ...(promote ? (['ord'] as const) : []),
 ];
 
 function liveAttrs(doc: Y.Doc, entity: string): Map<string, YMap> {
@@ -133,7 +134,9 @@ export function checkFkPlan(doc: Y.Doc, plan: FkPlan): PlanIssue[] {
       if (!u) { add(i, 'format', 'use', 'use 행에 사용할 속성이 없습니다'); return; }
       const x = childAttrs.get(u.attr);
       if (!x) { add(i, 'gone', 'use', `사용할 속성 ${u.attr}가 ${rel.to}에 없거나 지워졌습니다`); return; }
-      const keys = useNeed(row);
+      // 승격 여부는 미리보기 당시 PK(없으면 지금 PK)로 — PK가 그사이 바뀌었으면 pk 칸 비교가 stale로 잡는다
+      const wasPk = u.expect?.pk ?? (x.get('pk') === true);
+      const keys = useNeed(row, !!row.pk && !wasPk);
       const need = missing(u.expect, keys);
       if (need.length) add(i, 'format', 'use', `사용할 속성의 미리보기 상태가 없습니다(${need.join(' · ')})`);
       const d = differs(x, u.expect, keys);

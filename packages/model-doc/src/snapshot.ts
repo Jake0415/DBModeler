@@ -2,7 +2,7 @@
 import * as Y from 'yjs';
 import { addAttr, addEntity, addMemo, addRelation, addView, entitiesMap, initDoc, memosMap, metaMap, relationsMap, viewsMap, type YMap } from './doc.js';
 import {
-  REL_KINDS, SCHEMA_VER,
+  REL_KINDS, SCHEMA_VER, isSupportedSchemaVer,
   type AttrSnap, type DocMeta, type EntityRef, type EntitySnap, type LiveItems, type MemoSnap, type RelKind, type RelationSnap, type Snapshot, type ViewSnap,
 } from './schema.js';
 
@@ -95,11 +95,16 @@ export function toSnapshot(doc: Y.Doc): Snapshot {
   return { schemaVer: typeof m === 'number' ? m : SCHEMA_VER, meta: readMeta(doc), ...liveItems(doc) };
 }
 
-/** 스냅샷 → 새 Y.Doc(확정본에서 다음 작업 버전을 시작할 때). 같은 id를 그대로 쓴다. */
+/**
+ * 스냅샷 → 새 Y.Doc(확정본에서 다음 작업 버전을 시작할 때). 같은 id를 그대로 쓴다.
+ * schemaVer는 스냅샷 값을 그대로 남긴다(F-280 — 현재 상수로 덮지 않음). 지원 범위(MIN_SCHEMA_VER ~ SCHEMA_VER) 밖이면 예외.
+ */
 export function fromSnapshot(snap: Snapshot): Y.Doc {
+  if (!isSupportedSchemaVer(snap.schemaVer)) throw new Error(`지원하지 않는 문서 schemaVer입니다: ${String(snap.schemaVer)}`);
   const doc = new Y.Doc();
   doc.transact(() => {
     initDoc(doc, snap.meta);
+    metaMap(doc).set('schemaVer', snap.schemaVer);
     for (const e of snap.entities) {
       addEntity(doc, { id: e.id, name: e.name, phys: e.phys, desc: e.desc, ref: e.ref, imp: e.imp });
       e.attrs.forEach((a, i) => addAttr(doc, e.id, { ...a, ord: i + 1 }));

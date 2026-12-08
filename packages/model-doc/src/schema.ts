@@ -12,6 +12,11 @@
 //       동시 편집 중에도 같은 id · 칸별 편집이 남고, 동시에 끝에 더한 속성도 모든 복제본에서 같은 순서가 된다.
 //       (스파이크 T-P1-14는 Y.Array였다 — 옮기기 · 동시 칸 편집 손실 때문에 바꿈)
 export const SCHEMA_VER = 1;
+/** 읽을 수 있는 가장 낮은 문서 스키마 버전 — 체크포인트 · 스냅샷의 schemaVer가 MIN_SCHEMA_VER ~ SCHEMA_VER 정수일 때만 적재한다(F-280) */
+export const MIN_SCHEMA_VER = 1;
+export function isSupportedSchemaVer(v: unknown): v is number {
+  return typeof v === 'number' && Number.isInteger(v) && v >= MIN_SCHEMA_VER && v <= SCHEMA_VER;
+}
 
 export const TOP = ['meta', 'entities', 'relations', 'views', 'memos'] as const;
 

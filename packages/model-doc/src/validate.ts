@@ -5,8 +5,11 @@
 import * as Y from 'yjs';
 import { REL_KINDS, TOP } from './schema.js';
 
-export type IssueCode = 'format' | 'missing-field' | 'missing-id' | 'dangling-relation' | 'dangling-fk';
-/** ref = 참조 손상의 대상(끊어진 끝의 엔터티 id · FK 짝 ‘자식 → 부모’) — 같은 자리라도 대상이 바뀌면 새 손상이다(TP2402-03). */
+export type IssueCode = 'format' | 'missing-field' | 'missing-id' | 'dangling-relation' | 'dangling-fk' | 'ref-modified';
+/**
+ * ref = 참조 손상의 대상(끊어진 끝의 엔터티 id · FK 짝 ‘부모 엔터티:부모 속성 → 자식 엔터티:자식 속성’) — 같은 자리라도 대상이 바뀌면 새 손상이다
+ * (TP2402-03 · F-286: 같은 속성 id 쌍으로 관계 끝을 다른 엔터티로 옮겨도 새 손상).
+ */
 export interface Issue { code: IssueCode; path: string; message: string; ref?: string }
 export interface ValidateResult { ok: boolean; issues: Issue[] }
 
@@ -23,6 +26,7 @@ const MSG: Record<IssueCode, string> = {
   'missing-id': '안정 id가 없거나 키와 다릅니다',
   'dangling-relation': '관계가 없거나 지운 엔터티를 끝으로 가리킵니다',
   'dangling-fk': 'FK 짝이 그 엔터티에 없는 속성을 가리킵니다',
+  'ref-modified': '참조 사본(다른 영역 엔터티)은 고칠 수 없습니다',
 };
 
 class Collector {
@@ -109,7 +113,8 @@ export function checkStructure(doc: Y.Doc): Issue[] {
       for (const [ak, a] of sorted(attrs)) {
         const ap = `${p}.attrs.${ak}`;
         if (!item(c, ak, a, ap)) continue;
-        attrIds.add(ak);
+        // FK 짝은 살아 있는 속성만 가리킬 수 있다 — 제자리 지움(del) 속성도 끊어진 끝이다(수정 1 TP2403-03)
+        if (live(a)) attrIds.add(ak);
         c.req(a, 'name', isStr, ap);
         c.req(a, 'ord', isNum, ap);
         c.opt(a, 'phys', isStr, ap);
@@ -148,7 +153,7 @@ export function checkStructure(doc: Y.Doc): Issue[] {
       const childAttrs = ents.get(to as string)!.attrs, parentAttrs = ents.get(from as string)!.attrs;
       for (const [child, parent] of sorted(fk)) {
         if (!isStr(parent)) c.add('format', `${p}.fk.${child}`);
-        else if (!childAttrs.has(child) || !parentAttrs.has(parent)) c.add('dangling-fk', `${p}.fk.${child}`, `${child} → ${parent}`, `${child}→${parent}`);
+        else if (!childAttrs.has(child) || !parentAttrs.has(parent)) c.add('dangling-fk', `${p}.fk.${child}`, `${child} → ${parent}`, `${String(from)}:${parent}→${String(to)}:${child}`);
       }
     }
   }
@@ -180,6 +185,49 @@ export function checkStructure(doc: Y.Doc): Issue[] {
 
 const key = (i: Issue) => `${i.code}|${i.path}|${i.ref ?? ''}`;
 
+/** 값을 키 정렬 문자열로(지문 비교용) */
+function stable(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(stable).join(',')}]`;
+  if (v && typeof v === 'object') return `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${stable((v as Record<string, unknown>)[k])}`).join(',')}}`;
+  return JSON.stringify(v) ?? 'null';
+}
+/** 엔터티 내용 지문 — 제자리 지움 표시(del)는 뺀다(참조 사본을 지우는 것은 고침이 아니다) */
+function entityPrint(e: Y.Map<unknown>): string {
+  const j = e.toJSON() as Record<string, unknown>;
+  delete j.del;
+  return stable(j);
+}
+const refOf = (e: Y.Map<unknown>) => e.get('ref') ?? null;
+
+/**
+ * 검증 기준선 — 갱신 전 문서의 손상 키와 엔터티별 참조 사본 지문(보통 엔터티는 null).
+ * collab은 작업용 사본에서 이 기준선을 한 번 떠 두고, 사본에 갱신을 적용해 본 뒤 newIssuesSince로 새 손상만 본다(문서 복제 없이).
+ * 주의: 최상위 공유 타입을 만들 수 있으므로(getMap) 원본이 아닌 사본에서 부른다(TP2402-02).
+ */
+export interface StructureBaseline { keys: Set<string>; refs: Map<string, string | null> }
+
+export function structureBaseline(doc: Y.Doc): StructureBaseline {
+  const refs = new Map<string, string | null>();
+  doc.getMap('entities').forEach((e, id) => { if (e instanceof Y.Map) refs.set(id, refOf(e) !== null ? entityPrint(e) : null); });
+  return { keys: new Set(checkStructure(doc).map(key)), refs };
+}
+
+/**
+ * 기준선 뒤에 새로 생긴 손상 — 구조 · 참조 무결성(checkStructure의 새 키) + 참조 사본 수정(§13.1 273줄):
+ * 기준선에 있던 엔터티 가운데 ① 참조 사본의 내용(이름 · 물리명 · 설명 · ref · 속성)이 바뀜 ② 보통 엔터티가 참조 사본으로 바뀜.
+ * 지우기(del) · 새 참조 사본 더하기는 고침이 아니다.
+ */
+export function newIssuesSince(base: StructureBaseline, after: Y.Doc): Issue[] {
+  const c = new Collector();
+  const ents = after.getMap('entities');
+  for (const id of [...base.refs.keys()].sort()) {
+    const a = ents.get(id), print = base.refs.get(id) ?? null;
+    if (!(a instanceof Y.Map)) continue;
+    if ((print !== null && entityPrint(a) !== print) || (print === null && refOf(a) !== null)) c.add('ref-modified', `entities.${id}`);
+  }
+  return [...checkStructure(after).filter((i) => !base.keys.has(key(i))), ...c.issues];
+}
+
 /**
  * 갱신 하나를 문서 사본에 적용해 보고, 그 갱신이 **새로 만든** 손상만 돌려준다(이미 있던 손상 때문에 문서가 잠기지 않게).
  * 원래 문서는 바꾸지 않는다. ok면 collab이 원래 문서에 적용 · 브로드캐스트한다.
@@ -189,7 +237,7 @@ export function validateUpdate(doc: Y.Doc, update: Uint8Array): ValidateResult {
   const state = Y.encodeStateAsUpdate(doc);
   const base = new Y.Doc();
   Y.applyUpdate(base, state);
-  const before = new Set(checkStructure(base).map(key));
+  const before = structureBaseline(base);
   base.destroy();
   const trial = new Y.Doc();
   try {
@@ -198,6 +246,6 @@ export function validateUpdate(doc: Y.Doc, update: Uint8Array): ValidateResult {
   } catch (e) {
     return { ok: false, issues: [{ code: 'format', path: '', message: `${MSG.format} — 갱신을 읽을 수 없습니다(${(e as Error).message})` }] };
   }
-  const issues = checkStructure(trial).filter((i) => !before.has(key(i)));
+  const issues = newIssuesSince(before, trial);
   return { ok: issues.length === 0, issues };
 }

@@ -1,0 +1,81 @@
+// collab 설정 — 환경 변수에서 읽는다(설계에 수치가 없는 상한은 조정자 판단 값이 기본, 환경 변수로 조정).
+export interface CollabConfig {
+  /** WebSocket · /healthz 포트(인프라 03: 4320). 0 = 아무 빈 포트(시험) */
+  port: number;
+  host: string;
+  /** 앱 계정(neodb_app) 주소 */
+  databaseUrl: string;
+  /** 갱신 1건(SyncStep2 · Update) 크기 상한 — 넘으면 update-too-large 거부 */
+  maxUpdateBytes: number;
+  /** 전송 단계 상한(인증 전에도) = 갱신 상한의 4배 */
+  maxPayload: number;
+  /** 연결당 쓰기 메시지 빈도 상한 — 초당 · 버스트 · 넘음 횟수(창 안)면 닫기 */
+  ratePerSec: number;
+  rateBurst: number;
+  rateStrikes: number;
+  rateStrikeWindowMs: number;
+  /** periodic 체크포인트 — 마지막 체크포인트 뒤 이만큼 갱신 또는 이 시간 경과(대기열 0인 틱에만) */
+  checkpointEvery: number;
+  checkpointIntervalMs: number;
+  /** 연결 없는 문서를 대기열을 비운 뒤 이만큼 더 붙들고 내린다 */
+  unloadIdleMs: number;
+  /** 저장이 이만큼 넘게 실패하면 그 문서를 조회 전용 + save-failed */
+  saveFailMs: number;
+  /** 저장 재시도 대기(지수) 처음 · 최대 */
+  retryBaseMs: number;
+  retryMaxMs: number;
+  /** 저장 시도 하나를 기다리는 시간 — 넘으면 실패로 세고 같은 시도를 계속 기다린다(멈춘 저장도 saveFailMs에 든다) */
+  saveOpTimeoutMs: number;
+  /**
+   * DB 작업 실행 기한(수정 4 TP2403R3-02) — collab 풀 연결마다 statement_timeout. 넘긴 문장은 서버가 취소(57014)하므로
+   * 확인 조회 · 체크포인트 넣기 · 재판정 조회가 끝나지 않은 채 남지 않는다(저장 흐름은 취소를 오류로 받아 다시 시도)
+   */
+  dbStatementTimeoutMs: number;
+  /** 등록 전 재판정의 기한(수정 4 TP2403R3-01) — 넘기면 session-invalid로 거부(fail closed), 늦은 결과는 등록하지 않는다 */
+  authVerifyTimeoutMs: number;
+  /** 세션 행 확인 주기 — 로그아웃 · 토큰 교체(세션 행 삭제)를 열린 연결에 반영. 쓰기 메시지는 매번 확인 */
+  sessionCheckMs: number;
+  /** 정상 종료에 쓰는 최대 시간 */
+  shutdownMs: number;
+  /** 세션 유휴 만료(분) — api와 같은 SESSION_IDLE_MIN */
+  sessionIdleMin: number;
+}
+
+type Env = Record<string, string | undefined>;
+
+function num(env: Env, key: string, def: number, min: number): number {
+  const raw = env[key];
+  if (raw === undefined || raw.trim() === '') return def;
+  const v = Number(raw);
+  if (!Number.isFinite(v) || !Number.isInteger(v) || v < min) throw new Error(`${key} 값이 올바르지 않습니다(${min} 이상의 정수): ${raw}`);
+  return v;
+}
+
+export function loadConfig(env: Env = process.env): CollabConfig {
+  const databaseUrl = env.DATABASE_URL?.trim();
+  if (!databaseUrl) throw new Error('DATABASE_URL이 없습니다 — collab은 앱 계정(neodb_app) 주소로만 붙습니다');
+  const maxUpdateBytes = num(env, 'COLLAB_MAX_UPDATE_BYTES', 1 << 20, 1);
+  return {
+    port: num(env, 'COLLAB_PORT', 4320, 0),
+    host: env.COLLAB_HOST?.trim() || '0.0.0.0',
+    databaseUrl,
+    maxUpdateBytes,
+    maxPayload: maxUpdateBytes * 4,
+    ratePerSec: num(env, 'COLLAB_RATE_PER_SEC', 50, 1),
+    rateBurst: num(env, 'COLLAB_RATE_BURST', 200, 1),
+    rateStrikes: num(env, 'COLLAB_RATE_STRIKES', 3, 1),
+    rateStrikeWindowMs: num(env, 'COLLAB_RATE_STRIKE_WINDOW_MS', 10_000, 1),
+    checkpointEvery: num(env, 'COLLAB_CHECKPOINT_EVERY', 500, 1),
+    checkpointIntervalMs: num(env, 'COLLAB_CHECKPOINT_INTERVAL_MS', 600_000, 1),
+    unloadIdleMs: num(env, 'COLLAB_UNLOAD_IDLE_MS', 60_000, 0),
+    saveFailMs: num(env, 'COLLAB_SAVE_FAIL_MS', 30_000, 1),
+    retryBaseMs: num(env, 'COLLAB_RETRY_BASE_MS', 100, 1),
+    retryMaxMs: num(env, 'COLLAB_RETRY_MAX_MS', 5_000, 1),
+    saveOpTimeoutMs: num(env, 'COLLAB_SAVE_OP_TIMEOUT_MS', 10_000, 1),
+    sessionCheckMs: num(env, 'COLLAB_SESSION_CHECK_MS', 2_000, 1),
+    dbStatementTimeoutMs: num(env, 'COLLAB_DB_STATEMENT_TIMEOUT_MS', 15_000, 1),
+    authVerifyTimeoutMs: num(env, 'COLLAB_AUTH_VERIFY_TIMEOUT_MS', 10_000, 1),
+    shutdownMs: num(env, 'COLLAB_SHUTDOWN_MS', 10_000, 1),
+    sessionIdleMin: num(env, 'SESSION_IDLE_MIN', 30, 1),
+  };
+}
