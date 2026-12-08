@@ -395,7 +395,7 @@
 | F-388 | T-P2-301 재리뷰 2(R2-01) | 2026-12-08 | 낮음 | packages/domain/src/intake.ts:321 | 대상 영역 부모 관계 키에 영역 ID를 씀(목업 import-excel.html:391은 target) — 같은 묶음에서 대상이 고정이라 서명 결과는 같음, 키 문자열까지 맞출지 | [속도] T-P2-302(필요하면) | 열림 → 처리 시점 P3([속도] · D-069) |
 | F-389 | T-P2-403 작업자 | 2026-12-08 | 낮음 | vitest.config.ts | 루트 단위 시험 별칭에 @neodb/model-doc · @neodb/db 없음 — collab 단위 시험이 model-doc 런타임을 못 가져옴 | [속도] 다음 계약 작업(403b와 함께) | 열림 |
 | F-390 | T-P2-403 작업자 | 2026-12-08 | 중간 | apps/api · apps/collab 세션 판정 | 세션 조회 SQL · 판정 순서 · neodb_sid · iam_sess_rev가 두 앱에 중복 — @neodb/db(또는 @neodb/auth)에 loadSessionRow · judgeSession · 상수로 공용화 | [속도] P6(보안 묶음) — 지금은 시험(채널 이름 대조 · 판정 표 · 실제 쿠키 접속)으로 일치 고정 | 열림 |
-| F-391 | T-P2-403 작업자 | 2026-12-08 | 높음 | e2e/rbac surface-map | collab 면(WS 접속 · 쓰기)이 권한 감사 대상에 없음 | T-P2-407(공동 편집 QA)과 함께 — G6 전 | 진행 — T-P2-G6B17(D-069) |
+| F-391 | T-P2-403 작업자 | 2026-12-08 | 높음 | e2e/rbac surface-map | collab 면(WS 접속 · 쓰기)이 권한 감사 대상에 없음 | T-P2-407(공동 편집 QA)과 함께 — G6 전 | 닫음 — T-P2-G6B17(collab-permissions 30건 · surface-map collab) |
 | F-392 | T-P2-403 작업자 | 2026-12-08 | 중간 | infra compose(erd-collab) · nginx | collab 환경 변수(COLLAB_* · DATABASE_URL · SESSION_IDLE_MIN) · nginx 같은 출처 /collab 업그레이드(Host · Cookie 그대로) · healthcheck /healthz | G6 전 infra 작은 작업(406 무렵) | 열림 → 처리 시점 P3([속도] · D-069) |
 | F-393 | T-P2-403 작업자 | 2026-12-08 | 중간 | apps/collab auth/session | 세션 유휴 만료를 접속 때만 봄(collab은 last_seen 갱신 안 함) — 오래 편집만 하는 사용자의 api 유휴 만료와 어긋남 · web 주기 요청 또는 api 결정 | T-P2-406(편집 화면) | 열림 |
 | F-394 | T-P2-403 리뷰(TP2403-08) | 2026-12-08 | 중간 | apps/collab/src/auth/session.ts:51 · apps/api/src/auth/session.service.ts:137 | 만료와 rev 불일치가 함께면 collab = session-expired, API = SESSION_REVOKED — 거부 사유 우선순위 맞추고 판정표에 중복 조건 | [속도] F-390(세션 판정 공용화)과 함께 P6 | 열림 |
