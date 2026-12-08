@@ -1,29 +1,16 @@
-// 403 protocol.ts 대기 — T-P2-406w
 /**
- * 공동 편집 연결 포트 — 화면은 이 포트로만 서버와 만난다(조정자 결정 ②). 403(apps/collab) 병합 전이라 실제 서버 연결은 없다.
+ * 공동 편집 연결 포트 — 화면은 이 포트로만 서버와 만난다(조정자 결정 ②).
  * - 화면은 로컬 Y.Doc 위에서 model-doc 원자 연산(edits.ts)으로만 편집하고, 연결 · 저장 · 잠김 · 접속자는 이 세션 값으로만 그린다.
- * - 구현 둘: memoryPort(시험 · 성능 — 시드 · ACK 지연 · 다음 저장 실패 · readOnly · 가짜 접속자) · offlinePort(406w 전 실행 기본 — 빈 문서 + 연결 끊김).
- * - 실제 서버(@hocuspocus/provider · ACK · 재연결 · 거부 처리 · F-393 유휴 만료 방지 요청)는 T-P2-406w.
- * 아래 ServerNotice · RejectReason · DenyReason은 403 지시서 11번(protocol.ts)의 이름을 그대로 최소로 옮긴 것 — 406w가 model-doc 것으로 바꾼다.
+ * - 구현 셋: hocusPort(실행 기본 — collab/hocusPort.ts: @hocuspocus/provider · 저장 ACK · 재연결 · 거부 처리 · F-393 유휴 만료 방지 요청, T-P2-406w)
+ *   · memoryPort(시험 · 속도 측정 — 시드 · ACK 지연 · 다음 저장 실패 · readOnly · 가짜 접속자) · offlinePort(시험용 — 빈 문서 + 연결 끊김).
+ * - 서버 약속(알림 · 거부 · 닫기 사유 · 문서 이름)은 @neodb/model-doc protocol.ts 한 곳 — T-P2-406w에서 로컬 사본을 지웠다.
  */
 import * as Y from 'yjs';
-import { createDoc, fromSnapshot, type DocMeta, type Snapshot } from '@neodb/model-doc';
+import { createDoc, docName, fromSnapshot, type DocMeta, type DocState, type RejectReason, type Snapshot } from '@neodb/model-doc';
+import { hocusPort } from './collab/hocusPort';
 
-/* ---------- 403 protocol.ts 최소 사본 ---------- */
-export type RejectReason = 'read-only' | 'update-too-large' | 'rate-limited' | 'incomplete' | 'invalid';
-/** 연결 닫기 사유(provider에는 코드 없이 사유 글만 온다) */
-export type DenyReason = 'unauthorized' | 'expired' | 'revoked' | 'forbidden' | 'not-found' | 'owner-conflict' | 'server-shutdown' | 'unsupported-sync-type';
-export type VersionState = 'edit' | 'review' | 'confirmed';
-export type ServerNotice =
-  | { t: 'hello'; conn: string }
-  | { t: 'ack'; seq: number; n: number }
-  | { t: 'reject'; reason: RejectReason; seq: number }
-  | { t: 'fixed'; ids: string[] }
-  | { t: 'save-failed' }
-  | { t: 'state'; state: VersionState; ver?: number };
-
-/** 문서 이름 — 403과 같은 꼴 `model:<areaId>:<ver>` */
-export const docName = (areaId: string, ver: number): string => `model:${areaId}:${ver}`;
+export { docName, parseDocName, parseNotice } from '@neodb/model-doc';
+export type { DenyReason, DocState, RejectReason, ServerNotice } from '@neodb/model-doc';
 
 /* ---------- 세션 값 ---------- */
 export type ConnState = 'connecting' | 'online' | 'offline';
@@ -33,7 +20,7 @@ export interface SaveState {
   kind: SaveKind;
   /** 마지막 서버 저장 시각(ok) */
   at: Date | null;
-  /** 서버에 못 쓴 이유 — ‘서버 저장 실패’ · ‘연결 끊김’ · ‘다른 탭 저장과 충돌’ … */
+  /** 서버에 못 쓴 이유 — ‘서버 저장 실패’ · ‘연결 끊김’ · ‘버전 잠김’ … */
   why: string | null;
   /** [다시 시도]를 보일까(저장 실패만) */
   retry: boolean;
@@ -41,8 +28,8 @@ export interface SaveState {
   perf?: boolean;
 }
 /**
- * 이후 편집을 막는 이유(BH-model-032 ~ 035 · 426 · 428 · 429) — 403의 state 알림 · 닫기 사유를 화면 사유로 옮긴 것.
- * stale-tab 다른 탭 저장과 충돌 · review 확정 신청됨 · confirmed 확정됨 · next 확정되고 다음 버전 시작 · revoked 권한 회수 · area-gone 영역 삭제 · 사용 중지
+ * 이후 편집을 막는 이유(BH-model-032 ~ 035 · 426 · 428 · 429) — collab의 state 알림 · 닫기 사유를 화면 사유로 옮긴 것.
+ * stale-tab 다른 탭 저장과 충돌(collab에서는 생기지 않음 — 병합) · review 확정 신청됨 · confirmed 확정됨 · next 확정되고 다음 버전 시작 · revoked 권한 회수 · area-gone 영역 삭제 · 사용 중지
  */
 export type LockReason = 'stale-tab' | 'review' | 'confirmed' | 'next' | 'revoked' | 'area-gone';
 export interface Participant {
@@ -57,21 +44,58 @@ export interface Participant {
 export interface SessionState {
   conn: ConnState;
   save: SaveState;
-  /** 포트가 정한 조회 전용(서버 readOnly) — 이유 글 */
+  /** 포트가 정한 조회 전용(서버 readOnly · 연결 전 · 거부 뒤) — 이유 글 */
   readOnly: string | null;
   lock: { reason: LockReason; ver?: number } | null;
-  /** 서버가 확인하지 않은 편집이 이 브라우저에 보관됐나(복구 사본 — 지금은 포트가 kept를 줄 때만) */
+  /** 서버가 확인하지 않은 편집이 이 브라우저에 보관됐나(복구 사본 — 406w는 늘 false, 406r이 저장소를 붙이면 true) */
   kept: boolean;
   /** 서버가 아직 확인하지 않은 내 편집 수 */
   unsaved: number;
   /** 나를 뺀 접속자 */
   others: Participant[];
+  /** 보냈지만 저장 ACK를 아직 받지 못한 쓰기 메시지 수(collab messages.ts의 쓰기 — 동기화 2단계 · 갱신) */
+  pending?: number;
+  /** 마지막 저장 ACK의 순번(서버 저장이 확인된 마지막 순번 — 603 신청 본문 expectedSeq) */
+  ackSeq?: number;
+  /**
+   * 서버에 들어가지 못한 편집을 떼어 둔 Yjs 갱신(거부 · 잠김 · 저장 실패 — Y.encodeStateAsUpdate(로컬, 서버 상태 벡터)).
+   * 406w는 메모리에만 둔다 — T-P2-406r이 이것을 복구 사본 저장소(IndexedDB)로 옮기고 kept를 true로 바꾼다.
+   */
+  held?: Uint8Array | null;
 }
 export interface ReconnectResult {
   /** 끊긴 동안 내 편집 수 */
   n: number;
   ok: boolean;
   why?: string;
+}
+/** 세션 사건 — 화면이 한 번씩 알릴 것(토스트 · 이동). 구독 전에 난 사건은 첫 구독 때 넘긴다 */
+export type SessionEvent =
+  /** 다시 연결됨(BH-model-130) — n = 다시 붙을 때 서버가 확인하지 않은 내 편집 수 · ok = 그 편집이 ACK까지 끝남 */
+  | { t: 'reconnected'; n: number; ok: boolean; why?: string }
+  /** 저장 실패 뒤 다시 저장됨(BH-model-031 — ‘저장했습니다’) */
+  | { t: 'saved' }
+  /** 쓰기 거부(BH-model-030 · ARCH-13.1) — 떼어 둔 편집은 다시 보내지 않는다(D-040 ② · F-105) */
+  | { t: 'rejected'; reason: RejectReason; why: string }
+  /** 로그인이 필요함(세션 없음 · 만료 · 회수 — 기존 인증 만료 경로 authRedirect로) */
+  | { t: 'login'; code: 'AUTH_REQUIRED' | 'SESSION_EXPIRED' | 'SESSION_REVOKED' }
+  /** 처음 열 때 문서가 없음(not-found — 없는 영역 · 조회 범위 밖, 존재 숨김) — 406의 403 오류 화면으로 */
+  | { t: 'gone' }
+  /** 서버 보정(합쳐져 생긴 참조 손상을 관계 제자리 지움으로 고침) — 내용은 갱신으로 함께 온다. 토스트 없음(확인 필요 7) */
+  | { t: 'fixed'; ids: string[]; grp: string }
+  /** 서버 묶음 반영(가져오기 · 가져오기 취소 · 표준 맞추기) — 화면 자리 없음, 406r · 707b가 쓴다 */
+  | { t: 'batch'; kind: 'import_excel' | 'restore' | 'bulk'; changeBatchId: string; seqTo: number };
+
+/** 활동 요청(F-393) 결과 — api-client ApiResult 중 필요한 모양 */
+export type TouchResult = { ok: true; status: number } | { ok: false; status: number; error: { code: string } };
+/** 포트를 열 때 화면이 넘기는 나 · 연 시점 상태 · 활동 요청 */
+export interface OpenLocal {
+  id: string;
+  name: string;
+  /** 열 때 화면이 받은 버전 상태 — 이것이 edit였는데 서버 state가 바뀌면 잠금(BH-model-033) */
+  state?: DocState;
+  /** 세션 유휴 만료를 늦추는 인증된 요청(api-client authGetMe) — 401이면 로그인으로 */
+  touch?: () => Promise<TouchResult>;
 }
 export interface ModelSession {
   readonly doc: Y.Doc;
@@ -81,14 +105,25 @@ export interface ModelSession {
   /** 내 선택 · 편집 중 엔터티를 다른 접속자에게(인식 정보) */
   setLocal(local: { selected: string | null; editing: string | null }): void;
   reconnect(): Promise<ReconnectResult>;
-  /** [다시 시도] — 서버 저장을 다시 */
+  /** [다시 시도] — 서버 저장을 다시(실제 포트는 즉시 재연결 · 재동기화, 결과는 사건 saved로) */
   retry(): boolean;
-  /** 사용자 활동 — 세션 유휴 만료를 늦추는 주기 요청의 자리(F-393 — 실제 요청은 406w) */
+  /** 사용자 활동(편집 · 포인터 · 키) — 최대 5분에 한 번 인증된 요청으로 세션 유휴 만료를 늦춘다(F-393) */
   onActivity(): void;
+  /** 세션 사건 구독 */
+  onEvent(fn: (e: SessionEvent) => void): () => void;
   close(): void;
 }
 export interface CollabPort {
-  open(name: string, meta: DocMeta, local: unknown): ModelSession;
+  open(name: string, meta: DocMeta, local: OpenLocal | null): ModelSession;
+}
+
+/** 화면이 여는 문서 이름 — 정규형(model-doc docName). 형식 밖 id는 그대로 넘겨 실제 포트가 not-found로 처리한다(서버의 존재 숨김과 같은 답) */
+export function sessionName(areaId: string, ver: number): string {
+  try {
+    return docName(areaId, ver);
+  } catch {
+    return `model:${areaId}:${ver}`;
+  }
 }
 
 /** 이 탭의 편집 표시(Y 트랜잭션 origin) — 되돌리기는 이것만 따라간다(사용자별 되돌리기) */
@@ -97,6 +132,29 @@ export const LOCAL: { readonly tab: string } = { tab: 'local' };
 export const REMOTE: { readonly tab: string } = { tab: 'remote' };
 
 const IDLE: SaveState = { kind: 'idle', at: null, why: null, retry: false };
+
+/** 구독 전에 난 사건을 모아 두었다가 첫 구독에 넘기는 사건 통로 */
+export function eventHub(): { emit(e: SessionEvent): void; on(fn: (e: SessionEvent) => void): () => void; clear(): void } {
+  const fns = new Set<(e: SessionEvent) => void>();
+  let early: SessionEvent[] = [];
+  return {
+    emit(e) {
+      if (!fns.size) early.push(e);
+      else [...fns].forEach((f) => f(e));
+    },
+    on(fn) {
+      fns.add(fn);
+      const q = early;
+      early = [];
+      q.forEach((e) => fn(e));
+      return () => fns.delete(fn);
+    },
+    clear() {
+      fns.clear();
+      early = [];
+    },
+  };
+}
 
 /* ---------- 메모리 포트 ---------- */
 export interface MemoryPortOptions {
@@ -107,7 +165,7 @@ export interface MemoryPortOptions {
   conn?: ConnState;
   readOnly?: string | null;
   others?: Participant[];
-  /** 서버에 못 쓴 편집을 이 브라우저에 보관할 수 있나(복구 사본 — 기본 아니오: 보관은 이 작업 밖) */
+  /** 서버에 못 쓴 편집을 이 브라우저에 보관할 수 있나(복구 사본 — 기본 아니오: 보관은 406r) */
   canKeep?: boolean;
   /** 속도 측정 — 저장하지 않고 ‘속도 측정 · 저장 안 함’ */
   perf?: boolean;
@@ -131,7 +189,7 @@ export interface MemoryControl {
 const hhmmOf = (d: Date) => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 export { hhmmOf };
 
-const LOCK_WHY: Record<LockReason, string> = {
+export const LOCK_WHY: Record<LockReason, string> = {
   'stale-tab': '다른 탭 저장과 충돌',
   review: '버전 잠김',
   confirmed: '버전 잠김',
@@ -167,7 +225,11 @@ export function memoryPort(opts: MemoryPortOptions = {}): CollabPort & { control
         others: opts.conn === 'offline' ? [] : (opts.others ?? []),
       };
       const subs = new Set<(s: SessionState) => void>();
+      const events = eventHub();
+      // 닫힌 세션은 아무것도 하지 않는다 — 타이머를 새로 만들지도, 구독자를 부르지도 않는다(F-468)
+      let closed = false;
       const set = (p: Partial<SessionState>) => {
+        if (closed) return;
         state = { ...state, ...p };
         subs.forEach((f) => f(state));
       };
@@ -181,6 +243,7 @@ export function memoryPort(opts: MemoryPortOptions = {}): CollabPort & { control
       };
       const land = () => {
         timer = null;
+        if (closed) return;
         if (failNext) {
           failNext = false;
           hold('서버 저장 실패', true);
@@ -190,10 +253,12 @@ export function memoryPort(opts: MemoryPortOptions = {}): CollabPort & { control
         set({ unsaved: 0, kept: false, save: { kind: 'ok', at: new Date(), why: null, retry: false } });
       };
       const save = () => {
-        if (opts.perf) return;
+        if (opts.perf || closed) return;
         if (state.lock) return hold(LOCK_WHY[state.lock.reason], false);
         if (state.conn !== 'online') return hold('연결 끊김', false);
         set({ save: { kind: 'run', at: state.save.at, why: null, retry: false } });
+        if (timer) clearTimeout(timer);
+        timer = null;
         if (!opts.ackDelay) land();
         else timer = setTimeout(land, opts.ackDelay);
       };
@@ -213,27 +278,46 @@ export function memoryPort(opts: MemoryPortOptions = {}): CollabPort & { control
         },
         setLocal() {},
         async reconnect() {
+          if (closed) return { n: 0, ok: false, why: '닫힌 화면' };
           const n = state.unsaved;
           set({ conn: 'online', others: hiddenOthers });
+          let r: ReconnectResult;
           if (!n) {
             if (state.save.kind !== 'ok') set({ save: { kind: 'ok', at: state.save.at ?? new Date(), why: null, retry: false } });
-            return { n, ok: true };
+            r = { n, ok: true };
+          } else {
+            save();
+            if (timer) {
+              clearTimeout(timer);
+              land();
+            }
+            const ok = state.save.kind === 'ok';
+            r = ok ? { n, ok } : { n, ok, why: state.save.why ?? '서버 저장 실패' };
           }
-          save();
-          if (timer) land();
-          const ok = state.save.kind === 'ok';
-          return ok ? { n, ok } : { n, ok, why: state.save.why ?? '서버 저장 실패' };
+          events.emit({ t: 'reconnected', ...r });
+          return r;
         },
         retry() {
+          if (closed) return false;
           save();
-          if (timer) land();
-          return state.save.kind === 'ok';
+          if (timer) {
+            clearTimeout(timer);
+            land();
+          }
+          const ok = state.save.kind === 'ok';
+          if (ok) events.emit({ t: 'saved' });
+          return ok;
         },
         onActivity() {},
+        onEvent: (fn) => events.on(fn),
         close() {
+          if (closed) return;
+          closed = true;
           doc.off('update', onUpdate);
           if (timer) clearTimeout(timer);
+          timer = null;
           subs.clear();
+          events.clear();
           control.session = null;
           doc.destroy();
         },
@@ -269,16 +353,17 @@ export function memoryPort(opts: MemoryPortOptions = {}): CollabPort & { control
   return port;
 }
 
-/* ---------- 오프라인 포트(406w 전 실행 기본) ---------- */
-/** 서버 연결이 아직 없다 — 빈 문서 + 연결 끊김(#ban-off). 편집은 화면에만 있고 서버에 쓰지 않는다 */
+/* ---------- 오프라인 포트(시험용) ---------- */
+/** 서버 연결 없음 — 빈 문서 + 연결 끊김(#ban-off). 편집은 화면에만 있고 서버에 쓰지 않는다 */
 export function offlinePort(): CollabPort {
   return { open: (name, meta) => memoryPort({ conn: 'offline' }).open(name, meta, null) };
 }
 
 /* ---------- 지금 쓰는 포트 ---------- */
-let current: CollabPort = offlinePort();
-/** 화면이 여는 포트 — 406w가 실제 서버 포트로 바꾼다. 시험 · 속도 측정은 memoryPort를 끼운다 */
-export const collabPort = (): CollabPort => current;
+/** 기본 = 실제 collab 서버 포트. 처음 부를 때 만든다(가져오기만으로 WebSocket을 열지 않게 — 여는 것은 open 때) */
+let current: CollabPort | null = null;
+/** 화면이 여는 포트 — 시험 · 속도 측정은 memoryPort를 끼운다 */
+export const collabPort = (): CollabPort => (current ??= hocusPort());
 export function installCollabPort(p: CollabPort): () => void {
   const prev = current;
   current = p;

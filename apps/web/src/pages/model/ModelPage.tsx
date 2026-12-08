@@ -17,7 +17,9 @@ import { meToActor, rulesCtxFor } from '../../session/access';
 import { useToast, type ToastAction } from '../../shell/Toast';
 import { viewportWidth } from '../../shell/treeMin';
 import { useDocTitle } from '../useDocTitle';
-import { AreaFail, useAreaSystem } from '../ddl/AreaHead';
+import { AreaFail, NEED_VIEW, useAreaSystem } from '../ddl/AreaHead';
+import { authRedirect, forbiddenPath } from '../../session/authRedirect';
+import { safeReturnTo } from '../../session/returnTo';
 import { CatalogError, areasKey, useSystems } from '../system/useCatalog';
 import { josa } from '../system/areaRules';
 import { Canvas, type CanvasHandle } from './canvas/Canvas';
@@ -25,7 +27,7 @@ import { CANCELLED, layoutEngine, runLayout, type LayoutEngine } from './canvas/
 import { NodeActionsContext, type NodeActions } from './canvas/nodeCtx';
 import { PENDING, positionsOf, snap, toFlow, type Layout } from './canvas/toFlow';
 import { readCvDensity, type LodSel } from './canvas/lod';
-import { LOCAL, collabPort, docName, memoryPort, type ModelSession, type Participant } from './collabPort';
+import { LOCAL, collabPort, memoryPort, sessionName, type ModelSession, type Participant } from './collabPort';
 import { DeleteEntityDialog } from './DeleteEntityDialog';
 import { createAttrQueue, type AttrJob } from './attrQueue';
 import { activeTerm, domainOfTerm, searchDict, type DomainType } from './dictPort';
@@ -117,13 +119,15 @@ function ModelScreen({ area, system }: { area: Area; system: System }) {
   const loc = useLocation();
   const search = useMemo(() => parseModelSearch(loc.search), [loc.search]);
   const me = useMeData();
+  const api = useApi();
   const [open, setOpen] = useState<OpenDoc | null>(null);
   const perf = search.perf;
   // 세션 · 화면 값 구독 · 되돌리기를 한 effect 생명주기에서 만들고 정리한다(StrictMode 두 번 실행에도 정리된 것을 다시 쓰지 않게 — TP2406-01)
   useEffect(() => {
     const meta = { systemCode: system.code, area: area.id, ver: area.version.ver };
     const port = perf ? memoryPort({ seed: makePerfSnapshot(perf, search.rels ?? 0, area.id), perf: true }) : collabPort();
-    const s = port.open(docName(area.id, area.version.ver), meta, { id: me.id, name: me.name });
+    // 열 때 버전 상태(서버 state가 바뀌면 잠금) · 활동 요청(F-393 — 인증된 요청으로 유휴 만료를 늦춘다)
+    const s = port.open(sessionName(area.id, area.version.ver), meta, { id: me.id, name: me.name, state: area.version.state, touch: () => api.call('authGetMe', {}) });
     const um = ed.createUndo(s.doc);
     const o: OpenDoc = { session: s, view: createDocView(s.doc), um, rg: ed.remoteGuard(s.doc, um), closed: false, beforeClose: new Set() };
     setOpen(o);
@@ -349,14 +353,10 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
     setToolRaw('select');
     setHint('엔터티 이름을 입력하세요 · Enter 다음(식별자) · Esc 취소');
   };
-  const reconnect = async () => {
-    const r = await session.reconnect();
-    if (!r.n) toast('다시 연결했습니다 — 끊긴 동안 내 편집이 없어 그대로입니다', 'success');
-    else if (r.ok) toast(`다시 연결했습니다 — 끊긴 동안 내 편집 ${r.n}건을 서버에 저장했습니다`, 'success');
-    else toast(`다시 연결했지만 서버에 저장하지 못했습니다(${r.why ?? '서버 저장 실패'}) — 편집은 화면에 있습니다. [다시 시도]를 누르세요`, 'danger');
-  };
+  // [다시 연결] · [다시 시도] — 결과 토스트는 세션 사건(reconnected · saved)이 한 번만(자동 재연결과 같은 길)
+  const reconnect = () => session.reconnect();
   const retrySave = () => {
-    if (session.retry()) toast('저장했습니다', 'success');
+    session.retry();
   };
   const autoLayout = () => {
     if (!guard() || layoutBusy) return;
@@ -449,6 +449,55 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
     }
     if (add.size) setFresh(add);
   }, [items, editing, toast]);
+
+  /* ----- 세션 사건: 재연결 · 다시 저장됨 · 쓰기 거부 · 로그인 · 문서 없음(BH-model-030 · 031 · 130 · ARCH-13.1) ----- */
+  const keptRef = useRef(state.kept);
+  keptRef.current = state.kept;
+  const here = useLocation();
+  const hereRef = useRef(here.pathname + here.search);
+  hereRef.current = here.pathname + here.search;
+  useEffect(
+    () =>
+      session.onEvent((e) => {
+        const keep = keptRef.current ? '이 브라우저에 복구 사본으로 보관했습니다(마이페이지 › 복구 사본)' : '이 브라우저에도 보관하지 못했습니다 — 편집은 이 화면에만 있습니다';
+        switch (e.t) {
+          case 'reconnected':
+            if (!e.n) toast('다시 연결했습니다 — 끊긴 동안 내 편집이 없어 그대로입니다', 'info');
+            else if (e.ok) toast(`다시 연결했습니다 — 끊긴 동안의 내 편집 ${e.n}건을 서버에 저장했습니다`, 'success');
+            else toast(`다시 연결했지만 서버에 저장하지 못했습니다(${e.why ?? '서버 미저장'}) — 편집 ${e.n}건은 ${keep}${keptRef.current ? '. 새로고침하면 [비교]로 골라 적용합니다' : ''}`, 'danger');
+            return;
+          case 'saved':
+            toast('저장했습니다', 'success');
+            return;
+          case 'rejected':
+            // 목업 notSaved(2260) — 떼어 둔 편집은 다시 보내지 않는다(D-040 ②). 새로고침하면 새 문서로 서버본을 다시 받는다
+            toast(`이 편집은 화면에는 반영했지만 서버에 저장하지 못했습니다(${e.why}). ${keep} · 이력 · 감사 · 알림에는 남기지 않았습니다 — 새로고침한 뒤 다시 하세요`, 'danger', [{ label: '새로고침', fn: reload }]);
+            return;
+          case 'login': {
+            const to = authRedirect(401, { code: e.code, message: '' }, safeReturnTo(hereRef.current));
+            if (to) nav(to.to, { replace: true });
+            return;
+          }
+          case 'gone':
+            nav(forbiddenPath(NEED_VIEW, `${system.name} 모델`), { replace: true });
+            return;
+          default:
+            // fixed(서버 보정) · batch(서버 묶음) — 내용은 갱신으로 함께 와 다시 그린다. 화면 안내는 없음(확인 필요 7 · 406r · 707b)
+            return;
+        }
+      }),
+    [session],
+  );
+  // 사용자 활동 — 최대 5분에 한 번 인증된 요청으로 세션 유휴 만료를 늦춘다(F-393). 편집은 세션이 스스로 센다
+  useEffect(() => {
+    const poke = () => session.onActivity();
+    document.addEventListener('pointerdown', poke, true);
+    document.addEventListener('keydown', poke, true);
+    return () => {
+      document.removeEventListener('pointerdown', poke, true);
+      document.removeEventListener('keydown', poke, true);
+    };
+  }, [session]);
 
   /* ----- 포트 알림: 잠김 · 저장 실패(BH-model-030 · 032 ~ 035) ----- */
   const lockKey = state.lock ? `${state.lock.reason}:${state.lock.ver ?? ''}` : '';
