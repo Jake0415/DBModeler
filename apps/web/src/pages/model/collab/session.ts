@@ -285,6 +285,8 @@ export function createSession(init: SessionInit): { session: ModelSession; feed:
   /** wire로 넘기지 않은(끊김 · 차단 중) 내 편집 수 */
   let unsent = 0;
   let unsaved = 0;
+  /** review-hidden으로 끝남 — 이 세션의 제출본은 보관하지 않는다(TP2604f-02) */
+  let hiddenNow = false;
   /** 다음 갱신 메시지에 실린 내 편집 수 */
   let nextK = 1;
   /** 지금 연결에서 2단계 응답을 내보냈(또는 막았)나 — 끊긴 동안의 편집은 그 뒤에 보낸다 */
@@ -567,6 +569,16 @@ export function createSession(init: SessionInit): { session: ModelSession; feed:
       end(lockNow('area-gone'));
       return;
     }
+    if (reason === 'review-hidden') {
+      // 결재 중 열람 범위 밖(T-P2-604f · BH-model-008 · TP2604f-02) — 저장 실패가 아니라 열람 거부다. 다시 붙지 않고,
+      // 미확인 편집을 보관 대상으로 두지 않는다(held · 저장 실패 표시 없음 · keepSource null). hidden = 화면 · 복구 저장소가 제출본을 걷어 내는 신호
+      failWait(LOCK_WHY.review);
+      hiddenNow = true;
+      inflight = [];
+      unsaved = 0;
+      end({ lock: { reason: 'review' }, hidden: true, held: null, unsaved: 0, pending: 0 });
+      return;
+    }
     goOffline(reason === 'unsupported-sync-type' ? '서버 동기화 오류' : '연결 끊김');
   };
 
@@ -783,7 +795,7 @@ export function createSession(init: SessionInit): { session: ModelSession; feed:
     onEvent: (fn) => events.on(fn),
     keepSource() {
       // 복구 사본 손잡이(T-P2-406r) — 영구 저장이 증명되지 않은 편집(ui − base)과 그 기준 서버본
-      if (closed || unsaved === 0) return null;
+      if (closed || hiddenNow || unsaved === 0) return null;
       return { base: toSnapshot(base), update: state.held ?? heldNow() };
     },
     markKept(kept) {

@@ -10,7 +10,7 @@ import { meOf } from './fixtures';
 import { installFlowFakes, sampleSnapshot, useMemoryPort } from './modelFixtures';
 import { fakeVersions, meta, modelDoc, sentOf, snapshot, ver } from './modelVersionsServer';
 import { SNAP_RO, confirmHostOf, saveStateOf, snapOf } from '../src/pages/model-confirm/host';
-import { liveItems, type AttrSnap, type EntitySnap } from '@neodb/model-doc';
+import type { AttrSnap, EntitySnap } from '@neodb/model-doc';
 import { setAttr, setEntityDesc } from '../src/pages/model/edits';
 import type { SessionState } from '../src/pages/model/collabPort';
 
@@ -56,11 +56,12 @@ const EMP: EntitySnap = { id: 'e-emp', name: '사원', phys: 'EMP', desc: '', re
 const clean = (extra: EntitySnap[] = []) =>
   sampleSnapshot({ entities: [CUST, ...extra], relations: [], views: [{ id: 'all', name: '전체', imp: null, pos: [{ entity: 'e-cust', x: 40, y: 40 }, ...extra.map((e, i) => ({ entity: e.id, x: 400 + i * 300, y: 40 }))] }] });
 
-async function open(path: string, who = 'tmod', seed = clean()) {
+async function open(path: string, who = 'tmod', seed = clean(), tweak?: (fv: ReturnType<typeof versionsFor>) => void) {
   const mp = useMemoryPort({ seed });
   restores.push(mp.restore);
   const cat = fakeCatalog(meOf(who), [ERP], [A1]);
   const fv = versionsFor(who);
+  tweak?.(fv);
   // 모델 버전 · 사본 · 결재 문서는 버전 서버, 그 밖(영역 · 시스템 · 사전)은 catalog
   const responder: Responder = async (url, init) => {
     const p = new URL(url, 'http://x').pathname;
@@ -262,11 +263,13 @@ describe('/model 화면에 꽂음(S-25 ① ④)', () => {
     await waitFor(() => expect($('#ban-lock')).not.toBeNull());
     expect($('#b-undo')!.getAttribute('aria-disabled')).toBe('true');
     expect(screen.getByRole('button', { name: /엔터티/ }).getAttribute('aria-disabled')).toBe('true');
-    const before = liveItems(fv.control.session!.doc).entities.map((e) => e.id);
-    fireEvent.click($('#n-e-cust')!);
+    // T-P2-604f: 캔버스는 사본 본문(사원 e1)을 그린다 — 작업본(고객)은 열지 않음
+    expect(fv.control.session).toBeNull();
+    expect($('#n-e-cust')).toBeNull();
+    fireEvent.click($('#n-e1')!);
     fireEvent.keyDown($('#cv')!, { key: 'Delete' });
     await waitFor(() => expect([...document.querySelectorAll('#toasts .toast .tx')].map((t) => t.textContent)).toContain(SNAP_RO));
-    expect(liveItems(fv.control.session!.doc).entities.map((e) => e.id)).toEqual(before);
+    expect($('#n-e1')).not.toBeNull();
   });
   it('[TP2603w-02] 같은 영역에서 사본 주소로 옮기면 열린 PN-38을 닫는다', async () => {
     await open('/model?area=a1', 'tmod');
@@ -281,5 +284,60 @@ describe('/model 화면에 꽂음(S-25 ① ④)', () => {
     await open('/model?area=a1&snap=', 'tmod');
     await waitFor(() => expect($('#ban-lock')?.className).toContain('danger'));
     expect($('#ban-lock')!.textContent).toContain('작업본을 대신 보여 주지 않습니다');
+  });
+});
+
+// T-P2-604f — S-06 ③ · ⑦ 결함: 캔버스가 사본 본문을 그림 · 결재 중 열람 범위 밖이 되면 제출본(공동 편집 문서)을 내려놓음
+describe('사본 그리기 · 결재 중 숨김 전환(T-P2-604f)', () => {
+  const memo = (id: string, text: string) => ({ id, text, view: null, x: 600, y: 300, imp: null });
+  const memoTexts = () => [...document.querySelectorAll<HTMLTextAreaElement>('.memo textarea')].map((t) => t.value);
+  const rel = { id: 'r1', from: 'e1', to: 'e2', kind: 'nonid', name: '소속', card: '1:N', opt: 'N', onDelete: 'restrict', imp: null, fk: [] };
+  const dept = { id: 'e2', name: '부서', phys: 'TB_DEPT', desc: '', ref: null, imp: null, attrs: [{ id: 'a21', name: '부서코드', phys: 'DEPT_CD', type: 'V', len: 10, scale: null, pk: true, nn: true, dom: null, desc: '', imp: null }] };
+  /** v2 확정본 사본 — 사원 · 부서 · 관계 · 메모 */
+  const v2Body = (b: Record<string, unknown>) => ({ ...b, entities: [...(b.entities as unknown[]), dept], relations: [rel], memos: [memo('m-v2', 'v2-확정본-메모')] });
+
+  it('[BH-model-004][T-P2-604f] ?snap=<확정 문서> — 캔버스가 사본 본문(엔터티 · 관계 · 메모)을 그리고 작업본 내용은 없음', async () => {
+    const seed = { ...clean(), memos: [memo('m-work', '작업본-메모')] };
+    await open(`/model?area=a1&snap=${DOC2}`, 'tmod', seed, (fv) => {
+      fv.snapshots[0]!.snap.body = v2Body(fv.snapshots[0]!.snap.body);
+    });
+    await waitFor(() => expect(memoTexts()).toEqual(['v2-확정본-메모']));
+    expect($('#n-e1')).not.toBeNull();
+    expect($('#n-e2')).not.toBeNull();
+    expect($('#n-e-cust')).toBeNull();
+    expect(document.querySelectorAll('#world .react-flow__edge').length).toBe(1);
+  });
+
+  it('[BH-model-008][T-P2-604f] 열린 작업본 화면이 결재 중 열람 범위 밖이 되면(잠금) — 제출본 내용을 내려놓고 마지막 확정본(v2)만 조회 전용', async () => {
+    const seed = { ...clean(), memos: [memo('m-sub', '제출본-메모')] };
+    const fv = await open('/model?area=a1', 'taud', seed, (f) => {
+      f.snapshots[0]!.snap.body = v2Body(f.snapshots[0]!.snap.body);
+    });
+    await waitFor(() => expect(memoTexts()).toEqual(['제출본-메모']));
+    // tmod가 확정 신청 — 이 사람에게는 v3 사본이 보이지 않음(snapshot null) · 서버는 공동 편집 연결을 닫음(잠금)
+    fv.versions[0] = ver({ ver: 3, baseVer: 2, state: 'review', docId: null, snapshot: null });
+    act(() => fv.control.lock('review'));
+    await waitFor(() => expect($('#ver')!.textContent).toBe('v2 확정본'));
+    await waitFor(() => expect(memoTexts()).toEqual(['v2-확정본-메모']));
+    expect($('#ban-lock')!.textContent).toContain('마지막 확정본 v2을 조회 전용으로 보여 줍니다');
+    // 제출본 내용이 화면 상태 · DOM에 남지 않음
+    expect(document.body.innerHTML).not.toContain('제출본-메모');
+    expect($('#n-e-cust')).toBeNull();
+    expect($('#n-e1')).not.toBeNull();
+    // 공동 편집 문서는 닫힘 — 늦게 온 갱신도 화면에 오지 않음
+    act(() => fv.control.remote((doc) => setEntityDesc(doc, 'e-cust', '늦은 갱신')));
+    expect(document.body.innerHTML).not.toContain('늦은 갱신');
+  });
+
+  it('[BH-model-008][T-P2-604f] 확정본이 없으면 빈 캔버스 — 작업본으로 대신하지 않음', async () => {
+    const seed = { ...clean(), memos: [memo('m-sub', '제출본-메모')] };
+    const fv = await open('/model?area=a1', 'taud', seed);
+    await waitFor(() => expect(memoTexts()).toEqual(['제출본-메모']));
+    fv.versions.splice(0, fv.versions.length, ver({ ver: 3, baseVer: null, state: 'review', docId: null, snapshot: null }));
+    fv.latestConfirmed = null;
+    act(() => fv.control.lock('review'));
+    await waitFor(() => expect($('#ver')!.textContent).toBe('열람 제한'));
+    await waitFor(() => expect(memoTexts()).toEqual([]));
+    expect($('#n-e-cust')).toBeNull();
   });
 });
