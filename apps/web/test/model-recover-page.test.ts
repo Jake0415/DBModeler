@@ -1,0 +1,739 @@
+// @vitest-environment jsdom
+// T-P2-406r 화면 — 복구 사본 보관 · 이동 가로채기 · 복구 띠 · 보관본 비교 · 지운 항목 · 가져오기 취소 · 작업본 기록 · 권한(9계정 꼴).
+import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import * as Y from 'yjs';
+import { deleteEntity, liveItems, type Snapshot } from '@neodb/model-doc';
+import { renderApp } from './render';
+import { area, fakeCatalog, sys } from './catalogServer';
+import { meOf } from './fixtures';
+import { installFlowFakes, resetFlowSize, sampleSnapshot, useMemoryPort } from './modelFixtures';
+import { fakeImports, histEntry } from './modelImportServer';
+import type { MemoryPortOptions } from '../src/pages/model/collabPort';
+import { createRecoverStore, installRecoverStore, memoryKv, recoveryKey, type RecoverStore } from '../src/pages/model/recover/store';
+import { installCheckpointPort, memoryCheckpointPort } from '../src/pages/model/history/checkpointPort';
+
+beforeAll(() => installFlowFakes());
+let restores: Array<() => void> = [];
+afterEach(() => {
+  cleanup();
+  resetFlowSize();
+  restores.forEach((r) => r());
+  restores = [];
+  localStorage.clear();
+  sessionStorage.clear();
+});
+
+const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySelector<T>(s);
+const $$ = (s: string) => [...document.querySelectorAll<HTMLElement>(s)];
+const loc = () => screen.getByTestId('location').textContent;
+const toasts = () => $$('#toasts .toast .tx').map((t) => t.textContent ?? '');
+const ERP = sys({ code: 'ERP', name: '통합ERP' });
+const A1 = (state: 'edit' | 'review' = 'edit') => area({ id: 'a1', name: '인사관리', systemCode: 'ERP', version: { ver: 3, state, baseVer: 2, rev: 1 } as never });
+const clone = (s: Snapshot): Snapshot => JSON.parse(JSON.stringify(s)) as Snapshot;
+const DAY = 864e5;
+
+type Opts = { port?: MemoryPortOptions; state?: 'edit' | 'review'; kvFail?: boolean; imports?: (f: ReturnType<typeof fakeImports>) => void; seedStore?: (st: RecoverStore) => Promise<void> };
+async function open(path: string, who = 'tmod', o: Opts = {}) {
+  const kv = memoryKv();
+  const store = createRecoverStore(kv, { loadId: 'T' });
+  restores.push(installRecoverStore(store));
+  await o.seedStore?.(store);
+  const mp = useMemoryPort({ seed: sampleSnapshot(), ...o.port });
+  restores.push(mp.restore);
+  const cat = fakeCatalog(meOf(who), [ERP], [A1(o.state)]);
+  const imp = fakeImports(cat.responder);
+  o.imports?.(imp);
+  const view = renderApp(path, imp.responder);
+  await waitFor(() => expect($('#world .react-flow__node') ?? $('#cv-start')).toBeTruthy());
+  await act(async () => {
+    await store.ready();
+  });
+  return { view, control: mp.control, kv, store, imp, doc: () => mp.control.session!.doc };
+}
+const edit = (doc: Y.Doc, desc: string) => act(() => doc.transact(() => (doc.getMap('entities').get('e-cust') as Y.Map<unknown>).set('desc', desc)));
+const more = () => fireEvent.click(screen.getByRole('button', { name: '더 보기' }));
+
+
+describe('복구 사본 보관 · 이동 가로채기', () => {
+  it('[BH-model-503][ERD-C] 끊김 중 편집 2건 → 이동 = 보관 · 묻지 않고 이동 · 다음 화면 토스트 n=2', async () => {
+    const { control, view, store, doc } = await open('/model?area=a1');
+    act(() => control.setConn('offline'));
+    edit(doc(), '하나');
+    edit(doc(), '둘');
+    await waitFor(() => expect($('#savest')!.textContent).toBe('브라우저에 보관됨 · 연결 끊김'));
+    expect($('#ban-off')!.textContent).toContain('이 브라우저에 복구 사본으로 보관합니다');
+    await view.go('/mypage');
+    await waitFor(() => expect(loc()).toBe('/mypage'));
+    await waitFor(() => expect(toasts()).toContain('서버에 저장되지 않은 편집 2건을 이 브라우저에 보관했습니다 — 보관 위치: 마이페이지 › 복구 사본(인사관리 · v3)'));
+    const L = await store.list('tmod', 'a1');
+    expect(L).toHaveLength(1);
+    expect(L[0]!.copy.entities.find((e) => e.id === 'e-cust')!.desc).toBe('둘');
+    expect(L[0]!.base.entities.find((e) => e.id === 'e-cust')!.desc).toBe('고객 기본');
+  });
+
+  it('[BH-model-504] 보관도 실패 → 이동 안 함 · 확인 창 · [머무르기] 초점 복귀 · [다시 시도] 안내 · [버리고 이동]', async () => {
+    const { control, view, kv, doc } = await open('/model?area=a1');
+    kv.fail = true;
+    act(() => control.setConn('offline'));
+    edit(doc(), '하나');
+    await view.go('/mypage');
+    await waitFor(() => expect(screen.getByRole('alertdialog')).toBeTruthy());
+    expect(loc()).toBe('/model?area=a1');
+    expect($('#lv-t')!.textContent).toBe('저장 안 된 편집을 두고 이동');
+    expect($('#lv-d')!.textContent).toBe('마이페이지(으)로 가려고 합니다. 서버에 저장하지 못했고 이 브라우저에도 보관하지 못했습니다(연결 끊김). 지금 떠나면 이 화면의 편집 1건이 사라집니다.');
+    expect(document.activeElement).toBe($('#lv-stay'));
+    // 초점은 창 안에서만
+    fireEvent.keyDown($('#lv-stay')!, { key: 'Tab' });
+    expect(document.activeElement).toBe($('#lv-go'));
+    fireEvent.click($('#lv-retry')!);
+    await waitFor(() => expect($('#lv-msg')!.textContent).toBe('다시 해 봤지만 서버 저장도 브라우저 보관도 되지 않았습니다'));
+    fireEvent.keyDown($('#lv-stay')!, { key: 'Escape' });
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(loc()).toBe('/model?area=a1');
+    // 다시 이동 → [버리고 이동]
+    await view.go('/mypage');
+    await waitFor(() => expect($('#lv-go')).toBeTruthy());
+    fireEvent.click($('#lv-go')!);
+    await waitFor(() => expect(loc()).toBe('/mypage'));
+  });
+
+  it('[BH-model-503] 서버 저장이 확인된 편집뿐이면 묻지 않고 그대로 이동(보관본 없음)', async () => {
+    const { view, store, doc } = await open('/model?area=a1');
+    edit(doc(), '저장됨');
+    await view.go('/mypage');
+    await waitFor(() => expect(loc()).toBe('/mypage'));
+    expect(await store.list('tmod')).toEqual([]);
+    expect(toasts().some((t) => t.includes('보관했습니다'))).toBe(false);
+  });
+
+  it('[BH-model-130][ERD-C] 재연결 뒤 ACK = 보관본 지움 · 1738 꼬리', async () => {
+    const { control, store, doc } = await open('/model?area=a1');
+    act(() => control.setConn('offline'));
+    edit(doc(), '하나');
+    await waitFor(async () => expect(await store.list('tmod')).toHaveLength(1));
+    fireEvent.click(screen.getByRole('button', { name: '다시 연결' }));
+    await waitFor(() => expect(toasts()).toContain('다시 연결했습니다 — 끊긴 동안의 내 편집 1건을 서버에 저장했습니다 · 이 탭의 브라우저 보관본은 지웠습니다'));
+    expect(await store.list('tmod')).toEqual([]);
+    expect($('#savest')!.textContent).toMatch(/^저장됨\(서버\)/);
+  });
+
+  it('[F-031] 편집하지 않은 채 끊겨도 빈 보관본을 만들지 않는다', async () => {
+    const { control, store } = await open('/model?area=a1');
+    act(() => control.setConn('offline'));
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(await store.list('tmod')).toEqual([]);
+    expect($('#savest')!.textContent).not.toContain('보관됨');
+  });
+
+  it('[BH-model-034][ERD-C] 권한 회수 중 미저장 편집 = 보관됨 · 잠금 토스트의 보관 갈래', async () => {
+    const { control, store, doc } = await open('/model?area=a1');
+    act(() => control.setConn('offline'));
+    edit(doc(), '잠김 전');
+    await waitFor(() => expect($('#savest')!.textContent).toBe('브라우저에 보관됨 · 연결 끊김'));
+    act(() => control.lock('revoked'));
+    await waitFor(() => expect(toasts()).toContain('편집 권한이 회수되어 이 탭의 편집은 서버에 저장하지 않았습니다 — 이 브라우저에 복구 사본으로 보관했습니다(마이페이지 › 복구 사본)'));
+    expect($('#savest')!.textContent).toBe('브라우저에 보관됨 · 권한 변경');
+    expect(await store.list('tmod')).toHaveLength(1);
+  });
+});
+
+describe('복구 띠 · 보관본 비교', () => {
+  const base = sampleSnapshot();
+  const mine = () => {
+    const c = clone(base);
+    c.entities[0]!.desc = '보관본 설명';
+    return c;
+  };
+  const seed = (copy: Snapshot, o: { at?: number; why?: string; ver?: number } = {}) => async (st: RecoverStore) => {
+    const s = createRecoverStore(kvOf(st), { loadId: 'OTHER', now: () => o.at ?? Date.now() });
+    await s.save({ user: 'tmod', area: 'a1', areaName: '인사관리', ver: o.ver ?? 3, why: o.why ?? '연결 끊김', base, copy, update: new Uint8Array([1]) });
+  };
+  // 시험 저장소는 같은 메모리 어댑터를 쓴다 — open이 만든 저장소의 어댑터로 다른 탭의 사본을 넣는다
+  const kvs = new WeakMap<RecoverStore, ReturnType<typeof memoryKv>>();
+  const kvOf = (st: RecoverStore) => kvs.get(st)!;
+  async function openWith(path: string, copy: Snapshot | null, o: Opts & { at?: number; serverSeed?: Snapshot } = {}) {
+    const kv = memoryKv();
+    const store = createRecoverStore(kv, { loadId: 'T' });
+    kvs.set(store, kv);
+    if (copy) await seed(copy, { at: o.at })(store);
+    restores.push(installRecoverStore(store));
+    const mp = useMemoryPort({ seed: o.serverSeed ?? sampleSnapshot(), ...o.port });
+    restores.push(mp.restore);
+    const cat = fakeCatalog(meOf('tmod'), [ERP], [A1(o.state)]);
+    const view = renderApp(path, cat.responder);
+    await waitFor(() => expect($('#world .react-flow__node')).toBeTruthy());
+    return { view, store, control: mp.control, doc: () => mp.control.session!.doc };
+  }
+
+  it('[BH-model-505][Q-S2][BH-model-524] 서버본 그대로(ok) = 띠 문구 · [적용] 바로 · 저장 뒤 보관본 삭제 · 머리 ‘보관본 있음’', async () => {
+    const { store, doc } = await openWith('/model?area=a1', mine());
+    await waitFor(() => expect($('#ban-rec')).toBeTruthy());
+    expect($('#ban-rec-t')!.textContent).toMatch(/^서버에 저장되지 않은 편집이 이 브라우저에 있습니다\(\d+\/\d+ \d\d:\d\d · 바뀐 항목 1개 · 연결 끊김\) — \[적용\]하면 그 편집으로 이어집니다$/);
+    expect($('#savest')!.textContent).toMatch(/ · 보관본 있음$/);
+    expect(['#rec-cmp', '#rec-apply', '#rec-del', '#rec-view'].every((s) => $(s))).toBe(true);
+    fireEvent.click($('#rec-apply')!);
+    await waitFor(() => expect(toasts()).toContain('보관본에서 1개 항목을 옮겨 서버에 저장했습니다 — 보관본은 지웠습니다'));
+    expect(liveItems(doc()).entities.find((e) => e.id === 'e-cust')!.desc).toBe('보관본 설명');
+    expect(await store.list('tmod')).toEqual([]);
+    await waitFor(() => expect($('#ban-rec')).toBeNull());
+  });
+
+  it('[BH-model-505][Q-S3][BH-model-506][BH-model-524] 서버본이 바뀜(changed) = [적용] 없음 · 비교 창 행 수 = 띠 숫자 · 양쪽 다 바뀜 기본 해제 · 고른 것만 적용', async () => {
+    const copy = mine();
+    copy.entities[2]!.name = '상품(내 것)';
+    const server = clone(base);
+    server.entities[2]!.name = '상품(동료)';
+    const { store, doc } = await openWith('/model?area=a1', copy, { serverSeed: server });
+    await waitFor(() => expect($('#ban-rec')).toBeTruthy());
+    expect($('#ban-rec-t')!.textContent).toContain('바뀐 항목 2개');
+    expect($('#ban-rec-t')!.textContent).toContain('그 사이 서버본이 바뀌어 바로 적용하지 않습니다 — [비교]에서 항목을 골라 적용하세요');
+    expect($('#rec-apply')).toBeNull();
+    fireEvent.click($('#rec-cmp')!);
+    expect($('#rc-t')!.textContent).toMatch(/^보관본 비교 — .* · v3 보관본 ↔ 지금 서버본 v3$/);
+    expect($$('#rc-rows tbody tr')).toHaveLength(2);
+    const both = $('tr[data-key="E:e-prod"]')!;
+    expect(both.textContent).toContain('양쪽 다 바뀜');
+    expect(both.textContent).toContain('서버: 상품(동료)');
+    expect(both.querySelector<HTMLInputElement>('input')!.checked).toBe(false);
+    expect($('tr[data-key="E:e-cust"] input')!.matches(':checked')).toBe(true);
+    let n = 0;
+    doc().on('update', () => (n += 1));
+    fireEvent.click($('#rc-ok')!);
+    await waitFor(() => expect(toasts()).toContain('보관본에서 1개 항목을 옮겨 서버에 저장했습니다 — 남은 1개 항목은 보관본에 그대로 있습니다'));
+    expect(n).toBe(1);
+    const s = liveItems(doc());
+    expect(s.entities.find((e) => e.id === 'e-cust')!.desc).toBe('보관본 설명');
+    expect(s.entities.find((e) => e.id === 'e-prod')!.name).toBe('상품(동료)');
+    expect((await store.list('tmod'))[0]!.n).toBe(1);
+  });
+
+  it('[BH-model-524][BH-model-506] 새 엔터티 행을 빼면 딸린 속성 행도 빠지고 이유가 창에 보인다', async () => {
+    const copy = clone(base);
+    copy.entities.push({ id: 'e-new', name: '배송', phys: 'DLV', desc: '', ref: null, imp: null, attrs: [{ id: 'a-dno', name: '배송번호', phys: 'DLV_NO', type: 'V', len: 10, scale: null, pk: true, nn: true, dom: null, desc: '', imp: null }] });
+    await openWith('/model?area=a1', copy);
+    await waitFor(() => expect($('#rec-cmp')).toBeTruthy());
+    fireEvent.click($('#rec-cmp')!);
+    fireEvent.click($('tr[data-key="E:e-new"] input')!);
+    expect($('tr[data-key="A:e-new:a-dno"] input')!.matches(':checked')).toBe(false);
+    expect($('#rc-msg')!.textContent).toBe('‘배송’에 딸림 — 함께 남김');
+    fireEvent.click($('#rc-ok')!);
+    expect($('#rc-msg')!.textContent).toBe('옮길 항목을 고르세요');
+  });
+
+  it('[BH-model-505][BH-model-507] 잠긴 버전(결재 중) = [적용] 없음 · ?recover=1이면 비교 창 바로 · 비교만', async () => {
+    const { store } = await openWith('/model?area=a1&recover=1', mine(), { state: 'review' });
+    await waitFor(() => expect($('#rc-t')).toBeTruthy());
+    expect($('#ban-rec-t')!.textContent).toContain('v3은 결재 중이거나 잠겨 적용할 수 없습니다 — 지금 버전(v3)과 비교해 항목별로 옮길 수 있습니다');
+    expect($('#rec-apply')).toBeNull();
+    expect($('#rc-ok')).toBeNull();
+    expect($$('#rc-rows input')).toHaveLength(0);
+    expect(await store.list('tmod')).toHaveLength(1);
+  });
+
+  it('[BH-model-511][Q-S2] 열 때 만료(30일 지남) 보관본 정리 — 띠 없음', async () => {
+    const { store } = await openWith('/model?area=a1', mine(), { at: Date.now() - 31 * DAY });
+    await waitFor(async () => expect(await store.list('tmod')).toEqual([]));
+    expect($('#ban-rec')).toBeNull();
+  });
+
+  it('[BH-model-505] [버리기] = 지웠을 때만 ‘버렸습니다’ + [되살리기]', async () => {
+    const { store } = await openWith('/model?area=a1', mine());
+    await waitFor(() => expect($('#rec-del')).toBeTruthy());
+    fireEvent.click($('#rec-del')!);
+    await waitFor(() => expect(toasts().some((t) => /^브라우저에 보관한 편집\(.* · 바뀐 항목 1개\)을 버렸습니다$/.test(t))).toBe(true));
+    expect(await store.list('tmod')).toEqual([]);
+    fireEvent.click(screen.getByRole('button', { name: '되살리기' }));
+    await waitFor(async () => expect(await store.list('tmod')).toHaveLength(1));
+  });
+
+  it('[BH-model-505] 다른 사용자의 보관본은 보이지 않는다', async () => {
+    const kv = memoryKv();
+    const store = createRecoverStore(kv, { loadId: 'T' });
+    await createRecoverStore(kv, { loadId: 'U2' }).save({ user: 'tbiz', area: 'a1', areaName: '인사관리', ver: 3, why: '연결 끊김', base, copy: mine(), update: new Uint8Array() });
+    restores.push(installRecoverStore(store));
+    const mp = useMemoryPort({ seed: sampleSnapshot() });
+    restores.push(mp.restore);
+    renderApp('/model?area=a1', fakeCatalog(meOf('tmod'), [ERP], [A1()]).responder);
+    await waitFor(() => expect($('#world .react-flow__node')).toBeTruthy());
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 10));
+    });
+    expect($('#ban-rec')).toBeNull();
+    expect(kv.data.has(recoveryKey('tbiz', 'a1', 3, 'U2'))).toBe(true);
+  });
+});
+
+describe('지운 항목', () => {
+  const trashed = (doc: Y.Doc) => {
+    deleteEntity(doc, 'e-prod', { by: 'tmod', at: '2026-12-08T01:00:00.000Z', grp: 'g1' });
+    deleteEntity(doc, 'e-cust', { by: 'u-x', at: '2026-12-08T02:00:00.000Z', grp: 'g2' });
+  };
+  it('[BH-model-514][BH-model-515][F-035][W-2] 더 보기 › 지운 항목 = 묶음 2개 · [되살리기] = 같은 id · 캔버스 즉시 갱신 · 끝이 지워진 관계는 이유 토스트', async () => {
+    const { doc } = await open('/model?area=a1');
+    act(() => {
+      const d = doc();
+      d.transact(() => trashed(d));
+      deleteEntity(d, 'e-ord', { by: 'tmod', grp: 'g3' });
+    });
+    more();
+    expect($('#mi-trash-n')!.textContent).toBe('3묶음');
+    fireEvent.click($('#mi-trash')!);
+    expect($('#pn-work')).toBeTruthy();
+    const rows = $$('#wk-trash .wk-row');
+    expect(rows.map((r) => r.querySelector('b')!.textContent)).toEqual(['엔터티 삭제 · 주문', '엔터티 삭제 · 고객', '엔터티 삭제 · 상품']);
+    expect(rows[1]!.textContent).toContain('엔터티 1 · 관계 1');
+    expect(rows[1]!.textContent).toContain('다른 사용자');
+    expect(rows[2]!.textContent).toContain('나');
+    expect($('#n-e-cust')).toBeNull();
+    fireEvent.click(rows[1]!.querySelector('[data-wtr]')!);
+    await waitFor(() => expect($('#n-e-cust')).toBeTruthy());
+    expect(toasts()).toContain('엔터티 삭제 · 고객 — 1개 항목을 같은 id로 되살렸습니다 · 1개는 되살리지 못했습니다(끝 엔터티가 지워진 관계)');
+    // 끝이 지워진 관계는 그 묶음에 남는다(되살리지 못한 것)
+    expect($$('#wk-trash .wk-row').map((r) => r.querySelector('b')!.textContent)).toEqual(['엔터티 삭제 · 주문', '관계 삭제 · 주문하다', '엔터티 삭제 · 상품']);
+    expect($('#wk-trash')!.textContent).not.toContain('완전히 지우기');
+  });
+
+  it('[BH-model-514] 없으면 ‘지운 항목이 없습니다’ · ?trash로 바로 열림', async () => {
+    await open('/model?area=a1&trash=1');
+    expect($('#pn-work')).toBeTruthy();
+    expect($('#wk-trash')!.textContent).toContain('지운 항목이 없습니다');
+  });
+
+  it('[BH-model-523][F-025][model.view] 결재 중 = 흐리게 + 이유 · 역할 없음(tview) = 버튼 숨김 · 목록은 보임', async () => {
+    const r1 = await open('/model?area=a1&trash=1', 'tmod', { state: 'review' });
+    act(() => r1.doc().transact(() => deleteEntity(r1.doc(), 'e-prod', { by: 'tmod', grp: 'g1' })));
+    expect($('#wk-why')!.textContent).toBe('결재 중에는 되돌릴 수 없습니다 — 신청을 회수한 뒤 하세요 — 목록과 비교는 볼 수 있습니다.');
+    const b = $('[data-wtr]')!;
+    expect(b.getAttribute('aria-disabled')).toBe('true');
+    fireEvent.click(b);
+    expect(toasts()).toContain('결재 중에는 되돌릴 수 없습니다 — 신청을 회수한 뒤 하세요');
+    expect($('#n-e-prod')).toBeNull();
+    cleanup();
+    const r2 = await open('/model?area=a1&trash=1', 'tview');
+    act(() => r2.doc().transact(() => deleteEntity(r2.doc(), 'e-prod', { by: 'tmod', grp: 'g1' })));
+    expect($$('#wk-trash .wk-row')).toHaveLength(1);
+    expect($('[data-wtr]')).toBeNull();
+    expect($('#wk-whybox')!.textContent).toBe('');
+    more();
+    expect($('#mi-trash')).toBeNull();
+    expect($('#mi-impundo')).toBeNull();
+  });
+});
+
+describe('가져오기 취소', () => {
+  // 계약에 버전이 오면(현재 버전 묶음) — ver 칸이 있는 이력만 취소 대상(TP2406r-08)
+  const verEntry = (o: Parameters<typeof histEntry>[0] = {}) => ({ ...histEntry(o), ver: 3 }) as ReturnType<typeof histEntry>;
+  it('[BH-model-517][BH-model-518][W-1] 띠 · dryRun 목록(가져온 뒤 고침 기본 남김 · 지움 · 다시 가져옴 못 고름) · 두 번 눌러 실행', async () => {
+    const { imp } = await open('/model?area=a1', 'tmod', {
+      imports: (f) => {
+        f.history = [verEntry({ id: 'imp-1', tables: 3, fileName: '인사.xlsx' })];
+        f.undoPlan = { areaDeleted: false, changeBatchId: null, dryRun: true, relations: 1, remove: 2, seq: 7, edited: [
+          { at: '2026-12-08T02:00:00.000Z', by: 'u2', byName: '박설계', itemId: 'e-x', name: '사원', removed: false },
+          { at: '2026-12-08T02:00:00.000Z', by: 'u2', byName: '박설계', itemId: 'e-y', name: '부서', removed: true },
+        ] };
+      },
+    });
+    await waitFor(() => expect($('#ban-imp')).toBeTruthy());
+    expect($('#ban-imp-t')!.textContent).toMatch(/^모델 엑셀 가져오기 · .* — 엔터티 3개가 남아 있습니다\(인사\.xlsx\)\. 잘못 가져왔으면 이 가져오기가 만든 것만 되돌릴 수 있습니다 — 이 버전 확정 전까지, 다른 편집을 한 뒤에도\.$/);
+    fireEvent.click($('#imp-undo')!);
+    await waitFor(() => expect($('#iu-sum')).toBeTruthy());
+    expect($('#iu-sum')!.textContent).toBe('가져온 그대로 — 지울 것 2 · 함께 지워지는 관계 1');
+    expect($('[data-iu="e-x"]')!.matches(':checked')).toBe(false);
+    expect($('[data-iu="e-y"]')!.matches(':disabled')).toBe(true);
+    fireEvent.click($('[data-iu="e-x"]')!);
+    fireEvent.click($('#iu-ok')!);
+    expect($('#iu-ok')!.textContent).toBe('한 번 더 눌러 가져오기 취소');
+    expect(imp.sent.filter((s) => s.op === 'undo')).toHaveLength(1);
+    fireEvent.click($('#iu-ok')!);
+    await waitFor(() => expect(toasts()).toContain('가져오기 취소 — 엔터티 2개 · 관계 1개를 지운 항목으로 보냈습니다 · 지운 항목에서 같은 id로 되살릴 수 있습니다'));
+    const run = imp.sent.filter((s) => s.op === 'undo')[1]!;
+    expect(run.body).toEqual({ dryRun: false, seq: 7, alsoRemove: ['e-x'] });
+    expect(run.ifMatch).toBe('5');
+    expect($('#iu-t')).toBeNull();
+  });
+
+  it('[BH-model-518][W-1] 403(서버 재검사) = 토스트 이유 · 창 닫힘 · [닫기] 띠 안내', async () => {
+    await open('/model?area=a1', 'tmod', {
+      imports: (f) => {
+        f.history = [verEntry()];
+        f.queue.undo = [{ status: 403, body: { code: 'FORBIDDEN_ROLE', message: '권한이 없습니다. 이 작업을 할 수 없습니다. 관리자에게 문의하세요' } }];
+      },
+    });
+    await waitFor(() => expect($('#imp-undo')).toBeTruthy());
+    fireEvent.click($('#imp-undo')!);
+    await waitFor(() => expect(toasts()).toContain('권한 · 결재 상태가 바뀌어 되돌릴 수 없습니다(편집 권한 회수 · 확정 신청 · 잠금) — 모델에서 직접 고치세요.'));
+    expect($('#iu-t')).toBeNull();
+    fireEvent.click($('#imp-hide')!);
+    expect($('#ban-imp')).toBeNull();
+    expect(toasts()).toContain('안내를 닫았습니다 — 더 보기 › 가져오기 취소에서 언제든 할 수 있습니다');
+  });
+
+  it('[BH-model-517][BH-model-523] 결재 중 = 띠 없음 · 더 보기 가져오기 취소 흐리게 + 이유', async () => {
+    await open('/model?area=a1', 'tmod', { state: 'review', imports: (f) => (f.history = [verEntry()]) });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 10));
+    });
+    expect($('#ban-imp')).toBeNull();
+    more();
+    await waitFor(() => expect($('#mi-impundo-t')!.textContent).toMatch(/^가져오기 취소\(.* · 2개\)…$/));
+    expect($('#mi-impundo')!.getAttribute('aria-disabled')).toBe('true');
+    expect($('#mi-impundo-why')!.textContent).toBe(', 사용할 수 없음: 결재 중에는 되돌릴 수 없습니다 — 신청을 회수한 뒤 하세요');
+  });
+});
+
+describe('작업본 기록(포트 · 가짜 서버)', () => {
+  it('[BH-model-519] 실제 포트가 없으면 작업본 기록 메뉴 · 탭을 숨긴다(계약 없음)', async () => {
+    await open('/model?area=a1&trash=1');
+    expect($('#wk-tab-cps')).toBeNull();
+    more();
+    expect($('#mi-work')).toBeNull();
+    expect($('#mi-trash')).toBeTruthy();
+  });
+
+  it('[BH-model-519][BH-model-520][BH-model-521][BH-model-522][W-4][W-5] 시점 목록 · 비교 행 · 고른 항목 되돌리기 · 전체 되돌리기 두 번 확인', async () => {
+    const cp = sampleSnapshot();
+    const port = memoryCheckpointPort([
+      { id: 'c1', kind: 'before_import', at: '2026-12-08T01:00:00.000Z', by: 'tmod', byName: '시험 모델러', label: '엑셀 가져오기 직전', doc: cp },
+      { id: 'c0', kind: 'confirmed', at: null, by: null, byName: null, label: 'v2 확정본', doc: cp },
+    ]);
+    restores.push(installCheckpointPort(port));
+    const { doc } = await open('/model?area=a1');
+    act(() => {
+      const d = doc();
+      deleteEntity(d, 'e-prod', { by: 'tmod', grp: 'gx' });
+      d.transact(() => (d.getMap('entities').get('e-cust') as Y.Map<unknown>).set('name', '고객(지금)'));
+    });
+    more();
+    fireEvent.click($('#mi-work')!);
+    await waitFor(() => expect($$('#wk-cps .wk-row:not(.wk-w2)')).toHaveLength(2));
+    const rows = $$('#wk-cps .wk-row:not(.wk-w2)');
+    expect(rows[0]!.textContent).toContain('가져오기 직전');
+    expect(rows[0]!.textContent).toContain('엔터티 3 · 속성 5 · 관계 1');
+    expect(rows[1]!.textContent).toContain('v2 확정본');
+    expect($('#wk-name')!.getAttribute('aria-disabled')).toBe('true');
+    fireEvent.click(rows[0]!.querySelector('[data-wcp]')!);
+    await waitFor(() => expect($('#rc-t')).toBeTruthy());
+    expect($('#rc-t')!.textContent).toBe('시점 비교 — ‘엑셀 가져오기 직전’ ↔ 지금 작업본 v3');
+    expect($('tr[data-key="E:e-prod"]')!.textContent).toContain('되살아남');
+    expect($('tr[data-key="E:e-cust"]')!.textContent).toContain('값 되돌림');
+    // 고른 항목만
+    fireEvent.click($('tr[data-key="E:e-cust"] input')!);
+    fireEvent.click($('#rc-ok')!);
+    await waitFor(() => expect(toasts().some((t) => t.startsWith('시점으로 되돌리기 — 1개 항목을 ‘엑셀 가져오기 직전’ 시점 값으로 고쳤습니다'))).toBe(true));
+    expect(liveItems(doc()).entities.map((e) => e.id)).toContain('e-prod');
+    expect(liveItems(doc()).entities.find((e) => e.id === 'e-cust')!.name).toBe('고객(지금)');
+    // 전체 되돌리기 — 두 번 확인
+    fireEvent.click($$('#wk-cps [data-wcp]')[0]!);
+    await waitFor(() => expect($('#cp-all')).toBeTruthy());
+    fireEvent.click($('#cp-all')!);
+    fireEvent.click(screen.getByRole('button', { name: '계속' }));
+    expect(screen.getByText('한 번 더 확인')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '전체 되돌리기' }));
+    await waitFor(() => expect(toasts().some((t) => t.startsWith('전체 되돌리기 — 1개 항목을'))).toBe(true));
+    expect(liveItems(doc()).entities.find((e) => e.id === 'e-cust')!.name).toBe('고객');
+    expect(port.restored.map((r) => r.all)).toEqual([false, true]);
+  });
+
+  it('[BH-model-520] 같으면 ‘지금 작업본이 그 시점과 같습니다’ · 역할 없음(tview)은 비교만', async () => {
+    restores.push(installCheckpointPort(memoryCheckpointPort([{ id: 'c1', kind: 'daily_first', at: '2026-12-08T01:00:00.000Z', by: 'tmod', byName: '김', label: '하루 첫 저장', doc: sampleSnapshot() }])));
+    await open('/model?area=a1', 'tview');
+    more();
+    fireEvent.click($('#mi-work')!);
+    await waitFor(() => expect($('[data-wcp]')).toBeTruthy());
+    expect($('#wk-name')).toBeNull();
+    fireEvent.click($('[data-wcp]')!);
+    await waitFor(() => expect($('#rc-t')).toBeTruthy());
+    expect(screen.getByText('지금 작업본이 그 시점과 같습니다 — 되돌릴 것이 없습니다.')).toBeTruthy();
+    expect($('#rc-ok')).toBeNull();
+    expect($('#cp-all')).toBeNull();
+  });
+});
+
+describe('마이페이지 › 복구 사본', () => {
+  const base = sampleSnapshot();
+  const copyOf = (desc: string) => {
+    const c = clone(base);
+    c.entities[0]!.desc = desc;
+    return c;
+  };
+  async function openMy(o: { old?: boolean } = {}) {
+    const kv = memoryKv();
+    const store = createRecoverStore(kv, { loadId: 'T' });
+    await createRecoverStore(kv, { loadId: 'A' }).save({ user: 'tmod', area: 'a1', areaName: '인사관리', ver: 3, why: '연결 끊김', base, copy: copyOf('하나'), update: new Uint8Array() });
+    if (o.old) await createRecoverStore(kv, { loadId: 'B', now: () => Date.now() - 31 * DAY }).save({ user: 'tmod', area: 'a1', areaName: '인사관리', ver: 3, why: '서버 저장 실패', base, copy: copyOf('둘'), update: new Uint8Array() });
+    await createRecoverStore(kv, { loadId: 'C' }).save({ user: 'tbiz', area: 'a1', areaName: '인사관리', ver: 3, why: '연결 끊김', base, copy: copyOf('남의 것'), update: new Uint8Array() });
+    restores.push(installRecoverStore(store));
+    const view = renderApp('/mypage#recovery', fakeCatalog(meOf('tmod'), [ERP], [A1()]).responder);
+    await waitFor(() => expect($$('#rc-body tr')).toHaveLength(1));
+    return { view, store, kv };
+  }
+
+  it('[BH-mypage-065][BH-mypage-066][Q-S2][BH-model-507] 내 사본만 · 만료 정리 안내 · [모델에서 열기] = ?recover=1&rkey=', async () => {
+    const { store } = await openMy({ old: true });
+    await waitFor(() => expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['프로필', '보안', '복구 사본 1']));
+    const row = $$('#rc-body tr')[0]!;
+    expect(row.textContent).toContain('인사관리');
+    expect(row.textContent).toContain('v3');
+    expect(row.textContent).toContain('1건');
+    expect(row.textContent).toContain('보관 중');
+    expect($('#rc-purged')!.textContent).toBe('만료된 복구 사본 1개(30일 지남 · 그 버전 확정)를 정리했습니다.');
+    const key = (await store.list('tmod'))[0]!.key;
+    expect(key.startsWith('dbm-recover:tmod:a1:v3:A')).toBe(true);
+    expect(screen.getByRole('link', { name: '인사관리 v3 모델에서 열기' }).getAttribute('href')).toBe(`/model?area=a1&recover=1&rkey=${encodeURIComponent(key)}`);
+    expect(screen.getByText('이 브라우저에만 있습니다. 다른 PC · 브라우저에서는 보이지 않습니다. 30일 또는 그 버전이 확정될 때까지 보관합니다.')).toBeTruthy();
+  });
+
+  it('[BH-mypage-067][BH-mypage-068] [지우기] = 확인 창 → 지움 · 토스트 · 빈 목록 문구 · 실패 토스트', async () => {
+    const { kv } = await openMy();
+    fireEvent.click($('[data-rcdel]')!);
+    expect(screen.getByText('복구 사본 지우기')).toBeTruthy();
+    kv.fail = true;
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '지우기' }));
+    await waitFor(() => expect(toasts().some((t) => t.startsWith('복구 사본을 지우지 못했습니다.'))).toBe(true));
+    kv.fail = false;
+    fireEvent.click($('[data-rcdel]')!);
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '지우기' }));
+    await waitFor(() => expect(toasts()).toContain('복구 사본을 지웠습니다'));
+    await waitFor(() => expect($('#rc-body')!.textContent).toBe('이 브라우저에 보관된 복구 사본이 없습니다 — 서버에 저장되지 않은 편집이 생기면 여기에 보관됩니다'));
+    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['프로필', '보안', '복구 사본']);
+  });
+});
+
+describe('수정 1 — 저장 증명 전에는 지우지도 놓지도 보관됐다고 말하지도 않는다', () => {
+  const base = sampleSnapshot();
+  const mine = () => {
+    const c = clone(base);
+    c.entities[0]!.desc = '보관본 설명';
+    return c;
+  };
+  async function openCopy(path: string, copy: Snapshot | null, o: { port?: MemoryPortOptions } = {}) {
+    const kv = memoryKv();
+    const store = createRecoverStore(kv, { loadId: 'T' });
+    if (copy) await createRecoverStore(kv, { loadId: 'OTHER' }).save({ user: 'tmod', area: 'a1', areaName: '인사관리', ver: 3, why: '연결 끊김', base, copy, update: new Uint8Array([1]) });
+    restores.push(installRecoverStore(store));
+    const mp = useMemoryPort({ seed: sampleSnapshot(), ...o.port });
+    restores.push(mp.restore);
+    const view = renderApp(path, fakeCatalog(meOf('tmod'), [ERP], [A1()]).responder);
+    await waitFor(() => expect($('#world .react-flow__node')).toBeTruthy());
+    await act(async () => {
+      await store.ready();
+    });
+    return { view, store, kv, control: mp.control, doc: () => mp.control.session!.doc };
+  }
+
+  it('[TP2406r-01][BH-model-503] ACK 대기 중 다른 영역으로 이동 = 가로채서 보관한 뒤 이동', async () => {
+    const { view, store, doc } = await openCopy('/model?area=a1', null, { port: { ackDelay: 100000 } });
+    edit(doc(), 'ACK 대기');
+    expect($('#savest')!.textContent).toBe('저장 중');
+    await view.go('/model?area=a2');
+    await waitFor(() => expect(loc()).toBe('/model?area=a2'));
+    const L = await store.list('tmod', 'a1');
+    expect(L).toHaveLength(1);
+    expect(L[0]!.copy.entities.find((e) => e.id === 'e-cust')!.desc).toBe('ACK 대기');
+    // 503 다음 화면 토스트는 여기서 단언하지 않는다: 이 시험의 카탈로그에 a2가 없어 /model?area=a2는 영역 고르기 화면(AreaPicker)이 되고,
+    // 그 화면이 고를 영역으로 다시 이동하면서 FlashFromNav가 경로 변경으로 토스트를 닫는다(시험 자료 때문 — 제품 동작 아님).
+    // 같은 flash 경로의 토스트 문구는 ‘[BH-model-503][ERD-C] 끊김 중 편집 2건 → 이동’ 시험이 /mypage 이동으로 확인한다.
+  });
+
+  it('[TP2406r-01][BH-model-503] 뒤로 가기도 가로챈다', async () => {
+    const kv = memoryKv();
+    const store = createRecoverStore(kv, { loadId: 'T' });
+    restores.push(installRecoverStore(store));
+    const mp = useMemoryPort({ seed: sampleSnapshot(), ackDelay: 100000 });
+    restores.push(mp.restore);
+    const view = renderApp('/mypage', fakeCatalog(meOf('tmod'), [ERP], [A1()]).responder);
+    await view.go('/model?area=a1');
+    await waitFor(() => expect($('#world .react-flow__node')).toBeTruthy());
+    await act(async () => {
+      await store.ready();
+    });
+    edit(mp.control.session!.doc, '뒤로 전');
+    await view.go(-1);
+    await waitFor(() => expect(loc()).toBe('/mypage'));
+    expect(await store.list('tmod', 'a1')).toHaveLength(1);
+  });
+
+  it('[TP2406r-03][Q-S2] 적용이 서버 저장에 실패하고 새 보관까지 실패해도 원래 사본은 남는다', async () => {
+    const { store, kv, control } = await openCopy('/model?area=a1', mine());
+    await waitFor(() => expect($('#rec-apply')).toBeTruthy());
+    act(() => control.failNextSave());
+    // 쓰기만 실패시키고(새 보관 실패) 삭제 호출은 기록한다 — 원래 사본을 지우려는 시도 자체가 없어야 한다(F-591 · R1-05)
+    const dels: string[] = [];
+    const del = kv.del.bind(kv);
+    kv.del = async (k) => {
+      dels.push(k);
+      return del(k);
+    };
+    kv.put = async () => {
+      throw new Error('quota');
+    };
+    fireEvent.click($('#rec-apply')!);
+    await waitFor(() => expect(toasts()).toContain('보관본에서 1개 항목을 옮겼지만 아직 서버에 저장하지 못했습니다 — 보관본은 그대로 둡니다'));
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect(dels.filter((k) => k.endsWith(':OTHER'))).toEqual([]);
+    const L = await store.list('tmod');
+    expect(L.filter((c) => c.key.endsWith(':OTHER'))).toHaveLength(1);
+  });
+
+  it('[TP2406r-06][Q-S3] 띠가 뜬 뒤 동료가 같은 항목을 바꾸면 [적용]은 바로 덮지 않고 비교 창을 연다', async () => {
+    const { control, doc } = await openCopy('/model?area=a1', mine());
+    await waitFor(() => expect($('#rec-apply')).toBeTruthy());
+    act(() => control.remote((d) => (d.getMap('entities').get('e-cust') as Y.Map<unknown>).set('desc', '동료 설명')));
+    fireEvent.click($('#rec-apply')!);
+    await waitFor(() => expect($('#rc-t')).toBeTruthy());
+    expect($('tr[data-key="E:e-cust"] input')!.matches(':checked')).toBe(false);
+    expect(liveItems(doc()).entities.find((e) => e.id === 'e-cust')!.desc).toBe('동료 설명');
+  });
+
+  it('[TP2406r-06][BH-model-506] 비교 창이 열린 사이 새로 충돌한 행은 선택을 풀고 다시 확인받는다', async () => {
+    const { control, doc } = await openCopy('/model?area=a1', mine());
+    await waitFor(() => expect($('#rec-cmp')).toBeTruthy());
+    fireEvent.click($('#rec-cmp')!);
+    expect($('tr[data-key="E:e-cust"] input')!.matches(':checked')).toBe(true);
+    act(() => control.remote((d) => (d.getMap('entities').get('e-cust') as Y.Map<unknown>).set('desc', '동료 설명')));
+    fireEvent.click($('#rc-ok')!);
+    await waitFor(() => expect($('#rc-msg')!.textContent).toBe('그사이 서버에서 바뀐 항목 1개의 선택을 풀었습니다 — 다시 확인한 뒤 누르세요'));
+    expect($('tr[data-key="E:e-cust"] input')!.matches(':checked')).toBe(false);
+    expect($('tr[data-key="E:e-cust"]')!.textContent).toContain('양쪽 다 바뀜');
+    expect(liveItems(doc()).entities.find((e) => e.id === 'e-cust')!.desc).toBe('동료 설명');
+  });
+
+  it('[TP2406r-R1-03][BH-model-506] 재대조 뒤에도 사용자 선택은 그대로 · 바뀐 행만 풀고 안내의 n = 실제 해제 수', async () => {
+    const copy = mine();
+    copy.entities[2]!.name = '상품(내 것)';
+    copy.memos[0]!.text = '메모(내 것)';
+    const { control } = await openCopy('/model?area=a1', copy);
+    await waitFor(() => expect($('#rec-cmp')).toBeTruthy());
+    fireEvent.click($('#rec-cmp')!);
+    fireEvent.click($('tr[data-key="E:e-cust"] input')!); // 사용자가 해제
+    expect($('tr[data-key="E:e-cust"] input')!.matches(':checked')).toBe(false);
+    act(() => control.remote((d) => (d.getMap('entities').get('e-prod') as Y.Map<unknown>).set('name', '상품(동료)')));
+    fireEvent.click($('#rc-ok')!);
+    await waitFor(() => expect($('#rc-msg')!.textContent).toBe('그사이 서버에서 바뀐 항목 1개의 선택을 풀었습니다 — 다시 확인한 뒤 누르세요'));
+    expect($('tr[data-key="E:e-cust"] input')!.matches(':checked')).toBe(false);
+    expect($('tr[data-key="E:e-prod"] input')!.matches(':checked')).toBe(false);
+    expect($('tr[data-key="M:m-1"] input')!.matches(':checked')).toBe(true);
+  });
+
+  it('[TP2406r-R2-02][BH-model-506] 관계만 지우기로 고른 뒤 다른 행이 바뀌어 재대조해도 창은 그 선택(lone)을 그대로 · n = 실제 해제 수', async () => {
+    const copy = clone(base);
+    copy.entities = copy.entities.filter((e) => e.id !== 'e-ord');
+    copy.relations = [];
+    copy.memos[0]!.text = '메모(내 것)';
+    const { control, doc } = await openCopy('/model?area=a1', copy);
+    await waitFor(() => expect($('#rec-cmp')).toBeTruthy());
+    fireEvent.click($('#rec-cmp')!);
+    const box = (k: string) => $(`tr[data-key="${k}"] input`) as HTMLInputElement;
+    fireEvent.click(box('E:e-ord')); // 엔터티는 남기고
+    fireEvent.click(box('R:r-co')); // 관계만 지움(직접 고름)
+    expect([box('E:e-ord').checked, box('R:r-co').checked, box('M:m-1').checked]).toEqual([false, true, true]);
+    act(() => control.remote((d) => (d.getMap('memos').get('m-1') as Y.Map<unknown>).set('text', '메모(동료)')));
+    fireEvent.click($('#rc-ok')!);
+    await waitFor(() => expect($('#rc-msg')!.textContent).toBe('그사이 서버에서 바뀐 항목 1개의 선택을 풀었습니다 — 다시 확인한 뒤 누르세요'));
+    expect([box('E:e-ord').checked, box('R:r-co').checked, box('M:m-1').checked]).toEqual([false, true, false]);
+    fireEvent.click($('#rc-ok')!);
+    await waitFor(() => expect(liveItems(doc()).relations.map((r) => r.id)).not.toContain('r-co'));
+    expect(liveItems(doc()).entities.map((e) => e.id)).toContain('e-ord');
+    expect(liveItems(doc()).memos[0]!.text).toBe('메모(동료)');
+  });
+
+  it('[TP2406r-R2-03][BH-model-506] 양끝 엔터티 삭제 + 관계를 고른 뒤 동료가 관계를 고치면 묶음이 풀리고 n ≥ 1 · 다시 고르기 전 적용에 그 관계 없음', async () => {
+    const copy = clone(base);
+    copy.entities = copy.entities.filter((e) => e.id !== 'e-cust' && e.id !== 'e-ord');
+    copy.relations = [];
+    copy.memos[0]!.text = '메모(내 것)';
+    const { control, doc } = await openCopy('/model?area=a1', copy);
+    await waitFor(() => expect($('#rec-cmp')).toBeTruthy());
+    fireEvent.click($('#rec-cmp')!);
+    const box = (k: string) => $(`tr[data-key="${k}"] input`) as HTMLInputElement;
+    expect([box('E:e-cust').checked, box('E:e-ord').checked, box('R:r-co').checked]).toEqual([true, true, true]);
+    act(() => control.remote((d) => (d.getMap('relations').get('r-co') as Y.Map<unknown>).set('name', '주문하다(동료)')));
+    fireEvent.click($('#rc-ok')!);
+    await waitFor(() => expect($('#rc-msg')!.textContent).toBe('그사이 서버에서 바뀐 항목 3개의 선택을 풀었습니다 — 다시 확인한 뒤 누르세요'));
+    expect([box('E:e-cust').checked, box('E:e-ord').checked, box('R:r-co').checked, box('M:m-1').checked]).toEqual([false, false, false, true]);
+    fireEvent.click($('#rc-ok')!); // 다시 고르지 않고 적용
+    await waitFor(() => expect(liveItems(doc()).memos[0]!.text).toBe('메모(내 것)'));
+    const live = liveItems(doc());
+    expect(live.relations.find((r) => r.id === 'r-co')!.name).toBe('주문하다(동료)');
+    expect(live.entities.map((e) => e.id)).toEqual(expect.arrayContaining(['e-cust', 'e-ord']));
+  });
+
+  it('[TP2406r-R1-04][BH-model-506] 삭제 영향 표시가 붙은 엔터티를 고른 뒤 동료가 관계를 더하면 선택을 풀고 안내', async () => {
+    const copy = clone(base);
+    copy.entities = copy.entities.filter((e) => e.id !== 'e-prod');
+    const server = clone(base);
+    server.relations.push({ id: 'r-new', from: 'e-cust', to: 'e-prod', kind: 'nonid', name: '구매하다', card: '0n', opt: 'must', onDelete: 'none', imp: null, fk: [] });
+    const kv = memoryKv();
+    const store = createRecoverStore(kv, { loadId: 'T' });
+    await createRecoverStore(kv, { loadId: 'OTHER' }).save({ user: 'tmod', area: 'a1', areaName: '인사관리', ver: 3, why: '연결 끊김', base, copy, update: new Uint8Array([1]) });
+    restores.push(installRecoverStore(store));
+    const mp = useMemoryPort({ seed: server });
+    restores.push(mp.restore);
+    renderApp('/model?area=a1', fakeCatalog(meOf('tmod'), [ERP], [A1()]).responder);
+    await waitFor(() => expect($('#rec-cmp')).toBeTruthy());
+    fireEvent.click($('#rec-cmp')!);
+    const row = () => $('tr[data-key="E:e-prod"]')!;
+    expect(row().textContent).toContain('구매하다');
+    fireEvent.click(row().querySelector('input')!); // 사용자가 확인하고 고름
+    expect(row().querySelector<HTMLInputElement>('input')!.checked).toBe(true);
+    act(() =>
+      mp.control.remote((d) => {
+        const r = new Y.Map<unknown>();
+        Object.entries({ id: 'r-new2', from: 'e-ord', to: 'e-prod', kind: 'nonid', name: '담다', card: '0n', opt: 'must', onDelete: 'none', imp: null }).forEach(([k, v]) => r.set(k, v));
+        r.set('fk', new Y.Map());
+        d.getMap('relations').set('r-new2', r);
+      }),
+    );
+    fireEvent.click($('#rc-ok')!);
+    await waitFor(() => expect($('#rc-msg')!.textContent).toBe('그사이 서버에서 바뀐 항목 1개의 선택을 풀었습니다 — 다시 확인한 뒤 누르세요'));
+    expect(row().querySelector<HTMLInputElement>('input')!.checked).toBe(false);
+    expect(row().textContent).toContain('담다');
+    expect(liveItems(mp.control.session!.doc).entities.map((e) => e.id)).toContain('e-prod');
+  });
+
+  it('[TP2406r-R1-02][BH-model-511] v4 사본의 변경값이 v3 서버본과 같아도 v3 탭은 지우지 않는다', async () => {
+    const copy = mine();
+    const server = clone(base);
+    server.entities[0]!.desc = '보관본 설명'; // 우연히 같은 값
+    const kv = memoryKv();
+    const store = createRecoverStore(kv, { loadId: 'T' });
+    await createRecoverStore(kv, { loadId: 'V4' }).save({ user: 'tmod', area: 'a1', areaName: '인사관리', ver: 4, why: '연결 끊김', base, copy, update: new Uint8Array([1]) });
+    restores.push(installRecoverStore(store));
+    const mp = useMemoryPort({ seed: server });
+    restores.push(mp.restore);
+    renderApp('/model?area=a1', fakeCatalog(meOf('tmod'), [ERP], [A1()]).responder);
+    await waitFor(() => expect($('#world .react-flow__node')).toBeTruthy());
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 30));
+    });
+    expect((await store.list('tmod')).map((c) => c.ver)).toEqual([4]);
+  });
+
+  it('[TP2406r-05] 보관 쓰기 실패 = 저장 안 됨 그대로 · 실패 안내', async () => {
+    const { kv, control, doc } = await openCopy('/model?area=a1', null);
+    kv.fail = true;
+    act(() => control.setConn('offline'));
+    edit(doc(), '하나');
+    await waitFor(() => expect(toasts()).toContain('이 브라우저에도 보관하지 못했습니다 — 편집은 이 화면에만 있습니다(저장 안 됨 · 브라우저 보관도 실패)'));
+    expect($('#savest')!.textContent).toBe('저장 안 됨 · 연결 끊김');
+    expect($('#ban-off')!.textContent).toContain('이 화면에만 있습니다');
+  });
+
+  it('[TP2406r-08][BH-model-517] 이력에 버전이 없으면(계약 부족) 가져오기 취소 띠 · 메뉴 · 패널 버튼을 숨긴다', async () => {
+    await open('/model?area=a1&trash=1', 'tmod', { imports: (f) => (f.history = [histEntry()]) });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 10));
+    });
+    expect($('#ban-imp')).toBeNull();
+    fireEvent.click($('#wk-tab-imp')!);
+    await waitFor(() => expect($('#wk-imp')!.textContent).toContain('인사.xlsx'));
+    expect($('[data-wiu]')).toBeNull();
+    more();
+    expect($('#mi-impundo')).toBeNull();
+  });
+});

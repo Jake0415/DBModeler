@@ -6,7 +6,7 @@
  * - 서버 약속(알림 · 거부 · 닫기 사유 · 문서 이름)은 @neodb/model-doc protocol.ts 한 곳 — T-P2-406w에서 로컬 사본을 지웠다.
  */
 import * as Y from 'yjs';
-import { createDoc, docName, fromSnapshot, type DocMeta, type DocState, type RejectReason, type Snapshot } from '@neodb/model-doc';
+import { createDoc, docName, fromSnapshot, toSnapshot, type DocMeta, type DocState, type RejectReason, type Snapshot } from '@neodb/model-doc';
 import { hocusPort } from './collab/hocusPort';
 
 export { docName, parseDocName, parseNotice } from '@neodb/model-doc';
@@ -111,6 +111,10 @@ export interface ModelSession {
   onActivity(): void;
   /** 세션 사건 구독 */
   onEvent(fn: (e: SessionEvent) => void): () => void;
+  /** 복구 사본 손잡이(T-P2-406r) — 서버가 확인하지 않은 편집(없으면 null): 기준 서버본 + 떼어 둔 Yjs 갱신 */
+  keepSource?(): { base: Snapshot; update: Uint8Array } | null;
+  /** 복구 사본 저장소에 보관했다(true) · 못 했다(false) — 저장 상태 ‘브라우저에 보관됨’ · kept */
+  markKept?(kept: boolean): void;
   close(): void;
 }
 export interface CollabPort {
@@ -236,9 +240,14 @@ export function memoryPort(opts: MemoryPortOptions = {}): CollabPort & { control
       let failNext = false;
       let timer: ReturnType<typeof setTimeout> | null = null;
       let hiddenOthers: Participant[] = state.others;
+      /** 서버가 확인한 상태(복구 사본의 기준 — 406r keepSource) */
+      const base = new Y.Doc();
+      Y.applyUpdate(base, Y.encodeStateAsUpdate(doc));
+      const toBase = () => Y.applyUpdate(base, Y.encodeStateAsUpdate(doc, Y.encodeStateVector(base)));
+      let keptOn = false;
       /** 서버가 확인하지 못한 편집 — 보관할 수 있으면 kept, 아니면 err */
       const hold = (why: string, retry: boolean) => {
-        const kept = !!opts.canKeep;
+        const kept = !!opts.canKeep || keptOn;
         set({ kept, save: { kind: kept ? 'kept' : 'err', at: state.save.at, why, retry } });
       };
       const land = () => {
@@ -250,6 +259,8 @@ export function memoryPort(opts: MemoryPortOptions = {}): CollabPort & { control
           return;
         }
         control.saves += 1;
+        toBase();
+        keptOn = false;
         set({ unsaved: 0, kept: false, save: { kind: 'ok', at: new Date(), why: null, retry: false } });
       };
       const save = () => {
@@ -262,8 +273,8 @@ export function memoryPort(opts: MemoryPortOptions = {}): CollabPort & { control
         if (!opts.ackDelay) land();
         else timer = setTimeout(land, opts.ackDelay);
       };
-      const onUpdate = (_u: Uint8Array, origin: unknown) => {
-        if (origin === REMOTE) return;
+      const onUpdate = (u: Uint8Array, origin: unknown) => {
+        if (origin === REMOTE) return Y.applyUpdate(base, u);
         set({ unsaved: state.unsaved + 1 });
         save();
       };
@@ -310,9 +321,19 @@ export function memoryPort(opts: MemoryPortOptions = {}): CollabPort & { control
         },
         onActivity() {},
         onEvent: (fn) => events.on(fn),
+        keepSource() {
+          if (closed || !state.unsaved) return null;
+          return { base: toSnapshot(base), update: Y.encodeStateAsUpdate(doc, Y.encodeStateVector(base)) };
+        },
+        markKept(kept) {
+          keptOn = kept && state.unsaved > 0;
+          const k = state.save.kind;
+          set({ kept: keptOn, save: keptOn && k === 'err' ? { ...state.save, kind: 'kept' } : !keptOn && k === 'kept' ? { ...state.save, kind: 'err' } : state.save });
+        },
         close() {
           if (closed) return;
           closed = true;
+          base.destroy();
           doc.off('update', onUpdate);
           if (timer) clearTimeout(timer);
           timer = null;

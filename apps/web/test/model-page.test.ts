@@ -16,6 +16,7 @@ import { setLayoutEngineFactory, type LayoutEngine } from '../src/pages/model/ca
 import { IeMarkers } from '../src/pages/model/canvas/markers';
 import { SYS_RO as SYS_RO_MSG } from '../src/pages/model/system/SystemView';
 import type { MemoryPortOptions } from '../src/pages/model/collabPort';
+import { createRecoverStore, installRecoverStore, memoryKv } from '../src/pages/model/recover/store';
 
 beforeAll(() => installFlowFakes());
 let restores: Array<() => void> = [];
@@ -1183,6 +1184,23 @@ describe('수정 3 — 재리뷰 2 TP2406R2-01', () => {
       await new Promise((r) => setTimeout(r, 50));
     });
     expect(n).toBe(0);
+  });
+  it('[TP2406r-R1-01][BH-model-503] 서버 미저장 편집 없이 속성 입력만 대기 중이어도 이동을 가로채 확정 · 보관한 뒤 이동', async () => {
+    const store = createRecoverStore(memoryKv(), { loadId: 'T' });
+    restores.push(installRecoverStore(store));
+    const slow = gateOf();
+    const { view } = await open('/model?area=a1', 'tmod', { port: { ackDelay: 100000 }, domainDelay: (id) => (id === 'd-code2' ? slow.p : undefined) });
+    await ready();
+    await act(async () => {
+      await store.ready();
+    });
+    await addAttr('e-ord', '고객등급', 'CUST_GRD'); // 도메인 응답을 기다리는 입력 — 문서에는 아직 없음
+    await view.go('/mypage');
+    await waitFor(() => expect(loc()).toBe('/mypage'));
+    const L = await store.list('tmod', 'a1');
+    expect(L).toHaveLength(1);
+    expect(L[0]!.copy.entities.find((e) => e.id === 'e-ord')!.attrs.map((a) => a.name)).toContain('고객등급');
+    slow.release();
   });
   it('[TP2406R2-01][BH-model-171] 같은 엔터티 — 앞 속성이 조회를 기다리면 뒤의 직접 입력도 그 뒤에 (순서 유지)', async () => {
     const slow = gateOf();

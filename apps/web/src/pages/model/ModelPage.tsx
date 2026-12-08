@@ -8,7 +8,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react';
 import { Navigate, useLocation, useNavigate } from 'react-router';
 import { ReactFlowProvider } from '@xyflow/react';
-import { useQueries } from '@tanstack/react-query';
+import { useQueries, useQueryClient } from '@tanstack/react-query';
 import * as Y from 'yjs';
 import type { Area, DictSearchItem, System } from '@neodb/api-client';
 import { canUser } from '@neodb/rules';
@@ -19,6 +19,7 @@ import { viewportWidth } from '../../shell/treeMin';
 import { useDocTitle } from '../useDocTitle';
 import { AreaFail, NEED_VIEW, useAreaSystem } from '../ddl/AreaHead';
 import { authRedirect, forbiddenPath } from '../../session/authRedirect';
+import { exitState } from '../../session/sessionExit';
 import { safeReturnTo } from '../../session/returnTo';
 import { CatalogError, areasKey, useSystems } from '../system/useCatalog';
 import { josa } from '../system/areaRules';
@@ -47,6 +48,17 @@ import { useConfirmCtl } from '../model-confirm/useConfirmCtl';
 import { useModelG, useViewState } from './views/useModelG';
 import { itemsInView } from './views/viewModel';
 import { liveItems } from '@neodb/model-doc';
+import { attachKeep, type Keeper } from './recover/keep';
+import { LeaveGuard } from './recover/leave';
+import { useRecoverBand } from './recover/RecoverBand';
+import { recoverStore } from './recover/store';
+import { ImportBand, ImportUndoDialog, undoableInVersion, useImportBatches } from './imports/ImportUndo';
+import { historyKey } from '../import-excel/Done';
+import { WorkPanel, type WorkTab } from './panel/WorkPanel';
+import { checkpointPort } from './history/checkpointPort';
+import { delGroups } from './trash/groups';
+import { fmtAt } from './recover/RecoverBand';
+import type { ModelImportHistoryEntry } from '@neodb/api-client';
 import '@xyflow/react/dist/base.css';
 import '../../styles/model.css';
 
@@ -133,7 +145,10 @@ function ModelScreen({ area, system }: { area: Area; system: System }) {
     // 열 때 버전 상태(서버 state가 바뀌면 잠금) · 활동 요청(F-393 — 인증된 요청으로 유휴 만료를 늦춘다)
     const s = port.open(sessionName(area.id, area.version.ver), meta, { id: me.id, name: me.name, state: area.version.state, touch: () => api.call('authGetMe', {}) });
     const um = ed.createUndo(s.doc);
-    const o: OpenDoc = { session: s, view: createDocView(s.doc), um, rg: ed.remoteGuard(s.doc, um), closed: false, beforeClose: new Set() };
+    // 복구 사본(T-P2-406r) — 서버로 못 간 편집을 이 브라우저(IndexedDB)에 보관. 속도 측정은 저장하지 않으므로 없음
+    const keepFail: { fn: (() => void) | null } = { fn: null };
+    const keeper = perf ? null : attachKeep(s, { store: recoverStore(), user: me.id, area: area.id, areaName: area.name, ver: area.version.ver, onFail: () => keepFail.fn?.() });
+    const o: OpenDoc = { session: s, view: createDocView(s.doc), um, rg: ed.remoteGuard(s.doc, um), closed: false, beforeClose: new Set(), keeper, keepFail };
     setOpen(o);
     return () => {
       // 닫기 전에 — 기다리던 확정 입력을 지금 반영(TP2406R2-01)
@@ -143,6 +158,7 @@ function ModelScreen({ area, system }: { area: Area; system: System }) {
       o.rg.destroy();
       o.um.destroy();
       o.view.destroy();
+      keeper?.destroy();
       s.close();
     };
     // 영역 · 버전 · 측정 모드가 바뀔 때만 다시 연다
@@ -182,6 +198,10 @@ export interface OpenDoc {
   closed: boolean;
   /** 닫기 직전에 부를 일 — 아직 쓰지 못한 확정 입력을 반영(TP2406R2-01) */
   beforeClose: Set<() => void>;
+  /** 복구 사본 보관(T-P2-406r) — 속도 측정이면 없음 */
+  keeper?: Keeper | null;
+  /** 보관 실패 알림 자리(편집기가 토스트를 꽂는다) */
+  keepFail?: { fn: (() => void) | null };
 }
 
 /* ---------- 편집기 ---------- */
@@ -458,35 +478,50 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
   }, [items, editing, toast]);
 
   /* ----- 세션 사건: 재연결 · 다시 저장됨 · 쓰기 거부 · 로그인 · 문서 없음(BH-model-030 · 031 · 130 · ARCH-13.1) ----- */
-  const keptRef = useRef(state.kept);
-  keptRef.current = state.kept;
+  const qc = useQueryClient();
   const here = useLocation();
   const hereRef = useRef(here.pathname + here.search);
   hereRef.current = here.pathname + here.search;
+  /** 보관 쓰기가 끝난 뒤의 kept로 문구를 정한다(TP2406r-05 — 쓰기 전에는 ‘보관했습니다’라고 말하지 않는다) */
+  const afterKeep = (fn: (kept: boolean, keep: string) => void) =>
+    void (open.keeper?.settle() ?? Promise.resolve()).then(() => {
+      if (open.closed) return;
+      const kept = session.getState().kept;
+      fn(kept, kept ? '이 브라우저에 복구 사본으로 보관했습니다(마이페이지 › 복구 사본)' : '이 브라우저에도 보관하지 못했습니다 — 편집은 이 화면에만 있습니다');
+    });
   useEffect(
     () =>
       session.onEvent((e) => {
-        const keep = keptRef.current ? '이 브라우저에 복구 사본으로 보관했습니다(마이페이지 › 복구 사본)' : '이 브라우저에도 보관하지 못했습니다 — 편집은 이 화면에만 있습니다';
         switch (e.t) {
           case 'reconnected':
             if (!e.n) toast('다시 연결했습니다 — 끊긴 동안 내 편집이 없어 그대로입니다', 'info');
-            else if (e.ok) toast(`다시 연결했습니다 — 끊긴 동안의 내 편집 ${e.n}건을 서버에 저장했습니다`, 'success');
-            else toast(`다시 연결했지만 서버에 저장하지 못했습니다(${e.why ?? '서버 미저장'}) — 편집 ${e.n}건은 ${keep}${keptRef.current ? '. 새로고침하면 [비교]로 골라 적용합니다' : ''}`, 'danger');
+            else if (e.ok) {
+              const head = `다시 연결했습니다 — 끊긴 동안의 내 편집 ${e.n}건을 서버에 저장했습니다`;
+              // 보관본이 있었으면 ACK 뒤 지운 결과를 꼬리로(목업 setOffline 1738)
+              const c = open.keeper?.takeClear();
+              if (!c) toast(head, 'success');
+              else void c.then((ok) => toast(`${head} · ${ok ? '이 탭의 브라우저 보관본은 지웠습니다' : '이 탭의 브라우저 보관본은 지우지 못했습니다(마이페이지 › 복구 사본에서 지우세요)'}`, ok ? 'success' : 'info'));
+            } else afterKeep((kept, keep) => toast(`다시 연결했지만 서버에 저장하지 못했습니다(${e.why ?? '서버 미저장'}) — 편집 ${e.n}건은 ${keep}${kept ? '. 새로고침하면 [비교]로 골라 적용합니다' : ''}`, 'danger'));
             return;
           case 'saved':
             toast('저장했습니다', 'success');
             return;
           case 'rejected':
             // 목업 notSaved(2260) — 떼어 둔 편집은 다시 보내지 않는다(D-040 ②). 새로고침하면 새 문서로 서버본을 다시 받는다
-            toast(`이 편집은 화면에는 반영했지만 서버에 저장하지 못했습니다(${e.why}). ${keep} · 이력 · 감사 · 알림에는 남기지 않았습니다 — 새로고침한 뒤 다시 하세요`, 'danger', [{ label: '새로고침', fn: reload }]);
+            afterKeep((_k, keep) => toast(`이 편집은 화면에는 반영했지만 서버에 저장하지 못했습니다(${e.why}). ${keep} · 이력 · 감사 · 알림에는 남기지 않았습니다 — 새로고침한 뒤 다시 하세요`, 'danger', [{ label: '새로고침', fn: reload }]));
             return;
           case 'login': {
             const to = authRedirect(401, { code: e.code, message: '' }, safeReturnTo(hereRef.current));
-            if (to) nav(to.to, { replace: true });
+            // 세션 종료 표지(TP2406r-09) — 미저장 편집 · 보관 실패여도 이동 가로채기에 막히지 않고 로그인으로
+            if (to) nav(to.to, { replace: true, state: exitState(null) });
             return;
           }
           case 'gone':
             nav(forbiddenPath(NEED_VIEW, `${system.name} 모델`), { replace: true });
+            return;
+          case 'batch':
+            // 가져오기 · 가져오기 취소 반영 — 취소할 수 있는 묶음 목록을 다시 읽는다(T-P2-406r)
+            void qc.invalidateQueries({ queryKey: historyKey(area.id) });
             return;
           default:
             // fixed(서버 보정) · batch(서버 묶음) — 내용은 갱신으로 함께 와 다시 그린다. 화면 안내는 없음(확인 필요 7 · 406r · 707b)
@@ -511,15 +546,15 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
   useEffect(() => {
     if (!state.lock) return;
     // 서버가 확인하지 않은 내 편집이 있으면 그 편집의 처리(032 ~ 035), 없으면 상태가 바뀌었다는 안내(426 · 428)
-    const text = state.unsaved > 0 ? lockToast(state.lock, area.version.ver, state.kept) : runtimeBlock(access, state.lock)!;
-    toast(text, 'danger', [{ label: '새로고침', fn: reload }]);
+    const lock = state.lock;
+    if (state.unsaved > 0) afterKeep((kept) => toast(lockToast(lock, area.version.ver, kept), 'danger', [{ label: '새로고침', fn: reload }]));
+    else toast(runtimeBlock(access, lock)!, 'danger', [{ label: '새로고침', fn: reload }]);
     // 잠김 사유가 바뀔 때 한 번
   }, [lockKey]);
   const failed = state.save.retry;
   useEffect(() => {
     if (!failed) return;
-    const keep = state.kept ? '이 브라우저에 복구 사본으로 보관했습니다(마이페이지 › 복구 사본)' : '이 브라우저에도 보관하지 못했습니다 — 편집은 이 화면에만 있습니다';
-    toast(`서버에 저장하지 못했습니다 — 편집은 화면에 있고 ${keep}. [다시 시도]를 누르세요`, 'danger', [{ label: '다시 시도', fn: retrySave }]);
+    afterKeep((_k, keep) => toast(`서버에 저장하지 못했습니다 — 편집은 화면에 있고 ${keep}. [다시 시도]를 누르세요`, 'danger', [{ label: '다시 시도', fn: retrySave }]));
   }, [failed]);
   // 열 때 한 번 — 사용 중지 영역 안내(BH-model-003)
   const openToast = access.state === 'dim' ? access.openToast : undefined;
@@ -916,11 +951,65 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
     renameAttr: (eid, aid) => nodeActions.attrStart(eid, aid),
     askDelete,
   });
+  /* ----- 복구 · 되돌리기(T-P2-406r — 복구 띠 · 가져오기 취소 · 작업본 기록 · 이동 가로채기) ----- */
+  const q = useMemo(() => new URLSearchParams(here.search), [here.search]);
+  const [work, setWork] = useState<WorkTab | null>(() => (q.has('trash') ? 'trash' : null));
+  const [undoOf, setUndoOf] = useState<ModelImportHistoryEntry | null>(null);
+  const [copies, setCopies] = useState(0);
+  useEffect(() => {
+    const kf = open.keepFail;
+    if (!kf) return;
+    kf.fn = () => toast('이 브라우저에도 보관하지 못했습니다 — 편집은 이 화면에만 있습니다(저장 안 됨 · 브라우저 보관도 실패)', 'danger');
+    return () => {
+      kf.fn = null;
+    };
+  }, [open]);
+  const hasRole = access.state !== 'hidden';
+  const editable = access.state === 'show' && !state.lock;
+  // 523 — 결재 중 · 확정본은 그 문구, 그 밖의 막힘은 406 이유 그대로
+  const workWhy =
+    access.state === 'dim'
+      ? access.cause === 'review'
+        ? '결재 중에는 되돌릴 수 없습니다 — 신청을 회수한 뒤 하세요'
+        : access.cause === 'confirmed'
+          ? '확정본은 고칠 수 없습니다 — 다음 작업 버전에서 하세요'
+          : access.reason
+      : state.lock
+        ? runtimeBlock(access, state.lock)
+        : null;
+  const rec = useRecoverBand({ session, state, store: recoverStore(), ownKey: open.keeper?.key ?? null, me: me.id, area, editable, canRun: guard, focus: q.get('recover') === '1', rkey: q.get('rkey'), toast, onView: () => void nav('/mypage#recovery'), onCount: setCopies });
+  const imps = useImportBatches(area.id, !perf).data ?? [];
+  // 이 버전에서 취소할 수 있는 묶음만(TP2406r-08) — 계약에 버전 칸이 없으면 비어 띠 · 메뉴 · 패널 버튼이 숨는다
+  const undoImps = imps.filter((b) => undoableInVersion(b, area.version.ver));
+  const impBand = editable && !perf && undoImps[0] ? <ImportBand areaId={area.id} ver={area.version.ver} batch={undoImps[0]} onUndo={(b) => guard() && setUndoOf(b)} /> : null;
+  const cps = checkpointPort();
+  const latestImp = undoImps[0];
+  const workMenu = perf
+    ? undefined
+    : {
+        work: cps ? () => setWork('cps') : null,
+        trash: hasRole ? { n: delGroups(doc, { me: me.id }).length, fn: () => setWork('trash') } : null,
+        impundo:
+          hasRole && latestImp
+            ? {
+                label: `가져오기 취소(${fmtAt(latestImp.appliedAt)} · ${latestImp.tables}개)…`,
+                why: workWhy,
+                fn: () => {
+                  if (workWhy) return toast(workWhy, 'info');
+                  if (guard()) setUndoOf(latestImp);
+                },
+              }
+            : null,
+      };
+  const nameOf = (id: string) => state.others.find((o) => o.id === id)?.name;
   // 603 확정 신청 부품(T-P2-603w — 꽂는 자리 계약 model-confirm/types.ts)
   const onConfirmPanel = useCallback((n: string | null) => n && setPanel((p) => ({ ...p, open: true })), []);
   const confirm = useConfirmCtl(confirmHostOf({ area, system, state, entities: items.entities, items, search: loc.search, demo: perf, onFocus: (eid, aid) => (select(eid), aid && setSelAttr(aid)), onOpenPanel: onConfirmPanel }));
   const ctx: ModelCtx = { me, area, system, doc, session, state, items, access, layout, viewId, tool, selected, selAttr, layoutBusy, canUndo: um.undoStack.length > 0, canRedo: um.redoStack.length > 0, actions, g: G.g, confirm };
-  const banners = bannerItems.map((b) => ({ id: b.id, el: b.render(ctx) })).filter((b) => b.el);
+  const regBanners = bannerItems.map((b) => ({ id: b.id, el: b.render(ctx) })).filter((b) => b.el);
+  // 목업 순서: 조회 전용 · 연결 끊김 다음에 복구 띠 · 가져오기 띠
+  const offAt = regBanners.findIndex((b) => b.id === 'off');
+  const banners = [...regBanners.slice(0, offAt + 1), ...[{ id: 'rec', el: rec.band }, { id: 'imp', el: impBand }].filter((b) => b.el), ...regBanners.slice(offAt + 1)];
   const shownBanners = banners.length > 1 && !banOpen ? banners.slice(0, 1) : banners;
   const selEnt = items.entities.find((e) => e.id === selected);
   const delEnt = delAsk ? items.entities.find((e) => e.id === delAsk) : undefined;
@@ -929,7 +1018,7 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
 
   return (
     <div id="content" className={`page model-page${access.state !== 'show' ? ' viewonly' : ''}`}>
-      <ModelHead me={me} area={area} system={system} state={state} access={access} onRetry={retrySave} confirm={confirm} />
+      <ModelHead me={me} area={area} system={system} state={state} access={access} onRetry={retrySave} confirm={confirm} work={workMenu} copyTail={copies > 0} />
       <div className="compbar">
         <span className="grow" />
         <span className="caption faint" id="sel-info">
@@ -1040,9 +1129,36 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
             {live}
           </div>
         </div>
-        {confirm.panel === 'check' ? <CheckPanel ctl={confirm} /> : confirm.panel === 'confirm' ? <ConfirmPanel ctl={confirm} /> : panel.open && <RightPanel ctx={ctx} wide={panel.wide} onWide={() => setPanel((p) => ({ ...p, wide: !p.wide }))} onClose={() => setPanel((p) => ({ ...p, open: false, pinned: false }))} />}
+        {confirm.panel === 'check' ? (
+          <CheckPanel ctl={confirm} />
+        ) : confirm.panel === 'confirm' ? (
+          <ConfirmPanel ctl={confirm} />
+        ) : work ? (
+          <WorkPanel
+            tab={work}
+            setTab={setWork}
+            onClose={() => setWork(null)}
+            doc={doc}
+            rev={items}
+            me={me.id}
+            area={area.id}
+            ver={area.version.ver}
+            act={hasRole}
+            why={workWhy}
+            canRun={guard}
+            names={nameOf}
+            imports={imps}
+            onUndoImport={(b) => setUndoOf(b)}
+            canUndo={(b) => undoableInVersion(b, area.version.ver)}
+            cps={cps}
+            toast={toast}
+          />
+        ) : panel.open && <RightPanel ctx={ctx} wide={panel.wide} onWide={() => setPanel((p) => ({ ...p, wide: !p.wide }))} onClose={() => setPanel((p) => ({ ...p, open: false, pinned: false }))} />}
       </div>
       {G.portal}
+      {rec.dialog}
+      {undoOf && <ImportUndoDialog areaId={area.id} batch={undoOf} canRun={guard} onClose={() => setUndoOf(null)} />}
+      {!perf && <LeaveGuard session={session} keeper={open.keeper ?? null} place={`${area.name} · v${area.version.ver}`} areaName={(id) => (id === area.id ? area.name : undefined)} beforeLeave={() => [...open.beforeClose].forEach((fn) => fn())} pendingInput={() => attrQ.pending() > 0} />}
       {delEnt && (
         <DeleteEntityDialog
           entity={delEnt}

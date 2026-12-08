@@ -1,0 +1,299 @@
+/**
+ * 406w 손잡이 → 복구 사본 저장소(T-P2-406r 할 일 2 — ERD-C · BH-model-030 · 032 ~ 035 · 130 · F-031 · D-040 ②).
+ * 원칙(수정 1): 편집이 서버 ACK 또는 끝난 IndexedDB 쓰기로 증명되기 전에는 지우지도, 놓지도, ‘보관됨’이라 말하지도 않는다.
+ * 판정(수정 4 · TP2406r-R3-01 — 화면 rev가 아니라 세션의 미확인 편집과 사본 내용으로):
+ *   - confirmedAll(): 세션의 미확인 편집 0 — 사본을 지워도 되는 유일한 근거. 지우는 순간(직렬 큐에서 차례가 왔을 때) 다시 본다.
+ *   - covered(): 저장소에 실제로 남아 있는 이 탭의 사본이 지금 화면 내용을 담고 있나. ‘보관됨’ · 이동 허용 · 닫기 경로 건너뛰기는 이것만 본다.
+ *   서버 기준본만 바뀌는 부분 ACK는 사본을 낡게 만들지 않는다(사본은 자기 기준본을 들고 있다). 대신 기준본이 화면과 같아져(순변경 0) 미확인 편집이 남으면
+ *   지우지 않고, 이미 쓴 사본의 기준본으로 화면 내용을 다시 담는다 — 남은 편집이 서버에서 실패해도 복구 띠가 그 차이를 보인다.
+ *   담을 근거가 없으면(첫 사본 · 순변경 0) 이동은 서버 확인을 잠깐 기다리고, 그래도 안 되면 실패(null — 이동 안 함 · 확인 창, 수정 1 원칙).
+ * 직렬 큐(수정 4 · R3-02): IndexedDB 쓰기 · 사본 삭제 · ACK 정리를 한 줄(queue)로 차례로. 쓰기 도중 ACK가 오면 정리를 그 뒤에 예약하고, 정리 차례에 미확인 편집을 다시 본다.
+ * - 서버로 못 가는 상태(거부 · 잠김 · 저장 실패 · 끊김 중 편집 · 보관(parked))면 바로 보관한다. 온라인 ACK 대기도 PENDING_KEEP_MS 뒤 보관을 예약하고,
+ *   세션이 닫히기 전(destroy)에 지금 화면을 담은 사본이 없으면 그 자리에서 떠서 쓴다.
+ *   바뀐 항목이 0이면 만들지 않는다(F-031). 쓰기가 실패하면 markKept(false) + 실패 알림(‘저장 안 됨 · … 브라우저 보관도 실패’).
+ * - 재연결 뒤 ACK로 서버 저장이 끝나면(미확인 0) 그 보관본을 지운다 — takeClear()가 결과(목업 setOffline 1738 꼬리).
+ * - 거부된 편집을 저장소에서 다시 보내지 않는다(D-040 ②) — 되살림은 복구 띠 [비교] · [적용]뿐.
+ */
+import { liveItems, toSnapshot, type LiveItems, type Snapshot } from '@neodb/model-doc';
+import type { ModelSession, SessionState } from '../collabPort';
+import { countChanged, docItems } from './items';
+import { recoveryKey, type RecoverStore } from './store';
+
+export interface KeepCtx {
+  store: RecoverStore;
+  user: string;
+  area: string;
+  areaName: string;
+  ver: number;
+  /** 저장소 쓰기가 실패했을 때(한 번 알림) */
+  onFail?(): void;
+}
+export interface Keeper {
+  /** 이 탭이 쓰는 복구 사본 키(띠는 이것을 뺀다) */
+  readonly key: string;
+  /** 지금 보관할 것을 바로 쓴다(이동 · 탭 닫기 전) — 지금 화면을 담은 사본의 바뀐 항목 수(0 = 서버가 모두 확인함) · 실패 · 담지 못함이면 null */
+  flush(why?: string): Promise<number | null>;
+  /** 진행 중인 쓰기 · 지우기가 끝날 때까지 */
+  settle(): Promise<void>;
+  /** 마지막 ACK 정리 — 보관본을 지웠나(지울 것이 없었으면 null) */
+  takeClear(): Promise<boolean> | null;
+  destroy(): void;
+}
+
+/** 온라인 ACK를 이만큼 기다려도 미확인 편집이 남으면 보관한다(ms) */
+export const PENDING_KEEP_MS = 1000;
+/** 이동 전 보관이 서버 확인을 기다리는 최대 시간(ms) — 담을 근거가 없을 때만 */
+export const LEAVE_WAIT_MS = 2000;
+/** 지금 화면을 따라잡는 쓰기 반복 상한 */
+const ROUNDS = 3;
+
+let openSeq = 0;
+/** 서버로 못 가는 상태인가 — 저장 중(ACK 기다림)은 아니다 */
+export const stuck = (s: SessionState): boolean => s.unsaved > 0 && (s.save.kind === 'err' || s.save.kind === 'kept' || s.conn === 'offline' || !!s.held);
+/** 서버에 저장되지 않은 편집이 있나(이동 가로채기 — 보낸 수 > 0 또는 미확인) */
+export const serverPending = (s: SessionState): boolean => s.unsaved > 0 || (s.pending ?? 0) > 0;
+/** 저장이 확인된 서버본(TP2406r-03) — 미확인 편집이 있으면 그 기준본, 없으면 지금 문서 */
+export function confirmedServer(session: ModelSession): LiveItems {
+  return session.keepSource?.()?.base ?? liveItems(session.doc);
+}
+
+/** 한 순간의 화면을 뜬 것 — 쓰기는 이것만 담는다 */
+interface Cap {
+  base: Snapshot;
+  update: Uint8Array;
+  copy: Snapshot;
+  /** 화면 내용 서명(covered 비교) */
+  sig: string;
+  /** 기준본 대비 바뀐 항목 수(0 = 담을 것 없음) */
+  n: number;
+}
+
+export function attachKeep(session: ModelSession, ctx: KeepCtx): Keeper {
+  const key = recoveryKey(ctx.user, ctx.area, ctx.ver, `${ctx.store.loadId}${(++openSeq).toString(36)}`);
+  /** 화면 내용 서명 — 삭제(del 표식) 포함 살아 있는 항목 전체 */
+  const sigOf = (items: Parameters<typeof docItems>[0]) => JSON.stringify(docItems(items));
+  /** 저장소에 실제로 남아 있는 이 탭의 사본(기준본 · 기준본 서명 · 내용 서명) — 지우면 null */
+  let held: { base: Snapshot; baseSig: string; sig: string } | null = null;
+  /** 큐에 든(예약 · 진행 중) 사본 삭제 수 — 0이 아니면 그 사본은 근거가 아니다(R4-02) */
+  let dropping = 0;
+  /** 저장소를 쓸 수 있나 — 확인 전 null */
+  let usable: boolean | null = null;
+  let dead = false;
+  let pendT: ReturnType<typeof setTimeout> | null = null;
+  let clearP: Promise<boolean> | null = null;
+  /** 큐에 든(끝나지 않은) 쓰기 수 · ACK 정리를 이미 큐에 넣었나 */
+  let writing = 0;
+  let clearing = false;
+
+  /** 판정 ① 미확인 편집 0 — 사본을 지워도 된다 */
+  const confirmedAll = (): boolean => session.getState().unsaved === 0;
+  /**
+   * 판정 ② 덮였나(수정 5 · R4-01 · R4-02) — 복구 사본의 뜻은 (기준본, 내용) 쌍이다. 넷 다 참일 때만:
+   * ㉠ 저장소에 이 탭 사본이 있고 ㉡ 그 사본의 삭제가 예약 · 진행 중이 아니며 ㉢ 사본 내용 = 지금 화면 ㉣ 사본 기준본 = 지금 세션의 서버 기준본(같은 서명).
+   */
+  const covered = (): boolean => {
+    if (!held || dropping > 0) return false;
+    const src = session.keepSource?.();
+    return !!src && held.sig === sigOf(liveItems(session.doc)) && held.baseSig === sigOf(src.base);
+  };
+
+  /** 직렬 큐 — 쓰기 · 삭제 · ACK 정리를 들어온 차례대로 하나씩 */
+  let queue: Promise<unknown> = Promise.resolve();
+  const enqueue = <T,>(job: () => Promise<T>): Promise<T> => {
+    const p = queue.then(job, job);
+    queue = p;
+    return p;
+  };
+
+  /** 지금 (서버 기준본, 화면)을 뜬다 — covered가 되는 유일한 쓰기 */
+  const capture = (): Cap | null => {
+    const src = session.keepSource?.();
+    if (!src) return null;
+    const live = liveItems(session.doc);
+    return { base: src.base, update: src.update, copy: toSnapshot(session.doc), sig: sigOf(live), n: countChanged(docItems(src.base), docItems(live)) };
+  };
+  /**
+   * 보조 보관 — 서버 기준본이 화면과 같아(순변경 0) 덮을 사본을 못 쓸 때, 남아 있는 사본의 내용만 지금 화면으로 바꿔 둔다(그 사본의 기준본 그대로).
+   * covered가 되지 않으므로 이동 근거가 아니다 — 닫히거나 기다리는 동안 낡은 내용이 남지 않게 할 뿐.
+   */
+  const auxCapture = (): Cap | null => {
+    const src = session.keepSource?.();
+    if (!src || !held || dropping > 0) return null;
+    const live = liveItems(session.doc);
+    const sig = sigOf(live);
+    if (sig === held.sig) return null;
+    const n = countChanged(docItems(held.base), docItems(live));
+    return n ? { base: held.base, update: src.update, copy: toSnapshot(session.doc), sig, n } : null;
+  };
+  const failKeep = () => {
+    if (!dead) session.markKept?.(false);
+    if (usable !== false) {
+      usable = false;
+      if (!dead) ctx.onFail?.();
+    }
+  };
+  /** 쓰기 하나(큐) — 바뀐 항목 수 · null(실패) */
+  const write = (c: Cap, why: string): Promise<number | null> => {
+    writing += 1;
+    return enqueue(async () => {
+      try {
+        const r = await ctx.store.save({ user: ctx.user, area: ctx.area, areaName: ctx.areaName, ver: ctx.ver, why, base: c.base, copy: c.copy, update: c.update, key });
+        if (r.ok) {
+          held = { base: c.base, baseSig: sigOf(c.base), sig: c.sig };
+          return r.n;
+        }
+        if (r.why !== 'empty') failKeep();
+        return r.why === 'empty' ? 0 : null;
+      } finally {
+        writing -= 1;
+      }
+    });
+  };
+  /** 사본 정리(큐) — 차례가 왔을 때 미확인 편집이 0일 때만 지운다. 지웠나(지울 것 없음 · 미확인 남음 = false) */
+  const dropIfConfirmed = (): Promise<boolean> => {
+    // 예약한 순간부터 끝날 때까지 이 사본은 덮였다는 근거가 아니다(R4-02). 다시 보관 쓰기는 큐에서 이 삭제 뒤에 선다
+    dropping += 1;
+    return enqueue(async () => {
+      try {
+        if (!held || !confirmedAll()) return false;
+        const ok = await ctx.store.del(ctx.user, key);
+        // 지우는 동안 새 편집이 와도 지운 사본은 그 편집을 담지 않았다 — held만 비우고 다음 보관이 (서버 기준본, 화면)으로 다시 쓴다
+        if (ok) held = null;
+        return ok;
+      } finally {
+        dropping -= 1;
+      }
+    });
+  };
+  /** 상태가 바뀔 때까지(ACK · 실패) 기다린다 — 최대 ms */
+  const waitChange = (ms: number) =>
+    new Promise<void>((res) => {
+      const t = setTimeout(done, ms);
+      const off = session.subscribe(done);
+      function done() {
+        clearTimeout(t);
+        off();
+        res();
+      }
+    });
+  /**
+   * 지금 화면을 담은 사본을 남긴다(또는 서버가 모두 확인함을 본다) — 0 = 미확인 0(사본 정리) · n = 지금 화면을 담은 사본 · null = 담지 못함.
+   * wait: 담을 근거가 없을 때(첫 사본 · 순변경 0) 서버 확인을 기다릴 시간(이동 전 보관).
+   */
+  const keepLatest = async (why: string, wait = 0): Promise<number | null> => {
+    const until = Date.now() + wait;
+    let aux = false;
+    for (let i = 0; i < ROUNDS; ) {
+      // 판정은 큐가 비워진 뒤에 — 예약 · 진행 중인 삭제 · 쓰기의 결과를 보고 정한다(R4-02)
+      if (writing > 0 || dropping > 0) {
+        await queue.then(
+          () => undefined,
+          () => undefined,
+        );
+        continue;
+      }
+      if (confirmedAll()) {
+        await dropIfConfirmed();
+        if (confirmedAll()) return 0;
+        continue;
+      }
+      if (covered()) {
+        if (!dead) session.markKept?.(true);
+        return countChanged(docItems(held!.base), docItems(liveItems(session.doc))) || 1;
+      }
+      const c = capture();
+      if (!c) return null;
+      if (c.n > 0) {
+        i += 1;
+        const n = await write(c, why);
+        if (n === null) return null;
+        continue; // 끝난 뒤 covered · confirmedAll로 다시 판정
+      }
+      // 서버 기준본 = 화면(순변경 0)인데 미확인 편집이 남음 — 남은 편집이 서버에서 바뀔 수 있어 ‘보관할 것 없음’이라 하지 않는다.
+      // 남은 사본의 내용만 화면으로 맞춰 두고(보조 · 한 번) 서버 확인을 기다린다
+      const a = aux ? null : auxCapture();
+      if (a) {
+        aux = true;
+        if ((await write(a, why)) === null) return null;
+        continue;
+      }
+      const left = until - Date.now();
+      if (left <= 0 || stuck(session.getState())) return null;
+      await waitChange(left);
+    }
+    return covered() ? 1 : null;
+  };
+
+  const whyOf = (s: SessionState) => s.save.why ?? (s.conn === 'offline' ? '연결 끊김' : '서버 미저장');
+  /** 온라인 ACK 대기 — 확인이 늦으면 보관을 예약한다(ACK 없이 세션이 닫혀도 편집이 남게) */
+  const schedulePending = (s: SessionState) => {
+    if (pendT || dead || !session.keepSource || s.unsaved === 0 || stuck(s)) return;
+    pendT = setTimeout(() => {
+      pendT = null;
+      const t = session.getState();
+      if (dead || !usable || t.unsaved === 0 || stuck(t) || covered()) return;
+      void keepLatest('서버 확인 대기');
+    }, PENDING_KEEP_MS);
+  };
+  const onDocUpdate = () => {
+    if (dead) return;
+    if (session.getState().kept && !covered()) session.markKept?.(false);
+    schedulePending(session.getState());
+  };
+  session.doc.on('update', onDocUpdate);
+  let lastSig = '';
+  const onState = (s: SessionState) => {
+    if (dead || !session.keepSource || !usable) return;
+    if (stuck(s)) {
+      // 같은 상태 · 같은 화면이면 다시 쓰지 않는다(markKept가 부르는 갱신 포함)
+      const sig = `${s.unsaved}|${whyOf(s)}|${s.held?.length ?? 0}|${sigOf(liveItems(session.doc))}`;
+      if (sig === lastSig) return;
+      lastSig = sig;
+      void keepLatest(whyOf(s));
+      return;
+    }
+    lastSig = '';
+    if (s.unsaved > 0) return schedulePending(s);
+    // 서버 ACK로 증명됨 — 정리는 큐 차례(진행 중인 쓰기 뒤)에, 그때 미확인 편집을 다시 보고 지운다(R3-02)
+    if ((held || writing > 0) && !clearing) {
+      clearing = true;
+      clearP = dropIfConfirmed();
+      void clearP.finally(() => (clearing = false));
+    }
+  };
+  const off = session.subscribe(onState);
+  void ctx.store.ready().then((ok) => {
+    usable = ok;
+    if (ok) onState(session.getState());
+  });
+  return {
+    key,
+    flush(why) {
+      const s = session.getState();
+      return keepLatest(why ?? (s.save.why ? s.save.why : '이동 전 보관'), LEAVE_WAIT_MS);
+    },
+    settle: () => queue.then(
+      () => undefined,
+      () => undefined,
+    ),
+    takeClear: () => {
+      const p = clearP;
+      clearP = null;
+      return p;
+    },
+    destroy() {
+      if (dead) return;
+      // 세션이 닫히기 전 — (서버 기준본, 화면)을 지금 떠 두고, 덮이지 않았으면 큐(예약된 삭제 뒤)에 쓰기로 넣는다(R4-02)
+      if (usable !== false && !confirmedAll() && !covered()) {
+        const c = capture();
+        const a = c && c.n > 0 ? c : auxCapture();
+        if (a) void write(a, '화면 닫기 전 보관');
+      }
+      dead = true;
+      if (pendT) clearTimeout(pendT);
+      pendT = null;
+      off();
+      session.doc.off('update', onDocUpdate);
+    },
+  };
+}
