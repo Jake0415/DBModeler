@@ -298,9 +298,13 @@ describe('수정 1 — 보관 증명 · 만료 근거 · 이동 판정(TP2406r-0
       Y.applyUpdate(base, q.shift()!);
       set({ save: q.length ? run : { kind: 'ok', at: new Date(), why: null, retry: false } });
     };
+    /** 다른 엔터티 설명 편집(두 항목 순서 시험 — R4-01) */
+    const editOf = (id: string, desc: string) => ui.transact(() => (ui.getMap('entities').get(id) as Y.Map<unknown>).set('desc', desc));
     return {
       s,
       edit,
+      editOf,
+      base: () => toSnapshot(base),
       ackOne,
       ackAll: () => {
         while (q.length) ackOne();
@@ -438,6 +442,76 @@ describe('수정 1 — 보관 증명 · 만료 근거 · 이동 판정(TP2406r-0
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('[TP2406r-R4-01][BH-model-503] (X=0, Y=0) → Y=1 → X=1 → X=0 보관 · Y=1 · X=1만 ACK → 이동은 기준본 X=1로 다시 보관한 뒤 · 마지막 X=0 실패해도 복구 비교에 X가 있다', async () => {
+    const store = createRecoverStore(memoryKv(), { loadId: 'K' });
+    const P = partialSession();
+    const X0 = (P.s.doc.getMap('entities').get('e-cust') as Y.Map<unknown>).get('desc') as string;
+    const k = attachKeep(P.s, { store, user: 'u1', area: 'a1', areaName: '인사관리', ver: 3 });
+    await tick();
+    P.editOf('e-ord', 'Y=1');
+    P.editOf('e-cust', 'X=1');
+    P.editOf('e-cust', X0);
+    expect(await k.flush('탭 닫기 전 보관')).toBe(1); // 사본(기준본 X=0 · Y=0, 내용 X=0 · Y=1)
+    P.ackOne();
+    P.ackOne(); // 서버 기준본 X=1 · Y=1, 마지막 X=0만 미확인
+    expect(P.baseDesc()).toBe('X=1');
+    const n = await k.flush('이동 전 보관');
+    expect(n).toBeGreaterThan(0);
+    P.failRest(); // 마지막 X=0 실패 — 서버본 = 기준본 X=1 · Y=1
+    await k.settle();
+    const L = await store.list('u1');
+    expect(L).toHaveLength(1);
+    expect(L[0]!.base.entities.find((e) => e.id === 'e-cust')!.desc).toBe('X=1');
+    expect(compareRows(L[0]!.base, L[0]!.copy, P.base()).map((r) => r.key)).toContain('E:e-cust');
+    k.destroy();
+  });
+
+  /** A 사본 → 최종 ACK로 삭제 시작(대기) → B → A 편집 · B만 ACK — 기준본 B · 화면 A · 미확인 1 */
+  const deletingThenEdits = async () => {
+    const g = gatedAll();
+    const store = createRecoverStore(g.kv, { loadId: 'K' });
+    const P = partialSession();
+    const k = attachKeep(P.s, { store, user: 'u1', area: 'a1', areaName: '인사관리', ver: 3 });
+    await tick();
+    P.edit('A');
+    expect(await k.flush('탭 닫기 전 보관')).toBe(1);
+    g.hold();
+    P.ackAll(); // 최종 ACK — 사본 삭제 시작(대기)
+    await tick();
+    P.edit('B');
+    P.edit('A');
+    P.ackOne(); // B만 ACK
+    expect(P.baseDesc()).toBe('B');
+    return { g, store, P, k };
+  };
+
+  it('[TP2406r-R4-02][BH-model-503] 사본 삭제 중 B → A 편집 · B만 ACK — 이동은 새 사본 쓰기 뒤에만 · 삭제가 새 사본을 지우지 않는다', async () => {
+    const { g, store, P, k } = await deletingThenEdits();
+    let done = false;
+    const p = k.flush('이동 전 보관').then((n) => ((done = true), n));
+    await tick();
+    expect(done).toBe(false); // 지워지는 중인 사본으로 이동을 허용하지 않는다
+    g.release();
+    const n = await p;
+    expect(n).toBeGreaterThan(0);
+    P.failRest(); // 마지막 A 저장 실패
+    await k.settle();
+    const L = await store.list('u1');
+    expect(L.map(descOf)).toEqual(['A']);
+    expect(compareRows(L[0]!.base, L[0]!.copy, P.base()).map((r) => r.key)).toEqual(['E:e-cust']);
+    k.destroy();
+  });
+
+  it('[TP2406r-R4-02][ERD-C] 같은 순서에서 화면이 닫히면(닫기 경로) 삭제 뒤에 새 사본을 쓴다', async () => {
+    const { g, store, P, k } = await deletingThenEdits();
+    k.destroy(); // 세션이 닫히기 전 — (서버 기준본 B, 화면 A)를 떠서 삭제 뒤에 쓰기 예약
+    g.release();
+    await k.settle();
+    const L = await store.list('u1');
+    expect(L.map(descOf)).toEqual(['A']);
+    expect(compareRows(L[0]!.base, L[0]!.copy, P.base()).map((r) => r.key)).toEqual(['E:e-cust']);
   });
 
   it('[TP2406r-04][BH-model-511] 다른 버전 사본은 확정 근거가 없으면 남긴다(v3 탭이 v4 사본을 지우지 않음)', async () => {
