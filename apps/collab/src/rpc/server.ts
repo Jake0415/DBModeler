@@ -1,0 +1,118 @@
+// collab 내부 RPC 서버(T-P2-403b — 602c가 freeze 경로를 더한다). 계약: @neodb/domain collab-rpc.ts(T-P2-602a).
+//  · HTTP/1.1 POST · JSON. 주소 = COLLAB_RPC_HOST:COLLAB_RPC_PORT(인프라 03 — 4321, 컨테이너 네트워크만 · 바깥에 열지 않음).
+//  · 인증: 요청마다 COLLAB_RPC_SECRET_HEADER의 값을 비밀 파일(COLLAB_RPC_SECRET_FILE — 줄마다 값 하나, 교체 중에는 두 줄)과 상수 시간 비교.
+//    길이가 달라도 같은 시간이 걸리게 양쪽을 sha256으로 바꾼 뒤 timingSafeEqual, 모든 줄과 비교한다(첫 일치에서 멈추지 않음).
+//    틀리면 401 · 본문 없음(이유를 알리지 않는다). 비밀 값은 로그에 남기지 않는다. 파일을 못 읽으면 모두 401(fail closed).
+//  · 순서: POST 아님 405 → 비밀 401 → 경로 없음 404 → 종료 중 503 → 본문 상한 413 → JSON 아님 400 → 경로 처리.
+//  · X-Request-Id를 받아 경로 처리에 넘긴다(로그 · 감사).
+import { createHash, timingSafeEqual } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { COLLAB_RPC_HTTP, COLLAB_RPC_REQUEST_ID_HEADER, COLLAB_RPC_SECRET_HEADER } from '@neodb/domain';
+
+export interface RpcReply { status: number; body?: unknown }
+export interface RpcRoute {
+  /** 경로가 맞으면 매개변수, 아니면 null */
+  match(path: string): Record<string, unknown> | null;
+  /** 본문 상한(바이트) */
+  maxBytes: number;
+  handle(req: { params: Record<string, unknown>; body: unknown; requestId: string | null }): Promise<RpcReply>;
+}
+
+export interface RpcServer {
+  port: number;
+  /** 새 요청 503(정상 종료) — 진행 중인 요청은 끝까지 */
+  stopAccepting(): void;
+  /** 진행 중인 요청이 끝나기를 기다리고(ms까지) 닫는다 */
+  close(ms: number): Promise<void>;
+  /** 진행 중인 요청 수 */
+  readonly inflight: number;
+}
+
+const digest = (s: string): Buffer => createHash('sha256').update(s, 'utf8').digest();
+
+/** 비밀 파일의 값들(빈 줄 · 앞뒤 공백 제외). 못 읽으면 빈 목록 */
+export function readSecrets(file: string): string[] {
+  try {
+    return readFileSync(file, 'utf8').split(/\r?\n/).map((x) => x.trim()).filter((x) => x.length > 0);
+  } catch {
+    return [];
+  }
+}
+
+/** 상수 시간 비교 — 받은 값이 비밀 목록의 어느 값과 같은가(목록이 비면 거짓) */
+export function secretMatches(given: string | undefined, secrets: readonly string[]): boolean {
+  const g = digest(given ?? '');
+  let ok = false;
+  for (const s of secrets) ok = timingSafeEqual(g, digest(s)) || ok; // 모든 줄을 본다
+  return ok && given !== undefined && given.length > 0;
+}
+
+function send(res: ServerResponse, r: RpcReply): void {
+  if (r.body === undefined) { res.writeHead(r.status, { 'Content-Length': '0' }); res.end(); return; }
+  const text = JSON.stringify(r.body);
+  res.writeHead(r.status, { 'Content-Type': 'application/json; charset=utf-8', 'Content-Length': String(Buffer.byteLength(text)) });
+  res.end(text);
+}
+
+/** 본문을 상한까지 읽는다 — 넘으면 null */
+function readBody(req: IncomingMessage, max: number): Promise<Buffer | null> {
+  return new Promise((resolve, reject) => {
+    const declared = Number(req.headers['content-length'] ?? NaN);
+    if (Number.isFinite(declared) && declared > max) { req.resume(); resolve(null); return; }
+    const chunks: Buffer[] = [];
+    let n = 0, over = false;
+    req.on('data', (c: Buffer) => { if (over) return; n += c.length; if (n > max) { over = true; chunks.length = 0; return; } chunks.push(c); });
+    req.on('end', () => resolve(over ? null : Buffer.concat(chunks)));
+    req.on('error', reject);
+  });
+}
+
+export async function startRpc(o: { host: string; port: number; secretFile: string; routes: readonly RpcRoute[]; log?: (m: string) => void }): Promise<RpcServer> {
+  const log = o.log ?? ((m: string) => console.info(m));
+  let accepting = true;
+  let inflight = 0;
+  let warnedNoSecret = false;
+  const server: Server = createServer((req, res) => {
+    inflight++;
+    res.on('close', () => { inflight--; });
+    void (async () => {
+      try {
+        if (req.method !== 'POST') { req.resume(); send(res, { status: COLLAB_RPC_HTTP.methodNotAllowed }); return; }
+        const secrets = readSecrets(o.secretFile); // 요청마다 다시 읽는다(교체 — infra 360줄)
+        if (secrets.length === 0 && !warnedNoSecret) { warnedNoSecret = true; log(`[collab] 내부 RPC 비밀 파일을 읽을 수 없습니다(${o.secretFile}) — 모든 요청을 401로 거부합니다`); }
+        const given = req.headers[COLLAB_RPC_SECRET_HEADER.toLowerCase()];
+        if (!secretMatches(Array.isArray(given) ? given[0] : given, secrets)) { req.resume(); send(res, { status: COLLAB_RPC_HTTP.unauthorized }); return; }
+        const path = (req.url ?? '').split('?')[0]!;
+        let route: RpcRoute | undefined;
+        let params: Record<string, unknown> | null = null;
+        for (const r of o.routes) { params = r.match(path); if (params) { route = r; break; } }
+        if (!route || !params) { req.resume(); send(res, { status: COLLAB_RPC_HTTP.notFound, body: { code: 'not_found' } }); return; }
+        if (!accepting) { req.resume(); send(res, { status: COLLAB_RPC_HTTP.unavailable, body: { code: 'unavailable', message: 'collab 종료 중' } }); return; }
+        const raw = await readBody(req, route.maxBytes);
+        if (raw === null) { send(res, { status: COLLAB_RPC_HTTP.payloadTooLarge, body: { code: 'too_large' } }); return; }
+        let body: unknown;
+        try { body = JSON.parse(raw.toString('utf8')); } catch { send(res, { status: COLLAB_RPC_HTTP.badRequest, body: { code: 'bad_request', message: 'JSON이 아닙니다' } }); return; }
+        const rid = req.headers[COLLAB_RPC_REQUEST_ID_HEADER.toLowerCase()];
+        send(res, await route.handle({ params, body, requestId: typeof rid === 'string' ? rid.slice(0, 200) : null }));
+      } catch (e) {
+        log(`[collab] 내부 RPC 처리 실패 — ${(e as Error).message}`);
+        if (!res.headersSent) send(res, { status: COLLAB_RPC_HTTP.internal, body: { code: 'unavailable', message: '내부 오류' } });
+      }
+    })();
+  });
+  await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(o.port, o.host, () => { server.off('error', reject); resolve(); }); });
+  const port = (server.address() as AddressInfo).port;
+  return {
+    port,
+    get inflight() { return inflight; },
+    stopAccepting() { accepting = false; },
+    async close(ms) {
+      accepting = false;
+      const t0 = Date.now();
+      while (inflight > 0 && Date.now() - t0 < ms) await new Promise((r) => setTimeout(r, 20));
+      await new Promise<void>((r) => { server.close(() => r()); server.closeAllConnections?.(); });
+    },
+  };
+}

@@ -1,0 +1,126 @@
+// 서버 묶음 공통 흐름(T-P2-403b 할 일 2 · D-038 ③-㉡ · §13.1). 순서:
+//  ① 형식 검사(본문 상한은 RPC 서버) → ② 문서 찾기 · 적재돼 있지 않으면 적재(연결 없는 문서도 — 직접 연결로 붙들고, 끝나면 놓아 유휴 내리기)
+//  → ③ 쓰기 문 닫기 · 구간 · 저장 대기열 비우기(DocCtl.batchBegin) → ④ 종류 처리기가 작업용 사본에서 갱신 만들기 →
+//     같은 게이트(통째 반영 incomplete · 쓰기 검증)로 검사 — 거부면 422 → ⑤ 한 DB 트랜잭션(tx.ts) →
+//  ⑥ 커밋 뒤에만 실제 문서에 서버 묶음 출처로 반영 · 방송 + batch 알림 → 쓰기 문 열기.
+// seqConflict(다른 쓰기 주인) = 그 문서 owner-conflict + 503. 그 밖 DB 오류 · 기한 넘김은 이 묶음만 되돌리고 503(재시도는 api 몫 — 자동 재시도 없음).
+import { randomUUID } from 'node:crypto';
+import * as Y from 'yjs';
+import {
+  BATCH_HTTP, docName, itemKeysOfTransaction, newIssuesSince, parseBatchRequest, structureBaseline,
+  type BatchErrorCode, type BatchFailure, type BatchKind, type BatchReply,
+} from '@neodb/model-doc';
+import type { CollabConfig } from '../config.js';
+import { hasPending, incomplete } from '../complete.js';
+import type { Ctx, DocCtl } from '../doc-ctl.js';
+import type { RpcReply } from '../rpc/server.js';
+import type { Store } from '../store.js';
+import { runBatchTx } from './tx.js';
+import { BatchError, type BatchKindHandler } from './types.js';
+
+export interface BatchDeps {
+  store: Store;
+  cfg: CollabConfig;
+  ctls: Map<string, DocCtl>;
+  /** 문서를 적재(또는 이미 적재된 것)하고 직접 연결로 붙든다 — 놓으면 연결 수를 보고 내리기 판단 */
+  openDoc(name: string, ctx: Ctx): Promise<{ disconnect(): Promise<void> }>;
+  isShuttingDown(): boolean;
+  kinds: Map<BatchKind, BatchKindHandler>;
+  log(m: string): void;
+  now?: () => number;
+}
+
+const fail = (code: BatchErrorCode, extra: Omit<BatchFailure, 'code'> = {}): RpcReply => ({ status: BATCH_HTTP[code], body: { code, ...extra } });
+const ok = (r: BatchReply): RpcReply => ({ status: 200, body: r });
+
+export async function runBatch(deps: BatchDeps, areaId: string, ver: number, body: unknown, requestId: string | null): Promise<RpcReply> {
+  const now = deps.now ?? Date.now;
+  const req = parseBatchRequest(body);
+  if (!req) return fail('bad_request', { message: '요청 형식이 계약과 다릅니다' });
+  if (requestId && !req.origin.requestId) req.origin.requestId = requestId;
+  const h = deps.kinds.get(req.kind);
+  if (!h) return fail('bad_request', { message: `처리할 수 없는 묶음 종류입니다: ${req.kind}` });
+  if (deps.isShuttingDown()) return fail('unavailable', { message: 'collab 종료 중' });
+  const tag = `[collab] 묶음 ${req.kind} ${areaId}:${ver} ${req.requestKey}${req.origin.requestId ? ` (${req.origin.requestId})` : ''}`;
+  try {
+    const target = await deps.store.readTarget(areaId, ver);
+    if (!target) return fail('not_found');
+    // 빠른 멱등 재응답(종결 상태는 바뀌지 않는다 — 트랜잭션 안에서 다시 본다)
+    const replay = await deps.store.db.transaction((tx) => h.replay(tx, req));
+    if (replay) return ok(replay);
+    if (target.state === 'confirmed') return fail('confirmed');
+    if (target.state !== 'edit') return fail('locked');
+    const name = docName(areaId, ver);
+    const conn = await deps.openDoc(name, { areaId, ver, systemCode: target.systemCode, state: target.state } as Ctx);
+    try {
+      const ctl = deps.ctls.get(name);
+      if (!ctl || ctl.dead) return fail('unavailable', { message: '문서를 받을 수 없는 상태' });
+      const deadline = now() + deps.cfg.batchTimeoutMs;
+      let end: () => void;
+      try {
+        end = await ctl.batchBegin(deadline);
+      } catch (e) {
+        deps.log(`${tag} — 시작 못 함: ${(e as Error).message}`);
+        return fail('unavailable', { message: (e as Error).message });
+      }
+      try {
+        return await apply(deps, ctl, h, req, areaId, ver, deadline, now, tag);
+      } finally {
+        end();
+      }
+    } finally {
+      void conn.disconnect().catch(() => undefined);
+    }
+  } catch (e) {
+    if (e instanceof BatchError) return fail(e.code, { ...(e.extra.review ? { review: e.extra.review } : {}), ...(e.extra.issues ? { issues: e.extra.issues } : {}), message: e.message });
+    deps.log(`${tag} — 실패: ${(e as Error).message}`);
+    return fail('unavailable', { message: 'collab 처리 실패 — 다시 시도' });
+  }
+}
+
+async function apply(
+  deps: BatchDeps, ctl: DocCtl, h: BatchKindHandler, req: NonNullable<ReturnType<typeof parseBatchRequest>>,
+  areaId: string, ver: number, deadline: number, now: () => number, tag: string,
+): Promise<RpcReply> {
+  const changeBatchId = randomUUID();
+  const ctx = { areaId, ver, changeBatchId, at: new Date(now()).toISOString() };
+  // ④ 작업용 사본에서 갱신 만들기 — 실제 문서는 커밋 뒤에만 바뀐다
+  const before = ctl.encodeState();
+  const copy = new Y.Doc();
+  try {
+    Y.applyUpdate(copy, before);
+    const base = structureBaseline(copy);
+    const sv = Y.encodeStateVector(copy);
+    const keys = new Set<string>();
+    copy.on('afterTransaction', (tr: Y.Transaction) => { for (const k of itemKeysOfTransaction(tr)) keys.add(k); });
+    let built;
+    try {
+      built = h.build(copy, req, ctx);
+    } catch (e) {
+      return fail('rejected', { message: `묶음을 만들 수 없습니다 — ${(e as Error).message}` });
+    }
+    if (built.review.length > 0) return fail('plan_changed', { review: built.review });
+    const update = Y.encodeStateAsUpdate(copy, sv);
+    // 같은 게이트(403 — 사용자 쓰기와 같은 판정): 통째 반영 · 쓰기 검증(새로 생긴 손상 — 서버 묶음은 보정 없이 모두 거부)
+    if (incomplete(ctl.document, update) !== null || hasPending(copy)) return fail('rejected', { issues: [{ code: 'incomplete', path: '' }] });
+    const issues = newIssuesSince(base, copy);
+    if (issues.length > 0) return fail('rejected', { issues: issues.map((i) => ({ code: i.code, path: i.path })) });
+    // ⑤ 한 DB 트랜잭션
+    const cpSeq = ctl.lastSeq, seq = cpSeq + 1;
+    let res;
+    try {
+      res = await runBatchTx({ db: deps.store.db, areaId, ver, req, handler: h, ctx, built, update, keys: [...keys], seq, cpSeq, cpState: before, deadline, now });
+    } catch (e) {
+      if (e instanceof BatchError && e.extra.ownerConflict) ctl.ownerConflict();
+      if (!(e instanceof BatchError)) deps.log(`${tag} — 트랜잭션 되돌림: ${(e as Error).message}`);
+      throw e;
+    }
+    if (res.kind === 'replayed') return ok(res.reply);
+    // ⑥ 커밋 뒤에만 실제 문서에 반영(대기열에 다시 넣지 않음) · 방송 · batch 알림
+    ctl.applyBatch(update, seq, cpSeq, { t: 'batch', kind: req.kind, changeBatchId, seqTo: seq });
+    deps.log(`${tag} — 반영 순번 ${seq} · 묶음 ${changeBatchId}`);
+    return ok({ seqFrom: seq, seqTo: seq, changeBatchId, createdIds: built.createdIds, linkedRelIds: built.linkedRelIds, replayed: false });
+  } finally {
+    copy.destroy();
+  }
+}

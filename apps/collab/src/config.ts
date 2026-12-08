@@ -1,4 +1,6 @@
 // collab 설정 — 환경 변수에서 읽는다(설계에 수치가 없는 상한은 조정자 판단 값이 기본, 환경 변수로 조정).
+import { COLLAB_RPC_PORT_DEFAULT, COLLAB_RPC_PORT_ENV, COLLAB_RPC_SECRET_FILE_DEFAULT, COLLAB_RPC_SECRET_FILE_ENV } from '@neodb/domain';
+import { BATCH_MAX_BYTES_DEFAULT, BATCH_TIMEOUT_MS_DEFAULT } from '@neodb/model-doc';
 export interface CollabConfig {
   /** WebSocket · /healthz 포트(인프라 03: 4320). 0 = 아무 빈 포트(시험) */
   port: number;
@@ -39,22 +41,52 @@ export interface CollabConfig {
   shutdownMs: number;
   /** 세션 유휴 만료(분) — api와 같은 SESSION_IDLE_MIN */
   sessionIdleMin: number;
+  /**
+   * 문서 적재 기한(F-495) — 적재(마지막 체크포인트 + 갱신 읽기)는 풀 공통 statement_timeout 대신 이 기한 안에서 시도마다 기한을 따로 두고,
+   * 취소(57014)되면 기한이 남는 동안 다시 시도한다. 기본 = 인증 재판정 기한(그 안에서 끝나야 접속이 된다)
+   */
+  loadTimeoutMs: number;
+  /** 내부 RPC(api → collab) 포트 · 주소(인프라 03 — 4321, 컨테이너 네트워크만). 0 = 아무 빈 포트(시험) */
+  rpcPort: number;
+  rpcHost: string;
+  /** 공유 비밀 파일(docker secret — 줄마다 값 하나, 교체 중에는 두 줄) */
+  rpcSecretFile: string;
+  /** 서버 묶음(T-P2-403b) 기한 — 넘으면 묶음을 되돌리고 503 */
+  batchTimeoutMs: number;
+  /** 서버 묶음 요청 본문 상한(바이트) */
+  maxBatchBytes: number;
 }
+
+/** PostgreSQL 기한 설정값(int4 ms) 상한 — 넘는 값은 SET이 실패하므로 설정을 읽을 때 거부한다(F-495) */
+export const PG_TIMEOUT_MAX_MS = 2_147_483_647;
 
 type Env = Record<string, string | undefined>;
 
-function num(env: Env, key: string, def: number, min: number): number {
+function num(env: Env, key: string, def: number, min: number, max = Number.MAX_SAFE_INTEGER): number {
   const raw = env[key];
   if (raw === undefined || raw.trim() === '') return def;
   const v = Number(raw);
-  if (!Number.isFinite(v) || !Number.isInteger(v) || v < min) throw new Error(`${key} 값이 올바르지 않습니다(${min} 이상의 정수): ${raw}`);
+  if (!Number.isFinite(v) || !Number.isInteger(v) || v < min || v > max) throw new Error(`${key} 값이 올바르지 않습니다(${min} ~ ${max} 정수): ${raw}`);
   return v;
+}
+
+/**
+ * DB 주소에 연결 시작 매개변수 statement_timeout을 싣는다(F-495) — 연결마다 SET을 따로 보내면 실패해도 그 연결이 기한 없이 쓰인다.
+ * 시작 매개변수로 주면 값이 틀리면 연결 자체가 실패해 풀이 그 연결을 버린다. 기존 options는 남긴다.
+ */
+export function dbUrlWithTimeout(url: string, statementTimeoutMs: number): string {
+  if (!Number.isInteger(statementTimeoutMs) || statementTimeoutMs < 1 || statementTimeoutMs > PG_TIMEOUT_MAX_MS) throw new Error(`statement_timeout 값이 범위 밖입니다: ${statementTimeoutMs}`);
+  const u = new URL(url);
+  const prev = u.searchParams.get('options');
+  u.searchParams.set('options', `${prev ? `${prev} ` : ''}-c statement_timeout=${statementTimeoutMs}`);
+  return u.toString();
 }
 
 export function loadConfig(env: Env = process.env): CollabConfig {
   const databaseUrl = env.DATABASE_URL?.trim();
   if (!databaseUrl) throw new Error('DATABASE_URL이 없습니다 — collab은 앱 계정(neodb_app) 주소로만 붙습니다');
   const maxUpdateBytes = num(env, 'COLLAB_MAX_UPDATE_BYTES', 1 << 20, 1);
+  const authVerifyTimeoutMs = num(env, 'COLLAB_AUTH_VERIFY_TIMEOUT_MS', 10_000, 1, PG_TIMEOUT_MAX_MS);
   return {
     port: num(env, 'COLLAB_PORT', 4320, 0),
     host: env.COLLAB_HOST?.trim() || '0.0.0.0',
@@ -73,9 +105,15 @@ export function loadConfig(env: Env = process.env): CollabConfig {
     retryMaxMs: num(env, 'COLLAB_RETRY_MAX_MS', 5_000, 1),
     saveOpTimeoutMs: num(env, 'COLLAB_SAVE_OP_TIMEOUT_MS', 10_000, 1),
     sessionCheckMs: num(env, 'COLLAB_SESSION_CHECK_MS', 2_000, 1),
-    dbStatementTimeoutMs: num(env, 'COLLAB_DB_STATEMENT_TIMEOUT_MS', 15_000, 1),
-    authVerifyTimeoutMs: num(env, 'COLLAB_AUTH_VERIFY_TIMEOUT_MS', 10_000, 1),
+    dbStatementTimeoutMs: num(env, 'COLLAB_DB_STATEMENT_TIMEOUT_MS', 15_000, 1, PG_TIMEOUT_MAX_MS),
+    authVerifyTimeoutMs,
     shutdownMs: num(env, 'COLLAB_SHUTDOWN_MS', 10_000, 1),
     sessionIdleMin: num(env, 'SESSION_IDLE_MIN', 30, 1),
+    loadTimeoutMs: num(env, 'COLLAB_LOAD_TIMEOUT_MS', authVerifyTimeoutMs, 1, PG_TIMEOUT_MAX_MS),
+    rpcPort: num(env, COLLAB_RPC_PORT_ENV, COLLAB_RPC_PORT_DEFAULT, 0, 65_535),
+    rpcHost: env.COLLAB_RPC_HOST?.trim() || env.COLLAB_HOST?.trim() || '0.0.0.0',
+    rpcSecretFile: env[COLLAB_RPC_SECRET_FILE_ENV]?.trim() || COLLAB_RPC_SECRET_FILE_DEFAULT,
+    batchTimeoutMs: num(env, 'COLLAB_BATCH_TIMEOUT_MS', BATCH_TIMEOUT_MS_DEFAULT, 1, PG_TIMEOUT_MAX_MS),
+    maxBatchBytes: num(env, 'COLLAB_MAX_BATCH_BYTES', BATCH_MAX_BYTES_DEFAULT, 1),
   };
 }
