@@ -243,7 +243,7 @@ describe('상태 알림 · 닫기 사유(BH-model-028 · 033 · 034 · 035 · 43
     key('ArrowDown', { shiftKey: true });
     fh.run((s) => {
       s.setState('confirmed');
-      s.deferred = [];
+      s.pending = [];
     });
     await waitFor(() => expect(toasts()).toContain('v3은 다른 탭에서 확정됐습니다 — 이 탭의 편집은 저장하지 않았습니다'));
     expect($('#savest')!.textContent).toBe('저장 안 됨 · 버전 잠김');
