@@ -15,6 +15,7 @@ import {
 import { addEntity, entitiesMap, initDoc, toSnapshot } from '@neodb/model-doc';
 import { snapshotHash } from '@neodb/rules';
 import { seedCatalogDefaults } from '../../../../packages/db/src/catalog-seed.js';
+import { freezeKeyOf, freezeOwnerOf } from '../../src/model-versions/model-versions.service.js';
 import { PW, addUser, appUrl, startApi, type Reply, type TestApi } from './api.js';
 import { startMigratedPg, type TestPg } from './pg.js';
 
@@ -608,6 +609,77 @@ describe('통합: 확정 신청 · 모델 버전(T-P2-602)', () => {
       const fz = calls.filter((c) => c.area === a && c.op === 'freeze');
       expect(fz.length).toBe(1);
       expect(fz[0]!.key).not.toBe(key);
+    });
+
+    it('[TP2602-R1-01] 고정 기록 직후 중단된 신청 → 같은 사용자 · 같은 키 재시도가 고정을 이어받아 201 / 다른 사용자 · 다른 키는 409 FROZEN', async () => {
+      const a = await mkArea('수정2-이어받기');
+      await edit(a, 1, goodModel(a, 1));
+      const key = `k-${randomUUID()}`;
+      // 중단된 이전 시도가 남긴 상태 — DB 고정 칸 + collab 메모리 고정(이전 시도 키)
+      const old = freezeKeyOf('tmod', key, 'dead-attempt');
+      const seq = await maxSeq(a, 1);
+      const hash = snapshotHash(toSnapshot(await replay(a, 1, seq)));
+      const at = new Date();
+      await pg.owner.db.update(MV).set({ frozenSeq: seq, frozenHash: hash, frozenAt: at, frozenBy: 'tmod', freezeKey: old, freezeExpiresAt: new Date(at.getTime() + 600_000) })
+        .where(and(eq(MV.areaId, a), eq(MV.ver, 1)));
+      frozen.set(`${a}:1`, { key: old, seq, at: at.toISOString(), hash });
+      const b = await body(a);
+      const n = calls.length;
+      expect((await submit('tmod2', a, 1, b, key)).body).toMatchObject({ code: 'CONFLICT_FROZEN' });
+      expect((await submit('tmod', a, 1, b)).body).toMatchObject({ code: 'CONFLICT_FROZEN' });
+      expect(calls.length).toBe(n);
+      const r = await submit('tmod', a, 1, b, key);
+      expect(r.status, JSON.stringify(r.body)).toBe(201);
+      const mine = calls.slice(n).filter((c) => c.area === a);
+      expect(mine.map((c) => [c.op, c.key === old, c.reason ?? null])).toEqual([['unfreeze', true, 'cancelled'], ['freeze', false, null]]);
+      expect(mine[1]!.key.startsWith(freezeOwnerOf('tmod', key))).toBe(true);
+      expect(mine[1]!.key.length).toBeLessThanOrEqual(128);
+      expect(await verRow(a)).toMatchObject({ state: 'review', freezeKey: null });
+      expect([await snapCount(a), await docCount(a)]).toEqual([1, 1]);
+    });
+
+    it('[TP2602-R1-01] 살아 있는 이전 시도 — 재시도가 이어받은 뒤 이전 시도의 늦은 커밋은 409 · 늦은 해제는 새 고정을 풀지 못한다', async () => {
+      const a = await mkArea('수정2-늦은커밋');
+      await edit(a, 1, goodModel(a, 1));
+      const key = `k-${randomUUID()}`;
+      const b = await body(a);
+      let gate!: () => void;
+      const gated = new Promise<void>((res) => { gate = res; });
+      let reached!: () => void;
+      const atCommit = new Promise<void>((res) => { reached = res; });
+      let rB: Promise<Reply> | undefined;
+      let hookB: { off(): void } | undefined;
+      // A가 커밋 트랜잭션에서 버전 행을 잠그기 직전: 멱등 행을 중단된 요청처럼(하트비트 끊김) 만들고, 같은 사용자 · 같은 키로 B를 보낸다.
+      // B는 고정을 이어받고 자기 커밋 직전에서 멈춘다 → A가 계속해 늦은 커밋 · 해제를 시도한다
+      const hookA = api.interleave('before', /from "model"\."model_versions".*for update/i, async () => {
+        await pg.owner.pool.query("update api.idempotency_keys set claimed_at = now() - interval '1 hour' where user_id = 'tmod' and key = $1", [key]);
+        hookB = api.interleave('before', /from "model"\."model_versions".*for update/i, async () => { reached(); await gated; });
+        rB = submit('tmod', a, 1, b, key);
+        await Promise.race([atCommit, rB]);
+      });
+      const rA = await submit('tmod', a, 1, b, key);
+      hookA.off();
+      expect(hookA.fired).toBe(true);
+      expect(rA.status, JSON.stringify(rA.body)).toBe(409);
+      expect(rA.body).toMatchObject({ code: 'CONFLICT_FROZEN' });
+      const fz = calls.filter((c) => c.area === a);
+      const keyA = fz[0]!.key;
+      // A의 늦은 해제 뒤에도 DB · collab 고정은 B 것
+      const v = await verRow(a);
+      expect(v.freezeKey).not.toBeNull();
+      expect(v.freezeKey).not.toBe(keyA);
+      expect(v.freezeKey!.startsWith(freezeOwnerOf('tmod', key))).toBe(true);
+      expect(frozen.get(`${a}:1`)?.key).toBe(v.freezeKey);
+      gate();
+      const r = await rB!;
+      hookB?.off();
+      expect(r.status, JSON.stringify(r.body)).toBe(201);
+      expect([await snapCount(a), await docCount(a)]).toEqual([1, 1]);
+      expect(await verRow(a)).toMatchObject({ state: 'review', freezeKey: null });
+      // freeze(A) → B 이어받기: unfreeze(A, cancelled) → freeze(B) → A 늦은 해제: unfreeze(A, commit_failed — collab이 key_mismatch로 거절)
+      expect(fz.map((c) => [c.op, c.key === keyA, c.reason ?? null])).toEqual([
+        ['freeze', true, null], ['unfreeze', true, 'cancelled'], ['freeze', false, null], ['unfreeze', true, 'commit_failed'],
+      ]);
     });
 
     it('[TP2602-06] 시스템 사용자 지정 타입 매핑(rev 4)으로 신청 → 사본 type_rules_ver = 4', async () => {

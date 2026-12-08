@@ -33,8 +33,8 @@ const MV = schema.modelVersions, SNAP = schema.snapshots, D = schema.documents, 
  * 내부 고정 키(TP2602-02) — collab 고정 · DB freeze_key의 소유자 = 사용자 + 신청 시도. HTTP Idempotency-Key는 사용자별 범위라 원문을 그대로 쓰면
  * 두 사용자가 같은 키로 같은 고정을 나눠 갖고, 한쪽 실패가 다른 쪽 고정을 풀 수 있다. 사용자 · 키는 해시 앞 24자(추적용), 시도는 새 UUID(65자 — 계약 1 ~ 128자).
  */
-export const freezeKeyOf = (userId: string, key: string, attempt: string = randomUUID()): string =>
-  `mv:${createHash('sha256').update(`${userId}\n${key}`).digest('hex').slice(0, 24)}:${attempt}`;
+export const freezeOwnerOf = (userId: string, key: string): string => `mv:${createHash('sha256').update(`${userId}\n${key}`).digest('hex').slice(0, 24)}:`;
+export const freezeKeyOf = (userId: string, key: string, attempt: string = randomUUID()): string => `${freezeOwnerOf(userId, key)}${attempt}`;
 
 export interface ModelVersionSummaryDto {
   ver: number; state: ModelVersionState; baseVer: number | null; rev: number;
@@ -59,7 +59,7 @@ const iso = (d: Date | string) => (d instanceof Date ? d : new Date(d)).toISOStr
 const STEP_NAME: Record<string, string> = { da: 'DA 승인', biz: '업무 검토', final: '최종 승인' };
 
 interface Pre {
-  expectedSeq: number; key: string; fkey: string; me: Actor; area: AreaInfo; system: SystemInfo; v: VersionRow;
+  expectedSeq: number; key: string; fkey: string; takeover: string | null; me: Actor; area: AreaInfo; system: SystemInfo; v: VersionRow;
   input: ReturnType<typeof parseSubmit>; origin: WriteOrigin;
 }
 interface Built { hash: string; body: Record<string, unknown>; model: ModelCheckModel }
@@ -250,7 +250,10 @@ export class ModelVersionsService {
     const input = parseSubmit(raw);
     return runSubmit<Pre, Built, Checked>({
       pre: () => this.submitPre(actor, areaId, ver, key, input, origin),
-      freeze: (p) => this.rpc.freeze({ areaId: p.area.id, ver: p.v.ver, key: p.fkey, by: p.me.id }, p.origin.requestId),
+      freeze: async (p) => {
+        if (p.takeover) await this.takeOver(p, p.takeover);
+        return this.rpc.freeze({ areaId: p.area.id, ver: p.v.ver, key: p.fkey, by: p.me.id }, p.origin.requestId);
+      },
       record: (p, f) => this.recordFreeze(p, f),
       build: (p, f) => this.buildAt(p, f),
       check: async (p, _f, b) => {
@@ -278,13 +281,41 @@ export class ModelVersionsService {
     if (!v) throw fail('NOT_FOUND');
     if (v.state !== 'edit') throw fail('CONFLICT_STATE', { action: '확정 신청' }, { detail: { reason: 'not_edit', state: v.state } });
     if (Number(v.rev) !== input.expectedRev) throw fail('CONFLICT_STALE_REVISION', undefined, { detail: { rev: Number(v.rev) } });
-    // 살아 있는 고정은 다른 신청 시도 것(내부 키는 시도마다 새로 — 같은 사용자 · 같은 HTTP 키라도 다른 시도)
-    if (v.frozenSeq !== null && freezeStateOf(v, new Date()) === 'frozen') throw fail('CONFLICT_FROZEN', undefined, { detail: { reason: 'frozen_other_key' } });
+    // 살아 있는 고정: 같은 사용자 · 같은 HTTP 키의 이전 시도 것이면 이어받고(TP2602-R1-01 — 멱등 인터셉터가 중단된 요청을 다시 차지해 이 요청이 왔다),
+    // 그 밖(다른 사용자 · 다른 키)은 409
+    let takeover: string | null = null;
+    if (v.frozenSeq !== null && freezeStateOf(v, new Date()) === 'frozen') {
+      if (!v.freezeKey?.startsWith(freezeOwnerOf(me.id, key))) throw fail('CONFLICT_FROZEN', undefined, { detail: { reason: 'frozen_other_key' } });
+      takeover = v.freezeKey;
+    }
     // 참조자 — 후보 규칙(rules ccCandidatesOf)으로 다시 판정, 후보 밖이면 400(조용히 빼지 않음)
     const ok = new Set(ccCandidatesOf(ctx.users, me.id, area.systemCode).items.map((c) => c.id));
     const bad = input.cc.filter((c) => !ok.has(c));
     if (bad.length) throw badFormat('cc', `참조자로 고를 수 없는 사용자입니다 — ${bad.join(', ')}`);
-    return { expectedSeq: input.expectedSeq, key, fkey: freezeKeyOf(me.id, key), me, area, system, v, input, origin };
+    return { expectedSeq: input.expectedSeq, key, fkey: freezeKeyOf(me.id, key), takeover, me, area, system, v, input, origin };
+  }
+
+  /**
+   * 이전 시도의 고정 이어받기(TP2602-R1-01) — ② freeze 직전(트랜잭션 밖 RPC 규칙 그대로).
+   * 1) DB 칸을 이전 시도 키일 때만 비운다(+ NOTIFY unfrozen · 감사) → 이전 시도는 커밋(키 대조)도 DB 해제(키 조건)도 못 한다.
+   * 2) collab에 이전 키로 unfreeze(cancelled) → 이어서 이 시도의 새 키로 freeze(602c: 다른 key 고정이 있으면 frozen_other_key라 먼저 푼다).
+   *    이전 시도의 늦은 unfreeze는 키가 달라 collab이 key_mismatch · not_frozen으로 거절한다. 해제 실패는 freeze가 409로 드러낸다.
+   */
+  private async takeOver(p: Pre, old: string): Promise<void> {
+    await this.db.transaction(async (tx) => {
+      const upd = await tx.update(MV).set({ frozenSeq: null, frozenHash: null, frozenAt: null, frozenBy: null, freezeKey: null, freezeExpiresAt: null })
+        .where(and(eq(MV.areaId, p.area.id), eq(MV.ver, p.v.ver), eq(MV.freezeKey, old))).returning({ ver: MV.ver });
+      if (!upd.length) return; // 그사이 이전 시도가 끝남(커밋 · 해제) — 이어서 freeze가 지금 상태로 판정
+      await notifyVersion(tx, { areaId: p.area.id, ver: p.v.ver, event: 'unfrozen', state: 'edit', seq: null, hash: null, docId: null });
+      await this.audit(tx, p.me, p.origin.ip, {
+        act: SUBMIT_FAIL_ACT, target: `${p.area.name} v${p.v.ver}`, why: '같은 Idempotency-Key 재시도가 중단된 이전 신청 시도의 고정을 이어받음', after: { reason: 'cancelled', by: 'retry_takeover' },
+      }, '고정 이어받기');
+    });
+    try {
+      await this.rpc.unfreeze({ areaId: p.area.id, ver: p.v.ver, key: old, reason: 'cancelled' }, p.origin.requestId);
+    } catch (e) {
+      this.log.warn(`이전 시도 unfreeze 실패 — ${p.area.id} v${p.v.ver}: ${(e as Error).message}`);
+    }
   }
 
   /** ③ 고정 칸 기록 + NOTIFY frozen(짧은 트랜잭션 — 조건부: edit · rev = expectedRev(TP2602-01 — 그사이 신청 · 회수) · 칸이 비었거나 같은 시도 · 만료) */
