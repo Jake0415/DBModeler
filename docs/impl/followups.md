@@ -662,7 +662,7 @@
 | F-654 | 중간 · [속도] | F-620 시험이 이동 뒤 사본 생성을 기다려 “저장 전 이동” 회귀를 못 잡음 — 쓰기 대기 중 원래 영역 유지 단언 필요(TPFB1-04, BH-model-503) | FE | P3 |
 | F-655 | 낮음 · [속도] | S-05 시나리오 ⑧ 기대가 낡은 목업을 따름 — 툴팁은 PERMS 문구(‘모델러 · 업무 담당자’ · 지금 역할 ‘없음’), 역할 없는 tview는 편집 도구 숨김이 맞다(15-rbac:25 · 29-rbac-r2:78 · test-accounts tview). e2e/scenarios/s05-co-edit.spec.ts ⑧ 기대 고침 + F-541 목업 수정과 함께 | 역할 시나리오 QA | 닫음 — T-P2-SQ1 |
 | F-656 | 낮음 · [속도] | T-P2-UX1 목업 문구 따라가기(FE) — DocPanel ‘없거나 삭제됐습니다’ → ‘없거나 볼 수 없습니다’ · confirmRules snapBanner bad ‘아니거나 없는 문서입니다’ → ‘아니거나, 없거나 볼 수 없는 문서입니다’(F-615 · D-061) | FE | 닫음 대기 — T-P2-FC1(7d11622) 리뷰 중 |
-| F-657 | 낮음 · [속도] | T-P2-UX1 뒤 approvals · model 목업 기준 스크린샷(e2e/baseline/mockups) · trace:extract 다시 만들기 | 조정자 | G6 준비 |
+| F-657 | 낮음 · [속도] | T-P2-UX1 뒤 approvals · model 목업 기준 스크린샷(e2e/baseline/mockups) · trace:extract 다시 만들기 | 조정자 | 닫음 — 2026-12-09 trace:extract(2821행 · 단계 없음 0 · 근거 없음 0) · 기준 스크린샷 195장 다시 만듦 |
 | F-658 | 중간 · [속도] | model-imports.collab 통합 시험이 removeIds 전체 길이 대신 엔터티 수만 단언 — 기존 엔터티 속성 id가 잘못 들어가도 통과. removeIds를 픽스처의 실제 삭제 id 전체와 비교(TP707g-02, 시험 계획 §1 T4) | BE | P3 |
 | F-659 | 높음 | S-18 결함 1 — 표준 맞추기 용어 신청 묶음이 늘 400(화면이 dom에 도메인 id를 넣음 · 규칙은 도메인 이름 기대, standardize/rules.ts:161 ↔ dict-check.ts:360). W1 흐름 막음 | FE | 닫음 대기 — T-P2-FC1(7d11622) 리뷰 중 |
 | F-660 | 중간 · [속도] | S-18 결함 2 · 3 · 5 — 모델 화면 ‘처음 표준화’ 진행 띠 없음(BH-model-472 · 492) · model?check=1이 검증 패널을 안 엶(BH-model-474) · 가져오기 완료 상자 FK 후보 안내 없음(BH-import-excel-073) | FE | 진행 — T-P2-705f |
@@ -673,3 +673,4 @@
 | F-665 | 낮음 · [속도] | s05 F-503/F-517 ‘확인만’ 시험 — 시스템 미니맵 boundingBox가 null(보였다가 다시 그려지는 경합 추정)이면 기록만 하도록 약해짐(T-P2-SQ1). 미니맵 다시 그리기 경합 원인 조사 · 시험 원래 강도로 | FE · 역할 시나리오 QA | P3 |
 | F-666 | 중간 · [속도] | 표준 맞추기 [실행 취소] 셸 토스트가 도착 경로에 묶이지 않음 — 모델로 돌아온 뒤 다른 영역으로 가도 남아, 누르면 이전 영역 작업본을 되돌림. 도착 확정 뒤 띄우고 영역 · 화면을 떠나면 닫기(TPFC1-04, Toast.tsx 68 이동 토스트 규칙) | FE | P2 G6 뒤 FE 묶음 |
 | F-667 | 중간 · [속도] | checkpointId null인데 적용 성공 토스트에 ‘적용 직전 시점을 작업본 기록에 남겼습니다’ 표시 — 문구를 checkpointId 유무로(TPFC1-05, CB1 §할 일 1) | FE | P2 G6 뒤 FE 묶음 |
+| F-668 | 낮음 · [속도] | 진행 띠 단계 규칙이 standardize/band.ts와 model/flowBand.ts 두 곳 — 하나로 합치기(T-P2-705f, FC1 파일 피하느라 나눔) | FE | P3 |
