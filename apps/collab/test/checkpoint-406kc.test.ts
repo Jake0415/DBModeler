@@ -251,6 +251,43 @@ describe('[ARCH-13.1] 수정 3 — TP2406kc-R1-02 조회 도중 · 끝난 뒤', 
     expect(await replayWithin(db, h, req({}), 5000, () => 1000)).toEqual(reply);
   });
 
+  // R3-01: 문장 기한(SET LOCAL) 응답을 붙잡아 둔 사이 취소 · 기한 만료 → 503. 응답을 풀어도 다음 조회 문장은 나가지 않고 되돌림
+  const heldSet = () => {
+    let release = (): void => undefined;
+    const held = new Promise<void>((r) => { release = r; });
+    let sets = 0, queries = 0;
+    const tx: Tx = { execute: async (q) => {
+      if (/statement_timeout/.test(JSON.stringify(q))) { sets++; if (sets === 2) await held; return { rows: [] }; }
+      queries++;
+      return { rows: [{ id: 'cb-1', seq_from: '5', seq_to: '5', created_ids: [], linked_rel_ids: [] }] };
+    } };
+    return { tx, release, count: () => ({ sets, queries }) };
+  };
+
+  it('[ARCH-13.1] R3-01 문장 기한 응답을 기다리는 사이 종료 신호 → 503 · 응답이 풀려도 다음 조회 문장을 내지 않고 되돌림', async () => {
+    const s = heldSet();
+    const { db, ends } = fakeDb(s.tx);
+    const ac = new AbortController();
+    setTimeout(() => ac.abort(), 30);
+    await expect(replayWithin(db, checkpointRestoreKind, req({}), Date.now() + 10_000, Date.now, ac.signal)).rejects.toMatchObject({ code: 'unavailable' });
+    expect(s.count()).toEqual({ sets: 2, queries: 0 });
+    s.release();
+    await wait(20);
+    expect(s.count()).toEqual({ sets: 2, queries: 0 });
+    expect(ends).toEqual(['rollback']);
+  });
+
+  it('[ARCH-13.1] R3-01 문장 기한 응답을 기다리는 사이 기한 만료 → 503 · 응답이 풀려도 다음 조회 문장을 내지 않고 되돌림', async () => {
+    const s = heldSet();
+    const { db, ends } = fakeDb(s.tx);
+    await expect(replayWithin(db, checkpointRestoreKind, req({}), Date.now() + 50, Date.now)).rejects.toMatchObject({ code: 'unavailable' });
+    expect(s.count()).toEqual({ sets: 2, queries: 0 });
+    s.release();
+    await wait(20);
+    expect(s.count()).toEqual({ sets: 2, queries: 0 });
+    expect(ends).toEqual(['rollback']);
+  });
+
   // 실제 종류 처리기 세 개(같은 길) — 문장마다 시계가 600 흐른다. 문장 하나하나는 짧지만 합계가 기한(1000)을 넘는다
   const kinds = [
     { name: 'checkpoint_restore', h: checkpointRestoreKind, r: req({}), row: { id: 'cb-1', seq_from: '5', seq_to: '5', created_ids: [], linked_rel_ids: [], applied: '3' } },

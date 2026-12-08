@@ -90,6 +90,8 @@ export async function replayWithin(db: Db, h: BatchKindHandler, req: BatchReques
     const limit = async (): Promise<void> => {
       const ms = left();
       await tx.execute(sql.raw(`set local statement_timeout = ${ms}; set local lock_timeout = ${ms}`));
+      // SET LOCAL 응답을 기다리는 사이 넘었거나 취소됐으면(이미 503으로 답했을 수 있다) 다음 문장을 내지 않고 되돌린다(R3-01)
+      left();
     };
     await limit();
     const execute = (async (q: Parameters<DbTx['execute']>[0]) => { await limit(); return tx.execute(q); }) as DbTx['execute'];
