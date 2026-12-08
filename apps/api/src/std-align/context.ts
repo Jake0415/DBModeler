@@ -136,7 +136,9 @@ export async function openTermDocs(db: Q, actor: Actor, keys: ReadonlyArray<{ ki
     .orderBy(D.createdAt, D.id)) as Array<DocRow & { itemKind: string; itemName: string }>;
   if (!rows.length) return new Map();
   const { ctx, users } = await loadRulesCtx(db);
-  const me = users.get(actor.id) ?? actor;
+  // TPCB1-R1-01 — 지금 DB의 계정으로만 판정(결재 상세 approvals.service get과 같음). 인증 뒤 행이 사라졌으면 요청 시작 때 값으로 판정하지 않고 doc 생략
+  const me = users.get(actor.id);
+  if (!me) return new Map();
   const hist = await loadHist(db, [...new Set(rows.map((r) => r.id))]);
   const seen = new Map<string, boolean>();
   const visible = (r: DocRow) => {

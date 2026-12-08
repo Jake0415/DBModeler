@@ -14,6 +14,7 @@ import { seedCatalogDefaults } from '../../../../packages/db/src/catalog-seed.js
 import type { BulkAlignPayload } from '../../src/std-align/bulk-payload.js';
 import { MODEL_APPLY_PORT, type ModelApplyPort } from '../../src/model-imports/apply.js';
 import { StdAlignModule } from '../../src/std-align/std-align.module.js';
+import { openTermDocs } from '../../src/std-align/context.js';
 import { PW, addUser, appUrl, startApi, type Reply, type TestApi } from './api.js';
 import { startMigratedPg, type TestPg } from './pg.js';
 
@@ -749,6 +750,19 @@ describe('통합: 표준 맞추기(T-P2-503b)', () => {
     // 받은 doc을 그대로 pick.docId로 — 미리보기가 받아들인다(no_doc 아님)
     const p = await preview('tmod', a, [{ itemId: 'a0', kind: 'attr', action: 'wait_term', docId: by('a0').doc }]);
     expect((p.body.changes as Array<Record<string, unknown>>)[0]!.skip).toBeUndefined();
+  });
+
+  it('[TPCB1-R1-01][F-610] 인증 뒤 사용자 행이 사라진 actor(삭제)는 요청 시작 때 값으로 판정하지 않는다 — 신청 문서 id 없음(결재 상세와 같음)', async () => {
+    await stdArea();
+    // 사라지기 전 요청 시작 시점의 actor — 그 문서의 신청자라 옛 값으로는 볼 수 있다
+    const ghost = { id: 'tghost', name: '사라진 계정', roles: ['modeler'], systems: ['ERP'], areas: [], status: 'active', kind: 'in', pwTemp: false } as never;
+    await pg.owner.db.transaction(async (tx) => {
+      await tx.insert(schema.documents).values({ id: 'DOC-R1-01', type: 'dict', step: 'da', line: ['da'], req: 'tghost', key: 'DOC-R1-01', why: '용어 신청', createdAt: new Date('2026-11-01T00:00:00Z') } as never);
+      await tx.insert(schema.docItems).values({ docId: 'DOC-R1-01', key: 'DOC-R1-01-1', seq: 1, kind: 'term', op: 'add', name: '고스트용어', abbr: 'X' } as never);
+    });
+    expect((await pg.db.select({ id: schema.users.id }).from(schema.users).where(eq(schema.users.id, 'tghost'))).length).toBe(0);
+    const got = await openTermDocs(pg.db as never, ghost, [{ kind: 'term', name: '고스트용어' }]);
+    expect(got.size).toBe(0);
   });
 
   it('[MD-52] TP2503b-06 사전에 없는 용어 제안의 도메인 — 분류어(명 → 명V100)로 추정해 지금 사전 id로', async () => {
