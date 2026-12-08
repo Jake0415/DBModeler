@@ -60,8 +60,14 @@ export interface FakeStd extends FakeCatalog {
   rows: StdAlignRow[];
   state: 'fresh' | 'building' | 'stale' | 'failed';
   imports: Record<string, StdAlignList['import']>;
+  /** 사전 검색(용어) — 다른 용어로 연결 고르기 */
+  terms: Array<{ id: string; name: string; abbr: string; domainName: string | null; status: 'active' | 'retired' }>;
+  /** 진행 중 사전 신청 문서(신청 중 용어로 맞춤의 docId 찾기) */
+  openDocs: Array<{ id: string; step: 'da' | 'final'; items: Array<{ name: string; abbr: string; kind: string; status: string }> }>;
   stdQueue: Partial<Record<'list' | 'preview' | 'apply' | 'judge' | 'request', Canned[]>>;
   stdSent: Array<{ op: string; url: string; body: unknown; headers: Headers }>;
+  /** 적용 요청을 받은 뒤 부르는 시험 갈고리(그사이 바뀜 흉내) */
+  onApply?: () => void;
 }
 
 const json = (init: RequestInit): unknown => (typeof init.body === 'string' ? (JSON.parse(init.body) as unknown) : undefined);
@@ -100,6 +106,8 @@ export function fakeStd(me: Me | null, o: { rows?: StdAlignRow[]; areas?: Area[]
   f.rows = (o.rows ?? ROWS).map((r) => ({ ...r }));
   f.state = 'fresh';
   f.imports = {};
+  f.terms = [{ id: 'T-500', name: '고객식별번호', abbr: 'CUST_ID', domainName: 'ID V10', status: 'active' }];
+  f.openDocs = [{ id: 'REQ-2026-0007', step: 'da', items: [{ name: '주문일자', abbr: 'ORD_DT', kind: 'term', status: 'pending' }] }];
   f.stdQueue = {};
   f.stdSent = [];
   const catalog = cat.responder;
@@ -135,11 +143,27 @@ export function fakeStd(me: Me | null, o: { rows?: StdAlignRow[]; areas?: Area[]
       if (op === 'preview') return take('preview') ?? { status: 200, body: defaultPreview(f, (body as { picks: Parameters<typeof defaultPreview>[1] }).picks) };
       if (op === 'apply') {
         const r = take('apply');
+        f.onApply?.();
         if (r) return r;
         const picks = (body as { picks: unknown[] }).picks;
         return { status: 200, body: { changeBatchId: 'cb1', seqFrom: 129, seqTo: 129, applied: picks.length, review: [], counts: countsOf(f.rows) } };
       }
       return take('judge') ?? { status: 200, body: { basis: BASIS, items: [] } };
+    }
+    if (u.pathname === '/api/v1/dictionary/search') {
+      const q = u.searchParams.get('q') ?? '';
+      const items = f.terms.filter((t) => t.name.includes(q)).map((t) => ({ ...t, kind: 'term', src: 'org', description: '', ver: 1 }));
+      return { status: 200, body: { items, mode: 'contains', nextCursor: null, total: items.length, totalCapped: false } };
+    }
+    if (u.pathname === '/api/v1/approvals' && method === 'GET') {
+      const step = u.searchParams.get('step');
+      const items = f.openDocs.filter((d) => !step || d.step === step).map((d) => ({ id: d.id, step: d.step, type: 'dict', title: d.id }));
+      return { status: 200, body: { items, nextCursor: null } };
+    }
+    const dm = /^\/api\/v1\/approvals\/([^/]+)$/.exec(u.pathname);
+    if (dm && method === 'GET') {
+      const d = f.openDocs.find((x) => x.id === decodeURIComponent(dm[1]!));
+      if (d) return { status: 200, body: { id: d.id, type: 'dict', step: d.step, items: d.items, history: [], why: '' } };
     }
     if (u.pathname === '/api/v1/approvals' && method === 'POST') {
       f.stdSent.push({ op: 'request', url, body, headers });

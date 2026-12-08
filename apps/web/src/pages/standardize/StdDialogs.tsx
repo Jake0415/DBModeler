@@ -9,6 +9,14 @@ import type { FlowState } from './flow';
 import type { StdAlignPreview, StdAlignRow } from './port';
 import { isRequest } from './rules';
 
+/** 서버가 건너뛴 까닭(change.skip — gone은 재검토 표) — TP2504-01 · BH-standardize-068 */
+export const SKIP_TEXT: Record<string, string> = {
+  no_term: '연결할 용어를 고르지 않았습니다 — 행에서 유효 용어를 고르세요',
+  no_doc: '진행 중인 신청 문서를 찾지 못했습니다',
+  no_why: '사유가 없습니다',
+  not_allowed: '이 행에서 고를 수 없는 처리입니다',
+};
+
 const NEED_WHY = '사유를 입력해야 합니다';
 const labelOf = (r: StdAlignRow) => (r.kind === 'entity' ? r.entityName : `${r.entityName}.${r.name}`);
 
@@ -148,7 +156,10 @@ export function ApplyDialog(p: {
     const e = p.flow.review.get(id);
     return !!e && (e.why === 'gone' || !p.flow.confirmed.has(id));
   };
-  const live = p.picks.filter((x) => !out(x.row.itemId));
+  // 서버가 건너뛴 행 — 예외 사유는 이 창에서 받으므로(ap-exwhy) 사유 없음 건너뜀은 빼고 센다
+  const skipOf = new Map(p.preview.changes.filter((c) => c.skip && c.skip !== 'gone').map((c) => [c.itemId, c.skip!] as const));
+  const skipped = p.picks.filter((x) => { const k = skipOf.get(x.row.itemId); return !!k && !(k === 'no_why' && x.action === 'keep_ex' && !x.why); });
+  const live = p.picks.filter((x) => !out(x.row.itemId) && !skipped.includes(x));
   const n = (f: (x: ApplyPickView) => boolean) => live.filter(f).length;
   const apply = n((x) => x.action === 'apply_term' || x.action === 'relink');
   const req = n((x) => isRequest(x.action));
@@ -291,6 +302,18 @@ export function ApplyDialog(p: {
           </table>
           <div className="caption muted u-mt-4">
             재검토로 남김 <b>{kept}</b>건 · 남긴 대상은 [다시 분석]하면 지금 값으로 다시 판정됩니다
+          </div>
+        </div>
+      )}
+      {skipped.length > 0 && (
+        <div className="banner warning u-mt-12" id="ap-skip" role="status">
+          <div>
+            <b>적용하지 않는 행 {skipped.length}건</b>
+            {skipped.map((x) => (
+              <div key={x.row.itemId} className="caption">
+                {labelOf(x.row)} — {SKIP_TEXT[skipOf.get(x.row.itemId)!] ?? skipOf.get(x.row.itemId)}
+              </div>
+            ))}
           </div>
         </div>
       )}

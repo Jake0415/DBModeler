@@ -60,6 +60,11 @@ export interface StdTableProps {
   onAct: (id: string, a: StdAlignAction) => void;
   onCheckAll: (on: boolean) => void;
   onClearFilter: () => void;
+  /** 다른 용어로 연결 — 행마다 고른 용어 · 검색 후보(TP2504-01 · 목업 F4-05) */
+  links: ReadonlyMap<string, { id: string; name: string }>;
+  termOpts: ReadonlyArray<{ id: string; name: string; abbr: string; domainName: string | null }>;
+  onTermQuery: (q: string) => void;
+  onTermPick: (id: string, value: string) => void;
 }
 
 export function StdTable(p: StdTableProps) {
@@ -69,6 +74,14 @@ export function StdTable(p: StdTableProps) {
   const on = visCan.filter((r) => p.checked.has(r.itemId)).length;
   const cols = p.readOnly ? 6 : 8;
   return (
+    <>
+    <datalist id="sd-terms">
+      {p.termOpts.map((t) => (
+        <option key={t.id} value={t.name}>
+          {t.abbr} · {t.domainName ?? ''}
+        </option>
+      ))}
+    </datalist>
     <table className="tbl">
       <thead>
         <tr>
@@ -149,6 +162,19 @@ export function StdTable(p: StdTableProps) {
               {!p.readOnly && (
                 <td>
                   <Proc r={r} rec={rec} act={act} canRequest={p.canRequest} areaId={p.areaId} label={label} onAct={(a) => p.onAct(r.itemId, a)} />
+                  {act === 'relink' && !rec && (
+                    <input
+                      className="input sd-term u-mt-4"
+                      role="combobox"
+                      list="sd-terms"
+                      placeholder="연결할 유효 용어"
+                      aria-label={`${label} 연결할 용어`}
+                      defaultValue={p.links.get(r.itemId)?.name ?? ''}
+                      onChange={(e) => p.onTermQuery(e.target.value)}
+                      onBlur={(e) => p.onTermPick(r.itemId, e.target.value)}
+                      onKeyDown={(e) => e.key === 'Enter' && p.onTermPick(r.itemId, e.currentTarget.value)}
+                    />
+                  )}
                 </td>
               )}
               <td className="dx">
@@ -159,6 +185,7 @@ export function StdTable(p: StdTableProps) {
         })}
       </tbody>
     </table>
+    </>
   );
 }
 

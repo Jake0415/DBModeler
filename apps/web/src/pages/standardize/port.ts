@@ -164,3 +164,28 @@ export async function createTermRequest(api: ApiClient, body: ApprovalCreate, id
   if (!r.ok) return r;
   return { ok: true, status: r.status, data: { id: r.data.id } };
 }
+
+/** 사전의 유효 용어 검색(다른 용어로 연결 — TP2504-01). 사용 중(active)만 */
+export async function searchTerms(api: ApiClient, q: string, signal?: AbortSignal): Promise<Array<{ id: string; name: string; abbr: string; domainName: string | null }>> {
+  const r = await api.call('dictionarySearchItems', { query: { q, kind: 'term', limit: 20 }, ...(signal ? { signal } : {}) });
+  return r.ok ? r.data.items.filter((t) => t.status === 'active').map((t) => ({ id: t.id, name: t.name, abbr: t.abbr, domainName: t.domainName })) : [];
+}
+
+const OPEN_DICT_STEPS = ['da', 'final'] as const;
+
+/**
+ * 같은 용어(이름 · 약어)가 들어 있는 진행 중 사전 신청 문서 id(신청 중 용어로 맞춤의 docId — TP2504-01). 목록 행에 문서 id가 없어
+ * 결재함(사전 문서 · 진행 단계)을 읽어 찾는다. 못 찾으면 null — 서버가 no_doc로 건너뛰고 적용 창이 사유를 보여 준다.
+ */
+export async function findOpenTermDoc(api: ApiClient, name: string, phys: string | null): Promise<string | null> {
+  for (const step of OPEN_DICT_STEPS) {
+    const l = await api.call('approvalsList', { query: { type: 'dict', step, box: 'all', limit: 50 } });
+    if (!l.ok) continue;
+    for (const d of l.data.items) {
+      const g = await api.call('approvalsGet', { path: { id: d.id } });
+      if (!g.ok) continue;
+      if (g.data.items.some((i) => (i.kind === 'term' || i.kind === 'entity-term') && i.name === name && (!phys || i.abbr === phys) && i.status === 'pending')) return d.id;
+    }
+  }
+  return null;
+}

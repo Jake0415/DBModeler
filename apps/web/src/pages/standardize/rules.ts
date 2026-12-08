@@ -139,21 +139,28 @@ export function barSummary(rows: readonly StdAlignRow[], picks: ReadonlyMap<stri
 const blank = (v: string | null | undefined) => !v || !v.trim() || v.trim() === '—';
 
 /** 용어 신청 항목 — 같은 이름 + 약어는 한 번(U-13 · 목업 448줄). blank = 이름 · 약어가 빈 신청(올리지 않음 — F4-05) */
-export function termRequestItems(list: ReadonlyArray<{ name: string; phys: string; domainId: string | null }>): { items: DictRequestItem[]; blank: number } {
+export function termRequestItems(list: ReadonlyArray<{ kind: 'entity' | 'attr'; name: string; phys: string; domainId: string | null }>): { items: DictRequestItem[]; blank: number; noDom: string[] } {
   const seen = new Set<string>();
   const items: DictRequestItem[] = [];
+  const noDom: string[] = [];
   let nBlank = 0;
   for (const p of list) {
     if (blank(p.name) || blank(p.phys)) {
       nBlank++;
       continue;
     }
-    const k = `${p.name}|${p.phys}`;
+    // TP2504-02: 테이블명 = 엔터티 용어(entity-term), 속성 = 용어(term — 도메인 필수, 승인 뒤 반영 단계가 요구)
+    const kind = p.kind === 'entity' ? 'entity-term' : 'term';
+    if (kind === 'term' && blank(p.domainId)) {
+      if (!noDom.includes(p.name)) noDom.push(p.name);
+      continue;
+    }
+    const k = `${kind}|${p.name}|${p.phys}`;
     if (seen.has(k)) continue;
     seen.add(k);
-    items.push({ key: `t${items.length + 1}`, kind: 'term', op: 'add', name: p.name, abbr: p.phys, ...(p.domainId ? { dom: p.domainId } : {}) });
+    items.push({ key: `t${items.length + 1}`, kind, op: 'add', name: p.name, abbr: p.phys, ...(kind === 'term' && p.domainId ? { dom: p.domainId } : {}) });
   }
-  return { items, blank: nBlank };
+  return { items, blank: nBlank, noDom };
 }
 
 /** 비교 필드 차이 — 두 was가 같이 가진 필드만(미리보기 처리마다 비교 필드가 다르다). 같으면 null */

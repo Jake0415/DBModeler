@@ -1,10 +1,12 @@
 /**
  * 적용 순서(목업 standardize.html 432 ~ 465줄을 서버 경로로 — D-055 ①, 설계 §13.1 316줄 동료 편집 보호):
- * ① 용어 신청 행이 있으면 approvalsCreate 한 번(같은 이름 + 약어는 한 번 · U-13) — 받은 문서 id는 이 창 동안 기억해 다시 신청하지 않는다
- * ② 신청 행을 wait_term(+ docId)으로 바꿔 다시 미리보기 ③ 첫 미리보기의 was와 비교 — 새로 바뀐 대상이 있으면 멈추고 재검토(확인 해제)
- * ④ stdAlignApply(basis · was = 최신 미리보기) — 같은 시도(같은 기준 · 같은 행)는 같은 Idempotency-Key(결과 불명 복구)
- * ⑤ 409 ALIGN_BASIS_CHANGED → 화면이 다시 미리보기 · 적용 0건 + 서버 재검토 → 재검토 표시.
- * 역할 · 잠금 재확인은 서버가 한다(재미리보기 · 적용이 403 · 409로 답함) — 화면은 실패를 받아 알림 + 조회 전용으로 바꾼다.
+ * ⓪ 용어 신청 행의 필수값 검사(이름 · 약어, 속성 용어는 도메인 — TP2504-02) — 비면 아무것도 보내지 않는다
+ * ① 신청 행이 있으면 먼저 최신 미리보기 → 첫 미리보기 was와 비교: 바뀐 대상이 있으면 신청하지 않고 멈춤(재검토), 사라진 · 확인 안 한 행은 신청에서 뺀다(TP2504-03)
+ * ② 남은 신청 행만 approvalsCreate 한 번(종류 · 이름 · 약어가 같으면 한 번 · U-13) — 행 ↔ 문서 id 대응을 이 창 동안 기억해 다시 신청하지 않는다
+ * ③ 신청 행을 wait_term(+ 그 행의 docId)으로 바꿔 다시 미리보기 → 다시 비교
+ * ④ stdAlignApply(basis · was = 최신 미리보기). 결과 불명(네트워크 · 5xx · 처리 중 멱등 충돌)이면 보낸 본문 + 키를 보관했다가 다음 시도에서 그대로 다시 보낸다(TP2504-04)
+ * ⑤ 409 ALIGN_BASIS_CHANGED → 화면이 다시 미리보기하고 rebase로 바뀐 필드만 다시 확인받는다(TP2504-05) · 적용 0건 + 서버 재검토 → 재검토 표시.
+ * 역할 · 잠금 재확인은 서버가 한다(미리보기 · 적용이 403 · 409로 답함) — 화면은 실패를 받아 알림 + 조회 전용으로 바꾼다.
  */
 import type { ApprovalCreate } from '@neodb/api-client';
 import type { StdAlignItemKind, StdAlignValues } from '@neodb/domain';
@@ -28,24 +30,32 @@ export interface ReviewEntry {
 
 /** 한 적용 창 동안 이어지는 상태 */
 export interface FlowState {
-  docId: string | null;
+  /** 신청한 행 → 접수 문서 id */
+  docs: Map<string, string>;
+  /** 접수한 용어 신청 항목 수 */
   requested: number;
   /** ‘지금 값으로 확인’한 대상 */
   confirmed: Set<string>;
   review: Map<string, ReviewEntry>;
   /** 시도 서명 → Idempotency-Key */
   keys: Map<string, string>;
+  /** 결과를 모르는 적용 — 다음 시도에서 이 본문 · 키 그대로 다시 보낸다 */
+  pending: { basis: JudgeBasis; picks: StdAlignApplyPick[]; key: string } | null;
 }
 
-export const newFlowState = (): FlowState => ({ docId: null, requested: 0, confirmed: new Set(), review: new Map(), keys: new Map() });
+export const newFlowState = (): FlowState => ({ docs: new Map(), requested: 0, confirmed: new Set(), review: new Map(), keys: new Map(), pending: null });
 
+/** 접수 문서 id(여럿이면 쉼표) — 알림용 */
+export const docIdsOf = (st: FlowState): string | null => (st.docs.size ? [...new Set(st.docs.values())].join(', ') : null);
+
+type Fail = Extract<PortResult<unknown>, { ok: false }>;
 export type FlowOutcome =
   | { kind: 'done'; result: StdAlignResult; kept: number; confirmed: number; requested: number; docId: string | null }
   | { kind: 'review'; fresh: number; preview: StdAlignPreview }
   | { kind: 'nothing'; kept: number }
   | { kind: 'basis' }
-  | { kind: 'blank'; n: number }
-  | { kind: 'fail'; stage: 'request' | 'preview' | 'apply'; status: number; error: Extract<PortResult<unknown>, { ok: false }>['error']; retry: boolean };
+  | { kind: 'invalid'; blank: number; noDom: string[] }
+  | { kind: 'fail'; stage: 'request' | 'preview' | 'apply'; status: number; error: Fail['error']; retry: boolean };
 
 const sigOf = (v: unknown): string => JSON.stringify(v, (_k, x: unknown) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.keys(x).sort().map((k) => [k, (x as Record<string, unknown>)[k]])) : x));
 
@@ -55,42 +65,14 @@ export function seedReview(st: FlowState, p: StdAlignPreview): void {
   for (const c of p.changes) if (c.skip === 'gone') st.review.set(c.itemId, { itemId: c.itemId, kind: c.kind, why: 'gone', sig: 'gone' });
 }
 
-const included = (st: FlowState, id: string): boolean => {
-  const e = st.review.get(id);
-  return !e || (e.why === 'changed' && st.confirmed.has(id));
-};
-
-export async function runApply(
-  deps: FlowDeps,
-  st: FlowState,
-  input: { picks: StdAlignPick[]; first: StdAlignPreview; reqWhy: string; title: string; basket: string; newKey: () => string },
-): Promise<FlowOutcome> {
-  // ① 용어 신청
-  const reqs = input.picks.filter((p) => isRequest(p.action));
-  if (reqs.length && !st.docId) {
-    const { items, blank } = termRequestItems(reqs.map((p) => ({ name: p.proposal?.name ?? '', phys: p.proposal?.phys ?? '', domainId: p.proposal?.domainId ?? null })));
-    if (blank) return { kind: 'blank', n: blank };
-    const body: ApprovalCreate = { type: 'dict', basket: input.basket, title: input.title, why: input.reqWhy.trim(), items };
-    const sig = `req:${sigOf(body)}`;
-    const key = st.keys.get(sig) ?? input.newKey();
-    st.keys.set(sig, key);
-    const r = await deps.request(body, key);
-    if (!r.ok) return { kind: 'fail', stage: 'request', status: r.status, error: r.error, retry: r.status === 0 || r.status >= 500 };
-    st.docId = r.data.id;
-    st.requested = items.length;
-  }
-  // ② 다시 미리보기
-  const picks = input.picks.map((p): StdAlignPick => (isRequest(p.action) ? { itemId: p.itemId, kind: p.kind, action: 'wait_term', docId: st.docId ?? '', ...(p.proposal ? { proposal: p.proposal } : {}) } : p));
-  const pr = await deps.preview(picks);
-  if (!pr.ok) return { kind: 'fail', stage: 'preview', status: pr.status, error: pr.error, retry: pr.status === 0 || pr.status >= 500 };
-  const pv = pr.data;
-  // ③ 첫 미리보기와 비교
-  seedReview(st, pv);
-  const firstBy = new Map(input.first.changes.map((c) => [c.itemId, c]));
+/** base(첫 미리보기) 대비 next에서 바뀐 대상을 재검토에 올린다 — 같은 차이(같은 서명)면 확인 상태를 그대로 둔다. 새로 올린 수 */
+function compare(st: FlowState, base: StdAlignPreview, next: StdAlignPreview): number {
+  seedReview(st, next);
+  const by = new Map(base.changes.map((c) => [c.itemId, c]));
   let fresh = 0;
-  for (const c of pv.changes) {
+  for (const c of next.changes) {
     if (c.skip === 'gone') continue;
-    const f = firstBy.get(c.itemId);
+    const f = by.get(c.itemId);
     const d = f ? wasDiff(f.was, c.was) : null;
     if (!d) continue;
     const sig = sigOf(d);
@@ -101,29 +83,109 @@ export async function runApply(
       fresh++;
     }
   }
+  return fresh;
+}
+
+/**
+ * 기준이 바뀐 뒤(409 ALIGN_BASIS_CHANGED) 새 미리보기 — 직전 기준(first) 대비 바뀐 필드만 다시 확인받는다.
+ * 이미 확인한 대상은 차이가 그대로면 확인을 유지, 보관한 결과 불명 시도는 버린다(기준이 달라졌으므로). 새로 올린 수
+ */
+export function rebase(st: FlowState, first: StdAlignPreview, next: StdAlignPreview): number {
+  st.pending = null;
+  return compare(st, first, next);
+}
+
+const included = (st: FlowState, id: string): boolean => {
+  const e = st.review.get(id);
+  return !e || (e.why === 'changed' && st.confirmed.has(id));
+};
+const failOf = (stage: 'request' | 'preview' | 'apply', r: Fail): FlowOutcome => ({ kind: 'fail', stage, status: r.status, error: r.error, retry: r.status === 0 || r.status >= 500 });
+const reqRow = (p: StdAlignPick) => ({ kind: p.kind, name: p.proposal?.name ?? '', phys: p.proposal?.phys ?? '', domainId: p.proposal?.domainId ?? null });
+const inProgress = (r: Fail) => r.status === 409 && r.error.code === 'CONFLICT_DUPLICATE' && (r.error.detail as { reason?: unknown } | undefined)?.reason === 'idempotency_in_progress';
+
+async function sendApply(deps: FlowDeps, st: FlowState, basis: JudgeBasis, picks: StdAlignApplyPick[], key: string): Promise<PortResult<StdAlignResult>> {
+  st.pending = { basis, picks, key };
+  const r = await deps.apply(basis, picks, key);
+  if (r.ok || !(r.status === 0 || r.status >= 500 || inProgress(r))) st.pending = null;
+  return r;
+}
+
+function afterApply(st: FlowState, r: PortResult<StdAlignResult>, preview: StdAlignPreview | null, kept: number, confirmed: number): FlowOutcome {
+  if (!r.ok) {
+    if (r.status === 409 && r.error.code === 'ALIGN_BASIS_CHANGED') return { kind: 'basis' };
+    return { ...failOf('apply', r), ...(inProgress(r) ? { retry: true } : {}) } as FlowOutcome;
+  }
+  const res = r.data;
+  if (!res.applied && res.review.length && preview) {
+    for (const x of res.review) {
+      st.review.set(x.itemId, x.why === 'gone' ? { itemId: x.itemId, kind: x.kind, why: 'gone', sig: 'gone' } : { itemId: x.itemId, kind: x.kind, why: 'changed', ...(x.fields ? { fields: x.fields } : {}), sig: sigOf(x.fields ?? {}) });
+      st.confirmed.delete(x.itemId);
+    }
+    return { kind: 'review', fresh: res.review.length, preview };
+  }
+
+  return { kind: 'done', result: res, kept: kept + res.review.length, confirmed, requested: st.requested, docId: docIdsOf(st) };
+}
+
+export async function runApply(
+  deps: FlowDeps,
+  st: FlowState,
+  input: { picks: StdAlignPick[]; first: StdAlignPreview; reqWhy: string; title: string; basket: string; newKey: () => string },
+): Promise<FlowOutcome> {
+  // ④' 결과 불명 시도 — 그대로 다시 보낸다
+  if (st.pending) {
+    const p = st.pending;
+    const r = await sendApply(deps, st, p.basis, p.picks, p.key);
+    const confirmed = p.picks.filter((x) => st.review.get(x.itemId)?.why === 'changed').length;
+    return afterApply(st, r, null, input.picks.length - p.picks.length, confirmed);
+  }
+  // ⓪ 신청 필수값
+  const reqs = input.picks.filter((p) => isRequest(p.action) && !st.docs.has(p.itemId));
+  if (reqs.length) {
+    const chk = termRequestItems(reqs.map(reqRow));
+    if (chk.blank || chk.noDom.length) return { kind: 'invalid', blank: chk.blank, noDom: chk.noDom };
+    // ① 신청 전 최신 미리보기로 대상 확인
+    const pre = await deps.preview(input.picks);
+    if (!pre.ok) return failOf('preview', pre);
+    const fresh = compare(st, input.first, pre.data);
+    if (fresh) return { kind: 'review', fresh, preview: pre.data };
+    const skipped = new Set(pre.data.changes.filter((c) => c.skip === 'gone').map((c) => c.itemId));
+    const send = reqs.filter((p) => included(st, p.itemId) && !skipped.has(p.itemId));
+    // ② 남은 신청 행만 접수
+    if (send.length) {
+      const { items } = termRequestItems(send.map(reqRow));
+      const body: ApprovalCreate = { type: 'dict', basket: input.basket, title: input.title, why: input.reqWhy.trim(), items };
+      const sig = `req:${sigOf(body)}`;
+      const key = st.keys.get(sig) ?? input.newKey();
+      st.keys.set(sig, key);
+      const r = await deps.request(body, key);
+      if (!r.ok) return failOf('request', r);
+      for (const p of send) st.docs.set(p.itemId, r.data.id);
+      st.requested += items.length;
+    }
+  }
+  // ③ 신청 행 → wait_term(접수한 행만 — 신청하지 않은 신청 행은 이번 적용에서 뺀다)
+  const picks = input.picks.flatMap((p): StdAlignPick[] => {
+    if (!isRequest(p.action)) return [p];
+    const doc = st.docs.get(p.itemId);
+    return doc ? [{ itemId: p.itemId, kind: p.kind, action: 'wait_term', docId: doc, ...(p.proposal ? { proposal: p.proposal } : {}) }] : [];
+  });
+  if (!picks.length) return { kind: 'nothing', kept: input.picks.length };
+  const pr = await deps.preview(picks);
+  if (!pr.ok) return failOf('preview', pr);
+  const pv = pr.data;
+  const fresh = compare(st, input.first, pv);
   if (fresh) return { kind: 'review', fresh, preview: pv };
   // ④ 적용
   const byId = new Map(picks.map((p) => [p.itemId, p]));
   const go = pv.changes.filter((c) => !c.skip && included(st, c.itemId));
-  const kept = picks.length - go.length;
+  const kept = input.picks.length - go.length;
   if (!go.length) return { kind: 'nothing', kept };
   const applyPicks: StdAlignApplyPick[] = go.map((c) => ({ ...byId.get(c.itemId)!, was: c.was }));
   const sig = sigOf({ basis: pv.basis, picks: applyPicks });
   const key = st.keys.get(sig) ?? input.newKey();
   st.keys.set(sig, key);
-  const r = await deps.apply(pv.basis, applyPicks, key);
-  if (!r.ok) {
-    if (r.status === 409 && r.error.code === 'ALIGN_BASIS_CHANGED') return { kind: 'basis' };
-    return { kind: 'fail', stage: 'apply', status: r.status, error: r.error, retry: r.status === 0 || r.status >= 500 };
-  }
-  const res = r.data;
-  if (!res.applied && res.review.length) {
-    for (const x of res.review) {
-      st.review.set(x.itemId, x.why === 'gone' ? { itemId: x.itemId, kind: x.kind, why: 'gone', sig: 'gone' } : { itemId: x.itemId, kind: x.kind, why: 'changed', ...(x.fields ? { fields: x.fields } : {}), sig: sigOf(x.fields ?? {}) });
-      st.confirmed.delete(x.itemId);
-    }
-    return { kind: 'review', fresh: res.review.length, preview: pv };
-  }
+  const r = await sendApply(deps, st, pv.basis, applyPicks, key);
   const confirmed = go.filter((c) => st.review.get(c.itemId)?.why === 'changed').length;
-  return { kind: 'done', result: res, kept: kept + res.review.length, confirmed, requested: st.requested, docId: st.docId };
+  return afterApply(st, r, pv, kept, confirmed);
 }

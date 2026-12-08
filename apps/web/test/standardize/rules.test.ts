@@ -86,16 +86,22 @@ describe('일괄 줄 숫자(목업 352줄)', () => {
 
 describe('용어 신청 묶기(U-13)', () => {
   it('[BH-standardize-042] 같은 이름 + 약어는 한 번 — 키 · 종류 · 약어 · 도메인', () => {
-    const a = { name: '배송기본', phys: 'DLV_M', domainId: null };
-    const r = termRequestItems([a, { ...a }, { name: '주문상세', phys: 'ORD_D', domainId: 'D-1' }]);
+    const a = { kind: 'entity' as const, name: '배송기본', phys: 'DLV_M', domainId: null };
+    const r = termRequestItems([a, { ...a }, { kind: 'attr', name: '주문상세', phys: 'ORD_D', domainId: 'D-1' }]);
     expect(r.blank).toBe(0);
+    expect(r.noDom).toEqual([]);
     expect(r.items).toEqual([
-      { key: 't1', kind: 'term', op: 'add', name: '배송기본', abbr: 'DLV_M' },
+      { key: 't1', kind: 'entity-term', op: 'add', name: '배송기본', abbr: 'DLV_M' },
       { key: 't2', kind: 'term', op: 'add', name: '주문상세', abbr: 'ORD_D', dom: 'D-1' },
     ]);
   });
   it('[BH-standardize-042] 이름 · 약어가 비었거나 ‘—’면 blank로 센다', () => {
-    expect(termRequestItems([{ name: '—', phys: 'X', domainId: null }, { name: 'A', phys: ' ', domainId: null }]).blank).toBe(2);
+    expect(termRequestItems([{ kind: 'entity', name: '—', phys: 'X', domainId: null }, { kind: 'entity', name: 'A', phys: ' ', domainId: null }]).blank).toBe(2);
+  });
+  it('[TP2504-02] 속성 용어는 도메인 필수 — 비면 noDom(이름)으로 빼고 항목을 만들지 않음 · 엔터티 용어는 도메인 없음', () => {
+    const r = termRequestItems([{ kind: 'attr', name: '고객메모', phys: 'CUST_MEMO', domainId: null }, { kind: 'entity', name: '고객메모', phys: 'CUST_MEMO', domainId: 'D-1' }]);
+    expect(r.noDom).toEqual(['고객메모']);
+    expect(r.items).toEqual([{ key: 't1', kind: 'entity-term', op: 'add', name: '고객메모', abbr: 'CUST_MEMO' }]);
   });
 });
 

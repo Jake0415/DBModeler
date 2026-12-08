@@ -17,8 +17,10 @@ import { flashState, useToast } from '../../shell/Toast';
 import { useDocTitle } from '../useDocTitle';
 import { AreaCrumbs, AreaFail, AreaNav, NEED_VIEW, useAreaSystem } from '../ddl/AreaHead';
 import { josa } from '../system/areaRules';
-import { newFlowState, runApply, seedReview, type FlowState } from './flow';
-import { applyStd, createTermRequest, listStdAll, previewStd, type StdAlignList, type StdAlignPick, type StdAlignPreview, type StdAlignRow } from './port';
+import { docIdsOf, newFlowState, rebase, runApply, seedReview, type FlowState } from './flow';
+import { ME_QUERY_KEY } from '../../session/sessionIdentity';
+import { CATALOG_KEY } from '../system/useCatalog';
+import { applyStd, createTermRequest, findOpenTermDoc, listStdAll, previewStd, searchTerms, type StdAlignList, type StdAlignPick, type StdAlignPreview, type StdAlignRow } from './port';
 import { CHIPS, applyFlash, barSummary, chipCount, defaultChecked, firstAction, isRequest, parseStdSearch, rowMatches, stateFailure, termRequestItems, urlF, type ChipKey, type Sel } from './rules';
 import { StdTable, type Recorded } from './StdTable';
 import { ApplyDialog, ExDialog, NaDialog, type ApplyPickView } from './StdDialogs';
@@ -170,6 +172,12 @@ function StdScreen() {
   const [reqWhy, setReqWhy] = useState('');
   const [exWhy, setExWhy] = useState('');
   const [busy, setBusy] = useState(false);
+  /** 다른 용어로 연결 — 고른 용어(TP2504-01) */
+  const [links, setLinks] = useState<Map<string, { id: string; name: string }>>(new Map());
+  const [termOpts, setTermOpts] = useState<Array<{ id: string; name: string; abbr: string; domainName: string | null }>>([]);
+  const termSeq = useRef(0);
+  /** 신청 중 용어로 맞춤 — 찾은 진행 중 신청 문서(행 → 문서 id, 못 찾으면 null) */
+  const waitDocs = useRef<Map<string, string | null>>(new Map());
 
   // 보완 다시 적용(?redo= — 반려 · 회수된 용어 신청, BH-standardize-049)
   const redoQ = useQuery({
@@ -195,27 +203,69 @@ function StdScreen() {
     if (sf) {
       setPreview(null);
       setForcedRO(true);
-      toast(sf.text, 'danger', [{ label: '새로고침', fn: () => void listQ.refetch() }]);
+      toast(sf.text, 'danger', [{ label: '새로고침', fn: () => void refresh() }]);
       return;
     }
     toast(failureText(what, e), 'danger', retryFn ? [{ label: '다시 시도', fn: retryFn }] : undefined);
   };
 
-  const screenPicks = (whyEx = exWhy): StdAlignPick[] =>
-    [...picksMap.entries()].map(([id, s]) => {
+  /** 잠금 · 권한 바뀜 뒤 [새로고침] — 영역(버전 상태) · 내 권한 · 목록을 다시 읽고 편집 가능 여부를 그 결과로 다시 정한다(TP2504-06) */
+  const refresh = async () => {
+    await Promise.all([qc.invalidateQueries({ queryKey: CATALOG_KEY }), qc.invalidateQueries({ queryKey: ME_QUERY_KEY }), listQ.refetch()]);
+    setForcedRO(false);
+  };
+
+  /** 고른 신청 중 용어로 맞춤 행의 진행 중 문서를 찾아 둔다(TP2504-01) */
+  const resolveDocs = async (m: ReadonlyMap<string, Sel>) => {
+    for (const [id, s] of m) {
+      if (s.action !== 'wait_term' || waitDocs.current.has(id)) continue;
+      const r = rowsById.get(id)!;
+      waitDocs.current.set(id, await findOpenTermDoc(api, r.proposal?.name ?? r.name, r.proposal?.phys ?? null));
+    }
+  };
+
+  const termQuery = (q: string) => {
+    const n = ++termSeq.current;
+    if (!q.trim()) return setTermOpts([]);
+    void searchTerms(api, q.trim()).then((xs) => n === termSeq.current && setTermOpts(xs));
+  };
+  const termPick = async (id: string, value: string) => {
+    const v = value.trim();
+    const r = rowsById.get(id)!;
+    const drop = () => setLinks((m) => { const n = new Map(m); n.delete(id); return n; });
+    if (!v) return drop();
+    if (links.get(id)?.name === v) return;
+    const t = (await searchTerms(api, v)).find((x) => x.name === v);
+    if (!t) {
+      drop();
+      return toast(`‘${v}’은 사전의 유효 용어가 아닙니다 — 목록에서 고르세요`, 'danger');
+    }
+    if (t.name === r.name) {
+      drop();
+      return toast('삭제된 용어와 같은 이름입니다 — 다른 용어를 고르거나 ‘용어 신청 묶음’으로 다시 등록하세요', 'danger');
+    }
+    setLinks((m) => new Map(m).set(id, { id: t.id, name: t.name }));
+    setMany([id], true);
+  };
+
+  const screenPicks = (whyEx = exWhy, m: ReadonlyMap<string, Sel> = picksMap): StdAlignPick[] =>
+    [...m.entries()].map(([id, s]) => {
       const r = rowsById.get(id)!;
       const pk: StdAlignPick = { itemId: id, kind: r.kind, action: s.action };
       if (s.action === 'apply_term' && r.proposal?.termId) pk.termId = r.proposal.termId;
+      if (s.action === 'relink' && links.has(id)) pk.termId = links.get(id)!.id;
+      if (s.action === 'wait_term' && waitDocs.current.get(id)) pk.docId = waitDocs.current.get(id)!;
       if ((isRequest(s.action) || s.action === 'wait_term') && r.proposal) pk.proposal = { name: r.proposal.name, phys: r.proposal.phys, ...(r.proposal.domainId ? { domainId: r.proposal.domainId } : {}) };
       const why = s.why ?? (s.action === 'keep_ex' ? whyEx.trim() : '');
       if (why) pk.why = why;
       return pk;
     });
 
-  const openApply = async () => {
-    if (!picksMap.size || readOnly) return;
-    const r = await previewStd(api, areaId, ver, screenPicks());
-    if (!r.ok) return failed(r.status, r.error, '미리보기', () => void openApply());
+  const openApply = async (m: ReadonlyMap<string, Sel> = picksMap) => {
+    if (!m.size || readOnly) return;
+    await resolveDocs(m);
+    const r = await previewStd(api, areaId, ver, screenPicks(exWhy, m));
+    if (!r.ok) return failed(r.status, r.error, '미리보기', () => void openApply(m));
     flowRef.current = newFlowState();
     seedReview(flowRef.current, r.data);
     setPreview(r.data);
@@ -226,7 +276,7 @@ function StdScreen() {
     setBusy(true);
     const st = flowRef.current;
     const picks = screenPicks();
-    const nReq = termRequestItems(picks.filter((p) => isRequest(p.action)).map((p) => ({ name: p.proposal?.name ?? '', phys: p.proposal?.phys ?? '', domainId: p.proposal?.domainId ?? null }))).items.length;
+    const nReq = termRequestItems(picks.filter((p) => isRequest(p.action)).map((p) => ({ kind: p.kind, name: p.proposal?.name ?? '', phys: p.proposal?.phys ?? '', domainId: p.proposal?.domainId ?? null }))).items.length;
     const out = await runApply(
       {
         preview: (pk) => previewStd(api, areaId, ver, pk),
@@ -237,7 +287,8 @@ function StdScreen() {
       { picks, first: preview, reqWhy, title: `표준 맞추기 용어 신청 ${nReq}건 (${area!.name})`, basket: `std:${areaId}:v${ver}`, newKey: () => crypto.randomUUID() },
     );
     setBusy(false);
-    const acc = st.docId ? ` · 용어 신청 ${st.requested}건은 접수됨(${st.docId})` : '';
+    const docs = docIdsOf(st);
+    const acc = docs ? ` · 용어 신청 ${st.requested}건은 접수됨(${docs})` : '';
     switch (out.kind) {
       case 'done': {
         void qc.invalidateQueries({ queryKey: STD_KEY });
@@ -260,16 +311,16 @@ function StdScreen() {
       case 'basis': {
         const r = await previewStd(api, areaId, ver, picks);
         if (!r.ok) return failed(r.status, r.error, '미리보기');
-        const keep = { docId: st.docId, requested: st.requested };
-        flowRef.current = { ...newFlowState(), ...keep };
-        seedReview(flowRef.current, r.data);
+        // TP2504-05: 직전 기준 대비 바뀐 필드만 다시 확인받는다(재검토 · 확인 · 신청 대응은 그대로)
+        rebase(st, preview, r.data);
         setPreview(r.data);
+        bump((x) => x + 1);
         toast('그사이 사전이나 모델이 바뀌었습니다 — 다시 미리보기했습니다. 확인하고 다시 [적용]을 누르세요', 'info');
         return;
       }
-      case 'blank':
-        setPreview(null);
-        toast(`이름 · 약어 · 도메인이 빈 용어 신청 ${out.n}건이 있어 올리지 않았습니다 — 그 행은 제안값을 채우거나 예외로 두세요`, 'danger');
+      case 'invalid':
+        if (out.blank) toast(`이름 · 약어 · 도메인이 빈 용어 신청 ${out.blank}건이 있어 올리지 않았습니다 — 그 행은 제안값을 채우거나 예외로 두세요`, 'danger');
+        if (out.noDom.length) toast(`속성 용어 신청에는 도메인이 필요합니다 — ${out.noDom.join(', ')}. 도메인을 정하거나 예외로 두세요`, 'danger');
         return;
       case 'fail':
         if (out.stage === 'request' && out.status === 409 && out.error.code === 'CONFLICT_DUPLICATE') {
@@ -388,9 +439,12 @@ function StdScreen() {
               className={`btn sm${bar.n ? '' : ' primary'}`}
               id="done-apply"
               onClick={() => {
+                // TP2504-07: 그 행만 용어 적용으로 골라 같은 적용 흐름(서버 권한 · 잠금 재확인 → 미리보기 → 적용 · 재검토)으로
                 setTouched(new Map([...rows.map((r) => [r.itemId, false] as const), ...doneRows.map((r) => [r.itemId, true] as const)]));
                 setActs((m) => new Map([...m, ...doneRows.map((r) => [r.itemId, 'apply_term' as StdAlignAction] as const)]));
-                setChip('');
+                setRecorded(new Map());
+                changeChip('');
+                void openApply(new Map(doneRows.map((r) => [r.itemId, { action: 'apply_term' as const }])));
               }}
             >
               반영
@@ -539,6 +593,10 @@ function StdScreen() {
               }}
               onCheckAll={(on) => setMany(rows.filter((r) => visible(r) && selectable(r)).map((r) => r.itemId), on)}
               onClearFilter={() => changeChip('')}
+              links={links}
+              termOpts={termOpts}
+              onTermQuery={termQuery}
+              onTermPick={(id, v) => void termPick(id, v)}
             />
           </div>
           {!readOnly && !anySelectable && head && head.state !== 'building' && (
