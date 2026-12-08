@@ -10,7 +10,7 @@ import { ownerPreflight } from '../roles.js';
 async function main() {
   const url = ownerDbUrl();
   console.log(describeDbTarget(process.env, 'DATABASE_OWNER_URL'));
-  const { db, pool } = createDb(url, 1);
+  const { db, pool } = createDb(url, 1, { queryTimeoutMs: 0 }); // 관리 스크립트 — 긴 DDL · 적재가 질의 제한에 끊기지 않게(F-493)
   try {
     await ownerPreflight(pool);
     await migrate(db, { migrationsFolder: fileURLToPath(new URL('../../migrations', import.meta.url)) });

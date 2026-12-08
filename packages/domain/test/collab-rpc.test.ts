@@ -78,3 +78,28 @@ describe('[ARCH-13.1] collab 내부 RPC 형 검사(encode/decode)', () => {
     expect(parseModelUnfreezeReply({ ok: true, seq: 'x', at: '2026-12-08T01:00:00Z' })).toBeNull();
   });
 });
+
+describe('[F-484] collab 내부 RPC 경곗값', () => {
+  const AREA2 = '0b0e4c6e-8a0d-4c55-9a43-6a4d0ce3b2f1';
+  it('[F-484] 멱등 키 129 ~ 200자 거부(0009 freeze_key 상한 128) · 128자는 받는다', () => {
+    const ok = { areaId: AREA2, ver: 2, key: 'k'.repeat(128), by: 'tmod' };
+    expect(parseModelFreezeRequest(ok)).toEqual(ok);
+    for (const n of [129, 200]) {
+      expect(parseModelFreezeRequest({ ...ok, key: 'k'.repeat(n) })).toBeNull();
+      expect(parseModelUnfreezeRequest({ areaId: AREA2, ver: 2, key: 'k'.repeat(n), reason: 'cancelled' })).toBeNull();
+    }
+    expect(parseModelFreezeRequest({ ...ok, key: '한글' })).toBeNull();
+  });
+  it('[F-484] 버전은 int4 범위(1 ~ 2147483647)만', () => {
+    const ok = { areaId: AREA2, ver: 2147483647, key: 'k', by: 'tmod' };
+    expect(parseModelFreezeRequest(ok)).toEqual(ok);
+    expect(parseModelFreezeRequest({ ...ok, ver: 2147483648 })).toBeNull();
+    expect(parseModelUnfreezeRequest({ areaId: AREA2, ver: 2147483648, key: 'k', reason: 'cancelled' })).toBeNull();
+  });
+  it('[F-484] 응답 순번은 안전 정수만(Number.MAX_SAFE_INTEGER 넘으면 null)', () => {
+    const at = '2026-12-08T01:00:00Z';
+    expect(parseModelFreezeReply({ ok: true, seq: Number.MAX_SAFE_INTEGER, at, hash: 'b'.repeat(64) })).not.toBeNull();
+    expect(parseModelFreezeReply({ ok: true, seq: Number.MAX_SAFE_INTEGER + 1, at, hash: 'b'.repeat(64) })).toBeNull();
+    expect(parseModelUnfreezeReply({ ok: true, seq: 2 ** 60, at })).toBeNull();
+  });
+});

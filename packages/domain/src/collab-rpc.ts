@@ -1,4 +1,5 @@
 import type { ErrorCode } from './errors.js';
+import { INT4_MAX, isIdempotencyKey } from './idempotency.js';
 import {
   MODEL_FREEZE_REFUSALS, MODEL_UNFREEZE_REASONS, isIsoTime, isSnapshotHash,
   type ModelFreezeRefusal, type ModelFreezeReply, type ModelFreezeRequest, type ModelUnfreezeReason, type ModelUnfreezeRequest,
@@ -99,24 +100,26 @@ export function collabRpcErrorOf(o: CollabRpcOutcome): ErrorCode {
 /* ---------- 형 검사(받는 쪽 — 틀리면 null) ---------- */
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-/** 멱등 키 상한(Idempotency-Key — api.idempotency_keys.key와 같은 범위로 넉넉히) */
-const KEY_MAX = 200;
+/** 실행자(by — 사용자 id) 상한. 멱등 키는 공용 규칙 isIdempotencyKey(1 ~ 128자 — F-484) */
+const BY_MAX = 200;
 type O = Record<string, unknown>;
 const obj = (v: unknown): O | null => (v && typeof v === 'object' && !Array.isArray(v) ? (v as O) : null);
-const posInt = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v > 0;
-const seqOk = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0;
+/** 버전 — int4 칸(model_versions.ver) 범위 1 ~ 2147483647 */
+const posInt = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v > 0 && v <= INT4_MAX;
+/** 응답 순번 — bigint 칸이지만 JS 수로 받으므로 안전 정수까지만 */
+const seqOk = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
 const str = (v: unknown, max: number): v is string => typeof v === 'string' && v.trim().length > 0 && v.length <= max;
 const inList = <T extends string>(list: readonly T[], v: unknown): v is T => typeof v === 'string' && (list as readonly string[]).includes(v);
 
 export function parseModelFreezeRequest(v: unknown): ModelFreezeRequest | null {
   const o = obj(v);
-  if (!o || typeof o.areaId !== 'string' || !UUID_RE.test(o.areaId) || !posInt(o.ver) || !str(o.key, KEY_MAX) || !str(o.by, KEY_MAX)) return null;
+  if (!o || typeof o.areaId !== 'string' || !UUID_RE.test(o.areaId) || !posInt(o.ver) || !isIdempotencyKey(o.key) || !str(o.by, BY_MAX)) return null;
   return { areaId: o.areaId, ver: o.ver, key: o.key, by: o.by };
 }
 
 export function parseModelUnfreezeRequest(v: unknown): ModelUnfreezeRequest | null {
   const o = obj(v);
-  if (!o || typeof o.areaId !== 'string' || !UUID_RE.test(o.areaId) || !posInt(o.ver) || !str(o.key, KEY_MAX) || !inList<ModelUnfreezeReason>(MODEL_UNFREEZE_REASONS, o.reason)) return null;
+  if (!o || typeof o.areaId !== 'string' || !UUID_RE.test(o.areaId) || !posInt(o.ver) || !isIdempotencyKey(o.key) || !inList<ModelUnfreezeReason>(MODEL_UNFREEZE_REASONS, o.reason)) return null;
   return { areaId: o.areaId, ver: o.ver, key: o.key, reason: o.reason };
 }
 

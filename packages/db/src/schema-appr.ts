@@ -88,6 +88,12 @@ export const documents = appr.table(
      * 새 문서 · 수정으로 켜거나 끄는 것은 트리거 appr.documents_snapshot_legacy_guard가 막는다(0009 SQL).
      */
     snapshotLegacy: boolean('snapshot_legacy').notNull().default(false),
+    /**
+     * 모델: 신청 시점 기록(T-P2-602a2 · 0012 — @neodb/domain ApprovalModelSubmitMeta: check · rate · bad · exList · linkedReqs · diffCount). **표시용** —
+     * 승인 판정(§13.3)은 제출 사본 재검사. 사전 문서는 null(documents_submit_meta_ck), 0012 이전 모델 문서도 null(‘신청 시점 기록 없음’).
+     * 602(확정 신청)가 문서를 넣을 때 한 번 쓰고, 그 뒤 바꾸기 · 지우기 · 나중에 채우기는 트리거 appr.documents_submit_meta_guard가 막는다(0012 SQL).
+     */
+    submitMeta: jsonb('submit_meta').$type<Record<string, unknown>>(),
   },
   (t) => [
     uniqueIndex('documents_key_open_uq').on(t.key).where(sql`${t.step} in ${list(APPR_REVIEW_STEPS_DB)}`),
@@ -107,6 +113,7 @@ export const documents = appr.table(
       sql`(${t.type} = 'model' and ${t.snapshotHash} is not null and ((${t.snapshotId} is not null and not ${t.snapshotLegacy}) or (${t.snapshotId} is null and ${t.snapshotLegacy})))
         or (${t.type} = 'dict' and ${t.snapshotId} is null and ${t.snapshotHash} is null and not ${t.snapshotLegacy})`,
     ),
+    check('documents_submit_meta_ck', sql`${t.submitMeta} is null or (${t.type} = 'model' and jsonb_typeof(${t.submitMeta}) = 'object')`),
     check('documents_done_ck', sql`(${t.step} in ${list(APPR_REVIEW_STEPS_DB)}) = (${t.doneAt} is null)`),
   ],
 );

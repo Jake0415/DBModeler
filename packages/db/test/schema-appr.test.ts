@@ -72,3 +72,12 @@ describe('예약 · 문서 도우미', () => {
     expect(isOpenDocKeyConflict({ code: '23505', constraint: 'item_reservations_new_uq' })).toBe(false);
   });
 });
+
+describe('결재 문서 신청 시점 기록(T-P2-602a2 · 0012)', () => {
+  it('[F-455] submit_meta jsonb 칸 · 사전 문서는 null 제약(documents_submit_meta_ck)', () => {
+    const c = cfg(documents).columns.find((x) => x.name === 'submit_meta');
+    expect(c?.getSQLType()).toBe('jsonb');
+    expect(c?.notNull).toBe(false);
+    expect(cfg(documents).checks.map((x) => x.name)).toContain('documents_submit_meta_ck');
+  });
+});

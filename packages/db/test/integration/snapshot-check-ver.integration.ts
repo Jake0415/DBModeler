@@ -49,9 +49,9 @@ describe('스냅샷 검수 기준 판 · 묶음 복합 참조(0011)', () => {
       [o.area ?? areaA, hashOf(randomUUID()), o.origin ?? 'submit', o.checkVer ?? null],
     );
 
-  it('[F-379][ARCH-13.3] 0000 ~ 0011 적용 — 마지막 적용이 0011 · check_ver 칸은 integer null 허용', async () => {
+  it('[F-379][ARCH-13.3] 0000 ~ 0011 적용(0012 이후가 더해져도 맞게) · check_ver 칸은 integer null 허용', async () => {
     const j = await su.pool.query<{ n: number }>('select count(*)::int n from drizzle.__drizzle_migrations');
-    expect(j.rows[0]!.n).toBe(12);
+    expect(j.rows[0]!.n).toBeGreaterThanOrEqual(12);
     const c = await su.pool.query("select data_type, is_nullable from information_schema.columns where table_schema = 'model' and table_name = 'snapshots' and column_name = 'check_ver'");
     expect(c.rows).toEqual([{ data_type: 'integer', is_nullable: 'YES' }]);
   });

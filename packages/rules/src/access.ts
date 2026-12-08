@@ -27,7 +27,7 @@ export const viewScopeOf = (u: Actor): ViewScope => u.viewScope ?? (u.kind === '
 export const expired = (u: Actor, today: string): boolean => !!u.until && u.until < today;
 
 /** 담당 시스템 판정 — 시스템 코드로 비교 ('전체'는 앞으로 등록될 시스템 포함) */
-export const inScope = (u: Actor, systemCode: string): boolean => u.systems.includes(ALL_SYSTEMS) || u.systems.includes(systemCode);
+export const inScope = (u: { readonly systems: readonly string[] }, systemCode: string): boolean => u.systems.includes(ALL_SYSTEMS) || u.systems.includes(systemCode);
 
 const docSystem = (ctx: RulesCtx, d: ApprovalDoc): string | null => d.sysAt?.code ?? (d.area ? ctx.systemOfArea(d.area) : null);
 

@@ -5,6 +5,8 @@ import {
   ERROR_CODES, MODEL_CHECK_GROUPS, MODEL_CHECK_LEVELS, MODEL_FREEZE_STATES, MODEL_SNAPSHOT_KINDS, MODEL_VERSION_STATES, SNAP_HASH_LABEL_RE, httpStatusOf,
 } from '@neodb/domain';
 import { PERM_IDS } from '@neodb/rules';
+import { Ajv2020 } from 'ajv/dist/2020.js';
+import addFormatsMod from 'ajv-formats';
 import { main as checkMain } from '../src/cli/check.js';
 import { PACKAGE_ROOT } from '../src/cli/shared.js';
 
@@ -38,6 +40,10 @@ const op = (id: string) => {
   return o;
 };
 const S = doc.components.schemas;
+const mvAjv = new Ajv2020({ strict: false, allErrors: true });
+(addFormatsMod as unknown as (a: Ajv2020) => void)(mvAjv);
+mvAjv.addSchema({ $id: 'mv', components: doc.components });
+const mvValidator = (name: string) => mvAjv.getSchema(`mv#/components/schemas/${name}`)!;
 const deref = (s: Schema): Schema => (s.$ref ? deref(S[s.$ref.replace('#/components/schemas/', '')]!) : s);
 
 /** 예시가 스키마에 맞는지 — 조각이 쓰는 키워드만(type · enum · const · required · properties · additionalProperties · items · pattern · 범위 · 길이 · oneOf) */
@@ -82,8 +88,10 @@ describe('model-versions 계약 조각 — operation · x-perm · x-errors', () 
   it('[RP-R01] operation 목록(경로 · 메서드 · operationId · x-perm) — 권한 id는 PERMS에 있는 것만(model.confirm 같은 새 id 없음)', () => {
     expect(ops.map((o) => `${o.method} ${o.path} ${o.operationId} ${JSON.stringify(o['x-perm'])}`).sort()).toEqual([
       'GET /api/v1/approvals/{docId}/snapshot/items approvalsListSnapshotItems "model.view"',
+      'GET /api/v1/areas/{areaId}/cc-candidates modelVersionsListCcCandidates "model.submit"',
       'GET /api/v1/areas/{areaId}/versions modelVersionsList "model.view"',
       'GET /api/v1/areas/{areaId}/versions/{ver}/snapshot modelVersionsGetSnapshot "model.view"',
+      'POST /api/v1/areas/{areaId}/versions/{ver}/next modelVersionsStartNext "model.edit"',
       'POST /api/v1/areas/{areaId}/versions/{ver}/submit modelVersionsSubmit "model.submit"',
     ]);
     for (const o of ops) for (const p of [o['x-perm']].flat()) expect(PERM_IDS as readonly string[]).toContain(p);
@@ -250,7 +258,7 @@ describe('model-versions 계약 조각 — operation · x-perm · x-errors', () 
     const code = await checkMain([FRAGMENT], { openOperationsFile: EMPTY_OPEN });
     l.mockRestore();
     e.mockRestore();
-    expect(out.join('\n')).toContain('계약 검사 통과 — operation 4개');
+    expect(out.join('\n')).toContain('계약 검사 통과 — operation 6개');
     expect(code).toBe(0);
   });
 });
@@ -283,5 +291,85 @@ describe('T-P2-602a 재검사 계약 칸', () => {
     expect(c.type).toEqual(['integer', 'null']);
     expect(c.minimum).toBe(1);
     expect(S.ModelSnapshotMeta!.required).not.toContain('checkVer');
+  });
+});
+
+describe('T-P2-602a2 603 계약 공백 — 다음 작업 버전 · 참조자 후보 · 422 detail', () => {
+  it('[BH-model-060][BH-model-061][BH-model-062][CX9-04] 다음 작업 버전 시작 — model.edit · Idempotency-Key · 201 만듦 / 200 이미 열린 다음 버전(멱등) · 409 CONFLICT_STATE detail.ver · 403 역할 바뀜', () => {
+    const s = op('modelVersionsStartNext');
+    expect((s.parameters ?? []).map((p) => p.$ref)).toEqual(['#/components/parameters/AreaId', '#/components/parameters/Ver', '#/components/parameters/IdempotencyKey']);
+    expect(s.requestBody).toBeUndefined();
+    expect(Object.keys(s.responses).sort()).toEqual(['200', '201', '400', '401', '403', '404', '409', '500']);
+    for (const st of ['200', '201']) expect(s.responses[st]!.content!['application/json']!.schema!.$ref).toBe('#/components/schemas/ModelNextVersionResult');
+    const R = S.ModelNextVersionResult!;
+    expect(R.required).toEqual(['ver', 'baseVer', 'state', 'rev', 'created']);
+    expect(R.properties!.state!.enum).toEqual(['edit', 'review']);
+    expect(R.additionalProperties).toBe(false);
+    expect(s.responses['200']!.content!['application/json']!.example).toMatchObject({ created: false });
+    expect(s.responses['201']!.content!['application/json']!.example).toMatchObject({ created: true });
+    expect(s['x-errors']).toEqual(expect.arrayContaining(['CONFLICT_STATE', 'CONFLICT_DUPLICATE', 'FORBIDDEN_STALE_PERMISSION', 'FORBIDDEN_SCOPE']));
+    const ex = s.responses['409']!.content!['application/json']!.examples!;
+    expect((ex.stale!.value as { detail: { ver: number; reason: string } }).detail).toMatchObject({ reason: 'stale' });
+    expect((ex.not_confirmed!.value as { detail: { reason: string } }).detail.reason).toBe('not_confirmed');
+    expect(s.responses['409']!.content!['application/json']!.schema!.$ref).toBe('#/components/schemas/ModelNextVersionConflict');
+    const d = s.description!;
+    for (const w of ['nextModelVersion', 'startNextModelVersion', '605', '602c', 'Y.Doc', '지운 항목']) expect(d).toContain(w);
+  });
+
+  it('[TP2602a2-04] 409 — 상태 충돌(CONFLICT_STATE: reason · ver · state 필수)과 키 충돌(CONFLICT_DUPLICATE: field Idempotency-Key · reason reused | in_progress)을 따로 검증', () => {
+    const v = mvValidator('ModelNextVersionConflict');
+    const ex = op('modelVersionsStartNext').responses['409']!.content!['application/json']!.examples!;
+    for (const [k, e] of Object.entries(ex)) expect(v(e.value), `${k}: ${JSON.stringify(v.errors)}`).toBe(true);
+    expect(Object.keys(ex)).toEqual(expect.arrayContaining(['stale', 'not_confirmed', 'CONFLICT_DUPLICATE', 'idempotency_in_progress']));
+    const stale = ex.stale!.value as { code: string; message: string; detail: Record<string, unknown> };
+    // 공용 멱등 인터셉터가 처리 중이면 이 꼴을 돌려준다(idempotency.interceptor duplicate('idempotency_in_progress'))
+    const inProg = { code: 'CONFLICT_DUPLICATE', message: 'm', field: 'Idempotency-Key', detail: { reason: 'idempotency_in_progress' }, requestId: 'r1' };
+    expect(v(inProg), JSON.stringify(v.errors)).toBe(true);
+    // 상태 충돌에서 ver · state 누락은 거부
+    expect(v({ ...stale, detail: { reason: 'stale', state: 'confirmed' } })).toBe(false);
+    expect(v({ ...stale, detail: { reason: 'stale', ver: 5 } })).toBe(false);
+    // 섞인 꼴 거부 — 상태 충돌에 멱등 이유 · 키 충돌에 상태 이유 · 키 충돌에 field 없음
+    expect(v({ ...stale, detail: { reason: 'idempotency_in_progress', ver: 5, state: 'confirmed' } })).toBe(false);
+    expect(v({ ...inProg, detail: { reason: 'stale' } })).toBe(false);
+    const { field: _f, ...noField } = inProg;
+    expect(v(noField)).toBe(false);
+  });
+
+  it('[BH-model-353][BH-model-354] 참조자 후보 — model.submit · 최소 칸(id · name · roles만) · defaultIds · 후보 밖 cc는 400(신청 설명)', () => {
+    const s = op('modelVersionsListCcCandidates');
+    expect(s.method).toBe('GET');
+    const L = S.CcCandidateList!;
+    expect(L.required).toEqual(['items', 'defaultIds']);
+    const C = deref(L.properties!.items!.items!);
+    expect(Object.keys(C.properties!).sort()).toEqual(['id', 'name', 'roles']);
+    expect(C.additionalProperties).toBe(false);
+    expect(L.properties!.defaultIds!.maxItems).toBe(1);
+    expect(s.description).toMatch(/iamListUsers/);
+    expect(s.description).toMatch(/ccCandidatesOf/);
+    expect(S.ModelSubmitRequest!.properties!.cc!.description).toMatch(/modelVersionsListCcCandidates/);
+    expect(S.ModelSubmitRequest!.properties!.cc!.description).toMatch(/400 VALIDATION_FORMAT/);
+  });
+
+  it('[TP2602a2-05] 참조자 후보 공개 범위 — 그 영역 시스템 담당(inScope)만 · 범위로 먼저 거른 뒤 이름순 500명 · 기본값', () => {
+    const d = op('modelVersionsListCcCandidates').description!;
+    for (const w of ['inScope', '다른 영역 전용', '먼저 거른 뒤', 'CC_CANDIDATES_MAX']) expect(d).toContain(w);
+    expect(S.CcCandidateList!.description).toMatch(/담당/);
+    expect(S.ModelSubmitRequest!.properties!.cc!.description).toMatch(/담당/);
+  });
+
+  it('[F-485] 422 detail 스키마 연결 — ModelCheckBlockedError.detail = ModelCheckBlockedDetail · 예시가 그 스키마에 맞는다', () => {
+    const m = op('modelVersionsSubmit').responses['422']!.content!['application/json']!;
+    expect(m.schema!.$ref).toBe('#/components/schemas/ModelCheckBlockedError');
+    const E = S.ModelCheckBlockedError!;
+    expect(E.required).toEqual(['code', 'message', 'detail']);
+    expect(E.properties!.detail!.$ref).toBe('#/components/schemas/ModelCheckBlockedDetail');
+    expect(E.properties!.code!.const).toBe('VALIDATION_MODEL_CHECK');
+    expect(violations(m.examples!.VALIDATION_MODEL_CHECK!.value, m.schema!)).toEqual([]);
+    expect(violations({ code: 'VALIDATION_MODEL_CHECK', message: 'x', detail: { block: 'x' } }, m.schema!)).not.toEqual([]);
+  });
+
+  it('[F-455] 비교 수 서버 operation은 두지 않는다(rules modelDiffCount — FE가 기준 사본 + 지금 문서로 계산)', () => {
+    expect(ops.some((o) => /diff/i.test(o.path))).toBe(false);
+    expect(op('modelVersionsGetSnapshot').description).toMatch(/modelDiffCount/);
   });
 });
