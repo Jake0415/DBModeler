@@ -569,5 +569,7 @@
 | F-562 | T-P2-502a 리뷰 TP2502a-01 | 2026-12-08 | 중간 | 0014_judge_reason_kind — 기존 DB에 행 종류 밖 사유 · code null 엔터티 사유가 있으면 적용 실패. 운영 반영 전 위반 행 0건 확인(사전 점검 SQL). [속도] 처리 시점 = P6(설치 · 업그레이드) | 열림 |
 | F-563 | T-P2-502a 리뷰 TP2502a-02 | 2026-12-08 | 중간 | judge.integration F-545 시험 — 잠금 대기 확인 실패 시 commit 건너뛰고 열린 트랜잭션 연결 반환 · markJudgeHead 미대기. 실패 경로 롤백 + 대기 뒤 반환. [속도] 처리 시점 = P2 G6 전 | 열림 |
 | F-564 | T-P2-502a 리뷰 TP2502a-03 | 2026-12-08 | 중간 | judge.integration 같은 기준 동시 쓰기 시험이 두 번째 쓰기의 잠금 대기를 확인하지 않음. 첫 커밋 보류 + pg_locks 대기 확인. [속도] 처리 시점 = P2 G6 전 | 열림 |
+| F-565 | T-P2-602 재리뷰 3 TP2602-R3-02 | 2026-12-08 | 중간 | apps/api model-versions.service.ts 330 — 이어받기 뒤 recordFreeze가 현재 TTL로 만료를 다시 계산(중단 · 재시도 사이 TTL 변경 시 만료 이동). 이어받은 고정은 DB 만료 유지 + 시험. [속도] 처리 시점 = P2 G6 전 | 열림 |
+| F-566 | T-P2-602 재리뷰 3 TP2602-R3-03 | 2026-12-08 | 중간 | apps/api 통합 model-versions.test.ts 131 가짜 RPC — 버전 없음 unfreeze가 not_frozen(실제 not_found), 만료 고정을 계속 유효로 봄. 실제 602c FreezeService와 맞춤. [속도] 처리 시점 = P2 G6 전 | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
