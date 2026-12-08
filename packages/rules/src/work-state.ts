@@ -108,9 +108,12 @@ export function nextWork(prev: WorkState | null | undefined, st: WorkSetSt, ctx:
   return st === 'done' ? { ...base, doneAt: ctx.now, by: ctx.by } : base;
 }
 
-/** 저장이 끝날 때(app.js 719 workTouch, F3-04) — 작업 버전인데 기록이 없으면 작업 중 + 시작일. 기록할 것이 없으면 null */
-export function workTouch(prev: WorkState | null | undefined, lock: ModelVersionState, ctx: WorkSetCtx): WorkState | null {
-  if (lock !== 'edit' || own(prev, ctx.ver)) return null;
+/**
+ * 저장이 끝날 때(app.js 719 workTouch → 716 workSet, F3-04) — 기록이 없으면 작업 중 + 시작일. 기록할 것이 없으면 null.
+ * 목업 workSet과 같이 보관(off) · 삭제 · 잠긴 영역은 기록하지 않는다(F3-01 — canSetWork 판정 그대로).
+ */
+export function workTouch(prev: WorkState | null | undefined, target: WorkSetTarget, ctx: WorkSetCtx): WorkState | null {
+  if (!canSetWork(target.state, target.archived, target.deleted).ok || own(prev, ctx.ver)) return null;
   return nextWork(prev, 'doing', ctx);
 }
 

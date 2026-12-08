@@ -146,11 +146,11 @@ export const modelVersions = model.table(
     ),
     check('model_versions_freeze_edit_ck', sql`${t.frozenSeq} is null or ${t.state} = 'edit'`),
     check('model_versions_snapshot_ck', sql`(${t.state} = 'edit') = (${t.snapshotId} is null)`),
-    /** 작성 상태 칸 짝 — 기록 없음(모두 비고 rev 0)이거나, doing · done + rev 1 이상 + 시작일. 완료 칸(완료일 · 사람)은 done일 때만 둘 다 */
+    /** 작성 상태 칸 짝 — 기록 없음(모두 비고 rev 0)이거나, doing · done + rev 1 이상 + 시작일. 완료 칸(완료일 · 사람)은 done일 때만 둘 다. 둘째 갈래의 is not null은 work_st가 NULL일 때 갈래가 NULL(= 통과)이 되는 것을 막는다(TP2G6F12-02) */
     check(
       'model_versions_work_ck',
       sql`(${t.workSt} is null and ${t.workRev} = 0 and ${t.workStartAt} is null and ${t.workDoneAt} is null and ${t.workDoneBy} is null)
-        or (${t.workSt} in ('doing', 'done') and ${t.workRev} >= 1 and ${t.workStartAt} is not null
+        or (${t.workSt} is not null and ${t.workSt} in ('doing', 'done') and ${t.workRev} >= 1 and ${t.workStartAt} is not null
           and (${t.workSt} = 'done') = (${t.workDoneAt} is not null) and (${t.workSt} = 'done') = (${t.workDoneBy} is not null)
           and (${t.workDoneBy} is null or length(btrim(${t.workDoneBy})) > 0) and (${t.workDoneAt} is null or ${t.workDoneAt} >= ${t.workStartAt}))`,
     ),

@@ -10,6 +10,6 @@ ALTER TABLE "model"."model_versions" ADD COLUMN "work_start_at" timestamp with t
 ALTER TABLE "model"."model_versions" ADD COLUMN "work_done_at" timestamp with time zone;--> statement-breakpoint
 ALTER TABLE "model"."model_versions" ADD COLUMN "work_done_by" text;--> statement-breakpoint
 ALTER TABLE "model"."model_versions" ADD CONSTRAINT "model_versions_work_ck" CHECK (("model"."model_versions"."work_st" is null and "model"."model_versions"."work_rev" = 0 and "model"."model_versions"."work_start_at" is null and "model"."model_versions"."work_done_at" is null and "model"."model_versions"."work_done_by" is null)
-        or ("model"."model_versions"."work_st" in ('doing', 'done') and "model"."model_versions"."work_rev" >= 1 and "model"."model_versions"."work_start_at" is not null
+        or ("model"."model_versions"."work_st" is not null and "model"."model_versions"."work_st" in ('doing', 'done') and "model"."model_versions"."work_rev" >= 1 and "model"."model_versions"."work_start_at" is not null
           and ("model"."model_versions"."work_st" = 'done') = ("model"."model_versions"."work_done_at" is not null) and ("model"."model_versions"."work_st" = 'done') = ("model"."model_versions"."work_done_by" is not null)
           and ("model"."model_versions"."work_done_by" is null or length(btrim("model"."model_versions"."work_done_by")) > 0) and ("model"."model_versions"."work_done_at" is null or "model"."model_versions"."work_done_at" >= "model"."model_versions"."work_start_at")));

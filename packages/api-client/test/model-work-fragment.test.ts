@@ -182,6 +182,20 @@ describe('model-work 계약 조각 — 읽기 칸(버전 · 영역)', () => {
     expect(valid('WorkAreaFields', { tables: -1, ownerName: null, reviewStep: null, submittedAt: null })).not.toBe(true);
     expect(valid('WorkAreaFields', { tables: 1, ownerName: null, reviewStep: 'done', submittedAt: null })).not.toBe(true);
     expect(valid('WorkAreaFields', { tables: 1, ownerName: null, reviewStep: null })).not.toBe(true);
+  });
+
+  it('[BH-system-076][TP2G6F12-01] 테이블 수 = 호출자가 열람할 수 있는 모델 기준 — 결재 중 제출 사본을 볼 수 없으면 마지막 확정본(없으면 0), 설계 §13.2 집계 필터', () => {
+    const f = S.WorkAreaFields!;
+    const d = f.properties!.tables!.description!;
+    for (const w of ['호출자가 열람할 수 있는 모델', '결재 중', '신청자 · 결재선', '마지막 확정본', '없으면 0', '§13.2', 'areaView', 'canUserSeeDoc']) expect(d, w).toContain(w);
+    expect(d.startsWith('지금 버전(version.ver)의 살아 있는 엔터티 수')).toBe(false);
+    expect(f.description, '영역 칸 설명').toContain('열람');
+    // 단계 이름 · 시각은 열람 제한 대상이 아니다(그대로)
+    for (const k of ['reviewStep', 'submittedAt']) expect(f.properties![k]!.description, k).not.toContain('열람할 수 있는');
+  });
+
+  it('[BH-system-019] 영역 읽기 칸 이름이 catalog Area의 기존 칸과 겹치지 않는다', () => {
+    const f = S.WorkAreaFields!;
     const catalog = JSON.parse(readFileSync(resolve(PACKAGE_ROOT, 'contract/fragments/catalog.openapi.json'), 'utf8')) as { components: { schemas: Record<string, Schema> } };
     for (const k of Object.keys(f.properties!)) expect(Object.keys(catalog.components.schemas.Area!.properties!), `${k} — 이미 있으면 겹친다`).not.toContain(k);
   });

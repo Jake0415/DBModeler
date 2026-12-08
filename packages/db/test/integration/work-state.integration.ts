@@ -119,6 +119,8 @@ describe('[BH-model-528] 0016 → 0017 작성 상태 칸', () => {
       "work_st = 'done', work_rev = 1, work_start_at = now(), work_done_at = now() - interval '1 day', work_done_by = 'tmod'", // 완료가 시작보다 앞
       'work_rev = 1', // 기록 없음인데 rev만
       'work_start_at = now()',
+      'work_rev = 1, work_start_at = now()', // [TP2G6F12-02] work_st가 NULL이면 둘째 갈래가 NULL이 돼 통과하던 빈틈
+      "work_rev = 2, work_start_at = now(), work_done_at = now(), work_done_by = 'tmod'",
     ];
     for (const s of bad) expect(await pgErr(set(areaNew, s)), s).toBe(CK);
     expect(await pgErr(set(areaNew, "work_st = 'doing', work_rev = 1, work_start_at = now()"))).toBe('ok');

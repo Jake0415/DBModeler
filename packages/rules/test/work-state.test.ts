@@ -115,13 +115,25 @@ describe('rev 비교 · 저장 때 자동 기록', () => {
     expect(isWorkStale({ ...done, ver: 2 }, 3, 2)).toBe(true);
   });
 
-  it('[BH-model-528] workTouch — 저장이 끝났을 때 기록이 없고 작업 버전이면 작업 중 + 시작일(F3-04), 있으면 그대로(null)', () => {
-    expect(workTouch(null, 'edit', { ver: 3, now: T2, by: 'tmod' })).toEqual({ ver: 3, st: 'doing', rev: 1, startAt: T2 });
-    expect(workTouch({ ...done, ver: 2 }, 'edit', { ver: 3, now: T2, by: 'tmod' })).toEqual({ ver: 3, st: 'doing', rev: 1, startAt: T2 });
-    expect(workTouch(doing, 'edit', { ver: 3, now: T2, by: 'tmod' })).toBeNull();
-    expect(workTouch(done, 'edit', { ver: 3, now: T2, by: 'tmod' })).toBeNull();
-    expect(workTouch(null, 'review', { ver: 3, now: T2, by: 'tmod' })).toBeNull();
-    expect(workTouch(null, 'confirmed', { ver: 3, now: T2, by: 'tmod' })).toBeNull();
+  it('[BH-model-534] workTouch — 정상 첫 저장은 작업 중 + 시작일(F3-04), 기록이 있으면 그대로(null)', () => {
+    const live = { state: 'edit', archived: false, deleted: false } as const;
+    const c = { ver: 3, now: T2, by: 'tmod' };
+    expect(workTouch(null, live, c)).toEqual({ ver: 3, st: 'doing', rev: 1, startAt: T2 });
+    expect(workTouch({ ...done, ver: 2 }, live, c)).toEqual({ ver: 3, st: 'doing', rev: 1, startAt: T2 });
+    expect(workTouch(doing, live, c)).toBeNull();
+    expect(workTouch(done, live, c)).toBeNull();
+  });
+
+  it('[BH-model-534] workTouch — 보관 · 삭제 · 잠긴 영역은 기록하지 않는다(app.js 714 · 719 workTouch → workSet F3-01, canSetWork와 같은 판정)', () => {
+    const live = { state: 'edit', archived: false, deleted: false } as const;
+    const c = { ver: 3, now: T2, by: 'tmod' };
+    expect(workTouch(null, { ...live, archived: true }, c)).toBeNull();
+    expect(workTouch(null, { ...live, deleted: true }, c)).toBeNull();
+    expect(workTouch(null, { ...live, state: 'review' }, c)).toBeNull();
+    expect(workTouch(null, { ...live, state: 'confirmed' }, c)).toBeNull();
+    for (const t of [{ ...live, archived: true }, { ...live, deleted: true }, { ...live, state: 'review' as const }, live]) {
+      expect(workTouch(null, t, c) !== null, JSON.stringify(t)).toBe(canSetWork(t.state, t.archived, t.deleted).ok);
+    }
   });
 });
 

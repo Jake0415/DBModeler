@@ -1,5 +1,5 @@
 {
-  "id": "74fbb470-e283-46b9-8022-af837bdb6842",
+  "id": "f2c07c89-5ebe-4bfe-8bb1-948ef1d867a3",
   "prevId": "d5af932b-9fec-4aa8-bfe3-65a6c217e271",
   "version": "7",
   "dialect": "postgresql",
@@ -3138,7 +3138,7 @@
         },
         "model_versions_work_ck": {
           "name": "model_versions_work_ck",
-          "value": "(\"model\".\"model_versions\".\"work_st\" is null and \"model\".\"model_versions\".\"work_rev\" = 0 and \"model\".\"model_versions\".\"work_start_at\" is null and \"model\".\"model_versions\".\"work_done_at\" is null and \"model\".\"model_versions\".\"work_done_by\" is null)\n        or (\"model\".\"model_versions\".\"work_st\" in ('doing', 'done') and \"model\".\"model_versions\".\"work_rev\" >= 1 and \"model\".\"model_versions\".\"work_start_at\" is not null\n          and (\"model\".\"model_versions\".\"work_st\" = 'done') = (\"model\".\"model_versions\".\"work_done_at\" is not null) and (\"model\".\"model_versions\".\"work_st\" = 'done') = (\"model\".\"model_versions\".\"work_done_by\" is not null)\n          and (\"model\".\"model_versions\".\"work_done_by\" is null or length(btrim(\"model\".\"model_versions\".\"work_done_by\")) > 0) and (\"model\".\"model_versions\".\"work_done_at\" is null or \"model\".\"model_versions\".\"work_done_at\" >= \"model\".\"model_versions\".\"work_start_at\"))"
+          "value": "(\"model\".\"model_versions\".\"work_st\" is null and \"model\".\"model_versions\".\"work_rev\" = 0 and \"model\".\"model_versions\".\"work_start_at\" is null and \"model\".\"model_versions\".\"work_done_at\" is null and \"model\".\"model_versions\".\"work_done_by\" is null)\n        or (\"model\".\"model_versions\".\"work_st\" is not null and \"model\".\"model_versions\".\"work_st\" in ('doing', 'done') and \"model\".\"model_versions\".\"work_rev\" >= 1 and \"model\".\"model_versions\".\"work_start_at\" is not null\n          and (\"model\".\"model_versions\".\"work_st\" = 'done') = (\"model\".\"model_versions\".\"work_done_at\" is not null) and (\"model\".\"model_versions\".\"work_st\" = 'done') = (\"model\".\"model_versions\".\"work_done_by\" is not null)\n          and (\"model\".\"model_versions\".\"work_done_by\" is null or length(btrim(\"model\".\"model_versions\".\"work_done_by\")) > 0) and (\"model\".\"model_versions\".\"work_done_at\" is null or \"model\".\"model_versions\".\"work_done_at\" >= \"model\".\"model_versions\".\"work_start_at\"))"
         }
       },
       "isRLSEnabled": false
