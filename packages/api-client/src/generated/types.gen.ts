@@ -1849,6 +1849,14 @@ export type ModelImportHistoryEntry = {
     status: 'applied' | 'undone';
     tables: number;
     undoable: boolean;
+    /**
+     * 지금 작업 버전에서 이 가져오기를 취소할 수 있음 — 상태 applied · ver = 영역의 지금 버전(확정 아닌 최신, 없으면 최신 확정본) · 그 버전이 편집 중(결재 중 · 확정본이면 false) · 이미 취소 안 됨(26 §8-1 · F-590). 범위 · 권한은 취소 요청 때 다시 본다
+     */
+    undoableHere: boolean;
+    /**
+     * 그 가져오기가 반영된 모델 버전(변경 묶음 change_batches.ver). 변경 묶음을 찾지 못하면 null
+     */
+    ver: number | null;
 };
 
 export type ModelImportHistoryPage = {
@@ -2397,7 +2405,7 @@ export type StdAlignHead = {
 };
 
 /**
- * 가져오기 묶음(model.change_batches import_excel · import_ddl) 요약 — 목업 standardize.html 118 ~ 123줄 진입 문구(&from=import&imp=<id>). 행을 거르지는 않는다
+ * 가져오기(model_imports) 요약 — id = 가져오기 id, 수는 그 가져오기를 적용한 변경 묶음으로 센다. 목업 standardize.html 118 ~ 123줄 진입 문구(&from=import&imp=<id> — ‘테이블 n · 컬럼 n · 경고 n’). 행을 거르지는 않는다
  */
 export type StdAlignImport = {
     at: string;
@@ -2405,6 +2413,10 @@ export type StdAlignImport = {
     id: string;
     src: 'excel' | 'ddl';
     tables: number;
+    /**
+     * 그 가져오기의 경고 수(문제 목록 lv = warn — 목업 ‘경고 n(모델 검증에서 처리)’)
+     */
+    warnings: number;
 };
 
 /**
@@ -2489,11 +2501,15 @@ export type StdAlignProposal = {
 };
 
 /**
- * @neodb/domain StdAlignResult — 적용 0건이면 changeBatchId · seqFrom · seqTo null. counts = 적용 뒤 다시 판정한 상태별 수. 화면 문구(목업 463줄) ‘표준 맞추기 — 적용 n건 · 재검토로 남김 m건’
+ * @neodb/domain StdAlignResult — 적용 0건이면 changeBatchId · seqFrom · seqTo · checkpointId null. counts = 적용 뒤 다시 판정한 상태별 수. 화면 문구(목업 463줄) ‘표준 맞추기 — 적용 n건 · 재검토로 남김 m건’
  */
 export type StdAlignResult = {
     applied: number;
     changeBatchId: string | null;
+    /**
+     * 묶음 적용 직전 시점 id(`<seq>-before_bulk` — 시점 목록 modelCheckpointsList · 되돌리기 modelCheckpointsRestore의 id). collab bulk가 묶음 직전 순번(seqFrom - 1)에 남긴 시점이다. 화면 [실행 취소]가 이 시점으로 되돌린다(F-608). 적용 0건 · 시점 행이 없으면 null
+     */
+    checkpointId: string | null;
     counts: StdJudgeCounts;
     review: Array<StdAlignReviewItem>;
     seqFrom: number | null;
@@ -2519,10 +2535,14 @@ export type StdAlignRow = {
      */
     actions: Array<StdAlignAction>;
     /**
-     * 승인 대기 · 후보 단어(W-PEND · W-CAND)
+     * 승인 대기 · 후보 · 미등록 단어(W-PEND · W-CAND · W-UNREG — W-UNREG는 판정 규칙 판 3부터, F-636)
      */
     cand: string | null;
     code: StdJudgeCode;
+    /**
+     * (선택) 진행 중 용어 신청 문서 id — 처리에 wait_term(신청 중 용어로 맞춤)이 있는 행만. 같은 종류(속성 = 용어 · 엔터티 = 엔터티 용어) · 같은 이름(속성은 제안 이름, 없으면 지금 이름)의 추가 항목을 반려되지 않은 채 품은 진행 중 사전 신청 중 가장 먼저 올린 문서. 미리보기 · 적용 pick.docId로 그대로 보낸다(F-610)
+     */
+    doc?: string;
     domainId: string | null;
     entityId: string;
     entityName: string;
@@ -4348,7 +4368,7 @@ export type StdAlignListData = {
         cursor?: string;
         q?: string;
         /**
-         * 가져오기 묶음 id(&imp=<id>) — 응답 import에 요약
+         * 가져오기 id(model_imports — 가져오기 완료 화면 링크 &imp=<id> · GET /model-imports/{id}와 같은 id) — 응답 import에 요약
          */
         importId?: string;
         entityId?: string;

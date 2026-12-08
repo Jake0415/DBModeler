@@ -2533,7 +2533,7 @@
           "model-imports"
         ],
         "summary": "가져오기 이력 — 영역의 적용 · 취소된 가져오기(최근 먼저)",
-        "description": "권한: model.view + 그 영역 열람 범위(§13.2, 범위 밖이면 403 FORBIDDEN_SCOPE). 26 §8-1 더 보기 › 가져오기 이력(시각 · 파일 · 가져온 사람 · 테이블 n · 제외 n · 상태 적용/취소됨). applied · undone 묶음만 — F-026(파일 오류로 failed가 된 묶음 표시)은 302 · 303 화면 판단.",
+        "description": "권한: model.view + 그 영역 열람 범위(§13.2, 범위 밖이면 403 FORBIDDEN_SCOPE). 26 §8-1 더 보기 › 가져오기 이력(시각 · 파일 · 가져온 사람 · 테이블 n · 제외 n · 상태 적용/취소됨). applied · undone 묶음만 — F-026(파일 오류로 failed가 된 묶음 표시)은 302 · 303 화면 판단. 행마다 ver = 그 가져오기가 반영된 모델 버전, undoableHere = 지금 작업 버전(영역의 확정 아닌 최신 버전, 없으면 최신 확정본)에서 취소할 수 있음(적용 상태 · 같은 버전 · 그 버전이 편집 중 — 결재 중 · 확정본이면 false, F-590). 화면 띠 · 메뉴 · [가져오기 취소…]는 undoableHere로 그린다.",
         "x-perm": "model.view",
         "x-errors": [
           "AUTH_REQUIRED",
@@ -2577,7 +2577,9 @@
                       "tables": 10,
                       "excluded": 1,
                       "changeBatchId": "c4e8a1f2-6b3d-4e9a-8f17-5d2c0b9a7e61",
-                      "undoable": true
+                      "undoable": true,
+                      "ver": 3,
+                      "undoableHere": true
                     }
                   ],
                   "nextCursor": null
@@ -4062,7 +4064,9 @@
           "tables",
           "excluded",
           "changeBatchId",
-          "undoable"
+          "undoable",
+          "ver",
+          "undoableHere"
         ],
         "additionalProperties": false,
         "properties": {
@@ -4104,6 +4108,18 @@
           },
           "undoable": {
             "type": "boolean"
+          },
+          "ver": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "description": "그 가져오기가 반영된 모델 버전(변경 묶음 change_batches.ver). 변경 묶음을 찾지 못하면 null"
+          },
+          "undoableHere": {
+            "type": "boolean",
+            "description": "지금 작업 버전에서 이 가져오기를 취소할 수 있음 — 상태 applied · ver = 영역의 지금 버전(확정 아닌 최신, 없으면 최신 확정본) · 그 버전이 편집 중(결재 중 · 확정본이면 false) · 이미 취소 안 됨(26 §8-1 · F-590). 범위 · 권한은 취소 요청 때 다시 본다"
           }
         }
       },

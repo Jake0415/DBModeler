@@ -45,6 +45,14 @@ export interface ModelImportDetailDto { batch: ModelImportDto; sheets: SheetMapp
 /** 새 영역 설명 최대 길이(영역 만들기 계약 description maxLength) */
 export const AREA_DESC_MAX = 1000;
 /** 엑셀 가져오기로 만든 새 영역의 설명 — 목업 import-excel.html 633줄 `엑셀 ‘${FILE}’에서 가져옴`(BH-import-excel-068). 길면 파일 이름을 잘라 최대 길이 안에 맞춘다(글자 단위). */
+/**
+ * 지금 작업 버전에서 이 가져오기를 취소할 수 있나(F-590 · 26 §8-1) — 적용 상태 · 반영 버전 = 영역의 지금 버전 · 그 버전이 편집 중.
+ * 결재 중(LOCK_HELD) · 확정본(CONFLICT_STATE)은 취소 요청이 막히므로 false. 권한 · 범위는 취소 요청 때 다시 본다(이 값은 화면 표시용)
+ */
+export function importUndoableHere(status: string, ver: number | null, cur: { ver: number; state: string } | null): boolean {
+  return status === 'applied' && ver !== null && !!cur && cur.ver === ver && cur.state === 'edit';
+}
+
 export function importedAreaDescription(fileName: string): string {
   const head = '엑셀 ‘', tail = '’에서 가져옴';
   const room = AREA_DESC_MAX - [...head].length - [...tail].length;
@@ -142,11 +150,18 @@ export class ModelImportsService {
       if (from === 0) throw fail('VALIDATION_MALFORMED', undefined, { field: 'cursor' });
     }
     const page = rows.slice(from, from + q.limit);
+    // F-590 — 반영된 버전(변경 묶음 ver) · 지금 작업 버전(확정 아닌 최신, 없으면 최신 확정본 — 카탈로그 영역 version과 같은 고름)
+    const cbIds = page.map((r) => r.b.changeBatchId).filter((x): x is string => !!x);
+    const verOf = new Map((cbIds.length ? await this.db.select({ id: CB.id, ver: CB.ver }).from(CB).where(inArray(CB.id, cbIds)) : []).map((c) => [c.id, c.ver]));
+    const [cur] = await this.db.select({ ver: MV.ver, state: MV.state }).from(MV).where(eq(MV.areaId, a!.id))
+      .orderBy(desc(sql`${MV.state} <> 'confirmed'`), desc(MV.ver)).limit(1);
     const items = page.map((r) => {
       const s = (r.plan as unknown as ModelDefPlan | null)?.summary;
+      const ver = r.b.changeBatchId ? (verOf.get(r.b.changeBatchId) ?? null) : null;
       return {
         id: r.b.id, fileName: r.b.fileName, by: r.b.by, byName: r.byName ?? r.b.by, appliedAt: (r.b.appliedAt ?? r.b.updatedAt).toISOString(), status: r.b.status as 'applied' | 'undone',
         tables: s?.ok ?? 0, excluded: s?.excluded ?? 0, changeBatchId: r.b.changeBatchId ?? '', undoable: r.b.status === 'applied',
+        ver, undoableHere: importUndoableHere(r.b.status, ver, cur ?? null),
       };
     });
     return { items, nextCursor: from + q.limit < rows.length && page.length ? encodeCursor(page[page.length - 1]!.b.id) : null };

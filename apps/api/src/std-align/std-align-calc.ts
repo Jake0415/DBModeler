@@ -324,10 +324,9 @@ export function judgeRowOf(r: ProjRow, extra?: ModelCheckModel['extra']): { row:
     e: r.entityId, ent: r.entityName, key: `${r.entityName}.${r.name}`, a: r.name, ai: r.kind === 'entity' ? null : r.itemId,
     ...(r.kind === 'entity' ? { entRow: true as const } : {}), st: r.st, code: r.code, ...(r.cand ? { cand: r.cand } : {}), s, ...(r.gone || r.code === 'T-GONE' ? { gone: true as const } : {}),
   };
-  // 신청 연결 여부는 문서 표시(원본 스냅샷 → toDdlExtra — 속성 s · 엔터티 reqDoc)로 본다(TP2503b-03). 투영 s는 판정 결과라 연결 여부를 모른다
-  // 재리뷰 03 — 속성도 연결은 실제 문서(reqDoc)로: 표시 s req만 있고 reqDoc이 없으면 연결 전으로 보고 s를 뺀다(rules alignActions는 s만 보므로 입력을 정리)
-  const attrs = Object.fromEntries(Object.entries(extra?.attrs ?? {}).map(([id, x]) => [id, x?.s === 'req' && !x.reqDoc ? { ...x, s: undefined } : x]));
-  const model = { entities: [], relations: [], extra: { ...(extra ?? {}), attrs } } as unknown as ModelCheckModel;
+  // 신청 연결 여부는 문서 표시(원본 스냅샷 → toDdlExtra — 속성 s · reqDoc · 엔터티 reqDoc)로 본다(TP2503b-03). 투영 s는 판정 결과라 연결 여부를 모른다.
+  // 속성 연결 = 표시 s req + 실제 문서 reqDoc — rules alignActions가 직접 본다(F-601 · 예전 이 자리의 입력 정리는 뺐다)
+  const model = { entities: [], relations: [], extra: extra ?? {} } as unknown as ModelCheckModel;
   return { row, model };
 }
 

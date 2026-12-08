@@ -118,6 +118,28 @@ export async function checkWaitDocs<P extends StdAlignPick>(db: Q, model: ModelC
   });
 }
 
+/** 열린 용어 신청 찾기 키 — 종류(term · entity-term) + 이름 */
+export const openDocKey = (kind: 'term' | 'entity-term', name: string): string => JSON.stringify([kind, name]);
+
+/**
+ * 진행 중 용어 신청 문서(F-610 — 목록 wait_term 행의 doc). checkWaitDocs와 같은 기준 — 진행 중(APPR_REVIEW_STEPS) 사전 신청 · 추가(op add) · 반려 안 된 항목 ·
+ * 같은 종류 · 같은 이름. 여러 문서면 먼저 올린 것(created_at, id 순 — loadStdJudgeInput 열린 신청 순서와 같음). 키 = openDocKey
+ */
+export async function openTermDocs(db: Q, keys: ReadonlyArray<{ kind: 'term' | 'entity-term'; name: string }>): Promise<Map<string, string>> {
+  const names = [...new Set(keys.map((k) => k.name).filter(Boolean))];
+  if (!names.length) return new Map();
+  const rows = rowsOf<{ doc_id: string; kind: 'term' | 'entity-term'; name: string }>(await db.execute(sql`
+    select i.doc_id, i.kind, i.name from appr.doc_items i join appr.documents d on d.id = i.doc_id
+    where d.type = 'dict' and d.step = any(${tarr(APPR_REVIEW_STEPS)}) and i.op = 'add' and i.status <> 'rejected' and i.kind in ('term', 'entity-term') and i.name = any(${tarr(names)})
+    order by d.created_at, d.id`));
+  const out = new Map<string, string>();
+  for (const r of rows) {
+    const k = openDocKey(r.kind, r.name);
+    if (!out.has(k)) out.set(k, r.doc_id);
+  }
+  return out;
+}
+
 /** 도메인 이름 → 지금 사전 id(도메인 추정 표 이름 — U-14) */
 export async function domainIdsByName(db: Q, names: readonly string[]): Promise<Map<string, string>> {
   if (!names.length) return new Map();
