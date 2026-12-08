@@ -585,5 +585,6 @@
 | F-578 | 중간 · 406kc 전 | 406k 통합 시험 checkpoint-restore.integration.ts 131 읽기 전용 권한 시험이 앞 시험이 넣은 request_key 2건에 기댐 — 그 시험만 실행하면 실패(TP2406k-05) | 계약 | 열림 |
 | F-579 | 낮음 | 406k 계약 시험이 applied · recovered 예시의 replayed 값(false · true)을 단언하지 않음(TP2406k-R1-01) | 계약 | 열림 |
 | F-580 | 낮음 | 606 s25가 407 startCollab(포트 0 · 임의 비밀)을 못 써 고정 포트판 startFixedCollab을 따로 둠 → collab-server.ts startCollab에 포트 · 비밀 파일 옵션(F-574와 함께) | QA | 열림 |
+| F-581 | 중간 | 502 통합 시험 ⑤ · ⑥에서 회수 SQL · 잠금 대기 확인이 실패하면 갈고리가 풀리지 않아 짓기 트랜잭션이 열린 채 남음 → finally에서 풀고 짓기 · 알림 끝까지 기다림(TP2502-R3-01) | BE | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
