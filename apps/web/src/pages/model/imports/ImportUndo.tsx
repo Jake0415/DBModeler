@@ -86,6 +86,8 @@ export function ImportBand(p: { areaId: string; ver: number; batch: ModelImportH
 
 /** also = 이 dryRun에 넣은 함께 지울 항목 — 실행은 이 값으로(화면 고르기가 아직 다시 세는 중이면 실행 단추를 막는다) */
 type Armed = { rev: number; plan: ModelImportUndoResult; also: string[] };
+const sameIds = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((x) => b.includes(x));
+const RECOUNT_FAIL = '고른 항목으로 다시 세지 못해 선택을 마지막으로 센 상태로 되돌렸습니다 — 다시 고르세요';
 const REPLAN = '그사이 모델이 바뀌어 목록을 다시 만들었습니다 — 바뀐 항목을 확인한 뒤 다시 누르세요';
 
 /** 가져오기 취소 창 — dryRun 목록 → 두 번 눌러 실행 */
@@ -114,6 +116,12 @@ export function ImportUndoDialog(p: { areaId: string; batch: ModelImportHistoryE
   };
   // 마지막으로 보낸 dryRun만 반영(고르기를 빨리 바꾸면 앞 응답은 버림 — TPFC1-01)
   const dryNo = useRef(0);
+  /** 마지막으로 다시 세기에 성공한 고르기 — 실패하면 화면 선택을 이 값으로 되돌린다(R1-02: 보이는 선택 = 실행할 계획) */
+  const lastAlso = useRef<string[]>([]);
+  const recountFailed = (tried: readonly string[]) => {
+    setAlso(lastAlso.current);
+    if (!sameIds(tried, lastAlso.current)) setMsg(RECOUNT_FAIL);
+  };
   /** dryRun — 함께 지울 항목(alsoRemove)까지 넣어 서버가 센 지울 것 · 관계 · seq를 받는다. 실행은 이 계획(seq · also)으로만(26 §8-1) */
   const dry = async (note = '', with_: readonly string[] = also) => {
     const no = ++dryNo.current;
@@ -121,13 +129,21 @@ export function ImportUndoDialog(p: { areaId: string; batch: ModelImportHistoryE
     setTwice(false);
     const g = await api.call('modelImportsGet', { path: { id } });
     if (no !== dryNo.current) return;
-    if (!g.ok) return void (setRecount(false), bad(g.status, g.error));
+    if (!g.ok) {
+      setRecount(false);
+      recountFailed(with_);
+      return bad(g.status, g.error);
+    }
     const rev = g.data.batch.rev;
     const body = { dryRun: true, ...(with_.length ? { alsoRemove: [...with_] } : {}) };
     const d = await api.call('modelImportsUndo', { path: { id }, body, headers: { 'If-Match': String(rev), 'Idempotency-Key': newIdemKey() } });
     if (no !== dryNo.current) return;
     setRecount(false);
-    if (!d.ok) return bad(d.status, d.error);
+    if (!d.ok) {
+      recountFailed(with_);
+      return bad(d.status, d.error);
+    }
+    lastAlso.current = [...with_];
     setArmed({ rev, plan: d.data, also: [...with_] });
     setTwice(false);
     setMsg(note);
@@ -146,7 +162,8 @@ export function ImportUndoDialog(p: { areaId: string; batch: ModelImportHistoryE
     };
   }, []);
   const press = async () => {
-    if (busy || !armed || recount) return;
+    // R1-02: 보이는 선택과 계획의 alsoRemove가 같을 때만(다시 세는 중 · 실패 뒤에는 보내지 않음)
+    if (busy || !armed || recount || !sameIds(also, armed.also)) return;
     if (!p.canRun()) return;
     if (!twice) {
       setTwice(true);
@@ -202,27 +219,31 @@ export function ImportUndoDialog(p: { areaId: string; batch: ModelImportHistoryE
                     </tr>
                   </thead>
                   <tbody>
-                    {plan.edited.map((x) => (
+                    {plan.edited.map((x) => {
+                      // R1-01: 서버는 이번 계획에 든 항목(alsoRemove)도 removed로 돌려준다 — 잠금은 사용자가 고르지 않았는데 지워진 항목(지움 · 다시 가져옴)만
+                      const fixed = x.removed && !armed!.also.includes(x.itemId);
+                      return (
                       <tr key={x.itemId}>
                         <td>
                           <input
                             type="checkbox"
                             data-iu={x.itemId}
                             checked={also.includes(x.itemId)}
-                            disabled={x.removed}
-                            aria-label={`${x.name} 함께 지우기${x.removed ? ' (지웠거나 다시 가져와 고를 수 없음)' : ''}`}
+                            disabled={fixed}
+                            aria-label={`${x.name} 함께 지우기${fixed ? ' (지웠거나 다시 가져와 고를 수 없음)' : ''}`}
                             onChange={(e) => pick(x.itemId, e.target.checked)}
                           />
                         </td>
                         <td>
                           {x.name}
-                          {x.removed ? <span className="badge"> 지움 · 다시 가져옴</span> : <span className="badge"> 기본 남김</span>}
+                          {fixed ? <span className="badge"> 지움 · 다시 가져옴</span> : <span className="badge"> 기본 남김</span>}
                         </td>
                         <td className="caption">
                           {x.byName} · {fmtAt(x.at)}
                         </td>
                       </tr>
-                    ))}
+                      );
+                    })}
                   </tbody>
                 </table>
               )}
@@ -241,7 +262,7 @@ export function ImportUndoDialog(p: { areaId: string; batch: ModelImportHistoryE
             닫기 (Esc)
           </button>
           <span className="grow" />
-          <button type="button" className="btn danger" id="iu-ok" aria-disabled={!plan || busy || recount || undefined} onClick={() => void press()}>
+          <button type="button" className="btn danger" id="iu-ok" aria-disabled={!plan || busy || recount || !sameIds(also, armed!.also) || undefined} onClick={() => void press()}>
             {twice ? '한 번 더 눌러 가져오기 취소' : '가져오기 취소'}
           </button>
         </div>

@@ -419,7 +419,9 @@ describe('가져오기 취소', () => {
           { at: '2026-12-08T02:00:00.000Z', by: 'u2', byName: '박설계', itemId: 'e-y', name: '부서', removed: true },
         ] };
         // TPFC1-01: 함께 지울 항목을 고르면 서버가 지울 것 · 관계를 다시 센다(계획 seq도 새로)
-        f.undoPlanFor = (also) => (also.includes('e-x') ? { ...f.undoPlan, remove: 3, relations: 2, seq: 8 } : f.undoPlan);
+        // 실제 서버 형태(R1-01): 이번 계획에 든 항목(alsoRemove)은 edited.removed = true로 온다
+        f.undoPlanFor = (also) =>
+          also.includes('e-x') ? { ...f.undoPlan, remove: 3, relations: 2, seq: 8, edited: f.undoPlan.edited.map((x) => (x.itemId === 'e-x' ? { ...x, removed: true } : x)) } : f.undoPlan;
       },
     });
     await waitFor(() => expect($('#ban-imp')).toBeTruthy());
@@ -434,15 +436,48 @@ describe('가져오기 취소', () => {
     // TPFC1-01: 고른 것(alsoRemove)으로 dryRun을 다시 불러 세 수치를 서버 응답대로
     await waitFor(() => expect($('#iu-sum')!.textContent).toBe('지울 것 3 · 가져온 뒤 고친 항목 0(남김) · 함께 지워지는 관계 2'));
     expect(imp.sent.filter((s) => s.op === 'undo').map((s) => s.body)).toEqual([{ dryRun: true }, { dryRun: true, alsoRemove: ['e-x'] }]);
+    // R1-01: 사용자가 고른 항목은 서버가 removed로 돌려줘도 잠그지 않는다 — 해제하면 다시 셈
+    expect($('[data-iu="e-x"]')!.matches(':checked')).toBe(true);
+    expect($('[data-iu="e-x"]')!.matches(':disabled')).toBe(false);
+    expect($('[data-iu="e-y"]')!.matches(':disabled')).toBe(true);
+    fireEvent.click($('[data-iu="e-x"]')!);
+    await waitFor(() => expect($('#iu-sum')!.textContent).toBe('지울 것 2 · 가져온 뒤 고친 항목 1(남김) · 함께 지워지는 관계 1'));
+    expect($('[data-iu="e-x"]')!.matches(':checked')).toBe(false);
+    expect(imp.sent.filter((s) => s.op === 'undo').map((s) => s.body)[2]).toEqual({ dryRun: true });
+    fireEvent.click($('[data-iu="e-x"]')!);
+    await waitFor(() => expect($('#iu-sum')!.textContent).toBe('지울 것 3 · 가져온 뒤 고친 항목 0(남김) · 함께 지워지는 관계 2'));
     fireEvent.click($('#iu-ok')!);
     expect($('#iu-ok')!.textContent).toBe('한 번 더 눌러 가져오기 취소');
-    expect(imp.sent.filter((s) => s.op === 'undo')).toHaveLength(2);
+    expect(imp.sent.filter((s) => s.op === 'undo')).toHaveLength(4);
     fireEvent.click($('#iu-ok')!);
     await waitFor(() => expect(toasts()).toContain('가져오기 취소 — 엔터티 3개 · 관계 2개를 지운 항목으로 보냈습니다 · 지운 항목에서 같은 id로 되살릴 수 있습니다'));
-    const run = imp.sent.filter((s) => s.op === 'undo')[2]!;
+    const run = imp.sent.filter((s) => s.op === 'undo')[4]!;
     expect(run.body).toEqual({ dryRun: false, seq: 8, alsoRemove: ['e-x'] });
     expect(run.ifMatch).toBe('5');
     expect($('#iu-t')).toBeNull();
+  });
+
+  it('[TPFC1-R1-02] 고른 뒤 다시 세기(dryRun)가 실패하면 고르기를 마지막으로 센 상태로 되돌리고 이유 — 실행은 보이는 선택 · 그 계획으로만', async () => {
+    const { imp } = await open('/model?area=a1', 'tmod', {
+      imports: (f) => {
+        f.history = [verEntry({ id: 'imp-1', tables: 3 })];
+        f.undoPlan = { areaDeleted: false, changeBatchId: null, dryRun: true, relations: 1, remove: 2, seq: 7, edited: [{ at: '2026-12-08T02:00:00.000Z', by: 'u2', byName: '박설계', itemId: 'e-x', name: '사원', removed: false }] };
+        f.undoPlanFor = (also) => (also.includes('e-x') ? { ...f.undoPlan, remove: 3, relations: 2, seq: 8 } : f.undoPlan);
+      },
+    });
+    await waitFor(() => expect($('#imp-undo')).toBeTruthy());
+    fireEvent.click($('#imp-undo')!);
+    await waitFor(() => expect($('#iu-sum')).toBeTruthy());
+    imp.queue.undo = [{ status: 500, body: { code: 'SERVER_INTERNAL', message: '서버 오류' } }];
+    fireEvent.click($('[data-iu="e-x"]')!);
+    await waitFor(() => expect($('#iu-msg')!.textContent).toBe('고른 항목으로 다시 세지 못해 선택을 마지막으로 센 상태로 되돌렸습니다 — 다시 고르세요'));
+    expect($('[data-iu="e-x"]')!.matches(':checked')).toBe(false);
+    expect($('#iu-sum')!.textContent).toBe('지울 것 2 · 가져온 뒤 고친 항목 1(남김) · 함께 지워지는 관계 1');
+    fireEvent.click($('#iu-ok')!);
+    fireEvent.click($('#iu-ok')!);
+    await waitFor(() => expect(imp.sent.filter((s) => s.op === 'undo' && !(s.body as { dryRun: boolean }).dryRun)).toHaveLength(1));
+    // 보이는 선택(없음)과 그 계획(seq 7)으로만 — 실패한 선택(e-x)은 보내지 않음
+    expect(imp.sent.filter((s) => s.op === 'undo').at(-1)!.body).toEqual({ dryRun: false, seq: 7 });
   });
 
   it('[BH-model-518][W-1] 403(서버 재검사) = 토스트 이유 · 창 닫힘 · [닫기] 띠 안내', async () => {
