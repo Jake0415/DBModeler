@@ -3,6 +3,7 @@
  * 계약: @neodb/domain checkpoint-restore.ts(시점 id · 본문 검사 · payload · 감사 act) · @neodb/rules checkpointRestoreRequestKey(요청 키) ·
  * 조각 model-checkpoints.openapi.json(406k). 판정(시점 비교 · 종속 규칙) · 적용은 collab 묶음 checkpoint_restore(406kc).
  */
+import { createHash } from 'node:crypto';
 import * as Y from 'yjs';
 import {
   CHECKPOINT_CONFIRMED_ID, CHECKPOINT_RESTORE_MAX_KEYS, MODEL_CHECKPOINT_LISTED, checkCheckpointRestoreBody, checkpointAuditAct, parseCheckpointId,
@@ -127,11 +128,23 @@ export function restoreWhy(src: CheckpointRestoreSource, at: Date): string {
   return `${what} ${kstMinute(at)} 시점으로`;
 }
 
+/**
+ * 되돌리기 요청 지문(TP2406kb-01) — 시점 id(정규형) · 검사된 본문(mode · keys · baseSeq)의 SHA-256 16진 64자.
+ * 묶음 감사 after.fp에 함께 커밋되고, 공용 멱등 기록 없이 같은 요청 키 묶음을 찾았을 때 같은 요청인지 대조한다(다르면 409 CONFLICT_DUPLICATE).
+ */
+export function restoreFingerprint(ref: CheckpointRef, body: CheckpointRestoreBody): string {
+  const cp = ref.kind === 'confirmed' ? 'confirmed' : `${ref.seq}-${ref.cpKind}`;
+  return createHash('sha256').update(JSON.stringify({ cp, mode: body.mode, keys: body.mode === 'all' ? [] : body.keys, baseSeq: body.baseSeq })).digest('hex');
+}
+
+/** 같은 Idempotency-Key로 다른 요청(공용 인터셉터와 같은 오류 모양 — 조각 IdempotencyKeyConflict) */
+export const keyReused = () => fail('CONFLICT_DUPLICATE', { label: '요청' }, { field: 'Idempotency-Key', detail: { reason: 'idempotency_key_reused' } });
+
 export interface RestoreRequestInput {
   areaId: string; areaName: string; ver: number; sysCode: string;
   actor: { id: string; name: string; sessRev: number };
   origin: { ip: string | null; ua: string | null; requestId: string | null };
-  idempotencyKey: string; body: CheckpointRestoreBody; source: CheckpointRestoreSource; cpId: string; at: Date;
+  idempotencyKey: string; body: CheckpointRestoreBody; source: CheckpointRestoreSource; cpId: string; at: Date; fingerprint: string;
 }
 
 /**
@@ -150,7 +163,7 @@ export function buildRestoreRequest(i: RestoreRequestInput): BatchRequest<Checkp
     origin: i.origin,
     audit: {
       act: checkpointAuditAct(i.body.mode), kind: 'work', target: `${i.areaName} v${i.ver}`, why: restoreWhy(i.source, i.at), sysCode: i.sysCode,
-      after: { cpId: i.cpId, mode: i.body.mode, keys: payload.keys.length, baseSeq: i.body.baseSeq },
+      after: { cpId: i.cpId, mode: i.body.mode, keys: payload.keys.length, baseSeq: i.body.baseSeq, fp: i.fingerprint },
     },
     payload,
   };

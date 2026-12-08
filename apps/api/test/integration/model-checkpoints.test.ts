@@ -10,7 +10,7 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { and, eq, sql } from 'drizzle-orm';
 import * as Y from 'yjs';
-import { schema } from '@neodb/db';
+import { insertAudit, schema } from '@neodb/db';
 import { COLLAB_RPC_PREFIX, COLLAB_RPC_SECRET_HEADER, type CheckpointRestorePayload, type Role } from '@neodb/domain';
 import { SCHEMA_VER, addEntity, batchPath, createDoc, entitiesMap, toSnapshot, type BatchRequest } from '@neodb/model-doc';
 import { checkpointRestoreRequestKey } from '@neodb/rules';
@@ -18,6 +18,7 @@ import { seedCatalogDefaults } from '../../../../packages/db/src/catalog-seed.js
 import { PW, addUser, appUrl, startApi, type Reply, type TestApi } from './api.js';
 import { startMigratedPg, type TestPg } from './pg.js';
 
+const IDEM = schema.idempotencyKeys, AE = schema.auditEvents;
 const CP = schema.ydocCheckpoints, YU = schema.ydocUpdates, IC = schema.itemChanges, CB = schema.changeBatches, MV = schema.modelVersions, SNAP = schema.snapshots;
 /** 9계정 표(+ 외주 · 감리 범위 밖) — 406 · 406r과 같은 꼴 */
 const ACCOUNTS: Record<string, { roles: Role[]; systems: string[]; out?: boolean }> = {
@@ -33,7 +34,7 @@ const ACCOUNTS: Record<string, { roles: Role[]; systems: string[]; out?: boolean
   tout: { roles: [], systems: ['RQMS'], out: true },
 };
 const SECRET = 'api-406kb-secret';
-type Mode = 'ok' | 'plan_changed' | 'locked' | 'unknown' | 'unknown_after_commit' | 'confirmed';
+type Mode = 'ok' | 'plan_changed' | 'locked' | 'unknown' | 'unknown_after_commit' | 'confirmed' | 'slow_body' | 'slow_body_after_commit';
 
 describe('통합: 작업본 시점 · 되돌리기(T-P2-406kb)', () => {
   let pg: TestPg;
@@ -41,6 +42,7 @@ describe('통합: 작업본 시점 · 되돌리기(T-P2-406kb)', () => {
   let fake: Server;
   let mode: Mode = 'ok';
   const calls: { areaId: string; ver: number; body: BatchRequest<CheckpointRestorePayload> }[] = [];
+  const hangs: Array<{ destroy(): void }> = [];
   const ck: Record<string, string> = {};
   let area = '', area2 = '';
 
@@ -102,12 +104,18 @@ describe('통합: 작업본 시점 · 되돌리기(T-P2-406kb)', () => {
         if (mode === 'locked') return send(423, { code: 'locked' });
         if (mode === 'confirmed') return send(409, { code: 'confirmed' });
         if (mode === 'unknown') return send(503, { code: 'unavailable' });
+        // 헤더(200)는 바로 보내고 본문은 끝내지 않는다 — api 어댑터 기한이 본문 읽기까지 걸려 있어야 결과 불명으로 끊는다(TP2406kb-02)
+        const hang = () => { rs.writeHead(200, { 'content-type': 'application/json' }); rs.write('{"seqFrom"'); hangs.push(rs); };
+        if (mode === 'slow_body') return hang();
         // 성공 — collab 묶음 트랜잭션이 쓰는 행: change_batches(kind restore · request_key) · 갱신 · 항목 변경 · before_restore 체크포인트
         const id = randomUUID();
         const seq = (await maxSeq(a, ver)) + 1;
         await pg.db.insert(CB).values({ id, areaId: a, ver, kind: 'restore', by: body.actor.id, seqFrom: seq, seqTo: seq, requestKey: body.requestKey });
         await checkpoint(a, ver, seq - 1, 'before_restore', { by: body.actor.id, label: body.payload.label, stats: { entities: 0, attrs: 0, relations: 0 } });
         await edit(a, ver, body.actor.id, ['e1', 'a1'], (d) => { entitiesMap(d).get('e1')?.set('name', `되돌림${seq}`); }, id);
+        // 감사 1행 — api 문구 + collab 결과 칸(changeBatchId · seqFrom · seqTo)을 after에 더한다(BatchAudit 계약)
+        await insertAudit(pg.db as never, { actor: { id: body.actor.id, name: body.actor.name }, kind: 'work', act: body.audit.act, target: body.audit.target, why: body.audit.why, sysCode: body.audit.sysCode, after: { ...(body.audit.after ?? {}), changeBatchId: id, seqFrom: seq, seqTo: seq } as never });
+        if (mode === 'slow_body_after_commit') return hang();
         if (mode === 'unknown_after_commit') return send(503, { code: 'unavailable' });
         return send(200, { seqFrom: seq, seqTo: seq, changeBatchId: id, createdIds: [], linkedRelIds: [], replayed: false });
       });
@@ -117,6 +125,7 @@ describe('통합: 작업본 시점 · 되돌리기(T-P2-406kb)', () => {
     fs.writeFileSync(path.join(dir, 'secret'), `${SECRET}\n`);
     process.env.COLLAB_RPC_URL = `http://127.0.0.1:${(fake.address() as AddressInfo).port}`;
     process.env.COLLAB_RPC_SECRET_FILE = path.join(dir, 'secret');
+    process.env.COLLAB_BATCH_CLIENT_TIMEOUT_MS = '1500';
     api = await startApi(appUrl(pg));
     for (const [id, o] of Object.entries(ACCOUNTS)) {
       await addUser(pg.db, { id, roles: o.roles });
@@ -156,7 +165,9 @@ describe('통합: 작업본 시점 · 되돌리기(T-P2-406kb)', () => {
 
   afterAll(async () => {
     await api?.close();
+    for (const h of hangs) h.destroy();
     await new Promise<void>((r) => (fake ? fake.close(() => r()) : r()));
+    delete process.env.COLLAB_BATCH_CLIENT_TIMEOUT_MS;
     await pg?.stop();
     delete process.env.COLLAB_RPC_URL;
     delete process.env.COLLAB_RPC_SECRET_FILE;
@@ -333,19 +344,45 @@ describe('통합: 작업본 시점 · 되돌리기(T-P2-406kb)', () => {
       expect([u.status, u.body.code]).toEqual([503, 'SERVER_UNAVAILABLE']);
     });
 
-    it('[W-5] 공용 멱등 기록 없이 같은 요청 키 묶음이 이미 있으면 collab을 부르지 않고 replayed true', async () => {
+    it('[TP2406kb-01][W-5] 공용 멱등 기록이 없을 때 — 같은 키 · 같은 요청은 묶음으로 200 replayed(collab 다시 안 부름), 시점 · 본문이 다르면 409 CONFLICT_DUPLICATE', async () => {
       mode = 'ok';
       const idem = `r-${randomUUID()}`;
+      const body = { mode: 'pick', keys: ['e1'], baseSeq: 1 };
+      const first = await restore('1-daily_first', body, { idem });
+      expect(first.status, JSON.stringify(first.body)).toBe(200);
       const key = checkpointRestoreRequestKey(area, 1, 'tmod', idem);
-      const id = randomUUID();
-      const seq = (await maxSeq(area, 1)) + 1;
-      await pg.db.insert(CB).values({ id, areaId: area, ver: 1, kind: 'restore', by: 'tmod', seqFrom: seq, seqTo: seq, requestKey: key });
+      // 묶음 · 변경 행 · 감사가 한 번씩(F-586 일부)
+      const cbs = await pg.db.select().from(CB).where(eq(CB.requestKey, key));
+      expect(cbs.map((c) => c.id)).toEqual([first.body.changeBatchId]);
+      expect((await pg.db.select().from(IC).where(eq(IC.batchId, cbs[0]!.id))).map((x) => x.itemKey).sort()).toEqual(['a1', 'e1']);
+      expect((await pg.db.select().from(AE).where(sql`${AE.after}->>'changeBatchId' = ${cbs[0]!.id}`)).length).toBe(1);
+      // 공용 멱등 기록이 사라짐(보관 기간 지남 · 기록 전 종료) — DB 근거(request_key)만 남는다
+      await pg.owner.db.delete(IDEM).where(eq(IDEM.key, idem));
       const n = calls.length;
-      const r = await restore('1-daily_first', { mode: 'pick', keys: ['e1'], baseSeq: 1 }, { idem });
-      expect(r.status, JSON.stringify(r.body)).toBe(200);
-      expect(r.body).toEqual({ changeBatchId: id, seqFrom: seq, seqTo: seq, applied: 0, replayed: true });
+      const same = await restore('1-daily_first', body, { idem });
+      expect(same.status, JSON.stringify(same.body)).toBe(200);
+      expect(same.body).toEqual({ ...first.body, replayed: true });
+      for (const [cp, b] of [['0-before_import', body], ['1-daily_first', { ...body, keys: ['a1'] }], ['1-daily_first', { ...body, mode: 'all', keys: [] }], ['1-daily_first', { ...body, baseSeq: 2 }]] as const) {
+        await pg.owner.db.delete(IDEM).where(eq(IDEM.key, idem));
+        const d = await restore(cp, b, { idem });
+        expect([d.status, d.body.code, d.body.field, (d.body.detail as { reason?: string } | undefined)?.reason], `${cp} ${JSON.stringify(b)}`).toEqual([409, 'CONFLICT_DUPLICATE', 'Idempotency-Key', 'idempotency_key_reused']);
+      }
       expect(calls.length).toBe(n);
+      expect((await pg.db.select().from(CB).where(eq(CB.requestKey, key))).length).toBe(1);
     });
+
+    it('[TP2406kb-02][W-5] 헤더 뒤 본문이 늦으면 기한(1.5초)에 끊고 request_key로 확인 — 커밋 있으면 200 replayed, 없으면 503 SERVER_UNAVAILABLE', async () => {
+      mode = 'slow_body_after_commit';
+      const t0 = Date.now();
+      const r = await restore('1-daily_first', { mode: 'pick', keys: ['e1'], baseSeq: 1 });
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      expect(r.body).toMatchObject({ replayed: true, applied: 2 });
+      mode = 'slow_body';
+      const u = await restore('1-daily_first', { mode: 'pick', keys: ['e1'], baseSeq: 1 });
+      expect([u.status, u.body.code]).toEqual([503, 'SERVER_UNAVAILABLE']);
+      expect(Date.now() - t0).toBeLessThan(10_000);
+      mode = 'ok';
+    }, 30_000);
 
     it('[W-5][ARCH-13.1] collab plan_changed → 409 RESTORE_PLAN_CHANGED(detail review · seq = 지금 순번) · locked → LOCK_HELD · confirmed → CONFLICT_STATE', async () => {
       mode = 'plan_changed';

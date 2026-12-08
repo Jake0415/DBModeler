@@ -23,6 +23,17 @@ function client(respond: (url: string, init: RequestInit) => Promise<Response> |
 const json = (status: number, body: unknown) => new Response(body === undefined ? '' : JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
 describe('collab 묶음 어댑터(CollabApplyClient)', () => {
+  it('[TP2406kb-02][W-5] 헤더 뒤 본문이 기한 안에 끝나지 않으면 결과 불명(timeout) — 기한은 본문을 다 읽을 때까지', async () => {
+    // 헤더(200)는 바로 오고 본문 스트림은 끝나지 않는다 — 신호가 끊기면(기한) 스트림을 오류로 닫는다(실제 fetch와 같은 동작)
+    const { c } = client((_u, init) => {
+      const body = new ReadableStream<Uint8Array>({ start(ctl) { ctl.enqueue(new TextEncoder().encode('{"seqFrom"')); init.signal?.addEventListener('abort', () => ctl.error(new DOMException('aborted', 'AbortError'))); } });
+      return new Response(body, { status: 200, headers: { 'content-type': 'application/json' } });
+    }, 100);
+    const t0 = Date.now();
+    expect(await c.send(AREA, 1, req)).toEqual({ kind: 'unknown', why: 'timeout' });
+    expect(Date.now() - t0).toBeLessThan(2000);
+  }, 5000);
+
   it('[F-422][RV-R02] 계약 경로 · 공유 비밀(파일 첫 줄) · X-Request-Id · 본문 = 요청 그대로 · 200 응답(고정 예시)', async () => {
     const { c, seen } = client(() => json(200, fx('batch-reply.json')));
     const o = await c.send(AREA, 2, req);

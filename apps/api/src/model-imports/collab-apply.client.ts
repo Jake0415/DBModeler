@@ -45,13 +45,20 @@ export class CollabApplyClient implements ModelApplyPort {
         signal: ac.signal,
       });
     } catch {
+      clearTimeout(timer);
+      return { kind: 'unknown', why: ac.signal.aborted ? 'timeout' : 'network' };
+    }
+    // 기한은 본문을 다 읽을 때까지(TP2406kb-02) — 헤더 뒤 본문이 늦어도 기한이 지나면 결과 불명으로 끊고 부르는 쪽이 DB로 확인한다
+    let text: string;
+    try {
+      text = await res.text();
+    } catch {
       return { kind: 'unknown', why: ac.signal.aborted ? 'timeout' : 'network' };
     } finally {
       clearTimeout(timer);
     }
     let body: unknown = null;
     try {
-      const text = await res.text();
       body = text ? JSON.parse(text) : null;
     } catch {
       return res.status === 200 ? { kind: 'unknown', why: 'malformed' } : res.status === 503 ? { kind: 'unknown', why: 'unavailable' } : { kind: 'failed', status: res.status, failure: null };

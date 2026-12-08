@@ -2,7 +2,7 @@ import { Inject, Injectable, Optional } from '@nestjs/common';
 import { and, desc, eq, gt, inArray, isNotNull, lt, or, sql } from 'drizzle-orm';
 import { schema, type DbTx } from '@neodb/db';
 import {
-  checkpointChangesFromSeq, freezeStateOf, type Actor, type CheckpointRef, type CheckpointRestoreResult, type CheckpointRestoreSource, type CheckpointStats, type ModelCheckpointListed, type ModelVersionState,
+  CHECKPOINT_AUDIT_ACTS, checkpointChangesFromSeq, freezeStateOf, type Actor, type CheckpointRef, type CheckpointRestoreResult, type CheckpointRestoreSource, type CheckpointStats, type ModelCheckpointListed, type ModelVersionState,
 } from '@neodb/domain';
 import { SCHEMA_VER } from '@neodb/model-doc';
 import { canUser, checkpointRestoreRequestKey, type PermId, type RulesCtx } from '@neodb/rules';
@@ -14,14 +14,14 @@ import { parseVer } from '../model-versions/model-versions-input.js';
 import { versionRow, type VersionRow } from '../model-versions/model-versions.sql.js';
 import { areaFor } from '../outputs/basis.js';
 import {
-  CHECKPOINT_KIND_LABEL, LISTED_KINDS, buildRestoreRequest, itemOf, parseCpId, parseListQuery, parseRestoreBody, restoreFailureError, restoreResultOf,
+  CHECKPOINT_KIND_LABEL, LISTED_KINDS, buildRestoreRequest, keyReused, restoreFingerprint, itemOf, parseCpId, parseListQuery, parseRestoreBody, restoreFailureError, restoreResultOf,
   snapshotOfState, statsOfBody, statsOfState, storedStats, type CheckpointRow,
 } from './checkpoints-core.js';
 
 /** 쓰기 요청 출처 — 감사 IP · 세션 rev · UA · 요청 id(collab RPC X-Request-Id) */
 export interface RestoreOrigin { ip: string | null; rev: number | null; ua: string | null; requestId: string | null }
 
-const CP = schema.ydocCheckpoints, IC = schema.itemChanges, YU = schema.ydocUpdates, CB = schema.changeBatches, SNAP = schema.snapshots, U = schema.users;
+const CP = schema.ydocCheckpoints, IC = schema.itemChanges, YU = schema.ydocUpdates, CB = schema.changeBatches, SNAP = schema.snapshots, U = schema.users, AE = schema.auditEvents;
 type Q = Db | DbTx;
 
 /** 마지막 확정본(base_ver 행 state confirmed · snapshot_id) — 없으면 null */
@@ -221,31 +221,38 @@ export class ModelCheckpointsService {
       return this.assertSource(tx, area.id, ver, v, ref);
     });
     const requestKey = checkpointRestoreRequestKey(area.id, ver, me.id, idempotencyKey);
+    const fingerprint = restoreFingerprint(ref, body);
     // 공용 멱등 기록이 없는데 같은 요청 키 묶음이 이미 커밋돼 있으면(결과 불명 뒤 재시도) 새로 쓰지 않고 그 묶음으로(replayed true)
-    const done = await this.committed(area.id, ver, requestKey);
+    const done = await this.committed(area.id, ver, requestKey, fingerprint);
     if (done) return done;
     if (!this.applyPort) throw fail('CONFLICT_STATE', { action: '되돌리' }, { detail: { reason: 'collab_apply_pending' } });
     const req = buildRestoreRequest({
       areaId: area.id, areaName: area.name, ver, sysCode: area.systemCode,
       actor: { id: me.id, name: me.name, sessRev: origin.rev ?? 0 }, origin: { ip: origin.ip, ua: origin.ua, requestId: origin.requestId },
-      idempotencyKey, body, source: pre.source, cpId: rawCp, at: pre.at,
+      idempotencyKey, body, source: pre.source, cpId: rawCp, at: pre.at, fingerprint,
     });
     const o = await this.applyPort.send(area.id, ver, req);
     if (o.kind === 'ok') return restoreResultOf(o.reply, await this.countApplied(area.id, ver, o.reply.changeBatchId));
     if (o.kind === 'unknown') {
       // 결과 불명(시간 초과 · 연결 끊김 · 503 · 모양 틀림) — change_batches.request_key로 확인
-      const rec = await this.committed(area.id, ver, requestKey);
+      const rec = await this.committed(area.id, ver, requestKey, fingerprint);
       if (rec) return rec;
       throw fail('SERVER_UNAVAILABLE', undefined, { detail: { reason: 'collab_unavailable', why: o.why } });
     }
     throw restoreFailureError(o.status, o.failure, o.status === 409 && o.failure?.code === 'plan_changed' ? await this.headSeq(this.db, area.id, ver) : 0);
   }
 
-  /** 요청 키로 이미 커밋된 묶음(seq_to 있음) — 응답(replayed true) 또는 null */
-  private async committed(areaId: string, ver: number, requestKey: string): Promise<CheckpointRestoreResult | null> {
+  /**
+   * 요청 키로 이미 커밋된 묶음(seq_to 있음) — 응답(replayed true) 또는 null. 그 묶음 감사 행 after.fp(같은 트랜잭션에 커밋된 요청 지문)가
+   * 이번 요청과 다르거나 없으면 같은 키의 다른 요청 → 409 CONFLICT_DUPLICATE(TP2406kb-01 — 공용 멱등 기록이 없을 때도 같은 규칙)
+   */
+  private async committed(areaId: string, ver: number, requestKey: string, fingerprint: string): Promise<CheckpointRestoreResult | null> {
     const [cb] = await this.db.select({ id: CB.id, seqFrom: CB.seqFrom, seqTo: CB.seqTo }).from(CB)
       .where(and(eq(CB.requestKey, requestKey), eq(CB.areaId, areaId), eq(CB.ver, ver)));
     if (!cb || cb.seqTo === null) return null;
+    const [ev] = await this.db.select({ after: AE.after }).from(AE)
+      .where(and(inArray(AE.act, Object.values(CHECKPOINT_AUDIT_ACTS)), sql`${AE.after}->>'changeBatchId' = ${cb.id}`)).limit(1);
+    if ((ev?.after as { fp?: unknown } | null | undefined)?.fp !== fingerprint) throw keyReused();
     return { changeBatchId: cb.id, seqFrom: cb.seqFrom, seqTo: cb.seqTo, applied: await this.countApplied(areaId, ver, cb.id), replayed: true };
   }
 
@@ -255,4 +262,3 @@ export class ModelCheckpointsService {
     return Number(r?.n ?? 0);
   }
 }
-

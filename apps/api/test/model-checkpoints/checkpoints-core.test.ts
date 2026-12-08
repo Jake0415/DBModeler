@@ -5,7 +5,7 @@ import { addEntity, addRelation, createDoc, deleteEntity, toSnapshot, type Batch
 import { checkpointRestoreRequestKey } from '@neodb/rules';
 import { AppError } from '../../src/common/errors.js';
 import {
-  CHECKPOINT_RESTORE_BATCH_KIND, buildRestoreRequest, itemOf, kstMinute, parseCpId, parseListQuery, parseRestoreBody, restoreFailureError, restoreResultOf, restoreWhy,
+  CHECKPOINT_RESTORE_BATCH_KIND, buildRestoreRequest, itemOf, kstMinute, parseCpId, parseListQuery, parseRestoreBody, restoreFailureError, restoreFingerprint, restoreResultOf, restoreWhy,
   snapshotOfState, statsOfBody, statsOfSnapshot, statsOfState, storedStats,
 } from '../../src/model-checkpoints/checkpoints-core.js';
 
@@ -165,5 +165,17 @@ describe('[ARCH-13.1] 요약 수 · 시점 스냅샷 · 성공 응답', () => {
     expect(restoreResultOf(r, 3)).toEqual({ ...r, applied: 3 });
     expect(restoreResultOf({ ...r, applied: 7 }, 3)).toEqual({ ...r, applied: 7 });
     expect(restoreResultOf({ ...r, applied: -1, replayed: true }, 3)).toEqual({ ...r, replayed: true, applied: 3 });
+  });
+});
+
+describe('[TP2406kb-01] 요청 지문', () => {
+  it('[W-5] 같은 시점 · 본문 = 같은 지문, 시점 · mode · keys · baseSeq 하나라도 다르면 다름 · all은 keys 무시', () => {
+    const cp = { kind: 'checkpoint', seq: 1, cpKind: 'daily_first' } as const;
+    const b = { mode: 'pick', keys: ['e1'], baseSeq: 3 } as const;
+    const f = restoreFingerprint(cp, { ...b, keys: [...b.keys] });
+    expect(f).toMatch(/^[0-9a-f]{64}$/);
+    expect(restoreFingerprint(cp, { ...b, keys: ['e1'] })).toBe(f);
+    for (const g of [restoreFingerprint({ ...cp, seq: 0 }, { ...b, keys: ['e1'] }), restoreFingerprint({ kind: 'confirmed' }, { ...b, keys: ['e1'] }), restoreFingerprint(cp, { ...b, keys: ['a1'] }), restoreFingerprint(cp, { ...b, keys: ['e1'], baseSeq: 4 }), restoreFingerprint(cp, { mode: 'all', keys: [], baseSeq: 3 })]) expect(g).not.toBe(f);
+    expect(restoreFingerprint(cp, { mode: 'all', keys: ['x'], baseSeq: 3 })).toBe(restoreFingerprint(cp, { mode: 'all', keys: [], baseSeq: 3 }));
   });
 });
