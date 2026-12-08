@@ -332,7 +332,7 @@ describe('상세 패널(PN-21)', () => {
     const hidden = doc({ id: 'REQ-H' });
     await open('/approvals?doc=REQ-H', 'tda', [{ doc: hidden, boxes: [] }, ...daDocs()]);
     await waitFor(() => expect($('#pn-doc h2')?.textContent).toBe('문서를 찾을 수 없습니다'));
-    expect(panelText()).toContain('REQ-H 결재 문서가 없거나 삭제됐습니다. 신청번호로 다시 찾거나 목록으로 돌아가세요.');
+    expect(panelText()).toContain('REQ-H 결재 문서가 없거나 볼 수 없습니다. 신청번호로 다시 찾거나 목록으로 돌아가세요.');
     fireEvent.submit($('#de-f')!);
     expect(document.activeElement?.id).toBe('de-q');
     fireEvent.change($('#de-q')!, { target: { value: 'req-x' } });

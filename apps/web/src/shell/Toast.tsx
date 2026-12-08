@@ -25,7 +25,7 @@ interface ToastItem {
   hold?: boolean;
 }
 const HOLD_MS = 12000;
-type Show = (text: string, type?: ToastType, actions?: ToastAction[]) => void;
+type Show = (text: string, type?: ToastType, actions?: ToastAction[], opts?: { sticky?: boolean }) => void;
 /** 셸 안에서 쓰는 띄우기 — 띄운 토스트 번호를 돌려준다(flash 토스트를 화면을 떠날 때 닫으려고) */
 type ShowId = (text: string, type?: ToastType, actions?: ToastAction[], opts?: { sticky?: boolean; hold?: boolean }) => number;
 

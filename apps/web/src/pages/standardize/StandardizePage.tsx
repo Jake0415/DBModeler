@@ -18,10 +18,12 @@ import { useDocTitle } from '../useDocTitle';
 import { AreaCrumbs, AreaFail, AreaNav, NEED_VIEW, useAreaSystem } from '../ddl/AreaHead';
 import { josa } from '../system/areaRules';
 import { confirmRow, docIdsOf, excludedOf, livePicks, markGone, newFlowState, rebase, runApply, seedReview, type FlowState } from './flow';
-import { pinDoc, pinExWhy, pinGate, pinPicks, pinRows, type Pin, type PinInput, type PinNow } from './pin';
+import { checkpointPort } from '../model/history/checkpointPort';
+import { UNDO_LABEL, undoStdApply } from './undo';
+import { pinExWhy, pinGate, pinPicks, pinRows, type Pin, type PinInput, type PinNow } from './pin';
 import { ME_QUERY_KEY } from '../../session/sessionIdentity';
 import { CATALOG_KEY } from '../system/useCatalog';
-import { applyStd, createTermRequest, findOpenTermDoc, listStdAll, previewStd, searchTerms, type StdAlignList, type StdAlignPick, type StdAlignPreview, type StdAlignRow } from './port';
+import { applyStd, createTermRequest, domainName, listStdAll, previewStd, searchTerms, type StdAlignList, type StdAlignPick, type StdAlignPreview, type StdAlignRow } from './port';
 import { CHIPS, HOLD_TEXT, applyFlash, barSummary, chipCount, defaultChecked, emptyText, excludedAll, firstAction, isRequest, parseStdSearch, rowMatches, stateFailure, termRequestItems, urlF, type ChipKey, type Sel } from './rules';
 import { StdTable, type Recorded } from './StdTable';
 import { ApplyDialog, ExDialog, NaDialog, type ApplyPickView } from './StdDialogs';
@@ -492,21 +494,15 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
     const sels = new Map(m);
     const rows = new Map([...m.keys()].map((id) => [id, rowsById.get(id)!] as const));
     // 흐름 행 고정 — 이 흐름이 다루는 행 전체(목록 행 객체 · 지금 입력)를 깊은 사본으로 잡는다. 보내는 본문은 언제나 이 사본에서(pinPicks)
-    let pin = pinRows(
+    // 신청 중 용어로 맞춤의 문서 = 행의 doc(진행 중 신청 문서 id — F-610). 결재함을 읽어 찾지 않는다
+    const pin = pinRows(
       [...sels].map(([id, sel]) => [id, { row: rows.get(id)!, input: inputOf(id, sel) }] as const),
       exWhyNow.current.trim(),
     );
     const s: ApplySet = { src, sels, rows, pin };
     if (askRepick(s, badLinks(sels))) return;
     const st = newFlowState();
-    // 신청 중 용어로 맞춤 — 사본의 제안 이름 · 약어로 진행 중 문서를 찾아 사본에 붙인다(R5-01). 조회 직전마다 문을 지난다
-    for (const [id, p] of pin.rows) {
-      if (p.input.action !== 'wait_term') continue;
-      if (stopped(s, pin, st)) return;
-      if (st.review.get(id)?.why === 'gone') continue;
-      pin = pinDoc(pin, id, await findOpenTermDoc(api, p.row.proposal?.name ?? p.row.name, p.row.proposal?.phys ?? null));
-    }
-    // 조회를 기다리는 사이 바뀐 행이 있으면 보내지 않는다 · 사라진 행은 빼고 0건이면 보내지 않음(TP2504-R4-01)
+    // 보내기 직전 문 — 바뀐 행이 있으면 보내지 않는다 · 사라진 행은 빼고 0건이면 보내지 않음(TP2504-R4-01)
     if (stopped(s, pin, st)) return;
     const all = pinPicks(pin);
     const picks = livePicks(st, all);
@@ -539,6 +535,7 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
         preview: (pk) => previewStd(api, areaId, ver, pk),
         apply: (b, pk, key) => applyStd(api, areaId, ver, b, pk, key),
         request: (body, key) => createTermRequest(api, body, key),
+        domName: (id) => domainName(api, id),
         check: () => pinGate(st, pin, pinNow(set)),
       },
       st,
@@ -559,6 +556,19 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
         const text = applyFlash({ applied: out.result.applied, kept: out.kept, confirmed: out.confirmed, requested: out.requested, docId: out.docId, excluded });
         // 3건을 넘으면 알림 안 [외 n건 보기]로 전부와 까닭(저절로 닫지 않는 토스트)
         const more = excluded.length > 3 ? { label: `외 ${excluded.length - 3}건 보기`, text: excludedAll(excluded) } : undefined;
+        // F-608: 묶음 적용 직전 시점이 있으면 결과 알림에 [실행 취소](그 시점으로 전체 되돌리기 — 406r 경로). 단추 동작은 이동 상태에 실을 수 없어 셸 토스트로 띄운다
+        const cpId = out.result.checkpointId;
+        const cps = checkpointPort();
+        const seqTo = out.result.seqTo;
+        if (cpId && cps && seqTo !== null) {
+          const undo = {
+            label: UNDO_LABEL,
+            fn: () => void undoStdApply(cps, { area: areaId, ver, checkpointId: cpId, baseSeq: seqTo, me: me.id }).then((u) => toast(u.text, u.ok ? 'success' : u.type)),
+          };
+          void nav(backUrl, { state: { stdApplied: { area: areaId, todo: c.todo, have: c.okapply, unreg: c.unreg, rule: c.rule, req: c.req } } });
+          toast(text, out.kept ? 'info' : 'success', more ? [undo, { label: more.label, fn: () => toast(more.text, 'info', undefined, { sticky: true }) }] : [undo]);
+          return;
+        }
         void nav(backUrl, {
           state: { ...flashState(text, out.kept ? 'info' : 'success', more), stdApplied: { area: areaId, todo: c.todo, have: c.okapply, unreg: c.unreg, rule: c.rule, req: c.req } },
         });
@@ -771,7 +781,8 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
             <div className="grow" id="from-import-t">
               {imp && imp.src === 'excel' ? (
                 <>
-                  <b>엑셀 정의서 가져오기가 끝나 열었습니다</b> — 테이블 {imp.tables} · 컬럼 {imp.cols}. 사전에 있는 용어는 여기서 한 번에 입히고, 사전에 없는 단어 · 용어는 용어 자동분석으로 넘기세요.
+                  <b>엑셀 정의서 가져오기가 끝나 열었습니다</b> — 테이블 {imp.tables} · 컬럼 {imp.cols} · 경고 {imp.warnings}
+                  {imp.warnings ? '(모델 검증에서 처리)' : ''}. 사전에 있는 용어는 여기서 한 번에 입히고, 사전에 없는 단어 · 용어는 용어 자동분석으로 넘기세요.
                 </>
               ) : imp ? (
                 <>

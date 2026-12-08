@@ -31,13 +31,11 @@ export function useImportBatches(areaId: string, enabled = true) {
   });
 }
 /**
- * 이 버전에서 취소할 수 있는 묶음인가(TP2406r-08). 계약(model-imports 이력)에 아직 버전 칸이 없다 — 칸이 오면(ver) 그것으로 판정하고,
- * 없으면 false: 다른 버전(확정본)의 묶음을 취소할 수 있다고 잘못 안내하지 않도록 띠 · 메뉴 · [가져오기 취소…]를 그리지 않는다(계약 보강은 조정자 몫).
+ * 이 버전에서 한 가져오기인가(F-590 · TP2406r-08 — 목업 impBatches = importOpen(AREA, VER)). 이력 행의 ver(반영된 모델 버전)가 지금 버전이고
+ * 아직 취소하지 않은 묶음만 — 다른 버전(확정본) · 버전 모름(null)은 띠 · 메뉴 · [가져오기 취소…]에 없다.
+ * 편집할 수 있는지(결재 중 · 확정본 · 권한)는 화면의 흐리게 + 이유가 따로 판정한다(목업 drawMore canEdit · whyNoEdit). 띠는 서버 판정 undoableHere도 본다(ImportBand).
  */
-export const undoableInVersion = (b: ModelImportHistoryEntry, ver: number): boolean => {
-  const v = (b as ModelImportHistoryEntry & { ver?: unknown }).ver;
-  return b.status === 'applied' && b.undoable && typeof v === 'number' && v === ver;
-};
+export const undoableInVersion = (b: ModelImportHistoryEntry, ver: number): boolean => b.status === 'applied' && b.undoable && b.ver === ver;
 export const impName = (b: ModelImportHistoryEntry) => `모델 엑셀 가져오기 · ${fmtAt(b.appliedAt)}`;
 const bandKey = (area: string, ver: number) => `dbm-imp-band:${area}:v${ver}`;
 
@@ -51,7 +49,8 @@ export function ImportBand(p: { areaId: string; ver: number; batch: ModelImportH
       return '';
     }
   });
-  const b = p.batch;
+  // 서버가 지금 버전에서 취소할 수 없다고 하면(undoableHere false — 결재 중 · 확정본 · 이미 취소) 띠를 그리지 않는다(F-590 · 목업 drawImpBand: 편집할 수 있을 때만)
+  const b = p.batch?.undoableHere ? p.batch : null;
   if (!b || off === b.id) return null;
   return (
     <div className="banner" id="ban-imp" role="status" style={{ display: 'flex' }}>
@@ -170,7 +169,7 @@ export function ImportUndoDialog(p: { areaId: string; batch: ModelImportHistoryE
           {plan ? (
             <>
               <div id="iu-sum">
-                가져온 그대로 — 지울 것 {plan.remove} · 함께 지워지는 관계 {plan.relations}
+                지울 것 {plan.remove} · 가져온 뒤 고친 항목 {plan.edited.filter((x) => !x.removed && !also.includes(x.itemId)).length}(남김) · 함께 지워지는 관계 {plan.relations}
               </div>
               {plan.edited.length > 0 && (
                 <table className="tbl box u-mt-8" id="iu-edited">

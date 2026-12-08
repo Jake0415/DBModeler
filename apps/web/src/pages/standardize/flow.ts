@@ -25,6 +25,8 @@ export interface FlowDeps {
   preview(picks: StdAlignPick[]): Promise<PortResult<StdAlignPreview>>;
   apply(basis: JudgeBasis, picks: StdAlignApplyPick[], key: string): Promise<PortResult<StdAlignResult>>;
   request(body: ApprovalCreate, key: string): Promise<PortResult<{ id: string }>>;
+  /** 사전 도메인 id → 이름(신청 항목 dom — F-659). 없거나 못 읽으면 null */
+  domName(id: string): Promise<string | null>;
   /** 보내기 직전마다 — 흐름 행 고정 규칙의 문(pin.ts pinGate: 사라진 행은 재검토 gone으로 올림). 통과면 null. 없으면 늘 통과 */
   check?(): FlowGate;
 }
@@ -262,7 +264,13 @@ export async function runApply(
   // ⓪ 신청 필수값
   const reqs = livePicks(st, input.picks).filter((p) => isRequest(p.action) && !st.docs.has(p.itemId));
   if (reqs.length) {
-    const chk = termRequestItems(reqs.map(reqRow));
+    // F-659: 신청 항목 dom은 사전 도메인 이름 — 제안 도메인 id를 한 번씩 이름으로 바꾼다(못 얻으면 그 행은 noDom)
+    const domNames = new Map<string, string>();
+    for (const id of new Set(reqs.map((p) => p.proposal?.domainId).filter((x): x is string => !!x))) {
+      const nm = await deps.domName(id);
+      if (nm) domNames.set(id, nm);
+    }
+    const chk = termRequestItems(reqs.map(reqRow), domNames);
     if (chk.blank || chk.noDom.length) return { kind: 'invalid', blank: chk.blank, noDom: chk.noDom };
     // ① 신청 전 최신 미리보기로 대상 확인
     const live = gate();
@@ -281,7 +289,7 @@ export async function runApply(
     if (out(now)) return now;
     const send = now.filter((p) => isRequest(p.action) && !st.docs.has(p.itemId) && included(st, p.itemId) && !skipped.has(p.itemId));
     if (send.length) {
-      const { items } = termRequestItems(send.map(reqRow));
+      const { items } = termRequestItems(send.map(reqRow), domNames);
       const body: ApprovalCreate = { type: 'dict', basket: input.basket, title: input.title, why: input.reqWhy.trim(), items };
       const sig = `req:${sigOf(body)}`;
       const key = st.keys.get(sig) ?? input.newKey();

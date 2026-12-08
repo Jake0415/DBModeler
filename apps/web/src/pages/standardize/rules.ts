@@ -138,8 +138,15 @@ export function barSummary(rows: readonly StdAlignRow[], picks: ReadonlyMap<stri
 
 const blank = (v: string | null | undefined) => !v || !v.trim() || v.trim() === '—';
 
-/** 용어 신청 항목 — 같은 이름 + 약어는 한 번(U-13 · 목업 448줄). blank = 이름 · 약어가 빈 신청(올리지 않음 — F4-05) */
-export function termRequestItems(list: ReadonlyArray<{ kind: 'entity' | 'attr'; name: string; phys: string; domainId: string | null }>): { items: DictRequestItem[]; blank: number; noDom: string[] } {
+/**
+ * 용어 신청 항목 — 같은 이름 + 약어는 한 번(U-13 · 목업 448줄). blank = 이름 · 약어가 빈 신청(올리지 않음 — F4-05).
+ * dom = 사전 도메인 **이름**(F-659 — 신청 검사 rules dict-check가 사전 domain 항목 name과 비교한다). domNames = 도메인 id → 이름:
+ * 주면 이름을 모르는 속성 용어는 noDom으로 빼고, 안 주면(건수만 셀 때) dom을 싣지 않는다 — id를 dom에 넣지 않는다.
+ */
+export function termRequestItems(
+  list: ReadonlyArray<{ kind: 'entity' | 'attr'; name: string; phys: string; domainId: string | null }>,
+  domNames?: ReadonlyMap<string, string>,
+): { items: DictRequestItem[]; blank: number; noDom: string[] } {
   const seen = new Set<string>();
   const items: DictRequestItem[] = [];
   const noDom: string[] = [];
@@ -151,14 +158,15 @@ export function termRequestItems(list: ReadonlyArray<{ kind: 'entity' | 'attr'; 
     }
     // TP2504-02: 테이블명 = 엔터티 용어(entity-term), 속성 = 용어(term — 도메인 필수, 승인 뒤 반영 단계가 요구)
     const kind = p.kind === 'entity' ? 'entity-term' : 'term';
-    if (kind === 'term' && blank(p.domainId)) {
+    const dom = kind === 'term' && p.domainId ? domNames?.get(p.domainId) : undefined;
+    if (kind === 'term' && (blank(p.domainId) || (domNames && blank(dom)))) {
       if (!noDom.includes(p.name)) noDom.push(p.name);
       continue;
     }
     const k = `${kind}|${p.name}|${p.phys}`;
     if (seen.has(k)) continue;
     seen.add(k);
-    items.push({ key: `t${items.length + 1}`, kind, op: 'add', name: p.name, abbr: p.phys, ...(kind === 'term' && p.domainId ? { dom: p.domainId } : {}) });
+    items.push({ key: `t${items.length + 1}`, kind, op: 'add', name: p.name, abbr: p.phys, ...(dom ? { dom } : {}) });
   }
   return { items, blank: nBlank, noDom };
 }

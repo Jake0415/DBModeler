@@ -2,7 +2,7 @@
 // 행의 아무 칸 · 입력의 아무 칸이 바뀌면 멈춤(stale) · 사라진 행은 재검토(gone) · 판정 생성 중(building)이면 보류(hold) · 본문은 사본에서.
 import { describe, expect, it } from 'vitest';
 import { newFlowState } from '../../src/pages/standardize/flow';
-import { checkPin, pinDoc, pinExWhy, pinGate, pinPicks, pinRows, type Pin, type PinInput, type PinNow } from '../../src/pages/standardize/pin';
+import { checkPin, pinExWhy, pinGate, pinPicks, pinRows, type Pin, type PinInput, type PinNow } from '../../src/pages/standardize/pin';
 import type { StdAlignRow } from '../../src/pages/standardize/port';
 import { row } from './stdServer';
 
@@ -131,12 +131,11 @@ describe('흐름 행 고정 규칙(T-P2-504r)', () => {
     expect(st.review.size).toBe(0);
   });
 
-  it('[TP2504-R5-01][TP2504-R5-03] 본문은 사본에서 — 원본 행을 나중에 고쳐도 사본 · 본문은 그대로 · 문서는 사본에 붙인 것', () => {
-    const src = structuredClone(W);
+  it('[TP2504-R5-01][TP2504-R5-03] 본문은 사본에서 — 원본 행을 나중에 고쳐도 사본 · 본문은 그대로 · 문서는 사본 행의 doc(F-610 · F-601)', () => {
+    const src = { ...structuredClone(W), doc: 'REQ-7' };
     const input = inp({ action: 'wait_term' });
-    let pin: Pin = pinRows([['w1', { row: src, input }]], '');
-    pin = pinDoc(pin, 'w1', 'REQ-7');
-    expect(pinDoc(pin, 'none', 'REQ-8')).toBe(pin);
+    const pin: Pin = pinRows([['w1', { row: src, input }]], '');
+    src.doc = 'REQ-8';
     src.proposal!.name = '주문일시';
     input.action = 'keep_ex';
     expect(pinPicks(pin)).toEqual([{ itemId: 'w1', kind: 'attr', action: 'wait_term', docId: 'REQ-7', proposal: { name: '주문일자', phys: 'ORD_DT', domainId: 'D-0002' } }]);

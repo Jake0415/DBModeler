@@ -424,10 +424,12 @@ describe('가져오기 취소', () => {
     expect($('#ban-imp-t')!.textContent).toMatch(/^모델 엑셀 가져오기 · .* — 엔터티 3개가 남아 있습니다\(인사\.xlsx\)\. 잘못 가져왔으면 이 가져오기가 만든 것만 되돌릴 수 있습니다 — 이 버전 확정 전까지, 다른 편집을 한 뒤에도\.$/);
     fireEvent.click($('#imp-undo')!);
     await waitFor(() => expect($('#iu-sum')).toBeTruthy());
-    expect($('#iu-sum')!.textContent).toBe('가져온 그대로 — 지울 것 2 · 함께 지워지는 관계 1');
+    // 항목 7 — 26 §8-1 ‘확인’ · 목업 import-excel.html 733: 가져온 뒤 고친 항목 = edited 중 남김(지워진 것 · 고른 것 제외)
+    expect($('#iu-sum')!.textContent).toBe('지울 것 2 · 가져온 뒤 고친 항목 1(남김) · 함께 지워지는 관계 1');
     expect($('[data-iu="e-x"]')!.matches(':checked')).toBe(false);
     expect($('[data-iu="e-y"]')!.matches(':disabled')).toBe(true);
     fireEvent.click($('[data-iu="e-x"]')!);
+    expect($('#iu-sum')!.textContent).toBe('지울 것 2 · 가져온 뒤 고친 항목 0(남김) · 함께 지워지는 관계 1');
     fireEvent.click($('#iu-ok')!);
     expect($('#iu-ok')!.textContent).toBe('한 번 더 눌러 가져오기 취소');
     expect(imp.sent.filter((s) => s.op === 'undo')).toHaveLength(1);
@@ -465,6 +467,36 @@ describe('가져오기 취소', () => {
     await waitFor(() => expect($('#mi-impundo-t')!.textContent).toMatch(/^가져오기 취소\(.* · 2개\)…$/));
     expect($('#mi-impundo')!.getAttribute('aria-disabled')).toBe('true');
     expect($('#mi-impundo-why')!.textContent).toBe(', 사용할 수 없음: 결재 중에는 되돌릴 수 없습니다 — 신청을 회수한 뒤 하세요');
+  });
+
+  it('[F-590][BH-model-517] 이력 행 ver = 지금 버전인 가져오기만 — 다른 버전 · 버전 모름(null) · 취소함은 띠 · 메뉴 · 패널에 없음', async () => {
+    await open('/model?area=a1&trash=1', 'tmod', {
+      imports: (f) =>
+        (f.history = [
+          histEntry({ id: 'imp-old', ver: 2, undoableHere: false }),
+          histEntry({ id: 'imp-null', ver: null, undoableHere: false }),
+          histEntry({ id: 'imp-undone', ver: 3, status: 'undone', undoable: false, undoableHere: false }),
+        ]),
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 10));
+    });
+    expect($('#ban-imp')).toBeNull();
+    more();
+    const mi = $('#mi-impundo');
+    expect(mi === null || mi.getAttribute('aria-disabled') === 'true').toBe(true);
+    expect($('[data-wiu]')).toBeNull();
+  });
+
+  it('[F-590] 편집 중 버전이어도 서버가 이 버전에서 취소할 수 없다고 하면(undoableHere false) 띠를 그리지 않음 · 고치면 그림', async () => {
+    await open('/model?area=a1', 'tmod', { imports: (f) => (f.history = [histEntry({ id: 'imp-1', ver: 3, undoableHere: false })]) });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 10));
+    });
+    expect($('#ban-imp')).toBeNull();
+    cleanup();
+    await open('/model?area=a1', 'tmod', { imports: (f) => (f.history = [histEntry({ id: 'imp-1', ver: 3, undoableHere: true })]) });
+    await waitFor(() => expect($('#ban-imp')).toBeTruthy());
   });
 });
 
