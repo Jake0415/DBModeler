@@ -53,6 +53,7 @@ function fakeStore(o: { failSaves?: number } = {}) {
     async readUpdates() { return []; },
     async insertCheckpoint() { /* 보지 않음 */ },
     async load() { return { cp: null, ups: [] }; },
+    async baseSnapshot() { return null; },
     async lastDailyFirst() { return null; },
   };
   return { store: store as unknown as Store, rows, saves: () => saves };

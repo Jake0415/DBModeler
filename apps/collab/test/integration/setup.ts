@@ -55,6 +55,9 @@ export async function startWorld(): Promise<World> {
   // 0009 model_versions_snapshot_ck(edit ⇔ snapshot_id 없음) · 0011(submit 사본 check_ver 필수) — review 버전은 신청 사본을 함께 가진다
   const reviewSnap = await insertSnapshot(pg.owner.pool, { areaId: areas.review, ver: 1, by: 'mod', checkVer: defaultCheckPolicy().ver });
   await sql(`update model.model_versions set state = 'review', snapshot_id = $2 where area_id = $1`, [areas.review, reviewSnap.id]);
+  // 결재 중 문서(신청자 mod) — review 버전은 신청자 · 결재선만 연다(§13.2 · T-P2-602c). 문서가 없으면 아무도 못 연다(fail closed)
+  await sql(`insert into appr.documents (id, type, step, line, system_code, req, key, area, model_ver, why, snapshot_id, snapshot_hash)
+    values ('M-REVIEW', 'model', 'da', array['da','final'], 'HR', 'mod', $1, $2, 1, '확정 신청', $3, $4)`, [`model:${areas.review}`, areas.review, reviewSnap.id, reviewSnap.hash]);
 
   const newSession: World['newSession'] = async (user, o = {}) => {
     const token = randomBytes(24).toString('base64url');
