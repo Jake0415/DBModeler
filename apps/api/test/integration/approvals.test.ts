@@ -338,7 +338,8 @@ describe('통합: 결재 API(T-P2-202)', () => {
       const ok = await act('tmulti', d.id, 'approve', 1, { why: '급한 반영' });
       expect(ok.status, JSON.stringify(ok.body)).toBe(200);
       expect(ok.body).toMatchObject({ step: 'final', line: { steps: ['da', 'final'] } });
-      expect((await histOf(d.id)).at(-1)).toMatchObject({ act: 'approve', self: true, why: '급한 반영' });
+      // 자기 승인 이력 다음에 서버 이력 attach_final(F-438 · T-P2-605)
+      expect((await histOf(d.id)).slice(-2)).toMatchObject([{ act: 'approve', self: true, why: '급한 반영' }, { act: 'attach_final', step: 'da', self: true }]);
 
       await setPolicy(true, false);
       const d2 = await submit('tmulti', [word('자기단어2')]);
