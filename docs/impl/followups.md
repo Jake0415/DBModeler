@@ -594,7 +594,7 @@
 | F-587 | 중간 | 406kc 요청 뒤 base_ver가 null로 바뀌면 409 stale 대신 404(prepare에도 같은 분기) — TP2406kc-08 | 공동 편집 | 열림 |
 | F-588 | 중간 | 406kc 재검토 행이 사라진 속성 · 관계 키도 kind entity로, 남은 행은 정렬 첫 id(속성 id일 수 있음)를 씀 — TP2406kc-09, 수정 1에서 같이 고칠 수 있음 | 공동 편집 | 열림 |
 | F-589 | 중간 | 406w 실제 세션이 첫 잠금 뒤 state 알림으로 잠금 사유 · 버전을 갱신하지 않음(session.ts 627 !state.lock 조건 · lockNow 버전 없음) — 603w lockKey 재조회가 메모리 포트 시험에서만 확인됨. TP2603w-R2-01 | FE | 열림 |
-| F-590 | 높음 | 406r 가져오기 취소 화면(BH-model-517 · 518) 숨김 — model-imports 이력(ModelImportHistoryEntry)에 버전 칸 · 현재 버전 취소 가능 판정이 없음. 계약(이력 행 ver 또는 undoableHere) + BE 보강 뒤 406r undoableInVersion이 그대로 켜짐 — TP2406r-08, 처리 시점 G6 전(P2) | 계약 · BE | 열림 |
+| F-590 | 높음 | 406r 가져오기 취소 화면(BH-model-517 · 518) 숨김 — model-imports 이력(ModelImportHistoryEntry)에 버전 칸 · 현재 버전 취소 가능 판정이 없음. 계약(이력 행 ver 또는 undoableHere) + BE 보강 뒤 406r undoableInVersion이 그대로 켜짐 — TP2406r-08, 처리 시점 G6 전(P2) | 계약 · BE | 닫음 대기 — T-P2-FC1(7d11622) 리뷰 중 |
 | F-591 | 중간 | 406r 시험 kv.fail이 새 사본 쓰기와 기존 사본 삭제를 함께 실패시켜 잘못된 삭제 시도를 못 잡음(model-recover-page.test.ts 560) — TP2406r-R1-05 | FE | 열림 |
 | F-592 | 중간 | 503b 생성 OpenAPI에서 std-align 5 operation의 성공 응답 예시가 빠짐 · 계약 시험이 예시를 비교하지 않음 — TP2503b-07 | BE | 열림 |
 | F-593 | 중간 | 503b 적용 성공 통합 시험이 멱등 DB 행(지문 · 완료 · 저장 응답)과 적용 뒤 판정 수치를 직접 단언하지 않음 — TP2503b-08 | BE | 열림 |
@@ -604,16 +604,16 @@
 | F-598 | 중간 · [속도] | T-P2-603x 리뷰 TP2603x-03 — model-confirm-wire.test.ts 111 최초 검증 패널이 ‘사원’ · 건수 2만 단언. entDef(정의가 비어 있음) · noPk(PK 지정 필요) 행을 각각 단언 | 열림 · 처리 시점 = P2 G6 전 |
 | F-599 | 중간 · [속도] | T-P2-602s 수정 2 보고 — complianceOf · API ComplianceJudge(준수율 입력)가 속성 id 키라 두 엔터티에 같은 속성 id가 있으면 준수율 수가 섞임(막음 판정과는 무관). byEnt 키로 | 열림 · 처리 시점 = P2 G6 전 |
 | F-600 | 중간 · [속도] | T-P2-406r 수정 3 보고 — 모델 화면 안내 띠 순서: 연결 끊김 띠가 있을 때 구현 [lock(5) · view(30) · off(40) · rec · imp …] ↔ 목업 model.html 2634 BAN [off · rec · lock · view · sync · gate · left · imp · big]. registry order(builtin.tsx)를 목업 순서로 맞춤(603w · 406 공동). 재리뷰 2 R2-04(잠금 > 복구)는 목업과 반대라 기각 | 열림 · 처리 시점 = P2 G6 전 |
-| F-601 | 중간 · [속도] | T-P2-503b 수정 2 보고 — 미리보기 · 적용은 rules alignChanges가 원본 모델 s로 처리 허용을 봐서 s req · reqDoc 없음 속성의 wait_term이 not_allowed(목록만 정리됨). rules alignActions가 reqDoc을 보게 하는 계약 작업 | 열림 · 처리 시점 = P2 G6 전 |
+| F-601 | 중간 · [속도] | T-P2-503b 수정 2 보고 — 미리보기 · 적용은 rules alignChanges가 원본 모델 s로 처리 허용을 봐서 s req · reqDoc 없음 속성의 wait_term이 not_allowed(목록만 정리됨). rules alignActions가 reqDoc을 보게 하는 계약 작업 | 닫음 대기 — T-P2-FC1(7d11622) 리뷰 중 |
 | F-602 | 중간 · [속도] | T-P2-406kc 수정 3 보고 — apps/collab/src/batch/run.ts 101줄 차례 얻기 전 빠른 재응답 조회에 묶음 기한이 없음. replayWithin으로 바꿈 | 열림 · 처리 시점 = P2 G6 전 |
 | F-603 | 낮음 · [속도] | 불안정 시험 — apps/collab/test/integration/collab.durability.test.ts 118줄 ‘ACK 뒤 SIGKILL’ periodic 체크포인트 수 ≥ 2가 G4 전체 통합(부하)에서 1로 실패, 단독 재실행 12/12 통과(406kb 병합 G4). 주기 체크포인트를 시간 대신 조건 대기로 | 열림 · 처리 시점 = P2 G6 전 |
 | F-604 | 중간 · [속도] | T-P2-504 리뷰 TP2504-09 — SC-34 sbulk · cv · sd-more 제품 스타일 없음(일괄 막대 배치 · 현재값/제안값 두 줄 · 더 보기 메뉴 위치가 목업 standardize.html 12 ~ 20과 다름) | 열림 · 처리 시점 = P2 G6 전 |
 | F-605 | 중간 · [속도] | T-P2-504 리뷰 TP2504-10 — e2e standardize.spec.ts 53 503b 미병합 skip이 403 · 500도 건너뜀 · 엑셀 연결 시험이 완료 화면 버튼 대신 주소 직접 진입. 503b 병합 뒤 skip 제거 · 버튼 진입 | 열림 · 처리 시점 = 503b 병합 뒤 504 연결 회차 |
 | F-606 | 중간 · [속도] | T-P2-504 리뷰 TP2504-11 — page.test.ts 268 폴링 시험이 실제 3초 타이머 · 4.5초 제한(불안정 후보) · 최대 10회 중단 미확인. 가짜 타이머로 | 열림 · 처리 시점 = P2 G6 전 |
 | F-607 | 중간 · [속도] | T-P2-503b 재리뷰 2 TP2503b-R2-01 — std-align-calc.ts 306 목록 행마다 모델 전체 속성 표시를 순회 · 복사(페이지 최대 500행). 요청당 한 번만 정리 | 열림 · 처리 시점 = P6 성능 |
-| F-608 | 높음 · [속도] | T-P2-504 리뷰 TP2504-08 — 표준 맞추기 적용 성공 토스트 [실행 취소]가 연결 안 됨. stdAlignApply 200(StdAlignResult)에 되돌릴 시점(checkpoint id)이 없고, before_bulk 시점은 503c(collab bulk)가 남김 · 화면 복원 경로는 406r. 계약 소작업(StdAlignResult.checkpointId nullable) → 503c · 406r 병합 뒤 504 연결 · 그때까지 적용 창 ‘[실행 취소]로 한 번에 되돌릴 수 있습니다’ 문구는 목업대로 두되 동작과 어긋남(연결 때 함께 확인) | 열림 · 처리 시점 = 503c 병합 뒤(P2 G6 전) |
+| F-608 | 높음 · [속도] | T-P2-504 리뷰 TP2504-08 — 표준 맞추기 적용 성공 토스트 [실행 취소]가 연결 안 됨. stdAlignApply 200(StdAlignResult)에 되돌릴 시점(checkpoint id)이 없고, before_bulk 시점은 503c(collab bulk)가 남김 · 화면 복원 경로는 406r. 계약 소작업(StdAlignResult.checkpointId nullable) → 503c · 406r 병합 뒤 504 연결 · 그때까지 적용 창 ‘[실행 취소]로 한 번에 되돌릴 수 있습니다’ 문구는 목업대로 두되 동작과 어긋남(연결 때 함께 확인) | 닫음 대기 — T-P2-FC1(7d11622) 리뷰 중 |
 | F-609 | 중간 · [속도] | T-P2-603x 재리뷰 1 TP2603x-R1-01 — model-confirm-wire.test.ts 122 새 시험이 ‘422 받은 뒤 편집’ 순서만 다룸. 제출 중(응답 전) 편집 → 422 도착 순서도 단언 | 열림 · 처리 시점 = P2 G6 전 |
-| F-610 | 중간 · [속도] | T-P2-504 수정 1 보고 — 신청 중 용어로 맞춤(wait_term)의 docId를 화면이 결재함 목록 + 상세를 차례로 읽어 찾음(문서가 많으면 느림). 계약 StdAlignRow에 진행 중 신청 문서 id(doc) 추가 소작업 | 열림 · 처리 시점 = P2 G6 전(F-601 · F-608 계약 소작업과 함께) |
+| F-610 | 중간 · [속도] | T-P2-504 수정 1 보고 — 신청 중 용어로 맞춤(wait_term)의 docId를 화면이 결재함 목록 + 상세를 차례로 읽어 찾음(문서가 많으면 느림). 계약 StdAlignRow에 진행 중 신청 문서 id(doc) 추가 소작업 | 닫음 대기 — T-P2-FC1(7d11622) 리뷰 중 |
 | F-611 | 치명 · [속도] | T-P2-406r 재리뷰 5 TP2406r-R5-01 — 사본 삭제 진행 중 B→C→B(순변경 0) · 부분 ACK 뒤 닫으면 auxCapture가 dropping에서 멈춰 마지막 B 복구 불가(keep.ts 121). D-059 | 열림 · 처리 시점 = T-P2-406r2(P2 G6 전) |
 | F-612 | 낮음 · [속도] | apps/web/test/login.test.ts BH-login-010(틀린 비밀번호 — 포커스 · 비움)이 전체 vitest 부하에서 한 번 실패, 단독 46/46 두 번 통과 — 흔들리는 시험(2026-12-08 G4 c791e9e) | 열림 · 처리 시점 = P2 G6 전(흔들리는 시험 정리와 함께) |
 | F-613 | 중간 · [속도] | T-P2-503c 리뷰 TP2503c-05 — batch.bulk.test.ts 264 적용 0건 시험이 빈 갱신 행 · 감사 after.review(applied 0)를 직접 단언하지 않음 | 열림 · 처리 시점 = P2 G6 전 |
@@ -640,8 +640,8 @@
 | F-632 | 낮음 · [속도] | T-P2-505 보고 — npm run typecheck · lint가 e2e/ 를 보지 않음(시나리오 파일 형 오류 · 린트가 G1 · G4에서 안 잡힘). e2e용 tsconfig · lint 범위 추가 | 열림 · 처리 시점 = P6 |
 | F-633 | 낮음 · [속도] | T-P2-G6E 수정 1 보고 — e2e/scenarios/collab-server.ts(407 startCollab)의 임시 비밀 파일이 .txt 이름이라 Vite 개발 서버 /@fs로 읽힐 여지(실행마다 무작위 · 시험 전용). .key 이름으로 | 열림 · 처리 시점 = P6 |
 | F-634 | 중간 · [속도] | 불안정 시험 — apps/web/test/dict-history-page.test.ts [BH-dict-history-015](칩 × · 모두 지우기 · 포커스 · Esc, 약 3.5초)가 G4 전체 실행 3번 중 2번 · 단독 실행에서도 가끔 실패(시점 의존). waitFor/findBy 보강 · 시간 여유 | 열림 · 처리 시점 = P2 G6 전 FE 묶음 |
-| F-635 | 낮음 · [속도] | 계약 StdAlignImport · 쿼리 importId 설명이 아직 ‘change_batches 묶음’ — 동작은 model_imports(가져오기) id(T-P2-505b). 목업 standardize.html 121줄 ‘경고 n’ 칸도 계약에 없음 | 열림 · 처리 시점 = P2 계약 작은 작업 묶음(F-601 · F-608 · F-610과 함께) |
-| F-636 | 중간 · [속도] | std-align 목록 W-UNREG 행에 미등록 단어(cand = rules stdJudge의 w)가 없어 화면이 이름 전체를 보임(목업은 미등록 단어만) — rules stdJudge가 W-UNREG에도 cand를 채우고 JUDGE_RULES_VER 올림(T-P2-505w 요청) | 열림 · 처리 시점 = P2 계약 작은 작업 묶음 |
+| F-635 | 낮음 · [속도] | 계약 StdAlignImport · 쿼리 importId 설명이 아직 ‘change_batches 묶음’ — 동작은 model_imports(가져오기) id(T-P2-505b). 목업 standardize.html 121줄 ‘경고 n’ 칸도 계약에 없음 | 닫음 대기 — T-P2-FC1(7d11622) 리뷰 중 |
+| F-636 | 중간 · [속도] | std-align 목록 W-UNREG 행에 미등록 단어(cand = rules stdJudge의 w)가 없어 화면이 이름 전체를 보임(목업은 미등록 단어만) — rules stdJudge가 W-UNREG에도 cand를 채우고 JUDGE_RULES_VER 올림(T-P2-505w 요청) | 닫음 대기 — T-P2-FC1(7d11622) 리뷰 중 |
 | F-637 | 낮음 · [속도] | std-align 목록 행 진단 문구용 값 — ② T-WAIT · W-PEND · T-ENDED · T-DONE 연결 문서 id ③ W-CAND 후보 상태 ④ P-RULE 규칙 문구 · X-NA-RULE 규칙 이름 ⑤ 진행 띠 ④단계 모델 검증 막음 · 경고 수(T-P2-505w 요청, 화면은 자리만) | 열림 · 처리 시점 = P3 |
 | F-638 | 낮음 · [속도] | 루트 `npm run typecheck`(tsc -b)에 apps/web이 없다 — 작업자는 `npx tsc -p apps/web/tsconfig.json --noEmit`을 따로 돌려야 함(G4는 build가 web tsc를 포함해 덮음). typecheck에 web 추가 또는 지시서 G1 문구 보강 | 열림 · 처리 시점 = P2 계약 작은 작업 묶음 |
 | F-639 | 낮음 · [속도] · UX | 되돌리기 동기화 중 흐리게 이유 ‘동기화 중이라 되돌릴 수 없습니다’ — 목업 model.html cpCompare(2533)에 없는 문구(T-P2-406r3) | 열림 · 처리 시점 = P2 UX 작업(F-614 · F-615와 함께) |
@@ -653,17 +653,23 @@
 | F-645 | 중간 · [속도] | 토스트 이동 단추 주소 검사가 문자열 접두사뿐 — 정규화 뒤 외부 주소 변형 · 프로토콜 상대 주소를 렌더링 전에 같은 출처 앱 경로로 파싱해 거르기(T-P2-706f 리뷰 TP2706f-03, 목업 app.js 3929). 지금 호출부는 고정 경로 | 열림 · 처리 시점 P2 FE 묶음(G6 전) |
 | F-646 | 낮음 · [속도] | 단추가 있는 다른 토스트(실행 취소 등)도 목업 app.js 3728 · 3733대로 12초 + [닫기] — 지금은 이동 단추 토스트만(T-P2-706f 수정 1 보고) | 열림 · 처리 시점 P2 FE 묶음(G6 전) |
 | F-647 | 중간 · [속도] | scripts/worktree-env.ps1 COLLAB_PORT = API_PORT+2000이 Fetch 금지 포트(6665 ~ 6669 등)에 걸리면 시험의 Node WebSocket(undici)이 접속 거부 — 금지 포트를 건너뛰게(T-P2-604 재실행 보고, API_PORT 4665 ~ 4669 worktree) | 열림 · 처리 시점 P2 도구 작업(G6 전) |
-| F-648 | 높음 · [속도] | 가져오기 취소 확인 요약 숫자 — 기대 ‘지울 것 2(테이블) · 고친 0 · 함께 지워지는 관계 2’(26 §8-1 186줄 · 목업 import-excel 733줄 pick.size · goes), 실제 dryRun remove 9 · relations 0 → ‘지울 것 9 · 관계 0’(T-P2-707 ③). BE model-imports undo dryRun 셈(+ Done.tsx · ImportUndo.tsx 표시 확인) | 진행 — T-P2-707g |
+| F-648 | 높음 · [속도] | 가져오기 취소 확인 요약 숫자 — 기대 ‘지울 것 2(테이블) · 고친 0 · 함께 지워지는 관계 2’(26 §8-1 186줄 · 목업 import-excel 733줄 pick.size · goes), 실제 dryRun remove 9 · relations 0 → ‘지울 것 9 · 관계 0’(T-P2-707 ③). BE model-imports undo dryRun 셈(+ Done.tsx · ImportUndo.tsx 표시 확인) | 닫음 — T-P2-707g(66ec5c4) |
 | F-649 | 낮음 · [속도] | collab restore 재검토 why 'new-relation'이 기존 관계를 고친 경우에도 같은 이유로 보임(F-501 ④ 남김) — whyOf가 기준 순번 앞 존재를 알려면 item_changes 조회 필요(tx.ts · types.ts). 확정본 되살리기(source=confirmed) 관계 id를 확정본 관계 id로 잇기도 함께 | 열림 · 처리 시점 P3 |
 | F-650 | 낮음 · [속도] | 시드 멱등성 — worktree-env.ps1 -Seed를 이미 시드된 worktree DB에 다시 돌리면 공통 판(2025.11) 중복 키로 실패(-TestAccounts는 통과, T-P2-TL1 보고). 금지 포트 worktree 3개(t-p2-604 · 706 · 103b)는 다음 실행 때 다시 배정됨 | 열림 · 처리 시점 P6 |
-| F-651 | 낮음 · [속도] | S-06 시나리오 ① 기대(역할 없는 tview에 #ban-view 띠)가 목업과 다름 — 목업 model.css 106 · model.html 2869 ~ 2872는 조회 역할에 띠 없음(머리에서 한 번). ④ ‘v1는’은 목업 josa 출력(T-P2-FB1 보고). s06 시험 기대를 목업대로 고치고 다시 판정 | 열림 · 처리 시점 G6 전(시나리오 QA 소작업) |
+| F-651 | 낮음 · [속도] | S-06 시나리오 ① 기대(역할 없는 tview에 #ban-view 띠)가 목업과 다름 — 목업 model.css 106 · model.html 2869 ~ 2872는 조회 역할에 띠 없음(머리에서 한 번). ④ ‘v1는’은 목업 josa 출력(T-P2-FB1 보고). s06 시험 기대를 목업대로 고치고 다시 판정 | 닫음 — T-P2-SQ1 |
 | F-652 | 중간 · [속도] | 토스트 appPath가 첫 파싱 출처만 확인 — 정규화 · 디코딩 뒤 경로(프로토콜 상대 · 인코딩 역슬래시 · 제어 문자) 재검사 필요, returnTo.ts 검사 재사용(TPFB1-02, 목업 app.js 3929) | FE | P2 G6 전 FE 묶음 다음 회 |
 | F-653 | 중간 · [속도] | 토스트 포인터 · 초점이 겹칠 때 하나만 벗어나도 타이머 재개 · 중복 등록 가능 — 둘 다 벗어났을 때 타이머 하나만(TPFB1-03, app.js 3732 E7) | FE | P2 G6 전 FE 묶음 다음 회 |
 | F-654 | 중간 · [속도] | F-620 시험이 이동 뒤 사본 생성을 기다려 “저장 전 이동” 회귀를 못 잡음 — 쓰기 대기 중 원래 영역 유지 단언 필요(TPFB1-04, BH-model-503) | FE | P3 |
-| F-655 | 낮음 · [속도] | S-05 시나리오 ⑧ 기대가 낡은 목업을 따름 — 툴팁은 PERMS 문구(‘모델러 · 업무 담당자’ · 지금 역할 ‘없음’), 역할 없는 tview는 편집 도구 숨김이 맞다(15-rbac:25 · 29-rbac-r2:78 · test-accounts tview). e2e/scenarios/s05-co-edit.spec.ts ⑧ 기대 고침 + F-541 목업 수정과 함께 | 역할 시나리오 QA | P2 G6 전 시나리오 작은 묶음(F-651과 함께) |
-| F-656 | 낮음 · [속도] | T-P2-UX1 목업 문구 따라가기(FE) — DocPanel ‘없거나 삭제됐습니다’ → ‘없거나 볼 수 없습니다’ · confirmRules snapBanner bad ‘아니거나 없는 문서입니다’ → ‘아니거나, 없거나 볼 수 없는 문서입니다’(F-615 · D-061) | FE | 진행 — T-P2-FC1 항목 6 |
+| F-655 | 낮음 · [속도] | S-05 시나리오 ⑧ 기대가 낡은 목업을 따름 — 툴팁은 PERMS 문구(‘모델러 · 업무 담당자’ · 지금 역할 ‘없음’), 역할 없는 tview는 편집 도구 숨김이 맞다(15-rbac:25 · 29-rbac-r2:78 · test-accounts tview). e2e/scenarios/s05-co-edit.spec.ts ⑧ 기대 고침 + F-541 목업 수정과 함께 | 역할 시나리오 QA | 닫음 — T-P2-SQ1 |
+| F-656 | 낮음 · [속도] | T-P2-UX1 목업 문구 따라가기(FE) — DocPanel ‘없거나 삭제됐습니다’ → ‘없거나 볼 수 없습니다’ · confirmRules snapBanner bad ‘아니거나 없는 문서입니다’ → ‘아니거나, 없거나 볼 수 없는 문서입니다’(F-615 · D-061) | FE | 닫음 대기 — T-P2-FC1(7d11622) 리뷰 중 |
 | F-657 | 낮음 · [속도] | T-P2-UX1 뒤 approvals · model 목업 기준 스크린샷(e2e/baseline/mockups) · trace:extract 다시 만들기 | 조정자 | G6 준비 |
 | F-658 | 중간 · [속도] | model-imports.collab 통합 시험이 removeIds 전체 길이 대신 엔터티 수만 단언 — 기존 엔터티 속성 id가 잘못 들어가도 통과. removeIds를 픽스처의 실제 삭제 id 전체와 비교(TP707g-02, 시험 계획 §1 T4) | BE | P3 |
-| F-659 | 높음 | S-18 결함 1 — 표준 맞추기 용어 신청 묶음이 늘 400(화면이 dom에 도메인 id를 넣음 · 규칙은 도메인 이름 기대, standardize/rules.ts:161 ↔ dict-check.ts:360). W1 흐름 막음 | FE | 진행 — T-P2-FC1 항목 8 |
-| F-660 | 중간 · [속도] | S-18 결함 2 · 3 · 5 — 모델 화면 ‘처음 표준화’ 진행 띠 없음(BH-model-472 · 492) · model?check=1이 검증 패널을 안 엶(BH-model-474) · 가져오기 완료 상자 FK 후보 안내 없음(BH-import-excel-073) | FE | P2 G6 전 — T-P2-705f(407g 병합 뒤) |
+| F-659 | 높음 | S-18 결함 1 — 표준 맞추기 용어 신청 묶음이 늘 400(화면이 dom에 도메인 id를 넣음 · 규칙은 도메인 이름 기대, standardize/rules.ts:161 ↔ dict-check.ts:360). W1 흐름 막음 | FE | 닫음 대기 — T-P2-FC1(7d11622) 리뷰 중 |
+| F-660 | 중간 · [속도] | S-18 결함 2 · 3 · 5 — 모델 화면 ‘처음 표준화’ 진행 띠 없음(BH-model-472 · 492) · model?check=1이 검증 패널을 안 엶(BH-model-474) · 가져오기 완료 상자 FK 후보 안내 없음(BH-import-excel-073) | FE | 진행 — T-P2-705f |
 | F-661 | 중간 · [속도] | S-18 결함 4 — 모델 검증 일괄 처리 없음(BH-model-481 · 482 · 485 · 02-flows 442 ~ 451) — D-068로 P3 | FE | P3 |
+| F-662 | 낮음 · [속도] | 용어 신청 도메인 이름을 못 얻은 행의 사유 토스트가 ‘도메인이 필요합니다’와 같아 부정확 — 별도 문구(T-P2-FC1) | FE | P3 |
+| F-663 | 낮음 · [속도] | 표준 맞추기 T-WAIT 진단 문구 ‘용어 신청 진행 중’ → 목업 178줄 ‘<doc> 진행 중 — 기다림’(행 doc이 생겨 맞출 수 있음, T-P2-FC1) | FE | P2 G6 뒤 FE 묶음 |
+| F-664 | 낮음 · [속도] | ModelPage.tsx 1024줄 주석 ‘계약에 버전 칸이 없으면 비어…’가 CB1 · FC1 뒤 낡음 | FE | 다음 ModelPage 작업 |
+| F-665 | 낮음 · [속도] | s05 F-503/F-517 ‘확인만’ 시험 — 시스템 미니맵 boundingBox가 null(보였다가 다시 그려지는 경합 추정)이면 기록만 하도록 약해짐(T-P2-SQ1). 미니맵 다시 그리기 경합 원인 조사 · 시험 원래 강도로 | FE · 역할 시나리오 QA | P3 |
+| F-666 | 중간 · [속도] | 표준 맞추기 [실행 취소] 셸 토스트가 도착 경로에 묶이지 않음 — 모델로 돌아온 뒤 다른 영역으로 가도 남아, 누르면 이전 영역 작업본을 되돌림. 도착 확정 뒤 띄우고 영역 · 화면을 떠나면 닫기(TPFC1-04, Toast.tsx 68 이동 토스트 규칙) | FE | P2 G6 뒤 FE 묶음 |
+| F-667 | 중간 · [속도] | checkpointId null인데 적용 성공 토스트에 ‘적용 직전 시점을 작업본 기록에 남겼습니다’ 표시 — 문구를 checkpointId 유무로(TPFC1-05, CB1 §할 일 1) | FE | P2 G6 뒤 FE 묶음 |
