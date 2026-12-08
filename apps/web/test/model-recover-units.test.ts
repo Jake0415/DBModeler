@@ -44,7 +44,7 @@ function fakeIdb(o: { failOpen?: boolean } = {}): IDBFactory {
 import { docItems } from '../src/pages/model/recover/items';
 import { applyRows, compareRows, defaultKeys, pickRows, reconcilePick } from '../src/pages/model/recover/compare';
 import { delGroups, restoreTrash } from '../src/pages/model/trash/groups';
-import { checkpointRows, memoryCheckpointPort } from '../src/pages/model/history/checkpointPort';
+import { historyCompare, memoryCheckpointPort } from '../src/pages/model/history/checkpointPort';
 import { memoryPort, type ModelSession, type SessionState } from '../src/pages/model/collabPort';
 import { PENDING_KEEP_MS, attachKeep } from '../src/pages/model/recover/keep';
 import { leaveBlocks } from '../src/pages/model/recover/leave';
@@ -983,8 +983,8 @@ describe('작업본 시점 포트(가짜)', () => {
     const L = await port.list('a1', 3);
     expect(L.map((c) => c.kindLabel)).toEqual(['가져오기 직전', 'v2 확정본']);
     expect(L[0]!.n).toEqual({ E: 3, A: 5, R: 1 });
-    expect((await port.get('c1'))!.label).toBe('엑셀 가져오기 직전');
-    expect(await port.get('nope')).toBeNull();
+    expect((await port.get('a1', 3, 'c1'))!.label).toBe('엑셀 가져오기 직전');
+    expect(await port.get('a1', 3, 'nope')).toBeNull();
   });
 
   it('[BH-model-520][BH-model-521][W-5] 시점 비교 행 = 되살아남 · 지운 항목으로 · 값 되돌림 — 고른 것만 되돌린다', async () => {
@@ -998,10 +998,11 @@ describe('작업본 시점 포트(가짜)', () => {
       void ys;
     });
     const port = memoryCheckpointPort([{ id: 'c1', kind: 'daily_first', at: '2026-12-08T01:00:00.000Z', by: 'u1', byName: '김모델', label: '하루 첫 저장', doc: cp }]);
-    const rows = checkpointRows(liveItems(doc), (await port.get('c1'))!.doc);
+    const got = (await port.get('a1', 3, 'c1'))!;
+    const { rows } = historyCompare(got, doc, 'u1');
     expect(rows.map((r) => [r.key, r.op])).toEqual(expect.arrayContaining([['E:e-cust', 'mod'], ['E:e-prod', 'add']]));
-    const r = await port.restore(doc, rows, ['E:e-prod'], { by: 'u1' });
-    expect(r.done).toEqual(['E:e-prod']);
+    const r = await port.restore({ area: 'a1', ver: 3, cp: got, keys: ['E:e-prod'], doc, by: 'u1' });
+    expect(r).toEqual({ ok: true, n: 1 });
     const s = liveItems(doc);
     expect(s.entities.map((e) => e.id)).toContain('e-prod');
     expect(s.entities.find((e) => e.id === 'e-cust')!.name).toBe('고객(지금)');

@@ -12,6 +12,8 @@ import { fakeImports, histEntry } from './modelImportServer';
 import type { MemoryPortOptions } from '../src/pages/model/collabPort';
 import { createRecoverStore, installRecoverStore, memoryKv, recoveryKey, type RecoverStore } from '../src/pages/model/recover/store';
 import { installCheckpointPort, memoryCheckpointPort } from '../src/pages/model/history/checkpointPort';
+import { apiCheckpointPort } from '../src/pages/model/history/apiCheckpointPort';
+import type { ApiClient, ApiResult } from '@neodb/api-client';
 
 beforeAll(() => installFlowFakes());
 let restores: Array<() => void> = [];
@@ -449,6 +451,129 @@ describe('작업본 기록(포트 · 가짜 서버)', () => {
     expect(screen.getByText('지금 작업본이 그 시점과 같습니다 — 되돌릴 것이 없습니다.')).toBeTruthy();
     expect($('#rc-ok')).toBeNull();
     expect($('#cp-all')).toBeNull();
+  });
+});
+
+describe('작업본 기록(실제 포트 — 406kb API 어댑터 · T-P2-406r2)', () => {
+  type Res = ApiResult<unknown>;
+  const ok = (data: unknown): Res => ({ ok: true, status: 200, data, etag: null });
+  const fail = (status: number, code: string): Res => ({ ok: false, status, error: { code, message: code } as never });
+  /** 생성 클라이언트 흉내 — 같은 operation이 여러 번이면 차례로(마지막 것 반복) */
+  function api(table: Record<string, Res | Res[]>) {
+    const calls: Array<{ id: string; args: { body?: unknown; headers?: Record<string, string> } }> = [];
+    const n: Record<string, number> = {};
+    const client = {
+      call: async (id: string, args: never) => {
+        calls.push({ id, args });
+        const r = table[id];
+        if (!r) throw new Error(`예상하지 못한 호출 ${id}`);
+        const i = (n[id] = (n[id] ?? 0) + 1);
+        return Array.isArray(r) ? r[Math.min(i, r.length) - 1] : r;
+      },
+    } as unknown as ApiClient;
+    return { client, calls };
+  }
+  const cp = sampleSnapshot();
+  const list = ok({
+    items: [{ id: '9-before_import', seq: 9, kind: 'before_import', label: '엑셀 가져오기 직전', at: '2026-12-08T01:00:00.000Z', by: 'u1', byName: '시험 모델러', stats: { entities: 3, attrs: 5, relations: 1 } }],
+    nextCursor: null,
+    confirmed: { id: 'confirmed', at: '2026-12-01T00:00:00.000Z', baseVer: 2, stats: null },
+    versionState: 'edit',
+  });
+  const detail = ok({ id: '9-before_import', kind: 'before_import', label: '엑셀 가져오기 직전', at: '2026-12-08T01:00:00.000Z', by: 'u1', byName: '시험 모델러', schemaVer: 1, seq: 9, snapshot: cp, stats: null });
+  const changes = ok({ fromSeq: 9, toSeq: 42, items: [{ itemKey: 'e-cust', lastAt: '2026-12-08T02:00:00.000Z', lastSeq: 41, users: [{ id: 'u-other', name: '박동료' }] }] });
+  const restored = ok({ applied: 1, changeBatchId: 'b1', replayed: false, seqFrom: 43, seqTo: 43 });
+  /** e-prod 지움 · e-cust 이름 바꿈(남이 바꿈) 뒤 작업본 기록 › 첫 시점 비교 창 */
+  async function openCmp(table: Record<string, Res | Res[]>, o: Opts = {}) {
+    const A = api({ modelCheckpointsList: list, modelCheckpointGet: detail, modelCheckpointChanges: changes, ...table });
+    restores.push(installCheckpointPort(apiCheckpointPort(A.client)));
+    const { doc } = await open('/model?area=a1', 'tmod', o);
+    act(() => {
+      const d = doc();
+      deleteEntity(d, 'e-prod', { by: 'tmod', grp: 'gx' });
+      d.transact(() => (d.getMap('entities').get('e-cust') as Y.Map<unknown>).set('name', '고객(지금)'));
+    });
+    more();
+    fireEvent.click($('#mi-work')!);
+    await waitFor(() => expect($$('#wk-cps .wk-row:not(.wk-w2)')).toHaveLength(2));
+    fireEvent.click($$('#wk-cps [data-wcp]')[0]!);
+    await waitFor(() => expect($('#rc-t')).toBeTruthy());
+    return { A, doc };
+  }
+
+  it('[BH-model-519][BH-model-520][BH-model-521] 실제 API — 목록(끝에 확정본) · 남이 바꿈 기본 해제 · 고른 항목 되돌리기는 서버가(pick · baseSeq · 멱등 키) · 로컬 문서를 흉내 내 바꾸지 않는다', async () => {
+    const { A, doc } = await openCmp({ modelCheckpointRestore: restored });
+    const rows = $$('#wk-cps .wk-row:not(.wk-w2)');
+    expect(rows[0]!.textContent).toContain('엔터티 3 · 속성 5 · 관계 1');
+    expect(rows[1]!.textContent).toContain('v2 확정본');
+    expect(rows[1]!.textContent).toContain('마지막 확정본으로');
+    expect($('tr[data-key="E:e-cust"]')!.textContent).toContain('남이 바꿈 · 박동료');
+    expect($<HTMLInputElement>('tr[data-key="E:e-cust"] input')!.checked).toBe(false);
+    expect($<HTMLInputElement>('tr[data-key="E:e-prod"] input')!.checked).toBe(true);
+    fireEvent.click($('#rc-ok')!);
+    await waitFor(() => expect(toasts().some((t) => t.startsWith('시점으로 되돌리기 — 1개 항목을 ‘엑셀 가져오기 직전’ 시점 값으로 고쳤습니다'))).toBe(true));
+    const call = A.calls.find((c) => c.id === 'modelCheckpointRestore')!;
+    expect(call.args.body).toEqual({ mode: 'pick', keys: ['E:e-prod'], baseSeq: 42 });
+    expect(call.args.headers!['Idempotency-Key']).toBeTruthy();
+    expect(liveItems(doc()).entities.map((e) => e.id)).not.toContain('e-prod'); // 서버가 바꾸고 공동 편집 갱신으로 온다
+    expect($('#rc-t')).toBeNull();
+  });
+
+  it('[BH-model-521][BH-model-523] 409 저장본 바뀜 → 다시 읽어 비교해 보여 주고 멈춤 · 409 결재 중 → 목업 문구가 창에 남는다', async () => {
+    const { A } = await openCmp({ modelCheckpointRestore: [fail(409, 'RESTORE_PLAN_CHANGED'), fail(409, 'LOCK_HELD')] });
+    fireEvent.click($('#rc-ok')!);
+    await waitFor(() => expect($('#rc-msg')!.textContent).toBe('되돌리지 않았습니다. 그사이 저장본이 바뀌었습니다. 다시 비교한 뒤 되돌리세요'));
+    expect(A.calls.filter((c) => c.id === 'modelCheckpointGet')).toHaveLength(2); // 다시 읽음
+    expect($('#rc-t')).toBeTruthy();
+    fireEvent.click($('#rc-ok')!);
+    await waitFor(() => expect($('#rc-msg')!.textContent).toBe('결재 중에는 되돌릴 수 없습니다 — 신청을 회수한 뒤 하세요'));
+  });
+
+  it('[BH-model-522] 전체 되돌리기 두 번 확인 → mode all · 403이면 목업 권한 문구 토스트', async () => {
+    const { A } = await openCmp({ modelCheckpointRestore: fail(403, 'FORBIDDEN') });
+    fireEvent.click($('#cp-all')!);
+    fireEvent.click(screen.getByRole('button', { name: '계속' }));
+    fireEvent.click(screen.getByRole('button', { name: '전체 되돌리기' }));
+    await waitFor(() => expect(toasts()).toContain('이 영역을 편집할 권한이 없습니다(모델러 · 담당 시스템) — 권한이 바뀌었으면 새로고침하세요'));
+    expect(A.calls.find((c) => c.id === 'modelCheckpointRestore')!.args.body).toEqual({ mode: 'all', keys: [], baseSeq: 42 });
+  });
+
+  it('[BH-model-519][BH-model-520] 목록 403 → 목업 문구 토스트 · 빈 목록 / 시점 404 → ‘그 시점을 찾지 못했습니다’', async () => {
+    restores.push(installCheckpointPort(apiCheckpointPort(api({ modelCheckpointsList: fail(403, 'FORBIDDEN') }).client)));
+    await open('/model?area=a1');
+    more();
+    fireEvent.click($('#mi-work')!);
+    await waitFor(() => expect(toasts()).toContain('이 영역을 볼 권한이 없습니다 — 권한이 바뀌었으면 새로고침하세요'));
+    expect(screen.getByText(/아직 남은 시점이 없습니다/)).toBeTruthy();
+    cleanup();
+    restores.forEach((r) => r());
+    restores = [];
+    restores.push(installCheckpointPort(apiCheckpointPort(api({ modelCheckpointsList: list, modelCheckpointGet: fail(404, 'NOT_FOUND'), modelCheckpointChanges: changes }).client)));
+    await open('/model?area=a1');
+    more();
+    fireEvent.click($('#mi-work')!);
+    await waitFor(() => expect($('[data-wcp]')).toBeTruthy());
+    fireEvent.click($('[data-wcp]')!);
+    await waitFor(() => expect(toasts()).toContain('그 시점을 찾지 못했습니다 — 보관 기간이 지났거나 지워졌습니다'));
+    expect($('#rc-t')).toBeNull();
+  });
+
+  it('[BH-model-523] 결재 중이면 비교는 보되 되돌리기 버튼은 흐리게 + aria-disabled + 이유 · 서버를 부르지 않는다', async () => {
+    const { A } = await openCmp({ modelCheckpointRestore: restored }, { state: 'review' });
+    const why = '결재 중에는 되돌릴 수 없습니다 — 신청을 회수한 뒤 하세요';
+    expect($('#wk-why')!.textContent).toContain(why);
+    const okBtn = $('#rc-ok')!;
+    expect(okBtn.className).toContain('disabled');
+    expect(okBtn.getAttribute('aria-disabled')).toBe('true');
+    expect($('#rc-why')!.textContent).toBe(why);
+    expect($('#cp-all')!.getAttribute('aria-disabled')).toBe('true');
+    expect($('tr[data-key="E:e-prod"] input')).toBeNull(); // 고를 수 없음
+    fireEvent.click(okBtn);
+    expect($('#rc-msg')!.textContent).toBe(why);
+    fireEvent.click($('#cp-all')!);
+    await waitFor(() => expect(toasts()).toContain(why));
+    expect(screen.queryByText('한 번 더 확인')).toBeNull();
+    expect(A.calls.some((c) => c.id === 'modelCheckpointRestore')).toBe(false);
   });
 });
 

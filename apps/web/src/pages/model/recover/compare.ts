@@ -46,6 +46,12 @@ export interface Row {
   base: string | null;
   to: string | null;
   now: string | null;
+  /** 시점 비교 — 그 시점 뒤 이 항목을 바꾼 다른 사람 이름(‘남이 바꿈 · 이름’ — 기본 해제, BH-model-520) */
+  by?: string[];
+  /** 시점 비교 — 지운 항목에 보관된 값이 그 시점보다 나중(기본 해제) */
+  keep?: boolean;
+  /** 시점 비교 — 지운 항목을 되살린 뒤 그 시점 값으로 덮는 행(W:) */
+  cover?: boolean;
 }
 
 const ORDER: ItemKind[] = ['E', 'A', 'R', 'P', 'M', 'V'];
