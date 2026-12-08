@@ -98,6 +98,38 @@ async function mkArea(name: string): Promise<string> {
   return ((await r.json()) as { id: string }).id;
 }
 
+/** 사전 바구니(화면)로 엔터티 용어 신청 → 결재 문서 번호 */
+async function requestEntityTerm(p: Page, name: string, abbr: string, why: string): Promise<string> {
+  await p.goto('/dictionary');
+  const panel = p.getByRole('complementary', { name: '바구니 · 신청하기' });
+  if (!(await panel.isVisible())) await p.locator('#b-req').click();
+  await expect(panel).toBeVisible();
+  if (await panel.locator('.rq-form[data-rq="entity"]').isHidden()) await panel.locator('[data-rq="entity"].chip').click();
+  await p.locator('#en-name').fill(name);
+  await p.locator('#en-abbr').fill(abbr);
+  await p.locator('#add-entity').click();
+  await expect(p.locator('#q-body tr[data-key]').filter({ hasText: name }), `엔터티 용어 ‘${name}’ 바구니에 담김`).toHaveCount(1, { timeout: 15_000 });
+  return submitBasket(p, why);
+}
+/** 결재(API) — DA(tda) → 최종(town) 차례로 승인해 끝냄 */
+async function approveAll(id: string): Promise<void> {
+  for (const who of ['tda', 'town']) {
+    const api = await apiAs(BASE, who);
+    try {
+      const g = await api.get(`/api/v1/approvals/${encodeURIComponent(id)}`);
+      expect(g.status(), `${who} 문서 조회`).toBe(200);
+      const d = (await g.json()) as { rev: number; step: string };
+      if (d.step === 'done') return;
+      const r = await api.post(`/api/v1/approvals/${encodeURIComponent(id)}/approve`, { headers: { 'If-Match': String(d.rev) }, data: { why: 'G6B03 준비 승인' } });
+      expect(r.status(), `${who} 승인 — ${await r.text()}`).toBe(200);
+      if (((await r.json()) as { step: string }).step === 'done') return;
+    } finally {
+      await api.dispose();
+    }
+  }
+  throw new Error(`결재 ${id}가 끝나지 않았습니다`);
+}
+
 /* ───────── 화면 도우미 ───────── */
 const toast = (p: Page, text: string | RegExp) => p.locator('#toasts .toast').filter({ hasText: text });
 const cv = (p: Page) => p.locator('#cv');
@@ -107,6 +139,13 @@ const ent = (p: Page, name: string) => nodes(p).filter({ has: p.locator('.nh .ti
 const attr = (e: Locator, name: string) => e.locator('.ar[data-a]').filter({ has: e.page().locator('.n', { hasText: new RegExp(`^${esc(name)}( \\(FK\\))?$`) }) });
 const attrIn = (p: Page) => p.getByRole('combobox', { name: '속성 이름' });
 const opts = (p: Page) => p.getByRole('listbox', { name: '용어 제안' }).getByRole('option');
+/** 자동완성의 실제 용어 행의 용어명 칸(첫 칸의 첫 글자 마디 — 배지 · 도메인 · 약어 제외). 추가 행(비슷한 용어 · 돌아가기 · 후보 등록 · 그대로 입력)은 뺀다 */
+const termNames = (p: Page) =>
+  opts(p).evaluateAll((os) =>
+    os
+      .map((o) => (o.firstElementChild?.firstChild?.textContent ?? '').trim())
+      .filter((t) => t && !/^(비슷한 용어|← |단어 후보 등록|＋ )/.test(t)),
+  );
 const edges = (p: Page) => p.locator('g[data-rel]');
 const zl = (p: Page) => p.locator('#zl');
 
@@ -320,45 +359,56 @@ test.describe('속성 입력 · 자동완성(tmod — model.edit, 작업 중 버
     await cvKey(p, 'Enter');
     const inp = attrIn(p);
     const terms = opts(p).filter({ hasNotText: /비슷한 용어|단어 후보 등록|그대로 입력/ });
-    // 시드 공통 사전에 ‘번호’를 포함하는 용어는 수백 개 — 30개까지만, 모두 입력을 포함
+    // 시드 공통 사전에 ‘번호’를 포함하는 용어는 수백 개 — 30개까지만, 용어명 칸 자체가 입력을 포함(TPG6B03-01)
     await inp.fill('번호');
     await expect(terms.first()).toBeVisible({ timeout: 15_000 });
     await expect(terms).toHaveCount(30);
-    for (const t of await terms.allInnerTexts()) expect(t, '모든 행이 입력을 포함').toContain('번호');
-    // 행 내용: 이름 · 출처 배지 · 약어
+    for (const n of await termNames(p)) expect(n, `용어명 ‘${n}’이 입력 ‘번호’를 포함`).toContain('번호');
+    // 행 내용: 이름 · 출처 배지 · 도메인 · 약어(고객번호 = 공통 · 번호V10 · CUST_NO)
     await inp.fill('고객번호');
     const row = terms.filter({ hasText: /^고객번호 / });
     await expect(row).toHaveCount(1, { timeout: 15_000 });
-    await expect(row, '행: 이름 · 출처 배지(공통) · 약어').toContainText('공통');
-    await expect(row).toContainText('CUST_NO');
+    expect(await termNames(p), '용어명 칸').toContain('고객번호');
+    await expect.soft(row, '출처 배지(공통)').toContainText('공통');
+    await expect.soft(row, '도메인').toContainText('번호V10');
+    await expect.soft(row, '약어').toContainText('CUST_NO');
+    // 개인정보 표시: 시드 사전에 개인정보 도메인(보안 속성)이 하나도 없어 이 실행에서는 확인할 용어가 없다(보고에 ‘준비 데이터 없음’)
     // 정확히 같은 용어가 없는 입력 — 아래에 세 줄
     await inp.fill('고객쀍');
-    await expect(opts(p).filter({ hasText: /^비슷한 용어 \d+개 보기$/ })).toHaveCount(1, { timeout: 15_000 });
+    await expect(opts(p).filter({ hasText: /^비슷한 용어 \d+\+?개 보기/ })).toHaveCount(1, { timeout: 15_000 });
     await expect(opts(p).filter({ hasText: /^단어 후보 등록 — ‘.*쀍.*’$/ })).toHaveCount(1);
     await expect(opts(p).filter({ hasText: '＋ ‘고객쀍’ 그대로 입력(미준수로 집계)' })).toHaveCount(1);
     await inp.press('Escape');
   });
 
-  test('[BH-model-164] ↑ · ↓ → 목록의 모든 행(추가 행 포함) 사이를 움직인다', async () => {
+  test('[BH-model-164] ↑ · ↓ → 목록의 모든 행(추가 행 포함) 사이를 움직인다 — 첫 행에서 시작 · 양 끝에서 멈춤(model.html 1656 · 1676 · 1921–1922)', async () => {
     const p = mod!;
     await openModel(p, area);
     await pick(p, '고객');
     await cvKey(p, 'Enter');
     const inp = attrIn(p);
-    await inp.fill('고객쀍');
+    // 용어 행 + 추가 행(비슷한 용어 · 후보 등록 · 그대로 입력)이 함께 있는 입력
+    await inp.fill('고객번');
     const all = opts(p);
     await expect(all.filter({ hasText: '그대로 입력' })).toHaveCount(1, { timeout: 15_000 });
-    const n = await all.count();
-    const on = () => p.getByRole('listbox', { name: '용어 제안' }).locator('[role="option"][aria-selected="true"]');
-    for (let i = 0; i < n; i++) {
+    const texts = await all.allInnerTexts();
+    const n = texts.length;
+    expect(n, '용어 행과 추가 행이 함께').toBeGreaterThan(2);
+    const on = p.getByRole('listbox', { name: '용어 제안' }).locator('[role="option"][aria-selected="true"]');
+    await expect(on, '처음 = 첫 행이 골라진 상태').toHaveText(texts[0]!);
+    for (let i = 1; i < n; i++) {
       await inp.press('ArrowDown');
-      await expect(on()).toHaveText(await all.nth(i).innerText());
+      await expect(on).toHaveText(texts[i]!);
     }
-    await expect(on(), '마지막 = 추가 행(그대로 입력)').toContainText('그대로 입력');
+    await expect(on, '마지막 = 추가 행(그대로 입력)').toContainText('그대로 입력');
     await inp.press('ArrowDown');
-    await expect(on(), '↓ 끝에서 처음으로').toHaveText(await all.nth(0).innerText());
+    await expect(on, '↓ 아래 끝에서 멈춤').toContainText('그대로 입력');
+    for (let i = n - 2; i >= 0; i--) {
+      await inp.press('ArrowUp');
+      await expect(on).toHaveText(texts[i]!);
+    }
     await inp.press('ArrowUp');
-    await expect(on(), '↑ 처음에서 끝(추가 행)으로').toContainText('그대로 입력');
+    await expect(on, '↑ 위 끝에서 멈춤').toHaveText(texts[0]!);
     await inp.press('Escape');
   });
 
@@ -369,18 +419,18 @@ test.describe('속성 입력 · 자동완성(tmod — model.edit, 작업 중 버
     await cvKey(p, 'Enter');
     const inp = attrIn(p);
     await inp.fill('고객쀍');
-    const sim = opts(p).filter({ hasText: /^비슷한 용어 \d+개 보기$/ });
+    // ‘비슷한 용어 20+개 보기’(20개 이상이면 +)도 인식(TPG6B03-05)
+    const sim = opts(p).filter({ hasText: /^비슷한 용어 \d+\+?개 보기/ });
     await expect(sim).toHaveCount(1, { timeout: 15_000 });
     await sim.dispatchEvent('mousedown');
     const back = opts(p).filter({ hasText: '← ‘고객쀍’ 포함 용어로 돌아가기' });
     await expect(back).toHaveCount(1, { timeout: 15_000 });
-    const terms = opts(p).filter({ hasNotText: '돌아가기' });
-    const n = await terms.count();
-    expect(n, '비슷한 용어 1 ~ 20개').toBeGreaterThan(0);
-    expect(n).toBeLessThanOrEqual(20);
-    // 두 글자 조각(고객 · 객쀍) 중 하나가 겹친다
-    for (const t of await terms.allInnerTexts()) expect(/고객|객쀍/.test(t), `‘${t}’ — 두 글자 조각 겹침`).toBe(true);
-    await expect(opts(p).filter({ hasText: '그대로 입력' }), '비슷한 용어 목록에는 추가 행 대신 돌아가기').toHaveCount(0);
+    // 실제 용어 행만 센다 — 돌아가기 · 후보 등록 · 그대로 입력 행은 남아 있어도 된다(model.html 1662–1674)
+    const names = await termNames(p);
+    expect(names.length, '비슷한 용어 1 ~ 20개').toBeGreaterThan(0);
+    expect(names.length).toBeLessThanOrEqual(20);
+    // 용어명이 입력의 두 글자 조각(고객 · 객쀍) 중 하나를 포함
+    for (const t of names) expect(/고객|객쀍/.test(t), `용어명 ‘${t}’ — 두 글자 조각 겹침`).toBe(true);
     await back.dispatchEvent('mousedown');
     await expect(opts(p).filter({ hasText: '그대로 입력' })).toHaveCount(1);
     await inp.press('Escape');
@@ -495,40 +545,70 @@ test.describe('FK · PK 속성 이름을 용어로 바꾸기', () => {
     await draw(mod!, { name: '주문', x: 520, y: 140, pk: { name: '주문번호', term: true } });
     await link(mod!, 'nonid', '고객', '주문');
     await expect(attr(ent(mod!, '주문'), '고객번호')).toHaveCount(1, { timeout: 15_000 });
+    // 167용 별도 쌍(166이 자식 FK를 바꿔도 겹치지 않게)
+    await draw(mod!, { name: '거래처', x: 150, y: 520, pk: { name: '고객번호', term: true } });
+    await draw(mod!, { name: '계약', x: 520, y: 520, pk: { name: '주문번호', term: true } });
+    await link(mod!, 'nonid', '거래처', '계약');
+    await expect(attr(ent(mod!, '계약'), '고객번호')).toHaveCount(1, { timeout: 15_000 });
     await savedServer(mod!);
   });
+  /** 속성의 세 값 — 물리명(논리 보기 오른쪽) · 타입(통합 보기 오른쪽 칸) · 도메인(우측 패널 속성 표) */
+  async function facts(p: Page, entName: string, attrName: string): Promise<{ phys: string; type: string; dom: string }> {
+    await p.locator('#lp button[data-v="L"]').click();
+    const phys = (await attr(ent(p, entName), attrName).locator('.p').innerText()).trim();
+    await pick(p, entName);
+    const dom = (await p.locator(`#rp tr[data-a][aria-label^="${attrName}"]`).first().innerText()).replace(/\s+/g, ' ');
+    const A = p.locator('#lp button[data-v="A"]');
+    await expect(A).toBeEnabled({ timeout: 15_000 });
+    await A.click();
+    const type = (await attr(ent(p, entName), attrName).locator('.p').innerText()).trim();
+    await p.locator('#lp button[data-v="L"]').click();
+    return { phys, type, dom };
+  }
 
-  test('[BH-model-166] FK 속성 이름을 용어로 → 이름만 바뀌고 타입 · 도메인 · 부모 짝은 부모를 따름 + 토스트 끝 ‘· FK라 타입·도메인은 부모를 따릅니다’', async () => {
+  test('[BH-model-166] FK 속성 이름을 용어로 → 새 용어의 이름 · 물리명은 적용, 타입 · 도메인 · 부모 키 짝은 부모를 따름 + 토스트 끝 ‘· FK라 타입·도메인은 부모를 따릅니다’(model.html 576 · 1688–1694)', async () => {
     const p = mod!;
     await openModel(p, area);
     const child = ent(p, '주문');
-    const fkRow = attr(child, '고객번호');
-    await expect(fkRow).toContainText('(FK)');
-    const physBefore = (await fkRow.locator('.p').innerText()).trim();
+    await expect(attr(child, '고객번호')).toContainText('(FK)');
+    // 부모 키 = 고객번호(CUST_NO · 번호V10 · VARCHAR(10)) → 새 용어 = 고객명(CUST_NM · 명V100 · VARCHAR(100)) — 세 값이 모두 서로 다르다
+    const before = await facts(p, '주문', '고객번호');
+    expect(before.type, '바꾸기 전 FK 타입 = 부모 키 타입(길이 10)').toMatch(/\(10\)/);
     await renameAttr(p, '주문', '고객번호');
-    await attrIn(p).fill('고객관리번호');
-    await expect(opts(p).filter({ hasText: /^고객관리번호 / }).first()).toBeVisible({ timeout: 15_000 });
+    await attrIn(p).fill('고객명');
+    await expect(opts(p).filter({ hasText: /^고객명 / }).first()).toBeVisible({ timeout: 15_000 });
     await attrIn(p).press('Enter');
     await expect.soft(toast(p, '· FK라 타입·도메인은 부모를 따릅니다'), '토스트 끝 문구').toBeVisible({ timeout: 15_000 });
-    const renamed = attr(child, '고객관리번호');
-    await expect(renamed, '이름은 바뀜').toHaveCount(1);
-    await expect(renamed, '부모 짝 그대로(FK)').toContainText('(FK)');
-    await expect(renamed.locator('.p'), '물리명 · 타입은 부모(고객번호)를 따름').toHaveText(physBefore);
+    const renamed = attr(child, '고객명');
+    await expect(renamed, '이름은 새 용어').toHaveCount(1);
+    await expect(renamed, '부모 키 짝 그대로(FK)').toContainText('(FK)');
+    const after = await facts(p, '주문', '고객명');
+    expect.soft(after.phys, '물리명 = 새 용어의 물리명(CUST_NM — 1690 fromTerm)').toBe('CUST_NM');
+    expect.soft(after.type, '타입 = 부모 키 타입 그대로(길이 10, 새 용어 100 아님)').toBe(before.type);
+    expect.soft(after.dom, '도메인 = 부모 키 도메인(번호V10)').toContain('번호V10');
+    expect.soft(after.dom, '도메인이 새 용어 것(명V100)이 아님').not.toContain('명V100');
+    // 부모 키 짝 — 관계는 그대로 FK 1개(고객 → 주문)
+    await expect(edges(p)).toHaveCount(2);
   });
 
-  test('[BH-model-167] PK 이름을 바꿔 물리명 · 타입이 달라지면 자식 FK도 맞추고 토스트 ‘자식 FK <n>개도 <물리명>(으)로 맞췄습니다’', async () => {
+  test('[BH-model-167] PK 이름을 바꿔 물리명 · 타입이 달라지면 자식 FK도 같은 물리명 · 타입 · 도메인으로 + 토스트 ‘자식 FK <n>개도 <물리명>(으)로 맞췄습니다’(model.html 1695–1696)', async () => {
     const p = mod!;
     await openModel(p, area);
-    const parent = ent(p, '고객');
-    await renameAttr(p, '고객', '고객번호');
+    const parent = ent(p, '거래처');
+    const before = await facts(p, '계약', '고객번호');
+    expect(before.type, '바꾸기 전 자식 FK 타입(길이 10)').toMatch(/\(10\)/);
+    // 고객번호(CUST_NO · 번호V10 · 10) → 고객계좌번호(CUST_ACTNO · 계좌번호V20 · 20)
+    await renameAttr(p, '거래처', '고객번호');
     await attrIn(p).fill('고객계좌번호');
     await expect(opts(p).filter({ hasText: /^고객계좌번호 / }).first()).toBeVisible({ timeout: 15_000 });
     await attrIn(p).press('Enter');
     await expect.soft(toast(p, /자식 FK 1개도 CUST_ACTNO(으)?로 맞췄습니다/), '토스트').toBeVisible({ timeout: 15_000 });
-    await expect(attr(parent, '고객계좌번호').locator('.p')).toHaveText('CUST_ACTNO');
-    // 자식 FK 컬럼도 같은 물리명
-    const fk = ent(p, '주문').locator('.ar.fk, .ar[data-a]').filter({ hasText: '(FK)' });
-    await expect(fk.locator('.p')).toHaveText('CUST_ACTNO');
+    await expect(attr(parent, '고객계좌번호').locator('.p')).toHaveText('CUST_ACTNO', { timeout: 15_000 });
+    const fkName = (await ent(p, '계약').locator('.ar[data-a]').filter({ hasText: '(FK)' }).locator('.n').innerText()).replace(' (FK)', '').trim();
+    const after = await facts(p, '계약', fkName);
+    expect.soft(after.phys, '자식 FK 물리명 = 새 PK 물리명').toBe('CUST_ACTNO');
+    expect.soft(after.type, '자식 FK 타입 = 새 PK 타입(길이 20)').toMatch(/\(20\)/);
+    expect.soft(after.dom, '자식 FK 도메인 = 새 PK 도메인(계좌번호V20)').toContain('계좌번호V20');
   });
 });
 
@@ -536,7 +616,10 @@ test.describe('FK · PK 속성 이름을 용어로 바꾸기', () => {
 test.describe('엔터티 표시 — 논리 · 통합', () => {
   let area = '';
   test.beforeAll(async () => {
-    test.setTimeout(180_000);
+    test.setTimeout(300_000);
+    // 엔터티 물리명은 엔터티 용어에서 온다 — 시드에 엔터티 용어가 없어 ‘고객’(CUST)을 사전 바구니로 신청하고 결재(API)로 승인해 활성 용어로 만든다
+    const doc = await requestEntityTerm(mod!, '고객', 'CUST', 'G6B03 엔터티 머리 물리명 확인');
+    await approveAll(doc);
     area = await mkArea('G6B03 표시');
     await openModel(mod!, area);
     await draw(mod!, { name: '고객', x: 150, y: 140, pk: { name: '고객번호', term: true }, attrs: [{ name: '고객명', term: true }, { name: '쀍미등록' }] });
@@ -561,12 +644,16 @@ test.describe('엔터티 표시 — 논리 · 통합', () => {
     await expect(attr(e, '고객명')).toContainText('CUST_NM');
     // FK
     await expect(attr(ent(p, '주문'), '고객번호')).toContainText('고객번호 (FK)');
-    // 상태 점(속성마다) · 비표준 글자 배지 ‘미등록’ · 머리 분류
-    const rows = e.locator('.ar[data-a]');
-    const n = await rows.count();
-    for (let i = 0; i < n; i++) await expect(rows.nth(i).locator('.sdot, .st-dot, [class*="dot"]'), `속성 ${i + 1} — 상태 점`).toHaveCount(1);
-    await expect(attr(e, '쀍미등록'), '미등록 단어 속성 — 글자 배지 ‘미등록’').toContainText('미등록');
-    await expect(e.locator('.nh'), '머리 분류(K/M/A)').toContainText(/\b[KMA]\b/);
+    // 머리 물리명(엔터티 용어 고객 = CUST — model.html 597 .sub)
+    await expect.soft(e.locator('.nh'), '머리 물리명').toContainText('CUST');
+    // 상태 점 — 상태가 다른 속성의 점이 구별된다(model.html 581: 표준 · 미등록 단어 …, 툴팁 = 상태 이름)
+    await expect.soft(attr(e, '고객번호').locator('[title="표준"]'), '표준 속성(고객번호) — ‘표준’ 점').toHaveCount(1);
+    await expect.soft(attr(e, '고객명').locator('[title="표준"]'), '표준 속성(고객명) — ‘표준’ 점').toHaveCount(1);
+    await expect.soft(attr(e, '쀍미등록').locator('[title="미등록 단어"]'), '미등록 속성 — ‘미등록 단어’ 점(표준 점과 다름)').toHaveCount(1);
+    await expect.soft(attr(e, '쀍미등록').locator('[title="표준"]'), '미등록 속성에 표준 점 없음').toHaveCount(0);
+    await expect.soft(attr(e, '쀍미등록'), '미등록 단어 속성 — 글자 배지 ‘미등록’').toContainText('미등록');
+    await expect.soft(e.locator('.nh'), '머리 분류(K/M/A)').toContainText(/\b[KMA]\b/);
+    // 개인정보 자물쇠(model.html 530 LOCKI · 586): 시드 사전에 개인정보 도메인이 없어 이 실행에서는 준비할 속성이 없다(보고에 ‘준비 데이터 없음’)
   });
 
   test('[BH-model-176] 미준수 속성이 있는 엔터티 → 머리에 ‘미준수 <n>’ 배지(툴팁 ‘미준수 속성 <n>개’)', async () => {
@@ -591,7 +678,11 @@ test.describe('엔터티 표시 — 논리 · 통합', () => {
     await expect(e).toHaveClass(/\bint\b/);
     const pk = attr(e, '고객번호');
     await expect(pk.locator('.kc')).toHaveText('PK');
-    await expect(pk.locator('.pp')).toHaveText('CUST_NO');
+    // 정상 매핑 행 — 논리명 │ 물리명 │ 실제 타입(번호V10 → 길이 10)
+    await expect(pk.locator('.n'), '논리명').toHaveText('고객번호');
+    await expect(pk.locator('.pp'), '물리명').toHaveText('CUST_NO');
+    await expect(pk.locator('.p'), '실제 타입').toHaveText(/^[A-Z][A-Z0-9_ ]*\(10\)$/);
+    await expect(attr(e, '고객명').locator('.p'), '고객명 실제 타입(명V100 → 길이 100)').toHaveText(/^[A-Z][A-Z0-9_ ]*\(100\)$/);
     // 미등록 속성 — 물리명 없음
     const raw = attr(e, '쀍미등록');
     await expect(raw.locator('.pp')).toHaveText('— 미매핑');
@@ -602,19 +693,33 @@ test.describe('엔터티 표시 — 논리 · 통합', () => {
     await p.locator('#lp button[data-v="L"]').click();
   });
 
-  test('[BH-model-188] 통합 보기 — 관계선마다 FK 제약 이름(없으면 ‘FK 누락’ · ‘FK 제외’)', async () => {
+  test('[BH-model-188] 통합 보기 — 관계선마다 FK 제약 이름, 없으면 ‘FK 누락’(이유 툴팁) · ‘FK 제외’(model.html 723 · app.js fkOf 760)', async () => {
     const p = mod!;
     await openModel(p, area);
+    const ids = () => p.locator('g[data-rel]').evaluateAll((gs) => gs.map((g) => g.getAttribute('data-rel') ?? ''));
+    await expect(edges(p)).toHaveCount(1);
+    const okId = (await ids())[0]!;
+    // 누락 상태 준비 — 식별자 없는 부모(쀍무키) → 주문: FK 대기(app.js 767 ‘<부모> PK 없음’)
+    if (!(await ent(p, '쀍무키').count())) await draw(p, { name: '쀍무키', x: 880, y: 140 });
+    await link(p, 'nonid', '쀍무키', '주문');
+    await expect.poll(async () => (await ids()).length).toBe(2);
+    const missId = (await ids()).find((x) => x !== okId)!;
     const seg = p.locator('#lp button[data-v="A"]');
     await expect(seg).toBeEnabled({ timeout: 15_000 });
     await seg.click();
     await expect(seg).toHaveAttribute('aria-pressed', 'true');
-    // 고객 → 주문(FK 고객번호가 있는 관계) — 선 위 글자에 FK 제약 이름
-    const e = edges(p);
-    await expect(e).toHaveCount(1);
-    const label = e.first().locator('text');
-    await expect(label.filter({ hasText: /FK|fk/ }), '관계선 위 FK 제약 이름 · FK 누락 · FK 제외 중 하나').not.toHaveCount(0);
-    await expect(label.filter({ hasText: /^(FK 누락|FK 제외)$/ }), 'FK가 있는 관계 = 제약 이름(누락 · 제외 아님)').toHaveCount(0);
+    // 정상 — 선 위 글자 = 자식(주문) 제약 · 인덱스 탭의 FK 제약 이름(명명 템플릿)
+    await pick(p, '주문');
+    await p.getByRole('tab', { name: '제약·인덱스' }).click();
+    const fkName = (await p.locator('#cons tr[data-kind="FK"]').filter({ hasNotText: '누락' }).first().locator('td').nth(1).innerText()).trim();
+    expect(fkName, '제약 탭의 FK 이름').not.toBe('');
+    const okTexts = await p.locator(`g[data-rel="${okId}"] text`).allInnerTexts();
+    expect.soft(okTexts.map((t) => t.trim()), '정상 관계선 = FK 제약 이름').toContain(fkName);
+    // 누락 — ‘FK 누락’ + 이유 툴팁(<title>)
+    const missLabel = p.locator(`g[data-rel="${missId}"] text`).filter({ hasText: 'FK 누락' });
+    await expect.soft(missLabel, '누락 관계선 = ‘FK 누락’').toHaveCount(1);
+    await expect.soft(missLabel.locator('title'), '이유 툴팁').toHaveText(/쀍무키 PK 없음/);
+    // ‘FK 제외’(관계 noFk): 구현에 FK 제외를 정하는 화면이 없어 준비 경로가 없다(보고에 ‘준비 경로 없음’)
     await p.locator('#lp button[data-v="L"]').click();
   });
 });
@@ -628,6 +733,8 @@ test.describe('표시 단계 · 확대(182 ~ 184 · 223 ~ 225 · 230 · 231)', (
     await openModel(mod!, area);
     await draw(mod!, { name: '고객', x: 150, y: 140, pk: { name: '고객번호', term: true }, attrs: [{ name: '쀍일반' }] });
     await draw(mod!, { name: '주문', x: 880, y: 520, pk: { name: '주문번호', term: true } });
+    await link(mod!, 'nonid', '고객', '주문'); // 단계 전환 때 관계선 비교용
+    await expect(edges(mod!)).toHaveCount(1, { timeout: 15_000 });
     await savedServer(mod!);
   });
 
@@ -650,14 +757,26 @@ test.describe('표시 단계 · 확대(182 ~ 184 · 223 ~ 225 · 230 · 231)', (
     await expect(world).toHaveClass(/lod-low/);
     await expect(attr(ent(p, '고객'), '고객번호'), '이름만 — 속성 숨김').toBeHidden();
     await expect(ent(p, '고객').locator('.nh .title')).toBeVisible();
-    // 0.15초 뒤 — 바꾼 직후에는 아직 이전 단계
+    // 0.15초 뒤 — 바꾼 직후에는 아직 이전 단계(전체 = 클래스 없음 또는 lod-full 모두 허용 — model.html 745)
     await zl(p).click();
-    await expect(world).not.toHaveClass(/lod-/);
+    await expect(world).not.toHaveClass(/lod-(mid|low)/);
+    await expect(plain, '전체 단계 — 일반 속성 보임').toBeVisible();
+    // 단계 전환 전 관계선 · 미니맵 모양(노드 높이가 바뀌면 선 끝점 · 미니맵 칸이 따라 바뀜 — model.html 746)
+    const edgeD = () => p.locator('g[data-rel] path.rel-path').first().getAttribute('d');
+    const miniH = () => p.locator('#cv-mini .react-flow__minimap-node').evaluateAll((ns) => ns.map((n) => n.getAttribute('height') ?? '').join(','));
+    // 화면 이동 없이 같은 자리에서 비교하려고 배율 변화가 아닌 고정 단계로 노드 높이만 바꾼다
+    await p.locator('#lodsel').selectOption({ label: '전체 속성' });
+    const d0 = await edgeD(), m0 = await miniH();
+    await p.locator('#lodsel').selectOption({ label: '요약(이름만)' });
+    await expect(world).toHaveClass(/lod-low/);
+    await expect.poll(edgeD, { message: '관계선이 노드 높이를 따라 다시 그려짐' }).not.toBe(d0);
+    await expect.poll(miniH, { message: '미니맵이 노드 높이를 따라 다시 그려짐' }).not.toBe(m0);
+    await p.locator('#lodsel').selectOption({ label: '표시: 자동' });
+    await zl(p).click();
+    await expect(world).not.toHaveClass(/lod-(mid|low)/);
     await p.locator('#zo').click();
     expect(await world.getAttribute('class'), '0.15초 전에는 그대로(전체)').not.toMatch(/lod-mid/);
     await expect(world).toHaveClass(/lod-mid/);
-    // 미니맵이 따라 다시 그려짐
-    await expect(p.locator('#cv-mini')).toBeVisible();
     await zl(p).click();
   });
 
@@ -678,7 +797,8 @@ test.describe('표시 단계 · 확대(182 ~ 184 · 223 ~ 225 · 230 · 231)', (
     await sel.selectOption({ label: '전체 속성' });
     await zoomSteps(p, 3, '-');
     await p.waitForTimeout(400);
-    await expect(world, '58%에서도 전체 속성').not.toHaveClass(/lod-/);
+    await expect(world, '58%에서도 전체 속성(lod-full 또는 클래스 없음)').not.toHaveClass(/lod-(mid|low)/);
+    await expect(attr(ent(p, '고객'), '쀍일반'), '전체 속성 — 일반 속성 보임').toBeVisible();
     await sel.selectOption({ label: '표시: 자동' });
     await expect(world, '자동 — 58%(7px) = 이름만').toHaveClass(/lod-low/);
     await zl(p).click();
@@ -800,13 +920,31 @@ test.describe('관계 만들기 · 관계선(185 · 189 · 191 ~ 194 · 196)', (
     const p = mod!;
     await openModel(p, area);
     await relTool(p, 'nonid');
+    // 부모 클릭 전 캔버스의 점선 요소 — 클릭으로 새로 생긴 선만 미리보기로 특정한다(TPG6B03-13)
+    const dashed = () =>
+      p.locator('#cv svg line, #cv svg path').evaluateAll((ls) =>
+        ls
+          .map((l, i) => ({ i, dash: (l.getAttribute('stroke-dasharray') ?? getComputedStyle(l).strokeDasharray ?? 'none') !== 'none' && !(l.closest('g[data-rel]')), b: l.getBoundingClientRect() }))
+          .filter((x) => x.dash)
+          .map((x) => ({ i: x.i, x: x.b.x, y: x.b.y, w: x.b.width, h: x.b.height })),
+      );
+    const before = (await dashed()).map((x) => x.i);
     await clickEnt(p, '고객');
     await expect(p.locator('#hint')).toHaveText('자식 엔터티를 클릭하세요 · 같은 엔터티를 누르면 재귀 관계 · Esc 취소');
     await expect(ent(p, '고객'), '부모가 표시됨').toHaveClass(/sel|src|from|parent/);
-    // 마우스까지 미리보기 점선
+    // 포인터를 두 곳으로 옮기면 새 점선의 끝이 포인터를 따라간다(시작은 부모 상자)
+    const pb = (await ent(p, '고객').boundingBox())!;
     const b = (await cv(p).boundingBox())!;
-    await p.mouse.move(b.x + 600, b.y + 500);
-    await expect(p.locator('#cv svg [stroke-dasharray], #cv .rel-preview, #cv .relpv'), '미리보기 점선').not.toHaveCount(0);
+    for (const [mx, my] of [[b.x + 700, b.y + 600], [b.x + 400, b.y + 750]] as const) {
+      await p.mouse.move(mx, my, { steps: 4 });
+      await expect
+        .poll(async () => {
+          const pv = (await dashed()).filter((x) => !before.includes(x.i));
+          // 점선 상자가 부모 상자 근처에서 시작해 포인터(±12px)까지 닿는다
+          return pv.some((x) => mx >= x.x - 12 && mx <= x.x + x.w + 12 && my >= x.y - 12 && my <= x.y + x.h + 12 && x.x <= pb.x + pb.width + 12 && x.y <= pb.y + pb.height + 12 && x.x + x.w >= pb.x - 12);
+        }, { message: `미리보기 점선이 부모에서 포인터(${Math.round(mx)},${Math.round(my)})까지` })
+        .toBe(true);
+    }
     await cvKey(p, 'Escape');
     await expect(p.locator('#hint')).toHaveCount(0);
   });
@@ -826,6 +964,9 @@ test.describe('관계 만들기 · 관계선(185 · 189 · 191 ~ 194 · 196)', (
     const fk = attr(ent(p, '주문'), '고객번호');
     await expect(fk).toContainText('(FK)');
     await expect(p.locator('#rel-name'), '관계 패널 열림').toBeVisible();
+    // 자식 FK = 필수(model.html 2953–2955 opt 'must' → FK NOT NULL)
+    await pick(p, '주문');
+    await expect(p.getByRole('checkbox', { name: '고객번호 필수' }), '자식 FK 필수').toBeChecked();
   });
 
   test('[BH-model-185] 관계 그리기 — 식별 실선 · 비식별 점선, 끝 모양은 관계 내용대로(자식 쪽 · 부모 쪽), 재귀는 고리', async () => {
@@ -838,26 +979,37 @@ test.describe('관계 만들기 · 관계선(185 · 189 · 191 ~ 194 · 196)', (
       await expect.poll(async () => (id = (await ids()).find((x) => !before.includes(x)) ?? '')).not.toBe('');
       return p.locator(`g[data-rel="${id}"] path.rel-path`);
     };
+    // 끝 표식 = 관계 내용(model.html 717–721): 부모 쪽 = 반드시 m-one · 없어도 됨 m-one0, 자식 쪽 = 0개 이상 m-many0 · 정확히 1개 m-one
+    const ends = async (path: Locator) => ({ start: (await path.getAttribute('marker-start')) ?? '', end: (await path.getAttribute('marker-end')) ?? '' });
     const b0 = await ids();
     await link(p, 'nonid', '고객', '쀍재고');
     const nonid = await added(b0);
     await expect(nonid, '비식별 = 점선').toHaveClass(/\bdash\b/);
-    const ns = await nonid.getAttribute('data-start'), ne = await nonid.getAttribute('data-end');
-    expect(ns && ne, '양 끝 표식').toBeTruthy();
-    expect(ns, '부모 쪽(반드시) · 자식 쪽(0개 이상) 표식이 다름').not.toBe(ne);
+    const e1 = await ends(nonid);
+    expect.soft(e1.start, '1:N 비식별 — 부모 쪽 = 반드시(정확히 1)').toBe('url(#m-one)');
+    expect.soft(e1.end, '1:N 비식별 — 자식 쪽 = 0개 이상').toBe('url(#m-many0)');
     const b1 = await ids();
     await link(p, 'id', '부서', '쀍재고');
     const id = await added(b1);
     await expect(id, '식별 = 실선').not.toHaveClass(/\bdash\b/);
-    const n0 = (await ids()).length - 2;
-    // 재귀 — 같은 엔터티의 양 끝이 고리(곧은 선이 아님)
+    // 1:1 — 자식 쪽 = 정확히 1
+    const b2 = await ids();
+    await link(p, 'one', '사원', '쀍재고');
+    const one = await added(b2);
+    const e3 = await ends(one);
+    expect.soft(e3.start, '1:1 — 부모 쪽 = 반드시').toBe('url(#m-one)');
+    expect.soft(e3.end, '1:1 — 자식 쪽 = 정확히 1').toBe('url(#m-one)');
+    // 재귀 — 부모 없어도 됨(m-one0) · 양 끝이 고리(곧은 선이 아님)
+    const b3 = await ids();
     await link(p, 'nonid', '고객', '고객');
     const dw = p.locator('#dw');
     await expect(dw).toBeVisible();
     await dw.locator('[data-ok]').click();
-    await expect(edges(p)).toHaveCount(n0 + 3, { timeout: 15_000 });
-    const ds = await p.locator('g[data-rel] path.rel-path').evaluateAll((ps) => ps.map((x) => x.getAttribute('d') ?? ''));
-    expect(ds.some((d) => /H.*V/.test(d) && !d.includes('L')), `재귀 = 고리 모양(꺾인 경로) — ${ds.join(' / ')}`).toBe(true);
+    const rec = await added(b3);
+    const e4 = await ends(rec);
+    expect.soft(e4.start, '재귀 — 부모 쪽 = 없어도 됨').toBe('url(#m-one0)');
+    expect.soft(e4.end, '재귀 — 자식 쪽 = 0개 이상').toBe('url(#m-many0)');
+    expect((await rec.getAttribute('d')) ?? '', '재귀 = 고리 모양(꺾인 경로)').toMatch(/^M[^L]*H[^L]*V/);
   });
 
   test('[BH-model-193][BH-model-185] 1:N 식별 → FK가 자식 식별자(PK)에 · 자식의 식별 관계 손자까지 FK가 이어짐 · 식별 = 실선', async () => {
@@ -867,13 +1019,33 @@ test.describe('관계 만들기 · 관계선(185 · 189 · 191 ~ 194 · 196)', (
     await p.waitForTimeout(800); // 관계선은 노드 크기를 잰 뒤 그려진다
     const solid = edges(p).filter({ has: p.locator('path.rel-path:not(.dash)') });
     const s0 = await solid.count();
+    // 준비 ① 자식(사원)의 재귀 관계(상위사원번호) ② 손자(가족)와의 식별 관계 ③ 손자에 같은 이름(부서코드) 속성 — 내려가는 길의 이름 충돌
+    await link(p, 'nonid', '사원', '사원');
+    const dw = p.locator('#dw');
+    await expect(dw).toBeVisible();
+    await dw.locator('[data-ok]').click();
+    await expect(dw).toHaveCount(0);
     await link(p, 'id', '사원', '가족');
     await expect(toast(p, '사원 → 가족 관계 · FK 1개 추가 (자식 식별자)')).toBeVisible({ timeout: 15_000 });
+    await pick(p, '가족');
+    await cvKey(p, 'Enter');
+    await typeAttr(p, '부서코드', { shift: true });
+    await expect(attr(ent(p, '가족'), '부서코드')).toHaveCount(1, { timeout: 15_000 });
+    await closeAttrIn(p);
+    const famBefore = await ent(p, '가족').locator('.ar[data-a]').count();
+    // 1:N 식별 부서 → 사원 — 손자 쪽 이름 충돌이 해소 창에 함께 나온다
     await link(p, 'id', '부서', '사원');
-    await expect(toast(p, /부서 → 사원 관계 · FK \d+개 추가 \(자식 식별자\)/)).toBeVisible({ timeout: 15_000 });
+    await expect(dw, '내려가는 길에서 이름이 겹침 → 해소 창').toBeVisible();
+    await expect(dw.locator('.dw-row').filter({ hasText: '가족' }), '해소 창에 손자(가족)의 충돌 행').not.toHaveCount(0);
+    await dw.locator('[data-ok]').click();
+    await expect(dw).toHaveCount(0);
+    await expect(toast(p, /부서 → 사원 관계 · FK \d+개.*\(자식 식별자\)/)).toBeVisible({ timeout: 15_000 });
     await expect(ent(p, '사원').locator('.pk'), '자식 식별자에 부서코드').toContainText('부서코드 (FK)');
-    await expect(ent(p, '가족').locator('.pk'), '손자 식별자까지 부서코드').toContainText('부서코드 (FK)');
-    await expect(solid, '식별 = 실선(새 관계 2개)').toHaveCount(s0 + 2);
+    await expect(ent(p, '가족').locator('.pk'), '손자 식별자까지 부서코드').toContainText('부서코드');
+    expect(await ent(p, '가족').locator('.ar[data-a]').count(), '손자는 충돌 속성을 해소한 대로(행 수 그대로 또는 새 이름 1개)').toBeLessThanOrEqual(famBefore + 1);
+    // 자식의 재귀 관계로도 키가 이어진다 — 사원에 부서코드를 담은 FK가 PK 말고 하나 더(재귀 쪽)
+    await expect(ent(p, '사원').locator('.ar[data-a]').filter({ hasText: /부서코드.*\(FK\)/ }), '재귀 관계로 전파된 부서코드 FK 포함 2개').toHaveCount(2);
+    await expect(solid, '식별 = 실선(새 식별 관계 2개)').toHaveCount(s0 + 2);
   });
 
   test('[BH-model-194] 1:1 → 자식 FK 컬럼에 1:1 보장 UK', async () => {
@@ -883,6 +1055,31 @@ test.describe('관계 만들기 · 관계선(185 · 189 · 191 ~ 194 · 196)', (
     // 쀍상품에는 PK가 없다 — FK(주문번호)는 자식 PK가 아니므로 UK가 붙는다
     await expect(toast(p, /주문 → 쀍상품 관계 · FK 1개 추가.* · 1:1 보장 UK/)).toBeVisible({ timeout: 15_000 });
     await expect(attr(ent(p, '쀍상품'), '주문번호')).toContainText('(FK)');
+    // 저장된 UK의 컬럼(model.html 2964–2965 syncUk) — 물리 보기 · 제약 · 인덱스 탭
+    const consOf = async (name: string) => {
+      const P = p.locator('#lp button[data-v="P"]');
+      await expect(P).toBeEnabled({ timeout: 15_000 });
+      await P.click();
+      await pick(p, name);
+      await p.getByRole('tab', { name: '제약·인덱스' }).click();
+      const rows = await p.locator('#cons tbody tr').evaluateAll((rs) => rs.map((r) => ({ kind: r.getAttribute('data-kind') ?? '', cols: r.querySelectorAll('td')[2]?.textContent?.trim() ?? '' })));
+      await p.locator('#lp button[data-v="L"]').click();
+      return rows;
+    };
+    const c1 = await consOf('쀍상품');
+    expect.soft(c1.filter((r) => r.kind === 'UK').map((r) => r.cols), '쀍상품 UK = FK 컬럼(ORDR_NO)').toContain('ORDR_NO');
+    // 자식 PK가 정확히 FK 컬럼이면 UK를 붙이지 않음 — 자식 PK = 주문번호(같은 이름 → 기존 속성을 FK로)
+    if (!(await ent(p, '쀍상품2').count())) await draw(p, { name: '쀍상품2', x: 880, y: 760, pk: { name: '주문번호', term: true } });
+    await link(p, 'one', '주문', '쀍상품2');
+    const dw = p.locator('#dw');
+    await expect(dw).toBeVisible();
+    await dw.locator('.dw-opt').filter({ hasText: '기존 속성을 FK로 사용' }).locator('input[type="radio"]').check();
+    await dw.locator('[data-ok]').click();
+    const t2 = toast(p, /주문 → 쀍상품2 관계 · FK 1개/);
+    await expect(t2).toBeVisible({ timeout: 15_000 });
+    await expect.soft(t2, 'PK가 이미 유일 — ‘1:1 보장 UK’ 없음').not.toContainText('1:1 보장 UK');
+    const c2 = await consOf('쀍상품2');
+    expect.soft(c2.filter((r) => r.kind === 'UK'), '쀍상품2 — UK 없음').toHaveLength(0);
   });
 
   test('[BH-model-196] 부모에 식별자가 없을 때 → 관계만 · FK 대기 토스트 + [실행 취소] · [식별자 지정]', async () => {
@@ -1446,6 +1643,23 @@ test.describe('캔버스 키보드(220 ~ 222 · 226 · 227 · 229)', () => {
     await expect(p.locator('#grid')).toBeVisible();
     await p.locator('#grid').press('Escape');
     await expect(p.locator('#grid'), '표 보기 닫힘').toHaveCount(0);
+    // 중복 해소 창이 열려 있으면 Esc = 그 창의 취소(연결 취소 — model.html 1977). 재귀로 역할명 창을 연다
+    await link(p, 'nonid', '고객', '고객');
+    const dw = p.locator('#dw');
+    await expect(dw).toBeVisible();
+    const n0 = await edges(p).count();
+    await cvKey(p, 'Escape');
+    await expect(dw, '해소 창 닫힘').toHaveCount(0);
+    await expect(toast(p, '연결을 취소했습니다 — 모델은 그대로입니다'), '그 창의 취소로 처리').toBeVisible();
+    await expect(edges(p), '관계 없음').toHaveCount(n0);
+    // 내보내기 메뉴(머리 [내보내기] — model.html 35 · 1978 expmenu) — Esc로 닫힘
+    const exp = p.getByRole('button', { name: /^내보내기/ });
+    await expect(exp, '머리 [내보내기] 단추').toHaveCount(1);
+    await exp.click();
+    const menu = p.locator('.menu, [role="menu"], [role="dialog"]').filter({ hasText: /PNG/ });
+    await expect(menu, '내보내기 메뉴 열림').toBeVisible();
+    await cvKey(p, 'Escape');
+    await expect(menu, '내보내기 메뉴 Esc로 닫힘').toBeHidden();
   });
 
   test('[BH-model-227] Ctrl+F → 표 보기를 열고 찾기 칸에 포커스', async () => {
@@ -1486,32 +1700,27 @@ test.describe('캔버스 키보드(220 ~ 222 · 226 · 227 · 229)', () => {
 
 /* ═════════ 10. 엔터티 용어 신청 중 표시(181) ═════════ */
 test.describe('엔터티 용어 신청 중인 엔터티(181)', () => {
-  const NAME = '쀍신청엔터티';
+  // 사전 단어로만 이뤄진 이름(지난 회차 ‘쀍신청엔터티’는 미등록 단어 검사로 바구니에 담기지 않음)
+  const NAME = '배송';
   let area = '';
   test.beforeAll(async () => {
     test.setTimeout(180_000);
-    // tmod가 사전 바구니로 엔터티 용어를 신청(화면) — 결재 진행 중 = 신청 중
+    // tmod가 사전 바구니로 엔터티 용어를 신청(화면) — 결재 진행 중 = 신청 중(승인하지 않음)
     const p = mod!;
-    await p.goto('/dictionary');
-    const panel = p.getByRole('complementary', { name: '바구니 · 신청하기' });
-    if (!(await panel.isVisible())) await p.locator('#b-req').click();
-    await expect(panel).toBeVisible();
-    if (await panel.locator('.rq-form[data-rq="entity"]').isHidden()) await panel.locator('[data-rq="entity"].chip').click();
-    await p.locator('#en-name').fill(NAME);
-    await p.locator('#en-abbr').fill('XQ_REQ_ENT');
-    await p.locator('#add-entity').click();
-    await expect(p.locator('#q-body tr[data-key]').filter({ hasText: NAME })).toHaveCount(1);
-    await submitBasket(p, 'G6B03 엔터티 용어 신청 중 표시 확인');
+    await requestEntityTerm(p, NAME, 'DLVR', 'G6B03 엔터티 용어 신청 중 표시 확인');
     area = await mkArea('G6B03 신청중');
     await openModel(p, area);
     await draw(p, { name: NAME, x: 150, y: 140 });
     await savedServer(p);
   });
 
-  test('[BH-model-181] 엔터티 용어 신청 중인 엔터티 → 머리에 조합 색 점(툴팁 ‘엔터티 용어 신청 중’)', async () => {
+  test('[BH-model-181] 엔터티 용어 신청 중인 엔터티 → 머리에 조합 색 점(툴팁 ‘엔터티 용어 신청 중’ — model.html 597 dot-i s-comb)', async () => {
     const p = mod!;
     await openModel(p, area);
-    await expect(ent(p, NAME).locator('.nh [title="엔터티 용어 신청 중"]')).toHaveCount(1);
+    const dot = ent(p, NAME).locator('.nh [title="엔터티 용어 신청 중"]');
+    await expect(dot, '툴팁 ‘엔터티 용어 신청 중’인 점').toHaveCount(1);
+    // 조합 상태 색 — 같은 화면의 ‘조합’ 상태 표시와 같은 색 계열(목업 s-comb)
+    await expect(dot, '조합 상태 점').toHaveClass(/comb/);
   });
 });
 
@@ -1541,17 +1750,16 @@ test.describe('확정 직전 실행 시점 확인(174)', () => {
     // 입력하는 사이 실행 시점 조건이 바뀜 — tadm이 tmod 사용 중지(열린 세션 회수)
     const r = await adm!.post('/api/v1/users/tmod/stop', { headers: { 'idempotency-key': randomUUID() }, data: { why: 'G6B03 실행 시점 확인 시험' } });
     expect(r.status(), `사용 중지 — ${await r.text()}`).toBe(200);
-    const why = p.locator('#toasts .toast').filter({ hasText: /권한|세션|로그인/ });
-    // 끊김이 화면에 닿을 때까지(collab 연결 종료 알림)
-    await expect(p.locator('#savest')).not.toContainText('저장됨(서버)', { timeout: 30_000 });
+    const why = p.locator('#toasts .toast').filter({ hasText: /권한|세션|로그인|편집할 수 없|조회/ });
+    // 회수가 화면에 닿을 시간(collab 연결 종료 알림) — 여기서 통과 여부를 정하지 않는다
+    await p.waitForTimeout(15_000);
+    // 입력 칸이 먼저 사라지는 경로로 통과하지 않는다(TPG6B03-06): 확정 동작 직전까지 입력은 열려 있어야 한다(model.html 1683 — 확정 직전에 다시 확인)
+    await expect(attrIn(p), '확정 직전까지 입력 칸이 열려 있음').toBeVisible();
+    await expect(attrIn(p)).toHaveValue('쀍확정직전');
     const n0 = await why.count();
-    if (await attrIn(p).count()) {
-      await attrIn(p).press('Enter');
-      await expect(why, '확정 순간 이유 토스트').toHaveCount(n0 + 1, { timeout: 10_000 });
-    } else {
-      await expect(why, '이유 토스트').not.toHaveCount(0);
-    }
-    await expect(attrIn(p)).toHaveCount(0);
+    await attrIn(p).press('Enter');
+    await expect(why, '확정 순간 이유 토스트(새로)').toHaveCount(n0 + 1, { timeout: 10_000 });
+    await expect(attrIn(p), '입력을 되돌림').toHaveCount(0);
     await expect(attr(e, '쀍확정직전'), '새 행은 삭제(속성이 생기지 않음)').toHaveCount(0);
   });
 });
