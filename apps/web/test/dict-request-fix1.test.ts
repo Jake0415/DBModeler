@@ -197,6 +197,8 @@ describe('[TP2204-08] 일괄 대상 제한', () => {
 });
 
 describe('[TP2204-09] 바구니 표 편집', () => {
+  // 고칠 행의 원래 값은 사전의 지금 값(목업 loadBasket — editRowOf(사전 항목)에 바구니의 바뀐 값을 얹는다)
+  const ORIG_DESC = '고객을 구별하는 번호';
   it('[TP2204-09][SC-11][BH-dict-grid-082][BH-dict-grid-084] 신규 행 삭제는 바구니에서도 빠지고, 변경 행을 고치면 바구니 변경값이 바뀐다', async () => {
     writeBasket(
       localStorage,
@@ -208,18 +210,21 @@ describe('[TP2204-09] 바구니 표 편집', () => {
       new Date(),
     );
     page('/dict-grid?mode=basket');
-    await screen.findByText(/바구니의 추가 항목 2건/);
-    fireEvent.click(screen.getByRole('button', { name: '2행 삭제' }));
-    fireEvent.click(screen.getByRole('button', { name: /변경 항목/ }));
-    fireEvent.change(screen.getByLabelText('고객 설명'), { target: { value: '고객님' } });
+    await screen.findByText(/바구니 3건을 표로 열었습니다/);
+    fireEvent.click(screen.getAllByRole('button', { name: '행 삭제' })[1]!);
+    fireEvent.click(screen.getByRole('button', { name: '변경 항목 1' }));
+    fireEvent.change(await screen.findByLabelText('설명 1행'), { target: { value: '고객님' } });
     fireEvent.click($('#b-send')!);
     await waitFor(() => expect(readBasket(localStorage, 'tmod').items.map((x) => x.key).sort()).toEqual(['k1', 'k3']));
-    expect(readBasket(localStorage, 'tmod').items.find((x) => x.key === 'k3')!.chg).toEqual({ 설명: ['사람', '고객님'] });
+    expect(readBasket(localStorage, 'tmod').items.find((x) => x.key === 'k3')!.chg).toEqual({ 설명: [ORIG_DESC, '고객님'] });
   });
   it('[TP2204-09][SC-11][BH-dict-grid-084] 변경 행의 바꾼 값을 원래대로 돌리면 바구니에서 빠진다', async () => {
     writeBasket(localStorage, 'tmod', { ...EMPTY_BASKET, items: [{ key: 'k3', kind: 'word', op: 'change', id: 'W-1', ver: 2, name: '고객', abbr: 'CUST', chg: { 설명: ['사람', '손님'] } }] }, new Date());
     page('/dict-grid?mode=basket');
-    fireEvent.change(await screen.findByLabelText('고객 설명'), { target: { value: '사람' } });
+    await screen.findByText(/바구니 1건을 표로 열었습니다/);
+    expect($('#bview [data-v="edit"]')!.getAttribute('aria-pressed')).toBe('true');
+    fireEvent.change(await screen.findByLabelText('설명 1행'), { target: { value: ORIG_DESC } });
+    await waitFor(() => expect($('#gb td.c-st')!.textContent).toBe('변경 없음'));
     fireEvent.click($('#b-send')!);
     await waitFor(() => expect(readBasket(localStorage, 'tmod').items).toEqual([]));
   });
