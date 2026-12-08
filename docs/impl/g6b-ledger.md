@@ -11,6 +11,7 @@
 | G6B08 | BH-dictionary-113 · 107 | 조사 표기(은/는 · 로/(으)로) 차이는 followups(낮음) |
 | G6B01 | BH-model-060 ~ 062 · 057 · 001 | D-070(다음 버전 명시 시작 · 신청 역할 없음 흐리게 · 모르는 영역 → 첫 영역) |
 | G6B01 | BH-model-015 · 016 · 030 · 032 | D-070 제외 · 단위 몫 |
+| G6B01 | BH-model-014 | 결과 토스트 기대 = standardize.html 463(실제 적용 화면) — model.html 2789는 sessionStorage 구조(D-070 015 · 016과 같은 구조 차이) |
 | G6B02 | BH-model-104 | 제외 — 목업 자체가 Alt+1/2를 논리/물리 전환과 트리 [모델 · 사전] 탭에 겹쳐 묶음(app.js 3488, 행 문장 ‘목업에서 확인 필요’) → UX followup |
 | G6B02 | BH-model-127 | 구현 유지(sys=코드가 이름보다 안정) — 목업 2880 정정은 UX followup(낮음) |
 | G6B02 | BH-model-092 | 실패로 유지 — 602m이 RelationSnap.xg를 넣어 계약 공백이 풀림 → FE 수정 대상 |
@@ -53,6 +54,7 @@
 | G6B01 | BH-model-057 | FE — 신청 역할 없음 [확정 신청] 흐리게 + 이유(D-070 2 · F-014) | 미정 |
 | G6B01 | BH-model-060 ~ 062 | BE · FE — 확정 때 다음 버전 자동 생성 제거 · [v<n+1> 작업 시작](D-070 1) | 미정 |
 | G6B01 | BH-model-041 | FE — 가져오기 화면 ‘기존 업무 영역에 추가’ · [취소] 복귀(import.html 48 · 72 ~ 74) — import.html 단계 배정 확인(P5 W2이면 P5로) | 미정 |
+| G6B01 | BH-model-070 · 071 · 076 | FE — [사전] 탭 클릭 시 #dict-q 포커스 · 검색은 용어명 또는 약어로만(‘경도’가 ‘번호’에 걸림 — FE/BE 범위) · 끌어 놓은 속성에 용어 도메인 타입(addTerm ‘타입 미정’) | 미정 |
 | G6B02 | BH-model-137 · 140 · 117 · 119 · 120 · 157 ~ 159(+ B03 같은 원인) | FE **우선** — 캔버스 노드 pointer-events:none(elementsSelectable · nodesDraggable false 추정)로 엔터티 클릭 · 머리 끌기 · 제목 두 번 클릭 불가(Canvas.tsx) | 미정 |
 | G6B02 | BH-model-083 | FE — 이미 사전에 있는 이름 [바구니에 담기] → 안내(목업 233) | 미정 |
 | G6B02 | BH-model-092 | FE — 관계 종류 메뉴 ‘배타 관계 묶기’(목업 85 · 1645, model-doc xg) | 미정 |
