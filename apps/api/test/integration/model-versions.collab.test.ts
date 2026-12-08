@@ -229,4 +229,37 @@ describe('통합: 확정 신청 ↔ 실제 collab 고정 서버(T-P2-602 · D-05
     expect([await count(SNAP, a), await count(D, a)]).toEqual([1, 1]);
     expect(await verRow(a)).toMatchObject({ state: 'review', freezeKey: null });
   });
+
+  it('[TP2602-R3-01] 이어받기 → freeze 성공 → 고정 기록 트랜잭션 실패 → 이 시도가 가진 DB 칸(새 키)을 비움 · collab 편집 잠금 풀림 · 다른 키 신청 201', async () => {
+    const a = await mkArea('연동-이어받기-기록실패');
+    const seq = await seed(a);
+    const key = `k-${randomUUID()}`;
+    const old = freezeKeyOf('tmod', key, 'dead-attempt');
+    // 이전 시도: collab 고정(RPC) + API 고정 칸 기록 — 그 뒤 중단
+    const f = await rpc('freeze', { areaId: a, ver: 1, key: old, by: 'tmod' });
+    expect(f.ok).toBe(true);
+    const fz = f as Extract<RpcReply, { ok: true }>;
+    const at = new Date(fz.at);
+    await pg.owner.db.update(MV).set({ frozenSeq: fz.seq, frozenHash: fz.hash, frozenAt: at, frozenBy: 'tmod', freezeKey: old, freezeExpiresAt: new Date(at.getTime() + 600_000) })
+      .where(and(eq(MV.areaId, a), eq(MV.ver, 1)));
+    const b = await body(a, seq);
+    // 이어받기(set "freeze_key")는 지나가고, 고정 기록(set "frozen_seq" …)만 실패시킨다
+    const hook = api.interleave('before', /update "model"[.]"model_versions" set "frozen_seq"/i, async () => { throw new Error('기록 트랜잭션 실패(시험)'); });
+    const r = await submit('tmod', a, b, key);
+    hook.off();
+    expect(hook.fired).toBe(true);
+    expect(r.status, JSON.stringify(r.body)).toBe(500);
+    const c = of(a);
+    // freeze(새 키) 성공 → DB 칸 비움(NOTIFY unfrozen) → unfreeze(cancelled, 새 키). collab이 NOTIFY를 먼저 반영하면 not_frozen(이미 풀림)
+    expect(c.map((x) => [x.op, x.reason ?? null])).toEqual([['freeze', null], ['unfreeze', 'cancelled']]);
+    expect(c[0]!.reply?.ok).toBe(true);
+    expect(c[0]!.key.startsWith(freezeOwnerOf('tmod', key)) && c[0]!.key !== old).toBe(true);
+    expect(c[1]!.key).toBe(c[0]!.key);
+    expect([true, 'not_frozen']).toContain(c[1]!.reply?.ok === true ? true : (c[1]!.reply as { reason: string }).reason);
+    expect(await verRow(a)).toMatchObject({ state: 'edit', frozenSeq: null, freezeKey: null });
+    expect(await collabFree(a)).toBe(true);
+    const r2 = await submit('tmod', a, await body(a, seq));
+    expect(r2.status, JSON.stringify(r2.body)).toBe(201);
+    expect(await verRow(a)).toMatchObject({ state: 'review', freezeKey: null });
+  });
 });

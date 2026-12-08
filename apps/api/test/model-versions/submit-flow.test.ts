@@ -6,7 +6,7 @@ import { runSubmit, type SubmitSteps } from '../../src/model-versions/submit-flo
 
 /*
  * T-P2-602 — 확정 신청 순서 상태 머신(submit-flow.ts) 단위 시험. 가짜 단계로 실패 지점마다:
- *  - unfreeze 이유(cancelled · check_failed · commit_failed)가 정확히 한 번, DB 칸 비움(release)이 그 앞에 정확히 한 번(③ 뒤 실패만)
+ *  - unfreeze 이유(cancelled · check_failed · commit_failed)가 정확히 한 번, DB 칸 비움(release)이 그 앞에 정확히 한 번(③ 고정 칸 기록 실패부터 — TP2602-R3-01)
  *  - RPC(freeze · unfreeze)를 부를 때 열린 트랜잭션 수 0(record · commit · release가 각자 짧은 트랜잭션 — F-422)
  *  - 응답 오류 코드 · detail
  */
@@ -94,11 +94,25 @@ describe('[ARCH-13.1] 확정 신청 순서(고정 → 검증 → 커밋)', () =>
     }
   });
 
-  it('[D-040] 고정 칸 기록 실패(그사이 상태 바뀜 · 다른 키) → 원래 오류 + unfreeze(cancelled) 한 번 · DB 칸 비움 없음', async () => {
-    const h = harness({ record: async () => { throw fail('CONFLICT_FROZEN'); } });
-    expect((await codeOf(runSubmit(h.steps))).code).toBe('CONFLICT_FROZEN');
+  it('[D-040][TP2602-R3-01] 고정 칸 기록 실패(그사이 상태 바뀜 · 기록 트랜잭션 오류) → 원래 오류 · release(cancelled) → unfreeze(cancelled) 순서로 한 번씩 · RPC 때 열린 트랜잭션 0', async () => {
+    const h = harness({ record: async () => { throw fail('CONFLICT_STALE_REVISION'); } });
+    expect((await codeOf(runSubmit(h.steps))).code).toBe('CONFLICT_STALE_REVISION');
+    expect(h.ev.slice(-3)).toEqual(['release(cancelled):begin', 'release(cancelled):end', 'unfreeze(cancelled)']);
+    expect(h.releases()).toEqual(['release(cancelled):begin']);
     expect(h.unfreezes()).toEqual(['unfreeze(cancelled)']);
-    expect(h.releases()).toEqual([]);
+    expect(h.rpcTx).toEqual([0, 0]);
+    // AppError가 아닌 오류(연결 끊김 등)도 그대로 던지고 같은 해제
+    const boom = new Error('기록 트랜잭션 실패');
+    const g = harness({ record: async () => { throw boom; } });
+    await expect(runSubmit(g.steps)).rejects.toBe(boom);
+    expect([g.releases(), g.unfreezes()]).toEqual([['release(cancelled):begin'], ['unfreeze(cancelled)']]);
+  });
+
+  it('[TP2602-R3-01] 고정 칸 기록 실패인데 DB 칸이 다른 시도 것(release taken) → 원래 오류 · unfreeze 보내지 않음', async () => {
+    const h = harness({ record: async () => { throw fail('CONFLICT_FROZEN'); }, release: async () => 'taken' });
+    expect((await codeOf(runSubmit(h.steps))).code).toBe('CONFLICT_FROZEN');
+    expect(h.releases()).toEqual(['release(cancelled):begin']);
+    expect(h.unfreezes()).toEqual([]);
   });
 
   it('[D-040] 고정 순번 > expectedSeq → 409 STALE(detail.frozenSeq) · release → unfreeze(cancelled) 순서로 한 번씩', async () => {

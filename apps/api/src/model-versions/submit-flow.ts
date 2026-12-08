@@ -10,7 +10,8 @@ import { CollabRpcError } from './collab-rpc.client.js';
  *  - 트랜잭션을 연 채 RPC를 부르지 않는다(F-422): freeze · unfreeze는 단계 함수 밖(이 함수)에서만, record · release · commit은 각자 짧은 트랜잭션.
  *  - ③ 뒤 실패는 정확히 한 번 release(DB 고정 칸 비움 + NOTIFY unfrozen + 감사) → unfreeze(같은 이유) 순서. DB가 근거(D-040 ①)라 DB를 먼저 비운다.
  *  - ② 전송 실패(시간 초과 · 연결 · 모양)는 collab에서 고정이 걸렸을 수 있어 unfreeze(cancelled)를 한 번 보내고 503. 거부(frozen_other_key · not_edit · not_found)는 고정이 없으니 해제 없이 409 · 404.
- *  - ③ 실패(그사이 상태가 바뀜 · 다른 키가 칸을 차지)는 DB 칸이 없으니 unfreeze(cancelled)만.
+ *  - ③ 실패(그사이 상태가 바뀜 · 다른 키가 칸을 차지 · 기록 트랜잭션 오류)도 release(cancelled) → unfreeze(cancelled) — 이어받기(F-548)가 ② 앞에서 칸을 이미
+ *    이 시도 키로 바꿔 두었을 수 있다(TP2602-R3-01). release는 조건부(freeze_key = 내 키)라 칸이 비었으면 비울 것이 없고, 다른 시도 것('taken')이면 unfreeze도 보내지 않는다.
  * 이유 표: 고정 순번 > expectedSeq → cancelled · 해시 불일치 · 문서 읽기 실패 · 커밋 실패 → commit_failed · 막음 > 0 · 표준 판정 못 함 → check_failed.
  */
 
@@ -21,7 +22,7 @@ export interface SubmitCheck { detail: ModelCheckBlockedDetail; stdJudged: boole
 export interface SubmitSteps<P extends SubmitPre, B extends SubmitBuilt, C extends SubmitCheck> {
   pre(): Promise<P>;
   freeze(pre: P): Promise<ModelFreezeResult>;
-  /** 고정 칸 기록 — 던지면(AppError) DB 칸은 없다 */
+  /** 고정 칸 기록 — 던지면 이 트랜잭션은 칸을 쓰지 않았다(이어받기로 미리 바꾼 칸은 남을 수 있어 runSubmit이 release한다) */
   record(pre: P, f: ModelFreezeResult): Promise<void>;
   build(pre: P, f: ModelFreezeResult): Promise<B>;
   check(pre: P, f: ModelFreezeResult, built: B): Promise<C>;
@@ -65,16 +66,16 @@ export async function runSubmit<P extends SubmitPre, B extends SubmitBuilt, C ex
     await s.unfreeze(pre, 'cancelled');
     throw e;
   }
-  try {
-    await s.record(pre, f);
-  } catch (e) {
-    await s.unfreeze(pre, 'cancelled');
-    throw e;
-  }
   const abort = async (reason: ModelUnfreezeReason, err: unknown): Promise<never> => {
     if ((await s.release(pre, reason, err)) !== 'taken') await s.unfreeze(pre, reason);
     throw err;
   };
+  try {
+    await s.record(pre, f);
+  } catch (e) {
+    // 이어받은 칸(이 시도 키)이 남지 않게 — 어떤 실패에서도 이 시도가 가진 DB 칸을 조건부로 비운다(D-040 ① · TP2602-R3-01)
+    return abort('cancelled', e);
+  }
   if (f.seq > pre.expectedSeq) return abort('cancelled', fail('CONFLICT_STALE_REVISION', undefined, { detail: { frozenSeq: f.seq } }));
   let built: B;
   try {
