@@ -331,13 +331,14 @@ describe('권한별 화면', () => {
 describe('띠', () => {
   it('[BH-standardize-050][BH-standardize-051] ?e=&a= — 그 행 강조 · 필터에 가려지면 전체 · 맥락 띠 · [모델에서 보기] = focus', async () => {
     await open('/standardize?area=a1&f=req&e=E1&a=at1');
-    expect($('#chips .chip.on').textContent).toBe('전체 8');
-    expect(trOf('at1').className).toContain('thl');
-    expect($('#ctx-t').textContent).toBe('모델의 고객기본.고객번호에서 왔습니다 — 해당 행 1개를 표시했습니다.');
+    // F-618: 필터 풀기(req → 전체) · 행 강조는 첫 그리기 뒤에 바뀐다 — 부하 때 흔들리지 않게 칩 · 강조가 맞춰질 때까지 기다린다
+    await waitFor(() => expect($('#chips .chip.on').textContent).toBe('전체 8'));
+    await waitFor(() => expect(trOf('at1').className).toContain('thl'));
+    await waitFor(() => expect($('#ctx-t').textContent).toBe('모델의 고객기본.고객번호에서 왔습니다 — 해당 행 1개를 표시했습니다.'));
     expect($('#ctx-back').getAttribute('href')).toBe('/model?area=a1&focus=E1');
     cleanup();
     await open('/standardize?area=a1&e=E9&from=ddl');
-    expect($('#ctx-t').textContent).toBe('모델에서 고른 엔터티를 찾지 못했습니다 — 전체 목록을 보여 줍니다.');
+    await waitFor(() => expect($('#ctx-t').textContent).toBe('모델에서 고른 엔터티를 찾지 못했습니다 — 전체 목록을 보여 줍니다.'));
   });
   it('[BH-standardize-006][BH-import-excel-074] ?from=import&imp= — 서버 가져오기 요약 띠(행은 거르지 않음)', async () => {
     const { f } = await open('/standardize?area=a1&from=import&imp=3e9f5d41-9a4c-4c6d-8d84-5ca04f2a7e43', 'tmodin', (x) => {
