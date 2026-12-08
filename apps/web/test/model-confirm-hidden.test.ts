@@ -212,7 +212,7 @@ describe('열람 거부(review-hidden) → 화면(T-P2-604f 수정 1)', () => {
 });
 
 describe('막힘 해제는 서버에서 새로 받은 목록으로만(T-P2-604f 수정 3 · TP2604f-R2-01)', () => {
-  it('[TP2604f-R2-01][D-066] 다른 탭이 이전 edit 목록 캐시를 가진 채 다시 들어와도 서버 응답 전에는 풀지 않음 · 응답이 review면 계속 막힘 · edit(반려)이면 그때 풀림', async () => {
+  it('[TP2604f-R2-01][TP2604f-R4-01][F-640][D-066] 다른 탭이 이전 edit 목록 캐시를 가진 채 다시 들어와도 서버 응답 전에는 풀지 않음 · 응답이 review면 계속 막힘 · edit(반려)이면 그때 풀림', async () => {
     let srv: FakeServer | null = null;
     const factory: LinkFactory = ({ name, feed }) => {
       srv ??= new FakeServer(name, (d) => Y.applyUpdate(d, Y.encodeStateAsUpdate(fromSnapshot(subSnap()))));
@@ -238,11 +238,20 @@ describe('막힘 해제는 서버에서 새로 받은 목록으로만(T-P2-604f 
     let listDone = 0;
     /** 목록 요청의 Cache-Control — 해제 판정 요청만 브라우저 HTTP 캐시를 거치지 않음(no-store) */
     const listCache: string[] = [];
+    let holdNoStore: ReturnType<typeof deferred> | null = null;
+    /** 붙잡힌 캐시 우회 요청의 Cache-Control */
+    const heldNoStore: string[] = [];
     const responder: Responder = async (url, init) => {
       const p = new URL(url, 'http://x').pathname;
       if (p === `/api/v1/areas/${AREA}/versions`) {
-        listCache.push(new Headers(init?.headers).get('cache-control') ?? '');
+        const cc = new Headers(init?.headers).get('cache-control') ?? '';
+        listCache.push(cc);
         if (hold) await hold.promise;
+        // F-640: 캐시 우회(no-store) 요청만 붙잡기 — 해제를 일으킨 응답이 어느 요청의 것인지 가르려고
+        if (holdNoStore && cc.includes('no-store')) {
+          heldNoStore.push(cc);
+          await holdNoStore.promise;
+        }
         const r = await fv.responder(url, init);
         listDone += 1;
         return r;
@@ -283,8 +292,24 @@ describe('막힘 해제는 서버에서 새로 받은 목록으로만(T-P2-604f 
     expect($('#rec-cmp')).toBeNull();
     // ③ 반려 — 서버 응답이 같은 버전 edit이면 그때 풀려 사본이 다시 읽힘(공유 표식도 지워져 새로 연 탭도 읽음)
     fv.versions[0] = ver({ ver: 3, state: 'edit', snapshot: null, docId: null });
+    // F-640(TP2604f-R4-01): 캐시 우회 요청만 붙잡아 두면 보통 조회(머리글 없음)가 edit을 받아도 풀리지 않는다
+    holdNoStore = deferred();
+    const plainBefore = listCache.filter((c) => c === '').length;
+    const doneBefore = listDone;
     await act(async () => {
       await view.queryClient.invalidateQueries({ queryKey: ['model-versions', AREA] });
+    });
+    await waitFor(() => expect(heldNoStore.length).toBeGreaterThan(0));
+    await waitFor(() => expect(listDone).toBeGreaterThan(doneBefore));
+    expect(listCache.filter((c) => c === '').length).toBeGreaterThan(plainBefore);
+    expect(kv.data.has(mark)).toBe(true);
+    expect(await tabB.list('tmod', AREA)).toEqual([]);
+    // 붙잡은 캐시 우회 요청을 놓으면 그 edit 응답으로 풀린다 — 해제를 일으킨 요청의 머리글 = no-store · no-cache
+    expect(heldNoStore.every((c) => c.includes('no-store') && c.includes('no-cache'))).toBe(true);
+    const nsHold = holdNoStore;
+    holdNoStore = null;
+    await act(async () => {
+      nsHold.open();
     });
     await waitFor(async () => expect((await tabB.list('tmod', AREA)).map((c) => c.key)).toEqual([k3]));
     expect(kv.data.has(mark)).toBe(false);

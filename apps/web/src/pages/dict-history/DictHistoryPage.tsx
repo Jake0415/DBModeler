@@ -6,7 +6,7 @@
  * - 질의 키에 화면을 열 때마다 새 번호 — 떠났다 와도 이전 열림의 늦은 응답을 쓰지 않고, 떠날 때 진행 중 요청은 취소한다(감사 로그와 같은 방식)
  * [공표] · [영구 삭제 로그] · 제정 차수 배지 · [내려받기]는 P3(공표 기록 · 영구 삭제 · 내보내기) — 누구에게도 그리지 않는다(조정자 결정 2026-12-08).
  */
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, Navigate, useLocation, useNavigate } from 'react-router';
 import type { DictChangePage } from '@neodb/api-client';
@@ -166,8 +166,9 @@ export function DictHistoryPage() {
     return () => io.disconnect();
   }, [hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage, rows.length]);
 
-  // 지운 뒤 포커스 — 남은 칩, 없으면 검색 칸(목업 91줄)
-  useEffect(() => {
+  // 지운 뒤 포커스 — 남은 칩, 없으면 검색 칸(목업 91줄).
+  // F-634: 레이아웃 효과로 — 앞 렌더의 미뤄진 효과가 [지우기] 클릭 직후 옛 화면(지울 칩이 남은 DOM)에서 먼저 돌아 곧 사라질 칩에 포커스를 주던 경합을 막는다
+  useLayoutEffect(() => {
     if (!focusAfter.current) return;
     focusAfter.current = false;
     const c = headRef.current?.querySelector<HTMLElement>('[data-hclr]');

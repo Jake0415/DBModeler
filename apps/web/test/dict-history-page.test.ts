@@ -182,9 +182,15 @@ describe('[SC-16] 검색 · 칩 · 기간 · 주소', () => {
     await waitFor(() => expect(document.activeElement?.getAttribute('aria-label')).toBe('종류: 변경 필터 지우기'));
     fireEvent.change(search(), { target: { value: 'y' } });
     await waitFor(() => expect(last(s.calls).q).toBe('y'));
+    // F-634: 곧 사라질 칩에 포커스가 한 번이라도 가면(→ body) 실패 — 마지막 상태만이 아니라 지나간 포커스도 본다
+    const went: string[] = [];
+    const onIn = (e: FocusEvent) => went.push((e.target as HTMLElement).getAttribute('aria-label') ?? (e.target as HTMLElement).id);
+    document.addEventListener('focusin', onIn);
     fireEvent.click(screen.getByRole('button', { name: '모두 지우기' }));
     await waitFor(() => expect(last(s.calls)).toEqual({ act: 'all', per: '30', page: '1', limit: '50' }));
     await waitFor(() => expect(document.activeElement).toBe(search()));
+    document.removeEventListener('focusin', onIn);
+    expect(went).toEqual(['항목, 항목 ID, 신청번호, 처리자 찾기']);
     await waitFor(() => expect(location()).toBe('/dict-history'));
     fireEvent.change(search(), { target: { value: 'z' } });
     await waitFor(() => expect(last(s.calls).q).toBe('z'));
