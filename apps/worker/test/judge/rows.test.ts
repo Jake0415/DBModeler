@@ -53,11 +53,42 @@ describe('[ARCH-13.3] 판정 행 → 투영 행(attr_idx · entity_idx 칸)', ()
     }
   });
 
-  it('[ARCH-13.3][MD-54] 엔터티 행 — 테이블명이 있으면 판정 칸 null, 없으면 엔터티 판정(E-NAME · entity_term_unset) · 시스템 코드', () => {
+  it('[ARCH-13.3][MD-54] 엔터티 행 — 테이블명이 있어도 엔터티 용어가 없으면 엔터티 용어 미지정(E-NAME · entity_term_unset), 테이블명이 없으면 엔터티 판정 그대로 · 시스템 코드', () => {
     const e1 = p.entities.find((r) => r.itemId === 'e1')!;
-    expect(e1).toEqual({ itemId: 'e1', systemCode: 'ERP', name: '고객', phys: 'TB_CUST', termId: null, st: null, code: null, reason: null });
+    expect(e1).toEqual({ itemId: 'e1', systemCode: 'ERP', name: '고객', phys: 'TB_CUST', termId: null, st: 'comb', code: 'E-NAME', reason: 'entity_term_unset' });
     const e2 = p.entities.find((r) => r.itemId === 'e2')!;
     expect([e2.st, e2.code, e2.reason, e2.phys]).toEqual(['comb', 'E-NAME', 'entity_term_unset', '']);
+  });
+
+  it('[MD-54] 엔터티 판정 사유 3종 — 엔터티 용어 물리명(CUST_M)과 테이블명 줄기가 다르면 table_ne_entity_term, 접미만 다르면 class_suffix_mismatch, 같으면 사유 없음(판정 칸 null)', () => {
+    const ent = (id: string, phys: string) => ({ id, name: '고객기본', phys, desc: '', ref: null, attrs: [] });
+    const m = { entities: [ent('x1', 'KOGAEK_M'), ent('x2', 'CUST_D'), ent('x3', 'CUST_M'), ent('x4', 'cust_m'), { ...ent('x5', 'G16N_X_M'), name: '뷁쀍' }], relations: [] } as unknown as ModelCheckModel;
+    const terms: StdAlignTerm[] = [{ id: 'ET9', kind: 'entity-term', name: '고객기본', abbr: 'CUST_M', domainId: null, ver: 1, status: 'active' }];
+    const q = projectRows(stdJudge(m, DICT, { policy: defaultCheckPolicy() }), m, terms, 'ERP');
+    const by = Object.fromEntries(q.entities.map((r) => [r.itemId, [r.st, r.code, r.reason, r.termId]]));
+    expect(by.x1).toEqual(['rule', 'P-RULE', 'table_ne_entity_term', 'ET9']);
+    expect(by.x2).toEqual(['rule', 'P-RULE', 'class_suffix_mismatch', 'ET9']);
+    expect(by.x3).toEqual([null, null, null, 'ET9']);
+    expect(by.x4).toEqual([null, null, null, 'ET9']);
+    expect(by.x5).toEqual(['comb', 'E-NAME', 'entity_term_unset', null]);
+    // 엔터티 사유는 엔터티 행에만(MD-53 — 속성 행 12개와 섞이지 않는다)
+    for (const r of q.entities) if (r.reason) expect(['entity_term_unset', 'table_ne_entity_term', 'class_suffix_mismatch']).toContain(r.reason);
+  });
+
+  it('[MD-51] 속성에 건 용어의 약어가 바뀌면(물리명 ≠ 지금 용어 약어) 준수 판정 행의 사유 = link_basis_changed — 모델은 그대로, 약어가 같으면 사유 없음 · 연결 표시가 없는 속성은 그대로', () => {
+    const m = {
+      entities: [{ id: 'e1', name: '고객', phys: 'TB_CUST', desc: '', ref: null, attrs: [attr('k1', '고객번호', 'CUST_NO'), attr('k2', '고객번호', 'CUST_NO'), attr('k3', '고객번호', 'OLD_NO')] }],
+      relations: [], extra: { attrs: { k1: { s: 'ok', term: 'T1' }, k2: { s: 'ok', term: 'T1' } } },
+    } as unknown as ModelCheckModel;
+    const judged = stdJudge(m, DICT, { policy: defaultCheckPolicy() });
+    const same = Object.fromEntries(projectRows(judged, m, TERMS, 'ERP').attrs.map((r) => [r.itemId, r]));
+    expect([same.k1!.st, same.k1!.code, same.k1!.reason]).toEqual(['ok', 'OK', null]);
+    // 사전에서 용어 약어가 CUST_NO → CSTM_NO로 바뀜(단어 약어 변경 승인) — 모델 물리명은 CUST_NO 그대로
+    const changed = Object.fromEntries(projectRows(judged, m, [{ ...TERMS[0]!, abbr: 'CSTM_NO', ver: 2 }], 'ERP').attrs.map((r) => [r.itemId, r]));
+    expect([changed.k1!.st, changed.k1!.code, changed.k1!.reason, changed.k1!.phys]).toEqual(['ok', 'OK', 'link_basis_changed', 'CUST_NO']);
+    expect(changed.k2!.reason).toBe('link_basis_changed');
+    // 연결 표시(extra term)가 없는 속성은 일반 판정 사유 그대로
+    expect(changed.k3!.reason).toBe(stdReasonOf(changed.k3!.code, false));
   });
 
   it('[ARCH-13.3] 엔터티 용어가 있으면 term_id(살아 있는 같은 이름 엔터티 용어)', () => {

@@ -7,6 +7,26 @@ import type { ModelCheckModel, StdAlignTerm, StdJudgeRow } from '@neodb/rules';
 export interface ProjectedRows { attrs: JudgeAttrRow[]; entities: JudgeEntityRow[] }
 
 const live = (t: StdAlignTerm) => t.ver > 0 && t.status === 'active';
+const same = (a: string, b: string) => a.trim().toUpperCase() === b.trim().toUpperCase();
+/** 물리명 → [줄기, 분류어 접미] — 마지막 '_' 뒤가 접미(없으면 접미 빈 값) */
+const stemOf = (phys: string): [string, string] => {
+  const p = phys.trim().toUpperCase();
+  const i = p.lastIndexOf('_');
+  return i < 0 ? [p, ''] : [p.slice(0, i), p.slice(i + 1)];
+};
+
+type EntJudge = Pick<JudgeEntityRow, 'st' | 'code' | 'reason'>;
+/**
+ * 테이블명이 있는 엔터티의 판정 사유(MD-54 ★ — 30-metadata-design 168 · 장부 G6B16 결정). rules stdJudge는 테이블명이 있으면 엔터티 행을 내지 않으므로 투영이 더한다:
+ * 엔터티 용어 없음 = 엔터티 용어 미지정(E-NAME — 테이블명 없는 엔터티와 같은 코드) · 용어 물리명과 줄기가 다름 = 테이블명≠엔터티 용어 물리명 ·
+ * 줄기는 같고 접미만 다름 = 분류어 접미 불일치(둘 다 규칙 위반 P-RULE). 물리명이 용어 약어와 같으면 사유 없음(판정 칸 null — 목록에 나오지 않는다).
+ */
+export function entityReasonOf(phys: string, term: StdAlignTerm | undefined): EntJudge {
+  if (!term) return { st: 'comb', code: 'E-NAME', reason: 'entity_term_unset' };
+  if (same(phys, term.abbr)) return { st: null, code: null, reason: null };
+  const [ps, px] = stemOf(phys), [ts, tx] = stemOf(term.abbr);
+  return { st: 'rule', code: 'P-RULE', reason: ps === ts && px !== tx ? 'class_suffix_mismatch' : 'table_ne_entity_term' };
+}
 
 /**
  * 투영 행 — 살아 있는(지운 표시 없음 · 참조 아님) 엔터티마다 entity_idx 한 행, 그 아래 살아 있는 속성마다 attr_idx 한 행(§13.1 liveItems).
@@ -30,10 +50,11 @@ export function projectRows(rows: readonly StdJudgeRow[], model: ModelCheckModel
     if (e.del != null || e.ref) continue;
     const ej = byEnt.get(e.id);
     const etid = ex.entities?.[e.id]?.term;
-    entities.push({
-      itemId: e.id, systemCode, name: e.name, phys: e.phys ?? '', termId: etid ?? termOf('entity-term', e.name, undefined)?.id ?? null,
-      st: ej?.st ?? null, code: ej?.code ?? null, reason: ej ? stdReasonOf(ej.code, true) : null,
-    });
+    const et = termOf('entity-term', e.name, etid);
+    // 판정 행(테이블명 없음 · 연결 신청)이 있으면 그 판정, 없으면(테이블명 있음) 엔터티 용어와 견준 사유(MD-54)
+    const judge: EntJudge = ej ? { st: ej.st, code: ej.code, reason: stdReasonOf(ej.code, true) }
+      : (e.phys ?? '').trim() ? entityReasonOf(e.phys ?? '', et && live(et) ? et : undefined) : { st: null, code: null, reason: null };
+    entities.push({ itemId: e.id, systemCode, name: e.name, phys: e.phys ?? '', termId: etid ?? et?.id ?? null, ...judge });
     for (const a of e.attrs) {
       if (a.del != null) continue;
       const j = byAttr.get(a.id);
@@ -43,7 +64,8 @@ export function projectRows(rows: readonly StdJudgeRow[], model: ModelCheckModel
       attrs.push({
         itemId: a.id, entId: e.id, name: a.name, phys: a.phys ?? '', t: a.type ?? null, len: a.len ?? null, scale: a.scale ?? null,
         termId: x?.term ?? t?.id ?? null, domainId: x?.domain ?? t?.domainId ?? null,
-        st: j.st, code: j.code, reason: stdReasonOf(j.code, false), cand: j.cand ?? null, s: x?.s ?? j.s, gone: !!j.gone, xt: null,
+        // MD-51: 연결 표시(extra term)가 있는 준수 행인데 물리명이 지금 용어 약어와 다르면 사전 쪽 기준이 바뀐 것 — 모델은 그대로 두고 사유만
+        st: j.st, code: j.code, reason: j.code === 'OK' && x?.term && t && !same(a.phys ?? '', t.abbr) ? 'link_basis_changed' : stdReasonOf(j.code, false), cand: j.cand ?? null, s: x?.s ?? j.s, gone: !!j.gone, xt: null,
       });
     }
   }
