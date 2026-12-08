@@ -13,6 +13,7 @@ import { installCollabPort } from '../src/pages/model/collabPort';
 import { hocusPort, collabUrl, awarenessOthers, colorOf, type LinkFactory } from '../src/pages/model/collab/hocusPort';
 import { RO } from '../src/pages/model/collab/session';
 import { FakeServer } from './collabFake';
+import { installCheckpointPort, memoryCheckpointPort, type MemoryCheckpoint } from '../src/pages/model/history/checkpointPort';
 
 const AREA = '0b6f3c1e-2d4a-4b8e-9c1f-3a5d7e9f1b2c';
 const ERP = sys({ code: 'ERP', name: '통합ERP' });
@@ -28,6 +29,7 @@ afterEach(() => {
 });
 
 const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySelector<T>(s);
+const $$ = (s: string) => [...document.querySelectorAll<HTMLElement>(s)];
 const loc = () => screen.getByTestId('location').textContent;
 const toasts = () => [...document.querySelectorAll('#toasts .toast .tx')].map((t) => t.textContent);
 const node = (id: string) => $(`#n-${id}`)!;
@@ -218,6 +220,24 @@ describe('쓰기 거부 · 저장 실패(BH-model-030 · 031)', () => {
     fh.run((s) => s.recover());
     await waitFor(() => expect(toasts()).toContain('저장했습니다'));
     expect($('#savest')!.textContent).toMatch(/^저장됨\(서버\)/);
+  });
+});
+
+describe('서버 묶음 사건(406kc checkpoint_restore)', () => {
+  it('[BH-model-519][ARCH-13.1] 동료가 작업본을 되돌린 묶음(checkpoint_restore)이 오면 작업본 시점 목록을 다시 읽는다', async () => {
+    const seed: MemoryCheckpoint[] = [{ id: 'c1', kind: 'daily_first', at: '2026-12-08T01:00:00.000Z', by: 'tmod', byName: '시험 모델러', label: '하루 첫 저장', doc: sampleSnapshot() }];
+    restores.push(installCheckpointPort(memoryCheckpointPort(seed)));
+    const { fh } = await open();
+    fh.accept();
+    await ready();
+    fireEvent.click(screen.getByRole('button', { name: '더 보기' }));
+    fireEvent.click($('#mi-work')!);
+    await waitFor(() => expect($$('#wk-cps .wk-row:not(.wk-w2)')).toHaveLength(1));
+    // 동료의 되돌리기 — 서버가 ‘되돌리기 직전’ 시점을 남기고 묶음 사건을 보낸다
+    seed.push({ id: 'c2', kind: 'before_restore', at: '2026-12-08T02:00:00.000Z', by: 'tmod2', byName: '동료', label: '되돌리기 직전', doc: sampleSnapshot() });
+    fh.run((s) => s.last.notice({ t: 'batch', kind: 'checkpoint_restore', changeBatchId: 'b9', seqTo: 12 }));
+    await waitFor(() => expect($$('#wk-cps .wk-row:not(.wk-w2)')).toHaveLength(2));
+    expect($$('#wk-cps .wk-row:not(.wk-w2)')[0]!.textContent).toContain('되돌리기 직전');
   });
 });
 

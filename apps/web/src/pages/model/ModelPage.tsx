@@ -479,6 +479,8 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
 
   /* ----- 세션 사건: 재연결 · 다시 저장됨 · 쓰기 거부 · 로그인 · 문서 없음(BH-model-030 · 031 · 130 · ARCH-13.1) ----- */
   const qc = useQueryClient();
+  /** 서버 묶음 사건 번호 — 작업본 시점 목록을 다시 읽게 한다(406kc checkpoint_restore 포함) */
+  const [batchTick, setBatchTick] = useState(0);
   const here = useLocation();
   const hereRef = useRef(here.pathname + here.search);
   hereRef.current = here.pathname + here.search;
@@ -520,8 +522,9 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
             nav(forbiddenPath(NEED_VIEW, `${system.name} 모델`), { replace: true });
             return;
           case 'batch':
-            // 가져오기 · 가져오기 취소 반영 — 취소할 수 있는 묶음 목록을 다시 읽는다(T-P2-406r)
+            // 가져오기 · 가져오기 취소 · 작업본 되돌리기(checkpoint_restore) 반영 — 작업본 기록 · 취소할 수 있는 묶음 목록을 다시 읽는다(T-P2-406r · 406kc)
             void qc.invalidateQueries({ queryKey: historyKey(area.id) });
+            setBatchTick((n) => n + 1);
             return;
           default:
             // fixed(서버 보정) · batch(서버 묶음) — 내용은 갱신으로 함께 와 다시 그린다. 화면 안내는 없음(확인 필요 7 · 406r · 707b)
@@ -1151,6 +1154,7 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
             onUndoImport={(b) => setUndoOf(b)}
             canUndo={(b) => undoableInVersion(b, area.version.ver)}
             cps={cps}
+            reload={batchTick}
             toast={toast}
           />
         ) : panel.open && <RightPanel ctx={ctx} wide={panel.wide} onWide={() => setPanel((p) => ({ ...p, wide: !p.wide }))} onClose={() => setPanel((p) => ({ ...p, open: false, pinned: false }))} />}

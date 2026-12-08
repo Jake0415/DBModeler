@@ -715,6 +715,16 @@ describe('state 알림 · 닫기 사유(BH-model-028 · 033 · 034 · 035 · 037
     f.notice({ t: 'fixed', ids: ['r2'], grp: 'g2' });
     expect(got).toHaveLength(2);
   });
+  it('[ARCH-13.1] 묶음 종류 checkpoint_restore(406kc 작업본 되돌리기)도 batch 사건으로 그대로 전한다', () => {
+    const srv = new FakeServer(NAME);
+    const { session } = createSession({ doc: new Y.Doc(), name: NAME, makeLink: srv.makeLink });
+    const got: SessionEvent[] = [];
+    session.onEvent((e) => got.push(e));
+    srv.last.feed.notice({ t: 'batch', kind: 'checkpoint_restore', changeBatchId: 'b2', seqTo: 9 });
+    const want: SessionEvent = { t: 'batch', kind: 'checkpoint_restore', changeBatchId: 'b2', seqTo: 9 };
+    expect(got).toEqual([want]);
+    session.close();
+  });
   it('[BH-model-129] 접속자 — online일 때만 보이고 끊기면 비움 · 내 선택은 인식 정보로', () => {
     const t = setup();
     const p = [{ id: 'u2', name: '홍설계', mode: 'edit' as const, editing: null, color: 'var(--p-1)' }];

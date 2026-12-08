@@ -44,6 +44,8 @@ export interface WorkPanelProps {
   canUndo(b: ModelImportHistoryEntry): boolean;
   /** 작업본 시점 포트 — 없으면 탭을 그리지 않는다 */
   cps: CheckpointPort | null;
+  /** 서버 묶음 사건(가져오기 · 가져오기 취소 · 작업본 되돌리기 checkpoint_restore)마다 오르는 번호 — 바뀌면 시점 목록을 다시 읽는다(406kc) */
+  reload?: number;
   toast(text: string, type: ToastType, acts?: ToastAction[]): void;
 }
 
@@ -59,7 +61,7 @@ export function WorkPanel(p: WorkPanelProps) {
     return () => {
       stop = true;
     };
-  }, [p.cps, p.area, p.ver]);
+  }, [p.cps, p.area, p.ver, p.reload]);
   const dim = !!p.why;
   const dis = dim ? { 'aria-disabled': true as const, 'aria-describedby': 'wk-why' } : {};
   const blocked = () => {
