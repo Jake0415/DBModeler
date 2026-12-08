@@ -18,6 +18,7 @@ export * from './ddl.js';
 export * from './gate-b.js';
 export * from './compliance.js';
 export * from './snapshot-hash.js';
+export * from './checkpoint-restore.js';
 export * from './model-rules.js';
 export * from './std-judge.js';
 export * from './std-align.js';

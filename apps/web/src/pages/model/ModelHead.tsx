@@ -9,8 +9,11 @@ import { AreaCrumbs, AreaNav } from '../ddl/AreaHead';
 import type { SessionState } from './collabPort';
 import { presenceLabel, saveLabel, verBadge, type EditAccess } from './modelRules';
 import { useHold } from './registry';
+import { ConfirmButton, ConfirmMoreItems } from '../model-confirm/ConfirmButton';
+import { SnapBadge } from '../model-confirm/SnapBanner';
+import type { ConfirmCtl } from '../model-confirm/useConfirmCtl';
 
-export function ModelHead({ me, area, system, state, access, onRetry }: { me: Me; area: Area; system: System; state: SessionState; access: EditAccess; onRetry(): void }) {
+export function ModelHead({ me, area, system, state, access, onRetry, confirm }: { me: Me; area: Area; system: System; state: SessionState; access: EditAccess; onRetry(): void; confirm?: ConfirmCtl }) {
   // 서버 state 알림으로 검토 중 · 확정이 되면(BH-model-028 · 033 · 037) 배지 · 머리를 그 상태로 — 못 저장한 편집이 있으면 머리는 그 이유(저장 안 됨 · 버전 잠김)
   const lockedAs = state.lock?.reason === 'review' || state.lock?.reason === 'confirmed' ? state.lock.reason : null;
   const badge = verBadge(lockedAs ? { ...area.version, state: lockedAs } : area.version);
@@ -35,7 +38,7 @@ export function ModelHead({ me, area, system, state, access, onRetry }: { me: Me
       </h1>
       <AreaNav area={area} here="model" snap={null} />
       <span className="badge mono" id="ver" title={badge.title}>
-        {badge.text}
+        {confirm ? <SnapBadge ctl={confirm} fallback={badge.text} /> : badge.text}
       </span>
       <span className={`savest${save.dot === 'err' ? ' err' : save.dot === 'kept' ? ' kept' : ''}`} id="savest" aria-live="polite" title={save.title} data-state={save.dot}>
         {save.dot !== 'none' && <span className={`sdot ${save.dot}`} />}
@@ -71,11 +74,12 @@ export function ModelHead({ me, area, system, state, access, onRetry }: { me: Me
               <Link className="mi" role="menuitem" to={`/import?area=${a}`} onClick={close}>
                 DDL 가져오기
               </Link>
+              {confirm && <ConfirmMoreItems ctl={confirm} />}
               {/* 이미지 내보내기 · 확정본과 비교 · 작업본 기록 · 지운 항목 · 가져오기 취소는 이 작업 밖(자리만 — 603w · 후속). 확정본이 없으면 비교 항목은 없다(BH-model-044) */}
             </>
           )}
         </DropMenu>
-        <span id="confirm-slot" hidden />
+        {confirm && <ConfirmButton ctl={confirm} />}
       </div>
     </div>
   );

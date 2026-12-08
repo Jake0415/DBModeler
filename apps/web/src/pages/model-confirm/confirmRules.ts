@@ -151,6 +151,8 @@ export interface ButtonInput {
   reviewMine: boolean | null;
   /** 차단 수 — 검증 규칙이 없으면 null */
   block: number | null;
+  /** 세션 실시간 잠금 이유(TP2603w-01) — 없으면 null */
+  lock?: string | null;
 }
 export type ButtonAction = 'check' | 'confirm' | 'withdraw' | 'work' | 'next' | 'none';
 export type ButtonView =
@@ -177,6 +179,7 @@ export function buttonView(i: ButtonInput): ButtonView {
   if (i.access.state === 'hidden') return HIDDEN;
   const primary = !i.flowbandPrimary;
   if (i.demo) return dimBtn('확정 신청', T.demo, `확정 신청 (불가: ${T.demo})`);
+  if (i.lock) return dimBtn('확정 신청', i.lock, `확정 신청 (불가: ${i.lock})`);
   if (i.access.state === 'dim') return dimBtn('확정 신청', i.access.reason, `확정 신청 (불가: ${i.access.reason})`);
   if (i.cur.freeze?.state === 'frozen') return dimBtn('확정 신청', T.frozen, `확정 신청 (불가: ${T.frozen})`);
   if (i.entityCount === 0) return dimBtn('확정 신청', T.empty, `확정 신청 (불가: ${T.empty})`);
@@ -204,12 +207,15 @@ export interface CheckGoInput {
   hold: string | null;
   state: ModelVersionSummary['state'] | null;
   demo: boolean;
+  lock?: string | null;
 }
 export function checkGoView(i: CheckGoInput): { hidden: boolean; label: string; why: string } {
   const n = i.block ?? 0;
   const why = n
     ? `차단 ${n}건이 남아 있습니다 — 모두 풀면 신청할 수 있습니다`
-    : i.hold
+    : i.lock
+      ? i.lock
+      : i.hold
       ? i.hold
       : i.state === 'review'
         ? T.review
@@ -225,7 +231,8 @@ export function checkGoView(i: CheckGoInput): { hidden: boolean; label: string; 
 
 /* ---------- 제출 직전 검사(목업 1504 ~ 1525줄 순서 — 보류 → 차단 → (그사이 저장 = 서버 expectedSeq) → 권한) ---------- */
 export type PreSubmit = { ok: true } | { ok: false; text: string; open: 'check' | null };
-export function preSubmit(i: { hold: string | null; block: number | null; access: Access }): PreSubmit {
+export function preSubmit(i: { hold: string | null; block: number | null; access: Access; lock?: string | null }): PreSubmit {
+  if (i.lock) return { ok: false, text: i.lock, open: null };
   if (i.hold) return { ok: false, text: `확정 신청을 보류했습니다 — ${i.hold}`, open: null };
   if (i.block) return { ok: false, text: reCheck(i.block), open: 'check' };
   if (i.access.state !== 'show') return { ok: false, text: T.noPerm, open: null };
