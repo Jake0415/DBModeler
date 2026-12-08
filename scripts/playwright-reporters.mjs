@@ -28,12 +28,27 @@ export function ciServerEnv(env, name) {
 // playwright.config.ts 가 .env 를 읽은 뒤 applyCollabEnv 를 부른다 — 값이 없을 때만 채우고, 실행 명령으로 준 값은 덮지 않는다.
 // - 포트: .env 의 COLLAB_PORT · COLLAB_RPC_PORT(scripts/worktree-env.ps1 이 API_PORT + 2000 · + 3000 으로 배정). 없으면 같은 규칙으로 API_PORT(없으면 4310)에서.
 // - COLLAB_RPC_URL: http://127.0.0.1:<COLLAB_RPC_PORT>. URL 만 주고 COLLAB_RPC_PORT 가 없으면 URL 의 포트를 쓴다.
-// - COLLAB_RPC_SECRET_FILE: 없으면 <저장소>/test-results/collab-rpc.secret. 상대 경로는 저장소 기준 절대 경로로(F-616 — API 작업 폴더는 apps/api).
+// - COLLAB_RPC_SECRET_FILE: 없으면 <저장소>/test-results/collab-rpc-secret.key. 상대 경로는 저장소 기준 절대 경로로(F-616 — API 작업 폴더는 apps/api).
 //   파일이 없으면 무작위 비밀을 만든다(값은 출력하지 않음). Playwright 가 시작 때 test-results 를 비우므로 작업자 프로세스가 설정을 다시 읽을 때 다시 만든다.
+//   이름 끝 .key = vite 기본 server.fs.deny(`*.{crt,pem,key,p12,pfx,cer,der}`, vite 8.4.0)에 걸려 웹 개발 서버 /@fs/ 로 읽히지 않는다(TP2G6E-01).
+//   사용자가 준 경로는 바꾸지 않고, 그 차단 규칙에 걸리지 않으면 경로만 담은 경고 한 줄을 낸다(값은 내지 않음).
 // - collab 서버 자체는 시험 파일이 띄운다(webServer 에 넣지 않음 — s25 · s06 이 같은 포트로 직접 띄움).
 export const COLLAB_PORT_OFFSET = 2000;
 export const COLLAB_RPC_PORT_OFFSET = 3000;
-export const COLLAB_SECRET_REL = 'test-results/collab-rpc.secret';
+export const COLLAB_SECRET_REL = 'test-results/collab-rpc-secret.key';
+
+// vite 8.4.0 기본 server.fs.deny(node_modules/vite/dist/node/chunks/node.js serverConfigDefaults): .env · .env.* · *.{crt,pem,key,p12,pfx,cer,der} · .npmrc · .yarnrc.yml · **/.git/**
+// (vite 는 '/' 없는 규칙에 **/ 를 붙여 picomatch dot · nocase 로 맞춘다 — 같은 판정을 scripts/test/collab-e2e-env.test.ts 가 vite fsDenyGlob 과 대조)
+const VITE_DENY_BASE = /^(?:\.env|\.env\..*|.*\.(?:crt|pem|key|p12|pfx|cer|der)|\.npmrc|\.yarnrc\.yml)$/i;
+
+/**
+ * 웹 개발 서버(vite 기본 server.fs.deny)가 이 파일을 내주지 않는가 — 경고 판단용.
+ * @param {string} file 절대 경로
+ */
+export function viteDeniesFile(file) {
+  const parts = file.split(/[\\/]+/);
+  return VITE_DENY_BASE.test(parts[parts.length - 1] ?? '') || parts.slice(0, -1).some((p) => p.toLowerCase() === '.git');
+}
 
 /**
  * 채울 collab 값 계산(부작용 없음) — 이미 있는 키는 결과에 넣지 않는다. 상대 경로 비밀 파일은 절대 경로로 바꾼 값을 돌려준다.
@@ -74,12 +89,16 @@ export function ensureCollabSecret(file) {
 
 /**
  * env 에 collab 기본값을 채우고(있는 값은 그대로) 비밀 파일을 준비한다. 바꾼 키 목록을 돌려준다.
- * @param {Record<string, string | undefined>} env @param {string} root
+ * 사용자가 준 비밀 파일이 vite 기본 차단에 걸리지 않으면 warn 으로 경로만 알린다(TP2G6E-01).
+ * @param {Record<string, string | undefined>} env @param {string} root @param {(m: string) => void} [warn]
  */
-export function applyCollabEnv(env, root) {
+export function applyCollabEnv(env, root, warn = (m) => console.warn(m)) {
+  const given = typeof env.COLLAB_RPC_SECRET_FILE === 'string' && env.COLLAB_RPC_SECRET_FILE.trim() !== '';
   const add = collabEnvDefaults(env, root);
   Object.assign(env, add);
-  ensureCollabSecret(/** @type {string} */ (env.COLLAB_RPC_SECRET_FILE));
+  const file = /** @type {string} */ (env.COLLAB_RPC_SECRET_FILE);
+  if (given && !viteDeniesFile(file)) warn(`[e2e] 경고: COLLAB_RPC_SECRET_FILE(${file})이 웹 개발 서버 기본 차단(.key · .pem · .env.* 등)에 걸리지 않습니다 — /@fs/ 로 읽힐 수 있으니 이름 끝을 .key 로 바꾸세요`);
+  ensureCollabSecret(file);
   return Object.keys(add);
 }
 

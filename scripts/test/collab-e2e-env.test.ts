@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 // @ts-expect-error — 스크립트(.mjs)는 타입 선언이 없다
-import { applyCollabEnv, collabEnvDefaults, ensureCollabSecret, serverEnv } from '../playwright-reporters.mjs';
+import { applyCollabEnv, collabEnvDefaults, ensureCollabSecret, serverEnv, viteDeniesFile } from '../playwright-reporters.mjs';
 
 const dirs: string[] = [];
 const tmp = () => {
@@ -23,7 +23,7 @@ describe('collabEnvDefaults', () => {
       COLLAB_PORT: '6880',
       COLLAB_RPC_PORT: '7880',
       COLLAB_RPC_URL: 'http://127.0.0.1:7880',
-      COLLAB_RPC_SECRET_FILE: resolve(root, 'test-results/collab-rpc.secret'),
+      COLLAB_RPC_SECRET_FILE: resolve(root, 'test-results/collab-rpc-secret.key'),
     });
   });
 
@@ -74,12 +74,50 @@ describe('ensureCollabSecret · applyCollabEnv', () => {
   it('env 를 채우고 비밀 파일을 준비한다 — 두 번째 호출은 아무것도 바꾸지 않는다(작업자 프로세스 재로딩)', () => {
     const root = tmp();
     const env: Record<string, string | undefined> = { API_PORT: '4500', COLLAB_RPC_SECRET_FILE: 'x/secret' };
-    expect(applyCollabEnv(env, root).sort()).toEqual(['COLLAB_PORT', 'COLLAB_RPC_PORT', 'COLLAB_RPC_SECRET_FILE', 'COLLAB_RPC_URL']);
+    expect(applyCollabEnv(env, root, () => {}).sort()).toEqual(['COLLAB_PORT', 'COLLAB_RPC_PORT', 'COLLAB_RPC_SECRET_FILE', 'COLLAB_RPC_URL']);
     expect(env.COLLAB_RPC_SECRET_FILE).toBe(resolve(root, 'x/secret'));
     expect(readFileSync(env.COLLAB_RPC_SECRET_FILE!, 'utf8').trim()).toHaveLength(48);
     const before = { ...env };
-    expect(applyCollabEnv(env, root)).toEqual([]);
+    expect(applyCollabEnv(env, root, () => {})).toEqual([]);
     expect(env).toEqual(before);
+  });
+});
+
+// TP2G6E-01: 기본 비밀 파일이 웹 개발 서버(/@fs/)로 읽히지 않아야 한다 — 설치된 vite 의 실제 기본 server.fs.deny 와 같은 일치 함수(fsDenyGlob)로 본다
+describe('비밀 파일 · vite 기본 server.fs.deny', () => {
+  const repo = resolve(__dirname, '../..');
+  const viteDeny = async () => {
+    const { resolveConfig } = await import('vite');
+    const c = (await resolveConfig({ configFile: false, root: repo, logLevel: 'silent' }, 'serve')) as unknown as { fsDenyGlob: (p: string) => boolean };
+    return (p: string) => c.fsDenyGlob(p.replace(/\\/g, '/'));
+  };
+
+  it('기본 경로(test-results 아래)는 vite 기본 deny 에 걸린다', async () => {
+    const denied = await viteDeny();
+    const file = collabEnvDefaults({}, repo).COLLAB_RPC_SECRET_FILE;
+    expect(file.replace(/\\/g, '/')).toContain('/test-results/');
+    expect(denied(file)).toBe(true);
+  });
+
+  it('viteDeniesFile 은 vite fsDenyGlob 과 같은 판정을 한다(경고 기준)', async () => {
+    const denied = await viteDeny();
+    const samples = ['a.key', 'A.PEM', 'x.secret', 'collab-rpc.secret', '.env', '.env.collab', 'env.txt', '.npmrc', '.yarnrc.yml', 'x.cer', 'secret.txt'].map((n) => resolve(repo, 'test-results', n));
+    samples.push(resolve(repo, '.git', 'secret.txt'));
+    for (const s of samples) expect(viteDeniesFile(s), s).toBe(denied(s));
+  });
+
+  it('사용자가 준 경로가 차단 밖이면 경로만 담은 경고 한 줄 — 경로는 바꾸지 않는다', () => {
+    const root = tmp();
+    const warn: string[] = [];
+    const env: Record<string, string | undefined> = { COLLAB_RPC_SECRET_FILE: join(root, 'test-results', 'mine.txt') };
+    applyCollabEnv(env, root, (m: string) => warn.push(m));
+    expect(env.COLLAB_RPC_SECRET_FILE).toBe(join(root, 'test-results', 'mine.txt'));
+    expect(warn).toHaveLength(1);
+    expect(warn[0]).toContain(join(root, 'test-results', 'mine.txt'));
+    expect(warn[0]).not.toMatch(/[0-9a-f]{48}/);
+    const quiet: string[] = [];
+    applyCollabEnv({ API_PORT: '4500' }, tmp(), (m: string) => quiet.push(m));
+    expect(quiet).toEqual([]);
   });
 });
 

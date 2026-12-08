@@ -2,7 +2,7 @@
 // - 실행: npm run e2e(고정 판 @playwright/test). trace:test 는 `npx playwright test --forbid-only` + PLAYWRIGHT_JSON_OUTPUT_NAME · NEODB_ALLURE_RESULTS 로 돈다(scripts/trace-runner.mjs playwrightRun).
 // - 포트: 루트 .env 의 WEB_PORT(없으면 5173) · API_PORT(없으면 4310 — apps/api main.ts 기본값). 이미 환경에 있는 값이 .env 보다 우선
 //   (process.loadEnvFile 은 있는 값을 덮지 않는다). worktree 는 scripts/worktree-env.ps1 이 .env 에 포트를 배정한다.
-// - collab: COLLAB_PORT · COLLAB_RPC_PORT(.env, 없으면 API_PORT + 2000 · + 3000) · COLLAB_RPC_URL · COLLAB_RPC_SECRET_FILE(test-results/collab-rpc.secret 절대 경로)을
+// - collab: COLLAB_PORT · COLLAB_RPC_PORT(.env, 없으면 API_PORT + 2000 · + 3000) · COLLAB_RPC_URL · COLLAB_RPC_SECRET_FILE(test-results/collab-rpc-secret.key 절대 경로)을
 //   없을 때만 채워 api · web 서버와 시험에 넘긴다(scripts/playwright-reporters.mjs applyCollabEnv). collab 서버는 시험 파일이 띄운다.
 // - 서버: 다른 worktree · 다른 서버를 시험하지 않게 기존 서버를 재사용하지 않는다. E2E_REUSE_SERVER=1 일 때만 재사용.
 // - 불안정은 감추지 않는다(retries 0 — 계획 §5). 실패 때만 스크린샷 · trace 를 남긴다(계획 §6-1).
