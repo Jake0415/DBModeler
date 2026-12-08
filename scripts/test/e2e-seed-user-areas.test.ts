@@ -57,6 +57,16 @@ describe('e2e:seed:areas 인자(D-044)', () => {
     expect(parseSeedArgs(['--user', 'tbiz', '--area', 'e_hr'])).toHaveProperty('error');
     expect(parseSeedArgs(['--who', 'tbiz'])).toHaveProperty('error');
   });
+
+  it('[F-487] 쉼표만 · 빈 CSV 항목은 거부(전체 해제는 명시적 빈 문자열 --area "" 만) · 중복 플래그 거부', () => {
+    for (const v of [',', ' , ', `${A},`, `,${A}`, `${A},,${A}`, ' ']) {
+      expect(parseSeedArgs(['--user', 'tbiz', '--area', v]), JSON.stringify(v)).toEqual({ error: expect.stringMatching(/빈 항목/) });
+    }
+    expect(parseSeedArgs(['--user', 'tbiz', '--area', A, '--area', ''])).toEqual({ error: expect.stringMatching(/--area.*두 번/) });
+    expect(parseSeedArgs(['--user', 'tbiz', '--user', 'tmod', '--area', A])).toEqual({ error: expect.stringMatching(/--user.*두 번/) });
+    expect(parseSeedArgs(['--user', 'tbiz', '--area', ''])).toEqual({ user: 'tbiz', areas: [] });
+    expect(parseSeedArgs(['--user', 'tbiz', '--area', ` ${A} , ${A.toUpperCase()}`])).toEqual({ user: 'tbiz', areas: [A, A.toUpperCase()] });
+  });
 });
 
 describe('e2e:seed:areas 대상 판정 — e2e-db-reset과 같은 판정 + 실제 접속 대상(TP2605-02)', () => {
@@ -102,9 +112,9 @@ describe('e2e:seed:areas 감사 이력(TP2605-01)', () => {
     const audits: unknown[] = [];
     const tx = { id: 'tx1' };
     const lib = {
-      userName: async (t: unknown) => { expect(t).toBe(tx); return user; },
+      lockUser: async (t: unknown, id: string) => { expect(t).toBe(tx); log.push(`lock ${id}`); return user; },
       areaNames: async (t: unknown, ids: string[]) => { expect(t).toBe(tx); return new Map(ids.filter((i) => i !== B).map((i) => [i, i === A ? '인사관리' : i])); },
-      loadUserAreas: async (t: unknown, ids: string[]) => { expect(t).toBe(tx); return new Map(cur.length ? [[ids[0]!, [...cur]]] : []); },
+      loadUserAreas: async (t: unknown, ids: string[]) => { expect(t).toBe(tx); log.push('load'); return new Map(cur.length ? [[ids[0]!, [...cur]]] : []); },
       replaceUserAreas: async (t: unknown, _u: string, want: string[], by: string) => {
         expect(t).toBe(tx);
         log.push(`replace by ${by}`);
@@ -122,7 +132,8 @@ describe('e2e:seed:areas 감사 이력(TP2605-01)', () => {
     const f = fakeLib([A]);
     const r = await seedUserAreas(f.tx, { user: 'tbiz', areas: [] }, f.lib);
     expect(r).toMatchObject({ added: [], removed: [A], audited: true });
-    expect(f.log).toEqual([`replace by ${SEED_ACTOR.id}`]);
+    // F-492: 사용자 행 잠금 → 변경 전 값 읽기 → 교체 → 변경 뒤 값 읽기(같은 트랜잭션)
+    expect(f.log).toEqual(['lock tbiz', 'load', `replace by ${SEED_ACTOR.id}`, 'load']);
     expect(f.audits).toEqual([{
       act: '사용자 정보 수정', target: '시험 업무 담당자 (tbiz)', why: '할당 업무 영역 인사관리 → —', kind: 'admin',
       actor: { id: 'e2e-seed', name: 'E2E 시드' }, ip: null, before: { areas: [A] }, after: { areas: [] },
@@ -138,8 +149,16 @@ describe('e2e:seed:areas 감사 이력(TP2605-01)', () => {
     expect(f.audits).toHaveLength(1);
     const g = fakeLib([A], null);
     await expect(seedUserAreas(g.tx, { user: 'nobody', areas: [] }, g.lib)).rejects.toThrow('nobody');
-    expect(g.log).toEqual([]);
+    expect(g.log).toEqual(['lock nobody']);
     expect(g.audits).toEqual([]);
+  });
+
+  it('[F-492] 변경 전 할당은 사용자 행 잠금 뒤에 읽는다 — 잠금 전 읽기 없음', async () => {
+    const f = fakeLib([A]);
+    await seedUserAreas(f.tx, { user: 'tbiz', areas: [B] }, f.lib);
+    expect(f.log.indexOf('lock tbiz')).toBe(0);
+    expect(f.log.indexOf('load')).toBeGreaterThan(0);
+    expect(f.audits).toEqual([expect.objectContaining({ before: { areas: [A] }, after: { areas: [B] } })]);
   });
 
   it('[TP2605-01] seedAuditRow — 전후 영역 이름(없으면 id), 빈 할당은 ‘—’', () => {

@@ -28,11 +28,16 @@ export function parseSeedArgs(argv) {
     const k = argv[i];
     if (k !== '--user' && k !== '--area') return { error: `모르는 인자 ${k}` };
     if (i + 1 >= argv.length) return { error: `${k} 값이 없다` };
+    // F-487: 같은 플래그를 두 번 주면 마지막 값으로 덮지 않고 거부한다
+    if (Object.hasOwn(o, k.slice(2))) return { error: `${k} 를 두 번 주었다 — 한 번만 준다` };
     o[k.slice(2)] = argv[++i];
   }
   if (!o.user || !USER_RE.test(o.user)) return { error: '--user <로그인 ID>가 필요하다' };
   if (o.area === undefined) return { error: '--area <영역 uuid>[,…]가 필요하다(비우려면 --area "")' };
-  const areas = o.area.split(',').map((a) => a.trim()).filter(Boolean);
+  // F-487: 전체 해제는 명시적 빈 문자열(--area "")만. 쉼표만 · 앞뒤 쉼표 · 공백 같은 빈 CSV 항목은 거부(모든 할당을 지우지 않게)
+  if (o.area === '') return { user: o.user, areas: [] };
+  const areas = o.area.split(',').map((a) => a.trim());
+  if (areas.some((a) => !a)) return { error: '--area 에 빈 항목이 있다(쉼표만 · 앞뒤 쉼표 · 공백 금지) — 모두 비우려면 --area "" 를 준다' };
   if (areas.some((a) => !UUID_RE.test(a))) return { error: '--area 값은 영역 id(uuid)를 쉼표로 이은 것이어야 한다' };
   return { user: o.user, areas };
 }
@@ -96,11 +101,12 @@ export function seedAuditRow({ user, name, prev, next, names }) {
 }
 
 /**
- * 할당 바꾸기 + 감사 — 한 트랜잭션(tx) 안에서. lib = { userName, areaNames, loadUserAreas, replaceUserAreas, insertAudit }(packages/db).
+ * 할당 바꾸기 + 감사 — 한 트랜잭션(tx) 안에서. lib = { lockUser(사용자 행 FOR UPDATE + 이름), areaNames, loadUserAreas, replaceUserAreas, insertAudit }(packages/db).
  * 없는 사용자면 던진다(아무것도 바꾸지 않음). 바뀐 것이 없으면 감사를 남기지 않는다(API와 같게).
  */
 export async function seedUserAreas(tx, { user, areas }, lib) {
-  const name = await lib.userName(tx, user);
+  // F-492: 사용자 행 잠금 → 변경 전 값 읽기 → 교체 순서(같은 트랜잭션). 잠금 전에 읽으면 동시 변경 때 감사의 ‘전’ 값이 틀린다.
+  const name = await lib.lockUser(tx, user);
   if (name == null) throw new Error(`사용자 ${user} 가 없다`);
   const prev = (await lib.loadUserAreas(tx, [user])).get(user) ?? [];
   const r = await lib.replaceUserAreas(tx, user, areas, SEED_ACTOR.id);
@@ -118,9 +124,14 @@ async function main() {
   const target = seedTarget(nodeResetDeps(root));
   if (target.reasons.length) { console.error(`할당 업무 영역 시드 거부:\n- ${target.reasons.join('\n- ')}`); return 2; }
   const dbLib = await import(pathToFileURL(path.join(root, 'packages/db/dist/index.js')).href);
+  const { eq } = await import('drizzle-orm');
   const lib = {
     loadUserAreas: dbLib.loadUserAreas, replaceUserAreas: dbLib.replaceUserAreas, insertAudit: dbLib.insertAudit,
-    userName: async (tx, id) => (await tx.query.users.findFirst({ columns: { name: true }, where: (u, { eq }) => eq(u.id, id) }))?.name ?? null,
+    // 사용자 행 잠금(replaceUserAreas와 같은 잠금 — 같은 트랜잭션이라 다시 잠가도 막히지 않는다) + 이름
+    lockUser: async (tx, id) => {
+      const u = dbLib.schema.users;
+      return (await tx.select({ name: u.name }).from(u).where(eq(u.id, id)).for('update'))[0]?.name ?? null;
+    },
     areaNames: async (tx, ids) => (ids.length
       ? new Map((await tx.query.areas.findMany({ columns: { id: true, name: true }, where: (a, { inArray }) => inArray(a.id, ids) })).map((x) => [x.id, x.name]))
       : new Map()),
