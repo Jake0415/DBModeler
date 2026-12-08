@@ -22,7 +22,7 @@ import { confirmedVerOf, exportAccessOf, hiddenOf } from '../ddl/ddlRules';
 import { ReasonDialog, isReasonRequired } from '../ddl/ReasonDialog';
 import { createExport, downloadExportFile, getCompliance, getExport, listExports, piiCountOf, saveBlob, snapshotDenied, type Compliance, type ExportItem } from '../ddl/outputsPort';
 import type { ExportCreate } from '@neodb/api-client';
-import { OUT_CARDS, cardKeyOf, complianceSummaryOf, ddlCardHref, exportBasisOf, goWhyOf, noteOf, recentRowOf, verOptionsOf, type CardKey } from './outputsRules';
+import { DDL_FILE_WHY, OUT_CARDS, cardKeyOf, complianceSummaryOf, ddlCardHref, exportBasisOf, fileWhyOf, goWhyOf, noteOf, recentRowOf, verOptionsOf, type CardKey } from './outputsRules';
 
 export function OutputsPage() {
   const loc = useLocation();
@@ -211,6 +211,10 @@ function OutputsScreen({ areaId }: { areaId: string }) {
 
   const onFile = async (x: ExportItem) => {
     if (access !== 'ok') return;
+    if (x.kind === 'ddl') {
+      toast(DDL_FILE_WHY, 'info');
+      return;
+    }
     const r = await downloadExportFile(x.id, x.fileName);
     if (r.ok) {
       saveBlob(r.blob, r.fileName);
@@ -285,7 +289,7 @@ function OutputsScreen({ areaId }: { areaId: string }) {
                         <td>{r.by}</td>
                         <td>
                           {x.status === 'done' ? (
-                            <button type="button" className="btn sm ghost" aria-disabled={!!fileWhy || undefined} title={fileWhy || undefined} onClick={() => void onFile(x)}>
+                            <button type="button" className="btn sm ghost" aria-disabled={!!fileWhyOf(x, fileWhy) || undefined} title={fileWhyOf(x, fileWhy) || undefined} onClick={() => void onFile(x)}>
                               내려받기
                             </button>
                           ) : (
