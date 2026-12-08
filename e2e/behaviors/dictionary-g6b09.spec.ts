@@ -80,7 +80,7 @@ async function saveDraft(p: Page) {
 }
 
 /** API로 사전 신청 문서를 만든다(tmod 등 dict.request 계정의 화면 세션) — 문서 ID */
-type ReqItem = { key: string; kind: string; op: string; name: string; abbr?: string; dom?: string; after?: Record<string, unknown> };
+type ReqItem = { key: string; kind: string; op: string; name: string; abbr?: string; dom?: string; itemId?: string; itemVer?: number; after?: Record<string, unknown> };
 async function createDoc(p: Page, title: string, items: ReqItem[]): Promise<string> {
   const res = await p.request.post('/api/v1/approvals', {
     headers: { 'idempotency-key': `g6b09-${Date.now()}-${Math.random().toString(36).slice(2)}` },
@@ -94,7 +94,19 @@ async function docOf(p: Page, id: string): Promise<{ id: string; rev?: number; v
   expect(r.status(), await r.text()).toBe(200);
   return r.json();
 }
-const verOf = (d: { rev?: number; ver?: number; version?: number }) => String(d.rev ?? d.ver ?? d.version ?? 1);
+/** 결재 문서에서 신청 시점 경고 목록(목업 warnAtSubmit — [{ name, problems }])을 찾는다. 이름은 구현마다 달라 ‘warn’이 든 배열 칸을 본다 */
+function findWarnAtSubmit(doc: Record<string, unknown>): Array<{ name: string; problems: string[] }> | null {
+  for (const [k, v] of Object.entries(doc)) {
+    if (/warn/i.test(k) && Array.isArray(v)) {
+      return v.map((x: Record<string, unknown>) => ({
+        name: String(x.name ?? x.item ?? ''),
+        problems: (Array.isArray(x.problems) ? x.problems : [x.msg ?? x.problem ?? '']).map((m: unknown) => (typeof m === 'string' ? m : String((m as { msg?: string }).msg ?? ''))),
+      }));
+    }
+  }
+  return null;
+}
+const verOf =(d: { rev?: number; ver?: number; version?: number }) => String(d.rev ?? d.ver ?? d.version ?? 1);
 async function approve(p: Page, id: string) {
   const d = await docOf(p, id);
   const r = await p.request.post(`/api/v1/approvals/${id}/approve`, { headers: { 'if-match': verOf(d) }, data: {} });
@@ -137,11 +149,15 @@ test.describe('용어 폼(tmod — dict.request 모델러)', () => {
     await expect(page.locator('#tm-abbr')).toHaveValue('');
   });
 
-  test('[BH-dictionary-125] 분석이 끝나면 끝 단어로 도메인 추천(일자 · 명 · 코드 · 금액 · 여부 · 그 밖 → 명V100)', async ({ page }) => {
-    const cases: Array<[string, string]> = [['주문일자', '연월일C8'], ['고객명', '명V100'], ['주문코드', '코드C2'], ['주문금액', '금액N15'], ['주문여부', '여부C1'], ['고객경로', '명V100']];
+  test('[BH-dictionary-125] 분석이 끝나면 끝 단어로 도메인 추천(일자 · 명 · ID · 코드 · 내용 · 금액 · 순번 · 여부 · 그 밖 → 명V100)', async ({ page }) => {
+    const cases: Array<[string, string]> = [
+      ['주문일자', '연월일C8'], ['고객명', '명V100'], ['고객ID', 'ID V10'], ['주문코드', '코드C2'], ['처리내용', '내용V1000'],
+      ['주문금액', '금액N15'], ['처리순번', '일련번호N10'], ['주문여부', '여부C1'], ['고객경로', '명V100'],
+    ];
     for (const [name, dom] of cases) {
       await page.locator('#tm-name').fill(name);
       await expect(page.locator('#tm-dom'), name).toHaveValue(dom, { timeout: 5_000 });
+      await expect(page.locator('#tm-dom option:checked'), name).toHaveText(dom);
     }
     // 분석이 끝나면 약어도 정해진다(분해 결과 — 목업 analyse: 구성 단어 약어를 _로 결합)
     await page.locator('#tm-name').fill('주문일자');
@@ -164,28 +180,51 @@ test.describe('입력 폼 공통 · 단어 폼(tmod)', () => {
     await openPanel(page);
   });
 
-  test('[BH-dictionary-127] 이름이 비면 ‘{용어명|단어명|엔터티명}을 입력하세요’ + 그 칸 오류 표시 · 포커스, 도메인은 길이 칸 규격 오류', async ({ page }) => {
+  test('[BH-dictionary-127] 단어명이 비면 ‘단어명을 입력하세요’ + 단어명 칸 오류 표시 · 포커스', async ({ page }) => {
     await chip(page, 'word');
     await page.locator('#add-word').click();
     await expect(toastOf(page, '단어명을 입력하세요')).toBeVisible();
     await expect(page.locator('#wd-name')).toHaveAttribute('aria-invalid', 'true');
     expect(await focusedId(page)).toBe('wd-name');
 
+    await expect(rowsOf(page)).toHaveCount(0);
+  });
+
+  test('[BH-dictionary-127] 용어명이 비면 ‘용어명을 입력하세요’ + 용어명 칸 오류 표시 · 포커스', async ({ page }) => {
     await chip(page, 'term');
     await page.locator('#add-term').click();
     await expect(toastOf(page, '용어명을 입력하세요')).toBeVisible();
+    await expect(page.locator('#tm-name')).toHaveAttribute('aria-invalid', 'true');
     expect(await focusedId(page)).toBe('tm-name');
+    await expect(rowsOf(page)).toHaveCount(0);
+  });
 
+  test('[BH-dictionary-127] 엔터티명이 비면 ‘엔터티명을 입력하세요’ + 엔터티명 칸 오류 표시 · 포커스', async ({ page }) => {
     await chip(page, 'entity');
     await page.locator('#add-entity').click();
     await expect(toastOf(page, '엔터티명을 입력하세요')).toBeVisible();
+    await expect(page.locator('#en-name')).toHaveAttribute('aria-invalid', 'true');
     expect(await focusedId(page)).toBe('en-name');
+    await expect(rowsOf(page)).toHaveCount(0);
+  });
 
+  test('[BH-dictionary-127] 코드명이 비면 ‘코드명을 입력하세요’ + 코드명 칸 오류 표시 · 포커스(목업 코드 폼 cd-name)', async ({ page }) => {
+    await expect(panelOf(page).locator('button.chip[data-rq="code"]')).toBeVisible(); // 목업 ‘코드 · 코드값’ 종류
+    await panelOf(page).locator('button.chip[data-rq="code"]').click();
+    await page.locator('#add-code').click();
+    await expect(toastOf(page, '코드명을 입력하세요')).toBeVisible();
+    await expect(page.locator('#cd-name')).toHaveAttribute('aria-invalid', 'true');
+    expect(await focusedId(page)).toBe('cd-name');
+    await expect(rowsOf(page)).toHaveCount(0);
+  });
+
+  test('[BH-dictionary-127] 도메인 길이가 비면 ‘도메인 규격이 올바르지 않습니다 — 길이는 1 이상 정수’ + 길이 칸 오류 표시 · 포커스', async ({ page }) => {
     await chip(page, 'domain');
     await page.locator('#dm-type').selectOption('V');
     await page.locator('#dm-len').fill('');
     await page.locator('#add-domain').click();
     await expect(toastOf(page, '도메인 규격이 올바르지 않습니다 — 길이는 1 이상 정수')).toBeVisible();
+    await expect(page.locator('#dm-len')).toHaveAttribute('aria-invalid', 'true');
     expect(await focusedId(page)).toBe('dm-len');
     await expect(rowsOf(page)).toHaveCount(0);
   });
@@ -453,6 +492,22 @@ test.describe('엔터티 용어 폼(tmod)', () => {
     await expect(res).toHaveText('—', { timeout: 5_000 });
   });
 
+  test('[BH-dictionary-160] 미등록 구성 단어는 분석 결과에 빨간 ‘{단어}?’', async ({ page }) => {
+    await chip(page, 'entity');
+    await page.locator('#en-name').fill('고객뷁뷁기본');
+    const unk = page.locator('#en-res').getByText(/뷁뷁\?/);
+    await expect(unk).toBeVisible({ timeout: 5_000 });
+    // 빨간 글씨(목업 u-danger — 위험 색)
+    await expect(unk).toHaveCSS('color', await page.evaluate(() => {
+      const p = document.createElement('span');
+      p.style.color = 'var(--danger)';
+      document.body.appendChild(p);
+      const c = getComputedStyle(p).color;
+      p.remove();
+      return c;
+    }));
+  });
+
   test('[BH-dictionary-163] 엔터티 용어 [바구니에 담기] 통과 — 물리명(구성 단어 약어 + 분류어 접미)을 약어로, 도메인 ‘엔터티 용어’로 담음', async ({ page }) => {
     await chip(page, 'entity');
     await page.locator('#en-name').fill('고객주문기본');
@@ -535,6 +590,66 @@ test.describe('바구니 목록 · 신청 영역(tmod)', () => {
     await expect(page.locator('#rq-go')).toBeEnabled();
   });
 
+  test('[BH-dictionary-182] 중복 허용 사유는 신청 뒤 결재 문서의 그 단어 항목에 ‘약어 중복 허용 — {사유}’로 담김', async ({ page }) => {
+    await addWord(page, { name: '시험비말', abbr: 'CUSTO' });
+    await addWord(page, { name: '시험보통말', abbr: 'ZQBT' });
+    await page.locator('#dup-why').fill('뜻이 다른 새 단어');
+    await page.locator('#rq-why').fill('중복 사유 저장 시험');
+    const go = page.locator('#rq-go');
+    await go.click();
+    if ((await go.textContent())?.includes('경고 확인')) await go.click();
+    await page.waitForURL(/\/approvals\?new=1&doc=/);
+    const doc = await docOf(page, new URL(page.url()).searchParams.get('doc')!);
+    const items = (doc.items as Array<Record<string, unknown>>) ?? [];
+    const sim = items.find((x) => x.name === '시험비말');
+    expect(sim, JSON.stringify(items)).toBeTruthy();
+    expect(JSON.stringify(sim)).toContain('약어 중복 허용 — 뜻이 다른 새 단어');
+    // 비슷하지 않은 단어에는 붙지 않음
+    expect(JSON.stringify(items.find((x) => x.name === '시험보통말'))).not.toContain('약어 중복 허용');
+  });
+
+  test('[BH-dictionary-174] 신규 도메인 행 — ‘신규 · 도메인’ · 이름 · 물리 타입', async ({ page }) => {
+    await chip(page, 'domain');
+    await page.locator('#dm-grp').evaluate((el) => el.tagName).then(async (tag) => {
+      if (tag === 'SELECT') await page.locator('#dm-grp').selectOption({ label: '금액' });
+      else await page.locator('#dm-grp').fill('금액');
+    });
+    await page.locator('#dm-fw').evaluate((el) => el.tagName).then(async (tag) => {
+      if (tag === 'SELECT') {
+        const opts = await page.locator('#dm-fw option').allInnerTexts();
+        await page.locator('#dm-fw').selectOption({ index: opts.findIndex((t) => t.startsWith('금액')) });
+      } else await page.locator('#dm-fw').fill('금액');
+    });
+    await page.locator('#dm-type').selectOption('N');
+    await page.locator('#dm-len').fill('29');
+    await page.locator('#add-domain').click();
+    const row = rowOf(page, '금액N29');
+    await expect(row).toContainText('신규 · 도메인');
+    await expect(row).toContainText(/[A-Z]+\(29\)/); // 목업: 약어 자리 · 물리 타입(dom)
+  });
+
+  test('[BH-dictionary-174] 신규 용어 행 — ‘신규 · 용어’ · 약어 · 도메인', async ({ page }) => {
+    await chip(page, 'term');
+    await page.locator('#tm-name').fill('고객명');
+    await expect(page.locator('#tm-abbr')).toHaveValue('CUST_NM', { timeout: 5_000 });
+    await page.locator('#add-term').click();
+    const row = rowOf(page, '고객명');
+    await expect(row).toContainText('신규 · 용어');
+    await expect(row).toContainText('CUST_NM · 명V100');
+  });
+
+  test('[BH-dictionary-174] 신규 코드 행 — ‘신규 · 코드’ · ‘{약어} · 코드값 {n}개’', async ({ page }) => {
+    await expect(panelOf(page).locator('button.chip[data-rq="code"]')).toBeVisible(); // 목업 ‘코드 · 코드값’ 종류
+    await panelOf(page).locator('button.chip[data-rq="code"]').click();
+    await page.locator('#cd-name').fill('시험코드');
+    await page.locator('#cd-abbr').fill('ZQCD');
+    await page.locator('#cd-vals').fill('01 하나\n02 둘');
+    await page.locator('#add-code').click();
+    const row = rowOf(page, '시험코드');
+    await expect(row).toContainText('신규 · 코드');
+    await expect(row).toContainText('ZQCD · 코드값 2개');
+  });
+
   test('[BH-dictionary-179] 행의 [× 바구니에서 빼기] — 그 행이 빠지고 자동 저장', async ({ page }) => {
     await addWord(page, { name: '시험빼말', abbr: 'ZQBB' });
     await addWord(page, { name: '시험남말', abbr: 'ZQNM' });
@@ -582,13 +697,45 @@ test.describe('바구니 목록 · 신청 영역(tmod)', () => {
     await expect(rowOf(page, '시험취말')).toHaveCount(1);
   });
 
-  test('[BH-dictionary-191] 패널 결재선 — DA 승인 · 필수 · 템플릿 · DA 역할 n명 중 먼저 처리, 최종 승인(기관 담당자 역할 n명)', async ({ page }) => {
+  /** 기관 결재 정책의 사전 신청 최종 승인(finalDict)을 켜고 끈다 — tadm(settings) API */
+  async function setFinalDict(browser: Browser, baseURL: string, on: boolean) {
+    const adm = await pageAs(browser, baseURL, 'tadm');
+    const cur = await adm.request.get('/api/v1/approval-policy');
+    expect(cur.status(), await cur.text()).toBe(200);
+    const pol = (await cur.json()) as { ver: number; finalDict: boolean; selfAppr: boolean };
+    if (pol.finalDict !== on) {
+      const r = await adm.request.put('/api/v1/approval-policy', { headers: { 'if-match': String(pol.ver) }, data: { finalDict: on, selfAppr: pol.selfAppr, why: `보강 시험 — 최종 승인 ${on ? '켬' : '끔'}` } });
+      expect(r.status(), await r.text()).toBe(200);
+    }
+    await adm.context().close();
+  }
+  const daStep = (p: Page) => panelOf(p).locator('.al-step, li, div').filter({ hasText: /^DA 승인/ }).last();
+
+  test('[BH-dictionary-191] 결재선 — 기관 설정이 켜져 있으면 DA 승인(필수 · 템플릿 · DA 역할 n명 중 먼저 처리) + 최종 승인(기관 설정 사용 중 · 기관 담당자 역할 n명)', async ({ page, browser, baseURL }) => {
+    await setFinalDict(browser, baseURL!, true);
+    await page.reload();
     const p = panelOf(page);
-    await expect(p).toContainText('DA 승인');
+    await expect(p).toBeVisible();
+    await expect(daStep(page)).toContainText('필수 · 템플릿');
     await expect(p).toContainText(/DA 역할 \d+명 중 먼저 처리/);
     await expect(p).toContainText('최종 승인 (기관 담당자)');
     await expect(p).toContainText('기관 설정 사용 중');
     await expect(p).toContainText(/기관 담당자 역할 \d+명/);
+  });
+
+  test('[BH-dictionary-191] 결재선 — 기관 설정에서 최종 승인을 끄면 DA 승인 단계만, 최종 승인 단계는 보이지 않음', async ({ page, browser, baseURL }) => {
+    await setFinalDict(browser, baseURL!, false);
+    try {
+      await page.reload();
+      const p = panelOf(page);
+      await expect(p).toBeVisible();
+      await expect(daStep(page)).toContainText('필수 · 템플릿');
+      await expect(p).toContainText(/DA 역할 \d+명 중 먼저 처리/);
+      await expect(p.getByText('최종 승인 (기관 담당자)')).toBeHidden();
+      await expect(p.getByText('기관 설정 사용 중')).toBeHidden();
+    } finally {
+      await setFinalDict(browser, baseURL!, true);
+    }
   });
 
   /** 바구니에 [막힐 단어, 통과 단어]를 담고 다른 사람(tda)이 막힐 단어를 먼저 신청 → 이 바구니 항목은 ‘신청 중’으로 막힌다(checkDictDoc) */
@@ -614,22 +761,52 @@ test.describe('바구니 목록 · 신청 영역(tmod)', () => {
     await expect(warn).toBeVisible();
     await expect(warn).toContainText('고쳐야 올릴 수 있습니다 — 1건');
     await expect(warn).toContainText('(결재 단계에서도 같은 검사로 막힙니다)');
-    await expect(warn).toContainText('시험막말');
+    // 빨간(위험) 배너 — 목업 'banner danger'
+    await expect(warn).toHaveClass(/danger/);
+    await expect(warn).not.toHaveClass(/warning/);
+    // 항목별 문제 — ‘{이름}: {검사 사유}’(다른 신청 REQ-…에서 같은 이름을 신청 중)
+    await expect(warn.getByRole('listitem').filter({ hasText: '시험막말' })).toContainText(/시험막말: REQ-[\d-]+에서 같은 이름을 신청 중/);
     await expect(warn).not.toContainText('시험통말');
     expect(posted).toBe(0);
     await expect(page).toHaveURL(/\/dictionary/);
   });
 
-  test('[BH-dictionary-196] 배너의 항목 이름 링크 — 그 바구니 행으로 스크롤하고 행의 [고치기] · 입력칸에 포커스', async ({ page, browser, baseURL }) => {
-    await blockedBasket(page, browser, baseURL!, { name: '시험링말', abbr: 'ZQLM' }, { name: '시험링둘말', abbr: 'ZQLD' });
+  test('[BH-dictionary-196] 배너의 항목 이름 링크 — 화면 밖 바구니 행으로 스크롤 · 잠시 강조 · 그 행의 [고치기]에 포커스', async ({ page, browser, baseURL }) => {
+    await page.setViewportSize({ width: 1280, height: 640 });
+    // 막힐 행을 맨 앞에 두고 뒤로 행을 많이 쌓은 뒤, 목록을 맨 아래로 내려 그 행을 화면 밖으로 보낸다
+    await addWord(page, { name: '시험링말', abbr: 'ZQLM' });
+    const filler = ['갑', '을', '병', '정', '무', '기', '경', '신', '임', '계', '자', '축'];
+    for (const [i, f] of filler.entries()) await addWord(page, { name: `시험채${f}말`, abbr: `ZQF${String.fromCharCode(65 + i)}` });
+    await page.locator('#rq-why').fill('막는 문제 시험');
+    const da = await pageAs(browser, baseURL!, 'tda');
+    await createDoc(da, '단어 시험링말 등록', [{ key: 'w1', kind: 'word', op: 'add', name: '시험링말', abbr: 'ZQLX' }]);
+    await da.context().close();
+    await page.reload();
+    await expect(panelOf(page)).toBeVisible();
     await page.locator('#rq-go').click();
     const warn = page.locator('#rq-warn');
     await expect(warn).toBeVisible();
+    const target = rowOf(page, '시험링말');
+    await target.evaluate((tr) => {
+      // 행이 든 스크롤 영역을 맨 아래로
+      let el: HTMLElement | null = tr.parentElement;
+      while (el && el.scrollHeight <= el.clientHeight) el = el.parentElement;
+      if (el) el.scrollTop = el.scrollHeight;
+    });
     const link = warn.getByRole('link', { name: '시험링말' });
     await expect(link).toBeVisible();
+    await link.scrollIntoViewIfNeeded();
+    await expect(target).not.toBeInViewport();
     await link.click();
-    await expect.poll(() => rowOf(page, '시험링말').evaluate((tr) => tr.contains(document.activeElement))).toBe(true);
-    await expect(rowOf(page, '시험링말')).toBeInViewport();
+    await expect(target).toBeInViewport();
+    // 잠시 강조(목업 tr.sel — 1.8초 뒤 풀림)
+    await expect(target).toHaveClass(/\bsel\b/);
+    await expect(target).not.toHaveClass(/\bsel\b/, { timeout: 5_000 });
+    // 지정 컨트롤 — 그 행의 [고치기](신규 행은 ‘폼으로 불러와 고치기’)
+    const focused = await page.evaluate(() => ({ name: document.activeElement?.getAttribute('aria-label') ?? document.activeElement?.textContent ?? '', tag: document.activeElement?.tagName }));
+    expect(await target.evaluate((tr) => tr.contains(document.activeElement))).toBe(true);
+    expect(focused.tag).toBe('BUTTON');
+    expect(focused.name).toMatch(/고치기/);
   });
 
   test('[BH-dictionary-197] [신청하기] 통과(경고는 두 번째 누름) — 결재 문서(제목 · 사유 · 바구니 순서 · 신청 시점 경고) · 바구니 · 사유 비움 · 결재함 이동', async ({ page }) => {
@@ -649,8 +826,13 @@ test.describe('바구니 목록 · 신청 영역(tmod)', () => {
     await openPanel(page);
     await expect(rowsOf(page)).toHaveCount(0);
     await expect(page.locator('#rq-why')).toHaveValue('');
-    // 신청 시점 경고가 문서에 남음(목업 createDoc warnAtSubmit — 형식단어 경고)
-    expect(JSON.stringify(doc)).toContain('형식단어');
+    // 신청 시점 경고가 문서에 남음(목업 createDoc warnAtSubmit: [{ name, problems }]) — 대상 항목과 문제 문구를 직접 본다
+    const warnList = findWarnAtSubmit(doc);
+    expect(warnList, `문서에 신청 시점 경고 목록이 없음: ${Object.keys(doc).join(', ')}`).not.toBeNull();
+    const w = warnList!.find((x) => x.name === '시험형말');
+    expect(w, JSON.stringify(warnList)).toBeTruthy();
+    expect(w!.problems.join(' · ')).toContain('형식단어 — 연결할 도메인분류를 고르면 도메인 등록 때 바로 씁니다');
+    expect(warnList!.some((x) => x.name === '시험올말')).toBe(false);
   });
 
   test('[BH-dictionary-195] 경고만 있으면(첫 누름) 노란 배너 · 목록 · ‘경고 확인 후 신청하기’, 중복 사유로 답한 경고는 빠지고 바구니가 바뀌면 처음부터', async ({ page }) => {
@@ -663,7 +845,11 @@ test.describe('바구니 목록 · 신청 영역(tmod)', () => {
     const warn = page.locator('#rq-warn');
     await expect(warn).toContainText('경고 1건 — 확인했으면 한 번 더 누르세요');
     await expect(warn).toContainText('(결재 문서에 ‘올릴 때 경고’로 남습니다)');
-    await expect(warn).toContainText('시험형말');
+    // 노란(경고) 배너 — 목업 'banner warning'
+    await expect(warn).toHaveClass(/warning/);
+    await expect(warn).not.toHaveClass(/danger/);
+    // 항목별 경고 사유 — ‘{이름}: {경고}’
+    await expect(warn.getByRole('listitem').filter({ hasText: '시험형말' })).toContainText('시험형말: 형식단어 — 연결할 도메인분류를 고르면 도메인 등록 때 바로 씁니다');
     await expect(warn).not.toContainText('비슷한 약어');
     await expect(go).toHaveText('경고 확인 후 신청하기');
     // 바구니가 바뀌면 다시 처음부터
@@ -715,14 +901,20 @@ test.describe('바구니 · 신청 패널 — dict.request 없는 역할', () =>
       await expect(p.getByRole('button', { name: /바구니 닫기/ })).toBeVisible();
     });
 
-    test(`[BH-dictionary-193] ${id} — 권한 없이 신청이 실행되면(방어) 서버가 403 · 이유로 거부하고 문서를 만들지 않음`, async ({ page, accountAuth }) => {
+    test(`[BH-dictionary-193] ${id} — 권한 없이 신청 실행(방어): 화면에는 [신청하기]가 없어 닿을 수 없고, 직접 실행하면 서버가 403 · 이유로 거부 · 문서를 만들지 않음`, async ({ page, accountAuth }) => {
       await loginAs(page, accountAuth, id);
+      // 화면 경로: 바구니 패널을 열어도 [신청하기]가 숨겨져 실행할 수 없음(목업 780 — 역할 없음 = 숨김)
+      await page.goto('/dictionary?basket=1');
+      await expect(page.locator('main')).toContainText('표준 사전');
+      await expect(page.getByRole('button', { name: /신청하기/ })).toHaveCount(0);
       const before = await page.request.get('/api/v1/approvals?mine=1');
       const res = await page.request.post('/api/v1/approvals', {
         data: { type: 'dict', basket: `g6b09-deny-${id}`, title: '단어 시험거말 등록', why: '권한 없음 시험', items: [{ key: 'w1', kind: 'word', op: 'add', name: '시험거말', abbr: 'ZQGM' }] },
       });
       expect(res.status()).toBe(403);
-      expect(await res.text()).toMatch(/FORBIDDEN/);
+      const body = (await res.json()) as { code: string; message: string };
+      expect(body.code).toMatch(/^FORBIDDEN/);
+      expect(body.message.length).toBeGreaterThan(0); // 이유 문장
       const after = await page.request.get('/api/v1/approvals?mine=1');
       expect(await after.text()).toBe(await before.text());
     });
@@ -887,9 +1079,14 @@ test.describe('기관 사전 항목 · 진행 중 신청 · 반려 문서(API로
   const OPEN_WORD = '지투진말'; // 진행 중 신청(D3)
   const REJ_WORD = '지투반말'; // 반려된 신청(D2)
   const REJ_WHY = '약어를 바꾸세요';
+  const REJ_TERM = { name: '지투반말번호', abbr: 'GTBM_NO', dom: '번호V15' }; // 용어 폼 짧은 목록에 없는 도메인
+  const ORG_DESC = '지투 설명 원본';
+  const SYM = { word: '지투기호말', abbr: 'GTKH', eng: `G&T "Two" <W>`, desc: `<b>기호</b> & '설명' "따옴표"` };
   let openDoc = '';
   let rejDoc = '';
   let orgWordId = '';
+  let orgTermId = '';
+  let symWordId = '';
 
   test.beforeAll(async ({ browser, baseURL }) => {
     test.setTimeout(120_000);
@@ -897,8 +1094,9 @@ test.describe('기관 사전 항목 · 진행 중 신청 · 반려 문서(API로
     const da = await pageAs(browser, baseURL!, 'tda');
     const own = await pageAs(browser, baseURL!, 'town');
     // 기관 단어 · 용어 — tmod 신청 → tda 승인 → town 최종 승인
-    const d1 = await createDoc(mod, `단어·용어 ${ORG.word} 외 1건 등록`, [
-      { key: 'w1', kind: 'word', op: 'add', name: ORG.word, abbr: ORG.abbr, after: { eng: 'G Two Word', synonyms: [], forbidden: [], isFormat: false } },
+    const d1 = await createDoc(mod, `단어·용어 ${ORG.word} 외 2건 등록`, [
+      { key: 'w1', kind: 'word', op: 'add', name: ORG.word, abbr: ORG.abbr, after: { eng: 'G Two Word', description: ORG_DESC, synonyms: [], forbidden: [], isFormat: false } },
+      { key: 'w2', kind: 'word', op: 'add', name: SYM.word, abbr: SYM.abbr, after: { eng: SYM.eng, description: SYM.desc, synonyms: [], forbidden: [], isFormat: false } },
       { key: 't1', kind: 'term', op: 'add', name: ORG.term, abbr: ORG.termAbbr, dom: '명V100' },
     ]);
     await approve(da, d1);
@@ -906,10 +1104,15 @@ test.describe('기관 사전 항목 · 진행 중 신청 · 반려 문서(API로
     if (s.step !== 'done') await approve(own, d1);
     expect((await docOf(mod, d1)).step).toBe('done');
     orgWordId = await findId(mod, 'word', ORG.word);
+    orgTermId = await findId(mod, 'term', ORG.term);
+    symWordId = await findId(mod, 'word', SYM.word);
     // 진행 중 신청
     openDoc = await createDoc(mod, `단어 ${OPEN_WORD} 등록`, [{ key: 'w1', kind: 'word', op: 'add', name: OPEN_WORD, abbr: 'GTJM' }]);
-    // 반려된 신청
-    rejDoc = await createDoc(mod, `단어 ${REJ_WORD} 등록`, [{ key: 'w1', kind: 'word', op: 'add', name: REJ_WORD, abbr: 'GTBM' }]);
+    // 반려된 신청(단어 + 짧은 목록에 없는 도메인을 쓰는 용어)
+    rejDoc = await createDoc(mod, `단어·용어 ${REJ_WORD} 외 1건 등록`, [
+      { key: 'w1', kind: 'word', op: 'add', name: REJ_WORD, abbr: 'GTBM' },
+      { key: 't1', kind: 'term', op: 'add', name: REJ_TERM.name, abbr: REJ_TERM.abbr, dom: REJ_TERM.dom },
+    ]);
     await reject(da, rejDoc, REJ_WHY);
     for (const p of [mod, da, own]) await p.context().close();
   });
@@ -960,7 +1163,7 @@ test.describe('기관 사전 항목 · 진행 중 신청 · 반려 문서(API로
     const row = rowOf(page, ORG.word);
     // BH-176 칸별 이전 → 이후 · 상태 ‘칸 1’
     await expect(row).toContainText('변경 · 단어');
-    await expect(row).toContainText(/설명\s*.*→\s*바꾼 설명/);
+    await expect(row).toContainText(new RegExp(`설명\\s*${ORG_DESC}\\s*→\\s*바꾼 설명`));
     await expect(row).toContainText('칸 1');
     await page.locator('#rq-why').fill('변경 시험');
     await expect(page.locator('#rq-go')).toBeEnabled();
@@ -1004,10 +1207,153 @@ test.describe('기관 사전 항목 · 진행 중 신청 · 반려 문서(API로
     await expect(rowsOf(page)).toHaveCount(0);
   });
 
+  test('[BH-dictionary-208] [바구니에 합치기] — 같은 항목의 변경끼리는 칸별로 합쳐 두 값이 모두 남음', async ({ page }) => {
+    const openChange = async () => {
+      await page.goto(`/dictionary?sel=${encodeURIComponent(`word/${orgWordId}`)}`);
+      await page.getByRole('button', { name: '변경 담기' }).first().click();
+      await expect(page.locator('#chg-body')).toBeVisible();
+    };
+    // 변경 A(설명) → 초안으로 보관
+    await openChange();
+    await page.locator('#chg-body').getByLabel('설명').fill('합치기 설명');
+    await page.locator('#cf-ok').click();
+    if (!(await panelOf(page).isVisible())) await page.locator('#b-req').click();
+    await expect(rowOf(page, ORG.word)).toContainText('칸 1');
+    await saveDraft(page);
+    // 변경 B(영문명) → 지금 바구니
+    await openChange();
+    await page.locator('#chg-body').getByLabel('영문명').fill('Merged Eng');
+    await page.locator('#cf-ok').click();
+    if (!(await panelOf(page).isVisible())) await page.locator('#b-req').click();
+    await page.locator('#dr-open').click();
+    await page.locator('#dr-menu').getByRole('menuitem').first().getByRole('button', { name: '바구니에 합치기' }).click();
+    await expect(toastOf(page, /^초안 ‘[^’]+’에서 1건을 합쳤습니다/)).toBeVisible();
+    const row = rowOf(page, ORG.word);
+    await expect(rowsOf(page).filter({ hasText: '변경 · 단어' })).toHaveCount(1);
+    await expect(row).toContainText(/설명\s*지투 설명 원본\s*→\s*합치기 설명/);
+    await expect(row).toContainText(/영문명\s*G Two Word\s*→\s*Merged Eng/);
+    await expect(row).toContainText('칸 2');
+  });
+
+  test('[BH-dictionary-177] 자동으로 담긴 용어가 다른 신청에서 진행 중이면 ‘{신청번호} 진행 중’(함께 반영 아님)', async ({ page }) => {
+    // 그 용어의 변경 신청을 먼저 진행 중으로 만든다(tmod — 실제 API)
+    const pend = await createDoc(page, `용어 ${ORG.term} 변경`, [
+      { key: 't1', kind: 'term', op: 'change', name: ORG.term, abbr: ORG.termAbbr, itemId: orgTermId, itemVer: 1, after: { description: '진행 중 변경' } },
+    ]);
+    await page.goto(`/dictionary?sel=${encodeURIComponent(`word/${orgWordId}`)}`);
+    await page.getByRole('button', { name: '변경 담기' }).first().click();
+    const chg = page.locator('#chg-body');
+    await expect(chg).toBeVisible();
+    await chg.getByLabel('영문약어명').fill('GTGY');
+    await page.locator('#cf-ok').click();
+    if (!(await panelOf(page).isVisible())) await page.locator('#b-req').click();
+    const auto = rowOf(page, ORG.term);
+    await expect(auto).toContainText('변경 · 자동');
+    await expect(auto).toContainText(`${pend} 진행 중`);
+    await expect(auto).not.toContainText('함께 반영');
+  });
+
+  test('[BH-dictionary-125] 목록에 없는 도메인(바구니에서 불러온 값)은 도메인 목록에 더해 고름', async ({ page }) => {
+    await page.goto(`/dictionary?redo=${encodeURIComponent(rejDoc)}`);
+    await expect(panelOf(page)).toBeVisible();
+    await rowOf(page, REJ_TERM.name).getByRole('button', { name: /폼으로 불러와 고치기/ }).click();
+    await expect(page.locator('#tm-name')).toHaveValue(REJ_TERM.name);
+    await expect(page.locator('#tm-dom')).toHaveValue(REJ_TERM.dom, { timeout: 5_000 });
+    await expect(page.locator('#tm-dom option', { hasText: REJ_TERM.dom })).toHaveCount(1);
+  });
+
+  test('[BH-dictionary-160] 승인 전 구성 단어는 분석 결과에 ‘{단어}(승인 전)’', async ({ page }) => {
+    await openPanel(page);
+    await chip(page, 'entity');
+    await page.locator('#en-name').fill(`${OPEN_WORD}기본`);
+    await expect(page.locator('#en-res')).toContainText(`${OPEN_WORD}(승인 전)`, { timeout: 5_000 });
+  });
+
+  test('[BH-dictionary-213] 기호가 든 영문명 · 설명 — 목록 행 · 검색어 강조 · 상세에서 글자 그대로', async ({ page }) => {
+    await page.goto(`/dictionary?q=${encodeURIComponent('G&T')}`);
+    const main = page.locator('main');
+    const row = main.getByRole('row').filter({ hasText: SYM.word });
+    await expect(row).toHaveCount(1);
+    await expect(row).toContainText(SYM.eng); // 강조로 글자가 나뉘어도 원문 그대로
+    await expect(row.locator('w, b:text-is("기호")')).toHaveCount(0);
+    await page.goto(`/dictionary?sel=${encodeURIComponent(`word/${symWordId}`)}`);
+    const pane = page.getByRole('complementary', { name: '항목 상세' });
+    await expect(pane).toContainText(SYM.eng);
+    await expect(pane).toContainText(SYM.desc);
+    await expect(pane.locator('b', { hasText: /^기호$/ })).toHaveCount(0);
+  });
+
+  test('[BH-dictionary-213] 저장한 검색 이름의 기호 — 메뉴 본문 · aria-label 글자 그대로', async ({ page }) => {
+    const nm = `<s>검색</s>&"'`;
+    await page.goto(`/dictionary?q=${encodeURIComponent(SYM.word)}`);
+    await page.getByRole('button', { name: '저장한 검색' }).click();
+    await page.getByLabel('저장할 검색 이름').fill(nm);
+    await page.locator('#ss-menu').getByRole('button', { name: '저장', exact: true }).click();
+    const menu = page.locator('#ss-menu');
+    if (!(await menu.isVisible())) await page.getByRole('button', { name: '저장한 검색' }).click();
+    await expect(menu).toContainText(nm);
+    await expect(menu.locator('s', { hasText: '검색' })).toHaveCount(0);
+    await expect(menu.getByRole('button', { name: new RegExp(`^${nm.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} 링크`) })).toHaveCount(1);
+  });
+
+  test('[BH-dictionary-219] 필터 팝오버에서 ‘제정 차수’ 고르기 — 그 차수에 제정된 항목만, 다른 차수 · 차수 없는 항목(기관 미공표 · 행정코드)은 빠짐', async ({ page }) => {
+    await page.goto('/dictionary');
+    await page.getByRole('button', { name: /^필터/ }).click();
+    await expect(page.getByLabel('제정 차수')).toBeVisible();
+    await page.getByLabel('제정 차수').selectOption({ label: '8차에 제정' });
+    await expect(page.locator('main')).toContainText('제정 차수: 8차에 제정');
+    await expect(page).toHaveURL(/fcha=8/);
+    const q = page.getByLabel('사전 검색', { exact: true });
+    const rowsNamed = (n: string) => page.locator('main').getByRole('row').filter({ hasText: n });
+    await q.fill('가계수표'); // 공통 8차(2025-11)
+    await expect(rowsNamed('가계수표').first()).toBeVisible();
+    await q.fill('감가상각'); // 공통 7차(2024-11)
+    await expect(rowsNamed('감가상각')).toHaveCount(0);
+    await q.fill('가족관계'); // 행정표준코드 — 차수 없음
+    await expect(rowsNamed('가족관계')).toHaveCount(0);
+    await q.fill(ORG.word); // 기관 — 아직 공표 차수 없음
+    await expect(rowsNamed(ORG.word)).toHaveCount(0);
+    // 조건을 빼면 다시 보임(같은 검색어)
+    await page.goto(`/dictionary?q=${encodeURIComponent('감가상각')}`);
+    await expect(rowsNamed('감가상각').first()).toBeVisible();
+  });
+
+  test('[BH-dictionary-201] ?redo=회수한 내 문서 — 그 문서의 항목 · 사유로 바구니가 채워지고 보완 안내', async ({ page }) => {
+    const wd = await createDoc(page, '단어 지투회말 등록', [{ key: 'w1', kind: 'word', op: 'add', name: '지투회말', abbr: 'GTHM' }]);
+    const d = await docOf(page, wd);
+    const r = await page.request.post(`/api/v1/approvals/${wd}/withdraw`, { headers: { 'if-match': verOf(d) }, data: { why: '회수 시험' } });
+    expect(r.status(), await r.text()).toBe(200);
+    await page.goto(`/dictionary?redo=${encodeURIComponent(wd)}`);
+    await expect(panelOf(page)).toBeVisible();
+    await expect(rowsOf(page)).toHaveCount(1);
+    await expect(rowOf(page, '지투회말')).toHaveCount(1);
+    await expect(page.locator('#rq-why')).toHaveValue('보강 시험 데이터');
+    await expect(panelOf(page)).toContainText(`${wd} 보완해서 다시 신청`);
+  });
+
+  test('[BH-dictionary-201] 반려로 돌아온 그 문서 항목뿐인 바구니에서 ?redo — 초안으로 보관하지 않음(초안 수 그대로)', async ({ page, browser, baseURL }) => {
+    const bd = await createDoc(page, '단어 지투항말 등록', [{ key: 'w1', kind: 'word', op: 'add', name: '지투항말', abbr: 'GTHG' }]);
+    // tda 항목별 반려 → 그 항목이 신청자 바구니로 돌아옴(목업 approvals.html 857 — back: ‘{문서} 항목 반려: {사유}’)
+    const da = await pageAs(browser, baseURL!, 'tda');
+    const d = await docOf(da, bd);
+    const itemKey = String(((d.items as Array<{ key: string }>) ?? [])[0]?.key ?? 'w1');
+    const r = await da.request.post(`/api/v1/approvals/${bd}/reject-items`, { headers: { 'if-match': verOf(d) }, data: { why: '항목 반려 시험', items: [itemKey] } });
+    expect(r.status(), await r.text()).toBe(200);
+    await da.context().close();
+    await openPanel(page);
+    await expect(rowOf(page, '지투항말')).toContainText('반려되어 돌아옴');
+    const draftsBefore = (await page.locator('#dr-n').textContent())?.trim() ?? '';
+    await page.goto(`/dictionary?redo=${encodeURIComponent(bd)}`);
+    await expect(panelOf(page)).toBeVisible();
+    await expect(panelOf(page)).toContainText(`${bd} 보완해서 다시 신청`);
+    await expect(toastOf(page, '보완 신청을 열면서 지금 바구니는 초안으로 보관했습니다')).toHaveCount(0);
+    await expect(page.locator('#dr-n')).toHaveText(draftsBefore);
+  });
+
   test('[BH-dictionary-175] 반려되어 돌아온 행 — 행 아래 ‘반려되어 돌아옴 · {사유}’', async ({ page }) => {
     await page.goto(`/dictionary?redo=${encodeURIComponent(rejDoc)}`);
     await expect(panelOf(page)).toBeVisible();
-    await expect(rowOf(page, REJ_WORD)).toContainText(`반려되어 돌아옴 · ${REJ_WHY}`);
+    await expect(rowOf(page, REJ_WORD).filter({ hasNotText: REJ_TERM.name })).toContainText(`반려되어 돌아옴 · ${REJ_WHY}`);
   });
 
   test('[BH-dictionary-201] ?redo=내 반려 문서 — 그 문서 항목 · 사유로 바구니 채움 · 패널 열림 · 지금 바구니 자동 보관 + 알림 · 보완 안내', async ({ page }) => {
@@ -1016,8 +1362,10 @@ test.describe('기관 사전 항목 · 진행 중 신청 · 반려 문서(API로
     await page.goto(`/dictionary?redo=${encodeURIComponent(rejDoc)}`);
     await expect(panelOf(page)).toBeVisible();
     await expect(toastOf(page, '보완 신청을 열면서 지금 바구니는 초안으로 보관했습니다')).toBeVisible();
-    await expect(rowsOf(page)).toHaveCount(1);
-    await expect(rowOf(page, REJ_WORD)).toHaveCount(1);
+    await expect(rowsOf(page)).toHaveCount(2);
+    await expect(rowOf(page, REJ_WORD).filter({ hasNotText: REJ_TERM.name })).toHaveCount(1);
+    await expect(rowOf(page, REJ_TERM.name)).toHaveCount(1);
+    await expect(rowOf(page, '시험보관말')).toHaveCount(0);
     await expect(page.locator('#rq-why')).toHaveValue('보강 시험 데이터');
     const p = panelOf(page);
     await expect(p).toContainText(`${rejDoc} 보완해서 다시 신청`);
@@ -1055,5 +1403,45 @@ test.describe('필터 팝오버 — 제정 차수(FB-6)', () => {
     expect(n).toBeLessThan(all);
     // 필터 팝오버의 선택지 — ‘{n}차에 제정’
     await expect(page.locator('#fcha option', { hasText: '8차에 제정' })).toHaveCount(1);
+  });
+});
+
+// ───────── 시스템이 있어야 하는 행(적용 범위 · DBMS 전용 타입) — 파일 끝에서 시스템을 API로 만든다 ─────────
+test.describe('시스템 전용 적용 범위 · DBMS 전용 타입(tadm이 Oracle 시스템을 API로 등록)', () => {
+  const SYS = { code: 'GSYS', name: '시험오라클', dbms: 'Oracle', schema: 'GSYS' };
+
+  test.beforeAll(async ({ browser, baseURL }) => {
+    const adm = await pageAs(browser, baseURL!, 'tadm');
+    const r = await adm.request.post('/api/v1/systems', { headers: { 'idempotency-key': `g6b09-sys-${Date.now()}` }, data: SYS });
+    expect([200, 201], await r.text()).toContain(r.status());
+    await adm.context().close();
+  });
+
+  test.beforeEach(async ({ page, accountAuth }) => {
+    await loginAs(page, accountAuth, 'tmod');
+    await openPanel(page);
+  });
+
+  test('[BH-dictionary-132] 새 항목 적용 범위를 시스템으로 두면 그 범위로 담기고 알림 뒤에 ‘· 적용 범위 {시스템}’', async ({ page }) => {
+    await expect(page.getByLabel('새 항목 적용 범위')).toBeVisible(); // 목업 rq-scope
+    await page.locator('#rq-scope').selectOption({ label: SYS.name });
+    await addWord(page, { name: '시험범말', abbr: 'ZQBO' });
+    await expect(toastOf(page, `‘시험범말’을 바구니에 담았습니다 · 적용 범위 ${SYS.name}`)).toBeVisible();
+    await expect(rowOf(page, '시험범말')).toContainText(`${SYS.name} 전용`); // BH-174 신규 행의 전용 범위
+  });
+
+  test('[BH-dictionary-174] 신규 행 — 시스템 전용 항목은 ‘{시스템} 전용’', async ({ page }) => {
+    await expect(page.getByLabel('새 항목 적용 범위')).toBeVisible();
+    await page.locator('#rq-scope').selectOption({ label: SYS.name });
+    await addWord(page, { name: '시험전용말', abbr: 'ZQJY' });
+    await expect(rowOf(page, '시험전용말')).toContainText(`${SYS.name} 전용`);
+  });
+
+  test('[BH-dictionary-146] DBMS 전용 타입을 고르면 ‘{DBMS} 전용 — 다른 DBMS 시스템에서는 변환 불가’', async ({ page }) => {
+    await chip(page, 'domain');
+    const opt = page.locator('#dm-type option', { hasText: 'XML' });
+    await expect(opt).toHaveCount(1);
+    await page.locator('#dm-type').selectOption({ value: (await opt.getAttribute('value'))! });
+    await expect(formOf(page, 'domain')).toContainText('Oracle 전용 — 다른 DBMS 시스템에서는 변환 불가');
   });
 });
