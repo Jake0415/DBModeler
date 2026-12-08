@@ -1,7 +1,7 @@
 /**
  * 토스트 — 목업 app.js 3720줄 toast · 01 디자인 가이드 §6.7(오른쪽 아래 · 성공에 경고 아이콘 금지 · 오류는 수동 닫기) · §11.2 문장.
  * 셸(Shell)에 하나 두고 모든 화면이 useToast()로 쓴다. 글은 React 글자로만 넣는다(사람이 친 이름 · 사유가 HTML로 해석되지 않게 — 목업 toastSafe).
- * - success · info: role=status, 4초 뒤 닫힘(포인터 · 포커스가 올라 있는 동안 멈춤 — 목업 E7)
+ * - success · info: role=status, 4초 뒤 닫힘 — 단추가 있으면 12초 + [닫기](포인터 · 포커스가 올라 있는 동안 멈춤 — 목업 E7 · 3728 ~ 3735)
  * - danger: role=alert, [닫기]로만 닫힘
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -21,7 +21,7 @@ interface ToastItem {
   actions?: ToastAction[];
   /** 저절로 닫지 않음([닫기]로만) — 읽을 글이 긴 목록 토스트(T-P2-504 빠진 행 전부) */
   sticky?: boolean;
-  /** 12초 표시 + [닫기](목업 app.js 3728 ~ 3735 — 단추 있는 토스트). 지금은 이동 단추 토스트(flash go)만 */
+  /** 12초 표시 + [닫기](목업 app.js 3728 ~ 3735 — 단추 있는 토스트는 모두, F-646) */
   hold?: boolean;
 }
 const HOLD_MS = 12000;
@@ -41,7 +41,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const show = useCallback<ShowId>((text, type = 'success', actions, opts) => {
     seq.current += 1;
     const id = seq.current;
-    setItems((xs) => [...xs, { id, text, type, ...(actions?.length ? { actions } : {}), ...(opts?.sticky ? { sticky: true } : {}), ...(opts?.hold ? { hold: true } : {}) }]);
+    setItems((xs) => [...xs, { id, text, type, ...(actions?.length ? { actions } : {}), ...(opts?.sticky ? { sticky: true } : {}), ...(opts?.hold || actions?.length ? { hold: true } : {}) }]);
     return id;
   }, []);
   const dismiss = useCallback((id: number) => setItems((xs) => xs.filter((x) => x.id !== id)), []);
@@ -81,9 +81,25 @@ function flashOf(state: unknown): Flash | null {
   const { text, type, more, go } = f as Partial<Flash>;
   if (typeof text !== 'string' || !(type === 'success' || type === 'info' || type === 'danger')) return null;
   const okMore = !!more && typeof more.label === 'string' && typeof more.text === 'string';
-  // 앱 안 경로(/로 시작, //는 아님)만 — 이동 상태는 앱이 싣지만 밖으로 나가는 주소는 받지 않는다
-  const okGo = !!go && typeof go.label === 'string' && typeof go.to === 'string' && go.to.startsWith('/') && !go.to.startsWith('//');
-  return { text, type, ...(okMore ? { more: { label: more!.label, text: more!.text } } : {}), ...(okGo ? { go: { label: go!.label, to: go!.to } } : {}) };
+  // 앱 안 경로만 — 이동 상태는 앱이 싣지만 밖으로 나가는 주소는 받지 않는다(F-645)
+  const to = !!go && typeof go.label === 'string' && typeof go.to === 'string' ? appPath(go.to) : null;
+  return { text, type, ...(okMore ? { more: { label: more!.label, text: more!.text } } : {}), ...(to !== null ? { go: { label: go!.label, to } } : {}) };
+}
+
+/**
+ * 같은 출처 앱 경로로 파싱한 주소 — 아니면 null(F-645 · 목업 app.js 3929는 앱 화면 주소 꼴만 단추로).
+ * 렌더링 전에 `new URL(to, location.origin)`으로 정규화해 출처를 비교한다: 외부 주소 · 프로토콜 상대(`//`) · `javascript:` 같은 스킴 ·
+ * 정규화하면 출처가 바뀌는 꼴(역슬래시 · 탭 · 줄바꿈 · 앞 공백)은 버린다.
+ */
+export function appPath(to: string): string | null {
+  if (!to.startsWith('/') || to.startsWith('//') || /[\\\s]/.test(to)) return null;
+  let u: URL;
+  try {
+    u = new URL(to, window.location.origin);
+  } catch {
+    return null;
+  }
+  return u.origin === window.location.origin ? u.pathname + u.search + u.hash : null;
 }
 
 /** 이동 상태의 flash를 한 번 띄운다 — 셸의 ToastProvider 안에 하나 */

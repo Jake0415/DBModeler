@@ -126,6 +126,16 @@ describe('처음 표준화 진행 띠', () => {
     await waitFor(() => expect($('#chips .chip.on')!.dataset.filter).toBe('rule'));
     expect([...document.querySelectorAll<HTMLElement>('#rows tr[data-id]')].map((t) => t.dataset.id)).toEqual(['at4']);
   });
+  it('[F-641][BH-standardize-054] 모델 맥락(e · a)으로 들어온 뒤 띠 링크 — 띠 목적지 주소로 이동해 맥락이 빠지고 칩이 맞춰진다(TP2505w-R1-01, 목업 app.js 1878)', async () => {
+    const rows = ROWS.filter((r) => ['rule', 'ok', 'ex'].includes(r.st));
+    await open('/standardize?area=a3&e=E1&a=at1', 'tmodin', rows);
+    await waitFor(() => expect($('#ctx')).not.toBeNull());
+    fireEvent.click($('#flow-slot a[data-flow-act="rule"]')!);
+    await waitFor(() => expect($('#chips .chip.on')!.dataset.filter).toBe('rule'));
+    // 목업 띠 링크 = standardize.html?area=…&f=rule — e · a가 없어 맥락 띠(‘해당 행 n개를 표시했습니다’)가 사라진다
+    await waitFor(() => expect($('#ctx')).toBeNull());
+    expect([...document.querySelectorAll<HTMLElement>('#rows tr[data-id]')].map((t) => t.dataset.id)).toEqual(['at4']);
+  });
   it('[BH-standardize-054] 같은 화면 링크를 보조 키(Ctrl · Shift · Cmd)나 가운데 버튼으로 누르면 가로채지 않는다(R1-02)', async () => {
     const rows = ROWS.filter((r) => ['rule', 'ok', 'ex'].includes(r.st));
     await open('/standardize?area=a3', 'tmodin', rows);

@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import { createElement } from 'react';
 import { RouterProvider, createMemoryRouter, useLocation } from 'react-router';
-import { FlashFromNav, ToastProvider, Toasts, flashState } from '../src/shell/Toast';
+import { FlashFromNav, ToastProvider, Toasts, flashState, useToast } from '../src/shell/Toast';
 
 afterEach(() => {
   cleanup();
@@ -69,11 +69,65 @@ describe('이동 뒤 토스트 · 이동 단추(TP2706f-02)', () => {
     expect($('#toasts .toast')).toBeNull();
   });
 
+  it('[F-645][TP2706f-03] 이동 주소가 같은 출처 앱 경로가 아니면 이동 단추를 그리지 않는다(목업 app.js 3929)', () => {
+    const bad = ['https://evil.example/x', '//evil.example/x', 'javascript:alert(1)', '/\\evil.example', '/\t/evil.example', ' /mypage', 'mypage', 'data:text/html,x', ''];
+    for (const to of bad) {
+      const { unmount } = mount(flashState('보관했습니다', 'info', undefined, { label: '복구 사본 보기', to }));
+      expect($('#toasts .toast .tx')!.textContent, to).toBe('보관했습니다');
+      expect([...document.querySelectorAll('#toasts .toast button')].some((b) => b.textContent === '복구 사본 보기'), to).toBe(false);
+      unmount();
+    }
+  });
+
+  it('[F-645] 같은 출처 앱 경로는 정규화한 주소로 이동한다', () => {
+    mount(flashState('보관했습니다', 'info', undefined, { label: '복구 사본 보기', to: '/x/../mypage#recovery' }));
+    const b = [...document.querySelectorAll<HTMLButtonElement>('#toasts .toast button')].find((x) => x.textContent === '복구 사본 보기')!;
+    fireEvent.click(b);
+    expect(document.querySelector('[data-testid="where"]')!.textContent).toBe('/mypage#recovery');
+  });
+
   it('[TP2706f-02] 이동 단추 없는 토스트는 그대로 4초 · [닫기] 없음', () => {
     vi.useFakeTimers();
     mount(flashState('저장했습니다', 'success'));
     expect($('#toasts .toast .tclose')).toBeNull();
     tick(4100);
+    expect($('#toasts .toast')).toBeNull();
+  });
+});
+
+describe('단추 있는 토스트(F-646 — 목업 app.js 3728 · 3733)', () => {
+  function Undo() {
+    const show = useToast();
+    return createElement('button', { id: 'go', onClick: () => show('삭제했습니다', 'success', [{ label: '실행 취소', fn: () => void show('되돌렸습니다', 'info') }]) });
+  }
+  const mountUndo = () => render(createElement(ToastProvider, null, createElement(Undo), createElement(Toasts)));
+  const undoBtn = () => [...document.querySelectorAll<HTMLButtonElement>('#toasts .toast button')].find((x) => x.textContent === '실행 취소');
+
+  it('[F-646] [실행 취소] 토스트 = 12초 + [닫기] — 4초 뒤에도 남고 12초에 닫힘', () => {
+    vi.useFakeTimers();
+    mountUndo();
+    fireEvent.click($('#go')!);
+    expect(undoBtn()).toBeTruthy();
+    expect($('#toasts .toast .tclose')).toBeTruthy();
+    tick(4500);
+    expect($('#toasts .toast')).toBeTruthy();
+    tick(7600);
+    expect($('#toasts .toast')).toBeNull();
+  });
+
+  it('[F-646] 초점 · 포인터가 안에 있는 동안 멈추고, [닫기]는 바로 닫는다', () => {
+    vi.useFakeTimers();
+    mountUndo();
+    fireEvent.click($('#go')!);
+    const t = $('#toasts .toast')!;
+    act(() => undoBtn()!.focus());
+    tick(30000);
+    expect($('#toasts .toast')).toBeTruthy();
+    act(() => undoBtn()!.blur());
+    fireEvent.mouseEnter(t);
+    tick(30000);
+    expect($('#toasts .toast')).toBeTruthy();
+    fireEvent.click($('#toasts .toast .tclose')!);
     expect($('#toasts .toast')).toBeNull();
   });
 });

@@ -213,10 +213,18 @@ describe('사본 배지 · 잠금 띠(목업 2821 ~ 2860줄)', () => {
     expect(snapBadge({ kind: 'reviewHidden', ver: 4, base: 3, snapshot: SNAP3 })).toBe('v3 확정본');
     expect(snapBanner({ kind: 'reviewHidden', ver: 4, base: 3, snapshot: SNAP3 })).toEqual({ tone: 'info', head: 'v4는 결재 중', text: '이라 신청자와 결재 담당자만 볼 수 있습니다. 마지막 확정본 v3을 조회 전용으로 보여 줍니다.', link: null });
     expect(snapBadge({ kind: 'reviewHidden', ver: 1, base: null, snapshot: null })).toBe('열람 제한');
-    expect(snapBanner({ kind: 'reviewHidden', ver: 1, base: null, snapshot: null })?.text).toBe('이라 신청자와 결재 담당자만 볼 수 있습니다. 아직 확정본이 없어 내용을 보여 주지 않습니다.');
+    expect(snapBanner({ kind: 'reviewHidden', ver: 1, base: null, snapshot: null })?.text).toBe('이라 신청자와 결재 담당자만 볼 수 있습니다. 아직 확정본이 없어 보여 줄 내용이 없습니다.');
+  });
+  it('[F-614] 확정본 없을 때 띠 · 결재 중 배지 — 목업 model.html 2831 · app.js 711 문구 그대로', () => {
+    // ④ 목업 2831: josa('v' + VER, '은/는') — 목업 josa(app.js 118)는 한글이 아닌 끝 글자를 받침 없음으로 본다
+    expect(snapBanner({ kind: 'reviewHidden', ver: 1, base: null, snapshot: null })).toEqual({ tone: 'info', head: 'v1는 결재 중', text: '이라 신청자와 결재 담당자만 볼 수 있습니다. 아직 확정본이 없어 보여 줄 내용이 없습니다.', link: null });
+    // ② 목업 2842 · app.js 711: `v${VER} · ${workLabel(AREA).t}` = ‘검토 중(결재 단계)’
+    expect(snapBadge({ kind: 'review', ver: 2, docId: 'AP-2026-0031', step: 'da', snapshot: null })).toBe('v2 · 검토 중(DA 승인)');
+    expect(snapBadge({ kind: 'review', ver: 2, docId: 'AP-2026-0031', step: 'biz', snapshot: null })).toBe('v2 · 검토 중(업무 검토)');
+    expect(snapBadge({ kind: 'review', ver: 2, docId: null, step: null, snapshot: null })).toBe('v2 · 검토 중');
   });
   it('[BH-model-123][BH-model-124] 검토 중 · 확정본 띠', () => {
-    expect(snapBadge({ kind: 'review', ver: 4, docId: 'AP-2026-0031', step: 'da', snapshot: null })).toBe('v4 · 검토 중');
+    expect(snapBadge({ kind: 'review', ver: 4, docId: 'AP-2026-0031', step: 'da', snapshot: null })).toBe('v4 · 검토 중(DA 승인)');
     expect(snapBanner({ kind: 'review', ver: 4, docId: 'AP-2026-0031', step: 'da', snapshot: null })).toEqual({ tone: 'info', head: '검토 중 · AP-2026-0031', text: ' (DA 승인) — 확정 신청으로 이 업무 영역은 모든 접속자에게 조회 전용입니다.', link: { label: '결재 보기', to: '/approvals?doc=AP-2026-0031' } });
     expect(snapBadge({ kind: 'confirmed', ver: 3, docId: 'AP-2026-0012', snapshot: null })).toBe('확정 v3');
     expect(snapBanner({ kind: 'confirmed', ver: 3, docId: 'AP-2026-0012', snapshot: null })).toEqual({ tone: 'info', head: 'v3 확정본 · AP-2026-0012', text: ' — 확정된 모델은 고칠 수 없습니다. 이어서 작업하려면 다음 작업 버전을 여세요.', link: { label: '결재 이력', to: '/approvals?doc=AP-2026-0012' } });

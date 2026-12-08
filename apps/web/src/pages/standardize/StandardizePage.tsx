@@ -182,6 +182,11 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
     else q.delete('f');
     void nav({ pathname: loc.pathname, search: `?${q.toString()}` }, { replace: true });
   };
+  /** 진행 띠의 같은 화면 링크 — 지금 주소(모델 맥락 e · a 포함)를 남기지 않고 띠 목적지 주소로 옮긴 뒤 칩을 맞춘다(F-641 · 목업 app.js 1878) */
+  const goBand = (k: ChipKey, href: string) => {
+    setChip(parseStdSearch(href.split('?')[1] ?? '').f || k);
+    void nav(href);
+  };
 
   const visible = (r: StdAlignRow) => rowMatches(recorded.has(r.itemId) ? { st: recorded.get(r.itemId)!.st } : r, chip);
   const actOf = (r: StdAlignRow): StdAlignAction | null => acts.get(r.itemId) ?? firstAction(r, canRequest);
@@ -705,7 +710,7 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
       )}
       {band && (
         <div id="flow-slot">
-          <FlowBand steps={band.steps} cur={band.cur} why={band.why} noRole={!canEditPerm} onClose={closeFlowBand} onDim={(w) => toast(w, 'info')} onSame={changeChip} />
+          <FlowBand steps={band.steps} cur={band.cur} why={band.why} noRole={!canEditPerm} onClose={closeFlowBand} onDim={(w) => toast(w, 'info')} onSame={goBand} />
         </div>
       )}
       {doneRows.length > 0 && !readOnly && (

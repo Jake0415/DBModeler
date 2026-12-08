@@ -12,16 +12,17 @@ interface Props {
   noRole: boolean;
   onClose: () => void;
   onDim: (why: string) => void;
-  /** 같은 화면(표준 맞추기) 링크 — 주소만 바꾸지 않고 칩을 바꾼다(TP2505w-01 · 목업 1878 ~ 1890줄은 그 필터로 진입) */
-  onSame: (f: ChipKey) => void;
+  /** 같은 화면(표준 맞추기) 링크 — 띠 목적지 주소(href)로 옮기고 칩을 그 필터로 맞춘다(TP2505w-01 · F-641 · 목업 1878 ~ 1890줄은 그 필터로 진입) */
+  onSame: (f: ChipKey, href: string) => void;
 }
+type SameFn = Props['onSame'];
 
 /** 표준 맞추기 링크면 그 칩(f), 아니면 null */
 function sameChip(href: string): ChipKey | null {
   const [path, q = ''] = href.split('?');
   return path === '/standardize' ? ((new URLSearchParams(q).get('f') ?? '') as ChipKey) : null;
 }
-function sameClick(href: string, onSame: (f: ChipKey) => void) {
+function sameClick(href: string, onSame: SameFn) {
   const f = sameChip(href);
   return f === null
     ? undefined
@@ -29,7 +30,7 @@ function sameClick(href: string, onSame: (f: ChipKey) => void) {
         // R1-02: 보조 키 · 가운데 버튼은 브라우저 기본 동작(새 탭 · 새 창)에 맡긴다
         if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
         e.preventDefault();
-        onSame(f);
+        onSame(f, href);
       };
 }
 
@@ -41,7 +42,7 @@ function flowAct(href: string): string {
   return FLOW_ACT[path!] ?? '';
 }
 
-function Act({ a, why, onDim, onSame }: { a: BandAct; why: string; onDim: (why: string) => void; onSame: (f: ChipKey) => void }) {
+function Act({ a, why, onDim, onSame }: { a: BandAct; why: string; onDim: (why: string) => void; onSame: SameFn }) {
   if (a.t === 'note')
     return (
       <span className="fb-c">

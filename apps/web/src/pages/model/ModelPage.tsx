@@ -94,6 +94,7 @@ export function ModelPage() {
  * 영역 목록을 못 읽은 시스템(조회 범위 밖 등)은 건너뛴다 — 모든 시스템이 실패하면 첫 오류를 보여 준다.
  */
 function AreaPicker() {
+  const loc = useLocation();
   const me = useMeData();
   const today = useToday();
   const api = useApi();
@@ -130,7 +131,10 @@ function AreaPicker() {
     if (err) return <AreaFail error={err} onRetry={() => areaQs.forEach((q) => void q.refetch())} what="모델" />;
     return <div className="page vempty">열 수 있는 업무 영역이 없습니다</div>;
   }
-  return <Navigate to={`/model?area=${encodeURIComponent(pick.id)}`} replace />;
+  // F-643: 나머지 쿼리(?sys=1 등)는 남긴다 — 목업은 area가 없으면 기본 영역(defArea, 243줄)으로 열고 ?sys=1이면 시스템 전체 ERD를 연다(3372줄)
+  const q = new URLSearchParams(loc.search);
+  q.set('area', pick.id);
+  return <Navigate to={`/model?${q.toString()}`} replace />;
 }
 
 /* ---------- 세션 열기 ---------- */
