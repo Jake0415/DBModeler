@@ -126,7 +126,7 @@ function RelBody({ ctx, r }: { ctx: ModelCtx; r: RelationSnap }) {
       return null;
     };
     startDup(ctx, {
-      seeds: re.remapSeeds(items, r, child),
+      seeds: re.remapSeeds(items, r, child, pkId),
       opts: {},
       twin: null,
       anchor: c.id,

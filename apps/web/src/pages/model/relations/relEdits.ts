@@ -183,14 +183,20 @@ export function remap(doc: Y.Doc, items: LiveItems, r: RelationSnap, pk: string,
   });
   return res.ok ? { ...res, dropped: auto && prev ? prev.phys || prev.name : undefined, fit, gn: grand.length + rows.length } : res;
 }
-/** FK 짝 바꾸기에서 손자로 내려보낼 씨앗 — 식별 관계에서 새 짝이 아직 PK가 아니면(목업 relMap dupFlow seeds) */
-export function remapSeeds(items: LiveItems, r: RelationSnap, child: string): Seed[] {
+/**
+ * FK 짝 바꾸기에서 손자로 내려보낼 씨앗 — 식별 관계에서 새 짝이 아직 PK가 아니면(목업 relMap dupFlow seeds).
+ * 확정 때 새 짝은 부모 키(pk) 타입 · 길이 · 소수 · 도메인으로 바뀐 뒤 손자에 전파되므로 미리보기도 변경 후 값으로(TP2406c-02)
+ */
+export function remapSeeds(items: LiveItems, r: RelationSnap, child: string, pk: string): Seed[] {
   const c = items.entities.find((e) => e.id === r.to);
   const x = child ? c?.attrs.find((a) => a.id === child) : undefined;
   if (!c || !x || r.kind !== 'id' || x.pk || r.from === r.to) return [];
+  const key = items.entities.find((e) => e.id === r.from)?.attrs.find((a) => a.id === pk);
+  const fit = key ? { fit: { ent: r.from, attr: key.id } } : {};
+  const typed = key ? { type: key.type, len: key.len, scale: key.scale, dom: key.dom } : {};
   return childRelsOf(items.relations, c.id)
     .filter((r2) => r2.id !== r.id)
-    .map((rel) => ({ rel, key: { ...x, pk: true } }));
+    .map((rel) => ({ rel, key: { ...x, ...typed, pk: true }, ...fit }));
 }
 
 /** 관계 삭제 — del: FK 컬럼도(식별이면 손자 FK까지) · keep: 컬럼은 남김(식별 자식은 PK 그대로) · plain: PK에서 빼고 일반 컬럼 */

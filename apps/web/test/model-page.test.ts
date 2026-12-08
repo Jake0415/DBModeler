@@ -1148,6 +1148,23 @@ describe('수정 3 — 재리뷰 2 TP2406R2-01', () => {
     });
     expect(attrsOf(docOf(control), 'e-ord').slice(-2).map((a) => a.name)).toEqual(['고객등급', '비고']);
   });
+  it('[TP2406c-R1-01][BH-model-169] 조회를 기다리는 중 시스템 전체(조회 전용)를 열면 확정한 입력은 보존 — 닫은 뒤 다시 검사해 반영', async () => {
+    const slow = gateOf();
+    const { control } = await open('/model?area=a1', 'tmod', { domainDelay: (id) => (id === 'd-code2' ? slow.p : undefined) });
+    await ready();
+    await addAttr('e-ord', '고객등급', 'CUST_GRD');
+    fireEvent.click($('#b-sys')!);
+    await waitFor(() => expect($('#sysview')).toBeTruthy());
+    await act(async () => {
+      slow.release();
+      await new Promise((r) => setTimeout(r, 50));
+    });
+    // 멈춘 동안에는 쓰지 않는다
+    expect(attrsOf(docOf(control), 'e-ord').map((a) => a.name)).not.toContain('고객등급');
+    fireEvent.click($('#b-sys')!);
+    await waitFor(() => expect($('#sysview')).toBeNull());
+    await waitFor(() => expect(attrsOf(docOf(control), 'e-ord').find((a) => a.name === '고객등급')).toMatchObject({ phys: 'CUST_GRD', type: 'C', len: 2 }));
+  });
 });
 
 describe('수정 3 — 넘김 TP2406R2-02 (F-476)', () => {

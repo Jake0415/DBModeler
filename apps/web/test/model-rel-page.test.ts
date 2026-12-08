@@ -683,9 +683,33 @@ describe('[TP2406c-04][TP2406c-07] 쓰기 멈춤 — 시스템 전체 · 해소 
     expect(JSON.stringify(items(o))).toBe(before);
     await waitFor(() => expect($('#savest')!.textContent).toBe(save0));
   });
+  it('[BH-model-112][TP2406c-04 수정 2] 해소 팝오버를 연 채 시스템 전체로 바꾸면 [확정]해도 조회 전용 — 문서 그대로', async () => {
+    const o = await open('/model?area=a1');
+    let n = 0;
+    o.doc().on('update', () => n++);
+    const before = JSON.stringify(items(o));
+    fireEvent.click($('#relbtn')!);
+    fireEvent.click(node('e-cust'));
+    fireEvent.click(node('e-ord'));
+    await waitFor(() => expect($('#dw')).toBeTruthy());
+    fireEvent.click($('#b-sys')!);
+    await waitFor(() => expect($('#sysview')).toBeTruthy());
+    const dw = $('#dw');
+    if (dw) fireEvent.keyDown(within(dw).getByRole('textbox'), { key: 'Enter' });
+    expect(n).toBe(0);
+    expect(JSON.stringify(items(o))).toBe(before);
+  });
 });
 
 describe('[TP2406c-08] 관계 종류 메뉴 키보드 · 도구 막대 초점에서 Alt+2', () => {
+  it('[BH-model-103][TP2406c-08 수정 2] 메뉴 항목에 초점이 있어도 Alt+2 = 물리(메뉴가 다루지 않는 키는 문서로)', async () => {
+    await open('/model?area=a1');
+    await waitFor(() => expect(($('#lp [data-v="P"]') as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click($('#relbtn')!);
+    await waitFor(() => expect(document.activeElement).toBe($('#relmenu [data-rt="nonid"]')));
+    fireEvent.keyDown(document.activeElement!, { key: '2', altKey: true, code: 'Digit2' });
+    await waitFor(() => expect(node('e-cust').className).toContain('tbl'));
+  });
   it('[BH-model-089][BH-model-100][BH-model-103] 메뉴 열기 = 고른 종류로 초점 · ↓ · Enter = 고름 + 버튼으로 초점 · Esc = 닫힘', async () => {
     await open('/model?area=a1');
     fireEvent.click($('#relbtn')!);

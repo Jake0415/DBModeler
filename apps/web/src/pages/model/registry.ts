@@ -226,6 +226,18 @@ export interface HoldSource {
 let holdSrc: HoldSource | null = null;
 export const setHold = (s: HoldSource | null) => (holdSrc = s);
 export const holdNow = (): Hold | null => holdSrc?.get() ?? null;
+/** 쓰기 멈춤(조회 전용 · 저장 대기)이 풀릴 때까지 — 멈춤이 없으면 바로(TP2406c-R1-01) */
+export function waitHold(): Promise<void> {
+  const src = holdSrc;
+  if (!src || !src.get()) return Promise.resolve();
+  return new Promise((res) => {
+    const off = src.subscribe(() => {
+      if (src.get()) return;
+      off();
+      res();
+    });
+  });
+}
 const noSub = () => () => {};
 const noHold = () => null;
 export const useHold = (): Hold | null => useSyncExternalStore(holdSrc?.subscribe ?? noSub, holdSrc?.get ?? noHold, holdSrc?.get ?? noHold);

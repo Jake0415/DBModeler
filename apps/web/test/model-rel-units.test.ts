@@ -530,7 +530,7 @@ describe('[TP2406c-02] 식별 관계 FK 짝 바꾸기 — 손자 정리 · 새 �
     const oldB = rab.fk[0]!.child;
     const rbc = L.relations.find((x) => x.from === 'B')!;
     const oldC = rbc.fk.find((f) => f.parent === oldB)!.child;
-    const seeds = remapSeeds(L, rab, 'b2');
+    const seeds = remapSeeds(L, rab, 'b2', 'a1');
     expect(seeds).toHaveLength(1);
     const plan = planFk(L, seeds, NO);
     expect(needRows(plan.rows)).toHaveLength(0);
@@ -617,5 +617,75 @@ describe('[TP2406c-09] 물리 FK 성립 판정 — 부모 테이블 · 부모 PK
     expect(physFkMissing(t, t.relations[0]!)).toBe('고객 테이블 물리명 없음');
     expect(consOf(t, ordOf(t), sysCtx()).rows.find((x) => x.kind === 'FK')).toMatchObject({ name: 'FK 누락', note: '고객 테이블 물리명 없음' });
     expect(physFkMissing(L(), L().relations[0]!)).toBeNull();
+  });
+});
+
+describe('[TP2406c-02 수정 2] FK 짝 바꾸기 손자 전파 — 미리보기 타입 = 확정 때 적용 타입(변경 후)', () => {
+  const build = () => {
+    const doc = docOf(
+      snapOf({
+        entities: [
+          ent('A', '고객', 'CUST', [at('a1', '고객번호', 'CUST_NO', { pk: true, nn: true, type: 'N', len: 12, dom: '번호N12' })]),
+          ent('B', '계좌', 'ACCT', [at('b1', '계좌번호', 'ACCT_NO', { pk: true, nn: true }), at('b2', '대표고객번호', 'REP_CUST_NO', { type: 'V', len: 10 })]),
+          ent('C', '거래', 'TRX', [at('c1', '거래번호', 'TRX_NO', { pk: true, nn: true }), at('c2', '대표고객', 'rep_cust_no', { type: 'V', len: 10 })]),
+        ],
+        relations: [],
+      }),
+    );
+    create(doc, 'A', 'B', 'id');
+    create(doc, 'B', 'C', 'id');
+    return doc;
+  };
+  it('[BH-model-310] 씨앗 · 손자 행 미리보기는 부모 키 타입(N(12) · 번호N12) — 확정 뒤 손자 속성도 같은 값', () => {
+    const doc = build();
+    const L = liveItems(doc);
+    const rab = L.relations.find((x) => x.from === 'A')!;
+    const seeds = remapSeeds(L, rab, 'b2', 'a1');
+    expect(seeds[0]!.key).toMatchObject({ id: 'b2', type: 'N', len: 12, dom: '번호N12', pk: true });
+    const plan = planFk(L, seeds, NO);
+    const w = needRows(plan.rows)[0]!;
+    expect(w.x!.id).toBe('c2');
+    expect(changeText(w)).toContain('타입 · 길이 V(10) → N(12)');
+    const ch = new Map<string, Choice>([[w.key, { choice: 'use' }]]);
+    const p2 = planFk(L, seeds, ch);
+    const res = remap(doc, L, rab, 'a1', 'b2', 'u1', p2.rows);
+    expect(res.ok).toBe(true);
+    const c2 = liveItems(doc).entities.find((e) => e.id === 'C')!.attrs.find((a) => a.id === 'c2')!;
+    expect(c2).toMatchObject({ type: 'N', len: 12, dom: '번호N12', pk: true });
+  });
+  it('[BH-model-201] 창을 연 뒤 부모 키 타입이 바뀌면 stale · 다시 맞춘 씨앗은 바뀐 부모 키 타입', () => {
+    const doc = build();
+    const base = cloneDoc(doc);
+    const L = liveItems(doc);
+    const rab = L.relations.find((x) => x.from === 'A')!;
+    const seeds = remapSeeds(L, rab, 'b2', 'a1');
+    ed.setAttr(doc, 'A', 'a1', { len: 15 });
+    const L1 = liveItems(doc);
+    expect(staleRows(base, doc, planFk(L1, seeds, NO).rows).size).toBeGreaterThan(0);
+    const s2 = rebaseSeeds(L1, seeds);
+    expect(s2[0]!.key).toMatchObject({ id: 'b2', type: 'N', len: 15, pk: true });
+  });
+});
+
+describe('[TP2406c-03 수정 2] staleRows — FK 계획이 읽거나 덮어쓰는 칸(필수 nn 포함)을 미리보기 기준으로', () => {
+  it('[BH-model-201][LG-R07] 사용할 속성의 필수를 그사이 바꾸면 stale 행 오류', () => {
+    const doc = docOf(snapOf({ entities: [...sampleSnapshot().entities.slice(0, 1), ent('e-x', '청구', 'BILL', [at('x1', '청구고객', 'cust_no', { type: 'V', len: 20 })])], relations: [] }));
+    const base = cloneDoc(doc);
+    const items = liveItems(doc);
+    const o = relationCreate(items, 'e-cust', 'e-x', 'nonid')!;
+    if (o.t !== 'plan') throw new Error(o.t);
+    const p = planFk(items, o.seeds, NO, createOpts(o));
+    expect(needRows(p.rows)[0]!.choice).toBe('use');
+    expect(staleRows(base, doc, p.rows).size).toBe(0);
+    ed.setAttr(doc, 'e-x', 'x1', { nn: true });
+    expect(staleRows(base, doc, planFk(liveItems(doc), o.seeds, NO, createOpts(o)).rows).size).toBe(1);
+  });
+  it('[LG-R07] 새로 만드는 행(auto · new)은 부모 키 설명(desc)이 바뀌어도 stale', () => {
+    const doc = docOf(sampleSnapshot());
+    const base = cloneDoc(doc);
+    const o = relationCreate(liveItems(doc), 'e-cust', 'e-ord', 'nonid', 'r2')!;
+    if (o.t !== 'plan') throw new Error('plan');
+    ed.setAttr(doc, 'e-cust', 'a-cno', { desc: '바뀐 정의' });
+    expect(staleRows(base, doc, planFk(liveItems(doc), o.seeds, NO, createOpts(o)).rows).size).toBe(1);
   });
 });

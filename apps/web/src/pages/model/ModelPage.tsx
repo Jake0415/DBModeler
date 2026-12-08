@@ -36,7 +36,7 @@ import { ModelHead } from './ModelHead';
 import { editAccessOf, lockToast, parseModelSearch, runtimeBlock } from './modelRules';
 import { makePerfSnapshot } from './perfModel';
 import { RightPanel } from './panel/RightPanel';
-import { bannerItems, holdNow, hooks, keyHandlers, overlays, toolbarItems, type ModelActions, type ModelCtx, type Tool } from './registry';
+import { bannerItems, holdNow, waitHold, hooks, keyHandlers, overlays, toolbarItems, type ModelActions, type ModelCtx, type Tool } from './registry';
 import { ConfirmDialog } from '../../shell/ConfirmDialog';
 import '@xyflow/react/dist/base.css';
 import '../../styles/model.css';
@@ -624,6 +624,11 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
             // 용어를 고르면 그 도메인의 타입 · 길이 · 소수점까지 한 번에(TP2406-07) — 용어가 없으면 기다리지 않고 그 자리에서 쓴다
             const r = t ? await domainOfTerm(api, t) : { ok: true as const, dt: null };
             if (settled()) return; // 기다리는 사이 화면을 떠나 이미 반영됨 — 닫힌 문서에 다시 쓰지 않는다(TP2406R2-01)
+            // 쓰기 멈춤(시스템 전체 · 해소 창) 동안은 확정한 입력을 버리지 않고, 풀린 뒤 아래에서 다시 검사(권한 · 잠김 · 지문)해 쓴다(TP2406c-R1-01)
+            while (holdNow()) {
+              await waitHold();
+              if (settled()) return;
+            }
             if (!L().guard()) return; // 기다리는 사이 잠겼거나 권한이 회수됐으면 쓰지 않는다(TP2406-02)
             if (!r.ok) {
               // 조회 실패 — 속성은 그대로 두고 다시 시도할 수 있게(TP2406R1-03)

@@ -34,10 +34,18 @@ export interface KeyRef {
   dom: string | null;
   desc: string;
   pk: boolean;
+  /** 확정 때 이 키의 타입 · 길이 · 소수 · 도메인을 덮어쓸 속성(FK 짝 바꾸기 — 부모 키). 미리보기 기준 비교에도 쓴다(TP2406c-02) */
+  fit?: FitRef;
+}
+export interface FitRef {
+  ent: string;
+  attr: string;
 }
 export interface Seed {
   rel: RelLike;
   key: AttrSnap;
+  /** key 타입 · 길이 · 소수 · 도메인의 출처 — 확정 때 같은 트랜잭션에서 key가 이 속성 값으로 바뀐다 */
+  fit?: FitRef;
 }
 export interface Choice {
   choice?: 'use' | 'new';
@@ -128,7 +136,7 @@ export function planFk(items: LiveItems, seeds: Seed[], ch: ReadonlyMap<string, 
   const get = (id: string): EntitySnap | undefined => o.ents?.[id] ?? items.entities.find((e) => e.id === id);
   const rows: PlanRow[] = [];
   let fail: string | null = null;
-  const q: Array<{ rel: RelLike; k: KeyRef; depth: number; up: PlanRow | null; path: string[] }> = seeds.map((s) => ({ rel: s.rel, k: keyOf(s.key), depth: 0, up: null, path: [s.rel.id] }));
+  const q: Array<{ rel: RelLike; k: KeyRef; depth: number; up: PlanRow | null; path: string[] }> = seeds.map((s) => ({ rel: s.rel, k: s.fit ? { ...keyOf(s.key), fit: s.fit } : keyOf(s.key), depth: 0, up: null, path: [s.rel.id] }));
   const seen = new Set<string>();
   const taken = new Map<string, Array<{ n: string; p: string }>>();
   const usedX = new Map<string, PlanRow>();
@@ -401,19 +409,32 @@ export function cloneDoc(doc: Y.Doc): Y.Doc {
   Y.applyUpdate(d, Y.encodeStateAsUpdate(doc));
   return d;
 }
-const SEEN_KEYS = ['name', 'phys', 'type', 'len', 'scale', 'pk', 'dom'] as const;
-const sameAttr = (base: Y.Doc, now: Y.Doc, eid: string, aid: string) => {
+type SeenKey = 'name' | 'phys' | 'type' | 'len' | 'scale' | 'pk' | 'dom' | 'nn' | 'ord' | 'desc';
+/* 계획 적용(model-doc applyFkPlan)이 읽거나 덮어쓰는 칸 — fkplan.ts parentNeed · useNeed와 같은 범위(TP2406c-03) */
+const BASE_SEEN: SeenKey[] = ['name', 'phys', 'type', 'len', 'scale', 'pk', 'dom'];
+const FIT_SEEN: SeenKey[] = ['type', 'len', 'scale', 'dom'];
+const sameAttr = (base: Y.Doc, now: Y.Doc, eid: string, aid: string, keys: SeenKey[]) => {
   const a = attrExpect(base, eid, aid);
   if (!a) return true; // 창을 열 때 없던 것(계획이 만드는 엔터티 · 속성) — 비교할 미리보기 없음
   const b = attrExpect(now, eid, aid);
-  return !!b && SEEN_KEYS.every((k) => a[k] === b[k]);
+  return !!b && keys.every((k) => a[k] === b[k]);
 };
-/** 미리보기 기준(base)과 지금 문서(now)가 다른 행 — 행 key → 오류 문구. 부모 키 · 사용할 속성의 이름 · 물리명 · 타입 · 길이 · 소수 · PK · 도메인 */
+/**
+ * 미리보기 기준(base)과 지금 문서(now)가 다른 행 — 행 key → 오류 문구. 계획이 읽거나 덮어쓰는 칸만:
+ * 부모 키 = 이름 · 물리명 · 타입 · 길이 · 소수 · PK · 도메인(+ 새로 만드는 행은 설명), 사용할 속성 = 같은 칸 + 필수(+ PK에 넣으면 순번),
+ * 키 타입 출처(fit — FK 짝 바꾸기의 부모 키) = 타입 · 길이 · 소수 · 도메인
+ */
 export function staleRows(base: Y.Doc, now: Y.Doc, rows: PlanRow[]): Map<string, string> {
   const out = new Map<string, string>();
   const msg = issueText({ code: 'stale' } as PlanIssue);
   for (const w of rows) {
-    const bad = (w.k.id && !sameAttr(base, now, w.rel.from, w.k.id)) || (w.choice === 'use' && w.x && !sameAttr(base, now, w.rel.to, w.x.id));
+    const x = w.choice === 'use' ? w.x : null;
+    const pkeys: SeenKey[] = x ? BASE_SEEN : [...BASE_SEEN, 'desc'];
+    const ukeys: SeenKey[] = [...BASE_SEEN, 'nn', ...(w.idr && x && !x.pk ? (['ord'] as const) : [])];
+    const bad =
+      (w.k.id && !sameAttr(base, now, w.rel.from, w.k.id, pkeys)) ||
+      (w.k.fit && !sameAttr(base, now, w.k.fit.ent, w.k.fit.attr, FIT_SEEN)) ||
+      (x && !sameAttr(base, now, w.rel.to, x.id, ukeys));
     if (bad) out.set(w.key, msg);
   }
   return out;
@@ -422,6 +443,8 @@ export function staleRows(base: Y.Doc, now: Y.Doc, rows: PlanRow[]): Map<string,
 export function rebaseSeeds(items: LiveItems, seeds: Seed[]): Seed[] {
   return seeds.map((s) => {
     const cur = items.entities.find((e) => e.id === s.rel.from)?.attrs.find((a) => a.id === s.key.id);
-    return cur ? { ...s, key: { ...cur, pk: s.key.pk } } : s;
+    if (!cur) return s;
+    const f = s.fit && items.entities.find((e) => e.id === s.fit!.ent)?.attrs.find((a) => a.id === s.fit!.attr);
+    return { ...s, key: { ...cur, ...(f ? { type: f.type, len: f.len, scale: f.scale, dom: f.dom } : {}), pk: s.key.pk } };
   });
 }

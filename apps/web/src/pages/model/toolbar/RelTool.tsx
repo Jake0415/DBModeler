@@ -54,7 +54,6 @@ export function RelToolButton({ ctx }: { ctx: ModelCtx }) {
     const items = [...ev.currentTarget.querySelectorAll<HTMLElement>('[data-rt]')];
     const i = items.indexOf(document.activeElement as HTMLElement);
     const go = (j: number) => items[(j + items.length) % items.length]?.focus();
-    ev.stopPropagation();
     if (ev.key === 'ArrowDown') go(i + 1);
     else if (ev.key === 'ArrowUp') go(i - 1);
     else if (ev.key === 'Home') go(0);
@@ -66,7 +65,8 @@ export function RelToolButton({ ctx }: { ctx: ModelCtx }) {
     } else if (ev.key === 'Tab') {
       setRel({ menu: false });
       return;
-    } else return;
+    } else return; // 메뉴가 다루지 않는 키(Alt+1/2/3 등)는 문서 리스너로 그대로(TP2406c-08)
+    ev.stopPropagation();
     ev.preventDefault();
   };
   return (

@@ -58,7 +58,7 @@ export const useRel = (): RelState => useSyncExternalStore(subscribe, relState, 
 /* ---------- 쓰기 멈춤(TP2406c-04 · 07) ---------- */
 export const DUP_HOLD = { msg: '중복 속성 확인 중입니다 — 창에서 확정하거나 취소한 뒤 하세요', save: '저장 대기 · 중복 속성 확인 중' };
 let passing = false;
-/** 해소 창의 확정 — 창이 연 멈춤을 이 호출 동안만 푼다(확정 자체는 쓰기) */
+/** 해소 창의 확정 — 창이 연 멈춤(저장 대기)만 이 호출 동안 푼다(확정 자체는 쓰기). 시스템 전체(조회 전용)는 풀지 않는다(TP2406c-04) */
 export function withoutHold<T>(fn: () => T): T {
   passing = true;
   try {
@@ -69,7 +69,7 @@ export function withoutHold<T>(fn: () => T): T {
 }
 /** 시스템 전체 = 조회 전용 · 해소 창이 열림 = 저장 대기 */
 export const holdSource = (sysHold: { msg: string }) => ({
-  get: () => (passing ? null : state.sys ? sysHold : state.dup ? DUP_HOLD : null),
+  get: () => (state.sys ? sysHold : state.dup && !passing ? DUP_HOLD : null),
   subscribe,
 });
 
