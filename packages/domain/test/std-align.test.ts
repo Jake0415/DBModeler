@@ -20,7 +20,7 @@ describe('판정 투영 상수', () => {
     expect(JUDGE_REF_KINDS).toEqual(['word', 'term', 'domain', 'entity_term', 'code', 'type_map', 'policy']);
     // 역참조 색인(judge_refs)에 들어가는 것은 사전 항목 다섯만 — 타입 매핑 · 정책은 영역 · 전체 단위로 다시 판정
     expect(JUDGE_ITEM_REF_KINDS).toEqual(['word', 'term', 'domain', 'entity_term', 'code']);
-    expect(JUDGE_RULES_VER).toBe(1);
+    expect(JUDGE_RULES_VER).toBe(2); // TP2602s-05 — 문서 표시 확인(D-057)
   });
 
   it('[ARCH-13.3] 참조 키 — id:<id> · name:<NFC · 앞뒤 공백 제거 · 라틴 소문자>(한글 · 다른 문자는 그대로)', () => {
@@ -39,7 +39,7 @@ describe('판정 투영 상수', () => {
     const cur = B();
     expect(judgeBasisNewer(B({ srcSeq: 11 }), cur)).toBe(true);
     expect(judgeBasisNewer(B({ dictGen: 4 }), cur)).toBe(true);
-    expect(judgeBasisNewer(B({ rulesVer: 2 }), cur)).toBe(true);
+    expect(judgeBasisNewer(B({ rulesVer: JUDGE_RULES_VER + 1 }), cur)).toBe(true);
     expect(judgeBasisNewer(B(), cur)).toBe(false); // 같은 값은 쓰지 않는다
     expect(judgeBasisNewer(B({ srcSeq: 9, dictGen: 9 }), cur)).toBe(false); // 하나라도 작으면(섞임) 덮지 못함
     expect(judgeBasisNewer(B({ typeGen: 1 }), cur)).toBe(false);
@@ -51,7 +51,7 @@ describe('판정 투영 상수', () => {
   it('[ARCH-13.3] 미리보기 기준이 바뀐 부분 — 사전 · 타입 · 정책 세대 · 규칙 판(원본 seq는 항목별 재검토로 다룬다)', () => {
     expect(ALIGN_BASIS_PARTS).toEqual(['dict', 'type', 'policy', 'rules']);
     expect(alignBasisChanged(B(), B({ srcSeq: 99 }))).toEqual([]);
-    expect(alignBasisChanged(B(), B({ dictGen: 4, rulesVer: 2 }))).toEqual(['dict', 'rules']);
+    expect(alignBasisChanged(B(), B({ dictGen: 4, rulesVer: JUDGE_RULES_VER + 1 }))).toEqual(['dict', 'rules']);
     expect(alignBasisChanged(B({ typeGen: 5 }), B())).toEqual(['type']);
     expect(alignBasisChanged(B(), B({ policyGen: 2 }))).toEqual(['policy']);
   });

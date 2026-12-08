@@ -120,7 +120,7 @@ export interface JudgeInput {
  * 사전 · 정책 읽기 — 602 loadStdJudgeInput과 같은 규칙(대응표는 완료 보고):
  * - 단어 전부 · 모델 속성 이름과 같은 용어(+ extra 연결 용어 id) · 엔터티 이름과 같은 엔터티 용어. 삭제 보관 · 영구 삭제 로그 · 후보 대기열은 표가 없어(P3) 빈 목록.
  * - 열린 신청: 결재 중(APPR_REVIEW_STEPS) 사전 문서의 반려되지 않은 추가(op add) 항목(단어 · 용어 · 엔터티 용어) — 문서 번호는 싣지 않는다(doc null).
- * - 연결 신청 문서(extra reqDoc): 단계 + 항목별 반려된 이름.
+ * - 연결 신청 문서(extra reqDoc): 사전 신청 문서만 — 단계 + 용어 · 엔터티 용어 추가 항목(종류 · 이름) + 항목별 반려된 이름.
  * - 검수 기준: defaultCheckPolicy(602 policyForCheckVer와 같음 — appr.org_policies는 결재 정책(finalDict · selfAppr)만이라 검수 기준 칸이 없다). dbms = 시스템 DBMS.
  * - 비대상 규칙: 기본(STD_NA_RULES — 저장 표가 없다).
  * 읽기 오류는 그대로 던진다 — 빈 사전으로 판정해 전부 미등록으로 덮지 않는다(할 일 6).
@@ -148,10 +148,13 @@ export async function loadJudgeInput(db: Q, model: ModelCheckModel, systemCode: 
   const open: CheckOpenItem[] = openRows.map((r) => ({ doc: null, item: openItemOf(r) }));
   const docs: Record<string, StdJudgeDoc> = {};
   if (n.docs.length) {
-    const ds = rowsOf<{ id: string; step: string; rejected: string[] }>(await db.execute(sql`select d.id, d.step,
-      coalesce((select array_agg(i.name) from appr.doc_items i where i.doc_id = d.id and i.status = 'rejected'), '{}') as rejected
-      from appr.documents d where d.id = any(${tarr(n.docs)})`));
-    for (const d of ds) docs[d.id] = { step: d.step, rejected: d.rejected };
+    // 사전 신청 문서만(type = 'dict') · 용어 · 엔터티 용어 추가 항목(반려 포함 — 이름은 openItemOf · toCheckItem처럼 after 이름 우선) — 연결 확인은 rules stdJudge(TP2602s-01)
+    const ds = rowsOf<{ id: string; step: string; rejected: string[]; items: Array<{ kind: string; name: string }> }>(await db.execute(sql`select d.id, d.step,
+      coalesce((select array_agg(i.name) from appr.doc_items i where i.doc_id = d.id and i.status = 'rejected'), '{}') as rejected,
+      coalesce((select json_agg(json_build_object('kind', i.kind, 'name', coalesce(nullif(btrim(i.after->>'name'), ''), i.name)) order by i.seq) from appr.doc_items i
+        where i.doc_id = d.id and i.op = 'add' and i.kind in ('term', 'entity-term')), '[]'::json) as items
+      from appr.documents d where d.id = any(${tarr(n.docs)}) and d.type = 'dict'`));
+    for (const d of ds) docs[d.id] = { step: d.step, items: d.items, rejected: d.rejected };
   }
   const policy = defaultCheckPolicy();
   return {

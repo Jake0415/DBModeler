@@ -19,7 +19,8 @@ import { toDdlExtra } from '@neodb/model-doc';
  *  - 사전(stdJudge dict): 단어 전부 · 모델 속성 이름과 같은 용어 · 엔터티 이름과 같은 엔터티 용어(rules StdJudgeDict 주석 범위 — 이 범위만 읽어도 결과가 같다, 202b dict-check.ctx와 같은 꼴).
  *    삭제 보관 · 영구 삭제 로그 · 후보 대기열은 표가 없어(P3) 비어 있다 — 사라진 용어(gone) · W-CAND 판정은 생기지 않는다(보고).
  *  - 열린 신청: 결재 중 사전 문서의 반려되지 않은 추가 항목(단어 · 용어 · 엔터티 용어) — 판정 입력이라 문서 번호는 싣지 않는다(doc null).
- *  - 연결 신청 문서(extra.attrs[id].reqDoc · extra.entities[id].reqDoc): 단계 + 항목별 반려된 이름.
+ *  - 연결 신청 문서(extra.attrs[id].reqDoc · extra.entities[id].reqDoc): 사전 신청 문서만 — 단계 + 용어 · 엔터티 용어 추가 항목(종류 · 이름) + 항목별 반려된 이름.
+ *  - 연결 용어(extra term): 이름이 같은 용어와 함께 id로도 읽는다(worker loadJudgeInput과 같은 규칙 — 표시 ok 확인은 rules stdJudge, TP2602s-03).
  *  - 검수 기준: 사본의 check_ver 판(지금 판은 defaultCheckPolicy v3 하나 — 다른 판이면 기본값으로 계산하고 exact false).
  *  - 물리 기준(phys)은 model-doc에 마지막 물리 반영본이 생기기 전까지 null(602a 결정 ② — sync 0건 · syncBasis none).
  */
@@ -62,16 +63,22 @@ export function policyForCheckVer(ver: number | null | undefined): { policy: Che
 }
 
 /** 살아 있는(지운 표시 없음) 엔터티 · 속성 이름 */
-function namesOf(model: ModelCheckModel): { attrs: string[]; entities: string[]; docs: string[] } {
-  const attrs = new Set<string>(), entities = new Set<string>(), docs = new Set<string>();
+function namesOf(model: ModelCheckModel): { attrs: string[]; entities: string[]; docs: string[]; termIds: string[] } {
+  const attrs = new Set<string>(), entities = new Set<string>(), docs = new Set<string>(), termIds = new Set<string>();
   for (const e of model.entities) {
     if (e.del != null || e.ref) continue;
     if (e.name) entities.add(e.name);
     for (const a of e.attrs) if (a.del == null && a.name) attrs.add(a.name);
   }
-  for (const x of Object.values(model.extra?.attrs ?? {})) if (x?.reqDoc) docs.add(x.reqDoc);
-  for (const x of Object.values(model.extra?.entities ?? {})) if (x?.reqDoc) docs.add(x.reqDoc);
-  return { attrs: [...attrs], entities: [...entities], docs: [...docs] };
+  for (const x of Object.values(model.extra?.attrs ?? {})) {
+    if (x?.reqDoc) docs.add(x.reqDoc);
+    if (x?.term) termIds.add(x.term);
+  }
+  for (const x of Object.values(model.extra?.entities ?? {})) {
+    if (x?.reqDoc) docs.add(x.reqDoc);
+    if (x?.term) termIds.add(x.term);
+  }
+  return { attrs: [...attrs], entities: [...entities], docs: [...docs], termIds: [...termIds] };
 }
 
 export async function loadStdJudgeInput(db: Q, model: ModelCheckModel): Promise<{ dict: StdJudgeDict; docs: Record<string, StdJudgeDoc> }> {
@@ -79,10 +86,10 @@ export async function loadStdJudgeInput(db: Q, model: ModelCheckModel): Promise<
   const words = rowsOf<{ id: string; name: string; abbr: string; ver: number; status: 'active' | 'retired'; syn: string[]; forbid: string[]; is_format: boolean; cls: string | null }>(
     await db.execute(sql`select w.id, w.name, w.abbr, w.ver, w.status, w.synonyms as syn, w.forbidden as forbid, w.is_format, c.name as cls
       from dict.words w left join dict.domain_classes c on c.id = w.domain_class_id`));
-  const terms = n.attrs.length ? rowsOf<{ id: string; name: string; abbr: string; ver: number; status: 'active' | 'retired' }>(
-    await db.execute(sql`select id, name, abbr, ver, status from dict.terms where name = any(${tarr(n.attrs)})`)) : [];
-  const ents = n.entities.length ? rowsOf<{ id: string; name: string; abbr: string; ver: number; status: 'active' | 'retired' }>(
-    await db.execute(sql`select id, name, abbr, ver, status from dict.entity_terms where name = any(${tarr(n.entities)})`)) : [];
+  const terms = n.attrs.length || n.termIds.length ? rowsOf<{ id: string; name: string; abbr: string; ver: number; status: 'active' | 'retired' }>(
+    await db.execute(sql`select id, name, abbr, ver, status from dict.terms where name = any(${tarr(n.attrs)}) or id = any(${tarr(n.termIds)})`)) : [];
+  const ents = n.entities.length || n.termIds.length ? rowsOf<{ id: string; name: string; abbr: string; ver: number; status: 'active' | 'retired' }>(
+    await db.execute(sql`select id, name, abbr, ver, status from dict.entity_terms where name = any(${tarr(n.entities)}) or id = any(${tarr(n.termIds)})`)) : [];
   const entries: CheckDictEntry[] = [
     ...words.map((w) => ({ id: w.id, kind: 'word' as const, name: w.name, abbr: w.abbr, ver: Number(w.ver), status: w.status, syn: w.syn, forbid: w.forbid, isFormat: w.is_format, ...(w.cls ? { cls: w.cls } : {}) })),
     ...terms.map((t) => ({ id: t.id, kind: 'term' as const, name: t.name, abbr: t.abbr, ver: Number(t.ver), status: t.status })),
@@ -95,10 +102,13 @@ export async function loadStdJudgeInput(db: Q, model: ModelCheckModel): Promise<
   const open: CheckOpenItem[] = openRows.map((r) => ({ doc: null, item: toCheckItem({ key: r.key, kind: r.kind, op: r.op, itemId: r.item_id, name: r.name, abbr: r.abbr, after: r.after }) }));
   const docs: Record<string, StdJudgeDoc> = {};
   if (n.docs.length) {
-    const ds = rowsOf<{ id: string; step: string; rejected: string[] }>(await db.execute(sql`select d.id, d.step,
-      coalesce((select array_agg(i.name) from appr.doc_items i where i.doc_id = d.id and i.status = 'rejected'), '{}') as rejected
-      from appr.documents d where d.id = any(${tarr(n.docs)})`));
-    for (const d of ds) docs[d.id] = { step: d.step, rejected: d.rejected };
+    // 사전 신청 문서만(type = 'dict') · 용어 · 엔터티 용어 추가 항목(반려 포함 — 이름은 openItemOf · toCheckItem처럼 after 이름 우선) — 연결 확인은 rules stdJudge(TP2602s-01)
+    const ds = rowsOf<{ id: string; step: string; rejected: string[]; items: Array<{ kind: string; name: string }> }>(await db.execute(sql`select d.id, d.step,
+      coalesce((select array_agg(i.name) from appr.doc_items i where i.doc_id = d.id and i.status = 'rejected'), '{}') as rejected,
+      coalesce((select json_agg(json_build_object('kind', i.kind, 'name', coalesce(nullif(btrim(i.after->>'name'), ''), i.name)) order by i.seq) from appr.doc_items i
+        where i.doc_id = d.id and i.op = 'add' and i.kind in ('term', 'entity-term')), '[]'::json) as items
+      from appr.documents d where d.id = any(${tarr(n.docs)}) and d.type = 'dict'`));
+    for (const d of ds) docs[d.id] = { step: d.step, items: d.items, rejected: d.rejected };
   }
   return { dict: { entries, open }, docs };
 }

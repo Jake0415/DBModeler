@@ -43,8 +43,12 @@ export interface StdJudgeDict {
   cands?: readonly string[];
 }
 
-/** 연결 신청 문서 — step = 결재 단계(done · rejected · withdrawn · 그 밖은 진행 중), rejected = 항목별 반려된 이름 */
-export interface StdJudgeDoc { step: string; rejected?: readonly string[] }
+/**
+ * 연결 신청 문서(사전 신청 문서만 — 부르는 쪽이 type = 'dict'로 읽는다) — step = 결재 단계(done · rejected · withdrawn · 그 밖은 진행 중),
+ * items = 추가 신청 항목(종류 · 이름 — 반려된 항목 포함), rejected = 항목별 반려된 이름.
+ * 연결은 같은 이름 · 종류(속성 = term, 엔터티 행 = entity-term) 항목이 items에 있을 때만 인정한다(TP2602s-01 · D-057) — 없으면 연결 없음(일반 판정).
+ */
+export interface StdJudgeDoc { step: string; items?: ReadonlyArray<{ kind: string; name: string }>; rejected?: readonly string[] }
 
 export interface StdJudgeOptions {
   /** 검수 기준(P-RULE — 속성 이름 규칙) */
@@ -91,9 +95,9 @@ export function stdJudge(model: ModelCheckModel, dict: StdJudgeDict, opts: StdJu
   const openTerm = (name: string, kind: 'term' | 'entity-term') => open.some((x) => x.item.kind === kind && x.item.name === name && (x.item.op ?? 'add') === 'add');
   const liveTerms = new Set(dict.entries.filter((x) => x.kind === 'term' && x.ver > 0 && x.status !== 'archived').map((x) => x.name));
   const gone = new Set([...dict.entries.filter((x) => x.kind === 'term' && x.status === 'archived').map((x) => x.name), ...(dict.purged ?? [])].filter((n) => !liveTerms.has(n)));
-  const linkState = (docId: string | undefined, name: string): Link => {
+  const linkState = (docId: string | undefined, name: string, kind: 'term' | 'entity-term'): Link => {
     const d = docId ? docs[docId] : undefined;
-    if (!d) return { s: 'none' };
+    if (!d || !d.items?.some((x) => x.kind === kind && x.name === name)) return { s: 'none' };
     if (d.rejected?.includes(name)) return { s: 'ended' };
     return { s: d.step === 'done' ? 'done' : d.step === 'rejected' || d.step === 'withdrawn' ? 'ended' : 'live' };
   };
@@ -107,7 +111,7 @@ export function stdJudge(model: ModelCheckModel, dict: StdJudgeDict, opts: StdJu
     if (e.del != null || e.ref) continue;
     const entKey = `${e.name}.${e.name}`;
     const reqDoc = ex.entities?.[e.id]?.reqDoc;
-    const L = reqDoc ? linkState(reqDoc, e.name) : null;
+    const L = reqDoc ? linkState(reqDoc, e.name, 'entity-term') : null;
     const pushE = (o: Pick<StdJudgeRow, 'st' | 'code' | 's'>) => rows.push({ e: e.id, ent: e.name, key: entKey, a: e.name, ai: null, entRow: true, ...o });
     if (L && L.s !== 'none') pushE(linked(L));
     else if (noPhys(e.phys)) {
@@ -118,14 +122,21 @@ export function stdJudge(model: ModelCheckModel, dict: StdJudgeDict, opts: StdJu
     for (const a of e.attrs) {
       if (a.del != null) continue;
       const mark = ex.attrs?.[a.id];
-      const ms = mark?.s;
+      // 문서 표시는 확인될 때만 인정한다(D-057 — §13.3 ‘원본(사전 · 신청)에서 다시 계산’). 아니면 표시 없음으로 보고 일반 판정:
+      //  ok = 같은 이름의 살아 있는 용어(문서 term이 있으면 그 id) 또는 사라진 용어(T-GONE) · ex = 공백을 뺀 사유 · req = 같은 이름 · 종류 항목을 품은 사전 신청 문서
+      const okTerm = dict.entries.some((x) => x.kind === 'term' && x.name === a.name && live(x) && (!mark?.term || x.id === mark.term));
+      const L = mark?.s === 'req' ? linkState(mark.reqDoc, a.name, 'term') : null;
+      const ms = mark?.s === 'ok' ? (okTerm || gone.has(a.name) ? 'ok' : undefined)
+        : mark?.s === 'ex' ? (mark.exReason?.trim() ? 'ex' : undefined)
+        : mark?.s === 'req' ? (L && L.s !== 'none' ? 'req' : undefined)
+        : mark?.s;
       const push = (o: Omit<StdJudgeRow, 'e' | 'ent' | 'key' | 'a' | 'ai'>) => rows.push({ e: e.id, ent: e.name, key: `${e.name}.${a.name}`, a: a.name, ai: a.id, ...o });
       // F-483: 연결 용어가 사라졌으면(ok) 규칙 위반이어도 gone을 함께 — 목업 app.js 2046줄처럼 modelCheck가 attrGone · attrRule을 순서대로 둘 다 낸다
       if ((ms === 'ok' || ms === 'req') && firstBlock(attrRuleProblems(a, opts.policy, opts.dbms ?? opts.policy.dbms))) { push({ st: 'rule', code: 'P-RULE', s: ms, ...(ms === 'ok' && gone.has(a.name) ? { gone: true as const } : {}) }); continue; }
       if (ms === 'ok') { push(gone.has(a.name) ? { st: 'comb', code: 'T-GONE', s: 'ok', gone: true } : { st: 'ok', code: 'OK', s: 'ok' }); continue; }
       if (ms === 'ex') { push({ st: 'ex', code: 'X-EX', s: 'ex' }); continue; }
       if (ms === 'na') { push({ st: 'na', code: 'X-NA', s: 'na' }); continue; }
-      if (ms === 'req') { push(linked(linkState(mark?.reqDoc, a.name))); continue; }
+      if (ms === 'req' && L) { push(linked(L)); continue; }
       if (stdNaMatch(a, NR)) { push({ st: 'na', code: 'X-NA-RULE', s: 'na' }); continue; }
       const dc = decomposeName(a.name, ctx, []);
       const unknown = dc.parts.filter((p) => p.unknown);

@@ -620,6 +620,29 @@ describe('[ARCH-13.3] 판정 투영 worker', () => {
     await owner.pool.query('update catalog.areas set deleted_at = now() where id = $1', [a]);
   });
 
+  it('[TP2602s-05][ARCH-13.3] JUDGE_RULES_VER = 2(문서 표시 확인 규칙) — 이전 판(1) fresh 투영을 기본 훑기가 새 판정으로 다시 짓는다', async () => {
+    expect(JUDGE_RULES_VER).toBe(2);
+    const a = await ensureArea(app.pool, { system: 'JV' });
+    const w = new Work(a, 'JV').entity('e1', '판올림', 'TB_RV2', [at('v1', '판올림칸'), at('v2', '판올림예외')]);
+    setAttrStd(w.doc, 'e1', 'v1', { s: 'ok' }); // 같은 이름 용어 없음 → 판 2에서는 표준 아님
+    setAttrStd(w.doc, 'e1', 'v2', { s: 'ex', exReason: '   ' }); // 공백 사유 → 판 2에서는 예외 아님
+    await w.save();
+    await scan({ rulesVer: 1 });
+    expect([(await head(a))!.rules_ver, (await head(a))!.state]).toEqual([1, 'fresh']);
+    // 판 1 투영(표시를 그대로 믿던 판정 — OK · X-EX)이 남아 있는 상태
+    await owner.pool.query("update model.attr_idx set code = case item_id when 'v1' then 'OK' else 'X-EX' end, st = case item_id when 'v1' then 'ok' else 'ex' end where area_id = $1", [a]);
+    expect([(await attrRows(a)).v1!.code, (await attrRows(a)).v2!.code]).toEqual(['OK', 'X-EX']);
+    const s = await scan();
+    expect(s.of(a)).toMatchObject({ asked: 'full', out: { mode: 'full', headMoved: true } });
+    const h = (await head(a))!;
+    expect([h.rules_ver, h.state]).toEqual([2, 'fresh']);
+    const r = await attrRows(a);
+    expect([r.v1!.code, r.v2!.code]).not.toContain('OK');
+    expect([r.v1!.code, r.v2!.code]).not.toContain('X-EX');
+    expect([r.v1!.st, r.v2!.st]).toEqual(['unreg', 'unreg']);
+    await owner.pool.query('update catalog.areas set deleted_at = now() where id = $1', [a]);
+  });
+
   it('[ARCH-13.3] 깨우기 채널 이름은 503b(apps/api)와 같은 문자열', () => {
     expect(JUDGE_WAKE_CHANNEL).toBe('neodb_judge_wake');
   });

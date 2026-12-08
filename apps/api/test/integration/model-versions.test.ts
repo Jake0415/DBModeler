@@ -25,6 +25,7 @@ import { startMigratedPg, type TestPg } from './pg.js';
  * 그 순번까지 다시 만든 문서의 rules snapshotHash를 해시로 돌려준다(602c와 같은 계약). 실제 collab 연동은 602c 병합 뒤 따로.
  * 모델 내용은 model.ydoc_updates에 Y 갱신을 직접 넣어 만든다. 지금 model-doc 사본에는 표준 표시(s)가 없어 NA 규칙 이름(등록일시 · 수정일시)만 통과한다(보고).
  */
+const DI = schema.docItems;
 const D = schema.documents, H = schema.docHistory, O = schema.outboxEvents, AE = schema.auditEvents, MV = schema.modelVersions, SNAP = schema.snapshots, UA = schema.userAreas, UR = schema.userRoles;
 type Method = 'GET' | 'POST' | 'PATCH';
 interface MkUser { roles: Role[]; systems: string[] }
@@ -489,6 +490,8 @@ describe('통합: 확정 신청 · 모델 버전(T-P2-602)', () => {
     it('[ARCH-13.3] 신청 뒤 연결 용어 신청이 반려됨 → 최종 승인 409 detail.recheck · 이력 recheck_fail · 버전 review 그대로 / 다시 진행 중이면 승인 → 확정', async () => {
       // RQMS 대신 ERP 급여 영역 v1을 문서째 DB로(연결 용어 신청 표시가 있는 사본 — model-doc 사본에는 아직 표시 칸이 없어 직접 만든다)
       await pg.owner.db.insert(D).values({ id: 'REQ-2099-0100', type: 'dict', step: 'da', line: ['da', 'final'], req: 'tda', key: 'dict:b-100', title: '용어 신청', why: '용어' } as never);
+      // 연결은 같은 이름 · 종류(term) 항목을 품은 사전 신청일 때만(TP2602s-01)
+      await pg.owner.db.insert(DI).values({ docId: 'REQ-2099-0100', key: 'k1', seq: 1, kind: 'term', op: 'add', name: '고객번호', abbr: 'CUST_NO' } as never);
       const bodyJson = {
         schemaVer: 1, meta: { systemCode: 'ERP', area: ePay, ver: 1 }, relations: [], views: [], memos: [],
         entities: [{ id: 'p1', name: '급여정보', phys: 'TB_PAY', desc: '직원 급여의 지급 정보를 담는 엔터티', ref: null, attrs: [
@@ -518,8 +521,14 @@ describe('통합: 확정 신청 · 모델 버전(T-P2-602)', () => {
       expect((await pg.db.select({ act: H.act }).from(H).where(eq(H.docId, 'REQ-2099-0101')).orderBy(H.id)).map((h) => h.act)).toEqual(['submit', 'approve', 'recheck_fail']);
       expect(await verRow(ePay)).toMatchObject({ state: 'review' });
       expect((await pg.db.select({ step: D.step, rev: D.rev }).from(D).where(eq(D.id, 'REQ-2099-0101')))[0]).toMatchObject({ step: 'final', rev: 2 });
-      // 다시 진행 중 → 통과
+      // 다시 진행 중이지만 신청 항목 이름이 다름(잘못된 연결) → 재검사 막음(TP2602s-01)
       await pg.owner.db.update(D).set({ step: 'da', doneAt: null }).where(eq(D.id, 'REQ-2099-0100'));
+      await pg.owner.db.update(DI).set({ name: '다른용어' }).where(eq(DI.docId, 'REQ-2099-0100'));
+      const wrong = await req('POST', '/approvals/REQ-2099-0101/approve', { who: 'town', ifMatch: 2, body: {} });
+      expect(wrong.status, JSON.stringify(wrong.body)).toBe(409);
+      expect(wrong.body).toMatchObject({ code: 'CONFLICT_STATE', detail: { recheck: [{ key: '급여정보.고객번호' }] } });
+      // 같은 이름 항목 · 진행 중 → 통과
+      await pg.owner.db.update(DI).set({ name: '고객번호' }).where(eq(DI.docId, 'REQ-2099-0100'));
       const ok = await req('POST', '/approvals/REQ-2099-0101/approve', { who: 'town', ifMatch: 2, body: {} });
       expect(ok.status, JSON.stringify(ok.body)).toBe(200);
       expect(await verRow(ePay)).toMatchObject({ state: 'confirmed' });
@@ -756,7 +765,15 @@ describe('통합: 확정 신청 · 모델 버전(T-P2-602)', () => {
   describe('표준 표시 → 판정 입력(F-572 · T-P2-602s)', () => {
     it('[F-572][ARCH-13.1][ARCH-13.3] 표시 없는 미준수 속성 → 422 · 같은 속성에 예외(ex) · 연결 신청(req) 표시 → 201 · 신청 기록 exList · linkedReqs · 승인 재검사 통과 → 확정', async () => {
       const a = await mkArea('표준표시');
-      await pg.owner.db.insert(D).values({ id: 'REQ-2099-0300', type: 'dict', step: 'da', line: ['da', 'final'], req: 'tda', key: 'dict:b-300', title: '용어 신청', why: '용어' } as never);
+      await pg.owner.db.insert(D).values([
+        { id: 'REQ-2099-0300', type: 'dict', step: 'da', line: ['da', 'final'], req: 'tda', key: 'dict:b-300', title: '용어 신청', why: '용어' },
+        { id: 'REQ-2099-0301', type: 'dict', step: 'da', line: ['da', 'final'], req: 'tda', key: 'dict:b-301', title: '다른 용어 신청', why: '용어' },
+      ] as never);
+      // 0300 = 같은 이름 용어 항목(연결 인정) · 0301 = 다른 이름 항목만(잘못된 연결 — TP2602s-01)
+      await pg.owner.db.insert(DI).values([
+        { docId: 'REQ-2099-0300', key: 'k1', seq: 1, kind: 'term', op: 'add', name: '고객구분명', abbr: 'CUST_SE_NM' },
+        { docId: 'REQ-2099-0301', key: 'k1', seq: 1, kind: 'term', op: 'add', name: '고객유형명', abbr: 'CUST_TY_NM' },
+      ] as never);
       await edit(a, 1, (doc) => {
         goodModel(a, 1)(doc);
         addEntity(doc, { id: 'e2', name: '고객정보', phys: 'TB_CUST', desc: '고객의 기본 정보를 담는 엔터티', attrs: [
@@ -770,6 +787,13 @@ describe('통합: 확정 신청 · 모델 버전(T-P2-602)', () => {
       const blocks = (no.body.detail as { items: Array<{ grp: string; code: string; lvl: string }> }).items.filter((i) => i.lvl === 'block');
       expect(blocks.map((i) => [i.grp, i.code])).toEqual([['std', 'attrStd'], ['std', 'attrStd']]);
       expect([await snapCount(a), await docCount(a)]).toEqual([0, 0]);
+      // 잘못된 연결(다른 이름 항목만 있는 신청 · 없는 문서) · 공백 예외 사유 → 표시를 인정하지 않아 그대로 422(TP2602s-01 · 02)
+      for (const [m2, m3] of [[{ s: 'ex', exReason: '   ' }, { s: 'req', reqDoc: 'REQ-2099-0301' }], [{ s: 'ex', exReason: '외부 연계 칸' }, { s: 'req', reqDoc: 'NOPE-1' }]] as const) {
+        await edit(a, 1, (doc) => { setAttrStd(doc, 'e2', 'c2', m2); setAttrStd(doc, 'e2', 'c3', m3); });
+        const bad = await submit('tmod', a, 1, await body(a));
+        expect(bad.status, JSON.stringify(bad.body)).toBe(422);
+        expect([await snapCount(a), await docCount(a)]).toEqual([0, 0]);
+      }
       await edit(a, 1, (doc) => {
         setAttrStd(doc, 'e2', 'c2', { s: 'ex', exReason: '외부 연계 칸' });
         setAttrStd(doc, 'e2', 'c3', { s: 'req', reqDoc: 'REQ-2099-0300' });

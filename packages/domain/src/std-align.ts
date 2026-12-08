@@ -32,7 +32,7 @@ export const JUDGE_ITEM_REF_KINDS = ['word', 'term', 'domain', 'entity_term', 'c
 export type JudgeItemRefKind = (typeof JUDGE_ITEM_REF_KINDS)[number];
 
 /** 판정 규칙 판 — stdJudge · judgeRefs 결과가 달라지게 바꾸면 올린다(투영 머리 rules_ver보다 크면 전체 재구축 신호) */
-export const JUDGE_RULES_VER = 1;
+export const JUDGE_RULES_VER = 2; // 2 = 문서 표시(ok · ex · req) 확인 · 엔터티 간 같은 속성 id 표시 제외(T-P2-602s 수정 1 · D-057)
 
 /** PN-33 입력 즉시 판정(stdAlignJudgeNames) 한 번에 받는 이름 수 */
 export const JUDGE_NAMES_MAX = 50;
