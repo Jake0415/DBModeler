@@ -114,6 +114,7 @@
 - **최근 끝난 것**: DB 카탈로그 C1(1216b19) · C2(77a9856), Orca 일괄 구축 문서 · 시험 계획 03-test-plan(ad89909), Q-3 결정(e5f4635), FB-7 업무 담당자 · FB-10 · 버전 기준선(420efa4).
 
 ## 현재 단계
+- **2026-12-09 P2 작업 모두 병합(705f · FC1까지) → G6 전 보강 D-069**: 정적 trace:check P1 ~ P2 1362행 중 통과 79 · 단위만 640 · 테스트 없음 387 → 보강 E2E 17건(T-P2-G6B01 ~ 17, 동시 5) 뒤 G6 1회차. followups 감사 83건 — 35 닫음 · 47 P3로 · F-391 B17.
 - 단계: **P2 — 진행 중(2026-12-07, D-029로 P1 마감 뒤 바로 시작 · 위임 모드)**. 같은 Run `run_aa83e9a41350` 사용. 계약 1차 T-P2-101 · 401 · 402 진행 중.
 - 단계: **P1 기반 — 끝(2026-12-07, G6 2회 · D-029) — 시작(2026-12-02 사용자 승인 · 시작 17:00 무렵)**. P0 끝(16:10)
 - **P1 Run ID: `run_aa83e9a41350`**(1차 배정 T-P1-01 · 03 · 14). P0 Run `run_cddc85403b5a`는 끝남
@@ -276,6 +277,23 @@
 | T-P2-704 | 시나리오 S-08 DDL · 게이트 B | P2 | 역할 시나리오 QA | L2 | 병합됨 | 구현 549356d · 수정 1 0ad6aaf(BH-ddl-001 → F-502) · sol medium 리뷰 치명 0 · 높음 1(F-496 가짜 서버 해시 식별) · 중간 5(→ F-510 ~ 514) → 수정 2(opus medium, 2026-12-08) · 수정 2 · 재리뷰 1 통과 · 병합 0852960(G4 통과, dict-history 불안정 1건 단독 재실행 통과) |
 | T-P2-705 | 시나리오 S-18 처음 표준화 완주(W1 끝 기준 한 데이터) | P2 | 역할 시나리오 QA | L3 | 병합됨 | 304 · 604 · 704 병합 | claude-opus-5-5 · medium | [지시서](specs/T-P2-705.md) · task_773c3161ac65 · ctx_39c7bcc24412 · worktree t-p2-705(ab7f244) · worker_done 3ecebda — 통과 9 · 판정 실패 1 · 흐름 ①~⑨ 끝까지(우회 2) · 결함 1 → F-659(FC1 항목 8) · 2 · 3 · 5 → F-660(T-P2-705f) · 4 → F-661 · D-068(P3) · tview 모든 단계 바꿀 수 없음 확인 · 6931e2a · G4 통과 · 판정 실패 추적(F-659 FC1 · F-660 705f · F-661 P3) |
 | T-P2-705f | S-18 결함 FE — 모델 화면 처음 표준화 진행 띠(BH-model-472 · 492) · check=1 검증 패널(BH-474) · 가져오기 FK 후보 안내(BH-import-excel-073) | P2 | FE | L2 | 병합 | F-660 | claude-opus-5-5 · medium | [지시서](specs/T-P2-705f.md) · task_87479846fa98 · ctx_df7e4e3d219a · worktree t-p2-705f · worker_done 7d9f520 — 모델 화면 진행 띠(ModelFlowBand · flowBand.ts) · check=1 패널 · FK 후보 안내(계약 변경 없이 계획에서 셈) · vitest 736 + 회귀 331 통과 · s18 ③⑦ 차이 없어짐(남은 차이 = BH-481 D-068) · band 중복 → F-668 · sol medium 리뷰 · 리뷰(sol medium) 높음 3 · 중간 2 → 수정 1 ctx_59a45fb52287(TP705f-01 ~ 03) · 중간 → F-669 · F-670 · 수정 1 f907a92 조정자 검증 통과(src 70줄 — 01 서명+미저장 0 다시 읽기 · building/stale 폴링 · 02 onPrimary→flowbandPrimary · 03 live=열람 판정 work/review/confirmed) · vitest model 670/0/0 · 병합 680b74b · G4 build · tc · lint 0 · vitest 5617/5617(웹만) |
+| T-P2-G6B01 | P2 끝 관문 보강 — 모델 화면(model) 동작 E2E(66행) | P2 | QA | L2 | 대기 | D-069 | claude-opus-5-5 · medium | [지시서](specs/T-P2-G6B01.md) |
+| T-P2-G6B02 | P2 끝 관문 보강 — 모델 화면(model) 동작 E2E(66행) | P2 | QA | L2 | 대기 | D-069 | claude-opus-5-5 · medium | [지시서](specs/T-P2-G6B02.md) |
+| T-P2-G6B03 | P2 끝 관문 보강 — 모델 화면(model) 동작 E2E(66행) | P2 | QA | L2 | 대기 | D-069 | claude-opus-5-5 · medium | [지시서](specs/T-P2-G6B03.md) |
+| T-P2-G6B04 | P2 끝 관문 보강 — 모델 화면(model) 동작 E2E(66행) | P2 | QA | L2 | 대기 | D-069 | claude-opus-5-5 · medium | [지시서](specs/T-P2-G6B04.md) |
+| T-P2-G6B05 | P2 끝 관문 보강 — 모델 화면(model) 동작 E2E(66행) | P2 | QA | L2 | 대기 | D-069 | claude-opus-5-5 · medium | [지시서](specs/T-P2-G6B05.md) |
+| T-P2-G6B06 | P2 끝 관문 보강 — 모델 화면(model) 동작 E2E(66행) | P2 | QA | L2 | 대기 | D-069 | claude-opus-5-5 · medium | [지시서](specs/T-P2-G6B06.md) |
+| T-P2-G6B07 | P2 끝 관문 보강 — 모델 화면(model) 동작 E2E(60행) | P2 | QA | L2 | 대기 | D-069 | claude-opus-5-5 · medium | [지시서](specs/T-P2-G6B07.md) |
+| T-P2-G6B08 | P2 끝 관문 보강 — 표준 사전(dictionary) 동작 E2E(70행) | P2 | QA | L2 | 대기 | D-069 | claude-opus-5-5 · medium | [지시서](specs/T-P2-G6B08.md) |
+| T-P2-G6B09 | P2 끝 관문 보강 — 표준 사전(dictionary) 동작 E2E(69행) | P2 | QA | L2 | 대기 | D-069 | claude-opus-5-5 · medium | [지시서](specs/T-P2-G6B09.md) |
+| T-P2-G6B10 | P2 끝 관문 보강 — 결재함(approvals) 동작 E2E(65행) | P2 | QA | L2 | 대기 | D-069 | claude-opus-5-5 · medium | [지시서](specs/T-P2-G6B10.md) |
+| T-P2-G6B11 | P2 끝 관문 보강 — 결재함(approvals) 동작 E2E(65행) | P2 | QA | L2 | 대기 | D-069 | claude-opus-5-5 · medium | [지시서](specs/T-P2-G6B11.md) |
+| T-P2-G6B12 | P2 끝 관문 보강 — 시스템 · 업무 영역(system) 동작 E2E(73행) | P2 | QA | L2 | 대기 | D-069 | claude-opus-5-5 · medium | [지시서](specs/T-P2-G6B12.md) |
+| T-P2-G6B13 | P2 끝 관문 보강 — 사전 그리드(dict-grid) 동작 E2E(69행) | P2 | QA | L2 | 대기 | D-069 | claude-opus-5-5 · medium | [지시서](specs/T-P2-G6B13.md) |
+| T-P2-G6B14 | P2 끝 관문 보강 — 표준 맞추기 · 엑셀 정의서 가져오기(standardize · import-excel) 동작 E2E(60행) | P2 | QA | L2 | 대기 | D-069 | claude-opus-5-5 · medium | [지시서](specs/T-P2-G6B14.md) |
+| T-P2-G6B15 | P2 끝 관문 보강 — DDL 출력 · 로그인 동작 · 목업 상태(MS) 활성화 동작 E2E(44행) | P2 | QA | L2 | 대기 | D-069 | claude-opus-5-5 · medium | [지시서](specs/T-P2-G6B15.md) |
+| T-P2-G6B16 | P2 끝 관문 보강 — 요구 · 화면 · 패널 행(MD · PN · SC · ST · LG · R · PH · DG · MO · OUT · RP · UIR) 동작 E2E(80행) | P2 | QA | L2 | 대기 | D-069 | claude-opus-5-5 · medium | [지시서](specs/T-P2-G6B16.md) |
+| T-P2-G6B17 | P2 끝 관문 보강 — 공동 편집(collab) 면 권한 감사(F-391, 원래 심각도 높음) | P2 | 권한 감사 | L3 | 대기 | D-069 | claude-opus-5-5 · medium | [지시서](specs/T-P2-G6B17.md) |
 | T-P2-601 | 스냅샷 · 해시 · 버전 상태 스키마 + API 계약(0009 · exports 포함 — D-040) | P2 | 계약 | L3 | 병합됨 | 4bc4b48 + 생성 파일 수정 병합 · G4 build · tc · lint · 통합 499 · api:check, 실패했던 openapi.test 재실행 통과(13파일 220) | claude-opus-5-5 · medium | [지시서](specs/T-P2-601.md) |
 | T-P2-701 | 산출물 · 표준 검사 계약(STD_STATUSES · CONFLICT_GATE_BLOCKED · F-010) | P2 | 계약 | L3 | 병합됨 | 수정 3 · 재리뷰 3 통과 · G4 통과(생성물 갱신 443f54b) | claude-opus-5-5 · medium | [지시서](specs/T-P2-701.md) |
 | T-P2-403a | apps/collab 앱 틀 · 의존성(@hocuspocus/server 4.9.0 · yjs) · 잠금 파일 | P2 | 계약 | L1 | 병합 | 통과 | claude-opus-5-5 · medium | [지시서](specs/T-P2-403a.md) · worktree t-p2-403a · 403 시작 조건(조정자 추가 2026-12-08) · 구현 fa23039 · 조정자 확인 · 병합 1f331f0(G4 build · typecheck · lint · vitest 3215 통과, main npm install) |
