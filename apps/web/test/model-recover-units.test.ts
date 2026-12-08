@@ -45,7 +45,7 @@ import { docItems } from '../src/pages/model/recover/items';
 import { applyRows, compareRows, defaultKeys, pickRows, reconcilePick } from '../src/pages/model/recover/compare';
 import { delGroups, restoreTrash } from '../src/pages/model/trash/groups';
 import { checkpointRows, memoryCheckpointPort } from '../src/pages/model/history/checkpointPort';
-import { memoryPort } from '../src/pages/model/collabPort';
+import { memoryPort, type ModelSession, type SessionState } from '../src/pages/model/collabPort';
 import { PENDING_KEEP_MS, attachKeep } from '../src/pages/model/recover/keep';
 import { leaveBlocks } from '../src/pages/model/recover/leave';
 import { exitState } from '../src/session/sessionExit';
@@ -254,6 +254,186 @@ describe('수정 1 — 보관 증명 · 만료 근거 · 이동 판정(TP2406r-0
       await k.settle();
       expect(s.getState().unsaved).toBe(0);
       expect(await store.list('u1')).toEqual([]);
+      k.destroy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  /** 부분 ACK 세션 — 편집(갱신)마다 서버 확인을 하나씩(ackOne) 받는다. 서버 기준본(base)만 바뀌고 화면 문서는 그대로(session.ts 347 부분 ACK) */
+  const partialSession = () => {
+    const ui = fromSnapshot(sampleSnapshot());
+    const base = new Y.Doc();
+    Y.applyUpdate(base, Y.encodeStateAsUpdate(ui));
+    const q: Uint8Array[] = [];
+    const subs = new Set<(s: SessionState) => void>();
+    let keptOn = false;
+    let state = { conn: 'online', save: { kind: 'ok', at: null, why: null, retry: false }, readOnly: null, lock: null, kept: false, unsaved: 0, others: [], pending: 0 } as unknown as SessionState;
+    const set = (p: Partial<SessionState>) => {
+      if (!q.length) keptOn = false;
+      state = { ...state, ...p, unsaved: q.length, pending: q.length, kept: keptOn };
+      subs.forEach((f) => f(state));
+    };
+    const run = { kind: 'run', at: null, why: null, retry: false } as SessionState['save'];
+    ui.on('update', (u: Uint8Array) => {
+      q.push(u);
+      set({ save: run });
+    });
+    const s = {
+      doc: ui,
+      name: 'model:a1:3',
+      getState: () => state,
+      subscribe(fn: (s: SessionState) => void) {
+        subs.add(fn);
+        return () => subs.delete(fn);
+      },
+      keepSource: () => (q.length ? { base: toSnapshot(base), update: Y.encodeStateAsUpdate(ui, Y.encodeStateVector(base)) } : null),
+      markKept(k: boolean) {
+        keptOn = k && q.length > 0;
+        set({});
+      },
+    } as unknown as ModelSession;
+    const edit = (desc: string) => ui.transact(() => (ui.getMap('entities').get('e-cust') as Y.Map<unknown>).set('desc', desc));
+    const ackOne = () => {
+      Y.applyUpdate(base, q.shift()!);
+      set({ save: q.length ? run : { kind: 'ok', at: new Date(), why: null, retry: false } });
+    };
+    return {
+      s,
+      edit,
+      ackOne,
+      ackAll: () => {
+        while (q.length) ackOne();
+      },
+      /** 남은 편집의 서버 저장 실패 */
+      failRest: () => set({ save: { kind: 'err', at: null, why: '서버 저장 실패', retry: true } }),
+      baseDesc: () => liveItems(base).entities.find((e) => e.id === 'e-cust')!.desc,
+    };
+  };
+  /** put · del을 열쇠가 풀릴 때까지 늦추는 메모리 어댑터 */
+  const gatedAll = () => {
+    const kv = memoryKv();
+    const put = kv.put.bind(kv), del = kv.del.bind(kv);
+    let gate: Promise<void> | null = null;
+    let open: () => void = () => {};
+    kv.put = async (k, v) => {
+      if (gate) await gate;
+      return put(k, v);
+    };
+    kv.del = async (k) => {
+      if (gate) await gate;
+      return del(k);
+    };
+    return {
+      kv,
+      hold: () => void (gate = new Promise((r) => (open = r))),
+      release: () => {
+        gate = null;
+        open();
+      },
+    };
+  };
+  const descOf = (c: { copy: Snapshot }) => c.copy.entities.find((e) => e.id === 'e-cust')!.desc;
+
+  it('[TP2406r-R3-01][BH-model-503] A → B → A 편집 · 첫 A ACK → 이동 중 B ACK → 이동은 사본을 남긴 뒤에만 · 마지막 A 저장 실패해도 복구 사본이 있다', async () => {
+    const g = gatedAll();
+    const store = createRecoverStore(g.kv, { loadId: 'K' });
+    const P = partialSession();
+    const k = attachKeep(P.s, { store, user: 'u1', area: 'a1', areaName: '인사관리', ver: 3 });
+    await tick();
+    P.edit('A');
+    P.edit('B');
+    P.edit('A');
+    expect(await k.flush('탭 닫기 전 보관')).toBe(1);
+    P.ackOne(); // 첫 A — 서버 기준본 = 화면(순변경 0) · 미확인 2
+    expect(P.baseDesc()).toBe('A');
+    g.hold();
+    const p = k.flush('이동 전 보관');
+    await tick();
+    P.ackOne(); // 이동 처리 중 B ACK — 서버 기준본만 B
+    expect(P.baseDesc()).toBe('B');
+    g.release();
+    const n = await p;
+    expect(n).not.toBe(0); // 0 = ‘보관할 것 없음’으로 이동 — 마지막 A를 잃는다
+    P.failRest(); // 마지막 A 서버 저장 실패
+    await k.settle();
+    const L = await store.list('u1');
+    if (n === null) return k.destroy(); // 이동 막힘(확인 창)도 허용 — 화면에 편집이 남는다
+    expect(L.map(descOf)).toEqual(['A']);
+    const server = clone(L[0]!.copy);
+    server.entities.find((e) => e.id === 'e-cust')!.desc = 'B';
+    expect(compareRows(L[0]!.base, L[0]!.copy, server).map((r) => r.key)).toEqual(['E:e-cust']);
+    k.destroy();
+  });
+
+  it('[TP2406r-R3-01][ERD-C] 같은 순서로 이동 뒤 화면이 닫혀도(닫기 경로) 지금 미확인 편집을 담은 사본이 남는다', async () => {
+    const g = gatedAll();
+    const store = createRecoverStore(g.kv, { loadId: 'K' });
+    const P = partialSession();
+    const k = attachKeep(P.s, { store, user: 'u1', area: 'a1', areaName: '인사관리', ver: 3 });
+    await tick();
+    P.edit('A');
+    P.edit('B');
+    P.edit('A');
+    await k.flush('탭 닫기 전 보관');
+    P.ackOne();
+    g.hold();
+    const p = k.flush('이동 전 보관');
+    await tick();
+    P.ackOne();
+    g.release();
+    await p;
+    k.destroy(); // ModelPage 정리 순서 — 손잡이 정리 뒤 세션 닫기
+    await k.settle();
+    const L = await store.list('u1');
+    expect(L.map(descOf)).toEqual(['A']);
+    // 사본을 서버본(B — 마지막 A 실패)과 비교하면 A가 옮길 행으로 보인다(복구할 수 있는 사본)
+    const server = clone(L[0]!.copy);
+    server.entities.find((e) => e.id === 'e-cust')!.desc = 'B';
+    expect(compareRows(L[0]!.base, L[0]!.copy, server).map((r) => r.key)).toEqual(['E:e-cust']);
+  });
+
+  it('[TP2406r-R3-02][ERD-C] 첫 자동 보관 쓰기 도중 최종 ACK — 쓰기가 끝난 뒤 사본을 지운다', async () => {
+    vi.useFakeTimers();
+    try {
+      const g = gatedAll();
+      const store = createRecoverStore(g.kv, { loadId: 'K' });
+      const P = partialSession();
+      const k = attachKeep(P.s, { store, user: 'u1', area: 'a1', areaName: '인사관리', ver: 3 });
+      await vi.advanceTimersByTimeAsync(0);
+      P.edit('A');
+      g.hold();
+      await vi.advanceTimersByTimeAsync(PENDING_KEEP_MS + 10); // 자동 보관 쓰기 시작(대기)
+      P.ackAll(); // 쓰기 도중 최종 ACK
+      g.release();
+      await k.settle();
+      await vi.advanceTimersByTimeAsync(0);
+      await k.settle();
+      expect(await store.list('u1')).toEqual([]);
+      k.destroy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('[TP2406r-R3-02][ERD-C] 쓰기 도중 ACK 뒤 새 편집 — 정리 시점에 미확인 편집이 있으면 사본을 남긴다', async () => {
+    vi.useFakeTimers();
+    try {
+      const g = gatedAll();
+      const store = createRecoverStore(g.kv, { loadId: 'K' });
+      const P = partialSession();
+      const k = attachKeep(P.s, { store, user: 'u1', area: 'a1', areaName: '인사관리', ver: 3 });
+      await vi.advanceTimersByTimeAsync(0);
+      P.edit('A');
+      g.hold();
+      await vi.advanceTimersByTimeAsync(PENDING_KEEP_MS + 10);
+      P.ackAll();
+      P.edit('B'); // ACK 뒤 새 미확인 편집
+      g.release();
+      await k.settle();
+      await vi.advanceTimersByTimeAsync(PENDING_KEEP_MS + 10); // 예약 보관이 최신(B)으로 다시 쓴다
+      await k.settle();
+      expect((await store.list('u1')).map(descOf)).toEqual(['B']);
       k.destroy();
     } finally {
       vi.useRealTimers();
