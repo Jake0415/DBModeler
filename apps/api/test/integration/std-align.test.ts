@@ -1,0 +1,710 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { createHash, randomUUID } from 'node:crypto';
+import { createServer, type Server, type ServerResponse } from 'node:http';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { and, eq, sql } from 'drizzle-orm';
+import type { PoolClient } from 'pg';
+import * as Y from 'yjs';
+import { insertAudit, readJudgeGens, schema, writeJudgeRows, type JudgeAttrRow, type JudgeEntityRow } from '@neodb/db';
+import { COLLAB_RPC_PREFIX, COLLAB_RPC_SECRET_HEADER, type Role } from '@neodb/domain';
+import { BATCH_HTTP, addEntity, attrsOf, initDoc, parseBatchPath, parseBatchRequest, setAttrStd, setEntityStd, type BatchErrorCode, type BatchRequest } from '@neodb/model-doc';
+import { seedCatalogDefaults } from '../../../../packages/db/src/catalog-seed.js';
+import type { BulkAlignPayload } from '../../src/std-align/bulk-payload.js';
+import { MODEL_APPLY_PORT, type ModelApplyPort } from '../../src/model-imports/apply.js';
+import { StdAlignModule } from '../../src/std-align/std-align.module.js';
+import { PW, addUser, appUrl, startApi, type Reply, type TestApi } from './api.js';
+import { startMigratedPg, type TestPg } from './pg.js';
+
+/*
+ * T-P2-503b 통합 — 표준 맞추기 목록(투영) · 미리보기(원본에서 다시 계산) · 적용(→ collab bulk, **가짜 내부 RPC 서버**) · 이름 판정 · 투영 재구축 · 9계정 권한표.
+ * 투영 행은 502 worker 대신 judge-store writeJudgeRows로 직접 준비한다(시험 DB 준비 — 조정자 허용 2026-12-08). 모델 내용은 model.ydoc_updates에 Y 갱신을 넣어 만든다.
+ * 가짜 collab: @neodb/model-doc parseBatchRequest로 요청을 검사하고 모드대로 답한다(성공 · 결과 불명(커밋됨 = 감사 행 남김 / 안 됨) · 실패 코드 · 503c 응답 확장 review).
+ * 실제 collab 연동은 std-align.collab.test.ts(503c 병합 뒤).
+ */
+const MV = schema.modelVersions, JH = schema.judgeHeads, AE = schema.auditEvents, YU = schema.ydocUpdates;
+type Method = 'GET' | 'POST';
+interface MkUser { roles: Role[]; systems: string[]; kind?: 'in' | 'out' | 'aud' }
+const ACCOUNTS: Record<string, MkUser> = {
+  tmod: { roles: ['modeler'], systems: ['ERP'], kind: 'out' },
+  tbiz: { roles: ['biz'], systems: ['ERP'] },
+  tda: { roles: ['da'], systems: ['ERP'] },
+  tview: { roles: [], systems: [] },
+  tviewx: { roles: [], systems: ['RQMS'], kind: 'out' },
+  town: { roles: ['owner'], systems: ['ERP'] },
+  taud: { roles: ['auditor'], systems: ['ERP'], kind: 'aud' },
+};
+const SECRET = 'rpc-secret-503b';
+type Mode = { kind: 'ok' } | { kind: 'review'; ids: string[] } | { kind: 'unknownCommitted' } | { kind: 'unknownNone' } | { kind: 'unknownCbOnly' } | { kind: 'unknownCommitAs'; first: BatchRequest } | { kind: 'fail'; code: BatchErrorCode };
+
+describe('통합: 표준 맞추기(T-P2-503b)', () => {
+  let pg: TestPg;
+  let api: TestApi;
+  let rpc: Server;
+  let listener: PoolClient;
+  let mode: Mode = { kind: 'ok' };
+  const calls: BatchRequest<BulkAlignPayload>[] = [];
+  const wakes: string[] = [];
+  const ck: Record<string, string> = {};
+  let eHr = '', eRq = '';
+
+  async function req(method: Method, url: string, o: { who?: string; body?: unknown; key?: string } = {}): Promise<Reply> {
+    const headers: Record<string, string> = {};
+    if (o.key) headers['idempotency-key'] = o.key;
+    else if (method === 'POST' && url.startsWith('/systems')) headers['idempotency-key'] = `k-${randomUUID()}`;
+    const res = await api.app.inject({ method, url: `/api/v1${url}`, headers, ...(o.body !== undefined ? { payload: o.body as object } : {}), ...(o.who ? { cookies: { neodb_sid: ck[o.who]! } } : {}) });
+    let body: Record<string, unknown> = {};
+    try { body = res.json(); } catch { body = { raw: res.body }; }
+    return { status: res.statusCode, body, cookie: null, headers: res.headers as Record<string, unknown>, raw: res.body };
+  }
+  async function replay(area: string, ver: number): Promise<Y.Doc> {
+    const { rows } = await pg.owner.pool.query<{ update: Buffer }>('select update from model.ydoc_updates where area_id = $1 and ver = $2 order by seq', [area, ver]);
+    const doc = new Y.Doc();
+    if (rows.length) Y.applyUpdate(doc, Y.mergeUpdates(rows.map((r) => new Uint8Array(r.update))));
+    return doc;
+  }
+  const maxSeq = async (area: string, ver = 1) => (await pg.owner.pool.query<{ n: number }>('select coalesce(max(seq), 0)::int as n from model.ydoc_updates where area_id = $1 and ver = $2', [area, ver])).rows[0]!.n;
+  /** 동료 편집 = 갱신 한 행(collab 내구 저장 흉내) */
+  async function edit(area: string, fn: (doc: Y.Doc) => void, ver = 1): Promise<number> {
+    const doc = await replay(area, ver);
+    const sv = Y.encodeStateVector(doc);
+    fn(doc);
+    const seq = (await maxSeq(area, ver)) + 1;
+    await pg.owner.pool.query('insert into model.ydoc_updates (area_id, ver, seq, update) values ($1, $2, $3, $4)', [area, ver, seq, Buffer.from(Y.encodeStateAsUpdate(doc, sv))]);
+    return seq;
+  }
+  const A = (id: string, name: string, phys: string) => ({ id, name, phys, type: 'V', len: 10, pk: false, nn: false, desc: '' });
+  const model = (area: string, code = 'ERP') => (doc: Y.Doc) => {
+    initDoc(doc, { systemCode: code, area, ver: 1 });
+    addEntity(doc, { id: 'e1', name: '고객', phys: 'TB_CUST', desc: '고객 정보', attrs: [A('a1', '고객번호', 'X1'), A('a2', '번호고객', 'X2'), A('a3', '회원번호', 'X3')] });
+    addEntity(doc, { id: 'e2', name: '주문', phys: 'TB_ORD', desc: '주문 정보', attrs: [A('b1', '번호고객', 'Y1')] });
+  };
+  const bumpDict = async () => { await pg.owner.db.insert(schema.words).values({ id: `W-${randomUUID()}`, src: 'org', name: `단어${randomUUID().slice(0, 6)}`, abbr: 'ZZ', chosung: '' } as never); };
+  /** 버전 상태 바꾸기 — 결재 중 · 확정본은 사본 id가 있어야 한다(model_versions_snapshot_ck) */
+  const setState = async (area: string, state: 'edit' | 'review' | 'confirmed') => {
+    let snapshotId: string | null = null;
+    if (state !== 'edit') {
+      const hash = createHash('sha256').update(randomUUID()).digest('hex');
+      const [s] = await pg.owner.db.insert(schema.snapshots).values({ areaId: area, ver: 1, hash, body: {}, seq: 1, by: 'tmod', checkVer: 3 } as never).returning({ id: schema.snapshots.id });
+      snapshotId = s!.id;
+      // 결재 중이면 그 사본의 진행 중 결재 문서(신청자 tmod) — 결재 중 버전은 신청자 · 결재선만 본다(TP2503b-01)
+      if (state === 'review') await pg.owner.db.insert(schema.documents).values({ id: `MD-${randomUUID().slice(0, 8)}`, type: 'model', step: 'da', line: ['da'], systemCode: 'ERP', area, modelVer: 1, req: 'tmod', key: randomUUID(), why: '확정 신청', snapshotId, snapshotHash: hash } as never);
+    }
+    await pg.owner.db.update(MV).set({ state, snapshotId } as never).where(and(eq(MV.areaId, area), eq(MV.ver, 1)));
+  };
+  const settle = async () => { for (let i = 0; i < 20; i++) await new Promise((r) => setTimeout(r, 10)); };
+  const auditCount = async () => Number((await pg.db.select({ n: sql<number>`count(*)` }).from(AE))[0]!.n);
+  const updCount = async (area: string) => Number((await pg.db.select({ n: sql<number>`count(*)` }).from(YU).where(eq(YU.areaId, area)))[0]!.n);
+
+  const PICKS = [
+    { itemId: 'a1', kind: 'attr', action: 'apply_term', termId: 'T-1' },
+    { itemId: 'a2', kind: 'attr', action: 'request_term', proposal: { name: '번호고객', phys: 'NO_CUST' } },
+    { itemId: 'b1', kind: 'attr', action: 'request_term', proposal: { name: '번호고객', phys: 'NO_CUST' } },
+    { itemId: 'a3', kind: 'attr', action: 'keep_ex', why: '외부 연계 컬럼' },
+  ];
+  const preview = (who: string, area: string, picks: unknown[] = PICKS) => req('POST', `/areas/${area}/versions/1/std-align/preview`, { who, body: { picks } });
+  /** 미리보기 결과로 적용 본문(was = change.was) */
+  const applyBody = (p: Reply, picks: Array<Record<string, unknown>> = PICKS) => {
+    const changes = p.body.changes as Array<{ itemId: string; was: Record<string, unknown> }>;
+    return { basis: p.body.basis, picks: picks.map((x) => ({ ...x, was: changes.find((c) => c.itemId === x.itemId)!.was })) };
+  };
+  const apply = (who: string, area: string, body: unknown, key = `k-${randomUUID()}`) => req('POST', `/areas/${area}/versions/1/std-align/apply`, { who, body, key });
+
+  beforeAll(async () => {
+    pg = await startMigratedPg();
+    await seedCatalogDefaults(pg.owner.db);
+    rpc = createServer((rq, rs: ServerResponse) => {
+      let raw = '';
+      rq.on('data', (c) => { raw += c; });
+      rq.on('end', async () => {
+        const send = (st: number, b?: unknown) => { rs.writeHead(st, { 'content-type': 'application/json' }); rs.end(b === undefined ? '' : JSON.stringify(b)); };
+        if (rq.headers[COLLAB_RPC_SECRET_HEADER.toLowerCase()] !== SECRET) return send(401);
+        const r = parseBatchRequest(JSON.parse(raw));
+        if (!r) return send(400, { code: 'bad_request' });
+        calls.push(r as BatchRequest<BulkAlignPayload>);
+        const id = randomUUID();
+        const p = r.payload as BulkAlignPayload;
+        if (mode.kind === 'ok') return send(200, { seqFrom: 100, seqTo: 100, changeBatchId: id, createdIds: [], linkedRelIds: [], replayed: false });
+        if (mode.kind === 'review') {
+          const ids = mode.ids;
+          return send(200, { seqFrom: 100, seqTo: 100, changeBatchId: id, createdIds: [], linkedRelIds: [], replayed: false, review: ids.map((x) => ({ id: x, kind: 'attr', why: 'changed' })), applied: p.items.length - ids.length });
+        }
+        if (mode.kind === 'unknownCommitted') {
+          // collab 묶음 트랜잭션이 커밋(감사 행 — collab tx.ts 155줄 꼴)한 뒤 응답을 잃음
+          await pg.owner.db.transaction((tx) => insertAudit(tx, {
+            actor: { id: r.actor.id, name: r.actor.name }, ip: null, kind: 'work', act: r.audit.act, target: r.audit.target, why: r.audit.why, sysCode: r.audit.sysCode,
+            before: null, after: { ...(r.audit.after ?? {}), changeBatchId: id, seqFrom: 101, seqTo: 101 } as never,
+          }));
+          return send(503, { code: 'unavailable' });
+        }
+        if (mode.kind === 'unknownCbOnly') {
+          // 406kc 뒤 collab — 멱등 근거 change_batches.request_key를 남기고 응답을 잃음(감사 after에 결과 칸 없음)
+          const at = parseBatchPath(COLLAB_RPC_PREFIX, rq.url!)!;
+          // 감사 행은 같은 트랜잭션에 API가 보낸 after 그대로(지문 fp 포함 — 결과 칸 changeBatchId · seq는 없음)
+          await pg.owner.db.transaction(async (tx) => {
+            await tx.insert(schema.changeBatches).values({ id, areaId: at.areaId, ver: at.ver, kind: 'bulk', by: r.actor.id, seqFrom: 102, seqTo: 102, requestKey: r.requestKey } as never);
+            await insertAudit(tx, { actor: { id: r.actor.id, name: r.actor.name }, ip: null, kind: 'work', act: r.audit.act, target: r.audit.target, why: r.audit.why, sysCode: r.audit.sysCode,
+              before: null, after: (r.audit.after ?? {}) as never });
+          });
+          return send(503, { code: 'unavailable' });
+        }
+        if (mode.kind === 'unknownNone') return send(503, { code: 'unavailable' });
+        if (mode.kind === 'unknownCommitAs') {
+          // 같은 키의 먼저 보낸 요청(다른 본문)이 이 요청을 받은 무렵 커밋된 경우 — 그 요청의 감사 after(지문)로 커밋을 남기고 응답을 잃음
+          const at = parseBatchPath(COLLAB_RPC_PREFIX, rq.url!)!;
+          const first = mode.first;
+          await pg.owner.db.transaction(async (tx) => {
+            await tx.insert(schema.changeBatches).values({ id, areaId: at.areaId, ver: at.ver, kind: 'bulk', by: first.actor.id, seqFrom: 120, seqTo: 120, requestKey: first.requestKey } as never);
+            await insertAudit(tx, { actor: { id: first.actor.id, name: first.actor.name }, ip: null, kind: 'work', act: first.audit.act, target: first.audit.target, why: first.audit.why, sysCode: first.audit.sysCode,
+              before: null, after: { ...(first.audit.after ?? {}), changeBatchId: id, seqFrom: 120, seqTo: 120 } as never });
+          });
+          return send(503, { code: 'unavailable' });
+        }
+        return send(BATCH_HTTP[mode.code], { code: mode.code });
+      });
+    });
+    await new Promise<void>((r) => rpc.listen(0, '127.0.0.1', () => r()));
+    const addr = rpc.address();
+    const dir = mkdtempSync(join(tmpdir(), 'neodb-503b-'));
+    writeFileSync(join(dir, 'secret'), `${SECRET}\n`);
+    process.env.COLLAB_RPC_URL = `http://127.0.0.1:${typeof addr === 'object' && addr ? addr.port : 0}`;
+    process.env.COLLAB_RPC_SECRET_FILE = join(dir, 'secret');
+    api = await startApi(appUrl(pg));
+    await addUser(pg.db, { id: 'tadm', roles: ['admin'] });
+    ck.tadm = (await api.login('tadm', PW)).cookie!;
+    for (const [code, dbms] of [['ERP', 'Oracle'], ['RQMS', 'PostgreSQL']] as const) {
+      const r = await req('POST', '/systems', { who: 'tadm', body: { code, name: `${code} 시스템`, dbms, dbmsVersion: '1', schema: code.toLowerCase() } });
+      expect(r.status, JSON.stringify(r.body)).toBe(201);
+    }
+    for (const [id, o] of Object.entries(ACCOUNTS)) {
+      await addUser(pg.db, { id, roles: o.roles });
+      for (const systemCode of o.systems) await pg.db.insert(schema.userSystems).values({ userId: id, systemCode });
+      if (o.kind && o.kind !== 'in') await pg.owner.db.update(schema.users).set({ kind: o.kind, until: '2099-12-31' }).where(eq(schema.users.id, id));
+      const r = await api.login(id, PW);
+      expect(r.status, id).toBe(200);
+      ck[id] = r.cookie!;
+    }
+    for (const [name, code] of [['인사관리', 'ERP'], ['요구사항', 'RQMS']] as const) {
+      const r = await req('POST', `/systems/${code}/areas`, { who: 'tadm', body: { name } });
+      expect(r.status, JSON.stringify(r.body)).toBe(201);
+      if (code === 'ERP') eHr = r.body.id as string; else eRq = r.body.id as string;
+    }
+    // 사전 — 단어 고객 · 번호, 도메인 번호V20, 용어 고객번호(CUST_NO · 도메인 D-1)
+    const W = (id: string, name: string, abbr: string) => pg.owner.db.insert(schema.words).values({ id, src: 'org', name, abbr, chosung: '' } as never);
+    await W('W-1', '고객', 'CUST');
+    await W('W-2', '번호', 'NO');
+    await pg.owner.db.insert(schema.domains).values({ id: 'D-1', src: 'org', name: '번호V20', chosung: '', dataType: 'VARCHAR', length: 20 } as never);
+    await pg.owner.db.insert(schema.terms).values({ id: 'T-1', src: 'org', name: '고객번호', abbr: 'CUST_NO', chosung: '', domainId: 'D-1' } as never);
+    await edit(eHr, model(eHr));
+    await edit(eRq, model(eRq, 'RQMS'));
+    listener = await pg.pool.connect();
+    listener.on('notification', (m) => { if (m.channel === 'neodb_judge_wake') wakes.push(m.payload ?? ''); });
+    await listener.query('listen neodb_judge_wake');
+  }, 180_000);
+
+  afterAll(async () => {
+    listener?.release();
+    await api?.close();
+    await new Promise<void>((r) => (rpc ? rpc.close(() => r()) : r()));
+    await pg?.stop();
+    delete process.env.COLLAB_RPC_URL;
+    delete process.env.COLLAB_RPC_SECRET_FILE;
+  });
+
+  beforeEach(() => { mode = { kind: 'ok' }; });
+
+  /* ---------- 목록(투영) ---------- */
+
+  /** 투영 준비(502 대신) — 원본과 다른 값(a1을 표준으로)을 일부러 넣어 미리보기가 투영을 쓰지 않음을 본다 */
+  async function writeProjection(area: string, code = 'ERP') {
+    const seq = await maxSeq(area);
+    const gens = await readJudgeGens(pg.owner.db);
+    const at = (itemId: string, entId: string, name: string, phys: string, st: JudgeAttrRow['st'], code2: JudgeAttrRow['code'], s: JudgeAttrRow['s']): JudgeAttrRow =>
+      ({ itemId, entId, name, phys, t: 'V', len: 10, scale: null, domainId: null, termId: null, st, code: code2, reason: null, cand: null, s, gone: false, xt: null });
+    const ents: JudgeEntityRow[] = [
+      { itemId: 'e1', systemCode: code, name: '고객', phys: 'TB_CUST', termId: null, st: 'comb', code: 'E-NAME', reason: 'entity_term_unset' },
+      { itemId: 'e2', systemCode: code, name: '주문', phys: 'TB_ORD', termId: null, st: null, code: null, reason: null },
+    ];
+    const attrs = [at('a1', 'e1', '고객번호', 'X1', 'ok', 'OK', 'ok'), at('a2', 'e1', '번호고객', 'X2', 'comb', 'T-COMB', 'comb'), at('a3', 'e1', '회원번호', 'X3', 'unreg', 'W-UNREG', 'unreg'), at('b1', 'e2', '번호고객', 'Y1', 'comb', 'T-COMB', 'comb')];
+    return pg.owner.db.transaction((tx) => writeJudgeRows(tx, { areaId: area, ver: 1, srcKind: 'work', srcSeq: seq, snapHash: null, gens, rulesVer: 1, counts: { ok: 1, comb: 3, unreg: 1, total: 5, todo: 4, left: 4 } }, { attrs, entities: ents }, [], 'full'));
+  }
+  const list = (who: string, area: string, q = '') => req('GET', `/areas/${area}/versions/1/std-align${q}`, { who });
+  const ids = (r: Reply) => (r.body.items as Array<{ itemId: string }>).map((x) => x.itemId);
+
+  it('[MD-52] 투영이 아직 없으면 200 head building · basis null · 빈 목록(화면 ‘판정 갱신 중’)', async () => {
+    const r = await list('tmod', eHr);
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body).toMatchObject({ head: { state: 'building', basis: null, builtAt: null, stale: true }, items: [], nextCursor: null, import: null });
+  });
+
+  it('[MD-52][ST-R07] 목록 — 투영 행 · 정렬(엔터티 이름 · 엔터티 행 먼저) · 칩 · todo · entityId · q · cursor · 처리 · 제안', async () => {
+    expect((await writeProjection(eHr)).written).toBeGreaterThan(0);
+    const r = await list('tmod', eHr);
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body.head).toMatchObject({ state: 'fresh', stale: false, counts: { ok: 1, comb: 3, unreg: 1, total: 5, todo: 4, left: 4, okapply: 0 } });
+    expect(ids(r)).toEqual(['e1', 'a1', 'a2', 'a3', 'b1']);
+    const a2 = (r.body.items as Array<Record<string, unknown>>).find((x) => x.itemId === 'a2')!;
+    expect(a2).toMatchObject({ kind: 'attr', entityId: 'e1', entityName: '고객', st: 'comb', code: 'T-COMB', s: 'comb', actions: ['request_term', 'keep_ex', 'mark_na'], proposal: { termId: null, name: '번호고객', phys: 'NO_CUST', domainId: null } });
+    expect((r.body.items as Array<Record<string, unknown>>)[1]).toMatchObject({ itemId: 'a1', actions: [], proposal: { termId: 'T-1', phys: 'CUST_NO', domainId: 'D-1' } });
+    expect((r.body.items as Array<Record<string, unknown>>)[0]).toMatchObject({ kind: 'entity', s: 'comb', actions: ['request_term', 'keep_ex'] });
+    expect(ids(await list('tmod', eHr, '?st=todo'))).toEqual(['e1', 'a2', 'a3', 'b1']);
+    expect(ids(await list('tmod', eHr, '?st=ok'))).toEqual(['a1']);
+    expect(ids(await list('tmod', eHr, '?entityId=e2'))).toEqual(['b1']);
+    expect(ids(await list('tmod', eHr, `?q=${encodeURIComponent('번호고객')}`))).toEqual(['a2', 'b1']);
+    expect(ids(await list('tmod', eHr, '?q=x3'))).toEqual(['a3']);
+    const p1 = await list('tmod', eHr, '?limit=2');
+    expect(ids(p1)).toEqual(['e1', 'a1']);
+    const p2 = await list('tmod', eHr, `?limit=2&cursor=${p1.body.nextCursor as string}`);
+    const p3 = await list('tmod', eHr, `?limit=2&cursor=${p2.body.nextCursor as string}`);
+    expect([...ids(p2), ...ids(p3)]).toEqual(['a2', 'a3', 'b1']);
+    expect(p3.body.nextCursor).toBeNull();
+    expect((await list('tmod', eHr, '?st=nope')).status).toBe(400);
+  });
+
+  it('[MD-52] 세대가 앞서면 head.stale true(행은 직전 값) · importId = 그 영역 · 버전 가져오기 묶음 요약(행은 거르지 않음)', async () => {
+    await bumpDict();
+    const r = await list('tview', eHr);
+    expect(r.body.head).toMatchObject({ state: 'fresh', stale: true });
+    expect(ids(r)).toHaveLength(5);
+    const cb = randomUUID();
+    await pg.owner.db.insert(schema.changeBatches).values({ id: cb, areaId: eHr, ver: 1, kind: 'import_excel', by: 'tmod', seqFrom: 1, seqTo: 1, createdIds: ['e2', 'b1'] } as never);
+    const i = await list('tmod', eHr, `?importId=${cb}`);
+    expect(i.body.import).toMatchObject({ id: cb, src: 'excel', tables: 1, cols: 1 });
+    expect(ids(i)).toHaveLength(5);
+    expect((await list('tmod', eHr, `?importId=${randomUUID()}`)).body.import).toBeNull();
+  });
+
+  it('[MD-52] 목록 열람 범위 — 외주 조회 계정의 범위 밖 영역 403 FORBIDDEN_SCOPE · 없는 버전 404', async () => {
+    expect(await list('tviewx', eHr)).toMatchObject({ status: 403, body: { code: 'FORBIDDEN_SCOPE' } });
+    expect((await req('GET', `/areas/${eHr}/versions/9/std-align`, { who: 'tmod' })).status).toBe(404);
+    expect((await req('GET', `/areas/${randomUUID()}/versions/1/std-align`, { who: 'tbiz' })).status).toBe(404);
+  });
+
+  /* ---------- 미리보기 ---------- */
+
+  it('[MD-52][ST-R07] 미리보기 — 원본에서 다시 계산(투영과 달라도) · 요약 · 지운 대상 gone · 쓰기 없음', async () => {
+    const u0 = await updCount(eHr), a0 = await auditCount();
+    const r = await preview('tmod', eHr, [...PICKS, { itemId: 'zz', kind: 'attr', action: 'keep_ex', why: '없는 항목' }]);
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    const gens = await readJudgeGens(pg.db);
+    expect(r.body.basis).toEqual({ srcSeq: await maxSeq(eHr), dictGen: gens.dict, typeGen: gens.type, policyGen: gens.policy, rulesVer: 1 });
+    const changes = r.body.changes as Array<Record<string, unknown>>;
+    // 투영은 a1을 표준(ok)이라 했지만 원본은 사전에 있음(okapply) — 원본 결과로 용어 적용을 계산한다
+    expect(changes.find((c) => c.itemId === 'a1')).toMatchObject({
+      entityId: 'e1', action: 'apply_term',
+      fields: { phys: { before: 'X1', after: 'CUST_NO' }, len: { before: 10, after: 20 }, domain: { before: null, after: 'D-1' }, term: { before: null, after: 'T-1' }, s: { before: null, after: 'ok' } },
+      was: { name: '고객번호', phys: 'X1', t: 'V', len: 10, scale: null, domain: null, term: null, s: null, doc: null, cand: null },
+    });
+    expect(changes.find((c) => c.itemId === 'a1')!.skip).toBeUndefined();
+    expect(r.body.summary).toMatchObject({ modelChanges: 2, dictRequests: 1, candidates: 0, physChanges: 1 });
+    expect(r.body.review).toEqual([{ itemId: 'zz', kind: 'attr', why: 'gone' }]);
+    expect(await updCount(eHr)).toBe(u0);
+    expect(await auditCount()).toBe(a0);
+  });
+
+  it('[MD-52] 미리보기 상태 — 결재 중 409 LOCK_HELD · 확정본 409 CONFLICT_STATE · 본문 틀림 400', async () => {
+    await setState(eHr, 'review');
+    try { expect(await preview('tmod', eHr)).toMatchObject({ status: 409, body: { code: 'LOCK_HELD' } }); } finally { await setState(eHr, 'edit'); }
+    await setState(eHr, 'confirmed');
+    try { expect(await preview('tmod', eHr)).toMatchObject({ status: 409, body: { code: 'CONFLICT_STATE' } }); } finally { await setState(eHr, 'edit'); }
+    expect(await preview('tmod', eHr, [{ itemId: 'a1', kind: 'attr', action: 'rename' }])).toMatchObject({ status: 400, body: { code: 'VALIDATION_FORMAT', field: 'picks[0].action' } });
+  });
+
+  /* ---------- 적용(가짜 collab) ---------- */
+
+  it('[MD-52][ST-R07] 적용 — bulk 요청 형 · 응답(적용 수 · 묶음 id · 다시 판정한 counts) · 502 깨우기 · 같은 키 다시 = 한 번만 보냄 · 같은 키 다른 본문 409', async () => {
+    const p = await preview('tmod', eHr);
+    const n0 = calls.length;
+    const key = `k-${randomUUID()}`;
+    const body = applyBody(p);
+    const r = await apply('tmod', eHr, body, key);
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(calls.length).toBe(n0 + 1);
+    const c = calls[calls.length - 1]!;
+    expect(c).toMatchObject({ kind: 'bulk', baseSeq: (p.body.basis as { srcSeq: number }).srcSeq, expect: { importBatchId: null, importBatchRev: null }, actor: { id: 'tmod' },
+      audit: { act: '표준 맞추기 적용', kind: 'work', target: '인사관리 v1', why: '모델 변경 2건', sysCode: 'ERP' } });
+    expect(c.requestKey).toMatch(new RegExp(`^bulk:${eHr}:1:[0-9a-f]{32}$`));
+    expect(c.payload.label).toBe('표준 맞추기 적용 직전 · 2건');
+    expect(c.payload.basis).toEqual(p.body.basis);
+    expect(c.payload.items.map((x) => [x.itemId, x.action, x.set])).toEqual([
+      ['a1', 'apply_term', { phys: 'CUST_NO', len: 20, domain: 'D-1', term: 'T-1', s: 'ok' }],
+      ['a3', 'keep_ex', { s: 'ex', why: '외부 연계 컬럼' }],
+    ]);
+    expect(c.payload.items[0]!.was).toEqual(body.picks[0]!.was);
+    expect(r.body).toMatchObject({ changeBatchId: expect.any(String), seqFrom: 100, seqTo: 100, applied: 2, review: [] });
+    expect(r.body.counts).toMatchObject({ total: expect.any(Number), left: expect.any(Number) });
+    await settle();
+    expect(wakes).toContain(`${eHr}:1`);
+    const again = await apply('tmod', eHr, body, key);
+    expect(again.status).toBe(200);
+    expect(again.body).toEqual(r.body);
+    expect(calls.length).toBe(n0 + 1);
+    const other = await apply('tmod', eHr, { ...body, picks: body.picks.slice(0, 1) }, key);
+    expect(other).toMatchObject({ status: 409, body: { code: 'CONFLICT_DUPLICATE', field: 'Idempotency-Key' } });
+    expect(calls.length).toBe(n0 + 1);
+  });
+
+  it('[MD-52] 미리보기 뒤 사전이 바뀌면 409 ALIGN_BASIS_CHANGED(detail = 바뀐 부분 · 지금 기준) — collab에 보내지 않는다', async () => {
+    const p = await preview('tmod', eHr);
+    await bumpDict();
+    const n0 = calls.length;
+    const r = await apply('tmod', eHr, applyBody(p));
+    expect(r).toMatchObject({ status: 409, body: { code: 'ALIGN_BASIS_CHANGED', detail: { changed: ['dict'] } } });
+    expect((r.body.detail as { basis: { dictGen: number } }).basis.dictGen).toBe((await readJudgeGens(pg.db)).dict);
+    expect(calls.length).toBe(n0);
+  });
+
+  it('[ARCH-13.1][MD-52] 동료 편집 보호 — 미리보기 뒤 바뀐 항목만 재검토(바뀐 필드 전후) · 나머지는 적용 · 다른 필드 저장은 그대로 적용', async () => {
+    const p = await preview('tmod', eHr);
+    await edit(eHr, (doc) => {
+      attrsOf(doc, 'e1')!.get('a3')!.set('name', '회원번호2');
+      attrsOf(doc, 'e1')!.get('a1')!.set('desc', '동료가 쓴 설명');
+    });
+    const n0 = calls.length;
+    const r = await apply('tmod', eHr, applyBody(p));
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body.review).toEqual([{ itemId: 'a3', kind: 'attr', why: 'changed', fields: { name: { before: '회원번호', after: '회원번호2' } } }]);
+    expect(r.body.applied).toBe(1);
+    expect(calls.length).toBe(n0 + 1);
+    expect(calls[calls.length - 1]!.payload.items.map((x) => x.itemId)).toEqual(['a1']);
+    expect(calls[calls.length - 1]!.baseSeq).toBe((p.body.basis as { srcSeq: number }).srcSeq);
+  });
+
+  it('[MD-52] 바꿀 항목 0건(모두 재검토 · 모델 안 바꾸는 처리)이면 200 changeBatchId null — collab에 보내지 않는다', async () => {
+    const p = await preview('tmod', eHr, [{ itemId: 'a2', kind: 'attr', action: 'request_term', proposal: { name: '번호고객' } }, { itemId: 'b1', kind: 'attr', action: 'keep_ex', why: '사유' }]);
+    await edit(eHr, (doc) => { attrsOf(doc, 'e2')!.get('b1')!.set('name', '번호고객2'); });
+    const n0 = calls.length;
+    const r = await apply('tmod', eHr, applyBody(p, [{ itemId: 'a2', kind: 'attr', action: 'request_term', proposal: { name: '번호고객' } }, { itemId: 'b1', kind: 'attr', action: 'keep_ex', why: '사유' }]));
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body).toMatchObject({ changeBatchId: null, seqFrom: null, seqTo: null, applied: 0, review: [{ itemId: 'b1', why: 'changed' }] });
+    expect(calls.length).toBe(n0);
+  });
+
+  it('[MD-52] 결과 불명 — 커밋됐으면(change_batches.request_key 또는 같은 requestKey 감사 행) 성공 응답, 아니면 409 CONFLICT_STATE(collab_unavailable — 다시 시도)', async () => {
+    let p = await preview('tmod', eHr, [PICKS[0]]);
+    mode = { kind: 'unknownCommitted' };
+    const ok = await apply('tmod', eHr, applyBody(p, [PICKS[0]!]));
+    expect(ok.status, JSON.stringify(ok.body)).toBe(200);
+    expect(ok.body).toMatchObject({ changeBatchId: expect.any(String), seqFrom: 101, seqTo: 101, applied: 1 });
+    p = await preview('tmod', eHr, [PICKS[0]]);
+    mode = { kind: 'unknownCbOnly' };
+    const cbOk = await apply('tmod', eHr, applyBody(p, [PICKS[0]!]));
+    expect(cbOk.status, JSON.stringify(cbOk.body)).toBe(200);
+    expect(cbOk.body).toMatchObject({ seqFrom: 102, seqTo: 102, applied: 1 });
+    const [cbRow] = await pg.db.select({ id: schema.changeBatches.id }).from(schema.changeBatches).where(eq(schema.changeBatches.requestKey, calls[calls.length - 1]!.requestKey));
+    expect(cbOk.body.changeBatchId).toBe(cbRow!.id);
+    p = await preview('tmod', eHr, [PICKS[0]]);
+    mode = { kind: 'unknownNone' };
+    expect(await apply('tmod', eHr, applyBody(p, [PICKS[0]!]))).toMatchObject({ status: 409, body: { code: 'CONFLICT_STATE', detail: { reason: 'collab_unavailable' } } });
+  });
+
+  it('[MD-52] collab 실패 대응 — locked 409 LOCK_HELD · forbidden 403 FORBIDDEN_STALE_PERMISSION · stale(세대 그대로) 409 CONFLICT_STATE · stale(세대 바뀜) 409 ALIGN_BASIS_CHANGED', async () => {
+    const run = async (code: BatchErrorCode) => {
+      const p = await preview('tmod', eHr, [PICKS[0]]);
+      mode = { kind: 'fail', code };
+      return apply('tmod', eHr, applyBody(p, [PICKS[0]!]));
+    };
+    expect(await run('locked')).toMatchObject({ status: 409, body: { code: 'LOCK_HELD' } });
+    expect(await run('forbidden')).toMatchObject({ status: 403, body: { code: 'FORBIDDEN_STALE_PERMISSION' } });
+    expect(await run('stale')).toMatchObject({ status: 409, body: { code: 'CONFLICT_STATE', detail: { reason: 'collab_stale' } } });
+    expect(await run('confirmed')).toMatchObject({ status: 409, body: { code: 'CONFLICT_STATE' } });
+    expect(await run('audit_failed')).toMatchObject({ status: 500, body: { code: 'SERVER_AUDIT_FAILED' } });
+    // stale + 그사이 세대가 오름 — API 검사를 지난 요청을 collab이 받기 직전에 사전이 바뀐 경우(가짜 collab이 답하기 전에 세대를 올린다)
+    const p = await preview('tmod', eHr, [PICKS[0]]);
+    mode = { kind: 'fail', code: 'stale' };
+    const h = rpc.listeners('request')[0] as (...x: unknown[]) => void;
+    rpc.removeAllListeners('request');
+    rpc.on('request', (rq, rs) => { void bumpDict().then(() => h(rq, rs)); });
+    try {
+      expect(await apply('tmod', eHr, applyBody(p, [PICKS[0]!]))).toMatchObject({ status: 409, body: { code: 'ALIGN_BASIS_CHANGED', detail: { changed: ['dict'] } } });
+    } finally {
+      rpc.removeAllListeners('request');
+      rpc.on('request', h as never);
+    }
+  });
+
+  it('[MD-52] collab 재검토(503c 응답 확장 review · applied)는 API 재검토와 합친다', async () => {
+    const p = await preview('tmod', eHr, [PICKS[0], PICKS[3]]);
+    mode = { kind: 'review', ids: ['a3'] };
+    // 지금 어댑터(@neodb/model-doc parseBatchReply)는 확장 칸을 버린다 — 503c가 BatchReply에 review · applied를 더하기 전까지는 포트 응답을 그 모양으로 감싸 서비스 합치기를 본다
+    // 같은 토큰을 다른 모듈(model-checkpoints · model-imports)도 제공한다 — 이 모듈 인스턴스로 고정(strict)
+    const port = api.app.select(StdAlignModule).get<ModelApplyPort>(MODEL_APPLY_PORT, { strict: true });
+    const send = port.send.bind(port);
+    port.send = async (a, v, rq) => {
+      const o = await send(a, v, rq);
+      return o.kind === 'ok' ? { kind: 'ok', reply: { ...o.reply, review: [{ id: 'a3', kind: 'attr', why: 'changed' }], applied: 1 } as never } : o;
+    };
+    let r: Reply;
+    try { r = await apply('tmod', eHr, applyBody(p, [PICKS[0]!, PICKS[3]!])); } finally { port.send = send; }
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body).toMatchObject({ applied: 1, review: [{ itemId: 'a3', kind: 'attr', why: 'changed' }] });
+  });
+
+  it('[MD-52] 적용 상태 — 결재 중 409 LOCK_HELD · 확정본 409 CONFLICT_STATE · 고정 중 409 CONFLICT_FROZEN · was 빠짐 400', async () => {
+    const p = await preview('tmod', eHr, [PICKS[0]]);
+    const body = applyBody(p, [PICKS[0]!]);
+    await setState(eHr, 'review');
+    try { expect(await apply('tmod', eHr, body)).toMatchObject({ status: 409, body: { code: 'LOCK_HELD' } }); } finally { await setState(eHr, 'edit'); }
+    await setState(eHr, 'confirmed');
+    try { expect(await apply('tmod', eHr, body)).toMatchObject({ status: 409, body: { code: 'CONFLICT_STATE' } }); } finally { await setState(eHr, 'edit'); }
+    await pg.owner.db.update(MV).set({ frozenSeq: 1, frozenHash: 'a'.repeat(64), frozenAt: new Date(), frozenBy: 'tmod', freezeKey: 'fk', freezeExpiresAt: new Date(Date.now() + 3600_000) } as never).where(and(eq(MV.areaId, eHr), eq(MV.ver, 1)));
+    try { expect(await apply('tmod', eHr, body)).toMatchObject({ status: 409, body: { code: 'CONFLICT_FROZEN' } }); } finally {
+      await pg.owner.db.update(MV).set({ frozenSeq: null, frozenHash: null, frozenAt: null, frozenBy: null, freezeKey: null, freezeExpiresAt: null } as never).where(and(eq(MV.areaId, eHr), eq(MV.ver, 1)));
+    }
+    expect(await apply('tmod', eHr, { basis: body.basis, picks: [{ ...PICKS[0], was: { name: '고객번호' } }] })).toMatchObject({ status: 400, body: { code: 'VALIDATION_REQUIRED_INPUT', field: 'picks[0].was' } });
+    expect((await req('POST', `/areas/${eHr}/versions/1/std-align/apply`, { who: 'tmod', body })).status).toBe(400);
+  });
+
+  /* ---------- 이름 판정 ---------- */
+
+  it('[MD-52] 이름 판정 — 지금 사전으로 판정 + 제안(사전에 있음 → 그 용어 · 없으면 분해 약어) · 쓰기 없음', async () => {
+    const a0 = await auditCount();
+    const r = await req('POST', `/areas/${eHr}/versions/1/std-align/judge`, { who: 'tbiz', body: { items: [{ name: '고객번호' }, { entityId: 'e1', name: '번호고객', phys: 'NO_CUST' }, { name: '회원번호' }] } });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body.items).toEqual([
+      { name: '고객번호', st: 'okapply', code: 'T-HAVE', reason: 'term_unset', cand: null, proposal: { termId: 'T-1', name: '고객번호', phys: 'CUST_NO', domainId: 'D-1' } },
+      { entityId: 'e1', name: '번호고객', st: 'comb', code: 'T-COMB', reason: 'term_missing', cand: null, proposal: { termId: null, name: '번호고객', phys: 'NO_CUST', domainId: null } },
+      { name: '회원번호', st: 'unreg', code: 'W-UNREG', reason: 'term_missing', cand: null, proposal: { termId: null, name: '회원번호', phys: '회원_NO', domainId: 'D-1' } },
+    ]);
+    expect(r.body.basis).toMatchObject({ rulesVer: 1 });
+    expect(await auditCount()).toBe(a0);
+  });
+
+  /* ---------- 투영 재구축 ---------- */
+
+  it('[MD-52] 재구축 — Admin만 202 · 범위 머리를 stale 표시(수) · 감사 1행(관리) · 502 깨우기(*) · 없는 영역 404', async () => {
+    const a0 = await auditCount();
+    const r = await req('POST', '/judge-projection/rebuild', { who: 'tadm', body: {} });
+    expect(r.status, JSON.stringify(r.body)).toBe(202);
+    expect(r.body).toMatchObject({ scope: 'all', heads: 1, requestedAt: expect.any(String) });
+    expect((await pg.db.select({ state: JH.state }).from(JH).where(eq(JH.areaId, eHr)))[0]!.state).toBe('stale');
+    expect(await auditCount()).toBe(a0 + 1);
+    const [a] = await pg.db.select().from(AE).where(eq(AE.act, '판정 투영 재구축 요청'));
+    expect(a).toMatchObject({ kind: 'admin', actorId: 'tadm', sysCode: null });
+    await settle();
+    expect(wakes).toContain('*');
+    expect((await req('POST', '/judge-projection/rebuild', { who: 'tadm', body: { areaId: eRq } })).body).toMatchObject({ scope: 'area', heads: 0 });
+    expect((await req('POST', '/judge-projection/rebuild', { who: 'tadm', body: { areaId: eHr, ver: 1 } })).body).toMatchObject({ scope: 'version' });
+    expect((await req('POST', '/judge-projection/rebuild', { who: 'tadm', body: { areaId: randomUUID() } })).status).toBe(404);
+    expect((await req('POST', '/judge-projection/rebuild', { who: 'tadm', body: { ver: 1 } })).status).toBe(400);
+  });
+
+  /* ---------- 9계정 권한표 ---------- */
+
+  it('[MD-52][ST-R07] 권한표 — 9계정 × 다섯 operation(허용 = 2xx · 거부 = 403 코드)', async () => {
+    const p0 = await preview('tmod', eHr, [PICKS[3]]);
+    const pickBody = { picks: [PICKS[3]] };
+    // [계정, 영역, 목록, 미리보기 · 적용 · 이름 판정, 재구축]
+    const T: Array<[string, string, string, string, string]> = [
+      ['tmod', eHr, '200', '200', 'FORBIDDEN'], ['tmod', eRq, 'FORBIDDEN_SCOPE', 'FORBIDDEN_SCOPE', 'FORBIDDEN'],
+      ['tbiz', eHr, '200', '200', 'FORBIDDEN'], ['tbiz', eRq, '200', 'FORBIDDEN_SCOPE', 'FORBIDDEN'],
+      ['tda', eHr, '200', 'FORBIDDEN', 'FORBIDDEN'], ['tview', eHr, '200', 'FORBIDDEN', 'FORBIDDEN'], ['tviewx', eHr, 'FORBIDDEN_SCOPE', 'FORBIDDEN', 'FORBIDDEN'],
+      ['town', eHr, '200', 'FORBIDDEN', 'FORBIDDEN'], ['taud', eHr, '200', 'FORBIDDEN', 'FORBIDDEN'], ['tadm', eHr, '200', 'FORBIDDEN', '202'],
+    ];
+    const got = (r: Reply) => (r.status >= 200 && r.status < 300 ? String(r.status) : r.status === 403 ? String(r.body.code) : `${r.status} ${String(r.body.code)}`);
+    const out: string[][] = [];
+    for (const [who, area, view, edit2, settings] of T) {
+      const p = area === eHr ? p0 : await preview('tmod', area, [PICKS[3]]).then((x) => (x.status === 200 ? x : p0));
+      const row = [
+        got(await list(who, area)),
+        got(await req('POST', `/areas/${area}/versions/1/std-align/preview`, { who, body: pickBody })),
+        got(await apply(who, area, applyBody(p, [PICKS[3]!]))),
+        got(await req('POST', `/areas/${area}/versions/1/std-align/judge`, { who, body: { items: [{ name: '고객번호' }] } })),
+        got(await req('POST', '/judge-projection/rebuild', { who, body: { areaId: area, ver: 1 } })),
+      ];
+      out.push([who, row.join(' ')]);
+      expect(row, `${who} @${area === eHr ? 'ERP' : 'RQMS'}`).toEqual([view, edit2, edit2, edit2, settings]);
+    }
+    expect(out).toHaveLength(10);
+  });
+
+  /* ---------- 수정 1(TP2503b-01 ~ 06) ---------- */
+
+  let eStd = '';
+  /** 표준 시험 영역 — 속성 id 순서(z9 · a0 · m5)와 모델 순서가 다르고, 신청 연결 전 · 후 속성 · 엔터티가 있다 */
+  async function stdArea(): Promise<string> {
+    if (eStd) return eStd;
+    const r = await req('POST', '/systems/ERP/areas', { who: 'tadm', body: { name: '표준시험' } });
+    expect(r.status, JSON.stringify(r.body)).toBe(201);
+    eStd = r.body.id as string;
+    // 단어 ‘주문’ — 주문고객이 사전 단어로만 이뤄져(용어 없음) 열린 용어 신청을 기다리는 행이 될 수 있게(TP2503b-04)
+    await pg.owner.db.insert(schema.words).values({ id: 'W-3', src: 'org', name: '주문', abbr: 'ORD', chosung: '' } as never);
+    await pg.owner.db.insert(schema.domains).values({ id: 'D-2', src: 'org', name: '명V100', chosung: '', dataType: 'VARCHAR', length: 100 } as never);
+    await edit(eStd, (doc) => {
+      initDoc(doc, { systemCode: 'ERP', area: eStd, ver: 1 });
+      addEntity(doc, { id: 'f1', name: '거래', phys: 'TB_TR', desc: '거래', attrs: [A('z9', '거래처명', 'Z9'), A('a0', '주문고객', 'A0'), A('m5', '배송고객', 'M5')] });
+      addEntity(doc, { id: 'g1', name: '거래처', phys: '', desc: '연결 전', attrs: [] });
+      addEntity(doc, { id: 'g2', name: '거래처2', phys: '', desc: '연결 뒤', attrs: [] });
+      setAttrStd(doc, 'f1', 'm5', { s: 'req', reqDoc: 'DOC-LINKED' });
+      setEntityStd(doc, 'g2', { reqDoc: 'DOC-LINKED' });
+    });
+    const seq = await maxSeq(eStd);
+    const gens = await readJudgeGens(pg.owner.db);
+    const at = (itemId: string, name: string, phys: string, st: JudgeAttrRow['st'], code: JudgeAttrRow['code'], s2: JudgeAttrRow['s']): JudgeAttrRow =>
+      ({ itemId, entId: 'f1', name, phys, t: 'V', len: 10, scale: null, domainId: null, termId: null, st, code, reason: null, cand: null, s: s2, gone: false, xt: null });
+    const ent = (itemId: string, name: string): JudgeEntityRow => ({ itemId, systemCode: 'ERP', name, phys: '', termId: null, st: 'req', code: 'T-WAIT', reason: null });
+    await pg.owner.db.transaction((tx) => writeJudgeRows(tx, { areaId: eStd, ver: 1, srcKind: 'work', srcSeq: seq, snapHash: null, gens, rulesVer: 1, counts: { req: 4, total: 5 } }, {
+      // 투영의 s는 신청 연결 여부를 모른다 — a0(연결 전)도 m5(연결 뒤)도 s req
+      attrs: [at('z9', '거래처명', 'Z9', 'unreg', 'W-UNREG', 'unreg'), at('a0', '주문고객', 'A0', 'req', 'T-WAIT', 'req'), at('m5', '배송고객', 'M5', 'req', 'T-WAIT', 'req')],
+      entities: [{ itemId: 'f1', systemCode: 'ERP', name: '거래', phys: 'TB_TR', termId: null, st: null, code: null, reason: null }, ent('g1', '거래처'), ent('g2', '거래처2')],
+    }, [], 'full'));
+    return eStd;
+  }
+  const rows = (r: Reply) => r.body.items as Array<Record<string, unknown>>;
+
+  it('[MD-52] TP2503b-05 속성 순서는 모델 순서(ord) — 안정 id 순이 아니라 · 페이지 나누기 전에 적용', async () => {
+    const a = await stdArea();
+    const r = await list('tmod', a);
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(ids(r)).toEqual(['z9', 'a0', 'm5', 'g1', 'g2']);
+    const p1 = await list('tmod', a, '?limit=2');
+    expect(ids(p1)).toEqual(['z9', 'a0']);
+    expect(ids(await list('tmod', a, `?limit=2&cursor=${p1.body.nextCursor as string}`))).toEqual(['m5', 'g1']);
+  });
+
+  it('[MD-52] TP2503b-03 wait_term은 실제 신청 연결(문서 표시)로 — 속성 연결 전 있음 · 뒤 없음 · 엔터티 연결 전 있음 · 뒤 없음', async () => {
+    const r = await list('tmod', await stdArea());
+    const by = (id: string) => rows(r).find((x) => x.itemId === id)!.actions;
+    expect(by('a0')).toEqual(['wait_term', 'keep_ex', 'mark_na']);
+    expect(by('m5')).toEqual([]);
+    expect(by('g1')).toEqual(['wait_term', 'keep_ex']);
+    expect(by('g2')).toEqual([]);
+  });
+
+  it('[MD-52] TP2503b-06 사전에 없는 용어 제안의 도메인 — 분류어(명 → 명V100)로 추정해 지금 사전 id로', async () => {
+    const r = await list('tmod', await stdArea());
+    expect(rows(r).find((x) => x.itemId === 'z9')!.proposal).toMatchObject({ termId: null, name: '거래처명', domainId: 'D-2' });
+    expect(rows(await list('tmod', eHr)).find((x) => x.itemId === 'a3')!.proposal).toMatchObject({ termId: null, domainId: 'D-1' });
+    const j = await req('POST', `/areas/${eHr}/versions/1/std-align/judge`, { who: 'tmod', body: { items: [{ name: '회원번호' }] } });
+    expect((j.body.items as Array<Record<string, unknown>>)[0]!.proposal).toMatchObject({ termId: null, domainId: 'D-1' });
+  });
+
+  it('[MD-52] TP2503b-04 wait_term docId는 진행 중 사전 신청 + 같은 종류 · 같은 이름 용어 항목일 때만 — 아니면 skip no_doc', async () => {
+    const a = await stdArea();
+    const doc = (id: string, step: 'da' | 'done', kind: 'term' | 'entity-term', name: string) => pg.owner.db.transaction(async (tx) => {
+      await tx.insert(schema.documents).values({ id, type: 'dict', step, line: ['da'], req: 'tmod', key: id, why: '용어 신청', ...(step === 'done' ? { doneAt: new Date() } : {}) } as never);
+      await tx.insert(schema.docItems).values({ docId: id, key: `${id}-1`, seq: 1, kind, op: 'add', name, abbr: 'ORD_CUST' } as never);
+    });
+    await doc('DOC-W1', 'da', 'term', '주문고객');
+    await doc('DOC-W2', 'da', 'entity-term', '주문고객');
+    await doc('DOC-W3', 'done', 'term', '주문고객');
+    await doc('DOC-W4', 'da', 'term', '다른용어');
+    const pick = (docId: string) => ({ itemId: 'a0', kind: 'attr', action: 'wait_term', docId });
+    const r = await preview('tmod', a, [pick('DOC-W1'), pick('DOC-NONE'), pick('DOC-W2'), pick('DOC-W3'), pick('DOC-W4')]);
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    const ch = r.body.changes as Array<Record<string, unknown>>;
+    expect(ch[0]).toMatchObject({ action: 'wait_term', fields: { s: { before: null, after: 'req' }, doc: { before: null, after: 'DOC-W1' } } });
+    expect(ch[0]!.skip).toBeUndefined();
+    expect(ch.slice(1).map((c) => c.skip)).toEqual(['no_doc', 'no_doc', 'no_doc', 'no_doc']);
+  });
+
+  it('[MD-52] TP2503b-02 결과 불명 뒤 늦은 커밋 — 같은 키 · 같은 본문 = 같은 결과(같은 묶음) · 같은 키 · 다른 본문 = 409 CONFLICT_DUPLICATE(원본 재계산 전에)', async () => {
+    const p = await preview('tmod', eHr, [PICKS[0], PICKS[3]]);
+    const body = applyBody(p, [PICKS[0]!, PICKS[3]!]);
+    const key = `k-${randomUUID()}`;
+    mode = { kind: 'unknownNone' };
+    expect(await apply('tmod', eHr, body, key)).toMatchObject({ status: 409, body: { code: 'CONFLICT_STATE', detail: { reason: 'collab_unavailable' } } });
+    const sent = calls[calls.length - 1]!;
+    // 늦은 커밋(collab 묶음 트랜잭션): change_batches.request_key + 같은 트랜잭션 감사 행(after = API가 보낸 after + 결과 칸)
+    const cbId = randomUUID();
+    await pg.owner.db.transaction(async (tx) => {
+      await tx.insert(schema.changeBatches).values({ id: cbId, areaId: eHr, ver: 1, kind: 'bulk', by: 'tmod', seqFrom: 110, seqTo: 110, requestKey: sent.requestKey } as never);
+      await insertAudit(tx, { actor: { id: 'tmod', name: '시험 tmod' }, ip: null, kind: 'work', act: sent.audit.act, target: sent.audit.target, why: sent.audit.why, sysCode: 'ERP', before: null,
+        after: { ...(sent.audit.after ?? {}), changeBatchId: cbId, seqFrom: 110, seqTo: 110 } as never });
+    });
+    // 그사이 원본이 바뀌어도(동료 편집) 재계산하지 않고 커밋된 결과를 돌려준다
+    await edit(eHr, (doc) => { attrsOf(doc, 'e1')!.get('a1')!.set('name', '고객번호9'); });
+    mode = { kind: 'ok' };
+    const n0 = calls.length;
+    const again = await apply('tmod', eHr, body, key);
+    expect(again.status, JSON.stringify(again.body)).toBe(200);
+    expect(again.body).toMatchObject({ changeBatchId: cbId, seqFrom: 110, seqTo: 110, applied: 2, review: [] });
+    const other = await apply('tmod', eHr, { ...body, picks: body.picks.slice(0, 1) }, key);
+    expect(other).toMatchObject({ status: 409, body: { code: 'CONFLICT_DUPLICATE', field: 'Idempotency-Key' } });
+    expect(calls.length).toBe(n0);
+    await edit(eHr, (doc) => { attrsOf(doc, 'e1')!.get('a1')!.set('name', '고객번호'); });
+  });
+
+  it('[MD-52][ST-R07] TP2503b-01 결재 중 버전은 신청자 · 결재선만 — 그 밖 계정은 목록 · 미리보기 · 적용 · 이름 판정 모두 404(투영 · 요약을 읽기 전에)', async () => {
+    const a = await stdArea();
+    const p = await preview('tmod', a, [{ itemId: 'z9', kind: 'attr', action: 'keep_ex', why: '사유' }]);
+    const body = applyBody(p, [{ itemId: 'z9', kind: 'attr', action: 'keep_ex', why: '사유' }]);
+    const hash = createHash('sha256').update(randomUUID()).digest('hex');
+    const [snap] = await pg.owner.db.insert(schema.snapshots).values({ areaId: a, ver: 1, hash, body: {}, seq: 1, by: 'tmod', checkVer: 3 } as never).returning({ id: schema.snapshots.id });
+    await pg.owner.db.insert(schema.documents).values({ id: 'MD-503B', type: 'model', step: 'da', line: ['da', 'final'], systemCode: 'ERP', area: a, modelVer: 1, req: 'tmod', key: 'MD-503B', why: '확정 신청', snapshotId: snap!.id, snapshotHash: hash } as never);
+    await pg.owner.db.update(MV).set({ state: 'review', snapshotId: snap!.id } as never).where(and(eq(MV.areaId, a), eq(MV.ver, 1)));
+    try {
+      const st = async (who: string) => [
+        (await list(who, a)).status,
+        (await preview(who, a, [{ itemId: 'z9', kind: 'attr', action: 'keep_ex', why: '사유' }])).status,
+        (await apply(who, a, body)).status,
+        (await req('POST', `/areas/${a}/versions/1/std-align/judge`, { who, body: { items: [{ name: '고객번호' }] } })).status,
+      ];
+      // 신청자 · 결재선(DA): 목록 200 · 결정은 결재 중이라 409 LOCK_HELD(편집 권한 없는 DA는 403) · 이름 판정 200
+      expect(await st('tmod')).toEqual([200, 409, 409, 200]);
+      expect(await st('tda')).toEqual([200, 403, 403, 403]);
+      // 결재선의 최종 승인자(기관 담당자)도 본다 — 편집 권한은 없어 결정은 403
+      expect(await st('town')).toEqual([200, 403, 403, 403]);
+      // 결재선 밖(업무 담당자 · 조회만 · 감리)
+      for (const who of ['tbiz', 'tview', 'taud']) expect(await st(who), who).toEqual([404, who === 'tbiz' ? 404 : 403, who === 'tbiz' ? 404 : 403, who === 'tbiz' ? 404 : 403]);
+      expect((await list('tbiz', a)).body).toMatchObject({ code: 'NOT_FOUND' });
+    } finally {
+      await pg.owner.db.update(MV).set({ state: 'edit', snapshotId: null } as never).where(and(eq(MV.areaId, a), eq(MV.ver, 1)));
+    }
+  });
+
+  /* ---------- 수정 2(TP2503b-01 ~ 04 — 재리뷰 1) ---------- */
+
+  it('[MD-52] 재리뷰 01 멱등 재생도 결재 중 버전 열람 판정 — 편집 중 적용 200 저장 → 결재 중 전환 → 결재선 밖 계정의 같은 키 재요청 404 · 신청자(결재선) 같은 키는 재생 200', async () => {
+    const pb = await preview('tbiz', eHr, [PICKS[3]]);
+    const pm = await preview('tmod', eHr, [PICKS[3]]);
+    const kb = `k-${randomUUID()}`, km = `k-${randomUUID()}`;
+    const rb = await apply('tbiz', eHr, applyBody(pb, [PICKS[3]!]), kb);
+    const rm = await apply('tmod', eHr, applyBody(pm, [PICKS[3]!]), km);
+    expect([rb.status, rm.status]).toEqual([200, 200]);
+    await setState(eHr, 'review'); // 신청자 tmod · 결재선 da
+    try {
+      const n0 = calls.length;
+      expect(await apply('tbiz', eHr, applyBody(pb, [PICKS[3]!]), kb)).toMatchObject({ status: 404, body: { code: 'NOT_FOUND' } });
+      const again = await apply('tmod', eHr, applyBody(pm, [PICKS[3]!]), km);
+      expect(again.status).toBe(200);
+      expect(again.body).toEqual(rm.body);
+      expect(calls.length).toBe(n0);
+    } finally { await setState(eHr, 'edit'); }
+  });
+
+  it('[MD-52] 재리뷰 02 결과 불명 분기도 지문 대조 — 사전 조회 직후 다른 본문의 첫 요청 커밋이 보이면 409 CONFLICT_DUPLICATE', async () => {
+    const p = await preview('tmod', eHr, [PICKS[0], PICKS[3]]);
+    const body1 = applyBody(p, [PICKS[0]!, PICKS[3]!]);
+    const body2 = applyBody(p, [PICKS[0]!]);
+    const key = `k-${randomUUID()}`;
+    mode = { kind: 'unknownNone' };
+    expect((await apply('tmod', eHr, body1, key)).status).toBe(409);
+    const first = calls[calls.length - 1]!;
+    mode = { kind: 'unknownCommitAs', first };
+    expect(await apply('tmod', eHr, body2, key)).toMatchObject({ status: 409, body: { code: 'CONFLICT_DUPLICATE', field: 'Idempotency-Key' } });
+    // 같은 본문(첫 요청)은 그 커밋 결과
+    mode = { kind: 'ok' };
+    expect(await apply('tmod', eHr, body1, key)).toMatchObject({ status: 200, body: { seqFrom: 120, seqTo: 120 } });
+  });
+
+  it('[MD-52] 재리뷰 04 엔터티 wait_term 문서는 지금 이름(적용 뒤에도 유지되는 이름)으로 검증 — 제안 이름이 달라도 지금 이름과 다른 신청은 no_doc', async () => {
+    const a = await stdArea();
+    const doc = (id: string, name: string) => pg.owner.db.transaction(async (tx) => {
+      await tx.insert(schema.documents).values({ id, type: 'dict', step: 'da', line: ['da'], req: 'tmod', key: id, why: '엔터티 용어 신청' } as never);
+      await tx.insert(schema.docItems).values({ docId: id, key: `${id}-1`, seq: 1, kind: 'entity-term', op: 'add', name, abbr: 'X' } as never);
+    });
+    await doc('DOC-E1', '거래처');
+    await doc('DOC-E2', '다른거래처');
+    const r = await preview('tmod', a, [
+      { itemId: 'g1', kind: 'entity', action: 'wait_term', docId: 'DOC-E1' },
+      { itemId: 'g1', kind: 'entity', action: 'wait_term', docId: 'DOC-E2', proposal: { name: '다른거래처' } },
+    ]);
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    const ch = r.body.changes as Array<Record<string, unknown>>;
+    expect(ch[0]).toMatchObject({ action: 'wait_term', fields: { doc: { before: null, after: 'DOC-E1' } } });
+    expect(ch[0]!.skip).toBeUndefined();
+    expect(ch[1]!.skip).toBe('no_doc');
+  });
+});

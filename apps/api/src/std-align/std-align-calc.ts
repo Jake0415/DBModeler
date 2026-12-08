@@ -1,0 +1,318 @@
+/**
+ * 표준 맞추기 BE 순수 계산(T-P2-503b) — 판정 · 처리 계산 자체는 @neodb/rules(stdJudge · alignActions · alignChanges · alignStale · judgeCounts) 하나.
+ * 여기는 그 앞뒤만: 스냅샷 → 판정 입력 모델 · 도메인 → 모델 타입 · 제안 · 요약 · 고친 모델 · 재검토 합치기 · bulk 요청 · 투영 행 → 응답 행 · collab 실패 대응.
+ */
+import { createHash } from 'node:crypto';
+import {
+  STD_ALIGN_MODEL_ACTIONS, STD_JUDGE_STATES,
+  type AlignBasisPart, type JudgeBasis, type JudgeGens, type JudgeHeadState, type StdAlignAction, type StdAlignChange, type StdAlignField, type StdAlignItemKind,
+  type StdAlignPick, type StdAlignReviewItem, type StdAlignSummary, type StdAlignValue, type StdAlignValues, type StdJudgeCode, type StdJudgeCounts, type StdJudgeState, type StdReason,
+  type StdStatus,
+} from '@neodb/domain';
+import { toDdlExtra, type BatchFailure, type BatchRequest, type BatchReviewItem, type EntitySnap, type RelationSnap } from '@neodb/model-doc';
+import {
+  alignActions, decomposeName, type CheckCtxInput, type ModelCheckModel, type StdAlignTerm, type StdAlignType, type StdJudgeRow,
+} from '@neodb/rules';
+import type { AppError } from '../common/errors.js';
+import { fail } from '../common/errors.js';
+import { collabFailureError } from '../model-imports/collab-apply.client.js';
+import type { BulkAlignItem, BulkAlignPayload } from './bulk-payload.js';
+
+type Snap = { entities: readonly EntitySnap[]; relations: readonly RelationSnap[] };
+type Mut<T> = { -readonly [K in keyof T]: T[K] };
+
+/** 감사 동작 이름 — 결과 불명 복구가 이 이름 + after.requestKey로 커밋 여부를 찾는다 */
+export const ALIGN_AUDIT_ACT = '표준 맞추기 적용';
+/** 502 깨우기 채널(apps/worker judge/scan.ts JUDGE_WAKE_CHANNEL과 같은 문자열 — 시험으로 고정) */
+export const JUDGE_WAKE_CHANNEL = 'neodb_judge_wake';
+export const wakePayload = (areaId: string, ver: number): string => `${areaId}:${ver}`;
+
+/**
+ * 스냅샷(지운 항목 없음) → rules 판정 입력 모델. 표준 칸은 model-doc toDdlExtra(602m)로 extra에 싣는다.
+ * 속성 도메인(AttrSnap.dom)은 지금 toDdlExtra가 내보내지 않아(503c 몫) 여기서 extra.attrs[id].domain으로 더한다 — rules alignItemNow가 extra에서 읽는다.
+ */
+export function modelOfSnapshot(snap: Snap): ModelCheckModel {
+  const extra = toDdlExtra(snap) as Mut<NonNullable<ModelCheckModel['extra']>>;
+  const attrs: Record<string, Record<string, unknown>> = { ...(extra.attrs as Record<string, Record<string, unknown>> | undefined) };
+  for (const e of snap.entities) for (const a of e.attrs) if (a.dom && attrs[a.id]?.domain === undefined) attrs[a.id] = { ...attrs[a.id], domain: a.dom };
+  if (Object.keys(attrs).length) extra.attrs = attrs as never;
+  return {
+    entities: snap.entities.map((e) => ({
+      id: e.id, name: e.name, phys: e.phys, desc: e.desc, ref: e.ref ? { area: e.ref.area, id: e.ref.id } : null,
+      attrs: e.attrs.map((a) => ({ id: a.id, name: a.name, phys: a.phys, type: a.type, len: a.len, scale: a.scale, pk: a.pk, nn: a.nn, desc: a.desc })),
+    })),
+    relations: snap.relations.map((r) => ({ id: r.id, from: r.from, to: r.to, kind: r.kind, onDelete: r.onDelete, fk: r.fk.map((f) => ({ child: f.child, parent: f.parent })) })),
+    ...(Object.keys(extra).length ? { extra } : {}),
+  } as ModelCheckModel;
+}
+
+const DATA_TYPE_AB: Readonly<Record<string, string>> = {
+  CHAR: 'C', NCHAR: 'C', VARCHAR: 'V', VARCHAR2: 'V', NVARCHAR: 'V', NVARCHAR2: 'V', NUMERIC: 'N', NUMBER: 'N', DECIMAL: 'N', DATE: 'D', DATETIME: 'T', TIMESTAMP: 'T',
+  CLOB: 'L', TEXT: 'L', BLOB: 'B',
+};
+
+/**
+ * 도메인 → 모델 타입(논리 타입 축약 · 길이 · 소수 — model-doc 속성 칸). abs = 그 시스템 타입 매핑(systemTypeMap)에 있는 논리 타입.
+ * 목업 parseDomName(app.js 524줄)처럼 도메인 이름 끝의 축약(최대 3자, 매핑에 있는 것)을 먼저 보고, 없으면 사전 데이터타입 원문(VARCHAR · NUMERIC …)으로 고른다.
+ * 길이 · 소수는 사전 값, 없으면 이름의 숫자. 매핑에 없으면 null(타입을 바꾸지 않음 — rules StdAlignDict.domainTypes 주석).
+ */
+export function domainModelType(d: { name: string; dataType: string; length: number | null; scale: number | null }, abs: ReadonlySet<string>): StdAlignType | null {
+  let ab: string | null = null;
+  let nLen: number | null = null, nScale: number | null = null;
+  const m = /^(.*?)([A-Z]+)(\d*)(?:[,_](\d+))?$/.exec(d.name.trim());
+  if (m) {
+    const run = m[2]!;
+    for (let k = Math.min(3, run.length); k >= 1; k--) {
+      const c = run.slice(-k);
+      if (abs.has(c) && (m[1]! + run.slice(0, run.length - k)).trim()) { ab = c; break; }
+    }
+    if (ab) { nLen = m[3] ? Number(m[3]) : null; nScale = m[4] ? Number(m[4]) : null; }
+  }
+  if (!ab) {
+    const b = DATA_TYPE_AB[d.dataType.toUpperCase().replace(/\(.*$/, '').trim()];
+    if (b && abs.has(b)) ab = b;
+  }
+  if (!ab) return null;
+  return { t: ab, len: d.length ?? nLen, scale: d.scale ?? nScale };
+}
+
+/**
+ * 도메인 추정(U-14 — 목업 standardize.html 136 ~ 141줄 domFor, 용어 마법사와 같은 분류어 표 · 영역 관례). @neodb/rules에 같은 함수가 없어(parseDomName만 있음) 여기 둔다.
+ * 이름 끝 분류어가 표에 없으면 null. 영역 관례 = 그 모델에서 표준(s ok) · 도메인이 있는 속성 중 같은 분류어로 끝나는 것의 도메인 최빈(같으면 먼저 나온 것) — 이미 사전 id.
+ * 관례가 없으면 표의 도메인 이름을 지금 사전 id로(byName — 없으면 null).
+ */
+export const DOM_BY_LAST: ReadonlyArray<readonly [string, string]> = [
+  ['전화번호', '전화번호V20'], ['일자', '연월일C8'], ['일시', '일시T'], ['년월', '연월C6'], ['명', '명V100'], ['ID', 'ID V10'], ['코드', '코드C2'], ['금액', '금액N15'], ['내용', '내용V1000'],
+  ['순번', '일련번호N10'], ['여부', '여부C1'], ['번호', '번호V20'], ['수량', '수량N15'], ['시간', '시간N7'], ['일수', '일수N5'], ['주소', '주소V200'], ['이메일', '이메일V100'], ['율', '율N5'],
+  ['단가', '금액N18'], ['액', '금액N15'],
+];
+const lastOf = (name: string) => DOM_BY_LAST.find(([x]) => name.endsWith(x));
+export function estimateDomain(name: string, model: ModelCheckModel, byName: ReadonlyMap<string, string>): string | null {
+  const hit = lastOf(name);
+  if (!hit) return null;
+  const conv = new Map<string, number>();
+  const ex = model.extra?.attrs ?? {};
+  for (const e of model.entities) for (const a of e.attrs) {
+    const x = ex[a.id];
+    if (x?.s !== 'ok' || !x.domain || lastOf(a.name)?.[0] !== hit[0]) continue;
+    conv.set(x.domain, (conv.get(x.domain) ?? 0) + 1);
+  }
+  let best: string | null = null, n = 0;
+  for (const [d, c] of conv) if (c > n) { best = d; n = c; }
+  return best ?? byName.get(hit[1]) ?? null;
+}
+/** 추정에 쓰는 분류어 표의 도메인 이름 전부(사전 id 조회용) */
+export const DOM_BY_LAST_NAMES: readonly string[] = [...new Set(DOM_BY_LAST.map(([, d]) => d))];
+
+/** 제안(목록 · 이름 판정 행 아랫줄) — 연결 용어 · 같은 이름의 유효 용어면 그 용어, 아니면 분해 약어 + 추정 도메인(domainOf — U-14) */
+export function proposalOf(
+  row: { kind: StdAlignItemKind; name: string; termId: string | null }, terms: readonly StdAlignTerm[], ctx: CheckCtxInput, domainOf: (name: string) => string | null = () => null,
+): { termId: string | null; name: string; phys: string; domainId: string | null } | null {
+  const tk = row.kind === 'entity' ? 'entity-term' : 'term';
+  const live = (t: StdAlignTerm) => t.kind === tk && t.ver > 0 && t.status === 'active';
+  const t = (row.termId ? terms.find((x) => x.id === row.termId && live(x)) : undefined) ?? terms.find((x) => live(x) && x.name === row.name);
+  if (t) return { termId: t.id, name: t.name, phys: t.abbr, domainId: t.domainId };
+  if (!row.name) return null;
+  const parts = decomposeName(row.name, ctx, []).parts;
+  return { termId: null, name: row.name, phys: parts.map((p) => p.abbr ?? p.w).join('_'), domainId: row.kind === 'attr' ? domainOf(row.name) : null };
+}
+
+/** 바꿀 값(after)을 메모리 모델에 반영 — 요약 left(적용 뒤 다시 판정)용. 원본 모델은 바꾸지 않는다 */
+export function applyChanges(model: ModelCheckModel, changes: readonly StdAlignChange[]): ModelCheckModel {
+  const ex = model.extra ?? {};
+  const xa: Record<string, Record<string, unknown>> = Object.fromEntries(Object.entries(ex.attrs ?? {}).map(([k, v]) => [k, { ...v }]));
+  const xe: Record<string, Record<string, unknown>> = Object.fromEntries(Object.entries(ex.entities ?? {}).map(([k, v]) => [k, { ...v }]));
+  const by = new Map(changes.filter((c) => !c.skip && Object.keys(c.fields).length).map((c) => [`${c.kind}:${c.itemId}`, c]));
+  const setX = (m: Record<string, unknown>, k: string, v: StdAlignValue) => { if (v === null || v === '' || v === false) delete m[k]; else m[k] = v; };
+  const entities = model.entities.map((e) => {
+    const ce = by.get(`entity:${e.id}`);
+    const ne = { ...e, attrs: e.attrs.map((a) => ({ ...a })) };
+    if (ce) {
+      const f = ce.fields;
+      const m = (xe[e.id] ??= {});
+      if (f.phys) ne.phys = String(f.phys.after ?? '');
+      if (f.term) setX(m, 'term', f.term.after);
+      if (f.doc) setX(m, 'reqDoc', f.doc.after);
+      if (f.s) setX(m, 'ex', f.s.after === 'ex' ? true : null);
+      if (f.why) setX(m, 'exReason', f.why.after);
+    }
+    for (const a of ne.attrs) {
+      const c = by.get(`attr:${a.id}`);
+      if (!c) continue;
+      const f = c.fields;
+      const m = (xa[a.id] ??= {});
+      if (f.name) a.name = String(f.name.after ?? '');
+      if (f.phys) a.phys = String(f.phys.after ?? '');
+      if (f.t) a.type = (f.t.after as string | null) ?? null;
+      if (f.len) a.len = (f.len.after as number | null) ?? null;
+      if (f.scale) a.scale = (f.scale.after as number | null) ?? null;
+      if (f.domain) setX(m, 'domain', f.domain.after);
+      if (f.term) setX(m, 'term', f.term.after);
+      if (f.doc) setX(m, 'reqDoc', f.doc.after);
+      if (f.cand) setX(m, 'cand', f.cand.after);
+      if (f.s) setX(m, 's', f.s.after);
+      const s = (f.s ? f.s.after : m.s) as string | undefined;
+      if (f.why) { delete m.exReason; delete m.naReason; setX(m, s === 'na' ? 'naReason' : 'exReason', f.why.after); }
+    }
+    return ne;
+  });
+  const clean = (r: Record<string, Record<string, unknown>>) => Object.fromEntries(Object.entries(r).filter(([, v]) => Object.keys(v).length));
+  const extra = { ...ex, attrs: clean(xa), entities: clean(xe) };
+  return { ...model, entities, extra } as ModelCheckModel;
+}
+
+const isModelAction = (a: StdAlignAction) => (STD_ALIGN_MODEL_ACTIONS as readonly string[]).includes(a);
+/** 모델을 실제로 바꾸는 변경(처리 계산됨 · 바뀌는 필드 있음 · 모델 바꾸는 처리) */
+export const modelChangesOf = (changes: readonly StdAlignChange[]): StdAlignChange[] =>
+  changes.filter((c) => !c.skip && isModelAction(c.action) && Object.keys(c.fields).length > 0);
+
+/**
+ * 요약(목업 352줄 · 417 ~ 431줄) — modelChanges = 바뀌는 필드가 있는 항목 · dictRequests = 용어 신청 묶음 · 분해 확인 후 용어 신청의 (이름 + 물리명) 중복 없는 수(같은 용어 두 곳 = 1, U-13) ·
+ * candidates = 후보 등록 · physChanges = 물리명이 바뀌는 항목 · left = 적용 뒤 다시 판정한 남는 미준수(부르는 쪽이 계산해 넘긴다).
+ */
+export function summaryOf(changes: readonly StdAlignChange[], picks: readonly StdAlignPick[], left: number): StdAlignSummary {
+  const pickOf = new Map(picks.map((p) => [`${p.kind}:${p.itemId}:${p.action}`, p]));
+  const req = new Set<string>();
+  let candidates = 0;
+  for (const c of changes) {
+    if (c.skip) continue;
+    const p = pickOf.get(`${c.kind}:${c.itemId}:${c.action}`);
+    if (c.action === 'request_term' || c.action === 'decompose_request') {
+      const name = p?.proposal?.name ?? String(c.was.name ?? '');
+      const phys = p?.proposal?.phys ?? '';
+      req.add(`${c.kind}\u0000${name}\u0000${phys}`);
+    }
+    if (c.action === 'cand_register') candidates++;
+  }
+  const mc = modelChangesOf(changes);
+  return { modelChanges: mc.length, dictRequests: req.size, candidates, left, physChanges: mc.filter((c) => c.fields.phys !== undefined).length };
+}
+
+/** API 재검토 + collab 재검토(같은 대상은 하나 — API 것이 먼저, 필드 전후가 있음). collab 항목 id → itemId */
+export function mergeReview(api: readonly StdAlignReviewItem[], collab: readonly BatchReviewItem[] = []): StdAlignReviewItem[] {
+  const out = [...api];
+  const seen = new Set(api.map((r) => `${r.kind}:${r.itemId}`));
+  for (const r of collab) {
+    if (r.kind === 'relation' || (r.why !== 'changed' && r.why !== 'gone')) continue;
+    const k = `${r.kind}:${r.id}`;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    out.push({ itemId: r.id, kind: r.kind, why: r.why });
+  }
+  return out;
+}
+
+/** 멱등 근거 키 — `bulk:<areaId>:<ver>:<sha256(actorId:Idempotency-Key) 앞 32자>`(300자 이내 — 406k checkpointRestoreRequestKey와 같은 꼴) */
+export function alignRequestKey(areaId: string, ver: number, actorId: string, idemKey: string): string {
+  return `bulk:${areaId}:${ver}:${createHash('sha256').update(`${actorId}:${idemKey}`).digest('hex').slice(0, 32)}`;
+}
+
+/** 정렬한 JSON(객체 키 순서 무관) */
+const stable = (v: unknown): string => Array.isArray(v) ? `[${v.map(stable).join(',')}]` : v && typeof v === 'object'
+  ? `{${Object.keys(v as object).sort().map((k) => `${JSON.stringify(k)}:${stable((v as Record<string, unknown>)[k])}`).join(',')}}` : JSON.stringify(v ?? null);
+/**
+ * 요청 지문(TP2503b-02 — 406kb 수정 1의 감사 after.fp와 같은 방식) — SHA-256(기준 + 고른 행, 객체 키 순서 무관). 묶음 감사 after.fp로 같은 트랜잭션에 남고,
+ * 공용 멱등 기록이 없을 때(결과 불명 뒤 409로 키가 풀린 재시도) 기존 커밋과 견준다: 같으면 같은 결과 · 다르면 409 CONFLICT_DUPLICATE.
+ */
+export function alignFingerprint(basis: JudgeBasis, picks: readonly StdAlignPick[]): string {
+  return createHash('sha256').update(stable({ basis, picks })).digest('hex');
+}
+
+/** bulk payload — 바꿀 항목마다 was(pick 그대로) · set(after만) */
+export function bulkPayload(basis: JudgeBasis, changes: readonly StdAlignChange[], wasOf: (c: StdAlignChange) => StdAlignValues): BulkAlignPayload {
+  const items: BulkAlignItem[] = changes.map((c) => ({
+    itemId: c.itemId, kind: c.kind, entityId: c.entityId, action: c.action, was: wasOf(c),
+    set: Object.fromEntries(Object.entries(c.fields).map(([k, v]) => [k, v!.after])) as Partial<Record<StdAlignField, StdAlignValue>>,
+  }));
+  return { label: `표준 맞추기 적용 직전 · ${items.length}건`, basis, items };
+}
+
+export interface BulkRequestInput {
+  areaId: string; ver: number; areaName: string; sysCode: string; idemKey: string;
+  actor: { id: string; name: string }; origin: { ip: string | null; rev: number | null; ua?: string | null; requestId?: string | null };
+  basis: JudgeBasis; changes: readonly StdAlignChange[]; wasOf: (c: StdAlignChange) => StdAlignValues;
+  /** 요청 지문 · API 재검토 — 감사 after에 함께 남겨 결과 불명 뒤 재응답(지문 대조 · 같은 review)에 쓴다 */
+  fp: string; review: readonly StdAlignReviewItem[];
+}
+
+/** collab 묶음 요청(kind bulk) — 기준 순번 = 미리보기 기준 순번, 업무 상태 기대값 없음, 감사 문구 · requestKey는 API가 만든다 */
+export function bulkRequest(o: BulkRequestInput): BatchRequest<BulkAlignPayload> {
+  const requestKey = alignRequestKey(o.areaId, o.ver, o.actor.id, o.idemKey);
+  const payload = bulkPayload(o.basis, o.changes, o.wasOf);
+  return {
+    kind: 'bulk', requestKey, baseSeq: o.basis.srcSeq ?? 0,
+    expect: { importBatchId: null, importBatchRev: null },
+    actor: { id: o.actor.id, name: o.actor.name, sessRev: o.origin.rev ?? 0 },
+    origin: { ip: o.origin.ip, ua: o.origin.ua ?? null, requestId: o.origin.requestId ?? null },
+    audit: { act: ALIGN_AUDIT_ACT, kind: 'work', target: `${o.areaName} v${o.ver}`, why: `모델 변경 ${payload.items.length}건`, sysCode: o.sysCode, after: { requestKey, fp: o.fp, n: payload.items.length, apiReview: o.review.map((r) => ({ ...r })) } as Record<string, unknown> },
+    payload,
+  };
+}
+
+/** 409 ALIGN_BASIS_CHANGED(detail = { changed, basis: 지금 기준 }) */
+export const basisChangedError = (changed: AlignBasisPart[], basis: JudgeBasis): AppError => fail('ALIGN_BASIS_CHANGED', undefined, { detail: { changed, basis } });
+
+/**
+ * collab 실패 → api 오류 — 기존 대응(collabFailureError) 그대로, 단 이 operation의 x-errors 밖으로 나가는 둘만 바꾼다:
+ * stale은 부르는 쪽이 지금 기준을 다시 읽어 ALIGN_BASIS_CHANGED로(세대가 그대로면 이 함수가 CONFLICT_STATE(collab_stale)), plan_changed(bulk에는 없음)도 CONFLICT_STATE.
+ */
+export function alignFailureError(status: number, f: BatchFailure | null): AppError {
+  if (f?.code === 'stale' || f?.code === 'plan_changed') return fail('CONFLICT_STATE', { action: '적용' }, { detail: { reason: f.code === 'stale' ? 'collab_stale' : 'collab_plan_changed' } });
+  return collabFailureError(status, f, '적용');
+}
+
+/* ---------- 목록(투영) ---------- */
+
+export const zeroCounts = (): StdJudgeCounts => ({ ...Object.fromEntries(STD_JUDGE_STATES.map((s) => [s, 0])), total: 0, done: 0, todo: 0, left: 0 }) as StdJudgeCounts;
+/** 머리 counts(jsonb) → 계약 모양(빠진 칸 0 · 정수만) */
+export function countsOf(raw: Record<string, unknown> | null | undefined): StdJudgeCounts {
+  const out = zeroCounts() as Record<string, number>;
+  for (const k of Object.keys(out)) { const v = raw?.[k]; if (typeof v === 'number' && Number.isInteger(v) && v >= 0) out[k] = v; }
+  return out as unknown as StdJudgeCounts;
+}
+
+export interface HeadRow { state: JudgeHeadState; srcSeq: number | null; dictGen: number; typeGen: number; policyGen: number; rulesVer: number; counts: Record<string, unknown> | null; builtAt: Date | null }
+
+/** 투영 머리 → 응답 head. 없으면 building · basis null · counts 0 · stale true. stale = building · stale 또는 머리 세대 < 지금 세대(또는 규칙 판 < 지금 판) */
+export function headOf(h: HeadRow | null, gens: JudgeGens, rulesVer: number) {
+  if (!h) return { state: 'building' as const, basis: null, counts: zeroCounts(), builtAt: null, stale: true };
+  const behind = h.dictGen < gens.dict || h.typeGen < gens.type || h.policyGen < gens.policy || h.rulesVer < rulesVer;
+  return {
+    state: h.state, basis: { srcSeq: h.srcSeq, dictGen: h.dictGen, typeGen: h.typeGen, policyGen: h.policyGen, rulesVer: h.rulesVer },
+    counts: countsOf(h.counts), builtAt: h.builtAt ? h.builtAt.toISOString() : null, stale: h.state === 'building' || h.state === 'stale' || behind,
+  };
+}
+
+export interface ProjRow {
+  kind: StdAlignItemKind; itemId: string; entityId: string; entityName: string; name: string; phys: string;
+  t: string | null; len: number | null; scale: number | null; domainId: string | null; termId: string | null;
+  st: StdJudgeState; code: StdJudgeCode; reason: StdReason | null; cand: string | null; s: StdStatus | null; gone: boolean; xt: string | null;
+}
+
+/** 엔터티 행의 표준 상태 — 투영에 칸이 없어 판정에서 옮긴다(rules stdJudge 엔터티 행: 표준 · 신청 중 · 그 밖 조합 가능) */
+const entityStatus = (st: StdJudgeState): StdStatus => (st === 'ok' ? 'ok' : st === 'req' ? 'req' : st === 'ex' ? 'ex' : st === 'na' ? 'na' : 'comb');
+
+/**
+ * 투영 행 → 판정 행 + 최소 모델(alignActions 입력). extra = 원본 스냅샷의 표준 표시(속성 s · 엔터티 reqDoc) — 신청 연결 여부(TP2503b-03).
+ */
+export function judgeRowOf(r: ProjRow, extra?: ModelCheckModel['extra']): { row: StdJudgeRow; model: ModelCheckModel } {
+  const s = r.kind === 'entity' ? entityStatus(r.st) : (r.s ?? entityStatus(r.st));
+  const row: StdJudgeRow = {
+    e: r.entityId, ent: r.entityName, key: `${r.entityName}.${r.name}`, a: r.name, ai: r.kind === 'entity' ? null : r.itemId,
+    ...(r.kind === 'entity' ? { entRow: true as const } : {}), st: r.st, code: r.code, ...(r.cand ? { cand: r.cand } : {}), s, ...(r.gone || r.code === 'T-GONE' ? { gone: true as const } : {}),
+  };
+  // 신청 연결 여부는 문서 표시(원본 스냅샷 → toDdlExtra — 속성 s · 엔터티 reqDoc)로 본다(TP2503b-03). 투영 s는 판정 결과라 연결 여부를 모른다
+  // 재리뷰 03 — 속성도 연결은 실제 문서(reqDoc)로: 표시 s req만 있고 reqDoc이 없으면 연결 전으로 보고 s를 뺀다(rules alignActions는 s만 보므로 입력을 정리)
+  const attrs = Object.fromEntries(Object.entries(extra?.attrs ?? {}).map(([id, x]) => [id, x?.s === 'req' && !x.reqDoc ? { ...x, s: undefined } : x]));
+  const model = { entities: [], relations: [], extra: { ...(extra ?? {}), attrs } } as unknown as ModelCheckModel;
+  return { row, model };
+}
+
+export function listRowOf(r: ProjRow, proposal: ReturnType<typeof proposalOf>, extra?: ModelCheckModel['extra']) {
+  const { row, model } = judgeRowOf(r, extra);
+  return {
+    itemId: r.itemId, kind: r.kind, entityId: r.entityId, entityName: r.entityName, name: r.name, phys: r.phys, t: r.t, len: r.len, scale: r.scale,
+    domainId: r.domainId, termId: r.termId, st: r.st, code: r.code, reason: r.reason, cand: r.cand, s: row.s, gone: row.gone === true, xt: r.xt,
+    actions: alignActions(row, model), proposal,
+  };
+}
