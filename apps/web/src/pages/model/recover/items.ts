@@ -48,3 +48,20 @@ export function countChanged(a: Items, b: Items): number {
   for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) if (a[k] !== b[k]) n += 1;
   return n;
 }
+
+/** 보관할 항목 수 — 바뀐 항목 수, 값이 모두 같으면 미확인 편집이 잡은 항목 수(되돌림 편집 — TP2406r2-01). 0 = 담을 것 없음 */
+export const keptCount = (a: Items, b: Items, touched: readonly string[] = []): number => countChanged(a, b) || touched.length;
+
+/**
+ * 안정 id(model-doc itemKeysOfTransaction — 엔터티 · 속성 · 관계 · 보기 · 메모 id) → 이 문서 형식의 항목 키.
+ * E · R · M · V = 두 번째 칸, A = 속성 id(세 번째 칸), P = 보기 id(두 번째 칸 — 위치는 보기 맵 안).
+ */
+export function keysOfIds(ids: ReadonlySet<string>, ...tables: Items[]): string[] {
+  const out = new Set<string>();
+  for (const t of tables)
+    for (const k of Object.keys(t)) {
+      const id = kindOf(k) === 'A' ? subOf(k) : idOf(k);
+      if (ids.has(id)) out.add(k);
+    }
+  return [...out].sort();
+}

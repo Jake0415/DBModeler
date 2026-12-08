@@ -90,13 +90,15 @@ function rowName(key: string, val: string | null, n: ReturnType<typeof namer>): 
 
 /**
  * 3자 비교 행(보관본이 바꾼 것만). 시점 비교는 checkpointRows(지금, 시점) = compareRows(지금, 시점, 지금).
+ * touched(TP2406r2-01) = 보관할 때 미확인 편집이 잡은 키 — 기준본과 값이 같아도(되돌림 편집) 서버가 다르면 행으로 보인다.
  */
-export function compareRows(base: LiveItems, copy: LiveItems, server: LiveItems): Row[] {
+export function compareRows(base: LiveItems, copy: LiveItems, server: LiveItems, touched: readonly string[] = []): Row[] {
   const B = docItems(base), C = docItems(copy), S = docItems(server);
+  const T = new Set(touched);
   const n = namer(copy, server, base);
   const rows: Row[] = [];
   for (const key of new Set([...Object.keys(B), ...Object.keys(C)])) {
-    if (C[key] === B[key] || S[key] === C[key]) continue;
+    if ((C[key] === B[key] && !T.has(key)) || S[key] === C[key]) continue;
     const kind = kindOf(key);
     const eid = kind === 'P' ? subOf(key) : kind === 'A' ? idOf(key) : null;
     // 엔터티를 지우는 보관본 — 그 속성 · 배치는 엔터티 행에 포함(목업 recItemCount 2265)

@@ -529,6 +529,30 @@ describe('작업본 기록(실제 포트 — 406kb API 어댑터 · T-P2-406r2)'
     await waitFor(() => expect($('#rc-msg')!.textContent).toBe('결재 중에는 되돌릴 수 없습니다 — 신청을 회수한 뒤 하세요'));
   });
 
+  it('[TP2406r2-04][BH-model-521] 409 저장본 바뀜 뒤 다시 비교해도 그대로인 행의 수동 해제는 유지된다 — 다음 요청에도 빠진다', async () => {
+    const { A, doc } = await openCmp({ modelCheckpointRestore: [fail(409, 'RESTORE_PLAN_CHANGED'), restored] });
+    act(() => {
+      const d = doc();
+      d.transact(() => (d.getMap('entities').get('e-ord') as Y.Map<unknown>).set('desc', '주문(지금)'));
+    });
+    // 지금 창은 e-ord 편집 전 행 — 다시 열어 e-ord 행까지 보이게 한다
+    fireEvent.click($('#rc-no')!);
+    fireEvent.click($$('#wk-cps [data-wcp]')[0]!);
+    await waitFor(() => expect($('tr[data-key="E:e-ord"]')).toBeTruthy());
+    expect($<HTMLInputElement>('tr[data-key="E:e-prod"] input')!.checked).toBe(true);
+    fireEvent.click($('tr[data-key="E:e-prod"] input')!); // 수동 해제
+    expect($<HTMLInputElement>('tr[data-key="E:e-prod"] input')!.checked).toBe(false);
+    fireEvent.click($('#rc-ok')!);
+    await waitFor(() => expect($('#rc-msg')!.textContent).toBe('되돌리지 않았습니다. 그사이 저장본이 바뀌었습니다. 다시 비교한 뒤 되돌리세요'));
+    expect($<HTMLInputElement>('tr[data-key="E:e-prod"] input')!.checked).toBe(false); // 그대로인 행 — 해제 유지
+    expect($<HTMLInputElement>('tr[data-key="E:e-ord"] input')!.checked).toBe(true);
+    fireEvent.click($('#rc-ok')!);
+    await waitFor(() => expect(A.calls.filter((c) => c.id === 'modelCheckpointRestore')).toHaveLength(2));
+    const second = A.calls.filter((c) => c.id === 'modelCheckpointRestore')[1]!.args.body as { keys: string[] };
+    expect(second.keys).toContain('E:e-ord');
+    expect(second.keys).not.toContain('E:e-prod');
+  });
+
   it('[BH-model-522] 전체 되돌리기 두 번 확인 → mode all · 403이면 목업 권한 문구 토스트', async () => {
     const { A } = await openCmp({ modelCheckpointRestore: fail(403, 'FORBIDDEN') });
     fireEvent.click($('#cp-all')!);

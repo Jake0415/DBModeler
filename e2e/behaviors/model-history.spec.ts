@@ -16,9 +16,11 @@ import { stopCollab, type CollabHandle } from '../scenarios/collab-server';
 import { openAs } from '../scenarios/support';
 
 test.use({ trace: 'off', screenshot: 'off', video: 'off', viewport: { width: 1920, height: 1080 } });
-test.describe.configure({ mode: 'serial' });
+// 직렬(serial)로 묶지 않는다 — 공통 준비(collab · 영역 · 그리기)는 beforeAll이 하고, 목록 · 되돌리기 시험은 각각 실행된다(TP2406r2-06).
+// 한 시험이 실패하면 Playwright가 작업자를 새로 띄워 beforeAll(DB 초기화 · 준비)부터 다시 하므로 다음 시험도 건너뛰지 않는다.
 
 const ROOT = resolve(__dirname, '../..');
+const BASE = `http://localhost:${process.env.WEB_PORT || 5173}`;
 let collab: CollabHandle | null = null;
 let adm: APIRequestContext | null = null;
 let page: Page | null = null;
@@ -132,27 +134,38 @@ async function openWork(p: Page): Promise<void> {
   await p.locator('#wk-tab-cps').click();
 }
 
-test('[BH-model-519][W-4] 준비 — collab · 영역 · tmod가 엔터티를 그리면 ‘하루 첫 저장’ 시점이 작업본 기록 목록에 보인다', async ({ browser, baseURL }) => {
+// 공통 준비(resetScenarioBeforeAll의 DB 초기화 뒤) — 환경 확인 실패는 건너뛰지 않고 실패로(문구 그대로)
+test.beforeAll('준비 — collab · 영역 · tmod가 엔터티 그리기(daily_first)', async ({ browser }) => {
+  test.setTimeout(240_000);
   const problem = collabEnvProblem();
   expect(problem, problem ?? '').toBeNull();
   collab = await startFixedCollab();
-  adm = await apiAs(baseURL!, 'tadm');
+  adm = await apiAs(BASE, 'tadm');
   await ensureSystem(adm, 'ERP', '통합ERP', 'Oracle');
   areaId = await mkArea(adm, 'ERP', '작업본 기록 시험');
-  page = await openAs(browser, baseURL, 'tmod');
+  page = await openAs(browser, BASE, 'tmod');
   await page.goto(`/model?area=${areaId}`);
   await drawEntity(page, '고객');
   // 서버 확인(GET) — 오늘 첫 쓰기 직전 상태(빈 작업본)가 daily_first로 남았다
   await expect.poll(async () => (await checkpoints(page!)).items.map((c) => c.kind), { timeout: 30_000 }).toContain('daily_first');
-  await openWork(page);
-  const rows = page.locator('#wk-cps .wk-row:not(.wk-w2)');
+});
+
+test('[BH-model-519][W-4] tmod가 엔터티를 그리면 ‘하루 첫 저장’ 시점이 작업본 기록 목록에 보인다', async () => {
+  const p = page!;
+  await p.goto(`/model?area=${areaId}`);
+  await openWork(p);
+  const rows = p.locator('#wk-cps .wk-row:not(.wk-w2)');
   await expect(rows.first()).toContainText('하루 첫 저장');
   await expect(rows.first()).toContainText('엔터티 0 · 속성 0 · 관계 0');
-  await expect(page.locator('#wk-name')).toHaveAttribute('aria-disabled', 'true'); // 이름 붙이기 = W2
+  await expect(p.locator('#wk-name')).toHaveAttribute('aria-disabled', 'true'); // 이름 붙이기 = W2
 });
 
 test('[BH-model-520][BH-model-521][W-5] 시점 비교 → 고른 항목 되돌리기 = 서버(collab 묶음)가 되돌린다 · 엔터티는 지운 항목으로 · ‘되돌리기 직전’ 시점이 남는다', async () => {
   const p = page!;
+  // 목록 시험과 따로 — 화면을 새로 연다
+  await p.goto(`/model?area=${areaId}`);
+  await openWork(p);
+  await expect(p.locator('#wk-cps .wk-row:not(.wk-w2)').first()).toContainText('하루 첫 저장');
   await p.locator('#wk-cps [data-wcp]').first().click();
   const dlg = p.getByRole('dialog');
   await expect(p.locator('#rc-t')).toContainText('시점 비교 — ‘하루 첫 저장’');

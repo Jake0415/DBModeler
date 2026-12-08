@@ -12,7 +12,7 @@ import type { ToastAction, ToastType } from '../../../shell/Toast';
 import { ConfirmDialog } from '../../../shell/ConfirmDialog';
 import { LOCAL } from '../collabPort';
 import { CompareDialog } from '../recover/CompareDialog';
-import { CheckpointError, historyCompare, type Checkpoint, type CheckpointMeta, type CheckpointPort, type HistoryCompare } from '../history/checkpointPort';
+import { CheckpointError, carryPick, historyCompare, type Checkpoint, type CheckpointMeta, type CheckpointPort, type HistoryCompare } from '../history/checkpointPort';
 import { fmtAt } from '../recover/RecoverBand';
 import { impName } from '../imports/ImportUndo';
 import { countText, delGroups, restoreTrash } from '../trash/groups';
@@ -51,7 +51,7 @@ export function WorkPanel(p: WorkPanelProps) {
   const groups = delGroups(p.doc, { me: p.me, names: p.names });
   const [cpList, setCpList] = useState<CheckpointMeta[] | null>(null);
   /** 시점 비교 창 — dlg는 다시 비교해 그릴 때마다 올라 창을 새로 연다 */
-  const [cmp, setCmp] = useState<{ cp: Checkpoint; h: HistoryCompare; note?: string; dlg: number } | null>(null);
+  const [cmp, setCmp] = useState<{ cp: Checkpoint; h: HistoryCompare; initial: { keys: string[]; lone: string[] }; note?: string; dlg: number } | null>(null);
   const [full, setFull] = useState<0 | 1 | 2>(0);
   useEffect(() => {
     if (!p.cps) return;
@@ -94,10 +94,13 @@ export function WorkPanel(p: WorkPanelProps) {
       return null;
     }
   };
-  const openCp = async (c: CheckpointMeta, note?: string) => {
+  /** prev = 다시 비교일 때 이전 행 · 선택(그대로인 행의 선택을 잇는다 — TP2406r2-04) */
+  const openCp = async (c: CheckpointMeta, note?: string, prev?: Parameters<typeof carryPick>[0]) => {
     const cp = await loadCp(c.id);
     if (!cp) return setCmp(null);
-    setCmp((prev) => ({ cp, h: historyCompare(cp, p.doc, p.me), note, dlg: (prev?.dlg ?? 0) + 1 }));
+    const h = historyCompare(cp, p.doc, p.me);
+    const initial = prev ? carryPick(prev, h) : { keys: h.initial, lone: [] };
+    setCmp((was) => ({ cp, h, initial, note, dlg: (was?.dlg ?? 0) + 1 }));
   };
   const restoreCp = async (keys: string[] | 'all', lone: string[] = []): Promise<string | null> => {
     if (!cmp || blocked()) return null;
@@ -109,7 +112,7 @@ export function WorkPanel(p: WorkPanelProps) {
       setFull(0);
       // 그사이 저장본이 바뀜 — 다시 읽어 비교해 보여 주고 멈춘다(BH-model-521)
       if (r.again) {
-        await openCp(cmp.cp, r.why);
+        await openCp(cmp.cp, r.why, keys === 'all' ? undefined : { rows: cmp.h.cpRows, keys, lone });
         return null;
       }
       if (keys === 'all') p.toast(r.why, 'danger');
@@ -284,7 +287,7 @@ export function WorkPanel(p: WorkPanelProps) {
           title={`시점 비교 — ‘${cmp.cp.label}’ ↔ 지금 작업본 v${p.ver}`}
           intro={<>그 시점으로 되돌리면 생길 변경입니다. 엔터티 행을 빼면 딸린 행(속성 · 관계 · 배치)도 함께 빠집니다.{p.act && !dim ? '' : <b> 지금은 되돌릴 수 없어 비교만 합니다.</b>}</>}
           rows={cmp.h.rows}
-          initial={{ keys: cmp.h.initial, lone: [] }}
+          initial={cmp.initial}
           pick={cmp.h.pick}
           note={cmp.note}
           mode="history"

@@ -101,7 +101,7 @@ export function useRecoverBand(p: RecoverBandProps): { band: ReactNode; dialog: 
       for (const c of L) {
         // 사본을 지우는 판정은 저장이 확인된 서버본으로(TP2406r-03) — 미확인 편집이 남아 있으면 지우지 않는다
         const sure = confirmedServer(p.session);
-        const rows = compareRows(c.base, c.copy, sure);
+        const rows = compareRows(c.base, c.copy, sure, c.touched);
         if (!rows.length) {
           // 서버에 이미 다 있음 — 옮길 것 없음. 단 사본 버전 = 지금 서버본 버전일 때만 지운다(TP2406r-R1-02 — 다른 버전 사본은 우연히 같아도 보존)
           if (c.ver === p.area.version.ver && !serverPending(p.session.getState())) await p.store.del(p.me, c.key);
@@ -132,7 +132,7 @@ export function useRecoverBand(p: RecoverBandProps): { band: ReactNode; dialog: 
 
   const applyOk = (f: Found) => p.editable && f.state === 'ok';
   /** 비교 창 열기 — 지금 서버본과 다시 비교한 행으로 */
-  function openCmp(x: RecoverCopy, msg = '', keep: Picked | null = null, rows: Row[] = compareRows(x.base, x.copy, server())) {
+  function openCmp(x: RecoverCopy, msg = '', keep: Picked | null = null, rows: Row[] = compareRows(x.base, x.copy, server(), x.touched)) {
     setShown(rows);
     setNote(msg);
     setPicked(keep);
@@ -154,7 +154,7 @@ export function useRecoverBand(p: RecoverBandProps): { band: ReactNode; dialog: 
   /** 고른 행 옮기기 — 갱신 1회 · 서버 저장 확인 뒤 보관본 정리(남은 행은 그대로) */
   const apply = async (keys: string[], lone: string[] = [], seen: Row[] = shown): Promise<string | null> => {
     if (!p.canRun()) return null;
-    const cur = compareRows(c.base, c.copy, server());
+    const cur = compareRows(c.base, c.copy, server(), c.touched);
     // 실행 직전 대조(TP2406r-06 · R1-04) — 창에 보인 뒤 서버에서 바뀐 행(삭제 영향 관계 포함)은 선택을 풀고 다시 확인받는다.
     // 선택 다시 맞추기는 reconcilePick 하나(R2-02 · R2-03) — 사용자 선택(keys + lone) 유지 · 바뀐 행과 그 행을 다시 강제하는 묶음만 풂 · n = 실제 해제 수
     const re = reconcilePick({ keys, lone }, seen, cur);
@@ -171,7 +171,7 @@ export function useRecoverBand(p: RecoverBandProps): { band: ReactNode; dialog: 
       setTick((n) => n + 1);
       return null;
     }
-    const left = compareRows(c.base, c.copy, confirmedServer(p.session)).length;
+    const left = compareRows(c.base, c.copy, confirmedServer(p.session), c.touched).length;
     const res = await p.store.rebase(p.me, c.key, left);
     p.toast(
       `보관본에서 ${r.done.length}개 항목을 옮겨 서버에 저장했습니다${res > 0 ? ` — 남은 ${res}개 항목은 보관본에 그대로 있습니다` : res < 0 ? ' — 보관본은 지우지 못했습니다(브라우저 저장소 확인)' : ' — 보관본은 지웠습니다'}`,
@@ -182,7 +182,7 @@ export function useRecoverBand(p: RecoverBandProps): { band: ReactNode; dialog: 
   };
   const applyAll = () => {
     if (!p.canRun()) return;
-    const cur = compareRows(c.base, c.copy, server());
+    const cur = compareRows(c.base, c.copy, server(), c.touched);
     // WR-05 · TP2406r-06: 실행 직전에 다시 대조 — 서버본이 base와 달라졌거나 양쪽 다 바뀜 · 대상 없음이 있으면 바로 덮지 않고 창을 연다
     const st = recoverState(c, { now: Date.now(), version: versionOf(c), server: server() });
     if (st !== 'ok' || cur.some((r) => r.both || r.dead)) return openCmp(c);

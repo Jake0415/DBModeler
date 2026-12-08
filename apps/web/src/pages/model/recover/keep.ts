@@ -4,10 +4,11 @@
  * 판정(수정 4 · TP2406r-R3-01 — 화면 rev가 아니라 세션의 미확인 편집과 사본 내용으로):
  *   - confirmedAll(): 세션의 미확인 편집 0 — 사본을 지워도 되는 유일한 근거. 지우는 순간(직렬 큐에서 차례가 왔을 때) 다시 본다.
  *   - covered(): 저장소에 실제로 남아 있는 이 탭의 사본이 지금 화면 내용을 담고 있나. ‘보관됨’ · 이동 허용 · 닫기 경로 건너뛰기는 이것만 본다.
- *   서버 기준본만 바뀌는 부분 ACK는 사본을 낡게 만들지 않는다(사본은 자기 기준본을 들고 있다). 대신 기준본이 화면과 같아져(순변경 0) 미확인 편집이 남으면
- *   지우지 않고, 이미 쓴 사본의 기준본으로 화면 내용을 다시 담는다 — 남은 편집이 서버에서 실패해도 복구 띠가 그 차이를 보인다.
- *   그 사본이 지워지는 중이거나 이미 지워졌으면 그 사본의 기준본을 보조 사본 생성에만 쓴다(T-P2-406r2 · R5-01 — 쓰기는 큐에서 삭제 뒤).
- *   담을 근거가 없으면(첫 사본 · 순변경 0) 이동은 서버 확인을 잠깐 기다리고, 그래도 안 되면 실패(null — 이동 안 함 · 확인 창, 수정 1 원칙).
+ * 규칙(T-P2-406r2 수정 1 · TP2406r2-01 — 경우를 더하지 않고 규칙을 바꿈): 서버 ACK를 받지 못한 편집이 하나라도 있으면 순변경과 상관없이
+ *   (기준본 = 마지막으로 서버가 확인한 상태, 내용 = 지금 화면, 잡은 항목 = 미확인 편집이 건드린 항목 키)을 쓴다. 되돌림 편집(값이 기준본과 같아짐)도
+ *   잡은 항목으로 남아, 남은 편집이 서버에서 실패하면 복구 비교가 그 항목을 보인다. 순변경 0 건너뛰기는 미확인 편집 0일 때만이다.
+ *   잡은 항목 = 이 탭의 로컬 트랜잭션이 바꾼 안정 id(itemKeysOfTransaction) — 미확인 편집 0이 되면 비운다.
+ *   잡은 항목도 없는 미확인 편집(드묾)만 이동이 서버 확인을 잠깐 기다리고, 그래도 안 되면 실패(null — 이동 안 함 · 확인 창, 수정 1 원칙).
  * 직렬 큐(수정 4 · R3-02): IndexedDB 쓰기 · 사본 삭제 · ACK 정리를 한 줄(queue)로 차례로. 쓰기 도중 ACK가 오면 정리를 그 뒤에 예약하고, 정리 차례에 미확인 편집을 다시 본다.
  * - 서버로 못 가는 상태(거부 · 잠김 · 저장 실패 · 끊김 중 편집 · 보관(parked))면 바로 보관한다. 온라인 ACK 대기도 PENDING_KEEP_MS 뒤 보관을 예약하고,
  *   세션이 닫히기 전(destroy)에 지금 화면을 담은 사본이 없으면 그 자리에서 떠서 쓴다.
@@ -15,9 +16,10 @@
  * - 재연결 뒤 ACK로 서버 저장이 끝나면(미확인 0) 그 보관본을 지운다 — takeClear()가 결과(목업 setOffline 1738 꼬리).
  * - 거부된 편집을 저장소에서 다시 보내지 않는다(D-040 ②) — 되살림은 복구 띠 [비교] · [적용]뿐.
  */
-import { liveItems, toSnapshot, type LiveItems, type Snapshot } from '@neodb/model-doc';
+import type * as Y from 'yjs';
+import { itemKeysOfTransaction, liveItems, toSnapshot, type LiveItems, type Snapshot } from '@neodb/model-doc';
 import type { ModelSession, SessionState } from '../collabPort';
-import { countChanged, docItems } from './items';
+import { docItems, keptCount, keysOfIds } from './items';
 import { recoveryKey, type RecoverStore } from './store';
 
 export interface KeepCtx {
@@ -65,7 +67,9 @@ interface Cap {
   copy: Snapshot;
   /** 화면 내용 서명(covered 비교) */
   sig: string;
-  /** 기준본 대비 바뀐 항목 수(0 = 담을 것 없음) */
+  /** 미확인 편집이 잡은 항목 키(TP2406r2-01) */
+  touched: string[];
+  /** 기준본 대비 바뀐 항목 수 + 값은 같아도 잡은 항목 수(0 = 담을 것 없음) */
   n: number;
 }
 
@@ -74,11 +78,11 @@ export function attachKeep(session: ModelSession, ctx: KeepCtx): Keeper {
   /** 화면 내용 서명 — 삭제(del 표식) 포함 살아 있는 항목 전체 */
   const sigOf = (items: Parameters<typeof docItems>[0]) => JSON.stringify(docItems(items));
   /** 저장소에 실제로 남아 있는 이 탭의 사본(기준본 · 기준본 서명 · 내용 서명) — 지우면 null */
-  let held: { base: Snapshot; baseSig: string; sig: string } | null = null;
+  let held: { base: Snapshot; baseSig: string; sig: string; touched: ReadonlySet<string> } | null = null;
   /** 큐에 든(예약 · 진행 중) 사본 삭제 수 — 0이 아니면 그 사본은 근거가 아니다(R4-02) */
   let dropping = 0;
-  /** 마지막으로 지운 이 탭 사본의 기준본 — 보조 보관(auxCapture)의 기준본으로만(R5-01). covered 근거가 아니다 */
-  let droppedBase: Snapshot | null = null;
+  /** 미확인 편집이 잡은 안정 id — 이 탭의 로컬 트랜잭션마다 더하고, 미확인 편집 0이면 비운다(TP2406r2-01) */
+  const ids = new Set<string>();
   /** 저장소를 쓸 수 있나 — 확인 전 null */
   let usable: boolean | null = null;
   let dead = false;
@@ -93,12 +97,17 @@ export function attachKeep(session: ModelSession, ctx: KeepCtx): Keeper {
   /**
    * 판정 ② 덮였나(수정 5 · R4-01 · R4-02) — 복구 사본의 뜻은 (기준본, 내용) 쌍이다. 넷 다 참일 때만:
    * ㉠ 저장소에 이 탭 사본이 있고 ㉡ 그 사본의 삭제가 예약 · 진행 중이 아니며 ㉢ 사본 내용 = 지금 화면 ㉣ 사본 기준본 = 지금 세션의 서버 기준본(같은 서명).
+   * 덧붙여(TP2406r2-01) 지금 미확인 편집이 잡은 항목을 사본이 모두 들고 있어야 한다.
    */
   const covered = (): boolean => {
     if (!held || dropping > 0) return false;
     const src = session.keepSource?.();
-    return !!src && held.sig === sigOf(liveItems(session.doc)) && held.baseSig === sigOf(src.base);
+    if (!src || held.sig !== sigOf(liveItems(session.doc)) || held.baseSig !== sigOf(src.base)) return false;
+    const h = held;
+    return touchedOf(src.base, liveItems(session.doc)).every((k) => h.touched.has(k));
   };
+  /** 지금 미확인 편집이 잡은 항목 키(기준본 · 화면 어느 쪽에든 있는 키) */
+  const touchedOf = (base: LiveItems, live: LiveItems): string[] => (ids.size ? keysOfIds(ids, docItems(base), docItems(live)) : []);
 
   /** 직렬 큐 — 쓰기 · 삭제 · ACK 정리를 들어온 차례대로 하나씩 */
   let queue: Promise<unknown> = Promise.resolve();
@@ -108,29 +117,13 @@ export function attachKeep(session: ModelSession, ctx: KeepCtx): Keeper {
     return p;
   };
 
-  /** 지금 (서버 기준본, 화면)을 뜬다 — covered가 되는 유일한 쓰기 */
+  /** 지금 (서버 확인 기준본, 화면, 잡은 항목)을 뜬다 — 미확인 편집이 있으면 순변경 0이어도 잡은 항목으로 n > 0(TP2406r2-01) */
   const capture = (): Cap | null => {
     const src = session.keepSource?.();
     if (!src) return null;
     const live = liveItems(session.doc);
-    return { base: src.base, update: src.update, copy: toSnapshot(session.doc), sig: sigOf(live), n: countChanged(docItems(src.base), docItems(live)) };
-  };
-  /**
-   * 보조 보관 — 서버 기준본이 화면과 같아(순변경 0) 덮을 사본을 못 쓸 때, 사본 하나를 (예전 사본의 기준본, 지금 화면)으로 쓴다.
-   * 기준본 = 남아 있는 사본 → 삭제 예정 · 진행 중인 사본 → 마지막으로 지운 사본의 것(R5-01 — 보조 사본 생성에만 쓴다).
-   * covered가 되지 않으므로 이동 근거가 아니다(수정 5 정의 그대로) — 닫히거나 기다리는 동안 미확인 편집이 사본 없이 남지 않게 할 뿐.
-   * 쓰기는 큐에서 예약된 삭제 뒤에 선다 — 삭제는 그때 들고 있던 사본만 지우고, 이 쓰기가 새 사본을 남긴다.
-   */
-  const auxCapture = (): Cap | null => {
-    const src = session.keepSource?.();
-    const base = held?.base ?? droppedBase;
-    if (!src || !base) return null;
-    const live = liveItems(session.doc);
-    const sig = sigOf(live);
-    // 지워지지 않을 사본이 이미 이 화면을 담았으면 다시 쓰지 않는다(지워질 사본은 담았어도 근거가 아니다)
-    if (held && dropping === 0 && sig === held.sig) return null;
-    const n = countChanged(docItems(base), docItems(live));
-    return n ? { base, update: src.update, copy: toSnapshot(session.doc), sig, n } : null;
+    const touched = touchedOf(src.base, live);
+    return { base: src.base, update: src.update, copy: toSnapshot(session.doc), sig: sigOf(live), touched, n: keptCount(docItems(src.base), docItems(live), touched) };
   };
   const failKeep = () => {
     if (!dead) session.markKept?.(false);
@@ -144,9 +137,9 @@ export function attachKeep(session: ModelSession, ctx: KeepCtx): Keeper {
     writing += 1;
     return enqueue(async () => {
       try {
-        const r = await ctx.store.save({ user: ctx.user, area: ctx.area, areaName: ctx.areaName, ver: ctx.ver, why, base: c.base, copy: c.copy, update: c.update, key });
+        const r = await ctx.store.save({ user: ctx.user, area: ctx.area, areaName: ctx.areaName, ver: ctx.ver, why, base: c.base, copy: c.copy, update: c.update, touched: c.touched, key });
         if (r.ok) {
-          held = { base: c.base, baseSig: sigOf(c.base), sig: c.sig };
+          held = { base: c.base, baseSig: sigOf(c.base), sig: c.sig, touched: new Set(c.touched) };
           return r.n;
         }
         if (r.why !== 'empty') failKeep();
@@ -162,15 +155,10 @@ export function attachKeep(session: ModelSession, ctx: KeepCtx): Keeper {
     dropping += 1;
     return enqueue(async () => {
       try {
-        const h = held;
-        if (!h || !confirmedAll()) return false;
+        if (!held || !confirmedAll()) return false;
         const ok = await ctx.store.del(ctx.user, key);
-        // 지우는 동안 새 편집이 와도 지운 사본은 그 편집을 담지 않았다 — held만 비우고 다음 보관이 (서버 기준본, 화면)으로 다시 쓴다.
-        // 순변경 0이라 그렇게 못 쓰면 지운 사본의 기준본으로 보조 보관한다(R5-01)
-        if (ok) {
-          droppedBase = h.base;
-          held = null;
-        }
+        // 지우는 동안 새 편집이 와도 지운 사본은 그 편집을 담지 않았다 — held만 비우고 다음 보관이 (서버 기준본, 화면, 잡은 항목)으로 다시 쓴다
+        if (ok) held = null;
         return ok;
       } finally {
         dropping -= 1;
@@ -190,11 +178,10 @@ export function attachKeep(session: ModelSession, ctx: KeepCtx): Keeper {
     });
   /**
    * 지금 화면을 담은 사본을 남긴다(또는 서버가 모두 확인함을 본다) — 0 = 미확인 0(사본 정리) · n = 지금 화면을 담은 사본 · null = 담지 못함.
-   * wait: 담을 근거가 없을 때(첫 사본 · 순변경 0) 서버 확인을 기다릴 시간(이동 전 보관).
+   * wait: 담을 것이 없을 때(미확인 편집이 잡은 항목도 없음) 서버 확인을 기다릴 시간(이동 전 보관).
    */
   const keepLatest = async (why: string, wait = 0): Promise<number | null> => {
     const until = Date.now() + wait;
-    let aux = false;
     for (let i = 0; i < ROUNDS; ) {
       // 판정은 큐가 비워진 뒤에 — 예약 · 진행 중인 삭제 · 쓰기의 결과를 보고 정한다(R4-02)
       if (writing > 0 || dropping > 0) {
@@ -211,7 +198,7 @@ export function attachKeep(session: ModelSession, ctx: KeepCtx): Keeper {
       }
       if (covered()) {
         if (!dead) session.markKept?.(true);
-        return countChanged(docItems(held!.base), docItems(liveItems(session.doc))) || 1;
+        return keptCount(docItems(held!.base), docItems(liveItems(session.doc)), [...held!.touched]) || 1;
       }
       const c = capture();
       if (!c) return null;
@@ -221,14 +208,7 @@ export function attachKeep(session: ModelSession, ctx: KeepCtx): Keeper {
         if (n === null) return null;
         continue; // 끝난 뒤 covered · confirmedAll로 다시 판정
       }
-      // 서버 기준본 = 화면(순변경 0)인데 미확인 편집이 남음 — 남은 편집이 서버에서 바뀔 수 있어 ‘보관할 것 없음’이라 하지 않는다.
-      // 남은 사본의 내용만 화면으로 맞춰 두고(보조 · 한 번) 서버 확인을 기다린다
-      const a = aux ? null : auxCapture();
-      if (a) {
-        aux = true;
-        if ((await write(a, why)) === null) return null;
-        continue;
-      }
+      // 미확인 편집은 있는데 담을 것이 없음(잡은 항목도 없음) — ‘보관할 것 없음’이라 하지 않고 서버 확인을 기다린다
       const left = until - Date.now();
       if (left <= 0 || stuck(session.getState())) return null;
       await waitChange(left);
@@ -253,8 +233,14 @@ export function attachKeep(session: ModelSession, ctx: KeepCtx): Keeper {
     schedulePending(session.getState());
   };
   session.doc.on('update', onDocUpdate);
+  /** 이 탭의 로컬 편집이 건드린 항목(원격 · 서버 반영은 빼고) */
+  const onTr = (tr: Y.Transaction) => {
+    if (!dead && tr.local) for (const id of itemKeysOfTransaction(tr)) ids.add(id);
+  };
+  session.doc.on('afterTransaction', onTr);
   let lastSig = '';
   const onState = (s: SessionState) => {
+    if (s.unsaved === 0) ids.clear(); // 미확인 편집 0 — 잡은 항목을 비운다
     if (dead || !session.keepSource || !usable) return;
     if (stuck(s)) {
       // 같은 상태 · 같은 화면이면 다시 쓰지 않는다(markKept가 부르는 갱신 포함)
@@ -295,18 +281,17 @@ export function attachKeep(session: ModelSession, ctx: KeepCtx): Keeper {
     },
     destroy() {
       if (dead) return;
-      // 세션이 닫히기 전 — (서버 기준본, 화면)을 지금 떠 두고, 덮이지 않았으면 큐(예약된 삭제 뒤)에 쓰기로 넣는다(R4-02).
-      // 순변경 0이면 삭제 예정(또는 지운) 사본의 기준본으로 화면을 떠서 같은 자리에 넣는다(R5-01 — 미확인 편집이 남으면 닫기 전에 반드시 담는다)
+      // 세션이 닫히기 전 — 미확인 편집이 있으면 (서버 확인 기준본, 화면, 잡은 항목)을 지금 떠 두고, 덮이지 않았으면 큐(예약된 삭제 뒤)에 쓰기로 넣는다(R4-02 · TP2406r2-01)
       if (usable !== false && !confirmedAll() && !covered()) {
         const c = capture();
-        const a = c && c.n > 0 ? c : auxCapture();
-        if (a) void write(a, '화면 닫기 전 보관');
+        if (c && c.n > 0) void write(c, '화면 닫기 전 보관');
       }
       dead = true;
       if (pendT) clearTimeout(pendT);
       pendT = null;
       off();
       session.doc.off('update', onDocUpdate);
+      session.doc.off('afterTransaction', onTr);
     },
   };
 }

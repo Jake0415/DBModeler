@@ -138,6 +138,26 @@ export function historyCompare(cp: Checkpoint, doc: Y.Doc, me: string): HistoryC
   };
 }
 
+/**
+ * 다시 비교한 창의 처음 선택(TP2406r2-04 · 목업 model.html cpCompare 2535 ~ 2537) — 비교 결과가 그대로인 행은 이전 선택(수동 해제 포함)을 잇고,
+ * 달라진 행과 그 행에 딸린 행만 기본 선택부터 다시. 직접 고른 ‘관계만 지움’(lone)도 그대로인 행만 잇는다. 결과는 종속 규칙(checkpointPick)으로 맞춘다.
+ */
+export function carryPick(prev: { rows: readonly CheckpointRow[]; keys: readonly string[]; lone: readonly string[] }, next: HistoryCompare): { keys: string[]; lone: string[] } {
+  const sig = (r: CheckpointRow) => [r.op, r.other ? 1 : 0, r.keep ? 1 : 0, r.dead ? 1 : 0, r.name, r.fields.join(',')].join('|');
+  const old = new Map(prev.rows.map((r) => [r.key, sig(r)]));
+  const by = new Map(next.cpRows.map((r) => [r.key, r]));
+  const fresh = (r: CheckpointRow) => old.get(r.key) !== sig(r);
+  const moved = (r: CheckpointRow) => fresh(r) || r.of.some((k) => fresh(by.get(k) ?? r));
+  const dflt = new Set(next.initial);
+  const picked = new Set(prev.keys);
+  const want = next.cpRows.filter((r) => (moved(r) ? dflt.has(r.key) : picked.has(r.key))).map((r) => r.key);
+  const lone = prev.lone.filter((k) => {
+    const r = by.get(k);
+    return !!r && !moved(r);
+  });
+  return { keys: next.pick(want, lone).keys, lone };
+}
+
 /* ---------- 가짜 포트(단위 시험용) ---------- */
 const listed = new Set<string>(MODEL_CHECKPOINT_LISTED);
 

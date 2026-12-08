@@ -91,6 +91,28 @@ describe('실제 작업본 기록 포트 — 목록 · 조회 변환', () => {
     expect([base.kind, base.kindLabel, base.label, base.n]).toEqual(['confirmed', 'v2 확정본', 'v2 확정본', null]);
   });
 
+  it('[TP2406r2-03][BH-model-520] 확정본 원시 본문(정규화 제출본 — 참조 엔터티는 { id, ref }만 · attrs 없음)을 서버와 같은 규칙으로 정규화한 뒤 비교한다', async () => {
+    const snap = sampleSnapshot();
+    // @neodb/rules submissionOf 꼴: schemaVer · meta · imp 없음, 참조 사본은 { id, ref }만
+    const body = {
+      entities: [...snap.entities.map(({ imp: _i, ...e }) => e), { id: 'e-ref', ref: { area: 'a9', id: 'e-x', ver: 1 } }],
+      relations: snap.relations.map(({ imp: _i, ...r }) => r),
+      views: snap.views.map(({ imp: _i, ...v }) => v),
+      memos: snap.memos.map(({ imp: _i, ...m }) => m),
+    };
+    const { api } = fakeApi({
+      modelCheckpointGet: ok({ id: 'confirmed', kind: 'confirmed', label: 'v2 확정본', at: '2026-12-01T00:00:00.000Z', by: null, byName: null, schemaVer: 1, seq: null, snapshot: body, stats: null }),
+      modelCheckpointChanges: ok({ fromSeq: 0, toSeq: 5, items: [] }),
+    });
+    const cp = (await apiCheckpointPort(api).get('a1', 3, 'confirmed'))!;
+    const ref = cp.doc.entities.find((e) => e.id === 'e-ref')!;
+    expect(ref.attrs).toEqual([]);
+    expect(ref.ref).toEqual({ area: 'a9', id: 'e-x', ver: 1 });
+    const doc = fromSnapshot(sampleSnapshot());
+    const h = historyCompare(cp, doc, 'u1'); // 던지지 않는다(e.attrs 순회)
+    expect(h.rows.map((r) => [r.key, r.op])).toContainEqual(['E:e-ref', 'add']);
+  });
+
   it('[BH-model-520] 조회 404(시점 · 변경자 어느 쪽이든) = null · 403 · 모양이 틀린 본문 = CheckpointError', async () => {
     const snap = sampleSnapshot();
     const detail = ok({ id: '1-manual', kind: 'manual', label: 'x', at: '2026-12-08T01:00:00.000Z', by: null, byName: null, schemaVer: 1, seq: 1, snapshot: snap, stats });
@@ -145,6 +167,22 @@ describe('실제 작업본 기록 포트 — 되돌리기', () => {
     expect(keys[0]).toBe(keys[1]);
     expect(keys[1]).toBe(keys[2]);
     expect(keys[3]).not.toBe(keys[2]);
+  });
+
+  it('[TP2406r2-05][BH-model-521] 409 CONFLICT_DUPLICATE — idempotency_in_progress면 키를 유지해 같은 키로 재시도 · idempotency_key_reused(같은 키 다른 본문)면 키를 버린다', async () => {
+    const doc = fromSnapshot(sampleSnapshot());
+    const req = { area: 'a1', ver: 3, cp: cpOf(), keys: ['E:e-cust'], doc, by: 'u1' };
+    const keysOf = (calls: Call[]) => calls.map((c) => (c.args.headers as Record<string, string>)['Idempotency-Key']);
+    const busy = fakeApi({ modelCheckpointRestore: (_a, n) => (n === 1 ? fail(409, 'CONFLICT_DUPLICATE', { reason: 'idempotency_in_progress' }) : restored) });
+    const p1 = apiCheckpointPort(busy.api);
+    expect((await p1.restore(req)).ok).toBe(false);
+    expect(await p1.restore(req)).toEqual({ ok: true, n: 2 });
+    expect(keysOf(busy.calls)[1]).toBe(keysOf(busy.calls)[0]);
+    const reused = fakeApi({ modelCheckpointRestore: (_a, n) => (n === 1 ? fail(409, 'CONFLICT_DUPLICATE', { reason: 'idempotency_key_reused' }) : restored) });
+    const p2 = apiCheckpointPort(reused.api);
+    expect((await p2.restore(req)).ok).toBe(false);
+    await p2.restore(req);
+    expect(keysOf(reused.calls)[1]).not.toBe(keysOf(reused.calls)[0]);
   });
 
   it('[BH-model-521][BH-model-523] 409 · 403 · 404 · 400 → 목업 문구(다시 비교 여부)', async () => {

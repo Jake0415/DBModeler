@@ -9,7 +9,7 @@
  */
 import type { ApiClient, ClientError, CheckpointStats, ModelCheckpointDetail } from '@neodb/api-client';
 import { ERRORS, MESSAGES, formatMessage, placeholdersOf, type MessageKey } from '@neodb/domain';
-import type { Snapshot } from '@neodb/model-doc';
+import { SCHEMA_VER, fromSnapshot, isSupportedSchemaVer, toSnapshot, type Snapshot } from '@neodb/model-doc';
 import { idemKeyFor, idemOutcome, idemSettle, type IdemState } from '../../../lib/idempotency';
 import { CHECKPOINT_KIND_LABEL, CheckpointError, NOTHING_RESTORED, type Checkpoint, type CheckpointMeta, type CheckpointPort, type CheckpointUser, type RestoreResult } from './checkpointPort';
 
@@ -59,13 +59,44 @@ export function restoreErrorOf(status: number, e: ClientError): { why: string; a
   return { why: knownText(e) };
 }
 
-/** 서버 Snapshot(본문 unknown) → model-doc Snapshot — 모양이 아니면 null */
-function snapshotOf(d: ModelCheckpointDetail['snapshot']): Snapshot | null {
-  const s = d as Partial<Snapshot>;
-  return Array.isArray(s.entities) && Array.isArray(s.relations) && Array.isArray(s.views) && Array.isArray(s.memos) ? (d as unknown as Snapshot) : null;
+/**
+ * 확정본 원시 본문 → Snapshot(TP2406r2-03) — collab docFromBase · confirmedSnapshot과 같은 규칙(서버가 되돌릴 때 같은 문서로 비교하도록).
+ * 정규화 제출본(@neodb/rules submissionOf)은 schemaVer · meta · imp가 없고 참조 엔터티는 { id, ref }만(attrs 없음) — 빈 칸을 채우고 문서로 한 번 만들어 toSnapshot.
+ * 지원하지 않는 schemaVer · 모양이 틀린 본문이면 null.
+ */
+function confirmedSnapshot(body: Record<string, unknown>, meta: Snapshot['meta']): Snapshot | null {
+  const hasVer = body.schemaVer !== undefined;
+  if (hasVer && !isSupportedSchemaVer(body.schemaVer as number)) return null;
+  type E = Record<string, unknown> & { attrs?: unknown[] };
+  const fill = (xs: unknown[], d: Record<string, unknown>) => xs.map((x) => ({ ...d, ...(x as Record<string, unknown>) }));
+  try {
+    return toSnapshot(
+      fromSnapshot({
+        schemaVer: hasVer ? (body.schemaVer as number) : SCHEMA_VER,
+        meta,
+        entities: (body.entities as E[]).map((e) => ({ name: '', phys: '', desc: '', ref: null, imp: null, ...e, attrs: Array.isArray(e.attrs) ? e.attrs : [] })),
+        relations: fill(body.relations as unknown[], { imp: null, fk: [] }),
+        views: fill(body.views as unknown[], { imp: null, pos: [] }),
+        memos: fill(body.memos as unknown[], { imp: null, view: null }),
+      } as unknown as Snapshot),
+    );
+  } catch {
+    return null;
+  }
 }
 
-const labelOf = (kind: Checkpoint['kind'], label: string | null) => label ?? CHECKPOINT_KIND_LABEL[kind];
+/** 서버 Snapshot(본문 unknown) → model-doc Snapshot — 모양이 아니면 null. 확정본은 서버와 같은 규칙으로 정규화 */
+function snapshotOf(d: ModelCheckpointDetail['snapshot'], confirmed: boolean, meta: Snapshot['meta']): Snapshot | null {
+  const s = d as Partial<Snapshot>;
+  if (!(Array.isArray(s.entities) && Array.isArray(s.relations) && Array.isArray(s.views) && Array.isArray(s.memos))) return null;
+  return confirmed ? confirmedSnapshot(d, meta) : (d as unknown as Snapshot);
+}
+
+/** 같은 멱등 키의 앞 요청이 아직 처리 중인가(apps/api idempotency.interceptor detail.reason) */
+const inProgress = (r: { ok: boolean; status: number; error?: ClientError }): boolean =>
+  !r.ok && r.status === 409 && r.error?.code === 'CONFLICT_DUPLICATE' && (r.error.detail as { reason?: unknown } | undefined)?.reason === 'idempotency_in_progress';
+
+const labelOf =(kind: Checkpoint['kind'], label: string | null) => label ?? CHECKPOINT_KIND_LABEL[kind];
 
 export function apiCheckpointPort(api: ApiClient): CheckpointPort {
   let idem: IdemState = null;
@@ -96,7 +127,7 @@ export function apiCheckpointPort(api: ApiClient): CheckpointPort {
         if (ch.status === 404) return null;
         throw new CheckpointError(readErrorText(ch.status, ch.error), ch.status);
       }
-      const doc = snapshotOf(d.data.snapshot);
+      const doc = snapshotOf(d.data.snapshot, d.data.kind === 'confirmed', { systemCode: '', area: areaId, ver });
       if (!doc) throw new CheckpointError(formatMessage('error.server.internal'), 500);
       const c = d.data;
       const changes = new Map<string, readonly CheckpointUser[]>(ch.data.items.map((it) => [it.itemKey, it.users]));
@@ -121,7 +152,9 @@ export function apiCheckpointPort(api: ApiClient): CheckpointPort {
       const k = idemKeyFor(idem, sig);
       idem = k.state;
       const r = await api.call('modelCheckpointRestore', { path: { areaId: req.area, ver: req.ver, cpId: req.cp.id }, body, headers: { 'Idempotency-Key': k.key } });
-      idem = idemSettle(idem, idemOutcome(r));
+      // 앞 요청이 아직 처리 중(409 CONFLICT_DUPLICATE · idempotency_in_progress)이면 결과가 확정되지 않았다 — 키를 유지해 같은 본문은 같은 키로 다시 보낸다(TP2406r2-05).
+      // 같은 키 · 다른 본문(idempotency_key_reused)과 그 밖의 확정 응답만 키를 버린다
+      idem = inProgress(r) ? idem : idemSettle(idem, idemOutcome(r));
       if (r.ok) return r.data.applied > 0 ? { ok: true, n: r.data.applied } : { ok: false, why: NOTHING_RESTORED };
       return { ok: false, ...restoreErrorOf(r.status, r.error) };
     },
