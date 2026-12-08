@@ -121,6 +121,17 @@ export const modelVersions = model.table(
      * 외래 키 (snapshot_id, area_id, ver) → snapshots(id, area_id, ver)는 서로 가리키는 표라 마이그레이션 0009 SQL로만 건다(model_versions_snapshot_fk).
      */
     snapshotId: uuid('snapshot_id'),
+    /*
+     * 작성 상태(FB-3 · T-P2-G6F12 — 마이그레이션 0017, 목업 app.js 703 ~ 719 workState · workSet). 버전 행마다 하나, 비어 있으면 기록 없음(엔터티 수로 추정 — @neodb/rules workStateOf).
+     * 값은 doing · done만 쓴다(작업 전은 기록하지 않는다). work_rev는 바뀔 때마다 + 1(다른 곳에서 바뀜 판정 — 버전 rev와 따로), 시작일은 처음 한 번, 완료일 · 사람은 done일 때만.
+     * 변환은 work-state.ts(workOfRow · workColsOf). 다음 버전 행은 비어서 시작한다.
+     */
+    workSt: text('work_st', { enum: ['doing', 'done'] }),
+    workRev: bigint('work_rev', { mode: 'number' }).notNull().default(0),
+    workStartAt: timestamp('work_start_at', { withTimezone: true }),
+    workDoneAt: timestamp('work_done_at', { withTimezone: true }),
+    /** 작업 완료로 표시한 사용자 id(frozen_by와 같이 글자만 — 계정이 지워져도 기록은 남는다) */
+    workDoneBy: text('work_done_by'),
   },
   (t) => [
     primaryKey({ name: 'model_versions_pkey', columns: [t.areaId, t.ver] }),
@@ -135,6 +146,14 @@ export const modelVersions = model.table(
     ),
     check('model_versions_freeze_edit_ck', sql`${t.frozenSeq} is null or ${t.state} = 'edit'`),
     check('model_versions_snapshot_ck', sql`(${t.state} = 'edit') = (${t.snapshotId} is null)`),
+    /** 작성 상태 칸 짝 — 기록 없음(모두 비고 rev 0)이거나, doing · done + rev 1 이상 + 시작일. 완료 칸(완료일 · 사람)은 done일 때만 둘 다 */
+    check(
+      'model_versions_work_ck',
+      sql`(${t.workSt} is null and ${t.workRev} = 0 and ${t.workStartAt} is null and ${t.workDoneAt} is null and ${t.workDoneBy} is null)
+        or (${t.workSt} in ('doing', 'done') and ${t.workRev} >= 1 and ${t.workStartAt} is not null
+          and (${t.workSt} = 'done') = (${t.workDoneAt} is not null) and (${t.workSt} = 'done') = (${t.workDoneBy} is not null)
+          and (${t.workDoneBy} is null or length(btrim(${t.workDoneBy})) > 0) and (${t.workDoneAt} is null or ${t.workDoneAt} >= ${t.workStartAt}))`,
+    ),
     /** 영역마다 확정 안 된 버전은 하나 */
     uniqueIndex('model_versions_open_uq').on(t.areaId).where(sql`${t.state} <> 'confirmed'`),
   ],
