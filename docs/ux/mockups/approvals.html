@@ -683,13 +683,15 @@ window.pageInit = function () {
   function panel() {
     const p = $('pn-doc'); const d = docs.find(x => x.id === sel);
     // a link to a document that does not exist says so instead of silently showing nothing
-    if (!d && sel && sel === (q.get('doc') || q.get('sel'))) { p.classList.add('open'); deadEnd(p, sel, '문서를 찾을 수 없습니다', `${esc(sel)} 결재 문서가 없거나 삭제됐습니다. 신청번호로 다시 찾거나 목록으로 돌아가세요.`); return; }
+    const DOC_GONE = id => `${esc(id)} 결재 문서가 없거나 볼 수 없습니다. 신청번호로 다시 찾거나 목록으로 돌아가세요.`;   // D-061: 없는 문서 · 볼 수 없는 문서 공통 문구
+    if (!d && sel && sel === (q.get('doc') || q.get('sel'))) { p.classList.add('open'); deadEnd(p, sel, '문서를 찾을 수 없습니다', DOC_GONE(sel)); return; }
     p.classList.toggle('dictw', !!d && ((d.type === 'dict' && (d.items || []).length > 0) || d.type === 'model') && canView(d));   // A1: wide panel for item-by-item review (E: model documents too — 제출 사본 항목 table)
     if (!d) { p.classList.remove('open'); return; }
     p.classList.add('open');
     if (markable(d) && !MARKS[d.id] && ASK[d.id] === undefined && storedMarks(d)) ASK[d.id] = true;   // A3
     // deep links follow the same visibility rule as the lists (CL9-22)
-    if (!canView(d)) { deadEnd(p, d.id, '열람 권한이 없습니다', inReview(d) ? '결재 중인 문서는 신청자와 이 문서의 결재 담당자만 볼 수 있습니다. 결재가 끝나면 참조자 · 결재 역할도 볼 수 있습니다.' : `이 결재 문서는 신청자 · 참조자 · 결재 역할(DA · 기관 담당자)만 볼 수 있습니다. 지금 역할: ${ME.roles.map(r => ROLE_NAME[r]).join('·') || '조회만'}`); return; }
+    // D-061 · F-615: 볼 수 없는 문서는 없는 문서와 같은 문구 — 이름 · 상태(결재 중 · 반려 · 회수)를 알려 주지 않는다(API 404 존재 숨김)
+    if (!canView(d)) { deadEnd(p, d.id, '문서를 찾을 수 없습니다', DOC_GONE(d.id)); return; }
     const mine = d.req === ME.id, live = LIVE_STEPS.includes(d.step);
     const ro = roView(d);   // DX-11: someone else's request — read-only, no decisions
     // comments (DX-11) sit in the history in time order; they have no approval effect
