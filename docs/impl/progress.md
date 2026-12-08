@@ -200,7 +200,7 @@
 | T-P2-702 | outputs BE — DDL · 테이블 정의서(worker) · 준수율 · 내려받기 감사 | P2 | BE | L3 | 병합됨 | 25fbd65 + e8c67a4(G4 NamingTemplateRef 수정) · G4 통과(불안정 F-447 · F-111 단독 재실행 통과, F-479) | claude-opus-5-5 · medium | [지시서](specs/T-P2-702.md) |
 | T-P2-703b | 703 화면 임시 손 타입 · 가짜 서버를 실제 계약 타입으로(F-433 · F-442 · F-446) | P2 | FE | L1 | 진행 중 | opus medium 시작 | claude-opus-5-5 · medium | [지시서](specs/T-P2-703b.md) |
 | T-P2-605a | 업무 검토 계약 — iam.user_areas · act attach_final · biz_unassigned(F-438) | P2 | 계약 | L2 | 병합됨 | 8af6fe7 · G4 통과(vitest 3959 · 통합 508 · api:check) | claude-opus-5-5 · medium | [지시서](specs/T-P2-605a.md) |
-| T-P2-605 | 업무 검토 단계 BE + FE · 모델 문서 부수 효과 포트 | P2 | BE + FE | L3 | 진행 중 | opus medium 시작 | claude-opus-5-5 · medium | [지시서](specs/T-P2-605.md) |
+| T-P2-605 | 업무 검토 단계 BE + FE · 모델 문서 부수 효과 포트 | P2 | BE + FE | L3 | 리뷰 중 | 구현 완료(5커밋 · 통합 518+ · E2E 12) · sol medium 리뷰 | claude-opus-5-5 · medium | [지시서](specs/T-P2-605.md) |
 | T-P2-602a | modelCheck · stdJudge · check_ver · F-379 · collab RPC 상수 + 603 계약 공백(F-455) | P2 | 계약 | L3 | 수정 중 | 리뷰 sol medium 높음 1(열린 신청 종류 구분) · 수정 1 opus medium · 중간 3 → F-483~485(602a2) | claude-opus-5-5 · medium | [지시서](specs/T-P2-602a.md) |
 | T-P2-602a2 | 603 계약 공백(F-455) — ApprovalDetail 칸 · 다음 작업 버전 시작 · 참조자 후보 조회 · 비교 수 operation | P2 | 계약 | L2 | 대기(602a 병합 뒤 — 계약 하나씩) | — | claude-opus-5-5 · medium | (지시서 작성 예정) |
 | T-P2-602c | collab VersionGate pin/unpin · RPC 서버 · 결재 중 연결 닫기 · 만료 정리 | P2 | 공동 편집 | L4 | 대기(403 · 601b · 602a 뒤) | — | claude-opus-5-5 · medium | [지시서](specs/T-P2-602c.md) |
