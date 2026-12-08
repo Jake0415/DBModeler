@@ -40,12 +40,22 @@ export interface ViewPos { entity: string; x: number; y: number }
  * len · scale = 길이 · 소수점(없으면 null). 물리 타입 문자열(VARCHAR2(20) 등)은 저장하지 않는다 —
  * 시스템의 DBMS · 매핑으로 packages/rules의 physType(type, len, scale, dbms, systemMap)이 계산한다(T-P2-401).
  */
+/** FK 후보(F-417) — 엑셀 참조 열(관계를 만들지 못했을 때 모델 검증 fkCand가 다시 보인다). column = 참조 컬럼(없으면 null) */
+export interface FkCand { table: string; column: string | null }
+/** 엑셀 불일치(F-417 · 목업 import-excel 566 · 576줄 xDiff) — 채택하지 않은 다른 행의 논리명(n) · 설명(d) 값 */
+export interface XDiff { n: string[]; d: string[] }
+
+/**
+ * 선택 칸(F-417 — defaultValue · fkCand · xDiff)은 값이 있을 때만 스냅샷에 나온다 — 없던 문서 · 확정본의 정규화 문자열(해시)이 바뀌지 않게.
+ * 선택 칸 추가라 SCHEMA_VER를 올리지 않는다(읽는 쪽은 모르는 칸을 버린다).
+ */
 export interface AttrSnap {
   id: string; name: string; phys: string;
   type: string | null; len: number | null; scale: number | null;
   pk: boolean; nn: boolean; dom: string | null; desc: string; imp: string | null;
+  defaultValue?: string; fkCand?: FkCand;
 }
-export interface EntitySnap { id: string; name: string; phys: string; desc: string; ref: EntityRef | null; imp: string | null; attrs: AttrSnap[] }
+export interface EntitySnap { id: string; name: string; phys: string; desc: string; ref: EntityRef | null; imp: string | null; attrs: AttrSnap[]; xDiff?: XDiff }
 export interface RelationSnap {
   id: string; from: string; to: string; kind: RelKind; name: string;
   card: string; opt: string; onDelete: string; imp: string | null; fk: FkPair[];
@@ -63,8 +73,14 @@ export interface AttrInput {
   type?: string | null; len?: number | null; scale?: number | null;
   pk?: boolean; nn?: boolean; dom?: string | null; desc?: string; imp?: string | null;
   ord?: number; del?: DelMark;
+  /** F-417 — 기본값(엑셀 기본값 열) · FK 후보. null · 빈 값이면 칸을 쓰지 않는다 */
+  defaultValue?: string | null; fkCand?: FkCand | null;
 }
-export interface EntityInput { id?: string; name: string; phys?: string; desc?: string; ref?: EntityRef | null; imp?: string | null; attrs?: AttrInput[]; del?: DelMark }
+export interface EntityInput {
+  id?: string; name: string; phys?: string; desc?: string; ref?: EntityRef | null; imp?: string | null; attrs?: AttrInput[]; del?: DelMark;
+  /** F-417 — 엑셀 불일치. 대안이 하나도 없으면 칸을 쓰지 않는다 */
+  xDiff?: XDiff | null;
+}
 export interface RelationInput {
   id?: string; from: string; to: string; kind: RelKind; name?: string;
   card?: string; opt?: string; onDelete?: string; imp?: string | null; fk?: FkPair[]; del?: DelMark;

@@ -5,9 +5,9 @@
  * ㉡ 기존 영역 · 항목 단위 취소: collab만 쓴다 → ModelApplyPort(403b 끝점 어댑터). 403b 전에는 포트가 없어 409 CONFLICT_STATE.
  */
 import * as Y from 'yjs';
-import type { ModelDefDraft, ModelDefDraftTable, ModelDefPlan, PlanRelation } from '@neodb/domain';
-import { addEntity, addRelation, createDoc, newId, type AttrInput, type RelKind } from '@neodb/model-doc';
-import { lowName, type PlanEntity } from '@neodb/rules';
+import type { ModelDefDraft, ModelDefPlan } from '@neodb/domain';
+import { buildImport, createDoc } from '@neodb/model-doc';
+import type { PlanEntity } from '@neodb/rules';
 
 /** 적용 결과 — 만든 항목 id(가져오기 취소 대상) · 기존 항목에 이은 관계 id · 수 */
 export interface BuiltImport {
@@ -40,11 +40,9 @@ export interface ModelApplyPort {
 
 export const MODEL_APPLY_PORT = Symbol('MODEL_APPLY_PORT');
 
-const numOrNull = (s: string | null): number | null => (s != null && /^\d+$/.test(s) ? Number(s) : null);
-
 /**
  * 새 영역 문서 — 빈 문서(meta) 상태(체크포인트 seq 0)와 가져온 내용 갱신(seq 1). 계획의 add 테이블 · new · take 관계만.
- * 부모: file = 같은 파일 테이블 · other = 다른 영역 확정본 엔터티 → 참조 엔터티(ref = { area, id })를 하나씩 만들어 잇는다.
+ * 문서 쓰기는 공용 빌더(@neodb/model-doc buildImport — collab 기존 영역 경로와 같은 함수, T-P2-403b 할 일 3 · F-417)가 한다.
  * otherEntities = 다른 영역 부모 엔터티(계획 입력의 확정본 — 속성을 참조 엔터티로 옮긴다).
  */
 export function buildNewAreaDoc(o: {
@@ -54,61 +52,7 @@ export function buildNewAreaDoc(o: {
   const doc = createDoc({ systemCode: o.systemCode, area: o.areaId, ver: o.ver });
   const before = Y.encodeStateAsUpdate(doc);
   const sv = Y.encodeStateVector(doc);
-  const created: string[] = [];
-  const applied = new Set(o.plan.tables.filter((t) => t.action === 'add').map((t) => t.phys));
-  const tables = o.draft.tables.filter((t) => applied.has(t.phys));
-  /** 물리명 → { 엔터티 id, 컬럼 물리명(소문자) → 속성 id } */
-  const ents = new Map<string, { id: string; attrs: Map<string, string>; t: ModelDefDraftTable }>();
-  let columns = 0;
-  for (const t of tables) {
-    const attrs = new Map<string, string>();
-    const inputs: AttrInput[] = t.columns.map((c, i) => {
-      const id = newId();
-      attrs.set(lowName(c.phys), id);
-      created.push(id);
-      return { id, name: c.logical, phys: c.phys, type: c.t || null, len: numOrNull(c.len), scale: numOrNull(c.scale), pk: c.pk, nn: c.required || c.pk, desc: c.desc ?? '', imp: o.batchId, ord: i + 1 };
-    });
-    columns += inputs.length;
-    const id = addEntity(doc, { id: newId(), name: t.logical, phys: t.phys, desc: t.desc ?? '', imp: o.batchId, attrs: inputs });
-    created.push(id);
-    ents.set(lowName(t.phys), { id, attrs, t });
-  }
-  const refs = new Map<string, { id: string; attrs: Map<string, string> }>();
-  const refOf = (r: PlanRelation) => {
-    const key = `${r.parentAreaId}/${r.parentEntityId}`;
-    let ref = refs.get(key);
-    if (ref) return ref;
-    const src = o.otherEntities.get(key);
-    if (!src || !r.parentAreaId || !r.parentEntityId) return null;
-    const attrs = new Map<string, string>();
-    const inputs: AttrInput[] = src.attrs.map((a, i) => {
-      const id = newId();
-      attrs.set(lowName(a.phys), id);
-      created.push(id);
-      return { id, name: a.name, phys: a.phys, type: a.type, len: a.len, scale: a.scale, pk: a.pk, nn: a.nn, desc: a.desc, imp: o.batchId, ord: i + 1 };
-    });
-    const id = addEntity(doc, { id: newId(), name: src.name, phys: src.phys, desc: src.desc, ref: { area: r.parentAreaId, id: r.parentEntityId }, imp: o.batchId, attrs: inputs });
-    created.push(id);
-    ref = { id, attrs };
-    refs.set(key, ref);
-    return ref;
-  };
-  let relations = 0;
-  for (const r of o.plan.relations) {
-    if (r.status !== 'new' || !r.take) continue;
-    const child = ents.get(lowName(r.child));
-    if (!child) continue;
-    const parent = r.parentKind === 'file' ? ents.get(lowName(r.parentPhys)) ?? null : r.parentKind === 'other' ? refOf(r) : null;
-    if (!parent) continue;
-    const fk = r.columns.map((c) => ({ child: child.attrs.get(lowName(c.col)), parent: parent.attrs.get(lowName(c.parentCol)) })).filter((p): p is { child: string; parent: string } => !!p.child && !!p.parent);
-    if (fk.length !== r.columns.length) continue;
-    const cols = r.columns.map((c) => child.t.columns.find((x) => lowName(x.phys) === lowName(c.col))!);
-    const self = r.parentKind === 'file' && parent.id === child.id;
-    const kind: RelKind = self ? 'nonid' : cols.every((c) => c.pk) ? 'id' : 'nonid';
-    const opt = self ? 'may' : cols.every((c) => c.required || c.pk) ? 'must' : 'may';
-    const name = self && cols.some((c) => /^상위/.test(c.logical)) ? '상위' : '';
-    created.push(addRelation(doc, { id: newId(), from: parent.id, to: child.id, kind, name, opt, imp: o.batchId, fk }));
-    relations += 1;
-  }
-  return { before, update: Y.encodeStateAsUpdate(doc, sv), built: { createdIds: created, linkedRelIds: [], counts: { tables: tables.length, columns, relations, revived: 0 } } };
+  const r = buildImport(doc, { batchId: o.batchId, draft: o.draft, plan: o.plan, otherEntities: o.otherEntities, reviveEntities: {} });
+  if (r.review.length) throw new Error('새 영역 가져오기에 재검토 항목이 있습니다: ' + JSON.stringify(r.review));
+  return { before, update: Y.encodeStateAsUpdate(doc, sv), built: { createdIds: r.createdIds, linkedRelIds: r.linkedRelIds, counts: r.counts } };
 }

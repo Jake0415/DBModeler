@@ -29,6 +29,11 @@ export function createDoc(meta: DocMeta): Y.Doc {
   return doc;
 }
 
+/** xDiff 칸 값 — 대안이 없으면 undefined(칸을 쓰지 않음) */
+export function xDiffValue(x: { n: readonly string[]; d: readonly string[] } | null | undefined): { n: string[]; d: string[] } | undefined {
+  return x && (x.n.length || x.d.length) ? { n: [...x.n], d: [...x.d] } : undefined;
+}
+
 /** 안정 id는 한 번만 — 같은 id로 다시 더하면 기존 항목(속성 · del 표식)을 덮어쓰므로 거부한다(TP2402-01 · §13.1). */
 function fresh(m: { has(id: string): boolean }, id: string, what: string): void {
   if (m.has(id)) throw new Error(`${what} id ${id}가 이미 있습니다`);
@@ -61,6 +66,8 @@ export function makeAttr(input: AttrInput, ord: number): [string, YMap] {
     type: input.type ?? null, len: input.len ?? null, scale: input.scale ?? null,
     pk: input.pk ?? false, nn: input.nn ?? false, dom: input.dom ?? null, desc: input.desc ?? '',
     ord, imp: input.imp ?? null, del: input.del,
+    defaultValue: input.defaultValue ? input.defaultValue : undefined,
+    fkCand: input.fkCand ? { table: input.fkCand.table, column: input.fkCand.column ?? null } : undefined,
   })];
 }
 
@@ -74,6 +81,7 @@ export function addEntity(doc: Y.Doc, input: EntityInput): string {
     const attrs = new Y.Map<YMap>();
     const e = put(new Y.Map<unknown>(), {
       id, name: input.name, phys: input.phys ?? '', desc: input.desc ?? '', ref: input.ref ?? null, imp: input.imp ?? null, del: input.del,
+      xDiff: xDiffValue(input.xDiff),
     });
     e.set('attrs', attrs);
     entitiesMap(doc).set(id, e);
