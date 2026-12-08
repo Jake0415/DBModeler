@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import * as Y from 'yjs';
 import {
-  BATCH_HTTP, addAttr, addEntity, addRelation, batchPath, batchRequestKey, buildImport, checkStructure, createDoc, deleteEntity, entitiesMap,
+  BATCH_HTTP, addEntity, addRelation, batchPath, batchRequestKey, buildImport, checkStructure, createDoc, deleteEntity, entitiesMap,
   importLowName, liveItems, parseBatchFailure, parseBatchPath, parseBatchReply, parseBatchRequest, parseNotice, reviveEntity, toSnapshot, validateUpdate,
   type ImportInput,
 } from '../src/index.js';
