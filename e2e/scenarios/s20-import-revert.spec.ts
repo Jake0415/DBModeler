@@ -6,7 +6,7 @@
 //   감사 ‘모델 엑셀 가져오기 취소’) · §8-2(193 ~ 204줄 — 살아 있음 → 건너뜀 + 파일과 다른 점, 지운 항목 → 같은 엔터티 id로 되살려 파일 값으로 · 속성은 물리명 짝 원래 id ·
 //   새 속성만 새 id · 같은 부모 · 자식 · FK 짝의 지운 관계 id 되살림).
 // - 목업 docs/ux/mockups/import-excel.html: 되살리기 라디오(513 ~ 521줄) · 건너뜀 배지 · 파일과 다른 점(462 ~ 466줄) · 완료 화면 [가져오기 취소](659 ~ 660 · 674줄) ·
-//   이력(700 ~ 712줄 — 역할 없으면 취소 버튼 없음(702줄 R-17)) · ‘다시 가져온 테이블은 더 나중 묶음(imp)에 속한다’(704줄) · 역할 없음 안내(412줄).
+//   이력(700 ~ 712줄 — 역할 없으면 취소 버튼 없음(683줄 R-17)) · ‘다시 가져온 테이블은 더 나중 묶음(imp)에 속한다’(699줄) · 역할 없음 안내(412줄).
 // - 동작 목록 import-excel.json BH-075 · 076 · 077 · 093 · 094 · 096 · 097 · 021, ddl.json BH-ddl-032.
 // - 계약 model-imports.openapi.json(modelImportsUpload · GetPlan · UpdateChoices · Commit · ListByArea · Undo — If-Match · Idempotency-Key, 실행 직전 다시 비교해 바뀌면
 //   409 IMPORT_PLAN_CHANGED). 작업본(edit 버전) 스냅샷 API는 404(작업본은 WS /collab) — 엔터티 · 속성 · 관계 id는 collab 문서(@neodb/model-doc 모양)를 읽어 대조한다.
@@ -602,7 +602,7 @@ test('[S-20][BH-import-excel-097] ⑧ tmod: 이력에서 b3 [가져오기 취소
   await gap('⑧ T5(b4 — 동료 묶음) 남음', async () => expect(live(v, T5).map((e) => e.id)).toEqual([t5Id]));
   await gap('⑧ T1 · T2 남음', async () => expect([live(v, T1)[0]?.id, live(v, T2)[0]?.id]).toEqual([ID2.t1, ID2.t2]));
   await gap('⑧ areaDeleted false', async () => expect(ran.areaDeleted).toBe(false));
-  // 확인 필요 2 — 되살린 T3 · T4의 처리(판정하지 않음, 기록만): 목업 704줄 ‘다시 가져온 테이블은 더 나중 묶음(imp)에 속한다’
+  // 확인 필요 2 — 되살린 T3 · T4의 처리(판정하지 않음, 기록만): 목업 699줄 ‘다시 가져온 테이블은 더 나중 묶음(imp)에 속한다’
   note(`⑧ [확인 필요 2] b3 취소 뒤 T3 = ${anyEnt(v, T3).map((e) => `${e.id}:${e.del ? '지움' : '살아 있음'}:imp=${e.imp}`).join(',')} · T4 = ${anyEnt(v, T4).map((e) => `${e.id}:${e.del ? '지움' : '살아 있음'}:imp=${e.imp}`).join(',')} · 서버 remove ${ran.remove}`);
   const hist = await histOf('tmod');
   await gap('⑧ 이력 b3 undone · b4 applied · b1 applied', async () => expect([B.b1, B.b3, B.b4].map((id) => hist.find((h) => h.id === id)?.status)).toEqual(['applied', 'undone', 'applied']));
@@ -643,7 +643,7 @@ test('[S-20][BH-import-excel-021][BH-import-excel-077] ⑪ tview · taud(거부)
     const p = P[id];
     await p.goto(`/import-excel?area=${areaId}`);
     await expect(p.locator('#steps')).toBeVisible();
-    // 목업 412줄 — 역할이 없으면 ‘모델러가 담당 시스템에서만 가져올 수 있습니다’ · 올리기 숨김, 702줄 R-17 — 역할 없으면 취소 버튼 없음
+    // 목업 412줄 — 역할이 없으면 ‘모델러가 담당 시스템에서만 가져올 수 있습니다’ · 올리기 숨김, 683줄 R-17 — 역할 없으면 취소 버튼 없음
     await gap(`⑪ ${id} 안내 ‘모델러가 담당 시스템에서만 가져올 수 있습니다’`, () => expect(p.locator('#xi-norole')).toHaveText('모델러가 담당 시스템에서만 가져올 수 있습니다'));
     await gap(`⑪ ${id} 올리기 영역 없음`, () => expect(p.locator('#xi-drop')).toHaveCount(0));
     await gap(`⑪ ${id} [가져오기 취소] 없음(이력 표 · 화면 전체)`, () => expect(p.getByRole('button', { name: /가져오기 취소|취소 확인/ })).toHaveCount(0));
