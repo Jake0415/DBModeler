@@ -1209,6 +1209,183 @@
         ],
         "type": "object"
       },
+      "CheckpointChangeUser": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "description": "지운 사용자 = null",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "type": "object"
+      },
+      "CheckpointId": {
+        "description": "`<seq>-<kind>`(@neodb/domain checkpointIdOf)",
+        "pattern": "^(0|[1-9][0-9]{0,15})-(before_import|before_bulk|before_restore|daily_first|manual)$",
+        "type": "string"
+      },
+      "CheckpointItemChange": {
+        "additionalProperties": false,
+        "properties": {
+          "itemKey": {
+            "description": "item_changes.item_key(model-doc 안정 id)",
+            "type": "string"
+          },
+          "lastAt": {
+            "description": "마지막 변경 갱신(ydoc_updates.at)",
+            "format": "date-time",
+            "type": "string"
+          },
+          "lastSeq": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "users": {
+            "description": "그 시점 뒤 그 항목을 바꾼 사람(collab 보정 = user_id null은 빼고, 처음 바꾼 순서)",
+            "items": {
+              "$ref": "#/components/schemas/CheckpointChangeUser"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "itemKey",
+          "users",
+          "lastSeq",
+          "lastAt"
+        ],
+        "type": "object"
+      },
+      "CheckpointListedKind": {
+        "description": "@neodb/domain MODEL_CHECKPOINT_LISTED — periodic · submit은 목록에 없다",
+        "enum": [
+          "before_import",
+          "before_bulk",
+          "before_restore",
+          "daily_first",
+          "manual"
+        ],
+        "type": "string"
+      },
+      "CheckpointRestoreBody": {
+        "additionalProperties": false,
+        "description": "@neodb/domain CheckpointRestoreBody",
+        "properties": {
+          "baseSeq": {
+            "description": "비교할 때 본 작업본 순번 — 그 뒤 남이 바꾼 항목이 keys와 겹치면 409 RESTORE_PLAN_CHANGED",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "keys": {
+            "description": "406kc 비교 행 키(형식은 406kc checkpointDiff). 하한은 모드별이라 스키마는 0 — all은 keys를 무시하고 빈 목록 허용, pick은 빈 목록이면 400 VALIDATION_REQUIRED_SELECT(서버 판정 = @neodb/domain checkCheckpointRestoreBody). 상한 20000(CHECKPOINT_RESTORE_MAX_KEYS)은 두 모드 모두",
+            "items": {
+              "maxLength": 200,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 20000,
+            "minItems": 0,
+            "type": "array"
+          },
+          "mode": {
+            "description": "pick = 선택 되돌리기(기본) · all = 전체 되돌리기(화면이 두 번 확인)",
+            "enum": [
+              "pick",
+              "all"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "mode",
+          "keys",
+          "baseSeq"
+        ],
+        "type": "object"
+      },
+      "CheckpointRestoreConflict": {
+        "description": "409 — 저장본 바뀜(다시 비교) · 멱등 키 충돌 · 상태(결재 중 LOCK_HELD · 확정본 CONFLICT_STATE · 고정 중 CONFLICT_FROZEN)",
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/RestorePlanChangedError"
+          },
+          {
+            "$ref": "#/components/schemas/IdempotencyKeyConflict"
+          },
+          {
+            "$ref": "#/components/schemas/RestoreStateConflict"
+          }
+        ]
+      },
+      "CheckpointRestoreResult": {
+        "additionalProperties": false,
+        "description": "@neodb/domain CheckpointRestoreResult",
+        "properties": {
+          "applied": {
+            "description": "바뀐 항목 수",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "changeBatchId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "replayed": {
+            "description": "true = 이번 요청이 새로 쓰지 않고 change_batches.request_key로 이미 커밋된 묶음을 DB에서 찾아 돌려줌(collab 묶음 RPC 결과 불명 · 재시도 뒤 복구). 같은 Idempotency-Key 재요청을 공용 멱등 인터셉터가 처리하면 첫 응답 본문 그대로라 이 값도 첫 응답과 같다(보통 false)",
+            "type": "boolean"
+          },
+          "seqFrom": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "seqTo": {
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "changeBatchId",
+          "seqFrom",
+          "seqTo",
+          "applied",
+          "replayed"
+        ],
+        "type": "object"
+      },
+      "CheckpointStats": {
+        "additionalProperties": false,
+        "description": "@neodb/domain CheckpointStats — 지운 항목 제외(liveItems)",
+        "properties": {
+          "attrs": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "entities": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "relations": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "entities",
+          "attrs",
+          "relations"
+        ],
+        "type": "object"
+      },
       "CommonEdition": {
         "properties": {
           "baseDate": {
@@ -4017,6 +4194,229 @@
         ],
         "type": "object"
       },
+      "ModelCheckpointChanges": {
+        "additionalProperties": false,
+        "properties": {
+          "fromSeq": {
+            "description": "조회 시작 순번(이 값보다 큰 seq) — 시점 = 그 seq, confirmed = 0(확정본 사본 seq는 이전 버전 순번이라 쓰지 않는다 — @neodb/domain checkpointChangesFromSeq)",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CheckpointItemChange"
+            },
+            "type": "array"
+          },
+          "toSeq": {
+            "description": "지금 작업본 순번",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "fromSeq",
+          "toSeq",
+          "items"
+        ],
+        "type": "object"
+      },
+      "ModelCheckpointConfirmed": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "description": "확정본 사본을 만든 때(model.snapshots.at)",
+            "format": "date-time",
+            "type": "string"
+          },
+          "baseVer": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "id": {
+            "const": "confirmed",
+            "type": "string"
+          },
+          "stats": {
+            "$ref": "#/components/schemas/NullableCheckpointStats"
+          }
+        },
+        "required": [
+          "id",
+          "baseVer",
+          "at",
+          "stats"
+        ],
+        "type": "object"
+      },
+      "ModelCheckpointDetail": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "byName": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "description": "`<seq>-<kind>` 또는 confirmed",
+            "type": "string"
+          },
+          "kind": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CheckpointListedKind"
+              },
+              {
+                "const": "confirmed",
+                "type": "string"
+              }
+            ]
+          },
+          "label": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "schemaVer": {
+            "description": "시점 상태를 만든 문서 스키마 버전(ydoc_checkpoints.schema_ver · 확정본은 body.schemaVer)",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "seq": {
+            "description": "confirmed = null",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "snapshot": {
+            "description": "model-doc Snapshot(toSnapshot 결과 — schemaVer · meta · entities · relations · views · memos, 지운 항목 없음). model-versions 조각 ModelSnapshot.body와 같은 형식",
+            "type": "object"
+          },
+          "stats": {
+            "$ref": "#/components/schemas/NullableCheckpointStats"
+          }
+        },
+        "required": [
+          "id",
+          "seq",
+          "kind",
+          "label",
+          "by",
+          "byName",
+          "at",
+          "schemaVer",
+          "stats",
+          "snapshot"
+        ],
+        "type": "object"
+      },
+      "ModelCheckpointItem": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "by": {
+            "description": "시점을 만든 사람 id(null = 서버)",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "byName": {
+            "description": "그 사람 이름(지운 사용자 · 서버 = null)",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "$ref": "#/components/schemas/CheckpointId"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/CheckpointListedKind"
+          },
+          "label": {
+            "description": "ydoc_checkpoints.label(가져오기 파일명 · 되돌린 시점 이름 등). null이면 화면이 종류 이름을 쓴다",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "seq": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "stats": {
+            "$ref": "#/components/schemas/NullableCheckpointStats"
+          }
+        },
+        "required": [
+          "id",
+          "seq",
+          "kind",
+          "label",
+          "by",
+          "byName",
+          "at",
+          "stats"
+        ],
+        "type": "object"
+      },
+      "ModelCheckpointList": {
+        "additionalProperties": false,
+        "properties": {
+          "confirmed": {
+            "description": "마지막 확정본(목록 끝 ‘v<n> 확정본 — 마지막 확정본으로’). base_ver가 없으면 null. 첫 페이지에만 채우고 다음 페이지는 null",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ModelCheckpointConfirmed"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "items": {
+            "description": "새 것부터(seq · kind 내림차순)",
+            "items": {
+              "$ref": "#/components/schemas/ModelCheckpointItem"
+            },
+            "type": "array"
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "versionState": {
+            "$ref": "#/components/schemas/ModelVersionState"
+          }
+        },
+        "required": [
+          "versionState",
+          "items",
+          "confirmed",
+          "nextCursor"
+        ],
+        "type": "object"
+      },
       "ModelDefDraft": {
         "additionalProperties": false,
         "description": "domain ModelDefDraft — 파일 중립 모양",
@@ -5353,6 +5753,17 @@
         ],
         "type": "object"
       },
+      "NullableCheckpointStats": {
+        "description": "null = 0015 전에 쓴 시점(collab이 stats를 채우기 전)",
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/CheckpointStats"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
       "Ok": {
         "properties": {
           "ok": {
@@ -5658,6 +6069,103 @@
           "reviveChoice",
           "issues",
           "fileDiff"
+        ],
+        "type": "object"
+      },
+      "RestorePlanChangedError": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "const": "RESTORE_PLAN_CHANGED",
+            "type": "string"
+          },
+          "detail": {
+            "additionalProperties": false,
+            "description": "@neodb/domain RestorePlanChangedDetail",
+            "properties": {
+              "review": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "kind": {
+                      "description": "항목 종류(entity · attr · rel · memo · view)",
+                      "type": "string"
+                    },
+                    "why": {
+                      "description": "다시 볼 이유(406kc — 예 changed_by_other · forced · dropped)",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "kind",
+                    "why"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "seq": {
+                "description": "서버가 본 지금 순번 — 다시 비교할 때 새 baseSeq",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "review",
+              "seq"
+            ],
+            "type": "object"
+          },
+          "message": {
+            "type": "string"
+          },
+          "requestId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "detail"
+        ],
+        "type": "object"
+      },
+      "RestoreStateConflict": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "enum": [
+              "LOCK_HELD",
+              "CONFLICT_STATE",
+              "CONFLICT_FROZEN"
+            ],
+            "type": "string"
+          },
+          "detail": {
+            "properties": {
+              "reason": {
+                "type": "string"
+              },
+              "state": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "message": {
+            "type": "string"
+          },
+          "requestId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message"
         ],
         "type": "object"
       },
@@ -10872,6 +11380,894 @@
           "SERVER_INTERNAL"
         ],
         "x-perm": "model.view"
+      }
+    },
+    "/api/v1/areas/{areaId}/versions/{ver}/checkpoints": {
+      "get": {
+        "description": "권한: model.view(모든 역할 — 내부는 기관 전체, 외주 · 감리는 담당 시스템만 · 범위 밖 403 FORBIDDEN_SCOPE · 역할 없음 403 FORBIDDEN). 화면 숨김 · 흐리게는 406r. model.ydoc_checkpoints에서 목록 종류(MODEL_CHECKPOINT_LISTED)만 seq · kind 내림차순으로, 상태(state)는 풀지 않고 stats 칸만 돌려준다. 시점이 없으면 빈 목록(화면 ‘아직 남은 시점이 없습니다’). versionState는 되돌리기 흐림 이유용(BH-model-523 — review · confirmed). cursor = 앞 페이지 nextCursor(불투명), limit 기본 50 · 최대 100.",
+        "operationId": "modelCheckpointsList",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "areaId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "model.model_versions.ver",
+            "in": "path",
+            "name": "ver",
+            "required": true,
+            "schema": {
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "앞 페이지 응답의 nextCursor. 첫 페이지는 비운다",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelCheckpointList"
+                }
+              }
+            },
+            "description": "성공"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "VALIDATION_FORMAT": {
+                    "value": {
+                      "code": "VALIDATION_FORMAT",
+                      "message": "저장하지 않았습니다. {label} 형식이 맞지 않습니다. 고친 뒤 다시 저장하세요"
+                    }
+                  },
+                  "VALIDATION_MALFORMED": {
+                    "value": {
+                      "code": "VALIDATION_MALFORMED",
+                      "message": "요청을 처리하지 않았습니다. 요청 내용이 올바르지 않습니다. 새로고침한 뒤 다시 시도하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — VALIDATION_FORMAT · VALIDATION_MALFORMED"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "AUTH_REQUIRED": {
+                    "value": {
+                      "code": "AUTH_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 로그인이 필요합니다. 로그인한 뒤 다시 시도하세요"
+                    }
+                  },
+                  "SESSION_EXPIRED": {
+                    "value": {
+                      "code": "SESSION_EXPIRED",
+                      "message": "요청을 처리하지 않았습니다. 세션이 만료됐습니다. 다시 로그인하세요"
+                    }
+                  },
+                  "SESSION_REVOKED": {
+                    "value": {
+                      "code": "SESSION_REVOKED",
+                      "message": "요청을 처리하지 않았습니다. 이 기기의 세션이 로그아웃됐습니다. 다시 로그인하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "FORBIDDEN": {
+                    "value": {
+                      "code": "FORBIDDEN",
+                      "message": "{roles}만 {action}할 수 있습니다"
+                    }
+                  },
+                  "FORBIDDEN_SCOPE": {
+                    "value": {
+                      "code": "FORBIDDEN_SCOPE",
+                      "message": "{action}하지 않았습니다. 담당 범위 밖의 대상입니다. 담당 시스템을 확인하거나 관리자에게 권한을 요청하세요"
+                    }
+                  },
+                  "SESSION_PASSWORD_CHANGE_REQUIRED": {
+                    "value": {
+                      "code": "SESSION_PASSWORD_CHANGE_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 임시 비밀번호로 로그인했습니다. 새 비밀번호를 먼저 정하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN · FORBIDDEN_SCOPE"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "NOT_FOUND": {
+                    "value": {
+                      "code": "NOT_FOUND",
+                      "message": "요청을 처리하지 않았습니다. 찾는 대상이 없습니다 — 삭제됐거나 다른 곳으로 옮겨졌을 수 있습니다. 목록을 새로고침하거나 홈에서 다시 시작하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — NOT_FOUND"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "SERVER_INTERNAL": {
+                    "value": {
+                      "code": "SERVER_INTERNAL",
+                      "message": "요청을 처리하지 못했습니다. 일시적인 오류입니다. 잠시 후 다시 시도하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SERVER_INTERNAL"
+          }
+        },
+        "summary": "작업본 시점 목록(새 것부터) + 마지막 확정본 + 버전 상태",
+        "tags": [
+          "model-checkpoints"
+        ],
+        "x-errors": [
+          "AUTH_REQUIRED",
+          "SESSION_EXPIRED",
+          "SESSION_REVOKED",
+          "SESSION_PASSWORD_CHANGE_REQUIRED",
+          "FORBIDDEN",
+          "FORBIDDEN_SCOPE",
+          "VALIDATION_FORMAT",
+          "VALIDATION_MALFORMED",
+          "NOT_FOUND",
+          "SERVER_INTERNAL"
+        ],
+        "x-perm": "model.view"
+      }
+    },
+    "/api/v1/areas/{areaId}/versions/{ver}/checkpoints/{cpId}": {
+      "get": {
+        "description": "권한: model.view(모든 역할 — 내부는 기관 전체, 외주 · 감리는 담당 시스템만 · 범위 밖 403 FORBIDDEN_SCOPE · 역할 없음 403 FORBIDDEN). 화면 숨김 · 흐리게는 406r. cpId = <seq>-<kind>이면 그 체크포인트 state(Yjs 갱신)를 @neodb/model-doc으로 풀어 toSnapshot, confirmed면 base_ver 행 snapshot_id의 model.snapshots.body 그대로. periodic · submit · 형식 틀림 · 없는 시점 = 404(제출본은 model-versions 조각 snapshot API). 화면은 이 스냅샷과 지금 작업본을 406kc checkpointDiff로 비교한다.",
+        "operationId": "modelCheckpointGet",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "areaId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "model.model_versions.ver",
+            "in": "path",
+            "name": "ver",
+            "required": true,
+            "schema": {
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "시점 id — `<seq>-<kind>`(목록 종류만 — periodic · submit은 404) 또는 `confirmed`(마지막 확정본, 없으면 404)",
+            "in": "path",
+            "name": "cpId",
+            "required": true,
+            "schema": {
+              "pattern": "^(confirmed|(0|[1-9][0-9]{0,15})-(before_import|before_bulk|before_restore|daily_first|manual))$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelCheckpointDetail"
+                }
+              }
+            },
+            "description": "성공"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "VALIDATION_FORMAT": {
+                    "value": {
+                      "code": "VALIDATION_FORMAT",
+                      "message": "저장하지 않았습니다. {label} 형식이 맞지 않습니다. 고친 뒤 다시 저장하세요"
+                    }
+                  },
+                  "VALIDATION_MALFORMED": {
+                    "value": {
+                      "code": "VALIDATION_MALFORMED",
+                      "message": "요청을 처리하지 않았습니다. 요청 내용이 올바르지 않습니다. 새로고침한 뒤 다시 시도하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — VALIDATION_FORMAT · VALIDATION_MALFORMED"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "AUTH_REQUIRED": {
+                    "value": {
+                      "code": "AUTH_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 로그인이 필요합니다. 로그인한 뒤 다시 시도하세요"
+                    }
+                  },
+                  "SESSION_EXPIRED": {
+                    "value": {
+                      "code": "SESSION_EXPIRED",
+                      "message": "요청을 처리하지 않았습니다. 세션이 만료됐습니다. 다시 로그인하세요"
+                    }
+                  },
+                  "SESSION_REVOKED": {
+                    "value": {
+                      "code": "SESSION_REVOKED",
+                      "message": "요청을 처리하지 않았습니다. 이 기기의 세션이 로그아웃됐습니다. 다시 로그인하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "FORBIDDEN": {
+                    "value": {
+                      "code": "FORBIDDEN",
+                      "message": "{roles}만 {action}할 수 있습니다"
+                    }
+                  },
+                  "FORBIDDEN_SCOPE": {
+                    "value": {
+                      "code": "FORBIDDEN_SCOPE",
+                      "message": "{action}하지 않았습니다. 담당 범위 밖의 대상입니다. 담당 시스템을 확인하거나 관리자에게 권한을 요청하세요"
+                    }
+                  },
+                  "SESSION_PASSWORD_CHANGE_REQUIRED": {
+                    "value": {
+                      "code": "SESSION_PASSWORD_CHANGE_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 임시 비밀번호로 로그인했습니다. 새 비밀번호를 먼저 정하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN · FORBIDDEN_SCOPE"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "NOT_FOUND": {
+                    "value": {
+                      "code": "NOT_FOUND",
+                      "message": "요청을 처리하지 않았습니다. 찾는 대상이 없습니다 — 삭제됐거나 다른 곳으로 옮겨졌을 수 있습니다. 목록을 새로고침하거나 홈에서 다시 시작하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — NOT_FOUND"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "SERVER_INTERNAL": {
+                    "value": {
+                      "code": "SERVER_INTERNAL",
+                      "message": "요청을 처리하지 못했습니다. 일시적인 오류입니다. 잠시 후 다시 시도하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SERVER_INTERNAL"
+          }
+        },
+        "summary": "시점 하나의 스냅샷(toSnapshot 형식) + 머리 칸",
+        "tags": [
+          "model-checkpoints"
+        ],
+        "x-errors": [
+          "AUTH_REQUIRED",
+          "SESSION_EXPIRED",
+          "SESSION_REVOKED",
+          "SESSION_PASSWORD_CHANGE_REQUIRED",
+          "FORBIDDEN",
+          "FORBIDDEN_SCOPE",
+          "VALIDATION_FORMAT",
+          "VALIDATION_MALFORMED",
+          "NOT_FOUND",
+          "SERVER_INTERNAL"
+        ],
+        "x-perm": "model.view"
+      }
+    },
+    "/api/v1/areas/{areaId}/versions/{ver}/checkpoints/{cpId}/changes": {
+      "get": {
+        "description": "권한: model.view(모든 역할 — 내부는 기관 전체, 외주 · 감리는 담당 시스템만 · 범위 밖 403 FORBIDDEN_SCOPE · 역할 없음 403 FORBIDDEN). 화면 숨김 · 흐리게는 406r. model.item_changes에서 seq > fromSeq(시점 = 그 seq, confirmed = 0 — 확정본 사본 seq는 이전 버전 순번이라 지금 버전 순번과 비교하지 않는다, @neodb/domain checkpointChangesFromSeq)인 행을 항목 키별로 묶고 사용자 이름을 붙인다(user_id null = collab 보정은 뺀다). 화면은 지금 사용자가 아닌 사람이 있는 항목을 ‘남이 바꿈 · 이름’으로 보이고 기본 해제한다(§13.1 309 ~ 313줄). F-530(사용자 이름 일반 조회)과 달리 이 시점 뒤 변경자 이름만 준다.",
+        "operationId": "modelCheckpointChanges",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "areaId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "model.model_versions.ver",
+            "in": "path",
+            "name": "ver",
+            "required": true,
+            "schema": {
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "시점 id — `<seq>-<kind>`(목록 종류만 — periodic · submit은 404) 또는 `confirmed`(마지막 확정본, 없으면 404)",
+            "in": "path",
+            "name": "cpId",
+            "required": true,
+            "schema": {
+              "pattern": "^(confirmed|(0|[1-9][0-9]{0,15})-(before_import|before_bulk|before_restore|daily_first|manual))$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelCheckpointChanges"
+                }
+              }
+            },
+            "description": "성공"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "VALIDATION_FORMAT": {
+                    "value": {
+                      "code": "VALIDATION_FORMAT",
+                      "message": "저장하지 않았습니다. {label} 형식이 맞지 않습니다. 고친 뒤 다시 저장하세요"
+                    }
+                  },
+                  "VALIDATION_MALFORMED": {
+                    "value": {
+                      "code": "VALIDATION_MALFORMED",
+                      "message": "요청을 처리하지 않았습니다. 요청 내용이 올바르지 않습니다. 새로고침한 뒤 다시 시도하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — VALIDATION_FORMAT · VALIDATION_MALFORMED"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "AUTH_REQUIRED": {
+                    "value": {
+                      "code": "AUTH_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 로그인이 필요합니다. 로그인한 뒤 다시 시도하세요"
+                    }
+                  },
+                  "SESSION_EXPIRED": {
+                    "value": {
+                      "code": "SESSION_EXPIRED",
+                      "message": "요청을 처리하지 않았습니다. 세션이 만료됐습니다. 다시 로그인하세요"
+                    }
+                  },
+                  "SESSION_REVOKED": {
+                    "value": {
+                      "code": "SESSION_REVOKED",
+                      "message": "요청을 처리하지 않았습니다. 이 기기의 세션이 로그아웃됐습니다. 다시 로그인하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "FORBIDDEN": {
+                    "value": {
+                      "code": "FORBIDDEN",
+                      "message": "{roles}만 {action}할 수 있습니다"
+                    }
+                  },
+                  "FORBIDDEN_SCOPE": {
+                    "value": {
+                      "code": "FORBIDDEN_SCOPE",
+                      "message": "{action}하지 않았습니다. 담당 범위 밖의 대상입니다. 담당 시스템을 확인하거나 관리자에게 권한을 요청하세요"
+                    }
+                  },
+                  "SESSION_PASSWORD_CHANGE_REQUIRED": {
+                    "value": {
+                      "code": "SESSION_PASSWORD_CHANGE_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 임시 비밀번호로 로그인했습니다. 새 비밀번호를 먼저 정하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN · FORBIDDEN_SCOPE"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "NOT_FOUND": {
+                    "value": {
+                      "code": "NOT_FOUND",
+                      "message": "요청을 처리하지 않았습니다. 찾는 대상이 없습니다 — 삭제됐거나 다른 곳으로 옮겨졌을 수 있습니다. 목록을 새로고침하거나 홈에서 다시 시작하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — NOT_FOUND"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "SERVER_INTERNAL": {
+                    "value": {
+                      "code": "SERVER_INTERNAL",
+                      "message": "요청을 처리하지 못했습니다. 일시적인 오류입니다. 잠시 후 다시 시도하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SERVER_INTERNAL"
+          }
+        },
+        "summary": "그 시점 뒤 항목별 변경자(남이 바꿈 · 이름 — BH-model-520)",
+        "tags": [
+          "model-checkpoints"
+        ],
+        "x-errors": [
+          "AUTH_REQUIRED",
+          "SESSION_EXPIRED",
+          "SESSION_REVOKED",
+          "SESSION_PASSWORD_CHANGE_REQUIRED",
+          "FORBIDDEN",
+          "FORBIDDEN_SCOPE",
+          "VALIDATION_FORMAT",
+          "VALIDATION_MALFORMED",
+          "NOT_FOUND",
+          "SERVER_INTERNAL"
+        ],
+        "x-perm": "model.view"
+      }
+    },
+    "/api/v1/areas/{areaId}/versions/{ver}/checkpoints/{cpId}/restore": {
+      "post": {
+        "description": "권한: model.edit(modeler · biz — scope sys: 담당 시스템 안 업무 영역, 범위 밖 403 FORBIDDEN_SCOPE · 역할 없음 403 FORBIDDEN · 세션 중 권한 바뀜 403 FORBIDDEN_STALE_PERMISSION). Idempotency-Key 필수. 설계 §13.1 309 ~ 316줄: 되돌리기는 과거로 지우는 것이 아니라 앞으로 가는 변경(새 갱신 · 새 묶음)이다. ① 권한 · 버전 상태 재확인(결재 중 409 LOCK_HELD · 확정본 409 CONFLICT_STATE reason confirmed · 고정 중 409 CONFLICT_FROZEN) ② 본문 검사(@neodb/domain checkCheckpointRestoreBody) — pick인데 keys가 비면 400 VALIDATION_REQUIRED_SELECT(‘되돌릴 항목을 고르세요’), all은 keys를 무시하고 빈 목록 허용, 두 모드 상한 20000 ③ collab 내부 RPC 묶음(403b POST /internal/v1/areas/{areaId}/versions/{ver}/batches) 종류 checkpoint_restore, payload = @neodb/domain CheckpointRestorePayload(source = 시점 식별자 — collab이 상태를 DB에서 직접 읽는다) ④ collab이 문서 쓰기 잠금 → 재검사 → before_restore 체크포인트 → 한 Y 트랜잭션으로 고른 항목만 적용(406kc 종속 규칙) → item_changes · change_batches(kind restore, request_key = @neodb/rules checkpointRestoreRequestKey) → 감사(작업본 되돌리기 · 작업본 전체 되돌리기 — @neodb/domain CHECKPOINT_AUDIT_ACTS) → 커밋 → 접속자 모두에게 묶음 알림(전체는 mode all). 동료 편집 보호(§13.1 316줄): baseSeq 뒤 남이 바꾼 항목이 겹치거나 서버가 다시 맞춘 종속 규칙 결과가 keys와 다르면 409 RESTORE_PLAN_CHANGED(detail review · seq — 다시 비교). 멱등 두 경로: 같은 Idempotency-Key 재요청은 공용 멱등 인터셉터(0006)가 첫 응답 본문 그대로 돌려준다(replayed도 첫 값 그대로 · 같은 키 다른 본문 409 CONFLICT_DUPLICATE). 공용 멱등 기록이 없는데 같은 request_key 묶음이 이미 커밋돼 있으면(collab 결과 불명 · 재시도) 새로 쓰지 않고 그 묶음으로 200 replayed true. 적용 0건(비교 결과 같음)은 화면이 막는다. 412는 쓰지 않는다.",
+        "operationId": "modelCheckpointRestore",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "areaId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "model.model_versions.ver",
+            "in": "path",
+            "name": "ver",
+            "required": true,
+            "schema": {
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "시점 id — `<seq>-<kind>`(목록 종류만 — periodic · submit은 404) 또는 `confirmed`(마지막 확정본, 없으면 404)",
+            "in": "path",
+            "name": "cpId",
+            "required": true,
+            "schema": {
+              "pattern": "^(confirmed|(0|[1-9][0-9]{0,15})-(before_import|before_bulk|before_restore|daily_first|manual))$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "같은 되돌리기 재시도를 한 번만 처리하는 키(0006 공용 멱등 + change_batches.request_key = @neodb/rules checkpointRestoreRequestKey)",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckpointRestoreBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheckpointRestoreResult"
+                }
+              }
+            },
+            "description": "되돌림(recovered = request_key로 이미 커밋된 묶음을 찾아 돌려줌 — replayed true)"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "VALIDATION_FORMAT": {
+                    "value": {
+                      "code": "VALIDATION_FORMAT",
+                      "message": "저장하지 않았습니다. {label} 형식이 맞지 않습니다. 고친 뒤 다시 저장하세요"
+                    }
+                  },
+                  "VALIDATION_MALFORMED": {
+                    "value": {
+                      "code": "VALIDATION_MALFORMED",
+                      "message": "요청을 처리하지 않았습니다. 요청 내용이 올바르지 않습니다. 새로고침한 뒤 다시 시도하세요"
+                    }
+                  },
+                  "VALIDATION_REQUIRED_SELECT": {
+                    "value": {
+                      "code": "VALIDATION_REQUIRED_SELECT",
+                      "message": "{label}을(를) 고르세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — VALIDATION_REQUIRED_SELECT · VALIDATION_FORMAT · VALIDATION_MALFORMED"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "AUTH_REQUIRED": {
+                    "value": {
+                      "code": "AUTH_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 로그인이 필요합니다. 로그인한 뒤 다시 시도하세요"
+                    }
+                  },
+                  "SESSION_EXPIRED": {
+                    "value": {
+                      "code": "SESSION_EXPIRED",
+                      "message": "요청을 처리하지 않았습니다. 세션이 만료됐습니다. 다시 로그인하세요"
+                    }
+                  },
+                  "SESSION_REVOKED": {
+                    "value": {
+                      "code": "SESSION_REVOKED",
+                      "message": "요청을 처리하지 않았습니다. 이 기기의 세션이 로그아웃됐습니다. 다시 로그인하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "FORBIDDEN": {
+                    "value": {
+                      "code": "FORBIDDEN",
+                      "message": "{roles}만 {action}할 수 있습니다"
+                    }
+                  },
+                  "FORBIDDEN_SCOPE": {
+                    "value": {
+                      "code": "FORBIDDEN_SCOPE",
+                      "message": "{action}하지 않았습니다. 담당 범위 밖의 대상입니다. 담당 시스템을 확인하거나 관리자에게 권한을 요청하세요"
+                    }
+                  },
+                  "FORBIDDEN_STALE_PERMISSION": {
+                    "value": {
+                      "code": "FORBIDDEN_STALE_PERMISSION",
+                      "message": "권한이 바뀌었습니다 — 새로고침한 뒤 다시 하세요"
+                    }
+                  },
+                  "SESSION_ORIGIN_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ORIGIN_MISMATCH",
+                      "message": "요청을 처리하지 않았습니다. 다른 출처에서 온 요청입니다. NeoDB 화면에서 다시 시도하세요"
+                    }
+                  },
+                  "SESSION_PASSWORD_CHANGE_REQUIRED": {
+                    "value": {
+                      "code": "SESSION_PASSWORD_CHANGE_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 임시 비밀번호로 로그인했습니다. 새 비밀번호를 먼저 정하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "NOT_FOUND": {
+                    "value": {
+                      "code": "NOT_FOUND",
+                      "message": "요청을 처리하지 않았습니다. 찾는 대상이 없습니다 — 삭제됐거나 다른 곳으로 옮겨졌을 수 있습니다. 목록을 새로고침하거나 홈에서 다시 시작하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — NOT_FOUND"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "CONFLICT_DUPLICATE": {
+                    "value": {
+                      "code": "CONFLICT_DUPLICATE",
+                      "message": "등록하지 않았습니다. 같은 {label}이(가) 이미 있습니다. 다른 값을 입력하세요"
+                    }
+                  },
+                  "CONFLICT_FROZEN": {
+                    "value": {
+                      "code": "CONFLICT_FROZEN",
+                      "message": "확정 신청하지 않았습니다. 이 버전의 다른 확정 신청이 처리 중입니다. 잠시 뒤 결재함에서 확인하세요"
+                    }
+                  },
+                  "CONFLICT_STATE": {
+                    "value": {
+                      "code": "CONFLICT_STATE",
+                      "message": "{action}하지 않았습니다. 그사이 상태가 바뀌었습니다. 최신 상태로 다시 불러온 뒤 다시 하세요"
+                    }
+                  },
+                  "LOCK_HELD": {
+                    "value": {
+                      "code": "LOCK_HELD",
+                      "message": "결재 중이라 편집할 수 없습니다 — 회수하거나 결재가 끝난 뒤 편집하세요"
+                    }
+                  },
+                  "RESTORE_PLAN_CHANGED": {
+                    "value": {
+                      "code": "RESTORE_PLAN_CHANGED",
+                      "message": "되돌리지 않았습니다. 그사이 저장본이 바뀌었습니다. 다시 비교한 뒤 되돌리세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/CheckpointRestoreConflict"
+                }
+              }
+            },
+            "description": "오류 — CONFLICT_DUPLICATE · CONFLICT_STATE · CONFLICT_FROZEN · RESTORE_PLAN_CHANGED · LOCK_HELD"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — VALIDATION_MALFORMED"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — VALIDATION_MALFORMED"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "SERVER_AUDIT_FAILED": {
+                    "value": {
+                      "code": "SERVER_AUDIT_FAILED",
+                      "message": "감사 로그를 남기지 못했습니다 — {verb}지 않았습니다(원래대로 되돌렸습니다)"
+                    }
+                  },
+                  "SERVER_INTERNAL": {
+                    "value": {
+                      "code": "SERVER_INTERNAL",
+                      "message": "요청을 처리하지 못했습니다. 일시적인 오류입니다. 잠시 후 다시 시도하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "SERVER_UNAVAILABLE": {
+                    "value": {
+                      "code": "SERVER_UNAVAILABLE",
+                      "message": "요청을 처리하지 못했습니다. DB에 연결하지 못했습니다. 잠시 후 다시 시도하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SERVER_UNAVAILABLE"
+          }
+        },
+        "summary": "시점으로 되돌리기(선택 · 전체) — 앞으로 가는 변경 한 묶음",
+        "tags": [
+          "model-checkpoints"
+        ],
+        "x-errors": [
+          "AUTH_REQUIRED",
+          "SESSION_EXPIRED",
+          "SESSION_REVOKED",
+          "SESSION_PASSWORD_CHANGE_REQUIRED",
+          "SESSION_ORIGIN_MISMATCH",
+          "FORBIDDEN",
+          "FORBIDDEN_SCOPE",
+          "FORBIDDEN_STALE_PERMISSION",
+          "VALIDATION_REQUIRED_SELECT",
+          "VALIDATION_FORMAT",
+          "VALIDATION_MALFORMED",
+          "NOT_FOUND",
+          "CONFLICT_DUPLICATE",
+          "CONFLICT_STATE",
+          "CONFLICT_FROZEN",
+          "RESTORE_PLAN_CHANGED",
+          "LOCK_HELD",
+          "SERVER_INTERNAL",
+          "SERVER_UNAVAILABLE",
+          "SERVER_AUDIT_FAILED"
+        ],
+        "x-perm": "model.edit"
       }
     },
     "/api/v1/areas/{areaId}/versions/{ver}/next": {
