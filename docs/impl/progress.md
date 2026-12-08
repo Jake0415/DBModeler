@@ -1,4 +1,4 @@
-| [D-071](decisions/D-071-p2-g6-fix-waves.md) | G6 보강 실패 행 → 수정 작업 G6F01 ~ 13(화면 폴더 단위) · 합격 시험 = 보강 E2E(커밋 안 함) · 수정 → 보강 순 병합 · model 500 · 501 · 508 P3 | 확인 — 조정자 결정(위임 모드) · 사후 검토 대기 |
+[지시서](specs/T-P2-G6F05.md) |[지시서](specs/T-P2-G6F03.md) || [D-071](decisions/D-071-p2-g6-fix-waves.md) | G6 보강 실패 행 → 수정 작업 G6F01 ~ 13(화면 폴더 단위) · 합격 시험 = 보강 E2E(커밋 안 함) · 수정 → 보강 순 병합 · model 500 · 501 · 508 P3 | 확인 — 조정자 결정(위임 모드) · 사후 검토 대기 |
 # NeoDB 구현 진행 기록
 
 > 조정자가 갱신한다. 규칙: [00-orchestration-plan.md](00-orchestration-plan.md). 오케스트레이션이 멈추면 이 파일에서 이어 간다.
@@ -297,11 +297,11 @@
 | T-P2-G6B15 | P2 끝 관문 보강 — DDL 출력 · 로그인 동작 · 목업 상태(MS) 활성화 동작 E2E(44행) | P2 | QA | L2 | 병합 대기 | D-069 | claude-opus-5-5 · medium | [지시서](specs/T-P2-G6B15.md) · task_49333b58da22 · ctx_29bd669a0b2f · worktree t-p2-g6b15(5280fbd) · 처음 끝 7934495 · DDL · 로그인 E2E 12 통과 · MS 27(통과 8 · 실패 19 대부분 시험 데이터) · 재검토 6 · 장부 반영 · F-679 · 리뷰 Sol medium: 높음 10 — 01 ~ 06 채택 · 07 ~ 10(MS 생성 파일) MS 준비 작업으로 이관 · 수정 1 배정 ctx_7a4c4cee3f75 · 수정 1 끝 1337463 · 01 ~ 06 고침 · ddl-ms 통과 10 · 실패 3(026 · 027 · login-018 구현 차이) · 장부 반영 · 조정자 diff 확인(재리뷰 없음) |
 | T-P2-G6B16 | P2 끝 관문 보강 — 요구 · 화면 · 패널 행(MD · PN · SC · ST · LG · R · PH · DG · MO · OUT · RP · UIR) 동작 E2E(80행) | P2 | QA | L2 | 진행 | D-069 | claude-opus-5-5 · medium | [지시서](specs/T-P2-G6B16.md) · task_60f417c8f61d · ctx_c7ce3c6a8d8a · worktree t-p2-g6b16(3c7859a) |
 | T-P2-G6B17 | P2 끝 관문 보강 — 공동 편집(collab) 면 권한 감사(F-391, 원래 심각도 높음) | P2 | 권한 감사 | L3 | 병합 | D-069 | claude-opus-5-5 · medium | [지시서](specs/T-P2-G6B17.md) · task_834ff91c041e · ctx_f71e36a938f9 · worktree t-p2-g6b17(815df0d) · worker_done 5a07a67 — collab-permissions 28/28 · permissions 29/29 · 불일치 0 · 미실행 0 → 리뷰 sol medium · 리뷰 sol medium 높음 6 → 01 ~ 05 채택 · 06 기각(승인된 e2e:db:reset) → 수정 1 ctx_75aee23fa49c · 수정 1 6d1d7ef 조정자 확인(serial 없음 · 고정 대기 없음 · 오류 코드 정확 단언) · collab 30/30 · permissions 29/29 · e2e만 → G4 없음 |
-| T-P2-G6F01 | P2 G6 수정 — 모델 캔버스 · 관계(노드 pointer-events · 배타 관계 · 관계선 · 보기 전환 · 메모 · 범례) | P2 | FE | L3 | 대기 | D-071 | claude-opus-5-5 · medium | [지시서](specs/T-P2-G6F01.md) |
-| T-P2-G6F02 | P2 G6 수정 — 모델 검증 · 확정(표준 판정 연결 · ‘막음’ · 확정 신청 aria-disabled · 검증 패널) | P2 | FE | L3 | 대기 | D-071 | claude-opus-5-5 · medium | [지시서](specs/T-P2-G6F02.md) |
-| T-P2-G6F03 | P2 G6 수정 — 사전(검사 문맥 202b · 바구니 · 초안 · 담기 문구 · 적용 범위) | P2 | FE | L3 | 대기 | D-071 | claude-opus-5-5 · medium | 지시서 작성 전 |
-| T-P2-G6F04 | P2 G6 수정 — 직접 등록(표 숨김 CSS · 키보드 · 열 · 검사 · 고치기 방식) | P2 | FE | L3 | 대기 | D-071 | claude-opus-5-5 · medium | [지시서](specs/T-P2-G6F04.md) |
-| T-P2-G6F05 | P2 G6 수정 — 결재함(검사 결과 포트 · 의견 · 실행 취소 · 자기 승인 흐림 · 알림) | P2 | FE | L3 | 대기 | D-071 | claude-opus-5-5 · medium | 지시서 작성 전 |
+| T-P2-G6F01 | P2 G6 수정 — 모델 캔버스 · 관계(노드 pointer-events · 배타 관계 · 관계선 · 보기 전환 · 메모 · 범례) | P2 | FE | L3 | 진행 | D-071 | claude-opus-5-5 · medium | [지시서](specs/T-P2-G6F01.md) · task_92ff61ccb5e2 · ctx_fc077c333b2e · worktree t-p2-g6f01(54862e0) |
+| T-P2-G6F02 | P2 G6 수정 — 모델 검증 · 확정(표준 판정 연결 · ‘막음’ · 확정 신청 aria-disabled · 검증 패널) | P2 | FE | L3 | 진행 | D-071 | claude-opus-5-5 · medium | [지시서](specs/T-P2-G6F02.md) · task_922a7aadfd64 · ctx_30cd6670ea68 · worktree t-p2-g6f02(54862e0) |
+| T-P2-G6F03 | P2 G6 수정 — 사전(검사 문맥 202b · 바구니 · 초안 · 담기 문구 · 적용 범위) | P2 | FE | L3 | 대기 | D-071 | claude-opus-5-5 · medium | [지시서](specs/T-P2-G6F03.md) |
+| T-P2-G6F04 | P2 G6 수정 — 직접 등록(표 숨김 CSS · 키보드 · 열 · 검사 · 고치기 방식) | P2 | FE | L3 | 진행 | D-071 | claude-opus-5-5 · medium | [지시서](specs/T-P2-G6F04.md) · task_c778466615d4 · ctx_07c1d6881a27 · worktree t-p2-g6f04(54862e0) |
+| T-P2-G6F05 | P2 G6 수정 — 결재함(검사 결과 포트 · 의견 · 실행 취소 · 자기 승인 흐림 · 알림) | P2 | FE | L3 | 대기 | D-071 | claude-opus-5-5 · medium | [지시서](specs/T-P2-G6F05.md) |
 | T-P2-G6F06 | P2 G6 수정 — 표준 맞추기 · 엑셀 가져오기(G6B14 행) | P2 | FE | L3 | 대기 | D-071 | claude-opus-5-5 · medium | 지시서 작성 전 |
 | T-P2-G6F07 | P2 G6 수정 — 시스템 · DDL · 기본 영역/시스템(G6B12 · G6B15 FE 행) | P2 | FE | L2 | 대기 | D-071 | claude-opus-5-5 · medium | 지시서 작성 전 |
 | T-P2-G6F08 | P2 G6 수정 — 모델 속성 표 · 상세 · 표 보기 · 사전 탭 | P2 | FE | L3 | 대기 | D-071 | claude-opus-5-5 · medium | 지시서 작성 전 |
