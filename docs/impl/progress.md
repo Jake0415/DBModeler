@@ -198,7 +198,7 @@
 | T-P2-302c | 엑셀 가져오기 새 영역 설명(BH-import-excel-068 — 304 발견) | P2 | BE | L1 | 병합됨 | 416af6a · G4 build · tc · lint · vitest 3862 · integ 499 · 리뷰 통과(F-465) | claude-opus-5-5 · medium | [지시서](specs/T-P2-302c.md) |
 | T-P2-304 | 시나리오 S-15 엑셀 정의서 가져오기(역할 시나리오) | P2 | 역할 시나리오 QA | L2 | 병합됨 | d220a96 · S-15 12/12 · G4 build · tc · lint · vitest(불안정 2건 F-447 — 단독 68/68) · F-457(602 뒤) | claude-opus-5-5 · medium | [지시서](specs/T-P2-304.md) |
 | T-P2-702 | outputs BE — DDL · 테이블 정의서(worker) · 준수율 · 내려받기 감사 | P2 | BE | L3 | 병합됨 | 25fbd65 + e8c67a4(G4 NamingTemplateRef 수정) · G4 통과(불안정 F-447 · F-111 단독 재실행 통과, F-479) | claude-opus-5-5 · medium | [지시서](specs/T-P2-702.md) |
-| T-P2-703b | 703 화면 임시 손 타입 · 가짜 서버를 실제 계약 타입으로(F-433 · F-442 · F-446) | P2 | FE | L1 | 진행 중 | opus medium 시작 | claude-opus-5-5 · medium | [지시서](specs/T-P2-703b.md) |
+| T-P2-703b | 703 화면 임시 손 타입 · 가짜 서버를 실제 계약 타입으로(F-433 · F-442 · F-446) | P2 | FE | L1 | 리뷰 중 | 구현 완료(3커밋 · 81 통과) · sol medium 리뷰 | claude-opus-5-5 · medium | [지시서](specs/T-P2-703b.md) |
 | T-P2-605a | 업무 검토 계약 — iam.user_areas · act attach_final · biz_unassigned(F-438) | P2 | 계약 | L2 | 병합됨 | 8af6fe7 · G4 통과(vitest 3959 · 통합 508 · api:check) | claude-opus-5-5 · medium | [지시서](specs/T-P2-605a.md) |
 | T-P2-605 | 업무 검토 단계 BE + FE · 모델 문서 부수 효과 포트 | P2 | BE + FE | L3 | 수정 중 | 리뷰 sol medium 치명 1 · 높음 2(시드 감사 · 시드 대상 DB 검사 · 지운 영역 회수) → 수정 1 opus medium · 중간 2 → F-486 · 487 | claude-opus-5-5 · medium | [지시서](specs/T-P2-605.md) |
 | T-P2-602a | modelCheck · stdJudge · check_ver · F-379 · collab RPC 상수 + 603 계약 공백(F-455) | P2 | 계약 | L3 | 병합 중 | 재리뷰 1 통과 · 0a60125 병합 · G4(통합 · api:check) 실행 중 | claude-opus-5-5 · medium | [지시서](specs/T-P2-602a.md) |

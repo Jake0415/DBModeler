@@ -492,5 +492,6 @@
 | F-485 | T-P2-602a 리뷰 TP2602a-04 | 2026-12-08 | 중간 | packages/api-client/contract/fragments/model-versions.openapi.json:473 | 422 응답 detail이 자유 형식 ApiError — ModelCheckBlockedDetail이 응답 스키마에 연결 안 됨 | 422 detail을 ModelCheckBlockedDetail로 연결 · 참조 시험 | 602a2 | 열림 |
 | F-486 | T-P2-605 리뷰 TP2605-04 | 2026-12-08 | 중간 | apps/web/src/pages/approvals/apprRules.ts:331 | 업무 검토에서 반려 · 회수하면 결재함 미니 스테퍼가 DA 승인까지 ‘진행 안 함’ · 중단 단계 낭독 생략(목업 app.js:2662 docSteps는 앞 단계 완료 · 멈춘 위치 · ‘4단계 중 3단계’) | 목록 요약에 완료 · 중단 단계 정보 추가(계약) 후 기대값 목업대로 | 602a2(계약 칸) · 606 | 열림 |
 | F-487 | T-P2-605 리뷰 TP2605-05 | 2026-12-08 | 중간 | scripts/e2e-seed-user-areas.mjs:27 | 쉼표만 넣은 --area도 빈 목록 → 모든 할당 삭제, 중복 플래그는 마지막 값으로 덮음 | 명시적 빈 문자열만 전체 해제 허용, 빈 CSV 항목 · 중복 플래그 거부 | 606 | 열림 |
+| F-488 | T-P2-703b 작업자 보고 | 2026-12-08 | 낮음 | apps/web/src/pages/ddl/ReasonDialog.tsx · DdlPage.tsx | 목업에 없는 새 문구 2개: 사유 창 안내 앞 ‘개인정보 컬럼 N개가 들어 있습니다 — ’, 조회 실패 중 버튼 툴팁 ‘새 미리보기를 받지 못했습니다 — 다시 시도하세요’ | UX가 목업에 반영할지 판정(반영 안 하면 문구 제거) | 704 UX 비교 | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
