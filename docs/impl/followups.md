@@ -559,5 +559,7 @@
 | F-552 | T-P2-602c 수정 3 | 2026-12-08 | 중간 | apps/collab/src/send-gate.ts | 보내는 순간 문을 Connection 인스턴스 send 바꿔 끼우기로 걸음 — Hocuspocus 4.9.0 내부 구조(생성자가 addConnection 뒤 send)에 기댐. 올릴 때 다시 확인 · 계약 시험으로 고정 | Hocuspocus 올릴 때 |
 | F-553 | T-P2-602c 재리뷰 3 TP2602c-R3-01 | 2026-12-08 | 중간 | apps/collab/src/send-gate.ts:47 · server.ts:493 | 보내는 문이 Stateless(5) 방송을 내용 검사에서 빼먹음(BroadcastStateless(6)만 검사) — fixed 방송이 관계 id를 담으므로 숨긴 연결에 id가 나갈 수 있음. 내용 방송을 호출 지점에서 표시해 같은 문 적용 · 실제 방송 경로 시험 | 602m(다음 collab 작업)에서 함께 |
 | F-554 | T-P2-602c 재리뷰 3 TP2602c-R3-02 | 2026-12-08 | 중간 | apps/collab/src/freeze/service.ts:140 | 이전 인스턴스 타이머가 넣은 재시도가 교체된 인스턴스에서 실행될 수 있음 — 예약 당시 인스턴스를 넘기고 실행 때 비교 | 602m 또는 406kc |
+| F-555 | T-P2-406w 리뷰 TP2406w-07 | 2026-12-08 | 중간 | apps/web/src/pages/model/collab/session.ts:482 | [다시 시도]가 소켓 close 이벤트 전에 connect()를 불러 백오프까지 지연 — 종료 확인 뒤 즉시 한 번 연결 · 비동기 종료 순서 시험 | 406r |
+| F-556 | T-P2-406w 리뷰 TP2406w-08 | 2026-12-08 | 중간 | apps/web/src/pages/model/collab/session.ts:176 | 활동 요청 SESSION_REVOKED는 로그인 이동, WS session-revoked는 회수 잠금 — 같은 세션 종료 경로로 | 406r |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
