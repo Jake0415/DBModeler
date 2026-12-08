@@ -32,6 +32,8 @@ export interface JudgeRead {
   input: JudgeInput;
   /** 이 작업의 판정 규칙 판(기준에 들어간다) */
   rulesVer: number;
+  /** 같은 스냅샷에서 읽은 사전 신청 워터마크(dictApprMark) — 쓰기 때 앞섰으면 머리를 stale로 남긴다(TP2502-R1-01) */
+  apprMark: number;
 }
 
 /** 읽는 도중 실패해도 실패 표시를 할 수 있게 원본 · 세대를 먼저 담는다 */
@@ -84,8 +86,9 @@ export async function readJudge(db: Db, d: JudgeBuildData, part: Partial = { sta
     } catch (e) {
       throw new JudgeInputError(`판정 입력(사전 · 정책)을 읽지 못했습니다: ${errText(e)}`);
     }
+    const apprMark = await dictApprMark(tx);
     part.stage = 'build';
-    return { source, gens, head, mode, items, input, rulesVer };
+    return { source, gens, head, mode, items, input, rulesVer, apprMark };
   }, { isolationLevel: 'repeatable read', accessMode: 'read only' });
 }
 
@@ -100,12 +103,25 @@ export function computeJudge(r: JudgeRead): JudgeComputed {
 
 export const basisOf = (s: Pick<JudgeSource, 'srcKind' | 'srcSeq' | 'snapHash'>, gens: JudgeGensNow, rulesVer: number = JUDGE_RULES_VER): JudgeBasisInput => ({ srcKind: s.srcKind, srcSeq: s.srcSeq, snapHash: s.snapHash, gens, rulesVer });
 
-export interface JudgeWriteOutcome { mode: JudgeBuildMode; written: number; skipped: number; headMoved: boolean }
+/**
+ * 사전 신청 워터마크 — 사전 문서 rev 합 + 문서 수. 사전 신청 전이(등록 = 새 문서 rev 1 · 승인 · 반려 · 항목 반려 · 회수 = rev + 1 — apps/api approvals.service)마다
+ * 반드시 커지고(줄지 않음), 커밋 순서와 상관없이 읽은 스냅샷 뒤에 커밋된 전이가 하나라도 있으면 지금 값이 더 크다.
+ * 열린 신청 · 연결 신청 문서 단계는 세대 트리거(0013)가 보지 않으므로, 짓기가 입력을 읽은 뒤 들어온 전이를 이 값으로 알아챈다(TP2502-R1-01).
+ */
+export async function dictApprMark(db: Db | DbTx): Promise<number> {
+  const [r] = rowsOf<{ w: string }>(await db.execute(sql`select coalesce(sum(rev), 0) + count(*) as w from appr.documents where type = 'dict'`));
+  return Number(r?.w ?? 0);
+}
+
+/** staleAfter = 썼지만 입력을 읽은 뒤 사전 신청 전이가 있어 머리를 stale로 남김(다음 훑기가 full로 다시 짓는다) */
+export interface JudgeWriteOutcome { mode: JudgeBuildMode; written: number; skipped: number; headMoved: boolean; staleAfter: boolean }
 
 /**
  * ③ 쓰기 — READ COMMITTED 트랜잭션 하나.
  * full: writeJudgeRows full(머리 fresh · counts · 행 · 색인 · 묘비 갈아 끼움). 더 새 결과가 있거나 유효 원본이 아니면 skipped.
  * items: 영향 항목만 넘기고, 모델에 더는 없는 항목은 removeItemIds → 다 쓴 뒤 markJudgeHead(fresh · 전체 행 counts · built).
+ * 사전 신청 전이 확인(TP2502-R1-01): 머리를 쓴 뒤(머리 행 FOR UPDATE를 쥔 채) 워터마크를 다시 읽어 읽기 때보다 크면 같은 기준으로 markJudgeHead(stale) —
+ * 결과는 남기되 fresh로 두지 않는다. 확인 뒤 커밋 전에 들어온 전이는 appr.notify 처리기가 머리 잠금을 기다렸다가 fresh를 보고 stale로 표시한다(notify.ts).
  */
 export async function writeJudge(db: Db, r: JudgeRead, c: JudgeComputed): Promise<JudgeWriteOutcome> {
   const basis = basisOf(r.source, r.gens, r.rulesVer);
@@ -116,14 +132,14 @@ export async function writeJudge(db: Db, r: JudgeRead, c: JudgeComputed): Promis
       // full이 건너뛰어졌으면(오래된 작업) 나머지도 쓰지 않는다.
       const [first, ...rest] = chunkRows(c.rows, c.refs);
       const w = await writeJudgeRows(tx, head, first!.rows, first!.refs, 'full');
-      if (!w.headMoved) return { mode: 'full' as const, written: 0, skipped: c.rows.attrs.length + c.rows.entities.length, headMoved: false };
+      if (!w.headMoved) return { mode: 'full' as const, written: 0, skipped: c.rows.attrs.length + c.rows.entities.length, headMoved: false, staleAfter: false };
       let written = w.written, skipped = w.skipped;
       for (const ch of rest) {
         const x = await writeJudgeRows(tx, head, ch.rows, ch.refs, 'items');
         written += x.written;
         skipped += x.skipped;
       }
-      return { mode: 'full' as const, written, skipped, headMoved: true };
+      return { mode: 'full' as const, written, skipped, headMoved: true, staleAfter: await staleIfApprMoved(tx, r, basis) };
     }
     const ids = new Set(r.items);
     const sel: ProjectedRows = { attrs: c.rows.attrs.filter((x) => ids.has(x.itemId)), entities: c.rows.entities.filter((x) => ids.has(x.itemId)) };
@@ -137,8 +153,14 @@ export async function writeJudge(db: Db, r: JudgeRead, c: JudgeComputed): Promis
       skipped += x.skipped;
     }
     const moved = await markJudgeHead(tx, r.source.areaId, r.source.ver, { basis, state: 'fresh', counts: c.counts, built: true });
-    return { mode: 'items' as const, written, skipped, headMoved: moved };
+    return { mode: 'items' as const, written, skipped, headMoved: moved, staleAfter: moved ? await staleIfApprMoved(tx, r, basis) : false };
   });
+}
+
+/** 머리를 잡은 쓰기 트랜잭션 안에서 워터마크가 앞섰으면 같은 기준으로 stale(상태만) — 표시했으면 true */
+async function staleIfApprMoved(tx: DbTx, r: JudgeRead, basis: JudgeBasisInput): Promise<boolean> {
+  if ((await dictApprMark(tx)) <= r.apprMark) return false;
+  return markJudgeHead(tx, r.source.areaId, r.source.ver, { basis, state: 'stale' });
 }
 
 /**

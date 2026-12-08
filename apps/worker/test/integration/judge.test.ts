@@ -209,7 +209,7 @@ describe('[ARCH-13.3] 판정 투영 worker', () => {
     const w1 = await writeJudge(app.db, neu!, computeJudge(neu!));
     expect(w1.headMoved).toBe(true);
     const w2 = await writeJudge(app.db, old!, computeJudge(old!));
-    expect(w2).toEqual({ mode: 'full', written: 0, skipped: 1 + 1, headMoved: false });
+    expect(w2).toEqual({ mode: 'full', written: 0, skipped: 1 + 1, headMoved: false, staleAfter: false });
     expect(Number((await head(a))!.dict_gen)).toBe(neu!.gens.dict);
     expect((await attrRows(a)).s1!.code).toBe('T-COMB');
   });
