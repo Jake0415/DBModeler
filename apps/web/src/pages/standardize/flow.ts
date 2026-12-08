@@ -9,7 +9,8 @@
  * 역할 · 잠금 재확인은 서버가 한다(미리보기 · 적용이 403 · 409로 답함) — 화면은 실패를 받아 알림 + 조회 전용으로 바꾼다.
  *
  * 불변식(수정 3 — 상태를 고치는 곳을 한 곳으로):
- * - ‘요청은 보낼 때의 입력으로’(TP2504-01): 미리보기 · 신청 · 적용을 보내기 직전마다 deps.stale(보낼 picks)로 화면의 지금 입력과 대조 — 다르면 보내지 않고 stale.
+ * - ‘흐름 행 고정’(T-P2-504r — pin.ts): input.picks는 흐름 시작 때 잡은 행 전체의 깊은 사본에서 만든 것이고 보내는 본문은 언제나 여기서 만든다.
+ *   미리보기 · 신청 · 적용을 보내기 직전마다 deps.check(사본 ↔ 최신 목록 · 지금 입력 깊은 비교)를 지난다 — 바뀌면 stale, 판정 생성 중이면 hold.
  *   (예외: 결과 불명 재시도는 TP2504-04대로 보관한 본문 · 키 그대로)
  * - ‘빠진 행은 사유가 보인다’(TP2504-03): 모든 미리보기는 seedReview(사라짐 → 재검토 gone, 건너뜀 → skips)를 지나고, 완료(done)에는 excludedOf(빠진 행 + 사유)를 싣는다.
  * - ‘확인은 칸 단위’(TP2504-05): 재검토 칸은 putChanged 하나로만 올리고, 확인은 (행, 칸) → 그 칸 서명. 칸 값이 또 바뀌면 그 칸만 미확인. 적용은 isConfirmed(모든 칸 확인) 행만.
@@ -18,17 +19,18 @@
 import type { ApprovalCreate } from '@neodb/api-client';
 import type { StdAlignItemKind, StdAlignValues } from '@neodb/domain';
 import type { PortResult, StdAlignApplyPick, StdAlignPick, StdAlignPreview, StdAlignResult, JudgeBasis } from './port';
-import { isRequest, staleInputs, termRequestItems, wasDiff } from './rules';
+import { isRequest, termRequestItems, wasDiff } from './rules';
 
 export interface FlowDeps {
   preview(picks: StdAlignPick[]): Promise<PortResult<StdAlignPreview>>;
   apply(basis: JudgeBasis, picks: StdAlignApplyPick[], key: string): Promise<PortResult<StdAlignResult>>;
   request(body: ApprovalCreate, key: string): Promise<PortResult<{ id: string }>>;
-  /** 보내기 직전 — 이 picks가 화면의 지금 입력과 다른 행 id(없으면 []) — TP2504-01 */
-  stale?(picks: readonly StdAlignPick[]): string[];
-  /** 보내기 직전 — 최신 행 목록 + 지금 입력으로 만든 요청(requestPicks 결과). 없으면 input.picks로 만든다 */
-  build?(): RequestPicks;
+  /** 보내기 직전마다 — 흐름 행 고정 규칙의 문(pin.ts pinGate: 사라진 행은 재검토 gone으로 올림). 통과면 null. 없으면 늘 통과 */
+  check?(): FlowGate;
 }
+
+/** 보내기 직전 문의 답 — stale = 사본과 달라진 행(보내지 않음 · 다시 고르기), hold = 판정 생성 중(보류 — 삭제로 기록하지 않음), null = 통과 */
+export type FlowGate = { kind: 'stale'; ids: string[] } | { kind: 'hold' } | null;
 
 export type ReviewFields = Partial<Record<keyof StdAlignValues, { before: unknown; after: unknown }>>;
 export interface ReviewEntry {
@@ -73,6 +75,8 @@ export type FlowOutcome =
   | { kind: 'done'; result: StdAlignResult; kept: number; confirmed: number; requested: number; docId: string | null; excluded: Excluded[] }
   /** 보내기 직전 입력이 보낼 본문과 달라 보내지 않음 — 그 행은 다시 고르기(TP2504-01) */
   | { kind: 'stale'; ids: string[] }
+  /** 목록이 판정 생성 중(building)이라 보내지 않음 — 행을 삭제로 기록하지 않는다(R5-04) */
+  | { kind: 'hold' }
   | { kind: 'review'; fresh: number; preview: StdAlignPreview }
   /** 신청 전 최신 미리보기에서 새로 건너뛴(skip) 신청 행 — 신청하지 않고 멈춤(적용 창이 사유를 보인다 — TP2504-03) */
   | { kind: 'skip'; n: number; preview: StdAlignPreview }
@@ -81,7 +85,8 @@ export type FlowOutcome =
   | { kind: 'invalid'; blank: number; noDom: string[] }
   | { kind: 'fail'; stage: 'request' | 'preview' | 'apply'; status: number; error: Fail['error']; retry: boolean };
 
-const sigOf = (v: unknown): string => JSON.stringify(v, (_k, x: unknown) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.keys(x).sort().map((k) => [k, (x as Record<string, unknown>)[k]])) : x));
+/** 키 순서와 무관한 값 서명(깊은 비교용) */
+export const sigOf = (v: unknown): string => JSON.stringify(v, (_k, x: unknown) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.keys(x).sort().map((k) => [k, (x as Record<string, unknown>)[k]])) : x));
 
 /** 사라진 대상을 재검토(gone)에 올린다 — 확인할 수 없고 보내지도 않는다(TP2504-R2-01 목록에서 사라진 행도 여기로) */
 export function markGone(st: FlowState, items: ReadonlyArray<{ itemId: string; kind: StdAlignItemKind }>): void {
@@ -199,25 +204,6 @@ const isGone = (st: FlowState, id: string): boolean => st.review.get(id)?.why ==
 /** 사라진 대상(재검토 gone)을 뺀 picks — 보내는 모든 경로(창 열기 미리보기 · 적용 순서 · 기준 바뀜 자동 재미리보기)가 이 함수를 지난다(TP2504-R2-01) */
 export const livePicks = <T extends { itemId: string }>(st: FlowState, picks: readonly T[]): T[] => picks.filter((p) => !isGone(st, p.itemId));
 
-/** 보낼 요청 — picks(사라진 행 뺌) · 0건이면 empty(보내지 않음 — 계약 StdAlignPreviewRequest minItems 1) · 뺀 행과 까닭 */
-export interface RequestPicks {
-  picks: StdAlignPick[];
-  empty: boolean;
-  dropped: Excluded[];
-}
-
-/**
- * 요청을 만드는 유일한 곳(수정 5 — TP2504-01 · R2-01 · R4-01). all = 보내기 직전에 최신 행 목록 + 지금 입력에서 만든 picks, gone = 최신 목록에 없는 행.
- * 목록에서 사라진 행은 재검토(gone)에 올리고, 미리보기에서 gone으로 확인된 행과 함께 뺀다(livePicks). 남은 행이 0건이면 empty.
- * 화면의 처음 미리보기 · 기준 바뀜 자동 재미리보기, flow의 신청 전 미리보기 · 신청 · 신청 후 재미리보기 · 적용이 모두 이 함수를 지난다.
- */
-export function requestPicks(st: FlowState, all: readonly StdAlignPick[], gone: ReadonlyArray<{ itemId: string; kind: StdAlignItemKind }>): RequestPicks {
-  markGone(st, gone.filter((x) => !isGone(st, x.itemId)));
-  const picks = livePicks(st, all);
-  const keep = new Set(picks.map((p) => p.itemId));
-  const dropped = all.filter((p) => !keep.has(p.itemId)).map((p) => ({ itemId: p.itemId, kind: p.kind, why: 'gone' }));
-  return { picks, empty: !picks.length, dropped };
-}
 const failOf = (stage: 'request' | 'preview' | 'apply', r: Fail): FlowOutcome => ({ kind: 'fail', stage, status: r.status, error: r.error, retry: r.status === 0 || r.status >= 500 });
 const reqRow = (p: StdAlignPick) => ({ kind: p.kind, name: p.proposal?.name ?? '', phys: p.proposal?.phys ?? '', domainId: p.proposal?.domainId ?? null });
 const inProgress = (r: Fail) => r.status === 409 && r.error.code === 'CONFLICT_DUPLICATE' && (r.error.detail as { reason?: unknown } | undefined)?.reason === 'idempotency_in_progress';
@@ -261,14 +247,14 @@ export async function runApply(
     return afterApply(st, r, p.preview ?? input.first, input.picks, p.picks, confirmed);
   }
   /**
-   * 보내기 직전마다 요청을 다시 만든다(보관한 picks · 처음 만든 live를 다시 쓰지 않음 — TP2504-R2-01). 최신 입력(deps.build → requestPicks)이
-   * 시작 때 입력(input.picks)과 다르거나 화면의 지금 입력과 다르면(deps.stale) stale, 남은 행이 0건이면 nothing(TP2504-R4-01).
+   * 보내기 직전마다 지나는 문(흐름 행 고정 규칙 — T-P2-504r): deps.check가 고정 사본과 최신 목록 · 지금 입력을 깊은 비교한다(사라진 행은 재검토 gone).
+   * 바뀌었으면 stale, 판정 생성 중이면 hold. 보낼 picks는 언제나 input.picks(고정 사본에서 만든 것)에서 사라진 행만 뺀 것(livePicks), 0건이면 nothing(TP2504-R4-01).
    */
-  const rebuild = (): StdAlignPick[] | FlowOutcome => {
-    const cur = deps.build ? deps.build() : requestPicks(st, input.picks, []);
-    if (cur.empty) return { kind: 'nothing', kept: input.picks.length };
-    const ids = [...new Set([...staleInputs(livePicks(st, input.picks), cur.picks, true), ...(deps.stale?.(cur.picks) ?? [])])];
-    return ids.length ? { kind: 'stale', ids } : cur.picks;
+  const gate = (): StdAlignPick[] | FlowOutcome => {
+    const g = deps.check?.() ?? null;
+    if (g) return g;
+    const live = livePicks(st, input.picks);
+    return live.length ? live : { kind: 'nothing', kept: input.picks.length };
   };
   const out = (x: StdAlignPick[] | FlowOutcome): x is FlowOutcome => !Array.isArray(x);
   // 사라진 대상(미리보기 gone · 목록에서 사라짐)은 보내지 않는다 — 재검토로 남고 완료 결과에 사유로 보인다
@@ -279,7 +265,7 @@ export async function runApply(
     const chk = termRequestItems(reqs.map(reqRow));
     if (chk.blank || chk.noDom.length) return { kind: 'invalid', blank: chk.blank, noDom: chk.noDom };
     // ① 신청 전 최신 미리보기로 대상 확인
-    const live = rebuild();
+    const live = gate();
     if (out(live)) return live;
     const pre = await deps.preview(live);
     if (!pre.ok) return failOf('preview', pre);
@@ -290,8 +276,8 @@ export async function runApply(
     const firstSkip = new Map(input.first.changes.map((c) => [c.itemId, c.skip] as const));
     const newSkip = reqs.filter((p) => { const c = pre.data.changes.find((x) => x.itemId === p.itemId); return !!c?.skip && c.skip !== 'gone' && firstSkip.get(p.itemId) !== c.skip; });
     if (newSkip.length) return { kind: 'skip', n: newSkip.length, preview: pre.data };
-    // ② 남은 신청 행만 접수 — 접수 직전에 다시 만든 요청에서 고른다
-    const now = rebuild();
+    // ② 남은 신청 행만 접수 — 접수 직전 문을 지난 사본 picks에서 고른다(R5-02: 미리보기 대기 중 제안이 바뀌었으면 문이 멈춤)
+    const now = gate();
     if (out(now)) return now;
     const send = now.filter((p) => isRequest(p.action) && !st.docs.has(p.itemId) && included(st, p.itemId) && !skipped.has(p.itemId));
     if (send.length) {
@@ -306,8 +292,8 @@ export async function runApply(
       st.requested += items.length;
     }
   }
-  // ③ 신청 행 → wait_term(접수한 행만 — 신청하지 않은 신청 행은 이번 적용에서 뺀다). 신청 전 미리보기에서 gone으로 확인된 행은 rebuild가 뺀다(TP2504-R2-01)
-  const live = rebuild();
+  // ③ 신청 행 → wait_term(접수한 행만 — 신청하지 않은 신청 행은 이번 적용에서 뺀다). 신청 전 미리보기에서 gone으로 확인된 행은 gate(livePicks)가 뺀다(TP2504-R2-01)
+  const live = gate();
   if (out(live)) return live;
   const picks = live.flatMap((p): StdAlignPick[] => {
     if (!isRequest(p.action)) return [p];
@@ -320,18 +306,17 @@ export async function runApply(
   const pv = pr.data;
   const fresh = compare(st, input.first, pv);
   if (fresh) return { kind: 'review', fresh, preview: pv };
-  // ④ 적용
+  // ④ 적용 — 보내기 직전 마지막 문(R5-03: 재미리보기 대기 중 행이 바뀌었으면 멈춤). 본문은 ③에서 사본으로 만든 picks + 최신 미리보기 was
+  const last = gate();
+  if (out(last)) return last;
   const byId = new Map(picks.map((p) => [p.itemId, p]));
-  const go = pv.changes.filter((c) => !c.skip && included(st, c.itemId));
+  const go = pv.changes.filter((c) => !c.skip && byId.has(c.itemId) && included(st, c.itemId));
   const kept = input.picks.length - go.length;
   if (!go.length) return { kind: 'nothing', kept };
   const applyPicks: StdAlignApplyPick[] = go.map((c) => ({ ...byId.get(c.itemId)!, was: c.was }));
   const sig = sigOf({ basis: pv.basis, picks: applyPicks });
   const key = st.keys.get(sig) ?? input.newKey();
   st.keys.set(sig, key);
-  // 적용 직전에도 다시 만들어 대조 — 재미리보기를 기다리는 사이 입력 · 목록이 바뀌었으면 보내지 않는다
-  const last = rebuild();
-  if (out(last)) return last;
   const r = await sendApply(deps, st, pv.basis, applyPicks, key, pv);
   const confirmed = go.filter((c) => st.review.get(c.itemId)?.why === 'changed').length;
   return afterApply(st, r, pv, input.picks, applyPicks, confirmed);

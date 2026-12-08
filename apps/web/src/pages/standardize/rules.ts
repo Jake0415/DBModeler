@@ -197,37 +197,8 @@ export function emptyText(ex: ReadonlyArray<{ label: string; why: string }>): st
   return `보낼 행이 없어 미리보기를 보내지 않았습니다 — 빠진 행 ${ex.length}건: ${ex.map(excludedText).join(', ')}`;
 }
 
-/** 요청 한 행의 사용자 입력 — 처리 방법 · 고른 용어 · 사유 · 신청 문서(TP2504-01) */
-export interface PickInput {
-  itemId: string;
-  action: StdAlignAction;
-  termId?: string;
-  why?: string;
-  docId?: string;
-}
-
-/**
- * 불변식 ‘요청은 보낼 때의 입력으로’의 대조(TP2504-01) — was(보낼 · 고른 때의 입력) 행마다 now(지금 입력)와 처리 방법 · 고른 용어 · 사유 · 신청 문서를
- * 비교해 다른 행 id. exact면 고른 행 모임도 같아야 한다(새로 고른 행 · 뺀 행). 적용 순서가 신청 행을 wait_term(+ 접수 문서)으로 바꾼 것은 같은 입력으로 본다.
- */
-export function staleInputs(was: readonly PickInput[], now: readonly PickInput[], exact: boolean): string[] {
-  const cur = new Map(now.map((p) => [p.itemId, p]));
-  const bad = new Set<string>();
-  for (const p of was) {
-    const c = cur.get(p.itemId);
-    if (!c) {
-      bad.add(p.itemId);
-      continue;
-    }
-    if (p.action === 'wait_term' && isRequest(c.action)) continue;
-    if (p.action !== c.action || (p.termId ?? null) !== (c.termId ?? null) || (p.why ?? '') !== (c.why ?? '') || (p.docId ?? null) !== (c.docId ?? null)) bad.add(p.itemId);
-  }
-  if (exact) {
-    const w = new Set(was.map((p) => p.itemId));
-    for (const c of now) if (!w.has(c.itemId)) bad.add(c.itemId);
-  }
-  return [...bad];
-}
+/** 목록이 판정 생성 중(building)이라 요청을 보류했을 때의 알림 — 행을 삭제로 기록하지 않고 창은 그대로(R5-04) */
+export const HOLD_TEXT = '판정을 만드는 중이라 보내지 않았습니다 — 판정이 끝나면 다시 누르세요';
 
 /** 결과 flash(목업 463줄) — 빠진 행이 있으면 이름과 까닭을 3건까지(TP2504-03: 완료로 넘어가도 사유가 보이게) */
 export function applyFlash(o: { applied: number; kept: number; confirmed: number; requested: number; docId: string | null; excluded?: ReadonlyArray<{ label: string; why: string }> }): string {

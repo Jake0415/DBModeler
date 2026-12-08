@@ -2,7 +2,7 @@
 // 첫 미리보기 was와 비교(달라지면 멈추고 재검토) → stdAlignApply(같은 시도 = 같은 키) · 409 ALIGN_BASIS_CHANGED · 적용 0건 재검토.
 import { describe, expect, it } from 'vitest';
 import type { ApprovalCreate } from '@neodb/api-client';
-import { confirmField, confirmRow, fieldConfirmed, isConfirmed, livePicks, markGone, newFlowState, rebase, requestPicks, runApply, seedReview, type FlowDeps } from '../../src/pages/standardize/flow';
+import { confirmField, confirmRow, fieldConfirmed, isConfirmed, livePicks, markGone, newFlowState, rebase, runApply, seedReview, type FlowDeps } from '../../src/pages/standardize/flow';
 import type { StdAlignApplyPick, StdAlignPick, StdAlignPreview } from '../../src/pages/standardize/port';
 import { BASIS, countsOf, ROWS } from './stdServer';
 
@@ -17,7 +17,7 @@ const pv = (changes: StdAlignPreview['changes'], review: StdAlignPreview['review
 const ok = <T,>(data: T, status = 200) => ({ ok: true as const, status, data });
 const fail = (status: number, code: string, detail?: unknown) => ({ ok: false as const, status, error: { code, message: code, ...(detail ? { detail } : {}) } as never });
 
-function deps(o: { previews: Array<StdAlignPreview | ReturnType<typeof fail>>; applies?: Array<ReturnType<typeof fail> | ReturnType<typeof ok>>; requests?: Array<ReturnType<typeof fail> | ReturnType<typeof ok>>; stale?: FlowDeps['stale']; build?: FlowDeps['build'] }) {
+function deps(o: { previews: Array<StdAlignPreview | ReturnType<typeof fail>>; applies?: Array<ReturnType<typeof fail> | ReturnType<typeof ok>>; requests?: Array<ReturnType<typeof fail> | ReturnType<typeof ok>>; check?: FlowDeps['check'] }) {
   const log = { preview: [] as StdAlignPick[][], apply: [] as Array<{ picks: StdAlignApplyPick[]; key: string }>, request: [] as Array<{ body: ApprovalCreate; key: string }> };
   const d: FlowDeps = {
     preview: async (picks) => {
@@ -33,8 +33,7 @@ function deps(o: { previews: Array<StdAlignPreview | ReturnType<typeof fail>>; a
       log.request.push({ body, key });
       return (o.requests?.shift() ?? ok({ id: 'REQ-9' }, 201)) as never;
     },
-    ...(o.stale ? { stale: o.stale } : {}),
-    ...(o.build ? { build: o.build } : {}),
+    ...(o.check ? { check: o.check } : {}),
   };
   return { d, log };
 }
@@ -281,12 +280,12 @@ describe('수정 3(불변식 — TP2504-01 · 03 · 05 · R2-01)', () => {
       { itemId: 'at1', kind: 'attr', action: 'apply_term', termId: 'T-1' },
     ];
     // 처음부터 바뀜 — 아무것도 보내지 않음
-    const a = deps({ previews: [first], stale: () => ['g1'] });
+    const a = deps({ previews: [first], check: () => ({ kind: 'stale', ids: ['g1'] }) });
     expect(await runApply(a.d, newFlowState(), { ...base, picks, first })).toEqual({ kind: 'stale', ids: ['g1'] });
     expect(a.log.preview).toHaveLength(0);
     // 재미리보기는 보냈는데 그 대기 중 바뀜 — 적용은 보내지 않음
     let calls = 0;
-    const b = deps({ previews: [first], stale: () => (calls++ ? ['g1'] : []) });
+    const b = deps({ previews: [first], check: () => (calls++ ? { kind: 'stale', ids: ['g1'] } : null) });
     expect(await runApply(b.d, newFlowState(), { ...base, picks, first })).toEqual({ kind: 'stale', ids: ['g1'] });
     expect(b.log.preview).toHaveLength(1);
     expect(b.log.apply).toHaveLength(0);
@@ -367,7 +366,7 @@ describe('수정 4(경로 전부 — TP2504-01 · 05 · R2-01)', () => {
     const picks: StdAlignPick[] = [{ itemId: 'E2', kind: 'entity', action: 'request_term', proposal: { name: '배송기본', phys: 'DLV_M' } }];
     const first = pv([ch('E2', 'request_term', { name: '배송기본' })]);
     let calls = 0;
-    const { d, log } = deps({ previews: [first], stale: () => (calls++ ? ['E2'] : []) });
+    const { d, log } = deps({ previews: [first], check: () => (calls++ ? { kind: 'stale', ids: ['E2'] } : null) });
     expect(await runApply(d, newFlowState(), { ...base, picks, first })).toEqual({ kind: 'stale', ids: ['E2'] });
     expect(log.preview).toHaveLength(1);
     expect(log.request).toHaveLength(0);
@@ -411,15 +410,61 @@ describe('수정 4(경로 전부 — TP2504-01 · 05 · R2-01)', () => {
   });
 });
 
-describe('수정 5(요청을 만드는 함수 하나 — TP2504-01 · R2-01 · R4-01)', () => {
-  it('[TP2504-R4-01] requestPicks — 목록에서 사라진 행을 재검토(gone)에 올리고 빼며, 남은 행이 0건이면 empty + 빠진 행', () => {
+
+describe('T-P2-504r(흐름 행 고정 규칙 — 보내기 직전마다 문 하나 · R5-02 · 03 · 04)', () => {
+  const reqPicks: StdAlignPick[] = [{ itemId: 'E2', kind: 'entity', action: 'request_term', proposal: { name: '배송기본', phys: 'DLV_M' } }];
+  const reqFirst = pv([ch('E2', 'request_term', { name: '배송기본' })]);
+
+  it('[TP2504-R5-02] 신청 전 미리보기 뒤 문이 멈추면(stale — 그 대기 중 제안이 바뀜) approvalsCreate를 보내지 않음', async () => {
+    let calls = 0;
+    const { d, log } = deps({ previews: [reqFirst], check: () => (calls++ ? { kind: 'stale', ids: ['E2'] } : null) });
+    expect(await runApply(d, newFlowState(), { ...base, picks: reqPicks, first: reqFirst })).toEqual({ kind: 'stale', ids: ['E2'] });
+    expect(log.preview).toHaveLength(1);
+    expect(log.request).toHaveLength(0);
+  });
+
+  it('[TP2504-R5-03] 적용 직전 재미리보기 뒤 문이 멈추면 적용을 보내지 않음 — 문은 신청 전 · 신청 · 재미리보기 · 적용 직전마다 한 번씩', async () => {
+    let calls = 0;
+    const { d, log } = deps({ previews: [reqFirst, pv([ch('E2', 'wait_term', { name: '배송기본' })])], check: () => (++calls >= 4 ? { kind: 'stale', ids: ['E2'] } : null) });
+    expect(await runApply(d, newFlowState(), { ...base, picks: reqPicks, first: reqFirst })).toEqual({ kind: 'stale', ids: ['E2'] });
+    expect(calls).toBe(4);
+    expect(log.request).toHaveLength(1);
+    expect(log.preview).toHaveLength(2);
+    expect(log.apply).toHaveLength(0);
+  });
+
+  it('[TP2504-R5-03] 본문은 사본(input.picks)에서 — 신청 행은 접수 문서와 사본 제안으로 wait_term, 적용 picks도 같은 짝', async () => {
+    const { d, log } = deps({ previews: [reqFirst, pv([ch('E2', 'wait_term', { name: '배송기본' })])], check: () => null });
+    const out = await runApply(d, newFlowState(), { ...base, picks: reqPicks, first: reqFirst });
+    expect(out).toMatchObject({ kind: 'done' });
+    expect(log.preview[1]).toEqual([{ itemId: 'E2', kind: 'entity', action: 'wait_term', docId: 'REQ-9', proposal: { name: '배송기본', phys: 'DLV_M' } }]);
+    expect(log.apply[0]!.picks[0]).toMatchObject({ itemId: 'E2', action: 'wait_term', docId: 'REQ-9', proposal: { name: '배송기본', phys: 'DLV_M' } });
+  });
+
+  it('[TP2504-R5-04] 문이 보류(hold — 판정 생성 중)면 아무것도 보내지 않고 재검토(gone)에 올리지 않음', async () => {
     const st = newFlowState();
-    const all: StdAlignPick[] = [{ itemId: 'd1', kind: 'attr', action: 'apply_term' }];
-    expect(requestPicks(st, all, [{ itemId: 'd1', kind: 'attr' }])).toEqual({ picks: [], empty: true, dropped: [{ itemId: 'd1', kind: 'attr', why: 'gone' }] });
-    expect(st.review.get('d1')?.why).toBe('gone');
-    const two = requestPicks(newFlowState(), [...all, { itemId: 'd2', kind: 'attr', action: 'apply_term' }], []);
-    expect(two).toMatchObject({ empty: false, dropped: [] });
-    expect(two.picks.map((p) => p.itemId)).toEqual(['d1', 'd2']);
+    const picks: StdAlignPick[] = [{ itemId: 'at1', kind: 'attr', action: 'apply_term', termId: 'T-1' }];
+    const first = pv([ch('at1', 'apply_term', { name: '고객번호' })]);
+    const { d, log } = deps({ previews: [first], check: () => ({ kind: 'hold' }) });
+    expect(await runApply(d, st, { ...base, picks, first })).toEqual({ kind: 'hold' });
+    expect(log.preview).toHaveLength(0);
+    expect(log.apply).toHaveLength(0);
+    expect(st.review.size).toBe(0);
+  });
+
+  it('[TP2504-R4-01] 문이 사라진 행을 재검토(gone)에 올려 남은 행이 0건이면 미리보기를 보내지 않음(nothing)', async () => {
+    const st = newFlowState();
+    const picks: StdAlignPick[] = [{ itemId: 'd1', kind: 'attr', action: 'apply_term' }];
+    const first = pv([ch('d1', 'apply_term', { name: 'd1' })]);
+    const { d, log } = deps({
+      previews: [first],
+      check: () => {
+        markGone(st, [{ itemId: 'd1', kind: 'attr' }]);
+        return null;
+      },
+    });
+    expect(await runApply(d, st, { ...base, picks, first })).toEqual({ kind: 'nothing', kept: 1 });
+    expect(log.preview).toHaveLength(0);
   });
 
   it('[TP2504-R2-01] 신청 전 미리보기에서 gone으로 확인된 일반 적용 행은 신청 후 재미리보기 · 적용에 다시 보내지 않음', async () => {
@@ -434,23 +479,5 @@ describe('수정 5(요청을 만드는 함수 하나 — TP2504-01 · R2-01 · R
     expect(log.preview[1]!.map((p) => p.itemId)).toEqual(['E2']);
     expect(log.apply[0]!.picks.map((p) => p.itemId)).toEqual(['E2']);
     expect(out).toMatchObject({ kind: 'done', excluded: [{ itemId: 'at1', kind: 'attr', why: 'gone' }] });
-  });
-
-  it('[TP2504-01] 보낼 때마다 최신 입력(build)으로 만들고 — 시작 때 입력과 다르면(제안 용어 A → B) 보내지 않음(stale)', async () => {
-    const picks: StdAlignPick[] = [{ itemId: 'at1', kind: 'attr', action: 'apply_term', termId: 'T-A' }];
-    const first = pv([ch('at1', 'apply_term', { name: '고객번호' })]);
-    let cur: StdAlignPick[] = picks;
-    const { d, log } = deps({ previews: [first], build: () => ({ picks: cur, empty: !cur.length, dropped: [] }) });
-    cur = [{ itemId: 'at1', kind: 'attr', action: 'apply_term', termId: 'T-B' }];
-    expect(await runApply(d, newFlowState(), { ...base, picks, first })).toEqual({ kind: 'stale', ids: ['at1'] });
-    expect(log.preview).toHaveLength(0);
-  });
-
-  it('[TP2504-R4-01] 보낼 행이 0건이면(build empty) 미리보기를 보내지 않음', async () => {
-    const picks: StdAlignPick[] = [{ itemId: 'd1', kind: 'attr', action: 'apply_term' }];
-    const first = pv([ch('d1', 'apply_term', { name: 'd1' })]);
-    const { d, log } = deps({ previews: [first], build: () => ({ picks: [], empty: true, dropped: [{ itemId: 'd1', kind: 'attr', why: 'gone' }] }) });
-    expect(await runApply(d, newFlowState(), { ...base, picks, first })).toEqual({ kind: 'nothing', kept: 1 });
-    expect(log.preview).toHaveLength(0);
   });
 });
