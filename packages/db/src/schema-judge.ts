@@ -27,6 +27,9 @@ export const STD_REASONS_DB = [
   'name_missing', 'term_unset', 'term_missing', 'term_link_error', 'link_basis_changed', 'term_abbr_mismatch', 'term_unapproved', 'col_name_ne_term',
   'domain_missing', 'domain_changed', 'db_type_ne_domain', 'code_group_mismatch', 'entity_term_unset', 'table_ne_entity_term', 'class_suffix_mismatch',
 ] as const;
+/** 행 종류별 사유 범위(F-524 — D-048 ②): 속성(컬럼) 행 = MD-53 사유 12개, 엔터티(테이블명) 행 = MD-54 사유 3개. 둘을 이으면 STD_REASONS_DB */
+export const ATTR_REASONS_DB = STD_REASONS_DB.slice(0, 12);
+export const ENTITY_REASONS_DB = STD_REASONS_DB.slice(12);
 export const STD_STATUSES_DB = ['ok', 'ex', 'req', 'comb', 'unreg', 'na'] as const;
 
 const inList = (xs: readonly string[]) => sql.raw(`(${xs.map((x) => `'${x}'`).join(', ')})`);
@@ -143,7 +146,7 @@ export const attrIdx = model.table(
     foreignKey({ name: 'attr_idx_head_fk', columns: [t.areaId, t.ver], foreignColumns: [judgeHeads.areaId, judgeHeads.ver] }).onDelete('cascade'),
     check('attr_idx_st_ck', sql`${t.st} in ${inList(STD_JUDGE_STATES_DB)}`),
     check('attr_idx_code_ck', sql`${t.code} in ${inList(STD_JUDGE_CODES_DB)}`),
-    check('attr_idx_reason_ck', sql`${t.reason} is null or ${t.reason} in ${inList(STD_REASONS_DB)}`),
+    check('attr_idx_reason_ck', sql`${t.reason} is null or ${t.reason} in ${inList(ATTR_REASONS_DB)}`),
     check('attr_idx_s_ck', sql`${t.s} in ${inList(STD_STATUSES_DB)}`),
     check('attr_idx_basis_ck', sql`(${t.srcSeq} is null or ${t.srcSeq} >= 0) and ${t.dictGen} >= 0 and ${t.typeGen} >= 0 and ${t.policyGen} >= 0`),
     index('attr_idx_st_idx').on(t.areaId, t.ver, t.st),
@@ -178,7 +181,7 @@ export const entityIdx = model.table(
     check('entity_idx_st_ck', sql`${t.st} is null or ${t.st} in ${inList(STD_JUDGE_STATES_DB)}`),
     check('entity_idx_code_ck', sql`${t.code} is null or ${t.code} in ${inList(STD_JUDGE_CODES_DB)}`),
     check('entity_idx_st_code_ck', sql`(${t.st} is null) = (${t.code} is null)`),
-    check('entity_idx_reason_ck', sql`${t.reason} is null or ${t.reason} in ${inList(STD_REASONS_DB)}`),
+    check('entity_idx_reason_ck', sql`${t.reason} is null or (${t.code} is not null and ${t.reason} in ${inList(ENTITY_REASONS_DB)})`),
     check('entity_idx_basis_ck', sql`(${t.srcSeq} is null or ${t.srcSeq} >= 0) and ${t.dictGen} >= 0 and ${t.typeGen} >= 0 and ${t.policyGen} >= 0`),
     index('entity_idx_st_idx').on(t.areaId, t.ver, t.st),
     index('entity_idx_sys_phys_idx').on(t.systemCode, sql`lower(${t.phys})`),
