@@ -167,8 +167,8 @@ body.gridmode #grid { top:37px; }
 body.gridmode .cv-banner, body.gridmode .legend, body.gridmode .cv-zoom, body.gridmode .cv-mini, body.gridmode .mini-open, body.gridmode .cv-hint { display:none !important; }
 #grid .gscope { font-size:13px; color:var(--fg-2); } #grid .gscope b { color:var(--fg); font-variant-numeric:tabular-nums; }
 /* grid mode */
-#grid { position:absolute; left:12px; right:12px; top:56px; bottom:12px; background:var(--surface); border-radius:var(--r-lg); box-shadow:var(--menu-shadow); z-index:15; display:none; flex-direction:column; overflow:hidden; }
-#grid.open { display:flex; }
+div#grid { position:absolute; left:12px; right:12px; top:56px; bottom:12px; background:var(--surface); border-radius:var(--r-lg); box-shadow:var(--menu-shadow); z-index:15; display:none; flex-direction:column; overflow:hidden; }
+div#grid.open { display:flex; }
 #grid .gbar { display:flex; align-items:center; gap:8px; padding:10px 12px; border-bottom:1px solid var(--border); flex-wrap:wrap; }
 #grid .gbulk { display:none; align-items:center; gap:8px; padding:8px 12px; background:var(--surface-2); border-bottom:1px solid var(--border); font-size:13px; }
 #grid .gbulk.on { display:flex; }
