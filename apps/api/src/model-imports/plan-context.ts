@@ -1,7 +1,7 @@
 // 계획 입력 읽기(T-P2-302) — 같은 시스템 영역들의 작업본 · 지운 항목 · 확정본(문서 재생) · DBMS · 타입 매핑 · 판정 근거.
 // 투영(T-P2-502)이 없어 W1은 영역마다 latestCheckpoint + updatesAfter를 재생한다(조정자 판단 — 502 뒤 투영으로 바꾼다, followups).
 // apps/worker/src/intake/plan-context.ts와 같은 내용(앱끼리 가져올 수 없음 — 공용 패키지로 옮기는 일은 followups). 순수 판정은 @neodb/rules planModelDef 하나.
-import { and, asc, desc, eq, isNull, ne, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, isNull, lte, ne, sql } from 'drizzle-orm';
 import * as Y from 'yjs';
 import { latestCheckpoint, schema, updatesAfter, type Db, type DbTx } from '@neodb/db';
 import type { Actor, Dbms, ImportBasis, LogicalType, Role, TypeMap } from '@neodb/domain';
@@ -24,6 +24,22 @@ export async function loadDoc(db: Q, areaId: string, ver: number): Promise<DocSt
   const doc = new Y.Doc();
   Y.applyUpdate(doc, parts.length === 1 ? parts[0]! : Y.mergeUpdates(parts));
   return { doc, seq: ups.length ? ups[ups.length - 1]!.seq : cp!.seq };
+}
+
+/**
+ * 버전 문서의 seq 시점(TP2403b-04 — 가져오기 취소 미리 보기를 연 순번) — 그 순번 이하의 마지막 체크포인트 + 그 뒤 seq까지의 갱신. 아무것도 없으면 null
+ */
+export async function loadDocAt(db: Q, areaId: string, ver: number, seq: number): Promise<Y.Doc | null> {
+  const CPT = schema.ydocCheckpoints, YUT = schema.ydocUpdates;
+  const [cp] = await db.select({ seq: CPT.seq, state: CPT.state }).from(CPT)
+    .where(and(eq(CPT.areaId, areaId), eq(CPT.ver, ver), lte(CPT.seq, seq))).orderBy(desc(CPT.seq), asc(CPT.kind)).limit(1);
+  const ups = await db.select({ update: YUT.update }).from(YUT)
+    .where(and(eq(YUT.areaId, areaId), eq(YUT.ver, ver), gt(YUT.seq, cp?.seq ?? 0), lte(YUT.seq, seq))).orderBy(asc(YUT.seq));
+  const parts = [...(cp ? [new Uint8Array(cp.state)] : []), ...ups.map((u) => new Uint8Array(u.update))];
+  if (parts.length === 0) return null;
+  const doc = new Y.Doc();
+  Y.applyUpdate(doc, parts.length === 1 ? parts[0]! : Y.mergeUpdates(parts));
+  return doc;
 }
 
 const str = (v: unknown) => (typeof v === 'string' ? v : '');

@@ -39,7 +39,7 @@ export interface Ctx {
 export type Conn = Connection<Ctx>;
 
 /** 서버가 문서에 직접 쓰는 트랜잭션의 출처 — 보정(fix) · 적재(load) · 작업용 사본(trial · mirror) */
-export const ORIGIN = { load: 'collab:load', fix: 'collab:fix', trial: 'collab:trial', mirror: 'collab:mirror', server: 'collab:server' } as const;
+export const ORIGIN = { load: 'collab:load', fix: 'collab:fix', trial: 'collab:trial', mirror: 'collab:mirror', server: 'collab:server', batch: 'collab:batch' } as const;
 
 /** group = 같은 커밋에 함께 들어가야 하는 갱신 묶음(사용자 갱신 + 그 보정) — 저장 묶음을 나눌 때 가르지 않는다 */
 type UpdateEntry = { kind: 'update'; update: Uint8Array; conn: Conn | null; userId: string | null; batchId: string | null; keys: string[]; group?: number };
@@ -161,19 +161,20 @@ export class DocCtl implements VersionGate {
    */
   async load(): Promise<{ replayed: number; ms: number }> {
     const t0 = performance.now();
-    let { cp, ups } = await this.store.load(this.areaId, this.ver);
+    // F-495: 적재는 풀 공통 기한이 아니라 적재 기한 안에서 시도마다 기한 · 문장 취소면 다시
+    const opt = { timeoutMs: this.cfg.loadTimeoutMs, attemptMs: this.cfg.dbStatementTimeoutMs };
+    let { cp, ups } = await this.store.load(this.areaId, this.ver, opt);
     if (!cp && ups.length === 0) {
       const fresh = createDoc({ systemCode: this.systemCode, area: this.areaId, ver: this.ver });
       await this.store.insertCheckpoint(this.areaId, this.ver, { seq: 0, kind: 'periodic', label: null, by: null, state: Y.encodeStateAsUpdate(fresh), schemaVer: SCHEMA_VER });
       fresh.destroy();
-      ({ cp, ups } = await this.store.load(this.areaId, this.ver));
+      ({ cp, ups } = await this.store.load(this.areaId, this.ver, opt));
     }
     if (cp && !isSupportedSchemaVer(cp.schemaVer)) throw { reason: 'load-failed', detail: `schema_ver ${cp.schemaVer}` };
     const doc = this.document;
-    doc.transact(() => {
-      if (cp) Y.applyUpdate(doc, cp.state);
-      for (const u of ups) Y.applyUpdate(doc, u.update);
-    }, ORIGIN.load);
+    // F-420: 하나씩 적용하면 갱신 수에 제곱으로 느려진다 — 체크포인트 + 갱신을 먼저 합쳐 한 번에(api loadDoc과 같은 방식)
+    const merged = replayUpdate(cp?.state ?? null, ups.map((u) => u.update));
+    if (merged) doc.transact(() => { Y.applyUpdate(doc, merged); }, ORIGIN.load);
     if (hasPending(doc)) throw { reason: 'load-failed', detail: '재생 뒤 보류가 남음' };
     this.lastSeq = ups.length ? ups[ups.length - 1]!.seq : (cp?.seq ?? 0);
     this.checkpointSeq = cp?.seq ?? 0;
@@ -385,6 +386,14 @@ export class DocCtl implements VersionGate {
   /** 문서에 반영된 갱신 — 동기로 대기열에 넣기만 한다(던지지 않는다 — 결론 13) */
   private onUpdate(update: Uint8Array, origin: unknown): void {
     try {
+      // 서버 묶음(T-P2-403b) — 묶음 트랜잭션이 이미 내구 저장했다. 대기열에 다시 넣지 않고 작업용 사본만 맞춘다(순번은 applyBatch가 앞당김)
+      if (origin === ORIGIN.batch) {
+        Y.applyUpdate(this.shadow, update, ORIGIN.mirror);
+        this.baseline = null;
+        this.lastKeys = [];
+        if (hasPending(this.shadow)) this.drifted();
+        return;
+      }
       const o = origin as { source?: string; connection?: Conn } | null;
       const conn = o && typeof o === 'object' && o.source === 'connection' ? (o.connection ?? null) : null;
       const held = conn === null ? null : this.holdOf(conn);
@@ -464,6 +473,7 @@ export class DocCtl implements VersionGate {
         this.lastCheckpointAt = this.now();
         this.recovered();
         head.done(this.lastSeq);
+        this.savedHook();
         continue;
       }
       // 진행 중인 시도가 있으면 그 묶음 그대로(대기열 앞은 성공 전까지 바뀌지 않는다)
@@ -499,6 +509,7 @@ export class DocCtl implements VersionGate {
       }
       this.queue.splice(0, n);
       this.recovered();
+      this.savedHook();
       // 저장 ACK — 커밋된 뒤에만
       const per = new Map<Conn, number>();
       for (const e of batch) if (e.conn) per.set(e.conn, (per.get(e.conn) ?? 0) + 1);
@@ -583,13 +594,25 @@ export class DocCtl implements VersionGate {
 
   /** 다른 쓰기 주인(결론 10) — 이 문서의 쓰기 · 저장을 멈추고 연결을 owner-conflict로 닫는다(다시 붙으면 DB에서 새로 적재) */
   ownerConflict(): void {
+    this.drop(`쓰기 주인 충돌 — ${this.name} 문서를 내린다`);
+  }
+
+  /**
+   * 메모리 문서가 DB와 같다고 확신할 수 없다(TP2403b-01 — 서버 묶음 커밋 결과 불명 · 재응답한 묶음이 문서에 없음) — 문서를 내려 다음 접속에서 DB로 다시 적재한다.
+   * 연결은 owner-conflict(4409)와 같은 규칙으로 끊는다(클라이언트는 다시 붙어 DB 상태를 받고, ACK 없는 편집을 다시 보낸다).
+   */
+  invalidate(why: string): void {
+    this.drop(`${this.name} 문서를 무효화한다 — ${why}. DB에서 다시 적재`);
+  }
+
+  private drop(msg: string): void {
     if (this.dead) return;
     this.dead = true;
     const lost = this.pendingUpdates;
     this.queue.length = 0;
     this.attempt = null;
     this.staging = null;
-    console.error(`[collab] 쓰기 주인 충돌 — ${this.name} 문서를 내린다(저장 안 된 갱신 ${lost}건은 클라이언트가 다시 보낸다)`);
+    console.error(`[collab] ${msg}(저장 안 된 갱신 ${lost}건은 클라이언트가 다시 보낸다)`);
     this.cancelIdle();
     for (const c of this.connections()) c.close({ code: 4409, reason: 'owner-conflict' });
   }
@@ -644,6 +667,99 @@ export class DocCtl implements VersionGate {
     });
   }
 
+  // ── 서버 묶음(T-P2-403b) ─────────────────────────────────────────────────────
+
+  /** 쓰기 문 — 서버 묶음 중에는 닫힌다. 쓰기 메시지는 쓰기 구간에 들어가기 전에 이 약속을 기다린다(잠금 순서 4) */
+  get writeGate(): Promise<void> | null { return this.gate?.p ?? null; }
+  get batchActive(): boolean { return this.gate !== null; }
+  private gate: { p: Promise<void>; open: () => void } | null = null;
+  /** 묶음 차례(문서마다 한 번에 하나) */
+  private batchTail: Promise<void> = Promise.resolve();
+
+  /**
+   * 묶음 시작 — 차례를 기다린 뒤 쓰기 문을 닫고, 구간을 쥔 쓰기가 끝나고(보정 묶음 포함) 저장 대기열이 빌 때까지 기다린다.
+   * 그래서 검증 기준 상태 = 저장 순번 = 메모리 반영 순서가 하나다. deadline(ms 시각)을 넘기거나 저장이 실패하면 문을 열고 던진다.
+   * 돌려준 함수(end)를 반드시 부른다.
+   */
+  async batchBegin(deadline: number, signal?: AbortSignal): Promise<() => void> {
+    let release!: () => void;
+    const prev = this.batchTail;
+    this.batchTail = new Promise<void>((r) => { release = r; });
+    const left = (): number => Math.max(0, deadline - this.now());
+    const turn = await settle(prev, left(), signal);
+    // 차례를 못 얻고 나가도 뒤 묶음은 앞 묶음(prev)이 끝날 때까지 기다리게 잇는다(TP2403b-02 — 대기 B가 시간 초과로 빠져도 C가 진행 중인 A를 앞지르지 않음)
+    if (!turn.done) { void prev.then(release); throw new BatchWaitError(signal?.aborted ? 'collab 종료 중 — 묶음 취소' : '앞 묶음이 기한 안에 끝나지 않음'); }
+    let open!: () => void;
+    const p = new Promise<void>((r) => { open = r; });
+    this.gate = { p, open };
+    let ended = false;
+    const end = (): void => {
+      if (ended) return;
+      ended = true;
+      if (this.gate?.p === p) this.gate = null;
+      open(); // 이 문을 기다리던 쓰기는 언제나 풀어 준다
+      release();
+      this.savedHook();
+    };
+    try {
+      if (this.dead) throw new BatchWaitError('문서가 내려가는 중');
+      const door = await settle(this.door(() => undefined).then(() => null, (e: unknown) => e as Error), left(), signal);
+      if (!door.done) throw new BatchWaitError('쓰기 구간이 기한 안에 비지 않음');
+      // 저장이 실패 중이면 재시도가 성공할 때까지(기한 안) 기다린다 — 묶음은 대기열이 빈 뒤에만 시작한다
+      const drain = async (): Promise<Error | null> => {
+        for (;;) {
+          try { await this.flush(); return null; } catch (e) {
+            if (left() <= 0 || this.dead) return e as Error;
+            await new Promise((r) => setTimeout(r, Math.min(left(), 25)));
+          }
+        }
+      };
+      const fl = await settle(drain(), left(), signal);
+      if (!fl.done) throw new BatchWaitError('저장 대기열이 기한 안에 비지 않음');
+      if (fl.value) throw new BatchWaitError(`저장 실패 — ${fl.value.message}`);
+      if (this.dead || this.staging !== null || this.queue.length > 0 || hasPending(this.document)) throw new BatchWaitError('문서가 묶음을 받을 수 없는 상태');
+    } catch (e) {
+      end();
+      throw e;
+    }
+    return end;
+  }
+
+  /** 지금 문서 상태(묶음 직전 체크포인트용) */
+  encodeState(): Uint8Array { return Y.encodeStateAsUpdate(this.document); }
+
+  /**
+   * 묶음 트랜잭션이 커밋된 뒤에만 — 실제 문서에 서버 묶음 출처로 반영하고 순번을 앞당긴다(대기열에 다시 넣지 않음).
+   * 연결에는 Hocuspocus가 갱신을 방송하고, batch 알림을 따로 보낸다.
+   */
+  applyBatch(update: Uint8Array, seq: number, checkpointSeq: number, notice: Extract<ServerNotice, { t: 'batch' }>): void {
+    Y.applyUpdate(this.document, update, ORIGIN.batch);
+    this.lastSeq = seq;
+    this.checkpointSeq = checkpointSeq;
+    this.lastCheckpointAt = this.now();
+    this.stats.stored += 1;
+    this.broadcast(notice);
+  }
+
+  // ── 유휴 내리기 재예약(F-395) ────────────────────────────────────────────────
+
+  private whenSaved: (() => void) | null = null;
+
+  /**
+   * 내리기 전 저장(flush)이 실패해 문서가 메모리에 남았다 — 저장 흐름의 재시도가 성공해 대기열이 비면(묶음 중이면 끝난 뒤) idle()을 보고
+   * 참이면(연결 0 · 재판정 중 아님) unload()를 부른다. 30초 넘는 실패(save-failed)는 403 규칙대로 붙든다(재시도가 성공할 때까지 부르지 않음).
+   */
+  retryUnloadWhenSaved(unload: () => void, idle: () => boolean): void {
+    this.whenSaved = () => { if (!this.dead && idle()) unload(); };
+  }
+
+  private savedHook(): void {
+    const f = this.whenSaved;
+    if (f === null || this.queue.length > 0 || this.attempt !== null || this.flushError !== null || this.gate !== null) return;
+    this.whenSaved = null;
+    f();
+  }
+
   // ── 연결 없는 문서 붙들기 ────────────────────────────────────────────────────
 
   /** 마지막 연결이 떠난 뒤 unloadIdleMs 동안 붙든다 — 끝나면 unload를 부른다 */
@@ -688,13 +804,35 @@ export class DocCtl implements VersionGate {
   }
 }
 
-/** 약속이 ms 안에 끝나면 그 값(p는 거절하지 않는 약속이어야 한다) */
-async function settle<T>(p: Promise<T>, ms: number): Promise<{ done: true; value: T } | { done: false }> {
+/** 묶음 시작을 기다리다 실패 — 묶음 끝점은 503으로 답한다 */
+export class BatchWaitError extends Error {}
+
+/**
+ * 재생할 갱신 하나(F-420) — 체크포인트 상태 + 그 뒤 갱신을 Y.mergeUpdates로 합친다(하나씩 적용과 같은 결과 · 갱신 수에 선형).
+ * 아무것도 없으면 null, 하나면 그대로.
+ */
+export function replayUpdate(checkpoint: Uint8Array | null, updates: readonly Uint8Array[]): Uint8Array | null {
+  const parts = [...(checkpoint ? [new Uint8Array(checkpoint)] : []), ...updates.map((u) => new Uint8Array(u))];
+  if (parts.length === 0) return null;
+  return parts.length === 1 ? parts[0]! : Y.mergeUpdates(parts);
+}
+
+/** 약속이 ms 안에 끝나면 그 값(p는 거절하지 않는 약속이어야 한다). signal이 취소되면 끝나지 않은 것으로 */
+async function settle<T>(p: Promise<T>, ms: number, signal?: AbortSignal): Promise<{ done: true; value: T } | { done: false }> {
   let timer: NodeJS.Timeout | undefined;
+  let onAbort: (() => void) | undefined;
   try {
-    return await Promise.race([p.then((value) => ({ done: true as const, value })), new Promise<{ done: false }>((r) => { timer = setTimeout(() => r({ done: false }), ms); })]);
+    if (signal?.aborted) return { done: false };
+    return await Promise.race([
+      p.then((value) => ({ done: true as const, value })),
+      new Promise<{ done: false }>((r) => {
+        timer = setTimeout(() => r({ done: false }), ms);
+        if (signal) { onAbort = () => r({ done: false }); signal.addEventListener('abort', onAbort, { once: true }); }
+      }),
+    ]);
   } finally {
     clearTimeout(timer);
+    if (signal && onAbort) signal.removeEventListener('abort', onAbort);
   }
 }
 

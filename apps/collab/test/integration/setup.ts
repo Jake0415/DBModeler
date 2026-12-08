@@ -70,7 +70,7 @@ export async function startWorld(): Promise<World> {
   const url = appUrl(pg);
   return {
     pg, appUrl: url, tok, areas, sql, newSession, newArea,
-    cfg: (extra = {}) => loadConfig({ DATABASE_URL: url, COLLAB_PORT: '0', COLLAB_HOST: '127.0.0.1', COLLAB_UNLOAD_IDLE_MS: '0', ...extra }),
+    cfg: (extra = {}) => loadConfig({ DATABASE_URL: url, COLLAB_PORT: '0', COLLAB_HOST: '127.0.0.1', COLLAB_RPC_PORT: '0', COLLAB_RPC_HOST: '127.0.0.1', COLLAB_UNLOAD_IDLE_MS: '0', ...extra }),
     stop: () => pg.stop(),
   };
 }

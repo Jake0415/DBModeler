@@ -1,0 +1,269 @@
+// 공용 가져오기 빌더(T-P2-403b 할 일 3 · F-417) — 초안 + 계획 → 주어진 문서 위에 한 Y 트랜잭션으로 쓴다.
+// api 새 영역 경로(D-038 ③-㉠ — createDoc 위에)와 collab 기존 영역 경로(③-㉡ — collab 현재 문서의 작업용 사본 위에)가 같은 함수를 쓴다.
+// 입력 타입은 필요한 칸만 적은 구조 타입이다 — @neodb/domain(ModelDefDraft · ModelDefPlan) · @neodb/rules(PlanEntity)를 가져오지 않는다(의존성 = yjs만).
+// 계획의 add 테이블 · revive 테이블 · new + take 관계만 쓴다. 살아 있는 기존 엔터티는 바꾸지 않는다(‘추가만’ — 목업 import-excel build M-4).
+import * as Y from 'yjs';
+import { addEntity, addRelation, attrsOf, entitiesMap, makeAttr, xDiffValue, type YMap } from './doc.js';
+import { reviveEntity } from './deletion.js';
+import { isLive } from './snapshot.js';
+import { newId as defaultNewId, type AttrInput, type DelMark, type FkCand, type RelKind } from './schema.js';
+
+/** 이름 비교 정규형 — NFC · 앞뒤 공백 빼기 · 소문자(@neodb/rules lowName과 같은 정의 — collab 시험이 대조한다) */
+export const importLowName = (s: string): string => s.normalize('NFC').trim().toLowerCase();
+
+export interface ImportColumn {
+  phys: string; logical: string; t: string; len: string | null; scale: string | null; pk: boolean; required: boolean;
+  defaultValue?: string | null; desc: string | null; fkCand?: FkCand | null;
+}
+export interface ImportTable {
+  phys: string; logical: string; desc: string | null;
+  logicalAlts?: ReadonlyArray<{ value: string }>; descAlts?: ReadonlyArray<{ value: string }>;
+  columns: ImportColumn[];
+}
+export interface ImportPlanTable {
+  phys: string;
+  action: 'add' | 'skip' | 'revive' | 'exclude';
+  revive: { source: 'deleted' | 'confirmed'; entityId: string } | null;
+}
+export interface ImportPlanRelation {
+  child: string; parentKind: 'file' | 'target' | 'other'; parentPhys: string; parentAreaId: string | null; parentEntityId: string | null;
+  columns: ReadonlyArray<{ col: string; parentCol: string }>; status: 'new' | 'skip'; take: boolean;
+}
+/** 다른 영역 · 확정본 엔터티(계획 입력 — @neodb/rules PlanEntity와 같은 모양의 필요한 칸) */
+export interface ImportSourceEntity {
+  id: string; phys: string; name: string; desc: string;
+  attrs: ReadonlyArray<{ id: string; phys: string; name: string; type: string | null; len: number | null; scale: number | null; pk: boolean; nn: boolean; desc: string }>;
+}
+
+export interface ImportInput {
+  /** 가져오기 묶음 id(intake.batches.id) — 만든 항목의 imp */
+  batchId: string;
+  draft: { tables: ReadonlyArray<ImportTable> };
+  plan: { tables: ReadonlyArray<ImportPlanTable>; relations: ReadonlyArray<ImportPlanRelation> };
+  /** 다른 영역 부모(parentKind = other) — 키 `${영역 id}/${엔터티 id}` */
+  otherEntities: Readonly<Record<string, ImportSourceEntity>> | ReadonlyMap<string, ImportSourceEntity>;
+  /** 확정본에서 되살릴 엔터티(revive · source = confirmed) — 키 = 엔터티 id */
+  reviveEntities?: Readonly<Record<string, ImportSourceEntity>> | ReadonlyMap<string, ImportSourceEntity>;
+  /** 지움 표시의 시각 · 주체(파일에 없는 속성을 되살린 엔터티에서 지울 때) */
+  by?: string;
+  at?: string;
+  /** id 발급기(시험이 정해진 id를 넣는다) */
+  newId?: () => string;
+}
+
+/** 재검토 항목(§13.1 316줄) — 계획을 만든 뒤 대상이 바뀌어 그대로 적용할 수 없는 것. batch-protocol BatchReviewItem과 같은 모양 */
+export interface ImportReviewItem { id: string; kind: 'entity' | 'attr' | 'relation'; why: 'changed' | 'gone' | 'same-name' | 'new-relation' }
+
+export interface BuiltImport {
+  /** 이 묶음이 만든(되살린 것 포함) 항목의 안정 id — 가져오기 취소 대상 */
+  createdIds: string[];
+  /** 대상 영역의 기존 엔터티에 이은 관계 id(parentKind = target) */
+  linkedRelIds: string[];
+  counts: { tables: number; columns: number; relations: number; revived: number };
+  /** 비어 있지 않으면 호출하는 쪽은 이 결과를 버린다(전부 아니면 무) */
+  review: ImportReviewItem[];
+}
+
+const numOrNull = (s: string | null): number | null => (s != null && /^\d+$/.test(s) ? Number(s) : null);
+const getOf = <T>(m: Readonly<Record<string, T>> | ReadonlyMap<string, T> | undefined, k: string): T | undefined =>
+  m === undefined ? undefined : m instanceof Map ? m.get(k) : (m as Readonly<Record<string, T>>)[k];
+
+/** 초안 컬럼 → 속성 입력(F-417 — 기본값 · FK 후보 포함) */
+function attrInput(c: ImportColumn, id: string, imp: string, ord: number): AttrInput {
+  return {
+    id, name: c.logical, phys: c.phys, type: c.t || null, len: numOrNull(c.len), scale: numOrNull(c.scale), pk: c.pk, nn: c.required || c.pk,
+    desc: c.desc ?? '', imp, ord, defaultValue: c.defaultValue ?? null, fkCand: c.fkCand ?? null,
+  };
+}
+const xDiffOf = (t: ImportTable) => xDiffValue({ n: (t.logicalAlts ?? []).map((a) => a.value), d: (t.descAlts ?? []).map((a) => a.value) });
+
+/**
+ * 주어진 문서 위에서 한 Y 트랜잭션으로 가져오기를 쓴다. 바깥에 트랜잭션이 있으면 그 안에 합쳐진다.
+ * 재검토 판정(review)은 쓰기 전에 문서를 보고 정한다 — 하나라도 있으면 아무것도 쓰지 않고 돌려준다.
+ */
+export function buildImport(doc: Y.Doc, input: ImportInput): BuiltImport {
+  const nid = input.newId ?? defaultNewId;
+  const created: string[] = [];
+  const linked: string[] = [];
+  const review = new Map<string, ImportReviewItem>();
+  const flag = (id: string, kind: ImportReviewItem['kind'], why: ImportReviewItem['why']) => { if (!review.has(id)) review.set(id, { id, kind, why }); };
+  const want = new Map(input.plan.tables.filter((t) => t.action === 'add' || t.action === 'revive').map((t) => [importLowName(t.phys), t]));
+  const tables = input.draft.tables.filter((t) => want.has(importLowName(t.phys)));
+  const ents = entitiesMap(doc);
+
+  // ── 재검토(쓰기 전) ──
+  const liveByName = new Map<string, string>();
+  ents.forEach((e, id) => { if (isLive(e)) { const k = importLowName(String(e.get('phys') ?? '')); if (k && !liveByName.has(k)) liveByName.set(k, id); } });
+  for (const t of tables) {
+    const p = want.get(importLowName(t.phys))!;
+    const same = liveByName.get(importLowName(t.phys));
+    if (p.action === 'add' && same !== undefined) flag(same, 'entity', 'same-name');
+    if (p.action === 'revive' && p.revive) {
+      const e = ents.get(p.revive.entityId);
+      if (p.revive.source === 'deleted') {
+        if (!(e instanceof Y.Map)) flag(p.revive.entityId, 'entity', 'gone');
+        else if (isLive(e)) flag(p.revive.entityId, 'entity', 'changed');
+      } else {
+        if (e !== undefined) flag(p.revive.entityId, 'entity', 'changed');
+        else if (!getOf(input.reviveEntities, p.revive.entityId)) flag(p.revive.entityId, 'entity', 'gone');
+      }
+      if (same !== undefined && same !== p.revive.entityId) flag(same, 'entity', 'same-name');
+    }
+  }
+  const takes = input.plan.relations.filter((r) => r.status === 'new' && r.take);
+  for (const r of takes) {
+    if (r.parentKind !== 'target') continue;
+    const pe = r.parentEntityId ? ents.get(r.parentEntityId) : undefined;
+    if (!r.parentEntityId || !isLive(pe)) { flag(r.parentEntityId ?? `${r.child}>${r.parentPhys}`, 'entity', 'gone'); continue; }
+    const pa = liveAttrsByName(pe);
+    for (const c of r.columns) if (!pa.has(importLowName(c.parentCol))) flag(r.parentEntityId, 'entity', 'changed');
+  }
+  if (review.size > 0) {
+    return { createdIds: [], linkedRelIds: [], counts: { tables: 0, columns: 0, relations: 0, revived: 0 }, review: [...review.values()].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)) };
+  }
+
+  // ── 쓰기(한 Y 트랜잭션) ──
+  /** 물리명(정규형) → { 엔터티 id, 컬럼 물리명(정규형) → 속성 id, 초안 테이블 } */
+  const placed = new Map<string, { id: string; attrs: Map<string, string>; t: ImportTable }>();
+  let columns = 0, relations = 0, revived = 0;
+  doc.transact(() => {
+    for (const t of tables) {
+      const p = want.get(importLowName(t.phys))!;
+      columns += t.columns.length;
+      if (p.action === 'revive' && p.revive) {
+        const id = p.revive.source === 'deleted' ? reviveDeleted(doc, p.revive.entityId, t, input, nid) : reviveConfirmed(doc, getOf(input.reviveEntities, p.revive.entityId)!, t, input, nid);
+        const attrs = new Map<string, string>();
+        attrsOf(doc, id)!.forEach((a, aid) => { if (isLive(a)) attrs.set(importLowName(String(a.get('phys') ?? '')), aid); });
+        created.push(id, ...attrs.values());
+        placed.set(importLowName(t.phys), { id, attrs, t });
+        revived += 1;
+        continue;
+      }
+      const attrs = new Map<string, string>();
+      const inputs = t.columns.map((c, i) => { const aid = nid(); attrs.set(importLowName(c.phys), aid); created.push(aid); return attrInput(c, aid, input.batchId, i + 1); });
+      const id = addEntity(doc, { id: nid(), name: t.logical, phys: t.phys, desc: t.desc ?? '', imp: input.batchId, attrs: inputs, xDiff: xDiffOf(t) });
+      created.push(id);
+      placed.set(importLowName(t.phys), { id, attrs, t });
+    }
+    const refs = new Map<string, { id: string; attrs: Map<string, string> }>();
+    const refOf = (r: ImportPlanRelation) => {
+      const key = `${r.parentAreaId}/${r.parentEntityId}`;
+      const had = refs.get(key);
+      if (had) return had;
+      const src = getOf(input.otherEntities, key);
+      if (!src || !r.parentAreaId || !r.parentEntityId) return null;
+      const attrs = new Map<string, string>();
+      const inputs: AttrInput[] = src.attrs.map((a, i) => {
+        const aid = nid();
+        attrs.set(importLowName(a.phys), aid);
+        created.push(aid);
+        return { id: aid, name: a.name, phys: a.phys, type: a.type, len: a.len, scale: a.scale, pk: a.pk, nn: a.nn, desc: a.desc, imp: input.batchId, ord: i + 1 };
+      });
+      const id = addEntity(doc, { id: nid(), name: src.name, phys: src.phys, desc: src.desc, ref: { area: r.parentAreaId, id: r.parentEntityId }, imp: input.batchId, attrs: inputs });
+      created.push(id);
+      const ref = { id, attrs };
+      refs.set(key, ref);
+      return ref;
+    };
+    for (const r of takes) {
+      const child = placed.get(importLowName(r.child));
+      if (!child) continue;
+      let parent: { id: string; attrs: Map<string, string> } | null = null;
+      if (r.parentKind === 'file') parent = placed.get(importLowName(r.parentPhys)) ?? null;
+      else if (r.parentKind === 'other') parent = refOf(r);
+      else if (r.parentEntityId) parent = { id: r.parentEntityId, attrs: liveAttrsByName(ents.get(r.parentEntityId)) };
+      if (!parent) continue;
+      const fk = r.columns.map((c) => ({ child: child.attrs.get(importLowName(c.col)), parent: parent!.attrs.get(importLowName(c.parentCol)) }))
+        .filter((x): x is { child: string; parent: string } => !!x.child && !!x.parent);
+      if (fk.length !== r.columns.length) continue;
+      const cols = r.columns.map((c) => child.t.columns.find((x) => importLowName(x.phys) === importLowName(c.col))!);
+      const self = r.parentKind === 'file' && parent.id === child.id;
+      const kind: RelKind = self ? 'nonid' : cols.every((c) => c.pk) ? 'id' : 'nonid';
+      const opt = self ? 'may' : cols.every((c) => c.required || c.pk) ? 'must' : 'may';
+      const name = self && cols.some((c) => /^상위/.test(c.logical)) ? '상위' : '';
+      const rid = addRelation(doc, { id: nid(), from: parent.id, to: child.id, kind, name, opt, imp: input.batchId, fk });
+      created.push(rid);
+      if (r.parentKind === 'target') linked.push(rid);
+      relations += 1;
+    }
+  });
+  return { createdIds: created, linkedRelIds: linked, counts: { tables: tables.length, columns, relations, revived }, review: [] };
+}
+
+const live = (m: unknown): boolean => isLive(m);
+
+/** 살아 있는 속성: 물리명(정규형) → 속성 id */
+function liveAttrsByName(e: unknown): Map<string, string> {
+  const out = new Map<string, string>();
+  const am = e instanceof Y.Map ? e.get('attrs') : undefined;
+  if (am instanceof Y.Map) (am as Y.Map<YMap>).forEach((a, aid) => { if (isLive(a)) out.set(importLowName(String(a.get('phys') ?? '')), aid); });
+  return out;
+}
+
+/**
+ * revive · deleted — 같은 id를 되살리고 파일 컬럼으로 맞춘다(목업 import-excel revive): 같은 물리명 속성은 id를 지키고 칸을 파일 값으로,
+ * 없으면 새 속성, 파일에 없는 살아 있는 속성은 새 grp로 지운다(‘다시 가져오기 · 파일에 없는 속성’). 이름 · 설명 · xDiff는 파일 값.
+ * (목업의 WR-06 FK 표식 · 함께 돌아온 관계 유지(keepBack)는 옮기지 않았다 — 관계는 파일에서 다시 잇는다.)
+ */
+function reviveDeleted(doc: Y.Doc, id: string, t: ImportTable, input: ImportInput, nid: () => string): string {
+  const e = entitiesMap(doc).get(id)!;
+  const am = e.get('attrs') as Y.Map<YMap>;
+  // 파일 컬럼과 같은 물리명의 지운 속성도 함께 되살린다(목업: 엔터티 + 원하는 컬럼의 속성 키로 modelRestore)
+  const wanted = new Set(t.columns.map((c) => importLowName(c.phys)));
+  reviveEntity(doc, id);
+  am.forEach((a: YMap) => { if (!live(a) && wanted.has(importLowName(String(a.get('phys') ?? '')))) a.delete('del'); });
+  fitColumns(doc, id, t, input, nid, true);
+  return id;
+}
+
+/** revive · confirmed — 확정본 엔터티의 id로 넣는다. 같은 물리명 확정본 속성의 id를 지키고, 확정본에만 있는 속성은 이 작업본에 없던 것이라 넣지 않는다 */
+function reviveConfirmed(doc: Y.Doc, src: ImportSourceEntity, t: ImportTable, input: ImportInput, nid: () => string): string {
+  const byName = new Map(src.attrs.map((a) => [importLowName(a.phys), a.id]));
+  const used = new Set<string>();
+  const inputs = t.columns.map((c, i) => {
+    const k = importLowName(c.phys);
+    const keep = byName.get(k);
+    const aid = keep !== undefined && !used.has(keep) ? keep : nid();
+    used.add(aid);
+    return attrInput(c, aid, input.batchId, i + 1);
+  });
+  return addEntity(doc, { id: src.id, name: t.logical, phys: t.phys, desc: t.desc ?? '', imp: input.batchId, attrs: inputs, xDiff: xDiffOf(t) });
+}
+
+function fitColumns(doc: Y.Doc, id: string, t: ImportTable, input: ImportInput, nid: () => string, trashExtra: boolean): void {
+  const e = entitiesMap(doc).get(id)!;
+  const am = e.get('attrs') as Y.Map<YMap>;
+  const live = new Map<string, string>();
+  am.forEach((a, aid) => { if (isLive(a)) { const k = importLowName(String(a.get('phys') ?? '')); if (!live.has(k)) live.set(k, aid); } });
+  const used = new Set<string>();
+  t.columns.forEach((c, i) => {
+    const k = importLowName(c.phys);
+    const keep = live.get(k);
+    const v = attrInput(c, keep ?? nid(), input.batchId, i + 1);
+    if (keep !== undefined) {
+      used.add(keep);
+      const a = am.get(keep)!;
+      // 문서에 붙기 전(prelim) Y.Map은 get이 값을 주지 않으므로 칸 값을 직접 만든다 — makeAttr과 같은 기본값
+      const fields: Record<string, unknown> = {
+        name: v.name, phys: v.phys ?? '', type: v.type ?? null, len: v.len ?? null, scale: v.scale ?? null, pk: v.pk ?? false, nn: v.nn ?? false,
+        desc: v.desc ?? '', ord: i + 1, imp: v.imp ?? null,
+        defaultValue: v.defaultValue ? v.defaultValue : undefined, fkCand: v.fkCand ? { table: v.fkCand.table, column: v.fkCand.column ?? null } : undefined,
+      };
+      for (const [key, nv] of Object.entries(fields)) { if (nv === undefined) a.delete(key); else a.set(key, nv); }
+    } else {
+      const [aid, m] = makeAttr(v, i + 1);
+      used.add(aid);
+      am.set(aid, m);
+    }
+  });
+  if (trashExtra) {
+    const mark: DelMark = { at: input.at ?? new Date().toISOString(), by: input.by ?? 'import', grp: nid() };
+    am.forEach((a, aid) => { if (isLive(a) && !used.has(aid)) a.set('del', mark); });
+  }
+  e.set('name', t.logical);
+  e.set('phys', t.phys);
+  e.set('desc', t.desc ?? '');
+  e.set('imp', input.batchId);
+  const x = xDiffOf(t);
+  if (x) e.set('xDiff', x); else e.delete('xDiff');
+}

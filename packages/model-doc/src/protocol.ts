@@ -46,7 +46,13 @@ export type ServerNotice =
   /** 저장이 오래 실패해 문서를 조회 전용으로 잠금 — ACK 없는 편집은 복구 사본으로 */
   | { t: 'save-failed' }
   /** 문서 상태 · 이 연결의 쓰기 가능 여부(접속 직후 · 바뀔 때) */
-  | { t: 'state'; state: DocState; readOnly: boolean };
+  | { t: 'state'; state: DocState; readOnly: boolean }
+  /**
+   * 서버 묶음 반영(T-P2-403b) — 서버가 한 트랜잭션으로 적용한 묶음(가져오기 · 가져오기 취소 · 표준 맞추기)이 문서에 반영됨.
+   * 내용은 보통 갱신으로 함께 온다. kind = 묶음 종류(batch-protocol BatchKind) · changeBatchId = model.change_batches id · seqTo = 그 묶음의 마지막 순번.
+   * 캔버스(T-P2-406)는 이 알림으로 ‘다른 사람이 가져옴’ 표시 · 되돌리기 목록을 고친다.
+   */
+  | { t: 'batch'; kind: 'import_excel' | 'restore' | 'bulk'; changeBatchId: string; seqTo: number };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const VER = /^[1-9][0-9]{0,8}$/;

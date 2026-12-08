@@ -1,0 +1,172 @@
+// 묶음 적용 RPC 계약(T-P2-403b 할 일 1 · D-038 ③-㉡ · §13.1 · §13.5) — api 어댑터(collab-apply.client.ts)와 collab 끝점(apps/collab/src/batch)이 함께 쓴다.
+// 의존성 없는 순수 타입 · 함수. 전송 규칙(포트 · 접두사 · 공유 비밀 헤더 · X-Request-Id · 상수 시간 비교 · 401)은 @neodb/domain collab-rpc.ts(T-P2-602a)를 따른다.
+//
+// 경로: POST {COLLAB_RPC_PREFIX}/areas/{areaId}/versions/{ver}/batches — 본문 BatchRequest(JSON), 응답 200 BatchReply · 그 밖 BatchFailure.
+// 트랜잭션 주인 = collab 묶음 트랜잭션 하나(잠금 → 재검사 → before_* 체크포인트 → 갱신 · 항목 변경 · change_batches → 업무 상태 → 감사 → 커밋).
+// api는 DB 트랜잭션 · 풀 연결을 잡은 채 이 호출을 기다리지 않는다(F-422).
+//
+// 재시도 계약(멱등): 같은 requestKey로 다시 보내면 collab은 다시 적용하지 않고 첫 결과를 replayed: true로 돌려준다.
+//   requestKey = batchRequestKey(kind, 가져오기 묶음 id, 보낼 때의 묶음 rev) — import_excel `import_excel:{id}:{rev}` · restore `restore:{id}:undo:{rev}`.
+//   근거는 DB다(메모리 캐시 아님): import_excel = 묶음 행 status = applied · rev = 보낸 rev + 1 · change_batch_id → 그 change_batches 행,
+//   restore = 묶음 행 status = undone · rev = 보낸 rev + 1 · 원래 묶음의 undone_by → 그 change_batches 행. rev가 다르면 409 stale.
+//   bulk(T-P2-503)는 자기 근거를 정한다 — 이 계약은 키 형식을 묶지 않는다.
+// 결과 불명(시간 초과 · 연결 끊김 · 503): api는 묶음 행을 다시 읽어 applied · undone이면 DB에서 성공 응답을 만들고, 아니면 다시 시도할 수 있는 오류로 답한다.
+import type { ImportPlanRelation, ImportPlanTable, ImportSourceEntity, ImportTable } from './import-build.js';
+
+export const BATCH_KINDS = ['import_excel', 'restore', 'bulk'] as const;
+export type BatchKind = (typeof BATCH_KINDS)[number];
+
+/** collab 묶음 기한(ms) 기본 — COLLAB_BATCH_TIMEOUT_MS. 넘으면 묶음을 되돌리고 503 */
+export const BATCH_TIMEOUT_MS_DEFAULT = 15_000;
+/** api 호출 기한(ms) 기본 — COLLAB_BATCH_CLIENT_TIMEOUT_MS. collab보다 길게(collab이 먼저 끊고 답한다) */
+export const BATCH_CLIENT_TIMEOUT_MS_DEFAULT = 20_000;
+/** 요청 본문 상한(바이트) 기본 — COLLAB_MAX_BATCH_BYTES(서버 묶음은 사용자 갱신 1 MiB · 빈도 상한을 적용하지 않는다) */
+export const BATCH_MAX_BYTES_DEFAULT = 32 * 1024 * 1024;
+
+export interface BatchActor { id: string; name: string; sessRev: number }
+export interface BatchOrigin { ip: string | null; ua: string | null; requestId: string | null }
+/** 감사 행 입력 — api가 문구를 완성해 보내고, collab은 결과 칸(changeBatchId · seqFrom · seqTo)을 after에 더해 같은 트랜잭션에 쓴다 */
+export interface BatchAudit {
+  act: string; kind: string; target: string; why: string; sysCode: string;
+  before?: Record<string, unknown> | null; after?: Record<string, unknown> | null;
+}
+/** 업무 상태 기대값 — 트랜잭션 안에서 묶음 행 rev · status · 계획 순번(planSeq)과 비교(다르면 409 stale) */
+export interface BatchExpect { importBatchId: string | null; importBatchRev: number | null; planSeq?: number | null }
+
+export interface ImportExcelPayload {
+  batchId: string; fileHash: string; fileName: string;
+  draft: { tables: ImportTable[] };
+  plan: { tables: ImportPlanTable[]; relations: ImportPlanRelation[] };
+  otherEntities: Record<string, ImportSourceEntity>;
+  reviveEntities: Record<string, ImportSourceEntity>;
+}
+/** 항목 단위 가져오기 취소 — collab은 removeIds만 지운다(api undoRemoveSet = 미리 보기와 같은 최종 집합, F-427). alsoRemove는 기록용 */
+export interface RestorePayload { changeBatchId: string; alsoRemove: string[]; removeIds: string[] }
+
+export interface BatchRequest<P = unknown> {
+  kind: BatchKind;
+  requestKey: string;
+  /** api가 미리 보기 · 계획 때 본 문서 순번 — 이 순번 뒤 관련 항목이 바뀌었으면 409 plan_changed(관련 없는 편집은 적용한다) */
+  baseSeq: number;
+  expect: BatchExpect;
+  actor: BatchActor;
+  origin: BatchOrigin;
+  audit: BatchAudit;
+  payload: P;
+}
+
+export interface BatchReply { seqFrom: number; seqTo: number; changeBatchId: string; createdIds: string[]; linkedRelIds: string[]; replayed: boolean }
+
+export type BatchReviewItem = { id: string; kind: 'entity' | 'attr' | 'relation'; why: 'changed' | 'gone' | 'same-name' | 'new-relation' };
+
+export const BATCH_ERROR_CODES = ['bad_request', 'unauthorized', 'revoked', 'forbidden', 'not_found', 'plan_changed', 'stale', 'confirmed', 'too_large', 'rejected', 'locked', 'audit_failed', 'unavailable'] as const;
+export type BatchErrorCode = (typeof BATCH_ERROR_CODES)[number];
+export interface BatchFailure { code: BatchErrorCode; review?: BatchReviewItem[]; issues?: { code: string; path: string }[]; message?: string }
+
+/**
+ * 실패 상태 대응(collab 응답 상태 — api 대응은 어댑터가):
+ * 400 형식 오류 · 401 비밀 틀림(본문 없음) · 403 revoked · forbidden 재검사 실패 · 404 영역 삭제 · 버전 없음 ·
+ * 409 plan_changed(+ review) · stale · confirmed · 413 본문 상한 · 422 rejected(+ issues) 쓰기 검증 거부 · 423 review · 고정 중 ·
+ * 500 audit_failed(전부 되돌림) · 503 종료 중 · owner-conflict · 저장 실패 · 묶음 시간 초과(결과 불명 — api가 DB로 확인).
+ */
+export const BATCH_HTTP: Readonly<Record<BatchErrorCode, number>> = {
+  bad_request: 400, unauthorized: 401, revoked: 403, forbidden: 403, not_found: 404,
+  plan_changed: 409, stale: 409, confirmed: 409, too_large: 413, rejected: 422, locked: 423, audit_failed: 500, unavailable: 503,
+};
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const VER = /^[1-9][0-9]{0,8}$/;
+
+export function batchPath(prefix: string, areaId: string, ver: number): string {
+  return `${prefix}/areas/${areaId.toLowerCase()}/versions/${ver}/batches`;
+}
+
+/** 경로 → 영역 · 버전(정규형 — 소문자 UUID · 양의 정수만). 아니면 null */
+export function parseBatchPath(prefix: string, path: string): { areaId: string; ver: number } | null {
+  if (!path.startsWith(`${prefix}/areas/`)) return null;
+  const m = /^\/areas\/([^/]+)\/versions\/([^/]+)\/batches$/.exec(path.slice(prefix.length));
+  if (!m || !UUID.test(m[1]!) || !VER.test(m[2]!)) return null;
+  return { areaId: m[1]!, ver: Number(m[2]) };
+}
+
+export function batchRequestKey(kind: 'import_excel' | 'restore', importBatchId: string, rev: number): string {
+  return kind === 'restore' ? `restore:${importBatchId}:undo:${rev}` : `import_excel:${importBatchId}:${rev}`;
+}
+
+/* ---------- 형 검사(받는 쪽 — 틀리면 null) ---------- */
+
+type O = Record<string, unknown>;
+const obj = (v: unknown): O | null => (v && typeof v === 'object' && !Array.isArray(v) ? (v as O) : null);
+const isStr = (v: unknown, max = 10_000): v is string => typeof v === 'string' && v.length > 0 && v.length <= max;
+const strOrNull = (v: unknown): v is string | null => v === null || typeof v === 'string';
+const seq = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0;
+const posInt = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v > 0;
+const strList = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === 'string' && x.length > 0);
+const objMap = (v: unknown): v is Record<string, unknown> => obj(v) !== null && Object.values(v as O).every((x) => obj(x) !== null);
+const optObj = (v: unknown) => v === undefined || v === null || obj(v) !== null;
+
+function payloadOk(kind: BatchKind, p: unknown): boolean {
+  const o = obj(p);
+  if (!o) return false;
+  if (kind === 'bulk') return true;
+  if (kind === 'restore') return isStr(o.changeBatchId) && UUID.test(o.changeBatchId) && strList(o.alsoRemove) && strList(o.removeIds);
+  const draft = obj(o.draft), plan = obj(o.plan);
+  return isStr(o.batchId) && UUID.test(o.batchId) && typeof o.fileHash === 'string' && typeof o.fileName === 'string'
+    && !!draft && Array.isArray(draft.tables) && draft.tables.every((t) => obj(t) !== null && Array.isArray((t as O).columns))
+    && !!plan && Array.isArray(plan.tables) && Array.isArray(plan.relations)
+    && objMap(o.otherEntities) && objMap(o.reviveEntities);
+}
+
+export function parseBatchRequest(v: unknown): BatchRequest | null {
+  const o = obj(v);
+  if (!o || !(BATCH_KINDS as readonly unknown[]).includes(o.kind) || !isStr(o.requestKey, 300) || !seq(o.baseSeq)) return null;
+  const kind = o.kind as BatchKind;
+  const ex = obj(o.expect), ac = obj(o.actor), og = obj(o.origin), au = obj(o.audit);
+  if (!ex || !ac || !og || !au) return null;
+  const importBatchId = ex.importBatchId, importBatchRev = ex.importBatchRev;
+  if (kind === 'bulk') {
+    if (!(importBatchId === null || (isStr(importBatchId) && UUID.test(importBatchId))) || !(importBatchRev === null || posInt(importBatchRev))) return null;
+  } else {
+    if (!isStr(importBatchId) || !UUID.test(importBatchId) || !posInt(importBatchRev)) return null;
+    if (o.requestKey !== batchRequestKey(kind, importBatchId, importBatchRev)) return null;
+  }
+  if (ex.planSeq !== undefined && ex.planSeq !== null && !seq(ex.planSeq)) return null;
+  if (!isStr(ac.id, 200) || typeof ac.name !== 'string' || !seq(ac.sessRev)) return null;
+  if (!strOrNull(og.ip) || !strOrNull(og.ua) || !strOrNull(og.requestId)) return null;
+  if (!isStr(au.act, 200) || !isStr(au.kind, 50) || typeof au.target !== 'string' || typeof au.why !== 'string' || !isStr(au.sysCode, 100) || !optObj(au.before) || !optObj(au.after)) return null;
+  if (!payloadOk(kind, o.payload)) return null;
+  return {
+    kind, requestKey: o.requestKey as string, baseSeq: o.baseSeq as number,
+    expect: { importBatchId: (importBatchId as string | null) ?? null, importBatchRev: (importBatchRev as number | null) ?? null, ...(ex.planSeq !== undefined ? { planSeq: ex.planSeq as number | null } : {}) },
+    actor: { id: ac.id as string, name: ac.name as string, sessRev: ac.sessRev as number },
+    origin: { ip: og.ip as string | null, ua: og.ua as string | null, requestId: og.requestId as string | null },
+    audit: { act: au.act as string, kind: au.kind as string, target: au.target as string, why: au.why as string, sysCode: au.sysCode as string, before: (au.before as O | null | undefined) ?? null, after: (au.after as O | null | undefined) ?? null },
+    payload: o.payload,
+  };
+}
+
+export function parseBatchReply(v: unknown): BatchReply | null {
+  const o = obj(v);
+  if (!o || !posInt(o.seqFrom) || !posInt(o.seqTo) || (o.seqTo as number) < (o.seqFrom as number) || !isStr(o.changeBatchId) || !UUID.test(o.changeBatchId)) return null;
+  if (!Array.isArray(o.createdIds) || !o.createdIds.every((x) => typeof x === 'string') || !Array.isArray(o.linkedRelIds) || !o.linkedRelIds.every((x) => typeof x === 'string') || typeof o.replayed !== 'boolean') return null;
+  return { seqFrom: o.seqFrom as number, seqTo: o.seqTo as number, changeBatchId: o.changeBatchId, createdIds: o.createdIds as string[], linkedRelIds: o.linkedRelIds as string[], replayed: o.replayed };
+}
+
+const REVIEW_KINDS = ['entity', 'attr', 'relation'];
+const REVIEW_WHY = ['changed', 'gone', 'same-name', 'new-relation'];
+
+export function parseBatchFailure(v: unknown): BatchFailure | null {
+  const o = obj(v);
+  if (!o || !(BATCH_ERROR_CODES as readonly unknown[]).includes(o.code)) return null;
+  const out: BatchFailure = { code: o.code as BatchErrorCode };
+  if (o.review !== undefined) {
+    if (!Array.isArray(o.review) || !o.review.every((r) => { const x = obj(r); return !!x && isStr(x.id) && REVIEW_KINDS.includes(x.kind as string) && REVIEW_WHY.includes(x.why as string); })) return null;
+    out.review = (o.review as O[]).map((r) => ({ id: r.id as string, kind: r.kind as BatchReviewItem['kind'], why: r.why as BatchReviewItem['why'] }));
+  }
+  if (o.issues !== undefined) {
+    if (!Array.isArray(o.issues) || !o.issues.every((r) => { const x = obj(r); return !!x && typeof x.code === 'string' && typeof x.path === 'string'; })) return null;
+    out.issues = (o.issues as O[]).map((r) => ({ code: r.code as string, path: r.path as string }));
+  }
+  if (typeof o.message === 'string') out.message = o.message;
+  return out;
+}

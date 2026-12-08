@@ -1,0 +1,10 @@
+{
+  "kind": "restore",
+  "requestKey": "restore:33333333-3333-4333-8333-333333333333:undo:3",
+  "baseSeq": 9,
+  "expect": { "importBatchId": "33333333-3333-4333-8333-333333333333", "importBatchRev": 3 },
+  "actor": { "id": "tbiz", "name": "시험 tbiz", "sessRev": 1 },
+  "origin": { "ip": null, "ua": null, "requestId": null },
+  "audit": { "act": "모델 엑셀 가져오기 취소", "kind": "work", "target": "정의서.xlsx (33333333-3333-4333-8333-333333333333)", "why": "항목 2 · 관계 0 지움", "sysCode": "ERP" },
+  "payload": { "changeBatchId": "44444444-4444-4444-8444-444444444444", "alsoRemove": ["a-1"], "removeIds": ["e-1", "a-1"] }
+}

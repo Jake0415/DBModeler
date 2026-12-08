@@ -1,7 +1,8 @@
 // 모델 저장 표 읽기 · 쓰기(§13.1 ‘작업본 시점 · 되돌리기’). 넣기는 덧붙이기만(앱 계정에 UPDATE · DELETE 없음 — 0007).
 // 갱신 · 항목 변경 · (있으면) 체크포인트를 한 트랜잭션으로 넣는다 — 커밋 뒤에만 저장 ACK.
 import type { Pool } from 'pg';
-import { appendYdocUpdates, latestCheckpoint, schema, updatesAfter, type Db, type YdocCheckpoint, type YdocUpdate } from '@neodb/db';
+import { sql } from 'drizzle-orm';
+import { appendYdocUpdates, latestCheckpoint, schema, updatesAfter, type Db, type DbTx, type YdocCheckpoint, type YdocUpdate } from '@neodb/db';
 import type { ModelCheckpointKind } from '@neodb/domain';
 import type { DocTarget } from './access.js';
 
@@ -9,8 +10,16 @@ import type { DocTarget } from './access.js';
 export interface UpdateRow { seq: number; userId: string | null; batchId: string | null; update: Uint8Array; keys: readonly string[] }
 export interface CheckpointRow { seq: number; kind: ModelCheckpointKind; label: string | null; by: string | null; state: Uint8Array; schemaVer: number }
 
+/** 문장 취소(57014 query_canceled — statement_timeout · lock 기다림 취소). drizzle이 감싼 cause도 본다 */
+export function statementCanceled(err: unknown): boolean {
+  for (const e of [err, (err as { cause?: unknown } | null | undefined)?.cause]) {
+    if (e && typeof e === 'object' && (e as { code?: string }).code === '57014') return true;
+  }
+  return false;
+}
+
 /** item_changes 한 문장에 넣는 최대 행(매개변수 6개 × 5,000 < 65,535) */
-const ITEM_CHUNK = 5_000;
+export const ITEM_CHUNK = 5_000;
 
 export class Store {
   constructor(readonly db: Db, readonly pool: Pool) {}
@@ -26,10 +35,40 @@ export class Store {
     return row ? { systemCode: row.system_code, state: row.state } : null;
   }
 
-  async load(areaId: string, ver: number): Promise<{ cp: YdocCheckpoint | null; ups: YdocUpdate[] }> {
-    const cp = await latestCheckpoint(this.db, areaId, ver);
-    const ups = await updatesAfter(this.db, areaId, ver, cp?.seq ?? 0);
-    return { cp, ups };
+  /** 서버 묶음이 커밋됐는가(TP2403b-01 — 커밋 결과 불명 확인) — 그 묶음의 change_batches 행이 있으면 참 */
+  async batchCommitted(changeBatchId: string): Promise<boolean> {
+    const r = await this.pool.query(`select 1 from model.change_batches where id = $1`, [changeBatchId]);
+    return r.rows.length > 0;
+  }
+
+  /**
+   * 마지막 체크포인트 + 그 뒤 갱신(한 읽기 트랜잭션 — 같은 스냅샷). F-495: timeoutMs가 있으면 풀 공통 statement_timeout 대신
+   * 시도마다 min(남은 기한, attemptMs)를 SET LOCAL로 두고, 문장 취소(57014 — 긴 표 잠금 등)면 기한이 남는 동안 다시 시도한다. 기한을 넘기면 던진다.
+   */
+  async load(areaId: string, ver: number, o: { timeoutMs?: number; attemptMs?: number; now?: () => number } = {}): Promise<{ cp: YdocCheckpoint | null; ups: YdocUpdate[] }> {
+    const read = async (q: Db | DbTx) => {
+      const cp = await latestCheckpoint(q, areaId, ver);
+      const ups = await updatesAfter(q, areaId, ver, cp?.seq ?? 0);
+      return { cp, ups };
+    };
+    if (o.timeoutMs === undefined) return read(this.db);
+    const now = o.now ?? Date.now;
+    const until = now() + o.timeoutMs;
+    let tries = 0;
+    for (;;) {
+      const left = until - now();
+      if (left <= 0) throw new Error(`적재가 ${o.timeoutMs}ms 안에 끝나지 않음(시도 ${tries}번 — 문장 취소)`);
+      const per = Math.max(1, Math.min(left, o.attemptMs ?? left));
+      tries++;
+      try {
+        return await this.db.transaction(async (tx) => {
+          await tx.execute(sql.raw(`set local statement_timeout = ${per}`));
+          return read(tx);
+        });
+      } catch (e) {
+        if (!statementCanceled(e)) throw e;
+      }
+    }
   }
 
   /** 갱신 여러 행 + 항목 변경 + (있으면) 체크포인트를 한 트랜잭션으로. 같은 순번이 이미 있으면 예외(seqConflict로 가린다) */
