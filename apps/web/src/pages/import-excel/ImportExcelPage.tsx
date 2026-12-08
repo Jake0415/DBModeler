@@ -41,22 +41,27 @@ interface Done {
 }
 
 /**
- * 경로 /import-excel — ?system=<코드>가 있으면 그 시스템, 없고 ?area=<영역>이면 그 영역의 시스템, 둘 다 없으면 목록의 첫 시스템(시스템 홈과 같은 규칙).
- * 주소의 시스템 · 영역이 조회 범위 밖(403 FORBIDDEN_SCOPE)이면 공통 403(app.js 990 — need NEED_SCOPE · what ‘이 시스템’), 없는 시스템은 404, 없는 영역은 무시(목업 그대로).
+ * 경로 /import-excel — 주소의 영역(?area=)이 확인되면 그 영역의 시스템(app.js 984 — ?system=과 달라도 영역이 이긴다), 아니면 ?system=, 둘 다 없으면 목록의 첫 시스템(시스템 홈과 같은 규칙).
+ * 조회 범위는 두 값을 각각 검사한다(app.js 990): 어느 쪽이든 403 FORBIDDEN_SCOPE면 공통 403(need NEED_SCOPE · what ‘이 시스템’). 없는 시스템은 404, 없는 영역(404)은 무시(목업 그대로),
+ * 영역 조회의 그 밖의 오류(일반 403 · 401 · 5xx · 네트워크)는 CatalogFail 공통 처리.
  */
 export function ImportExcelPage() {
   const loc = useLocation();
   const sp = new URLSearchParams(loc.search);
   const sysCode = sp.get('system');
   const ar = useArea(sp.get('area'));
-  const areaOut = ar.error instanceof CatalogError && ar.error.status === 403 && ar.error.error.code === 'FORBIDDEN_SCOPE';
-  const waitArea = !sysCode && ar.isLoading;
-  const code = sysCode ?? ar.data?.systemCode ?? null;
-  const list = useSystems(!code && !waitArea);
+  const req = useSystem(sysCode);
+  const areaErr = ar.error instanceof CatalogError && ar.error.status === 404 ? null : ar.error;
+  const areaOut = areaErr instanceof CatalogError && areaErr.status === 403 && areaErr.error.code === 'FORBIDDEN_SCOPE';
+  const code = ar.data?.systemCode ?? sysCode;
+  const list = useSystems(!code && !ar.isLoading);
   const one = useSystem(code);
   const q = code ? one : list;
-  const system: System | undefined = code ? one.data : list.data?.[0];
+  const system: System | undefined = ar.isLoading ? undefined : code ? one.data : list.data?.[0];
+  const scope = { need: NEED_SCOPE, what: SCOPE_WHAT };
   if (areaOut) return <Navigate to={forbiddenPath(NEED_SCOPE, SCOPE_WHAT)} replace />;
+  if (areaErr) return <CatalogFail error={areaErr} onRetry={() => void ar.refetch()} />;
+  if (req.error) return <CatalogFail error={req.error} onRetry={() => void req.refetch()} scope={scope} />;
   if (q.error) return <CatalogFail error={q.error} onRetry={() => void q.refetch()} scope={code ? { need: NEED_SCOPE, what: SCOPE_WHAT } : undefined} />;
   if (!system) {
     if (!code && list.data && !list.data.length) return <div className="pad caption muted">등록된 시스템이 없습니다</div>;

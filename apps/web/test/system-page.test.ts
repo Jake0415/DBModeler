@@ -419,3 +419,27 @@ describe('수정 1 — 리뷰 지적(TP2405-01 · 02 · 05)', () => {
     }
   });
 });
+
+describe('모델 트리 머리 · 시스템 바꾸기(D-054)', () => {
+  const sw = () => screen.getByRole('button', { name: '시스템 바꾸기' });
+  const items = () => [...document.querySelectorAll<HTMLAnchorElement>('.tsys .menu.open a.mi')];
+  it('[BH-_shell-080][D-054] [시스템 바꾸기] → 받은 시스템 목록(model.view 범위 — API가 거른 그대로)이 열리고, 고르면 /system?system=<코드>', async () => {
+    await open('tmod');
+    fireEvent.click(sw());
+    await waitFor(() => expect(items().map((a) => a.querySelector('span')!.textContent)).toEqual(['통합ERP', '요구사항관리']));
+    const cur = items().find((a) => a.getAttribute('aria-current') === 'true');
+    expect(cur?.textContent).toContain('통합ERP');
+    expect(items()[1]!.getAttribute('href')).toBe('/system?system=RQMS');
+    expect(sw().getAttribute('aria-expanded')).toBe('true');
+    fireEvent.click(items()[1]!);
+    await waitFor(() => expect(loc()).toBe('/system?system=RQMS'));
+  });
+  it('[BH-_shell-080][D-054][R-11] 외주(목록이 담당 시스템만) → 메뉴에 그 시스템만 — 범위 밖 이름 없음', async () => {
+    const f = fakeCatalog(meOf('tmod'), [ERP], AREAS);
+    renderApp('/system?system=ERP', f.responder);
+    await screen.findByRole('heading', { level: 1, name: '통합ERP' });
+    fireEvent.click(sw());
+    await waitFor(() => expect(items().map((a) => a.querySelector('span')!.textContent)).toEqual(['통합ERP']));
+    expect(document.querySelector('.tsys .menu')!.textContent).not.toContain('요구사항관리');
+  });
+});

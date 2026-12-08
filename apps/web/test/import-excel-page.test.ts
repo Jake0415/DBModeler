@@ -746,4 +746,37 @@ describe('조회 범위 밖 주소(app.js 990 공통 판정 — T-P2-407f)', () 
     const crumb = await findEl<HTMLAnchorElement>('#xi-crumb');
     await waitFor(() => expect(crumb.textContent).toBe('통합ERP'));
   });
+  it('[TP2407f-01][T-P2-407f D3] ?system=RQMS&area=<ERP 영역> — 두 값 모두 조회 가능하면 영역의 시스템(통합ERP)으로 열고 그 영역을 고른 채(app.js 984)', async () => {
+    const two = [...AREAS, area({ id: 'e_pay', name: '급여' })];
+    const cat = fakeCatalog(meOf('tmod'), [sys({ code: 'RQMS', name: '요구사항관리' }), sys({ code: 'ERP', name: '통합ERP' })], two);
+    renderApp('/import-excel?system=RQMS&area=e_pay', cat.responder);
+    const crumb = await findEl<HTMLAnchorElement>('#xi-crumb');
+    await waitFor(() => expect(crumb.textContent).toBe('통합ERP'));
+    await pick(xlsx());
+    await waitFor(() => expect($<HTMLInputElement>('#xi-dst-cur')!.checked).toBe(true));
+    expect($<HTMLSelectElement>('#xi-area')!.value).toBe('e_pay');
+  });
+  it('[TP2407f-01][R-11] ?system=<범위 밖>&area=<범위 안 영역> → 시스템 범위 검사도 따로 — 403 화면', async () => {
+    const cat = fakeCatalog(meOf('tmod'), [sys({ code: 'ERP', name: '통합ERP' })], AREAS);
+    cat.queue.system = [scope403, scope403];
+    renderApp('/import-excel?system=SCM&area=e_hr', cat.responder);
+    await waitFor(() => expect(location()).toMatch(/^\/error\?code=403/));
+    expect(query().get('need')).toBe(NEED);
+  });
+  it('[TP2407f-02] ?area= 조회의 다른 오류 — 500은 실패 문구 + [다시 시도](가져오기 화면을 열지 않음) · 401은 로그인으로 · 404는 무시', async () => {
+    const mk = () => fakeCatalog(meOf('tmod'), [sys({ code: 'ERP', name: '통합ERP' })], AREAS);
+    let cat = mk();
+    cat.queue.getArea = [{ status: 500, body: { code: 'SERVER_INTERNAL', message: '불러오지 못했습니다. 잠시 뒤 다시 시도하세요. 계속되면 관리자에게 문의하세요' } }];
+    renderApp('/import-excel?area=e_hr', cat.responder);
+    expect(await screen.findByRole('button', { name: '다시 시도' })).toBeTruthy();
+    expect($('#xi-crumb')).toBeNull();
+    cleanup();
+    cat = mk();
+    cat.queue.getArea = [{ status: 401, body: { code: 'AUTH_REQUIRED', message: 'x' } }];
+    renderApp('/import-excel?area=e_hr', cat.responder);
+    await waitFor(() => expect(location()).toMatch(/^\/login/));
+    cleanup();
+    renderApp('/import-excel?area=nope', mk().responder);
+    await waitFor(() => expect($('#xi-crumb')?.textContent).toBe('통합ERP'));
+  });
 });
