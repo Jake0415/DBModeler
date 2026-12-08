@@ -12,7 +12,8 @@
 // 구현이 기대와 다르면 실패로 둔다(skip · fixme 없음).
 import { randomUUID } from 'node:crypto';
 import type { ChildProcess } from 'node:child_process';
-import { expect, request, test, type APIRequestContext, type Page } from '@playwright/test';
+import ExcelJS from 'exceljs';
+import { expect, request, test, type APIRequestContext, type Browser, type Page } from '@playwright/test';
 import { XLSX_MIME, defXlsx, type DefRow } from '../fixtures/model-def-data';
 import { startImportWorker, stopImportWorker } from '../fixtures/import-worker';
 import { resetScenarioBeforeAll } from '../fixtures/scenario-db';
@@ -103,14 +104,19 @@ async function openModel(p: Page, area: string): Promise<void> {
 }
 const rowOf = (p: Page, ent: string, attr: string) => p.locator('#rows tr').filter({ has: p.locator(`select[aria-label="${ent}.${attr} 처리 방법"]`) });
 
-/** 표준 맞추기에서 ‘사전에 있음’ 행을 모두 골라 적용 → 모델로 돌아감 */
-async function applyDictRows(p: Page, area: string): Promise<string> {
+/** 표준 맞추기에서 ‘사전에 있음’ 행을 골라(attrs = ‘엔터티.속성’ 목록, 없으면 모두) 적용 → 모델로 돌아감 · 알림 글 */
+async function applyDictRows(p: Page, area: string, attrs?: Array<[string, string]>): Promise<string> {
   await p.goto(`/standardize?area=${area}`);
   await p.locator('#chips').getByRole('button', { name: /^사전에 있음/ }).click();
   await expect(p.locator('#rows tr').first()).toBeVisible();
-  await p.locator('#sd-all').click();
-  if (!(await p.locator('#sd-all').isChecked())) for (const c of await p.locator('#rows input[type="checkbox"]:not([disabled])').all()) await c.check();
-  await expect(p.locator('#sd-n')).toContainText(/[1-9]\d*건 선택/);
+  if (attrs) {
+    for (const [e, a] of attrs) await rowOf(p, e, a).locator('input[type="checkbox"]').check();
+    await expect(p.locator('#sd-n')).toContainText(`${attrs.length}건 선택`);
+  } else {
+    await p.locator('#sd-all').click();
+    if (!(await p.locator('#sd-all').isChecked())) for (const c of await p.locator('#rows input[type="checkbox"]:not([disabled])').all()) await c.check();
+    await expect(p.locator('#sd-n')).toContainText(/[1-9]\d*건 선택/);
+  }
   await p.locator('#sd-apply').click();
   const dlg = p.getByRole('dialog', { name: '표준 맞추기 적용' });
   await expect(dlg).toBeVisible();
@@ -139,11 +145,64 @@ async function approveAll(id: string): Promise<void> {
   }
   expect(step, `문서 ${id} 승인 완료`).toBe('done');
 }
+/** 감사 로그(화면 /audit가 쓰는 API) — 찾는 말로 거른 행 */
+type AuditEv = { act: string; target: string; why: string; actor: { id: string | null } };
+async function auditRows(p: Page, q: string): Promise<AuditEv[]> {
+  const r = await p.request.get(`/api/v1/audit/events?q=${encodeURIComponent(q)}&limit=50`);
+  expect(r.status(), await r.text()).toBe(200);
+  return ((await r.json()) as { items: AuditEv[] }).items;
+}
+/** 표준 용어만으로 된 영역(테이블 접두 prefix) — 가져오기 + 판정 */
+const stdRows = (pre: string, withOrder = false): DefRow[] => [
+  ...CF_ROWS.map((r) => ({ ...r, table_name: `${pre}_CUST_M` })),
+  ...(withOrder
+    ? [
+        col(`${pre}_ORD_M`, '주문', 'ORDR_NO', '주문번호', 'V', { length: '50', pk_yn: 'Y', required: 'Y', table_description: '주문 정보를 관리한다', description: '주문을 구별하는 번호' }),
+        col(`${pre}_ORD_M`, '주문', 'ORDR_YMD', '주문일자', 'V', { length: '8', table_description: '주문 정보를 관리한다', description: '주문한 날짜' }),
+      ]
+    : []),
+];
+async function stdArea(name: string, pre: string, withOrder = false): Promise<string> {
+  const mod = await apiAs('tmod');
+  const area = await importArea(mod, name, stdRows(pre, withOrder));
+  await judged(mod, area);
+  await mod.dispose();
+  return area;
+}
+/** 확정 신청(API — 저장 순번이 어긋나면 서버가 준 순번으로 한 번 더) → 결재 문서 */
+async function submitApi(area: string, why: string): Promise<string> {
+  const mod = await apiAs('tmod');
+  const vs = ((await (await mod.get(`/api/v1/areas/${area}/versions`)).json()) as { items: Array<{ ver: number; rev: number; state: string }> }).items;
+  const v = vs.find((x) => x.state === 'edit')!;
+  const post = (seq: number) => mod.post(`/api/v1/areas/${area}/versions/${v.ver}/submit`, { headers: key(), data: { expectedRev: v.rev, expectedSeq: seq, title: why, why } });
+  let r = await post(0);
+  if (r.status() === 409) {
+    const b = (await r.json()) as { code?: string; detail?: { frozenSeq?: number } };
+    if (b.code === 'CONFLICT_STALE_REVISION' && typeof b.detail?.frozenSeq === 'number') r = await post(b.detail.frozenSeq);
+  }
+  expect(r.status(), `확정 신청 — ${await r.text()}`).toBe(201);
+  const id = ((await r.json()) as { docId: string }).docId;
+  await mod.dispose();
+  return id;
+}
+/** 확정본이 있는 영역(테이블 2개 — 고객 · 주문) — 작업자마다 한 번 만든다(이 시험들의 전제 준비, 실패하면 그 시험이 실패) */
+let confirmedP: Promise<string> | null = null;
+function confirmedArea(browser: Browser): Promise<string> {
+  confirmedP ??= (async () => {
+    const area = await stdArea('G16 확정', 'G16F', true);
+    const p = await openAs(browser, BASE, 'tmod');
+    await applyDictRows(p, area);
+    await p.context().close();
+    await approveAll(await submitApi(area, 'G6B16 확정본 준비'));
+    return area;
+  })();
+  return confirmedP;
+}
 
-test.describe.serial('표준 맞추기 → 모델 검증 → 확정 신청 → 확정본 DDL · 산출물', () => {
-  let docId = '';
-  test('[ST-R07][MD-52] 표준 맞추기 — 4상태 칩 · 진단 열, 사전에 있음 행을 골라 미리보기(적용 창 · 모델 변경 n건) → [적용] → ‘적용 n건’ 알림 · 모델 속성이 용어 물리명으로', async ({ browser }) => {
-    test.setTimeout(120_000);
+test.describe('표준 맞추기 · 확정 신청 · 확정본 DDL · 산출물(각 시험이 자기 영역을 준비)', () => {
+  test('[ST-R07] 표준 맞추기 — 4상태 칩 · 진단 열, 사전에 있음 행을 모두 골라 미리보기(적용 창 · 모델 변경 n건) → [적용] → ‘적용 n건 · 재검토로 남김 0건’ 알림 · 사전에 있음 0', async ({ browser }) => {
+    test.setTimeout(180_000);
+    const cfArea = await stdArea('G16 맞추기', 'G16A');
     const p = await openAs(browser, BASE, 'tmod');
     await p.goto(`/standardize?area=${cfArea}`);
     for (const c of ['표준', '사전에 있음', '조합 가능', '미등록 단어']) await expect(p.locator('#chips').getByRole('button', { name: new RegExp(`^${c} \\d+`) })).toBeVisible();
@@ -159,9 +218,48 @@ test.describe.serial('표준 맞추기 → 모델 검증 → 확정 신청 → �
     await p.context().close();
   });
 
-  test('[PN-38] 확정 신청 패널 — 결재선(DA → 최종) · 참조자 · 예외 목록 확인 → 사유 → 신청 201 · 검토 중', async ({ browser }) => {
-    test.setTimeout(120_000);
+  test('[MD-52] 선택한 변경 반영 — 사전에 있음 세 행 중 고객번호 하나만 골라 적용 → 그 속성만 용어 값(물리명 CUST_NO · 표준), 고르지 않은 두 행은 그대로(사전에 있음), 적용 직전 시점이 작업본 기록에 남는다', async ({ browser }) => {
+    test.setTimeout(180_000);
+    const area = await stdArea('G16 일부적용', 'G16B');
     const p = await openAs(browser, BASE, 'tmod');
+    // 적용 전 기준: 세 행 모두 사전에 있음
+    type Row = { name: string; phys: string | null; st: string };
+    const rows = async () => ((await (await p.request.get(`/api/v1/areas/${area}/versions/1/std-align?limit=200`)).json()) as { items: Row[] }).items;
+    expect((await rows()).filter((x) => x.st === 'okapply').map((x) => x.name).sort()).toEqual(['고객명', '고객번호', '등록일자']);
+    const msg = await applyDictRows(p, area, [['고객', '고객번호']]);
+    expect(msg).toMatch(/표준 맞추기 — 적용 1건 · 재검토로 남김 0건/);
+    await expect.poll(async () => (await rows()).find((x) => x.name === '고객번호')?.st, { timeout: 60_000 }).toBe('ok');
+    const after = await rows();
+    expect(after.find((x) => x.name === '고객번호')?.phys).toBe('CUST_NO');
+    expect(after.filter((x) => x.name !== '고객번호').map((x) => [x.name, x.st]).sort()).toEqual([['고객명', 'okapply'], ['등록일자', 'okapply']]);
+    // 반영된 판: 적용은 작업본에 한 묶음으로 들어가고 직전 시점(before_bulk)이 작업본 기록에 남는다(F-608 · standardize.html 87 ‘실행 취소로 한 번에 되돌림’)
+    const cps = (await (await p.request.get(`/api/v1/areas/${area}/versions/1/checkpoints`)).json()) as { items: Array<{ kind: string }> };
+    expect(cps.items.map((c) => c.kind)).toContain('before_bulk');
+    await p.context().close();
+  });
+
+  test('[ST-R08] 준수율 — 속성 3(표준 1 · 사전에 있음 2) + 엔터티 1인 모델은 모델 화면과 같은 공식으로 50%(산출물 준수검사 요약), 모델 화면 준수율 바에 미준수 2 바로가기', async ({ browser }) => {
+    test.setTimeout(180_000);
+    const area = await stdArea('G16 준수율', 'G16R');
+    const p = await openAs(browser, BASE, 'tmod');
+    await applyDictRows(p, area, [['고객', '고객번호']]);
+    // 목업 model.html updateComp 459 ~ 466: 대상 = 엔터티 + 속성(비대상 제외), 준수 = 표준 · 예외 · 신청 중 → floor(2 / 4 × 100) = 50
+    await p.goto(`/outputs?area=${area}`);
+    await p.locator('#cards button.ocard').filter({ hasText: '표준 준수검사 결과' }).click();
+    await expect(p.locator('#pn-out')).toContainText(/준수율\s*50%/, { timeout: 30_000 });
+    await expect(p.locator('#pn-out')).toContainText(/미준수\s*2/);
+    // 위반 바로가기(목업 50 #jump-bad ‘미준수 n’)
+    await openModel(p, area);
+    await expect(p.locator('#rate')).toHaveText('50%');
+    await expect(p.locator('#jump-bad')).toContainText('미준수 2');
+    await p.context().close();
+  });
+
+  test('[PN-38] 확정 신청 패널 — 결재선(DA → 최종) · 참조자 · 예외 목록 확인 → 사유 → 신청 201 · 검토 중', async ({ browser }) => {
+    test.setTimeout(180_000);
+    const cfArea = await stdArea('G16 확정신청', 'G16Q');
+    const p = await openAs(browser, BASE, 'tmod');
+    await applyDictRows(p, cfArea);
     await openModel(p, cfArea);
     await expect(p.locator('#confirm-btn')).toBeVisible();
     await p.locator('#confirm-btn').click();
@@ -177,61 +275,105 @@ test.describe.serial('표준 맞추기 → 모델 검증 → 확정 신청 → �
       cf.getByRole('button', { name: /신청/ }).last().click(),
     ]);
     expect(res.status(), await res.text()).toBe(201);
-    docId = ((await res.json()) as { docId: string }).docId;
+    expect(((await res.json()) as { docId: string }).docId).toBeTruthy();
     await expect(p.locator('#ver')).toContainText(/검토/);
     await p.context().close();
-    await approveAll(docId);
   });
 
   test('[OUT-R01][UIR-02][ST-R09] DDL — 범위 *(업무 영역 전체 · 선택한 테이블 · 시스템 전체)를 칩으로 명시 · 프리셋 · 결과 요약 수 · UTF-8, 선택한 테이블 0개면 막음', async ({ browser }) => {
+    test.setTimeout(300_000);
+    const area = await confirmedArea(browser);
     const p = await openAs(browser, BASE, 'tmod');
-    await p.goto(`/ddl?area=${cfArea}`);
+    await p.goto(`/ddl?area=${area}`);
     await expect(p.locator('#vbadge')).toContainText(/v1 확정본/);
     await expect(p.getByText('범위 *', { exact: true })).toBeVisible();
     const chips = p.locator('#scope-chips button');
-    await expect(chips).toHaveText([/^업무 영역 전체 \(1\)/, /^선택한 테이블 \(0\)/, /^시스템 전체 \(\d+\)/]);
+    await expect(chips).toHaveText([/^업무 영역 전체 \(2\)/, /^선택한 테이블 \(0\)/, /^시스템 전체 \(\d+\)/]);
     await expect(chips.first()).toHaveClass(/\bon\b/);
     await expect(p.locator('#preset option')).toHaveText(['신규 생성 (CREATE)', '변경분 (ALTER)']);
     await expect(p.getByText('인코딩 UTF-8', { exact: true })).toBeVisible();
-    await expect(p.locator('#gb-body')).toContainText(/1\s*테이블/);
+    await expect(p.locator('#gb-body')).toContainText(/2\s*테이블/);
     await expect(p.locator('#sql')).toContainText('CREATE TABLE');
     await chips.nth(1).click();
     await expect(p.locator('#dl')).toHaveAttribute('aria-disabled', 'true');
     await p.context().close();
   });
 
-  test('[R-14] out.export — 모델러는 확정본 DDL을 내려받는다(파일 이름 · UTF-8 BOM · 감사 기록 토스트), 조회만(tview)은 내려받기 흐리게 + 이유', async ({ browser }) => {
+  test('[R-14] out.export — 모델러는 확정본 DDL을 내려받고(파일 이름 · UTF-8 BOM) 감사 로그에 ‘내려받기 — DDL’ · 파일 · 판(결재 문서 · 스냅숏)이 남는다, 조회만(tview)은 흐리게 + 이유', async ({ browser }) => {
+    test.setTimeout(300_000);
+    const area = await confirmedArea(browser);
     const p = await openAs(browser, BASE, 'tmod');
-    await p.goto(`/ddl?area=${cfArea}`);
+    await p.goto(`/ddl?area=${area}`);
     await expect(p.locator('#dl')).not.toHaveAttribute('aria-disabled', 'true');
     const [dl] = await Promise.all([p.waitForEvent('download'), p.locator('#dl').click()]);
-    expect(dl.suggestedFilename()).toMatch(/^ERP_.*_v1\.sql$/);
-    const buf = await (await dl.createReadStream()).toArray();
-    const bytes = Buffer.concat(buf as Buffer[]);
+    const file = dl.suggestedFilename();
+    expect(file).toMatch(/^ERP_.*_v1\.sql$/);
+    const bytes = Buffer.concat((await (await dl.createReadStream()).toArray()) as Buffer[]);
     expect([...bytes.subarray(0, 3)]).toEqual([0xef, 0xbb, 0xbf]);
     await expect(p.locator('.toast').last()).toContainText(/UTF-8 · 감사 로그에 기록/);
     await p.context().close();
+    // 감사(목업 ddl.html 337 pushAudit): act ‘내려받기 — DDL’ · target = 파일 이름 · why = 시스템 · 줄 · 결재 문서 · 스냅숏
+    //   보안 컬럼 수는 개인정보 컬럼이 있을 때만 붙는다 — 시드에 개인정보 도메인이 없고 도메인 신청 폼 결함(G6F03)으로 만들 수 없어 판정하지 않는다
+    const adm = await openAs(browser, BASE, 'tadm');
+    const ev = (await auditRows(adm, file)).find((e) => e.target === file);
+    expect(ev, `감사 행 ${file}`).toBeTruthy();
+    expect(ev!.act).toBe('내려받기 — DDL');
+    expect(ev!.why).toContain('통합ERP');
+    expect(ev!.why).toMatch(/결재 REQ-\d{4}-\d+|v1 확정본/);
+    expect(ev!.why).toMatch(/스냅숏 sha256:[0-9a-f]{64}/);
+    expect(ev!.actor.id).toBe('tmod');
+    await adm.context().close();
     const v = await openAs(browser, BASE, 'tview');
-    await v.goto(`/ddl?area=${cfArea}`);
+    await v.goto(`/ddl?area=${area}`);
     await expect(v.locator('#dl')).toHaveAttribute('aria-disabled', 'true');
     await expect(v.locator('#dl')).toHaveAttribute('title', /조회 전용|권한|모델러/);
     await v.context().close();
   });
 
-  test('[SC-38][OUT-R04][ST-R08] 산출물 — 카드 7종, 테이블 정의서 만들기(확정본) → 최근 산출물 완료 · 받기, 표준 준수검사 결과는 준수율 %', async ({ browser }) => {
-    test.setTimeout(120_000);
+  test('[SC-38] 산출물 — 카드 7종(테이블 정의서 · 준수검사 · 용어 사용 · 개인정보 · ERD · 모델 검토 · 변경 이력), 테이블 정의서 만들기(확정본) → 최근 산출물에 완료', async ({ browser }) => {
+    test.setTimeout(300_000);
+    const area = await confirmedArea(browser);
     const p = await openAs(browser, BASE, 'tmod');
-    await p.goto(`/outputs?area=${cfArea}`);
+    await p.goto(`/outputs?area=${area}`);
     await expect(p.locator('#cards button.ocard')).toHaveCount(7);
-    await expect(p.locator('#cards .ocard').first()).toContainText('테이블 정의서');
+    await expect(p.locator('#cards button.ocard')).toHaveText([/^테이블 정의서/, /^표준 준수검사 결과/, /^용어 사용 현황/, /^개인정보 컬럼 목록/, /^ERD/, /^모델 검토 결과/, /^변경 이력/]);
     await expect(p.locator('#o-ver')).toContainText(/v1 확정본/);
     await expect(p.locator('#o-go')).not.toHaveAttribute('aria-disabled', 'true');
     await p.locator('#o-go').click();
     const recent = p.locator('#recent tr').first();
     await expect(recent).toContainText('테이블 정의서', { timeout: 60_000 });
-    await expect(recent).toContainText(/완료|받기/, { timeout: 60_000 });
-    await p.locator('#cards .ocard').filter({ hasText: '표준 준수검사 결과' }).click();
-    await expect(p.locator('#pn-out')).toContainText(/준수율\s*\d+(\.\d+)?%/);
+    await expect(recent).toContainText(/완료|받기|내려받기/, { timeout: 60_000 });
+    await p.context().close();
+  });
+
+  test('[OUT-R04] 정의서 산출: 유형 먼저(카드를 바꾸면 패널 제목 · 선택 표시가 그 유형으로) · 범위 별도(선택한 테이블 — 주문 하나) → 만든 파일에 주문 테이블 시트만', async ({ browser }) => {
+    test.setTimeout(300_000);
+    const area = await confirmedArea(browser);
+    const p = await openAs(browser, BASE, 'tmod');
+    await p.goto(`/outputs?area=${area}`);
+    // BH-outputs-004: 카드 = 버튼(aria-pressed), 고르면 오른쪽 패널 제목이 그 산출물
+    const cmp = p.locator('#cards button.ocard').filter({ hasText: '표준 준수검사 결과' });
+    await cmp.click();
+    await expect(cmp).toHaveAttribute('aria-pressed', 'true');
+    await expect(p.locator('#o-title')).toHaveText('표준 준수검사 결과');
+    const tbl = p.locator('#cards button.ocard').filter({ hasText: '테이블 정의서' });
+    await tbl.click();
+    await expect(tbl).toHaveAttribute('aria-pressed', 'true');
+    await expect(p.locator('#o-title')).toHaveText('테이블 정의서');
+    // 범위: 선택한 테이블 → 주문(G16F_ORD_M)만
+    await p.locator('#o-scope').selectOption({ label: '선택한 테이블' });
+    await p.locator('#pn-out').getByText('G16F_ORD_M', { exact: false }).first().click();
+    await p.locator('#o-go').click();
+    const recent = p.locator('#recent tr').first();
+    await expect(recent).toContainText('테이블 정의서', { timeout: 60_000 });
+    const get = recent.getByRole('link', { name: /받기|내려받기/ }).or(recent.getByRole('button', { name: /받기|내려받기/ })).first();
+    await expect(get).toBeVisible({ timeout: 60_000 });
+    const [dl] = await Promise.all([p.waitForEvent('download'), get.click()]);
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(Buffer.concat((await (await dl.createReadStream()).toArray()) as Buffer[]) as unknown as ArrayBuffer);
+    const sheets = wb.worksheets.map((w) => w.name);
+    expect(sheets.some((s) => s.startsWith('G16F_ORD_M')), `시트 ${sheets.join(',')}`).toBe(true);
+    expect(sheets.some((s) => s.startsWith('G16F_CUST_M')), `시트 ${sheets.join(',')}`).toBe(false);
     await p.context().close();
   });
 
@@ -327,7 +469,43 @@ test.describe('판정 사유 · 시스템 · 설정', () => {
     await p.context().close();
   });
 
-  test('[MD-54][MD-53] 판정 사유(SWS 12 + 엔터티 3) — 실제 판정 목록 API: 사전에 없는 단어 속성 = 용어 없음(term_missing), 엔터티 행 = 엔터티 사유, 표준 판정 행은 사유 없음', async ({ browser }) => {
+  test('[MD-54] 엔터티 판정 사유 3종 — 엔터티 용어가 없는 엔터티 = 엔터티 용어 미지정, 엔터티 용어(고객기본 · CUST_M)와 이름이 같은데 테이블명 줄기가 다르면 테이블명≠엔터티 용어 물리명, 접미만 다르면 분류어 접미 불일치', async ({ browser }) => {
+    test.setTimeout(300_000);
+    // 1) 엔터티 용어 ‘고객기본’(공통 단어 고객 CUST + 분류어 기본 _M → 물리명 CUST_M)을 화면으로 신청 → 승인
+    const p = await openAs(browser, BASE, 'tmod');
+    await p.goto('/dictionary');
+    await p.locator('#b-req').click();
+    await p.locator('#pn-request .chip[data-rq="entity"]').click();
+    await p.locator('#en-name').fill('고객기본');
+    await expect(p.locator('#en-res')).toContainText('CUST_M', { timeout: 10_000 });
+    await p.locator('#add-entity').click();
+    await expect(p.locator('#q-body tr[data-key]')).toHaveCount(1);
+    await approveAll(await submitBasket(p, 'MD-54 엔터티 용어 준비'));
+    // 2) 대상별 영역: 미지정(용어 없는 이름) · 줄기 불일치(KOGAEK_M) · 접미 불일치(CUST_D)
+    const mod = await apiAs('tmod');
+    const one = (t: string, tl: string) => [col(t, tl, 'CUST_NO', '고객번호', 'V', { length: '10', pk_yn: 'Y', required: 'Y', table_description: D, description: '고객을 구별하는 번호' })];
+    const cases: Array<[string, string, string, string]> = [
+      ['G16 사유미지정', 'G16N_X_M', '뷁쀍', 'entity_term_unset'],
+      ['G16 사유줄기', 'KOGAEK_M', '고객기본', 'table_ne_entity_term'],
+      ['G16 사유접미', 'CUST_D', '고객기본', 'class_suffix_mismatch'],
+    ];
+    const got: Array<[string, string | null]> = [];
+    for (const [name, table, logical] of cases) {
+      const area = await importArea(mod, name, one(table, logical));
+      await judged(mod, area);
+      const r = await mod.get(`/api/v1/areas/${area}/versions/1/std-align?limit=200`);
+      expect(r.status(), await r.text()).toBe(200);
+      const ent = ((await r.json()) as { items: Array<{ kind: string; name: string; reason: string | null }> }).items.find((x) => x.kind === 'entity');
+      expect(ent, `${name} 엔터티 판정 행`).toBeTruthy();
+      got.push([name, ent!.reason]);
+    }
+    await mod.dispose();
+    // 30-metadata-design 168 · 장부 G6B16 결정: 대상마다 정확한 사유
+    expect(got).toEqual(cases.map(([name, , , reason]) => [name, reason]));
+    await p.context().close();
+  });
+
+  test('[MD-53] 컬럼 판정 사유(SWS 12) — 실제 판정 목록 API: 사전에 없는 단어 속성 = 용어 없음(term_missing), 속성 행에는 엔터티 사유가 섞이지 않는다', async ({ browser }) => {
     const p = await openAs(browser, BASE, 'tmod');
     await p.goto(`/standardize?area=${judgeArea}`);
     await expect(rowOf(p, '뷁쀍', '뷁쀍아이디')).toContainText('미등록');
@@ -337,17 +515,73 @@ test.describe('판정 사유 · 시스템 · 설정', () => {
     const items = ((await r.json()) as { items: Row[] }).items;
     // MD-53(30-metadata-design 167): 사전에 없는 단어가 든 이름 = ‘용어 없음’
     expect(items.find((x) => x.name === '뷁쀍아이디')?.reason).toBe('term_missing');
-    // MD-54(168): SWS 준수(테이블명 있음 · 미준수 컬럼 없음)에 더해 엔터티 용어 미지정 · 테이블명≠엔터티 용어 물리명 · 분류어 접미 불일치를 본다
-    //   — 사전에 엔터티 용어가 없는 엔터티(뷁쀍)는 테이블명이 있어도 엔터티 판정 행(kind entity)이 ‘엔터티 용어 미지정’ 계열
-    const ent = items.filter((x) => x.kind === 'entity');
-    expect(ent.length, '엔터티 판정 행').toBeGreaterThan(0);
-    expect(['entity_term_unset', 'table_ne_entity_term', 'class_suffix_mismatch']).toContain(ent[0]!.reason);
-    // 속성 행 사유는 컬럼 12개 안 · 엔터티 행 사유는 엔터티 3개 안
+    // 속성 행 사유는 컬럼 12개 안 · 엔터티 행 사유는 엔터티 3개 안(엔터티 사유별 대상은 [MD-54] 시험)
     for (const x of items) if (x.reason) expect(x.kind === 'entity' ? x.reason.startsWith('entity_') || x.reason.startsWith('table_') || x.reason.startsWith('class_') : !/^(entity_|table_ne|class_suffix)/.test(x.reason), `${x.name} 사유 ${x.reason}`).toBe(true);
     await p.context().close();
   });
 
-  test('[SC-30][R-19][R-20] 시스템 홈 — 이름 · DBMS 배지 · 요약 · 업무 영역 목록, DA도 [새 업무 영역]으로 영역을 만든다(201), 영역 이름 · 설명 · 담당 수정은 DA 403 · 담당 모델러 200', async ({ browser }) => {
+  test('[R-20] 업무 영역 권한 — area.info(이름 · 설명 · 담당): 담당 모델러 · Admin 200, DA · 조회만 403 / area.manage(옮기기 · 복제 · 중지 · 삭제): Admin만 ⋯ 메뉴에 보이고 실행된다, 모델러 · DA에게는 없다', async ({ browser }) => {
+    test.setTimeout(180_000);
+    const api = await apiAs('tadm');
+    const mk = await api.post('/api/v1/systems/ERP/areas', { headers: key(), data: { name: 'G16 권한영역', description: '' } });
+    expect(mk.status(), await mk.text()).toBe(201);
+    const id = ((await mk.json()) as { id: string }).id;
+    await api.dispose();
+    const etag = async (pg: Page) => (await pg.request.get(`/api/v1/areas/${id}`)).headers()['etag'] ?? '';
+    const patch = async (pg: Page, data: Record<string, string>) => (await pg.request.patch(`/api/v1/areas/${id}`, { headers: { 'If-Match': await etag(pg), ...key() }, data })).status();
+    const menuOf = async (pg: Page) => {
+      await pg.goto('/system?system=ERP');
+      await expect(pg.locator('#areas')).toContainText('G16 권한', { timeout: 30_000 });
+      return pg.locator('#areas tr').filter({ hasText: /G16 권한/ });
+    };
+    // area.info 거부: DA(역할 없음) · 조회만 — API 403 · 화면에는 ⋯ 메뉴가 없다(목업 system.html 177)
+    for (const who of ['tda', 'tview'] as const) {
+      const pg = await openAs(browser, BASE, who);
+      expect(await patch(pg, { name: `G16 권한 ${who}` }), `${who} area.info`).toBe(403);
+      const row = await menuOf(pg);
+      await expect(row.getByRole('button', { name: /관리$/ })).toHaveCount(0);
+      await pg.context().close();
+    }
+    // area.info 허용: 담당 모델러 — 이름 · 설명 200, ⋯ 메뉴는 [영역 정보 수정]만(옮기기 · 복제 · 중지 · 삭제는 Admin — 목업 181 ~ 183)
+    const m = await openAs(browser, BASE, 'tmod');
+    expect(await patch(m, { name: 'G16 권한 모델러', description: '모델러가 고친 설명' }), 'tmod area.info').toBe(200);
+    const mrow = await menuOf(m);
+    await mrow.getByRole('button', { name: 'G16 권한 모델러 관리' }).click();
+    await expect(mrow.getByRole('menuitem', { name: '영역 정보 수정' })).toBeVisible();
+    await expect(mrow.getByRole('menuitem', { name: /옮기기|복제/ })).toHaveCount(0);
+    await expect(mrow.getByRole('menuitem', { name: /^(사용 중지…|삭제\(30일 보관\)…)$/ })).toHaveCount(0);
+    await m.context().close();
+    // Admin: area.info 200 + area.manage — ⋯ 메뉴에 [다른 시스템으로 옮기기 · 복제] · [삭제(30일 보관)…](이력 없는 영역)
+    const a = await openAs(browser, BASE, 'tadm');
+    expect(await patch(a, { name: 'G16 권한 관리자' }), 'tadm area.info').toBe(200);
+    const arow = await menuOf(a);
+    await arow.getByRole('button', { name: 'G16 권한 관리자 관리' }).click();
+    await expect(arow.getByRole('menuitem', { name: '영역 정보 수정' })).toBeVisible();
+    const move = arow.getByRole('menuitem', { name: '다른 시스템으로 옮기기 · 복제' });
+    await expect(move).toBeVisible();
+    await expect(arow.getByRole('menuitem', { name: '삭제(30일 보관)…' })).toBeVisible();
+    // 옮기기(목업 70 ~ 75 · 200 ~ 203): 이력 없는 영역 = ‘다른 시스템으로 옮기기’ → 대상 요구사항관리 → [옮기기] → 통합ERP 목록에서 빠지고 요구사항관리 목록에
+    await move.click();
+    const dlg = a.locator('#mo-amove');
+    await expect(dlg.locator('#am-t')).toHaveText('다른 시스템으로 옮기기');
+    await dlg.locator('#am-sys').selectOption({ label: '요구사항관리' });
+    await dlg.locator('#am-go').click();
+    await expect(a.locator('#areas')).not.toContainText('G16 권한 관리자');
+    await a.goto('/system?system=RQMS');
+    const moved = a.locator('#areas tr').filter({ hasText: 'G16 권한 관리자' });
+    await expect(moved).toHaveCount(1);
+    // 삭제(목업 76 ~ 79 · 158): 사유 → 30일 보관 — 목록에서 빠지고 보관함(#arch)에 ‘삭제’로 남는다
+    await moved.getByRole('button', { name: 'G16 권한 관리자 관리' }).click();
+    await moved.getByRole('menuitem', { name: '삭제(30일 보관)…' }).click();
+    const off = a.locator('#mo-aoff');
+    await off.locator('#ao-why').fill('G6B16 권한 시험 — 중복 영역');
+    await off.locator('#ao-go').click();
+    await expect(a.locator('#areas')).not.toContainText('G16 권한 관리자');
+    await expect(a.locator('#arch')).toContainText('G16 권한 관리자');
+    await a.context().close();
+  });
+
+  test('[SC-30][R-19] 시스템 홈 — 이름 · DBMS 배지 · 요약 · 업무 영역 목록, DA도 [새 업무 영역]으로 영역을 만든다(201), 만든 영역의 이름 수정은 DA 403 · 담당 모델러 200', async ({ browser }) => {
     test.setTimeout(120_000);
     const p = await openAs(browser, BASE, 'tda');
     await p.goto('/system?sys=ERP');
@@ -382,16 +616,21 @@ test.describe('판정 사유 · 시스템 · 설정', () => {
     await p.context().close();
   });
 
-  test('[R-18] 첫 화면은 내 담당 시스템 — 영역 없이 표준 맞추기를 열면 담당 시스템의 영역으로 열린다(tmod → 통합ERP, tda2 → 요구사항관리)', async ({ browser }) => {
-    const p = await openAs(browser, BASE, 'tmod');
-    await p.goto('/standardize');
-    await expect(p.locator('#crumb-sys')).toHaveText('통합ERP');
-    await p.context().close();
-    const q = await openAs(browser, BASE, 'tda2');
-    await q.goto('/standardize');
-    await expect(q.locator('#crumb-sys')).toHaveText('요구사항관리');
-    await expect(q).toHaveURL(new RegExp(`area=${rqArea}`));
-    await q.context().close();
+  test('[R-18] 첫 화면은 내 담당 시스템 — 주소에 시스템 · 영역 없이 표준 맞추기 · DDL 가져오기 · 엑셀로 가져오기를 열면 세 곳 모두 담당 시스템으로 열린다(tmod → 통합ERP, tda2 → 요구사항관리)', async ({ browser }) => {
+    test.setTimeout(120_000);
+    // resolution-rbac-r2 R-18 · 29-rbac-r2 60: 세 진입점의 기본 영역 = 담당 시스템의 영역(경로 표시 = 그 시스템 이름)
+    //   표준 맞추기 #crumb-sys(standardize.html) · DDL 가져오기 경로 첫 링크(import.html 29 · 73) · 엑셀로 가져오기 #xi-crumb(import-excel.html 45 · 124)
+    for (const [who, sys] of [['tmod', '통합ERP'], ['tda2', '요구사항관리']] as const) {
+      const p = await openAs(browser, BASE, who);
+      await p.goto('/standardize');
+      await expect(p.locator('#crumb-sys'), `${who} 표준 맞추기`).toHaveText(sys);
+      if (who === 'tda2') await expect(p).toHaveURL(new RegExp(`area=${rqArea}`));
+      await p.goto('/import-excel');
+      await expect(p.locator('#xi-crumb'), `${who} 엑셀로 가져오기`).toHaveText(sys);
+      await p.goto('/import');
+      await expect(p.locator('nav.crumbs a').first(), `${who} DDL 가져오기`).toHaveText(sys);
+      await p.context().close();
+    }
   });
 
   test('[SC-40] 설정 › 기관 — 기관 정보 · 결재(사전 신청 최종 승인 · 결재선 템플릿 · 자기 승인) · 알림(메일) · 도메인 그룹', async ({ browser }) => {
@@ -402,7 +641,51 @@ test.describe('판정 사유 · 시스템 · 설정', () => {
     await p.context().close();
   });
 
-  test('[SC-41][MD-40][PH-R03] 설정 › 시스템 — DBMS 읽기 전용 + 안내 · 명명 템플릿(테이블 · PK · FK) + 전/후 미리보기 · 데이터 타입 매핑 · 모델 확정 최종 승인', async ({ browser }) => {
+  test('[MD-40] 시스템 표준 기준 지정 — [시스템 등록]에서 정한 DBMS(PostgreSQL) · 버전 · 기본 스키마가 그 시스템 설정에 그대로(읽기 전용), 모델 확정 최종 승인 사용을 바꿔 저장하면 다시 열어도 그 값', async ({ browser }) => {
+    test.setTimeout(120_000);
+    const p = await openAs(browser, BASE, 'tadm');
+    await p.goto('/settings#sys');
+    await expect(p.locator('#st-pane-sys')).toContainText('명명 템플릿', { timeout: 15_000 });
+    // settings.html 99 · 165 ~ 175: 시스템 등록 창 — 이름 · 코드 · DBMS · 버전 · 기본 스키마 · 확인 체크
+    await p.locator('#sys-reg').click();
+    const dlg = p.locator('#mo-sysreg');
+    await expect(dlg).toBeVisible();
+    await dlg.locator('#sr-name').fill('보강기준시스템');
+    await dlg.locator('#sr-code').fill('G16P');
+    await dlg.locator('#sr-dbms').selectOption({ label: 'PostgreSQL' });
+    await dlg.locator('#sr-ver').fill('16');
+    await dlg.locator('#sr-schema').fill('G16PS');
+    await dlg.locator('#sr-ok').check();
+    const [res] = await Promise.all([
+      p.waitForResponse((r) => new URL(r.url()).pathname === '/api/v1/systems' && r.request().method() === 'POST'),
+      dlg.locator('#sr-go').click(),
+    ]);
+    expect(res.status(), await res.text()).toBe(201);
+    // 등록한 기준이 그 시스템 설정에(settings.html 100 — DBMS 읽기 전용 · ‘버전 · 기본 스키마’)
+    const opened = async () => {
+      await expect(p.locator('#sys-pick')).toHaveValue('G16P');
+      await expect(p.locator('#sys-dbms')).toBeDisabled();
+      await expect(p.locator('#sys-dbms option:checked')).toHaveText('PostgreSQL');
+      await expect(p.locator('#sys-ver')).toHaveValue('16 · G16PS');
+      await expect(p.locator('#nm-fk')).toHaveValue('%(ChildTable)_%(ParentTable)_FK%(Seq)');
+    };
+    await opened();
+    // 모델 확정 최종 승인 사용 여부(settings.html 122) — 바꿔 저장 → 다시 열어 확인
+    const fin = p.locator('#fin-model input[type="checkbox"]');
+    const was = await fin.isChecked();
+    await fin.setChecked(!was);
+    await p.locator('#sb-save').click();
+    await expect(p.locator('.toast').last()).toContainText(/저장/);
+    await p.goto('/settings?sys=G16P#sys');
+    await opened();
+    await expect(p.locator('#fin-model input[type="checkbox"]')).toBeChecked({ checked: !was });
+    // 시스템 홈 배지도 등록한 기준(system.html — DBMS 버전 · 스키마)
+    await p.goto('/system?system=G16P');
+    await expect(p.locator('#sys-badge')).toHaveText('PostgreSQL 16 · G16PS');
+    await p.context().close();
+  });
+
+  test('[SC-41][PH-R03] 설정 › 시스템 — DBMS 읽기 전용 + 안내 · 명명 템플릿(테이블 · PK · FK) + 전/후 미리보기 · 데이터 타입 매핑 · 모델 확정 최종 승인', async ({ browser }) => {
     const p = await openAs(browser, BASE, 'tadm');
     await p.goto('/settings#sys');
     const pane = p.locator('#st-pane-sys');

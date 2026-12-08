@@ -85,6 +85,27 @@ async function approveAll(browser: Browser, id: string): Promise<string> {
   expect(step, `문서 ${id} 승인 완료`).toBe('done');
   return step;
 }
+/** 설명(이전 값)이 있는 새 기관 단어를 만들고(신청 → 승인) 설명을 이후 값으로 바꾸는 변경 신청 → 변경 문서 번호 */
+async function changeDescDoc(browser: Browser, mod: Page, name: string, abbr: string, before: string, after: string): Promise<string> {
+  const f = await chip(mod, 'word');
+  await f.locator('#wd-name').fill(name);
+  await f.locator('#wd-abbr').fill(abbr);
+  await f.locator('#wd-eng').fill(`${abbr} Word`);
+  await f.locator('#wd-desc').fill(before);
+  await mod.locator('#add-word').click();
+  await expect(qRows(mod)).toHaveCount(1);
+  const s1 = await submit(mod, `${name} 준비`);
+  expect(s1.res.status(), await s1.res.text()).toBe(201);
+  await approveAll(browser, ((await s1.res.json()) as { id: string }).id);
+  const d = await openItem(mod, name);
+  await expect(d).toContainText(before);
+  await d.getByRole('button', { name: '변경 담기' }).click();
+  await mod.locator('#chg-body').getByLabel('설명').fill(after);
+  await mod.locator('#cf-ok').click();
+  const s2 = await submit(mod, `${name} 설명 변경`);
+  expect(s2.res.status(), await s2.res.text()).toBe(201);
+  return ((await s2.res.json()) as { id: string }).id;
+}
 /** 기관 단어를 찾아 상세를 연다 */
 async function openItem(p: Page, name: string): Promise<Locator> {
   await p.goto(`/dictionary?q=${encodeURIComponent(name)}`);
@@ -119,11 +140,21 @@ test.beforeAll('기관 단어 4개 — tmod 화면 신청 → tda · town API �
 });
 
 test.describe('사전 신청 패널 · 바구니(PN-12 · MD-01 ~ 07 · MD-13 · 14 · 18 · 19 · 34 · ST-R05 · 06 · DG-R05)', () => {
-  test('[PN-12][MD-01] tmod — 신청 패널 종류 칩 5개 · 단어 담기 → 바구니 ‘신규 · 단어’ → 사유와 신청 → 201 · 결재함으로(문서 번호)', async ({ page }) => {
+  test('[PN-12] tmod — 사전 등록 신청 패널: P2 종류 칩(단어 · 도메인 · 용어 · 엔터티 용어)마다 그 종류 폼이 열린다(‘코드’ 칩은 P3 — 장부 G6B16 결정)', async ({ page }) => {
     await signIn(page, 'tmod');
     const panel = await openPanel(page);
-    // PN-12: 단어 · 도메인 · 용어 · 엔터티 용어 · 코드(목업 111)
-    await expect(page.locator('#pn-request .chip[data-rq]')).toHaveText(['단어', '도메인', '용어', '엔터티 용어', '코드']);
+    await expect(panel).toBeVisible();
+    // 목업 111: 단어 · 도메인 · 용어 · 엔터티 용어(· 코드 = P3)
+    const chips = page.locator('#pn-request .chip[data-rq]');
+    for (const [k, label, field] of [['word', '단어', '#wd-name'], ['domain', '도메인', '#dm-len'], ['term', '용어', '#tm-name'], ['entity', '엔터티 용어', '#en-name']] as const) {
+      await expect(chips.filter({ hasText: new RegExp(`^${label}$`) })).toHaveCount(1);
+      const f = await chip(page, k);
+      await expect(f.locator(field)).toBeVisible();
+    }
+  });
+
+  test('[MD-01] tmod — 단어 담기 → 바구니 ‘신규 · 단어’ → 사유와 신청 → 201 · 결재함으로(신청번호) · 그 문서에 단어', async ({ page }) => {
+    await signIn(page, 'tmod');
     const f = await chip(page, 'word');
     await f.locator('#wd-name').fill('보강신청말');
     await f.locator('#wd-abbr').fill('PLMKO');
@@ -202,14 +233,26 @@ test.describe('사전 신청 패널 · 바구니(PN-12 · MD-01 ~ 07 · MD-13 ·
     expect(body.items[0]).toMatchObject({ kind: 'term', op: 'add', name: `${ORG[0]!.name}${ORG[1]!.name}` });
   });
 
-  test('[ST-R05][MD-06] tmod — 용어 분해: 구성 단어 · 결합 약어, 사전에 없는 단어는 ‘미등록’ 표시(자동 적용 안 함)', async ({ page }) => {
+  test('[ST-R05] tmod — 분해기: 구성 단어 · 결합 약어, 사전에 없는 단어는 ‘미등록 단어’ 표시', async ({ page }) => {
     await signIn(page, 'tmod');
     const f = await chip(page, 'term');
     await f.locator('#tm-name').fill('고객뷁쀍');
-    // 목업 643 ~ 660 분석 결과: 구성 단어 칩 · 미등록 의심
+    // BH-dictionary-122 · 목업 643 ~ 660: 사전에 없는 단어는 ‘{단어}?’ + ‘미등록 단어’
     await expect(page.locator('#tm-cands')).toContainText('고객', { timeout: 10_000 });
-    await expect(page.locator('#tm-cands')).toContainText('미등록');
+    await expect(page.locator('#tm-cands')).toContainText('뷁쀍?');
+    await expect(page.locator('#tm-cands')).toContainText('미등록 단어');
     await expect(f.locator('#tm-abbr')).toHaveAttribute('readonly', '');
+  });
+
+  test('[MD-06] tmod — 분해 의심: 등록 단어로만 분해되지만 1음절(층)을 품으면 ‘? 의심 · 1음절’ 배지 · 약어를 자동 적용하지 않는다', async ({ page }) => {
+    await signIn(page, 'tmod');
+    const f = await chip(page, 'term');
+    // 고객(CUST) + 층(공통 1음절 단어) — 둘 다 공통표준 단어
+    await f.locator('#tm-name').fill('고객층');
+    await expect(page.locator('#tm-cands')).toContainText('고객', { timeout: 10_000 });
+    await expect(page.locator('#tm-cands')).toContainText('의심 · 1음절');
+    // 30-metadata-design MD-06: 자동 적용 안 함 — 약어 칸이 비어 있다(사용자가 확인하거나 단어 신청)
+    await expect(f.locator('#tm-abbr')).toHaveValue('');
   });
 
   test('[MD-07] tmod — 복합어 중복 경고: 새 단어가 기존 단어 조합(고객+번호)으로 분해되면 경고 + 기존 표기 제시', async ({ page }) => {
@@ -444,16 +487,26 @@ test.describe('직접 등록 · 검색 · 사전 보기(SC-11 · MD-36 · ST-R01
     await expect(page.locator('#q')).toHaveValue('고객번호');
     await expect(page.locator('#kind-chips button.on')).toContainText('용어');
     await expect(page.locator('#rows tr')).toHaveCount(n1);
+    // 목업 766 · BH-dictionary-053 · 054: [저장한 검색] 메뉴 안의 이름 칸 + [저장] → 맨 위 · 알림
+    // 이름 끝을 받침 있는 한글로 둔다(조사 ‘을’ — 숫자로 끝나면 조사 판단이 갈린다)
+    const NAME = `G6B16 ${Date.now() % 100000} 검색`;
     await page.locator('#ss-btn').click();
-    const save = page.getByRole('button', { name: /지금 조건 저장|저장/ }).first();
-    await save.click();
-    const nm = page.getByLabel(/이름/).last();
-    if (await nm.isVisible().catch(() => false)) {
-      await nm.fill('G6B16 고객번호 용어');
-      await page.getByRole('button', { name: /^저장$|^확인$/ }).last().click();
-    }
+    const menu = page.locator('#ss-menu');
+    await expect(menu).toBeVisible();
+    await menu.getByLabel('저장할 검색 이름').fill(NAME);
+    await menu.getByRole('button', { name: '저장', exact: true }).click();
+    await expect(page.locator('.toast').last()).toContainText(`검색 ‘${NAME}’을 저장했습니다`);
+    // 조건을 지운 새 화면에서 맨 위 저장 항목을 다시 열면 같은 조건이 돌아온다
+    await page.goto('/dictionary');
+    await expect(page.locator('#q')).toHaveValue('');
     await page.locator('#ss-btn').click();
-    await expect(page.getByText(/G6B16 고객번호 용어|고객번호/).first()).toBeVisible();
+    const first = page.locator('#ss-menu [data-ss]').first();
+    await expect(first).toContainText(NAME);
+    await expect(first).toContainText('2개 조건');
+    await first.click();
+    await expect(page.locator('#q')).toHaveValue('고객번호');
+    await expect(page.locator('#kind-chips button.on')).toContainText('용어');
+    await expect(page.locator('#rows tr')).toHaveCount(n1);
   });
 
   test('[ST-R01] 사전은 서버 하나 — 모델러 · 조회만 계정 모두 연결 단계 없이 같은 공통표준 판 · 같은 건수를 본다', async ({ page, browser }) => {
@@ -517,38 +570,49 @@ test.describe('결재(SC-20 · MD-22 · MD-23 · PN-21 · MO-22 · MO-23 · MD-2
     await expect(page.locator(`#rows tr[data-id="${id}"]`)).toBeVisible();
   });
 
-  test('[PN-21][MD-23] 결재 문서 상세 — 변경 항목의 전후 값 · 결재선 진행 · 처리 이력, 완료 뒤 사전 항목 버전이 V2로 올라가고 직전 버전과 비교', async ({ page, browser }) => {
+  test('[PN-21] 결재 문서 상세 — 변경 항목의 이전 값 → 이후 값(둘 다) · 결재선 진행 · 검사 결과 탭 · 처리 이력', async ({ page, browser }) => {
     test.setTimeout(180_000);
     const mod = await openAs(browser, BASE, 'tmod');
-    // 앞 시험의 진행 중 신청과 겹치지 않게 이 시험만의 새 단어를 만든다
-    await mod.goto('/dictionary');
-    await basketWords(mod, [{ name: '보강이력말', abbr: 'HISTQ' }]);
-    const { res } = await submit(mod, 'PN-21 준비');
-    expect(res.status()).toBe(201);
-    const newId = ((await res.json()) as { id: string }).id;
-    await approveAll(browser, newId);
-    // 변경 신청(전후 값)
-    const d1 = await openItem(mod, '보강이력말');
-    await d1.getByRole('button', { name: '변경 담기' }).click();
-    await mod.locator('#chg-body').getByLabel('설명').fill('PN-21 바꾼 설명');
-    await mod.locator('#cf-ok').click();
-    const s2 = await submit(mod, 'PN-21 변경 신청');
-    expect(s2.res.status()).toBe(201);
-    const chgId = ((await s2.res.json()) as { id: string }).id;
+    // 이 시험만의 새 단어(설명 = 이전 값) → 승인 → 설명 변경 신청(이후 값)
+    const chgId = await changeDescDoc(browser, mod, '보강이력말', 'HISTQ', 'PN-21 이전 설명', 'PN-21 이후 설명');
     await mod.context().close();
     await signIn(page, 'tda');
     const pn = await openDoc(page, chgId);
-    await expect(pn).toContainText('보강이력말');
-    await expect(pn).toContainText('PN-21 바꾼 설명');
-    // 결재선(DA → 최종) · 처리 이력(신청)
-    await expect(pn).toContainText(/DA/);
-    await expect(pn).toContainText(/신청/);
+    // 02-flows PN-21 · 목업 approvals.html 441: 항목 카드에 칸 · 이전 값 → 이후 값
+    const item = pn.locator('.diff-old').filter({ hasText: 'PN-21 이전 설명' });
+    await expect(item).toBeVisible();
+    await expect(pn.locator('.diff-new').filter({ hasText: 'PN-21 이후 설명' })).toBeVisible();
+    // 결재선(DA 승인 → 최종 승인) 진행
+    await expect(pn).toContainText('DA');
+    await expect(pn).toContainText('최종');
+    // 검사 결과 탭(목업 726 · 460 ~ 477): 검수 기준(신청 시점 · 현재) + 항목별 현재 사전 기준 결과
+    await pn.getByRole('button', { name: /^검사 결과/ }).or(pn.getByRole('tab', { name: /^검사 결과/ })).first().click();
+    await expect(pn).toContainText('검수 기준: 신청 시점');
+    await expect(pn).toContainText('현재 사전 기준');
+    // 처리 이력 탭 — 신청 행
+    await pn.getByRole('button', { name: /^처리 이력/ }).or(pn.getByRole('tab', { name: /^처리 이력/ })).first().click();
+    await expect(pn).toContainText('신청');
+  });
+
+  test('[MD-23] 버전별 이력 — 변경 승인 뒤 항목 버전 V1 → V2, 변경 내역에 칸별 이전 값 → 이후 값(둘 다)', async ({ page, browser }) => {
+    test.setTimeout(180_000);
+    const mod = await openAs(browser, BASE, 'tmod');
+    const chgId = await changeDescDoc(browser, mod, '보강버전말', 'VERSQ', 'MD-23 이전 설명', 'MD-23 이후 설명');
+    await mod.context().close();
     await approveAll(browser, chgId);
-    // MD-23: 항목 버전 V2 · 직전 버전과 필드별 비교
-    const d2 = await openItem(page, '보강이력말');
-    await expect(d2).toContainText(/V2|버전 2|v2/);
-    await d2.getByRole('tab', { name: /이력/ }).click();
-    await expect(d2).toContainText('PN-21 바꾼 설명');
+    await signIn(page, 'tmod');
+    // 사전 상세 이력: V2(변경) · V1(추가) 두 판
+    const d = await openItem(page, '보강버전말');
+    await expect(d).toContainText('V2');
+    await d.getByRole('button', { name: /^이력/ }).or(d.getByRole('tab', { name: /^이력/ })).first().click();
+    await expect(d.locator('.ev')).toHaveCount(2);
+    await expect(d.locator('.ev').first()).toContainText('V2');
+    await expect(d.locator('.ev').last()).toContainText('V1');
+    // 변경 내역(목업 dict-history.html 73 · 95): ‘설명: 이전 → 이후’ · 버전 V2
+    await page.goto(`/dict-history?q=${encodeURIComponent('보강버전말')}`);
+    const row = page.locator('#cb tr').filter({ hasText: '보강버전말' }).filter({ hasText: '변경' }).first();
+    await expect(row).toContainText('설명: MD-23 이전 설명 → MD-23 이후 설명');
+    await expect(row).toContainText('V2');
   });
 
   test('[MO-23] 반려 의견 입력 — 사유가 비면 [반려] 흐리게, 사유를 쓰면 반려 200 · 문서 반려', async ({ page, browser }) => {
@@ -564,24 +628,47 @@ test.describe('결재(SC-20 · MD-22 · MD-23 · PN-21 · MO-22 · MO-23 · MD-2
     expect((await getDoc(page, id)).doc!.step).toBe('rejected');
   });
 
-  test('[MO-22][MD-41] 기관 결재 정책(자기 승인 허용) — Admin만 저장(DA PUT 403) · 겸임 tmulti [자기 승인] → 빈 사유 막힘 → 사유 → 자기 승인 이력', async ({ page, browser }) => {
+  test('[MD-41] 기관 사전 설정 — Admin이 기관 사전 이름 · 메일(SMTP · 발신 주소)을 저장하면 다시 열어도 그 값, 결재선 템플릿(사전 신청 · 모델 확정) · 사전 신청 최종 승인 표시, DA는 정책 저장 403', async ({ page, browser }) => {
+    test.setTimeout(120_000);
+    await signIn(page, 'tadm');
+    await page.goto('/settings#org');
+    const pane = page.locator('#st-pane-org');
+    // settings.html 59 · 65 ~ 79 · 90
+    const DICT = `G6B16 표준사전 ${Date.now() % 10000}`;
+    await pane.getByLabel('기관 사전 이름').fill(DICT);
+    await pane.getByLabel('SMTP 서버').fill('mail.g6b16.test:587');
+    await pane.getByLabel('발신 주소').fill('neodb@g6b16.test');
+    await expect(pane).toContainText('결재선 템플릿');
+    await expect(pane).toContainText('사전 신청');
+    await expect(pane).toContainText('모델 확정');
+    await expect(page.locator('#fin-dict')).toBeVisible();
+    await page.locator('#sb-save').click();
+    const dlg = page.getByRole('dialog');
+    if (await dlg.isVisible().catch(() => false)) {
+      await dlg.getByLabel(/사유/).fill('G6B16 기관 사전 설정');
+      await dlg.getByRole('button', { name: '저장', exact: true }).click();
+    }
+    await expect(page.locator('.toast').last()).toContainText(/저장/);
+    await page.reload();
+    await expect(page.locator('#st-pane-org').getByLabel('기관 사전 이름')).toHaveValue(DICT);
+    await expect(page.locator('#st-pane-org').getByLabel('SMTP 서버')).toHaveValue('mail.g6b16.test:587');
+    await expect(page.locator('#st-pane-org').getByLabel('발신 주소')).toHaveValue('neodb@g6b16.test');
+    // 결재 정책 저장은 Admin만(DA 403)
+    const da = await openAs(browser, BASE, 'tda');
+    const cur = await readPolicy(da).catch(() => null);
+    const put = await da.request.put('/api/v1/approval-policy', { headers: { 'If-Match': String(cur?.ver ?? 1) }, data: { finalDict: true, selfAppr: false, why: 'DA 시도' } });
+    expect(put.status()).toBe(403);
+    await da.context().close();
+  });
+
+  test('[MO-22] 자기 승인 사유 입력 — 기관 정책 자기 승인 허용 · 겸임 tmulti [자기 승인] → 빈 사유 막힘 → 사유 → 자기 승인 이력에 사유', async ({ page, browser }) => {
     test.setTimeout(180_000);
     const adm = await openAs(browser, BASE, 'tadm');
     let start: Policy | undefined;
     try {
       start = await readPolicy(adm);
-      // MD-41: 설정 › 기관 › 결재 — 사전 신청 최종 승인 · 자기 승인
-      await adm.goto('/settings#org');
-      await expect(adm.locator('#fin-dict')).toBeVisible();
-      await expect(adm.locator('#self-on')).toBeVisible();
       const st = await savePolicy(adm, { selfAppr: true }, 'G6B16 MO-22 자기 승인 허용');
       if (st !== null) expect(st).toBe(200);
-      // DA는 정책을 바꿀 수 없다(403)
-      const da = await openAs(browser, BASE, 'tda');
-      const cur = await readPolicy(da).catch(() => null);
-      const put = await da.request.put('/api/v1/approval-policy', { headers: { 'If-Match': String(cur?.ver ?? 1) }, data: { finalDict: true, selfAppr: false, why: 'DA 시도' } });
-      expect(put.status()).toBe(403);
-      await da.context().close();
       // 겸임 tmulti 신청 → 자기 승인
       await signIn(page, 'tmulti');
       const id = await reqWords(page, [{ name: '보강자기말', abbr: 'SELFQ' }], 'MO-22 자기 승인 신청');

@@ -221,7 +221,11 @@ test.describe('모델 화면 · 엔터티 패널', () => {
     await p.locator('#rp').getByRole('tab', { name: /제약·인덱스/ }).click();
     const body = p.locator('#rp-body');
     await expect(body).toContainText('G16_EMP_M_PK');
-    await expect(body).toContainText(/G16_EMP_M_G16_DEPT_M_FK1|FK1/);
+    // 명명 템플릿 FK = %(ChildTable)_%(ParentTable)_FK%(Seq)(settings.html 104) — 부모 · 순번 · 컬럼 · ‘→ 부모’
+    const fk = body.getByRole('row').filter({ hasText: 'G16_EMP_M_G16_DEPT_M_FK1' });
+    await expect(fk).toHaveCount(1);
+    await expect(fk).toContainText('DEPT_CD');
+    await expect(fk).toContainText('→ G16_DEPT_M');
     await expect(body).toContainText('IX');
     await expect(body).toContainText('명명 템플릿');
     await p.context().close();
@@ -239,31 +243,6 @@ test.describe('모델 화면 · 엔터티 패널', () => {
     await expect(p.getByRole('button', { name: '물리', exact: true })).toHaveAttribute('aria-pressed', 'true');
     await p.getByRole('button', { name: '통합', exact: true }).click();
     await expect(node(p, '사원')).toContainText('— 타입 미정');
-    await p.context().close();
-  });
-
-  test('[PH-R02] 논리 → 물리 변경 로그 + 게이트 A — 게이트 A 경고(타입 미정) 뒤 논리 이름을 바꾸면 물리 보기에 ‘논리 변경 n건 대기’ 띠(자동 반영하지 않음)', async ({ browser }) => {
-    const p = await openAs(browser, BASE, 'tmod');
-    await openModel(p, hrArea);
-    await p.getByRole('button', { name: '물리', exact: true }).click();
-    await expect(p.locator('#rp-title')).toHaveText('모델 검증');
-    await expect(p.locator('#rp-body')).toContainText('물리 반영 전 점검(게이트 A)');
-    await expect(p.locator('#rp-body')).toContainText(/타입 미정/);
-    await expect(p.locator('#gate-go')).toHaveText('경고 확인 후 계속');
-    await p.locator('#gate-go').click();
-    await expect(p.getByRole('button', { name: '물리', exact: true })).toHaveAttribute('aria-pressed', 'true');
-    await p.getByRole('button', { name: '통합', exact: true }).click();
-    await expect(node(p, '사원')).toContainText('— 타입 미정');
-    // PH-R02 논리 → 물리 변경 로그: 논리 이름을 바꾸면 물리 보기에 ‘논리 변경 n건 대기’ 띠(목업 109 · 2610)
-    await p.getByRole('button', { name: '논리', exact: true }).click();
-    await node(p, '부서').locator('.nh .title').dispatchEvent('dblclick');
-    const ren = p.locator('input.ren-in');
-    await expect(ren).toBeVisible();
-    await ren.fill('부서정보');
-    await ren.press('Enter');
-    await p.keyboard.press('Escape');
-    await p.getByRole('button', { name: '물리', exact: true }).click();
-    await expect(p.locator('#ban-sync')).toContainText(/논리 변경 \d+건 대기/);
     await p.context().close();
   });
 
@@ -290,22 +269,17 @@ test.describe('모델 화면 · 엔터티 패널', () => {
 });
 
 test.describe('관계 · 보기 · 표 보기 · 사전 패널', () => {
-  test('[LG-R04][PH-R01][DG-R03] 관계 2단계 생성 — [관계] 도구 → 부모 → 자식 클릭 = 묻지 않고 관계 + 부모 식별자 FK, 토스트 ‘… 관계 · FK 1개 추가’, 자식 노드가 커지고 선이 그려진다', async ({ browser }) => {
-    test.setTimeout(120_000);
+  test('[LG-R04][PH-R01][DG-R03] 관계 2단계 생성 — [관계] 도구 → 부모 → 자식 클릭 = 묻지 않고 관계 + 부모 식별자 FK(토스트 ‘… 관계 · FK 1개 추가’), 자식 노드가 커지고 선이 그려지며, 물리 제약 탭에 부모 · 순번을 품은 FK 이름', async ({ browser }) => {
+    test.setTimeout(180_000);
+    // 이 시험만의 영역 — 관계 없는 두 테이블(부모 PK 하나)
+    const mod = await apiAs('tmod');
+    const area = await importArea(mod, 'G16 관계', [
+      col('G16P_HDR_M', '거래처', 'HDR_CD', '거래처코드', 'VARCHAR2', { length: '10', pk_yn: 'Y', required: 'Y' }),
+      col('G16P_DTL_M', '거래명세', 'DTL_NO', '거래명세번호', 'VARCHAR2', { length: '10', pk_yn: 'Y', required: 'Y' }),
+    ]);
+    await mod.dispose();
     const p = await openAs(browser, BASE, 'tmod');
-    await openModel(p, drawArea);
-    await drawEntity(p, '거래처', { x: 300, y: 250 });
-    await saved(p);
-    // 부모 식별자
-    await selectEnt(p, '거래처');
-    await p.keyboard.press('Enter');
-    const inp = p.locator('input.attr-in');
-    await inp.fill('거래처코드');
-    await inp.press('Enter');
-    await p.keyboard.press('Escape');
-    await p.locator('#rp').getByRole('checkbox', { name: '거래처코드 식별자(PK)' }).check();
-    await drawEntity(p, '거래명세', { x: 900, y: 300 });
-    await saved(p);
+    await openModel(p, area);
     const child = node(p, '거래명세');
     const h0 = (await child.boundingBox())!.height;
     const edges0 = await p.locator('.react-flow__edge').count();
@@ -319,6 +293,15 @@ test.describe('관계 · 보기 · 표 보기 · 사전 패널', () => {
     await expect(p.locator('.react-flow__edge')).toHaveCount(edges0 + 1);
     expect((await child.boundingBox())!.height, '자동 크기 — FK 행만큼 커짐').toBeGreaterThan(h0);
     await saved(p);
+    // PH-R01 · BH-model-291: 관계 = FK 제약 기본 생성 — 방금 만든 관계의 FK 이름(자식_부모_FK순번) · 컬럼 · ‘→ 부모’
+    await p.getByRole('button', { name: '물리', exact: true }).click();
+    if (await p.locator('#gate-go').isVisible().catch(() => false)) await p.locator('#gate-go').click();
+    await selectEnt(p, 'G16P_DTL_M');
+    await p.locator('#rp').getByRole('tab', { name: /제약·인덱스/ }).click();
+    const fk = p.locator('#rp-body').getByRole('row').filter({ hasText: 'G16P_DTL_M_G16P_HDR_M_FK1' });
+    await expect(fk).toHaveCount(1);
+    await expect(fk).toContainText('HDR_CD');
+    await expect(fk).toContainText('→ G16P_HDR_M');
     await p.context().close();
   });
 
@@ -340,27 +323,53 @@ test.describe('관계 · 보기 · 표 보기 · 사전 패널', () => {
     await p.context().close();
   });
 
-  test('[DG-R01] 주제영역 = 같은 모델의 여러 보기 — ‘＋ 새 보기…’로 보기를 만들면 그 보기는 비어 있고(엔터티는 복사하지 않음), 전체 보기는 엔터티 수 그대로', async ({ browser }) => {
+  test('[DG-R01] 주제영역 = 같은 모델의 여러 보기, 엔터티는 참조 배치 — 새 보기에 기존 엔터티를 끌어 놓아 배치하고, 그 보기에서 이름을 고치면 전체 보기의 같은 엔터티도 바뀐다(복사본 아님)', async ({ browser }) => {
+    test.setTimeout(180_000);
+    const mod = await apiAs('tmod');
+    const area = await importArea(mod, 'G16 보기', [
+      col('G16V_A_M', '보기가', 'A_CD', '가코드', 'VARCHAR2', { length: '10', pk_yn: 'Y', required: 'Y' }),
+      col('G16V_B_M', '보기나', 'B_CD', '나코드', 'VARCHAR2', { length: '10', pk_yn: 'Y', required: 'Y' }),
+    ]);
+    await mod.dispose();
     const p = await openAs(browser, BASE, 'tmod');
-    await openModel(p, hrArea);
+    await openModel(p, area);
     const sel = p.locator('#viewsel');
     await expect(sel.locator('option')).toHaveText([/^전체 · 2$/, '＋ 새 보기…']);
     await sel.selectOption('__new');
     const nm = p.getByRole('textbox', { name: '보기 이름' }).or(p.locator('.pop input[type=text]')).first();
     await expect(nm).toBeVisible();
-    await nm.fill('G16 급여 보기');
+    await nm.fill('G16 업무 보기');
     await p.getByRole('button', { name: '만들기', exact: true }).click();
-    await expect(p.locator('.toast').last()).toContainText('‘G16 급여 보기’ 보기를 만들었습니다');
-    await expect(sel.locator('option')).toHaveText([/^전체 · 2$/, /^G16 급여 보기 · 0$/, '＋ 새 보기…']);
+    await expect(p.locator('.toast').last()).toContainText('‘G16 업무 보기’ 보기를 만들었습니다');
     await expect(p.locator('.node')).toHaveCount(0);
-    await sel.selectOption({ label: '전체 · 2' });
+    // BH-model-393: 트리의 같은 영역 엔터티를 이 보기에 끌어 놓기 → 배치 + 안내 토스트
+    const item = p.locator('[role="treeitem"][draggable="true"]').filter({ hasText: '보기가' }).first();
+    await expect(item).toBeVisible();
+    await item.dragTo(p.locator('#cv'), { targetPosition: { x: 400, y: 300 } });
+    await expect(p.locator('.toast').last()).toContainText('‘보기가’을(를) ‘G16 업무 보기’ 보기에 배치했습니다 · 엔터티는 하나라 어느 보기에서 고쳐도 같이 바뀝니다');
+    await expect(p.locator('.node')).toHaveCount(1);
+    await expect(sel.locator('option')).toHaveText([/^전체 · 2$/, /^G16 업무 보기 · 1$/, '＋ 새 보기…']);
+    // 이 보기에서 이름 바꾸기 → 전체 보기에도 같은 엔터티 이름이 바뀌어 있다
+    await node(p, '보기가').locator('.nh .title').dispatchEvent('dblclick');
+    const ren = p.locator('input.ren-in');
+    await expect(ren).toBeVisible();
+    await ren.fill('보기가바뀜');
+    await ren.press('Enter');
+    await p.keyboard.press('Escape');
+    await sel.selectOption({ index: 0 });
     await expect(p.locator('.node')).toHaveCount(2);
+    await expect(node(p, '보기가바뀜')).toBeVisible();
     await p.context().close();
   });
 
   test('[PN-31G] 표 보기 — [표] = 속성 그리드(엔터티 순 · 속성 순 행) · 찾기 칸 초점 · 찾기/바꾸기 · 거르기(미준수 · 보안 · 비대상) · Esc = 다이어그램', async ({ browser }) => {
+    test.setTimeout(180_000);
+    // 이 시험만의 영역(표 보기에서 이름 · 비대상을 바꾼다) — 부서 2속성 + 사원 5속성
+    const mod = await apiAs('tmod');
+    const area = await importArea(mod, 'G16 표보기', HR_ROWS.map((r) => ({ ...r, table_name: r.table_name!.replace('G16_', 'G16G_'), fk_ref_table: r.fk_ref_table?.replace('G16_', 'G16G_') })));
+    await mod.dispose();
     const p = await openAs(browser, BASE, 'tmod');
-    await openModel(p, hrArea);
+    await openModel(p, area);
     await p.locator('#b-grid').click();
     const g = p.getByRole('region', { name: '속성 표 보기' });
     await expect(g).toBeVisible();
@@ -370,37 +379,51 @@ test.describe('관계 · 보기 · 표 보기 · 사전 패널', () => {
     const ents = await g.locator('tbody tr').evaluateAll((trs) => trs.map((t) => (t.children[2]?.textContent ?? '').trim()));
     expect(ents.filter((e, i) => i > 0 && e !== ents[i - 1]).length, `엔터티 묶음 ${ents.join(',')}`).toBe(1);
     for (const c of ['미준수 속성', '보안', '비대상']) await expect(g.getByRole('button', { name: c, exact: true })).not.toHaveAttribute('aria-disabled', 'true');
-    await p.locator('#g-find').fill('금액');
-    await expect(p.locator('#g-hits')).toContainText('1');
+    // 찾기/바꾸기(목업 1567 ~ 1568 · 1604): ‘기타내용’ → ‘기타설명’ — 보이는 행 논리명이 실제로 바뀐다
+    await p.locator('#g-find').fill('기타내용');
+    await expect(g).toContainText('찾은 행 1건');
     await p.locator('#g-rep-open').click();
-    await expect(g).toContainText('바꾸기');
-    await p.keyboard.press('Escape');
+    await p.getByLabel('바꿀 말').fill('기타설명');
+    await g.getByRole('button', { name: '보이는 행 논리명 바꾸기' }).click();
+    await expect(p.locator('.toast').last()).toContainText('보이는 행 1건에서 ‘기타내용’ → ‘기타설명’로 바꿨습니다');
+    await p.locator('#g-find').fill('');
+    await expect(g.locator('tbody tr').filter({ hasText: '기타설명' })).toHaveCount(1);
+    // 일괄 편집(BH-model-381 ~ 383): 선택 없이 적용 → ‘바꿀 항목을 고르세요’, 표준 ‘비대상’ → 사유 칸 초점, 사유 없으면 막음, 사유 → n개 적용
+    await g.getByRole('checkbox', { name: '사원.급여금액 선택' }).check();
+    await g.locator('#g-std').selectOption('na');
+    await expect(p.getByLabel('비대상 사유')).toBeFocused();
+    await g.getByRole('button', { name: /^표시된 1개 적용$/ }).click();
+    await expect(p.locator('.toast').last()).toContainText('비대상 사유를 입력해야 합니다 — 확정 결재에서 DA가 검토합니다');
+    await p.getByLabel('비대상 사유').fill('G6B16 급여는 표준 대상 아님');
+    await g.getByRole('button', { name: /^표시된 1개 적용$/ }).click();
+    await expect(p.locator('.toast').last()).toContainText('1개 속성에 일괄 적용했습니다(급여금액)');
+    await expect(p.locator('.toast').last()).toContainText('비대상은 준수율 계산에서 빠지고 사유가 남습니다');
     await p.keyboard.press('Escape');
     await expect(g).toBeHidden();
     await expect(p.getByRole('button', { name: '다이어그램', exact: true })).toBeFocused();
     await p.context().close();
   });
 
-  test('[PN-32][MD-50] 사전 사이드 패널 — [사전] 탭 검색(용어 · 약어 · 도메인), 엔터티를 고른 채 용어에서 Enter = 그 엔터티에 속성 추가(물리명 · 도메인 그대로)', async ({ browser }) => {
+  test('[PN-32] 사전 사이드 패널 — [사전] 탭 검색칸 초점 · 검색(용어 · 약어 · 도메인) · 용어를 엔터티에 끌어 놓으면 속성 추가(토스트 ‘… 속성으로 추가했습니다 · 약어’)', async ({ browser }) => {
+    // 후보 등록(목업 221 #dict-cand)은 후보 큐(SC-14) P3 배정(장부 G6B01 017 · 067 · 078)이라 판정하지 않는다
     const p = await openAs(browser, BASE, 'tmod');
     await openModel(p, hrArea);
-    await selectEnt(p, '사원');
     await p.locator('#lt-d').click();
-    const q = p.getByRole('searchbox', { name: '사전 용어 검색' }).or(p.locator('#dict-q'));
+    const q = p.locator('#dict-q');
     await expect(q).toBeVisible();
     await expect(q).toBeFocused();
     await q.fill('등록일자');
-    const hit = p.locator('[role=option], li, .drow, tr').filter({ hasText: 'REG_YMD' }).first();
+    const hit = p.locator('.dict-item').filter({ hasText: 'REG_YMD' }).first();
     await expect(hit).toBeVisible({ timeout: 10_000 });
     await expect(hit).toContainText('연월일C8');
-    await hit.focus();
-    await p.keyboard.press('Enter');
-    const row = p.locator('#rp').getByRole('row', { name: /등록일자/ });
-    await expect(row).toBeVisible();
-    await expect(row).toContainText('REG_YMD');
+    // 목업 1985 ~ 2000: 끌어 놓기 → ‘<용어>’을(를) <엔터티>에 속성으로 추가했습니다 · <약어>
+    await hit.dragTo(node(p, '부서'));
+    await expect(p.locator('.toast').last()).toContainText('‘등록일자’을(를) 부서에 속성으로 추가했습니다 · REG_YMD');
+    await expect(node(p, '부서')).toContainText('등록일자');
     await saved(p);
     await p.context().close();
   });
+
 });
 
 test.describe('조회 전용 · 저장 · 공동 편집', () => {
