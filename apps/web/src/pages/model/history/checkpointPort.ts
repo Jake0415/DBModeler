@@ -1,18 +1,18 @@
 /**
- * 작업본 기록 포트(T-P2-406r — BH-model-519 ~ 522 · W-4 · W-5 · 확인 필요 1 · D-051).
- * 시점 목록 · 시점 문서 조회 · 시점으로 되돌리기 API가 아직 없다(서버에는 ydoc_checkpoints만 — T-P2-406k가 계약 + BE를 만든다).
- * 화면은 이 포트로만 만나고, 실제 포트가 없으면(checkpointPort() === null) 더 보기 › 작업본 기록 · 패널 탭을 숨긴다.
- * 형(작성자 제안 — 406k가 이 형에 맞추거나 계약이 오면 바꾼다):
- *   list(area, ver) → 시점 요약(종류 · 이름 · 시각 · 사람 · 엔터티/속성/관계 수, 끝에 확정본)
- *   get(id) → 시점 문서(Snapshot)
- *   restore(doc, 행, 고른 키 | 'all', ctx) → 서버가 한 트랜잭션으로(before_restore 시점 · 감사 · 공동 편집자 알림). 가짜 포트는 로컬 transactAtomic으로 흉내낸다.
+ * 작업본 기록 포트(T-P2-406r · 406r2 — BH-model-519 ~ 524 · W-4 · W-5 · D-051 · D-053).
+ * 화면은 이 포트로만 만난다. 실제 포트(apiCheckpointPort — 406kb API)는 앱 시작(main.tsx)에서 설치하고, 없으면(null) 더 보기 › 작업본 기록 · 패널 탭을 숨긴다(D-051).
+ *   list(area, ver) → 시점 요약(새 것부터, 끝에 확정본)
+ *   get(area, ver, id) → 시점 문서 + 비교 기준 순번(baseSeq) + 그 시점 뒤 항목별 변경자. 없으면 null(404), 그 밖의 실패는 CheckpointError(목업 문구)
+ *   restore(요청) → 실제 포트는 서버(collab 묶음 checkpoint_restore)가 문서를 바꾼다 — 화면은 공동 편집 갱신으로 반영하고 로컬에서 흉내 내지 않는다.
+ *     가짜 포트(memoryCheckpointPort — 단위 시험용)만 로컬 checkpointApply로 흉내낸다.
+ * 비교 · 종속 규칙은 서버와 같은 model-doc checkpointDiff · checkpointPick · defaultPick(D-053 ③ — 규칙이 다르면 409가 계속 남는다).
+ * 비교 창(CompareDialog)은 web Row 꼴을 그리므로 historyCompare가 행을 옮기고, 체크 맞추기(pick)는 checkpointPick을 그대로 쓴다.
  */
-import type * as Y from 'yjs';
+import * as Y from 'yjs';
 import { MODEL_CHECKPOINT_LISTED, type ModelCheckpointListed } from '@neodb/domain';
-import type { LiveItems, Snapshot } from '@neodb/model-doc';
-import { applyRows, checkpointRows, type ApplyResult, type Row } from '../recover/compare';
-
-export { checkpointRows };
+import { allPick, checkpointApply, checkpointDiff, checkpointPick, defaultPick, entitiesMap, liveItems, memosMap, newId, relationsMap, viewsMap, type CheckpointRow, type LiveItems, type Snapshot } from '@neodb/model-doc';
+import type { Row } from '../recover/compare';
+import { docItems, type ItemKind } from '../recover/items';
 
 export type CheckpointKind = ModelCheckpointListed | 'confirmed';
 export const CHECKPOINT_KIND_LABEL: Record<CheckpointKind, string> = {
@@ -32,19 +32,188 @@ export interface CheckpointMeta {
   at: string | null;
   by: string | null;
   byName: string | null;
-  n: { E: number; A: number; R: number };
+  /** 엔터티 · 속성 · 관계 수 — 서버가 세지 못한 시점이면 null */
+  n: { E: number; A: number; R: number } | null;
+}
+export interface CheckpointUser {
+  id: string;
+  /** 지운 사용자 = null */
+  name: string | null;
 }
 export interface Checkpoint extends CheckpointMeta {
   doc: Snapshot;
+  /** 비교할 때 본 작업본 순번(406kb changes.toSeq) — 되돌리기 baseSeq(그 뒤 남이 바꾼 항목이 겹치면 409) */
+  baseSeq: number;
+  /** 그 시점 뒤 항목을 바꾼 사람(item_changes 키 → 사람, 처음 바꾼 순서) — ‘남이 바꿈’ 판정(BH-model-520) */
+  changes: ReadonlyMap<string, readonly CheckpointUser[]>;
+}
+export interface RestoreReq {
+  area: string;
+  ver: number;
+  cp: Checkpoint;
+  /** 보낼 baseSeq — restoreBaseSeq(cp.baseSeq, 세션 ACK 순번) */
+  baseSeq: number;
+  /** 종속 규칙으로 맞춘 행 키 | 'all'(전체 되돌리기 — 두 번 확인 뒤, 남이 바꾼 항목까지) */
+  keys: readonly string[] | 'all';
+  /** 지금 문서 — 가짜 포트만 쓴다(실제 포트는 서버가 바꾼다) */
+  doc: Y.Doc;
+  by: string;
+  origin?: unknown;
+}
+/** n = 바뀐 항목 수 · why = 창에 남길 문구 · again = 그사이 저장본이 바뀜(다시 읽어 비교해 보여 주고 멈춤 — BH-model-521) · plan = 409 RESTORE_PLAN_CHANGED */
+export type RestoreResult = { ok: true; n: number } | { ok: false; why: string; again?: boolean; plan?: boolean };
+
+/**
+ * 되돌리기 baseSeq(D-065 · TP2406r2-02) — 비교 문서(브라우저 Y.Doc)가 반영했다고 확실한 순번 이하로 보낸다.
+ * HTTP toSeq는 Y.Doc이 아직 받지 못한 동료 편집 순번을 담을 수 있어(그대로 보내면 서버 동료 편집 보호가 그 편집을 놓친다), 이 세션의 저장 ACK 순번과의 작은 값.
+ * ACK 순번이 없으면(이 세션에서 쓴 적 없음) 0 — 그 뒤 바뀐 대상 항목은 서버가 409로 막는다(안전 쪽).
+ * 정식 해결(collab 반영 순번 알림)은 T-P2-406s(F-624) — 그 뒤 이 함수만 바꾼다.
+ */
+export const restoreBaseSeq = (toSeq: number, ackSeq: number | null | undefined): number => Math.min(toSeq, ackSeq ?? 0);
+/** baseSeq를 toSeq보다 낮춰 보냈는데 409 저장본 바뀜이면 — 문구는 F-622와 함께 정리 */
+export const PLAN_CHANGED_LAGGING = '다른 사람 편집을 아직 받지 못했을 수 있습니다 — 잠시 뒤 다시 하세요';
+/** 목록 · 조회 실패(403 · 5xx 등) — message = 목업 문구 */
+export class CheckpointError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+    this.name = 'CheckpointError';
+  }
 }
 export interface CheckpointPort {
   list(area: string, ver: number): Promise<CheckpointMeta[]>;
-  get(id: string): Promise<Checkpoint | null>;
-  /** keys = 고른 행 키 | 'all'(전체 되돌리기 — 두 번 확인 뒤, 남이 바꾼 항목까지) */
-  restore(doc: Y.Doc, rows: readonly Row[], keys: readonly string[] | 'all', ctx: { by: string; origin?: unknown; lone?: readonly string[] }): Promise<ApplyResult>;
+  get(area: string, ver: number, id: string): Promise<Checkpoint | null>;
+  restore(req: RestoreReq): Promise<RestoreResult>;
 }
 
 export const countOf = (s: LiveItems) => ({ E: s.entities.length, A: s.entities.reduce((n, e) => n + e.attrs.length, 0), R: s.relations.length });
+/** 지운 사용자 표시 */
+export const GONE_USER = '(지운 사용자)';
+/** 고른 것이 아무것도 바뀌지 않음(가짜 포트 · 서버 rejected) */
+export const NOTHING_RESTORED = '되돌린 항목이 없습니다 — 대상이 지금 작업본에 없습니다';
+
+/* ---------- 시점 비교(서버와 같은 규칙) ---------- */
+const KIND: Record<CheckpointRow['kind'], ItemKind> = { entity: 'E', attr: 'A', relation: 'R', memo: 'M', view: 'V', layout: 'P' };
+const OP: Record<CheckpointRow['op'], Row['op']> = { revive: 'add', del: 'del', set: 'mod', cover: 'mod' };
+
+export interface HistoryCompare {
+  /** 서버와 같은 비교 행 */
+  cpRows: CheckpointRow[];
+  /** 비교 창 행 — 남이 바꿈 · 지운 항목에 보관된 값이 더 나중이면 기본 해제(both) */
+  rows: Row[];
+  /** 기본 선택(defaultPick — 남이 바꾼 행과 그에 딸린 행 해제) */
+  initial: string[];
+  /** 체크 맞추기 — checkpointPick 그대로 */
+  pick(keys: Iterable<string>, lone: readonly string[]): { keys: string[]; notes: Record<string, string> };
+  /** 행 키 → 비교 설명에 보이는 것의 서명(종류 · 이름 · 칸 · 그 시점 값 · 지금 값) — 다시 비교할 때 선택 이어받기 판정(TP2406r2-R1-03) */
+  sigs: ReadonlyMap<string, string>;
+}
+
+/** 시점 ↔ 지금 문서(지운 항목 포함) 비교 — me의 변경은 ‘남이 바꿈’이 아니다 */
+export function historyCompare(cp: Checkpoint, doc: Y.Doc, me: string): HistoryCompare {
+  const changes = new Map<string, { users: string[] }>();
+  const names = new Map<string, string>();
+  for (const [k, us] of cp.changes) {
+    changes.set(k, { users: us.map((u) => u.id) });
+    for (const u of us) names.set(u.id, u.name ?? GONE_USER);
+  }
+  const cpRows = checkpointDiff(cp.doc, doc, { changes, me });
+  const rows: Row[] = cpRows.map((r) => ({
+    key: r.key,
+    kind: KIND[r.kind],
+    op: OP[r.op],
+    name: r.name,
+    nowName: null,
+    both: r.other || r.keep,
+    dead: r.dead,
+    of: r.of,
+    need: r.need,
+    group: null,
+    guard: [],
+    guardIds: [],
+    fields: r.fields,
+    base: null,
+    to: null,
+    now: null,
+    ...(r.other ? { by: r.by.map((id) => names.get(id) ?? GONE_USER) } : {}),
+    ...(r.keep ? { keep: true } : {}),
+    ...(r.op === 'cover' ? { cover: true } : {}),
+  }));
+  return {
+    cpRows,
+    rows,
+    sigs: rowSigs(cpRows, cp.doc, doc),
+    initial: defaultPick(cpRows),
+    pick: (keys, lone) => {
+      const fx = checkpointPick(cpRows, [...keys], { lone });
+      return { keys: fx.keys, notes: fx.notes };
+    },
+  };
+}
+
+/**
+ * 다시 비교한 창의 처음 선택(TP2406r2-04 · 목업 model.html cpCompare 2535 ~ 2537) — 비교 결과가 그대로인 행은 이전 선택(수동 해제 포함)을 잇고,
+ * 달라진 행과 그 행에 딸린 행만 기본 선택부터 다시. 직접 고른 ‘관계만 지움’(lone)도 그대로인 행만 잇는다. 결과는 종속 규칙(checkpointPick)으로 맞춘다.
+ */
+export function carryPick(prev: { sigs: ReadonlyMap<string, string>; keys: readonly string[]; lone: readonly string[] }, next: HistoryCompare): { keys: string[]; lone: string[] } {
+  const by = new Map(next.cpRows.map((r) => [r.key, r]));
+  // 칸 이름이 같아도 보이는 값(그 시점 값 · 지금 값)이 달라졌으면 달라진 행(R1-03)
+  const fresh = (r: CheckpointRow) => prev.sigs.get(r.key) !== next.sigs.get(r.key);
+  const moved = (r: CheckpointRow) => fresh(r) || r.of.some((k) => fresh(by.get(k) ?? r));
+  const dflt = new Set(next.initial);
+  const picked = new Set(prev.keys);
+  const want = next.cpRows.filter((r) => (moved(r) ? dflt.has(r.key) : picked.has(r.key))).map((r) => r.key);
+  const lone = prev.lone.filter((k) => {
+    const r = by.get(k);
+    return !!r && !moved(r);
+  });
+  return { keys: next.pick(want, lone).keys, lone };
+}
+
+/**
+ * 지운 표시를 걷어 낸 사본의 항목 — 지운 항목의 보관값(지울 때 값). 덮기 행(W:)이 비교에 쓰는 값과 같다(model-doc checkpointDiff allItems).
+ * 원본 문서는 건드리지 않는다.
+ */
+function keptItems(doc: Y.Doc): Record<string, string> {
+  const tmp = new Y.Doc();
+  try {
+    Y.applyUpdate(tmp, Y.encodeStateAsUpdate(doc));
+    tmp.transact(() => {
+      const undel = (m: unknown): void => {
+        if (m instanceof Y.Map && m.get('del') !== undefined) m.delete('del');
+      };
+      entitiesMap(tmp).forEach((e) => {
+        undel(e);
+        const am = e instanceof Y.Map ? e.get('attrs') : undefined;
+        if (am instanceof Y.Map) am.forEach(undel);
+      });
+      for (const m of [relationsMap(tmp), viewsMap(tmp), memosMap(tmp)]) m.forEach(undel);
+    });
+    return docItems(liveItems(tmp));
+  } finally {
+    tmp.destroy();
+  }
+}
+
+/**
+ * 행 서명 — 종류 · 남이 바꿈 · 보관값 · 대상 없음 · 이름 · 칸 + 그 시점 값 · 지금 값.
+ * 덮기 행(W:)의 ‘지금 값’은 살아 있는 항목이 아니라 비교에 쓴 보관값(지운 항목 포함 — 목업 app.js 2271 · model.html 2535, TP2406r2-R1-03).
+ */
+function rowSigs(rows: readonly CheckpointRow[], cp: Snapshot, doc: Y.Doc): Map<string, string> {
+  const C = docItems(cp), S = docItems(liveItems(doc));
+  const T = rows.some((r) => r.key.startsWith('W:')) ? keptItems(doc) : {};
+  return new Map(
+    rows.map((r) => {
+      const w = r.key.startsWith('W:');
+      const k = w ? r.key.slice(2) : r.key;
+      return [r.key, [r.op, r.other ? 1 : 0, r.keep ? 1 : 0, r.dead ? 1 : 0, r.name, r.fields.join(','), C[k] ?? '', (w ? T[k] : S[k]) ?? ''].join('|')];
+    }),
+  );
+}
+
+/* ---------- 가짜 포트(단위 시험용) ---------- */
 const listed = new Set<string>(MODEL_CHECKPOINT_LISTED);
 
 export interface MemoryCheckpoint {
@@ -55,35 +224,50 @@ export interface MemoryCheckpoint {
   byName: string | null;
   label: string;
   doc: Snapshot;
+  baseSeq?: number;
+  changes?: ReadonlyMap<string, readonly CheckpointUser[]>;
 }
-/** 가짜 서버(시험 · 화면 확인용) — restored = 받은 되돌리기 요청 */
+/** 가짜 서버 — restored = 받은 되돌리기 요청(서버와 같은 allPick · checkpointApply로 흉내) */
 export function memoryCheckpointPort(seed: MemoryCheckpoint[]): CheckpointPort & { restored: Array<{ keys: string[]; all: boolean }> } {
-  const meta = (c: MemoryCheckpoint): Checkpoint => ({ ...c, kindLabel: c.kind === 'confirmed' ? c.label : CHECKPOINT_KIND_LABEL[c.kind], n: countOf(c.doc) });
+  const meta = (c: MemoryCheckpoint): Checkpoint => ({
+    id: c.id,
+    kind: c.kind,
+    label: c.label,
+    at: c.at,
+    by: c.by,
+    byName: c.byName,
+    doc: c.doc,
+    kindLabel: c.kind === 'confirmed' ? c.label : CHECKPOINT_KIND_LABEL[c.kind],
+    n: countOf(c.doc),
+    baseSeq: c.baseSeq ?? 0,
+    changes: c.changes ?? new Map(),
+  });
   const auto = () => seed.filter((c) => listed.has(c.kind)).sort((a, b) => ((a.at ?? '') < (b.at ?? '') ? 1 : -1));
   const port = {
     restored: [] as Array<{ keys: string[]; all: boolean }>,
     async list() {
-      return [...auto(), ...seed.filter((c) => c.kind === 'confirmed')].map((c) => {
-        const { doc: _d, ...m } = meta(c);
+      return [...auto(), ...seed.filter((c) => c.kind === 'confirmed')].map((c): CheckpointMeta => {
+        const { doc: _d, baseSeq: _s, changes: _c, ...m } = meta(c);
         return m;
       });
     },
-    async get(id: string) {
+    async get(_area: string, _ver: number, id: string) {
       const c = seed.find((x) => x.id === id);
       return c ? meta(c) : null;
     },
-    async restore(doc: Y.Doc, rows: readonly Row[], keys: readonly string[] | 'all', ctx: { by: string; origin?: unknown; lone?: readonly string[] }) {
-      const all = keys === 'all';
-      const ks = all ? rows.map((r) => r.key) : [...keys];
+    async restore(req: RestoreReq): Promise<RestoreResult> {
+      const all = req.keys === 'all';
+      const ks = req.keys === 'all' ? allPick(checkpointDiff(req.cp.doc, req.doc)) : [...req.keys];
       port.restored.push({ keys: ks, all });
-      return applyRows(doc, rows, ks, { by: ctx.by, origin: ctx.origin, lone: all ? rows.filter((r) => r.kind === 'R').map((r) => r.key) : ctx.lone });
+      const r = checkpointApply(req.doc, req.cp.doc, ks, { grp: newId(), by: req.by, at: new Date().toISOString() }, req.origin);
+      return r.done.length ? { ok: true, n: r.done.length } : { ok: false, why: NOTHING_RESTORED };
     },
   };
   return port;
 }
 
 /* ---------- 지금 쓰는 포트 ---------- */
-/** 실제 포트 — 계약(T-P2-406k)이 오기 전에는 없음(null) → 화면은 작업본 기록을 숨긴다 */
+/** 실제 포트 — 앱 시작(main.tsx)이 apiCheckpointPort를 설치한다. 없으면(null) 화면은 작업본 기록을 숨긴다 */
 let current: CheckpointPort | null = null;
 export const checkpointPort = (): CheckpointPort | null => current;
 export function installCheckpointPort(p: CheckpointPort | null): () => void {

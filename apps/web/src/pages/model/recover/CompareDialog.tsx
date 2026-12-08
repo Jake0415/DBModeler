@@ -17,7 +17,7 @@ export function rowDetail(r: Row, mode: 'recover' | 'history'): string {
     return r.guard.length ? `${head} — 동료가 새로 이은 관계 ${r.guard.map((g) => `‘${g}’`).join(' · ')}도 함께 지워집니다` : head;
   }
   const f = [...new Set(r.fields.map((k) => FIELD[k] ?? k))].join(' · ');
-  const head = mode === 'history' ? '값 되돌림' : '값 바꿈';
+  const head = mode === 'history' ? (r.cover ? '시점 값으로 덮기' : '값 되돌림') : '값 바꿈';
   return `${head}${f ? ` — ${f}` : ''}${r.both && r.nowName ? ` (서버: ${r.nowName})` : ''}`;
 }
 
@@ -39,7 +39,16 @@ export interface CompareDialogProps {
   note?: string;
   /** 처음 선택(다시 대조해 그린 창 — reconcilePick 결과 keys + lone 그대로, TP2406r-R1-03 · R2-02). 없으면 기본 선택 */
   initial?: Picked | null;
+  /** 할 역할은 있지만 지금 못 하는 이유(BH-model-523) — 있으면 적용 버튼을 흐리게 + aria-disabled + 이유로 보인다(목업 cpCompare cp-why) */
+  why?: string | null;
+  /** 체크 맞추기 — 없으면 pickRows. 시점 비교는 서버와 같은 checkpointPick(T-P2-406r2 · D-053 ③) */
+  pick?(keys: string[], lone: string[]): { keys: string[]; notes: Record<string, string> };
+  /** 체크 상태가 바뀔 때마다(처음 포함) — 시점 비교의 전체 되돌리기 재비교가 이전 체크를 잇는 데 쓴다 */
+  onPick?(keys: string[], lone: string[]): void;
 }
+
+/** 기본 해제 배지 — 시점 비교는 ‘남이 바꿈 · 이름’ · ‘보관된 값이 더 나중’, 복구 비교는 ‘양쪽 다 바뀜’ */
+const bothLabel = (r: Row): string => (r.by?.length ? ` 남이 바꿈 · ${r.by.join(', ')}` : r.keep ? ' 보관된 값이 더 나중' : ' 양쪽 다 바뀜');
 
 export function CompareDialog(p: CompareDialogProps) {
   const ok0 = useMemo(() => (p.initial ? p.initial.keys : defaultKeys(p.rows)), [p.rows]);
@@ -56,17 +65,21 @@ export function CompareDialog(p: CompareDialogProps) {
     };
   }, []);
   const on = new Set(keys);
+  useEffect(() => {
+    p.onPick?.(keys, lone);
+  }, [keys, lone]);
+  const pickOf = (want: string[], ln: string[]) => (p.pick ? p.pick(want, ln) : pickRows(p.rows, want, { lone: ln }));
   const toggle = (r: Row, v: boolean) => {
     const want = v ? [...keys, r.key] : keys.filter((k) => k !== r.key);
     const nextLone = r.kind === 'R' && r.op === 'del' ? (v ? [...lone, r.key] : lone.filter((k) => k !== r.key)) : lone;
-    const res = pickRows(p.rows, want, { lone: nextLone });
+    const res = pickOf(want, nextLone);
     setLone(nextLone);
     setKeys(res.keys);
     const note = res.notes[r.key] ?? Object.values(res.notes)[0] ?? '';
     setMsg(note);
   };
   const all = (v: boolean) => {
-    const res = pickRows(p.rows, v ? p.rows.map((r) => r.key) : []);
+    const res = pickOf(v ? p.rows.map((r) => r.key) : [], []);
     setKeys(res.keys);
     setMsg('');
   };
@@ -120,7 +133,7 @@ export function CompareDialog(p: CompareDialogProps) {
                           {KIND_LABEL[r.kind]}
                           {r.kind === 'E' && r.op === 'del' ? ' 삭제' : ''}
                         </span>
-                        {r.both && <span className="badge b-warning"> 양쪽 다 바뀜</span>}
+                        {r.both && <span className="badge b-warning">{bothLabel(r)}</span>}
                         {r.dead && <span className="badge"> 대상 없음</span>}
                       </td>
                       <td>{r.name}</td>
@@ -149,6 +162,16 @@ export function CompareDialog(p: CompareDialogProps) {
             <button type="button" className="btn primary" id="rc-ok" aria-disabled={busy || undefined} onClick={() => void run()}>
               {p.okLabel}
             </button>
+          )}
+          {!p.editable && p.why && p.rows.length > 0 && (
+            <>
+              <span className="sr-only" id="rc-why">
+                {p.why}
+              </span>
+              <button type="button" className="btn primary disabled" id="rc-ok" aria-disabled="true" aria-describedby="rc-why" onClick={() => setMsg(p.why!)}>
+                {p.okLabel}
+              </button>
+            </>
           )}
         </div>
       </div>
