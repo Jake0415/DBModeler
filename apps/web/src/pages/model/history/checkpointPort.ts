@@ -51,6 +51,8 @@ export interface RestoreReq {
   area: string;
   ver: number;
   cp: Checkpoint;
+  /** 보낼 baseSeq — restoreBaseSeq(cp.baseSeq, 세션 ACK 순번) */
+  baseSeq: number;
   /** 종속 규칙으로 맞춘 행 키 | 'all'(전체 되돌리기 — 두 번 확인 뒤, 남이 바꾼 항목까지) */
   keys: readonly string[] | 'all';
   /** 지금 문서 — 가짜 포트만 쓴다(실제 포트는 서버가 바꾼다) */
@@ -58,8 +60,18 @@ export interface RestoreReq {
   by: string;
   origin?: unknown;
 }
-/** n = 바뀐 항목 수 · why = 창에 남길 문구 · again = 그사이 저장본이 바뀜(다시 읽어 비교해 보여 주고 멈춤 — BH-model-521) */
-export type RestoreResult = { ok: true; n: number } | { ok: false; why: string; again?: boolean };
+/** n = 바뀐 항목 수 · why = 창에 남길 문구 · again = 그사이 저장본이 바뀜(다시 읽어 비교해 보여 주고 멈춤 — BH-model-521) · plan = 409 RESTORE_PLAN_CHANGED */
+export type RestoreResult = { ok: true; n: number } | { ok: false; why: string; again?: boolean; plan?: boolean };
+
+/**
+ * 되돌리기 baseSeq(D-065 · TP2406r2-02) — 비교 문서(브라우저 Y.Doc)가 반영했다고 확실한 순번 이하로 보낸다.
+ * HTTP toSeq는 Y.Doc이 아직 받지 못한 동료 편집 순번을 담을 수 있어(그대로 보내면 서버 동료 편집 보호가 그 편집을 놓친다), 이 세션의 저장 ACK 순번과의 작은 값.
+ * ACK 순번이 없으면(이 세션에서 쓴 적 없음) 0 — 그 뒤 바뀐 대상 항목은 서버가 409로 막는다(안전 쪽).
+ * 정식 해결(collab 반영 순번 알림)은 T-P2-406s(F-624) — 그 뒤 이 함수만 바꾼다.
+ */
+export const restoreBaseSeq = (toSeq: number, ackSeq: number | null | undefined): number => Math.min(toSeq, ackSeq ?? 0);
+/** baseSeq를 toSeq보다 낮춰 보냈는데 409 저장본 바뀜이면 — 문구는 F-622와 함께 정리 */
+export const PLAN_CHANGED_LAGGING = '다른 사람 편집을 아직 받지 못했을 수 있습니다 — 잠시 뒤 다시 하세요';
 /** 목록 · 조회 실패(403 · 5xx 등) — message = 목업 문구 */
 export class CheckpointError extends Error {
   constructor(

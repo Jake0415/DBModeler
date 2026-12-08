@@ -44,10 +44,10 @@ export function readErrorText(status: number, e: ClientError): string {
 }
 
 /** 되돌리기 실패 → 창에 남길 문구 · 다시 비교 여부 */
-export function restoreErrorOf(status: number, e: ClientError): { why: string; again?: boolean } {
+export function restoreErrorOf(status: number, e: ClientError): { why: string; again?: boolean; plan?: boolean } {
   if (status === 404) return { why: CP_MSG.notFound };
   if (status === 409) {
-    if (e.code === 'RESTORE_PLAN_CHANGED') return { why: formatMessage('error.restore.planChanged'), again: true };
+    if (e.code === 'RESTORE_PLAN_CHANGED') return { why: formatMessage('error.restore.planChanged'), again: true, plan: true };
     if (e.code === 'LOCK_HELD' || e.code === 'CONFLICT_FROZEN') return { why: CP_MSG.review };
     if (e.code === 'CONFLICT_STATE') return { why: CP_MSG.confirmed };
     if (e.code === 'CONFLICT_DUPLICATE') return { why: CP_MSG.idem, again: true };
@@ -147,7 +147,7 @@ export function apiCheckpointPort(api: ApiClient): CheckpointPort {
       };
     },
     async restore(req): Promise<RestoreResult> {
-      const body = req.keys === 'all' ? { mode: 'all' as const, keys: [], baseSeq: req.cp.baseSeq } : { mode: 'pick' as const, keys: [...req.keys], baseSeq: req.cp.baseSeq };
+      const body = req.keys === 'all' ? { mode: 'all' as const, keys: [], baseSeq: req.baseSeq } : { mode: 'pick' as const, keys: [...req.keys], baseSeq: req.baseSeq };
       const sig = JSON.stringify([req.area, req.ver, req.cp.id, body]);
       const k = idemKeyFor(idem, sig);
       idem = k.state;

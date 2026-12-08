@@ -513,7 +513,7 @@ describe('작업본 기록(실제 포트 — 406kb API 어댑터 · T-P2-406r2)'
     fireEvent.click($('#rc-ok')!);
     await waitFor(() => expect(toasts().some((t) => t.startsWith('시점으로 되돌리기 — 1개 항목을 ‘엑셀 가져오기 직전’ 시점 값으로 고쳤습니다'))).toBe(true));
     const call = A.calls.find((c) => c.id === 'modelCheckpointRestore')!;
-    expect(call.args.body).toEqual({ mode: 'pick', keys: ['E:e-prod'], baseSeq: 42 });
+    expect(call.args.body).toEqual({ mode: 'pick', keys: ['E:e-prod'], baseSeq: 0 }); // min(toSeq 42, ACK 순번 없음 0) — D-065
     expect(call.args.headers!['Idempotency-Key']).toBeTruthy();
     expect(liveItems(doc()).entities.map((e) => e.id)).not.toContain('e-prod'); // 서버가 바꾸고 공동 편집 갱신으로 온다
     expect($('#rc-t')).toBeNull();
@@ -522,7 +522,7 @@ describe('작업본 기록(실제 포트 — 406kb API 어댑터 · T-P2-406r2)'
   it('[BH-model-521][BH-model-523] 409 저장본 바뀜 → 다시 읽어 비교해 보여 주고 멈춤 · 409 결재 중 → 목업 문구가 창에 남는다', async () => {
     const { A } = await openCmp({ modelCheckpointRestore: [fail(409, 'RESTORE_PLAN_CHANGED'), fail(409, 'LOCK_HELD')] });
     fireEvent.click($('#rc-ok')!);
-    await waitFor(() => expect($('#rc-msg')!.textContent).toBe('되돌리지 않았습니다. 그사이 저장본이 바뀌었습니다. 다시 비교한 뒤 되돌리세요'));
+    await waitFor(() => expect($('#rc-msg')!.textContent).toBe('다른 사람 편집을 아직 받지 못했을 수 있습니다 — 잠시 뒤 다시 하세요'));
     expect(A.calls.filter((c) => c.id === 'modelCheckpointGet')).toHaveLength(2); // 다시 읽음
     expect($('#rc-t')).toBeTruthy();
     fireEvent.click($('#rc-ok')!);
@@ -543,7 +543,7 @@ describe('작업본 기록(실제 포트 — 406kb API 어댑터 · T-P2-406r2)'
     fireEvent.click($('tr[data-key="E:e-prod"] input')!); // 수동 해제
     expect($<HTMLInputElement>('tr[data-key="E:e-prod"] input')!.checked).toBe(false);
     fireEvent.click($('#rc-ok')!);
-    await waitFor(() => expect($('#rc-msg')!.textContent).toBe('되돌리지 않았습니다. 그사이 저장본이 바뀌었습니다. 다시 비교한 뒤 되돌리세요'));
+    await waitFor(() => expect($('#rc-msg')!.textContent).toBe('다른 사람 편집을 아직 받지 못했을 수 있습니다 — 잠시 뒤 다시 하세요'));
     expect($<HTMLInputElement>('tr[data-key="E:e-prod"] input')!.checked).toBe(false); // 그대로인 행 — 해제 유지
     expect($<HTMLInputElement>('tr[data-key="E:e-ord"] input')!.checked).toBe(true);
     fireEvent.click($('#rc-ok')!);
@@ -559,7 +559,7 @@ describe('작업본 기록(실제 포트 — 406kb API 어댑터 · T-P2-406r2)'
     fireEvent.click(screen.getByRole('button', { name: '계속' }));
     fireEvent.click(screen.getByRole('button', { name: '전체 되돌리기' }));
     await waitFor(() => expect(toasts()).toContain('이 영역을 편집할 권한이 없습니다(모델러 · 담당 시스템) — 권한이 바뀌었으면 새로고침하세요'));
-    expect(A.calls.find((c) => c.id === 'modelCheckpointRestore')!.args.body).toEqual({ mode: 'all', keys: [], baseSeq: 42 });
+    expect(A.calls.find((c) => c.id === 'modelCheckpointRestore')!.args.body).toEqual({ mode: 'all', keys: [], baseSeq: 0 });
   });
 
   it('[BH-model-519][BH-model-520] 목록 403 → 목업 문구 토스트 · 빈 목록 / 시점 404 → ‘그 시점을 찾지 못했습니다’', async () => {

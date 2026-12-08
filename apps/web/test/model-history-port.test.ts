@@ -7,7 +7,7 @@ import * as Y from 'yjs';
 import type { ApiClient, ApiResult } from '@neodb/api-client';
 import { deleteEntity, fromSnapshot, liveItems } from '@neodb/model-doc';
 import { apiCheckpointPort, CP_MSG, readErrorText, restoreErrorOf } from '../src/pages/model/history/apiCheckpointPort';
-import { CheckpointError, GONE_USER, historyCompare, NOTHING_RESTORED, type Checkpoint } from '../src/pages/model/history/checkpointPort';
+import { CheckpointError, GONE_USER, historyCompare, NOTHING_RESTORED, restoreBaseSeq, type Checkpoint } from '../src/pages/model/history/checkpointPort';
 import { sampleSnapshot } from './modelFixtures';
 
 type Call = { id: string; args: Record<string, unknown> };
@@ -141,8 +141,8 @@ describe('실제 작업본 기록 포트 — 되돌리기', () => {
     deleteEntity(doc, 'e-prod', { by: 'u1', grp: 'g' });
     let n = 0;
     doc.on('update', () => (n += 1));
-    expect(await port.restore({ area: 'a1', ver: 3, cp: cpOf(), keys: ['E:e-prod'], doc, by: 'u1' })).toEqual({ ok: true, n: 2 });
-    expect(await port.restore({ area: 'a1', ver: 3, cp: cpOf(), keys: 'all', doc, by: 'u1' })).toEqual({ ok: true, n: 2 });
+    expect(await port.restore({ area: 'a1', ver: 3, cp: cpOf(), baseSeq: 42, keys: ['E:e-prod'], doc, by: 'u1' })).toEqual({ ok: true, n: 2 });
+    expect(await port.restore({ area: 'a1', ver: 3, cp: cpOf(), baseSeq: 42, keys: 'all', doc, by: 'u1' })).toEqual({ ok: true, n: 2 });
     expect(n).toBe(0);
     expect(liveItems(doc).entities.map((e) => e.id)).not.toContain('e-prod');
     const [a, b] = calls.map((c) => c.args as { path: unknown; body: unknown; headers: Record<string, string> });
@@ -158,7 +158,7 @@ describe('실제 작업본 기록 포트 — 되돌리기', () => {
     const { api, calls } = fakeApi({ modelCheckpointRestore: (_a, n) => seq[n - 1]! });
     const port = apiCheckpointPort(api);
     const doc = fromSnapshot(sampleSnapshot());
-    const req = { area: 'a1', ver: 3, cp: cpOf(), keys: ['E:e-cust'], doc, by: 'u1' };
+    const req = { area: 'a1', ver: 3, cp: cpOf(), baseSeq: 42, keys: ['E:e-cust'], doc, by: 'u1' };
     expect((await port.restore(req)).ok).toBe(false);
     expect((await port.restore(req)).ok).toBe(false);
     expect(await port.restore(req)).toEqual({ ok: true, n: 2 });
@@ -169,9 +169,20 @@ describe('실제 작업본 기록 포트 — 되돌리기', () => {
     expect(keys[3]).not.toBe(keys[2]);
   });
 
+  it('[TP2406r2-02][BH-model-521] baseSeq = min(HTTP toSeq, 이 세션 ACK 순번) — 동료 엔터티 순번을 HTTP가 먼저 읽고 Y.Doc은 아직 못 받았으면 toSeq가 아니라 min 값이 나가 서버가 막는다(D-065)', async () => {
+    expect(restoreBaseSeq(42, 40)).toBe(40); // 동료 편집(41 · 42)은 아직 Y.Doc에 없을 수 있다
+    expect(restoreBaseSeq(42, undefined)).toBe(0); // 이 세션에서 쓴 적 없음
+    expect(restoreBaseSeq(30, 40)).toBe(30);
+    const { api, calls } = fakeApi({ modelCheckpointRestore: fail(409, 'RESTORE_PLAN_CHANGED') });
+    const cp = cpOf({ baseSeq: 42 }); // /changes toSeq = 42(동료 엔터티 포함)
+    const r = await apiCheckpointPort(api).restore({ area: 'a1', ver: 3, cp, baseSeq: restoreBaseSeq(cp.baseSeq, 40), keys: 'all', doc: fromSnapshot(sampleSnapshot()), by: 'u1' });
+    expect((calls[0]!.args.body as { baseSeq: number }).baseSeq).toBe(40);
+    expect(r).toMatchObject({ ok: false, again: true, plan: true });
+  });
+
   it('[TP2406r2-05][BH-model-521] 409 CONFLICT_DUPLICATE — idempotency_in_progress면 키를 유지해 같은 키로 재시도 · idempotency_key_reused(같은 키 다른 본문)면 키를 버린다', async () => {
     const doc = fromSnapshot(sampleSnapshot());
-    const req = { area: 'a1', ver: 3, cp: cpOf(), keys: ['E:e-cust'], doc, by: 'u1' };
+    const req = { area: 'a1', ver: 3, cp: cpOf(), baseSeq: 42, keys: ['E:e-cust'], doc, by: 'u1' };
     const keysOf = (calls: Call[]) => calls.map((c) => (c.args.headers as Record<string, string>)['Idempotency-Key']);
     const busy = fakeApi({ modelCheckpointRestore: (_a, n) => (n === 1 ? fail(409, 'CONFLICT_DUPLICATE', { reason: 'idempotency_in_progress' }) : restored) });
     const p1 = apiCheckpointPort(busy.api);
@@ -186,8 +197,8 @@ describe('실제 작업본 기록 포트 — 되돌리기', () => {
   });
 
   it('[BH-model-521][BH-model-523] 409 · 403 · 404 · 400 → 목업 문구(다시 비교 여부)', async () => {
-    const cases: Array<[number, string, { why: string; again?: boolean }]> = [
-      [409, 'RESTORE_PLAN_CHANGED', { why: '되돌리지 않았습니다. 그사이 저장본이 바뀌었습니다. 다시 비교한 뒤 되돌리세요', again: true }],
+    const cases: Array<[number, string, { why: string; again?: boolean; plan?: boolean }]> = [
+      [409, 'RESTORE_PLAN_CHANGED', { why: '되돌리지 않았습니다. 그사이 저장본이 바뀌었습니다. 다시 비교한 뒤 되돌리세요', again: true, plan: true }],
       [409, 'LOCK_HELD', { why: '결재 중에는 되돌릴 수 없습니다 — 신청을 회수한 뒤 하세요' }],
       [409, 'CONFLICT_FROZEN', { why: '결재 중에는 되돌릴 수 없습니다 — 신청을 회수한 뒤 하세요' }],
       [409, 'CONFLICT_STATE', { why: '확정본은 고칠 수 없습니다 — 다음 작업 버전에서 하세요' }],
@@ -201,7 +212,7 @@ describe('실제 작업본 기록 포트 — 되돌리기', () => {
     ];
     for (const [status, code, want] of cases) {
       const { api } = fakeApi({ modelCheckpointRestore: fail(status, code) });
-      const r = await apiCheckpointPort(api).restore({ area: 'a1', ver: 3, cp: cpOf(), keys: ['E:e-cust'], doc: new Y.Doc(), by: 'u1' });
+      const r = await apiCheckpointPort(api).restore({ area: 'a1', ver: 3, cp: cpOf(), baseSeq: 42, keys: ['E:e-cust'], doc: new Y.Doc(), by: 'u1' });
       expect([code, r]).toEqual([code, { ok: false, ...want }]);
     }
     // 자리 값이 필요한 문구 · 모르는 코드는 서버 message
@@ -212,7 +223,7 @@ describe('실제 작업본 기록 포트 — 되돌리기', () => {
 
   it('[BH-model-521] 서버가 바꾼 항목 0 = 되돌린 항목 없음 문구', async () => {
     const { api } = fakeApi({ modelCheckpointRestore: ok({ applied: 0, changeBatchId: 'b', replayed: true, seqFrom: 1, seqTo: 1 }) });
-    expect(await apiCheckpointPort(api).restore({ area: 'a1', ver: 3, cp: cpOf(), keys: ['E:e-cust'], doc: new Y.Doc(), by: 'u1' })).toEqual({ ok: false, why: NOTHING_RESTORED });
+    expect(await apiCheckpointPort(api).restore({ area: 'a1', ver: 3, cp: cpOf(), baseSeq: 42, keys: ['E:e-cust'], doc: new Y.Doc(), by: 'u1' })).toEqual({ ok: false, why: NOTHING_RESTORED });
   });
 });
 

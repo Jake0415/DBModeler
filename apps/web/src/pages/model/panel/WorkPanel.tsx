@@ -12,7 +12,7 @@ import type { ToastAction, ToastType } from '../../../shell/Toast';
 import { ConfirmDialog } from '../../../shell/ConfirmDialog';
 import { LOCAL } from '../collabPort';
 import { CompareDialog } from '../recover/CompareDialog';
-import { CheckpointError, carryPick, historyCompare, type Checkpoint, type CheckpointMeta, type CheckpointPort, type HistoryCompare } from '../history/checkpointPort';
+import { CheckpointError, PLAN_CHANGED_LAGGING, carryPick, historyCompare, restoreBaseSeq, type Checkpoint, type CheckpointMeta, type CheckpointPort, type HistoryCompare } from '../history/checkpointPort';
 import { fmtAt } from '../recover/RecoverBand';
 import { impName } from '../imports/ImportUndo';
 import { countText, delGroups, restoreTrash } from '../trash/groups';
@@ -30,6 +30,8 @@ export interface WorkPanelProps {
   me: string;
   area: string;
   ver: number;
+  /** 이 세션의 마지막 저장 ACK 순번(되돌리기 baseSeq — D-065). 없으면 0으로 본다 */
+  ackSeq?: number;
   /** 편집 역할이 있나 — 없으면 하는 버튼 숨김(F-025) */
   act: boolean;
   /** 지금 못 하는 이유(523) — 있으면 흐리게 */
@@ -107,12 +109,16 @@ export function WorkPanel(p: WorkPanelProps) {
     // 서버와 같은 종속 규칙으로 맞춘 키만 보낸다(서버가 다시 맞춰 다르면 409 — D-053 ③)
     const ks = keys === 'all' ? 'all' : cmp.h.pick(keys, lone).keys;
     if (ks !== 'all' && !ks.length) return '되돌릴 항목을 고르세요';
-    const r = await p.cps!.restore({ area: p.area, ver: p.ver, cp: cmp.cp, keys: ks, doc: p.doc, by: p.me, origin: LOCAL });
+    // baseSeq = 비교 문서(Y.Doc)가 반영했다고 확실한 순번 이하(TP2406r2-02 · D-065 — 406s 전 임시)
+    const baseSeq = restoreBaseSeq(cmp.cp.baseSeq, p.ackSeq);
+    const r = await p.cps!.restore({ area: p.area, ver: p.ver, cp: cmp.cp, baseSeq, keys: ks, doc: p.doc, by: p.me, origin: LOCAL });
     if (!r.ok) {
       setFull(0);
       // 그사이 저장본이 바뀜 — 다시 읽어 비교해 보여 주고 멈춘다(BH-model-521)
       if (r.again) {
-        await openCp(cmp.cp, r.why, keys === 'all' ? undefined : { rows: cmp.h.cpRows, keys, lone });
+        // 낮춘 baseSeq로 막혔으면 아직 받지 못한 동료 편집 때문일 수 있다
+        const note = r.plan && baseSeq < cmp.cp.baseSeq ? PLAN_CHANGED_LAGGING : r.why;
+        await openCp(cmp.cp, note, keys === 'all' ? undefined : { rows: cmp.h.cpRows, keys, lone });
         return null;
       }
       if (keys === 'all') p.toast(r.why, 'danger');

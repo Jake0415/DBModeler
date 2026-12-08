@@ -1045,7 +1045,7 @@ describe('작업본 시점 포트(가짜)', () => {
     const got = (await port.get('a1', 3, 'c1'))!;
     const { rows } = historyCompare(got, doc, 'u1');
     expect(rows.map((r) => [r.key, r.op])).toEqual(expect.arrayContaining([['E:e-cust', 'mod'], ['E:e-prod', 'add']]));
-    const r = await port.restore({ area: 'a1', ver: 3, cp: got, keys: ['E:e-prod'], doc, by: 'u1' });
+    const r = await port.restore({ area: 'a1', ver: 3, cp: got, baseSeq: 0, keys: ['E:e-prod'], doc, by: 'u1' });
     expect(r).toEqual({ ok: true, n: 1 });
     const s = liveItems(doc);
     expect(s.entities.map((e) => e.id)).toContain('e-prod');
