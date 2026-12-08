@@ -33,6 +33,8 @@ export interface Ctx {
   systemCode: string;
   /** 접속 때 DB에서 읽은 버전 상태 */
   state: DocState;
+  /** 등록 전 재판정을 통과한 문서 인스턴스(수정 3 TP2403R2-01) — 등록 · 메시지 처리 때 같은 인스턴스인지 본다. 재판정 전에는 없음 */
+  doc?: Document;
 }
 export type Conn = Connection<Ctx>;
 
@@ -42,7 +44,8 @@ export const ORIGIN = { load: 'collab:load', fix: 'collab:fix', trial: 'collab:t
 /** group = 같은 커밋에 함께 들어가야 하는 갱신 묶음(사용자 갱신 + 그 보정) — 저장 묶음을 나눌 때 가르지 않는다 */
 type UpdateEntry = { kind: 'update'; update: Uint8Array; conn: Conn | null; userId: string | null; batchId: string | null; keys: string[]; group?: number };
 type AckEntry = { kind: 'ack'; conn: Conn };
-type CheckpointEntry = { kind: 'checkpoint'; cpKind: ModelCheckpointKind; label: string | null; by: string | null; state: Uint8Array; done: (seq: number | Error) => void };
+/** p = 진행 중인 넣기(기한을 넘겨도 끝날 때까지 이것을 기다린다 — 다시 시도가 새 쿼리를 열어 공유 풀을 점유하지 않게, 수정 3 TP2403R2-02) */
+type CheckpointEntry = { kind: 'checkpoint'; cpKind: ModelCheckpointKind; label: string | null; by: string | null; state: Uint8Array; done: (seq: number | Error) => void; p?: Promise<Error | null> };
 type Entry = UpdateEntry | AckEntry | CheckpointEntry;
 
 /**
@@ -129,7 +132,11 @@ export class DocCtl implements VersionGate {
    * 진행 중인 저장 시도 — 커밋 결과가 확정될 때까지 **최초 묶음의 순번 범위 · 바이트를 그대로** 둔다(수정 2 TP2403-R1-05). 새 갱신은 다음 묶음.
    * phase: pending = 저장 결과를 기다림 · verify = 오류로 끝나 커밋 여부를 DB에서 확인해야 함 · retry = 커밋되지 않음이 확인돼 같은 묶음을 다시 보냄
    */
-  private attempt: { first: number; n: number; rows: UpdateRow[]; phase: 'pending' | 'verify' | 'retry'; p: Promise<Error | null> | null; err: Error | null; at: number } | null = null;
+  private attempt: {
+    first: number; n: number; rows: UpdateRow[]; phase: 'pending' | 'verify' | 'retry'; p: Promise<Error | null> | null; err: Error | null; at: number;
+    /** 진행 중인 확인 조회 — 기한을 넘겨도 끝날 때까지 이것을 다시 기다린다(새 조회를 열지 않는다 · 수정 3 TP2403R2-02) */
+    v: Promise<{ seq: number; update: Buffer }[] | Error> | null;
+  } | null = null;
 
   constructor(
     readonly name: string,
@@ -442,11 +449,10 @@ export class DocCtl implements VersionGate {
       const head = this.queue[0]!;
       if (head.kind === 'checkpoint') {
         const at = this.now();
-        const r = await settle(
-          this.store.insertCheckpoint(this.areaId, this.ver, { seq: this.lastSeq, kind: head.cpKind, label: head.label, by: head.by, state: head.state, schemaVer: SCHEMA_VER })
-            .then(() => null, (e: unknown) => e as Error),
-          this.cfg.saveOpTimeoutMs,
-        );
+        head.p ??= this.store.insertCheckpoint(this.areaId, this.ver, { seq: this.lastSeq, kind: head.cpKind, label: head.label, by: head.by, state: head.state, schemaVer: SCHEMA_VER })
+          .then(() => null, (e: unknown) => e as Error);
+        const r = await settle(head.p, this.cfg.saveOpTimeoutMs);
+        if (r.done) head.p = undefined; // 끝난 시도만 버린다 — 멈춘 시도는 다음에 같은 것을 기다린다
         if (!r.done || r.value !== null) {
           if (!r.done) this.failingSince ??= at;
           this.failed(r.done ? r.value! : new Error(`체크포인트 저장이 ${this.cfg.saveOpTimeoutMs}ms 안에 끝나지 않음`));
@@ -480,7 +486,7 @@ export class DocCtl implements VersionGate {
         const rows: UpdateRow[] = [];
         for (const e of batch) if (e.kind === 'update') rows.push({ seq: first + rows.length, userId: e.userId, batchId: e.batchId, update: e.update, keys: e.keys });
         if (rows.length > 0) {
-          this.attempt = { first, n, rows, phase: 'retry', p: null, err: null, at: this.now() };
+          this.attempt = { first, n, rows, phase: 'retry', p: null, err: null, at: this.now(), v: null };
         }
       }
       if (this.attempt) {
@@ -509,7 +515,8 @@ export class DocCtl implements VersionGate {
    *  · retry → 같은 묶음(같은 순번 · 바이트)을 보낸다 → pending
    *  · pending → 성공이면 커밋됨. 오류면 커밋 여부가 불명확할 수 있으므로(커밋 뒤 연결 끊김 · 늦게 커밋된 앞 시도) verify
    *  · verify → 같은 순번 범위를 다시 읽는다(수정 2 TP2403-R1-04: 이 조회에도 기한). 같은 바이트가 모두 있으면 커밋됨 · 다른 내용이 있으면 다른 쓰기 주인 ·
-   *    아무것도 없으면 커밋 안 됨 → retry. 조회가 실패 · 멈추면 verify에 머문다(묶음을 버리지 않는다 — 그래야 늦게 확인된 커밋을 경합으로 잘못 보지 않는다)
+   *    아무것도 없으면 커밋 안 됨 → retry. 조회가 실패 · 멈추면 verify에 머문다(묶음을 버리지 않는다 — 그래야 늦게 확인된 커밋을 경합으로 잘못 보지 않는다).
+   *    멈춘 조회는 다시 열지 않고 끝날 때까지 같은 조회를 기다린다(수정 3 TP2403R2-02 — 공유 풀 점유 1 이하)
    */
   private async commitAttempt(): Promise<'ok' | 'conflict' | Error> {
     const a = this.attempt!;
@@ -530,10 +537,10 @@ export class DocCtl implements VersionGate {
       a.err = r.value;
     }
     const at = this.now();
-    const v = await settle(
-      this.store.readUpdates(this.areaId, this.ver, a.first, a.first + a.rows.length - 1).then((rows) => rows, (e: unknown) => e as Error),
-      ms,
-    );
+    // 멈춘 확인 조회가 있으면 새로 열지 않고 그것을 기다린다(조회가 공유 풀 연결을 붙든 채 쌓이지 않게 — 동시 확인 조회는 문서마다 1개 이하)
+    a.v ??= this.store.readUpdates(this.areaId, this.ver, a.first, a.first + a.rows.length - 1).then((rows) => rows, (e: unknown) => e as Error);
+    const v = await settle(a.v, ms);
+    if (v.done) a.v = null;
     if (!v.done || v.value instanceof Error) {
       this.failingSince ??= at;
       return v.done ? (v.value as Error) : new Error(`커밋 확인 조회가 ${ms}ms 안에 끝나지 않음`);

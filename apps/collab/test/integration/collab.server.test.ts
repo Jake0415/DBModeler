@@ -386,7 +386,7 @@ describe('수정 3 — 재판정 한 스냅샷 · 재판정 중 문서 유지(TP
     let fired = 0;
     // 재판정이 사용자 행(iam.users)을 읽기 직전에 로그아웃을 끝낸다 — 세션 확인과 사용자 확인이 다른 조회이면 그 사이에 낀다
     const unhook = hookPool(app, async (text) => {
-      if (!armed || !/from\s+iam\.users\s+u/i.test(text)) return;
+      if (!armed || !/(from|join)\s+iam\.users\s+u\b/i.test(text)) return; // 사용자 행을 읽는 문장(단독 조회든 세션과의 조인이든)
       armed = false;
       fired++;
       await w.sql('delete from iam.sessions where id = $1', [sid]);

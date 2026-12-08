@@ -16,7 +16,7 @@ import { parseDocName, type DenyReason, type ServerNotice } from '@neodb/model-d
 import { canView, judgeAccess } from './access.js';
 import { originAllowed } from './auth/origin.js';
 import { RevocationListener, type UserState } from './auth/revocation.js';
-import { SESSION_COOKIE, judgeSession, loadSession, loadUser, parseCookie, toActor, todayStr, userRevoked } from './auth/session.js';
+import { SESSION_COOKIE, judgeSession, loadSession, loadSessionById, parseCookie, toActor, todayStr, userRevoked, type SessionRow } from './auth/session.js';
 import type { CollabConfig } from './config.js';
 import { hasPending } from './complete.js';
 import { DocCtl, connId, type Conn, type Ctx } from './doc-ctl.js';
@@ -77,28 +77,52 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
   const revocation = new RevocationListener(pool, onUserChanged);
 
   /**
-   * 등록 전 재판정(수정 2 TP2403-R1-02) — onAuthenticate 안에서 문서를 먼저 적재한 **뒤** 세션 행 · 사용자(회수 rev · 중지 · 기한 · 역할 · 담당)를
-   * DB에서 다시 읽어 판정한다. 이 판정이 끝나기 전에는 Hocuspocus가 연결을 등록하지 않으므로 그 연결의 메시지는 처리되지 않고(인증 전 대기열) 방송도 받지 않는다.
-   * 판정이 통과한 뒤 등록까지는 마이크로태스크뿐이라(적재된 문서를 돌려받기만) 그 사이에 알림 처리가 끼지 않는다. 조회가 실패하면 닫는다(fail closed).
+   * 등록 전 재판정(수정 2 TP2403-R1-02 · 수정 3) — onAuthenticate 안에서 문서를 먼저 적재한 **뒤** 세션 유효성과 사용자 권한(회수 rev · 중지 · 기한 · 역할 · 담당)을
+   * **한 문장(sessions ⨝ users = 한 스냅샷)**으로 다시 읽어 판정한다. 두 조회로 나누면 그 사이에 끝난 로그아웃(세션 행 삭제 · rev 그대로)을 놓치고,
+   * 방금 기록한 확인 시각 때문에 초기 동기화 읽기도 다음 세션 검사 전까지 허용된다. 확인 시각은 조회를 보내기 **전** 시각으로 둔다(그 뒤의 로그아웃은 다음 검사가 본다).
+   * 판정은 재판정한 그 문서 인스턴스(doc)에 대해서만 — 그사이 문서가 바뀌었으면 닫는다. 조회가 실패하면 닫는다(fail closed).
+   * 이 판정이 끝나기 전에는 Hocuspocus가 연결을 등록하지 않으므로 그 연결의 메시지는 처리되지 않고(인증 전 대기열) 방송도 받지 않는다.
    */
-  async function verifyFresh(ctx: Ctx, documentName: string): Promise<{ readOnly: boolean }> {
-    let user;
+  async function verifyFresh(ctx: Ctx, documentName: string, doc: Document): Promise<{ readOnly: boolean }> {
+    if (goneSessions.has(ctx.sessionId)) throw deny('session-revoked', 4401);
+    const checkedAt = Date.now();
+    let row: SessionRow | null;
     try {
-      if (!(await sessionStillThere(ctx.sessionId))) throw deny('session-revoked', 4401);
-      user = await loadUser(pool, ctx.userId);
-    } catch (e) {
-      if (e && typeof e === 'object' && 'reason' in e) throw e;
+      row = await loadSessionById(pool, ctx.sessionId);
+    } catch {
       throw deny('session-invalid', 4401);
     }
-    users.set(ctx.userId, { userId: ctx.userId, user });
+    if (!row || row.userId !== ctx.userId) { closeSession(ctx.sessionId); throw deny('session-revoked', 4401); }
+    users.set(ctx.userId, { userId: ctx.userId, user: row.user });
     const today = todayStr();
-    if (!user || revoked(ctx, today)) throw deny('session-revoked', 4401);
-    ctx.actor = toActor(user);
+    const v = judgeSession(ctx.sessionId, row, Date.now(), today, cfg.sessionIdleMin);
+    if ('reason' in v) throw deny(v.reason, 4401);
+    if (row.rev !== ctx.rev || revoked(ctx, today)) throw deny('session-revoked', 4401);
+    sessionChecked.set(ctx.sessionId, checkedAt);
+    ctx.actor = v.actor;
+    ctx.expiresAt = v.expiresAt;
     const ctl = ctls.get(documentName);
-    const a = judgeAccess(ctx.actor, { systemCode: ctx.systemCode, state: ctl?.state ?? ctx.state }, today);
+    if (!ctl || ctl.document !== doc || doc.isDestroyed) throw deny('load-failed', 4500); // 재판정한 인스턴스가 아니다
+    const a = judgeAccess(ctx.actor, { systemCode: ctx.systemCode, state: ctl.state }, today);
     if ('deny' in a) throw deny('not-found', 4404);
-    return { readOnly: a.readOnly || (ctl ? ctl.dead || ctl.shuttingDown || ctl.saveFailed : false) };
+    return { readOnly: a.readOnly || ctl.dead || ctl.shuttingDown || ctl.saveFailed };
   }
+
+  // ── 재판정 중인 연결(수정 3 TP2403R2-01): 문서 이름 → 수. 등록 전이라 getConnectionsCount()에 잡히지 않지만 문서를 쓰는 중으로 센다 ──
+  // 이 수가 0이 아니면 문서를 내리지 않는다(거부된 연결 · 다른 연결의 닫힘이 내리려 해도). 통과한 연결은 등록(마이크로태스크)이 끝날 때까지 붙든다.
+  const verifying = new Map<string, number>();
+  const holdVerify = (name: string): void => { verifying.set(name, (verifying.get(name) ?? 0) + 1); };
+  const dropVerify = (name: string): void => {
+    const n = (verifying.get(name) ?? 1) - 1;
+    if (n <= 0) verifying.delete(name); else verifying.set(name, n);
+  };
+  /** 재판정이 끝난 뒤 — 문서를 쓰는 연결도, 재판정 중인 연결도 없으면 내린다 */
+  const unloadIfUnused = (doc: Document): void => {
+    if (doc.isDestroyed || doc.getConnectionsCount() > 0 || verifying.has(doc.name)) return;
+    void hocuspocus.unloadDocument(doc);
+  };
+  /** 연결이 재판정한 그 인스턴스에 붙어 있는가(재판정 전 연결은 없음 — 인증 중) */
+  const sameInstance = (ctx: Ctx, document: Document): boolean => ctx.doc === undefined || ctx.doc === document;
 
   // ── 세션 행 감시(수정 1 TP2403-01): API 로그아웃 · 토큰 교체는 세션 행만 지우고 rev를 바꾸지 않는다 ──
   // 쓰기 메시지는 매번 · 그 밖은 sessionCheckMs마다 세션 행이 남아 있는지 본다. 없으면 그 세션의 모든 연결을 session-revoked로 닫는다.
@@ -169,6 +193,7 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
       if (shuttingDown) throw deny('server-shutdown', 4503);
       const token = parseCookie(requestHeaders.get('cookie'), SESSION_COOKIE);
       const today = todayStr();
+      const checkedAt = Date.now();
       const row = token ? await loadSession(pool, token) : null;
       const v = judgeSession(token, row, Date.now(), today, cfg.sessionIdleMin);
       if ('reason' in v) throw deny(v.reason, 4401);
@@ -177,24 +202,34 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
       const a = judgeAccess(v.actor, target, today);
       if ('deny' in a || !name || !target) throw deny('not-found', 4404);
       revocation.track(v.actor.id);
-      sessionChecked.set(row!.sessionId, Date.now());
+      sessionChecked.set(row!.sessionId, checkedAt);
       const ctx: Ctx = {
         actor: v.actor, userId: v.actor.id, sessionId: row!.sessionId, rev: v.rev, expiresAt: v.expiresAt,
         areaId: name.areaId, ver: name.ver, systemCode: target.systemCode, state: target.state,
       };
-      // 문서를 먼저 적재한다(등록은 아직) — 적재에 걸리는 시간 동안 온 회수 · 로그아웃 · 역할 변경을 아래 재판정이 본다
-      const doc = await instance.createDocument(documentName, request, socketId, connectionConfig, ctx);
+      // 문서를 먼저 적재한다(등록은 아직) — 적재에 걸리는 시간 동안 온 회수 · 로그아웃 · 역할 변경을 아래 재판정이 본다.
+      // 재판정 중에는 이 문서를 쓰는 중으로 센다(수정 3 TP2403R2-01 — 다른 연결이 거부돼도 내리지 않는다)
+      holdVerify(documentName);
+      let doc: Document | undefined;
       try {
-        connectionConfig.readOnly = (await verifyFresh(ctx, documentName)).readOnly;
+        doc = await instance.createDocument(documentName, request, socketId, connectionConfig, ctx);
+        connectionConfig.readOnly = (await verifyFresh(ctx, documentName, doc)).readOnly;
       } catch (e) {
-        if (doc.getConnectionsCount() === 0) void instance.unloadDocument(doc); // 이 연결 때문에 적재한 문서 — 다른 연결이 없으면 내린다
+        dropVerify(documentName);
+        if (doc) unloadIfUnused(doc); // 이 연결 때문에 적재한 문서 — 쓰는 연결도 재판정 중인 연결도 없으면 내린다
         throw e;
       }
+      ctx.doc = doc;
+      // 등록(인증 응답 → 같은 인스턴스 돌려받기 → 연결 추가)은 마이크로태스크로 끝난다 — 그 뒤에 놓는다. 등록되지 못했으면 내린다
+      const verified = doc;
+      setImmediate(() => { dropVerify(documentName); unloadIfUnused(verified); });
       return ctx;
     },
 
     async onLoadDocument({ document, documentName, context }) {
       const ctx = context as Ctx;
+      // 재판정을 통과한 연결이 등록하면서 새 인스턴스를 적재하려 한다 — 그 인스턴스는 판정하지 않았으므로 받지 않는다(수정 3 TP2403R2-01)
+      if (ctx.doc !== undefined) throw deny('load-failed', 4500);
       const ctl = new DocCtl(documentName, document, ctx.areaId, ctx.ver, ctx.systemCode, ctx.state, store, cfg);
       try {
         const r = await ctl.load();
@@ -219,6 +254,7 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
       // 재판정은 등록 전(onAuthenticate)에 끝났다. 그 뒤 알림 처리가 이미 이 연결을 닫을 목록에 넣으므로 여기서는 메모리만 다시 본다
       const ctx0 = context as Ctx;
       if (revoked(ctx0, todayStr()) || goneSessions.has(ctx0.sessionId)) { c.close({ code: 4401, reason: 'session-revoked' }); return; }
+      if (!sameInstance(ctx0, c.document) || !ctl || ctl.document !== c.document) { c.close({ code: 4500, reason: 'load-failed' }); return; }
       // 이 연결에만: 서버가 붙인 연결 id(결론 14)
       c.sendStateless(notice({ t: 'hello', conn: connId(c) }));
       if (!ctl) return;
@@ -230,9 +266,10 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
     },
 
     // ── 메시지마다 자격 확인(§13.6 · 권한 영향 ④) — 메모리만 본다 ──
-    async beforeHandleMessage({ context, documentName, update }) {
+    async beforeHandleMessage({ context, document, documentName, update }) {
       const ctx = context as Ctx;
       const today = todayStr();
+      if (!sameInstance(ctx, document)) throw deny('load-failed', 4500); // 재판정하지 않은 인스턴스(수정 3 TP2403R2-01)
       if (revoked(ctx, today) || goneSessions.has(ctx.sessionId)) throw deny('session-revoked', 4401);
       if (ctx.expiresAt <= Date.now()) throw deny('session-expired', 4401);
       const ctl = ctls.get(documentName);
@@ -331,6 +368,8 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
       // 대기열을 비운다 — 실패하면 던져서 문서를 메모리에 남긴다(다시 시도는 저장 흐름이)
       await ctl.flush();
       await ctl.maybePeriodic(true);
+      // 재판정 중인 연결이 있으면 내리지 않는다(수정 3 TP2403R2-01) — 기다린 뒤에 본다(Hocuspocus는 이 훅 다음에 기다림 없이 내린다). 재판정이 끝나면 unloadIfUnused가 다시 부른다
+      if (verifying.has(documentName)) throw {};
       if (!shuttingDown && cfg.unloadIdleMs > 0 && !ctl.idleElapsed) {
         ctl.holdIdle(() => { void hocuspocus.unloadDocument(document); });
         throw {}; // 이번 내리기는 멈춘다 — unloadIdleMs 뒤 다시
