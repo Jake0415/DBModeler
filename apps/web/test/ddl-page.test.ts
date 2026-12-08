@@ -525,3 +525,23 @@ describe('수정 2(TP2703-R1)', () => {
     expect(sentOf(f, 'POST', `${DDL}/download`)[0]!.body).toMatchObject({ comments: true });
   });
 });
+
+describe('703b(F-446 · 702 실제 계약)', () => {
+  it('[F-446][BH-ddl-022][BH-ddl-023] 옵션 A → B → A 뒤 새 A 조회가 500이면 캐시된 A로 복사 · 내려받기를 켜지 않음 · [다시 시도] 성공 뒤 켬', async () => {
+    const { f } = await open('/ddl?area=a1');
+    fireEvent.click($('#o-cm'));
+    await waitFor(() => expect($('#dl').getAttribute('aria-disabled')).toBeNull());
+    f.queue.ddl = [{ status: 500, body: { code: 'SERVER_INTERNAL', message: 'x' } }];
+    fireEvent.click($('#o-cm'));
+    const again = await screen.findByRole('button', { name: '다시 시도' });
+    expect(document.querySelectorAll('#sql .ln').length).toBeGreaterThan(0);
+    expect($('#dl').getAttribute('aria-disabled')).toBe('true');
+    expect($('#copy').getAttribute('aria-disabled')).toBe('true');
+    fireEvent.click($('#dl'));
+    fireEvent.click($('#copy'));
+    expect(sentOf(f, 'POST', `${DDL}/download`)).toHaveLength(0);
+    fireEvent.click(again);
+    await waitFor(() => expect($('#dl').getAttribute('aria-disabled')).toBeNull());
+    expect($('#copy').getAttribute('aria-disabled')).toBeNull();
+  });
+});

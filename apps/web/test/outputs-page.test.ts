@@ -299,3 +299,36 @@ describe('수정 2(TP2703-R1)', () => {
     expect(await screen.findByText(/을\(를\) 만들었습니다/)).toBeTruthy();
   });
 });
+
+describe('703b(F-446 · 702 실제 계약)', () => {
+  it('[F-446][SC-38] 사본 A → 주소 B(확인 실패) → A로 돌아오면 다시 사본 A가 기준', async () => {
+    const f = fakeOutputs(meOf('tmodin'));
+    f.copies['snap:REQ-A'] = { basis: { ...REVIEW, docId: 'REQ-A' }, model: MODEL_OK };
+    f.copies['snap:REQ-B'] = { basis: { ...REVIEW, docId: 'REQ-B' }, model: MODEL_OK };
+    installFetch(f);
+    const view = renderApp('/outputs?area=a1&snap=REQ-A', f.responder);
+    await waitFor(() => expect($<HTMLSelectElement>('#o-ver')?.value).toBe('snap:REQ-A'));
+    f.queue.compliance = [{ status: 500, body: { code: 'SERVER_INTERNAL', message: 'x' } }];
+    view.go('/outputs?area=a1&snap=REQ-B');
+    expect(await screen.findByText(/^사본 열람을 확인하지 못했습니다\. /)).toBeTruthy();
+    expect($<HTMLSelectElement>('#o-ver').value).toBe('conf');
+    view.go('/outputs?area=a1&snap=REQ-A');
+    await waitFor(() => expect($<HTMLSelectElement>('#o-ver').value).toBe('snap:REQ-A'));
+    expect(screen.getByRole('link', { name: 'DDL 화면' }).getAttribute('href')).toBe('/ddl?area=a1&snap=REQ-A');
+  });
+  it('[F-446][SC-38] 이미 고른 사본의 재확인이 500이면 사본을 기준 · DDL 링크에서 빼고 확정본 + [다시 시도]', async () => {
+    const f = await open('/outputs?area=a1&snap=REQ-2026-0011', 'tmodin', (g) => {
+      g.copies['snap:REQ-2026-0011'] = { basis: REVIEW, model: MODEL_OK };
+    });
+    await waitFor(() => expect($<HTMLSelectElement>('#o-ver').value).toBe('snap:REQ-2026-0011'));
+    f.queue.createExport = [{ status: 409, body: { code: 'CONFLICT_STATE', message: '산출물을 만들지 않았습니다. 그사이 상태가 바뀌었습니다. 최신 상태로 다시 불러온 뒤 다시 하세요', detail: { reason: 'ended' } } }];
+    f.queue.compliance = [{ status: 500, body: { code: 'SERVER_INTERNAL', message: 'x' } }];
+    fireEvent.click($('#o-go'));
+    expect(await screen.findByText(/^사본 열람을 확인하지 못했습니다\. /)).toBeTruthy();
+    await waitFor(() => expect($<HTMLSelectElement>('#o-ver').value).toBe('conf'));
+    expect([...$<HTMLSelectElement>('#o-ver').options].map((o) => o.value)).toEqual(['conf', 'work']);
+    expect(screen.getByRole('link', { name: 'DDL 화면' }).getAttribute('href')).toBe('/ddl?area=a1&ver=3');
+    fireEvent.click(screen.getByRole('button', { name: '다시 시도' }));
+    await waitFor(() => expect($<HTMLSelectElement>('#o-ver').value).toBe('snap:REQ-2026-0011'));
+  });
+});
