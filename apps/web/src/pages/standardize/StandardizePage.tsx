@@ -244,7 +244,7 @@ function StdScreen() {
         const c = out.result.counts;
         const text = applyFlash({ applied: out.result.applied, kept: out.kept, confirmed: out.confirmed, requested: out.requested, docId: out.docId });
         void nav(backUrl, {
-          state: { ...flashState(text, out.kept ? 'info' : 'success'), stdApplied: { area: areaId, applied: out.result.applied, kept: out.kept, have: c.okapply, noDict: c.comb + c.unreg, rule: c.rule, req: c.req, docId: out.docId } },
+          state: { ...flashState(text, out.kept ? 'info' : 'success'), stdApplied: { area: areaId, todo: c.todo, have: c.okapply, unreg: c.unreg, rule: c.rule, req: c.req } },
         });
         return;
       }

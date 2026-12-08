@@ -15,12 +15,18 @@ import { useTypeMap } from '../../system/useCatalog';
 import * as ed from '../edits';
 import { parseLength } from '../modelRules';
 import { hooks, type ModelCtx } from '../registry';
+import { Link } from 'react-router';
+import { STD_JUDGE_LABEL, STD_REASON_LABEL } from '@neodb/domain';
+import { StdDot, stdUrl, useEntityJudge } from '../../standardize/pn33';
+import type { StdAlignRow } from '../../standardize/port';
 
 const jr = (w: string, p: '을/를' | '이/가' | '은/는') => josa(w, p).slice(w.length);
 
 export function AttrTab({ ctx, entity: e }: { ctx: ModelCtx; entity: EntitySnap }) {
   const today = useToday();
   const ro = ctx.access.state !== 'show' || !!e.ref;
+  // PN-33 — 열린 엔터티의 서버 판정(속성 상태 점 · 상세의 표준 상태 · [표준 맞추기])
+  const jm = useEntityJudge(ctx.area.id, ctx.area.version.ver, e.ref ? null : e.id);
   const fk = new Set(ctx.items.relations.filter((r) => r.to === e.id).flatMap((r) => r.fk.map((p) => p.child)));
   const sel = e.attrs.find((a) => a.id === ctx.selAttr) ?? null;
   const [pend, setPend] = useState<{ aid: string; why: string; kind?: 'pkoff' | 'del' } | null>(null);
@@ -162,7 +168,9 @@ export function AttrTab({ ctx, entity: e }: { ctx: ModelCtx; entity: EntitySnap 
                 onDoubleClick={() => !ro && ctx.actions.renameAttr(e.id, a.id)}
                 onKeyDown={(ev) => onRowKey(ev, a, i)}
               >
-                <td className="ag-st" />
+                <td className="ag-st">
+                  <StdDot row={jm.get(a.id)} />
+                </td>
                 <td className="ag-c">
                   <input type="checkbox" tabIndex={-1} aria-label={`${a.name} 식별자(PK)`} checked={a.pk} disabled={ro || !!lp} title={lp ?? '식별자(PK)'} onChange={() => togglePk(a)} />
                 </td>
@@ -227,7 +235,7 @@ export function AttrTab({ ctx, entity: e }: { ctx: ModelCtx; entity: EntitySnap 
           </div>
         );
       })()}
-      {sel && !pend && <AttrDetail key={sel.id} ctx={ctx} e={e} a={sel} ro={ro} domRef={domRef} types={types} canAdd={canUser(rctx, actor, 'type.add')} canReq={canUser(rctx, actor, 'type.request', { system: ctx.system.code })} onDel={() => del(sel)} onMove={(d) => move(sel, d)} />}
+      {sel && !pend && <AttrDetail key={sel.id} ctx={ctx} e={e} a={sel} ro={ro} std={jm.get(sel.id)} domRef={domRef} types={types} canAdd={canUser(rctx, actor, 'type.add')} canReq={canUser(rctx, actor, 'type.request', { system: ctx.system.code })} onDel={() => del(sel)} onMove={(d) => move(sel, d)} />}
       <div className="sr-only" id="ag-live" aria-live="polite">
         {live}
       </div>
@@ -240,6 +248,7 @@ function AttrDetail(p: {
   e: EntitySnap;
   a: AttrSnap;
   ro: boolean;
+  std?: StdAlignRow | undefined;
   domRef: React.RefObject<HTMLSelectElement | null>;
   types: ReadonlyArray<{ ab: string; name: string; kind: string }>;
   canAdd: boolean;
@@ -320,7 +329,23 @@ function AttrDetail(p: {
             )}
           </>
         )}
+        {p.std && (
+          <>
+            <dt>표준</dt>
+            <dd>
+              <span id="ag-std">{STD_JUDGE_LABEL[p.std.st]}</span>
+              {p.std.reason && <span className="faint"> · {STD_REASON_LABEL[p.std.reason]}</span>}
+            </dd>
+          </>
+        )}
       </dl>
+      {!ro && p.std && (p.std.st === 'comb' || p.std.st === 'unreg' || p.std.st === 'okapply') && (
+        <div className="flex u-gap-8 u-mt-4 u-wrap">
+          <Link className="btn sm" id="ag-to-std" to={stdUrl(ctx.area.id, e.id, a.id)}>
+            표준 맞추기
+          </Link>
+        </div>
+      )}
       {!ro && (
         <>
           <div className="ag-two">

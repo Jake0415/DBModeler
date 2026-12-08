@@ -276,7 +276,7 @@ describe('머리 상태', () => {
     expect(document.querySelector('#head-stale')).toBeNull();
   });
   it('[SC-34] stale — 행은 그대로 + ‘판정 갱신 중’ · failed — 오류 띠 + [다시 시도]', async () => {
-    const { f } = await open('/standardize?area=a1', 'tmodin', (x) => (x.state = 'stale'));
+    await open('/standardize?area=a1', 'tmodin', (x) => (x.state = 'stale'));
     expect($('#head-stale').textContent).toBe('판정 갱신 중');
     expect(document.querySelectorAll('#rows tr[data-id]').length).toBe(8);
     cleanup();
