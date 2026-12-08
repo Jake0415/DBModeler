@@ -4,7 +4,7 @@ import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createElement } from 'react';
 import * as Y from 'yjs';
-import { deleteEntity, fromSnapshot, liveItems, type Snapshot } from '@neodb/model-doc';
+import { addEntity, deleteEntity, fromSnapshot, liveItems, type Snapshot } from '@neodb/model-doc';
 import { renderApp } from './render';
 import { area, fakeCatalog, sys } from './catalogServer';
 import { meOf } from './fixtures';
@@ -604,9 +604,16 @@ describe('작업본 기록(실제 포트 — 406kb API 어댑터 · T-P2-406r2)'
     const cpDoc = sampleSnapshot();
     const reqs: RestoreReq[] = [];
     const toastsSeen: string[] = [];
+    /** 시점 조회 응답 — toSeq = /changes가 읽은 순번 · changes = 그 이력 · gate = 응답을 늦춤 · gets = 조회 횟수 */
+    const srv: { toSeq: number; changes: Map<string, { id: string; name: string | null }[]>; gate: Promise<void> | null; gets: number } = { toSeq: 42, changes: new Map(), gate: null, gets: 0 };
     const port: CheckpointPort = {
       list: async () => [{ id: 'c1', kind: 'daily_first', kindLabel: '하루 첫 저장', label: '하루 첫 저장', at: null, by: null, byName: null, n: null }],
-      get: async () => ({ id: 'c1', kind: 'daily_first', kindLabel: '하루 첫 저장', label: '하루 첫 저장', at: null, by: null, byName: null, n: null, doc: cpDoc, baseSeq: 42, changes: new Map() }),
+      get: async () => {
+        srv.gets += 1;
+        const res = { id: 'c1', kind: 'daily_first', kindLabel: '하루 첫 저장', label: '하루 첫 저장', at: null, by: null, byName: null, n: null, doc: cpDoc, baseSeq: srv.toSeq, changes: new Map(srv.changes) };
+        if (srv.gate) await srv.gate;
+        return res;
+      },
       restore: async (r) => (reqs.push(r), { ok: true, n: 1 }),
     };
     const d = fromSnapshot(cpDoc);
@@ -615,7 +622,7 @@ describe('작업본 기록(실제 포트 — 406kb API 어댑터 · T-P2-406r2)'
       tab: 'cps' as const, setTab: () => {}, onClose: () => {}, doc: d, rev: 0, me: 'tmod', area: 'a1', ver: 3, appliedSeq, act: true, why: o.why ?? null, canRun: () => true,
       names: () => undefined, imports: [], onUndoImport: () => {}, canUndo: () => false, cps: port, reload: 0, toast: (t: string) => void toastsSeen.push(t),
     });
-    return { reqs, props, toastsSeen };
+    return { reqs, props, toastsSeen, srv, d };
   }
   const SYNCING = '동기화 중이라 되돌릴 수 없습니다';
 
@@ -633,7 +640,7 @@ describe('작업본 기록(실제 포트 — 406kb API 어댑터 · T-P2-406r2)'
   });
 
   it('[F-624][BH-model-523] 반영 순번 null(첫 동기화 알림 전)이면 되돌리기 흐리게 + aria-disabled + 이유 · 서버를 부르지 않음 → 알림이 오면 그때 순번으로 다시 비교해 되돌릴 수 있다', async () => {
-    const { reqs, props, toastsSeen } = panelOf();
+    const { reqs, props, toastsSeen, srv } = panelOf();
     const v = render(createElement(WorkPanel, props(null)));
     await waitFor(() => expect($('[data-wcp]')).toBeTruthy());
     fireEvent.click($('[data-wcp]')!);
@@ -648,12 +655,84 @@ describe('작업본 기록(실제 포트 — 406kb API 어댑터 · T-P2-406r2)'
     expect(toastsSeen).toContain(SYNCING);
     expect(screen.queryByRole('button', { name: '계속' })).toBeNull();
     expect(reqs).toHaveLength(0);
+    srv.toSeq = 45; // 다시 조회하면 이력도 45까지
     v.rerender(createElement(WorkPanel, props(45))); // 첫 seq 알림
     await waitFor(() => expect($('#rc-ok')!.getAttribute('aria-disabled')).toBeNull());
     expect($('#rc-why')?.textContent ?? '').not.toBe(SYNCING);
     fireEvent.click($('#rc-ok')!);
     await waitFor(() => expect(reqs).toHaveLength(1));
     expect(reqs[0]!.baseSeq).toBe(45);
+  });
+
+  it('[TP2406r3-01][BH-model-520] 첫 seq 알림으로 비교를 켤 때 그 순번까지의 이력을 다시 받는다 — /changes 뒤 동료가 추가한 엔터티는 ‘남이 바꿈’ · 기본 해제', async () => {
+    const { reqs, props, srv, d } = panelOf();
+    const v = render(createElement(WorkPanel, props(null)));
+    await waitFor(() => expect($('[data-wcp]')).toBeTruthy());
+    fireEvent.click($('[data-wcp]')!);
+    await waitFor(() => expect($('#rc-t')).toBeTruthy());
+    expect(srv.gets).toBe(1);
+    // /changes(toSeq 42) 뒤 동료가 43에서 엔터티 추가 → 브라우저 Y.Doc에 반영 · 첫 알림 43
+    addEntity(d, { id: 'e-peer', name: '동료엔터티' });
+    srv.toSeq = 43;
+    srv.changes = new Map([['e-peer', [{ id: 'u-other', name: '박동료' }]]]);
+    v.rerender(createElement(WorkPanel, props(43)));
+    await waitFor(() => expect($('tr[data-key="E:e-peer"]')?.textContent ?? '').toContain('남이 바꿈 · 박동료'));
+    expect(srv.gets).toBe(2);
+    expect($<HTMLInputElement>('tr[data-key="E:e-peer"] input')!.checked).toBe(false);
+    expect($('#rc-ok')!.getAttribute('aria-disabled')).toBeNull();
+    fireEvent.click($('#rc-ok')!);
+    await waitFor(() => expect(reqs).toHaveLength(1));
+    expect(reqs[0]!.baseSeq).toBe(43);
+    expect(reqs[0]!.keys).not.toContain('E:e-peer');
+  });
+
+  it('[TP2406r3-01] 이력(toSeq)이 반영 순번보다 뒤처지면 비교를 켜지 않는다 — 흐리게 + 동기화 중', async () => {
+    const { reqs, props, srv } = panelOf();
+    srv.toSeq = 41;
+    render(createElement(WorkPanel, props(43)));
+    await waitFor(() => expect($('[data-wcp]')).toBeTruthy());
+    fireEvent.click($('[data-wcp]')!);
+    await waitFor(() => expect($('#rc-t')).toBeTruthy());
+    expect($('#rc-ok')!.getAttribute('aria-disabled')).toBe('true');
+    expect($('#rc-why')!.textContent).toBe(SYNCING);
+    fireEvent.click($('#rc-ok')!);
+    expect(reqs).toHaveLength(0);
+  });
+
+  it('[TP2406r3-02] 시점 조회가 끝난 뒤의 반영 순번을 묶는다 — 조회 중 40 → 42로 오르면 요청 baseSeq 42', async () => {
+    const { reqs, props, srv } = panelOf();
+    let open!: () => void;
+    srv.gate = new Promise<void>((r) => (open = r));
+    const v = render(createElement(WorkPanel, props(40)));
+    await waitFor(() => expect($('[data-wcp]')).toBeTruthy());
+    fireEvent.click($('[data-wcp]')!);
+    await waitFor(() => expect(srv.gets).toBe(1));
+    v.rerender(createElement(WorkPanel, props(42))); // 조회 응답 전 알림 42
+    await act(async () => open());
+    await waitFor(() => expect($('#rc-t')).toBeTruthy());
+    fireEvent.click($('#rc-ok')!);
+    await waitFor(() => expect(reqs).toHaveLength(1));
+    expect(reqs[0]!.baseSeq).toBe(42);
+  });
+
+  it('[TP2406r3-03] 묶인 비교라도 지금 세션 반영 순번이 null(새 provider 첫 알림 전)이면 흐리게 · 요청 안 함 → 알림 뒤 묶인 순번 그대로', async () => {
+    const { reqs, props, toastsSeen } = panelOf();
+    const v = render(createElement(WorkPanel, props(40)));
+    await waitFor(() => expect($('[data-wcp]')).toBeTruthy());
+    fireEvent.click($('[data-wcp]')!);
+    await waitFor(() => expect($('#rc-t')).toBeTruthy());
+    v.rerender(createElement(WorkPanel, props(null)));
+    await waitFor(() => expect($('#rc-ok')!.getAttribute('aria-disabled')).toBe('true'));
+    expect($('#rc-why')!.textContent).toBe(SYNCING);
+    fireEvent.click($('#cp-all')!);
+    expect(toastsSeen).toContain(SYNCING);
+    fireEvent.click($('#rc-ok')!);
+    expect(reqs).toHaveLength(0);
+    v.rerender(createElement(WorkPanel, props(41)));
+    await waitFor(() => expect($('#rc-ok')!.getAttribute('aria-disabled')).toBeNull());
+    fireEvent.click($('#rc-ok')!);
+    await waitFor(() => expect(reqs).toHaveLength(1));
+    expect(reqs[0]!.baseSeq).toBe(40);
   });
 
   it('[F-624][BH-model-523] 흐리게 이유가 둘이면 결재 중 · 확정본 이유가 먼저', async () => {
