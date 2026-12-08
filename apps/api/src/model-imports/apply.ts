@@ -6,7 +6,7 @@
  */
 import * as Y from 'yjs';
 import type { ModelDefDraft, ModelDefPlan } from '@neodb/domain';
-import { buildImport, createDoc } from '@neodb/model-doc';
+import { buildImport, createDoc, type BatchFailure, type BatchReply, type BatchRequest } from '@neodb/model-doc';
 import type { PlanEntity } from '@neodb/rules';
 
 /** 적용 결과 — 만든 항목 id(가져오기 취소 대상) · 기존 항목에 이은 관계 id · 수 */
@@ -16,26 +16,18 @@ export interface BuiltImport {
   counts: { tables: number; columns: number; relations: number; revived: number };
 }
 
-/** 기존 영역 묶음 적용 요청(403b 끝점 입력 — 같은 게이트 · before_import · 한 Y 트랜잭션 · change_batches) */
-export interface ModelApplyBatch {
-  batchId: string;
-  kind: 'import_excel';
-  fileHash: string;
-  by: string;
-  /** 적용할 Y 갱신(서버가 최신 작업본 위에서 만든 것이 아니라, collab이 자기 문서에 같은 함수로 다시 만든다 — 그래서 초안 · 계획을 넘긴다) */
-  draft: ModelDefDraft;
-  plan: ModelDefPlan;
-}
+/** collab 묶음 적용 결과 — ok · 실패(상태 + 계약 본문) · 결과 불명(시간 초과 · 연결 끊김 · 503 · 모양 틀림 — 서비스가 DB로 확인) */
+export type CollabBatchOutcome =
+  | { kind: 'ok'; reply: BatchReply }
+  | { kind: 'failed'; status: number; failure: BatchFailure | null }
+  | { kind: 'unknown'; why: 'timeout' | 'network' | 'unavailable' | 'malformed' };
 
 /**
- * collab 쓰기 주인 이음매(T-P2-403b가 구현) — apply(areaId, ver, baseSeq, batch) → 적용한 순번 구간.
- * 403b 끝점 요구: POST {collab}/internal/areas/{areaId}/versions/{ver}/batches · 본문 { baseSeq, batch } ·
- * 응답 200 { seqFrom, seqTo, changeBatchId, createdIds, linkedRelIds } · 409 = 계획을 만든 뒤 작업본이 바뀜(PLAN_CHANGED) · 423 = 결재 중.
+ * collab 쓰기 주인 이음매(T-P2-403b — collab-apply.client.ts가 구현). 경로 · 요청 · 응답 · 상태 대응 · 재시도 계약은 @neodb/model-doc batch-protocol.ts.
+ * 부르는 쪽은 DB 트랜잭션 · 풀 연결을 잡은 채 기다리지 않는다(F-422 — collab 트랜잭션이 같은 버전 행의 외래 키 확인을 기다리면 두 프로세스 교착).
  */
 export interface ModelApplyPort {
-  apply(areaId: string, ver: number, baseSeq: number, batch: ModelApplyBatch): Promise<{ seqFrom: number; seqTo: number; changeBatchId: string; createdIds: string[]; linkedRelIds: string[] }>;
-  /** 항목 단위 가져오기 취소(grp = 묶음 id 제자리 지움 + before_restore · restore 묶음) */
-  undo(areaId: string, ver: number, seq: number, o: { changeBatchId: string; alsoRemove: string[]; /** 최종 삭제 집합(미리 보기와 같은 계산, TP2302-R1-03) */ removeIds: string[]; by: string }): Promise<{ seqFrom: number; seqTo: number; changeBatchId: string }>;
+  send(areaId: string, ver: number, req: BatchRequest): Promise<CollabBatchOutcome>;
 }
 
 export const MODEL_APPLY_PORT = Symbol('MODEL_APPLY_PORT');

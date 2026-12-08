@@ -124,7 +124,7 @@ describe('통합: 엑셀 정의서 가져오기 BE(T-P2-302)', () => {
   }, 300_000);
   afterAll(async () => { await api?.close(); await pg?.stop(); fs.rmSync(files, { recursive: true, force: true }); delete process.env.FILES_DIR; });
 
-  it('[RV-R02][BH-import-excel-068][T-P2-302c] ① 올리기 → 읽기 작업 → ready · 계획 → 적용(새 영역) → 작업본에 엔터티 · imp · change_batches · before_import → 취소(영역째 30일 보관)', async () => {
+  it('[RV-R02][BH-import-excel-068][T-P2-302c][F-465][TP2302c-01] ① 올리기 → 읽기 작업 → ready · 계획 → 적용(새 영역) → 작업본에 엔터티 · imp · change_batches · before_import → 취소(영역째 30일 보관)', async () => {
     const data = await xlsx();
     const u = await upload('tmod', { areaName: '인사 신규' }, { name: '../정의서.xlsx', data });
     expect(u.status, JSON.stringify(u.body)).toBe(202);
@@ -176,6 +176,9 @@ describe('통합: 엑셀 정의서 가져오기 BE(T-P2-302)', () => {
     expect(cb!.createdIds).toEqual(expect.arrayContaining(live.entities.map((e) => e.id)));
     expect((await pg.db.select().from(B).where(eq(B.id, id)))[0]).toMatchObject({ status: 'applied', areaId, changeBatchId: cb!.id });
     expect((await pg.db.select({ act: AE.act }).from(AE).where(like(AE.target, `%${areaId}%`))).map((a) => a.act).sort()).toEqual(['모델 엑셀 가져오기', '업무 영역 만들기']);
+    // F-465(TP2302c-01): ‘업무 영역 만들기’ 감사의 after.description = 만든 영역 설명
+    const [mk] = await pg.db.select({ after: AE.after }).from(AE).where(and(like(AE.target, `%${areaId}%`), eq(AE.act, '업무 영역 만들기')));
+    expect(mk!.after).toMatchObject({ description: '엑셀 ‘정의서.xlsx’에서 가져옴' });
     // 이력
     const h = await req('GET', `/areas/${areaId}/model-imports`, { who: 'tview' });
     expect(h.status).toBe(200);
@@ -319,7 +322,8 @@ describe('통합: 엑셀 정의서 가져오기 BE(T-P2-302)', () => {
     expect(r.body.edited).toEqual([{ itemId: dept.id, name: '부서', by: 'tbiz', byName: '시험 tbiz', at: at.toISOString(), removed: false }]);
     // 함께 지우기를 고르면 삭제 수에 다시 들어간다
     const r2 = await req('POST', `/model-imports/${a.id}/undo`, { who: 'tmod', body: { dryRun: false, seq: 1, alsoRemove: [dept.id] }, ifMatch: a.rev, idem: 'ed-2' });
-    expect(r2.body.code).toBe('IMPORT_PLAN_CHANGED');
+    // T-P2-403b 할 일 6: 미리 보기 뒤 순번이 달라도 api는 막지 않고 판정은 collab이 한다(관련 없는 편집은 적용) — 포트 없는 환경은 409 collab_apply_pending
+    expect(r2.body).toMatchObject({ code: 'CONFLICT_STATE', detail: { reason: 'collab_apply_pending' } });
   });
 
   it('[RV-R02][TP2302-R1-03] 같은 엔터티의 속성 둘을 고치고 하나만 함께 지우기 — 미리 보기의 삭제 수 · 항목별 removed가 최종 삭제 집합과 같다', async () => {

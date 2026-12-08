@@ -127,4 +127,16 @@ describe('[BH-import-excel-068][T-P2-302c] 새 영역 설명', () => {
     expect(d.startsWith('엑셀 ‘가')).toBe(true);
     expect(d.endsWith('…’에서 가져옴')).toBe(true);
   });
+  it('[F-465][TP2302c-02] 자르는 자리가 서로게이트 쌍(😀)이어도 가르지 않는다 — 코드포인트 단위 1000자', () => {
+    // 머리 4자 + 꼬리 7자 → 파일 이름 자리 989자, 잘라서 988자 + … — 988번째 글자가 😀이 되게
+    const d = importedAreaDescription(`${'a'.repeat(987)}😀${'b'.repeat(30)}.xlsx`);
+    expect([...d].length).toBe(AREA_DESC_MAX);
+    expect(d).toContain('a😀…’에서 가져옴');
+    const lone = (s: string) => [...s].some((ch) => ch.length === 1 && ch.charCodeAt(0) >= 0xd800 && ch.charCodeAt(0) <= 0xdfff);
+    expect(lone(d)).toBe(false);
+    const e = importedAreaDescription(`${'a'.repeat(988)}😀.xlsx`); // 😀이 자리 밖 — 통째로 빠진다(반쪽이 남지 않음)
+    expect([...e].length).toBe(AREA_DESC_MAX);
+    expect(lone(e)).toBe(false);
+    expect(e).not.toContain('😀');
+  });
 });

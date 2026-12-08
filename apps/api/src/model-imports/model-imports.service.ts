@@ -2,7 +2,8 @@
  * 엑셀 정의서 가져오기 — 조회 · 선택 바꾸기(재계획) · 적용 · 버리기 · 가져오기 취소(T-P2-302 할 일 6 ~ 11).
  * 계획은 @neodb/rules planModelDef 하나(worker 첫 계획과 같은 함수) — 입력은 plan-context.ts가 DB에서 읽는다.
  * 적용 경로(D-038): ㉠ 새 영역 = 이 트랜잭션에서 영역 · seq 0 before_import · seq 1 갱신 · change_batches 직접.
- * ㉡ 기존 영역 · 항목 단위 취소 = collab 끝점(ModelApplyPort, T-P2-403b) — 포트가 없으면 409 CONFLICT_STATE(‘공동 편집 서버 준비 중’).
+ * ㉡ 기존 영역 · 항목 단위 취소 = collab 묶음 끝점(ModelApplyPort, T-P2-403b) — 트랜잭션 A(검사 · 재계획 · 삭제 집합)를 커밋한 뒤 부른다(F-422).
+ *    상태 · 감사는 collab 묶음 트랜잭션이 쓴다. 포트가 없으면(collab 주소 없음) 409 CONFLICT_STATE(collab_apply_pending).
  */
 import { randomUUID } from 'node:crypto';
 import { Inject, Injectable, Optional } from '@nestjs/common';
@@ -12,11 +13,12 @@ import {
   basisChanges, DEFAULT_IMPORT_CHOICES, importCommitGate, planSignature, viewPlan,
   type Actor, type ImportBasis, type ImportChoices, type ModelDefDraft, type ModelDefPlan, type ModelDefPlanSummary, type ModelDefPlanView,
 } from '@neodb/domain';
-import { SCHEMA_VER, liveItems } from '@neodb/model-doc';
+import { SCHEMA_VER, batchRequestKey, liveItems, type BatchRequest, type BatchReviewItem, type ImportExcelPayload, type RestorePayload } from '@neodb/model-doc';
 import { planFileIssuesOf, planModelDef, replanIssueRows, type IssueRow, type PlanEntity, type SheetMapping } from '@neodb/rules';
 import { InjectDb, type Db } from '../common/db.provider.js';
 import { AppError, fail } from '../common/errors.js';
 import { buildNewAreaDoc, MODEL_APPLY_PORT, type ModelApplyPort } from './apply.js';
+import { collabFailureError } from './collab-apply.client.js';
 import {
   AREA, B, CB, D, I, MV, SYS, audit, batchForView, deny, notFound, openVersion, recheckActor, toDto, uniqueViolation, userName, visibleAreas, writePerms,
   type BatchRow, type ModelImportDto, type WriteOrigin,
@@ -265,36 +267,18 @@ export class ModelImportsService {
     const rev = parseIfMatch(ifMatch);
     const { planSeq } = parseCommit(body);
     const b0 = await this.writable(actor, rawId, '모델 엑셀 가져오기');
-    type Out = { kind: 'changed'; detail: { basis: (keyof ImportBasis)[]; changes: ReturnType<typeof planChanges> } } | { kind: 'done'; result: { areaId: string; ver: number; changeBatchId: string; created: { area: boolean; tables: number; columns: number; relations: number; revived: number } } };
-    let out: Out;
+    let out: CommitOut;
     try {
-      out = await this.writeTx<Out>(actor, origin, b0, rev, b0.target, async (tx, b) => {
+      out = await this.writeTx<CommitOut>(actor, origin, b0, rev, b0.target, async (tx, b) => {
         if (b.status !== 'ready') throw stateErr('가져오', b.status);
         const [d] = await tx.select().from(D).where(eq(D.batchId, b.id));
         if (!d) throw stateErr('가져오', b.status);
         if (d.planSeq !== planSeq) throw stale();
-        const target: TargetInput = { target: b.target, areaId: b.areaId, areaName: b.areaName };
-        // 기존 영역 = collab 쓰기 주인 경유(403b) — 포트가 없으면 막는다(D-038 범위 축소)
+        // 기존 영역 = collab 쓰기 주인 경유(403b) — 포트가 없으면 막는다(D-038 범위 축소 — collab 주소가 없는 개발 · 시험 환경)
         if (b.target === 'existing_area' && !this.applyPort) throw stateErr('가져오', 'collab_apply_pending');
-        const base = await this.targetBase(tx, b, target, '가져오');
-        const choices = { ...DEFAULT_IMPORT_CHOICES, ...(b.choices as Partial<ImportChoices>) };
-        const r = await this.replan(tx, b, d, target, choices);
-        const oldPlan = d.plan as unknown as ModelDefPlan;
-        const basis = basisChanges({ ...(b.basis as unknown as ImportBasis) }, r.ctx.basis);
-        if (planSignature(oldPlan) !== planSignature(r.plan)) {
-          // 다르면 새 근거 · 새 계획을 저장하고(ready 그대로) 409 — 트랜잭션은 커밋한다
-          await this.savePlan(tx, b.id, r.plan, r.rows, base?.seq ?? 0);
-          await tx.update(B).set({ basis: r.ctx.basis as unknown as Record<string, unknown>, baseSeq: base?.seq ?? b.baseSeq, rev: b.rev + 1, updatedAt: new Date() }).where(eq(B.id, b.id));
-          return { kind: 'changed', detail: { basis, changes: planChanges(oldPlan, r.plan) } };
-        }
-        const gate = importCommitGate(b.target, r.plan.summary, choices);
-        if (gate !== 'ok') throw fail('IMPORT_BLOCKED', undefined, { detail: { gate, ...(gate === 'needChoice' ? { need: 'skipBlocked', tables: r.plan.tables.filter((t) => t.action === 'exclude').map((t) => t.phys) } : {}) } });
-        if (b.target === 'existing_area') {
-          const res = await this.applyPort!.apply(b.areaId!, base!.ver, base!.seq, { batchId: b.id, kind: 'import_excel', fileHash: b.fileSha256, by: actor.id, draft: d.draft as unknown as ModelDefDraft, plan: r.plan });
-          await tx.update(B).set({ status: 'applied', appliedAt: new Date(), changeBatchId: res.changeBatchId, rev: b.rev + 1, updatedAt: new Date() }).where(eq(B.id, b.id));
-          await audit(tx, actor, origin, { act: '모델 엑셀 가져오기', target: `${b.fileName} (${b.id})`, sysCode: b.systemCode, why: `기존 업무 영역 ${b.areaId} · 추가만 · 테이블 ${r.plan.summary.ok}`, after: { changeBatchId: res.changeBatchId } }, '가져오');
-          return { kind: 'done', result: { areaId: b.areaId!, ver: base!.ver, changeBatchId: res.changeBatchId, created: { area: false, tables: r.plan.summary.ok, columns: r.plan.summary.columns, relations: r.plan.summary.relations, revived: r.plan.summary.revived } } };
-        }
+        const r = await this.planForCommit(tx, b, d);
+        if (r.kind === 'changed') return r;
+        if (b.target === 'existing_area') return { kind: 'send', send: this.importSend(actor, origin, b, d, r.plan, r.ctx, r.base!) };
         return { kind: 'done', result: await this.applyNewArea(tx, actor, origin, b, d, r.plan, r.ctx) };
       });
     } catch (e) {
@@ -303,7 +287,89 @@ export class ModelImportsService {
       throw e;
     }
     if (out.kind === 'changed') throw fail('IMPORT_PLAN_CHANGED', undefined, { detail: out.detail });
-    return out.result;
+    if (out.kind === 'done') return out.result;
+    // ㉡ 기존 영역 — 트랜잭션 A를 커밋한 뒤에 collab 묶음 끝점을 부른다(F-422: DB 트랜잭션 · 풀 연결을 잡은 채 기다리지 않음).
+    // 성공이면 api는 더 쓰지 않는다 — 묶음 행 applied · rev · 감사는 collab 묶음 트랜잭션이 같은 커밋으로 썼다(§13.5)
+    return this.sendImport(actor, origin, b0, out.send, false);
+  }
+
+  /**
+   * 적용 직전 재계획(트랜잭션 A) — 최신 작업본으로 다시 계획해 서명이 다르면 새 계획 저장 · rev + 1 뒤 changed(호출한 쪽이 409).
+   * 같으면 막힘 판정(IMPORT_BLOCKED) 뒤 적용할 계획. 기존 영역은 버전 행을 잠그지 않는다(targetBase — F-422).
+   */
+  private async planForCommit(tx: DbTx, b: BatchRow, d: DraftRow, extra: ReturnType<typeof planChanges> = []): Promise<
+    { kind: 'changed'; detail: CommitChanged } | { kind: 'plan'; plan: ModelDefPlan; ctx: PlanContext; base: { ver: number; seq: number } | null }
+  > {
+    const target: TargetInput = { target: b.target, areaId: b.areaId, areaName: b.areaName };
+    const base = await this.targetBase(tx, b, target, '가져오');
+    const choices = { ...DEFAULT_IMPORT_CHOICES, ...(b.choices as Partial<ImportChoices>) };
+    const r = await this.replan(tx, b, d, target, choices);
+    const oldPlan = d.plan as unknown as ModelDefPlan;
+    const basis = basisChanges({ ...(b.basis as unknown as ImportBasis) }, r.ctx.basis);
+    if (planSignature(oldPlan) !== planSignature(r.plan)) {
+      // 다르면 새 근거 · 새 계획을 저장하고(ready 그대로) 409 — 트랜잭션은 커밋한다
+      await this.savePlan(tx, b.id, r.plan, r.rows, base?.seq ?? 0);
+      await tx.update(B).set({ basis: r.ctx.basis as unknown as Record<string, unknown>, baseSeq: base?.seq ?? b.baseSeq, rev: b.rev + 1, updatedAt: new Date() }).where(eq(B.id, b.id));
+      return { kind: 'changed', detail: { basis, changes: [...planChanges(oldPlan, r.plan), ...extra] } };
+    }
+    const gate = importCommitGate(b.target, r.plan.summary, choices);
+    if (gate !== 'ok') throw fail('IMPORT_BLOCKED', undefined, { detail: { gate, ...(gate === 'needChoice' ? { need: 'skipBlocked', tables: r.plan.tables.filter((t) => t.action === 'exclude').map((t) => t.phys) } : {}) } });
+    return { kind: 'plan', plan: r.plan, ctx: r.ctx, base };
+  }
+
+  /** collab 묶음 요청(import_excel) — 계약 @neodb/model-doc batch-protocol. requestKey = 묶음 id + 보낼 때의 rev(재시도 계약) */
+  private importSend(actor: Actor, origin: WriteOrigin, b: BatchRow, d: DraftRow, plan: ModelDefPlan, ctx: PlanContext, base: { ver: number; seq: number }): ImportSend {
+    const { sheets: _s, ...draft } = d.draft as unknown as StoredDraft;
+    // 다른 영역 부모 — 올린 사람이 열람할 수 있는 영역 확정본 가운데 계획이 실제로 잇는 것만(TP2302-04)
+    const want = new Set(plan.relations.filter((x) => x.status === 'new' && x.take && x.parentKind === 'other').map((x) => `${x.parentAreaId}/${x.parentEntityId}`));
+    const others: Record<string, PlanEntity> = {};
+    for (const a of ctx.areas) if (a.visible) for (const e of a.confirmed?.entities ?? []) { const k = `${a.areaId}/${e.id}`; if (want.has(k)) others[k] = e; }
+    // 확정본에서 되살릴 엔터티 — 대상 영역의 유효 확정본
+    const reviveIds = new Set(plan.tables.filter((t) => t.action === 'revive' && t.revive?.source === 'confirmed').map((t) => t.revive!.entityId));
+    const revive: Record<string, PlanEntity> = {};
+    for (const e of ctx.areas.find((a) => a.areaId === b.areaId)?.confirmed?.entities ?? []) if (reviveIds.has(e.id)) revive[e.id] = e;
+    const req: BatchRequest = {
+      kind: 'import_excel', requestKey: batchRequestKey('import_excel', b.id, b.rev), baseSeq: base.seq,
+      expect: { importBatchId: b.id, importBatchRev: b.rev, planSeq: d.planSeq },
+      actor: { id: actor.id, name: actor.name, sessRev: origin.rev ?? 0 },
+      origin: { ip: origin.ip, ua: origin.ua ?? null, requestId: origin.requestId ?? null },
+      audit: {
+        act: '모델 엑셀 가져오기', kind: 'work', target: `${b.fileName} (${b.id})`, sysCode: b.systemCode,
+        why: `기존 업무 영역 ${b.areaId} · 추가만 · 테이블 ${plan.summary.ok}`, after: { batchId: b.id, fileSha256: b.fileSha256 },
+      },
+      payload: {
+        batchId: b.id, fileHash: b.fileSha256, fileName: b.fileName, draft: draft as unknown as ImportExcelPayload['draft'],
+        plan: plan as unknown as ImportExcelPayload['plan'], otherEntities: others, reviveEntities: revive,
+      } satisfies ImportExcelPayload,
+    };
+    return { areaId: b.areaId!, ver: base.ver, req, summary: plan.summary };
+  }
+
+  /** collab 호출과 결과 대응(할 일 7) — plan_changed는 새 트랜잭션에서 다시 계획해 서명이 같으면 새 기준 순번으로 1번만 다시 보낸다 */
+  private async sendImport(actor: Actor, origin: WriteOrigin, b0: BatchRow, s: ImportSend, retried: boolean): Promise<CommitDone> {
+    const o = await this.applyPort!.send(s.areaId, s.ver, s.req);
+    if (o.kind === 'ok') return importDone(s, o.reply.changeBatchId);
+    if (o.kind === 'unknown') {
+      // 결과 불명(시간 초과 · 연결 끊김 · 503) — 묶음 행을 다시 읽어 collab이 반영했으면 DB로 성공 응답을 만든다
+      const [b] = await this.db.select().from(B).where(eq(B.id, b0.id));
+      if (b && b.status === 'applied' && b.changeBatchId && b.rev === s.req.expect.importBatchRev! + 1) return importDone(s, b.changeBatchId);
+      throw stateErr('가져오', 'collab_unavailable');
+    }
+    if (o.status === 409 && o.failure?.code === 'plan_changed') {
+      const review = reviewChanges(o.failure.review ?? []);
+      if (retried) throw fail('IMPORT_PLAN_CHANGED', undefined, { detail: { basis: [], changes: review } });
+      const next = await this.writeTx<{ kind: 'changed'; detail: CommitChanged } | { kind: 'send'; send: ImportSend }>(actor, origin, b0, s.req.expect.importBatchRev!, 'existing_area', async (tx, b) => {
+        if (b.status !== 'ready') throw stateErr('가져오', b.status);
+        const [d] = await tx.select().from(D).where(eq(D.batchId, b.id));
+        if (!d) throw stateErr('가져오', b.status);
+        const r = await this.planForCommit(tx, b, d, review);
+        if (r.kind === 'changed') return r;
+        return { kind: 'send', send: this.importSend(actor, origin, b, d, r.plan, r.ctx, r.base!) };
+      });
+      if (next.kind === 'changed') throw fail('IMPORT_PLAN_CHANGED', undefined, { detail: next.detail });
+      return this.sendImport(actor, origin, b0, next.send, true);
+    }
+    throw collabFailureError(o.status, o.failure, '가져오');
   }
 
   /** ㉠ 새 영역 — 영역(ver 1 작업본은 0004 트리거) · change_batches · before_import(seq 0) · 갱신(seq 1) · 항목 변경 · 감사 */
@@ -355,12 +421,15 @@ export class ModelImportsService {
     const rev = parseIfMatch(ifMatch);
     const p = parseUndo(body);
     const b0 = await this.writable(actor, rawId, '모델 엑셀 가져오기 취소', null, 'existing_area');
+    type Res = { dryRun: boolean; seq: number; remove: number; relations: number; areaDeleted: boolean; changeBatchId: string | null; edited: Array<{ itemId: string; name: string; by: string; byName: string; at: string; removed: boolean }> };
     // 취소는 model.edit만(새 영역이라도 area.create는 묻지 않는다 — 26 §8-1)
-    return this.writeTx(actor, origin, b0, rev, 'existing_area', async (tx, b) => {
+    const out = await this.writeTx<{ kind: 'done'; result: Res } | { kind: 'send'; result: Res; areaId: string; ver: number; req: BatchRequest }>(actor, origin, b0, rev, 'existing_area', async (tx, b) => {
       if (b.status !== 'applied' || !b.changeBatchId || !b.areaId) throw stateErr('취소하', b.status);
       const [cb] = await tx.select().from(CB).where(eq(CB.id, b.changeBatchId));
       if (!cb) throw stateErr('취소하', 'no_change_batch');
-      const [v] = await tx.select({ state: MV.state, rev: MV.rev }).from(MV).where(and(eq(MV.areaId, cb.areaId), eq(MV.ver, cb.ver))).for('update');
+      // 버전 행: 새 영역(영역째 삭제 후보)만 FOR UPDATE — 그 경로는 collab을 부르지 않고 이 트랜잭션에서 끝난다. 그 밖은 FOR SHARE로 읽기만(F-422)
+      const vq = tx.select({ state: MV.state, rev: MV.rev }).from(MV).where(and(eq(MV.areaId, cb.areaId), eq(MV.ver, cb.ver)));
+      const [v] = b.target === 'new_area' ? await vq.for('update') : await vq.for('share');
       if (!v) throw notFound();
       if (v.state === 'review') throw fail('LOCK_HELD', undefined, { detail: { reason: 'review' } });
       if (v.state === 'confirmed') throw stateErr('취소하', 'confirmed');
@@ -380,7 +449,7 @@ export class ModelImportsService {
       const byIds = [...new Set([...lastEdit.values()].map((x) => x.by).filter(Boolean))];
       const userNames = new Map((byIds.length ? await tx.select({ id: schema.users.id, name: schema.users.name }).from(schema.users).where(sql`${schema.users.id} = any(${sql.param(byIds)}::text[])`) : []).map((u) => [u.id, u.name]));
       // 실제로 지울 집합(TP2302-07) — 고친 항목 중 함께 지우기를 고르지 않은 것은 남긴다. 남는 엔터티의 속성 · 남는 속성의 엔터티도 함께 남는다
-      // 미리 보기 · 실행이 같은 최종 삭제 집합 하나로 삭제 수 · 항목별 removed를 낸다(TP2302-R1-03)
+      // 미리 보기 · 실행이 같은 최종 삭제 집합 하나로 삭제 수 · 항목별 removed를 낸다(TP2302-R1-03). collab은 이 집합만 지운다(F-427)
       const fin = undoRemoveSet({ created, live, edited: new Set(lastEdit.keys()), alsoRemove: p.alsoRemove });
       const remove = [...fin.remove];
       const edited = [...lastEdit].map(([itemId, x]) => ({ itemId, name: names.get(itemId) ?? itemId, by: x.by, byName: userNames.get(x.by) ?? x.by, at: (x.at ?? cb.at).toISOString(), removed: fin.removed(itemId) }));
@@ -389,17 +458,23 @@ export class ModelImportsService {
       const otherVers = await tx.select({ ver: MV.ver }).from(MV).where(and(eq(MV.areaId, cb.areaId), ne(MV.ver, cb.ver)));
       const referenced = b.target === 'new_area' ? await this.referencedElsewhere(tx, b.systemCode, cb.areaId) : true;
       const wholeArea = b.target === 'new_area' && seq === (cb.seqTo ?? -1) && area?.rev === 1 && v.rev === 1 && !otherVers.length && !referenced;
-      const result = { dryRun: p.dryRun, seq, remove: remove.length, relations: fin.relations, areaDeleted: false, changeBatchId: null as string | null, edited };
-      if (p.dryRun) return { ...result, areaDeleted: wholeArea };
-      if (p.seq !== seq) throw fail('IMPORT_PLAN_CHANGED', undefined, { detail: { basis: [], changes: [{ table: area?.name ?? cb.areaId, before: `순번 ${p.seq}`, after: `순번 ${seq}`, why: '확인 창을 연 뒤 작업본이 바뀌었습니다' }] } });
+      const result: Res = { dryRun: p.dryRun, seq, remove: remove.length, relations: fin.relations, areaDeleted: false, changeBatchId: null, edited };
+      if (p.dryRun) return { kind: 'done', result: { ...result, areaDeleted: wholeArea } };
       if (!wholeArea) {
         if (!this.applyPort) throw stateErr('취소하', 'collab_apply_pending');
-        const r = await this.applyPort.undo(cb.areaId, cb.ver, seq, { changeBatchId: cb.id, alsoRemove: p.alsoRemove, removeIds: remove, by: actor.id });
-        await tx.update(CB).set({ undoneBy: r.changeBatchId }).where(eq(CB.id, cb.id));
-        await tx.update(B).set({ status: 'undone', rev: b.rev + 1, updatedAt: new Date() }).where(eq(B.id, b.id));
-        await audit(tx, actor, origin, { act: '모델 엑셀 가져오기 취소', target: `${b.fileName} (${b.id})`, sysCode: b.systemCode, why: `항목 ${remove.length} · 관계 ${fin.relations} 지움`, after: { changeBatchId: r.changeBatchId } }, '취소하');
-        return { ...result, changeBatchId: r.changeBatchId };
+        // collab 묶음(restore) — 트랜잭션 A를 커밋한 뒤 부른다. 미리 보기 순번(p.seq)을 기준 순번으로 넘기고, 그사이 편집의 판정은 collab이 한다
+        // (관련 없는 편집만이면 적용 · 지울 항목이 바뀌었으면 409 plan_changed — api의 순번 엄격 비교는 쓰지 않는다)
+        const req: BatchRequest = {
+          kind: 'restore', requestKey: batchRequestKey('restore', b.id, b.rev), baseSeq: p.seq!,
+          expect: { importBatchId: b.id, importBatchRev: b.rev },
+          actor: { id: actor.id, name: actor.name, sessRev: origin.rev ?? 0 },
+          origin: { ip: origin.ip, ua: origin.ua ?? null, requestId: origin.requestId ?? null },
+          audit: { act: '모델 엑셀 가져오기 취소', kind: 'work', target: `${b.fileName} (${b.id})`, sysCode: b.systemCode, why: `항목 ${remove.length} · 관계 ${fin.relations} 지움`, after: { batchId: b.id, alsoRemove: p.alsoRemove.length } },
+          payload: { changeBatchId: cb.id, alsoRemove: p.alsoRemove, removeIds: remove } satisfies RestorePayload,
+        };
+        return { kind: 'send', result, areaId: cb.areaId, ver: cb.ver, req };
       }
+      if (p.seq !== seq) throw fail('IMPORT_PLAN_CHANGED', undefined, { detail: { basis: [], changes: [{ table: area?.name ?? cb.areaId, before: `순번 ${p.seq}`, after: `순번 ${seq}`, why: '확인 창을 연 뒤 작업본이 바뀌었습니다' }] } });
       const purgeAt = sql`now() + interval '30 days'`;
       await tx.update(AREA).set({ deletedAt: sql`now()`, deletedBy: actor.id, purgeAt, rev: (area?.rev ?? 1) + 1 }).where(eq(AREA.id, cb.areaId));
       await tx.update(B).set({ status: 'undone', rev: b.rev + 1, updatedAt: new Date() }).where(eq(B.id, b.id));
@@ -407,8 +482,21 @@ export class ModelImportsService {
         act: '모델 엑셀 가져오기 취소', target: `${area?.name ?? ''} (${cb.areaId})`, sysCode: b.systemCode,
         why: `${b.fileName} · 새 업무 영역째 삭제됨(30일 보관 — 영역 id는 다시 쓰지 않음)`, before: { deletedAt: null }, after: { areaDeleted: true },
       }, '취소하');
-      return { ...result, areaDeleted: true };
+      return { kind: 'done', result: { ...result, areaDeleted: true } };
     });
+    if (out.kind === 'done') return out.result;
+    const o = await this.applyPort!.send(out.areaId, out.ver, out.req);
+    if (o.kind === 'ok') return { ...out.result, changeBatchId: o.reply.changeBatchId };
+    if (o.kind === 'unknown') {
+      // 결과 불명 — 묶음 행 · 원래 묶음의 undone_by로 확인
+      const [b] = await this.db.select().from(B).where(eq(B.id, b0.id));
+      const orig = (out.req.payload as RestorePayload).changeBatchId;
+      const [cb] = await this.db.select({ undoneBy: CB.undoneBy }).from(CB).where(eq(CB.id, orig));
+      if (b?.status === 'undone' && b.rev === rev + 1 && cb?.undoneBy) return { ...out.result, changeBatchId: cb.undoneBy };
+      throw stateErr('취소하', 'collab_unavailable');
+    }
+    if (o.status === 409 && o.failure?.code === 'plan_changed') throw fail('IMPORT_PLAN_CHANGED', undefined, { detail: { basis: [], changes: reviewChanges(o.failure.review ?? []) } });
+    throw collabFailureError(o.status, o.failure, '취소하');
   }
 
   /** 같은 시스템 다른 영역 작업본이 이 영역 엔터티를 참조 엔터티(ref.area)로 쓰는가 */
@@ -442,4 +530,23 @@ export function undoRemoveSet(o: {
   const remove = new Set([...o.created].filter((id) => liveIds.has(id) && !keep.has(id)));
   const relations = o.live.relations.filter((r) => !o.created.has(r.id) && (remove.has(r.from) || remove.has(r.to))).length;
   return { remove, relations, removed: (id) => remove.has(id) };
+}
+
+type CommitChanged = { basis: (keyof ImportBasis)[]; changes: ReturnType<typeof planChanges> };
+type CommitDone = { areaId: string; ver: number; changeBatchId: string; created: { area: boolean; tables: number; columns: number; relations: number; revived: number } };
+/** 기존 영역 묶음 요청(트랜잭션 A가 만들고, 커밋 뒤 보낸다) */
+interface ImportSend { areaId: string; ver: number; req: BatchRequest; summary: ModelDefPlanSummary }
+type CommitOut = { kind: 'changed'; detail: CommitChanged } | { kind: 'done'; result: CommitDone } | { kind: 'send'; send: ImportSend };
+
+/** collab 결과 → 적용 응답(계획 요약 + collab 묶음 id) */
+function importDone(s: ImportSend, changeBatchId: string): CommitDone {
+  return { areaId: s.areaId, ver: s.ver, changeBatchId, created: { area: false, tables: s.summary.ok, columns: s.summary.columns, relations: s.summary.relations, revived: s.summary.revived } };
+}
+
+const REVIEW_WHY: Record<BatchReviewItem['why'], string> = {
+  changed: '그사이 대상이 바뀌었습니다', gone: '그사이 대상이 지워졌습니다', 'same-name': '그사이 같은 이름의 엔터티가 생겼습니다', 'new-relation': '그사이 지울 항목에 관계가 이어졌습니다',
+};
+/** collab 재검토(review[]) → 계획 변경 목록(조각 PlanChange) — table = 대상 안정 id */
+export function reviewChanges(review: readonly BatchReviewItem[]): ReturnType<typeof planChanges> {
+  return review.map((r) => ({ table: r.id, before: '계획 때 상태', after: r.why === 'gone' ? '없음' : '바뀜', why: REVIEW_WHY[r.why] }));
 }
