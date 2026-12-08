@@ -135,8 +135,18 @@ export async function runBatch(deps: BatchDeps, areaId: string, ver: number, bod
     // 빠른 멱등 재응답 · 업무 상태 확인(종결 상태는 바뀌지 않는다 — 묶음 트랜잭션 안에서 잠근 뒤 다시 본다). 묶음 행 rev가 다르면 문서를 보기 전에 409 stale
     const replay = await deps.store.db.transaction(async (tx) => {
       const r = await h.replay(tx, req);
-      if (!r) await h.check(tx, req, { areaId, ver, changeBatchId: '', at: '' });
-      return r;
+      if (r) return r;
+      try {
+        await h.check(tx, req, { areaId, ver, changeBatchId: '', at: '' });
+      } catch (e) {
+        // TP2503c-02: 같은 키의 첫 묶음이 위 조회 뒤 커밋되고 그 뒤 업무 상태(예: 판정 세대)가 바뀌었을 수 있다 — stale로 끝내기 전에 첫 결과를 다시 본다(문장마다 새 스냅샷)
+        if (e instanceof BatchError && e.code === 'stale') {
+          const again = await h.replay(tx, req);
+          if (again) return again;
+        }
+        throw e;
+      }
+      return null;
     });
     const name = docName(areaId, ver);
     // 문서 밖 자료 미리 읽기(T-P2-406kc — 예: 되돌릴 시점 상태). 재응답이면 읽지 않는다
@@ -219,7 +229,7 @@ async function apply(
       // ⑥ 커밋 뒤에만 실제 문서에 반영(대기열에 다시 넣지 않음) · 방송 · batch 알림
       ctl.applyBatch(update, seq, cpSeq, { t: 'batch', kind: req.kind, changeBatchId, seqTo: seq, ...(built.notice?.mode ? { mode: built.notice.mode } : {}) });
       deps.log(`${tag} — 반영 순번 ${seq} · 묶음 ${changeBatchId}`);
-      return ok({ seqFrom: seq, seqTo: seq, changeBatchId, createdIds: built.createdIds, linkedRelIds: built.linkedRelIds, replayed: false, ...(built.applied !== undefined ? { applied: built.applied } : {}) });
+      return ok({ seqFrom: seq, seqTo: seq, changeBatchId, createdIds: built.createdIds, linkedRelIds: built.linkedRelIds, replayed: false, ...(built.applied !== undefined ? { applied: built.applied } : {}), ...(built.skipped ? { review: built.skipped } : {}) });
     };
     let res;
     try {

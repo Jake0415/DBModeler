@@ -359,7 +359,7 @@ describe('통합: 확정 신청 고정 · 상태 반응(T-P2-602c)', () => {
     const rev = Number((await w.sql<{ sess_rev: string }>(`select sess_rev from iam.users where id = 'mod'`))[0]!.sess_rev);
     const bulk = (): BatchRequest => ({
       ...fixture, kind: 'bulk', requestKey: `bulk:${randomUUID()}`, baseSeq: 0, expect: { importBatchId: null, importBatchRev: null },
-      actor: { id: 'mod', name: 'mod', sessRev: rev }, audit: { act: '시험 묶음', kind: 'work', target: 't', why: 'w', sysCode: 'HR' }, payload: {},
+      actor: { id: 'mod', name: 'mod', sessRev: rev }, audit: { act: '시험 묶음', kind: 'work', target: 't', why: 'w', sysCode: 'HR' }, payload: { label: 'l', basis: { srcSeq: 0, dictGen: 1, typeGen: 1, policyGen: 1, rulesVer: 2 }, items: [] },
     } as BatchRequest);
     const post = async () => {
       const res = await fetch(`${s.rpcUrl}${batchPath(COLLAB_RPC_PREFIX, area, 1)}`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-neodb-rpc-secret': SECRET }, body: JSON.stringify(bulk()) });

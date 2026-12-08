@@ -7,7 +7,7 @@
  * - 의존을 늘리지 않는다(확인 필요 7): 원시 IndexedDB를 얇게 감싼 어댑터 + 시험용 메모리 어댑터.
  */
 import type { Snapshot } from '@neodb/model-doc';
-import { countChanged, docItems } from './items';
+import { countChanged, docItems, keptCount } from './items';
 import type { LiveItems } from '@neodb/model-doc';
 
 export const RECOVER_DAYS = 30;
@@ -37,6 +37,8 @@ export interface RecoverCopy {
   base: Snapshot;
   copy: Snapshot;
   update: Uint8Array;
+  /** 미확인 편집이 잡은 항목 키 — 기준본과 값이 같아도 비교에 보인다(TP2406r2-01). 예전 사본은 없음 */
+  touched?: string[];
 }
 export interface SaveInput {
   user: string;
@@ -47,6 +49,8 @@ export interface SaveInput {
   base: Snapshot;
   copy: Snapshot;
   update: Uint8Array;
+  /** 미확인 편집이 잡은 항목 키(TP2406r2-01) */
+  touched?: string[];
   /** 같은 탭이 이미 만든 키(덮어쓰기) — 없으면 이 탭의 열기 id로 */
   key?: string;
 }
@@ -272,11 +276,11 @@ export function createRecoverStore(kv: KvAdapter, opts: { now?: () => number; lo
         },
       )),
     async save(i) {
-      const n = countChanged(docItems(i.base), docItems(i.copy));
+      const n = keptCount(docItems(i.base), docItems(i.copy), i.touched);
       if (!n) return { ok: false, why: 'empty' };
       const key = i.key ?? recoveryKey(i.user, i.area, i.ver, loadId);
       if (!key.startsWith(userPrefix(i.user))) return { ok: false, why: 'fail' };
-      const v: RecoverCopy = { v: 1, key, user: i.user, area: i.area, areaName: i.areaName, ver: i.ver, at: now(), why: i.why, n, base: i.base, copy: i.copy, update: i.update };
+      const v: RecoverCopy = { v: 1, key, user: i.user, area: i.area, areaName: i.areaName, ver: i.ver, at: now(), why: i.why, n, base: i.base, copy: i.copy, update: i.update, ...(i.touched?.length ? { touched: i.touched } : {}) };
       try {
         await kv.put(key, v);
         return (await kv.get(key)) === undefined ? { ok: false, why: 'fail' } : { ok: true, key, n };

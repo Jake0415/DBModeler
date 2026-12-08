@@ -190,6 +190,8 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
    * 닫은 연결 · 문서에서 떨어진 연결 = 버림 · 열람 판정 중(읽기 문) · review인데 이 회차 확인 없음 = 붙듦(admit으로 판정 → 볼 수 없으면 review-hidden으로 닫고 거부로 셈).
    * 메모리 값 비교만 한다(DB 조회는 붙든 뒤 admit에서만).
    */
+  /** 동기화 읽기(SyncStep1)를 받아 응답 뒤 반영 순번 알림을 보낼 연결(T-P2-406s) */
+  const seqAfterSync = new WeakSet<Conn>();
   const MAX_HELD = 1024;
   function sendGateOf(ctl: DocCtl): SendGate<Conn> {
     return {
@@ -425,6 +427,7 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
       const today = todayStr();
       if (type === SYNC_STEP1) {
         c.readOnly = ctl.blockReason(ctx, today) !== null;
+        seqAfterSync.add(c); // 동기화 응답(SyncStep2) 뒤 afterHandleMessage가 반영 순번을 보낸다(T-P2-406s)
         return; // 읽기 — 구간에 들어가지 않는다
       }
       if (type !== SYNC_STEP2 && type !== SYNC_UPDATE) {
@@ -477,6 +480,8 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
     async afterHandleMessage({ connection, context, document, documentName }) {
       const ctl = ctls.get(documentName);
       const c = connection as Conn | undefined;
+      // 첫 동기화(SyncStep1 읽기) 응답은 이미 보냈다(Hocuspocus readSyncStep1 → send) — 그 뒤 같은 연결 순서로 지금 저장 순번(T-P2-406s)
+      if (ctl && c && seqAfterSync.delete(c) && ctl.document === document) ctl.sendSeq(c);
       const hold = ctl && c ? ctl.holdOf(c) : null;
       if (!ctl || !hold || !c) return;
       try {

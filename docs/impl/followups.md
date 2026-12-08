@@ -578,7 +578,7 @@
 | F-571 | T-P2-502 리뷰 TP2502-04 | 2026-12-08 | 중간 | apps/worker judge/scan.ts 112 — 훑기 계획 뒤 빌드가 같은 세대 fresh를 커밋하면 늦은 훑기가 다시 stale 표시. 계획 당시 머리 기준 · 상태가 같을 때만 stale. [속도] 처리 시점 = P2 G6 전 | 열림 |
 | F-572 | 조정자(602m 병합 · 502 수정 1 보고) | 2026-12-08 | 높음 | 602m toDdlExtra를 표준 판정 입력에 연결하는 일이 남음 — apps/api 602 확정 신청 검증(model-check.ctx loadStdJudgeInput 쪽 extra)과 apps/worker 502 modelOfSnapshot. 연결 전에는 표준 표시(s · reqDoc · exReason · term)가 판정에 반영되지 않아 표준 미준수 속성이 있으면 확정 신청 422. [속도] 처리 시점 = 502 병합 뒤 별도 BE 작업(T-P2-602s) · P2 G6 전 | 열림 |
 | F-573 | T-P2-502 재리뷰 1 TP2502-R1-03 | 2026-12-08 | 중간 | apps/worker judge/notify.ts 57 — stale 표시 뒤 judge.scan 전송 실패 시 재시도에서 새로 표시한 머리가 0이라 깨우기를 다시 안 함(주기 훑기에 의존). 영향 머리가 이미 stale이어도 깨우기 요청. [속도] 처리 시점 = 502 수정 2에서 풀리면 닫음 · 아니면 P2 G6 전 | 열림 |
-| F-574 | [속도] 높음 · G6 전 | E2E 환경에 collab 서버 · API의 COLLAB_RPC_URL · COLLAB_RPC_SECRET_FILE이 없음 — playwright webServer · worktree-env.ps1/.env에 두 키 추가(606 질문 msg_39df541bfd8e, 지금은 s25 도우미 + 실행 변수로 우회) | 조정자 · 계약 | 열림 |
+| F-574 | [속도] 높음 · G6 전 | E2E 환경에 collab 서버 · API의 COLLAB_RPC_URL · COLLAB_RPC_SECRET_FILE이 없음 — playwright webServer · worktree-env.ps1/.env에 두 키 추가(606 질문 msg_39df541bfd8e, 지금은 s25 도우미 + 실행 변수로 우회) | 조정자 · 계약 | 닫힘 — T-P2-G6E 989d27e |
 | F-575 | 중간 · P6 | 502 알림은 머리 → 버전 순서로 잠금, 버전 물리 삭제는 반대 순서 — 지금 제품 코드에 물리 삭제 없음. 짓기 · 알림 모두 버전 → 머리 순서로(TP2502-R2-02) | BE | 열림 |
 | F-576 | 중간 · P6 | 502 사전 신청 워터마크를 Number로 변환 — 2^53 근처에서 반올림으로 증가를 놓칠 수 있음 → bigint 비교(TP2502-R2-03) | BE | 열림 |
 | F-577 | 중간 · 406kb | 406k 조각 목록 설명 · 예시가 기존 행 stats: null을 그대로 반환하게 안내 — 지시서 165줄은 null 행만 풀어 개수 계산(TP2406k-04). 406kb 구현이 지시서대로 하고 조각 설명은 그때 고침 | BE · 계약 | 열림 |
@@ -619,7 +619,30 @@
 | F-613 | 중간 · [속도] | T-P2-503c 리뷰 TP2503c-05 — batch.bulk.test.ts 264 적용 0건 시험이 빈 갱신 행 · 감사 after.review(applied 0)를 직접 단언하지 않음 | 열림 · 처리 시점 = P2 G6 전 |
 | F-614 | 낮음 · [속도] | T-P2-604 S-06 UX 작은 불일치 3 — ④ 확정본 없을 때 띠 ‘v1는 … 내용을 보여 주지 않습니다.’ ≠ 목업 2829 ‘v1은 … 보여 줄 내용이 없습니다.’ · ② 결재 중 배지 ‘v2 · 검토 중’ ≠ 목업 2842 · app.js 711 ‘v2 · 검토 중(DA 승인)’ · ① 역할 없는 tview에 #ban-view 띠 없음(목업 106 · 433) | 열림 · 처리 시점 = P2 G6 전 |
 | F-615 | 중간 · [속도] | D-061 — 볼 수 없는 결재 문서 문구: 목업 approvals.html 상세(692) · model.html ?snap= 열람 제한 문구와 BH-approvals-040 · BH-model-007 기대를 이름 · 상태 없는 공통 문구로 맞춤(UX 작업 + 변경 기록) | 열림 · 처리 시점 = P2 G6 전 |
-| F-616 | 낮음 · [속도] | T-P2-604 환경 — COLLAB_RPC_SECRET_FILE을 상대 경로로 주면 API(작업 폴더 apps/api)가 다른 파일을 읽어 확정 신청 503 collab_unavailable. 절대 경로 필요 — E2E 실행 도구가 절대 경로로 바꾸거나 문서화 | 열림 · 처리 시점 = P6 |
+| F-616 | 낮음 · [속도] | T-P2-604 환경 — COLLAB_RPC_SECRET_FILE을 상대 경로로 주면 API(작업 폴더 apps/api)가 다른 파일을 읽어 확정 신청 503 collab_unavailable. 절대 경로 필요 — E2E 실행 도구가 절대 경로로 바꾸거나 문서화 | 닫힘 — T-P2-G6E 989d27e · 처리 시점 = P6 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
 | F-617 | 중간 · [속도] | T-P2-504 재리뷰 4 TP2504-R4-02 — Toast.tsx:103 [외 n건 보기]로 연 전체 목록 토스트가 화면 이동 뒤에도 남음(shown에 전체 목록 ID 미기록) | 열림 · 처리 시점 = P2 G6 전 FE 묶음 |
+| F-618 | 중간 · [속도] | apps/web/test/standardize BH-standardize-050 — open() 직후 waitFor 없이 칩 확인 → 부하 시 ‘신청 중 1’/‘전체 8’ 불일치(커버리지 동시 실행에서 1회, 단독 통과). 시험에 waitFor 보강 | 닫힘 — T-P2-G6E 989d27e · 처리 시점 = P2 G6 전 FE 묶음 |
+| F-619 | 높음 · [속도] | T-P2-504 재리뷰 5 R5-01 ~ 04(D-064) — 요청 도는 사이 목록 갱신 경합 3건(wait_term docId 짝 · 신청 전 proposal 대조 · 최종 적용 applyPicks) + building 빈 목록을 삭제로 봄(수정 5 회귀) | 열림 · T-P2-504r · 처리 시점 = P2 G6 전 |
+| F-620 | 낮음 · [속도] | apps/web/test/model-recover-page.test.ts [TP2406r-01][BH-model-503] ACK 대기 중 다른 영역 이동 — 전체 vitest 부하에서 1회 실패 · 단독 통과(504 병합 G4) | 열림 · 처리 시점 = 406r2 수정 회차 또는 G6 전 |
+| F-621 | 높음 · [속도] | T-P2-406r2 리뷰 TP2406r2-06 — 기본 E2E 실행에 collab 환경 변수 3개(COLLAB_PORT · COLLAB_RPC_URL · COLLAB_RPC_SECRET_FILE 절대 경로)가 없어 model-history · s25 · s06처럼 collab이 필요한 E2E가 준비 단계에서 실패. playwright.config 또는 시험 계획 G6 명령에 collab 준비를 넣는다(F-616과 함께) | 닫힘 — T-P2-G6E 989d27e · 처리 시점 = P2 G6 전(계약 · 도구 소작업) |
+| F-622 | 중간 · [속도] | T-P2-406r2 리뷰 TP2406r2-07 — apiCheckpointPort.ts:51 CONFLICT_FROZEN(일시 고정)에 ‘결재 신청 회수’ 문구 · CONFLICT_STATE collab_apply_pending을 확정본으로 표시. 코드 · detail.reason별 문구(고정 중 = 잠시 후 재시도) | 열림 · 처리 시점 = P2 G6 전 FE 묶음 |
+| F-623 | 중간 · [속도] | T-P2-503c 재리뷰 2 TP2503c-R2-01(리뷰 높음 → 조정자 중간: 시험 정리 견고성, 제품 결함 아님) — batch.bulk.test.ts:267 걸쇠에서 멈춘 뒤 pool.connect() 실패 시 finally 밖이라 걸쇠가 안 풀려 정리가 막힐 수 있음. 걸쇠 설치부터 try/finally | 열림 · 처리 시점 = 503b 실제 collab 연결 회차 |
+| F-624 | 치명 · [속도] | T-P2-406r2 TP2406r2-02(D-065) — 시점 비교 ‘지금’(Y.Doc)과 baseSeq(HTTP toSeq) 어긋남 → 전체 되돌리기가 받지 못한 동료 엔터티 삭제 위험. 지금 C(min(toSeq, ackSeq))로 막음 — 쓰지 않은 사용자 되돌리기 409 반복. 정식: T-P2-406s(collab 반영 순번 알림) + FE 연결 | 열림 · 처리 시점 = P2 G6 전 |
+| F-625 | 중간 · [속도] | T-P2-504r 리뷰 TP2504r-02(리뷰 높음 → 조정자 중간: 읽기 요청뿐, 뒤 미리보기 · 신청은 pinGate가 막음) — port.ts:185 findOpenTermDoc 안 후속 조회(문서 상세 · 다음 결재 단계 목록)가 await마다 pinGate 없이 이어짐 · building 중에도 조회 | 열림 · 처리 시점 = P2 G6 전 FE 묶음 |
+| F-626 | 중간 · [속도] | T-P2-504r 리뷰 TP2504r-03 — StandardizePage.tsx:457 일괄 선택 2,001건 이상이면 계약 maxItems 2,000을 넘는 미리보기 요청. 한도 넘으면 막고 안내 | 열림 · 처리 시점 = P2 G6 전 FE 묶음 |
+| F-627 | 중간 · [속도] | T-P2-504r 리뷰 TP2504r-04 — e2e/behaviors/standardize.spec.ts:100 hasStdApi가 200에서만 참이라 목록 API 403 · 500도 ‘미병합’으로 보고 칩 · 빈 목록 검사를 건너뜀(503b 병합됐으므로 200 단언으로) — 시험 계획 §0-2 건너뜀 = 관문 실패 | 닫힘 — T-P2-G6E 989d27e · 처리 시점 = P2 G6 전(관문 판정에 영향) |
+| F-628 | 중간 · [속도] | T-P2-406r2 재리뷰 1 TP2406r2-R1-05 — keep.ts:243 부분 ACK로 확인된 항목도 다른 편집 ACK가 남으면 touched에 남아, 동료가 그 항목을 고치면 복구 비교에 되돌릴 후보로 보일 수 있음. ACK 이후 미확인 편집 키만 | 열림 · 처리 시점 = 406r2 수정 2(자연 정리 시 닫음) 또는 G6 전 |
+| F-629 | 중간 · [속도] | T-P2-406s 리뷰 TP2406s-02 — checkpoint.restore 통합 시험이 같은 seq 재알림 때 첫 알림 시점 상태를 덮어써(at.set) 빠진 저장분을 놓칠 수 있음 · 늦게 접속한 C는 순번 값만 확인. 수정 1에서 함께 고칠 수 있으면 닫음 | 열림 · 처리 시점 = 406s 수정 1 또는 P2 G6 전 |
+| F-630 | 중간 · [속도] | T-P2-G6E 리뷰 TP2G6E-02 — scripts/playwright-reporters.mjs 71 기존 빈 비밀 파일을 채울 때 읽기 권한이 그대로 남음(writeFileSync mode는 새 파일만 · Windows는 ACL 아님). 기록 전 소유 계정으로 제한 | 열림 · 처리 시점 = P6 |
+| F-631 | 낮음 · [속도] | T-P2-406r2 재리뷰 3 TP2406r2-R3-01 — checkpointPort.ts 197 W: 덮기 행 서명이 보관값 원문(JSON.stringify)이라 유니코드 표현만 바뀌어도 이전 선택이 풀림(allItems는 canonicalize NFC). 같은 정규화 적용 | 열림 · 처리 시점 = T-P2-406r3 또는 P6 |
+| F-632 | 낮음 · [속도] | T-P2-505 보고 — npm run typecheck · lint가 e2e/ 를 보지 않음(시나리오 파일 형 오류 · 린트가 G1 · G4에서 안 잡힘). e2e용 tsconfig · lint 범위 추가 | 열림 · 처리 시점 = P6 |
+| F-633 | 낮음 · [속도] | T-P2-G6E 수정 1 보고 — e2e/scenarios/collab-server.ts(407 startCollab)의 임시 비밀 파일이 .txt 이름이라 Vite 개발 서버 /@fs로 읽힐 여지(실행마다 무작위 · 시험 전용). .key 이름으로 | 열림 · 처리 시점 = P6 |
+| F-634 | 중간 · [속도] | 불안정 시험 — apps/web/test/dict-history-page.test.ts [BH-dict-history-015](칩 × · 모두 지우기 · 포커스 · Esc, 약 3.5초)가 G4 전체 실행 3번 중 2번 · 단독 실행에서도 가끔 실패(시점 의존). waitFor/findBy 보강 · 시간 여유 | 열림 · 처리 시점 = P2 G6 전 FE 묶음 |
+| F-635 | 낮음 · [속도] | 계약 StdAlignImport · 쿼리 importId 설명이 아직 ‘change_batches 묶음’ — 동작은 model_imports(가져오기) id(T-P2-505b). 목업 standardize.html 121줄 ‘경고 n’ 칸도 계약에 없음 | 열림 · 처리 시점 = P2 계약 작은 작업 묶음(F-601 · F-608 · F-610과 함께) |
+| F-636 | 중간 · [속도] | std-align 목록 W-UNREG 행에 미등록 단어(cand = rules stdJudge의 w)가 없어 화면이 이름 전체를 보임(목업은 미등록 단어만) — rules stdJudge가 W-UNREG에도 cand를 채우고 JUDGE_RULES_VER 올림(T-P2-505w 요청) | 열림 · 처리 시점 = P2 계약 작은 작업 묶음 |
+| F-637 | 낮음 · [속도] | std-align 목록 행 진단 문구용 값 — ② T-WAIT · W-PEND · T-ENDED · T-DONE 연결 문서 id ③ W-CAND 후보 상태 ④ P-RULE 규칙 문구 · X-NA-RULE 규칙 이름 ⑤ 진행 띠 ④단계 모델 검증 막음 · 경고 수(T-P2-505w 요청, 화면은 자리만) | 열림 · 처리 시점 = P3 |
+| F-638 | 낮음 · [속도] | 루트 `npm run typecheck`(tsc -b)에 apps/web이 없다 — 작업자는 `npx tsc -p apps/web/tsconfig.json --noEmit`을 따로 돌려야 함(G4는 build가 web tsc를 포함해 덮음). typecheck에 web 추가 또는 지시서 G1 문구 보강 | 열림 · 처리 시점 = P2 계약 작은 작업 묶음 |
+| F-639 | 낮음 · [속도] · UX | 되돌리기 동기화 중 흐리게 이유 ‘동기화 중이라 되돌릴 수 없습니다’ — 목업 model.html cpCompare(2533)에 없는 문구(T-P2-406r3) | 열림 · 처리 시점 = P2 UX 작업(F-614 · F-615와 함께) |
+| F-640 | 중간 · [속도] | 604f 시험 model-confirm-hidden.test.ts:293 — 캐시 우회 머리글 단언이 요청 전체 집계라, 해제 판정 요청에서 빠져도 통과할 수 있음. 해제를 일으킨 edit 응답의 요청 머리글을 직접 확인(TP2604f-R4-01) | 열림 · 처리 시점 = G6 전(P2) FE 시험 묶음(F-634 · F-620과 함께) |

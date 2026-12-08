@@ -189,7 +189,8 @@ describe('[D-050] toDdlExtra — 스냅샷 → rules DdlExtra와 같은 모양',
     const x = toDdlExtra(toSnapshot(m.doc));
     expect(x).toEqual({
       attrs: {
-        [m.custNo]: { s: 'ex', exReason: '레거시 열', term: 't-cust-no' },
+        // domain(← dom) = T-P2-503c 보강
+        [m.custNo]: { s: 'ex', exReason: '레거시 열', term: 't-cust-no', domain: 'd-no' },
         'a-ord-dt': { def: 'SYSDATE' },
         'a-ship-no': { s: 'ok', term: 't-ship-no' },
         'a-ship-cust': { s: 'req', reqDoc: 'REQ-3' },
@@ -200,7 +201,8 @@ describe('[D-050] toDdlExtra — 스냅샷 → rules DdlExtra와 같은 모양',
       },
       relations: { r2: { noFk: '이력 보관용 — FK 없음' } },
     });
-    expect(toDdlExtra(toSnapshot(sample().doc))).toEqual({});
+    // 표시 칸이 없는 문서 — 속성 도메인(dom → domain, T-P2-503c)만 나온다
+    expect(toDdlExtra(toSnapshot(sample().doc))).toEqual({ attrs: { 'a-cust-no': { domain: 'd-no' } } });
     // 602가 rules stdJudge · ddl의 model.extra에 그대로 넣는다 — 구조가 같다(타입 검사: 시험만 rules 타입을 읽는다)
     const asRules: DdlExtra = x;
     expect(asRules.attrs?.[m.custNo]?.s).toBe('ex');

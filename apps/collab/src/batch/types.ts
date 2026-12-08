@@ -1,4 +1,4 @@
-// 서버 묶음 종류 처리기 계약(T-P2-403b 할 일 2). 503(표준 맞추기)은 'bulk' 처리기 하나만 더하면 된다.
+// 서버 묶음 종류 처리기 계약(T-P2-403b 할 일 2). 503c(표준 맞추기)는 'bulk' 처리기(kinds/bulk.ts)를 더했다.
 //  build      — 작업용 사본(지금 문서의 복제) 위에서 묶음 내용을 쓴다(한 Y 트랜잭션 권장). review가 있으면 공통 흐름이 409 plan_changed로 답한다.
 //  watch      — 동료 편집 보호(§13.1 316줄) 대상 키(안정 id → 종류). 공통 흐름이 트랜잭션 안에서 baseSeq 뒤 item_changes와 맞춘다.
 //  replay     — 같은 requestKey의 첫 결과(DB 근거 — 멱등 재응답). 없으면 null.
@@ -30,8 +30,13 @@ export interface BuildResult {
   whyOf?: (id: string) => BatchReviewItem['why'];
   fileHash: string | null;
   checkpointLabel: string | null;
-  /** (선택 · checkpoint_restore) 적용한 비교 행 수 — 응답 applied · 감사 after.applied */
+  /** (선택 · checkpoint_restore = 적용한 비교 행 수 · bulk = 쓴 항목 수) — 응답 applied · 감사 after.applied */
   applied?: number;
+  /**
+   * (선택 · bulk — T-P2-503c) 적용하지 않고 남긴 항목(최신 문서에서 비교 필드가 바뀜 changed · 사라짐 gone). review와 달리 묶음을 막지 않고 응답 review로 나간다.
+   * 있으면(빈 목록 포함) 응답에 review 칸이 붙는다.
+   */
+  skipped?: BatchReviewItem[];
   /** (선택) 감사 after에 더할 칸(결과 칸 changeBatchId · seqFrom · seqTo보다 먼저) */
   auditAfter?: Record<string, unknown>;
   /** (선택) batch 알림에 더할 칸(checkpoint_restore mode — BH-522) */
@@ -43,7 +48,7 @@ export interface BatchKindHandler {
   checkpointKind: 'before_import' | 'before_restore' | 'before_bulk';
   /** change_batches.kind */
   batchKind: 'import_excel' | 'restore' | 'bulk';
-  /** change_batches.request_key에 req.requestKey를 쓴다(0015 — 멱등 재응답 근거가 그 칸인 종류만: checkpoint_restore) */
+  /** change_batches.request_key에 req.requestKey를 쓴다(0015 — 멱등 재응답 근거가 그 칸인 종류만: checkpoint_restore · bulk) */
   recordRequestKey?: boolean;
   replay(q: DbTx, req: BatchRequest): Promise<BatchReply | null>;
   prepare?(q: Db, req: BatchRequest, ctx: { areaId: string; ver: number }): Promise<unknown>;

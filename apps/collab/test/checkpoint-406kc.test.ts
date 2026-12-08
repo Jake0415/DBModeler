@@ -40,7 +40,8 @@ const req = (payload: Partial<CheckpointRestorePayload>): BatchRequest => ({
 describe('[ARCH-13.1] 등록표 · domain 계약과 같음', () => {
   it('[ARCH-13.1] 기본 등록표에 checkpoint_restore가 더해지고 기존 두 종류는 그대로(before_restore · restore · request_key 기록)', () => {
     const k = defaultBatchKinds();
-    expect([...k.keys()]).toEqual(['import_excel', 'restore', 'checkpoint_restore']);
+    // bulk = T-P2-503c(뒤에 더해짐)
+    expect([...k.keys()]).toEqual(['import_excel', 'restore', 'checkpoint_restore', 'bulk']);
     expect(k.get('import_excel')).toBe(importExcelKind);
     expect(k.get('restore')).toBe(restoreKind);
     expect(checkpointRestoreKind).toMatchObject({ checkpointKind: 'before_restore', batchKind: 'restore', recordRequestKey: true });

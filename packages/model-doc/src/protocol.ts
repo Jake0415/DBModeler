@@ -68,7 +68,51 @@ export type ServerNotice =
    *   all이면 접속 중인 공동 편집자 화면이 ‘<모델> v<n> — 작업본 전체 되돌리기’ 토스트를 띄운다(BH-522 · 문구는 406r 연결 작업이 화면에서 만든다).
    * 받는 쪽은 모르는 kind를 일반 묶음 반영으로 처리한다(D-051 ③과 같은 꼴 — 새 종류가 생겨도 화면이 깨지지 않게).
    */
-  | { t: 'batch'; kind: 'import_excel' | 'restore' | 'bulk' | 'checkpoint_restore'; changeBatchId: string; seqTo: number; mode?: 'pick' | 'all' };
+  | { t: 'batch'; kind: 'import_excel' | 'restore' | 'bulk' | 'checkpoint_restore'; changeBatchId: string; seqTo: number; mode?: 'pick' | 'all' }
+  /**
+   * 반영 순번(T-P2-406s · D-065) — 이 알림 앞까지 이 연결로 받은 Y 갱신(첫 동기화 SyncStep2 포함)을 모두 반영하면, 그 문서는 서버 저장 순번 seq까지
+   * 저장된 내용을 빠짐없이 담는다(seq 뒤 아직 저장 중인 갱신을 더 담을 수는 있다 — 그만큼은 seq 뒤 변경으로 검사되므로 안전 쪽).
+   * 보내는 때: 첫 동기화 응답 직후(그 연결에만) · 저장 커밋 뒤(갱신이 저장된 때마다 — 묶어 저장하면 마지막 순번 하나) · 서버 묶음(batch) 반영 뒤.
+   * 서버는 쌓인 Y 갱신 방송을 먼저 내보낸 뒤 이 알림을 보낸다(같은 WS 순서). 저장이 끝난 순번만 · 열람이 허용된 열린 연결에만(닫은 연결 · review-hidden 제외).
+   * 클라이언트는 trackAppliedSeq로 보관해 시점 비교 · 전체 되돌리기의 baseSeq로 쓴다. 모르는 클라이언트는 무시한다(하위 호환).
+   */
+  | { t: 'seq'; seq: number };
+
+/** 알림에서 반영 순번을 꺼낸다 — seq 알림의 음 아닌 정수만(ack · batch · reject의 seq는 반영 순번이 아니다). 그 밖은 null */
+export function appliedSeqOf(n: ServerNotice | null): number | null {
+  return n !== null && n.t === 'seq' && Number.isSafeInteger(n.seq) && n.seq >= 0 ? n.seq : null;
+}
+
+/** stateless 이벤트를 내는 것(@hocuspocus/provider HocuspocusProvider) — 의존성 없이 모양만 */
+export interface StatelessSource {
+  on(event: 'stateless', fn: (e: { payload: string }) => void): unknown;
+  off(event: 'stateless', fn: (e: { payload: string }) => void): unknown;
+}
+
+/** 이 연결로 브라우저가 반영한 서버 저장 순번 — 아직 seq 알림을 받지 않았으면 null */
+export interface AppliedSeq {
+  readonly seq: number | null;
+  dispose(): void;
+}
+
+/**
+ * 반영 순번 보관(T-P2-406s) — provider의 stateless 이벤트에서 seq 알림만 골라 가장 큰 값을 둔다(Y 내용은 사라지지 않으므로 큰 값이 그대로 참).
+ * provider(= 그 Y.Doc)마다 하나 — 문서를 새 Y.Doc으로 다시 받으면 새로 만든다. onChange = 값이 커질 때마다.
+ */
+export function trackAppliedSeq(src: StatelessSource, onChange?: (seq: number) => void): AppliedSeq {
+  let seq: number | null = null;
+  const fn = (e: { payload: string }): void => {
+    const s = appliedSeqOf(parseNotice(e.payload));
+    if (s === null || (seq !== null && s <= seq)) return;
+    seq = s;
+    onChange?.(s);
+  };
+  src.on('stateless', fn);
+  return {
+    get seq() { return seq; },
+    dispose: () => { src.off('stateless', fn); },
+  };
+}
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const VER = /^[1-9][0-9]{0,8}$/;

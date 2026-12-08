@@ -10,7 +10,7 @@ import * as Y from 'yjs';
 import { COLLAB_RPC_PREFIX, defaultCheckPolicy } from '@neodb/domain';
 import {
   SCHEMA_VER, addEntity, addRelation, batchPath, batchRequestKey, checkpointDiff, checkpointStats, createDoc, defaultPick, deleteEntity, docName, entitiesMap, relationsMap, liveItems, toSnapshot,
-  type BatchRequest, type CheckpointRestorePayload, type Snapshot,
+  parseNotice, type BatchRequest, type CheckpointRestorePayload, type Snapshot,
 } from '@neodb/model-doc';
 import { checkpointRestoreRequestKey, submissionOf } from '@neodb/rules';
 import { startCollab, type CollabServer } from '../../src/server.js';
@@ -138,6 +138,102 @@ describe('통합: 작업본 시점으로 되돌리기(T-P2-406kc)', () => {
     expect(await count('model.item_changes', 'area_id = $1 and seq = $2 and batch_id = $3', [areaId, base + 1, cb])).toBe(2);
     // before_import(묶음 공통 흐름) 시점에도 stats
     expect((await w.sql<{ stats: unknown }>(`select stats from model.ydoc_checkpoints where area_id = $1 and kind = 'before_import'`, [areaId]))[0]!.stats).toEqual({ entities: 1, attrs: 1, relations: 0 });
+  });
+
+  /** 받은 순간의 문서 상태가 DB에 저장된 순번 seq까지의 체크포인트(seq 0) · 갱신을 모두 담는가(T-P2-406s) */
+  async function holdsUpTo(areaId: string, state: Uint8Array, seq: number): Promise<boolean> {
+    const d = new Y.Doc();
+    Y.applyUpdate(d, state);
+    if (d.store.pendingStructs !== null || d.store.pendingDs !== null) return false; // 앞선 내용 없이 받은 갱신(보류)
+    const snap = Y.snapshot(d);
+    const cps = await w.sql<{ state: Buffer }>(`select state from model.ydoc_checkpoints where area_id = $1 and ver = 1 and seq = 0`, [areaId]);
+    const ups = await w.sql<{ update: Buffer }>(`select update from model.ydoc_updates where area_id = $1 and ver = 1 and seq <= $2 order by seq`, [areaId, seq]);
+    return [...cps.map((r) => r.state), ...ups.map((r) => r.update)].every((u) => Y.snapshotContainsUpdate(snap, new Uint8Array(u)));
+  }
+  /** 받은 seq 알림 모두 — 알림마다 첫 동기화 뒤였고 그 순간 상태가 seq까지 저장분을 담는다(TP2406s-02: 같은 순번이 다시 와도 따로 검증) */
+  async function expectEverySeqHolds(c: TestClient, areaId: string): Promise<void> {
+    expect(c.seqSeen.length).toBeGreaterThan(0);
+    for (const [i, s] of c.seqSeen.entries()) {
+      expect(s.synced, `seq 알림 ${i}(seq ${s.seq})가 첫 동기화 전에 옴`).toBe(true);
+      expect(await holdsUpTo(areaId, s.state, s.seq), `seq 알림 ${i}(seq ${s.seq}) 받은 순간 저장분 누락`).toBe(true);
+    }
+  }
+
+  it('[ARCH-13.1][T-P2-406s] 반영 순번 알림 — 첫 동기화 직후 = 그때 저장 순번 · 동료 편집 · 가져오기(batch) · 전체 되돌리기 뒤 Y 갱신 다음에 seq(받은 순간 그 순번까지 저장된 내용을 모두 가짐)', async () => {
+    const areaId = await existingArea('반영순번');
+    const grd = `grd-${areaId}`;
+    const a = await open('mod', areaId);
+    // 첫 동기화 직후 — 그때 저장 순번(seq 0 체크포인트만 = 0)
+    await waitFor(() => a.of('seq').length > 0, 10_000, '첫 동기화 seq');
+    expect(a.of('seq')[0]!.seq).toBe(await lastSeq(areaId));
+    // A가 받는 순서(Y 갱신 'u' · 알림)
+    const log: string[] = [];
+    a.doc.on('update', () => { log.push('u'); });
+    a.provider.on('stateless', ({ payload }: { payload: string }) => {
+      const n = parseNotice(payload);
+      if (n?.t === 'seq') log.push(`seq:${n.seq}`); else if (n) log.push(n.t);
+    });
+    const b = await open('mod2', areaId);
+    expect(b.of('seq')[0]!.seq).toBe(0);
+    // 1) 동료(B) 편집 → A는 그 Y 갱신을 받은 뒤 순번 알림
+    b.doc.transact(() => { entitiesMap(b.doc).get(grd)!.set('phys', 'GRD_Y'); });
+    await waitFor(() => b.lastAckSeq === 1, 10_000, 'B 저장');
+    await waitFor(() => log.includes('seq:1'), 10_000, 'A seq 1');
+    expect(log.indexOf('u')).toBeGreaterThanOrEqual(0);
+    expect(log.indexOf('u')).toBeLessThan(log.indexOf('seq:1'));
+    // 2) 가져오기(서버 묶음) → Y 갱신 → batch → seq(seqTo)
+    log.length = 0;
+    const imp = await doImport(areaId, 1);
+    await waitFor(() => log.includes(`seq:${imp.seqTo}`), 10_000, 'A seq 가져오기');
+    const iu = log.indexOf('u'), ib = log.indexOf('batch'), is = log.indexOf(`seq:${imp.seqTo}`);
+    expect(iu).toBeGreaterThanOrEqual(0);
+    expect(iu).toBeLessThan(ib);
+    expect(ib).toBeLessThan(is);
+    // 3) 전체 되돌리기 → Y 갱신 → batch(checkpoint_restore) → seq
+    log.length = 0;
+    const cp = await cpSnapshot(areaId, imp.seqTo - 1, 'before_import');
+    const r = await post(areaId, await restoreReq(areaId, { source: cpSource(imp.seqTo - 1), mode: 'all', keys: [], label: '작업본 전체 되돌리기 전' }, { baseSeq: await lastSeq(areaId) }));
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    const restored = await lastSeq(areaId);
+    expect(restored).toBeGreaterThan(imp.seqTo);
+    await waitFor(() => log.includes(`seq:${restored}`), 10_000, 'A seq 되돌리기');
+    expect(log.indexOf('u')).toBeLessThan(log.indexOf('batch'));
+    expect(log.indexOf('batch')).toBeLessThan(log.indexOf(`seq:${restored}`));
+    const back = new Y.Doc();
+    Y.applyUpdate(back, a.seqSeen.find((s) => s.seq === restored)!.state);
+    expect(checkpointDiff(cp, back)).toEqual([]); // 받은 순간 이미 시점 값
+    // 4) 나중에 붙은 연결 — 첫 동기화 직후 seq = 그때 저장 순번
+    const c = await open('mod3', areaId);
+    await waitFor(() => c.of('seq').length > 0, 10_000, 'C 첫 seq');
+    expect(c.of('seq')[0]!.seq).toBe(restored);
+    // 알림마다 받은 순간 상태를 따로 검증 — A · B · C 모두(C의 첫 알림 포함, TP2406s-02)
+    await expectEverySeqHolds(a, areaId);
+    await expectEverySeqHolds(b, areaId);
+    await expectEverySeqHolds(c, areaId);
+  });
+
+  it('[ARCH-13.1][T-P2-406s] TP2406s-01 — 등록된 새 연결의 첫 동기화 요청을 붙든 사이 동료 저장이 끝나도 그 연결의 첫 seq는 첫 동기화 뒤 · 받은 순간 그 순번까지 저장분을 담음', async () => {
+    const areaId = await existingArea('반영순번-첫동기화');
+    const grd = `grd-${areaId}`;
+    const a = await open('mod', areaId);
+    // C — 인증 · 등록(hello)은 되고 첫 SyncStep1은 붙든다
+    const c = TestClient.start({ url: srv.url, name: docName(areaId, 1), cookie: w.tok.mod3, holdSync: true });
+    clients.push(c);
+    await waitFor(() => c.of('hello').length > 0 && c.of('state').length > 0, 10_000, 'C 등록');
+    expect(c.synced).toBe(false);
+    // 그 사이 동료(A) 저장 — A는 seq 1을 받는다
+    a.doc.transact(() => { entitiesMap(a.doc).get(grd)!.set('phys', 'GRD_Z'); });
+    await waitFor(() => a.lastAckSeq === 1, 10_000, 'A 저장');
+    await waitFor(() => a.of('seq').some((n) => n.seq === 1), 10_000, 'A seq 1');
+    await new Promise((res) => setTimeout(res, 200)); // C에게 보냈다면 도착할 시간
+    // 첫 동기화 전에는 seq 알림이 없다
+    expect(c.seqSeen).toEqual([]);
+    c.releaseSync();
+    await waitFor(() => c.synced && c.seqSeen.length > 0, 10_000, 'C 첫 동기화 · seq');
+    expect(c.seqSeen[0]!.seq).toBe(1);
+    expect(entitiesMap(c.doc).get(grd)!.get('phys')).toBe('GRD_Z');
+    await expectEverySeqHolds(c, areaId);
+    await expectEverySeqHolds(a, areaId);
   });
 
   it('[W-5] 전체 되돌리기 — 남이 바꾼 항목 포함 모두 시점 값 · 알림 mode all · 그 자체를 새 before_restore 시점에서 다시 되돌릴 수 있음', async () => {

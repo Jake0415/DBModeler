@@ -19,10 +19,12 @@ interface ToastItem {
   text: string;
   type: ToastType;
   actions?: ToastAction[];
+  /** 저절로 닫지 않음([닫기]로만) — 읽을 글이 긴 목록 토스트(T-P2-504 빠진 행 전부) */
+  sticky?: boolean;
 }
 type Show = (text: string, type?: ToastType, actions?: ToastAction[]) => void;
 /** 셸 안에서 쓰는 띄우기 — 띄운 토스트 번호를 돌려준다(flash 토스트를 화면을 떠날 때 닫으려고) */
-type ShowId = (text: string, type?: ToastType, actions?: ToastAction[]) => number;
+type ShowId = (text: string, type?: ToastType, actions?: ToastAction[], opts?: { sticky?: boolean }) => number;
 
 const ShowContext = createContext<ShowId>(() => 0);
 const ListContext = createContext<{ items: ToastItem[]; dismiss: (id: number) => void }>({ items: [], dismiss: () => {} });
@@ -33,10 +35,10 @@ export const useToast = (): Show => useContext(ShowContext);
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [items, setItems] = useState<ToastItem[]>([]);
   const seq = useRef(0);
-  const show = useCallback<ShowId>((text, type = 'success', actions) => {
+  const show = useCallback<ShowId>((text, type = 'success', actions, opts) => {
     seq.current += 1;
     const id = seq.current;
-    setItems((xs) => [...xs, actions?.length ? { id, text, type, actions } : { id, text, type }]);
+    setItems((xs) => [...xs, { id, text, type, ...(actions?.length ? { actions } : {}), ...(opts?.sticky ? { sticky: true } : {}) }]);
     return id;
   }, []);
   const dismiss = useCallback((id: number) => setItems((xs) => xs.filter((x) => x.id !== id)), []);
@@ -55,23 +57,25 @@ const MARK: Record<ToastType, { icon: IconName; color: string }> = {
 };
 const AUTO_MS = 4000;
 
-type Flash = { text: string; type: ToastType };
+/** more = 토스트 안 [label] 단추가 여는 전체 글(저절로 닫지 않는 토스트) — 알림은 짧게 두고 전부는 눌러서 본다 */
+type Flash = { text: string; type: ToastType; more?: { label: string; text: string } };
 
 /**
  * 이동 뒤에 띄울 토스트(목업 flash — login.html 106줄) — 셸 밖(로그인 화면)에서 셸 화면으로 갈 때 이동 상태(navigation state)에 싣는다.
  * 셸이 그 화면을 그린 뒤 한 번 띄우고 상태에서 지운다(새로 고침 · 뒤로 가기에서 다시 뜨지 않게).
  * 도착한 화면(경로)을 떠나면 그 토스트를 닫는다(TP113F-04 — 목업은 도착 화면에서 한 번, 다른 화면으로 새지 않게).
  */
-export function flashState(text: string, type: ToastType = 'success'): { flash: Flash } {
-  return { flash: { text, type } };
+export function flashState(text: string, type: ToastType = 'success', more?: { label: string; text: string }): { flash: Flash } {
+  return { flash: { text, type, ...(more ? { more } : {}) } };
 }
 
 function flashOf(state: unknown): Flash | null {
   if (typeof state !== 'object' || state === null) return null;
   const f = (state as { flash?: unknown }).flash;
   if (typeof f !== 'object' || f === null) return null;
-  const { text, type } = f as Partial<Flash>;
-  return typeof text === 'string' && (type === 'success' || type === 'info' || type === 'danger') ? { text, type } : null;
+  const { text, type, more } = f as Partial<Flash>;
+  if (typeof text !== 'string' || !(type === 'success' || type === 'info' || type === 'danger')) return null;
+  return more && typeof more.label === 'string' && typeof more.text === 'string' ? { text, type, more: { label: more.label, text: more.text } } : { text, type };
 }
 
 /** 이동 상태의 flash를 한 번 띄운다 — 셸의 ToastProvider 안에 하나 */
@@ -94,7 +98,11 @@ export function FlashFromNav() {
     const f = flashOf(loc.state);
     if (!f || done.current === loc.key) return;
     done.current = loc.key;
-    shown.current = { id: show(f.text, f.type), path: loc.pathname };
+    const more = f.more;
+    shown.current = {
+      id: more ? show(f.text, f.type, [{ label: more.label, fn: () => void show(more.text, 'info', undefined, { sticky: true }) }], { sticky: true }) : show(f.text, f.type),
+      path: loc.pathname,
+    };
     const { flash: _flash, ...rest } = loc.state as { flash: unknown } & Record<string, unknown>;
     void nav(loc.pathname + loc.search + loc.hash, { replace: true, state: Object.keys(rest).length ? rest : null });
   }, [loc, nav, show]);
@@ -105,7 +113,7 @@ function ToastView({ item, onClose }: { item: ToastItem; onClose: () => void }) 
   const left = useRef(AUTO_MS);
   const at = useRef(0);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const auto = item.type !== 'danger';
+  const auto = item.type !== 'danger' && !item.sticky;
   const resume = useCallback(() => {
     if (!auto) return;
     at.current = Date.now();

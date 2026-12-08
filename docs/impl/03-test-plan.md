@@ -47,6 +47,8 @@
 | **G6 단계 끝** | 조정자 · 깨끗한 main(커밋 · push 뒤) | ① 관문 DB 준비(T-P1-11a가 만드는 `npm run e2e:db:prepare` — main 전용 관문 DB `neodb_gate`를 만들고 마이그레이션 · 시드 · TEMPLATE, `.env`가 그 DB를 가리키는지 확인. `worktree-env.ps1`은 main에서 돌지 않는다) ② `npm run build` · `npm run lint`(`npm test` · `npm run test:integration`은 ④ `trace:test`가 함께 돌린다) ③ 목업 변경 대조(§0-5) → `npm run trace:extract`(바뀌었으면 커밋) ④ `npm run trace:test` ⑤ **러너 결과 직접 확인**(§0-8): `.trace/runs/<시각>/meta.json`의 러너별 종료 코드 0(필수: vitest · integration), `vitest.json` · `integration.json`의 실패 0 · 건너뜀 0, Playwright 결과 JSON에서 상태가 `failed` · `timedOut` · `interrupted` · `skipped`인 시험 0이고 **예상 상태(`expectedStatus`)가 `failed`인 시험(`test.fail`) 0**(배정 단계가 뒤인 MS fixme만 예외 — 목록을 보고) ⑥ `npm run trace:check -- --phase Pn --gate end --report` → `trace/coverage.md` 커밋 ⑦ 필수 사례 목록 대조(§0-6) · 제외 목록(§0-7) · 그 단계 T11 · T12 · T13 결과 | **P1 ~ Pn 모든 행 통과 또는 제외**, 러너 실패 · 건너뜀 0, 실행 커밋 = HEAD · 변경 없음 · 지문 일치 · Playwright 결과 있음, 빠진 사례 0, **그 단계 T11 · T12 · T13 항목 실패 0 · 미실행 0** |
 | **G7 최종 인수 (P6)** | 조정자 + 사람 | 전체 회귀(G6을 P6으로) · T11 전체(§3-1 표) · T12 보안 사례 전부(§3-2) · T13 운영(§3-3) · 사람 확인 체크리스트(§6) | 미실행 0 · 실패 0 · 사람이 인수 확인 |
 
+> **collab 환경(T-P2-G6E · 2026-12-08)**: collab이 필요한 E2E(s06 · s16 · s25 · model-history 등)는 변수 없이 돈다 — playwright.config.ts가 COLLAB_PORT · COLLAB_RPC_PORT(.env, 없으면 API_PORT + 2000 · + 3000) · COLLAB_RPC_URL · COLLAB_RPC_SECRET_FILE(test-results/collab-rpc-secret.key 절대 경로 — Vite 기본 deny에 걸리는 이름)을 **없을 때만** 채운다. 실행 명령으로 준 값이 우선. collab 서버는 각 시험 파일이 띄운다. worktree는 `scripts/worktree-env.ps1`을 다시 실행하면 두 포트가 .env에 추가된다.
+
 \* `npm run lint` · Playwright · CI는 P1(T-P1-01 · T-P1-11)에서 만든다. 그 전 작업은 있는 명령만 돌리고, T-P1-11 병합 뒤 S-01 등으로 앞 작업을 **한꺼번에** 검증한다(조정자 §5-8 P1 예외).
 
 ## 3. 단계별 시험 범위
