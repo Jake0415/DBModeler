@@ -572,6 +572,32 @@ describe('수정 2 — 영구 저장을 증명할 수 없는 편집은 보관(TP
     Y.applyUpdate(reopened, Y.encodeStateAsUpdate(t.srv.persisted));
     expect((entitiesMap(reopened).get('e-cust') as Y.Map<unknown>).get('desc')).toBe('배치2');
   });
+  for (const state of ['review', 'confirmed'] as const) {
+    it(`[TP2406w-R3-01][BH-model-033][BH-model-431] 저장 실패 → 복구 알림 → 미확인 남은 채 끊김 → ${state}로 재연결 — 잠금이 우선: 버전 잠김 사유 · [다시 시도] 없음 · 쓰기 0건 · held 유지`, () => {
+      const t = setup();
+      t.srv.accept();
+      t.srv.failing = true;
+      t.edit('배치1');
+      const c2 = Y.decodeStateVector(Y.encodeStateVector(t.ui)).get(t.ui.clientID)!;
+      t.edit('배치2');
+      t.srv.fail();
+      t.session.retry();
+      t.srv.accept();
+      t.srv.recover(1);
+      t.srv.restart(); // 둘째 배치 커밋 전
+      t.srv.close(t.conn(), '');
+      t.srv.state = state;
+      vi.advanceTimersByTime(1000);
+      const before = t.conn().delivered.length;
+      t.srv.accept();
+      expect(t.st().lock).toEqual({ reason: state });
+      expect(t.st().save).toMatchObject({ kind: 'err', why: '버전 잠김', retry: false });
+      expect(t.st().readOnly).toBeNull();
+      expect(t.conn().delivered.length).toBe(before); // 쓰기 0건
+      expect(carries(t.st().held!, t.ui.clientID, c2)).toBe(true);
+      expect(t.events.at(-1)).toEqual({ t: 'reconnected', n: 2, ok: false, why: '버전 잠김' });
+    });
+  }
   it('[TP2406w-R1-05] 저장 실패 → [다시 시도] → 서버가 모든 배치 커밋 = 새 연결의 2단계 ACK(대기열 뒤)로 저장됨', () => {
     const t = setup();
     t.srv.accept();

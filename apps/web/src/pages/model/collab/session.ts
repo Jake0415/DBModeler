@@ -439,7 +439,7 @@ export function createSession(init: SessionInit): { session: ModelSession; feed:
 
   const roText = (): string | null => {
     if ((ended || lost) && !state.lock) return RO.rejected;
-    if (parked) return RO.saveFailed;
+    if (parked && !state.lock) return RO.saveFailed; // 잠금이 우선 — 잠금 안내는 화면 판정이(R3-01)
     if (!everOnline) return RO.connecting;
     if (rateWait || rateHeld) return RO.rateWait;
     if (docState && docState !== 'edit') return null; // 잠금(lock) 또는 처음부터 조회 전용 — 화면 판정이 이유를 갖는다
@@ -451,8 +451,9 @@ export function createSession(init: SessionInit): { session: ModelSession; feed:
   const refresh = (p: Partial<SessionState> = {}) => {
     if (ended) return set(p);
     if (lost) return set({ held: heldNow(), save: save('err', '대기 중 편집 보관'), readOnly: RO.rejected, ...p });
-    if (parked) return set({ held: heldNow(), save: save('err', '서버 저장 실패', true), readOnly: RO.saveFailed, ...p });
+    // 잠금이 보관(parked)보다 우선 — 잠금 사유 · [다시 시도] 없음, 보관 · 송신 차단은 그대로(R3-01)
     if (state.lock) return set(unsaved > 0 ? { save: save('err', LOCK_WHY[state.lock.reason]), ...p } : p);
+    if (parked) return set({ held: heldNow(), save: save('err', '서버 저장 실패', true), readOnly: RO.saveFailed, ...p });
     if (saveFailed) return set({ save: save('err', '서버 저장 실패', true), readOnly: roText(), ...p });
     // rate-limited 재시도 중 — 다시 연결해 저장하는 중(끊김 아님)
     if (rateWait || rateHeld) return set({ save: save('run'), readOnly: roText(), ...p });
@@ -483,7 +484,7 @@ export function createSession(init: SessionInit): { session: ModelSession; feed:
     if (!first && wasOffline) {
       const n = reconnN ?? unsaved;
       reconnN = null;
-      if (parked && n > 0) report({ n, ok: false, why: '서버 저장 실패' }); // 다시 붙었지만 보관한 편집은 보내지 않음
+      if (parked && n > 0) report({ n, ok: false, why: state.lock ? LOCK_WHY[state.lock.reason] : '서버 저장 실패' }); // 다시 붙었지만 보관한 편집은 보내지 않음
       else if (n === 0) report({ n: 0, ok: true });
       else if (unsaved === 0) report({ n, ok: true });
       else waitN = n;
