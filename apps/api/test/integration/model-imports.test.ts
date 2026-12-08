@@ -187,8 +187,8 @@ describe('통합: 엑셀 정의서 가져오기 BE(T-P2-302)', () => {
     // 취소 — 미리 보기 → 실행(영역째 삭제됨 30일)
     const dry = await req('POST', `/model-imports/${id}/undo`, { who: 'tmod', body: { dryRun: true }, ifMatch: 3, idem: 'u1' });
     expect(dry.status, JSON.stringify(dry.body)).toBe(200);
-    expect(dry.body).toMatchObject({ dryRun: true, seq: 1, areaDeleted: true, relations: 0, edited: [] });
-    expect(dry.body.remove).toBe(cb!.createdIds.length);
+    // F-648: 지울 것 = 엔터티 수 · 함께 지워지는 관계 = 지우는 엔터티에 닿은 관계(가져온 관계 포함)
+    expect(dry.body).toMatchObject({ dryRun: true, seq: 1, areaDeleted: true, remove: 2, relations: 1, edited: [] });
     expect((await req('POST', `/model-imports/${id}/undo`, { who: 'tmod', body: { dryRun: false, seq: 0 }, ifMatch: 3, idem: 'u2' })).body.code).toBe('IMPORT_PLAN_CHANGED');
     const un = await req('POST', `/model-imports/${id}/undo`, { who: 'tmod', body: { dryRun: false, seq: 1 }, ifMatch: 3, idem: 'u3' });
     expect(un.status, JSON.stringify(un.body)).toBe(200);
@@ -364,15 +364,43 @@ describe('통합: 엑셀 정의서 가져오기 BE(T-P2-302)', () => {
     await pg.db.insert(IC).values({ areaId: a.areaId, ver: 1, itemKey: dept.id, seq: 2, userId: 'tbiz' });
     const r = await req('POST', `/model-imports/${a.id}/undo`, { who: 'tmod', body: { dryRun: true }, ifMatch: a.rev, idem: 'ed-1' });
     expect(r.status, JSON.stringify(r.body)).toBe(200);
-    const kept = 1 + dept.attrs.length; // 고친 엔터티와 그 속성
     const rels = live.relations.length; // EMP_M → DEPT_M 관계(가져온 것) — 남는 DEPT_M에 이어져 있어도 가져온 관계는 지운다
-    expect(r.body).toMatchObject({ dryRun: true, seq: 2, areaDeleted: false, remove: a.cb.createdIds.length - kept, relations: 0 });
+    // F-648: 지울 것 = 엔터티 1(EMP_M — 고친 DEPT_M은 남김) · 함께 지워지는 관계 1(EMP_M → DEPT_M)
+    expect(r.body).toMatchObject({ dryRun: true, seq: 2, areaDeleted: false, remove: 1, relations: 1 });
     expect(rels).toBe(1);
     expect(r.body.edited).toEqual([{ itemId: dept.id, name: '부서', by: 'tbiz', byName: '시험 tbiz', at: at.toISOString(), removed: false }]);
     // 함께 지우기를 고르면 삭제 수에 다시 들어간다
     const r2 = await req('POST', `/model-imports/${a.id}/undo`, { who: 'tmod', body: { dryRun: false, seq: 1, alsoRemove: [dept.id] }, ifMatch: a.rev, idem: 'ed-2' });
     // T-P2-403b 할 일 6: 미리 보기 뒤 순번이 달라도 api는 막지 않고 판정은 collab이 한다(관련 없는 편집은 적용) — 포트 없는 환경은 409 collab_apply_pending
     expect(r2.body).toMatchObject({ code: 'CONFLICT_STATE', detail: { reason: 'collab_apply_pending' } });
+  });
+
+  it('[F-648][T-P2-707g] 테이블 2 · 관계 2 가져오기 → 취소 미리 보기 요약 = 지울 것 2 · 고친 0 · 함께 지워지는 관계 2(26 §8-1 · 목업 import-excel 733줄) — 고친 테이블은 남기고 함께 지우기를 고르면 다시 2', async () => {
+    const a = await applied('요약 숫자', [
+      ['SUM_EMP_M', '사원', '', 'EMP_NO', '사원번호', 'VARCHAR2', '10', '', 'Y', 'Y'],
+      ['SUM_EMP_M', '사원', '', 'DEPT_CD', '부서코드', 'VARCHAR2', '5', '', '', 'Y', '', '', 'SUM_DEPT_M', 'DEPT_CD'],
+      ['SUM_EMP_M', '사원', '', 'OLD_DEPT_CD', '이전부서코드', 'VARCHAR2', '5', '', '', '', '', '', 'SUM_DEPT_M', 'DEPT_CD'],
+      ['SUM_DEPT_M', '부서', '', 'DEPT_CD', '부서코드', 'VARCHAR2', '5', '', 'Y', 'Y'],
+    ]);
+    const d = new Y.Doc();
+    const [cp] = await pg.db.select().from(CP).where(eq(CP.areaId, a.areaId));
+    Y.applyUpdate(d, new Uint8Array(cp!.state));
+    for (const u of await pg.db.select().from(YU).where(eq(YU.areaId, a.areaId))) Y.applyUpdate(d, new Uint8Array(u.update));
+    const live = liveItems(d);
+    expect([live.entities.length, live.relations.length]).toEqual([2, 2]);
+    const r = await req('POST', `/model-imports/${a.id}/undo`, { who: 'tmod', body: { dryRun: true }, ifMatch: a.rev, idem: `sum-${Math.random()}` });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body).toMatchObject({ dryRun: true, remove: 2, relations: 2, edited: [] });
+    // 동료가 부서(부모)를 고침 → 지울 것 1(사원) · 고친 1(남김) · 관계 2(둘 다 사원에 닿음)
+    await pg.db.insert(YU).values({ areaId: a.areaId, ver: 1, seq: 2, userId: 'tbiz', update: Buffer.from(Y.encodeStateAsUpdate(new Y.Doc())) });
+    const dept = live.entities.find((e) => e.phys === 'SUM_DEPT_M')!;
+    await pg.db.insert(IC).values({ areaId: a.areaId, ver: 1, itemKey: dept.id, seq: 2, userId: 'tbiz' });
+    const r2 = await req('POST', `/model-imports/${a.id}/undo`, { who: 'tmod', body: { dryRun: true }, ifMatch: a.rev, idem: `sum-${Math.random()}` });
+    expect(r2.body).toMatchObject({ dryRun: true, remove: 1, relations: 2 });
+    expect((r2.body.edited as Array<{ itemId: string; removed: boolean }>).map((x) => [x.itemId, x.removed])).toEqual([[dept.id, false]]);
+    const r3 = await req('POST', `/model-imports/${a.id}/undo`, { who: 'tmod', body: { dryRun: true, alsoRemove: [dept.id] }, ifMatch: a.rev, idem: `sum-${Math.random()}` });
+    expect(r3.body).toMatchObject({ dryRun: true, remove: 2, relations: 2 });
+    expect((r3.body.edited as Array<{ itemId: string; removed: boolean }>).map((x) => [x.itemId, x.removed])).toEqual([[dept.id, true]]);
   });
 
   it('[RV-R02][TP2302-R1-03] 같은 엔터티의 속성 둘을 고치고 하나만 함께 지우기 — 미리 보기의 삭제 수 · 항목별 removed가 최종 삭제 집합과 같다', async () => {
@@ -389,8 +417,8 @@ describe('통합: 엑셀 정의서 가져오기 BE(T-P2-302)', () => {
     expect(r.status, JSON.stringify(r.body)).toBe(200);
     const edited = Object.fromEntries((r.body.edited as Array<{ itemId: string; removed: boolean }>).map((x) => [x.itemId, x.removed]));
     expect(edited).toEqual({ [x1.id]: true, [x2.id]: false });
-    // 남는 것 = TWO_M 엔터티 · X2 · 고치지 않은 K(엔터티가 남으면 그 속성도 남는다) → 지우는 것 = X1 하나
-    expect(r.body.remove).toBe(1);
+    // 남는 것 = TWO_M 엔터티 · X2 · 고치지 않은 K(엔터티가 남으면 그 속성도 남는다) → 지우는 것 = X1 하나(속성) — 요약의 지울 것은 엔터티 수라 0(F-648)
+    expect(r.body).toMatchObject({ remove: 0, relations: 0 });
   });
 
   it('[RV-R02][TP2302-05] 만든 항목 id가 7만 개인 묶음도 취소 미리 보기가 된다(바인드 인자 한도 65,535)', async () => {
@@ -399,7 +427,7 @@ describe('통합: 엑셀 정의서 가져오기 BE(T-P2-302)', () => {
     await pg.db.update(CB).set({ createdIds: many }).where(eq(CB.id, a.cb.id));
     const r = await req('POST', `/model-imports/${a.id}/undo`, { who: 'tmod', body: { dryRun: true }, ifMatch: a.rev, idem: 'big-1' });
     expect(r.status, JSON.stringify(r.body)).toBe(200);
-    expect(r.body).toMatchObject({ dryRun: true, remove: a.cb.createdIds.length, edited: [] });
+    expect(r.body).toMatchObject({ dryRun: true, remove: 1, edited: [] }); // F-648: 엔터티 수(BIG_M) — 없는 id 7만 개는 세지 않는다
   });
 
   it('[RV-R02] ⑤ 상한 · 형식 — 크기 초과 413 · .xlsx 아님 · zip 아님 400 · 이름 중복 409 · 멱등 재생 · 다른 파일 같은 키 409', async () => {
