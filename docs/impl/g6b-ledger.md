@@ -18,6 +18,8 @@
 | G6B02 | BH-model-092 | 실패로 유지 — 602m이 RelationSnap.xg를 넣어 계약 공백이 풀림 → FE 수정 대상 |
 | G6B14 | BH-import-excel-078 | 기대 = 목업 기본 경로(IH.open 항목 단위 취소 — 가져온 뒤 고친 항목 수가 편집을 반영). ‘되돌릴 수 없습니다’(수정 번호 비교)는 대체 경로라 기대로 쓰지 않음 — 수정 1에서 시험 맞춤 |
 | G6B14 | BH-import-excel-006 | 제외 — 엑셀은 서버(worker)가 읽어 화면 라이브러리 로드 실패 상태가 없음(설계 차이, G6B06 418과 같은 처리) |
+| G6B15 | MS-approvals-2 ~ 5 · model-1 ~ 4 · standardize-1 ~ 4 · system-1 · dictionary-1 | 시험 데이터 문제(목업 예시 영역 · 문서 · 기관 사전이 시드에 없음, D-043) — 구현 결함으로 세지 않는다. QA 준비 작업(목업 예시를 API로 만들고 states 생성기가 만든 id로 주소를 바꿈)으로 처리 |
+| G6B15 | mockup-states.spec.ts 손 수정 | 생성 파일이라 e2e:states:gen을 다시 돌리면 fixme로 돌아감 — 같은 QA 준비 작업에서 생성기(P2 행 fixme 해제)에 반영 |
 
 ## 실패 행 → 수정 작업
 | 작업 | 행 | 고칠 곳(보고 추정) | 수정 작업 |
@@ -146,6 +148,8 @@
 | G6B14 | BH-import-excel-056 · 090 | FE · BE — 다른 영역 ‘참조로 가져오기’ 체크가 만들 관계에 반영 · ③ 사전 기준 표준 예상 띠(F-436 계약 보강) | 미정 |
 | G6B14 | BH-import-excel-070 · 078 · 085 | FE · BE — 그사이 바뀜 뒤 다시 누르면 ④(감사 · 수정 번호 +1) · 가져온 뒤 고친 항목 수 반영(결정 행) · 띠 사라진 뒤 초점 #xi-h3 | 미정 |
 | G6B14 | BH-import-excel-099 | FE — 주소 시스템 ≠ 영역 시스템 안내 ‘요청한 시스템(…)은 … 지금 시스템은 …입니다’ | 미정 |
+| G6B15 | MS-ddl-1 · MS-import-excel-1 · 2 · MS-system-1(기본값 부분) | FE — 주소에 area/system이 없을 때 목업은 기본 영역 · 기본 시스템을 씀, 앱은 404(DdlPage) · 머리 없음 | 미정 |
+| G6B15 | MS 데이터 19건 | QA 준비 — 목업 예시 데이터 API 준비 + states 생성기 반영(결정 행) | 미정 |
 
 ## 배정 재검토 → assign.json
 | 작업 | 행 | 새 배정 | 근거 |
@@ -191,3 +195,7 @@
 | G6B14 | BH-standardize-056 · 058 | P3(용어 자동분석 마법사 term-wizard — 01-task-list 36) | 작업 보고 |
 | G6B14 | BH-standardize-035 | P3(표준 제외 규칙 신청 받는 곳 — 설정 · 검수 기준 rules.html, 01-task-list 35) | 작업 보고 |
 | G6B14 | BH-import-excel-006 | 제외(설계 차이 — 서버가 엑셀을 읽음) | 결정 |
+| G6B15 | BH-ddl-024 | P4(담당 시스템 밖 모델러 — 담당 넓히기는 기관 담당자 확인 needs_owner_confirm = P4 사업 · 두 사람 확인) | 작업 보고 |
+| G6B15 | BH-ddl-042 · 044 | P3(물리에 반영 · 마지막 반영 물리 모델 pm — F-451 · F-454) | 작업 보고 |
+| G6B15 | BH-login-038 · 041 | P3(시작 화면 설정 = 마이페이지 환경 탭, mypage P2 작업 없음) | 작업 보고 |
+| G6B15 | MS-dictionary-3 | P3(편집용 엑셀 내려받기 = 사전 엑셀 일괄) | 결정 |
