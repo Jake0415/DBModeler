@@ -44,7 +44,7 @@ function makeCtl(store: Store) {
 }
 
 const BATCH = '00000000-0000-4000-8000-0000000000bb';
-const reqOf = (kind: BatchRequest['kind'], payload: unknown = {}): BatchRequest => ({
+const reqOf = (kind: BatchRequest['kind'], payload: unknown = { label: 'l', basis: { srcSeq: 0, dictGen: 1, typeGen: 1, policyGen: 1, rulesVer: 2 }, items: [] }): BatchRequest => ({
   kind, requestKey: `${kind}:${BATCH}:1`, baseSeq: 0, expect: { importBatchId: BATCH, importBatchRev: 1 },
   actor: { id: 'u', name: '시험', sessRev: 1 }, origin: { ip: null, ua: null, requestId: null }, audit: { act: 'a', kind: 'work', target: 't', why: 'w', sysCode: 'HR' }, payload,
 });

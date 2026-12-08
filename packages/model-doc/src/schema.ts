@@ -67,11 +67,15 @@ export interface AttrSnap {
   defaultValue?: string; fkCand?: FkCand;
   /** T-P2-602m 표준 표시(D-050): s 표준 상태 · reqDoc 연결한 용어 신청 문서 · exReason 표준 예외 사유 · term 표준 용어 id(F-008) */
   s?: DocStdStatus; reqDoc?: string; exReason?: string; term?: string;
+  /** T-P2-503c 표준 맞추기 칸(rules DdlExtra.attrs 이름 그대로): cand 후보 연결(목업 model.html 2773줄) · naReason 비대상 사유(2785줄 — s = na일 때) */
+  cand?: true; naReason?: string;
 }
 export interface EntitySnap {
   id: string; name: string; phys: string; desc: string; ref: EntityRef | null; imp: string | null; attrs: AttrSnap[]; xDiff?: XDiff;
   /** T-P2-602m: reqDoc 연결한 엔터티 용어 신청 문서 · term 엔터티 용어 id · ix 직접 추가 인덱스(F-498) · uks UK 열 묶음(속성 id 목록마다 UNIQUE 하나 — rules DdlExtra.entities.uks) */
   reqDoc?: string; term?: string; ix?: IndexSnap[]; uks?: string[][];
+  /** T-P2-503c(rules DdlExtra.entities 이름 그대로): ex 엔터티 표준 예외(목업 model.html 2767줄 e.ex) · exReason 예외 사유 */
+  ex?: true; exReason?: string;
 }
 export interface RelationSnap {
   id: string; from: string; to: string; kind: RelKind; name: string;
@@ -96,6 +100,8 @@ export interface AttrInput {
   defaultValue?: string | null; fkCand?: FkCand | null;
   /** T-P2-602m 표준 표시 — null · 빈 문자열이면 칸을 쓰지 않는다 */
   s?: DocStdStatus | null; reqDoc?: string | null; exReason?: string | null; term?: string | null;
+  /** T-P2-503c — false · null · 빈 문자열이면 칸을 쓰지 않는다 */
+  cand?: boolean | null; naReason?: string | null;
 }
 export interface EntityInput {
   id?: string; name: string; phys?: string; desc?: string; ref?: EntityRef | null; imp?: string | null; attrs?: AttrInput[]; del?: DelMark;
@@ -103,6 +109,8 @@ export interface EntityInput {
   xDiff?: XDiff | null;
   /** T-P2-602m — null · 빈 문자열 · 빈 목록이면 칸을 쓰지 않는다 */
   reqDoc?: string | null; term?: string | null; ix?: readonly IndexSnap[] | null; uks?: ReadonlyArray<readonly string[]> | null;
+  /** T-P2-503c — false · null · 빈 문자열이면 칸을 쓰지 않는다 */
+  ex?: boolean | null; exReason?: string | null;
 }
 export interface RelationInput {
   id?: string; from: string; to: string; kind: RelKind; name?: string;

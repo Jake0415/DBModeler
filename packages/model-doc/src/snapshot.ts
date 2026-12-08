@@ -26,7 +26,7 @@ function liveMaps(map: Y.Map<YMap>): YMap[] {
 
 const strList = (v: unknown): string[] | null => (Array.isArray(v) && v.every((x) => typeof x === 'string') ? [...(v as string[])] : null);
 
-type AttrExtra = Pick<AttrSnap, 'defaultValue' | 'fkCand' | 's' | 'reqDoc' | 'exReason' | 'term'>;
+type AttrExtra = Pick<AttrSnap, 'defaultValue' | 'fkCand' | 's' | 'reqDoc' | 'exReason' | 'term' | 'cand' | 'naReason'>;
 
 /** 비지 않은 글 칸들 — 형식이 틀리거나 비면 칸 없음 */
 function filled<K extends string>(m: YMap, keys: readonly K[]): Partial<Record<K, string>> {
@@ -37,7 +37,8 @@ function filled<K extends string>(m: YMap, keys: readonly K[]): Partial<Record<K
 
 /** F-417 · T-P2-602m 선택 칸 — 형식이 맞을 때만 읽는다(없거나 틀리면 칸 없음) */
 function attrExtra(a: YMap): AttrExtra {
-  const out: AttrExtra = filled(a, ['reqDoc', 'exReason', 'term'] as const);
+  const out: AttrExtra = filled(a, ['reqDoc', 'exReason', 'term', 'naReason'] as const);
+  if (a.get('cand') === true) out.cand = true;
   const s = a.get('s');
   if (isDocStdStatus(s)) out.s = s;
   const dv = a.get('defaultValue');
@@ -65,8 +66,9 @@ function attrSnap(a: YMap): AttrSnap & { ord: number } {
 }
 
 /** T-P2-602m 엔터티 선택 칸 — ix · uks는 살아 있는 속성 id만 남기고 빈 열 · 묶음은 뺀다(지운 속성을 확정본 · DDL에 넣지 않음) */
-function entityExtra(e: YMap, live: ReadonlySet<string>): Pick<EntitySnap, 'reqDoc' | 'term' | 'ix' | 'uks'> {
-  const out: Pick<EntitySnap, 'reqDoc' | 'term' | 'ix' | 'uks'> = filled(e, ['reqDoc', 'term'] as const);
+function entityExtra(e: YMap, live: ReadonlySet<string>): Pick<EntitySnap, 'reqDoc' | 'term' | 'ix' | 'uks' | 'ex' | 'exReason'> {
+  const out: Pick<EntitySnap, 'reqDoc' | 'term' | 'ix' | 'uks' | 'ex' | 'exReason'> = filled(e, ['reqDoc', 'term', 'exReason'] as const);
+  if (e.get('ex') === true) out.ex = true;
   const ix = e.get('ix');
   if (isIndexList(ix)) {
     const list = ix.map((x) => ({ n: x.n, c: x.c.filter((id) => live.has(id)) })).filter((x) => x.c.length > 0);
@@ -164,7 +166,7 @@ export function fromSnapshot(snap: Snapshot): Y.Doc {
     for (const e of snap.entities) {
       addEntity(doc, {
         id: e.id, name: e.name, phys: e.phys, desc: e.desc, ref: e.ref, imp: e.imp, xDiff: e.xDiff ?? null,
-        reqDoc: e.reqDoc ?? null, term: e.term ?? null, ix: e.ix ?? null, uks: e.uks ?? null,
+        reqDoc: e.reqDoc ?? null, term: e.term ?? null, ix: e.ix ?? null, uks: e.uks ?? null, ex: e.ex ?? null, exReason: e.exReason ?? null,
       });
       e.attrs.forEach((a, i) => addAttr(doc, e.id, { ...a, ord: i + 1 }));
     }
