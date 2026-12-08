@@ -499,5 +499,6 @@
 | F-492 | T-P2-605 재리뷰 1 TP2605-01(조정자 판단) | 2026-12-08 | [속도] 높음 | scripts/e2e-seed-user-areas.mjs:102 · packages/db/src/user-areas.ts:32 | 시드가 변경 전 할당을 사용자 행 잠금보다 먼저 읽음 — 같은 사용자 시드가 겹치면 감사 before · ‘전 → 후’가 실제 교체 값과 다를 수 있음. 시험 전용 도구(직렬 실행)라 제품 경로 아님 — 조정자가 병합 막음에서 제외 | 잠금을 잡은 뒤 변경 전 값 읽기(replaceUserAreas가 이전 값을 돌려주게) | 606 | 열림 |
 | F-493 | T-P2-403 수정 4 작업자 보고 | 2026-12-08 | 중간 | packages/db createDb(풀 생성) | 네트워크가 반만 열린 채 끊긴 DB 연결은 서버 쪽 statement_timeout으로 풀리지 않음 — 클라이언트 query_timeout · keepAlive 없음 | createDb에 query_timeout · keepAlive 설정(환경 변수 · 기본값) | 602a2(다음 계약 작업) | 열림 |
 | F-494 | T-P2-403 수정 4 작업자 보고 | 2026-12-08 | 낮음 | infra(compose · 설치 묶음 환경 변수 목록) | 새 collab 환경 변수 COLLAB_DB_STATEMENT_TIMEOUT_MS(15000) · COLLAB_AUTH_VERIFY_TIMEOUT_MS(10000)가 infra 목록에 없음(기본값으로 동작) | infra 환경 변수 목록 · 문서에 추가 | P6 | 열림 |
+| F-495 | T-P2-403 재리뷰 4 TP2403R4-01(D-046) | 2026-12-08 | [속도] 높음 | apps/collab/src/server.ts:52 · 242 · config.ts:76 | 풀 공통 statement_timeout(15초)이 문서 적재(latestCheckpoint · updatesAfter)에도 걸려 긴 표 잠금 때 load-failed. 또 기한 값이 int4 범위 밖이면 SET 오류를 삼켜 기한 없음 | 적재 경로에 별도 기한(인증 기한 안) · 57014 재시도, 설정값 상한 검사 · SET 실패 시 연결 버림 | 403b | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
