@@ -580,6 +580,13 @@ describe('시스템 전체 ERD', () => {
   beforeEach(() => {
     restores.push(vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1600).mockRestore, vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(900).mockRestore);
   });
+  it('[F-643][BH-model-010] area 없이 /model?sys=1(트리 · 시스템 홈 링크) — 기본 영역을 고른 뒤에도 시스템 전체 ERD 영역 상자를 그린다(목업 model.html 243 defArea · 3372 · 2686)', async () => {
+    await open('/model?sys=1');
+    await waitFor(() => expect(loc()).toBe('/model?sys=1&area=a1'));
+    const sv = await waitFor(() => $('#sysview')!);
+    await waitFor(() => expect(sv.querySelectorAll('.sys-area')).toHaveLength(2));
+    expect(sv.querySelector('[data-area="a1"]')!.textContent).toContain('지금 영역');
+  });
   it('[BH-model-010][BH-model-108][BH-model-112][BH-model-113][BH-model-109][DG-R01] ?sys=1 — 영역 카드 · 편집 키 막음 · 확대 · 열기', async () => {
     await open('/model?area=a1&sys=1');
     const sv = await waitFor(() => $('#sysview')!);

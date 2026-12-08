@@ -231,7 +231,7 @@ describe('PN-38 확정 신청', () => {
     expect($('#pn-confirm')).toBeNull();
     await waitFor(() => expect(btn()?.textContent).toBe('회수'));
     expect($('#ban-lock')!.textContent).toContain('검토 중 · AP-2026-0031');
-    expect($('#ver')!.textContent).toBe('v4 · 검토 중');
+    expect($('#ver')!.textContent).toBe('v4 · 검토 중(DA 승인)');
   });
   it('[BH-model-359] 422 — 토스트 + [모델 검증 열기] → 서버 항목으로 패널 · 머리 배지도 서버 수', async () => {
     const f = fakeVersions(meOf('tmod'));
