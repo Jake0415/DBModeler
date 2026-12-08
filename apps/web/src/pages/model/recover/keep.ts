@@ -246,8 +246,8 @@ export function attachKeep(session: ModelSession, ctx: KeepCtx): Keeper {
   session.doc.on('update', onDocUpdate);
   let lastSig = '';
   /**
-   * 열람 거부(review-hidden — TP2604f-02): 제출본 기준본이 이 브라우저에 남지 않게 — 예약을 멈추고, 진행 중인 쓰기가 끝난 차례(큐)에
-   * 이 사용자의 이 문서(영역 · 버전) 사본을 모두 지운다. 열람 거부는 신청자 · 결재선이 아닌 사람에게만 오므로 그 제출본의 편집자가 아니다.
+   * 열람 거부(review-hidden — TP2604f-02 · R1-01 · D-066): 이 세션의 새 보관 쓰기를 멈추고(예약 · 큐에 든 쓰기도 purged로 건너뜀),
+   * 이 영역 · 버전 사본의 읽기를 저장소에서 즉시 막는다(store.block — 같은 동기 구간). 사본은 지우지 않는다 — 서버에 못 간 자기 편집을 잃지 않게(Q-S2 보관 그대로).
    */
   const purge = (): Promise<void> => {
     purged = true;
@@ -256,12 +256,11 @@ export function attachKeep(session: ModelSession, ctx: KeepCtx): Keeper {
     pendT = null;
     off();
     session.doc.off('update', onDocUpdate);
-    held = null;
-    return enqueue(async () => {
-      if (usable === false) return;
-      await ctx.store.del(ctx.user, key);
-      for (const c of await ctx.store.list(ctx.user, ctx.area)) if (c.ver === ctx.ver) await ctx.store.del(ctx.user, c.key);
-    }).catch(() => undefined);
+    const p = ctx.store.block(ctx.user, ctx.area, ctx.ver).then(
+      () => undefined,
+      () => undefined,
+    );
+    return p;
   };
   let purgeP: Promise<void> | null = null;
   const onState = (s: SessionState) => {

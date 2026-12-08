@@ -64,11 +64,12 @@ async function setup(who: string, o: { seedStore?: (st: RecoverStore) => Promise
     docs: [{ doc: modelDoc({ id: DOC3, step: 'da', req: 'tmod2' }), visible: true }, { doc: modelDoc({ id: DOC2, step: 'done' }), visible: true }],
   });
   const cat = fakeCatalog(meOf(who), [ERP], [A1]);
-  const holds: { list: ReturnType<typeof deferred> | null; listFail: boolean; snap3: ReturnType<typeof deferred> | null; snap3Calls: number } = { list: null, listFail: false, snap3: null, snap3Calls: 0 };
+  const holds: { list: ReturnType<typeof deferred> | null; listFail: boolean; snap3: ReturnType<typeof deferred> | null; snap3Calls: number; snap2Fail: boolean } = { list: null, listFail: false, snap3: null, snap3Calls: 0, snap2Fail: false };
   const responder: Responder = async (url, init) => {
     const p = new URL(url, 'http://x').pathname;
     if (p === `/api/v1/areas/${AREA}/versions` && holds.list) await holds.list.promise;
     if (p === `/api/v1/areas/${AREA}/versions` && holds.listFail) return { status: 503, body: { code: 'SERVER_UNAVAILABLE', message: '잠시 뒤 다시' } };
+    if (p === `/api/v1/areas/${AREA}/versions/2/snapshot` && holds.snap2Fail) return { status: 503, body: { code: 'SERVER_UNAVAILABLE', message: '잠시 뒤 다시' } };
     if (p === `/api/v1/areas/${AREA}/versions/3/snapshot`) holds.snap3Calls += 1;
     if (p === `/api/v1/areas/${AREA}/versions/3/snapshot` && holds.snap3) await holds.snap3.promise;
     if (/^\/api\/v1\/areas\/[^/]+\/versions/.test(p) || p.startsWith('/api/v1/approvals')) return fv.responder(url, init);
@@ -85,7 +86,7 @@ async function setup(who: string, o: { seedStore?: (st: RecoverStore) => Promise
     fv.docs[0]!.visible = false;
     act(() => s().close(s().last, 'review-hidden'));
   };
-  return { view, fv, store, holds, srv: s, hide, qc: view.queryClient };
+  return { view, fv, store, kv, holds, srv: s, hide, qc: view.queryClient };
 }
 
 /** 이 영역의 그 종류 질의 중 데이터를 가진 것 */
@@ -152,27 +153,58 @@ describe('열람 거부(review-hidden) → 화면(T-P2-604f 수정 1)', () => {
     expect(sentOf(t.fv, 'GET', `/api/v1/areas/${AREA}/versions`).length).toBeGreaterThanOrEqual(n);
   }, 10_000);
 
-  it('[TP2604f-02] 미확인 편집이 있어도 저장 실패로 보지 않음 — 복구 저장을 멈추고 이 문서(영역 · v3)의 복구 사본을 모두 지움(다른 영역 사본은 그대로)', async () => {
+  it('[TP2604f-01][BH-model-008] 목록은 왔는데 확정본 사본 조회가 일시 오류(503)면 ‘열람 제한’으로 굳히지 않고 빈 캔버스 · 다시 시도해 확정본', async () => {
+    const t = await setup('tda');
+    t.holds.snap2Fail = true;
+    t.hide();
+    await waitFor(() => expect(memoTexts()).toEqual([]));
+    await new Promise((r) => setTimeout(r, 200));
+    expect(memoTexts()).toEqual([]);
+    expect($('#ver')?.textContent ?? '').not.toBe('열람 제한');
+    expect(document.body.innerHTML).not.toContain(SUB);
+    t.holds.snap2Fail = false;
+    await waitFor(() => expect($('#ver')!.textContent).toBe('v2 확정본'), { timeout: 6000 });
+    await waitFor(() => expect(memoTexts()).toEqual([V2]));
+  }, 10_000);
+
+  it('[TP2604f-02][TP2604f-R1-01][D-066] 거부 즉시 이 영역 · 버전 복구 사본 읽기 · 띠를 막고(저장 실패로 보지 않음 · 새 보관 없음) 사본은 남김 — 반려로 편집 가능해지면 다시 읽힘', async () => {
     const base = subSnap();
     const copy = { ...base, memos: [...base.memos, memo('m-old', '예전 보관')] };
+    const k3 = recoveryKey('tmod', AREA, 3, 'OLD1');
     const t = await setup('tmod', {
       seedStore: async (st) => {
-        await st.save({ user: 'tmod', area: AREA, areaName: '인사관리', ver: 3, why: '연결 끊김', base, copy, update: new Uint8Array([1]), key: recoveryKey('tmod', AREA, 3, 'OLD1') });
+        await st.save({ user: 'tmod', area: AREA, areaName: '인사관리', ver: 3, why: '연결 끊김', base, copy, update: new Uint8Array([1]), key: k3 });
         await st.save({ user: 'tmod', area: AREA2, areaName: '급여', ver: 3, why: '연결 끊김', base, copy, update: new Uint8Array([1]), key: recoveryKey('tmod', AREA2, 3, 'OLD2') });
       },
     });
-    expect((await t.store.list('tmod', AREA)).map((c) => c.ver)).toEqual([3]);
+    // 거부 전: 복구 띠가 예전 사본을 보여 줌
+    await waitFor(() => expect($('#rec-cmp')).not.toBeNull());
     // 서버가 확인하지 않는 편집 하나
     act(() => (t.srv().deferAcks = true));
     fireEvent.click($('#n-e-cust')!);
     fireEvent.keyDown($('#cv')!, { key: 'ArrowDown', shiftKey: true });
     t.hide();
-    await waitFor(async () => expect(await t.store.list('tmod', AREA)).toEqual([]));
+    // 같은 동기 구간에서 막힘 — 저장소 읽기(get · list)가 이 영역 · v3 사본을 주지 않음. 다른 영역 사본은 그대로
+    expect(await t.store.list('tmod', AREA)).toEqual([]);
+    expect(await t.store.get('tmod', k3)).toBeNull();
     expect(await t.store.list('tmod', AREA2)).toHaveLength(1);
-    // 저장 실패 표시 · 보관 안내를 띄우지 않고, 시간이 지나도 다시 보관하지 않는다
+    await waitFor(() => expect($('#rec-cmp')).toBeNull());
+    expect(document.body.innerHTML).not.toContain('예전 보관');
+    // 사본은 지우지 않음(Q-S2) · 다른 탭(같은 저장소의 새 저장소 객체)도 표식으로 같은 판정
+    expect(t.kv.data.has(k3)).toBe(true);
+    const other = createRecoverStore(t.kv, { loadId: 'TAB2' });
+    expect(await other.list('tmod', AREA)).toEqual([]);
+    // 저장 실패 표시를 띄우지 않고, 시간이 지나도 이 세션은 새로 보관하지 않음
     expect($('#savest')?.textContent ?? '').not.toContain('저장 안 됨');
     await new Promise((r) => setTimeout(r, 1300));
-    expect(await t.store.list('tmod', AREA)).toEqual([]);
+    expect([...t.kv.data.keys()].filter((k) => k.startsWith(`dbm-recover:tmod:${AREA}:v3:`))).toEqual([k3]);
     expect(document.body.innerHTML).not.toContain(SUB);
+    // 반려 — v3이 다시 편집 가능(edit)이 되면 막힘이 풀려 다시 읽힘(다른 탭 판정 포함)
+    t.fv.versions[0] = ver({ ver: 3, state: 'edit', snapshot: null, docId: null });
+    await act(async () => {
+      await t.qc.invalidateQueries({ queryKey: ['model-versions', AREA] });
+    });
+    await waitFor(async () => expect((await t.store.list('tmod', AREA)).map((c) => c.key)).toEqual([k3]));
+    expect((await other.list('tmod', AREA)).map((c) => c.key)).toEqual([k3]);
   });
 });

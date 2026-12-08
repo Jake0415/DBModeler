@@ -142,7 +142,7 @@ function ModelScreen({ area, system }: { area: Area; system: System }) {
   const [open, setOpen] = useState<OpenDoc | null>(null);
   const perf = search.perf;
   // T-P2-604f: 사본 · 결재 중 숨김이면 공동 편집 문서 대신 사본 본문(없으면 빈 문서)을 조회 전용으로 연다 — 열린 공동 편집 문서는 닫는다(BH-model-008)
-  const src = useDocSource({ areaId: area.id, state: area.version.state, snap: snapOf(loc.search), perf: !!perf });
+  const src = useDocSource({ areaId: area.id, state: area.version.state, snap: snapOf(loc.search), perf: !!perf, user: me.id });
   const srcKey = src ? sourceKey(src) : null;
   const srcRef = useRef(src);
   srcRef.current = src;

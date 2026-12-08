@@ -15,7 +15,7 @@ import { useApi } from '../../context';
 import { isLive } from '../approvals/apprRules';
 import type { SnapView } from './confirmRules';
 import { getSnapshot, type ModelVersionList } from './modelVersionsPort';
-import { listAfterHidden, snapKeyPrefix, useHiddenAt } from './hiddenGate';
+import { HIDDEN_RETRY_MS, listAfterHidden, snapKeyPrefix, useHiddenAt } from './hiddenGate';
 
 export type SnapPlan = SnapView | { kind: 'redirect'; to: string };
 
@@ -28,6 +28,9 @@ export async function loadSnapView(api: ApiClient, areaId: string, snap: string 
     if (cur.state === 'review' && !cur.snapshot) {
       const base = list.latestConfirmed;
       const s = base ? await getSnapshot(api, areaId, base) : null;
+      // TP2604f-01(BH-model-008): 확정본 사본 조회의 일시 오류(503 · 네트워크 등)는 ‘확정본 없음’으로 굳히지 않는다 — 오류로 두어 다시 시도.
+      // 없음(404) · 거절(403)만 ‘열람 제한’으로 확정
+      if (s && !s.ok && s.status !== 404 && s.status !== 403) throw new SnapLoadError(s.error.message);
       return { kind: 'reviewHidden', ver: cur.ver, base: s?.ok ? base : null, snapshot: s?.ok ? s.data : null };
     }
     const s = await getSnapshot(api, areaId, cur.ver, { snapshotId: cur.snapshot?.id ?? null });
@@ -96,6 +99,8 @@ export function useSnapView(areaId: string, snap: string | null, list: ModelVers
     queryFn: () => loadSnapView(api, areaId, snap, list!),
     enabled: !!list && listAfterHidden(listAt, hiddenAt),
     staleTime: Infinity,
+    // 작업본 주소(snap 없음)의 판정이 일시 오류면 목록 조회와 같은 간격으로 다시 시도(TP2604f-01) — 그동안 화면은 판정 대기(빈 캔버스)
+    refetchInterval: (query) => (snap === null && query.state.status === 'error' ? HIDDEN_RETRY_MS : false),
     // 목록을 다시 읽는 동안(새 listAt 키) 같은 주소의 앞 판정을 유지 — 띠 · 버튼이 깜박여 사라지지 않게.
     // 단 열람 거부 전에 받은 목록의 판정(제출본을 보던 것)은 이어 쓰지 않는다(TP2604f-03)
     placeholderData: (prev, prevQuery) => {
@@ -107,6 +112,6 @@ export function useSnapView(areaId: string, snap: string | null, list: ModelVers
   useEffect(() => {
     if (plan?.kind === 'redirect') void nav(plan.to, { replace: true });
   }, [plan, nav]);
-  if (!plan || plan.kind === 'redirect') return q.isError ? { kind: 'bad', value: snap ?? '' } : { kind: 'loading' };
+  if (!plan || plan.kind === 'redirect') return q.isError && snap !== null ? { kind: 'bad', value: snap } : { kind: 'loading' };
   return plan;
 }

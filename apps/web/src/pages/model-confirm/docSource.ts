@@ -7,13 +7,16 @@
  * 공동 편집 문서를 열어 둔 채 사본으로 바뀌면(결재 중 열람 범위 밖 — review-hidden) 부르는 쪽이 그 문서를 닫고 사본으로 다시 연다:
  * 제출본 내용이 화면 상태 · DOM에 남지 않게(BH-model-008).
  */
-import { useRef } from 'react';
+import { useEffect, useRef } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import type { Snapshot } from '@neodb/model-doc';
 import { useApi } from '../../context';
 import type { SnapView } from './confirmRules';
 import { fetchVersions } from './useConfirmCtl';
-import { listAfterHidden, useHiddenAt, versionsKey } from './hiddenGate';
+import { HIDDEN_RETRY_MS, listAfterHidden, useHiddenAt, versionsKey } from './hiddenGate';
+
+export { HIDDEN_RETRY_MS };
+import { recoverStore } from '../model/recover/store';
 import { useSnapView } from './useSnapView';
 
 export type DocSource = { kind: 'live' } | { kind: 'snap'; key: string; body: Snapshot | null };
@@ -47,8 +50,6 @@ export function docSourceOf(v: SnapView): DocSource | null {
 
 /** 열람 거부(review-hidden) 직후 — 확정본이 확인될 때까지 빈 캔버스(TP2604f-01) */
 export const HIDDEN: DocSource = { kind: 'snap', key: 'none:hidden', body: null };
-/** 열람 거부 뒤 목록을 못 읽었을 때 다시 읽는 간격(ms) */
-export const HIDDEN_RETRY_MS = 3000;
 
 export const sourceKey = (s: DocSource): string => (s.kind === 'live' ? 'live' : s.key);
 
@@ -59,18 +60,25 @@ export const sourceKey = (s: DocSource): string => (s.kind === 'live' ? 'live' :
  * 열람 거부(hiddenGate.markHidden) 뒤에는 거부 뒤에 받은 목록으로 판정이 끝날 때까지 HIDDEN(빈 캔버스) — 앞의 LIVE 결정을 쓰지 않는다.
  * 그 목록을 못 읽으면 HIDDEN을 유지하고 HIDDEN_RETRY_MS마다 다시 읽는다.
  */
-export function useDocSource(o: { areaId: string; state: string; snap: string | null; perf: boolean }): DocSource | null {
+export function useDocSource(o: { areaId: string; state: string; snap: string | null; perf: boolean; user?: string }): DocSource | null {
   const api = useApi();
   const hiddenAt = useHiddenAt(o.areaId);
   const vq = useQuery({ queryKey: versionsKey(o.areaId), queryFn: () => fetchVersions(api, o.areaId), enabled: !o.perf });
   const waiting = hiddenAt > 0 && !listAfterHidden(vq.dataUpdatedAt, hiddenAt);
   useQuery({ queryKey: versionsKey(o.areaId), queryFn: () => fetchVersions(api, o.areaId), enabled: !o.perf && waiting && vq.isError, refetchInterval: HIDDEN_RETRY_MS });
+  // D-066: 지금 버전이 편집 가능(edit — 반려 · 회수 뒤)이면 열람 거부로 막은 복구 사본 읽기를 푼다(다른 탭이 막은 표식 포함)
+  const cur = vq.data?.items[0] ?? null;
+  const editVer = !o.perf && o.user && cur?.state === 'edit' && listAfterHidden(vq.dataUpdatedAt, hiddenAt) ? cur.ver : null;
+  useEffect(() => {
+    if (editVer !== null && o.user) void recoverStore().unblock(o.user, o.areaId, editVer);
+  }, [editVer, o.user, o.areaId]);
   const view = useSnapView(o.areaId, o.snap, o.perf ? null : (vq.data ?? null), vq.dataUpdatedAt);
   const last = useRef<{ area: string; snap: string | null; src: DocSource } | null>(null);
   if (o.perf) return LIVE;
   const prev = last.current && last.current.area === o.areaId && last.current.snap === o.snap ? last.current.src : null;
   let src = waiting ? HIDDEN : docSourceOf(view);
-  if (!src && hiddenAt > 0 && prev === HIDDEN) src = HIDDEN;
+  // 거부 뒤 판정 대기(loading) — 공동 편집 문서(LIVE)로 돌아가지 않는다. 앞 결정이 사본이면 그것, 아니면 빈 캔버스(목록이 곧바로 와 HIDDEN이 한 번도 그려지지 않아도)
+  if (!src && hiddenAt > 0) src = prev && prev.kind === 'snap' ? prev : HIDDEN;
   if (!src && vq.isError) src = o.snap === null ? LIVE : { kind: 'snap', key: 'none:error', body: null };
   if (!src) src = prev ?? (o.snap === null && o.state === 'edit' ? LIVE : null);
   if (src) last.current = { area: o.areaId, snap: o.snap, src };

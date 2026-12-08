@@ -16,6 +16,9 @@ const DAY = 864e5;
 
 export const recoveryKey = (user: string, area: string, ver: number, loadId: string): string => `${RECOVER_PREFIX}${user}:${area}:v${ver}:${loadId}`;
 const userPrefix = (user: string) => `${RECOVER_PREFIX}${user}:`;
+/** 열람 거부 표식(D-066) — 사본 키 접두와 겹치지 않는 별도 접두(목록 · 만료 정리에 섞이지 않음) */
+export const RECOVER_BLOCK_PREFIX = 'dbm-recover-block:';
+const blockKey = (user: string, area: string, ver: number) => `${RECOVER_BLOCK_PREFIX}${user}:${area}:v${ver}`;
 
 /** 보관본 값 — base = 보관 시작 때 서버본 · copy = 보관본(base + 떼어 둔 편집) · update = 떼어 둔 Yjs 갱신 바이트(기록용 — 자동 재전송 없음, D-040 ②) */
 export interface RecoverCopy {
@@ -156,12 +159,31 @@ export interface RecoverStore {
   rebase(user: string, key: string, left: number): Promise<number>;
   /** 이 사용자 · 이 영역의 만료 사본을 지운 수(511) */
   purge(user: string, area: string, versionOf: (c: RecoverCopy) => VersionInfo | null): Promise<number>;
+  /**
+   * 열람 거부(review-hidden · D-066): 이 영역 · 버전 사본의 읽기(get · list)를 막는다 — 사본은 지우지 않는다(Q-S2 보관 그대로).
+   * 이 탭은 부르는 즉시(동기) 막히고, 표식을 저장소에도 써서 다른 탭 · 새로 연 화면도 같은 판정. 결과 = 표식을 썼나
+   */
+  block(user: string, area: string, ver: number): Promise<boolean>;
+  /** 편집 가능으로 돌아옴(반려 · 회수) — 막힘을 푼다 */
+  unblock(user: string, area: string, ver: number): Promise<void>;
 }
 
 export function createRecoverStore(kv: KvAdapter, opts: { now?: () => number; loadId?: string } = {}): RecoverStore {
   const now = opts.now ?? Date.now;
   const loadId = opts.loadId ?? `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
-  const get = async (user: string, key: string): Promise<RecoverCopy | null> => {
+  /** 이 탭에서 막은 것(동기 판정) — 저장소 표식이 늦거나 실패해도 이 탭은 막힌다 */
+  const blockedHere = new Set<string>();
+  const isBlocked = async (c: RecoverCopy): Promise<boolean> => {
+    const k = blockKey(c.user, c.area, c.ver);
+    if (blockedHere.has(k)) return true;
+    try {
+      return (await kv.get(k)) !== undefined;
+    } catch {
+      return false;
+    }
+  };
+  /** 저장소의 사본 그대로(막힘 판정 없음) — 만료 정리(purge)용 */
+  const rawGet = async (user: string, key: string): Promise<RecoverCopy | null> => {
     if (!key.startsWith(userPrefix(user))) return null;
     try {
       const v = await kv.get(key);
@@ -169,6 +191,10 @@ export function createRecoverStore(kv: KvAdapter, opts: { now?: () => number; lo
     } catch {
       return null;
     }
+  };
+  const get = async (user: string, key: string): Promise<RecoverCopy | null> => {
+    const v = await rawGet(user, key);
+    return v && !(await isBlocked(v)) ? v : null;
   };
   const del = async (user: string, key: string): Promise<boolean> => {
     if (!key.startsWith(userPrefix(user))) return false;
@@ -181,7 +207,7 @@ export function createRecoverStore(kv: KvAdapter, opts: { now?: () => number; lo
       return false;
     }
   };
-  const list = async (user: string, area?: string): Promise<RecoverCopy[]> => {
+  const list = async (user: string, area?: string, raw = false): Promise<RecoverCopy[]> => {
     let keys: string[] = [];
     try {
       keys = await kv.keys(area ? `${userPrefix(user)}${area}:` : userPrefix(user));
@@ -190,7 +216,7 @@ export function createRecoverStore(kv: KvAdapter, opts: { now?: () => number; lo
     }
     const out: RecoverCopy[] = [];
     for (const k of keys) {
-      const v = await get(user, k);
+      const v = raw ? await rawGet(user, k) : await get(user, k);
       if (v) out.push(v);
     }
     return out.sort((a, b) => b.at - a.at);
@@ -220,7 +246,7 @@ export function createRecoverStore(kv: KvAdapter, opts: { now?: () => number; lo
       }
     },
     get,
-    list,
+    list: (user, area) => list(user, area),
     del,
     async rebase(user, key, left) {
       if (left <= 0) return (await del(user, key)) ? 0 : -1;
@@ -235,8 +261,27 @@ export function createRecoverStore(kv: KvAdapter, opts: { now?: () => number; lo
     },
     async purge(user, area, versionOf) {
       let n = 0;
-      for (const c of await list(user, area)) if (recoverState(c, { now: now(), version: versionOf(c) }) === 'expired' && (await del(user, c.key))) n += 1;
+      for (const c of await list(user, area, true)) if (recoverState(c, { now: now(), version: versionOf(c) }) === 'expired' && (await del(user, c.key))) n += 1;
       return n;
+    },
+    async block(user, area, ver) {
+      const k = blockKey(user, area, ver);
+      blockedHere.add(k);
+      try {
+        await kv.put(k, { at: now() });
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    async unblock(user, area, ver) {
+      const k = blockKey(user, area, ver);
+      blockedHere.delete(k);
+      try {
+        await kv.del(k);
+      } catch {
+        /* 표식이 남으면 다음 열기에서 다시 푼다 */
+      }
     },
   };
 }

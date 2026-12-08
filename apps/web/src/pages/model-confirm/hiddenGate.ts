@@ -5,6 +5,9 @@
  */
 import { useQuery, type QueryClient } from '@tanstack/react-query';
 
+/** 열람 거부 뒤 목록 · 확정본 사본을 못 읽었을 때 다시 읽는 간격(ms) */
+export const HIDDEN_RETRY_MS = 3000;
+
 export const versionsKey = (areaId: string) => ['model-versions', areaId] as const;
 export const hiddenKey = (areaId: string) => ['model-hidden', areaId] as const;
 export const snapKeyPrefix = (areaId: string) => ['model-snap', areaId] as const;
