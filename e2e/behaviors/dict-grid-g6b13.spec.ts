@@ -9,11 +9,13 @@
 // - 기대와 구현이 다르면 실패로 둔다(skip · fixme · 기대 완화 없음).
 // - P2에 기능이 없는 행(도메인분류 탭 — 목업 COLS.class, 도메인 그룹 · 분류 화면 domain-groups.html = P3)은 시험을 두지 않는다: BH-dict-grid-013 · 014(보고 ‘배정 재검토’).
 import { expect as baseExpect, type APIRequestContext, type Locator, type Page } from '@playwright/test';
+import pg from 'pg';
+import { defaultCheckPolicy } from '../../packages/domain/src/dict-check';
 import { permOf } from '../../packages/rules/src/perms';
 import { TEST_ACCOUNTS } from '../../packages/domain/src/test-accounts';
 import { test } from '../fixtures/account-auth';
 import { apiAs, applyRequest, type ReqItem } from '../fixtures/dict-changes-data';
-import { resetScenarioBeforeAll } from '../fixtures/scenario-db';
+import { databaseUrl, resetScenarioBeforeAll } from '../fixtures/scenario-db';
 
 test.use({ trace: 'off', screenshot: 'off', video: 'off', viewport: { width: 1920, height: 1080 }, actionTimeout: 5_000 });
 test.setTimeout(20_000);
@@ -86,6 +88,12 @@ async function pasteInto(loc: Locator, text: string) {
     el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
   }, text);
 }
+/** td의 box-shadow(목업 칸 표시 — 안쪽 테두리) 색 */
+async function insetColor(loc: Locator): Promise<{ inset: boolean; r: number; g: number; b: number; raw: string }> {
+  const raw = await loc.evaluate((el) => getComputedStyle(el).boxShadow);
+  const [r = 0, g = 0, b = 0] = (/rgba?\((\d+), (\d+), (\d+)/.exec(raw) ?? []).slice(1).map(Number);
+  return { inset: raw.includes('inset'), r, g, b, raw };
+}
 const isFocused = (loc: Locator) => loc.evaluate((el) => el === document.activeElement);
 /** 단어 탭 정상 행 하나 */
 async function writeWord(page: Page, i: number, name: string, abbr: string) {
@@ -93,10 +101,50 @@ async function writeWord(page: Page, i: number, name: string, abbr: string) {
   await setCell(page, i, '영문약어명', abbr);
   await setCell(page, i, '영문명', 'Grid Word');
 }
+/** 첫 칸(이름) 입력 값이 name인 행 번호 */
+async function rowByName(page: Page, name: string): Promise<number> {
+  const names = await rowsOf(page).evaluateAll((trs) => trs.map((tr) => (tr.querySelector('.gi') as HTMLInputElement | null)?.value ?? ''));
+  const i = names.indexOf(name);
+  if (i < 0) throw new Error(`행 없음: ${name} — 지금 행: ${names.join(' | ')}`);
+  return i;
+}
+/** 여러 탭에 나눠 쓴 정상 · 경고 · 오류 행(BH-076 · 078) — 단어 정상, 엔터티 용어 경고(분류어로 끝나지 않음 — 검수 기준 warn), 용어 오류(미등록 조각) */
+const THREE = { word: '격자막대', abbr: 'QGMD', entity: '격자막대', term: '격자막대뷁쀍' };
+async function threeTabs(page: Page) {
+  await goTab(page, '단어');
+  await writeWord(page, 0, THREE.word, THREE.abbr);
+  await expect(statusOf(page, 0)).toHaveText('정상');
+  await goTab(page, '엔터티 용어');
+  await setCell(page, 0, '엔터티명', THREE.entity);
+  await expect(statusOf(page, 0)).toHaveText(/^경고 \d+$/);
+  await goTab(page, '용어');
+  await setCell(page, 0, '용어명', THREE.term);
+  await expect(statusOf(page, 0)).toHaveText(/^오류 \d+$/);
+}
 const toast = (page: Page, text: string | RegExp) => page.locator('#toasts').getByText(text).first();
 const sendBtn = (page: Page) => page.locator('#b-send');
 /** 고치기 찾기 결과에서 이름 칸이 정확히 name인 행 */
 const resultRow = (page: Page, name: string) => page.locator('#eres tr').filter({ has: page.locator('td', { hasText: new RegExp('^' + name + '$') }) });
+
+/**
+ * 시험 자료(시드 사전)에서 기대값 정하기 — 읽기만 한다(쓰기 없음).
+ * 단어의 분류(words.domain_class_id)에 속한 도메인 중 그 도메인을 쓰는 용어 수가 가장 많은 것. 1위가 둘이면 자료가 기대를 정하지 못하므로 멈춘다.
+ */
+async function topDomainOfWordClass(word: string): Promise<string> {
+  const c = new pg.Client({ connectionString: databaseUrl() });
+  await c.connect();
+  try {
+    const r = await c.query<{ dom: string; n: number }>(
+      `select d.name dom, count(t.id)::int n from dict.words w join dict.domains d on d.class_id = w.domain_class_id
+         left join dict.terms t on t.domain_id = d.id where w.name = $1 group by d.name order by n desc limit 2`,
+      [word],
+    );
+    if (!r.rows[0] || (r.rows[1] && r.rows[1].n === r.rows[0].n)) throw new Error(`‘${word}’ 분류의 사용량 1위 도메인을 자료로 정할 수 없음: ${JSON.stringify(r.rows)}`);
+    return r.rows[0].dom;
+  } finally {
+    await c.end();
+  }
+}
 
 // ── 승인된 기관 항목(고치기 방식 자료 — 실제 결재 API) ───────
 const W1 = { name: '격자고객', abbr: 'QGKA' };
@@ -151,11 +199,17 @@ test.describe('머리 · 작성 방식 · 권한', () => {
     await expect(page.locator('#bk-n')).toHaveText('1'); // 바로 따라감
     await btn.click();
     await page.waitForURL((u) => u.pathname === '/dictionary' && u.searchParams.get('basket') === '1');
+    await page.waitForLoadState('networkidle');
+    // 바구니 목록이 먼저 보이고 신규 입력 폼은 [새 항목 쓰기] 단추 뒤로 접힘(dictionary.html 116 · 181 · 840 ~ 843)
+    await expect(page.locator('#q-body')).toBeVisible();
+    await expect(page.locator('#q-body')).toContainText('격자배지');
+    await expect(page.locator('#bk-newform')).toBeVisible();
+    await expect(page.locator('#bk-newform')).toContainText('새 항목 쓰기');
   });
 
-  test('[BH-dict-grid-002] dict.request가 없으면 [사전 바구니] 단추가 없다(B-02)', async ({ page, accountAuth }) => {
+  test('[BH-dict-grid-002] dict.request가 없으면 [사전 바구니] 단추가 보이지 않는다(B-02)', async ({ page, accountAuth }) => {
     await open(page, accountAuth, '/dict-grid', 'tview');
-    await expect(page.locator('#b-basket')).toHaveCount(0);
+    await expect(page.locator('#b-basket')).toBeHidden(); // 목업은 숨김(dict-grid.html 151) — 없어도 숨김으로 본다
   });
 
   test('[BH-dict-grid-003] 조회 전용 — 안내 문구 · 모든 칸과 단추 흐림 · 행 작업 없음 · 붙여넣기 무시', async ({ page, accountAuth }) => {
@@ -344,22 +398,33 @@ test.describe('신규 작성 표 — 막대 · 열', () => {
   test('[BH-dict-grid-018] 타입 선택 — D · T면 길이 · 소수점 흐림, N이 아니면 소수점 흐림, 도메인명 · 물리 타입 다시 계산', async ({ page, accountAuth }) => {
     await open(page, accountAuth);
     await goTab(page, '도메인');
-    await setCell(page, 0, '타입', 'N');
-    await setCell(page, 0, '길이', '10');
-    await setCell(page, 0, '소수점', '2');
-    await setCell(page, 0, '타입', 'V');
+    // 도메인명 = 분류명 + 타입 + 길이(C · V · N) + ‘,소수점’(N), 물리 타입 = PHYS[타입](길이[,소수점]) · D → DATE · T → TIMESTAMP(목업 162 · 237 ~ 238). 분류 ‘번호’는 시드의 사용 분류
+    await setCell(page, 0, '도메인분류', '번호');
+    await page.keyboard.press('Tab');
+    const filledN = async () => {
+      await setCell(page, 0, '타입', 'N');
+      await setCell(page, 0, '길이', '10');
+      await setCell(page, 0, '소수점', '2');
+      await expect.poll(() => cellValue(page, 0, '도메인명')).toBe('번호N10,2');
+      await expect.poll(() => cellValue(page, 0, '물리 타입')).toBe('NUMBER(10,2)');
+    };
+    await filledN();
+    await setCell(page, 0, '타입', 'V'); // N이 아니면 소수점만 비우고 흐림
     await expect(await cell(page, 0, '소수점')).toBeDisabled();
     await expect(await cell(page, 0, '소수점')).toHaveValue('');
     await expect(await cell(page, 0, '길이')).toBeEnabled();
-    await setCell(page, 0, '길이', '100');
-    await expect.poll(() => cellValue(page, 0, '물리 타입')).toBe('VARCHAR2(100)');
-    const nameV = await cellValue(page, 0, '도메인명');
-    await setCell(page, 0, '타입', 'D');
-    await expect(await cell(page, 0, '길이')).toBeDisabled();
-    await expect(await cell(page, 0, '길이')).toHaveValue('');
-    await expect(await cell(page, 0, '소수점')).toBeDisabled();
-    await expect.poll(() => cellValue(page, 0, '물리 타입')).not.toBe('VARCHAR2(100)');
-    expect(await cellValue(page, 0, '도메인명')).not.toBe(nameV);
+    await expect.poll(() => cellValue(page, 0, '도메인명')).toBe('번호V10');
+    await expect.poll(() => cellValue(page, 0, '물리 타입')).toBe('VARCHAR2(10)');
+    for (const [ty, phys] of [['D', 'DATE'], ['T', 'TIMESTAMP']] as const) {
+      await filledN(); // 길이 · 소수점을 채운 채로
+      await setCell(page, 0, '타입', ty);
+      for (const f of ['길이', '소수점']) {
+        await expect(await cell(page, 0, f), `${ty} ${f}`).toBeDisabled();
+        await expect(await cell(page, 0, f), `${ty} ${f}`).toHaveValue('');
+      }
+      await expect.poll(() => cellValue(page, 0, '도메인명')).toBe(`번호${ty}`);
+      await expect.poll(() => cellValue(page, 0, '물리 타입')).toBe(phys);
+    }
   });
 
   test('[BH-dict-grid-019] 용어 탭 열', async ({ page, accountAuth }) => {
@@ -373,8 +438,24 @@ test.describe('신규 작성 표 — 막대 · 열', () => {
     await open(page, accountAuth);
     await goTab(page, '엔터티 용어');
     expect(await headers(page)).toEqual(['엔터티명', '물리명', '적용 범위', '설명']);
-    await setCell(page, 0, '엔터티명', '고객정보');
-    await expect.poll(() => cellValue(page, 0, '물리명')).not.toBe('');
+    // 물리명 = 앞 단어 약어 조합 + 구분자 + 분류어 접미(검수 기준 model.entitySuffix · naming.sep — 목업 161 · 236 · 547, app.js 1217)
+    const pol = defaultCheckPolicy();
+    const sep = pol.naming.sep;
+    const suf = pol.model.entitySuffix.find((x) => x.w === '정보')!;
+    await goTab(page, '단어');
+    await writeWord(page, 0, '갑을', 'QAB');
+    await writeWord(page, 1, '병정', 'QCD');
+    await goTab(page, '엔터티 용어');
+    await setCell(page, 0, '엔터티명', `갑을병정${suf.w}`);
+    await expect.poll(() => cellValue(page, 0, '물리명')).toBe(`QAB${sep}QCD${sep}${suf.a}`);
+    const anl = rowOf(page, 0).locator('xpath=following-sibling::tr[1]');
+    await expect(anl).toContainText('단어 분석');
+    await expect(anl.locator('.wchip').filter({ hasText: /^갑을/ })).toContainText('QAB');
+    await expect(anl.locator('.wchip').filter({ hasText: new RegExp(`^${suf.w}`) })).toContainText(`${sep}${suf.a}`); // 분류어 · 접미 칩
+    await setCell(page, 1, '엔터티명', '갑을병정');
+    const words = pol.model.entitySuffix.map((x) => x.w).join(' · ');
+    await expect(page.locator('#gb')).toContainText(`엔터티 분류어(${words})로 끝나지 않음`);
+    await expect(statusOf(page, 1)).toHaveText(/경고 \d+/);
   });
 });
 
@@ -429,15 +510,35 @@ test.describe('용어 탭 — 단어 분석', () => {
     await open(page, accountAuth);
     await writeWord(page, 0, '갑을', 'QAB');
     await goTab(page, '용어');
+    // 기대값은 시험 자료에서 정한다(화면 값을 베끼지 않음): 끝 단어 ‘번호’의 분류에 속한 도메인 중 용어가 가장 많이 쓰는 것(목업 sugDom 254 ~ 262)
+    const rec = await topDomainOfWordClass('번호');
     await setCell(page, 0, '용어명', '갑을번호');
     const gb = page.locator('#gb');
-    await expect(gb).toContainText(/추천 도메인 \S+\(끝 단어의 분류\) — 도메인 칸에서 Tab · Enter로 확정하거나 다른 값을 쓰세요/);
-    const rec = /추천 도메인 (\S+)\(끝 단어의 분류\)/.exec((await gb.textContent()) ?? '')![1]!;
+    await expect(gb).toContainText(`추천 도메인 ${rec}(끝 단어의 분류) — 도메인 칸에서 Tab · Enter로 확정하거나 다른 값을 쓰세요`);
     const dom = await cell(page, 0, '도메인');
-    await expect(dom).toHaveAttribute('placeholder', rec);
+    await expect(dom).toHaveAttribute('placeholder', rec); // 흐린 예시
     await dom.focus();
     await page.keyboard.press('Tab');
-    await expect(dom).toHaveValue(rec);
+    await expect(dom).toHaveValue(rec); // Tab으로 확정
+    await setCell(page, 1, '용어명', '갑을번호');
+    const dom2 = await cell(page, 1, '도메인');
+    await expect(dom2).toHaveAttribute('placeholder', rec);
+    await dom2.focus();
+    await page.keyboard.press('Enter');
+    await expect(dom2).toHaveValue(rec); // Enter로 확정
+    // 비운 채 담으면 추천값으로 담김(목업 349) — 바구니 표에서 저장 값 확인
+    await page.locator('#b-clear').click();
+    await goTab(page, '단어');
+    await writeWord(page, 0, '갑을', 'QAB');
+    await goTab(page, '용어');
+    await setCell(page, 0, '용어명', '갑을번호');
+    await expect(await cell(page, 0, '도메인')).toHaveAttribute('placeholder', rec);
+    await expect(sendBtn(page)).toBeEnabled();
+    await sendBtn(page).click();
+    await page.locator('#mode').getByRole('button', { name: '바구니 열기' }).click();
+    await goTab(page, '용어');
+    expect(await cellValue(page, 0, '용어명')).toBe('갑을번호');
+    expect(await cellValue(page, 0, '도메인')).toBe(rec);
   });
 
   test('[BH-dict-grid-027] 도메인이 없거나 사전에 없으면 오류', async ({ page, accountAuth }) => {
@@ -491,10 +592,14 @@ test.describe('표 공통 · 키보드', () => {
     await expect(statusOf(page, 0)).toHaveText('정상');
     await setCell(page, 0, '단어명', '격자!@');
     await expect(statusOf(page, 0)).toHaveText(/^오류 \d+$/);
+    // 문제 칸: td 안쪽 box-shadow 빨강 테두리(목업 42 td.cc.er) · 마우스를 올리면 문구(title) · 입력 칸 aria-invalid
     const bad = await td(page, 0, '단어명');
-    const border = await bad.locator('.gi').evaluate((el) => getComputedStyle(el).borderColor + '|' + getComputedStyle(el.parentElement!).borderColor + '|' + getComputedStyle(el).outlineColor);
-    expect(border).toMatch(/rgb\((1\d\d|2\d\d), (\d{1,2}|1[0-4]\d), (\d{1,2}|1[0-4]\d)\)/); // 빨강 계열
-    await expect(page.locator('#gb')).toContainText(/단어명 \S/); // 행 아래 ‘{열 이름} {문구}’
+    const sh = await insetColor(bad);
+    expect(sh, `box-shadow ${sh.raw}`).toMatchObject({ inset: true });
+    expect(sh.r > sh.g && sh.r > sh.b, `빨강 계열 ${sh.raw}`).toBe(true);
+    await expect(bad).toHaveAttribute('title', /\S/);
+    await expect(bad.locator('.gi')).toHaveAttribute('aria-invalid', 'true');
+    await expect(rowOf(page, 0).locator('xpath=following-sibling::tr[1]')).toContainText(/단어명 \S/); // 행 아래 ‘{열 이름} {문구}’
   });
 
   test('[BH-dict-grid-038] Tab · Shift+Tab — 흐린 칸을 건너뛰며 이동하고 값을 선택', async ({ page, accountAuth }) => {
@@ -651,9 +756,16 @@ test.describe('붙여넣기', () => {
     await expect(page.locator('#paste-t')).toContainText('4행 붙임 · 칸마다 바로 검사했습니다');
     await expect(statusOf(page, 0)).toHaveText('정상'); // 칸마다 바로 검사
     await page.locator('#b-paste-x').click();
+    // 한 줄 글은 보통 붙여넣기(목업 683 — 브라우저 기본 동작): 실제 클립보드에 넣고 Ctrl+V → 그 칸에 들어가고 표 붙여넣기 안내는 없음
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+    await page.evaluate(() => navigator.clipboard.writeText('Single Line'));
     const eng = await cell(page, 0, '영문명');
-    await pasteInto(eng, '한줄글');
-    await expect(page.locator('#paste-banner')).toBeHidden(); // 한 줄은 표 붙여넣기가 아님
+    await eng.fill('');
+    await eng.focus();
+    await page.keyboard.press('Control+V');
+    await expect(eng).toHaveValue('Single Line');
+    await expect(page.locator('#paste-banner')).toBeHidden();
+    expect(await cellValue(page, 1, '영문명')).toBe(''); // 아래 행으로 퍼지지 않음
   });
 
   test('[BH-dict-grid-050] 목록 칸에 붙인 값 — y · 아니오를 Y · N으로, 맞는 게 없으면 그대로 두고 오류 + 안내', async ({ page, accountAuth }) => {
@@ -679,9 +791,21 @@ test.describe('붙여넣기', () => {
     await expect(page.locator('#paste-banner')).toHaveClass(/info/);
     await expect(page.locator('#b-paste-err')).toBeHidden();
     await page.locator('#b-paste-x').click();
-    await pasteInto(await cell(page, 2, '단어명'), '격자!@\tQGXX\n격자마\tQGMA');
+    // 노란 안내 ① 목록 값 오류(형식단어 칸에 목록에 없는 값 — 목업 699 · 704): 오류 칸이 생겨 [첫 오류로]가 보임
+    await pasteInto(await cell(page, 0, '형식단어'), '모름\nY');
     await expect(page.locator('#paste-banner')).toHaveClass(/warning/);
+    await expect(page.locator('#paste-banner')).not.toHaveClass(/(^|\s)info(\s|$)/);
+    await expect(page.locator('#paste-t')).toContainText('선택 값 오류 1칸');
     await expect(page.locator('#b-paste-err')).toBeVisible();
+    await page.locator('#b-paste-x').click();
+    // 노란 안내 ② 열 초과만(오류 칸 없음): 노랑이지만 [첫 오류로]는 숨김
+    await page.locator('#b-clear').click();
+    await writeWord(page, 0, '격자넘침', 'QGNC');
+    await expect(statusOf(page, 0)).toHaveText('정상');
+    await pasteInto(await cell(page, 0, '설명'), '설명값\t넘침');
+    await expect(page.locator('#paste-banner')).toHaveClass(/warning/);
+    await expect(page.locator('#paste-t')).toContainText('범위를 넘친 1칸');
+    await expect(page.locator('#b-paste-err')).toBeHidden();
   });
 
   test('[BH-dict-grid-054] [첫 오류로] — 붙인 범위의 첫 오류 칸으로 포커스', async ({ page, accountAuth }) => {
@@ -717,10 +841,7 @@ test.describe('붙여넣기', () => {
 test.describe('아래 막대 · 담기', () => {
   test('[BH-dict-grid-076] 아래 막대 — 정상 · 경고 · 오류 · 담김 수와 기준 문구', async ({ page, accountAuth }) => {
     await open(page, accountAuth);
-    await writeWord(page, 0, '격자막대', 'QGMD');
-    await writeWord(page, 1, '격자경고', 'QGKG');
-    await setCell(page, 1, '형식단어', 'Y');
-    await setCell(page, 2, '단어명', '격자!@');
+    await threeTabs(page); // 단어 탭 정상 · 엔터티 용어 탭 경고 · 용어 탭 오류
     const cnt = page.locator('#cnt');
     await expect(cnt).toHaveAttribute('role', 'status');
     await expect(cnt).toContainText('정상 1');
@@ -748,26 +869,40 @@ test.describe('아래 막대 · 담기', () => {
 
   test('[BH-dict-grid-078] [정상 행 바구니에 담기] — 정상 · 경고 행만 담고 잠금, 알림 + [바구니 열기]', async ({ page, accountAuth }) => {
     await open(page, accountAuth);
-    await writeWord(page, 0, '격자담기', 'QGDK');
-    await setCell(page, 1, '단어명', '격자!@');
+    await threeTabs(page); // 지금 탭은 용어(오류 행) — 다른 탭의 정상 · 경고 행도 함께 담겨야 함(6종 전체)
     await sendBtn(page).click();
-    await expect(toast(page, /^1건을 바구니에 담았습니다 · 오류 1행은 남겨 두었습니다$/)).toBeVisible();
+    await expect(toast(page, /^2건을 바구니에 담았습니다 · 오류 1행은 남겨 두었습니다$/)).toBeVisible();
     await expect(page.locator('#toasts').getByRole('button', { name: '바구니 열기' })).toBeVisible();
-    await expect(statusOf(page, 0)).toHaveText('담김');
-    await expect(statusOf(page, 1)).toHaveText(/오류 \d+/);
-    await expect(page.locator('#bk-n')).toHaveText('1');
+    await expect(page.locator('#bk-n')).toHaveText('2');
+    // 행 상태: 정상 · 경고 행은 잠긴 ‘담김’, 오류 행은 그대로 남음
+    await expect(statusOf(page, 0)).toHaveText(/오류 \d+/);
+    await expect(await cell(page, 0, '용어명')).toBeEnabled();
+    for (const k of ['단어', '엔터티 용어']) {
+      await goTab(page, k);
+      await expect(statusOf(page, 0), k).toHaveText('담김');
+      await expect(rowOf(page, 0).locator('.gi').first(), k).toBeDisabled();
+    }
+    // 바구니 항목: 단어 · 엔터티 용어는 있고 오류였던 용어는 없음(바구니 표로 확인)
+    await page.locator('#mode').getByRole('button', { name: '바구니 열기' }).click();
+    await goTab(page, '단어');
+    expect(await cellValue(page, 0, '단어명')).toBe(THREE.word);
+    await goTab(page, '엔터티 용어');
+    expect(await cellValue(page, 0, '엔터티명')).toBe(THREE.entity);
+    await goTab(page, '용어');
+    const termNames = await page.locator('#gb .gi').evaluateAll((els) => els.map((e) => (e as HTMLInputElement).value));
+    expect(termNames).not.toContain(THREE.term);
   });
 
   test('[BH-dict-grid-079] 담을 행이 없는데 담기 실행 — ‘담을 행이 없습니다 — 오류 n행을 먼저 고치세요’', async ({ page, accountAuth }) => {
     await open(page, accountAuth);
-    await setCell(page, 0, '단어명', '격자!@');
+    // 담을 행이 없으면 담기 실행 자체가 막힌다(목업 574 — 흐림). 흐림을 풀고 누르는 우회는 하지 않는다.
+    // 실행 때 다시 계산하는 알림(목업 903)은 화면 정상 경로로 닿을 수 없어(흐림이 늘 먼저 걸림) 이 시험은 흐림까지만 판정한다 — 보고 ‘판정 없음’.
+    await writeWord(page, 0, '격자정상', 'QGJS');
+    await expect(sendBtn(page)).toBeEnabled();
+    await setCell(page, 0, '단어명', '격자!@'); // 정상 행을 오류로 바꾸면 곧바로 흐려짐
+    await expect(statusOf(page, 0)).toHaveText(/^오류 \d+$/);
     await expect(sendBtn(page)).toBeDisabled();
-    // 버튼이 흐린 상태와 실행 사이가 어긋난 경우(목업 894 ~ 903 — 실행 때 다시 계산)를 흉내: 흐림 표시를 풀고 실행
-    await sendBtn(page).evaluate((b: HTMLButtonElement) => {
-      b.disabled = false;
-      b.click();
-    });
-    await expect(toast(page, '담을 행이 없습니다 — 오류 1행을 먼저 고치세요')).toBeVisible();
+    await expect(page.locator('#b-send-t')).toHaveText('정상 행 바구니에 담기 (0)');
   });
 
   test('[BH-dict-grid-080] [모두 지우기] — 작성 행을 모두 비우고 알림 + [실행 취소], 바구니 표에서는 숨김', async ({ page, accountAuth }) => {
@@ -810,8 +945,13 @@ test.describe('바구니 표', () => {
     await expect(add).toHaveAttribute('aria-pressed', 'true');
     await chg.click();
     await expect(chg).toHaveAttribute('aria-pressed', 'true');
-    await expect(page.locator('#gb')).not.toContainText('격자추가');
+    // 변경 보기: 변경 항목이 없으니 편집 행이 없고, 신규 행(입력 값 ‘격자추가’)은 표에서 빠짐 — 입력 값으로 확인(textContent에는 값이 없다)
+    const values = () => page.locator('#gb .gi').evaluateAll((els) => els.map((e) => (e as HTMLInputElement).value));
+    await expect.poll(values).not.toContain('격자추가');
+    await expect(page.locator('#gb tr.gr')).toHaveCount(0);
     await add.click();
+    await expect(add).toHaveAttribute('aria-pressed', 'true');
+    await expect.poll(values).toContain('격자추가');
     expect(await cellValue(page, 0, '단어명')).toBe('격자추가');
   });
 
@@ -830,40 +970,67 @@ test.describe('바구니 표', () => {
 
   test('[BH-dict-grid-084] [바구니에 반영] — 고친 행은 바꾸고 새로 쓴 행은 더함, 알림 + [바구니 열기]', async ({ page, accountAuth }) => {
     await open(page, accountAuth);
-    await writeWord(page, 0, '격자반영', 'QGBY');
+    // 바구니에 세 건: 고칠 것 · 지울 것 · 오류로 만들 것
+    await writeWord(page, 0, '격자고침', 'QGGC');
+    await writeWord(page, 1, '격자뺌', 'QGBB');
+    await writeWord(page, 2, '격자오류', 'QGOR');
     await sendBtn(page).click();
+    await expect(page.locator('#bk-n')).toHaveText('3');
     await page.locator('#mode').getByRole('button', { name: '바구니 열기' }).click();
-    await setCell(page, 0, '영문명', 'Reflected');
-    await page.locator('#b-add1').click(); // 표에 새 행을 써서 더함
+    await setCell(page, await rowByName(page, '격자고침'), '영문명', 'Reflected'); // 고침
+    await rowOf(page, await rowByName(page, '격자뺌')).getByRole('button', { name: /행 삭제/ }).click(); // 뺌
+    const errRow = await rowByName(page, '격자오류');
+    await setCell(page, errRow, '단어명', '격자!@'); // 오류 → 바구니 원래 내용 유지
+    await expect(statusOf(page, errRow)).toHaveText(/^오류 \d+$/);
+    await page.locator('#b-add1').click(); // 표에 새로 쓴 행은 더함
     await writeWord(page, (await rowsOf(page).count()) - 1, '격자새로', 'QGSR');
-    await expect(page.locator('#b-send-t')).toHaveText('바구니에 반영 (2)');
     await sendBtn(page).click();
-    await expect(toast(page, /^바구니에 반영했습니다 — 고침 1 · 새로 1/)).toBeVisible();
+    await expect(toast(page, /^바구니에 반영했습니다 — 고침 1 · 새로 1 · 뺌 1 · 오류 1행은 바구니의 원래 내용 유지/)).toBeVisible();
     await expect(page.locator('#toasts').getByRole('button', { name: '바구니 열기' })).toBeVisible();
-    await expect(page.locator('#bk-n')).toHaveText('2');
+    await expect(page.locator('#bk-n')).toHaveText('3');
+    // 바구니를 다시 열어 항목별 확인
+    await page.goto('/dict-grid?mode=basket');
+    await page.waitForLoadState('networkidle');
+    await goTab(page, '단어');
+    const names = await page.locator('#gb tr.gr').evaluateAll((trs) => trs.map((tr) => (tr.querySelector('.gi') as HTMLInputElement | null)?.value ?? ''));
+    expect([...names].sort()).toEqual(['격자고침', '격자새로', '격자오류'].sort()); // 뺀 ‘격자뺌’ 없음
+    expect(await cellValue(page, await rowByName(page, '격자고침'), '영문명')).toBe('Reflected'); // 저장된 고침
+    expect(await cellValue(page, await rowByName(page, '격자오류'), '영문약어명')).toBe('QGOR'); // 오류 행은 원래 내용 그대로
+    expect(await cellValue(page, await rowByName(page, '격자새로'), '영문약어명')).toBe('QGSR');
   });
 
   test('[BH-dict-grid-085] 바구니에 담긴 새 도메인 — 도메인 목록에 ‘(바구니)’, 용어 검사에서 있는 것으로 봄', async ({ page, accountAuth }) => {
     await open(page, accountAuth);
     await goTab(page, '도메인');
+    // 시드의 사용 분류 ‘번호’로 새 도메인(번호V77 — 시드에 없는 길이)을 만들어 담는다(목업 237 · 1219 ~ 1229: 분류가 있어야 담김)
+    const domName = '번호V77';
+    await setCell(page, 0, '도메인분류', '번호');
+    await page.keyboard.press('Tab');
     await setCell(page, 0, '타입', 'V');
     await setCell(page, 0, '길이', '77');
-    const domName = await cellValue(page, 0, '도메인명');
-    expect(domName).not.toBe('');
-    await expect(statusOf(page, 0)).toHaveText(/정상|경고/);
+    await expect.poll(() => cellValue(page, 0, '도메인명')).toBe(domName);
+    await expect(statusOf(page, 0)).toHaveText(/^(정상|경고 \d+)$/);
     await sendBtn(page).click();
+    await expect(statusOf(page, 0)).toHaveText('담김');
     await page.locator('#b-clear').click(); // 작성 표를 비워도 바구니 도메인은 남음
+    await goTab(page, '단어');
     await writeWord(page, 0, '갑을', 'QAB');
     await goTab(page, '용어');
-    await setCell(page, 0, '용어명', '갑을');
+    await setCell(page, 0, '용어명', '갑을번호');
     const dom = await cell(page, 0, '도메인');
     const listId = await dom.getAttribute('list');
     expect(listId).toBeTruthy();
-    const opts = await page.locator(`datalist#${listId} option`).evaluateAll((os) => os.map((o) => `${(o as HTMLOptionElement).value} ${(o as HTMLOptionElement).label} ${o.textContent ?? ''}`));
-    expect(opts.some((o) => o.includes(domName) && o.includes('(바구니)'))).toBe(true);
+    const opts = await page.locator(`datalist#${listId} option`).evaluateAll((os) => os.map((o) => ({ v: (o as HTMLOptionElement).value, t: `${(o as HTMLOptionElement).label} ${o.textContent ?? ''}` })));
+    const mine = opts.filter((o) => o.v === domName);
+    expect(mine, JSON.stringify(opts.slice(0, 5))).toHaveLength(1);
+    expect(mine[0]!.t).toContain('바구니'); // ‘(바구니)’ 표시
     await dom.fill(domName);
     await page.keyboard.press('Tab');
-    await expect(page.locator('#gb')).not.toContainText(`도메인 ‘${domName}’이 사전에 없음`);
+    await expect(dom).toHaveValue(domName);
+    const anl = rowOf(page, 0).locator('xpath=following-sibling::tr[1]');
+    await expect(anl).not.toContainText('도메인이 비어 있음');
+    await expect(anl).not.toContainText(`도메인 ‘${domName}’이 사전에 없음`);
+    await expect(statusOf(page, 0)).toHaveText(/^(정상|경고 \d+)$/); // 도메인 검사 통과
   });
 });
 
@@ -901,10 +1068,17 @@ test.describe('기존 항목 고치기', () => {
   test('[BH-dict-grid-066] 결과가 50건을 넘으면 앞 50건과 안내, 없으면 안내', async ({ page, accountAuth }) => {
     await open(page, accountAuth, '/dict-grid?mode=edit');
     await page.locator('#q').fill('격자대량');
-    await expect(page.locator('#eres tr')).toHaveCount(50);
-    await expect(page.locator('#esearch')).toContainText(`${BULK}건 중 앞 50건만 보여 줍니다 — 이름 · 약어를 더 입력하거나 종류로 좁히세요`);
+    // 결과 행(고르기 체크 칸이 있는 행) 50개 + 초과 안내 행 1개(목업 942 ~ 948 — 결과 표 안의 별도 행)
+    await expect(page.locator('#eres tr').filter({ has: page.getByRole('checkbox') })).toHaveCount(50);
+    const more = page.locator('#eres tr').filter({ hasNot: page.getByRole('checkbox') });
+    await expect(more).toHaveCount(1);
+    await expect(more).toHaveText(`${BULK}건 중 앞 50건만 보여 줍니다 — 이름 · 약어를 더 입력하거나 종류로 좁히세요`);
+    // 화면 낭독기에 건수(목업 liveCount — app.js 3882 #list-live)
+    await expect(page.locator('#list-live')).toHaveText(`${BULK}건, 앞 50건 표시`);
     await page.locator('#q').fill('없는항목쀍쀍');
-    await expect(page.locator('#esearch')).toContainText(/고칠 수 있는 항목이 없습니다 \(신청 중 · 공통 · 삭제 보관 제외\)/);
+    await expect(page.locator('#eres tr').filter({ has: page.getByRole('checkbox') })).toHaveCount(0);
+    await expect(page.locator('#eres')).toContainText(/고칠 수 있는 항목이 없습니다 \(신청 중 · 공통 · 삭제 보관 제외\)/);
+    await expect(page.locator('#list-live')).toHaveText('0건');
   });
 
   test('[BH-dict-grid-067] 결과 행 체크 — [고칠 항목 추가 (n)], 0이면 흐림', async ({ page, accountAuth }) => {
@@ -944,14 +1118,24 @@ test.describe('기존 항목 고치기', () => {
     await open(page, accountAuth, `/dict-grid?ids=${ids[W2.name]}`);
     await expect(rowsOf(page)).toHaveCount(1);
     await expect(statusOf(page, 0)).toHaveText('변경 없음');
-    const before = await cellValue(page, 0, '영문명');
+    // 원래 값이 빈 칸(영문명 — 자료에서 비워 둠): 바꾸면 파란 변경 표시 + ‘원래 값: (빈 값)’(목업 40 td.cc.chg · 530)
+    expect(await cellValue(page, 0, '영문명')).toBe('');
     await setCell(page, 0, '영문명', 'Changed Order');
     await expect(statusOf(page, 0)).toHaveText('정상 1칸');
-    const t = await td(page, 0, '영문명');
-    const tip = await t.evaluate((el) => [el.getAttribute('title'), el.querySelector('.gi')?.getAttribute('title'), el.querySelector('.gi')?.getAttribute('aria-description')].join(' '));
-    expect(tip).toContain(`원래 값: ${before}`);
-    await setCell(page, 0, '영문명', before);
+    const eng = await td(page, 0, '영문명');
+    const sh = await insetColor(eng);
+    expect(sh, `box-shadow ${sh.raw}`).toMatchObject({ inset: true });
+    expect(sh.b > sh.r && sh.b > sh.g, `파랑 계열 ${sh.raw}`).toBe(true);
+    await expect(eng).toHaveAttribute('title', /^원래 값: \(빈 값\)/);
+    // 원래 값이 있는 칸(영문약어명 W2.abbr)
+    await setCell(page, 0, '영문약어명', 'QGJC');
+    await expect(statusOf(page, 0)).toHaveText('정상 2칸');
+    await expect(await td(page, 0, '영문약어명')).toHaveAttribute('title', new RegExp(`^원래 값: ${W2.abbr}`));
+    // 원래 값으로 되돌리면 변경 표시가 없어지고 ‘변경 없음’
+    await setCell(page, 0, '영문약어명', W2.abbr);
+    await setCell(page, 0, '영문명', '');
     await expect(statusOf(page, 0)).toHaveText('변경 없음');
+    await expect(eng).not.toHaveAttribute('title', /원래 값/);
   });
 
   test('[BH-dict-grid-071] 이름을 바꾸면 ‘과거 이름으로 남습니다 · 사용처 n곳 재검토’ 경고, 자기 이름과 겹침은 문제 아님', async ({ page, accountAuth }) => {
@@ -967,7 +1151,10 @@ test.describe('기존 항목 고치기', () => {
     await open(page, accountAuth, `/dict-grid?ids=${ids[W1.name]}`);
     await setCell(page, 0, '영문약어명', 'QGKZ');
     await expect(page.locator('#gb')).toContainText('이 단어를 쓰는 용어 1건도 함께 바뀝니다 — 같은 신청에 자동으로 들어갑니다');
-    await expect(page.locator('#gb')).toContainText(/QGKA_NO\s*→\s*QGKZ_NO|격자고객번호.*→/);
+    // 그 용어의 칩 안에서 약어 이전 → 이후(목업 465 — 이름이 그대로면 용어명, 약어는 mono ‘이전 → 이후’)
+    const chip = page.locator('#gb .wchip').filter({ hasText: TERM.name });
+    await expect(chip).toHaveCount(1);
+    await expect(chip.locator('.mono')).toHaveText(`${W1.abbr}_NO → QGKZ_NO`);
   });
 
   test('[BH-dict-grid-073] [× 목록에서 빼기] — 그 행이 고치기 목록에서 빠짐', async ({ page, accountAuth }) => {
