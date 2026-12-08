@@ -30,7 +30,7 @@ import { docsOfSnapshots } from '../model-versions/model-versions.sql.js';
 import { snapshotDocAccess } from '../model-versions/visible-doc.js';
 import { alignTerms, basisNow, checkWaitDocs, ctxOf, domainIdsByName, judgeInput, loadAlignDict, loadWorkModel, systemDbms, versionRow, type VersionRow } from './context.js';
 import {
-  ALIGN_AUDIT_ACT, DOM_BY_LAST_NAMES, JUDGE_WAKE_CHANNEL, alignFailureError, alignFingerprint, alignRequestKey, applyChanges, estimateDomain, basisChangedError, bulkRequest, headOf, listRowOf, mergeReview, modelChangesOf,
+  ALIGN_AUDIT_ACT, DOM_BY_LAST_NAMES, JUDGE_WAKE_CHANNEL, alignFailureError, alignInputPicks, alignFingerprint, alignRequestKey, applyChanges, estimateDomain, basisChangedError, bulkRequest, headOf, listRowOf, mergeReview, modelChangesOf,
   proposalOf, summaryOf, wakePayload, type HeadRow, type ProjRow,
 } from './std-align-calc.js';
 import { areaIdOf, encodeCursor, parseApply, parseJudgeNames, parseListQuery, parsePreview, parseRebuild, parseVer } from './std-align-input.js';
@@ -193,7 +193,7 @@ export class StdAlignService {
       const basis = await basisNow(tx, seq);
       const rows = this.judge(model, await judgeInput(tx, model), dbms);
       const checked = await checkWaitDocs(tx, model, picks);
-      const changes = alignChanges(rows, model, await loadAlignDict(tx, model, checked, area.systemCode, dbms), checked);
+      const changes = alignChanges(rows, model, await loadAlignDict(tx, model, checked, area.systemCode, dbms), alignInputPicks(checked));
       const after = applyChanges(model, changes);
       const left = judgeCounts(this.judge(after, await judgeInput(tx, after), dbms)).left;
       const review: StdAlignReviewItem[] = changes.filter((c) => c.skip === 'gone').map((c) => ({ itemId: c.itemId, kind: c.kind, why: 'gone' as const }));
@@ -226,7 +226,7 @@ export class StdAlignService {
       const { review, keep: kept } = reviewPicks(model, picks);
       const keep = await checkWaitDocs(tx, model, kept);
       const rows = this.judge(model, await judgeInput(tx, model), dbms);
-      const mc = modelChangesOf(alignChanges(rows, model, await loadAlignDict(tx, model, keep, area.systemCode, dbms), keep));
+      const mc = modelChangesOf(alignChanges(rows, model, await loadAlignDict(tx, model, keep, area.systemCode, dbms), alignInputPicks(keep)));
       if (!mc.length) return { kind: 'done', result: { changeBatchId: null, seqFrom: null, seqTo: null, applied: 0, review, counts: judgeCounts(rows) } };
       const wasBy = new Map(keep.map((p) => [`${p.kind}:${p.itemId}`, p.was]));
       const req = bulkRequest({ areaId: area.id, ver, areaName: area.name, sysCode: area.systemCode, idemKey, actor, origin, basis: was, changes: mc, wasOf: (c) => wasBy.get(`${c.kind}:${c.itemId}`) ?? {}, fp, review });

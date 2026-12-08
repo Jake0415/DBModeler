@@ -225,6 +225,18 @@ const stable = (v: unknown): string => Array.isArray(v) ? `[${v.map(stable).join
  * 요청 지문(TP2503b-02 — 406kb 수정 1의 감사 after.fp와 같은 방식) — SHA-256(기준 + 고른 행, 객체 키 순서 무관). 묶음 감사 after.fp로 같은 트랜잭션에 남고,
  * 공용 멱등 기록이 없을 때(결과 불명 뒤 409로 키가 풀린 재시도) 기존 커밋과 견준다: 같으면 같은 결과 · 다르면 409 CONFLICT_DUPLICATE.
  */
+/**
+ * 변경값 계산(rules alignChanges) 입력 — 제안 물리명이 빈 값(약어 없는 단어 — proposalOf)이면 그 칸만 뺀 사본: afterOf가 지금 물리명을 유지한다(TP2505b-02).
+ * 멱등 지문 · 재검토(was)는 받은 pick 그대로 쓴다(TP2505b-R1-01 — 빈 값과 생략은 다른 본문). 바꿀 것이 없는 pick은 같은 객체를 돌려준다.
+ */
+export function alignInputPicks<T extends StdAlignPick>(picks: readonly T[]): T[] {
+  return picks.map((p) => {
+    if (p.proposal?.phys !== '') return p;
+    const { phys: _drop, ...rest } = p.proposal;
+    return { ...p, proposal: rest };
+  });
+}
+
 export function alignFingerprint(basis: JudgeBasis, picks: readonly StdAlignPick[]): string {
   return createHash('sha256').update(stable({ basis, picks })).digest('hex');
 }

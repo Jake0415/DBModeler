@@ -708,6 +708,33 @@ describe('통합: 표준 맞추기(T-P2-503b)', () => {
     await edit(eHr, (doc) => { attrsOf(doc, 'e1')!.get('a1')!.set('name', '고객번호'); });
   });
 
+  it('[MD-52] TP2505b-R1-01 늦은 커밋 재시도 지문은 받은 본문 그대로 — 같은 본문(phys "" 포함) 200 같은 결과 · phys ""와 생략만 다른 본문 409', async () => {
+    const picks = [PICKS[0]!, { itemId: 'a2', kind: 'attr', action: 'request_term', proposal: { name: '번호고객', phys: '' } }];
+    const p = await preview('tmod', eHr, picks);
+    expect(p.status, JSON.stringify(p.body)).toBe(200);
+    const body = applyBody(p, picks);
+    const key = `k-${randomUUID()}`;
+    mode = { kind: 'unknownNone' };
+    expect(await apply('tmod', eHr, body, key)).toMatchObject({ status: 409, body: { code: 'CONFLICT_STATE', detail: { reason: 'collab_unavailable' } } });
+    const sent = calls[calls.length - 1]!;
+    const cbId = randomUUID();
+    await pg.owner.db.transaction(async (tx) => {
+      await tx.insert(schema.changeBatches).values({ id: cbId, areaId: eHr, ver: 1, kind: 'bulk', by: 'tmod', seqFrom: 120, seqTo: 120, requestKey: sent.requestKey } as never);
+      await insertAudit(tx, { actor: { id: 'tmod', name: '시험 tmod' }, ip: null, kind: 'work', act: sent.audit.act, target: sent.audit.target, why: sent.audit.why, sysCode: 'ERP', before: null,
+        after: { ...(sent.audit.after ?? {}), changeBatchId: cbId, seqFrom: 120, seqTo: 120 } as never });
+    });
+    mode = { kind: 'ok' };
+    const n0 = calls.length;
+    // 공용 멱등 기록이 없는 상태(첫 409로 키가 풀림)에서 서비스의 늦은 커밋 지문 대조를 먼저 탄다 — phys ""와 생략만 다른 본문 409
+    const omit = { ...body, picks: body.picks.map((x) => (x.itemId === 'a2' ? { ...x, proposal: { name: '번호고객' } } : x)) };
+    expect(await apply('tmod', eHr, omit, key)).toMatchObject({ status: 409, body: { code: 'CONFLICT_DUPLICATE', field: 'Idempotency-Key' } });
+    // 같은 본문(phys "" 포함) — 같은 결과 200
+    const again = await apply('tmod', eHr, body, key);
+    expect(again.status, JSON.stringify(again.body)).toBe(200);
+    expect(again.body).toMatchObject({ changeBatchId: cbId, seqFrom: 120, seqTo: 120 });
+    expect(calls.length).toBe(n0);
+  });
+
   it('[MD-52][ST-R07] TP2503b-01 결재 중 버전은 신청자 · 결재선만 — 그 밖 계정은 목록 · 미리보기 · 적용 · 이름 판정 모두 404(투영 · 요약을 읽기 전에)', async () => {
     const a = await stdArea();
     const p = await preview('tmod', a, [{ itemId: 'z9', kind: 'attr', action: 'keep_ex', why: '사유' }]);
