@@ -57,6 +57,11 @@ export function WorkPanel(p: WorkPanelProps) {
   /** 비교 창의 지금 체크 상태 — 전체 되돌리기 409 재비교에도 넘긴다(TP2406r2-R1-03 · 목업 2569 D.picked()) */
   const picked = useRef<{ keys: string[]; lone: string[] }>({ keys: [], lone: [] });
   const [full, setFull] = useState<0 | 1 | 2>(0);
+  /** 지금 세션 반영 순번 — 비동기 조회가 끝난 뒤 읽는다(렌더 때 잡은 값 금지 — TP2406r3-02) */
+  const seqNow = useRef(p.appliedSeq);
+  seqNow.current = p.appliedSeq;
+  /** 이 반영 순번으로 이력을 다시 받았다(같은 순번으로 되풀이해 받지 않음 — TP2406r3-01) */
+  const refetchedFor = useRef<number | null>(null);
   useEffect(() => {
     if (!p.cps) return;
     let stop = false;
@@ -105,26 +110,26 @@ export function WorkPanel(p: WorkPanelProps) {
     const h = historyCompare(cp, p.doc, p.me);
     const initial = prev ? carryPick(prev, h) : { keys: h.initial, lone: [] };
     picked.current = initial;
-    // baseSeq = 비교 문서(h)를 만든 같은 동기 구간의 collab 반영 순번 — 비교에 묶고 보낼 때 다시 읽지 않는다(TP2406r2-R1-02 · F-624).
-    // HTTP /changes toSeq(cp.baseSeq)는 Y.Doc이 아직 받지 못한 동료 편집 순번을 담을 수 있어 쓰지 않는다
-    const baseSeq = p.appliedSeq;
+    // 비교의 세 가지(/changes 이력 · Y.Doc · baseSeq)는 같은 순번 기준 — 조회가 끝난 이 동기 구간에서 지금 반영 순번과 문서를 함께 읽어 묶는다(TP2406r3-02).
+    // 이력이 그 순번까지 오지 않았으면(toSeq < 순번) 문서의 동료 편집이 ‘남이 바꿈’으로 안 보이므로 묶지 않는다 = 동기화 중(TP2406r3-01).
+    // HTTP toSeq 자체는 baseSeq로 쓰지 않는다(F-624). 보낼 때 다시 읽지 않는다(TP2406r2-R1-02)
+    const seq = seqNow.current;
+    const baseSeq = seq !== null && cp.baseSeq >= seq ? seq : null;
     setCmp((was) => ({ cp, h, initial, baseSeq, note, dlg: (was?.dlg ?? 0) + 1 }));
   };
-  // 반영 순번을 모른 채 연 비교 — 첫 seq 알림이 오면 그 순번과 지금 문서로 다시 비교해 묶는다(고른 것은 잇는다)
+  // 묶지 못한 비교 — 반영 순번이 생기거나 커지면 그 순번까지의 이력을 다시 받아 다시 비교한다(이전 /changes 재사용 금지 · 고른 것은 잇는다 — TP2406r3-01)
   useEffect(() => {
-    if (!cmp || cmp.baseSeq !== null || p.appliedSeq === null) return;
-    const h = historyCompare(cmp.cp, p.doc, p.me);
-    const initial = carryPick({ sigs: cmp.h.sigs, keys: picked.current.keys, lone: picked.current.lone }, h);
-    picked.current = initial;
-    const baseSeq = p.appliedSeq;
-    setCmp((was) => (was ? { ...was, h, initial, baseSeq, dlg: was.dlg + 1 } : was));
+    if (!cmp || cmp.baseSeq !== null || p.appliedSeq === null || refetchedFor.current === p.appliedSeq) return;
+    refetchedFor.current = p.appliedSeq;
+    void openCp(cmp.cp, cmp.note, { sigs: cmp.h.sigs, keys: picked.current.keys, lone: picked.current.lone });
   }, [cmp, p.appliedSeq]);
-  /** 비교 창의 되돌리기를 막는 이유 — 결재 중 · 확정본(why)이 먼저, 그다음 동기화 중(반영 순번 모름) */
-  const rwhy = p.why ?? (cmp && cmp.baseSeq === null ? RESTORE_SYNCING : null);
+  /** 비교 창의 되돌리기를 막는 이유 — 결재 중 · 확정본(why)이 먼저, 그다음 동기화 중(비교를 묶지 못함 · 지금 세션 순번 null — TP2406r3-03) */
+  const syncing = (c: typeof cmp, now: number | null) => !!c && (c.baseSeq === null || now === null);
+  const rwhy = p.why ?? (syncing(cmp, p.appliedSeq) ? RESTORE_SYNCING : null);
   const rdim = !!rwhy;
   const restoreCp = async (keys: string[] | 'all', lone: string[] = []): Promise<string | null> => {
     if (!cmp || blocked()) return null;
-    if (cmp.baseSeq === null) {
+    if (syncing(cmp, seqNow.current) || cmp.baseSeq === null) {
       p.toast(RESTORE_SYNCING, 'info');
       return null;
     }

@@ -12,7 +12,7 @@ import { installFlowFakes, resetFlowSize, sampleSnapshot, useMemoryPort } from '
 import { fakeImports, histEntry } from './modelImportServer';
 import type { MemoryPortOptions } from '../src/pages/model/collabPort';
 import { createRecoverStore, installRecoverStore, memoryKv, recoveryKey, type RecoverStore } from '../src/pages/model/recover/store';
-import { installCheckpointPort, memoryCheckpointPort, type CheckpointPort, type RestoreReq } from '../src/pages/model/history/checkpointPort';
+import { installCheckpointPort, memoryCheckpointPort, type Checkpoint, type CheckpointPort, type RestoreReq } from '../src/pages/model/history/checkpointPort';
 import { WorkPanel } from '../src/pages/model/panel/WorkPanel';
 import { apiCheckpointPort } from '../src/pages/model/history/apiCheckpointPort';
 import type { ApiClient, ApiResult } from '@neodb/api-client';
@@ -610,7 +610,7 @@ describe('작업본 기록(실제 포트 — 406kb API 어댑터 · T-P2-406r2)'
       list: async () => [{ id: 'c1', kind: 'daily_first', kindLabel: '하루 첫 저장', label: '하루 첫 저장', at: null, by: null, byName: null, n: null }],
       get: async () => {
         srv.gets += 1;
-        const res = { id: 'c1', kind: 'daily_first', kindLabel: '하루 첫 저장', label: '하루 첫 저장', at: null, by: null, byName: null, n: null, doc: cpDoc, baseSeq: srv.toSeq, changes: new Map(srv.changes) };
+        const res: Checkpoint = { id: 'c1', kind: 'daily_first', kindLabel: '하루 첫 저장', label: '하루 첫 저장', at: null, by: null, byName: null, n: null, doc: cpDoc, baseSeq: srv.toSeq, changes: new Map(srv.changes) };
         if (srv.gate) await srv.gate;
         return res;
       },
