@@ -154,21 +154,29 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
   const [recorded, setRecorded] = useState<Map<string, Recorded>>(new Map());
 
   // ?f=todo인데 할 일이 0건이면 전체 + 알림(BH-standardize-022) · 맥락(e · a)이 필터에 가려지면 전체(BH-050)
-  const told = useRef(false);
+  /** 마지막으로 칩을 맞춘 주소 조건(f · e · a) — 뒤로 · 앞으로 · 띠 링크로 주소가 바뀌면 다시 맞춘다(TPFB1-01). 칩을 직접 누를 때는 미리 적어 둔다 */
+  const synced = useRef<string | null>(null);
+  const syncKey = (f: ChipKey) => `${f}|${search.e}|${search.a}`;
   const ctxRows = useMemo(() => (search.e ? rows.filter((r) => r.entityId === search.e) : []), [rows, search.e]);
   const ctxHit = useMemo(() => {
     const hit = ctxRows.filter((r) => !search.a || r.itemId === search.a || r.name === search.a);
     return hit.length ? hit : ctxRows;
   }, [ctxRows, search.a]);
   useEffect(() => {
-    if (!head || told.current || head.state === 'building') return;
-    told.current = true;
-    if (search.f === 'todo' && head.counts.todo === 0) {
-      setChip('');
-      toast('남은 미준수가 없어 전체 목록을 보여 줍니다', 'info');
+    if (!head || head.state === 'building') return;
+    const k = `${search.f}|${search.e}|${search.a}`;
+    if (synced.current === k) return;
+    const first = synced.current === null;
+    synced.current = k;
+    // 목업 standardize.html 492 ~ 502: 주소의 f로 칩 → 맥락 행이 그 필터에 가려지면 전체
+    let c = search.f;
+    if (c === 'todo' && head.counts.todo === 0) {
+      c = '';
+      if (first) toast('남은 미준수가 없어 전체 목록을 보여 줍니다', 'info');
     }
-    if (ctxHit.some((r) => !rowMatches(r, search.f))) setChip('');
-  }, [head, search.f, ctxHit, toast]);
+    if (ctxHit.some((r) => !rowMatches(r, c))) c = '';
+    setChip(c);
+  }, [head, search.f, search.e, search.a, ctxHit, toast]);
   useEffect(() => {
     if (!ctxHit.length) return;
     const t = setTimeout(() => document.querySelector(`#rows tr[data-id="${CSS.escape(ctxHit[0]!.itemId)}"]`)?.scrollIntoView?.({ block: 'center' }), 0);
@@ -177,6 +185,7 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
 
   const changeChip = (k: ChipKey) => {
     setChip(k);
+    synced.current = syncKey(k);
     const q = new URLSearchParams(loc.search);
     if (k) q.set('f', urlF(k));
     else q.delete('f');

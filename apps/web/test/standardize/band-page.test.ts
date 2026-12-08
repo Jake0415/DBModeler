@@ -136,6 +136,50 @@ describe('처음 표준화 진행 띠', () => {
     await waitFor(() => expect($('#ctx')).toBeNull());
     expect([...document.querySelectorAll<HTMLElement>('#rows tr[data-id]')].map((t) => t.dataset.id)).toEqual(['at4']);
   });
+  it('[TPFB1-01][F-641][BH-standardize-050] 띠 링크 → 뒤로 → 앞으로 — 주소의 필터 · 모델 맥락대로 칩과 행을 다시 맞춘다(목업 standardize.html 492 ~ 502)', async () => {
+    const rows = ROWS.filter((r) => ['rule', 'ok', 'ex'].includes(r.st));
+    const f = fakeStd(meOf('tmodin'), { areas: [A1, A2, NEW, REVIEW, OLD], rows });
+    const view = renderApp('/standardize?area=a3&e=E1&a=at1', f.responder);
+    await waitFor(() => expect(document.querySelectorAll('#rows tr[data-id]').length).toBeGreaterThan(0));
+    await waitFor(() => expect($('#ctx')).not.toBeNull());
+    const ids = () => [...document.querySelectorAll<HTMLElement>('#rows tr[data-id]')].map((t) => t.dataset.id);
+    const all = ids();
+    expect($('#chips .chip.on')!.dataset.filter).toBe('');
+    fireEvent.click($('#flow-slot a[data-flow-act="rule"]')!);
+    await waitFor(() => expect($('#chips .chip.on')!.dataset.filter).toBe('rule'));
+    await waitFor(() => expect($('#ctx')).toBeNull());
+    expect(ids()).toEqual(['at4']);
+    // 뒤로 — 맥락 주소(f 없음)로 돌아오면 칩도 전체 · 맥락 띠 · 모든 행
+    await view.go(-1);
+    await waitFor(() => expect($('#chips .chip.on')!.dataset.filter).toBe(''));
+    await waitFor(() => expect($('#ctx')).not.toBeNull());
+    expect(ids()).toEqual(all);
+    // 앞으로 — 띠 목적지(f=rule)로 다시
+    await view.go(1);
+    await waitFor(() => expect($('#chips .chip.on')!.dataset.filter).toBe('rule'));
+    await waitFor(() => expect($('#ctx')).toBeNull());
+    expect(ids()).toEqual(['at4']);
+  });
+  it('[TPFB1-01][BH-standardize-050] 맥락 행을 가리는 필터 주소로 뒤로 오면 전체 목록 · 칩을 직접 누른 필터는 맥락이 가려져도 그대로', async () => {
+    const rows = ROWS.filter((r) => ['rule', 'ok', 'ex'].includes(r.st));
+    const f = fakeStd(meOf('tmodin'), { areas: [A1, A2, NEW, REVIEW, OLD], rows });
+    const view = renderApp('/standardize?area=a3', f.responder);
+    await waitFor(() => expect($('#chips .chip.on')).not.toBeNull());
+    await waitFor(() => expect(document.querySelectorAll('#rows tr[data-id]').length).toBeGreaterThan(0));
+    // 칩을 직접 누르면 그 필터 그대로(맥락 검사로 되돌리지 않음)
+    fireEvent.click($('#chips .chip[data-filter="rule"]')!);
+    await waitFor(() => expect($('#chips .chip.on')!.dataset.filter).toBe('rule'));
+    // 맥락 행(at5 · 표준)이 rule 필터에 가려지는 맥락 주소로 이동 → 전체(목업 500줄)
+    await view.go('/standardize?area=a3&f=rule&e=E1&a=at5');
+    await waitFor(() => expect($('#chips .chip.on')!.dataset.filter).toBe(''));
+    expect($('#rows tr[data-id="at5"]')).not.toBeNull();
+    await view.go(-1);
+    await waitFor(() => expect($('#chips .chip.on')!.dataset.filter).toBe('rule'));
+    fireEvent.click($('#chips .chip[data-filter="ok"]')!);
+    await waitFor(() => expect($('#chips .chip.on')!.dataset.filter).toBe('ok'));
+    await new Promise((r) => setTimeout(r, 50));
+    expect($('#chips .chip.on')!.dataset.filter).toBe('ok');
+  });
   it('[BH-standardize-054] 같은 화면 링크를 보조 키(Ctrl · Shift · Cmd)나 가운데 버튼으로 누르면 가로채지 않는다(R1-02)', async () => {
     const rows = ROWS.filter((r) => ['rule', 'ok', 'ex'].includes(r.st));
     await open('/standardize?area=a3', 'tmodin', rows);
