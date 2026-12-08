@@ -532,5 +532,8 @@
 | F-525 | T-P2-602 리뷰 TP2602-07 | 2026-12-08 | 중간 | apps/api model-versions.service.ts | 신청 실패 감사가 기본값 ok · 신청 감사 sysCode 항상 null(§13.6) | 권한 감사 · G6 전 |
 | F-526 | T-P2-602 리뷰 TP2602-08 | 2026-12-08 | 중간 | apps/api model-versions · 조각 | 다음 버전 시작의 SERVER_AUDIT_FAILED가 조각 · 생성물 x-errors에 없음 | 603 전 |
 | F-527 | T-P2-602 리뷰 TP2602-09 | 2026-12-08 | 중간 | apps/api/test/integration/model-versions.test.ts | 결재 공백 409 시험 제목만 있고 공백 만들기 · 응답 단언 없음 | 602 수정 회차 또는 604 |
+| F-528 | D-051 406w ⑥ | 2026-12-08 | 높음 | infra/compose · nginx | 운영 compose · nginx에 erd-collab 서비스 · /collab 경로 없음 — 운영 배포에서 공동 편집이 동작하지 않음 | [속도] P6(운영 배포 전 최우선) |
+| F-529 | D-051 406r ③ | 2026-12-08 | 중간 | packages/model-doc · apps/collab | 지운 항목 영구 삭제(BH-model-516) 계약 · 감사 없음 — 406r은 숨김 | P3 또는 406k와 함께 |
+| F-530 | D-051 406r ④ | 2026-12-08 | 낮음 | apps/api · 조각 | 지운 사람 · 작업자 id → 이름 일반 조회 없음 — 지금은 나 · 접속자 · 다른 사용자로 표시 | P3 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
