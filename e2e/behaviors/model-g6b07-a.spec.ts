@@ -7,9 +7,9 @@
 // collab: 이 파일이 고정 포트로 collab을 띄운다(e2e/scenarios/support.ts startFixedCollab — playwright.config가 채운 COLLAB_* 변수).
 // 구현이 기대와 다르면 시험은 실패로 둔다(skip · fixme · 기대 완화 없음).
 import { randomUUID } from 'node:crypto';
-import { expect, test, type APIRequestContext, type Browser, type Locator, type Page, type WebSocketRoute } from '@playwright/test';
+import { expect, test, type APIRequestContext, type Browser, type BrowserContext, type Locator, type Page, type WebSocketRoute } from '@playwright/test';
 import type * as Y from 'yjs';
-import { addEntity, addRelation, addView, liveItems, transactAtomic, viewsMap, type AttrInput, type EntityInput } from '../../packages/model-doc/src/index';
+import { addAttr, addEntity, addRelation, addView, attrsOf, liveItems, transactAtomic, viewsMap, type AttrInput, type EntityInput } from '../../packages/model-doc/src/index';
 import { apiAs } from '../fixtures/dict-changes-data';
 import { resetScenarioBeforeAll } from '../fixtures/scenario-db';
 import { CollabClient, sidOf, stopCollab, waitUntil, type CollabHandle } from '../scenarios/collab-server';
@@ -59,8 +59,8 @@ test.beforeAll('준비 — collab · tadm API · 시스템 ERP', async () => {
 });
 
 /* ───────── 도우미 ───────── */
-async function mkArea(name: string): Promise<string> {
-  const r = await adm!.post(`/api/v1/systems/${SYS}/areas`, { headers: { 'idempotency-key': randomUUID() }, data: { name: `${name} ${RUN}` } });
+async function mkArea(name: string, owner?: string): Promise<string> {
+  const r = await adm!.post(`/api/v1/systems/${SYS}/areas`, { headers: { 'idempotency-key': randomUUID() }, data: { name: `${name} ${RUN}`, ...(owner ? { owner } : {}) } });
   expect(r.status(), `영역 ${name} 만들기 — ${await r.text()}`).toBe(201);
   return ((await r.json()) as { id: string }).id;
 }
@@ -116,6 +116,46 @@ const A = (id: string, name: string, phys: string, type: string, len: number | n
 function seedEntities(d: Y.Doc, ents: EntityInput[]): void {
   for (const e of ents) addEntity(d, e);
   placeAll(d, ents.map((e) => e.id!));
+}
+/** 막음 0 — 엔터티 둘(정의 · 설명 · PK · 관계, 미등록 이름은 표준 예외)을 확정 신청할 수 있게 */
+function cleanModel(d: Y.Doc, k: string): { p: string; c: string } {
+  const p = `e-${k}p-${RUN}`, c = `e-${k}c-${RUN}`;
+  const X = { s: 'ex' as const, exReason: 'G6B07 시험 — 표준 예외' };
+  seedEntities(d, [
+    { id: p, name: `${k}부모`, phys: `${k}_PRNT`, desc: `${k} 부모 정보를 관리한다`, attrs: [A(`a-${k}p1`, `${k}부모번호`, `${k}_PRNT_NO`, 'V', 10, { pk: true, nn: true, ...X })] },
+    { id: c, name: `${k}자식`, phys: `${k}_CHLD`, desc: `${k} 자식 정보를 관리한다`, attrs: [A(`a-${k}c1`, `${k}자식번호`, `${k}_CHLD_NO`, 'V', 10, { pk: true, nn: true, ...X }), A(`a-${k}c2`, `${k}부모번호`, `${k}_PRNT_NO`, 'V', 10, { nn: true, ...X })] },
+  ]);
+  addRelation(d, { id: `r-${k}-${RUN}`, from: p, to: c, kind: 'nonid', name: '가지다', card: '0n', opt: 'must', fk: [{ child: `a-${k}c2`, parent: `a-${k}p1` }] });
+  return { p, c };
+}
+/** 확정 신청 API(그 세션) — 결과를 그대로. 저장 순번을 모르면 0으로 보내고 409 frozenSeq면 그 순번으로 다시 */
+async function submitRaw(p: Page, area: string, why: string): Promise<{ status: number; text: string; docId: string | null }> {
+  const post = async (seq: number) => {
+    const v = (await versions(p, area)).find((x) => x.state === 'edit')!;
+    return p.request.post(`/api/v1/areas/${area}/versions/${v.ver}/submit`, { headers: { 'idempotency-key': randomUUID() }, data: { expectedRev: v.rev, expectedSeq: seq, title: why, why } });
+  };
+  let r = await post(0);
+  if (r.status() === 409) {
+    const b = (await r.json().catch(() => ({}))) as { detail?: { frozenSeq?: number } };
+    if (typeof b.detail?.frozenSeq === 'number') r = await post(b.detail.frozenSeq);
+  }
+  const text = await r.text();
+  return { status: r.status(), text, docId: r.status() === 201 ? ((JSON.parse(text) as { docId: string }).docId) : null };
+}
+/** 결재선 끝까지 승인(DA → 업무 검토 → 최종) — 마지막 단계 */
+async function approveAllModel(p: Page, docId: string): Promise<string> {
+  let step = '';
+  for (let i = 0; i < 5; i++) {
+    const dd = (await (await p.request.get(`/api/v1/approvals/${docId}`)).json()) as { rev: number; step: string };
+    step = dd.step;
+    if (step === 'done') break;
+    const who = step === 'da' ? 'tda' : step === 'biz' ? 'tbiz' : 'town';
+    const api = await apiAs(BASE, who);
+    const r = await api.post(`/api/v1/approvals/${docId}/approve`, { headers: { 'If-Match': String(dd.rev) }, data: { why: 'G6B07 승인' } });
+    expect(r.status(), `${who} 승인(${step}) — ${await r.text()}`).toBe(200);
+    await api.dispose();
+  }
+  return step;
 }
 async function openModel(p: Page, area: string, q = ''): Promise<void> {
   await p.goto(`/model?area=${area}${q}`);
@@ -245,8 +285,41 @@ test.describe('작성 상태(작업 전 · 작업 중 · 작업 완료)', () => 
   let mod: Page;
   test.beforeAll(async ({ browser }) => {
     test.setTimeout(180_000);
-    area = await mkArea('G6B07 작성상태');
+    // 영역 담당 = tmodin(531 참조 알림 받는 사람)
+    area = await mkArea('G6B07 작성상태', 'tmodin');
     mod = await newPage(browser, 'tmod');
+  });
+
+  test('[BH-model-530] 서버에 저장되지 않은 편집이 있을 때 [작업 완료 표시] — 확인 창 없이 오류 ‘저장된 뒤 작업 완료로 표시하세요’', async ({ browser }) => {
+    const a2 = await mkArea('G6B07 미저장완료');
+    const ctx = await browser.newContext({ baseURL: BASE, viewport: { width: 1600, height: 1000 } });
+    expect((await ctx.request.post('/api/v1/auth/login', { data: { id: 'tmod', password: testPassword() } })).status()).toBe(200);
+    const net = { off: false, routes: [] as Array<{ ws: WebSocketRoute; srv: WebSocketRoute }> };
+    await ctx.routeWebSocket(/\/collab/, (ws) => {
+      if (net.off) return void ws.close({ code: 1000, reason: 'g6b07 끊김' }).catch(() => undefined);
+      net.routes.push({ ws, srv: ws.connectToServer() });
+    });
+    const p = await ctx.newPage();
+    pages.push(p);
+    const eid = `e-ws-${RUN}`;
+    await seedDoc(p, a2, (d) => seedEntities(d, [{ id: eid, name: '미저장', phys: 'UNSV', desc: '미저장을 관리한다', attrs: [A('a-ws1', '미저장번호', 'UNSV_NO', 'V', 10, { pk: true, nn: true })] }]));
+    await openModel(p, a2);
+    await waitSaved(p);
+    net.off = true;
+    for (const x of net.routes.splice(0)) {
+      await x.srv.close({ code: 1000, reason: 'g6b07 끊김' }).catch(() => undefined);
+      await x.ws.close({ code: 1000, reason: 'g6b07 끊김' }).catch(() => undefined);
+    }
+    await selectEntity(p, eid);
+    await p.locator('#rp').getByRole('tab', { name: '엔터티' }).click();
+    await p.locator('#ent-desc').fill('저장되지 않은 정의');
+    await p.locator('#ent-desc').blur();
+    await expect(p.locator('#savest')).toHaveText(/^브라우저에 보관됨/, { timeout: 20_000 });
+    const done = p.locator('#work-done');
+    await expect(done).toHaveText('작업 완료 표시');
+    await done.click();
+    await expect(toast(p, '저장된 뒤 작업 완료로 표시하세요')).toBeVisible();
+    await expect(p.getByRole('dialog', { name: '작업 완료 표시' }), '확인 창 없음').toHaveCount(0);
   });
 
   test('[BH-model-528][BH-model-534] 버전 배지 — 기록 없음 · 엔터티 0 = ‘v1 · 작업 전’(툴팁 확정본 기준) → 첫 편집이 서버에 저장되면 ‘v1 · 작업 중’(툴팁에 작업 시작일)', async () => {
@@ -270,7 +343,7 @@ test.describe('작성 상태(작업 전 · 작업 중 · 작업 완료)', () => 
     await expect(mod.locator('#ver')).toHaveText(/^v1 · 작업 중$/);
   });
 
-  test('[BH-model-530][BH-model-531] [작업 완료 표시] — 확인 창(엔터티 · 준수율 · 미준수 · 막는 항목 수 · ‘결재는 시작되지 않습니다’) → 배지 ‘작업 완료 · 결재 전’ · 감사 ‘작업 완료 표시’ · 알림', async () => {
+  test('[BH-model-530][BH-model-531] [작업 완료 표시] — 확인 창(엔터티 · 준수율 · 미준수 · 막는 항목 수 · ‘결재는 시작되지 않습니다’) → 배지 ‘작업 완료 · 결재 전’ · 감사 ‘작업 완료 표시’ · DA · 영역 담당 참조 알림', async ({ browser }) => {
     await openModel(mod, area);
     const done = mod.locator('#work-done');
     await expect(done).toHaveText('작업 완료 표시');
@@ -289,6 +362,13 @@ test.describe('작성 상태(작업 전 · 작업 중 · 작업 완료)', () => 
     await expect(done).toHaveText('작업 완료 풀기');
     const ev = await auditRows(mod, '작업 완료 표시');
     expect(ev.some((x) => x.act === '작업 완료 표시'), '감사 ‘작업 완료 표시’').toBe(true);
+    // 참조 알림 — 이 영역 DA 결재 후보(tda) · 영역 담당(tmodin)이 상단 알림에서 ‘<영역> v1 작업 완료 — 확정 신청 전’을 읽음
+    for (const who of ['tda', 'tmodin']) {
+      const q = await newPage(browser, who);
+      await q.goto('/');
+      await q.getByRole('button', { name: /알림/ }).first().click();
+      await expect(q.getByText(`G6B07 작성상태 ${RUN} v1 작업 완료 — 확정 신청 전`).first(), `${who} 참조 알림`).toBeVisible({ timeout: 15_000 });
+    }
   });
 
   test('[BH-model-532] 작업 완료 버전에서 편집 시작 — ‘작업 완료를 풀까요?’ 확인 · [작업 중으로 돌리기] → 작업 중 · 감사 ‘작업 완료 풀기’ · ‘하려던 편집을 다시 하세요’ / 취소 → 그대로', async () => {
@@ -421,16 +501,32 @@ test.describe('모델 검증 패널 — 구조 · 이름', () => {
     await expect(en).toHaveCount(1);
     await expect(en).toContainText('고객');
     expect(await rowLevel(pn, en)).toBe('block');
-    // 확정 신청 재검사(서버)도 같은 판정으로 막음 — 신청 API가 422로 거절
-    const v = (await versions(mod, area)).find((x) => x.state === 'edit')!;
-    const r = await mod.request.post(`/api/v1/areas/${area}/versions/${v.ver}/submit`, { headers: { 'idempotency-key': randomUUID() }, data: { expectedRev: v.rev, expectedSeq: 0, title: '중복 확인', why: '중복 확인' } });
-    expect([409, 422], `신청 거절 — ${r.status()}`).toContain(r.status());
-    if (r.status() === 409) {
-      const b = (await r.json()) as { detail?: { frozenSeq?: number } };
-      const r2 = await mod.request.post(`/api/v1/areas/${area}/versions/${v.ver}/submit`, { headers: { 'idempotency-key': randomUUID() }, data: { expectedRev: v.rev, expectedSeq: b.detail?.frozenSeq ?? 0, title: '중복 확인', why: '중복 확인' } });
-      expect(r2.status()).toBe(422);
-      expect(await r2.text()).toMatch(/dupCol|dupTable|dupEnt|물리명 중복|엔터티명 중복/);
-    } else expect(await r.text()).toMatch(/dupCol|dupTable|dupEnt|물리명 중복|엔터티명 중복/);
+  });
+
+  test('[BH-model-471] 세 중복 종류 각각(그것만 있는 막음 0 모델) — 확정 신청 재검사가 그 중복으로 막음(422 · 그 코드 하나만)', async ({ browser }) => {
+    const p = await newPage(browser, 'tmod');
+    const cases: Array<{ code: 'dupCol' | 'dupTable' | 'dupEnt'; label: string; extra: (d: Y.Doc, ids: { p: string; c: string }, k: string) => void }> = [
+      { code: 'dupCol', label: '컬럼', extra: (d, ids, k) => void addAttr(d, ids.c, A(`a-${k}dx`, `${k}자식이름`, `${k.toLowerCase()}_chld_no`, 'V', 10, { s: 'ex', exReason: 'G6B07 시험' })) },
+      { code: 'dupTable', label: '테이블', extra: (d, ids, k) => {
+        addEntity(d, { id: `e-${k}t-${RUN}`, name: `${k}다른표`, phys: `${k.toLowerCase()}_prnt`, desc: `${k} 다른 표를 관리한다`, attrs: [A(`a-${k}t1`, `${k}다른번호`, `${k}_OTH_NO`, 'V', 10, { pk: true, nn: true, s: 'ex', exReason: 'G6B07 시험' })] });
+        addRelation(d, { id: `r-${k}t-${RUN}`, from: ids.p, to: `e-${k}t-${RUN}`, kind: 'nonid', name: '두다', card: '0n', opt: 'may', fk: [] });
+        placeAll(d, [ids.p, ids.c, `e-${k}t-${RUN}`]);
+      } },
+      { code: 'dupEnt', label: '엔터티명', extra: (d, ids, k) => {
+        addEntity(d, { id: `e-${k}e-${RUN}`, name: `${k}부모`, phys: `${k}_PRNT2`, desc: `${k} 부모 둘째를 관리한다`, attrs: [A(`a-${k}e1`, `${k}둘째번호`, `${k}_SND_NO`, 'V', 10, { pk: true, nn: true, s: 'ex', exReason: 'G6B07 시험' })] });
+        addRelation(d, { id: `r-${k}e-${RUN}`, from: ids.p, to: `e-${k}e-${RUN}`, kind: 'nonid', name: '두다', card: '0n', opt: 'may', fk: [] });
+        placeAll(d, [ids.p, ids.c, `e-${k}e-${RUN}`]);
+      } },
+    ];
+    for (const c of cases) {
+      const k = c.code === 'dupCol' ? 'DC' : c.code === 'dupTable' ? 'DT' : 'DE';
+      const a = await mkArea(`G6B07 중복${c.label}`);
+      await seedDoc(p, a, (d) => c.extra(d, cleanModel(d, k), k));
+      const r = await submitRaw(p, a, `G6B07 ${c.label} 중복`);
+      expect(r.status, `${c.label} 중복 — 신청 막음(${r.text.slice(0, 200)})`).toBe(422);
+      const codes = [...r.text.matchAll(/"code":"(dup(?:Col|Table|Ent))"/g)].map((m) => m[1]);
+      expect([...new Set(codes)], `${c.label} 중복 — 그 코드만`).toEqual([c.code]);
+    }
   });
 
   test('[BH-model-453] 편집할 수 없을 때(tda) — [입력] · [예외…] 없음, 목록과 [고치기] 링크는 그대로 · [확정 신청 계속]은 확정 신청 권한이 없어 보이지 않음 / 편집자(tmod)는 [입력] · [예외…] 보임', async () => {
@@ -449,25 +545,45 @@ test.describe('모델 검증 패널 — 구조 · 이름', () => {
     await expect(pn.locator('#ck-go')).toBeHidden();
   });
 
-  test('[BH-model-525] 편집 중 머리 줄 ‘신청 전 풀 것 n’(막는 항목 + 물리 반영 대기, 중립 색) · ‘경고 n’ · [확정 신청] aria ‘확정 신청 — 신청 전 풀 것 n건, 모델 검증 열기’ — 편집 · 저장은 막지 않음', async () => {
-    const pn = await openCheck(mod, area);
-    const block = Number(((await pn.locator('[data-mcf="block"] .n').innerText()) || '0').trim());
+});
+
+/* ═════════════ 3-1. 머리 ‘신청 전 풀 것’ = 막음 + 물리 반영 대기 (525) ═════════════ */
+test.describe('머리 신청 전 풀 것', () => {
+  test('[BH-model-525] 막음 1(PK 없음) + 물리 반영 대기 1(연 뒤 논리 변경) — 머리 ‘신청 전 풀 것 2’(중립 색) · ‘ · 경고 n’ · [확정 신청] aria ‘확정 신청 — 신청 전 풀 것 2건(물리 반영 대기 1건 포함), 모델 검증 열기’ — 편집 · 저장은 막지 않음', async ({ browser }) => {
+    const a2 = await mkArea('G6B07 풀것');
+    const p = await newPage(browser, 'tmod');
+    const X = { ok: `e-hk-${RUN}`, np: `e-hn-${RUN}` };
+    const ex = { s: 'ex' as const, exReason: 'G6B07 시험' };
+    await seedDoc(p, a2, (d) => {
+      seedEntities(d, [
+        { id: X.ok, name: '머리', phys: 'HEAD', desc: '머리를 관리한다', attrs: [A('a-hk1', '머리번호', 'HEAD_NO', 'V', 10, { pk: true, nn: true, ...ex })] },
+        // 막음 1 — PK 없음(noPk)
+        { id: X.np, name: '꼬리', phys: 'TAIL', desc: '꼬리를 관리한다', attrs: [A('a-hn1', '꼬리값', 'TAIL_VAL', 'V', 10, ex)] },
+      ]);
+      addRelation(d, { id: `r-hk-${RUN}`, from: X.ok, to: X.np, kind: 'nonid', name: '잇다', card: '0n', opt: 'may', noFk: 'G6B07 — FK를 걸지 않음', fk: [] });
+    });
+    await openModel(p, a2);
+    await waitSaved(p);
+    // 연 뒤의 논리 변경(타입 길이) — 물리에 반영하지 않음 = 물리 반영 대기 1
+    await seedDoc(p, a2, (d) => attrsOf(d, X.ok)!.get('a-hk1')!.set('len', 20));
+    const pn = await openCheck(p, a2);
     const warn = Number(((await pn.locator('[data-mcf="warn"] .n').innerText()) || '0').trim());
-    expect(block, '막는 항목이 있는 모델').toBeGreaterThan(0);
-    // 머리 줄(목업 준수율 막대 #b-review 54 · 480줄): ‘신청 전 풀 것’ <n> · ‘ · 경고 <n>’ — 확정 신청 버튼과 별도로 보이는 글
-    await expect.soft(mod.locator('#confirm-btn')).toHaveAttribute('aria-label', `확정 신청 — 신청 전 풀 것 ${block}건, 모델 검증 열기`);
-    const bar = mod.locator('#b-review');
+    await expect(pn.locator('details[data-g="struct"] tr', { hasText: 'PK 지정 필요' }), '막음 1').toHaveCount(1);
+    await expect.soft(pn.locator('details[data-g="sync"] tr', { hasText: '머리.머리번호' }), '물리 반영 대기 1').toHaveCount(1);
+    await expect.soft(p.locator('#confirm-btn')).toHaveAttribute('aria-label', '확정 신청 — 신청 전 풀 것 2건(물리 반영 대기 1건 포함), 모델 검증 열기');
+    // 머리 줄(목업 준수율 막대 #b-review 54 · 480줄)
+    const bar = p.locator('#b-review');
     await expect(bar, '머리 줄(#b-review)').toBeVisible();
-    await expect(bar).toContainText(new RegExp(`신청 전 풀 것\\s*${block}`));
-    await expect(bar).toContainText(`경고 ${warn}`);
+    await expect(bar).toContainText(/신청 전 풀 것\s*2/);
+    await expect(bar).toContainText(`경고 ${warn - 1}`);
     expect(await bar.evaluate((e) => getComputedStyle(e).color), '중립 색(위험 빨강 아님)').not.toMatch(/rgb\(2[0-5]\d, [0-9]{1,2}, [0-9]{1,2}\)/);
-    // 편집 · 저장은 막지 않음 — 정의 하나 고쳐 저장(서버)
-    await mod.locator('#pn-check button[aria-label="닫기"]').click();
-    await selectEntity(mod, E.ord);
-    const def = mod.locator('#ent-desc');
-    await def.fill('주문 정보를 관리한다');
-    await def.blur();
-    await waitSaved(mod);
+    // 편집 · 저장은 막지 않음
+    await p.locator('#pn-check button[aria-label="닫기"]').click();
+    await selectEntity(p, X.np);
+    await p.locator('#rp').getByRole('tab', { name: '엔터티' }).click();
+    await p.locator('#ent-desc').fill('꼬리 정보를 관리한다');
+    await p.locator('#ent-desc').blur();
+    await waitSaved(p);
   });
 });
 
@@ -639,6 +755,63 @@ test.describe('엔터티 · 속성 표시', () => {
 
 /* ═════════════ 6. 모델을 열 때 만료된 보관본 정리 (511) ═════════════ */
 test.describe('보관본 만료 정리', () => {
+  /** 막음 0 모델(확정 신청 가능)을 넣고, collab을 끊은 채 정의를 고쳐 ‘브라우저에 보관됨’ 보관본을 만든다 — 연결은 다시 켠 컨텍스트 */
+  async function copyOn(browser: Browser, label: string, k: string): Promise<{ area: string; ctx: BrowserContext; ids: { p: string; c: string } }> {
+    const area = await mkArea(label);
+    const ctx = await browser.newContext({ baseURL: BASE, viewport: { width: 1600, height: 1000 } });
+    expect((await ctx.request.post('/api/v1/auth/login', { data: { id: 'tmod', password: testPassword() } })).status()).toBe(200);
+    const net = { off: false, routes: [] as Array<{ ws: WebSocketRoute; srv: WebSocketRoute }> };
+    await ctx.routeWebSocket(/\/collab/, (ws) => {
+      if (net.off) return void ws.close({ code: 1000, reason: 'g6b07 끊김' }).catch(() => undefined);
+      net.routes.push({ ws, srv: ws.connectToServer() });
+    });
+    const p = await ctx.newPage();
+    pages.push(p);
+    let ids = { p: '', c: '' };
+    await seedDoc(p, area, (d) => (ids = cleanModel(d, k)));
+    await openModel(p, area);
+    await waitSaved(p);
+    net.off = true;
+    for (const x of net.routes.splice(0)) {
+      await x.srv.close({ code: 1000, reason: 'g6b07 끊김' }).catch(() => undefined);
+      await x.ws.close({ code: 1000, reason: 'g6b07 끊김' }).catch(() => undefined);
+    }
+    await selectEntity(p, ids.p);
+    await p.locator('#rp').getByRole('tab', { name: '엔터티' }).click();
+    await p.locator('#ent-desc').fill('끊긴 채 고친 정의');
+    await p.locator('#ent-desc').blur();
+    await expect(p.locator('#savest')).toHaveText(/^브라우저에 보관됨/, { timeout: 20_000 });
+    net.off = false;
+    await p.close();
+    return { area, ctx, ids };
+  }
+
+  test('[BH-model-511] 결재 중인 버전의 보관본은 정리하지 않고 비교만 — 확정된 버전의 보관본은 30일 전이라도 열 때 정리', async ({ browser }) => {
+    const { area, ctx } = await copyOn(browser, 'G6B07 보관결재', 'RC');
+    const api = await ctx.newPage();
+    pages.push(api);
+    const s = await submitRaw(api, area, 'G6B07 보관본 결재 중');
+    expect(s.status, `확정 신청 — ${s.text.slice(0, 200)}`).toBe(201);
+    // 결재 중 — 보관본은 남고(‘보관본 있음’) 비교만: [적용] 없음 · [비교] 있음
+    const p1 = await ctx.newPage();
+    pages.push(p1);
+    await openModel(p1, area);
+    await expect(p1.locator('#savest'), '결재 중 — 보관본 남음').toContainText('보관본 있음', { timeout: 30_000 });
+    const band = p1.locator('#ban-rec');
+    await expect(band).toBeVisible({ timeout: 15_000 });
+    await expect(band).toContainText('결재 중');
+    await expect(band.getByRole('button', { name: '적용' }), '결재 중 — [적용] 없음').toHaveCount(0);
+    await expect(band.getByRole('button', { name: /비교/ })).toBeVisible();
+    // 확정(결재선 끝까지 승인) — 30일 전이지만 열면 정리
+    expect(await approveAllModel(api, s.docId!), '확정').toBe('done');
+    const p2 = await ctx.newPage();
+    pages.push(p2);
+    await openModel(p2, area);
+    await waitSaved(p2);
+    await expect(p2.locator('#savest'), '확정된 버전의 보관본은 정리').not.toContainText('보관본 있음');
+    await expect(p2.locator('#ban-rec')).toHaveCount(0);
+  });
+
   test('[BH-model-511] 모델을 열 때 이 영역의 만료된 보관본(30일 지남)을 정리 — 30일 안이면 남고(마이페이지 › 복구 사본 · ‘보관본 있음’), 30일이 지나 열면 사라짐', async ({ browser }) => {
     const name = 'G6B07 보관본';
     const area = await mkArea(name);

@@ -184,6 +184,35 @@ async function submitApi(req: APIRequestContext, area: string, why: string): Pro
   expect(r.status(), `확정 신청 API — ${await r.text()}`).toBe(201);
   return ((await r.json()) as { docId: string }).docId;
 }
+/** 확정 신청 API — 결과를 그대로(상태 · 본문) */
+async function submitRaw(req: APIRequestContext, area: string, why: string): Promise<{ status: number; text: string }> {
+  const post = async (seq: number) => {
+    const v = (await versions(req, area)).find((x) => x.state === 'edit')!;
+    return req.post(`/api/v1/areas/${area}/versions/${v.ver}/submit`, { headers: { 'idempotency-key': randomUUID() }, data: { expectedRev: v.rev, expectedSeq: seq, title: why, why } });
+  };
+  let r = await post(0);
+  if (r.status() === 409) {
+    const b = (await r.json().catch(() => ({}))) as { detail?: { frozenSeq?: number } };
+    if (typeof b.detail?.frozenSeq === 'number') r = await post(b.detail.frozenSeq);
+  }
+  return { status: r.status(), text: await r.text() };
+}
+/** 결재선 끝까지 승인(DA → 업무 검토 → 최종) — 마지막 단계 */
+async function approveAllModel(req: APIRequestContext, docId: string): Promise<string> {
+  let step = '';
+  for (let i = 0; i < 5; i++) {
+    const g = await req.get(`/api/v1/approvals/${docId}`);
+    const dd = (await g.json()) as { rev: number; step: string };
+    step = dd.step;
+    if (step === 'done') break;
+    const who = step === 'da' ? 'tda' : step === 'biz' ? 'tbiz' : 'town';
+    const api = await apiAs(BASE, who);
+    apis.push(api);
+    const r = await api.post(`/api/v1/approvals/${docId}/approve`, { headers: { 'If-Match': String(dd.rev) }, data: { why: 'G6B07 승인' } });
+    expect(r.status(), `${who} 승인(${step}) — ${await r.text()}`).toBe(200);
+  }
+  return step;
+}
 
 /* ═════════════ 1. 식별 관계 순환 (464 · 470) ═════════════ */
 test.describe('식별 관계 순환', () => {
@@ -229,6 +258,39 @@ test.describe('식별 관계 순환', () => {
     await waitSaved(mod);
     await expect.poll(() => readDoc(mod, area, (d) => (liveItems(d).entities.find((e) => e.id === E.d)?.attrs ?? []).filter((a) => a.pk).map((a) => a.phys).sort().join(',')), { timeout: 20_000 })
       .toBe(['BYUNG_NO', 'EUL_NO', 'GAP_NO', 'JUNG_NO'].join(','));
+  });
+
+  test('[BH-model-464] 순환이 없으면 식별 관계가 몇 단계든 끝까지 FK — 사슬(가 → 나 → 다, 식별) 상류 ‘가’에 PK를 더하면 중간 ‘나’와 마지막 ‘다’까지 같은 키가 PK로 내려감', async ({ browser }) => {
+    const a2 = await mkArea('G6B07 전파');
+    const p = await newPage(browser, 'tmod');
+    const X = { a: `e-ca-${RUN}`, b: `e-cb-${RUN}`, c: `e-cc-${RUN}` };
+    await seedDoc(p, a2, (d) => {
+      seedEntities(d, [
+        { id: X.a, name: '가', phys: 'GA', desc: '가를 관리한다', attrs: [A('a-g1', '가번호', 'GA_NO', 'V', 10, { pk: true, nn: true }), A('a-g2', '가구분', 'GA_DV', 'V', 2, { nn: true })] },
+        { id: X.b, name: '나', phys: 'NA', desc: '나를 관리한다', attrs: [A('a-n1', '나번호', 'NA_NO', 'V', 10, { pk: true, nn: true }), A('a-n-g1', '가번호', 'GA_NO', 'V', 10, { pk: true, nn: true })] },
+        { id: X.c, name: '다', phys: 'DA', desc: '다를 관리한다', attrs: [A('a-d1', '다번호', 'DA_NO', 'V', 10, { pk: true, nn: true }), A('a-d-n1', '나번호', 'NA_NO', 'V', 10, { pk: true, nn: true }), A('a-d-g1', '가번호', 'GA_NO', 'V', 10, { pk: true, nn: true })] },
+      ]);
+      addRelation(d, { id: `r-gn-${RUN}`, from: X.a, to: X.b, kind: 'id', name: '이루다', card: '1n', opt: 'must', fk: [{ child: 'a-n-g1', parent: 'a-g1' }] });
+      addRelation(d, { id: `r-nd-${RUN}`, from: X.b, to: X.c, kind: 'id', name: '잇다', card: '1n', opt: 'must', fk: [{ child: 'a-d-n1', parent: 'a-n1' }, { child: 'a-d-g1', parent: 'a-n-g1' }] });
+    });
+    await openModel(p, a2);
+    await selectEntity(p, X.a);
+    // 상류 ‘가’의 ‘가구분’을 PK로(행의 PK 칸 — 화면 조작)
+    await p.locator('#rp tr[data-a="a-g2"] input[aria-label$="식별자(PK)"]').click();
+    const dw = p.locator('#dw');
+    if (await dw.isVisible().catch(() => false)) await dw.locator('[data-ok]').click();
+    await waitSaved(p);
+    const pkPhys = (eid: string) => readDoc(p, a2, (d) => (liveItems(d).entities.find((e) => e.id === eid)?.attrs ?? []).filter((x) => x.pk).map((x) => x.phys).sort().join(','));
+    await expect.poll(() => pkPhys(X.b), { timeout: 20_000, message: '중간 자식 ‘나’에 GA_DV가 PK로' }).toBe('GA_DV,GA_NO,NA_NO');
+    await expect.poll(() => pkPhys(X.c), { timeout: 20_000, message: '마지막 자식 ‘다’까지 GA_DV가 PK로' }).toBe('DA_NO,GA_DV,GA_NO,NA_NO');
+    // FK 짝도 사슬대로(다의 GA_DV ← 나의 GA_DV)
+    const fkOk = await readDoc(p, a2, (d) => {
+      const it = liveItems(d);
+      const nGa = it.entities.find((e) => e.id === X.b)!.attrs.find((x) => x.phys === 'GA_DV')!.id;
+      const dGa = it.entities.find((e) => e.id === X.c)!.attrs.find((x) => x.phys === 'GA_DV')!.id;
+      return { ab: it.relations.find((r) => r.id === `r-gn-${RUN}`)!.fk.some((f) => f.child === nGa && f.parent === 'a-g2'), bc: it.relations.find((r) => r.id === `r-nd-${RUN}`)!.fk.some((f) => f.child === dGa && f.parent === nGa) };
+    });
+    expect(fkOk).toEqual({ ab: true, bc: true });
   });
 
   test('[BH-model-470] 식별 전환으로 고리를 닫음(병 → 갑 비식별 → 식별) — 바꾸지 않고 위험 토스트 ‘식별 관계가 돌아옵니다(…) — … 아무것도 바꾸지 않았습니다 — 순환하는 관계 하나를 비식별로 바꾼 뒤 다시 하세요’', async () => {
@@ -419,21 +481,59 @@ test.describe('엔터티 삭제 · 지운 항목', () => {
     await expect(mod.locator(`#cv g[data-rel="r-oh-${RUN}"]`)).toHaveCount(0);
   });
 
-  test('[BH-model-516] [완전히 지우기…] — 확인 창 ‘완전히 지우기’(저장 뒤 되살릴 수 없음 · 감사) → 그 묶음을 문서에서 없애고 감사 ‘지운 항목 완전히 지우기’', async () => {
-    await openModel(mod, area);
-    const m = await moreMenu(mod);
+});
+
+/* ═════════════ 3-1. 완전히 지우기 (516) — 자기 영역에서 묶음을 만든다 ═════════════ */
+test.describe('지운 항목 완전히 지우기', () => {
+  test('[BH-model-516] [완전히 지우기…] — 확인 창(되살릴 수 없음 · 감사) · 창이 열린 동안 저장본이 바뀌면 최신 내용을 다시 보여 주고 멈춤 → 다시 확인하면 묶음 전체(엔터티 · 관계 · 자식 FK · 보기 배치)를 문서에서 없애고 감사', async ({ browser }) => {
+    const a2 = await mkArea('G6B07 완전삭제');
+    const p = await newPage(browser, 'tmod');
+    const P = `e-wp-${RUN}`, C = `e-wc-${RUN}`, R = `r-wpc-${RUN}`;
+    await seedDoc(p, a2, (d) => {
+      seedEntities(d, [
+        { id: P, name: '원본', phys: 'ORGN', desc: '원본을 관리한다', attrs: [A('a-w1', '원본번호', 'ORGN_NO', 'V', 10, { pk: true, nn: true })] },
+        { id: C, name: '사본', phys: 'CPY', desc: '사본을 관리한다', attrs: [A('a-w2', '사본번호', 'CPY_NO', 'V', 10, { pk: true, nn: true }), A('a-w3', '원본번호', 'ORGN_NO', 'V', 10)] },
+      ]);
+      addRelation(d, { id: R, from: P, to: C, kind: 'nonid', name: '베끼다', card: '0n', opt: 'may', fk: [{ child: 'a-w3', parent: 'a-w1' }] });
+    });
+    // 화면으로 지움 — 자식 FK도 함께(같은 묶음)
+    await openModel(p, a2);
+    await selectEntity(p, P);
+    await node(p, P).focus();
+    await p.keyboard.press('Delete');
+    const del = p.getByRole('dialog').filter({ hasText: '삭제할까요?' });
+    await del.getByRole('radio', { name: /FK.*(함께 )?(지우기|삭제)/ }).check();
+    await del.getByRole('button', { name: '삭제', exact: true }).click();
+    await waitSaved(p);
+    const grpOf = () => readDoc(p, a2, (d) => (entitiesMap(d).get(P)?.get('del') as { grp?: string } | undefined)?.grp ?? null);
+    const grp = await grpOf();
+    expect(grp, '지운 묶음').toBeTruthy();
+    const m = await moreMenu(p);
     await m.getByRole('menuitem', { name: /지운 항목/ }).click();
-    const row = mod.locator('#pn-work .wk-row').filter({ hasText: '엔터티 삭제 · 산출물' });
+    const row = p.locator('#pn-work .wk-row').filter({ hasText: '원본' });
     await expect(row).toHaveCount(1);
     await row.getByRole('button', { name: /^완전히 지우기/ }).click();
-    const dlg = mod.getByRole('dialog', { name: /완전히 지우기/ });
+    const dlg = p.getByRole('dialog', { name: /완전히 지우기/ });
     await expect(dlg).toBeVisible();
     await expect(dlg).toContainText('되살릴 수 없');
+    await expect(dlg).toContainText('이전 확정본');
     await expect(dlg).toContainText('감사 로그');
-    await dlg.getByRole('button', { name: /완전히 지우기/ }).click();
-    await waitSaved(mod);
-    await expect.poll(() => readDoc(mod, area, (d) => entitiesMap(d).has(E.p))).toBe(false);
-    await expect.poll(async () => (await auditRows(mod, '지운 항목 완전히 지우기')).some((x) => x.act === '지운 항목 완전히 지우기')).toBe(true);
+    // 창이 열린 동안 동료가 저장본을 바꿈 → 누르면 최신 내용을 다시 보여 주고 멈춤(지우지 않음)
+    const peer = await newPage(browser, 'tmodin');
+    await seedDoc(peer, a2, (d) => attrsOf(d, C)!.get('a-w2')!.set('desc', '그사이 바뀐 설명'));
+    await dlg.getByRole('button', { name: /완전히 지우기/ }).last().click();
+    await expect(p.getByRole('dialog', { name: /완전히 지우기/ }), '다시 보여 주고 멈춤').toBeVisible();
+    expect(await grpOf(), '멈춘 동안은 묶음이 그대로').toBe(grp);
+    // 다시 확인 → 묶음 전체 제거
+    await p.getByRole('dialog', { name: /완전히 지우기/ }).getByRole('button', { name: /완전히 지우기/ }).last().click();
+    await waitSaved(p);
+    await expect.poll(() => readDoc(p, a2, (d) => ({
+      ent: entitiesMap(d).has(P),
+      rel: relationsMap(d).has(R),
+      fk: !!attrsOf(d, C)?.has('a-w3'),
+      pos: !!(viewsMap(d).get('all')?.get('pos') as Y.Map<unknown> | undefined)?.get(P),
+    })), { timeout: 20_000 }).toEqual({ ent: false, rel: false, fk: false, pos: false });
+    await expect.poll(async () => (await auditRows(p, '지운 항목 완전히 지우기')).some((x) => x.act === '지운 항목 완전히 지우기')).toBe(true);
   });
 });
 
@@ -464,9 +564,10 @@ test.describe('결재 중 작업본 기록 · 지운 항목', () => {
     await expect(btn).toHaveAttribute('aria-disabled', 'true');
     const why = await btn.evaluate((b) => (b.getAttribute('aria-describedby') ?? '').split(' ').map((id) => document.getElementById(id)?.textContent ?? '').join(' '));
     expect(why).toContain('결재 중에는 되돌릴 수 없습니다 — 신청을 회수한 뒤 하세요');
-    // 흐린 버튼은 눌려서 이유 토스트를 띄운다(disabled 아님 — 목업 whyNoEdit 토스트)
-    await expect(btn, '흐린 버튼은 눌림(disabled 아님)').toBeEnabled({ timeout: 2_000 });
-    await btn.click();
+    // aria-disabled 안내 패턴(장부 결정 · D-070 2): HTML disabled 속성 없이 흐리게 — 키보드로 눌러 이유 토스트(목업 whyNoEdit 2421 · 2437)
+    await expect.soft(btn, 'HTML disabled 속성 없음(aria-disabled만)').not.toHaveAttribute('disabled');
+    await btn.focus();
+    await mod.keyboard.press('Enter');
     await expect(toast(mod, '결재 중에는 되돌릴 수 없습니다 — 신청을 회수한 뒤 하세요')).toBeVisible();
     await expect(node(mod, `e-rvx-${RUN}`)).toHaveCount(0);
   });
@@ -545,8 +646,10 @@ test.describe('처음 표준화 진행 띠', () => {
     await expect(dim, '버튼이 흐리게').toBeVisible();
     const why = await dim.evaluate((x) => (x.getAttribute('aria-describedby') ?? '').split(' ').map((id) => document.getElementById(id)?.textContent ?? '').join(' '));
     expect(why).toContain('확정 결재 중이라 지금은 바꿀 수 없습니다');
-    await expect(dim, '흐린 버튼은 눌림(disabled 아님)').toBeEnabled({ timeout: 2_000 });
-    await dim.click();
+    // aria-disabled 안내 패턴: HTML disabled 없이 흐리게 — 키보드로 눌러 이유 토스트(app.js flowBand 1883 · 1895)
+    await expect.soft(dim, 'HTML disabled 속성 없음(aria-disabled만)').not.toHaveAttribute('disabled');
+    await dim.focus();
+    await p.keyboard.press('Enter');
     await expect(toast(p, '확정 결재 중이라 지금은 바꿀 수 없습니다')).toBeVisible();
   });
 
@@ -583,10 +686,14 @@ test.describe('확정 신청 문서', () => {
     await openModel(mod, area, '&check=1');
     const pn = mod.locator('#pn-check');
     await expect(pn).toBeVisible();
+    // 신청 직전 패널의 경고 수(신청 때 검사값과 대조)
+    const atWarn = Number((await pn.locator('[data-mcf="warn"] .n').innerText()).trim());
     await pn.locator('#ck-go').click();
     const cf = mod.locator('#pn-confirm');
     await expect(cf).toBeVisible();
     await expect(mod.getByRole('dialog', { name: /작업 완료/ }), '작업 완료를 묻지 않음(535)').toHaveCount(0);
+    // 신청 직전 저장본(마지막 서버 저장 리비전)
+    const saved = await readDoc(mod, area, (doc) => liveItems(doc).entities.flatMap((e) => e.attrs.map((a) => ({ e: e.id, id: a.id, name: a.name, phys: a.phys, type: a.type ?? null, len: a.len ?? null, scale: a.scale ?? null }))));
     await cf.locator('#cf-why').fill('G6B07 신청 문서 시험');
     const resP = mod.waitForResponse((r) => r.request().method() === 'POST' && /\/submit$/.test(new URL(r.url()).pathname));
     await cf.locator('#cf-go').click();
@@ -594,28 +701,53 @@ test.describe('확정 신청 문서', () => {
     expect(res.status(), `신청 — ${await res.text()}`).toBe(201);
     docId = ((await res.json()) as { docId: string }).docId;
     await expect(mod.locator('#ver')).toContainText('검토 중');
-    // 문서(결재 상세 API) — 해시 · 신청 때 검사
+    // 535 — 신청 뒤 작성 상태는 작업 완료로 침(저장된 버전 정보)
+    const vtxt = JSON.stringify((await versions(mod.request, area)).find((v) => v.ver === 1));
+    expect.soft(vtxt, '신청 뒤 저장된 작성 상태 = 작업 완료(done)').toMatch(/"(workState|work|writeState)"\s*:\s*(\{[^}]*"st(ate)?"\s*:\s*)?"done"/);
+    // 문서(결재 상세 API) — 신청 때 검사값을 그때 패널 수와 대조
     const { doc } = await getDoc(mod, docId);
     const d = doc as unknown as { snapshotHash?: string; check?: Record<string, unknown> | null };
     expect(d.snapshotHash ?? '', 'SHA-256 해시').toMatch(/^(sha256:)?[0-9a-f]{64}$/);
     const ck = d.check ?? {};
-    expect(ck, '신청 때 검사 block · warn · rulesVer').toEqual(expect.objectContaining({ block: 0, warn: expect.any(Number), rulesVer: expect.any(Number) }));
+    expect(ck, '신청 때 검사 = 그때 패널(막음 0 · 경고 n) · rulesVer').toEqual(expect.objectContaining({ block: 0, warn: atWarn, rulesVer: expect.any(Number) }));
     for (const g of ['struct', 'std', 'name', 'sync']) expect.soft(ck[g], `check.${g} = { block, warn }`).toEqual(expect.objectContaining({ block: expect.any(Number), warn: expect.any(Number) }));
-    // 사본 — 타입 · 길이 · 소수점 분리 · 엔터티 · 속성 id
-    const items = await mod.request.get(`/api/v1/approvals/${docId}/snapshot/items?limit=50`);
+    // 사본 = 마지막 저장 리비전 — 속성마다 id · 이름 · 컬럼 · 타입 · 길이 · 소수점이 저장본과 같음
+    const items = await mod.request.get(`/api/v1/approvals/${docId}/snapshot/items?limit=100`);
     expect(items.status(), `제출 사본 항목 — ${await items.text()}`).toBe(200);
-    const txt = await items.text();
-    expect(txt, '엔터티 id').toContain(ids.p);
-    expect(txt, '속성 id').toContain('a-SBp1');
-    expect(txt).toMatch(/"type"\s*:\s*"V"/);
-    expect(txt).toMatch(/"len"\s*:\s*10/);
-    expect(txt).toMatch(/"scale"\s*:/);
+    const snap = ((await items.json()) as { items: Array<Record<string, unknown>> }).items;
+    for (const a of saved) {
+      const it = snap.find((x) => x.attrId === a.id);
+      expect(it, `사본에 속성 ${a.id}`).toBeTruthy();
+      expect({ entityId: it!.entityId, attr: it!.attr, column: it!.column, type: it!.type, len: it!.len ?? null, scale: it!.scale ?? null }, `사본 ${a.id} = 저장본`).toEqual({ entityId: a.e, attr: a.name, column: a.phys, type: a.type, len: a.len, scale: a.scale });
+    }
+    expect(snap.length, '사본 속성 수 = 저장본 속성 수').toBe(saved.length);
     // 사본에 물리 모델(pm)을 함께 넣음(502)
-    expect(txt, '물리 모델 pm').toMatch(/"pm"/);
-    // 결재 상세 화면이 같은 해시
-    await mod.goto(`/approvals?doc=${docId}`);
+    expect.soft(JSON.stringify(await (await mod.request.get(`/api/v1/areas/${area}/versions/1/snapshot`)).json().catch(() => ({}))), '사본의 물리 모델 pm').toMatch(/"pm"/);
+    // 같은 사본 해시 — 결재 상세 · DDL(결재 중 사본) · 산출물(준수율)
     const h = (d.snapshotHash ?? '').replace(/^sha256:/, '');
-    await expect(mod.getByText(new RegExp(h.slice(0, 12)))).toBeVisible({ timeout: 20_000 });
+    const ddl = (await (await mod.request.get(`/api/v1/areas/${area}/ddl?basis=review`)).json()) as { basis?: { snapshotHash?: string | null } };
+    expect((ddl.basis?.snapshotHash ?? '').replace(/^sha256:/, ''), 'DDL 기준 사본 해시').toBe(h);
+    const cmp = await (await mod.request.get(`/api/v1/areas/${area}/compliance?basis=review`)).text();
+    expect(cmp, '산출물(준수율) 기준 사본 해시').toContain(h);
+    await mod.goto(`/approvals?doc=${docId}`);
+    await expect(mod.getByText(new RegExp(h.slice(0, 12))).first(), '결재 상세 화면').toBeVisible({ timeout: 20_000 });
+  });
+
+  test('[BH-model-502] 물리 반영 대기가 있는 작업본 — 신청 기준 검사에서 동기화는 막음(편집 중 경고) · 신청하지 않음', async ({ browser }) => {
+    const a2 = await mkArea('G6B07 동기화신청');
+    const p = await newPage(browser, 'tmod');
+    let ids3 = { p: '', c: '' };
+    await seedDoc(p, a2, (d) => (ids3 = cleanModel(d, 'SY')));
+    await openModel(p, a2);
+    await waitSaved(p);
+    // 연 뒤의 논리 변경(타입 길이) — 물리에 반영하지 않음 → 편집 중 경고, 신청에서는 막음
+    await seedDoc(p, a2, (d) => attrsOf(d, ids3.c)!.get('a-SYc1')!.set('len', 20));
+    await openModel(p, a2, '&check=1');
+    const pn = p.locator('#pn-check');
+    await expect(pn.locator('details[data-g="sync"] tr', { hasText: 'SY자식.SY자식번호' }), '동기화 묶음에 대기 항목(편집 중 경고)').toHaveCount(1);
+    const r = await submitRaw(p.request, a2, 'G6B07 동기화 대기 신청');
+    expect(r.status, `동기화 대기는 신청 막음 — ${r.text.slice(0, 300)}`).toBe(422);
+    expect(r.text).toMatch(/syncPend|물리에 반영 대기/);
   });
 
   test('[BH-model-468] 엔터티 · 속성은 다시 쓰이지 않는 id로 저장 · 제출 사본에 그대로 — 화면에서 새로 만든 속성도 id를 갖고, 논리명 · 물리명을 함께 바꿔도 같은 속성으로 짝지어짐', async ({ browser }) => {
@@ -639,45 +771,65 @@ test.describe('확정 신청 문서', () => {
     expect(added, '새 속성 id').toMatch(/\S{8,}/);
     // 확정 신청 → 사본에 그 id 그대로
     // 미등록 단어라 표준 예외(사유)로 — 신청 막음만 풀고 id는 그대로
-    await seedDoc(p, a2, (d) => { const a = attrsOf(d, ids2.c)!.get(added)!; a.set('desc', '비고 내용을 적는다'); a.set('s', 'ex'); a.set('exReason', 'G6B07 시험 — 표준 예외'); });
+    await seedDoc(p, a2, (d) => { const a = attrsOf(d, ids2.c)!.get(added)!; a.set('desc', '비고 내용을 적는다'); a.set('phys', 'RMK_CN'); a.set('s', 'ex'); a.set('exReason', 'G6B07 시험 — 표준 예외'); });
     const doc1 = await submitApi(p.request, a2, 'G6B07 id 1차');
     const t1 = await (await p.request.get(`/api/v1/approvals/${doc1}/snapshot/items?limit=50`)).text();
     expect(t1).toContain(added);
     expect(t1).toContain(ids2.p);
-    // 승인 → 확정본, 다음 작업 버전에서 논리명 · 물리명을 함께 바꿈 → 비교는 ‘바뀜’ 1건(삭제 + 추가 아님)
-    for (const who of ['tda', 'town']) {
-      const api = await apiAs(BASE, who);
-      apis.push(api);
-      const g = await api.get(`/api/v1/approvals/${doc1}`);
-      if (!g.ok()) continue;
-      const dd = (await g.json()) as { rev: number; step: string };
-      if (dd.step === 'done') break;
-      const r = await api.post(`/api/v1/approvals/${doc1}/approve`, { headers: { 'If-Match': String(dd.rev) }, data: { why: 'G6B07 승인' } });
-      expect([200, 403], `${who} 승인 — ${await r.text()}`).toContain(r.status());
-    }
+    // 승인 → 확정본, 다음 작업 버전에서 논리명 · 물리명을 함께 바꿈 → 비교는 같은 id 행의 ‘변경’ 1건(삭제 + 추가 아님)
+    expect(await approveAllModel(p.request, doc1), '확정').toBe('done');
     await expect.poll(async () => (await versions(p.request, a2)).some((v) => v.state === 'edit' && v.ver === 2), { timeout: 30_000, message: '다음 작업 버전 v2' }).toBe(true);
+    const oldPhys = await readDoc(p, a2, (d) => liveItems(d).entities.find((e) => e.id === ids2.c)!.attrs.find((a) => a.id === added)!.phys);
+    expect(oldPhys, '바꾸기 전 물리명').toBeTruthy();
     await seedDoc(p, a2, (d) => { const a = attrsOf(d, ids2.c)!.get(added)!; a.set('name', '비고설명'); a.set('phys', 'RMK_DESC'); });
     await openModel(p, a2);
     await waitSaved(p);
     const doc2 = await submitApi(p.request, a2, 'G6B07 id 2차');
     const ch = await (await p.request.get(`/api/v1/approvals/${doc2}/snapshot/items?changed=true&limit=50`)).json() as { items: Array<Record<string, unknown>> };
-    const mine = ch.items.filter((x) => JSON.stringify(x).includes(added));
-    expect(mine.length, '같은 속성으로 짝지어진 변경 1건').toBe(1);
-    expect(JSON.stringify(mine[0]), '삭제 + 추가가 아님').not.toMatch(/"(op|change|kind)"\s*:\s*"(add|del|delete|removed|added)"/);
+    const mine = ch.items.filter((x) => x.attrId === added);
+    expect(mine.length, '같은 id로 짝지어진 행 1건').toBe(1);
+    const row = mine[0]!;
+    const kind = Object.entries(row).find(([k, v]) => /^(op|change|changeKind|diff|kind|status)$/.test(k) && typeof v === 'string')?.[1];
+    expect(kind, `변경 종류 칸(행 ${JSON.stringify(row).slice(0, 300)})`).toMatch(/^(mod|modified|change|changed|update|updated|변경|바뀜)$/);
+    const js = JSON.stringify(row);
+    expect(js, '바꾼 뒤 이름').toContain('비고설명');
+    expect(js, '바꾼 뒤 컬럼').toContain('RMK_DESC');
+    expect(js, '바꾸기 전 이름(전 → 후)').toContain('비고내용');
+    expect(js, '바꾸기 전 컬럼(전 → 후)').toContain(oldPhys);
+    // ALTER DDL — 같은 컬럼의 이름 바꾸기(삭제 + 추가 아님)
+    const ddl = (await (await p.request.get(`/api/v1/areas/${a2}/ddl?basis=review&preset=alter`)).json()) as { sql?: string };
+    const sql = ddl.sql ?? '';
+    expect(sql, 'ALTER DDL — RENAME COLUMN').toMatch(new RegExp(`RENAME\\s+COLUMN\\s+"?${oldPhys}"?\\s+TO\\s+"?RMK_DESC"?`, 'i'));
+    expect(sql, '삭제 + 추가가 아님').not.toMatch(new RegExp(`DROP\\s+(COLUMN\\s+)?\\(?"?${oldPhys}"?`, 'i'));
   });
 });
 
 /* ═════════════ 7. 논리 변경 대기 · 물리에 반영 (500 · 501 · 508) ═════════════ */
 test.describe('논리 변경 대기 · 물리에 반영', () => {
-  let area = '';
-  let mod: Page;
   const E = { m: `e-sm-${RUN}` };
-  test.beforeAll(async ({ browser }) => {
-    test.setTimeout(180_000);
-    area = await mkArea('G6B07 물리반영');
-    mod = await newPage(browser, 'tmod');
-    await seedDoc(mod, area, (d) => seedEntities(d, [{ id: E.m, name: '계약', phys: 'CTRT', desc: '계약을 관리한다', attrs: [A('a-s1', '계약번호', 'CTRT_NO', 'V', 10, { pk: true, nn: true }), A('a-s2', '계약금액', 'CTRT_AMT', 'N', 15), A('a-s3', '계약메모', 'CTRT_MEMO', 'V', 200)] }]));
-  });
+  /** 시험마다 자기 영역 — 엔터티 하나를 넣고 열어 물리 기준을 잡은 뒤 논리 변경 셋(바꿈 · 지움 · 추가)을 직접 만든다(F-676 — 앞 시험에 기대지 않음) */
+  async function prepare(browser: Browser, label: string): Promise<{ area: string; p: Page }> {
+    const area = await mkArea(label);
+    const p = await newPage(browser, 'tmod');
+    await seedDoc(p, area, (d) => seedEntities(d, [{ id: E.m, name: '계약', phys: 'CTRT', desc: '계약을 관리한다', attrs: [A('a-s1', '계약번호', 'CTRT_NO', 'V', 10, { pk: true, nn: true }), A('a-s2', '계약금액', 'CTRT_AMT', 'N', 15), A('a-s3', '계약메모', 'CTRT_MEMO', 'V', 200)] }]));
+    await openModel(p, area);
+    await physView(p);
+    await waitSaved(p);
+    await seedDoc(p, area, (d) => {
+      const at = attrsOf(d, E.m)!;
+      at.get('a-s2')!.set('len', 20);
+      at.get('a-s3')!.set('del', { at: new Date().toISOString(), by: 'tmod', grp: `g-${RUN}` });
+      addAttr(d, E.m, A('a-s4', '계약일자', 'CTRT_DT', 'D', null));
+    });
+    return { area, p };
+  }
+  /** 작업본 DDL(미리보기) — 물리 보기와 같은 ‘마지막 반영 모델’ */
+  async function workSql(p: Page, area: string): Promise<string> {
+    const r = await p.request.get(`/api/v1/areas/${area}/ddl?basis=work`);
+    expect(r.status(), `작업본 DDL — ${(await r.text()).slice(0, 200)}`).toBe(200);
+    return ((await r.json()) as { sql: string }).sql;
+  }
+  const colRow = (p: Page, phys: string): Locator => node(p, E.m).locator('[data-a]').filter({ hasText: phys });
   /** 물리 보기로(보기 전환 Alt+2 — 목업 2196 ~ 2203) */
   async function physView(p: Page): Promise<void> {
     await p.locator('#cv').focus();
@@ -685,45 +837,56 @@ test.describe('논리 변경 대기 · 물리에 반영', () => {
   }
   const ban = (p: Page): Locator => p.locator('.cv-banner').getByText(/논리 변경 \d+건 대기/).locator('xpath=ancestor::*[contains(@class,"banner")][1]');
 
-  test('[BH-model-508][BH-model-501] 물리에 반영하지 않은 논리 변경 — 물리 보기는 마지막 반영 모델(바꾼 컬럼은 반영 전 값 · 지운 컬럼은 ‘삭제 대기’ · 새 컬럼 없음) · [변경 보기] → 모델 검증 ‘논리 · 물리 동기화’ 제목에 초점 · ‘물리에 반영 대기 n건’', async () => {
-    await openModel(mod, area);
-    await physView(mod);
-    await waitSaved(mod);
-    // 논리 변경 셋 — 바꿈(계약금액 길이) · 지움(계약메모) · 추가(계약일자)
-    await seedDoc(mod, area, (d) => {
-      const at = attrsOf(d, E.m)!;
-      at.get('a-s2')!.set('len', 20);
-      at.get('a-s3')!.set('del', { at: new Date().toISOString(), by: 'tmod', grp: `g-${RUN}` });
-    });
-    await expect(ban(mod)).toBeVisible({ timeout: 20_000 });
-    await expect(ban(mod)).toContainText(/논리 변경 \d+건 대기/);
+  test('[BH-model-508][BH-model-501] 물리에 반영하지 않은 논리 변경(바꿈 · 지움 · 추가) — 물리 보기 · 작업본 DDL은 마지막 반영 모델(바꾼 컬럼 반영 전 값 · 지운 컬럼 ‘삭제 대기’ · 추가 컬럼 없음) · [변경 보기] → 동기화 묶음 제목(summary)에 초점 · ‘물리에 반영 대기 n건’', async ({ browser }) => {
+    const { area, p } = await prepare(browser, 'G6B07 물리대기');
+    await expect(ban(p)).toBeVisible({ timeout: 20_000 });
+    await expect(ban(p)).toContainText('논리 변경 3건 대기');
     // 508 — 물리 보기 상자
-    const n = node(mod, E.m);
-    await expect(n.getByText('CTRT_AMT').locator('xpath=ancestor::*[@data-a][1]'), '바꾼 컬럼은 반영 전 값').toContainText('15');
-    await expect(n.getByText('CTRT_MEMO').locator('xpath=ancestor::*[@data-a][1]'), '지운 컬럼은 ‘삭제 대기’').toContainText('삭제 대기');
+    await expect(colRow(p, 'CTRT_AMT'), '바꾼 컬럼은 반영 전 값(15)').toContainText('15');
+    await expect(colRow(p, 'CTRT_AMT')).not.toContainText('20');
+    await expect(colRow(p, 'CTRT_MEMO'), '지운 컬럼은 ‘삭제 대기’').toContainText('삭제 대기');
+    await expect(colRow(p, 'CTRT_DT'), '추가한 컬럼은 아직 없음').toHaveCount(0);
+    // 작업본 DDL도 같은 함수(반영 전 값)
+    const sql = await workSql(p, area);
+    expect(sql).toMatch(/CTRT_AMT\s+NUMBER\(15\)/);
+    expect(sql).toContain('CTRT_MEMO');
+    expect(sql).not.toContain('CTRT_DT');
     // 501 — [변경 보기]
-    await ban(mod).getByRole('button', { name: '변경 보기' }).click();
-    const pn = mod.locator('#pn-check');
+    await ban(p).getByRole('button', { name: '변경 보기' }).click();
+    const pn = p.locator('#pn-check');
     await expect(pn).toBeVisible();
     const sync = pn.locator('details[data-g="sync"]');
-    await expect(sync).toContainText('신청 때');
-    await expect(sync).toContainText(/물리에 반영 대기 \d+건/);
+    await expect(sync.locator('summary')).toContainText('신청 때');
+    await expect(sync).toContainText('물리에 반영 대기 3건');
     await expect(sync).toContainText('물리 보기 · 작업본 DDL은 마지막 [물리에 반영] 모델입니다');
     await expect(sync.locator('tr', { hasText: '계약.계약금액' })).toContainText('물리에 반영 대기');
-    expect(await mod.evaluate(() => document.activeElement?.closest('details')?.getAttribute('data-g') ?? document.activeElement?.textContent ?? ''), '‘논리 · 물리 동기화’ 묶음 제목에 초점').toMatch(/sync|논리 · 물리 동기화/);
+    await expect(pn.locator('.banner', { hasText: '게이트 A' }), '게이트 A 안내 없이').toHaveCount(0);
+    expect(await p.evaluate(() => { const a = document.activeElement; return a?.tagName === 'SUMMARY' && a.closest('details')?.getAttribute('data-g') === 'sync'; }), '초점 = 동기화 묶음 제목(summary)').toBe(true);
   });
 
-  test('[BH-model-500] [물리에 반영] — 물리 모델을 지금 논리로 맞추고 띠가 사라짐 · 토스트 ‘논리 변경 n건을 물리에 반영했습니다 — 물리 보기 · DDL이 지금 논리 모델과 같습니다’ + [실행 취소](되돌리면 다시 대기)', async () => {
-    await openModel(mod, area);
-    await physView(mod);
-    await expect(ban(mod)).toBeVisible({ timeout: 20_000 });
-    await ban(mod).getByRole('button', { name: '물리에 반영' }).click();
-    const t = toast(mod, /논리 변경 \d+건을 물리에 반영했습니다 — 물리 보기 · DDL이 지금 논리 모델과 같습니다/);
+  test('[BH-model-500] [물리에 반영] — 물리 보기 · 작업본 DDL이 지금 논리로(바꿈 · 지움 · 추가 모두) · 띠 사라짐 · 토스트 ‘논리 변경 3건을 물리에 반영했습니다 — 물리 보기 · DDL이 지금 논리 모델과 같습니다’ · [실행 취소] → 반영 전으로 · 다시 대기', async ({ browser }) => {
+    const { area, p } = await prepare(browser, 'G6B07 물리반영');
+    await expect(ban(p)).toBeVisible({ timeout: 20_000 });
+    await ban(p).getByRole('button', { name: '물리에 반영' }).click();
+    const t = toast(p, '논리 변경 3건을 물리에 반영했습니다 — 물리 보기 · DDL이 지금 논리 모델과 같습니다');
     await expect(t).toBeVisible();
-    await expect(ban(mod)).toHaveCount(0);
-    await expect(node(mod, E.m).getByText('CTRT_MEMO'), '지운 컬럼이 물리에서도 빠짐').toHaveCount(0);
+    await expect(ban(p)).toHaveCount(0);
+    // 반영 뒤 — 물리 보기 · 작업본 DDL = 지금 논리
+    await expect(colRow(p, 'CTRT_AMT')).toContainText('20');
+    await expect(colRow(p, 'CTRT_MEMO'), '지운 컬럼이 빠짐').toHaveCount(0);
+    await expect(colRow(p, 'CTRT_DT'), '추가 컬럼이 생김').toHaveCount(1);
+    let sql = await workSql(p, area);
+    expect(sql).toMatch(/CTRT_AMT\s+NUMBER\(20\)/);
+    expect(sql).not.toContain('CTRT_MEMO');
+    expect(sql).toContain('CTRT_DT');
+    // 실행 취소 — 반영 전으로 · 다시 대기
     await t.getByRole('button', { name: '실행 취소' }).click();
-    await expect(ban(mod), '되돌리면 다시 대기').toBeVisible();
+    await expect(ban(p), '되돌리면 다시 대기').toBeVisible();
+    await expect(colRow(p, 'CTRT_AMT')).toContainText('15');
+    await expect(colRow(p, 'CTRT_DT')).toHaveCount(0);
+    sql = await workSql(p, area);
+    expect(sql).toMatch(/CTRT_AMT\s+NUMBER\(15\)/);
+    expect(sql).not.toContain('CTRT_DT');
   });
 });
 
@@ -775,27 +938,29 @@ test.describe('가져오기 취소', () => {
     await expect(da.getByText(/엔터티 2개가 남아 있습니다/), '조회 전용은 띠 없음').toHaveCount(0);
   });
 
-  test('[BH-model-518] [가져오기 취소] 창 — 가져온 그대로 줄 기본 고름 · 첫 클릭 ‘한 번 더 눌러 가져오기 취소’ · 두 번째에 고른 것만 지운 항목으로 · 서버 확인 뒤 감사 ‘모델 엑셀 가져오기 취소’ · 성공 토스트', async () => {
+  test('[BH-model-518] [가져오기 취소] 창 — 가져온 그대로 줄은 기본 고름 · 가져온 뒤 고친 줄은 기본 남김 · 첫 클릭 ‘한 번 더 눌러 가져오기 취소’ · 두 번째에 고른 id만 지운 항목으로(나머지 유지) · 감사 ‘모델 엑셀 가져오기 취소’', async () => {
+    // 가져온 엔터티 둘 — 사원(EMP)은 가져온 뒤 고침
+    const ids = await readDoc(mod, area, (d) => Object.fromEntries(liveItems(d).entities.map((e) => [e.phys.endsWith('_EMP') ? 'emp' : 'dept', e.id]))) as { emp: string; dept: string };
+    expect(ids.emp && ids.dept, '가져온 엔터티 둘').toBeTruthy();
+    await seedDoc(mod, area, (d) => entitiesMap(d).get(ids.emp)!.set('desc', '가져온 뒤 고친 사원 정의'));
     await openModel(mod, area);
     const m = await moreMenu(mod);
     await m.getByRole('menuitem', { name: /^가져오기 취소/ }).click();
     const dlg = mod.getByRole('dialog', { name: /가져오기 취소/ });
     await expect(dlg).toBeVisible();
-    const boxes = dlg.getByRole('checkbox');
-    await expect(boxes).toHaveCount(2);
-    for (const i of [0, 1]) await expect(boxes.nth(i), '가져온 그대로 — 기본 고름').toBeChecked();
-    await expect(dlg).toContainText('가져온 그대로');
-    const go = dlg.getByRole('button', { name: /가져오기 취소/ }).last();
-    await go.click();
+    const rowOf = (name: string) => dlg.locator('label, tr, li').filter({ hasText: name }).filter({ has: mod.getByRole('checkbox') }).first();
+    await expect(rowOf('부서').getByRole('checkbox'), '가져온 그대로 — 기본 고름').toBeChecked();
+    await expect(rowOf('사원'), '가져온 뒤 고침 표시').toContainText('가져온 뒤 고침');
+    await expect(rowOf('사원').getByRole('checkbox'), '가져온 뒤 고침 — 기본 남김').not.toBeChecked();
+    await dlg.getByRole('button', { name: /가져오기 취소/ }).last().click();
     await expect(dlg.getByRole('button', { name: '한 번 더 눌러 가져오기 취소' })).toBeVisible();
-    expect((await liveCount()), '첫 클릭에는 아무것도 지우지 않음').toBe(2);
+    expect(await liveIds(), '첫 클릭에는 아무것도 지우지 않음').toEqual([ids.dept, ids.emp].sort());
     await dlg.getByRole('button', { name: '한 번 더 눌러 가져오기 취소' }).click();
     await expect(toast(mod, /가져오기 취소/)).toBeVisible({ timeout: 20_000 });
-    await expect.poll(liveCount, { timeout: 20_000 }).toBe(0);
+    await expect.poll(liveIds, { timeout: 20_000, message: '고른 부서만 지움 · 사원 유지' }).toEqual([ids.emp]);
+    expect(await readDoc(mod, area, (d) => ({ dept: !!entitiesMap(d).get(ids.dept)?.get('del'), emp: !!entitiesMap(d).get(ids.emp)?.get('del') })), '지운 항목으로(맵에 남고 지움 표시)').toEqual({ dept: true, emp: false });
     await expect.poll(async () => (await auditRows(mod, '모델 엑셀 가져오기 취소')).some((x) => x.act === '모델 엑셀 가져오기 취소')).toBe(true);
-    // 지운 항목으로 감(문서 통째 교체 없음 — 맵에 남고 지움 표시)
-    expect(await readDoc(mod, area, (d) => [...entitiesMap(d).values()].filter((e) => e.get('del')).length)).toBe(2);
-    async function liveCount(): Promise<number> { return readDoc(mod, area, (d) => liveItems(d).entities.length); }
+    async function liveIds(): Promise<string[]> { return readDoc(mod, area, (d) => liveItems(d).entities.map((e) => e.id).sort()); }
   });
 });
 
@@ -821,6 +986,9 @@ test.describe('시점 비교 · 전체 되돌리기', () => {
     // 동료가 엔터티 하나를 더함
     await seedDoc(peer, area, (d) => seedEntities(d, [{ id: `e-rb2-${RUN}`, name: '동료추가', phys: 'PEER', desc: '동료 추가를 관리한다', attrs: [A('a-rb2', '동료번호', 'PEER_NO', 'V', 10, { pk: true, nn: true })] }]));
     await expect(node(mod, `e-rb2-${RUN}`)).toBeVisible({ timeout: 20_000 });
+    // 동료는 이 모델을 연 채로 있음(공동 편집자)
+    await openModel(peer, area);
+    await expect(node(peer, `e-rb2-${RUN}`)).toBeVisible({ timeout: 20_000 });
     await cps.last().getByRole('button', { name: /비교/ }).click();
     const all = mod.locator('#cp-all');
     await expect(all).toBeVisible();
@@ -836,6 +1004,10 @@ test.describe('시점 비교 · 전체 되돌리기', () => {
     await c2.getByRole('button').last().click();
     await expect(toast(mod, /전체 되돌리기/)).toBeVisible({ timeout: 20_000 });
     await expect(node(mod, `e-rb2-${RUN}`), '남이 바꾼 항목까지 되돌림').toHaveCount(0);
+    // 이미 접속한 동료 세션 — 알림 ‘<모델> v1 — 작업본 전체 되돌리기’ · 되돌린 상태
+    await expect(toast(peer, `G6B07 전체되돌리기 ${RUN} v1 — 작업본 전체 되돌리기`), '공동 편집자 알림').toBeVisible({ timeout: 20_000 });
+    await expect(node(peer, `e-rb2-${RUN}`), '동료 화면도 되돌린 상태').toHaveCount(0);
+    await expect(node(peer, `e-rb-${RUN}`)).toBeVisible();
     await expect.poll(async () => (await auditRows(mod, '작업본 전체 되돌리기')).some((x) => x.act === '작업본 전체 되돌리기')).toBe(true);
   });
 });
@@ -870,7 +1042,13 @@ test.describe('사전에서 삭제된 용어', () => {
       });
     }
     const docId = await submitApi(mod.request, aSnap, 'G6B07 끊김 사본');
-    // 용어 폐기(사전 신청 → 결재선 끝까지 승인)
+    // 삭제 전 — 사본의 그 속성 전체 · 작업 버전 준수율(미준수 수)
+    const snapItem = async () => ((await (await mod.request.get(`/api/v1/approvals/${docId}/snapshot/items?limit=100`)).json()) as { items: Array<Record<string, unknown>> }).items.find((x) => x.attrId === 'a-term-s');
+    const before = await snapItem();
+    expect(before, '사본에 그 속성').toBeTruthy();
+    const comp = async () => (await (await mod.request.get(`/api/v1/areas/${aWork}/compliance?basis=work`)).json()) as { bad: number; gone: number; tot: number };
+    const c0 = await comp();
+    // 용어 삭제(사전 신청 → 결재선 끝까지 승인)
     await approveAll(await dictReq('G6B07 용어 삭제', [{ key: 'k1', kind: 'term', op: 'delete', name: t.name, abbr: t.abbr, itemId: t.id, itemVer: t.ver }]));
     async function dictReq(title: string, items: Array<Record<string, unknown>>): Promise<{ id: string; rev: number; step: string }> {
       const req = await mod.request.post('/api/v1/approvals', {
@@ -895,21 +1073,33 @@ test.describe('사전에서 삭제된 용어', () => {
     // 536 — 작업 버전
     await openModel(mod, aWork);
     const row = node(mod, 'e-GWc-' + RUN).locator('[data-a="a-term-w"]');
-    await expect(row).toContainText('연결 끊김', { timeout: 30_000 });
-    await expect(row.locator('[title]').filter({ hasText: '연결 끊김' }).first()).toHaveAttribute('title', '표준 연결 끊김(재검토) — 사전에서 삭제된 용어');
+    // 화면 표시는 soft — 실패로 남기고 아래 집계 · 신청 막음까지 본다
+    await expect.soft(row, '속성 행 ‘연결 끊김’').toContainText('연결 끊김', { timeout: 30_000 });
+    await expect.soft(row.locator('[title="표준 연결 끊김(재검토) — 사전에서 삭제된 용어"]'), '툴팁').toHaveCount(1);
     await selectEntity(mod, 'e-GWc-' + RUN);
     await mod.locator('#rp tr[data-a="a-term-w"]').click();
-    await expect(mod.locator('.ag-det')).toContainText('표준 맞추기에서 다른 용어로 다시 연결하거나 예외로 둡니다');
+    await expect.soft(mod.locator('.ag-det'), '상세 설명').toContainText('표준 맞추기에서 다른 용어로 다시 연결하거나 예외로 둡니다');
+    // 준수율 · 미준수에 미준수로 셈(삭제 전보다 1 늘어남)
+    await expect.configure({ soft: true }).poll(async () => (await comp()).bad, { timeout: 30_000, message: '미준수 +1' }).toBe(c0.bad + 1);
+    // 모델 검증 막음 + 확정 신청 막힘
     await openModel(mod, aWork, '&check=1');
-    const blk = mod.locator('#pn-check details[data-g="std"] tr', { hasText: '표준 연결 끊김' });
+    const pn = mod.locator('#pn-check');
+    const blk = pn.locator('details[data-g="std"] tr', { hasText: '표준 연결 끊김' });
     await expect(blk).toHaveCount(1);
-    // 537 — 결재 중 사본(신청 때 사본은 바뀌지 않고 ‘당시 표준 · 지금 삭제됨’)
+    await pn.locator('[data-mcf="block"]').click();
+    await expect(blk, '막음 등급').toHaveCount(1);
+    const sr = await submitRaw(mod.request, aWork, 'G6B07 끊김 신청');
+    expect(sr.status, `확정 신청 막힘 — ${sr.text.slice(0, 200)}`).toBe(422);
+    expect(sr.text).toMatch(/attrGone|표준 연결 끊김/);
+    // 537 — 결재 중 사본: 그 속성 전체가 삭제 전과 같고 ‘당시 표준 · 지금 삭제됨’ 표시 · 상세도 같은 설명
+    expect(await snapItem(), '사본의 그 속성은 바뀌지 않음(전체 비교)').toEqual(before);
     await openModel(mod, aSnap);
     const r2 = mod.locator('[data-a="a-term-s"]');
     await expect(r2).toContainText('당시 표준 · 지금 삭제됨', { timeout: 30_000 });
     await expect(r2).toContainText(t.name);
-    const items = await (await mod.request.get(`/api/v1/approvals/${docId}/snapshot/items?q=${encodeURIComponent(t.name)}`)).text();
-    expect(items, '사본은 바뀌지 않음(용어 연결 그대로)').toContain(t.id);
+    await selectEntity(mod, 'e-GSc-' + RUN);
+    await mod.locator('#rp tr[data-a="a-term-s"]').click();
+    await expect(mod.locator('.ag-det'), '상세도 같은 설명').toContainText('당시 표준 · 지금 삭제됨');
   });
   const addAttrTo = (d: Y.Doc, eid: string, a: AttrInput): void => void addAttr(d, eid, a);
 });
