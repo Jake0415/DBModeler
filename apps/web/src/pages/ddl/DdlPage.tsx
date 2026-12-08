@@ -54,6 +54,7 @@ export class OutputsError extends Error {
 }
 
 const STALE = '새 미리보기를 받는 중';
+const FAILED = '새 미리보기를 받지 못했습니다 — 다시 시도하세요';
 
 const SCOPE_CHIP: Array<[string, DdlScope]> = [
   ['all', 'area'],
@@ -134,7 +135,9 @@ function DdlScreen({ areaId }: { areaId: string }) {
   const view = shown?.view;
   /** 옵션을 바꾼 뒤 새 응답을 기다리는 동안 — 보이는 것은 이전 조건(또는 캐시)의 미리보기 · 점검 */
   // 캐시 적중(A → B → A)이어도 그 조건의 새 응답이 끝날 때까지 막는다(TP2703-R1-01) — 다시 읽는 중에는 보이는 결과를 믿지 않는다
-  const stale = !!shown && (ddlQ.isPlaceholderData || ddlQ.isFetching);
+  // 새 응답이 실패해도(캐시 A → 새 A 500) 보이는 것은 이전 결과 — 다시 읽기에 성공할 때까지 막는다(F-446 ①)
+  const stale = !!shown && (ddlQ.isPlaceholderData || ddlQ.isFetching || ddlQ.isError);
+  const staleWhy = ddlQ.isError ? FAILED : STALE;
 
   useEffect(() => {
     if (hidden && hiddenTold.current !== loc.search) {
@@ -177,7 +180,7 @@ function DdlScreen({ areaId }: { areaId: string }) {
   const gb = gate && view ? gbBannerOf(gate, view.basis.kind) : null;
   const hasPick = !!view?.tables;
   const chipLabel = (k: string) => (k === 'all' ? `업무 영역 전체 (${areaCount.data ?? 0})` : k === 'pick' ? `선택한 테이블 (${picked.length})` : `시스템 전체 (${sysCount.data ?? 0}) · 조회`);
-  const dlTitle = why || (stale ? STALE : blocked ? '차단 항목을 고쳐야 내려받을 수 있습니다' : '');
+  const dlTitle = why || (stale ? staleWhy : blocked ? '차단 항목을 고쳐야 내려받을 수 있습니다' : '');
   const copyDim = blocked || !lines.length || stale;
 
   const onBasis = (v: string) => {
@@ -392,7 +395,7 @@ function DdlScreen({ areaId }: { areaId: string }) {
             <div className="caption muted u-mt-8">문법 오류는 차단, 표준 위반은 경고 + 예외 사유로 진행합니다.</div>
           </div>
           <div className="rp-foot">
-            <button className="btn" id="copy" type="button" aria-disabled={copyDim || undefined} title={stale ? STALE : blocked ? '차단 항목을 고쳐야 복사할 수 있습니다' : undefined} onClick={() => void onCopy()}>
+            <button className="btn" id="copy" type="button" aria-disabled={copyDim || undefined} title={stale ? staleWhy : blocked ? '차단 항목을 고쳐야 복사할 수 있습니다' : undefined} onClick={() => void onCopy()}>
               복사
             </button>
             <span className="grow" />

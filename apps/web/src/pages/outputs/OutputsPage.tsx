@@ -64,7 +64,8 @@ function OutputsScreen({ areaId }: { areaId: string }) {
       return r.data;
     },
   });
-  const verified = snap && deniedSnap !== snap && snapQ.data ? snap : null;
+  // 재확인이 실패하면(5xx · 네트워크) 캐시된 허용을 믿지 않는다 — 확정본으로, [다시 시도] 성공 뒤 다시 사본(F-446 ③)
+  const verified = snap && deniedSnap !== snap && snapQ.data && !snapQ.isError ? snap : null;
   const verOpts = useMemo(() => verOptionsOf(area!.version, verified), [area, verified]);
   const [card, setCard] = useState<CardKey>(() => cardKeyOf(qp.get('k')));
   const [ver, setVer] = useState<string>(() => verOptionsOf(area!.version, null)[0]?.[0] ?? '');
@@ -79,9 +80,11 @@ function OutputsScreen({ areaId }: { areaId: string }) {
     if (verified && pickedSnap !== verified) {
       setPickedSnap(verified);
       setVer(`snap:${verified}`);
-    } else if (ver.startsWith('snap:') && ver.slice(5) !== verified) {
-      setVer(verOptionsOf(area!.version, null)[0]?.[0] ?? '');
+      return;
     }
+    // 확인된 사본이 없어지면(주소가 바뀜 · 확인 실패) 고른 기록도 지운다 — 같은 사본으로 돌아오면 다시 고른다(F-446 ②)
+    if (!verified && pickedSnap !== null) setPickedSnap(null);
+    if (ver.startsWith('snap:') && ver.slice(5) !== verified) setVer(verOptionsOf(area!.version, null)[0]?.[0] ?? '');
   }, [verified, pickedSnap, ver, area]);
 
   const isSnap = ver.startsWith('snap:') && ver.slice(5) === verified;
