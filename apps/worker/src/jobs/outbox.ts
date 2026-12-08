@@ -44,7 +44,7 @@ export interface OutboxEvent {
 export type OutboxHandler = (e: OutboxEvent, ctx: { signal?: AbortSignal }) => Promise<void>;
 export type OutboxHandlers = Partial<Record<(typeof OUTBOX_LIMITS.topics)[number], OutboxHandler>>;
 
-/** 제품 topic 처리기 — W1은 없다(알림 = notify 모듈 · 투영 = T-P2-502가 자리에 더한다) */
+/** 제품 topic 처리기 기본값 — 비어 있다. 제품 등록표(jobs/index.ts)가 intake.read(T-P2-302) · dict.applied(T-P2-502 판정 훑기 깨우기)를 넘긴다 */
 export const PRODUCTION_OUTBOX_HANDLERS: OutboxHandlers = Object.freeze({});
 
 export interface DispatchResult {

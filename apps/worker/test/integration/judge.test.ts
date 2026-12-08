@@ -1,0 +1,432 @@
+// 통합(T4) — T-P2-502 판정 투영 worker(설계 §13.3). Testcontainers 0000 ~ 0013 + 앱 계정(neodb_app)으로 훑기(judge.scan) · 짓기(judge.build)를 돌린다.
+// 훑기가 넣는 짓기는 시험 보내기가 그 자리에서 실행한다(pg-boss 없이 같은 함수). 깨우기(LISTEN neodb_judge_wake)는 실제 런타임 · pg-boss로 확인한다.
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { migrate } from 'drizzle-orm/node-postgres/migrator';
+import { fileURLToPath } from 'node:url';
+import pg from 'pg';
+import * as Y from 'yjs';
+import { appendYdocUpdates, createDb, markJudgeHead, readJudgeGens, type Db } from '@neodb/db';
+import { JUDGE_RULES_VER } from '@neodb/domain';
+import { addEntity, attrsOf, createDoc, toSnapshot, type AttrInput } from '@neodb/model-doc';
+import { startRolePg, type RolePg } from '../../../api/test/integration/pg.js';
+import { randomUUID } from 'node:crypto';
+import { ensureArea, hashOf } from '../../../../packages/db/test/integration/snapshot-fixture.js';
+import { computeJudge, createJudgeBuildJob, JUDGE_BUILD, JUDGE_ERRORS, judgeBuildKey, readJudge, runJudgeBuild, writeJudge, type JudgeBuildData, type JudgeWriteOutcome } from '../../src/judge/build.js';
+import { createJudgeScanJob, JUDGE_WAKE_CHANNEL, planScan, runJudgeScan } from '../../src/judge/scan.js';
+import { startJudgeWake, type JudgeWake } from '../../src/judge/wake.js';
+import { createRegistry, type JobDefinition, type JobSender } from '../../src/jobs/registry.js';
+import { installWorkerSchema } from '../../src/install.js';
+import { createWorker } from '../../src/runtime.js';
+import { createLogger } from '../../src/log.js';
+
+const root = fileURLToPath(new URL('../../../../', import.meta.url));
+let rpg: RolePg;
+let owner: { db: Db; pool: pg.Pool };
+let app: { db: Db; pool: pg.Pool };
+const lines: string[] = [];
+const log = createLogger({ write: (s: string) => { lines.push(s); return true; } });
+const until = async (cond: () => Promise<boolean>, ms = 15_000) => {
+  const end = Date.now() + ms;
+  while (!(await cond())) {
+    if (Date.now() > end) throw new Error('기다리던 조건이 시간 안에 오지 않았습니다');
+    await new Promise((r) => setTimeout(r, 100));
+  }
+};
+
+beforeAll(async () => {
+  rpg = await startRolePg();
+  owner = createDb(rpg.uri('neodb_owner'), 2);
+  await migrate(owner.db, { migrationsFolder: `${root}packages/db/migrations` });
+  app = createDb(rpg.uri('neodb_app'), 8);
+}, 300_000);
+afterAll(async () => {
+  await Promise.all([owner?.pool.end(), app?.pool.end()]);
+  await rpg?.container.stop();
+});
+
+// ---------- 도우미 ----------
+const deps = () => ({ db: app.db, log });
+/** 훑기 한 번 — 넣은 짓기를 바로 실행하고 결과를 영역 · 버전별로 모은다(실패는 훑기가 로그로 남긴다 — pg-boss 재시도 자리) */
+async function scan() {
+  const builds = new Map<string, { asked: JudgeBuildData['mode']; out: JudgeWriteOutcome | null }>();
+  const res = await runJudgeScan({
+    db: app.db, log,
+    sendBuild: async (d) => {
+      const rec = { asked: d.mode, out: null as JudgeWriteOutcome | null };
+      builds.set(judgeBuildKey(d), rec);
+      rec.out = await runJudgeBuild(deps(), d);
+      return 'job';
+    },
+  });
+  return { res, builds, of: (area: string, ver = 1) => builds.get(`${area}:${ver}`) };
+}
+const q = async <T extends pg.QueryResultRow>(text: string, values: unknown[] = []) => (await app.pool.query<T>(text, values)).rows;
+const head = async (area: string, ver = 1) => (await q<{ state: string; src_kind: string; src_seq: string | null; snap_hash: string | null; dict_gen: string; type_gen: string; policy_gen: string; rules_ver: number; counts: Record<string, number>; error_code: string | null }>(
+  'select * from model.judge_heads where area_id = $1 and ver = $2', [area, ver]))[0];
+const attrRows = async (area: string) => Object.fromEntries((await q<{ item_id: string; code: string; st: string; dict_gen: string; type_gen: string; policy_gen: string; term_id: string | null; domain_id: string | null }>(
+  'select item_id, code, st, dict_gen, type_gen, policy_gen, term_id, domain_id from model.attr_idx where area_id = $1 order by item_id', [area])).map((r) => [r.item_id, r]));
+const count = async (table: string, area: string) => Number((await q<{ n: string }>(`select count(*) n from model.${table} where area_id = $1`, [area]))[0]!.n);
+const gens = () => readJudgeGens(app.db);
+const word = (id: string, name: string, abbr = 'X') => app.pool.query("insert into dict.words (id, src, name, abbr, chosung) values ($1, 'org', $2, $3, 'ㄱ')", [id, name, abbr]);
+
+/** 작업본 문서 — 저장할 때마다 바뀐 부분을 ydoc_updates 한 줄(다음 순번)로 */
+class Work {
+  doc: Y.Doc;
+  seq = 0;
+  private vec = new Uint8Array([0]);
+  constructor(readonly areaId: string, system: string, readonly ver = 1) { this.doc = createDoc({ systemCode: system, area: areaId, ver }); }
+  entity(id: string, name: string, phys: string, attrs: AttrInput[], extra: { ref?: { area: string; id: string } } = {}) { addEntity(this.doc, { id, name, phys, attrs, ...extra }); return this; }
+  dropAttr(entityId: string, attrId: string) { attrsOf(this.doc, entityId)!.get(attrId)!.set('del', { at: '2026-12-08T00:00:00Z', by: 'tmod', grp: `g-${attrId}` }); return this; }
+  async save() {
+    const up = Y.encodeStateAsUpdate(this.doc, this.vec);
+    this.vec = Y.encodeStateVector(this.doc);
+    this.seq += 1;
+    await appendYdocUpdates(app.db, [{ areaId: this.areaId, ver: this.ver, seq: this.seq, update: Buffer.from(up) }]);
+    return this;
+  }
+}
+const at = (id: string, name: string, phys = '', o: Partial<AttrInput> = {}): AttrInput => ({ id, name, phys, type: 'V', len: 20, ...o });
+
+// ---------- 사례 ----------
+describe('[ARCH-13.3] 판정 투영 worker', () => {
+  it('[ARCH-13.3] 모델 저장(ydoc_updates) 뒤 훑기 — 머리 fresh · 투영 행 = 살아 있는 항목 · counts = 판정 수 · 역참조', async () => {
+    await word('W-A1', '고객', 'CUST'); await word('W-A2', '번호', 'NO'); await word('W-A3', '이름', 'NM');
+    await app.pool.query("insert into dict.domains (id, src, name, chosung, data_type) values ('D-A1', 'org', '번호N10', 'ㅂ', 'NUMERIC')");
+    await app.pool.query("insert into dict.terms (id, src, name, abbr, chosung, domain_id) values ('T-A1', 'org', '고객번호', 'CUST_NO', 'ㄱ', 'D-A1')");
+    const a = await ensureArea(app.pool, { system: 'JA' });
+    const w = await new Work(a, 'JA')
+      .entity('e1', '고객', 'TB_CUST', [at('a1', '고객번호', 'CUST_NO'), at('a2', '고객이름', 'CUST_NM'), at('a3', '모름칸', 'UNK'), at('a4', '지울칸', 'DEL')])
+      .entity('e2', '주문', '', [at('a5', '주문번호')])
+      .entity('r1', '참조표', 'TB_REF', [at('ra', '참조칸')], { ref: { area: 'x', id: 'y' } })
+      .dropAttr('e1', 'a4')
+      .save();
+    const s = await scan();
+    expect(s.of(a)).toMatchObject({ asked: 'full', out: { mode: 'full', headMoved: true, written: 6 } });
+    const h = (await head(a))!;
+    expect([h.state, h.src_kind, Number(h.src_seq), h.rules_ver]).toEqual(['fresh', 'work', w.seq, JUDGE_RULES_VER]);
+    const g = await gens();
+    expect([Number(h.dict_gen), Number(h.type_gen), Number(h.policy_gen)]).toEqual([g.dict, g.type, g.policy]);
+    // 살아 있는 속성 4(a4 지움 · 참조 엔터티 속성 제외) · 엔터티 2(참조 제외)
+    const rows = await attrRows(a);
+    expect(Object.keys(rows)).toEqual(['a1', 'a2', 'a3', 'a5']);
+    expect(await count('entity_idx', a)).toBe(2);
+    expect([rows.a1!.code, rows.a1!.term_id, rows.a1!.domain_id]).toEqual(['T-HAVE', 'T-A1', 'D-A1']);
+    expect([rows.a2!.code, rows.a3!.code]).toEqual(['T-COMB', 'W-UNREG']);
+    // counts — 판정 행 5(속성 4 + 테이블명 없는 엔터티 e2) · left = 미등록 + 조합 + 기준 위반
+    expect(h.counts).toMatchObject({ total: 5, okapply: 1, unreg: 2, comb: 2, left: 4 });
+    // 역참조 — 살아 있는 항목만 · 용어 id · 도메인 id · 단어 id 키
+    const refs = await q<{ item_id: string; ref_kind: string; ref_key: string }>('select item_id, ref_kind, ref_key from model.judge_refs where area_id = $1', [a]);
+    expect(new Set(refs.map((r) => r.item_id))).toEqual(new Set(['a1', 'a2', 'a3', 'a5', 'e2']));
+    expect(refs.filter((r) => r.item_id === 'a1').map((r) => `${r.ref_kind} ${r.ref_key}`)).toEqual(expect.arrayContaining(['term id:T-A1', 'domain id:D-A1', 'word id:W-A1', 'word id:W-A2', 'term name:고객번호']));
+    // 다시 훑어도 할 일 없음
+    expect((await scan()).of(a)).toBeUndefined();
+  });
+
+  it('[MD-51][ARCH-13.3] 단어 이름 바꿈(사전 한 트랜잭션) — dict 세대 +1 · 그 단어를 품은 항목만 다시 씀 · 머리 세대 올라감', async () => {
+    await word('W-P1', '상품', 'PRD'); await word('W-P2', '코드', 'CD'); await word('W-P3', '수량', 'QTY');
+    const a = await ensureArea(app.pool, { system: 'JB' });
+    await new Work(a, 'JB').entity('e1', '상품', 'TB_PRD', [at('b1', '상품코드'), at('b2', '수량'), at('b3', '상품수량')]).save();
+    await scan();
+    const before = await attrRows(a);
+    expect(before.b2!.code).toBe('T-COMB');
+    const g0 = (await gens()).dict;
+    const c = await app.pool.connect();
+    try {
+      await c.query('begin');
+      await c.query("update dict.words set name = '개수' where id = 'W-P3'");
+      await c.query("update dict.words set abbr = 'CNT' where id = 'W-P3'");
+      await c.query('commit');
+    } finally { c.release(); }
+    expect((await gens()).dict).toBe(g0 + 1);
+    const s = await scan();
+    // 영향 항목만(b2 · b3 — 수량을 품음) — b1(상품코드)은 다시 쓰지 않는다
+    expect(s.of(a)).toMatchObject({ asked: 'items', out: { mode: 'items', written: 2, headMoved: true } });
+    const after = await attrRows(a);
+    expect([Number(after.b2!.dict_gen), Number(after.b3!.dict_gen)]).toEqual([g0 + 1, g0 + 1]);
+    expect(after.b1!.dict_gen).toBe(before.b1!.dict_gen);
+    expect([after.b2!.code, after.b3!.code]).toEqual(['W-UNREG', 'W-UNREG']);
+    const h = (await head(a))!;
+    expect([h.state, Number(h.dict_gen)]).toEqual(['fresh', g0 + 1]);
+    expect(h.counts).toMatchObject({ total: 3, unreg: 2, comb: 1 });
+  });
+
+  it('[MD-51] 도메인 정의 바꿈 → 그 도메인 용어를 건 속성만 다시 씀', async () => {
+    await word('W-M1', '회원', 'MBR'); await word('W-M2', '등급', 'GRD');
+    await app.pool.query("insert into dict.domains (id, src, name, chosung, data_type) values ('D-M1', 'org', '회원번호N8', 'ㅎ', 'NUMERIC'), ('D-M2', 'org', '등급V2', 'ㄷ', 'VARCHAR')");
+    await app.pool.query("insert into dict.terms (id, src, name, abbr, chosung, domain_id) values ('T-M1', 'org', '회원번호', 'MBR_NO', 'ㅎ', 'D-M1'), ('T-M2', 'org', '회원등급', 'MBR_GRD', 'ㅎ', 'D-M2')");
+    const a = await ensureArea(app.pool, { system: 'JC' });
+    await new Work(a, 'JC').entity('e1', '회원', 'TB_MBR', [at('c1', '회원번호'), at('c2', '회원등급'), at('c3', '회원')]).save();
+    await scan();
+    const before = await attrRows(a);
+    expect([before.c1!.domain_id, before.c2!.domain_id]).toEqual(['D-M1', 'D-M2']);
+    const g0 = (await gens()).dict;
+    await app.pool.query("update dict.domains set data_type = 'VARCHAR' where id = 'D-M1'");
+    const s = await scan();
+    expect(s.of(a)).toMatchObject({ asked: 'items', out: { mode: 'items', written: 1 } });
+    const after = await attrRows(a);
+    expect(Number(after.c1!.dict_gen)).toBe(g0 + 1);
+    expect([after.c2!.dict_gen, after.c3!.dict_gen]).toEqual([before.c2!.dict_gen, before.c3!.dict_gen]);
+    expect(Number((await head(a))!.dict_gen)).toBe(g0 + 1);
+  });
+
+  it('[ARCH-13.3] 정책 저장 → 모든 머리 full · 타입 매핑 바꿈 → 그 시스템 속성만(다른 머리는 세대만 올림)', async () => {
+    const a = await ensureArea(app.pool, { system: 'JD' });
+    const b = await ensureArea(app.pool, { system: 'JE' });
+    await new Work(a, 'JD').entity('e1', '정책표', 'TB_P', [at('p1', '정책칸'), at('p2', '정책둘')]).save();
+    await new Work(b, 'JE').entity('e1', '다른표', 'TB_Q', [at('q1', '다른칸')]).save();
+    await scan();
+    const p0 = (await gens()).policy;
+    await app.pool.query("insert into appr.org_policies (ver, final_dict, self_appr, why, created_by) values (101, true, false, '시험', 'tadm')");
+    expect((await gens()).policy).toBe(p0 + 1);
+    const s = await scan();
+    expect(s.of(a)).toMatchObject({ asked: 'full', out: { mode: 'full', headMoved: true, written: 3 } });
+    expect(s.of(b)).toMatchObject({ asked: 'full', out: { mode: 'full', headMoved: true } });
+    expect(Number((await head(a))!.policy_gen)).toBe(p0 + 1);
+
+    const t0 = (await gens()).type;
+    await app.pool.query("insert into types.type_maps (system_code, rules) values ('JD', '{}') on conflict (system_code) do update set rules = '{}'");
+    expect((await gens()).type).toBe(t0 + 1);
+    const s2 = await scan();
+    expect(s2.of(a)).toMatchObject({ asked: 'items', out: { mode: 'items', written: 2 } });
+    expect(s2.of(b)).toBeUndefined();
+    const hb = (await head(b))!;
+    expect([hb.state, Number(hb.type_gen)]).toEqual(['fresh', t0 + 1]);
+    expect(Number((await attrRows(b)).q1!.type_gen)).toBe(t0);
+    expect(Number((await attrRows(a)).p1!.type_gen)).toBe(t0 + 1);
+  });
+
+  it('[ARCH-13.3] 낡은 결과가 새 결과를 못 덮음 — 낮은 세대 짓기가 나중에 끝나면 skipped · 행 · 머리 그대로', async () => {
+    await word('W-S1', '창고', 'WH');
+    const a = await ensureArea(app.pool, { system: 'JF' });
+    await new Work(a, 'JF').entity('e1', '창고', 'TB_WH', [at('s1', '창고위치')]).save();
+    await scan();
+    const old = await readJudge(app.db, { areaId: a, ver: 1, mode: 'full' });
+    await word('W-S2', '위치', 'LOC');
+    const neu = await readJudge(app.db, { areaId: a, ver: 1, mode: 'full' });
+    expect(neu!.gens.dict).toBe(old!.gens.dict + 1);
+    const w1 = await writeJudge(app.db, neu!, computeJudge(neu!));
+    expect(w1.headMoved).toBe(true);
+    const w2 = await writeJudge(app.db, old!, computeJudge(old!));
+    expect(w2).toEqual({ mode: 'full', written: 0, skipped: 1 + 1, headMoved: false });
+    expect(Number((await head(a))!.dict_gen)).toBe(neu!.gens.dict);
+    expect((await attrRows(a)).s1!.code).toBe('T-COMB');
+  });
+
+  it('[ARCH-13.3] 세대를 읽은 뒤 사전이 바뀜 — 한 스냅샷(REPEATABLE READ): 결과 기준 = 읽은 세대 · 다음 훑기가 다시 짓기', async () => {
+    await word('W-L1', '배송', 'DLV');
+    const a = await ensureArea(app.pool, { system: 'JG' });
+    await new Work(a, 'JG').entity('e1', '배송', 'TB_DLV', [at('l1', '배송지점')]).save();
+    const g0 = (await gens()).dict;
+    // 사전 쓰기 트랜잭션이 dict.words를 잠근 채 단어를 넣는다(세대 +1, 아직 커밋 전) → 짓기는 세대를 먼저 읽고 단어 읽기에서 기다린다
+    const locker = new pg.Client({ connectionString: rpg.uri('neodb_owner') });
+    await locker.connect();
+    await locker.query('begin');
+    await locker.query('lock table dict.words in access exclusive mode');
+    await locker.query("insert into dict.words (id, src, name, abbr, chosung) values ('W-L2', 'org', '지점', 'BR', 'ㅈ')");
+    const build = runJudgeBuild(deps(), { areaId: a, ver: 1, mode: 'full' });
+    const sup = new pg.Client({ connectionString: rpg.superUri() });
+    await sup.connect();
+    try {
+      await until(async () => Number((await sup.query<{ n: string }>("select count(*) n from pg_stat_activity where wait_event_type = 'Lock' and query like '%dict.words%'")).rows[0]!.n) > 0);
+    } finally { await sup.end(); }
+    await locker.query('commit');
+    await locker.end();
+    const out = await build;
+    expect(out).toMatchObject({ mode: 'full', headMoved: true });
+    // 결과 기준 = 읽은 세대(g0) — 판정도 그 시점 사전(‘지점’ 없음 → 미등록)
+    expect(Number((await head(a))!.dict_gen)).toBe(g0);
+    expect((await attrRows(a)).l1!.code).toBe('W-UNREG');
+    expect((await gens()).dict).toBe(g0 + 1);
+    const s = await scan();
+    expect(s.of(a)).toMatchObject({ asked: 'items', out: { mode: 'items', written: 1 } });
+    expect(Number((await head(a))!.dict_gen)).toBe(g0 + 1);
+    expect((await attrRows(a)).l1!.code).toBe('T-COMB');
+  });
+
+  it('[F-523] 첫 구축 두 작업 동시 — PK 충돌 없음 · 한 번만 fresh로 씀', async () => {
+    const a = await ensureArea(app.pool, { system: 'JH' });
+    await new Work(a, 'JH').entity('e1', '동시표', 'TB_C', [at('k1', '동시칸')]).save();
+    const [x, y] = await Promise.all([1, 2].map(() => runJudgeBuild(deps(), { areaId: a, ver: 1, mode: 'full' })));
+    expect([x!.headMoved, y!.headMoved].sort()).toEqual([false, true]);
+    expect((await head(a))!.state).toBe('fresh');
+    expect(await count('attr_idx', a)).toBe(1);
+  });
+
+  it('[ARCH-13.3] 항목 지움 뒤 — 훑기가 full로 행 · 색인을 지우고, 지우기 전 기준으로 늦게 끝난 결과는 다시 넣지 못함', async () => {
+    const a = await ensureArea(app.pool, { system: 'JI' });
+    const w = await new Work(a, 'JI').entity('e1', '지움표', 'TB_D', [at('x1', '남는칸'), at('x2', '지울칸')]).save();
+    await scan();
+    const late = await readJudge(app.db, { areaId: a, ver: 1, mode: 'full' });
+    await w.dropAttr('e1', 'x2').save();
+    const s = await scan();
+    expect(s.of(a)).toMatchObject({ asked: 'full', out: { mode: 'full', headMoved: true } });
+    expect(Object.keys(await attrRows(a))).toEqual(['x1']);
+    expect(Number((await q<{ n: string }>("select count(*) n from model.judge_refs where area_id = $1 and item_id = 'x2'", [a]))[0]!.n)).toBe(0);
+    const w2 = await writeJudge(app.db, late!, computeJudge(late!));
+    expect(w2.headMoved).toBe(false);
+    expect(Object.keys(await attrRows(a))).toEqual(['x1']);
+    expect(Number((await head(a))!.src_seq)).toBe(w.seq);
+  });
+
+  it('[ARCH-13.3] 결재 신청 → 버전 review — 확정본 해시로 다시 짓기 · 작업본 결과는 skipped', async () => {
+    const a = await ensureArea(app.pool, { system: 'JJ' });
+    const w = await new Work(a, 'JJ').entity('e1', '신청표', 'TB_R', [at('r1', '신청칸')]).save();
+    await scan();
+    const workRead = await readJudge(app.db, { areaId: a, ver: 1, mode: 'full' });
+    // 제출 사본(불변 — 본문을 넣을 때 함께) — snapshot-fixture insertSnapshot과 같은 칸 + 본문 = toSnapshot(작업본)
+    const snap = { hash: hashOf(randomUUID()), id: '' };
+    snap.id = (await q<{ id: string }>('insert into model.snapshots (area_id, ver, hash, body, seq, by, check_ver) values ($1, 1, $2, $3, $4, $5, 3) returning id', [a, snap.hash, JSON.stringify(toSnapshot(w.doc)), w.seq, 'tmod']))[0]!.id;
+    await owner.pool.query("update model.model_versions set state = 'review', snapshot_id = $2 where area_id = $1 and ver = 1", [a, snap.id]);
+    const s = await scan();
+    expect(s.of(a)).toMatchObject({ asked: 'full', out: { mode: 'full', headMoved: true, written: 2 } });
+    const h = (await head(a))!;
+    expect([h.src_kind, h.snap_hash, h.src_seq, h.state]).toEqual(['snap', snap.hash, null, 'fresh']);
+    const late = await writeJudge(app.db, workRead!, computeJudge(workRead!));
+    expect(late.headMoved).toBe(false);
+    expect((await head(a))!.src_kind).toBe('snap');
+  });
+
+  it('[ARCH-13.3] 사전 읽기 실패 — 투영 그대로 · 머리 failed(JUDGE_INPUT_FAILED) · 다음 시도에 full로 fresh · judge_dirty는 모든 머리가 따라잡은 세대만 지움', async () => {
+    await word('W-F1', '계좌', 'ACNT');
+    const a = await ensureArea(app.pool, { system: 'JK' });
+    await new Work(a, 'JK').entity('e1', '계좌', 'TB_ACNT', [at('f1', '계좌번호'), at('f2', '계좌')]).save();
+    await scan();
+    const before = await attrRows(a);
+    const g0 = (await gens()).dict;
+    await owner.pool.query('revoke select on dict.words from neodb_app');
+    try {
+      await owner.pool.query("insert into dict.words (id, src, name, abbr, chosung) values ('W-F2', 'org', '좌번', 'ZB', 'ㅈ')");
+      const s = await scan();
+      expect(s.of(a)?.out).toBeNull();
+      const h = (await head(a))!;
+      expect([h.state, h.error_code, Number(h.dict_gen)]).toEqual(['failed', JUDGE_ERRORS.input, g0]);
+      expect(await attrRows(a)).toEqual(before);
+      // 정리 — 이 머리가 아직 g0이라 g0 + 1 행은 남고, 그 이하(다른 머리도 모두 따라잡은 세대)는 지워졌다
+      const left = await q<{ gen: string }>("select distinct gen from model.judge_dirty where kind = 'dict' order by gen");
+      expect(left.map((r) => Number(r.gen))).toEqual([g0 + 1]);
+    } finally {
+      await owner.pool.query('grant select on dict.words to neodb_app');
+    }
+    const s2 = await scan();
+    expect(s2.of(a)).toMatchObject({ asked: 'full', out: { mode: 'full', headMoved: true } });
+    const h2 = (await head(a))!;
+    expect([h2.state, h2.error_code, Number(h2.dict_gen)]).toEqual(['fresh', null, g0 + 1]);
+    // 정리는 훑기 계획 시점의 머리 세대로 한다(그 훑기가 지은 결과는 다음 훑기에 반영) — 한 번 더 훑으면 모두 따라잡은 g0 + 1도 지운다
+    expect(Number((await q<{ n: string }>("select count(*) n from model.judge_dirty where kind = 'dict' and gen = $1", [g0 + 1]))[0]!.n)).toBeGreaterThan(0);
+    await scan();
+    expect(Number((await q<{ n: string }>("select count(*) n from model.judge_dirty where kind = 'dict'"))[0]!.n)).toBe(0);
+  });
+
+  it('[ARCH-13.3] 사전을 바꾼 뒤 머리 stale 표시(재구축 요청 흉내) + pg_notify(neodb_judge_wake) → 5초 안에 full · fresh(실제 런타임 · pg-boss · LISTEN)', async () => {
+    await word('W-N1', '알림', 'NTF');
+    const a = await ensureArea(app.pool, { system: 'JL' });
+    await new Work(a, 'JL').entity('e1', '알림', 'TB_NTF', [at('n1', '알림문구')]).save();
+    await scan();
+    let sender: JobSender | undefined;
+    let wake: JudgeWake | undefined;
+    const buildJob = createJudgeBuildJob(deps);
+    const scanJob = createJudgeScanJob(() => ({ db: app.db, log, sendBuild: (d) => sender!.send(JUDGE_BUILD, d, { singletonKey: judgeBuildKey(d) }) }));
+    const registry = createRegistry([scanJob as JobDefinition<never>, buildJob as JobDefinition<never>], {
+      bind: (s) => { sender = s; wake = startJudgeWake({ url: rpg.uri('neodb_app'), sender: s, intervalSec: 3600, log, debounceMs: 50 }); },
+      unbind: async () => { await wake?.stop(); },
+    });
+    await installWorkerSchema({ ownerUrl: rpg.uri('neodb_owner'), appRole: 'neodb_app', registry, log });
+    const worker = createWorker({ config: { databaseUrl: rpg.uri('neodb_app'), concurrency: 2, healthPort: 0, shutdownTimeoutSec: 10 }, registry, log, pollingIntervalSec: 0.5 });
+    await worker.start();
+    try {
+      await new Promise((r) => setTimeout(r, 1500)); // LISTEN이 붙자마자 한 번 훑는다 — 그 훑기가 끝난 뒤
+      const h0 = (await head(a))!;
+      await word('W-N2', '문구', 'TXT');
+      const g = await gens();
+      const marked = await markJudgeHead(app.db, a, 1, { basis: { srcKind: 'work', srcSeq: Number(h0.src_seq), snapHash: null, gens: g, rulesVer: JUDGE_RULES_VER }, state: 'stale' });
+      expect(marked).toBe(true);
+      expect((await head(a))!.state).toBe('stale');
+      const t0 = Date.now();
+      await app.pool.query(`select pg_notify('${JUDGE_WAKE_CHANNEL}', 'rebuild')`);
+      await until(async () => { const h = await head(a); return h!.state === 'fresh' && Number(h!.dict_gen) === g.dict; }, 5_000);
+      console.log(`[judge] 재구축 요청 → fresh ${Date.now() - t0}ms`);
+      expect((await attrRows(a)).n1!.code).toBe('T-COMB');
+    } finally {
+      await worker.stop('시험');
+    }
+  });
+
+  it('[ARCH-13.3] 사전 읽기 규칙 사례 표(602 loadStdJudgeInput과 같음) — 열린 신청 용어 → 신청 중 · 열린 신청 단어 → W-PEND · 반려 항목 제외 · 확정본 extra 연결 신청 문서 단계', async () => {
+    await word('W-J1', '예금', 'DPST'); await word('W-J2', '잔액', 'BAL'); await word('W-J3', '이율', 'RT');
+    const doc = async (id: string, step: string, items: Array<[string, string, string, string, string?]>) => {
+      await app.pool.query("insert into appr.documents (id, type, line, req, key, why, step, done_at) values ($1, 'dict', '{da}', 'tmod', $2, '사전', $3, case when $3 in ('da', 'biz', 'final') then null else now() end)", [id, `dict:${id}`, step]);
+      let seq = 0;
+      for (const [key, kind, name, abbr, status] of items) {
+        seq += 1;
+        await app.pool.query("insert into appr.doc_items (doc_id, key, seq, kind, op, name, abbr, after, status, reject_why) values ($1, $2, $3, $4, 'add', $5, $6, $7, $8, $9)",
+          [id, key, seq, kind, name, abbr, JSON.stringify({ name: ` ${name} `, abbr }), status ?? 'pending', status === 'rejected' ? '시험 반려' : null]);
+      }
+    };
+    await doc('D-J1', 'da', [['k1', 'term', '예금잔액', 'DPST_BAL'], ['k2', 'word', '이자', 'INT'], ['k3', 'word', '수수료', 'FEE', 'rejected']]);
+    await doc('D-J2', 'done', [['k1', 'term', '예금이율', 'DPST_RT']]);
+    const a = await ensureArea(app.pool, { system: 'JM' });
+    const w = await new Work(a, 'JM').entity('e1', '예금', 'TB_DPST', [at('j1', '예금잔액'), at('j2', '예금이자'), at('j3', '예금수수료'), at('j4', '예금이율')]).save();
+    await scan();
+    const r = await attrRows(a);
+    expect([r.j1!.st, r.j1!.code]).toEqual(['req', 'T-WAIT']);
+    expect([r.j2!.st, r.j2!.code]).toEqual(['unreg', 'W-PEND']);
+    expect((await q<{ cand: string }>("select cand from model.attr_idx where area_id = $1 and item_id = 'j2'", [a]))[0]!.cand).toBe('이자');
+    expect(r.j3!.code).toBe('W-UNREG');
+    expect(r.j4!.code).toBe('T-COMB');
+    // 확정본 · 제출본 본문에 extra(저장된 표준 표시 · 연결 신청 문서)가 있으면 그대로 쓴다(602m toDdlExtra 전에는 작업본 문서에서 나오지 않는다)
+    const body = { ...toSnapshot(w.doc), extra: { attrs: { j4: { s: 'req', reqDoc: 'D-J2' } } } };
+    const hash = hashOf(randomUUID());
+    const sid = (await q<{ id: string }>('insert into model.snapshots (area_id, ver, hash, body, seq, by, check_ver) values ($1, 1, $2, $3, $4, $5, 3) returning id', [a, hash, JSON.stringify(body), w.seq, 'tmod']))[0]!.id;
+    await owner.pool.query("update model.model_versions set state = 'review', snapshot_id = $2 where area_id = $1 and ver = 1", [a, sid]);
+    await scan();
+    const r2 = await attrRows(a);
+    expect([r2.j4!.st, r2.j4!.code]).toEqual(['ok', 'T-DONE']);
+    expect((await head(a))!.counts).toMatchObject({ done: 1, req: 1 });
+  });
+
+  it('[ARCH-13.3] 깨우기 채널 이름은 503b(apps/api)와 같은 문자열', () => {
+    expect(JUDGE_WAKE_CHANNEL).toBe('neodb_judge_wake');
+  });
+});
+
+describe('성능(할 일 9 — 501 06 근거와 같은 조건: 사전 200행)', () => {
+  it('[ARCH-13.3] 엔터티 300 · 속성 6 000 full · 단어 하나 바뀜 → items · 영역 50개 훑기', async () => {
+    const c = await app.pool.connect();
+    try {
+      await c.query('begin');
+      for (let i = 0; i < 200; i += 1) await c.query("insert into dict.words (id, src, name, abbr, chosung) values ($1, 'org', $2, $3, 'ㄱ')", [`W-Z${i}`, `성능단어${i}`, `Z${i}`]);
+      await c.query('commit');
+    } finally { c.release(); }
+    const a = await ensureArea(app.pool, { system: 'JZ' });
+    const w = new Work(a, 'JZ');
+    for (let e = 0; e < 300; e += 1) w.entity(`pe${e}`, `성능표${e}`, `TB_P${e}`, Array.from({ length: 20 }, (_, j) => at(`pe${e}a${j}`, `성능단어${(e * 20 + j) % 200}칸${j}`)));
+    await w.save();
+    let t = Date.now();
+    const full = await runJudgeBuild(deps(), { areaId: a, ver: 1, mode: 'full' });
+    const fullMs = Date.now() - t;
+    expect(full).toMatchObject({ mode: 'full', headMoved: true, written: 6300 });
+    await app.pool.query("update dict.words set abbr = 'ZZ7' where id = 'W-Z7'");
+    t = Date.now();
+    const s = await scan();
+    const itemsMs = Date.now() - t;
+    const it = s.of(a)!;
+    expect(it.out!.mode).toBe('items');
+    // 성능단어7을 품은 이름(성능단어7 · 70 ~ 79 · 170 ~ 179 칸)만 — 6 000개 중 일부
+    expect(it.out!.written).toBeGreaterThan(0);
+    expect(it.out!.written).toBeLessThan(1000);
+    // 영역 50개(작은 모델) — 모두 fresh인 상태에서 훑기 한 번(할 일 없음)
+    for (let i = 0; i < 50; i += 1) {
+      const b = await ensureArea(app.pool, { system: 'JY' });
+      await new Work(b, 'JY').entity('e', `영역표${i}`, `TB_Y${i}`, [at('y', `영역칸${i}`)]).save();
+    }
+    await scan();
+    t = Date.now();
+    const plan = await planScan(app.db);
+    const idle = await scan();
+    const scanMs = Date.now() - t;
+    expect(plan.targets.length).toBeGreaterThanOrEqual(50);
+    expect(idle.res.sent).toBe(0);
+    console.log(`[judge] full 엔터티 300 · 속성 6000: ${fullMs}ms · 단어 하나 바뀜 items ${it.out!.written}행: ${itemsMs}ms(훑기 포함) · 훑기(대상 ${plan.targets.length}개, 할 일 없음): ${scanMs}ms`);
+    expect(fullMs).toBeLessThan(60_000);
+  }, 300_000);
+});

@@ -1,4 +1,4 @@
-// 제품 작업 등록표 — 작업은 여기에만 더한다(T-P2-201 outbox 전달 · T-P2-302 엑셀 정의서 읽기 · T-P2-502 투영 …). 이름 · 재시도 · 시간 제한 규칙은 ./registry.ts.
+// 제품 작업 등록표 — 작업은 여기에만 더한다(T-P2-201 outbox 전달 · T-P2-302 엑셀 정의서 읽기 · T-P2-702 테이블 정의서 · T-P2-502 판정 투영 judge.scan · judge.build). 이름 · 재시도 · 시간 제한 규칙은 ./registry.ts.
 // 큐를 더하거나 재시도 · 시간 제한을 바꾸면 `npm run worker:install`(소유 계정)을 다시 실행해야 런타임이 시작된다.
 import pg from 'pg';
 import { createDb, type Db } from '@neodb/db';
@@ -7,7 +7,10 @@ import { startOutboxWake, type OutboxWake } from '../intake/wake.js';
 import { createTableDefJob, TABLE_DEF_JOB } from '../outputs/table-def.js';
 import { startExportWake, type ChannelWake } from '../outputs/table-def-wake.js';
 import { createLogger } from '../log.js';
-import { loadWorkerConfig, WORKER_DEFAULTS } from '../config.js';
+import { loadJudgeConfig, loadWorkerConfig, WORKER_DEFAULTS } from '../config.js';
+import { createJudgeBuildJob, JUDGE_BUILD, judgeBuildKey } from '../judge/build.js';
+import { createJudgeScanJob } from '../judge/scan.js';
+import { createJudgeOutboxHandler, startJudgeWake, type JudgeWake } from '../judge/wake.js';
 import { createOutboxDispatchJob, OUTBOX_DISPATCH } from './outbox.js';
 import { createRegistry, type JobDefinition, type JobSender } from './registry.js';
 
@@ -47,14 +50,28 @@ const tableDefPoolSize = (): number => { try { return loadWorkerConfig(process.e
 const tableDefDb = (): Db => (outputsDb ??= createDb(dbUrl(), tableDefPoolSize()).db);
 const tableDef = createTableDefJob(() => ({ db: tableDefDb(), filesDir: filesDir(), log: outputsLog }));
 
+/** 판정 투영(T-P2-502) 전용 drizzle(앱 계정) — 훑기 · 짓기가 함께 쓴다(읽기 트랜잭션 + 쓰기 트랜잭션 = 동시 2개) */
+let judgeDbInst: Db | undefined;
+const judgeDb = (): Db => (judgeDbInst ??= createDb(dbUrl(), 4).db);
+const judgeLog = createLogger();
+const judgeBuild = createJudgeBuildJob(() => ({ db: judgeDb(), log: judgeLog }));
+const judgeScan = createJudgeScanJob(() => ({ db: judgeDb(), log: judgeLog, sendBuild: (d) => getSender().send(JUDGE_BUILD, d, { singletonKey: judgeBuildKey(d) }) }));
+
 export const productionJobs: readonly JobDefinition<never>[] = [
-  createOutboxDispatchJob(appPool, { 'intake.read': createIntakeOutboxHandler({ getSender, getDb: appDb, job: intakeRead }) }) as JobDefinition<never>,
+  createOutboxDispatchJob(appPool, {
+    'intake.read': createIntakeOutboxHandler({ getSender, getDb: appDb, job: intakeRead }),
+    // T-P2-502 — 사전 반영 뒤 판정 훑기를 깨운다(멱등)
+    'dict.applied': createJudgeOutboxHandler(getSender),
+  }) as JobDefinition<never>,
   intakeRead as JobDefinition<never>,
   tableDef as JobDefinition<never>,
+  judgeScan as JobDefinition<never>,
+  judgeBuild as JobDefinition<never>,
 ];
 
 let wake: OutboxWake | undefined;
 let exportWake: ChannelWake | undefined;
+let judgeWake: JudgeWake | undefined;
 
 export const productionRegistry = () => createRegistry(productionJobs, {
   bind: (s) => {
@@ -63,12 +80,16 @@ export const productionRegistry = () => createRegistry(productionJobs, {
     wake ??= startOutboxWake({ url: dbUrl(), onWake: () => s.send(OUTBOX_DISPATCH, {}, {}) });
     // T-P2-702 — queued 산출물 행을 넣은 트랜잭션의 pg_notify(EXPORT_QUEUE_CHANNEL)를 받아 바로 만든다
     exportWake ??= startExportWake({ url: dbUrl(), onWake: () => s.send(TABLE_DEF_JOB, {}, {}), log: outputsLog });
+    // T-P2-502 — 판정 훑기: LISTEN neodb_judge_wake + 주기 보내기(JUDGE_SCAN_INTERVAL_SEC)
+    judgeWake ??= startJudgeWake({ url: dbUrl(), sender: s, intervalSec: loadJudgeConfig(process.env).scanIntervalSec, log: judgeLog });
   },
   unbind: async () => {
     await wake?.stop();
     wake = undefined;
     await exportWake?.stop();
     exportWake = undefined;
+    await judgeWake?.stop();
+    judgeWake = undefined;
     sender = undefined;
   },
 });
