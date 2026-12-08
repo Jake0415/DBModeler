@@ -625,3 +625,4 @@
 | F-617 | 중간 · [속도] | T-P2-504 재리뷰 4 TP2504-R4-02 — Toast.tsx:103 [외 n건 보기]로 연 전체 목록 토스트가 화면 이동 뒤에도 남음(shown에 전체 목록 ID 미기록) | 열림 · 처리 시점 = P2 G6 전 FE 묶음 |
 | F-618 | 낮음 · [속도] | apps/web/test/standardize BH-standardize-050 — open() 직후 waitFor 없이 칩 확인 → 부하 시 ‘신청 중 1’/‘전체 8’ 불일치(커버리지 동시 실행에서 1회, 단독 통과). 시험에 waitFor 보강 | 열림 · 처리 시점 = P2 G6 전 FE 묶음 |
 | F-619 | 높음 · [속도] | T-P2-504 재리뷰 5 R5-01 ~ 04(D-064) — 요청 도는 사이 목록 갱신 경합 3건(wait_term docId 짝 · 신청 전 proposal 대조 · 최종 적용 applyPicks) + building 빈 목록을 삭제로 봄(수정 5 회귀) | 열림 · T-P2-504r · 처리 시점 = P2 G6 전 |
+| F-620 | 낮음 · [속도] | apps/web/test/model-recover-page.test.ts [TP2406r-01][BH-model-503] ACK 대기 중 다른 영역 이동 — 전체 vitest 부하에서 1회 실패 · 단독 통과(504 병합 G4) | 열림 · 처리 시점 = 406r2 수정 회차 또는 G6 전 |
