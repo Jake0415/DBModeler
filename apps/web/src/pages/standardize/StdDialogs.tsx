@@ -5,7 +5,7 @@
 import { useState } from 'react';
 import { STD_ALIGN_ACTION_LABEL, type StdAlignAction } from '@neodb/domain';
 import { FormDialog } from '../system/FormDialog';
-import type { FlowState } from './flow';
+import { fieldConfirmed, isConfirmed, type FlowState } from './flow';
 import type { StdAlignPreview, StdAlignRow } from './port';
 import { isRequest } from './rules';
 
@@ -152,12 +152,9 @@ export function ApplyDialog(p: {
   onClose: () => void;
 }) {
   const rev = [...p.flow.review.values()];
-  const out = (id: string) => {
-    const e = p.flow.review.get(id);
-    return !!e && (e.why === 'gone' || !p.flow.confirmed.has(id));
-  };
-  // 서버가 건너뛴 행 — 예외 사유는 이 창에서 받으므로(ap-exwhy) 사유 없음 건너뜀은 빼고 센다
-  const skipOf = new Map(p.preview.changes.filter((c) => c.skip && c.skip !== 'gone').map((c) => [c.itemId, c.skip!] as const));
+  const out = (id: string) => p.flow.review.has(id) && !isConfirmed(p.flow, id);
+  // 서버가 건너뛴 행(미리보기마다 seedReview가 맞춘 flow.skips — TP2504-03) — 예외 사유는 이 창에서 받으므로(ap-exwhy) 사유 없음 건너뜀은 빼고 센다
+  const skipOf = p.flow.skips;
   const skipped = p.picks.filter((x) => { const k = skipOf.get(x.row.itemId); return !!k && !(k === 'no_why' && x.action === 'keep_ex' && !x.why); });
   const live = p.picks.filter((x) => !out(x.row.itemId) && !skipped.includes(x));
   const n = (f: (x: ApplyPickView) => boolean) => live.filter(f).length;
@@ -274,7 +271,10 @@ export function ApplyDialog(p: {
               {rev.map((e) => {
                 const r = p.rowsById.get(e.itemId);
                 const g = e.why === 'gone';
-                const on = !g && p.flow.confirmed.has(e.itemId);
+                const on = !g && isConfirmed(p.flow, e.itemId);
+                const fs = Object.entries(e.fields ?? {});
+                // TP2504-05: 확인은 칸 단위 — 확인한 칸과 새로 바뀐 칸이 섞이면 칸마다 표시
+                const mixed = !g && fs.some(([k]) => fieldConfirmed(p.flow, e.itemId, k)) && !on;
                 const pk = p.picks.find((x) => x.row.itemId === e.itemId);
                 const tgt = r ? labelOf(r) : e.itemId;
                 return (
@@ -287,9 +287,10 @@ export function ApplyDialog(p: {
                       {g ? (
                         <span id={`wcg-${e.itemId}`}>지워졌습니다 — 적용할 수 없습니다</span>
                       ) : (
-                        Object.entries(e.fields ?? {}).map(([k, v]) => (
-                          <div key={k}>
+                        fs.map(([k, v]) => (
+                          <div key={k} data-wf={k}>
                             {FIELD_LABEL[k] ?? k} <s>{show(v?.before)}</s> → <b>{show(v?.after)}</b>
+                            {mixed && <span className="faint">{fieldConfirmed(p.flow, e.itemId, k) ? ' · 확인함' : ' · 새로 바뀜'}</span>}
                           </div>
                         ))
                       )}
@@ -329,7 +330,7 @@ export function ApplyDialog(p: {
           <label htmlFor="ap-why">
             용어 신청 사유 * <span className="faint">신청 묶음이 새 결재 문서 1건으로 만들어집니다(번호는 제출할 때 부여)</span>
           </label>
-          <textarea className="input" id="ap-why" rows={2} value={p.reqWhy} onChange={(e) => p.onReqWhy(e.target.value)} />
+          <textarea className="input" id="ap-why" rows={2} value={p.reqWhy} readOnly={p.busy} onChange={(e) => p.onReqWhy(e.target.value)} />
         </div>
       )}
       {exNeed.length > 0 && (
@@ -337,7 +338,7 @@ export function ApplyDialog(p: {
           <label htmlFor="ap-exwhy">
             ‘예외로 유지’ 행의 사유 * <span className="faint">{exNeed.map((x) => labelOf(x.row)).join(', ')}</span>
           </label>
-          <textarea className="input" id="ap-exwhy" rows={2} value={p.exWhy} onChange={(e) => p.onExWhy(e.target.value)} />
+          <textarea className="input" id="ap-exwhy" rows={2} value={p.exWhy} readOnly={p.busy} onChange={(e) => p.onExWhy(e.target.value)} />
         </div>
       )}
       {needs && (

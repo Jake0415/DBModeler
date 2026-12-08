@@ -121,6 +121,15 @@ describe('결과 문구 · 실패 해석', () => {
     );
     expect(applyFlash({ applied: 0, kept: 2, confirmed: 0, requested: 0, docId: null })).toBe('표준 맞추기 — 적용 0건 · 재검토로 남김 2건');
   });
+  it('[TP2504-03] 빠진 행과 사유를 결과 문구에 — 3건까지 이름, 나머지는 ‘외 n건’', () => {
+    const ex = (label: string, why: string) => ({ label, why });
+    expect(applyFlash({ applied: 1, kept: 1, confirmed: 0, requested: 0, docId: null, excluded: [ex('고객기본.고객명', 'gone')] })).toBe(
+      '표준 맞추기 — 적용 1건 · 재검토로 남김 1건 · 적용 직전 시점을 작업본 기록에 남겼습니다 · 빠진 행: 고객기본.고객명(삭제됨)',
+    );
+    expect(
+      applyFlash({ applied: 1, kept: 4, confirmed: 0, requested: 0, docId: null, excluded: [ex('a', 'not_allowed'), ex('b', 'changed'), ex('c', 'no_term'), ex('d', 'no_doc')] }),
+    ).toBe('표준 맞추기 — 적용 1건 · 재검토로 남김 4건 · 적용 직전 시점을 작업본 기록에 남겼습니다 · 빠진 행: a(고를 수 없는 처리), b(그사이 바뀜 — 확인 안 함), c(연결할 용어 없음) 외 1건');
+  });
   it('[BH-standardize-043] 결재 중 · 확정본 · 고정 · 권한 바뀜 → 문구 + 조회 전용, 그 밖은 null', () => {
     expect(stateFailure(409, { code: 'LOCK_HELD', message: 'm' })).toEqual({ text: '지금은 적용할 수 없습니다 — 결재 중입니다. 선택은 그대로 두었습니다', readOnly: true });
     expect(stateFailure(409, { code: 'CONFLICT_STATE', message: 'm' })?.readOnly).toBe(true);

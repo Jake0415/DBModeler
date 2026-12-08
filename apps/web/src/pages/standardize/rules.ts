@@ -175,12 +175,24 @@ export function wasDiff(was: StdAlignValues, now: StdAlignValues): Partial<Recor
   return Object.keys(out).length ? out : null;
 }
 
-/** 결과 flash(목업 463줄) */
-export function applyFlash(o: { applied: number; kept: number; confirmed: number; requested: number; docId: string | null }): string {
+/** 빠진 행의 까닭(결과 알림용 짧은 말 — TP2504-03). 키 = flow Excluded.why */
+export const EXCLUDED_WHY: Record<string, string> = {
+  gone: '삭제됨',
+  changed: '그사이 바뀜 — 확인 안 함',
+  not_allowed: '고를 수 없는 처리',
+  no_term: '연결할 용어 없음',
+  no_doc: '신청 문서 없음',
+  no_why: '사유 없음',
+};
+
+/** 결과 flash(목업 463줄) — 빠진 행이 있으면 이름과 까닭을 3건까지(TP2504-03: 완료로 넘어가도 사유가 보이게) */
+export function applyFlash(o: { applied: number; kept: number; confirmed: number; requested: number; docId: string | null; excluded?: ReadonlyArray<{ label: string; why: string }> }): string {
+  const ex = o.excluded ?? [];
   return (
     `표준 맞추기 — 적용 ${o.applied}건 · 재검토로 남김 ${o.kept}건${o.confirmed ? `(바뀐 대상 중 확인해 적용 ${o.confirmed}건)` : ''}` +
     (o.applied ? ' · 적용 직전 시점을 작업본 기록에 남겼습니다' : '') +
-    (o.requested ? ` · 용어 신청 ${o.requested}건은 접수됨${o.docId ? `(${o.docId})` : ''}` : '')
+    (o.requested ? ` · 용어 신청 ${o.requested}건은 접수됨${o.docId ? `(${o.docId})` : ''}` : '') +
+    (ex.length ? ` · 빠진 행: ${ex.slice(0, 3).map((x) => `${x.label}(${EXCLUDED_WHY[x.why] ?? x.why})`).join(', ')}${ex.length > 3 ? ` 외 ${ex.length - 3}건` : ''}` : '')
   );
 }
 

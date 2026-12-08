@@ -2,7 +2,7 @@
 // 첫 미리보기 was와 비교(달라지면 멈추고 재검토) → stdAlignApply(같은 시도 = 같은 키) · 409 ALIGN_BASIS_CHANGED · 적용 0건 재검토.
 import { describe, expect, it } from 'vitest';
 import type { ApprovalCreate } from '@neodb/api-client';
-import { newFlowState, rebase, runApply, seedReview, type FlowDeps } from '../../src/pages/standardize/flow';
+import { confirmField, confirmRow, fieldConfirmed, isConfirmed, markGone, newFlowState, rebase, runApply, seedReview, type FlowDeps } from '../../src/pages/standardize/flow';
 import type { StdAlignApplyPick, StdAlignPick, StdAlignPreview } from '../../src/pages/standardize/port';
 import { BASIS, countsOf, ROWS } from './stdServer';
 
@@ -17,7 +17,7 @@ const pv = (changes: StdAlignPreview['changes'], review: StdAlignPreview['review
 const ok = <T,>(data: T, status = 200) => ({ ok: true as const, status, data });
 const fail = (status: number, code: string, detail?: unknown) => ({ ok: false as const, status, error: { code, message: code, ...(detail ? { detail } : {}) } as never });
 
-function deps(o: { previews: Array<StdAlignPreview | ReturnType<typeof fail>>; applies?: Array<ReturnType<typeof fail> | ReturnType<typeof ok>>; requests?: Array<ReturnType<typeof fail> | ReturnType<typeof ok>> }) {
+function deps(o: { previews: Array<StdAlignPreview | ReturnType<typeof fail>>; applies?: Array<ReturnType<typeof fail> | ReturnType<typeof ok>>; requests?: Array<ReturnType<typeof fail> | ReturnType<typeof ok>>; stale?: FlowDeps['stale'] }) {
   const log = { preview: [] as StdAlignPick[][], apply: [] as Array<{ picks: StdAlignApplyPick[]; key: string }>, request: [] as Array<{ body: ApprovalCreate; key: string }> };
   const d: FlowDeps = {
     preview: async (picks) => {
@@ -33,6 +33,7 @@ function deps(o: { previews: Array<StdAlignPreview | ReturnType<typeof fail>>; a
       log.request.push({ body, key });
       return (o.requests?.shift() ?? ok({ id: 'REQ-9' }, 201)) as never;
     },
+    ...(o.stale ? { stale: o.stale } : {}),
   };
   return { d, log };
 }
@@ -110,7 +111,7 @@ describe('적용 순서', () => {
     expect(r2).toMatchObject({ kind: 'done', kept: 1, confirmed: 0 });
     expect(log.apply[0]!.picks.map((p) => p.itemId)).toEqual(['at2']);
     // 확인하면 지금 값(was)으로 포함
-    st.confirmed.add('at1');
+    confirmRow(st, 'at1', true);
     const r3 = await runApply(d, st, input);
     expect(r3).toMatchObject({ kind: 'done', kept: 0, confirmed: 1 });
     expect(log.apply[1]!.picks[0]).toMatchObject({ itemId: 'at1', was: { phys: 'CUST_NO2' } });
@@ -121,7 +122,7 @@ describe('적용 순서', () => {
     const st = newFlowState();
     seedReview(st, first);
     expect(st.review.get('at1')?.why).toBe('gone');
-    st.confirmed.add('at1');
+    confirmRow(st, 'at1', true);
     const { d, log } = deps({ previews: [pv([ch('at1', 'apply_term', { name: 'a' }, { skip: 'gone' })], [{ itemId: 'at1', kind: 'attr', why: 'gone' }])] });
     const out = await runApply(d, st, { ...base, picks: [{ itemId: 'at1', kind: 'attr', action: 'apply_term' }], first });
     expect(out).toEqual({ kind: 'nothing', kept: 1 });
@@ -213,13 +214,13 @@ describe('수정 1(TP2504-02 ~ 05)', () => {
     const first = pv([ch('at1', 'apply_term', { name: 'a', phys: 'X' }), ch('at2', 'apply_term', { name: 'b', phys: 'P' }), ch('at3', 'apply_term', { name: 'c' })]);
     const st = newFlowState();
     st.review.set('at1', { itemId: 'at1', kind: 'attr', why: 'changed', fields: { phys: { before: 'X', after: 'Y' } }, sig: '{"phys":{"after":"Y","before":"X"}}' });
-    st.confirmed.add('at1');
+    confirmRow(st, 'at1', true);
     st.pending = { basis: BASIS, picks: [], key: 'k' };
     const next = pv([ch('at1', 'apply_term', { name: 'a', phys: 'Y' }), ch('at2', 'apply_term', { name: 'b', phys: 'Q' }), ch('at3', 'apply_term', { name: 'c' })]);
     expect(rebase(st, first, next)).toBe(1);
-    expect(st.confirmed.has('at1')).toBe(true);
+    expect(isConfirmed(st,'at1')).toBe(true);
     expect(st.review.get('at2')).toMatchObject({ why: 'changed', fields: { phys: { before: 'P', after: 'Q' } } });
-    expect(st.confirmed.has('at2')).toBe(false);
+    expect(isConfirmed(st,'at2')).toBe(false);
     expect(st.review.has('at3')).toBe(false);
     expect(st.pending).toBeNull();
   });
@@ -264,9 +265,98 @@ describe('수정 2(TP2504-03 · 05 · R1-01)', () => {
     const next = pv([ch('at1', 'apply_term', { name: 'B', phys: 'Y' })]);
     expect(rebase(st, moved, next)).toBe(1);
     expect(st.review.get('at1')?.fields).toEqual({ name: { before: 'A', after: 'B' }, phys: { before: 'X', after: 'Y' } });
-    expect(st.confirmed.has('at1')).toBe(false);
-    st.confirmed.add('at1');
+    expect(isConfirmed(st,'at1')).toBe(false);
+    confirmRow(st, 'at1', true);
     expect(rebase(st, next, pv([ch('at1', 'apply_term', { name: 'B', phys: 'Y' })]))).toBe(0);
-    expect(st.confirmed.has('at1')).toBe(true);
+    expect(isConfirmed(st,'at1')).toBe(true);
+  });
+});
+
+describe('수정 3(불변식 — TP2504-01 · 03 · 05 · R2-01)', () => {
+  it('[TP2504-01] 요청은 보낼 때의 입력으로 — 보내기 직전 입력이 바뀌었으면(stale) 미리보기 · 신청 · 적용을 보내지 않음', async () => {
+    const first = pv([ch('g1', 'relink', { name: '고객아이디' }), ch('at1', 'apply_term', { name: '고객번호' })]);
+    const picks: StdAlignPick[] = [
+      { itemId: 'g1', kind: 'attr', action: 'relink', termId: 'T-500' },
+      { itemId: 'at1', kind: 'attr', action: 'apply_term', termId: 'T-1' },
+    ];
+    // 처음부터 바뀜 — 아무것도 보내지 않음
+    const a = deps({ previews: [first], stale: () => ['g1'] });
+    expect(await runApply(a.d, newFlowState(), { ...base, picks, first })).toEqual({ kind: 'stale', ids: ['g1'] });
+    expect(a.log.preview).toHaveLength(0);
+    // 재미리보기는 보냈는데 그 대기 중 바뀜 — 적용은 보내지 않음
+    let calls = 0;
+    const b = deps({ previews: [first], stale: () => (calls++ ? ['g1'] : []) });
+    expect(await runApply(b.d, newFlowState(), { ...base, picks, first })).toEqual({ kind: 'stale', ids: ['g1'] });
+    expect(b.log.preview).toHaveLength(1);
+    expect(b.log.apply).toHaveLength(0);
+  });
+
+  it('[TP2504-03][BH-standardize-065] 빠진 행은 사유가 보인다 — 새로 gone · skip이 된 행은 빼고 적용, 완료 결과에 빠진 행과 사유', async () => {
+    const picks: StdAlignPick[] = [
+      { itemId: 'E2', kind: 'entity', action: 'request_term', proposal: { name: '배송기본', phys: 'DLV_M' } },
+      { itemId: 'E3', kind: 'entity', action: 'request_term', proposal: { name: '주문기본', phys: 'ORD_M' } },
+      { itemId: 'at1', kind: 'attr', action: 'apply_term', termId: 'T-1' },
+    ];
+    const first = pv([ch('E2', 'request_term', { name: '배송기본' }), ch('E3', 'request_term', { name: '주문기본' }), ch('at1', 'apply_term', { name: '고객번호' })]);
+    const pre = pv([ch('E2', 'request_term', { name: '배송기본' }), ch('E3', 'request_term', {}, { skip: 'gone' }), ch('at1', 'apply_term', { name: '고객번호' })]);
+    const third = pv([ch('E2', 'wait_term', { name: '배송기본' }), ch('at1', 'apply_term', { name: '고객번호' }, { skip: 'not_allowed' })]);
+    const { d, log } = deps({ previews: [pre, third] });
+    const out = await runApply(d, newFlowState(), { ...base, picks, first });
+    expect(log.request[0]!.body.items.map((i) => i.name)).toEqual(['배송기본']);
+    expect(log.apply[0]!.picks.map((p) => p.itemId)).toEqual(['E2']);
+    expect(out).toMatchObject({ kind: 'done', kept: 2 });
+    expect(out.kind === 'done' && out.excluded).toEqual([
+      { itemId: 'E3', kind: 'entity', why: 'gone' },
+      { itemId: 'at1', kind: 'attr', why: 'not_allowed' },
+    ]);
+  });
+
+  it('[TP2504-03] 적용 응답의 서버 재검토 행도 완료 결과에 사유로 남음', async () => {
+    const first = pv([ch('at1', 'apply_term', { name: 'a' }), ch('at2', 'apply_term', { name: 'b' })]);
+    const { d } = deps({
+      previews: [pv([ch('at1', 'apply_term', { name: 'a' }), ch('at2', 'apply_term', { name: 'b' })])],
+      applies: [ok({ changeBatchId: 'cb', seqFrom: 1, seqTo: 1, applied: 1, review: [{ itemId: 'at2', kind: 'attr', why: 'gone' }], counts: countsOf(ROWS) })],
+    });
+    const out = await runApply(d, newFlowState(), { ...base, picks: [{ itemId: 'at1', kind: 'attr', action: 'apply_term' }, { itemId: 'at2', kind: 'attr', action: 'apply_term' }], first });
+    expect(out).toMatchObject({ kind: 'done', kept: 1, excluded: [{ itemId: 'at2', kind: 'attr', why: 'gone' }] });
+  });
+
+  it('[TP2504-05] 확인은 칸 단위 — 이름을 확인한 행에서 물리명만 새로 바뀌면 물리명만 미확인 · 이름 확인 유지 · 모든 칸 확인한 행만 적용', async () => {
+    const first = pv([ch('at1', 'apply_term', { name: 'A', phys: 'X' })]);
+    const st = newFlowState();
+    const moved = pv([ch('at1', 'apply_term', { name: 'B', phys: 'X' })]);
+    expect(rebase(st, first, moved)).toBe(1);
+    confirmRow(st, 'at1', true);
+    expect(isConfirmed(st, 'at1')).toBe(true);
+    const next = pv([ch('at1', 'apply_term', { name: 'B', phys: 'Y' })]);
+    expect(rebase(st, moved, next)).toBe(1);
+    expect(fieldConfirmed(st, 'at1', 'name')).toBe(true);
+    expect(fieldConfirmed(st, 'at1', 'phys')).toBe(false);
+    expect(isConfirmed(st, 'at1')).toBe(false);
+    // 물리명 칸이 미확인이면 적용하지 않음(nothing)
+    const a = deps({ previews: [pv([ch('at1', 'apply_term', { name: 'B', phys: 'Y' })])] });
+    expect(await runApply(a.d, st, { ...base, picks: [{ itemId: 'at1', kind: 'attr', action: 'apply_term' }], first })).toMatchObject({ kind: 'nothing' });
+    expect(a.log.apply).toHaveLength(0);
+    // 물리명 칸만 확인 → 이름 확인은 그대로라 행 전체 확인 → 적용
+    confirmField(st, 'at1', 'phys', true);
+    expect(isConfirmed(st, 'at1')).toBe(true);
+    const b = deps({ previews: [pv([ch('at1', 'apply_term', { name: 'B', phys: 'Y' })])] });
+    expect(await runApply(b.d, st, { ...base, picks: [{ itemId: 'at1', kind: 'attr', action: 'apply_term' }], first })).toMatchObject({ kind: 'done', confirmed: 1 });
+    // 같은 칸이 또 바뀌면(Y → Z) 그 칸만 다시 미확인
+    rebase(st, next, pv([ch('at1', 'apply_term', { name: 'B', phys: 'Z' })]));
+    expect(fieldConfirmed(st, 'at1', 'name')).toBe(true);
+    expect(fieldConfirmed(st, 'at1', 'phys')).toBe(false);
+  });
+
+  it('[TP2504-R2-01][ST-R07] 목록에서 사라진 행(markGone)은 미리보기 · 적용에 보내지 않고 재검토(gone) · 완료 결과에 사유', async () => {
+    const first = pv([ch('d1', 'apply_term', { name: 'd1' }), ch('at1', 'apply_term', { name: 'a' })]);
+    const st = newFlowState();
+    markGone(st, [{ itemId: 'd1', kind: 'attr' }]);
+    expect(st.review.get('d1')).toMatchObject({ why: 'gone' });
+    const { d, log } = deps({ previews: [pv([ch('at1', 'apply_term', { name: 'a' })])] });
+    const out = await runApply(d, st, { ...base, picks: [{ itemId: 'd1', kind: 'attr', action: 'apply_term' }, { itemId: 'at1', kind: 'attr', action: 'apply_term' }], first });
+    expect(log.preview[0]!.map((p) => p.itemId)).toEqual(['at1']);
+    expect(log.apply[0]!.picks.map((p) => p.itemId)).toEqual(['at1']);
+    expect(out).toMatchObject({ kind: 'done', kept: 1, excluded: [{ itemId: 'd1', kind: 'attr', why: 'gone' }] });
   });
 });
