@@ -225,7 +225,7 @@
 | T-P2-406kc | 작업본 기록 collab — 묶음 종류 checkpoint_restore · model-doc 비교 · 적용 함수 · stats | P2 | 공동 편집 | L3 | 대기(406k 뒤) | D-053 | claude-opus-5-5 · medium | [지시서](specs/T-P2-406k.md) 406kc 절 |
 | T-P2-406kb | 작업본 기록 BE — 목록 · 조회 · 변경자 · 되돌리기(collab 묶음 RPC 호출 · 멱등 · 감사) | P2 | BE | L2 | 대기(406k 뒤) | D-053 | claude-opus-5-5 · medium | [지시서](specs/T-P2-406k.md) 406kb 절 |
 | T-P2-407 | 시나리오 S-07 · S-05 프로토콜 단계 · collab 시험 도우미 · F-469 · F-470 | P2 | 역할 시나리오 QA | L3 | 수정 1 | D-049 · Orca 재시작으로 끊김 → 다시 시작 ctx_3b16467a7fd6 · worker_done 0824a61 — E2E 13 통과 · S-07 판정 1 실패(웹 결함 D1 ~ D6 → D-052 · 407f) · 리뷰 Sol medium · 리뷰 높음 5 · 중간 2(F-546 · 547) → 수정 1 ctx_648b13032763 + D4 PERMS 기대 |
-| T-P2-407f | S-07이 찾은 웹 범위 밖 표시 결함 D1 · D2 · D3 · D5 · D6 | P2 | FE | L2 | 구현 중 | D-052 | claude-opus-5-5 · medium | [지시서](specs/T-P2-407f.md) · task_6445585aa3e6 · ctx_c41694641657 |
+| T-P2-407f | S-07이 찾은 웹 범위 밖 표시 결함 D1 · D2 · D3 · D5 · D6 | P2 | FE | L2 | 리뷰 중 | D-052 | claude-opus-5-5 · medium | [지시서](specs/T-P2-407f.md) · task_6445585aa3e6 · ctx_c41694641657 · worker_done 08c14c4 — 웹 1615 통과 · D1 · D3 what=이 시스템(존재 숨김) → 407 기대값 whatAlt 반영 필요 · 리뷰 sol medium |
 | T-P2-407b | 시나리오 S-05 화면 단계 ① ~ ⑧ | P2 | 역할 시나리오 QA | L3 | 대기(406w 뒤) | D-049 |
 | T-P2-706 | 시나리오 S-19 저장 실패 → 이동 → 복귀 → 복구 | P2 | 역할 시나리오 QA | L3 | 대기(406w · 406r · 407 뒤) | D-049 |
 | T-P2-707 | 시나리오 S-20 가져오기 → 취소 → 다시 가져오기 → 원복(API · collab 경로) | P2 | 역할 시나리오 QA | L3 | 대기(407 뒤) | D-049 |
