@@ -9,6 +9,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@hocuspocus/provider": "4.9.0",
     "@neodb/api-client": "0.1.0",
     "@neodb/domain": "0.1.0",
     "@neodb/model-doc": "0.1.0",
