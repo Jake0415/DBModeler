@@ -535,5 +535,12 @@
 | F-528 | D-051 406w ⑥ | 2026-12-08 | 높음 | infra/compose · nginx | 운영 compose · nginx에 erd-collab 서비스 · /collab 경로 없음 — 운영 배포에서 공동 편집이 동작하지 않음 | [속도] P6(운영 배포 전 최우선) |
 | F-529 | D-051 406r ③ | 2026-12-08 | 중간 | packages/model-doc · apps/collab | 지운 항목 영구 삭제(BH-model-516) 계약 · 감사 없음 — 406r은 숨김 | P3 또는 406k와 함께 |
 | F-530 | D-051 406r ④ | 2026-12-08 | 낮음 | apps/api · 조각 | 지운 사람 · 작업자 id → 이름 일반 조회 없음 — 지금은 나 · 접속자 · 다른 사용자로 표시 | P3 |
+| F-531 | T-P2-F447 리뷰 TP2F447-01 | 2026-12-08 | 중간 | apps/web/test/audit-page.test.ts:212 · dict-page.test.ts:716 | 동기 주소 단언 2곳 남음(같은 불안정 패턴) | G6 결과 보고 함께 |
+| F-532 | T-P2-F447 리뷰 TP2F447-02 | 2026-12-08 | 중간 | apps/web/test/settings.test.ts:665 | 이동 취소 뒤 주소 유지 시험이 waitFor 3초로 잘못 이동 → 복구 회귀를 통과시킬 수 있음 | P2 G6 전 |
+| F-533 | T-P2-F479 리뷰 TP2F479-02 | 2026-12-08 | 중간 | apps/api/test/integration/login.fails.race.test.ts | 시계 차이 시험이 실제 경과 시간 의존(5초 넘으면 회귀 놓침) — Date 고정 필요 | P2 G6 전 |
+| F-534 | T-P2-F479 리뷰 TP2F479-03 | 2026-12-08 | 중간 | apps/api/test/integration/outputs.test.ts | F-477 시험 단독 실행 시 복제할 done 행 없음(앞 시험 의존) | F479 수정 1에서 풀리면 닫음 |
+| F-535 | T-P2-F479 리뷰 TP2F479-04 | 2026-12-08 | 중간 | apps/worker/src/outputs/table-def.ts | rename 뒤 done 커밋 · 응답 전 단절 시 catch가 .xlsx 삭제 → done 행이 없는 파일을 가리킴 | P2 G6 전 |
+| F-536 | T-P2-602c 리뷰 TP2602c-06 | 2026-12-08 | 중간 | apps/collab/src/store.ts | 해제 뒤 편집 없이 새 key로 다시 고정하면 같은 순번 submit 체크포인트 충돌 · 삽입 무시 · RPC 성공 | 602 수정 회차 또는 604 |
+| F-537 | T-P2-602c 리뷰 TP2602c-07 | 2026-12-08 | 중간 | apps/collab/src/doc-ctl.ts | review 중 편집 거부 사유가 read-only — F-105는 frozen 요구(프로토콜 설명 · 시험 함께) | 406w 병합 전 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
