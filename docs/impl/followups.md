@@ -643,3 +643,5 @@
 | F-635 | 낮음 · [속도] | 계약 StdAlignImport · 쿼리 importId 설명이 아직 ‘change_batches 묶음’ — 동작은 model_imports(가져오기) id(T-P2-505b). 목업 standardize.html 121줄 ‘경고 n’ 칸도 계약에 없음 | 열림 · 처리 시점 = P2 계약 작은 작업 묶음(F-601 · F-608 · F-610과 함께) |
 | F-636 | 중간 · [속도] | std-align 목록 W-UNREG 행에 미등록 단어(cand = rules stdJudge의 w)가 없어 화면이 이름 전체를 보임(목업은 미등록 단어만) — rules stdJudge가 W-UNREG에도 cand를 채우고 JUDGE_RULES_VER 올림(T-P2-505w 요청) | 열림 · 처리 시점 = P2 계약 작은 작업 묶음 |
 | F-637 | 낮음 · [속도] | std-align 목록 행 진단 문구용 값 — ② T-WAIT · W-PEND · T-ENDED · T-DONE 연결 문서 id ③ W-CAND 후보 상태 ④ P-RULE 규칙 문구 · X-NA-RULE 규칙 이름 ⑤ 진행 띠 ④단계 모델 검증 막음 · 경고 수(T-P2-505w 요청, 화면은 자리만) | 열림 · 처리 시점 = P3 |
+| F-638 | 낮음 · [속도] | 루트 `npm run typecheck`(tsc -b)에 apps/web이 없다 — 작업자는 `npx tsc -p apps/web/tsconfig.json --noEmit`을 따로 돌려야 함(G4는 build가 web tsc를 포함해 덮음). typecheck에 web 추가 또는 지시서 G1 문구 보강 | 열림 · 처리 시점 = P2 계약 작은 작업 묶음 |
+| F-639 | 낮음 · [속도] · UX | 되돌리기 동기화 중 흐리게 이유 ‘동기화 중이라 되돌릴 수 없습니다’ — 목업 model.html cpCompare(2533)에 없는 문구(T-P2-406r3) | 열림 · 처리 시점 = P2 UX 작업(F-614 · F-615와 함께) |
