@@ -98,6 +98,8 @@ const ymd = () => {
   const d = new Date();
   return `${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getDate()).padStart(2, '0')}`;
 };
+/** 목업 approvals.html 32 `.it-row.rej { background:var(--ds-red-100) }` · assets/app.css 20(밝은 테마) --ds-red-100 = #fff0f0 */
+const RED_100 = 'rgb(255, 240, 240)';
 const closePages = async (...ps: Array<Page | undefined>) => {
   for (const p of ps) await p?.context().close();
 };
@@ -106,8 +108,8 @@ const closePages = async (...ps: Array<Page | undefined>) => {
 test.describe('결재함 목록 · 박스 · 띠 · 단축키(G6B10-1)', () => {
   test.setTimeout(120_000);
   let tmod: APIRequestContext, tda: APIRequestContext, town: APIRequestContext;
-  let D0: Doc, Dw: Doc, Dr: Doc, Q1: Doc, Q2: Doc, Q3: Doc;
-  const T = { d0: 'G6B10 완료 문서', dw: 'G6B10 회수 문서', dr: 'G6B10 반려 문서', q1: 'G6B10 Alpha 신청', q2: 'G6B10 베타 신청', q3: 'G6B10 감마 신청' };
+  let D0: Doc, Dw: Doc, Dr: Doc, Q1: Doc, Q2: Doc, Q3: Doc, Cd: Doc, Cp: Doc;
+  const T = { d0: 'G6B10 완료 문서', dw: 'G6B10 회수 문서', dr: 'G6B10 반려 문서', q1: 'G6B10 Alpha 신청', q2: 'G6B10 베타 신청', q3: 'G6B10 감마 신청', cd: 'G6B10 참조 완료 문서', cp: 'G6B10 참조 진행 문서' };
 
   test.beforeAll(async ({ baseURL }) => {
     tmod = await apiAs(baseURL!, 'tmod');
@@ -125,10 +127,23 @@ test.describe('결재함 목록 · 박스 · 띠 · 단축키(G6B10-1)', () => {
     Q1 = await mkDoc(tmod, T.q1, [word('a', uw())]);
     Q2 = await mkDoc(tmod, T.q2, [word('a', uw()), word('b', uw())]);
     Q3 = await mkDoc(tmod, T.q3, [word('a', uw()), word('b', uw()), word('c', uw())]);
+    // 참조(cc) 문서 2건 — tmulti 신청 · 참조 tmod. 끝난 Cd는 tmod에게 보이고(참조자), 결재 중 Cp는 신청자 · 결재선만 보여 tmod에게 숨겨진다
+    // (목업 app.js 1677 ~ 1681 canSeeDoc · 15-rbac 열람: 결재 중 = 신청자 · 결재선, 끝난 문서 = 참조자 포함)
+    const multi = await apiAs(baseURL!, 'tmulti');
+    Cd = await okJson<Doc>(await multi.post('/api/v1/approvals', { headers: { 'Idempotency-Key': randomUUID() }, data: { type: 'dict', basket: `g6b10-${randomUUID()}`, title: T.cd, why: 'G6B10 참조 완료', items: [word('a', uw())], cc: ['tmod'] } }), 'Cd 신청', 201);
+    await act(tda, Cd.id, 'approve', {});
+    Cd = await act(town, Cd.id, 'approve', {});
+    expect(Cd.step).toBe('done');
+    Cp = await okJson<Doc>(await multi.post('/api/v1/approvals', { headers: { 'Idempotency-Key': randomUUID() }, data: { type: 'dict', basket: `g6b10-${randomUUID()}`, title: T.cp, why: 'G6B10 참조 진행', items: [word('a', uw())], cc: ['tmod'] } }), 'Cp 신청', 201);
+    expect(Cp.step).toBe('da');
+    await multi.dispose();
   });
   test.afterAll(async () => {
     for (const c of [tmod, tda, town]) await c?.dispose();
   });
+  /** 준비한 자료로 정한 기대 — tmod 내 신청 6건 · 참조함 1건(Cd), tda 대기함 4건(Q1 · Q2 · Q3 · Cp) */
+  const tmodMine = () => [D0.id, Dw.id, Dr.id, Q1.id, Q2.id, Q3.id];
+  const tdaQueue = () => [Q1.id, Q2.id, Q3.id, Cp.id];
 
   test('[BH-approvals-002] 결재 역할 · 위임이 없는 사람(tmod 모델러 · tview 조회만)은 대기함 버튼이 없고 box=queue 주소도 내 신청으로 열린다', async ({ browser, baseURL }) => {
     for (const id of ['tmod', 'tview']) {
@@ -142,18 +157,25 @@ test.describe('결재함 목록 · 박스 · 띠 · 단축키(G6B10-1)', () => {
   });
 
   test('[BH-approvals-003] 대기함 · 내 신청 · 참조함 버튼에 그 박스 문서 수(볼 수 있는 것만), 누른 버튼은 aria-pressed', async ({ browser, baseURL }) => {
+    // tda(DA) — 기대는 준비한 자료에서: 대기함 = DA 단계 문서 4건, 내 신청 · 참조함 0
     const page = await pageAs(browser, baseURL, 'tda');
     await openAppr(page);
-    const want = { 대기함: (await box(tda, 'queue')).length, '내 신청': (await box(tda, 'mine')).length, 참조함: (await box(tda, 'cc')).length };
-    expect(want.대기함, '시험 문서가 tda 대기함에 있음').toBeGreaterThanOrEqual(3);
-    for (const [l, n] of Object.entries(want)) await expect(boxBtn(page, l), `${l} 건수`).toHaveText(new RegExp(`^${l}\\s*${n}$`));
+    for (const [l, n] of [['대기함', 4], ['내 신청', 0], ['참조함', 0]] as const) await expect(boxBtn(page, l), `tda ${l} 건수`).toHaveText(new RegExp(`^${l}\\s*${n}$`));
+    expect(new Set(await rowIds(page)), 'tda 대기함 문서').toEqual(new Set(tdaQueue()));
     await expect(boxBtn(page, '대기함')).toHaveAttribute('aria-pressed', 'true');
     await expect(boxBtn(page, '내 신청')).toHaveAttribute('aria-pressed', 'false');
     await expect(boxBtn(page, '참조함')).toHaveAttribute('aria-pressed', 'false');
-    await boxBtn(page, '참조함').click();
-    await expect(boxBtn(page, '참조함')).toHaveAttribute('aria-pressed', 'true');
-    await expect(boxBtn(page, '대기함')).toHaveAttribute('aria-pressed', 'false');
-    await closePages(page);
+    // tmod(모델러) — 참조함 건수는 볼 수 있는 문서만: 끝난 Cd 1건(결재 중 Cp는 숨김)
+    const mod = await pageAs(browser, baseURL, 'tmod');
+    await openAppr(mod);
+    await expect(boxBtn(mod, '내 신청'), 'tmod 내 신청 6').toHaveText(/^내 신청\s*6$/);
+    await expect(boxBtn(mod, '참조함'), 'tmod 참조함 1(결재 중 참조 문서 제외)').toHaveText(/^참조함\s*1$/);
+    expect(new Set(await rowIds(mod)), 'tmod 내 신청 문서').toEqual(new Set(tmodMine()));
+    await boxBtn(mod, '참조함').click();
+    await expect(boxBtn(mod, '참조함')).toHaveAttribute('aria-pressed', 'true');
+    await expect(boxBtn(mod, '내 신청')).toHaveAttribute('aria-pressed', 'false');
+    await expect.poll(() => rowIds(mod), '참조함 = Cd만').toEqual([Cd.id]);
+    await closePages(page, mod);
   });
 
   test('[BH-approvals-006] 박스 버튼 — 목록이 바뀌고 대기함만 첫 문서를 자동으로 연다, box=는 뒤로 가기 이력에 쌓인다', async ({ browser, baseURL }) => {
@@ -179,14 +201,19 @@ test.describe('결재함 목록 · 박스 · 띠 · 단축키(G6B10-1)', () => {
   });
 
   test('[BH-approvals-007] box=all — 눌린 박스 없음 · 도구 줄 오른쪽 안내 · 목록 = 볼 수 있는 전체 문서', async ({ browser, baseURL }) => {
-    const page = await pageAs(browser, baseURL, 'tda');
+    // tmod — 볼 수 있는 전체 = 내 신청 6건 + 끝난 참조 문서 Cd. 결재 중인 남의 문서 Cp(참조만)는 빠진다
+    const page = await pageAs(browser, baseURL, 'tmod');
     await openAppr(page, '?box=all');
     await expect(page.locator('#boxes button[aria-pressed="true"]')).toHaveCount(0);
     await expect(page.locator('#tb')).toContainText('볼 수 있는 전체 문서 — 대기함 · 내 신청 · 참조함에 없는 문서도 함께 보입니다');
-    const all = ids(await box(tda, 'all'));
-    expect(all).toEqual(expect.arrayContaining([D0.id, Dw.id, Dr.id, Q1.id, Q2.id, Q3.id]));
-    expect(new Set(await rowIds(page))).toEqual(new Set(all));
-    await closePages(page);
+    const L = await rowIds(page);
+    expect(new Set(L), 'tmod 전체 = 준비한 볼 수 있는 문서').toEqual(new Set([...tmodMine(), Cd.id]));
+    expect(L, '결재 중 참조 문서 숨김').not.toContain(Cp.id);
+    // tda — DA는 사전 신청을 모두 본다(신청 · 결재선): 준비한 8건 모두
+    const da = await pageAs(browser, baseURL, 'tda');
+    await openAppr(da, '?box=all');
+    expect(new Set(await rowIds(da)), 'tda 전체').toEqual(new Set([...tmodMine(), Cd.id, Cp.id]));
+    await closePages(page, da);
   });
 
   test('[BH-approvals-008] 뒤로 · 앞으로 — 주소의 box · q · type · step · sel로 박스 · 검색 · 필터 · 선택 문서가 되돌아간다', async ({ browser, baseURL }) => {
@@ -309,6 +336,8 @@ test.describe('결재함 목록 · 박스 · 띠 · 단축키(G6B10-1)', () => {
     await page.locator('#f-type').selectOption({ label: '사전 신청' });
     await expect.poll(() => qp(page, 'type')).toBe('dict');
     await expect(btn, '배지 1').toHaveText(/필터\s*1$/);
+    // 준비한 사전 문서(제목 G6B10 · 8건)가 모두 남아야 한다 — 빈 목록으로 통과하지 않게 문서 ID를 직접 단언
+    await expect.poll(async () => new Set(await rowIds(page)), '사전 신청 필터 뒤 준비한 사전 문서 8건').toEqual(new Set([D0.id, Dw.id, Dr.id, Q1.id, Q2.id, Q3.id, Cd.id, Cp.id]));
     for (const id of await rowIds(page)) await expect(row(page, id).locator('td').nth(1), `${id} 유형`).toHaveText('사전 신청');
     await page.locator('#f-type').selectOption({ label: '모델 확정' });
     await expect.poll(() => qp(page, 'type')).toBe('model');
@@ -439,10 +468,13 @@ test.describe('결재함 목록 · 박스 · 띠 · 단축키(G6B10-1)', () => {
     const er = page.locator('#rows tr').first();
     await expect(er).toContainText('필터에 맞는 문서가 없습니다');
     await expect(er.getByRole('button', { name: '모두 지우기' })).toBeVisible();
-    await openAppr(page, '?box=cc');
-    await expect(page.locator('#rows tr').first()).toContainText('필터에 맞는 문서가 없습니다');
-    await expect(page.locator('#rows tr').first().getByRole('button', { name: '모두 지우기' }), '조건 없으면 버튼 없음').toHaveCount(0);
     await closePages(page);
+    // 조건 없는 빈 박스 — tview(신청한 문서 없음)의 내 신청
+    const view = await pageAs(browser, baseURL, 'tview');
+    await openAppr(view, '?box=mine');
+    await expect(view.locator('#rows tr').first()).toContainText('필터에 맞는 문서가 없습니다');
+    await expect(view.locator('#rows tr').first().getByRole('button', { name: '모두 지우기' }), '조건 없으면 버튼 없음').toHaveCount(0);
+    await closePages(view);
   });
 
   test('[BH-approvals-035][BH-approvals-036][BH-approvals-037] 단축키 J · K(다음 · 이전 문서 + 행 포커스) · A(승인 창) · R(반려 창)', async ({ browser, baseURL }) => {
@@ -476,43 +508,67 @@ test.describe('결재함 목록 · 박스 · 띠 · 단축키(G6B10-1)', () => {
   });
 
   test('[BH-approvals-038] 입력 칸 · 창이 열렸을 때 · Ctrl 조합 · 한 글자 단축키 설정 끔이면 J · K · A · R가 동작하지 않는다', async ({ browser, baseURL }) => {
+    // 양옆에 행이 있는 문서(가운데 행)를 고르고, 키를 하나 누를 때마다 선택 · 창 상태를 확인한다(두 키가 서로 되돌려 통과하지 않게)
     const page = await pageAs(browser, baseURL, 'tda');
     await openAppr(page);
     const L = await rowIds(page);
-    await expect.poll(() => qp(page, 'sel')).toBe(L[0]);
+    expect(L.length, '양옆에 행이 있게 3건 이상').toBeGreaterThanOrEqual(3);
+    const mid = L[1]!;
+    await row(page, mid).click();
+    await expect.poll(() => qp(page, 'sel')).toBe(mid);
+    const dlg = page.getByRole('dialog');
+    const still = async (why: string) => {
+      await page.waitForTimeout(250);
+      expect(qp(page, 'sel'), `${why} — 선택 그대로`).toBe(mid);
+      await expect(dlg, `${why} — 창 없음`).toHaveCount(0);
+    };
     // 입력 칸
-    await page.locator('#f-q').focus();
-    await page.keyboard.press('j');
-    await expect(page.locator('#f-q')).toHaveValue('j');
-    expect(qp(page, 'sel'), '입력 칸에서 J 없음').toBe(L[0]);
-    await page.locator('#f-q').fill('');
-    await page.waitForTimeout(400);
-    // 창이 열렸을 때
+    const q = page.locator('#f-q');
+    for (const k of ['j', 'k', 'a', 'r']) {
+      await q.focus();
+      await page.keyboard.press(k);
+      await expect(q).toHaveValue(k);
+      await still(`입력 칸 ${k.toUpperCase()}`);
+      await q.fill('');
+      await page.waitForTimeout(300);
+    }
+    // 창이 열렸을 때 — 키마다 선택 그대로 · 승인 창만 열려 있음
     await pn(page).locator('#btn-apr').click();
     const apr = page.getByRole('dialog', { name: '승인' });
     await expect(apr).toBeVisible();
-    await page.keyboard.press('j');
-    await page.keyboard.press('r');
-    expect(qp(page, 'sel'), '창 열림 — J 없음').toBe(L[0]);
-    await expect(page.getByRole('dialog', { name: /^반려 · / }), '창 열림 — R 없음').toHaveCount(0);
+    for (const k of ['j', 'k', 'r']) {
+      await page.keyboard.press(k);
+      await page.waitForTimeout(250);
+      expect(qp(page, 'sel'), `창 열림 ${k.toUpperCase()} — 선택 그대로`).toBe(mid);
+      await expect(dlg, `창 열림 ${k.toUpperCase()} — 다른 창 없음`).toHaveCount(1);
+      await expect(apr).toBeVisible();
+    }
     await page.keyboard.press('Escape');
     await expect(apr).toBeHidden();
-    // Ctrl 조합
-    await row(page, L[0]!).focus();
-    await page.keyboard.press('Control+j');
-    await page.keyboard.press('Control+a');
-    await page.waitForTimeout(300);
-    expect(qp(page, 'sel'), 'Ctrl+J 없음').toBe(L[0]);
-    await expect(apr, 'Ctrl+A 없음').toBeHidden();
-    // 한 글자 단축키 끔(목업 app.js 3596 · mypage — dbm-single-keys = '0')
+    // Ctrl · Alt 조합 — 하나씩
+    for (const mod of ['Control', 'Alt']) {
+      for (const k of ['j', 'k', 'a', 'r']) {
+        await row(page, mid).focus();
+        await page.keyboard.press(`${mod}+${k}`);
+        await still(`${mod}+${k.toUpperCase()}`);
+      }
+    }
+    // 대조: 조합 없는 J는 동작(다음 행)
+    await row(page, mid).focus();
+    await page.keyboard.press('j');
+    await expect.poll(() => qp(page, 'sel'), '대조 — J 동작').toBe(L[2]);
+    await row(page, L[2]!).click();
+    await row(page, mid).click();
+    await expect.poll(() => qp(page, 'sel')).toBe(mid);
+    // 한 글자 단축키 끔(목업 app.js 3596 · mypage — dbm-single-keys = '0') — 하나씩
     await page.evaluate(() => localStorage.setItem('dbm-single-keys', '0'));
-    await page.reload();
-    await expect(page.locator('#rows tr[data-id]').first()).toBeVisible();
-    await row(page, L[0]!).focus();
-    for (const k of ['j', 'k', 'a', 'r']) await page.keyboard.press(k);
-    await page.waitForTimeout(300);
-    expect(qp(page, 'sel'), '설정 끔 — J 없음').toBe(L[0]);
-    await expect(page.getByRole('dialog'), '설정 끔 — A · R 창 없음').toHaveCount(0);
+    await openAppr(page, `?sel=${mid}`);
+    await expect.poll(() => qp(page, 'sel')).toBe(mid);
+    for (const k of ['j', 'k', 'a', 'r']) {
+      await row(page, mid).focus();
+      await page.keyboard.press(k);
+      await still(`설정 끔 ${k.toUpperCase()}`);
+    }
     await page.evaluate(() => localStorage.removeItem('dbm-single-keys'));
     await closePages(page);
   });
@@ -632,22 +688,35 @@ test.describe('결재 문서 상세 · 항목 반려(G6B10-2)', () => {
   });
 
   test('[BH-approvals-046] 요약 줄(진행 중 사전 문서) — 내 차례 / (단계) 대기 · 확인할 항목 N건 · 검사 통과 또는 검사 실패 n건(검사 결과 탭) · N일째', async ({ browser, baseURL }) => {
+    // 기대는 준비한 자료에서: P1 = 항목 3건(신청 때 서버 검사의 막는 문제 없음 → 검사 통과) · 반려 없음 · 오늘 신청(0일째 · 기한 넘김 없음)
     const da = await pageAs(browser, baseURL, 'tda');
     const p = await openDoc(da, P1.id, T.p1);
     const sum = p.locator('.sumline');
     await expect(sum).toContainText('내 차례');
     await expect(sum).toContainText('확인할 항목 3건');
+    await expect(sum, '반려 없음').not.toContainText('반려');
+    await expect(sum.getByRole('button', { name: /검사 실패/ }), '실패 버튼 없음').toHaveCount(0);
     await expect(sum).toContainText('0일째');
-    const failBtn = sum.getByRole('button', { name: /검사 실패 \d+건/ });
-    if (await failBtn.count()) {
-      await failBtn.click();
-      await expect(p.getByRole('tab', { name: '검사 결과' })).toHaveAttribute('aria-selected', 'true');
-    } else await expect(sum).toContainText('검사 통과');
+    await expect(sum, '오늘 신청 — 기한 넘김 아님').not.toContainText('기한 넘김');
+    // 항목 하나를 반려 표시하면 ‘· 반려 1’
+    const c = card(p, base.name);
+    await c.getByRole('button', { name: /항목 반려$/ }).click();
+    await c.getByPlaceholder('반려 사유 (필수 · Enter 반려 · Esc 취소)').fill('G6B10 요약 줄 반려');
+    await c.getByPlaceholder('반려 사유 (필수 · Enter 반려 · Esc 취소)').press('Enter');
+    await expect(sum, '반려 표시 1').toContainText('확인할 항목 3건 · 반려 1');
+    // 이전 결재에서 반려된 항목 1건이 있는 최종 단계 문서(P4, town) — ‘확인할 항목 2건 · 반려 1’
+    const own = await pageAs(browser, baseURL, 'town');
+    const p4 = await openDoc(own, P4.id, T.p4);
+    await expect(p4.locator('.sumline')).toContainText('내 차례');
+    await expect(p4.locator('.sumline')).toContainText('확인할 항목 2건 · 반려 1');
     const mod = await pageAs(browser, baseURL, 'tmod');
     const p2 = await openDoc(mod, P1.id, T.p1);
     await expect(p2.locator('.sumline')).toContainText('DA 승인 대기');
     await expect(p2.locator('.sumline')).not.toContainText('내 차례');
-    await closePages(da, mod);
+    // 검사 부분은 마지막에(다른 표시 판정이 먼저 끝나게): 막는 문제 없는 신청 → 검사 통과
+    await expect(sum, 'P1 검사 통과(막는 문제 없는 신청)').toContainText('검사 통과');
+    await expect(p4.locator('.sumline'), 'P4 검사 통과').toContainText('검사 통과');
+    await closePages(da, mod, own);
   });
 
   test('[BH-approvals-050] 결재선 — 신청 → DA 승인 → 최종 승인 3단계, 처리 ‘이름 · 일시’, 반려 ‘반려 · 이름 · 일시’, 지금 단계 내 차례 / (역할) 처리 대기, 회수 · 종료 뒤 ‘진행 안 함’', async ({ browser, baseURL }) => {
@@ -736,7 +805,41 @@ test.describe('결재 문서 상세 · 항목 반려(G6B10-2)', () => {
   });
 
   test('[BH-approvals-032] 최종 승인 단계 문서 — 신청자와 1단계(DA) 승인자에게는 최종 승인 차례가 오지 않는다(appr.final 가진 기관 담당자만)', async ({ browser, baseURL }) => {
-    // 시험 계정 중 appr.final과 신청 · DA를 겸한 사람은 없다 — 최종 차례가 town · town2에게만 가고 신청자 tmod · DA 승인자 tda에게 없음을 본다
+    // ① appr.final을 가진 신청자: tadm이 사용자 API로 town(기관 담당자)에게 모델러 역할을 더한다(신청 권한 — 낮은 역할이라 확인 없이 바로 적용).
+    //    같은 문서에서 신청자 town은 최종 차례 · 승인이 없고, 독립 승인자 town2는 차례가 있다. 끝나면 역할을 되돌린다.
+    //    (DA 승인자에게 appr.final을 주는 쪽 — town2에 DA 더하기 · tda에 기관 담당자 더하기 — 는 409 needs_owner_confirm(높은 역할 확인 대기, Q-6)이라 화면 · API로 준비할 수 없다)
+    const adm = await apiAs(baseURL!, 'tadm');
+    const patch = async (roles: string[]) => adm.patch('/api/v1/users/town', { headers: { 'Idempotency-Key': randomUUID() }, data: { roles } });
+    const r0 = await patch(['owner', 'modeler']);
+    expect(r0.status(), `town 모델러 역할 더하기 — ${await r0.text()}`).toBe(200);
+    try {
+      const own = await apiAs(baseURL!, 'town');
+      const R = await mkDoc(own, 'G6B10 기관 담당자 신청', [word('a', uw())]);
+      const atFinal = await act(tda, R.id, 'approve', {});
+      expect(atFinal.step, '최종 단계').toBe('final');
+      expect(ids(await box(own, 'queue')), '신청자(appr.final 있음) town — 최종 차례 없음').not.toContain(R.id);
+      expect((await getDoc(own, R.id)).myTurn).toBe(false);
+      const deny = await own.post(`/api/v1/approvals/${R.id}/approve`, { headers: { 'If-Match': String(atFinal.rev) }, data: {} });
+      expect(deny.status(), `신청자 최종 승인 거부 — ${await deny.text()}`).toBe(403);
+      expect((await getDoc(tda, R.id)).step, '거부 뒤 그대로 최종 단계').toBe('final');
+      const t2 = await apiAs(baseURL!, 'town2');
+      expect(ids(await box(t2, 'queue')), '독립 승인자 town2 — 차례 있음').toContain(R.id);
+      expect((await getDoc(t2, R.id)).myTurn).toBe(true);
+      await t2.dispose();
+      await own.dispose();
+      const ownPage = await pageAs(browser, baseURL, 'town');
+      const op = await openDoc(ownPage, R.id, 'G6B10 기관 담당자 신청');
+      await expect(op.locator('#btn-apr'), '신청자 town 화면 — 승인 버튼 없음').toHaveCount(0);
+      await expect(op.locator('.sumline')).toContainText('최종 승인 대기');
+      await closePages(ownPage);
+    } finally {
+      const r1 = await patch(['owner']);
+      expect(r1.status(), 'town 역할 되돌림').toBe(200);
+      await adm.dispose();
+    }
+    // ② 1단계 승인자 tda · 신청자 tmod(appr.final 없음)에게도 P4 최종 차례 없음, 기관 담당자 town · town2에게만
+    await town.dispose(); // 역할 변경으로 끝났을 수 있는 세션 — 새로 로그인
+    town = await apiAs(baseURL!, 'town');
     expect(ids(await box(town, 'queue'))).toContain(P4.id);
     const town2 = await apiAs(baseURL!, 'town2');
     expect(ids(await box(town2, 'queue'))).toContain(P4.id);
@@ -757,13 +860,12 @@ test.describe('결재 문서 상세 · 항목 반려(G6B10-2)', () => {
     const y = card(p, wY.name);
     await expect(y.locator('.badge', { hasText: /^반려$/ })).toBeVisible();
     await expect(y).toContainText('G6B10 중복 의심');
-    await expect(y, '반려자 · 단계').toContainText('시험 DA · DA');
     expect(await y.getByText(wY.name, { exact: true }).evaluate((e) => getComputedStyle(e).textDecorationLine), '이름 취소선').toContain('line-through');
-    expect(await y.evaluate((e) => getComputedStyle(e).backgroundColor), '빨간 바탕').not.toBe('rgba(0, 0, 0, 0)');
-    expect(await card(p, wX.name).evaluate((e) => getComputedStyle(e).backgroundColor), '반려 안 된 카드와 다른 바탕').not.toBe(await y.evaluate((e) => getComputedStyle(e).backgroundColor));
+    expect(await y.evaluate((e) => getComputedStyle(e).backgroundColor), '빨간 바탕 = 목업 --ds-red-100(#fff0f0)').toBe(RED_100);
     const da = await pageAs(browser, baseURL, 'tda');
     const q = await openDoc(da, P4.id, T.p4);
     await expect(q, '결재자 아님 — 안내').toContainText('항목 1건은 결재 중 반려돼 반영하지 않습니다(신청자 바구니로 돌아감).');
+    await expect(y, '반려자 · 단계(목업 447 rejBy · rejStep)').toContainText('시험 DA · DA');
     await closePages(own, da);
   });
 
@@ -802,6 +904,24 @@ test.describe('결재 문서 상세 · 항목 반려(G6B10-2)', () => {
     await p.getByRole('button', { name: '모두 지우기' }).click();
     await expect(cards).toHaveCount(3);
     await expect(meta).toHaveText(/^\s*항목 3건 · 신청 순\s*$/);
+    await closePages(page);
+  });
+
+  test('[BH-approvals-058] 항목 칩은 항목만 거른다 — ‘변경’ 칩 적용 전후 영향 탭 행(이름)이 같다', async ({ browser, baseURL }) => {
+    const page = await pageAs(browser, baseURL, 'tda');
+    const p = await openDoc(page, P1.id, T.p1);
+    const impactRows = async () => {
+      await expect(p.getByRole('tab', { name: '영향' }), '영향 탭(053과 같은 원인이면 여기서 실패)').toBeVisible();
+      await p.getByRole('tab', { name: '영향' }).click();
+      const pane = p.getByRole('tabpanel');
+      await expect(pane).toBeVisible();
+      return pane.locator('tr, [role=listitem]').allInnerTexts();
+    };
+    const before = await impactRows();
+    await p.getByRole('tab', { name: /^항목/ }).click();
+    await p.getByRole('group', { name: '항목 거르기' }).getByRole('button', { name: /^변경/ }).click();
+    await expect(p.getByRole('list', { name: '신청 항목' }).getByRole('listitem')).toHaveCount(1);
+    expect(await impactRows(), '영향 탭 행은 거르지 않음').toEqual(before);
     await closePages(page);
   });
 
@@ -873,7 +993,7 @@ test.describe('결재 문서 상세 · 항목 반려(G6B10-2)', () => {
     await expect(c.locator('.badge', { hasText: '반려 표시' })).toBeVisible();
     await expect(c).toContainText('G6B10 설명 근거 부족');
     expect(await c.getByText(base.name, { exact: true }).evaluate((e) => getComputedStyle(e).textDecorationLine)).toContain('line-through');
-    expect(await c.evaluate((e) => getComputedStyle(e).backgroundColor)).not.toBe('rgba(0, 0, 0, 0)');
+    expect(await c.evaluate((e) => getComputedStyle(e).backgroundColor), '임시 반려 표시 바탕 = 목업 --ds-red-100(#fff0f0)').toBe(RED_100);
     await expect(c.getByRole('button', { name: /반려 취소$/ })).toBeVisible();
     const foot = p.locator('.rp-foot');
     await expect(foot.getByRole('button', { name: '문서 전체 반려' })).toBeVisible();
@@ -890,6 +1010,32 @@ test.describe('결재 문서 상세 · 항목 반려(G6B10-2)', () => {
     await expect(c2.locator('.badge', { hasText: '반려 표시' })).toHaveCount(0);
     await expect(c2.getByRole('button', { name: /항목 반려$/ }), '반려 취소 → 이 항목 반려에 포커스').toBeFocused();
     await expect(pn(page).locator('.rp-foot').getByRole('button', { name: '승인', exact: true })).toBeVisible();
+    await closePages(page);
+  });
+
+  test('[BH-approvals-067] 반려 취소는 그 항목의 ‘그대로 둠’ 선택도 지운다 — 그대로 둠 → 반려 취소 → 다시 표시하면 의존 경고 · 미처리 수가 돌아온다', async ({ browser, baseURL }) => {
+    const page = await pageAs(browser, baseURL, 'tda');
+    const p = await openDoc(page, P1.id, T.p1);
+    const w = card(p, wA.name);
+    const mark = async () => {
+      await w.getByRole('button', { name: /항목 반려$/ }).click();
+      await w.getByPlaceholder('반려 사유 (필수 · Enter 반려 · Esc 취소)').fill('G6B10 그대로 둠 시험');
+      await w.getByPlaceholder('반려 사유 (필수 · Enter 반려 · Esc 취소)').press('Enter');
+      await expect(w.locator('.badge', { hasText: '반려 표시' })).toBeVisible();
+    };
+    await mark();
+    await expect(p.locator('.rp-foot')).toContainText('의존 미처리 1');
+    await w.getByRole('status').getByRole('button', { name: '그대로 둠' }).click();
+    await expect(w.getByRole('status'), '그대로 둠 → 경고 없음').toHaveCount(0);
+    await expect(p.locator('.rp-foot')).not.toContainText('의존 미처리');
+    await w.getByRole('button', { name: /반려 취소$/ }).click();
+    await expect(w.locator('.badge', { hasText: '반려 표시' })).toHaveCount(0);
+    await expect(w.getByRole('button', { name: /항목 반려$/ }), '반려 취소 → 이 항목 반려에 포커스').toBeFocused();
+    await mark();
+    const warn = w.getByRole('status');
+    await expect(warn, '다시 표시 — 의존 경고가 돌아옴(그대로 둠 지워짐)').toContainText(`이 단어에 기대는 1건(${wA.name}여부)`);
+    await expect(warn.getByRole('button', { name: '함께 반려 1건' })).toBeVisible();
+    await expect(p.locator('.rp-foot'), '미처리 수 돌아옴').toContainText('의존 미처리 1');
     await closePages(page);
   });
 
@@ -1102,10 +1248,17 @@ test.describe('모델 확정 문서 상세(G6B10-4)', () => {
     const page = await pageAs(browser, baseURL, 'tda');
     const p = await openDoc(page, docId, 'G6B10 모델 확정');
     await expect(p.locator('.rp-head')).toContainText('모델 확정');
+    // 기대는 준비한 자료에서: 첫 버전(v1 — 직전 확정본 없음) · 메모 하나 · 엔터티 없음 · 연결 신청 없음 · 오늘 신청
+    //   → 목업 sumLine 635 ~ 646: 확인할 변경 0건(비교 행 없음) · 배치만 없음 · 확정 차단 · 진행 중 연결 신청 없음 · 검사 통과(실패 0) · 0일째
     const sum = p.locator('.sumline');
     await expect(sum).toContainText('내 차례');
-    await expect(sum).toContainText(/확인할 변경 \d+건/);
-    await expect(sum, '검사 통과 또는 검사 실패 n건').toContainText(/검사 통과|검사 실패 \d+건/);
+    await expect(sum).toContainText('확인할 변경 0건');
+    await expect(sum, '배치 변경 없음').not.toContainText('배치만');
+    await expect(sum.getByRole('button', { name: /확정 차단|진행 중 연결 신청/ }), '연결 신청 없음').toHaveCount(0);
+    await expect(sum.getByRole('button', { name: /검사 실패/ })).toHaveCount(0);
+    await expect(sum).toContainText('0일째');
+    await expect(sum).not.toContainText('기한 넘김');
+    await expect(sum, '검사 통과(엔터티 없음 — 실패 0)').toContainText('검사 통과');
     await closePages(page);
   });
 
@@ -1127,13 +1280,31 @@ test.describe('모델 확정 문서 상세(G6B10-4)', () => {
   test('[BH-approvals-076] 모델 확정 문서 항목 탭 — 준수율(신청 시점) · 미준수 · 예외 · vN-1 대비 변경, 제출 사본 판정 문구 + 제출 사본 보기, 표준 예외 목록(예외 없음)', async ({ browser, baseURL }) => {
     const page = await pageAs(browser, baseURL, 'tda');
     const p = await openDoc(page, docId, 'G6B10 모델 확정');
+    // 기대는 제출 자료에서: 신청 때 문서에 고정된 값(준수율 rate · 미준수 bad · 예외 exList · 사본 해시 snapshotHash),
+    // 엔터티 없는 메모 하나 → 미준수 0 · 예외 0, 첫 버전 → ‘없음 · v0 대비 변경’(목업 518 df.rows 없으면 ‘없음’)
+    const da = await apiAs(baseURL!, 'tda');
+    const rec = await okJson<{ ver: number; rate: number | null; bad: number | null; exList: unknown[] | null; snapshotHash?: string }>(await da.get(`/api/v1/approvals/${docId}`), '모델 문서');
+    await da.dispose();
+    expect(rec.ver, '첫 버전').toBe(1);
+    expect(typeof rec.rate, '신청 시점 준수율이 문서에 있음').toBe('number');
+    expect(rec.bad ?? 0, '엔터티 없음 — 미준수 0').toBe(0);
+    expect(rec.exList ?? [], '예외 없음').toEqual([]);
+    expect(rec.snapshotHash, '사본 해시').toBeTruthy();
     const pane = p.getByRole('tabpanel');
-    for (const t of ['준수율(신청 시점)', '미준수', '예외']) await expect(pane, t).toContainText(t);
-    await expect(pane).toContainText(/v\d+ 대비 변경/);
+    await expect(pane).toContainText(new RegExp(`${rec.rate}%\\s*준수율\\(신청 시점\\)`));
+    await expect(pane).toContainText(/(^|[^0-9])0\s*미준수/);
+    await expect(pane).toContainText(/(^|[^0-9])0\s*예외/);
     await expect(pane).toContainText(/승인은 제출 사본\(.+\)으로 판정합니다\./);
+    // 숨긴 내용 해시 = 문서 hash(sha256: 붙임 — 목업 551 fmtHash) — DOM에 있되 보이지 않음
+    const want = /^sha256:/.test(rec.snapshotHash!) ? rec.snapshotHash! : `sha256:${rec.snapshotHash}`;
+    const hashEl = pane.getByText(want, { exact: true });
+    await expect(hashEl, '숨긴 내용 해시가 문서 hash와 같음').toHaveCount(1);
+    await expect(hashEl, '해시는 숨김').toBeHidden();
     await expect(pane.getByRole('link', { name: '제출 사본 보기' })).toBeVisible();
     await expect(pane).toContainText('표준 예외 목록');
     await expect(pane).toContainText('예외 없음');
+    // 비교 줄 이름은 목업 518 `v${d.ver - 1} 대비 변경`(첫 버전 → ‘v0 대비 변경’, 비교 행 없으면 값 ‘없음’)
+    await expect(pane).toContainText(/없음\s*v0 대비 변경/);
     await closePages(page);
   });
 
