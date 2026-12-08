@@ -306,4 +306,78 @@ describe('통합: 가져오기 적용 · 취소 — collab 묶음 끝점 이음�
     const [b] = await pg.db.select().from(B).where(eq(B.id, id));
     expect(b).toMatchObject({ status: 'undone' });
   });
+  /** 동료 편집 — collab이 쓴 것처럼 갱신 · 항목 변경(가져온 엔터티의 첫 속성 이름 바꾸기) */
+  async function peerEdit(areaId: string, entityId: string, attrId: string) {
+    const cur = (await loadDoc(pg.db, areaId, 1))!;
+    const sv = Y.encodeStateVector(cur.doc);
+    cur.doc.transact(() => { ((entitiesMap(cur.doc).get(entityId)!.get('attrs') as Y.Map<Y.Map<unknown>>).get(attrId)!).set('name', '동료가 고침'); });
+    await pg.db.insert(schema.ydocUpdates).values({ areaId, ver: 1, seq: cur.seq + 1, userId: 'tmod', update: Buffer.from(Y.encodeStateAsUpdate(cur.doc, sv)) });
+    await pg.db.insert(schema.itemChanges).values({ areaId, ver: 1, itemKey: attrId, seq: cur.seq + 1, userId: 'tmod' });
+    return cur.seq + 1;
+  }
+
+  it('[TP2403b-04][F-427] 취소 미리 보기 뒤 동료가 지울 항목을 고쳤으면 — 실행 때 미리 보기 순번 기준 집합과 비교해 IMPORT_PLAN_CHANGED(새 목록) · collab을 부르지 않음 · 다시 확인하면 된다', async () => {
+    const areaId = await existingArea('취소 범위 바뀜');
+    const { id, rev, t } = await uploadReady(areaId);
+    expect((await req('POST', `/model-imports/${id}/commit`, { body: { planSeq: 0 }, ifMatch: rev, idem: `c-${id}` })).status).toBe(200);
+    const r2 = (await req('GET', `/model-imports/${id}`)).body.batch as { rev: number };
+    const dry = await req('POST', `/model-imports/${id}/undo`, { body: { dryRun: true, alsoRemove: [] }, ifMatch: r2.rev, idem: `d-${id}` });
+    expect(dry.status, JSON.stringify(dry.body)).toBe(200);
+    const emp = liveItems((await loadDoc(pg.db, areaId, 1))!.doc).entities.find((e) => e.phys === t)!;
+    const seq2 = await peerEdit(areaId, emp.id, emp.attrs[0]!.id); // 미리 보기 뒤 — 지울 예정이던 속성을 동료가 고침
+    const n0 = calls.length;
+    const run = await req('POST', `/model-imports/${id}/undo`, { body: { dryRun: false, alsoRemove: [], seq: dry.body.seq }, ifMatch: r2.rev, idem: `u-${id}` });
+    // 고치기 전: 실행 때 다시 계산한 removeIds에서 그 속성 · 엔터티가 빠진 채 나머지 취소가 성공했다(사용자가 확인한 범위와 다름)
+    expect(run.status, JSON.stringify(run.body)).toBe(409);
+    expect(run.body.code).toBe('IMPORT_PLAN_CHANGED');
+    const detail = run.body.detail as { changes: Array<{ table: string; before: string; after: string }>; edited: Array<{ itemId: string; removed: boolean }>; remove: number };
+    expect(detail.changes).toContainEqual(expect.objectContaining({ table: emp.name, before: '지움', after: '남김' }));
+    expect(detail.edited.map((e) => [e.itemId, e.removed])).toEqual([[emp.attrs[0]!.id, false]]);
+    expect(detail.remove).toBeLessThan(dry.body.remove as number);
+    expect(calls.length).toBe(n0);
+    // 새 목록으로 다시 확인(새 순번) → 적용
+    const again = await req('POST', `/model-imports/${id}/undo`, { body: { dryRun: false, alsoRemove: [], seq: seq2 }, ifMatch: r2.rev, idem: `u2-${id}` });
+    expect(again.status, JSON.stringify(again.body)).toBe(200);
+    expect((calls[n0]!.body.payload as RestorePayload).removeIds).not.toContain(emp.id);
+  });
+
+  it('[TP2403b-07][F-422] 결과 불명으로 답한 뒤 collab이 늦게 커밋 — 같은 적용 요청(같은 If-Match · 멱등 키)을 다시 보내면 collab을 다시 부르지 않고 최초 성공 응답', async () => {
+    const areaId = await existingArea('늦은 커밋');
+    const u = await uploadReady(areaId);
+    mode = 'unavailable';
+    const c1 = await req('POST', `/model-imports/${u.id}/commit`, { body: { planSeq: 0 }, ifMatch: u.rev, idem: `c-${u.id}` });
+    mode = 'apply';
+    expect(c1).toMatchObject({ status: 409, body: { code: 'CONFLICT_STATE', detail: { reason: 'collab_unavailable' } } });
+    const late = await emulate(areaId, 1, calls.at(-1)!.body); // 첫 묶음이 늦게 커밋됨
+    const n0 = calls.length;
+    const c2 = await req('POST', `/model-imports/${u.id}/commit`, { body: { planSeq: 0 }, ifMatch: u.rev, idem: `c-${u.id}` });
+    // 고치기 전: 이전 If-Match가 collab 호출 전에 409 CONFLICT_STALE_REVISION으로 거절돼 성공 결과를 회수할 수 없었다
+    expect(c2.status, JSON.stringify(c2.body)).toBe(200);
+    expect(c2.body).toMatchObject({ areaId, ver: 1, changeBatchId: late.changeBatchId, created: { area: false, tables: 1 } });
+    expect(calls.length).toBe(n0);
+    // 계획 순번이 다르면 같은 요청이 아니다 — 평소대로 stale
+    expect((await req('POST', `/model-imports/${u.id}/commit`, { body: { planSeq: 9 }, ifMatch: u.rev, idem: `c9-${u.id}` })).body.code).toBe('CONFLICT_STALE_REVISION');
+  });
+
+  it('[TP2403b-07][F-427] 취소도 — 결과 불명 뒤 늦게 커밋된 취소를 같은 요청으로 다시 받으면 커밋한 요청의 삭제 수 · 고친 항목 선택으로 답한다', async () => {
+    const areaId = await existingArea('늦은 취소');
+    const { id, rev, t } = await uploadReady(areaId);
+    expect((await req('POST', `/model-imports/${id}/commit`, { body: { planSeq: 0 }, ifMatch: rev, idem: `c-${id}` })).status).toBe(200);
+    const emp = liveItems((await loadDoc(pg.db, areaId, 1))!.doc).entities.find((e) => e.phys === t)!;
+    const seq = await peerEdit(areaId, emp.id, emp.attrs[0]!.id);
+    const r2 = (await req('GET', `/model-imports/${id}`)).body.batch as { rev: number };
+    const dry = await req('POST', `/model-imports/${id}/undo`, { body: { dryRun: true, alsoRemove: [emp.attrs[0]!.id] }, ifMatch: r2.rev, idem: `d-${id}` });
+    const body = { dryRun: false, alsoRemove: [emp.attrs[0]!.id], seq };
+    mode = 'unavailable';
+    const u1 = await req('POST', `/model-imports/${id}/undo`, { body, ifMatch: r2.rev, idem: `u-${id}` });
+    mode = 'apply';
+    expect(u1).toMatchObject({ status: 409, body: { code: 'CONFLICT_STATE', detail: { reason: 'collab_unavailable' } } });
+    const late = await emulate(areaId, 1, calls.at(-1)!.body);
+    const n0 = calls.length;
+    const u2 = await req('POST', `/model-imports/${id}/undo`, { body, ifMatch: r2.rev, idem: `u-${id}` });
+    expect(u2.status, JSON.stringify(u2.body)).toBe(200);
+    expect(u2.body).toMatchObject({ dryRun: false, remove: dry.body.remove, relations: dry.body.relations, areaDeleted: false, changeBatchId: late.changeBatchId });
+    expect((u2.body.edited as Array<{ itemId: string; removed: boolean }>).map((e) => [e.itemId, e.removed])).toEqual([[emp.attrs[0]!.id, true]]);
+    expect(calls.length).toBe(n0);
+  });
 });

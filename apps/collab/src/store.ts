@@ -35,6 +35,12 @@ export class Store {
     return row ? { systemCode: row.system_code, state: row.state } : null;
   }
 
+  /** 서버 묶음이 커밋됐는가(TP2403b-01 — 커밋 결과 불명 확인) — 그 묶음의 change_batches 행이 있으면 참 */
+  async batchCommitted(changeBatchId: string): Promise<boolean> {
+    const r = await this.pool.query(`select 1 from model.change_batches where id = $1`, [changeBatchId]);
+    return r.rows.length > 0;
+  }
+
   /**
    * 마지막 체크포인트 + 그 뒤 갱신(한 읽기 트랜잭션 — 같은 스냅샷). F-495: timeoutMs가 있으면 풀 공통 statement_timeout 대신
    * 시도마다 min(남은 기한, attemptMs)를 SET LOCAL로 두고, 문장 취소(57014 — 긴 표 잠금 등)면 기한이 남는 동안 다시 시도한다. 기한을 넘기면 던진다.

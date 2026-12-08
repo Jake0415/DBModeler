@@ -40,6 +40,18 @@ export interface BatchKindHandler {
   build(doc: Y.Doc, req: BatchRequest, ctx: BatchCtx): BuildResult;
   check(tx: DbTx, req: BatchRequest, ctx: BatchCtx): Promise<void>;
   businessTx(tx: DbTx, req: BatchRequest, ctx: BatchCtx & { seqFrom: number; seqTo: number }): Promise<void>;
+  /** (선택) 시스템 잠금 아래에서 문서 밖 최신 상태로 다시 판정(예: import_excel 시스템 전체 이름 충돌 — TP2403b-03). 항목이 있으면 409 plan_changed */
+  guard?(tx: DbTx, req: BatchRequest, ctx: BatchCtx): Promise<BatchReviewItem[]>;
+}
+
+/**
+ * 커밋 결과 불명(TP2403b-01) — 트랜잭션 본문은 끝났는데 COMMIT 응답을 받지 못했다(연결 끊김 등). DB가 커밋했을 수도 있다.
+ * 공통 흐름은 쓰기 문을 닫은 채 저장 행을 확인해 문서에 반영하고, 확인할 수 없으면 그 문서를 무효화(DB에서 다시 적재)한다.
+ */
+export class CommitUnknownError extends Error {
+  constructor(override readonly cause: unknown) {
+    super(`커밋 결과 불명 — ${(cause as Error)?.message ?? String(cause)}`);
+  }
 }
 
 /** 묶음 실패 — 공통 흐름이 HTTP 상태(BATCH_HTTP)로 답한다 */

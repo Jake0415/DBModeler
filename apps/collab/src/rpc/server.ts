@@ -26,7 +26,9 @@ export interface RpcServer {
   stopAccepting(): void;
   /** 진행 중인 요청이 끝나기를 기다리고(ms까지) 닫는다 */
   close(ms: number): Promise<void>;
-  /** 진행 중인 요청 수 */
+  /** 진행 중인 요청의 처리(경로 처리기 약속)가 모두 끝나기를 ms까지 기다린다 — 끝났으면 true(TP2403b-08) */
+  drain(ms: number): Promise<boolean>;
+  /** 진행 중인 요청 수 — 응답 소켓이 아니라 처리기 완료로 센다(소켓이 먼저 닫혀도 묶음 처리가 끝날 때까지 남는다) */
   readonly inflight: number;
 }
 
@@ -73,10 +75,23 @@ export async function startRpc(o: { host: string; port: number; secretFile: stri
   const log = o.log ?? ((m: string) => console.info(m));
   let accepting = true;
   let inflight = 0;
+  const idle: (() => void)[] = [];
+  const finished = (): void => { inflight--; if (inflight === 0) for (const f of idle.splice(0)) f(); };
+  const drain = async (ms: number): Promise<boolean> => {
+    if (inflight === 0) return true;
+    let timer: NodeJS.Timeout | undefined;
+    let waiter: (() => void) | undefined;
+    try {
+      return await new Promise<boolean>((r) => { waiter = () => r(true); idle.push(waiter); timer = setTimeout(() => r(false), Math.max(0, ms)); });
+    } finally {
+      clearTimeout(timer);
+      const i = waiter ? idle.indexOf(waiter) : -1;
+      if (i >= 0) idle.splice(i, 1);
+    }
+  };
   let warnedNoSecret = false;
   const server: Server = createServer((req, res) => {
     inflight++;
-    res.on('close', () => { inflight--; });
     void (async () => {
       try {
         if (req.method !== 'POST') { req.resume(); send(res, { status: COLLAB_RPC_HTTP.methodNotAllowed }); return; }
@@ -99,6 +114,8 @@ export async function startRpc(o: { host: string; port: number; secretFile: stri
       } catch (e) {
         log(`[collab] 내부 RPC 처리 실패 — ${(e as Error).message}`);
         if (!res.headersSent) send(res, { status: COLLAB_RPC_HTTP.internal, body: { code: 'unavailable', message: '내부 오류' } });
+      } finally {
+        finished(); // 처리기(묶음 커밋 · 되돌림 · 메모리 반영)가 끝난 뒤에만 — 소켓이 닫혀도 여기까지는 남는다
       }
     })();
   });
@@ -108,10 +125,10 @@ export async function startRpc(o: { host: string; port: number; secretFile: stri
     port,
     get inflight() { return inflight; },
     stopAccepting() { accepting = false; },
+    drain,
     async close(ms) {
       accepting = false;
-      const t0 = Date.now();
-      while (inflight > 0 && Date.now() - t0 < ms) await new Promise((r) => setTimeout(r, 20));
+      await drain(ms);
       await new Promise<void>((r) => { server.close(() => r()); server.closeAllConnections?.(); });
     },
   };

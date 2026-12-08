@@ -222,6 +222,26 @@ describe('통합: 서버 묶음 적용 끝점(T-P2-403b)', () => {
     expect(ok.status, JSON.stringify(ok.body)).toBe(200);
   });
 
+  it('[TP2403b-03][RV-R02] 시스템 잠금 아래 최종 이름 검사 — api 계획 뒤 같은 시스템 다른 영역에 같은 물리명 · 논리명이 커밋됐으면 409 plan_changed(same-name) · 아무것도 쓰지 않음', async () => {
+    const areaId = await existingArea('이름 충돌 대상');
+    const other = await existingArea('이름 충돌 다른 영역');
+    const ib = await importBatch(areaId, ['CLASH_M', 'CLASH2_M']);
+    // 계획 뒤 다른 영역에 같은 물리명(CLASH_M) · 같은 논리명(‘표 CLASH2_M’)이 커밋됨 — 갱신 행으로(collab이 저장한 것과 같은 모양)
+    const d = new Y.Doc();
+    Y.applyUpdate(d, (await w.sql<{ state: Buffer }>(`select state from model.ydoc_checkpoints where area_id = $1`, [other]))[0]!.state);
+    const sv = Y.encodeStateVector(d);
+    d.transact(() => {
+      addEntity(d, { id: `clash-${other}`, name: '다른 이름', phys: 'clash_m' });
+      addEntity(d, { id: `clash2-${other}`, name: '표 CLASH2_M', phys: 'SOMETHING_M' });
+      addEntity(d, { id: `ref-${other}`, name: '참조', phys: 'CLASH_M', ref: { area: areaId, id: 'x' } }); // 참조 엔터티는 보지 않는다
+    });
+    await w.sql(`insert into model.ydoc_updates (area_id, ver, seq, update) values ($1, 1, 1, $2)`, [other, Buffer.from(Y.encodeStateAsUpdate(d, sv))]);
+    const r = await post(areaId, await importReq(areaId, ib));
+    expect(r).toMatchObject({ status: 409, body: { code: 'plan_changed', review: [{ id: `clash-${other}`, kind: 'entity', why: 'same-name' }, { id: `clash2-${other}`, kind: 'entity', why: 'same-name' }] } });
+    expect(await count('model.change_batches', 'area_id = $1', [areaId])).toBe(0);
+    expect(await count('intake.batches', `id = $1 and status = 'ready'`, [ib.id])).toBe(1);
+  });
+
   it('[ARCH-13.1] 쓰기 검증 거부 422(저장 · 방송 없음) · review 423 · 재검사 실패 403(행 0) · 형식 400 · 비밀 401 · 모르는 종류 400', async () => {
     const areaId = await existingArea('거부');
     const c = await open('mod', areaId);

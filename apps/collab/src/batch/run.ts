@@ -16,7 +16,7 @@ import type { Ctx, DocCtl } from '../doc-ctl.js';
 import type { RpcReply } from '../rpc/server.js';
 import type { Store } from '../store.js';
 import { runBatchTx } from './tx.js';
-import { BatchError, type BatchKindHandler } from './types.js';
+import { BatchError, CommitUnknownError, type BatchKindHandler } from './types.js';
 
 export interface BatchDeps {
   store: Store;
@@ -28,6 +28,18 @@ export interface BatchDeps {
   kinds: Map<BatchKind, BatchKindHandler>;
   log(m: string): void;
   now?: () => number;
+  /** 정상 종료 기한을 넘기면 취소(TP2403b-08) — 차례 · 쓰기 문 대기와 트랜잭션 단계 사이에서 되돌린다 */
+  signal?: AbortSignal;
+  /** 묶음 트랜잭션(시험이 커밋 결과 불명을 흉내 낸다) */
+  runTx?: typeof runBatchTx;
+}
+
+/** 재응답한 묶음이 열린 문서에 없다(문서 순번이 그 묶음보다 뒤처짐) — 메모리가 DB보다 뒤라 무효화한다(TP2403b-01) */
+function dropIfBehind(deps: BatchDeps, name: string, reply: BatchReply, tag: string): void {
+  const ctl = deps.ctls.get(name);
+  if (!ctl || ctl.dead || ctl.lastSeq >= reply.seqTo) return;
+  deps.log(`${tag} — 재응답한 묶음(순번 ${reply.seqTo})이 열린 문서(순번 ${ctl.lastSeq})에 없음 — 문서 무효화`);
+  ctl.invalidate(`재응답한 묶음 순번 ${reply.seqTo} > 문서 순번 ${ctl.lastSeq}`);
 }
 
 const fail = (code: BatchErrorCode, extra: Omit<BatchFailure, 'code'> = {}): RpcReply => ({ status: BATCH_HTTP[code], body: { code, ...extra } });
@@ -51,10 +63,11 @@ export async function runBatch(deps: BatchDeps, areaId: string, ver: number, bod
       if (!r) await h.check(tx, req, { areaId, ver, changeBatchId: '', at: '' });
       return r;
     });
-    if (replay) return ok(replay);
+    const name = docName(areaId, ver);
+    if (replay) { dropIfBehind(deps, name, replay, tag); return ok(replay); }
     if (target.state === 'confirmed') return fail('confirmed');
     if (target.state !== 'edit') return fail('locked');
-    const name = docName(areaId, ver);
+    if (deps.signal?.aborted) return fail('unavailable', { message: 'collab 종료 중' });
     const conn = await deps.openDoc(name, { areaId, ver, systemCode: target.systemCode, state: target.state } as Ctx);
     try {
       const ctl = deps.ctls.get(name);
@@ -62,7 +75,7 @@ export async function runBatch(deps: BatchDeps, areaId: string, ver: number, bod
       const deadline = now() + deps.cfg.batchTimeoutMs;
       let end: () => void;
       try {
-        end = await ctl.batchBegin(deadline);
+        end = await ctl.batchBegin(deadline, deps.signal);
       } catch (e) {
         deps.log(`${tag} — 시작 못 함: ${(e as Error).message}`);
         return fail('unavailable', { message: (e as Error).message });
@@ -111,19 +124,33 @@ async function apply(
     if (issues.length > 0) return fail('rejected', { issues: issues.map((i) => ({ code: i.code, path: i.path })) });
     // ⑤ 한 DB 트랜잭션
     const cpSeq = ctl.lastSeq, seq = cpSeq + 1;
+    const applied = (): RpcReply => {
+      // ⑥ 커밋 뒤에만 실제 문서에 반영(대기열에 다시 넣지 않음) · 방송 · batch 알림
+      ctl.applyBatch(update, seq, cpSeq, { t: 'batch', kind: req.kind, changeBatchId, seqTo: seq });
+      deps.log(`${tag} — 반영 순번 ${seq} · 묶음 ${changeBatchId}`);
+      return ok({ seqFrom: seq, seqTo: seq, changeBatchId, createdIds: built.createdIds, linkedRelIds: built.linkedRelIds, replayed: false });
+    };
     let res;
     try {
-      res = await runBatchTx({ db: deps.store.db, areaId, ver, req, handler: h, ctx, built, update, keys: [...keys], seq, cpSeq, cpState: before, deadline, now });
+      res = await (deps.runTx ?? runBatchTx)({ db: deps.store.db, areaId, ver, req, handler: h, ctx, built, update, keys: [...keys], seq, cpSeq, cpState: before, deadline, now, signal: deps.signal });
     } catch (e) {
+      if (e instanceof CommitUnknownError) {
+        // 커밋 결과 불명 — 쓰기 문을 닫은 채(end 전) 저장 행을 확인한다. 커밋됐으면 문서에 반영하고 성공, 확인할 수 없거나 없으면 문서를 무효화(DB에서 다시 적재)하고 503
+        const committed = await deps.store.batchCommitted(changeBatchId).catch(() => null);
+        if (committed === true) {
+          deps.log(`${tag} — 커밋 결과 불명 → 저장 행 확인됨, 반영`);
+          return applied();
+        }
+        deps.log(`${tag} — 커밋 결과 불명(${e.message}) → ${committed === false ? '저장 행 없음' : '확인 실패'}, 문서 무효화`);
+        ctl.invalidate('서버 묶음 커밋 결과 불명');
+        return fail('unavailable', { message: 'collab 커밋 결과 불명 — 다시 시도' });
+      }
       if (e instanceof BatchError && e.extra.ownerConflict) ctl.ownerConflict();
       if (!(e instanceof BatchError)) deps.log(`${tag} — 트랜잭션 되돌림: ${(e as Error).message}`);
       throw e;
     }
-    if (res.kind === 'replayed') return ok(res.reply);
-    // ⑥ 커밋 뒤에만 실제 문서에 반영(대기열에 다시 넣지 않음) · 방송 · batch 알림
-    ctl.applyBatch(update, seq, cpSeq, { t: 'batch', kind: req.kind, changeBatchId, seqTo: seq });
-    deps.log(`${tag} — 반영 순번 ${seq} · 묶음 ${changeBatchId}`);
-    return ok({ seqFrom: seq, seqTo: seq, changeBatchId, createdIds: built.createdIds, linkedRelIds: built.linkedRelIds, replayed: false });
+    if (res.kind === 'replayed') { dropIfBehind(deps, ctl.name, res.reply, tag); return ok(res.reply); }
+    return applied();
   } finally {
     copy.destroy();
   }

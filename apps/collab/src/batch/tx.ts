@@ -14,7 +14,7 @@ import { rulesCtx } from '../access.js';
 import { USER_COLUMNS, todayStr, toActor, userFromRow, userRevoked, type UserRow } from '../auth/session.js';
 import { ITEM_CHUNK } from '../store.js';
 import { rowsOf } from './kinds/shared.js';
-import { BatchError, type BatchCtx, type BatchKindHandler, type BuildResult } from './types.js';
+import { BatchError, CommitUnknownError, type BatchCtx, type BatchKindHandler, type BuildResult } from './types.js';
 
 /**
  * 실행자 재검사 판정(api recheckActor와 같은 답 — 시험 표로 고정): 사용자 없음 · 중지 · 사용 기한 지남 · 세션 rev 다름 → revoked(api SESSION_REVOKED),
@@ -42,6 +42,8 @@ export interface BatchTxInput {
   cpState: Uint8Array;
   deadline: number;
   now?: () => number;
+  /** 정상 종료 기한을 넘겨 묶음을 취소한다(TP2403b-08) — 단계 사이에 보고 되돌린다 */
+  signal?: AbortSignal;
 }
 
 export type BatchTxResult = { kind: 'done' } | { kind: 'replayed'; reply: BatchReply };
@@ -49,12 +51,26 @@ export type BatchTxResult = { kind: 'done' } | { kind: 'replayed'; reply: BatchR
 export async function runBatchTx(o: BatchTxInput): Promise<BatchTxResult> {
   const now = o.now ?? Date.now;
   const left = (): number => {
+    if (o.signal?.aborted) throw new BatchError('unavailable', {}, 'collab 종료 중 — 묶음 취소');
     const ms = o.deadline - now();
     if (ms <= 0) throw new BatchError('unavailable', {}, '묶음 기한을 넘김');
     return Math.min(ms, 2_147_483_647);
   };
   const { req, areaId, ver } = o;
-  return o.db.transaction(async (tx: DbTx) => {
+  // 본문이 끝난 뒤(COMMIT 중) 난 오류는 결과 불명이다 — 본문 안에서 난 오류는 확실히 되돌려졌다(TP2403b-01)
+  let bodyDone = false;
+  try {
+    return await o.db.transaction(async (tx: DbTx) => {
+      const r = await body(tx);
+      bodyDone = r.kind === 'done';
+      return r;
+    });
+  } catch (e) {
+    if (bodyDone && !(e instanceof BatchError)) throw new CommitUnknownError(e);
+    throw e;
+  }
+
+  async function body(tx: DbTx): Promise<BatchTxResult> {
     const step = async (): Promise<void> => {
       const ms = Math.max(1, Math.floor(left()));
       await tx.execute(sql.raw(`set local statement_timeout = ${ms}; set local lock_timeout = ${ms}`));
@@ -88,6 +104,13 @@ export async function runBatchTx(o: BatchTxInput): Promise<BatchTxResult> {
     const replay = await o.handler.replay(tx, req);
     if (replay) return { kind: 'replayed', reply: replay } as BatchTxResult;
     await o.handler.check(tx, req, o.ctx);
+
+    // 시스템 잠금 아래의 문서 밖 재판정(TP2403b-03 — 예: 같은 시스템 다른 영역에 그사이 커밋된 같은 이름)
+    if (o.handler.guard) {
+      await step();
+      const clash = await o.handler.guard(tx, req, o.ctx);
+      if (clash.length > 0) throw new BatchError('plan_changed', { review: [...clash].sort((x, y) => (x.id < y.id ? -1 : x.id > y.id ? 1 : 0)) });
+    }
 
     // 동료 편집 보호(§13.1 316줄) — baseSeq 뒤 대상 키(안정 id)의 변경. 관련 없는 편집은 보지 않는다(baseSeq ≠ 지금 순번만으로 막지 않음)
     const watch = [...o.built.watch.keys()];
@@ -136,5 +159,5 @@ export async function runBatchTx(o: BatchTxInput): Promise<BatchTxResult> {
     }
     left();
     return { kind: 'done' } as BatchTxResult;
-  });
+  }
 }

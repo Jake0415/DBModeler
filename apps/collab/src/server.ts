@@ -452,12 +452,15 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
 
   // ── 내부 RPC(T-P2-403b 묶음 적용 · 602c freeze가 같은 서버에 경로를 더한다) ──
   const kinds = defaultBatchKinds();
+  // 정상 종료 기한을 넘긴 묶음 취소(TP2403b-08) — 차례 · 쓰기 문 대기와 트랜잭션 단계 사이에서 되돌린다
+  const batchAbort = new AbortController();
   for (const k of opts.kinds ?? []) kinds.set(k.kind, k);
   const rpc = await startRpc({
     host: cfg.rpcHost, port: cfg.rpcPort, secretFile: cfg.rpcSecretFile, log,
     routes: [batchRoute({
       store, cfg, ctls, kinds, log,
       isShuttingDown: () => shuttingDown,
+      signal: batchAbort.signal,
       openDoc: (name, ctx) => hocuspocus.openDirectConnection(name, ctx),
     })],
   });
@@ -469,12 +472,19 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
     const left = () => Math.max(0, deadline - Date.now());
     shuttingDown = true;
     clearInterval(sessionTimer);
-    // 새 묶음은 503, 진행 중인 묶음은 끝내거나(커밋 · 반영) 되돌린 뒤 저장 흐름을 비운다
+    // 새 묶음은 503, 진행 중인 묶음은 끝내거나(커밋 · 반영) 되돌린 뒤 저장 흐름을 비운다(TP2403b-08).
+    // 종료 기한 안에 끝나지 않으면 취소 신호로 되돌리고, 되돌림(또는 커밋 · 반영)이 확인될 때까지 기다린 뒤에만 문서 · 풀을 정리한다.
+    // 취소 뒤 남는 일은 묶음 기한(문장마다 statement_timeout = 남은 시간) · 적재 기한 안에서 끝난다 — 그 합에 여유를 더한 만큼만 기다린다(멈춤 방지).
     rpc.stopAccepting();
-    await within(rpc.close(Math.max(0, cfg.batchTimeoutMs)), left());
+    if (!(await rpc.drain(left()))) {
+      log(`[collab] 종료 — 진행 중인 서버 묶음 ${rpc.inflight}건을 취소하고 되돌림을 기다린다`);
+      batchAbort.abort();
+      if (!(await rpc.drain(cfg.batchTimeoutMs + cfg.loadTimeoutMs + 5_000))) log(`[collab] 종료 — 서버 묶음 ${rpc.inflight}건이 기한 안에 끝나지 않음(DB 문장 기한으로 되돌려진다)`);
+    }
+    await rpc.close(0);
     const today = todayStr();
     for (const ctl of ctls.values()) { ctl.shuttingDown = true; ctl.sweep(today); }
-    const saved = await within(Promise.all([...ctls.values()].map(async (ctl) => { await ctl.flush(); await ctl.maybePeriodic(true); })), left());
+    const saved = await within(Promise.all([...ctls.values()].map(async (ctl) => { await ctl.flush(); await ctl.maybePeriodic(true); })), Math.max(left(), 1_000));
     const unsaved = [...ctls.values()].reduce((n, c) => n + c.pendingUpdates, 0);
     if (!saved || unsaved > 0) log(`[collab] 종료 — 저장하지 못한 갱신 ${unsaved}건(클라이언트가 ACK 없는 편집을 다시 보낸다)`);
     for (const ctl of ctls.values()) {

@@ -594,13 +594,25 @@ export class DocCtl implements VersionGate {
 
   /** 다른 쓰기 주인(결론 10) — 이 문서의 쓰기 · 저장을 멈추고 연결을 owner-conflict로 닫는다(다시 붙으면 DB에서 새로 적재) */
   ownerConflict(): void {
+    this.drop(`쓰기 주인 충돌 — ${this.name} 문서를 내린다`);
+  }
+
+  /**
+   * 메모리 문서가 DB와 같다고 확신할 수 없다(TP2403b-01 — 서버 묶음 커밋 결과 불명 · 재응답한 묶음이 문서에 없음) — 문서를 내려 다음 접속에서 DB로 다시 적재한다.
+   * 연결은 owner-conflict(4409)와 같은 규칙으로 끊는다(클라이언트는 다시 붙어 DB 상태를 받고, ACK 없는 편집을 다시 보낸다).
+   */
+  invalidate(why: string): void {
+    this.drop(`${this.name} 문서를 무효화한다 — ${why}. DB에서 다시 적재`);
+  }
+
+  private drop(msg: string): void {
     if (this.dead) return;
     this.dead = true;
     const lost = this.pendingUpdates;
     this.queue.length = 0;
     this.attempt = null;
     this.staging = null;
-    console.error(`[collab] 쓰기 주인 충돌 — ${this.name} 문서를 내린다(저장 안 된 갱신 ${lost}건은 클라이언트가 다시 보낸다)`);
+    console.error(`[collab] ${msg}(저장 안 된 갱신 ${lost}건은 클라이언트가 다시 보낸다)`);
     this.cancelIdle();
     for (const c of this.connections()) c.close({ code: 4409, reason: 'owner-conflict' });
   }
@@ -669,26 +681,29 @@ export class DocCtl implements VersionGate {
    * 그래서 검증 기준 상태 = 저장 순번 = 메모리 반영 순서가 하나다. deadline(ms 시각)을 넘기거나 저장이 실패하면 문을 열고 던진다.
    * 돌려준 함수(end)를 반드시 부른다.
    */
-  async batchBegin(deadline: number): Promise<() => void> {
+  async batchBegin(deadline: number, signal?: AbortSignal): Promise<() => void> {
     let release!: () => void;
     const prev = this.batchTail;
     this.batchTail = new Promise<void>((r) => { release = r; });
     const left = (): number => Math.max(0, deadline - this.now());
-    const turn = await settle(prev, left());
-    if (!turn.done) { release(); throw new BatchWaitError('앞 묶음이 기한 안에 끝나지 않음'); }
+    const turn = await settle(prev, left(), signal);
+    // 차례를 못 얻고 나가도 뒤 묶음은 앞 묶음(prev)이 끝날 때까지 기다리게 잇는다(TP2403b-02 — 대기 B가 시간 초과로 빠져도 C가 진행 중인 A를 앞지르지 않음)
+    if (!turn.done) { void prev.then(release); throw new BatchWaitError(signal?.aborted ? 'collab 종료 중 — 묶음 취소' : '앞 묶음이 기한 안에 끝나지 않음'); }
     let open!: () => void;
     const p = new Promise<void>((r) => { open = r; });
     this.gate = { p, open };
+    let ended = false;
     const end = (): void => {
-      if (this.gate?.p !== p) return;
-      this.gate = null;
-      open();
+      if (ended) return;
+      ended = true;
+      if (this.gate?.p === p) this.gate = null;
+      open(); // 이 문을 기다리던 쓰기는 언제나 풀어 준다
       release();
       this.savedHook();
     };
     try {
       if (this.dead) throw new BatchWaitError('문서가 내려가는 중');
-      const door = await settle(this.door(() => undefined).then(() => null, (e: unknown) => e as Error), left());
+      const door = await settle(this.door(() => undefined).then(() => null, (e: unknown) => e as Error), left(), signal);
       if (!door.done) throw new BatchWaitError('쓰기 구간이 기한 안에 비지 않음');
       // 저장이 실패 중이면 재시도가 성공할 때까지(기한 안) 기다린다 — 묶음은 대기열이 빈 뒤에만 시작한다
       const drain = async (): Promise<Error | null> => {
@@ -699,7 +714,7 @@ export class DocCtl implements VersionGate {
           }
         }
       };
-      const fl = await settle(drain(), left());
+      const fl = await settle(drain(), left(), signal);
       if (!fl.done) throw new BatchWaitError('저장 대기열이 기한 안에 비지 않음');
       if (fl.value) throw new BatchWaitError(`저장 실패 — ${fl.value.message}`);
       if (this.dead || this.staging !== null || this.queue.length > 0 || hasPending(this.document)) throw new BatchWaitError('문서가 묶음을 받을 수 없는 상태');
@@ -802,13 +817,22 @@ export function replayUpdate(checkpoint: Uint8Array | null, updates: readonly Ui
   return parts.length === 1 ? parts[0]! : Y.mergeUpdates(parts);
 }
 
-/** 약속이 ms 안에 끝나면 그 값(p는 거절하지 않는 약속이어야 한다) */
-async function settle<T>(p: Promise<T>, ms: number): Promise<{ done: true; value: T } | { done: false }> {
+/** 약속이 ms 안에 끝나면 그 값(p는 거절하지 않는 약속이어야 한다). signal이 취소되면 끝나지 않은 것으로 */
+async function settle<T>(p: Promise<T>, ms: number, signal?: AbortSignal): Promise<{ done: true; value: T } | { done: false }> {
   let timer: NodeJS.Timeout | undefined;
+  let onAbort: (() => void) | undefined;
   try {
-    return await Promise.race([p.then((value) => ({ done: true as const, value })), new Promise<{ done: false }>((r) => { timer = setTimeout(() => r({ done: false }), ms); })]);
+    if (signal?.aborted) return { done: false };
+    return await Promise.race([
+      p.then((value) => ({ done: true as const, value })),
+      new Promise<{ done: false }>((r) => {
+        timer = setTimeout(() => r({ done: false }), ms);
+        if (signal) { onAbort = () => r({ done: false }); signal.addEventListener('abort', onAbort, { once: true }); }
+      }),
+    ]);
   } finally {
     clearTimeout(timer);
+    if (signal && onAbort) signal.removeEventListener('abort', onAbort);
   }
 }
 

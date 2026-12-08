@@ -7,7 +7,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import { Inject, Injectable, Optional } from '@nestjs/common';
-import { and, asc, desc, eq, gt, inArray, isNull, ne, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, isNull, lte, ne, sql } from 'drizzle-orm';
 import { appendYdocUpdates, schema, type DbTx } from '@neodb/db';
 import {
   basisChanges, DEFAULT_IMPORT_CHOICES, importCommitGate, planSignature, viewPlan,
@@ -26,10 +26,10 @@ import {
 import {
   encodeCursor, parseChoicesUpdate, parseCommit, parseHistoryQuery, parseIfMatch, parseIssuesQuery, parseUndo, uuidOrNull, type TargetInput,
 } from './model-imports-input.js';
-import { loadActorRow, loadDoc, loadPlanContext, rulesCtx, type PlanContext } from './plan-context.js';
+import { loadActorRow, loadDoc, loadDocAt, loadPlanContext, rulesCtx, type DocState, type PlanContext } from './plan-context.js';
 import { canUser, lookupDenyCode } from '@neodb/rules';
 
-const IC = schema.itemChanges, CP = schema.ydocCheckpoints, YU = schema.ydocUpdates;
+const IC = schema.itemChanges, CP = schema.ydocCheckpoints, YU = schema.ydocUpdates, AUD = schema.auditEvents;
 const stale = () => fail('CONFLICT_STALE_REVISION');
 const stateErr = (action: string, reason: string) => fail('CONFLICT_STATE', { action }, { detail: { reason } });
 
@@ -267,6 +267,8 @@ export class ModelImportsService {
     const rev = parseIfMatch(ifMatch);
     const { planSeq } = parseCommit(body);
     const b0 = await this.writable(actor, rawId, '모델 엑셀 가져오기');
+    // 같은 If-Match의 적용이 이미 커밋됐으면(결과 불명 뒤 다시 보냄) 권한 재검사 뒤 최초 성공 응답을 DB로 만든다(TP2403b-07)
+    if (b0.status === 'applied') { const done = await this.appliedResult(actor, origin, b0.id, rev, planSeq); if (done) return done; }
     let out: CommitOut;
     try {
       out = await this.writeTx<CommitOut>(actor, origin, b0, rev, b0.target, async (tx, b) => {
@@ -421,7 +423,9 @@ export class ModelImportsService {
     const rev = parseIfMatch(ifMatch);
     const p = parseUndo(body);
     const b0 = await this.writable(actor, rawId, '모델 엑셀 가져오기 취소', null, 'existing_area');
-    type Res = { dryRun: boolean; seq: number; remove: number; relations: number; areaDeleted: boolean; changeBatchId: string | null; edited: Array<{ itemId: string; name: string; by: string; byName: string; at: string; removed: boolean }> };
+    // 같은 If-Match의 취소가 이미 커밋됐으면(결과 불명 뒤 다시 보냄) 권한 재검사 뒤 그 요청의 결과를 돌려준다(TP2403b-07)
+    if (!p.dryRun && b0.status === 'undone') { const done = await this.undoneResult(actor, origin, b0.id, rev); if (done) return done; }
+    type Res = UndoRes;
     // 취소는 model.edit만(새 영역이라도 area.create는 묻지 않는다 — 26 §8-1)
     const out = await this.writeTx<{ kind: 'done'; result: Res } | { kind: 'send'; result: Res; areaId: string; ver: number; req: BatchRequest }>(actor, origin, b0, rev, 'existing_area', async (tx, b) => {
       if (b.status !== 'applied' || !b.changeBatchId || !b.areaId) throw stateErr('취소하', b.status);
@@ -436,21 +440,24 @@ export class ModelImportsService {
       const cur = await loadDoc(tx, cb.areaId, cb.ver);
       const seq = cur?.seq ?? 0;
       const created = new Set(cb.createdIds);
-      const live = cur ? liveItems(cur.doc) : { entities: [], relations: [] };
-      const liveIds = new Set<string>([...live.entities.flatMap((e) => [e.id, ...e.attrs.map((a) => a.id)]), ...live.relations.map((r) => r.id)]);
-      // 가져온 뒤 고친 항목(가져오기 묶음 밖의 변경) — 기본 남김. 만든 id는 배열 인자 하나로(바인드 인자 한도 65,535 — TP2302-05)
       const createdArr = [...created];
-      const edits = cb.seqTo === null || !createdArr.length ? [] : await tx.select({ itemKey: IC.itemKey, userId: IC.userId, seq: IC.seq, at: YU.at }).from(IC)
-        .leftJoin(YU, and(eq(YU.areaId, IC.areaId), eq(YU.ver, IC.ver), eq(YU.seq, IC.seq)))
-        .where(and(eq(IC.areaId, cb.areaId), eq(IC.ver, cb.ver), gt(IC.seq, cb.seqTo), sql`${IC.itemKey} = any(${sql.param(createdArr)}::text[])`));
+      // 실제로 지울 집합(TP2302-07) — upTo 순번까지의 문서 · 편집으로. 고친 항목 중 함께 지우기를 고르지 않은 것은 남긴다. 남는 엔터티의 속성 · 남는 속성의 엔터티도 함께 남는다
+      // 미리 보기 · 실행이 같은 최종 삭제 집합 하나로 삭제 수 · 항목별 removed를 낸다(TP2302-R1-03). collab은 이 집합만 지운다(F-427)
+      const removal = async (doc: DocState['doc'] | null, upTo: number | null) => {
+        const live = doc ? liveItems(doc) : { entities: [], relations: [] };
+        const liveIds = new Set<string>([...live.entities.flatMap((e) => [e.id, ...e.attrs.map((a) => a.id)]), ...live.relations.map((r) => r.id)]);
+        // 가져온 뒤 고친 항목(가져오기 묶음 밖의 변경) — 기본 남김. 만든 id는 배열 인자 하나로(바인드 인자 한도 65,535 — TP2302-05)
+        const edits = cb.seqTo === null || !createdArr.length ? [] : await tx.select({ itemKey: IC.itemKey, userId: IC.userId, seq: IC.seq, at: YU.at }).from(IC)
+          .leftJoin(YU, and(eq(YU.areaId, IC.areaId), eq(YU.ver, IC.ver), eq(YU.seq, IC.seq)))
+          .where(and(eq(IC.areaId, cb.areaId), eq(IC.ver, cb.ver), gt(IC.seq, cb.seqTo), ...(upTo === null ? [] : [lte(IC.seq, upTo)]), sql`${IC.itemKey} = any(${sql.param(createdArr)}::text[])`));
+        const lastEdit = new Map<string, { by: string; seq: number; at: Date | null }>();
+        for (const e of edits) if (liveIds.has(e.itemKey) && (!lastEdit.has(e.itemKey) || lastEdit.get(e.itemKey)!.seq < e.seq)) lastEdit.set(e.itemKey, { by: e.userId ?? '', seq: e.seq, at: e.at });
+        return { live, lastEdit, fin: undoRemoveSet({ created, live, edited: new Set(lastEdit.keys()), alsoRemove: p.alsoRemove }) };
+      };
+      const { live, lastEdit, fin } = await removal(cur?.doc ?? null, null);
       const names = new Map<string, string>(live.entities.flatMap((e) => [[e.id, e.name], ...e.attrs.map((a) => [a.id, `${e.name}.${a.name}`] as [string, string])]));
-      const lastEdit = new Map<string, { by: string; seq: number; at: Date | null }>();
-      for (const e of edits) if (liveIds.has(e.itemKey) && (!lastEdit.has(e.itemKey) || lastEdit.get(e.itemKey)!.seq < e.seq)) lastEdit.set(e.itemKey, { by: e.userId ?? '', seq: e.seq, at: e.at });
       const byIds = [...new Set([...lastEdit.values()].map((x) => x.by).filter(Boolean))];
       const userNames = new Map((byIds.length ? await tx.select({ id: schema.users.id, name: schema.users.name }).from(schema.users).where(sql`${schema.users.id} = any(${sql.param(byIds)}::text[])`) : []).map((u) => [u.id, u.name]));
-      // 실제로 지울 집합(TP2302-07) — 고친 항목 중 함께 지우기를 고르지 않은 것은 남긴다. 남는 엔터티의 속성 · 남는 속성의 엔터티도 함께 남는다
-      // 미리 보기 · 실행이 같은 최종 삭제 집합 하나로 삭제 수 · 항목별 removed를 낸다(TP2302-R1-03). collab은 이 집합만 지운다(F-427)
-      const fin = undoRemoveSet({ created, live, edited: new Set(lastEdit.keys()), alsoRemove: p.alsoRemove });
       const remove = [...fin.remove];
       const edited = [...lastEdit].map(([itemId, x]) => ({ itemId, name: names.get(itemId) ?? itemId, by: x.by, byName: userNames.get(x.by) ?? x.by, at: (x.at ?? cb.at).toISOString(), removed: fin.removed(itemId) }));
       // 새 영역 · 그 뒤 다른 편집 없음 · 영역 정보 그대로 · 결재 없음 · 다른 영역 참조 없음 → 영역째 삭제됨(30일 보관)
@@ -460,6 +467,23 @@ export class ModelImportsService {
       const wholeArea = b.target === 'new_area' && seq === (cb.seqTo ?? -1) && area?.rev === 1 && v.rev === 1 && !otherVers.length && !referenced;
       const result: Res = { dryRun: p.dryRun, seq, remove: remove.length, relations: fin.relations, areaDeleted: false, changeBatchId: null, edited };
       if (p.dryRun) return { kind: 'done', result: { ...result, areaDeleted: wholeArea } };
+      // 미리 보기에서 확인한 삭제 범위가 그사이 바뀌었는가(TP2403b-04) — 미리 보기 순번의 문서 · 편집으로 같은 계산을 다시 해 지금 집합과 비교.
+      // 미리 보기 뒤 동료가 지울 항목을 고치거나(→ 남김) 지웠거나 가져온 엔터티에 속성을 더했으면 다르다 → 새 목록과 함께 IMPORT_PLAN_CHANGED(사용자가 다시 확인)
+      if (p.seq !== null && p.seq !== seq) {
+        const atDoc = await loadDocAt(tx, cb.areaId, cb.ver, p.seq);
+        try {
+          const then = (await removal(atDoc, p.seq)).fin.remove;
+          const moved = [...new Set([...then, ...fin.remove])].filter((id) => then.has(id) !== fin.remove.has(id)).sort();
+          if (moved.length) {
+            throw fail('IMPORT_PLAN_CHANGED', undefined, { detail: {
+              basis: [], remove: remove.length, relations: fin.relations, edited,
+              changes: moved.map((id) => ({ table: names.get(id) ?? id, before: then.has(id) ? '지움' : '남김', after: fin.remove.has(id) ? '지움' : '남김', why: '확인 창을 연 뒤 동료가 고쳐 지울 범위가 바뀌었습니다' })),
+            } });
+          }
+        } finally {
+          atDoc?.destroy();
+        }
+      }
       if (!wholeArea) {
         if (!this.applyPort) throw stateErr('취소하', 'collab_apply_pending');
         // collab 묶음(restore) — 트랜잭션 A를 커밋한 뒤 부른다. 미리 보기 순번(p.seq)을 기준 순번으로 넘기고, 그사이 편집의 판정은 collab이 한다
@@ -469,7 +493,8 @@ export class ModelImportsService {
           expect: { importBatchId: b.id, importBatchRev: b.rev },
           actor: { id: actor.id, name: actor.name, sessRev: origin.rev ?? 0 },
           origin: { ip: origin.ip, ua: origin.ua ?? null, requestId: origin.requestId ?? null },
-          audit: { act: '모델 엑셀 가져오기 취소', kind: 'work', target: `${b.fileName} (${b.id})`, sysCode: b.systemCode, why: `항목 ${remove.length} · 관계 ${fin.relations} 지움`, after: { batchId: b.id, alsoRemove: p.alsoRemove.length } },
+          // after.result = 이 요청의 응답 본문 — 결과 불명 뒤 다시 온 요청에 실제로 커밋한 요청 기준으로 돌려준다(TP2403b-07)
+          audit: { act: UNDO_ACT, kind: 'work', target: `${b.fileName} (${b.id})`, sysCode: b.systemCode, why: `항목 ${remove.length} · 관계 ${fin.relations} 지움`, after: { batchId: b.id, alsoRemove: p.alsoRemove.length, result: { seq, remove: remove.length, relations: fin.relations, edited } } },
           payload: { changeBatchId: cb.id, alsoRemove: p.alsoRemove, removeIds: remove } satisfies RestorePayload,
         };
         return { kind: 'send', result, areaId: cb.areaId, ver: cb.ver, req };
@@ -488,15 +513,48 @@ export class ModelImportsService {
     const o = await this.applyPort!.send(out.areaId, out.ver, out.req);
     if (o.kind === 'ok') return { ...out.result, changeBatchId: o.reply.changeBatchId };
     if (o.kind === 'unknown') {
-      // 결과 불명 — 묶음 행 · 원래 묶음의 undone_by로 확인
-      const [b] = await this.db.select().from(B).where(eq(B.id, b0.id));
-      const orig = (out.req.payload as RestorePayload).changeBatchId;
-      const [cb] = await this.db.select({ undoneBy: CB.undoneBy }).from(CB).where(eq(CB.id, orig));
-      if (b?.status === 'undone' && b.rev === rev + 1 && cb?.undoneBy) return { ...out.result, changeBatchId: cb.undoneBy };
+      // 결과 불명 — 묶음 행 · 원래 묶음의 undone_by로 확인하고, 응답은 실제로 커밋한 요청의 감사 기록(after.result)으로 만든다(TP2403b-07)
+      const done = await this.undoneResult(actor, origin, b0.id, rev);
+      if (done) return done;
       throw stateErr('취소하', 'collab_unavailable');
     }
     if (o.status === 409 && o.failure?.code === 'plan_changed') throw fail('IMPORT_PLAN_CHANGED', undefined, { detail: { basis: [], changes: reviewChanges(o.failure.review ?? []) } });
     throw collabFailureError(o.status, o.failure, '취소하');
+  }
+
+  /**
+   * 이미 커밋된 기존 영역 적용(TP2403b-07) — 묶음 행이 applied · rev = If-Match + 1 · 계획 순번이 같으면 같은 요청의 결과다.
+   * 실행자 재검사(회수된 사용자는 받지 못함) 뒤 change_batches · 저장된 계획 요약으로 최초 성공 응답을 만든다. 아니면 null(평소 흐름 — stale 등).
+   */
+  private async appliedResult(actor: Actor, origin: WriteOrigin, id: string, rev: number, planSeq: number): Promise<CommitDone | null> {
+    return this.db.transaction(async (tx) => {
+      const [b] = await tx.select().from(B).where(eq(B.id, id)).for('share');
+      if (!b || b.target !== 'existing_area' || b.status !== 'applied' || b.rev !== rev + 1 || !b.changeBatchId) return null;
+      await recheckActor(tx, actor, origin, writePerms(b.target).map((pid) => ({ pid, system: b.systemCode })));
+      const [d] = await tx.select().from(D).where(eq(D.batchId, b.id));
+      const [cb] = await tx.select({ areaId: CB.areaId, ver: CB.ver }).from(CB).where(eq(CB.id, b.changeBatchId));
+      if (!d || d.planSeq !== planSeq || !cb) return null;
+      return importDone({ areaId: cb.areaId, ver: cb.ver, summary: (d.plan as unknown as ModelDefPlan).summary }, b.changeBatchId);
+    });
+  }
+
+  /**
+   * 이미 커밋된 항목 단위 취소(TP2403b-07) — 묶음 행 undone · rev = If-Match + 1 · 원래 묶음의 undone_by가 있으면 같은 요청의 결과다.
+   * 실행자 재검사 뒤 그 취소 묶음의 감사 기록(after.result — 커밋한 요청이 보낸 삭제 수 · 관계 수 · 고친 항목 선택)으로 응답을 만든다. 아니면 null.
+   */
+  private async undoneResult(actor: Actor, origin: WriteOrigin, id: string, rev: number): Promise<UndoRes | null> {
+    return this.db.transaction(async (tx) => {
+      const [b] = await tx.select().from(B).where(eq(B.id, id)).for('share');
+      if (!b || b.status !== 'undone' || b.rev !== rev + 1 || !b.changeBatchId) return null;
+      await recheckActor(tx, actor, origin, writePerms('existing_area').map((pid) => ({ pid, system: b.systemCode })));
+      const [cb] = await tx.select({ undoneBy: CB.undoneBy }).from(CB).where(eq(CB.id, b.changeBatchId));
+      if (!cb?.undoneBy) return null;
+      const [ev] = await tx.select({ after: AUD.after }).from(AUD)
+        .where(and(eq(AUD.act, UNDO_ACT), eq(AUD.sysCode, b.systemCode), sql`${AUD.after}->>'changeBatchId' = ${cb.undoneBy}`)).limit(1);
+      const r = (ev?.after as { result?: Pick<UndoRes, 'seq' | 'remove' | 'relations' | 'edited'> } | null | undefined)?.result;
+      if (!r) return null;
+      return { dryRun: false, seq: r.seq, remove: r.remove, relations: r.relations, edited: r.edited, areaDeleted: false, changeBatchId: cb.undoneBy };
+    });
   }
 
   /** 같은 시스템 다른 영역 작업본이 이 영역 엔터티를 참조 엔터티(ref.area)로 쓰는가 */
@@ -513,7 +571,8 @@ export class ModelImportsService {
 }
 
 /** 가져오기 취소의 최종 삭제 집합(TP2302-07 · R1-03) — 미리 보기 · 실행이 이 함수 하나를 쓴다.
- * 남김 = 가져온 뒤 고친 항목 중 함께 지우기를 고르지 않은 것 + 남는 속성의 (가져온) 엔터티 + 남는 엔터티의 (가져온) 속성 중 함께 지우기를 고르지 않은 것.
+ * 남김 = 가져온 뒤 고친 항목 중 함께 지우기를 고르지 않은 것 + 남는 속성의 (가져온) 엔터티 + 가져오기 밖에서 더한 속성이 살아 있는 (가져온) 엔터티(TP2403b-05)
+ *   + 남는 엔터티의 (가져온) 속성 중 함께 지우기를 고르지 않은 것.
  * 지움 = 가져온 것 중 아직 있는 것 − 남김. 관계 = 지우는 엔터티에 이어진, 가져오지 않은 관계 수. */
 export function undoRemoveSet(o: {
   created: ReadonlySet<string>;
@@ -525,6 +584,8 @@ export function undoRemoveSet(o: {
   const entOfAttr = new Map(o.live.entities.flatMap((e) => e.attrs.map((a) => [a.id, e.id] as [string, string])));
   const keep = new Set([...o.edited].filter((id) => !chosen.has(id)));
   for (const id of [...keep]) { const e = entOfAttr.get(id); if (e && o.created.has(e)) keep.add(e); }
+  // 가져온 엔터티에 가져오기 밖에서 더한 살아 있는 속성이 있으면 그 엔터티를 남긴다(TP2403b-05 — 지우면 남의 속성도 사라짐)
+  for (const e of o.live.entities) if (o.created.has(e.id) && e.attrs.some((a) => !o.created.has(a.id))) keep.add(e.id);
   for (const e of o.live.entities) if (keep.has(e.id)) for (const a of e.attrs) if (o.created.has(a.id) && !chosen.has(a.id)) keep.add(a.id);
   const liveIds = new Set<string>([...o.live.entities.flatMap((e) => [e.id, ...e.attrs.map((a) => a.id)]), ...o.live.relations.map((r) => r.id)]);
   const remove = new Set([...o.created].filter((id) => liveIds.has(id) && !keep.has(id)));
@@ -533,13 +594,16 @@ export function undoRemoveSet(o: {
 }
 
 type CommitChanged = { basis: (keyof ImportBasis)[]; changes: ReturnType<typeof planChanges> };
+/** 가져오기 취소 응답 */
+type UndoRes = { dryRun: boolean; seq: number; remove: number; relations: number; areaDeleted: boolean; changeBatchId: string | null; edited: Array<{ itemId: string; name: string; by: string; byName: string; at: string; removed: boolean }> };
+const UNDO_ACT = '모델 엑셀 가져오기 취소';
 type CommitDone = { areaId: string; ver: number; changeBatchId: string; created: { area: boolean; tables: number; columns: number; relations: number; revived: number } };
 /** 기존 영역 묶음 요청(트랜잭션 A가 만들고, 커밋 뒤 보낸다) */
 interface ImportSend { areaId: string; ver: number; req: BatchRequest; summary: ModelDefPlanSummary }
 type CommitOut = { kind: 'changed'; detail: CommitChanged } | { kind: 'done'; result: CommitDone } | { kind: 'send'; send: ImportSend };
 
 /** collab 결과 → 적용 응답(계획 요약 + collab 묶음 id) */
-function importDone(s: ImportSend, changeBatchId: string): CommitDone {
+function importDone(s: Pick<ImportSend, 'areaId' | 'ver' | 'summary'>, changeBatchId: string): CommitDone {
   return { areaId: s.areaId, ver: s.ver, changeBatchId, created: { area: false, tables: s.summary.ok, columns: s.summary.columns, relations: s.summary.relations, revived: s.summary.revived } };
 }
 
