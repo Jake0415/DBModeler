@@ -17,6 +17,10 @@ if [ -z "$H" ] || [ -z "$T" ] || [ -z "$D" ]; then echo "시작 실패 — H=$H 
 RTK_DISABLED=1 orca terminal wait --terminal $H --for tui-idle --timeout-ms 120000 --json >/dev/null 2>&1
 MSG="Orca 연결(orca 명령)은 쓰지 않는다 — 권한 오류가 나도 무시하고 아래 지시대로 진행한다. 지시(파일 $3 와 같음): $(tr '\n' ' ' < "$3") 보고는 이 대화에 텍스트로 남긴다. 보고 첫 줄은 반드시 '치명 n · 높음 n · 중간 n · 낮음 n'(지적 없으면 '치명 0 · 높음 0 · 중간 0 · 낮음 0 — 통과')."
 RTK_DISABLED=1 orca terminal send --terminal $H --text "$MSG" --enter >/dev/null 2>&1
+# 전달 확인: 3분 안에 화면에 작업 중 표시가 없으면 한 번 다시 보내고, 그래도 없으면 실패로 끝낸다(조용히 기다리지 않음)
+ok=0; for k in 1 2; do for j in $(seq 1 18); do sleep 10; if RTK_DISABLED=1 orca terminal read --terminal $H --screen 2>&1 | grep -q "Working (\|esc to interrupt\|Ran [0-9]* command"; then ok=1; break 2; fi; done; [ $k = 1 ] && RTK_DISABLED=1 orca terminal send --terminal $H --text "$MSG" --enter >/dev/null 2>&1; done
+if [ $ok = 0 ]; then echo "전달 실패 — 리뷰어 $H 가 6분 안에 작업을 시작하지 않음(조정자 확인 필요, 터미널 닫지 않음)"; exit 5; fi
+echo "전달 확인 — 리뷰어 작업 시작"
 # 감시: 1분마다 보고 확인, 최대 MAXMIN분
 for i in $(seq 1 $MAXMIN); do
   sleep 60
