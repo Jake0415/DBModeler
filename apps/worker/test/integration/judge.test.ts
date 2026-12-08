@@ -5,7 +5,7 @@ import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { fileURLToPath } from 'node:url';
 import pg from 'pg';
 import * as Y from 'yjs';
-import { appendYdocUpdates, createDb, markJudgeHead, readJudgeGens, type Db } from '@neodb/db';
+import { appendYdocUpdates, createDb, markJudgeHead, readJudgeGens, writeOutbox, type Db } from '@neodb/db';
 import { JUDGE_RULES_VER } from '@neodb/domain';
 import { addEntity, attrsOf, createDoc, toSnapshot, type AttrInput } from '@neodb/model-doc';
 import { startRolePg, type RolePg } from '../../../api/test/integration/pg.js';
@@ -18,6 +18,8 @@ import { createRegistry, type JobDefinition, type JobSender } from '../../src/jo
 import { installWorkerSchema } from '../../src/install.js';
 import { createWorker } from '../../src/runtime.js';
 import { createLogger } from '../../src/log.js';
+import { dispatchOutbox } from '../../src/jobs/outbox.js';
+import { createJudgeApprHandler } from '../../src/judge/notify.js';
 
 const root = fileURLToPath(new URL('../../../../', import.meta.url));
 let rpg: RolePg;
@@ -45,16 +47,16 @@ afterAll(async () => {
 });
 
 // ---------- 도우미 ----------
-const deps = () => ({ db: app.db, log });
+const deps = (rulesVer?: number) => ({ db: app.db, log, ...(rulesVer !== undefined ? { rulesVer } : {}) });
 /** 훑기 한 번 — 넣은 짓기를 바로 실행하고 결과를 영역 · 버전별로 모은다(실패는 훑기가 로그로 남긴다 — pg-boss 재시도 자리) */
-async function scan() {
+async function scan(o: { rulesVer?: number } = {}) {
   const builds = new Map<string, { asked: JudgeBuildData['mode']; out: JudgeWriteOutcome | null }>();
   const res = await runJudgeScan({
-    db: app.db, log,
+    db: app.db, log, ...(o.rulesVer !== undefined ? { rulesVer: o.rulesVer } : {}),
     sendBuild: async (d) => {
       const rec = { asked: d.mode, out: null as JudgeWriteOutcome | null };
       builds.set(judgeBuildKey(d), rec);
-      rec.out = await runJudgeBuild(deps(), d);
+      rec.out = await runJudgeBuild(deps(o.rulesVer), d);
       return 'job';
     },
   });
@@ -382,6 +384,128 @@ describe('[ARCH-13.3] 판정 투영 worker', () => {
     const r2 = await attrRows(a);
     expect([r2.j4!.st, r2.j4!.code]).toEqual(['ok', 'T-DONE']);
     expect((await head(a))!.counts).toMatchObject({ done: 1, req: 1 });
+  });
+
+  describe('[ARCH-13.3] 사전 신청 전이 → appr.notify outbox → 영향 머리 stale → full → fresh(TP2502-01)', () => {
+    const wakes: string[] = [];
+    const sender: JobSender = { send: async (name) => { wakes.push(name); return 'id'; } };
+    const handler = createJudgeApprHandler({ getDb: () => app.db, getSender: () => sender, log });
+    /** api가 전이 트랜잭션에서 쓰는 것과 같은 outbox 행(appr:<문서>:<rev>:notify · payload docId · act)을 넣고 전달 한 번 */
+    let rev = 100;
+    const notify = async (docId: string, act: string) => {
+      rev += 1;
+      await app.db.transaction((tx) => writeOutbox(tx, { bizKey: `appr:${docId}:${rev}:notify`, topic: 'appr.notify', payload: { docId, act, rev } }));
+      const r = await dispatchOutbox(app.pool, { handlers: { 'appr.notify': handler } });
+      expect(r).toMatchObject({ retried: 0, failed: 0 });
+    };
+    const doc = async (id: string, items: Array<[string, string, string]>, type = 'dict') => {
+      await app.pool.query("insert into appr.documents (id, type, line, req, key, why) values ($1, $2, '{da}', 'tmod', $3, '사전')", [id, type, `${type}:${id}`]);
+      let seq = 0;
+      for (const [key, kind, name] of items) {
+        seq += 1;
+        await app.pool.query("insert into appr.doc_items (doc_id, key, seq, kind, op, name, abbr) values ($1, $2, $3, $4, 'add', $5, 'X')", [id, key, seq, kind, name]);
+      }
+    };
+    let a = '';
+    const code = async (item: string) => (await attrRows(a))[item]!.code;
+
+    it('[ARCH-13.3] 준비 — 열린 신청 용어 → T-WAIT · 열린 신청 단어 → W-PEND · 신청 없음 → T-COMB(최초 투영 fresh)', async () => {
+      await word('W-Q1', '적립', 'SAV'); await word('W-Q2', '한도', 'LMT'); await word('W-Q3', '기간', 'PRD');
+      await doc('D-Q1', [['k1', 'term', '적립한도']]);
+      await doc('D-Q2', [['k1', 'word', '포인트'], ['k2', 'word', '마일']]);
+      a = await ensureArea(app.pool, { system: 'JQ' });
+      await new Work(a, 'JQ').entity('e1', '적립', 'TB_SAV', [at('q1', '적립한도'), at('q2', '적립포인트'), at('q3', '적립마일'), at('q4', '적립기간')]).save();
+      await scan();
+      expect([await code('q1'), await code('q2'), await code('q3'), await code('q4')]).toEqual(['T-WAIT', 'W-PEND', 'W-PEND', 'T-COMB']);
+      expect((await head(a))!.state).toBe('fresh');
+    });
+
+    it('[ARCH-13.3] ① 용어 신청 회수 → 머리 stale → 훑기 full → fresh · T-WAIT 사라짐(세대는 그대로)', async () => {
+      const g = await gens();
+      await app.pool.query("update appr.documents set step = 'withdrawn', done_at = now() where id = 'D-Q1'");
+      wakes.length = 0;
+      await notify('D-Q1', 'withdraw');
+      expect((await head(a))!.state).toBe('stale');
+      expect(wakes).toEqual(['judge.scan']);
+      const s = await scan();
+      expect(s.of(a)).toMatchObject({ asked: 'full', out: { mode: 'full', headMoved: true } });
+      expect((await head(a))!.state).toBe('fresh');
+      expect(await code('q1')).toBe('T-COMB');
+      expect(await gens()).toEqual(g);
+    });
+
+    it('[ARCH-13.3] ② 항목 반려 → 반려한 이름만 W-UNREG(같은 문서의 남은 항목은 W-PEND 그대로)', async () => {
+      await app.pool.query("update appr.doc_items set status = 'rejected', reject_why = '시험 반려' where doc_id = 'D-Q2' and key = 'k1'");
+      await notify('D-Q2', 'reject_items');
+      expect((await head(a))!.state).toBe('stale');
+      const s = await scan();
+      expect(s.of(a)).toMatchObject({ asked: 'full', out: { mode: 'full', headMoved: true } });
+      expect((await head(a))!.state).toBe('fresh');
+      expect([await code('q2'), await code('q3')]).toEqual(['W-UNREG', 'W-PEND']);
+    });
+
+    it('[ARCH-13.3] ③ 새 신청 등록 → T-WAIT', async () => {
+      await doc('D-Q3', [['k1', 'term', '적립기간']]);
+      await notify('D-Q3', 'submit');
+      expect((await head(a))!.state).toBe('stale');
+      await scan();
+      expect((await head(a))!.state).toBe('fresh');
+      expect(await code('q4')).toBe('T-WAIT');
+    });
+
+    it('[ARCH-13.3] 영향 없는 신청 · 모델 문서 · 없는 문서 → 머리를 건드리지 않는다', async () => {
+      await doc('D-Q4', [['k1', 'term', '관계없는용어']]);
+      await notify('D-Q4', 'submit');
+      await notify('D-QX', 'submit');
+      expect((await head(a))!.state).toBe('fresh');
+      expect((await scan()).of(a)).toBeUndefined();
+    });
+  });
+
+  it('[ARCH-13.3] items 삭제 쓰기 — removeItemIds로 행 · 역참조를 지우고 묘비에 지운 기준, 늦게 끝난 옛 items는 다시 넣지 못함(TP2502-02 ①)', async () => {
+    await word('W-T1', '주소', 'ADDR');
+    const a = await ensureArea(app.pool, { system: 'JT' });
+    await new Work(a, 'JT').entity('e1', '배달', 'TB_DLV2', [at('t1', '배달주소'), at('t2', '수령주소')]).save();
+    await scan();
+    const refsOf = async (item: string) => Number((await q<{ n: string }>('select count(*) n from model.judge_refs where area_id = $1 and item_id = $2', [a, item]))[0]!.n);
+    expect(await refsOf('t2')).toBeGreaterThan(0);
+    // 옛 작업(items · 세대 g + 1 — t2가 있음)
+    await word('W-T2', '배달', 'DLV');
+    const late = await readJudge(app.db, { areaId: a, ver: 1, mode: 'items' });
+    expect(late!.mode).toBe('items');
+    // 새 작업(items · 세대 g + 2) — 같은 원본 순번에서 t2가 사라진 모델(작업본 지움은 순번이 바뀌어 full로 가므로, items 쓰기 경로를 직접 확인)
+    await word('W-T3', '수령', 'RCV');
+    const neu = await readJudge(app.db, { areaId: a, ver: 1, mode: 'items' });
+    expect(neu!.items).toContain('t2');
+    const e1 = neu!.source.model.entities[0]!;
+    const model = { ...neu!.source.model, entities: [{ ...e1, attrs: e1.attrs.filter((x) => x.id !== 't2') }] };
+    const nr = { ...neu!, source: { ...neu!.source, model } };
+    const w1 = await writeJudge(app.db, nr, computeJudge(nr));
+    expect(w1).toMatchObject({ mode: 'items', headMoved: true });
+    expect(Object.keys(await attrRows(a))).toEqual(['t1']);
+    expect(await refsOf('t2')).toBe(0);
+    const tomb = await q<{ item_id: string; dict_gen: string }>('select item_id, dict_gen from model.judge_gone where area_id = $1', [a]);
+    expect(tomb).toEqual([{ item_id: 't2', dict_gen: String(neu!.gens.dict) }]);
+    // 늦은 옛 items(t2 포함) — 묘비가 더 새것이라 다시 넣지 못하고 머리도 그대로
+    const w2 = await writeJudge(app.db, late!, computeJudge(late!));
+    expect(w2.headMoved).toBe(false);
+    expect(Object.keys(await attrRows(a))).toEqual(['t1']);
+    expect(await refsOf('t2')).toBe(0);
+    expect(Number((await head(a))!.dict_gen)).toBe(neu!.gens.dict);
+    expect((await q('select 1 from model.judge_gone where area_id = $1', [a])).length).toBe(1);
+  });
+
+  it('[ARCH-13.3] 규칙 판이 낮은 머리 → 훑기 full → rules_ver 오름(TP2502-02 ② — 규칙 판 2를 주입)', async () => {
+    const a = await ensureArea(app.pool, { system: 'JU' });
+    await new Work(a, 'JU').entity('e1', '규칙표', 'TB_RV', [at('u1', '규칙칸')]).save();
+    await scan();
+    expect((await head(a))!.rules_ver).toBe(JUDGE_RULES_VER);
+    const s = await scan({ rulesVer: JUDGE_RULES_VER + 1 });
+    expect(s.of(a)).toMatchObject({ asked: 'full', out: { mode: 'full', headMoved: true } });
+    const h = (await head(a))!;
+    expect([h.rules_ver, h.state]).toEqual([JUDGE_RULES_VER + 1, 'fresh']);
+    // 다른 사례에 섞이지 않게 이 영역을 삭제 보관(대상에서 빠짐)
+    await owner.pool.query('update catalog.areas set deleted_at = now() where id = $1', [a]);
   });
 
   it('[ARCH-13.3] 깨우기 채널 이름은 503b(apps/api)와 같은 문자열', () => {

@@ -83,6 +83,8 @@ export interface ScanDeps {
   log: Logger;
   /** judge.build 보내기(singletonKey = <areaId>:<ver>) — 억제되면 null */
   sendBuild(data: JudgeBuildData): Promise<string | null>;
+  /** 판정 규칙 판(기본 JUDGE_RULES_VER) */
+  rulesVer?: number;
 }
 
 export interface ScanResult { targets: number; sent: number; full: number; items: number; marked: number; staled: number; dirtyDeleted: number; dirtyLeft: number; ms: number }
@@ -142,4 +144,3 @@ export function createJudgeScanJob(getDeps: () => ScanDeps): JobDefinition<Recor
     },
   });
 }
-

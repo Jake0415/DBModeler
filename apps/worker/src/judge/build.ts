@@ -20,7 +20,7 @@ export const judgeBuildKey = (d: { areaId: string; ver: number }): string => `${
 /** 오류 코드(judge_heads.error_code) — 사전 · 정책을 못 읽음 / 그 밖의 계산 · 쓰기 오류 */
 export const JUDGE_ERRORS = Object.freeze({ input: 'JUDGE_INPUT_FAILED', build: 'JUDGE_BUILD_FAILED' });
 
-export interface JudgeDeps { db: Db; log: Logger }
+export interface JudgeDeps { db: Db; log: Logger; /** 판정 규칙 판(기본 JUDGE_RULES_VER — 시험이 올려 규칙 판 올림 경로를 확인) */ rulesVer?: number }
 
 /** 읽기 결과 — 한 스냅샷에서 읽은 원본 · 세대 · 머리 · 사전. items면 영향 항목 id(이 영역 · 버전) */
 export interface JudgeRead {
