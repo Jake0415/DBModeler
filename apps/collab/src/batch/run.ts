@@ -45,8 +45,12 @@ export async function runBatch(deps: BatchDeps, areaId: string, ver: number, bod
   try {
     const target = await deps.store.readTarget(areaId, ver);
     if (!target) return fail('not_found');
-    // 빠른 멱등 재응답(종결 상태는 바뀌지 않는다 — 트랜잭션 안에서 다시 본다)
-    const replay = await deps.store.db.transaction((tx) => h.replay(tx, req));
+    // 빠른 멱등 재응답 · 업무 상태 확인(종결 상태는 바뀌지 않는다 — 묶음 트랜잭션 안에서 잠근 뒤 다시 본다). 묶음 행 rev가 다르면 문서를 보기 전에 409 stale
+    const replay = await deps.store.db.transaction(async (tx) => {
+      const r = await h.replay(tx, req);
+      if (!r) await h.check(tx, req, { areaId, ver, changeBatchId: '', at: '' });
+      return r;
+    });
     if (replay) return ok(replay);
     if (target.state === 'confirmed') return fail('confirmed');
     if (target.state !== 'edit') return fail('locked');
