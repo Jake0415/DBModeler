@@ -197,7 +197,7 @@ describe('보안 › 비밀번호 변경 — mypage.html 78 ~ 85 · 134 ~ 145줄
     });
     submit(CUR, NEXT, NEXT);
     await waitFor(() => expect(err()).toBe('지금 비밀번호가 맞지 않습니다'));
-    expect(document.activeElement).toBe(cur());
+    await waitFor(() => expect(document.activeElement).toBe(cur()));
     expect(allEmpty()).toBe(true);
     expect(sentOf(f, 'POST', '/api/v1/auth/password')[0]!.body).toEqual({ current: CUR, next: NEXT });
     expect(location()).toBe('/mypage');

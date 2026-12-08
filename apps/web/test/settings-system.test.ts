@@ -107,7 +107,7 @@ describe('명명 템플릿 · 최종 승인 · 저장 바', () => {
     fireEvent.change($('#nm-fk'), { target: { value: '%(Nope)_FK' } });
     fireEvent.click(screen.getByRole('button', { name: '저장' }));
     expect(await screen.findByText(/저장하지 않았습니다 — 명명 템플릿 FK: 모르는 자리표시: %\(Nope\)/, { selector: '.toast *' })).toBeTruthy();
-    expect(document.activeElement).toBe($('#nm-fk'));
+    await waitFor(() => expect(document.activeElement).toBe($('#nm-fk')));
     expect(sentOf(f, 'PATCH', '/api/v1/systems/ERP')).toHaveLength(0);
   });
   it('[BH-settings-052][MD-40] 모델 확정 최종 승인 체크 → 저장하면 finalModel', async () => {
@@ -141,7 +141,7 @@ describe('시스템 등록 창', () => {
   const fill = (v: Record<string, string>) => Object.entries(v).forEach(([id, value]) => fireEvent.change($(`#${id}`), { target: { value } }));
   it('[BH-settings-054] 빈 값으로 열리고 이름 칸 포커스 · DBMS 고정 경고 · 확인 체크', async () => {
     await openReg();
-    expect(document.activeElement).toBe($('#sr-name'));
+    await waitFor(() => expect(document.activeElement).toBe($('#sr-name')));
     expect($<HTMLInputElement>('#sr-code').value).toBe('');
     expect($('#mo-sysreg').textContent).toContain('DBMS는 등록 뒤 바꿀 수 없습니다.');
     expect($<HTMLInputElement>('#sr-ok').checked).toBe(false);
@@ -222,7 +222,7 @@ describe('시스템 등록 창', () => {
     expect(await screen.findByText('Admin만 할 수 있습니다', { selector: '.toast *' })).toBeTruthy();
     fireEvent.keyDown($('#sr-name'), { key: 'Escape' });
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-    expect(document.activeElement).toBe($('#sys-reg'));
+    await waitFor(() => expect(document.activeElement).toBe($('#sys-reg')));
   });
 });
 
