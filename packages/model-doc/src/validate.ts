@@ -3,7 +3,8 @@
 //          없는 속성을 가리키는 FK 짝). 중복 이름 · 미완성 FK · 표준 미준수는 막지 않는다(→ modelInvariants, 저장을 막지 않음).
 // ‘거부’ = 반영 · 브로드캐스트 안 함 + 재동기화(§13.1). 유효한 갱신끼리 합쳐져 생긴 손상의 보정 트랜잭션은 collab(T-P2-403) 몫.
 import * as Y from 'yjs';
-import { REL_KINDS, TOP } from './schema.js';
+import { REL_KINDS, TOP, isDocStdStatus } from './schema.js';
+import { isIndexList, isRefVer, isUkList } from './mark-values.js';
 
 export type IssueCode = 'format' | 'missing-field' | 'missing-id' | 'dangling-relation' | 'dangling-fk' | 'ref-modified';
 /**
@@ -55,7 +56,12 @@ function isDelMark(v: unknown): boolean {
   const d = v as Record<string, unknown>;
   return isStr(d.at) && isStr(d.by) && isStr(d.grp);
 }
-const isRef = (v: unknown) => v === null || (!!v && typeof v === 'object' && isStr((v as { area: unknown }).area) && isStr((v as { id: unknown }).id));
+const isRef = (v: unknown) => v === null || (!!v && typeof v === 'object' && isStr((v as { area: unknown }).area) && isStr((v as { id: unknown }).id)
+  && ((v as { ver?: unknown }).ver === undefined || isRefVer((v as { ver?: unknown }).ver)));
+/** T-P2-602m 선택 칸 형식(null은 칸 없음으로 읽는다) */
+const isStdOrNull = (v: unknown) => v === null || isDocStdStatus(v);
+const isIxOrNull = (v: unknown) => v === null || isIndexList(v);
+const isUksOrNull = (v: unknown) => v === null || isUkList(v);
 /** F-417 선택 칸 형식 */
 const isStrList = (v: unknown) => Array.isArray(v) && v.every(isStr);
 const isXDiff = (v: unknown) => v === null || (!!v && typeof v === 'object' && isStrList((v as { n: unknown }).n) && isStrList((v as { d: unknown }).d));
@@ -110,6 +116,9 @@ export function checkStructure(doc: Y.Doc): Issue[] {
       c.opt(v, 'desc', isStr, p);
       c.opt(v, 'ref', isRef, p);
       c.opt(v, 'xDiff', isXDiff, p);
+      for (const k of ['reqDoc', 'term']) c.opt(v, k, isStrOrNull, p);
+      c.opt(v, 'ix', isIxOrNull, p);
+      c.opt(v, 'uks', isUksOrNull, p);
       const attrIds = new Set<string>();
       ents.set(key, { live: live(v), attrs: attrIds });
       const attrs = v.get('attrs');
@@ -132,6 +141,8 @@ export function checkStructure(doc: Y.Doc): Issue[] {
         c.opt(a, 'fkCand', isFkCand, ap);
         c.opt(a, 'dom', isStrOrNull, ap);
         c.opt(a, 'desc', isStr, ap);
+        c.opt(a, 's', isStdOrNull, ap);
+        for (const k of ['reqDoc', 'exReason', 'term']) c.opt(a, k, isStrOrNull, ap);
       }
     }
   }
@@ -144,6 +155,7 @@ export function checkStructure(doc: Y.Doc): Issue[] {
       c.req(r, 'to', isStr, p);
       c.req(r, 'kind', (v) => (REL_KINDS as readonly unknown[]).includes(v), p);
       for (const k of ['name', 'card', 'opt', 'onDelete']) c.opt(r, k, isStr, p);
+      for (const k of ['xg', 'noFk']) c.opt(r, k, isStrOrNull, p);
       const fk = r.get('fk');
       if (fk === undefined) c.add('missing-field', `${p}.fk`);
       else if (!(fk instanceof Y.Map)) c.add('format', `${p}.fk`);

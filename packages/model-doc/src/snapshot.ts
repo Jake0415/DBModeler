@@ -2,9 +2,10 @@
 import * as Y from 'yjs';
 import { addAttr, addEntity, addMemo, addRelation, addView, entitiesMap, initDoc, memosMap, metaMap, relationsMap, viewsMap, type YMap } from './doc.js';
 import {
-  REL_KINDS, SCHEMA_VER, isSupportedSchemaVer,
+  REL_KINDS, SCHEMA_VER, isDocStdStatus, isSupportedSchemaVer,
   type AttrSnap, type DocMeta, type EntityRef, type EntitySnap, type LiveItems, type MemoSnap, type RelKind, type RelationSnap, type Snapshot, type ViewSnap,
 } from './schema.js';
+import { isFilledStr, isIndexList, isRefVer, isUkList } from './mark-values.js';
 
 const str = (v: unknown, d = ''): string => (typeof v === 'string' ? v : d);
 const strOrNull = (v: unknown): string | null => (typeof v === 'string' ? v : null);
@@ -25,9 +26,20 @@ function liveMaps(map: Y.Map<YMap>): YMap[] {
 
 const strList = (v: unknown): string[] | null => (Array.isArray(v) && v.every((x) => typeof x === 'string') ? [...(v as string[])] : null);
 
-/** F-417 선택 칸 — 형식이 맞을 때만 읽는다(없거나 틀리면 칸 없음) */
-function attrExtra(a: YMap): Pick<AttrSnap, 'defaultValue' | 'fkCand'> {
-  const out: Pick<AttrSnap, 'defaultValue' | 'fkCand'> = {};
+type AttrExtra = Pick<AttrSnap, 'defaultValue' | 'fkCand' | 's' | 'reqDoc' | 'exReason' | 'term'>;
+
+/** 비지 않은 글 칸들 — 형식이 틀리거나 비면 칸 없음 */
+function filled<K extends string>(m: YMap, keys: readonly K[]): Partial<Record<K, string>> {
+  const out: Partial<Record<K, string>> = {};
+  for (const k of keys) { const v = m.get(k); if (isFilledStr(v)) out[k] = v; }
+  return out;
+}
+
+/** F-417 · T-P2-602m 선택 칸 — 형식이 맞을 때만 읽는다(없거나 틀리면 칸 없음) */
+function attrExtra(a: YMap): AttrExtra {
+  const out: AttrExtra = filled(a, ['reqDoc', 'exReason', 'term'] as const);
+  const s = a.get('s');
+  if (isDocStdStatus(s)) out.s = s;
   const dv = a.get('defaultValue');
   if (typeof dv === 'string' && dv !== '') out.defaultValue = dv;
   const fc = a.get('fkCand') as { table?: unknown; column?: unknown } | null | undefined;
@@ -52,17 +64,39 @@ function attrSnap(a: YMap): AttrSnap & { ord: number } {
   };
 }
 
+/** T-P2-602m 엔터티 선택 칸 — ix · uks는 살아 있는 속성 id만 남기고 빈 열 · 묶음은 뺀다(지운 속성을 확정본 · DDL에 넣지 않음) */
+function entityExtra(e: YMap, live: ReadonlySet<string>): Pick<EntitySnap, 'reqDoc' | 'term' | 'ix' | 'uks'> {
+  const out: Pick<EntitySnap, 'reqDoc' | 'term' | 'ix' | 'uks'> = filled(e, ['reqDoc', 'term'] as const);
+  const ix = e.get('ix');
+  if (isIndexList(ix)) {
+    const list = ix.map((x) => ({ n: x.n, c: x.c.filter((id) => live.has(id)) })).filter((x) => x.c.length > 0);
+    if (list.length) out.ix = list;
+  }
+  const uks = e.get('uks');
+  if (isUkList(uks)) {
+    const list = uks.map((g) => g.filter((id) => live.has(id))).filter((g) => g.length > 0);
+    if (list.length) out.uks = list;
+  }
+  return out;
+}
+
+function refOf(e: YMap): EntityRef | null {
+  const ref = e.get('ref') as { area?: unknown; id?: unknown; ver?: unknown } | null | undefined;
+  if (!ref || typeof ref !== 'object') return null;
+  return isRefVer(ref.ver) ? { area: str(ref.area), id: str(ref.id), ver: ref.ver } : { area: str(ref.area), id: str(ref.id) };
+}
+
 function entitySnap(e: YMap): EntitySnap {
   const attrs = e.get('attrs');
   const list = attrs instanceof Y.Map ? liveMaps(attrs as Y.Map<YMap>).map(attrSnap) : [];
   list.sort((x, y) => x.ord - y.ord || (x.id < y.id ? -1 : x.id > y.id ? 1 : 0));
-  const ref = e.get('ref') as EntityRef | null | undefined;
   return {
     id: str(e.get('id')), name: str(e.get('name')), phys: str(e.get('phys')), desc: str(e.get('desc')),
-    ref: ref && typeof ref === 'object' ? { area: str(ref.area), id: str(ref.id) } : null,
+    ref: refOf(e),
     imp: strOrNull(e.get('imp')),
     attrs: list.map(({ ord: _ord, ...rest }) => rest),
     ...xDiffOf(e),
+    ...entityExtra(e, new Set(list.map((a) => a.id))),
   };
 }
 
@@ -86,6 +120,7 @@ export function liveItems(doc: Y.Doc): LiveItems {
       id: str(r.get('id')), from, to, kind: (REL_KINDS as readonly unknown[]).includes(kind) ? (kind as RelKind) : 'nonid',
       name: str(r.get('name')), card: str(r.get('card')), opt: str(r.get('opt')), onDelete: str(r.get('onDelete')),
       imp: strOrNull(r.get('imp')), fk,
+      ...filled(r, ['xg', 'noFk'] as const),
     };
   }).sort(byId);
   const views: ViewSnap[] = liveMaps(viewsMap(doc)).map((v) => {
@@ -127,7 +162,10 @@ export function fromSnapshot(snap: Snapshot): Y.Doc {
     initDoc(doc, snap.meta);
     metaMap(doc).set('schemaVer', snap.schemaVer);
     for (const e of snap.entities) {
-      addEntity(doc, { id: e.id, name: e.name, phys: e.phys, desc: e.desc, ref: e.ref, imp: e.imp, xDiff: e.xDiff ?? null });
+      addEntity(doc, {
+        id: e.id, name: e.name, phys: e.phys, desc: e.desc, ref: e.ref, imp: e.imp, xDiff: e.xDiff ?? null,
+        reqDoc: e.reqDoc ?? null, term: e.term ?? null, ix: e.ix ?? null, uks: e.uks ?? null,
+      });
       e.attrs.forEach((a, i) => addAttr(doc, e.id, { ...a, ord: i + 1 }));
     }
     for (const r of snap.relations) addRelation(doc, r);

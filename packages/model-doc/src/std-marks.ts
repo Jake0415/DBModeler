@@ -1,0 +1,116 @@
+// T-P2-602m 표준 표시 · 빈 계약 칸 쓰기 함수(406 화면 · 504 적용) + 판정 입력 변환 toDdlExtra(602 확정 신청 검증 → rules stdJudge · ddl).
+// 쓰기는 모두 한 doc.transact — 바깥 트랜잭션이 있으면 그 안에 합쳐진다. 값을 먼저 검사하고(던지면 문서는 그대로) 그다음 쓴다.
+// 칸 규칙: 객체에 키가 없으면 그 칸은 그대로, 키가 있고 값이 null · undefined · 빈 문자열 · 빈 목록이면 칸을 지운다(스냅샷에서 빠짐).
+import * as Y from 'yjs';
+import { entitiesMap, relationsMap, type YMap } from './doc.js';
+import { ixValue, stdValue, strValue, uksValue } from './mark-values.js';
+import { isLive } from './snapshot.js';
+import type { DocStdStatus, EntitySnap, IndexSnap, RelationSnap } from './schema.js';
+
+export interface AttrStdMarks { s?: DocStdStatus | null; reqDoc?: string | null; exReason?: string | null; term?: string | null }
+export interface EntityStdMarks { reqDoc?: string | null; term?: string | null }
+export interface EntityKeyMarks { ix?: readonly IndexSnap[] | null; uks?: ReadonlyArray<readonly string[]> | null }
+export interface RelationMarks { xg?: string | null; noFk?: string | null }
+
+const has = (o: object, k: string): boolean => Object.prototype.hasOwnProperty.call(o, k);
+
+function liveEntity(doc: Y.Doc, id: string): YMap {
+  const e = entitiesMap(doc).get(id);
+  if (!isLive(e)) throw new Error(`엔터티 ${id}가 없거나 지웠습니다`);
+  return e;
+}
+
+/** 정리된 값들을 한 트랜잭션에 쓴다 — undefined면 칸을 지운다 */
+function write(doc: Y.Doc, targets: readonly YMap[], vals: ReadonlyArray<[string, unknown]>): void {
+  doc.transact(() => {
+    for (const m of targets) {
+      for (const [k, v] of vals) {
+        if (v === undefined) { if (m.has(k)) m.delete(k); } else m.set(k, v);
+      }
+    }
+  });
+}
+
+/** 속성 표준 표시 — s 표준 상태 · reqDoc 연결한 용어 신청 문서 · exReason 예외 사유 · term 표준 용어 id */
+export function setAttrStd(doc: Y.Doc, entityId: string, attrId: string, marks: AttrStdMarks): void {
+  const attrs = liveEntity(doc, entityId).get('attrs');
+  const a = attrs instanceof Y.Map ? (attrs as Y.Map<unknown>).get(attrId) : undefined;
+  if (!isLive(a)) throw new Error(`속성 ${attrId}가 엔터티 ${entityId}에 없거나 지웠습니다`);
+  const vals: [string, unknown][] = [];
+  if (has(marks, 's')) vals.push(['s', stdValue(marks.s)]);
+  for (const k of ['reqDoc', 'exReason', 'term'] as const) if (has(marks, k)) vals.push([k, strValue(marks[k], k)]);
+  write(doc, [a], vals);
+}
+
+/** 엔터티 표준 표시 — reqDoc 연결한 엔터티 용어 신청 문서 · term 엔터티 용어 id */
+export function setEntityStd(doc: Y.Doc, entityId: string, marks: EntityStdMarks): void {
+  const e = liveEntity(doc, entityId);
+  const vals: [string, unknown][] = [];
+  for (const k of ['reqDoc', 'term'] as const) if (has(marks, k)) vals.push([k, strValue(marks[k], k)]);
+  write(doc, [e], vals);
+}
+
+/** 엔터티 키 — ix 직접 추가 인덱스(목록 통째로) · uks UK 열 묶음(목록 통째로). 열은 속성 id */
+export function setEntityKeys(doc: Y.Doc, entityId: string, marks: EntityKeyMarks): void {
+  const e = liveEntity(doc, entityId);
+  const vals: [string, unknown][] = [];
+  if (has(marks, 'ix')) vals.push(['ix', ixValue(marks.ix)]);
+  if (has(marks, 'uks')) vals.push(['uks', uksValue(marks.uks)]);
+  write(doc, [e], vals);
+}
+
+/** 관계 칸 — 여러 관계에 같은 값을 한 갱신으로(배타 묶기: 두 관계에 같은 xg · 해제: xg null). xg 배타 묶음 id · noFk FK 제외 사유 */
+export function setRelationMarks(doc: Y.Doc, relationIds: string | readonly string[], marks: RelationMarks): void {
+  const ids = typeof relationIds === 'string' ? [relationIds] : relationIds;
+  const rels = ids.map((id) => {
+    const r = relationsMap(doc).get(id);
+    if (!isLive(r)) throw new Error(`관계 ${id}가 없거나 지웠습니다`);
+    return r;
+  });
+  const vals: [string, unknown][] = [];
+  for (const k of ['xg', 'noFk'] as const) if (has(marks, k)) vals.push([k, strValue(marks[k], k)]);
+  write(doc, rels, vals);
+}
+
+/**
+ * 판정 입력 — @neodb/rules DdlExtra와 구조가 같은 모양(rules 타입을 가져오지 않는다 — model-doc은 @neodb/*에 의존하지 않음).
+ * attrs[속성 id] = { def(← defaultValue) · s · exReason · reqDoc · term } · entities[엔터티 id] = { uks · reqDoc · term } · relations[관계 id] = { noFk }.
+ * 값이 하나도 없는 항목 · 묶음은 생략한다.
+ */
+export interface DocDdlExtra {
+  attrs?: Record<string, { def?: string; s?: DocStdStatus; exReason?: string; reqDoc?: string; term?: string }>;
+  entities?: Record<string, { uks?: string[][]; reqDoc?: string; term?: string }>;
+  relations?: Record<string, { noFk?: string }>;
+}
+
+/** 정의된 칸만 남긴 객체 — 비면 null */
+function pick<T extends object>(o: T): T | null {
+  const out = {} as T;
+  let n = 0;
+  for (const [k, v] of Object.entries(o)) if (v !== undefined) { (out as Record<string, unknown>)[k] = v; n++; }
+  return n ? out : null;
+}
+
+/** 스냅샷(또는 liveItems) → DdlExtra 모양. 602(BE)가 stdJudge · ddl 입력 model.extra로 넣는다 */
+export function toDdlExtra(snap: { entities: readonly EntitySnap[]; relations: readonly RelationSnap[] }): DocDdlExtra {
+  const attrs: NonNullable<DocDdlExtra['attrs']> = {};
+  const entities: NonNullable<DocDdlExtra['entities']> = {};
+  const relations: NonNullable<DocDdlExtra['relations']> = {};
+  for (const e of snap.entities) {
+    const em = pick({ uks: e.uks?.map((g) => [...g]), reqDoc: e.reqDoc, term: e.term });
+    if (em) entities[e.id] = em;
+    for (const a of e.attrs) {
+      const am = pick({ def: a.defaultValue, s: a.s, exReason: a.exReason, reqDoc: a.reqDoc, term: a.term });
+      if (am) attrs[a.id] = am;
+    }
+  }
+  for (const r of snap.relations) {
+    const rm = pick({ noFk: r.noFk });
+    if (rm) relations[r.id] = rm;
+  }
+  const out: DocDdlExtra = {};
+  if (Object.keys(attrs).length) out.attrs = attrs;
+  if (Object.keys(entities).length) out.entities = entities;
+  if (Object.keys(relations).length) out.relations = relations;
+  return out;
+}

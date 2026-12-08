@@ -19,6 +19,7 @@ import type { CollabConfig } from './config.js';
 import { hasPending, incomplete } from './complete.js';
 import { RateGate } from './rate.js';
 import { WriteSection, type SectionStats } from './section.js';
+import { asContent } from './send-gate.js';
 import type { Store, UpdateRow } from './store.js';
 
 /** 연결 문맥 — onAuthenticate가 정하고, 회수 · 역할 변경 알림이 actor를 고친다 */
@@ -91,6 +92,8 @@ export interface DocStats {
 }
 
 const notice = (n: ServerNotice): string => JSON.stringify(n);
+/** 문서 내용(항목 id)을 담은 서버 알림 — broadcastContent로만 방송한다(F-553) */
+export type ContentNotice = Extract<ServerNotice, { t: 'fixed' }>;
 const MAX_BATCH = 500;
 
 /** 연결마다 서버가 붙이는 id — 접속 직후 hello로 알린다(결론 14). 소켓 id가 아니다: 한 소켓에 같은 문서의 연결이 여럿 실릴 수 있다 */
@@ -514,8 +517,14 @@ export class DocCtl implements VersionGate {
     return { bad, grp };
   }
 
-  broadcast(n: ServerNotice): void {
+  /** 내용 없는 알림 방송(save-failed · batch 등) — 문서 내용을 담는 알림은 broadcastContent로(F-553) */
+  broadcast(n: Exclude<ServerNotice, ContentNotice>): void {
     this.document.broadcastStateless(notice(n));
+  }
+
+  /** 문서 내용(항목 id)을 담은 알림 방송 — 보내는 문(send-gate)이 연결마다 열람 판정을 거친다(F-553 · TP2602c-R3-01) */
+  broadcastContent(n: ContentNotice): void {
+    asContent(() => this.document.broadcastStateless(notice(n)));
   }
 
   /** 오늘 첫 저장 직전 상태(daily_first) — 받기로 한 쓰기를 적용하기 직전, 구간 안에서 부른다 */

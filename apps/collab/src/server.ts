@@ -490,7 +490,7 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
           return;
         }
         if (hold.fix.length > 0) {
-          for (const g of ctl.applyFix(hold.fix)) ctl.broadcast({ t: 'fixed', ids: g.ids, grp: g.grp });
+          for (const g of ctl.applyFix(hold.fix)) ctl.broadcastContent({ t: 'fixed', ids: g.ids, grp: g.grp }); // 관계 id를 담는다 — 보내는 문을 지난다(F-553)
         }
         if (hold.entry !== null) return; // 반영됨 — 저장 뒤 ACK
         if (hold.changed) { ctl.drifted(); return; } // 자체 검사: 사본만 앞섰다

@@ -7,7 +7,7 @@ import { Document } from '@hocuspocus/server';
 import { afterEach, describe, expect, it } from 'vitest';
 import * as Y from 'yjs';
 import { COLLAB_RPC_PATHS, TEST_ACCOUNTS, encodeModelVersionStateNotice, type Actor, type ApprovalDoc } from '@neodb/domain';
-import { addEntity, liveItems, readMeta, toSnapshot, createDoc } from '@neodb/model-doc';
+import { addEntity, addRelation, liveItems, readMeta, setAttrStd, setEntityKeys, setEntityStd, toSnapshot, createDoc } from '@neodb/model-doc';
 import { snapshotHash, submissionOf, type RulesCtx } from '@neodb/rules';
 import { judgeAccess } from '../src/access.js';
 import { loadConfig } from '../src/config.js';
@@ -357,6 +357,25 @@ describe('새 작업 버전 채우기(docFromBase — 할 일 6)', () => {
     expect(snapshotHash(toSnapshot(next))).toBe(snapshotHash(toSnapshot(src)));
     expect(readMeta(next)).toEqual({ systemCode: 'ERP', area: AREA, ver: 2 });
   });
+  it('[TP2602m-01] 판 있는 참조 사본 · T-P2-602m 선택 칸이 든 제출본(submissionOf) → 다음 작업 버전 복원에서 그대로 살아 있다', () => {
+    const src = srcDoc();
+    addEntity(src, { id: 'e-ref', name: '공통코드', ref: { area: 'a-x', id: 'x1', ver: 3 } });
+    addEntity(src, { id: 'e-old', name: '옛참조', ref: { area: 'a-x', id: 'x2' } });
+    setAttrStd(src, 'e1', 'a1', { s: 'ex', exReason: '레거시', term: 't-no' });
+    setAttrStd(src, 'e1', 'a2', { s: 'req', reqDoc: 'REQ-2' });
+    setEntityStd(src, 'e1', { reqDoc: 'REQ-1', term: 't-emp' });
+    setEntityKeys(src, 'e1', { ix: [{ n: 'EMP_IX90', c: ['a2'] }], uks: [['a1', 'a2']] });
+    addRelation(src, { id: 'r1', from: 'e2', to: 'e1', kind: 'nonid', xg: 'x1', noFk: '이력' });
+    const body = JSON.parse(JSON.stringify(submissionOf(toSnapshot(src)))) as Record<string, unknown>;
+    const next = toSnapshot(docFromBase(body, { systemCode: 'ERP', area: AREA, ver: 2 }));
+    expect(next.entities.find((e) => e.id === 'e-ref')!.ref).toEqual({ area: 'a-x', id: 'x1', ver: 3 });
+    expect(next.entities.find((e) => e.id === 'e-old')!.ref).toEqual({ area: 'a-x', id: 'x2' });
+    const s0 = toSnapshot(src);
+    const pick = (s: typeof s0) => ({ e1: s.entities.find((e) => e.id === 'e1'), r: s.relations });
+    expect(pick(next)).toEqual(pick(s0));
+    expect(snapshotHash(next)).toBe(snapshotHash(s0));
+  });
+
   it('[ARCH-13.1][TP2602c-03] 지원하지 않는 schemaVer · 모양이 틀린 본문 = 적재 오류(빈 문서로 바꾸지 않음) · 체크포인트 없음', async () => {
     expect(() => docFromBase({ schemaVer: 999, entities: [], relations: [], views: [], memos: [] }, { systemCode: 'ERP', area: AREA, ver: 2 })).toThrow();
     expect(() => docFromBase({ legacy: true }, { systemCode: 'ERP', area: AREA, ver: 2 })).toThrow();
@@ -442,6 +461,31 @@ describe('수정 1 — 고정 해제는 DB 확인 뒤(TP2602c-04 · 05) · 열�
     await new Promise((r) => setTimeout(r, 120)); // 다시 시도 기한(20 ~ 40ms)을 넘긴다
     expect(calls).toBe(1);
     expect((s as unknown as { retries: Map<string, unknown> }).retries.size).toBe(0);
+  });
+
+  it('[F-554][TP2602c-R3-02] 이전 인스턴스가 예약한 다시 시도는 실행 차례에 인스턴스가 바뀌었으면 맞추지 않는다(예약 당시 인스턴스와 비교)', async () => {
+    const f = fakeStore();
+    const { s, map } = svcOf(f);
+    map.set(NAME, makeCtl(f.store).ctl);
+    const st = f.store as unknown as { readVersion(a: string, v: number): Promise<VersionRow | null> };
+    const orig = st.readVersion.bind(f.store);
+    let calls = 0;
+    let release!: () => void;
+    st.readVersion = (a, v) => {
+      calls++;
+      if (calls === 1) return Promise.reject(new Error('DB 일시 실패(흉내)')); // 이전 인스턴스 실패 → 다시 시도 예약(20ms)
+      if (calls === 2) return new Promise<void>((res) => { release = res; }).then(() => orig(a, v)); // 앞 차례가 끝나지 않는 동안 다시 시도가 줄 선다
+      return orig(a, v);
+    };
+    await s.resync(NAME);
+    const busy = s.resync(NAME);
+    await until(() => calls === 2);
+    await new Promise((r) => setTimeout(r, 80)); // 다시 시도 타이머가 울려 차례를 줄 세운다(그때는 아직 이전 인스턴스)
+    map.set(NAME, makeCtl(f.store).ctl); // 그 뒤 문서가 내려가고 새 인스턴스로 적재됨
+    release();
+    await busy;
+    await new Promise((r) => setTimeout(r, 80));
+    expect(calls).toBe(2); // 줄 선 다시 시도는 새 인스턴스를 맞추지 않는다
   });
 });
 
