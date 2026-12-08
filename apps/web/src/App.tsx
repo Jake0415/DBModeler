@@ -25,6 +25,7 @@ import { ImportExcelPage } from './pages/import-excel/ImportExcelPage';
 import { DdlPage } from './pages/ddl/DdlPage';
 import { OutputsPage } from './pages/outputs/OutputsPage';
 import { ModelPage } from './pages/model/ModelPage';
+import { StandardizePage } from './pages/standardize/StandardizePage';
 import { SETTINGS_NEED, SETTINGS_WHAT } from './pages/settings/userRules';
 import { SCREENS, type Screen } from './screens';
 import { RequirePerm } from './session/RequirePerm';
@@ -57,6 +58,8 @@ function screenElement(s: Screen): ReactNode {
   if (s.path === '/ddl') return <DdlPage />;
   // 모델(SC-31) — 보기 model.view(역할 전원 · 조회 범위는 서버 403), 편집은 화면이 canUser + 버전 상태 + 포트 readOnly로
   if (s.path === '/model') return <ModelPage />;
+  // 표준 맞추기(SC-34) — 보기 model.view(역할 전원 · 범위 밖 영역은 서버 403), 고르기 · 적용은 화면이 canUser(model.edit) + 작업본으로
+  if (s.path === '/standardize') return <StandardizePage />;
   if (s.path === '/outputs') return <OutputsPage />;
   // 결재함(SC-20) — 메뉴 · 경로는 세션만(nav/menu.ts — perm 없음), 실제 범위는 서버 열람 판정
   if (s.path === '/approvals') return <ApprovalsPage />;
