@@ -520,5 +520,6 @@
 | F-513 | T-P2-704 리뷰 TP2704-05 | 2026-12-08 | 중간 | e2e/scenarios/s08-ddl-gate-b.spec.ts:463 | 단언 실패를 마지막 무태그 판정에 모아 동작 ID별 결과가 통과로 보일 수 있음 | 사례별 즉시 단언 | G6 전 | 열림 |
 | F-514 | T-P2-704 리뷰 TP2704-06 | 2026-12-08 | 중간 | e2e/scenarios/s08-ddl-gate-b.spec.ts:391 | F-488 UX 관찰 툴팁 문구를 정확 단언해 합격 조건화 · 실패 시 serial 뒤 DBMS 사례 건너뜀 | 관찰로 낮춤 | G6 전 | 열림 |
 | F-515 | T-P2-602a2 수정 1 보고 | 2026-12-08 | 낮음 | packages/api-client/package.json | api-client 조각 시험이 루트에 있는 전이 의존성 ajv · ajv-formats를 직접 import(유령 의존) — 호이스팅이 바뀌면 깨짐 | packages/api-client devDependencies에 같은 판 추가(잠금 파일 바뀜 — 계약 작업 하나로) | 501 | 열림 |
+| F-516 | T-P2-406g 수정 1 보고(TP2406g-04) | 2026-12-08 | 낮음 | apps/web/src/pages/model/views(addTerm) | 목업에 없는 새 안내 문구 2개 — 폐기 용어 끌어 놓기 ‘‘X’ 용어는 폐기돼 약어 · 도메인 없이 이름만 추가했습니다 — 미준수로 집계됩니다’ · 도메인 조회 실패 문구. 조정자는 406 속성 입력 규칙에 맞춘 처리로 채택 | UX 확인 후 목업 반영 또는 문구 조정 | 407 | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
