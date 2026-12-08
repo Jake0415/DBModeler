@@ -645,3 +645,4 @@
 | F-637 | 낮음 · [속도] | std-align 목록 행 진단 문구용 값 — ② T-WAIT · W-PEND · T-ENDED · T-DONE 연결 문서 id ③ W-CAND 후보 상태 ④ P-RULE 규칙 문구 · X-NA-RULE 규칙 이름 ⑤ 진행 띠 ④단계 모델 검증 막음 · 경고 수(T-P2-505w 요청, 화면은 자리만) | 열림 · 처리 시점 = P3 |
 | F-638 | 낮음 · [속도] | 루트 `npm run typecheck`(tsc -b)에 apps/web이 없다 — 작업자는 `npx tsc -p apps/web/tsconfig.json --noEmit`을 따로 돌려야 함(G4는 build가 web tsc를 포함해 덮음). typecheck에 web 추가 또는 지시서 G1 문구 보강 | 열림 · 처리 시점 = P2 계약 작은 작업 묶음 |
 | F-639 | 낮음 · [속도] · UX | 되돌리기 동기화 중 흐리게 이유 ‘동기화 중이라 되돌릴 수 없습니다’ — 목업 model.html cpCompare(2533)에 없는 문구(T-P2-406r3) | 열림 · 처리 시점 = P2 UX 작업(F-614 · F-615와 함께) |
+| F-640 | 중간 · [속도] | 604f 시험 model-confirm-hidden.test.ts:293 — 캐시 우회 머리글 단언이 요청 전체 집계라, 해제 판정 요청에서 빠져도 통과할 수 있음. 해제를 일으킨 edit 응답의 요청 머리글을 직접 확인(TP2604f-R4-01) | 열림 · 처리 시점 = G6 전(P2) FE 시험 묶음(F-634 · F-620과 함께) |
