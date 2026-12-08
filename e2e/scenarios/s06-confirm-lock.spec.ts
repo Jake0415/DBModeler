@@ -264,8 +264,12 @@ test.describe.serial('S-06 확정 신청 → DA → 최종 → 확정본 잠금 
     await openModel(view, areaA);
     // tview(역할 없음): 작업본을 조회 전용으로 — 새 메모가 실시간으로 보임(접속 확인) · 편집 도구 숨김 · [확정 신청] DOM 없음(model.submit 없음)
     await expect.poll(() => memoTexts(view), { message: 'tview에 tmod의 새 메모가 보임(공동 편집 접속)', timeout: 30_000 }).toContain(M2);
-    await note(gaps['①'], "[①] 목업 106 — tview(역할 없음) #ban-view ‘조회 전용 — 모델 편집은 모델러 역할만 …’ 띠", async () => expect(view.locator('#ban-view')).toBeVisible({ timeout: 3_000 }));
+    // F-651: 목업 model.html 2873 ~ 2876 — 역할 없는 조회는 머리에서 한 번(상태 + 툴팁 이유)만 말하고 캔버스 위 #ban-view 띠는 없다(띠는 담당 시스템 밖 outOfScope일 때만)
+    await note(gaps['①'], '[①] 목업 2873 ~ 2876 — tview(역할 없음) #ban-view 띠 없음(머리에서 한 번)', async () => expect(view.locator('#ban-view')).toBeHidden({ timeout: 3_000 }));
     await expect(view.locator('#savest'), '머리 ‘조회 전용’').toContainText('조회 전용');
+    // 목업 2878 · 295(F-541) — 툴팁 = ‘조회 전용 — 모델 편집은 <PERMS model.edit 역할 이름> 역할만 할 수 있습니다 · 지금 역할: 없음’
+    await note(gaps['①'], '[①] 목업 2878 — tview 머리 툴팁 ‘조회 전용 — 모델 편집은 모델러 · 업무 담당자 역할만 할 수 있습니다 · 지금 역할: 없음’', async () =>
+      expect(view.locator('#savest')).toHaveAttribute('title', '조회 전용 — 모델 편집은 모델러 · 업무 담당자 역할만 할 수 있습니다 · 지금 역할: 없음', { timeout: 3_000 }));
     await expect(view.locator(`${TOOLS} button[data-edit]`), '편집 도구 숨김').toHaveCount(0);
     await expect(view.locator('#confirm-btn'), 'tview [확정 신청] DOM 없음(PERMS model.submit 41)').toHaveCount(0);
     // tmod 접속자 목록에 tview(조회)
@@ -408,8 +412,9 @@ test.describe.serial('S-06 확정 신청 → DA → 최종 → 확정본 잠금 
     await expect(view.locator('#ver'), 'BH-008 괄호 — 확정본 없으면 ‘열람 제한’').toHaveText('열람 제한', { timeout: 30_000 });
     await expect.poll(() => memoTexts(view), { message: '내용 없음', timeout: 10_000 }).toEqual([]);
     expect(await domHas(view, MB), '제출본 내용 없음').toBe(false);
-    await note(g, "[④] 목업 2829 — 띠 ‘v1은 결재 중이라 신청자와 결재 담당자만 볼 수 있습니다. 아직 확정본이 없어 보여 줄 내용이 없습니다.’", async () =>
-      expect(view.locator('#ban-lock')).toContainText('v1은 결재 중이라 신청자와 결재 담당자만 볼 수 있습니다. 아직 확정본이 없어 보여 줄 내용이 없습니다.'));
+    // F-651: 목업 2834 — `${josa('v' + VER, '은/는')} 결재 중` · app.js 118 josa는 끝 글자가 한글 받침일 때만 ‘은’ → ‘v1’은 ‘v1는’
+    await note(g, "[④] 목업 2834 — 띠 ‘v1는 결재 중이라 신청자와 결재 담당자만 볼 수 있습니다. 아직 확정본이 없어 보여 줄 내용이 없습니다.’", async () =>
+      expect(view.locator('#ban-lock')).toContainText('v1는 결재 중이라 신청자와 결재 담당자만 볼 수 있습니다. 아직 확정본이 없어 보여 줄 내용이 없습니다.'));
     await shot(view, 's06-4-tview-noconfirmed');
     // ?snap=<결재 중 문서> 직접 — BH-007: 배지 ‘열람 제한’ · 띠 ‘<문서>는 결재 중입니다 — …’ · [결재 보기] · [확정 신청] 숨김
     await openModel(view, areaB, dB);
