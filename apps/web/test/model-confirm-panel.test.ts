@@ -51,11 +51,14 @@ describe('머리 [확정 신청] — 9계정(F-014 · R-17)', () => {
     await waitFor(() => expect(toastText()).toContain('담당 시스템이 아니라 확정 신청할 수 없습니다'));
     expect($('#pn-confirm')).toBeNull();
   });
-  it('[BH-model-057][F-014][R-17] 역할 없음(tbiz · tda · town · taud · tview · tadm) = 숨김', async () => {
+  it('[BH-model-057][D-070] 역할 없음(tbiz · tda · town · taud · tview · tadm) = 흐리게 + 이유 ‘확정 신청은 모델러 역할만 할 수 있습니다’', async () => {
     for (const who of ['tbiz', 'tda', 'town', 'taud', 'tview', 'tadm']) {
       const f = fakeVersions(meOf(who));
       await open(who, f);
-      expect(btn(), who).toBeNull();
+      await waitFor(() => expect(btn()?.getAttribute('aria-disabled'), who).toBe('true'));
+      expect(btn()!.getAttribute('data-tip'), who).toBe('확정 신청은 모델러 역할만 할 수 있습니다');
+      fireEvent.click(btn()!);
+      expect(toastText(), who).toContain('확정 신청은 모델러 역할만 할 수 있습니다');
       cleanup();
     }
   });
@@ -84,18 +87,18 @@ describe('머리 [확정 신청] — 9계정(F-014 · R-17)', () => {
 });
 
 describe('모델 검증 패널 틀(조정자 결정 ④ · F-009)', () => {
-  it('[BH-model-054][BH-model-342][BH-model-330][F-009] 차단 n 배지 → 누르면 패널, 머리 ‘차단 n · 경고 n’ = 배지 수, 묶음 넷, 첫 항목 초점', async () => {
+  it('[BH-model-054][BH-model-342][BH-model-330][F-009] 막음 n 배지 → 누르면 패널, 머리 ‘막음 n · 경고 n’ = 배지 수, 묶음 넷, 첫 항목 초점', async () => {
     const f = fakeVersions(meOf('tmod'));
     await open('tmod', f, { check: () => ITEMS });
     await waitFor(() => expect(btn()?.querySelector('.cb-n')?.textContent).toBe('2'));
     fireEvent.click(btn()!);
     await waitFor(() => expect($('#pn-check')).not.toBeNull());
-    expect($('#ck-n')!.textContent).toBe('차단 2');
+    expect($('#ck-n')!.textContent).toBe('막음 2');
     expect($('#ck-w')!.textContent).toBe('경고 1');
     expect([...document.querySelectorAll('#pn-check details.mc-g')].map((d) => d.getAttribute('data-g'))).toEqual(['std', 'name', 'struct', 'sync']);
     expect($('#pn-check details[data-g="sync"]')!.textContent).toContain('문제 없음');
     expect(document.activeElement?.textContent).toBe('사원.사원명');
-    expect($('#pn-check')!.textContent).not.toContain('막음');
+    expect($('#pn-check')!.textContent).not.toContain('차단');
   });
   it('[BH-model-448] 등급 거르기 칩 — 칩마다 건수, 고른 등급만, 묶음 머리 수는 그대로', async () => {
     const f = fakeVersions(meOf('tmod'));
@@ -103,10 +106,10 @@ describe('모델 검증 패널 틀(조정자 결정 ④ · F-009)', () => {
     fireEvent.click(screen.getByText('모델 검증 열기'));
     await waitFor(() => expect($('#pn-check')).not.toBeNull());
     const chips = () => [...document.querySelectorAll('#pn-check [data-mcf]')].map((c) => [c.textContent, c.getAttribute('aria-pressed')]);
-    expect(chips()).toEqual([['전체 3', 'true'], ['차단 2', 'false'], ['경고 1', 'false']]);
+    expect(chips()).toEqual([['전체 3', 'true'], ['막음 2', 'false'], ['경고 1', 'false']]);
     fireEvent.click($('#pn-check [data-mcf="warn"]')!);
     expect([...document.querySelectorAll('#pn-check [data-ckgo]')].map((b) => b.textContent)).toEqual(['부서']);
-    expect($('#pn-check details[data-g="std"] summary')!.textContent).toContain('차단 1');
+    expect($('#pn-check details[data-g="std"] summary')!.textContent).toContain('막음 1');
   });
   it('[BH-model-343] 항목 이름 → host.onFocus(엔터티, 속성), 패널은 열린 채 · [고치기] 링크 자리', async () => {
     const onFocus = vi.fn();
@@ -119,28 +122,29 @@ describe('모델 검증 패널 틀(조정자 결정 ④ · F-009)', () => {
     fireEvent.click(screen.getAllByText('부서', { selector: '[data-ckgo]:not([data-ckai])' })[0]!);
     expect(onFocus).toHaveBeenLastCalledWith('e2', undefined);
     expect($('#pn-check')).not.toBeNull();
-    expect($('#pn-check details[data-g="std"] a')!.getAttribute('href')).toBe(`/standardize?area=${AREA}&f=todo&e=e1&a=a12`);
+    expect(screen.getByRole('link', { name: '고치기' }).getAttribute('href')).toBe(`/standardize?area=${AREA}&f=todo&e=e1&a=a12`);
+    expect(screen.getByRole('link', { name: '표준 맞추기에서 한꺼번에' }).getAttribute('href')).toBe(`/standardize?area=${AREA}&f=todo`);
   });
-  it('[BH-model-346][BH-model-332] 차단이 남으면 [확정 신청 계속 (차단 n건)] 흐리게 + 이유(aria-describedby) · [다시 검사] 토스트', async () => {
+  it('[BH-model-346][BH-model-332] 막음이 남으면 [확정 신청 계속 (막음 n건)] 흐리게 + 이유(aria-describedby) · [다시 검사] 토스트', async () => {
     const f = fakeVersions(meOf('tmod'));
     await open('tmod', f, { check: () => ITEMS });
     fireEvent.click(screen.getByText('모델 검증 열기'));
     await waitFor(() => expect($('#ck-go')).not.toBeNull());
-    expect($('#ck-go')!.textContent).toBe('확정 신청 계속 (차단 2건)');
+    expect($('#ck-go')!.textContent).toBe('확정 신청 계속 (막음 2건)');
     expect($('#ck-go')!.getAttribute('aria-disabled')).toBe('true');
     expect($('#ck-go')!.getAttribute('aria-describedby')).toBe('ck-go-why');
-    expect($('#ck-go-why')!.textContent).toBe('차단 2건이 남아 있습니다 — 모두 풀면 신청할 수 있습니다');
+    expect($('#ck-go-why')!.textContent).toBe('막음 2건이 남아 있습니다 — 모두 풀면 신청할 수 있습니다');
     fireEvent.click($('#ck-go')!);
     expect($('#pn-confirm')).toBeNull();
     fireEvent.click(screen.getByText('다시 검사'));
-    await waitFor(() => expect(toastText()).toContain('모델 검증을 다시 실행했습니다 — 차단 2 · 경고 1'));
+    await waitFor(() => expect(toastText()).toContain('모델 검증을 다시 실행했습니다 — 막음 2 · 경고 1'));
   });
-  it('[BH-model-347][BH-model-349] 차단 0 — 성공 띠, [확정 신청 계속] → PN-38 · 닫기는 초점을 머리 버튼으로', async () => {
+  it('[BH-model-347][BH-model-349] 막음 0 — 성공 띠, [확정 신청 계속] → PN-38 · 닫기는 초점을 머리 버튼으로', async () => {
     const f = fakeVersions(meOf('tmod'));
     await open('tmod', f, { check: () => [ITEMS[2]!] });
     fireEvent.click(screen.getByText('모델 검증 열기'));
     await waitFor(() => expect($('#pn-check')).not.toBeNull());
-    expect($('#pn-check')!.textContent).toContain('차단이 없습니다 — 확정 신청을 이어서 할 수 있습니다.');
+    expect($('#pn-check')!.textContent).toContain('막음이 없습니다 — 확정 신청을 이어서 할 수 있습니다.');
     expect($('#ck-go')!.getAttribute('aria-disabled')).toBeNull();
     fireEvent.click($('#ck-go')!);
     await waitFor(() => expect($('#pn-confirm')).not.toBeNull());
@@ -157,7 +161,7 @@ describe('모델 검증 패널 틀(조정자 결정 ④ · F-009)', () => {
     fireEvent.click(screen.getByText('모델 검증 열기'));
     await waitFor(() => expect($('#pn-check')).not.toBeNull());
     expect($('#pn-check')!.textContent).toContain('검증 규칙 준비 중 — 확정 신청 때 서버가 다시 검사합니다');
-    expect($('#ck-n')!.textContent).toBe('차단 —');
+    expect($('#ck-n')!.textContent).toBe('막음 —');
     expect($('#ck-go')!.textContent).toBe('확정 신청 계속');
     fireEvent.click(btn()!);
     await waitFor(() => expect($('#pn-confirm')).not.toBeNull());
@@ -238,10 +242,10 @@ describe('PN-38 확정 신청', () => {
     await openConfirm(f);
     f.queue.submit = [err(422, 'VALIDATION_MODEL_CHECK', '확정 신청하지 않았습니다. 모델 검증에 막는 항목 1건이 있습니다. 막는 항목을 고친 뒤 다시 신청하세요', { block: 1, warn: 1, items: [ITEMS[0], ITEMS[2]] })];
     await submit();
-    await waitFor(() => expect(toastText()).toContain('제출 직전 재검사: 차단 1건 — 확정 신청할 수 없습니다. 모델 검증에서 확인하세요'));
+    await waitFor(() => expect(toastText()).toContain('제출 직전 재검사: 막음 1건 — 확정 신청할 수 없습니다. 모델 검증에서 확인하세요'));
     fireEvent.click(screen.getByText('모델 검증 열기', { selector: '#pn-confirm button' }));
     await waitFor(() => expect($('#pn-check')).not.toBeNull());
-    expect($('#ck-n')!.textContent).toBe('차단 1');
+    expect($('#ck-n')!.textContent).toBe('막음 1');
     expect(btn()!.querySelector('.cb-n')?.textContent).toBe('1');
   });
   it('[BH-model-360] 409 STALE — 토스트 + [새로고침]', async () => {
@@ -251,7 +255,7 @@ describe('PN-38 확정 신청', () => {
     f.queue.submit = [err(409, 'CONFLICT_STALE_REVISION', 'x', { frozenSeq: 131, expectedSeq: 128 })];
     await submit();
     await waitFor(() => expect(toastText()).toContain('다른 탭에서 이 버전이 더 최근에 저장됐습니다'));
-    fireEvent.click(screen.getByText('새로고침'));
+    fireEvent.click(screen.getAllByText('새로고침')[0]!);
     expect(onReload).toHaveBeenCalled();
   });
   it('[BH-model-358][BH-model-362] 409 DUPLICATE · FROZEN · 403 · 403 권한 바뀜 문구', async () => {
@@ -284,12 +288,12 @@ describe('PN-38 확정 신청', () => {
     expect(s[1]!.headers.get('idempotency-key')).toBe(s[0]!.headers.get('idempotency-key'));
     await waitFor(() => expect(toastText()).toContain('확정 신청 AP-2026-0031'));
   });
-  it('[BH-model-359][PN-38] 제출 직전 검사 — 화면 검증에 차단이 있으면 보내지 않음', async () => {
+  it('[BH-model-359][PN-38] 제출 직전 검사 — 화면 검증에 막음이 있으면 보내지 않음', async () => {
     const f = fakeVersions(meOf('tmod'));
     await open('tmod', f, { check: () => ITEMS });
     fireEvent.click(screen.getByText('모델 검증 열기'));
     await waitFor(() => expect($('#pn-check')).not.toBeNull());
-    // 차단이 있어도 PN-38을 직접 연 경우(예: 다른 탭에서 차단이 생김)
+    // 막음이 있어도 PN-38을 직접 연 경우(예: 다른 탭에서 막음이 생김)
     await act(async () => {
       fireEvent.click($('#ck-go')!);
     });

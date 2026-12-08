@@ -1,18 +1,21 @@
 /**
  * PN-38 모델 확정 신청(목업 model.html #pn-confirm 162 ~ 184 · fillConfirm 511 ~ 526 · cf-go 1504 ~ 1525줄 — BH-model-350 ~ 364 · 467 · 502 · 535).
  * - 부제 ‘<시스템> › <영역> · v<n>’ · 준수율 · 예외 · 확정본 대비(계약에 없음 — host.stats가 있으면, 없으면 ‘—’, 확정본이 없으면 엔터티 수)
- * - 결재선 ‘DA 승인(필수)’ + 시스템 설정(catalogGetSystem finalModel)이면 ‘최종 승인 (기관 담당자)’ · 참조자는 후보 조회가 계약에 없어 ‘없음’ + 버튼 흐리게(353 · 354)
- * - 연결된 용어 신청(351)은 계약에 없어 그리지 않는다
+ * - 결재선 ‘DA 승인(필수)’ + 시스템 설정(catalogGetSystem finalModel)이면 ‘최종 승인 (기관 담당자)’ · 참조자 = 후보 조회(modelVersionsListCcCandidates) 기본값 칩 · [+ 참조자] 고르기 · 칩 누르면 빠짐(353 ~ 355)
+ * - 연결된 용어 신청(351): 문서의 s = req + reqDoc 속성 · 그 문서 단계(approvalsGet) — 신청 때 다시 읽어 반려 · 회수면 신청하지 않음(361)
+ * - [확정 신청]은 사유가 비면 비활성, 권한 · 잠금으로 지금 못 하면 흐리게(aria-disabled) + 누르면 이유 토스트(D-070 2 · BH-model-362)
  * - [확정 신청] = 제출 직전 검사(보류 → 차단 → 권한, 그사이 저장은 서버 expectedSeq) → modelVersionsSubmit(Idempotency-Key — 결과 모르면 같은 키, F-318)
  *   작업 완료 표시를 묻지 않는다(535). 서버가 고정 · 재검사 · 사본 · 해시를 문서에 남긴다(467 · 502).
  */
 import { useEffect, useState } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
+import { Link } from 'react-router';
+import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
+import { STEP_NAME } from '../approvals/apprRules';
 import { useApi } from '../../context';
 import { useIdempotency } from '../../lib/idempotency';
 import { Icon } from '../../shell/icons';
 import { useToast } from '../../shell/Toast';
-import { preSubmit, submitOutcome, submitTarget } from './confirmRules';
+import { T, preSubmit, reqEnded, reqEndedText, reqLinks, submitOkText, submitOutcome, submitTarget } from './confirmRules';
 import { submitVersion } from './modelVersionsPort';
 import { useRequestToken } from './requestToken';
 import { versionsKey, type ConfirmCtl } from './useConfirmCtl';
@@ -30,6 +33,37 @@ export function ConfirmPanel({ ctl }: { ctl: ConfirmCtl }) {
   const h = ctl.host;
   const base = ctl.cur?.baseVer ?? ctl.versions?.latestConfirmed ?? null;
   const ex = h.stats?.ex;
+  // 353 ~ 355: 참조자 후보 · 기본값(나를 뺀 기관 담당자 한 명) — 고른 목록은 이 패널 안에서만
+  const ccq = useQuery({
+    queryKey: ['model-confirm-cc', h.areaId],
+    queryFn: async () => {
+      const r = await api.call('modelVersionsListCcCandidates', { path: { areaId: h.areaId } });
+      return r.ok ? r.data : null;
+    },
+    enabled: !h.demo,
+  });
+  const cands = ccq.data?.items ?? [];
+  const [ccPick, setCcPick] = useState<string[] | null>(null);
+  const cc = ccPick ?? ccq.data?.defaultIds ?? [];
+  const [ccOpen, setCcOpen] = useState(false);
+  const ccLeft = cands.filter((u) => u.id !== ctl.me.id && !cc.includes(u.id));
+  const nameOfCc = (id: string) => cands.find((u) => u.id === id)?.name ?? id;
+  // 351: 연결된 용어 신청 — 문서 단계
+  const links = reqLinks(h.items);
+  const docIds = [...new Set(links.map((l) => l.docId))];
+  const docQs = useQueries({
+    queries: docIds.map((id) => ({
+      queryKey: ['model-confirm-reqdoc', id],
+      queryFn: async () => {
+        const r = await api.call('approvalsGet', { path: { id } });
+        return r.ok ? r.data.step : null;
+      },
+    })),
+  });
+  const stepOf = (id: string) => docQs[docIds.indexOf(id)]?.data ?? null;
+  // 362: 지금 못 하는 이유(권한 · 잠금) — 흐리게 + 누르면 토스트. 권한이 빠졌으면(역할 회수 잠금 포함) 목업 문구 ‘확정 신청 권한이 없습니다 …’
+  const revoked = (h.lockKey ?? '').startsWith('revoked');
+  const dimWhy = ctl.access.state !== 'show' || revoked ? T.noPerm : ctl.lock;
   // TP2603-01 · R1-01: 요청마다 토큰 — 대상(영역 · 작업 버전)이 바뀌거나 패널을 닫거나 사라지면 무효화(보낸 신청은 끊지 않는다 — R2-01)
   const token = useRequestToken();
   const targetKey = `${h.areaId}|${h.ver}`;
@@ -49,11 +83,24 @@ export function ConfirmPanel({ ctl }: { ctl: ConfirmCtl }) {
   };
   const go = async () => {
     if (busy || !why.trim()) return;
+    if (dimWhy) return toast(dimWhy, 'danger');
     const pre = preSubmit({ hold: ctl.hold, block: ctl.block, access: ctl.access, lock: ctl.lock });
     if (!pre.ok) {
-      toast(pre.text, 'danger');
+      toast(pre.text, 'danger', pre.open ? [{ label: '모델 검증 열기', fn: () => ctl.open('check') }] : undefined);
       if (pre.open) setProblem({ text: pre.text, action: 'check' });
       return;
+    }
+    // 361: 신청 직전에 연결된 용어 신청 단계를 다시 읽는다 — 반려 · 회수면 신청하지 않음(목업 reqEnded)
+    if (docIds.length) {
+      const fresh = new Map<string, string | null>();
+      await Promise.all(
+        docIds.map(async (id) => {
+          const r = await api.call('approvalsGet', { path: { id } });
+          fresh.set(id, r.ok ? r.data.step : null);
+        }),
+      );
+      const ended = reqEnded(links, (id) => fresh.get(id));
+      if (ended.length) return toast(reqEndedText(ended), 'danger');
     }
     // TP2603-02: 경로 · expectedRev · expectedSeq가 같은 작업 버전에서 온 값일 때만 보낸다
     const t = submitTarget(h, ctl.cur);
@@ -65,7 +112,7 @@ export function ConfirmPanel({ ctl }: { ctl: ConfirmCtl }) {
     const ticket = token.start();
     // TP2603x-02: 422 항목을 묶을 제출 시점 문서 리비전
     const rev = h.items;
-    const body = { expectedRev: t.expectedRev, expectedSeq: t.expectedSeq, title: `${h.systemName} › ${h.areaName} v${t.ver} 확정`, why: why.trim() };
+    const body = { expectedRev: t.expectedRev, expectedSeq: t.expectedSeq, title: `${h.systemName} › ${h.areaName} v${t.ver} 확정`, why: why.trim(), ...(cc.length ? { cc: [...cc] } : {}) };
     setBusy(true);
     setProblem(null);
     try {
@@ -79,10 +126,13 @@ export function ConfirmPanel({ ctl }: { ctl: ConfirmCtl }) {
       }
       // 무효화된 요청(닫음 · 대상 바뀜 · A → B → A 포함)은 화면에 반영하지 않는다
       if (!ticket.current()) return settleStale(t.areaId);
-      const out = submitOutcome(r);
+      const out = submitOutcome(r, { systemName: h.systemName });
       if (out.kind === 'ok') {
         idem.settle(r);
-        toast(out.text, 'info');
+        // 357: ‘1단계 담당 n명에게’ — 새 문서의 지금 단계 담당 수(stepApprovers)
+        const d = await api.call('approvalsGet', { path: { id: out.docId } }).catch(() => null);
+        const n = d?.ok ? (d.data.stepApprovers ?? null) : null;
+        toast(submitOkText(out.docId, n), 'info');
         ctl.setServerItems(null);
         ctl.open(null);
         await ctl.refresh();
@@ -90,7 +140,8 @@ export function ConfirmPanel({ ctl }: { ctl: ConfirmCtl }) {
       }
       // 결과를 모르면(네트워크 · 5xx) 같은 키를 들고 있는다
       if (out.settled) idem.settle({ ok: true, status: 200 });
-      toast(out.text, 'danger');
+      const act = out.action === 'check' ? { label: '모델 검증 열기', fn: () => ctl.open('check') } : out.action === 'reload' ? { label: '새로고침', fn: () => (h.onReload ? h.onReload() : window.location.reload()) } : null;
+      toast(out.text, 'danger', act ? [act] : undefined);
       if (out.items) ctl.setServerItems(out.items, rev);
       if (out.action) setProblem({ text: out.text, action: out.action });
       if (out.refetch) await ctl.refresh();
@@ -158,6 +209,43 @@ export function ConfirmPanel({ ctl }: { ctl: ConfirmCtl }) {
             )}
           </tbody>
         </table>
+        <div className="section-t">
+          연결된 용어 신청 <span className="badge b-info" id="cf-reqn">{links.length}</span> <span className="caption muted">신청 중 용어로 준수에 들어간 속성 — 결재자가 확인합니다</span>
+        </div>
+        <div id="cf-req">
+          {links.length ? (
+            <>
+              <table className="tbl">
+                <thead>
+                  <tr>
+                    <th>속성</th>
+                    <th>용어 신청</th>
+                    <th>단계</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {links.map((l) => {
+                    const st = stepOf(l.docId);
+                    return (
+                      <tr key={`${l.key}-${l.docId}`}>
+                        <td>{l.key}</td>
+                        <td>
+                          <Link className="mono" to={`/approvals?doc=${encodeURIComponent(l.docId)}`}>
+                            {l.docId}
+                          </Link>
+                        </td>
+                        <td>{st ? (STEP_NAME[st] ?? st) : '—'}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+              <div className="caption muted u-mt-4">진행 중인 용어 신청은 결재 상세에 함께 표시되고, 승인자가 확인해야 승인됩니다. 반려·회수된 신청이 있으면 확정할 수 없습니다.</div>
+            </>
+          ) : (
+            <div className="caption muted">없음</div>
+          )}
+        </div>
         <div className="field u-mt-12">
           <label htmlFor="cf-why">신청 사유 *</label>
           <textarea className="input" id="cf-why" rows={2} placeholder="예: 산출물 관리 테이블 추가에 따른 확정" value={why} onChange={(e) => setWhy(e.target.value)} />
@@ -182,12 +270,39 @@ export function ConfirmPanel({ ctl }: { ctl: ConfirmCtl }) {
         <div className="flex u-mt-8 u-gap-4 cf-ccrow">
           <span className="caption muted">참조</span>
           <span id="cf-ccl" className="flex u-gap-4">
-            없음
+            {cc.length ? (
+              cc.map((id) => (
+                <button type="button" key={id} className="chip on u-h-28 u-fs-12" data-cc={id} title="빼기" aria-label={`참조자 ${nameOfCc(id)} 빼기`} onClick={() => setCcPick(cc.filter((x) => x !== id))}>
+                  {nameOfCc(id)} ✕
+                </button>
+              ))
+            ) : (
+              <span className="caption faint">없음</span>
+            )}
           </span>
-          <button type="button" className="btn ghost sm disabled" id="cf-cc-add" aria-disabled="true" title="참조자 고르기는 준비 중입니다" onClick={() => toast('참조자 고르기는 준비 중입니다', 'info')}>
+          <button type="button" className="btn ghost sm" id="cf-cc-add" aria-expanded={ccOpen} disabled={!ccLeft.length} onClick={() => setCcOpen((v) => !v)}>
             <Icon name="plus" />
             참조자
           </button>
+          <select
+            className="input cf-ccsel"
+            id="cf-cc"
+            aria-label="참조자 고르기"
+            hidden={!ccOpen}
+            value=""
+            onChange={(e) => {
+              const v = e.target.value;
+              if (v && !cc.includes(v)) setCcPick([...cc, v]);
+              setCcOpen(false);
+            }}
+          >
+            <option value="">참조자 고르기…</option>
+            {ccLeft.map((u) => (
+              <option key={u.id} value={u.id}>
+                {u.name}
+              </option>
+            ))}
+          </select>
         </div>
         <div className="banner u-mt-12">
           <Icon name="info" />
@@ -215,7 +330,20 @@ export function ConfirmPanel({ ctl }: { ctl: ConfirmCtl }) {
         <button type="button" className="btn" onClick={close}>
           취소
         </button>
-        <button type="button" className="btn primary" id="cf-go" disabled={!why.trim() || busy || !!ctl.lock} aria-busy={busy || undefined} onClick={() => void go()}>
+        <span className="sr-only" id="cf-go-why">
+          {dimWhy ?? ''}
+        </span>
+        <button
+          type="button"
+          className={`btn primary${dimWhy ? ' disabled' : ''}`}
+          id="cf-go"
+          disabled={!why.trim() || busy}
+          aria-disabled={dimWhy ? 'true' : undefined}
+          aria-describedby={dimWhy ? 'cf-go-why' : undefined}
+          title={dimWhy ?? undefined}
+          aria-busy={busy || undefined}
+          onClick={() => void go()}
+        >
           확정 신청
         </button>
       </div>

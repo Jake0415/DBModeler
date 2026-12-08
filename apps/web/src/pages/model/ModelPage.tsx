@@ -46,6 +46,7 @@ import { CheckPanel } from '../model-confirm/CheckPanel';
 import { ConfirmPanel } from '../model-confirm/ConfirmPanel';
 import { SNAP_RO, confirmHostOf, snapOf } from '../model-confirm/host';
 import { useConfirmCtl } from '../model-confirm/useConfirmCtl';
+import { ReviewStat } from '../model-confirm/ReviewStat';
 import { sourceKey, useDocSource } from '../model-confirm/docSource';
 import { markHidden } from '../model-confirm/hiddenGate';
 import { useModelG, useViewState } from './views/useModelG';
@@ -1053,8 +1054,21 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
   // 603 확정 신청 부품(T-P2-603w — 꽂는 자리 계약 model-confirm/types.ts)
   // TP705f-02: 진행 띠에 주 버튼이 보이는 중(ModelFlowBand가 알림) — 머리 [확정 신청]은 보조로(BH-model-498)
   const [bandPrimary, setBandPrimary] = useState(false);
-  const onConfirmPanel = useCallback((n: string | null) => n && setPanel((p) => ({ ...p, open: true })), []);
-  const confirm = useConfirmCtl(confirmHostOf({ area, system, state, entities: items.entities, items, search: loc.search, demo: perf, onFocus: (eid, aid) => (select(eid), aid && setSelAttr(aid)), onOpenPanel: onConfirmPanel, flowbandPrimary: bandPrimary }));
+  // G6F02(BH-model-349 · 364): 603 패널을 닫으면 — 1920 미만 · 선택 없음이면 우측 패널을 모두 접고, 아니면 엔터티 패널
+  const onConfirmPanel = useCallback(
+    (n: string | null) => setPanel((p) => (n ? { ...p, open: true } : narrow && !selected ? { ...p, open: false, pinned: false } : { ...p, open: true })),
+    [narrow, selected],
+  );
+  // G6F02: 검증 패널 쓰기 손잡이(예외 · 정의 · PK 필수) · 항목 → 보기에 없으면 전체 보기로 · 가운데로(343) · [관계 열기](465)
+  const confirmEdit = hasRole && snapRO === null ? { doc, guard, writable: () => !writeBlock() && !holdNow(), edited } : null;
+  const confirmFocus = (eid: string, aid?: string) => {
+    if (!shown.entities.some((e) => e.id === eid)) setViewId(ed.ALL_VIEW);
+    select(eid);
+    if (aid) setSelAttr(aid);
+    setTimeout(() => canvas.current?.center(eid), 0);
+  };
+  const confirmRel = (rid: string) => (setSelected(rid), setSelAttr(null), setPanel((p) => ({ ...p, open: true })));
+  const confirm = useConfirmCtl(confirmHostOf({ area, system, state, entities: items.entities, items, search: loc.search, demo: perf, onFocus: confirmFocus, onOpenPanel: onConfirmPanel, flowbandPrimary: bandPrimary, edit: confirmEdit, onOpenRelation: confirmRel }));
   // BH-model-474: 다른 화면에서 model?area&check=1로 오면 모델 검증 패널을 연다 — 주소는 그대로(목업 1491줄), 같은 이동(location.key)마다 한 번
   const checkQ = new URLSearchParams(loc.search).get('check') === '1';
   const checkSeen = useRef<string | null>(null);
@@ -1098,6 +1112,7 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
     <div id="content" className={`page model-page${access.state !== 'show' ? ' viewonly' : ''}`}>
       <ModelHead me={me} area={area} system={system} state={state} access={access} onRetry={retrySave} confirm={confirm} work={workMenu} copyTail={copies > 0} />
       <div className="compbar">
+        <ReviewStat ctl={confirm} />
         <span className="grow" />
         <span className="caption faint" id="sel-info">
           {selEnt ? `선택: ${selEnt.name}` : '선택 없음'}

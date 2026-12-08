@@ -5,7 +5,7 @@
 import type { Area, System } from '@neodb/api-client';
 import type { SessionState } from '../model/collabPort';
 import type { ModelCheckItems } from './modelCheckPort';
-import type { ConfirmPanelName, ModelConfirmHost, ModelSaveState } from './types';
+import type { ConfirmEditHost, ConfirmPanelName, ModelConfirmHost, ModelSaveState } from './types';
 
 /** 세션 저장 상태 → 신청 보류 판정 입력(목업 submitHold 2212줄) */
 export function saveStateOf(st: SessionState): ModelSaveState {
@@ -63,6 +63,10 @@ export interface HostInput {
   onOpenPanel(name: ConfirmPanelName): void;
   /** ‘처음 표준화’ 진행 띠에 주 버튼이 보이는 중 — 머리 [확정 신청]은 보조(BH-model-498 · TP705f-02). 없으면 false */
   flowbandPrimary?: boolean;
+  /** 검증 패널 쓰기 손잡이(G6F02) — 편집할 수 없으면 null */
+  edit?: ConfirmEditHost | null;
+  /** [관계 열기] → 관계 패널(BH-model-465) */
+  onOpenRelation?: (relId: string) => void;
 }
 
 export function confirmHostOf(i: HostInput): ModelConfirmHost {
@@ -82,5 +86,7 @@ export function confirmHostOf(i: HostInput): ModelConfirmHost {
     onOpenPanel: i.onOpenPanel,
     flowbandPrimary: i.flowbandPrimary ?? false,
     demo: i.demo,
+    edit: i.edit ?? null,
+    ...(i.onOpenRelation ? { onOpenRelation: i.onOpenRelation } : {}),
   };
 }

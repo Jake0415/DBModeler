@@ -130,7 +130,7 @@ describe('화면 모델 검증 포트(T-P2-603x — rules.modelCheck)', () => {
     await act(async () => {
       fireEvent.click($('#cf-go')!);
     });
-    fireEvent.click(await screen.findByRole('button', { name: '모델 검증 열기' }));
+    fireEvent.click((await screen.findAllByRole('button', { name: '모델 검증 열기' }))[0]!);
     await waitFor(() => expect($('#pn-check')?.textContent).toContain('표준 용어가 아닙니다'));
     // 같은 리비전 — 422 항목 유지(머리 배지 1)
     await waitFor(() => expect($('#confirm-btn .cb-n')?.textContent).toBe('1'));
@@ -170,7 +170,7 @@ describe('화면 모델 검증 포트(T-P2-603x — rules.modelCheck)', () => {
     await act(async () => {
       fireEvent.click($('#cf-go')!);
     });
-    const open2 = await screen.findByRole('button', { name: '모델 검증 열기' });
+    const open2 = (await screen.findAllByRole('button', { name: '모델 검증 열기' }))[0]!;
     fireEvent.click(open2);
     await waitFor(() => expect($('#pn-check')?.textContent).toContain('표준 용어가 아닙니다'));
   });
@@ -201,13 +201,13 @@ describe('/model 화면에 꽂음(S-25 ① ④)', () => {
     // 검토 중 — 잠금 띠
     await waitFor(() => expect($('#ban-lock')?.textContent).toContain('확정 신청으로 이 업무 영역은 모든 접속자에게 조회 전용입니다'));
   });
-  it('[BH-model-055][F-014][R-17] model.submit 역할이 없는 업무 담당자(tbiz) — #confirm-btn 없음(숨김)', async () => {
+  it('[BH-model-057][D-070][R-17] model.submit 역할이 없는 업무 담당자(tbiz) — #confirm-btn 흐리게 + 이유(목업 493줄 viewOnly)', async () => {
     await open('/model?area=a1', 'tbiz');
     await waitFor(() => expect($('#ver')?.textContent).toBe('v3 작업 중'));
     // 버전 목록을 읽은 뒤에도 없다
     await waitFor(() => expect(screen.queryByRole('button', { name: '더 보기' })).not.toBeNull());
-    await new Promise((r) => setTimeout(r, 50));
-    expect($('#confirm-btn')).toBeNull();
+    await waitFor(() => expect($('#confirm-btn')?.getAttribute('aria-disabled')).toBe('true'));
+    expect($('#confirm-btn')!.getAttribute('data-tip')).toBe('확정 신청은 모델러 역할만 할 수 있습니다');
   });
   it('[BH-model-045] ⋯ 메뉴 — ‘v2 확정본 보기’ = /model?area=&snap=<확정 문서>', async () => {
     await open('/model?area=a1', 'tmod');
@@ -234,7 +234,8 @@ describe('/model 화면에 꽂음(S-25 ① ④)', () => {
     expect($('#confirm-btn')!.getAttribute('data-tip')).toBe('v3은 확정 신청돼 결재 중입니다 — 이 탭에서는 확정 신청할 수 없습니다');
     await waitFor(() => expect(sentOf(fv, 'GET', '/api/v1/areas/a1/versions').length).toBeGreaterThan(lists));
     expect($('#cf-lock')!.textContent).toBe('v3은 확정 신청돼 결재 중입니다 — 이 탭에서는 확정 신청할 수 없습니다');
-    expect($<HTMLButtonElement>('#cf-go')!.disabled).toBe(true);
+    // D-070 2 · BH-model-362: 흐리게(aria-disabled) + 누르면 이유 토스트 — 요청은 보내지 않는다
+    expect($('#cf-go')!.getAttribute('aria-disabled')).toBe('true');
     await act(async () => {
       fireEvent.click($('#cf-go')!);
     });

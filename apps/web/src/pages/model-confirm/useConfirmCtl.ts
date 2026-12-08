@@ -13,6 +13,8 @@ import { checkCounts, modelCheck, type ModelCheckPort } from './modelCheckPort';
 import { listVersions, type ModelVersionList, type ModelVersionSummary } from './modelVersionsPort';
 import type { ConfirmPanelName, ModelConfirmHost } from './types';
 import { useSnapView } from './useSnapView';
+import { fetchJudge, judgeBehind, judgeMapOf, overlayDoc } from './stdJudgePort';
+import { fixPkNn, pkNnOff } from './checkWrites';
 import { listAfterHidden, reviewDocKeyPrefix, useHiddenAt, versionsKey } from './hiddenGate';
 
 export { versionsKey };
@@ -31,6 +33,8 @@ export interface ConfirmCtl {
   finalModel: boolean | null;
   /** 검증 항목 — 서버 422가 있으면 그것, 아니면 포트(null = 규칙 없음) */
   items: ModelCheckItem[] | null;
+  /** 표준 판정이 들어간 결과인가(투영 · 서버 422) — 아니면 표준 묶음 ‘표준 판정 준비 중’(G6F02) */
+  judged: boolean;
   block: number | null;
   hold: string | null;
   /** 세션 실시간 잠금 이유(TP2603w-01) — 없으면 null */
@@ -86,11 +90,28 @@ export function useConfirmCtl(host: ModelConfirmHost, o: { check?: ModelCheckPor
     },
     enabled: !!host.systemCode,
   });
+  // G6F02: 표준 판정 = 서버 판정 투영(std-align 목록) — 저장 순번이 오를 때마다 다시 읽고, 투영이 따라오지 못했으면 잠시 뒤 다시(최대 40번)
+  const seq = host.save.serverSeq;
+  const jq = useQuery({
+    queryKey: ['model-confirm-judge', host.areaId, host.ver, seq],
+    queryFn: () => fetchJudge(api, host.areaId, host.ver),
+    enabled: !!host.items && !host.demo && host.snap === null,
+    placeholderData: (prev) => prev,
+    refetchInterval: (q) => (judgeBehind(q.state.data, seq) && q.state.dataUpdateCount < 40 ? 1500 : false),
+  });
+  const judgeList = jq.data ?? null;
+  const judge = useMemo(
+    () => (judgeList && judgeList.head.state !== 'building' && host.items ? overlayDoc(judgeMapOf(judgeList.items), host.items) : null),
+    [judgeList, host.items],
+  );
   const [panel, setPanel] = useState<ConfirmPanelName>(null);
   const [server, setServer] = useState<{ items: ModelCheckItem[]; rev: unknown } | null>(null);
   const [nonce, setNonce] = useState(0);
   // 603x: 문서가 바뀔 때만(host.items 객체가 바뀔 때) 다시 계산 — 같은 문서면 결과 재사용
-  const portItems = useMemo(() => (nonce >= 0 ? check({ areaId: host.areaId, ver: host.ver, items: host.items }) : null), [check, host.areaId, host.ver, host.items, nonce]);
+  const portItems = useMemo(
+    () => (nonce >= 0 ? check({ areaId: host.areaId, ver: host.ver, items: host.items, judge }) : null),
+    [check, host.areaId, host.ver, host.items, nonce, judge],
+  );
   // TP2603x-02: 422 항목은 제출한 리비전(host.items 객체)일 때만 — 편집으로 리비전이 바뀌면 최신 화면 검증
   const serverItems = server && server.rev === host.items ? server.items : null;
   const items = serverItems ?? portItems;
@@ -117,10 +138,18 @@ export function useConfirmCtl(host: ModelConfirmHost, o: { check?: ModelCheckPor
   useEffect(() => {
     if (host.snap !== null) setPanel(null);
   }, [host.snap]);
+  // BH-model-466: 편집할 수 있는 작업본이면 PK인데 필수가 꺼진 속성을 켜서 저장(목업 R2-08 — 조회 전용은 검증 막음으로만 보임)
+  const edit = host.edit ?? null;
+  const workView = view.kind === 'work';
+  useEffect(() => {
+    if (!edit || !workView || host.demo) return;
+    const list = pkNnOff(host.items);
+    if (list.length && edit.writable()) fixPkNn(edit.doc, list);
+  }, [edit, workView, host.items, host.demo]);
   const recheck = () => {
     setServerItems(null);
     setNonce((n) => n + 1);
-    return check({ areaId: host.areaId, ver: host.ver, items: host.items });
+    return check({ areaId: host.areaId, ver: host.ver, items: host.items, judge });
   };
   const refresh = async () => {
     await qc.invalidateQueries({ queryKey: versionsKey(host.areaId) });
@@ -135,6 +164,7 @@ export function useConfirmCtl(host: ModelConfirmHost, o: { check?: ModelCheckPor
     reviewDoc: dq.data ?? null,
     finalModel: sq.data ?? null,
     items,
+    judged: !!judge || !!serverItems,
     block: items ? checkCounts(items).block : null,
     hold: holdReason(host.save),
     lock,
