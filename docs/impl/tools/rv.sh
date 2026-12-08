@@ -2,7 +2,7 @@
 # Codex 리뷰어를 띄우고 **보고가 나올 때까지 기다린 뒤** 결과 요약을 출력하고 끝난다(백그라운드 실행 권장 — 끝나면 조정자가 깨어남).
 # 2026-12-08: codex read-only 샌드박스는 orca brief · worker_done이 EPERM → 완료 알림이 오지 않아 무한 대기가 생겼다. 그래서
 #   ① 지시 원문을 터미널로 직접 보내고 ② codex 세션 기록(~/.codex/sessions)에서 최종 보고를 감시해 ③ 찾으면 터미널을 닫고 작업을 completed로 바꾼다.
-S=${RV_TMP:-$TEMP}; DIR=$(cd "$(dirname "$0")" && pwd)
+S=$(cygpath -m "${RV_TMP:-$TEMP}"); DIR=$(cygpath -m "$(cd "$(dirname "$0")" && pwd)")
 E=${4:-medium}; TAG=${5:-$(basename "$3" .md | sed 's/^T-P2-//; s/-\(re\)\?review[0-9]*$//')}
 MAXMIN=${RV_MAXMIN:-90}
 START=$(node -e "console.log(Date.now())")
@@ -13,6 +13,7 @@ RTK_DISABLED=1 orca orchestration task-create --run run_aa83e9a41350 --spec-file
 T=$(node -e "const r=JSON.parse(require('fs').readFileSync('$S/t_$1.json','utf8'));const x=r.result||r;console.log(x.id||x.taskId||(x.task||{}).id)")
 D=$(RTK_DISABLED=1 orca orchestration worker-start --run run_aa83e9a41350 --task $T --terminal $H --json 2>&1 | grep -o '"dispatchId":"[^"]*"' | cut -d'"' -f4)
 echo "$1 tag=$TAG H=$H T=$T D=$D"
+if [ -z "$H" ] || [ -z "$T" ] || [ -z "$D" ]; then echo "시작 실패 — H=$H T=$T D=$D (조용히 기다리지 않고 바로 끝냄)"; [ -n "$H" ] && RTK_DISABLED=1 orca terminal close --terminal $H >/dev/null 2>&1; exit 4; fi
 RTK_DISABLED=1 orca terminal wait --terminal $H --for tui-idle --timeout-ms 120000 --json >/dev/null 2>&1
 MSG="Orca 연결(orca 명령)은 쓰지 않는다 — 권한 오류가 나도 무시하고 아래 지시대로 진행한다. 지시(파일 $3 와 같음): $(tr '\n' ' ' < "$3") 보고는 이 대화에 텍스트로 남긴다. 보고 첫 줄은 반드시 '치명 n · 높음 n · 중간 n · 낮음 n'(지적 없으면 '치명 0 · 높음 0 · 중간 0 · 낮음 0 — 통과')."
 RTK_DISABLED=1 orca terminal send --terminal $H --text "$MSG" --enter >/dev/null 2>&1
