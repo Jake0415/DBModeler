@@ -557,7 +557,7 @@ describe('트리 객체 명령 · 이어받기(R-17)', () => {
     expect(itemsOf(control).entities[0]!.attrs.map((a) => a.id)).toEqual(['a-cno', 'a-cnm']);
     fireEvent.click(menuCmd('a:a-cno', 'delete'));
     const dlg = await waitFor(() => screen.getByRole('dialog'));
-    expect(dlg.textContent).toContain('이 PK를 받은 자식 FK 1개가 있습니다 — 지우면 FK 짝이 풀립니다');
+    expect(dlg.textContent).toContain('이 PK를 받은 자식 FK 1개는 FK만 풀리고 속성은 남습니다. 관계는 그대로입니다');
   });
   it('[BH-model-416][BH-model-418] 실행 순간 대상 없음 · 이 화면에서 처리하지 않는 명령', async () => {
     await open('/model?area=a1');
