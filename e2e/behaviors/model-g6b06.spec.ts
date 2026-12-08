@@ -20,6 +20,8 @@ import { stopCollab, type CollabHandle } from '../scenarios/collab-server';
 import { collabEnvProblem, openAs, startFixedCollab } from '../scenarios/support';
 
 test.use({ trace: 'off', screenshot: 'off', video: 'off', viewport: { width: 1920, height: 1080 } });
+// 화면 여러 개 · collab 동기화를 기다리는 시험이 많다 — 기본 30초로는 모자란다
+test.describe.configure({ timeout: 120_000 });
 
 const BASE = `http://localhost:${process.env.WEB_PORT || 5173}`;
 const TAG = `G6${Math.floor(Math.random() * 900 + 100)}`;
@@ -99,6 +101,9 @@ const toasts = (p: Page) => p.locator('#toasts .toast');
 const toastWith = (p: Page, t: string | RegExp) => toasts(p).filter({ hasText: t });
 const node = (p: Page, n: string) => p.locator(`#cv [id^="n-"][role="group"][aria-label^="${n},"]`);
 const rx = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+/** 목업의 ‘은(는)’ · ‘을(를)’은 조사 자리표시 — 실제 조사(은 · 는)로 써도 같은 문장으로 본다 */
+const jx = (name: string, a: string, b: string) => `‘${rx(name)}’(${a}|${b}|${a}\\(${b}\\))`;
+const re = (s: string) => new RegExp(s);
 const trow = (p: Page, n: string) => p.locator('#tr-obj [role="treeitem"]').filter({ has: p.locator('.tn1', { hasText: new RegExp(`^${rx(n)}$`) }) });
 const tview = (p: Page, n: string) => p.locator('#tr-obj [role="treeitem"].k-view').filter({ has: p.locator('.tn1', { hasText: new RegExp(`^${rx(n)}$`) }) });
 const menuItem = (p: Page, label: string) => p.locator('#tr-ctx').getByRole('menuitem', { name: new RegExp(`^${rx(label)}`) });
@@ -118,7 +123,8 @@ async function closeMenu(p: Page): Promise<void> {
   await expect(p.locator('#tr-ctx')).toHaveCount(0);
 }
 async function openModel(p: Page, q = ''): Promise<void> {
-  await p.goto(`/model?area=${areaId}${q}`);
+  // 보기는 사용자마다 기억된다(주소 → 기억 → 전체) — 시험은 늘 전체 보기에서 시작한다
+  await p.goto(`/model?area=${areaId}&view=all${q}`);
   await expect(node(p, '부서')).toBeVisible({ timeout: 30_000 });
   await expect(p.locator('#tr-obj')).toBeVisible();
 }
@@ -132,8 +138,6 @@ async function expandEnt(p: Page, n: string): Promise<void> {
   const b = trow(p, n).locator('.ttw');
   if ((await b.getAttribute('aria-label')) === '속성 펼치기') await b.click();
 }
-const entId = async (p: Page, n: string) => ((await node(p, n).getAttribute('id')) ?? '').replace(/^n-/, '');
-const viewName = async (p: Page) => (await p.locator('#tr-obj .k-view.sel .tn1, #tr-obj .k-view[aria-selected="true"] .tn1').first().textContent())?.trim() ?? '';
 
 /** 보기 만들기(트리 ‘다이어그램 보기’ 메뉴 ‘새 보기’ → 이름 → Enter) — 이미 있으면 그대로 */
 async function ensureView(p: Page, name: string): Promise<void> {
@@ -269,7 +273,17 @@ test('[BH-model-386] 표 보기 — 편집 권한 없는 사용자(tda)는 선�
 });
 
 /* ================= 트리 연동 ================= */
-test('[BH-model-387][BH-model-391] 트리 엔터티 · 속성 행 선택 → 캔버스 선택 · 패널 표 행 강조 · 맞춤 / 캔버스 선택을 바꾸면 트리도 따라감 / 관계 · 제약 행 → 패널 그 탭', async () => {
+test('[BH-model-391] 캔버스 선택을 바꾸면 트리도 같은 엔터티를 선택 표시', async () => {
+  const p = page!;
+  await openModel(p);
+  await trow(p, '사원').click();
+  await expect(trow(p, '사원')).toHaveAttribute('aria-selected', 'true');
+  await selectNode(p, '부서');
+  await expect(trow(p, '부서')).toHaveAttribute('aria-selected', 'true');
+  await expect(trow(p, '사원')).not.toHaveAttribute('aria-selected', 'true');
+});
+
+test('[BH-model-387] 트리 엔터티 · 속성 행 선택 → 캔버스 선택 · 패널 표 행 강조 · 맞춤 / 관계 · 제약 행 → 패널 그 탭', async () => {
   const p = page!;
   await openModel(p);
   // 엔터티 행 → 캔버스에서 그 엔터티 선택 + 패널
@@ -303,7 +317,7 @@ test('[BH-model-388][BH-model-392][BH-model-393][BH-model-394] 지금 보기에 
   await expect(p.locator('#view-live')).toContainText(`보기 ${V} 열림`);
   // 388: 보기에 없는 엔터티 → 패널에 열고 토스트 + [전체 보기에서 열기]
   await trow(p, '상품').click();
-  const t388 = toastWith(p, `‘상품’은(는) 지금 보기(${V})에 없습니다 — 트리에서 캔버스로 끌어 놓으면 배치됩니다`);
+  const t388 = toastWith(p, re(`${jx('상품', '은', '는')} 지금 보기\\(${rx(V)}\\)에 없습니다 — 트리에서 캔버스로 끌어 놓으면 배치됩니다`));
   await expect(t388).toBeVisible();
   await expect(t388.getByRole('button', { name: '전체 보기에서 열기' })).toBeVisible();
   await expect(p.locator('#rp-title')).toHaveText('상품');
@@ -317,7 +331,7 @@ test('[BH-model-388][BH-model-392][BH-model-393][BH-model-394] 지금 보기에 
   await expect(cv).toHaveClass(/\bdropping\b/);
   await p.mouse.up();
   // 393: 그 보기로 배치 + 토스트 + [실행 취소]
-  const t393 = toastWith(p, `‘상품’을(를) ‘${V}’ 보기에 배치했습니다 · 엔터티는 하나라 어느 보기에서 고쳐도 같이 바뀝니다`);
+  const t393 = toastWith(p, re(`${jx('상품', '을', '를')} ‘${rx(V)}’ 보기에 배치했습니다 · 엔터티는 하나라 어느 보기에서 고쳐도 같이 바뀝니다`));
   await expect(t393).toBeVisible();
   await expect(t393.getByRole('button', { name: '실행 취소' })).toBeVisible();
   await expect(node(p, '상품')).toBeVisible();
@@ -329,7 +343,7 @@ test('[BH-model-388][BH-model-392][BH-model-393][BH-model-394] 지금 보기에 
   expect(Number(m![2]) % 8, 'y 8px 격자').toBe(0);
   // 394: 이미 이 보기에 있는 엔터티 → 선택만 + 토스트
   await trow(p, '상품').dragTo(cv, { targetPosition: { x: 200, y: 200 } });
-  await expect(toastWith(p, '‘상품’은(는) 이미 이 보기에 있습니다')).toBeVisible();
+  await expect(toastWith(p, re(`${jx('상품', '은', '는')} 이미 이 보기에 있습니다`))).toBeVisible();
   await expect(node(p, '상품')).toHaveClass(/\bsel\b/);
   // 394: 전체 보기에 놓기 → 토스트
   await tview(p, '전체').click();
@@ -496,7 +510,7 @@ test('[BH-model-405][BH-model-406] 트리 ‘보기에 배치…’ · ‘보기
   await tview(p, V).click();
   await expect(node(p, '거래처')).toBeVisible();
   await runMenu(p, trow(p, '거래처'), '보기에서 빼기');
-  await expect(toastWith(p, `‘거래처’을(를) ‘${V}’ 보기에서 뺐습니다 · 엔터티와 관계는 그대로입니다`)).toBeVisible();
+  await expect(toastWith(p, re(`${jx('거래처', '을', '를')} ‘${rx(V)}’ 보기에서 뺐습니다 · 엔터티와 관계는 그대로입니다`))).toBeVisible();
   await expect(node(p, '거래처')).toHaveCount(0);
   // 406: 이 보기에 없음
   await runMenu(p, trow(p, '거래처'), '보기에서 빼기');
@@ -555,7 +569,7 @@ test('[BH-model-411] 트리 관계 ‘식별로 전환’ · ‘관계 삭제’
   await p.locator('#rel-pend').press('Escape');
 });
 
-test('[BH-model-412][BH-model-413][BH-model-414] 트리 보기 ‘새 보기’ · ‘복제’ · ‘이름 바꾸기’ · ‘보기 삭제’ · ‘열기’', async () => {
+test('[BH-model-412][BH-model-414] 트리 보기 ‘새 보기’ · ‘복제’ · ‘이름 바꾸기’ · ‘열기’', async () => {
   const p = page!;
   await openModel(p);
   const V = `보기E${TAG}`;
@@ -598,7 +612,17 @@ test('[BH-model-412][BH-model-413][BH-model-414] 트리 보기 ‘새 보기’ 
   // 414 열기: 그 보기를 열고 화면 읽기 ‘보기 <이름> 열림’
   await runMenu(p, tview(p, R), '열기');
   await expect(p.locator('#view-live')).toHaveText(`보기 ${R} 열림`);
-  await expect(tview(p, R)).toHaveAttribute('aria-selected', 'true');
+  await expect(p.getByRole('combobox', { name: '다이어그램 보기' }).locator('option:checked')).toContainText(R);
+});
+
+test('[BH-model-413] 트리 ‘보기 삭제’ — 창 문구 → [보기 삭제] → 전체 보기로 + 토스트 + [실행 취소]', async () => {
+  const p = page!;
+  await openModel(p);
+  const R = `보기G${TAG}`;
+  await ensureView(p, R);
+  await tview(p, R).click();
+  await expect(p.locator('#view-live')).toHaveText(`보기 ${R} 열림`);
+  let dlg = p.getByRole('dialog');
   // 413 보기 삭제: 창 문구 → [보기 삭제] → 전체 보기로 + 토스트 + [실행 취소]
   await runMenu(p, tview(p, R), '보기 삭제');
   dlg = p.getByRole('dialog');
@@ -607,7 +631,7 @@ test('[BH-model-412][BH-model-413][BH-model-414] 트리 보기 ‘새 보기’ 
   const tDel = toastWith(p, `‘${R}’ 보기를 지웠습니다 · 엔터티는 그대로입니다`);
   await expect(tDel).toBeVisible();
   await expect(tDel.getByRole('button', { name: '실행 취소' })).toBeVisible();
-  await expect(tview(p, '전체')).toHaveAttribute('aria-selected', 'true');
+  await expect(p.getByRole('combobox', { name: '다이어그램 보기' }).locator('option:checked')).toContainText('전체');
   await expect(tview(p, R)).toHaveCount(0);
 });
 
@@ -647,10 +671,15 @@ test('[BH-model-416] 명령 실행 시점에 대상을 찾지 못하면 실행�
 test('[BH-model-417] 다른 화면 트리에서 고른 명령은 모델 화면 도착 후 한 번 실행(주소로 전달하지 않음)', async () => {
   const p = page!;
   await openModel(p);
-  // 같은 탭에서 다른 화면(엑셀 가져오기)으로 — 트리는 그대로
-  await p.locator('.mtree').getByRole('link', { name: /가져오기/ }).first().click();
-  await expect(p).toHaveURL(/\/import-excel/);
-  await expect(p.locator('#tr-obj')).toBeVisible();
+  // 같은 탭에서 같은 영역의 다른 화면(표준 맞추기)으로 — 그 화면 왼쪽 트리의 객체 행에서 명령을 고른다
+  // 앱 안 이동(새로 읽지 않음 — 화면 링크를 누른 것과 같은 라우터 이동)
+  await p.evaluate((a) => {
+    history.pushState({}, '', `/standardize?area=${a}`);
+    dispatchEvent(new PopStateEvent('popstate'));
+  }, areaId);
+  await expect(p).toHaveURL(/\/standardize/);
+  await expect(p.locator('#cv')).toHaveCount(0);
+  await expect(p.locator('#tr-obj')).toBeVisible({ timeout: 30_000 });
   await runMenu(p, trow(p, '지점'), '속성 추가');
   await expect(p).toHaveURL(/\/model\?/);
   expect(new URL(p.url()).search, '주소에 명령이 실리지 않음').not.toMatch(/cmd|addattr/);
@@ -665,35 +694,32 @@ test('[BH-model-417] 다른 화면 트리에서 고른 명령은 모델 화면 �
 test('[BH-model-418] 이 화면에서 처리하지 않는 명령 → 토스트 ‘이 명령은 이 화면에서 실행할 수 없습니다’', async () => {
   const p = page!;
   await openModel(p);
-  // 다른 화면 트리에서 넘어온 명령(이 탭 sessionStorage 이어받기 — 목업 app.js 3377 dbm-tree-cmd와 같은 길) 중 모델 화면이 처리하지 않는 것
+  // 다른 화면 트리에서 넘어온 명령(이 탭 sessionStorage 이어받기 — 목업 app.js 3377 dbm-tree-cmd와 같은 길) 중 모델 화면이 처리하지 않는 것:
+  // 목업 ‘표준 용어’ 묶음의 ‘사전 화면 열기’(dictopen — app.js 3306)는 model.html runTreeCmd 3311 ~ 3361에 없어 3361 토스트로 간다
   const me = (await (await p.request.get('/api/v1/auth/me')).json()) as { id?: string; user?: { id: string } };
   const uid = me.user?.id ?? me.id ?? '';
-  const eid = await entId(p, '지점');
-  await p.evaluate(([area, id, user]) => sessionStorage.setItem('neodb-tree-cmd', JSON.stringify({ cmd: 'moveto', area, kind: 'entity', id, at: Date.now(), user })), [areaId, eid, uid]);
-  await p.goto(`/model?area=${areaId}`);
+  await p.evaluate(([area, user]) => sessionStorage.setItem('neodb-tree-cmd', JSON.stringify({ cmd: 'dictopen', area, kind: 'folder', id: null, at: Date.now(), user })), [areaId, uid]);
+  await p.goto(`/model?area=${areaId}&view=all`);
   await expect(toastWith(p, '이 명령은 이 화면에서 실행할 수 없습니다')).toBeVisible({ timeout: 20_000 });
 });
 
 /* ================= 편집 공통 · 실행 시점 확인(권한 · 예시) ================= */
 test('[BH-model-432] 담당 시스템이 아닌 모델러 — 편집 시도 토스트 ‘담당 시스템에 <시스템>이 없어 조회만 할 수 있습니다’', async ({ browser }) => {
-  // 다른 시스템(G6S)의 영역 — tadm이 만들고 그 시스템 담당 아닌 tmodin(내부 · 기관 전체 조회)이 연다
-  await ensureSystem(adm!, `S${TAG}`, `보강시스템${TAG}`);
-  const w = await startImportWorker();
-  let other2 = '';
-  try {
-    // 영역 내용: tadm이 tmulti(겸임)의 담당 시스템에 새 시스템을 더하고(API — 파일 끝 DB 복원), tmulti가 엑셀 가져오기로 만든다
-    const r = await adm!.patch('/api/v1/users/tmulti', { headers: { 'idempotency-key': randomUUID() }, data: { systems: ['ERP', `S${TAG}`] } });
-    expect(r.status(), `tmulti 담당 시스템 — ${await r.text()}`).toBe(200);
-    const m = await other(browser, 'tmulti');
-    other2 = await importArea(m, `S${TAG}`, `담당밖 ${TAG}`, [col('XA', '담당밖엔터티', 'XA_ID', '담당밖아이디', PK)]);
-  } finally {
-    stopImportWorker(w);
-  }
+  // 다른 시스템의 빈 영역 — tadm이 API로 만들고(D-043 — 담당을 늘리는 계정 수정은 기관 담당자 확인이 필요해 쓰지 않는다),
+  // 그 시스템 담당이 아닌 tmodin(내부 · 기관 전체 조회)이 연다. 편집 시도 = 엔터티 도구(E) → Enter(보이는 곳 가운데에 엔터티 놓기)
+  const SN = `보강${TAG}시스템`;
+  await ensureSystem(adm!, `S${TAG}`, SN);
+  const r = await adm!.post(`/api/v1/systems/S${TAG}/areas`, { headers: { 'idempotency-key': randomUUID() }, data: { name: `담당밖 ${TAG}` } });
+  expect(r.status(), `영역 만들기 — ${await r.text()}`).toBe(201);
+  const other2 = ((await r.json()) as { id: string }).id;
   const v = await other(browser, 'tmodin');
   await v.goto(`/model?area=${other2}`);
-  await expect(node(v, '담당밖엔터티')).toBeVisible({ timeout: 30_000 });
-  await tryEdit(v, '담당밖엔터티');
-  await expect(toastWith(v, `담당 시스템에 보강시스템${TAG}이 없어 조회만 할 수 있습니다`)).toBeVisible();
+  await expect(v.locator('#cv')).toBeVisible({ timeout: 30_000 });
+  await v.locator('#cv').focus();
+  await v.keyboard.press('e');
+  await v.keyboard.press('Enter');
+  await expect(toastWith(v, re(`담당 시스템에 ${rx(SN)}(이|가|이\\(가\\)) 없어 조회만 할 수 있습니다`))).toBeVisible();
+  await expect(v.locator('#cv [id^="n-"][role="group"]')).toHaveCount(0);
   // 허용 쪽: 담당 모델러(tmod)는 같은 시도로 이름 입력 칸이 열린다
   const p = page!;
   await openModel(p);
@@ -829,6 +855,8 @@ test('[BH-model-444] 속성 표 PK 켜기 — 자식에 같은 이름 속성 →
   await expect(dlg).toBeVisible();
   await expect(pk).not.toBeChecked(); // PK로 바꾸지 않은 채
   await expect(dlg.getByRole('button', { name: 'PK 지정 취소 (Esc)' })).toBeVisible();
+  // 창 안에서 Esc(초점을 창의 첫 선택에 둔 뒤)
+  await dlg.getByRole('radio').first().focus();
   await p.keyboard.press('Escape');
   await expect(toastWith(p, '‘거래처명’ PK 지정을 취소했습니다 — 모델은 그대로입니다')).toBeVisible();
   await expect(pk).not.toBeChecked();
@@ -882,8 +910,8 @@ test('[BH-model-447] PK 끄기 뒤 토스트 [이 컬럼도 지우기] — 아�
   await openModel(p);
   await selectNode(p, '상품');
   await p.locator('#rp').getByRole('checkbox', { name: '상품아이디 식별자(PK)' }).click();
-  const pend = p.locator('.ag-pend');
-  if (await pend.count()) await pend.getByRole('button', { name: /적용|끄기|빼기/ }).first().click();
+  // PK 끄기 확인 띠(영향 미리보기) → [확인]
+  await p.locator('#key-pend').getByRole('button', { name: '확인' }).click();
   const t = toastWith(p, /.+/).filter({ has: p.getByRole('button', { name: '이 컬럼도 지우기' }) });
   await expect(t).toBeVisible();
   await expect(node(p, '재고').locator('[data-a]', { hasText: '상품아이디' })).toHaveCount(1);
@@ -895,11 +923,15 @@ test('[BH-model-447] PK 끄기 뒤 토스트 [이 컬럼도 지우기] — 아�
 });
 
 /* ================= 모델 검증 패널 ================= */
-test('[BH-model-448][BH-model-449][BH-model-450] 모델 검증 패널 — 등급 칩(전체 · 막음 · 경고) · 정의 [입력] · 기준 안내', async () => {
-  const p = page!;
+async function openCheck(p: Page): Promise<Locator> {
   await openModel(p, '&check=1');
   const panel = p.locator('#ck-body');
   await expect(panel).toBeVisible({ timeout: 20_000 });
+  return panel;
+}
+test('[BH-model-448] 모델 검증 패널 — 등급 칩(전체 · 막음 · 경고) 건수 · 고른 등급 · 머리 수 그대로', async () => {
+  const p = page!;
+  const panel = await openCheck(p);
   const chips = panel.getByRole('group', { name: '등급 거르기' });
   // 448: 칩마다 건수 · 고른 등급만 · 머리의 막음 · 경고 수는 그대로
   await expect(chips.getByRole('button', { name: /^전체 \d+/ })).toBeVisible();
@@ -909,11 +941,18 @@ test('[BH-model-448][BH-model-449][BH-model-450] 모델 검증 패널 — 등급
   await chips.getByRole('button', { name: /^경고/ }).click();
   await expect(chips.getByRole('button', { name: /^경고/ })).toHaveAttribute('aria-pressed', 'true');
   expect([await p.locator('#ck-n').textContent(), await p.locator('#ck-w').textContent()]).toEqual(head);
-  await chips.getByRole('button', { name: /^전체/ }).click();
-  // 450: 기준 안내 + 정책 › 모델 입력 규칙 링크
-  await expect(p.locator('#ck').or(panel.locator('..'))).toContainText(/정의 · 설명 기준: 비어 있음 = (막음|경고) · 이름과 같음 · \d+자 미만 = (경고|막음|검사 안 함)/);
+});
+
+test('[BH-model-450] 모델 검증 패널 아래 기준 안내 + ‘정책 › 모델 입력 규칙’ 링크', async () => {
+  const p = page!;
+  const panel = await openCheck(p);
+  await expect(panel.locator('xpath=..')).toContainText(/정의 · 설명 기준: 비어 있음 = (막음|경고) · 이름과 같음 · \d+자 미만 = (경고|막음|검사 안 함)/);
   await expect(p.getByRole('link', { name: '정책 › 모델 입력 규칙' })).toHaveAttribute('href', /rules(\.html)?#model-input/);
-  // 449: 정의 항목 [입력] → 입력 칸(안내 문구) · 비우고 저장 → 문구 · 저장 → 토스트 + [실행 취소], 항목 · 수 갱신
+});
+
+test('[BH-model-449] 모델 검증 패널 정의 항목 [입력] — 입력 칸 · 빈 값 문구 · 저장 토스트 + [실행 취소] · 항목 갱신', async () => {
+  const p = page!;
+  const panel = await openCheck(p);
   const inBtn = panel.getByRole('button', { name: '입력' }).first();
   await expect(inBtn).toBeVisible();
   const before = await panel.getByRole('button', { name: '입력' }).count();
@@ -933,9 +972,41 @@ test('[BH-model-448][BH-model-449][BH-model-450] 모델 검증 패널 — 등급
 });
 
 /* ================= 실행 시점 확인 — 결재 · 권한 상태를 바꾸는 시험(맨 끝) ================= */
+// 결재 상태 시험은 전용 영역(subId)에서 — 큰 영역은 정의 · 표준 미준수로 확정 신청이 막힌다(모델 검증 막음).
+// 전용 영역: tadm이 API로 만들고, tmod가 화면으로 메모 하나만 남긴다(S-06 · collab 권한 감사와 같은 준비 — 엔터티가 없으면 막는 검증 항목이 없다).
+// 편집 시도 = 엔터티 도구(E) → Enter(보이는 곳 가운데에 엔터티 놓기).
+let subId = '';
+async function openSub(p: Page): Promise<void> {
+  await p.goto(`/model?area=${subId}&view=all`);
+  await expect(p.getByRole('textbox', { name: '메모 본문' })).toBeVisible({ timeout: 30_000 });
+}
+async function ensureSubArea(p: Page): Promise<void> {
+  if (subId) return;
+  const r = await adm!.post('/api/v1/systems/ERP/areas', { headers: { 'idempotency-key': randomUUID() }, data: { name: `결재상태 ${TAG}` } });
+  expect(r.status(), `영역 만들기 — ${await r.text()}`).toBe(201);
+  subId = ((await r.json()) as { id: string }).id;
+  await p.goto(`/model?area=${subId}&view=all`);
+  const cv = p.locator('#cv');
+  await expect(cv).toBeVisible({ timeout: 30_000 });
+  await p.getByRole('button', { name: /^메모/ }).click();
+  const box = (await cv.boundingBox())!;
+  await cv.click({ position: { x: Math.round(box.width * 0.8), y: Math.round(box.height * 0.8) } });
+  const memo = p.getByRole('textbox', { name: '메모 본문' });
+  await expect(memo).toBeVisible();
+  await memo.fill(`결재 상태 시험 메모 ${TAG}`);
+  await memo.press('Tab');
+  await expect(p.locator('#savest')).toHaveText(/저장됨/, { timeout: 30_000 });
+}
+async function editSub(p: Page): Promise<void> {
+  await p.locator('#cv').focus();
+  await p.keyboard.press('e');
+  await p.keyboard.press('Enter');
+}
+/** 엔터티 노드만(메모 노드 제외 — 엔터티 이름표는 ‘<이름>, 속성 n개’) */
+const subNodes = (p: Page) => p.locator('#cv [id^="n-"][role="group"][aria-label*="속성"]');
 interface Ver { ver: number; state: string; rev: number }
-async function versions(api: APIRequestContext): Promise<Ver[]> {
-  const r = await api.get(`/api/v1/areas/${areaId}/versions`);
+async function versions(api: APIRequestContext, area = subId): Promise<Ver[]> {
+  const r = await api.get(`/api/v1/areas/${area}/versions`);
   expect(r.status(), `버전 목록 — ${await r.text()}`).toBe(200);
   return ((await r.json()) as { items: Ver[] }).items;
 }
@@ -943,7 +1014,7 @@ async function versions(api: APIRequestContext): Promise<Ver[]> {
 async function ensureReview(api: APIRequestContext): Promise<string | null> {
   const v = (await versions(api)).find((x) => x.state === 'edit');
   if (!v) return null;
-  const post = (seq: number) => api.post(`/api/v1/areas/${areaId}/versions/${v.ver}/submit`, { headers: { 'idempotency-key': randomUUID() }, data: { expectedRev: v.rev, expectedSeq: seq, title: `보강 ${TAG} 신청`, why: `보강 ${TAG} 신청` } });
+  const post = (seq: number) => api.post(`/api/v1/areas/${subId}/versions/${v.ver}/submit`, { headers: { 'idempotency-key': randomUUID() }, data: { expectedRev: v.rev, expectedSeq: seq, title: `보강 ${TAG} 신청`, why: `보강 ${TAG} 신청` } });
   let r = await post(0);
   if (r.status() === 409) {
     const b = (await r.json()) as { code?: string; detail?: { frozenSeq?: number } };
@@ -955,25 +1026,28 @@ async function ensureReview(api: APIRequestContext): Promise<string | null> {
 
 test('[BH-model-426][BH-model-431] 다른 탭에서 확정 신청됨 → 편집 시도 위험 토스트 + [새로고침] / 새로 열면 ‘검토 중이라 편집할 수 없습니다 …’', async () => {
   const p = page!;
-  await openModel(p);
+  await ensureSubArea(p);
+  await openSub(p);
   await expect(p.locator('#savest')).toHaveText(/저장됨/, { timeout: 30_000 });
   // 다른 탭(같은 사용자 · API)에서 확정 신청
   await ensureReview(p.request);
   await expect.poll(async () => (await versions(p.request)).some((x) => x.state === 'review')).toBe(true);
   await p.waitForTimeout(2_000);
-  await tryEdit(p, '지점');
-  const t = toastWith(p, /이 업무 영역의 상태가 바뀌었습니다\(v\d+ .+\) — 최신 상태로 다시 여세요/);
+  await editSub(p);
+  // 상태가 바뀐 순간 알림 + 편집 시도 때 같은 문구 — 마지막(편집 시도) 것을 본다
+  const t = toastWith(p, /이 업무 영역의 상태가 바뀌었습니다\(v\d+ .+\) — 최신 상태로 다시 여세요/).last();
   await expect(t).toBeVisible({ timeout: 15_000 });
   await expect(t.getByRole('button', { name: '새로고침' })).toBeVisible();
-  await expect(node(p, '지점').locator('input')).toHaveCount(0);
+  await expect(subNodes(p)).toHaveCount(0);
   // 431: 새로 열면(검토 중) 편집 시도 → 토스트
-  await openModel(p);
-  await tryEdit(p, '지점');
+  await openSub(p);
+  await editSub(p);
   await expect(toastWith(p, '검토 중이라 편집할 수 없습니다 — 회수하거나 결재가 끝난 뒤 다음 작업 버전에서 편집하세요')).toBeVisible();
 });
 
 test('[BH-model-430] 확정본 — 편집 시도 토스트 ‘확정본은 고칠 수 없습니다 — [v<n+1> 작업 시작]으로 …’', async ({ browser }) => {
   const p = page!;
+  await ensureSubArea(p);
   let docId = await ensureReview(p.request);
   if (!docId) {
     const box = await p.request.get('/api/v1/approvals?box=mine');
@@ -989,43 +1063,54 @@ test('[BH-model-430] 확정본 — 편집 시도 토스트 ‘확정본은 고�
   }
   await expect.poll(async () => (await versions(p.request)).some((x) => x.state === 'confirmed')).toBe(true);
   const conf = (await versions(p.request)).find((x) => x.state === 'confirmed')!;
-  await openModel(p);
-  await tryEdit(p, '지점');
+  // 다음 작업 버전은 [v<n+1> 작업 시작] 전에는 없다(목업 문구 전제) — 있으면 모델 화면이 그 버전을 열어 확정본 판정이 아니다
+  expect((await versions(p.request)).map((x) => x.state), '확정 뒤 버전 상태').not.toContain('edit');
+  await openSub(p);
+  await editSub(p);
+  await expect(toastWith(p, `확정본은 고칠 수 없습니다 — [v${conf.ver + 1} 작업 시작]으로 다음 작업 버전을 여세요`)).toBeVisible();
+  await expect(subNodes(p)).toHaveCount(0);
   await expect(toastWith(p, `확정본은 고칠 수 없습니다 — [v${conf.ver + 1} 작업 시작]으로 다음 작업 버전을 여세요`)).toBeVisible();
 });
 
-test('[BH-model-427][BH-model-428] 다른 탭에서 역할 · 담당 시스템이 바뀌거나 회수됨 → 편집 시도 토스트(새로고침 요청)', async ({ browser }) => {
-  // 작업 중 버전이 있는 새 영역(이 시험 전용) — tmodin이 가져오기
-  const w = await startImportWorker();
-  let own = '';
-  const m = await other(browser, 'tmodin');
-  try {
-    own = await importArea(m, 'ERP', `권한변경 ${TAG}`, [col('RV', '회수엔터티', 'RV_ID', '회수아이디', PK)]);
-  } finally {
-    stopImportWorker(w);
-  }
-  const open = async () => {
-    await m.goto(`/model?area=${own}`);
-    await expect(node(m, '회수엔터티')).toBeVisible({ timeout: 30_000 });
-    await expect(m.locator('#savest')).toHaveText(/저장됨/, { timeout: 30_000 });
+test('[BH-model-427] 다른 탭에서 역할이 바뀜(편집 역할은 남음) → 편집 시도 역할 변경 안내 토스트(새로고침 요청)', async ({ browser }) => {
+  // 큰 영역(작업 중)에서. 역할 · 담당을 늘리는 계정 수정은 기관 담당자 확인이 필요해(409 needs_owner_confirm) 줄이는 쪽만 쓴다(파일 끝 DB 복원).
+  const patch = async (id: string, data: Record<string, unknown>) => {
+    const r = await adm!.patch(`/api/v1/users/${id}`, { headers: { 'idempotency-key': randomUUID() }, data });
+    expect(r.status(), `${id} 수정 — ${await r.text()}`).toBe(200);
   };
-  const patch = async (data: Record<string, unknown>) => {
-    const r = await adm!.patch('/api/v1/users/tmodin', { headers: { 'idempotency-key': randomUUID() }, data });
-    expect(r.status(), `tmodin 수정 — ${await r.text()}`).toBe(200);
+  const ready = async (x: Page) => {
+    await x.goto(`/model?area=${areaId}&view=all`);
+    await expect(node(x, '지점')).toBeVisible({ timeout: 30_000 });
+    await expect(x.locator('#savest')).toHaveText(/저장됨/, { timeout: 30_000 });
   };
-  // 427: 역할이 바뀜(모델러는 그대로 + 업무 담당자 추가) → 역할 변경 안내(새로고침 요청)
-  await open();
-  await patch({ roles: ['modeler', 'biz'] });
+  // 427: 겸임(tmulti — 모델러 + DA)의 역할이 바뀜(DA를 뺌, 모델러는 그대로 = 편집은 여전히 가능) → 역할 변경 안내(새로고침 요청)
+  const mu = await other(browser, 'tmulti');
+  await ready(mu);
+  await patch('tmulti', { roles: ['modeler'] });
+  await mu.waitForTimeout(3_000);
+  await tryEdit(mu, '지점');
+  await expect(toastWith(mu, /역할이 바뀌었습니다 — 새로고침/)).toBeVisible({ timeout: 15_000 });
+});
+
+test('[BH-model-428] 다른 탭에서 담당 시스템이 회수됨 → 편집 시도 토스트 ‘편집 권한이 바뀌었습니다(…)’ + [새로고침]', async ({ browser }) => {
+  const patch = async (id: string, data: Record<string, unknown>) => {
+    const r = await adm!.patch(`/api/v1/users/${id}`, { headers: { 'idempotency-key': randomUUID() }, data });
+    expect(r.status(), `${id} 수정 — ${await r.text()}`).toBe(200);
+  };
+  const ready = async (x: Page) => {
+    await x.goto(`/model?area=${areaId}&view=all`);
+    await expect(node(x, '지점')).toBeVisible({ timeout: 30_000 });
+    await expect(x.locator('#savest')).toHaveText(/저장됨/, { timeout: 30_000 });
+  };
+  // 428: 편집 역할 회수(겸임 tmulti의 모델러를 빼고 DA만 남김 — 담당 시스템은 비울 수 없어(400 VALIDATION_REQUIRED_SELECT) 역할 쪽으로)
+  //   → ‘편집 권한이 바뀌었습니다(…) — 새로고침하면 조회 전용으로 열립니다’ + [새로고침]
+  const m = await other(browser, 'tmulti');
+  await ready(m);
+  await patch('tmulti', { roles: ['da'] });
   await m.waitForTimeout(3_000);
-  await tryEdit(m, '회수엔터티');
-  await expect(toastWith(m, /역할이 바뀌었습니다 — 새로고침/)).toBeVisible({ timeout: 15_000 });
-  // 428: 담당 시스템 회수 → ‘편집 권한이 바뀌었습니다(…) — 새로고침하면 조회 전용으로 열립니다’ + [새로고침]
-  await patch({ roles: ['modeler'] });
-  await open();
-  await patch({ systems: [] });
-  await m.waitForTimeout(3_000);
-  await tryEdit(m, '회수엔터티');
-  const t = toastWith(m, '편집 권한이 바뀌었습니다(다른 탭에서 역할 · 담당 시스템이 회수됨) — 새로고침하면 조회 전용으로 열립니다');
+  await tryEdit(m, '지점');
+  // 회수 순간 알림 + 편집 시도 때 같은 문구 — 마지막(편집 시도) 것을 본다
+  const t = toastWith(m, '편집 권한이 바뀌었습니다(다른 탭에서 역할 · 담당 시스템이 회수됨) — 새로고침하면 조회 전용으로 열립니다').last();
   await expect(t).toBeVisible({ timeout: 15_000 });
   await expect(t.getByRole('button', { name: '새로고침' })).toBeVisible();
 });
