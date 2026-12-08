@@ -4,6 +4,7 @@
  */
 import type { Area, System } from '@neodb/api-client';
 import type { SessionState } from '../model/collabPort';
+import type { ModelCheckItems } from './modelCheckPort';
 import type { ConfirmPanelName, ModelConfirmHost, ModelSaveState } from './types';
 
 /** 세션 저장 상태 → 신청 보류 판정 입력(목업 submitHold 2212줄) */
@@ -54,6 +55,8 @@ export interface HostInput {
   /** 문서 엔터티(참조 사본 포함 — 여기서 뺀다) */
   entities: ReadonlyArray<{ ref: unknown }>;
   search: string;
+  /** 지금 작업본(406w docView liveItems) — 화면 모델 검증 입력(603x) */
+  items?: ModelCheckItems | null;
   /** 속도 측정 등 예시 화면 — 저장 · 신청하지 않음 */
   demo: boolean;
   onFocus(entityId: string, attrId?: string): void;
@@ -67,6 +70,7 @@ export function confirmHostOf(i: HostInput): ModelConfirmHost {
     systemName: i.system.name,
     areaName: i.area.name,
     ver: i.area.version.ver,
+    items: i.items ?? null,
     entityCount: i.entities.filter((e) => !e.ref).length,
     save: saveStateOf(i.state),
     lock: lockReasonOf(i.state.lock, i.area.version.ver),

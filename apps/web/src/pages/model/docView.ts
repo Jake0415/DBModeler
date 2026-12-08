@@ -59,7 +59,10 @@ function readRelations(doc: Y.Doc, ents: ReadonlyMap<string, EntitySnap>): Relat
         });
       fk.sort((x, y) => (x.child < y.child ? -1 : x.child > y.child ? 1 : 0));
       const kind = r.get('kind');
+      // TP2603x-01: FK 제외 사유(602m noFk) — 화면 모델 검증(toDdlExtra → fkMiss 판정)이 쓴다
+      const noFk = r.get('noFk');
       return {
+        ...(typeof noFk === 'string' && noFk ? { noFk } : {}),
         id: str(r.get('id')), from, to, kind: (REL_KINDS as readonly unknown[]).includes(kind) ? (kind as RelKind) : 'nonid',
         name: str(r.get('name')), card: str(r.get('card')), opt: str(r.get('opt')), onDelete: str(r.get('onDelete')),
         imp: strOrNull(r.get('imp')), fk,
