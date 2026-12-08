@@ -24,11 +24,14 @@ export interface RpcServer {
   port: number;
   /** 새 요청 503(정상 종료) — 진행 중인 요청은 끝까지 */
   stopAccepting(): void;
-  /** 진행 중인 요청이 끝나기를 기다리고(ms까지) 닫는다 */
+  /** 처리기를 아직 시작하지 않은 요청(인증 · 본문 수신 단계)을 소켓을 닫아 취소하고, 이후로는 처리기를 시작하지 않는다 — 취소한 수(TP2403b-R2-01) */
+  cancelPending(): number;
+  /** 본문 수신 단계 요청을 취소하고, 진행 중인 처리기가 끝나기를 기다리고(ms까지) 닫는다 */
   close(ms: number): Promise<void>;
   /** 진행 중인 요청의 처리(경로 처리기 약속)가 모두 끝나기를 ms까지 기다린다 — 끝났으면 true(TP2403b-08) */
   drain(ms: number): Promise<boolean>;
-  /** 진행 중인 요청 수 — 응답 소켓이 아니라 처리기 완료로 센다(소켓이 먼저 닫혀도 묶음 처리가 끝날 때까지 남는다) */
+  /** 진행 중인 처리기 수 — 경로 처리기를 시작한 요청만 센다(본문 수신 단계는 세지 않는다 · TP2403b-R2-01).
+   *  응답 소켓이 아니라 처리기 완료로 센다(소켓이 먼저 닫혀도 묶음 처리가 끝날 때까지 남는다) */
   readonly inflight: number;
 }
 
@@ -58,8 +61,9 @@ function send(res: ServerResponse, r: RpcReply): void {
   res.end(text);
 }
 
-/** 본문을 상한까지 읽는다 — 넘으면 null */
-function readBody(req: IncomingMessage, max: number): Promise<Buffer | null> {
+const ABORTED = Symbol('aborted');
+/** 본문을 상한까지 읽는다 — 넘으면 null, 다 받기 전에 연결이 닫히면 ABORTED(종료 취소 · 상대가 끊음) */
+function readBody(req: IncomingMessage, max: number): Promise<Buffer | null | typeof ABORTED> {
   return new Promise((resolve, reject) => {
     const declared = Number(req.headers['content-length'] ?? NaN);
     if (Number.isFinite(declared) && declared > max) { req.resume(); resolve(null); return; }
@@ -67,7 +71,8 @@ function readBody(req: IncomingMessage, max: number): Promise<Buffer | null> {
     let n = 0, over = false;
     req.on('data', (c: Buffer) => { if (over) return; n += c.length; if (n > max) { over = true; chunks.length = 0; return; } chunks.push(c); });
     req.on('end', () => resolve(over ? null : Buffer.concat(chunks)));
-    req.on('error', reject);
+    req.on('error', (e) => (req.complete ? reject(e) : resolve(ABORTED)));
+    req.on('close', () => { if (!req.complete) resolve(ABORTED); });
   });
 }
 
@@ -75,6 +80,9 @@ export async function startRpc(o: { host: string; port: number; secretFile: stri
   const log = o.log ?? ((m: string) => console.info(m));
   let accepting = true;
   let inflight = 0;
+  // 처리기를 아직 시작하지 않은 요청(인증 · 본문 수신 단계) — 종료 때 소켓을 닫아 취소한다(TP2403b-R2-01)
+  const pending = new Set<IncomingMessage>();
+  let cancelled = false;
   const idle: (() => void)[] = [];
   const finished = (): void => { inflight--; if (inflight === 0) for (const f of idle.splice(0)) f(); };
   const drain = async (ms: number): Promise<boolean> => {
@@ -91,7 +99,8 @@ export async function startRpc(o: { host: string; port: number; secretFile: stri
   };
   let warnedNoSecret = false;
   const server: Server = createServer((req, res) => {
-    inflight++;
+    pending.add(req); // 취소 뒤에 온 요청은 accepting = false라 본문을 읽기 전에 503으로 끝난다
+    let started = false;
     void (async () => {
       try {
         if (req.method !== 'POST') { req.resume(); send(res, { status: COLLAB_RPC_HTTP.methodNotAllowed }); return; }
@@ -106,28 +115,45 @@ export async function startRpc(o: { host: string; port: number; secretFile: stri
         if (!route || !params) { req.resume(); send(res, { status: COLLAB_RPC_HTTP.notFound, body: { code: 'not_found' } }); return; }
         if (!accepting) { req.resume(); send(res, { status: COLLAB_RPC_HTTP.unavailable, body: { code: 'unavailable', message: 'collab 종료 중' } }); return; }
         const raw = await readBody(req, route.maxBytes);
+        if (raw === ABORTED) return; // 본문을 다 받기 전에 닫혔다(종료 취소 · 상대가 끊음) — 처리기를 시작하지 않는다
         if (raw === null) { send(res, { status: COLLAB_RPC_HTTP.payloadTooLarge, body: { code: 'too_large' } }); return; }
         let body: unknown;
         try { body = JSON.parse(raw.toString('utf8')); } catch { send(res, { status: COLLAB_RPC_HTTP.badRequest, body: { code: 'bad_request', message: 'JSON이 아닙니다' } }); return; }
         const rid = req.headers[COLLAB_RPC_REQUEST_ID_HEADER.toLowerCase()];
+        // 종료 취소 확인과 처리기 수로 옮기기는 같은 동기 구간 — 그 사이에 cancelPending이 끼지 않는다
+        if (cancelled) { req.socket.destroy(); return; }
+        pending.delete(req);
+        started = true;
+        inflight++;
         send(res, await route.handle({ params, body, requestId: typeof rid === 'string' ? rid.slice(0, 200) : null }));
       } catch (e) {
         log(`[collab] 내부 RPC 처리 실패 — ${(e as Error).message}`);
         if (!res.headersSent) send(res, { status: COLLAB_RPC_HTTP.internal, body: { code: 'unavailable', message: '내부 오류' } });
       } finally {
-        finished(); // 처리기(묶음 커밋 · 되돌림 · 메모리 반영)가 끝난 뒤에만 — 소켓이 닫혀도 여기까지는 남는다
+        pending.delete(req);
+        if (started) finished(); // 처리기(묶음 커밋 · 되돌림 · 메모리 반영)가 끝난 뒤에만 — 소켓이 닫혀도 여기까지는 남는다
       }
     })();
   });
   await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(o.port, o.host, () => { server.off('error', reject); resolve(); }); });
   const port = (server.address() as AddressInfo).port;
+  function cancelPending(): number {
+    accepting = false;
+    cancelled = true;
+    const n = pending.size;
+    for (const r of pending) r.socket.destroy(); // 처리기 시작 전 — 적용된 것이 없어 api 쪽 결과 불명 복구로 안전하다
+    pending.clear();
+    return n;
+  }
   return {
     port,
     get inflight() { return inflight; },
     stopAccepting() { accepting = false; },
+    cancelPending,
     drain,
     async close(ms) {
       accepting = false;
+      cancelPending();
       await drain(ms);
       await new Promise<void>((r) => { server.close(() => r()); server.closeAllConnections?.(); });
     },

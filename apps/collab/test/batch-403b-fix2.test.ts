@@ -78,6 +78,7 @@ describe('TP2403b-08 — 종료 정리 전에 처리기 끝 확인', () => {
     const handled = new Promise<void>((r) => { finish = r; }).then(() => { inflight = 0; });
     const rpc = {
       get inflight() { return inflight; },
+      cancelPending: () => 0,
       drain: async (ms: number) => Promise.race([handled.then(() => true), sleep(ms).then(() => inflight === 0)]),
     };
     let aborted = false, back = false;
@@ -94,7 +95,7 @@ describe('TP2403b-08 — 종료 정리 전에 처리기 끝 확인', () => {
   });
 
   it('[TP2403b-08] 기한 안에 끝나면 취소하지 않는다', async () => {
-    const rpc = { inflight: 0, drain: async () => true };
+    const rpc = { inflight: 0, drain: async () => true, cancelPending: () => 0 };
     let aborted = false;
     await stopBatches(rpc, () => { aborted = true; }, 10, () => undefined, 20);
     expect(aborted).toBe(false);
