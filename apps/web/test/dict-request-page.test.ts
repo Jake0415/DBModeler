@@ -364,6 +364,24 @@ describe('초안(MD-18)', () => {
   });
 });
 
+describe('머리 체크 — 그린 행 최대 500(목업 297 · 326 ~ 330줄 CAP)', () => {
+  it('[BH-dictionary-062][BH-dictionary-064] 고를 수 있는 결과 510건 — 머리 체크는 앞 500행만, [필터에 맞는 전체 510건 고르기]가 나머지까지 · 풀면 모두 풀림', async () => {
+    const s = server();
+    s.d.items = Array.from({ length: 510 }, (_, i) => searchItem({ id: `W-${String(i).padStart(4, '0')}`, kind: 'word', src: 'org', name: `대량${String(i).padStart(4, '0')}`, abbr: `BK${i}`, ver: 1 }));
+    renderApp('/dictionary', s.responder);
+    const all = await screen.findByRole('checkbox', { name: '보이는 기관 항목 모두 선택' });
+    await waitFor(() => expect((all as HTMLInputElement).disabled).toBe(false));
+    fireEvent.click(all);
+    await waitFor(() => expect($('#bulk-n')!.textContent).toBe('500건 선택'));
+    expect((all as HTMLInputElement).checked).toBe(true);
+    const more = await screen.findByRole('button', { name: '필터에 맞는 전체 510건 고르기' });
+    fireEvent.click(more);
+    await waitFor(() => expect($('#bulk-n')!.textContent).toBe('510건 선택'));
+    fireEvent.click(all);
+    await waitFor(() => expect($('#bulk-n')).toBeNull());
+  });
+});
+
 describe('신청 제출(approvalsCreate — 목업 686 ~ 710줄)', () => {
   async function ready(opts = {}) {
     const s = await openPanel('tmod', '/dictionary', opts);

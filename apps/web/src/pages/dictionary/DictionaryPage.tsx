@@ -67,6 +67,8 @@ function reqOf(search: string, nonce: number): PanelOpen | null {
   if (r && REQ_PARAM[r]) return { kind: REQ_PARAM[r], nonce };
   return p.get('basket') === '1' ? { kind: 'term', nonce, first: true } : null;
 }
+/** 머리 체크가 고르는 행 수(목업 CAP — 그린 앞 500행) */
+const HEAD_CAP = 500;
 /** 자동 보관 초안 이름의 시각 — 목업 nowStr(YYYY-MM-DD HH:mm) */
 const stamp = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 const selOf = (it: { kind: DictKind; id: string }) => `${it.kind}/${it.id}`;
@@ -315,7 +317,8 @@ export function DictionaryPage() {
     return (pages ?? []).flatMap((p) => p.items).filter((it) => (seen.has(selOf(it)) ? false : (seen.add(selOf(it)), true)));
   }, [pages]);
   // 훅은 조기 return 앞에 — 그린 기관 행을 모두 골랐는가(전체 고르기 건수 질의를 켤 때만)
-  const allPickedEarly = rows.some(pickable) && rows.filter(pickable).every((it) => picked.has(selOf(it)));
+  const capRows = useMemo(() => rows.slice(0, HEAD_CAP), [rows]);
+  const allPickedEarly = capRows.some(pickable) && capRows.filter(pickable).every((it) => picked.has(selOf(it)));
   // [필터에 맞는 전체 n건 고르기](목업 drawBulk 330줄 · BH-dictionary-064) — 그린 행을 모두 골랐는데 필터에 맞는 기관 항목이 더 있을 때
   const orgCount = useQuery<number, ListError>({
     queryKey: ['dict', 'org-count', condParams(cond)],
@@ -451,7 +454,7 @@ export function DictionaryPage() {
     }
     document.getElementById('b-req')?.focus();
   };
-  const drawnPickable = rows.filter(pickable).map(selOf);
+  const drawnPickable = capRows.filter(pickable).map(selOf);
   const allPicked = drawnPickable.length > 0 && drawnPickable.every((k) => picked.has(k));
 
   const somePicked = drawnPickable.some((k) => picked.has(k));
@@ -465,13 +468,33 @@ export function DictionaryPage() {
       else n.delete(selOf(it));
       return n;
     });
-  const pickAll = (on: boolean) =>
+  /**
+   * 머리 체크(목업 L-10 · CAP 500 — 297 · 326 ~ 328줄): 앞 500행 중 고를 수 있는 것만 고른다 — 한 쪽이 200건이라 500행이 될 때까지 다음 쪽을 이어 받는다.
+   * 풀 때는 받은 행 전부 + 이 필터에서 [전체 고르기]로 고른 것까지 푼다.
+   */
+  const pickAll = async (on: boolean) => {
+    let L = rows;
+    if (on) {
+      let more = list.hasNextPage;
+      while (L.length < HEAD_CAP && more) {
+        const r = await list.fetchNextPage();
+        if (r.isError || !r.data) break;
+        const seen = new Set<string>();
+        L = r.data.pages.flatMap((p) => p.items).filter((it) => (seen.has(selOf(it)) ? false : (seen.add(selOf(it)), true)));
+        more = !!r.hasNextPage;
+      }
+    }
+    const sig = JSON.stringify(condParams(cond));
     setPicked((x) => {
       const n = new Map(x);
-      for (const it of rows.filter(pickable)) if (on) n.set(selOf(it), it);
-      else n.delete(selOf(it));
+      if (on) for (const it of L.slice(0, HEAD_CAP).filter(pickable)) n.set(selOf(it), it);
+      else {
+        for (const it of L) n.delete(selOf(it));
+        if (fullPick && fullPick.sig === sig) for (const k of fullPick.keys) n.delete(k);
+      }
       return n;
     });
+  };
   const allOrg = orgCount.data ?? 0;
   // 지금 필터에 맞는 선택만 센다 — 그린 행 중 고른 것 + 이 필터에서 [전체 고르기]로 고른 것(다른 필터에서 고른 항목은 빼고, R1-04)
   const condSig = JSON.stringify(condParams(cond));
@@ -961,7 +984,7 @@ export function DictionaryPage() {
                         }}
                         checked={allPicked}
                         disabled={!drawnPickable.length}
-                        onChange={(e) => pickAll(e.target.checked)}
+                        onChange={(e) => void pickAll(e.target.checked)}
                       />
                     </th>
                   ) : null}
