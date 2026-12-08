@@ -109,7 +109,7 @@ describe('표 보기 열기 · 닫기(PN-31G)', () => {
     b.focus();
     fireEvent.click(b);
     await waitFor(() => expect($('#grid')).toBeTruthy());
-    expect(document.activeElement).toBe($('#g-find'));
+    await waitFor(() => expect(document.activeElement).toBe($('#g-find')));
     expect(document.body.classList.contains('gridmode')).toBe(true);
     expect($('#b-grid')!.getAttribute('aria-pressed')).toBe('true');
     expect($('#vw [data-v="erd"]')!.getAttribute('aria-pressed')).toBe('false');

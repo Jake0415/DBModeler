@@ -8,6 +8,7 @@
 import { useState } from 'react';
 import type { System } from '@neodb/api-client';
 import { useApi } from '../../../context';
+import { identityEpochNow } from '../../../session/sessionIdentity';
 import { Icon } from '../../../shell/icons';
 import { useToast } from '../../../shell/Toast';
 import { FormDialog } from '../../system/FormDialog';
@@ -40,7 +41,7 @@ const focusFirst = (prefix: string, list: Errs) => {
 };
 const bad = (list: Errs, f: string) => (list.some(([k]) => k === f) ? true : undefined);
 
-export function SystemRegDialog({ systems, onClose, onDone, onSession }: { systems: readonly System[]; onClose: () => void; onDone: (s: System) => void; onSession: (r: { status: number; error: { code: string; message: string } }) => void }) {
+export function SystemRegDialog({ systems, onClose, onDone, onSession }: { systems: readonly System[]; onClose: () => void; onDone: (s: System, startEpoch: number) => void; onSession: (r: { status: number; error: { code: string; message: string } }) => void }) {
   const api = useApi();
   const toast = useToast();
   const [f, setF] = useState<RegForm>({ name: '', code: '', description: '', dbms: 'Oracle', dbmsVersion: '', schema: '', ok: false });
@@ -59,10 +60,11 @@ export function SystemRegDialog({ systems, onClose, onDone, onSession }: { syste
     if (list.length) return show(list);
     setBusy(true);
     const body = { code: f.code.trim(), name: f.name.trim(), description: f.description.trim(), dbms: f.dbms as System['dbms'], dbmsVersion: f.dbmsVersion.trim(), schema: f.schema.trim() };
+    const ep = identityEpochNow(); // 시작한 계정(TP2407f-R4-01)
     const r = await api.call('catalogCreateSystem', { body, headers: { 'Idempotency-Key': idem.key(JSON.stringify(body)) } });
     setBusy(false); idem.settle(r);
     if (r.ok) {
-      onDone(r.data);
+      onDone(r.data, ep);
       toast(regDoneText(r.data.name), 'success');
       return;
     }
@@ -146,7 +148,7 @@ export function SystemRegDialog({ systems, onClose, onDone, onSession }: { syste
   );
 }
 
-export function SystemInfoDialog({ system, systems, onClose, onSaved, onSession }: { system: System; systems: readonly System[]; onClose: () => void; onSaved: (s: System) => void; onSession: (r: { status: number; error: { code: string; message: string } }) => void }) {
+export function SystemInfoDialog({ system, systems, onClose, onSaved, onSession }: { system: System; systems: readonly System[]; onClose: () => void; onSaved: (s: System, startEpoch: number) => void; onSession: (r: { status: number; error: { code: string; message: string } }) => void }) {
   const api = useApi();
   const toast = useToast();
   const [f, setF] = useState({ name: system.name, description: system.description, dbmsVersion: system.dbmsVersion, schema: system.schema });
@@ -168,10 +170,11 @@ export function SystemInfoDialog({ system, systems, onClose, onSaved, onSession 
       return;
     }
     setBusy(true);
+    const ep = identityEpochNow(); // 시작한 계정(TP2407f-R4-01)
     const r = await api.call('catalogUpdateSystem', { path: { code: system.code }, body: patch, headers: { 'If-Match': String(system.rev) } });
     setBusy(false);
     if (r.ok) {
-      onSaved(r.data);
+      onSaved(r.data, ep);
       toast(T.infoSaved, 'success');
       return;
     }

@@ -615,7 +615,7 @@ describe('반영', () => {
     await waitFor(() => expect($<HTMLButtonElement>('#xi-next')!.disabled).toBe(false));
     next();
     await waitFor(() => expect(location()).toMatch(/^\/login\?/));
-    expect(location()).toContain('expired=1');
+    await waitFor(() => expect(location()).toContain('expired=1'));
   });
 });
 
@@ -716,5 +716,177 @@ describe('권한 — 숨김 · 흐리게 + 이유 · 보임(canUser)', () => {
       cleanup();
       vi.unstubAllGlobals();
     }
+  });
+});
+
+describe('조회 범위 밖 주소(app.js 990 공통 판정 — T-P2-407f)', () => {
+  const NEED = '이 시스템 조회 범위 — 외주 · 감리는 담당 시스템만';
+  const scope403 = { status: 403, body: { code: 'FORBIDDEN_SCOPE', message: '열지 않았습니다. 조회 범위 밖입니다. 담당자에게 요청하세요' } } as const;
+  const go = (path: string, k: 'system' | 'getArea') => {
+    const cat = fakeCatalog(meOf('tmod'), [sys({ code: 'ERP', name: '통합ERP' })], AREAS);
+    cat.queue[k] = [scope403];
+    renderApp(path, cat.responder);
+  };
+  const query = () => new URLSearchParams(location()!.split('?')[1] ?? '');
+  it('[T-P2-407f D1][R-11] ?system=<범위 밖> → 403 화면 · need ‘이 시스템 조회 범위 — 외주 · 감리는 담당 시스템만’ · what ‘이 시스템’(존재 숨김)', async () => {
+    go('/import-excel?system=SCM', 'system');
+    await waitFor(() => expect(location()).toMatch(/^\/error\?code=403/));
+    expect(query().get('need')).toBe(NEED);
+    expect(query().get('what')).toBe('이 시스템');
+  });
+  it('[T-P2-407f D3][R-11] ?area=<범위 밖 영역> → 403 화면(같은 need · what)', async () => {
+    go('/import-excel?area=scm_buy', 'getArea');
+    await waitFor(() => expect(location()).toMatch(/^\/error\?code=403/));
+    expect(query().get('need')).toBe(NEED);
+    expect(query().get('what')).toBe('이 시스템');
+  });
+  it('[T-P2-407f D3] ?area=<범위 안 영역>(시스템 없이) → 그 영역의 시스템으로 열고 영역을 고른 채', async () => {
+    const cat = fakeCatalog(meOf('tmod'), [sys({ code: 'RQMS', name: '요구사항관리' }), sys({ code: 'ERP', name: '통합ERP' })], AREAS);
+    renderApp('/import-excel?area=e_hr', cat.responder);
+    const crumb = await findEl<HTMLAnchorElement>('#xi-crumb');
+    await waitFor(() => expect(crumb.textContent).toBe('통합ERP'));
+  });
+  it('[TP2407f-01][T-P2-407f D3] ?system=RQMS&area=<ERP 영역> — 두 값 모두 조회 가능하면 영역의 시스템(통합ERP)으로 열고 그 영역을 고른 채(app.js 984)', async () => {
+    const two = [...AREAS, area({ id: 'e_pay', name: '급여' })];
+    const cat = fakeCatalog(meOf('tmod'), [sys({ code: 'RQMS', name: '요구사항관리' }), sys({ code: 'ERP', name: '통합ERP' })], two);
+    renderApp('/import-excel?system=RQMS&area=e_pay', cat.responder);
+    const crumb = await findEl<HTMLAnchorElement>('#xi-crumb');
+    await waitFor(() => expect(crumb.textContent).toBe('통합ERP'));
+    await pick(xlsx());
+    await waitFor(() => expect($<HTMLInputElement>('#xi-dst-cur')!.checked).toBe(true));
+    expect($<HTMLSelectElement>('#xi-area')!.value).toBe('e_pay');
+  });
+  it('[TP2407f-01][R-11] ?system=<범위 밖>&area=<범위 안 영역> → 시스템 범위 검사도 따로 — 403 화면', async () => {
+    const cat = fakeCatalog(meOf('tmod'), [sys({ code: 'ERP', name: '통합ERP' })], AREAS);
+    cat.queue.system = [scope403, scope403];
+    renderApp('/import-excel?system=SCM&area=e_hr', cat.responder);
+    await waitFor(() => expect(location()).toMatch(/^\/error\?code=403/));
+    expect(query().get('need')).toBe(NEED);
+  });
+  it('[TP2407f-01][R-11] ?system=<범위 밖>&area=<영역 500> — 영역 일반 오류가 시스템 범위 밖 403을 가리지 않음(403 먼저)', async () => {
+    const cat = fakeCatalog(meOf('tmod'), [sys({ code: 'ERP', name: '통합ERP' })], AREAS);
+    cat.queue.system = [scope403, scope403];
+    cat.queue.getArea = [{ status: 500, body: { code: 'SERVER_INTERNAL', message: '불러오지 못했습니다. 잠시 뒤 다시 시도하세요. 계속되면 관리자에게 문의하세요' } }];
+    renderApp('/import-excel?system=SCM&area=e_hr', cat.responder);
+    await waitFor(() => expect(location()).toMatch(/^.error.code=403/));
+    expect(query().get('need')).toBe(NEED);
+  });
+  it('[TP2407f-01] ?system=&area= — ?system= 조회가 끝나기 전에는 가져오기 화면을 열지 않음', async () => {
+    const cat = fakeCatalog(meOf('tmod'), [sys({ code: 'RQMS', name: '요구사항관리' }), sys({ code: 'ERP', name: '통합ERP' })], AREAS);
+    let release = () => {};
+    const gate = new Promise<void>((r) => (release = r));
+    renderApp('/import-excel?system=RQMS&area=e_hr', (url, init) => (new URL(url, 'http://x').pathname === '/api/v1/systems/RQMS' ? gate.then(() => cat.responder(url, init)) : cat.responder(url, init)));
+    await waitFor(() => expect(cat.sent.some((s) => s.url.includes('/api/v1/areas/e_hr'))).toBe(true));
+    await new Promise((r) => setTimeout(r, 50));
+    expect($('#xi-crumb')).toBeNull();
+    release();
+    const crumb = await findEl<HTMLAnchorElement>('#xi-crumb');
+    await waitFor(() => expect(crumb.textContent).toBe('통합ERP'));
+  });
+  it('[TP2407f-01][R-11] 캐시된 ?system=을 다시 묻는 중(isFetching) — 영역이 먼저 와도 가져오기 화면을 열지 않고, 뒤늦은 시스템 403이면 공통 403(화면은 한 번도 열리지 않음)', async () => {
+    const cat = fakeCatalog(meOf('tmod'), [sys({ code: 'RQMS', name: '요구사항관리' }), sys({ code: 'ERP', name: '통합ERP' })], AREAS);
+    let held: { p: Promise<void>; release: () => void } | null = null;
+    const view = renderApp('/import-excel?system=RQMS', (url, init) => {
+      if (held && new URL(url, 'http://x').pathname === '/api/v1/systems/RQMS') {
+        const h = held;
+        return h.p.then(() => scope403); // 다시 묻는 RQMS는 범위 밖(조회 범위가 바뀜)
+      }
+      return cat.responder(url, init);
+    });
+    const crumb = await findEl<HTMLAnchorElement>('#xi-crumb'); // RQMS를 한 번 열어 캐시에 남김
+    await waitFor(() => expect(crumb.textContent).toBe('요구사항관리'));
+    view.go('/');
+    await waitFor(() => expect(location()).toBe('/'));
+    await waitFor(() => expect($('#xi-crumb')).toBeNull());
+    let release = () => {};
+    const p = new Promise<void>((r) => (release = r));
+    held = { p, release };
+    let opened = false;
+    const mo = new MutationObserver(() => {
+      if (document.querySelector('#xi-crumb')) opened = true;
+    });
+    mo.observe(document.body, { subtree: true, childList: true });
+    view.go('/import-excel?system=RQMS&area=e_hr');
+    await waitFor(() => expect(cat.sent.some((s) => s.url.includes('/api/v1/areas/e_hr'))).toBe(true));
+    await new Promise((r) => setTimeout(r, 80)); // 영역 · 영역의 시스템(ERP)은 이미 왔다
+    expect($('#xi-crumb')).toBeNull();
+    release();
+    await waitFor(() => expect(location()).toMatch(/^.error.code=403/));
+    mo.disconnect();
+    expect(opened).toBe(false);
+    expect(query().get('need')).toBe(NEED);
+  });
+  it('[TP2407f-01] 판정을 마친 A → 조회 중인 B → A로 돌아옴 — A를 다시 묻는 동안 가져오기 화면을 열지 않음(주소가 바뀌면 판정 완료를 처음부터)', async () => {
+    const cat = fakeCatalog(meOf('tmod'), [sys({ code: 'RQMS', name: '요구사항관리' }), sys({ code: 'ERP', name: '통합ERP' })], AREAS);
+    const gates = new Map<string, Promise<void>>();
+    const releases = new Map<string, () => void>();
+    const arm = (path: string) => gates.set(path, new Promise<void>((r) => releases.set(path, r)));
+    const view = renderApp('/import-excel?system=RQMS', (url, init) => {
+      const g = gates.get(new URL(url, 'http://x').pathname);
+      return g ? g.then(() => cat.responder(url, init)) : cat.responder(url, init);
+    });
+    const crumb = await findEl<HTMLAnchorElement>('#xi-crumb'); // A 판정 · 열림
+    await waitFor(() => expect(crumb.textContent).toBe('요구사항관리'));
+    arm('/api/v1/systems/ERP');
+    view.go('/import-excel?system=ERP'); // B — 조회 중
+    await waitFor(() => expect(cat.sent.length).toBeGreaterThan(0));
+    await waitFor(() => expect($('#xi-crumb')).toBeNull());
+    arm('/api/v1/systems/RQMS');
+    let opened = false;
+    const mo = new MutationObserver(() => {
+      if (document.querySelector('#xi-crumb')) opened = true;
+    });
+    mo.observe(document.body, { subtree: true, childList: true });
+    view.go('/import-excel?system=RQMS'); // A로 돌아옴 — 캐시된 A를 다시 묻는 중
+    await new Promise((r) => setTimeout(r, 80));
+    mo.disconnect();
+    expect(opened).toBe(false);
+    expect($('#xi-crumb')).toBeNull();
+    releases.get('/api/v1/systems/RQMS')!();
+    releases.get('/api/v1/systems/ERP')!();
+    const back = await findEl<HTMLAnchorElement>('#xi-crumb');
+    await waitFor(() => expect(back.textContent).toBe('요구사항관리'));
+  });
+  it('[TP2407f-R4-02][D-056][R-11] 같은 주소에서 계정 정체가 바뀜 — 새 계정의 ?area 조회가 끝날 때까지 열지 않음(시스템 목록이 먼저 와도), 영역이 범위 밖이면 403 먼저', async () => {
+    const cat = fakeCatalog(meOf('tmod'), [sys({ code: 'ERP', name: '통합ERP' })], AREAS);
+    let held: Promise<void> | null = null;
+    let release = () => {};
+    const view = renderApp('/import-excel?area=e_hr', (url, init) => {
+      if (held && new URL(url, 'http://x').pathname === '/api/v1/areas/e_hr') return held.then(() => scope403);
+      return cat.responder(url, init);
+    });
+    await findEl<HTMLAnchorElement>('#xi-crumb'); // 앞 계정으로 판정 · 열림
+    held = new Promise<void>((r) => (release = r));
+    cat.me = { ...meOf('tmod'), id: 'other-mod' }; // 다른 탭에서 다른 계정으로 로그인 — 이 영역은 범위 밖
+    void view.queryClient.invalidateQueries({ queryKey: ['auth', 'me'] });
+    await waitFor(() => expect($('#xi-crumb')).toBeNull());
+    let opened = false;
+    const mo = new MutationObserver(() => {
+      if (document.querySelector('#xi-crumb')) opened = true;
+    });
+    mo.observe(document.body, { subtree: true, childList: true });
+    await new Promise((r) => setTimeout(r, 80)); // 시스템 목록 · 시스템은 이미 왔다 — 영역(403)은 아직
+    expect($('#xi-crumb')).toBeNull();
+    release();
+    await waitFor(() => expect(location()).toMatch(/^.error.code=403/));
+    mo.disconnect();
+    expect(opened).toBe(false);
+    expect(query().get('need')).toBe(NEED);
+  });
+  it('[TP2407f-02] ?area= 조회의 다른 오류 — 500은 실패 문구 + [다시 시도](가져오기 화면을 열지 않음) · 401은 로그인으로 · 404는 무시', async () => {
+    const mk = () => fakeCatalog(meOf('tmod'), [sys({ code: 'ERP', name: '통합ERP' })], AREAS);
+    let cat = mk();
+    cat.queue.getArea = [{ status: 500, body: { code: 'SERVER_INTERNAL', message: '불러오지 못했습니다. 잠시 뒤 다시 시도하세요. 계속되면 관리자에게 문의하세요' } }];
+    renderApp('/import-excel?area=e_hr', cat.responder);
+    expect(await screen.findByRole('button', { name: '다시 시도' })).toBeTruthy();
+    expect($('#xi-crumb')).toBeNull();
+    cleanup();
+    cat = mk();
+    cat.queue.getArea = [{ status: 401, body: { code: 'AUTH_REQUIRED', message: 'x' } }];
+    renderApp('/import-excel?area=e_hr', cat.responder);
+    await waitFor(() => expect(location()).toMatch(/^\/login/));
+    cleanup();
+    renderApp('/import-excel?area=nope', mk().responder);
+    await waitFor(() => expect($('#xi-crumb')?.textContent).toBe('통합ERP'));
   });
 });

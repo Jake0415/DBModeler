@@ -306,6 +306,12 @@ describe('화면 규칙(modelRules)', () => {
     expect(acc('tmod', { area: A({ version: { ver: 3, state: 'confirmed', baseVer: 2, rev: 1 } }) })).toMatchObject({ state: 'dim', cause: 'confirmed' });
     expect(acc('tmod', { readOnly: '서버가 조회 전용으로 열었습니다' })).toMatchObject({ state: 'dim', cause: 'port' });
   });
+  it('[BH-model-127][T-P2-407f D6] 담당 밖 띠 = 내 담당 시스템 이름(sysNames — 모르는 코드는 그대로) · 한글 아닌 끝 글자 조사 ‘가’(목업 josa)', () => {
+    const names = new Map([['ERP', '통합ERP'], ['RQMS', '요구사항관리']]);
+    const inRq = { me: { ...meOf('tmodin'), systems: ['RQMS', 'ZZZ'] }, today: '2026-12-03', system: S, area: A(), readOnly: null, lock: null, sysNames: names };
+    const d = editAccessOf(inRq);
+    expect(d.state === 'dim' && d.banner).toEqual({ text: '조회 전용 — 내 담당 시스템(요구사항관리, ZZZ)에 통합ERP가 없습니다.', href: '/mypage?req=sys&sys=ERP' });
+  });
   it('[BH-model-127][BH-model-128][BH-model-037] 담당 밖 = 띠 + 요청 링크, 역할 없음 = 띠 없음 · 머리 ‘조회 전용’ 툴팁', () => {
     const d = acc('tmodin', { system: RQ, area: A({ systemCode: 'RQMS' }) });
     expect(d.state === 'dim' && d.banner).toEqual({ text: '조회 전용 — 내 담당 시스템(ERP)에 요구사항관리가 없습니다.', href: '/mypage?req=sys&sys=RQMS' });

@@ -4,12 +4,13 @@
  * 트리 접힘: 저장된 사용자 선택이 우선, 없으면 defaultTreeMin(홈 = model.edit 없으면 접힘 · 모델 화면 = 1920보다 좁으면 접힘).
  * 토스트 자리(#toasts)는 #app 안 하나 — 화면은 useToast()로 띄운다(목업 app.js 3512줄).
  */
-import { useMemo, type ReactNode } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { Outlet, useLocation } from 'react-router';
 import { useMeData, useToday } from '../context';
 import { screenOf } from '../screens';
 import { canNow } from '../session/access';
 import { ModelTree } from './ModelTree';
+import { OpenedSystemContext } from './openedSystem';
 import { FlashFromNav, ToastProvider, Toasts } from './Toast';
 import { TopBar } from './TopBar';
 import { defaultTreeMin, useTreeMin, viewportWidth } from './treeMin';
@@ -29,18 +30,21 @@ export function Shell({ children }: { children?: ReactNode } = {}) {
     [screen, canEditModel, treeParam],
   );
   const [min, setMin] = useTreeMin(me.id, showTree, fallback);
+  const [openedSys, setOpenedSys] = useState<string | null>(null);
   const cls = ['ready', showTree ? (min ? 'treemin' : '') : 'notree'].filter(Boolean).join(' ');
   return (
     <ToastProvider>
+      <OpenedSystemContext.Provider value={setOpenedSys}>
       <div id="app" className={cls}>
         <TopBar family={screen?.family} pathname={pathname} />
-        {showTree && <ModelTree min={min} onToggle={() => setMin(!min)} pathname={pathname} />}
+        {showTree && <ModelTree min={min} onToggle={() => setMin(!min)} pathname={pathname} curSys={openedSys} />}
         <main id="content" className="page">
           {children ?? <Outlet />}
         </main>
         <Toasts />
         <FlashFromNav />
       </div>
+      </OpenedSystemContext.Provider>
     </ToastProvider>
   );
 }

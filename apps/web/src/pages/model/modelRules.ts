@@ -7,7 +7,7 @@ import type { Area, Me, ModelVersion, System } from '@neodb/api-client';
 import { ROLE_NAME, type Actor, type Role } from '@neodb/domain';
 import { PERMS, canUser } from '@neodb/rules';
 import { meToActor, rulesCtxFor } from '../../session/access';
-import { josa } from '../system/areaRules';
+import { josa, josaM } from '../system/areaRules';
 import { hhmmOf, type ConnState, type LockReason, type Participant, type SaveState } from './collabPort';
 
 /* ---------- 주소 ---------- */
@@ -50,6 +50,8 @@ const DIM_REASON: Record<Exclude<DimCause, 'port'>, string> = {
   review: '검토 중이라 편집할 수 없습니다',
   confirmed: '확정본은 고칠 수 없습니다',
 };
+/** 모델 화면 범위 밖 403의 필요한 것(model.html 292 · BH-model-002) — DDL · 산출물의 NEED_VIEW와 다르다 */
+export const NEED_MODEL = '이 시스템 조회 범위(내 담당 시스템)';
 export const OFF_TOAST = '사용 중지한 업무 영역입니다 — 조회 전용 · 다시 쓰려면 시스템 홈 보관함에서 [다시 사용]';
 
 export interface AccessInput {
@@ -60,6 +62,8 @@ export interface AccessInput {
   /** 포트가 정한 조회 전용 이유 */
   readOnly: string | null;
   lock: { reason: LockReason; ver?: number } | null;
+  /** 시스템 코드 → 이름(담당 밖 띠 ‘내 담당 시스템(통합ERP)’ — model.html 2876 sysNames). 모르는 코드는 코드 그대로 */
+  sysNames?: ReadonlyMap<string, string>;
 }
 
 /**
@@ -77,13 +81,13 @@ export function editAccessOf(i: AccessInput): EditAccess {
       const roles = i.me.roleNames.length ? i.me.roleNames.join(' · ') : '없음';
       return { ...base, state: 'hidden', head: '조회 전용', tip: `조회 전용 — ${noRoleText()} · 지금 역할: ${roles}` };
     }
-    const mine = i.me.systems.length ? i.me.systems.join(', ') : '없음';
+    const mine = i.me.systems.length ? i.me.systems.map((c) => i.sysNames?.get(c) ?? c).join(', ') : '없음';
     return {
       ...base,
       state: 'dim',
       cause: 'scope',
       reason: DIM_REASON.scope,
-      banner: { text: `조회 전용 — 내 담당 시스템(${mine})에 ${josa(i.system.name, '이/가')} 없습니다.`, href: `/mypage?req=sys&sys=${encodeURIComponent(i.system.code)}` },
+      banner: { text: `조회 전용 — 내 담당 시스템(${mine})에 ${josaM(i.system.name, '이/가')} 없습니다.`, href: `/mypage?req=sys&sys=${encodeURIComponent(i.system.code)}` },
     };
   }
   if (i.area.off) return { ...base, state: 'dim', cause: 'off', reason: DIM_REASON.off, openToast: OFF_TOAST };

@@ -107,7 +107,7 @@ describe('명명 템플릿 · 최종 승인 · 저장 바', () => {
     fireEvent.change($('#nm-fk'), { target: { value: '%(Nope)_FK' } });
     fireEvent.click(screen.getByRole('button', { name: '저장' }));
     expect(await screen.findByText(/저장하지 않았습니다 — 명명 템플릿 FK: 모르는 자리표시: %\(Nope\)/, { selector: '.toast *' })).toBeTruthy();
-    expect(document.activeElement).toBe($('#nm-fk'));
+    await waitFor(() => expect(document.activeElement).toBe($('#nm-fk')));
     expect(sentOf(f, 'PATCH', '/api/v1/systems/ERP')).toHaveLength(0);
   });
   it('[BH-settings-052][MD-40] 모델 확정 최종 승인 체크 → 저장하면 finalModel', async () => {
@@ -141,7 +141,7 @@ describe('시스템 등록 창', () => {
   const fill = (v: Record<string, string>) => Object.entries(v).forEach(([id, value]) => fireEvent.change($(`#${id}`), { target: { value } }));
   it('[BH-settings-054] 빈 값으로 열리고 이름 칸 포커스 · DBMS 고정 경고 · 확인 체크', async () => {
     await openReg();
-    expect(document.activeElement).toBe($('#sr-name'));
+    await waitFor(() => expect(document.activeElement).toBe($('#sr-name')));
     expect($<HTMLInputElement>('#sr-code').value).toBe('');
     expect($('#mo-sysreg').textContent).toContain('DBMS는 등록 뒤 바꿀 수 없습니다.');
     expect($<HTMLInputElement>('#sr-ok').checked).toBe(false);
@@ -222,7 +222,7 @@ describe('시스템 등록 창', () => {
     expect(await screen.findByText('Admin만 할 수 있습니다', { selector: '.toast *' })).toBeTruthy();
     fireEvent.keyDown($('#sr-name'), { key: 'Escape' });
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-    expect(document.activeElement).toBe($('#sys-reg'));
+    await waitFor(() => expect(document.activeElement).toBe($('#sys-reg')));
   });
 });
 
@@ -603,5 +603,43 @@ describe('수정 4 — 재리뷰 3 지적(TP2405-R3-01) · 막힌 이동은 그�
     expect($<HTMLInputElement>('#nm-pk').value).toBe(B);
     expect($('#sb-msg').textContent).not.toMatch(/저장하지 않은 변경/);
     expect(unloadBlocked()).toBe(false);
+  });
+});
+
+describe('수정 5 — 계정 정체가 바뀐 뒤 늦게 온 저장 응답(TP2407f-R4-01 · D-056)', () => {
+  it('[TP2407f-R4-01][D-056][R-11] 저장 시작 → 계정 정체 바뀜 → 저장 완료 — 이전 계정의 결과를 공유 시스템 목록에 넣지 않음, 시스템 홈에 이전 이름이 한 번도 그려지지 않음', async () => {
+    const f = fakeCatalog(meOf('tadm'), [ERP, RQMS], [area({ id: 'a1', name: '인사관리' })]);
+    let release = () => {};
+    const held = new Promise<void>((r) => (release = r));
+    let patchSent = 0;
+    const view = renderApp('/settings?sys=RQMS#sys', (url, init) => {
+      if ((init.method ?? 'GET') === 'PATCH' && new URL(url, 'http://x').pathname === '/api/v1/systems/RQMS') {
+        patchSent += 1;
+        return held.then(() => ({ status: 200, body: { ...RQMS, rev: RQMS.rev + 1, naming: { ...RQMS.naming, pk: 'PK_%(TableName)' } } }));
+      }
+      return f.responder(url, init);
+    });
+    await waitFor(() => expect($<HTMLInputElement>('#sys-ver')?.value).toBe('16 · RQMS'));
+    fireEvent.change($('#nm-pk'), { target: { value: 'PK_%(TableName)' } });
+    fireEvent.click(screen.getByRole('button', { name: '저장' }));
+    await waitFor(() => expect(patchSent).toBe(1));
+    // 다른 탭에서 다른 계정으로 로그인 — 새 계정은 ERP만 본다. 같은 경로에서 나를 다시 확인
+    f.me = { ...meOf('tadm'), id: 'other-admin', systems: ['ERP'] };
+    f.systems = [ERP];
+    void view.queryClient.invalidateQueries({ queryKey: ['auth', 'me'] });
+    await waitFor(() => expect(document.body.textContent).not.toContain('요구사항관리'));
+    let hit = false;
+    const mo = new MutationObserver(() => {
+      if ((document.body.textContent ?? '').includes('요구사항관리')) hit = true;
+    });
+    mo.observe(document.body, { subtree: true, childList: true, characterData: true });
+    release();
+    await waitFor(() => expect([...document.querySelectorAll('#sys-pick option')].map((o) => o.getAttribute('value'))).toEqual(['ERP']));
+    await new Promise((r) => setTimeout(r, 30));
+    expect(view.queryClient.getQueryData<Array<{ code: string }>>(['catalog', 'systems'])?.map((s) => s.code)).toEqual(['ERP']);
+    view.go('/system');
+    await screen.findByRole('heading', { level: 1, name: '통합ERP' });
+    mo.disconnect();
+    expect(hit).toBe(false);
   });
 });

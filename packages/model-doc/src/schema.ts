@@ -29,8 +29,19 @@ export interface DelMark { at: string; by: string; grp: string }
 
 export interface DocMeta { systemCode: string; area: string; ver: number }
 
-/** 다른 영역에서 참조한 엔터티(참조 사본)의 원본. */
-export interface EntityRef { area: string; id: string }
+/** 다른 영역에서 참조한 엔터티(참조 사본)의 원본. ver = 가져온 원본 확정본 판(T-P2-602m · F-498 — 목업 refVer, BH-model-180 · 248 · 249) — 1 이상 정수일 때만 */
+export interface EntityRef { area: string; id: string; ver?: number }
+
+/**
+ * 표준 상태(T-P2-602m · D-050) — @neodb/domain STD_STATUSES와 같은 값 · 순서(model-doc은 @neodb/*에 의존하지 않으므로 복제 — 시험이 같음을 확인).
+ * ok 표준 · ex 예외 · req 용어 신청 · comb 조합 · unreg 미등록 · na 비대상
+ */
+export const DOC_STD_STATUSES = ['ok', 'ex', 'req', 'comb', 'unreg', 'na'] as const;
+export type DocStdStatus = (typeof DOC_STD_STATUSES)[number];
+export const isDocStdStatus = (v: unknown): v is DocStdStatus => (DOC_STD_STATUSES as readonly unknown[]).includes(v);
+
+/** 직접 추가한 인덱스(F-498 — 목업 e.ix { n, c }, BH-model-293). n = 인덱스 이름 · c = 열(속성 id 목록 — 목업의 물리명 대신 안정 id) */
+export interface IndexSnap { n: string; c: string[] }
 
 export interface FkPair { child: string; parent: string }
 export interface ViewPos { entity: string; x: number; y: number }
@@ -46,7 +57,7 @@ export interface FkCand { table: string; column: string | null }
 export interface XDiff { n: string[]; d: string[] }
 
 /**
- * 선택 칸(F-417 — defaultValue · fkCand · xDiff)은 값이 있을 때만 스냅샷에 나온다 — 없던 문서 · 확정본의 정규화 문자열(해시)이 바뀌지 않게.
+ * 선택 칸(F-417 — defaultValue · fkCand · xDiff, T-P2-602m — 표준 표시 · ix · uks · xg · noFk · ref.ver)은 값이 있을 때만 스냅샷에 나온다 — 없던 문서 · 확정본의 정규화 문자열(해시)이 바뀌지 않게.
  * 선택 칸 추가라 SCHEMA_VER를 올리지 않는다(읽는 쪽은 모르는 칸을 버린다).
  */
 export interface AttrSnap {
@@ -54,11 +65,19 @@ export interface AttrSnap {
   type: string | null; len: number | null; scale: number | null;
   pk: boolean; nn: boolean; dom: string | null; desc: string; imp: string | null;
   defaultValue?: string; fkCand?: FkCand;
+  /** T-P2-602m 표준 표시(D-050): s 표준 상태 · reqDoc 연결한 용어 신청 문서 · exReason 표준 예외 사유 · term 표준 용어 id(F-008) */
+  s?: DocStdStatus; reqDoc?: string; exReason?: string; term?: string;
 }
-export interface EntitySnap { id: string; name: string; phys: string; desc: string; ref: EntityRef | null; imp: string | null; attrs: AttrSnap[]; xDiff?: XDiff }
+export interface EntitySnap {
+  id: string; name: string; phys: string; desc: string; ref: EntityRef | null; imp: string | null; attrs: AttrSnap[]; xDiff?: XDiff;
+  /** T-P2-602m: reqDoc 연결한 엔터티 용어 신청 문서 · term 엔터티 용어 id · ix 직접 추가 인덱스(F-498) · uks UK 열 묶음(속성 id 목록마다 UNIQUE 하나 — rules DdlExtra.entities.uks) */
+  reqDoc?: string; term?: string; ix?: IndexSnap[]; uks?: string[][];
+}
 export interface RelationSnap {
   id: string; from: string; to: string; kind: RelKind; name: string;
   card: string; opt: string; onDelete: string; imp: string | null; fk: FkPair[];
+  /** T-P2-602m: xg 배타 묶음 id(같은 값 = 한 묶음 — 목업 r.xg, BH-model-092 · 187 · 208 ~ 210 · 313) · noFk FK 제외 사유(rules DdlExtra.relations.noFk) */
+  xg?: string; noFk?: string;
 }
 export interface ViewSnap { id: string; name: string; imp: string | null; pos: ViewPos[] }
 export interface MemoSnap { id: string; text: string; view: string | null; x: number; y: number; imp: string | null }
@@ -75,15 +94,21 @@ export interface AttrInput {
   ord?: number; del?: DelMark;
   /** F-417 — 기본값(엑셀 기본값 열) · FK 후보. null · 빈 값이면 칸을 쓰지 않는다 */
   defaultValue?: string | null; fkCand?: FkCand | null;
+  /** T-P2-602m 표준 표시 — null · 빈 문자열이면 칸을 쓰지 않는다 */
+  s?: DocStdStatus | null; reqDoc?: string | null; exReason?: string | null; term?: string | null;
 }
 export interface EntityInput {
   id?: string; name: string; phys?: string; desc?: string; ref?: EntityRef | null; imp?: string | null; attrs?: AttrInput[]; del?: DelMark;
   /** F-417 — 엑셀 불일치. 대안이 하나도 없으면 칸을 쓰지 않는다 */
   xDiff?: XDiff | null;
+  /** T-P2-602m — null · 빈 문자열 · 빈 목록이면 칸을 쓰지 않는다 */
+  reqDoc?: string | null; term?: string | null; ix?: readonly IndexSnap[] | null; uks?: ReadonlyArray<readonly string[]> | null;
 }
 export interface RelationInput {
   id?: string; from: string; to: string; kind: RelKind; name?: string;
   card?: string; opt?: string; onDelete?: string; imp?: string | null; fk?: FkPair[]; del?: DelMark;
+  /** T-P2-602m — null · 빈 문자열이면 칸을 쓰지 않는다 */
+  xg?: string | null; noFk?: string | null;
 }
 export interface ViewInput { id?: string; name: string; imp?: string | null; pos?: ViewPos[]; del?: DelMark }
 export interface MemoInput { id?: string; text: string; view?: string | null; x?: number; y?: number; imp?: string | null; del?: DelMark }

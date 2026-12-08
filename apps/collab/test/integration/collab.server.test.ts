@@ -5,7 +5,7 @@ import http from 'node:http';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import * as Y from 'yjs';
 import {
-  addEntity, addRelation, checkStructure, deleteEntity, docName, entitiesMap, relationsMap, toSnapshot, type DelMark,
+  addEntity, addRelation, checkStructure, deleteEntity, docName, entitiesMap, relationsMap, setAttrStd, setRelationMarks, toDdlExtra, toSnapshot, type DelMark,
 } from '@neodb/model-doc';
 import { PW, startApi } from '../../../api/test/integration/api.js';
 import { startCollab, type CollabServer } from '../../src/server.js';
@@ -145,6 +145,47 @@ describe('쓰기 판정(권한 영향 ③) · 검증 거부', () => {
     expect(relationsMap(c.doc).has('r-bad')).toBe(false);
     expect(relationsMap(c.doc).has('r-nofk')).toBe(true);
     expect((entitiesMap(c.doc).get('e-ref') as Y.Map<unknown>).get('name')).toBe('참조');
+  });
+
+  it('[D-050][F-498] T-P2-602m — 표준 표시 · 빈 계약 칸이 든 편집은 받아 저장하고(DB 갱신 재생 = 같은 스냅샷), 다른 연결도 같은 값을 받는다 · 형식이 틀린 칸만 거부', async () => {
+    const area = await w.newArea('HR', '표준 표시');
+    const name = docName(area, 1);
+    const a = (await connect('mod', name)).client;
+    addEntity(a.doc, {
+      id: 'e-1', name: '고객', reqDoc: 'REQ-1', term: 't-cust',
+      attrs: [{ id: 'a-1', name: '고객번호', pk: true, s: 'ex', exReason: '레거시 열', term: 't-no' }, { id: 'a-1b', name: '고객명' }],
+      ix: [{ n: 'TB_CUST_IX90', c: ['a-1b'] }], uks: [['a-1b']],
+    });
+    addEntity(a.doc, { id: 'e-2', name: '주문', attrs: [{ id: 'a-2', name: '고객번호' }] });
+    addRelation(a.doc, { id: 'r-1', from: 'e-1', to: 'e-2', kind: 'nonid', noFk: '이력 보관' });
+    addEntity(a.doc, { id: 'e-ref', name: '참조', ref: { area: 'a-x', id: 'e-x', ver: 2 } });
+    setAttrStd(a.doc, 'e-1', 'a-1b', { s: 'req', reqDoc: 'REQ-2' });
+    setRelationMarks(a.doc, 'r-1', { xg: 'x1' });
+    await waitFor(() => a.acked >= 7, 5000, '새 칸 쓰기 6건 저장'); // 첫 동기화 ACK 1 + 쓰기 6
+    expect(a.of('reject')).toEqual([]);
+    const snap = toSnapshot(a.doc);
+    expect(toDdlExtra(snap)).toEqual({
+      attrs: { 'a-1': { s: 'ex', exReason: '레거시 열', term: 't-no' }, 'a-1b': { s: 'req', reqDoc: 'REQ-2' } },
+      entities: { 'e-1': { reqDoc: 'REQ-1', term: 't-cust', uks: [['a-1b']] } },
+      relations: { 'r-1': { noFk: '이력 보관' } },
+    });
+    // 저장: DB의 마지막 체크포인트 + 그 뒤 갱신 행을 재생해도 같은 스냅샷(새 칸을 버리지 않음 — 적재와 같은 규칙)
+    const [cp] = await w.sql<{ seq: string; state: Buffer }>(`select seq, state from model.ydoc_checkpoints where area_id = $1 and ver = 1 order by seq desc limit 1`, [area]);
+    const ups = await w.sql<{ update: Buffer }>(`select update from model.ydoc_updates where area_id = $1 and ver = 1 and seq > $2 order by seq`, [area, cp ? Number(cp.seq) : -1]);
+    const replay = new Y.Doc();
+    if (cp) Y.applyUpdate(replay, new Uint8Array(cp.state));
+    for (const u of ups) Y.applyUpdate(replay, new Uint8Array(u.update));
+    expect(toSnapshot(replay)).toEqual(snap);
+    // 다른 연결
+    const b = (await connect('mod2', name)).client;
+    await waitFor(() => entitiesMap(b.doc).has('e-ref'), 5000, '다른 연결 동기화');
+    expect(toSnapshot(b.doc)).toEqual(snap);
+    // 형식이 틀린 칸은 format 거부(저장 · 방송 없음)
+    const before = await rows(area);
+    ((entitiesMap(b.doc).get('e-1') as Y.Map<unknown>).get('attrs') as Y.Map<Y.Map<unknown>>).get('a-1')!.set('s', 'bogus');
+    await waitFor(() => b.of('reject').length >= 1, 5000, '형식 거부');
+    expect(b.of('reject')[0]).toMatchObject({ reason: 'format', issues: [{ code: 'format', path: 'entities.e-1.attrs.a-1.s' }] });
+    expect(await rows(area)).toBe(before);
   });
 
   it('[RP-R02][ARCH-13.1] 보정 트랜잭션 — 지움(관계를 모름) ‖ 관계 이음이 합쳐진 손상을 서버가 같은 grp로 제자리 지움, user_id null 행 · 두 연결 알림', async () => {

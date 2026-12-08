@@ -202,8 +202,13 @@ async function reclaimOn(d: TableDefDeps, c: pg.PoolClient): Promise<number> {
 /** 회수만(작업 연결 하나) */
 export const reclaimStale = (d: TableDefDeps): Promise<number> => withJobConnection(d, (_db, c) => reclaimOn(d, c));
 
-/** 한 행 만들기 — done이면 파일 키, 실패면 failed(파일 지움) */
-export async function buildOne(d: TableDefDeps, row: typeof X.$inferSelect): Promise<'done' | 'failed'> {
+/**
+ * 한 행 만들기 — done이면 파일 키, 실패면 failed(파일 지움).
+ * broken = 작업 연결의 장애(withJobConnection) — XLSX를 쓰는 동안 임대를 잃었으면 해시 · 이름 바꾸기 전에 멈추고 .part를 지운다(F-477).
+ * 끊긴 연결로는 행을 갱신할 수 없으므로 행은 running으로 남고, 세션 잠금이 풀린 뒤 다른 worker가 회수한다.
+ */
+export async function buildOne(d: TableDefDeps, row: typeof X.$inferSelect, broken: () => Error | null = () => null): Promise<'done' | 'failed'> {
+  const alive = () => { const err = broken(); if (err) throw err; };
   const key = `exports/${row.id}.xlsx`;
   const file = keyPath(d.filesDir, key);
   const tmp = `${file}.part`;
@@ -224,7 +229,9 @@ export async function buildOne(d: TableDefDeps, row: typeof X.$inferSelect): Pro
     await fs.mkdir(path.dirname(file), { recursive: true });
     const title = `테이블 정의서 · ${sys?.name ?? row.systemCode} · v${row.ver} ${row.basisKind === 'review' ? `제출 사본 · 결재 ${row.docId ?? ''} — 검토용` : '확정본'} · 스냅숏 sha256:${row.snapshotHash}`;
     await writeTableDefXlsx(tmp, { title, sheets });
+    alive();
     const [hash, st] = await Promise.all([sha256File(tmp), fs.stat(tmp)]);
+    alive();
     await fs.rename(tmp, file);
     const done = await d.db.update(X).set({ status: 'done', fileKey: key, fileSha256: hash, bytes: st.size }).where(and(eq(X.id, row.id), eq(X.status, 'running'))).returning({ id: X.id });
     if (!done.length) throw new Error('작업 행이 running이 아닙니다');
@@ -249,7 +256,7 @@ export async function runTableDefQueue(d: TableDefDeps, o: { signal?: AbortSigna
       const row = await claimOn(c, db);
       if (!row) break;
       // buildOne은 실패를 failed로 바꿔 돌려준다. 그래도 예외가 나면 withJobConnection이 연결을 버려 잠금이 함께 풀린다
-      if ((await buildOne(jd, row)) === 'done') done++; else failed++;
+      if ((await buildOne(jd, row, broken)) === 'done') done++; else failed++;
       const err = broken();
       // 연결이 끊겼으면 잠금 해제를 보내지 않는다 — 연결을 버리면 세션 잠금이 풀리고, 남은 running 행은 다른 worker가 회수한다
       if (err) throw err;

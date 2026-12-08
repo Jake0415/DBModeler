@@ -117,7 +117,7 @@ describe('바구니 · 폼(PN-12 · MD-13)', () => {
     type('wd-name', '제출');
     fireEvent.click($('#add-word')!);
     await waitFor(() => expect($('#wd-abbr')!.getAttribute('aria-invalid')).toBe('true'));
-    expect(document.activeElement).toBe($('#wd-abbr'));
+    await waitFor(() => expect(document.activeElement).toBe($('#wd-abbr')));
     expect(qRows()).toHaveLength(0);
   });
   it('[ST-R05][ST-R06][BH-dictionary-121][BH-dictionary-124] 용어 — 분류어로 도메인 추천, 영문약어명 직접(D-036 포트 대기 안내)', async () => {
@@ -369,7 +369,7 @@ describe('신청 제출(approvalsCreate — 목업 686 ~ 710줄)', () => {
     s.r.queue.push({ status: 400, body: { code: 'VALIDATION_REQUIRED_INPUT', message: '신청하지 않았습니다. 사유가 없습니다. 사유를 1 ~ 1,000자로 입력하세요', field: 'why' } });
     fireEvent.click($('#rq-go')!);
     await waitFor(() => expect($('#rq-why-err')?.textContent).toBe('신청하지 않았습니다. 사유가 없습니다. 사유를 1 ~ 1,000자로 입력하세요'));
-    expect(document.activeElement).toBe($('#rq-why'));
+    await waitFor(() => expect(document.activeElement).toBe($('#rq-why')));
   });
   it('[PN-12][BH-dictionary-198] 403 — ‘사전 신청 권한이 없습니다 — 모델러 · DA만 올릴 수 있습니다’', async () => {
     const s = await ready();

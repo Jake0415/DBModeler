@@ -389,7 +389,7 @@ describe('처리 — 승인 · 자기 승인 · 반려 · 회수', () => {
     await waitFor(() => expect($('#btn-apr')?.textContent).toBe('승인'));
     fireEvent.click($('#btn-apr')!);
     await waitFor(() => expect($('#apr-sum')?.textContent).toContain('승인하면 다음 단계 ‘최종 승인’(기관 담당자)로 넘어갑니다.'));
-    expect(document.activeElement?.tagName).toBe('H3');
+    await waitFor(() => expect(document.activeElement?.tagName).toBe('H3'));
     fireEvent.change($('#apr-note')!, { target: { value: '좋습니다' } });
     fireEvent.click(within($('#mo-apr')!).getByRole('button', { name: '승인' }));
     await waitFor(() => expect(sentOf(f, 'POST', '/api/v1/approvals/REQ-2026-0016/approve').length).toBe(1));
@@ -453,7 +453,7 @@ describe('처리 — 승인 · 자기 승인 · 반려 · 회수', () => {
     expect($('#mo-reject')?.textContent).toContain('반려 의견을 입력해야 합니다');
     fireEvent.click(within($('#mo-reject')!).getByRole('button', { name: '취소' }));
     await waitFor(() => expect($('#mo-reject')).toBeNull());
-    expect(document.activeElement).toBe(rb);
+    await waitFor(() => expect(document.activeElement).toBe(rb));
     fireEvent.click(rb);
     fireEvent.change($('#rej-why')!, { target: { value: '약어 확인 필요' } });
     fireEvent.click(within($('#mo-reject')!).getByRole('button', { name: '반려' }));

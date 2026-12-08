@@ -2,9 +2,17 @@
 // 갱신 · 항목 변경 · (있으면) 체크포인트를 한 트랜잭션으로 넣는다 — 커밋 뒤에만 저장 ACK.
 import type { Pool } from 'pg';
 import { sql } from 'drizzle-orm';
-import { appendYdocUpdates, latestCheckpoint, schema, updatesAfter, type Db, type DbTx, type YdocCheckpoint, type YdocUpdate } from '@neodb/db';
-import type { ModelCheckpointKind } from '@neodb/domain';
+import { appendYdocUpdates, insertAudit, latestCheckpoint, schema, updatesAfter, type Db, type DbTx, type YdocCheckpoint, type YdocUpdate } from '@neodb/db';
+import { MODEL_VERSION_STATE_CHANNEL, encodeModelVersionStateNotice, type ModelCheckpointKind } from '@neodb/domain';
 import type { DocTarget } from './access.js';
+
+/** 버전 행 + 고정 칸(0009) */
+export interface VersionRow {
+  systemCode: string; state: DocTarget['state'];
+  frozenSeq: number | null; frozenHash: string | null; frozenAt: Date | null; frozenBy: string | null; freezeKey: string | null; freezeExpiresAt: Date | null;
+}
+/** 만료 정리 후보 */
+export interface ExpiredFreeze { areaId: string; ver: number; key: string; seq: number; by: string; systemCode: string }
 
 /** 한 갱신 행 — keys = 그 갱신이 바꾼 항목의 안정 id(item_changes) */
 export interface UpdateRow { seq: number; userId: string | null; batchId: string | null; update: Uint8Array; keys: readonly string[] }
@@ -33,6 +41,70 @@ export class Store {
     );
     const row = r.rows[0] as { system_code: string; state: DocTarget['state'] } | undefined;
     return row ? { systemCode: row.system_code, state: row.state } : null;
+  }
+
+  /** 버전 행 + 고정 칸(T-P2-602c — 알림을 받으면 · 고정 요청 · 적재 때 다시 읽는다). 없거나 지운 영역이면 null */
+  async readVersion(areaId: string, ver: number): Promise<VersionRow | null> {
+    const r = await this.pool.query(
+      `select a.system_code, v.state, v.frozen_seq, v.frozen_hash, v.frozen_at, v.frozen_by, v.freeze_key, v.freeze_expires_at
+         from catalog.areas a join model.model_versions v on v.area_id = a.id where a.id = $1 and v.ver = $2 and a.deleted_at is null`,
+      [areaId, ver],
+    );
+    const x = r.rows[0] as Record<string, unknown> | undefined;
+    if (!x) return null;
+    return {
+      systemCode: x.system_code as string, state: x.state as DocTarget['state'],
+      frozenSeq: x.frozen_seq === null ? null : Number(x.frozen_seq), frozenHash: x.frozen_hash as string | null,
+      frozenAt: x.frozen_at as Date | null, frozenBy: x.frozen_by as string | null, freezeKey: x.freeze_key as string | null,
+      freezeExpiresAt: x.freeze_expires_at as Date | null,
+    };
+  }
+
+  /**
+   * 새 작업 버전의 시작 본문(T-P2-602c 할 일 6) — 그 버전이 edit이고 base_ver(없으면 직전 확정 버전)가 확정이면 그 스냅샷 본문. 아니면 null(첫 버전 · 이전 판).
+   */
+  async baseSnapshot(areaId: string, ver: number): Promise<Record<string, unknown> | null> {
+    const r = await this.pool.query(
+      `select s.body from model.model_versions v
+         join model.model_versions b on b.area_id = v.area_id and b.state = 'confirmed'
+          and b.ver = coalesce(v.base_ver, (select max(p.ver) from model.model_versions p where p.area_id = v.area_id and p.ver < v.ver and p.state = 'confirmed'))
+         join model.snapshots s on s.id = b.snapshot_id
+        where v.area_id = $1 and v.ver = $2 and v.state = 'edit'`,
+      [areaId, ver],
+    );
+    return (r.rows[0]?.body as Record<string, unknown> | undefined) ?? null;
+  }
+
+  /** 만료된 고정(state edit · freeze_expires_at < now()) — 정리 후보 */
+  async expiredFreezes(): Promise<ExpiredFreeze[]> {
+    const r = await this.pool.query(
+      `select v.area_id, v.ver, v.freeze_key, v.frozen_seq, v.frozen_by, a.system_code from model.model_versions v join catalog.areas a on a.id = v.area_id
+        where v.state = 'edit' and v.freeze_expires_at < now() order by v.area_id, v.ver`,
+    );
+    return r.rows.map((x: Record<string, unknown>) => ({
+      areaId: x.area_id as string, ver: Number(x.ver), key: x.freeze_key as string, seq: Number(x.frozen_seq), by: x.frozen_by as string, systemCode: x.system_code as string,
+    }));
+  }
+
+  /**
+   * 만료 고정 해제(D-040 ③) — 같은 freeze_key이고 아직 만료 · edit일 때만 고정 칸을 비우는 조건부 UPDATE + 감사 ‘고정 만료 해제’ + NOTIFY expired를 한 트랜잭션으로.
+   * 여러 collab이 동시에 돌아도 행 잠금 뒤 조건을 다시 보므로 한 번만 바뀐다 — 바꿨으면 참.
+   */
+  async releaseExpired(f: ExpiredFreeze): Promise<boolean> {
+    return this.db.transaction(async (tx) => {
+      const r = await tx.execute(sql`update model.model_versions set frozen_seq = null, frozen_hash = null, frozen_at = null, frozen_by = null,
+          freeze_key = null, freeze_expires_at = null, rev = rev + 1, updated_at = now()
+        where area_id = ${f.areaId}::uuid and ver = ${f.ver} and state = 'edit' and freeze_key = ${f.key} and freeze_expires_at < now()
+        returning ver`);
+      if (r.rows.length === 0) return false;
+      await insertAudit(tx, {
+        act: '고정 만료 해제', kind: 'work', result: 'ok', actor: null, sysCode: f.systemCode, target: `${f.areaId}:${f.ver}`,
+        why: '확정 신청 고정이 만료될 때까지 커밋되지 않음(D-040 ③)', before: { frozenSeq: f.seq, frozenBy: f.by, freezeKey: f.key }, after: null,
+      });
+      const payload = encodeModelVersionStateNotice({ areaId: f.areaId, ver: f.ver, event: 'expired', state: 'edit', seq: f.seq, hash: null, docId: null, at: new Date().toISOString() });
+      await tx.execute(sql`select pg_notify(${MODEL_VERSION_STATE_CHANNEL}, ${payload})`);
+      return true;
+    });
   }
 
   /** 서버 묶음이 커밋됐는가(TP2403b-01 — 커밋 결과 불명 확인) — 그 묶음의 change_batches 행이 있으면 참 */

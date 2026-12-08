@@ -1,5 +1,5 @@
 // 문서(업무 영역 · 버전) 하나의 쓰기 주인(§13.1) — 쓰기 게이트 · 작업용 사본 검증 · 보정 트랜잭션 · 내구 저장 · 저장 ACK · 체크포인트.
-// 스파이크 T-P1-14(spikes/collab-pin/src/collab.ts)의 결론을 제품 구조로 옮겼다 — 그대로 복사하지 않고 고정 · 탐침 · RPC(T-P2-602 몫)는 뺐다.
+// 스파이크 T-P1-14(spikes/collab-pin/src/collab.ts)의 결론을 제품 구조로 옮겼다 — 그대로 복사하지 않고 탐침은 뺐다. 고정(pin/unpin)은 T-P2-602c.
 //
 //  · 쓰기 구간(결론 1 · 11): 쓰기 메시지마다 beforeSync에서 구간에 들어가 afterHandleMessage에서 놓는다. 구간 안에서는 await · I/O가 없다.
 //  · 통째 반영(결론 3): 사전 검사(incomplete) → 작업용 사본에 적용(보류가 남으면 거부) → 쓰기 검증(구조 · 참조 무결성)을 실제 문서에 적용하기 **전에**.
@@ -10,14 +10,16 @@ import type { Connection, Document } from '@hocuspocus/server';
 import * as Y from 'yjs';
 import type { Actor, ModelCheckpointKind } from '@neodb/domain';
 import {
-  SCHEMA_VER, createDoc, entitiesMap, isLive, isSupportedSchemaVer, itemKeysOfTransaction, newIssuesSince, relationsMap, structureBaseline,
-  type DelMark, type DocState, type Issue, type RejectReason, type ServerNotice, type StructureBaseline,
+  SCHEMA_VER, createDoc, entitiesMap, fromSnapshot, isLive, isSupportedSchemaVer, itemKeysOfTransaction, newIssuesSince, relationsMap, structureBaseline, toSnapshot,
+  type DelMark, type DenyReason, type DocState, type Issue, type RejectReason, type ServerNotice, type Snapshot, type StructureBaseline,
 } from '@neodb/model-doc';
+import { snapshotHash } from '@neodb/rules';
 import { canEdit } from './access.js';
 import type { CollabConfig } from './config.js';
 import { hasPending, incomplete } from './complete.js';
 import { RateGate } from './rate.js';
 import { WriteSection, type SectionStats } from './section.js';
+import { asContent } from './send-gate.js';
 import type { Store, UpdateRow } from './store.js';
 
 /** 연결 문맥 — onAuthenticate가 정하고, 회수 · 역할 변경 알림이 actor를 고친다 */
@@ -35,6 +37,8 @@ export interface Ctx {
   state: DocState;
   /** 등록 전 재판정을 통과한 문서 인스턴스(수정 3 TP2403R2-01) — 등록 · 메시지 처리 때 같은 인스턴스인지 본다. 재판정 전에는 없음 */
   doc?: Document;
+  /** 이 연결이 열람 확인을 받은 review 회차(DocCtl.reviewEpoch) — 다르면 메시지 처리 전에 다시 판정(TP2602c-R1-01 · 02) */
+  reviewOk?: number;
 }
 export type Conn = Connection<Ctx>;
 
@@ -54,12 +58,24 @@ type Entry = UpdateEntry | AckEntry | CheckpointEntry;
  */
 export interface Hold { conn: Conn | null; accepted: boolean; changed: boolean; entry: UpdateEntry | null; kept: boolean; fix: string[] }
 
-/** 문서 상태의 문 — 403은 state ≠ edit이면 모두 조회 전용. 고정(pin) · review 결재선 연결 끊기는 T-P2-602(F-093)가 채운다 */
+/**
+ * 고정 정보(T-P2-602c · D-040 ①) — source memory = collab이 고정하고 API가 아직 DB 칸을 쓰지 않음(짧은 구간 · 메모리 만료로 스스로 풂),
+ * db = model_versions 고정 칸이 근거(만료 정리 · NOTIFY로 풀림)
+ */
+export interface FreezeInfo { key: string; seq: number; at: string; hash: string; by: string; source: 'memory' | 'db' }
+export type PinOutcome = { ok: true; seq: number; at: string; hash: string } | { ok: false; reason: 'frozen_other_key' | 'not_edit' };
+export type UnpinOutcome = { ok: true; seq: number; at: string } | { ok: false; reason: 'not_frozen' | 'key_mismatch' };
+
+/**
+ * 문서 상태의 문 — state ≠ edit이면 모두 조회 전용. 고정(pin) 중에는 편집 권한이 있어도 쓰기를 frozen으로 거부(T-P2-602c).
+ * review 결재선 아닌 연결 끊기는 freeze/service.ts(NOTIFY 반응)가 한다.
+ */
 export interface VersionGate {
   readonly state: DocState;
+  readonly frozen: FreezeInfo | null;
   setState(state: DocState): Promise<void>;
-  pin(): never;
-  unpin(): never;
+  pin(key: string, by: string): Promise<PinOutcome>;
+  unpin(key: string): Promise<UnpinOutcome>;
 }
 
 export interface DocStats {
@@ -76,6 +92,8 @@ export interface DocStats {
 }
 
 const notice = (n: ServerNotice): string => JSON.stringify(n);
+/** 문서 내용(항목 id)을 담은 서버 알림 — broadcastContent로만 방송한다(F-553) */
+export type ContentNotice = Extract<ServerNotice, { t: 'fixed' }>;
 const MAX_BATCH = 500;
 
 /** 연결마다 서버가 붙이는 id — 접속 직후 hello로 알린다(결론 14). 소켓 id가 아니다: 한 소켓에 같은 문서의 연결이 여럿 실릴 수 있다 */
@@ -103,6 +121,13 @@ export class DocCtl implements VersionGate {
   shuttingDown = false;
   /** 저장이 saveFailMs 넘게 실패 — 조회 전용 + save-failed */
   saveFailed = false;
+  /** 확정 신청 고정(T-P2-602c) — 있으면 쓰기를 frozen으로 거부 */
+  frozen: FreezeInfo | null = null;
+  /** review로 바뀔 때마다 1씩 — 연결의 열람 확인(Ctx.reviewOk)이 이 값과 같아야 review 문서의 메시지를 처리한다 */
+  reviewEpoch = 0;
+  /** 고정을 시작했지만 아직 순번 · 해시를 만들지 못함(대기열 저장 중) — 이 동안에도 쓰기는 frozen으로 거부 */
+  freezing: string | null = null;
+  private pinning: { key: string; p: Promise<PinOutcome> } | null = null;
 
   readonly stats: DocStats = {
     stored: 0, acks: 0, rejected: {}, fixes: 0, checkpoints: 0, unjudged: 0, drift: 0,
@@ -165,7 +190,15 @@ export class DocCtl implements VersionGate {
     const opt = { timeoutMs: this.cfg.loadTimeoutMs, attemptMs: this.cfg.dbStatementTimeoutMs };
     let { cp, ups } = await this.store.load(this.areaId, this.ver, opt);
     if (!cp && ups.length === 0) {
-      const fresh = createDoc({ systemCode: this.systemCode, area: this.areaId, ver: this.ver });
+      // 새 작업 버전(T-P2-602c 할 일 6 — 605가 확정 때 ver + 1 행을 만든다): 직전 확정본 스냅샷 본문으로 시작한다. 없으면(첫 버전) createDoc(meta)
+      const meta = { systemCode: this.systemCode, area: this.areaId, ver: this.ver };
+      const base = this.state === 'edit' ? await this.store.baseSnapshot(this.areaId, this.ver) : null;
+      let fresh: Y.Doc;
+      try {
+        fresh = base ? docFromBase(base, meta) : createDoc(meta);
+      } catch (e) {
+        throw { reason: 'load-failed', detail: `직전 확정본으로 새 버전을 시작할 수 없음 — ${(e as Error).message}` }; // 체크포인트를 남기지 않는다(TP2602c-03)
+      }
       await this.store.insertCheckpoint(this.areaId, this.ver, { seq: 0, kind: 'periodic', label: null, by: null, state: Y.encodeStateAsUpdate(fresh), schemaVer: SCHEMA_VER });
       fresh.destroy();
       ({ cp, ups } = await this.store.load(this.areaId, this.ver, opt));
@@ -203,39 +236,153 @@ export class DocCtl implements VersionGate {
 
   // ── 문 · 판정 ────────────────────────────────────────────────────────────────
 
-  /** 이 연결이 지금 쓸 수 없으면 이유(쓸 수 있으면 null) — 메모리 판정(권한 영향 ③ ④) */
-  blockReason(ctx: Ctx, today: string): 'read-only' | null {
+  /** 이 연결이 지금 쓸 수 없으면 이유(쓸 수 있으면 null) — 메모리 판정(권한 영향 ③ ④). 편집 권한이 있는데 고정 중이면 frozen */
+  blockReason(ctx: Ctx, today: string): 'read-only' | 'frozen' | null {
     if (this.dead || this.shuttingDown || this.saveFailed) return 'read-only';
-    return canEdit(ctx.actor, { systemCode: this.systemCode, state: this.state }, today) ? null : 'read-only';
+    if (!canEdit(ctx.actor, { systemCode: this.systemCode, state: this.state }, today)) return 'read-only';
+    return this.isFrozen ? 'frozen' : null;
   }
+
+  // ── 읽기 문 · 서버가 닫은 연결(TP2602c-01) ──────────────────────────────────
+
+  private reads: { p: Promise<void>; n: number; open: () => void } | null = null;
+  private readonly closed = new WeakMap<object, string>();
+
+  /** 열람 판정 중이면 끝날 때까지 기다릴 약속 — 메시지 처리(읽기 포함) 전에 기다린다(server.ts beforeHandleMessage) */
+  get readGate(): Promise<void> | null { return this.reads?.p ?? null; }
+
+  /** 읽기 문을 닫는다(review 전환 판정 동안) — 돌려준 함수로 연다. 겹쳐 닫으면 모두 열 때 열린다 */
+  blockReads(): () => void {
+    if (this.reads) this.reads.n++;
+    else { let open!: () => void; const p = new Promise<void>((r) => { open = r; }); this.reads = { p, n: 1, open }; }
+    const r = this.reads;
+    let done = false;
+    return () => {
+      if (done) return;
+      done = true;
+      if (--r.n === 0) { if (this.reads === r) this.reads = null; r.open(); }
+    };
+  }
+
+  /** 서버가 연결을 닫는다 — 닫는 중에 이미 받은 메시지가 처리되지 않게 사유를 남긴다(closedReason) */
+  closeConn(c: Conn, code: number, reason: DenyReason): void {
+    this.closed.set(c, reason);
+    c.close({ code, reason });
+  }
+
+  closedReason(c: Conn): DenyReason | null {
+    return (this.closed.get(c) as DenyReason | undefined) ?? null;
+  }
+
+  /** 고정 중(고정 시작 ~ 해제) */
+  get isFrozen(): boolean { return this.frozen !== null || this.freezing !== null; }
 
   connections(): Conn[] {
     return this.document.getConnections() as Conn[];
   }
 
-  /** 붙은 모든 연결의 조회 전용 여부를 지금 상태로 — 바뀐 연결에는 state 알림 */
-  sweep(today: string): void {
+  /** 붙은 모든 연결의 조회 전용 여부를 지금 상태로 — 바뀐 연결에는 state 알림(all = 상태 · 고정이 바뀌어 모든 연결에) */
+  sweep(today: string, all = false): void {
     for (const c of this.connections()) {
       const ro = this.blockReason(c.context, today) !== null;
-      if (c.readOnly !== ro) {
+      if (c.readOnly !== ro || all) {
         c.readOnly = ro;
-        c.sendStateless(notice({ t: 'state', state: this.state, readOnly: ro }));
+        c.sendStateless(notice(this.stateNotice(c)));
       }
     }
   }
 
   stateNotice(c: Conn): ServerNotice {
-    return { t: 'state', state: this.state, readOnly: c.readOnly };
+    return { t: 'state', state: this.state, readOnly: c.readOnly, frozen: this.isFrozen };
   }
 
-  /** 버전 상태를 바꾼다(연결 때 DB 값으로 맞춤 · 뒤에 602의 review 전환) — 쓰기 구간 안에서: 판정과 적용 사이에 문이 바뀌지 않는다 */
+  /**
+   * 버전 상태를 바꾼다(DB 값으로 맞춤 · NOTIFY review · edit · confirmed) — 쓰기 구간 안에서: 판정과 적용 사이에 문이 바뀌지 않는다.
+   * edit가 아니면 고정 칸은 비어 있다(0009 model_versions_freeze_edit_ck) — 메모리 고정도 버린다.
+   */
   async setState(state: DocState, today = todayOf(this.now())): Promise<void> {
-    if (state === this.state) return;
-    await this.door(() => { this.state = state; this.sweep(today); });
+    if (state === this.state && (state === 'edit' || this.frozen === null)) return;
+    await this.door(() => {
+      if (state === 'review' && this.state !== 'review') this.reviewEpoch++; // 새 결재 중 — 연결마다 열람 확인을 다시 받는다(TP2602c-R1-01 · 02)
+      this.state = state;
+      if (state !== 'edit') this.frozen = null;
+      this.sweep(today, true);
+    });
   }
 
-  pin(): never { throw new Error('고정은 T-P2-602 몫입니다'); }
-  unpin(): never { throw new Error('고정 해제는 T-P2-602 몫입니다'); }
+  /**
+   * 확정 신청 고정(§13.1 ① · D-040 ①) — 쓰기 구간 안에서 고정 표시(이후 쓰기 = frozen 거부) → 저장 대기열을 끝까지 내구 저장 →
+   * 고정 순번 = 마지막 내구 순번 · 해시 = 그 순번 문서의 snapshotHash(toSnapshot) → submit 체크포인트(label = key). 같은 key는 같은 답(멱등).
+   * 서버 묶음 중이면 묶음이 끝난 뒤에 고정한다(쓰기 문). 저장이 실패하면 고정을 풀고 던진다(RPC는 503 — API가 다시 시도).
+   */
+  async pin(key: string, by: string, today = todayOf(this.now())): Promise<PinOutcome> {
+    if (this.frozen) return this.frozen.key === key ? pinned(this.frozen) : { ok: false, reason: 'frozen_other_key' };
+    if (this.pinning) return this.pinning.key === key ? this.pinning.p : { ok: false, reason: 'frozen_other_key' };
+    if (this.state !== 'edit') return { ok: false, reason: 'not_edit' };
+    if (this.dead) throw new Error('문서가 내려가는 중입니다');
+    const p = this.doPin(key, by, today);
+    this.pinning = { key, p };
+    try {
+      return await p;
+    } finally {
+      if (this.pinning?.p === p) this.pinning = null;
+    }
+  }
+
+  private async doPin(key: string, by: string, today: string): Promise<PinOutcome> {
+    // 묶음 중이면 끝난 뒤(잠금 순서 — 묶음 쓰기 문 → 쓰기 구간). 문이 열린 것과 고정 표시를 같은 구간 안에서 확인한다
+    for (;;) {
+      for (let g = this.writeGate; g !== null; g = this.writeGate) await g;
+      const r = await this.door((): 'busy' | 'not_edit' | 'ok' => {
+        if (this.gate !== null) return 'busy';
+        if (this.state !== 'edit') return 'not_edit';
+        this.freezing = key;
+        this.sweep(today, true);
+        return 'ok';
+      });
+      if (r === 'not_edit') return { ok: false, reason: 'not_edit' };
+      if (r === 'ok') break;
+    }
+    try {
+      await this.flush();
+      if (this.dead) throw new Error('문서가 내려가는 중입니다');
+      const seq = this.lastSeq;
+      const hash = snapshotHash(toSnapshot(this.document));
+      const cpSeq = await this.checkpoint('submit', { label: key, by });
+      if (cpSeq !== seq) throw new Error(`고정 중 순번이 바뀜(${seq} → ${cpSeq})`);
+      const info: FreezeInfo = { key, seq, at: new Date(this.now()).toISOString(), hash, by, source: 'memory' };
+      // 그사이 DB 칸(같은 key)을 이미 받아 들였으면 그것을 따른다
+      if (this.frozen === null) this.frozen = info;
+      this.freezing = null;
+      return this.frozen.key === key ? pinned(this.frozen) : { ok: false, reason: 'frozen_other_key' };
+    } catch (e) {
+      await this.door(() => { if (this.freezing === key) { this.freezing = null; this.sweep(today, true); } });
+      throw e;
+    }
+  }
+
+  /** 고정 해제(§13.1 ③) — 같은 key만. 진행 중인 같은 key 고정은 끝나기를 기다린 뒤 푼다(시간 초과 뒤 cancelled). 쓰기 재개 + 모든 연결에 frozen:false */
+  async unpin(key: string, today = todayOf(this.now())): Promise<UnpinOutcome> {
+    if (this.pinning && this.pinning.key === key) await this.pinning.p.catch(() => undefined);
+    const f = this.frozen;
+    if (!f) return { ok: false, reason: 'not_frozen' };
+    if (f.key !== key) return { ok: false, reason: 'key_mismatch' };
+    await this.door(() => { if (this.frozen?.key === key) { this.frozen = null; this.sweep(today, true); } });
+    return { ok: true, seq: f.seq, at: new Date(this.now()).toISOString() };
+  }
+
+  /** DB 고정 칸으로 맞춘다(적재 · NOTIFY · 만료) — null이면 고정 없음. 바뀌었으면 참 */
+  async setFreeze(info: FreezeInfo | null, today = todayOf(this.now())): Promise<boolean> {
+    return this.door(() => {
+      const cur = this.frozen;
+      if (cur === null && info === null) return false;
+      if (cur && info && cur.key === info.key && cur.seq === info.seq && cur.hash === info.hash && cur.source === info.source) return false;
+      const was = this.isFrozen;
+      this.frozen = info;
+      if (this.isFrozen !== was) this.sweep(today, true);
+      return true;
+    });
+  }
 
   door<R>(fn: () => R): Promise<R> {
     return this.section.run({ conn: null, accepted: false, changed: false, entry: null, kept: false, fix: [] }, fn);
@@ -370,8 +517,14 @@ export class DocCtl implements VersionGate {
     return { bad, grp };
   }
 
-  broadcast(n: ServerNotice): void {
+  /** 내용 없는 알림 방송(save-failed · batch 등) — 문서 내용을 담는 알림은 broadcastContent로(F-553) */
+  broadcast(n: Exclude<ServerNotice, ContentNotice>): void {
     this.document.broadcastStateless(notice(n));
+  }
+
+  /** 문서 내용(항목 id)을 담은 알림 방송 — 보내는 문(send-gate)이 연결마다 열람 판정을 거친다(F-553 · TP2602c-R3-01) */
+  broadcastContent(n: ContentNotice): void {
+    asContent(() => this.document.broadcastStateless(notice(n)));
   }
 
   /** 오늘 첫 저장 직전 상태(daily_first) — 받기로 한 쓰기를 적용하기 직전, 구간 안에서 부른다 */
@@ -802,6 +955,33 @@ export class DocCtl implements VersionGate {
     this.stats.drift++;
     this.cloneShadow();
   }
+}
+
+const pinned = (f: FreezeInfo): PinOutcome => ({ ok: true, seq: f.seq, at: f.at, hash: f.hash });
+
+/**
+ * 직전 확정본 스냅샷 본문 → 새 작업 버전의 seq 0 문서(T-P2-602c 할 일 6). 메타는 새 버전 것으로 바꾼다.
+ * 본문 꼴 두 가지(TP2602c-03):
+ *  · 정규화 제출본(@neodb/rules submissionOf 결과 — 실제 저장 꼴): schemaVer · meta · imp가 없고 참조 사본은 { id, ref }만. 지금 문서 형식(SCHEMA_VER)으로 읽는다.
+ *  · toSnapshot 꼴(schemaVer 있음 — 이전 판 legacy 빈 본문 포함): schemaVer가 지원 범위 밖이면 오류.
+ * 모양이 틀리거나(배열 칸 없음) 지원하지 않는 schemaVer면 **던진다** — 빈 문서로 바꾸지 않는다(그대로 seq 0으로 남기면 다음 접속도 빈 작업본을 연다). 적재 오류로 처리.
+ * 스냅샷에 없는 것: 지운 항목(제자리 지움 — 되살리기 대상)은 확정본에서 빠지므로 새 버전에 없다 · 속성 ord는 순서대로 다시 매긴다 · 가져오기 묶음 표시(imp)는 비운다.
+ */
+export function docFromBase(body: Record<string, unknown>, meta: { systemCode: string; area: string; ver: number }): Y.Doc {
+  const keys = ['entities', 'relations', 'views', 'memos'] as const;
+  for (const k of keys) if (!Array.isArray(body[k])) throw new Error(`직전 확정본 본문 모양이 다릅니다(${k} 없음)`);
+  const hasVer = body.schemaVer !== undefined;
+  if (hasVer && !isSupportedSchemaVer(body.schemaVer as number)) throw new Error(`지원하지 않는 직전 확정본 schemaVer입니다: ${String(body.schemaVer)}`);
+  type E = Record<string, unknown> & { attrs?: unknown[] };
+  const entities = (body.entities as E[]).map((e) => ({ name: '', phys: '', desc: '', ref: null, imp: null, ...e, attrs: Array.isArray(e.attrs) ? e.attrs : [] }));
+  const withDefaults = (xs: unknown[], d: Record<string, unknown>) => xs.map((x) => ({ ...d, ...(x as Record<string, unknown>) }));
+  return fromSnapshot({
+    schemaVer: hasVer ? (body.schemaVer as number) : SCHEMA_VER, meta,
+    entities,
+    relations: withDefaults(body.relations as unknown[], { imp: null, fk: [] }),
+    views: withDefaults(body.views as unknown[], { imp: null, pos: [] }),
+    memos: withDefaults(body.memos as unknown[], { imp: null, view: null }),
+  } as unknown as Snapshot);
 }
 
 /** 묶음 시작을 기다리다 실패 — 묶음 끝점은 503으로 답한다 */

@@ -4,6 +4,7 @@ import {
   SCHEMA_VER, newId,
   type AttrInput, type DocMeta, type EntityInput, type MemoInput, type RelationInput, type ViewInput,
 } from './schema.js';
+import { ixValue, refValue, stdValue, strValue, uksValue } from './mark-values.js';
 
 export type YMap = Y.Map<unknown>;
 
@@ -68,6 +69,7 @@ export function makeAttr(input: AttrInput, ord: number): [string, YMap] {
     ord, imp: input.imp ?? null, del: input.del,
     defaultValue: input.defaultValue ? input.defaultValue : undefined,
     fkCand: input.fkCand ? { table: input.fkCand.table, column: input.fkCand.column ?? null } : undefined,
+    s: stdValue(input.s), reqDoc: strValue(input.reqDoc, 'reqDoc'), exReason: strValue(input.exReason, 'exReason'), term: strValue(input.term, 'term'),
   })];
 }
 
@@ -75,13 +77,15 @@ export function addEntity(doc: Y.Doc, input: EntityInput): string {
   const id = input.id ?? newId();
   fresh(entitiesMap(doc), id, '엔터티');
   const made = (input.attrs ?? []).map((a, i) => makeAttr(a, a.ord ?? i + 1));
+  const ref = refValue(input.ref), ix = ixValue(input.ix), uks = uksValue(input.uks);
   const seen = new Set<string>();
   for (const [aid] of made) { if (seen.has(aid)) throw new Error(`속성 id ${aid}가 겹칩니다`); seen.add(aid); }
   doc.transact(() => {
     const attrs = new Y.Map<YMap>();
     const e = put(new Y.Map<unknown>(), {
-      id, name: input.name, phys: input.phys ?? '', desc: input.desc ?? '', ref: input.ref ?? null, imp: input.imp ?? null, del: input.del,
+      id, name: input.name, phys: input.phys ?? '', desc: input.desc ?? '', ref, imp: input.imp ?? null, del: input.del,
       xDiff: xDiffValue(input.xDiff),
+      reqDoc: strValue(input.reqDoc, 'reqDoc'), term: strValue(input.term, 'term'), ix, uks,
     });
     e.set('attrs', attrs);
     entitiesMap(doc).set(id, e);
@@ -103,13 +107,14 @@ export function addAttr(doc: Y.Doc, entityId: string, input: AttrInput): string 
 export function addRelation(doc: Y.Doc, input: RelationInput): string {
   const id = input.id ?? newId();
   fresh(relationsMap(doc), id, '관계');
+  const xg = strValue(input.xg, 'xg'), noFk = strValue(input.noFk, 'noFk');
   doc.transact(() => {
     const fk = new Y.Map<string>();
     for (const p of input.fk ?? []) fk.set(p.child, p.parent);
     const r = put(new Y.Map<unknown>(), {
       id, from: input.from, to: input.to, kind: input.kind, name: input.name ?? '',
       card: input.card ?? (input.kind === 'one' ? '1' : '0n'), opt: input.opt ?? 'must', onDelete: input.onDelete ?? 'none',
-      imp: input.imp ?? null, del: input.del,
+      imp: input.imp ?? null, del: input.del, xg, noFk,
     });
     r.set('fk', fk);
     relationsMap(doc).set(id, r);

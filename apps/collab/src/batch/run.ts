@@ -106,6 +106,9 @@ export async function runBatch(deps: BatchDeps, areaId: string, ver: number, bod
         return fail('unavailable', { message: (e as Error).message });
       }
       try {
+        // 확정 신청 고정 중(T-P2-602c — DB 칸이면 적재 때 · 메모리 고정이면 pin이 표시) — 묶음은 받지 않는다(423 locked). 고정은 쓰기 문이 열린 뒤에만 시작하므로
+        // 여기(문을 닫고 구간 · 대기열을 비운 뒤)서 고정이 아니면 이 묶음이 끝날 때까지 고정되지 않는다
+        if (ctl.isFrozen) return fail('locked', { message: '확정 신청 고정 중 — 고정이 풀린 뒤 다시' });
         return await apply(deps, ctl, h, req, areaId, ver, deadline, now, tag);
       } finally {
         end();

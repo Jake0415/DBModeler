@@ -9,7 +9,7 @@ export type ApiError = {
     /**
      * packages/domain ERROR_CODES 중 하나
      */
-    code: 'AUTH_REQUIRED' | 'AUTH_INVALID_CREDENTIALS' | 'AUTH_ACCOUNT_LOCKED' | 'AUTH_ACCOUNT_STOPPED' | 'AUTH_ACCOUNT_EXPIRED' | 'AUTH_TEMP_PASSWORD_EXPIRED' | 'AUTH_PASSWORD_MISMATCH' | 'AUTH_PASSWORD_WEAK' | 'AUTH_PASSWORD_SAME' | 'SESSION_EXPIRED' | 'SESSION_REVOKED' | 'SESSION_PASSWORD_CHANGE_REQUIRED' | 'SESSION_ORIGIN_MISMATCH' | 'FORBIDDEN' | 'FORBIDDEN_SCOPE' | 'FORBIDDEN_STALE_PERMISSION' | 'FORBIDDEN_SELF_ROLE_CHANGE' | 'VALIDATION_REQUIRED_INPUT' | 'VALIDATION_REQUIRED_SELECT' | 'VALIDATION_FORMAT' | 'VALIDATION_FILE_TYPE' | 'VALIDATION_FILE_TOO_LARGE' | 'VALIDATION_MALFORMED' | 'NOT_FOUND' | 'CONFLICT_STALE_REVISION' | 'CONFLICT_DUPLICATE' | 'CONFLICT_STATE' | 'IMPORT_PLAN_CHANGED' | 'IMPORT_BLOCKED' | 'CONFLICT_GATE_BLOCKED' | 'CONFLICT_FROZEN' | 'VALIDATION_MODEL_CHECK' | 'LOCK_HELD' | 'SERVER_INTERNAL' | 'SERVER_UNAVAILABLE' | 'SERVER_AUDIT_FAILED';
+    code: 'AUTH_REQUIRED' | 'AUTH_INVALID_CREDENTIALS' | 'AUTH_ACCOUNT_LOCKED' | 'AUTH_ACCOUNT_STOPPED' | 'AUTH_ACCOUNT_EXPIRED' | 'AUTH_TEMP_PASSWORD_EXPIRED' | 'AUTH_PASSWORD_MISMATCH' | 'AUTH_PASSWORD_WEAK' | 'AUTH_PASSWORD_SAME' | 'SESSION_EXPIRED' | 'SESSION_REVOKED' | 'SESSION_PASSWORD_CHANGE_REQUIRED' | 'SESSION_ORIGIN_MISMATCH' | 'FORBIDDEN' | 'FORBIDDEN_SCOPE' | 'FORBIDDEN_STALE_PERMISSION' | 'FORBIDDEN_SELF_ROLE_CHANGE' | 'VALIDATION_REQUIRED_INPUT' | 'VALIDATION_REQUIRED_SELECT' | 'VALIDATION_FORMAT' | 'VALIDATION_FILE_TYPE' | 'VALIDATION_FILE_TOO_LARGE' | 'VALIDATION_MALFORMED' | 'NOT_FOUND' | 'CONFLICT_STALE_REVISION' | 'CONFLICT_DUPLICATE' | 'CONFLICT_STATE' | 'IMPORT_PLAN_CHANGED' | 'IMPORT_BLOCKED' | 'CONFLICT_GATE_BLOCKED' | 'CONFLICT_FROZEN' | 'VALIDATION_MODEL_CHECK' | 'ALIGN_BASIS_CHANGED' | 'LOCK_HELD' | 'SERVER_INTERNAL' | 'SERVER_UNAVAILABLE' | 'SERVER_AUDIT_FAILED';
     /**
      * 화면이 쓰는 추가 값(개인정보 · 내부 경로 금지)
      */
@@ -420,6 +420,23 @@ export type AuditListItem = {
      * 사유
      */
     why: string;
+};
+
+/**
+ * 참조자 후보 한 명 — 최소 칸만(이메일 · 상태 · 소속 · 전화 · 담당 시스템은 싣지 않는다)
+ */
+export type CcCandidate = {
+    id: string;
+    name: string;
+    roles: Array<'modeler' | 'biz' | 'da' | 'owner' | 'admin' | 'auditor'>;
+};
+
+/**
+ * @neodb/domain CcCandidateList — items = 그 영역 시스템 담당 사용자 중 후보(이름순 · 최대 500), defaultIds = 기본 참조자(그 안의 나를 뺀 기관 담당자 한 명 · 없으면 빈 배열 → 화면 ‘없음’)
+ */
+export type CcCandidateList = {
+    defaultIds: Array<string>;
+    items: Array<CcCandidate>;
 };
 
 export type ChangePasswordRequest = {
@@ -1293,6 +1310,19 @@ export type HeaderColumn = {
 };
 
 /**
+ * 멱등 키 충돌(apps/api 공용 IdempotencyInterceptor) — idempotency_key_reused = 같은 키로 다른 요청(본문 · 경로가 다름), idempotency_in_progress = 같은 키의 첫 요청이 아직 처리 중(끝난 뒤 같은 키로 다시 보내면 첫 응답을 그대로 받는다)
+ */
+export type IdempotencyKeyConflict = {
+    code: 'CONFLICT_DUPLICATE';
+    detail: {
+        reason: 'idempotency_key_reused' | 'idempotency_in_progress';
+    };
+    field: 'Idempotency-Key';
+    message: string;
+    requestId?: string;
+};
+
+/**
  * domain ImportBasis — 판정 근거(§13.7). namingTemplateId · namingTemplateVer = catalog.systems의 명명 템플릿(naming_templates (id, ver)), typeMapRev = types.type_maps.rev(시스템 매핑이 없으면 null). editionVer · rulesVer · dictRev는 P3 사전 세대 전까지 null. 적용 직전 재판정에서 domain basisChanges로 비교한다
  */
 export type ImportBasis = {
@@ -1418,6 +1448,64 @@ export type Me = {
 };
 
 /**
+ * 422 VALIDATION_MODEL_CHECK detail(@neodb/domain ModelCheckBlockedDetail). stdJudged = 표준 판정을 했는가(false면 std 항목 0건), syncBasis = 동기화 기준(phys 마지막 물리 반영본 · none 기준 없음 — sync 0건)
+ */
+export type ModelCheckBlockedDetail = {
+    block: number;
+    items: Array<ModelCheckItem>;
+    stdJudged?: boolean;
+    syncBasis?: 'phys' | 'none';
+    warn: number;
+};
+
+/**
+ * 422 VALIDATION_MODEL_CHECK 응답 — ApiError와 같은 꼴이되 detail = ModelCheckBlockedDetail(F-485). 생성기가 allOf를 풀지 않아 칸을 그대로 적는다
+ */
+export type ModelCheckBlockedError = {
+    code: 'VALIDATION_MODEL_CHECK';
+    detail: ModelCheckBlockedDetail;
+    field?: string;
+    /**
+     * 디자인 가이드 §11.2 형식 문구
+     */
+    message: string;
+};
+
+/**
+ * 모델 검증 항목(@neodb/domain ModelCheckItem — 목업 modelCheck item). code 예: std entPhys · entRule · attrStd · attrGone · attrRule · xtype / name entDef · entDefShort · attrDef · attrDefShort · nameDup / struct noPk · noRel · phys · pkNn · fkMiss · fkType · mn · dupCol · dupTable · dupEnt / sync syncPend
+ */
+export type ModelCheckItem = {
+    /**
+     * 속성 이름
+     */
+    a: string | null;
+    /**
+     * 속성 id
+     */
+    ai: string | null;
+    code: string;
+    /**
+     * 엔터티 id
+     */
+    e: string | null;
+    /**
+     * 엔터티 이름
+     */
+    en: string | null;
+    grp: 'std' | 'name' | 'struct' | 'sync';
+    lvl: 'block' | 'warn';
+    msg: string;
+    /**
+     * 관계 항목(fkMiss · fkType · mn)의 관계 id
+     */
+    rel?: string;
+    /**
+     * sync 항목의 미동기화 키(E:엔터티 · A:엔터티:속성 · R:관계)
+     */
+    sync?: string;
+};
+
+/**
  * domain ModelDefDraft — 파일 중립 모양
  */
 export type ModelDefDraft = {
@@ -1466,6 +1554,22 @@ export type ModelDiffCount = {
     delR: number;
     total: number;
 };
+
+/**
+ * 고정 중 정보(D-040 ① ③) — 화면은 ‘확정 신청 처리 중’ 표시에 쓴다. 해시는 내보내지 않는다(커밋 전 값)
+ */
+export type ModelFreeze = {
+    at: string;
+    by: string;
+    expiresAt: string;
+    seq: number;
+    state: ModelFreezeState;
+};
+
+/**
+ * @neodb/domain MODEL_FREEZE_STATES — 저장하지 않는 파생 값(freezeStateOf)
+ */
+export type ModelFreezeState = 'open' | 'frozen' | 'expired';
 
 /**
  * intake.batches 한 행(저장 키 file_key는 내보내지 않는다)
@@ -1602,10 +1706,172 @@ export type ModelImportUpload = {
     target?: ImportTarget;
 };
 
+/**
+ * 409 응답 — 상태 충돌과 키 충돌을 따로 검증한다(TP2602a2-04). CONFLICT_STATE = ModelNextVersionStateConflict(detail { reason: stale | not_confirmed, ver, state } 모두 필수 — stale이면 화면이 detail.ver를 연다), CONFLICT_DUPLICATE = IdempotencyKeyConflict(공용 멱등 인터셉터 — field Idempotency-Key, detail.reason = idempotency_key_reused(같은 키 다른 요청) | idempotency_in_progress(같은 키 첫 요청이 아직 처리 중))
+ */
+export type ModelNextVersionConflict = ModelNextVersionStateConflict | IdempotencyKeyConflict;
+
+/**
+ * 다음 작업 버전(@neodb/domain ModelNextVersionResult) — created = 이번 호출이 행을 만들었는가(false = 이미 열린 다음 버전을 돌려줌: 605 최종 승인이 만든 행 · 다른 탭 · 두 번 누름)
+ */
+export type ModelNextVersionResult = {
+    /**
+     * 시작한 확정 버전(= 경로 ver)
+     */
+    baseVer: number;
+    created: boolean;
+    /**
+     * 버전 행 rev(낙관적 잠금 — 확정 신청 expectedRev)
+     */
+    rev: number;
+    /**
+     * 보통 edit. 이미 열린 버전이 결재 중이면 review(조회 전용으로 연다)
+     */
+    state: 'edit' | 'review';
+    ver: number;
+};
+
+/**
+ * 다음 작업 버전 시작 상태 충돌 — rules startNextModelVersion 거부(stale = 기대 버전이 낡음, not_confirmed = 영역 최신 버전이 아직 확정 전). ver · state = 지금 영역의 최신 버전 · 상태
+ */
+export type ModelNextVersionStateConflict = {
+    code: 'CONFLICT_STATE';
+    detail: {
+        reason: 'stale' | 'not_confirmed';
+        state: ModelVersionState;
+        /**
+         * 지금 영역의 최신 버전
+         */
+        ver: number;
+    };
+    message: string;
+    requestId?: string;
+};
+
+export type ModelSnapshot = {
+    /**
+     * 제출 사본 = model-doc Snapshot(schemaVer · meta · entities · relations · views · memos — 지운 항목 없음)
+     */
+    body: {
+        [key: string]: unknown;
+    };
+    /**
+     * 그 사본에 연결된 결재 문서 중 호출자가 열람할 수 있는 가장 최근 문서(at · id 내림차순) — 호출자가 그 결재 문서를 열람할 수 있을 때만 채우고, 열람할 수 있는 문서가 없으면 null(확정본만 이 경우에도 허용, F-449)
+     */
+    docId: string | null;
+    kind: ModelSnapshotKind;
+    meta: ModelSnapshotMeta;
+};
+
+/**
+ * @neodb/domain MODEL_SNAPSHOT_KINDS — 확정본 · 결재 중 제출 사본 · 반려 · 회수된 사본
+ */
+export type ModelSnapshotKind = 'confirmed' | 'review' | 'ended';
+
+export type ModelSnapshotMeta = {
+    areaId: string;
+    at: string;
+    /**
+     * 비교 기준 확정본의 해시(신청 때 기록)
+     */
+    baseHash: SnapHashLabel | null;
+    /**
+     * 비교 기준 — 제출 버전의 직전 확정 버전(model_versions.base_ver), 신청 때 기록(TP2601-04). 첫 버전 · 이전 판은 null
+     */
+    baseVer: number | null;
+    by: string;
+    /**
+     * 재검사에 쓴 검수 기준 판(CheckPolicy.ver — 0011 model.snapshots.check_ver). submit이면 1 이상, legacy는 null. 승인 재검사(§13.3)가 이 판으로 다시 계산. 602 서버는 늘 채운다(선택 칸 — 0011 이전 응답과 호환)
+     */
+    checkVer?: number | null;
+    hash: SnapHashLabel;
+    id: string;
+    namingTemplateId: string | null;
+    namingTemplateVer: number | null;
+    /**
+     * @neodb/domain MODEL_SNAPSHOT_ORIGINS — legacy = 0009 이전 행을 채운 이전 판(본문은 빈 제출본, 화면은 그 자리에서 계산 — 02-flows 368)
+     */
+    origin: 'submit' | 'legacy';
+    /**
+     * 고정 순번 — 이 순번까지의 갱신으로 만든 사본
+     */
+    seq: number;
+    typeRulesVer: number;
+    ver: number;
+};
+
+/**
+ * 결재선은 서버가 lineFor로 계산(approvals approvalsCreate와 같음 — DA → 업무 검토 → 최종, 시스템 설정 · 자기 승인 규칙). 사람이 넣는 것은 참조자 · 제목 · 사유(approvals ApprovalCreate의 cc · title · why와 같은 제약)
+ */
+export type ModelSubmitRequest = {
+    /**
+     * 참조자 사용자 id(최대 20 — @neodb/domain CC_MAX). 화면은 modelVersionsListCcCandidates(같은 영역)의 후보에서만 고른다. 서버(602)는 같은 규칙(rules ccCandidatesOf — 그 영역 시스템 담당이 아닌 사람 · 나 · 사용 중지 · 없는 사용자 제외)으로 다시 판정해 후보 밖 id가 하나라도 있으면 400 VALIDATION_FORMAT(field cc)로 거부한다(조용히 빼지 않음 — 신청자가 고른 사람이 알림을 못 받는 일이 없게). 중복 id는 하나로 합친다. 비우면 참조자 없음
+     */
+    cc?: Array<string>;
+    /**
+     * 버전 행 rev(낙관적 잠금)
+     */
+    expectedRev: number;
+    /**
+     * 화면이 본 작업본 마지막 저장 순번 — 고정 순번이 이보다 크면 그사이 남이 바꾼 것
+     */
+    expectedSeq: number;
+    title: string;
+    /**
+     * 사유(앞뒤 공백 제외 1 ~ 1,000자)
+     */
+    why: string;
+};
+
+export type ModelSubmitResult = {
+    /**
+     * 결재 문서 신청번호(appr.documents.id, type = model)
+     */
+    docId: string;
+    frozenSeq: number;
+    snapshotHash: SnapHashLabel;
+    snapshotId: string;
+};
+
 export type ModelVersion = {
     baseVer: number | null;
     rev: number;
     state: 'edit' | 'review' | 'confirmed';
+    ver: number;
+};
+
+export type ModelVersionList = {
+    /**
+     * ver 내림차순(영역마다 몇 개 — 쪽 나눔 없음)
+     */
+    items: Array<ModelVersionSummary>;
+    /**
+     * 마지막 확정 버전(없으면 null)
+     */
+    latestConfirmed: number | null;
+};
+
+/**
+ * @neodb/domain MODEL_VERSION_STATES
+ */
+export type ModelVersionState = 'edit' | 'review' | 'confirmed';
+
+export type ModelVersionSummary = {
+    baseVer: number | null;
+    /**
+     * review의 결재 문서 · confirmed의 승인 문서. 볼 수 없는 문서면 null
+     */
+    docId: string | null;
+    /**
+     * edit에서 고정 중(또는 만료 해제 전)일 때만
+     */
+    freeze: ModelFreeze | null;
+    rev: number;
+    /**
+     * review · confirmed의 제출 · 확정 사본. review인데 신청자 · 결재선이 아니면 null(§13.2 — 그 사람에게는 마지막 확정본만)
+     */
+    snapshot: ModelSnapshotMeta | null;
+    state: ModelVersionState;
     ver: number;
 };
 
@@ -1751,6 +2017,54 @@ export type SheetMapping = {
     missing: Array<string>;
     req: string;
     sheet: string;
+};
+
+/**
+ * 스냅샷 해시 — 'sha256:' + 소문자 16진수 64자(목업 snapHash · @neodb/domain snapHashLabel). DB는 64자만 저장
+ */
+export type SnapHashLabel = string;
+
+/**
+ * 그 사본의 비교 기준(신청 때 기록한 직전 확정본 baseVer · baseHash) 대비 — 안정 id로 짝짓기(목업 compOf · WR-17). 비교 기준이 없으면 모두 add
+ */
+export type SnapshotItemChange = 'add' | 'change' | 'del' | 'same';
+
+export type SnapshotItemPage = {
+    /**
+     * 비교 기준 확정본 해시
+     */
+    baseHash: SnapHashLabel | null;
+    /**
+     * 비교 기준 — 사본에 기록된 직전 확정 버전(뒤에 확정이 더 생겨도 바뀌지 않는다)
+     */
+    baseVer: number | null;
+    items: Array<SnapshotItemRow>;
+    nextCursor: string | null;
+    snapshotHash: SnapHashLabel;
+    /**
+     * 조건에 맞는 전체 줄 수
+     */
+    total: number;
+};
+
+/**
+ * 결재함 [제출 사본 항목] 탭 한 줄(02-flows 561 — 엔터티 · 테이블 · 속성 · 컬럼 · 타입 · 길이 · 소수점 · 설명). 참조 사본 엔터티는 넣지 않는다
+ */
+export type SnapshotItemRow = {
+    attr: string;
+    attrId: string;
+    change: SnapshotItemChange;
+    column: string;
+    desc: string;
+    entity: string;
+    entityId: string;
+    len: number | null;
+    scale: number | null;
+    table: string;
+    /**
+     * 논리 타입 축약(V · N · D …)
+     */
+    type: string | null;
 };
 
 export type SourceAt = {
@@ -2146,6 +2460,66 @@ export type ApprovalsCreateResponses = {
 };
 
 export type ApprovalsCreateResponse = ApprovalsCreateResponses[keyof ApprovalsCreateResponses];
+
+export type ApprovalsListSnapshotItemsData = {
+    body?: never;
+    path: {
+        /**
+         * 결재 문서 신청번호(appr.documents.id)
+         */
+        docId: string;
+    };
+    query?: {
+        limit?: number;
+        /**
+         * 앞 페이지 응답의 nextCursor. 첫 페이지는 비운다
+         */
+        cursor?: string;
+        /**
+         * 변경분만
+         */
+        changed?: boolean;
+        /**
+         * 찾기 — 엔터티 · 테이블 · 속성 · 컬럼 이름 부분 일치(대소문자 무시)
+         */
+        q?: string;
+    };
+    url: '/api/v1/approvals/{docId}/snapshot/items';
+};
+
+export type ApprovalsListSnapshotItemsErrors = {
+    /**
+     * 오류 — VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN · FORBIDDEN_SCOPE
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type ApprovalsListSnapshotItemsError = ApprovalsListSnapshotItemsErrors[keyof ApprovalsListSnapshotItemsErrors];
+
+export type ApprovalsListSnapshotItemsResponses = {
+    /**
+     * 성공
+     */
+    200: SnapshotItemPage;
+};
+
+export type ApprovalsListSnapshotItemsResponse = ApprovalsListSnapshotItemsResponses[keyof ApprovalsListSnapshotItemsResponses];
 
 export type ApprovalsGetData = {
     body?: never;
@@ -2548,6 +2922,49 @@ export type AreasUpdateInfoResponses = {
 };
 
 export type AreasUpdateInfoResponse = AreasUpdateInfoResponses[keyof AreasUpdateInfoResponses];
+
+export type ModelVersionsListCcCandidatesData = {
+    body?: never;
+    path: {
+        areaId: string;
+    };
+    query?: never;
+    url: '/api/v1/areas/{areaId}/cc-candidates';
+};
+
+export type ModelVersionsListCcCandidatesErrors = {
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN · FORBIDDEN_SCOPE
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type ModelVersionsListCcCandidatesError = ModelVersionsListCcCandidatesErrors[keyof ModelVersionsListCcCandidatesErrors];
+
+export type ModelVersionsListCcCandidatesResponses = {
+    /**
+     * 후보 · 기본값
+     */
+    200: CcCandidateList;
+};
+
+export type ModelVersionsListCcCandidatesResponse = ModelVersionsListCcCandidatesResponses[keyof ModelVersionsListCcCandidatesResponses];
 
 export type OutputsGetComplianceData = {
     body?: never;
@@ -2958,6 +3375,247 @@ export type ModelImportsListByAreaResponses = {
 };
 
 export type ModelImportsListByAreaResponse = ModelImportsListByAreaResponses[keyof ModelImportsListByAreaResponses];
+
+export type ModelVersionsListData = {
+    body?: never;
+    path: {
+        areaId: string;
+    };
+    query?: never;
+    url: '/api/v1/areas/{areaId}/versions';
+};
+
+export type ModelVersionsListErrors = {
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN · FORBIDDEN_SCOPE
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type ModelVersionsListError = ModelVersionsListErrors[keyof ModelVersionsListErrors];
+
+export type ModelVersionsListResponses = {
+    /**
+     * 성공
+     */
+    200: ModelVersionList;
+};
+
+export type ModelVersionsListResponse = ModelVersionsListResponses[keyof ModelVersionsListResponses];
+
+export type ModelVersionsStartNextData = {
+    body?: never;
+    headers: {
+        /**
+         * 같은 제출 재시도를 한 번만 처리하는 키(0006) — collab 고정 키(freeze_key)로도 쓴다
+         */
+        'Idempotency-Key': string;
+    };
+    path: {
+        areaId: string;
+        /**
+         * model.model_versions.ver
+         */
+        ver: number;
+    };
+    query?: never;
+    url: '/api/v1/areas/{areaId}/versions/{ver}/next';
+};
+
+export type ModelVersionsStartNextErrors = {
+    /**
+     * 오류 — VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — CONFLICT_DUPLICATE · CONFLICT_STATE
+     */
+    409: ModelNextVersionConflict;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type ModelVersionsStartNextError = ModelVersionsStartNextErrors[keyof ModelVersionsStartNextErrors];
+
+export type ModelVersionsStartNextResponses = {
+    /**
+     * 이미 열린 다음 버전 — 새 행 없이 그것을 돌려준다(멱등)
+     */
+    200: ModelNextVersionResult;
+    /**
+     * 새 작업 버전을 만듦
+     */
+    201: ModelNextVersionResult;
+};
+
+export type ModelVersionsStartNextResponse = ModelVersionsStartNextResponses[keyof ModelVersionsStartNextResponses];
+
+export type ModelVersionsGetSnapshotData = {
+    body?: never;
+    path: {
+        areaId: string;
+        /**
+         * model.model_versions.ver
+         */
+        ver: number;
+    };
+    query?: {
+        /**
+         * 사본 해시 — 'sha256:' + 64자(결재 문서 · DDL 머리 주석의 값). 같은 해시 사본이 여럿이면 설명의 선택 순서
+         */
+        hash?: SnapHashLabel;
+        /**
+         * 특정 사본 한 행(model.snapshots.id — 결재 문서 · 산출물 기록이 가리키는 값). 가장 먼저 쓴다
+         */
+        snapshotId?: string;
+    };
+    url: '/api/v1/areas/{areaId}/versions/{ver}/snapshot';
+};
+
+export type ModelVersionsGetSnapshotErrors = {
+    /**
+     * 오류 — VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · FORBIDDEN · FORBIDDEN_SCOPE
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type ModelVersionsGetSnapshotError = ModelVersionsGetSnapshotErrors[keyof ModelVersionsGetSnapshotErrors];
+
+export type ModelVersionsGetSnapshotResponses = {
+    /**
+     * 성공
+     */
+    200: ModelSnapshot;
+};
+
+export type ModelVersionsGetSnapshotResponse = ModelVersionsGetSnapshotResponses[keyof ModelVersionsGetSnapshotResponses];
+
+export type ModelVersionsSubmitData = {
+    body: ModelSubmitRequest;
+    headers: {
+        /**
+         * 같은 제출 재시도를 한 번만 처리하는 키(0006) — collab 고정 키(freeze_key)로도 쓴다
+         */
+        'Idempotency-Key': string;
+    };
+    path: {
+        areaId: string;
+        /**
+         * model.model_versions.ver
+         */
+        ver: number;
+    };
+    query?: never;
+    url: '/api/v1/areas/{areaId}/versions/{ver}/submit';
+};
+
+export type ModelVersionsSubmitErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — CONFLICT_STALE_REVISION · CONFLICT_DUPLICATE · CONFLICT_STATE · CONFLICT_FROZEN
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — VALIDATION_MODEL_CHECK
+     */
+    422: ModelCheckBlockedError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+    /**
+     * 오류 — SERVER_UNAVAILABLE
+     */
+    503: ApiError;
+};
+
+export type ModelVersionsSubmitError = ModelVersionsSubmitErrors[keyof ModelVersionsSubmitErrors];
+
+export type ModelVersionsSubmitResponses = {
+    /**
+     * 신청됨 — 버전 review · 결재 문서 생성
+     */
+    201: ModelSubmitResult;
+};
+
+export type ModelVersionsSubmitResponse = ModelVersionsSubmitResponses[keyof ModelVersionsSubmitResponses];
 
 export type AuditLogListEventsData = {
     body?: never;

@@ -20,7 +20,8 @@ import { safeReturnTo } from '../../../session/returnTo';
 import { Icon } from '../../../shell/icons';
 import { useToast } from '../../../shell/Toast';
 import { CatalogFail } from '../../system/CatalogFail';
-import { systemsKey, useAreas, useSystems, useTypeMap } from '../../system/useCatalog';
+import { identityEpochNow } from '../../../session/sessionIdentity';
+import { putSystemInList, useAreas, useSystems, useTypeMap } from '../../system/useCatalog';
 import { SystemInfoDialog, SystemRegDialog } from './SystemDialogs';
 import { DBMS_OPTIONS, T, namingChanges, previewLine, sysFailure, typeMapSummary, verSchema } from './sysRules';
 import { valOf, type SysDrafts } from './sysDrafts';
@@ -112,7 +113,7 @@ function AreasRow({ code }: { code: string }) {
 }
 
 /** 고른 시스템 하나의 편집 — 시스템이 바뀌면 다시 마운트, 저장 전 편집값은 drafts에서 이어 받는다 */
-function SystemPane({ system, drafts, onSaved }: { system: System; drafts: SysDrafts; onSaved: (s: System) => void }) {
+function SystemPane({ system, drafts, onSaved }: { system: System; drafts: SysDrafts; onSaved: (s: System, startEpoch: number) => void }) {
   const api = useApi();
   const toast = useToast();
   const onSession = useSessionNav();
@@ -165,13 +166,14 @@ function SystemPane({ system, drafts, onSaved }: { system: System; drafts: SysDr
     if (fin !== system.finalModel) body.finalModel = fin;
     setBusy(true);
     drafts.submit(system.code, valOf(system), { nm, fin });
+    const ep = identityEpochNow(); // 시작한 계정 — 완료 때 바뀌었으면 공유 목록에 넣지 않음(TP2407f-R4-01)
     const r = await api.call('catalogUpdateSystem', { path: { code: system.code }, body, headers: { 'If-Match': String(system.rev) } });
     setBusy(false);
     if (r.ok) {
       // 초안 정리는 drafts가 — 응답 저장값 === 지금 마지막 입력일 때만 지운다. 그사이 탭 · 시스템을 바꿔 이 폼이 닫혔어도 같다
       // (TP2405-R1-02 · R2-01, 목업 settings.html 413 ~ 429 · 462). 열려 있는 폼은 새 저장값으로 다시 센다
       // 저장 결과의 목록 캐시 반영을 먼저 끝낸다 — 초안 정리 · 막힌 이동 처리와 분리(TP2405-R3-01)
-      onSaved(r.data);
+      onSaved(r.data, ep);
       drafts.settle(r.data);
       setSaved(hhmm());
       return;
@@ -306,10 +308,8 @@ export function SystemTab({ drafts }: { drafts: SysDrafts }) {
   if (q.error) return <CatalogFail error={q.error} onRetry={() => void q.refetch()} />;
   if (!list) return <div className="pad" aria-busy="true" />;
   const sel = list.find((s) => s.code === picked) ?? list[0];
-  /** 받은 시스템 하나를 목록 캐시에 넣는다(다시 읽지 않아도 고르기 · 표시가 맞게) */
-  const put = (s: System) => {
-    qc.setQueryData<System[]>(systemsKey(), (xs) => (xs ? (xs.some((x) => x.code === s.code) ? xs.map((x) => (x.code === s.code ? s : x)) : [...xs, s]) : [s]));
-  };
+  /** 받은 시스템 하나를 목록 캐시에 넣는다(다시 읽지 않아도 고르기 · 표시가 맞게) — 변경을 시작한 계정 정체가 지금과 같을 때만(TP2407f-R4-01) */
+  const put = (s: System, startEpoch: number) => putSystemInList(qc, s, startEpoch);
   return (
     <div className="pane set-wrap" data-pane="sys">
       <div className="flex u-mb-12">
@@ -340,9 +340,9 @@ export function SystemTab({ drafts }: { drafts: SysDrafts }) {
           systems={list}
           onClose={() => setDlg(null)}
           onSession={onSession}
-          onDone={(s) => {
+          onDone={(s, ep) => {
             setDlg(null);
-            put(s);
+            put(s, ep);
             setPicked(s.code);
           }}
         />
@@ -353,9 +353,9 @@ export function SystemTab({ drafts }: { drafts: SysDrafts }) {
           systems={list}
           onClose={() => setDlg(null)}
           onSession={onSession}
-          onSaved={(s) => {
+          onSaved={(s, ep) => {
             setDlg(null);
-            put(s);
+            put(s, ep);
           }}
         />
       )}

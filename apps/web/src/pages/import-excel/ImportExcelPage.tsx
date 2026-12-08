@@ -6,7 +6,7 @@
  */
 import { Fragment, useEffect, useRef, useState, type DragEvent, type KeyboardEvent } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { Link, useLocation, useNavigate } from 'react-router';
+import { Link, Navigate, useLocation, useNavigate } from 'react-router';
 import type { Area, ImportIssue, ImportTarget, ModelImport, ModelImportCommitResult, System } from '@neodb/api-client';
 import { formatMessage } from '@neodb/domain';
 import { canUser } from '@neodb/rules';
@@ -15,10 +15,14 @@ import { useIdempotency } from '../../lib/idempotency';
 import { meToActor, rulesCtxFor } from '../../session/access';
 import { failureSentence } from '../../session/failure';
 import { Icon } from '../../shell/icons';
+import { useOpenedSystem } from '../../shell/openedSystem';
 import { useToast } from '../../shell/Toast';
 import { useDocTitle } from '../useDocTitle';
-import { CatalogFail } from '../system/CatalogFail';
-import { useAreas, useSystem, useSystems } from '../system/useCatalog';
+import { forbiddenPath } from '../../session/authRedirect';
+import { useIdentityEpoch } from '../../session/sessionIdentity';
+import { useArea } from '../ddl/AreaHead';
+import { CatalogFail, NEED_SCOPE, SCOPE_WHAT } from '../system/CatalogFail';
+import { CatalogError, useAreas, useSystem, useSystems } from '../system/useCatalog';
 import { DoneCard, History } from './Done';
 import { POLL_MS, STEPS, T, areaReason, countsOf, createAccess, defaultAreaName, editAccess, failedText, fileProblem, footOf, isStop, navOf, uploadFailText, type Step } from './importRules';
 import { Preview, StateBadges, optimistic, type Pre, type Tab } from './Preview';
@@ -38,15 +42,45 @@ interface Done {
   warns: number;
 }
 
-/** 경로 /import-excel — ?system=<코드>가 있으면 그 시스템(범위 밖 403 · 없음 404), 없으면 목록의 첫 시스템(시스템 홈과 같은 규칙) */
+/**
+ * 경로 /import-excel — 주소의 영역(?area=)이 확인되면 그 영역의 시스템(app.js 984 — ?system=과 달라도 영역이 이긴다), 아니면 ?system=, 둘 다 없으면 목록의 첫 시스템(시스템 홈과 같은 규칙).
+ * 조회 범위는 두 값을 각각 검사한다(app.js 990): 어느 쪽이든 403 FORBIDDEN_SCOPE면 공통 403(need NEED_SCOPE · what ‘이 시스템’). 없는 시스템은 404, 없는 영역(404)은 무시(목업 그대로),
+ * 영역 조회의 그 밖의 오류(일반 403 · 401 · 5xx · 네트워크)는 CatalogFail 공통 처리.
+ * 화면을 여는 것은 주소의 두 값 조회가 진행 중이 아닐 때만(TP2407f-01 — isLoading이 아니라 isFetching: 캐시된 값을 다시 묻는 중이어도 기다린다).
+ * 주소(?system · ?area)마다 한 번 열면 그 뒤 백그라운드 재조회로 닫지 않는다(올리던 흐름 보존) — 그 재조회가 범위 밖 403이면 그때 공통 403.
+ */
+const isScope403 = (e: unknown): boolean => e instanceof CatalogError && e.status === 403 && e.error.code === 'FORBIDDEN_SCOPE';
+
 export function ImportExcelPage() {
   const loc = useLocation();
-  const code = new URLSearchParams(loc.search).get('system');
-  const list = useSystems(!code);
+  const sp = new URLSearchParams(loc.search);
+  const sysCode = sp.get('system');
+  const areaParam = sp.get('area');
+  const ar = useArea(areaParam);
+  const req = useSystem(sysCode);
+  const areaErr = ar.error instanceof CatalogError && ar.error.status === 404 ? null : ar.error;
+  // 두 값의 판정을 모두 마친 뒤 연다 — 어느 쪽이든 범위 밖이면 공통 403이 먼저(영역 일반 오류가 시스템 범위 밖을 가리지 않음).
+  // 진행 중(isFetching — 마운트 때 캐시를 다시 묻는 중 포함)이면 열지 않고, 이 주소에서 둘 다 끝난 뒤에야 연 주소로 적는다(렌더 중 맞춤)
+  // 판정 키 = 주소 + 계정 정체 epoch — 같은 주소에서 계정이 바뀌어도 판정을 처음부터, 새 계정의 두 조회가 끝날 때까지 열지 않음(TP2407f-R4-02 · D-056)
+  const idEpoch = useIdentityEpoch();
+  const addr = JSON.stringify([sysCode, areaParam, idEpoch]);
+  // 주소가 바뀌면 판정 완료를 처음부터(A 판정 → B 조회 중 → A로 돌아와도 A를 다시 묻는 동안은 열지 않음 — TP2407f-01)
+  const [judged, setJudged] = useState<{ addr: string; done: boolean }>({ addr, done: false });
+  if (judged.addr !== addr) setJudged({ addr, done: false });
+  else if (!judged.done && !ar.isFetching && !req.isFetching) setJudged({ addr, done: true });
+  const deciding = !(judged.addr === addr && judged.done);
+  const code = ar.data?.systemCode ?? sysCode;
+  const list = useSystems(!code && !deciding);
   const one = useSystem(code);
   const q = code ? one : list;
-  const system: System | undefined = code ? one.data : list.data?.[0];
-  if (q.error) return <CatalogFail error={q.error} onRetry={() => void q.refetch()} />;
+  const system: System | undefined = deciding ? undefined : code ? one.data : list.data?.[0];
+  const scope = { need: NEED_SCOPE, what: SCOPE_WHAT };
+  // 진행 중에는 캐시에 남은 오류로도 판정하지 않는다 — 이번 답을 기다린다
+  if (deciding) return <div className="pad" aria-busy="true" />;
+  if (isScope403(areaErr) || isScope403(req.error)) return <Navigate to={forbiddenPath(NEED_SCOPE, SCOPE_WHAT)} replace />;
+  if (areaErr) return <CatalogFail error={areaErr} onRetry={() => void ar.refetch()} />;
+  if (req.error) return <CatalogFail error={req.error} onRetry={() => void req.refetch()} scope={scope} />;
+  if (q.error) return <CatalogFail error={q.error} onRetry={() => void q.refetch()} scope={code ? { need: NEED_SCOPE, what: SCOPE_WHAT } : undefined} />;
   if (!system) {
     if (!code && list.data && !list.data.length) return <div className="pad caption muted">등록된 시스템이 없습니다</div>;
     return <div className="pad" aria-busy="true" />;
@@ -55,6 +89,7 @@ export function ImportExcelPage() {
 }
 
 function ImportFlow({ system }: { system: System }) {
+  useOpenedSystem(system.code);
   useDocTitle(`${T.title} · NeoDB`);
   const api = useApi();
   const me = useMeData();

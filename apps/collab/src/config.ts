@@ -1,5 +1,5 @@
 // collab 설정 — 환경 변수에서 읽는다(설계에 수치가 없는 상한은 조정자 판단 값이 기본, 환경 변수로 조정).
-import { COLLAB_RPC_PORT_DEFAULT, COLLAB_RPC_PORT_ENV, COLLAB_RPC_SECRET_FILE_DEFAULT, COLLAB_RPC_SECRET_FILE_ENV } from '@neodb/domain';
+import { COLLAB_RPC_PORT_DEFAULT, COLLAB_RPC_PORT_ENV, COLLAB_RPC_SECRET_FILE_DEFAULT, COLLAB_RPC_SECRET_FILE_ENV, MODEL_FREEZE_SWEEP_SEC, modelFreezeTtlSec } from '@neodb/domain';
 import { BATCH_MAX_BYTES_DEFAULT, BATCH_TIMEOUT_MS_DEFAULT } from '@neodb/model-doc';
 export interface CollabConfig {
   /** WebSocket · /healthz 포트(인프라 03: 4320). 0 = 아무 빈 포트(시험) */
@@ -55,6 +55,10 @@ export interface CollabConfig {
   batchTimeoutMs: number;
   /** 서버 묶음 요청 본문 상한(바이트) */
   maxBatchBytes: number;
+  /** 메모리 고정 수명(T-P2-602c · D-040 ①) — API가 고정 칸을 쓰지 못하면 이만큼 뒤 스스로 푼다. 기본 = MODEL_FREEZE_TTL_SEC(60 ~ 3600초, 기본 600) */
+  freezeMemoryTtlMs: number;
+  /** 고정 만료 정리 주기(D-040 ③) — 기본 MODEL_FREEZE_SWEEP_SEC(60초) */
+  freezeSweepMs: number;
 }
 
 /** PostgreSQL 기한 설정값(int4 ms) 상한 — 넘는 값은 SET이 실패하므로 설정을 읽을 때 거부한다(F-495) */
@@ -115,5 +119,7 @@ export function loadConfig(env: Env = process.env): CollabConfig {
     rpcSecretFile: env[COLLAB_RPC_SECRET_FILE_ENV]?.trim() || COLLAB_RPC_SECRET_FILE_DEFAULT,
     batchTimeoutMs: num(env, 'COLLAB_BATCH_TIMEOUT_MS', BATCH_TIMEOUT_MS_DEFAULT, 1, PG_TIMEOUT_MAX_MS),
     maxBatchBytes: num(env, 'COLLAB_MAX_BATCH_BYTES', BATCH_MAX_BYTES_DEFAULT, 1),
+    freezeMemoryTtlMs: num(env, 'COLLAB_FREEZE_MEMORY_TTL_MS', modelFreezeTtlSec(env.MODEL_FREEZE_TTL_SEC) * 1000, 1, PG_TIMEOUT_MAX_MS),
+    freezeSweepMs: num(env, 'COLLAB_FREEZE_SWEEP_MS', MODEL_FREEZE_SWEEP_SEC * 1000, 1, PG_TIMEOUT_MAX_MS),
   };
 }

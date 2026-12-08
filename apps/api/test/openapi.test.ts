@@ -57,13 +57,17 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
     expect(got).toEqual([
       'GET /api/v1/approval-policy approvalsGetPolicy',
       'GET /api/v1/approvals approvalsList',
+      'GET /api/v1/approvals/{docId}/snapshot/items approvalsListSnapshotItems',
       'GET /api/v1/approvals/{id} approvalsGet',
       'GET /api/v1/areas/{areaId} areasGet',
+      'GET /api/v1/areas/{areaId}/cc-candidates modelVersionsListCcCandidates',
       'GET /api/v1/areas/{areaId}/compliance outputsGetCompliance',
       'GET /api/v1/areas/{areaId}/ddl outputsGetDdl',
       'GET /api/v1/areas/{areaId}/ddl/gate outputsGetDdlGate',
       'GET /api/v1/areas/{areaId}/exports exportsList',
       'GET /api/v1/areas/{areaId}/model-imports modelImportsListByArea',
+      'GET /api/v1/areas/{areaId}/versions modelVersionsList',
+      'GET /api/v1/areas/{areaId}/versions/{ver}/snapshot modelVersionsGetSnapshot',
       'GET /api/v1/audit/events auditLogListEvents',
       'GET /api/v1/auth/me authGetMe',
       'GET /api/v1/dictionary/changes dictionaryListChanges',
@@ -91,6 +95,8 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
       'POST /api/v1/approvals/{id}/withdraw approvalsWithdraw',
       'POST /api/v1/areas/{areaId}/ddl/download outputsDownloadDdl',
       'POST /api/v1/areas/{areaId}/exports exportsCreate',
+      'POST /api/v1/areas/{areaId}/versions/{ver}/next modelVersionsStartNext',
+      'POST /api/v1/areas/{areaId}/versions/{ver}/submit modelVersionsSubmit',
       'POST /api/v1/auth/login authLogin',
       'POST /api/v1/auth/logout authLogout',
       'POST /api/v1/auth/password authChangePassword',
@@ -114,6 +120,16 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
   });
 
   it('오류 응답은 ApiError 참조 · 예시 code는 domain 코드이고 그 상태 · x-errors와 맞다', () => {
+    type Sc = { $ref?: string; oneOf?: Sc[]; properties?: Record<string, unknown>; required?: string[] };
+    const comp = (r: string) => (built.components.schemas as Record<string, Sc>)[r.split('/').pop()!];
+    const errorShaped = (sc: Sc | undefined): boolean => {
+      if (!sc) return false;
+      if (sc.$ref === '#/components/schemas/ApiError') return true;
+      const t = sc.$ref ? comp(sc.$ref) : sc;
+      if (!t) return false;
+      if (t.oneOf) return t.oneOf.length > 0 && t.oneOf.every(errorShaped);
+      return !!t.properties?.code && !!t.properties?.message && ['code', 'message'].every((k) => t.required?.includes(k));
+    };
     expect(built.components.schemas!.ApiError).toBeDefined();
     for (const { method, op } of ops(built)) {
       const errs = op['x-errors']!;
@@ -128,7 +144,8 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
       for (const c of errs) for (const st of statuses(c)) byStatus.set(String(st), [...(byStatus.get(String(st)) ?? []), c]);
       for (const [status, codes] of byStatus) {
         const media = op.responses[status]?.content?.['application/json'];
-        expect(media?.schema).toEqual({ $ref: '#/components/schemas/ApiError' });
+        // ApiError, 또는 핸들러가 명시한 ApiError 꼴 확장(계약 조각 — 422 ModelCheckBlockedError · 409 ModelNextVersionConflict, TP2602-03): code · message 필수
+        expect(errorShaped(media?.schema), `${method} ${status}`).toBe(true);
         expect(op.responses[status]!.description, status).toBe(`오류 — ${codes.join(' · ')}`);
         // 예시는 domain 상태가 이 칸인 code만(413 · 415의 VALIDATION_MALFORMED는 설명 · 스키마로만 — api-client 계약 검사 규칙)
         const sampled = codes.filter((c) => String(ERRORS[c as keyof typeof ERRORS].status) === status);
@@ -182,7 +199,7 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
 describe('x-perm 대조 — 가드 메타데이터 ↔ 내보낸 문서(F-113)', () => {
   it('커밋된 apps/api/openapi/openapi.json의 모든 operation x-perm = 가드 메타데이터(값 다름 0 · 문서에 없음 0 · 라우트 없음 0 · 표시 빠짐 0)', () => {
     const file = JSON.parse(readFileSync(OPENAPI_FILE, 'utf8')) as Doc;
-    expect(routes.filter((r) => !r.excluded).length).toBe(55);
+    expect(routes.filter((r) => !r.excluded).length).toBe(61);
     expect(comparePerms(routes, file)).toEqual([]);
   });
 
@@ -237,6 +254,12 @@ describe('x-perm 대조 — 가드 메타데이터 ↔ 내보낸 문서(F-113)',
       'GET /api/v1/areas/{areaId}/exports': 'model.view',
       'GET /api/v1/exports/{id}': 'model.view',
       'GET /api/v1/exports/{id}/file': 'out.export',
+      'GET /api/v1/areas/{areaId}/versions': 'model.view',
+      'POST /api/v1/areas/{areaId}/versions/{ver}/submit': 'model.submit',
+      'GET /api/v1/areas/{areaId}/versions/{ver}/snapshot': 'model.view',
+      'GET /api/v1/approvals/{docId}/snapshot/items': 'model.view',
+      'POST /api/v1/areas/{areaId}/versions/{ver}/next': 'model.edit',
+      'GET /api/v1/areas/{areaId}/cc-candidates': 'model.submit',
       'GET /api/v1/users': 'users',
       'POST /api/v1/users': 'users',
       'GET /api/v1/users/{id}': 'users',
@@ -324,7 +347,7 @@ describe('내보내기 · 계약 검사', () => {
     const dir = mkdtempSync(join(tmpdir(), 'neodb-openapi-'));
     try {
       const file = join(dir, 'sub', 'openapi.json');
-      expect(await writeOpenApiDocument(file)).toBe(55);
+      expect(await writeOpenApiDocument(file)).toBe(61);
       expect(readFileSync(file, 'utf8')).toBe(serializeDocument(built));
     } finally {
       rmSync(dir, { recursive: true, force: true });
