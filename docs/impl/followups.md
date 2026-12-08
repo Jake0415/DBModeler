@@ -603,5 +603,6 @@
 | F-597 | 중간 · [속도] | T-P2-503b 재리뷰 1 TP2503b-R1-01 — 늦은 커밋을 성공으로 복구하는 경로(std-align.service.ts 207)가 pg_notify(neodb_judge_wake)를 건너뛰어 판정 투영 갱신이 다음 주기 스캔까지 밀림. 복구 경로에도 알림 + 통합 시험 | 열림 · 처리 시점 = P2 G6 전(503c와 함께) |
 | F-598 | 중간 · [속도] | T-P2-603x 리뷰 TP2603x-03 — model-confirm-wire.test.ts 111 최초 검증 패널이 ‘사원’ · 건수 2만 단언. entDef(정의가 비어 있음) · noPk(PK 지정 필요) 행을 각각 단언 | 열림 · 처리 시점 = P2 G6 전 |
 | F-599 | 중간 · [속도] | T-P2-602s 수정 2 보고 — complianceOf · API ComplianceJudge(준수율 입력)가 속성 id 키라 두 엔터티에 같은 속성 id가 있으면 준수율 수가 섞임(막음 판정과는 무관). byEnt 키로 | 열림 · 처리 시점 = P2 G6 전 |
+| F-600 | 중간 · [속도] | T-P2-406r 수정 3 보고 — 모델 화면 안내 띠 순서: 연결 끊김 띠가 있을 때 구현 [lock(5) · view(30) · off(40) · rec · imp …] ↔ 목업 model.html 2634 BAN [off · rec · lock · view · sync · gate · left · imp · big]. registry order(builtin.tsx)를 목업 순서로 맞춤(603w · 406 공동). 재리뷰 2 R2-04(잠금 > 복구)는 목업과 반대라 기각 | 열림 · 처리 시점 = P2 G6 전 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
