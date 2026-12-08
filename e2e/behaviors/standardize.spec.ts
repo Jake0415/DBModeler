@@ -1,7 +1,7 @@
 // 표준 맞추기 E2E(T-P2-504) — SC-34 /standardize, 실제 API.
 // 기대: docs/ux/mockups/standardize.html(머리 28 ~ 34 · 조회 전용 303 ~ 304 · 가져오기 띠 42 ~ 44 · 칩 292) + docs/impl/trace/behaviors/standardize.json 문장.
 // - 시드에는 시스템이 없다 — 파일 시작에 tadm이 API로 시스템 ERP · RQMS와 업무 영역을 하나씩 만든다(DB 직접 삽입 없음).
-// - 목록 · 미리보기 · 적용(stdAlign*)은 T-P2-503b가 서버에 만든다. 그 전(목록 주소가 404)이면 목록이 필요한 사례는 ‘실행하지 않음’(skip — 통과로 세지 않음).
+// - 목록 · 미리보기 · 적용(stdAlign*)은 T-P2-503b가 서버에 만들었다(병합됨) — 파일 시작에 목록 API 200을 단언한다(403 · 404 · 500은 실패, F-627 — 건너뛰지 않음).
 //   적용 E2E는 503c(collab bulk) 병합 뒤에만 의미가 있다(S-16 전체는 505).
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -21,8 +21,6 @@ const ENV = parseEnv(readFileSync(resolve(ROOT, '.env'), 'utf8'));
 const BASE = `http://localhost:${process.env.WEB_PORT || ENV.WEB_PORT || 5173}`;
 let erpArea = '';
 let rqmsArea = '';
-let hasStdApi = false;
-const NO_API = 'T-P2-503b(stdAlign*) 미병합 — 목록 API가 없어 실행하지 않음';
 
 async function apiAs(id: string): Promise<APIRequestContext> {
   const ctx = await request.newContext({ baseURL: BASE, extraHTTPHeaders: { origin: BASE } });
@@ -51,7 +49,7 @@ test.beforeAll('시스템 · 업무 영역 만들기 · 목록 API 확인', asyn
   await adm.dispose();
   const mod = await apiAs('tmod');
   const l = await mod.get(`/api/v1/areas/${erpArea}/versions/1/std-align`);
-  hasStdApi = l.status() === 200;
+  expect(l.status(), `목록 API(std-align) — ${await l.text()}`).toBe(200);
   await mod.dispose();
 });
 
@@ -97,7 +95,6 @@ test('[BH-standardize-006][BH-import-excel-074] 가져오기 완료 주소(&from
 });
 
 test('[BH-standardize-018][BH-standardize-017] 목록 — 칩 열 개 · 빈 영역 문구(또는 판정 만드는 중)', async ({ page, accountAuth }) => {
-  test.skip(!hasStdApi, NO_API);
   await open(page, accountAuth, 'tmod', `/standardize?area=${erpArea}`);
   await expect(page.locator('#chips .chip')).toHaveCount(10);
   await expect(page.locator('#rows')).toContainText(/이 업무 영역에 분석할 속성이 없습니다\.|판정을 만드는 중입니다/);

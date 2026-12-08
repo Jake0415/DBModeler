@@ -11,6 +11,8 @@
     새 DB는 neodb_owner 소유로 만든 뒤 20-database.sql로 접속 · 소유를 맞춘다(기존 DB도 — 슈퍼유저 소유 개체를 neodb_owner로, 행은 그대로).
     .env 에는 주소 두 개: DATABASE_URL = 앱 계정 neodb_app, DATABASE_OWNER_URL = 소유 계정 neodb_owner(마이그레이션 · 시드).
   - API_PORT: 4400 ~ 4899, WEB_PORT = API_PORT + 1000. 다른 worktree에 배정된 포트와 사용 중인 포트는 피한다.
+    COLLAB_PORT = API_PORT + 2000, COLLAB_RPC_PORT = API_PORT + 3000 (T-P2-G6E — E2E 의 collab · playwright.config.ts 가 읽는다).
+    새로 배정할 때는 네 포트 모두 비어 있어야 한다. 이미 배정된 worktree 는 API_PORT 를 그대로 두고 collab 포트만 더한다.
   - 배정 기록: <git 공용 디렉터리>/neodb-worktrees.json (모든 worktree가 같이 본다), 동시 실행은 잠금으로 막는다.
   - 기본 체크아웃(main 폴더)에서는 실행하지 않는다 — main 은 기본 DB 'neodb' 와 .env 그대로.
   - 개발 PostgreSQL 컨테이너는 main 체크아웃에서 `npm run db:up` 으로 띄운다. worktree에서 db:up 을 실행하지 않는다
@@ -83,6 +85,8 @@ $RolePasswords = [ordered]@{
 }
 $PortMin = 4400
 $PortSpan = 500
+$CollabPortOffset = 2000      # COLLAB_PORT = API_PORT + 2000 (scripts/playwright-reporters.mjs COLLAB_PORT_OFFSET 와 같아야 한다)
+$CollabRpcPortOffset = 3000   # COLLAB_RPC_PORT = API_PORT + 3000 (COLLAB_RPC_PORT_OFFSET)
 
 # 네이티브 명령: stderr 를 따로 받고 종료 코드로 판단한다 (PowerShell 5.1 NativeCommandError 회피)
 function Invoke-Native([string]$exe, [string[]]$argv) {
@@ -383,11 +387,14 @@ try {
     $base = [BitConverter]::ToUInt16($hash, 6) % $PortSpan
     for ($i = 0; $i -lt $PortSpan; $i++) {
       $p = $PortMin + (($base + $i) % $PortSpan)
-      if (-not $taken[$p] -and (Test-PortFree $p) -and (Test-PortFree ($p + 1000))) { $port = $p; break }
+      if (-not $taken[$p] -and (Test-PortFree $p) -and (Test-PortFree ($p + 1000)) -and (Test-PortFree ($p + $CollabPortOffset)) -and (Test-PortFree ($p + $CollabRpcPortOffset))) { $port = $p; break }
     }
   }
   if (-not $port) { throw "$PortMin ~ $($PortMin + $PortSpan - 1) 에 빈 포트가 없습니다." }
   $webPort = $port + 1000
+  # collab 포트는 API_PORT 에서 정해진다 — API_PORT 가 배정 기록에서 겹치지 않으므로 collab 포트도 worktree 끼리 겹치지 않는다
+  $collabPort = $port + $CollabPortOffset
+  $collabRpcPort = $port + $CollabRpcPortOffset
 
   # .env 내용을 먼저 만들고 임시 파일까지 써 본다 (DB 를 건드리기 전에 검증)
   $envPath = Join-Path $root '.env'
@@ -398,7 +405,7 @@ try {
   # 주소 두 개(T-P1-17): 앱 = neodb_app, 마이그레이션 · 시드 = neodb_owner
   $url = "postgres://neodb_app:$($RolePasswords['NEODB_APP_PASSWORD'])@localhost:${PgHostPort}/$db"
   $ownerUrl = "postgres://neodb_owner:$($RolePasswords['NEODB_OWNER_PASSWORD'])@localhost:${PgHostPort}/$db"
-  $set = [ordered]@{ DATABASE_URL = $url; DATABASE_OWNER_URL = $ownerUrl; API_PORT = "$port"; WEB_PORT = "$webPort" }
+  $set = [ordered]@{ DATABASE_URL = $url; DATABASE_OWNER_URL = $ownerUrl; API_PORT = "$port"; WEB_PORT = "$webPort"; COLLAB_PORT = "$collabPort"; COLLAB_RPC_PORT = "$collabRpcPort" }
   $out = New-Object System.Collections.Generic.List[string]
   $done = @{}
   foreach ($l in $lines) {
@@ -421,7 +428,7 @@ try {
 
   # 배정을 먼저 기록(예약)한 뒤 DB 를 만든다 — DB 만들기가 실패하면 예약을 되돌린다
   $hadEntry = [bool]$mine
-  $reg[$rootKey] = [pscustomobject]@{ name = $Name; db = $db; apiPort = $port; webPort = $webPort; updated = (Get-Date).ToString('s') }
+  $reg[$rootKey] = [pscustomobject]@{ name = $Name; db = $db; apiPort = $port; webPort = $webPort; collabPort = $collabPort; collabRpcPort = $collabRpcPort; updated = (Get-Date).ToString('s') }
   Write-Registry $reg
   $created = $false
   try {
@@ -466,5 +473,6 @@ Write-Host "  작업      : $Name"
 Write-Host "  DB        : $db $(if ($created) { '(새로 만듦)' } else { '(기존)' })"
 Write-Host "  API_PORT  : $port"
 Write-Host "  WEB_PORT  : $webPort"
+Write-Host "  COLLAB    : $collabPort (RPC $collabRpcPort)"
 Write-Host "  .env      : $envPath"
 Write-Host "  배정 기록 : $registryPath"

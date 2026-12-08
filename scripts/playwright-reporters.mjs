@@ -2,6 +2,10 @@
 // - 늘: list + json(출력 = PLAYWRIGHT_JSON_OUTPUT_NAME, 없으면 저장소 제외 경로 playwright-report/playwright.json)
 // - NEODB_ALLURE_RESULTS 가 있을 때만(npm run trace:test — scripts/trace-runner.mjs playwrightRun) allure-playwright 를 더하고 결과 폴더를 그 값으로.
 //   `npm run e2e` 직접 실행은 Allure 결과를 만들지 않는다. trace 첨부 형식은 trace:test · test:report 가 일반 zip 으로 바꾼다(F-069 — scripts/allure-trace-lib.mjs).
+import { randomBytes } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, isAbsolute, resolve } from 'node:path';
+
 /** @param {Record<string, string | undefined>} env */
 export function playwrightReporters(env = process.env) {
   /** @type {Array<[string] | [string, Record<string, unknown>]>} */
@@ -17,4 +21,75 @@ export function playwrightReporters(env = process.env) {
  */
 export function ciServerEnv(env, name) {
   return env.NEODB_CI_RUN ? { PGAPPNAME: `${env.NEODB_CI_RUN}-${name}` } : undefined;
+}
+
+// ── collab 환경 변수 기본값(T-P2-G6E — F-574 · F-621 · F-616) ──
+// collab이 필요한 E2E(s25 · s06 · s16 · model-history)는 API · 웹 · 시험 프로세스가 같은 COLLAB_PORT · COLLAB_RPC_URL · COLLAB_RPC_SECRET_FILE을 받아야 한다.
+// playwright.config.ts 가 .env 를 읽은 뒤 applyCollabEnv 를 부른다 — 값이 없을 때만 채우고, 실행 명령으로 준 값은 덮지 않는다.
+// - 포트: .env 의 COLLAB_PORT · COLLAB_RPC_PORT(scripts/worktree-env.ps1 이 API_PORT + 2000 · + 3000 으로 배정). 없으면 같은 규칙으로 API_PORT(없으면 4310)에서.
+// - COLLAB_RPC_URL: http://127.0.0.1:<COLLAB_RPC_PORT>. URL 만 주고 COLLAB_RPC_PORT 가 없으면 URL 의 포트를 쓴다.
+// - COLLAB_RPC_SECRET_FILE: 없으면 <저장소>/test-results/collab-rpc.secret. 상대 경로는 저장소 기준 절대 경로로(F-616 — API 작업 폴더는 apps/api).
+//   파일이 없으면 무작위 비밀을 만든다(값은 출력하지 않음). Playwright 가 시작 때 test-results 를 비우므로 작업자 프로세스가 설정을 다시 읽을 때 다시 만든다.
+// - collab 서버 자체는 시험 파일이 띄운다(webServer 에 넣지 않음 — s25 · s06 이 같은 포트로 직접 띄움).
+export const COLLAB_PORT_OFFSET = 2000;
+export const COLLAB_RPC_PORT_OFFSET = 3000;
+export const COLLAB_SECRET_REL = 'test-results/collab-rpc.secret';
+
+/**
+ * 채울 collab 값 계산(부작용 없음) — 이미 있는 키는 결과에 넣지 않는다. 상대 경로 비밀 파일은 절대 경로로 바꾼 값을 돌려준다.
+ * @param {Record<string, string | undefined>} env @param {string} root 저장소 루트(절대 경로)
+ * @returns {Record<string, string>}
+ */
+export function collabEnvDefaults(env, root) {
+  /** @type {Record<string, string>} */
+  const out = {};
+  const has = (/** @type {string} */ k) => typeof env[k] === 'string' && env[k].trim() !== '';
+  const apiPort = Number(env.API_PORT || 4310);
+  if (!has('COLLAB_PORT')) out.COLLAB_PORT = String(apiPort + COLLAB_PORT_OFFSET);
+  let rpcPort = has('COLLAB_RPC_PORT') ? String(env.COLLAB_RPC_PORT).trim() : '';
+  if (!rpcPort && has('COLLAB_RPC_URL')) {
+    try { rpcPort = new URL(String(env.COLLAB_RPC_URL)).port; } catch { rpcPort = ''; }
+  }
+  if (!rpcPort) rpcPort = String(apiPort + COLLAB_RPC_PORT_OFFSET);
+  if (!has('COLLAB_RPC_PORT')) out.COLLAB_RPC_PORT = rpcPort;
+  if (!has('COLLAB_RPC_URL')) out.COLLAB_RPC_URL = `http://127.0.0.1:${rpcPort}`;
+  const file = has('COLLAB_RPC_SECRET_FILE') ? String(env.COLLAB_RPC_SECRET_FILE).trim() : COLLAB_SECRET_REL;
+  const abs = isAbsolute(file) ? file : resolve(root, file);
+  if (abs !== env.COLLAB_RPC_SECRET_FILE) out.COLLAB_RPC_SECRET_FILE = abs;
+  return out;
+}
+
+/**
+ * 비밀 파일이 없거나 비었으면 무작위 비밀(48자 16진)로 만든다. 만들었으면 true. 값은 돌려주지도 출력하지도 않는다.
+ * @param {string} file 절대 경로
+ */
+export function ensureCollabSecret(file) {
+  try {
+    if (existsSync(file) && readFileSync(file, 'utf8').trim() !== '') return false;
+  } catch { /* 읽을 수 없으면 새로 쓴다 */ }
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, `${randomBytes(24).toString('hex')}\n`, { mode: 0o600 });
+  return true;
+}
+
+/**
+ * env 에 collab 기본값을 채우고(있는 값은 그대로) 비밀 파일을 준비한다. 바꾼 키 목록을 돌려준다.
+ * @param {Record<string, string | undefined>} env @param {string} root
+ */
+export function applyCollabEnv(env, root) {
+  const add = collabEnvDefaults(env, root);
+  Object.assign(env, add);
+  ensureCollabSecret(/** @type {string} */ (env.COLLAB_RPC_SECRET_FILE));
+  return Object.keys(add);
+}
+
+/**
+ * webServer(api · web)에 넘길 env — ciServerEnv 값에 collab 값을 더한다.
+ * @param {Record<string, string | undefined>} env @param {string} name
+ */
+export function serverEnv(env, name) {
+  /** @type {Record<string, string>} */
+  const out = {};
+  for (const k of ['COLLAB_PORT', 'COLLAB_RPC_PORT', 'COLLAB_RPC_URL', 'COLLAB_RPC_SECRET_FILE']) if (env[k]) out[k] = /** @type {string} */ (env[k]);
+  return { ...out, ...(ciServerEnv(env, name) ?? {}) };
 }
