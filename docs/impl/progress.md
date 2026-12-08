@@ -227,7 +227,7 @@
 | T-P2-406k | 작업본 기록 계약(시점 목록 · 조회 · 변경자 · 되돌리기 operation · 0014 stats · request_key) | P2 | 계약 | L2 | 대기(501 병합 뒤) | D-053 | claude-opus-5-5 · medium | [지시서](specs/T-P2-406k.md) |
 | T-P2-406kc | 작업본 기록 collab — 묶음 종류 checkpoint_restore · model-doc 비교 · 적용 함수 · stats | P2 | 공동 편집 | L3 | 대기(406k 뒤) | D-053 | claude-opus-5-5 · medium | [지시서](specs/T-P2-406k.md) 406kc 절 |
 | T-P2-406kb | 작업본 기록 BE — 목록 · 조회 · 변경자 · 되돌리기(collab 묶음 RPC 호출 · 멱등 · 감사) | P2 | BE | L2 | 대기(406k 뒤) | D-053 | claude-opus-5-5 · medium | [지시서](specs/T-P2-406k.md) 406kb 절 |
-| T-P2-502a | judge-store 같은 기준 다시 짓기 + F-524 · F-545 · F-549 | P2 | 계약 | L1 | 병합됨(G4 중) | D-055 | claude-opus-5-5 · medium | [지시서](specs/T-P2-502a.md) · 268ba22 완료(0014_judge_reason_kind — 406k는 0015) → 리뷰(sol medium) · 리뷰 통과(중간 3 → F-562 ~ 564) · main 23ce13f 병합 |
+| T-P2-502a | judge-store 같은 기준 다시 짓기 + F-524 · F-545 · F-549 | P2 | 계약 | L1 | 병합됨 | D-055 | claude-opus-5-5 · medium | [지시서](specs/T-P2-502a.md) · 268ba22 완료(0014_judge_reason_kind — 406k는 0015) → 리뷰(sol medium) · 리뷰 통과(중간 3 → F-562 ~ 564) · main 23ce13f 병합 · G4: build·tc·lint 0, vitest 4672/4672, 통합 660/660, api:check 통과 |
 | T-P2-502 | 판정 투영 · 영향 범위 재판정 worker | P2 | BE | L3 | 구현 중 | D-055 | claude-opus-5-5 · medium | [지시서](specs/T-P2-502.md) |
 | T-P2-503c | 표준 맞추기 적용 collab — bulk 묶음 · 필드 단위 동료 편집 보호 | P2 | 공동 편집 | L3 | 대기(602m · 406kc 뒤) | D-055 | claude-opus-5-5 · medium | [지시서](specs/T-P2-503.md) 503c 절 |
 | T-P2-503b | 표준 맞추기 적용 BE — 5 operation · 멱등 · 감사(가짜 포트 → 503c 뒤 실제 통합) | P2 | BE | L3 | 대기(빈자리) | D-055 | claude-opus-5-5 · medium | [지시서](specs/T-P2-503.md) 503b 절 |
