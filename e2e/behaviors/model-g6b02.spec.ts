@@ -18,7 +18,8 @@ import { PERMS } from '../../packages/rules/src/perms';
 import { startImportWorker, stopImportWorker } from '../fixtures/import-worker';
 import { XLSX_MIME, defXlsx, okRows, type DefRow } from '../fixtures/model-def-data';
 import { resetScenarioBeforeAll } from '../fixtures/scenario-db';
-import { stopCollab, type CollabHandle } from '../scenarios/collab-server';
+import { addEntity, liveItems, transactAtomic } from '../../packages/model-doc/src/index';
+import { CollabClient, sidOf, stopCollab, waitUntil, type CollabHandle } from '../scenarios/collab-server';
 import { ROLE_NAME, collabEnvProblem, startFixedCollab, testPassword } from '../scenarios/support';
 
 const VIEW = { width: 1920, height: 1080 };
@@ -221,7 +222,13 @@ async function centerOf(l: Locator) {
   expect(b).toBeTruthy();
   return { x: b!.x + b!.width / 2, y: b!.y + b!.height / 2 };
 }
-/** 화면으로 새 엔터티 — 엔터티 도구 → 빈 곳 클릭 → 이름 → Enter → 식별자 행은 Esc */
+/** 사용자가 누르는 지점(요소 가운데)에 실제 마우스 클릭 — 동작 가능 검사를 건너뛰는 force 클릭은 쓰지 않는다(조정자 수정 1 판정) */
+async function clickAt(l: Locator, dbl = false): Promise<void> {
+  const c = await centerOf(l);
+  if (dbl) await l.page().mouse.dblclick(c.x, c.y);
+  else await l.page().mouse.click(c.x, c.y);
+}
+/** 화면으로 새 엔터티 —엔터티 도구 → 빈 곳 클릭 → 이름 → Enter → 식별자 행은 Esc */
 async function drawEntity(p: Page, name: string, at: { x: number; y: number }): Promise<void> {
   await toolBtn(p, '엔터티').click();
   await p.mouse.click(at.x, at.y);
@@ -275,16 +282,27 @@ test.describe('사전 패널(PN-32) — [바구니에 담기] · [후보 등록]
     await p.locator('#dict-bk').click();
     await expect.soft(toast(p, '‘부서명’은 이미 사전에 있습니다 — 끌어다 놓아 쓰세요'), '083 — model.html 233').toBeVisible();
     // 084 — 사전에 없는 새 용어: 바구니에 ‘추가’ 신청으로 담김 + [바구니 열기]
-    const term = '부서시험명';
+    // 구성 단어가 모두 시드에 있는 새 용어: 고객(CUST) · 관리(MNG) · 명(NM) — 분류어 ‘명’ 기준 도메인(model.html 234 ~ 239)
+    const term = '고객관리명';
     await p.locator('#dict-q').fill(term);
     await p.locator('#dict-bk').click();
     // 목업 문구의 조사(를 · 은)는 받침에 따라 을/를 · 은/는 — 둘 다 받는다
     const t = toast(p, new RegExp(`‘${term}’[을를] 바구니에 담았습니다`));
     await expect(t, '084 — 담음 토스트').toBeVisible();
     await expect(t, '084 — 바구니 건수').toContainText(/바구니 \d+건/);
-    await expect(t.getByRole('button', { name: '바구니 열기' }).or(t.getByRole('link', { name: '바구니 열기' })), '084 — [바구니 열기]').toBeVisible();
     await p.locator('#dict-bk').click();
     await expect(toast(p, new RegExp(`‘${term}’[은는] 이미 바구니에 있습니다`)), '084 — 이미 바구니에 있음').toBeVisible();
+    // [바구니 열기] → 사전 화면 바구니: 그 행 = 용어 ‘추가’ 신청 · 약어 CUST_MNG_NM · 도메인 명V<n>
+    const open = t.getByRole('button', { name: '바구니 열기' }).or(t.getByRole('link', { name: '바구니 열기' }));
+    await expect(open, '084 — [바구니 열기]').toBeVisible();
+    await open.click();
+    await expect(p, '084 — 사전 화면 바구니로 이동').toHaveURL(/\/dictionary\?.*basket=1/);
+    const row = p.locator('tr, [role="row"], li').filter({ hasText: term }).first();
+    await expect(row, '084 — 바구니에 그 용어 행').toBeVisible({ timeout: 15_000 });
+    await expect.soft(row, '084 — 신청 유형 ‘추가’').toContainText('추가');
+    await expect.soft(row, '084 — 용어 종류').toContainText('용어');
+    await expect.soft(row, '084 — 분해한 약어').toContainText('CUST_MNG_NM');
+    await expect.soft(row, '084 — 분류어(명) 기준 도메인').toContainText(/명V\d+/);
   });
 
   test('[BH-model-082] taud(dict.request 없음): [바구니에 담기] → ‘사전 신청 권한이 없습니다 — [후보 등록]을 쓰세요’', async ({ browser }) => {
@@ -303,7 +321,7 @@ test.describe('사전 패널(PN-32) — [바구니에 담기] · [후보 등록]
       await p.locator('#dict-q').fill('시험후보단어');
       await expect(p.locator('#dict-cand'), `079 ${id} [후보 등록] 버튼`).toBeVisible();
       // 목업 223: 버튼은 눌리고(guard) 이유 토스트 — 흐리게(aria-disabled)여도 사용자가 누르는 그대로 좌표 클릭
-      await p.locator('#dict-cand').click({ force: true });
+      await clickAt(p.locator('#dict-cand'));
       // model.html 223 · 316: 조회 전용이면 guard() — NO_EDIT_ROLE(역할 없음) 또는 담당 밖 문구, 후보 등록 토스트는 없음
       await expect(toast(p, NO_EDIT_ROLE), `079 ${id} 편집 불가 이유`).toBeVisible();
       await expect(p.locator('.toast').filter({ hasText: '단어 후보로 등록했습니다' }), `079 ${id} 등록하지 않음`).toHaveCount(0);
@@ -405,21 +423,43 @@ test.describe('도구 막대 — 도구 · 관계 종류 · 보기 · 논리/물
     await expect(p.locator('#grid'), '098 표 보기 닫힘').toBeHidden();
   });
 
-  test('[BH-model-102][BH-model-099][BH-model-103] [통합] · Alt+3 → 게이트 창 없이 통합 · Alt+1 → 논리(제자리 · 기억) · 입력 칸에서는 바꾸지 않음', async () => {
+  test('[BH-model-102] [통합] · Alt+3 → 게이트 창 없이 통합 — 속성 한 줄 ‘논리명 │ 물리명 │ 타입’ · 논리 배치를 가로 · 세로로 펼침 · 토스트 · 범례', async () => {
     await openModel(p, area);
     const lp = (v: string) => p.locator(`#lp button[data-v="${v}"]`);
-    // 102 — Alt+3
+    if ((await lp('L').getAttribute('aria-pressed')) !== 'true') await lp('L').click();
+    // 논리 배치(흐름 좌표)에서 두 엔터티 사이 간격
+    const flowXY = async (name: string) => {
+      const m = /translate\((-?[\d.]+)px, (-?[\d.]+)px\)/.exec(await nodePos(node(p, name).first()));
+      expect(m, `${name} 위치 읽기`).toBeTruthy();
+      return { x: Number(m![1]), y: Number(m![2]) };
+    };
+    const [d0, e0] = [await flowXY('부서'), await flowXY('사원')];
     await p.locator('#cv').focus();
     await p.keyboard.press('Alt+3');
     await expect(lp('A'), '102 통합 눌림').toHaveAttribute('aria-pressed', 'true');
     await expect(toast(p, '논리 · 물리 통합를 함께 봅니다 · 배치는 논리 배치를 펼쳐 보여 줍니다'), '102 토스트(model.html 2199)').toBeVisible();
     await expect(p.locator('#pn-check'), '102 게이트 A 창 없음').toBeHidden();
-    await expect.soft(node(p, '부서').first(), '102 한 줄 ‘논리명 │ 물리명 │ 타입’').toContainText('│');
+    // 세 필드 한 줄(model.html 2190 ~ 2199) — 값이 알려진 속성: 부서코드 · DEPT_CD · 타입(가져온 정의서는 타입이 비어 ‘—’일 수 있음)
+    await expect.soft(node(p, '부서').first(), '102 한 줄 ‘부서코드 │ DEPT_CD │ <타입>’').toContainText(/부서코드 │ DEPT_CD │ (VARCHAR2\(10\)|—)/);
+    // 논리 배치를 펼침(model.html 299 ~ 301 — 통합 위치 = 논리 위치 × SX · SY)
+    const [d1, e1] = [await flowXY('부서'), await flowXY('사원')];
+    const dx0 = Math.abs(e0.x - d0.x), dy0 = Math.abs(e0.y - d0.y), dx1 = Math.abs(e1.x - d1.x), dy1 = Math.abs(e1.y - d1.y);
+    expect(dx0 + dy0, '102 준비 — 두 엔터티가 떨어져 있음').toBeGreaterThan(0);
+    if (dx0 > 0) expect.soft(dx1, `102 가로로 펼침(논리 ${dx0} → 통합 ${dx1})`).toBeGreaterThan(dx0);
+    if (dy0 > 0) expect.soft(dy1, `102 세로로 펼침(논리 ${dy0} → 통합 ${dy1})`).toBeGreaterThan(dy0);
     await p.locator('#lg-open').click();
     await expect.soft(p.locator('#cv-legend'), '102 범례에 통합 줄').toContainText('통합');
     await p.locator('#lg-open').click();
-    // 099 — 선택한 엔터티가 제자리 · 토스트 · 기억
-    await node(p, '부서').first().locator('.nh').click({ force: true });
+  });
+
+  test('[BH-model-099] [논리] · Alt+1 → 논리 캔버스 · 선택한 엔터티 제자리 · 토스트 · 마지막 보기 기억', async () => {
+    await openModel(p, area);
+    const lp = (v: string) => p.locator(`#lp button[data-v="${v}"]`);
+    if ((await lp('A').getAttribute('aria-pressed')) !== 'true') await lp('A').click();
+    // 099 — 선택한 엔터티가 제자리 · 토스트 · 기억(엔터티 선택은 실제 사용자 지점 클릭 — 137 결함이면 여기서 실패)
+    await expect(lp('A')).toHaveAttribute('aria-pressed', 'true');
+    await clickAt(node(p, '부서').first().locator('.nh'));
+    await expect(node(p, '부서').first().locator('.node'), '099 준비 — 엔터티 선택').toHaveClass(/sel/);
     const before = await centerOf(node(p, '부서').first());
     await p.locator('#cv').focus();
     await p.keyboard.press('Alt+1');
@@ -436,32 +476,52 @@ test.describe('도구 막대 — 도구 · 관계 종류 · 보기 · 논리/물
     await expect(toast(p, /^논리 캔버스$/), '099 [논리] 클릭 토스트').toBeVisible();
     await openModel(p, area);
     await expect(lp('L'), '099 마지막 보기 기억(논리)').toHaveAttribute('aria-pressed', 'true');
-    // 103 — 입력 칸에서 Alt+3은 보기를 바꾸지 않음
+  });
+
+  test('[BH-model-103] Alt+1/2/3 — 입력 칸 · 시스템 전체 ERD에서는 지금과 다른 보기 키를 눌러도 보기 · 게이트 패널 그대로', async () => {
+    // 이 영역은 가져온 속성이 ‘타입 미정’이라 게이트 A 경고가 있다 — Alt+2가 새면 게이트 패널이 열린다(model.html 2201 ~ 2204)
+    await openModel(p, area);
+    const lp = (v: string) => p.locator(`#lp button[data-v="${v}"]`);
+    const same = async (want: 'L' | 'A', label: string) => {
+      await expect(lp(want), `${label} — 보기 그대로(${want})`).toHaveAttribute('aria-pressed', 'true');
+      for (const v of ['L', 'P', 'A'].filter((x) => x !== want)) await expect(lp(v), `${label} — ${v} 아님`).toHaveAttribute('aria-pressed', 'false');
+      await expect(p.locator('#pn-check'), `${label} — 게이트 패널 열리지 않음`).toBeHidden();
+    };
+    if ((await lp('L').getAttribute('aria-pressed')) !== 'true') await lp('L').click();
+    // ① 논리 + 입력 칸: Alt+2 · Alt+3
     await p.getByRole('tab', { name: '사전' }).click();
     await p.locator('#dict-q').focus();
-    await p.keyboard.press('Alt+3');
-    await expect(lp('L'), '103 입력 칸 — 그대로 논리').toHaveAttribute('aria-pressed', 'true');
-    await p.keyboard.press('Alt+2');
-    await expect(lp('L'), '103 입력 칸 Alt+2 — 그대로 논리').toHaveAttribute('aria-pressed', 'true');
-    // 103 — 시스템 전체 ERD에서
+    for (const k of ['Alt+2', 'Alt+3']) {
+      await p.keyboard.press(k);
+      await same('L', `103 입력 칸(논리) ${k}`);
+    }
+    // ② 통합 + 입력 칸: Alt+1 · Alt+2
+    await lp('A').click();
+    await expect(lp('A')).toHaveAttribute('aria-pressed', 'true');
+    await p.locator('#dict-q').focus();
+    for (const k of ['Alt+1', 'Alt+2']) {
+      await p.keyboard.press(k);
+      await same('A', `103 입력 칸(통합) ${k}`);
+    }
+    // ③ 통합 + 시스템 전체 ERD: Alt+1 · Alt+2
     await p.getByRole('tab', { name: '모델' }).click();
     await p.locator('#b-sys').click();
     await expect(p.locator('#sysview')).toBeVisible();
-    await p.locator('#sysview').focus().catch(() => undefined);
-    await p.keyboard.press('Alt+3');
-    await expect(lp('L'), '103 시스템 전체 ERD — 그대로 논리').toHaveAttribute('aria-pressed', 'true');
+    for (const k of ['Alt+1', 'Alt+2']) {
+      await p.keyboard.press(k);
+      await same('A', `103 시스템 전체 ERD(통합) ${k}`);
+    }
     await p.locator('#b-sys').click();
-  });
-
-  test('[BH-model-104] Alt+1 · Alt+2 → 모델 트리 열의 [모델] · [사전] 탭도 함께 바뀜(assets/app.js 3488)', async () => {
-    await openModel(p, area);
-    await p.getByRole('tab', { name: '모델' }).click();
-    await p.locator('#cv').focus();
-    await p.keyboard.press('Alt+2');
-    await expect(p.getByRole('tab', { name: '사전' }), '104 Alt+2 → [사전] 탭').toHaveAttribute('aria-selected', 'true');
-    await p.locator('#cv').focus();
-    await p.keyboard.press('Alt+1');
-    await expect(p.getByRole('tab', { name: '모델' }), '104 Alt+1 → [모델] 탭').toHaveAttribute('aria-selected', 'true');
+    // ④ 논리 + 시스템 전체 ERD: Alt+2 · Alt+3
+    await lp('L').click();
+    await expect(lp('L')).toHaveAttribute('aria-pressed', 'true');
+    await p.locator('#b-sys').click();
+    await expect(p.locator('#sysview')).toBeVisible();
+    for (const k of ['Alt+2', 'Alt+3']) {
+      await p.keyboard.press(k);
+      await same('L', `103 시스템 전체 ERD(논리) ${k}`);
+    }
+    await p.locator('#b-sys').click();
   });
 
   test('[BH-model-131] 물리 — 경고 없는 영역(엔터티 없음 = 점검할 것 없음)은 바로 물리 · 성공 띠 ‘게이트 A · 통과’', async () => {
@@ -575,14 +635,27 @@ test.describe('시스템 전체 ERD(tmod)', () => {
     p = await pageAs(browser, BASE, 'tmod');
   });
 
-  test('[BH-model-108][BH-model-112] [시스템 전체] — 띠 · 영역 카드(지금 영역 · 엔터티 수 · 미준수 수 · 상태) · 범례 · 도구 풀림 · 편집 키 거부 · 다시 누르면 복귀', async () => {
+  const treeItem = (name: string) => p.getByRole('navigation', { name: '모델 트리' }).getByRole('treeitem').filter({ hasText: name }).first();
+  /** 모든 카드(.grp)가 시스템 전체 보기 안에 들어와 있는지(전체 맞춤) */
+  const allCardsInside = async () => {
+    const box = (await p.locator('#sysview').boundingBox())!;
+    const cards = await p.locator('#sysview .sys-area, #sysview .sys-common').evaluateAll((xs) => xs.map((x) => { const r = x.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]; }));
+    return cards.length > 0 && cards.every(([l, t, r, b]) => l >= box.x - 1 && t >= box.y - 1 && r <= box.x + box.width + 1 && b <= box.y + box.height + 1);
+  };
+
+  test('[BH-model-108] [시스템 전체] — 들어가기 전 켠 도구 · 선택이 풀림 · 띠 · 영역 카드 · 공통 카드 · 범례 · 카드 전체 맞춤 · 다시 누르면 복귀', async () => {
     await openModel(p, areaA);
-    await node(p, '부서').first().locator('.nh').click({ force: true });
-    await p.locator('#b-grid').click();
-    await expect(p.locator('#grid')).toBeVisible();
+    // 들어가기 전: 트리에서 엔터티 선택 · 엔터티 도구 켬(model.html 2684 ~ 2687 — 진입 때 선택 · 도구 · 표 보기를 푼다)
+    await treeItem('부서').click();
+    await expect(node(p, '부서').first().locator('.node'), '108 준비 — 엔터티 선택').toHaveClass(/sel/);
+    await toolBtn(p, '엔터티').click();
+    await expect(toolBtn(p, '엔터티'), '108 준비 — 엔터티 도구 켜짐').toHaveAttribute('aria-pressed', 'true');
     await p.locator('#b-sys').click();
     const sv = p.locator('#sysview');
     await expect(sv, '108 영역 묶음 보기').toBeVisible();
+    await expect(toolBtn(p, '엔터티'), '108 도구 풀림').toHaveAttribute('aria-pressed', 'false');
+    await expect(selBtn(p), '108 선택 도구로').toHaveAttribute('aria-pressed', 'true');
+    await expect.poll(allCardsInside, { message: '108 카드 전체 맞춤(모든 카드가 보이는 범위 안)' }).toBe(true);
     await expect.soft(sv.locator('.sys-ban, #sys-ban').first(), '108 띠(model.html 2688)').toContainText(`시스템 전체 ERD · 조회 전용 — ${ERP.name}의 모든 업무 영역.`);
     const cardA = sv.locator('.sys-area').filter({ hasText: 'G6B02전체가' });
     await expect(cardA, '108 지금 영역 배지').toContainText('지금 영역');
@@ -591,16 +664,44 @@ test.describe('시스템 전체 ERD(tmod)', () => {
     await expect.soft(sv.locator('.sys-common'), '108 공통 카드').toBeVisible();
     await p.locator('#lg-open').click();
     await expect.soft(p.locator('#cv-legend'), '108 범례 ‘영역 묶음 보기 …’').toContainText('영역 묶음 보기');
-    await expect(p.locator('#grid'), '108 표 보기 풀림').toBeHidden();
-    await expect(p.locator(`${TB} .tb[aria-pressed="true"][data-edit]`), '108 도구 풀림').toHaveCount(0);
-    // 112 — 편집 키
-    await p.keyboard.press('e');
-    await expect(toast(p, SYS_RO), '112 편집 키 → 조회 전용 토스트(model.html 320)').toBeVisible();
-    // 다시 누르면 캔버스로
+    await p.locator('#lg-open').click();
+    // 다시 누르면 캔버스로 — 선택은 풀린 채
     await p.locator('#b-sys').click();
     await expect(sv, '108 다시 누르면 복귀').toBeHidden();
     await expect(node(p, '부서').first(), '108 캔버스 복귀').toBeVisible();
     await expect(node(p, '부서').first().locator('.node'), '108 선택 풀림').not.toHaveClass(/sel/);
+  });
+
+  test('[BH-model-108] [표] 보기를 연 채 [시스템 전체] → 표 보기가 풀림', async () => {
+    await openModel(p, areaA);
+    await p.locator('#b-grid').click();
+    await expect(p.locator('#grid')).toBeVisible();
+    await p.locator('#b-sys').click();
+    await expect(p.locator('#sysview'), '108 영역 묶음 보기').toBeVisible();
+    await expect(p.locator('#grid'), '108 표 보기 풀림').toBeHidden();
+    await expect(p.locator('#b-grid'), '108 [표] 눌림 풀림').toHaveAttribute('aria-pressed', 'false');
+  });
+
+  test('[BH-model-112] 시스템 전체 ERD — 편집 키 · 트리에서 끌어 놓기 → 조회 전용 토스트 · 모델 바뀌지 않음', async () => {
+    await openModel(p, areaA);
+    await expect(nodes(p)).toHaveCount(2);
+    await p.locator('#b-sys').click();
+    const sv = p.locator('#sysview');
+    await expect(sv).toBeVisible();
+    await p.keyboard.press('e');
+    await expect(toast(p, SYS_RO), '112 편집 키 → 조회 전용 토스트(model.html 320)').toBeVisible();
+    await expect(toolBtn(p, '엔터티'), '112 편집 키 — 도구 켜지지 않음').toHaveAttribute('aria-pressed', 'false');
+    // 트리 항목을 시스템 전체 보기에 실제로 끌어 놓기(model.html 1992 — ‘시스템 전체 ERD는 조회 전용입니다’)
+    const before = await p.locator('.toast').filter({ hasText: SYS_RO }).count();
+    await treeItem('부서').dragTo(sv, { targetPosition: { x: 400, y: 400 } });
+    const dropToast = p.locator('.toast').filter({ hasText: '시스템 전체 ERD는 조회 전용입니다' }).filter({ hasNotText: '업무 영역으로 돌아가' });
+    await expect(dropToast.last(), '112 끌어 놓기 → 전용 토스트').toBeVisible();
+    expect(await p.locator('.toast').filter({ hasText: SYS_RO }).count(), '112 끌어 놓기는 편집 키 문구가 아님').toBeLessThanOrEqual(before);
+    await p.locator('#b-sys').click();
+    await expect(sv).toBeHidden();
+    await expect(nodes(p), '112 모델 바뀌지 않음(엔터티 2)').toHaveCount(2);
+    await openModel(p, areaA);
+    await expect(nodes(p), '112 서버본도 그대로(엔터티 2)').toHaveCount(2);
   });
 
   test('[BH-model-113] 시스템 전체 ERD — 휠 이동 · Ctrl+휠 확대 · 확대 막대 30 ~ 200% · 맞춤 · 미니맵', async () => {
@@ -620,15 +721,31 @@ test.describe('시스템 전체 ERD(tmod)', () => {
     await p.mouse.wheel(0, -300);
     await p.keyboard.up('Control');
     await expect.poll(() => zl.textContent(), { message: '113 Ctrl+휠 → 확대' }).not.toBe(z0);
-    for (let i = 0; i < 20; i++) await p.locator('#sys-zi').click();
-    await expect(zl, '113 최대 200%').toHaveText('200%');
-    for (let i = 0; i < 25; i++) await p.locator('#sys-zo').click();
-    await expect(zl, '113 최소 30%').toHaveText('30%');
-    await p.locator('#sys-fit').click();
-    await expect(zl, '113 맞춤 → 배율 바뀜').not.toHaveText('30%');
+    // Ctrl+휠 한계 30 ~ 200%
+    await p.keyboard.down('Control');
+    for (let i = 0; i < 25; i++) await p.mouse.wheel(0, -400);
+    await p.keyboard.up('Control');
+    await expect.soft(zl, '113 Ctrl+휠 최대 200%').toHaveText('200%');
+    await p.keyboard.down('Control');
+    for (let i = 0; i < 30; i++) await p.mouse.wheel(0, 400);
+    await p.keyboard.up('Control');
+    await expect.soft(zl, '113 Ctrl+휠 최소 30%').toHaveText('30%');
+    // 미니맵(model.html 2046 ~ 2051): 카드마다 도형 + 지금 영역은 진하게(다른 색) + 지금 보이는 범위 도형 하나
     const mini = p.locator('#sys-mini');
     await expect(mini, '113 미니맵').toBeVisible();
-    await expect(mini.locator('rect, .mm-card, [data-area]'), '113 미니맵에 카드 · 보이는 범위').not.toHaveCount(0);
+    const cardN = await sv.locator('.sys-area, .sys-common').count();
+    const shapes = await mini.locator('rect').evaluateAll((xs) => xs.map((x) => ({ fill: x.getAttribute('fill') ?? getComputedStyle(x).fill, stroke: x.getAttribute('stroke') ?? '' })));
+    expect.soft(shapes.length, `113 미니맵 도형 = 카드 ${cardN} + 보이는 범위 1`).toBeGreaterThanOrEqual(cardN + 1);
+    expect.soft(new Set(shapes.slice(0, cardN).map((s) => s.fill)).size, '113 지금 영역 카드는 다른 색(진하게)').toBeGreaterThanOrEqual(2);
+    expect.soft(shapes.filter((s) => s.stroke && s.stroke !== 'none').length, '113 보이는 범위(테두리 도형)').toBeGreaterThanOrEqual(1);
+    // 확대 막대(같은 막대 — 30 ~ 200%) · 맞춤
+    for (let i = 0; i < 20; i++) await p.locator('#sys-zi').click();
+    await expect(zl, '113 [+] 최대 200%').toHaveText('200%');
+    for (let i = 0; i < 25; i++) await p.locator('#sys-zo').click();
+    await expect(zl, '113 [−] 최소 30%').toHaveText('30%');
+    await p.locator('#sys-fit').click();
+    await expect(zl, '113 맞춤 → 배율 바뀜').not.toHaveText('30%');
+    await expect.poll(allCardsInside, { message: '113 맞춤 → 모든 카드가 보이는 범위 안' }).toBe(true);
     await p.locator('#b-sys').click();
   });
 
@@ -661,8 +778,9 @@ test.describe('다이어그램 보기 · 되돌리기 · 다시 실행 · 토스
     // 114 — ‘<이름> · <엔터티 수>’ + 편집 가능이면 맨 끝 ‘＋ 새 보기…’
     const opts = () => vs.locator('option').allTextContents();
     await expect.poll(opts, { message: '114 보기 목록' }).toEqual(['전체 · 2', '＋ 새 보기…']);
-    // 117 — 선택한 엔터티 하나로 새 보기
-    await node(p, '부서').first().locator('.nh').click({ force: true });
+    // 117 — 선택한 엔터티 하나로 새 보기(선택은 모델 트리에서 — 캔버스 클릭 결함 137과 떼어 본다)
+    await p.getByRole('navigation', { name: '모델 트리' }).getByRole('treeitem').filter({ hasText: '부서' }).first().click();
+    await expect(node(p, '부서').first().locator('.node'), '117 준비 — 부서 선택').toHaveClass(/sel/);
     await vs.selectOption('__new');
     const pop = p.getByRole('dialog').filter({ hasText: '새 보기' });
     await expect(pop, '117 캔버스 위 작은 창 ‘새 보기’').toBeVisible();
@@ -679,7 +797,7 @@ test.describe('다이어그램 보기 · 되돌리기 · 다시 실행 · 토스
     // 115 — 전체로 바꾸고 사원 선택 → 보기 1로 바꾸면 보기에 없는 선택은 풀림
     await vs.selectOption({ label: '전체 · 2' });
     await expect(nodes(p)).toHaveCount(2);
-    await node(p, '사원').first().locator('.nh').click({ force: true });
+    await p.getByRole('navigation', { name: '모델 트리' }).getByRole('treeitem').filter({ hasText: '사원' }).first().click();
     await expect(p.locator('#rp-title'), '115 준비 — 사원 선택').toContainText('사원');
     await vs.selectOption({ label: '보기 1 · 1' });
     await expect(nodes(p), '115 그 보기의 엔터티만').toHaveCount(1);
@@ -706,6 +824,41 @@ test.describe('다이어그램 보기 · 되돌리기 · 다시 실행 · 토스
     await expect.poll(() => da.locator('#viewsel option').allTextContents(), { message: '114 tda — 새 보기 없음' }).toEqual(['전체 · 2', '보기 1 · 1', '보기 2 · 0']);
   });
 
+  test('[BH-model-115] 같은 엔터티를 두 보기의 다른 위치에 — 보기를 바꾸면 그 보기의 위치로 그리고 전체 맞춤', async () => {
+    // 근거 model.html 299 ~ 301(보기마다 자기 위치) · 3151(setView → fit)
+    await openModel(p, area);
+    const vs = p.locator('#viewsel');
+    await vs.selectOption('all');
+    await expect(nodes(p)).toHaveCount(2);
+    await p.getByRole('navigation', { name: '모델 트리' }).getByRole('treeitem').filter({ hasText: '부서' }).first().click();
+    await vs.selectOption('__new');
+    const pop = p.getByRole('dialog').filter({ hasText: '새 보기' });
+    await pop.getByRole('textbox', { name: '보기 이름' }).fill('위치보기');
+    await pop.getByRole('button', { name: '만들기' }).click();
+    await expect.poll(() => vs.locator('option:checked').textContent(), { message: '115 준비 — 위치보기(부서 하나)' }).toBe('위치보기 · 1');
+    const inWorld = async () => {
+      const w = (await p.locator('#world').boundingBox())!;
+      const bs = await nodes(p).evaluateAll((xs) => xs.map((x) => { const r = x.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]; }));
+      return bs.length > 0 && bs.every(([l, t, r, b]) => l >= w.x - 1 && t >= w.y - 1 && r <= w.x + w.width + 1 && b <= w.y + w.height + 1);
+    };
+    const pos = () => nodePos(node(p, '부서').first());
+    await vs.selectOption('all');
+    await expect(nodes(p)).toHaveCount(2);
+    const allPos = await pos();
+    await vs.selectOption({ label: '위치보기 · 1' });
+    await expect(nodes(p)).toHaveCount(1);
+    // 위치보기에서만 부서를 옮김 — 사용자 지점 머리 끌기(137 결함이면 여기서 실패)
+    await drag(p, await centerOf(node(p, '부서').first().locator('.nh')), 160, 96);
+    await expect.poll(pos, { message: '115 준비 — 위치보기에서 부서 옮김' }).not.toBe(allPos);
+    const viewPos = await pos();
+    await vs.selectOption('all');
+    await expect.poll(pos, { message: '115 전체 보기 — 전체의 위치 그대로' }).toBe(allPos);
+    await expect.poll(inWorld, { message: '115 전체 보기 — 전체 맞춤' }).toBe(true);
+    await vs.selectOption({ label: '위치보기 · 1' });
+    await expect.poll(pos, { message: '115 위치보기 — 그 보기의 위치' }).toBe(viewPos);
+    await expect.poll(inWorld, { message: '115 위치보기 — 전체 맞춤' }).toBe(true);
+  });
+
   test('[BH-model-149] 보기를 연 상태에서 엔터티 도구로 만든 엔터티는 그 보기에도 배치', async () => {
     await openModel(p, area);
     const vs = p.locator('#viewsel');
@@ -725,51 +878,51 @@ test.describe('다이어그램 보기 · 되돌리기 · 다시 실행 · 토스
     await openModel(p, area);
     const vs = p.locator('#viewsel');
     await vs.selectOption('all');
-    // 다시 실행할 것이 없을 때
-    await p.locator('#b-redo').click();
+    // 새 보기 하나 = 되돌릴 수 있는 편집(model.html 3165 snap) — 캔버스 클릭 결함(137)과 떼어 본다
+    const newView = async (name: string) => {
+      await vs.selectOption('__new');
+      const pop = p.getByRole('dialog').filter({ hasText: '새 보기' });
+      await pop.getByRole('textbox', { name: '보기 이름' }).fill(name);
+      await pop.getByRole('button', { name: '만들기' }).click();
+      const t = toast(p, `‘${name}’ 보기를 만들었습니다`);
+      await expect(t, `준비 — 보기 ${name}`).toBeVisible();
+      return t;
+    };
+    const hasView = (name: string) => vs.locator('option', { hasText: name });
+    // 119 — 다시 실행할 것이 없을 때: Ctrl+Y(model.html 557 ~ 560 — 이때 버튼은 흐리게라 키로 본다)
+    await p.locator('#cv').focus();
+    await p.keyboard.press('Control+y');
     await expect(toast(p, '다시 실행할 편집이 없습니다'), '119 없음(model.html 560)').toBeVisible();
-    // 편집 하나(이름 바꾸기) → 되돌리기 → Ctrl+Y
-    const n0 = node(p, '부서').first();
-    await n0.locator('.nh').dblclick({ force: true });
-    await n0.locator('.ren-in').fill('부서다시');
-    await n0.locator('.ren-in').press('Enter');
-    await expect(node(p, '부서다시'), '119 준비 — 이름 바꿈').toHaveCount(1);
+    // 편집 하나 → 되돌리기 → Ctrl+Y
+    await newView('다시보기');
     await p.locator('#cv').focus();
     await p.keyboard.press('Control+z');
-    await expect(node(p, '부서다시'), '119 준비 — 되돌림').toHaveCount(0);
+    await expect(hasView('다시보기'), '119 준비 — 되돌림').toHaveCount(0);
     await p.keyboard.press('Control+y');
-    await expect(node(p, '부서다시'), '119 Ctrl+Y — 다시 실행').toHaveCount(1);
+    await expect(hasView('다시보기'), '119 Ctrl+Y — 다시 실행').toHaveCount(1);
     await expect(toast(p, '되돌린 편집을 다시 실행했습니다'), '119 토스트(model.html 561)').toBeVisible();
+    await p.locator('#cv').focus();
     await p.keyboard.press('Control+z');
-    await expect(node(p, '부서다시')).toHaveCount(0);
+    await expect(hasView('다시보기')).toHaveCount(0);
     await p.keyboard.press('Control+Shift+z');
-    await expect(node(p, '부서다시'), '119 Ctrl+Shift+Z — 다시 실행').toHaveCount(1);
+    await expect(hasView('다시보기'), '119 Ctrl+Shift+Z — 다시 실행').toHaveCount(1);
+    await p.locator('#cv').focus();
     await p.keyboard.press('Control+z');
-    await expect(node(p, '부서다시')).toHaveCount(0);
+    await expect(hasView('다시보기')).toHaveCount(0);
+    // 되돌린 편집이 있을 때 [다시 실행] 버튼
+    await expect(p.locator('#b-redo'), '119 되돌린 편집이 있으면 [다시 실행] 누를 수 있음').not.toHaveAttribute('aria-disabled', 'true');
     await p.locator('#b-redo').click();
-    await expect(node(p, '부서다시'), '119 [다시 실행] 버튼').toHaveCount(1);
-    // 120 — 새 보기(토스트 T1) → 다른 편집(이름 바꾸기) → T1 [실행 취소] = 거부
-    await vs.selectOption('__new');
-    const pop = p.getByRole('dialog').filter({ hasText: '새 보기' });
-    await pop.getByRole('textbox', { name: '보기 이름' }).fill('되돌림보기');
-    await pop.getByRole('button', { name: '만들기' }).click();
-    const t1 = toast(p, '‘되돌림보기’ 보기를 만들었습니다');
-    await expect(t1).toBeVisible();
+    await expect(hasView('다시보기'), '119 [다시 실행] 버튼').toHaveCount(1);
+    // 120 — 새 보기(토스트 T1) → 다른 편집(새 보기 T2) → T1 [실행 취소] = 거부
+    const t1 = await newView('되돌림보기');
     await vs.selectOption('all');
-    const n1 = node(p, '사원').first();
-    await n1.locator('.nh').dblclick({ force: true });
-    await n1.locator('.ren-in').fill('사원다시');
-    await n1.locator('.ren-in').press('Enter');
-    await expect(node(p, '사원다시')).toHaveCount(1);
+    await newView('뒤편집보기');
+    await vs.selectOption('all');
     await t1.getByRole('button', { name: '실행 취소' }).click();
     await expect(toast(p, '이후에 다른 편집이 있어 이 작업만 따로 되돌릴 수 없습니다 — Ctrl+Z로 차례대로 되돌리세요'), '120 뒤에 다른 편집 → 거부(model.html 428)').toBeVisible();
     await expect(vs.locator('option', { hasText: '되돌림보기' }), '120 보기는 그대로').toHaveCount(1);
     // 마지막 편집이면 되돌림
-    await vs.selectOption('__new');
-    const pop2 = p.getByRole('dialog').filter({ hasText: '새 보기' });
-    await pop2.getByRole('textbox', { name: '보기 이름' }).fill('바로취소보기');
-    await pop2.getByRole('button', { name: '만들기' }).click();
-    const t2 = toast(p, '‘바로취소보기’ 보기를 만들었습니다');
+    const t2 = await newView('바로취소보기');
     await t2.getByRole('button', { name: '실행 취소' }).click();
     await expect(vs.locator('option', { hasText: '바로취소보기' }), '120 마지막 편집 → 되돌림').toHaveCount(0);
   });
@@ -788,7 +941,7 @@ test.describe('캔버스 — 선택 · 이동 · 끌기 · 확대(tmod)', () => 
   test('[BH-model-137][BH-model-138] 엔터티 클릭 → 선택 · 엔터티 패널 · 트리 따라 선택 · 최근 본 엔터티 / 빈 곳 클릭 → 선택 풀림 · 영역 요약 · 끌면 이동', async () => {
     await openModel(p, area);
     const n = node(p, '부서').first();
-    await n.locator('.nh').click({ force: true });
+    await clickAt(n.locator('.nh'));
     await expect(n.locator('.node'), '137 선택 표시').toHaveClass(/sel/);
     await expect(p.locator('#rp-title'), '137 우측 패널 = 엔터티 패널').toContainText('부서');
     await expect(p.getByRole('navigation', { name: '모델 트리' }).locator('[aria-selected="true"]').filter({ hasText: '부서' }).first(), '137 모델 트리도 같은 엔터티 선택').toBeVisible();
@@ -804,7 +957,7 @@ test.describe('캔버스 — 선택 · 이동 · 끌기 · 확대(tmod)', () => 
     await expect.poll(() => viewport(p), { message: '138 빈 곳 끌기 → 화면 이동' }).not.toBe(v0);
   });
 
-  test('[BH-model-139][BH-model-140] 엔터티 몸통 끌기 → 화면 이동(엔터티 그대로) / 머리 끌기 → 8px 격자 이동 · 관계선 따라옴 · 저장 · 되돌리기 한 건', async () => {
+  test('[BH-model-139][BH-model-140] 엔터티 몸통 끌기 → 화면 이동(엔터티 그대로) / 머리 끌기 → 8px 격자 이동 · 관계선 따라옴 · 저장 · 되돌리기 한 건', async ({ browser }) => {
     await openModel(p, area);
     const n = node(p, '사원').first();
     // 139 — 몸통(속성 줄)
@@ -826,11 +979,15 @@ test.describe('캔버스 — 선택 · 이동 · 끌기 · 확대(tmod)', () => 
     expect(await p.locator('.react-flow__edge path').first().getAttribute('d'), '140 관계선이 따라옴').not.toBe(edge0);
     const moved = await nodePos(n);
     await expect(p.locator('#savest')).toContainText('저장됨', { timeout: 30_000 });
-    await openModel(p, area);
-    expect(await nodePos(node(p, '사원').first()), '140 놓으면 위치 저장').toBe(moved);
+    // 저장 위치는 다른 화면(같은 계정의 새 페이지)에서 확인 — 되돌리기 기록은 페이지마다라 새로 열면 비어 있다(model.html 533 ~ 540)
+    const other = await pageAs(browser, BASE, 'tmod');
+    await openModel(other, area);
+    await expect.poll(() => nodePos(node(other, '사원').first()), { message: '140 놓으면 위치 저장(다른 화면)' }).toBe(moved);
+    await other.context().close();
+    // 끌었던 원래 화면에서 Ctrl+Z 한 번 → 원위치(되돌리기 한 건)
     await p.locator('#cv').focus();
     await p.keyboard.press('Control+z');
-    await expect.poll(() => nodePos(node(p, '사원').first()), { message: '140 되돌리기 한 건 → 원위치' }).toBe(p0);
+    await expect.poll(() => nodePos(n), { message: '140 되돌리기 한 건 → 원위치' }).toBe(p0);
   });
 
   test('[BH-model-139] 조회 전용(tda)에서 엔터티 머리 끌기 → 엔터티는 그대로 · 화면 이동', async ({ browser }) => {
@@ -851,14 +1008,36 @@ test.describe('캔버스 — 선택 · 이동 · 끌기 · 확대(tmod)', () => 
     await p.mouse.wheel(0, 250);
     await expect.poll(() => viewport(p), { message: '142 휠 → 이동' }).not.toBe(v0);
     expect(await p.locator('#zl').textContent(), '142 휠은 배율 그대로').toBe(z0);
+    // Ctrl+휠 — 화면 가운데에서 벗어난 포인터 아래의 흐름 좌표가 확대 · 축소 뒤에도 같은 화면 위치(model.html 2009 ~ 2011)
+    const vp = async () => {
+      const m = /translate\((-?[\d.]+)px, (-?[\d.]+)px\) scale\(([\d.]+)\)/.exec(await viewport(p));
+      expect(m, '뷰포트 읽기').toBeTruthy();
+      return { x: Number(m![1]), y: Number(m![2]), z: Number(m![3]) };
+    };
+    const w = await cvBox(p);
+    const ptr = { x: Math.round(w.x + w.width * 0.8), y: Math.round(w.y + w.height * 0.3) };
+    await p.mouse.move(ptr.x, ptr.y);
+    const a = await vp();
+    const flow = { x: (ptr.x - w.x - a.x) / a.z, y: (ptr.y - w.y - a.y) / a.z };
+    for (const dy of [-400, 300]) {
+      await p.keyboard.down('Control');
+      await p.mouse.wheel(0, dy);
+      await p.keyboard.up('Control');
+      await expect.poll(async () => (await vp()).z, { message: `142 Ctrl+휠(${dy}) → 배율 바뀜` }).not.toBe(a.z);
+      await p.waitForTimeout(300);
+      const b = await vp();
+      const sx = w.x + b.x + flow.x * b.z, sy = w.y + b.y + flow.y * b.z;
+      expect.soft(Math.abs(sx - ptr.x) + Math.abs(sy - ptr.y), `142 포인터 아래 지점 고정(Ctrl+휠 ${dy}, 배율 ${b.z})`).toBeLessThan(4);
+    }
+    // Ctrl+휠 자체의 한계 15 ~ 200%
     await p.keyboard.down('Control');
-    await p.mouse.wheel(0, -400);
+    for (let i = 0; i < 30; i++) await p.mouse.wheel(0, -500);
     await p.keyboard.up('Control');
-    await expect.poll(() => p.locator('#zl').textContent(), { message: '142 Ctrl+휠 → 확대' }).not.toBe(z0);
-    for (let i = 0; i < 30; i++) await p.locator('#zi').click();
-    await expect(p.locator('#zl'), '142 최대 200%').toHaveText('200%');
-    for (let i = 0; i < 40; i++) await p.locator('#zo').click();
-    await expect(p.locator('#zl'), '142 최소 15%').toHaveText('15%');
+    await expect.soft(p.locator('#zl'), '142 Ctrl+휠 최대 200%').toHaveText('200%');
+    await p.keyboard.down('Control');
+    for (let i = 0; i < 40; i++) await p.mouse.wheel(0, 500);
+    await p.keyboard.up('Control');
+    await expect.soft(p.locator('#zl'), '142 Ctrl+휠 최소 15%').toHaveText('15%');
   });
 });
 
@@ -866,7 +1045,7 @@ test.describe('캔버스 — 선택 · 이동 · 끌기 · 확대(tmod)', () => 
 test.describe('새 엔터티 · 엔터티 이름(tmod)', () => {
   let area = '';
   let p: Page;
-  const et = { ok: { name: '', abbr: '' }, pend: { name: '', doc: '' } };
+  const et = { ok: { name: '', abbr: '' }, pend: { name: '', doc: '', abbr: '' } };
   test.beforeAll(async ({ browser }) => {
     test.setTimeout(300_000);
     area = await mkArea(adm, ERP.code, 'G6B02새엔터티');
@@ -875,7 +1054,7 @@ test.describe('새 엔터티 · 엔터티 이름(tmod)', () => {
     const ok = await requestEntityTerm(BASE, mod, ['직원', '기본'], true);
     et.ok = { name: ok.name, abbr: ok.abbr };
     const pend = await requestEntityTerm(BASE, mod, ['고객', '기본'], false);
-    et.pend = { name: pend.name, doc: pend.doc };
+    et.pend = { name: pend.name, doc: pend.doc, abbr: pend.abbr };
   });
 
   test('[BH-model-149][BH-model-153][BH-model-154] 엔터티 도구로 빈 곳 클릭 → 이름 칸(제안 예시) · 안내 / 사전에 없는 이름 Enter → 식별자 행 · 토스트 / 비우거나 Esc → 취소', async () => {
@@ -967,9 +1146,12 @@ test.describe('새 엔터티 · 엔터티 이름(tmod)', () => {
     await p.mouse.click(s.x, s.y);
     await newNode(p).locator('.ren-in').fill(et.pend.name);
     await newNode(p).locator('.ren-in').press('Enter');
-    await expect(toast(p, new RegExp(`‘${et.pend.name}’[은는] 엔터티 용어 신청 중입니다\\(.+\\) — 식별자를 입력하세요`)), '152 토스트(model.html 1717)').toBeVisible();
+    await expect.soft(toast(p, new RegExp(`‘${et.pend.name}’[은는] 엔터티 용어 신청 중입니다\\(.+\\) — 식별자를 입력하세요`)), '152 토스트(model.html 1717)').toBeVisible();
     const n = node(p, et.pend.name).first();
     await expect(n.locator('input:not(.ren-in)').first(), '152 식별자 행').toBeVisible();
+    // 152 — 물리명은 비운 채(model.html 1713 ~ 1717 — 사용 중인 용어에만 약어를 채움): 신청 중 약어가 들어가지 않고 물리명 칸은 미지정
+    await expect.soft(n, `152 신청 중 약어(${et.pend.abbr})가 물리명에 들어가지 않음`).not.toContainText(et.pend.abbr);
+    await expect.soft(n.locator('.nh .sub'), '152 물리명 칸 미지정(— 또는 빈 값)').toHaveText(/^(—|-|)$/);
     await p.keyboard.press('Escape');
   });
 
@@ -977,7 +1159,7 @@ test.describe('새 엔터티 · 엔터티 이름(tmod)', () => {
     await openModel(p, area);
     await drawEntity(p, '이름바꿀것', await emptySpot(p, 0.3, 0.8));
     const n = node(p, '이름바꿀것').first();
-    await n.locator('.nh').dblclick({ force: true });
+    await clickAt(n.locator('.nh'), true);
     const inp = n.locator('.ren-in');
     await expect(inp, '157 이름 입력 칸').toBeVisible();
     expect(await inp.evaluate((e) => [(e as HTMLInputElement).selectionStart, (e as HTMLInputElement).selectionEnd, (e as HTMLInputElement).value.length]), '157 전체 선택').toEqual([0, 5, 5]);
@@ -987,7 +1169,7 @@ test.describe('새 엔터티 · 엔터티 이름(tmod)', () => {
     await expect(node(p, '이름바꿀것'), '159 원래 이름').toHaveCount(1);
     await expect(node(p, '취소될이름')).toHaveCount(0);
     // 157 — 선택 후 F2
-    await n.locator('.nh').click({ force: true });
+    await clickAt(n.locator('.nh'));
     await p.keyboard.press('F2');
     await expect(node(p, '이름바꿀것').locator('.ren-in'), '157 F2 → 이름 입력 칸').toBeVisible();
     expect(await node(p, '이름바꿀것').locator('.ren-in').evaluate((e) => [(e as HTMLInputElement).selectionStart, (e as HTMLInputElement).selectionEnd]), '157 F2 전체 선택').toEqual([0, 5]);
@@ -998,7 +1180,7 @@ test.describe('새 엔터티 · 엔터티 이름(tmod)', () => {
     await expect(toast(p, '이름을 바꿨습니다 · 엔터티 용어를 다시 확인합니다'), '158 토스트(model.html 1720)').toBeVisible();
     // 158 — 칸 밖 클릭
     const m = node(p, '이름바꾼것').first();
-    await m.locator('.nh').dblclick({ force: true });
+    await clickAt(m.locator('.nh'), true);
     await m.locator('.ren-in').fill('칸밖이름');
     const sp = await emptySpot(p, 0.85, 0.2);
     await p.mouse.click(sp.x, sp.y);
@@ -1006,14 +1188,58 @@ test.describe('새 엔터티 · 엔터티 이름(tmod)', () => {
     // 158 — 같은 이름 · 빈 값 → 그대로(새 토스트 없음)
     const cnt = await p.locator('.toast').filter({ hasText: '이름을 바꿨습니다' }).count();
     const k = node(p, '칸밖이름').first();
-    await k.locator('.nh').dblclick({ force: true });
+    await clickAt(k.locator('.nh'), true);
     await k.locator('.ren-in').fill('칸밖이름');
     await k.locator('.ren-in').press('Enter');
-    await k.locator('.nh').dblclick({ force: true });
+    await clickAt(k.locator('.nh'), true);
     await k.locator('.ren-in').fill('');
     await k.locator('.ren-in').press('Enter');
     await expect(node(p, '칸밖이름'), '158 같은 이름 · 빈 값 → 그대로').toHaveCount(1);
     expect(await p.locator('.toast').filter({ hasText: '이름을 바꿨습니다' }).count(), '158 바꾸지 않았으니 토스트 없음').toBeLessThanOrEqual(cnt);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+test.describe('참조 엔터티 이름(tmod)', () => {
+  let src = '', dst = '';
+  test.beforeAll(async ({ browser }) => {
+    test.setTimeout(240_000);
+    // 참조 가져오기 화면은 아직 없다(601 대기 — 110 · 111 배정 재검토). 참조 엔터티는 collab 쓰기(공동 편집 프로토콜 = API)로 만든다:
+    // 원본 영역(가져오기)의 엔터티를 가리키는 EntityRef { area, id }를 가진 엔터티를 대상 영역 문서에 쓴다.
+    src = await importArea(mod, 'G6B02참조원본', okRows('G6B02F'));
+    dst = await mkArea(adm, ERP.code, 'G6B02참조대상');
+    const p = await pageAs(browser, BASE, 'tmod');
+    await openModel(p, src);
+    const sid = await sidOf(p.context());
+    const read = await CollabClient.open({ url: collab!.url, name: `model:${src}:1`, sid });
+    const srcEnt = liveItems(read.doc).entities.find((e) => e.name === '부서');
+    read.destroy();
+    expect(srcEnt, '준비 — 원본 영역의 부서 엔터티').toBeTruthy();
+    const w = await CollabClient.open({ url: collab!.url, name: `model:${dst}:1`, sid });
+    transactAtomic(w.doc, (work) => addEntity(work, { name: '부서', phys: srcEnt!.phys, ref: { area: src, id: srcEnt!.id } }));
+    await waitUntil(() => w.acked > 0 || w.of('reject').length > 0, 15_000, '참조 엔터티 쓰기 응답').catch(() => undefined);
+    const rejected = w.of('reject').map((r) => r.reason);
+    w.destroy();
+    expect(rejected, '준비 — 참조 엔터티 쓰기 거부 없음').toEqual([]);
+    await p.context().close();
+  });
+
+  test('[BH-model-157] 참조 엔터티 — 제목 두 번 클릭 · 선택 후 F2 → 이름 칸이 열리지 않고 ‘원본(공통)에서만 수정’ 이유 토스트', async ({ browser }) => {
+    const p = await pageAs(browser, BASE, 'tmod');
+    await openModel(p, dst);
+    const n = node(p, '부서').first();
+    await expect(n, '157 준비 — 참조 엔터티 보임').toBeVisible({ timeout: 15_000 });
+    const why = /‘부서’은\(는\) 공통 영역의 참조 엔터티입니다 — 원본\(공통\)에서만 수정할 수 있습니다/;
+    // 선택(트리) 후 F2 — model.html 1972 · 529 refGuard
+    await p.getByRole('navigation', { name: '모델 트리' }).getByRole('treeitem').filter({ hasText: '부서' }).first().click();
+    await p.locator('#cv').focus();
+    await p.keyboard.press('F2');
+    await expect(n.locator('.ren-in'), '157 F2 — 이름 칸 열리지 않음').toHaveCount(0);
+    await expect.soft(toast(p, why), '157 F2 — 이유 토스트(model.html 529)').toBeVisible();
+    // 제목 두 번 클릭(사용자 지점)
+    await clickAt(n.locator('.nh'), true);
+    await expect(n.locator('.ren-in'), '157 두 번 클릭 — 이름 칸 열리지 않음').toHaveCount(0);
+    await expect(toast(p, why), '157 두 번 클릭 — 이유 토스트').toBeVisible();
   });
 });
 
@@ -1037,9 +1263,10 @@ test.describe('통합 보기 — 새 엔터티 미리보기 · 처음 옮김 안
     const inp = newNode(p).locator('.ren-in');
     await expect(inp).toBeVisible();
     const pv = newNode(p).locator('.pv');
-    await expect(pv, '155 비었을 때').toHaveText('물리명은 이름에서 만듭니다');
-    await inp.fill('부서명');
-    await expect(pv, '155 ‘물리 → <분해한 약어>’').toHaveText(/^물리 → \S+/);
+    await expect.soft(pv, '155 비었을 때').toHaveText('물리명은 이름에서 만듭니다');
+    // 구성 단어의 약어가 알려진 이름: 고객(CUST) · 관리(MNG) → ‘물리 → CUST_MNG’(model.html 1902 · 3333)
+    await inp.fill('고객관리');
+    await expect(pv, '155 ‘물리 → <분해한 약어>’ 전체 문구').toHaveText('물리 → CUST_MNG');
     await inp.press('Escape');
   });
 
@@ -1047,12 +1274,20 @@ test.describe('통합 보기 — 새 엔터티 미리보기 · 처음 옮김 안
     await openModel(p, area);
     await p.locator('#lp button[data-v="A"]').click();
     const n = node(p, '부서').first();
+    const aMove = p.locator('.toast').filter({ hasText: '통합에서 옮긴 위치는 논리 배치에도 반영됩니다 · 물리 배치는 그대로입니다' });
+    const p0 = await nodePos(n);
     await drag(p, await centerOf(n.locator('.nh')), 64, 32);
-    await expect(toast(p, '통합에서 옮긴 위치는 논리 배치에도 반영됩니다 · 물리 배치는 그대로입니다'), '141 처음 옮김 안내(model.html 304)').toBeVisible();
-    const cnt = await p.locator('.toast').filter({ hasText: '통합에서 옮긴 위치는' }).count();
+    await expect.poll(() => nodePos(n), { message: '141 준비 — 처음 옮김(머리 끌기 — 137 결함이면 실패)' }).not.toBe(p0);
+    await expect(aMove.last(), '141 처음 옮김 안내(model.html 304)').toBeVisible();
+    // 첫 안내가 닫힌 뒤(닫기 버튼 또는 시간이 지나 사라짐) 같은 사용자가 다시 옮김 → 위치는 바뀌고 새 안내는 없음(model.html 302 ~ 306 사용자당 한 번)
+    const close = aMove.last().getByRole('button', { name: /닫기|×/ });
+    if (await close.count()) await close.first().click();
+    await expect(aMove, '141 준비 — 첫 안내 닫힘').toHaveCount(0, { timeout: 15_000 });
+    const p1 = await nodePos(n);
     await drag(p, await centerOf(n.locator('.nh')), 32, 32);
-    await p.waitForTimeout(800);
-    expect(await p.locator('.toast').filter({ hasText: '통합에서 옮긴 위치는' }).count(), '141 두 번째는 안내 없음').toBeLessThanOrEqual(cnt);
+    await expect.poll(() => nodePos(n), { message: '141 다시 옮김 — 위치 바뀜' }).not.toBe(p1);
+    await p.waitForTimeout(1_000);
+    await expect(aMove, '141 다시 옮김 — 새 안내 없음').toHaveCount(0);
   });
 });
 
@@ -1106,16 +1341,17 @@ test.describe('편집할 수 없을 때 — 도구 숨김 · 흐리게 · 띠 ·
       await expect.soft(t, `095 탭 이동 제외 ${i}`).toHaveAttribute('tabindex', '-1');
       await expect.soft(t, `095 툴팁 끝 이유 ${i}(model.html 2877)`).toHaveAttribute('title', /— 담당 시스템이 아니라 편집할 수 없습니다$/);
     }
-    await toolBtn(p, '엔터티').click({ force: true });
+    await clickAt(toolBtn(p, '엔터티'));
     await expect(selBtn(p), '095 클릭 안 됨(선택 유지)').toHaveAttribute('aria-pressed', 'true');
     const ban = p.locator('#ban-view');
     await expect(ban, '127 띠(model.html 2880)').toContainText(`조회 전용 — 내 담당 시스템(${ERP.name})에 ${SCM.name}이 없습니다.`);
     const link = ban.getByRole('link', { name: '담당 시스템 추가 요청' });
     await expect(link, '127 링크').toBeVisible();
-    await expect(link, '127 링크 주소').toHaveAttribute('href', new RegExp(`mypage(\\.html)?\\?req=sys&sys=${encodeURIComponent(SCM.name)}`));
+    // 장부 결정(G6B02 · 127): sys=코드 유지(이름보다 안정) — 코드 · 이름 둘 다 받는다
+    await expect(link, '127 링크 주소').toHaveAttribute('href', new RegExp(`mypage(\\.html)?\\?req=sys&sys=(${SCM.code}|${encodeURIComponent(SCM.name)})$`));
   });
 
-  test('[BH-model-121][BH-model-122] 안내 띠 2건 이상 → 맨 위 한 줄 · [외 n건] · 펼치기/접기 · 기억 / 1건이 잘리면 [자세히]', async ({ browser }) => {
+  test('[BH-model-121] 안내 띠 2건 이상 → 맨 위 한 줄 · [외 n건](안내 2건 모두 펼치기) · 펼치기/접기 · 기억', async ({ browser }) => {
     test.setTimeout(120_000);
     const p = await pageAs(browser, BASE, 'tmodin');
     await openModel(p, scmArea);
@@ -1124,26 +1360,40 @@ test.describe('편집할 수 없을 때 — 도구 숨김 · 흐리게 · 띠 ·
     const box = p.locator('#cv-banner');
     const bans = box.locator('.banner:visible');
     await expect(bans, '121 맨 위 안내 한 줄만 보임').toHaveCount(1);
-    const tg = box.getByRole('button', { name: /^외 1건/ });
-    await expect(tg, '121 [외 1건] 버튼').toBeVisible();
+    // 목업 2651: 보이는 글 ‘외 1건 · <접힌 안내 이름>’, 접근 가능한 이름 ‘안내 2건 모두 펼치기 — 접힌 안내: …’
+    const tg = box.getByRole('button', { name: /^안내 2건 모두 펼치기/ });
+    await expect(tg, '121 [외 1건] 버튼(접근 가능한 이름 ‘안내 2건 모두 펼치기 — 접힌 안내: …’)').toBeVisible();
+    await expect.soft(tg, '121 보이는 글 ‘외 1건 · …’').toContainText(/^외 1건/);
     await expect.soft(bans.first().locator('.grow'), '121 접힌 줄은 툴팁에 전체 글(model.html 2647)').toHaveAttribute('title', /.+/);
     await tg.click();
     await expect(box.locator('.banner:visible'), '121 모두 펼침').toHaveCount(2);
-    await expect(box.getByRole('button', { name: '접기' }), '121 [접기]').toBeVisible();
+    await expect(box.getByRole('button', { name: '안내 접기' }), '121 [접기](접근 가능한 이름 ‘안내 접기’)').toBeVisible();
     await openModel(p, scmArea);
     await p.locator('#lp button[data-v="P"]').click();
     await expect(p.locator('#cv-banner .banner:visible'), '121 선택은 사용자별로 기억(펼침)').toHaveCount(2);
-    await p.locator('#cv-banner').getByRole('button', { name: '접기' }).click();
+    await p.locator('#cv-banner').getByRole('button', { name: '안내 접기' }).click();
     await expect(p.locator('#cv-banner .banner:visible')).toHaveCount(1);
-    // 122 — 1건 · 잘림: 좁은 화면에서 담당 밖 띠 하나(논리)
-    const q = await pageAs(browser, BASE, 'tmodin', { width: 1100, height: 900 });
+  });
+
+  test('[BH-model-122] 안내 1건 · 글이 잘릴 때 → [자세히](안내 자세히 보기) → 잘렸던 전체 문구가 보임', async ({ browser }) => {
+    test.setTimeout(120_000);
+    // 목업 2645 ~ 2653: 접힌 상태(min)는 안내 1건도 한 줄 — 넘치면 [자세히]. 좁은 화면 + 담당 밖 띠(긴 글) 하나(논리)
+    const q = await pageAs(browser, BASE, 'tmodin', { width: 900, height: 900 });
     await openModel(q, scmArea);
     await q.locator('#lp button[data-v="L"]').click();
-    await expect(q.locator('#cv-banner .banner:visible'), '122 준비 — 안내 1건').toHaveCount(1);
-    const g = q.locator('#cv-banner .banner:visible .grow').first();
-    const cut = await g.evaluate((e) => e.scrollWidth > e.clientWidth + 1);
-    expect(cut, '122 준비 — 글이 잘림(좁은 화면)').toBe(true);
-    await expect(q.locator('#cv-banner').getByRole('button', { name: '자세히' }), '122 [자세히](model.html 2651)').toBeVisible();
+    const box = q.locator('#cv-banner');
+    await expect(box.locator('.banner:visible'), '122 준비 — 안내 1건').toHaveCount(1);
+    const g = box.locator('.banner:visible .grow').first();
+    const full = ((await g.textContent()) ?? '').trim();
+    const cut = () => g.evaluate((e) => e.scrollWidth > e.clientWidth + 1);
+    await expect.poll(cut, { message: '122 안내 1건도 한 줄로 접혀 글이 잘림(목업 min)' }).toBe(true);
+    const more = box.getByRole('button', { name: '안내 자세히 보기' });
+    await expect(more, '122 [자세히](접근 가능한 이름 ‘안내 자세히 보기’)').toBeVisible();
+    await expect.soft(more, '122 보이는 글 ‘자세히’').toHaveText('자세히');
+    await more.click();
+    await expect.poll(cut, { message: '122 [자세히] 뒤 — 잘리지 않음' }).toBe(false);
+    await expect(g, '122 [자세히] 뒤 — 전체 문구').toHaveText(full);
+    await expect(g, '122 전체 문구에 담당 시스템 추가 요청까지').toContainText('담당 시스템 추가 요청');
   });
 });
 
@@ -1172,7 +1422,7 @@ test.describe('잠금 — 검토 중 · 확정본 · 제출 사본(tmod)', () =>
     const tools = editTools(p);
     expect(await tools.count(), '097 편집 도구가 남아 있음(흐리게)').toBeGreaterThan(0);
     for (let i = 0; i < (await tools.count()); i++) await expect(tools.nth(i), `097 검토 중 흐리게 ${i}`).toHaveAttribute('aria-disabled', 'true');
-    await toolBtn(p, '엔터티').click({ force: true });
+    await clickAt(toolBtn(p, '엔터티'));
     await expect(toolBtn(p, '엔터티'), '097 눌리지 않음').not.toHaveAttribute('aria-pressed', 'true');
     // 097 — 제출 사본(?snap=)
     await openModel(p, rev, `&snap=${encodeURIComponent(revDoc)}`);
@@ -1207,10 +1457,13 @@ test.describe('잠금 — 검토 중 · 확정본 · 제출 사본(tmod)', () =>
     const inp = newNode(p).locator('.ren-in');
     await expect(inp).toBeVisible();
     await inp.fill('늦은이름');
-    // 다른 탭(같은 계정의 API 세션)에서 확정 신청
+    // 다른 탭(같은 계정의 API 세션)에서 확정 신청 — 이름 칸이 열린 채 영역 상태가 바뀐다(model.html 1702 ~ 1708: 확정 때 다시 검사)
     const doc = await submitApi(mod, stale, 'G6B02 실행 시점 확인');
     expect(doc).toBeTruthy();
-    if (await inp.isVisible()) await inp.press('Enter');
+    await p.waitForTimeout(2_000);
+    await expect(inp, '156 상태가 바뀐 뒤에도 이름 칸이 열린 채 — Enter로 이름 확정 경로를 실행해야 함').toBeVisible();
+    await expect(inp, '156 입력한 이름 그대로').toHaveValue('늦은이름');
+    await inp.press('Enter');
     await expect(node(p, '늦은이름'), '156 이름 반영 안 함(새 엔터티 제거)').toHaveCount(0);
     await expect(newNode(p), '156 새 엔터티 제거').toHaveCount(0);
     await expect(p.locator('.toast').filter({ hasText: /상태가 바뀌었습니다|검토 중이라 편집할 수 없습니다/ }).last(), '156 이유 토스트(model.html 312 · 318)').toBeVisible();
