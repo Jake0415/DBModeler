@@ -45,6 +45,7 @@ import { CheckPanel } from '../model-confirm/CheckPanel';
 import { ConfirmPanel } from '../model-confirm/ConfirmPanel';
 import { SNAP_RO, confirmHostOf, snapOf } from '../model-confirm/host';
 import { useConfirmCtl } from '../model-confirm/useConfirmCtl';
+import { sourceKey, useDocSource } from '../model-confirm/docSource';
 import { useModelG, useViewState } from './views/useModelG';
 import { itemsInView } from './views/viewModel';
 import { liveItems } from '@neodb/model-doc';
@@ -138,8 +139,29 @@ function ModelScreen({ area, system }: { area: Area; system: System }) {
   const api = useApi();
   const [open, setOpen] = useState<OpenDoc | null>(null);
   const perf = search.perf;
+  // T-P2-604f: 사본 · 결재 중 숨김이면 공동 편집 문서 대신 사본 본문(없으면 빈 문서)을 조회 전용으로 연다 — 열린 공동 편집 문서는 닫는다(BH-model-008)
+  const src = useDocSource({ areaId: area.id, state: area.version.state, snap: snapOf(loc.search), perf: !!perf });
+  const srcKey = src ? sourceKey(src) : null;
+  const srcRef = useRef(src);
+  srcRef.current = src;
   // 세션 · 화면 값 구독 · 되돌리기를 한 effect 생명주기에서 만들고 정리한다(StrictMode 두 번 실행에도 정리된 것을 다시 쓰지 않게 — TP2406-01)
   useEffect(() => {
+    const cur = srcRef.current;
+    if (!cur) return;
+    if (cur.kind === 'snap') {
+      const s = memoryPort({ seed: cur.body ?? undefined, readOnly: SNAP_RO }).open(`${cur.key}@${area.id}`, { systemCode: system.code, area: area.id, ver: area.version.ver }, null);
+      const um = ed.createUndo(s.doc);
+      const o: OpenDoc = { session: s, view: createDocView(s.doc), um, rg: ed.remoteGuard(s.doc, um), closed: false, beforeClose: new Set(), keeper: null };
+      setOpen(o);
+      return () => {
+        o.closed = true;
+        o.rg.destroy();
+        o.um.destroy();
+        o.view.destroy();
+        s.close();
+        s.doc.destroy();
+      };
+    }
     const meta = { systemCode: system.code, area: area.id, ver: area.version.ver };
     const port = perf ? memoryPort({ seed: makePerfSnapshot(perf, search.rels ?? 0, area.id), perf: true }) : collabPort();
     // 열 때 버전 상태(서버 state가 바뀌면 잠금) · 활동 요청(F-393 — 인증된 요청으로 유휴 만료를 늦춘다)
@@ -161,10 +183,10 @@ function ModelScreen({ area, system }: { area: Area; system: System }) {
       keeper?.destroy();
       s.close();
     };
-    // 영역 · 버전 · 측정 모드가 바뀔 때만 다시 연다
-  }, [area.id, area.version.ver, perf]);
+    // 영역 · 버전 · 측정 모드 · 그릴 문서(공동 편집 ↔ 사본)가 바뀔 때만 다시 연다
+  }, [area.id, area.version.ver, perf, srcKey]);
   useDocTitle(`모델 · ${area.name} · NeoDB`);
-  if (!open) return <div className="page" id="content" aria-busy="true" />;
+  if (!open || open.closed) return <div className="page" id="content" aria-busy="true" />;
   return (
     <ReactFlowProvider>
       <ModelEditor key={open.session.name + (perf ?? '')} open={open} area={area} system={system} focus={search.focus} focusAttr={search.attr} perf={!!perf} />

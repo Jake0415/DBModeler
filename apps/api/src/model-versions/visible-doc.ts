@@ -32,12 +32,16 @@ export function snapshotKindOf(o: { snapshotId: string; version: { state: string
 }
 
 /**
- * 열람 판정(F-449): 확정본은 모델 열람(호출 쪽이 영역 범위를 이미 봄)으로 허용 — docId는 볼 수 있는 문서가 있을 때만. 결재 중 · 반려 · 회수 사본은 볼 수 있는 문서가 있어야(없으면 null → 404).
+ * 열람 판정(F-449): 확정본은 모델 열람(호출 쪽이 영역 범위를 이미 봄)으로 허용 — docId는 볼 수 있는 문서, 없으면 승인(done) 문서 id(D-063). 결재 중 · 반려 · 회수 사본은 볼 수 있는 문서가 있어야(없으면 null → 404).
  */
 export function snapshotAccess(ctx: RulesCtx, me: Actor | undefined, kind: ModelSnapshotKind, docs: readonly DocWithHist[]): { docId: string | null } | null {
   const seen = visibleDocOf(ctx, me, docs);
   if (seen) return { docId: seen.id };
-  return kind === 'confirmed' ? { docId: null } : null;
+  if (kind !== 'confirmed') return null;
+  // D-063(T-P2-604f): 확정본은 모델 열람 범위로 공개 — 볼 수 있는 문서가 없어도 그 사본을 승인한(step=done) 가장 최근 문서 id만 준다.
+  // 화면이 ?snap=<완료 문서>를 그 확정 버전 사본으로 이을 수 있게(BH-model-007). 문서 내용은 여전히 approvalsGet 404
+  const done = docs.filter((d) => d.row.step === 'done').sort((x, y) => newer(x.row, y.row))[0];
+  return { docId: done ? done.row.id : null };
 }
 
 /**

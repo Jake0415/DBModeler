@@ -567,6 +567,12 @@ export function createSession(init: SessionInit): { session: ModelSession; feed:
       end(lockNow('area-gone'));
       return;
     }
+    if (reason === 'review-hidden') {
+      // 결재 중 열람 범위 밖(T-P2-604f · BH-model-008) — 다시 붙지 않고 결재 중 잠금으로 끝낸다. 화면은 잠금 전환으로 버전 목록을 다시 읽어 마지막 확정본으로 바꾼다
+      failWait(LOCK_WHY.review);
+      end(lockNow('review'));
+      return;
+    }
     goOffline(reason === 'unsupported-sync-type' ? '서버 동기화 오류' : '연결 끊김');
   };
 

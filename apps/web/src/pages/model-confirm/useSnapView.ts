@@ -30,13 +30,23 @@ export async function loadSnapView(api: ApiClient, areaId: string, snap: string 
       return { kind: 'reviewHidden', ver: cur.ver, base: s?.ok ? base : null, snapshot: s?.ok ? s.data : null };
     }
     const s = await getSnapshot(api, areaId, cur.ver, { snapshotId: cur.snapshot?.id ?? null });
-    if (cur.state === 'confirmed') return { kind: 'confirmed', ver: cur.ver, docId: cur.docId, snapshot: s.ok ? s.data : null };
+    if (cur.state === 'confirmed') {
+      // D-063: 확정본 docId는 볼 수 없는 승인 문서일 수 있다 — 결재 문서를 못 보면 결재 링크만 숨긴다
+      const c = cur.docId ? await api.call('approvalsGet', { path: { id: cur.docId } }) : null;
+      return { kind: 'confirmed', ver: cur.ver, docId: cur.docId, snapshot: s.ok ? s.data : null, ...(c && !c.ok ? { docHidden: true } : {}) };
+    }
     const d = cur.docId ? await api.call('approvalsGet', { path: { id: cur.docId } }) : null;
     return { kind: 'review', ver: cur.ver, docId: cur.docId, step: d?.ok ? d.data.step : null, snapshot: s.ok ? s.data : null };
   }
   if (snap === '') return { kind: 'bad', value: '(빈 값)' };
   const d = await api.call('approvalsGet', { path: { id: snap } });
   if (!d.ok) {
+    if (d.status === 404 || d.status === 403) {
+      // BH-model-007 · D-063: 승인된 확정본은 결재 문서를 못 봐도 모델 조회 범위로 열린다 — 버전 목록의 확정 버전(docId = 이 문서)과 사본 API로 판정, 결재 링크는 숨김.
+      // 결재 중 · 반려 · 회수 사본은 목록에 확정 버전으로 이어지지 않으므로 지금처럼(D-061)
+      const open = await confirmedCopy(api, areaId, snap, list);
+      if (open) return open;
+    }
     if (d.status === 404) return { kind: 'bad', value: snap };
     if (d.status === 403) return { kind: 'hidden', docId: snap, live: false };
     throw new SnapLoadError(d.error.message);
@@ -57,6 +67,21 @@ export async function loadSnapView(api: ApiClient, areaId: string, snap: string 
   }
   const latestDocId = list.items.find((x) => x.ver === list.latestConfirmed)?.docId ?? null;
   return { kind: 'snap', ver, docId: snap, done: doc.step === 'done', step: doc.step, snapshot: s.data, workVer: cur?.ver ?? ver, workState: cur?.state ?? null, latestDocId };
+}
+
+/** 결재 문서를 볼 수 없을 때 — 목록에서 그 문서로 확정된 버전을 찾아 확정본 사본을 연다(없거나 사본이 확정본이 아니면 null) */
+async function confirmedCopy(api: ApiClient, areaId: string, snap: string, list: ModelVersionList): Promise<SnapView | null> {
+  const item = list.items.find((x) => x.docId === snap && x.state === 'confirmed' && x.snapshot);
+  if (!item) return null;
+  const s = await getSnapshot(api, areaId, item.ver, { snapshotId: item.snapshot!.id });
+  if (!s.ok) {
+    if (s.status === 404 || s.status === 403) return null;
+    throw new SnapLoadError(s.error.message);
+  }
+  if (s.data.kind !== 'confirmed') return null;
+  const cur = list.items[0] ?? null;
+  const latestDocId = list.items.find((x) => x.ver === list.latestConfirmed)?.docId ?? null;
+  return { kind: 'snap', ver: item.ver, docId: snap, done: true, step: 'done', snapshot: s.data, workVer: cur?.ver ?? item.ver, workState: cur?.state ?? null, latestDocId, docHidden: true };
 }
 
 /** 화면용 — 버전 목록이 바뀌면(신청 · 회수 뒤 다시 읽기) 같이 다시 판정한다. 다른 영역 주소면 그 주소로 바꾼다(기록에 쌓지 않음) */

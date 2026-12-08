@@ -303,13 +303,15 @@ describe('통합: 확정 신청 · 모델 버전(T-P2-602)', () => {
       expect((await verRow(eHr)).state).toBe('confirmed');
       expect((await verRow(eHr, 2))).toMatchObject({ state: 'edit', baseVer: 1 });
       const list = await req('GET', `/areas/${eHr}/versions`, { who: 'tview' });
-      expect(list.body).toMatchObject({ latestConfirmed: 1, items: [{ ver: 2, state: 'edit', snapshot: null }, { ver: 1, state: 'confirmed', snapshot: { id: snapId }, docId: null }] });
+      expect(list.body).toMatchObject({ latestConfirmed: 1, items: [{ ver: 2, state: 'edit', snapshot: null }, { ver: 1, state: 'confirmed', snapshot: { id: snapId }, docId }] });
+      // D-063(T-P2-604f): 확정본은 볼 수 있는 문서가 없어도 승인 문서 id를 준다 — 문서 자체는 여전히 404(존재 숨김)
+      expect((await req('GET', `/approvals/${docId}`, { who: 'tview' })).status).toBe(404);
     });
 
-    it('[F-449] 확정본에 문서 2개(볼 수 있는 것 1 · 0) — tview 200, docId = 볼 수 있는 최근 것 / 볼 수 있는 것이 없으면 생략(null)', async () => {
+    it('[F-449][D-063] 확정본에 문서 2개(볼 수 있는 것 1 · 0) — tview 200, docId = 볼 수 있는 최근 것 / 볼 수 있는 것이 없으면 승인(done) 문서 id', async () => {
       const r0 = await req('GET', `/areas/${eHr}/versions/1/snapshot`, { who: 'tview' });
       expect(r0.status, JSON.stringify(r0.body)).toBe(200);
-      expect(r0.body).toMatchObject({ kind: 'confirmed', docId: null, meta: { id: snapId } });
+      expect(r0.body).toMatchObject({ kind: 'confirmed', docId, meta: { id: snapId } });
       const mk = async (id: string, at: string, cc: string[]) => pg.owner.db.insert(D).values({
         id, type: 'model', step: 'done', line: ['da', 'final'], systemCode: 'ERP', req: 'tmod2', cc, key: `model:${eHr}`, area: eHr, modelVer: 1,
         title: '추가 문서', why: '같은 사본', snapshotId: snapId, snapshotHash: snapHash, createdAt: new Date(at), doneAt: new Date(at),

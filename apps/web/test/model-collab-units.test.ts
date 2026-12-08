@@ -691,6 +691,14 @@ describe('state 알림 · 닫기 사유(BH-model-028 · 033 · 034 · 035 · 037
     vi.advanceTimersByTime(1000);
     expect(u.conn().connects).toBe(2);
   });
+  it('[BH-model-008][T-P2-604f] review-hidden(결재 중 열람 범위 밖) — 다시 붙지 않고 결재 중 잠금(화면이 마지막 확정본으로 바꾸는 신호)', () => {
+    const t = setup();
+    t.srv.accept();
+    t.srv.close(t.conn(), 'review-hidden');
+    expect(t.st().lock).toEqual({ reason: 'review' });
+    vi.advanceTimersByTime(60_000);
+    expect(t.conn().connects).toBe(1);
+  });
   it('[BH-model-034] 인증 거부 뒤 따라오는 빈 닫기는 무시(사건 한 번)', () => {
     const t = setup();
     t.conn().feed.closed('session-expired');

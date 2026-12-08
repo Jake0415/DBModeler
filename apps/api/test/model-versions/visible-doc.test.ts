@@ -49,7 +49,11 @@ describe('[F-449][ARCH-13.2] 사본에 연결된 결재 문서 고르기', () =>
     const done = doc({ step: 'done', at: '2026-12-02T00:00:00Z' });
     const live = doc({ step: 'da', at: '2026-12-03T00:00:00Z' });
     const rej = doc({ step: 'rejected', at: '2026-12-04T00:00:00Z' });
-    expect(snapshotAccess(ctx, me('tview'), 'confirmed', [done])).toEqual({ docId: null });
+    // D-063(T-P2-604f): 볼 수 있는 문서가 없으면 승인(done) 문서 중 가장 최근 id — 반려 · 회수 문서는 고르지 않음 · 승인 문서가 없으면 null
+    expect(snapshotAccess(ctx, me('tview'), 'confirmed', [done])).toEqual({ docId: done.row.id });
+    const done2 = doc({ step: 'done', at: '2026-12-05T00:00:00Z' });
+    expect(snapshotAccess(ctx, me('tview'), 'confirmed', [done, rej, done2])).toEqual({ docId: done2.row.id });
+    expect(snapshotAccess(ctx, me('tview'), 'confirmed', [rej])).toEqual({ docId: null });
     expect(snapshotAccess(ctx, me('tmod'), 'confirmed', [done])).toEqual({ docId: done.row.id });
     expect(snapshotAccess(ctx, me('tview'), 'review', [live])).toBeNull();
     expect(snapshotAccess(ctx, me('tview'), 'ended', [rej])).toBeNull();
