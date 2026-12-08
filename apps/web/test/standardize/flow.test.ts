@@ -224,3 +224,49 @@ describe('수정 1(TP2504-02 ~ 05)', () => {
     expect(st.pending).toBeNull();
   });
 });
+
+describe('수정 2(TP2504-03 · 05 · R1-01)', () => {
+  it('[TP2504-R1-01][ST-R07] 같은 키 재시도 응답이 적용 0건 + review면 재검토(창 유지 · review 표시)', async () => {
+    const first = pv([ch('at1', 'apply_term', { name: 'a', phys: 'X' })]);
+    const { d } = deps({
+      previews: [pv([ch('at1', 'apply_term', { name: 'a', phys: 'X' })])],
+      applies: [fail(0, 'SERVER_INTERNAL'), ok({ changeBatchId: null, seqFrom: null, seqTo: null, applied: 0, review: [{ itemId: 'at1', kind: 'attr', why: 'changed', fields: { phys: { before: 'X', after: 'Y' } } }], counts: countsOf(ROWS) })],
+    });
+    const st = newFlowState();
+    const input = { ...base, picks: [{ itemId: 'at1', kind: 'attr' as const, action: 'apply_term' as const }], first };
+    expect(await runApply(d, st, input)).toMatchObject({ kind: 'fail', retry: true });
+    const out = await runApply(d, st, input);
+    expect(out).toMatchObject({ kind: 'review', fresh: 1 });
+    expect(out.kind === 'review' && out.preview.changes[0]!.itemId).toBe('at1');
+    expect(st.review.get('at1')?.fields).toEqual({ phys: { before: 'X', after: 'Y' } });
+  });
+  it('[TP2504-03] 신청 전 최신 미리보기에서 건너뛴(not_allowed 등) 신청 행은 신청에서 빼고 멈춤(사유 표시용 미리보기)', async () => {
+    const picks: StdAlignPick[] = [
+      { itemId: 'E2', kind: 'entity', action: 'request_term', proposal: { name: '배송기본', phys: 'DLV_M' } },
+      { itemId: 'E3', kind: 'entity', action: 'request_term', proposal: { name: '주문기본', phys: 'ORD_M' } },
+    ];
+    const first = pv([ch('E2', 'request_term', { name: '배송기본' }), ch('E3', 'request_term', { name: '주문기본' })]);
+    const pre = () => pv([ch('E2', 'request_term', { name: '배송기본' }), ch('E3', 'request_term', { name: '주문기본' }, { skip: 'not_allowed' })]);
+    const { d, log } = deps({ previews: [pre(), pre(), pv([ch('E2', 'wait_term', { name: '배송기본' })])] });
+    const st = newFlowState();
+    const r1 = await runApply(d, st, { ...base, picks, first });
+    expect(r1).toMatchObject({ kind: 'skip', n: 1 });
+    expect(log.request).toHaveLength(0);
+    const r2 = await runApply(d, st, { ...base, picks, first: r1.kind === 'skip' ? r1.preview : first });
+    expect(log.request[0]!.body.items.map((i) => i.name)).toEqual(['배송기본']);
+    expect(r2).toMatchObject({ kind: 'done', requested: 1 });
+  });
+  it('[TP2504-05] 미확인 이름 변경이 남은 행에 다음 기준 바뀜이 물리명만 바꾸면 두 칸을 합쳐 재검토(확인 해제)', () => {
+    const first = pv([ch('at1', 'apply_term', { name: 'A', phys: 'X' })]);
+    const st = newFlowState();
+    const moved = pv([ch('at1', 'apply_term', { name: 'B', phys: 'X' })]);
+    expect(rebase(st, first, moved)).toBe(1);
+    const next = pv([ch('at1', 'apply_term', { name: 'B', phys: 'Y' })]);
+    expect(rebase(st, moved, next)).toBe(1);
+    expect(st.review.get('at1')?.fields).toEqual({ name: { before: 'A', after: 'B' }, phys: { before: 'X', after: 'Y' } });
+    expect(st.confirmed.has('at1')).toBe(false);
+    st.confirmed.add('at1');
+    expect(rebase(st, next, pv([ch('at1', 'apply_term', { name: 'B', phys: 'Y' })]))).toBe(0);
+    expect(st.confirmed.has('at1')).toBe(true);
+  });
+});

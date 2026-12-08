@@ -40,7 +40,7 @@ export interface FlowState {
   /** 시도 서명 → Idempotency-Key */
   keys: Map<string, string>;
   /** 결과를 모르는 적용 — 다음 시도에서 이 본문 · 키 그대로 다시 보낸다 */
-  pending: { basis: JudgeBasis; picks: StdAlignApplyPick[]; key: string } | null;
+  pending: { basis: JudgeBasis; picks: StdAlignApplyPick[]; key: string; preview?: StdAlignPreview | null } | null;
 }
 
 export const newFlowState = (): FlowState => ({ docs: new Map(), requested: 0, confirmed: new Set(), review: new Map(), keys: new Map(), pending: null });
@@ -52,6 +52,8 @@ type Fail = Extract<PortResult<unknown>, { ok: false }>;
 export type FlowOutcome =
   | { kind: 'done'; result: StdAlignResult; kept: number; confirmed: number; requested: number; docId: string | null }
   | { kind: 'review'; fresh: number; preview: StdAlignPreview }
+  /** 신청 전 최신 미리보기에서 새로 건너뛴(skip) 신청 행 — 신청하지 않고 멈춤(적용 창이 사유를 보인다 — TP2504-03) */
+  | { kind: 'skip'; n: number; preview: StdAlignPreview }
   | { kind: 'nothing'; kept: number }
   | { kind: 'basis' }
   | { kind: 'invalid'; blank: number; noDom: string[] }
@@ -75,10 +77,14 @@ function compare(st: FlowState, base: StdAlignPreview, next: StdAlignPreview): n
     const f = by.get(c.itemId);
     const d = f ? wasDiff(f.was, c.was) : null;
     if (!d) continue;
-    const sig = sigOf(d);
     const e = st.review.get(c.itemId);
+    // TP2504-05: 이미 올린 칸(아직 확인 안 했거나 확인한 칸)은 덮지 않고 합친다 — 같은 칸이면 처음 전 값 → 지금 값
+    const prev = e?.why === 'changed' ? (e.fields ?? {}) : {};
+    const merged: ReviewFields = { ...prev };
+    for (const [k, v] of Object.entries(d) as Array<[keyof ReviewFields, { before: unknown; after: unknown }]>) merged[k] = prev[k] ? { before: prev[k]!.before, after: v.after } : v;
+    const sig = sigOf(merged);
     if (!e || e.sig !== sig) {
-      st.review.set(c.itemId, { itemId: c.itemId, kind: c.kind, why: 'changed', fields: d, sig });
+      st.review.set(c.itemId, { itemId: c.itemId, kind: c.kind, why: 'changed', fields: merged, sig });
       st.confirmed.delete(c.itemId);
       fresh++;
     }
@@ -103,8 +109,8 @@ const failOf = (stage: 'request' | 'preview' | 'apply', r: Fail): FlowOutcome =>
 const reqRow = (p: StdAlignPick) => ({ kind: p.kind, name: p.proposal?.name ?? '', phys: p.proposal?.phys ?? '', domainId: p.proposal?.domainId ?? null });
 const inProgress = (r: Fail) => r.status === 409 && r.error.code === 'CONFLICT_DUPLICATE' && (r.error.detail as { reason?: unknown } | undefined)?.reason === 'idempotency_in_progress';
 
-async function sendApply(deps: FlowDeps, st: FlowState, basis: JudgeBasis, picks: StdAlignApplyPick[], key: string): Promise<PortResult<StdAlignResult>> {
-  st.pending = { basis, picks, key };
+async function sendApply(deps: FlowDeps, st: FlowState, basis: JudgeBasis, picks: StdAlignApplyPick[], key: string, preview: StdAlignPreview | null): Promise<PortResult<StdAlignResult>> {
+  st.pending = { basis, picks, key, preview };
   const r = await deps.apply(basis, picks, key);
   if (r.ok || !(r.status === 0 || r.status >= 500 || inProgress(r))) st.pending = null;
   return r;
@@ -135,9 +141,10 @@ export async function runApply(
   // ④' 결과 불명 시도 — 그대로 다시 보낸다
   if (st.pending) {
     const p = st.pending;
-    const r = await sendApply(deps, st, p.basis, p.picks, p.key);
+    const r = await sendApply(deps, st, p.basis, p.picks, p.key, p.preview ?? null);
     const confirmed = p.picks.filter((x) => st.review.get(x.itemId)?.why === 'changed').length;
-    return afterApply(st, r, null, input.picks.length - p.picks.length, confirmed);
+    // TP2504-R1-01: 재시도 응답이 적용 0건 + review여도 재검토로(보관한 미리보기로 창 유지)
+    return afterApply(st, r, p.preview ?? input.first, input.picks.length - p.picks.length, confirmed);
   }
   // ⓪ 신청 필수값
   const reqs = input.picks.filter((p) => isRequest(p.action) && !st.docs.has(p.itemId));
@@ -149,7 +156,11 @@ export async function runApply(
     if (!pre.ok) return failOf('preview', pre);
     const fresh = compare(st, input.first, pre.data);
     if (fresh) return { kind: 'review', fresh, preview: pre.data };
-    const skipped = new Set(pre.data.changes.filter((c) => c.skip === 'gone').map((c) => c.itemId));
+    // TP2504-03: 최신 미리보기에서 건너뛴(skip — gone · not_allowed 등) 행은 모두 신청에서 뺀다. 새로 건너뛴 신청 행이 있으면 사유를 보이려고 멈춘다
+    const skipped = new Set(pre.data.changes.filter((c) => c.skip).map((c) => c.itemId));
+    const firstSkip = new Map(input.first.changes.map((c) => [c.itemId, c.skip] as const));
+    const newSkip = reqs.filter((p) => { const c = pre.data.changes.find((x) => x.itemId === p.itemId); return !!c?.skip && c.skip !== 'gone' && firstSkip.get(p.itemId) !== c.skip; });
+    if (newSkip.length) return { kind: 'skip', n: newSkip.length, preview: pre.data };
     const send = reqs.filter((p) => included(st, p.itemId) && !skipped.has(p.itemId));
     // ② 남은 신청 행만 접수
     if (send.length) {
@@ -185,7 +196,7 @@ export async function runApply(
   const sig = sigOf({ basis: pv.basis, picks: applyPicks });
   const key = st.keys.get(sig) ?? input.newKey();
   st.keys.set(sig, key);
-  const r = await sendApply(deps, st, pv.basis, applyPicks, key);
+  const r = await sendApply(deps, st, pv.basis, applyPicks, key, pv);
   const confirmed = go.filter((c) => st.review.get(c.itemId)?.why === 'changed').length;
   return afterApply(st, r, pv, kept, confirmed);
 }

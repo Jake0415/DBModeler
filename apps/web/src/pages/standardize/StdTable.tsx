@@ -63,7 +63,7 @@ export interface StdTableProps {
   /** 다른 용어로 연결 — 행마다 고른 용어 · 검색 후보(TP2504-01 · 목업 F4-05) */
   links: ReadonlyMap<string, { id: string; name: string }>;
   termOpts: ReadonlyArray<{ id: string; name: string; abbr: string; domainName: string | null }>;
-  onTermQuery: (q: string) => void;
+  onTermQuery: (id: string, q: string) => void;
   onTermPick: (id: string, value: string) => void;
 }
 
@@ -170,7 +170,7 @@ export function StdTable(p: StdTableProps) {
                       placeholder="연결할 유효 용어"
                       aria-label={`${label} 연결할 용어`}
                       defaultValue={p.links.get(r.itemId)?.name ?? ''}
-                      onChange={(e) => p.onTermQuery(e.target.value)}
+                      onChange={(e) => p.onTermQuery(r.itemId, e.target.value)}
                       onBlur={(e) => p.onTermPick(r.itemId, e.target.value)}
                       onKeyDown={(e) => e.key === 'Enter' && p.onTermPick(r.itemId, e.currentTarget.value)}
                     />

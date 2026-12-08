@@ -178,6 +178,10 @@ function StdScreen() {
   const termSeq = useRef(0);
   /** 신청 중 용어로 맞춤 — 찾은 진행 중 신청 문서(행 → 문서 id, 못 찾으면 null) */
   const waitDocs = useRef<Map<string, string | null>>(new Map());
+  /** 다른 용어로 연결 — 행마다 지금 입력 값(TP2504-01: 고른 용어와 다르면 미리보기 · 적용을 막는다) */
+  const termInput = useRef<Map<string, string>>(new Map());
+  /** 적용 창이 다루는 행 — 승인 띠 [반영]은 승인 행만 따로 넘긴다(TP2504-R1-02 — 다른 행의 선택 · 기록은 그대로). null = 화면의 고른 행 */
+  const [applySet, setApplySet] = useState<Map<string, Sel> | null>(null);
 
   // 보완 다시 적용(?redo= — 반려 · 회수된 용어 신청, BH-standardize-049)
   const redoQ = useQuery({
@@ -211,7 +215,15 @@ function StdScreen() {
 
   /** 잠금 · 권한 바뀜 뒤 [새로고침] — 영역(버전 상태) · 내 권한 · 목록을 다시 읽고 편집 가능 여부를 그 결과로 다시 정한다(TP2504-06) */
   const refresh = async () => {
-    await Promise.all([qc.invalidateQueries({ queryKey: CATALOG_KEY }), qc.invalidateQueries({ queryKey: ME_QUERY_KEY }), listQ.refetch()]);
+    await Promise.all([qc.refetchQueries({ queryKey: CATALOG_KEY, type: 'active' }), qc.refetchQueries({ queryKey: ME_QUERY_KEY, type: 'active' })]);
+    const l = await listQ.refetch();
+    const bad = l.isError || [...qc.getQueryCache().findAll({ queryKey: CATALOG_KEY, type: 'active' }), ...qc.getQueryCache().findAll({ queryKey: ME_QUERY_KEY, type: 'active' })].some((q) => q.state.status === 'error');
+    // TP2504-06: 모두 성공했을 때만 조회 전용을 푼다 — 하나라도 실패하면 그대로 두고 다시 시도 안내
+    if (bad) {
+      setForcedRO(true);
+      toast('권한 · 버전 상태를 다시 읽지 못해 조회 전용으로 둡니다 — 잠시 뒤 다시 시도하세요', 'danger', [{ label: '다시 시도', fn: () => void refresh() }]);
+      return;
+    }
     setForcedRO(false);
   };
 
@@ -224,7 +236,10 @@ function StdScreen() {
     }
   };
 
-  const termQuery = (q: string) => {
+  const termQuery = (id: string, q: string) => {
+    termInput.current.set(id, q);
+    // 입력이 바뀌면 그 행의 고른 용어를 바로 비운다 — 검색이 끝나기 전 옛 용어로 미리보기하지 않게
+    if (links.get(id) && links.get(id)!.name !== q.trim()) setLinks((m) => { const n = new Map(m); n.delete(id); return n; });
     const n = ++termSeq.current;
     if (!q.trim()) return setTermOpts([]);
     void searchTerms(api, q.trim()).then((xs) => n === termSeq.current && setTermOpts(xs));
@@ -236,6 +251,7 @@ function StdScreen() {
     if (!v) return drop();
     if (links.get(id)?.name === v) return;
     const t = (await searchTerms(api, v)).find((x) => x.name === v);
+    if (termInput.current.has(id) && termInput.current.get(id)!.trim() !== v) return; // 그사이 입력이 또 바뀜 — 늦은 결과는 버린다
     if (!t) {
       drop();
       return toast(`‘${v}’은 사전의 유효 용어가 아닙니다 — 목록에서 고르세요`, 'danger');
@@ -261,21 +277,31 @@ function StdScreen() {
       return pk;
     });
 
+  /** 다른 용어로 연결 행 중 지금 입력과 맞는 고른 용어가 없는 행(목업 433 nopick) — 있으면 미리보기 · 적용을 열지 않는다 */
+  const noPick = (m: ReadonlyMap<string, Sel>): boolean => {
+    const bad = [...m.entries()].filter(([id, s]) => s.action === 'relink' && (!links.get(id) || (termInput.current.has(id) && termInput.current.get(id)!.trim() !== links.get(id)!.name))).map(([id]) => rowsById.get(id)!);
+    if (!bad.length) return false;
+    toast(`‘다른 용어로 연결’ 행 ${bad.length}건에 연결할 용어를 고르지 않았거나 고른 용어가 그사이 바뀌었습니다 — ${bad.slice(0, 3).map((r) => `${r.entityName}.${r.name}`).join(', ')}. 용어를 고르거나 처리 방법을 바꾸세요`, 'danger');
+    return true;
+  };
+
   const openApply = async (m: ReadonlyMap<string, Sel> = picksMap) => {
-    if (!m.size || readOnly) return;
+    if (!m.size || readOnly || noPick(m)) return;
     await resolveDocs(m);
     const r = await previewStd(api, areaId, ver, screenPicks(exWhy, m));
     if (!r.ok) return failed(r.status, r.error, '미리보기', () => void openApply(m));
     flowRef.current = newFlowState();
     seedReview(flowRef.current, r.data);
+    setApplySet(m === picksMap ? null : new Map(m));
     setPreview(r.data);
   };
 
   const doApply = async () => {
-    if (!preview || busy) return;
+    const set = applySet ?? picksMap;
+    if (!preview || busy || noPick(set)) return;
     setBusy(true);
     const st = flowRef.current;
-    const picks = screenPicks();
+    const picks = screenPicks(exWhy, set);
     const nReq = termRequestItems(picks.filter((p) => isRequest(p.action)).map((p) => ({ kind: p.kind, name: p.proposal?.name ?? '', phys: p.proposal?.phys ?? '', domainId: p.proposal?.domainId ?? null }))).items.length;
     const out = await runApply(
       {
@@ -299,6 +325,11 @@ function StdScreen() {
         });
         return;
       }
+      case 'skip':
+        setPreview(out.preview);
+        bump((x) => x + 1);
+        toast(`적용할 수 없게 된 신청 행 ${out.n}건을 신청에서 뺐습니다 — 사유를 확인하고 다시 [적용]을 누르세요`, 'info');
+        return;
       case 'review':
         setPreview(out.preview);
         bump((x) => x + 1);
@@ -440,10 +471,7 @@ function StdScreen() {
               id="done-apply"
               onClick={() => {
                 // TP2504-07: 그 행만 용어 적용으로 골라 같은 적용 흐름(서버 권한 · 잠금 재확인 → 미리보기 → 적용 · 재검토)으로
-                setTouched(new Map([...rows.map((r) => [r.itemId, false] as const), ...doneRows.map((r) => [r.itemId, true] as const)]));
-                setActs((m) => new Map([...m, ...doneRows.map((r) => [r.itemId, 'apply_term' as StdAlignAction] as const)]));
-                setRecorded(new Map());
-                changeChip('');
+                // TP2504-R1-02: 승인 행만 적용 창에 따로 넘긴다 — 다른 행의 선택 · 예외 · 비대상 기록은 건드리지 않음
                 void openApply(new Map(doneRows.map((r) => [r.itemId, { action: 'apply_term' as const }])));
               }}
             >
@@ -666,7 +694,7 @@ function StdScreen() {
       {preview && (
         <ApplyDialog
           preview={preview}
-          picks={[...picksMap.entries()].map(([id, s]): ApplyPickView => ({ row: rowsById.get(id)!, action: s.action, ...(s.why ? { why: s.why } : {}) }))}
+          picks={[...(applySet ?? picksMap).entries()].map(([id, s]): ApplyPickView => ({ row: rowsById.get(id)!, action: s.action, ...(s.why ? { why: s.why } : {}) }))}
           flow={flowRef.current}
           rowsById={rowsById}
           reqWhy={reqWhy}
@@ -680,7 +708,10 @@ function StdScreen() {
             bump((x) => x + 1);
           }}
           onApply={() => void doApply()}
-          onClose={() => setPreview(null)}
+          onClose={() => {
+            setPreview(null);
+            setApplySet(null);
+          }}
         />
       )}
     </div>
