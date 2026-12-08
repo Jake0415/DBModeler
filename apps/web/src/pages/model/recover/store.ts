@@ -1,0 +1,254 @@
+/**
+ * 복구 사본 저장소(T-P2-406r — Q-S2 · ERD-C · ERD-08 · 목업 app.js 1970 ~ 2019).
+ * - 서버가 확인하지 않은 편집을 이 브라우저(IndexedDB `neodb-recover`)에 보관한다 — 목업의 localStorage 대신 Q-S2의 IndexedDB. 서버 보관 없음(설계상 브라우저만).
+ * - 키 = `dbm-recover:<사용자 id>:<영역 id>:v<버전>:<열기 id>`(목업 recoveryKey 1978). 다른 사용자의 사본은 읽지도 지우지도 않는다(키 접두사 + 값의 user 둘 다 본다).
+ * - 만료 = 그 버전 확정 · 30일(RECOVER_DAYS) · 영역 없음. 결재 중(검토) 버전의 사본은 locked — 남기고 비교만.
+ * - 바뀐 항목이 0이면 만들지 않는다(F-031). 저장 실패(쿼터 · 사생활 모드 · IndexedDB 없음)는 예외 없이 {ok:false}.
+ * - 의존을 늘리지 않는다(확인 필요 7): 원시 IndexedDB를 얇게 감싼 어댑터 + 시험용 메모리 어댑터.
+ */
+import type { Snapshot } from '@neodb/model-doc';
+import { countChanged, docItems } from './items';
+import type { LiveItems } from '@neodb/model-doc';
+
+export const RECOVER_DAYS = 30;
+export const RECOVER_PREFIX = 'dbm-recover:';
+const DAY = 864e5;
+
+export const recoveryKey = (user: string, area: string, ver: number, loadId: string): string => `${RECOVER_PREFIX}${user}:${area}:v${ver}:${loadId}`;
+const userPrefix = (user: string) => `${RECOVER_PREFIX}${user}:`;
+
+/** 보관본 값 — base = 보관 시작 때 서버본 · copy = 보관본(base + 떼어 둔 편집) · update = 떼어 둔 Yjs 갱신 바이트(기록용 — 자동 재전송 없음, D-040 ②) */
+export interface RecoverCopy {
+  v: 1;
+  key: string;
+  user: string;
+  area: string;
+  areaName: string;
+  ver: number;
+  /** 보관한 시각(ms) */
+  at: number;
+  /** 보관 이유(저장 상태 문구 그대로 — ‘연결 끊김’ · ‘서버 저장 실패’ · ‘버전 잠김’ · ‘이동 전 보관’ …) */
+  why: string;
+  /** 보관할 때 바뀐 항목 수(띠 숫자는 열 때 지금 서버본과 다시 센다 — 524) */
+  n: number;
+  base: Snapshot;
+  copy: Snapshot;
+  update: Uint8Array;
+}
+export interface SaveInput {
+  user: string;
+  area: string;
+  areaName: string;
+  ver: number;
+  why: string;
+  base: Snapshot;
+  copy: Snapshot;
+  update: Uint8Array;
+  /** 같은 탭이 이미 만든 키(덮어쓰기) — 없으면 이 탭의 열기 id로 */
+  key?: string;
+}
+export type SaveResult = { ok: true; key: string; n: number } | { ok: false; why: 'empty' | 'fail' };
+
+/** 키-값 어댑터 — 실패하면 던진다(저장소가 잡아 ok:false로) */
+export interface KvAdapter {
+  get(key: string): Promise<unknown>;
+  put(key: string, value: unknown): Promise<void>;
+  del(key: string): Promise<void>;
+  keys(prefix: string): Promise<string[]>;
+}
+
+/** 시험 · IndexedDB가 없을 때의 메모리 어댑터 — fail = 다음 쓰기부터 실패(쿼터 흉내) */
+export function memoryKv(): KvAdapter & { fail: boolean; data: Map<string, unknown> } {
+  const data = new Map<string, unknown>();
+  const kv = {
+    fail: false,
+    data,
+    async get(k: string) {
+      return data.get(k);
+    },
+    async put(k: string, v: unknown) {
+      if (kv.fail) throw new Error('quota');
+      data.set(k, structuredClone(v));
+    },
+    async del(k: string) {
+      if (kv.fail) throw new Error('quota');
+      data.delete(k);
+    },
+    async keys(prefix: string) {
+      return [...data.keys()].filter((k) => k.startsWith(prefix));
+    },
+  };
+  return kv;
+}
+
+const DB = 'neodb-recover';
+const OS = 'copies';
+/** 원시 IndexedDB 어댑터(저장소 하나 · 키 = 복구 사본 키). 열 수 없으면(사생활 모드 · 없음) 모든 호출이 던진다 */
+export function idbKv(idb: IDBFactory | undefined = typeof indexedDB === 'undefined' ? undefined : indexedDB): KvAdapter {
+  let dbp: Promise<IDBDatabase> | null = null;
+  const open = () =>
+    (dbp ??= new Promise<IDBDatabase>((res, rej) => {
+      if (!idb) return rej(new Error('indexedDB 없음'));
+      const r = idb.open(DB, 1);
+      r.onupgradeneeded = () => r.result.createObjectStore(OS);
+      r.onsuccess = () => res(r.result);
+      r.onerror = () => rej(r.error ?? new Error('indexedDB 열기 실패'));
+    }).catch((e: unknown) => {
+      dbp = null;
+      throw e;
+    }));
+  const run = <T,>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<T>) =>
+    open().then(
+      (db) =>
+        new Promise<T>((res, rej) => {
+          const tx = db.transaction(OS, mode);
+          const q = fn(tx.objectStore(OS));
+          tx.oncomplete = () => res(q.result);
+          tx.onerror = tx.onabort = () => rej(tx.error ?? new Error('indexedDB 쓰기 실패'));
+        }),
+    );
+  return {
+    get: (k) => run('readonly', (s) => s.get(k)),
+    put: (k, v) => run('readwrite', (s) => s.put(v, k)).then(() => undefined),
+    del: (k) => run('readwrite', (s) => s.delete(k)).then(() => undefined),
+    keys: (prefix) => run('readonly', (s) => s.getAllKeys(IDBKeyRange.bound(prefix, `${prefix}￿`))).then((ks) => ks.map(String)),
+  };
+}
+
+export type RecoverStateName = 'ok' | 'changed' | 'locked' | 'expired';
+export interface VersionInfo {
+  ver: number;
+  state: 'edit' | 'review' | 'confirmed';
+  baseVer: number | null;
+}
+/**
+ * 보관본 상태(목업 recState 2009 ~ 2014) — expired(그 버전 확정 · 30일 · 영역 없음) · locked(결재 중 — 비교만) · changed(서버본이 base와 다름 — 비교 먼저) · ok(바로 적용 가능).
+ * version = 이 영역의 지금 작업 버전(없으면 영역 없음). server = 지금 서버본(없으면 changed 판정을 하지 않음)
+ */
+export function recoverState(c: { at: number; ver: number; base?: Snapshot }, ctx: { now: number; version: VersionInfo | null; server?: LiveItems }): RecoverStateName {
+  const v = ctx.version;
+  if (!v) return 'expired';
+  if (c.ver < v.ver || (v.baseVer !== null && c.ver <= v.baseVer) || c.ver > v.ver) return 'expired';
+  if (v.state === 'confirmed') return 'expired';
+  if (ctx.now - c.at > RECOVER_DAYS * DAY) return 'expired';
+  if (v.state !== 'edit') return 'locked';
+  if (ctx.server && c.base && countChanged(docItems(c.base), docItems(ctx.server)) > 0) return 'changed';
+  return 'ok';
+}
+
+const okCopy = (v: unknown, user: string, key: string): v is RecoverCopy => {
+  if (!v || typeof v !== 'object') return false;
+  const x = v as Partial<RecoverCopy>;
+  return x.v === 1 && x.user === user && x.key === key && typeof x.area === 'string' && Number.isInteger(x.ver) && typeof x.at === 'number' && !!x.base && !!x.copy && Array.isArray(x.base.entities) && Array.isArray(x.copy.entities);
+};
+
+export interface RecoverStore {
+  readonly loadId: string;
+  /** 저장소를 쓸 수 있나(IndexedDB 열기 — 사생활 모드 · 없음이면 false) */
+  ready(): Promise<boolean>;
+  save(i: SaveInput): Promise<SaveResult>;
+  get(user: string, key: string): Promise<RecoverCopy | null>;
+  /** 이 사용자의 사본(영역을 주면 그 영역만) — 최근 순 */
+  list(user: string, area?: string): Promise<RecoverCopy[]>;
+  del(user: string, key: string): Promise<boolean>;
+  /** 서버 저장이 확인된 항목을 뺀 뒤 남은 항목 수 — 0이면 지우고 0, 지우지 못하면 -1 */
+  rebase(user: string, key: string, left: number): Promise<number>;
+  /** 이 사용자 · 이 영역의 만료 사본을 지운 수(511) */
+  purge(user: string, area: string, versionOf: (c: RecoverCopy) => VersionInfo | null): Promise<number>;
+}
+
+export function createRecoverStore(kv: KvAdapter, opts: { now?: () => number; loadId?: string } = {}): RecoverStore {
+  const now = opts.now ?? Date.now;
+  const loadId = opts.loadId ?? `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+  const get = async (user: string, key: string): Promise<RecoverCopy | null> => {
+    if (!key.startsWith(userPrefix(user))) return null;
+    try {
+      const v = await kv.get(key);
+      return okCopy(v, user, key) ? v : null;
+    } catch {
+      return null;
+    }
+  };
+  const del = async (user: string, key: string): Promise<boolean> => {
+    if (!key.startsWith(userPrefix(user))) return false;
+    try {
+      const v = await kv.get(key);
+      if (v && typeof v === 'object' && (v as { user?: unknown }).user !== user) return false;
+      await kv.del(key);
+      return (await kv.get(key)) === undefined;
+    } catch {
+      return false;
+    }
+  };
+  const list = async (user: string, area?: string): Promise<RecoverCopy[]> => {
+    let keys: string[] = [];
+    try {
+      keys = await kv.keys(area ? `${userPrefix(user)}${area}:` : userPrefix(user));
+    } catch {
+      return [];
+    }
+    const out: RecoverCopy[] = [];
+    for (const k of keys) {
+      const v = await get(user, k);
+      if (v) out.push(v);
+    }
+    return out.sort((a, b) => b.at - a.at);
+  };
+  let readyP: Promise<boolean> | null = null;
+  return {
+    loadId,
+    ready: () =>
+      (readyP ??= kv.keys(RECOVER_PREFIX).then(
+        () => true,
+        () => {
+          readyP = null;
+          return false;
+        },
+      )),
+    async save(i) {
+      const n = countChanged(docItems(i.base), docItems(i.copy));
+      if (!n) return { ok: false, why: 'empty' };
+      const key = i.key ?? recoveryKey(i.user, i.area, i.ver, loadId);
+      if (!key.startsWith(userPrefix(i.user))) return { ok: false, why: 'fail' };
+      const v: RecoverCopy = { v: 1, key, user: i.user, area: i.area, areaName: i.areaName, ver: i.ver, at: now(), why: i.why, n, base: i.base, copy: i.copy, update: i.update };
+      try {
+        await kv.put(key, v);
+        return (await kv.get(key)) === undefined ? { ok: false, why: 'fail' } : { ok: true, key, n };
+      } catch {
+        return { ok: false, why: 'fail' };
+      }
+    },
+    get,
+    list,
+    del,
+    async rebase(user, key, left) {
+      if (left <= 0) return (await del(user, key)) ? 0 : -1;
+      const v = await get(user, key);
+      if (!v) return 0;
+      try {
+        await kv.put(key, { ...v, n: left });
+      } catch {
+        /* 숫자만 못 고침 — 사본은 그대로 */
+      }
+      return left;
+    },
+    async purge(user, area, versionOf) {
+      let n = 0;
+      for (const c of await list(user, area)) if (recoverState(c, { now: now(), version: versionOf(c) }) === 'expired' && (await del(user, c.key))) n += 1;
+      return n;
+    },
+  };
+}
+
+/* ---------- 지금 쓰는 저장소 ---------- */
+let current: RecoverStore | null = null;
+/** 화면이 쓰는 저장소 — 기본 IndexedDB. 처음 부를 때 만든다 */
+export const recoverStore = (): RecoverStore => (current ??= createRecoverStore(idbKv()));
+/** 시험이 메모리 저장소를 끼운다 — 돌려준 함수로 원래대로 */
+export function installRecoverStore(s: RecoverStore): () => void {
+  const prev = current;
+  current = s;
+  return () => {
+    current = prev;
+  };
+}

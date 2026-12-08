@@ -1,0 +1,292 @@
+// T-P2-406r 순수 부분 — 복구 사본 저장소(메모리 어댑터) · 항목 3자 비교 · 종속 규칙 · 적용 · 지운 묶음 · 작업본 시점 포트.
+import { describe, expect, it } from 'vitest';
+import * as Y from 'yjs';
+import { deleteEntity, entitiesMap, fromSnapshot, liveItems, toSnapshot, type Snapshot } from '@neodb/model-doc';
+import { sampleSnapshot } from './modelFixtures';
+import { RECOVER_DAYS, createRecoverStore, memoryKv, recoverState, recoveryKey } from '../src/pages/model/recover/store';
+import { docItems } from '../src/pages/model/recover/items';
+import { applyRows, compareRows, defaultKeys, pickRows } from '../src/pages/model/recover/compare';
+import { delGroups, restoreTrash } from '../src/pages/model/trash/groups';
+import { checkpointRows, memoryCheckpointPort } from '../src/pages/model/history/checkpointPort';
+
+const clone = (s: Snapshot): Snapshot => JSON.parse(JSON.stringify(s)) as Snapshot;
+const DAY = 864e5;
+const NOW = Date.UTC(2026, 11, 8, 3, 0, 0);
+const EDIT = { ver: 3, state: 'edit' as const, baseVer: 2 };
+
+describe('복구 사본 저장소', () => {
+  const base = sampleSnapshot();
+  const copy = (() => {
+    const c = clone(base);
+    c.entities[0]!.name = '고객(바뀜)';
+    c.entities[0]!.attrs[1]!.phys = 'CUST_NAME';
+    return c;
+  })();
+  const input = (o: Partial<{ user: string; ver: number; at: number }> = {}) => ({ user: o.user ?? 'u1', area: 'a1', areaName: '인사관리', ver: o.ver ?? 3, why: '연결 끊김', base, copy, update: new Uint8Array([1, 2]) });
+
+  it('[Q-S2][ERD-C] 키는 dbm-recover:<사용자>:<영역>:v<버전>:<열기 id> · 값에 바뀐 항목 수 · base · update', async () => {
+    const kv = memoryKv();
+    const st = createRecoverStore(kv, { now: () => NOW, loadId: 'L1' });
+    expect(recoveryKey('u1', 'a1', 3, 'L1')).toBe('dbm-recover:u1:a1:v3:L1');
+    const r = await st.save(input());
+    expect(r).toEqual({ ok: true, key: 'dbm-recover:u1:a1:v3:L1', n: 2 });
+    const v = await st.get('u1', 'dbm-recover:u1:a1:v3:L1');
+    expect(v).toMatchObject({ v: 1, user: 'u1', area: 'a1', areaName: '인사관리', ver: 3, at: NOW, why: '연결 끊김', n: 2 });
+    expect(v!.base.entities[0]!.name).toBe('고객');
+    expect([...v!.update]).toEqual([1, 2]);
+  });
+
+  it('[F-031] 바뀐 항목이 0이면 보관본을 만들지 않는다', async () => {
+    const kv = memoryKv();
+    const st = createRecoverStore(kv, { now: () => NOW, loadId: 'L1' });
+    const r = await st.save({ ...input(), copy: base });
+    expect(r).toEqual({ ok: false, why: 'empty' });
+    expect(await st.list('u1')).toEqual([]);
+  });
+
+  it('[Q-S2] 저장 실패(쿼터 · 사생활 모드)는 예외 없이 ok:false · 다른 사용자 사본은 읽지도 지우지도 않는다', async () => {
+    const kv = memoryKv();
+    const st = createRecoverStore(kv, { now: () => NOW, loadId: 'L1' });
+    kv.fail = true;
+    await expect(st.save(input())).resolves.toEqual({ ok: false, why: 'fail' });
+    kv.fail = false;
+    await st.save(input({ user: 'u2' }));
+    const k2 = 'dbm-recover:u2:a1:v3:L1';
+    expect(await st.get('u1', k2)).toBeNull();
+    expect(await st.del('u1', k2)).toBe(false);
+    expect(await st.list('u1')).toEqual([]);
+    expect((await st.list('u2')).map((x) => x.key)).toEqual([k2]);
+  });
+
+  it('[BH-model-511][Q-S2] 만료 = 확정 · 30일 · 영역 없음 — 결재 중은 locked로 남기고 비교만', async () => {
+    const c = { at: NOW - DAY, ver: 3 };
+    expect(recoverState(c, { now: NOW, version: EDIT })).toBe('ok');
+    expect(recoverState(c, { now: NOW, version: { ...EDIT, state: 'review' } })).toBe('locked');
+    expect(recoverState(c, { now: NOW, version: { ...EDIT, state: 'confirmed' } })).toBe('expired');
+    expect(recoverState({ at: NOW - DAY, ver: 2 }, { now: NOW, version: EDIT })).toBe('expired');
+    expect(recoverState({ at: NOW - (RECOVER_DAYS + 1) * DAY, ver: 3 }, { now: NOW, version: EDIT })).toBe('expired');
+    expect(recoverState(c, { now: NOW, version: null })).toBe('expired');
+  });
+
+  it('[BH-model-505][Q-S3] 서버본이 base와 다르면 changed', () => {
+    const server = clone(base);
+    server.entities[2]!.name = '상품(동료)';
+    const c = { at: NOW, ver: 3, base };
+    expect(recoverState(c, { now: NOW, version: EDIT, server: base })).toBe('ok');
+    expect(recoverState(c, { now: NOW, version: EDIT, server })).toBe('changed');
+  });
+
+  it('[BH-model-511] purge(area)는 이 사용자 · 이 영역의 만료 사본만 지운다', async () => {
+    const kv = memoryKv();
+    let now = NOW - 40 * DAY;
+    const old = createRecoverStore(kv, { now: () => now, loadId: 'OLD' });
+    await old.save(input());
+    now = NOW;
+    const st = createRecoverStore(kv, { now: () => now, loadId: 'NEW' });
+    await st.save(input());
+    await st.save({ ...input(), area: 'a9' });
+    await createRecoverStore(kv, { now: () => NOW - 40 * DAY, loadId: 'X' }).save(input({ user: 'u2' }));
+    const n = await st.purge('u1', 'a1', () => EDIT);
+    expect(n).toBe(1);
+    expect((await st.list('u1')).map((x) => x.key).sort()).toEqual(['dbm-recover:u1:a1:v3:NEW', 'dbm-recover:u1:a9:v3:NEW']);
+    expect(await st.list('u2')).toHaveLength(1);
+  });
+
+  it('[BH-model-506] rebase — 남은 항목 0이면 지우고 0, 아니면 n을 고친다', async () => {
+    const st = createRecoverStore(memoryKv(), { now: () => NOW, loadId: 'L1' });
+    const { key } = (await st.save(input())) as { key: string };
+    expect(await st.rebase('u1', key, 1)).toBe(1);
+    expect((await st.get('u1', key))!.n).toBe(1);
+    expect(await st.rebase('u1', key, 0)).toBe(0);
+    expect(await st.get('u1', key)).toBeNull();
+  });
+});
+
+describe('항목 3자 비교 · 종속 규칙', () => {
+  it('[BH-model-506][BH-model-524][Q-S3] 보관본이 바꾼 것만 · 서버에 이미 같은 값은 뺌 · 양쪽 다 바뀜은 기본 해제', () => {
+    const base = sampleSnapshot();
+    const copy = clone(base);
+    copy.entities[0]!.desc = '보관본 설명';
+    copy.entities[2]!.name = '상품(내 것)';
+    copy.memos[0]!.text = '메모(보관본)';
+    const server = clone(base);
+    server.entities[2]!.name = '상품(동료)';
+    server.memos[0]!.text = '메모(보관본)'; // 서버에 이미 같은 값
+    const rows = compareRows(base, copy, server);
+    expect(rows.map((r) => r.key).sort()).toEqual(['E:e-cust', 'E:e-prod']);
+    const prod = rows.find((r) => r.key === 'E:e-prod')!;
+    expect(prod.both).toBe(true);
+    expect(prod.nowName).toBe('상품(동료)');
+    expect(defaultKeys(rows)).toEqual(['E:e-cust']);
+  });
+
+  it('[BH-model-524][BH-model-506] 새 엔터티 행을 빼면 딸린 속성 · 배치 · 관계 행도 빠지고 이유가 붙는다', () => {
+    const base = sampleSnapshot();
+    const copy = clone(base);
+    copy.entities.push({ id: 'e-new', name: '배송', phys: 'DLV', desc: '', ref: null, imp: null, attrs: [{ id: 'a-dno', name: '배송번호', phys: 'DLV_NO', type: 'V', len: 10, scale: null, pk: true, nn: true, dom: null, desc: '', imp: null }] });
+    copy.relations.push({ id: 'r-od', from: 'e-ord', to: 'e-new', kind: 'nonid', name: '배송하다', card: '0n', opt: 'must', onDelete: 'none', imp: null, fk: [] });
+    copy.views[0]!.pos.push({ entity: 'e-new', x: 800, y: 40 });
+    const rows = compareRows(base, copy, base);
+    expect(rows.map((r) => r.key).sort()).toEqual(['A:e-new:a-dno', 'E:e-new', 'P:all:e-new', 'R:r-od']);
+    const all = defaultKeys(rows);
+    expect(all).toHaveLength(4);
+    const p = pickRows(rows, all.filter((k) => k !== 'E:e-new'));
+    expect(p.keys).toEqual([]);
+    expect(p.dropped.sort()).toEqual(['A:e-new:a-dno', 'P:all:e-new', 'R:r-od']);
+    expect(p.notes['A:e-new:a-dno']).toContain('배송');
+  });
+
+  it('[BH-model-506] 지우는 엔터티와 그 관계 — 엔터티를 남기면 관계도 남고, 둘 다 고르면 함께 간다', () => {
+    const base = sampleSnapshot();
+    const copy = clone(base);
+    copy.entities = copy.entities.filter((e) => e.id !== 'e-ord');
+    copy.relations = [];
+    copy.views[0]!.pos = copy.views[0]!.pos.filter((p) => p.entity !== 'e-ord');
+    const rows = compareRows(base, copy, base);
+    // 속성 · 배치 행은 엔터티 지움에 포함(따로 행 없음)
+    expect(rows.map((r) => r.key).sort()).toEqual(['E:e-ord', 'R:r-co']);
+    expect(pickRows(rows, ['E:e-ord']).keys.sort()).toEqual(['E:e-ord', 'R:r-co']);
+    const onlyRel = pickRows(rows, ['R:r-co']);
+    expect(onlyRel.keys).toEqual([]);
+    expect(pickRows(rows, ['R:r-co'], { lone: ['R:r-co'] }).keys).toEqual(['R:r-co']);
+  });
+
+  it('[F-034] FK 표시 떼기 + 물리명 변경이 섞인 행은 함께 강제 선택', () => {
+    const base = sampleSnapshot();
+    const copy = clone(base);
+    copy.relations[0]!.fk = [];
+    copy.entities[1]!.attrs[1]!.phys = 'CUST_NO_OLD';
+    const rows = compareRows(base, copy, base);
+    expect(rows.map((r) => r.key).sort()).toEqual(['A:e-ord:a-ocno', 'R:r-co']);
+    const p = pickRows(rows, ['A:e-ord:a-ocno']);
+    expect(p.keys.sort()).toEqual(['A:e-ord:a-ocno', 'R:r-co']);
+    expect(p.forced).toEqual(['R:r-co']);
+    expect(pickRows(rows, ['R:r-co']).keys.sort()).toEqual(['A:e-ord:a-ocno', 'R:r-co']);
+  });
+
+  it('[F-034] 복합 PK 맞바꿈 뒤 부분 적용해도 FK 연결은 살아 있는 속성만 가리킨다', () => {
+    const base = sampleSnapshot();
+    base.entities[0]!.attrs[1]!.pk = true; // 복합 PK(고객번호 · 고객명)
+    const copy = clone(base);
+    copy.entities[0]!.attrs[0]!.pk = false; // 맞바꿈: 고객번호 PK 해제
+    copy.relations[0]!.fk = [{ child: 'a-ocno', parent: 'a-cnm' }];
+    const rows = compareRows(base, copy, base);
+    const p = pickRows(rows, ['A:e-cust:a-cno']);
+    expect(p.keys.sort()).toEqual(['A:e-cust:a-cno', 'R:r-co']);
+    const doc = fromSnapshot(base);
+    applyRows(doc, rows, p.keys, { by: 'u1' });
+    const s = liveItems(doc);
+    const parentIds = new Set(s.entities[0]!.attrs.map((a) => a.id));
+    expect(s.relations[0]!.fk).toEqual([{ child: 'a-ocno', parent: 'a-cnm' }]);
+    expect(s.relations[0]!.fk.every((f) => parentIds.has(f.parent))).toBe(true);
+    expect(s.entities[0]!.attrs.find((a) => a.id === 'a-cno')!.pk).toBe(false);
+  });
+
+  it('[BH-model-506][Q-S3] 적용 = 고른 행만 갱신 1회 · 지움은 제자리 지움(del 표시)', () => {
+    const base = sampleSnapshot();
+    const copy = clone(base);
+    copy.entities[0]!.desc = '보관본 설명';
+    copy.entities[2]!.name = '상품(내 것)';
+    copy.entities.push({ id: 'e-new', name: '배송', phys: 'DLV', desc: '', ref: null, imp: null, attrs: [{ id: 'a-dno', name: '배송번호', phys: 'DLV_NO', type: 'V', len: 10, scale: null, pk: true, nn: true, dom: null, desc: '', imp: null }] });
+    copy.memos = [];
+    const doc = fromSnapshot(base);
+    const rows = compareRows(base, copy, liveItems(doc));
+    let updates = 0;
+    doc.on('update', () => (updates += 1));
+    const keys = ['E:e-cust', 'E:e-new', 'A:e-new:a-dno', 'M:m-1'];
+    const r = applyRows(doc, rows, keys, { by: 'u1' });
+    expect(updates).toBe(1);
+    expect(r.done.sort()).toEqual([...keys].sort());
+    const s = liveItems(doc);
+    expect(s.entities.find((e) => e.id === 'e-cust')!.desc).toBe('보관본 설명');
+    expect(s.entities.find((e) => e.id === 'e-prod')!.name).toBe('상품'); // 고르지 않은 행은 그대로
+    expect(s.entities.find((e) => e.id === 'e-new')!.attrs.map((a) => a.id)).toEqual(['a-dno']);
+    expect(s.memos).toEqual([]);
+    // 맵에서 지우지 않는다(제자리 지움)
+    expect(doc.getMap('memos').has('m-1')).toBe(true);
+  });
+
+  it('[BH-model-506] 대상이 없어진 행(서버에서 엔터티를 지움)은 적용하지 않는다', () => {
+    const base = sampleSnapshot();
+    const copy = clone(base);
+    copy.entities[1]!.attrs[0]!.name = '주문번호(바뀜)';
+    const doc = fromSnapshot(base);
+    deleteEntity(doc, 'e-ord', { by: 'u2' });
+    const rows = compareRows(base, copy, liveItems(doc));
+    expect(rows[0]!.dead).toBe(true);
+    expect(defaultKeys(rows)).toEqual([]);
+    expect(applyRows(doc, rows, ['A:e-ord:a-ono'], { by: 'u1' }).done).toEqual([]);
+  });
+
+  it('[ERD-08] 항목 키 — E · A · R · P · M · V', () => {
+    const it0 = docItems(sampleSnapshot());
+    expect(Object.keys(it0).sort()).toEqual(['A:e-cust:a-amt', 'A:e-cust:a-cnm', 'A:e-cust:a-cno', 'A:e-ord:a-ocno', 'A:e-ord:a-ono', 'E:e-cust', 'E:e-ord', 'E:e-prod', 'M:m-1', 'P:all:e-cust', 'P:all:e-ord', 'R:r-co', 'V:all']);
+  });
+});
+
+describe('지운 항목 묶음', () => {
+  const twoGroups = () => {
+    const doc = fromSnapshot(sampleSnapshot());
+    deleteEntity(doc, 'e-prod', { by: 'u1', at: '2026-12-08T01:00:00.000Z', grp: 'g1' });
+    deleteEntity(doc, 'e-cust', { by: 'u2', at: '2026-12-08T02:00:00.000Z', grp: 'g2' });
+    return doc;
+  };
+  it('[BH-model-514][W-2] grp로 묶은 목록 — 최근 순 · 대표 이름 · 개수 · 지운 사람(나 · 접속자 이름 · 다른 사용자)', () => {
+    const g = delGroups(twoGroups(), { me: 'u1', names: () => undefined });
+    expect(g.map((x) => x.grp)).toEqual(['g2', 'g1']);
+    expect(g[0]).toMatchObject({ label: '엔터티 삭제 · 고객', byName: '다른 사용자', n: { E: 1, A: 0, R: 1, M: 0, V: 0 } });
+    expect(g[1]).toMatchObject({ label: '엔터티 삭제 · 상품', byName: '나' });
+    expect(delGroups(twoGroups(), { me: 'u1', names: (id) => (id === 'u2' ? '박설계' : undefined) })[0]!.byName).toBe('박설계');
+    expect(delGroups(fromSnapshot(sampleSnapshot()), { me: 'u1' })).toEqual([]);
+  });
+
+  it('[BH-model-515][W-2] 되살리기 = 같은 id · 갱신 1회 · 끝이 지워진 관계는 kept로 남김', () => {
+    const doc = twoGroups();
+    // 관계 r-co는 g2(고객)와 함께 지워졌다. 주문도 따로 지우면 g2 되살릴 때 관계 끝이 없다
+    deleteEntity(doc, 'e-ord', { by: 'u1', grp: 'g3' });
+    let n = 0;
+    doc.on('update', () => (n += 1));
+    const r = restoreTrash(doc, 'g2', 'L');
+    expect(n).toBe(1);
+    expect(r.restored).toEqual(['e-cust']);
+    expect(r.kept).toEqual([{ id: 'r-co', kind: 'relation', reason: 'end-deleted' }]);
+    expect(liveItems(doc).entities.map((e) => e.id)).toContain('e-cust');
+    expect((entitiesMap(doc).get('e-cust') as Y.Map<unknown>).get('id')).toBe('e-cust');
+  });
+});
+
+describe('작업본 시점 포트(가짜)', () => {
+  it('[BH-model-519][W-4] 목록 = 종류 · 수 · 시각 · 사람 + 끝에 확정본', async () => {
+    const snap = sampleSnapshot();
+    const port = memoryCheckpointPort([
+      { id: 'c1', kind: 'before_import', at: '2026-12-08T01:00:00.000Z', by: 'u1', byName: '김모델', label: '엑셀 가져오기 직전', doc: snap },
+      { id: 'c0', kind: 'confirmed', at: null, by: null, byName: null, label: 'v2 확정본', doc: snap },
+    ]);
+    const L = await port.list('a1', 3);
+    expect(L.map((c) => c.kindLabel)).toEqual(['가져오기 직전', 'v2 확정본']);
+    expect(L[0]!.n).toEqual({ E: 3, A: 5, R: 1 });
+    expect((await port.get('c1'))!.label).toBe('엑셀 가져오기 직전');
+    expect(await port.get('nope')).toBeNull();
+  });
+
+  it('[BH-model-520][BH-model-521][W-5] 시점 비교 행 = 되살아남 · 지운 항목으로 · 값 되돌림 — 고른 것만 되돌린다', async () => {
+    const cp = sampleSnapshot();
+    const doc = fromSnapshot(cp);
+    deleteEntity(doc, 'e-prod', { by: 'u1', grp: 'gx' });
+    const t = doc.getMap('entities').get('e-cust') as Y.Map<unknown>;
+    doc.transact(() => t.set('name', '고객(지금)'));
+    doc.transact(() => {
+      const ys = toSnapshot(doc);
+      void ys;
+    });
+    const port = memoryCheckpointPort([{ id: 'c1', kind: 'daily_first', at: '2026-12-08T01:00:00.000Z', by: 'u1', byName: '김모델', label: '하루 첫 저장', doc: cp }]);
+    const rows = checkpointRows(liveItems(doc), (await port.get('c1'))!.doc);
+    expect(rows.map((r) => [r.key, r.op])).toEqual(expect.arrayContaining([['E:e-cust', 'mod'], ['E:e-prod', 'add']]));
+    const r = await port.restore(doc, rows, ['E:e-prod'], { by: 'u1' });
+    expect(r.done).toEqual(['E:e-prod']);
+    const s = liveItems(doc);
+    expect(s.entities.map((e) => e.id)).toContain('e-prod');
+    expect(s.entities.find((e) => e.id === 'e-cust')!.name).toBe('고객(지금)');
+    expect(port.restored).toEqual([{ keys: ['E:e-prod'], all: false }]);
+  });
+});
