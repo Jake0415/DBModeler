@@ -25,7 +25,10 @@ import { batchRoute } from './batch/route.js';
 import { stopBatches } from './batch/shutdown.js';
 import { defaultBatchKinds } from './batch/kinds/index.js';
 import type { BatchKindHandler } from './batch/types.js';
-import { startRpc, type RpcServer } from './rpc/server.js';
+import { readSecrets, startRpc, type RpcServer } from './rpc/server.js';
+import { freezeRoutes } from './freeze/route.js';
+import { FreezeService } from './freeze/service.js';
+import { StateListener } from './freeze/listener.js';
 import { SYNC_STEP1, SYNC_STEP2, SYNC_UPDATE, isWriteMessage } from './messages.js';
 
 export { isWriteMessage };
@@ -43,13 +46,19 @@ export interface CollabServer {
   revocation: RevocationListener;
   /** 적재된 문서(문서 이름 → 제어) */
   ctls: Map<string, DocCtl>;
-  /** /healthz 판정 — DB 응답 + LISTEN 연결 살아 있음 + 내리는 중 아님 */
-  health(): Promise<{ ok: boolean; db: boolean; listener: boolean; shuttingDown: boolean; docs: number }>;
+  /**
+   * /healthz 판정 — DB 응답 + LISTEN 연결 둘(회수 · 버전 상태) 살아 있음 + 내리는 중 아님.
+   * rpc = 내부 RPC가 떠 있는가(비밀 파일이 없으면 띄우지 않는다 — 운영 설정 누락을 숨기지 않고 여기 false로 보인다. 편집 연결은 그대로라 ok에는 넣지 않음)
+   */
+  health(): Promise<{ ok: boolean; db: boolean; listener: boolean; stateListener: boolean; rpc: boolean; shuttingDown: boolean; docs: number }>;
   /** 정상 종료 — 새 연결 거부 · /healthz 503 → 조회 전용 → 대기열 저장 · 마지막 periodic → server-shutdown으로 닫기. 저장 못 한 갱신 수 */
   shutdown(): Promise<{ unsaved: number; ms: number }>;
-  /** 내부 RPC(api → collab) — 실제로 연 포트 · 주소(T-P2-403b 묶음 적용) */
-  rpc: RpcServer;
-  rpcUrl: string;
+  /** 내부 RPC(api → collab) — 실제로 연 포트 · 주소(T-P2-403b 묶음 적용 · 602c 고정). 비밀 파일이 없으면 null */
+  rpc: RpcServer | null;
+  rpcUrl: string | null;
+  /** 확정 신청 고정 · 버전 상태 반응 · 만료 정리(T-P2-602c) */
+  freeze: FreezeService;
+  stateListener: StateListener;
 }
 
 export interface CollabOptions {
@@ -67,6 +76,8 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
   /** 회수 알림으로 다시 읽은 사용자 상태(메시지마다 재검사에 쓴다) */
   const users = new Map<string, UserState>();
   let shuttingDown = false;
+  /** 내부 RPC — 비밀 파일이 없으면 null(아래에서 띄운다) */
+  let rpc: RpcServer | null = null;
 
   const revoked = (ctx: Ctx, today: string): boolean => {
     const s = users.get(ctx.userId);
@@ -88,9 +99,15 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
         touched = true;
       }
       if (touched) ctl.sweep(today);
+      // 결재 중 문서 — 역할 · 담당이 바뀌면 열람 범위도 다시 본다(T-P2-602c)
+      if (touched && ctl.state === 'review') void freeze.reviewCheck(ctl, today).catch(() => undefined);
     }
   }
   const revocation = new RevocationListener(pool, onUserChanged);
+
+  // ── 확정 신청 고정 · 버전 상태 알림 · 만료 정리(T-P2-602c) ──
+  const freeze = new FreezeService({ store, cfg, ctls, log, openDoc: (name, ctx) => hocuspocus.openDirectConnection(name, ctx) });
+  const stateListener = new StateListener(pool, (p) => freeze.onNotice(p), () => { void freeze.resyncAll(); });
 
   /**
    * 등록 전 재판정(수정 2 TP2403-R1-02 · 수정 3) — onAuthenticate 안에서 문서를 먼저 적재한 **뒤** 세션 유효성과 사용자 권한(회수 rev · 중지 · 기한 · 역할 · 담당)을
@@ -121,6 +138,8 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
     if (!ctl || ctl.document !== doc || doc.isDestroyed) throw deny('load-failed', 4500); // 재판정한 인스턴스가 아니다
     const a = judgeAccess(ctx.actor, { systemCode: ctx.systemCode, state: ctl.state }, today);
     if ('deny' in a) throw deny('not-found', 4404);
+    // 결재 중(review) — 신청자 · 결재선만(§13.2 · T-P2-602c). 조회 범위 안이라 존재는 숨기지 않고 review-hidden(화면은 마지막 확정본)
+    if (ctl.state === 'review' && !(await freeze.canSee(ctx.areaId, ctx.ver, ctx.userId))) throw deny('review-hidden', 4403);
     return { readOnly: a.readOnly || ctl.dead || ctl.shuttingDown || ctl.saveFailed };
   }
 
@@ -169,9 +188,10 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
   async function health() {
     const down = shuttingDown;
     const dbOk = down ? false : await store.ping();
-    return { ok: !down && !shuttingDown && dbOk && revocation.alive, db: dbOk, listener: revocation.alive, shuttingDown: down || shuttingDown, docs: ctls.size };
+    return { ok: !down && !shuttingDown && dbOk && revocation.alive && stateListener.alive, db: dbOk, listener: revocation.alive, stateListener: stateListener.alive, rpc: rpc !== null, shuttingDown: down || shuttingDown, docs: ctls.size };
   }
   await revocation.start();
+  await stateListener.start();
 
   const server = new Server<Ctx>({
     port: cfg.port,
@@ -266,6 +286,15 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
         throw deny('load-failed', 4500);
       }
       ctls.set(documentName, ctl);
+      // 고정 칸 · 상태는 DB가 근거(D-040 ① · §13.1 재시작 안전) — 적재 때 버전 행을 다시 읽어 고정 · 상태를 맞춘다. 못 읽으면 적재 실패(fail closed)
+      try {
+        await freeze.apply(ctl, await store.readVersion(ctx.areaId, ctx.ver));
+      } catch (e) {
+        ctls.delete(documentName);
+        ctl.dispose();
+        log(`[collab] 적재 실패 ${documentName} — 버전 상태를 읽을 수 없음(${(e as Error).message})`);
+        throw deny('load-failed', 4500);
+      }
     },
 
     async afterLoadDocument({ documentName, document }) {
@@ -284,8 +313,8 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
       c.sendStateless(notice({ t: 'hello', conn: connId(c) }));
       if (!ctl) return;
       ctl.cancelIdle();
-      // 버전 상태는 문서별 메모리 — 연결 때 DB에서 읽은 값으로 맞춘다
-      await ctl.setState((context as Ctx).state);
+      // 버전 상태는 문서별 메모리(적재 · 알림 때 DB로 맞춤). 접속 때 읽은 값과 다르면 DB를 다시 읽는다 — 접속 때 값으로 덮지 않는다(늦게 온 옛 값이 review를 되돌리지 않게)
+      if (ctl.state !== ctx0.state) await freeze.resync(documentName);
       c.readOnly = ctl.blockReason(c.context, todayStr()) !== null;
       c.sendStateless(notice(ctl.stateNotice(c)));
     },
@@ -334,7 +363,8 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
           return;
         }
         // 1) 재검사(권한 ③ ④)
-        if (ctl.blockReason(ctx, today) !== null) return refuse('read-only');
+        const blocked = ctl.blockReason(ctx, today);
+        if (blocked !== null) return refuse(blocked); // read-only · frozen(고정 중 — T-P2-602c)
         // 2) 크기 상한
         if (payload.byteLength > cfg.maxUpdateBytes) return refuse('update-too-large');
         // 3) 빈도 상한
@@ -456,16 +486,22 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
   // 정상 종료 기한을 넘긴 묶음 취소(TP2403b-08) — 차례 · 쓰기 문 대기와 트랜잭션 단계 사이에서 되돌린다
   const batchAbort = new AbortController();
   for (const k of opts.kinds ?? []) kinds.set(k.kind, k);
-  const rpc = await startRpc({
-    host: cfg.rpcHost, port: cfg.rpcPort, secretFile: cfg.rpcSecretFile, log,
-    routes: [batchRoute({
-      store, cfg, ctls, kinds, log,
-      isShuttingDown: () => shuttingDown,
-      signal: batchAbort.signal,
-      openDoc: (name, ctx) => hocuspocus.openDirectConnection(name, ctx),
-    })],
-  });
-  log(`[collab] 내부 RPC 듣는 중 ${cfg.rpcHost}:${rpc.port}`);
+  // 비밀 파일이 없으면 RPC를 띄우지 않는다(infra 98 · 211 — 운영 설정 누락을 숨기지 않음: /healthz rpc false + 로그). 편집 연결은 그대로
+  if (readSecrets(cfg.rpcSecretFile).length === 0) {
+    log(`[collab] 내부 RPC 비밀 파일을 읽을 수 없습니다(${cfg.rpcSecretFile}) — 내부 RPC(묶음 적용 · 확정 신청 고정)를 띄우지 않습니다`);
+  } else {
+    rpc = await startRpc({
+      host: cfg.rpcHost, port: cfg.rpcPort, secretFile: cfg.rpcSecretFile, log,
+      routes: [batchRoute({
+        store, cfg, ctls, kinds, log,
+        isShuttingDown: () => shuttingDown,
+        signal: batchAbort.signal,
+        openDoc: (name, ctx) => hocuspocus.openDirectConnection(name, ctx),
+      }), ...freezeRoutes(freeze, () => shuttingDown, log)],
+    });
+    log(`[collab] 내부 RPC 듣는 중 ${cfg.rpcHost}:${rpc.port}`);
+  }
+  freeze.startSweeper();
 
   async function shutdown(): Promise<{ unsaved: number; ms: number }> {
     const t0 = Date.now();
@@ -476,9 +512,12 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
     // 새 묶음은 503, 진행 중인 묶음은 끝내거나(커밋 · 반영) 되돌린 뒤 저장 흐름을 비운다(TP2403b-08).
     // 종료 기한 안에 끝나지 않으면 취소 신호로 되돌리고, 되돌림(또는 커밋 · 반영)이 확인될 때까지 기다린 뒤에만 문서 · 풀을 정리한다.
     // 취소 뒤 남는 일은 묶음 기한(문장마다 statement_timeout = 남은 시간) · 적재 기한 안에서 끝난다 — 그 합에 여유를 더한 만큼만 기다린다(멈춤 방지).
-    rpc.stopAccepting();
-    await stopBatches(rpc, () => batchAbort.abort(), left(), log, cfg.batchTimeoutMs + cfg.loadTimeoutMs + 5_000);
-    await rpc.close(0);
+    freeze.stop();
+    if (rpc) {
+      rpc.stopAccepting();
+      await stopBatches(rpc, () => batchAbort.abort(), left(), log, cfg.batchTimeoutMs + cfg.loadTimeoutMs + 5_000);
+      await rpc.close(0);
+    }
     const today = todayStr();
     for (const ctl of ctls.values()) { ctl.shuttingDown = true; ctl.sweep(today); }
     const saved = await within(Promise.all([...ctls.values()].map(async (ctl) => { await ctl.flush(); await ctl.maybePeriodic(true); })), Math.max(left(), 1_000));
@@ -490,11 +529,12 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
     }
     await within(server.destroy(), left());
     await revocation.stop().catch(() => undefined);
+    await stateListener.stop().catch(() => undefined);
     await within(pool.end(), Math.max(left(), 500));
     return { unsaved, ms: Date.now() - t0 };
   }
 
-  return { port, url: `ws://127.0.0.1:${port}`, hocuspocus, store, revocation, ctls, health, shutdown, rpc, rpcUrl: `http://127.0.0.1:${rpc.port}` };
+  return { port, url: `ws://127.0.0.1:${port}`, hocuspocus, store, revocation, ctls, health, shutdown, rpc, rpcUrl: rpc ? `http://127.0.0.1:${rpc.port}` : null, freeze, stateListener };
 }
 
 const TIMED_OUT = Symbol('timed-out');

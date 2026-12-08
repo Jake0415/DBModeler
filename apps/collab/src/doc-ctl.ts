@@ -10,9 +10,10 @@ import type { Connection, Document } from '@hocuspocus/server';
 import * as Y from 'yjs';
 import type { Actor, ModelCheckpointKind } from '@neodb/domain';
 import {
-  SCHEMA_VER, createDoc, entitiesMap, isLive, isSupportedSchemaVer, itemKeysOfTransaction, newIssuesSince, relationsMap, structureBaseline,
-  type DelMark, type DocState, type Issue, type RejectReason, type ServerNotice, type StructureBaseline,
+  SCHEMA_VER, createDoc, entitiesMap, fromSnapshot, isLive, isSupportedSchemaVer, itemKeysOfTransaction, newIssuesSince, relationsMap, structureBaseline, toSnapshot,
+  type DelMark, type DocState, type Issue, type RejectReason, type ServerNotice, type Snapshot, type StructureBaseline,
 } from '@neodb/model-doc';
+import { snapshotHash } from '@neodb/rules';
 import { canEdit } from './access.js';
 import type { CollabConfig } from './config.js';
 import { hasPending, incomplete } from './complete.js';
@@ -54,12 +55,24 @@ type Entry = UpdateEntry | AckEntry | CheckpointEntry;
  */
 export interface Hold { conn: Conn | null; accepted: boolean; changed: boolean; entry: UpdateEntry | null; kept: boolean; fix: string[] }
 
-/** 문서 상태의 문 — 403은 state ≠ edit이면 모두 조회 전용. 고정(pin) · review 결재선 연결 끊기는 T-P2-602(F-093)가 채운다 */
+/**
+ * 고정 정보(T-P2-602c · D-040 ①) — source memory = collab이 고정하고 API가 아직 DB 칸을 쓰지 않음(짧은 구간 · 메모리 만료로 스스로 풂),
+ * db = model_versions 고정 칸이 근거(만료 정리 · NOTIFY로 풀림)
+ */
+export interface FreezeInfo { key: string; seq: number; at: string; hash: string; by: string; source: 'memory' | 'db' }
+export type PinOutcome = { ok: true; seq: number; at: string; hash: string } | { ok: false; reason: 'frozen_other_key' | 'not_edit' };
+export type UnpinOutcome = { ok: true; seq: number; at: string } | { ok: false; reason: 'not_frozen' | 'key_mismatch' };
+
+/**
+ * 문서 상태의 문 — state ≠ edit이면 모두 조회 전용. 고정(pin) 중에는 편집 권한이 있어도 쓰기를 frozen으로 거부(T-P2-602c).
+ * review 결재선 아닌 연결 끊기는 freeze/service.ts(NOTIFY 반응)가 한다.
+ */
 export interface VersionGate {
   readonly state: DocState;
+  readonly frozen: FreezeInfo | null;
   setState(state: DocState): Promise<void>;
-  pin(): never;
-  unpin(): never;
+  pin(key: string, by: string): Promise<PinOutcome>;
+  unpin(key: string): Promise<UnpinOutcome>;
 }
 
 export interface DocStats {
@@ -103,6 +116,11 @@ export class DocCtl implements VersionGate {
   shuttingDown = false;
   /** 저장이 saveFailMs 넘게 실패 — 조회 전용 + save-failed */
   saveFailed = false;
+  /** 확정 신청 고정(T-P2-602c) — 있으면 쓰기를 frozen으로 거부 */
+  frozen: FreezeInfo | null = null;
+  /** 고정을 시작했지만 아직 순번 · 해시를 만들지 못함(대기열 저장 중) — 이 동안에도 쓰기는 frozen으로 거부 */
+  freezing: string | null = null;
+  private pinning: { key: string; p: Promise<PinOutcome> } | null = null;
 
   readonly stats: DocStats = {
     stored: 0, acks: 0, rejected: {}, fixes: 0, checkpoints: 0, unjudged: 0, drift: 0,
@@ -165,7 +183,10 @@ export class DocCtl implements VersionGate {
     const opt = { timeoutMs: this.cfg.loadTimeoutMs, attemptMs: this.cfg.dbStatementTimeoutMs };
     let { cp, ups } = await this.store.load(this.areaId, this.ver, opt);
     if (!cp && ups.length === 0) {
-      const fresh = createDoc({ systemCode: this.systemCode, area: this.areaId, ver: this.ver });
+      // 새 작업 버전(T-P2-602c 할 일 6 — 605가 확정 때 ver + 1 행을 만든다): 직전 확정본 스냅샷 본문으로 시작한다. 없으면(첫 버전) createDoc(meta)
+      const meta = { systemCode: this.systemCode, area: this.areaId, ver: this.ver };
+      const base = this.state === 'edit' ? await this.store.baseSnapshot(this.areaId, this.ver) : null;
+      const fresh = base ? docFromBase(base, meta) : createDoc(meta);
       await this.store.insertCheckpoint(this.areaId, this.ver, { seq: 0, kind: 'periodic', label: null, by: null, state: Y.encodeStateAsUpdate(fresh), schemaVer: SCHEMA_VER });
       fresh.destroy();
       ({ cp, ups } = await this.store.load(this.areaId, this.ver, opt));
@@ -203,39 +224,121 @@ export class DocCtl implements VersionGate {
 
   // ── 문 · 판정 ────────────────────────────────────────────────────────────────
 
-  /** 이 연결이 지금 쓸 수 없으면 이유(쓸 수 있으면 null) — 메모리 판정(권한 영향 ③ ④) */
-  blockReason(ctx: Ctx, today: string): 'read-only' | null {
+  /** 이 연결이 지금 쓸 수 없으면 이유(쓸 수 있으면 null) — 메모리 판정(권한 영향 ③ ④). 편집 권한이 있는데 고정 중이면 frozen */
+  blockReason(ctx: Ctx, today: string): 'read-only' | 'frozen' | null {
     if (this.dead || this.shuttingDown || this.saveFailed) return 'read-only';
-    return canEdit(ctx.actor, { systemCode: this.systemCode, state: this.state }, today) ? null : 'read-only';
+    if (!canEdit(ctx.actor, { systemCode: this.systemCode, state: this.state }, today)) return 'read-only';
+    return this.isFrozen ? 'frozen' : null;
   }
+
+  /** 고정 중(고정 시작 ~ 해제) */
+  get isFrozen(): boolean { return this.frozen !== null || this.freezing !== null; }
 
   connections(): Conn[] {
     return this.document.getConnections() as Conn[];
   }
 
-  /** 붙은 모든 연결의 조회 전용 여부를 지금 상태로 — 바뀐 연결에는 state 알림 */
-  sweep(today: string): void {
+  /** 붙은 모든 연결의 조회 전용 여부를 지금 상태로 — 바뀐 연결에는 state 알림(all = 상태 · 고정이 바뀌어 모든 연결에) */
+  sweep(today: string, all = false): void {
     for (const c of this.connections()) {
       const ro = this.blockReason(c.context, today) !== null;
-      if (c.readOnly !== ro) {
+      if (c.readOnly !== ro || all) {
         c.readOnly = ro;
-        c.sendStateless(notice({ t: 'state', state: this.state, readOnly: ro }));
+        c.sendStateless(notice(this.stateNotice(c)));
       }
     }
   }
 
   stateNotice(c: Conn): ServerNotice {
-    return { t: 'state', state: this.state, readOnly: c.readOnly };
+    return { t: 'state', state: this.state, readOnly: c.readOnly, frozen: this.isFrozen };
   }
 
-  /** 버전 상태를 바꾼다(연결 때 DB 값으로 맞춤 · 뒤에 602의 review 전환) — 쓰기 구간 안에서: 판정과 적용 사이에 문이 바뀌지 않는다 */
+  /**
+   * 버전 상태를 바꾼다(DB 값으로 맞춤 · NOTIFY review · edit · confirmed) — 쓰기 구간 안에서: 판정과 적용 사이에 문이 바뀌지 않는다.
+   * edit가 아니면 고정 칸은 비어 있다(0009 model_versions_freeze_edit_ck) — 메모리 고정도 버린다.
+   */
   async setState(state: DocState, today = todayOf(this.now())): Promise<void> {
-    if (state === this.state) return;
-    await this.door(() => { this.state = state; this.sweep(today); });
+    if (state === this.state && (state === 'edit' || this.frozen === null)) return;
+    await this.door(() => {
+      this.state = state;
+      if (state !== 'edit') this.frozen = null;
+      this.sweep(today, true);
+    });
   }
 
-  pin(): never { throw new Error('고정은 T-P2-602 몫입니다'); }
-  unpin(): never { throw new Error('고정 해제는 T-P2-602 몫입니다'); }
+  /**
+   * 확정 신청 고정(§13.1 ① · D-040 ①) — 쓰기 구간 안에서 고정 표시(이후 쓰기 = frozen 거부) → 저장 대기열을 끝까지 내구 저장 →
+   * 고정 순번 = 마지막 내구 순번 · 해시 = 그 순번 문서의 snapshotHash(toSnapshot) → submit 체크포인트(label = key). 같은 key는 같은 답(멱등).
+   * 서버 묶음 중이면 묶음이 끝난 뒤에 고정한다(쓰기 문). 저장이 실패하면 고정을 풀고 던진다(RPC는 503 — API가 다시 시도).
+   */
+  async pin(key: string, by: string, today = todayOf(this.now())): Promise<PinOutcome> {
+    if (this.frozen) return this.frozen.key === key ? pinned(this.frozen) : { ok: false, reason: 'frozen_other_key' };
+    if (this.pinning) return this.pinning.key === key ? this.pinning.p : { ok: false, reason: 'frozen_other_key' };
+    if (this.state !== 'edit') return { ok: false, reason: 'not_edit' };
+    if (this.dead) throw new Error('문서가 내려가는 중입니다');
+    const p = this.doPin(key, by, today);
+    this.pinning = { key, p };
+    try {
+      return await p;
+    } finally {
+      if (this.pinning?.p === p) this.pinning = null;
+    }
+  }
+
+  private async doPin(key: string, by: string, today: string): Promise<PinOutcome> {
+    // 묶음 중이면 끝난 뒤(잠금 순서 — 묶음 쓰기 문 → 쓰기 구간). 문이 열린 것과 고정 표시를 같은 구간 안에서 확인한다
+    for (;;) {
+      for (let g = this.writeGate; g !== null; g = this.writeGate) await g;
+      const r = await this.door((): 'busy' | 'not_edit' | 'ok' => {
+        if (this.gate !== null) return 'busy';
+        if (this.state !== 'edit') return 'not_edit';
+        this.freezing = key;
+        this.sweep(today, true);
+        return 'ok';
+      });
+      if (r === 'not_edit') return { ok: false, reason: 'not_edit' };
+      if (r === 'ok') break;
+    }
+    try {
+      await this.flush();
+      if (this.dead) throw new Error('문서가 내려가는 중입니다');
+      const seq = this.lastSeq;
+      const hash = snapshotHash(toSnapshot(this.document));
+      const cpSeq = await this.checkpoint('submit', { label: key, by });
+      if (cpSeq !== seq) throw new Error(`고정 중 순번이 바뀜(${seq} → ${cpSeq})`);
+      const info: FreezeInfo = { key, seq, at: new Date(this.now()).toISOString(), hash, by, source: 'memory' };
+      // 그사이 DB 칸(같은 key)을 이미 받아 들였으면 그것을 따른다
+      if (this.frozen === null) this.frozen = info;
+      this.freezing = null;
+      return this.frozen.key === key ? pinned(this.frozen) : { ok: false, reason: 'frozen_other_key' };
+    } catch (e) {
+      await this.door(() => { if (this.freezing === key) { this.freezing = null; this.sweep(today, true); } });
+      throw e;
+    }
+  }
+
+  /** 고정 해제(§13.1 ③) — 같은 key만. 진행 중인 같은 key 고정은 끝나기를 기다린 뒤 푼다(시간 초과 뒤 cancelled). 쓰기 재개 + 모든 연결에 frozen:false */
+  async unpin(key: string, today = todayOf(this.now())): Promise<UnpinOutcome> {
+    if (this.pinning && this.pinning.key === key) await this.pinning.p.catch(() => undefined);
+    const f = this.frozen;
+    if (!f) return { ok: false, reason: 'not_frozen' };
+    if (f.key !== key) return { ok: false, reason: 'key_mismatch' };
+    await this.door(() => { if (this.frozen?.key === key) { this.frozen = null; this.sweep(today, true); } });
+    return { ok: true, seq: f.seq, at: new Date(this.now()).toISOString() };
+  }
+
+  /** DB 고정 칸으로 맞춘다(적재 · NOTIFY · 만료) — null이면 고정 없음. 바뀌었으면 참 */
+  async setFreeze(info: FreezeInfo | null, today = todayOf(this.now())): Promise<boolean> {
+    return this.door(() => {
+      const cur = this.frozen;
+      if (cur === null && info === null) return false;
+      if (cur && info && cur.key === info.key && cur.seq === info.seq && cur.hash === info.hash && cur.source === info.source) return false;
+      const was = this.isFrozen;
+      this.frozen = info;
+      if (this.isFrozen !== was) this.sweep(today, true);
+      return true;
+    });
+  }
 
   door<R>(fn: () => R): Promise<R> {
     return this.section.run({ conn: null, accepted: false, changed: false, entry: null, kept: false, fix: [] }, fn);
@@ -801,6 +904,26 @@ export class DocCtl implements VersionGate {
   drifted(): void {
     this.stats.drift++;
     this.cloneShadow();
+  }
+}
+
+const pinned = (f: FreezeInfo): PinOutcome => ({ ok: true, seq: f.seq, at: f.at, hash: f.hash });
+
+/**
+ * 직전 확정본 스냅샷 본문 → 새 작업 버전의 seq 0 문서(T-P2-602c 할 일 6). 메타는 새 버전 것으로 바꾼다.
+ * 본문을 읽을 수 없으면(이전 판 legacy 빈 제출본 · 지원하지 않는 schemaVer) 빈 문서로 시작하고 남긴다.
+ * 스냅샷에 없는 것: 지운 항목(제자리 지움 — 되살리기 대상)은 확정본에서 빠지므로 새 버전에 없다 · 속성 ord는 순서대로 다시 매긴다.
+ */
+export function docFromBase(body: Record<string, unknown>, meta: { systemCode: string; area: string; ver: number }): Y.Doc {
+  const list = (k: string) => (Array.isArray(body[k]) ? (body[k] as unknown[]) : []);
+  try {
+    return fromSnapshot({
+      schemaVer: body.schemaVer as number, meta,
+      entities: list('entities'), relations: list('relations'), views: list('views'), memos: list('memos'),
+    } as unknown as Snapshot);
+  } catch (e) {
+    console.error(`[collab] 직전 확정본으로 새 버전을 시작할 수 없음 — 빈 문서로 시작(${(e as Error).message})`);
+    return createDoc(meta);
   }
 }
 
