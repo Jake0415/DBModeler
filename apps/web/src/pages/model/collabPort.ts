@@ -6,7 +6,7 @@
  * - 서버 약속(알림 · 거부 · 닫기 사유 · 문서 이름)은 @neodb/model-doc protocol.ts 한 곳 — T-P2-406w에서 로컬 사본을 지웠다.
  */
 import * as Y from 'yjs';
-import { createDoc, docName, fromSnapshot, toSnapshot, type DocMeta, type DocState, type RejectReason, type Snapshot } from '@neodb/model-doc';
+import { createDoc, docName, fromSnapshot, toSnapshot, type BatchKind, type DocMeta, type DocState, type RejectReason, type Snapshot } from '@neodb/model-doc';
 import { hocusPort } from './collab/hocusPort';
 
 export { docName, parseDocName, parseNotice } from '@neodb/model-doc';
@@ -83,8 +83,8 @@ export type SessionEvent =
   | { t: 'gone' }
   /** 서버 보정(합쳐져 생긴 참조 손상을 관계 제자리 지움으로 고침) — 내용은 갱신으로 함께 온다. 토스트 없음(확인 필요 7) */
   | { t: 'fixed'; ids: string[]; grp: string }
-  /** 서버 묶음 반영(가져오기 · 가져오기 취소 · 표준 맞추기) — 화면 자리 없음, 406r · 707b가 쓴다 */
-  | { t: 'batch'; kind: 'import_excel' | 'restore' | 'bulk'; changeBatchId: string; seqTo: number };
+  /** 서버 묶음 반영(가져오기 · 가져오기 취소 · 표준 맞추기 · 작업본 되돌리기 — 종류는 model-doc BatchKind) — 화면 자리 없음, 406r · 707b가 쓴다 */
+  | { t: 'batch'; kind: BatchKind; changeBatchId: string; seqTo: number };
 
 /** 활동 요청(F-393) 결과 — api-client ApiResult 중 필요한 모양 */
 export type TouchResult = { ok: true; status: number } | { ok: false; status: number; error: { code: string } };
