@@ -55,6 +55,8 @@ type OpenOpts = {
   domainDelay?: (id: string) => Promise<void> | undefined;
   /** 용어 상세 조회 실패(500)로 둘 용어 id — 바꾸면 다음 요청부터 반영 */
   failTerms?: Set<string>;
+  /** 도메인 상세 조회 실패(500)로 둘 도메인 id — domainDelay 뒤에 본다(TP2406c-R3-01) */
+  failDomains?: Set<string>;
   /** 속성 용어 검색 응답을 늦출 때(검색어마다 — TP2406R2-02) */
   termDelay?: (q: string) => Promise<void> | undefined;
 };
@@ -89,6 +91,7 @@ async function open(path: string, who = 'tmod', o: OpenOpts = {}) {
       if (seg[4] === 'term' && o.failTerms?.has(id)) return { status: 500, body: { code: 'SERVER_INTERNAL', message: 'x' } };
       if (seg[4] === 'term' && id === 't3') return { status: 200, body: { id, kind: 'term', relations: { domain: null } } };
       if (seg[4] === 'domain') await o.domainDelay?.(id);
+      if (seg[4] === 'domain' && o.failDomains?.has(id)) return { status: 500, body: { code: 'SERVER_INTERNAL', message: 'x' } };
       if (seg[4] === 'term') return DOMAIN_OF[id] ? { status: 200, body: { id, kind: 'term', relations: { domain: { id: DOMAIN_OF[id], name: DOMAIN_OF[id], abbr: '', kind: 'domain' } } } } : { status: 404, body: { code: 'NOT_FOUND', message: 'x' } };
       const d = DOMAINS[id];
       return d ? { status: 200, body: { id, kind: 'domain', domain: d } } : { status: 404, body: { code: 'NOT_FOUND', message: 'x' } };
@@ -1220,6 +1223,130 @@ describe('수정 3 — 재리뷰 2 TP2406R2-01', () => {
     await openFromSys('a2', '급여');
     expect(attrsOf(old, 'e-ord').map((a) => a.name)).not.toContain('고객등급');
     expect(toasts()).toContain('편집 권한이 바뀌었습니다(다른 탭에서 역할 · 담당 시스템이 회수됨) — 새로고침하면 조회 전용으로 열립니다 — 기다리던 속성 1개를 반영하지 못했습니다');
+  });
+});
+
+describe('수정 4 — 재리뷰 3 TP2406c-R3-01: 쓰기 멈춤 중 도메인 조회 상태(대기 · 성공 · 실패) × 멈춤 해제 / 다른 영역', () => {
+  const gateOf = () => {
+    let release!: () => void;
+    const p = new Promise<void>((r) => (release = r));
+    return { p, release };
+  };
+  const attrsOf = (d: import('yjs').Doc, eid: string) => liveItems(d).entities.find((e) => e.id === eid)!.attrs;
+  /** 기존 속성(고객 · 누적금액)을 용어로 바꿔 확정 */
+  const editAmt = async (name: string, abbr: string) => {
+    fireEvent.doubleClick(node('e-cust').querySelector('[data-a="a-amt"]')!);
+    const inp = screen.getByRole('combobox', { name: '속성 이름' });
+    fireEvent.change(inp, { target: { value: name } });
+    await waitFor(() => expect(within(screen.getByRole('listbox', { name: '용어 제안' })).getAllByRole('option')[0]!.textContent).toContain(abbr));
+    fireEvent.keyDown(inp, { key: 'ArrowDown' });
+    fireEvent.keyDown(inp, { key: 'Enter' });
+  };
+  /** 새 속성(주문)을 용어로 확정 */
+  const addOrd = async (name: string, abbr: string) => {
+    fireEvent.click(node('e-ord'));
+    key('Enter');
+    const inp = await waitFor(() => screen.getByRole('combobox', { name: '속성 이름' }));
+    fireEvent.change(inp, { target: { value: name } });
+    await waitFor(() => expect(within(screen.getByRole('listbox', { name: '용어 제안' })).getAllByRole('option')[0]!.textContent).toContain(abbr));
+    fireEvent.keyDown(inp, { key: 'ArrowDown' });
+    fireEvent.keyDown(inp, { key: 'Enter', shiftKey: true });
+  };
+  const openSys = async () => {
+    fireEvent.click($('#b-sys')!);
+    await waitFor(() => expect($('#sysview')).toBeTruthy());
+  };
+  const closeSys = async () => {
+    fireEvent.click($('#b-sys')!);
+    await waitFor(() => expect($('#sysview')).toBeNull());
+  };
+  const openFromSys = async (id: string, name: string) => {
+    const card = await waitFor(() => {
+      const c = document.querySelector<HTMLElement>(`#sysview .sys-area[data-area="${id}"]`);
+      expect(c).toBeTruthy();
+      return c!;
+    });
+    fireEvent.click(within(card).getByText('열기'));
+    await waitFor(() => expect($('h1')!.textContent).toBe(name));
+  };
+  const settle = (g: { release: () => void }) =>
+    act(async () => {
+      g.release();
+      await new Promise((r) => setTimeout(r, 50));
+    });
+  const AMT0 = { name: '누적금액', phys: 'ACC_AMT', type: 'N', len: 15, scale: 2 };
+  const a2 = area({ id: 'a2', name: '급여', systemCode: 'ERP' });
+
+  it('[TP2406c-R3-01][TP2406R1-03] 실패 × 다른 영역 — 멈춘 동안 조회가 실패하면 기존 속성 · 새 속성 모두 쓰지 않고 실패를 안내', async () => {
+    const slow = gateOf();
+    const failDomains = new Set<string>();
+    const { control } = await open('/model?area=a1', 'tmod', { areas: [A1, a2], failDomains, domainDelay: (id) => (id === 'd-code2' ? slow.p : undefined) });
+    await ready();
+    const old = docOf(control);
+    await editAmt('고객등급', 'CUST_GRD');
+    await addOrd('거래코드', 'TRD_CD');
+    const ord0 = attrsOf(old, 'e-ord').length;
+    await openSys();
+    failDomains.add('d-code2');
+    await settle(slow);
+    await openFromSys('a2', '급여');
+    // 이름 · 물리명 · 타입 · 길이 · 소수점 모두 그대로 · 새 속성도 만들지 않는다
+    expect(attrsOf(old, 'e-cust').find((a) => a.id === 'a-amt')).toMatchObject(AMT0);
+    expect(attrsOf(old, 'e-ord')).toHaveLength(ord0);
+    expect(toasts()).toContain('‘고객등급’ · ‘거래코드’ 용어의 도메인을 읽지 못해 속성 2개를 바꾸지 않았습니다 — 영역을 다시 열어 시도하세요');
+    expect(toasts().some((t) => t?.includes('타입 · 길이 없이 반영했습니다'))).toBe(false);
+  });
+  it('[TP2406c-R3-01][TP2406R1-03] 실패 × 같은 영역 멈춤 해제 — 속성은 그대로 + 오류 토스트 · [다시 시도]', async () => {
+    const slow = gateOf();
+    const failDomains = new Set<string>();
+    const { control } = await open('/model?area=a1', 'tmod', { failDomains, domainDelay: (id) => (id === 'd-code2' ? slow.p : undefined) });
+    await ready();
+    await editAmt('고객등급', 'CUST_GRD');
+    await openSys();
+    failDomains.add('d-code2');
+    await settle(slow);
+    await closeSys();
+    const alert = await waitFor(() => screen.getByRole('alert'));
+    expect(alert.textContent).toContain('‘고객등급’ 용어의 도메인을 읽지 못해 속성을 바꾸지 않았습니다');
+    expect(attrsOf(docOf(control), 'e-cust').find((a) => a.id === 'a-amt')).toMatchObject(AMT0);
+    failDomains.clear();
+    fireEvent.click(within(alert).getByRole('button', { name: '다시 시도' }));
+    await waitFor(() => expect(attrsOf(docOf(control), 'e-cust').find((a) => a.id === 'a-amt')).toMatchObject({ name: '고객등급', phys: 'CUST_GRD', type: 'C', len: 2, scale: null }));
+  });
+  it('[TP2406c-R3-01] 대기 × 같은 영역 멈춤 해제 — 멈춤이 먼저 풀리고 응답이 나중에 와도 받은 도메인으로 반영', async () => {
+    const slow = gateOf();
+    const { control } = await open('/model?area=a1', 'tmod', { domainDelay: (id) => (id === 'd-code2' ? slow.p : undefined) });
+    await ready();
+    await editAmt('고객등급', 'CUST_GRD');
+    await openSys();
+    await closeSys();
+    expect(attrsOf(docOf(control), 'e-cust').find((a) => a.id === 'a-amt')).toMatchObject(AMT0);
+    await settle(slow);
+    await waitFor(() => expect(attrsOf(docOf(control), 'e-cust').find((a) => a.id === 'a-amt')).toMatchObject({ name: '고객등급', phys: 'CUST_GRD', type: 'C', len: 2, scale: null }));
+  });
+  it('[TP2406c-R3-01] 성공 × 다른 영역(기존 속성) — 받은 타입 · 길이 · 소수점으로 반영 · ‘타입 없이’ 안내 없음', async () => {
+    const slow = gateOf();
+    const { control } = await open('/model?area=a1', 'tmod', { areas: [A1, a2], domainDelay: (id) => (id === 'd-code2' ? slow.p : undefined) });
+    await ready();
+    const old = docOf(control);
+    await editAmt('고객등급', 'CUST_GRD');
+    await openSys();
+    await settle(slow);
+    expect(attrsOf(old, 'e-cust').find((a) => a.id === 'a-amt')).toMatchObject(AMT0);
+    await openFromSys('a2', '급여');
+    expect(attrsOf(old, 'e-cust').find((a) => a.id === 'a-amt')).toMatchObject({ name: '고객등급', phys: 'CUST_GRD', type: 'C', len: 2, scale: null });
+    expect(toasts().some((t) => t?.includes('타입 · 길이 없이 반영했습니다') || t?.includes('도메인을 읽지 못해'))).toBe(false);
+  });
+  it('[TP2406c-R3-01] 대기 × 다른 영역(기존 속성) — 이름 · 물리명 반영 · 타입 · 길이는 비우고 안내', async () => {
+    const slow = gateOf();
+    const { control } = await open('/model?area=a1', 'tmod', { areas: [A1, a2], domainDelay: (id) => (id === 'd-code2' ? slow.p : undefined) });
+    await ready();
+    const old = docOf(control);
+    await editAmt('고객등급', 'CUST_GRD');
+    await openSys();
+    await openFromSys('a2', '급여');
+    expect(attrsOf(old, 'e-cust').find((a) => a.id === 'a-amt')).toMatchObject({ name: '고객등급', phys: 'CUST_GRD', type: null, len: null, scale: null });
+    expect(toasts()).toContain('도메인을 기다리던 속성 1개는 타입 · 길이 없이 반영했습니다 — 속성 상세에서 고르세요');
   });
 });
 
