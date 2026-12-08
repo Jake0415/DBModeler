@@ -64,8 +64,11 @@ export type ServerNotice =
    * 서버 묶음 반영(T-P2-403b) — 서버가 한 트랜잭션으로 적용한 묶음(가져오기 · 가져오기 취소 · 표준 맞추기)이 문서에 반영됨.
    * 내용은 보통 갱신으로 함께 온다. kind = 묶음 종류(batch-protocol BatchKind) · changeBatchId = model.change_batches id · seqTo = 그 묶음의 마지막 순번.
    * 캔버스(T-P2-406)는 이 알림으로 ‘다른 사람이 가져옴’ 표시 · 되돌리기 목록을 고친다.
+   * kind checkpoint_restore(T-P2-406kc) = 작업본 시점으로 되돌리기. mode(그 종류만) = pick 선택 되돌리기 · all 전체 되돌리기 —
+   *   all이면 접속 중인 공동 편집자 화면이 ‘<모델> v<n> — 작업본 전체 되돌리기’ 토스트를 띄운다(BH-522 · 문구는 406r 연결 작업이 화면에서 만든다).
+   * 받는 쪽은 모르는 kind를 일반 묶음 반영으로 처리한다(D-051 ③과 같은 꼴 — 새 종류가 생겨도 화면이 깨지지 않게).
    */
-  | { t: 'batch'; kind: 'import_excel' | 'restore' | 'bulk'; changeBatchId: string; seqTo: number };
+  | { t: 'batch'; kind: 'import_excel' | 'restore' | 'bulk' | 'checkpoint_restore'; changeBatchId: string; seqTo: number; mode?: 'pick' | 'all' };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const VER = /^[1-9][0-9]{0,8}$/;

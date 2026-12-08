@@ -10,8 +10,8 @@ import type { Connection, Document } from '@hocuspocus/server';
 import * as Y from 'yjs';
 import type { Actor, ModelCheckpointKind } from '@neodb/domain';
 import {
-  SCHEMA_VER, createDoc, entitiesMap, fromSnapshot, isLive, isSupportedSchemaVer, itemKeysOfTransaction, newIssuesSince, relationsMap, structureBaseline, toSnapshot,
-  type DelMark, type DenyReason, type DocState, type Issue, type RejectReason, type ServerNotice, type Snapshot, type StructureBaseline,
+  SCHEMA_VER, checkpointStats, createDoc, entitiesMap, fromSnapshot, isLive, isSupportedSchemaVer, itemKeysOfTransaction, newIssuesSince, relationsMap, structureBaseline, toSnapshot,
+  type CheckpointStatsValue, type DelMark, type DenyReason, type DocState, type Issue, type RejectReason, type ServerNotice, type Snapshot, type StructureBaseline,
 } from '@neodb/model-doc';
 import { snapshotHash } from '@neodb/rules';
 import { canEdit } from './access.js';
@@ -49,7 +49,7 @@ export const ORIGIN = { load: 'collab:load', fix: 'collab:fix', trial: 'collab:t
 type UpdateEntry = { kind: 'update'; update: Uint8Array; conn: Conn | null; userId: string | null; batchId: string | null; keys: string[]; group?: number };
 type AckEntry = { kind: 'ack'; conn: Conn };
 /** p = 진행 중인 넣기(기한을 넘겨도 끝날 때까지 이것을 기다린다 — 다시 시도가 새 쿼리를 열어 공유 풀을 점유하지 않게, 수정 3 TP2403R2-02) */
-type CheckpointEntry = { kind: 'checkpoint'; cpKind: ModelCheckpointKind; label: string | null; by: string | null; state: Uint8Array; done: (seq: number | Error) => void; p?: Promise<Error | null> };
+type CheckpointEntry = { kind: 'checkpoint'; cpKind: ModelCheckpointKind; label: string | null; by: string | null; state: Uint8Array; stats: CheckpointStatsValue | null; done: (seq: number | Error) => void; p?: Promise<Error | null> };
 type Entry = UpdateEntry | AckEntry | CheckpointEntry;
 
 /**
@@ -531,7 +531,7 @@ export class DocCtl implements VersionGate {
   markDailyFirst(today: string): void {
     if (this.dailyDay === today) return;
     this.dailyDay = today;
-    this.queue.push({ kind: 'checkpoint', cpKind: 'daily_first', label: null, by: null, state: Y.encodeStateAsUpdate(this.document), done: () => undefined });
+    this.queue.push({ kind: 'checkpoint', cpKind: 'daily_first', label: null, by: null, state: Y.encodeStateAsUpdate(this.document), stats: checkpointStats(this.document), done: () => undefined });
   }
 
   // ── 저장 ─────────────────────────────────────────────────────────────────────
@@ -611,7 +611,7 @@ export class DocCtl implements VersionGate {
       const head = this.queue[0]!;
       if (head.kind === 'checkpoint') {
         const at = this.now();
-        head.p ??= this.store.insertCheckpoint(this.areaId, this.ver, { seq: this.lastSeq, kind: head.cpKind, label: head.label, by: head.by, state: head.state, schemaVer: SCHEMA_VER })
+        head.p ??= this.store.insertCheckpoint(this.areaId, this.ver, { seq: this.lastSeq, kind: head.cpKind, label: head.label, by: head.by, state: head.state, schemaVer: SCHEMA_VER, stats: head.stats })
           .then(() => null, (e: unknown) => e as Error);
         const r = await settle(head.p, this.cfg.saveOpTimeoutMs);
         if (r.done) head.p = undefined; // 끝난 시도만 버린다 — 멈춘 시도는 다음에 같은 것을 기다린다
@@ -813,7 +813,7 @@ export class DocCtl implements VersionGate {
     return new Promise<number>((resolve, reject) => {
       void this.door(() => {
         this.enqueue({
-          kind: 'checkpoint', cpKind: kind, label: opts.label ?? null, by: opts.by ?? null, state: Y.encodeStateAsUpdate(this.document),
+          kind: 'checkpoint', cpKind: kind, label: opts.label ?? null, by: opts.by ?? null, state: Y.encodeStateAsUpdate(this.document), stats: checkpointStats(this.document),
           done: (r) => (r instanceof Error ? reject(r) : resolve(r)),
         });
       });

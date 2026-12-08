@@ -4,9 +4,10 @@
 //  replay     — 같은 requestKey의 첫 결과(DB 근거 — 멱등 재응답). 없으면 null.
 //  check      — 트랜잭션 안(업무 행 잠금 뒤)에서 업무 상태가 요청 기대값과 같은지. 다르면 BatchError('stale').
 //  businessTx — 같은 트랜잭션에서 업무 상태를 바꾼다(가져오기 묶음 행 · 원래 묶음의 undone_by 등).
+//  prepare    — (선택 · T-P2-406kc) build가 쓸 문서 밖 자료를 DB에서 미리 읽는다(문서 적재 · 쓰기 문 닫기 전 — build는 동기라서). 결과는 build 넷째 인자로 온다.
 import type * as Y from 'yjs';
 import type { BatchKind, BatchReply, BatchRequest, BatchReviewItem } from '@neodb/model-doc';
-import type { DbTx } from '@neodb/db';
+import type { Db, DbTx } from '@neodb/db';
 
 export type ReviewKind = BatchReviewItem['kind'];
 
@@ -29,6 +30,12 @@ export interface BuildResult {
   whyOf?: (id: string) => BatchReviewItem['why'];
   fileHash: string | null;
   checkpointLabel: string | null;
+  /** (선택 · checkpoint_restore) 적용한 비교 행 수 — 응답 applied · 감사 after.applied */
+  applied?: number;
+  /** (선택) 감사 after에 더할 칸(결과 칸 changeBatchId · seqFrom · seqTo보다 먼저) */
+  auditAfter?: Record<string, unknown>;
+  /** (선택) batch 알림에 더할 칸(checkpoint_restore mode — BH-522) */
+  notice?: { mode?: 'pick' | 'all' };
 }
 
 export interface BatchKindHandler {
@@ -36,8 +43,11 @@ export interface BatchKindHandler {
   checkpointKind: 'before_import' | 'before_restore' | 'before_bulk';
   /** change_batches.kind */
   batchKind: 'import_excel' | 'restore' | 'bulk';
+  /** change_batches.request_key에 req.requestKey를 쓴다(0015 — 멱등 재응답 근거가 그 칸인 종류만: checkpoint_restore) */
+  recordRequestKey?: boolean;
   replay(q: DbTx, req: BatchRequest): Promise<BatchReply | null>;
-  build(doc: Y.Doc, req: BatchRequest, ctx: BatchCtx): BuildResult;
+  prepare?(q: Db, req: BatchRequest, ctx: { areaId: string; ver: number }): Promise<unknown>;
+  build(doc: Y.Doc, req: BatchRequest, ctx: BatchCtx, prepared?: unknown): BuildResult;
   check(tx: DbTx, req: BatchRequest, ctx: BatchCtx): Promise<void>;
   businessTx(tx: DbTx, req: BatchRequest, ctx: BatchCtx & { seqFrom: number; seqTo: number }): Promise<void>;
   /** (선택) 시스템 잠금 아래에서 문서 밖 최신 상태로 다시 판정(예: import_excel 시스템 전체 이름 충돌 — TP2403b-03). 항목이 있으면 409 plan_changed */

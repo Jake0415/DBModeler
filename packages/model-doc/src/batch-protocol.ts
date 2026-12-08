@@ -10,10 +10,12 @@
 //   근거는 DB다(메모리 캐시 아님): import_excel = 묶음 행 status = applied · rev = 보낸 rev + 1 · change_batch_id → 그 change_batches 행,
 //   restore = 묶음 행 status = undone · rev = 보낸 rev + 1 · 원래 묶음의 undone_by → 그 change_batches 행. rev가 다르면 409 stale.
 //   bulk(T-P2-503)는 자기 근거를 정한다 — 이 계약은 키 형식을 묶지 않는다.
+//   checkpoint_restore(T-P2-406kc — 작업본 시점으로 되돌리기)는 키를 api가 @neodb/rules checkpointRestoreRequestKey로 만든다(접두사 'checkpoint_restore:'만 검사) ·
+//   근거 = model.change_batches.request_key(0015 — 부분 고유 색인). 가져오기 묶음 칸(expect.importBatchId · importBatchRev)은 null.
 // 결과 불명(시간 초과 · 연결 끊김 · 503): api는 묶음 행을 다시 읽어 applied · undone이면 DB에서 성공 응답을 만들고, 아니면 다시 시도할 수 있는 오류로 답한다.
 import type { ImportPlanRelation, ImportPlanTable, ImportSourceEntity, ImportTable } from './import-build.js';
 
-export const BATCH_KINDS = ['import_excel', 'restore', 'bulk'] as const;
+export const BATCH_KINDS = ['import_excel', 'restore', 'bulk', 'checkpoint_restore'] as const;
 export type BatchKind = (typeof BATCH_KINDS)[number];
 
 /** collab 묶음 기한(ms) 기본 — COLLAB_BATCH_TIMEOUT_MS. 넘으면 묶음을 되돌리고 503 */
@@ -43,6 +45,28 @@ export interface ImportExcelPayload {
 /** 항목 단위 가져오기 취소 — collab은 removeIds만 지운다(api undoRemoveSet = 미리 보기와 같은 최종 집합, F-427). alsoRemove는 기록용 */
 export interface RestorePayload { changeBatchId: string; alsoRemove: string[]; removeIds: string[] }
 
+/**
+ * 목록에 보이는 시점 종류 — @neodb/domain MODEL_CHECKPOINT_LISTED와 같은 값 · 순서(model-doc은 @neodb/*에 의존하지 않으므로 복제 — collab 시험이 같음을 확인).
+ * periodic · submit은 되돌릴 시점이 아니다.
+ */
+export const CHECKPOINT_LISTED_KINDS = ['before_import', 'before_bulk', 'before_restore', 'daily_first', 'manual'] as const;
+export type CheckpointListedKind = (typeof CHECKPOINT_LISTED_KINDS)[number];
+/** 한 번에 되돌릴 행 키 최대 개수 · 키 하나 최대 길이 — @neodb/domain CHECKPOINT_RESTORE_MAX_KEYS · CHECKPOINT_RESTORE_KEY_MAX와 같다 */
+export const CHECKPOINT_RESTORE_KEYS_MAX = 20000;
+export const CHECKPOINT_RESTORE_KEY_LEN_MAX = 200;
+/**
+ * 작업본 시점으로 되돌리기(T-P2-406kc) — @neodb/domain CheckpointRestorePayload와 같은 모양(collab 시험이 형 호환을 확인).
+ * collab은 source로 시점 상태를 DB에서 직접 읽는다(본문에 스냅샷을 싣지 않음). keys = checkpointDiff 행 키(mode all이면 무시 — 서버가 모든 행으로 맞춘다).
+ */
+export interface CheckpointRestorePayload {
+  source: { kind: 'checkpoint'; seq: number; cpKind: CheckpointListedKind } | { kind: 'confirmed'; baseVer: number; snapshotId: string };
+  mode: 'pick' | 'all';
+  keys: string[];
+  /** 되돌리기 직전 시점(before_restore) 이름 — api가 ‘작업본 되돌리기 전’ · ‘작업본 전체 되돌리기 전’ 등으로 보낸다 */
+  label: string;
+}
+export const CHECKPOINT_REQUEST_KEY_PREFIX = 'checkpoint_restore:';
+
 export interface BatchRequest<P = unknown> {
   kind: BatchKind;
   requestKey: string;
@@ -55,9 +79,11 @@ export interface BatchRequest<P = unknown> {
   payload: P;
 }
 
-export interface BatchReply { seqFrom: number; seqTo: number; changeBatchId: string; createdIds: string[]; linkedRelIds: string[]; replayed: boolean }
+/** applied(선택 — checkpoint_restore) = 적용한 비교 행 수(재응답이면 첫 결과의 값 · 알 수 없으면 없음) */
+export interface BatchReply { seqFrom: number; seqTo: number; changeBatchId: string; createdIds: string[]; linkedRelIds: string[]; replayed: boolean; applied?: number }
 
-export type BatchReviewItem = { id: string; kind: 'entity' | 'attr' | 'relation'; why: 'changed' | 'gone' | 'same-name' | 'new-relation' };
+/** kind memo · view = checkpoint_restore(메모 · 보기 · 배치 행) */
+export type BatchReviewItem = { id: string; kind: 'entity' | 'attr' | 'relation' | 'memo' | 'view'; why: 'changed' | 'gone' | 'same-name' | 'new-relation' };
 
 export const BATCH_ERROR_CODES = ['bad_request', 'unauthorized', 'revoked', 'forbidden', 'not_found', 'plan_changed', 'stale', 'confirmed', 'too_large', 'rejected', 'locked', 'audit_failed', 'unavailable'] as const;
 export type BatchErrorCode = (typeof BATCH_ERROR_CODES)[number];
@@ -109,6 +135,14 @@ function payloadOk(kind: BatchKind, p: unknown): boolean {
   const o = obj(p);
   if (!o) return false;
   if (kind === 'bulk') return true;
+  if (kind === 'checkpoint_restore') {
+    const src = obj(o.source);
+    const srcOk = !!src && (
+      (src.kind === 'checkpoint' && seq(src.seq) && (CHECKPOINT_LISTED_KINDS as readonly unknown[]).includes(src.cpKind))
+      || (src.kind === 'confirmed' && posInt(src.baseVer) && isStr(src.snapshotId) && UUID.test(src.snapshotId)));
+    return srcOk && (o.mode === 'pick' || o.mode === 'all') && isStr(o.label, 200)
+      && Array.isArray(o.keys) && o.keys.length <= CHECKPOINT_RESTORE_KEYS_MAX && o.keys.every((k) => isStr(k, CHECKPOINT_RESTORE_KEY_LEN_MAX));
+  }
   if (kind === 'restore') return isStr(o.changeBatchId) && UUID.test(o.changeBatchId) && strList(o.alsoRemove) && strList(o.removeIds);
   const draft = obj(o.draft), plan = obj(o.plan);
   return isStr(o.batchId) && UUID.test(o.batchId) && typeof o.fileHash === 'string' && typeof o.fileName === 'string'
@@ -124,7 +158,9 @@ export function parseBatchRequest(v: unknown): BatchRequest | null {
   const ex = obj(o.expect), ac = obj(o.actor), og = obj(o.origin), au = obj(o.audit);
   if (!ex || !ac || !og || !au) return null;
   const importBatchId = ex.importBatchId, importBatchRev = ex.importBatchRev;
-  if (kind === 'bulk') {
+  if (kind === 'checkpoint_restore') {
+    if (importBatchId !== null || importBatchRev !== null || !(o.requestKey as string).startsWith(CHECKPOINT_REQUEST_KEY_PREFIX)) return null;
+  } else if (kind === 'bulk') {
     if (!(importBatchId === null || (isStr(importBatchId) && UUID.test(importBatchId))) || !(importBatchRev === null || posInt(importBatchRev))) return null;
   } else {
     if (!isStr(importBatchId) || !UUID.test(importBatchId) || !posInt(importBatchRev)) return null;
@@ -149,10 +185,14 @@ export function parseBatchReply(v: unknown): BatchReply | null {
   const o = obj(v);
   if (!o || !posInt(o.seqFrom) || !posInt(o.seqTo) || (o.seqTo as number) < (o.seqFrom as number) || !isStr(o.changeBatchId) || !UUID.test(o.changeBatchId)) return null;
   if (!Array.isArray(o.createdIds) || !o.createdIds.every((x) => typeof x === 'string') || !Array.isArray(o.linkedRelIds) || !o.linkedRelIds.every((x) => typeof x === 'string') || typeof o.replayed !== 'boolean') return null;
-  return { seqFrom: o.seqFrom as number, seqTo: o.seqTo as number, changeBatchId: o.changeBatchId, createdIds: o.createdIds as string[], linkedRelIds: o.linkedRelIds as string[], replayed: o.replayed };
+  if (o.applied !== undefined && !seq(o.applied)) return null;
+  return {
+    seqFrom: o.seqFrom as number, seqTo: o.seqTo as number, changeBatchId: o.changeBatchId, createdIds: o.createdIds as string[], linkedRelIds: o.linkedRelIds as string[], replayed: o.replayed,
+    ...(o.applied !== undefined ? { applied: o.applied as number } : {}),
+  };
 }
 
-const REVIEW_KINDS = ['entity', 'attr', 'relation'];
+const REVIEW_KINDS = ['entity', 'attr', 'relation', 'memo', 'view'];
 const REVIEW_WHY = ['changed', 'gone', 'same-name', 'new-relation'];
 
 export function parseBatchFailure(v: unknown): BatchFailure | null {

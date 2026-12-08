@@ -40,6 +40,8 @@ export interface BatchTxInput {
   seq: number;
   cpSeq: number;
   cpState: Uint8Array;
+  /** 시점 체크포인트 상태의 요약 수(0015 stats) */
+  cpStats?: { entities: number; attrs: number; relations: number } | null;
   deadline: number;
   now?: () => number;
   /** 정상 종료 기한을 넘겨 묶음을 취소한다(TP2403b-08) — 단계 사이에 보고 되돌린다 */
@@ -128,11 +130,12 @@ export async function runBatchTx(o: BatchTxInput): Promise<BatchTxResult> {
     // 시점 체크포인트(묶음 직전 순번) → change_batches → 갱신 한 행 → 항목 변경
     await step();
     await tx.insert(schema.ydocCheckpoints).values({
-      areaId, ver, seq: o.cpSeq, kind: o.handler.checkpointKind, label: o.built.checkpointLabel, by: req.actor.id, state: Buffer.from(o.cpState), schemaVer: SCHEMA_VER,
+      areaId, ver, seq: o.cpSeq, kind: o.handler.checkpointKind, label: o.built.checkpointLabel, by: req.actor.id, state: Buffer.from(o.cpState), schemaVer: SCHEMA_VER, stats: o.cpStats ?? null,
     }).onConflictDoNothing();
     await tx.insert(schema.changeBatches).values({
       id: o.ctx.changeBatchId, areaId, ver, kind: o.handler.batchKind, by: req.actor.id, seqFrom: o.seq, seqTo: o.seq,
       createdIds: o.built.createdIds, linkedRelIds: o.built.linkedRelIds, fileHash: o.built.fileHash,
+      requestKey: o.handler.recordRequestKey ? req.requestKey : null,
     });
     try {
       await appendYdocUpdates(tx, [{ areaId, ver, seq: o.seq, userId: req.actor.id, batchId: o.ctx.changeBatchId, update: Buffer.from(o.update) }]);
@@ -152,7 +155,7 @@ export async function runBatchTx(o: BatchTxInput): Promise<BatchTxResult> {
         actor: { id: req.actor.id, name: req.actor.name }, ip: req.origin.ip, kind: req.audit.kind === 'admin' ? 'admin' : 'work',
         act: req.audit.act, target: req.audit.target, why: req.audit.why, sysCode: req.audit.sysCode,
         before: (req.audit.before ?? null) as AuditJsonObject | null,
-        after: { ...(req.audit.after ?? {}), changeBatchId: o.ctx.changeBatchId, seqFrom: o.seq, seqTo: o.seq, ...(req.origin.requestId ? { requestId: req.origin.requestId } : {}) } as AuditJsonObject,
+        after: { ...(req.audit.after ?? {}), ...(o.built.auditAfter ?? {}), changeBatchId: o.ctx.changeBatchId, seqFrom: o.seq, seqTo: o.seq, ...(req.origin.requestId ? { requestId: req.origin.requestId } : {}) } as AuditJsonObject,
       });
     } catch (e) {
       throw new BatchError('audit_failed', {}, `감사 넣기 실패 — ${(e as Error).message}`);
