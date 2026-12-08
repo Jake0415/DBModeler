@@ -563,5 +563,18 @@
 | F-556 | T-P2-406w 리뷰 TP2406w-08 | 2026-12-08 | 중간 | apps/web/src/pages/model/collab/session.ts:176 | 활동 요청 SESSION_REVOKED는 로그인 이동, WS session-revoked는 회수 잠금 — 같은 세션 종료 경로로 | 406r |
 | F-557 | D-055 ① | 2026-12-08 | 낮음 | apps/collab · packages/db | 502 판정 worker 깨우기 — collab 저장 NOTIFY 트리거(지금은 1분 cron + 5초 재예약 + LISTEN) | [속도] P6 |
 | F-558 | D-055 ③ | 2026-12-08 | 낮음 | packages/* | 판정 입력용 사전 읽기 함수가 602 · 502 · 503b에 따로 생김 — 공용 패키지로 모으기(계약) | P3 |
+| F-559 | T-P2-602m 보고(F-498 pm) | 2026-12-08 | 낮음 | packages/model-doc · apps/api | 마지막 반영 물리 모델 pm — 문서 칸이 아니라 반영 시점 스냅샷(체크포인트 · 해시 참조) 또는 meta 반영 순번으로. [물리에 반영] 기능과 함께 | P3([물리에 반영] 때) |
+| F-560 | T-P2-602m 리뷰 TP2602m-03 | 2026-12-08 | 중간 | packages/model-doc std-marks.ts — 관계 하나에서 xg 해제를 시작하면 같은 묶음의 다른 관계에 배타 표시가 남음(BH-model-313은 묶음 전체 해제). 묶음 전체를 한 transact에서 해제하는 경로 + 시험. [속도] 처리 시점 = 406 관계 패널 · 504 연결 때 | 열림 |
+| F-561 | T-P2-602m 리뷰 TP2602m-04 | 2026-12-08 | 중간 | packages/model-doc std-marks.ts toDdlExtra — 일반 객체를 ID 사전으로 써서 __proto__ 등 특수 이름 ID 표시가 빠질 수 있음. 자체 키 사전(Object.create(null) · Map)으로 + 시험. [속도] 처리 시점 = P2 G6 전 | 열림 |
+| F-562 | T-P2-502a 리뷰 TP2502a-01 | 2026-12-08 | 중간 | 0014_judge_reason_kind — 기존 DB에 행 종류 밖 사유 · code null 엔터티 사유가 있으면 적용 실패. 운영 반영 전 위반 행 0건 확인(사전 점검 SQL). [속도] 처리 시점 = P6(설치 · 업그레이드) | 열림 |
+| F-563 | T-P2-502a 리뷰 TP2502a-02 | 2026-12-08 | 중간 | judge.integration F-545 시험 — 잠금 대기 확인 실패 시 commit 건너뛰고 열린 트랜잭션 연결 반환 · markJudgeHead 미대기. 실패 경로 롤백 + 대기 뒤 반환. [속도] 처리 시점 = P2 G6 전 | 열림 |
+| F-564 | T-P2-502a 리뷰 TP2502a-03 | 2026-12-08 | 중간 | judge.integration 같은 기준 동시 쓰기 시험이 두 번째 쓰기의 잠금 대기를 확인하지 않음. 첫 커밋 보류 + pg_locks 대기 확인. [속도] 처리 시점 = P2 G6 전 | 열림 |
+| F-565 | T-P2-602 재리뷰 3 TP2602-R3-02 | 2026-12-08 | 중간 | apps/api model-versions.service.ts 330 — 이어받기 뒤 recordFreeze가 현재 TTL로 만료를 다시 계산(중단 · 재시도 사이 TTL 변경 시 만료 이동). 이어받은 고정은 DB 만료 유지 + 시험. [속도] 처리 시점 = P2 G6 전 | 열림 |
+| F-566 | T-P2-602 재리뷰 3 TP2602-R3-03 | 2026-12-08 | 중간 | apps/api 통합 model-versions.test.ts 131 가짜 RPC — 버전 없음 unfreeze가 not_frozen(실제 not_found), 만료 고정을 계속 유효로 봄. 실제 602c FreezeService와 맞춤. [속도] 처리 시점 = P2 G6 전 | 열림 |
+| F-567 | T-P2-406w 재리뷰 1 TP2406w-R1-06 | 2026-12-08 | 중간 | apps/web/test/collabFake.ts 219 — 가짜 서버가 보류 ACK를 모두 보낸 뒤 조회 전용 해제(실제 doc-ctl은 배치 ACK 전에 해제 가능). 수정 2에서 배치 경계 반영하면 닫음. [속도] 처리 시점 = 406w 수정 2 | 열림 |
+| F-568 | T-P2-406w 재리뷰 2 TP2406w-R2-02 | 2026-12-08 | 중간 | apps/web model/collab/session.ts 202 heldUpdate — Yjs pendingDs 병합 시 V1 꼬리 비교가 잘못 일치할 수 있음(정상 경로 미확인). 대기 삭제 · 구조가 있으면 전체 갱신 반환. [속도] 처리 시점 = P2 G6 전 | 열림 |
+| F-569 | T-P2-406w 재리뷰 2 TP2406w-R2-03 | 2026-12-08 | 중간 | apps/web/test/collabFake.ts 191 — 배치를 호출자 개수로 자르고 항목마다 n:1 ACK. 실제 doc-ctl은 진행 중 배치 경계 유지 + 연결별 n>1 ACK. 가짜 서버 보강(F-567 이어서). [속도] 처리 시점 = P2 G6 전 | 열림 |
+| F-570 | T-P2-502 리뷰 TP2502-03 | 2026-12-08 | 중간 | apps/worker install.ts 155 — judge.scan 1분 cron이 singletonKey 없이 등록돼 exclusive 큐에서 다른 경로(scan 키) 훑기와 겹칠 수 있음. cron에도 같은 singletonKey. [속도] 처리 시점 = P2 G6 전 | 열림 |
+| F-571 | T-P2-502 리뷰 TP2502-04 | 2026-12-08 | 중간 | apps/worker judge/scan.ts 112 — 훑기 계획 뒤 빌드가 같은 세대 fresh를 커밋하면 늦은 훑기가 다시 stale 표시. 계획 당시 머리 기준 · 상태가 같을 때만 stale. [속도] 처리 시점 = P2 G6 전 | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).

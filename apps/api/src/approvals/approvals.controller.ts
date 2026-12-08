@@ -8,6 +8,8 @@ import { ref } from '../openapi/schemas.js';
 import { APPROVALS_OPS as OPS } from './approvals-contract.js';
 import { IdempotencyScope } from '../common/idempotency.interceptor.js';
 import { ApprovalsService, type WriteOrigin } from './approvals.service.js';
+import { MODEL_VERSIONS_OPS as MV_OPS } from '../model-versions/model-versions-contract.js';
+import { ModelVersionsService } from '../model-versions/model-versions.service.js';
 
 /** 쓰기 요청의 출처 — 감사 IP와 이 요청 세션의 rev(잠근 뒤 실행자 재확인) */
 const origin = (req: FastifyRequest): WriteOrigin => ({ ip: req.ip ?? null, rev: req.session?.rev ?? null });
@@ -26,7 +28,7 @@ const withEtag = async <T extends { rev: number } | { ver: number }>(reply: Fast
  */
 @Controller()
 export class ApprovalsController {
-  constructor(private readonly svc: ApprovalsService) {}
+  constructor(private readonly svc: ApprovalsService, private readonly versions: ModelVersionsService) {}
 
   @Can('dict.request')
   @Errors('FORBIDDEN_STALE_PERMISSION', 'VALIDATION_REQUIRED_INPUT', 'VALIDATION_REQUIRED_SELECT', 'VALIDATION_FORMAT', 'VALIDATION_MALFORMED', 'CONFLICT_DUPLICATE', 'CONFLICT_STALE_REVISION', 'CONFLICT_STATE', 'SERVER_INTERNAL', 'SERVER_AUDIT_FAILED')
@@ -65,6 +67,21 @@ export class ApprovalsController {
   @Get('approvals/:id')
   get(@CurrentActor() me: Actor, @Param('id') id: string, @Res({ passthrough: true }) reply: FastifyReply) {
     return withEtag(reply, this.svc.get(me, id));
+  }
+
+  // 결재함 [제출 사본 항목](T-P2-602 — 계약 조각 model-versions.openapi.json approvalsListSnapshotItems). 판정 · 읽기는 model-versions 서비스(사본 주인 = modeling)
+  @Can('model.view')
+  @Errors('FORBIDDEN_SCOPE', 'NOT_FOUND', 'VALIDATION_MALFORMED', 'VALIDATION_FORMAT', 'SERVER_INTERNAL')
+  @ApiOperation({ tags: ['model-versions'], summary: MV_OPS.approvalsListSnapshotItems.summary, description: MV_OPS.approvalsListSnapshotItems.description })
+  @ApiParam(MV_OPS.approvalsListSnapshotItems.params.docId)
+  @ApiQuery(MV_OPS.approvalsListSnapshotItems.params.q)
+  @ApiQuery(MV_OPS.approvalsListSnapshotItems.params.changed)
+  @ApiQuery(MV_OPS.approvalsListSnapshotItems.params.cursor)
+  @ApiQuery(MV_OPS.approvalsListSnapshotItems.params.limit)
+  @ApiOkResponse({ description: MV_OPS.approvalsListSnapshotItems.ok.description, schema: ref('SnapshotItemPage') })
+  @Get('approvals/:docId/snapshot/items')
+  listSnapshotItems(@CurrentActor() me: Actor, @Param('docId') docId: string, @Query() q: Record<string, unknown>) {
+    return this.versions.listSnapshotItems(me, docId, q ?? {});
   }
 
   @Can('appr.da', 'appr.biz', 'appr.final')

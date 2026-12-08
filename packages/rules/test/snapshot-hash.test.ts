@@ -76,6 +76,40 @@ describe('submissionOf — 정규화 제출본', () => {
   });
 });
 
+describe('[TP2602m-01] T-P2-602m 선택 칸이 제출본에 남는다', () => {
+  it('[TP2602m-01] 참조 사본의 원본 확정본 판(ref.ver)은 값이 있을 때만 남는다 — 없으면 칸 생략(기존 확정본 해시 그대로)', () => {
+    const s = sample();
+    expect(submissionOf(s).entities.find((e) => e.id === 'e9')).toEqual({ id: 'e9', ref: { area: 'a-9', id: 'x1' } });
+    const base = snapshotHash(s);
+    const v = clone(s);
+    (v.entities[2] as { ref: unknown }).ref = { area: 'a-9', id: 'x1', ver: 4 };
+    expect(submissionOf(v).entities.find((e) => e.id === 'e9')).toEqual({ id: 'e9', ref: { area: 'a-9', id: 'x1', ver: 4 } });
+    expect(snapshotHash(v)).not.toBe(base);
+    // 멱등 — 제출본을 다시 넣어도 ver가 남는다
+    expect(submissionOf(submissionOf(v)).entities.find((e) => e.id === 'e9')!.ref).toEqual({ area: 'a-9', id: 'x1', ver: 4 });
+    // 판 없음(null · undefined)은 칸 생략 — 기존과 같은 해시
+    for (const ver of [undefined, null]) {
+      const n = clone(s);
+      (n.entities[2] as { ref: unknown }).ref = { area: 'a-9', id: 'x1', ver };
+      expect(snapshotHash(n)).toBe(base);
+    }
+  });
+
+  it('[TP2602m-01] 속성 s · reqDoc · exReason · term, 엔터티 reqDoc · term · ix · uks, 관계 xg · noFk가 submissionOf · canonicalJson를 지나도 남는다', () => {
+    const s = sample();
+    const e1 = s.entities.find((e) => e.id === 'e1') as unknown as Record<string, unknown> & { attrs: Record<string, unknown>[] };
+    Object.assign(e1, { reqDoc: 'REQ-1', term: 't-emp', ix: [{ n: 'TB_EMP_IX90', c: ['a12'] }], uks: [['a11', 'a12']] });
+    Object.assign(e1.attrs[0]!, { s: 'ex', exReason: '레거시', term: 't-no' });
+    Object.assign(e1.attrs[1]!, { s: 'req', reqDoc: 'REQ-2' });
+    Object.assign(s.relations[0]!, { xg: 'x1', noFk: '이력' });
+    const back = JSON.parse(canonicalJson(submissionOf(s))) as ReturnType<typeof submissionOf>;
+    const be1 = back.entities.find((e) => e.id === 'e1')!;
+    expect(be1).toMatchObject({ reqDoc: 'REQ-1', term: 't-emp', ix: [{ n: 'TB_EMP_IX90', c: ['a12'] }], uks: [['a11', 'a12']] });
+    expect(be1.attrs).toMatchObject([{ id: 'a11', s: 'ex', exReason: '레거시', term: 't-no' }, { id: 'a12', s: 'req', reqDoc: 'REQ-2' }]);
+    expect(back.relations[0]).toMatchObject({ xg: 'x1', noFk: '이력' });
+  });
+});
+
 describe('snapshotHash — 정규화 제출본 해시', () => {
   it('[RP-R01] 골든 — 고정 사본의 해시는 바뀌지 않는다(바뀌면 확정본 해시가 모두 달라진다)', () => {
     const h = snapshotHash(sample());

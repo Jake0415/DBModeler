@@ -135,11 +135,13 @@ export class FreezeService {
    * 그 문서(적재돼 있으면)를 DB 버전 행으로 맞춘다 — 문서마다 차례로(나중 읽기가 먼저 끝나 옛 값으로 덮지 않게).
    * DB를 읽지 못하면 다시 시도한다(지수 대기 — retryBaseMs ~ retryMaxMs, 문서가 내려갈 때까지). 메모리 고정 만료 확인이 한 번 실패해도 남지 않게(TP2602c-04)
    */
-  resync(name: string): Promise<void> {
+  resync(name: string, expect?: DocCtl): Promise<void> {
     let used: DocCtl | undefined; // 이 차례가 맞춘 인스턴스 — 성공 · 실패 처리는 그 인스턴스 것만(F-542)
     const next = (this.chains.get(name) ?? Promise.resolve()).then(async () => {
       const ctl = this.d.ctls.get(name);
       if (!ctl || ctl.dead) { this.release(name); this.clearRetry(name); return; }
+      // 다시 시도는 예약한 인스턴스 것 — 줄 서 있는 동안 문서가 다시 적재됐으면 맞추지 않는다(새 인스턴스는 적재 때 DB로 맞췄다 · F-554)
+      if (expect !== undefined && ctl !== expect) { this.clearRetry(name, expect); return; }
       used = ctl;
       const row = await this.d.store.readVersion(ctl.areaId, ctl.ver);
       await this.apply(ctl, row);
@@ -159,7 +161,7 @@ export class FreezeService {
         const cur = this.retries.get(name);
         if (cur?.timer !== timer) return;
         if (this.stopped || this.d.ctls.get(name) !== ctl) { this.retries.delete(name); return; }
-        void this.resync(name);
+        void this.resync(name, ctl);
       }, delay);
       timer.unref();
       this.retries.set(name, { n, timer, ctl });
