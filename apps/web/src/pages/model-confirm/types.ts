@@ -49,6 +49,10 @@ export interface ModelConfirmHost {
   /** 참조 사본을 뺀 엔터티 수 — 0이면 [확정 신청] 흐리게(BH-model-494) */
   entityCount: number;
   save: ModelSaveState;
+  /** 세션 실시간 잠금(406w lock — 검토 중 · 확정 · 다른 탭 저장 · 권한 회수 · 영역 없음)의 확정 신청 막는 이유 — 없으면 null(TP2603w-01) */
+  lock?: string | null;
+  /** 세션 잠금의 원본 값(사유 + 버전, 예: ‘next:5’) — 잠금 전환 감지용(문구가 같은 전환도 구분, TP2603w-01). 없으면 null */
+  lockKey?: string | null;
   /** 주소의 ?snap= — 없으면 null, 빈 값이면 '' */
   snap: string | null;
   /** 검증 항목 이름 → 캔버스에서 그 엔터티(속성) 선택(BH-model-343) */
