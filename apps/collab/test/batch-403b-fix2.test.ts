@@ -15,7 +15,7 @@ const BATCH = '00000000-0000-4000-8000-0000000000bb';
 const cfgOf = () => loadConfig({ DATABASE_URL: 'postgres://x@y/z', COLLAB_CHECKPOINT_EVERY: '100000', COLLAB_BATCH_TIMEOUT_MS: '2000' });
 const store = {
   async saveBatch() { /* 없음 */ }, async readUpdates() { return []; }, async insertCheckpoint() { /* 없음 */ },
-  async load() { return { cp: null, ups: [] }; }, async lastDailyFirst() { return null; },
+  async load() { return { cp: null, ups: [] }; }, async baseSnapshot() { return null; }, async lastDailyFirst() { return null; },
   async readTarget() { return { systemCode: 'HR', state: 'edit' as const }; }, async batchCommitted() { return false; },
   db: { transaction: async <T,>(fn: (tx: unknown) => Promise<T>) => fn({}) },
 } as unknown as Store;

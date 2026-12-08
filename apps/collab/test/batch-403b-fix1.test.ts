@@ -25,6 +25,7 @@ function fakeStore(o: { committed?: boolean | 'throw' } = {}) {
     async readUpdates() { return []; },
     async insertCheckpoint() { /* 보지 않음 */ },
     async load() { return { cp: null, ups: [] }; },
+    async baseSnapshot() { return null; },
     async lastDailyFirst() { return null; },
     async readTarget() { return { systemCode: 'HR', state: 'edit' as const }; },
     async batchCommitted() { if (o.committed === 'throw') throw new Error('DB 끊김'); return o.committed ?? false; },
