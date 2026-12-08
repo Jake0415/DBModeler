@@ -263,3 +263,33 @@ export async function noteGap(gaps: string[], label: string, check: () => Promis
     return false;
   }
 }
+
+/**
+ * expect와 같은 꼴로 쓰는 ‘차이 모으기’(T-P2-407) — serial 파일에서 목업 · 권한표와 다른 점 하나가 뒤 단계를 멈추지 않게,
+ * 실패하면 그 자리에서 던지지 않고 ‘label — Expected / Received’를 gaps에 넣는다(파일 끝 시험이 gaps가 비었는지 판정 — noteGap과 같은 방식).
+ * 사용: const sx = gapExpect(gaps); await sx(값, '라벨').toBe(기대) · await sx(locator, '라벨').not.toHaveText(...)
+ */
+export function gapExpect(gaps: string[]) {
+  return (actual: unknown, label: string) => {
+    const run = (neg: boolean): Record<string, (...args: unknown[]) => Promise<boolean>> =>
+      new Proxy({} as Record<string, (...args: unknown[]) => Promise<boolean>>, {
+        get: (_t, m: string) => {
+          if (m === 'not') return run(!neg);
+          return async (...args: unknown[]) => {
+            try {
+              const e = expect(actual, label) as unknown as Record<string, unknown> & { not: Record<string, unknown> };
+              await (((neg ? e.not : e)[m] as (...a: unknown[]) => unknown)(...args));
+              return true;
+            } catch (err) {
+              // 색 코드를 빼고 기대 · 받은 값 줄만(받은 값이 없으면 첫 줄)
+              const lines = String((err as Error).message ?? err).replace(/\u001b\[[0-9;]*m/g, '').split('\n').map((l) => l.trim());
+              const pick = lines.filter((l) => /^(Expected|Received)/.test(l)).slice(0, 3);
+              gaps.push(`${label} — ${pick.length ? pick.join(' / ') : lines[0]}`);
+              return false;
+            }
+          };
+        },
+      });
+    return run(false) as Record<string, (...args: unknown[]) => Promise<boolean>> & { not: Record<string, (...args: unknown[]) => Promise<boolean>> };
+  };
+}

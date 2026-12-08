@@ -13,7 +13,7 @@
 // - 계정 packages/domain test-accounts: tmod(modeler · 외주 · ERP) · taud(auditor · 감리 · ERP) · tda2(da · 내부 · RQMS) · tmodin(modeler · 내부 · ERP) · tadm(준비).
 // 준비: 시드에 catalog가 없다(D-043) — tadm이 API로 ERP · SCM · RQMS와 영역 ERP ‘인사관리’ · SCM ‘구매’ · RQMS ‘요구사항’을 만든다(DB 직접 삽입 없음).
 //   collab은 이 파일이 DB 초기화 뒤에 띄우고 끝에 끈다(collab-server.ts).
-// 판정: 흐름에 꼭 필요한 값(영역 id · 403 화면으로 바뀜)은 그 자리에서 단언하고, 목업 문구 · 코드 비교는 expect.soft(실패로 남고 뒤 단계는 계속 돈다).
+// 판정: 흐름에 꼭 필요한 값(영역 id · 403 화면으로 바뀜)은 그 자리에서 단언하고, 목업 문구 · 코드 비교는 await sx(실패로 남고 뒤 단계는 계속 돈다).
 // what의 시스템 이름: 범위 밖 영역은 영역 조회가 403이라 화면이 시스템 이름을 모른다(존재 숨김) — s08(T-P2-503)과 같이 ‘<시스템> X’ 또는 ‘X’를 받고 관찰로 남긴다.
 // 알려진 열린 결함: F-457(GET /areas/{id}/versions 미구현 404 — T-P2-602) — 관찰로만.
 import { mkdirSync, readFileSync } from 'node:fs';
@@ -25,7 +25,7 @@ import { addEntity, entitiesMap, liveItems, transactAtomic } from '../../package
 import { XLSX_MIME, defXlsx, okRows } from '../fixtures/model-def-data';
 import { resetScenarioBeforeAll } from '../fixtures/scenario-db';
 import { CollabClient, sidOf, startCollab, stopCollab, waitUntil, type CollabHandle } from './collab-server';
-import { loginWith, roleLine, testPassword } from './support';
+import { gapExpect, loginWith, roleLine, testPassword } from './support';
 
 test.use({ trace: 'off', screenshot: 'off', video: 'off' });
 test.describe.configure({ mode: 'serial' });
@@ -56,6 +56,9 @@ const acct = (id: Id) => {
   return a;
 };
 
+/** 목업 · 권한표 · 계약과 다른 점 — 파일 끝 시험이 판정 */
+const gaps: string[] = [];
+const sx = gapExpect(gaps);
 const notes: string[] = [];
 const note = (s: string) => {
   notes.push(s);
@@ -86,7 +89,7 @@ const softErr = async (label: string, r: APIResponse, status: number, code: stri
   } catch {
     got = undefined;
   }
-  expect.soft({ status: r.status(), code: got }, `${label} — ${new URL(r.url()).pathname} ${body.slice(0, 160)}`).toEqual({ status, code });
+  await sx({ status: r.status(), code: got }, `${label} — ${new URL(r.url()).pathname} ${body.slice(0, 160)}`).toEqual({ status, code });
 };
 
 async function shot(id: Id, step: string): Promise<void> {
@@ -96,21 +99,21 @@ async function shot(id: Id, step: string): Promise<void> {
 /** 403 화면(목업 error.html) — 바뀜은 단언, 문구는 소프트. whatAlt = 시스템 이름 없는 형(존재 숨김 — 관찰) */
 async function screen403(id: Id, label: string, what: string, need: string, whatAlt?: string): Promise<void> {
   const p = P[id];
-  await p.waitForURL(/\/error\?code=403/, { timeout: 15_000 });
+  if (!(await sx(p, `${label} 403 화면으로 바뀜`).toHaveURL(/\/error\?code=403/, { timeout: 15_000 }))) return;
   const q = new URL(p.url()).searchParams;
   const box = p.locator('#err');
-  await expect.soft(box.locator('.code'), `${label} 머리`).toHaveText('403 · 권한 없음');
-  await expect.soft(box.getByRole('heading', { level: 1 }), `${label} 제목`).toHaveText('이 화면을 볼 권한이 없습니다');
-  expect.soft(q.get('need'), `${label} need(필요한 것)`).toBe(need);
+  await sx(box.locator('.code'), `${label} 머리`).toHaveText('403 · 권한 없음');
+  await sx(box.getByRole('heading', { level: 1 }), `${label} 제목`).toHaveText('이 화면을 볼 권한이 없습니다');
+  await sx(q.get('need'), `${label} need(필요한 것)`).toBe(need);
   const gotWhat = q.get('what');
   if (whatAlt !== undefined && gotWhat === whatAlt) note(`${label}: what = ‘${whatAlt}’(목업 ‘${what}’ — 범위 밖 영역은 시스템 이름을 모름, s08과 같이 받음)`);
-  else expect.soft(gotWhat, `${label} what(대상)`).toBe(what);
+  else await sx(gotWhat, `${label} what(대상)`).toBe(what);
   const josa = (w: string) => {
     const c = w.charCodeAt(w.length - 1);
     return w + (c >= 0xac00 && c <= 0xd7a3 && (c - 0xac00) % 28 > 0 ? '은' : '는');
   };
-  await expect.soft(box.locator('p'), `${label} 이유 줄`).toHaveText(`${josa(gotWhat === whatAlt && whatAlt !== undefined ? whatAlt : what)} ${need} 역할이 필요합니다. 지금 역할: ${roleLine(acct(id).roles)}.`);
-  await expect.soft(box.getByRole('link', { name: '역할 변경 요청', exact: true }), `${label} 역할 변경 요청`).toBeVisible();
+  await sx(box.locator('p'), `${label} 이유 줄`).toHaveText(`${josa(gotWhat === whatAlt && whatAlt !== undefined ? whatAlt : what)} ${need} 역할이 필요합니다. 지금 역할: ${roleLine(acct(id).roles)}.`);
+  await sx(box.getByRole('link', { name: '역할 변경 요청', exact: true }), `${label} 역할 변경 요청`).toBeVisible();
 }
 
 const upload = async (id: Id, sys: string, form: Record<string, string>, prefix: string) =>
@@ -225,20 +228,20 @@ test('[S-07][F-469] ⑤ tmod: API 직접 — 영역 · 버전 · DDL · 산출�
   await scopeApis('tmod', '⑤');
   // 아무것도 생기지 않았다(대조 — tadm으로 SCM 영역 목록)
   const areas = await json<{ items: Array<{ name: string }> }>(await api('tadm').get(`/api/v1/systems/${SCM.code}/areas`));
-  expect.soft(areas.items.map((x) => x.name), '⑤ SCM 영역은 구매 하나 그대로').toEqual(['구매']);
+  await sx(areas.items.map((x) => x.name), '⑤ SCM 영역은 구매 하나 그대로').toEqual(['구매']);
 });
 
 test('[S-07][BH-_shell-080] ⑥ tmod: 볼 수 있는 시스템 = ERP만(시스템 목록 API · 영역 고르기 · 시스템 홈)', async () => {
   const p = P.tmod;
   const sys = await json<{ items: Array<{ code: string }> }>(await api('tmod').get('/api/v1/systems'));
-  expect.soft(sys.items.map((s) => s.code).sort(), '⑥ 시스템 목록').toEqual([ERP.code]);
+  await sx(sys.items.map((s) => s.code).sort(), '⑥ 시스템 목록').toEqual([ERP.code]);
   await p.goto('/model');
-  await expect(p.locator('main, #root').first()).toContainText('인사관리', { timeout: 15_000 });
-  await expect.soft(p.locator('body'), '⑥ 영역 고르기에 SCM 구매 없음').not.toContainText('구매');
-  await expect.soft(p.locator('body'), '⑥ 영역 고르기에 RQMS 요구사항 없음').not.toContainText('요구사항');
+  await sx(p.locator('body'), '⑥ 영역 고르기에 ERP 인사관리').toContainText('인사관리', { timeout: 15_000 });
+  await sx(p.locator('body'), '⑥ 영역 고르기에 SCM 구매 없음').not.toContainText('구매');
+  await sx(p.locator('body'), '⑥ 영역 고르기에 RQMS 요구사항 없음').not.toContainText('요구사항');
   await shot('tmod', '06-model-picker');
   await p.goto('/system');
-  await expect.soft(p.locator('#sys-name'), '⑥ 시스템 홈 = 통합ERP').toHaveText(ERP.name);
+  await sx(p.locator('#sys-name'), '⑥ 시스템 홈 = 통합ERP').toHaveText(ERP.name);
   note('⑥ 목업 BH-_shell-080 [시스템 바꾸기] 목록은 화면에 없음(구현 안 됨) — API · 영역 고르기 · 시스템 홈으로 대신 판정');
 });
 
@@ -259,17 +262,17 @@ test('[S-07][BH-model-002][BH-ddl-001][BH-outputs-001] ⑦ taud(감리 · ERP): 
 test('[S-07][BH-model-037][BH-import-excel-021] ⑧ taud: ERP 인사관리 — 모델 조회 전용 + 툴팁 · 도구 숨김 · 엑셀 영역 (편집 권한 없음) · 쓰기 API 403 FORBIDDEN', async () => {
   const p = P.taud;
   await p.goto(`/model?area=${AREA.erp}`);
-  await expect(p.locator('h1')).toHaveText('인사관리', { timeout: 15_000 });
-  await expect.soft(p.locator('#savest'), '⑧ 저장 표시 = 조회 전용').toHaveText('조회 전용');
-  await expect.soft(p.locator('#savest'), '⑧ 조회 전용 툴팁(model.html 2874줄)').toHaveAttribute('title', roTip(acct('taud').roles));
+  await sx(p.locator('h1'), '제목(영역 이름)').toHaveText('인사관리', { timeout: 15_000 });
+  await sx(p.locator('#savest'), '⑧ 저장 표시 = 조회 전용').toHaveText('조회 전용');
+  await sx(p.locator('#savest'), '⑧ 조회 전용 툴팁(model.html 2874줄)').toHaveAttribute('title', roTip(acct('taud').roles));
   // 감리는 모델 편집 역할이 없다 → body.norole → 편집 도구 숨김(model.html 2872줄 · model.css 280줄)
-  await expect.soft(p.locator('.cv-toolbar .tb[data-edit]:visible, button.tb[data-edit]:visible'), '⑧ 편집 도구 숨김').toHaveCount(0);
+  await sx(p.locator('.cv-toolbar .tb[data-edit]:visible, button.tb[data-edit]:visible'), '⑧ 편집 도구 숨김').toHaveCount(0);
   await shot('taud', '08-model-erp');
   await p.goto(`/import-excel?system=${ERP.code}`);
   const opt = p.locator('select#xi-area option', { hasText: '인사관리' });
   if (await opt.count()) {
-    await expect.soft(opt, '⑧ 엑셀 영역 목록 (편집 권한 없음)').toContainText('(편집 권한 없음)');
-    await expect.soft(opt, '⑧ 흐리게(disabled)').toBeDisabled();
+    await sx(opt, '⑧ 엑셀 영역 목록 (편집 권한 없음)').toContainText('(편집 권한 없음)');
+    await sx(opt, '⑧ 흐리게(disabled)').toBeDisabled();
   } else {
     note('⑧ taud /import-excel: 영역 목록(select#xi-area)이 없음 — 편집 역할 없음이라 숨김(BH-import-excel-060 tview와 같은 처리)으로 봄, BH-021 칸은 확인 못 함');
   }
@@ -277,18 +280,18 @@ test('[S-07][BH-model-037][BH-import-excel-021] ⑧ taud: ERP 인사관리 — �
   await softErr('⑧ taud 엑셀 올리기(ERP 인사관리)', await upload('taud', ERP.code, { target: 'existing_area', areaId: AREA.erp }, 'S07AUD'), 403, 'FORBIDDEN');
   const r = await upload('taud', ERP.code, { target: 'existing_area', areaId: AREA.erp }, 'S07AUD2');
   const body = (await r.json().catch(() => ({}))) as { detail?: { perm?: string } };
-  expect.soft(body.detail?.perm, '⑧ detail.perm').toBe('model.edit');
+  await sx(body.detail?.perm, '⑧ detail.perm').toBe('model.edit');
 });
 
 test('[S-07] ⑨ tda2(DA · 내부): SCM · ERP 모델 열림(200) · 조회 전용(model.edit 없음) · 모르는 영역 404', async () => {
   const p = P.tda2;
   for (const [k, name] of [['scm', '구매'], ['erp', '인사관리']] as const) {
-    expect.soft((await api('tda2').get(`/api/v1/areas/${AREA[k]}`)).status(), `⑨ tda2 영역 조회 ${name}`).toBe(200);
+    await sx((await api('tda2').get(`/api/v1/areas/${AREA[k]}`)).status(), `⑨ tda2 영역 조회 ${name}`).toBe(200);
     await p.goto(`/model?area=${AREA[k]}`);
-    await expect(p, `⑨ tda2 ${name} 403 아님`).not.toHaveURL(/\/error\?code=403/, { timeout: 5_000 });
-    await expect(p.locator('h1')).toHaveText(name, { timeout: 15_000 });
-    await expect.soft(p.locator('#savest'), `⑨ tda2 ${name} 조회 전용`).toHaveText('조회 전용');
-    await expect.soft(p.locator('#savest'), `⑨ tda2 ${name} 툴팁`).toHaveAttribute('title', roTip(acct('tda2').roles));
+    await sx(p, `⑨ tda2 ${name} 403 아님`).not.toHaveURL(/\/error\?code=403/, { timeout: 5_000 });
+    await sx(p.locator('h1'), '제목(영역 이름)').toHaveText(name, { timeout: 15_000 });
+    await sx(p.locator('#savest'), `⑨ tda2 ${name} 조회 전용`).toHaveText('조회 전용');
+    await sx(p.locator('#savest'), `⑨ tda2 ${name} 툴팁`).toHaveAttribute('title', roTip(acct('tda2').roles));
     await shot('tda2', `09-model-${k}`);
   }
   await softErr('⑨ tda2 모르는 영역 uuid', await api('tda2').get(`/api/v1/areas/${UNKNOWN}`), 404, 'NOT_FOUND');
@@ -297,61 +300,65 @@ test('[S-07] ⑨ tda2(DA · 내부): SCM · ERP 모델 열림(200) · 조회 전
 test('[S-07] ⑩ tda2: 영역 만들기 — ERP 403 FORBIDDEN_SCOPE · RQMS 201(대조) · ERP 시스템 홈 [+ 업무 영역] 흐리게 + 이유(system.html 135줄)', async () => {
   await softErr('⑩ tda2 ERP에 영역 만들기', await api('tda2').post(`/api/v1/systems/${ERP.code}/areas`, { headers: idem(), data: { name: 'S07DA', description: '', owner: null } }), 403, 'FORBIDDEN_SCOPE');
   const ok = await api('tda2').post(`/api/v1/systems/${RQMS.code}/areas`, { headers: idem(), data: { name: 'S07DA요구', description: '', owner: null } });
-  expect.soft(ok.status(), `⑩ tda2 RQMS에 영역 만들기 — ${await ok.text()}`).toBe(201);
+  await sx(ok.status(), `⑩ tda2 RQMS에 영역 만들기 — ${await ok.text()}`).toBe(201);
   const p = P.tda2;
   await p.goto(`/system?system=${ERP.code}`);
   const b = p.locator('#add-area');
-  await expect(b).toBeVisible({ timeout: 15_000 });
-  await expect.soft(b, '⑩ [+ 업무 영역] aria-disabled').toHaveAttribute('aria-disabled', 'true');
-  await expect.soft(b, '⑩ [+ 업무 영역] 이유').toHaveAttribute('title', `내 담당 시스템에 ${ERP.name}이 없어 업무 영역을 만들 수 없습니다`);
+  await sx(b, '⑩ [+ 업무 영역] 보임').toBeVisible({ timeout: 15_000 });
+  await sx(b, '⑩ [+ 업무 영역] aria-disabled').toHaveAttribute('aria-disabled', 'true');
+  await sx(b, '⑩ [+ 업무 영역] 이유').toHaveAttribute('title', `내 담당 시스템에 ${ERP.name}가 없어 업무 영역을 만들 수 없습니다`);
   await shot('tda2', '10-system-erp');
   await p.goto(`/system?system=${RQMS.code}`);
-  await expect.soft(p.locator('#add-area'), '⑩ RQMS [+ 업무 영역] 눌림').not.toHaveAttribute('aria-disabled', 'true');
+  await sx(p.locator('#add-area'), '⑩ RQMS [+ 업무 영역] 눌림').not.toHaveAttribute('aria-disabled', 'true');
 });
 
 test('[S-07][F-391] ⑪ collab WS — tmod SCM 거부(not-found) · taud ERP 연결 · 쓰기 read-only · 서버본 그대로 · tmodin ERP 쓰기 ACK', async () => {
   test.setTimeout(120_000);
   // tmod → SCM 구매 문서: 조회 범위 밖 = 'not-found'(protocol.ts 26줄 — 존재 숨김)
   const d = await ws('tmod', 'scm');
-  expect.soft(d.denied, '⑪ tmod SCM 문서 접속 거부 사유').toBe('not-found');
+  await sx(d.denied, '⑪ tmod SCM 문서 접속 거부 사유').toBe('not-found');
   // taud → ERP: 연결됨 · 조회 전용
   const before = await serverEntities('tmodin', 'erp');
   const au = await ws('taud', 'erp');
   expect(au.denied, '⑪ taud ERP 연결').toBeNull();
-  expect.soft(au.client.readOnly, '⑪ taud state.readOnly').toBe(true);
+  await sx(au.client.readOnly, '⑪ taud state.readOnly').toBe(true);
   writeEntity(au.client, 'S07감리쓰기');
   await waitUntil(() => au.client.of('reject').length > 0 || au.client.acked > 0, 15_000, 'taud 쓰기 응답').catch(() => undefined);
-  expect.soft(au.client.of('reject').map((r) => r.reason), '⑪ taud 쓰기 거부 사유').toContain('read-only');
-  expect.soft(au.client.acked, '⑪ taud ACK 없음').toBe(0);
-  expect.soft(await serverEntities('tmodin', 'erp'), '⑪ 서버본 그대로').toEqual(before);
+  await sx(au.client.of('reject').map((r) => r.reason), '⑪ taud 쓰기 거부 사유').toContain('read-only');
+  await sx(au.client.acked, '⑪ taud ACK 없음').toBe(0);
+  await sx(await serverEntities('tmodin', 'erp'), '⑪ 서버본 그대로').toEqual(before);
   // tmodin → ERP: 쓰기 ACK
   const mi = await ws('tmodin', 'erp');
   expect(mi.denied, '⑪ tmodin ERP 연결').toBeNull();
-  expect.soft(mi.client.readOnly, '⑪ tmodin state.readOnly').toBe(false);
+  await sx(mi.client.readOnly, '⑪ tmodin state.readOnly').toBe(false);
   writeEntity(mi.client, 'S07내부쓰기');
   await waitUntil(() => mi.client.acked > 0 || mi.client.of('reject').length > 0, 15_000, 'tmodin 쓰기 ACK');
-  expect.soft(mi.client.of('reject'), '⑪ tmodin 거부 없음').toEqual([]);
-  expect.soft(mi.client.acked, '⑪ tmodin ACK').toBeGreaterThan(0);
-  expect.soft(await serverEntities('tmod', 'erp'), '⑪ 다시 읽기 — tmodin 쓰기 반영').toContain('S07내부쓰기');
-  expect.soft(entitiesMap(mi.client.doc).size, '⑪ tmodin 문서 엔터티 수').toBe(before.length + 1);
+  await sx(mi.client.of('reject'), '⑪ tmodin 거부 없음').toEqual([]);
+  await sx(mi.client.acked, '⑪ tmodin ACK').toBeGreaterThan(0);
+  await sx(await serverEntities('tmod', 'erp'), '⑪ 다시 읽기 — tmodin 쓰기 반영').toContain('S07내부쓰기');
+  await sx(entitiesMap(mi.client.doc).size, '⑪ tmodin 문서 엔터티 수').toBe(before.length + 1);
 });
 
 test('[S-07] ⑫ tmodin(내부 · ERP) 대조: SCM 조회 200 · 화면 열림 + 담당 밖 띠 · SCM 편집 쓰기 403(API) · WS read-only', async () => {
   const p = P.tmodin;
-  expect.soft((await api('tmodin').get(`/api/v1/areas/${AREA.scm}`)).status(), '⑫ tmodin SCM 영역 조회').toBe(200);
+  await sx((await api('tmodin').get(`/api/v1/areas/${AREA.scm}`)).status(), '⑫ tmodin SCM 영역 조회').toBe(200);
   await p.goto(`/model?area=${AREA.scm}`);
-  await expect(p, '⑫ tmodin SCM 403 아님').not.toHaveURL(/\/error\?code=403/, { timeout: 5_000 });
-  await expect(p.locator('h1')).toHaveText('구매', { timeout: 15_000 });
-  await expect.soft(p.locator('#savest'), '⑫ 조회 전용').toHaveText('조회 전용');
-  await expect.soft(p.locator('#ban-view'), '⑫ 담당 밖 띠(model.html 2876줄)').toContainText(`조회 전용 — 내 담당 시스템(${ERP.name})에 ${SCM.name}이 없습니다.`);
-  await expect.soft(p.locator('.cv-toolbar .tb[data-edit]').first(), '⑫ 편집 도구 흐리게').toHaveAttribute('aria-disabled', 'true');
+  await sx(p, '⑫ tmodin SCM 403 아님').not.toHaveURL(/\/error\?code=403/, { timeout: 5_000 });
+  await sx(p.locator('h1'), '제목(영역 이름)').toHaveText('구매', { timeout: 15_000 });
+  await sx(p.locator('#savest'), '⑫ 조회 전용').toHaveText('조회 전용');
+  await sx(p.locator('#ban-view'), '⑫ 담당 밖 띠(model.html 2876줄)').toContainText(`조회 전용 — 내 담당 시스템(${ERP.name})에 ${SCM.name}이 없습니다.`);
+  await sx(p.locator('.cv-toolbar .tb[data-edit]').first(), '⑫ 편집 도구 흐리게').toHaveAttribute('aria-disabled', 'true');
   await shot('tmodin', '12-model-scm');
   await softErr('⑫ tmodin SCM 엑셀 올리기(기존 영역)', await upload('tmodin', SCM.code, { target: 'existing_area', areaId: AREA.scm }, 'S07IN'), 403, 'FORBIDDEN_SCOPE');
   const w = await ws('tmodin', 'scm');
   expect(w.denied, '⑫ tmodin SCM 문서 연결(조회)').toBeNull();
-  expect.soft(w.client.readOnly, '⑫ tmodin SCM state.readOnly').toBe(true);
+  await sx(w.client.readOnly, '⑫ tmodin SCM state.readOnly').toBe(true);
   writeEntity(w.client, 'S07담당밖쓰기');
   await waitUntil(() => w.client.of('reject').length > 0 || w.client.acked > 0, 15_000, 'tmodin SCM 쓰기 응답').catch(() => undefined);
-  expect.soft(w.client.of('reject').map((r) => r.reason), '⑫ tmodin SCM 쓰기 거부').toContain('read-only');
-  expect.soft(await serverEntities('tda2', 'scm'), '⑫ SCM 서버본 그대로(빈 문서)').toEqual([]);
+  await sx(w.client.of('reject').map((r) => r.reason), '⑫ tmodin SCM 쓰기 거부').toContain('read-only');
+  await sx(await serverEntities('tda2', 'scm'), '⑫ SCM 서버본 그대로(빈 문서)').toEqual([]);
+});
+
+test('[S-07] 판정 — 목업 · 권한표 · 계약과 다른 점 0', async () => {
+  expect(gaps, `다른 점 ${gaps.length}건:\n${gaps.join('\n')}`).toEqual([]);
 });
