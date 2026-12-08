@@ -30,8 +30,9 @@ export const listAfterHidden = (listAt: number, hiddenAt: number): boolean => hi
  * (예: 다른 탭이 거부 전에 받아 둔 edit 목록, 이 화면이 열리기 전 응답)으로는 풀지 않는다 —
  * 그 목록이 오래됐으면 공유 표식이 지워져, 메모리 막힘이 없는 탭의 get · list가 결재 중 사본을 다시 준다.
  * 1) 이 영역 · 버전이 막혀 있지 않으면 아무것도 하지 않는다(요청 없음).
- * 2) 목록을 지금 직접 새로 받아(캐시를 거치지 않음) 지금 버전이 같은 버전 · edit(반려 · 회수)일 때만,
- * 3) 그 요청을 시작한 시각보다 앞서 생긴 막힘만 푼다 — 요청 도중 다시 막혔으면(재제출 뒤 거부) 그대로 둔다.
+ * 2) 목록을 지금 직접 새로 받아(React Query 캐시 · 브라우저 HTTP 캐시를 거치지 않음 — fetchList는 fresh 요청) 지금 버전이 같은 버전 · edit(반려 · 회수)일 때만,
+ * 3) 표식 시각 < 그 요청을 보낸 시각인 막힘만 푼다 — 요청 도중 · 뒤에 다시 막혔으면(재제출 뒤 거부) 그대로 둔다.
+ *    공유 표식의 조회 · 비교 · 삭제는 store.unblock 안에서 트랜잭션 하나(TP2604f-R3-01).
  * 목록을 못 읽거나 review · 다른 버전이면 막힘을 그대로 둔다(다음 목록 응답 때 다시 판정). 결과 = 풀었나
  */
 export async function releaseIfServerEdit(fetchList: () => Promise<ModelVersionList>, store: RecoverStore, user: string, area: string, ver: number, now: () => number = Date.now): Promise<boolean> {

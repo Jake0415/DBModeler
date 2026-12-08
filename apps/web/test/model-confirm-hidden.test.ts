@@ -236,9 +236,12 @@ describe('막힘 해제는 서버에서 새로 받은 목록으로만(T-P2-604f 
     const cat = fakeCatalog(meOf('tmod'), [ERP], [A1]);
     let hold: ReturnType<typeof deferred> | null = null;
     let listDone = 0;
+    /** 목록 요청의 Cache-Control — 해제 판정 요청만 브라우저 HTTP 캐시를 거치지 않음(no-store) */
+    const listCache: string[] = [];
     const responder: Responder = async (url, init) => {
       const p = new URL(url, 'http://x').pathname;
       if (p === `/api/v1/areas/${AREA}/versions`) {
+        listCache.push(new Headers(init?.headers).get('cache-control') ?? '');
         if (hold) await hold.promise;
         const r = await fv.responder(url, init);
         listDone += 1;
@@ -286,6 +289,9 @@ describe('막힘 해제는 서버에서 새로 받은 목록으로만(T-P2-604f 
     await waitFor(async () => expect((await tabB.list('tmod', AREA)).map((c) => c.key)).toEqual([k3]));
     expect(kv.data.has(mark)).toBe(false);
     expect((await createRecoverStore(kv, { loadId: 'TABC' }).list('tmod', AREA)).map((c) => c.key)).toEqual([k3]);
+    // 해제 판정 요청은 HTTP 캐시를 거치지 않는 머리글로 · 화면의 보통 목록 조회는 그대로
+    expect(listCache.filter((c) => c.includes('no-store') && c.includes('no-cache')).length).toBeGreaterThan(0);
+    expect(listCache.filter((c) => c === '').length).toBeGreaterThan(0);
     // 탭 A의 메모리 막힘은 탭 A 화면이 스스로 서버 목록으로 확인할 때만 풀린다(다른 탭 판정으로 풀지 않음)
     expect(await tabA.list('tmod', AREA)).toEqual([]);
   });

@@ -58,6 +58,11 @@ export interface KvAdapter {
   put(key: string, value: unknown): Promise<void>;
   del(key: string): Promise<void>;
   keys(prefix: string): Promise<string[]>;
+  /**
+   * 조회 → when(값) → 참이면 삭제를 한 번에(IndexedDB = readwrite 트랜잭션 하나 — 그 사이 다른 탭의 쓰기가 끼지 않음). 결과 = 지웠나.
+   * 공유 막힘 표식 해제용(TP2604f-R3-01): 비교와 삭제가 따로면 그 사이 다른 탭이 쓴 새 표식까지 지운다.
+   */
+  delIf(key: string, when: (value: unknown) => boolean): Promise<boolean>;
 }
 
 /** 시험 · IndexedDB가 없을 때의 메모리 어댑터 — fail = 다음 쓰기부터 실패(쿼터 흉내) */
@@ -79,6 +84,13 @@ export function memoryKv(): KvAdapter & { fail: boolean; data: Map<string, unkno
     },
     async keys(prefix: string) {
       return [...data.keys()].filter((k) => k.startsWith(prefix));
+    },
+    /** 조회 · 판정 · 삭제가 await 없이 이어져 다른 쓰기가 끼지 않는다 */
+    async delIf(k: string, when: (value: unknown) => boolean) {
+      if (kv.fail) throw new Error('quota');
+      if (!when(data.get(k))) return false;
+      data.delete(k);
+      return true;
     },
   };
   return kv;
@@ -115,6 +127,25 @@ export function idbKv(idb: IDBFactory | undefined = typeof indexedDB === 'undefi
     put: (k, v) => run('readwrite', (s) => s.put(v, k)).then(() => undefined),
     del: (k) => run('readwrite', (s) => s.delete(k)).then(() => undefined),
     keys: (prefix) => run('readonly', (s) => s.getAllKeys(IDBKeyRange.bound(prefix, `${prefix}￿`))).then((ks) => ks.map(String)),
+    // 한 readwrite 트랜잭션 안에서 get → 판정 → delete(조회 결과 콜백에서 같은 트랜잭션에 삭제 요청을 붙인다 — 트랜잭션이 끝나기 전).
+    // 같은 저장소의 다른 readwrite 트랜잭션(다른 탭의 표식 쓰기)은 이 트랜잭션 앞이나 뒤에만 실행된다
+    delIf: (k, when) =>
+      open().then(
+        (db) =>
+          new Promise<boolean>((res, rej) => {
+            const tx = db.transaction(OS, 'readwrite');
+            const s = tx.objectStore(OS);
+            let gone = false;
+            const q = s.get(k);
+            q.onsuccess = () => {
+              if (!when(q.result)) return;
+              s.delete(k);
+              gone = true;
+            };
+            tx.oncomplete = () => res(gone);
+            tx.onerror = tx.onabort = () => rej(tx.error ?? new Error('indexedDB 쓰기 실패'));
+          }),
+      ),
   };
 }
 
@@ -167,8 +198,9 @@ export interface RecoverStore {
   /** 이 영역 · 버전이 막힌 시각(이 탭 · 저장소 표식 중 늦은 것) — 막힘 없음 · 표식을 못 읽음 = null */
   blockedAt(user: string, area: string, ver: number): Promise<number | null>;
   /**
-   * 편집 가능으로 돌아옴(반려 · 회수) — since(그 판정 근거인 서버 요청을 시작한 시각) 이전에 생긴 막힘만 푼다.
-   * 그 요청 도중 다시 막혔으면(재제출 뒤 거부) 그대로 둔다. 직접 부르지 않는다 — 판정은 hiddenGate.releaseIfServerEdit 한 곳.
+   * 편집 가능으로 돌아옴(반려 · 회수) — since(그 판정 근거인 서버 요청을 보낸 시각)보다 먼저 생긴 막힘만 푼다.
+   * 그 요청 도중 · 뒤에 다시 막혔으면(재제출 뒤 거부) 그대로 둔다. 공유 표식은 조회 · 비교 · 삭제를 트랜잭션 하나로(kv.delIf — 다른 탭의 새 표식을 지우지 않음).
+   * 직접 부르지 않는다 — 판정은 hiddenGate.releaseIfServerEdit 한 곳.
    */
   unblock(user: string, area: string, ver: number, since: number): Promise<void>;
 }
@@ -299,8 +331,11 @@ export function createRecoverStore(kv: KvAdapter, opts: { now?: () => number; lo
       const here = blockedHere.get(k);
       if (here !== undefined && here < since) blockedHere.delete(k);
       try {
-        const at = markAt(await kv.get(k));
-        if (at !== undefined && at < since) await kv.del(k);
+        // 조회 · 시각 비교 · 삭제를 트랜잭션 하나로(TP2604f-R3-01) — 표식 시각 < 요청을 보낸 시각일 때만. 같은 ms는 지우지 않는다(보수적)
+        await kv.delIf(k, (m) => {
+          const at = markAt(m);
+          return at !== undefined && at < since;
+        });
       } catch {
         /* 표식이 남으면 다음 서버 응답 때 다시 판정한다 */
       }

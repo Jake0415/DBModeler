@@ -46,8 +46,8 @@ export interface ConfirmCtl {
 }
 
 /** 버전 목록 조회(결재함 모델 문서도 같은 캐시를 쓴다) */
-export async function fetchVersions(api: ApiClient, areaId: string): Promise<ModelVersionList> {
-  const r = await listVersions(api, areaId);
+export async function fetchVersions(api: ApiClient, areaId: string, o: { fresh?: boolean } = {}): Promise<ModelVersionList> {
+  const r = await listVersions(api, areaId, o);
   if (!r.ok) throw new Error(r.error.message);
   return r.data;
 }

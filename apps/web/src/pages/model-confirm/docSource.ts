@@ -71,7 +71,7 @@ export function useDocSource(o: { areaId: string; state: string; snap: string | 
   const cur = vq.data?.items[0] ?? null;
   const editVer = !o.perf && o.user && cur?.state === 'edit' && listAfterHidden(vq.dataUpdatedAt, hiddenAt) ? cur.ver : null;
   useEffect(() => {
-    if (editVer !== null && o.user) void releaseIfServerEdit(() => fetchVersions(api, o.areaId), recoverStore(), o.user, o.areaId, editVer);
+    if (editVer !== null && o.user) void releaseIfServerEdit(() => fetchVersions(api, o.areaId, { fresh: true }),recoverStore(), o.user, o.areaId, editVer);
   }, [editVer, o.user, o.areaId, vq.dataUpdatedAt, api]);
   const view = useSnapView(o.areaId, o.snap, o.perf ? null : (vq.data ?? null), vq.dataUpdatedAt);
   const last = useRef<{ area: string; snap: string | null; src: DocSource } | null>(null);
