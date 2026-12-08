@@ -2,6 +2,7 @@
 import { HocuspocusProvider, HocuspocusProviderWebsocket } from '@hocuspocus/provider';
 import * as Y from 'yjs';
 import { parseNotice, type ServerNotice } from '@neodb/model-doc';
+import { MSG_SYNC, MSG_SYNC_REPLY, outgoingKind } from '../../src/send-gate.js';
 
 export async function waitFor(pred: () => boolean, ms = 10_000, what = '조건'): Promise<void> {
   const t0 = Date.now();
@@ -11,7 +12,7 @@ export async function waitFor(pred: () => boolean, ms = 10_000, what = '조건')
   }
 }
 
-export interface ClientOptions { url: string; name: string; cookie?: string; origin?: string; doc?: Y.Doc }
+export interface ClientOptions { url: string; name: string; cookie?: string; origin?: string; doc?: Y.Doc; holdSync?: boolean }
 
 export class TestClient {
   readonly doc: Y.Doc;
@@ -21,17 +22,41 @@ export class TestClient {
   readonly closeReasons: string[] = [];
   authFailure: string | null = null;
   synced = false;
+  /** 받은 seq 알림마다 — 그 순간의 문서 상태(encodeStateAsUpdate) · 첫 동기화(SyncStep2)를 받은 뒤였는가 */
+  readonly seqSeen: { seq: number; state: Uint8Array; synced: boolean }[] = [];
+  /** holdSync — 붙든 동기화 메시지(보내기 함수). null이면 붙들지 않음 */
+  heldSync: (() => void)[] | null = null;
+
+  /** 붙든 동기화 메시지를 순서대로 보내고 더는 붙들지 않는다 */
+  releaseSync(): void {
+    const q = this.heldSync ?? [];
+    this.heldSync = null;
+    for (const f of q) f();
+  }
 
   private constructor(o: ClientOptions) {
     this.doc = o.doc ?? new Y.Doc();
     const headers: Record<string, string> = {};
     if (o.cookie) headers.cookie = `neodb_sid=${o.cookie}`;
     if (o.origin) headers.origin = o.origin;
+    const held = (): (() => void)[] | null => this.heldSync;
     const WS = class extends WebSocket {
       constructor(url: string | URL, protocols?: string | string[]) {
         super(url, { protocols, headers } as unknown as string[]);
       }
+      // holdSync(T-P2-406s 수정 1): 동기화 메시지(Sync · SyncReply — 첫 SyncStep1 포함)를 releaseSync까지 붙든다 — 등록된 뒤 첫 동기화 전 구간을 시험하려고
+      override send(data: Parameters<WebSocket['send']>[0]): void {
+        const raw = data instanceof Uint8Array ? data : data instanceof ArrayBuffer ? new Uint8Array(data) : null;
+        const k = raw ? outgoingKind(raw) : null;
+        const q = held();
+        if (q !== null && k !== null && (k.type === MSG_SYNC || k.type === MSG_SYNC_REPLY)) {
+          q.push(() => super.send(data));
+          return;
+        }
+        super.send(data);
+      }
     };
+    if (o.holdSync) this.heldSync = [];
     this.socket = new HocuspocusProviderWebsocket({ url: o.url, WebSocketPolyfill: WS, delay: 50, minDelay: 50, maxDelay: 200, jitter: false });
     this.provider = new HocuspocusProvider({
       websocketProvider: this.socket,
@@ -40,7 +65,13 @@ export class TestClient {
       token: 'cookie', // 인증은 쿠키 — 토큰 값은 쓰지 않는다
       onSynced: () => { this.synced = true; },
       onAuthenticationFailed: ({ reason }) => { this.authFailure = reason; },
-      onStateless: ({ payload }) => { const n = parseNotice(payload); if (n) this.notices.push(n); },
+      onStateless: ({ payload }) => {
+        const n = parseNotice(payload);
+        if (!n) return;
+        this.notices.push(n);
+        // 반영 순번 알림(T-P2-406s) — 받은 순간의 문서 상태 · 첫 동기화를 받았는지를 알림마다 따로 남긴다
+        if (n.t === 'seq') this.seqSeen.push({ seq: n.seq, state: Y.encodeStateAsUpdate(this.doc), synced: this.synced });
+      },
       onClose: ({ event }) => { this.closeReasons.push(event?.reason ?? ''); this.synced = false; },
     });
     this.provider.attach();
