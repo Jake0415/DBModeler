@@ -516,6 +516,27 @@ describe('반영', () => {
     await waitFor(() => expect(document.activeElement?.id).toBe('xi-done-t'));
   });
 
+  it('[BH-import-excel-073] 관계 없는 FK 후보가 있으면 완료 상자에 ‘관계 없는 FK 후보 컬럼 N개 — …’(경고 줄 앞) · 없으면 그 줄 없음', async () => {
+    const plan = planOf({ summary: { warns: 1 } });
+    plan.draft.tables[0]!.columns[1]!.fkCand = { table: 'CUST_M', column: null };
+    const { imp } = setup('tmod', { prep: (f) => (f.plan = plan) });
+    await toPreview();
+    next();
+    await waitFor(() => expect(stepNow()).toContain('완료'));
+    expect(imp.batch).toBeTruthy();
+    const lis = [...document.querySelectorAll('#xi-done .xi-ul li')].map((li) => li.textContent);
+    expect(lis.slice(1)).toEqual(['관계 없는 FK 후보 컬럼 1개 — 모델 검증에서 다시 보고 ERD에서 관계를 맺으세요', '경고 1건 — 가져온 뒤 모델 검증에서 다시 봅니다']);
+    expect(document.querySelector('#xi-done .xi-ul li.u-warning')!.textContent).toContain('관계 없는 FK 후보 컬럼 1개');
+  });
+
+  it('[BH-import-excel-073] FK 후보가 없으면 FK 후보 줄이 없다', async () => {
+    setup();
+    await toPreview();
+    next();
+    await waitFor(() => expect(stepNow()).toContain('완료'));
+    expect($('#xi-done')!.textContent).not.toContain('FK 후보');
+  });
+
   it('[BH-import-excel-070][TP2303-06] 409 IMPORT_PLAN_CHANGED(기존 영역) → 서버가 저장한 새 계획 · rev를 다시 받아 추가 계획 탭 + 토스트 · 다시 누르면 새 rev · 새 planSeq로 반영', async () => {
     const plan = planOf({ target: 'existing_area', areaId: 'e_hr', tables: [ptable({ phys: 'EMP_M' }), ptable({ phys: 'DEPT_M' })] });
     const changed = planOf({ target: 'existing_area', areaId: 'e_hr', tables: [ptable({ phys: 'EMP_M', action: 'skip', matches: [{ areaId: 'e_hr', entityId: 'e1', samePhys: true, source: 'working', ver: 1 }] }), ptable({ phys: 'DEPT_M' })], summary: { skipped: 1, ok: 1 } });

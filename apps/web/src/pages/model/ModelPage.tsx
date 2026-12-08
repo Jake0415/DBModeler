@@ -62,6 +62,8 @@ import { checkpointPort } from './history/checkpointPort';
 import { delGroups } from './trash/groups';
 import { fmtAt } from './recover/RecoverBand';
 import type { ModelImportHistoryEntry } from '@neodb/api-client';
+import { checkCounts } from '../model-confirm/modelCheckPort';
+import { ModelFlowBand } from './ModelFlowBand';
 import '@xyflow/react/dist/base.css';
 import '../../styles/model.css';
 
@@ -1051,7 +1053,28 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
   // 603 확정 신청 부품(T-P2-603w — 꽂는 자리 계약 model-confirm/types.ts)
   const onConfirmPanel = useCallback((n: string | null) => n && setPanel((p) => ({ ...p, open: true })), []);
   const confirm = useConfirmCtl(confirmHostOf({ area, system, state, entities: items.entities, items, search: loc.search, demo: perf, onFocus: (eid, aid) => (select(eid), aid && setSelAttr(aid)), onOpenPanel: onConfirmPanel }));
-  const ctx: ModelCtx = { me, area, system, doc, session, state, items, access, layout, viewId, tool, selected, selAttr, layoutBusy, canUndo: um.undoStack.length > 0, canRedo: um.redoStack.length > 0, actions, g: G.g, confirm };
+  // BH-model-474: 다른 화면에서 model?area&check=1로 오면 모델 검증 패널을 연다 — 주소는 그대로(목업 1491줄), 같은 이동(location.key)마다 한 번
+  const checkQ = new URLSearchParams(loc.search).get('check') === '1';
+  const checkSeen = useRef<string | null>(null);
+  const openConfirm = confirm.open;
+  useEffect(() => {
+    if (!checkQ) {
+      checkSeen.current = null;
+      return;
+    }
+    if (checkSeen.current === loc.key) return;
+    checkSeen.current = loc.key;
+    openConfirm('check');
+  }, [checkQ, loc.key, openConfirm]);
+  // ‘처음 표준화’ 진행 띠(BH-model-472 · 492) — 권한 · 숫자
+  const bandActor = meToActor(me);
+  const bandCtx = { ...rulesCtxFor(bandActor, today), systemOfArea: (x: string) => (x === area.id ? system.code : null) };
+  const bandTarget = { system: system.code, area: area.id };
+  const bandNoRole = !canUser(bandCtx, bandActor, 'model.edit', bandTarget);
+  const own = items.entities.filter((e) => !e.ref);
+  const ck = confirm.items ? checkCounts(confirm.items) : { block: 0, warn: 0 };
+  const verState = confirm.cur && confirm.cur.ver === area.version.ver ? confirm.cur.state : area.version.state;
+  const ctx: ModelCtx ={ me, area, system, doc, session, state, items, access, layout, viewId, tool, selected, selAttr, layoutBusy, canUndo: um.undoStack.length > 0, canRedo: um.redoStack.length > 0, actions, g: G.g, confirm };
   const regBanners = bannerItems.map((b) => ({ id: b.id, el: b.render(ctx) })).filter((b) => b.el);
   // 목업 순서: 조회 전용 · 연결 끊김 다음에 복구 띠 · 가져오기 띠
   const offAt = regBanners.findIndex((b) => b.id === 'off');
@@ -1071,6 +1094,18 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
           {selEnt ? `선택: ${selEnt.name}` : '선택 없음'}
         </span>
       </div>
+      <ModelFlowBand
+        area={area}
+        state={verState}
+        snap={snapRO !== null}
+        ents={own.length}
+        attrs={own.reduce((k, e) => k + e.attrs.length, 0)}
+        block={ck.block}
+        warn={ck.warn}
+        noRole={bandNoRole}
+        noSubmit={bandNoRole || !canUser(bandCtx, bandActor, 'model.submit', bandTarget)}
+        onCheck={() => openConfirm('check')}
+      />
       <div className="page-body">
         <div id="cv" ref={cvRef} tabIndex={G.g.grid ? -1 : 0} className={`tool-${tool}${state.conn === 'offline' ? ' offline' : ''}${G.dropping ? ' dropping' : ''}`} onKeyDown={onKey} aria-label="모델 캔버스" {...G.cvDrop}>
           <div className="cv-toolbar" role="toolbar" aria-label="캔버스 도구">

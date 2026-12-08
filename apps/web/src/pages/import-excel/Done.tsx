@@ -74,7 +74,7 @@ function useUndo(id: string, onDone: (r: ModelImportUndoResult) => void) {
 }
 
 /** 완료 화면 */
-export function DoneCard(props: { batchId: string; areaName: string; isNew: boolean; result: ModelImportCommitResult; skipped: string[]; excluded: string[]; warns: number; canRole: boolean; onItemsUndone: () => void }) {
+export function DoneCard(props: { batchId: string; areaName: string; isNew: boolean; result: ModelImportCommitResult; skipped: string[]; excluded: string[]; warns: number; fkCand?: number; canRole: boolean; onItemsUndone: () => void }) {
   const { result: res } = props;
   const qc = useQueryClient();
   const [gone, setGone] = useState(false);
@@ -100,6 +100,7 @@ export function DoneCard(props: { batchId: string; areaName: string; isNew: bool
         </h2>
         <ul className="caption u-m-0 u-lh-22 xi-ul">
           <li>{line.join(' · ')}</li>
+          {props.fkCand ? <li className="u-warning">관계 없는 FK 후보 컬럼 {props.fkCand}개 — 모델 검증에서 다시 보고 ERD에서 관계를 맺으세요</li> : null}
           {props.warns ? <li>경고 {props.warns}건 — 가져온 뒤 모델 검증에서 다시 봅니다</li> : null}
         </ul>
         {gone ? null : (

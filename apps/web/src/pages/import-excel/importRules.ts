@@ -252,3 +252,19 @@ export function stamp(iso: string): string {
   const p = (n: number) => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
+
+/**
+ * 관계 없는 FK 후보 컬럼 수(BH-import-excel-073 — 목업 import-excel build cand 602줄): 가져온 테이블(추가 · 되살림)의 참조 열(초안 fkCand) 중
+ * 만들 관계(계획 relations — status new · take)가 덮지 않은 것. 물리명은 대소문자를 가리지 않는다(계획 lowName과 같음).
+ */
+export function fkCandLeft(p: ModelImportPlan): number {
+  const low = (s: string) => s.toLowerCase();
+  const taken = new Set(p.plan.tables.filter((t) => t.action === 'add' || t.action === 'revive').map((t) => low(t.phys)));
+  const covered = new Set(p.plan.relations.filter((r) => r.status === 'new' && r.take).flatMap((r) => r.columns.map((c) => `${low(r.child)}|${low(c.col)}`)));
+  let n = 0;
+  for (const t of p.draft.tables) {
+    if (!taken.has(low(t.phys))) continue;
+    for (const c of t.columns) if (c.fkCand && (c.fkCand.table || c.fkCand.column) && !covered.has(`${low(t.phys)}|${low(c.phys)}`)) n++;
+  }
+  return n;
+}

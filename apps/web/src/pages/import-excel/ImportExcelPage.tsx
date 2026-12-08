@@ -24,7 +24,7 @@ import { useArea } from '../ddl/AreaHead';
 import { CatalogFail, NEED_SCOPE, SCOPE_WHAT } from '../system/CatalogFail';
 import { CatalogError, useAreas, useSystem, useSystems } from '../system/useCatalog';
 import { DoneCard, History } from './Done';
-import { POLL_MS, STEPS, T, areaReason, countsOf, createAccess, defaultAreaName, editAccess, failedText, fileProblem, footOf, isStop, navOf, uploadFailText, type Step } from './importRules';
+import { POLL_MS, STEPS, T, areaReason, countsOf, createAccess, defaultAreaName, editAccess, failedText, fileProblem, fkCandLeft, footOf, isStop, navOf, uploadFailText, type Step } from './importRules';
 import { Preview, StateBadges, optimistic, type Pre, type Tab } from './Preview';
 import { uploadModelImport } from './uploadPort';
 import { useImportFail, type Failed } from './useImportFail';
@@ -40,6 +40,8 @@ interface Done {
   skipped: string[];
   excluded: string[];
   warns: number;
+  /** 관계 없는 FK 후보 컬럼 수(BH-import-excel-073) */
+  fkCand: number;
 }
 
 /**
@@ -469,6 +471,7 @@ function ImportFlow({ system }: { system: System }) {
           skipped: ts.filter((t) => t.action === 'skip').map((t) => t.phys),
           excluded: ts.filter((t) => t.action === 'exclude').map((t) => t.phys),
           warns: pre.plan.plan.summary.warns,
+          fkCand: fkCandLeft(pre.plan),
         });
         void qc.invalidateQueries({ queryKey: ['catalog'] });
         go(4, '#xi-done-t');
@@ -813,6 +816,7 @@ function ImportFlow({ system }: { system: System }) {
                   skipped={done.skipped}
                   excluded={done.excluded}
                   warns={done.warns}
+                  fkCand={done.fkCand}
                   canRole={canEdit}
                   onItemsUndone={() => {
                     toast(T.undoDone, 'info');
