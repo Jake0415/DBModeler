@@ -3,7 +3,7 @@
 import type { Pool } from 'pg';
 import { sql } from 'drizzle-orm';
 import { appendYdocUpdates, insertAudit, latestCheckpoint, schema, updatesAfter, type Db, type DbTx, type YdocCheckpoint, type YdocUpdate } from '@neodb/db';
-import { MODEL_VERSION_STATE_CHANNEL, encodeModelVersionStateNotice, type ModelCheckpointKind } from '@neodb/domain';
+import { MODEL_VERSION_STATE_CHANNEL, encodeModelVersionStateNotice, type CheckpointStats, type ModelCheckpointKind } from '@neodb/domain';
 import type { DocTarget } from './access.js';
 
 /** 버전 행 + 고정 칸(0009) */
@@ -16,7 +16,8 @@ export interface ExpiredFreeze { areaId: string; ver: number; key: string; seq: 
 
 /** 한 갱신 행 — keys = 그 갱신이 바꾼 항목의 안정 id(item_changes) */
 export interface UpdateRow { seq: number; userId: string | null; batchId: string | null; update: Uint8Array; keys: readonly string[] }
-export interface CheckpointRow { seq: number; kind: ModelCheckpointKind; label: string | null; by: string | null; state: Uint8Array; schemaVer: number }
+/** stats(0015 · T-P2-406kc) = 그 상태의 엔터티 · 속성 · 관계 수(model-doc checkpointStats — 목록에 보이는 시점만 채우고 periodic은 null) */
+export interface CheckpointRow { seq: number; kind: ModelCheckpointKind; label: string | null; by: string | null; state: Uint8Array; schemaVer: number; stats?: CheckpointStats | null }
 
 /** 문장 취소(57014 query_canceled — statement_timeout · lock 기다림 취소). drizzle이 감싼 cause도 본다 */
 export function statementCanceled(err: unknown): boolean {
@@ -159,7 +160,7 @@ export class Store {
   }
 
   private cpValues(areaId: string, ver: number, cp: CheckpointRow) {
-    return { areaId, ver, seq: cp.seq, kind: cp.kind, label: cp.label, by: cp.by, state: Buffer.from(cp.state), schemaVer: cp.schemaVer };
+    return { areaId, ver, seq: cp.seq, kind: cp.kind, label: cp.label, by: cp.by, state: Buffer.from(cp.state), schemaVer: cp.schemaVer, stats: cp.stats ?? null };
   }
 
   /** 순번 구간의 갱신(오름차순) — 커밋 결과가 불명확할 때 다시 읽어 확인한다 */

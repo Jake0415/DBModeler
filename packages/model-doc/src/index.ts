@@ -11,3 +11,4 @@ export * from './protocol.js';
 export * from './import-build.js';
 export * from './batch-protocol.js';
 export * from './std-marks.js';
+export * from './checkpoint-restore.js';

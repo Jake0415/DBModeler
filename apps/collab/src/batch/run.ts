@@ -7,9 +7,11 @@
 import { randomUUID } from 'node:crypto';
 import * as Y from 'yjs';
 import {
-  BATCH_HTTP, docName, itemKeysOfTransaction, newIssuesSince, parseBatchRequest, structureBaseline,
-  type BatchErrorCode, type BatchFailure, type BatchKind, type BatchReply,
+  BATCH_HTTP, checkpointStats, docName, itemKeysOfTransaction, newIssuesSince, parseBatchRequest, structureBaseline,
+  type BatchErrorCode, type BatchFailure, type BatchKind, type BatchReply, type BatchRequest,
 } from '@neodb/model-doc';
+import { sql } from 'drizzle-orm';
+import type { Db, DbTx } from '@neodb/db';
 import type { CollabConfig } from '../config.js';
 import { hasPending, incomplete } from '../complete.js';
 import type { Ctx, DocCtl } from '../doc-ctl.js';
@@ -61,6 +63,60 @@ async function gateOpened(deps: BatchDeps, name: string, deadline: number): Prom
   }
 }
 
+/**
+ * 계획 전 재응답 조회(TP2406kc-06) — 조회 전체가 묶음의 남은 기한 · 종료 신호 안에서 끝나거나 BatchError('unavailable')(503)다(403b §4 · R1-02).
+ *  - DB 쪽: 처리기의 문장마다 그 직전에 statement_timeout · lock_timeout = 남은 시간을 다시 건다 — 문장 합계도 기한을 넘지 못한다.
+ *    다음 문장 전 · 조회가 끝난 뒤에도 기한 · 종료 신호를 다시 보고, 넘었으면 트랜잭션 안에서 던져 되돌린다.
+ *  - 응답 쪽: 조회 전체(연결 얻기 포함)를 기한 타이머 · 종료 신호와 경합시킨다 — 먼저 오면 늦게 끝나는 조회를 기다리지 않고 503.
+ *    남은 조회는 걸린 문장 기한(≤ 남은 시간) 안에 끝나 되돌려지고 연결을 놓는다. 커밋 뒤 결과를 돌려주기 전에 한 번 더 본다(늦은 200 금지).
+ */
+export async function replayWithin(db: Db, h: BatchKindHandler, req: BatchRequest, deadline: number, now: () => number, signal?: AbortSignal): Promise<BatchReply | null> {
+  const left = (): number => {
+    if (signal?.aborted) throw new BatchError('unavailable', {}, 'collab 종료 중 — 묶음 취소');
+    const ms = deadline - now();
+    if (ms <= 0) throw new BatchError('unavailable', {}, '묶음 기한을 넘김');
+    return Math.max(1, Math.floor(Math.min(ms, 2_147_483_647)));
+  };
+  left();
+  let stop = (): void => undefined;
+  const cut = new Promise<never>((_resolve, reject) => {
+    const expire = (): void => reject(new BatchError('unavailable', {}, '묶음 기한을 넘김'));
+    const cancel = (): void => reject(new BatchError('unavailable', {}, 'collab 종료 중 — 묶음 취소'));
+    const timer = setTimeout(expire, left());
+    signal?.addEventListener('abort', cancel, { once: true });
+    stop = () => { clearTimeout(timer); signal?.removeEventListener('abort', cancel); };
+  });
+  const run = db.transaction(async (tx) => {
+    const limit = async (): Promise<void> => {
+      const ms = left();
+      await tx.execute(sql.raw(`set local statement_timeout = ${ms}; set local lock_timeout = ${ms}`));
+      // SET LOCAL 응답을 기다리는 사이 넘었거나 취소됐으면(이미 503으로 답했을 수 있다) 다음 문장을 내지 않고 되돌린다(R3-01)
+      left();
+    };
+    await limit();
+    const execute = (async (q: Parameters<DbTx['execute']>[0]) => { await limit(); return tx.execute(q); }) as DbTx['execute'];
+    const guarded = new Proxy(tx, {
+      get(t, p) {
+        if (p === 'execute') return execute;
+        const v: unknown = Reflect.get(t, p, t);
+        return typeof v === 'function' ? (v as (...a: unknown[]) => unknown).bind(t) : v;
+      },
+    });
+    const r = await h.replay(guarded, req);
+    left();
+    return r;
+  });
+  // 기한 · 종료로 먼저 답한 뒤 늦게 끝나는 조회의 거부(되돌림)는 여기서 삼킨다
+  run.catch(() => undefined);
+  try {
+    const r = await Promise.race([run, cut]);
+    left();
+    return r;
+  } finally {
+    stop();
+  }
+}
+
 const fail = (code: BatchErrorCode, extra: Omit<BatchFailure, 'code'> = {}): RpcReply => ({ status: BATCH_HTTP[code], body: { code, ...extra } });
 const ok = (r: BatchReply): RpcReply => ({ status: 200, body: r });
 
@@ -83,6 +139,8 @@ export async function runBatch(deps: BatchDeps, areaId: string, ver: number, bod
       return r;
     });
     const name = docName(areaId, ver);
+    // 문서 밖 자료 미리 읽기(T-P2-406kc — 예: 되돌릴 시점 상태). 재응답이면 읽지 않는다
+    const prepared = !replay && h.prepare ? await h.prepare(deps.store.db, req, { areaId, ver }) : undefined;
     if (replay) {
       // 최초 요청이 DB 커밋 뒤 아직 문서에 반영하기 전일 수 있다(§13.1 — 커밋 → 반영 → 쓰기 문 열기). 진행 중인 묶음이 쓰기 문을 놓은 뒤에만
       // 순번을 본다(TP2403b-R1-01). 기한 안에 안 열리면 그 묶음이 스스로 반영 · 무효화를 끝내므로 문서는 건드리지 않는다
@@ -109,7 +167,7 @@ export async function runBatch(deps: BatchDeps, areaId: string, ver: number, bod
         // 확정 신청 고정 중(T-P2-602c — DB 칸이면 적재 때 · 메모리 고정이면 pin이 표시) — 묶음은 받지 않는다(423 locked). 고정은 쓰기 문이 열린 뒤에만 시작하므로
         // 여기(문을 닫고 구간 · 대기열을 비운 뒤)서 고정이 아니면 이 묶음이 끝날 때까지 고정되지 않는다
         if (ctl.isFrozen) return fail('locked', { message: '확정 신청 고정 중 — 고정이 풀린 뒤 다시' });
-        return await apply(deps, ctl, h, req, areaId, ver, deadline, now, tag);
+        return await apply(deps, ctl, h, req, areaId, ver, deadline, now, tag, prepared);
       } finally {
         end();
       }
@@ -125,8 +183,11 @@ export async function runBatch(deps: BatchDeps, areaId: string, ver: number, bod
 
 async function apply(
   deps: BatchDeps, ctl: DocCtl, h: BatchKindHandler, req: NonNullable<ReturnType<typeof parseBatchRequest>>,
-  areaId: string, ver: number, deadline: number, now: () => number, tag: string,
+  areaId: string, ver: number, deadline: number, now: () => number, tag: string, prepared?: unknown,
 ): Promise<RpcReply> {
+  // TP2406kc-06: 쓰기 차례를 얻은 뒤 계획을 만들기 전에 같은 요청 키의 첫 결과를 다시 본다 — 겹친 요청이 첫 요청이 바꾼 문서로 계획을 다시 만들지 않게
+  const early = await replayWithin(deps.store.db, h, req, deadline, now, deps.signal);
+  if (early) { dropIfBehind(deps, ctl.name, early, tag); return ok(early); }
   const changeBatchId = randomUUID();
   const ctx = { areaId, ver, changeBatchId, at: new Date(now()).toISOString() };
   // ④ 작업용 사본에서 갱신 만들기 — 실제 문서는 커밋 뒤에만 바뀐다
@@ -136,12 +197,14 @@ async function apply(
     Y.applyUpdate(copy, before);
     const base = structureBaseline(copy);
     const sv = Y.encodeStateVector(copy);
+    const cpStats = checkpointStats(copy);
     const keys = new Set<string>();
     copy.on('afterTransaction', (tr: Y.Transaction) => { for (const k of itemKeysOfTransaction(tr)) keys.add(k); });
     let built;
     try {
-      built = h.build(copy, req, ctx);
+      built = h.build(copy, req, ctx, prepared);
     } catch (e) {
+      if (e instanceof BatchError) throw e;
       return fail('rejected', { message: `묶음을 만들 수 없습니다 — ${(e as Error).message}` });
     }
     if (built.review.length > 0) return fail('plan_changed', { review: built.review });
@@ -154,13 +217,13 @@ async function apply(
     const cpSeq = ctl.lastSeq, seq = cpSeq + 1;
     const applied = (): RpcReply => {
       // ⑥ 커밋 뒤에만 실제 문서에 반영(대기열에 다시 넣지 않음) · 방송 · batch 알림
-      ctl.applyBatch(update, seq, cpSeq, { t: 'batch', kind: req.kind, changeBatchId, seqTo: seq });
+      ctl.applyBatch(update, seq, cpSeq, { t: 'batch', kind: req.kind, changeBatchId, seqTo: seq, ...(built.notice?.mode ? { mode: built.notice.mode } : {}) });
       deps.log(`${tag} — 반영 순번 ${seq} · 묶음 ${changeBatchId}`);
-      return ok({ seqFrom: seq, seqTo: seq, changeBatchId, createdIds: built.createdIds, linkedRelIds: built.linkedRelIds, replayed: false });
+      return ok({ seqFrom: seq, seqTo: seq, changeBatchId, createdIds: built.createdIds, linkedRelIds: built.linkedRelIds, replayed: false, ...(built.applied !== undefined ? { applied: built.applied } : {}) });
     };
     let res;
     try {
-      res = await (deps.runTx ?? runBatchTx)({ db: deps.store.db, areaId, ver, req, handler: h, ctx, built, update, keys: [...keys], seq, cpSeq, cpState: before, deadline, now, signal: deps.signal });
+      res = await (deps.runTx ?? runBatchTx)({ db: deps.store.db, areaId, ver, req, handler: h, ctx, built, update, keys: [...keys], seq, cpSeq, cpState: before, cpStats, deadline, now, signal: deps.signal });
     } catch (e) {
       if (e instanceof CommitUnknownError) {
         // 커밋 결과 불명 — 쓰기 문을 닫은 채(end 전) 저장 행을 확인한다. 커밋됐으면 문서에 반영하고 성공, 확인할 수 없거나 없으면 문서를 무효화(DB에서 다시 적재)하고 503
