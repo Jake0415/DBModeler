@@ -599,9 +599,11 @@ describe('작업본 기록(실제 포트 — 406kb API 어댑터 · T-P2-406r2)'
     expect($<HTMLInputElement>('tr[data-key="E:e-prod"] input')!.checked).toBe(false);
   });
 
-  it('[TP2406r2-R1-02][BH-model-522] baseSeq는 비교를 만들 때 정해 그 비교에 묶는다 — toSeq 42 · 비교 때 ACK 40 → 확인 중 ACK 42 도착 → 요청 baseSeq 40', async () => {
+  /** WorkPanel 단독 — 시점 c1(toSeq 42) · e-prod 지움 */
+  function panelOf(o: { why?: string | null } = {}) {
     const cpDoc = sampleSnapshot();
     const reqs: RestoreReq[] = [];
+    const toastsSeen: string[] = [];
     const port: CheckpointPort = {
       list: async () => [{ id: 'c1', kind: 'daily_first', kindLabel: '하루 첫 저장', label: '하루 첫 저장', at: null, by: null, byName: null, n: null }],
       get: async () => ({ id: 'c1', kind: 'daily_first', kindLabel: '하루 첫 저장', label: '하루 첫 저장', at: null, by: null, byName: null, n: null, doc: cpDoc, baseSeq: 42, changes: new Map() }),
@@ -609,18 +611,67 @@ describe('작업본 기록(실제 포트 — 406kb API 어댑터 · T-P2-406r2)'
     };
     const d = fromSnapshot(cpDoc);
     deleteEntity(d, 'e-prod', { by: 'tmod', grp: 'gx' });
-    const props = (ackSeq: number) => ({
-      tab: 'cps' as const, setTab: () => {}, onClose: () => {}, doc: d, rev: 0, me: 'tmod', area: 'a1', ver: 3, ackSeq, act: true, why: null, canRun: () => true,
-      names: () => undefined, imports: [], onUndoImport: () => {}, canUndo: () => false, cps: port, reload: 0, toast: () => {},
+    const props = (appliedSeq: number | null) => ({
+      tab: 'cps' as const, setTab: () => {}, onClose: () => {}, doc: d, rev: 0, me: 'tmod', area: 'a1', ver: 3, appliedSeq, act: true, why: o.why ?? null, canRun: () => true,
+      names: () => undefined, imports: [], onUndoImport: () => {}, canUndo: () => false, cps: port, reload: 0, toast: (t: string) => void toastsSeen.push(t),
     });
+    return { reqs, props, toastsSeen };
+  }
+  const SYNCING = '동기화 중이라 되돌릴 수 없습니다';
+
+  it('[F-624][TP2406r2-R1-02][BH-model-522] baseSeq = 비교를 만들 때의 collab 반영 순번(HTTP toSeq 42 아님) — 비교 때 40 → 확인 중 42로 커져도 요청 baseSeq 40', async () => {
+    const { reqs, props } = panelOf();
     const v = render(createElement(WorkPanel, props(40)));
     await waitFor(() => expect($('[data-wcp]')).toBeTruthy());
     fireEvent.click($('[data-wcp]')!);
     await waitFor(() => expect($('#rc-t')).toBeTruthy());
-    v.rerender(createElement(WorkPanel, props(42))); // 확인하는 사이 내 저장 ACK 42
+    expect($('#rc-ok')!.getAttribute('aria-disabled')).toBeNull();
+    v.rerender(createElement(WorkPanel, props(42))); // 확인하는 사이 동료 편집 반영(seq 알림 42)
     fireEvent.click($('#rc-ok')!);
     await waitFor(() => expect(reqs).toHaveLength(1));
     expect(reqs[0]!.baseSeq).toBe(40);
+  });
+
+  it('[F-624][BH-model-523] 반영 순번 null(첫 동기화 알림 전)이면 되돌리기 흐리게 + aria-disabled + 이유 · 서버를 부르지 않음 → 알림이 오면 그때 순번으로 다시 비교해 되돌릴 수 있다', async () => {
+    const { reqs, props, toastsSeen } = panelOf();
+    const v = render(createElement(WorkPanel, props(null)));
+    await waitFor(() => expect($('[data-wcp]')).toBeTruthy());
+    fireEvent.click($('[data-wcp]')!);
+    await waitFor(() => expect($('#rc-t')).toBeTruthy());
+    const okBtn = $('#rc-ok')!;
+    expect(okBtn.className).toContain('disabled');
+    expect(okBtn.getAttribute('aria-disabled')).toBe('true');
+    expect($('#rc-why')!.textContent).toBe(SYNCING);
+    expect($('#cp-all')!.getAttribute('aria-disabled')).toBe('true');
+    fireEvent.click(okBtn);
+    fireEvent.click($('#cp-all')!);
+    expect(toastsSeen).toContain(SYNCING);
+    expect(screen.queryByRole('button', { name: '계속' })).toBeNull();
+    expect(reqs).toHaveLength(0);
+    v.rerender(createElement(WorkPanel, props(45))); // 첫 seq 알림
+    await waitFor(() => expect($('#rc-ok')!.getAttribute('aria-disabled')).toBeNull());
+    expect($('#rc-why')?.textContent ?? '').not.toBe(SYNCING);
+    fireEvent.click($('#rc-ok')!);
+    await waitFor(() => expect(reqs).toHaveLength(1));
+    expect(reqs[0]!.baseSeq).toBe(45);
+  });
+
+  it('[F-624][BH-model-523] 흐리게 이유가 둘이면 결재 중 · 확정본 이유가 먼저', async () => {
+    const why = '결재 중에는 되돌릴 수 없습니다 — 신청을 회수한 뒤 하세요';
+    const { props } = panelOf({ why });
+    render(createElement(WorkPanel, props(null)));
+    await waitFor(() => expect($('[data-wcp]')).toBeTruthy());
+    fireEvent.click($('[data-wcp]')!);
+    await waitFor(() => expect($('#rc-t')).toBeTruthy());
+    expect($('#rc-why')!.textContent).toBe(why);
+  });
+
+  it('[F-624] 화면 — 세션 반영 순번이 없으면(memoryPort appliedSeq null) 시점 비교의 되돌리기가 흐리게 + 동기화 이유', async () => {
+    const { A } = await openCmp({ modelCheckpointRestore: restored }, { port: { appliedSeq: null } });
+    expect($('#rc-ok')!.getAttribute('aria-disabled')).toBe('true');
+    expect($('#rc-why')!.textContent).toBe(SYNCING);
+    fireEvent.click($('#rc-ok')!);
+    expect(A.calls.some((c) => c.id === 'modelCheckpointRestore')).toBe(false);
   });
 
   it('[BH-model-522] 전체 되돌리기 두 번 확인 → mode all · 403이면 목업 권한 문구 토스트', async () => {

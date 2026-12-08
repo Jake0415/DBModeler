@@ -7,7 +7,8 @@ import * as Y from 'yjs';
 import type { ApiClient, ApiResult } from '@neodb/api-client';
 import { deleteEntity, fromSnapshot, liveItems } from '@neodb/model-doc';
 import { apiCheckpointPort, CP_MSG, readErrorText, restoreErrorOf } from '../src/pages/model/history/apiCheckpointPort';
-import { carryPick, CheckpointError, GONE_USER, historyCompare, NOTHING_RESTORED, restoreBaseSeq, type Checkpoint } from '../src/pages/model/history/checkpointPort';
+import { carryPick, CheckpointError, GONE_USER, historyCompare, NOTHING_RESTORED, type Checkpoint } from '../src/pages/model/history/checkpointPort';
+import * as checkpointPortModule from '../src/pages/model/history/checkpointPort';
 import { sampleSnapshot } from './modelFixtures';
 
 type Call = { id: string; args: Record<string, unknown> };
@@ -169,13 +170,11 @@ describe('실제 작업본 기록 포트 — 되돌리기', () => {
     expect(keys[3]).not.toBe(keys[2]);
   });
 
-  it('[TP2406r2-02][BH-model-521] baseSeq = min(HTTP toSeq, 이 세션 ACK 순번) — 동료 엔터티 순번을 HTTP가 먼저 읽고 Y.Doc은 아직 못 받았으면 toSeq가 아니라 min 값이 나가 서버가 막는다(D-065)', async () => {
-    expect(restoreBaseSeq(42, 40)).toBe(40); // 동료 편집(41 · 42)은 아직 Y.Doc에 없을 수 있다
-    expect(restoreBaseSeq(42, undefined)).toBe(0); // 이 세션에서 쓴 적 없음
-    expect(restoreBaseSeq(30, 40)).toBe(30);
+  it('[F-624][TP2406r2-02][BH-model-521] min(toSeq, ACK) 분기(restoreBaseSeq)는 없다 — 포트는 받은 baseSeq(collab 반영 순번)를 그대로 보내고 409 저장본 바뀜은 다시 비교로', async () => {
+    expect('restoreBaseSeq' in checkpointPortModule).toBe(false);
     const { api, calls } = fakeApi({ modelCheckpointRestore: fail(409, 'RESTORE_PLAN_CHANGED') });
-    const cp = cpOf({ baseSeq: 42 }); // /changes toSeq = 42(동료 엔터티 포함)
-    const r = await apiCheckpointPort(api).restore({ area: 'a1', ver: 3, cp, baseSeq: restoreBaseSeq(cp.baseSeq, 40), keys: 'all', doc: fromSnapshot(sampleSnapshot()), by: 'u1' });
+    const cp = cpOf({ baseSeq: 42 }); // /changes toSeq = 42 — baseSeq로 쓰지 않는다
+    const r = await apiCheckpointPort(api).restore({ area: 'a1', ver: 3, cp, baseSeq: 40, keys: 'all', doc: fromSnapshot(sampleSnapshot()), by: 'u1' });
     expect((calls[0]!.args.body as { baseSeq: number }).baseSeq).toBe(40);
     expect(r).toMatchObject({ ok: false, again: true, plan: true });
   });
