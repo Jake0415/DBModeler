@@ -9,7 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import * as Y from 'yjs';
 import { COLLAB_RPC_PREFIX } from '@neodb/domain';
 import {
-  addEntity, addRelation, batchPath, batchRequestKey, canonicalize, createDoc, docName, entitiesMap, liveItems, relationsMap, SCHEMA_VER, type BatchRequest,
+  addEntity, addRelation, batchPath, batchRequestKey, canonicalize, createDoc, deleteEntity, docName, entitiesMap, liveItems, relationsMap, SCHEMA_VER, type BatchRequest,
 } from '@neodb/model-doc';
 import { startCollab, type CollabServer } from '../../src/server.js';
 import type { BatchKindHandler } from '../../src/batch/types.js';
@@ -367,6 +367,32 @@ describe('통합: 서버 묶음 적용 끝점(T-P2-403b)', () => {
     expect(relationsMap(c.doc).size).toBe(1);
     expect(await w.sql(`select undone_by from model.change_batches where id = $1`, [cb2])).toEqual([{ undone_by: u2.body!.changeBatchId }]);
     expect(await w.sql(`select status, rev from intake.batches where id = $1`, [b2.id])).toEqual([{ status: 'undone', rev: '3' }]);
+  });
+
+  it('[TP2707f-R1-01][ARCH-13.1] 동료 편집 보호 — 부모만 되살릴 때 함께 돌아올 자식 FK 속성만 기준 순번 뒤 고쳤으면 409 plan_changed(review = 그 속성)', async () => {
+    const areaId = await existingArea('FK 속성 보호');
+    const c = await open('mod2', areaId);
+    c.doc.transact(() => {
+      addEntity(c.doc, { id: `px-${areaId}`, name: '부모', phys: 'PX_M', attrs: [{ id: `px-id-${areaId}`, name: '아이디', phys: 'ID', pk: true, nn: true }] });
+      addEntity(c.doc, { id: `cx-${areaId}`, name: '자식', phys: 'CX_M', attrs: [{ id: `cx-no-${areaId}`, name: '번호', phys: 'NO', pk: true }, { id: `cx-pid-${areaId}`, name: '부모아이디', phys: 'P_ID' }] });
+      addRelation(c.doc, { id: `rx-${areaId}`, from: `px-${areaId}`, to: `cx-${areaId}`, kind: 'nonid', fk: [{ child: `cx-pid-${areaId}`, parent: `px-id-${areaId}` }] });
+    });
+    await waitFor(() => c.lastAckSeq === 1, 10_000, '모델 저장');
+    // 부모를 지우며 자식 FK 속성도 함께 지움(같은 grp)
+    deleteEntity(c.doc, `px-${areaId}`, { by: 'mod2', grp: 'g-px', childFk: 'delete' });
+    await waitFor(() => c.lastAckSeq === 2, 10_000, '부모 삭제 저장');
+    // 미리 보기(기준 순번 2) 뒤 동료가 지운 자식 FK 속성 하나만 고친다
+    ((entitiesMap(c.doc).get(`cx-${areaId}`)!.get('attrs') as Y.Map<Y.Map<unknown>>).get(`cx-pid-${areaId}`)!).set('name', '동료 고침');
+    await waitFor(() => c.lastAckSeq === 3, 10_000, 'FK 속성 고침 저장');
+    const b = await importBatch(areaId, ['PX_M'], { target: false, revive: { PX_M: `px-${areaId}` } });
+    const r = await post(areaId, await importReq(areaId, b, { baseSeq: 2 }));
+    expect(r).toMatchObject({ status: 409, body: { code: 'plan_changed', review: [{ id: `cx-pid-${areaId}`, kind: 'attr', why: 'changed' }] } });
+    expect(await count('model.change_batches', 'area_id = $1', [areaId])).toBe(0);
+    // 같은 계획을 최신 기준 순번으로 다시 보내면 적용되고 관계 · FK 속성이 같은 id로 돌아온다
+    const ok = await post(areaId, await importReq(areaId, b, { baseSeq: 3 }));
+    expect(ok.status, JSON.stringify(ok.body)).toBe(200);
+    await waitFor(() => liveItems(c.doc).relations.some((x) => x.id === `rx-${areaId}`), 10_000, '되살리기 반영');
+    expect(liveItems(c.doc).entities.find((e) => e.id === `cx-${areaId}`)!.attrs.map((a) => a.id)).toContain(`cx-pid-${areaId}`);
   });
 
   it('[TP2707f-02][ARCH-13.1] 동료 편집 보호 — 기준 순번 뒤 되살릴 지운 관계만 고쳤으면 다시 가져오기는 409 plan_changed(review = 그 관계)', async () => {

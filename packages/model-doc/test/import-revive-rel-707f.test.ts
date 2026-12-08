@@ -2,7 +2,7 @@
 // 기대(26 §8-2 원칙 4 · 목업 import-excel W-3 · WR-06): 같은 부모 · 자식 · FK 짝의 지운 관계는 del 표시를 풀어 같은 id로 되살린다. 파일에 새로 생긴 관계만 새 id.
 import { describe, expect, it } from 'vitest';
 import * as Y from 'yjs';
-import { addEntity, addRelation, buildImport, checkStructure, createDoc, deleteEntity, liveItems, relationsMap, type ImportInput } from '../src/index.js';
+import { addEntity, addRelation, buildImport, checkStructure, createDoc, deleteEntity, liveItems, relationsMap, reviveEntity, type ImportInput } from '../src/index.js';
 
 const META = { systemCode: 'ERP', area: '11111111-1111-4111-8111-111111111111', ver: 1 };
 const seqIds = (pre: string) => { let n = 0; return () => `${pre}-${String(++n).padStart(3, '0')}`; };
@@ -178,20 +178,47 @@ describe('다시 가져오기 되살리기 — 관계 id 유지(F-501 · S-20)',
     expect(checkStructure(doc)).toEqual([]);
   });
 
-  it('[TP2707f-01] 함께 지운 관계라도 다른 끝이 지운 상태이거나 다른 삭제 묶음이면 지운 채 남는다', () => {
+  /** 음성 사례 공용(TP2707f-R1-02) — 첫 가져오기 뒤 setup으로 상태를 만들고 T3만 되살린다 */
+  const negative = (setup: (doc: Y.Doc, ids: { t3: string; t4: string; t4T3cd: string }) => void) => {
     const doc = area();
     firstImport(doc);
     const live1 = liveItems(doc);
     const t3 = live1.entities.find((e) => e.phys === 'T3')!, t4 = live1.entities.find((e) => e.phys === 'T4')!;
     const rT3 = live1.relations.find((r) => r.from === t3.id)!;
-    deleteEntity(doc, t4.id, { by: 'u', grp: 'g-child' }); // 관계는 g-child로 지움
-    deleteEntity(doc, t3.id, { by: 'u', grp: 'g-parent' });
+    setup(doc, { t3: t3.id, t4: t4.id, t4T3cd: t4.attrs.find((a) => a.phys === 'T3_CD')!.id });
     const r = buildImport(doc, {
       batchId: 'b3', draft: { tables: [T3] },
       plan: { tables: [{ phys: 'T3', action: 'revive', revive: { source: 'deleted', entityId: t3.id } }], relations: [] },
       otherEntities: {}, reviveEntities: {}, newId: seqIds('b3'),
     });
-    expect(liveItems(doc).relations).toEqual([]);
+    return { doc, r, rT3 };
+  };
+
+  it('[TP2707f-R1-02] 같은 삭제 묶음이라도 다른 끝(자식)이 지운 상태면 관계는 지운 채 남는다', () => {
+    const { doc, r, rT3 } = negative((d, x) => { deleteEntity(d, x.t4, { by: 'u', grp: 'g' }); deleteEntity(d, x.t3, { by: 'u', grp: 'g' }); });
+    expect(liveItems(doc).relations.map((x) => x.id)).not.toContain(rT3.id);
+    expect(r.createdIds).not.toContain(rT3.id);
+  });
+
+  it('[TP2707f-R1-02] 양 끝이 살아 있어도 다른 삭제 묶음(grp)으로 지운 관계는 지운 채 남는다', () => {
+    const { doc, r, rT3 } = negative((d, x) => {
+      deleteEntity(d, x.t4, { by: 'u', grp: 'g-child' }); // 관계는 g-child로 지움
+      reviveEntity(d, x.t4); // 자식만 되살림(관계는 지운 채)
+      deleteEntity(d, x.t3, { by: 'u', grp: 'g-parent' });
+    });
+    expect(liveItems(doc).entities.some((e) => e.phys === 'T4')).toBe(true);
+    expect(liveItems(doc).relations.map((x) => x.id)).not.toContain(rT3.id);
+    expect(r.createdIds).not.toContain(rT3.id);
+  });
+
+  it('[TP2707f-R1-02] 같은 묶음 · 양 끝 살아 있음이라도 자식 FK 속성을 다른 살아 있는 관계가 이미 쓰면(선점) 지운 채 남는다', () => {
+    const { doc, r, rT3 } = negative((d, x) => {
+      deleteEntity(d, x.t3, { by: 'u', grp: 'g' });
+      addRelation(d, { id: 'r-pre', from: 'e-t1', to: x.t4, kind: 'nonid', fk: [{ child: x.t4T3cd, parent: 'a-t1-cd' }] });
+    });
+    const ids = liveItems(doc).relations.map((x) => x.id);
+    expect(ids).toContain('r-pre');
+    expect(ids).not.toContain(rT3.id);
     expect(r.createdIds).not.toContain(rT3.id);
   });
 
