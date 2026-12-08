@@ -30,12 +30,12 @@ import { docsOfSnapshots } from '../model-versions/model-versions.sql.js';
 import { snapshotDocAccess } from '../model-versions/visible-doc.js';
 import { alignTerms, basisNow, checkWaitDocs, ctxOf, domainIdsByName, judgeInput, loadAlignDict, loadWorkModel, systemDbms, versionRow, type VersionRow } from './context.js';
 import {
-  ALIGN_AUDIT_ACT, DOM_BY_LAST_NAMES, JUDGE_WAKE_CHANNEL, alignFailureError, alignFingerprint, alignRequestKey, applyChanges, estimateDomain, basisChangedError, bulkRequest, headOf, listRowOf, mergeReview, modelChangesOf,
+  ALIGN_AUDIT_ACT, DOM_BY_LAST_NAMES, JUDGE_WAKE_CHANNEL, alignFailureError, alignInputPicks, alignFingerprint, alignRequestKey, applyChanges, estimateDomain, basisChangedError, bulkRequest, headOf, listRowOf, mergeReview, modelChangesOf,
   proposalOf, summaryOf, wakePayload, type HeadRow, type ProjRow,
 } from './std-align-calc.js';
 import { areaIdOf, encodeCursor, parseApply, parseJudgeNames, parseListQuery, parsePreview, parseRebuild, parseVer } from './std-align-input.js';
 
-const JH = schema.judgeHeads, CB = schema.changeBatches, AE = schema.auditEvents, AREA = schema.areas;
+const JH = schema.judgeHeads, CB = schema.changeBatches, AE = schema.auditEvents, AREA = schema.areas, IB = schema.intakeBatches;
 const RR = { isolationLevel: 'repeatable read' } as const;
 const rowsOf = <T>(r: { rows: unknown[] }) => r.rows as T[];
 
@@ -154,9 +154,15 @@ export class StdAlignService {
     }));
   }
 
-  /** 가져오기 묶음 요약(목업 118 ~ 123줄 진입 문구) — 그 영역 · 버전의 import_excel · import_ddl 묶음이 아니면 null. 행은 거르지 않는다(D-055 ⑦) */
+  /**
+   * 가져오기 요약(목업 118 ~ 123줄 진입 문구) — id = 가져오기(model_imports = intake.batches) id(완료 화면 링크 &imp=<id> · GET /model-imports/{id}와 같은 id — T-P2-505b 버그 1).
+   * 그 가져오기를 적용한 변경 묶음(change_batch_id)으로 센다. 그 영역의 가져오기가 아니거나 · 적용 전이거나 · 묶음이 그 영역 · 버전의 import_excel · import_ddl이 아니면 null(존재 숨김).
+   * 행은 거르지 않는다(D-055 ⑦)
+   */
   private async importSummary(areaId: string, ver: number, id: string) {
-    const [cb] = await this.db.select({ id: CB.id, kind: CB.kind, at: CB.at, createdIds: CB.createdIds, areaId: CB.areaId, ver: CB.ver }).from(CB).where(eq(CB.id, id));
+    const [ib] = await this.db.select({ areaId: IB.areaId, changeBatchId: IB.changeBatchId }).from(IB).where(eq(IB.id, id));
+    if (!ib || ib.areaId !== areaId || !ib.changeBatchId) return null;
+    const [cb] = await this.db.select({ id: CB.id, kind: CB.kind, at: CB.at, createdIds: CB.createdIds, areaId: CB.areaId, ver: CB.ver }).from(CB).where(eq(CB.id, ib.changeBatchId));
     if (!cb || cb.areaId !== areaId || cb.ver !== ver || (cb.kind !== 'import_excel' && cb.kind !== 'import_ddl')) return null;
     const created = new Set(cb.createdIds ?? []);
     // 만든 id 가운데 엔터티(그 영역 · 버전 투영 엔터티 행 · 작업본) — 투영에 없는 id는 작업본 문서로 센다
@@ -166,7 +172,7 @@ export class StdAlignService {
       if (created.has(e.id)) tables++;
       for (const a of e.attrs) if (created.has(a.id)) cols++;
     }
-    return { id: cb.id, src: cb.kind === 'import_excel' ? ('excel' as const) : ('ddl' as const), tables, cols, at: cb.at.toISOString() };
+    return { id, src: cb.kind === 'import_excel' ? ('excel' as const) : ('ddl' as const), tables, cols, at: cb.at.toISOString() };
   }
 
   // ---- 미리보기 · 적용 공통(원본에서 다시 계산)
@@ -187,7 +193,7 @@ export class StdAlignService {
       const basis = await basisNow(tx, seq);
       const rows = this.judge(model, await judgeInput(tx, model), dbms);
       const checked = await checkWaitDocs(tx, model, picks);
-      const changes = alignChanges(rows, model, await loadAlignDict(tx, model, checked, area.systemCode, dbms), checked);
+      const changes = alignChanges(rows, model, await loadAlignDict(tx, model, checked, area.systemCode, dbms), alignInputPicks(checked));
       const after = applyChanges(model, changes);
       const left = judgeCounts(this.judge(after, await judgeInput(tx, after), dbms)).left;
       const review: StdAlignReviewItem[] = changes.filter((c) => c.skip === 'gone').map((c) => ({ itemId: c.itemId, kind: c.kind, why: 'gone' as const }));
@@ -220,7 +226,7 @@ export class StdAlignService {
       const { review, keep: kept } = reviewPicks(model, picks);
       const keep = await checkWaitDocs(tx, model, kept);
       const rows = this.judge(model, await judgeInput(tx, model), dbms);
-      const mc = modelChangesOf(alignChanges(rows, model, await loadAlignDict(tx, model, keep, area.systemCode, dbms), keep));
+      const mc = modelChangesOf(alignChanges(rows, model, await loadAlignDict(tx, model, keep, area.systemCode, dbms), alignInputPicks(keep)));
       if (!mc.length) return { kind: 'done', result: { changeBatchId: null, seqFrom: null, seqTo: null, applied: 0, review, counts: judgeCounts(rows) } };
       const wasBy = new Map(keep.map((p) => [`${p.kind}:${p.itemId}`, p.was]));
       const req = bulkRequest({ areaId: area.id, ver, areaName: area.name, sysCode: area.systemCode, idemKey, actor, origin, basis: was, changes: mc, wasOf: (c) => wasBy.get(`${c.kind}:${c.itemId}`) ?? {}, fp, review });
@@ -243,12 +249,34 @@ export class StdAlignService {
     } else {
       throw await this.failure(o.status, o.failure, was, area.id, ver);
     }
-    await this.db.execute(sql`select pg_notify(${JUDGE_WAKE_CHANNEL}, ${wakePayload(area.id, ver)})`);
     return this.resultOf(res, out.review, out.n, area, ver, dbms);
+  }
+
+  /**
+   * 적용 커밋 뒤 · 응답 전(T-P2-505b 버그 4 — 계약 StdAlignHead.stale) — 머리가 적용 전 원본(작업본 src_seq < 묶음 seqTo, seqTo를 모르면 그대로 적용 전으로 봄)이면
+   * stale로 표시하고 502를 깨운다(한 트랜잭션 — 깨우기는 커밋 때 전달). 재판정이 끝나기 전 목록은 ‘판정 갱신 중’이 되고 적용 전 수를 fresh로 주지 않는다.
+   * 머리 행을 FOR UPDATE로 잡아 그 사이 502가 이미 새 원본으로 다시 지은 머리(src_seq ≥ seqTo)는 건드리지 않는다. 표시는 머리 기준 그대로(markJudgeHead — 기준은 올리지 않음).
+   * 잠금 순서는 502와 같게 버전 FOR SHARE → 머리 FOR UPDATE(TP2505b-03 — 머리 → 버전이면 버전 삭제(머리 연쇄 삭제)와 교착할 수 있다 · worker notify.ts).
+   * 적용 성공 응답의 모든 경로(새 커밋 · 결과 불명 뒤 커밋 확인 · 같은 키 재시도가 찾은 늦은 커밋)가 resultOf → 이 함수를 지난다(TP2505b-01).
+   */
+  private async markApplied(areaId: string, ver: number, seqTo: number | null): Promise<void> {
+    await this.db.transaction(async (tx) => {
+      const [v] = rowsOf<{ ok: number }>(await tx.execute(sql`select 1 as ok from model.model_versions where area_id = ${areaId} and ver = ${ver} for share`));
+      const [h] = !v ? [] : await tx.select().from(JH).where(and(eq(JH.areaId, areaId), eq(JH.ver, ver))).for('update');
+      const behind = !!h && h.srcKind === 'work' && (seqTo === null || h.srcSeq === null || h.srcSeq < seqTo);
+      if (h && behind && h.state !== 'stale' && h.state !== 'building') {
+        await markJudgeHead(tx, areaId, ver, {
+          basis: { srcKind: h.srcKind, srcSeq: h.srcSeq, snapHash: h.snapHash, gens: { dict: h.dictGen, type: h.typeGen, policy: h.policyGen }, rulesVer: h.rulesVer },
+          state: 'stale',
+        });
+      }
+      await tx.execute(sql`select pg_notify(${JUDGE_WAKE_CHANNEL}, ${wakePayload(areaId, ver)})`);
+    });
   }
 
   /** 적용 응답 — API 재검토 + collab 재검토 · 적용 수(collab 값, 없으면 보낸 수 - collab 재검토) · 다시 판정한 counts */
   private async resultOf(res: Committed, apiReview: readonly StdAlignReviewItem[], n: number, area: AreaRow, ver: number, dbms: Dbms): Promise<StdAlignResult> {
+    await this.markApplied(area.id, ver, res.seqTo);
     const review = mergeReview(apiReview, res.review);
     const applied = res.applied ?? Math.max(0, n - (review.length - apiReview.length));
     return { changeBatchId: res.changeBatchId, seqFrom: res.seqFrom, seqTo: res.seqTo, applied, review, counts: await this.countsNow(area, ver, dbms) };
@@ -324,7 +352,7 @@ export class StdAlignService {
           const r = rows.find((y) => y.ai === `_a${i}`)!;
           return {
             ...(x.entityId ? { entityId: x.entityId } : {}), name: x.name, st: r.st, code: r.code, reason: stdReasonOfRow(r),
-            cand: r.cand ?? null, proposal: proposalOf({ kind: 'attr', name: x.name, termId: null }, terms, ctx, domainOf),
+            cand: r.cand ?? null, proposal: proposalOf({ kind: 'attr', name: x.name, termId: null, st: r.st }, terms, ctx, domainOf),
           };
         }),
       };

@@ -104,17 +104,27 @@ export function estimateDomain(name: string, model: ModelCheckModel, byName: Rea
 /** 추정에 쓰는 분류어 표의 도메인 이름 전부(사전 id 조회용) */
 export const DOM_BY_LAST_NAMES: readonly string[] = [...new Set(DOM_BY_LAST.map(([, d]) => d))];
 
-/** 제안(목록 · 이름 판정 행 아랫줄) — 연결 용어 · 같은 이름의 유효 용어면 그 용어, 아니면 분해 약어 + 추정 도메인(domainOf — U-14) */
+/** 제안 없음(목업 standardize.html 181줄 미등록 행 pr = { term: '', phys: '', dom: '' }) */
+const NO_PROPOSAL = { termId: null, name: '', phys: '', domainId: null } as const;
+
+/**
+ * 제안(목록 · 이름 판정 행 아랫줄) — 연결 용어 · 같은 이름의 유효 용어면 그 용어, 아니면 분해 약어 + 추정 도메인(domainOf — U-14).
+ * 미등록 단어 행(st unreg — W-UNREG · W-PEND · W-CAND)은 제안 없음(빈 값 — 목업 181줄). 그 밖의 행에서 분해 조각 가운데 약어가 없는 것(사전에 없는 단어)이 있으면
+ * 물리명만 빈 값 — 사전에 없는 글자를 그대로 이어 ‘빙글_CD’ 같은 한글 물리명을 만들지 않는다(T-P2-505b · S-16 버그 3 · TP2505b-02).
+ */
 export function proposalOf(
-  row: { kind: StdAlignItemKind; name: string; termId: string | null }, terms: readonly StdAlignTerm[], ctx: CheckCtxInput, domainOf: (name: string) => string | null = () => null,
+  row: { kind: StdAlignItemKind; name: string; termId: string | null; st?: StdJudgeState | null }, terms: readonly StdAlignTerm[], ctx: CheckCtxInput, domainOf: (name: string) => string | null = () => null,
 ): { termId: string | null; name: string; phys: string; domainId: string | null } | null {
+  if (row.st === 'unreg') return { ...NO_PROPOSAL };
   const tk = row.kind === 'entity' ? 'entity-term' : 'term';
   const live = (t: StdAlignTerm) => t.kind === tk && t.ver > 0 && t.status === 'active';
   const t = (row.termId ? terms.find((x) => x.id === row.termId && live(x)) : undefined) ?? terms.find((x) => live(x) && x.name === row.name);
   if (t) return { termId: t.id, name: t.name, phys: t.abbr, domainId: t.domainId };
   if (!row.name) return null;
   const parts = decomposeName(row.name, ctx, []).parts;
-  return { termId: null, name: row.name, phys: parts.map((p) => p.abbr ?? p.w).join('_'), domainId: row.kind === 'attr' ? domainOf(row.name) : null };
+  // TP2505b-02 — 약어 없는 조각이 있으면 물리명만 비운다(이름은 유지 — 엔터티 T-WAIT은 그 이름으로 진행 중 문서를 찾는다, 목업 156줄)
+  const phys = parts.some((p) => !p.abbr) ? '' : parts.map((p) => p.abbr).join('_');
+  return { termId: null, name: row.name, phys, domainId: row.kind === 'attr' ? domainOf(row.name) : null };
 }
 
 /** 바꿀 값(after)을 메모리 모델에 반영 — 요약 left(적용 뒤 다시 판정)용. 원본 모델은 바꾸지 않는다 */
@@ -215,6 +225,18 @@ const stable = (v: unknown): string => Array.isArray(v) ? `[${v.map(stable).join
  * 요청 지문(TP2503b-02 — 406kb 수정 1의 감사 after.fp와 같은 방식) — SHA-256(기준 + 고른 행, 객체 키 순서 무관). 묶음 감사 after.fp로 같은 트랜잭션에 남고,
  * 공용 멱등 기록이 없을 때(결과 불명 뒤 409로 키가 풀린 재시도) 기존 커밋과 견준다: 같으면 같은 결과 · 다르면 409 CONFLICT_DUPLICATE.
  */
+/**
+ * 변경값 계산(rules alignChanges) 입력 — 제안 물리명이 빈 값(약어 없는 단어 — proposalOf)이면 그 칸만 뺀 사본: afterOf가 지금 물리명을 유지한다(TP2505b-02).
+ * 멱등 지문 · 재검토(was)는 받은 pick 그대로 쓴다(TP2505b-R1-01 — 빈 값과 생략은 다른 본문). 바꿀 것이 없는 pick은 같은 객체를 돌려준다.
+ */
+export function alignInputPicks<T extends StdAlignPick>(picks: readonly T[]): T[] {
+  return picks.map((p) => {
+    if (p.proposal?.phys !== '') return p;
+    const { phys: _drop, ...rest } = p.proposal;
+    return { ...p, proposal: rest };
+  });
+}
+
 export function alignFingerprint(basis: JudgeBasis, picks: readonly StdAlignPick[]): string {
   return createHash('sha256').update(stable({ basis, picks })).digest('hex');
 }
