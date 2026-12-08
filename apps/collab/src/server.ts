@@ -138,23 +138,50 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
     if (!ctl || ctl.document !== doc || doc.isDestroyed) throw deny('load-failed', 4500); // 재판정한 인스턴스가 아니다
     // 버전 상태는 메모리 값이 아니라 DB를 다시 읽어 판정한다(TP2602c-01 — 알림이 늦어도 새 접속은 초기 동기화 전에 DB 상태 · 열람 권한으로).
     // 메모리와 다르면 문서도 DB로 맞춘다(열린 연결 포함 — review면 열람 재검사). DB를 읽지 못하면 거부(fail closed)
-    let vrow: Awaited<ReturnType<Store['readVersion']>>;
-    try {
-      vrow = await store.readVersion(ctx.areaId, ctx.ver);
-    } catch {
-      throw deny('load-failed', 4500);
+    // DB 행과 메모리가 같아질 때까지(resync가 기다리는 동안 바뀔 수 있다 — TP2602c-R1-01) 다시 읽고, 마지막에 읽은 최신 상태로 판정한다. 세 번 안에 맞지 않으면 거부
+    let vrow: Awaited<ReturnType<Store['readVersion']>> = null;
+    for (let i = 0; ; i++) {
+      try {
+        vrow = await store.readVersion(ctx.areaId, ctx.ver);
+      } catch {
+        throw deny('load-failed', 4500);
+      }
+      if (!vrow) throw deny('not-found', 4404);
+      if (vrow.state === ctl.state && !(vrow.state === 'edit' && (vrow.freezeKey !== null) !== (ctl.frozen?.source === 'db'))) break;
+      if (i >= 2) throw deny('load-failed', 4500);
+      await freeze.resync(documentName);
     }
-    if (!vrow) throw deny('not-found', 4404);
-    if (vrow.state !== ctl.state || (vrow.state === 'edit' && (vrow.freezeKey !== null) !== (ctl.frozen?.source === 'db'))) await freeze.resync(documentName);
     const a = judgeAccess(ctx.actor, { systemCode: ctx.systemCode, state: vrow.state }, today);
     if ('deny' in a) throw deny('not-found', 4404);
-    // 결재 중(review) — 신청자 · 결재선만(§13.2 · T-P2-602c). 조회 범위 안이라 존재는 숨기지 않고 review-hidden(화면은 마지막 확정본)
+    // 결재 중(review) — 신청자 · 결재선만(§13.2 · T-P2-602c). 조회 범위 안이라 존재는 숨기지 않고 review-hidden(화면은 마지막 확정본).
+    // 확인한 회차(reviewEpoch)를 연결에 남긴다 — 그 뒤 회차가 바뀌면 메시지 처리 전(beforeSync)에 다시 판정
     if (vrow.state === 'review') {
+      const epoch = ctl.reviewEpoch;
       let ok: boolean;
       try { ok = await freeze.canSee(ctx.areaId, ctx.ver, ctx.userId); } catch { throw deny('load-failed', 4500); }
       if (!ok) throw deny('review-hidden', 4403);
+      if (ctl.reviewEpoch === epoch) ctx.reviewOk = epoch;
     }
     return { readOnly: a.readOnly || ctl.state !== 'edit' || ctl.dead || ctl.shuttingDown || ctl.saveFailed };
+  }
+
+  /**
+   * 연결별 접속 문(TP2602c-R1-01 · 02) — 메시지(동기화 읽기 포함)를 처리하기 직전에 부른다(beforeSync). 끝은 동기 확인이다:
+   * review 전환 판정 중이면 기다리고 · 서버가 닫은 연결이면 거부 · review인데 이 회차 열람 확인이 없으면 DB로 판정(볼 수 없으면 닫고 거부, DB 오류도 닫음 — fail closed).
+   * 판정에서 기다렸으면 처음부터 다시 본다 — 돌아올 때는 기다림 없이 확인한 직후다.
+   */
+  async function admit(ctl: DocCtl, c: Conn, ctx: Ctx): Promise<void> {
+    for (;;) {
+      for (let g = ctl.readGate; g !== null; g = ctl.readGate) await g;
+      const gone = ctl.closedReason(c);
+      if (gone) { ctl.countReject(gone); throw deny(gone, gone === 'load-failed' ? 4500 : 4403); }
+      if (ctl.state !== 'review' || ctx.reviewOk === ctl.reviewEpoch) return;
+      const epoch = ctl.reviewEpoch;
+      let ok = false;
+      try { ok = await freeze.canSee(ctx.areaId, ctx.ver, ctx.userId); } catch { ctl.closeConn(c, 4500, 'load-failed'); continue; }
+      if (!ok) { ctl.closeConn(c, 4403, 'review-hidden'); continue; }
+      if (ctl.reviewEpoch === epoch) ctx.reviewOk = epoch;
+    }
   }
 
   // ── 재판정 중인 연결(수정 3 TP2403R2-01): 문서 이름 → 수. 등록 전이라 getConnectionsCount()에 잡히지 않지만 문서를 쓰는 중으로 센다 ──
@@ -360,6 +387,8 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
       const ctx = context as Ctx;
       if (!ctl) throw deny('load-failed', 4500);
       if (ctl.dead) throw deny('owner-conflict', 4409);
+      // 최종 판정(§13.2 · TP2602c-R1-01 · 02) — 동기화 응답을 만들기 전 마지막 기다림 자리. 이 뒤 읽기(SyncStep1) 응답까지 기다림이 없다
+      await admit(ctl, c, ctx);
       const today = todayStr();
       if (type === SYNC_STEP1) {
         c.readOnly = ctl.blockReason(ctx, today) !== null;

@@ -36,6 +36,8 @@ export interface Ctx {
   state: DocState;
   /** 등록 전 재판정을 통과한 문서 인스턴스(수정 3 TP2403R2-01) — 등록 · 메시지 처리 때 같은 인스턴스인지 본다. 재판정 전에는 없음 */
   doc?: Document;
+  /** 이 연결이 열람 확인을 받은 review 회차(DocCtl.reviewEpoch) — 다르면 메시지 처리 전에 다시 판정(TP2602c-R1-01 · 02) */
+  reviewOk?: number;
 }
 export type Conn = Connection<Ctx>;
 
@@ -118,6 +120,8 @@ export class DocCtl implements VersionGate {
   saveFailed = false;
   /** 확정 신청 고정(T-P2-602c) — 있으면 쓰기를 frozen으로 거부 */
   frozen: FreezeInfo | null = null;
+  /** review로 바뀔 때마다 1씩 — 연결의 열람 확인(Ctx.reviewOk)이 이 값과 같아야 review 문서의 메시지를 처리한다 */
+  reviewEpoch = 0;
   /** 고정을 시작했지만 아직 순번 · 해시를 만들지 못함(대기열 저장 중) — 이 동안에도 쓰기는 frozen으로 거부 */
   freezing: string | null = null;
   private pinning: { key: string; p: Promise<PinOutcome> } | null = null;
@@ -296,6 +300,7 @@ export class DocCtl implements VersionGate {
   async setState(state: DocState, today = todayOf(this.now())): Promise<void> {
     if (state === this.state && (state === 'edit' || this.frozen === null)) return;
     await this.door(() => {
+      if (state === 'review' && this.state !== 'review') this.reviewEpoch++; // 새 결재 중 — 연결마다 열람 확인을 다시 받는다(TP2602c-R1-01 · 02)
       this.state = state;
       if (state !== 'edit') this.frozen = null;
       this.sweep(today, true);

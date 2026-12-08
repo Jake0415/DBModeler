@@ -47,7 +47,7 @@ export class FreezeService {
   private readonly chains = new Map<string, Promise<void>>();
   private sweepTimer: NodeJS.Timeout | null = null;
   private sweeping: Promise<number> | null = null;
-  private readonly retries = new Map<string, number>();
+  private readonly retries = new Map<string, { n: number; timer: NodeJS.Timeout; ctl: DocCtl }>();
   private stopped = false;
   private readonly now: () => number;
 
@@ -138,22 +138,39 @@ export class FreezeService {
   resync(name: string): Promise<void> {
     const next = (this.chains.get(name) ?? Promise.resolve()).then(async () => {
       const ctl = this.d.ctls.get(name);
-      if (!ctl || ctl.dead) { this.release(name); this.retries.delete(name); return; }
+      if (!ctl || ctl.dead) { this.release(name); this.clearRetry(name); return; }
       const row = await this.d.store.readVersion(ctl.areaId, ctl.ver);
       await this.apply(ctl, row);
-      this.retries.delete(name);
+      this.clearRetry(name);
     }).catch((e: unknown) => {
-      const n = (this.retries.get(name) ?? 0) + 1;
-      this.retries.set(name, n);
+      // 문서(인스턴스)마다 다시 시도 타이머는 하나 — 성공 · 문서 내림(다른 인스턴스) · 서비스 종료 때 취소(F-542를 함께 정리)
+      const ctl = this.d.ctls.get(name);
+      if (this.stopped || !ctl) { this.clearRetry(name); return; }
+      const prev = this.retries.get(name);
+      const n = prev && prev.ctl === ctl ? prev.n + 1 : 1;
+      if (prev) clearTimeout(prev.timer);
       const delay = Math.min(this.d.cfg.retryMaxMs, this.d.cfg.retryBaseMs * 2 ** Math.min(n - 1, 16));
       this.d.log(`[collab] 버전 상태 맞추기 실패 ${name} — ${(e as Error).message}(${delay}ms 뒤 다시 · ${n}번째)`);
-      if (!this.stopped) { const t = setTimeout(() => { if (this.d.ctls.has(name)) void this.resync(name); else this.retries.delete(name); }, delay); t.unref(); }
+      const timer = setTimeout(() => {
+        const cur = this.retries.get(name);
+        if (cur?.timer !== timer) return;
+        if (this.stopped || this.d.ctls.get(name) !== ctl) { this.retries.delete(name); return; }
+        void this.resync(name);
+      }, delay);
+      timer.unref();
+      this.retries.set(name, { n, timer, ctl });
     });
     this.chains.set(name, next);
     void next.finally(() => { if (this.chains.get(name) === next) this.chains.delete(name); });
     return next;
   }
 
+  private clearRetry(name: string): void {
+    const r = this.retries.get(name);
+    if (!r) return;
+    clearTimeout(r.timer);
+    this.retries.delete(name);
+  }
   /** 적재된 문서 모두(알림 연결이 다시 붙음 · 읽을 수 없는 알림) */
   resyncAll(): Promise<void> {
     return Promise.all([...this.d.ctls.keys()].map((n) => this.resync(n))).then(() => undefined);
@@ -221,6 +238,7 @@ export class FreezeService {
       for (const c of ctl.connections()) {
         if (failed) ctl.closeConn(c, 4500, 'load-failed');
         else if (w && !canSeeReview(w, c.context.userId)) ctl.closeConn(c, 4403, 'review-hidden');
+        else if (w) c.context.reviewOk = ctl.reviewEpoch; // 이 회차 열람 확인됨(판정 입력이 없던 연결은 메시지 처리 전에 server.ts가 판정)
       }
     } finally {
       open();
@@ -238,7 +256,10 @@ export class FreezeService {
       for (const c of ctl.connections()) ctl.closeConn(c, 4500, 'load-failed');
       return;
     }
-    for (const c of ctl.connections()) if (!canSeeReview(w, c.context.userId)) ctl.closeConn(c, 4403, 'review-hidden');
+    for (const c of ctl.connections()) {
+      if (!canSeeReview(w, c.context.userId)) ctl.closeConn(c, 4403, 'review-hidden');
+      else c.context.reviewOk = ctl.reviewEpoch;
+    }
   }
 
   private world(areaId: string, ver: number, today: string): Promise<ReviewWorld> {
@@ -278,6 +299,7 @@ export class FreezeService {
     if (this.sweepTimer) clearInterval(this.sweepTimer);
     this.sweepTimer = null;
     this.stopped = true;
+    for (const n of [...this.retries.keys()]) this.clearRetry(n);
     for (const n of [...this.holds.keys()]) this.release(n);
   }
 }
