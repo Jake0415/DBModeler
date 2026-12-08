@@ -15,7 +15,7 @@ import { docName } from '@neodb/model-doc';
 import type { CollabConfig } from '../config.js';
 import { todayOf, type Ctx, type DocCtl, type FreezeInfo } from '../doc-ctl.js';
 import type { Store, VersionRow } from '../store.js';
-import { canSeeReview, loadReviewWorld } from './review-access.js';
+import { canSeeReview, loadReviewWorld, type ReviewWorld } from './review-access.js';
 
 export interface FreezeDeps {
   store: Store;
@@ -25,12 +25,20 @@ export interface FreezeDeps {
   openDoc(name: string, ctx: Ctx): Promise<{ disconnect(): Promise<void> }>;
   log(m: string): void;
   now?: () => number;
+  /** 열람 판정 입력 읽기(기본 loadReviewWorld — 연결 하나 · 읽기 트랜잭션 하나) */
+  loadWorld?: (pool: Store['pool'], areaId: string, ver: number, today: string) => Promise<ReviewWorld>;
 }
 
-/** DB 고정 칸 → 고정 정보(고정 중일 때만) */
+/** DB 고정 칸 → 고정 정보(고정 중일 때만 — 앱 시각으로 만료면 null) */
 export function dbFreeze(row: VersionRow, now: Date): FreezeInfo | null {
   if (row.state !== 'edit' || freezeStateOf(row, now) !== 'frozen') return null;
-  return { key: row.freezeKey!, seq: row.frozenSeq!, at: new Date(row.frozenAt!).toISOString(), hash: row.frozenHash!, by: row.frozenBy!, source: 'db' };
+  return dbCols(row);
+}
+
+/** DB 고정 칸이 있으면 그 정보(만료 여부와 상관없이 — 칸이 남아 있는 동안은 고정, TP2602c-05) */
+export function dbCols(row: VersionRow): FreezeInfo | null {
+  if (row.state !== 'edit' || row.freezeKey === null || row.frozenSeq === null) return null;
+  return { key: row.freezeKey, seq: row.frozenSeq, at: new Date(row.frozenAt!).toISOString(), hash: row.frozenHash!, by: row.frozenBy!, source: 'db' };
 }
 
 export class FreezeService {
@@ -39,6 +47,8 @@ export class FreezeService {
   private readonly chains = new Map<string, Promise<void>>();
   private sweepTimer: NodeJS.Timeout | null = null;
   private sweeping: Promise<number> | null = null;
+  private readonly retries = new Map<string, number>();
+  private stopped = false;
   private readonly now: () => number;
 
   constructor(private readonly d: FreezeDeps) {
@@ -59,7 +69,8 @@ export class FreezeService {
       if (row.state !== 'edit') return { ok: false, reason: 'not_edit' };
     }
     const name = docName(areaId, ver);
-    const fromDb = dbFreeze(row, new Date(this.now()));
+    // 칸이 남아 있으면(고정 중 · 앱 시각으로 만료지만 조건부 정리가 아직 커밋 안 됨) DB 고정 그대로 — 새 고정을 주지 않는다(TP2602c-05)
+    const fromDb = dbCols(row);
     if (fromDb) {
       if (fromDb.key !== key) return { ok: false, reason: 'frozen_other_key' };
       const ctl = this.d.ctls.get(name);
@@ -120,14 +131,24 @@ export class FreezeService {
 
   // ── DB 상태로 맞추기 ────────────────────────────────────────────────────────
 
-  /** 그 문서(적재돼 있으면)를 DB 버전 행으로 맞춘다 — 문서마다 차례로(나중 읽기가 먼저 끝나 옛 값으로 덮지 않게) */
+  /**
+   * 그 문서(적재돼 있으면)를 DB 버전 행으로 맞춘다 — 문서마다 차례로(나중 읽기가 먼저 끝나 옛 값으로 덮지 않게).
+   * DB를 읽지 못하면 다시 시도한다(지수 대기 — retryBaseMs ~ retryMaxMs, 문서가 내려갈 때까지). 메모리 고정 만료 확인이 한 번 실패해도 남지 않게(TP2602c-04)
+   */
   resync(name: string): Promise<void> {
     const next = (this.chains.get(name) ?? Promise.resolve()).then(async () => {
       const ctl = this.d.ctls.get(name);
-      if (!ctl || ctl.dead) { this.release(name); return; }
+      if (!ctl || ctl.dead) { this.release(name); this.retries.delete(name); return; }
       const row = await this.d.store.readVersion(ctl.areaId, ctl.ver);
       await this.apply(ctl, row);
-    }).catch((e: unknown) => this.d.log(`[collab] 버전 상태 맞추기 실패 ${name} — ${(e as Error).message}`));
+      this.retries.delete(name);
+    }).catch((e: unknown) => {
+      const n = (this.retries.get(name) ?? 0) + 1;
+      this.retries.set(name, n);
+      const delay = Math.min(this.d.cfg.retryMaxMs, this.d.cfg.retryBaseMs * 2 ** Math.min(n - 1, 16));
+      this.d.log(`[collab] 버전 상태 맞추기 실패 ${name} — ${(e as Error).message}(${delay}ms 뒤 다시 · ${n}번째)`);
+      if (!this.stopped) { const t = setTimeout(() => { if (this.d.ctls.has(name)) void this.resync(name); else this.retries.delete(name); }, delay); t.unref(); }
+    });
     this.chains.set(name, next);
     void next.finally(() => { if (this.chains.get(name) === next) this.chains.delete(name); });
     return next;
@@ -147,47 +168,86 @@ export class FreezeService {
     if (this.d.ctls.has(name)) void this.resync(name);
   }
 
-  /** DB 행 → 메모리 상태 · 고정 · 연결(적재 직후에도 부른다) */
+  /** DB 행 → 메모리 상태 · 고정 · 연결(적재 직후 · 새 접속 재판정에서도 부른다). DB 오류는 던진다(resync가 다시 시도) */
   async apply(ctl: DocCtl, row: VersionRow | null): Promise<void> {
     const today = todayOf(this.now());
     if (!row) {
       // 영역이 지워졌거나 버전이 없어짐 — 존재 숨김(not-found)으로 닫는다
-      for (const c of ctl.connections()) c.close({ code: 4404, reason: 'not-found' });
+      for (const c of ctl.connections()) ctl.closeConn(c, 4404, 'not-found');
       this.release(ctl.name);
       return;
     }
-    if (row.state !== ctl.state || (row.state !== 'edit' && ctl.frozen !== null)) {
-      if (row.state === 'review' && ctl.pendingUpdates > 0) this.d.log(`[collab] review 전환 — ${ctl.name} 저장 대기 ${ctl.pendingUpdates}건(고정 순번 뒤 갱신 — 제출본에는 들지 않음)`);
-      await ctl.setState(row.state, today);
+    if (row.state === 'review') { await this.toReview(ctl, today); return; }
+    if (row.state !== ctl.state || (row.state !== 'edit' && ctl.frozen !== null)) await ctl.setState(row.state, today);
+    if (row.state !== 'edit') { this.release(ctl.name); return; }
+    const cols = dbCols(row);
+    if (cols) {
+      await ctl.setFreeze(cols, today);
+      this.release(ctl.name);
+      if (freezeStateOf(row, new Date(this.now())) !== 'expired') return;
+      // 앱 시각으로 만료 — 앱 시각만으로 풀지 않는다(TP2602c-05). 조건부 정리(같은 key · DB now() 기준 만료)를 커밋하거나,
+      // 다른 collab의 정리가 끝나 칸이 비워진 최신 행을 확인한 뒤에만 푼다(정리 UPDATE는 다른 트랜잭션이 행을 잡고 있으면 커밋 · 되돌림까지 기다린다)
+      await this.d.store.releaseExpired({ areaId: ctl.areaId, ver: ctl.ver, key: cols.key, seq: cols.seq, by: cols.by, systemCode: row.systemCode });
+      const again = await this.d.store.readVersion(ctl.areaId, ctl.ver);
+      if (!again || again.state !== 'edit') { await this.apply(ctl, again); return; }
+      const still = dbCols(again);
+      await ctl.setFreeze(still, today); // 칸이 비었으면 해제, 남았으면(DB 시각으로 아직 만료 전 · 다른 key) 그대로 DB를 따른다
+      return;
     }
-    if (row.state === 'edit') {
-      const f = dbFreeze(row, new Date(this.now()));
-      if (f) {
-        await ctl.setFreeze(f, today);
-        this.release(ctl.name);
-      } else if (ctl.frozen !== null && (ctl.frozen.source === 'db' || !this.memoryAlive(ctl.name, ctl.frozen.key))) {
-        if (ctl.frozen.source === 'memory') this.d.log(`[collab] 메모리 고정 만료 — ${ctl.name} key ${ctl.frozen.key}(DB 고정 칸이 생기지 않음) · 쓰기 재개`);
-        await ctl.setFreeze(null, today);
-        this.release(ctl.name);
-      }
-    } else {
+    if (ctl.frozen !== null && (ctl.frozen.source === 'db' || !this.memoryAlive(ctl.name, ctl.frozen.key))) {
+      if (ctl.frozen.source === 'memory') this.d.log(`[collab] 메모리 고정 만료 — ${ctl.name} key ${ctl.frozen.key}(DB 고정 칸이 생기지 않음) · 쓰기 재개`);
+      await ctl.setFreeze(null, today);
       this.release(ctl.name);
     }
-    if (row.state === 'review') await this.reviewCheck(ctl, today);
   }
 
-  /** review — 연결마다 열람 재검사: 볼 수 없으면 review-hidden으로 닫는다(볼 수 있는 연결은 setState가 readOnly로 바꿨다) */
+  /**
+   * review 전환(§13.2 · TP2602c-01) — 판정이 끝날 때까지 이 문서의 메시지 처리(읽기 포함)를 막는다(DocCtl.blockReads). 판정 입력을 먼저 읽고,
+   * 상태를 review로 바꾼 뒤 같은 흐름에서 볼 수 없는 연결을 닫는다. 판정 입력을 읽지 못하면 모든 연결을 닫는다(fail closed — load-failed: 다시 붙으면 새 접속 재판정).
+   */
+  private async toReview(ctl: DocCtl, today: string): Promise<void> {
+    const open = ctl.blockReads();
+    try {
+      let w: ReviewWorld | null = null;
+      let failed = false;
+      if (ctl.connections().length > 0) {
+        try { w = await this.world(ctl.areaId, ctl.ver, today); } catch (e) { failed = true; this.d.log(`[collab] review 열람 재검사 실패 ${ctl.name} — ${(e as Error).message}(연결을 닫는다)`); }
+      }
+      if (ctl.state !== 'review' || ctl.frozen !== null) {
+        if (ctl.pendingUpdates > 0) this.d.log(`[collab] review 전환 — ${ctl.name} 저장 대기 ${ctl.pendingUpdates}건(고정 순번 뒤 갱신 — 제출본에는 들지 않음)`);
+        await ctl.setState('review', today);
+      }
+      this.release(ctl.name);
+      for (const c of ctl.connections()) {
+        if (failed) ctl.closeConn(c, 4500, 'load-failed');
+        else if (w && !canSeeReview(w, c.context.userId)) ctl.closeConn(c, 4403, 'review-hidden');
+      }
+    } finally {
+      open();
+    }
+  }
+
+  /** review — 연결마다 열람 재검사(역할 · 담당 변경 때). 판정 입력을 읽지 못하면 모두 닫는다(fail closed) */
   async reviewCheck(ctl: DocCtl, today: string): Promise<void> {
-    const conns = ctl.connections();
-    if (conns.length === 0) return;
-    const w = await loadReviewWorld(this.d.store.db, this.d.store.pool, ctl.areaId, ctl.ver, today);
-    for (const c of conns) if (!canSeeReview(w, c.context.userId)) c.close({ code: 4403, reason: 'review-hidden' });
+    if (ctl.connections().length === 0) return;
+    let w: ReviewWorld;
+    try {
+      w = await this.world(ctl.areaId, ctl.ver, today);
+    } catch (e) {
+      this.d.log(`[collab] review 열람 재검사 실패 ${ctl.name} — ${(e as Error).message}(연결을 닫는다)`);
+      for (const c of ctl.connections()) ctl.closeConn(c, 4500, 'load-failed');
+      return;
+    }
+    for (const c of ctl.connections()) if (!canSeeReview(w, c.context.userId)) ctl.closeConn(c, 4403, 'review-hidden');
   }
 
-  /** 접속 재판정(onAuthenticate)용 — review 버전을 이 사용자가 볼 수 있는가 */
+  private world(areaId: string, ver: number, today: string): Promise<ReviewWorld> {
+    return (this.d.loadWorld ?? loadReviewWorld)(this.d.store.pool, areaId, ver, today);
+  }
+
+  /** 접속 재판정(onAuthenticate)용 — review 버전을 이 사용자가 볼 수 있는가(DB 오류는 던진다 — 부르는 쪽이 거부) */
   async canSee(areaId: string, ver: number, userId: string): Promise<boolean> {
-    const w = await loadReviewWorld(this.d.store.db, this.d.store.pool, areaId, ver, todayOf(this.now()));
-    return canSeeReview(w, userId);
+    return canSeeReview(await this.world(areaId, ver, todayOf(this.now())), userId);
   }
 
   // ── 만료 정리(D-040 ③) ───────────────────────────────────────────────────────
@@ -217,6 +277,7 @@ export class FreezeService {
   stop(): void {
     if (this.sweepTimer) clearInterval(this.sweepTimer);
     this.sweepTimer = null;
+    this.stopped = true;
     for (const n of [...this.holds.keys()]) this.release(n);
   }
 }

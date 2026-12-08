@@ -3,7 +3,6 @@
 // 결재 정책 · 시스템별 모델 최종 승인, 영역 → 시스템, 그 버전의 결재 중 모델 문서 + 이력. collab은 api 코드를 가져오지 않으므로 SQL을 옮겼다(중복 — 보고에 공용화 제안).
 // 문서를 찾지 못하면 아무도 볼 수 없다(fail closed — 신청자도). 판정은 메모리(canSeeReview), 읽기는 loadReviewWorld.
 import type { Pool } from 'pg';
-import { latestApprovalPolicy, type Db } from '@neodb/db';
 import { apprActLabel, type Actor, type ApprHistAct, type ApprovalDoc, type DocHistoryEntry, type LineStep, type Role, type Step } from '@neodb/domain';
 import { canUserSeeDoc, orgPolicyOf, type RulesCtx } from '@neodb/rules';
 
@@ -31,8 +30,8 @@ const histEntry = (h: HistRow): DocHistoryEntry => ({
   ...(h.self ? { self: true } : {}),
 });
 
-/** 판정 입력을 한 읽기 트랜잭션(같은 스냅샷)으로 읽는다 */
-export async function loadReviewWorld(db: Db, pool: Pool, areaId: string, ver: number, today: string): Promise<ReviewWorld> {
+/** 판정 입력을 연결 하나 · 읽기 트랜잭션 하나(같은 스냅샷)로 읽는다 — 정책도 같은 연결에서(TP2602c-02: 풀 연결을 쥔 채 다른 연결을 기다리지 않는다) */
+export async function loadReviewWorld(pool: Pool, areaId: string, ver: number, today: string): Promise<ReviewWorld> {
   const c = await pool.connect();
   try {
     await c.query('begin isolation level repeatable read read only');
@@ -47,8 +46,9 @@ export async function loadReviewWorld(db: Db, pool: Pool, areaId: string, ver: n
         where type = 'model' and area = $1 and model_ver = $2 and step = any($3::text[]) order by created_at desc, id desc limit 1`, [areaId, ver, REVIEW_STEPS]);
     const d = docs.rows[0] as { id: string; type: 'model'; step: Step; line: LineStep[]; system_code: string | null; req: string; cc: string[]; area: string | null } | undefined;
     const hist = d ? await c.query(`select step, act, who, for_id, self from appr.doc_history where doc_id = $1 order by at, id`, [d.id]) : { rows: [] };
+    const pol = (await c.query(`select ver, final_dict, self_appr from appr.org_policies order by ver desc limit 1`)).rows[0] as { ver: number; final_dict: boolean; self_appr: boolean } | undefined;
     await c.query('commit');
-    const policy = await latestApprovalPolicy(db);
+    const policy = pol ? { ver: Number(pol.ver), finalDict: pol.final_dict, selfAppr: pol.self_appr } : undefined;
     const list: Actor[] = users.rows.map((u: Record<string, unknown>) => ({
       id: u.id as string, name: u.name as string, roles: u.roles as Role[], systems: u.systems as string[], areas: u.areas as string[],
       status: u.status as Actor['status'], kind: u.kind as Actor['kind'], until: (u.until as string | null) ?? undefined,

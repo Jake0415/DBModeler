@@ -136,11 +136,25 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
     ctx.expiresAt = v.expiresAt;
     const ctl = ctls.get(documentName);
     if (!ctl || ctl.document !== doc || doc.isDestroyed) throw deny('load-failed', 4500); // 재판정한 인스턴스가 아니다
-    const a = judgeAccess(ctx.actor, { systemCode: ctx.systemCode, state: ctl.state }, today);
+    // 버전 상태는 메모리 값이 아니라 DB를 다시 읽어 판정한다(TP2602c-01 — 알림이 늦어도 새 접속은 초기 동기화 전에 DB 상태 · 열람 권한으로).
+    // 메모리와 다르면 문서도 DB로 맞춘다(열린 연결 포함 — review면 열람 재검사). DB를 읽지 못하면 거부(fail closed)
+    let vrow: Awaited<ReturnType<Store['readVersion']>>;
+    try {
+      vrow = await store.readVersion(ctx.areaId, ctx.ver);
+    } catch {
+      throw deny('load-failed', 4500);
+    }
+    if (!vrow) throw deny('not-found', 4404);
+    if (vrow.state !== ctl.state || (vrow.state === 'edit' && (vrow.freezeKey !== null) !== (ctl.frozen?.source === 'db'))) await freeze.resync(documentName);
+    const a = judgeAccess(ctx.actor, { systemCode: ctx.systemCode, state: vrow.state }, today);
     if ('deny' in a) throw deny('not-found', 4404);
     // 결재 중(review) — 신청자 · 결재선만(§13.2 · T-P2-602c). 조회 범위 안이라 존재는 숨기지 않고 review-hidden(화면은 마지막 확정본)
-    if (ctl.state === 'review' && !(await freeze.canSee(ctx.areaId, ctx.ver, ctx.userId))) throw deny('review-hidden', 4403);
-    return { readOnly: a.readOnly || ctl.dead || ctl.shuttingDown || ctl.saveFailed };
+    if (vrow.state === 'review') {
+      let ok: boolean;
+      try { ok = await freeze.canSee(ctx.areaId, ctx.ver, ctx.userId); } catch { throw deny('load-failed', 4500); }
+      if (!ok) throw deny('review-hidden', 4403);
+    }
+    return { readOnly: a.readOnly || ctl.state !== 'edit' || ctl.dead || ctl.shuttingDown || ctl.saveFailed };
   }
 
   // ── 재판정 중인 연결(수정 3 TP2403R2-01): 문서 이름 → 수. 등록 전이라 getConnectionsCount()에 잡히지 않지만 문서를 쓰는 중으로 센다 ──
@@ -320,13 +334,19 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
     },
 
     // ── 메시지마다 자격 확인(§13.6 · 권한 영향 ④) — 메모리만 본다 ──
-    async beforeHandleMessage({ context, document, documentName, update }) {
+    async beforeHandleMessage({ connection, context, document, documentName, update }) {
       const ctx = context as Ctx;
       const today = todayStr();
       if (!sameInstance(ctx, document)) throw deny('load-failed', 4500); // 재판정하지 않은 인스턴스(수정 3 TP2403R2-01)
       if (revoked(ctx, today) || goneSessions.has(ctx.sessionId)) throw deny('session-revoked', 4401);
       if (ctx.expiresAt <= Date.now()) throw deny('session-expired', 4401);
       const ctl = ctls.get(documentName);
+      if (ctl) {
+        // review 전환 열람 판정 중이면 끝날 때까지 이 문서의 메시지(읽기 포함)를 처리하지 않는다 · 그 판정이 닫은 연결이면 버린다(TP2602c-01)
+        for (let g = ctl.readGate; g !== null; g = ctl.readGate) await g;
+        const gone = ctl.closedReason(connection as Conn);
+        if (gone) throw deny(gone, 4403);
+      }
       if (ctl && !canView(ctx.actor, ctl.systemCode, today)) throw deny('not-found', 4404);
       // 세션 행(로그아웃 · 토큰 교체) — 쓰기 메시지는 매번, 그 밖은 확인한 지 sessionCheckMs가 지났을 때. 쓰기 구간 밖이라 기다려도 된다
       const stale = Date.now() - (sessionChecked.get(ctx.sessionId) ?? 0) > cfg.sessionCheckMs;
