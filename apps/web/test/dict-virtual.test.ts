@@ -160,7 +160,7 @@ describe('수정 1(TP2103d-01 ~ 04)', () => {
     ck.focus();
     scrollTo(150 * 36);
     await waitFor(() => expect(dataRows().map(idxOf)).toContain(150));
-    expect(document.activeElement).toBe(document.querySelector('[data-ck="term/T-1"]'));
+    await waitFor(() => expect(document.activeElement).toBe(document.querySelector('[data-ck="term/T-1"]')));
     expect(document.activeElement).not.toBe(document.body);
   });
   it('[TP2103d-02] 행 높이(밀도 --row)가 바뀌면 크기 감시로 다시 재고, 구간이 같아도 여유 칸 높이에 반영', async () => {

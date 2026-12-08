@@ -188,7 +188,7 @@ describe('앱 안 이동 때 세션 다시 확인(BH-_shell-059)', () => {
     await view.go('/db-catalog');
     await view.go(-1);
     await flush();
-    expect(location()).toBe('/dict-history');
+    await waitFor(() => expect(location()).toBe('/dict-history'));
     expect(screen.queryByRole('heading', { name: '표준 사전 변경 내역' }), '돌아온 A도 확인 전에는 열지 않는다').toBeNull();
     expect(meCalls(view.calls), '경로에 들어올 때마다 요청 1건').toBe(base + 2);
     // B 확인의 늦은 성공은 A를 열지 않는다
@@ -213,7 +213,7 @@ describe('앱 안 이동 때 세션 다시 확인(BH-_shell-059)', () => {
     await view.go(-1);
     await view.go(1);
     await flush();
-    expect(location()).toBe('/db-catalog');
+    await waitFor(() => expect(location()).toBe('/db-catalog'));
     expect(document.querySelector('[data-screen="db-catalog.html"]'), '앞으로 온 B도 확인 전에는 열지 않는다').toBeNull();
     expect(meCalls(view.calls)).toBe(base + 2);
     await act(async () => ctl.held[0]!(ok(f)));
@@ -252,7 +252,7 @@ describe('앱 안 이동 때 세션 다시 확인(BH-_shell-059)', () => {
     expect(meCalls(view.calls), '처음 들어옴 — 요청 1건').toBe(1);
     await view.go('/db-catalog');
     await flush();
-    expect(location()).toBe('/db-catalog');
+    await waitFor(() => expect(location()).toBe('/db-catalog'));
     expect(meCalls(view.calls), 'B에 들어온 뒤 새 요청 1건').toBe(2);
     expect(ctl.signals[0]?.aborted, 'A 요청은 실제 요청까지 취소된다(signal)').toBe(true);
     expect(ctl.signals[1]?.aborted).toBe(false);
@@ -344,7 +344,7 @@ describe('앱 안 이동 때 세션 다시 확인(BH-_shell-059)', () => {
     fireEvent.click(retry);
     await waitFor(() => expect(document.querySelector('[data-screen="db-catalog.html"]')).not.toBeNull());
     await flush();
-    expect(location()).toBe('/db-catalog');
+    await waitFor(() => expect(location()).toBe('/db-catalog'));
     expect(meCalls(view.calls) - before, '[TP113F-06] 다시 시도 → 나 요청 1건').toBe(1);
   });
 

@@ -615,7 +615,7 @@ describe('반영', () => {
     await waitFor(() => expect($<HTMLButtonElement>('#xi-next')!.disabled).toBe(false));
     next();
     await waitFor(() => expect(location()).toMatch(/^\/login\?/));
-    expect(location()).toContain('expired=1');
+    await waitFor(() => expect(location()).toContain('expired=1'));
   });
 });
 

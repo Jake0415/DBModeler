@@ -1,6 +1,6 @@
 // 화면 시험 도우미 — 실제 App을 메모리 데이터 라우터(createMemoryRouter — main.tsx의 createBrowserRouter와 같은 형태)로 그린다. API는 가짜 서버(fetch 함수)로 응답만 정한다.
 import { StrictMode, useEffect } from 'react';
-import { act, render } from '@testing-library/react';
+import { act, configure, render } from '@testing-library/react';
 import { QueryClient } from '@tanstack/react-query';
 import { createApiClient, type ApiClient } from '@neodb/api-client';
 import { RouterProvider, createMemoryRouter, useLocation, useNavigate, type NavigateFunction } from 'react-router';
@@ -12,6 +12,10 @@ import { AppProviders, AppRoutes } from '../src/App';
  */
 type Answer = { status: number; body?: unknown } | Response;
 export type Responder = (url: string, init: RequestInit) => Answer | Promise<Answer>;
+
+// F-447: 전체 vitest(포크 여러 개) 부하에서는 디바운스 · 가짜 응답 · 라우터 이동(전환으로 미뤄 반영)이 기본 1초 대기 안에 끝나지 않을 때가 있다.
+// waitFor · findBy의 기본 대기만 늘린다 — 기대값은 그대로이고, 맞으면 바로 끝나므로 평소 시간은 같다. 시험 하나의 시간 한도(5초)보다 짧게 둔다.
+configure({ asyncUtilTimeout: 3000 });
 
 /** 지금 주소를 시험에서 읽을 수 있게 숨은 칸에 적는다 */
 function LocationProbe() {

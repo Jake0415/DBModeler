@@ -139,7 +139,7 @@ describe('제출 사본 항목 탭(159 ~ 161)', () => {
     q.focus();
     fireEvent.change(q, { target: { value: 'dept' } });
     await waitFor(() => expect(document.querySelectorAll('#pn-doc .si-tbl tr[data-st]').length).toBe(1));
-    expect(document.activeElement).toBe($('#si-q'));
+    await waitFor(() => expect(document.activeElement).toBe($('#si-q')));
     expect(queryOf(itemsReq(f, 'AP-2026-0031').at(-1)!)).toMatchObject({ q: 'dept' });
     expect($('#si-m')!.textContent).toContain('· 보이는 행 1 · 검색: dept');
     fireEvent.keyDown(q, { key: 'Escape' });
