@@ -1,0 +1,44 @@
+/**
+ * 유휴 만료 방지(F-393) — collab 연결은 api 세션의 lastSeen을 갱신하지 않는다(apps/api session.service.ts 144 ~ 145는 인증된 api 요청만).
+ * 사용자가 편집 · 포인터 · 키로 활동하면 최대 5분에 한 번 인증된 요청(api-client authGetMe — 새 엔드포인트 없음)을 보낸다.
+ * 활동이 없으면 부르지 않는다 — 유휴 만료(SESSION_IDLE_MIN 30분)는 그대로 동작한다. 타이머 없이 시각 비교만 한다(F-468).
+ * 응답 401이면 닫기 사유와 같이 로그인으로(onDenied).
+ */
+import type { OpenLocal } from '../collabPort';
+
+export const ACTIVITY_GAP = 5 * 60_000;
+
+export interface Activity {
+  /** 활동이 있었다 — 마지막 요청에서 5분이 지났으면 지금 요청 */
+  poke(): void;
+  /** 멈춤 — 이후 poke · 늦게 온 응답은 무시 */
+  stop(): void;
+}
+
+export function createActivity(o: { touch?: OpenLocal['touch']; now: () => number; onDenied: (code: 'AUTH_REQUIRED' | 'SESSION_EXPIRED' | 'SESSION_REVOKED') => void; gap?: number }): Activity {
+  const gap = o.gap ?? ACTIVITY_GAP;
+  // 열 때 화면이 막 api를 불렀다(영역 · 사전 조회) — 첫 요청은 5분 뒤 활동부터
+  let last = o.now();
+  let stopped = false;
+  return {
+    poke() {
+      if (stopped || !o.touch) return;
+      const now = o.now();
+      if (now - last < gap) return;
+      last = now;
+      o.touch().then(
+        (r) => {
+          if (stopped || r.ok || r.status !== 401) return;
+          const code = r.error.code === 'SESSION_EXPIRED' || r.error.code === 'SESSION_REVOKED' ? r.error.code : 'AUTH_REQUIRED';
+          o.onDenied(code);
+        },
+        () => {
+          // 네트워크 실패는 조용히 — 다음 활동 때 다시
+        },
+      );
+    },
+    stop() {
+      stopped = true;
+    },
+  };
+}

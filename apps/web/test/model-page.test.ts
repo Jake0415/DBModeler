@@ -674,7 +674,7 @@ describe('포트 상태 — 저장 · 잠김 · 끊김 · 접속자', () => {
     key('ArrowDown', { shiftKey: true });
     expect($('#savest')!.textContent).toBe('저장 안 됨 · 연결 끊김');
     fireEvent.click(screen.getByRole('button', { name: '다시 연결' }));
-    await waitFor(() => expect(toasts()).toContain('다시 연결했습니다 — 끊긴 동안 내 편집 1건을 서버에 저장했습니다'));
+    await waitFor(() => expect(toasts()).toContain('다시 연결했습니다 — 끊긴 동안의 내 편집 1건을 서버에 저장했습니다'));
     expect($('#ban-off')).toBeNull();
     expect($('#avcap')!.textContent).toBe('2명 접속 · 2명 편집');
   });
