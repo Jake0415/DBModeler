@@ -418,6 +418,8 @@ describe('가져오기 취소', () => {
           { at: '2026-12-08T02:00:00.000Z', by: 'u2', byName: '박설계', itemId: 'e-x', name: '사원', removed: false },
           { at: '2026-12-08T02:00:00.000Z', by: 'u2', byName: '박설계', itemId: 'e-y', name: '부서', removed: true },
         ] };
+        // TPFC1-01: 함께 지울 항목을 고르면 서버가 지울 것 · 관계를 다시 센다(계획 seq도 새로)
+        f.undoPlanFor = (also) => (also.includes('e-x') ? { ...f.undoPlan, remove: 3, relations: 2, seq: 8 } : f.undoPlan);
       },
     });
     await waitFor(() => expect($('#ban-imp')).toBeTruthy());
@@ -429,14 +431,16 @@ describe('가져오기 취소', () => {
     expect($('[data-iu="e-x"]')!.matches(':checked')).toBe(false);
     expect($('[data-iu="e-y"]')!.matches(':disabled')).toBe(true);
     fireEvent.click($('[data-iu="e-x"]')!);
-    expect($('#iu-sum')!.textContent).toBe('지울 것 2 · 가져온 뒤 고친 항목 0(남김) · 함께 지워지는 관계 1');
+    // TPFC1-01: 고른 것(alsoRemove)으로 dryRun을 다시 불러 세 수치를 서버 응답대로
+    await waitFor(() => expect($('#iu-sum')!.textContent).toBe('지울 것 3 · 가져온 뒤 고친 항목 0(남김) · 함께 지워지는 관계 2'));
+    expect(imp.sent.filter((s) => s.op === 'undo').map((s) => s.body)).toEqual([{ dryRun: true }, { dryRun: true, alsoRemove: ['e-x'] }]);
     fireEvent.click($('#iu-ok')!);
     expect($('#iu-ok')!.textContent).toBe('한 번 더 눌러 가져오기 취소');
-    expect(imp.sent.filter((s) => s.op === 'undo')).toHaveLength(1);
+    expect(imp.sent.filter((s) => s.op === 'undo')).toHaveLength(2);
     fireEvent.click($('#iu-ok')!);
-    await waitFor(() => expect(toasts()).toContain('가져오기 취소 — 엔터티 2개 · 관계 1개를 지운 항목으로 보냈습니다 · 지운 항목에서 같은 id로 되살릴 수 있습니다'));
-    const run = imp.sent.filter((s) => s.op === 'undo')[1]!;
-    expect(run.body).toEqual({ dryRun: false, seq: 7, alsoRemove: ['e-x'] });
+    await waitFor(() => expect(toasts()).toContain('가져오기 취소 — 엔터티 3개 · 관계 2개를 지운 항목으로 보냈습니다 · 지운 항목에서 같은 id로 되살릴 수 있습니다'));
+    const run = imp.sent.filter((s) => s.op === 'undo')[2]!;
+    expect(run.body).toEqual({ dryRun: false, seq: 8, alsoRemove: ['e-x'] });
     expect(run.ifMatch).toBe('5');
     expect($('#iu-t')).toBeNull();
   });
@@ -1232,16 +1236,40 @@ describe('수정 1 — 저장 증명 전에는 지우지도 놓지도 보관됐�
     expect($('#ban-off')!.textContent).toContain('이 화면에만 있습니다');
   });
 
-  it('[TP2406r-08][BH-model-517] 이력에 버전이 없으면(계약 부족) 가져오기 취소 띠 · 메뉴 · 패널 버튼을 숨긴다', async () => {
+  it('[TP2406r-08][BH-model-517] 다른 버전 이력만 있으면 가져오기 취소 띠 · 메뉴 · 패널 버튼 · 목록 모두 없음', async () => {
     await open('/model?area=a1&trash=1', 'tmod', { imports: (f) => (f.history = [histEntry()]) });
     await act(async () => {
       await new Promise((r) => setTimeout(r, 10));
     });
     expect($('#ban-imp')).toBeNull();
     fireEvent.click($('#wk-tab-imp')!);
-    await waitFor(() => expect($('#wk-imp')!.textContent).toContain('인사.xlsx'));
+    await waitFor(() => expect($('#wk-imp')!.textContent).toContain('이 버전에서 한 가져오기가 없습니다'));
+    expect($('#wk-n-imp')!.textContent).toBe('0');
     expect($('[data-wiu]')).toBeNull();
     more();
     expect($('#mi-impundo')).toBeNull();
+  });
+
+  it('[TPFC1-03][BH-model-517] 작업본 기록 ‘가져오기’ = 지금 버전 이력만(다른 버전 · ver null 제외) · 취소 완료는 ‘취소함’ · 탭 숫자 = 취소할 수 있는 것', async () => {
+    await open('/model?area=a1&trash=1', 'tmod', {
+      imports: (f) =>
+        (f.history = [
+          histEntry({ id: 'i-now', ver: 3, fileName: '지금.xlsx', appliedAt: '2026-12-08T03:00:00.000Z' }),
+          histEntry({ id: 'i-undone', ver: 3, fileName: '취소한.xlsx', status: 'undone', undoable: false, undoableHere: false, appliedAt: '2026-12-08T02:00:00.000Z' }),
+          histEntry({ id: 'i-old', ver: 2, fileName: '옛버전.xlsx', undoableHere: false }),
+          histEntry({ id: 'i-null', ver: null, fileName: '버전모름.xlsx', undoableHere: false }),
+        ]),
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 10));
+    });
+    fireEvent.click($('#wk-tab-imp')!);
+    await waitFor(() => expect($('#wk-imp')!.textContent).toContain('지금.xlsx'));
+    const rows = $$('#wk-imp .wk-row');
+    expect(rows.map((r) => r.textContent)).toEqual([expect.stringContaining('지금.xlsx'), expect.stringContaining('취소한.xlsx')]);
+    expect(rows[1]!.querySelector('.badge')!.textContent).toBe('취소함');
+    expect(rows[0]!.querySelector('.badge')).toBeNull();
+    expect($('#wk-n-imp')!.textContent).toBe('1');
+    expect($$('[data-wiu]').map((b) => b.getAttribute('data-wiu'))).toEqual(['i-now']);
   });
 });

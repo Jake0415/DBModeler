@@ -270,12 +270,13 @@ export async function runApply(
       const nm = await deps.domName(id);
       if (nm) domNames.set(id, nm);
     }
-    const chk = termRequestItems(reqs.map(reqRow), domNames);
+    // TPFC1-02: 이름을 기다리는 사이 바뀐 행은 다시 고르기(stale) · 사라진 행은 뺀 뒤, 살아 있는 신청 행만 검증한다(T-P2-504r 행 고정 규칙)
+    const cur = gate();
+    if (out(cur)) return cur;
+    const chk = termRequestItems(cur.filter((p) => isRequest(p.action) && !st.docs.has(p.itemId)).map(reqRow), domNames);
     if (chk.blank || chk.noDom.length) return { kind: 'invalid', blank: chk.blank, noDom: chk.noDom };
     // ① 신청 전 최신 미리보기로 대상 확인
-    const live = gate();
-    if (out(live)) return live;
-    const pre = await deps.preview(live);
+    const pre = await deps.preview(cur);
     if (!pre.ok) return failOf('preview', pre);
     const fresh = compare(st, input.first, pre.data);
     if (fresh) return { kind: 'review', fresh, preview: pre.data };

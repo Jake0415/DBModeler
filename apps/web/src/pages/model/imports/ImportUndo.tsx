@@ -16,7 +16,10 @@ import { historyKey } from '../../import-excel/Done';
 import { T } from '../../import-excel/importRules';
 import { fmtAt } from '../recover/RecoverBand';
 
-/** 아직 취소할 수 있는 가져오기 묶음(최근 순) */
+/**
+ * 이 영역의 가져오기 이력(최근 순 · 취소 완료 포함 — TPFC1-03). 취소할 수 있는 것은 undoableInVersion으로, 작업본 기록 ‘가져오기’ 목록은
+ * 지금 버전(ver)으로 거른다(목업 importLog(AREA, VER) — 취소 완료는 ‘취소함’).
+ */
 export function useImportBatches(areaId: string, enabled = true) {
   const api = useApi();
   return useQuery({
@@ -27,7 +30,7 @@ export function useImportBatches(areaId: string, enabled = true) {
       if (!r.ok) throw r.error;
       return r.data.items;
     },
-    select: (items: ModelImportHistoryEntry[]) => items.filter((b) => b.status === 'applied' && b.undoable).sort((a, b) => (a.appliedAt < b.appliedAt ? 1 : -1)),
+    select: (items: ModelImportHistoryEntry[]) => [...items].sort((a, b) => (a.appliedAt < b.appliedAt ? 1 : -1)),
   });
 }
 /**
@@ -81,7 +84,8 @@ export function ImportBand(p: { areaId: string; ver: number; batch: ModelImportH
   );
 }
 
-type Armed = { rev: number; plan: ModelImportUndoResult };
+/** also = 이 dryRun에 넣은 함께 지울 항목 — 실행은 이 값으로(화면 고르기가 아직 다시 세는 중이면 실행 단추를 막는다) */
+type Armed = { rev: number; plan: ModelImportUndoResult; also: string[] };
 const REPLAN = '그사이 모델이 바뀌어 목록을 다시 만들었습니다 — 바뀐 항목을 확인한 뒤 다시 누르세요';
 
 /** 가져오기 취소 창 — dryRun 목록 → 두 번 눌러 실행 */
@@ -95,6 +99,8 @@ export function ImportUndoDialog(p: { areaId: string; batch: ModelImportHistoryE
   const [also, setAlso] = useState<string[]>([]);
   const [msg, setMsg] = useState('');
   const [busy, setBusy] = useState(false);
+  /** 고르기가 바뀌어 dryRun으로 다시 세는 중 — 그동안 실행하지 않는다(TPFC1-01) */
+  const [recount, setRecount] = useState(false);
   const first = useRef<HTMLButtonElement>(null);
   const id = p.batch.id;
 
@@ -106,15 +112,30 @@ export function ImportUndoDialog(p: { areaId: string; batch: ModelImportHistoryE
     }
     toast(failureSentence('취소하지 않았습니다', status >= 500 || status === 0 ? undefined : error), 'danger');
   };
-  const dry = async (note = '') => {
+  // 마지막으로 보낸 dryRun만 반영(고르기를 빨리 바꾸면 앞 응답은 버림 — TPFC1-01)
+  const dryNo = useRef(0);
+  /** dryRun — 함께 지울 항목(alsoRemove)까지 넣어 서버가 센 지울 것 · 관계 · seq를 받는다. 실행은 이 계획(seq · also)으로만(26 §8-1) */
+  const dry = async (note = '', with_: readonly string[] = also) => {
+    const no = ++dryNo.current;
+    setRecount(true);
+    setTwice(false);
     const g = await api.call('modelImportsGet', { path: { id } });
-    if (!g.ok) return bad(g.status, g.error);
+    if (no !== dryNo.current) return;
+    if (!g.ok) return void (setRecount(false), bad(g.status, g.error));
     const rev = g.data.batch.rev;
-    const d = await api.call('modelImportsUndo', { path: { id }, body: { dryRun: true }, headers: { 'If-Match': String(rev), 'Idempotency-Key': newIdemKey() } });
+    const body = { dryRun: true, ...(with_.length ? { alsoRemove: [...with_] } : {}) };
+    const d = await api.call('modelImportsUndo', { path: { id }, body, headers: { 'If-Match': String(rev), 'Idempotency-Key': newIdemKey() } });
+    if (no !== dryNo.current) return;
+    setRecount(false);
     if (!d.ok) return bad(d.status, d.error);
-    setArmed({ rev, plan: d.data });
+    setArmed({ rev, plan: d.data, also: [...with_] });
     setTwice(false);
     setMsg(note);
+  };
+  const pick = (itemId: string, on: boolean) => {
+    const next = on ? [...also, itemId] : also.filter((k) => k !== itemId);
+    setAlso(next);
+    void dry('', next);
   };
   useEffect(() => {
     const back = document.activeElement as HTMLElement | null;
@@ -125,7 +146,7 @@ export function ImportUndoDialog(p: { areaId: string; batch: ModelImportHistoryE
     };
   }, []);
   const press = async () => {
-    if (busy || !armed) return;
+    if (busy || !armed || recount) return;
     if (!p.canRun()) return;
     if (!twice) {
       setTwice(true);
@@ -134,8 +155,8 @@ export function ImportUndoDialog(p: { areaId: string; batch: ModelImportHistoryE
     }
     setBusy(true);
     try {
-      const body = { dryRun: false, seq: armed.plan.seq, ...(also.length ? { alsoRemove: also } : {}) };
-      const r = await api.call('modelImportsUndo', { path: { id }, body, headers: { 'If-Match': String(armed.rev), 'Idempotency-Key': idem.key(`${id}:${armed.rev}:${armed.plan.seq}`) } });
+      const body = { dryRun: false, seq: armed.plan.seq, ...(armed.also.length ? { alsoRemove: armed.also } : {}) };
+      const r = await api.call('modelImportsUndo', { path: { id }, body, headers: { 'If-Match': String(armed.rev), 'Idempotency-Key': idem.key(`${id}:${armed.rev}:${armed.plan.seq}:${armed.also.join(',')}`) } });
       idem.settle(r);
       if (r.ok) {
         void qc.invalidateQueries({ queryKey: historyKey(p.areaId) });
@@ -169,7 +190,7 @@ export function ImportUndoDialog(p: { areaId: string; batch: ModelImportHistoryE
           {plan ? (
             <>
               <div id="iu-sum">
-                지울 것 {plan.remove} · 가져온 뒤 고친 항목 {plan.edited.filter((x) => !x.removed && !also.includes(x.itemId)).length}(남김) · 함께 지워지는 관계 {plan.relations}
+                지울 것 {plan.remove} · 가져온 뒤 고친 항목 {plan.edited.filter((x) => !x.removed && !armed!.also.includes(x.itemId)).length}(남김) · 함께 지워지는 관계 {plan.relations}
               </div>
               {plan.edited.length > 0 && (
                 <table className="tbl box u-mt-8" id="iu-edited">
@@ -190,7 +211,7 @@ export function ImportUndoDialog(p: { areaId: string; batch: ModelImportHistoryE
                             checked={also.includes(x.itemId)}
                             disabled={x.removed}
                             aria-label={`${x.name} 함께 지우기${x.removed ? ' (지웠거나 다시 가져와 고를 수 없음)' : ''}`}
-                            onChange={(e) => setAlso((a) => (e.target.checked ? [...a, x.itemId] : a.filter((k) => k !== x.itemId)))}
+                            onChange={(e) => pick(x.itemId, e.target.checked)}
                           />
                         </td>
                         <td>
@@ -220,7 +241,7 @@ export function ImportUndoDialog(p: { areaId: string; batch: ModelImportHistoryE
             닫기 (Esc)
           </button>
           <span className="grow" />
-          <button type="button" className="btn danger" id="iu-ok" aria-disabled={!plan || busy || undefined} onClick={() => void press()}>
+          <button type="button" className="btn danger" id="iu-ok" aria-disabled={!plan || busy || recount || undefined} onClick={() => void press()}>
             {twice ? '한 번 더 눌러 가져오기 취소' : '가져오기 취소'}
           </button>
         </div>

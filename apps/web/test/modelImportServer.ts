@@ -91,6 +91,8 @@ export interface FakeImports {
   failCode: string | null;
   history: ModelImportHistoryEntry[];
   undoPlan: ModelImportUndoResult;
+  /** (선택) alsoRemove별 계획 — dryRun · 실행 모두 이 계획으로 셈(seq 대조 포함) */
+  undoPlanFor?: (alsoRemove: string[]) => ModelImportUndoResult;
   commitResult: ModelImportCommitResult;
   /** 요청별 차례 응답 — 키: upload · get · plan · issues · choices · commit · discard · undo · history */
   queue: Partial<Record<string, Canned[]>>;
@@ -217,12 +219,14 @@ export function fakeImports(next: Responder): FakeImports {
           return ok;
         }
         if (method === 'POST' && op === 'undo') {
-          const ub = body as { dryRun: boolean; seq?: number };
-          if (ub.dryRun) return { status: 200, body: f.undoPlan };
+          const ub = body as { dryRun: boolean; seq?: number; alsoRemove?: string[] };
+          // 함께 지울 항목(alsoRemove)에 따라 서버가 다시 센 계획(TPFC1-01) — 없으면 고정 계획
+          const plan = f.undoPlanFor?.(ub.alsoRemove ?? []) ?? f.undoPlan;
+          if (ub.dryRun) return { status: 200, body: plan };
           // 실제 서버(383 ~ 384줄): 확인 창의 seq와 지금 seq가 다르면 409 IMPORT_PLAN_CHANGED
-          if (ub.seq !== f.undoPlan.seq) return conflict('IMPORT_PLAN_CHANGED', '취소하지 않았습니다. 그사이 바뀌었습니다. 다시 확인하세요', { basis: [], changes: [] });
+          if (ub.seq !== plan.seq) return conflict('IMPORT_PLAN_CHANGED', '취소하지 않았습니다. 그사이 바뀌었습니다. 다시 확인하세요', { basis: [], changes: [] });
           Object.assign(b, { status: 'undone', rev: b.rev + 1 });
-          return { status: 200, body: { ...f.undoPlan, dryRun: false, changeBatchId: 'cb-undo' } };
+          return { status: 200, body: { ...plan, dryRun: false, changeBatchId: 'cb-undo' } };
         }
       }
       if (method === 'GET' && /^\/api\/v1\/areas\/[^/]+\/model-imports$/.test(path)) {

@@ -950,6 +950,50 @@ describe('수정 5(요청은 최신 행에서 — TP2504-01 · R4-01)', () => {
     expect(stdSentOf(f, 'apply')).toHaveLength(0);
   });
 
+  describe('[TPFC1-02] 도메인 이름 조회를 기다리는 사이', () => {
+    const reqRow = (itemId: string, name: string, phys: string, domainId: string) =>
+      row({ itemId, name, phys, st: 'comb', code: 'T-COMB', s: 'comb', actions: ['request_term', 'keep_ex'], proposal: { termId: null, name, phys, domainId } });
+    const start = async () => {
+      const { h, wrap } = holder((m, p) => m === 'GET' && p.startsWith('/api/v1/dictionary/domain/'));
+      const r = await open('/standardize?area=a1', 'tmodin', (x) => {
+        x.rows.push(reqRow('at9', '고객번호', 'CUST_NO', 'D-C055'), reqRow('at10', '고객메모', 'CUST_MEMO', 'D-GONE'));
+        x.domains['D-C055'] = '번호V20';
+        wrap(x);
+      });
+      fireEvent.click($('#sd-clear'));
+      fireEvent.click(box('at9'));
+      fireEvent.click(box('at10'));
+      fireEvent.click($('#sd-apply'));
+      await waitFor(() => expect(document.querySelector('#ap-reqf')).not.toBeNull());
+      fireEvent.change($('#ap-why'), { target: { value: '고객 용어' } });
+      h.on = true;
+      fireEvent.click($('#ap-go'));
+      await waitFor(() => expect(h.held).toBe(true));
+      return { f: r.f, h };
+    };
+    it('이름을 못 얻는 행이 그사이 사라지면 그 행만 빼고 남은 행은 신청 — 결재 문서 1건', async () => {
+      const { f, h } = await start();
+      f.rows = f.rows.filter((r) => r.itemId !== 'at10');
+      await relist(f);
+      h.on = false;
+      h.release();
+      await waitFor(() => expect(stdSentOf(f, 'request')).toHaveLength(1));
+      expect((stdSentOf(f, 'request')[0]!.body as { items: unknown[] }).items).toEqual([{ key: 't1', kind: 'term', op: 'add', name: '고객번호', abbr: 'CUST_NO', dom: '번호V20' }]);
+      expect(screen.queryByText(/속성 용어 신청에는 도메인이 필요합니다/)).toBeNull();
+    });
+    it('그사이 제안 도메인이 바뀌면 ‘도메인 필요’로 끝내지 않고 다시 고르기 — 신청 안 보냄', async () => {
+      const { f, h } = await start();
+      const r10 = f.rows.find((r) => r.itemId === 'at10')!;
+      r10.proposal = { ...r10.proposal!, domainId: 'D-C055' };
+      await relist(f);
+      h.on = false;
+      h.release();
+      expect(await screen.findByText(/처리 선택이 그사이 바뀐 행 1건이 있어 보내지 않았습니다 — 고객기본\.고객메모/)).toBeTruthy();
+      expect(screen.queryByText(/속성 용어 신청에는 도메인이 필요합니다/)).toBeNull();
+      expect(stdSentOf(f, 'request')).toHaveLength(0);
+    });
+  });
+
   it('[TP2504-R5-02] 신청 전 미리보기를 기다리는 사이 제안 도메인만 바뀌어도 approvalsCreate를 보내지 않음', async () => {
     const { h, wrap } = holder((m, p) => m === 'POST' && p.endsWith('/std-align/preview'));
     const { f } = await open('/standardize?area=a1', 'tmodin', wrap);
