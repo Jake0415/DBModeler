@@ -90,6 +90,25 @@ async function seedDoc(p: Page, area: string, fn: (d: Y.Doc) => void): Promise<v
     ws.destroy();
   }
 }
+/** 서버 문서 읽기(공동 편집 WS 첫 동기화 — 쓰지 않음) — 속성 값 확인용 */
+async function readAttr(p: Page, area: string, entityId: string, attrId: string): Promise<Record<string, unknown> | null> {
+  const ver = await editVer(p, area);
+  const ws = await CollabClient.open({ url: collab!.url, name: `model:${area}:${ver}`, sid: await sidOf(p.context()) });
+  try {
+    const e = ws.doc.getMap('entities').get(entityId) as Y.Map<unknown> | undefined;
+    const a = (e?.get('attrs') as Y.Map<Y.Map<unknown>> | undefined)?.get(attrId);
+    return a ? (a.toJSON() as Record<string, unknown>) : null;
+  } finally {
+    ws.destroy();
+  }
+}
+/** 공동 편집으로 속성 칸 바꾸기 */
+async function setAttr(p: Page, area: string, entityId: string, attrId: string, vals: Record<string, unknown>): Promise<void> {
+  await seedDoc(p, area, (d) => {
+    const a = ((d.getMap('entities').get(entityId) as Y.Map<unknown>).get('attrs') as Y.Map<Y.Map<unknown>>).get(attrId)!;
+    for (const [k, v] of Object.entries(vals)) a.set(k, v);
+  });
+}
 /** ‘전체’ 보기에 엔터티를 격자로 놓는다(화면 안에서 고를 수 있게) — 보기가 없으면 만든다 */
 function placeAll(d: Y.Doc, ids: string[]): void {
   const pos = ids.map((entity, i) => ({ entity, x: 40 + (i % 4) * 280, y: 40 + Math.floor(i / 4) * 240 }));
@@ -140,9 +159,9 @@ test.describe('관계 패널', () => {
   let area = '';
   let p: Page;
   // id 고정 — 화면에서 고르기 위해
-  const E = { cust: `e-cust-${RUN}`, ord: `e-ord-${RUN}`, det: `e-det-${RUN}`, wh: `e-wh-${RUN}`, stk: `e-stk-${RUN}`, emp: `e-emp-${RUN}`, ship: `e-ship-${RUN}`, park: `e-park-${RUN}`, pt: `e-pt-${RUN}` };
-  const A = { custNo: `a-cno-${RUN}`, ordNo: `a-ono-${RUN}`, ordCust: `a-ocno-${RUN}`, ordMemo: `a-omemo-${RUN}`, ordEmp: `a-oemp-${RUN}`, detOrd: `a-dono-${RUN}`, detSeq: `a-dseq-${RUN}`, empNo: `a-eno-${RUN}`, shipNo: `a-sno-${RUN}`, shipEmp: `a-semp-${RUN}`, parkNo: `a-pno-${RUN}`, parkEmp: `a-pemp-${RUN}`, ptNo: `a-ptno-${RUN}`, ptCust: `a-ptc-${RUN}`, stkNo: `a-stno-${RUN}` };
-  const R = { custOrd: `r-co-${RUN}`, ordDet: `r-od-${RUN}`, whStk: `r-ws-${RUN}`, ordWh: `r-ow-${RUN}`, empOrd: `r-eo-${RUN}`, empShip: `r-es-${RUN}`, empPark: `r-ep-${RUN}`, custPt: `r-cp-${RUN}` };
+  const E = { cust: `e-cust-${RUN}`, ord: `e-ord-${RUN}`, det: `e-det-${RUN}`, wh: `e-wh-${RUN}`, stk: `e-stk-${RUN}`, emp: `e-emp-${RUN}`, ship: `e-ship-${RUN}`, park: `e-park-${RUN}`, pt: `e-pt-${RUN}`, cp: `e-cp-${RUN}` };
+  const A = { custNo: `a-cno-${RUN}`, ordNo: `a-ono-${RUN}`, ordCust: `a-ocno-${RUN}`, ordMemo: `a-omemo-${RUN}`, ordEmp: `a-oemp-${RUN}`, detOrd: `a-dono-${RUN}`, detSeq: `a-dseq-${RUN}`, empNo: `a-eno-${RUN}`, shipNo: `a-sno-${RUN}`, shipEmp: `a-semp-${RUN}`, parkNo: `a-pno-${RUN}`, parkEmp: `a-pemp-${RUN}`, ptNo: `a-ptno-${RUN}`, ptCust: `a-ptc-${RUN}`, stkNo: `a-stno-${RUN}`, cpNo: `a-cpno-${RUN}`, cpCust: `a-cpc-${RUN}` };
+  const R = { custOrd: `r-co-${RUN}`, ordDet: `r-od-${RUN}`, whStk: `r-ws-${RUN}`, ordWh: `r-ow-${RUN}`, empOrd: `r-eo-${RUN}`, empShip: `r-es-${RUN}`, empPark: `r-ep-${RUN}`, custPt: `r-cp-${RUN}`, custCp: `r-ccp-${RUN}` };
 
   test.beforeAll(async ({ browser }) => {
     test.setTimeout(180_000);
@@ -151,7 +170,7 @@ test.describe('관계 패널', () => {
     await openModel(p, area);
     const v = (n: string, phys: string, o: Record<string, unknown> = {}) => ({ name: n, phys, type: 'VARCHAR2', len: 10, desc: `${n} 시험 설명입니다`, ...o });
     await seedDoc(p, area, (d) => {
-      addEntity(d, { id: E.cust, name: '고객', phys: 'TB_CUST', desc: '고객 정보 시험', attrs: [v('고객번호', 'CUST_NO', { id: A.custNo, pk: true, nn: true })] });
+      addEntity(d, { id: E.cust, name: '고객', phys: 'TB_CUST', desc: '고객 정보 시험', attrs: [v('고객번호', 'CUST_NO', { id: A.custNo, pk: true, nn: true, dom: 'D-C055' })] });
       addEntity(d, {
         id: E.ord, name: '주문', phys: 'TB_ORDR', desc: '주문 정보 시험',
         attrs: [
@@ -176,6 +195,9 @@ test.describe('관계 패널', () => {
       addRelation(d, { id: R.empShip, from: E.emp, to: E.ship, kind: 'nonid', name: '관리', opt: 'may', xg: `X-${RUN}`, fk: [{ child: A.shipEmp, parent: A.empNo }] });
       addRelation(d, { id: R.empPark, from: E.emp, to: E.park, kind: 'one', name: '보유', opt: 'may', fk: [{ child: A.parkEmp, parent: A.empNo }] });
       addRelation(d, { id: R.custPt, from: E.cust, to: E.pt, kind: 'nonid', name: '적립', opt: 'must', fk: [{ child: A.ptCust, parent: A.custNo }] });
+      // BH-model-323 재확인용 — 남긴 컬럼을 그사이 PK로 바꿀 관계
+      addEntity(d, { id: E.cp, name: '쿠폰', phys: 'TB_CPN', desc: '쿠폰 정보 시험', attrs: [v('쿠폰번호', 'CPN_NO', { id: A.cpNo, pk: true, nn: true }), v('고객번호', 'CUST_NO', { id: A.cpCust, nn: true })] });
+      addRelation(d, { id: R.custCp, from: E.cust, to: E.cp, kind: 'nonid', name: '발급', opt: 'must', fk: [{ child: A.cpCust, parent: A.custNo }] });
       placeAll(d, Object.values(E));
     });
   });
@@ -201,6 +223,11 @@ test.describe('관계 패널', () => {
     await expect(toast(p)).toContainText('타입 · 도메인을 부모 키에 맞춤');
     await expect(sel).toHaveValue(A.ordMemo);
     await expect(rp).toContainText(/FK 반영 · \S+/);
+    // 새로 짝이 된 컬럼(NUMBER(5) · 도메인 없음)의 타입 · 도메인이 부모 키(VARCHAR2(10) · D-C055)와 같아짐 — 서버 문서로 확인
+    await expect.poll(async () => {
+      const a = await readAttr(p, area, E.ord, A.ordMemo);
+      return a && { type: a.type, len: a.len, dom: a.dom };
+    }, { timeout: 15_000 }).toEqual({ type: 'VARCHAR2', len: 10, dom: 'D-C055' });
     // 되돌려 다른 시험에 영향이 없게
     await sel.selectOption(A.ordCust);
     await expect(sel).toHaveValue(A.ordCust);
@@ -249,7 +276,7 @@ test.describe('관계 패널', () => {
     await expect(rp2.locator('#rel-cascade')).toContainText('포인트');
     // 되돌림
     await rp2.locator('#rel-ondel').selectOption('none');
-    await expect(toast(p)).toContainText('부모 행을 지울 때: 막기 — DDL에만 반영됩니다');
+    await expect(toast(p)).toContainText('부모 행을 지울 때: 자식이 있으면 막기 (기본 · NO ACTION) — DDL에만 반영됩니다');
   });
 
   test('[BH-model-317] FK가 필수일 때 SET NULL — 항목 비활성 ‘— FK가 필수라 쓸 수 없음’', async () => {
@@ -286,12 +313,20 @@ test.describe('관계 패널', () => {
     await rp.locator('#rel-del').click();
     const band = p.locator('#rel-pend');
     await expect(band).toBeVisible();
-    await expect(band).toContainText('모델에서 고객 → 포인트 관계를 삭제합니다');
-    await expect(band).toContainText(/운영 DB/);
-    await expect(band.locator('details summary', { hasText: '자세히' })).toBeVisible();
     const keep = band.getByRole('button', { name: '일반 컬럼으로 남김' });
     const del = band.getByRole('button', { name: 'FK 컬럼도 삭제' });
     const cancel = band.getByRole('button', { name: '취소 (Esc)' });
+    // 띠가 뜬 직후(0.3초 안) 선택 버튼은 비활성 — 실수로 Enter 두 번 막기(목업 3127)
+    await keep.waitFor();
+    expect(await keep.isDisabled(), '띠가 뜬 직후 [일반 컬럼으로 남김] 비활성').toBe(true);
+    expect(await del.isDisabled(), '띠가 뜬 직후 [FK 컬럼도 삭제] 비활성').toBe(true);
+    await expect(band).toContainText('모델에서 고객 → 포인트 관계를 삭제합니다');
+    // 운영 DB 행은 바뀌지 않는다는 안내
+    await expect(band).toContainText('관계와 FK 제약을 모델에서 뺍니다. 운영 DB의 행은 바뀌지 않습니다');
+    // 영향 — 자식 · 이 관계의 컬럼(포인트 · 컬럼 1개 고객번호) · DDL FK 변화
+    await expect(band).toContainText(/포인트 · 이 관계의 컬럼 1개 \(고객번호\)/);
+    await expect(band).toContainText(/DDL: .*FK/);
+    await expect(band.locator('details summary', { hasText: '자세히' })).toBeVisible();
     await expect(keep).toBeVisible();
     await expect(del).toBeVisible();
     await expect(cancel).toBeFocused();
@@ -317,6 +352,24 @@ test.describe('관계 패널', () => {
     await expect(toast(p)).toContainText('남긴 컬럼 1개를 지웠습니다');
     await expect(toast(p).getByRole('button', { name: '실행 취소' })).toBeVisible();
     await expect(p.locator(`#n-${E.pt} [data-a="${A.ptCust}"]`)).toHaveCount(0);
+    expect(await readAttr(p, area, E.pt, A.ptCust), '서버 문서에서도 지워짐').toBeNull();
+  });
+
+  test('[BH-model-323] [이 컬럼도 지우기] — 누르는 순간 다시 확인해 그사이 PK가 된 남긴 컬럼은 지우지 않음', async () => {
+    const rp = await openRel(p, E.cp, R.custCp);
+    await rp.locator('#rel-del').click();
+    const keep = p.locator('#rel-pend').getByRole('button', { name: '일반 컬럼으로 남김' });
+    await expect(keep).toBeEnabled({ timeout: 2_000 });
+    await keep.click();
+    const t = p.locator('.toast', { hasText: '고객 → 쿠폰 관계를 삭제했습니다' }).first();
+    await expect(t.getByRole('button', { name: '이 컬럼도 지우기' })).toBeVisible();
+    // 토스트를 누르기 전에 다른 접속에서 남긴 컬럼(쿠폰.고객번호)을 PK로 바꾼다
+    await setAttr(p, area, E.cp, A.cpCust, { pk: true, nn: true });
+    await p.waitForTimeout(1_000); // 공동 편집 갱신이 이 탭에 닿을 시간
+    await t.getByRole('button', { name: '이 컬럼도 지우기' }).click();
+    // PK가 된 컬럼은 남는다(화면 · 서버 문서)
+    await expect(p.locator(`#n-${E.cp} [data-a="${A.cpCust}"]`)).toHaveCount(1);
+    await expect.poll(async () => (await readAttr(p, area, E.cp, A.cpCust))?.pk ?? null, { timeout: 10_000 }).toBe(true);
   });
 });
 
@@ -326,6 +379,8 @@ test.describe('모델 검증 패널 · 표준 예외 창', () => {
   let p: Page;
   const E = { bad: `e-bad-${RUN}`, ok: `e-ok-${RUN}`, req: `e-req-${RUN}` };
   const A = { nonStd: `a-ns-${RUN}`, pk: `a-pk-${RUN}`, nophys: `a-np-${RUN}` };
+  const V2 = `v-req-${RUN}`;
+  const num = async (l: Locator) => Number(((await l.textContent()) ?? '').replace(/\D/g, ''));
 
   test.beforeAll(async ({ browser }) => {
     test.setTimeout(180_000);
@@ -344,6 +399,8 @@ test.describe('모델 검증 패널 · 표준 예외 창', () => {
       // 엔터티 용어 신청 중인 테이블명(물리명 없음 + reqDoc)
       addEntity(d, { id: E.req, name: '가맹점', phys: '', desc: '가맹점 정보 시험 설명', reqDoc: 'D-G6B05-ENT', attrs: [{ id: A.pk, name: '고객번호', phys: 'CUST_NO', type: 'VARCHAR2', len: 10, pk: true, nn: true, desc: '고객을 구별하는 번호' }] });
       placeAll(d, [E.bad, E.req]);
+      // BH-model-343: ‘고객’이 없는 보기(가맹점만)
+      addView(d, { id: V2, name: '가맹점만', pos: [{ entity: E.req, x: 40, y: 40 }] });
     });
   });
 
@@ -384,10 +441,18 @@ test.describe('모델 검증 패널 · 표준 예외 창', () => {
     await expect(name).toContainText('문제 없음');
   });
 
-  test('[BH-model-332] [다시 검사] — 토스트 ‘모델 검증을 다시 실행했습니다 — 막음 <n> · 경고 <n>’', async () => {
+  test('[BH-model-332] [다시 검사] — 패널을 연 뒤 막음이 새로 생기면 다시 계산 · 토스트 ‘모델 검증을 다시 실행했습니다 — 막음 <n> · 경고 <n>’', async () => {
     const pn = await openCheck(p);
+    const b0 = await num(pn.locator('#ck-n'));
+    // 패널을 연 뒤 다른 접속에서 PK 없는 엔터티(막음 1 — 식별자 없음)를 더한다(이름 · 설명은 채움)
+    await seedDoc(p, area, (d) => addEntity(d, { name: '추가막음', phys: 'TB_ADD_BLK', desc: '다시 검사 시험 엔터티', attrs: [{ name: '추가값', phys: 'ADD_V', type: 'VARCHAR2', len: 10, desc: '다시 검사 시험 속성' }] }));
+    await expect(p.locator('.react-flow__node', { hasText: '추가막음' })).toHaveCount(1, { timeout: 15_000 });
     await pn.getByRole('button', { name: '다시 검사' }).click();
-    await expect(toast(p)).toContainText(/모델 검증을 다시 실행했습니다 — 막음 \d+ · 경고 \d+/);
+    // 항목 · 집계 갱신(문구와 따로 숫자로)
+    await expect.poll(() => num(pn.locator('#ck-n')), { timeout: 10_000 }).toBe(b0 + 1);
+    await expect(pn.locator('details.mc-g[data-g="struct"] tr', { hasText: '추가막음' }).first()).toBeVisible();
+    const w = await num(pn.locator('#ck-w'));
+    await expect(toast(p)).toContainText(`모델 검증을 다시 실행했습니다 — 막음 ${b0 + 1} · 경고 ${w}`);
   });
 
   test('[BH-model-333] [엑셀로 내려받기] — 검증 결과 엑셀 내려받기 · 토스트 ‘모델 검증 결과를 엑셀로 내려받았습니다 — <시스템>_<영역>_모델검증_v<n>.xlsx’', async () => {
@@ -398,10 +463,22 @@ test.describe('모델 검증 패널 · 표준 예외 창', () => {
     await expect(toast(p)).toContainText(/모델 검증 결과를 엑셀로 내려받았습니다 — .+_모델검증_v\d+\.xlsx/);
   });
 
-  test('[BH-model-343] 항목 이름 클릭 — 캔버스에서 그 엔터티 선택 · 검증 패널은 열린 채', async () => {
+  test('[BH-model-343] 항목 이름 클릭 — 보기에 없는 엔터티의 속성 항목이면 전체 보기로 · 그 엔터티 · 속성 행 선택 · 가운데로 · 검증 패널은 열린 채', async () => {
+    // ‘고객’이 없는 보기로 바꾼 뒤
+    await p.locator('#viewsel').selectOption(V2);
+    await expect(p.locator(`#n-${E.bad}`)).toHaveCount(0);
     const pn = await openCheck(p);
-    await pn.locator(`[data-ckgo="${E.bad}"]`).first().click();
-    await expect(p.locator(`#n-${E.bad}`)).toHaveClass(/selected|sel/);
+    // 고객.고객명(물리명 없음 — 구조 › 물리 정보) 속성 항목
+    await pn.locator(`[data-ckgo="${E.bad}"][data-ckai="${A.nophys}"]`).first().click();
+    await expect(p.locator('#viewsel'), '전체 보기로 전환').toHaveValue('all');
+    const node = p.locator(`#n-${E.bad}`);
+    await expect(node).toHaveClass(/selected|sel/);
+    await expect(node.locator(`[data-a="${A.nophys}"]`), '그 속성 행도 선택').toHaveClass(/sel|on|active/);
+    // 가운데로 — 노드 가운데가 캔버스 가운데 근처(가로 · 세로 각 30% 안)
+    await expect.poll(async () => {
+      const cv = (await p.locator('#cv').boundingBox())!, nb = (await node.boundingBox())!;
+      return Math.abs(nb.x + nb.width / 2 - (cv.x + cv.width / 2)) < cv.width * 0.3 && Math.abs(nb.y + nb.height / 2 - (cv.y + cv.height / 2)) < cv.height * 0.3;
+    }, { timeout: 5_000 }).toBe(true);
     await expect(pn).toBeVisible();
   });
 
@@ -450,13 +527,20 @@ test.describe('모델 검증 패널 · 표준 예외 창', () => {
 
   test('[BH-model-327] 사유 입력 후 [예외 기록] — 속성이 예외 · 창 닫힘 · 토스트 ‘‘고객.고객가나다라’을 예외로 기록했습니다 — 남은 미준수 <n>건 · …’ + [실행 취소]', async () => {
     const pn = await openCheck(p);
+    const stdRows = pn.locator('details.mc-g[data-g="std"] tr');
     await (await stdRow(pn, '고객.고객가나다라')).getByRole('button', { name: /예외/ }).click();
+    const bad0 = await stdRows.count();
     const dlg = p.getByRole('dialog', { name: /표준 예외로 유지/ });
     await dlg.getByRole('textbox').first().fill('외부 기관 연계 컬럼이라 이름을 유지합니다');
     await dlg.getByRole('button', { name: '예외 기록' }).click();
     await expect(dlg).toHaveCount(0);
-    await expect(toast(p)).toContainText(/‘고객\.고객가나다라’을 예외로 기록했습니다 — 남은 미준수 \d+건 · 확정 결재에서 DA가 검토합니다/);
+    await expect(toast(p)).toContainText(`‘고객.고객가나다라’을 예외로 기록했습니다 — 남은 미준수 ${bad0 - 1}건 · 확정 결재에서 DA가 검토합니다`);
     await expect(toast(p).getByRole('button', { name: '실행 취소' })).toBeVisible();
+    // 실행 취소 전: 속성이 예외(서버 문서 s = ex · 사유) · 표준 미준수 항목에서 빠짐(준수율 갱신)
+    await expect.poll(async () => { const a = await readAttr(p, area, E.bad, A.nonStd); return a && { s: a.s, why: a.exReason }; }, { timeout: 10_000 })
+      .toEqual({ s: 'ex', why: '외부 기관 연계 컬럼이라 이름을 유지합니다' });
+    await expect(stdRows.filter({ hasText: '고객.고객가나다라' })).toHaveCount(0);
+    await expect(stdRows).toHaveCount(bad0 - 1);
     await toast(p).getByRole('button', { name: '실행 취소' }).click();
   });
 
@@ -656,7 +740,7 @@ test.describe('확정 신청 패널', () => {
     expect((await versions(pg, a)).find((x) => x.ver === 1)?.state, '신청하지 않음 — 작업 중 그대로').toBe('edit');
   });
 
-  test('[BH-model-361] 연결된 용어 신청이 회수됨 — 신청하지 않고 토스트 ‘용어 신청이 반려·회수된 속성 <n>건이 있습니다(<목록>) — 표준 맞추기에서 다시 맞춘 뒤 신청하세요’', async ({ browser }) => {
+  test('[BH-model-351][BH-model-361] 연결된 용어 신청 표(속성 · 문서 링크 · 단계) · 그 신청이 회수됨 — 신청하지 않고 토스트 ‘용어 신청이 반려·회수된 속성 <n>건이 있습니다(<목록>) — 표준 맞추기에서 다시 맞춘 뒤 신청하세요’', async ({ browser }) => {
     const a = await mkArea(`G6B05 용어회수 ${RUN}`);
     const pg = await newPage(browser, 'tmod');
     // tmod가 단어 신청(API) → 회수(API)
@@ -679,7 +763,13 @@ test.describe('확정 신청 패널', () => {
     });
     const cf = await openConfirm(pg, a);
     // 351: 연결된 용어 신청 표 — 문서 링크 approvals?doc=
-    await expect(cf.locator('#cf-req a[href*="doc="]')).toHaveCount(1);
+    // 351: 연결된 용어 신청 <n> 표 — 속성(엔터티.속성) · 문서 링크 approvals?doc=<문서> · 단계(목업 517 · app.js STEP_NAME)
+    await expect(cf).toContainText(/연결된 용어 신청\s*1/);
+    const reqRow = cf.locator('#cf-req tr', { hasText: `고객.고객${w}` });
+    await expect(reqRow).toHaveCount(1);
+    await expect(reqRow.locator('a')).toHaveText(doc.id);
+    expect(new URL((await reqRow.locator('a').getAttribute('href'))!, BASE).searchParams.get('doc'), '문서 링크 doc 값').toBe(doc.id);
+    await expect(reqRow).toContainText('DA 승인');
     await expect(cf).toContainText('반려·회수된 신청이 있으면 확정할 수 없습니다');
     const wd = await pg.request.post(`/api/v1/approvals/${doc.id}/withdraw`, { headers: { 'If-Match': String(doc.rev) }, data: { why: 'G6B05 회수' } });
     expect(wd.status(), `용어 신청 회수 — ${await wd.text()}`).toBe(200);
@@ -700,8 +790,11 @@ test.describe('확정 신청 패널', () => {
     const r = await adm!.patch('/api/v1/users/tmodin', { headers: { 'idempotency-key': randomUUID() }, data: { systems: ['RQMS'] } });
     expect(r.status(), `역할 회수 — ${await r.text()}`).toBe(200);
     try {
-      await expect(cf.locator('#cf-go'), '역할이 바뀐 뒤에도 [확정 신청]을 누를 수 있고, 누르면 이유 토스트').toBeEnabled();
-      await cf.locator('#cf-go').click();
+      // 장부 결정(g6b-ledger 15 · D-070 2와 같은 꼴): 흐리게(aria-disabled) + 누르면 이유 토스트
+      const go = cf.locator('#cf-go');
+      await expect(go, '신청 범위가 빠지면 [확정 신청] 흐리게(aria-disabled)').toHaveAttribute('aria-disabled', 'true', { timeout: 10_000 });
+      await expect(go).toHaveClass(/disabled/);
+      await go.click({ force: true }); // aria-disabled = Playwright가 사용 불가로 보고 기다린다 — 사람이 누르는 것과 같게
       await expect(toast(pg)).toContainText('확정 신청 권한이 없습니다 — 담당 시스템의 모델러만 신청합니다');
       expect((await versions(adm!, a)).find((x) => x.ver === 1)?.state, '신청하지 않음').toBe('edit');
     } finally {
@@ -749,10 +842,23 @@ test.describe('확정 신청 패널', () => {
     // 정상 신청
     const cf = await openConfirm(pg, a);
     await cf.locator('#cf-why').fill('G6B05 정상 확정 신청');
+    const ccShown = await cf.locator('#cf-ccl [data-cc]').evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.cc ?? ''));
     const [res] = await Promise.all([pg.waitForResponse((r) => r.request().method() === 'POST' && /\/submit$/.test(new URL(r.url()).pathname)), cf.locator('#cf-go').click()]);
     expect(res.status(), await res.text()).toBe(201);
     const docId = ((await res.json()) as { docId: string }).docId;
-    await expect(pg.locator('.toast', { hasText: `확정 신청 ${docId}` }).first()).toContainText(new RegExp(`확정 신청 ${docId} — 1단계 담당 \\d+명에게 알렸습니다\\. 결재가 끝날 때까지 이 업무 영역은 조회 전용입니다`));
+    // 새 결재 문서 = 참조자 · 사유 · 제출 시점 모델 사본(문서 조회 · 사본 조회)
+    const dr = await pg.request.get(`/api/v1/approvals/${docId}`);
+    expect(dr.status(), `문서 조회 — ${await dr.text()}`).toBe(200);
+    const doc = (await dr.json()) as { type: string; area: string | null; ver?: number; why: string; cc: string[]; snapshotHash?: string };
+    expect({ type: doc.type, area: doc.area, ver: doc.ver, why: doc.why }).toEqual({ type: 'model', area: a, ver: 1, why: 'G6B05 정상 확정 신청' });
+    expect([...doc.cc].sort(), '참조자 = 패널에서 고른 사람').toEqual([...ccShown].sort());
+    expect(doc.snapshotHash, '제출 사본 해시').toBeTruthy();
+    const sr = await pg.request.get(`/api/v1/areas/${a}/versions/1/snapshot`);
+    expect(sr.status(), `제출 사본 — ${await sr.text()}`).toBe(200);
+    const snapMemos = (((await sr.json()) as { body: { memos?: Array<{ text: string }> } }).body.memos ?? []).map((m) => m.text);
+    expect(snapMemos, '제출 시점 모델 사본 = 메모 그대로').toEqual(['정상 신청 메모']);
+    // 알림 문구는 soft — 실패해도 뒤(조회 전용 · 358) 판정을 이어 간다(시험은 실패로 남음)
+    await expect.soft(pg.locator('.toast', { hasText: `확정 신청 ${docId}` }).first()).toContainText(new RegExp(`확정 신청 ${docId} — 1단계 담당 \\d+명에게 알렸습니다\\. 결재가 끝날 때까지 이 업무 영역은 조회 전용입니다`));
     // 다시 열려 검토 중(조회 전용)
     await expect(pg.locator('#pn-confirm')).toHaveCount(0);
     await expect(pg.getByText(/검토 중/).first()).toBeVisible({ timeout: 15_000 });
@@ -762,6 +868,11 @@ test.describe('확정 신청 패널', () => {
     // 358: 진행 중인데 두 번째 탭에서 [확정 신청] — 새 문서를 만들지 않고 알림
     await cf2.locator('#cf-go').click();
     await expect(toast(stale)).toContainText(`이미 진행 중인 확정 신청 ${docId}이 있습니다`);
+    // 새 문서를 만들지 않음 — 같은 영역 · 버전의 모델 신청 문서는 1건
+    const lr = await pg.request.get('/api/v1/approvals?box=mine&limit=100');
+    expect(lr.status()).toBe(200);
+    const mine = ((await lr.json()) as { items: Array<{ id: string; type: string; area: string | null }> }).items.filter((x) => x.type === 'model' && x.area === a);
+    expect(mine.map((x) => x.id), '같은 영역 · 버전 신청 문서 1건').toEqual([docId]);
   });
 });
 
@@ -836,8 +947,11 @@ test.describe('확정 신청 회수 창', () => {
     await expect(toast(p)).toContainText(`${docId} 확정 신청을 회수했습니다 — 다시 편집할 수 있습니다`);
     await expect(p.getByRole('dialog')).toHaveCount(0);
     expect((await versions(p, area)).find((x) => x.ver === 1)?.state, '다시 작업 중').toBe('edit');
-    const d = (await (await p.request.get(`/api/v1/approvals/${docId}`)).json()) as { status?: string; step?: string; history?: Array<{ why?: string }> };
-    expect(JSON.stringify(d), '이력에 회수 사유').toContain('G6B05 회수 사유');
+    const d = (await (await p.request.get(`/api/v1/approvals/${docId}`)).json()) as { step: string; history: Array<{ act: string; why: string }> };
+    expect(d.step, '문서 = 회수 상태').toBe('withdrawn');
+    const wd = d.history.filter((h) => h.act === 'withdraw');
+    expect(wd.length, '회수 이력 항목 1건').toBe(1);
+    expect(wd[0]!.why, '회수 이력의 사유').toBe('G6B05 회수 사유');
     await expect(p.locator('#confirm-btn')).toHaveText(/확정 신청/);
   });
 });
@@ -847,6 +961,7 @@ test.describe('표 보기', () => {
   let area = '';
   let p: Page;
   const E = { a: `e-ga-${RUN}`, b: `e-gb-${RUN}`, big: `e-gbig-${RUN}` };
+  const bulkId = (n: number) => `a-bulk-${RUN}-${n}`;
 
   test.beforeAll(async ({ browser }) => {
     test.setTimeout(180_000);
@@ -865,7 +980,7 @@ test.describe('표 보기', () => {
       void pk;
       addEntity(d, { id: E.b, name: '주문', phys: 'TB_ORDR', desc: '주문 정보 시험', attrs: [{ name: '주문번호', phys: 'ORDR_NO', type: 'VARCHAR2', len: 10, pk: true, nn: true, desc: '주문 번호 시험' }, { name: '주문고객메모', phys: 'ORDR_MEMO', type: 'VARCHAR2', len: 100, desc: '메모 시험' }] });
       // 300행 초과(표시 행 제한)
-      addEntity(d, { id: E.big, name: '대량', phys: 'TB_BULK', desc: '대량 속성 시험', attrs: Array.from({ length: 320 }, (_, i) => ({ name: `대량속성${String(i + 1).padStart(3, '0')}`, phys: `BULK_${i + 1}`, type: 'VARCHAR2', len: 10, desc: '대량 속성 시험 설명' })) });
+      addEntity(d, { id: E.big, name: '대량', phys: 'TB_BULK', desc: '대량 속성 시험', attrs: Array.from({ length: 320 }, (_, i) => ({ id: bulkId(i + 1), name: `대량속성${String(i + 1).padStart(3, '0')}`, phys: `BULK_${i + 1}`, type: 'VARCHAR2', len: 10, desc: '대량 속성 시험 설명' })) });
     });
   });
 
@@ -880,15 +995,27 @@ test.describe('표 보기', () => {
 
   test('[BH-model-369][BH-model-370] [표] · Ctrl+F — ‘속성 표 보기’가 열리고(사전 패널 접힘 · 확대 막대 숨김) 찾기 칸 포커스 · Esc · [다이어그램으로 (Esc)] · [다이어그램]으로 닫으면 포커스 복귀', async () => {
     await openModel(p, area);
+    const side = p.locator('#side'), zoom = p.locator('.cv-zoom').first(), band = p.locator('#cv-banner');
+    // 열기 전: 사전 패널 · 확대 막대가 보이는 상태(안내 띠는 있으면 보임)
+    await expect(side, '사전 패널이 열린 상태에서 시작').toBeVisible();
+    await expect(zoom).toBeVisible();
+    const bandShown = await band.isVisible();
     const btn = p.locator('#b-grid');
     await btn.focus();
     await btn.click();
     const g = grid(p);
     await expect(g).toBeVisible();
     await expect(p.locator('#g-find')).toBeFocused();
-    // 370: Esc → 닫히고 열기 전 위치로 포커스
+    // 369: 표가 캔버스를 덮고 사전 패널 접힘 · 안내 띠 · 확대 막대 숨김
+    await expect(side, '사전 패널 접힘').toBeHidden();
+    await expect(zoom, '확대 막대 숨김').toBeHidden();
+    await expect(band, '안내 띠 숨김').toBeHidden();
+    // 370: Esc → 닫히고 사전 패널 상태 복원 · 열기 전 위치로 포커스
     await p.keyboard.press('Escape');
     await expect(grid(p)).toHaveCount(0);
+    await expect(side, '사전 패널 상태 복원(열림)').toBeVisible();
+    await expect(zoom).toBeVisible();
+    if (bandShown) await expect(band).toBeVisible();
     await expect(btn).toBeFocused();
     // Ctrl+F로 열기
     await p.locator('#cv').click({ position: { x: 50, y: 50 } });
@@ -919,16 +1046,25 @@ test.describe('표 보기', () => {
     await expect(g.locator('tbody tr[data-a]')).toHaveCount(325);
   });
 
-  test('[BH-model-372] 거르기 칩 — 그 조건의 속성만 보이고 칩이 눌림 표시', async () => {
+  test('[BH-model-372] 거르기 칩 — 그 조건의 속성만 보이고 칩이 눌림 표시 · 표시 행 수 300으로 초기화', async () => {
     const g = await openGrid(p);
+    const rows = g.locator('tbody tr[data-a]');
+    // 300행을 넘겨 표시해 둔다
+    await g.getByRole('button', { name: /다음 \d+개 보기/ }).click();
+    await expect(rows).toHaveCount(325);
     const bad = g.locator('[data-gf="bad"]');
     await expect(bad, '‘미준수 속성’ 칩 사용 가능').toBeEnabled();
     await expect(bad).not.toHaveAttribute('aria-disabled', 'true');
     await bad.click();
     await expect(bad).toHaveAttribute('aria-pressed', 'true');
+    // 맞는 행만 — 미준수(사전에 없는 이름 ‘대량속성…’)는 보이고, 표준 용어 이름(고객번호 · 고객명 · 주문번호)은 안 보임
+    await expect(rows.filter({ hasText: '대량속성001' })).toHaveCount(1);
+    for (const ok of ['CUST_NO', 'CUST_NM', 'ORDR_NO']) await expect(rows.filter({ hasText: ok }), `표준 속성 ${ok} 숨김`).toHaveCount(0);
     await expect(p.locator('#g-count')).toHaveText(/^\d+개 \/ 전체 325개( · .+)?$/);
+    // 칩을 바꾸면 표시 한도 300으로
     await g.locator('[data-gf="all"]').first().click();
     await expect(g.locator('[data-gf="all"]').first()).toHaveAttribute('aria-pressed', 'true');
+    await expect(rows, '표시 행 수 300으로 초기화').toHaveCount(300);
   });
 
   test('[BH-model-373][BH-model-374] 찾기 — 논리명에 든 행만 · 맞는 글자 강조 · ‘찾은 행 <n>건’ · 없으면 ‘조건에 맞는 속성이 없습니다.’ + [거르기 해제]', async () => {
@@ -950,14 +1086,20 @@ test.describe('표 보기', () => {
     await expect(rep).toBeVisible();
     const go = p.getByRole('button', { name: '보이는 행 논리명 바꾸기' });
     await expect(go).toBeDisabled();
-    await p.locator('#g-find').fill('고객전화');
+    // ‘대량속성’ = 320행 중 300행만 보임(나머지 20행은 숨긴 행)
+    await p.locator('#g-find').fill('대량속성');
     await expect(go).toBeDisabled();
-    await rep.fill('고객연락처');
+    await rep.fill('대량항목');
     await expect(go).toBeEnabled();
     await go.click();
-    await expect(toast(p)).toContainText('보이는 행 1건에서 ‘고객전화’ → ‘고객연락처’로 바꿨습니다(숨긴 행은 그대로) — 표준 매칭을 다시 확인합니다');
+    await expect(toast(p)).toContainText('보이는 행 300건에서 ‘대량속성’ → ‘대량항목’로 바꿨습니다(숨긴 행은 그대로) — 표준 매칭을 다시 확인합니다');
     await expect(toast(p).getByRole('button', { name: '실행 취소' })).toBeVisible();
+    // 바뀐 논리명 · 표준 상태(조합 가능으로) · 숨긴 행은 그대로 — 서버 문서
+    await expect.poll(async () => { const a = await readAttr(p, area, E.big, bulkId(1)); return a && { name: a.name, s: a.s }; }, { timeout: 10_000 }).toEqual({ name: '대량항목001', s: 'comb' });
+    const hidden = await readAttr(p, area, E.big, bulkId(320));
+    expect(hidden?.name, '숨긴 행(301번째 이후)은 그대로').toBe('대량속성320');
     await toast(p).getByRole('button', { name: '실행 취소' }).click();
+    await expect.poll(async () => (await readAttr(p, area, E.big, bulkId(1)))?.name, { timeout: 10_000 }).toBe('대량속성001');
   });
 
   test('[BH-model-378][BH-model-379][BH-model-381] 확인란 — 행 선택 · 일괄 편집 줄(‘표시된 선택 <n>’ · 도메인 · 필수 · 표준 목록 · [선택 해제] · [표시된 <n>개 적용]) · 머리 확인란 모두/일부(중간) · 바꿀 항목 없이 적용 → ‘바꿀 항목을 고르세요’', async () => {
@@ -991,13 +1133,13 @@ test.describe('표 보기', () => {
     await expect(rows.nth(0).locator('input[type="checkbox"]')).not.toBeChecked();
   });
 
-  test('[BH-model-382] 비대상 사유 없이 적용 — 위험 토스트 ‘비대상 사유를 입력해야 합니다 — 확정 결재에서 DA가 검토합니다’ · 사유 칸 포커스', async () => {
+  test('[BH-model-382] 비대상 사유 없이 적용 — 위험 토스트 ‘비대상 사유를 입력하세요 — 확정 결재에서 DA가 검토합니다’ · 사유 칸 포커스', async () => {
     const g = await openGrid(p);
     await p.locator('#g-find').fill('고객명');
     await g.locator('tbody tr[data-a]').first().locator('input[type="checkbox"]').check();
     await p.getByRole('combobox', { name: '표준' }).selectOption({ label: '비대상' });
     await p.getByRole('button', { name: '표시된 1개 적용' }).click();
-    await expect(toast(p)).toContainText('비대상 사유를 입력해야 합니다 — 확정 결재에서 DA가 검토합니다');
+    await expect(toast(p)).toContainText('비대상 사유를 입력하세요 — 확정 결재에서 DA가 검토합니다'); // 목업 1613(동작 문장과 다르면 목업 우선)
     await expect(p.getByRole('textbox', { name: /사유/ })).toBeFocused();
   });
 
@@ -1007,10 +1149,18 @@ test.describe('표 보기', () => {
     const rows = g.locator('tbody tr[data-a]');
     await expect(rows).toHaveCount(9);
     await p.locator('#g-all').check();
-    await p.getByRole('combobox', { name: '필수' }).selectOption({ index: 1 });
+    await p.getByRole('combobox', { name: '필수' }).selectOption({ label: '예' });
     await p.getByRole('button', { name: '표시된 9개 적용' }).click();
     await expect(toast(p)).toContainText(/9개 속성에 일괄 적용했습니다\(대량\.대량속성00\d, 대량\.대량속성00\d, 대량\.대량속성00\d 외 6개\)/);
     await expect(toast(p).getByRole('button', { name: '실행 취소' })).toBeVisible();
-    await expect(rows.nth(0).locator('input[type="checkbox"]')).not.toBeChecked();
+    // 9행 모두 선택에서 빠지고 필수 = 예(화면 · 서버 문서)
+    for (let i = 0; i < 9; i++) await expect(rows.nth(i).locator('input[type="checkbox"]')).not.toBeChecked();
+    await expect.poll(async () => {
+      const out: unknown[] = [];
+      for (let n = 1; n <= 9; n++) out.push((await readAttr(p, area, E.big, bulkId(n)))?.nn ?? null);
+      return out;
+    }, { timeout: 15_000 }).toEqual(Array(9).fill(true));
+    // 대상 밖(010)은 그대로
+    expect((await readAttr(p, area, E.big, bulkId(10)))?.nn, '대상 밖 행은 그대로').toBe(false);
   });
 });
