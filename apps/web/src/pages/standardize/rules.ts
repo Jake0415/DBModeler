@@ -185,6 +185,45 @@ export const EXCLUDED_WHY: Record<string, string> = {
   no_why: '사유 없음',
 };
 
+const excludedText = (x: { label: string; why: string }) => `${x.label}(${EXCLUDED_WHY[x.why] ?? x.why})`;
+
+/** 빠진 행 전부와 까닭 — 결과 알림의 [외 n건 보기]가 여는 글(TP2504-03) */
+export function excludedAll(ex: ReadonlyArray<{ label: string; why: string }>): string {
+  return `표준 맞추기 — 빠진 행 ${ex.length}건: ${ex.map(excludedText).join(', ')}`;
+}
+
+/** 요청 한 행의 사용자 입력 — 처리 방법 · 고른 용어 · 사유 · 신청 문서(TP2504-01) */
+export interface PickInput {
+  itemId: string;
+  action: StdAlignAction;
+  termId?: string;
+  why?: string;
+  docId?: string;
+}
+
+/**
+ * 불변식 ‘요청은 보낼 때의 입력으로’의 대조(TP2504-01) — was(보낼 · 고른 때의 입력) 행마다 now(지금 입력)와 처리 방법 · 고른 용어 · 사유 · 신청 문서를
+ * 비교해 다른 행 id. exact면 고른 행 모임도 같아야 한다(새로 고른 행 · 뺀 행). 적용 순서가 신청 행을 wait_term(+ 접수 문서)으로 바꾼 것은 같은 입력으로 본다.
+ */
+export function staleInputs(was: readonly PickInput[], now: readonly PickInput[], exact: boolean): string[] {
+  const cur = new Map(now.map((p) => [p.itemId, p]));
+  const bad = new Set<string>();
+  for (const p of was) {
+    const c = cur.get(p.itemId);
+    if (!c) {
+      bad.add(p.itemId);
+      continue;
+    }
+    if (p.action === 'wait_term' && isRequest(c.action)) continue;
+    if (p.action !== c.action || (p.termId ?? null) !== (c.termId ?? null) || (p.why ?? '') !== (c.why ?? '') || (p.docId ?? null) !== (c.docId ?? null)) bad.add(p.itemId);
+  }
+  if (exact) {
+    const w = new Set(was.map((p) => p.itemId));
+    for (const c of now) if (!w.has(c.itemId)) bad.add(c.itemId);
+  }
+  return [...bad];
+}
+
 /** 결과 flash(목업 463줄) — 빠진 행이 있으면 이름과 까닭을 3건까지(TP2504-03: 완료로 넘어가도 사유가 보이게) */
 export function applyFlash(o: { applied: number; kept: number; confirmed: number; requested: number; docId: string | null; excluded?: ReadonlyArray<{ label: string; why: string }> }): string {
   const ex = o.excluded ?? [];
@@ -192,7 +231,7 @@ export function applyFlash(o: { applied: number; kept: number; confirmed: number
     `표준 맞추기 — 적용 ${o.applied}건 · 재검토로 남김 ${o.kept}건${o.confirmed ? `(바뀐 대상 중 확인해 적용 ${o.confirmed}건)` : ''}` +
     (o.applied ? ' · 적용 직전 시점을 작업본 기록에 남겼습니다' : '') +
     (o.requested ? ` · 용어 신청 ${o.requested}건은 접수됨${o.docId ? `(${o.docId})` : ''}` : '') +
-    (ex.length ? ` · 빠진 행: ${ex.slice(0, 3).map((x) => `${x.label}(${EXCLUDED_WHY[x.why] ?? x.why})`).join(', ')}${ex.length > 3 ? ` 외 ${ex.length - 3}건` : ''}` : '')
+    (ex.length ? ` · 빠진 행: ${ex.slice(0, 3).map(excludedText).join(', ')}${ex.length > 3 ? ` 외 ${ex.length - 3}건` : ''}` : '')
   );
 }
 

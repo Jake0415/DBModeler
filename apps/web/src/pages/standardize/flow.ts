@@ -143,6 +143,12 @@ export function confirmRow(st: FlowState, id: string, on: boolean): void {
 function putChanged(st: FlowState, id: string, kind: StdAlignItemKind, d: ReviewFields): boolean {
   const e = st.review.get(id);
   if (e?.why === 'gone') return false;
+  // 어느 칸이 바뀌었는지 모르면(서버가 칸 없이 ‘바뀜’만 줌) 그 행의 칸을 모두 다시 확인받는다 — 칸 단위로 가를 근거가 없으므로
+  if (!Object.keys(d).length) {
+    st.confirmed.delete(id);
+    if (e?.why !== 'changed') st.review.set(id, { itemId: id, kind, why: 'changed', sig: sigOf({}) });
+    return true;
+  }
   const prev: ReviewFields = e?.why === 'changed' ? (e.fields ?? {}) : {};
   const merged: ReviewFields = { ...prev };
   for (const [k, v] of Object.entries(d) as Array<[keyof ReviewFields, { before: unknown; after: unknown }]>) merged[k] = prev[k] ? { before: prev[k]!.before, after: v.after } : v;
@@ -188,6 +194,8 @@ export function rebase(st: FlowState, first: StdAlignPreview, next: StdAlignPrev
 
 const included = (st: FlowState, id: string): boolean => !st.review.has(id) || isConfirmed(st, id);
 const isGone = (st: FlowState, id: string): boolean => st.review.get(id)?.why === 'gone';
+/** 사라진 대상(재검토 gone)을 뺀 picks — 보내는 모든 경로(창 열기 미리보기 · 적용 순서 · 기준 바뀜 자동 재미리보기)가 이 함수를 지난다(TP2504-R2-01) */
+export const livePicks = <T extends { itemId: string }>(st: FlowState, picks: readonly T[]): T[] => picks.filter((p) => !isGone(st, p.itemId));
 const failOf = (stage: 'request' | 'preview' | 'apply', r: Fail): FlowOutcome => ({ kind: 'fail', stage, status: r.status, error: r.error, retry: r.status === 0 || r.status >= 500 });
 const reqRow = (p: StdAlignPick) => ({ kind: p.kind, name: p.proposal?.name ?? '', phys: p.proposal?.phys ?? '', domainId: p.proposal?.domainId ?? null });
 const inProgress = (r: Fail) => r.status === 409 && r.error.code === 'CONFLICT_DUPLICATE' && (r.error.detail as { reason?: unknown } | undefined)?.reason === 'idempotency_in_progress';
@@ -206,13 +214,10 @@ function afterApply(st: FlowState, r: PortResult<StdAlignResult>, preview: StdAl
     return { ...failOf('apply', r), ...(inProgress(r) ? { retry: true } : {}) } as FlowOutcome;
   }
   const res = r.data;
-  // 서버 재검토도 같은 곳(markGone · putChanged)으로 — 서버가 바뀌었다고 한 행은 칸 확인과 상관없이 다시 확인받는다
+  // 서버 재검토도 같은 곳(markGone · putChanged)으로 — 재미리보기 · 409 rebase와 같이 바뀐 칸만 미확인이 된다(TP2504-05, 행 전체 확인을 따로 지우지 않음)
   for (const x of res.review) {
     if (x.why === 'gone') markGone(st, [x]);
-    else {
-      putChanged(st, x.itemId, x.kind, x.fields ?? {});
-      st.confirmed.delete(x.itemId);
-    }
+    else putChanged(st, x.itemId, x.kind, x.fields ?? {});
   }
   if (!res.applied && res.review.length && preview) return { kind: 'review', fresh: res.review.length, preview };
   const back = new Set(res.review.map((x) => x.itemId));
@@ -239,7 +244,7 @@ export async function runApply(
     return ids.length ? { kind: 'stale', ids } : null;
   };
   // 사라진 대상(미리보기 gone · 목록에서 사라짐)은 보내지 않는다 — 재검토로 남고 완료 결과에 사유로 보인다
-  const live = input.picks.filter((p) => !isGone(st, p.itemId));
+  const live = livePicks(st, input.picks);
   if (!live.length) return { kind: 'nothing', kept: input.picks.length };
   // ⓪ 신청 필수값
   const reqs = live.filter((p) => isRequest(p.action) && !st.docs.has(p.itemId));

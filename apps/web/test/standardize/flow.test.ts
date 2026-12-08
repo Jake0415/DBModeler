@@ -2,7 +2,7 @@
 // 첫 미리보기 was와 비교(달라지면 멈추고 재검토) → stdAlignApply(같은 시도 = 같은 키) · 409 ALIGN_BASIS_CHANGED · 적용 0건 재검토.
 import { describe, expect, it } from 'vitest';
 import type { ApprovalCreate } from '@neodb/api-client';
-import { confirmField, confirmRow, fieldConfirmed, isConfirmed, markGone, newFlowState, rebase, runApply, seedReview, type FlowDeps } from '../../src/pages/standardize/flow';
+import { confirmField, confirmRow, fieldConfirmed, isConfirmed, livePicks, markGone, newFlowState, rebase, runApply, seedReview, type FlowDeps } from '../../src/pages/standardize/flow';
 import type { StdAlignApplyPick, StdAlignPick, StdAlignPreview } from '../../src/pages/standardize/port';
 import { BASIS, countsOf, ROWS } from './stdServer';
 
@@ -358,5 +358,54 @@ describe('수정 3(불변식 — TP2504-01 · 03 · 05 · R2-01)', () => {
     expect(log.preview[0]!.map((p) => p.itemId)).toEqual(['at1']);
     expect(log.apply[0]!.picks.map((p) => p.itemId)).toEqual(['at1']);
     expect(out).toMatchObject({ kind: 'done', kept: 1, excluded: [{ itemId: 'd1', kind: 'attr', why: 'gone' }] });
+  });
+});
+
+describe('수정 4(경로 전부 — TP2504-01 · 05 · R2-01)', () => {
+  it('[TP2504-01] 신청 직전 경로 — 신청 전 미리보기 뒤 입력이 바뀌면 approvalsCreate를 보내지 않음', async () => {
+    const picks: StdAlignPick[] = [{ itemId: 'E2', kind: 'entity', action: 'request_term', proposal: { name: '배송기본', phys: 'DLV_M' } }];
+    const first = pv([ch('E2', 'request_term', { name: '배송기본' })]);
+    let calls = 0;
+    const { d, log } = deps({ previews: [first], stale: () => (calls++ ? ['E2'] : []) });
+    expect(await runApply(d, newFlowState(), { ...base, picks, first })).toEqual({ kind: 'stale', ids: ['E2'] });
+    expect(log.preview).toHaveLength(1);
+    expect(log.request).toHaveLength(0);
+  });
+
+  it('[TP2504-05] 적용 응답 경로 — 서버 재검토가 물리명만 돌려주면 물리명만 미확인 · 확인한 이름은 유지(행 전체 확인을 지우지 않음)', async () => {
+    const first = pv([ch('at1', 'apply_term', { name: 'A', phys: 'X' })]);
+    const st = newFlowState();
+    const moved = pv([ch('at1', 'apply_term', { name: 'B', phys: 'X' })]);
+    rebase(st, first, moved);
+    confirmRow(st, 'at1', true);
+    const { d } = deps({
+      previews: [pv([ch('at1', 'apply_term', { name: 'B', phys: 'X' })])],
+      applies: [ok({ changeBatchId: null, seqFrom: null, seqTo: null, applied: 0, review: [{ itemId: 'at1', kind: 'attr', why: 'changed', fields: { phys: { before: 'X', after: 'Y' } } }], counts: countsOf(ROWS) })],
+    });
+    const out = await runApply(d, st, { ...base, picks: [{ itemId: 'at1', kind: 'attr', action: 'apply_term' }], first });
+    expect(out).toMatchObject({ kind: 'review', fresh: 1 });
+    expect(fieldConfirmed(st, 'at1', 'name')).toBe(true);
+    expect(fieldConfirmed(st, 'at1', 'phys')).toBe(false);
+    expect(isConfirmed(st, 'at1')).toBe(false);
+    expect(st.review.get('at1')?.fields).toEqual({ name: { before: 'A', after: 'B' }, phys: { before: 'X', after: 'Y' } });
+  });
+
+  it('[TP2504-05] 적용 응답이 칸 없이 ‘바뀜’만 주면 어느 칸인지 모르니 그 행은 다시 확인받음', async () => {
+    const first = pv([ch('at1', 'apply_term', { name: 'A' })]);
+    const st = newFlowState();
+    rebase(st, first, pv([ch('at1', 'apply_term', { name: 'B' })]));
+    confirmRow(st, 'at1', true);
+    const { d } = deps({
+      previews: [pv([ch('at1', 'apply_term', { name: 'B' })])],
+      applies: [ok({ changeBatchId: null, seqFrom: null, seqTo: null, applied: 0, review: [{ itemId: 'at1', kind: 'attr', why: 'changed' }], counts: countsOf(ROWS) })],
+    });
+    await runApply(d, st, { ...base, picks: [{ itemId: 'at1', kind: 'attr', action: 'apply_term' }], first });
+    expect(isConfirmed(st, 'at1')).toBe(false);
+  });
+
+  it('[TP2504-R2-01] 사라진 행 빼기는 livePicks 한 함수 — gone 행을 뺀 picks', () => {
+    const st = newFlowState();
+    markGone(st, [{ itemId: 'd1', kind: 'attr' }]);
+    expect(livePicks(st, [{ itemId: 'd1', kind: 'attr', action: 'apply_term' }, { itemId: 'd2', kind: 'attr', action: 'apply_term' }]).map((p) => p.itemId)).toEqual(['d2']);
   });
 });

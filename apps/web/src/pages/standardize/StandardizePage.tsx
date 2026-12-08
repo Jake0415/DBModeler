@@ -4,7 +4,7 @@
  * 권한: 보기 model.view(범위 밖 영역 = 403 화면), 고르기 · 적용 model.edit + 작업본(아니면 조회 전용 띠 · 체크 · 처리 · 일괄 막대 숨김), 용어 신청 dict.request.
  * 성공하면 돌아갈 주소(back — 같은 출처 경로만, 없으면 모델 화면)로 이동하며 이동 상태에 flash와 결과(stdApplied)를 싣는다(sessionStorage 쓰지 않음).
  */
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, Navigate, useLocation, useNavigate } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { canUser } from '@neodb/rules';
@@ -17,11 +17,11 @@ import { flashState, useToast } from '../../shell/Toast';
 import { useDocTitle } from '../useDocTitle';
 import { AreaCrumbs, AreaFail, AreaNav, NEED_VIEW, useAreaSystem } from '../ddl/AreaHead';
 import { josa } from '../system/areaRules';
-import { confirmRow, docIdsOf, markGone, newFlowState, rebase, runApply, seedReview, type FlowState } from './flow';
+import { confirmRow, docIdsOf, livePicks, markGone, newFlowState, rebase, runApply, seedReview, type FlowState } from './flow';
 import { ME_QUERY_KEY } from '../../session/sessionIdentity';
 import { CATALOG_KEY } from '../system/useCatalog';
 import { applyStd, createTermRequest, findOpenTermDoc, listStdAll, previewStd, searchTerms, type StdAlignList, type StdAlignPick, type StdAlignPreview, type StdAlignRow } from './port';
-import { CHIPS, applyFlash, barSummary, chipCount, defaultChecked, firstAction, isRequest, parseStdSearch, rowMatches, stateFailure, termRequestItems, urlF, type ChipKey, type Sel } from './rules';
+import { CHIPS, applyFlash, barSummary, chipCount, defaultChecked, excludedAll, firstAction, isRequest, parseStdSearch, rowMatches, staleInputs, stateFailure, termRequestItems, urlF, type ChipKey, type Sel } from './rules';
 import { StdTable, type Recorded } from './StdTable';
 import { ApplyDialog, ExDialog, NaDialog, type ApplyPickView } from './StdDialogs';
 
@@ -82,6 +82,8 @@ export function StandardizePage() {
 
 /** 적용 창이 다루는 행 — 고른 처리 + 열 때의 행 표시 정보(목록에서 사라져도 그린다 — TP2504-R2-01) + 미리보기에 보낸 picks(TP2504-01) */
 interface ApplySet {
+  /** screen = 화면의 고른 행(지금 고른 행과 대조) · band = 승인 띠 [반영](그 행만 — 고른 행은 띠가 정함) */
+  src: 'screen' | 'band';
   sels: ReadonlyMap<string, Sel>;
   rows: ReadonlyMap<string, StdAlignRow>;
   opened: readonly StdAlignPick[];
@@ -197,6 +199,13 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
     }
     return m;
   })();
+  /** 지금 화면의 고른 행 · 목록(TP2504-01 — 대기 뒤에 렌더 때 값이 아니라 지금 값과 대조하려고) */
+  const picksNow = useRef(picksMap);
+  const rowsNow = useRef(rowsById);
+  useLayoutEffect(() => {
+    picksNow.current = picksMap;
+    rowsNow.current = rowsById;
+  });
   const bar = barSummary(rows, picksMap);
   const anySelectable = rows.some(selectable) || recRows.length > 0;
   const ruleN = rows.filter((r) => r.st === 'rule').length;
@@ -346,20 +355,28 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
       return pk;
     });
 
+  /** 지금 고른 행 — 화면 경로는 지금 화면의 고른 행, 승인 띠 경로는 띠가 정한 행 그대로 */
+  const curSels = (s: ApplySet): ReadonlyMap<string, Sel> => (s.src === 'band' ? s.sels : picksNow.current);
+  const rowOf = (s: ApplySet, id: string): StdAlignRow | undefined => s.rows.get(id) ?? rowsNow.current.get(id);
+
   /**
-   * 불변식 ‘요청은 보낼 때의 입력으로’(TP2504-01) — 보내기 직전에 부른다. 다른 용어로 연결 행 중 ① 지금 입력과 맞는 고른 용어가 없거나(목업 433 nopick)
-   * ② 보내려는 picks(sent)의 용어가 지금 고른 용어와 다른 행 id. 지나가는 경로: [선택 적용] · 승인 띠 [반영] 누를 때 · 신청 문서 조회 대기 뒤 · 미리보기 응답 뒤(창 열기 전) ·
-   * [적용] 누를 때(창을 연 미리보기와 대조) · 적용 순서 안 재미리보기 · 신청 · 적용 직전(flow deps.stale) · 기준 바뀜 재미리보기 직전.
+   * 불변식 ‘요청은 보낼 때의 입력으로’(TP2504-01) — 보내기 직전에 부른다. 대조하는 입력 전부: 고른 행 모임 · 처리 방법 · 고른 용어 · 사유 · 신청 문서(staleInputs),
+   * 그리고 다른 용어로 연결 행의 지금 입력과 고른 용어(목업 433 nopick). ① 열 때 고른 것(s.sels) ↔ 지금 고른 것(exact) ② 보내려는 picks(sent) ↔ 지금 입력.
+   * 목록에서 사라진 행은 사라진 행 규칙(livePicks)이 맡으므로 대조에서 뺀다. 지나가는 경로: [선택 적용] · 승인 띠 [반영] 누를 때 · 신청 문서 조회 대기 뒤 ·
+   * 미리보기 응답 뒤(창 열기 전) · [적용] 누를 때(창을 연 미리보기와 대조) · 적용 순서 안 재미리보기 · 신청 · 적용 직전(flow deps.stale) · 기준 바뀜 재미리보기 직전.
    */
   const stalePicks = (s: ApplySet, sent?: readonly StdAlignPick[]): string[] => {
-    const bad = new Set<string>();
-    for (const [id, sel] of s.sels) {
+    const here = (p: { itemId: string }) => rowsNow.current.has(p.itemId);
+    const cur = curSels(s);
+    const now = buildPicks({ ...s, sels: cur, rows: new Map([...cur.keys()].map((id) => [id, rowOf(s, id)!] as const)) }).filter(here);
+    const bad = new Set(staleInputs(buildPicks(s).filter(here), now, true));
+    for (const id of staleInputs((sent ?? []).filter(here), now, false)) bad.add(id);
+    for (const [id, sel] of cur) {
       if (sel.action !== 'relink') continue;
       const l = linksNow.current.get(id);
       const typed = termInput.current.get(id);
       if (!l || (typed !== undefined && typed.trim() !== l.name)) bad.add(id);
     }
-    for (const p of sent ?? []) if (p.action === 'relink' && s.sels.get(p.itemId)?.action === 'relink' && p.termId !== linksNow.current.get(p.itemId)?.id) bad.add(p.itemId);
     return [...bad];
   };
   /** 지금 입력과 다른 행이 있으면 보내지 않고 그 행을 다시 고르기로(입력과 어긋난 고른 용어는 비움) — close면 적용 창도 닫는다 */
@@ -374,8 +391,19 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
       setPreview(null);
       setApplySet(null);
     }
-    const rs = ids.map((id) => s.rows.get(id)).filter((r): r is StdAlignRow => !!r);
-    toast(`‘다른 용어로 연결’ 행 ${rs.length}건에 연결할 용어를 고르지 않았거나 고른 용어가 그사이 바뀌었습니다 — ${rs.slice(0, 3).map((r) => `${r.entityName}.${r.name}`).join(', ')}. 용어를 고르거나 처리 방법을 바꾸세요`, 'danger');
+    const cur = curSels(s);
+    const names = (xs: readonly string[]) =>
+      xs
+        .map((id) => rowOf(s, id))
+        .filter((r): r is StdAlignRow => !!r)
+        .slice(0, 3)
+        .map((r) => `${r.entityName}.${r.name}`)
+        .join(', ');
+    // 다른 용어로 연결을 그대로 둔 행 = 용어 문제(목업 433 문구), 그 밖 = 처리 선택(처리 방법 · 고른 행 · 사유)이 바뀜
+    const term = ids.filter((id) => (s.sels.get(id)?.action ?? 'relink') === 'relink' && cur.get(id)?.action === 'relink');
+    const other = ids.filter((id) => !term.includes(id));
+    if (term.length) toast(`‘다른 용어로 연결’ 행 ${term.length}건에 연결할 용어를 고르지 않았거나 고른 용어가 그사이 바뀌었습니다 — ${names(term)}. 용어를 고르거나 처리 방법을 바꾸세요`, 'danger');
+    if (other.length) toast(`처리 선택이 그사이 바뀐 행 ${other.length}건이 있어 보내지 않았습니다 — ${names(other)}. 확인하고 다시 [선택 적용]을 누르세요`, 'danger');
     return true;
   };
 
@@ -392,19 +420,22 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
     if (preview && applySet && syncGone(applySet)) bump((x) => x + 1);
   });
 
-  const openApply = async (m: ReadonlyMap<string, Sel> = picksMap) => {
+  const openApply = async (m: ReadonlyMap<string, Sel> = picksMap, src: ApplySet['src'] = 'screen') => {
     if (!m.size || readOnly) return;
-    const s: ApplySet = { sels: new Map(m), rows: new Map([...m.keys()].map((id) => [id, rowsById.get(id)!] as const)), opened: [] };
+    const s: ApplySet = { src, sels: new Map(m), rows: new Map([...m.keys()].map((id) => [id, rowsById.get(id)!] as const)), opened: [] };
     if (askRepick(s, stalePicks(s))) return;
     await resolveDocs(s);
-    const picks = buildPicks(s);
+    // 처음 미리보기도 사라진 행 빼기(livePicks)를 지난다 — 신청 문서를 찾는 사이 목록에서 사라진 행은 재검토(gone)로
+    const st = newFlowState();
+    markGone(st, [...s.sels.keys()].filter((id) => !rowsNow.current.has(id)).map((id) => ({ itemId: id, kind: s.rows.get(id)!.kind })));
+    const picks = livePicks(st, buildPicks(s));
     if (askRepick(s, stalePicks(s, picks))) return;
     const r = await previewStd(api, areaId, ver, picks);
-    if (!r.ok) return failed(r.status, r.error, '미리보기', () => void openApply(m));
+    if (!r.ok) return failed(r.status, r.error, '미리보기', () => void openApply(m, src));
     // 미리보기를 기다리는 사이 바뀌었으면 창을 열지 않는다
     if (askRepick(s, stalePicks(s, picks))) return;
-    flowRef.current = newFlowState();
-    seedReview(flowRef.current, r.data);
+    seedReview(st, r.data);
+    flowRef.current = st;
     setApplySet({ ...s, opened: picks });
     setPreview(r.data);
   };
@@ -412,8 +443,14 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
   const doApply = async () => {
     const set = applySet;
     if (!preview || !set || busy) return;
-    // 창을 연 미리보기와 지금 입력이 다르면 보내지 않는다(창을 닫고 다시 고르기)
-    if (askRepick(set, stalePicks(set, set.opened), true)) return;
+    // 창을 연 미리보기와 지금 입력이 다르면 보내지 않는다(창을 닫고 다시 고르기). 단 ‘예외로 유지’ 공통 사유(ap-exwhy)는 이 창에서 받는 입력이라 대조에서 뺀다
+    const opened = set.opened.map((p) => {
+      if (p.action !== 'keep_ex' || set.sels.get(p.itemId)?.why) return p;
+      const { why: _w, ...rest } = p;
+      const w = exWhyNow.current.trim();
+      return w ? { ...rest, why: w } : rest;
+    });
+    if (askRepick(set, stalePicks(set, opened), true)) return;
     if (syncGone(set)) bump((x) => x + 1);
     setBusy(true);
     const st = flowRef.current;
@@ -442,8 +479,10 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
           return { label: r ? rowLabel(r) : x.itemId, why: x.why };
         });
         const text = applyFlash({ applied: out.result.applied, kept: out.kept, confirmed: out.confirmed, requested: out.requested, docId: out.docId, excluded });
+        // 3건을 넘으면 알림 안 [외 n건 보기]로 전부와 까닭(저절로 닫지 않는 토스트)
+        const more = excluded.length > 3 ? { label: `외 ${excluded.length - 3}건 보기`, text: excludedAll(excluded) } : undefined;
         void nav(backUrl, {
-          state: { ...flashState(text, out.kept ? 'info' : 'success'), stdApplied: { area: areaId, todo: c.todo, have: c.okapply, unreg: c.unreg, rule: c.rule, req: c.req } },
+          state: { ...flashState(text, out.kept ? 'info' : 'success', more), stdApplied: { area: areaId, todo: c.todo, have: c.okapply, unreg: c.unreg, rule: c.rule, req: c.req } },
         });
         return;
       }
@@ -465,12 +504,15 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
         toast(`적용할 대상이 없습니다 — 고른 ${out.kept}건 모두 그사이 바뀌어 재검토로 남겼습니다. 확인한 것을 체크하거나 [다시 분석]하세요${acc}`, 'info');
         return;
       case 'basis': {
-        if (askRepick(set, stalePicks(set, picks), true)) return;
-        const r = await previewStd(api, areaId, ver, picks);
+        // TP2504-R2-01: 자동 재미리보기도 사라진 행 빼기(livePicks)를 지난다 — 적용을 기다리는 사이 사라진 행도 먼저 재검토(gone)로
+        if (syncGone(set)) bump((x) => x + 1);
+        const again = livePicks(st, picks);
+        if (askRepick(set, stalePicks(set, again), true)) return;
+        const r = await previewStd(api, areaId, ver, again);
         if (!r.ok) return failed(r.status, r.error, '미리보기');
         // TP2504-05: 직전 기준 대비 바뀐 필드만 다시 확인받는다(재검토 · 확인 · 신청 대응은 그대로)
         rebase(st, preview, r.data);
-        setApplySet({ ...set, opened: picks });
+        setApplySet({ ...set, opened: again });
         setPreview(r.data);
         bump((x) => x + 1);
         toast('그사이 사전이나 모델이 바뀌었습니다 — 다시 미리보기했습니다. 확인하고 다시 [적용]을 누르세요', 'info');
@@ -599,7 +641,7 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
               onClick={() => {
                 // TP2504-07: 그 행만 용어 적용으로 골라 같은 적용 흐름(서버 권한 · 잠금 재확인 → 미리보기 → 적용 · 재검토)으로
                 // TP2504-R1-02: 승인 행만 적용 창에 따로 넘긴다 — 다른 행의 선택 · 예외 · 비대상 기록은 건드리지 않음
-                void openApply(new Map(doneRows.map((r) => [r.itemId, { action: 'apply_term' as const }])));
+                void openApply(new Map(doneRows.map((r) => [r.itemId, { action: 'apply_term' as const }])), 'band');
               }}
             >
               반영
