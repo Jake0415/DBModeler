@@ -544,5 +544,7 @@
 | F-537 | T-P2-602c 리뷰 TP2602c-07 | 2026-12-08 | 중간 | apps/collab/src/doc-ctl.ts | review 중 편집 거부 사유가 read-only — F-105는 frozen 요구(프로토콜 설명 · 시험 함께) | 406w 병합 전 |
 | F-538 | T-P2-602 수정 1 보고 | 2026-12-08 | 낮음 | packages/domain/src/collab-rpc.ts:48 | 주석 ‘같은 Idempotency-Key 재시도는 같은 고정을 돌려받는다’가 내부 고정 키(시도 UUID) 도입 뒤 맞지 않음 — 동작 영향 없음 | 다음 계약 작업(602m 등) |
 | F-539 | T-P2-F479 재리뷰 1 TP2F479-R1-01 | 2026-12-08 | 중간 | apps/api/test/integration/outputs.test.ts:563 | 단절 주입이 서버 세션 잠금 해제까지 보장하지 않음 — 정리 늦으면 다음 큐 실행 stale 0(불안정 가능) · 종료 대기 있는 pg_terminate_backend | P2 G6 전 |
+| F-540 | T-P2-602 재리뷰 1 TP2602-R1-02 | 2026-12-08 | 중간 | apps/api/src/openapi/document.ts:77 | 내보낸 422 · 409 오류 예시에 전용 스키마 필수 detail · 키 충돌 field 누락 | 603w 전 |
+| F-541 | D-052 ② | 2026-12-08 | 낮음 | docs/ux/mockups/model.html:2874 · BH-model-037 | 조회 전용 툴팁 ‘모델러 역할만’ — FB-7 뒤 PERMS model.edit = 모델러 · 업무 담당자. 목업 문구 낡음(UX 수정) | P2 UX 정리 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
