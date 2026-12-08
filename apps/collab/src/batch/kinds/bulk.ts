@@ -4,7 +4,7 @@
 //   없음 · 지움 · 참조 엔터티 · 지운 엔터티 아래 = gone, 비교 필드가 바뀜 = changed → 적용하지 않고 응답 review로(묶음은 나머지로 계속).
 //   그 밖은 set 필드를 한 Y 트랜잭션에 쓴다. 공통 흐름의 항목 단위 watch(전부 거부)는 쓰지 않는다(빈 맵 — 다른 필드 · 다른 항목 저장은 재검토 아님, WR-16).
 // 시점 = before_bulk(label = payload.label) · change_batches kind = bulk · request_key = req.requestKey · 감사 after += { applied, review }(멱등 재응답 근거) · 업무 상태 없음.
-// 세대 확인: 트랜잭션 안에서 model.judge_gens(dict · type · policy) · 규칙 판(JUDGE_RULES_VER)이 payload basis와 다르면 stale(api ALIGN_BASIS_CHANGED).
+// 세대 확인: 트랜잭션 안에서 model.judge_gens_share()(0016 — 세대 행 FOR SHARE)로 읽은 dict · type · policy · 규칙 판(JUDGE_RULES_VER)이 payload basis와 다르면 stale(api ALIGN_BASIS_CHANGED).
 import { sql } from 'drizzle-orm';
 import type * as Y from 'yjs';
 import { JUDGE_RULES_VER, alignWrites } from '@neodb/domain';
@@ -170,7 +170,9 @@ export const bulkKind: BatchKindHandler = {
   async check(tx, req) {
     const b = payloadOf(req).basis;
     if (b.rulesVer !== JUDGE_RULES_VER) throw new BatchError('stale', {}, `판정 규칙 판이 바뀌었습니다(${b.rulesVer} → ${JUDGE_RULES_VER}) — 다시 미리보기`);
-    const gens = new Map(rowsOf<{ kind: string; gen: string | number }>(await tx.execute(sql`select kind, gen from model.judge_gens`)).map((r) => [r.kind, Number(r.gen)]));
+    // TP2503c-01 · D-062: 세대 행을 FOR SHARE로 읽는다(0016 정의자 함수 — 앱 계정은 SELECT만) — judge_bump(FOR UPDATE)와 같은 잠금 규약이라
+    // 진행 중인 세대 올리기는 커밋을 기다린 뒤 새 세대를 보고, 이 묶음이 커밋할 때까지 세대 올리기는 기다린다(확인 ~ 커밋 사이에 끼어들지 못함)
+    const gens = new Map(rowsOf<{ kind: string; gen: string | number }>(await tx.execute(sql`select kind, gen from model.judge_gens_share()`)).map((r) => [r.kind, Number(r.gen)]));
     const changed = ([['dict', b.dictGen], ['type', b.typeGen], ['policy', b.policyGen]] as const).filter(([k, g]) => gens.get(k) !== g).map(([k]) => k);
     if (changed.length) throw new BatchError('stale', {}, `판정 기준 세대가 바뀌었습니다(${changed.join(' · ')}) — 다시 미리보기`);
   },

@@ -232,6 +232,34 @@ describe('통합: 표준 맞추기 적용 묶음 bulk(T-P2-503c)', () => {
     expect(ok.status, JSON.stringify(ok.body)).toBe(200);
   });
 
+  it('[MD-52] TP2503c-01 세대 올리기가 진행 중(커밋 전)일 때 — bulk 세대 확인이 그 커밋을 기다렸다가 새 세대를 보고 409 stale · 문서 · DB 변화 없음', async () => {
+    const areaId = await area('맞추기-세대잠금');
+    const a = await open('mod', areaId);
+    const items = [item(a.doc, 'attr', 'a-tel', 'e-cust', 'mark_na', { s: 'na', why: 'x' })];
+    const req = await bulkReq(areaId, items);
+    const n = await rowsOfArea(areaId);
+    const bump = await w.pg.owner.pool.connect();
+    try {
+      await bump.query('begin');
+      await bump.query(`select model.judge_bump('dict')`);   // 세대 행 FOR UPDATE · 커밋 전
+      let done = false;
+      const pending = post(areaId, req).then((r) => { done = true; return r; });
+      // bulk가 세대 행 잠금을 기다리는지(고치기 전에는 기다리지 않고 옛 세대로 200)
+      const waiting = async () => Number((await w.sql<{ n: string }>(`select count(*) as n from pg_stat_activity where wait_event_type = 'Lock' and query like '%judge_gens_share%'`))[0]!.n) > 0;
+      const t0 = Date.now();
+      while (!done && !(await waiting()) && Date.now() - t0 < 3000) await new Promise((r) => setTimeout(r, 50));
+      expect(done, '세대 올리기 커밋 전에 bulk가 끝남 — 세대 잠금을 기다리지 않음').toBe(false);
+      await bump.query('commit');
+      const r = await pending;
+      expect(r).toMatchObject({ status: 409, body: { code: 'stale' } });
+    } finally {
+      await bump.query('rollback').catch(() => undefined);
+      bump.release();
+    }
+    expect(await rowsOfArea(areaId)).toEqual(n);
+    expect(attr(a.doc, 'e-cust', 'a-tel')).not.toHaveProperty('s');
+  });
+
   it('[MD-52] 공통 재검사 — 세션 rev 다름 403 revoked · 권한 없음 403 forbidden · review 423 locked · 고정 중 423 locked · 확정 409 confirmed', async () => {
     const areaId = await area('맞추기-재검사');
     const a = await open('mod', areaId);
