@@ -1,0 +1,10 @@
+치명 0 · 높음 1 · 중간 1 · 낮음 0
+
+T-P2-501 재리뷰 2 (`1ed7b9e...0d27a64`) · 막는 실패 1건 · `outcome: failed`
+
+- **TP2501-04 — 고침.** `markJudgeHead`는 호출자가 이미 트랜잭션 안에 있으면 저장점을 사용한다. `validSource`가 버전 행을 `FOR SHARE`로 잠가 원본을 확인한 뒤 같은 트랜잭션에서 조건부 `UPDATE`를 한다. 제출 경합 시험은 작업본 갱신 거부와 기존 기준·집계 보존을 확인한다. [원본 확인](/C:/Users/ysh/orca/workspaces/DBModeler/t-p2-501/packages/db/src/judge-store.ts:83) · [조건부 갱신](/C:/Users/ysh/orca/workspaces/DBModeler/t-p2-501/packages/db/src/judge-store.ts:236) · [통합 시험](/C:/Users/ysh/orca/workspaces/DBModeler/t-p2-501/packages/db/test/integration/judge.integration.ts:335)
+- **TP2501-06 — 고침.** 제외 코드 다섯 개는 `stdJudge`에서 단어 분해 전에 결정된다. 부분 일치 검색은 그 밖의 판정 행을 모두 포함하고, `code IS NULL`은 판정이 없는 엔터티만 제외한다. 통합 시험은 기존 상태 필터가 빠뜨린 `T-HAVE`와 `T-WAIT`를 확인한다. [판정 분기](/C:/Users/ysh/orca/workspaces/DBModeler/t-p2-501/packages/rules/src/std-judge.ts:100) · [영향 범위 조회](/C:/Users/ysh/orca/workspaces/DBModeler/t-p2-501/packages/db/src/judge-store.ts:278) · [통합 시험](/C:/Users/ysh/orca/workspaces/DBModeler/t-p2-501/packages/db/test/integration/judge.integration.ts:354)
+- **[TP2501-R1-01] 높음 · 안 고침(일부).** `fresh` 또는 상태 생략일 때만 반영 기준을 올린다. 같은 기준으로 재구축할 수 있고, 반영 기준보다 오래된 표시는 계속 거부한다. 다만 `stale`·`failed`·`building`에도 `counts`나 `built`를 전달하면 집계나 구축 시각까지 바뀌어 상태만 갱신하라는 조건을 위반한다. 두 필드의 갱신도 반영 기준을 올리는 분기로 제한하고 보존 여부를 시험에 추가한다. [갱신 분기](/C:/Users/ysh/orca/workspaces/DBModeler/t-p2-501/packages/db/src/judge-store.ts:224) · [통합 시험](/C:/Users/ysh/orca/workspaces/DBModeler/t-p2-501/packages/db/test/integration/judge.integration.ts:367)
+- **[TP2501-R2-01] 중간 · 후속.** 제출 경합 시험은 300ms 대기만 사용한다. DB 연결이나 쿼리 시작이 늦어지면 제출이 먼저 커밋되어 잠금이 빠진 구현도 시험을 통과할 수 있다. 갱신 쿼리가 버전 행 잠금을 기다리는 것을 확인한 뒤 제출을 커밋하도록 동기화한다. [경합 시험](/C:/Users/ysh/orca/workspaces/DBModeler/t-p2-501/packages/db/test/integration/judge.integration.ts:345)
+
+재리뷰 1 원문은 지정 경로와 비교 커밋에서 찾지 못해 채팅에 제공된 세 지적을 기준으로 검토했습니다. `git diff --check`는 통과했고 통합 시험은 실행하지 않았습니다.

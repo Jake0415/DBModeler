@@ -549,5 +549,8 @@
 | F-542 | T-P2-602c 재리뷰 1 TP2602c-R1-03 | 2026-12-08 | 중간 | apps/collab/src/freeze/service.ts:150 | resync 재시도 타이머가 실패마다 추가 · stop() 뒤 예약 콜백 실행 · 다시 적재 시 옛 타이머가 새 인스턴스에 실행 | 602c 수정 2에서 풀리면 닫음, 아니면 G6 전 |
 | F-543 | D-053 ⑤ | 2026-12-08 | 낮음 | apps/web · apps/api | 전체 되돌리기 ‘알림 센터에도’ 남기기 — 알림 센터 없음, collab 묶음 알림 mode:all만 | P3(알림 센터 생길 때) |
 | F-544 | D-053 | 2026-12-08 | 낮음 | apps/collab · worker | 30일 넘은 자동 시점을 하루 하나로 줄이기 | [속도] P6 |
+| F-545 | T-P2-501 재리뷰 2 TP2501-R2-01 | 2026-12-08 | 중간 | packages/db/test/integration/judge.integration.ts | 제출 경합 시험이 300ms 대기에 기댐 — 버전 행 잠금 대기를 확인한 뒤 제출 커밋하도록 동기화 | 열 |
+| F-546 | T-P2-407 리뷰 TP2407-06 | 2026-12-08 | 중간 | e2e/scenarios/collab-server.ts | 자식 환경에 COLLAB_RPC_HOST=127.0.0.1도 지정(부모 .env 값이 새지 않게) | 열 |
+| F-547 | T-P2-407 리뷰 TP2407-07 | 2026-12-08 | 중간 | e2e/scenarios/s07-scope-403.spec.ts | 버전 목록 404를 모두 F-457로 처리 — 허용 계정 응답으로 미구현을 구분하고, 라우트가 있으면 범위 밖 403 FORBIDDEN_SCOPE 단언 | 열 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
