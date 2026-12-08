@@ -1,16 +1,26 @@
 /**
  * 공동 편집 세션 상태 기계(T-P2-406w) — provider 없이 시험할 수 있는 순수 부분.
- * 입력: 연결 상태 · 첫 동기화 · stateless 알림(ServerNotice) · 닫기 사유 · 보낸 원시 메시지 · 로컬 편집 · 타이머 → 출력: SessionState · SessionEvent.
+ * 입력: 연결 상태 · 첫 동기화 · stateless 알림(ServerNotice) · 닫기 사유 · 나가려는 원시 메시지 · 서버 상태 벡터 · 로컬 편집 · 타이머
+ * → 출력: SessionState · SessionEvent · 송신 허용 여부.
+ *
+ * 문서 셋(수정 1 — ‘서버에 들어가지 못한 편집’과 ‘재연결 때 보낼 문서’를 분리, 리뷰 TP2406w-02 ~ 05):
+ * - ui: 화면이 고치는 문서(session.doc). 서버에서 온 갱신도 여기에 반영된다.
+ * - wire: provider에 붙은 문서 — 실제로 보내기로 한 것 + 서버에서 온 것만. 끊김 · 잠김 · 저장 실패 · 거부 중의 편집은 wire로 넘기지 않는다
+ *   (provider가 끊긴 동안 개별 갱신을 쌓았다가 동기화 응답보다 먼저 보내는 일이 없다 — 02).
+ * - base: 서버가 가진 것으로 확인된 상태(서버에서 온 갱신 + ACK된 송신 + 재연결 때 서버 상태 벡터로 확인된 송신). held = ui − base(04).
  *
  * 규칙(설계 §13.1 266 ~ 281 · 02-flows §5.6.1 · 목업 model.html saveData 390 ~ 418 · setOffline 1730 ~ 1740):
- * - 접속 완료 = 첫 동기화 + state 알림 둘 다. 처음 접속 전에는 편집을 막는다(빈 로컬 문서에 쓰지 않게).
- * - 저장 표시: 보낸 쓰기 메시지(collab messages.ts와 같은 뜻 — 동기화 2단계 · 갱신)를 세고 ack.n만큼 뺀다. ACK 전에는 절대 ‘저장됨’이 아니다.
- * - 끊김: 로컬 편집은 허용(‘저장 안 됨 · 연결 끊김’), 재연결 시점은 이 세션이 갖는다(1 · 2 · 4 · … 최대 30초 · [다시 연결] = 즉시).
- * - 거부(reject): 서버 상태 벡터로 서버에 없는 편집을 떼어(held) 두고 연결을 끊는다 — 다시 보내지 않는다(D-040 ② · F-105). rate-limited만 한 번 다시 붙는다(확인 필요 2).
- * - 타이머는 이 세션 하나가 갖는다(F-468) — close · 재연결 · 다시 시도에서 모두 지우고, 닫힌 세션의 콜백 · 늦은 알림은 아무것도 하지 않는다.
+ * - 접속 완료 = 첫 동기화 + state 알림 둘 다. 처음 접속 전에는 편집을 막는다.
+ * - 저장 표시: ACK를 받을 송신(동기화 2단계 포함)이 하나라도 남거나 확인 안 된 편집이 있으면 ‘저장 중’(01). 조회 전용 연결의 2단계는 보내지 않는다(서버가 ACK하지 않음).
+ * - 끊김: 로컬 편집은 허용(ui에만), 재연결 때 서버 상태 벡터 기준으로 한 번만 보낸다 — 2단계 응답(이전 연결의 미확인 송신)을 먼저, 그 뒤 끊긴 동안의 편집을 갱신 하나로.
+ * - 송신 차단: 잠김 · 저장 실패 · 거부 · 보관(held) · rate-limited 대기 · 조회 전용 연결이면 쓰기 메시지를 소켓으로 내보내지 않는다(03).
+ * - 거부(reject): 서버 상태 벡터로 떼어(held) 두고 끊는다 — 다시 보내지 않는다(D-040 ② · F-105). rate-limited만 새 wire로 서버본을 받고 떼어 둔 갱신을 한 번 적용(05 · D-051).
+ * - 저장 실패 → 다시 연결: 이전 연결의 미확인 송신은 새 연결의 서버 상태 벡터에 들어 있고 서버가 복구(state readOnly false)되면 저장된 것으로 본다(06).
+ *   서버 상태 벡터에 없으면 서버가 잃은 편집 — 보관(held)하고 편집을 막는다(자동 재전송 없음).
+ * - 타이머는 이 세션 하나가 갖는다(F-468).
  */
 import * as Y from 'yjs';
-import type { DenyReason, DocState, RejectReason, ServerNotice } from '@neodb/model-doc';
+import { transactAtomic, type DenyReason, type DocState, type RejectReason, type ServerNotice } from '@neodb/model-doc';
 import type { ModelSaveState } from '../../model-confirm/types';
 import {
   LOCK_WHY,
@@ -30,11 +40,21 @@ import { createActivity } from './activity';
 export interface Link {
   /** 지금 연결 시도 */
   connect(): void;
-  /** 연결을 끊고 자동 재시도를 멈춘다(쌓인 메시지도 버림) */
+  /** 연결을 끊고 자동 재시도를 멈춘다 */
   disconnect(): void;
   destroy(): void;
   /** 인식 정보(내 선택 · 편집 중 엔터티) */
   setLocal(local: { selected: string | null; editing: string | null }): void;
+}
+/** 연결 하나(provider + 그 문서 wire) */
+export interface LinkHandle {
+  link: Link;
+  /** provider에 붙은 문서 — 처음엔 비어 있고 서버본을 받는다 */
+  wire: Y.Doc;
+  /** 이 wire 갱신이 서버에서 온 것인가(provider origin) */
+  isRemote(origin: unknown): boolean;
+  /** 내 편집 가능 여부(인식 정보 mode) */
+  setMode?(mode: 'edit' | 'view'): void;
 }
 /** provider → 세션 입력 */
 export interface Feed {
@@ -43,16 +63,20 @@ export interface Feed {
   notice(n: ServerNotice): void;
   /** 연결 닫힘 · 인증 거부 — 사유 글(DenyReason, 네트워크 끊김이면 빈 글) */
   closed(reason: string): void;
-  /** 소켓으로 실제 나간 원시 메시지 */
-  sent(raw: Uint8Array): void;
+  /** 소켓으로 나가려는 원시 메시지 — false면 내보내지 않는다(송신 차단) */
+  sent(raw: Uint8Array): boolean;
+  /** 메시지를 소켓으로 내보낸 뒤 */
+  afterSent(): void;
+  /** 서버의 동기화 1단계 — 서버 상태 벡터(Y.encodeStateVector) */
+  serverSv(sv: Uint8Array): void;
   others(list: Participant[]): void;
 }
 export interface SessionInit {
+  /** 화면 문서(ui) */
   doc: Y.Doc;
   name: string;
-  link: Link;
-  /** 이 갱신이 서버에서 온 것인가(provider origin) */
-  isRemote(origin: unknown): boolean;
+  /** 연결 하나를 만든다 — 처음 · rate-limited 재시도(새 wire) 때 부른다. feed는 그 연결 전용(이전 연결의 늦은 사건은 버린다) */
+  makeLink(feed: Feed): LinkHandle;
   /** 열 때 화면이 받은 버전 상태 */
   openState?: DocState | null;
   touch?: OpenLocal['touch'];
@@ -67,16 +91,22 @@ export const RO = {
   start: '서버가 이 연결을 조회 전용으로 열었습니다 — 편집 권한을 확인하세요',
   changed: '편집 권한이 바뀌었습니다 — 새로고침하세요',
   saveFailed: '서버 저장 실패로 잠시 조회 전용입니다 — 서버가 복구되면 다시 편집할 수 있습니다',
+  rateWait: '서버가 잠시 쓰기를 늦추고 있습니다 — 다시 연결해 저장하는 동안 기다려 주세요',
   rejected: '이 탭에서는 더 편집할 수 없습니다 — 새로고침하세요',
 } as const;
+
+/** ui에 반영하는 서버 갱신의 origin(화면 되돌리기 · 미저장 수에 들어가지 않음) */
+export const FROM_SERVER: { readonly tab: string } = { tab: 'server' };
+/** wire로 넘기는 내 편집의 origin(provider가 갱신 메시지로 보낸다) */
+const OUT = { tab: 'out' };
 
 const MSG_SYNC = 0;
 const MSG_SYNC_REPLY = 4;
 const SYNC_STEP2 = 1;
 const SYNC_UPDATE = 2;
 
-/** 이 문서의 쓰기 메시지인가 — collab messages.ts isWriteMessage와 같은 뜻(Sync · SyncReply의 동기화 2단계 · 갱신) */
-export function writeKind(raw: Uint8Array, name: string): 'step2' | 'update' | null {
+/** 이 문서의 쓰기 메시지 — collab messages.ts isWriteMessage와 같은 뜻(Sync · SyncReply의 동기화 2단계 · 갱신) + 실린 Yjs 갱신 */
+export function parseWrite(raw: Uint8Array, name: string): { kind: 'step2' | 'update'; payload: Uint8Array } | null {
   let i = 0;
   const uint = (): number => {
     let n = 0,
@@ -97,7 +127,15 @@ export function writeKind(raw: Uint8Array, name: string): 'step2' | 'update' | n
   const type = uint();
   if (type !== MSG_SYNC && type !== MSG_SYNC_REPLY) return null;
   const sub = uint();
-  return sub === SYNC_STEP2 ? 'step2' : sub === SYNC_UPDATE ? 'update' : null;
+  const kind = sub === SYNC_STEP2 ? 'step2' : sub === SYNC_UPDATE ? 'update' : null;
+  if (!kind) return null;
+  const n = uint();
+  const payload = n >= 0 && i + n <= raw.length ? raw.slice(i, i + n) : new Uint8Array([0, 0]);
+  return { kind, payload };
+}
+/** 쓰기 메시지 종류만 */
+export function writeKind(raw: Uint8Array, name: string): 'step2' | 'update' | null {
+  return parseWrite(raw, name)?.kind ?? null;
 }
 
 const fromB64 = (s: string): Uint8Array => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
@@ -105,6 +143,16 @@ const fromB64 = (s: string): Uint8Array => Uint8Array.from(atob(s), (c) => c.cha
 /** 서버에 들어가지 못한 편집 — Y.encodeStateAsUpdate(로컬, 서버 상태 벡터(base64)) */
 export function heldSince(doc: Y.Doc, sv: string | Uint8Array | null): Uint8Array {
   return sv === null ? Y.encodeStateAsUpdate(doc) : Y.encodeStateAsUpdate(doc, typeof sv === 'string' ? fromB64(sv) : sv);
+}
+
+/**
+ * 갱신의 새 항목이 모두 서버 상태 벡터 안인가(구조 기준 — 삭제만 담긴 갱신은 상태 벡터로 알 수 없어 들어 있다고 본다).
+ * 06: 저장 실패 뒤 새 연결에서 이전 연결의 미확인 송신이 서버에 있는지 본다.
+ */
+export function coveredBy(sv: Map<number, number>, update: Uint8Array): boolean {
+  const { to } = Y.parseUpdateMeta(update);
+  for (const [client, clock] of to) if ((sv.get(client) ?? 0) < clock) return false;
+  return true;
 }
 
 /** 603 꽂는 자리(ModelConfirmHost.save) — ACK 기준 저장 상태(603 509 흐리게 이유의 근거) */
@@ -121,8 +169,16 @@ export function confirmSaveOf(s: SessionState): ModelSaveState {
 
 const DENY_LOGIN: Partial<Record<DenyReason, 'AUTH_REQUIRED' | 'SESSION_EXPIRED'>> = { 'session-invalid': 'AUTH_REQUIRED', 'session-expired': 'SESSION_EXPIRED' };
 
+/** 보낸 쓰기 하나 — k = 실린 내 편집 수, payload = 실린 Yjs 갱신(ACK · 서버 상태 벡터로 확인되면 base에 넣는다) */
+interface Sent {
+  k: number;
+  payload: Uint8Array;
+}
+
 export function createSession(init: SessionInit): { session: ModelSession; feed: Feed } {
-  const { doc, name, link } = init;
+  const ui = init.doc;
+  const { name } = init;
+  const base = new Y.Doc();
   const subs = new Set<(s: SessionState) => void>();
   const events = eventHub();
   let state: SessionState = {
@@ -142,31 +198,46 @@ export function createSession(init: SessionInit): { session: ModelSession; feed:
   let closed = false;
   /** 거부 · 로그인 · 문서 없음 · 권한 회수 — 다시 붙지 않는다 */
   let ended = false;
-  /** 지금 연결이 접속 완료(synced + state)인가 */
+  /** 서버가 잃은 편집이 있어(저장 실패 뒤) 보관하고 편집 · 송신을 막음 */
+  let lost = false;
   let online = false;
   let synced = false;
   let stateSeen = false;
   let everOnline = false;
-  /** 보낸 쓰기 메시지마다 담긴 내 편집 수(ACK가 오면 앞에서부터 뺀다) */
-  let queue: number[] = [];
-  /** 끊겨 ACK를 못 받은 편집 — 다음 접속 동기화 응답(2단계)에 실려 간다 */
-  let carry = 0;
+  /** 지금 연결에서 보낸 쓰기(ACK 순서) */
+  let queue: Sent[] = [];
+  /** 이전 연결에서 보냈지만 ACK를 못 받은 쓰기 — 다음 연결의 서버 상태 벡터로 가린다 */
+  let inflight: Sent[] = [];
+  /** 지금 연결의 서버 상태 벡터에 들어 있던 이전 송신 — 서버가 쓰기 가능(저장 실패 아님)이면 저장된 것으로 확인 */
+  let covered: Sent[] = [];
+  /** wire로 넘기지 않은(끊김 · 차단 중) 내 편집 수 */
+  let unsent = 0;
   let unsaved = 0;
+  /** 다음 갱신 메시지에 실린 내 편집 수 */
+  let nextK = 1;
+  let serverSv: Map<number, number> | null = null;
+  /** 지금 연결에서 2단계 응답을 내보냈(또는 막았)나 — 끊긴 동안의 편집은 그 뒤에 보낸다 */
+  let step2Done = false;
   let saveFailed = false;
+  /** 저장 실패를 보였다 — 다시 저장되면 ‘저장했습니다’ */
+  let announceSaved = false;
   let docState: DocState | null = null;
   let serverRO: boolean | null = null;
   const baseline: DocState | null = init.openState ?? null;
-  /** 마지막으로 모두 저장된 때의 상태 벡터 — 잠김 · 저장 실패 때 떼어 둘 편집의 기준 */
-  let ackedSv: Uint8Array | null = null;
+  let roStart = false;
   let attempt = 0;
   let timer: ReturnType<typeof setTimeout> | null = null;
-  /** 끊긴 적이 있음 — 다음 접속 완료 때 재연결 결과를 알린다 */
   let wasOffline = false;
-  /** 재연결 뒤 ACK를 기다리는 편집 수(null = 기다리지 않음) */
+  /** 재연결 동기화를 시작할 때 확인되지 않은 내 편집 수(재연결 문구의 n) */
+  let reconnN: number | null = null;
   let waitN: number | null = null;
   let waiters: Array<(r: ReconnectResult) => void> = [];
-  /** rate-limited 거부를 한 번 자동으로 다시 붙였나(모두 저장되면 다시 false) */
+  /** rate-limited 재시도: 대기 중(편집 · 송신 막음) · 새 wire에 한 번 적용할 갱신 · 한 번 썼나 */
+  let rateWait = false;
+  let rateHeld: Uint8Array | null = null;
   let rateRetried = false;
+  /** 새 wire의 첫 2단계 응답 — 이전 송신은 rateHeld에 들어 있으므로 여기에 세지 않는다 */
+  let fresh = false;
   let others: Participant[] = [];
 
   const activity = createActivity({
@@ -188,50 +259,140 @@ export function createSession(init: SessionInit): { session: ModelSession; feed:
     if (timer) clearTimeout(timer);
     timer = null;
   };
+  /** ui − base = 서버가 가진 것으로 확인되지 않은 내 편집(04) */
+  const heldNow = () => Y.encodeStateAsUpdate(ui, Y.encodeStateVector(base));
+  const confirm = (list: Sent[]) => {
+    for (const s of list) {
+      Y.applyUpdate(base, s.payload);
+      unsaved = Math.max(0, unsaved - s.k);
+    }
+  };
 
-  /** 재연결 결과를 한 번 알린다(사건 + [다시 연결] 기다림) */
+  /** 송신 차단 — 쓰기 메시지를 소켓으로 내보내지 않는다(03) */
+  const blocked = () => ended || lost || rateWait || saveFailed || state.lock !== null || serverRO === true;
+  /** 지금 내 편집을 wire로 넘겨 보낼 수 있나 */
+  const canForward = () => online && step2Done && serverRO === false && !blocked();
+
+  /* ---------- 연결(wire) ---------- */
+  let gen = 0;
+  let handle: LinkHandle;
+  let offWire = () => {};
+  const makeLink = () => {
+    gen += 1;
+    const my = gen;
+    const guard =
+      <A extends unknown[], R>(f: (...a: A) => R, dflt: R) =>
+      (...a: A): R =>
+        closed || my !== gen ? dflt : f(...a);
+    const f: Feed = {
+      status: guard((s: 'connecting' | 'connected' | 'disconnected') => feed.status(s), undefined),
+      synced: guard(() => feed.synced(), undefined),
+      notice: guard((n: ServerNotice) => feed.notice(n), undefined),
+      closed: guard((r: string) => feed.closed(r), undefined),
+      sent: guard((raw: Uint8Array) => feed.sent(raw), false),
+      afterSent: guard(() => feed.afterSent(), undefined),
+      serverSv: guard((sv: Uint8Array) => feed.serverSv(sv), undefined),
+      others: guard((l: Participant[]) => feed.others(l), undefined),
+    };
+    handle = init.makeLink(f);
+    const wire = handle.wire;
+    const onWire = (u: Uint8Array, origin: unknown) => {
+      if (closed || !handle.isRemote(origin)) return;
+      // 서버에서 온 것 — 서버가 가진 것이므로 base에도
+      Y.applyUpdate(base, u);
+      Y.applyUpdate(ui, u, FROM_SERVER);
+    };
+    wire.on('update', onWire);
+    offWire = () => wire.off('update', onWire);
+  };
+  const dropLink = () => {
+    offWire();
+    handle.link.destroy();
+  };
+
+  /** 끊긴 동안 · 막힌 동안의 편집을 서버 상태 벡터 기준 갱신 하나로 보낸다(2단계 응답 뒤) */
+  const flushUnsent = () => {
+    if (!canForward()) return;
+    if (rateHeld) {
+      // 05: 새 wire에 서버본을 받았다 — 거부 때 떼어 둔 갱신만 한 번 적용(transactAtomic)
+      const h = rateHeld;
+      rateHeld = null;
+      // 대기 중 편집(막혀 있지만 생겼다면)은 섞지 않는다 — 아래에서 따로 보낸다
+      nextK = Math.max(1, unsaved - unsent);
+      transactAtomic(handle.wire, (w) => Y.applyUpdate(w, h), OUT);
+      nextK = 1;
+    }
+    if (unsent > 0) {
+      const diff = Y.encodeStateAsUpdate(ui, Y.encodeStateVector(handle.wire));
+      nextK = unsent;
+      unsent = 0;
+      Y.applyUpdate(handle.wire, diff, OUT);
+      nextK = 1;
+    }
+  };
+
+  /** 지금 연결이 쓰기 가능하면 이전 송신 중 서버에 있던 것을 저장된 것으로 확인(06) */
+  const confirmCovered = () => {
+    if (!online || serverRO !== false || saveFailed || !covered.length) return;
+    confirm(covered);
+    covered = [];
+  };
+
+  /** 저장 실패 뒤 서버가 쓰기 가능(복구)으로 보이면 — 이 연결의 송신은 ACK로, 이전 연결의 송신은 서버 상태 벡터로 확인(06). 서버에 없던 것은 잃은 편집 */
+  const tryRecover = () => {
+    if (!saveFailed || !online || serverRO !== false || !step2Done) return;
+    saveFailed = false;
+    if (inflight.length) {
+      lost = true;
+      inflight = [];
+      set({ held: heldNow(), save: save('err', '서버 저장 실패'), readOnly: RO.rejected });
+      failWait('서버 저장 실패');
+      return;
+    }
+    confirmCovered();
+    flushUnsent();
+  };
+
   const report = (r: ReconnectResult) => {
     waitN = null;
     wasOffline = false;
     const ws = waiters;
     waiters = [];
-    ws.forEach((f) => f(r));
+    ws.forEach((fn) => fn(r));
     events.emit({ t: 'reconnected', ...r });
   };
   const failWait = (why: string) => {
     if (waitN !== null) report({ n: waitN, ok: false, why });
   };
 
-  const lockWhy = (): string => (state.lock ? LOCK_WHY[state.lock.reason] : docState && docState !== 'edit' ? '버전 잠김' : saveFailed ? '서버 저장 실패' : '권한 변경');
-  const hold = (sv: string | Uint8Array | null) => heldSince(doc, sv);
-
-  /** 모두 저장됨(보낸 쓰기 0 · 미저장 0) */
-  const allSaved = () => {
-    unsaved = 0;
-    carry = 0;
-    rateRetried = false;
-    ackedSv = Y.encodeStateVector(doc);
-    const wasFailed = saveFailed;
-    saveFailed = false;
-    if (state.lock) {
-      set({});
-      return;
-    }
-    set({ save: save('ok', null, false, new Date()), held: null, readOnly: roText() });
-    if (wasFailed) events.emit({ t: 'saved' });
-    if (waitN !== null) report({ n: waitN, ok: true });
-  };
-
-  /** 지금 포트 조회 전용 이유 */
   const roText = (): string | null => {
-    if (ended && !state.lock) return RO.rejected;
+    if ((ended || lost) && !state.lock) return RO.rejected;
     if (!everOnline) return RO.connecting;
-    if (docState && docState !== 'edit') return null; // 잠금(lock) 또는 처음부터 조회 전용 상태 — 화면 판정이 이유를 갖는다
+    if (rateWait || rateHeld) return RO.rateWait;
+    if (docState && docState !== 'edit') return null; // 잠금(lock) 또는 처음부터 조회 전용 — 화면 판정이 이유를 갖는다
     if (serverRO) return saveFailed ? RO.saveFailed : roStart ? RO.start : RO.changed;
     return null;
   };
-  /** 처음 접속 때 이미 readOnly였나(처음부터 조회 전용) */
-  let roStart = false;
+
+  /** 저장 표시 · 저장 완료 전환을 다시 정한다 */
+  const refresh = (p: Partial<SessionState> = {}) => {
+    if (ended || lost) return set(p);
+    if (state.lock) return set(unsaved > 0 ? { save: save('err', LOCK_WHY[state.lock.reason]), ...p } : p);
+    if (saveFailed) return set({ save: save('err', '서버 저장 실패', true), readOnly: roText(), ...p });
+    // rate-limited 재시도 중 — 다시 연결해 저장하는 중(끊김 아님)
+    if (rateWait || rateHeld) return set({ save: save('run'), readOnly: roText(), ...p });
+    if (!online) return set(unsaved > 0 ? { save: save('err', state.save.kind === 'err' && state.save.why ? state.save.why : '연결 끊김', state.save.retry), ...p } : p);
+    if (rateWait || rateHeld || queue.length > 0 || unsaved > 0) return set({ save: save('run'), readOnly: roText(), ...p });
+    // 모두 서버가 가짐
+    const wasRun = state.save.kind !== 'ok';
+    rateRetried = false;
+    set({ save: wasRun ? save('ok', null, false, new Date()) : state.save, held: null, readOnly: roText(), ...p });
+    if (announceSaved) {
+      announceSaved = false;
+      events.emit({ t: 'saved' });
+    }
+    if (waitN !== null) report({ n: waitN, ok: true });
+  };
 
   const goOnline = () => {
     online = true;
@@ -239,20 +400,20 @@ export function createSession(init: SessionInit): { session: ModelSession; feed:
     clearTimer();
     const first = !everOnline;
     everOnline = true;
-    // 조회 전용 연결의 내용 없는 동기화 응답은 ACK도 거부도 오지 않는다 — 편집이 실리지 않은 것은 기다리지 않는다
-    if (serverRO) queue = queue.filter((k) => k > 0);
-    if (first && unsaved === 0 && queue.length === 0) ackedSv = Y.encodeStateVector(doc);
-    const busy = unsaved > 0 || queue.some((k) => k > 0);
-    set({
-      conn: 'online',
-      others,
-      readOnly: roText(),
-      save: saveFailed ? state.save : busy ? save('run') : first || state.save.kind !== 'ok' ? save('ok', null, false, state.save.at ?? new Date()) : state.save,
-    });
-    if (first || !wasOffline) return;
-    const n = unsaved;
-    if (n === 0) report({ n: 0, ok: true });
-    else waitN = n;
+    // 조회 전용 연결의 2단계 응답은 서버가 ACK하지 않는다 — 편집이 실리지 않은 것은 기다리지 않는다
+    if (serverRO) queue = queue.filter((s) => s.k > 0);
+    set({ conn: 'online', others, readOnly: roText() });
+    tryRecover();
+    confirmCovered();
+    flushUnsent();
+    if (!first && wasOffline) {
+      const n = reconnN ?? unsaved;
+      reconnN = null;
+      if (n === 0) report({ n: 0, ok: true });
+      else if (unsaved === 0) report({ n, ok: true });
+      else waitN = n;
+    }
+    refresh();
   };
 
   const goOffline = (why = '연결 끊김') => {
@@ -260,44 +421,44 @@ export function createSession(init: SessionInit): { session: ModelSession; feed:
     online = false;
     synced = false;
     stateSeen = false;
-    link.disconnect();
-    carry += queue.reduce((s, k) => s + k, 0);
+    step2Done = false;
+    serverSv = null;
+    reconnN = null;
+    handle.link.disconnect();
+    // 지금 연결에서 ACK를 못 받은 송신 · 확인 못 한 이전 송신은 다음 연결의 서버 상태 벡터로 가린다
+    inflight = [...inflight, ...covered, ...queue];
+    covered = [];
     queue = [];
     wasOffline = wasOffline || was || waitN !== null;
     failWait(why);
-    set({ conn: everOnline ? 'offline' : state.conn === 'connecting' ? 'offline' : state.conn, others: [], save: unsaved > 0 || why !== '연결 끊김' ? save('err', why, saveFailed) : state.save });
+    set({ conn: 'offline', others: [] });
+    refresh(unsaved > 0 || why !== '연결 끊김' ? { save: save('err', why, saveFailed) } : {});
     schedule();
   };
 
-  const schedule = (ms?: number) => {
+  const schedule = (ms?: number, fn?: () => void) => {
     if (closed || ended || timer) return;
     const delay = ms ?? BACKOFF[Math.min(attempt, BACKOFF.length - 1)]!;
     attempt += 1;
     timer = setTimeout(() => {
       timer = null;
       if (closed || ended) return;
-      link.connect();
+      (fn ?? (() => handle.link.connect()))();
     }, delay);
   };
 
-  /** 다시 붙지 않는 끝 */
   const end = (p: Partial<SessionState> = {}) => {
     ended = true;
     online = false;
     clearTimer();
-    link.disconnect();
+    handle.link.disconnect();
     queue = [];
     set({ others: [], ...p, readOnly: p.lock ? null : RO.rejected });
   };
 
-  const lockNow = (reason: LockReason, sv: Uint8Array | null) => {
-    const p: Partial<SessionState> = { lock: { reason } };
-    if (unsaved > 0) {
-      p.held = hold(sv);
-      p.save = save('err', LOCK_WHY[reason]);
-    }
-    return p;
-  };
+  const lockNow = (reason: LockReason): Partial<SessionState> => (unsaved > 0 ? { lock: { reason }, held: heldNow(), save: save('err', LOCK_WHY[reason]) } : { lock: { reason } });
+
+  const lockWhy = (): string => (state.lock ? LOCK_WHY[state.lock.reason] : docState && docState !== 'edit' ? '버전 잠김' : saveFailed ? '서버 저장 실패' : '권한 변경');
 
   const onDeny = (reason: string) => {
     const login = DENY_LOGIN[reason as DenyReason];
@@ -308,7 +469,7 @@ export function createSession(init: SessionInit): { session: ModelSession; feed:
     }
     if (reason === 'session-revoked') {
       failWait(LOCK_WHY.revoked);
-      end(lockNow('revoked', ackedSv));
+      end(lockNow('revoked'));
       return;
     }
     if (reason === 'not-found') {
@@ -318,11 +479,36 @@ export function createSession(init: SessionInit): { session: ModelSession; feed:
         return;
       }
       failWait(LOCK_WHY['area-gone']);
-      end(lockNow('area-gone', ackedSv));
+      end(lockNow('area-gone'));
       return;
     }
-    // owner-conflict · server-shutdown · rate-limited · load-failed · 네트워크 끊김 → 끊김 + 자동 재연결
     goOffline(reason === 'unsupported-sync-type' ? '서버 동기화 오류' : '연결 끊김');
+  };
+
+  /** 05: 새 wire(새 provider)로 서버본을 받고 떼어 둔 갱신을 한 번 적용 */
+  const rateRetry = (held: Uint8Array) => {
+    rateRetried = true;
+    rateWait = true;
+    fresh = true;
+    rateHeld = held;
+    online = false;
+    synced = false;
+    stateSeen = false;
+    step2Done = false;
+    serverSv = null;
+    inflight = [...inflight, ...covered, ...queue];
+    covered = [];
+    queue = [];
+    unsent = 0;
+    wasOffline = false;
+    clearTimer();
+    dropLink();
+    makeLink();
+    refresh({ held, readOnly: RO.rateWait });
+    schedule(BACKOFF[1], () => {
+      rateWait = false; // 새 연결의 2단계 응답 · 확인을 허용 — 편집은 적용이 끝날 때까지 rateHeld로 막는다
+      handle.link.connect();
+    });
   };
 
   const onNotice = (n: ServerNotice) => {
@@ -331,31 +517,14 @@ export function createSession(init: SessionInit): { session: ModelSession; feed:
         return;
       case 'ack': {
         set({ ackSeq: n.seq });
-        let k = n.n;
-        while (k > 0 && queue.length) {
-          unsaved = Math.max(0, unsaved - queue.shift()!);
-          k -= 1;
-        }
-        // 접속 중 보낸 쓰기가 모두 ACK되면 그 전 내 편집도 모두 저장된 것(접속 중 편집은 바로 쓰기 메시지가 된다)
-        if (online && queue.length === 0) allSaved();
-        else set({});
+        confirm(queue.splice(0, n.n));
+        refresh();
         return;
       }
       case 'reject': {
-        const held = hold(n.sv);
+        const held = heldSince(ui, n.sv);
         if (n.reason === 'rate-limited' && !rateRetried && online) {
-          // 내용 문제가 아닌 일시 거부 — 한 번만 끊고 다시 붙어 서버본에 다시 합친다(접속 동기화 응답이 떼어 둔 편집을 싣는다)
-          rateRetried = true;
-          online = false;
-          synced = false;
-          stateSeen = false;
-          link.disconnect();
-          carry += queue.reduce((s, x) => s + x, 0);
-          queue = [];
-          wasOffline = false;
-          clearTimer();
-          set({ held });
-          schedule(BACKOFF[1]);
+          rateRetry(held);
           return;
         }
         const why = n.reason === 'read-only' ? lockWhy() : '저장 실패';
@@ -366,8 +535,9 @@ export function createSession(init: SessionInit): { session: ModelSession; feed:
       }
       case 'save-failed':
         saveFailed = true;
+        announceSaved = true;
         failWait('서버 저장 실패');
-        set({ held: hold(ackedSv), save: save('err', '서버 저장 실패', true), readOnly: roText() });
+        refresh({ held: heldNow() });
         return;
       case 'state': {
         const prevRO = serverRO;
@@ -378,9 +548,10 @@ export function createSession(init: SessionInit): { session: ModelSession; feed:
         stateSeen = true;
         if (n.state !== 'edit' && (baseline ?? 'edit') === 'edit' && !state.lock && (everOnline || baseline === 'edit')) {
           failWait(LOCK_WHY[n.state]);
-          set({ ...lockNow(n.state, ackedSv), readOnly: null });
-        } else if (n.state === 'edit' && !n.readOnly && saveFailed && online && queue.length === 0) {
-          allSaved();
+          set({ ...lockNow(n.state), readOnly: null });
+        } else if (n.state === 'edit' && !n.readOnly && saveFailed && online) {
+          tryRecover();
+          refresh({ readOnly: roText() });
         } else {
           set({ readOnly: roText() });
         }
@@ -412,20 +583,61 @@ export function createSession(init: SessionInit): { session: ModelSession; feed:
     },
     closed(reason) {
       if (closed || ended) return;
-      if (!reason && !online && timer) return; // 이미 끊겨 재연결을 기다리는 중
+      if (!reason && !online && timer) return;
       onDeny(reason);
     },
+    serverSv(sv) {
+      if (closed) return;
+      serverSv = Y.decodeStateVector(sv);
+      if (wasOffline && reconnN === null) reconnN = unsaved;
+    },
     sent(raw) {
-      if (closed || ended) return;
-      const k = writeKind(raw, name);
-      if (!k) return;
-      if (k === 'update') queue.push(1);
-      else {
-        queue.push(carry);
-        carry = 0;
+      if (closed || ended) return false;
+      const w = parseWrite(raw, name);
+      if (!w) return true; // 인증 · 1단계 · 인식 정보는 그대로
+      if (w.kind === 'step2') {
+        step2Done = true;
+        // 이전 연결의 미확인 송신 — 서버 상태 벡터 안이면 서버가 이미 가짐(확인은 쓰기 가능할 때), 밖이면 이 2단계 응답에 실린다
+        let k = 0;
+        const out: Sent[] = [];
+        for (const s of inflight) {
+          if (serverSv && coveredBy(serverSv, s.payload)) covered.push(s);
+          else out.push(s);
+        }
+        inflight = [];
+        k = fresh ? 0 : out.reduce((a, s) => a + s.k, 0);
+        if (fresh) out.length = 0; // 05: 떼어 둔 갱신(rateHeld)으로 다시 보낸다
+        fresh = false;
+        if (blocked()) {
+          queueMicrotask(() => {
+            if (!closed && online) {
+              tryRecover();
+              refresh();
+            }
+          });
+          // 보내지 않는다 — 실렸을 편집은 다음 연결에서 다시 가린다(잠김 · 거부면 다시 붙지 않거나 계속 막힌다)
+          inflight = out;
+          set({});
+          return false;
+        }
+        queue.push({ k, payload: w.payload });
+        set({});
+        return true;
       }
-      if (online && !saveFailed && !state.lock && state.save.kind !== 'run') set({ save: save('run') });
-      else set({});
+      if (blocked()) return false;
+      queue.push({ k: nextK, payload: w.payload });
+      set({});
+      return true;
+    },
+    afterSent() {
+      if (closed || ended) return;
+      // 2단계 응답을 내보낸 뒤 — 끊긴 동안의 편집을 그 뒤에 보낸다(02)
+      if (online) {
+        tryRecover();
+        confirmCovered();
+        flushUnsent();
+        refresh();
+      }
     },
     others(list) {
       if (closed) return;
@@ -434,16 +646,15 @@ export function createSession(init: SessionInit): { session: ModelSession; feed:
     },
   };
 
-  const onUpdate = (_u: Uint8Array, origin: unknown) => {
-    if (closed || init.isRemote(origin)) return;
+  const onUpdate = (u: Uint8Array, origin: unknown) => {
+    if (closed || origin === FROM_SERVER) return;
     unsaved += 1;
     activity.poke();
-    if (ended) return set({});
-    if (!online) return set({ save: save('err', state.save.why && state.save.kind === 'err' ? state.save.why : '연결 끊김') });
-    if (saveFailed || state.lock) return set({});
-    set({ save: save('run') });
+    if (canForward() && !rateHeld) Y.applyUpdate(handle.wire, u, OUT);
+    else unsent += 1;
+    refresh();
   };
-  doc.on('update', onUpdate);
+  ui.on('update', onUpdate);
 
   const connectNow = () => {
     clearTimer();
@@ -451,11 +662,13 @@ export function createSession(init: SessionInit): { session: ModelSession; feed:
     online = false;
     synced = false;
     stateSeen = false;
-    link.connect();
+    step2Done = false;
+    serverSv = null;
+    handle.link.connect();
   };
 
   const session: ModelSession = {
-    doc,
+    doc: ui,
     name,
     getState: () => state,
     subscribe(fn) {
@@ -463,10 +676,10 @@ export function createSession(init: SessionInit): { session: ModelSession; feed:
       return () => subs.delete(fn);
     },
     setLocal(l) {
-      if (!closed) link.setLocal(l);
+      if (!closed) handle.link.setLocal(l);
     },
     reconnect() {
-      if (closed || ended) return Promise.resolve({ n: unsaved, ok: false, why: state.save.why ?? '서버 미저장' });
+      if (closed || ended || lost) return Promise.resolve({ n: unsaved, ok: false, why: state.save.why ?? '서버 미저장' });
       if (online) return Promise.resolve({ n: 0, ok: true });
       return new Promise<ReconnectResult>((res) => {
         waiters.push(res);
@@ -475,11 +688,11 @@ export function createSession(init: SessionInit): { session: ModelSession; feed:
       });
     },
     retry() {
-      if (closed || ended) return false;
-      // 즉시 다시 연결 · 재동기화 — 보낸 것은 끊김과 같이 다음 접속 동기화 응답에 실린다
-      carry += queue.reduce((s, k) => s + k, 0);
+      if (closed || ended || lost) return false;
+      inflight = [...inflight, ...covered, ...queue];
+      covered = [];
       queue = [];
-      link.disconnect();
+      handle.link.disconnect();
       connectNow();
       return false;
     },
@@ -492,16 +705,18 @@ export function createSession(init: SessionInit): { session: ModelSession; feed:
       closed = true;
       clearTimer();
       activity.stop();
-      doc.off('update', onUpdate);
+      ui.off('update', onUpdate);
       subs.clear();
       events.clear();
       waiters = [];
-      link.destroy();
-      doc.destroy();
+      dropLink();
+      ui.destroy();
+      base.destroy();
     },
   };
 
-  link.connect();
+  makeLink();
+  handle!.link.connect();
   return { session, feed };
 }
 

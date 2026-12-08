@@ -11,7 +11,7 @@ import * as Y from 'yjs';
 import { HocuspocusProvider, HocuspocusProviderWebsocket } from '@hocuspocus/provider';
 import { parseDocName, parseNotice } from '@neodb/model-doc';
 import type { CollabPort, OpenLocal, Participant } from '../collabPort';
-import { createSession, type Feed, type Link } from './session';
+import { createSession, type Feed, type LinkHandle } from './session';
 
 /** 같은 출처 collab 주소 */
 export function collabUrl(loc: { protocol: string; host: string } = window.location): string {
@@ -41,35 +41,53 @@ export function awarenessOthers(states: Map<number, Record<string, unknown>>, my
   return [...out.values()];
 }
 
-/** 연결 하나를 만드는 함수 — 시험은 가짜 provider를 끼운다 */
+/** 연결 하나를 만드는 함수 — 시험은 가짜 provider를 끼운다. 연결마다 자기 문서(wire)를 새로 만든다 */
 export interface LinkArgs {
   url: string;
   name: string;
-  doc: Y.Doc;
-  /** 세션 입력(세션이 만들어진 뒤에 부를 것 — connect는 비동기로 사건을 낸다) */
+  /** 이 연결 전용 세션 입력 */
   feed: () => Feed;
   me: OpenLocal | null;
   WebSocket?: typeof WebSocket;
 }
-export interface LinkHandle {
-  link: Link;
-  isRemote(origin: unknown): boolean;
-  /** 내 편집 가능 여부(인식 정보 mode) */
-  setMode?(mode: 'edit' | 'view'): void;
-}
+export type { LinkHandle };
 export type LinkFactory = (a: LinkArgs) => LinkHandle;
 
 const toBytes = (data: unknown): Uint8Array | null => (data instanceof Uint8Array ? data : data instanceof ArrayBuffer ? new Uint8Array(data) : null);
 
+/** 들어온 메시지가 서버의 동기화 1단계면 서버 상태 벡터 — [문서 이름][Sync 0][1단계 0][상태 벡터] */
+export function serverStep1(raw: Uint8Array, name: string): Uint8Array | null {
+  let i = 0;
+  const uint = (): number => {
+    let n = 0,
+      mult = 1;
+    for (;;) {
+      if (i >= raw.length) return -1;
+      const b = raw[i++]!;
+      n += (b & 0x7f) * mult;
+      if (b < 0x80) return n;
+      mult *= 128;
+    }
+  };
+  const len = uint();
+  if (len < 0 || i + len > raw.length || new TextDecoder().decode(raw.subarray(i, i + len)) !== name) return null;
+  i += len;
+  if (uint() !== 0 || uint() !== 0) return null;
+  const n = uint();
+  return n >= 0 && i + n <= raw.length ? raw.slice(i, i + n) : null;
+}
+
 /** @hocuspocus/provider 연결 */
-export const providerLink: LinkFactory = ({ url, name, doc, feed, me, WebSocket: WS }) => {
+export const providerLink: LinkFactory = ({ url, name, feed, me, WebSocket: WS }) => {
+  const wire = new Y.Doc();
   const Base = (WS ?? globalThis.WebSocket) as typeof WebSocket;
-  // 소켓으로 실제 나가는 메시지를 세션에 알린다 — 쓰기 메시지 수 = 서버가 ACK로 셀 수
+  // 소켓으로 나가려는 메시지를 세션에 묻는다 — 쓰기 메시지는 세션이 막을 수 있다(송신 차단), 보낸 것은 ACK로 셀 수
   class Counting extends Base {
     override send(data: Parameters<WebSocket['send']>[0]): void {
       const b = toBytes(data);
-      if (b) feed().sent(b);
+      if (b && !feed().sent(b)) return;
       super.send(data);
+      if (b) feed().afterSent();
     }
   }
   const socket = new HocuspocusProviderWebsocket({
@@ -83,12 +101,18 @@ export const providerLink: LinkFactory = ({ url, name, doc, feed, me, WebSocket:
   const provider = new HocuspocusProvider({
     websocketProvider: socket,
     name,
-    document: doc,
+    document: wire,
     token: 'cookie',
     onSynced: ({ state }) => {
       if (state) feed().synced();
     },
     onStatus: ({ status }) => feed().status(status as 'connecting' | 'connected' | 'disconnected'),
+    // 서버 1단계(상태 벡터) — provider가 2단계로 답하기 전에 세션에 알린다(이전 연결의 미확인 송신을 가린다)
+    onMessage: ({ event }) => {
+      const b = toBytes(event.data);
+      const sv = b && serverStep1(b, name);
+      if (sv) feed().serverSv(sv);
+    },
     onStateless: ({ payload }) => {
       const n = parseNotice(payload);
       if (n) feed().notice(n);
@@ -101,15 +125,17 @@ export const providerLink: LinkFactory = ({ url, name, doc, feed, me, WebSocket:
   if (aw && me) {
     aw.setLocalStateField('user', { id: me.id, name: me.name });
     aw.setLocalStateField('mode', 'view');
-    aw.on('change', () => feed().others(awarenessOthers(aw.getStates() as Map<number, Record<string, unknown>>, doc.clientID, me.id)));
+    aw.on('change', () => feed().others(awarenessOthers(aw.getStates() as Map<number, Record<string, unknown>>, wire.clientID, me.id)));
   }
   return {
+    wire,
     link: {
       connect: () => void socket.connect(),
       disconnect: () => socket.disconnect(),
       destroy: () => {
         provider.destroy();
         socket.destroy();
+        wire.destroy();
       },
       setLocal: (l) => {
         if (!aw) return;
@@ -124,6 +150,7 @@ export const providerLink: LinkFactory = ({ url, name, doc, feed, me, WebSocket:
 
 /** 문서 이름이 형식 밖이면 서버에 묻지 않고 not-found(존재 숨김과 같은 답) */
 const deadLink: LinkFactory = ({ feed }) => ({
+  wire: new Y.Doc(),
   link: {
     connect: () => queueMicrotask(() => feed().closed('not-found')),
     disconnect: () => {},
@@ -133,28 +160,30 @@ const deadLink: LinkFactory = ({ feed }) => ({
   isRemote: () => false,
 });
 
-/** 세션이 아직 만들어지지 않은 아주 짧은 사이(연결 시작 직후 동기 사건) — 버린다 */
-const NOOP: Feed = { status() {}, synced() {}, notice() {}, closed() {}, sent() {}, others() {} };
-
 export function hocusPort(o: { url?: () => string; link?: LinkFactory; WebSocket?: typeof WebSocket } = {}): CollabPort {
   return {
     open(name, _meta, local) {
       const doc = new Y.Doc();
-      let feed: Feed | null = null;
       const make = parseDocName(name) ? (o.link ?? providerLink) : deadLink;
-      const h = make({ url: (o.url ?? collabUrl)(), name, doc, feed: () => feed ?? NOOP, me: local, ...(o.WebSocket ? { WebSocket: o.WebSocket } : {}) });
-      const r = createSession({ doc, name, link: h.link, isRemote: h.isRemote, openState: local?.state ?? null, ...(local?.touch ? { touch: local.touch } : {}) });
-      feed = r.feed;
-      if (h.setMode) {
-        const setMode = h.setMode;
-        let last: 'edit' | 'view' | null = null;
-        const sync = () => {
-          const s = r.session.getState();
-          const m = s.conn === 'online' && !s.readOnly && !s.lock ? 'edit' : 'view';
-          if (m !== last) setMode((last = m));
-        };
-        r.session.subscribe(sync);
-      }
+      let latest: LinkHandle | null = null;
+      const r = createSession({
+        doc,
+        name,
+        makeLink: (feed) => (latest = make({ url: (o.url ?? collabUrl)(), name, feed: () => feed, me: local, ...(o.WebSocket ? { WebSocket: o.WebSocket } : {}) })),
+        openState: local?.state ?? null,
+        ...(local?.touch ? { touch: local.touch } : {}),
+      });
+      let last: 'edit' | 'view' | null = null;
+      let lastHandle: LinkHandle | null = null;
+      r.session.subscribe((s) => {
+        const h = latest;
+        if (!h?.setMode) return;
+        const m = s.conn === 'online' && !s.readOnly && !s.lock ? 'edit' : 'view';
+        if (m === last && h === lastHandle) return;
+        last = m;
+        lastHandle = h;
+        h.setMode(m);
+      });
       return r.session;
     },
   };

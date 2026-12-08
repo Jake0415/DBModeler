@@ -4,15 +4,15 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import * as Y from 'yjs';
-import * as encoding from 'lib0/encoding';
-import { fromSnapshot, type ServerNotice } from '@neodb/model-doc';
+import { fromSnapshot, liveItems } from '@neodb/model-doc';
 import { renderApp } from './render';
 import { area, fakeCatalog, sys } from './catalogServer';
 import { meOf } from './fixtures';
 import { installFlowFakes, sampleSnapshot } from './modelFixtures';
 import { installCollabPort } from '../src/pages/model/collabPort';
 import { hocusPort, collabUrl, awarenessOthers, colorOf, type LinkFactory } from '../src/pages/model/collab/hocusPort';
-import { RO, type Feed } from '../src/pages/model/collab/session';
+import { RO } from '../src/pages/model/collab/session';
+import { FakeServer } from './collabFake';
 
 const AREA = '0b6f3c1e-2d4a-4b8e-9c1f-3a5d7e9f1b2c';
 const ERP = sys({ code: 'ERP', name: '통합ERP' });
@@ -34,80 +34,46 @@ const node = (id: string) => $(`#n-${id}`)!;
 const cv = () => $('#cv')!;
 const key = (k: string, o: Record<string, unknown> = {}) => fireEvent.keyDown(cv(), { key: k, ...o });
 
-function msg(name: string, type: number, sub: number): Uint8Array {
-  const e = encoding.createEncoder();
-  encoding.writeVarString(e, name);
-  encoding.writeVarUint(e, type);
-  encoding.writeVarUint(e, sub);
-  encoding.writeVarUint8Array(e, new Uint8Array([0, 0]));
-  return encoding.toUint8Array(e);
-}
 
 /** 가짜 provider + 서버 — 연결되면 쌓인 갱신을 보내고, accept()로 서버본 · synced · state를 준다 */
+/**
+ * 가짜 provider + 가짜 서버(collabFake.ts — apps/collab 계약: 내용 없는 2단계는 쓰기 가능일 때만 ACK, ACK는 보낸 연결에만, 저장 실패 · 복구).
+ * 시험은 ACK를 직접 넣지 않는다 — 서버 동작(늦춘 ACK flush · 저장 실패 · 복구 · 거부 · 상태 바뀜)으로만 몬다.
+ */
 function fakeHocus() {
-  const origin = { provider: true };
-  const h = {
-    connects: 0,
-    disconnects: 0,
-    connected: false,
-    doc: null as Y.Doc | null,
-    name: '',
-    feed: null as (() => Feed) | null,
-    queued: [] as Uint8Array[],
-    seeded: false,
-    sent: 0,
+  let srv: FakeServer | null = null;
+  const factory: LinkFactory = ({ name, feed }) => {
+    srv ??= new FakeServer(name, (d) => Y.applyUpdate(d, Y.encodeStateAsUpdate(fromSnapshot(sampleSnapshot({ meta: { systemCode: 'ERP', area: AREA, ver: 3 } })))));
+    return srv.makeLink(feed());
   };
-  const factory: LinkFactory = ({ name, doc, feed }) => {
-    h.doc = doc;
-    h.name = name;
-    h.feed = feed;
-    doc.on('update', (_u: Uint8Array, o: unknown) => {
-      if (o === origin) return;
-      const m = msg(name, 0, 2);
-      if (h.connected) {
-        h.sent += 1;
-        feed().sent(m);
-      } else h.queued.push(m);
-    });
-    return {
-      link: {
-        connect: () => void (h.connects += 1),
-        disconnect: () => {
-          h.disconnects += 1;
-          h.connected = false;
-        },
-        destroy: () => {},
-        setLocal: () => {},
-      },
-      isRemote: (o) => o === origin,
-      setMode: () => {},
-    };
-  };
-  const f = () => h.feed!();
+  const s = () => srv!;
   return {
-    h,
+    get srv() {
+      return s();
+    },
+    h: {
+      get connects() {
+        return s().last.connects;
+      },
+      get disconnects() {
+        return s().last.disconnects;
+      },
+      /** 실제로 소켓에 나간 갱신 메시지 수 */
+      get sent() {
+        return s().conns.reduce((n, c) => n + c.delivered.filter((a) => a.kind === 'update').length, 0);
+      },
+    },
     factory,
-    /** 서버가 받아 줌 — 처음이면 서버본을 보내고, 쌓인 갱신 · 접속 동기화 응답을 보낸 뒤 synced + state */
     accept(o: { readOnly?: boolean; state?: 'edit' | 'review' | 'confirmed' } = {}) {
       act(() => {
-        h.connected = true;
-        f().status('connected');
-        if (!h.seeded) {
-          h.seeded = true;
-          Y.applyUpdate(h.doc!, Y.encodeStateAsUpdate(fromSnapshot(sampleSnapshot({ meta: { systemCode: 'ERP', area: AREA, ver: 3 } }))), origin);
-        }
-        for (const m of h.queued.splice(0)) f().sent(m);
-        f().synced();
-        f().sent(msg(h.name, 4, 1));
-        f().notice({ t: 'state', state: o.state ?? 'edit', readOnly: !!o.readOnly });
+        if (o.readOnly) s().roUser = true;
+        if (o.state) s().state = o.state;
+        s().accept();
       });
     },
-    notice: (n: ServerNotice) => act(() => f().notice(n)),
-    close: (reason: string) =>
-      act(() => {
-        h.connected = false;
-        f().closed(reason);
-      }),
+    /** 서버 동작을 act 안에서 */
+    run: (fn: (srv: FakeServer) => void) => act(() => fn(s())),
+    close: (reason: string) => act(() => s().close(s().last, reason)),
   };
 }
 
@@ -136,18 +102,20 @@ describe('실제 포트 — 접속 · 저장 ACK(BH-model-029 · ARCH-13.1)', ()
     await waitFor(() => expect($('#b-layout')).toBeTruthy());
     expect($('#b-layout')!.getAttribute('aria-disabled')).toBe('true');
     expect($('#b-layout')!.title).toBe(`자동 배치 — ${RO.connecting}`);
+    fh.run((s) => (s.deferAcks = true)); // 서버는 커밋 뒤 ACK
     fh.accept();
     await ready();
     expect($('#b-layout')!.getAttribute('aria-disabled')).toBeNull();
+    expect($('#savest')!.textContent).toBe('저장 중'); // 2단계 응답 ACK 전(TP2406w-01)
+    fh.run((s) => s.flush());
     expect($('#savest')!.textContent).toMatch(/^저장됨\(서버\) · \d\d:\d\d$/);
     fireEvent.click(node('e-cust'));
     key('ArrowDown', { shiftKey: true });
     expect(fh.h.sent).toBe(1);
     expect($('#savest')!.textContent).toBe('저장 중');
-    fh.notice({ t: 'ack', seq: 4, n: 1 }); // 접속 동기화 응답 몫
-    expect($('#savest')!.textContent).toBe('저장 중');
-    fh.notice({ t: 'ack', seq: 5, n: 1 });
+    fh.run((s) => s.flush());
     expect($('#savest')!.textContent).toMatch(/^저장됨\(서버\) · \d\d:\d\d$/);
+    expect(liveItems(fh.srv.doc).entities.length).toBeGreaterThan(0);
   });
   it('[BH-model-037][model.edit] tview = 서버도 readOnly · 편집 도구 숨김 + ‘조회 전용’', async () => {
     const { fh } = await open('tview');
@@ -179,10 +147,12 @@ describe('끊김 · 재연결(BH-model-129 · 130)', () => {
     expect($('#savest')!.textContent).toBe('저장 안 됨 · 연결 끊김');
     fireEvent.click(screen.getByRole('button', { name: '다시 연결' }));
     expect(fh.h.connects).toBe(2);
+    fh.run((s) => (s.deferAcks = true));
     fh.accept();
     expect($('#ban-off')).toBeNull();
     expect($('#savest')!.textContent).toBe('저장 중');
-    fh.notice({ t: 'ack', seq: 9, n: 3 });
+    expect(fh.srv.rejects).toEqual([]);
+    fh.run((s) => s.flush());
     await waitFor(() => expect(toasts()).toContain('다시 연결했습니다 — 끊긴 동안의 내 편집 2건을 서버에 저장했습니다'));
     expect($('#savest')!.textContent).toMatch(/^저장됨\(서버\)/);
   });
@@ -206,8 +176,9 @@ describe('끊김 · 재연결(BH-model-129 · 130)', () => {
     fireEvent.click(node('e-cust'));
     key('ArrowDown', { shiftKey: true });
     fireEvent.click(screen.getByRole('button', { name: '다시 연결' }));
+    fh.run((s) => (s.failing = true));
     fh.accept();
-    fh.notice({ t: 'save-failed' });
+    fh.run((s) => s.fail());
     await waitFor(() => expect(toasts()).toContain('다시 연결했지만 서버에 저장하지 못했습니다(서버 저장 실패) — 편집 1건은 이 브라우저에도 보관하지 못했습니다 — 편집은 이 화면에만 있습니다'));
   });
 });
@@ -217,10 +188,9 @@ describe('쓰기 거부 · 저장 실패(BH-model-030 · 031)', () => {
     const { fh } = await open();
     fh.accept();
     await ready();
-    const sv = btoa(String.fromCharCode(...Y.encodeStateVector(fh.h.doc!)));
+    fh.run((s) => (s.rejectNext = 'dangling-relation'));
     fireEvent.click(node('e-cust'));
     key('ArrowDown', { shiftKey: true });
-    fh.notice({ t: 'reject', reason: 'dangling-relation', seq: 3, sv, issues: [{ code: 'dangling-relation', path: 'relations.r1' }] });
     expect($('#savest')!.textContent).toBe('저장 안 됨 · 저장 실패');
     await waitFor(() =>
       expect(toasts()).toContain('이 편집은 화면에는 반영했지만 서버에 저장하지 못했습니다(저장 실패). 이 브라우저에도 보관하지 못했습니다 — 편집은 이 화면에만 있습니다 · 이력 · 감사 · 알림에는 남기지 않았습니다 — 새로고침한 뒤 다시 하세요'),
@@ -235,16 +205,17 @@ describe('쓰기 거부 · 저장 실패(BH-model-030 · 031)', () => {
     const { fh } = await open();
     fh.accept();
     await ready();
+    fh.run((s) => (s.failing = true));
     fireEvent.click(node('e-cust'));
     key('ArrowDown', { shiftKey: true });
-    fh.notice({ t: 'save-failed' });
+    fh.run((s) => s.fail());
     expect($('#savest')!.textContent).toContain('저장 안 됨 · 서버 저장 실패');
     await waitFor(() => expect(toasts()).toContain('서버에 저장하지 못했습니다 — 편집은 화면에 있고 이 브라우저에도 보관하지 못했습니다 — 편집은 이 화면에만 있습니다. [다시 시도]를 누르세요'));
-    fh.notice({ t: 'state', state: 'edit', readOnly: true });
     fireEvent.click($('#save-retry')!);
     expect(fh.h.connects).toBe(2);
     fh.accept();
-    fh.notice({ t: 'ack', seq: 7, n: 1 });
+    expect($('#savest')!.textContent).toContain('저장 안 됨 · 서버 저장 실패');
+    fh.run((s) => s.recover());
     await waitFor(() => expect(toasts()).toContain('저장했습니다'));
     expect($('#savest')!.textContent).toMatch(/^저장됨\(서버\)/);
   });
@@ -255,7 +226,7 @@ describe('상태 알림 · 닫기 사유(BH-model-028 · 033 · 034 · 035 · 43
     const { fh } = await open();
     fh.accept();
     await ready();
-    fh.notice({ t: 'state', state: 'review', readOnly: true });
+    fh.run((s) => s.setState('review'));
     await waitFor(() => expect(toasts()).toContain('이 업무 영역의 상태가 바뀌었습니다(v3 확정 신청됨) — 최신 상태로 다시 여세요'));
     expect($('#ver')!.textContent).toBe('v3 검토 중');
     expect($('#savest')!.textContent).toBe('검토 중 · 조회 전용');
@@ -268,8 +239,12 @@ describe('상태 알림 · 닫기 사유(BH-model-028 · 033 · 034 · 035 · 43
     fh.accept();
     await ready();
     fireEvent.click(node('e-cust'));
+    fh.run((s) => (s.deferAcks = true)); // 커밋 전에 확정됨 — ACK 없음
     key('ArrowDown', { shiftKey: true });
-    fh.notice({ t: 'state', state: 'confirmed', readOnly: true });
+    fh.run((s) => {
+      s.setState('confirmed');
+      s.deferred = [];
+    });
     await waitFor(() => expect(toasts()).toContain('v3은 다른 탭에서 확정됐습니다 — 이 탭의 편집은 저장하지 않았습니다'));
     expect($('#savest')!.textContent).toBe('저장 안 됨 · 버전 잠김');
     expect($('#ver')!.textContent).toBe('v3 확정본');
@@ -278,6 +253,7 @@ describe('상태 알림 · 닫기 사유(BH-model-028 · 033 · 034 · 035 · 43
     const { fh } = await open();
     fh.accept();
     await ready();
+    fh.run((s) => (s.deferAcks = true)); // 커밋 전에 회수 — 이 편집은 서버가 확인하지 않음
     fireEvent.click(node('e-cust'));
     key('ArrowDown', { shiftKey: true });
     fh.close('session-revoked');
