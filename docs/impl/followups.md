@@ -639,3 +639,4 @@
 | F-631 | 낮음 · [속도] | T-P2-406r2 재리뷰 3 TP2406r2-R3-01 — checkpointPort.ts 197 W: 덮기 행 서명이 보관값 원문(JSON.stringify)이라 유니코드 표현만 바뀌어도 이전 선택이 풀림(allItems는 canonicalize NFC). 같은 정규화 적용 | 열림 · 처리 시점 = T-P2-406r3 또는 P6 |
 | F-632 | 낮음 · [속도] | T-P2-505 보고 — npm run typecheck · lint가 e2e/ 를 보지 않음(시나리오 파일 형 오류 · 린트가 G1 · G4에서 안 잡힘). e2e용 tsconfig · lint 범위 추가 | 열림 · 처리 시점 = P6 |
 | F-633 | 낮음 · [속도] | T-P2-G6E 수정 1 보고 — e2e/scenarios/collab-server.ts(407 startCollab)의 임시 비밀 파일이 .txt 이름이라 Vite 개발 서버 /@fs로 읽힐 여지(실행마다 무작위 · 시험 전용). .key 이름으로 | 열림 · 처리 시점 = P6 |
+| F-634 | 중간 · [속도] | 불안정 시험 — apps/web/test/dict-history-page.test.ts [BH-dict-history-015](칩 × · 모두 지우기 · 포커스 · Esc, 약 3.5초)가 G4 전체 실행 3번 중 2번 · 단독 실행에서도 가끔 실패(시점 의존). waitFor/findBy 보강 · 시간 여유 | 열림 · 처리 시점 = P2 G6 전 FE 묶음 |
