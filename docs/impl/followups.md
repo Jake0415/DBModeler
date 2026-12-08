@@ -487,5 +487,8 @@
 | F-480 | T-P2-702 G4 수정 작업자 보고 | 2026-12-08 | 낮음 | packages/api-client/contract/fragments/outputs.openapi.json | outputs 조각의 NamingTemplateRef가 catalog 조각과 모양이 다름(additionalProperties false · description 없음) — 문서는 catalog 정의 한 곳만 씀 | 계약 담당이 outputs 조각에서 빼거나 같은 모양으로 | 다음 계약 작업(602a 뒤) | 열림 |
 | F-481 | T-P2-602a 작업자 보고(조정자 결정 ③) | 2026-12-08 | 중간 | packages/model-doc · rules.modelCheck(opts.phys) | 물리 기준(phys — 동기화 비교 출처)이 model-doc에 없어 서버 재검사는 phys = null(syncBasis none, syncPend 판정 없음) | 물리 모델 동기화 기능 때 model-doc에 물리 기준 자리를 정하고 602 재검사에 연결 | P3 | 열림 |
 | F-482 | T-P2-602a 작업자 보고(조정자 결정 ④) | 2026-12-08 | 중간 | rules.stdJudgeMap(xt 입력) | xtype(표준 외 타입) 판정이 stdJudge 밖 — 타입 규칙 판정 함수 · 계산 위치 미정 | 602(재검사) · 501(표준 판정 화면)에서 한 함수로 — 602 지시서에 반영 | 602 | 열림 |
+| F-483 | T-P2-602a 리뷰 TP2602a-02 | 2026-12-08 | 중간 | packages/rules/src/std-judge.ts:122 | 연결 용어 삭제 + 속성 이름 규칙 위반이면 P-RULE 분기에서 gone 누락 → 422에 attrGone 문구 · 막음 건수 빠짐(목업 app.js:2046은 attrGone · attrRule 둘 다) | P-RULE 행에도 삭제 상태 전달, stdJudge→stdJudgeMap→modelCheck 경로 순서 시험 | 602a2 | 열림 |
+| F-484 | T-P2-602a 리뷰 TP2602a-03 | 2026-12-08 | 중간 | packages/domain/src/collab-rpc.ts:103 | RPC 파서가 129~200자 멱등 키 · int4 범위 밖 버전 · 안전 정수 밖 응답 순번을 받음(0009 키 상한 128) | 멱등 키 규칙 공용화 · 버전 · 순번 경곗값 검사 | 602a2 | 열림 |
+| F-485 | T-P2-602a 리뷰 TP2602a-04 | 2026-12-08 | 중간 | packages/api-client/contract/fragments/model-versions.openapi.json:473 | 422 응답 detail이 자유 형식 ApiError — ModelCheckBlockedDetail이 응답 스키마에 연결 안 됨 | 422 detail을 ModelCheckBlockedDetail로 연결 · 참조 시험 | 602a2 | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
