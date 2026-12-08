@@ -20,6 +20,7 @@ interface Opt {
   check?: () => Promise<{ detail: { block: number; warn: number; items: never[] }; stdJudged: boolean }>;
   commit?: () => Promise<{ docId: string; snapshotId: string; snapshotHash: string; frozenSeq: number }>;
   expectedSeq?: number;
+  release?: () => Promise<void | 'taken'>;
 }
 
 function harness(o: Opt = {}) {
@@ -38,7 +39,7 @@ function harness(o: Opt = {}) {
     build: async () => (o.build ?? (async () => ({ hash: F.hash })))(),
     check: async () => (o.check ?? (async () => ({ detail: { block: 0, warn: 0, items: [] }, stdJudged: true })))(),
     commit: () => tx('commit', o.commit ?? (async () => ({ docId: 'REQ-2026-0001', snapshotId: 's', snapshotHash: `sha256:${F.hash}`, frozenSeq: F.seq }))),
-    release: (_p, reason: ModelUnfreezeReason) => tx(`release(${reason})`, async () => undefined),
+    release: (_p, reason: ModelUnfreezeReason) => tx(`release(${reason})`, o.release ?? (async () => undefined)),
     unfreeze: async (_p, reason: ModelUnfreezeReason) => { rpcTx.push(openTx); ev.push(`unfreeze(${reason})`); },
   };
   return { steps, ev, rpcTx, unfreezes: () => ev.filter((e) => e.startsWith('unfreeze(')), releases: () => ev.filter((e) => e.startsWith('release(') && e.endsWith(':begin')) };
@@ -53,6 +54,13 @@ async function codeOf(p: Promise<unknown>): Promise<{ code: string; detail?: unk
 }
 
 describe('[ARCH-13.1] 확정 신청 순서(고정 → 검증 → 커밋)', () => {
+  it('[F-548] 커밋 실패인데 DB 칸이 다른 시도 것(release taken — 같은 키 재시도가 이어받음) → 원래 오류 · unfreeze 보내지 않음', async () => {
+    const h = harness({ commit: async () => { throw fail('CONFLICT_FROZEN'); }, release: async () => 'taken' });
+    expect((await codeOf(runSubmit(h.steps))).code).toBe('CONFLICT_FROZEN');
+    expect(h.releases()).toEqual(['release(commit_failed):begin']);
+    expect(h.unfreezes()).toEqual([]);
+  });
+
   it('[ARCH-13.1] 정상 — freeze → record → commit, unfreeze 없음 · RPC 때 열린 트랜잭션 0', async () => {
     const h = harness();
     const r = await runSubmit(h.steps);

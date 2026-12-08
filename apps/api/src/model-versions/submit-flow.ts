@@ -26,8 +26,11 @@ export interface SubmitSteps<P extends SubmitPre, B extends SubmitBuilt, C exten
   build(pre: P, f: ModelFreezeResult): Promise<B>;
   check(pre: P, f: ModelFreezeResult, built: B): Promise<C>;
   commit(pre: P, f: ModelFreezeResult, built: B, chk: C): Promise<ModelSubmitResult>;
-  /** DB 고정 칸 비움 · 감사 — 던지지 않는다(실패는 기록만, 만료 정리가 마지막 방어) */
-  release(pre: P, reason: ModelUnfreezeReason, err: unknown): Promise<void>;
+  /**
+   * DB 고정 칸 비움 · 감사 — 던지지 않는다(실패는 기록만, 만료 정리가 마지막 방어).
+   * 'taken' = 칸이 다른 신청 시도 것(같은 키 재시도가 이어받음 — TP2602-R1-01 · F-548): collab unfreeze를 보내지 않는다(이어받은 고정을 풀지 않게)
+   */
+  release(pre: P, reason: ModelUnfreezeReason, err: unknown): Promise<void | 'taken'>;
   /** collab 고정 해제 — 던지지 않는다 */
   unfreeze(pre: P, reason: ModelUnfreezeReason): Promise<void>;
 }
@@ -69,8 +72,7 @@ export async function runSubmit<P extends SubmitPre, B extends SubmitBuilt, C ex
     throw e;
   }
   const abort = async (reason: ModelUnfreezeReason, err: unknown): Promise<never> => {
-    await s.release(pre, reason, err);
-    await s.unfreeze(pre, reason);
+    if ((await s.release(pre, reason, err)) !== 'taken') await s.unfreeze(pre, reason);
     throw err;
   };
   if (f.seq > pre.expectedSeq) return abort('cancelled', fail('CONFLICT_STALE_REVISION', undefined, { detail: { frozenSeq: f.seq } }));

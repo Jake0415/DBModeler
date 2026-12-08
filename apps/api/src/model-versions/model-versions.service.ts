@@ -46,6 +46,7 @@ export interface SnapshotItemPageDto { items: SnapshotItemRow[]; nextCursor: str
 /** 감사 act(apps/api audit/kinds.ts ACT_KIND에 종류를 더한다) */
 export const SUBMIT_ACT = '확정 신청';
 export const SUBMIT_FAIL_ACT = '확정 신청 실패 — 고정 해제';
+export const TAKEOVER_ACT = '확정 신청 고정 이어받기';
 export const NEXT_VERSION_ACT = '모델 작업 버전 시작';
 /** 고정 해제 이유 → 감사 문구 */
 export const UNFREEZE_WHY: Readonly<Record<ModelUnfreezeReason, string>> = {
@@ -251,8 +252,14 @@ export class ModelVersionsService {
     return runSubmit<Pre, Built, Checked>({
       pre: () => this.submitPre(actor, areaId, ver, key, input, origin),
       freeze: async (p) => {
-        if (p.takeover) await this.takeOver(p, p.takeover);
-        return this.rpc.freeze({ areaId: p.area.id, ver: p.v.ver, key: p.fkey, by: p.me.id }, p.origin.requestId);
+        const took = p.takeover ? await this.takeOver(p, p.takeover) : false;
+        try {
+          return await this.rpc.freeze({ areaId: p.area.id, ver: p.v.ver, key: p.fkey, by: p.me.id }, p.origin.requestId);
+        } catch (e) {
+          // 이어받은 DB 칸은 이 시도 것 — freeze가 실패하면 비운다(runSubmit은 ② 실패에 release를 부르지 않는다)
+          if (took) await this.releaseFreeze(p, 'cancelled', e);
+          throw e;
+        }
       },
       record: (p, f) => this.recordFreeze(p, f),
       build: (p, f) => this.buildAt(p, f),
@@ -296,26 +303,23 @@ export class ModelVersionsService {
   }
 
   /**
-   * 이전 시도의 고정 이어받기(TP2602-R1-01) — ② freeze 직전(트랜잭션 밖 RPC 규칙 그대로).
-   * 1) DB 칸을 이전 시도 키일 때만 비운다(+ NOTIFY unfrozen · 감사) → 이전 시도는 커밋(키 대조)도 DB 해제(키 조건)도 못 한다.
-   * 2) collab에 이전 키로 unfreeze(cancelled) → 이어서 이 시도의 새 키로 freeze(602c: 다른 key 고정이 있으면 frozen_other_key라 먼저 푼다).
-   *    이전 시도의 늦은 unfreeze는 키가 달라 collab이 key_mismatch · not_frozen으로 거절한다. 해제 실패는 freeze가 409로 드러낸다.
+   * 이전 시도의 고정 이어받기(TP2602-R1-01 · F-548) — ② freeze 직전(트랜잭션 밖 RPC 규칙 그대로).
+   * DB freeze_key를 이전 시도 키 → 이 시도 키로 한 문장에서 바꾼다(순번 · 해시 · 시각 · 만료는 그대로 — 같은 고정을 이어받음).
+   * 칸이 비는 순간이 없으니 그사이 다른 사용자 · 다른 키 요청은 미리 검사에서 409(RPC 없음). 이전 시도의 커밋은 키 대조로, DB 해제는 키 조건으로 막히고,
+   * 해제는 'taken'으로 collab unfreeze도 보내지 않는다. NOTIFY frozen → collab이 DB를 다시 읽어 메모리 고정의 key를 새 키로 맞춘다(602c setFreeze).
+   * 이어서 freeze(새 키)는 602c 규칙(DB 칸이 같은 key면 그 값 — 멱등)으로 같은 순번 · 해시를 돌려준다. 칸이 바뀌지 않았으면(이전 시도가 끝남) false.
    */
-  private async takeOver(p: Pre, old: string): Promise<void> {
-    await this.db.transaction(async (tx) => {
-      const upd = await tx.update(MV).set({ frozenSeq: null, frozenHash: null, frozenAt: null, frozenBy: null, freezeKey: null, freezeExpiresAt: null })
-        .where(and(eq(MV.areaId, p.area.id), eq(MV.ver, p.v.ver), eq(MV.freezeKey, old))).returning({ ver: MV.ver });
-      if (!upd.length) return; // 그사이 이전 시도가 끝남(커밋 · 해제) — 이어서 freeze가 지금 상태로 판정
-      await notifyVersion(tx, { areaId: p.area.id, ver: p.v.ver, event: 'unfrozen', state: 'edit', seq: null, hash: null, docId: null });
+  private async takeOver(p: Pre, old: string): Promise<boolean> {
+    return this.db.transaction(async (tx) => {
+      const [row] = await tx.update(MV).set({ freezeKey: p.fkey })
+        .where(and(eq(MV.areaId, p.area.id), eq(MV.ver, p.v.ver), eq(MV.state, 'edit'), eq(MV.freezeKey, old))).returning({ seq: MV.frozenSeq, hash: MV.frozenHash });
+      if (!row) return false;
+      await notifyVersion(tx, { areaId: p.area.id, ver: p.v.ver, event: 'frozen', state: 'edit', seq: row.seq === null ? null : Number(row.seq), hash: row.hash, docId: null });
       await this.audit(tx, p.me, p.origin.ip, {
-        act: SUBMIT_FAIL_ACT, target: `${p.area.name} v${p.v.ver}`, why: '같은 Idempotency-Key 재시도가 중단된 이전 신청 시도의 고정을 이어받음', after: { reason: 'cancelled', by: 'retry_takeover' },
+        act: TAKEOVER_ACT, target: `${p.area.name} v${p.v.ver}`, why: '같은 Idempotency-Key 재시도가 중단된 이전 신청 시도의 고정을 이어받음', after: { seq: row.seq === null ? null : Number(row.seq), by: 'retry_takeover' },
       }, '고정 이어받기');
+      return true;
     });
-    try {
-      await this.rpc.unfreeze({ areaId: p.area.id, ver: p.v.ver, key: old, reason: 'cancelled' }, p.origin.requestId);
-    } catch (e) {
-      this.log.warn(`이전 시도 unfreeze 실패 — ${p.area.id} v${p.v.ver}: ${(e as Error).message}`);
-    }
   }
 
   /** ③ 고정 칸 기록 + NOTIFY frozen(짧은 트랜잭션 — 조건부: edit · rev = expectedRev(TP2602-01 — 그사이 신청 · 회수) · 칸이 비었거나 같은 시도 · 만료) */
@@ -345,16 +349,20 @@ export class ModelVersionsService {
   }
 
   /** 고정 해제(DB) — 칸 비움 + NOTIFY unfrozen + 감사(이유별). 던지지 않는다 */
-  private async releaseFreeze(p: Pre, reason: ModelUnfreezeReason, err: unknown): Promise<void> {
+  private async releaseFreeze(p: Pre, reason: ModelUnfreezeReason, err: unknown): Promise<void | 'taken'> {
     const code = err instanceof AppError ? (err.getResponse() as { code?: string }).code ?? 'ERROR' : 'ERROR';
     try {
-      await this.db.transaction(async (tx) => {
+      return await this.db.transaction(async (tx) => {
         const upd = await tx.update(MV).set({ frozenSeq: null, frozenHash: null, frozenAt: null, frozenBy: null, freezeKey: null, freezeExpiresAt: null })
           .where(and(eq(MV.areaId, p.area.id), eq(MV.ver, p.v.ver), eq(MV.freezeKey, p.fkey))).returning({ ver: MV.ver });
         if (upd.length) await notifyVersion(tx, { areaId: p.area.id, ver: p.v.ver, event: 'unfrozen', state: 'edit', seq: null, hash: null, docId: null });
         await this.audit(tx, p.me, p.origin.ip, {
           act: SUBMIT_FAIL_ACT, target: `${p.area.name} v${p.v.ver}`, why: `${UNFREEZE_WHY[reason]} (${code})`, after: { reason, code },
         }, '신청 실패 기록');
+        if (upd.length) return undefined;
+        // 칸이 다른 신청 시도 것이면(같은 키 재시도가 이어받음) collab 고정도 그 시도 것 — unfreeze를 보내지 않는다
+        const cur = await versionRow(tx, p.area.id, p.v.ver);
+        return cur?.freezeKey && cur.freezeKey !== p.fkey ? 'taken' as const : undefined;
       });
     } catch (e) {
       this.log.warn(`고정 칸 비우기 실패(${reason}) — ${p.area.id} v${p.v.ver}: ${(e as Error).message}`);

@@ -53,6 +53,7 @@ export const ACT_KIND: Readonly<Record<string, AuditListKind>> = Object.freeze({
   '확정 신청': 'appr',
   '재검사 실패': 'appr',
   '확정 신청 실패 — 고정 해제': 'model',
+  '확정 신청 고정 이어받기': 'model',
   '모델 작업 버전 시작': 'model',
 });
 

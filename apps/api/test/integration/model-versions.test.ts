@@ -126,15 +126,31 @@ describe('통합: 확정 신청 · 모델 버전(T-P2-602)', () => {
         const id = `${b.areaId}:${b.ver}`;
         if (op === 'unfreeze') {
           const f = frozen.get(id);
-          if (!f) return send(200, { ok: false, reason: 'not_frozen' });
+          if (!f) {
+            // 602c — 메모리 고정이 없으면 DB 칸으로 답한다(칸 비우기는 API 몫)
+            const u = await pg.owner.pool.query<{ freeze_key: string | null; frozen_seq: string | null }>('select freeze_key, frozen_seq from model.model_versions where area_id = $1 and ver = $2', [b.areaId, b.ver]);
+            const k = u.rows[0]?.freeze_key ?? null;
+            if (k === null) return send(200, { ok: false, reason: 'not_frozen' });
+            if (k !== b.key) return send(200, { ok: false, reason: 'key_mismatch' });
+            return send(200, { ok: true, seq: Number(u.rows[0]!.frozen_seq), at: new Date().toISOString() });
+          }
           if (f.key !== b.key) return send(200, { ok: false, reason: 'key_mismatch' });
           frozen.delete(id);
           return send(200, { ok: true, seq: f.seq, at: new Date().toISOString() });
         }
         if (mode === 'hang') return; // 응답하지 않음 — API 시간 제한(10초)
-        const v = await pg.owner.pool.query<{ state: string; freeze_key: string | null }>('select state, freeze_key from model.model_versions where area_id = $1 and ver = $2', [b.areaId, b.ver]);
+        const v = await pg.owner.pool.query<{ state: string; freeze_key: string | null; frozen_seq: string | null; frozen_hash: string | null; frozen_at: Date | null }>(
+          'select state, freeze_key, frozen_seq, frozen_hash, frozen_at from model.model_versions where area_id = $1 and ver = $2', [b.areaId, b.ver]);
         if (!v.rows[0]) return send(200, { ok: false, reason: 'not_found' });
         if (v.rows[0].state !== 'edit') return send(200, { ok: false, reason: 'not_edit' });
+        // 602c(실제 collab과 맞춤) — DB 고정 칸이 있으면 그것이 근거: 다른 key면 frozen_other_key, 같은 key면 그 값(멱등 · 메모리 고정의 key도 DB로 맞춤 — setFreeze)
+        const row = v.rows[0];
+        if (row.freeze_key !== null) {
+          if (row.freeze_key !== b.key) return send(200, { ok: false, reason: 'frozen_other_key' });
+          const fromDb = { key: b.key, seq: Number(row.frozen_seq), at: new Date(row.frozen_at!).toISOString(), hash: row.frozen_hash! };
+          frozen.set(id, fromDb);
+          return send(200, { ok: true, seq: fromDb.seq, at: fromDb.at, hash: fromDb.hash });
+        }
         // 메모리 고정은 DB를 따른다(602c — 반려 · 회수 NOTIFY 뒤 해제): DB 칸이 비었고 상태가 edit이면 옛 고정은 풀린 것
         if (frozen.get(id) && frozen.get(id)!.key !== b.key && v.rows[0].freeze_key === null) frozen.delete(id);
         const cur = frozen.get(id);
@@ -631,9 +647,12 @@ describe('통합: 확정 신청 · 모델 버전(T-P2-602)', () => {
       const r = await submit('tmod', a, 1, b, key);
       expect(r.status, JSON.stringify(r.body)).toBe(201);
       const mine = calls.slice(n).filter((c) => c.area === a);
-      expect(mine.map((c) => [c.op, c.key === old, c.reason ?? null])).toEqual([['unfreeze', true, 'cancelled'], ['freeze', false, null]]);
-      expect(mine[1]!.key.startsWith(freezeOwnerOf('tmod', key))).toBe(true);
-      expect(mine[1]!.key.length).toBeLessThanOrEqual(128);
+      // F-548 — 칸을 비우지 않고 freeze_key만 새 키로 바꾼 뒤 새 키로 freeze 한 번(602c: DB 칸이 같은 key면 그 값) → 같은 순번 · 해시를 이어받음
+      expect(mine.map((c) => [c.op, c.key === old, c.reason ?? null])).toEqual([['freeze', false, null]]);
+      expect(mine[0]!.key.startsWith(freezeOwnerOf('tmod', key))).toBe(true);
+      expect(mine[0]!.key.length).toBeLessThanOrEqual(128);
+      expect(r.body).toMatchObject({ frozenSeq: seq, snapshotHash: `sha256:${hash}` });
+      expect((await pg.db.select({ act: AE.act }).from(AE).where(and(eq(AE.act, '확정 신청 고정 이어받기'), eq(AE.target, `수정2-이어받기 v1`)))).length).toBe(1);
       expect(await verRow(a)).toMatchObject({ state: 'review', freezeKey: null });
       expect([await snapCount(a), await docCount(a)]).toEqual([1, 1]);
     });
@@ -676,10 +695,44 @@ describe('통합: 확정 신청 · 모델 버전(T-P2-602)', () => {
       expect(r.status, JSON.stringify(r.body)).toBe(201);
       expect([await snapCount(a), await docCount(a)]).toEqual([1, 1]);
       expect(await verRow(a)).toMatchObject({ state: 'review', freezeKey: null });
-      // freeze(A) → B 이어받기: unfreeze(A, cancelled) → freeze(B) → A 늦은 해제: unfreeze(A, commit_failed — collab이 key_mismatch로 거절)
-      expect(fz.map((c) => [c.op, c.key === keyA, c.reason ?? null])).toEqual([
-        ['freeze', true, null], ['unfreeze', true, 'cancelled'], ['freeze', false, null], ['unfreeze', true, 'commit_failed'],
-      ]);
+      // freeze(A) → B 이어받기(키 교체) → freeze(B — 같은 고정) · A의 늦은 해제는 칸이 B 것이라('taken') collab unfreeze를 보내지 않음
+      expect(fz.map((c) => [c.op, c.key === keyA, c.reason ?? null])).toEqual([['freeze', true, null], ['freeze', false, null]]);
+    });
+
+    it('[F-548] 이어받기 키 교체 직후(새 고정 기록 전) 다른 사용자 · 다른 키 요청 → 409 FROZEN · RPC 안 부름 / 재시도는 201', async () => {
+      const a = await mkArea('수정3-끼워넣기');
+      await edit(a, 1, goodModel(a, 1));
+      const key = `k-${randomUUID()}`;
+      const old = freezeKeyOf('tmod', key, 'dead-attempt');
+      const seq = await maxSeq(a, 1);
+      const hash = snapshotHash(toSnapshot(await replay(a, 1, seq)));
+      const at = new Date();
+      await pg.owner.db.update(MV).set({ frozenSeq: seq, frozenHash: hash, frozenAt: at, frozenBy: 'tmod', freezeKey: old, freezeExpiresAt: new Date(at.getTime() + 600_000) })
+        .where(and(eq(MV.areaId, a), eq(MV.ver, 1)));
+      frozen.set(`${a}:1`, { key: old, seq, at: at.toISOString(), hash });
+      const b = await body(a);
+      const others: Reply[] = [];
+      let between = 0;
+      // 재시도의 첫 버전 행 UPDATE(이어받기 — 커밋됨) 뒤 · 둘째 UPDATE(새 고정 기록) 직전 = 이어받기와 새 고정 기록 사이(freeze RPC 포함)에 다른 두 요청을 끼워 넣는다
+      const upd = /update "model"[.]"model_versions" set/i;
+      let inner: { fired: boolean; off(): void } | undefined;
+      const hook = api.interleave('after', upd, async () => {
+        inner = api.interleave('before', upd, async () => {
+          const n = calls.length;
+          others.push(await submit('tmod2', a, 1, b, key), await submit('tmod', a, 1, b));
+          between = calls.length - n;
+        });
+      });
+      const r = await submit('tmod', a, 1, b, key);
+      hook.off();
+      inner?.off();
+      expect(hook.fired).toBe(true);
+      expect(inner?.fired).toBe(true);
+      expect(others.map((x) => [x.status, x.body.code])).toEqual([[409, 'CONFLICT_FROZEN'], [409, 'CONFLICT_FROZEN']]);
+      expect(between).toBe(0);
+      expect(r.status, JSON.stringify(r.body)).toBe(201);
+      expect(r.body).toMatchObject({ frozenSeq: seq });
+      expect([await snapCount(a), await docCount(a)]).toEqual([1, 1]);
     });
 
     it('[TP2602-06] 시스템 사용자 지정 타입 매핑(rev 4)으로 신청 → 사본 type_rules_ver = 4', async () => {
