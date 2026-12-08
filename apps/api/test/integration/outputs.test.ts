@@ -7,7 +7,7 @@ import { and, eq, sql } from 'drizzle-orm';
 import * as Y from 'yjs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createDb, schema } from '@neodb/db';
-import { SNAP_HASH_LABEL_RE, type Role } from '@neodb/domain';
+import { defaultCheckPolicy, SNAP_HASH_LABEL_RE, type Role } from '@neodb/domain';
 import { addEntity, createDoc, SCHEMA_VER } from '@neodb/model-doc';
 import { seedCatalogDefaults } from '../../../../packages/db/src/catalog-seed.js';
 import { runTableDefQueue, TABLE_DEF_LEASE_CLASS, withJobConnection } from '../../../worker/src/outputs/table-def.js';
@@ -20,6 +20,8 @@ import { startMigratedPg, type TestPg } from './pg.js';
 // model.snapshots(origin submit) · model_versions · appr.documents 행을 넣어 확정본 · 결재 중 · 회수 사본을 만든다.
 
 const TM = schema.typeMaps;
+// 0011 — origin submit 사본은 검수 기준 판(check_ver) 필수: 신청 때 판 = 기본 검수 기준 판
+const CHECK_VER = defaultCheckPolicy().ver;
 const X = schema.outputExports, AE = schema.auditEvents, US = schema.userSystems, MV = schema.modelVersions, SNAP = schema.snapshots, D = schema.documents, CP = schema.ydocCheckpoints;
 
 interface Acc { roles: Role[]; systems: string[]; kind?: 'in' | 'out' | 'aud' }
@@ -37,9 +39,10 @@ const ACCOUNTS: Record<string, Acc> = {
   tmulti: { roles: ['modeler', 'da'], systems: ['ERP'] },
 };
 
+// 이름 = 기본 검수 기준(T-P2-602a defaultCheckPolicy model.entity · attr 이름 규칙 — 한글 · 영문 · 숫자만)을 지킨다: 준수율은 판정(extra)만으로 갈린다
 const attr = (id: string, phys: string, o: Partial<{ type: string; len: number; pk: boolean; nn: boolean; dom: string | null }> = {}) =>
-  ({ id, name: phys, phys, type: o.type ?? 'V', len: o.len ?? 10, scale: null, pk: !!o.pk, nn: !!o.nn || !!o.pk, dom: o.dom ?? null, desc: '', imp: null });
-const ent = (id: string, phys: string, attrs: unknown[]) => ({ id, name: `${phys} 표`, phys, desc: '', ref: null, imp: null, attrs });
+  ({ id, name: phys.replace(/_/g, ''), phys, type: o.type ?? 'V', len: o.len ?? 10, scale: null, pk: !!o.pk, nn: !!o.nn || !!o.pk, dom: o.dom ?? null, desc: '', imp: null });
+const ent = (id: string, phys: string, attrs: unknown[]) => ({ id, name: `${phys}표`, phys, desc: '', ref: null, imp: null, attrs });
 const body = (entities: unknown[], extra?: unknown) => ({ schemaVer: SCHEMA_VER, meta: {}, entities, relations: [], views: [], memos: [], ...(extra ? { extra } : {}) });
 const M_OK = body([ent('e1', 'EMP', [attr('a1', 'EMP_NO', { type: 'N', pk: true }), attr('a2', 'EMP_NM')]), ent('e2', 'DEPT', [attr('b1', 'DEPT_NO', { type: 'N', pk: true })])], { attrs: { a1: { s: 'ok' }, a2: { s: 'unreg' } } });
 const M_REVIEW = body([ent('e1', 'EMP', [attr('a1', 'EMP_NO', { type: 'N', pk: true }), attr('a3', 'EMP_TEL')])]);
@@ -68,7 +71,7 @@ describe('통합: outputs BE(T-P2-702)', () => {
   /** 스냅샷 행(불변) — 해시는 본문 + 난수 sha256(실제 계산은 601 몫 — 여기서는 값만) */
   async function snap(areaId: string, ver: number, b: unknown, base: { ver: number; hash: string } | null = null) {
     const hash = createHash('sha256').update(JSON.stringify(b) + randomUUID()).digest('hex');
-    const [s] = await pg.owner.db.insert(SNAP).values({ areaId, ver, hash, body: b as Record<string, unknown>, seq: 0, namingTemplateId: 'default', namingTemplateVer: 1, by: 'tmod', baseVer: base?.ver ?? null, baseHash: base?.hash ?? null }).returning();
+    const [s] = await pg.owner.db.insert(SNAP).values({ areaId, ver, hash, body: b as Record<string, unknown>, seq: 0, namingTemplateId: 'default', namingTemplateVer: 1, checkVer: CHECK_VER, by: 'tmod', baseVer: base?.ver ?? null, baseHash: base?.hash ?? null }).returning();
     return s!;
   }
   async function version(areaId: string, ver: number, state: 'edit' | 'review' | 'confirmed', b: unknown | null): Promise<{ id: string; hash: string } | null> {
@@ -145,7 +148,7 @@ describe('통합: outputs BE(T-P2-702)', () => {
     expect(sqlText).toContain(`-- 공식 DDL · 기준 v1 확정본 · 결재 AP-A1 · 스냅숏 sha256:${HASH.a1}`);
     expect(v.body.lineCount).toBe(sqlText.split('\n').length);
     expect((v.body.lineEntity as unknown[]).length).toBe(v.body.lineCount);
-    expect(v.body.tables).toEqual([{ id: 'e2', phys: 'DEPT', name: 'DEPT 표' }, { id: 'e1', phys: 'EMP', name: 'EMP 표' }]);
+    expect(v.body.tables).toEqual([{ id: 'e2', phys: 'DEPT', name: 'DEPT표' }, { id: 'e1', phys: 'EMP', name: 'EMP표' }]);
     expect(v.body.piiCount).toBe(0);
     expect(v.body).not.toHaveProperty('syncPending');
     const g = await req('GET', `/areas/${A.a}/ddl/gate`, { who: 'tmod' });
@@ -280,7 +283,7 @@ describe('통합: outputs BE(T-P2-702)', () => {
     expect(createHash('sha256').update(f.raw).digest('hex')).toBe(g.body.fileSha256);
     const wb = new ExcelJS.Workbook();
     await wb.xlsx.load(f.raw);
-    expect(wb.worksheets.map((w) => w.name)).toEqual(['목록', 'DEPT DEPT 표', 'EMP EMP 표']);
+    expect(wb.worksheets.map((w) => w.name)).toEqual(['목록', 'DEPT DEPT표', 'EMP EMP표']);
     await req('GET', `/exports/${id}/file`, { who: 'tmod' });
     expect((await audits('주문관리_테이블 정의서_v1.xlsx')).map((a) => a.act)).toEqual(['내려받기 — 테이블 정의서', '내려받기 — 테이블 정의서']);
     // 결재 중 기준 행 — 다른 모델러 목록 · 상세에서 빠진다
@@ -382,7 +385,7 @@ describe('통합: outputs BE(T-P2-702)', () => {
       addEntity(d0, { name: '제출표', phys: 'SECRET_T', attrs: [{ name: '번호', phys: 'NO', type: 'N', len: 4, pk: true, nn: true }] });
       await pg.owner.db.transaction(async (tx) => {
         const hash = createHash('sha256').update(randomUUID()).digest('hex');
-        const [s] = await tx.insert(SNAP).values({ areaId: r, ver: 1, hash, body: M_REVIEW as unknown as Record<string, unknown>, seq: 1, namingTemplateId: 'default', namingTemplateVer: 1, by: 'tmod' }).returning();
+        const [s] = await tx.insert(SNAP).values({ areaId: r, ver: 1, hash, body: M_REVIEW as unknown as Record<string, unknown>, seq: 1, namingTemplateId: 'default', namingTemplateVer: 1, checkVer: CHECK_VER, by: 'tmod' }).returning();
         await tx.update(MV).set({ state: 'review', snapshotId: s!.id }).where(and(eq(MV.areaId, r), eq(MV.ver, 1)));
         await tx.insert(CP).values({ areaId: r, ver: 1, seq: 1, kind: 'manual', state: Buffer.from(Y.encodeStateAsUpdate(d0)), schemaVer: SCHEMA_VER });
         await tx.insert(D).values({ id: 'RQ-R1', type: 'model', step: 'da', line: ['da'], systemCode: 'ERP', req: 'tmod', key: `model:${r}:RQ-R1`, area: r, modelVer: 1, why: '확정 신청', snapshotId: s!.id, snapshotHash: hash });
