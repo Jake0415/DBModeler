@@ -418,25 +418,66 @@ describe('가져오기 취소', () => {
           { at: '2026-12-08T02:00:00.000Z', by: 'u2', byName: '박설계', itemId: 'e-x', name: '사원', removed: false },
           { at: '2026-12-08T02:00:00.000Z', by: 'u2', byName: '박설계', itemId: 'e-y', name: '부서', removed: true },
         ] };
+        // TPFC1-01: 함께 지울 항목을 고르면 서버가 지울 것 · 관계를 다시 센다(계획 seq도 새로)
+        // 실제 서버 형태(R1-01): 이번 계획에 든 항목(alsoRemove)은 edited.removed = true로 온다
+        f.undoPlanFor = (also) =>
+          also.includes('e-x') ? { ...f.undoPlan, remove: 3, relations: 2, seq: 8, edited: f.undoPlan.edited.map((x) => (x.itemId === 'e-x' ? { ...x, removed: true } : x)) } : f.undoPlan;
       },
     });
     await waitFor(() => expect($('#ban-imp')).toBeTruthy());
     expect($('#ban-imp-t')!.textContent).toMatch(/^모델 엑셀 가져오기 · .* — 엔터티 3개가 남아 있습니다\(인사\.xlsx\)\. 잘못 가져왔으면 이 가져오기가 만든 것만 되돌릴 수 있습니다 — 이 버전 확정 전까지, 다른 편집을 한 뒤에도\.$/);
     fireEvent.click($('#imp-undo')!);
     await waitFor(() => expect($('#iu-sum')).toBeTruthy());
-    expect($('#iu-sum')!.textContent).toBe('가져온 그대로 — 지울 것 2 · 함께 지워지는 관계 1');
+    // 항목 7 — 26 §8-1 ‘확인’ · 목업 import-excel.html 733: 가져온 뒤 고친 항목 = edited 중 남김(지워진 것 · 고른 것 제외)
+    expect($('#iu-sum')!.textContent).toBe('지울 것 2 · 가져온 뒤 고친 항목 1(남김) · 함께 지워지는 관계 1');
     expect($('[data-iu="e-x"]')!.matches(':checked')).toBe(false);
     expect($('[data-iu="e-y"]')!.matches(':disabled')).toBe(true);
     fireEvent.click($('[data-iu="e-x"]')!);
+    // TPFC1-01: 고른 것(alsoRemove)으로 dryRun을 다시 불러 세 수치를 서버 응답대로
+    await waitFor(() => expect($('#iu-sum')!.textContent).toBe('지울 것 3 · 가져온 뒤 고친 항목 0(남김) · 함께 지워지는 관계 2'));
+    expect(imp.sent.filter((s) => s.op === 'undo').map((s) => s.body)).toEqual([{ dryRun: true }, { dryRun: true, alsoRemove: ['e-x'] }]);
+    // R1-01: 사용자가 고른 항목은 서버가 removed로 돌려줘도 잠그지 않는다 — 해제하면 다시 셈
+    expect($('[data-iu="e-x"]')!.matches(':checked')).toBe(true);
+    expect($('[data-iu="e-x"]')!.matches(':disabled')).toBe(false);
+    expect($('[data-iu="e-y"]')!.matches(':disabled')).toBe(true);
+    fireEvent.click($('[data-iu="e-x"]')!);
+    await waitFor(() => expect($('#iu-sum')!.textContent).toBe('지울 것 2 · 가져온 뒤 고친 항목 1(남김) · 함께 지워지는 관계 1'));
+    expect($('[data-iu="e-x"]')!.matches(':checked')).toBe(false);
+    expect(imp.sent.filter((s) => s.op === 'undo').map((s) => s.body)[2]).toEqual({ dryRun: true });
+    fireEvent.click($('[data-iu="e-x"]')!);
+    await waitFor(() => expect($('#iu-sum')!.textContent).toBe('지울 것 3 · 가져온 뒤 고친 항목 0(남김) · 함께 지워지는 관계 2'));
     fireEvent.click($('#iu-ok')!);
     expect($('#iu-ok')!.textContent).toBe('한 번 더 눌러 가져오기 취소');
-    expect(imp.sent.filter((s) => s.op === 'undo')).toHaveLength(1);
+    expect(imp.sent.filter((s) => s.op === 'undo')).toHaveLength(4);
     fireEvent.click($('#iu-ok')!);
-    await waitFor(() => expect(toasts()).toContain('가져오기 취소 — 엔터티 2개 · 관계 1개를 지운 항목으로 보냈습니다 · 지운 항목에서 같은 id로 되살릴 수 있습니다'));
-    const run = imp.sent.filter((s) => s.op === 'undo')[1]!;
-    expect(run.body).toEqual({ dryRun: false, seq: 7, alsoRemove: ['e-x'] });
+    await waitFor(() => expect(toasts()).toContain('가져오기 취소 — 엔터티 3개 · 관계 2개를 지운 항목으로 보냈습니다 · 지운 항목에서 같은 id로 되살릴 수 있습니다'));
+    const run = imp.sent.filter((s) => s.op === 'undo')[4]!;
+    expect(run.body).toEqual({ dryRun: false, seq: 8, alsoRemove: ['e-x'] });
     expect(run.ifMatch).toBe('5');
     expect($('#iu-t')).toBeNull();
+  });
+
+  it('[TPFC1-R1-02] 고른 뒤 다시 세기(dryRun)가 실패하면 고르기를 마지막으로 센 상태로 되돌리고 이유 — 실행은 보이는 선택 · 그 계획으로만', async () => {
+    const { imp } = await open('/model?area=a1', 'tmod', {
+      imports: (f) => {
+        f.history = [verEntry({ id: 'imp-1', tables: 3 })];
+        f.undoPlan = { areaDeleted: false, changeBatchId: null, dryRun: true, relations: 1, remove: 2, seq: 7, edited: [{ at: '2026-12-08T02:00:00.000Z', by: 'u2', byName: '박설계', itemId: 'e-x', name: '사원', removed: false }] };
+        f.undoPlanFor = (also) => (also.includes('e-x') ? { ...f.undoPlan, remove: 3, relations: 2, seq: 8 } : f.undoPlan);
+      },
+    });
+    await waitFor(() => expect($('#imp-undo')).toBeTruthy());
+    fireEvent.click($('#imp-undo')!);
+    await waitFor(() => expect($('#iu-sum')).toBeTruthy());
+    imp.queue.undo = [{ status: 500, body: { code: 'SERVER_INTERNAL', message: '서버 오류' } }];
+    fireEvent.click($('[data-iu="e-x"]')!);
+    await waitFor(() => expect($('#iu-msg')!.textContent).toBe('고른 항목으로 다시 세지 못해 선택을 마지막으로 센 상태로 되돌렸습니다 — 다시 고르세요'));
+    expect($('[data-iu="e-x"]')!.matches(':checked')).toBe(false);
+    expect($('#iu-sum')!.textContent).toBe('지울 것 2 · 가져온 뒤 고친 항목 1(남김) · 함께 지워지는 관계 1');
+    fireEvent.click($('#iu-ok')!);
+    fireEvent.click($('#iu-ok')!);
+    await waitFor(() => expect(imp.sent.filter((s) => s.op === 'undo' && !(s.body as { dryRun: boolean }).dryRun)).toHaveLength(1));
+    // 보이는 선택(없음)과 그 계획(seq 7)으로만 — 실패한 선택(e-x)은 보내지 않음
+    expect(imp.sent.filter((s) => s.op === 'undo').at(-1)!.body).toEqual({ dryRun: false, seq: 7 });
   });
 
   it('[BH-model-518][W-1] 403(서버 재검사) = 토스트 이유 · 창 닫힘 · [닫기] 띠 안내', async () => {
@@ -465,6 +506,36 @@ describe('가져오기 취소', () => {
     await waitFor(() => expect($('#mi-impundo-t')!.textContent).toMatch(/^가져오기 취소\(.* · 2개\)…$/));
     expect($('#mi-impundo')!.getAttribute('aria-disabled')).toBe('true');
     expect($('#mi-impundo-why')!.textContent).toBe(', 사용할 수 없음: 결재 중에는 되돌릴 수 없습니다 — 신청을 회수한 뒤 하세요');
+  });
+
+  it('[F-590][BH-model-517] 이력 행 ver = 지금 버전인 가져오기만 — 다른 버전 · 버전 모름(null) · 취소함은 띠 · 메뉴 · 패널에 없음', async () => {
+    await open('/model?area=a1&trash=1', 'tmod', {
+      imports: (f) =>
+        (f.history = [
+          histEntry({ id: 'imp-old', ver: 2, undoableHere: false }),
+          histEntry({ id: 'imp-null', ver: null, undoableHere: false }),
+          histEntry({ id: 'imp-undone', ver: 3, status: 'undone', undoable: false, undoableHere: false }),
+        ]),
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 10));
+    });
+    expect($('#ban-imp')).toBeNull();
+    more();
+    const mi = $('#mi-impundo');
+    expect(mi === null || mi.getAttribute('aria-disabled') === 'true').toBe(true);
+    expect($('[data-wiu]')).toBeNull();
+  });
+
+  it('[F-590] 편집 중 버전이어도 서버가 이 버전에서 취소할 수 없다고 하면(undoableHere false) 띠를 그리지 않음 · 고치면 그림', async () => {
+    await open('/model?area=a1', 'tmod', { imports: (f) => (f.history = [histEntry({ id: 'imp-1', ver: 3, undoableHere: false })]) });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 10));
+    });
+    expect($('#ban-imp')).toBeNull();
+    cleanup();
+    await open('/model?area=a1', 'tmod', { imports: (f) => (f.history = [histEntry({ id: 'imp-1', ver: 3, undoableHere: true })]) });
+    await waitFor(() => expect($('#ban-imp')).toBeTruthy());
   });
 });
 
@@ -1200,16 +1271,40 @@ describe('수정 1 — 저장 증명 전에는 지우지도 놓지도 보관됐�
     expect($('#ban-off')!.textContent).toContain('이 화면에만 있습니다');
   });
 
-  it('[TP2406r-08][BH-model-517] 이력에 버전이 없으면(계약 부족) 가져오기 취소 띠 · 메뉴 · 패널 버튼을 숨긴다', async () => {
+  it('[TP2406r-08][BH-model-517] 다른 버전 이력만 있으면 가져오기 취소 띠 · 메뉴 · 패널 버튼 · 목록 모두 없음', async () => {
     await open('/model?area=a1&trash=1', 'tmod', { imports: (f) => (f.history = [histEntry()]) });
     await act(async () => {
       await new Promise((r) => setTimeout(r, 10));
     });
     expect($('#ban-imp')).toBeNull();
     fireEvent.click($('#wk-tab-imp')!);
-    await waitFor(() => expect($('#wk-imp')!.textContent).toContain('인사.xlsx'));
+    await waitFor(() => expect($('#wk-imp')!.textContent).toContain('이 버전에서 한 가져오기가 없습니다'));
+    expect($('#wk-n-imp')!.textContent).toBe('0');
     expect($('[data-wiu]')).toBeNull();
     more();
     expect($('#mi-impundo')).toBeNull();
+  });
+
+  it('[TPFC1-03][BH-model-517] 작업본 기록 ‘가져오기’ = 지금 버전 이력만(다른 버전 · ver null 제외) · 취소 완료는 ‘취소함’ · 탭 숫자 = 취소할 수 있는 것', async () => {
+    await open('/model?area=a1&trash=1', 'tmod', {
+      imports: (f) =>
+        (f.history = [
+          histEntry({ id: 'i-now', ver: 3, fileName: '지금.xlsx', appliedAt: '2026-12-08T03:00:00.000Z' }),
+          histEntry({ id: 'i-undone', ver: 3, fileName: '취소한.xlsx', status: 'undone', undoable: false, undoableHere: false, appliedAt: '2026-12-08T02:00:00.000Z' }),
+          histEntry({ id: 'i-old', ver: 2, fileName: '옛버전.xlsx', undoableHere: false }),
+          histEntry({ id: 'i-null', ver: null, fileName: '버전모름.xlsx', undoableHere: false }),
+        ]),
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 10));
+    });
+    fireEvent.click($('#wk-tab-imp')!);
+    await waitFor(() => expect($('#wk-imp')!.textContent).toContain('지금.xlsx'));
+    const rows = $$('#wk-imp .wk-row');
+    expect(rows.map((r) => r.textContent)).toEqual([expect.stringContaining('지금.xlsx'), expect.stringContaining('취소한.xlsx')]);
+    expect(rows[1]!.querySelector('.badge')!.textContent).toBe('취소함');
+    expect(rows[0]!.querySelector('.badge')).toBeNull();
+    expect($('#wk-n-imp')!.textContent).toBe('1');
+    expect($$('[data-wiu]').map((b) => b.getAttribute('data-wiu'))).toEqual(['i-now']);
   });
 });

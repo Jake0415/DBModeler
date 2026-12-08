@@ -170,9 +170,11 @@ export function WorkPanel(p: WorkPanelProps) {
     return null;
   };
 
+  // TPFC1-03 · 목업 2440: 목록 = 이 버전에서 한 가져오기(취소 완료 포함 — ‘취소함’), 탭 숫자 = 아직 취소할 수 있는 것(open)
+  const verImps = p.imports.filter((b) => b.ver === p.ver);
   const tabs: [WorkTab, string, number][] = [
     ['trash', '지운 항목', groups.length],
-    ['imp', '가져오기', p.imports.length],
+    ['imp', '가져오기', verImps.filter((b) => b.status === 'applied' && b.undoable).length],
     ...(p.cps ? [['cps', '작업본 시점', cpList?.length ?? 0] as [WorkTab, string, number]] : []),
   ];
   let body: ReactNode;
@@ -223,11 +225,17 @@ export function WorkPanel(p: WorkPanelProps) {
         <div className="caption muted u-mb-8">
           이 버전에서 한 가져오기입니다. [가져오기 취소]는 그 가져오기가 <b>만든 엔터티만</b> 지운 항목으로 보내고, 그 뒤의 다른 편집은 그대로 둡니다. 가져온 뒤 고친 엔터티는 목록에 따로 보이고 기본으로 남깁니다.
         </div>
-        {p.imports.length ? (
-          p.imports.map((b) => (
+        {verImps.length ? (
+          verImps.map((b) => (
             <div className="wk-row" key={b.id}>
               <div className="wk-h">
                 <b>{impName(b)}</b>
+                {b.status === 'undone' && (
+                  <>
+                    {' '}
+                    <span className="badge">취소함</span>
+                  </>
+                )}
               </div>
               <div className="caption muted">
                 {b.fileName ? `${b.fileName} · ` : ''}엔터티 {b.tables}개{b.excluded ? ` · 뺀 테이블 ${b.excluded}` : ''}

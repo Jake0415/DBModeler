@@ -47,7 +47,7 @@ export const ROWS: StdAlignRow[] = [
   row({ itemId: 'at4', name: '고객<b>메모</b>', phys: 'CUST_TMP', st: 'rule', code: 'P-RULE', reason: 'col_name_ne_term', s: 'ok', actions: ['keep_ex'] }),
   row({ itemId: 'at5', name: '등록일자', phys: 'REG_DT', st: 'ok', code: 'OK', s: 'ok', termId: 'T-1' }),
   row({ itemId: 'at6', name: '비고', phys: 'RMK', st: 'ex', code: 'X-EX', s: 'ex' }),
-  row({ itemId: 'at7', name: '주문일자', phys: 'ORD_DT', entityId: 'E3', entityName: '주문기본', st: 'req', code: 'T-WAIT', s: 'req', actions: ['wait_term', 'keep_ex'], proposal: { termId: null, name: '주문일자', phys: 'ORD_DT', domainId: 'D-0002' } }),
+  row({ itemId: 'at7', name: '주문일자', phys: 'ORD_DT', entityId: 'E3', entityName: '주문기본', st: 'req', code: 'T-WAIT', s: 'req', actions: ['wait_term', 'keep_ex'], proposal: { termId: null, name: '주문일자', phys: 'ORD_DT', domainId: 'D-0002' }, doc: 'REQ-2026-0007' }),
 ];
 
 export function countsOf(rows: readonly StdAlignRow[]): StdJudgeCounts {
@@ -62,8 +62,10 @@ export interface FakeStd extends FakeCatalog {
   imports: Record<string, StdAlignList['import']>;
   /** 사전 검색(용어) — 다른 용어로 연결 고르기 */
   terms: Array<{ id: string; name: string; abbr: string; domainName: string | null; status: 'active' | 'retired' }>;
-  /** 진행 중 사전 신청 문서(신청 중 용어로 맞춤의 docId 찾기) */
-  openDocs: Array<{ id: string; step: 'da' | 'final'; items: Array<{ name: string; abbr: string; kind: string; status: string }> }>;
+  /** 결재함 읽기(GET /approvals…) 횟수 — 신청 중 용어로 맞춤은 행의 doc을 쓰고 결재함을 읽지 않는다(F-610) */
+  apprReads: number;
+  /** 사전 도메인 id → 이름(GET /dictionary/domain/{id} — 신청 항목 dom, F-659) */
+  domains: Record<string, string>;
   stdQueue: Partial<Record<'list' | 'preview' | 'apply' | 'judge' | 'request', Canned[]>>;
   stdSent: Array<{ op: string; url: string; body: unknown; headers: Headers }>;
   /** 적용 요청을 받은 뒤 부르는 시험 갈고리(그사이 바뀜 흉내) */
@@ -107,7 +109,8 @@ export function fakeStd(me: Me | null, o: { rows?: StdAlignRow[]; areas?: Area[]
   f.state = 'fresh';
   f.imports = {};
   f.terms = [{ id: 'T-500', name: '고객식별번호', abbr: 'CUST_ID', domainName: 'ID V10', status: 'active' }];
-  f.openDocs = [{ id: 'REQ-2026-0007', step: 'da', items: [{ name: '주문일자', abbr: 'ORD_DT', kind: 'term', status: 'pending' }] }];
+  f.apprReads = 0;
+  f.domains = { 'D-0002': '일자V8', 'D-0009': '번호V20' };
   f.stdQueue = {};
   f.stdSent = [];
   const catalog = cat.responder;
@@ -146,7 +149,7 @@ export function fakeStd(me: Me | null, o: { rows?: StdAlignRow[]; areas?: Area[]
         f.onApply?.();
         if (r) return r;
         const picks = (body as { picks: unknown[] }).picks;
-        return { status: 200, body: { changeBatchId: 'cb1', seqFrom: 129, seqTo: 129, applied: picks.length, review: [], counts: countsOf(f.rows) } };
+        return { status: 200, body: { changeBatchId: 'cb1', seqFrom: 129, seqTo: 131, checkpointId: '128-before_bulk', applied: picks.length, review: [], counts: countsOf(f.rows) } };
       }
       return take('judge') ?? { status: 200, body: { basis: BASIS, items: [] } };
     }
@@ -155,16 +158,12 @@ export function fakeStd(me: Me | null, o: { rows?: StdAlignRow[]; areas?: Area[]
       const items = f.terms.filter((t) => t.name.includes(q)).map((t) => ({ ...t, kind: 'term', src: 'org', description: '', ver: 1 }));
       return { status: 200, body: { items, mode: 'contains', nextCursor: null, total: items.length, totalCapped: false } };
     }
-    if (u.pathname === '/api/v1/approvals' && method === 'GET') {
-      const step = u.searchParams.get('step');
-      const items = f.openDocs.filter((d) => !step || d.step === step).map((d) => ({ id: d.id, step: d.step, type: 'dict', title: d.id }));
-      return { status: 200, body: { items, nextCursor: null } };
+    const dom = /^\/api\/v1\/dictionary\/domain\/([^/]+)$/.exec(u.pathname);
+    if (dom && method === 'GET') {
+      const name = f.domains[decodeURIComponent(dom[1]!)];
+      return name ? { status: 200, body: { id: dom[1], kind: 'domain', name, abbr: '', description: '' } } : { status: 404, body: { code: 'NOT_FOUND', message: '없음' } };
     }
-    const dm = /^\/api\/v1\/approvals\/([^/]+)$/.exec(u.pathname);
-    if (dm && method === 'GET') {
-      const d = f.openDocs.find((x) => x.id === decodeURIComponent(dm[1]!));
-      if (d) return { status: 200, body: { id: d.id, type: 'dict', step: d.step, items: d.items, history: [], why: '' } };
-    }
+    if (u.pathname.startsWith('/api/v1/approvals') && method === 'GET') f.apprReads += 1;
     if (u.pathname === '/api/v1/approvals' && method === 'POST') {
       f.stdSent.push({ op: 'request', url, body, headers });
       return take('request') ?? { status: 201, body: { id: 'REQ-2026-0101' } };

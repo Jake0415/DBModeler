@@ -1,6 +1,6 @@
 /**
  * 흐름 행 고정 규칙(T-P2-504r · D-064) — 미리보기 · 신청 · 적용 흐름이 시작될 때 그 흐름이 다루는 행 전체(목록 행 객체 전부 + 지금 입력)를
- * 깊은 사본(Pin)으로 잡고, 요청을 보내기 직전마다(신청 문서 조회 · 미리보기 · 신청 · 재미리보기 · 적용) 최신 목록의 같은 행 + 지금 입력과 깊은 비교한다(pinGate).
+ * 깊은 사본(Pin)으로 잡고, 요청을 보내기 직전마다(미리보기 · 신청 · 재미리보기 · 적용) 최신 목록의 같은 행 + 지금 입력과 깊은 비교한다(pinGate).
  * - 하나라도 다르면(삭제 제외) 보내지 않고 stale — 화면은 ‘처리 선택이 그사이 바뀐 행’ 안내로 다시 고르게 한다.
  * - 최신 목록에서 사라진 행은 재검토(gone)로 올리고 보내지 않는다(markGone · livePicks — TP2504-R2-01).
  * - 목록이 판정 생성 중(building — 계약 std-align.openapi.json: 빈 목록)이면 삭제 판정 · 요청을 모두 보류(hold)한다(R5-04).
@@ -25,7 +25,7 @@ export interface PinEntry {
   input: PinInput;
 }
 export interface PinRow extends PinEntry {
-  /** 신청 중 용어로 맞춤 — 사본의 제안 이름 · 약어로 찾은 진행 중 신청 문서(R5-01) */
+  /** 신청 중 용어로 맞춤 — 사본 행의 진행 중 신청 문서 id(StdAlignRow.doc — F-610). 볼 수 없으면(doc 없음) null → 서버가 no_doc로 건너뜀(R5-01) */
   docId: string | null;
 }
 export interface Pin {
@@ -38,14 +38,7 @@ export interface Pin {
 
 /** 흐름 시작 — 행 전체를 깊은 사본으로 잡는다(목록 · 입력이 나중에 바뀌어도 사본은 그대로) */
 export function pinRows(entries: Iterable<readonly [string, PinEntry]>, exWhy: string): Pin {
-  return { rows: new Map([...entries].map(([id, e]) => [id, { ...structuredClone(e), docId: null }] as const)), exWhy, exFixed: false };
-}
-
-/** 사본의 이름 · 약어로 찾은 신청 문서를 사본에 붙인다(R5-01) */
-export function pinDoc(pin: Pin, id: string, docId: string | null): Pin {
-  const r = pin.rows.get(id);
-  if (!r) return pin;
-  return { ...pin, rows: new Map([...pin.rows, [id, { ...r, docId }]]) };
+  return { rows: new Map([...entries].map(([id, e]) => [id, { ...structuredClone(e), docId: e.row.doc ?? null }] as const)), exWhy, exFixed: false };
 }
 
 /** [적용] — 창에서 받은 공통 사유를 사본에 고정한다(그 뒤로는 바뀌면 멈춤) */

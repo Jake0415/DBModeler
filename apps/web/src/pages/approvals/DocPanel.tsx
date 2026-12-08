@@ -103,7 +103,7 @@ function DeadEnd(p: { id: string; hq: boolean; onClose: () => void; onFind: (id:
       <div className="rp-body">
         <div className="banner">
           <Icon name="info" />
-          <div>{p.id} 결재 문서가 없거나 삭제됐습니다. 신청번호로 다시 찾거나 목록으로 돌아가세요.</div>
+          <div>{p.id} 결재 문서가 없거나 볼 수 없습니다. 신청번호로 다시 찾거나 목록으로 돌아가세요.</div>
         </div>
         <form className="u-flex u-gap-8 u-mt-16" id="de-f" autoComplete="off" onSubmit={(e) => void submit(e)}>
           <input className="input u-flex-1" id="de-q" ref={inRef} placeholder="신청번호 (예: REQ-2026-0001)" aria-label="신청번호로 찾기" value={q} onChange={(e) => setQ(e.target.value)} />

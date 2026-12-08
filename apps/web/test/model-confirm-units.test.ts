@@ -202,7 +202,7 @@ describe('사본 배지 · 잠금 띠(목업 2821 ~ 2860줄)', () => {
   it('[BH-model-006] 열 수 없음 — 위험 띠 + [결재함]', () => {
     const v: SnapView = { kind: 'bad', value: 'REQ-0000' };
     expect(snapBadge(v)).toBe('열 수 없음');
-    expect(snapBanner(v)).toEqual({ tone: 'danger', head: 'REQ-0000', text: ' — 이 업무 영역의 모델 확정 문서가 아니거나 없는 문서입니다. 작업본을 대신 보여 주지 않습니다.', link: { label: '결재함', to: '/approvals' } });
+    expect(snapBanner(v)).toEqual({ tone: 'danger', head: 'REQ-0000', text: ' — 이 업무 영역의 모델 확정 문서가 아니거나, 없거나 볼 수 없는 문서입니다. 작업본을 대신 보여 주지 않습니다.', link: { label: '결재함', to: '/approvals' } });
   });
   it('[BH-model-007] 열람 제한 — 결재 중 · 반려/회수 문구, 링크 없음', () => {
     expect(snapBadge({ kind: 'hidden', docId: 'AP-1', live: true })).toBe('열람 제한');

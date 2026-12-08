@@ -88,13 +88,26 @@ describe('일괄 줄 숫자(목업 352줄)', () => {
 describe('용어 신청 묶기(U-13)', () => {
   it('[BH-standardize-042] 같은 이름 + 약어는 한 번 — 키 · 종류 · 약어 · 도메인', () => {
     const a = { kind: 'entity' as const, name: '배송기본', phys: 'DLV_M', domainId: null };
-    const r = termRequestItems([a, { ...a }, { kind: 'attr', name: '주문상세', phys: 'ORD_D', domainId: 'D-1' }]);
+    const r = termRequestItems([a, { ...a }, { kind: 'attr', name: '주문상세', phys: 'ORD_D', domainId: 'D-1' }], new Map([['D-1', '번호V20']]));
     expect(r.blank).toBe(0);
     expect(r.noDom).toEqual([]);
     expect(r.items).toEqual([
       { key: 't1', kind: 'entity-term', op: 'add', name: '배송기본', abbr: 'DLV_M' },
-      { key: 't2', kind: 'term', op: 'add', name: '주문상세', abbr: 'ORD_D', dom: 'D-1' },
+      { key: 't2', kind: 'term', op: 'add', name: '주문상세', abbr: 'ORD_D', dom: '번호V20' },
     ]);
+  });
+  it('[F-659][BH-standardize-025] 신청 항목 dom = 사전 도메인 이름(rules dict-check가 이름으로 비교) — id를 넣지 않음 · 이름을 모르면 noDom으로 뺌', () => {
+    const r = termRequestItems(
+      [
+        { kind: 'attr', name: '고객번호', phys: 'CUST_NO', domainId: 'D-C055' },
+        { kind: 'attr', name: '고객메모', phys: 'CUST_MEMO', domainId: 'D-GONE' },
+      ],
+      new Map([['D-C055', '번호V20']]),
+    );
+    expect(r.items).toEqual([{ key: 't1', kind: 'term', op: 'add', name: '고객번호', abbr: 'CUST_NO', dom: '번호V20' }]);
+    expect(r.noDom).toEqual(['고객메모']);
+    // 이름표 없이(건수만 셀 때)는 dom을 싣지 않는다 — id를 dom에 넣지 않음
+    expect(termRequestItems([{ kind: 'attr', name: '고객번호', phys: 'CUST_NO', domainId: 'D-C055' }]).items).toEqual([{ key: 't1', kind: 'term', op: 'add', name: '고객번호', abbr: 'CUST_NO' }]);
   });
   it('[BH-standardize-042] 이름 · 약어가 비었거나 ‘—’면 blank로 센다', () => {
     expect(termRequestItems([{ kind: 'entity', name: '—', phys: 'X', domainId: null }, { kind: 'entity', name: 'A', phys: ' ', domainId: null }]).blank).toBe(2);

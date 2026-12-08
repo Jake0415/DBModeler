@@ -55,6 +55,8 @@ export interface StdAlignRow {
   xt: string | null;
   actions: StdAlignAction[];
   proposal: StdAlignProposal | null;
+  /** (선택) 진행 중 용어 신청 문서 id — 처리에 wait_term이 있는 행만. 볼 수 없는 문서면 없음(F-610 · CB1 R1-01) */
+  doc?: string;
 }
 
 export interface StdAlignHead {
@@ -70,6 +72,8 @@ export interface StdAlignImport {
   src: 'excel' | 'ddl';
   tables: number;
   cols: number;
+  /** 그 가져오기의 경고 수(목업 standardize.html 121줄 ‘경고 n’ — F-635) */
+  warnings: number;
   at: string;
 }
 
@@ -165,27 +169,14 @@ export async function createTermRequest(api: ApiClient, body: ApprovalCreate, id
   return { ok: true, status: r.status, data: { id: r.data.id } };
 }
 
+/** 사전 도메인 이름(dictionaryGetItem kind=domain) — 용어 신청 항목 dom(F-659). 없거나 못 읽으면 null */
+export async function domainName(api: ApiClient, id: string): Promise<string | null> {
+  const r = await api.call('dictionaryGetItem', { path: { kind: 'domain', id } });
+  return r.ok ? r.data.name : null;
+}
+
 /** 사전의 유효 용어 검색(다른 용어로 연결 — TP2504-01). 사용 중(active)만 */
 export async function searchTerms(api: ApiClient, q: string, signal?: AbortSignal): Promise<Array<{ id: string; name: string; abbr: string; domainName: string | null }>> {
   const r = await api.call('dictionarySearchItems', { query: { q, kind: 'term', limit: 20 }, ...(signal ? { signal } : {}) });
   return r.ok ? r.data.items.filter((t) => t.status === 'active').map((t) => ({ id: t.id, name: t.name, abbr: t.abbr, domainName: t.domainName })) : [];
-}
-
-const OPEN_DICT_STEPS = ['da', 'final'] as const;
-
-/**
- * 같은 용어(이름 · 약어)가 들어 있는 진행 중 사전 신청 문서 id(신청 중 용어로 맞춤의 docId — TP2504-01). 목록 행에 문서 id가 없어
- * 결재함(사전 문서 · 진행 단계)을 읽어 찾는다. 못 찾으면 null — 서버가 no_doc로 건너뛰고 적용 창이 사유를 보여 준다.
- */
-export async function findOpenTermDoc(api: ApiClient, name: string, phys: string | null): Promise<string | null> {
-  for (const step of OPEN_DICT_STEPS) {
-    const l = await api.call('approvalsList', { query: { type: 'dict', step, box: 'all', limit: 50 } });
-    if (!l.ok) continue;
-    for (const d of l.data.items) {
-      const g = await api.call('approvalsGet', { path: { id: d.id } });
-      if (!g.ok) continue;
-      if (g.data.items.some((i) => (i.kind === 'term' || i.kind === 'entity-term') && i.name === name && (!phys || i.abbr === phys) && i.status === 'pending')) return d.id;
-    }
-  }
-  return null;
 }

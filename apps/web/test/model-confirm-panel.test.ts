@@ -525,7 +525,7 @@ describe('확정본 · 제출 사본 보기(?snap=)', () => {
       await open('tmod', f, { path });
       await waitFor(() => expect($('#ver')!.textContent).toBe('열 수 없음'));
       expect($('#ban-lock')!.className).toContain('danger');
-      expect($('#ban-lock')!.textContent).toBe(`${value} — 이 업무 영역의 모델 확정 문서가 아니거나 없는 문서입니다. 작업본을 대신 보여 주지 않습니다.결재함`);
+      expect($('#ban-lock')!.textContent).toBe(`${value} — 이 업무 영역의 모델 확정 문서가 아니거나, 없거나 볼 수 없는 문서입니다. 작업본을 대신 보여 주지 않습니다.결재함`);
       expect($('#ban-lock a')!.getAttribute('href')).toBe('/approvals');
       expect(btn()).toBeNull();
       cleanup();
@@ -554,14 +554,14 @@ describe('확정본 · 제출 사본 보기(?snap=)', () => {
       cleanup();
     }
     expect(new Set(seen.map((x) => JSON.stringify(x))).size).toBe(1);
-    expect(seen[0]).toEqual(['열 수 없음', '<문서> — 이 업무 영역의 모델 확정 문서가 아니거나 없는 문서입니다. 작업본을 대신 보여 주지 않습니다.결재함', '/approvals']);
+    expect(seen[0]).toEqual(['열 수 없음', '<문서> — 이 업무 영역의 모델 확정 문서가 아니거나, 없거나 볼 수 없는 문서입니다. 작업본을 대신 보여 주지 않습니다.결재함', '/approvals']);
   });
   it('[TP2603-R1-03][F-449] 문서는 200인데 사본이 404여도 같은 ‘열 수 없음’', async () => {
     const f = fakeVersions(meOf('tmod'), { docs: [{ doc: modelDoc({ id: 'AP-2026-0012', step: 'done' }), visible: true }] });
     f.queue.snapshot = [err(404, 'NOT_FOUND', 'x')];
     await open('tmod', f, { path: `/model?area=${AREA}&snap=AP-2026-0012` });
     await waitFor(() => expect($('#ver')!.textContent).toBe('열 수 없음'));
-    expect($('#ban-lock')!.textContent).toBe('AP-2026-0012 — 이 업무 영역의 모델 확정 문서가 아니거나 없는 문서입니다. 작업본을 대신 보여 주지 않습니다.결재함');
+    expect($('#ban-lock')!.textContent).toBe('AP-2026-0012 — 이 업무 영역의 모델 확정 문서가 아니거나, 없거나 볼 수 없는 문서입니다. 작업본을 대신 보여 주지 않습니다.결재함');
     expect(btn()).toBeNull();
   });
   it('[F-449][BH-model-124][TP2603-03] 문서 링크(docId)가 없는 확정본도 model.view면 열람 — 사본을 읽고 문서 링크만 숨김', async () => {

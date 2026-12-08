@@ -18,7 +18,7 @@ const ok = <T,>(data: T, status = 200) => ({ ok: true as const, status, data });
 const fail = (status: number, code: string, detail?: unknown) => ({ ok: false as const, status, error: { code, message: code, ...(detail ? { detail } : {}) } as never });
 
 function deps(o: { previews: Array<StdAlignPreview | ReturnType<typeof fail>>; applies?: Array<ReturnType<typeof fail> | ReturnType<typeof ok>>; requests?: Array<ReturnType<typeof fail> | ReturnType<typeof ok>>; check?: FlowDeps['check'] }) {
-  const log = { preview: [] as StdAlignPick[][], apply: [] as Array<{ picks: StdAlignApplyPick[]; key: string }>, request: [] as Array<{ body: ApprovalCreate; key: string }> };
+  const log = { preview: [] as StdAlignPick[][], apply: [] as Array<{ picks: StdAlignApplyPick[]; key: string }>, request: [] as Array<{ body: ApprovalCreate; key: string }>, dom: [] as string[] };
   const d: FlowDeps = {
     preview: async (picks) => {
       log.preview.push(picks);
@@ -32,6 +32,11 @@ function deps(o: { previews: Array<StdAlignPreview | ReturnType<typeof fail>>; a
     request: async (body, key) => {
       log.request.push({ body, key });
       return (o.requests?.shift() ?? ok({ id: 'REQ-9' }, 201)) as never;
+    },
+    // F-659: 사전 도메인 id → 이름(사전에 없으면 null)
+    domName: async (id) => {
+      log.dom.push(id);
+      return ({ 'D-1': '번호V20' } as Record<string, string>)[id] ?? null;
     },
     ...(o.check ? { check: o.check } : {}),
   };
@@ -68,8 +73,9 @@ describe('적용 순서', () => {
     // TP2504-02: 테이블명 = entity-term, 속성 = term(도메인 포함) · U-13 같은 종류 · 이름 · 약어는 한 번
     expect(log.request[0]!.body.items).toEqual([
       { key: 't1', kind: 'entity-term', op: 'add', name: '배송기본', abbr: 'DLV_M' },
-      { key: 't2', kind: 'term', op: 'add', name: '배송번호', abbr: 'DLV_NO', dom: 'D-1' },
+      { key: 't2', kind: 'term', op: 'add', name: '배송번호', abbr: 'DLV_NO', dom: '번호V20' },
     ]);
+    expect(log.dom).toEqual(['D-1']); // [F-659] 같은 도메인은 한 번 조회
     expect(log.preview[0]!.map((p) => p.action)).toEqual(['request_term', 'request_term', 'request_term']);
     expect(log.preview[1]!.map((p) => [p.action, p.docId])).toEqual([
       ['wait_term', 'REQ-9'],
@@ -190,6 +196,43 @@ describe('수정 1(TP2504-02 ~ 05)', () => {
     expect(log.preview[1]!.map((p) => p.itemId)).toEqual(['E2']);
     expect([...st.docs]).toEqual([['E2', 'REQ-9']]);
     expect(out).toMatchObject({ kind: 'done', kept: 1, requested: 1 });
+  });
+  describe('[TPFC1-02] 도메인 이름을 기다리는 사이 행이 바뀌면 — 최신 행과 대조한 뒤 살아 있는 신청 행만 검증(T-P2-504r 행 고정 규칙)', () => {
+    const picks: StdAlignPick[] = [
+      { itemId: 'at9', kind: 'attr', action: 'request_term', proposal: { name: '배송번호', phys: 'DLV_NO', domainId: 'D-1' } },
+      { itemId: 'at10', kind: 'attr', action: 'request_term', proposal: { name: '배송메모', phys: 'DLV_MEMO', domainId: 'D-GONE' } },
+    ];
+    it('조회가 실패한 행이 그사이 사라지면 그 행만 빼고 남은 정상 행은 신청 · 적용', async () => {
+      const st = newFlowState();
+      let calls = 0;
+      // 첫 문(이름 조회 직후)에서 at10이 목록에서 사라짐 → 재검토 gone(pinGate가 하는 일)
+      const check: FlowDeps['check'] = () => {
+        if (!calls++) markGone(st, [{ itemId: 'at10', kind: 'attr' }]);
+        return null;
+      };
+      const first = pv([ch('at9', 'request_term', { name: '배송번호', s: 'comb' }), ch('at10', 'request_term', { name: '배송메모', s: 'comb' })]);
+      const { d, log } = deps({ previews: [pv([ch('at9', 'request_term', { name: '배송번호', s: 'comb' })]), pv([ch('at9', 'wait_term', { name: '배송번호', s: 'comb' })])], check });
+      const out = await runApply(d, st, { ...base, picks, first });
+      expect(out.kind).not.toBe('invalid');
+      expect(log.request).toHaveLength(1);
+      expect(log.request[0]!.body.items).toEqual([{ key: 't1', kind: 'term', op: 'add', name: '배송번호', abbr: 'DLV_NO', dom: '번호V20' }]);
+      expect(log.preview[0]!.map((p) => p.itemId)).toEqual(['at9']);
+    });
+    it('조회 사이 제안 도메인이 바뀌면(문이 stale) invalid로 끝내지 않고 다시 고르기 — 미리보기 · 신청 안 보냄', async () => {
+      const { d, log } = deps({ previews: [], check: () => ({ kind: 'stale', ids: ['at10'] }) });
+      const out = await runApply(d, newFlowState(), { ...base, picks, first: pv([]) });
+      expect(out).toEqual({ kind: 'stale', ids: ['at10'] });
+      expect(log.preview).toHaveLength(0);
+      expect(log.request).toHaveLength(0);
+    });
+  });
+  it('[F-659] 제안 도메인의 사전 이름을 얻지 못하면 그 행은 noDom — 미리보기 · 신청을 보내지 않음', async () => {
+    const picks: StdAlignPick[] = [{ itemId: 'at9', kind: 'attr', action: 'request_term', proposal: { name: '배송번호', phys: 'DLV_NO', domainId: 'D-GONE' } }];
+    const { d, log } = deps({ previews: [] });
+    const out = await runApply(d, newFlowState(), { ...base, picks, first: pv([ch('at9', 'request_term', { name: '배송번호', s: 'comb' })]) });
+    expect(out).toEqual({ kind: 'invalid', blank: 0, noDom: ['배송번호'] });
+    expect(log.preview).toHaveLength(0);
+    expect(log.request).toHaveLength(0);
   });
   it('[TP2504-03][BH-standardize-066] 신청 전 최신 미리보기에서 바뀐 행이 있으면 신청하지 않고 멈춤(재검토)', async () => {
     const picks: StdAlignPick[] = [{ itemId: 'at9', kind: 'attr', action: 'request_term', proposal: { name: '배송번호', phys: 'DLV_NO', domainId: 'D-1' } }];

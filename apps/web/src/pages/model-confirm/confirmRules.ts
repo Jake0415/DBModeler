@@ -107,7 +107,7 @@ const docLink = (label: string, id: string | null) => (id ? { label, to: `/appro
 export function snapBanner(v: SnapView): SnapBannerView | null {
   switch (v.kind) {
     case 'bad':
-      return { tone: 'danger', head: v.value, text: ' — 이 업무 영역의 모델 확정 문서가 아니거나 없는 문서입니다. 작업본을 대신 보여 주지 않습니다.', link: { label: '결재함', to: '/approvals' } };
+      return { tone: 'danger', head: v.value, text: ' — 이 업무 영역의 모델 확정 문서가 아니거나, 없거나 볼 수 없는 문서입니다. 작업본을 대신 보여 주지 않습니다.', link: { label: '결재함', to: '/approvals' } };
     case 'unknown':
       return { tone: 'danger', head: v.docId, text: ' — 이 문서의 제출 사본 위치를 알 수 없습니다. 작업본을 대신 보여 주지 않습니다.', link: docLink('결재 보기', v.docId) };
     case 'hidden':
