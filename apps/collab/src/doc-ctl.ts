@@ -111,6 +111,8 @@ export type TrialResult =
 export class DocCtl implements VersionGate {
   state: DocState;
   lastSeq = 0;
+  /** 첫 동기화 응답 뒤 반영 순번 알림을 받은 연결 — announceSeq는 이 연결에만(TP2406s-01) */
+  private readonly seqReady = new WeakSet<Conn>();
   checkpointSeq = 0;
   lastCheckpointAt = Date.now();
   /** 마지막 daily_first를 찍은 날(서버 시간대 YYYY-MM-DD) */
@@ -520,16 +522,18 @@ export class DocCtl implements VersionGate {
   /**
    * 반영 순번 알림 방송(T-P2-406s) — 쌓인 Y 갱신 방송(flushDelay 묶음)을 먼저 내보낸 뒤 seq 알림. 같은 WS 순서라 받는 쪽은 ‘Y 갱신 → seq’로 받는다.
    * 내용 알림처럼 보내는 문을 지난다(asContent) — 닫은 연결 · 문서에서 떨어진 연결은 버리고, 열람 판정 중이면 앞의 내용과 함께 순서대로 붙든다.
+   * 첫 동기화 응답(SyncStep2)이 송신 큐에 들어간 연결에만(TP2406s-01) — 등록 뒤 첫 동기화 전 연결은 등록 전 방송분을 아직 못 받았다. 그 연결의 첫 seq는 sendSeq.
    */
   announceSeq(): void {
     this.document.flush();
     const n = notice({ t: 'seq', seq: this.lastSeq });
-    asContent(() => this.document.broadcastStateless(n));
+    for (const c of this.connections()) if (this.seqReady.has(c) && this.closedReason(c) === null) asContent(() => c.sendStateless(n));
   }
 
-  /** 반영 순번 알림을 그 연결에만(첫 동기화 응답 직후) — 서버가 닫은 연결(review-hidden 등)에는 보내지 않는다 */
+  /** 반영 순번 알림을 그 연결에만(첫 동기화 응답 직후) — 이 뒤로 그 연결은 announceSeq를 받는다. 서버가 닫은 연결(review-hidden 등)에는 보내지 않는다 */
   sendSeq(c: Conn): void {
     if (this.closedReason(c) !== null) return;
+    this.seqReady.add(c);
     this.document.flush();
     const n = notice({ t: 'seq', seq: this.lastSeq });
     asContent(() => c.sendStateless(n));

@@ -40,7 +40,14 @@ function makeCtl(store: Store) {
     out.push(n?.t === 'seq' ? `seq:${n.seq}` : String(n?.t));
     return bs(p, f);
   });
-  return { ctl, doc, out };
+  // 붙은 연결 흉내 — ready는 첫 동기화 뒤(sendSeq를 받은) 연결, fresh는 등록만 되고 첫 동기화 전인 연결(TP2406s-01)
+  const freshOut: string[] = [];
+  const conn = (rec: string[]) => ({ sendStateless: (p: string) => { const n = parseNotice(p); rec.push(n?.t === 'seq' ? `seq:${n.seq}` : String(n?.t)); } }) as unknown as Conn;
+  const ready = conn(out), fresh = conn(freshOut);
+  vi.spyOn(ctl, 'connections').mockReturnValue([ready, fresh]);
+  ctl.sendSeq(ready);
+  out.length = 0; // 첫 동기화 알림(seq:0)은 따로 시험한다
+  return { ctl, doc, out, freshOut };
 }
 const until = async (p: () => boolean, ms = 2000) => { const t = Date.now(); while (!p()) { if (Date.now() - t > ms) throw new Error('시간 초과'); await new Promise((r) => setTimeout(r, 5)); } };
 const seqs = (out: string[]) => out.filter((x) => x.startsWith('seq:'));
@@ -81,6 +88,27 @@ describe('저장 커밋 뒤 반영 순번 알림(T-P2-406s)', () => {
     ctl.enqueueAck({} as Conn);
     await ctl.flush();
     expect(seqs(out)).toEqual([]);
+  });
+});
+
+describe('첫 동기화 전 연결에는 방송 seq 없음(TP2406s-01)', () => {
+  it('[ARCH-13.1] 등록만 된 연결(sendSeq 전)은 저장 커밋 · 묶음 반영의 seq를 받지 않는다 · sendSeq 뒤부터 받는다', async () => {
+    const f = fakeStore();
+    const { ctl, doc, out, freshOut } = makeCtl(f.store);
+    doc.getMap('m').set('a', 1);
+    await ctl.flush();
+    const src = new Document('src2');
+    src.getMap('m').set('x', 1);
+    const { encodeStateAsUpdate } = await import('yjs');
+    ctl.applyBatch(encodeStateAsUpdate(src), 5, 4, { t: 'batch', kind: 'bulk', changeBatchId: 'cb', seqTo: 5 });
+    src.destroy();
+    expect(seqs(out)).toEqual(['seq:1', 'seq:5']);
+    expect(freshOut).toEqual([]);
+    const fresh = ctl.connections()[1]!;
+    ctl.sendSeq(fresh); // 첫 동기화 응답 뒤 — 그 연결의 첫 seq
+    doc.getMap('m').set('b', 2);
+    await ctl.flush();
+    expect(freshOut).toEqual(['seq:5', 'seq:6']);
   });
 });
 
