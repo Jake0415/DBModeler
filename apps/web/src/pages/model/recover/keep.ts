@@ -6,6 +6,7 @@
  *   - covered(): 저장소에 실제로 남아 있는 이 탭의 사본이 지금 화면 내용을 담고 있나. ‘보관됨’ · 이동 허용 · 닫기 경로 건너뛰기는 이것만 본다.
  *   서버 기준본만 바뀌는 부분 ACK는 사본을 낡게 만들지 않는다(사본은 자기 기준본을 들고 있다). 대신 기준본이 화면과 같아져(순변경 0) 미확인 편집이 남으면
  *   지우지 않고, 이미 쓴 사본의 기준본으로 화면 내용을 다시 담는다 — 남은 편집이 서버에서 실패해도 복구 띠가 그 차이를 보인다.
+ *   그 사본이 지워지는 중이거나 이미 지워졌으면 그 사본의 기준본을 보조 사본 생성에만 쓴다(T-P2-406r2 · R5-01 — 쓰기는 큐에서 삭제 뒤).
  *   담을 근거가 없으면(첫 사본 · 순변경 0) 이동은 서버 확인을 잠깐 기다리고, 그래도 안 되면 실패(null — 이동 안 함 · 확인 창, 수정 1 원칙).
  * 직렬 큐(수정 4 · R3-02): IndexedDB 쓰기 · 사본 삭제 · ACK 정리를 한 줄(queue)로 차례로. 쓰기 도중 ACK가 오면 정리를 그 뒤에 예약하고, 정리 차례에 미확인 편집을 다시 본다.
  * - 서버로 못 가는 상태(거부 · 잠김 · 저장 실패 · 끊김 중 편집 · 보관(parked))면 바로 보관한다. 온라인 ACK 대기도 PENDING_KEEP_MS 뒤 보관을 예약하고,
@@ -76,6 +77,8 @@ export function attachKeep(session: ModelSession, ctx: KeepCtx): Keeper {
   let held: { base: Snapshot; baseSig: string; sig: string } | null = null;
   /** 큐에 든(예약 · 진행 중) 사본 삭제 수 — 0이 아니면 그 사본은 근거가 아니다(R4-02) */
   let dropping = 0;
+  /** 마지막으로 지운 이 탭 사본의 기준본 — 보조 보관(auxCapture)의 기준본으로만(R5-01). covered 근거가 아니다 */
+  let droppedBase: Snapshot | null = null;
   /** 저장소를 쓸 수 있나 — 확인 전 null */
   let usable: boolean | null = null;
   let dead = false;
@@ -113,17 +116,21 @@ export function attachKeep(session: ModelSession, ctx: KeepCtx): Keeper {
     return { base: src.base, update: src.update, copy: toSnapshot(session.doc), sig: sigOf(live), n: countChanged(docItems(src.base), docItems(live)) };
   };
   /**
-   * 보조 보관 — 서버 기준본이 화면과 같아(순변경 0) 덮을 사본을 못 쓸 때, 남아 있는 사본의 내용만 지금 화면으로 바꿔 둔다(그 사본의 기준본 그대로).
-   * covered가 되지 않으므로 이동 근거가 아니다 — 닫히거나 기다리는 동안 낡은 내용이 남지 않게 할 뿐.
+   * 보조 보관 — 서버 기준본이 화면과 같아(순변경 0) 덮을 사본을 못 쓸 때, 사본 하나를 (예전 사본의 기준본, 지금 화면)으로 쓴다.
+   * 기준본 = 남아 있는 사본 → 삭제 예정 · 진행 중인 사본 → 마지막으로 지운 사본의 것(R5-01 — 보조 사본 생성에만 쓴다).
+   * covered가 되지 않으므로 이동 근거가 아니다(수정 5 정의 그대로) — 닫히거나 기다리는 동안 미확인 편집이 사본 없이 남지 않게 할 뿐.
+   * 쓰기는 큐에서 예약된 삭제 뒤에 선다 — 삭제는 그때 들고 있던 사본만 지우고, 이 쓰기가 새 사본을 남긴다.
    */
   const auxCapture = (): Cap | null => {
     const src = session.keepSource?.();
-    if (!src || !held || dropping > 0) return null;
+    const base = held?.base ?? droppedBase;
+    if (!src || !base) return null;
     const live = liveItems(session.doc);
     const sig = sigOf(live);
-    if (sig === held.sig) return null;
-    const n = countChanged(docItems(held.base), docItems(live));
-    return n ? { base: held.base, update: src.update, copy: toSnapshot(session.doc), sig, n } : null;
+    // 지워지지 않을 사본이 이미 이 화면을 담았으면 다시 쓰지 않는다(지워질 사본은 담았어도 근거가 아니다)
+    if (held && dropping === 0 && sig === held.sig) return null;
+    const n = countChanged(docItems(base), docItems(live));
+    return n ? { base, update: src.update, copy: toSnapshot(session.doc), sig, n } : null;
   };
   const failKeep = () => {
     if (!dead) session.markKept?.(false);
@@ -155,10 +162,15 @@ export function attachKeep(session: ModelSession, ctx: KeepCtx): Keeper {
     dropping += 1;
     return enqueue(async () => {
       try {
-        if (!held || !confirmedAll()) return false;
+        const h = held;
+        if (!h || !confirmedAll()) return false;
         const ok = await ctx.store.del(ctx.user, key);
-        // 지우는 동안 새 편집이 와도 지운 사본은 그 편집을 담지 않았다 — held만 비우고 다음 보관이 (서버 기준본, 화면)으로 다시 쓴다
-        if (ok) held = null;
+        // 지우는 동안 새 편집이 와도 지운 사본은 그 편집을 담지 않았다 — held만 비우고 다음 보관이 (서버 기준본, 화면)으로 다시 쓴다.
+        // 순변경 0이라 그렇게 못 쓰면 지운 사본의 기준본으로 보조 보관한다(R5-01)
+        if (ok) {
+          droppedBase = h.base;
+          held = null;
+        }
         return ok;
       } finally {
         dropping -= 1;
@@ -283,7 +295,8 @@ export function attachKeep(session: ModelSession, ctx: KeepCtx): Keeper {
     },
     destroy() {
       if (dead) return;
-      // 세션이 닫히기 전 — (서버 기준본, 화면)을 지금 떠 두고, 덮이지 않았으면 큐(예약된 삭제 뒤)에 쓰기로 넣는다(R4-02)
+      // 세션이 닫히기 전 — (서버 기준본, 화면)을 지금 떠 두고, 덮이지 않았으면 큐(예약된 삭제 뒤)에 쓰기로 넣는다(R4-02).
+      // 순변경 0이면 삭제 예정(또는 지운) 사본의 기준본으로 화면을 떠서 같은 자리에 넣는다(R5-01 — 미확인 편집이 남으면 닫기 전에 반드시 담는다)
       if (usable !== false && !confirmedAll() && !covered()) {
         const c = capture();
         const a = c && c.n > 0 ? c : auxCapture();

@@ -514,6 +514,81 @@ describe('수정 1 — 보관 증명 · 만료 근거 · 이동 판정(TP2406r-0
     expect(compareRows(L[0]!.base, L[0]!.copy, P.base()).map((r) => r.key)).toEqual(['E:e-cust']);
   });
 
+  /** 초기 Z → A 보관 → 최종 ACK로 사본 삭제 시작(대기) — 삭제가 끝나기 전 상태를 돌려준다 */
+  const keptThenDeleting = async () => {
+    const g = gatedAll();
+    const store = createRecoverStore(g.kv, { loadId: 'K' });
+    const P = partialSession();
+    const z = P.baseDesc();
+    const k = attachKeep(P.s, { store, user: 'u1', area: 'a1', areaName: '인사관리', ver: 3 });
+    await tick();
+    P.edit('A');
+    expect(await k.flush('탭 닫기 전 보관')).toBe(1);
+    g.hold();
+    P.ackAll(); // 최종 ACK — 사본 삭제 시작(대기)
+    await tick();
+    return { g, store, P, k, z };
+  };
+
+  it('[TP2406r-R5-01][ERD-C] 삭제 중 B → C → B · 첫 B만 ACK(순변경 0)에서 닫으면 삭제 뒤에 (삭제 예정 사본 기준본, 화면 B)를 쓴다 · 서버가 C까지만 받아도 다시 열면 B가 비교에 있다', async () => {
+    const { g, store, P, k, z } = await keptThenDeleting();
+    P.edit('B');
+    P.edit('C');
+    P.edit('B');
+    P.ackOne(); // 첫 B만 ACK — 기준본 B = 화면 B(순변경 0) · 미확인 2(C · B)
+    expect(P.baseDesc()).toBe('B');
+    expect(P.s.getState().unsaved).toBe(2);
+    k.destroy(); // 닫기 — 삭제가 끝나기 전
+    g.release(); // 삭제 끝
+    await k.settle();
+    P.ackOne(); // 서버에 C까지 반영
+    P.failRest(); // 마지막 B는 저장 실패
+    expect(P.baseDesc()).toBe('C');
+    const L = await store.list('u1');
+    expect(L.map(descOf)).toEqual(['B']);
+    expect(L[0]!.base.entities.find((e) => e.id === 'e-cust')!.desc).toBe(z); // 기준본 = 삭제 예정 사본의 기준본(보조 사본에만)
+    const rows = compareRows(L[0]!.base, L[0]!.copy, P.base());
+    expect(rows.map((r) => r.key)).toEqual(['E:e-cust']);
+    expect(rows[0]!.to).toContain('"desc":"B"');
+    expect(rows[0]!.now).toContain('"desc":"C"');
+  });
+
+  it('[TP2406r-R5-01][ERD-C] 삭제 중 화면이 삭제 예정 사본 내용과 같아도(B → A · ACK 없음) 닫으면 삭제 뒤에 다시 쓴다 — B만 저장돼도 A를 복구할 수 있다', async () => {
+    const { g, store, P, k, z } = await keptThenDeleting();
+    P.edit('B');
+    P.edit('A'); // 화면 A = 삭제 예정 사본 내용 · 기준본 A(순변경 0) · 미확인 2
+    expect(P.baseDesc()).toBe('A');
+    k.destroy();
+    g.release();
+    await k.settle();
+    P.ackOne(); // 서버 B
+    P.failRest(); // 마지막 A 실패
+    const L = await store.list('u1');
+    expect(L.map(descOf)).toEqual(['A']);
+    expect(L[0]!.base.entities.find((e) => e.id === 'e-cust')!.desc).toBe(z);
+    expect(compareRows(L[0]!.base, L[0]!.copy, P.base()).map((r) => r.key)).toEqual(['E:e-cust']);
+  });
+
+  it('[TP2406r-R5-01][BH-model-503] 삭제 중 순변경 0으로 되돌린 채 이동 — 삭제를 기다린 뒤 서버 확인 없이는 이동하지 않는다(null) · 사본 판정은 covered 정의 그대로', async () => {
+    const { g, store, P, k } = await keptThenDeleting();
+    P.edit('B');
+    P.edit('C');
+    P.edit('B');
+    P.ackOne();
+    let done = false;
+    const p = k.flush('이동 전 보관').then((n) => ((done = true), n));
+    await tick();
+    expect(done).toBe(false);
+    g.release();
+    P.failRest(); // 서버로 못 감 — 기다리지 않고 판정
+    expect(await p).toBeNull(); // 보조 사본은 covered가 아니다 — 이동 근거 아님
+    await k.settle();
+    // 그래도 미확인 편집은 (지운 사본 기준본, 화면 B)로 남는다
+    const L = await store.list('u1');
+    expect(L.map(descOf)).toEqual(['B']);
+    k.destroy();
+  });
+
   it('[TP2406r-04][BH-model-511] 다른 버전 사본은 확정 근거가 없으면 남긴다(v3 탭이 v4 사본을 지우지 않음)', async () => {
     const NOWX = Date.now();
     expect(recoverState({ at: NOWX, ver: 4 }, { now: NOWX, version: EDIT })).toBe('locked');
