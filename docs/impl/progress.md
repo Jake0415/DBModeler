@@ -61,6 +61,7 @@
 | [D-047](decisions/D-047-p2-703b-accept-fake-server-residual.md) | 703b 수정 2 뒤 채택 — 가짜 서버 기준 판정 남은 차이는 F-496으로 704에서 | 확인 — 조정자 결정(위임 모드) · 사후 검토 대기 |
 | [D-048](decisions/D-048-p2-501-open-questions.md) | 501 표준 맞추기 계약 확인 필요 7건 추천안 채택(세대 트리거 · 목업 판정 코드 + reason · 재구축 settings · 적용과 용어 신청 분리 · 409 ALIGN_BASIS_CHANGED) | 확인 — 조정자 결정(위임 모드) · 사후 검토 대기 |
 | [D-049](decisions/D-049-p2-406w-collab-wiring-scenarios.md) | 406w(웹 ↔ collab 실제 연결) 누락 등록 · 406r(복구 사본 화면) 신설 · 407/407b · 706 · 707/707b 나누기 · 목업 097 기준 | 확인 — 조정자 결정(위임 모드) · 사후 검토 대기 |
+| [D-050](decisions/D-050-p2-602-model-doc-std-marks.md) | 602 표준 판정 입력 빈칸 → model-doc 선택 칸 별도 작업 T-P2-602m · stdJudged=false 503 · F-505 404 | 확인 — 조정자 결정(위임 모드) · 사후 검토 대기 |
 | 모델 화면 담당 모델 변경 | 처음 표준화 흐름 수정 2회차(L3) | Fable 5.2 사용 한도(11/29 07시 재설정)로 중단 → **Opus 5.5 · high로 이어 감** | 아니오 | 확인됨 | 확인 — Opus 5.5로 이어 가기 (사용자 2026-11-26) |
 | [고객 모델 요청 M-1 ~ M-9](../ux/review/model-requests/01-summary.md) | 중복 속성 해소 · 엑셀 최소 검증 · ‘추가만’ · PK 삭제 · 모델 검증 · 승인본 DDL · 표기 · 우선순위(LG-R07 · LG-R05 → W1) | 목업 동작 변경 + 26 §6-1 · 6-2 결정 변경 + 우선순위 변경 | 아니오 | 확인됨 | 확인 — 9개 모두 권장안대로, 목업 반영 지시 (사용자 2026-11-25) |
 
@@ -209,18 +210,19 @@
 | T-P2-602a | modelCheck · stdJudge · check_ver · F-379 · collab RPC 상수 + 603 계약 공백(F-455) | P2 | 계약 | L3 | 병합됨 | 0a60125 + 138cea9(G4 맞춤) · 묶음 G4 통과(vitest 4270 · api:check · 통합 554 + collab 38 재실행) | claude-opus-5-5 · medium | [지시서](specs/T-P2-602a.md) |
 | T-P2-602a2 | 603 계약 공백(F-455) — ApprovalDetail 칸 · 다음 작업 버전 시작 · 참조자 후보 조회 · 비교 수 operation | P2 | 계약 | L2 | 병합됨 | 구현 61e157c · 4fccaff · 55e60c7 · sol medium 리뷰 치명 1(연결 사전 문서 id · 단계 노출) · 높음 4 · 중간 2(→ F-505 · 506) → 수정 1(opus medium, 2026-12-08) | claude-opus-5-5 · medium | [지시서](specs/T-P2-602a2.md) · 재리뷰 1 통과 · 병합 7afdde2(G4 + 통합 + api:check 확인 중) · main G4 approvals-contract 실패(앱 내보낸 문서 ApprovalDetail allOf) → G4 수정 작업자 · G4 수정 2 eaa7ff2(api-client 생성물) · 병합 3b30f6c · G4 통과 · push |
 | T-P2-602c | collab VersionGate pin/unpin · RPC 서버 · 결재 중 연결 닫기 · 만료 정리 | P2 | 공동 편집 | L4 | 구현 중 | — | claude-opus-5-5 · medium | [지시서](specs/T-P2-602c.md) · opus medium 시작 — 403b RPC 서버에 freeze · unfreeze 경로 |
-| T-P2-602 | 확정 신청 BE — 고정 → 검증 → 커밋 · F-449 · 사본 선택 | P2 | BE | L4 | 구현 중 | — | claude-opus-5-5 · medium | [지시서](specs/T-P2-602.md) · opus medium 시작(main b4e35a2 뒤) |
+| T-P2-602 | 확정 신청 BE — 고정 → 검증 → 커밋 · F-449 · 사본 선택 | P2 | BE | L4 | 리뷰 중 | — | claude-opus-5-5 · medium | [지시서](specs/T-P2-602.md) · opus medium 시작(main b4e35a2 뒤) · worker_done d5b6d33 · 표준 표시 칸 빈칸 → D-050(602m) · 리뷰 Sol medium(T-P2-602-review) |
+| T-P2-602m | model-doc 표준 표시 칸(s · reqDoc · exReason · term) · F-498 빈 계약 칸 · toDdlExtra | P2 | 공동 편집 | L3 | 대기(602c 병합 뒤) | D-050 | claude-opus-5-5 · medium | [지시서](specs/T-P2-602m.md) |
 | T-P2-603w | 603 포트 → 602 생성물 타입 · 실제 연결 확인 | P2 | FE | L1 | 대기(602 뒤, 604 전) | — | claude-opus-5-5 · medium | [지시서](specs/T-P2-603.md) |
 | T-P2-606 | 시나리오 S-25 업무 검토 결재 | P2 | 역할 시나리오 QA | L2 | 대기(602 뒤) | 지시서 specs/T-P2-606.md(2026-12-08) — 확정 신청이 602에 걸려 602 병합 뒤 시작 · F-486 · F-487 · F-492 이어받음 |
-| T-P2-501 | 판정 투영 스키마(세대 · 역참조 색인) + 표준 맞추기 미리보기 · 적용 계약 · F-515 | P2 | 계약 | L3 | 구현 중 | 지시서 · D-048 · 마이그레이션 0013 · opus medium 시작 |
+| T-P2-501 | 판정 투영 스키마(세대 · 역참조 색인) + 표준 맞추기 미리보기 · 적용 계약 · F-515 | P2 | 계약 | L3 | 리뷰 중 | 지시서 · D-048 · 마이그레이션 0013 · opus medium 시작 · worker_done 7a7b28b(0013 · 통합 603 통과) · 리뷰 Sol medium(T-P2-501-review) |
 | T-P2-406w | 웹 모델 화면 ↔ collab 실제 연결 — Hocuspocus provider · 저장 ACK · 재연결 · 쓰기 멈춤 연동(D-042 · D-049) | P2 | FE | L3 | 지시서 작성 중 | D-049(누락 등록) |
 | T-P2-406r | 복구 사본 · 이동 가로채기 · 지운 항목 · 작업본 기록 화면(BH-model-503 ~ 524) | P2 | FE | L3 | 대기(406w 뒤) | D-049 |
-| T-P2-407 | 시나리오 S-07 · S-05 프로토콜 단계 · collab 시험 도우미 · F-469 · F-470 | P2 | 역할 시나리오 QA | L3 | 구현 중 | D-049 |
+| T-P2-407 | 시나리오 S-07 · S-05 프로토콜 단계 · collab 시험 도우미 · F-469 · F-470 | P2 | 역할 시나리오 QA | L3 | 구현 중 | D-049 · Orca 재시작으로 끊김 → 다시 시작 ctx_3b16467a7fd6 |
 | T-P2-407b | 시나리오 S-05 화면 단계 ① ~ ⑧ | P2 | 역할 시나리오 QA | L3 | 대기(406w 뒤) | D-049 |
 | T-P2-706 | 시나리오 S-19 저장 실패 → 이동 → 복귀 → 복구 | P2 | 역할 시나리오 QA | L3 | 대기(406w · 406r · 407 뒤) | D-049 |
 | T-P2-707 | 시나리오 S-20 가져오기 → 취소 → 다시 가져오기 → 원복(API · collab 경로) | P2 | 역할 시나리오 QA | L3 | 대기(407 뒤) | D-049 |
-| T-P2-F479 | G6 전 BE 소작업 — F-479 동시 로그인 시험 원인 · F-477 산출물 작성 중 단절 | P2 | BE | L2 | 구현 중 | opus medium |
-| T-P2-F447 | G6 전 불안정 시험(dict-page · dict-history-page) 원인 수정 | P2 | FE | L1 | 대기(작업자 5명 — 빈자리 나면) | worktree 준비됨 |
+| T-P2-F479 | G6 전 BE 소작업 — F-479 동시 로그인 시험 원인 · F-477 산출물 작성 중 단절 | P2 | BE | L2 | 구현 중 | opus medium · Orca 재시작으로 끊김 → 다시 시작 ctx_ec62eed08e7f |
+| T-P2-F447 | G6 전 불안정 시험(dict-page · dict-history-page) 원인 수정 | P2 | FE | L1 | 구현 중 | worktree 준비됨 · opus medium 시작 task_1572862f3bd2 · ctx_136981ea7731 |
 | T-P2-704 | 시나리오 S-08 DDL · 게이트 B | P2 | 역할 시나리오 QA | L2 | 병합됨 | 구현 549356d · 수정 1 0ad6aaf(BH-ddl-001 → F-502) · sol medium 리뷰 치명 0 · 높음 1(F-496 가짜 서버 해시 식별) · 중간 5(→ F-510 ~ 514) → 수정 2(opus medium, 2026-12-08) · 수정 2 · 재리뷰 1 통과 · 병합 0852960(G4 통과, dict-history 불안정 1건 단독 재실행 통과) |
 | T-P2-601 | 스냅샷 · 해시 · 버전 상태 스키마 + API 계약(0009 · exports 포함 — D-040) | P2 | 계약 | L3 | 병합됨 | 4bc4b48 + 생성 파일 수정 병합 · G4 build · tc · lint · 통합 499 · api:check, 실패했던 openapi.test 재실행 통과(13파일 220) | claude-opus-5-5 · medium | [지시서](specs/T-P2-601.md) |
 | T-P2-701 | 산출물 · 표준 검사 계약(STD_STATUSES · CONFLICT_GATE_BLOCKED · F-010) | P2 | 계약 | L3 | 병합됨 | 수정 3 · 재리뷰 3 통과 · G4 통과(생성물 갱신 443f54b) | claude-opus-5-5 · medium | [지시서](specs/T-P2-701.md) |
