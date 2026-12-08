@@ -607,5 +607,8 @@
 | F-601 | 중간 · [속도] | T-P2-503b 수정 2 보고 — 미리보기 · 적용은 rules alignChanges가 원본 모델 s로 처리 허용을 봐서 s req · reqDoc 없음 속성의 wait_term이 not_allowed(목록만 정리됨). rules alignActions가 reqDoc을 보게 하는 계약 작업 | 열림 · 처리 시점 = P2 G6 전 |
 | F-602 | 중간 · [속도] | T-P2-406kc 수정 3 보고 — apps/collab/src/batch/run.ts 101줄 차례 얻기 전 빠른 재응답 조회에 묶음 기한이 없음. replayWithin으로 바꿈 | 열림 · 처리 시점 = P2 G6 전 |
 | F-603 | 낮음 · [속도] | 불안정 시험 — apps/collab/test/integration/collab.durability.test.ts 118줄 ‘ACK 뒤 SIGKILL’ periodic 체크포인트 수 ≥ 2가 G4 전체 통합(부하)에서 1로 실패, 단독 재실행 12/12 통과(406kb 병합 G4). 주기 체크포인트를 시간 대신 조건 대기로 | 열림 · 처리 시점 = P2 G6 전 |
+| F-604 | 중간 · [속도] | T-P2-504 리뷰 TP2504-09 — SC-34 sbulk · cv · sd-more 제품 스타일 없음(일괄 막대 배치 · 현재값/제안값 두 줄 · 더 보기 메뉴 위치가 목업 standardize.html 12 ~ 20과 다름) | 열림 · 처리 시점 = P2 G6 전 |
+| F-605 | 중간 · [속도] | T-P2-504 리뷰 TP2504-10 — e2e standardize.spec.ts 53 503b 미병합 skip이 403 · 500도 건너뜀 · 엑셀 연결 시험이 완료 화면 버튼 대신 주소 직접 진입. 503b 병합 뒤 skip 제거 · 버튼 진입 | 열림 · 처리 시점 = 503b 병합 뒤 504 연결 회차 |
+| F-606 | 중간 · [속도] | T-P2-504 리뷰 TP2504-11 — page.test.ts 268 폴링 시험이 실제 3초 타이머 · 4.5초 제한(불안정 후보) · 최대 10회 중단 미확인. 가짜 타이머로 | 열림 · 처리 시점 = P2 G6 전 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
