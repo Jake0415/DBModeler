@@ -101,7 +101,7 @@ async function snapSeqOf(tx: DbTx, areaId: string, ver: number, hash: string | n
 /**
  * 투영 쓰기 — 버전(FOR SHARE) · 머리(FOR UPDATE)를 잡고 작업 기준 전체를 견준다. 오래된 작업이면 통째로 skipped.
  * - full: 머리가 없으면 자리 머리(building)를 먼저 넣고 잠근다(첫 구축 동시성 — 둘째 작업자는 기다린 뒤 견줌, TP2501-08).
- *   같은 원본이면 머리보다 새것이어야 하고, 원본이 바뀌었으면(작업본 ↔ 확정본 · 새 스냅샷 — 유효 원본 검사를 통과한 것만) 세대 · 규칙 판이 같거나 커야 한다
+ *   같은 원본이면 머리보다 새것이어야 하고(머리가 fresh가 아니면 같은 기준도 — T-P2-502a), 원본이 바뀌었으면(작업본 ↔ 확정본 · 새 스냅샷 — 유효 원본 검사를 통과한 것만) 세대 · 규칙 판이 같거나 커야 한다
  *   (반려 뒤 작업본이면 원본 seq가 직전 스냅샷 순번 이상). 지금 행 · 묘비 중 작업보다 앞선 기준이 하나라도 있으면 skipped(TP2501-01).
  *   통과하면 그 영역 · 버전의 행 · 색인 · 묘비를 모두 갈아 끼우고 머리를 fresh(counts · built_at)로.
  * - items: 머리가 있어야 하고 원본(종류 · seq 비교 대상 · 해시) · 규칙 판이 머리와 같고, 작업 기준이 머리 기준보다 오래되지 않아야 한다(아니면 전부 skipped).
@@ -135,7 +135,10 @@ export async function writeJudgeRows(
     if (!cur) return none;
     if (!created.length) {
       const same = sameSrc(cur, head);
-      if (same ? !newer(nb, cur) : !notOlder({ ...nb, srcSeq: null }, { ...cur, srcSeq: null })) return none;
+      // 같은 원본: 머리보다 새것이어야 한다. 단 머리가 fresh가 아니면(stale · failed · building) 같은 기준(오래되지 않음)의 다시 짓기도 쓴다(T-P2-502a — D-055 ②).
+      // 머리 FOR UPDATE 안에서 판정하므로 같은 기준 두 작업이 함께 와도 먼저 쓴 쪽이 머리를 fresh로 만들고, 뒤 작업은 fresh를 보고 건너뛴다(행이 섞이지 않음).
+      const sameOk = newer(nb, cur) || (cur.state !== 'fresh' && notOlder(nb, cur));
+      if (same ? !sameOk : !notOlder({ ...nb, srcSeq: null }, { ...cur, srcSeq: null })) return none;
       if (!same && head.srcKind === 'work' && cur.srcKind === 'snap') {
         const seq = await snapSeqOf(tx, head.areaId, head.ver, cur.snapHash);
         if (seq !== null && (head.srcSeq ?? -1) < seq) return none;

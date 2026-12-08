@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { getTableConfig, type PgTable } from 'drizzle-orm/pg-core';
-import { JUDGE_GEN_KINDS, JUDGE_HEAD_STATES, JUDGE_ITEM_REF_KINDS, JUDGE_REF_KINDS, JUDGE_SRC_KINDS, STD_JUDGE_CODES, STD_JUDGE_STATES, STD_REASONS, STD_STATUSES } from '@neodb/domain';
+import { JUDGE_GEN_KINDS, JUDGE_HEAD_STATES, JUDGE_ITEM_REF_KINDS, JUDGE_REF_KINDS, JUDGE_SRC_KINDS, STD_JUDGE_CODES, STD_JUDGE_STATES, STD_REASONS, STD_STATUSES, stdReasonOf } from '@neodb/domain';
 import {
-  JUDGE_GEN_KINDS_DB, JUDGE_HEAD_STATES_DB, JUDGE_ITEM_REF_KINDS_DB, JUDGE_REF_KINDS_DB, JUDGE_SRC_KINDS_DB, STD_JUDGE_CODES_DB, STD_JUDGE_STATES_DB, STD_REASONS_DB,
+  ATTR_REASONS_DB, ENTITY_REASONS_DB, JUDGE_GEN_KINDS_DB, JUDGE_HEAD_STATES_DB, JUDGE_ITEM_REF_KINDS_DB, JUDGE_REF_KINDS_DB, JUDGE_SRC_KINDS_DB, STD_JUDGE_CODES_DB, STD_JUDGE_STATES_DB, STD_REASONS_DB,
   STD_STATUSES_DB, attrIdx, entityIdx, judgeDirty, judgeGens, judgeGone, judgeHeads, judgeRefs,
 } from '../src/schema-judge.js';
 
@@ -33,6 +33,21 @@ describe('판정 투영 표 정의', () => {
     expect(STD_REASONS_DB).toEqual(STD_REASONS);
     expect(cfg(attrIdx).checks.map((c) => c.name)).toContain('attr_idx_reason_ck');
     expect(cfg(entityIdx).checks.map((c) => c.name)).toContain('entity_idx_reason_ck');
+  });
+
+  it('[MD-53][MD-54] F-524 행 종류별 사유 범위 · code → reason 대응(D-048 ②) — 속성 행 사유는 컬럼 12개, 엔터티 행 사유는 엔터티 3개 안에서만', () => {
+    expect([...ATTR_REASONS_DB, ...ENTITY_REASONS_DB]).toEqual([...STD_REASONS]);
+    expect(ENTITY_REASONS_DB).toEqual(['entity_term_unset', 'table_ne_entity_term', 'class_suffix_mismatch']);
+    const map = (ent: boolean) => Object.fromEntries(STD_JUDGE_CODES.map((c) => [c, stdReasonOf(c, ent)]).filter(([, r]) => r !== null));
+    // 대응표(대응이 있는 것만 — 연결 기준 변경 · 도메인 정의 변경 · DB 타입≠도메인 · 코드 그룹 불일치 · 분류어 접미는 502가 입력이 생길 때 채움)
+    expect(map(false)).toEqual({
+      'T-HAVE': 'term_unset', 'T-WAIT': 'term_unapproved', 'T-ENDED': 'term_unapproved', 'T-GONE': 'term_link_error',
+      'T-COMB': 'term_missing', 'T-SUS': 'term_missing', 'W-PEND': 'term_missing', 'W-CAND': 'term_missing', 'W-UNREG': 'term_missing',
+    });
+    expect(map(true)).toEqual({ 'E-NAME': 'entity_term_unset', 'T-HAVE': 'entity_term_unset', 'T-WAIT': 'entity_term_unset', 'T-ENDED': 'entity_term_unset' });
+    // 대응 사유는 모두 그 행 종류의 검사 범위(마이그레이션 0014) 안 — 어긋나면 투영 쓰기가 검사 위반으로 실패한다
+    for (const r of Object.values(map(false))) expect(ATTR_REASONS_DB as readonly string[]).toContain(r);
+    for (const r of Object.values(map(true))) expect(ENTITY_REASONS_DB as readonly string[]).toContain(r);
   });
 
   it('[ARCH-13.3] 기본 키 · 외래 키 — 머리 (area, ver) → model_versions cascade, 행 · 색인 → 머리 cascade, 엔터티 → 시스템', () => {

@@ -1,0 +1,6 @@
+-- T-P2-502a(F-524 — D-048 ②) 판정 사유 칸을 행 종류별 범위로 좁힌다: 속성(컬럼) 행 = MD-53 사유 12개, 엔터티(테이블명) 행 = MD-54 사유 3개 · 판정 없는 엔터티 행(code null)은 사유 없음.
+-- code → reason 대응(domain stdReasonOf)은 502가 입력을 더할 수 있게 검사 제약으로 묶지 않고 단위 시험(judge-schema.test.ts)이 범위 안임을 확인한다. 데이터를 지우는 변경 없음(검사 바꾸기만 — 투영은 502 전이라 행이 없고, 있어도 다시 만들 수 있다).
+ALTER TABLE "model"."attr_idx" DROP CONSTRAINT "attr_idx_reason_ck";--> statement-breakpoint
+ALTER TABLE "model"."entity_idx" DROP CONSTRAINT "entity_idx_reason_ck";--> statement-breakpoint
+ALTER TABLE "model"."attr_idx" ADD CONSTRAINT "attr_idx_reason_ck" CHECK ("model"."attr_idx"."reason" is null or "model"."attr_idx"."reason" in ('name_missing', 'term_unset', 'term_missing', 'term_link_error', 'link_basis_changed', 'term_abbr_mismatch', 'term_unapproved', 'col_name_ne_term', 'domain_missing', 'domain_changed', 'db_type_ne_domain', 'code_group_mismatch'));--> statement-breakpoint
+ALTER TABLE "model"."entity_idx" ADD CONSTRAINT "entity_idx_reason_ck" CHECK ("model"."entity_idx"."reason" is null or ("model"."entity_idx"."code" is not null and "model"."entity_idx"."reason" in ('entity_term_unset', 'table_ne_entity_term', 'class_suffix_mismatch')));
