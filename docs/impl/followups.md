@@ -654,3 +654,4 @@
 | F-646 | 낮음 · [속도] | 단추가 있는 다른 토스트(실행 취소 등)도 목업 app.js 3728 · 3733대로 12초 + [닫기] — 지금은 이동 단추 토스트만(T-P2-706f 수정 1 보고) | 열림 · 처리 시점 P2 FE 묶음(G6 전) |
 | F-647 | 중간 · [속도] | scripts/worktree-env.ps1 COLLAB_PORT = API_PORT+2000이 Fetch 금지 포트(6665 ~ 6669 등)에 걸리면 시험의 Node WebSocket(undici)이 접속 거부 — 금지 포트를 건너뛰게(T-P2-604 재실행 보고, API_PORT 4665 ~ 4669 worktree) | 열림 · 처리 시점 P2 도구 작업(G6 전) |
 | F-648 | 높음 · [속도] | 가져오기 취소 확인 요약 숫자 — 기대 ‘지울 것 2(테이블) · 고친 0 · 함께 지워지는 관계 2’(26 §8-1 186줄 · 목업 import-excel 733줄 pick.size · goes), 실제 dryRun remove 9 · relations 0 → ‘지울 것 9 · 관계 0’(T-P2-707 ③). BE model-imports undo dryRun 셈(+ Done.tsx · ImportUndo.tsx 표시 확인) | 열림 · 처리 시점 CB1 병합 뒤 BE 작업(T-P2-707g, G6 전) |
+| F-649 | 낮음 · [속도] | collab restore 재검토 why 'new-relation'이 기존 관계를 고친 경우에도 같은 이유로 보임(F-501 ④ 남김) — whyOf가 기준 순번 앞 존재를 알려면 item_changes 조회 필요(tx.ts · types.ts). 확정본 되살리기(source=confirmed) 관계 id를 확정본 관계 id로 잇기도 함께 | 열림 · 처리 시점 P3 |
