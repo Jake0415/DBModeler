@@ -99,7 +99,45 @@ describe('꽂는 자리 값(host.ts)', () => {
   });
 });
 
+/** 주문 — 정의 · PK 있음, 고객과 비식별 관계(FK 짝 없음). noFk = FK 제외 사유 */
+const ORD: EntitySnap = { id: 'e-ord', name: '주문', phys: 'ORD', desc: '고객의 주문 정보', ref: null, imp: null, attrs: [A({ id: 'a-ono', name: '주문번호', phys: 'ORD_NO', pk: true, nn: true, desc: '주문을 구별하는 번호' })] };
+const withRel = (noFk?: string) => {
+  const s = clean([ORD]);
+  return { ...s, relations: [{ id: 'r-co', from: 'e-cust', to: 'e-ord', kind: 'nonid' as const, name: '주문하다', card: '0n', opt: 'must', onDelete: 'none', imp: null, fk: [], ...(noFk ? { noFk } : {}) }] };
+};
+
 describe('화면 모델 검증 포트(T-P2-603x — rules.modelCheck)', () => {
+  it('[TP2603x-01] 관계 FK 제외 사유(noFk)가 화면 검증 입력까지 전달 — 사유 있음 = 막음 0 · 사유 없음 = fkMiss 막음', async () => {
+    await open('/model?area=a1', 'tmod', withRel('외부 시스템 키라 FK를 두지 않음'));
+    await confirmReady();
+    expect($('#confirm-btn .cb-n')).toBeNull();
+    cleanup();
+    restores.forEach((r) => r());
+    restores = [];
+    await open('/model?area=a1', 'tmod', withRel());
+    await waitFor(() => expect($('#confirm-btn .cb-n')?.textContent).toBe('1'));
+    fireEvent.click($('#confirm-btn')!);
+    await waitFor(() => expect($('#pn-check')?.textContent).toContain('주문하다'));
+  });
+  it('[TP2603x-02] 422 항목은 제출한 문서 리비전에만 — 같은 리비전이면 유지, 편집으로 리비전이 바뀌면 머리 배지 · #pn-check가 화면 검증 결과로', async () => {
+    const fv = await open('/model?area=a1', 'tmod');
+    const item = { grp: 'std', lvl: 'block', code: 'attrStd', msg: '표준 용어가 아닙니다', e: 'e-cust', en: '고객', a: '고객명', ai: 'a-cnm' };
+    fv.queue.submit = [{ status: 422, body: { code: 'VALIDATION_MODEL_CHECK', message: '확정 신청하지 않았습니다. 모델 검증에서 막음이 있습니다. 모델 검증을 확인하세요', detail: { block: 1, warn: 0, items: [item] } } }];
+    fireEvent.click(await confirmReady());
+    await waitFor(() => expect($('#pn-confirm')).not.toBeNull());
+    fireEvent.change($('#cf-why')!, { target: { value: '사유' } });
+    await act(async () => {
+      fireEvent.click($('#cf-go')!);
+    });
+    fireEvent.click(await screen.findByRole('button', { name: '모델 검증 열기' }));
+    await waitFor(() => expect($('#pn-check')?.textContent).toContain('표준 용어가 아닙니다'));
+    // 같은 리비전 — 422 항목 유지(머리 배지 1)
+    await waitFor(() => expect($('#confirm-btn .cb-n')?.textContent).toBe('1'));
+    // 편집 — 리비전이 바뀌면 화면 검증(막음 0)으로
+    act(() => fv.control.remote((doc) => setEntityDesc(doc, 'e-cust', '고객 기본 정보를 담는 엔터티(수정)')));
+    await waitFor(() => expect($('#confirm-btn .cb-n')).toBeNull());
+    expect($('#pn-check')?.textContent ?? '').not.toContain('표준 용어가 아닙니다');
+  });
   it('[BH-model-054][BH-model-330][BH-model-342] 사원(정의 · PK 없음) → ‘확정 신청 2’(.cb-n) · 누르면 #pn-check(entDef · noPk) / 정의 · PK를 채우면 막음 0 → PN-38', async () => {
     const fv = await open('/model?area=a1', 'tmod', clean([EMP]));
     await waitFor(() => expect($('#confirm-btn .cb-n')?.textContent).toBe('2'));
