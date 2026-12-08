@@ -75,3 +75,14 @@ export function loadInstallConfig(env: Env): InstallConfig {
   fail(problems, '설치 명령은 소유 계정 주소와 앱 계정 주소가 둘 다 필요합니다');
   return { ownerUrl: env.DATABASE_OWNER_URL!.trim(), appRole };
 }
+
+/** 판정 투영(T-P2-502) — 훑기(judge.scan) 주기 초. 기본 5(저장 뒤 투영까지 최대 약 5초 — D-055 ①) */
+export const JUDGE_DEFAULTS = Object.freeze({ scanIntervalSec: 5 });
+export interface JudgeConfig { scanIntervalSec: number }
+
+export function loadJudgeConfig(env: Env): JudgeConfig {
+  const problems: string[] = [];
+  const scanIntervalSec = int(env, 'JUDGE_SCAN_INTERVAL_SEC', JUDGE_DEFAULTS.scanIntervalSec, 1, 3600, problems);
+  fail(problems, '.env.example · docs/arch/02-dev-setup.md 참고');
+  return { scanIntervalSec };
+}

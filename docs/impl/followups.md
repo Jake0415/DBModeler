@@ -579,5 +579,12 @@
 | F-572 | 조정자(602m 병합 · 502 수정 1 보고) | 2026-12-08 | 높음 | 602m toDdlExtra를 표준 판정 입력에 연결하는 일이 남음 — apps/api 602 확정 신청 검증(model-check.ctx loadStdJudgeInput 쪽 extra)과 apps/worker 502 modelOfSnapshot. 연결 전에는 표준 표시(s · reqDoc · exReason · term)가 판정에 반영되지 않아 표준 미준수 속성이 있으면 확정 신청 422. [속도] 처리 시점 = 502 병합 뒤 별도 BE 작업(T-P2-602s) · P2 G6 전 | 열림 |
 | F-573 | T-P2-502 재리뷰 1 TP2502-R1-03 | 2026-12-08 | 중간 | apps/worker judge/notify.ts 57 — stale 표시 뒤 judge.scan 전송 실패 시 재시도에서 새로 표시한 머리가 0이라 깨우기를 다시 안 함(주기 훑기에 의존). 영향 머리가 이미 stale이어도 깨우기 요청. [속도] 처리 시점 = 502 수정 2에서 풀리면 닫음 · 아니면 P2 G6 전 | 열림 |
 | F-574 | [속도] 높음 · G6 전 | E2E 환경에 collab 서버 · API의 COLLAB_RPC_URL · COLLAB_RPC_SECRET_FILE이 없음 — playwright webServer · worktree-env.ps1/.env에 두 키 추가(606 질문 msg_39df541bfd8e, 지금은 s25 도우미 + 실행 변수로 우회) | 조정자 · 계약 | 열림 |
+| F-575 | 중간 · P6 | 502 알림은 머리 → 버전 순서로 잠금, 버전 물리 삭제는 반대 순서 — 지금 제품 코드에 물리 삭제 없음. 짓기 · 알림 모두 버전 → 머리 순서로(TP2502-R2-02) | BE | 열림 |
+| F-576 | 중간 · P6 | 502 사전 신청 워터마크를 Number로 변환 — 2^53 근처에서 반올림으로 증가를 놓칠 수 있음 → bigint 비교(TP2502-R2-03) | BE | 열림 |
+| F-577 | 중간 · 406kb | 406k 조각 목록 설명 · 예시가 기존 행 stats: null을 그대로 반환하게 안내 — 지시서 165줄은 null 행만 풀어 개수 계산(TP2406k-04). 406kb 구현이 지시서대로 하고 조각 설명은 그때 고침 | BE · 계약 | 열림 |
+| F-578 | 중간 · 406kc 전 | 406k 통합 시험 checkpoint-restore.integration.ts 131 읽기 전용 권한 시험이 앞 시험이 넣은 request_key 2건에 기댐 — 그 시험만 실행하면 실패(TP2406k-05) | 계약 | 열림 |
+| F-579 | 낮음 | 406k 계약 시험이 applied · recovered 예시의 replayed 값(false · true)을 단언하지 않음(TP2406k-R1-01) | 계약 | 열림 |
+| F-580 | 낮음 | 606 s25가 407 startCollab(포트 0 · 임의 비밀)을 못 써 고정 포트판 startFixedCollab을 따로 둠 → collab-server.ts startCollab에 포트 · 비밀 파일 옵션(F-574와 함께) | QA | 열림 |
+| F-581 | 중간 | 502 통합 시험 ⑤ · ⑥에서 회수 SQL · 잠금 대기 확인이 실패하면 갈고리가 풀리지 않아 짓기 트랜잭션이 열린 채 남음 → finally에서 풀고 짓기 · 알림 끝까지 기다림(TP2502-R3-01) | BE | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
