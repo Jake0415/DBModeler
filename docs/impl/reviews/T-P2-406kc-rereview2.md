@@ -1,0 +1,9 @@
+치명 0 · 높음 1 · 중간 0 · 낮음 0
+
+**T-P2-406kc 재리뷰 2 · outcome `failed`**
+
+- **TP2406kc-05 고침 확인.** `defaultPick`이 초기 선택에 없는 관계 행을 거쳐 상위 엔터티 선택을 해제한다. 추가 단위 시험은 2단계 강제 선택 사슬에서 동료 변경 행이 최종 선택에 남지 않는다고 단언한다. [구현](/C:/Users/ysh/orca/workspaces/DBModeler/t-p2-406kc/packages/model-doc/src/checkpoint-restore.ts:382) · [단위 시험](/C:/Users/ysh/orca/workspaces/DBModeler/t-p2-406kc/packages/model-doc/test/checkpoint-restore-406kc.test.ts:403)
+- **TP2406kc-R1-01 고침 확인.** 참조 사본 지문에서 엔터티와 같은 `grp`의 속성 삭제 표시를 제외한다. 단위 시험은 다른 `grp`의 삭제와 속성 이름 변경이 여전히 `ref-modified`로 거부된다고 단언한다. 통합 시험은 속성이 있는 참조 사본의 전체 되돌리기에서 HTTP 200과 삭제 반영을 확인한다. [구현](/C:/Users/ysh/orca/workspaces/DBModeler/t-p2-406kc/packages/model-doc/src/validate.ts:217) · [단위 시험](/C:/Users/ysh/orca/workspaces/DBModeler/t-p2-406kc/packages/model-doc/test/checkpoint-restore-406kc.test.ts:423) · [통합 시험](/C:/Users/ysh/orca/workspaces/DBModeler/t-p2-406kc/apps/collab/test/integration/checkpoint.restore.test.ts:274)
+- **TP2406kc-R1-02 안 고침 · 높음.** `replayWithin`은 `SET LOCAL`을 한 번 설정한 뒤 여러 SQL 문을 실행하는 `h.replay`를 기다린다. 각 문장이 개별 제한 안에 끝나도 합계가 묶음 기한을 넘길 수 있고, 조회 중 종료 신호나 기한 만료를 재검사하지 않아 쓰기 문을 계속 잡거나 늦게 HTTP 200을 반환할 수 있다. T-P2-403b 공통 설계 §4는 묶음 기한 초과 시 503을 요구한다. 문장마다 남은 시간을 다시 적용하고, 재응답을 반환하기 전에 기한과 종료 신호를 확인해야 한다. 추가 시험은 시작 전에 이미 만료되거나 취소된 경우만 확인한다. [구현](/C:/Users/ysh/orca/workspaces/DBModeler/t-p2-406kc/apps/collab/src/batch/run.ts:70) · [기한 규칙](/C:/Users/ysh/orca/workspaces/DBModeler/t-p2-406kc/docs/impl/specs/T-P2-403b.md:55) · [단위 시험](/C:/Users/ysh/orca/workspaces/DBModeler/t-p2-406kc/apps/collab/test/checkpoint-406kc.test.ts:185)
+
+`65ef353...7147ddc`를 정적 검토했고 `git diff --check`는 통과했습니다. 시험은 실행하지 않았습니다.
