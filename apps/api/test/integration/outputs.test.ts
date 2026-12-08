@@ -10,7 +10,8 @@ import { createDb, schema } from '@neodb/db';
 import { defaultCheckPolicy, SNAP_HASH_LABEL_RE, type Role } from '@neodb/domain';
 import { addEntity, createDoc, SCHEMA_VER } from '@neodb/model-doc';
 import { seedCatalogDefaults } from '../../../../packages/db/src/catalog-seed.js';
-import { runTableDefQueue, TABLE_DEF_LEASE_CLASS, withJobConnection } from '../../../worker/src/outputs/table-def.js';
+import { buildOne, runTableDefQueue, TABLE_DEF_LEASE_CLASS, withJobConnection } from '../../../worker/src/outputs/table-def.js';
+import { systemTypeMap } from '../../../worker/src/intake/plan-context.js';
 import { startExportWake } from '../../../worker/src/outputs/table-def-wake.js';
 import { insertExport, ExportMismatchError } from '../../src/outputs/outputs.sql.js';
 import { PW, addUser, appUrl, interleave, startApi, until, type TestApi } from './api.js';
@@ -522,6 +523,32 @@ describe('통합: outputs BE(T-P2-702)', () => {
     expect(await runTableDefQueue({ db: pg.db, filesDir: files })).toMatchObject({ stale: 1 });
     expect([fs.existsSync(path.join(files, 'exports', `${id}.xlsx`)), fs.existsSync(path.join(files, 'exports', `${id}.xlsx.part`))]).toEqual([false, false]);
     expect((await pg.db.select({ s: X.status }).from(X).where(eq(X.id, id)))[0]!.s).toBe('failed');
+  });
+
+  it('[OUT-R04] F-477 — XLSX를 쓰는 중 작업 연결이 끊기면 해시 · 이름 바꾸기 전에 멈춘다(.part 지움 · .xlsx 없음 · done 아님)', async () => {
+    const [src] = await pg.db.select().from(X).where(and(eq(X.kind, 'table_def'), eq(X.status, 'done'))).limit(1);
+    const rest: Record<string, unknown> = { ...src! };
+    for (const k of ['id', 'at', 'status', 'fileKey', 'fileSha256', 'bytes']) delete rest[k];
+    const typeRulesVer = (await systemTypeMap(pg.db, src!.systemCode, src!.dbms)).rev ?? 0;
+    const mk = async () => {
+      const id = randomUUID();
+      const row = { ...(rest as typeof src & object), id, status: 'running' as const, fileKey: null, fileSha256: null, bytes: null, typeRulesVer };
+      await pg.owner.db.insert(X).values(row);
+      return (await pg.db.select().from(X).where(eq(X.id, id)))[0]!;
+    };
+    const out = (id: string) => [fs.existsSync(path.join(files, 'exports', `${id}.xlsx`)), fs.existsSync(path.join(files, 'exports', `${id}.xlsx.part`))];
+    // 대조 — 같은 행은 연결이 살아 있으면 done(이 행으로 만들 수 있다)
+    const okRow = await mk();
+    expect(await buildOne({ db: pg.db, filesDir: files }, okRow)).toBe('done');
+    expect(out(okRow.id)).toEqual([true, false]);
+    // 작업 연결의 오류 이벤트가 .part를 쓰기 시작한 뒤에 온 경우 — withJobConnection의 broken()과 같은 모양
+    const row = await mk();
+    const tmp = path.join(files, 'exports', `${row.id}.xlsx.part`);
+    const lost = new Error('Connection terminated unexpectedly');
+    expect(await buildOne({ db: pg.db, filesDir: files }, row, () => (fs.existsSync(tmp) ? lost : null))).toBe('failed');
+    expect(out(row.id)).toEqual([false, false]);
+    const [after] = await pg.db.select({ s: X.status, key: X.fileKey, sha: X.fileSha256 }).from(X).where(eq(X.id, row.id));
+    expect(after).toEqual({ s: 'failed', key: null, sha: null });
   });
 
   it('[R-14][BH-ddl-001][BH-ddl-024][BH-ddl-025] 권한 — 9계정 조회 · 내려받기 · 범위 밖 시스템 403 FORBIDDEN_SCOPE', async () => {
