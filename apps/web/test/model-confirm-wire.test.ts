@@ -1,0 +1,130 @@
+// @vitest-environment jsdom
+// T-P2-603w — 603 부품을 /model 화면에 꽂은 결과(머리 #confirm-btn · PN-38 · 잠금 띠 #ban-lock · 버전 배지)와 꽂는 자리 값(host.ts).
+// 가짜 catalog(영역 · 시스템) + 가짜 모델 버전 서버(versions · snapshot · approvals) + 메모리 포트.
+import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import type { Responder } from './render';
+import { renderApp } from './render';
+import { area, fakeCatalog, sys } from './catalogServer';
+import { meOf } from './fixtures';
+import { installFlowFakes, sampleSnapshot, useMemoryPort } from './modelFixtures';
+import { fakeVersions, meta, modelDoc, sentOf, snapshot, ver } from './modelVersionsServer';
+import { confirmHostOf, saveStateOf, snapOf } from '../src/pages/model-confirm/host';
+import type { SessionState } from '../src/pages/model/collabPort';
+
+beforeAll(() => installFlowFakes());
+let restores: Array<() => void> = [];
+afterEach(() => {
+  cleanup();
+  restores.forEach((r) => r());
+  restores = [];
+  localStorage.clear();
+});
+
+const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySelector<T>(s);
+const ERP = sys({ code: 'ERP', name: '통합ERP' });
+const A1 = area({ id: 'a1', name: '인사관리', systemCode: 'ERP', version: { ver: 3, state: 'edit', baseVer: 2, rev: 1 } });
+const DOC2 = 'AP-2026-0012';
+
+function versionsFor(who: string) {
+  const f = fakeVersions(meOf(who), {
+    versions: [ver({ ver: 3, baseVer: 2 }), ver({ ver: 2, state: 'confirmed', snapshot: meta({ ver: 2, areaId: 'a1' }), docId: DOC2 })],
+    latestConfirmed: 2,
+    snapshots: [{ snap: snapshot({ meta: meta({ ver: 2, areaId: 'a1' }), kind: 'confirmed', docId: DOC2 }) }],
+    docs: [{ doc: modelDoc({ id: DOC2, area: 'a1', step: 'done', title: '통합ERP › 인사관리 v2 확정' }), visible: true }],
+    seq: 0,
+  });
+  f.areaId = 'a1';
+  return f;
+}
+
+async function open(path: string, who = 'tmod') {
+  const mp = useMemoryPort({ seed: sampleSnapshot() });
+  restores.push(mp.restore);
+  const cat = fakeCatalog(meOf(who), [ERP], [A1]);
+  const fv = versionsFor(who);
+  // 모델 버전 · 사본 · 결재 문서는 버전 서버, 그 밖(영역 · 시스템 · 사전)은 catalog
+  const responder: Responder = async (url, init) => {
+    const p = new URL(url, 'http://x').pathname;
+    if (/^\/api\/v1\/areas\/[^/]+\/versions/.test(p) || p.startsWith('/api/v1/approvals')) return fv.responder(url, init);
+    return cat.responder(url, init);
+  };
+  renderApp(path, responder);
+  await waitFor(() => expect($('#world .react-flow__node') ?? $('#cv-start')).toBeTruthy());
+  return fv;
+}
+
+describe('꽂는 자리 값(host.ts)', () => {
+  const base: SessionState = { conn: 'online', save: { kind: 'ok', at: null, why: null, retry: false }, readOnly: null, lock: null, kept: false, unsaved: 0, others: [], ackSeq: 42 };
+  it('[BH-model-494][BH-model-509] 세션 상태 → 저장 상태(서버 순번 · 저장 대기 · 저장 안 됨 · 보관본 · 끊김)', () => {
+    expect(saveStateOf(base)).toEqual({ serverSeq: 42, unsaved: null, localCopies: 0, syncPending: null, offline: false });
+    expect(saveStateOf({ ...base, ackSeq: undefined }).serverSeq).toBe(0);
+    expect(saveStateOf({ ...base, unsaved: 2 }).unsaved).toBe('');
+    expect(saveStateOf({ ...base, pending: 1 }).unsaved).toBe('');
+    expect(saveStateOf({ ...base, save: { ...base.save, kind: 'run' } }).unsaved).toBe('');
+    expect(saveStateOf({ ...base, save: { ...base.save, kind: 'err' }, unsaved: 1 }).unsaved).toBe('저장 안 됨');
+    expect(saveStateOf({ ...base, kept: true }).localCopies).toBe(1);
+    expect(saveStateOf({ ...base, save: { ...base.save, kind: 'kept' } }).localCopies).toBe(1);
+    expect(saveStateOf({ ...base, conn: 'connecting' }).offline).toBe(true);
+  });
+  it('[BH-model-494][BH-model-004] 영역 · 시스템 · 엔터티 수(참조 사본 뺌) · ?snap=', () => {
+    const h = confirmHostOf({ area: A1, system: ERP, state: base, entities: [{ ref: null }, { ref: { sys: 'X' } }, { ref: null }], search: '?area=a1&snap=AP-1', demo: false, onFocus: () => {}, onOpenPanel: () => {} });
+    expect(h).toMatchObject({ areaId: 'a1', systemCode: 'ERP', systemName: '통합ERP', areaName: '인사관리', ver: 3, entityCount: 2, snap: 'AP-1', flowbandPrimary: false, demo: false });
+    expect(snapOf('?area=a1')).toBeNull();
+    expect(snapOf('?area=a1&snap=')).toBe('');
+  });
+});
+
+describe('/model 화면에 꽂음(S-25 ① ④)', () => {
+  it('[BH-model-054][BH-model-350][PN-38] 모델러 — 머리 #confirm-btn ‘확정 신청’ → PN-38 → 신청 201(expectedSeq = 서버 저장 순번)', async () => {
+    const fv = await open('/model?area=a1', 'tmod');
+    const b = await waitFor(() => {
+      const el = $('#confirm-btn');
+      expect(el?.textContent).toBe('확정 신청');
+      return el!;
+    });
+    expect(b.getAttribute('aria-disabled')).toBeNull();
+    fireEvent.click(b);
+    await waitFor(() => expect($('#pn-confirm')).not.toBeNull());
+    expect($('#rp')).toBeNull();
+    fireEvent.change($('#cf-why')!, { target: { value: '인사 테이블 추가에 따른 확정' } });
+    await act(async () => {
+      fireEvent.click($('#cf-go')!);
+    });
+    await waitFor(() => expect(sentOf(fv, 'POST', '/api/v1/areas/a1/versions/3/submit')).toHaveLength(1));
+    const s = sentOf(fv, 'POST', '/api/v1/areas/a1/versions/3/submit')[0]!;
+    expect(s.body).toMatchObject({ expectedRev: 3, expectedSeq: 0, why: '인사 테이블 추가에 따른 확정' });
+    expect(s.headers.get('idempotency-key')).toMatch(/.{8,}/);
+    await waitFor(() => expect($('#pn-confirm')).toBeNull());
+    await waitFor(() => expect($('#confirm-btn')?.textContent).toBe('회수'));
+    // 검토 중 — 잠금 띠
+    await waitFor(() => expect($('#ban-lock')?.textContent).toContain('확정 신청으로 이 업무 영역은 모든 접속자에게 조회 전용입니다'));
+  });
+  it('[BH-model-055][F-014][R-17] model.submit 역할이 없는 업무 담당자(tbiz) — #confirm-btn 없음(숨김)', async () => {
+    await open('/model?area=a1', 'tbiz');
+    await waitFor(() => expect($('#ver')?.textContent).toBe('v3 작업 중'));
+    // 버전 목록을 읽은 뒤에도 없다
+    await waitFor(() => expect(screen.queryByRole('button', { name: '더 보기' })).not.toBeNull());
+    await new Promise((r) => setTimeout(r, 50));
+    expect($('#confirm-btn')).toBeNull();
+  });
+  it('[BH-model-045] ⋯ 메뉴 — ‘v2 확정본 보기’ = /model?area=&snap=<확정 문서>', async () => {
+    await open('/model?area=a1', 'tmod');
+    await waitFor(() => expect($('#confirm-btn')).not.toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: '더 보기' }));
+    const mi = await screen.findByRole('menuitem', { name: 'v2 확정본 보기' });
+    expect(mi.getAttribute('href')).toBe(`/model?area=a1&snap=${DOC2}`);
+  });
+  it('[BH-model-004][BH-model-123][BH-model-499] /model?snap=<확정 문서> — 잠금 띠 #ban-lock ‘v2 확정본’ · 버전 배지', async () => {
+    await open(`/model?area=a1&snap=${DOC2}`, 'tmod');
+    await waitFor(() => expect($('#ban-lock')).not.toBeNull());
+    expect($('#ban-lock')!.textContent).toContain(`${DOC2} · v2 확정본`);
+    expect($('#ban-lock')!.textContent).toContain('지금 작업 버전은 v3입니다');
+    expect($('#ver')!.textContent).toBe('v2 확정본');
+  });
+  it('[BH-model-006] /model?snap=(빈 값) — 위험 띠 ‘열 수 없음’(작업본으로 대신하지 않음)', async () => {
+    await open('/model?area=a1&snap=', 'tmod');
+    await waitFor(() => expect($('#ban-lock')?.className).toContain('danger'));
+    expect($('#ban-lock')!.textContent).toContain('작업본을 대신 보여 주지 않습니다');
+  });
+});

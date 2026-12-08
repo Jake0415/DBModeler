@@ -55,6 +55,19 @@ describe('업무 검토 차례 · 할당 필요(BH-approvals-169 · 170 · 171)'
     expect(resultText('approve', before, none, 0)).toEqual({ text: 'DA 승인. 이 업무 영역에 할당된 업무 담당자가 없어 결재가 멈춰 있습니다 — Admin에게 할당을 요청하세요', type: 'danger' });
   });
 
+  it('[BH-approvals-169][FB-7] 결과 알림 인원 수 — 상세 응답 stepApprovers n명 · 0명 멈춤 · null은 인원 없이(목업 912 · 917줄, S-25 ② ③ ⑥)', () => {
+    const toBiz = M({ id: 'REQ-2026-0030', step: 'biz' });
+    expect(resultText('approve', before, { ...toBiz, stepApprovers: 2 }, 0)).toEqual({ text: 'DA 승인. 업무 담당자 2명에게 알렸습니다', type: 'info' });
+    expect(resultText('approve', before, { ...toBiz, stepApprovers: 0 }, 0)).toEqual({ text: 'DA 승인. 이 업무 영역에 할당된 업무 담당자가 없어 결재가 멈춰 있습니다 — Admin에게 할당을 요청하세요', type: 'danger' });
+    expect(resultText('approve', before, { ...toBiz, stepApprovers: null }, 0)).toEqual({ text: 'DA 승인. 업무 담당자에게 알렸습니다', type: 'info' });
+    const toFinal = M({ id: 'REQ-2026-0030', step: 'final' });
+    const fromBiz = M({ id: 'REQ-2026-0030', step: 'biz' });
+    expect(resultText('approve', fromBiz, { ...toFinal, stepApprovers: 3 }, 0)).toEqual({ text: '업무 담당자 승인. 최종 승인 담당자 3명에게 알렸습니다', type: 'info' });
+    expect(resultText('approve', before, { ...toFinal, stepApprovers: 1 }, 1)).toEqual({ text: 'DA 승인. 최종 승인 담당자 1명에게 알렸습니다 · 항목 1건 반려(신청자 바구니로 돌려보냄)', type: 'info' });
+    expect(resultText('approve', before, { ...toFinal, stepApprovers: 0 }, 0)).toEqual({ text: 'DA 승인. 이 시스템을 맡은 최종 승인자가 없어 결재가 멈춰 있습니다 — Admin에게 담당 지정을 요청하세요', type: 'danger' });
+    expect(resultText('approve', before, { ...toFinal, stepApprovers: null }, 0)).toEqual({ text: 'DA 승인. 최종 승인 담당자에게 알렸습니다', type: 'info' });
+  });
+
   it('[BH-approvals-171][FB-7] 업무 검토 승인자가 최종 차례 문서를 열면 조회 전용 이유(독립성)', () => {
     const d = M({ id: 'a', step: 'final', history: [hist({ act: 'approve', step: 'da', who: 'tda' }), hist({ act: 'approve', step: 'biz', who: 'tob' })] });
     expect(finalBlock(d, 'tob')).toBe('업무 검토 승인자는 최종 승인할 수 없습니다(최종 승인 독립성)');

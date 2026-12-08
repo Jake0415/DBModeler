@@ -18,7 +18,6 @@ import { safeReturnTo } from '../../session/returnTo';
 import { Icon } from '../../shell/icons';
 import { useToast } from '../../shell/Toast';
 import { useDocTitle } from '../useDocTitle';
-import { modelDocExtra } from '../model-confirm/modelVersionsPort';
 import {
   BOX_HINT_ALL,
   BOX_LABEL,
@@ -293,7 +292,8 @@ export function ApprovalsPage() {
         const tail = next ? `다음 문서(${next.id})를 열었습니다` : left ? `필터에 맞는 대기 문서가 없습니다 · 남은 대기 ${left}건` : '대기함을 모두 처리했습니다';
         set({ sel: next ? next.id : null });
         focusAfter.current = next ? next.id : '';
-        toast(`${result.text.replace(/[.。]$/, '')} · ${tail}`, 'info');
+        // 목업 953줄 — 멈춤(danger) 알림이면 대기함 꼬리를 붙여도 danger
+        toast(`${result.text.replace(/[.。]$/, '')} · ${tail}`, result.type === 'danger' ? 'danger' : 'info');
       } else {
         focusAfter.current = d.id;
         toast(result.text, result.type);
@@ -655,21 +655,27 @@ export function ApprovalsPage() {
   );
 }
 
-/** 처리 결과 알림(목업 act() 906 ~ 948줄) — 알림 받는 사람 수 · 바구니 돌려보낸 수는 서버 일이라 화면 문구에서 뺀다 */
+/** 처리 결과 알림(목업 act() 906 ~ 948줄) — 알린 사람 수는 상세 응답 stepApprovers, 바구니 돌려보낸 수는 서버 일이라 화면 문구에서 뺀다 */
 export function resultText(kind: 'approve' | 'self' | 'reject' | 'withdraw', before: ApprovalDetail, after: ApprovalDetail, back: number): { text: string; type: 'success' | 'info' | 'danger' } {
   if (kind === 'reject') return { text: '반려했습니다. 신청자에게 의견과 함께 알렸습니다', type: 'info' };
   if (kind === 'withdraw') return { text: before.type === 'model' ? '회수했습니다. 업무 영역 잠금이 풀려 다시 편집할 수 있습니다' : '회수했습니다', type: 'info' };
   const was = isLive(before.step) ? STEP_ROLE[before.step] : '';
   const backTxt = back ? ` · 항목 ${back}건 반려(${before.req === after.req && kind === 'self' ? '내' : '신청자'} 바구니로 돌려보냄)` : '';
-  if (after.step === 'final') return { text: `${was} 승인. 최종 승인 담당자에게 알렸습니다${backTxt}`, type: 'info' };
+  // 알린 사람 수 = 상세 응답 stepApprovers(지금 단계를 처리할 수 있는 사람 수 — 목업 approversFor(d, d.step).length). 0이면 멈춤 문구, 모르면(null) 인원 없이
+  const n = after.stepApprovers;
+  const who = (role: string) => (n ? `${role} ${n}명` : role);
+  if (after.step === 'final') {
+    if (n === 0) return { text: `${was} 승인. 이 시스템을 맡은 최종 승인자가 없어 결재가 멈춰 있습니다 — Admin에게 담당 지정을 요청하세요`, type: 'danger' };
+    return { text: `${was} 승인. ${who('최종 승인 담당자')}에게 알렸습니다${backTxt}`, type: 'info' };
+  }
   if (after.step === 'biz') {
-    // 할당자 0명 — 서버가 남긴 ‘할당 필요’ 이력(biz_unassigned)으로 안다(목업 912줄). 알린 사람 수는 계약에 없어 뺀다
-    if (after.history.some((h) => h.act === 'biz_unassigned')) return { text: `${was} 승인. 이 업무 영역에 할당된 업무 담당자가 없어 결재가 멈춰 있습니다 — Admin에게 할당을 요청하세요`, type: 'danger' };
-    return { text: `${was} 승인. 업무 담당자에게 알렸습니다${backTxt}`, type: 'info' };
+    // 할당자 0명 — stepApprovers 0, 또는 서버가 남긴 ‘할당 필요’ 이력(biz_unassigned — 목업 912줄)
+    if (n === 0 || after.history.some((h) => h.act === 'biz_unassigned')) return { text: `${was} 승인. 이 업무 영역에 할당된 업무 담당자가 없어 결재가 멈춰 있습니다 — Admin에게 할당을 요청하세요`, type: 'danger' };
+    return { text: `${was} 승인. ${who('업무 담당자')}에게 알렸습니다${backTxt}`, type: 'info' };
   }
   if (before.type === 'model') {
     // BH-approvals-119 — 확정본 버전은 계약에 없는 칸(ver — D-042 ②), 있으면 쓴다
-    const v = modelDocExtra(after).ver;
+    const v = after.ver;
     return { text: `${before.id} 최종 승인. 확정본${v ? `(v${v})` : ''}이 만들어졌습니다. 모델 화면에서 다음 작업 버전을 시작할 수 있습니다`, type: 'success' };
   }
   const applied = after.items.filter((it) => it.status === 'applied').length;

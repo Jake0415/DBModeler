@@ -8,6 +8,8 @@ import { Link } from 'react-router';
 import { bigBanner, toolTip } from '../modelRules';
 import { AttrTab } from '../panel/AttrTab';
 import { AreaSummary, EntityInfoTab, EntityPanel } from '../panel/RightPanel';
+import { SnapBanner } from '../../model-confirm/SnapBanner';
+import { snapBanner } from '../../model-confirm/confirmRules';
 import { registerBanner, registerEntityTab, registerPanel, registerToolbar, useHold, type ModelCtx, type Tool } from '../registry';
 
 /** 편집 도구 단추 — 숨김 · 흐리게는 판정(access) 그대로 */
@@ -88,8 +90,8 @@ export function registerBuiltin() {
     ),
   });
 
-  // 603 잠금 띠 자리(#ban-lock — 603w가 SnapBanner를 꽂는다)
-  registerBanner({ id: 'lock', order: 5, render: () => null });
+  // 603 잠금 띠(#ban-lock — 확정본 · 제출 사본 보기 · 검토 중, 603w)
+  registerBanner({ id: 'lock', order: 5, render: (ctx) => (ctx.confirm && snapBanner(ctx.confirm.view) ? <SnapBanner ctl={ctx.confirm} /> : null) });
   registerBanner({
     id: 'view',
     order: 30,
