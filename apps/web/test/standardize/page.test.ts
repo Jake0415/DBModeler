@@ -809,3 +809,99 @@ describe('수정 4(입력 전부 · 경로 전부 — TP2504-01 · 03 · R2-01)'
     expect((pvs[2]!.body as { picks: Array<{ itemId: string }> }).picks.map((p) => p.itemId)).toEqual(['d2']);
   });
 });
+
+describe('수정 5(요청은 최신 행에서 — TP2504-01 · R4-01)', () => {
+  const holder = (match: (method: string, path: string) => boolean) => {
+    const h = { on: false, held: false, release: () => undefined as void };
+    const wrap = (x: FakeStd) => {
+      const inner = x.responder;
+      x.responder = async (url, init) => {
+        if (h.on && match(init.method ?? 'GET', new URL(url, 'http://x').pathname)) {
+          h.held = true;
+          await new Promise<void>((r) => (h.release = r));
+        }
+        return inner(url, init);
+      };
+    };
+    return { h, wrap };
+  };
+  /** 목록을 다시 읽고(다시 분석) 끝날 때까지 */
+  const relist = async (f: FakeStd) => {
+    const n = stdSentOf(f, 'list').length;
+    fireEvent.click($('#reanalyze'));
+    await waitFor(() => expect(stdSentOf(f, 'list').length).toBeGreaterThan(n));
+    await act(async () => new Promise((r) => setTimeout(r, 30)));
+  };
+  const doneRow = (id: string) => row({ itemId: id, st: 'okapply', code: 'T-DONE', actions: ['apply_term'], proposal: { termId: `T-${id}`, name: id, phys: id.toUpperCase(), domainId: null } });
+
+  it('[TP2504-01] 신청 문서 조회를 기다리는 사이 목록이 갱신돼 제안 용어가 A → B가 되면 미리보기는 최신 행의 B로 보냄', async () => {
+    const { h, wrap } = holder((m, p) => m === 'GET' && p === '/api/v1/approvals');
+    const { f } = await open('/standardize?area=a1', 'tmodin', wrap);
+    fireEvent.click($('#sd-clear'));
+    fireEvent.click(box('at1'));
+    fireEvent.click(box('at7'));
+    h.on = true;
+    fireEvent.click($('#sd-apply'));
+    await waitFor(() => expect(h.held).toBe(true));
+    const at1 = f.rows.find((r) => r.itemId === 'at1')!;
+    at1.proposal = { ...at1.proposal!, termId: 'T-NEW' };
+    await relist(f);
+    h.on = false;
+    h.release();
+    await waitFor(() => expect(stdSentOf(f, 'preview')).toHaveLength(1));
+    expect(sentBody(f, 'preview').picks.find((p) => p.itemId === 'at1')).toMatchObject({ action: 'apply_term', termId: 'T-NEW' });
+  });
+
+  it('[TP2504-01] 적용 창을 연 뒤 목록 갱신으로 제안 용어가 A → B가 되면 [적용]은 보내지 않음(연 미리보기와 최신 행이 다름)', async () => {
+    const { f } = await open('/standardize?area=a1');
+    fireEvent.click($('#sd-clear'));
+    fireEvent.click(box('at1'));
+    fireEvent.click($('#sd-apply'));
+    await waitFor(() => expect(document.querySelector('#mo-apply')).not.toBeNull());
+    const at1 = f.rows.find((r) => r.itemId === 'at1')!;
+    at1.proposal = { ...at1.proposal!, termId: 'T-NEW' };
+    await relist(f);
+    fireEvent.click($('#ap-go'));
+    expect(await screen.findByText(/처리 선택이 그사이 바뀐 행 1건이 있어 보내지 않았습니다 — 고객기본\.고객번호/)).toBeTruthy();
+    expect(stdSentOf(f, 'preview')).toHaveLength(1);
+    expect(stdSentOf(f, 'apply')).toHaveLength(0);
+  });
+
+  it('[TP2504-R4-01] 처음 미리보기 — 신청 문서 조회를 기다리는 사이 고른 행이 모두 사라지면 요청을 보내지 않고 빠진 행 이름 · 사유', async () => {
+    const { h, wrap } = holder((m, p) => m === 'GET' && p === '/api/v1/approvals');
+    const { f } = await open('/standardize?area=a1', 'tmodin', wrap);
+    fireEvent.click($('#sd-clear'));
+    fireEvent.click(box('at7'));
+    h.on = true;
+    fireEvent.click($('#sd-apply'));
+    await waitFor(() => expect(h.held).toBe(true));
+    f.rows = f.rows.filter((r) => r.itemId !== 'at7');
+    await relist(f);
+    h.on = false;
+    h.release();
+    expect(await screen.findByText('보낼 행이 없어 미리보기를 보내지 않았습니다 — 빠진 행 1건: 주문기본.주문일자(삭제됨)')).toBeTruthy();
+    expect(stdSentOf(f, 'preview')).toHaveLength(0);
+    expect(document.querySelector('#mo-apply')).toBeNull();
+  });
+
+  it('[TP2504-R4-01][ST-R07] 409 자동 재미리보기 — 적용을 기다리는 사이 남은 행이 모두 사라지면 재미리보기를 보내지 않고 빠진 행 이름 · 사유', async () => {
+    const { h, wrap } = holder((m, p) => m === 'POST' && p.endsWith('/std-align/apply'));
+    const { f } = await open('/standardize?area=a1', 'tmodin', (x) => {
+      x.rows.push(doneRow('d1'));
+      wrap(x);
+    });
+    fireEvent.click($('#done-apply'));
+    await waitFor(() => expect(document.querySelector('#mo-apply')).not.toBeNull());
+    f.stdQueue.apply = [{ status: 409, body: { code: 'ALIGN_BASIS_CHANGED', message: 'x', detail: { changed: ['dict'], basis: BASIS } } }];
+    h.on = true;
+    fireEvent.click($('#ap-go'));
+    await waitFor(() => expect(h.held).toBe(true));
+    f.rows = f.rows.filter((r) => r.itemId !== 'd1');
+    await relist(f);
+    h.on = false;
+    h.release();
+    expect(await screen.findByText('보낼 행이 없어 미리보기를 보내지 않았습니다 — 빠진 행 1건: 고객기본.d1(삭제됨)')).toBeTruthy();
+    expect(stdSentOf(f, 'preview')).toHaveLength(2);
+    await waitFor(() => expect(document.querySelector('#mo-apply')).toBeNull());
+  });
+});

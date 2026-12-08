@@ -2,7 +2,7 @@
 // 첫 미리보기 was와 비교(달라지면 멈추고 재검토) → stdAlignApply(같은 시도 = 같은 키) · 409 ALIGN_BASIS_CHANGED · 적용 0건 재검토.
 import { describe, expect, it } from 'vitest';
 import type { ApprovalCreate } from '@neodb/api-client';
-import { confirmField, confirmRow, fieldConfirmed, isConfirmed, livePicks, markGone, newFlowState, rebase, runApply, seedReview, type FlowDeps } from '../../src/pages/standardize/flow';
+import { confirmField, confirmRow, fieldConfirmed, isConfirmed, livePicks, markGone, newFlowState, rebase, requestPicks, runApply, seedReview, type FlowDeps } from '../../src/pages/standardize/flow';
 import type { StdAlignApplyPick, StdAlignPick, StdAlignPreview } from '../../src/pages/standardize/port';
 import { BASIS, countsOf, ROWS } from './stdServer';
 
@@ -17,7 +17,7 @@ const pv = (changes: StdAlignPreview['changes'], review: StdAlignPreview['review
 const ok = <T,>(data: T, status = 200) => ({ ok: true as const, status, data });
 const fail = (status: number, code: string, detail?: unknown) => ({ ok: false as const, status, error: { code, message: code, ...(detail ? { detail } : {}) } as never });
 
-function deps(o: { previews: Array<StdAlignPreview | ReturnType<typeof fail>>; applies?: Array<ReturnType<typeof fail> | ReturnType<typeof ok>>; requests?: Array<ReturnType<typeof fail> | ReturnType<typeof ok>>; stale?: FlowDeps['stale'] }) {
+function deps(o: { previews: Array<StdAlignPreview | ReturnType<typeof fail>>; applies?: Array<ReturnType<typeof fail> | ReturnType<typeof ok>>; requests?: Array<ReturnType<typeof fail> | ReturnType<typeof ok>>; stale?: FlowDeps['stale']; build?: FlowDeps['build'] }) {
   const log = { preview: [] as StdAlignPick[][], apply: [] as Array<{ picks: StdAlignApplyPick[]; key: string }>, request: [] as Array<{ body: ApprovalCreate; key: string }> };
   const d: FlowDeps = {
     preview: async (picks) => {
@@ -34,6 +34,7 @@ function deps(o: { previews: Array<StdAlignPreview | ReturnType<typeof fail>>; a
       return (o.requests?.shift() ?? ok({ id: 'REQ-9' }, 201)) as never;
     },
     ...(o.stale ? { stale: o.stale } : {}),
+    ...(o.build ? { build: o.build } : {}),
   };
   return { d, log };
 }
@@ -407,5 +408,49 @@ describe('수정 4(경로 전부 — TP2504-01 · 05 · R2-01)', () => {
     const st = newFlowState();
     markGone(st, [{ itemId: 'd1', kind: 'attr' }]);
     expect(livePicks(st, [{ itemId: 'd1', kind: 'attr', action: 'apply_term' }, { itemId: 'd2', kind: 'attr', action: 'apply_term' }]).map((p) => p.itemId)).toEqual(['d2']);
+  });
+});
+
+describe('수정 5(요청을 만드는 함수 하나 — TP2504-01 · R2-01 · R4-01)', () => {
+  it('[TP2504-R4-01] requestPicks — 목록에서 사라진 행을 재검토(gone)에 올리고 빼며, 남은 행이 0건이면 empty + 빠진 행', () => {
+    const st = newFlowState();
+    const all: StdAlignPick[] = [{ itemId: 'd1', kind: 'attr', action: 'apply_term' }];
+    expect(requestPicks(st, all, [{ itemId: 'd1', kind: 'attr' }])).toEqual({ picks: [], empty: true, dropped: [{ itemId: 'd1', kind: 'attr', why: 'gone' }] });
+    expect(st.review.get('d1')?.why).toBe('gone');
+    const two = requestPicks(newFlowState(), [...all, { itemId: 'd2', kind: 'attr', action: 'apply_term' }], []);
+    expect(two).toMatchObject({ empty: false, dropped: [] });
+    expect(two.picks.map((p) => p.itemId)).toEqual(['d1', 'd2']);
+  });
+
+  it('[TP2504-R2-01] 신청 전 미리보기에서 gone으로 확인된 일반 적용 행은 신청 후 재미리보기 · 적용에 다시 보내지 않음', async () => {
+    const picks: StdAlignPick[] = [
+      { itemId: 'E2', kind: 'entity', action: 'request_term', proposal: { name: '배송기본', phys: 'DLV_M' } },
+      { itemId: 'at1', kind: 'attr', action: 'apply_term', termId: 'T-1' },
+    ];
+    const first = pv([ch('E2', 'request_term', { name: '배송기본' }), ch('at1', 'apply_term', { name: '고객번호' })]);
+    const pre = pv([ch('E2', 'request_term', { name: '배송기본' }), ch('at1', 'apply_term', {}, { skip: 'gone' })]);
+    const { d, log } = deps({ previews: [pre, pv([ch('E2', 'wait_term', { name: '배송기본' })])] });
+    const out = await runApply(d, newFlowState(), { ...base, picks, first });
+    expect(log.preview[1]!.map((p) => p.itemId)).toEqual(['E2']);
+    expect(log.apply[0]!.picks.map((p) => p.itemId)).toEqual(['E2']);
+    expect(out).toMatchObject({ kind: 'done', excluded: [{ itemId: 'at1', kind: 'attr', why: 'gone' }] });
+  });
+
+  it('[TP2504-01] 보낼 때마다 최신 입력(build)으로 만들고 — 시작 때 입력과 다르면(제안 용어 A → B) 보내지 않음(stale)', async () => {
+    const picks: StdAlignPick[] = [{ itemId: 'at1', kind: 'attr', action: 'apply_term', termId: 'T-A' }];
+    const first = pv([ch('at1', 'apply_term', { name: '고객번호' })]);
+    let cur: StdAlignPick[] = picks;
+    const { d, log } = deps({ previews: [first], build: () => ({ picks: cur, empty: !cur.length, dropped: [] }) });
+    cur = [{ itemId: 'at1', kind: 'attr', action: 'apply_term', termId: 'T-B' }];
+    expect(await runApply(d, newFlowState(), { ...base, picks, first })).toEqual({ kind: 'stale', ids: ['at1'] });
+    expect(log.preview).toHaveLength(0);
+  });
+
+  it('[TP2504-R4-01] 보낼 행이 0건이면(build empty) 미리보기를 보내지 않음', async () => {
+    const picks: StdAlignPick[] = [{ itemId: 'd1', kind: 'attr', action: 'apply_term' }];
+    const first = pv([ch('d1', 'apply_term', { name: 'd1' })]);
+    const { d, log } = deps({ previews: [first], build: () => ({ picks: [], empty: true, dropped: [{ itemId: 'd1', kind: 'attr', why: 'gone' }] }) });
+    expect(await runApply(d, newFlowState(), { ...base, picks, first })).toEqual({ kind: 'nothing', kept: 1 });
+    expect(log.preview).toHaveLength(0);
   });
 });

@@ -192,6 +192,11 @@ export function excludedAll(ex: ReadonlyArray<{ label: string; why: string }>): 
   return `표준 맞추기 — 빠진 행 ${ex.length}건: ${ex.map(excludedText).join(', ')}`;
 }
 
+/** 남은 행이 0건이라 미리보기를 보내지 않았을 때의 알림 — 빠진 행 이름 · 까닭(TP2504-R4-01) */
+export function emptyText(ex: ReadonlyArray<{ label: string; why: string }>): string {
+  return `보낼 행이 없어 미리보기를 보내지 않았습니다 — 빠진 행 ${ex.length}건: ${ex.map(excludedText).join(', ')}`;
+}
+
 /** 요청 한 행의 사용자 입력 — 처리 방법 · 고른 용어 · 사유 · 신청 문서(TP2504-01) */
 export interface PickInput {
   itemId: string;

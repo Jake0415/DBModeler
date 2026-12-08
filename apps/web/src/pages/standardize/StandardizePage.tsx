@@ -17,11 +17,11 @@ import { flashState, useToast } from '../../shell/Toast';
 import { useDocTitle } from '../useDocTitle';
 import { AreaCrumbs, AreaFail, AreaNav, NEED_VIEW, useAreaSystem } from '../ddl/AreaHead';
 import { josa } from '../system/areaRules';
-import { confirmRow, docIdsOf, livePicks, markGone, newFlowState, rebase, runApply, seedReview, type FlowState } from './flow';
+import { confirmRow, docIdsOf, livePicks, markGone, newFlowState, rebase, requestPicks, runApply, seedReview, type FlowState, type RequestPicks } from './flow';
 import { ME_QUERY_KEY } from '../../session/sessionIdentity';
 import { CATALOG_KEY } from '../system/useCatalog';
 import { applyStd, createTermRequest, findOpenTermDoc, listStdAll, previewStd, searchTerms, type StdAlignList, type StdAlignPick, type StdAlignPreview, type StdAlignRow } from './port';
-import { CHIPS, applyFlash, barSummary, chipCount, defaultChecked, excludedAll, firstAction, isRequest, parseStdSearch, rowMatches, staleInputs, stateFailure, termRequestItems, urlF, type ChipKey, type Sel } from './rules';
+import { CHIPS, applyFlash, barSummary, chipCount, defaultChecked, emptyText, excludedAll, firstAction, isRequest, parseStdSearch, rowMatches, staleInputs, stateFailure, termRequestItems, urlF, type ChipKey, type Sel } from './rules';
 import { StdTable, type Recorded } from './StdTable';
 import { ApplyDialog, ExDialog, NaDialog, type ApplyPickView } from './StdDialogs';
 
@@ -340,10 +340,13 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
     setMany([id], true);
   };
 
-  /** 요청 picks — 부를 때마다 지금 입력(linksNow · exWhyNow · waitDocs)에서 만든다. 렌더 때 값을 붙잡아 쓰지 않는다(TP2504-01) */
+  /**
+   * 요청 picks — 부를 때마다 최신 행 목록(rowsNow)과 지금 입력(linksNow · exWhyNow · waitDocs)에서 만든다. 렌더 때 값 · 열 때 보관한 행을 쓰지 않는다
+   * (TP2504-01 — 보관한 행은 목록에서 사라진 행의 종류 · 이름에만 쓰고, 그 행은 requestOf가 뺀다)
+   */
   const buildPicks = (s: ApplySet): StdAlignPick[] =>
     [...s.sels.entries()].map(([id, sel]) => {
-      const r = s.rows.get(id)!;
+      const r = rowsNow.current.get(id) ?? s.rows.get(id)!;
       const pk: StdAlignPick = { itemId: id, kind: r.kind, action: sel.action };
       const link = linksNow.current.get(id);
       if (sel.action === 'apply_term' && r.proposal?.termId) pk.termId = r.proposal.termId;
@@ -357,7 +360,22 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
 
   /** 지금 고른 행 — 화면 경로는 지금 화면의 고른 행, 승인 띠 경로는 띠가 정한 행 그대로 */
   const curSels = (s: ApplySet): ReadonlyMap<string, Sel> => (s.src === 'band' ? s.sels : picksNow.current);
-  const rowOf = (s: ApplySet, id: string): StdAlignRow | undefined => s.rows.get(id) ?? rowsNow.current.get(id);
+  const rowOf = (s: ApplySet, id: string): StdAlignRow | undefined => rowsNow.current.get(id) ?? s.rows.get(id);
+
+  /**
+   * 보낼 요청을 만드는 유일한 화면 함수(수정 5) — 최신 행 목록 + 지금 입력(buildPicks) → 최신 목록에 없는 행은 재검토(gone)로 올리고 빼기(requestPicks) → 0건이면 empty.
+   * 처음 미리보기 · 기준 바뀜 자동 재미리보기가 직접, 적용 순서(신청 전 미리보기 · 신청 · 신청 후 재미리보기 · 적용)는 flow deps.build로 지난다.
+   */
+  const requestOf = (s: ApplySet, st: FlowState): RequestPicks =>
+    requestPicks(st, buildPicks(s), [...s.sels.keys()].filter((id) => !rowsNow.current.has(id)).map((id) => ({ itemId: id, kind: s.rows.get(id)!.kind })));
+  /** 남은 행이 0건이라 요청을 보내지 않았을 때 — 빠진 행 이름 · 까닭(TP2504-R4-01) */
+  const tellEmpty = (s: ApplySet, req: RequestPicks) => {
+    const ex = req.dropped.map((x) => {
+      const r = rowOf(s, x.itemId);
+      return { label: r ? rowLabel(r) : x.itemId, why: x.why };
+    });
+    toast(emptyText(ex), 'info');
+  };
 
   /**
    * 불변식 ‘요청은 보낼 때의 입력으로’(TP2504-01) — 보내기 직전에 부른다. 대조하는 입력 전부: 고른 행 모임 · 처리 방법 · 고른 용어 · 사유 · 신청 문서(staleInputs),
@@ -425,10 +443,11 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
     const s: ApplySet = { src, sels: new Map(m), rows: new Map([...m.keys()].map((id) => [id, rowsById.get(id)!] as const)), opened: [] };
     if (askRepick(s, stalePicks(s))) return;
     await resolveDocs(s);
-    // 처음 미리보기도 사라진 행 빼기(livePicks)를 지난다 — 신청 문서를 찾는 사이 목록에서 사라진 행은 재검토(gone)로
+    // 처음 미리보기도 요청을 만드는 함수(requestOf)를 지난다 — 신청 문서를 찾는 사이 목록에서 사라진 행은 재검토(gone)로, 0건이면 보내지 않음
     const st = newFlowState();
-    markGone(st, [...s.sels.keys()].filter((id) => !rowsNow.current.has(id)).map((id) => ({ itemId: id, kind: s.rows.get(id)!.kind })));
-    const picks = livePicks(st, buildPicks(s));
+    const req = requestOf(s, st);
+    if (req.empty) return tellEmpty(s, req);
+    const picks = req.picks;
     if (askRepick(s, stalePicks(s, picks))) return;
     const r = await previewStd(api, areaId, ver, picks);
     if (!r.ok) return failed(r.status, r.error, '미리보기', () => void openApply(m, src));
@@ -462,6 +481,7 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
         apply: (b, pk, key) => applyStd(api, areaId, ver, b, pk, key),
         request: (body, key) => createTermRequest(api, body, key),
         stale: (pk) => stalePicks(set, pk),
+        build: () => requestOf(set, st),
       },
       st,
       { picks, first: preview, reqWhy, title: `표준 맞추기 용어 신청 ${nReq}건 (${area!.name})`, basket: `std:${areaId}:v${ver}`, newKey: () => crypto.randomUUID() },
@@ -504,10 +524,17 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
         toast(`적용할 대상이 없습니다 — 고른 ${out.kept}건 모두 그사이 바뀌어 재검토로 남겼습니다. 확인한 것을 체크하거나 [다시 분석]하세요${acc}`, 'info');
         return;
       case 'basis': {
-        // TP2504-R2-01: 자동 재미리보기도 사라진 행 빼기(livePicks)를 지난다 — 적용을 기다리는 사이 사라진 행도 먼저 재검토(gone)로
-        if (syncGone(set)) bump((x) => x + 1);
-        const again = livePicks(st, picks);
-        if (askRepick(set, stalePicks(set, again), true)) return;
+        // TP2504-R2-01 · R4-01: 자동 재미리보기도 요청을 만드는 함수(requestOf)로 — 적용을 기다리는 사이 사라진 행은 빼고, 0건이면 보내지 않고 빠진 행을 보인다
+        const req = requestOf(set, st);
+        bump((x) => x + 1);
+        if (req.empty) {
+          setPreview(null);
+          setApplySet(null);
+          return tellEmpty(set, req);
+        }
+        // 시작 때 입력(picks — 대조용)과 최신 입력이 다르면 보내지 않는다
+        if (askRepick(set, stalePicks(set, livePicks(st, picks)), true)) return;
+        const again = req.picks;
         const r = await previewStd(api, areaId, ver, again);
         if (!r.ok) return failed(r.status, r.error, '미리보기');
         // TP2504-05: 직전 기준 대비 바뀐 필드만 다시 확인받는다(재검토 · 확인 · 신청 대응은 그대로)
