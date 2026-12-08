@@ -38,6 +38,7 @@
               "CONFLICT_GATE_BLOCKED",
               "CONFLICT_FROZEN",
               "VALIDATION_MODEL_CHECK",
+              "ALIGN_BASIS_CHANGED",
               "LOCK_HELD",
               "SERVER_INTERNAL",
               "SERVER_UNAVAILABLE",
