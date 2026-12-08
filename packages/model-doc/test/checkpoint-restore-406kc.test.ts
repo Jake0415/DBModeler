@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import * as Y from 'yjs';
 import {
-  addAttr, addEntity, addMemo, addRelation, addView, allPick, checkStructure, checkpointApply, checkpointDiff, checkpointPick, checkpointStats, createDoc,
+  addAttr, addEntity, addMemo, addRelation, addView, allPick, newIssuesSince, structureBaseline, checkStructure, checkpointApply, checkpointDiff, checkpointPick, checkpointStats, createDoc,
   defaultPick, deleteEntity, entitiesMap, liveItems, memosMap, relationsMap, rowItemKeys, toSnapshot, viewsMap, type CheckpointRow, type DelMark, type YMap,
 } from '../src/index.js';
 import { clone } from './fixtures.js';
@@ -396,5 +396,48 @@ describe('[ARCH-13.1][W-5] 수정 1 — TP2406kc-03 · 04 · 05', () => {
     const rows = checkpointDiff(cp, doc, { changes: new Map([['r-de', { users: ['u-kim'] }]]), me: 'u-me' });
     expect(row(rows, 'R:r-de')).toMatchObject({ other: true, bound: 'E:e-emp' });
     expect(defaultPick(rows)).toEqual([]);
+  });
+});
+
+describe('[ARCH-13.1][W-5] 수정 2 — TP2406kc-05 · R1-01', () => {
+  it('[W-5] TP2406kc-05 defaultPick — 강제 선택 사슬(엔터티 되살림 → 관계 bound → 동료가 지운 FK 속성) 전체를 따라 가장 위 선택을 해제', () => {
+    const doc = createDoc(META);
+    addEntity(doc, { id: 'e-dept', name: '부서', attrs: [{ id: 'a-dept-cd', name: '부서코드', pk: true }, { id: 'a-dept-fk', name: '사원FK' }] });
+    addEntity(doc, { id: 'e-emp', name: '사원', attrs: [{ id: 'a-emp-no', name: '사원번호', pk: true }] });
+    addRelation(doc, { id: 'r', from: 'e-emp', to: 'e-dept', kind: 'nonid', fk: [{ child: 'a-dept-fk', parent: 'a-emp-no' }] });
+    const cp = toSnapshot(doc);
+    // 동료: FK 속성을 지우고 부서 이름을 바꿈 → 관계 행은 처음부터 기본 선택(on)에 없다
+    attr(doc, 'e-dept', 'a-dept-fk').set('del', { at: AT, by: 'u-kim', grp: 'g-kim' } satisfies DelMark);
+    entitiesMap(doc).get('e-dept')!.set('name', '부서2');
+    // 나: 사원 엔터티를 지움(관계도 같은 grp)
+    deleteEntity(doc, 'e-emp', { by: 'u-me', at: AT, grp: 'g-del' });
+    const rows = checkpointDiff(cp, doc, { changes: new Map([['a-dept-fk', { users: ['u-kim'] }], ['e-dept', { users: ['u-kim'] }]]), me: 'u-me' });
+    expect(row(rows, 'R:r')).toMatchObject({ bound: 'E:e-emp', other: false });
+    expect(row(rows, 'A:e-dept:a-dept-fk')).toMatchObject({ op: 'revive', bound: 'R:r', other: true });
+    expect(checkpointPick(rows, ['E:e-emp']).keys.sort()).toEqual(['A:e-dept:a-dept-fk', 'E:e-emp', 'R:r']);   // 사슬 2단계
+    const picked = defaultPick(rows);
+    expect(picked.filter((k) => row(rows, k).other)).toEqual([]);
+    expect(picked).not.toContain('E:e-emp');
+  });
+
+  it('[ARCH-13.1] TP2406kc-R1-01 속성이 있는 참조 사본이 시점 뒤 생겼어도 전체 되돌리기가 쓰기 검증을 통과 · 다른 고침은 여전히 ref-modified', () => {
+    const doc = base();
+    const cp = toSnapshot(doc);
+    addEntity(doc, { id: 'e-ref', name: '참조', ref: { area: 'a-other', id: 'e-orig' }, attrs: [{ id: 'ra1', name: 'k' }, { id: 'ra2', name: 'j' }] });
+    const work = clone(doc);
+    const baseLine = structureBaseline(work);
+    const res = apply(work, cp, allPick(checkpointDiff(cp, work)));
+    expect(res.skip).toEqual([]);
+    expect(newIssuesSince(baseLine, work)).toEqual([]);
+    // 같은 grp가 아닌 지움 · 값 고침은 사본 수정
+    const w2 = clone(doc);
+    const b2 = structureBaseline(w2);
+    attr(w2, 'e-ref', 'ra1').set('del', { at: AT, by: 'u', grp: 'g-other' } satisfies DelMark);
+    entitiesMap(w2).get('e-ref')!.set('del', { at: AT, by: 'u', grp: 'g-ent' } satisfies DelMark);
+    expect(newIssuesSince(b2, w2).map((i) => i.code)).toEqual(['ref-modified']);
+    const w3 = clone(doc);
+    const b3 = structureBaseline(w3);
+    attr(w3, 'e-ref', 'ra1').set('name', 'X');
+    expect(newIssuesSince(b3, w3).map((i) => i.code)).toEqual(['ref-modified']);
   });
 });

@@ -8,8 +8,10 @@ import { randomUUID } from 'node:crypto';
 import * as Y from 'yjs';
 import {
   BATCH_HTTP, checkpointStats, docName, itemKeysOfTransaction, newIssuesSince, parseBatchRequest, structureBaseline,
-  type BatchErrorCode, type BatchFailure, type BatchKind, type BatchReply,
+  type BatchErrorCode, type BatchFailure, type BatchKind, type BatchReply, type BatchRequest,
 } from '@neodb/model-doc';
+import { sql } from 'drizzle-orm';
+import type { Db } from '@neodb/db';
 import type { CollabConfig } from '../config.js';
 import { hasPending, incomplete } from '../complete.js';
 import type { Ctx, DocCtl } from '../doc-ctl.js';
@@ -59,6 +61,25 @@ async function gateOpened(deps: BatchDeps, name: string, deadline: number): Prom
       if (onAbort) deps.signal?.removeEventListener('abort', onAbort);
     }
   }
+}
+
+/**
+ * 계획 전 재응답 조회(TP2406kc-06) — 묶음의 남은 기한 · 종료 신호를 따른다(수정 2 R1-02 · tx.ts와 같은 방식: 문장 기한 = 남은 시간).
+ * 이미 넘었거나 취소면 BatchError('unavailable')(503). 조회가 기한에 걸려 취소되면 DB 오류가 나고 runBatch가 503으로 답한다.
+ */
+export async function replayWithin(db: Db, h: BatchKindHandler, req: BatchRequest, deadline: number, now: () => number, signal?: AbortSignal): Promise<BatchReply | null> {
+  const left = (): number => {
+    if (signal?.aborted) throw new BatchError('unavailable', {}, 'collab 종료 중 — 묶음 취소');
+    const ms = deadline - now();
+    if (ms <= 0) throw new BatchError('unavailable', {}, '묶음 기한을 넘김');
+    return Math.max(1, Math.floor(Math.min(ms, 2_147_483_647)));
+  };
+  left();
+  return db.transaction(async (tx) => {
+    const ms = left();
+    await tx.execute(sql.raw(`set local statement_timeout = ${ms}; set local lock_timeout = ${ms}`));
+    return h.replay(tx, req);
+  });
 }
 
 const fail = (code: BatchErrorCode, extra: Omit<BatchFailure, 'code'> = {}): RpcReply => ({ status: BATCH_HTTP[code], body: { code, ...extra } });
@@ -130,7 +151,7 @@ async function apply(
   areaId: string, ver: number, deadline: number, now: () => number, tag: string, prepared?: unknown,
 ): Promise<RpcReply> {
   // TP2406kc-06: 쓰기 차례를 얻은 뒤 계획을 만들기 전에 같은 요청 키의 첫 결과를 다시 본다 — 겹친 요청이 첫 요청이 바꾼 문서로 계획을 다시 만들지 않게
-  const early = await deps.store.db.transaction(async (tx) => h.replay(tx, req));
+  const early = await replayWithin(deps.store.db, h, req, deadline, now, deps.signal);
   if (early) { dropIfBehind(deps, ctl.name, early, tag); return ok(early); }
   const changeBatchId = randomUUID();
   const ctx = { areaId, ver, changeBatchId, at: new Date(now()).toISOString() };

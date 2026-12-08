@@ -16,6 +16,7 @@ import { importExcelKind } from '../src/batch/kinds/import-excel.js';
 import { restoreKind } from '../src/batch/kinds/restore.js';
 import { BatchError, type BatchCtx } from '../src/batch/types.js';
 import { loadConfig } from '../src/config.js';
+import { replayWithin } from '../src/batch/run.js';
 import { DocCtl } from '../src/doc-ctl.js';
 import type { Store } from '../src/store.js';
 
@@ -178,5 +179,25 @@ describe('[ARCH-13.1] 수정 1 — TP2406kc-02 · 09', () => {
       { id: 'a-gone', kind: 'attr', why: 'gone' }, { id: 'a-w', kind: 'attr', why: 'gone' }, { id: 'm-gone', kind: 'memo', why: 'gone' },
       { id: 'r-gone', kind: 'relation', why: 'gone' }, { id: 'v-gone', kind: 'view', why: 'gone' }, { id: 'v-x', kind: 'view', why: 'gone' },
     ]);
+  });
+});
+
+describe('[ARCH-13.1] 수정 2 — TP2406kc-R1-02', () => {
+  it('[ARCH-13.1] 계획 전 재응답 조회도 묶음 기한 · 종료 신호를 따른다 — 넘으면 unavailable(503), 남은 기한을 문장 기한으로', async () => {
+    const calls: string[] = [];
+    const tx = { execute: async (q: unknown) => { calls.push(JSON.stringify(q)); return { rows: [] }; } };
+    const db = { transaction: async <T,>(cb: (t: typeof tx) => Promise<T>) => cb(tx) } as never;
+    let replays = 0;
+    const h = { ...checkpointRestoreKind, replay: async () => { replays++; return null; } };
+    const r = req({});
+    await expect(replayWithin(db, h, r, 1000, () => 2000)).rejects.toMatchObject({ code: 'unavailable' });
+    const ac = new AbortController();
+    ac.abort();
+    await expect(replayWithin(db, h, r, 5000, () => 1000, ac.signal)).rejects.toMatchObject({ code: 'unavailable' });
+    expect(replays).toBe(0);
+    expect(await replayWithin(db, h, r, 1500, () => 1000)).toBeNull();
+    expect(replays).toBe(1);
+    expect(calls[0]).toContain('statement_timeout = 500');
+    expect(calls[0]).toContain('lock_timeout = 500');
   });
 });

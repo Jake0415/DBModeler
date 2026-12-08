@@ -389,11 +389,18 @@ export function defaultPick(rows: readonly CheckpointRow[]): string[] {
     const pulled = fx.keys.filter((k) => !on.has(k) && !base(by.get(k)));
     if (pulled.length === 0) return fx.keys;
     const before = on.size;
-    for (const k of pulled) {
-      const r = by.get(k)!;
-      if (r.bound) on.delete(r.bound);
-      if (r.kind === 'relation' && r.op === 'del') for (const e of r.of) on.delete(e);
-    }
+    // 강제 선택이 이어진 사슬을 위로 따라가 처음 고른 행(on)을 찾아 해제한다 — 중간 행이 처음부터 on에 없던 경우도(수정 2 TP2406kc-05)
+    const seen = new Set<string>();
+    const up = (k: string): void => {
+      if (seen.has(k)) return;
+      seen.add(k);
+      if (on.has(k)) { on.delete(k); return; }
+      const r = by.get(k);
+      if (!r) return;
+      if (r.bound) up(r.bound);
+      if (r.kind === 'relation' && r.op === 'del') for (const e of r.of) { const x = by.get(e); if (x && x.kind === 'entity' && x.op === 'del') up(e); }
+    };
+    for (const k of pulled) up(k);
     if (on.size === before) return fx.keys; // 끌어온 상위 선택을 찾지 못함 — 종속 규칙 결과 그대로(서버와 어긋나지 않게)
   }
 }

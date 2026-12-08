@@ -271,6 +271,19 @@ describe('통합: 작업본 시점으로 되돌리기(T-P2-406kc)', () => {
     expect([isLiveEnt(a.doc, y1), isLiveEnt(a.doc, y2)]).toEqual([true, true]);
   });
 
+  it('[ARCH-13.1] TP2406kc-R1-01 속성이 있는 참조 사본이 시점 뒤 생겼어도 전체 되돌리기 200(쓰기 검증 ref-modified 없음)', async () => {
+    const areaId = await existingArea('되돌리기-참조사본');
+    const a = await open('mod', areaId);
+    const rid = `ref-${areaId}`;
+    a.doc.transact(() => {
+      addEntity(a.doc, { id: rid, name: '참조 사본', phys: 'REF_M', ref: { area: 'a-other', id: 'e-orig' }, attrs: [{ name: 'k', phys: 'K' }, { name: 'j', phys: 'J' }] });
+    });
+    await waitFor(() => a.lastAckSeq === 1, 10_000, '저장');
+    const r = await post(areaId, await restoreReq(areaId, { source: cpSource(0, 'manual'), mode: 'all', keys: [], label: 'l' }, { baseSeq: 1 }));
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    await waitFor(() => !isLiveEnt(a.doc, rid), 10_000, '참조 사본 지움 반영');
+  });
+
   it('[ARCH-13.1] review 423 locked · 고정 중 423 · 확정 버전 409 confirmed — 공통 재검사를 그대로 탄다', async () => {
     const payload = { source: cpSource(0, 'manual'), mode: 'all' as const, keys: [], label: 'l' };
     await w.sql(`insert into model.ydoc_checkpoints (area_id, ver, seq, kind, state, schema_ver) values ($1, 1, 0, 'manual', $2, $3) on conflict do nothing`, [w.areas.review, Buffer.from(Y.encodeStateAsUpdate(createDoc({ systemCode: 'HR', area: w.areas.review, ver: 1 }))), SCHEMA_VER]);

@@ -210,10 +210,18 @@ function stable(v: unknown): string {
   if (v && typeof v === 'object') return `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${stable((v as Record<string, unknown>)[k])}`).join(',')}}`;
   return JSON.stringify(v) ?? 'null';
 }
-/** 엔터티 내용 지문 — 제자리 지움 표시(del)는 뺀다(참조 사본을 지우는 것은 고침이 아니다) */
+/**
+ * 엔터티 내용 지문 — 제자리 지움 표시(del)는 뺀다(참조 사본을 지우는 것은 고침이 아니다).
+ * 엔터티와 같은 grp로 함께 지운 속성의 del도 뺀다(T-P2-406kc 수정 2 R1-01 — 시점 되돌리기가 엔터티 지움 때 소속 속성에 같은 grp를 붙임). 다른 grp의 속성 지움은 사본 수정이다.
+ */
 function entityPrint(e: Y.Map<unknown>): string {
   const j = e.toJSON() as Record<string, unknown>;
+  const grp = (j.del as { grp?: unknown } | null | undefined)?.grp;
   delete j.del;
+  const attrs = j.attrs as Record<string, Record<string, unknown>> | undefined;
+  if (typeof grp === 'string' && attrs && typeof attrs === 'object') {
+    for (const a of Object.values(attrs)) if (a && typeof a === 'object' && (a.del as { grp?: unknown } | null | undefined)?.grp === grp) delete a.del;
+  }
   return stable(j);
 }
 const refOf = (e: Y.Map<unknown>) => e.get('ref') ?? null;

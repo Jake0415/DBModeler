@@ -29,7 +29,7 @@ function fakeStore(o: { committed?: boolean | 'throw' } = {}) {
     async lastDailyFirst() { return null; },
     async readTarget() { return { systemCode: 'HR', state: 'edit' as const }; },
     async batchCommitted() { if (o.committed === 'throw') throw new Error('DB 끊김'); return o.committed ?? false; },
-    db: { transaction: async <T,>(fn: (tx: unknown) => Promise<T>) => fn({}) },
+    db: { transaction: async <T,>(fn: (tx: unknown) => Promise<T>) => fn({ execute: async () => ({ rows: [] }) }) },
   };
   return { store: store as unknown as Store, rows };
 }
