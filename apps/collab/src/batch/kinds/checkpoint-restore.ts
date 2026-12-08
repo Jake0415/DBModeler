@@ -10,6 +10,7 @@ import {
   type BatchRequest, type BatchReviewItem, type CheckpointRestorePayload, type CheckpointRow, type LiveItems, type Snapshot,
 } from '@neodb/model-doc';
 import type { Db, DbTx } from '@neodb/db';
+import { docFromBase } from '../../doc-ctl.js';
 import { BatchError, type BatchKindHandler, type ReviewKind } from '../types.js';
 import { replyOf, rowsOf } from './shared.js';
 
@@ -30,18 +31,36 @@ export function checkpointSnapshot(state: Uint8Array, schemaVer: number): Snapsh
   }
 }
 
-/** 확정본 근거 — 이 버전의 base_ver · 그 버전(확정)의 snapshot_id · 본문 */
-async function confirmedRow(q: Db | DbTx, areaId: string, ver: number): Promise<{ base_ver: number; snapshot_id: string; body: Record<string, unknown> } | undefined> {
-  const [r] = rowsOf<{ base_ver: number; snapshot_id: string; body: Record<string, unknown> }>(await q.execute(sql`select v.base_ver, b.snapshot_id, s.body
+/**
+ * 확정본 근거 확인(TP2406kc-08) — 이 버전 행의 base_ver를 먼저 본다: 버전 행 없음 = not_found, base_ver · 그 버전(확정)의 snapshot_id가 보낸 근거와 다름(null 포함) = stale.
+ * 근거가 같을 때만 본문을 돌려준다(본문이 없으면 not_found).
+ */
+async function confirmedBody(q: Db | DbTx, areaId: string, ver: number, src: { baseVer: number; snapshotId: string }): Promise<Record<string, unknown>> {
+  const [r] = rowsOf<{ base_ver: number | null; state: string | null; snapshot_id: string | null; body: Record<string, unknown> | null }>(await q.execute(sql`select v.base_ver, b.state, b.snapshot_id, s.body
       from model.model_versions v
-      join model.model_versions b on b.area_id = v.area_id and b.ver = v.base_ver and b.state = 'confirmed'
-      join model.snapshots s on s.id = b.snapshot_id
+      left join model.model_versions b on b.area_id = v.area_id and b.ver = v.base_ver
+      left join model.snapshots s on s.id = b.snapshot_id
      where v.area_id = ${areaId} and v.ver = ${ver}`));
-  return r;
+  if (!r) throw new BatchError('not_found', {}, '버전이 없습니다');
+  if (r.base_ver === null || Number(r.base_ver) !== src.baseVer || r.state !== 'confirmed' || r.snapshot_id !== src.snapshotId) throw new BatchError('stale', {}, '마지막 확정본이 바뀌었습니다 — 다시 비교');
+  if (!r.body) throw new BatchError('not_found', {}, '마지막 확정본이 없습니다');
+  return r.body;
 }
 
-const sameSource = (r: { base_ver: number; snapshot_id: string } | undefined, src: { baseVer: number; snapshotId: string }): boolean =>
-  !!r && Number(r.base_ver) === src.baseVer && r.snapshot_id === src.snapshotId;
+/** 확정본 본문 → 스냅샷(TP2406kc-01) — 새 작업 버전 시작과 같은 변환(docFromBase: schemaVer 없는 submissionOf 본문 지원). 모양이 틀리면 rejected */
+export function confirmedSnapshot(body: Record<string, unknown>, meta: { systemCode: string; area: string; ver: number }): Snapshot {
+  let d: Y.Doc;
+  try {
+    d = docFromBase(body, meta);
+  } catch (e) {
+    throw new BatchError('rejected', {}, `읽을 수 없는 확정본입니다 — ${(e as Error).message}`);
+  }
+  try {
+    return toSnapshot(d);
+  } finally {
+    d.destroy();
+  }
+}
 
 /** 항목 키(안정 id) → 재검토 종류 */
 function kindOfItem(doc: Y.Doc, id: string): ReviewKind {
@@ -55,6 +74,20 @@ function kindOfItem(doc: Y.Doc, id: string): ReviewKind {
 const ROW_KIND: Record<CheckpointRow['kind'], ReviewKind> = { entity: 'entity', attr: 'attr', relation: 'relation', memo: 'memo', view: 'view', layout: 'view' };
 const byId = (x: BatchReviewItem, y: BatchReviewItem): number => (x.id < y.id ? -1 : x.id > y.id ? 1 : 0);
 
+/** 행 키 → 재검토 항목의 안정 id · 종류(TP2406kc-09 — 행 자체의 id. 배치 행은 보기 id) */
+function reviewOfKey(key: string): { id: string; kind: ReviewKind } {
+  const k = key.startsWith('W:') ? key.slice(2) : key;
+  const [t, a = '', b = ''] = k.split(':');
+  switch (t) {
+    case 'A': return { id: b || a, kind: 'attr' };
+    case 'R': return { id: a, kind: 'relation' };
+    case 'M': return { id: a, kind: 'memo' };
+    case 'V': case 'P': return { id: a, kind: 'view' };
+    default: return { id: a || k, kind: 'entity' };
+  }
+}
+const reviewOf = (r: CheckpointRow): { id: string; kind: ReviewKind } => (r.kind === 'layout' ? reviewOfKey(r.key) : { id: r.id, kind: ROW_KIND[r.kind] });
+
 /** 보낸 keys ↔ 서버가 다시 맞춘 keys의 차이 → 재검토 항목(안정 id). 행이 사라진 키 = gone, 그 밖 = changed */
 export function pickReview(rows: readonly CheckpointRow[], sent: readonly string[], fixed: readonly string[]): BatchReviewItem[] {
   const a = new Set(sent), b = new Set(fixed), by = new Map(rows.map((r) => [r.key, r]));
@@ -62,9 +95,8 @@ export function pickReview(rows: readonly CheckpointRow[], sent: readonly string
   for (const k of new Set([...a, ...b])) {
     if (a.has(k) && b.has(k)) continue;
     const r = by.get(k);
-    if (!r) { const id = k.split(':').at(-1) || k; out.set(id, { id, kind: 'entity', why: 'gone' }); continue; }
-    const id = rowItemKeys(r)[0] ?? r.id;
-    if (!out.has(id)) out.set(id, { id, kind: ROW_KIND[r.kind], why: 'changed' });
+    const it = r ? reviewOf(r) : reviewOfKey(k);
+    if (!out.has(it.id)) out.set(it.id, { ...it, why: r ? 'changed' : 'gone' });
   }
   return [...out.values()].sort(byId);
 }
@@ -94,12 +126,8 @@ export const checkpointRestoreKind: BatchKindHandler = {
       if (!r) throw new BatchError('not_found', {}, '되돌릴 시점이 없습니다');
       return { cp: checkpointSnapshot(new Uint8Array(r.state), Number(r.schema_ver)) };
     }
-    const r = await confirmedRow(q, ctx.areaId, ctx.ver);
-    if (!r) throw new BatchError('not_found', {}, '마지막 확정본이 없습니다');
-    if (!sameSource(r, src)) throw new BatchError('stale', {}, '마지막 확정본이 바뀌었습니다 — 다시 비교');
-    const body = r.body as unknown as Snapshot;
-    if (!isSupportedSchemaVer(body.schemaVer)) throw new BatchError('rejected', {}, `읽을 수 없는 확정본 판입니다(schemaVer ${String(body.schemaVer)})`);
-    return { cp: body };
+    const body = await confirmedBody(q, ctx.areaId, ctx.ver, src);
+    return { cp: confirmedSnapshot(body, { systemCode: '', area: ctx.areaId, ver: src.baseVer }) };
   },
 
   build(doc, req, ctx, prepared) {
@@ -112,7 +140,9 @@ export const checkpointRestoreKind: BatchKindHandler = {
       if (keys.length === 0) throw new BatchError('rejected', {}, '그 시점과 지금이 같습니다 — 되돌릴 변경이 없습니다');
     } else {
       // 서버가 같은 종속 규칙으로 다시 맞춘다 — 다르면 다시 비교해 보여 주고 멈춘다(BH-521)
-      const fx = checkpointPick(rows, p.keys).keys;
+      // TP2406kc-02: 보낸 관계 삭제 행은 사용자가 직접 고른 것(화면 lone 규칙과 같음 — 엔터티는 남기고 관계만 지우기 허용)
+      const relDel = new Set(rows.filter((r) => r.kind === 'relation' && r.op === 'del').map((r) => r.key));
+      const fx = checkpointPick(rows, p.keys, { lone: p.keys.filter((k) => relDel.has(k)) }).keys;
       const review = pickReview(rows, p.keys, fx);
       if (review.length > 0) return { createdIds: [], linkedRelIds: [], review, watch: new Map(), fileHash: null, checkpointLabel: p.label };
       keys = fx;
@@ -125,7 +155,7 @@ export const checkpointRestoreKind: BatchKindHandler = {
     const bad = [...res.guard, ...(p.mode === 'pick' ? res.skip.filter((k) => !res.guard.includes(k)) : [])];
     if (bad.length > 0) {
       const by = new Map(rows.map((r) => [r.key, r]));
-      const review = [...new Map(bad.map((k) => { const r = by.get(k)!; const id = rowItemKeys(r)[0] ?? r.id; return [id, { id, kind: ROW_KIND[r.kind], why: 'changed' as const }]; })).values()].sort(byId);
+      const review = [...new Map(bad.map((k) => { const it = reviewOf(by.get(k)!); return [it.id, { ...it, why: 'changed' as const }]; })).values()].sort(byId);
       return { createdIds: [], linkedRelIds: [], review, watch: new Map(), fileHash: null, checkpointLabel: p.label };
     }
     return {
@@ -144,9 +174,7 @@ export const checkpointRestoreKind: BatchKindHandler = {
       if (!r) throw new BatchError('not_found', {}, '되돌릴 시점이 없습니다');
       return;
     }
-    const r = await confirmedRow(tx, ctx.areaId, ctx.ver);
-    if (!r) throw new BatchError('not_found', {}, '마지막 확정본이 없습니다');
-    if (!sameSource(r, src)) throw new BatchError('stale', {}, '마지막 확정본이 바뀌었습니다 — 다시 비교');
+    await confirmedBody(tx, ctx.areaId, ctx.ver, src);
   },
 
   async businessTx() { /* 업무 상태 없음 — 되돌리기 자체가 앞으로 가는 변경이다(그 자체를 새 before_restore 시점에서 다시 되돌릴 수 있다) */ },

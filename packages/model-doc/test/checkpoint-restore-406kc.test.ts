@@ -351,3 +351,50 @@ function createSnapDoc(cp: ReturnType<typeof toSnapshot>): Y.Doc {
   for (const m of cp.memos) addMemo(d, m);
   return d;
 }
+
+describe('[ARCH-13.1][W-5] 수정 1 — TP2406kc-03 · 04 · 05', () => {
+  it('[ARCH-13.1] TP2406kc-03 엔터티를 지운 항목으로 보내면 살아 있던 소속 속성도 같은 grp로 지움 · 먼저 지운 속성의 grp는 그대로', () => {
+    const doc = base();
+    const cp = toSnapshot(doc);
+    addEntity(doc, { id: 'e-new', name: '신규', attrs: [{ id: 'n1', name: 'a' }, { id: 'n2', name: 'b' }] });
+    attr(doc, 'e-new', 'n2').set('del', { at: AT, by: 'u-x', grp: 'g-old' } satisfies DelMark);
+    apply(doc, cp, ['E:e-new']);
+    expect(attr(doc, 'e-new', 'n1').get('del')).toEqual({ at: AT, by: 'u-me', grp: 'g-restore' });
+    expect(attr(doc, 'e-new', 'n2').get('del')).toEqual({ at: AT, by: 'u-x', grp: 'g-old' });
+  });
+
+  /** 시점: 자식 속성 c가 relA의 FK · 지금: c가 relZ의 FK(relA에서는 빠짐) */
+  function fkMove(relA: string, relZ: string, zInCp: boolean): { doc: Y.Doc; cp: ReturnType<typeof toSnapshot> } {
+    const doc = createDoc(META);
+    addEntity(doc, { id: 'p', name: '부모', attrs: [{ id: 'pk', name: 'k', pk: true }] });
+    addEntity(doc, { id: 'c', name: '자식', attrs: [{ id: 'ca', name: 'k' }] });
+    addRelation(doc, { id: relA, from: 'p', to: 'c', kind: 'nonid', fk: [{ child: 'ca', parent: 'pk' }] });
+    if (zInCp) addRelation(doc, { id: relZ, from: 'p', to: 'c', kind: 'nonid' });
+    const cp = toSnapshot(doc);
+    (relationsMap(doc).get(relA)!.get('fk') as Y.Map<string>).delete('ca');
+    if (!zInCp) addRelation(doc, { id: relZ, from: 'p', to: 'c', kind: 'nonid', fk: [{ child: 'ca', parent: 'pk' }] });
+    else (relationsMap(doc).get(relZ)!.get('fk') as Y.Map<string>).set('ca', 'pk');
+    return { doc, cp };
+  }
+  it.each([
+    ['r-a ← r-z(뒤에 생김)', 'r-a', 'r-z', false],
+    ['r-z ← r-a(뒤에 생김)', 'r-z', 'r-a', false],
+    ['r-a ← r-z(시점에도 있음)', 'r-a', 'r-z', true],
+    ['r-z ← r-a(시점에도 있음)', 'r-z', 'r-a', true],
+  ])('[ARCH-13.1] TP2406kc-04 FK 짝은 고른 관계들의 최종 상태로 — 관계 id 순서와 상관없이 전체 되돌리기 뒤 시점과 같음 (%s)', (_n, a, z, zIn) => {
+    const { doc, cp } = fkMove(a, z, zIn);
+    const res = apply(doc, cp, allPick(checkpointDiff(cp, doc)));
+    expect(res.skip).toEqual([]);
+    expect(checkpointDiff(cp, doc)).toEqual([]);
+    expect(checkStructure(doc)).toEqual([]);
+  });
+
+  it('[W-5] TP2406kc-05 defaultPick — 동료가 고친 행을 bound로 끌어오는 상위 선택(엔터티 되살림)도 기본 해제', () => {
+    const doc = base();
+    const cp = toSnapshot(doc);
+    deleteEntity(doc, 'e-emp', { by: 'u-x', at: AT, grp: 'g-del' });
+    const rows = checkpointDiff(cp, doc, { changes: new Map([['r-de', { users: ['u-kim'] }]]), me: 'u-me' });
+    expect(row(rows, 'R:r-de')).toMatchObject({ other: true, bound: 'E:e-emp' });
+    expect(defaultPick(rows)).toEqual([]);
+  });
+});

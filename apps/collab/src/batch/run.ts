@@ -129,6 +129,9 @@ async function apply(
   deps: BatchDeps, ctl: DocCtl, h: BatchKindHandler, req: NonNullable<ReturnType<typeof parseBatchRequest>>,
   areaId: string, ver: number, deadline: number, now: () => number, tag: string, prepared?: unknown,
 ): Promise<RpcReply> {
+  // TP2406kc-06: 쓰기 차례를 얻은 뒤 계획을 만들기 전에 같은 요청 키의 첫 결과를 다시 본다 — 겹친 요청이 첫 요청이 바꾼 문서로 계획을 다시 만들지 않게
+  const early = await deps.store.db.transaction(async (tx) => h.replay(tx, req));
+  if (early) { dropIfBehind(deps, ctl.name, early, tag); return ok(early); }
   const changeBatchId = randomUUID();
   const ctx = { areaId, ver, changeBatchId, at: new Date(now()).toISOString() };
   // ④ 작업용 사본에서 갱신 만들기 — 실제 문서는 커밋 뒤에만 바뀐다

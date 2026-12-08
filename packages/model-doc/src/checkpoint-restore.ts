@@ -382,8 +382,20 @@ export function checkpointPick(rows: readonly CheckpointRow[], keys: readonly st
 export function defaultPick(rows: readonly CheckpointRow[]): string[] {
   const by = new Map(rows.map((r) => [r.key, r]));
   const base = (r: CheckpointRow | undefined): boolean => !!r && !r.other && !r.keep && !r.dead;
-  const on = rows.filter((r) => base(r) && [...r.of, ...r.need].every((k) => base(by.get(k)))).map((r) => r.key);
-  return checkpointPick(rows, on).keys;
+  const on = new Set(rows.filter((r) => base(r) && [...r.of, ...r.need].every((k) => base(by.get(k)))).map((r) => r.key));
+  // TP2406kc-05: 종속 규칙이 기본 해제 행을 강제로 끌어오면(bound · 함께 지운 관계) 그 행을 끌어온 상위 선택도 기본 해제 — 더 바뀌지 않을 때까지(선택은 줄기만 하므로 끝난다)
+  for (;;) {
+    const fx = checkpointPick(rows, [...on]);
+    const pulled = fx.keys.filter((k) => !on.has(k) && !base(by.get(k)));
+    if (pulled.length === 0) return fx.keys;
+    const before = on.size;
+    for (const k of pulled) {
+      const r = by.get(k)!;
+      if (r.bound) on.delete(r.bound);
+      if (r.kind === 'relation' && r.op === 'del') for (const e of r.of) on.delete(e);
+    }
+    if (on.size === before) return fx.keys; // 끌어온 상위 선택을 찾지 못함 — 종속 규칙 결과 그대로(서버와 어긋나지 않게)
+  }
 }
 
 /** 전체 되돌리기의 키 — 모든 행을 종속 규칙으로 맞춘 것(dead 행만 빠진다) */
@@ -436,15 +448,29 @@ export function checkpointApply(doc: Y.Doc, cp: Snapshot | LiveItems, keys: read
     return hit;
   };
   /** 관계의 FK 연결(fk 짝)을 그 시점대로 — 양 끝에 살아 있는 속성만 · 다른 관계의 FK 컬럼은 빼앗지 않는다. 자식 속성의 다른 값은 건드리지 않는다 */
-  const fkSync = (rid: string): void => {
-    const rc = C.rel.get(rid), r = rels.get(rid);
-    if (!rc || !isLive(r)) return;
+  // TP2406kc-04: FK 짝은 고른 관계를 모두 처리한 뒤 최종 상태로 한 번에 맞춘다(관계 처리 순서와 상관없음) — ① 고른 관계마다 그 시점에 없던 짝을 떼고 ② 그 시점 짝을 단다
+  const syncRels = new Set<string>();
+  const fkSync = (rid: string): void => { syncRels.add(rid); };
+  const fkOf = (rid: string): Y.Map<string> | null => {
+    const r = rels.get(rid);
+    if (!C.rel.has(rid) || !isLive(r)) return null;
     let fk = r.get('fk');
     if (!(fk instanceof Y.Map)) { fk = new Y.Map<string>(); r.set('fk', fk); }
-    const m = fk as Y.Map<string>;
-    const want = new Map(rc.fk.filter((p) => liveAttr(rc.to, p.child) && liveAttr(rc.from, p.parent) && !inOtherFk(p.child, rid)).map((p) => [p.child, p.parent]));
-    for (const child of [...m.keys()]) if (!want.has(child)) m.delete(child);
-    for (const [child, parent] of want) if (m.get(child) !== parent) m.set(child, parent);
+    return fk as Y.Map<string>;
+  };
+  const fkSyncAll = (): void => {
+    const ids = [...syncRels].sort();
+    for (const rid of ids) {
+      const m = fkOf(rid);
+      if (!m) continue;
+      const cpPairs = new Map(C.rel.get(rid)!.fk.map((p) => [p.child, p.parent]));
+      for (const child of [...m.keys()]) if (cpPairs.get(child) !== m.get(child)) m.delete(child);
+    }
+    for (const rid of ids) {
+      const m = fkOf(rid), rc = C.rel.get(rid);
+      if (!m || !rc) continue;
+      for (const p of rc.fk) if (liveAttr(rc.to, p.child) && liveAttr(rc.from, p.parent) && !inOtherFk(p.child, rid) && m.get(p.child) !== p.parent) m.set(p.child, p.parent);
+    }
   };
   /** 지금 살아 있는 관계 가운데 이 속성을 FK 짝(자식 · 부모)으로 가진 것 */
   const holdingRels = (e: string, a: string): string[] => {
@@ -491,6 +517,9 @@ export function checkpointApply(doc: Y.Doc, cp: Snapshot | LiveItems, keys: read
         } else if (!ce && isLive(cur)) {
           const em = cur as YMap;
           em.set('del', mark);
+          // TP2406kc-03: 살아 있던 소속 속성도 같은 grp로(먼저 지운 속성의 grp는 그대로) — 이 엔터티를 다시 되살리면 함께 돌아온다
+          const am = em.get('attrs');
+          if (am instanceof Y.Map) (am as Y.Map<YMap>).forEach((a) => { if (isLive(a)) a.set('del', mark); });
           rels.forEach((r) => { if (isLive(r) && (r.get('from') === p.a || r.get('to') === p.a)) r.set('del', mark); });
           ok();
         } else no();
@@ -530,7 +559,8 @@ export function checkpointApply(doc: Y.Doc, cp: Snapshot | LiveItems, keys: read
           if (isLive(ents.get(from)) && isLive(ents.get(to))) { cur.delete('del'); ok(); } else no();
         } else if (cr && cur === undefined) {
           if (!endsLive(cr)) { no(); continue; }
-          addRelation(doc, { ...cr, fk: cr.fk.filter((x) => liveAttr(cr.to, x.child) && liveAttr(cr.from, x.parent) && !inOtherFk(x.child, p.a)) });
+          addRelation(doc, { ...cr, fk: [] });
+          fkSync(p.a);
           ok();
         } else if (!cr && isLive(cur)) { cur.set('del', mark); ok(); }
         else if (!cr && cur instanceof Y.Map && wentWith(cur)) ok();
@@ -569,6 +599,7 @@ export function checkpointApply(doc: Y.Doc, cp: Snapshot | LiveItems, keys: read
       }
       no();
     }
+    fkSyncAll();
   }, origin);
   return { done, skip, guard };
 }

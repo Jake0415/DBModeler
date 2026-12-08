@@ -9,10 +9,10 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import * as Y from 'yjs';
 import { COLLAB_RPC_PREFIX, defaultCheckPolicy } from '@neodb/domain';
 import {
-  SCHEMA_VER, addEntity, batchPath, batchRequestKey, checkpointDiff, checkpointStats, createDoc, defaultPick, docName, entitiesMap, liveItems, toSnapshot,
+  SCHEMA_VER, addEntity, addRelation, batchPath, batchRequestKey, checkpointDiff, checkpointStats, createDoc, defaultPick, deleteEntity, docName, entitiesMap, relationsMap, liveItems, toSnapshot,
   type BatchRequest, type CheckpointRestorePayload, type Snapshot,
 } from '@neodb/model-doc';
-import { checkpointRestoreRequestKey } from '@neodb/rules';
+import { checkpointRestoreRequestKey, submissionOf } from '@neodb/rules';
 import { startCollab, type CollabServer } from '../../src/server.js';
 import { TestClient, waitFor } from './client.js';
 import { startWorld, type World } from './setup.js';
@@ -182,6 +182,23 @@ describe('통합: 작업본 시점으로 되돌리기(T-P2-406kc)', () => {
     expect([await lastSeq(areaId), await count('model.change_batches', 'area_id = $1', [areaId]), await count('model.ydoc_checkpoints', 'area_id = $1', [areaId]), await count('audit.events', `after->>'changeBatchId' = $1`, [r1.body!.changeBatchId])]).toEqual(n);
   });
 
+  it('[ARCH-13.1] TP2406kc-06 같은 요청 키 두 요청이 겹쳐도 — 둘 다 200 · 같은 changeBatchId · applied, 한쪽만 replayed', async () => {
+    const areaId = await existingArea('되돌리기-겹침');
+    const a = await open('mod', areaId);
+    const imp = await doImport(areaId, 0);
+    await waitFor(() => liveItems(a.doc).entities.length === 2, 10_000, '가져옴');
+    const cp = await cpSnapshot(areaId, imp.seqTo - 1, 'before_import');
+    const keys = defaultPick(checkpointDiff(cp, a.doc));
+    const req = await restoreReq(areaId, { source: cpSource(imp.seqTo - 1), mode: 'pick', keys, label: '작업본 되돌리기 전' }, { baseSeq: await lastSeq(areaId), idem: 'idem-race' });
+    const n0 = await count('model.change_batches', 'area_id = $1', [areaId]);
+    const [r1, r2] = await Promise.all([post(areaId, req), post(areaId, req)]);
+    expect([r1.status, r2.status], JSON.stringify([r1.body, r2.body])).toEqual([200, 200]);
+    expect(r1.body!.changeBatchId).toBe(r2.body!.changeBatchId);
+    expect(r1.body!.applied).toBe(r2.body!.applied);
+    expect([r1.body!.replayed, r2.body!.replayed].sort()).toEqual([false, true]);
+    expect(await count('model.change_batches', 'area_id = $1', [areaId])).toBe(n0 + 1);
+  });
+
   it('[ARCH-13.1] 기준 순번 뒤 동료가 고른 항목을 고침 — 409 plan_changed + review · 문서 · DB 변화 없음(관련 없는 편집은 막지 않음)', async () => {
     const areaId = await existingArea('되돌리기-동료');
     const a = await open('mod', areaId), b = await open('mod2', areaId);
@@ -204,28 +221,54 @@ describe('통합: 작업본 시점으로 되돌리기(T-P2-406kc)', () => {
     expect(ok.status, JSON.stringify(ok.body)).toBe(200);
   });
 
-  it('[ARCH-13.1] 보낸 keys가 종속 규칙과 다름(엔터티는 빼고 딸린 관계만) — 409 review · 적용 0', async () => {
+  it('[ARCH-13.1] TP2406kc-07 보낸 keys가 종속 규칙과 다름(되살릴 엔터티는 빼고 딸린 관계 · 속성만) — 409 review · 문서 · 저장 순번 불변', async () => {
     const areaId = await existingArea('되돌리기-종속');
     const a = await open('mod', areaId);
+    const x1 = `x1-${areaId}`, x2 = `x2-${areaId}`, r12 = `r12-${areaId}`, xa = `x1a-${areaId}`;
     a.doc.transact(() => {
-      addEntity(a.doc, { id: `x1-${areaId}`, name: '갑', phys: 'X1' });
-      addEntity(a.doc, { id: `x2-${areaId}`, name: '을', phys: 'X2' });
+      addEntity(a.doc, { id: x1, name: '갑', phys: 'X1', attrs: [{ id: xa, name: '갑키', phys: 'X1_K', pk: true }] });
+      addEntity(a.doc, { id: x2, name: '을', phys: 'X2' });
+      addRelation(a.doc, { id: r12, from: x1, to: x2, kind: 'nonid' });
     });
     await waitFor(() => a.lastAckSeq === 1, 10_000, '저장');
     await w.sql(`insert into model.ydoc_checkpoints (area_id, ver, seq, kind, state, schema_ver, label) values ($1, 1, 1, 'manual', $2, $3, '이름 붙인 시점')`, [areaId, Buffer.from(Y.encodeStateAsUpdate(a.doc)), SCHEMA_VER]);
-    a.doc.transact(() => {
-      entitiesMap(a.doc).get(`x1-${areaId}`)!.set('del', { at: new Date().toISOString(), by: 'mod', grp: 'g-x' });
-    });
-    await waitFor(() => a.lastAckSeq === 2, 10_000, '지움 저장');
+    a.doc.transact(() => { attrMap(a.doc, x1, xa).set('phys', 'X1_KEY'); });
+    await waitFor(() => a.lastAckSeq === 2, 10_000, '속성 고침 저장');
+    deleteEntity(a.doc, x1, { by: 'mod', at: new Date().toISOString(), grp: 'g-x' });
+    await waitFor(() => a.lastAckSeq === 3, 10_000, '지움 저장');
     const cp = await cpSnapshot(areaId, 1, 'manual');
     const rows = checkpointDiff(cp, a.doc);
-    expect(rows.map((r) => r.key)).toEqual([`E:x1-${areaId}`]);
+    expect(rows.map((r) => r.key).sort()).toEqual([`A:${x1}:${xa}`, `E:${x1}`, `R:${r12}`]);
     const n0 = await count('model.change_batches', 'area_id = $1', [areaId]);
-    const r = await post(areaId, await restoreReq(areaId, { source: cpSource(1, 'manual'), mode: 'pick', keys: [`A:x1-${areaId}:nope`], label: 'l' }, { baseSeq: 2 }));
-    expect(r).toMatchObject({ status: 409, body: { code: 'plan_changed', review: [{ id: 'nope', kind: 'entity', why: 'gone' }] } });
+    const before = Y.encodeStateAsUpdate(a.doc);
+    const r = await post(areaId, await restoreReq(areaId, { source: cpSource(1, 'manual'), mode: 'pick', keys: [`R:${r12}`, `A:${x1}:${xa}`], label: 'l' }, { baseSeq: 3 }));
+    expect(r).toMatchObject({ status: 409, body: { code: 'plan_changed', review: [{ id: r12, kind: 'relation', why: 'changed' }, { id: xa, kind: 'attr', why: 'changed' }].sort((p, q) => (p.id < q.id ? -1 : 1)) } });
     expect(await count('model.change_batches', 'area_id = $1', [areaId])).toBe(n0);
+    expect(await lastSeq(areaId)).toBe(3);
+    await new Promise((res) => setTimeout(res, 100));
+    expect(Y.encodeStateAsUpdate(a.doc)).toEqual(before);
+    expect(isLiveEnt(a.doc, x1)).toBe(false);
     // 없는 시점 = 404
-    expect((await post(areaId, await restoreReq(areaId, { source: cpSource(99, 'manual'), mode: 'all', keys: [], label: 'l' }, { baseSeq: 2 }))).status).toBe(404);
+    expect((await post(areaId, await restoreReq(areaId, { source: cpSource(99, 'manual'), mode: 'all', keys: [], label: 'l' }, { baseSeq: 3 }))).status).toBe(404);
+  });
+
+  it('[ARCH-13.1] TP2406kc-02 엔터티는 남기고 관계 삭제 행만 직접 고름(lone) — 200 · 관계만 지운 항목으로', async () => {
+    const areaId = await existingArea('되돌리기-관계만');
+    const a = await open('mod', areaId);
+    const y1 = `y1-${areaId}`, y2 = `y2-${areaId}`, ry = `ry-${areaId}`;
+    a.doc.transact(() => {
+      addEntity(a.doc, { id: y1, name: '병', phys: 'Y1' });
+      addEntity(a.doc, { id: y2, name: '정', phys: 'Y2' });
+      addRelation(a.doc, { id: ry, from: y1, to: y2, kind: 'nonid' });
+    });
+    await waitFor(() => a.lastAckSeq === 1, 10_000, '저장');
+    const cp = await cpSnapshot(areaId, 0, 'manual');
+    expect(checkpointDiff(cp, a.doc).map((r) => r.key).sort()).toEqual([`E:${y1}`, `E:${y2}`, `R:${ry}`]);
+    const r = await post(areaId, await restoreReq(areaId, { source: cpSource(0, 'manual'), mode: 'pick', keys: [`R:${ry}`], label: 'l' }, { baseSeq: 1 }));
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body).toMatchObject({ applied: 1 });
+    await waitFor(() => !isLiveRel(a.doc, ry), 10_000, '관계 지움 반영');
+    expect([isLiveEnt(a.doc, y1), isLiveEnt(a.doc, y2)]).toEqual([true, true]);
   });
 
   it('[ARCH-13.1] review 423 locked · 고정 중 423 · 확정 버전 409 confirmed — 공통 재검사를 그대로 탄다', async () => {
@@ -248,7 +291,7 @@ describe('통합: 작업본 시점으로 되돌리기(T-P2-406kc)', () => {
       addEntity(d, { id: `k1-${areaId}`, name: '부서', phys: 'DEPT', attrs: [{ id: `k1a-${areaId}`, name: '부서코드', phys: 'DEPT_CD', pk: true }] });
       return d;
     })());
-    const [s] = await w.sql<{ id: string }>(`insert into model.snapshots (area_id, ver, hash, body, seq, by, check_ver) values ($1, 1, $2, $3, 0, 'mod', $4) returning id`, [areaId, sha('ef'), JSON.stringify(body), defaultCheckPolicy().ver]);
+    const [s] = await w.sql<{ id: string }>(`insert into model.snapshots (area_id, ver, hash, body, seq, by, check_ver) values ($1, 1, $2, $3, 0, 'mod', $4) returning id`, [areaId, sha('ef'), JSON.stringify(submissionOf(body as never)), defaultCheckPolicy().ver]);   // 실제 저장 모양(submissionOf — schemaVer · meta 없음, TP2406kc-01)
     await w.sql(`update model.model_versions set state = 'confirmed', snapshot_id = $2 where area_id = $1 and ver = 1`, [areaId, s!.id]);
     await w.sql(`insert into model.model_versions (area_id, ver, state, base_ver) values ($1, 2, 'edit', 1)`, [areaId]);
     const a = await open('mod', areaId, 2);
@@ -267,6 +310,10 @@ describe('통합: 작업본 시점으로 되돌리기(T-P2-406kc)', () => {
     // 확정본이 바뀌었다고 보내면 409 stale
     const bad = await post(areaId, await restoreReq(areaId, { source: { kind: 'confirmed', baseVer: 1, snapshotId: randomUUID() }, mode: 'all', keys: [], label: 'l' }, { baseSeq: base + 1, ver: 2 }), 2);
     expect(bad).toMatchObject({ status: 409, body: { code: 'stale' } });
+    // 근거 base_ver가 사라짐(null) = 404가 아니라 409 stale(TP2406kc-08 · F-587)
+    await w.sql(`update model.model_versions set base_ver = null where area_id = $1 and ver = 2`, [areaId]);
+    const gone = await post(areaId, await restoreReq(areaId, { source: { kind: 'confirmed', baseVer: 1, snapshotId: s!.id }, mode: 'all', keys: [], label: 'l' }, { baseSeq: base + 1, ver: 2 }), 2);
+    expect(gone).toMatchObject({ status: 409, body: { code: 'stale' } });
   });
 
   it('[ARCH-13.1] 체크포인트 stats — daily_first(사용자 저장 흐름) 열 값 = liveItems 수', async () => {
@@ -285,6 +332,13 @@ describe('통합: 작업본 시점으로 되돌리기(T-P2-406kc)', () => {
   });
 });
 
+function attrMap(doc: Y.Doc, e: string, a: string): Y.Map<unknown> {
+  return (entitiesMap(doc).get(e)!.get('attrs') as Y.Map<Y.Map<unknown>>).get(a)!;
+}
+function isLiveRel(doc: Y.Doc, id: string): boolean {
+  const r = relationsMap(doc).get(id);
+  return !!r && (r.get('del') === undefined || r.get('del') === null);
+}
 function isLiveEnt(doc: Y.Doc, id: string): boolean {
   const e = entitiesMap(doc).get(id);
   return !!e && (e.get('del') === undefined || e.get('del') === null);

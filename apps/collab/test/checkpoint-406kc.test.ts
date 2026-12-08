@@ -152,3 +152,31 @@ describe('[ARCH-13.1] 체크포인트 stats — 문서 저장 흐름(대기열 �
     }
   });
 });
+
+describe('[ARCH-13.1] 수정 1 — TP2406kc-02 · 09', () => {
+  it('[ARCH-13.1] TP2406kc-02 엔터티는 남기고 관계 삭제 행만 직접 고르면(lone) 서버도 받아 관계만 지운다', () => {
+    const d = doc0();
+    const cp = toSnapshot(d);
+    addEntity(d, { id: 'e-c', name: '병' });
+    addRelation(d, { id: 'r-ac', from: 'e-a', to: 'e-c', kind: 'nonid' });
+    addEntity(d, { id: 'e-d', name: '정' });
+    addRelation(d, { id: 'r-cd', from: 'e-c', to: 'e-d', kind: 'nonid' });
+    const r = checkpointRestoreKind.build(d, req({ keys: ['R:r-cd'] }), CTX, { cp });
+    expect(r.review).toEqual([]);
+    expect(r.applied).toBe(1);
+    expect(entitiesMap(d).get('e-c')!.get('del')).toBeUndefined();
+    expect(liveItems(d).relations.map((x) => x.id)).toEqual(['r-ab', 'r-ac']);
+  });
+
+  it('[ARCH-13.1] TP2406kc-09 재검토 항목 = 행 자체의 안정 id · 종류, 사라진 행은 키 형식에서 복원', () => {
+    const d = doc0();
+    const cp = toSnapshot(d);
+    addEntity(d, { id: 'e-n', name: '신규', attrs: [{ id: 'aa-first', name: 'x' }] });
+    const rows = checkpointDiff(cp, d);
+    expect(pickReview(rows, [], ['E:e-n'])).toEqual([{ id: 'e-n', kind: 'entity', why: 'changed' }]);
+    expect(pickReview(rows, ['A:e-a:a-gone', 'R:r-gone', 'M:m-gone', 'V:v-gone', 'P:v-x:e-a', 'W:A:e-a:a-w'], [])).toEqual([
+      { id: 'a-gone', kind: 'attr', why: 'gone' }, { id: 'a-w', kind: 'attr', why: 'gone' }, { id: 'm-gone', kind: 'memo', why: 'gone' },
+      { id: 'r-gone', kind: 'relation', why: 'gone' }, { id: 'v-gone', kind: 'view', why: 'gone' }, { id: 'v-x', kind: 'view', why: 'gone' },
+    ]);
+  });
+});
