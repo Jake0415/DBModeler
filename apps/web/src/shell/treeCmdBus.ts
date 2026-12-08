@@ -8,6 +8,7 @@
  */
 import { useSyncExternalStore } from 'react';
 import type { EntitySnap } from '@neodb/model-doc';
+import { sessionEnds } from '../session/sessionExit';
 
 export const TREE_CMD_KEY = 'neodb-tree-cmd';
 export const TREE_CMD_TTL = 15_000;
@@ -100,6 +101,8 @@ export interface TreeData {
   editWhy: string | null | 'hidden';
   /** 올린 사용자 — 모델 화면을 떠나도 남는 행은 이 사용자에게만 보인다 */
   user: string;
+  /** 영역의 시스템 코드 — 남은 행을 그릴 때 지금 조회 범위(model.view)를 다시 본다(TP2406g-R1-01) */
+  system: string;
 }
 interface BridgeState {
   /** 마지막으로 연 영역의 트리 자료 — 모델 화면을 떠나도 남아 다른 화면 트리에서도 명령을 고를 수 있다(TP2406g-03) */
@@ -112,8 +115,10 @@ interface BridgeState {
   dictHost: HTMLElement | null;
   /** 트리를 펼쳐 달라는 요청 번호 */
   expand: number;
+  /** 자료를 올린 때의 세션 종료 세대(sessionEnds) — 그 뒤 세션이 끝났으면 남은 행을 그리지 않는다(TP2406g-R1-01) */
+  gen: number;
 }
-let state: BridgeState = { data: null, onPage: false, tab: 'm', dictQ: { q: null, focus: false, n: 0 }, dictHost: null, expand: 0 };
+let state: BridgeState = { data: null, onPage: false, tab: 'm', dictQ: { q: null, focus: false, n: 0 }, dictHost: null, expand: 0, gen: 0 };
 const subs = new Set<() => void>();
 const set = (p: Partial<BridgeState>) => {
   state = { ...state, ...p };
@@ -125,7 +130,18 @@ const subscribe = (f: () => void) => {
 };
 export const useTreeBridge = (): BridgeState => useSyncExternalStore(subscribe, () => state, () => state);
 export const bridgeState = (): BridgeState => state;
-export const publishTree = (data: TreeData | null): void => set(data ? { data, onPage: true } : { data: null, onPage: false, tab: 'm' });
+export const publishTree = (data: TreeData | null): void => set(data ? { data, onPage: true, gen: sessionEnds() } : { data: null, onPage: false, tab: 'm' });
+/** 이 세션에서 올린 자료인가 — 로그아웃 · 401 · 변경 전용 세션 처리 뒤에는 아니다 */
+export const treeDataLive = (): boolean => state.gen === sessionEnds();
+/** 세션이 바뀜(로그인 성공) — 남은 트리 자료와 이어받을 명령을 비운다(TP2406g-R1-01) */
+export function clearTree(store: Storage | null = session()): void {
+  try {
+    store?.removeItem(TREE_CMD_KEY);
+  } catch {
+    /* 지우지 못해도 이어받기는 사용자 · 영역 · 15초로 다시 거른다 */
+  }
+  set({ data: null, onPage: false, tab: 'm' });
+}
 /** 모델 화면을 떠남 — 객체 행은 남기고 사전 탭만 닫는다 */
 export const leaveTree = (): void => set({ onPage: false, tab: 'm' });
 export const setTreeTab = (tab: 'm' | 'd'): void => set({ tab });

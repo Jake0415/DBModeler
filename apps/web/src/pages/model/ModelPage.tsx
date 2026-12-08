@@ -40,6 +40,7 @@ import { bannerItems, toolbarItems, type ModelActions, type ModelCtx, type Tool 
 import { ConfirmDialog } from '../../shell/ConfirmDialog';
 import { useModelG, useViewState } from './views/useModelG';
 import { itemsInView } from './views/viewModel';
+import { liveItems } from '@neodb/model-doc';
 import '@xyflow/react/dist/base.css';
 import '../../styles/model.css';
 
@@ -366,7 +367,14 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
         return b ? { w: b.w, h: b.h } : { w: 240, h: 160 };
       }, ctl.signal);
       if (target.closed || target !== live$.current.open || !live$.current.guard()) return;
-      ed.setPositions(target.session.doc, viewId, pos);
+      // 기록 직전에 보기 소속을 다시 본다 — 계산 중 보기에서 뺀 엔터티를 다시 넣지 않게(TP2406g-01)
+      const still = new Set(itemsInView(liveItems(target.session.doc), viewId).entities.map((e) => e.id));
+      const fresh = new Map([...pos].filter(([id]) => still.has(id)));
+      if (!fresh.size) {
+        toast('배치할 엔터티가 이 보기에 남아 있지 않아 위치는 그대로입니다', 'info');
+        return;
+      }
+      ed.setPositions(target.session.doc, viewId, fresh);
       toast('계층 자동 배치를 적용했습니다 · 모든 접속자에게 반영 · Ctrl+Z로 되돌리기', 'success');
     } catch (err) {
       if (target.closed) return;
@@ -884,7 +892,8 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
             />
           </NodeActionsContext.Provider>
           {empty && (
-            <div className="vempty cv-start" id="cv-start">
+            // 표가 덮으면 시작 안내(가져오기 링크 · [직접 그리기])도 탭 순서에서 뺀다(TP2406g-05)
+            <div className="vempty cv-start" id="cv-start" inert={G.g.grid}>
               {canEdit ? (
                 <>
                   <b>아직 엔터티가 없습니다 — 어떻게 시작할까요?</b>

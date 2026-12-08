@@ -336,6 +336,7 @@ export function useModelG(d: GDeps) {
       selected: d.selected,
       editWhy,
       user: d.me.id,
+      system: d.area.systemCode,
     });
   }, [items, viewId, d.selected, editWhy, views]);
   // 떠나도 객체 행은 남긴다 — 다른 화면 트리에서도 명령을 고를 수 있게(사전 탭만 닫힘 · TP2406g-03)

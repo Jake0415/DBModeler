@@ -8,9 +8,11 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
 import { useNavigate } from 'react-router';
 import type { EntitySnap } from '@neodb/model-doc';
-import { useMeData } from '../context';
+import { canUser } from '@neodb/rules';
+import { useMeData, useToday } from '../context';
+import { meToActor, rulesCtxFor } from '../session/access';
 import { useToast } from './Toast';
-import { sendTree, stashTreeCmd, type TreeCmd, type TreeData } from './treeCmdBus';
+import { sendTree, stashTreeCmd, treeDataLive, type TreeCmd, type TreeData } from './treeCmdBus';
 
 export const ENT_MIME = 'application/x-neodb-ent';
 
@@ -31,6 +33,7 @@ interface Item {
 
 export function ModelObjTree({ data }: { data: TreeData }) {
   const me = useMeData();
+  const today = useToday();
   const toast = useToast();
   const nav = useNavigate();
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
@@ -149,6 +152,10 @@ export function ModelObjTree({ data }: { data: TreeData }) {
 
   // 다른 사용자가 올린 남은 행은 보이지 않는다(로그아웃 뒤 다른 계정 — TP2406g-03)
   if (data.user !== me.id) return null;
+  // 세션이 끝난 뒤 남은 행 · 지금 조회 범위(model.view) 밖 영역의 행은 그리지 않는다(TP2406g-R1-01 · 29 R-11)
+  if (!treeDataLive()) return null;
+  const actor = meToActor(me);
+  if (!canUser({ ...rulesCtxFor(actor, today), systemOfArea: (a) => (a === data.area ? data.system : null) }, actor, 'model.view', { area: data.area })) return null;
   return (
     <div className="otree" id="tr-obj" ref={box} role="tree" aria-label={`${data.areaName} 객체`}>
       {rows.map((r, i) => {

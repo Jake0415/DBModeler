@@ -7,9 +7,10 @@ import type { DictSearchItem } from '@neodb/api-client';
 import { renderApp } from './render';
 import { area, fakeCatalog, sys } from './catalogServer';
 import { meOf } from './fixtures';
-import { installFlowFakes, makePerfSnapshot, sampleSnapshot, useMemoryPort } from './modelFixtures';
+import { exitState } from '../src/session/sessionExit';
+import { emptySnapshot, installFlowFakes, makePerfSnapshot, sampleSnapshot, useMemoryPort } from './modelFixtures';
 import type { MemoryPortOptions } from '../src/pages/model/collabPort';
-import { TREE_CMD_KEY, publishTree, sendTree, stashTreeCmd } from '../src/shell/treeCmdBus';
+import { TREE_CMD_KEY, bridgeState, clearTree, publishTree, sendTree, stashTreeCmd } from '../src/shell/treeCmdBus';
 import { ENT_MIME } from '../src/shell/ModelObjTree';
 import { TERM_MIME } from '../src/pages/model/dict/DictTab';
 import { REF_LATER } from '../src/pages/model/views/useModelG';
@@ -704,5 +705,69 @@ describe('수정 1 — 리뷰 지적(TP2406g-01 ~ 05)', () => {
     expect($('#world')!.hasAttribute('inert')).toBe(false);
     expect($('#cv')!.tabIndex).toBe(0);
     await waitFor(() => expect(document.activeElement).toBe($('#vw [data-v="erd"]')));
+  });
+});
+
+describe('수정 2 — 재리뷰 지적(TP2406g-01 · 05 · R1-01)', () => {
+  const vpos = (c: Parameters<typeof itemsOf>[0], v: string) => itemsOf(c).views.find((x) => x.id === v)!.pos;
+  it('[BH-model-115][BH-model-393][DG-R01][TP2406g-01] 자동 배치 계산 중 보기에서 뺀 엔터티는 완료 때 다시 넣지 않음', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    restores.push(
+      setLayoutEngineFactory(async () => {
+        const elk = new ELK();
+        return { layout: async (g) => (await gate, elk.layout(g)) } as LayoutEngine;
+      }),
+    );
+    const { control } = await openC('/model?area=a1&view=v1');
+    fireEvent.click($('#b-layout')!);
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '자동 배치 적용' }));
+    await waitFor(() => expect(toasts()).toContain('자동 배치 계산 중 — 엔터티 1개 · 별도 작업자에서 계산해 편집은 막지 않습니다'));
+    fireEvent.click(menuCmd('e:e-ord', 'unplace'));
+    await waitFor(() => expect(toasts()).toContain('‘주문’을 ‘주문 보기’ 보기에서 뺐습니다 · 엔터티와 관계는 그대로입니다'));
+    expect(vpos(control, 'v1')).toEqual([]);
+    await act(async () => release());
+    await waitFor(() => expect(toasts()).toContain('배치할 엔터티가 이 보기에 남아 있지 않아 위치는 그대로입니다'));
+    expect(vpos(control, 'v1')).toEqual([]);
+    expect(toasts()).not.toContain('계층 자동 배치를 적용했습니다 · 모든 접속자에게 반영 · Ctrl+Z로 되돌리기');
+  });
+  it('[BH-model-369][PN-31G][TP2406g-05] 빈 모델 표 모드 — 표가 덮은 시작 안내(가져오기 링크 · [직접 그리기])도 탭 순서에서 빠짐', async () => {
+    await open('/model?area=a1', 'tmod', { port: { seed: emptySnapshot() } });
+    expect($('#cv-start-draw')).toBeTruthy();
+    expect($('#cv-start')!.closest('[inert]')).toBeNull();
+    fireEvent.click($('#b-grid')!);
+    await waitFor(() => expect($('#grid')).toBeTruthy());
+    const els = $$('#cv-start a, #cv-start button');
+    expect(els.length).toBe(3);
+    for (const el of els) expect(el.closest('[inert]')).toBeTruthy();
+    fireEvent.click($('#vw [data-v="erd"]')!);
+    await waitFor(() => expect($('#grid')).toBeNull());
+    expect($('#cv-start')!.closest('[inert]')).toBeNull();
+  });
+  it('[R-11][TP2406g-R1-01] 남은 객체 행은 지금 조회 범위 안 영역만 — 범위가 줄어든 같은 계정에는 보이지 않음', async () => {
+    await open('/model?area=a1');
+    cleanup();
+    const f = fakeCatalog({ ...meOf('tmod'), systems: ['RQMS'] }, [ERP, RQ], [A1, R1]);
+    renderApp('/system', f.responder);
+    await waitFor(() => expect($('#tr-tree')).toBeTruthy());
+    expect($('#tr-obj')).toBeNull();
+  });
+  it('[R-11][TP2406g-R1-01] 세션이 끝나면(로그아웃 · 401) 남은 객체 행을 비움 — 같은 계정으로 다시 들어와도 보이지 않음', async () => {
+    await open('/model?area=a1');
+    cleanup();
+    exitState(null);
+    const f = fakeCatalog(meOf('tmod'), [ERP, RQ], [A1, R1]);
+    renderApp('/system', f.responder);
+    await waitFor(() => expect($('#tr-tree')).toBeTruthy());
+    expect($('#tr-obj')).toBeNull();
+  });
+  it('[TP2406g-R1-01] 로그인 성공 때 부르는 clearTree = 남은 트리 자료 · 이어받을 명령을 비움', async () => {
+    await open('/model?area=a1');
+    cleanup();
+    stashTreeCmd({ cmd: 'addattr', area: 'a1', id: 'e-ord' }, 'tmod');
+    expect(bridgeState().data?.area).toBe('a1');
+    clearTree();
+    expect(bridgeState().data).toBeNull();
+    expect(sessionStorage.getItem(TREE_CMD_KEY)).toBeNull();
   });
 });
