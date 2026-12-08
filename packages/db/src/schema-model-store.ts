@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { bigint, check, customType, foreignKey, index, integer, pgSchema, primaryKey, text, timestamp, unique, uuid } from 'drizzle-orm/pg-core';
+import { bigint, check, customType, foreignKey, index, integer, jsonb, pgSchema, primaryKey, text, timestamp, unique, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import { modelVersions } from './schema-catalog.js';
 
 // model 스키마 이름만 여기서 다시 잡는다(schema-catalog의 model과 같은 'model') — T-P2-601에서 schema-appr → schema-snapshots → schema-catalog → schema.ts 순환이 생겨,
@@ -23,6 +23,9 @@ const bytea = customType<{ data: Buffer; driverData: Buffer }>({ dataType: () =>
 
 const seqCol = (name = 'seq') => bigint(name, { mode: 'number' });
 
+/** 시점 요약 수 — @neodb/domain CheckpointStats와 같은 구조(worktree 접합 때문에 import 없이 구조 타입, schema-catalog와 같은 이유) */
+export type CheckpointStatsJson = { entities: number; attrs: number; relations: number };
+
 /**
  * 변경 묶음 — 가져오기 · 일괄 적용 · 되돌리기 한 번. 적용을 시작할 때 seq_to 없이(열린 묶음) 넣고, 끝나면 seq_to를 채운다.
  * 가져오기 취소는 restore 묶음을 새로 넣고 원래 묶음의 undone_by에 그 id를 적는다.
@@ -45,6 +48,11 @@ export const changeBatches = model.table(
     /** 가져온 파일의 해시(가져오기 묶음만) */
     fileHash: text('file_hash'),
     undoneBy: uuid('undone_by'),
+    /**
+     * 멱등 재응답 근거(T-P2-406k · 0015) — 작업본 되돌리기(checkpoint_restore)는 가져오기 묶음 행이 없어 DB 근거를 따로 둔다.
+     * 값 = @neodb/rules checkpointRestoreRequestKey(300자 이내). null = 키 없는 묶음(기존 행 · 가져오기 · 가져오기 취소). 앱 계정 UPDATE 없음(넣을 때만 쓴다).
+     */
+    requestKey: text('request_key'),
   },
   (t) => [
     foreignKey({ name: 'change_batches_version_fk', columns: [t.areaId, t.ver], foreignColumns: [modelVersions.areaId, modelVersions.ver] }).onDelete('cascade'),
@@ -55,6 +63,8 @@ export const changeBatches = model.table(
     check('change_batches_kind_ck', sql`${t.kind} in ${inList(MODEL_BATCH_KINDS_DB)}`),
     check('change_batches_seq_ck', sql`${t.seqFrom} > 0 and (${t.seqTo} is null or ${t.seqFrom} <= ${t.seqTo})`),
     index('change_batches_at_idx').on(t.areaId, t.ver, t.at),
+    uniqueIndex('change_batches_request_key_uq').on(t.requestKey).where(sql`${t.requestKey} is not null`),
+    check('change_batches_request_key_ck', sql`${t.requestKey} is null or char_length(${t.requestKey}) between 1 and 300`),
   ],
 );
 
@@ -98,6 +108,8 @@ export const ydocCheckpoints = model.table(
     state: bytea('state').notNull(),
     /** 상태를 만든 문서 스키마 버전(@neodb/model-doc SCHEMA_VER) */
     schemaVer: integer('schema_ver').notNull(),
+    /** 엔터티 · 속성 · 관계 수(T-P2-406k · 0015 — 목록에서 시점마다 상태를 풀지 않도록 collab이 체크포인트를 쓸 때 채움). null = 그 전 행 */
+    stats: jsonb('stats').$type<CheckpointStatsJson>(),
   },
   (t) => [
     primaryKey({ name: 'ydoc_checkpoints_pkey', columns: [t.areaId, t.ver, t.seq, t.kind] }),
@@ -105,6 +117,7 @@ export const ydocCheckpoints = model.table(
     check('ydoc_checkpoints_kind_ck', sql`${t.kind} in ${inList(MODEL_CHECKPOINT_KINDS_DB)}`),
     check('ydoc_checkpoints_seq_ck', sql`${t.seq} >= 0`),
     check('ydoc_checkpoints_schema_ver_ck', sql`${t.schemaVer} >= 1`),
+    check('ydoc_checkpoints_stats_ck', sql`${t.stats} is null or jsonb_typeof(${t.stats}) = 'object'`),
     index('ydoc_checkpoints_latest_idx').on(t.areaId, t.ver, t.seq.desc()),
   ],
 );

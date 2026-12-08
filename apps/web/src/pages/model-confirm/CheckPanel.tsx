@@ -29,7 +29,7 @@ export function CheckPanel({ ctl }: { ctl: ConfirmCtl }) {
     const first = bodyRef.current?.querySelector<HTMLElement>('[data-ckgo]');
     (first ?? headRef.current)?.focus();
   }, []);
-  const go = checkGoView({ access: ctl.access, block: ctl.block, hold: ctl.hold, state: ctl.cur?.state ?? null, demo: !!ctl.host.demo });
+  const go = checkGoView({ access: ctl.access, block: ctl.block, hold: ctl.hold, state: ctl.cur?.state ?? null, demo: !!ctl.host.demo, lock: ctl.lock });
   const close = () => {
     ctl.open(null);
     document.getElementById('confirm-btn')?.focus();

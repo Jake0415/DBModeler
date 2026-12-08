@@ -39,6 +39,7 @@
               "CONFLICT_FROZEN",
               "VALIDATION_MODEL_CHECK",
               "ALIGN_BASIS_CHANGED",
+              "RESTORE_PLAN_CHANGED",
               "LOCK_HELD",
               "SERVER_INTERNAL",
               "SERVER_UNAVAILABLE",

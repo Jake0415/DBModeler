@@ -12,6 +12,7 @@ import type { ModelSession, SessionState } from './collabPort';
 import type { EditAccess } from './modelRules';
 import type { Layout } from './canvas/toFlow';
 import type { GApi } from './views/gApi';
+import type { ConfirmCtl } from '../model-confirm/useConfirmCtl';
 
 export type Tool = 'select' | 'entity' | 'memo' | (string & {});
 
@@ -38,6 +39,8 @@ export interface ModelCtx {
   actions: ModelActions;
   /** 표 보기 · 다이어그램 보기 · 작은 창(406g) */
   g: GApi;
+  /** 603 확정 신청 컨트롤러(603w — 잠금 띠 #ban-lock 등). 꽂는 자리 계약: model-confirm/types.ts */
+  confirm?: ConfirmCtl;
 }
 export interface ModelActions {
   setTool(t: Tool): void;

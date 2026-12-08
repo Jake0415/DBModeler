@@ -5,7 +5,6 @@
 import { Link } from 'react-router';
 import type { ApprovalDetail } from '@neodb/api-client';
 import { Icon } from '../../../shell/icons';
-import { modelDocExtra } from '../../model-confirm/modelVersionsPort';
 import { fmtAt, isLive } from '../apprRules';
 import { diffLabel, doneLinks, modelHref, modelLinks } from './modelDocRules';
 import type { ModelDocInfo } from './useModelDocInfo';
@@ -35,7 +34,7 @@ export function ModelLinkRow({ d, info, onDiff }: { d: ApprovalDetail; info: Mod
 const dash = (v: number | undefined | null, suffix = '') => (v == null ? '—' : `${v}${suffix}`);
 
 export function ModelItemsTab({ d, info }: { d: ApprovalDetail; info: ModelDocInfo }) {
-  const ex = modelDocExtra(d);
+  const ex = d;
   return (
     <>
       <div className="mline">
@@ -105,7 +104,7 @@ export function ModelItemsTab({ d, info }: { d: ApprovalDetail; info: ModelDocIn
 
 /** 검사 결과 탭 — 신청 시점(문서 check, 계약에 없으면 ‘—’) · 재검사는 승인 때 서버(검증 규칙이 화면에 없음 — D-036 방식) */
 export function ModelChecksTab({ d }: { d: ApprovalDetail }) {
-  const ck = modelDocExtra(d).check;
+  const ck = d.check;
   return (
     <div data-pane-model="check">
       <div className="caption muted u-mb-8">
