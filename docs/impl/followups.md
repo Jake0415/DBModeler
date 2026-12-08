@@ -555,5 +555,6 @@
 | F-548 | T-P2-602 재리뷰 2 TP2602-R2-01 (조정자가 높음→중간) | 2026-12-08 | 중간 | apps/api/src/model-versions/model-versions.service.ts:306 | 이어받기 중 DB 고정 칸을 비운 틈에 다른 키 요청이 사전 409 없이 freeze RPC를 부름 — collab 키 대조가 한쪽만 이기게 해 상태는 맞음(재시도가 경합에서 질 수 있을 뿐). 고칠 것: 비우지 말고 freeze_key 이전→새 키 원자 교체 · 끼워 넣기 시험 | 602 collab 연동 회차에서 함께 |
 | F-549 | T-P2-501 재리뷰 3 TP2501-R3-01 | 2026-12-08 | 낮음 | packages/db/test/integration/judge.integration.ts:383 | 시험 제목의 ‘상태 생략’ 호출이 없음 — 상태 생략 호출 추가 · 보존 · 갱신 단언 | 열 |
 | F-550 | F479 병합 G4 | 2026-12-08 | 낮음 | apps/collab/test/integration/collab.server.test.ts | [TP2403R3-01] 재판정 조회 기한 시험이 전체 통합 실행 부하에서 한 번 실패 · 단독 22 통과 — 기한 시간 의존 불안정 | 열 |
+| F-551 | T-P2-407f 리뷰 TP2407f-03 | 2026-12-08 | 중간 | apps/web/test/import-excel-page.test.ts:743 | D3 정상 경로 시험이 시스템 이름만 단언 — 편집 가능 영역 둘 이상 · 주소 영역 · 기존 영역 라디오 선택 단언 | 열 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
