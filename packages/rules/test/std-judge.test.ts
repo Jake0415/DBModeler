@@ -103,6 +103,27 @@ describe('rules.stdJudge', () => {
     expect(rows.find((r) => r.ai === 'a3')).toMatchObject({ st: 'okapply', code: 'T-HAVE' });
   });
 
+  it('[ARCH-13.3] 열린 신청도 행의 항목 종류로 찾는다 — 속성 행 = term, 엔터티 행 = entity-term(같은 이름 다른 종류 신청은 신청 중이 아님)', () => {
+    const m: ModelCheckModel = {
+      entities: [{ id: 'e1', name: '고객등급코드', phys: '', desc: '고객 등급 코드', ref: null, attrs: [A('a1', '고객등급코드')] }],
+      relations: [],
+    };
+    const judge = (kind: 'term' | 'entity-term') => {
+      const rows = stdJudge(m, { entries, open: [{ doc: 'D9', item: { kind, name: '고객등급코드', abbr: 'CUST_GRD_CD' } }] }, { policy: defaultCheckPolicy() });
+      return { rows, attr: rows.find((r) => r.ai === 'a1')!, ent: rows.find((r) => r.entRow)! };
+    };
+    // entity-term 신청만 열림 → 속성 행은 조합 가능 그대로(확정 재검사 attrStd 막음 유지), 엔터티 행은 신청 중
+    const et = judge('entity-term');
+    expect(et.attr).toMatchObject({ st: 'comb', code: 'T-COMB', s: 'comb' });
+    expect(et.ent).toMatchObject({ st: 'req', code: 'T-WAIT' });
+    const r1 = modelCheck(m, { policy: defaultCheckPolicy(), judge: stdJudgeMap(et.rows) });
+    expect(r1.items.some((x) => x.ai === 'a1' && x.code === 'attrStd' && x.lvl === 'block')).toBe(true);
+    // term 신청만 열림 → 속성 행은 신청 중(기존대로), 엔터티 행은 term 신청에 풀리지 않음
+    const t = judge('term');
+    expect(t.attr).toMatchObject({ st: 'req', code: 'T-WAIT', s: 'req' });
+    expect(t.ent).toMatchObject({ st: 'comb', code: 'E-NAME' });
+  });
+
   it('[ARCH-13.3] stdNaMatch — * 패턴 · 대소문자 무시 · 물리명 또는 논리명', () => {
     expect(STD_NA_RULES).toContain('*_TMP');
     expect(stdNaMatch({ name: '아무', phys: 'val_tmp' })).toBe('*_TMP');

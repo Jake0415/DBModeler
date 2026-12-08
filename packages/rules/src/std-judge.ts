@@ -12,7 +12,7 @@ import { attrRuleProblems, firstBlock, noPhys } from './model-rules.js';
  * 입력 모양(목업과 다른 점 — 데이터 모양만):
  * - 속성의 저장된 표준 표시(목업 a.s 중 ok · ex · na · req · comb)와 연결 신청 문서는 model.extra.attrs[id].s · reqDoc, 엔터티의 연결 신청은 extra.entities[id].reqDoc
  *   (model-doc에 칸이 생기면 옮긴다 — DdlExtra와 같은 자리).
- * - 사전에 있음(T-HAVE)은 속성 = 용어(term), 엔터티 행 = 엔터티 용어(entity-term)로 찾는다(목업은 둘 다 term — 서버 사전은 엔터티 용어가 따로 있다).
+ * - 사전에 있음(T-HAVE) · 신청 중(T-WAIT, 열린 신청)은 속성 = 용어(term), 엔터티 행 = 엔터티 용어(entity-term)로 찾는다(목업은 둘 다 term — 서버 사전은 엔터티 용어가 따로 있다).
  * - 연결 신청 상태(목업 linkState)는 opts.docs(문서 id → 단계 · 항목별 반려된 이름), 후보 대기열(목업 getCands)은 dict.cands.
  * - 사라진 용어(목업 goneTerms) = 삭제 보관 용어 중 같은 이름의 살아 있는 용어가 없는 것 + dict.purged(영구 삭제 로그).
  */
@@ -87,7 +87,8 @@ export function stdJudge(model: ModelCheckModel, dict: StdJudgeDict, opts: StdJu
   const docs = opts.docs ?? {};
   const live = (x: CheckDictEntry) => x.ver > 0 && x.status === 'active';
   const termIn = (name: string, kind: 'term' | 'entity-term') => dict.entries.some((x) => x.kind === kind && x.name === name && live(x));
-  const openTerm = (name: string) => open.some((x) => x.item.name === name && (x.item.op ?? 'add') === 'add');
+  // 열린 신청도 행의 항목 종류로 찾는다(속성 = term, 엔터티 행 = entity-term) — 같은 이름의 다른 종류 신청이 판정을 신청 중으로 풀지 않게(02-flows §5.6.1 · §13.3)
+  const openTerm = (name: string, kind: 'term' | 'entity-term') => open.some((x) => x.item.kind === kind && x.item.name === name && (x.item.op ?? 'add') === 'add');
   const liveTerms = new Set(dict.entries.filter((x) => x.kind === 'term' && x.ver > 0 && x.status !== 'archived').map((x) => x.name));
   const gone = new Set([...dict.entries.filter((x) => x.kind === 'term' && x.status === 'archived').map((x) => x.name), ...(dict.purged ?? [])].filter((n) => !liveTerms.has(n)));
   const linkState = (docId: string | undefined, name: string): Link => {
@@ -111,7 +112,7 @@ export function stdJudge(model: ModelCheckModel, dict: StdJudgeDict, opts: StdJu
     if (L && L.s !== 'none') pushE(linked(L));
     else if (noPhys(e.phys)) {
       const term = P[entKey]?.term ?? e.name;
-      pushE(termIn(term, 'entity-term') ? { st: 'okapply', code: 'T-HAVE', s: 'comb' } : openTerm(term) ? { st: 'req', code: 'T-WAIT', s: 'req' } : { st: 'comb', code: 'E-NAME', s: 'comb' });
+      pushE(termIn(term, 'entity-term') ? { st: 'okapply', code: 'T-HAVE', s: 'comb' } : openTerm(term, 'entity-term') ? { st: 'req', code: 'T-WAIT', s: 'req' } : { st: 'comb', code: 'E-NAME', s: 'comb' });
     }
 
     for (const a of e.attrs) {
@@ -130,7 +131,7 @@ export function stdJudge(model: ModelCheckModel, dict: StdJudgeDict, opts: StdJu
       const pending = dc.parts.filter((p) => !p.unknown && !p.ok);
       const term = P[`${e.name}.${a.name}`]?.term ?? a.name;
       if ((!unknown.length && !pending.length) || ms === 'comb') {
-        push(termIn(term, 'term') ? { st: 'okapply', code: 'T-HAVE', s: 'comb' } : openTerm(term) ? { st: 'req', code: 'T-WAIT', s: 'req' } : { st: 'comb', code: dc.sus ? 'T-SUS' : 'T-COMB', s: 'comb' });
+        push(termIn(term, 'term') ? { st: 'okapply', code: 'T-HAVE', s: 'comb' } : openTerm(term, 'term') ? { st: 'req', code: 'T-WAIT', s: 'req' } : { st: 'comb', code: dc.sus ? 'T-SUS' : 'T-COMB', s: 'comb' });
         continue;
       }
       const w = (unknown[0] ?? pending[0])?.w ?? a.name;
