@@ -163,6 +163,25 @@ describe('[D-050] 표준 표시 쓰기 함수', () => {
   });
 });
 
+describe('[TP2602m-02] 배열이 아닌 ix · uks 입력', () => {
+  it('[TP2602m-02] { length: 0 } · 문자열 같은 배열 아닌 값은 던지고 기존 ix · uks를 지우지 않는다(null · 빈 배열만 지움)', () => {
+    const s = sample();
+    setEntityKeys(s.doc, s.ord, { ix: [{ n: 'TB_ORD_IX90', c: [s.ordCust] }], uks: [[s.ordNo]] });
+    const before = toSnapshot(s.doc);
+    for (const bad of [{ length: 0 }, '', 'ab', 0, {}]) {
+      expect(() => setEntityKeys(s.doc, s.ord, { ix: bad as never })).toThrow();
+      expect(() => setEntityKeys(s.doc, s.ord, { uks: bad as never })).toThrow();
+      expect(() => addEntity(s.doc, { id: 'e-bad', name: 'b', ix: bad as never })).toThrow();
+      expect(() => addEntity(s.doc, { id: 'e-bad', name: 'b', uks: bad as never })).toThrow();
+    }
+    expect(toSnapshot(s.doc)).toEqual(before);
+    setEntityKeys(s.doc, s.ord, { ix: [], uks: null });
+    const ord = toSnapshot(s.doc).entities.find((e) => e.id === s.ord)!;
+    expect(ord).not.toHaveProperty('ix');
+    expect(ord).not.toHaveProperty('uks');
+  });
+});
+
 describe('[D-050] toDdlExtra — 스냅샷 → rules DdlExtra와 같은 모양', () => {
   it('[D-050] 대응표: attrs(s · exReason · reqDoc · term · def←defaultValue) · entities(uks · reqDoc · term) · relations(noFk), 값이 없는 항목 · 묶음은 생략', () => {
     const m = marked();

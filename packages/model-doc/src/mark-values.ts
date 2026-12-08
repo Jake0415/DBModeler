@@ -27,15 +27,16 @@ export function stdValue(v: DocStdStatus | null | undefined): DocStdStatus | und
 }
 
 export function ixValue(v: readonly IndexSnap[] | null | undefined): IndexSnap[] | undefined {
-  if (v === undefined || v === null || v.length === 0) return undefined;
+  if (v === undefined || v === null) return undefined;
+  // 배열 형식을 먼저 본다 — { length: 0 } 같은 값으로 기존 칸이 지워지지 않게(TP2602m-02)
   if (!isIndexList(v)) throw new Error('인덱스는 이름과 열(속성 id 1개 이상)이 있어야 합니다');
-  return v.map((x) => ({ n: x.n, c: [...x.c] }));
+  return v.length === 0 ? undefined : v.map((x) => ({ n: x.n, c: [...x.c] }));
 }
 
 export function uksValue(v: ReadonlyArray<readonly string[]> | null | undefined): string[][] | undefined {
-  if (v === undefined || v === null || v.length === 0) return undefined;
+  if (v === undefined || v === null) return undefined;
   if (!isUkList(v)) throw new Error('UK 묶음마다 속성 id가 1개 이상 있어야 합니다');
-  return v.map((g) => [...g]);
+  return v.length === 0 ? undefined : v.map((g) => [...g]);
 }
 
 /** ref 쓰기 값 — ver는 1 이상 정수일 때만(없으면 칸 없음) */

@@ -8,7 +8,7 @@
  * 정규화 규칙(같은 내용 = 같은 해시):
  *  - 메타(시스템 · 영역 · 버전 번호 · schemaVer)는 넣지 않는다 — 같은 내용이면 v5 · v6이 같은 해시.
  *  - 지운 항목(`del` 표시가 있는 엔터티 · 속성 · 관계 · 보기 · 메모)은 뺀다. 지운(또는 없는) 엔터티를 끝으로 가리키는 관계 · 보기 위치도 뺀다.
- *  - 참조 사본(`ref`가 있는 엔터티)은 `{ id, ref }` 표시만 남긴다 — 원본 영역의 내용이 바뀌어도 이 영역 해시는 그대로, 참조를 잇거나 끊으면 바뀐다.
+ *  - 참조 사본(`ref`가 있는 엔터티)은 `{ id, ref }` 표시만 남긴다(ref = area · id, 원본 확정본 판 ver는 값이 있을 때만 — T-P2-602m) — 원본 영역의 내용이 바뀌어도 이 영역 해시는 그대로, 참조를 잇거나 끊으면 바뀐다.
  *  - 가져오기 묶음 표시 `imp` · 목업의 임시 편집 표시(edit · orig · rev · seedCopy · fresh)는 뺀다 — 출처 표시일 뿐 내용이 아니다.
  *  - 엔터티 · 관계 · 보기 · 메모는 id 순, FK 짝은 (child, parent) 순, 보기 위치는 엔터티 id 순. **속성 순서는 그대로**(컬럼 순서 = DDL 결과).
  *  - 보기 좌표 · 메모는 넣는다 — 공식 ERD가 확정본 배치를 그리므로(§5.5 · §13.7 ‘같은 확정본은 같은 결과’) 내용의 일부다. 목업 snapHash도 V · M을 넣는다.
@@ -21,7 +21,8 @@ type Obj = Record<string, unknown>;
 // 필요한 칸만 적은 구조 형(문자열 인덱스 시그니처 없음 — model-doc Snapshot의 interface들이 그대로 들어온다, TP2601-02). 나머지 칸은 그대로 해시에 들어간다.
 // readonly 배열로 받아 Snapshot · 제출본(submissionOf 결과) 둘 다 넘길 수 있게 한다.
 export interface SubmissionAttr { readonly id: string }
-export interface SubmissionEntity { readonly id: string; readonly ref?: { readonly area: string; readonly id: string } | null; readonly attrs?: readonly SubmissionAttr[] }
+/** ref.ver = 원본 확정본 판(T-P2-602m — 값이 있을 때만 제출본에 남는다) */
+export interface SubmissionEntity { readonly id: string; readonly ref?: { readonly area: string; readonly id: string; readonly ver?: number | null } | null; readonly attrs?: readonly SubmissionAttr[] }
 export interface SubmissionRelation { readonly id: string; readonly from: string; readonly to: string; readonly fk: ReadonlyArray<{ readonly child: string; readonly parent: string }> }
 export interface SubmissionView { readonly id: string; readonly pos: ReadonlyArray<{ readonly entity: string; readonly x: number; readonly y: number }> }
 export interface SubmissionMemo { readonly id: string }
@@ -38,7 +39,7 @@ export interface SubmissionSource {
 
 /** 정규화 제출본 — 해시 입력. 참조 사본 엔터티는 attrs가 없다 */
 export interface Submission {
-  entities: Array<{ id: string; ref?: { area: string; id: string } | null; attrs?: Obj[]; [k: string]: unknown }>;
+  entities: Array<{ id: string; ref?: { area: string; id: string; ver?: number } | null; attrs?: Obj[]; [k: string]: unknown }>;
   relations: Obj[];
   views: Obj[];
   memos: Obj[];
@@ -71,7 +72,8 @@ export function submissionOf(snap: SubmissionSource): Submission {
   const ids = new Set(liveEntities.map((e) => e.id));
   const entities = liveEntities
     .map((e) => {
-      if (e.ref) return { id: e.id, ref: { area: e.ref.area, id: e.ref.id } };
+      // 원본 확정본 판(ver)은 값이 있을 때만 — 없으면 칸 생략(판 없는 기존 확정본 해시 그대로 · TP2602m-01)
+      if (e.ref) return { id: e.id, ref: typeof e.ref.ver === 'number' ? { area: e.ref.area, id: e.ref.id, ver: e.ref.ver } : { area: e.ref.area, id: e.ref.id } };
       const attrs = (e.attrs ?? []).filter((a) => !isDeleted(a)).map((a) => strip(asObj(a)));
       return { ...strip(asObj(e), ['attrs']), id: e.id, attrs };
     })
