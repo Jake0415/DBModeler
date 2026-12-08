@@ -572,5 +572,7 @@
 | F-565 | T-P2-602 재리뷰 3 TP2602-R3-02 | 2026-12-08 | 중간 | apps/api model-versions.service.ts 330 — 이어받기 뒤 recordFreeze가 현재 TTL로 만료를 다시 계산(중단 · 재시도 사이 TTL 변경 시 만료 이동). 이어받은 고정은 DB 만료 유지 + 시험. [속도] 처리 시점 = P2 G6 전 | 열림 |
 | F-566 | T-P2-602 재리뷰 3 TP2602-R3-03 | 2026-12-08 | 중간 | apps/api 통합 model-versions.test.ts 131 가짜 RPC — 버전 없음 unfreeze가 not_frozen(실제 not_found), 만료 고정을 계속 유효로 봄. 실제 602c FreezeService와 맞춤. [속도] 처리 시점 = P2 G6 전 | 열림 |
 | F-567 | T-P2-406w 재리뷰 1 TP2406w-R1-06 | 2026-12-08 | 중간 | apps/web/test/collabFake.ts 219 — 가짜 서버가 보류 ACK를 모두 보낸 뒤 조회 전용 해제(실제 doc-ctl은 배치 ACK 전에 해제 가능). 수정 2에서 배치 경계 반영하면 닫음. [속도] 처리 시점 = 406w 수정 2 | 열림 |
+| F-568 | T-P2-406w 재리뷰 2 TP2406w-R2-02 | 2026-12-08 | 중간 | apps/web model/collab/session.ts 202 heldUpdate — Yjs pendingDs 병합 시 V1 꼬리 비교가 잘못 일치할 수 있음(정상 경로 미확인). 대기 삭제 · 구조가 있으면 전체 갱신 반환. [속도] 처리 시점 = P2 G6 전 | 열림 |
+| F-569 | T-P2-406w 재리뷰 2 TP2406w-R2-03 | 2026-12-08 | 중간 | apps/web/test/collabFake.ts 191 — 배치를 호출자 개수로 자르고 항목마다 n:1 ACK. 실제 doc-ctl은 진행 중 배치 경계 유지 + 연결별 n>1 ACK. 가짜 서버 보강(F-567 이어서). [속도] 처리 시점 = P2 G6 전 | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
