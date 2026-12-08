@@ -211,16 +211,19 @@ export interface JudgeHeadPatch {
 }
 
 /**
- * 머리 고치기 — 한 UPDATE 문(머리 행 잠금)으로 조건부: 머리와 같은 원본(종류 · 스냅샷 해시) · 같은 규칙 판이고, 작업 기준(세 세대 · 작업본이면 원본 seq)이
- * 머리 기준보다 오래되지 않았고, 그 원본이 버전 상태로 유효할 때만 세대 · 원본 seq를 작업 기준으로 올리면서 상태 · 오류 · counts · built_at을 함께 고친다(TP2501-04).
+ * 머리 고치기 — 버전 행을 FOR SHARE로 잡아 유효 원본을 확인한 뒤(같은 트랜잭션 · 트랜잭션 안이면 저장점) 한 UPDATE 문으로 조건부: 머리와 같은 원본(종류 · 스냅샷 해시) ·
+ * 같은 규칙 판이고 작업 기준(세 세대 · 작업본이면 원본 seq)이 머리 기준보다 오래되지 않을 때만 상태 · 오류 · counts · built_at을 함께 고친다(TP2501-04).
+ * 반영 기준(세대 · 원본 seq)은 state가 fresh이거나 없을 때(영향 항목을 다 쓴 뒤)만 작업 기준으로 올린다 — stale · failed · building 표시는 상태만 바꾸고
+ * 기준은 그대로 두어, 같은 기준의 full 재구축이 건너뛰어지지 않는다(TP2501-R1-01).
  * 고쳤으면 true, 머리 없음 · 오래된 작업 · 원본 다름이면 false(아무것도 바꾸지 않음).
  * items 모드로 영향 항목을 다 쓴 뒤 세대를 올리거나, 세대가 오른 것을 본 worker가 stale · failed로 표시할 때 쓴다(그 작업 기준으로).
  */
 export async function markJudgeHead(tx: JudgeDb, areaId: string, ver: number, patch: JudgeHeadPatch): Promise<boolean> {
   const b = patch.basis;
-  const set: Record<string, unknown> = {
-    updatedAt: sql`now()`, dictGen: b.gens.dict, typeGen: b.gens.type, policyGen: b.gens.policy, srcSeq: b.srcKind === 'work' ? b.srcSeq : null,
-  };
+  // 반영 기준(세대 · 원본 seq)은 실제로 반영한 표시(fresh · 상태 없음 = 영향 항목을 다 쓴 뒤)만 올린다 — stale · failed · building 표시는 상태만(TP2501-R1-01)
+  const raise = patch.state === undefined || patch.state === 'fresh';
+  const set: Record<string, unknown> = { updatedAt: sql`now()` };
+  if (raise) Object.assign(set, { dictGen: b.gens.dict, typeGen: b.gens.type, policyGen: b.gens.policy, srcSeq: b.srcKind === 'work' ? b.srcSeq : null });
   if (patch.state !== undefined) {
     set.state = patch.state;
     set.errorCode = patch.state === 'failed' ? (patch.errorCode ?? 'SERVER_INTERNAL') : null;
@@ -228,30 +231,33 @@ export async function markJudgeHead(tx: JudgeDb, areaId: string, ver: number, pa
   if (patch.counts) set.counts = patch.counts;
   if (patch.built) set.builtAt = sql`now()`;
   const h = judgeHeads;
-  const valid = b.srcKind === 'work'
-    ? sql`exists (select 1 from model.model_versions v where v.area_id = ${h.areaId} and v.ver = ${h.ver} and v.state = 'edit')`
-    : sql`exists (select 1 from model.model_versions v join model.snapshots s on s.id = v.snapshot_id
-        where v.area_id = ${h.areaId} and v.ver = ${h.ver} and v.state <> 'edit' and s.hash = ${b.snapHash})`;
   const seqOk = b.srcKind === 'work' ? sql`${h.srcSeq} <= ${b.srcSeq ?? -1}` : sql`true`;
-  const r = await tx.update(h).set(set).where(and(
-    eq(h.areaId, areaId), eq(h.ver, ver), eq(h.srcKind, b.srcKind), sql`${h.snapHash} is not distinct from ${b.snapHash}`, eq(h.rulesVer, b.rulesVer),
-    sql`${h.dictGen} <= ${b.gens.dict}`, sql`${h.typeGen} <= ${b.gens.type}`, sql`${h.policyGen} <= ${b.gens.policy}`, seqOk, valid,
-  )).returning({ areaId: h.areaId });
-  return r.length > 0;
+  // 버전 행을 FOR SHARE로 잡고 유효 원본을 본 뒤 같은 트랜잭션에서 조건부 갱신(TP2501-04 — 잠금 없는 EXISTS는 동시에 커밋된 제출을 놓친다). 트랜잭션 안이면 저장점
+  return tx.transaction(async (t) => {
+    if (!(await validSource(t, areaId, ver, b))) return false;
+    const r = await t.update(h).set(set).where(and(
+      eq(h.areaId, areaId), eq(h.ver, ver), eq(h.srcKind, b.srcKind), sql`${h.snapHash} is not distinct from ${b.snapHash}`, eq(h.rulesVer, b.rulesVer),
+      sql`${h.dictGen} <= ${b.gens.dict}`, sql`${h.typeGen} <= ${b.gens.type}`, sql`${h.policyGen} <= ${b.gens.policy}`, seqOk,
+    )).returning({ areaId: h.areaId });
+    return r.length > 0;
+  });
 }
 
 const ITEM_REF_KINDS = ['word', 'term', 'domain', 'entity_term', 'code'] as const;
 /** 정규식 특수문자 가리기(단어 이름을 글자 그대로 찾는다) */
 const reEsc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, (c) => `\\${c}`);
-/** 분해가 바뀌면 판정이 바뀌는 상태(용어가 없는 행 — 미등록 · 조합 가능 · 기준 위반). 용어로 판정한 행은 단어 바뀜과 무관 */
-const DECOMPOSE_STATES = ['unreg', 'comb', 'rule'] as const;
+/**
+ * 분해와 무관한 판정 코드 — @neodb/rules stdJudge에서 저장된 표준 표시(extra s = ok · ex · na)로 정해져 decomposeName에 닿지 않는 행(OK · T-DONE · T-GONE · X-EX · X-NA).
+ * 그 밖의 판정 행(T-HAVE okapply · T-WAIT req · T-COMB · T-SUS · W-* · P-RULE · E-NAME 등)은 분해 결과나 이름 조회에 기대므로 단어 바뀜의 영향 범위에 든다(TP2501-06).
+ */
+const NON_DECOMPOSE_CODES = ['OK', 'T-DONE', 'T-GONE', 'X-EX', 'X-NA'] as const;
 
 /**
  * 바뀐 참조 → 영향 항목(역참조 색인).
  * - word · term · domain · entity_term · code (id: · name: 키) = judge_refs의 (ref_kind, ref_key) 색인.
  * - 같은 종류 * (사전 표 TRUNCATE — 트리거가 문장 단위로 남김) = 그 종류 키를 하나라도 건 모든 항목(TP2501-05).
  * - word name:<단어> = + 이름(속성 · 엔터티)에 그 단어를 부분 문자열로 품은 항목(TP2501-06 — 단어 추가 · 이름 바꿈은 최장 일치 분해를 바꿀 수 있는데,
- *   지금 분해로 나온 조각 키만으로는 걸리지 않는다). 용어가 없는 행(st = unreg · comb · rule)만 — 이름 ~* 단어(대소문자 무시 · 넓게 고르는 쪽은 다시 판정만 늘 뿐 안전), 단어 여럿은 정규식 하나로 한 번에.
+ *   지금 분해로 나온 조각 키만으로는 걸리지 않는다). 판정 행 중 저장 표시로 정한 행(NON_DECOMPOSE_CODES)과 판정 행 없는 엔터티를 뺀 모든 행 — 이름 ~* 단어(대소문자 무시 · 넓게 고르는 쪽은 다시 판정만 늘 뿐 안전), 단어 여럿은 정규식 하나로 한 번에.
  * - type_map sys:<시스템> = 그 시스템 영역의 모든 속성(attr_idx — catalog.areas.system_code), type_map * = 모든 속성.
  * policy(*)는 전체 재판정이라 여기서 풀지 않는다(502가 머리 목록으로 재구축).
  */
@@ -272,10 +278,10 @@ export async function affectedItems(db: JudgeDb, refs: readonly { refKind: strin
   if (wordNames.length) {
     // 단어 여럿을 정규식 하나(대소문자 무시 ~*)로 — 행마다 한 번만 견준다(200개 ILIKE OR보다 빠름)
     const re = `(${wordNames.map(reEsc).join('|')})`;
-    const states = sql.join(DECOMPOSE_STATES.map((x) => sql`${x}`), sql`, `);
+    const fixed = sql.join(NON_DECOMPOSE_CODES.map((x) => sql`${x}`), sql`, `);
     for (const t of ['attr_idx', 'entity_idx'] as const) {
       const rows = await db.execute<{ area_id: string; ver: number; item_id: string }>(sql`
-        select area_id, ver, item_id from ${sql.raw(`model.${t}`)} where st in (${states}) and name ~* ${re}`);
+        select area_id, ver, item_id from ${sql.raw(`model.${t}`)} where code is not null and code not in (${fixed}) and name ~* ${re}`);
       for (const r of rows.rows) put({ areaId: r.area_id, ver: Number(r.ver), itemId: r.item_id });
     }
   }

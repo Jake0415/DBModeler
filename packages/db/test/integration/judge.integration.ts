@@ -331,6 +331,55 @@ describe('판정 투영(0013)', () => {
     expect(ms).toBeLessThan(10_000);
   }, 120_000);
 
+  // ── 수정 2(재리뷰 1 — TP2501-04 잠금 · TP2501-06 상태 필터 · TP2501-R1-01 표시가 기준을 올림) ──
+  it('[ARCH-13.3] TP2501-04 markJudgeHead도 버전 행을 FOR SHARE로 잡는다 — 제출이 동시에 커밋되면 작업본 기준 머리 고침은 거부', async () => {
+    const a = await ensureArea(app.pool, { system: 'JG' });
+    const Ha = (o: Partial<JudgeHeadInput>) => H({ areaId: a, ...o });
+    await tx((t) => writeJudgeRows(t, Ha({ srcSeq: 10, gens: g(5) }), { attrs: [attr('k1')] }, [], 'full'));
+    const s1 = await insertSnapshot(app.pool, { areaId: a, seq: 11 });
+    const c = await owner.pool.connect();
+    try {
+      await c.query('begin');
+      await c.query("update model.model_versions set state = 'review', snapshot_id = $2 where area_id = $1 and ver = 1", [a, s1.id]);
+      // 제출 트랜잭션이 아직 커밋 전 — 머리 고침은 버전 행 잠금을 기다린다
+      const p = markJudgeHead(app.db, a, 1, { basis: Ha({ srcSeq: 12, gens: g(6) }), state: 'fresh', counts: { total: 9 } });
+      await new Promise((r) => setTimeout(r, 300));
+      await c.query('commit');
+      expect(await p).toBe(false);
+    } finally { c.release(); }
+    const hd = (await app.pool.query('select src_seq::int, dict_gen::int, counts from model.judge_heads where area_id = $1', [a])).rows[0];
+    expect(hd).toEqual({ src_seq: 10, dict_gen: 5, counts: { total: 2 } });
+  });
+
+  it('[ARCH-13.3] TP2501-06 분해로 판정한 행(T-HAVE okapply · req)도 영향 범위 — 고객+번호였던 고객번호에 새 단어 고객번 · 저장 표시로 정한 행(OK · X-EX)만 제외', async () => {
+    const a = await ensureArea(app.pool, { system: 'JG' });
+    await tx((t) => writeJudgeRows(t, H({ areaId: a, gens: g(5) }), {
+      attrs: [
+        attr('v1', { name: '고객번호', st: 'okapply', code: 'T-HAVE', s: 'comb' }), attr('v2', { name: '고객번호명', st: 'req', code: 'T-WAIT', s: 'req' }),
+        attr('v3', { name: '고객번호', st: 'ok', code: 'OK', s: 'ok' }), attr('v4', { name: '고객번호', st: 'ex', code: 'X-EX', s: 'ex' }),
+      ],
+    }, [{ itemId: 'v1', refKind: 'word', refKey: 'name:고객' }, { itemId: 'v1', refKind: 'word', refKey: 'name:번호' }], 'full'));
+    await word('W-NEW-고객번', '고객번');
+    const since = await dirtySince(app.db, { dict: (await readJudgeGens(app.db)).dict - 1, type: 1_000_000, policy: 1_000_000 });
+    expect((await affectedItems(app.db, since)).filter((x) => x.areaId === a).map((x) => x.itemId)).toEqual(['v1', 'v2']);
+  });
+
+  it('[ARCH-13.3] TP2501-R1-01 stale · failed 표시는 반영 기준을 올리지 않는다 — 같은 기준의 full 재구축이 그대로 쓰인다', async () => {
+    const a = await ensureArea(app.pool, { system: 'JG' });
+    const Ha = (o: Partial<JudgeHeadInput>) => H({ areaId: a, ...o });
+    const hd = async () => (await app.pool.query('select dict_gen::int, state from model.judge_heads where area_id = $1', [a])).rows[0];
+    await tx((t) => writeJudgeRows(t, Ha({ gens: g(5) }), { attrs: [attr('s1')] }, [], 'full'));
+    expect(await markJudgeHead(app.db, a, 1, { basis: Ha({ gens: g(6) }), state: 'stale' })).toBe(true);
+    expect(await hd()).toEqual({ dict_gen: 5, state: 'stale' });
+    expect(await markJudgeHead(app.db, a, 1, { basis: Ha({ gens: g(6) }), state: 'failed', errorCode: 'SERVER_INTERNAL' })).toBe(true);
+    expect(await hd()).toEqual({ dict_gen: 5, state: 'failed' });
+    // 같은 세대 6으로 재구축 다시 시도 → 쓴다
+    expect(await tx((t) => writeJudgeRows(t, Ha({ gens: g(6) }), { attrs: [attr('s1', { name: '재구축' })] }, [], 'full'))).toMatchObject({ written: 1, headMoved: true });
+    expect(await hd()).toEqual({ dict_gen: 6, state: 'fresh' });
+    // 오래된 작업의 표시는 여전히 거부
+    expect(await markJudgeHead(app.db, a, 1, { basis: Ha({ gens: g(4) }), state: 'stale' })).toBe(false);
+  });
+
   it('[ARCH-13.3] TP2501-08 첫 구축 동시성 — 머리가 없는 (영역, 버전)에 두 full이 함께 와도 기본 키 충돌 없이 하나만 씀', async () => {
     const a = await ensureArea(app.pool, { system: 'JG' });
     const run = (name: string) => tx((t) => writeJudgeRows(t, H({ areaId: a, gens: g(5) }), { attrs: [attr('f1', { name })] }, [], 'full'));
