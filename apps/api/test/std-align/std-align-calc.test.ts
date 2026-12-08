@@ -1,0 +1,320 @@
+import { describe, expect, it } from 'vitest';
+import { ERRORS, defaultCheckPolicy, type CheckDictEntry, type JudgeBasis, type StdAlignApplyPick, type StdAlignPick } from '@neodb/domain';
+import type { BatchFailure, BatchReviewItem, EntitySnap } from '@neodb/model-doc';
+import { alignChanges, alignActions, judgeCounts, lookupDenyCode, stdJudge, type ModelCheckModel, type StdAlignDict } from '@neodb/rules';
+import { AppError } from '../../src/common/errors.js';
+import { rulesCtx } from '../../src/model-imports/plan-context.js';
+import {
+  ALIGN_AUDIT_ACT, JUDGE_WAKE_CHANNEL, alignFailureError, alignRequestKey, applyChanges, basisChangedError, bulkRequest, countsOf, domainModelType, headOf,
+  judgeRowOf, listRowOf, mergeReview, modelChangesOf, modelOfSnapshot, proposalOf, summaryOf, wakePayload, zeroCounts, type ProjRow,
+} from '../../src/std-align/std-align-calc.js';
+import { encodeCursor, parseApply, parseBasis, parseJudgeNames, parseListQuery, parsePreview, parseRebuild, parseVer, PICKS_MAX } from '../../src/std-align/std-align-input.js';
+import { reviewPicks } from '../../src/std-align/std-align.service.js';
+
+/*
+ * T-P2-503b 단위 — 요약 계산(목업 standardize.html 352 · 417 ~ 431줄) · 본문 검사 · 기준 비교 · 재검토(§13.1 316줄 — 필드 단위) · 재검토 합치기 ·
+ * bulk 요청 만들기 · collab 실패 대응 · 권한 판정표(9계정 × 다섯 operation) · 투영 행 → 응답 행 · 도메인 → 모델 타입.
+ */
+const err = (fn: () => unknown) => {
+  try { fn(); } catch (e) { if (e instanceof AppError) return { status: e.getStatus(), ...(e.getResponse() as Record<string, unknown>) }; throw e; }
+  throw new Error('오류가 나지 않았습니다');
+};
+const W = (id: string, name: string, abbr: string): CheckDictEntry => ({ id, kind: 'word', name, abbr, ver: 1, status: 'active' } as CheckDictEntry);
+const ENTRIES: CheckDictEntry[] = [W('w1', '고객', 'CUST'), W('w2', '번호', 'NO'), { id: 'T1', kind: 'term', name: '고객번호', abbr: 'CUST_NO', ver: 1, status: 'active' } as CheckDictEntry];
+const ALIGN: StdAlignDict = {
+  terms: [{ id: 'T1', kind: 'term', name: '고객번호', abbr: 'CUST_NO', domainId: 'D1', ver: 1, status: 'active' }],
+  domainTypes: { D1: { t: 'V', len: 20, scale: null } },
+};
+const at = (id: string, name: string, phys: string) => ({ id, name, phys, type: 'V', len: 10, scale: null, pk: false, nn: false, desc: '' });
+const MODEL = (): ModelCheckModel => ({
+  entities: [
+    { id: 'e1', name: '고객', phys: 'TB_CUST', desc: '', attrs: [at('a1', '고객번호', 'X1'), at('a2', '번호고객', 'X2'), at('a3', '회원번호', 'X3')] },
+    { id: 'e2', name: '주문', phys: 'TB_ORD', desc: '', attrs: [at('b1', '번호고객', 'Y1')] },
+  ],
+  relations: [],
+}) as unknown as ModelCheckModel;
+const judge = (m: ModelCheckModel) => stdJudge(m, { entries: ENTRIES }, { policy: defaultCheckPolicy() });
+const BASIS: JudgeBasis = { srcSeq: 7, dictGen: 3, typeGen: 2, policyGen: 1, rulesVer: 1 };
+
+describe('[MD-52] 미리보기 계산 — alignChanges 결과 → 요약 · 고친 모델', () => {
+  const picks: StdAlignPick[] = [
+    { itemId: 'a1', kind: 'attr', action: 'apply_term', termId: 'T1' },
+    { itemId: 'a2', kind: 'attr', action: 'request_term', proposal: { name: '번호고객', phys: 'NO_CUST' } },
+    { itemId: 'b1', kind: 'attr', action: 'request_term', proposal: { name: '번호고객', phys: 'NO_CUST' } },
+    { itemId: 'a3', kind: 'attr', action: 'keep_ex', why: '외부 연계 컬럼' },
+    { itemId: 'zz', kind: 'attr', action: 'keep_ex', why: '없는 항목' },
+  ];
+  const m = MODEL();
+  const rows = judge(m);
+  const changes = alignChanges(rows, m, ALIGN, picks);
+
+  it('[MD-52][ST-R07] 요약 — 모델 변경 2 · 같은 용어 두 곳 신청 = 1(U-13) · 물리명 변경 1 · 적용 뒤 남는 미준수 2(목업 417 ~ 431줄)', () => {
+    const after = applyChanges(m, changes);
+    const left = judgeCounts(judge(after)).left;
+    expect(summaryOf(changes, picks, left)).toEqual({ modelChanges: 2, dictRequests: 1, candidates: 0, left: 2, physChanges: 1 });
+    // 원본 모델은 그대로(메모리 사본에만 반영)
+    expect(m.entities[0]!.attrs[0]!.phys).toBe('X1');
+    expect(after.entities[0]!.attrs[0]).toMatchObject({ name: '고객번호', phys: 'CUST_NO', type: 'V', len: 20 });
+    expect(after.extra?.attrs?.a1).toMatchObject({ s: 'ok', term: 'T1', domain: 'D1' });
+    expect(after.extra?.attrs?.a3).toMatchObject({ s: 'ex', exReason: '외부 연계 컬럼' });
+  });
+
+  it('[MD-52] 같은 이름이라도 물리명이 다르면 신청은 따로 센다 · 후보 등록은 candidates', () => {
+    const p2: StdAlignPick[] = [
+      { itemId: 'a2', kind: 'attr', action: 'request_term', proposal: { name: '번호고객', phys: 'NO_CUST' } },
+      { itemId: 'b1', kind: 'attr', action: 'request_term', proposal: { name: '번호고객', phys: 'NO_CUST2' } },
+      { itemId: 'a3', kind: 'attr', action: 'cand_register' },
+    ];
+    const c2 = alignChanges(rows, m, ALIGN, p2);
+    expect(summaryOf(c2, p2, 0)).toMatchObject({ modelChanges: 0, dictRequests: 2, candidates: 1 });
+  });
+
+  it('[MD-52] 지운 대상은 skip gone · 모델 변경에서 빠진다(modelChangesOf)', () => {
+    expect(changes.find((c) => c.itemId === 'zz')).toMatchObject({ skip: 'gone', fields: {} });
+    expect(modelChangesOf(changes).map((c) => c.itemId)).toEqual(['a1', 'a3']);
+  });
+
+  it('[MD-52] 엔터티 예외 · 속성 비대상은 model-doc 칸 이름(ex · exReason · naReason)으로 고친 모델에 들어간다', () => {
+    const fake = [
+      { itemId: 'e1', kind: 'entity' as const, entityId: 'e1', action: 'keep_ex' as const, fields: { s: { before: null, after: 'ex' }, why: { before: null, after: '코드성' } }, was: {} },
+      { itemId: 'a2', kind: 'attr' as const, entityId: 'e1', action: 'mark_na' as const, fields: { s: { before: null, after: 'na' }, why: { before: null, after: '임시 칼럼' } }, was: {} },
+    ];
+    const after = applyChanges(m, fake);
+    expect(after.extra?.entities?.e1).toEqual({ ex: true, exReason: '코드성' });
+    expect(after.extra?.attrs?.a2).toEqual({ s: 'na', naReason: '임시 칼럼' });
+  });
+});
+
+describe('[MD-52] 본문 검사표', () => {
+  const was = { name: '고객번호', phys: 'X1', t: 'V', len: 10, scale: null, domain: null, term: null, s: null, doc: null, cand: null };
+  const ok = { basis: BASIS, picks: [{ itemId: 'a1', kind: 'attr', action: 'apply_term', was }] };
+  const cases: Array<[string, unknown, number, string, string]> = [
+    ['was 빠짐', { basis: BASIS, picks: [{ itemId: 'a1', kind: 'attr', action: 'apply_term' }] }, 400, 'VALIDATION_REQUIRED_INPUT', 'picks[0].was'],
+    ['was 일부만(TP2501-07)', { basis: BASIS, picks: [{ itemId: 'a1', kind: 'attr', action: 'apply_term', was: { name: 'x' } }] }, 400, 'VALIDATION_REQUIRED_INPUT', 'picks[0].was'],
+    ['picks 0개', { basis: BASIS, picks: [] }, 400, 'VALIDATION_REQUIRED_INPUT', 'picks'],
+    ['모르는 action', { basis: BASIS, picks: [{ itemId: 'a1', kind: 'attr', action: 'rename', was }] }, 400, 'VALIDATION_FORMAT', 'picks[0].action'],
+    ['모르는 kind', { basis: BASIS, picks: [{ itemId: 'a1', kind: 'rel', action: 'keep_ex', was }] }, 400, 'VALIDATION_FORMAT', 'picks[0].kind'],
+    ['was에 모르는 필드', { basis: BASIS, picks: [{ itemId: 'a1', kind: 'attr', action: 'apply_term', was: { ...was, desc: 'x' } }] }, 400, 'VALIDATION_FORMAT', 'picks[0].was.desc'],
+    ['basis 빠짐', { picks: ok.picks }, 400, 'VALIDATION_REQUIRED_INPUT', 'basis'],
+    ['basis rulesVer 0', { basis: { ...BASIS, rulesVer: 0 }, picks: ok.picks }, 400, 'VALIDATION_FORMAT', 'basis.rulesVer'],
+    ['basis 세대 빠짐', { basis: { srcSeq: 1, typeGen: 1, policyGen: 1, rulesVer: 1 }, picks: ok.picks }, 400, 'VALIDATION_REQUIRED_INPUT', 'basis.dictGen'],
+    ['picks 상한 초과', { basis: BASIS, picks: Array.from({ length: PICKS_MAX + 1 }, () => ok.picks[0]) }, 400, 'VALIDATION_FORMAT', 'picks'],
+  ];
+  it.each(cases)('[MD-52] 적용 — %s → %i %s(field %s)', (_n, body, status, code, field) => {
+    expect(err(() => parseApply(body))).toMatchObject({ status, code, field });
+  });
+  it('[MD-52] 적용 — 비교 필드 전체가 있으면 통과(값 null 허용)', () => {
+    expect(parseApply(ok).picks[0]).toMatchObject({ itemId: 'a1', was });
+  });
+  it('[MD-52] 미리보기 — was 없이 통과 · 제안 이름 빠지면 400 · 사유 1000자 초과 400', () => {
+    expect(parsePreview({ picks: [{ itemId: 'a1', kind: 'attr', action: 'keep_ex', why: '사유' }] }).picks).toHaveLength(1);
+    expect(err(() => parsePreview({ picks: [{ itemId: 'a1', kind: 'attr', action: 'wait_term', proposal: { phys: 'X' } }] }))).toMatchObject({ code: 'VALIDATION_REQUIRED_INPUT', field: 'picks[0].proposal.name' });
+    expect(err(() => parsePreview({ picks: [{ itemId: 'a1', kind: 'attr', action: 'keep_ex', why: 'x'.repeat(1001) }] }))).toMatchObject({ code: 'VALIDATION_FORMAT', field: 'picks[0].why' });
+    expect(err(() => parsePreview(null))).toMatchObject({ code: 'VALIDATION_REQUIRED_INPUT', field: 'picks' });
+  });
+  it('[MD-52] 목록 쿼리 · 버전 · 이름 판정 · 재구축 본문', () => {
+    expect(parseListQuery({ st: 'todo', limit: '50', cursor: encodeCursor(100), q: ' 고객 ' })).toMatchObject({ st: 'todo', limit: 50, offset: 100, q: '고객' });
+    expect(err(() => parseListQuery({ st: 'bad' }))).toMatchObject({ code: 'VALIDATION_FORMAT', field: 'st' });
+    expect(err(() => parseListQuery({ cursor: '###' }))).toMatchObject({ code: 'VALIDATION_FORMAT', field: 'cursor' });
+    expect(err(() => parseListQuery({ limit: '501' }))).toMatchObject({ field: 'limit' });
+    expect(err(() => parseListQuery({ importId: 'x' }))).toMatchObject({ field: 'importId' });
+    expect(err(() => parseVer('0'))).toMatchObject({ code: 'VALIDATION_FORMAT', field: 'ver' });
+    expect(err(() => parseJudgeNames({ items: Array.from({ length: 51 }, () => ({ name: 'a' })) }))).toMatchObject({ code: 'VALIDATION_FORMAT', field: 'items' });
+    expect(err(() => parseJudgeNames({ items: [{ phys: 'A' }] }))).toMatchObject({ code: 'VALIDATION_REQUIRED_INPUT', field: 'items[0].name' });
+    expect(parseRebuild(undefined)).toEqual({ areaId: null, ver: null });
+    expect(err(() => parseRebuild({ ver: 1 }))).toMatchObject({ code: 'VALIDATION_REQUIRED_INPUT', field: 'areaId' });
+    expect(err(() => parseRebuild({ areaId: 'nope' }))).toMatchObject({ code: 'VALIDATION_FORMAT', field: 'areaId' });
+    expect(err(() => parseBasis({ ...BASIS, extra: 1 }))).toMatchObject({ field: 'basis.extra' });
+  });
+});
+
+describe('[MD-52] 기준 비교 · 재검토(§13.1 316줄 — 필드 단위)', () => {
+  it('[MD-52] 기준이 바뀌면 409 ALIGN_BASIS_CHANGED — detail { changed, basis: 지금 기준 }', () => {
+    const now = { ...BASIS, dictGen: 4 };
+    expect(err(() => { throw basisChangedError(['dict'], now); })).toMatchObject({ status: 409, code: 'ALIGN_BASIS_CHANGED', detail: { changed: ['dict'], basis: now } });
+  });
+
+  it('[ARCH-13.1][MD-52] 비교 필드가 그대로면 적용 · 바뀌면 changed(바뀐 필드 전후) · 지웠으면 gone · 비교 밖 필드(설명) 저장은 재검토로 보내지 않는다(WR-16)', () => {
+    const m = MODEL();
+    const wasOf = (id: string) => alignChanges(judge(m), m, ALIGN, [{ itemId: id, kind: 'attr', action: 'keep_ex', why: '사유' }])[0]!.was;
+    const picks: StdAlignApplyPick[] = ['a1', 'a2', 'a3', 'b1'].map((id) => ({ itemId: id, kind: 'attr', action: 'keep_ex', why: '사유', was: wasOf(id) }));
+    // 동료 편집: a1 이름 바꿈 · a2 설명만 바꿈 · b1 지움(엔터티째)
+    const m2 = MODEL();
+    (m2.entities[0]!.attrs[0] as { name: string }).name = '고객번호2';
+    (m2.entities[0]!.attrs[1] as { desc: string }).desc = '동료가 쓴 설명';
+    (m2.entities as unknown as unknown[]).splice(1, 1);
+    const r = reviewPicks(m2, picks);
+    expect(r.keep.map((p) => p.itemId)).toEqual(['a2', 'a3']);
+    expect(r.review).toEqual([
+      { itemId: 'a1', kind: 'attr', why: 'changed', fields: { name: { before: '고객번호', after: '고객번호2' } } },
+      { itemId: 'b1', kind: 'attr', why: 'gone' },
+    ]);
+  });
+
+  it('[MD-52] 재검토 합치기 — API 것 먼저 · 같은 대상은 하나 · collab 관계 · 다른 까닭은 버림 · collab id → itemId', () => {
+    const api = [{ itemId: 'a1', kind: 'attr' as const, why: 'changed' as const, fields: { name: { before: 'x', after: 'y' } } }];
+    const collab: BatchReviewItem[] = [{ id: 'a1', kind: 'attr', why: 'changed' }, { id: 'a2', kind: 'attr', why: 'gone' }, { id: 'r1', kind: 'relation', why: 'gone' }, { id: 'e1', kind: 'entity', why: 'same-name' }, { id: 'e2', kind: 'entity', why: 'changed' }];
+    expect(mergeReview(api, collab)).toEqual([api[0], { itemId: 'a2', kind: 'attr', why: 'gone' }, { itemId: 'e2', kind: 'entity', why: 'changed' }]);
+    expect(mergeReview(api)).toEqual(api);
+  });
+});
+
+describe('[MD-52] bulk 요청 만들기', () => {
+  const m = MODEL();
+  const picks: StdAlignPick[] = [{ itemId: 'a1', kind: 'attr', action: 'apply_term', termId: 'T1' }, { itemId: 'a3', kind: 'attr', action: 'keep_ex', why: '외부 연계' }];
+  const changes = modelChangesOf(alignChanges(judge(m), m, ALIGN, picks));
+  const req = bulkRequest({
+    areaId: 'aaaaaaaa-0000-4000-8000-000000000001', ver: 2, areaName: '인사관리', sysCode: 'ERP', idemKey: 'k-1', actor: { id: 'tmod', name: '시험 모델러' },
+    origin: { ip: '10.0.0.1', rev: 3, ua: 'vitest', requestId: 'rq1' }, basis: BASIS, changes, wasOf: (c) => ({ ...c.was, marker: c.itemId } as never),
+  });
+
+  it('[MD-52] 키 = bulk:<영역>:<버전>:<sha256(실행자:키) 앞 32자> · 같은 사람 같은 키면 같고 다른 사람이면 다르다 · 300자 이내', () => {
+    expect(req.requestKey).toMatch(/^bulk:aaaaaaaa-0000-4000-8000-000000000001:2:[0-9a-f]{32}$/);
+    expect(req.requestKey).toBe(alignRequestKey('aaaaaaaa-0000-4000-8000-000000000001', 2, 'tmod', 'k-1'));
+    expect(alignRequestKey('aaaaaaaa-0000-4000-8000-000000000001', 2, 'tmod2', 'k-1')).not.toBe(req.requestKey);
+    expect(req.requestKey.length).toBeLessThanOrEqual(300);
+  });
+
+  it('[MD-52][ST-R07] 종류 bulk · 기준 순번 = 미리보기 순번 · 업무 상태 기대값 없음 · 감사 문구 · 체크포인트 이름 · 실행자 세션 rev', () => {
+    expect(req).toMatchObject({
+      kind: 'bulk', baseSeq: 7, expect: { importBatchId: null, importBatchRev: null }, actor: { id: 'tmod', name: '시험 모델러', sessRev: 3 },
+      origin: { ip: '10.0.0.1', ua: 'vitest', requestId: 'rq1' },
+      audit: { act: ALIGN_AUDIT_ACT, kind: 'work', target: '인사관리 v2', why: '모델 변경 2건', sysCode: 'ERP', after: { requestKey: req.requestKey } },
+    });
+    expect(req.payload.label).toBe('표준 맞추기 적용 직전 · 2건');
+    expect(req.payload.basis).toEqual(BASIS);
+  });
+
+  it('[MD-52] payload 항목 = change마다 itemId · kind · entityId · action · was(pick 그대로) · set(바뀌는 필드의 after만)', () => {
+    expect(req.payload.items).toEqual(changes.map((c) => ({
+      itemId: c.itemId, kind: c.kind, entityId: c.entityId, action: c.action, was: { ...c.was, marker: c.itemId },
+      set: Object.fromEntries(Object.entries(c.fields).map(([k, v]) => [k, v!.after])),
+    })));
+    expect(req.payload.items[0]!.set).toEqual({ phys: 'CUST_NO', len: 20, domain: 'D1', term: 'T1', s: 'ok' });
+    expect(req.payload.items[1]!.set).toEqual({ s: 'ex', why: '외부 연계' });
+  });
+
+  it('[MD-52] 502 깨우기 채널 · 내용 문자열(502 JUDGE_WAKE_CHANNEL과 같게 고정)', () => {
+    expect(JUDGE_WAKE_CHANNEL).toBe('neodb_judge_wake');
+    expect(wakePayload('aaaaaaaa-0000-4000-8000-000000000001', 2)).toBe('aaaaaaaa-0000-4000-8000-000000000001:2');
+  });
+});
+
+describe('[MD-52] collab 실패 대응표', () => {
+  const f = (code: BatchFailure['code']): BatchFailure => ({ code });
+  const cases: Array<[number, BatchFailure | null, string, unknown]> = [
+    [403, f('revoked'), 'SESSION_REVOKED', { reason: 'stale' }],
+    [403, f('forbidden'), 'FORBIDDEN_STALE_PERMISSION', undefined],
+    [404, f('not_found'), 'NOT_FOUND', undefined],
+    [409, f('stale'), 'CONFLICT_STATE', { reason: 'collab_stale' }],
+    [409, f('confirmed'), 'CONFLICT_STATE', { reason: 'confirmed' }],
+    [409, f('plan_changed'), 'CONFLICT_STATE', { reason: 'collab_plan_changed' }],
+    [422, { code: 'rejected', issues: [{ code: 'X', path: 'a' }] }, 'CONFLICT_STATE', { reason: 'collab_rejected', issues: [{ code: 'X', path: 'a' }] }],
+    [423, f('locked'), 'LOCK_HELD', { reason: 'review' }],
+    [500, f('audit_failed'), 'SERVER_AUDIT_FAILED', undefined],
+    [503, f('unavailable'), 'CONFLICT_STATE', { reason: 'collab_unavailable' }],
+    [400, null, 'SERVER_INTERNAL', { collabStatus: 400 }],
+  ];
+  it.each(cases)('[MD-52] %i %j → %s', (status, failure, code, detail) => {
+    const r = err(() => { throw alignFailureError(status, failure); });
+    expect(r.code).toBe(code);
+    expect(r.status).toBe(ERRORS[code as keyof typeof ERRORS].status);
+    if (detail !== undefined) expect(r.detail).toEqual(detail);
+  });
+});
+
+describe('[MD-52][ST-R07] 권한 판정표 — 9계정 × 다섯 operation(조각 x-perm · 열람 범위 §13.2)', () => {
+  // ERP 영역 = 담당, RQMS 영역 = 비담당. tmod(외주 — 조회 범위 담당 시스템만) · tviewx(외주 조회만, RQMS)
+  const A: Record<string, Parameters<typeof lookupDenyCode>[1]> = {
+    tmod: { id: 'tmod', name: '', roles: ['modeler'], systems: ['ERP'], status: 'active', kind: 'out', until: '2099-12-31' },
+    tbiz: { id: 'tbiz', name: '', roles: ['biz'], systems: ['ERP'], status: 'active', kind: 'in' },
+    tda: { id: 'tda', name: '', roles: ['da'], systems: ['ERP'], status: 'active', kind: 'in' },
+    tview: { id: 'tview', name: '', roles: [], systems: [], status: 'active', kind: 'in' },
+    tviewx: { id: 'tviewx', name: '', roles: [], systems: ['RQMS'], status: 'active', kind: 'out', until: '2099-12-31' },
+    town: { id: 'town', name: '', roles: ['owner'], systems: ['ERP'], status: 'active', kind: 'in' },
+    taud: { id: 'taud', name: '', roles: ['auditor'], systems: ['ERP'], status: 'active', kind: 'aud', until: '2099-12-31' },
+    tadm: { id: 'tadm', name: '', roles: ['admin'], systems: ['전체'], status: 'active', kind: 'in' },
+  } as never;
+  const ctx = rulesCtx({ erp: 'ERP', rq: 'RQMS' });
+  const d = (who: string, pid: 'model.view' | 'model.edit' | 'settings', area?: string) =>
+    lookupDenyCode(ctx, A[who], pid, area ? { area } : { system: '' }, true) ?? 'OK';
+  // [계정, 영역, 목록, 미리보기 · 적용 · 이름 판정, 재구축]
+  const T: Array<[string, string, string, string, string]> = [
+    ['tmod', 'erp', 'OK', 'OK', 'FORBIDDEN'],
+    ['tmod', 'rq', 'FORBIDDEN_SCOPE', 'FORBIDDEN_SCOPE', 'FORBIDDEN'],
+    ['tbiz', 'erp', 'OK', 'OK', 'FORBIDDEN'],
+    ['tbiz', 'rq', 'OK', 'FORBIDDEN_SCOPE', 'FORBIDDEN'],
+    ['tda', 'erp', 'OK', 'FORBIDDEN', 'FORBIDDEN'],
+    ['tview', 'erp', 'OK', 'FORBIDDEN', 'FORBIDDEN'],
+    ['tviewx', 'erp', 'FORBIDDEN_SCOPE', 'FORBIDDEN', 'FORBIDDEN'],
+    ['town', 'erp', 'OK', 'FORBIDDEN', 'FORBIDDEN'],
+    ['taud', 'erp', 'OK', 'FORBIDDEN', 'FORBIDDEN'],
+    ['tadm', 'erp', 'OK', 'FORBIDDEN', 'OK'],
+  ];
+  it.each(T)('[MD-52] %s @%s — 목록 %s · 미리보기/적용/이름 판정 %s · 재구축 %s', (who, area, view, edit, settings) => {
+    expect(d(who, 'model.view', area)).toBe(view);
+    expect(d(who, 'model.edit', area)).toBe(edit);
+    expect(d(who, 'settings')).toBe(settings);
+  });
+});
+
+describe('[MD-52] 투영 · 문서 → 계산 입력', () => {
+  const P = (o: Partial<ProjRow>): ProjRow => ({
+    kind: 'attr', itemId: 'a1', entityId: 'e1', entityName: '고객', name: '고객번호', phys: 'X1', t: 'V', len: 10, scale: null, domainId: null, termId: null,
+    st: 'okapply', code: 'T-HAVE', reason: 'term_unset', cand: null, s: 'comb', gone: false, xt: null, ...o,
+  });
+
+  it('[MD-52] 머리 — 없으면 building · basis null · counts 0 · stale, 세대가 앞서면 stale, 최신이면 fresh', () => {
+    const g = { dict: 3, type: 2, policy: 1 };
+    expect(headOf(null, g, 1)).toEqual({ state: 'building', basis: null, counts: zeroCounts(), builtAt: null, stale: true });
+    const h = { state: 'fresh' as const, srcSeq: 9, dictGen: 3, typeGen: 2, policyGen: 1, rulesVer: 1, counts: { ok: 2, total: 2, bogus: 5, left: -1 }, builtAt: new Date('2026-12-08T00:00:00Z') };
+    expect(headOf(h, g, 1)).toMatchObject({ state: 'fresh', stale: false, basis: { srcSeq: 9, dictGen: 3 }, builtAt: '2026-12-08T00:00:00.000Z' });
+    expect(headOf(h, g, 1).counts).toEqual({ ...zeroCounts(), ok: 2, total: 2 });
+    expect(headOf(h, { ...g, dict: 4 }, 1).stale).toBe(true);
+    expect(headOf(h, g, 2).stale).toBe(true);
+    expect(headOf({ ...h, state: 'stale' }, g, 1).stale).toBe(true);
+    expect(countsOf(null)).toEqual(zeroCounts());
+  });
+
+  it('[MD-52] 행 → 고를 수 있는 처리(rules alignActions) — 사전에 있음 · 신청 중(연결됨 = 없음) · 엔터티 신청 대기', () => {
+    expect(listRowOf(P({}), null).actions).toEqual(['apply_term', 'keep_ex', 'mark_na']);
+    expect(listRowOf(P({ st: 'req', code: 'T-WAIT', s: 'req' }), null).actions).toEqual([]);
+    expect(listRowOf(P({ st: 'req', code: 'T-WAIT', s: 'comb' }), null).actions).toEqual(['wait_term', 'keep_ex', 'mark_na']);
+    const ent = listRowOf(P({ kind: 'entity', itemId: 'e1', name: '고객', st: 'req', code: 'T-WAIT', s: null, t: null, len: null }), null);
+    expect(ent).toMatchObject({ kind: 'entity', s: 'req', actions: ['wait_term', 'keep_ex'] });
+    expect(judgeRowOf(P({ code: 'T-GONE', st: 'comb', s: 'ok' })).row.gone).toBe(true);
+    expect(listRowOf(P({ st: 'ok', code: 'OK', s: 'ok' }), null).actions).toEqual([]);
+  });
+
+  it('[MD-52] 제안 — 연결 · 같은 이름 유효 용어면 그 용어, 아니면 분해 약어(도메인 null)', () => {
+    const ctx = { dict: ENTRIES, open: [] };
+    expect(proposalOf({ kind: 'attr', name: '고객번호', termId: null }, ALIGN.terms, ctx)).toEqual({ termId: 'T1', name: '고객번호', phys: 'CUST_NO', domainId: 'D1' });
+    expect(proposalOf({ kind: 'attr', name: '번호고객', termId: null }, ALIGN.terms, ctx)).toEqual({ termId: null, name: '번호고객', phys: 'NO_CUST', domainId: null });
+    expect(proposalOf({ kind: 'entity', name: '고객번호', termId: null }, ALIGN.terms, ctx)).toMatchObject({ termId: null });
+    expect(proposalOf({ kind: 'attr', name: '', termId: null }, ALIGN.terms, ctx)).toBeNull();
+  });
+
+  it('[MD-52] 도메인 → 모델 타입 — 이름 끝 축약(목업 parseDomName) 먼저, 없으면 데이터타입 원문, 매핑에 없으면 null', () => {
+    const abs = new Set(['C', 'V', 'N', 'D', 'T']);
+    expect(domainModelType({ name: '금액N15', dataType: 'NUMERIC', length: 15, scale: 0 }, abs)).toEqual({ t: 'N', len: 15, scale: 0 });
+    expect(domainModelType({ name: '명V100', dataType: 'VARCHAR', length: null, scale: null }, abs)).toEqual({ t: 'V', len: 100, scale: null });
+    expect(domainModelType({ name: '율N5_2', dataType: 'NUMERIC', length: null, scale: null }, abs)).toEqual({ t: 'N', len: 5, scale: 2 });
+    expect(domainModelType({ name: '등록일시', dataType: 'DATETIME', length: null, scale: null }, abs)).toEqual({ t: 'T', len: null, scale: null });
+    expect(domainModelType({ name: '여부', dataType: 'CHAR', length: 1, scale: null }, abs)).toEqual({ t: 'C', len: 1, scale: null });
+    expect(domainModelType({ name: '본문', dataType: 'CLOB', length: null, scale: null }, abs)).toBeNull();
+    expect(domainModelType({ name: 'N', dataType: 'BLOB', length: null, scale: null }, abs)).toBeNull();
+  });
+
+  it('[MD-52] 스냅샷 → 판정 입력 — 표준 칸은 toDdlExtra, 속성 도메인(dom)은 extra.attrs.domain(rules alignItemNow가 읽는 자리)', () => {
+    const snap = {
+      entities: [{ id: 'e1', name: '고객', phys: 'TB_CUST', desc: '', ref: null, imp: null, term: 'ET1',
+        attrs: [{ id: 'a1', name: '고객번호', phys: 'CUST_NO', type: 'V', len: 20, scale: null, pk: true, nn: true, dom: 'D1', desc: '', imp: null, s: 'ok', term: 'T1' }] }] as unknown as EntitySnap[],
+      relations: [],
+    };
+    const m = modelOfSnapshot(snap);
+    expect(m.entities[0]).toMatchObject({ id: 'e1', ref: null, attrs: [{ id: 'a1', type: 'V', len: 20, pk: true }] });
+    expect(m.extra?.attrs?.a1).toMatchObject({ s: 'ok', term: 'T1', domain: 'D1' });
+    expect(m.extra?.entities?.e1).toMatchObject({ term: 'ET1' });
+    expect(alignActions(judge(m)[0]!, m)).toEqual([]);
+  });
+});
