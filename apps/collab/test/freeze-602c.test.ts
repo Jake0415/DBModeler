@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import * as Y from 'yjs';
 import { COLLAB_RPC_PATHS, TEST_ACCOUNTS, encodeModelVersionStateNotice, type Actor, type ApprovalDoc } from '@neodb/domain';
 import { addEntity, liveItems, readMeta, toSnapshot, createDoc } from '@neodb/model-doc';
-import { snapshotHash, type RulesCtx } from '@neodb/rules';
+import { snapshotHash, submissionOf, type RulesCtx } from '@neodb/rules';
 import { judgeAccess } from '../src/access.js';
 import { loadConfig } from '../src/config.js';
 import { DocCtl, docFromBase, type Conn, type Ctx, type FreezeInfo } from '../src/doc-ctl.js';
@@ -29,18 +29,25 @@ function fakeStore(o: { failSaves?: number } = {}) {
   const cps: { seq: number; kind: string; label: string | null; by: string | null }[] = [];
   let version: VersionRow | null = { systemCode: 'ERP', state: 'edit', frozenSeq: null, frozenHash: null, frozenAt: null, frozenBy: null, freezeKey: null, freezeExpiresAt: null };
   const released: ExpiredFreeze[] = [];
+  /** readFails = 남은 readVersion 실패 수 · releaseCommits = 조건부 정리가 이 collab에서 커밋되는가(아니면 다른 collab이 아직 커밋 전 — 행 그대로) · base = 직전 확정본 본문 */
+  const ctl = { readFails: 0, releaseCommits: true, base: null as Record<string, unknown> | null };
   const store = {
     async saveBatch(_a: string, _v: number, r: readonly UpdateRow[]) { saves++; if (saves <= (o.failSaves ?? 0)) throw new Error('저장 실패(흉내)'); rows.push(...r); },
     async readUpdates() { return []; },
     async insertCheckpoint(_a: string, _v: number, cp: { seq: number; kind: string; label: string | null; by: string | null }) { cps.push({ seq: cp.seq, kind: cp.kind, label: cp.label, by: cp.by }); },
     async load() { return { cp: null, ups: [] }; },
-    async baseSnapshot() { return null; },
+    async baseSnapshot() { return ctl.base; },
     async lastDailyFirst() { return null; },
-    async readVersion() { return version; },
+    async readVersion() { if (ctl.readFails > 0) { ctl.readFails--; throw new Error('DB 일시 실패(흉내)'); } return version; },
     async expiredFreezes() { return []; },
-    async releaseExpired(f: ExpiredFreeze) { released.push(f); if (version) version = { ...version, frozenSeq: null, frozenHash: null, frozenAt: null, frozenBy: null, freezeKey: null, freezeExpiresAt: null }; return true; },
+    async releaseExpired(f: ExpiredFreeze) {
+      released.push(f);
+      if (!ctl.releaseCommits) return false;
+      if (version) version = { ...version, frozenSeq: null, frozenHash: null, frozenAt: null, frozenBy: null, freezeKey: null, freezeExpiresAt: null };
+      return true;
+    },
   };
-  return { store: store as unknown as Store, rows, cps, released, set: (v: Partial<VersionRow> | null) => { version = v === null ? null : { ...version!, ...v }; }, saves: () => saves };
+  return { store: store as unknown as Store, rows, cps, released, ctl, set: (v: Partial<VersionRow> | null) => { version = v === null ? null : { ...version!, ...v }; }, saves: () => saves };
 }
 
 const ctls: DocCtl[] = [];
@@ -328,15 +335,94 @@ describe('고정 RPC 경로(내부 RPC 서버에 더함 — infra 98 · 계약 c
 });
 
 describe('새 작업 버전 채우기(docFromBase — 할 일 6)', () => {
-  it('[ARCH-13.1] 직전 확정본 본문 → 같은 항목 · 메타는 새 버전 · 읽을 수 없는 본문이면 빈 문서', () => {
+  const srcDoc = () => {
     const src = createDoc({ systemCode: 'ERP', area: AREA, ver: 1 });
-    addEntity(src, { id: 'e1', name: '사원', phys: 'EMP', attrs: [{ id: 'a1', name: '사번', pk: true }] });
+    addEntity(src, { id: 'e1', name: '사원', phys: 'EMP', desc: '사원 정보', attrs: [{ id: 'a1', name: '사번', pk: true, nn: true, type: 'VARCHAR2', len: 10 }, { id: 'a2', name: '성명' }] });
+    addEntity(src, { id: 'e2', name: '부서', phys: 'DEPT', attrs: [{ id: 'b1', name: '부서코드', pk: true }] });
+    return src;
+  };
+  it('[ARCH-13.1] 직전 확정본 본문(toSnapshot 꼴) → 같은 항목 · 메타는 새 버전', () => {
+    const src = srcDoc();
     const body = JSON.parse(JSON.stringify(toSnapshot(src))) as Record<string, unknown>;
     const next = docFromBase(body, { systemCode: 'ERP', area: AREA, ver: 2 });
     expect(liveItems(next)).toEqual(liveItems(src));
     expect(readMeta(next)).toEqual({ systemCode: 'ERP', area: AREA, ver: 2 });
-    const empty = docFromBase({ legacy: true }, { systemCode: 'ERP', area: AREA, ver: 2 });
-    expect(liveItems(empty).entities).toEqual([]);
+  });
+  it('[ARCH-13.1][TP2602c-03] 실제 저장 꼴(submissionOf — schemaVer · meta 없음)으로도 복원 · 해시 같음', () => {
+    const src = srcDoc();
+    const body = JSON.parse(JSON.stringify(submissionOf(toSnapshot(src)))) as Record<string, unknown>;
+    expect(body.schemaVer).toBeUndefined();
+    const next = docFromBase(body, { systemCode: 'ERP', area: AREA, ver: 2 });
+    expect(liveItems(next).entities.map((e) => e.id)).toEqual(['e1', 'e2']);
+    expect(snapshotHash(toSnapshot(next))).toBe(snapshotHash(toSnapshot(src)));
+    expect(readMeta(next)).toEqual({ systemCode: 'ERP', area: AREA, ver: 2 });
+  });
+  it('[ARCH-13.1][TP2602c-03] 지원하지 않는 schemaVer · 모양이 틀린 본문 = 적재 오류(빈 문서로 바꾸지 않음) · 체크포인트 없음', async () => {
+    expect(() => docFromBase({ schemaVer: 999, entities: [], relations: [], views: [], memos: [] }, { systemCode: 'ERP', area: AREA, ver: 2 })).toThrow();
+    expect(() => docFromBase({ legacy: true }, { systemCode: 'ERP', area: AREA, ver: 2 })).toThrow();
+    const f = fakeStore();
+    f.ctl.base = { schemaVer: 999, entities: [], relations: [], views: [], memos: [] };
+    const doc = new Document(NAME);
+    const c = new DocCtl(doc.name, doc, AREA, 1, 'ERP', 'edit', f.store, cfgOf());
+    ctls.push(c);
+    await expect(c.load()).rejects.toMatchObject({ reason: 'load-failed' });
+    expect(f.cps).toEqual([]);
+  });
+});
+
+describe('수정 1 — 고정 해제는 DB 확인 뒤(TP2602c-04 · 05) · 열람 재검사 fail closed(TP2602c-01)', () => {
+  function svcOf(f: ReturnType<typeof fakeStore>, env: Record<string, string> = {}, loadWorld?: () => Promise<never>) {
+    const map = new Map<string, DocCtl>();
+    const s = new FreezeService({
+      store: f.store, cfg: cfgOf({ COLLAB_RETRY_BASE_MS: '20', COLLAB_RETRY_MAX_MS: '40', ...env }), ctls: map, log: () => undefined,
+      async openDoc() { if (!map.has(NAME)) map.set(NAME, makeCtl(f.store).ctl); return { async disconnect() { /* 없음 */ } }; },
+      ...(loadWorld ? { loadWorld } : {}),
+    });
+    services.push(s);
+    return { s, map };
+  }
+  const req = { areaId: AREA, ver: 1, key: 'K1', by: 'tmod' };
+  const expiredCols = (key: string): Partial<VersionRow> => ({ frozenSeq: 0, frozenHash: HASH, frozenAt: new Date(Date.now() - 700_000), frozenBy: 'x', freezeKey: key, freezeExpiresAt: new Date(Date.now() - 1000) });
+
+  it('[D-040][TP2602c-04] 메모리 고정 만료 때 DB 재확인이 실패하면 다시 시도 — DB가 돌아온 뒤 해제', async () => {
+    const f = fakeStore();
+    const { s, map } = svcOf(f, { COLLAB_FREEZE_MEMORY_TTL_MS: '50' });
+    expect(await s.freeze(req)).toMatchObject({ ok: true });
+    const ctl = map.get(NAME)!;
+    f.ctl.readFails = 3; // 만료 시점 DB 조회 3번 실패
+    await new Promise((r) => setTimeout(r, 120));
+    await until(() => !ctl.isFrozen, 3000);
+    expect(f.ctl.readFails).toBe(0);
+  });
+
+  it('[D-040][TP2602c-05] 앱 시각으로 만료여도 DB 고정 칸이 남아 있으면(조건부 정리 미커밋) 풀지 않는다 — 정리가 커밋된 뒤에만', async () => {
+    const f = fakeStore();
+    const { s, map } = svcOf(f);
+    map.set(NAME, makeCtl(f.store).ctl);
+    const ctl = map.get(NAME)!;
+    f.set(expiredCols('K-OLD'));
+    f.ctl.releaseCommits = false; // 다른 collab의 정리가 아직 커밋 전(또는 DB 시각으로는 만료 전)
+    await s.resync(NAME);
+    expect(ctl.frozen).toMatchObject({ key: 'K-OLD', source: 'db' });
+    // RPC도 새 고정을 주지 않는다(칸이 남아 있다)
+    expect(await s.freeze(req)).toEqual({ ok: false, reason: 'frozen_other_key' });
+    f.ctl.releaseCommits = true;
+    await s.resync(NAME);
+    expect(ctl.isFrozen).toBe(false);
+  });
+
+  it('[ARCH-13.2][TP2602c-01] review 열람 재검사가 DB 오류면 연결을 닫는다(fail closed) · 상태를 바꾸기 전에 판정', async () => {
+    const f = fakeStore();
+    const { s, map } = svcOf(f, {}, async () => { throw new Error('DB 오류(흉내)'); });
+    const { ctl, doc } = makeCtl(f.store);
+    map.set(NAME, ctl);
+    const closed: string[] = [];
+    const conn = { context: ctxOf(actorOf('tmod')), readOnly: false, sendStateless: () => undefined, close: (e: { reason: string }) => closed.push(e.reason) } as unknown as Conn;
+    (doc as unknown as { getConnections(): Conn[] }).getConnections = () => [conn];
+    f.set({ state: 'review' });
+    await s.resync(NAME);
+    expect(closed).toEqual(['load-failed']);
+    expect(ctl.state).toBe('review');
   });
 });
 

@@ -10,7 +10,7 @@ import * as Y from 'yjs';
 import { COLLAB_RPC_PATHS, COLLAB_RPC_PREFIX, MODEL_VERSION_STATE_CHANNEL, defaultCheckPolicy, encodeModelVersionStateNotice, type ModelVersionStateEvent } from '@neodb/domain';
 import { addEntity, batchPath, docName, liveItems, toSnapshot, type BatchRequest } from '@neodb/model-doc';
 import type { BatchKindHandler } from '../../src/batch/types.js';
-import { snapshotHash } from '@neodb/rules';
+import { snapshotHash, submissionOf } from '@neodb/rules';
 import { addUser } from '../../../api/test/integration/api.js';
 import { replayUpdate } from '../../src/doc-ctl.js';
 import { startCollab, type CollabServer } from '../../src/server.js';
@@ -81,7 +81,8 @@ describe('통합: 확정 신청 고정 · 상태 반응(T-P2-602c)', () => {
   const maxSeq = async (areaId: string, ver = 1) => Number((await w.sql<{ m: string | null }>(`select max(seq) as m from model.ydoc_updates where area_id = $1 and ver = $2`, [areaId, ver]))[0]!.m ?? 0);
   /** API 커밋 흉내 — 스냅샷(본문 = seq까지 문서) · review 전환(고정 칸 비움) · 결재 문서(da → biz → final) · 신청 이력 + NOTIFY review */
   async function commitReview(areaId: string, r: { seq: number; hash: string }) {
-    const body = toSnapshot(await docAt(areaId, r.seq));
+    // 실제 저장 꼴 = 정규화 제출본(submissionOf — schemaVer · meta 없음, TP2602c-03)
+    const body = submissionOf(toSnapshot(await docAt(areaId, r.seq)));
     const [s] = await w.sql<{ id: string }>(`insert into model.snapshots (area_id, ver, hash, body, seq, by, check_ver) values ($1, 1, $2, $3, $4, 'mod', $5) returning id`,
       [areaId, r.hash, JSON.stringify(body), r.seq, defaultCheckPolicy().ver]);
     await w.sql(`update model.model_versions set state = 'review', snapshot_id = $2, frozen_seq = null, frozen_hash = null, frozen_at = null, frozen_by = null, freeze_key = null, freeze_expires_at = null
@@ -346,7 +347,8 @@ describe('통합: 확정 신청 고정 · 상태 반응(T-P2-602c)', () => {
     expect(v.of('state').at(-1)).toMatchObject({ state: 'confirmed', readOnly: true });
     const n = await open('mod', area, { ver: 2 });
     expect(n.of('state').at(-1)).toMatchObject({ state: 'edit', readOnly: false });
-    expect(liveItems(n.doc)).toEqual({ entities: body.entities, relations: body.relations, views: body.views, memos: body.memos });
+    expect(liveItems(n.doc).entities.map((e) => e.id)).toEqual(body.entities.map((e) => e.id));
+    expect(snapshotHash(toSnapshot(n.doc))).toBe(r.hash); // 직전 확정본과 같은 내용(TP2602c-03)
     expect(n.doc.getMap('meta').get('ver')).toBe(2);
   });
 
@@ -378,6 +380,59 @@ describe('통합: 확정 신청 고정 · 상태 반응(T-P2-602c)', () => {
     const done = await pending;
     expect(done.status).toBe(200);
     expect(r2).toMatchObject({ ok: true, seq: done.body.seqTo });
+  });
+
+  it('[ARCH-13.2][TP2602c-01] review 알림이 늦어도(유실) 새 접속은 초기 동기화 전에 DB 상태 · 열람 권한으로 판정 — 범위 밖 거부 · 신청자 readOnly · 열린 연결도 review로', async () => {
+    const area = await w.newArea('HR', '알림-지연');
+    const old = await open('mod', area);
+    const r = await freeze(area, 'K-LATE');
+    if (!r.ok) throw new Error('고정 실패');
+    await writeFreezeCols(area, r, 'K-LATE');
+    // 커밋하되 NOTIFY는 아직 안 옴(지연) — 메모리는 edit
+    const body = submissionOf(toSnapshot(await docAt(area, r.seq)));
+    const [s] = await w.sql<{ id: string }>(`insert into model.snapshots (area_id, ver, hash, body, seq, by, check_ver) values ($1, 1, $2, $3, $4, 'mod', $5) returning id`,
+      [area, r.hash, JSON.stringify(body), r.seq, defaultCheckPolicy().ver]);
+    await w.sql(`update model.model_versions set state = 'review', snapshot_id = $2, frozen_seq = null, frozen_hash = null, frozen_at = null, frozen_by = null, freeze_key = null, freeze_expires_at = null
+      where area_id = $1 and ver = 1`, [area, s!.id]);
+    await w.sql(`insert into appr.documents (id, type, step, line, system_code, req, key, area, model_ver, why, snapshot_id, snapshot_hash)
+      values ('M-LATE', 'model', 'da', array['da','final'], 'HR', 'mod', $1, $2, 1, '확정 신청', $3, $4)`, [`model:${area}`, area, s!.id, r.hash]);
+    expect(srv.ctls.get(docName(area, 1))?.state).toBe('edit');
+    const hidden = await TestClient.tryOpen({ url: srv.url, name: docName(area, 1), cookie: w.tok.biz2 });
+    clients.push(hidden.client);
+    expect(hidden.denied).toBe('review-hidden');
+    expect(hidden.client.doc.getMap('entities').size).toBe(0); // 초기 동기화 없음
+    const req = await open('mod', area);
+    expect(req.of('state').at(-1)).toMatchObject({ state: 'review', readOnly: true });
+    await waitFor(() => old.of('state').at(-1)?.state === 'review', 5000, '열린 연결도 review');
+  });
+
+  it('[ARCH-13.2][TP2602c-02] 열람 판정을 풀 크기보다 많이 동시에 — 멈추지 않는다(정책도 같은 연결 · 같은 읽기 트랜잭션)', async () => {
+    const all = Promise.all(Array.from({ length: 16 }, () => srv.freeze.canSee(w.areas.review, 1, 'mod')));
+    const r = await Promise.race([all, new Promise<'timeout'>((res) => setTimeout(() => res('timeout'), 8_000))]);
+    expect(r).toEqual(Array.from({ length: 16 }, () => true));
+  });
+
+  it('[D-040][TP2602c-05] 만료 정리와 재동기화 경합 — 다른 collab의 정리가 커밋되기 전에는 쓰기를 열지 않고, 커밋된 뒤에만 연다', async () => {
+    const area = await w.newArea('HR', '만료-경합');
+    await w.sql(`update model.model_versions set frozen_seq = 0, frozen_hash = $2, frozen_at = now() - interval '1 minute', frozen_by = 'mod', freeze_key = 'K-RACE',
+      freeze_expires_at = now() + interval '10 minutes' where area_id = $1 and ver = 1`, [area, 'c'.repeat(64)]);
+    const c = await open('mod', area);
+    expect(c.of('state').at(-1)).toMatchObject({ frozen: true });
+    await w.sql(`update model.model_versions set frozen_at = now() - interval '20 minutes', freeze_expires_at = now() - interval '1 second' where area_id = $1 and ver = 1`, [area]);
+    // 다른 collab의 조건부 정리가 행을 잡고 아직 커밋 전
+    const other = await w.pg.owner.pool.connect();
+    await other.query('begin');
+    await other.query(`update model.model_versions set frozen_seq = null, frozen_hash = null, frozen_at = null, frozen_by = null, freeze_key = null, freeze_expires_at = null
+      where area_id = $1 and ver = 1 and freeze_key = 'K-RACE' and freeze_expires_at < now()`, [area]);
+    const resync = srv.freeze.resync(docName(area, 1));
+    await new Promise((res) => setTimeout(res, 300));
+    addEntity(c.doc, { id: 'race', name: '경합 중', phys: 'RACE' });
+    await waitFor(() => c.of('reject').some((x) => x.reason === 'frozen'), 5000, '커밋 전 frozen 거부');
+    expect(await maxSeq(area)).toBe(0);
+    await other.query('commit');
+    other.release();
+    await resync;
+    await waitFor(() => c.of('state').at(-1)?.frozen === false, 5000, '커밋 뒤 해제');
   });
 
   it('[F-108] 고정 중 회수 — 회수된 그 세션의 연결만 닫힘을 기다린다(누적 수에 기대지 않음) · 다른 연결은 고정 그대로', async () => {
