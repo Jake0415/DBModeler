@@ -66,3 +66,24 @@ describe('seqConflict', () => {
     expect(seqConflict('23505')).toBe(false);
   });
 });
+
+describe('작업본 시점 · 되돌리기 칸(T-P2-406k · 0015)', () => {
+  const col = (t: PgTable, n: string) => cfg(t).columns.find((c) => c.name === n);
+  const checks = (t: PgTable) => cfg(t).checks.map((c) => c.name);
+
+  it('[ARCH-13.1][W-4] 체크포인트 stats jsonb null 허용 + 객체 검사', () => {
+    expect(col(ydocCheckpoints, 'stats')?.getSQLType()).toBe('jsonb');
+    expect(col(ydocCheckpoints, 'stats')?.notNull).toBe(false);
+    expect(checks(ydocCheckpoints)).toContain('ydoc_checkpoints_stats_ck');
+  });
+
+  it('[ARCH-13.1][W-5] 묶음 request_key text null 허용 + 길이 검사 + 부분 고유 색인', () => {
+    expect(col(changeBatches, 'request_key')?.getSQLType()).toBe('text');
+    expect(col(changeBatches, 'request_key')?.notNull).toBe(false);
+    expect(checks(changeBatches)).toContain('change_batches_request_key_ck');
+    const i = idx(changeBatches).change_batches_request_key_uq;
+    expect(i?.unique).toBe(true);
+    expect(idxCols(changeBatches, 'change_batches_request_key_uq')).toEqual(['request_key']);
+    expect(i?.where).toBeDefined();
+  });
+});
