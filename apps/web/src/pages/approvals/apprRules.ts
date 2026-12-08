@@ -285,6 +285,8 @@ export function finalBlock(d: Pick<ApprovalDetail, 'req' | 'line' | 'history'>, 
   if (d.req === meId) return '신청자는 최종 승인할 수 없습니다(최종 승인 독립성)';
   const first = d.line.steps[0];
   if (first && first !== 'final' && d.history.some((h) => h.act === 'approve' && h.step === first && h.who === meId)) return '1단계 승인자는 최종 승인할 수 없습니다(최종 승인 독립성)';
+  // FB-7 · BH-approvals-171 — 업무 검토 승인자도 최종 승인할 수 없다(06-fb7-contract §3 독립성)
+  if (d.history.some((h) => h.act === 'approve' && h.step === 'biz' && h.who === meId)) return '업무 검토 승인자는 최종 승인할 수 없습니다(최종 승인 독립성)';
   return null;
 }
 
@@ -311,6 +313,31 @@ export function nextStepOf(d: Pick<ApprovalSummary, 'step' | 'line'>): ApprovalS
   const i = d.line.steps.indexOf(d.step);
   return d.line.steps[i + 1] ?? 'done';
 }
+/** 목록 미니 스테퍼 한 칸 — done 채움 · cur 진행 중 · wait 대기 · skip 진행 안 함 · none 칸 없음(최종 없는 결재선) */
+export type MiniDot = 'done' | 'cur' | 'wait' | 'skip' | 'none';
+/**
+ * 목록 미니 스테퍼(목업 app.js docSteps 2660 ~ 2679줄 · BH-approvals-168) — 신청 · DA 승인 · (업무 검토) · 최종 승인. 화면 낭독 ‘n단계 중 k단계, ’.
+ * 목록 요약(ApprovalSummary)에는 이력이 없어 반려 · 회수 문서는 멈춘 단계를 알 수 없다 — 결재선 칸은 모두 ‘진행 안 함’(상세 스테퍼는 이력으로 그린다).
+ */
+export function miniSteps(d: Pick<ApprovalSummary, 'step' | 'line'>): { dots: Array<{ label: string; st: MiniDot }>; sr: string } {
+  const L = d.line.steps as readonly string[];
+  const noFinal = !L.includes('final');
+  const slots: Array<[string, string]> = [['신청', 'req'], ['DA 승인', 'da'], ...(L.includes('biz') ? ([['업무 검토', 'biz']] as Array<[string, string]>) : []), ['최종 승인', 'final']];
+  const at = isLive(d.step) ? L.indexOf(d.step) : -1;
+  const st = (s: string): MiniDot => {
+    if (s === 'req') return 'done';
+    if (s === 'final' && noFinal) return 'none';
+    if (d.step === 'done') return 'done';
+    if (!isLive(d.step)) return 'skip';
+    const i = L.indexOf(s);
+    return i < at ? 'done' : i === at ? 'cur' : 'wait';
+  };
+  const dots = slots.map(([label, s]) => ({ label, st: st(s) }));
+  const total = dots.length - (noFinal ? 1 : 0);
+  const cur = dots.findIndex((x) => x.st === 'cur');
+  return { dots, sr: cur >= 0 ? `${total}단계 중 ${cur + 1}단계, ` : d.step === 'done' ? `${total}단계 모두 완료, ` : '' };
+}
+
 /** 승인 창(MO-24) 요약 둘째 줄(목업 755줄) */
 export function approveSummary(d: ApprovalDetail, nm: number): string {
   const nx = nextStepOf(d);

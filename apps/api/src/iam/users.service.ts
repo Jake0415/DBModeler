@@ -1,8 +1,8 @@
 import { Injectable } from '@nestjs/common';
 import { hash } from '@node-rs/argon2';
 import { DrizzleQueryError, and, asc, eq, getTableName, gt, gte, inArray, isNotNull, isNull, lte, ne, or, sql, type SQL } from 'drizzle-orm';
-import { schema } from '@neodb/db';
-import { ACCT_KIND, ROLES, ROLE_NAME, type Actor, type Role } from '@neodb/domain';
+import { replaceUserAreas, schema } from '@neodb/db';
+import { ACCT_KIND, ALL_SYSTEMS, ROLES, ROLE_NAME, type Actor, type Role } from '@neodb/domain';
 import { canUser, permOf } from '@neodb/rules';
 import { escapeLike } from '../audit/query.js';
 import { baseCtx } from '../auth/guards.js';
@@ -13,6 +13,8 @@ import { AppError, fail } from '../common/errors.js';
 import {
   SOON_DAYS,
   applyUserPatch,
+  areasError,
+  areasOutsideMsg,
   encodeUserCursor,
   mergeUserPatch,
   parseCreateUser,
@@ -35,12 +37,14 @@ import {
   type UserAct,
 } from './user-rules.js';
 
-const U = schema.users, UR = schema.userRoles, US = schema.userSystems, RID = schema.reservedIds, AE = schema.auditEvents;
+const U = schema.users, UR = schema.userRoles, US = schema.userSystems, UA = schema.userAreas, AREA = schema.areas, RID = schema.reservedIds, AE = schema.auditEvents;
 const name = sql.identifier;
 /** 바깥 문장의 사용자 행 id — 하위 질의가 같은 문장(같은 스냅샷)에서 역할 · 담당을 읽는다(session.service.ts와 같은 방식) */
 const OUTER_ID = sql`${name(getTableName(U))}.${name(U.id.name)}`;
 const ROLES_OF = sql<Role[]>`coalesce((select array_agg(r.${name(UR.role.name)}) from ${UR} r where r.${name(UR.userId.name)} = ${OUTER_ID}), '{}')`;
 const SYSTEMS_OF = sql<string[]>`coalesce((select array_agg(y.${name(US.systemCode.name)}) from ${US} y where y.${name(US.userId.name)} = ${OUTER_ID}), '{}')`;
+/** 할당 업무 영역(T-P2-605 · FB-7) — 영역 id 문자열(소문자 uuid) 순 */
+const AREAS_OF = sql<string[]>`coalesce((select array_agg(a.${name(UA.areaId.name)}::text order by a.${name(UA.areaId.name)}) from ${UA} a where a.${name(UA.userId.name)} = ${OUTER_ID}), '{}')`;
 /**
  * 마지막 접속 = 감사 ‘로그인’(성공)의 가장 최근 시각(UTC · 밀리초). 사용자 표에 칸이 없어 감사 표를 읽는다(앱 계정은 audit SELECT 가능).
  * 실행자 인덱스(events_actor_idx)로 파티션마다 찾는다 — 한 페이지(최대 200명)만.
@@ -51,14 +55,14 @@ const LAST_LOGIN = sql<string | null>`(select to_char(max(e.${name(AE.at.name)})
 const STATE_COLS = {
   id: U.id, name: U.name, company: U.company, org: U.org, phone: U.phone, mail: U.mail, auth: U.auth, status: U.status, kind: U.kind,
   until: U.until, viewScope: U.viewScope, viewWhy: U.viewWhy, pwTemp: U.pwTemp, pwAt: U.pwAt, fails: U.fails, lockUntil: U.lockUntil,
-  createdAt: U.createdAt, roles: ROLES_OF, systems: SYSTEMS_OF,
+  createdAt: U.createdAt, roles: ROLES_OF, systems: SYSTEMS_OF, areas: AREAS_OF,
 };
 const ITEM_COLS = { ...STATE_COLS, lastLogin: LAST_LOGIN };
 /** STATE_COLS로 읽은 행 */
 interface StateRow {
   id: string; name: string; company: string; org: string; phone: string; mail: string; auth: 'local' | 'sso'; status: 'active' | 'stopped' | 'locked';
   kind: 'in' | 'out' | 'aud'; until: string | null; viewScope: 'org' | 'sys' | null; viewWhy: string | null; pwTemp: boolean; pwAt: Date | null;
-  fails: number; lockUntil: Date | null; createdAt: Date; roles: Role[]; systems: string[];
+  fails: number; lockUntil: Date | null; createdAt: Date; roles: Role[]; systems: string[]; areas: string[];
 }
 type ItemRow = StateRow & { lastLogin: string | null };
 
@@ -73,6 +77,8 @@ export interface UserItem {
   /** 빈 배열 = 조회만 */
   roles: Role[];
   systems: string[];
+  /** 할당 업무 영역 id(업무 담당자만 — FB-7) */
+  areas: string[];
   auth: 'local' | 'sso';
   status: 'active' | 'stopped' | 'locked';
   kind: 'in' | 'out' | 'aud';
@@ -99,13 +105,13 @@ const byRoleOrder = (roles: readonly Role[]) => ROLES.filter((r) => roles.includ
 const iso = (d: Date | null) => (d ? d.toISOString() : null);
 const toItem = (r: ItemRow): UserItem => ({
   id: r.id, name: r.name, company: r.company, org: r.org, phone: r.phone, mail: r.mail,
-  roles: byRoleOrder(r.roles), systems: [...r.systems].sort(), auth: r.auth, status: r.status, kind: r.kind,
+  roles: byRoleOrder(r.roles), systems: [...r.systems].sort(), areas: [...r.areas].sort(), auth: r.auth, status: r.status, kind: r.kind,
   until: r.until ?? null, viewScope: r.viewScope ?? null, viewWhy: r.viewWhy ?? null, pwTemp: r.pwTemp, pwAt: iso(r.pwAt), fails: r.fails,
   lockUntil: iso(r.lockUntil), createdAt: r.createdAt.toISOString(), lastLogin: r.lastLogin,
 });
 const toState = (r: StateRow): UserState => ({
   company: r.company, org: r.org, name: r.name, phone: r.phone, mail: r.mail, roles: byRoleOrder(r.roles), systems: [...r.systems].sort(),
-  kind: r.kind, until: r.until ?? null, viewScope: r.viewScope ?? null, viewWhy: r.viewWhy ?? null,
+  areas: [...r.areas].sort(), kind: r.kind, until: r.until ?? null, viewScope: r.viewScope ?? null, viewWhy: r.viewWhy ?? null,
 });
 
 const notFound = () => fail('NOT_FOUND');
@@ -216,6 +222,7 @@ export class UsersService {
     const ip = origin.ip;
     return this.write(actor, origin, async (tx) => {
       await this.assertUnique(tx, { id: input.id, mail: input.mail });
+      await this.checkAreas(tx, input); // 입력 검사(400)는 높은 역할 판정(409)보다 먼저 — 목업 problems() → gateHigh
       const today = todayStr();
       const gate = highRoleGate(null, input, { activeOwners: await this.activeOwnerCount(tx, today), targetAfter: { status: 'active', until: input.until }, today });
       this.gateOrThrow(gate, '등록');
@@ -226,6 +233,7 @@ export class UsersService {
       });
       if (input.roles.length) await tx.insert(UR).values(input.roles.map((role) => ({ userId: input.id, role })));
       await tx.insert(US).values(input.systems.map((systemCode) => ({ userId: input.id, systemCode })));
+      if (input.areas.length) await replaceUserAreas(tx, input.id, input.areas, actor.id);
       const roleText = input.roles.map((r) => ROLE_NAME[r]).join('·') || '조회만';
       const why = `${input.company} · ${input.org} · ${ACCT_KIND[input.kind]}${input.until ? ` · 기한 ${input.until}` : ''} · 역할 ${roleText} · 담당 ${input.systems.join(', ')}`;
       await this.writeAudit(tx, actor, ip, '사용자 등록', `${input.name} (${input.id})`, why, '등록하');
@@ -250,7 +258,8 @@ export class UsersService {
       // 자기 보호는 입력 검사보다 먼저(15:75) — 합친 값으로 판정
       if (actor.id === id && selfProtectedChange(prev, mergeUserPatch(prev, patch))) throw fail('FORBIDDEN_SELF_ROLE_CHANGE');
       const next = applyUserPatch(prev, patch);
-      const d = describeUserChange(prev, next);
+      const areaNames = await this.checkAreas(tx, next, prev.areas);
+      const d = describeUserChange(prev, next, (a) => areaNames.get(a) ?? a);
       if (!d.changed) return { changed: false, user: await this.findIn(tx, id) };
       const activeAfter = cur.status !== 'stopped' && next.roles.includes('admin');
       if (leavesNoAdmin({ activeAdminIds: await this.activeAdminIds(tx), targetId: id, targetActiveAdminAfter: activeAfter })) throw conflict('last_admin', '저장');
@@ -269,7 +278,9 @@ export class UsersService {
       const sysOut = prev.systems.filter((s) => !next.systems.includes(s)), sysIn = next.systems.filter((s) => !prev.systems.includes(s));
       if (sysOut.length) await tx.delete(US).where(and(eq(US.userId, id), inArray(US.systemCode, sysOut)));
       if (sysIn.length) await tx.insert(US).values(sysIn.map((systemCode) => ({ userId: id, systemCode })));
-      if (d.rolesRemoved || d.systemsReduced) await this.sessions.revokeAll(id, tx); // 목업 702 · 707줄 · 14:100
+      if (prev.areas.join() !== next.areas.join()) await replaceUserAreas(tx, id, next.areas, actor.id);
+      // 역할 빼기 · 담당 줄이기 · 할당 업무 영역 줄이기(F7-03)는 그 사람의 열린 세션을 끝낸다 — 목업 702 · 707줄 · 14:100
+      if (d.rolesRemoved || d.systemsReduced || d.areasReduced) await this.sessions.revokeAll(id, tx);
 
       await this.writeAudit(tx, actor, ip, d.act, `${next.name} (${id})`, d.why, '저장하');
       if (gate.kind === 'boot') await this.writeAudit(tx, actor, ip, '첫 기관 담당자 지정', `${next.name} (${id})`, '기관 담당자가 0명이라 Admin이 바로 지정(N-01)', '저장하');
@@ -406,7 +417,7 @@ export class UsersService {
   private async recheckActor(tx: Tx, actor: Actor, origin: WriteOrigin): Promise<void> {
     const [r] = await tx.select({ ...STATE_COLS, sessRev: U.sessRev }).from(U).where(eq(U.id, actor.id));
     const fresh: FreshActor | undefined = r && {
-      id: r.id, name: r.name, roles: r.roles, systems: r.systems, status: r.status, kind: r.kind,
+      id: r.id, name: r.name, roles: r.roles, systems: r.systems, areas: r.areas, status: r.status, kind: r.kind,
       until: r.until ?? undefined, viewScope: r.viewScope ?? undefined, pwTemp: r.pwTemp, sessRev: r.sessRev, lockUntil: r.lockUntil,
     };
     const why = actorRecheck(fresh, origin.rev, Date.now());
@@ -440,7 +451,26 @@ export class UsersService {
 
   /** 높은 역할 판정 결과 처리 — Q-6 임시 동작(user-rules.ts HIGH_ROLE_POLICY): 확인이 필요한 부분이 있으면 요청 전체를 409 */
   private gateOrThrow(gate: HighGate, action: string): void {
-    if (gate.kind === 'needs_owner_confirm') throw conflict('needs_owner_confirm', action, { roles: gate.roles, systems: gate.systems });
+    if (gate.kind === 'needs_owner_confirm') throw conflict('needs_owner_confirm', action, { roles: gate.roles, systems: gate.systems, areas: gate.areas });
+  }
+
+  /**
+   * 할당 업무 영역 DB 검사(목업 settings.html 601 · 602줄 — 형식 · 업무 담당자 역할은 user-input checkState가 먼저) — 400 VALIDATION_FORMAT(field areas).
+   * 새로 넣는 영역은 있고 지우지 않은 것이어야 한다(keep = 이미 할당된 영역은 지운 영역이어도 그대로 둘 수 있다 — 빼기만은 언제나 된다).
+   * 모든 할당 영역의 시스템은 담당 시스템 안(‘전체’면 통과 — F7-04). 영역 id → 이름(감사 문구)을 돌려준다.
+   */
+  private async checkAreas(tx: Tx, s: { areas: readonly string[]; systems: readonly string[] }, keep: readonly string[] = []): Promise<Map<string, string>> {
+    const ids = [...new Set([...s.areas, ...keep])];
+    if (!ids.length) return new Map();
+    const rows = await tx.select({ id: AREA.id, name: AREA.name, systemCode: AREA.systemCode, deletedAt: AREA.deletedAt }).from(AREA).where(inArray(AREA.id, ids));
+    const byId = new Map(rows.map((r) => [r.id, r]));
+    const missing = s.areas.filter((a) => !keep.includes(a) && (!byId.get(a) || byId.get(a)!.deletedAt));
+    if (missing.length) throw areasError('없거나 삭제된 업무 영역입니다 — 목록을 새로 고친 뒤 다시 고르세요', { reason: 'unknown_area', areas: missing });
+    if (!s.systems.includes(ALL_SYSTEMS)) {
+      const out = s.areas.filter((a) => { const r = byId.get(a); return !r || !s.systems.includes(r.systemCode); });
+      if (out.length) throw areasError(areasOutsideMsg(out.map((a) => byId.get(a)?.name ?? a)), { reason: 'outside_systems', areas: out });
+    }
+    return new Map(rows.map((r) => [r.id, r.name]));
   }
 
   /** 감사 — 업무 변경과 같은 트랜잭션. 실패하면 트랜잭션 전체를 되돌리고 500 SERVER_AUDIT_FAILED(verb) */

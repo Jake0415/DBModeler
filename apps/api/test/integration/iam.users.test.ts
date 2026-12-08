@@ -152,10 +152,10 @@ describe('통합: 설정 › 사용자 API(T-P1-05)', () => {
       expect(editMail.body).toMatchObject({ code: 'CONFLICT_DUPLICATE', field: 'mail' });
     });
 
-    it('입력 검사는 HTTP에서도 같다 — ID 형식 · 외주 기한 없음 · 표가 없는 칸(areas)', async () => {
+    it('입력 검사는 HTTP에서도 같다 — ID 형식 · 외주 기한 없음 · 할당 영역 id 형식(T-P2-605)', async () => {
       expect((await post('', newUser('1bad'))).body).toMatchObject({ code: 'VALIDATION_FORMAT', field: 'id' });
       expect((await post('', newUser('out.user', { kind: 'out' }))).body).toMatchObject({ code: 'VALIDATION_REQUIRED_SELECT', field: 'until' });
-      expect((await post('', newUser('area.user', { areas: ['A1'] }))).body).toMatchObject({ code: 'VALIDATION_MALFORMED', field: 'areas' });
+      expect((await post('', newUser('area.user', { areas: ['A1'] }))).body).toMatchObject({ code: 'VALIDATION_FORMAT', field: 'areas' });
       expect((await post('', newUser('out.ok', { kind: 'out', until: '2027-06-30' }))).status).toBe(201);
     });
   });

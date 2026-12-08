@@ -2,11 +2,11 @@ import { Inject, Injectable } from '@nestjs/common';
 import { and, eq, inArray, sql, type SQL } from 'drizzle-orm';
 import { insertAudit, insertReservations, isOpenDocKeyConflict, reservationConflict, reservationRow, schema, writeOutbox, type DbTx } from '@neodb/db';
 import {
-  APPR_DENY_ERROR, APPR_DONE_STEPS, APPR_REVIEW_STEPS, ERRORS, apprActLabel, apprDocKey, type Actor, type ApprAct, type ApprDenyReason, type AuditValues,
+  APPR_ATTACH_FINAL_WHY, APPR_DENY_ERROR, APPR_DONE_STEPS, APPR_REVIEW_STEPS, ERRORS, apprActLabel, apprDocKey, type Actor, type ApprAct, type ApprDenyReason, type AuditValues,
   type DictBasketItem, type ReservationKey, type Step,
 } from '@neodb/domain';
 import {
-  apprTransition, basketOrder, canUser, canUserAct, canUserSeeDoc, docVisibility, lineFor, lineGaps, recheckTargets, reservationKeys, reservationKeyText,
+  apprTransition, approversFor, basketOrder, canUser, canUserAct, canUserSeeDoc, docVisibility, lineFor, lineGaps, recheckTargets, reservationKeys, reservationKeyText,
   selfApprovalHasFinal, type ApprFlowDoc, type ApprTransitionResult, type PermId, type RulesCtx,
 } from '@neodb/rules';
 import { baseCtx } from '../auth/guards.js';
@@ -21,6 +21,7 @@ import {
   DOC_COLS, LIST_ORDER, afterCursor, loadDoc, loadHist, loadItems, loadPolicy, loadRulesCtx, toApprovalDoc, visibilitySql, type DocRow, type HistRow, type ItemRow, type PolicyRow,
 } from './approvals.sql.js';
 import { APPR_ITEM_CHECK, itemCheckFail, type ItemCheckPort } from './item-check.port.js';
+import { APPR_MODEL_EFFECTS, type ModelEffectDoc, type ModelEffectsPort } from './model-effects.js';
 
 /** 쓰기 요청의 출처 — 감사 IP와 이 요청 세션의 rev(세션이 없으면 null) */
 export interface WriteOrigin { ip: string | null; rev: number | null }
@@ -108,6 +109,7 @@ export class ApprovalsService {
     @InjectDb() private readonly db: Db,
     @Inject(APPR_APPLY) private readonly apply: ApprApplyPort,
     @Inject(APPR_ITEM_CHECK) private readonly itemCheck: ItemCheckPort,
+    @Inject(APPR_MODEL_EFFECTS) private readonly model: ModelEffectsPort,
   ) {}
 
   /* ---------- 공통 ---------- */
@@ -414,11 +416,21 @@ export class ApprovalsService {
           return { recheck: res.problems };
         }
       }
-      if (r.effects.includes('model.confirm') || r.effects.includes('model.version_edit')) {
-        // 모델 문서 부수 효과는 T-P2-602 · 605 — W1에는 모델 문서가 생기지 않는다
-        throw new AppError(ERRORS.SERVER_INTERNAL.status, 'SERVER_INTERNAL', '모델 확정 문서 처리는 아직 연결되지 않았습니다(T-P2-602 · 605)', undefined, { reason: 'model_not_ready' });
+      // ⑤-2 모델 문서 부수 효과 — 포트(같은 트랜잭션 · 문서 잠금 뒤, 던지면 전부 롤백). 마지막 승인은 재검사 자리를 먼저(실패면 사전과 같은 recheck_fail)
+      if (r.effects.includes('model.confirm')) {
+        const mdoc = this.modelDoc(d);
+        const chk = await this.model.recheckBeforeConfirm(tx, mdoc);
+        if (!chk.ok) {
+          const why = chk.problems.map((p) => `${p.key}: ${p.message}`).join(' · ').slice(0, 1000) || '재검사 실패';
+          await tx.insert(H).values({ docId: d.id, step: d.step, act: 'recheck_fail', who: me.id, forId: r.forId, self: r.self, why });
+          await this.audit(tx, me, origin, { act: '재검사 실패', target: `${d.title}(${d.id})`, why, forId: r.forId }, '재검사 기록');
+          return { recheck: chk.problems };
+        }
+        await this.model.confirm(tx, mdoc);
+      } else if (r.effects.includes('model.version_edit')) {
+        await this.model.backToEdit(tx, this.modelDoc(d), act === 'withdraw' ? 'withdraw' : 'reject');
       }
-      await this.write(tx, d, r, me, origin, items);
+      await this.write(tx, d, r, me, origin, items, ctx);
       const nd = (await loadDoc(tx, d.id))!;
       return { ok: await this.detail(tx, ctx, me, nd, names) };
     });
@@ -426,8 +438,12 @@ export class ApprovalsService {
     return out.ok;
   }
 
-  /** 허용된 전이 쓰기 — 문서(rev 조건) · 항목 · 예약 · 이력 · 감사 · outbox */
-  private async write(tx: DbTx, d: DocRow, r: Extract<ApprTransitionResult, { ok: true }>, me: Actor, origin: WriteOrigin, items: readonly ItemRow[]) {
+  private modelDoc(d: DocRow): ModelEffectDoc {
+    return { id: d.id, area: d.area, modelVer: d.modelVer, snapshotId: d.snapshotId, snapshotHash: d.snapshotHash };
+  }
+
+  /** 허용된 전이 쓰기 — 문서(rev 조건) · 항목 · 예약 · 이력(+ 서버 이력 attach_final · biz_unassigned) · 감사 · outbox */
+  private async write(tx: DbTx, d: DocRow, r: Extract<ApprTransitionResult, { ok: true }>, me: Actor, origin: WriteOrigin, items: readonly ItemRow[], ctx: RulesCtx) {
     const done = DONE.has(r.to);
     const upd = await tx.update(D).set({
       step: r.to, line: r.line, rev: sql`${D.rev} + 1`, updatedAt: sql`now()`, doneAt: done ? sql`now()` : null,
@@ -446,6 +462,10 @@ export class ApprovalsService {
       recheck = recheckTargets(basket, r.rejectedItems);
     }
     await tx.insert(H).values({ docId: d.id, step: r.from, act: r.act, who: me.id, forId: r.forId, self: r.self, why, items: r.rejectedItems ?? [] });
+    // 자기 승인으로 최종 단계를 붙였으면 승인 이력 다음에 서버 이력(F-438 · 목업 903줄 — 같은 트랜잭션, step da · who = 승인자)
+    if (r.effects.includes('line.attach_final')) {
+      await tx.insert(H).values({ docId: d.id, step: 'da', act: 'attach_final', who: me.id, forId: r.forId, self: true, why: APPR_ATTACH_FINAL_WHY });
+    }
     await this.audit(tx, me, origin, {
       act: r.hist.act, target: `${d.title}(${d.id})`, why, forId: r.forId,
       before: { step: d.step, rev: Number(d.rev), line: d.line.join(' → ') },
@@ -455,10 +475,25 @@ export class ApprovalsService {
         ...(r.rejectedItems ? { items: r.rejectedItems.join(', ') } : {}), ...(recheck.length ? { recheck: recheck.join(', ') } : {}),
       },
     }, ACT_NAME[r.act as ActKind] ?? r.act);
+    // 업무 검토 차례(FB-7 · 목업 908 ~ 911줄) — 넘어간 뒤의 문서로 결재할 수 있는 업무 담당자를 센다. 0명이면 ‘할당 필요’ 이력 + 감사(같은 트랜잭션)
+    let bizTo: string[] | null = null;
+    if (r.to === 'biz') {
+      const hist = (await loadHist(tx, [d.id])).get(d.id) ?? [];
+      bizTo = approversFor(ctx, toApprovalDoc({ ...d, step: 'biz', line: r.line }, hist), 'biz').map((u) => u.id);
+      if (!bizTo.length) {
+        const unassigned = '이 업무 영역에 결재할 수 있는 업무 담당자가 없어 결재가 멈춰 있습니다 — Admin에게 할당을 요청하세요';
+        await tx.insert(H).values({ docId: d.id, step: 'biz', act: 'biz_unassigned', who: me.id, why: unassigned });
+        await this.audit(tx, me, origin, { act: apprActLabel('biz', 'biz_unassigned'), target: `${d.title}(${d.id})`, why: unassigned, after: { step: 'biz', area: d.area ?? '' } }, '할당 필요 기록');
+      }
+    }
     if (r.effects.includes('notify')) {
       await writeOutbox(tx, {
         bizKey: `appr:${d.id}:${r.rev}:notify`, topic: 'appr.notify',
-        payload: { docId: d.id, act: r.act, from: r.from, to: r.to, rev: r.rev, req: d.req, ...(r.rejectedItems ? { items: r.rejectedItems } : {}), ...(recheck.length ? { recheck } : {}) },
+        payload: {
+          docId: d.id, act: r.act, from: r.from, to: r.to, rev: r.rev, req: d.req, ...(r.rejectedItems ? { items: r.rejectedItems } : {}), ...(recheck.length ? { recheck } : {}),
+          // 받을 사람 — 업무 검토 차례면 결재할 수 있는 업무 담당자들(0명이면 빈 배열 — 신청자 req에게만). 문구는 화면 몫
+          ...(bizTo ? { recipients: bizTo } : {}),
+        },
       });
     }
   }

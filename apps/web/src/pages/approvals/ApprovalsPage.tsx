@@ -7,7 +7,7 @@
  *   실패는 transitionFailure — 409 · 404 · 403이면 상세를 다시 받아 지금 단계로 알린다. 대기함에서 처리하면 다음 문서를 연다(BH-approvals-131)
  * 만들지 않음: 집계(P3) · 확인 요청(P4) · 위임(P4) · 의견(계약 없음) · 실행 취소(계약 없음) · 모델 확정 문서 화면(601 · 603).
  */
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as RKeyboardEvent } from 'react';
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as RKeyboardEvent } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Navigate, useLocation, useNavigate } from 'react-router';
 import type { ApprovalDetail, ApprovalSummary } from '@neodb/api-client';
@@ -30,6 +30,7 @@ import {
   boxesFor,
   countLine,
   docAge,
+  miniSteps,
   docLate,
   emptyView,
   filterDocs,
@@ -655,13 +656,17 @@ export function ApprovalsPage() {
 }
 
 /** 처리 결과 알림(목업 act() 906 ~ 948줄) — 알림 받는 사람 수 · 바구니 돌려보낸 수는 서버 일이라 화면 문구에서 뺀다 */
-export function resultText(kind: 'approve' | 'self' | 'reject' | 'withdraw', before: ApprovalDetail, after: ApprovalDetail, back: number): { text: string; type: 'success' | 'info' } {
+export function resultText(kind: 'approve' | 'self' | 'reject' | 'withdraw', before: ApprovalDetail, after: ApprovalDetail, back: number): { text: string; type: 'success' | 'info' | 'danger' } {
   if (kind === 'reject') return { text: '반려했습니다. 신청자에게 의견과 함께 알렸습니다', type: 'info' };
   if (kind === 'withdraw') return { text: before.type === 'model' ? '회수했습니다. 업무 영역 잠금이 풀려 다시 편집할 수 있습니다' : '회수했습니다', type: 'info' };
   const was = isLive(before.step) ? STEP_ROLE[before.step] : '';
   const backTxt = back ? ` · 항목 ${back}건 반려(${before.req === after.req && kind === 'self' ? '내' : '신청자'} 바구니로 돌려보냄)` : '';
   if (after.step === 'final') return { text: `${was} 승인. 최종 승인 담당자에게 알렸습니다${backTxt}`, type: 'info' };
-  if (after.step === 'biz') return { text: `${was} 승인. 업무 담당자에게 알렸습니다${backTxt}`, type: 'info' };
+  if (after.step === 'biz') {
+    // 할당자 0명 — 서버가 남긴 ‘할당 필요’ 이력(biz_unassigned)으로 안다(목업 912줄). 알린 사람 수는 계약에 없어 뺀다
+    if (after.history.some((h) => h.act === 'biz_unassigned')) return { text: `${was} 승인. 이 업무 영역에 할당된 업무 담당자가 없어 결재가 멈춰 있습니다 — Admin에게 할당을 요청하세요`, type: 'danger' };
+    return { text: `${was} 승인. 업무 담당자에게 알렸습니다${backTxt}`, type: 'info' };
+  }
   if (before.type === 'model') {
     // BH-approvals-119 — 확정본 버전은 계약에 없는 칸(ver — D-042 ②), 있으면 쓴다
     const v = modelDocExtra(after).ver;
@@ -673,6 +678,7 @@ export function resultText(kind: 'approve' | 'self' | 'reject' | 'withdraw', bef
 
 function Row({ d, sel, meId, today, onPick, onKey }: { d: ApprovalSummary; sel: boolean; meId: string; today: string; onPick: () => void; onKey: (e: RKeyboardEvent<HTMLTableRowElement>) => void }) {
   const tag = stepTag(d);
+  const ms = miniSteps(d);
   const age = docAge(d, today);
   const ended = d.step === 'done' || d.step === 'withdrawn' || d.step === 'rejected';
   return (
@@ -685,6 +691,15 @@ function Row({ d, sel, meId, today, onPick, onKey }: { d: ApprovalSummary; sel: 
         {d.req === meId && <span className="muted"> (나)</span>}
       </td>
       <td className="u-nowrap">
+        <span className="mstep" aria-hidden="true">
+          {ms.dots.map((x, i) => (
+            <Fragment key={x.label}>
+              {i > 0 && <i className={`ms-ln${ms.dots[i - 1]!.st === 'done' && x.st !== 'wait' && x.st !== 'skip' && x.st !== 'none' ? ' done' : ''}${x.st === 'none' ? ' none' : ''}`} />}
+              <i className={`ms-dot ${x.st}`} />
+            </Fragment>
+          ))}
+        </span>
+        <span className="sr-only">{ms.sr}</span>
         <span className={`badge ${tag.cls}`}>{tag.label}</span>
       </td>
       <td className="num">

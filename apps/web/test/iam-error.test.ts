@@ -65,7 +65,7 @@ describe('iamFailure — 칸 오류', () => {
   });
 
   it('모르는 칸 · 칸 없는 VALIDATION_MALFORMED는 문구만', () => {
-    expect(iamFailure(domain(400, { code: 'VALIDATION_MALFORMED', field: 'areas', message: 'm1' }), 'save')).toEqual({ kind: 'text', text: 'm1' });
+    expect(iamFailure(domain(400, { code: 'VALIDATION_MALFORMED', field: 'projectId', message: 'm1' }), 'save')).toEqual({ kind: 'text', text: 'm1' });
     expect(iamFailure(domain(400, { code: 'VALIDATION_MALFORMED', message: 'm2' }), 'save')).toEqual({ kind: 'text', text: 'm2' });
   });
 });

@@ -1,6 +1,6 @@
 /**
  * 설정 › 사용자 · 역할 오른쪽 패널 — 등록 · 보기/수정 · 계정 관리(목업 settings.html 609 ~ 725줄).
- * - 양식은 계약에 있는 칸만(사업 · 할당 업무 영역 · 삭제 · 확인 대기 · 저장 전 영향 띠는 없음 — 조정자 판정 ③)
+ * - 양식은 계약에 있는 칸만(사업 · 삭제 · 확인 대기 · 저장 전 영향 띠는 없음 — 조정자 판정 ③). 할당 업무 영역(T-P2-605 · 목업 632 ~ 634줄)은 업무 담당자를 골랐을 때만 켠다
  * - 검증: userRules.formProblems → 칸 아래 오류 + 맨 위 요약 한 곳(#uf-sum role=alert) + 첫 오류 칸 포커스(14-user-account-auth 91줄)
  * - 수정은 사용자가 바꾼 칸만(editPatch — 편집 시작 때 양식과 비교, 같은 칸을 그사이 서버도 바꿨으면 충돌로 멈춤), 자기 계정은 역할 · 소속 · 기한 · 조회 범위 · 담당을 흐리게 + 배너 이유, 계정 관리 영역 없음(648 · 654줄)
  * - 서버 오류는 session/iamError 한 곳으로 해석. 사람이 친 값(이름 · 회사 · 부서 · 사유)은 글자로만(FC-03)
@@ -20,6 +20,7 @@ import { Icon } from '../../shell/icons';
 import { useToast } from '../../shell/Toast';
 import {
   ALL_NOTE,
+  AREAS_HINT,
   FIELD_LABEL,
   createBody,
   editPatch,
@@ -34,6 +35,7 @@ import {
 } from './userRules';
 import { USERS_QUERY_KEY, useIamFailure } from './useUsers';
 import { NEW_TARGET, type IssueVault } from './issueVault';
+import { useAreaOptions } from './useAreaOptions';
 
 /** 역할 설명 — 목업 513줄 RD(감리는 목업에 설명이 없다) */
 const RD: Partial<Record<Role, string>> = {
@@ -81,6 +83,9 @@ export function UserPanel({ user, users, meId, systems, onDirty, onCancel, vault
   const toast = useToast();
   const today = useToday();
   const failure = useIamFailure();
+  const areaOpts = useAreaOptions();
+  // 지운(목록에 없는) 영역 할당 — 저장된 할당에만 남은 영역도 칸으로 보여 회수할 수 있게(TP2605-03). 새로 추가는 못 한다(저장된 할당에 있는 것만)
+  const goneAreas = areaOpts.data ? (user?.areas ?? []).filter((a) => !areaOpts.data.some((o) => o.id === a)) : [];
   const isNew = user === null;
   const self = !!user && user.id === meId;
   const lock = self; // 자기 계정 — 역할 · 소속 · 기한 · 조회 범위 · 담당을 흐리게
@@ -123,11 +128,12 @@ export function UserPanel({ user, users, meId, systems, onDirty, onCancel, vault
   const toggleRole = (r: Role, on: boolean) => setForm((f) => ({ ...f, roles: on ? [...f.roles, r] : f.roles.filter((x) => x !== r), viewOnly: on ? false : f.viewOnly }));
   const toggleViewOnly = (on: boolean) => setForm((f) => ({ ...f, viewOnly: on, roles: on ? [] : f.roles }));
   const toggleSys = (c: string, on: boolean) => setForm((f) => ({ ...f, systems: on ? [...f.systems, c] : f.systems.filter((x) => x !== c) }));
+  const toggleArea = (a: string, on: boolean) => setForm((f) => ({ ...f, areas: on ? [...f.areas, a] : f.areas.filter((x) => x !== a) }));
 
   const showProblems = (p: Record<string, string>) => {
     setP(p);
     const first = Object.keys(p)[0];
-    if (first) focusNext.current = first === 'roles' ? '#pn-acct input[data-role]:not(:disabled)' : first === 'systems' ? '#pn-acct input[data-sys]:not(:disabled)' : `#uf-${first}`;
+    if (first) focusNext.current = first === 'roles' ? '#pn-acct input[data-role]:not(:disabled)' : first === 'systems' ? '#pn-acct input[data-sys]:not(:disabled)' : first === 'areas' ? '#pn-acct input[data-area]' : `#uf-${first}`;
   };
   /** 실패 해석 — 칸이면 그 칸에, 글이면 오류 토스트. 성공이 아니면 false */
   const fail = (r: Failed | undefined, action: IamAction) => {
@@ -151,7 +157,7 @@ export function UserPanel({ user, users, meId, systems, onDirty, onCancel, vault
 
   const onSave = async () => {
     if (busy) return;
-    const p = formProblems(form, { isNew, users, editingId: user?.id ?? null, allAck });
+    const p = formProblems(form, { isNew, users, editingId: user?.id ?? null, allAck, ...(areaOpts.data ? { areaOptions: areaOpts.data } : {}) });
     if (p.systems === ALL_NOTE) setAllAck(true);
     if (Object.keys(p).length) return showProblems(p);
     setP({});
@@ -257,6 +263,8 @@ export function UserPanel({ user, users, meId, systems, onDirty, onCancel, vault
     </div>
   );
   const lockProps = lock ? { disabled: true, 'aria-describedby': SELF_WHY } : {};
+  // 할당 업무 영역은 업무 담당자를 골랐을 때만 켠다(아니면 흐리게 + 이유 = 칸 설명). 이미 고른 영역은 남겨 두어 저장 때 목업 601줄 문구로 막는다
+  const bizOn = !lock && form.roles.includes('biz') && !form.viewOnly;
   const err = (k: string) => (
     <div className="err" id={`ue-${k}`}>
       {P[k]}
@@ -467,6 +475,31 @@ export function UserPanel({ user, users, meId, systems, onDirty, onCancel, vault
           ))}
         </div>
         {err('systems')}
+        <div className="section-t">
+          할당 업무 영역 <span className="caption muted" id="uh-areas">{AREAS_HINT}</span>
+        </div>
+        <div
+          className="flex u-wrap usys"
+          role="group"
+          aria-label="할당 업무 영역"
+          aria-describedby={bizOn ? 'ue-areas' : 'ue-areas uh-areas'}
+          {...(bizOn ? {} : { 'aria-disabled': true })}
+        >
+          {(areaOpts.data ?? []).map((a) => (
+            <label className="flex caption" key={a.id}>
+              <input type="checkbox" data-area={a.id} checked={form.areas.includes(a.id)} disabled={lock || !bizOn} onChange={(e) => toggleArea(a.id, e.target.checked)} /> {a.systemName} › {a.name}
+            </label>
+          ))}
+          {goneAreas.map((id) => (
+            <label className="flex caption" key={id} title={`영역 id ${id}`}>
+              <input type="checkbox" data-area={id} data-area-gone="" checked={form.areas.includes(id)} disabled={lock || !bizOn} onChange={(e) => toggleArea(id, e.target.checked)} /> 삭제된 영역{' '}
+              <span className="muted">({id.slice(0, 8)})</span>
+            </label>
+          ))}
+          {areaOpts.isError && <span className="caption muted">업무 영역 목록을 불러오지 못했습니다</span>}
+          {areaOpts.data && !areaOpts.data.length && <span className="caption muted">등록된 업무 영역이 없습니다</span>}
+        </div>
+        {err('areas')}
         {!isNew && (
           <>
             <div className="section-t">

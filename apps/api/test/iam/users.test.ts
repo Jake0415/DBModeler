@@ -75,7 +75,7 @@ const VALID = {
 
 const STATE: UserState = {
   company: '한국데이터', org: '데이터팀', name: '김이', phone: '010-1234-5678', mail: 'kim@example.co.kr',
-  roles: ['modeler'], systems: ['RQMS'], kind: 'in', until: null, viewScope: null, viewWhy: null,
+  roles: ['modeler'], systems: ['RQMS'], areas: [], kind: 'in', until: null, viewScope: null, viewWhy: null,
 };
 
 describe('등록 입력 검사 — 목업 settings.html 594 ~ 603줄 · 14:31 ~ 36', () => {
@@ -144,7 +144,7 @@ describe('등록 입력 검사 — 목업 settings.html 594 ~ 603줄 · 14:31 ~ 
     expect(parseCreateUser({ ...VALID, kind: 'out', until: '2027-01-01', viewScope: 'sys' })).toMatchObject({ viewScope: null });
   });
 
-  it.each(['areas', 'projectId', 'project_id', 'auth', 'password', 'pwHash', 'status'])('표가 없거나 받지 않는 칸(%s)은 400 VALIDATION_MALFORMED', (k) => {
+  it.each(['projectId', 'project_id', 'auth', 'password', 'pwHash', 'status'])('표가 없거나 받지 않는 칸(%s)은 400 VALIDATION_MALFORMED', (k) => {
     expect(caught(() => parseCreateUser({ ...VALID, [k]: ['x'] })).body).toMatchObject({ code: 'VALIDATION_MALFORMED', field: k });
   });
 
@@ -166,8 +166,8 @@ describe('수정 입력 — 보낸 칸만 바꾸고 바뀐 상태 전체를 다�
     expect(applyUserPatch(STATE, parseUpdateUser({}))).toEqual(STATE);
   });
 
-  it('ID · 표가 없는 칸(areas · projectId)은 받지 않는다 — 400 VALIDATION_MALFORMED', () => {
-    for (const k of ['id', 'areas', 'projectId']) expect(caught(() => parseUpdateUser({ [k]: 'x' })).body).toMatchObject({ code: 'VALIDATION_MALFORMED', field: k });
+  it('ID · 표가 없는 칸(projectId)은 받지 않는다 — 400 VALIDATION_MALFORMED', () => {
+    for (const k of ['id', 'projectId']) expect(caught(() => parseUpdateUser({ [k]: 'x' })).body).toMatchObject({ code: 'VALIDATION_MALFORMED', field: k });
   });
 
   it('외주로 바꾸면서 사용 기한이 없으면 400 · 기한을 지우는 것도 400', () => {
@@ -260,7 +260,7 @@ describe('높은 역할 — Q-6 임시 동작(기관 담당자 확인 흐름이 
 
   it('Q-6: 높은 역할을 새로 주면 needs_owner_confirm', () => {
     for (const r of ['biz', 'da', 'owner', 'admin', 'auditor'] as Role[]) {
-      expect(G(null, S([r]), 1)).toEqual({ kind: 'needs_owner_confirm', roles: [r], systems: [] });
+      expect(G(null, S([r]), 1)).toEqual({ kind: 'needs_owner_confirm', roles: [r], systems: [], areas: [] });
       expect(G(S(['modeler']), S(['modeler', r]), 1)).toMatchObject({ kind: 'needs_owner_confirm', roles: [r] });
     }
   });
@@ -273,8 +273,8 @@ describe('높은 역할 — Q-6 임시 동작(기관 담당자 확인 흐름이 
   });
 
   it('Q-6: 가진 높은 역할의 담당 시스템을 넓히면 needs_owner_confirm — 이미 전체면 넓히기 아님', () => {
-    expect(G(S(['da'], ['RQMS']), S(['da'], ['RQMS', 'ERP']), 1)).toEqual({ kind: 'needs_owner_confirm', roles: [], systems: ['ERP'] });
-    expect(G(S(['da'], ['RQMS']), S(['da'], ['전체']), 1)).toEqual({ kind: 'needs_owner_confirm', roles: [], systems: ['전체'] });
+    expect(G(S(['da'], ['RQMS']), S(['da'], ['RQMS', 'ERP']), 1)).toEqual({ kind: 'needs_owner_confirm', roles: [], systems: ['ERP'], areas: [] });
+    expect(G(S(['da'], ['RQMS']), S(['da'], ['전체']), 1)).toEqual({ kind: 'needs_owner_confirm', roles: [], systems: ['전체'], areas: [] });
     expect(G(S(['da'], ['전체']), S(['da'], ['전체']), 1)).toEqual({ kind: 'ok' });
   });
 
@@ -287,7 +287,7 @@ describe('높은 역할 — Q-6 임시 동작(기관 담당자 확인 흐름이 
   });
 
   it('[TP105-04][Q-6] 첫 기관 담당자 예외는 변경 뒤 대상이 사용 중 기관 담당자로 세어질 때만 — 중지 · 기한 지남은 needs_owner_confirm', () => {
-    const owner = { kind: 'needs_owner_confirm', roles: ['owner'], systems: [] };
+    const owner = { kind: 'needs_owner_confirm', roles: ['owner'], systems: [], areas: [] };
     expect(G(null, S(['owner']), 0, { status: 'stopped', until: null })).toEqual(owner);
     expect(G(S(['modeler']), S(['modeler', 'owner']), 0, { status: 'stopped', until: null })).toEqual(owner);
     expect(G(S(['modeler']), S(['modeler', 'owner']), 0, { status: 'active', until: '2026-12-02' })).toEqual(owner); // 어제
@@ -521,7 +521,7 @@ describe('서비스 재검사 — 가드를 지나도 실행 직전에 canUser(u
     const admin = actor(['admin']);
     expect((await caughtAsync(() => svc.create(admin, { ...VALID, id: '1bad' }, O))).body).toMatchObject({ code: 'VALIDATION_FORMAT', field: 'id' });
     expect((await caughtAsync(() => svc.stop(admin, 'kim', {}, O))).body).toMatchObject({ code: 'VALIDATION_REQUIRED_INPUT', field: 'why' });
-    expect((await caughtAsync(() => svc.update(admin, 'kim', { areas: ['a'] }, O))).body).toMatchObject({ code: 'VALIDATION_MALFORMED', field: 'areas' });
+    expect((await caughtAsync(() => svc.update(admin, 'kim', { areas: ['a'] }, O))).body).toMatchObject({ code: 'VALIDATION_FORMAT', field: 'areas' });
     expect((await caughtAsync(() => svc.list(admin, { cursor: 'broken' }))).body).toMatchObject({ code: 'VALIDATION_MALFORMED', field: 'cursor' });
   });
 });

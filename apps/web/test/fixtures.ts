@@ -38,6 +38,7 @@ export const userItem = (o: Partial<UserItem> & { id: string }): UserItem => ({
   mail: `${o.id}@kda.or.kr`,
   roles: ['modeler'],
   systems: ['ERP'],
+  areas: [],
   auth: 'local',
   status: 'active',
   kind: 'in',
