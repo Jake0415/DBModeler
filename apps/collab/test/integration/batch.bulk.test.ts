@@ -14,7 +14,10 @@ import {
   type BatchRequest, type BulkAlignItem, type BulkAlignPayload,
 } from '@neodb/model-doc';
 import { alignItemNow, checkpointRestoreRequestKey } from '@neodb/rules';
-import { modelOfSnapshot } from '../../src/batch/kinds/bulk.js';
+import { sql } from 'drizzle-orm';
+import type { DbTx } from '@neodb/db';
+import { bulkKind, modelOfSnapshot } from '../../src/batch/kinds/bulk.js';
+import type { BatchKindHandler } from '../../src/batch/types.js';
 import { startCollab, type CollabServer } from '../../src/server.js';
 import { TestClient, waitFor } from './client.js';
 import { startWorld, type World } from './setup.js';
@@ -27,6 +30,9 @@ describe('통합: 표준 맞추기 적용 묶음 bulk(T-P2-503c)', () => {
   let srv: CollabServer;
   let secretFile: string;
   const clients: TestClient[] = [];
+  /** 시험 전용 걸쇠 — 업무 단계(최종 세대 확인 뒤 · 커밋 전)에서 부른다. 제품 처리기는 그대로(이 서버에만 감싼 처리기를 등록) */
+  let hold: ((tx: DbTx) => Promise<void>) | null = null;
+  const latchedBulk: BatchKindHandler = { ...bulkKind, async businessTx(tx, req, ctx) { await bulkKind.businessTx(tx, req, ctx); if (hold) await hold(tx); } };
   const open = async (who: string, areaId: string) => { const c = await TestClient.open({ url: srv.url, name: docName(areaId, 1), cookie: w.tok[who] }); clients.push(c); return c; };
   const sessRev = async (who: string) => Number((await w.sql<{ sess_rev: string }>(`select sess_rev from iam.users where id = $1`, [who]))[0]!.sess_rev);
   const count = async (t: string, where: string, p: unknown[]) => Number((await w.sql<{ n: string }>(`select count(*) as n from ${t} where ${where}`, p))[0]!.n);
@@ -85,7 +91,7 @@ describe('통합: 표준 맞추기 적용 묶음 bulk(T-P2-503c)', () => {
     w = await startWorld();
     secretFile = path.join(mkdtempSync(path.join(tmpdir(), 'collab-503c-')), 'secret');
     writeFileSync(secretFile, `${SECRET}\n`);
-    srv = await startCollab(w.cfg({ COLLAB_RPC_PORT: '0', COLLAB_RPC_HOST: '127.0.0.1', COLLAB_RPC_SECRET_FILE: secretFile, COLLAB_BATCH_TIMEOUT_MS: '5000' }), () => undefined);
+    srv = await startCollab(w.cfg({ COLLAB_RPC_PORT: '0', COLLAB_RPC_HOST: '127.0.0.1', COLLAB_RPC_SECRET_FILE: secretFile, COLLAB_BATCH_TIMEOUT_MS: '5000' }), () => undefined, { kinds: [latchedBulk] });
   }, 300_000);
   afterAll(async () => {
     for (const c of clients) c.destroy();
@@ -232,26 +238,78 @@ describe('통합: 표준 맞추기 적용 묶음 bulk(T-P2-503c)', () => {
     expect(ok.status, JSON.stringify(ok.body)).toBe(200);
   });
 
-  it('[MD-52] TP2503c-01 세대 올리기가 진행 중(커밋 전)일 때 — bulk 세대 확인이 그 커밋을 기다렸다가 새 세대를 보고 409 stale · 문서 · DB 변화 없음', async () => {
+  /** 조건이 참이 될 때까지 폴링 — 시간 초과면 실패(시간 대기로 대신하지 않음) */
+  async function until(what: string, pred: () => Promise<boolean>, ms = 4000): Promise<void> {
+    const t0 = Date.now();
+    while (!(await pred())) {
+      if (Date.now() - t0 > ms) throw new Error(`시간 초과: ${what}`);
+      await new Promise((r) => setTimeout(r, 20));
+    }
+  }
+  const blockers = async (pid: number) => (await w.sql<{ b: number[] }>(`select pg_blocking_pids($1) as b`, [pid]))[0]!.b.map(Number);
+
+  it('[MD-52] TP2503c-01 최종 세대 확인 → 커밋까지 세대 행 잠금 유지 — 커밋 직전에 멈춘 bulk가 judge_bump를 막음(pg_blocking_pids) · bulk 커밋 뒤 bump가 끝나 세대 오름 · bulk는 옛 세대로 저장 · 다음 요청은 새 세대를 봄', async () => {
+    const areaId = await area('맞추기-잠금유지');
+    const a = await open('mod', areaId);
+    const g0 = await gens();
+    const req = await bulkReq(areaId, [item(a.doc, 'attr', 'a-tel', 'e-cust', 'mark_na', { s: 'na', why: 'x' })]);
+    let bulkPid = 0;
+    let release: (() => void) | undefined;
+    const paused = new Promise<void>((ready) => {
+      hold = async (tx) => {
+        bulkPid = Number((await tx.execute(sql`select pg_backend_pid() as pid`) as unknown as { rows: Array<{ pid: number }> }).rows[0]!.pid);
+        ready();
+        await new Promise<void>((r) => { release = r; });
+      };
+    });
+    const pending = post(areaId, req);
+    await paused;                                   // 최종 세대 확인을 마치고 커밋 직전(업무 단계)에 멈춤
+    const bump = await w.pg.owner.pool.connect();
+    try {
+      const bumpPid = Number((await bump.query<{ pid: number }>('select pg_backend_pid() as pid')).rows[0]!.pid);
+      await bump.query('begin');
+      const bumping = bump.query<{ gen: string }>(`select model.judge_bump('dict') as gen`);
+      await until('judge_bump가 bulk 저장 트랜잭션에 막힘', async () => (await blockers(bumpPid)).includes(bulkPid));
+      hold = null;
+      release!();
+      const r = await pending;
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      expect(r.body).toMatchObject({ applied: 1, review: [] });
+      expect(Number((await bumping).rows[0]!.gen)).toBe(g0.dict! + 1);
+      await bump.query('commit');
+    } finally {
+      hold = null;
+      release?.();                                  // 실패해도 멈춘 묶음을 풀어 정리가 막히지 않게
+      await bump.query('rollback').catch(() => undefined);
+      bump.release();
+    }
+    expect((await gens()).dict).toBe(g0.dict! + 1);
+    // bulk는 확인한 옛 세대로 저장됨(정상)
+    await waitFor(() => attr(a.doc, 'e-cust', 'a-tel')?.s === 'na', 10_000, '적용');
+    expect(await count('model.change_batches', `area_id = $1 and kind = 'bulk'`, [areaId])).toBe(1);
+    // 다음 요청이 옛 세대 기준이면 새 세대를 보고 stale, 새 세대 기준이면 적용
+    const old = await bulkReq(areaId, [item(a.doc, 'attr', 'a-nm', 'e-cust', 'keep_ex', { s: 'ex', cand: null, why: 'y' })], { basis: { ...req.payload.basis, srcSeq: await lastSeq(areaId) } });
+    expect(await post(areaId, old)).toMatchObject({ status: 409, body: { code: 'stale' } });
+    const fresh = await post(areaId, await bulkReq(areaId, old.payload.items));
+    expect(fresh.status, JSON.stringify(fresh.body)).toBe(200);
+  });
+
+  it('[MD-52] TP2503c-01 반대 순서 — judge_bump가 세대 행을 잡은 채 → bulk가 세대 확인에서 막힘(pg_blocking_pids) → bump 커밋 → 409 stale · 문서 · DB 변화 없음', async () => {
     const areaId = await area('맞추기-세대잠금');
     const a = await open('mod', areaId);
-    const items = [item(a.doc, 'attr', 'a-tel', 'e-cust', 'mark_na', { s: 'na', why: 'x' })];
-    const req = await bulkReq(areaId, items);
+    const req = await bulkReq(areaId, [item(a.doc, 'attr', 'a-tel', 'e-cust', 'mark_na', { s: 'na', why: 'x' })]);
     const n = await rowsOfArea(areaId);
     const bump = await w.pg.owner.pool.connect();
     try {
+      const bumpPid = Number((await bump.query<{ pid: number }>('select pg_backend_pid() as pid')).rows[0]!.pid);
       await bump.query('begin');
       await bump.query(`select model.judge_bump('dict')`);   // 세대 행 FOR UPDATE · 커밋 전
-      let done = false;
-      const pending = post(areaId, req).then((r) => { done = true; return r; });
-      // bulk가 세대 행 잠금을 기다리는지(고치기 전에는 기다리지 않고 옛 세대로 200)
-      const waiting = async () => Number((await w.sql<{ n: string }>(`select count(*) as n from pg_stat_activity where wait_event_type = 'Lock' and query like '%judge_gens_share%'`))[0]!.n) > 0;
-      const t0 = Date.now();
-      while (!done && !(await waiting()) && Date.now() - t0 < 3000) await new Promise((r) => setTimeout(r, 50));
-      expect(done, '세대 올리기 커밋 전에 bulk가 끝남 — 세대 잠금을 기다리지 않음').toBe(false);
+      const pending = post(areaId, req);
+      await until('bulk 세대 확인이 judge_bump에 막힘', async () =>
+        // 다른 계정 세션의 query 칸은 소유자 연결에 가려진다 — 막힌 세션이 소유자가 아닌(collab 앱 계정) 연결인지로 본다. 이 시험에서 세대 행을 건드리는 것은 bulk뿐
+        (await w.sql<{ pid: number }>(`select pid from pg_stat_activity where $1 = any(pg_blocking_pids(pid)) and usename <> current_user`, [bumpPid])).length > 0);
       await bump.query('commit');
-      const r = await pending;
-      expect(r).toMatchObject({ status: 409, body: { code: 'stale' } });
+      expect(await pending).toMatchObject({ status: 409, body: { code: 'stale' } });
     } finally {
       await bump.query('rollback').catch(() => undefined);
       bump.release();
