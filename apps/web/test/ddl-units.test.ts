@@ -172,6 +172,17 @@ describe('복사 · 내려받기', () => {
     expect(ddlQuery({ snap: 'S' }, o)).toEqual({ basis: undefined, ver: undefined, snap: 'S', preset: 'create', scope: 'pick', tables: 'e1,e2', comments: false, fk: true });
     expect(ddlQuery({}, { ...o, preset: 'alter', scope: 'area' })).toMatchObject({ tables: undefined, fk: false });
   });
+  it('[F-489][BH-ddl-039] 검토용 내려받기 403 — 사본 열람 거절(detail.reason snapshot)만 열람 제한 안내, 일반 FORBIDDEN(detail.perm)은 권한 변경 안내', () => {
+    const e = (code: string, detail?: unknown) => ({ code, message: '요청을 처리하지 않았습니다. 원인입니다. 다시 하세요', ...(detail ? { detail } : {}) }) as Parameters<typeof downloadFailOf>[1];
+    const PERM_CHANGED = { text: '내려받기 권한이 바뀌어 내려받지 않았습니다 — 지금 권한으로 다시 열었습니다', reload: true };
+    const SNAP_DENIED = { text: '결재 중인 제출 사본은 신청자와 결재 담당자만 내려받을 수 있습니다 — 지금 권한으로 다시 열었습니다', reload: true };
+    expect(downloadFailOf(403, e('FORBIDDEN', { perm: 'out.export' }), REVIEW)).toEqual(PERM_CHANGED);
+    expect(downloadFailOf(403, e('FORBIDDEN'), REVIEW)).toEqual(PERM_CHANGED);
+    expect(downloadFailOf(403, e('FORBIDDEN_SCOPE', { reason: 'snapshot' }), REVIEW)).toEqual(PERM_CHANGED);
+    expect(downloadFailOf(403, e('FORBIDDEN', { reason: 'snapshot' }), REVIEW)).toEqual(SNAP_DENIED);
+    expect(downloadFailOf(403, e('FORBIDDEN', { reason: 'snapshot' }), CONF)).toEqual(SNAP_DENIED);
+  });
+
   it('[BH-ddl-039] 실패 — 409 세 가지 · 403 · 네트워크: 문구와 다시 읽기', () => {
     const e = (code: string, detail?: unknown) => ({ code, message: '요청을 처리하지 않았습니다. 원인입니다. 다시 하세요', ...(detail ? { detail } : {}) }) as Parameters<typeof downloadFailOf>[1];
     // 702 실제 detail — STALE { kind, snapshotHash }(종류가 바뀌었을 때만 괄호), STATE { reason, step? }
@@ -186,7 +197,7 @@ describe('복사 · 내려받기', () => {
     expect(gb).toEqual({ text: '내려받지 않았습니다. 출력 전 점검에 차단 항목이 있습니다. 고치세요', reload: true });
     expect(downloadFailOf(403, e('FORBIDDEN_STALE_PERMISSION'), CONF)).toEqual({ text: '내려받기 권한이 바뀌어 내려받지 않았습니다 — 지금 권한으로 다시 열었습니다', reload: true });
     expect(downloadFailOf(403, e('FORBIDDEN'), CONF).text).toBe('내려받기 권한이 바뀌어 내려받지 않았습니다 — 지금 권한으로 다시 열었습니다');
-    expect(downloadFailOf(403, e('FORBIDDEN'), REVIEW).text).toBe('결재 중인 제출 사본은 신청자와 결재 담당자만 내려받을 수 있습니다 — 지금 권한으로 다시 열었습니다');
+    expect(downloadFailOf(403, e('FORBIDDEN', { reason: 'snapshot' }), REVIEW).text).toBe('결재 중인 제출 사본은 신청자와 결재 담당자만 내려받을 수 있습니다 — 지금 권한으로 다시 열었습니다');
     const net = downloadFailOf(0, e('SERVER_INTERNAL'), CONF);
     expect(net.reload).toBe(false);
     expect(net.text.startsWith('내려받지 않았습니다. ')).toBe(true);

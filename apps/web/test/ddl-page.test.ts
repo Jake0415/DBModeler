@@ -287,6 +287,7 @@ describe('복사 · 내려받기', () => {
     for (const [status, code, text] of cases) {
       const { f } = await open('/ddl?area=a1', 'tmodin', (f) => {
         f.copies.conf = { basis: { ...CONF, docId: null }, model: MODEL_OK };
+        delete f.copies['snap:AP-2026-0012']; // 완료 문서 없음 → docId null(702 confirmedDoc)
       });
       const before = sentOf(f, 'GET', DDL).length;
       f.queue.download = [{ status, body: { code, message: code === 'CONFLICT_GATE_BLOCKED' ? text : '요청을 처리하지 않았습니다. 원인. 다음' } }];
@@ -302,7 +303,7 @@ describe('복사 · 내려받기', () => {
     const { f } = await open('/ddl?area=a1&snap=REQ-2026-0011', 'tmodin', (f) => {
       f.copies['snap:REQ-2026-0011'] = { basis: REVIEW, model: MODEL_OK };
     });
-    f.queue.download = [{ status: 403, body: { code: 'FORBIDDEN', message: 'x' } }, 'network'];
+    f.queue.download = [{ status: 403, body: { code: 'FORBIDDEN', message: 'x', detail: { reason: 'snapshot' } } }, 'network'];
     fireEvent.click($('#dl'));
     expect(await screen.findByText('결재 중인 제출 사본은 신청자와 결재 담당자만 내려받을 수 있습니다 — 지금 권한으로 다시 열었습니다')).toBeTruthy();
     await waitFor(() => expect($('#dl').getAttribute('aria-busy')).toBeNull());
@@ -310,6 +311,20 @@ describe('복사 · 내려받기', () => {
     fireEvent.click($('#dl'));
     expect(await screen.findByText(/^내려받지 않았습니다\. /)).toBeTruthy();
     expect(sentOf(f, 'GET', DDL).length).toBe(before);
+  });
+});
+
+describe('[F-489] 검토용 내려받기 403', () => {
+  it('[F-489][BH-ddl-039] 결재 중 사본에서 일반 403 FORBIDDEN(detail.perm out.export) — 열람 제한이 아니라 권한 변경 안내 · 다시 읽기', async () => {
+    const { f } = await open('/ddl?area=a1&snap=REQ-2026-0011', 'tmodin', (f) => {
+      f.copies['snap:REQ-2026-0011'] = { basis: REVIEW, model: MODEL_OK };
+    });
+    f.queue.download = [{ status: 403, body: { code: 'FORBIDDEN', message: 'x', detail: { perm: 'out.export' } } }];
+    const before = sentOf(f, 'GET', DDL).length;
+    fireEvent.click($('#dl'));
+    expect(await screen.findByText('내려받기 권한이 바뀌어 내려받지 않았습니다 — 지금 권한으로 다시 열었습니다')).toBeTruthy();
+    expect(screen.queryByText(/신청자와 결재 담당자만 내려받을 수 있습니다/)).toBeNull();
+    await waitFor(() => expect(sentOf(f, 'GET', DDL).length).toBeGreaterThan(before));
   });
 });
 
@@ -635,6 +650,36 @@ describe('703b 수정 2 — 가짜 서버 판정 · 본문 검사를 702 실제�
     f.copies['snap:REQ-2026-0011'] = { basis: REVIEW, model: MODEL_OK, hidden: {} };
     const r = await call(f, `${DDL}?basis=work`);
     expect([r.status, r.body.code]).toEqual([403, 'FORBIDDEN']);
+  });
+  it('[F-496] 기본 · basis=confirmed — 같은 사본을 가리키는 완료 문서가 없으면 docId null(702 confirmedDoc), 있으면 그 문서', async () => {
+    const f = fakeOutputs(meOf('tmodin'));
+    delete f.copies['snap:AP-2026-0012'];
+    expect((await call(f, DDL)).body.basis?.docId).toBeNull();
+    expect((await call(f, `${DDL}?basis=confirmed&ver=3`)).body.basis?.docId).toBeNull();
+    // 다른 사본(해시 다름)을 가리키는 완료 문서는 고르지 않는다
+    f.copies['snap:AP-OTHER'] = { basis: { ...CONF, docId: 'AP-OTHER', snapshotHash: hashOf('abcabc12') }, model: MODEL_OK };
+    expect((await call(f, DDL)).body.basis?.docId).toBeNull();
+    f.copies['snap:AP-2026-0012'] = { basis: CONF, model: MODEL_OK };
+    expect((await call(f, DDL)).body.basis?.docId).toBe('AP-2026-0012');
+    expect((await call(f, `${DDL}?basis=confirmed&ver=3`)).body.basis?.docId).toBe('AP-2026-0012');
+  });
+  it('[F-496] 열린 버전(결재 중)에 연결된 사본이 없으면 다른 결재 중 사본을 고르지 않음 — 작업본 403 snapshot · basis=review 404', async () => {
+    const f = fakeOutputs(meOf('tmodin'), { area: { version: { ver: 4, state: 'review', baseVer: 3, rev: 1 } } });
+    f.copies = { 'snap:REQ-OTHER': { basis: { ...REVIEW, docId: 'REQ-OTHER', ver: 2, snapshotHash: hashOf('0be0be00') }, model: MODEL_OK }, work: { basis: WORK, model: MODEL_OK } };
+    f.openSnap = null;
+    const w = await call(f, `${DDL}?basis=work`);
+    expect([w.status, w.body.code]).toEqual([403, 'FORBIDDEN']);
+    expect((await call(f, `${DDL}?basis=review`)).status).toBe(404);
+    const d = await call(f, DDL);
+    expect([d.status, d.body.code]).toEqual([403, 'FORBIDDEN']);
+  });
+  it('[F-496] 열린 버전이 작업 중(edit)이면 기본 · basis=review가 결재 중 사본을 돌려주지 않음 — 기본 = 작업본 · review 404', async () => {
+    const f = fakeOutputs(meOf('tmodin'));
+    f.copies = { 'snap:REQ-2026-0011': { basis: REVIEW, model: MODEL_OK }, work: { basis: WORK, model: MODEL_OK } };
+    f.openSnap = REVIEW.snapshotHash;
+    const d = await call(f, DDL);
+    expect([d.status, (d.body as { basis?: { kind: string } }).basis?.kind]).toEqual([200, 'work']);
+    expect((await call(f, `${DDL}?basis=review`)).status).toBe(404);
   });
   it('[TP2703b-03] 내려받기 본문 — 숫자 snap 400 VALIDATION_FORMAT · tables 2,000개 초과 400 VALIDATION_MALFORMED, 권한 없는 계정도 400이 먼저', async () => {
     const base = { preset: 'create', scope: 'area', expectedHash: CONF.snapshotHash };
