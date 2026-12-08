@@ -25,7 +25,10 @@ const subscribe = (f: () => void) => {
   };
 };
 
-/** 정체 epoch — 계정 정체가 바뀔 때마다 하나 오른다(시스템 바꾸기 메뉴가 키에 넣어 새로 묻는다) */
+/** 지금 정체 epoch — 변경(저장 · 등록)을 시작할 때 잡아 두고, 완료 때 같을 때만 공유 캐시에 반영한다(TP2407f-R4-01) */
+export const identityEpochNow = (): number => epoch;
+
+/** 정체 epoch — 계정 정체가 바뀔 때마다 하나 오른다(시스템 바꾸기 메뉴 · 가져오기 판정이 키에 넣어 새로 묻는다) */
 export const useIdentityEpoch = (): number => useSyncExternalStore(subscribe, () => epoch);
 
 /**

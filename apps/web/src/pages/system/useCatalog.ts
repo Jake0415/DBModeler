@@ -3,10 +3,11 @@
  * 목록은 커서를 끝까지 따라가 한 번에 받는다(시스템 · 영역은 수십 개 규모 — 화면이 칩 · 고르기로 거른다).
  * 실패는 CatalogError(상태 · 오류)로 던지고, 화면이 authRedirect(401 · 403) · 404 · 실패 문구로 나눈다.
  */
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, type QueryClient } from '@tanstack/react-query';
 import type { Area, System, SystemTypeMap } from '@neodb/api-client';
 import type { ApiError } from '@neodb/domain';
 import { useApi } from '../../context';
+import { identityEpochNow } from '../../session/sessionIdentity';
 
 export class CatalogError extends Error {
   constructor(
@@ -45,6 +46,18 @@ export function fetchSystems(api: ReturnType<typeof useApi>, signal: AbortSignal
     if (!r.ok) throw new CatalogError(r.status, r.error);
     return r.data;
   });
+}
+
+/**
+ * 변경 결과 시스템 하나를 공유 시스템 목록 캐시에 넣는다 — 변경을 시작한 때의 정체 epoch(startEpoch)가 지금과 같을 때만(TP2407f-R4-01 · D-056).
+ * 그사이 계정 정체가 바뀌었으면 이전 계정의 결과는 버리고 목록을 무효화만 한다(새 계정으로 진행 중인 다시 읽기는 취소하지 않음).
+ */
+export function putSystemInList(qc: QueryClient, s: System, startEpoch: number): void {
+  if (startEpoch !== identityEpochNow()) {
+    void qc.invalidateQueries({ queryKey: systemsKey(), exact: true }, { cancelRefetch: false });
+    return;
+  }
+  qc.setQueryData<System[]>(systemsKey(), (xs) => (xs ? (xs.some((x) => x.code === s.code) ? xs.map((x) => (x.code === s.code ? s : x)) : [...xs, s]) : [s]));
 }
 
 export function useSystems(enabled = true) {

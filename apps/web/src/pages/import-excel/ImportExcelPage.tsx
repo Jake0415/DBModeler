@@ -19,6 +19,7 @@ import { useOpenedSystem } from '../../shell/openedSystem';
 import { useToast } from '../../shell/Toast';
 import { useDocTitle } from '../useDocTitle';
 import { forbiddenPath } from '../../session/authRedirect';
+import { useIdentityEpoch } from '../../session/sessionIdentity';
 import { useArea } from '../ddl/AreaHead';
 import { CatalogFail, NEED_SCOPE, SCOPE_WHAT } from '../system/CatalogFail';
 import { CatalogError, useAreas, useSystem, useSystems } from '../system/useCatalog';
@@ -60,7 +61,9 @@ export function ImportExcelPage() {
   const areaErr = ar.error instanceof CatalogError && ar.error.status === 404 ? null : ar.error;
   // 두 값의 판정을 모두 마친 뒤 연다 — 어느 쪽이든 범위 밖이면 공통 403이 먼저(영역 일반 오류가 시스템 범위 밖을 가리지 않음).
   // 진행 중(isFetching — 마운트 때 캐시를 다시 묻는 중 포함)이면 열지 않고, 이 주소에서 둘 다 끝난 뒤에야 연 주소로 적는다(렌더 중 맞춤)
-  const addr = JSON.stringify([sysCode, areaParam]);
+  // 판정 키 = 주소 + 계정 정체 epoch — 같은 주소에서 계정이 바뀌어도 판정을 처음부터, 새 계정의 두 조회가 끝날 때까지 열지 않음(TP2407f-R4-02 · D-056)
+  const idEpoch = useIdentityEpoch();
+  const addr = JSON.stringify([sysCode, areaParam, idEpoch]);
   // 주소가 바뀌면 판정 완료를 처음부터(A 판정 → B 조회 중 → A로 돌아와도 A를 다시 묻는 동안은 열지 않음 — TP2407f-01)
   const [judged, setJudged] = useState<{ addr: string; done: boolean }>({ addr, done: false });
   if (judged.addr !== addr) setJudged({ addr, done: false });

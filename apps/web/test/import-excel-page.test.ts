@@ -847,6 +847,32 @@ describe('조회 범위 밖 주소(app.js 990 공통 판정 — T-P2-407f)', () 
     const back = await findEl<HTMLAnchorElement>('#xi-crumb');
     await waitFor(() => expect(back.textContent).toBe('요구사항관리'));
   });
+  it('[TP2407f-R4-02][D-056][R-11] 같은 주소에서 계정 정체가 바뀜 — 새 계정의 ?area 조회가 끝날 때까지 열지 않음(시스템 목록이 먼저 와도), 영역이 범위 밖이면 403 먼저', async () => {
+    const cat = fakeCatalog(meOf('tmod'), [sys({ code: 'ERP', name: '통합ERP' })], AREAS);
+    let held: Promise<void> | null = null;
+    let release = () => {};
+    const view = renderApp('/import-excel?area=e_hr', (url, init) => {
+      if (held && new URL(url, 'http://x').pathname === '/api/v1/areas/e_hr') return held.then(() => scope403);
+      return cat.responder(url, init);
+    });
+    await findEl<HTMLAnchorElement>('#xi-crumb'); // 앞 계정으로 판정 · 열림
+    held = new Promise<void>((r) => (release = r));
+    cat.me = { ...meOf('tmod'), id: 'other-mod' }; // 다른 탭에서 다른 계정으로 로그인 — 이 영역은 범위 밖
+    void view.queryClient.invalidateQueries({ queryKey: ['auth', 'me'] });
+    await waitFor(() => expect($('#xi-crumb')).toBeNull());
+    let opened = false;
+    const mo = new MutationObserver(() => {
+      if (document.querySelector('#xi-crumb')) opened = true;
+    });
+    mo.observe(document.body, { subtree: true, childList: true });
+    await new Promise((r) => setTimeout(r, 80)); // 시스템 목록 · 시스템은 이미 왔다 — 영역(403)은 아직
+    expect($('#xi-crumb')).toBeNull();
+    release();
+    await waitFor(() => expect(location()).toMatch(/^.error.code=403/));
+    mo.disconnect();
+    expect(opened).toBe(false);
+    expect(query().get('need')).toBe(NEED);
+  });
   it('[TP2407f-02] ?area= 조회의 다른 오류 — 500은 실패 문구 + [다시 시도](가져오기 화면을 열지 않음) · 401은 로그인으로 · 404는 무시', async () => {
     const mk = () => fakeCatalog(meOf('tmod'), [sys({ code: 'ERP', name: '통합ERP' })], AREAS);
     let cat = mk();
