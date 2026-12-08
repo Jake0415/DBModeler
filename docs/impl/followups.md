@@ -561,5 +561,7 @@
 | F-554 | T-P2-602c 재리뷰 3 TP2602c-R3-02 | 2026-12-08 | 중간 | apps/collab/src/freeze/service.ts:140 | 이전 인스턴스 타이머가 넣은 재시도가 교체된 인스턴스에서 실행될 수 있음 — 예약 당시 인스턴스를 넘기고 실행 때 비교 | 602m 또는 406kc |
 | F-555 | T-P2-406w 리뷰 TP2406w-07 | 2026-12-08 | 중간 | apps/web/src/pages/model/collab/session.ts:482 | [다시 시도]가 소켓 close 이벤트 전에 connect()를 불러 백오프까지 지연 — 종료 확인 뒤 즉시 한 번 연결 · 비동기 종료 순서 시험 | 406r |
 | F-556 | T-P2-406w 리뷰 TP2406w-08 | 2026-12-08 | 중간 | apps/web/src/pages/model/collab/session.ts:176 | 활동 요청 SESSION_REVOKED는 로그인 이동, WS session-revoked는 회수 잠금 — 같은 세션 종료 경로로 | 406r |
+| F-557 | D-055 ① | 2026-12-08 | 낮음 | apps/collab · packages/db | 502 판정 worker 깨우기 — collab 저장 NOTIFY 트리거(지금은 1분 cron + 5초 재예약 + LISTEN) | [속도] P6 |
+| F-558 | D-055 ③ | 2026-12-08 | 낮음 | packages/* | 판정 입력용 사전 읽기 함수가 602 · 502 · 503b에 따로 생김 — 공용 패키지로 모으기(계약) | P3 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
