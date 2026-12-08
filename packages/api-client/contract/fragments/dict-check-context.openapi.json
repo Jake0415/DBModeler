@@ -13,7 +13,7 @@
           "dictionary"
         ],
         "summary": "사전 검사 문맥 — 화면이 입력 중 신청 검사(checkItem)를 직접 돌리는 데 쓰는 사전 · 결재 중 항목 · 검수 기준 · 분류 · 타입",
-        "description": "화면(G6F03 사전 신청 바구니 · G6F04 직접 등록 표)이 @neodb/rules checkItem을 목업처럼 입력 중에 돌릴 수 있게, 서버가 검사 ctx(CheckCtxInput)를 채워 그대로 내려준다. 본문 = CheckCtxInput에서 batch · self를 뺀 모양(둘은 화면이 채운다 — batch = 같이 작성 중인 다른 행, self = 변경 · 미사용 · 삭제 대상 항목 ID). dict = 단어 전부 · 도메인 전부, 반영된(ver > 0) 항목만(사용 · 미사용 · 삭제 보관 모두 — status). 용어 · 엔터티 용어 · 코드 같은 이름 판정에 쓰는 항목은 싣지 않는다 — 이름이 정해진 뒤 POST /dictionary/check(dictionaryCheckItems)와 신청 · 반영 때 서버 재검사가 판정한다. open = 결재 진행 중(da · biz · final) 사전 문서의 반려되지 않은 추가 항목 — 모든 종류(단어 · 용어 · 엔터티 용어 · 도메인 · 코드, 사전 문서에 실린 도메인분류 포함)를 싣는다. 이 GET은 검사할 이름을 받지 않으므로, 이름이 없을 때 결재 중 항목을 kind = 'word'로만 줄이는 기존 빌더(dict-check.ctx.ts loadCheckEnv — POST /dictionary/check용)의 조건을 쓰지 않는다: 종류 제한 없이 읽어야 화면이 용어 · 도메인 · 코드의 ‘신청 중’ 충돌을 보여 줄 수 있다. 화면은 open을 그대로 checkItem에 넘기지 않는다 — 검사 항목과 같은 종류만 골라 넘긴다(@neodb/rules openForKind(open, kind): 같은 종류, 용어 · 엔터티 용어면 그 뒤에 신규 단어 — F-362). checkItem은 충돌을 ‘같은 이름 · 같은 종류’로 보지만 신청번호는 같은 이름의 첫 항목에서 고르므로, 고르지 않으면 같은 이름의 다른 종류 문서 번호(또는 번호 없는 문구)가 나온다. 문서 정보는 열람 판정을 거친다(canUserSeeDoc — dictionaryCheckItems · 202 pendingForItem과 같은 기준): 볼 수 있는 문서만 doc에 신청번호, 볼 수 없는 문서는 doc null이고 신청자 · 단계 등 그 문서의 다른 정보도 싣지 않는다. 볼 수 없는 문서의 항목은 판정에 필요한 kind · name · abbr(신규 단어의 약어 — 분해)만 싣는다(허용 목록 — 설계 §13.2: 결재 중 문서의 내용은 신청자 · 결재선만 본다). 항목 키 · 신청 설명 · 코드값과 의미 · 대상 시스템 · 도메인 등 신청 원문은 싣지 않는다. 볼 수 있는 문서의 항목도 서버 내부 칸(scopeRaw · chg)은 싣지 않는다. policy = 검수 기준(저장 표 P4 전까지 defaultCheckPolicy()) · classes · groups = 도메인분류 · 도메인 그룹 전부 · types = 공통 타입 + system 쿼리의 전용 타입 · sysName = system 쿼리의 시스템 하나(없으면 빈 객체). 이 응답은 화면 안내용이고 막는 판정의 근거가 아니다 — 신청(approvalsCreate) · 최종 반영은 서버가 같은 규칙으로 다시 검사한다. 읽기만 한다(문서 · 감사 기록 없음). ETag: 서버는 응답 본문(정규화한 JSON)의 해시를 약한 ETag(W/\"…\")로 준다 — 사전 · 결재 중 항목 · 열람 가능 여부 · 타입이 바뀌면 값이 바뀐다. 화면은 다시 받을 때 If-None-Match에 직전 ETag를 넣고, 같으면 304(본문 없음)로 받아 가진 문맥을 그대로 쓴다. 사람마다(열람 판정) 본문이 다를 수 있어 Cache-Control: private, no-cache. 권한 dict.request(POST /dictionary/check와 같음) — 없으면 403 FORBIDDEN, 화면은 신청 진입점 자체를 숨긴다. system이 형식에 맞지 않으면 400 VALIDATION_FORMAT, 계정의 범위 밖이거나 없는 시스템이면 403 FORBIDDEN_SCOPE(없는 코드와 범위 밖을 구별하지 않는다 — 존재 여부를 드러내지 않게).",
+        "description": "화면(G6F03 사전 신청 바구니 · G6F04 직접 등록 표)이 @neodb/rules checkItem을 목업처럼 입력 중에 돌릴 수 있게, 서버가 검사 ctx(CheckCtxInput)를 채워 그대로 내려준다. 본문 = CheckCtxInput에서 batch · self를 뺀 모양(둘은 화면이 채운다 — batch = 같이 작성 중인 다른 행, self = 변경 · 미사용 · 삭제 대상 항목 ID). dict = 단어 전부 · 도메인 전부, 반영된(ver > 0) 항목만(사용 · 미사용 · 삭제 보관 모두 — status). 용어 · 엔터티 용어 · 코드 같은 이름 판정에 쓰는 항목은 싣지 않는다 — 이름이 정해진 뒤 POST /dictionary/check(dictionaryCheckItems)와 신청 · 반영 때 서버 재검사가 판정한다. open = 결재 진행 중(da · biz · final) 사전 문서의 반려되지 않은 추가 항목 — 모든 종류(단어 · 용어 · 엔터티 용어 · 도메인 · 코드, 사전 문서에 실린 도메인분류 포함)를 싣는다. 이 GET은 검사할 이름을 받지 않으므로, 이름이 없을 때 결재 중 항목을 kind = 'word'로만 줄이는 기존 빌더(dict-check.ctx.ts loadCheckEnv — POST /dictionary/check용)의 조건을 쓰지 않는다: 종류 제한 없이 읽어야 화면이 용어 · 도메인 · 코드의 ‘신청 중’ 충돌을 보여 줄 수 있다. 화면은 open을 그대로 checkItem에 넘기지 않는다 — 검사 항목과 같은 종류만 골라 넘긴다(@neodb/rules openForKind(open, kind): 같은 종류, 용어 · 엔터티 용어면 그 뒤에 신규 단어 — F-362). checkItem은 충돌을 ‘같은 이름 · 같은 종류’로 보지만 신청번호는 같은 이름의 첫 항목에서 고르므로, 고르지 않으면 같은 이름의 다른 종류 문서 번호(또는 번호 없는 문구)가 나온다. 문서 정보는 열람 판정을 거친다(canUserSeeDoc — dictionaryCheckItems · 202 pendingForItem과 같은 기준): 볼 수 있는 문서만 doc에 신청번호, 볼 수 없는 문서는 doc null이고 신청자 · 단계 등 그 문서의 다른 정보도 싣지 않는다. 볼 수 없는 문서의 항목은 판정에 필요한 kind · name · abbr(신규 단어의 약어 — 분해)만 싣는다 — abbr는 신규 단어(kind word)에만, 단어가 아닌 종류는 kind · name만(허용 목록 — 설계 §13.2: 결재 중 문서의 내용은 신청자 · 결재선만 본다). 항목 키 · 신청 설명 · 코드값과 의미 · 대상 시스템 · 도메인 등 신청 원문은 싣지 않는다. 볼 수 있는 문서의 항목도 서버 내부 칸(scopeRaw · chg)은 싣지 않는다. policy = 검수 기준(저장 표 P4 전까지 defaultCheckPolicy()) · classes · groups = 도메인분류 · 도메인 그룹 전부 · types = 공통 타입 + system 쿼리의 전용 타입 · sysName = system 쿼리의 시스템 하나(없으면 빈 객체). 이 응답은 화면 안내용이고 막는 판정의 근거가 아니다 — 신청(approvalsCreate) · 최종 반영은 서버가 같은 규칙으로 다시 검사한다. 읽기만 한다(문서 · 감사 기록 없음). ETag: 서버는 응답 본문(정규화한 JSON)의 해시를 약한 ETag(W/\"…\")로 준다 — 사전 · 결재 중 항목 · 열람 가능 여부 · 타입이 바뀌면 값이 바뀐다. 화면은 다시 받을 때 If-None-Match에 직전 ETag를 넣고, 같으면 304(본문 없음)로 받아 가진 문맥을 그대로 쓴다. 사람마다(열람 판정) 본문이 다를 수 있어 Cache-Control: private, no-cache. 권한 dict.request(POST /dictionary/check와 같음) — 없으면 403 FORBIDDEN, 화면은 신청 진입점 자체를 숨긴다. system이 형식에 맞지 않으면 400 VALIDATION_FORMAT, 계정의 범위 밖이거나 없는 시스템이면 403 FORBIDDEN_SCOPE(없는 코드와 범위 밖을 구별하지 않는다 — 존재 여부를 드러내지 않게).",
         "x-perm": "dict.request",
         "x-errors": [
           "AUTH_REQUIRED",
@@ -711,23 +711,61 @@
         }
       },
       "DictCheckHiddenItem": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/DictCheckHiddenWord"
+          },
+          {
+            "$ref": "#/components/schemas/DictCheckHiddenOther"
+          }
+        ],
+        "description": "볼 수 없는 문서의 항목 — 판정에 필요한 칸만(허용 목록), 종류별 두 모양: 신규 단어 = kind · name · abbr, 단어가 아닌 종류 = kind · name만(abbr 금지 — 열람할 수 없는 신청의 영문 코드명 · 약어를 드러내지 않는다). 설계 §13.2: 결재 중 문서의 내용은 신청자 · 결재선만 본다. 근거 — packages/rules/src/dict-check.ts 이름 충돌(checkItem: 같은 이름 · 같은 종류 — kind · name) · 분해(decomposeName: 결재 중 신규 단어 — kind · name · abbr). 그 밖의 칸(항목 키 · 신청 설명 · 영문명 · 도메인 · 코드값과 의미 · 적용 범위 · 대상 시스템 · 서버 내부 칸 scopeRaw · chg)은 싣지 않는다. open은 추가 항목뿐이라 op도 싣지 않는다(없으면 추가로 본다)"
+      },
+      "DictCheckHiddenWord": {
         "type": "object",
         "additionalProperties": false,
         "required": [
           "kind",
           "name"
         ],
-        "description": "볼 수 없는 문서의 항목 — 판정에 필요한 칸만(허용 목록). 설계 §13.2: 결재 중 문서의 내용은 신청자 · 결재선만 본다. 근거 — packages/rules/src/dict-check.ts 이름 충돌(checkItem: 같은 이름 · 같은 종류 — kind · name) · 분해(decomposeName: 결재 중 신규 단어 — kind · name · abbr). 그 밖의 칸(항목 키 · 신청 설명 · 영문명 · 도메인 · 코드값과 의미 · 적용 범위 · 대상 시스템 · 서버 내부 칸 scopeRaw · chg)은 싣지 않는다. open은 추가 항목뿐이라 op도 싣지 않는다(없으면 추가로 본다)",
+        "description": "볼 수 없는 문서의 신규 단어 — kind · name · abbr만(분해: decomposeName이 결재 중 신규 단어의 이름 · 약어를 쓴다)",
         "properties": {
           "kind": {
-            "$ref": "#/components/schemas/DictCheckKind"
+            "type": "string",
+            "enum": [
+              "word"
+            ]
           },
           "name": {
             "type": "string"
           },
           "abbr": {
             "type": "string",
-            "description": "신규 단어(kind word)일 때만 — 분해 결과의 약어 조합에 쓴다. 다른 종류는 싣지 않는다"
+            "description": "신규 단어의 약어 — 분해 결과의 약어 조합에 쓴다"
+          }
+        }
+      },
+      "DictCheckHiddenOther": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "kind",
+          "name"
+        ],
+        "description": "볼 수 없는 문서의 단어가 아닌 항목(도메인 · 용어 · 엔터티 용어 · 코드 · 도메인분류) — kind · name만(이름 충돌 판정). abbr를 포함해 다른 칸은 싣지 않는다",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "domain",
+              "term",
+              "entity-term",
+              "code",
+              "class"
+            ]
+          },
+          "name": {
+            "type": "string"
           }
         }
       },

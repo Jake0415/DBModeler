@@ -131,10 +131,20 @@ describe('dict-check-context 계약 조각 — operation · 쿼리 · 응답', (
     expect(hid.required).toEqual(['doc', 'item']);
     expect(hid.properties!.doc!.type).toBe('null');
     expect(hid.properties!.item!.$ref).toBe('#/components/schemas/DictCheckHiddenItem');
-    const hi = S.DictCheckHiddenItem!;
-    expect(hi.additionalProperties).toBe(false);
-    expect(Object.keys(hi.properties!)).toEqual(HIDDEN_KEYS);
-    expect(hi.required).toEqual(['kind', 'name']);
+    // 수정 2(TPG6F14-R1-01) — 종류별 두 모양: 단어 = kind · name · abbr?, 그 밖 = kind · name만
+    const hi = S.DictCheckHiddenItem as Schema & { oneOf?: Schema[] };
+    expect(hi.oneOf!.map((x) => x.$ref)).toEqual(['#/components/schemas/DictCheckHiddenWord', '#/components/schemas/DictCheckHiddenOther']);
+    const hw = S.DictCheckHiddenWord!;
+    const ho = S.DictCheckHiddenOther!;
+    expect(hw.additionalProperties).toBe(false);
+    expect(Object.keys(hw.properties!)).toEqual(HIDDEN_KEYS);
+    expect(hw.required).toEqual(['kind', 'name']);
+    expect(hw.properties!.kind!.enum).toEqual(['word']);
+    expect(ho.additionalProperties).toBe(false);
+    expect(Object.keys(ho.properties!)).toEqual(['kind', 'name']);
+    expect(ho.required).toEqual(['kind', 'name']);
+    expect(ho.properties!.kind!.enum).toEqual((S.DictCheckKind!.enum as string[]).filter((k) => k !== 'word'));
+    expect(op.description).toMatch(/단어가 아닌 종류는 kind · name만/);
     expect(hi.description).toMatch(/dict-check\.ts/); // 근거 줄(충돌 · 분해)
     expect(hi.description).toMatch(/§13\.2/);
     expect(op.description).toMatch(/kind · name · abbr/);
@@ -148,6 +158,16 @@ describe('dict-check-context 계약 조각 — operation · 쿼리 · 응답', (
       expect(valid('DictCheckContext', hidden({ kind: 'code', name: '상태코드', [k]: v })), `doc null 항목의 ${k}`).not.toBe(true);
     }
     expect(valid('DictCheckContext', hidden({ name: '상태코드' }))).not.toBe(true);
+    // 수정 2(TPG6F14-R1-01) — abbr는 신규 단어만. 단어가 아닌 종류의 숨긴 항목에 abbr가 있으면 거부, 단어의 다른 금지 칸도 거부
+    for (const kind of ['term', 'entity-term', 'domain', 'code', 'class']) {
+      expect(valid('DictCheckContext', hidden({ kind, name: '상태코드' })), `doc null ${kind}`).toBe(true);
+      expect(valid('DictCheckContext', hidden({ kind, name: '상태코드', abbr: 'STAT_CD' })), `doc null ${kind}의 abbr`).not.toBe(true);
+    }
+    expect(valid('DictCheckContext', hidden({ kind: 'word', name: '계약' }))).toBe(true);
+    for (const [k, v] of Object.entries(HIDDEN_BANNED)) {
+      expect(valid('DictCheckContext', hidden({ kind: 'word', name: '계약', abbr: 'CNTR', [k]: v })), `doc null 단어의 ${k}`).not.toBe(true);
+    }
+    expect(valid('DictCheckContext', hidden({ kind: 'nope', name: '계약' }))).not.toBe(true);
     // 볼 수 없는 문서인데 볼 수 있는 문서의 항목 모양(신청 값 전체)을 실으면 실패
     expect(valid('DictCheckContext', hidden({ key: 'k2', kind: 'code', op: 'add', name: '등급코드', vals: [{ v: '01', nm: '일반' }], codeScope: 'system', sys: 'CRM' }))).not.toBe(true);
     expect(valid('DictCheckOpenItem', { doc: null, item: { kind: 'word', name: '계약' }, requester: 'tmod' })).not.toBe(true);
@@ -170,6 +190,9 @@ describe('dict-check-context 계약 조각 — operation · 쿼리 · 응답', (
     const hidden = exOpen().filter((o) => o.doc === null);
     expect(hidden.length).toBeGreaterThan(0);
     for (const o of hidden) expect(Object.keys(o.item).filter((k) => !HIDDEN_KEYS.includes(k))).toEqual([]);
+    for (const o of hidden.filter((x) => x.item.kind !== 'word')) expect(Object.keys(o.item).sort()).toEqual(['kind', 'name']);
+    expect(hidden.some((o) => o.item.kind === 'word' && 'abbr' in o.item)).toBe(true);
+    expect(hidden.some((o) => o.item.kind !== 'word')).toBe(true);
   });
 
   it('TPG6F14-02 — GET은 이름 입력이 없으므로 결재 중 모든 종류의 추가 항목을 싣는다(단어만으로 줄이지 않는다) — 설명 · 예시로 고정', () => {
@@ -257,9 +280,21 @@ describe('생성 형 ↔ CheckCtxInput — 조각과 domain 형이 같은 모양
         'const e1 = (x: CheckDictEntry): El<DictCheckContext["dict"]> => x;',
         // open 항목 = 볼 수 있는 문서 | 볼 수 없는 문서(TPG6F14-01) — 둘 다 CheckOpenItem에 대입되고(isCtx), 볼 수 없는 문서 항목은 kind · name · abbr뿐
         'const e2 = (x: { doc: string; item: CheckItem }): DictCheckOpenVisible => x;',
-        'const e2h = (x: { doc: null; item: Pick<CheckItem, "kind" | "name" | "abbr"> }): DictCheckOpenHidden => x;',
+        'const e2h = (x: { doc: null; item: { kind: "word"; name: string; abbr?: string } }): DictCheckOpenHidden => x;',
+        'const e2o = (x: { doc: null; item: { kind: Exclude<CheckItem["kind"], "word">; name: string } }): DictCheckOpenHidden => x;',
+        'export { e2o };',
         'const e2u = (x: El<DictCheckContext["open"]>): CheckOpenItem => x;',
-        'const hk: Eq<keyof DictCheckOpenHidden["item"], "kind" | "name" | "abbr"> = true;',
+        // 수정 2(TPG6F14-R1-01) — 숨긴 항목 = 단어(kind · name · abbr?) | 그 밖(kind · name만, abbr 칸 없음)
+        'type HW = Extract<DictCheckOpenHidden["item"], { kind: "word" }>;',
+        'type HO = Exclude<DictCheckOpenHidden["item"], { kind: "word" }>;',
+        'const hk: Eq<keyof HW, "kind" | "name" | "abbr"> = true;',
+        'const hko: Eq<keyof HO, "kind" | "name"> = true;',
+        'const hkk: Eq<HO["kind"], Exclude<CheckItem["kind"], "word">> = true;',
+        'const hwk: Eq<HW["kind"], "word"> = true;',
+        'const hdw: DictCheckOpenHidden = { doc: null, item: { kind: "word", name: "a", abbr: "A" } };',
+        '// @ts-expect-error 단어가 아닌 종류의 숨긴 항목에는 abbr를 실을 수 없다',
+        'const hdo: DictCheckOpenHidden = { doc: null, item: { kind: "code", name: "a", abbr: "A" } };',
+        'export { hko, hkk, hwk, hdw, hdo };',
         'const hd: Eq<DictCheckOpenHidden["doc"], null> = true;',
         'const vd: Eq<DictCheckOpenVisible["doc"], string> = true;',
         'const e3 = (x: CheckPolicy): DictCheckContext["policy"] => x;',
