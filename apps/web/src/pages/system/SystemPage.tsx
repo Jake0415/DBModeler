@@ -48,7 +48,7 @@ import {
   type AreaFailure,
   type Ws,
 } from './areaRules';
-import { CatalogFail } from './CatalogFail';
+import { CatalogFail, NEED_SCOPE, SCOPE_WHAT } from './CatalogFail';
 import { FormDialog } from './FormDialog';
 import { areasKey, useAreas, useSystem, useSystems } from './useCatalog';
 
@@ -583,7 +583,7 @@ export function SystemPage() {
   const q = code ? one : list;
   const system: System | undefined = code ? one.data : list.data?.[0];
   if (resolveArea) return <div className="pad" aria-busy="true" />;
-  if (q.error) return <CatalogFail error={q.error} onRetry={() => void q.refetch()} />;
+  if (q.error) return <CatalogFail error={q.error} onRetry={() => void q.refetch()} scope={code ? { need: NEED_SCOPE, what: SCOPE_WHAT } : undefined} />;
   if (!system) {
     if (!code && list.data && !list.data.length) return <div className="pad caption muted">등록된 시스템이 없습니다</div>;
     return <div className="pad" aria-busy="true" />;

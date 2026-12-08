@@ -17,6 +17,7 @@ import {
   filterByWs,
   infoPatch,
   josa,
+  josaM,
   ownerLabel,
   ownerOptions,
   readAct,
@@ -96,6 +97,11 @@ describe('새 업무 영역', () => {
   });
   it('[BH-system-011] 다음 화면 알림 문구', () => {
     expect(createdText('산출물')).toBe('업무 영역 ‘산출물’을(를) 만들었습니다 — v1 작업 버전');
+  });
+  it('[T-P2-407f D5] 목업 josa(app.js 118) — 한글이 아닌 끝 글자는 받침 없음으로(‘통합ERP가’)', () => {
+    expect(josaM('통합ERP', '이/가')).toBe('통합ERP가');
+    expect(josaM('요구사항관리', '이/가')).toBe('요구사항관리가');
+    expect(josaM('회계팀', '이/가')).toBe('회계팀이');
   });
   it('조사 — 받침 있음/없음 · 한글 아님', () => {
     expect(josa('통합ERP', '이/가')).toBe('통합ERP이(가)');

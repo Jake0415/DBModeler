@@ -718,3 +718,32 @@ describe('권한 — 숨김 · 흐리게 + 이유 · 보임(canUser)', () => {
     }
   });
 });
+
+describe('조회 범위 밖 주소(app.js 990 공통 판정 — T-P2-407f)', () => {
+  const NEED = '이 시스템 조회 범위 — 외주 · 감리는 담당 시스템만';
+  const scope403 = { status: 403, body: { code: 'FORBIDDEN_SCOPE', message: '열지 않았습니다. 조회 범위 밖입니다. 담당자에게 요청하세요' } } as const;
+  const go = (path: string, k: 'system' | 'getArea') => {
+    const cat = fakeCatalog(meOf('tmod'), [sys({ code: 'ERP', name: '통합ERP' })], AREAS);
+    cat.queue[k] = [scope403];
+    renderApp(path, cat.responder);
+  };
+  const query = () => new URLSearchParams(location()!.split('?')[1] ?? '');
+  it('[T-P2-407f D1][R-11] ?system=<범위 밖> → 403 화면 · need ‘이 시스템 조회 범위 — 외주 · 감리는 담당 시스템만’ · what ‘이 시스템’(존재 숨김)', async () => {
+    go('/import-excel?system=SCM', 'system');
+    await waitFor(() => expect(location()).toMatch(/^\/error\?code=403/));
+    expect(query().get('need')).toBe(NEED);
+    expect(query().get('what')).toBe('이 시스템');
+  });
+  it('[T-P2-407f D3][R-11] ?area=<범위 밖 영역> → 403 화면(같은 need · what)', async () => {
+    go('/import-excel?area=scm_buy', 'getArea');
+    await waitFor(() => expect(location()).toMatch(/^\/error\?code=403/));
+    expect(query().get('need')).toBe(NEED);
+    expect(query().get('what')).toBe('이 시스템');
+  });
+  it('[T-P2-407f D3] ?area=<범위 안 영역>(시스템 없이) → 그 영역의 시스템으로 열고 영역을 고른 채', async () => {
+    const cat = fakeCatalog(meOf('tmod'), [sys({ code: 'RQMS', name: '요구사항관리' }), sys({ code: 'ERP', name: '통합ERP' })], AREAS);
+    renderApp('/import-excel?area=e_hr', cat.responder);
+    const crumb = await findEl<HTMLAnchorElement>('#xi-crumb');
+    await waitFor(() => expect(crumb.textContent).toBe('통합ERP'));
+  });
+});

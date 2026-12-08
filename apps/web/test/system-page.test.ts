@@ -114,7 +114,7 @@ describe('링크 · 권한', () => {
   it('[BH-system-006] 담당 밖(DA2 · 통합ERP) — 흐리게 + 이유(툴팁 · aria-describedby), 누르면 같은 문구 토스트 · 창 없음', async () => {
     await open('tda2');
     const b = document.querySelector<HTMLButtonElement>('#add-area')!;
-    const why = '내 담당 시스템에 통합ERP이(가) 없어 업무 영역을 만들 수 없습니다';
+    const why = '내 담당 시스템에 통합ERP가 없어 업무 영역을 만들 수 없습니다';
     expect(b.getAttribute('aria-disabled')).toBe('true');
     expect(b.title).toBe(why);
     expect(document.getElementById(b.getAttribute('aria-describedby')!)!.textContent).toBe(why);
@@ -146,11 +146,14 @@ describe('링크 · 권한', () => {
     await waitFor(() => expect(document.activeElement).toBe(btn));
     expect(screen.queryByRole('dialog')).toBeNull();
   });
-  it('조회 범위 밖 시스템 주소(403 FORBIDDEN_SCOPE) → 403 화면 · 없는 시스템(404) → 404 화면', async () => {
+  it('[T-P2-407f D1][R-11] 조회 범위 밖 시스템 주소(403 FORBIDDEN_SCOPE) → 403 화면(need · what — app.js 990, 이름은 존재 숨김으로 ‘이 시스템’) · 없는 시스템(404) → 404 화면', async () => {
     const f = fakeCatalog(meOf('tmod'), [ERP]);
     f.queue.system = [{ status: 403, body: { code: 'FORBIDDEN_SCOPE', message: '열지 않았습니다. 조회 범위 밖입니다. 담당자에게 요청하세요' } }];
     renderApp('/system?system=RQMS', f.responder);
     await waitFor(() => expect(loc()).toMatch(/^\/error\?code=403/));
+    const q = new URLSearchParams(loc()!.split('?')[1]);
+    expect(q.get('need')).toBe('이 시스템 조회 범위 — 외주 · 감리는 담당 시스템만');
+    expect(q.get('what')).toBe('이 시스템');
     cleanup();
     renderApp('/system?system=NONE', fakeCatalog(meOf('tmod'), [ERP]).responder);
     await waitFor(() => expect(loc()).toBe('/error?code=404'));

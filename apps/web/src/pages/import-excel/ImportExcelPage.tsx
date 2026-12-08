@@ -6,7 +6,7 @@
  */
 import { Fragment, useEffect, useRef, useState, type DragEvent, type KeyboardEvent } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { Link, useLocation, useNavigate } from 'react-router';
+import { Link, Navigate, useLocation, useNavigate } from 'react-router';
 import type { Area, ImportIssue, ImportTarget, ModelImport, ModelImportCommitResult, System } from '@neodb/api-client';
 import { formatMessage } from '@neodb/domain';
 import { canUser } from '@neodb/rules';
@@ -17,8 +17,10 @@ import { failureSentence } from '../../session/failure';
 import { Icon } from '../../shell/icons';
 import { useToast } from '../../shell/Toast';
 import { useDocTitle } from '../useDocTitle';
-import { CatalogFail } from '../system/CatalogFail';
-import { useAreas, useSystem, useSystems } from '../system/useCatalog';
+import { forbiddenPath } from '../../session/authRedirect';
+import { useArea } from '../ddl/AreaHead';
+import { CatalogFail, NEED_SCOPE, SCOPE_WHAT } from '../system/CatalogFail';
+import { CatalogError, useAreas, useSystem, useSystems } from '../system/useCatalog';
 import { DoneCard, History } from './Done';
 import { POLL_MS, STEPS, T, areaReason, countsOf, createAccess, defaultAreaName, editAccess, failedText, fileProblem, footOf, isStop, navOf, uploadFailText, type Step } from './importRules';
 import { Preview, StateBadges, optimistic, type Pre, type Tab } from './Preview';
@@ -38,15 +40,24 @@ interface Done {
   warns: number;
 }
 
-/** 경로 /import-excel — ?system=<코드>가 있으면 그 시스템(범위 밖 403 · 없음 404), 없으면 목록의 첫 시스템(시스템 홈과 같은 규칙) */
+/**
+ * 경로 /import-excel — ?system=<코드>가 있으면 그 시스템, 없고 ?area=<영역>이면 그 영역의 시스템, 둘 다 없으면 목록의 첫 시스템(시스템 홈과 같은 규칙).
+ * 주소의 시스템 · 영역이 조회 범위 밖(403 FORBIDDEN_SCOPE)이면 공통 403(app.js 990 — need NEED_SCOPE · what ‘이 시스템’), 없는 시스템은 404, 없는 영역은 무시(목업 그대로).
+ */
 export function ImportExcelPage() {
   const loc = useLocation();
-  const code = new URLSearchParams(loc.search).get('system');
-  const list = useSystems(!code);
+  const sp = new URLSearchParams(loc.search);
+  const sysCode = sp.get('system');
+  const ar = useArea(sp.get('area'));
+  const areaOut = ar.error instanceof CatalogError && ar.error.status === 403 && ar.error.error.code === 'FORBIDDEN_SCOPE';
+  const waitArea = !sysCode && ar.isLoading;
+  const code = sysCode ?? ar.data?.systemCode ?? null;
+  const list = useSystems(!code && !waitArea);
   const one = useSystem(code);
   const q = code ? one : list;
   const system: System | undefined = code ? one.data : list.data?.[0];
-  if (q.error) return <CatalogFail error={q.error} onRetry={() => void q.refetch()} />;
+  if (areaOut) return <Navigate to={forbiddenPath(NEED_SCOPE, SCOPE_WHAT)} replace />;
+  if (q.error) return <CatalogFail error={q.error} onRetry={() => void q.refetch()} scope={code ? { need: NEED_SCOPE, what: SCOPE_WHAT } : undefined} />;
   if (!system) {
     if (!code && list.data && !list.data.length) return <div className="pad caption muted">등록된 시스템이 없습니다</div>;
     return <div className="pad" aria-busy="true" />;

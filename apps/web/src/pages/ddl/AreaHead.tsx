@@ -41,9 +41,9 @@ export function useAreaSystem(areaId: string | null): { area?: Area; system?: Sy
   };
 }
 
-/** 영역 · 시스템 읽기 실패 — 범위 밖은 오류 화면(what = ‘<시스템> DDL’ · ‘<시스템> 산출물’), 그 밖은 공통 처리 */
-export function AreaFail({ error, onRetry, what }: { error: unknown; onRetry: () => void; what: string }) {
-  if (error instanceof CatalogError && error.status === 403 && error.error.code === 'FORBIDDEN_SCOPE') return <Navigate to={forbiddenPath(NEED_VIEW, what)} replace />;
+/** 영역 · 시스템 읽기 실패 — 범위 밖은 오류 화면(what = ‘<시스템> DDL’ · ‘<시스템> 산출물’, need는 화면마다 — 모델은 NEED_MODEL), 그 밖은 공통 처리 */
+export function AreaFail({ error, onRetry, what, need = NEED_VIEW }: { error: unknown; onRetry: () => void; what: string; need?: string }) {
+  if (error instanceof CatalogError && error.status === 403 && error.error.code === 'FORBIDDEN_SCOPE') return <Navigate to={forbiddenPath(need, what)} replace />;
   return <CatalogFail error={error} onRetry={onRetry} />;
 }
 

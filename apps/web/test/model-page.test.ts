@@ -150,11 +150,11 @@ describe('주소 · 머리(SC-31)', () => {
     expect($('tr[data-a="a-cnm"]')!.className).toBe('hl');
     expect($('#sel-info')!.textContent).toBe('선택: 고객');
   });
-  it('[BH-model-002][R-17] 조회 범위 밖 영역 = 403 오류 화면(필요 · 대상)', async () => {
+  it('[BH-model-002][T-P2-407f D2][R-17] 조회 범위 밖 영역 = 403 오류 화면(필요 · 대상)', async () => {
     await open('/model?area=r1', 'tmod', { setup: (f) => (f.queue.getArea = [{ status: 403, body: { code: 'FORBIDDEN_SCOPE', message: '조회 범위 밖' } }]) });
     await waitFor(() => expect(loc()).toMatch(/^\/error\?code=403/));
     const q = new URLSearchParams(loc()!.split('?')[1]);
-    expect(q.get('need')).toBe('이 시스템 조회 범위');
+    expect(q.get('need')).toBe('이 시스템 조회 범위(내 담당 시스템)');
     expect(q.get('what')).toContain('모델');
   });
 });
@@ -176,13 +176,13 @@ describe('권한 — 9계정(R-17)', () => {
     expect($('#savest')!.textContent).toBe('조회 전용');
     expect($('#savest')!.title).toMatch(/^조회 전용 — 모델 편집은 모델러 · 업무 담당자 역할만 할 수 있습니다 · 지금 역할: /);
   });
-  it('[BH-model-095][BH-model-127][BH-model-432] tmodin이 담당 밖 시스템 = 흐리게 + 툴팁 이유 · 띠 + 요청 링크 · 눌러도 이유 토스트', async () => {
+  it('[BH-model-095][BH-model-127][BH-model-432][T-P2-407f D6] tmodin이 담당 밖 시스템 = 흐리게 + 툴팁 이유 · 띠 + 요청 링크 · 눌러도 이유 토스트', async () => {
     await open('/model?area=r1', 'tmodin');
     await ready();
     const b = $('#b-layout')!;
     expect(b.getAttribute('aria-disabled')).toBe('true');
     expect(b.title).toBe('자동 배치 — 담당 시스템이 아니라 편집할 수 없습니다');
-    expect($('#ban-view')!.textContent).toContain('조회 전용 — 내 담당 시스템(ERP)에 요구사항관리가 없습니다.');
+    await waitFor(() => expect($('#ban-view')!.textContent).toContain('조회 전용 — 내 담당 시스템(통합ERP)에 요구사항관리가 없습니다.'));
     expect(within($('#ban-view')!).getByRole('link', { name: '담당 시스템 추가 요청' }).getAttribute('href')).toBe('/mypage?req=sys&sys=RQMS');
     fireEvent.click(b);
     await waitFor(() => expect(toasts()).toContain('담당 시스템에 요구사항관리가 없어 조회만 할 수 있습니다'));
