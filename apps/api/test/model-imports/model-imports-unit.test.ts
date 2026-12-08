@@ -137,6 +137,13 @@ describe('[TP2302-R1-03] 가져오기 취소 — 최종 삭제 집합 하나', (
     const both = undoRemoveSet({ created: created3, live: live3, edited: new Set(['E']), alsoRemove: ['E'] });
     expect([both.entities, both.relations]).toEqual([2, 3]);
   });
+  it('[TP707g-01] 가져온 두 엔터티를 모두 고쳐 남기면 그 사이 관계(고치지 않음)는 요약에서 세지 않는다(0 · 0 — 목업 727줄 goes) · 실제 삭제 집합은 그대로', () => {
+    const rel = (id: string, from: string, to: string) => ({ id, from, to, kind: 'nonid' as const, name: '', card: '0n', opt: 'may', onDelete: 'none', imp: null, fk: [] });
+    const live4 = { ...live, relations: [rel('r1', 'OLD', 'E'), rel('rEF', 'E', 'F')] };
+    const r = undoRemoveSet({ created: new Set([...created, 'rEF']), live: live4, edited: new Set(['E', 'F']), alsoRemove: [] });
+    expect([r.entities, r.relations]).toEqual([0, 0]);
+    expect(r.remove.has('rEF')).toBe(true); // removeIds — 지금 동작 그대로(가져온 관계 id는 삭제 집합에 남는다)
+  });
 });
 
 describe('[BH-import-excel-068][T-P2-302c] 새 영역 설명', () => {

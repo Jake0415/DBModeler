@@ -599,7 +599,7 @@ export class ModelImportsService {
 /** 가져오기 취소의 최종 삭제 집합(TP2302-07 · R1-03) — 미리 보기 · 실행이 이 함수 하나를 쓴다.
  * 남김 = 가져온 뒤 고친 항목 중 함께 지우기를 고르지 않은 것 + 남는 속성의 (가져온) 엔터티 + 가져오기 밖에서 더한 속성이 살아 있는 (가져온) 엔터티(TP2403b-05)
  *   + 남는 엔터티의 (가져온) 속성 중 함께 지우기를 고르지 않은 것.
- * 지움 = 가져온 것 중 아직 있는 것 − 남김. 요약(F-648): entities = 지울 엔터티 수, relations = 지우는 관계 + 지우는 엔터티에 이어진 관계 수(가져온 것 포함). */
+ * 지움 = 가져온 것 중 아직 있는 것 − 남김. 요약(F-648): entities = 지울 엔터티 수, relations = 양 끝 중 지우는 엔터티가 있는 관계 수(가져온 것 포함). */
 export function undoRemoveSet(o: {
   created: ReadonlySet<string>;
   live: { entities: ReadonlyArray<{ id: string; attrs: ReadonlyArray<{ id: string }> }>; relations: ReadonlyArray<{ id: string; from: string; to: string }> };
@@ -615,9 +615,10 @@ export function undoRemoveSet(o: {
   for (const e of o.live.entities) if (keep.has(e.id)) for (const a of e.attrs) if (o.created.has(a.id) && !chosen.has(a.id)) keep.add(a.id);
   const liveIds = new Set<string>([...o.live.entities.flatMap((e) => [e.id, ...e.attrs.map((a) => a.id)]), ...o.live.relations.map((r) => r.id)]);
   const remove = new Set([...o.created].filter((id) => liveIds.has(id) && !keep.has(id)));
-  // 확인 창 요약 단위(F-648 · 목업 import-excel 727 · 733줄 pick.size · goes) — 지울 것 = 지울 엔터티 수, 함께 지워지는 관계 = 지우는 관계(가져온 것) + 지우는 엔터티에 닿은 관계
+  // 확인 창 요약 단위(F-648 · 목업 import-excel 727 · 733줄 pick.size · goes) — 지울 것 = 지울 엔터티 수, 함께 지워지는 관계 = 양 끝 중 지울 엔터티가 있는 관계(가져온 것 포함).
+  // 양 끝이 모두 남는 가져온 관계는 삭제 집합(remove)에 있어도 요약에서 세지 않는다(TP707g-01)
   const entities = o.live.entities.filter((e) => remove.has(e.id)).length;
-  const relations = o.live.relations.filter((r) => remove.has(r.id) || remove.has(r.from) || remove.has(r.to)).length;
+  const relations = o.live.relations.filter((r) => remove.has(r.from) || remove.has(r.to)).length;
   return { remove, entities, relations, removed: (id) => remove.has(id) };
 }
 
