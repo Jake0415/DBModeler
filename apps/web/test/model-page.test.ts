@@ -521,7 +521,10 @@ describe('속성 표 · 자동완성 · 확대 — 더', () => {
     fireEvent.change(ren, { target: { value: '회원명' } });
     fireEvent.blur(ren);
     expect(cust().attrs.find((a) => a.id === 'a-cnm')!.name).toBe('회원명');
+    // 406c: PK로 켜면 자식(주문)에 FK가 퍼지므로, 지울 때는 FK만 끊기 확인 띠(BH-model-270)를 거친다
     fireEvent.click(screen.getByRole('button', { name: '삭제' }));
+    expect(screen.getByRole('alert').textContent).toContain('이 PK를 받은 자식 FK 1개는 FK만 풀리고 속성은 남습니다');
+    fireEvent.click(within(screen.getByRole('alert')).getByRole('button', { name: '확인' }));
     expect(cust().attrs.find((a) => a.id === 'a-cnm')).toBeUndefined();
   });
   it('[BH-model-168][BH-model-164] ‘비슷한 용어 n개 보기’ → 목록 바뀜 · ‘← 돌아가기’', async () => {

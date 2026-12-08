@@ -36,7 +36,7 @@ import { ModelHead } from './ModelHead';
 import { editAccessOf, lockToast, parseModelSearch, runtimeBlock } from './modelRules';
 import { makePerfSnapshot } from './perfModel';
 import { RightPanel } from './panel/RightPanel';
-import { bannerItems, toolbarItems, type ModelActions, type ModelCtx, type Tool } from './registry';
+import { bannerItems, hooks, keyHandlers, overlays, toolbarItems, type ModelActions, type ModelCtx, type Tool } from './registry';
 import { ConfirmDialog } from '../../shell/ConfirmDialog';
 import '@xyflow/react/dist/base.css';
 import '../../styles/model.css';
@@ -215,8 +215,8 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
   const narrow = viewportWidth() < 1920;
   const [panel, setPanel] = useState({ open: !narrow, pinned: false, wide: false });
   const [lodSel, setLodSel] = useState<LodSel>('auto');
-  const [layout] = useState<Layout>('L');
-  const [viewId] = useState('all');
+  const [layout, setLayoutRaw] = useState<Layout>('L');
+  const [viewId, setViewId] = useState('all');
   const [delAsk, setDelAsk] = useState<string | null>(null);
   const [layoutAsk, setLayoutAsk] = useState(false);
   const [layoutBusy, setLayoutBusy] = useState(false);
@@ -266,7 +266,7 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
     return true;
   };
   /** 실행 취소 단추가 붙은 편집 토스트 — 그 편집이 아직 마지막일 때만 되돌린다(BH-model-120) */
-  const edited = (text: string) => {
+  const edited = (text: string, more: ToastAction[] = []) => {
     const item = um.undoStack[um.undoStack.length - 1];
     toast(text, 'success', [
       {
@@ -276,6 +276,7 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
           live$.current.step('undo');
         },
       },
+      ...more,
     ]);
   };
   const select = (id: string | null) => {
@@ -549,6 +550,7 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
         if (id !== PENDING) L().select(id);
       },
       clickEntity: (id) => {
+        if (id !== PENDING && hooks.entityClick?.(id)) return;
         if (id !== PENDING && L().tool === 'select') L().select(id);
       },
       renameStart: (id) => {
@@ -701,6 +703,7 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
   const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
     const t = e.target as HTMLElement;
     if (e.defaultPrevented || t.closest('input, textarea, select, button, a, [contenteditable="true"], .rpanel, .cv-toolbar, .cv-zoom, .menu, [role="dialog"]')) return;
+    for (const h of keyHandlers) if (h.handle(e.nativeEvent, ctx, singleKeysOn())) return e.preventDefault();
     const k = e.key, mod = e.ctrlKey || e.metaKey;
     if (k === 'Escape') {
       setToolRaw('select');
@@ -760,9 +763,17 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
     setTool,
     select,
     guard,
-    setLayout: () => {},
-    setView: () => {},
+    // 물리 배치는 예약 보기 phys(조정자 결정 ⑥), 논리 · 통합은 전체 보기
+    setLayout: (l) => {
+      setLayoutRaw(l);
+      setViewId(l === 'P' ? 'phys' : 'all');
+    },
+    setView: setViewId,
     toast: (t, type) => toast(t, type),
+    toastActs: (t, type, acts) => toast(t, type, acts.filter((a): a is ToastAction => !!a)),
+    editedActs: (t, acts) => edited(t, acts.filter((a): a is ToastAction => !!a)),
+    setHint,
+    openPanel: () => setPanel((p) => ({ ...p, open: true })),
     undo,
     redo,
     autoLayout,
@@ -884,6 +895,9 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
               )}
             </div>
           )}
+          {overlays.map((o) => (
+            <o.Component key={o.id} ctx={ctx} />
+          ))}
           <div className="sr-only" aria-live="polite" id="cv-live">
             {live}
           </div>

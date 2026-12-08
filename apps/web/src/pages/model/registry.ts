@@ -55,6 +55,14 @@ export interface ModelActions {
   selectAttr(aid: string | null): void;
   /** 실행 취소 단추가 붙은 편집 토스트 */
   edited(text: string): void;
+  /** 단추가 붙은 토스트(406c — [이 컬럼도 지우기] · [식별자 지정] 등) */
+  toastActs(text: string, type: 'success' | 'info' | 'danger', acts: Array<{ label: string; fn(): void } | null>): void;
+  /** 실행 취소 + 단추 토스트(406c) */
+  editedActs(text: string, acts: Array<{ label: string; fn(): void } | null>): void;
+  /** 캔버스 안내(#hint — 406c 관계 도구) */
+  setHint(text: string): void;
+  /** 우측 패널 열기(406c 게이트 A 점검) */
+  openPanel(): void;
 }
 
 /* ---------- 도구 막대 ---------- */
@@ -109,6 +117,34 @@ export interface KeyOps {
 /** 물리 배치 6칸 값(406c가 명명 템플릿 · 타입 매핑으로 채움) — 기본은 속성 자기 칸 그대로 */
 export type PhysOf = (a: AttrSnap, e: EntitySnap) => { name: string; type: string; len: string; scale: string };
 export type OnRelationSelect = (r: RelationSnap) => void;
+/** 엔터티 클릭을 확장이 가로챔(406c 관계 도구) — 처리했으면 true */
+export type OnEntityClick = (id: string) => boolean;
+/** 캔버스 키(406c — R · Alt+1/2/3 · 시스템 전체의 편집 키). single = 한 글자 단축키 켜짐. 처리했으면 true */
+export interface KeyHandler {
+  id: string;
+  order: number;
+  handle: (e: KeyboardEvent, ctx: ModelCtx, single: boolean) => boolean;
+}
+/** 캔버스 위 겹침(406c — 해소 창 · 자식 고르기 · 시스템 전체) */
+export interface OverlayItem {
+  id: string;
+  order: number;
+  Component: ComponentType<{ ctx: ModelCtx }>;
+}
+/** PK 확인란 · 지움 확인 띠(406c) — AttrTab이 부른다 */
+export interface KeyPend {
+  kind: 'pkoff' | 'del';
+  aid: string;
+}
+export interface KeyFlow {
+  /** PK 켜기/끄기를 맡음 — 처리했으면 true(확인이 필요하면 ask) */
+  setPk(ctx: ModelCtx, e: EntitySnap, a: AttrSnap, ask: (p: KeyPend) => void): boolean;
+  /** 지움을 맡음 — 처리했으면 true(확인이 필요하면 ask) */
+  remove(ctx: ModelCtx, e: EntitySnap, a: AttrSnap, ask: (p: KeyPend) => void): boolean;
+  Band: ComponentType<{ ctx: ModelCtx; e: EntitySnap; a: AttrSnap; kind: KeyPend['kind']; close(): void }>;
+}
+/** 참조 엔터티 태그(406c — 원본 영역 이름을 읽어 그림) */
+export type RefLabel = ComponentType<{ e: EntitySnap }>;
 
 const fkParentOf = (e: EntitySnap, a: AttrSnap, items: LiveItems) => items.relations.find((r) => r.to === e.id && r.fk.some((p) => p.child === a.id));
 const pkKidsOf = (e: EntitySnap, a: AttrSnap, items: LiveItems) => items.relations.filter((r) => r.from === e.id && r.fk.some((p) => p.parent === a.id));
@@ -132,7 +168,16 @@ export const bannerItems: BannerItem[] = [];
 export const panelKinds: PanelKind[] = [];
 export const entityTabs: EntityTab[] = [];
 export const leftSlots: LeftSlot[] = [];
-export const hooks: { keyOps: KeyOps; physOf: PhysOf; onRelationSelect: OnRelationSelect | null } = { keyOps: defaultKeyOps, physOf: defaultPhysOf, onRelationSelect: null };
+export const overlays: OverlayItem[] = [];
+export const keyHandlers: KeyHandler[] = [];
+export const hooks: { keyOps: KeyOps; physOf: PhysOf; onRelationSelect: OnRelationSelect | null; entityClick: OnEntityClick | null; keyFlow: KeyFlow | null; refLabel: RefLabel | null } = {
+  keyOps: defaultKeyOps,
+  physOf: defaultPhysOf,
+  onRelationSelect: null,
+  entityClick: null,
+  keyFlow: null,
+  refLabel: null,
+};
 
 const add = <T extends { id: string; order: number }>(list: T[], item: T) => {
   const i = list.findIndex((x) => x.id === item.id);
@@ -148,3 +193,8 @@ export const registerLeft = (i: LeftSlot) => add(leftSlots, i);
 export const setKeyOps = (k: KeyOps) => (hooks.keyOps = k);
 export const setPhysOf = (f: PhysOf) => (hooks.physOf = f);
 export const setOnRelationSelect = (f: OnRelationSelect | null) => (hooks.onRelationSelect = f);
+export const registerOverlay = (i: OverlayItem) => add(overlays, i);
+export const registerKey = (i: KeyHandler) => add(keyHandlers, i);
+export const setEntityClick = (f: OnEntityClick | null) => (hooks.entityClick = f);
+export const setKeyFlow = (f: KeyFlow | null) => (hooks.keyFlow = f);
+export const setRefLabel = (f: RefLabel | null) => (hooks.refLabel = f);

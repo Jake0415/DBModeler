@@ -3,7 +3,7 @@
  * 컬럼 타입 = packages/rules physType(논리 타입, 길이, 소수점, 시스템 DBMS, 시스템 매핑) — 매핑 없음(NO_MAP)은 ‘— 타입 미정’(PH-R02 · PH-R04).
  * 제약 · 인덱스 이름 = namesFor(시스템 명명 템플릿)(PH-R03 — 목업 consRows 1177 ~ 1195). 테이블명 = 엔터티 물리명(없으면 ‘— 미매핑’).
  */
-import type { NamingTemplate } from '@neodb/domain';
+import type { LogicalType, NamingTemplate, TypeMap } from '@neodb/domain';
 import type { SystemTypeMap } from '@neodb/api-client';
 import { namesFor, physType } from '@neodb/rules';
 import type { AttrSnap, EntitySnap, LiveItems, RelationSnap } from '@neodb/model-doc';
@@ -15,6 +15,8 @@ export interface PhysCtx {
   naming: NamingTemplate;
   /** 시스템 타입 매핑(catalog useTypeMap) — 아직 없으면 null(모든 타입 미정) */
   map: SystemTypeMap | null;
+  /** 매핑을 다 읽었나(읽는 중이면 false — 물리로 가지 않음) */
+  ready?: boolean;
 }
 export const UNMAPPED = '— 미매핑';
 export const UNTYPED = '— 타입 미정';
@@ -34,7 +36,9 @@ export function physTypeOf(a: AttrSnap, ctx: PhysCtx): PhysTypeCell {
   if (!a.type || !ctx.map) return NONE;
   const lt = ctx.map.types.find((t) => t.ab === a.type);
   if (!lt) return NONE;
-  const r = physType(lt, a.len, a.scale, ctx.dbms, { code: ctx.map.systemCode, rules: ctx.map.rules });
+  // API 형(dbms null 허용) → 도메인 형(없으면 undefined)
+  const logical = { ...lt, dbms: lt.dbms ?? undefined } as LogicalType;
+  const r = physType(logical, a.len, a.scale, ctx.dbms, { code: ctx.map.systemCode, rules: ctx.map.rules as TypeMap });
   if (r.reason === 'NO_MAP' || !r.type) return NONE;
   const m = /^([^(]+?)\s*(?:\(\s*([^,)]+)\s*(?:,\s*([^)]+))?\))?$/.exec(r.type);
   return { type: m?.[1] ?? r.type, len: m?.[2] ?? '', scale: m?.[3] ?? '', full: r.type, missing: false, warn: r.warn };

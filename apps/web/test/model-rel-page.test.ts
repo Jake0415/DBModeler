@@ -1,0 +1,557 @@
+// @vitest-environment jsdom
+// 모델 화면 관계 · 키 · 물리(T-P2-406c) — 가짜 catalog + 메모리 포트로 관계 도구 · 해소 창 · 자식 고르기 · 관계 패널 · PK 끄기/지움 · 논리/물리/통합 · 게이트 A · 제약 탭 · 참조 · 시스템 전체 · 권한.
+import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { liveItems, type Snapshot } from '@neodb/model-doc';
+import { renderApp } from './render';
+import { area, fakeCatalog, sys } from './catalogServer';
+import { meOf } from './fixtures';
+import { installFlowFakes, sampleSnapshot, useMemoryPort } from './modelFixtures';
+
+beforeAll(() => installFlowFakes());
+let restores: Array<() => void> = [];
+afterEach(() => {
+  cleanup();
+  restores.forEach((r) => r());
+  restores = [];
+  localStorage.clear();
+});
+
+const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySelector<T>(s);
+const loc = () => screen.getByTestId('location').textContent;
+const toasts = () => [...document.querySelectorAll('#toasts .toast .tx')].map((t) => t.textContent);
+const lastToast = () => toasts().at(-1);
+const ERP = sys({ code: 'ERP', name: '통합ERP' });
+const A1 = area({ id: 'a1', name: '인사관리', systemCode: 'ERP', version: { ver: 3, state: 'edit', baseVer: 2, rev: 1 } });
+const R1 = area({ id: 'r1', name: '공통', systemCode: 'ERP', version: { ver: 2, state: 'confirmed', baseVer: 1, rev: 1 } });
+
+async function open(path: string, who = 'tmod', seed: Snapshot = sampleSnapshot()) {
+  const mp = useMemoryPort({ seed });
+  restores.push(mp.restore);
+  const f = fakeCatalog(meOf(who), [ERP], [A1, R1]);
+  renderApp(path, f.responder);
+  await waitFor(() => expect($('#world .react-flow__node') ?? $('#cv-start')).toBeTruthy());
+  return { control: mp.control, doc: () => mp.control.session!.doc };
+}
+const items = (o: { doc(): import('yjs').Doc }) => liveItems(o.doc());
+const node = (id: string) => $(`#n-${id}`)!;
+const key = (k: string, o: Record<string, unknown> = {}) => fireEvent.keyDown($('#cv')!, { key: k, ...o });
+const toastBtn = (name: string) => within($('#toasts')!).getAllByRole('button', { name }).at(-1)!;
+/** 엔터티를 골라 패널 ‘관계’ 탭에서 그 관계를 연다 */
+async function openRel(eid: string, label: string) {
+  fireEvent.click(node(eid));
+  await waitFor(() => expect($('#rpt-rels')).toBeTruthy());
+  fireEvent.click($('#rpt-rels')!);
+  fireEvent.click(screen.getByRole('link', { name: label }));
+  await waitFor(() => expect($('#rp-title')!.textContent).toMatch(/^관계/));
+}
+const ent = (id: string, name: string, phys: string, attrs: Snapshot['entities'][number]['attrs'], o: Partial<Snapshot['entities'][number]> = {}) => ({ id, name, phys, desc: '', ref: null, imp: null, attrs, ...o });
+const at = (id: string, name: string, phys: string, o: Partial<Snapshot['entities'][number]['attrs'][number]> = {}) => ({ id, name, phys, type: 'V', len: 10, scale: null, pk: false, nn: false, dom: null, desc: '', imp: null, ...o });
+
+describe('관계 도구 · 만들기', () => {
+  it('[BH-model-089][BH-model-090][BH-model-091] [관계] — 도구 켜짐 · 종류 메뉴 · 안내, 다시 누르면 메뉴 닫힘, 종류 고르면 글자 바뀜', async () => {
+    await open('/model?area=a1');
+    fireEvent.click($('#relbtn')!);
+    expect($('#relmenu')).toBeTruthy();
+    expect($('#hint')!.textContent).toBe('부모 엔터티를 클릭하세요 · Esc 취소');
+    expect($('#relbtn')!.getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click($('#relbtn')!);
+    expect($('#relmenu')).toBeNull();
+    fireEvent.click($('#relbtn')!);
+    fireEvent.click(screen.getByRole('menuitemradio', { name: /1:N 식별/ }));
+    expect($('#reltype')!.textContent).toBe('1:N 식별');
+    expect($('#relbtn')!.getAttribute('aria-pressed')).toBe('true');
+    expect(screen.queryByRole('menuitemradio', { name: /배타/ })).toBeNull();
+  });
+  it('[BH-model-191][BH-model-192][LG-R04][PH-R01] 부모 → 자식 클릭 — 묻지 않고 관계 + FK, 관계 패널 · 토스트 + [실행 취소]', async () => {
+    const o = await open('/model?area=a1');
+    fireEvent.click($('#relbtn')!);
+    fireEvent.click(node('e-cust'));
+    expect($('#hint')!.textContent).toBe('자식 엔터티를 클릭하세요 · 같은 엔터티를 누르면 재귀 관계 · Esc 취소');
+    fireEvent.click(node('e-prod'));
+    await waitFor(() => expect($('#rp-title')!.textContent).toBe('관계'));
+    expect($('#rp-sub')!.textContent).toBe('고객 → 상품');
+    expect(lastToast()).toBe('고객 → 상품 관계 · FK 1개 추가');
+    expect(toastBtn('실행 취소')).toBeTruthy();
+    const r = items(o).relations.find((x) => x.to === 'e-prod')!;
+    expect(r.fk).toHaveLength(1);
+    expect(items(o).entities.find((e) => e.id === 'e-prod')!.attrs[0]).toMatchObject({ phys: 'CUST_NO', nn: true });
+  });
+  it('[BH-model-195][BH-model-314][BH-model-315] M:N — FK 없이 관계 · [교차 엔터티로 해소] = 교차 엔터티 + 식별 관계 2개(한 번)', async () => {
+    const o = await open('/model?area=a1');
+    fireEvent.click($('#relbtn')!);
+    fireEvent.click(screen.getByRole('menuitemradio', { name: /M:N/ }));
+    fireEvent.click(node('e-cust'));
+    fireEvent.click(node('e-ord'));
+    await waitFor(() => expect(lastToast()).toBe('고객 ↔ 주문 M:N 관계를 만들었습니다 — 관계 패널의 [M:N 해소]로 교차 엔터티를 만드세요'));
+    expect($('#mn-ban')!.textContent).toContain('교차 엔터티 제안: 고객주문관계 CUST_ORD_R · 식별 관계 2개 · PK = 고객번호, 주문번호');
+    fireEvent.click($('#mn-go')!);
+    await waitFor(() => expect(lastToast()).toBe('M:N을 해소했습니다 — 교차 엔터티 ‘고객주문관계’ · 식별 관계 2개 · PK 2개'));
+    const L = items(o);
+    const x = L.entities.find((e) => e.name === '고객주문관계')!;
+    expect(x.attrs.filter((a) => a.pk).map((a) => a.phys)).toEqual(['CUST_NO', 'ORD_NO']);
+    expect(L.relations.filter((r) => r.to === x.id && r.kind === 'id')).toHaveLength(2);
+    expect(L.relations.some((r) => r.kind === 'mn')).toBe(false);
+  });
+  it('[BH-model-196][BH-model-312] 부모 식별자 없음 — 관계만 · [식별자 지정] · 패널 FK 대기', async () => {
+    await open('/model?area=a1');
+    fireEvent.click($('#relbtn')!);
+    fireEvent.click(node('e-prod'));
+    fireEvent.click(node('e-cust'));
+    await waitFor(() => expect(lastToast()).toBe('‘상품’에 식별자가 없어 FK를 만들지 않았습니다(FK 대기) — 식별자를 정하면 FK가 채워집니다'));
+    expect($('#rel-wait')!.textContent).toContain('FK 대기 — 상품에 식별자가 없습니다. 식별자를 정하면 FK가 채워집니다.');
+    fireEvent.click(toastBtn('식별자 지정'));
+    await waitFor(() => expect($('#rp-title')!.textContent).toBe('상품'));
+  });
+  it('[BH-model-197][BH-model-180][BH-model-248][BH-model-217] 참조 엔터티 — 태그 · 안내 띠 + 원본 열기 · 자식 불가 · Delete = 참조 해제', async () => {
+    const seed = sampleSnapshot({ entities: [...sampleSnapshot().entities, ent('e-ref', '부서', 'DEPT', [at('d1', '부서코드', 'DEPT_CD', { pk: true, nn: true })], { ref: { area: 'r1', id: 'x-dept' } })] });
+    await open('/model?area=a1', 'tmod', seed);
+    await waitFor(() => expect(node('e-ref').querySelector('.rtag')!.textContent).toBe('공통 · 참조'));
+    fireEvent.click(node('e-ref'));
+    await waitFor(() => expect($('#ban-ref')!.textContent).toContain('공통 확정본의 참조입니다. 이 영역에서는 관계만 맺고, 수정은 원본 영역에서 합니다.'));
+    expect($('#ref-open')!.getAttribute('href')).toBe('/model?area=r1&focus=x-dept');
+    key('Delete');
+    await waitFor(() => expect(screen.getByRole('button', { name: '참조 해제' })).toBeTruthy());
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+    fireEvent.click($('#relbtn')!);
+    fireEvent.click(node('e-cust'));
+    fireEvent.click(node('e-ref'));
+    expect(lastToast()).toBe('다른 영역에서 참조한 엔터티는 자식이 될 수 없습니다 — 원본 영역에서 수정하세요');
+  });
+});
+
+describe('중복 속성 해소 창(LG-R07)', () => {
+  it('[BH-model-199][BH-model-201][BH-model-036][LG-R07] 두 번째 관계 = 팝오버, 열린 동안 문서 그대로 · Esc = 아무것도 안 만듦 + 부모로 초점', async () => {
+    const o = await open('/model?area=a1');
+    const before = JSON.stringify(items(o));
+    fireEvent.click($('#relbtn')!);
+    fireEvent.click(node('e-cust'));
+    fireEvent.click(node('e-ord'));
+    const dw = await waitFor(() => $('#dw.pop')!);
+    expect(within(dw).getByText('같은 두 엔터티의 두 번째 관계 — 역할명을 정하세요')).toBeTruthy();
+    expect((within(dw).getByRole('radio', { name: /기존 속성을 FK로 사용/ }) as HTMLInputElement).disabled).toBe(true);
+    expect(dw.textContent).toContain('고객 → 주문 관계의 FK입니다 — 한 컬럼은 관계 하나의 FK만 됩니다');
+    expect(JSON.stringify(items(o))).toBe(before);
+    fireEvent.keyDown(within(dw).getByRole('textbox'), { key: 'Escape' });
+    expect($('#dw')).toBeNull();
+    expect(lastToast()).toBe('연결을 취소했습니다 — 모델은 그대로입니다');
+    expect(JSON.stringify(items(o))).toBe(before);
+    await waitFor(() => expect(document.activeElement).toBe(node('e-cust')));
+  });
+  it('[BH-model-200][BH-model-441][F-011] 새 이름 즉시 검사(aria-invalid · describedby) · Enter 확정 = 관계 + 역할 컬럼 한 번 · 관계 패널 제목으로 초점', async () => {
+    const o = await open('/model?area=a1');
+    fireEvent.click($('#relbtn')!);
+    fireEvent.click(node('e-cust'));
+    fireEvent.click(node('e-ord'));
+    const dw = await waitFor(() => $('#dw')!);
+    const inp = within(dw).getByRole('textbox') as HTMLInputElement;
+    expect(inp.value).toBe('원고객번호');
+    fireEvent.change(inp, { target: { value: '' } });
+    expect(inp.getAttribute('aria-invalid')).toBe('true');
+    expect(document.getElementById(inp.getAttribute('aria-describedby')!)!.textContent).toBe('이름을 입력하세요');
+    expect((within(dw).getByRole('button', { name: '확정 (Enter)' }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(inp, { target: { value: '주문고객번호' } });
+    expect(inp.getAttribute('aria-invalid')).toBeNull();
+    fireEvent.keyDown(inp, { key: 'Enter' });
+    await waitFor(() => expect(lastToast()).toBe('고객 → 주문 관계 · FK 1개 추가 · 새 이름 1개 — 표준 맞추기에서 용어를 확인하세요'));
+    const ord = items(o).entities.find((e) => e.id === 'e-ord')!;
+    expect(ord.attrs.find((a) => a.name === '주문고객번호')!.phys).toBe('ORG_CUST_NO');
+    expect(items(o).relations).toHaveLength(2);
+    await waitFor(() => expect(document.activeElement).toBe($('#rp-title')));
+  });
+  it('[BH-model-202] ‘기존 관계 열기’ — 새 관계 없이 기존 관계 패널', async () => {
+    const o = await open('/model?area=a1');
+    fireEvent.click($('#relbtn')!);
+    fireEvent.click(node('e-cust'));
+    fireEvent.click(node('e-ord'));
+    fireEvent.click(await waitFor(() => screen.getByText('기존 관계 열기')));
+    await waitFor(() => expect($('#rp-title')!.textContent).toBe('관계'));
+    expect(($('#rel-name') as HTMLInputElement).value).toBe('주문하다');
+    expect(items(o).relations).toHaveLength(1);
+  });
+  it('[BH-model-199][BH-model-442][BH-model-437][BH-model-443] 2건 이상 = 모달 · 기본 선택(물리명 같으면 기존 속성) · 모두 새 이름', async () => {
+    const seed = sampleSnapshot({
+      entities: [
+        ent('P', '계약', 'CTRT', [at('k1', '계약번호', 'CTRT_NO', { pk: true, nn: true }), at('k2', '차수', 'SEQ', { pk: true, nn: true }), at('k3', '구분', 'SE', { pk: true, nn: true })]),
+        ent('C', '청구', 'BILL', [at('x', '계약번호', 'CTRT_NO'), at('y', '차수', 'SEQ')]),
+      ],
+      relations: [],
+      views: [],
+      memos: [],
+    });
+    const o = await open('/model?area=a1', 'tmod', seed);
+    fireEvent.click($('#relbtn')!);
+    fireEvent.click(node('P'));
+    fireEvent.click(node('C'));
+    const dw = await waitFor(() => $('#dw.modal')!);
+    expect(dw.getAttribute('aria-modal')).toBe('true');
+    expect(within(dw).getByText('자식 엔터티에 같은 이름의 속성이 있습니다 (2건)')).toBeTruthy();
+    expect(dw.textContent).toContain('겹치지 않는 FK 1개는 부모 키와 같은 이름으로 추가합니다.');
+    const use = within(dw).getAllByRole('radio', { name: /기존 속성을 FK로 사용/ }) as HTMLInputElement[];
+    expect(use.map((r) => r.checked)).toEqual([true, true]);
+    expect(document.activeElement).toBe(use[0]);
+    fireEvent.click(within(dw).getByRole('button', { name: '모두 새 이름' }));
+    expect((within(dw).getAllByRole('radio', { name: /^새 이름으로 만들기/ }) as HTMLInputElement[]).map((r) => r.checked)).toEqual([true, true]);
+    fireEvent.click(within(dw).getByRole('button', { name: '모두 기존 속성 사용' }));
+    fireEvent.click(within(dw).getByRole('button', { name: '확정 (Enter)' }));
+    await waitFor(() => expect(lastToast()).toBe('계약 → 청구 관계 · FK 3개(기존 속성 사용 2)'));
+    expect(items(o).entities.find((e) => e.id === 'C')!.attrs).toHaveLength(3);
+  });
+  it('[BH-model-198] 재귀 — 역할명 창(기존 속성 사용 흐림) · 확정 = 비식별 재귀 관계 ‘상위’', async () => {
+    const o = await open('/model?area=a1');
+    fireEvent.click($('#relbtn')!);
+    fireEvent.click(node('e-cust'));
+    fireEvent.click(node('e-cust'));
+    const dw = await waitFor(() => $('#dw')!);
+    expect(within(dw).getByText('재귀 관계 — 역할명을 정하세요')).toBeTruthy();
+    expect(dw.textContent).toContain('재귀 관계는 자기 식별자를 그대로 쓸 수 없습니다 — 역할명(상위○○)이 필요합니다');
+    fireEvent.keyDown(within(dw).getByRole('textbox'), { key: 'Enter' });
+    await waitFor(() => expect($('#rp-title')!.textContent).toBe('관계 · 재귀'));
+    const r = items(o).relations.find((x) => x.from === 'e-cust' && x.to === 'e-cust')!;
+    expect(r).toMatchObject({ kind: 'nonid', name: '상위', opt: 'may' });
+    expect(items(o).entities[0]!.attrs.find((a) => a.phys === 'UPR_CUST_NO')!.nn).toBe(false);
+  });
+});
+
+describe('키보드 관계 · 권한', () => {
+  it('[BH-model-203][BH-model-204][BH-model-205] 엔터티 선택 후 R — 자식 고르기 · 2 = 식별 · 거르기 · Enter', async () => {
+    const o = await open('/model?area=a1');
+    fireEvent.click(node('e-ord'));
+    key('r');
+    const pk = await waitFor(() => $('#cpick')!);
+    expect(within(pk).getByText('주문 → 자식 고르기')).toBeTruthy();
+    expect(within(pk).getByText('(재귀)')).toBeTruthy();
+    fireEvent.keyDown(pk, { key: '2' });
+    expect($('#reltype')!.textContent).toBe('1:N 식별');
+    const q = within(pk).getByRole('combobox');
+    fireEvent.change(q, { target: { value: '없는이름' } });
+    expect(pk.textContent).toContain('맞는 엔터티가 없습니다');
+    fireEvent.change(q, { target: { value: '상품' } });
+    fireEvent.keyDown(q, { key: 'Enter' });
+    await waitFor(() => expect(lastToast()).toBe('주문 → 상품 관계 · FK 1개 추가 (자식 식별자)'));
+    expect(items(o).entities.find((e) => e.id === 'e-prod')!.attrs[0]).toMatchObject({ phys: 'ORD_NO', pk: true });
+  });
+  it('[BH-model-206] Esc — 자식 고르기 닫고 부모로 초점', async () => {
+    await open('/model?area=a1');
+    fireEvent.click(node('e-ord'));
+    key('r');
+    fireEvent.keyDown(await waitFor(() => $('#cpick')!), { key: 'Escape' });
+    expect($('#cpick')).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(node('e-ord')));
+  });
+  it('[BH-model-207][BH-model-301] 조회 전용(tview) — 관계 도구 숨김 · R = 이유 토스트 · 관계 패널 읽기만 + 이유', async () => {
+    await open('/model?area=a1', 'tview');
+    expect($('#relbtn')).toBeNull();
+    fireEvent.click(node('e-ord'));
+    key('r');
+    expect($('#cpick')).toBeNull();
+    expect(toasts().length).toBeGreaterThan(0);
+    await openRel('e-ord', '고객 → 주문');
+    expect($('#rel-ro')!.textContent).toBe('조회 전용 — 이 영역을 고칠 권한이 없습니다.');
+    expect(($('#rel-name') as HTMLInputElement).disabled).toBe(true);
+    expect(($('#rel-del') as HTMLButtonElement).disabled).toBe(true);
+    expect($('#rel-pairs select')).toBeNull();
+  });
+  it('[BH-model-095][R-17] 담당 밖(tmodin) — 관계 버튼 흐리게 + 이유', async () => {
+    await open('/model?area=r1', 'tmodin');
+    const b = await waitFor(() => $('#relbtn')!);
+    expect(b.getAttribute('aria-disabled')).toBe('true');
+    expect(b.title).toMatch(/^관계 \(R\) — /);
+  });
+});
+
+describe('관계 패널', () => {
+  it('[BH-model-299][BH-model-300][BH-model-302][BH-model-307][BH-model-308][BH-model-316][BH-model-319] 관계 탭 · 관계명 · 카디널리티(1:1 UK) · 선택성(FK 필수) · ON DELETE', async () => {
+    const o = await open('/model?area=a1');
+    fireEvent.click(node('e-prod'));
+    await waitFor(() => expect($('#rpt-rels')).toBeTruthy());
+    fireEvent.click($('#rpt-rels')!);
+    expect($('#rel-none')!.textContent).toBe('관계 없음');
+    await openRel('e-ord', '고객 → 주문');
+    expect($('.relhd')!.textContent).toBe('고객주문');
+    const nm = $('#rel-name') as HTMLInputElement;
+    fireEvent.change(nm, { target: { value: '주문함' } });
+    fireEvent.blur(nm);
+    expect(lastToast()).toBe('관계명을 바꿨습니다');
+    expect(items(o).relations[0]!.name).toBe('주문함');
+    fireEvent.change($('[data-rcard]')!, { target: { value: '1' } });
+    expect(lastToast()).toBe('고객 1개는 주문을 정확히 1개 가집니다 · 1:1 보장 UK를 붙였습니다');
+    expect(items(o).relations[0]).toMatchObject({ card: '1', kind: 'one' });
+    expect($('.reldb')!.textContent).toContain('UK (CUST_NO)');
+    expect(($('#rel-ondel option[value="setnull"]') as HTMLOptionElement).disabled).toBe(true);
+    fireEvent.change($('[data-ropt]')!, { target: { value: 'may' } });
+    expect(lastToast()).toBe('주문에는 고객이 없어도 된다 — FK 비워 둘 수 있음');
+    expect(items(o).entities[1]!.attrs.find((a) => a.id === 'a-ocno')!.nn).toBe(false);
+    fireEvent.change($('#rel-ondel')!, { target: { value: 'setnull' } });
+    expect(lastToast()).toBe('부모 행을 지울 때: 자식의 FK를 비우기 (SET NULL) — DDL에만 반영됩니다');
+    expect($('#rel-fkname')!.textContent).toBe('ORD_CUST_FK1');
+    fireEvent.change($('[data-ropt]')!, { target: { value: 'must' } });
+    expect(lastToast()).toBe('주문에는 고객이 반드시 있다 — FK 필수 · FK가 필수라 ON DELETE를 ‘막기’로 바꿨습니다');
+  });
+  it('[BH-model-303][BH-model-304][BH-model-305][BH-model-309] 식별 전환 — 미리보기(취소에 초점 · 0.3초 뒤 적용) → FK가 식별자 · 필수, 선택성 잠김', async () => {
+    const o = await open('/model?area=a1');
+    await openRel('e-ord', '고객 → 주문');
+    fireEvent.click($('[data-rk="id"]')!);
+    const band = $('#rel-kind-pend')!;
+    expect(band.textContent).toContain('식별 관계로 바꾸면');
+    expect(band.textContent).toContain('주문 · FK 1개 (고객번호)가 식별자(PK) · 필수가 됩니다');
+    expect(document.activeElement!.textContent).toBe('취소 (Esc)');
+    const go = within(band).getByRole('button', { name: '적용' }) as HTMLButtonElement;
+    expect(go.disabled).toBe(true);
+    fireEvent.keyDown(band, { key: 'Escape' });
+    expect($('#rel-kind-pend')).toBeNull();
+    fireEvent.click($('[data-rk="id"]')!);
+    await waitFor(() => expect((within($('#rel-kind-pend')!).getByRole('button', { name: '적용' }) as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(within($('#rel-kind-pend')!).getByRole('button', { name: '적용' }));
+    await waitFor(() => expect(lastToast()).toBe('식별 관계로 바꿨습니다 — FK 1개가 식별자 · 필수가 됐습니다'));
+    expect(items(o).entities[1]!.attrs.find((a) => a.id === 'a-ocno')!.pk).toBe(true);
+    expect(($('[data-ropt]') as HTMLSelectElement).disabled).toBe(true);
+    expect($('[data-ropt]')!.title).toBe('식별 관계는 부모가 반드시 있습니다');
+  });
+  it('[BH-model-310][BH-model-311] FK 짝 — 없음으로 바꾸면 FK 누락, 다시 맞추면 맞춤 · 다른 관계 FK는 흐림', async () => {
+    const o = await open('/model?area=a1');
+    await openRel('e-ord', '고객 → 주문');
+    const sel = $('[data-rmap="a-cno"]') as HTMLSelectElement;
+    fireEvent.change(sel, { target: { value: '' } });
+    expect(lastToast()).toBe('FK 짝을 바꿨습니다 — 아직 고객번호의 짝이 없습니다');
+    expect(items(o).relations[0]!.fk).toEqual([]);
+    // 자식 PK는 비식별 관계의 FK가 될 수 없다(applyFkPlan key)
+    fireEvent.change($('[data-rmap="a-cno"]')!, { target: { value: 'a-ono' } });
+    expect(lastToast()).toBe('주문의 식별자(PK)입니다 — 비식별 관계의 FK로 쓸 수 없습니다');
+    expect(items(o).relations[0]!.fk).toEqual([]);
+    fireEvent.change($('[data-rmap="a-cno"]')!, { target: { value: 'a-ocno' } });
+    expect(lastToast()).toBe('FK 짝을 맞췄습니다 · CUST_NO → CUST');
+    expect(items(o).relations[0]!.fk).toEqual([{ child: 'a-ocno', parent: 'a-cno' }]);
+  });
+  it('[BH-model-320][BH-model-321][BH-model-322][BH-model-323][BH-model-324] 관계 삭제 — 확인 띠(일반 컬럼으로 남김 · FK 컬럼도 삭제) · [이 컬럼도 지우기] · 취소 = 버튼으로 초점', async () => {
+    const o = await open('/model?area=a1');
+    await openRel('e-ord', '고객 → 주문');
+    fireEvent.click($('#rel-del')!);
+    let band = $('#rel-pend')!;
+    expect(band.textContent).toContain('모델에서 고객 → 주문 관계를 삭제합니다');
+    expect(within(band).getAllByRole('button').map((b) => b.textContent)).toEqual(['일반 컬럼으로 남김', 'FK 컬럼도 삭제', '취소 (Esc)']);
+    fireEvent.click(within(band).getByRole('button', { name: '취소 (Esc)' }));
+    await waitFor(() => expect(document.activeElement).toBe($('#rel-del')));
+    fireEvent.click($('#rel-del')!);
+    band = $('#rel-pend')!;
+    await waitFor(() => expect((within(band).getByRole('button', { name: '일반 컬럼으로 남김' }) as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(within(band).getByRole('button', { name: '일반 컬럼으로 남김' }));
+    expect(lastToast()).toBe('고객 → 주문 관계를 삭제했습니다 · 컬럼 1개는 일반 컬럼으로 남김');
+    expect(items(o).relations).toHaveLength(0);
+    expect(items(o).entities[1]!.attrs.some((a) => a.id === 'a-ocno')).toBe(true);
+    fireEvent.click(toastBtn('이 컬럼도 지우기'));
+    expect(lastToast()).toBe('남긴 컬럼 1개를 지웠습니다');
+    expect(items(o).entities[1]!.attrs.some((a) => a.id === 'a-ocno')).toBe(false);
+  });
+  it('[BH-model-320] FK 컬럼이 없는 관계 · Delete = 바로 삭제', async () => {
+    const o = await open('/model?area=a1');
+    fireEvent.click($('#relbtn')!);
+    fireEvent.click(node('e-prod'));
+    fireEvent.click(node('e-cust'));
+    await waitFor(() => expect($('#rp-title')!.textContent).toBe('관계'));
+    key('Delete');
+    await waitFor(() => expect(lastToast()).toBe('상품 → 고객 관계를 삭제했습니다'));
+    expect(items(o).relations).toHaveLength(1);
+  });
+});
+
+describe('키 — PK 끄기 · 지움 = FK만 끊기', () => {
+  it('[BH-model-257][BH-model-258][BH-model-447] PK 끄기(자식 FK 있음) — 확인 띠([자식 FK도 삭제] 없음) → 관계 유지 · [이 컬럼도 지우기]', async () => {
+    const o = await open('/model?area=a1&focus=e-cust&attr=1');
+    await waitFor(() => expect($('tr[data-a="a-cno"]')).toBeTruthy());
+    fireEvent.keyDown($('tr[data-a="a-cno"]')!, { key: ' ' });
+    const band = $('#key-pend')!;
+    expect(band.textContent).toContain('‘고객번호’를 식별자에서 뺄까요?');
+    expect(band.textContent).toContain('이 PK를 받은 자식 FK 1개는 FK만 풀리고 속성은 남습니다. 관계는 그대로입니다 · 마지막 식별자라 관계는 FK 대기가 됩니다');
+    expect(within(band).queryByRole('button', { name: /자식 FK도 삭제/ })).toBeNull();
+    fireEvent.click(within(band).getByRole('button', { name: '확인' }));
+    expect(lastToast()).toBe('‘고객번호’를 식별자에서 뺐습니다 · 자식 FK 1개는 일반 속성으로 남김 · 관계 유지');
+    expect(items(o).relations).toHaveLength(1);
+    expect(items(o).relations[0]!.fk).toEqual([]);
+    fireEvent.click(toastBtn('이 컬럼도 지우기'));
+    expect(lastToast()).toBe('남긴 컬럼 1개를 지웠습니다');
+  });
+  it('[BH-model-259][BH-model-271][BH-model-273] FK 속성 — PK 확인란 잠김 · Delete = 속성만 / 관계까지', async () => {
+    const o = await open('/model?area=a1&focus=e-ord&attr=2');
+    await waitFor(() => expect($('tr[data-a="a-ocno"]')).toBeTruthy());
+    const pk = within($('tr[data-a="a-ocno"]')!).getByRole('checkbox', { name: '고객번호 식별자(PK)' }) as HTMLInputElement;
+    expect(pk.disabled).toBe(true);
+    expect(pk.title).toBe('FK의 PK 여부는 관계 유형이 정합니다 — 관계선을 선택해 식별/비식별로 전환하세요');
+    fireEvent.keyDown($('tr[data-a="a-ocno"]')!, { key: 'Delete' });
+    const band = $('#key-pend')!;
+    expect(band.textContent).toContain('관계 고객 → 주문의 FK입니다. 속성만 지우면 관계는 남고 FK 누락으로 표시됩니다.');
+    fireEvent.click(within(band).getByRole('button', { name: '관계까지 삭제' }));
+    expect(lastToast()).toBe('‘고객번호’를 삭제했습니다 · 관계 1개 삭제');
+    expect(items(o).relations).toHaveLength(0);
+  });
+  it('[BH-model-256][BH-model-270][BH-model-272][BH-model-273] PK 끄기(자식 없음) = 바로 · PK 지움(자식 있음) = 확인 띠 · Esc 취소 · 확인 = FK만 끊기', async () => {
+    const o = await open('/model?area=a1&focus=e-ord&attr=1');
+    await waitFor(() => expect($('tr[data-a="a-ono"]')).toBeTruthy());
+    fireEvent.keyDown($('tr[data-a="a-ono"]')!, { key: ' ' });
+    expect(lastToast()).toBe('‘주문번호’를 식별자에서 뺐습니다');
+    expect(items(o).entities[1]!.attrs.find((a) => a.id === 'a-ono')!.pk).toBe(false);
+    fireEvent.click(node('e-cust'));
+    await waitFor(() => expect($('tr[data-a="a-cno"]')).toBeTruthy());
+    fireEvent.keyDown($('tr[data-a="a-cno"]')!, { key: 'Delete' });
+    let band = $('#key-pend')!;
+    expect(band.textContent).toContain('‘고객번호’를 삭제할까요?');
+    expect(band.textContent).toContain('마지막 식별자입니다 — 지우면 이 엔터티는 식별자 없음이 되고, 자식 관계의 FK를 만들 수 없습니다.');
+    fireEvent.keyDown(band, { key: 'Escape' });
+    expect($('#key-pend')).toBeNull();
+    fireEvent.keyDown($('tr[data-a="a-cno"]')!, { key: 'Delete' });
+    band = $('#key-pend')!;
+    fireEvent.click(within(band).getByRole('button', { name: '확인' }));
+    expect(lastToast()).toBe('‘고객번호’를 삭제했습니다 · 자식 FK 1개는 일반 속성으로 남김 · 관계 유지');
+    expect(items(o).relations[0]!.fk).toEqual([]);
+    expect(toastBtn('이 컬럼도 지우기')).toBeTruthy();
+  });
+  it('[BH-model-271][BH-model-273] FK 속성 [속성만 삭제 (관계 유지)] — 관계는 FK 누락으로 남음', async () => {
+    const o = await open('/model?area=a1&focus=e-ord&attr=2');
+    await waitFor(() => expect($('tr[data-a="a-ocno"]')).toBeTruthy());
+    fireEvent.keyDown($('tr[data-a="a-ocno"]')!, { key: 'Delete' });
+    fireEvent.click(within($('#key-pend')!).getByRole('button', { name: '속성만 삭제 (관계 유지)' }));
+    expect(lastToast()).toBe('‘고객번호’를 삭제했습니다 · 관계는 FK 누락으로 남습니다');
+    expect(items(o).relations).toHaveLength(1);
+  });
+  it('[BH-model-444][BH-model-255] PK 켜기 — 자식에 같은 이름 = 해소 창 · [PK 지정 취소] = 그대로 · 겹침 없으면 전파', async () => {
+    const seed = sampleSnapshot({
+      entities: [ent('P', '상품', 'PROD', [at('p1', '상품번호', 'PROD_NO')]), ent('C', '주문상품', 'ORD_PROD', [at('c1', '상품번호', 'PROD_NO')]), ent('D', '재고', 'STK', [])],
+      relations: [
+        { id: 'rpc', from: 'P', to: 'C', kind: 'nonid', name: '', card: '0n', opt: 'must', onDelete: 'none', imp: null, fk: [] },
+        { id: 'rpd', from: 'P', to: 'D', kind: 'nonid', name: '', card: '0n', opt: 'must', onDelete: 'none', imp: null, fk: [] },
+      ],
+      views: [],
+      memos: [],
+    });
+    const o = await open('/model?area=a1&focus=P&attr=1', 'tmod', seed);
+    await waitFor(() => expect($('tr[data-a="p1"]')).toBeTruthy());
+    fireEvent.keyDown($('tr[data-a="p1"]')!, { key: ' ' });
+    const dw = await waitFor(() => $('#dw')!);
+    expect(dw.textContent).toContain('겹치지 않는 FK 1개는 부모 키와 같은 이름으로 추가합니다.');
+    fireEvent.click(within(dw).getByRole('button', { name: 'PK 지정 취소 (Esc)' }));
+    expect(lastToast()).toBe('‘상품번호’ PK 지정을 취소했습니다 — 모델은 그대로입니다');
+    expect(items(o).entities.find((e) => e.id === 'P')!.attrs[0]!.pk).toBe(false);
+    fireEvent.keyDown($('tr[data-a="p1"]')!, { key: ' ' });
+    fireEvent.click(await waitFor(() => within($('#dw')!).getByRole('button', { name: '확정 (Enter)' })));
+    await waitFor(() => expect(lastToast()).toBe('‘상품번호’를 식별자(PK)로 지정했습니다 — 필수가 켜졌습니다 · 자식 엔터티 FK 2개(기존 속성 사용 1)'));
+    const L = items(o);
+    expect(L.entities.find((e) => e.id === 'P')!.attrs[0]).toMatchObject({ pk: true, nn: true });
+    expect(L.relations.find((r) => r.id === 'rpc')!.fk).toEqual([{ child: 'c1', parent: 'p1' }]);
+    expect(L.entities.find((e) => e.id === 'D')!.attrs[0]!.phys).toBe('PROD_NO');
+  });
+});
+
+describe('논리 · 물리 · 통합 · 게이트 A', () => {
+  it('[BH-model-101][BH-model-102][BH-model-099][BH-model-131][PH-R04][BH-model-177][BH-model-178] 경고 없음 = 바로 물리(6칸 · 매핑 타입) · 통합 · 논리, 띠 · 토스트 · 기억', async () => {
+    await open('/model?area=a1');
+    await waitFor(() => expect((within($('#lp')!).getByRole('button', { name: '물리' }) as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(within($('#lp')!).getByRole('button', { name: '물리' }));
+    await waitFor(() => expect(lastToast()).toBe('물리 캔버스 — 배치는 논리와 따로 저장됩니다'));
+    expect($('#ban-gate')!.className).toContain('success');
+    expect($('#ban-gate-t')!.textContent).toBe('게이트 A · 통과 — 물리 반영 전 점검에서 남은 경고가 없습니다.');
+    await waitFor(() => expect(node('e-cust').className).toContain('tbl'));
+    const row = node('e-cust').querySelector('[data-a="a-cno"]')!;
+    expect([...row.children].map((c) => c.textContent)).toEqual(['PK', 'CUST_NO', 'VARCHAR2', '10', '', '고객번호']);
+    expect(localStorage.getItem('neodb-model-mode-u-tmod-a1') ?? localStorage.getItem(Object.keys(localStorage).find((k) => k.startsWith('neodb-model-mode-'))!)).toBe('P');
+    fireEvent.click(within($('#lp')!).getByRole('button', { name: '통합' }));
+    expect(lastToast()).toBe('논리 · 물리 통합를 함께 봅니다 · 배치는 논리 배치를 펼쳐 보여 줍니다');
+    expect($('#b-nextum')).toBeTruthy();
+    await waitFor(() => expect(node('e-cust').querySelector('[data-a="a-amt"] .p')!.textContent).toBe('NUMBER(15,2)'));
+    fireEvent.click($('#b-nextum')!);
+    expect(lastToast()).toBe('미매핑 항목이 없습니다');
+    key('1', { altKey: true, code: 'Digit1' });
+    expect(lastToast()).toBe('논리 캔버스');
+    expect($('#ban-gate')).toBeNull();
+  });
+  it('[BH-model-100][BH-model-335][BH-model-339][PN-35][F-009] 처음 물리 + 경고 = 게이트 A 패널(경고 확인 후 계속) → 물리 · 다시 묻지 않음', async () => {
+    const seed = sampleSnapshot({ entities: [...sampleSnapshot().entities, ent('e-u', '미정', '', [at('u1', '메모', '', { type: 'ZZ' })])] });
+    await open('/model?area=a1', 'tmod', seed);
+    await waitFor(() => expect((within($('#lp')!).getByRole('button', { name: '물리' }) as HTMLButtonElement).disabled).toBe(false));
+    key('2', { altKey: true, code: 'Digit2' });
+    await waitFor(() => expect($('#rp-title')!.textContent).toBe('모델 검증'));
+    expect($('#gate-head')!.textContent).toBe('물리 반영 전 점검(게이트 A) — 테이블명 · 미매핑 · 타입 미정 경고 2건이 아래 표준 · 구조에 있습니다. 진행은 막지 않습니다.');
+    expect($('#gate-live')!.textContent).toBe('물리 반영 전 점검(게이트 A) — 경고 2건. [경고 확인 후 계속]을 누르면 물리 모델이 열립니다');
+    expect($('#pn-check')!.textContent).not.toMatch(/막음|끔/);
+    expect(node('e-cust').className).not.toContain('tbl');
+    await waitFor(() => expect(document.activeElement).toBe($('#gate-go')));
+    fireEvent.click($('#gate-go')!);
+    expect(lastToast()).toBe('경고 2건을 남긴 채 물리 모델을 열었습니다');
+    await waitFor(() => expect(node('e-cust').className).toContain('tbl'));
+    expect($('#ban-gate-t')!.textContent).toBe('게이트 A · 경고 2 — 미매핑 2 · 타입 미정 1. 진행은 막지 않습니다.');
+    expect(node('e-u').querySelector('[data-a="u1"] .c3')!.textContent).toBe('— 타입 미정');
+    fireEvent.click(within($('#lp')!).getByRole('button', { name: '논리' }));
+    fireEvent.click(within($('#lp')!).getByRole('button', { name: '물리' }));
+    expect(lastToast()).toBe('물리 캔버스 — 배치는 논리와 따로 저장됩니다');
+    fireEvent.click($('#b-gate')!);
+    await waitFor(() => expect($('#gate-go')!.textContent).toBe('경고 확인 후 계속'));
+    fireEvent.click(within($('#lp')!).getByRole('button', { name: '통합' }));
+    fireEvent.click($('#b-gate')!);
+    await waitFor(() => expect($('#gate-go')!.textContent).toBe('물리 보기로 열기'));
+    fireEvent.click($('#b-nextum')!);
+    expect(lastToast()).toBe('‘미정’ — 미매핑 2개 · 1/1');
+  });
+  it('[BH-model-012][BH-model-103] ?mode=P = 토스트 없이 물리 · 입력 칸에서 Alt+1은 무시', async () => {
+    await open('/model?area=a1&mode=P');
+    await waitFor(() => expect(node('e-cust').className).toContain('tbl'));
+    expect(toasts()).not.toContain('물리 캔버스 — 배치는 논리와 따로 저장됩니다');
+    fireEvent.click(node('e-cust'));
+    const inp = await waitFor(() => $<HTMLInputElement>('#rp-body input, #rp-body select')!);
+    fireEvent.keyDown(inp, { key: '1', altKey: true, code: 'Digit1' });
+    expect(node('e-cust').className).toContain('tbl');
+  });
+  it('[BH-model-291][BH-model-292][PH-R03][F-282] 제약·인덱스 탭(물리) — namesFor 이름 · 테이블명 없으면 경고', async () => {
+    const seed = sampleSnapshot({ entities: [...sampleSnapshot().entities, ent('e-u', '미정', '', [])] });
+    await open('/model?area=a1&mode=P', 'tmod', seed);
+    fireEvent.click(node('e-ord'));
+    await waitFor(() => expect($('#rpt-cons')).toBeTruthy());
+    fireEvent.click($('#rpt-cons')!);
+    expect([...document.querySelectorAll('#cons tbody tr')].map((r) => [...r.children].map((c) => c.textContent).join('|'))).toEqual(['PK|ORD_PK|ORD_NO|인덱스 자동', 'FK|ORD_CUST_FK1|CUST_NO|→ CUST', 'IX|ORD_IX1|CUST_NO|FK 인덱스']);
+    fireEvent.click(node('e-u'));
+    await waitFor(() => expect($('#rpt-cons')).toBeTruthy());
+    fireEvent.click($('#rpt-cons')!);
+    expect($('#cons-warn')!.textContent).toBe('테이블 물리명이 정해지지 않아 제약조건 이름을 만들 수 없습니다 — 게이트 A 경고');
+  });
+});
+
+describe('시스템 전체 ERD', () => {
+  it('[BH-model-010][BH-model-108][BH-model-112][BH-model-113][BH-model-109][DG-R01] ?sys=1 — 영역 카드 · 편집 키 막음 · 확대 · 열기', async () => {
+    await open('/model?area=a1&sys=1');
+    const sv = await waitFor(() => $('#sysview')!);
+    expect($('#sys-ban')!.textContent).toBe('시스템 전체 ERD · 조회 전용 — 통합ERP의 모든 업무 영역. 카드를 두 번 누르면 그 영역의 모델 화면으로 갑니다.');
+    await waitFor(() => expect(sv.querySelectorAll('.sys-area')).toHaveLength(2));
+    expect(sv.querySelector('[data-area="a1"]')!.textContent).toContain('지금 영역');
+    expect($('#b-sys')!.getAttribute('aria-pressed')).toBe('true');
+    key('Delete');
+    expect(lastToast()).toBe('시스템 전체 ERD는 조회 전용입니다 — 업무 영역으로 돌아가 편집하세요');
+    key('2', { altKey: true, code: 'Digit2' });
+    expect(node('e-cust').className).not.toContain('tbl');
+    fireEvent.click($('#sys-zi')!);
+    expect($('#sys-zl')!.textContent).toBe('110%');
+    fireEvent.doubleClick(sv.querySelector('[data-area="r1"]')!);
+    await waitFor(() => expect(loc()).toBe('/model?area=r1'));
+  });
+  it('[BH-model-108][BH-model-109][BH-model-113] [시스템 전체] — 축소 · 맞춤 · ‘열기’ 링크, 다시 누르면 캔버스로', async () => {
+    await open('/model?area=a1');
+    fireEvent.click($('#b-sys')!);
+    const sv = await waitFor(() => $('#sysview')!);
+    await waitFor(() => expect(sv.querySelectorAll('.sys-area')).toHaveLength(2));
+    expect(sv.querySelector('[data-area="r1"]')!.textContent).toContain('v2 확정 · 담당 —');
+    fireEvent.click($('#sys-zo')!);
+    expect($('#sys-zl')!.textContent).toBe('90%');
+    fireEvent.click($('#sys-fit')!);
+    expect($('#sys-zl')!.textContent).toBe('100%');
+    fireEvent.keyDown(sv.querySelector('[data-area="a1"]')!, { key: 'Enter' });
+    fireEvent.click($('#b-sys')!);
+    expect($('#sysview')).toBeNull();
+    fireEvent.click($('#b-sys')!);
+    fireEvent.click(within(await waitFor(() => $<HTMLElement>('#sysview [data-area="r1"]')!)).getByRole('link', { name: '열기' }));
+    await waitFor(() => expect(loc()).toBe('/model?area=r1'));
+  });
+  it('[BH-model-108] [시스템 전체] 다시 누르면 캔버스로', async () => {
+    await open('/model?area=a1');
+    fireEvent.click($('#b-sys')!);
+    await waitFor(() => expect($('#sysview')).toBeTruthy());
+    fireEvent.click($('#b-sys')!);
+    expect($('#sysview')).toBeNull();
+  });
+});

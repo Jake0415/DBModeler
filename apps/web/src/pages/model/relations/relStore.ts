@@ -1,0 +1,59 @@
+/**
+ * 406c 화면 상태(모델 화면 한 개 — 열 때 reset) — 관계 종류 · 관계 도구 부모 · 자식 고르기 · 해소 창 · 게이트 A 패널 · 시스템 전체.
+ * ModelPage(406)를 덜 고치려고 확장 쪽에 둔다. 값이 바뀌면 구독자(겹침 · 도구 막대)가 다시 그린다.
+ */
+import { useSyncExternalStore } from 'react';
+import type { PlanIssue } from '@neodb/model-doc';
+import type { PlanOpts, PlanRow, RelType, Seed } from './relOps';
+import type { RelationSnap } from '@neodb/model-doc';
+import type { ModelCtx } from '../registry';
+
+export interface DupSpec {
+  seeds: Seed[];
+  opts: PlanOpts;
+  twin: RelationSnap | null;
+  /** 팝오버를 붙일 엔터티 · 취소 뒤 초점이 돌아갈 곳(엔터티 id 또는 요소 선택자 '#…') */
+  anchor: string;
+  back: string;
+  cancelLabel: string;
+  cancelMsg: string;
+  /** 확정 — 적용했으면 null, 문서와 어긋나면 PlanIssue */
+  done(rows: PlanRow[]): PlanIssue[] | null;
+  cancel?(): void;
+}
+export interface RelState {
+  relType: RelType;
+  menu: boolean;
+  /** 관계 도구로 고른 부모 */
+  parent: string | null;
+  /** 키보드 R — 자식 고르기 창의 부모 */
+  picker: string | null;
+  dup: DupSpec | null;
+  /** 게이트 A 점검 패널(아래 단추 글) */
+  gate: { label: string; live: boolean } | null;
+  /** 이 화면에서 게이트 A 점검을 봤나(다시 묻지 않음 — 339) */
+  gateSeen: boolean;
+  sys: boolean;
+  /** 관계 패널의 지움 확인 띠를 열 관계 */
+  relDel: string | null;
+}
+const init = (): RelState => ({ relType: 'nonid', menu: false, parent: null, picker: null, dup: null, gate: null, gateSeen: false, sys: false, relDel: null });
+let state = init();
+const subs = new Set<() => void>();
+export const relState = () => state;
+export function setRel(p: Partial<RelState>) {
+  state = { ...state, ...p };
+  subs.forEach((f) => f());
+}
+export const resetRel = (p: Partial<RelState> = {}) => {
+  state = { ...init(), ...p };
+  subs.forEach((f) => f());
+};
+const subscribe = (f: () => void) => {
+  subs.add(f);
+  return () => subs.delete(f);
+};
+export const useRel = (): RelState => useSyncExternalStore(subscribe, relState, relState);
+
+/** 지금 화면 문맥 — 겹침이 그릴 때마다 넣는다(엔터티 클릭 · 선 클릭 가로채기에서 쓴다) */
+export const live: { ctx: ModelCtx | null } = { ctx: null };
