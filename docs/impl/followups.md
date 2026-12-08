@@ -601,5 +601,7 @@
 | F-594 | 중간 | rules stdJudgeMap.attrs가 속성 id 키라 같은 id가 두 엔터티에 있으면 modelCheck 판정 맵이 섞일 수 있음(602a부터) — 602s 수정 1 보고, toDdlExtra는 전역 고유 검사로 막음 | 계약 | 열림 |
 | F-596 | 중간 | 화면 모델 검증(603x)이 표준 판정(entPhys · attrStd) 없이 구조 · 이름만 계산 — 판정 사전이 화면에 없음. 표준 차단 수는 신청 때 서버 422로만 보임. 서버 검증 미리보기 API(가칭 modelVersionCheck) 검토 — 처리 시점 P3 전 | 계약 · BE · FE | 열림 |
 | F-597 | 중간 · [속도] | T-P2-503b 재리뷰 1 TP2503b-R1-01 — 늦은 커밋을 성공으로 복구하는 경로(std-align.service.ts 207)가 pg_notify(neodb_judge_wake)를 건너뛰어 판정 투영 갱신이 다음 주기 스캔까지 밀림. 복구 경로에도 알림 + 통합 시험 | 열림 · 처리 시점 = P2 G6 전(503c와 함께) |
+| F-598 | 중간 · [속도] | T-P2-603x 리뷰 TP2603x-03 — model-confirm-wire.test.ts 111 최초 검증 패널이 ‘사원’ · 건수 2만 단언. entDef(정의가 비어 있음) · noPk(PK 지정 필요) 행을 각각 단언 | 열림 · 처리 시점 = P2 G6 전 |
+| F-599 | 중간 · [속도] | T-P2-602s 수정 2 보고 — complianceOf · API ComplianceJudge(준수율 입력)가 속성 id 키라 두 엔터티에 같은 속성 id가 있으면 준수율 수가 섞임(막음 판정과는 무관). byEnt 키로 | 열림 · 처리 시점 = P2 G6 전 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
