@@ -13,6 +13,9 @@ import { checkCounts, modelCheck, type ModelCheckPort } from './modelCheckPort';
 import { listVersions, type ModelVersionList, type ModelVersionSummary } from './modelVersionsPort';
 import type { ConfirmPanelName, ModelConfirmHost } from './types';
 import { useSnapView } from './useSnapView';
+import { listAfterHidden, reviewDocKeyPrefix, useHiddenAt, versionsKey } from './hiddenGate';
+
+export { versionsKey };
 
 export interface ConfirmCtl {
   host: ModelConfirmHost;
@@ -42,10 +45,9 @@ export interface ConfirmCtl {
   refresh(): Promise<void>;
 }
 
-export const versionsKey = (areaId: string) => ['model-versions', areaId] as const;
 /** 버전 목록 조회(결재함 모델 문서도 같은 캐시를 쓴다) */
-export async function fetchVersions(api: ApiClient, areaId: string): Promise<ModelVersionList> {
-  const r = await listVersions(api, areaId);
+export async function fetchVersions(api: ApiClient, areaId: string, o: { fresh?: boolean } = {}): Promise<ModelVersionList> {
+  const r = await listVersions(api, areaId, o);
   if (!r.ok) throw new Error(r.error.message);
   return r.data;
 }
@@ -64,13 +66,15 @@ export function useConfirmCtl(host: ModelConfirmHost, o: { check?: ModelCheckPor
   const cur = versions?.items[0] ?? null;
   const view = useSnapView(host.areaId, host.snap, versions, vq.dataUpdatedAt);
   const reviewId = host.snap === null && cur?.state === 'review' ? cur.docId : null;
+  const hiddenAt = useHiddenAt(host.areaId);
   const dq = useQuery({
-    queryKey: ['model-review-doc', reviewId, vq.dataUpdatedAt],
+    // TP2604f-03: 영역별 키(열람 거부 때 이 영역 것만 지움) · 거부 뒤에 받은 목록으로만
+    queryKey: [...reviewDocKeyPrefix(host.areaId), reviewId, vq.dataUpdatedAt],
     queryFn: async () => {
       const r = await api.call('approvalsGet', { path: { id: reviewId! } });
       return r.ok ? r.data : null;
     },
-    enabled: !!reviewId,
+    enabled: !!reviewId && listAfterHidden(vq.dataUpdatedAt, hiddenAt),
     // 다시 읽는 동안 이전 문서를 유지 — 열린 회수 창 · [회수] 버튼이 깜박여 사라지지 않게(R1-01)
     placeholderData: (prev) => prev,
   });

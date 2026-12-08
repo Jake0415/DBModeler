@@ -36,7 +36,7 @@ const ACCOUNTS: Record<string, MkUser> = {
   taud: { roles: ['auditor'], systems: ['ERP'], kind: 'aud' },
 };
 const SECRET = 'rpc-secret-503b';
-type Mode = { kind: 'ok' } | { kind: 'review'; ids: string[] } | { kind: 'unknownCommitted' } | { kind: 'unknownNone' } | { kind: 'unknownCbOnly' } | { kind: 'unknownCommitAs'; first: BatchRequest } | { kind: 'fail'; code: BatchErrorCode };
+type Mode = { kind: 'ok' } | { kind: 'review'; ids: string[] } | { kind: 'unknownCommitted' } | { kind: 'unknownNone' } | { kind: 'unknownCbOnly' } | { kind: 'unknownCommitAs'; first: BatchRequest } | { kind: 'fail'; code: BatchErrorCode } | { kind: 'commit'; built?: boolean };
 
 describe('통합: 표준 맞추기(T-P2-503b)', () => {
   let pg: TestPg;
@@ -126,6 +126,13 @@ describe('통합: 표준 맞추기(T-P2-503b)', () => {
         const id = randomUUID();
         const p = r.payload as BulkAlignPayload;
         if (mode.kind === 'ok') return send(200, { seqFrom: 100, seqTo: 100, changeBatchId: id, createdIds: [], linkedRelIds: [], replayed: false });
+        if (mode.kind === 'commit') {
+          // TP2505b-04 — 실제 저장(ydoc_updates 한 행)한 순번을 돌려준다. built = 응답 전에 502가 그 순번으로 먼저 다시 지음
+          const at = parseBatchPath(COLLAB_RPC_PREFIX, rq.url!)!;
+          const seq = await edit(at.areaId, (doc) => { attrsOf(doc, 'e2')!.get('b1')!.set('desc', `적용 ${id}`); }, at.ver);
+          if (mode.built) await writeProjection(at.areaId);
+          return send(200, { seqFrom: seq, seqTo: seq, changeBatchId: id, createdIds: [], linkedRelIds: [], replayed: false });
+        }
         if (mode.kind === 'review') {
           const ids = mode.ids;
           return send(200, { seqFrom: 100, seqTo: 100, changeBatchId: id, createdIds: [], linkedRelIds: [], replayed: false, review: ids.map((x) => ({ id: x, kind: 'attr', why: 'changed' })), applied: p.items.length - ids.length });
@@ -229,6 +236,15 @@ describe('통합: 표준 맞추기(T-P2-503b)', () => {
     const attrs = [at('a1', 'e1', '고객번호', 'X1', 'ok', 'OK', 'ok'), at('a2', 'e1', '번호고객', 'X2', 'comb', 'T-COMB', 'comb'), at('a3', 'e1', '회원번호', 'X3', 'unreg', 'W-UNREG', 'unreg'), at('b1', 'e2', '번호고객', 'Y1', 'comb', 'T-COMB', 'comb')];
     return pg.owner.db.transaction((tx) => writeJudgeRows(tx, { areaId: area, ver: 1, srcKind: 'work', srcSeq: seq, snapHash: null, gens, rulesVer: JUDGE_RULES_VER, counts: { ok: 1, comb: 3, unreg: 1, total: 5, todo: 4, left: 4 } }, { attrs, entities: ents }, [], 'full'));
   }
+  /** 가져오기 행(model_imports = intake.batches) — changeBatchId = 그 가져오기를 적용한 변경 묶음(없으면 적용 전) */
+  async function importRow(area: string, changeBatchId: string | null, systemCode = 'ERP'): Promise<string> {
+    const id = randomUUID();
+    await pg.owner.db.insert(schema.intakeBatches).values({
+      id, kind: 'model_def', systemCode, target: 'existing_area', areaId: area, status: changeBatchId ? 'applied' : 'ready', by: 'tmod', changeBatchId,
+      fileName: 'def.xlsx', fileKey: `uploads/2026/12/${id}.xlsx`, fileSha256: 'a'.repeat(64), fileBytes: 1, baseVer: 1, baseSeq: 0,
+    } as never);
+    return id;
+  }
   const list = (who: string, area: string, q = '') => req('GET', `/areas/${area}/versions/1/std-align${q}`, { who });
   const ids = (r: Reply) => (r.body.items as Array<{ itemId: string }>).map((x) => x.itemId);
 
@@ -248,6 +264,8 @@ describe('통합: 표준 맞추기(T-P2-503b)', () => {
     expect(a2).toMatchObject({ kind: 'attr', entityId: 'e1', entityName: '고객', st: 'comb', code: 'T-COMB', s: 'comb', actions: ['request_term', 'keep_ex', 'mark_na'], proposal: { termId: null, name: '번호고객', phys: 'NO_CUST', domainId: null } });
     expect((r.body.items as Array<Record<string, unknown>>)[1]).toMatchObject({ itemId: 'a1', actions: [], proposal: { termId: 'T-1', phys: 'CUST_NO', domainId: 'D-1' } });
     expect((r.body.items as Array<Record<string, unknown>>)[0]).toMatchObject({ kind: 'entity', s: 'comb', actions: ['request_term', 'keep_ex'] });
+    // T-P2-505b 버그 3 — 미등록 단어 행(회원 미등록)은 제안 없음(목업 181줄) — ‘회원_NO’ 같은 한글 물리명을 만들지 않는다
+    expect((r.body.items as Array<Record<string, unknown>>).find((x) => x.itemId === 'a3')).toMatchObject({ st: 'unreg', code: 'W-UNREG', proposal: { termId: null, name: '', phys: '', domainId: null } });
     expect(ids(await list('tmod', eHr, '?st=todo'))).toEqual(['e1', 'a2', 'a3', 'b1']);
     expect(ids(await list('tmod', eHr, '?st=ok'))).toEqual(['a1']);
     expect(ids(await list('tmod', eHr, '?entityId=e2'))).toEqual(['b1']);
@@ -262,17 +280,28 @@ describe('통합: 표준 맞추기(T-P2-503b)', () => {
     expect((await list('tmod', eHr, '?st=nope')).status).toBe(400);
   });
 
-  it('[MD-52] 세대가 앞서면 head.stale true(행은 직전 값) · importId = 그 영역 · 버전 가져오기 묶음 요약(행은 거르지 않음)', async () => {
+  it('[MD-52] 세대가 앞서면 head.stale true(행은 직전 값) · importId = 그 영역 · 버전 가져오기(model_imports id) 요약(행은 거르지 않음)', async () => {
     await bumpDict();
     const r = await list('tview', eHr);
     expect(r.body.head).toMatchObject({ state: 'fresh', stale: true });
     expect(ids(r)).toHaveLength(5);
     const cb = randomUUID();
     await pg.owner.db.insert(schema.changeBatches).values({ id: cb, areaId: eHr, ver: 1, kind: 'import_excel', by: 'tmod', seqFrom: 1, seqTo: 1, createdIds: ['e2', 'b1'] } as never);
-    const i = await list('tmod', eHr, `?importId=${cb}`);
-    expect(i.body.import).toMatchObject({ id: cb, src: 'excel', tables: 1, cols: 1 });
+    // T-P2-505b 버그 1 — 완료 화면 링크의 imp = 가져오기(model_imports = intake.batches) id. 그 가져오기가 만든 변경 묶음으로 요약한다
+    const imp = await importRow(eHr, cb);
+    const i = await list('tmod', eHr, `?importId=${imp}`);
+    expect(i.body.import).toMatchObject({ id: imp, src: 'excel', tables: 1, cols: 1 });
     expect(ids(i)).toHaveLength(5);
+    // 변경 묶음 id(옛 방식)는 가져오기 id가 아니다 → null
+    expect((await list('tmod', eHr, `?importId=${cb}`)).body.import).toBeNull();
     expect((await list('tmod', eHr, `?importId=${randomUUID()}`)).body.import).toBeNull();
+    // 다른 영역의 가져오기 id → null(존재 숨김)
+    const cbRq = randomUUID();
+    await pg.owner.db.insert(schema.changeBatches).values({ id: cbRq, areaId: eRq, ver: 1, kind: 'import_excel', by: 'tmod', seqFrom: 1, seqTo: 1, createdIds: ['e2'] } as never);
+    const impRq = await importRow(eRq, cbRq, 'RQMS');
+    expect((await list('tmod', eHr, `?importId=${impRq}`)).body.import).toBeNull();
+    // 적용 전 가져오기(변경 묶음 없음) → null
+    expect((await list('tmod', eHr, `?importId=${await importRow(eHr, null)}`)).body.import).toBeNull();
   });
 
   it('[MD-52] 목록 열람 범위 — 외주 조회 계정의 범위 밖 영역 403 FORBIDDEN_SCOPE · 없는 버전 404', async () => {
@@ -343,6 +372,50 @@ describe('통합: 표준 맞추기(T-P2-503b)', () => {
     const other = await apply('tmod', eHr, { ...body, picks: body.picks.slice(0, 1) }, key);
     expect(other).toMatchObject({ status: 409, body: { code: 'CONFLICT_DUPLICATE', field: 'Idempotency-Key' } });
     expect(calls.length).toBe(n0 + 1);
+  });
+
+  it('[MD-52] T-P2-505b 버그 4 — 적용 200 직후 목록 머리는 stale(재판정 전 옛 수를 fresh로 주지 않음) · 재판정 뒤 fresh', async () => {
+    await writeProjection(eHr);
+    const before = await list('tmod', eHr);
+    expect(before.body.head).toMatchObject({ state: 'fresh', stale: false });
+    const src0 = (await pg.db.select({ s: JH.srcSeq }).from(JH).where(and(eq(JH.areaId, eHr), eq(JH.ver, 1))))[0]!.s!;
+    const p = await preview('tmod', eHr);
+    mode = { kind: 'commit' };
+    const r = await apply('tmod', eHr, applyBody(p));
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body.changeBatchId).toEqual(expect.any(String));
+    // TP2505b-04 — 실제로 저장된 적용 순번이 머리 src_seq보다 뒤
+    expect(r.body.seqTo).toBe(await maxSeq(eHr));
+    expect(r.body.seqTo as number).toBeGreaterThan(src0);
+    // 응답을 받은 바로 그때(502가 다시 짓기 전) — 그 순번보다 뒤처진 머리는 stale
+    const after = await list('tmod', eHr);
+    expect(after.body.head).toMatchObject({ state: 'stale', stale: true });
+    expect((await pg.db.select({ state: JH.state }).from(JH).where(and(eq(JH.areaId, eHr), eq(JH.ver, 1))))[0]!.state).toBe('stale');
+    await settle();
+    expect(wakes).toContain(`${eHr}:1`);
+    // 502가 다시 지으면(여기서는 투영 준비로 대신) fresh
+    await writeProjection(eHr);
+    expect((await list('tmod', eHr)).body.head).toMatchObject({ state: 'fresh', stale: false });
+  });
+
+  it('[MD-52] TP2505b-04 응답 전에 502가 적용 순번을 이미 반영한 머리는 fresh 유지(다시 stale로 돌리지 않음)', async () => {
+    await writeProjection(eHr);
+    const p = await preview('tmod', eHr);
+    mode = { kind: 'commit', built: true };
+    const r = await apply('tmod', eHr, applyBody(p));
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    const [h] = await pg.db.select({ state: JH.state, s: JH.srcSeq }).from(JH).where(and(eq(JH.areaId, eHr), eq(JH.ver, 1)));
+    expect(h).toEqual({ state: 'fresh', s: r.body.seqTo });
+    expect((await list('tmod', eHr)).body.head).toMatchObject({ state: 'fresh', stale: false });
+  });
+
+  it('[MD-52] T-P2-505b 버그 4 — 바꿀 항목 0건 적용(묶음 없음)은 머리를 건드리지 않는다', async () => {
+    await writeProjection(eHr);
+    const p = await preview('tmod', eHr, [{ itemId: 'a2', kind: 'attr', action: 'mark_na' }]);
+    const r = await apply('tmod', eHr, applyBody(p, [{ itemId: 'a2', kind: 'attr', action: 'mark_na' }]));
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body.changeBatchId).toBeNull();
+    expect((await list('tmod', eHr)).body.head).toMatchObject({ state: 'fresh', stale: false });
   });
 
   it('[MD-52] 미리보기 뒤 사전이 바뀌면 409 ALIGN_BASIS_CHANGED(detail = 바뀐 부분 · 지금 기준) — collab에 보내지 않는다', async () => {
@@ -465,7 +538,8 @@ describe('통합: 표준 맞추기(T-P2-503b)', () => {
     expect(r.body.items).toEqual([
       { name: '고객번호', st: 'okapply', code: 'T-HAVE', reason: 'term_unset', cand: null, proposal: { termId: 'T-1', name: '고객번호', phys: 'CUST_NO', domainId: 'D-1' } },
       { entityId: 'e1', name: '번호고객', st: 'comb', code: 'T-COMB', reason: 'term_missing', cand: null, proposal: { termId: null, name: '번호고객', phys: 'NO_CUST', domainId: null } },
-      { name: '회원번호', st: 'unreg', code: 'W-UNREG', reason: 'term_missing', cand: null, proposal: { termId: null, name: '회원번호', phys: '회원_NO', domainId: 'D-1' } },
+      // T-P2-505b 버그 3 — 미등록 단어 행은 제안 없음(목업 181줄) — 옛 기대 ‘회원_NO’는 한글 물리명 결함이었다
+      { name: '회원번호', st: 'unreg', code: 'W-UNREG', reason: 'term_missing', cand: null, proposal: { termId: null, name: '', phys: '', domainId: null } },
     ]);
     expect(r.body.basis).toMatchObject({ rulesVer: JUDGE_RULES_VER });
     expect(await auditCount()).toBe(a0);
@@ -574,10 +648,12 @@ describe('통합: 표준 맞추기(T-P2-503b)', () => {
 
   it('[MD-52] TP2503b-06 사전에 없는 용어 제안의 도메인 — 분류어(명 → 명V100)로 추정해 지금 사전 id로', async () => {
     const r = await list('tmod', await stdArea());
-    expect(rows(r).find((x) => x.itemId === 'z9')!.proposal).toMatchObject({ termId: null, name: '거래처명', domainId: 'D-2' });
-    expect(rows(await list('tmod', eHr)).find((x) => x.itemId === 'a3')!.proposal).toMatchObject({ termId: null, domainId: 'D-1' });
-    const j = await req('POST', `/areas/${eHr}/versions/1/std-align/judge`, { who: 'tmod', body: { items: [{ name: '회원번호' }] } });
-    expect((j.body.items as Array<Record<string, unknown>>)[0]!.proposal).toMatchObject({ termId: null, domainId: 'D-1' });
+    // T-P2-505b 버그 3 — 미등록 단어 행(z9 · a3 W-UNREG)은 제안 없음(목업 181줄 pr dom '' — 도메인 추정은 조합 가능 행 몫, 목업 177줄 U-14)
+    expect(rows(r).find((x) => x.itemId === 'z9')!.proposal).toEqual({ termId: null, name: '', phys: '', domainId: null });
+    expect(rows(await list('tmod', eHr)).find((x) => x.itemId === 'a3')!.proposal).toEqual({ termId: null, name: '', phys: '', domainId: null });
+    // 조합 가능(사전에 없는 용어 · 단어는 모두 있음) — 분류어(번호 → 번호V20)로 추정해 지금 사전 id로
+    const j = await req('POST', `/areas/${eHr}/versions/1/std-align/judge`, { who: 'tmod', body: { items: [{ name: '번호고객번호' }] } });
+    expect((j.body.items as Array<Record<string, unknown>>)[0]).toMatchObject({ st: 'comb', proposal: { termId: null, name: '번호고객번호', phys: 'NO_CUST_NO', domainId: 'D-1' } });
   });
 
   it('[MD-52] TP2503b-04 wait_term docId는 진행 중 사전 신청 + 같은 종류 · 같은 이름 용어 항목일 때만 — 아니면 skip no_doc', async () => {
@@ -615,15 +691,48 @@ describe('통합: 표준 맞추기(T-P2-503b)', () => {
     });
     // 그사이 원본이 바뀌어도(동료 편집) 재계산하지 않고 커밋된 결과를 돌려준다
     await edit(eHr, (doc) => { attrsOf(doc, 'e1')!.get('a1')!.set('name', '고객번호9'); });
+    // TP2505b-01 — 502가 아직 늦은 커밋(110)을 반영하지 않은 fresh 머리
+    await writeProjection(eHr);
+    expect((await list('tmod', eHr)).body.head).toMatchObject({ state: 'fresh', stale: false });
     mode = { kind: 'ok' };
     const n0 = calls.length;
     const again = await apply('tmod', eHr, body, key);
     expect(again.status, JSON.stringify(again.body)).toBe(200);
     expect(again.body).toMatchObject({ changeBatchId: cbId, seqFrom: 110, seqTo: 110, applied: 2, review: [] });
+    // 늦은 커밋을 찾아 준 200도 같은 표시를 거친다 — 직후 목록 · DB 머리 stale
+    expect((await list('tmod', eHr)).body.head).toMatchObject({ state: 'stale', stale: true });
+    expect((await pg.db.select({ state: JH.state }).from(JH).where(and(eq(JH.areaId, eHr), eq(JH.ver, 1))))[0]!.state).toBe('stale');
     const other = await apply('tmod', eHr, { ...body, picks: body.picks.slice(0, 1) }, key);
     expect(other).toMatchObject({ status: 409, body: { code: 'CONFLICT_DUPLICATE', field: 'Idempotency-Key' } });
     expect(calls.length).toBe(n0);
     await edit(eHr, (doc) => { attrsOf(doc, 'e1')!.get('a1')!.set('name', '고객번호'); });
+  });
+
+  it('[MD-52] TP2505b-R1-01 늦은 커밋 재시도 지문은 받은 본문 그대로 — 같은 본문(phys "" 포함) 200 같은 결과 · phys ""와 생략만 다른 본문 409', async () => {
+    const picks = [PICKS[0]!, { itemId: 'a2', kind: 'attr', action: 'request_term', proposal: { name: '번호고객', phys: '' } }];
+    const p = await preview('tmod', eHr, picks);
+    expect(p.status, JSON.stringify(p.body)).toBe(200);
+    const body = applyBody(p, picks);
+    const key = `k-${randomUUID()}`;
+    mode = { kind: 'unknownNone' };
+    expect(await apply('tmod', eHr, body, key)).toMatchObject({ status: 409, body: { code: 'CONFLICT_STATE', detail: { reason: 'collab_unavailable' } } });
+    const sent = calls[calls.length - 1]!;
+    const cbId = randomUUID();
+    await pg.owner.db.transaction(async (tx) => {
+      await tx.insert(schema.changeBatches).values({ id: cbId, areaId: eHr, ver: 1, kind: 'bulk', by: 'tmod', seqFrom: 120, seqTo: 120, requestKey: sent.requestKey } as never);
+      await insertAudit(tx, { actor: { id: 'tmod', name: '시험 tmod' }, ip: null, kind: 'work', act: sent.audit.act, target: sent.audit.target, why: sent.audit.why, sysCode: 'ERP', before: null,
+        after: { ...(sent.audit.after ?? {}), changeBatchId: cbId, seqFrom: 120, seqTo: 120 } as never });
+    });
+    mode = { kind: 'ok' };
+    const n0 = calls.length;
+    // 공용 멱등 기록이 없는 상태(첫 409로 키가 풀림)에서 서비스의 늦은 커밋 지문 대조를 먼저 탄다 — phys ""와 생략만 다른 본문 409
+    const omit = { ...body, picks: body.picks.map((x) => (x.itemId === 'a2' ? { ...x, proposal: { name: '번호고객' } } : x)) };
+    expect(await apply('tmod', eHr, omit, key)).toMatchObject({ status: 409, body: { code: 'CONFLICT_DUPLICATE', field: 'Idempotency-Key' } });
+    // 같은 본문(phys "" 포함) — 같은 결과 200
+    const again = await apply('tmod', eHr, body, key);
+    expect(again.status, JSON.stringify(again.body)).toBe(200);
+    expect(again.body).toMatchObject({ changeBatchId: cbId, seqFrom: 120, seqTo: 120 });
+    expect(calls.length).toBe(n0);
   });
 
   it('[MD-52][ST-R07] TP2503b-01 결재 중 버전은 신청자 · 결재선만 — 그 밖 계정은 목록 · 미리보기 · 적용 · 이름 판정 모두 404(투영 · 요약을 읽기 전에)', async () => {
@@ -706,5 +815,18 @@ describe('통합: 표준 맞추기(T-P2-503b)', () => {
     expect(ch[0]).toMatchObject({ action: 'wait_term', fields: { doc: { before: null, after: 'DOC-E1' } } });
     expect(ch[0]!.skip).toBeUndefined();
     expect(ch[1]!.skip).toBe('no_doc');
+    // TP2505b-02 — 엔터티 T-WAIT(사전에 없는 단어 ‘거래처’)는 제안 이름 유지 · 물리명만 빈 값(목업 156줄)
+    const g1 = rows(await list('tmod', a)).find((x) => x.itemId === 'g1')!;
+    expect(g1).toMatchObject({ st: 'req', code: 'T-WAIT', proposal: { termId: null, name: '거래처', phys: '' } });
+    // 화면이 그 제안을 그대로 보내도(물리명 빈 값) 미리보기 전체가 400이 되지 않고, 물리명은 지금 값 유지(바꾸지 않음)
+    const r2 = await preview('tmod', a, [
+      { itemId: 'g1', kind: 'entity', action: 'wait_term', docId: 'DOC-E1', proposal: { name: '거래처', phys: '' } },
+      { itemId: 'z9', kind: 'attr', action: 'keep_ex', why: '외부 연계' },
+    ]);
+    expect(r2.status, JSON.stringify(r2.body)).toBe(200);
+    const c2 = r2.body.changes as Array<{ itemId: string; fields: Record<string, unknown>; skip?: string }>;
+    expect(c2[0]).toMatchObject({ itemId: 'g1', fields: { doc: { before: null, after: 'DOC-E1' } } });
+    expect(c2[0]!.fields.phys).toBeUndefined();
+    expect(c2[1]).toMatchObject({ itemId: 'z9', fields: { s: { after: 'ex' } } });
   });
 });

@@ -9,7 +9,7 @@
  */
 import * as Y from 'yjs';
 import { HocuspocusProvider, HocuspocusProviderWebsocket } from '@hocuspocus/provider';
-import { parseDocName, parseNotice } from '@neodb/model-doc';
+import { parseDocName, parseNotice, trackAppliedSeq } from '@neodb/model-doc';
 import type { CollabPort, OpenLocal, Participant } from '../collabPort';
 import { createSession, type Feed, type LinkHandle } from './session';
 
@@ -121,6 +121,8 @@ export const providerLink: LinkFactory = ({ url, name, feed, me, WebSocket: WS }
     onClose: ({ event }) => feed().closed(event?.reason ?? ''),
   });
   provider.attach();
+  // 반영 순번(T-P2-406s seq 알림) — provider(= 이 wire)마다 하나, destroy 때 해제(F-624)
+  const applied = trackAppliedSeq(provider, (seq) => feed().applied(seq));
   const aw = provider.awareness;
   if (aw && me) {
     aw.setLocalStateField('user', { id: me.id, name: me.name });
@@ -133,6 +135,7 @@ export const providerLink: LinkFactory = ({ url, name, feed, me, WebSocket: WS }
       connect: () => void socket.connect(),
       disconnect: () => socket.disconnect(),
       destroy: () => {
+        applied.dispose();
         provider.destroy();
         socket.destroy();
         wire.destroy();

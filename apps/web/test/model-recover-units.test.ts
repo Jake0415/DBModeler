@@ -1,7 +1,7 @@
 // T-P2-406r 순수 부분 — 복구 사본 저장소(메모리 어댑터) · 항목 3자 비교 · 종속 규칙 · 적용 · 지운 묶음 · 작업본 시점 포트.
 import { describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
-import { deleteEntity, entitiesMap, fromSnapshot, liveItems, toSnapshot, type Snapshot } from '@neodb/model-doc';
+import { addEntity, deleteEntity, entitiesMap, fromSnapshot, liveItems, toSnapshot, type Snapshot } from '@neodb/model-doc';
 import { sampleSnapshot } from './modelFixtures';
 import { RECOVER_DAYS, createRecoverStore, idbKv, installRecoverStore, memoryKv, recoverState, recoverStore, recoveryKey } from '../src/pages/model/recover/store';
 import { confirmSaveOf } from '../src/pages/model/collab/session';
@@ -44,10 +44,11 @@ function fakeIdb(o: { failOpen?: boolean } = {}): IDBFactory {
 import { docItems } from '../src/pages/model/recover/items';
 import { applyRows, compareRows, defaultKeys, pickRows, reconcilePick } from '../src/pages/model/recover/compare';
 import { delGroups, restoreTrash } from '../src/pages/model/trash/groups';
-import { checkpointRows, memoryCheckpointPort } from '../src/pages/model/history/checkpointPort';
+import { historyCompare, memoryCheckpointPort } from '../src/pages/model/history/checkpointPort';
 import { memoryPort, type ModelSession, type SessionState } from '../src/pages/model/collabPort';
 import { PENDING_KEEP_MS, attachKeep } from '../src/pages/model/recover/keep';
 import { leaveBlocks } from '../src/pages/model/recover/leave';
+import { placeAt, unplace } from '../src/pages/model/views/viewOps';
 import { exitState } from '../src/session/sessionExit';
 
 /** put을 열쇠가 풀릴 때까지 늦추는 메모리 어댑터 */
@@ -185,14 +186,20 @@ describe('수정 1 — 보관 증명 · 만료 근거 · 이동 판정(TP2406r-0
     k.destroy();
   });
 
-  it('[TP2406r-R2-01][BH-model-503] 서버 기준값으로 되돌린 뒤 이동 — 사본 삭제 중 새 편집이 오면 최신 사본을 보관한 뒤에야 flush가 끝난다', async () => {
+  it('[TP2406r-R2-01][BH-model-503] 서버 기준값으로 되돌린 뒤 이동 — 사본 쓰기 · 삭제 중 새 편집이 오면 최신 사본을 보관한 뒤에야 flush가 끝난다', async () => {
     const kv = memoryKv();
     const del = kv.del.bind(kv);
+    const put = kv.put.bind(kv);
     let gate: Promise<void> | null = null;
     let open: () => void = () => {};
     kv.del = async (k) => {
       if (gate) await gate;
       return del(k);
+    };
+    // TP2406r2-01 규칙 뒤에는 되돌림(순변경 0)도 미확인 편집이라 바로 쓴다 — 그 쓰기도 막아 ‘저장소 작업 중 새 편집’ 상황을 그대로 만든다
+    kv.put = async (k, v) => {
+      if (gate) await gate;
+      return put(k, v);
     };
     const store = createRecoverStore(kv, { loadId: 'K' });
     // 온라인 ACK 대기(자동 쓰기 예약 전) — 이동 전 보관(flush)만 사본을 쓰고 지운다
@@ -512,6 +519,183 @@ describe('수정 1 — 보관 증명 · 만료 근거 · 이동 판정(TP2406r-0
     const L = await store.list('u1');
     expect(L.map(descOf)).toEqual(['A']);
     expect(compareRows(L[0]!.base, L[0]!.copy, P.base()).map((r) => r.key)).toEqual(['E:e-cust']);
+  });
+
+  /** 초기 Z → A 보관 → 최종 ACK로 사본 삭제 시작(대기) — 삭제가 끝나기 전 상태를 돌려준다 */
+  const keptThenDeleting = async () => {
+    const g = gatedAll();
+    const store = createRecoverStore(g.kv, { loadId: 'K' });
+    const P = partialSession();
+    const z = P.baseDesc();
+    const k = attachKeep(P.s, { store, user: 'u1', area: 'a1', areaName: '인사관리', ver: 3 });
+    await tick();
+    P.edit('A');
+    expect(await k.flush('탭 닫기 전 보관')).toBe(1);
+    g.hold();
+    P.ackAll(); // 최종 ACK — 사본 삭제 시작(대기)
+    await tick();
+    return { g, store, P, k, z };
+  };
+
+  it('[TP2406r-R5-01][ERD-C] 삭제 중 B → C → B · 첫 B만 ACK(순변경 0)에서 닫으면 삭제 뒤에 (서버 확인 기준본 B, 화면 B, 잡은 항목)을 쓴다 · 서버가 C까지만 받아도 다시 열면 B가 비교에 있다', async () => {
+    const { g, store, P, k } = await keptThenDeleting();
+    P.edit('B');
+    P.edit('C');
+    P.edit('B');
+    P.ackOne(); // 첫 B만 ACK — 기준본 B = 화면 B(순변경 0) · 미확인 2(C · B)
+    expect(P.baseDesc()).toBe('B');
+    expect(P.s.getState().unsaved).toBe(2);
+    k.destroy(); // 닫기 — 삭제가 끝나기 전
+    g.release(); // 삭제 끝
+    await k.settle();
+    P.ackOne(); // 서버에 C까지 반영
+    P.failRest(); // 마지막 B는 저장 실패
+    expect(P.baseDesc()).toBe('C');
+    const L = await store.list('u1');
+    expect(L.map(descOf)).toEqual(['B']);
+    expect(L[0]!.base.entities.find((e) => e.id === 'e-cust')!.desc).toBe('B'); // 기준본 = 마지막으로 서버가 확인한 상태(TP2406r2-01 규칙)
+    expect(L[0]!.touched).toContain('E:e-cust');
+    const rows = compareRows(L[0]!.base, L[0]!.copy, P.base(), L[0]!.touched);
+    expect(rows.map((r) => r.key)).toEqual(['E:e-cust']);
+    expect(rows[0]!.to).toContain('"desc":"B"');
+    expect(rows[0]!.now).toContain('"desc":"C"');
+  });
+
+  it('[TP2406r2-01][ERD-C] Z → A 보관 · 삭제 중 Z → C → Z · 첫 Z만 ACK에서 닫으면(기준본 = 화면 = 사본 기준본 = Z) 미확인 편집을 담은 사본을 쓴다 · 서버가 C에서 멈춰도 복구 비교에 Z가 나온다', async () => {
+    const { g, store, P, k, z } = await keptThenDeleting();
+    P.edit(z);
+    P.edit('C');
+    P.edit(z);
+    P.ackOne(); // 첫 Z만 ACK — 기준본 Z = 화면 Z · 미확인 2(C · Z)
+    expect(P.baseDesc()).toBe(z);
+    expect(P.s.getState().unsaved).toBe(2);
+    k.destroy();
+    g.release();
+    await k.settle();
+    P.ackOne(); // 서버 C에서 멈춤
+    P.failRest();
+    expect(P.baseDesc()).toBe('C');
+    const L = await store.list('u1');
+    expect(L.map(descOf)).toEqual([z]);
+    const rows = compareRows(L[0]!.base, L[0]!.copy, P.base(), L[0]!.touched);
+    expect(rows.map((r) => r.key)).toEqual(['E:e-cust']);
+    expect(rows[0]!.to).toContain(`"desc":"${z}"`);
+    expect(rows[0]!.now).toContain('"desc":"C"');
+  });
+
+  it('[TP2406r2-R1-01][ERD-C] 엔터티 추가 → ACK 전 삭제 → 닫기(기준본 · 화면 어디에도 없음) → 서버에 추가만 저장 → 복구 비교에 그 엔터티 ‘지움’ 행', async () => {
+    const store = createRecoverStore(memoryKv(), { loadId: 'K' });
+    const P = partialSession();
+    const k = attachKeep(P.s, { store, user: 'u1', area: 'a1', areaName: '인사관리', ver: 3 });
+    await tick();
+    const id = addEntity(P.s.doc, { name: '임시', attrs: [{ name: '번호' }] as never });
+    deleteEntity(P.s.doc, id, { by: 'u1', grp: 'gtmp' });
+    expect(liveItems(P.s.doc).entities.some((e) => e.id === id)).toBe(false);
+    expect(P.s.getState().unsaved).toBe(2);
+    k.destroy();
+    await k.settle();
+    P.ackOne(); // 서버에 추가만
+    P.failRest(); // 삭제는 실패
+    expect(liveItems(fromSnapshot(P.base())).entities.some((e) => e.id === id)).toBe(true);
+    const L = await store.list('u1');
+    expect(L).toHaveLength(1);
+    expect(L[0]!.touched).toContain(`E:${id}`);
+    const rows = compareRows(L[0]!.base, L[0]!.copy, P.base(), L[0]!.touched);
+    expect(rows.map((r) => [r.key, r.op])).toEqual([[`E:${id}`, 'del']]); // 속성 행은 엔터티 지움 행에 포함
+  });
+
+  it('[TP2406r2-R1-01][ERD-C] 기존 보기에 기존 엔터티 배치 → ACK 전 빼기 → 닫기 → 서버에 배치만 저장 → 복구 비교에 배치(P:) ‘지움’ 행', async () => {
+    const store = createRecoverStore(memoryKv(), { loadId: 'K' });
+    const P = partialSession();
+    const k = attachKeep(P.s, { store, user: 'u1', area: 'a1', areaName: '인사관리', ver: 3 });
+    await tick();
+    placeAt(P.s.doc, 'all', 'e-prod', 800, 40);
+    expect(unplace(P.s.doc, 'all', 'e-prod')).toBe(true); // 배치 키가 보기 맵에서 사라진다(Y.Map.delete)
+    expect(P.s.getState().unsaved).toBe(2);
+    k.destroy();
+    await k.settle();
+    P.ackOne(); // 서버에 배치만
+    P.failRest(); // 빼기는 실패
+    expect(P.base().views[0]!.pos.some((p) => p.entity === 'e-prod')).toBe(true);
+    const L = await store.list('u1');
+    expect(L).toHaveLength(1);
+    expect(L[0]!.touched).toEqual(['P:all:e-prod']); // 트랜잭션이 실제로 바꾼 키만
+    const rows = compareRows(L[0]!.base, L[0]!.copy, P.base(), L[0]!.touched);
+    expect(rows.map((r) => [r.key, r.op])).toEqual([['P:all:e-prod', 'del']]);
+  });
+
+  it('[TP2406r2-R2-01][ERD-C] 같은 보기에서 A 위치만 옮기면 잡은 항목은 A의 배치 키뿐 — 이미 지운 B의 배치는 들지 않고, 동료가 B를 되살려도 B 배치 행이 없다', async () => {
+    const store = createRecoverStore(memoryKv(), { loadId: 'K' });
+    const P = partialSession();
+    placeAt(P.s.doc, 'all', 'e-prod', 800, 40);
+    deleteEntity(P.s.doc, 'e-prod', { by: 'u2', grp: 'gp' }); // B = 지운 항목 · 배치는 보기 맵에 남는다
+    P.ackAll();
+    const k = attachKeep(P.s, { store, user: 'u1', area: 'a1', areaName: '인사관리', ver: 3 });
+    await tick();
+    placeAt(P.s.doc, 'all', 'e-cust', 120, 80); // A 위치만 옮김
+    k.destroy();
+    await k.settle();
+    P.failRest(); // 옮김 저장 실패
+    const L = await store.list('u1');
+    expect(L).toHaveLength(1);
+    expect(L[0]!.touched).toEqual(['P:all:e-cust']);
+    // 동료가 B를 되살림 — 서버에 B와 그 배치가 다시 보인다
+    const server = clone(P.base());
+    server.entities.push(sampleSnapshot().entities.find((e) => e.id === 'e-prod')!);
+    server.views[0]!.pos.push({ entity: 'e-prod', x: 800, y: 40 });
+    const rows = compareRows(L[0]!.base, L[0]!.copy, server, L[0]!.touched);
+    expect(rows.map((r) => r.key)).toEqual(['P:all:e-cust']);
+  });
+
+  it('[TP2406r2-01][ERD-C] 미확인 편집이 모두 서버에 가면(서버 = 화면) 잡은 항목이 있어도 비교 행이 없다', async () => {
+    const { g, store, P, k, z } = await keptThenDeleting();
+    P.edit(z);
+    P.edit('C');
+    P.edit(z);
+    P.ackOne();
+    k.destroy();
+    g.release();
+    await k.settle();
+    P.ackAll(); // 모두 저장
+    const L = await store.list('u1');
+    expect(compareRows(L[0]!.base, L[0]!.copy, P.base(), L[0]!.touched)).toEqual([]);
+  });
+
+  it('[TP2406r-R5-01][ERD-C] 삭제 중 화면이 삭제 예정 사본 내용과 같아도(B → A · ACK 없음) 닫으면 삭제 뒤에 다시 쓴다 — B만 저장돼도 A를 복구할 수 있다', async () => {
+    const { g, store, P, k } = await keptThenDeleting();
+    P.edit('B');
+    P.edit('A'); // 화면 A = 삭제 예정 사본 내용 · 기준본 A(순변경 0) · 미확인 2
+    expect(P.baseDesc()).toBe('A');
+    k.destroy();
+    g.release();
+    await k.settle();
+    P.ackOne(); // 서버 B
+    P.failRest(); // 마지막 A 실패
+    const L = await store.list('u1');
+    expect(L.map(descOf)).toEqual(['A']);
+    expect(L[0]!.base.entities.find((e) => e.id === 'e-cust')!.desc).toBe('A'); // 서버 확인 상태
+    expect(compareRows(L[0]!.base, L[0]!.copy, P.base(), L[0]!.touched).map((r) => r.key)).toEqual(['E:e-cust']);
+  });
+
+  it('[TP2406r-R5-01][TP2406r2-01][BH-model-503] 삭제 중 순변경 0으로 되돌린 채 이동 — 삭제를 기다린 뒤 미확인 편집을 담은 사본을 쓰고 나서야 이동한다', async () => {
+    const { g, store, P, k } = await keptThenDeleting();
+    P.edit('B');
+    P.edit('C');
+    P.edit('B');
+    P.ackOne();
+    let done = false;
+    const p = k.flush('이동 전 보관').then((n) => ((done = true), n));
+    await tick();
+    expect(done).toBe(false);
+    g.release();
+    expect(await p).toBeGreaterThan(0); // (서버 확인 B, 화면 B, 잡은 항목) 사본이 남은 뒤
+    P.ackOne(); // 서버 C에서 멈춤
+    P.failRest();
+    await k.settle();
+    const L = await store.list('u1');
+    expect(L.map(descOf)).toEqual(['B']);
+    expect(compareRows(L[0]!.base, L[0]!.copy, P.base(), L[0]!.touched).map((r) => r.key)).toEqual(['E:e-cust']);
+    k.destroy();
   });
 
   it('[TP2406r-04][BH-model-511] 다른 버전 사본은 확정 근거가 없으면 남긴다(v3 탭이 v4 사본을 지우지 않음)', async () => {
@@ -908,8 +1092,8 @@ describe('작업본 시점 포트(가짜)', () => {
     const L = await port.list('a1', 3);
     expect(L.map((c) => c.kindLabel)).toEqual(['가져오기 직전', 'v2 확정본']);
     expect(L[0]!.n).toEqual({ E: 3, A: 5, R: 1 });
-    expect((await port.get('c1'))!.label).toBe('엑셀 가져오기 직전');
-    expect(await port.get('nope')).toBeNull();
+    expect((await port.get('a1', 3, 'c1'))!.label).toBe('엑셀 가져오기 직전');
+    expect(await port.get('a1', 3, 'nope')).toBeNull();
   });
 
   it('[BH-model-520][BH-model-521][W-5] 시점 비교 행 = 되살아남 · 지운 항목으로 · 값 되돌림 — 고른 것만 되돌린다', async () => {
@@ -923,10 +1107,11 @@ describe('작업본 시점 포트(가짜)', () => {
       void ys;
     });
     const port = memoryCheckpointPort([{ id: 'c1', kind: 'daily_first', at: '2026-12-08T01:00:00.000Z', by: 'u1', byName: '김모델', label: '하루 첫 저장', doc: cp }]);
-    const rows = checkpointRows(liveItems(doc), (await port.get('c1'))!.doc);
+    const got = (await port.get('a1', 3, 'c1'))!;
+    const { rows } = historyCompare(got, doc, 'u1');
     expect(rows.map((r) => [r.key, r.op])).toEqual(expect.arrayContaining([['E:e-cust', 'mod'], ['E:e-prod', 'add']]));
-    const r = await port.restore(doc, rows, ['E:e-prod'], { by: 'u1' });
-    expect(r.done).toEqual(['E:e-prod']);
+    const r = await port.restore({ area: 'a1', ver: 3, cp: got, baseSeq: 0, keys: ['E:e-prod'], doc, by: 'u1' });
+    expect(r).toEqual({ ok: true, n: 1 });
     const s = liveItems(doc);
     expect(s.entities.map((e) => e.id)).toContain('e-prod');
     expect(s.entities.find((e) => e.id === 'e-cust')!.name).toBe('고객(지금)');

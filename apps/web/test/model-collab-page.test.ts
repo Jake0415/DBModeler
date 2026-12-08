@@ -141,7 +141,8 @@ describe('끊김 · 재연결(BH-model-129 · 130)', () => {
     fh.accept();
     await ready();
     fh.close('');
-    expect($('#ban-off')!.textContent).toContain('서버에 저장되지 않은 편집은 이 화면에만 있습니다');
+    // 끊긴 직후(편집 전) = 목업 107줄 문구(T-P2-706f)
+    expect($('#ban-off')!.textContent).toContain('서버에 저장되지 않은 편집은 이 브라우저에 복구 사본으로 보관합니다(마이페이지 › 복구 사본)');
     expect($('#avcap')!.textContent).toBe('연결 끊김 · 로컬 보관 중');
     fireEvent.click(node('e-cust'));
     key('ArrowDown', { shiftKey: true });

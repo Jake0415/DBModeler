@@ -66,6 +66,8 @@ export interface Feed {
   status(s: 'connecting' | 'connected' | 'disconnected'): void;
   synced(): void;
   notice(n: ServerNotice): void;
+  /** 이 연결로 반영한 서버 저장 순번이 커짐(seq 알림 — trackAppliedSeq onChange) */
+  applied(seq: number): void;
   /** 연결 닫힘 · 인증 거부 — 사유 글(DenyReason, 네트워크 끊김이면 빈 글) */
   closed(reason: string): void;
   /** 소켓으로 나가려는 원시 메시지 — false면 내보내지 않는다(송신 차단) */
@@ -257,6 +259,7 @@ export function createSession(init: SessionInit): { session: ModelSession; feed:
     others: [],
     pending: 0,
     ackSeq: 0,
+    appliedSeq: null,
     held: null,
   };
 
@@ -285,6 +288,8 @@ export function createSession(init: SessionInit): { session: ModelSession; feed:
   /** wire로 넘기지 않은(끊김 · 차단 중) 내 편집 수 */
   let unsent = 0;
   let unsaved = 0;
+  /** review-hidden으로 끝남 — 이 세션의 제출본은 보관하지 않는다(TP2604f-02) */
+  let hiddenNow = false;
   /** 다음 갱신 메시지에 실린 내 편집 수 */
   let nextK = 1;
   /** 지금 연결에서 2단계 응답을 내보냈(또는 막았)나 — 끊긴 동안의 편집은 그 뒤에 보낸다 */
@@ -327,10 +332,14 @@ export function createSession(init: SessionInit): { session: ModelSession; feed:
 
   /** 복구 사본 저장소에 보관됨(T-P2-406r markKept) — 서버가 확인하지 않은 편집이 없어지면 저절로 풀린다 */
   let keptOn = false;
+  /** 브라우저 보관이 실패로 확인됨(TP2706f-01 keepFailed) — 보관 성공 · 미확인 편집 없음이면 풀린다 */
+  let keepFail = false;
   const set = (p: Partial<SessionState>) => {
     if (closed) return;
     state = { ...state, ...p, unsaved, pending: queue.length };
     if (keptOn && unsaved === 0 && !state.held) keptOn = false;
+    if (keepFail && unsaved === 0 && !state.held) keepFail = false;
+    state = { ...state, keepFailed: keepFail };
     // 보관됨이면 ‘저장 안 됨’ 대신 ‘브라우저에 보관됨 · <이유>’(02-flows 422 · BH-model-030 · 032 ~ 035의 보관 갈래)
     // 보관이 풀리면(쓰기 실패 · 서버 확인) ‘보관됨’도 ‘저장 안 됨’으로 되돌린다(TP2406r-05)
     const k = state.save.kind;
@@ -380,12 +389,15 @@ export function createSession(init: SessionInit): { session: ModelSession; feed:
       status: guard((s: 'connecting' | 'connected' | 'disconnected') => feed.status(s), undefined),
       synced: guard(() => feed.synced(), undefined),
       notice: guard((n: ServerNotice) => feed.notice(n), undefined),
+      applied: guard((seq: number) => feed.applied(seq), undefined),
       closed: guard((r: string) => feed.closed(r), undefined),
       sent: guard((raw: Uint8Array) => feed.sent(raw), false),
       afterSent: guard(() => feed.afterSent(), undefined),
       serverSv: guard((sv: Uint8Array) => feed.serverSv(sv), undefined),
       others: guard((l: Participant[]) => feed.others(l), undefined),
     };
+    // 새 provider = 새 Y.Doc — 그 연결의 seq 알림을 받을 때까지 반영 순번을 모른다(F-624)
+    if (state.appliedSeq !== null) set({ appliedSeq: null });
     handle = init.makeLink(f);
     const wire = handle.wire;
     const onWire = (u: Uint8Array, origin: unknown) => {
@@ -567,6 +579,16 @@ export function createSession(init: SessionInit): { session: ModelSession; feed:
       end(lockNow('area-gone'));
       return;
     }
+    if (reason === 'review-hidden') {
+      // 결재 중 열람 범위 밖(T-P2-604f · BH-model-008 · TP2604f-02) — 저장 실패가 아니라 열람 거부다. 다시 붙지 않고,
+      // 미확인 편집을 보관 대상으로 두지 않는다(held · 저장 실패 표시 없음 · keepSource null). hidden = 화면 · 복구 저장소가 제출본을 걷어 내는 신호
+      failWait(LOCK_WHY.review);
+      hiddenNow = true;
+      inflight = [];
+      unsaved = 0;
+      end({ lock: { reason: 'review' }, hidden: true, held: null, unsaved: 0, pending: 0 });
+      return;
+    }
     goOffline(reason === 'unsupported-sync-type' ? '서버 동기화 오류' : '연결 끊김');
   };
 
@@ -671,6 +693,10 @@ export function createSession(init: SessionInit): { session: ModelSession; feed:
     notice(n) {
       if (closed || ended) return;
       onNotice(n);
+    },
+    applied(seq) {
+      if (closed) return;
+      set({ appliedSeq: seq });
     },
     closed(reason) {
       if (closed || ended) return;
@@ -783,11 +809,12 @@ export function createSession(init: SessionInit): { session: ModelSession; feed:
     onEvent: (fn) => events.on(fn),
     keepSource() {
       // 복구 사본 손잡이(T-P2-406r) — 영구 저장이 증명되지 않은 편집(ui − base)과 그 기준 서버본
-      if (closed || unsaved === 0) return null;
+      if (closed || hiddenNow || unsaved === 0) return null;
       return { base: toSnapshot(base), update: state.held ?? heldNow() };
     },
-    markKept(kept) {
+    markKept(kept, failed) {
       keptOn = kept && unsaved > 0;
+      keepFail = !kept && (unsaved > 0 || !!state.held) && (failed === true || keepFail);
       set({});
     },
     close() {

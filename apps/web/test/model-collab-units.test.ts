@@ -153,6 +153,34 @@ describe('접속 · 저장 ACK(BH-model-029 · TP2406w-01)', () => {
   });
 });
 
+describe('브라우저 보관 실패 표지(TP2706f-01)', () => {
+  it('[BH-model-129][TP2706f-01] keepFailed = 실패로 확인(markKept(false, true))일 때만 · 낡음(markKept(false))은 표지 유지 · 성공이나 서버 확인이면 풀림', () => {
+    const t = setup();
+    t.srv.accept();
+    t.srv.close(t.conn(), '');
+    expect(t.st().keepFailed).toBe(false);
+    t.edit('하나');
+    // 보관 진행 중 — 아직 실패가 아니다
+    expect(t.st().keepFailed).toBe(false);
+    t.session.markKept!(false);
+    expect(t.st().keepFailed).toBe(false);
+    t.session.markKept!(false, true);
+    expect(t.st().keepFailed).toBe(true);
+    t.session.markKept!(false);
+    expect(t.st().keepFailed).toBe(true);
+    t.session.markKept!(true);
+    expect(t.st()).toMatchObject({ kept: true, keepFailed: false });
+    t.session.markKept!(false, true);
+    expect(t.st().keepFailed).toBe(true);
+    // 다시 연결 → 서버가 확인하면(미확인 0) 풀린다
+    vi.advanceTimersByTime(1000);
+    t.srv.accept();
+    vi.advanceTimersByTime(5000);
+    expect(t.st().unsaved).toBe(0);
+    expect(t.st().keepFailed).toBe(false);
+  });
+});
+
 describe('끊김 · 재연결(BH-model-129 · 130 · TP2406w-02)', () => {
   it('[BH-model-129][BH-model-130][TP2406w-02] 네트워크에서 잃은 송신 + 끊긴 동안 그 엔터티를 고침 → 재연결 = 2단계 응답(잃은 것) 다음 갱신 하나(끊긴 동안 것) · incomplete 없음 · 재연결 사건 n 2', () => {
     const t = setup();
@@ -291,6 +319,27 @@ describe('쓰기 거부 · 저장 실패(BH-model-030 · 031 · ARCH-13.1 · TP2
     expect(t.st().readOnly).toBe(RO.rejected);
     vi.advanceTimersByTime(60_000);
     expect(t.conn().delivered).toHaveLength(2);
+  });
+  it('[F-624] 반영 순번(appliedSeq) — 첫 알림 전 null · 연결의 알림 순번 · 새 provider(rate-limited 재시도)는 null부터 · 버린 연결의 늦은 알림은 버림', () => {
+    const t = setup();
+    expect(t.st().appliedSeq).toBeNull();
+    t.srv.accept();
+    expect(t.st().appliedSeq).toBeNull(); // 접속 완료만으로는 모른다(seq 알림 전)
+    const first = t.conn();
+    first.feed.applied(7);
+    expect(t.st().appliedSeq).toBe(7);
+    first.feed.applied(9);
+    expect(t.st().appliedSeq).toBe(9);
+    t.srv.rateLimitNext = true;
+    t.edit('늦춰진 편집');
+    expect(first.destroyed).toBe(true);
+    expect(t.st().appliedSeq).toBeNull(); // 새 wire(새 Y.Doc) — 다시 알림을 받을 때까지 모른다
+    first.feed.applied(12); // 버린 연결
+    expect(t.st().appliedSeq).toBeNull();
+    vi.advanceTimersByTime(BACKOFF[1]!);
+    t.srv.accept();
+    t.conn().feed.applied(11);
+    expect(t.st().appliedSeq).toBe(11);
   });
   it('[BH-model-030][TP2406w-05] 재시도 갱신도 rate-limited면 일반 거부', () => {
     const t = setup();
@@ -691,6 +740,14 @@ describe('state 알림 · 닫기 사유(BH-model-028 · 033 · 034 · 035 · 037
     vi.advanceTimersByTime(1000);
     expect(u.conn().connects).toBe(2);
   });
+  it('[BH-model-008][T-P2-604f] review-hidden(결재 중 열람 범위 밖) — 다시 붙지 않고 결재 중 잠금(화면이 마지막 확정본으로 바꾸는 신호)', () => {
+    const t = setup();
+    t.srv.accept();
+    t.srv.close(t.conn(), 'review-hidden');
+    expect(t.st().lock).toEqual({ reason: 'review' });
+    vi.advanceTimersByTime(60_000);
+    expect(t.conn().connects).toBe(1);
+  });
   it('[BH-model-034] 인증 거부 뒤 따라오는 빈 닫기는 무시(사건 한 번)', () => {
     const t = setup();
     t.conn().feed.closed('session-expired');
@@ -1049,6 +1106,30 @@ describe('provider 연결부(providerLink) — 실제 @hocuspocus/provider + 가
     // 서버가 세션 만료로 닫음 → 로그인 사건 · 다시 붙지 않음
     ws.serverClose('session-expired');
     expect(events).toEqual([{ t: 'login', code: 'SESSION_EXPIRED' }]);
+    s.close();
+  });
+  it('[F-624] provider stateless seq 알림 → 세션 appliedSeq(trackAppliedSeq) · ack 순번은 반영 순번이 아님 · 닫으면 구독 해제', async () => {
+    vi.useRealTimers();
+    const { hocusPort } = await import('../src/pages/model/collab/hocusPort');
+    const sync = await import('y-protocols/sync');
+    const s = hocusPort({ WebSocket: FakeWS as unknown as typeof WebSocket, url: () => 'ws://x/collab' }).open(NAME, META, { id: 'tmod', name: '시험 모델러' });
+    await tick();
+    const ws = FakeWS.last!;
+    ws.open();
+    await tick();
+    const server = fromSnapshot(sampleSnapshot({ meta: META }));
+    const notice = (n: object) => ws.recv(frame(NAME, 5, (e) => encoding.writeVarString(e, JSON.stringify(n))));
+    ws.recv(frame(NAME, 2, (e) => (encoding.writeVarUint(e, 2), encoding.writeVarString(e, 'read-write'))));
+    ws.recv(frame(NAME, 0, (e) => sync.writeSyncStep2(e, server)));
+    notice({ t: 'state', state: 'edit', readOnly: false });
+    expect(s.getState().conn).toBe('online');
+    expect(s.getState().appliedSeq).toBeNull();
+    notice({ t: 'ack', seq: 5, n: 0 });
+    expect(s.getState().appliedSeq).toBeNull();
+    notice({ t: 'seq', seq: 8 });
+    expect(s.getState().appliedSeq).toBe(8);
+    notice({ t: 'seq', seq: 6 }); // 작은 값은 무시(Y 내용은 사라지지 않는다)
+    expect(s.getState().appliedSeq).toBe(8);
     s.close();
   });
   it('[BH-model-035][BH-model-034] 인증 거부(not-found) = 처음 열 때 gone · 네트워크 끊김 = 끊김 + 재연결 대기', async () => {

@@ -49,6 +49,11 @@ export interface SessionState {
   lock: { reason: LockReason; ver?: number } | null;
   /** 서버가 확인하지 않은 편집이 이 브라우저에 보관됐나(복구 사본 — 406w는 늘 false, 406r이 저장소를 붙이면 true) */
   kept: boolean;
+  /**
+   * 브라우저 보관이 실패로 확인됐나(TP2706f-01) — 보관 진행 중(쓰기 대기)은 false. 끊김 띠의 ‘이 화면에만’ 문구는 이것이 참일 때만.
+   * 보관에 성공하거나 미확인 편집이 없어지면 풀린다.
+   */
+  keepFailed?: boolean;
   /** 서버가 아직 확인하지 않은 내 편집 수 */
   unsaved: number;
   /** 나를 뺀 접속자 */
@@ -58,10 +63,20 @@ export interface SessionState {
   /** 마지막 저장 ACK의 순번(서버 저장이 확인된 마지막 순번 — 603 신청 본문 expectedSeq) */
   ackSeq?: number;
   /**
+   * 이 연결로 브라우저가 반영한 서버 저장 순번(collab seq 알림 — T-P2-406s · trackAppliedSeq). 첫 알림 전 · 새 provider(새 Y.Doc)면 null.
+   * 시점 비교 · 되돌리기의 baseSeq(F-624) — null이면 되돌리기를 흐리게 둔다.
+   */
+  appliedSeq?: number | null;
+  /**
    * 서버에 들어가지 못한 편집을 떼어 둔 Yjs 갱신(거부 · 잠김 · 저장 실패 — Y.encodeStateAsUpdate(로컬, 서버 상태 벡터)).
    * 406w는 메모리에만 둔다 — T-P2-406r이 이것을 복구 사본 저장소(IndexedDB)로 옮기고 kept를 true로 바꾼다.
    */
   held?: Uint8Array | null;
+  /**
+   * 결재 중 열람 범위 밖(collab 닫기 사유 review-hidden — T-P2-604f). 일반 잠금과 다른 사건:
+   * 화면은 제출본을 즉시 내리고(빈 캔버스) 사본 · 결재 상세 캐시를 비우며, 복구 저장소는 이 문서의 사본을 지운다.
+   */
+  hidden?: boolean;
 }
 export interface ReconnectResult {
   /** 끊긴 동안 내 편집 수 */
@@ -113,8 +128,11 @@ export interface ModelSession {
   onEvent(fn: (e: SessionEvent) => void): () => void;
   /** 복구 사본 손잡이(T-P2-406r) — 서버가 확인하지 않은 편집(없으면 null): 기준 서버본 + 떼어 둔 Yjs 갱신 */
   keepSource?(): { base: Snapshot; update: Uint8Array } | null;
-  /** 복구 사본 저장소에 보관했다(true) · 못 했다(false) — 저장 상태 ‘브라우저에 보관됨’ · kept */
-  markKept?(kept: boolean): void;
+  /**
+   * 복구 사본 저장소에 보관했다(true) · 보관됨이 아니다(false) — 저장 상태 ‘브라우저에 보관됨’ · kept.
+   * failed = 쓰기가 실패로 확인됨(keepFailed). false만 오고 failed가 없으면(새 편집으로 보관본이 낡음 — 다시 쓰는 중) 실패 표지는 그대로 둔다.
+   */
+  markKept?(kept: boolean, failed?: boolean): void;
   close(): void;
 }
 export interface CollabPort {
@@ -162,6 +180,8 @@ export function eventHub(): { emit(e: SessionEvent): void; on(fn: (e: SessionEve
 
 /* ---------- 메모리 포트 ---------- */
 export interface MemoryPortOptions {
+  /** 세션 반영 순번(appliedSeq) — 기본 0(메모리 서버는 늘 다 반영). null = 첫 seq 알림 전 흉내 */
+  appliedSeq?: number | null;
   /** 시드 — 스냅숏 또는 문서를 채우는 함수 */
   seed?: Snapshot | ((doc: Y.Doc) => void);
   /** 저장 ACK 지연(ms) — 0이면 바로(같은 틱) */
@@ -227,6 +247,8 @@ export function memoryPort(opts: MemoryPortOptions = {}): CollabPort & { control
         kept: false,
         unsaved: 0,
         others: opts.conn === 'offline' ? [] : (opts.others ?? []),
+        // 메모리 서버는 문서를 함께 쓰므로 늘 다 반영됨 — 시험이 null(동기화 전)을 흉내 낼 수 있게 옵션
+        appliedSeq: opts.appliedSeq === undefined ? 0 : opts.appliedSeq,
       };
       const subs = new Set<(s: SessionState) => void>();
       const events = eventHub();
@@ -261,7 +283,7 @@ export function memoryPort(opts: MemoryPortOptions = {}): CollabPort & { control
         control.saves += 1;
         toBase();
         keptOn = false;
-        set({ unsaved: 0, kept: false, save: { kind: 'ok', at: new Date(), why: null, retry: false } });
+        set({ unsaved: 0, kept: false, keepFailed: false, save: { kind: 'ok', at: new Date(), why: null, retry: false } });
       };
       const save = () => {
         if (opts.perf || closed) return;
@@ -325,10 +347,10 @@ export function memoryPort(opts: MemoryPortOptions = {}): CollabPort & { control
           if (closed || !state.unsaved) return null;
           return { base: toSnapshot(base), update: Y.encodeStateAsUpdate(doc, Y.encodeStateVector(base)) };
         },
-        markKept(kept) {
+        markKept(kept, failed) {
           keptOn = kept && state.unsaved > 0;
           const k = state.save.kind;
-          set({ kept: keptOn, save: keptOn && k === 'err' ? { ...state.save, kind: 'kept' } : !keptOn && k === 'kept' ? { ...state.save, kind: 'err' } : state.save });
+          set({ kept: keptOn, keepFailed: !kept && state.unsaved > 0 && (failed === true || !!state.keepFailed), save: keptOn && k === 'err' ? { ...state.save, kind: 'kept' } : !keptOn && k === 'kept' ? { ...state.save, kind: 'err' } : state.save });
         },
         close() {
           if (closed) return;

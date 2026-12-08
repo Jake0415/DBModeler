@@ -65,9 +65,9 @@ export type SnapView =
   /** 검토 중(신청자 · 결재선) — BH-model-123 */
   | { kind: 'review'; ver: number; docId: string | null; step: ApprovalStep | null; snapshot: ModelSnapshot | null }
   /** 확정본(다음 버전 없음) — BH-model-124 */
-  | { kind: 'confirmed'; ver: number; docId: string | null; snapshot: ModelSnapshot | null }
+  | { kind: 'confirmed'; ver: number; docId: string | null; snapshot: ModelSnapshot | null; docHidden?: boolean }
   /** ?snap=<문서> 사본 — BH-model-004 */
-  | { kind: 'snap'; ver: number; docId: string; done: boolean; step: ApprovalStep; snapshot: ModelSnapshot; workVer: number; workState: ModelVersionSummary['state'] | null; latestDocId: string | null }
+  | { kind: 'snap'; ver: number; docId: string; done: boolean; step: ApprovalStep; snapshot: ModelSnapshot; workVer: number; workState: ModelVersionSummary['state'] | null; latestDocId: string | null; docHidden?: boolean }
   /** 볼 수 있는 문서인데 사본 위치(ver · snapshotId)를 모름 — 계약에 없는 칸(D-042 ②) */
   | { kind: 'unknown'; docId: string };
 
@@ -125,13 +125,13 @@ export function snapBanner(v: SnapView): SnapBannerView | null {
     case 'review':
       return { tone: 'info', head: `검토 중 · ${v.docId ?? ''}`, text: `${v.step ? ` (${STEP_NAME[v.step]})` : ''} — 확정 신청으로 이 업무 영역은 모든 접속자에게 조회 전용입니다.`, link: docLink('결재 보기', v.docId) };
     case 'confirmed':
-      return { tone: 'info', head: `v${v.ver} 확정본${v.docId ? ` · ${v.docId}` : ''}`, text: ' — 확정된 모델은 고칠 수 없습니다. 이어서 작업하려면 다음 작업 버전을 여세요.', link: docLink('결재 이력', v.docId) };
+      return { tone: 'info', head: `v${v.ver} 확정본${v.docId ? ` · ${v.docId}` : ''}`, text: ' — 확정된 모델은 고칠 수 없습니다. 이어서 작업하려면 다음 작업 버전을 여세요.', link: v.docHidden ? null : docLink('결재 이력', v.docId) };
     case 'snap':
       return {
         tone: 'info',
         head: `${v.docId} · v${v.ver} ${v.done ? '확정본' : `제출 사본 (${STEP_NAME[v.step]})`}`,
         text: ` — 신청 시점에 저장된 사본 그대로 조회 전용으로 보여 줍니다.${v.ver !== v.workVer ? ` 지금 작업 버전은 v${v.workVer}입니다.` : ''}`,
-        link: docLink('결재 보기', v.docId),
+        link: v.docHidden ? null : docLink('결재 보기', v.docId),
       };
     default:
       return null;

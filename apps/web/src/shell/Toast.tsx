@@ -21,10 +21,13 @@ interface ToastItem {
   actions?: ToastAction[];
   /** 저절로 닫지 않음([닫기]로만) — 읽을 글이 긴 목록 토스트(T-P2-504 빠진 행 전부) */
   sticky?: boolean;
+  /** 12초 표시 + [닫기](목업 app.js 3728 ~ 3735 — 단추 있는 토스트). 지금은 이동 단추 토스트(flash go)만 */
+  hold?: boolean;
 }
+const HOLD_MS = 12000;
 type Show = (text: string, type?: ToastType, actions?: ToastAction[]) => void;
 /** 셸 안에서 쓰는 띄우기 — 띄운 토스트 번호를 돌려준다(flash 토스트를 화면을 떠날 때 닫으려고) */
-type ShowId = (text: string, type?: ToastType, actions?: ToastAction[], opts?: { sticky?: boolean }) => number;
+type ShowId = (text: string, type?: ToastType, actions?: ToastAction[], opts?: { sticky?: boolean; hold?: boolean }) => number;
 
 const ShowContext = createContext<ShowId>(() => 0);
 const ListContext = createContext<{ items: ToastItem[]; dismiss: (id: number) => void }>({ items: [], dismiss: () => {} });
@@ -38,7 +41,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const show = useCallback<ShowId>((text, type = 'success', actions, opts) => {
     seq.current += 1;
     const id = seq.current;
-    setItems((xs) => [...xs, { id, text, type, ...(actions?.length ? { actions } : {}), ...(opts?.sticky ? { sticky: true } : {}) }]);
+    setItems((xs) => [...xs, { id, text, type, ...(actions?.length ? { actions } : {}), ...(opts?.sticky ? { sticky: true } : {}), ...(opts?.hold ? { hold: true } : {}) }]);
     return id;
   }, []);
   const dismiss = useCallback((id: number) => setItems((xs) => xs.filter((x) => x.id !== id)), []);
@@ -58,24 +61,29 @@ const MARK: Record<ToastType, { icon: IconName; color: string }> = {
 const AUTO_MS = 4000;
 
 /** more = 토스트 안 [label] 단추가 여는 전체 글(저절로 닫지 않는 토스트) — 알림은 짧게 두고 전부는 눌러서 본다 */
-type Flash = { text: string; type: ToastType; more?: { label: string; text: string } };
+/** go = 토스트 안 [label] 단추가 여는 앱 안 화면(목업 flash의 { label, fn: navGo } — 예: [복구 사본 보기] → /mypage#recovery, BH-model-503) */
+type FlashGo = { label: string; to: string };
+type Flash = { text: string; type: ToastType; more?: { label: string; text: string }; go?: FlashGo };
 
 /**
  * 이동 뒤에 띄울 토스트(목업 flash — login.html 106줄) — 셸 밖(로그인 화면)에서 셸 화면으로 갈 때 이동 상태(navigation state)에 싣는다.
  * 셸이 그 화면을 그린 뒤 한 번 띄우고 상태에서 지운다(새로 고침 · 뒤로 가기에서 다시 뜨지 않게).
  * 도착한 화면(경로)을 떠나면 그 토스트를 닫는다(TP113F-04 — 목업은 도착 화면에서 한 번, 다른 화면으로 새지 않게).
  */
-export function flashState(text: string, type: ToastType = 'success', more?: { label: string; text: string }): { flash: Flash } {
-  return { flash: { text, type, ...(more ? { more } : {}) } };
+export function flashState(text: string, type: ToastType = 'success', more?: { label: string; text: string }, go?: FlashGo): { flash: Flash } {
+  return { flash: { text, type, ...(more ? { more } : {}), ...(go ? { go } : {}) } };
 }
 
 function flashOf(state: unknown): Flash | null {
   if (typeof state !== 'object' || state === null) return null;
   const f = (state as { flash?: unknown }).flash;
   if (typeof f !== 'object' || f === null) return null;
-  const { text, type, more } = f as Partial<Flash>;
+  const { text, type, more, go } = f as Partial<Flash>;
   if (typeof text !== 'string' || !(type === 'success' || type === 'info' || type === 'danger')) return null;
-  return more && typeof more.label === 'string' && typeof more.text === 'string' ? { text, type, more: { label: more.label, text: more.text } } : { text, type };
+  const okMore = !!more && typeof more.label === 'string' && typeof more.text === 'string';
+  // 앱 안 경로(/로 시작, //는 아님)만 — 이동 상태는 앱이 싣지만 밖으로 나가는 주소는 받지 않는다
+  const okGo = !!go && typeof go.label === 'string' && typeof go.to === 'string' && go.to.startsWith('/') && !go.to.startsWith('//');
+  return { text, type, ...(okMore ? { more: { label: more!.label, text: more!.text } } : {}), ...(okGo ? { go: { label: go!.label, to: go!.to } } : {}) };
 }
 
 /** 이동 상태의 flash를 한 번 띄운다 — 셸의 ToastProvider 안에 하나 */
@@ -98,9 +106,13 @@ export function FlashFromNav() {
     const f = flashOf(loc.state);
     if (!f || done.current === loc.key) return;
     done.current = loc.key;
-    const more = f.more;
+    const { more, go } = f;
     shown.current = {
-      id: more ? show(f.text, f.type, [{ label: more.label, fn: () => void show(more.text, 'info', undefined, { sticky: true }) }], { sticky: true }) : show(f.text, f.type),
+      id: more
+        ? show(f.text, f.type, [{ label: more.label, fn: () => void show(more.text, 'info', undefined, { sticky: true }) }], { sticky: true })
+        : go
+          ? show(f.text, f.type, [{ label: go.label, fn: () => void nav(go.to) }], { hold: true })
+          : show(f.text, f.type),
       path: loc.pathname,
     };
     const { flash: _flash, ...rest } = loc.state as { flash: unknown } & Record<string, unknown>;
@@ -110,7 +122,8 @@ export function FlashFromNav() {
 }
 
 function ToastView({ item, onClose }: { item: ToastItem; onClose: () => void }) {
-  const left = useRef(AUTO_MS);
+  const ms = item.hold ? HOLD_MS : AUTO_MS;
+  const left = useRef(ms);
   const at = useRef(0);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const auto = item.type !== 'danger' && !item.sticky;
@@ -128,11 +141,11 @@ function ToastView({ item, onClose }: { item: ToastItem; onClose: () => void }) 
   useEffect(() => {
     if (!auto) return;
     at.current = Date.now();
-    timer.current = setTimeout(onClose, AUTO_MS);
+    timer.current = setTimeout(onClose, ms);
     return () => {
       if (timer.current) clearTimeout(timer.current);
     };
-  }, [auto, onClose]);
+  }, [auto, onClose, ms]);
   const m = MARK[item.type];
   return (
     <div className="toast" role={item.type === 'danger' ? 'alert' : 'status'} onMouseEnter={pause} onMouseLeave={resume} onFocus={pause} onBlur={resume}>
@@ -153,7 +166,7 @@ function ToastView({ item, onClose }: { item: ToastItem; onClose: () => void }) 
           {a.label}
         </button>
       ))}
-      {!auto && (
+      {(!auto || item.hold) && (
         <button type="button" className="tclose" aria-label="닫기" onClick={onClose}>
           ×
         </button>
