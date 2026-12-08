@@ -3,7 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { and, eq, sql } from 'drizzle-orm';
 import type { PoolClient } from 'pg';
 import { schema } from '@neodb/db';
-import { decodeModelVersionStateNotice, type ModelVersionStateNotice, type Role } from '@neodb/domain';
+import { decodeModelVersionStateNotice, defaultCheckPolicy, type ModelVersionStateNotice, type Role } from '@neodb/domain';
 import { daIds } from '@neodb/rules';
 import { seedCatalogDefaults } from '../../../../packages/db/src/catalog-seed.js';
 import { loadDoc, loadHist, toApprovalDoc } from '../../src/approvals/approvals.sql.js';
@@ -71,7 +71,7 @@ describe('통합: 업무 검토 단계 · 할당 업무 영역 · 모델 부수 
   /** 모델 문서 — 영역 ver 1(영역을 만들 때 edit로 생김)을 review + 제출 스냅샷으로 바꾸고 문서 · 신청 이력을 넣는다(602 신청 대신) */
   async function mkModelDoc(o: { area: string; system: string; req: string; line: string[] }): Promise<string> {
     const hash = createHash('sha256').update(`snap-${++seq}`).digest('hex');
-    const [snap] = await pg.owner.db.insert(schema.snapshots).values({ areaId: o.area, ver: 1, hash, body: {}, seq: 0, by: o.req, origin: 'submit' }).returning({ id: schema.snapshots.id });
+    const [snap] = await pg.owner.db.insert(schema.snapshots).values({ areaId: o.area, ver: 1, hash, body: {}, seq: 0, by: o.req, origin: 'submit', checkVer: defaultCheckPolicy().ver }).returning({ id: schema.snapshots.id });
     await pg.owner.db.update(MV).set({ state: 'review', snapshotId: snap!.id }).where(and(eq(MV.areaId, o.area), eq(MV.ver, 1)));
     const id = `REQ-2099-${String(9000 + seq).padStart(4, '0')}`;
     await pg.owner.db.insert(D).values({
