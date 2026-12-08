@@ -1,7 +1,7 @@
 // T-P2-602c 통합 — 확정 신청 고정 · 해제 내부 RPC · NOTIFY model_version_state 반응 · 고정 만료 정리 · 새 버전 채우기를
 // 실제 collab 서버(포트 0) + 내부 RPC(포트 0) + @hocuspocus/provider + Testcontainers Postgres(0000 ~ 최신)로.
 // API 쪽(고정 칸 쓰기 · 커밋 · 반려 · 확정)은 이 시험이 소유 계정 SQL로 흉내 낸다(602가 같은 칸 · 알림을 쓴다 — 계약 model-snapshot.ts).
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -64,10 +64,10 @@ describe('통합: 확정 신청 고정 · 상태 반응(T-P2-602c)', () => {
     await w.sql(`select pg_notify($1, $2)`, [MODEL_VERSION_STATE_CHANNEL, p]);
   }
   /** API가 고정 칸을 쓴다(602 트랜잭션 흉내) + NOTIFY frozen */
-  async function writeFreezeCols(areaId: string, r: { seq: number; hash: string; at: string }, key: string, ttlSec = 600) {
+  async function writeFreezeCols(areaId: string, r: { seq: number; hash: string; at: string }, key: string, ttlSec = 600, o: { notify?: boolean } = {}) {
     await w.sql(`update model.model_versions set frozen_seq = $3, frozen_hash = $4, frozen_at = $5, frozen_by = 'mod', freeze_key = $6, freeze_expires_at = $5::timestamptz + ($7 || ' seconds')::interval
       where area_id = $1 and ver = $2`, [areaId, 1, r.seq, r.hash, r.at, key, String(ttlSec)]);
-    await notify(areaId, 'frozen', 'edit');
+    if (o.notify !== false) await notify(areaId, 'frozen', 'edit');
   }
   /** DB에서 seq까지 다시 만든 문서(체크포인트 ≤ seq + 그 뒤 갱신 ≤ seq) */
   async function docAt(areaId: string, seq: number, ver = 1): Promise<Y.Doc> {
@@ -80,7 +80,7 @@ describe('통합: 확정 신청 고정 · 상태 반응(T-P2-602c)', () => {
   }
   const maxSeq = async (areaId: string, ver = 1) => Number((await w.sql<{ m: string | null }>(`select max(seq) as m from model.ydoc_updates where area_id = $1 and ver = $2`, [areaId, ver]))[0]!.m ?? 0);
   /** API 커밋 흉내 — 스냅샷(본문 = seq까지 문서) · review 전환(고정 칸 비움) · 결재 문서(da → biz → final) · 신청 이력 + NOTIFY review */
-  async function commitReview(areaId: string, r: { seq: number; hash: string }) {
+  async function commitReview(areaId: string, r: { seq: number; hash: string }, o: { notify?: boolean } = {}) {
     // 실제 저장 꼴 = 정규화 제출본(submissionOf — schemaVer · meta 없음, TP2602c-03)
     const body = submissionOf(toSnapshot(await docAt(areaId, r.seq)));
     const [s] = await w.sql<{ id: string }>(`insert into model.snapshots (area_id, ver, hash, body, seq, by, check_ver) values ($1, 1, $2, $3, $4, 'mod', $5) returning id`,
@@ -91,7 +91,7 @@ describe('통합: 확정 신청 고정 · 상태 반응(T-P2-602c)', () => {
     await w.sql(`insert into appr.documents (id, type, step, line, system_code, req, key, area, model_ver, why, snapshot_id, snapshot_hash)
       values ($1, 'model', 'da', array['da','biz','final'], 'HR', 'mod', $2, $3, 1, '확정 신청', $4, $5)`, [docId, `model:${areaId}`, areaId, s!.id, r.hash]);
     await w.sql(`insert into appr.doc_history (doc_id, step, act, who) values ($1, 'da', 'submit', 'mod')`, [docId]);
-    await notify(areaId, 'review', 'review', 1, docId);
+    if (o.notify !== false) await notify(areaId, 'review', 'review', 1, docId);
     return { docId, snapshotId: s!.id, body };
   }
 
@@ -433,6 +433,67 @@ describe('통합: 확정 신청 고정 · 상태 반응(T-P2-602c)', () => {
     other.release();
     await resync;
     await waitFor(() => c.of('state').at(-1)?.frozen === false, 5000, '커밋 뒤 해제');
+  });
+
+  it('[ARCH-13.2][TP2602c-R1-01] 새 접속 재판정이 기다린 resync 중에 review로 바뀜 — 최신 상태로 다시 판정(범위 밖 거부 · 동기화 없음)', async () => {
+    const area = await w.newArea('HR', '재판정-경합');
+    const old = await open('mod', area);
+    addEntity(old.doc, { id: 'secret', name: '결재 대상', phys: 'SECRET' });
+    await waitFor(() => old.lastAckSeq >= 1, 5000, 'ACK');
+    const r = await freeze(area, 'K-R101');
+    if (!r.ok) throw new Error('고정 실패');
+    await writeFreezeCols(area, r, 'K-R101', 600, { notify: false }); // 메모리(source memory)와 DB(칸 있음)가 달라 재판정이 resync를 기다린다
+    const store = srv.store as unknown as { readVersion(a: string, v: number): Promise<unknown> };
+    const orig = store.readVersion.bind(srv.store);
+    let armed = true;
+    store.readVersion = async (a: string, v: number) => {
+      const row = await orig(a, v);
+      if (armed && a === area) { armed = false; await commitReview(area, r, { notify: false }); } // 재판정이 edit 행을 읽은 직후 review로
+      return row;
+    };
+    try {
+      const late = await TestClient.tryOpen({ url: srv.url, name: docName(area, 1), cookie: w.tok.biz2 });
+      clients.push(late.client);
+      expect(armed).toBe(false);
+      expect(late.denied).toBe('review-hidden');
+      expect(late.client.doc.getMap('entities').has('secret')).toBe(false);
+    } finally {
+      store.readVersion = orig;
+    }
+  });
+
+  it('[ARCH-13.2][TP2602c-R1-02] 세션 조회를 기다리는 동안 review로 바뀌어 닫힌 연결 — 그 뒤 동기화 읽기(SyncStep1)를 처리하지 않는다', async () => {
+    const s = await start({ COLLAB_SESSION_CHECK_MS: '1' });
+    const area = await w.newArea('HR', '세션조회-경합');
+    const mod = await open('mod', area, { s });
+    const viewer = await open('biz2', area, { s });
+    expect(viewer.of('state').at(-1)).toMatchObject({ state: 'edit' });
+    const r = await freeze(area, 'K-R102', s);
+    if (!r.ok) throw new Error('고정 실패');
+    await writeFreezeCols(area, r, 'K-R102');
+    const ctl = s.ctls.get(docName(area, 1))!;
+    await waitFor(() => ctl.frozen?.source === 'db', 5000, 'DB 고정');
+    const st = s.store as unknown as { liveSessions(ids: readonly string[]): Promise<Set<string>> };
+    const orig = st.liveSessions.bind(s.store);
+    const sid = createHash('sha256').update(w.tok.biz2!).digest('hex');
+    let armed = true, hit = false;
+    st.liveSessions = async (ids: readonly string[]) => {
+      if (armed && ids.length === 1 && ids[0] === sid) {
+        armed = false;
+        hit = true;
+        await commitReview(area, r); // 세션 조회가 끝나기 전에 review 전환(NOTIFY) → biz2 닫힘
+        await waitFor(() => viewer.closeReasons.includes('review-hidden'), 5000, 'biz2 닫힘');
+      }
+      return orig(ids);
+    };
+    try {
+      for (let i = 0; i < 50 && !hit; i++) { viewer.provider.forceSync(); await new Promise((res) => setTimeout(res, 20)); }
+      expect(hit).toBe(true);
+      await waitFor(() => (ctl.stats.rejected['review-hidden'] ?? 0) >= 1, 5000, '닫힌 연결의 동기화 읽기 거부');
+      expect(mod.closeReasons.filter((x) => x !== '')).toEqual([]);
+    } finally {
+      st.liveSessions = orig;
+    }
   });
 
   it('[F-108] 고정 중 회수 — 회수된 그 세션의 연결만 닫힘을 기다린다(누적 수에 기대지 않음) · 다른 연결은 고정 그대로', async () => {
