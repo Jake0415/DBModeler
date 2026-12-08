@@ -530,7 +530,7 @@ describe('수정 2 — 영구 저장을 증명할 수 없는 편집은 보관(TP
     Y.applyUpdate(reopened, Y.encodeStateAsUpdate(t.srv.persisted));
     expect((entitiesMap(reopened).get('e-cust') as Y.Map<unknown>).has('desc')).toBe(false);
   });
-  it('[TP2406w-R1-05] 저장 실패 → [다시 시도] 새 연결 → 첫 배치만 커밋(조회 전용 해제가 ACK보다 먼저) → 나머지 배치 커밋 전 재시작 — 저장됨 아님 · 나머지 보관', () => {
+  it('[TP2406w-R1-05][TP2406w-R2-01] 저장 실패 → [다시 시도] 새 연결 → 첫 배치만 커밋(조회 전용 해제가 ACK보다 먼저) → 나머지 배치 커밋 전 재시작 — 저장됨 아님 · 나머지 보관 · 다음 자동 연결은 쓰기 0건 · [다시 시도] 뒤에만 송신 · 그 ACK로 저장됨', () => {
     const t = setup();
     t.srv.accept();
     t.srv.failing = true;
@@ -548,6 +548,29 @@ describe('수정 2 — 영구 저장을 증명할 수 없는 편집은 보관(TP
     t.srv.close(t.conn(), '');
     expect(carries(t.st().held!, t.ui.clientID, c2)).toBe(true);
     expect(t.st().save.kind).not.toBe('ok');
+    // 다음 자동 연결 — 복구 알림(readOnly:false)이 있었어도 실패 당시 미확인 편집은 [다시 시도] 없이 보내지 않는다(R2-01)
+    vi.advanceTimersByTime(1000);
+    const before = t.conn().delivered.length;
+    t.srv.accept();
+    expect(t.st().conn).toBe('online');
+    expect(t.conn().delivered.length).toBe(before); // SyncStep2 포함 쓰기 프레임 0건
+    expect(t.srvDesc()).not.toBe('배치2');
+    expect(carries(t.st().held!, t.ui.clientID, c2)).toBe(true);
+    expect(t.st().save).toMatchObject({ kind: 'err', why: '서버 저장 실패', retry: true });
+    expect(t.events).toEqual([{ t: 'reconnected', n: 2, ok: false, why: '서버 저장 실패' }]);
+    // [다시 시도] 뒤에만 송신 — 그 2단계가 실패 당시 편집을 싣고, 그 프레임의 ACK로 저장됨
+    t.session.retry();
+    t.srv.accept();
+    expect(t.conn().delivered.length).toBe(before + 1);
+    const step2 = t.conn().delivered.at(-1)!;
+    expect(step2.kind).toBe('step2');
+    expect(carries(step2.payload, t.ui.clientID, c2)).toBe(true);
+    expect(t.st().save.kind).toBe('ok');
+    expect(t.st().held).toBeNull();
+    expect(t.events.at(-1)).toEqual({ t: 'saved' });
+    const reopened = new Y.Doc();
+    Y.applyUpdate(reopened, Y.encodeStateAsUpdate(t.srv.persisted));
+    expect((entitiesMap(reopened).get('e-cust') as Y.Map<unknown>).get('desc')).toBe('배치2');
   });
   it('[TP2406w-R1-05] 저장 실패 → [다시 시도] → 서버가 모든 배치 커밋 = 새 연결의 2단계 ACK(대기열 뒤)로 저장됨', () => {
     const t = setup();

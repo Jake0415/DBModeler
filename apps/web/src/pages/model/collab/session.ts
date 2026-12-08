@@ -289,6 +289,11 @@ export function createSession(init: SessionInit): { session: ModelSession; feed:
   /** 지금 연결에서 2단계 응답을 내보냈(또는 막았)나 — 끊긴 동안의 편집은 그 뒤에 보낸다 */
   let step2Done = false;
   let saveFailed = false;
+  /**
+   * 저장 실패 당시 확인되지 않은 내 편집(ui − base) — 그 편집을 담은 프레임의 ACK로 base가 덮을 때까지 기억한다.
+   * 복구 알림(readOnly:false)은 새 편집의 쓰기만 다시 허용하고 이것을 지우지 않는다 — 남아 있는 채 끊기면 보관(R2-01)
+   */
+  let failHeld: Uint8Array | null = null;
   /** 저장 실패를 보였다 — 다시 저장되면 ‘저장했습니다’ */
   let announceSaved = false;
   let docState: DocState | null = null;
@@ -331,13 +336,19 @@ export function createSession(init: SessionInit): { session: ModelSession; feed:
   };
   /** ui − base = 영구 저장이 증명되지 않은 내 편집(04 · R1-02) */
   const heldNow = () => heldUpdate(ui, base);
+  /** 실린 것을 base에 — 대신 확인받은 이전 송신(그 송신이 대신 확인받던 것까지) 먼저 */
+  const applySent = (s: Sent) => {
+    for (const x of s.extra ?? []) applySent(x);
+    Y.applyUpdate(base, s.payload);
+  };
   /** 그 프레임의 ACK가 왔다 — 실린 것(과 대신 확인받은 이전 송신)을 base에 */
   const confirm = (list: Sent[]) => {
     for (const s of list) {
-      for (const x of s.extra ?? []) Y.applyUpdate(base, x.payload);
-      Y.applyUpdate(base, s.payload);
+      applySent(s);
       unsaved = Math.max(0, unsaved - s.k);
     }
+    // 저장 실패 당시 편집이 모두 ACK로 확인됐으면 자동 송신 차단을 푼다(R2-01)
+    if (failHeld && (unsaved === 0 || Y.snapshotContainsUpdate(Y.snapshot(base), failHeld))) failHeld = null;
   };
 
   /** 송신 차단 — 쓰기 메시지를 소켓으로 내보내지 않는다(03) */
@@ -493,7 +504,7 @@ export function createSession(init: SessionInit): { session: ModelSession; feed:
     // 지금 연결에서 ACK를 못 받은 송신은 다음 연결의 2단계 응답으로 — 저장 실패 중 끊겼으면 자동으로 다시 보내지 않고 보관
     inflight = [...inflight, ...queue];
     queue = [];
-    if (saveFailed && unsaved > 0 && !retryArmed) parked = true;
+    if ((saveFailed || failHeld) && unsaved > 0 && !retryArmed) parked = true;
     wasOffline = wasOffline || was || waitN !== null;
     failWait(why);
     set({ conn: 'offline', others: [] });
@@ -600,6 +611,7 @@ export function createSession(init: SessionInit): { session: ModelSession; feed:
       }
       case 'save-failed':
         saveFailed = true;
+        failHeld = unsaved > 0 ? heldNow() : null; // ui − base는 앞서 기억한 미확인 편집을 포함한다
         announceSaved = true;
         failWait('서버 저장 실패');
         refresh({ held: heldNow() });
@@ -615,7 +627,8 @@ export function createSession(init: SessionInit): { session: ModelSession; feed:
           failWait(LOCK_WHY[n.state]);
           set({ ...lockNow(n.state), readOnly: null });
         } else {
-          // 쓰기 허용 = 서버가 복구됨 — 그것만으로 미확인 편집을 저장됐다고 보지 않는다(각 프레임의 ACK로만, R1-05)
+          // 쓰기 허용 = 서버가 복구됨 — 그것만으로 미확인 편집을 저장됐다고 보지 않는다(각 프레임의 ACK로만, R1-05).
+          // 실패 당시 편집의 차단(failHeld)은 그대로 — 그 ACK 전에 끊기면 보관하고 [다시 시도]로만 다시 보낸다(R2-01)
           if (n.state === 'edit' && !n.readOnly) saveFailed = false;
           set({ readOnly: roText() });
         }
