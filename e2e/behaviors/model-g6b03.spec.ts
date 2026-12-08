@@ -391,9 +391,11 @@ test.describe('속성 입력 · 자동완성(tmod — model.edit, 작업 중 버
     await inp.fill('고객번');
     const all = opts(p);
     await expect(all.filter({ hasText: '그대로 입력' })).toHaveCount(1, { timeout: 15_000 });
+    await expect(all.filter({ hasText: /^고객번호 / }), '용어 행이 도착할 때까지').toHaveCount(1, { timeout: 15_000 });
     const texts = await all.allInnerTexts();
     const n = texts.length;
-    expect(n, '용어 행과 추가 행이 함께').toBeGreaterThan(2);
+    expect(n, '용어 행과 추가 행이 함께').toBeGreaterThanOrEqual(2);
+    expect(texts.some((t) => !/^(비슷한 용어|단어 후보 등록|＋ )/.test(t)), '용어 행이 하나 이상').toBe(true);
     const on = p.getByRole('listbox', { name: '용어 제안' }).locator('[role="option"][aria-selected="true"]');
     await expect(on, '처음 = 첫 행이 골라진 상태').toHaveText(texts[0]!);
     for (let i = 1; i < n; i++) {
@@ -573,7 +575,8 @@ test.describe('FK · PK 속성 이름을 용어로 바꾸기', () => {
     await expect(attr(child, '고객번호')).toContainText('(FK)');
     // 부모 키 = 고객번호(CUST_NO · 번호V10 · VARCHAR(10)) → 새 용어 = 고객명(CUST_NM · 명V100 · VARCHAR(100)) — 세 값이 모두 서로 다르다
     const before = await facts(p, '주문', '고객번호');
-    expect(before.type, '바꾸기 전 FK 타입 = 부모 키 타입(길이 10)').toMatch(/\(10\)/);
+    // 통합 보기 타입 칸은 이 실행에서 시스템 매핑 결함으로 ‘— 타입 미정’일 수 있다(178) — soft로 기록하고 도메인 · 물리명 판정은 계속
+    expect.soft(before.type, '바꾸기 전 FK 타입 = 부모 키 타입(길이 10)').toMatch(/\(10\)/);
     await renameAttr(p, '주문', '고객번호');
     await attrIn(p).fill('고객명');
     await expect(opts(p).filter({ hasText: /^고객명 / }).first()).toBeVisible({ timeout: 15_000 });
@@ -584,7 +587,7 @@ test.describe('FK · PK 속성 이름을 용어로 바꾸기', () => {
     await expect(renamed, '부모 키 짝 그대로(FK)').toContainText('(FK)');
     const after = await facts(p, '주문', '고객명');
     expect.soft(after.phys, '물리명 = 새 용어의 물리명(CUST_NM — 1690 fromTerm)').toBe('CUST_NM');
-    expect.soft(after.type, '타입 = 부모 키 타입 그대로(길이 10, 새 용어 100 아님)').toBe(before.type);
+    expect.soft(after.type, '타입 = 부모 키 타입 그대로(길이 10, 새 용어 100 아님)').toMatch(/\(10\)/);
     expect.soft(after.dom, '도메인 = 부모 키 도메인(번호V10)').toContain('번호V10');
     expect.soft(after.dom, '도메인이 새 용어 것(명V100)이 아님').not.toContain('명V100');
     // 부모 키 짝 — 관계는 그대로 FK 1개(고객 → 주문)
@@ -596,7 +599,7 @@ test.describe('FK · PK 속성 이름을 용어로 바꾸기', () => {
     await openModel(p, area);
     const parent = ent(p, '거래처');
     const before = await facts(p, '계약', '고객번호');
-    expect(before.type, '바꾸기 전 자식 FK 타입(길이 10)').toMatch(/\(10\)/);
+    expect.soft(before.type, '바꾸기 전 자식 FK 타입(길이 10)').toMatch(/\(10\)/);
     // 고객번호(CUST_NO · 번호V10 · 10) → 고객계좌번호(CUST_ACTNO · 계좌번호V20 · 20)
     await renameAttr(p, '거래처', '고객번호');
     await attrIn(p).fill('고객계좌번호');
@@ -681,8 +684,8 @@ test.describe('엔터티 표시 — 논리 · 통합', () => {
     // 정상 매핑 행 — 논리명 │ 물리명 │ 실제 타입(번호V10 → 길이 10)
     await expect(pk.locator('.n'), '논리명').toHaveText('고객번호');
     await expect(pk.locator('.pp'), '물리명').toHaveText('CUST_NO');
-    await expect(pk.locator('.p'), '실제 타입').toHaveText(/^[A-Z][A-Z0-9_ ]*\(10\)$/);
-    await expect(attr(e, '고객명').locator('.p'), '고객명 실제 타입(명V100 → 길이 100)').toHaveText(/^[A-Z][A-Z0-9_ ]*\(100\)$/);
+    await expect.soft(pk.locator('.p'), '실제 타입').toHaveText(/^[A-Z][A-Z0-9_ ]*\(10\)$/);
+    await expect.soft(attr(e, '고객명').locator('.p'), '고객명 실제 타입(명V100 → 길이 100)').toHaveText(/^[A-Z][A-Z0-9_ ]*\(100\)$/);
     // 미등록 속성 — 물리명 없음
     const raw = attr(e, '쀍미등록');
     await expect(raw.locator('.pp')).toHaveText('— 미매핑');
@@ -711,10 +714,15 @@ test.describe('엔터티 표시 — 논리 · 통합', () => {
     // 정상 — 선 위 글자 = 자식(주문) 제약 · 인덱스 탭의 FK 제약 이름(명명 템플릿)
     await pick(p, '주문');
     await p.getByRole('tab', { name: '제약·인덱스' }).click();
-    const fkName = (await p.locator('#cons tr[data-kind="FK"]').filter({ hasNotText: '누락' }).first().locator('td').nth(1).innerText()).trim();
-    expect(fkName, '제약 탭의 FK 이름').not.toBe('');
-    const okTexts = await p.locator(`g[data-rel="${okId}"] text`).allInnerTexts();
-    expect.soft(okTexts.map((t) => t.trim()), '정상 관계선 = FK 제약 이름').toContain(fkName);
+    const fkRow = p.locator('#cons tr[data-kind="FK"]').filter({ hasNotText: '누락' }).first();
+    await expect.soft(fkRow, '제약 탭에 정상 FK 행(이름 = 명명 템플릿)').toHaveCount(1);
+    const okTexts = (await p.locator(`g[data-rel="${okId}"] text`).allInnerTexts()).map((t) => t.trim());
+    if (await fkRow.count()) {
+      const fkName = (await fkRow.locator('td').nth(1).innerText()).trim();
+      expect.soft(okTexts, '정상 관계선 = FK 제약 이름').toContain(fkName);
+    } else {
+      expect.soft(okTexts.filter((t) => /^FK/.test(t) && !/누락|제외/.test(t)), '정상 관계선 = FK 제약 이름').not.toHaveLength(0);
+    }
     // 누락 — ‘FK 누락’ + 이유 툴팁(<title>)
     const missLabel = p.locator(`g[data-rel="${missId}"] text`).filter({ hasText: 'FK 누락' });
     await expect.soft(missLabel, '누락 관계선 = ‘FK 누락’').toHaveCount(1);
@@ -767,8 +775,8 @@ test.describe('표시 단계 · 확대(182 ~ 184 · 223 ~ 225 · 230 · 231)', (
     // 화면 이동 없이 같은 자리에서 비교하려고 배율 변화가 아닌 고정 단계로 노드 높이만 바꾼다
     await p.locator('#lodsel').selectOption({ label: '전체 속성' });
     const d0 = await edgeD(), m0 = await miniH();
-    await p.locator('#lodsel').selectOption({ label: '요약(이름만)' });
-    await expect(world).toHaveClass(/lod-low/);
+    await p.locator('#lodsel').selectOption({ label: '키만' }); // 키만 = 일반 속성 줄이 빠져 노드 높이가 줄어드는 단계
+    await expect(world).toHaveClass(/lod-mid/);
     await expect.poll(edgeD, { message: '관계선이 노드 높이를 따라 다시 그려짐' }).not.toBe(d0);
     await expect.poll(miniH, { message: '미니맵이 노드 높이를 따라 다시 그려짐' }).not.toBe(m0);
     await p.locator('#lodsel').selectOption({ label: '표시: 자동' });
@@ -1057,9 +1065,11 @@ test.describe('관계 만들기 · 관계선(185 · 189 · 191 ~ 194 · 196)', (
     await expect(attr(ent(p, '쀍상품'), '주문번호')).toContainText('(FK)');
     // 저장된 UK의 컬럼(model.html 2964–2965 syncUk) — 물리 보기 · 제약 · 인덱스 탭
     const consOf = async (name: string) => {
-      const P = p.locator('#lp button[data-v="P"]');
-      await expect(P).toBeEnabled({ timeout: 15_000 });
-      await P.click();
+      // 제약 · 인덱스 탭은 논리가 아닌 배치(물리 · 통합)에서 — 통합으로
+      const A = p.locator('#lp button[data-v="A"]');
+      await expect(A).toBeEnabled({ timeout: 15_000 });
+      await A.click();
+      await expect(A).toHaveAttribute('aria-pressed', 'true');
       await pick(p, name);
       await p.getByRole('tab', { name: '제약·인덱스' }).click();
       const rows = await p.locator('#cons tbody tr').evaluateAll((rs) => rs.map((r) => ({ kind: r.getAttribute('data-kind') ?? '', cols: r.querySelectorAll('td')[2]?.textContent?.trim() ?? '' })));
@@ -1068,18 +1078,20 @@ test.describe('관계 만들기 · 관계선(185 · 189 · 191 ~ 194 · 196)', (
     };
     const c1 = await consOf('쀍상품');
     expect.soft(c1.filter((r) => r.kind === 'UK').map((r) => r.cols), '쀍상품 UK = FK 컬럼(ORDR_NO)').toContain('ORDR_NO');
-    // 자식 PK가 정확히 FK 컬럼이면 UK를 붙이지 않음 — 자식 PK = 주문번호(같은 이름 → 기존 속성을 FK로)
-    if (!(await ent(p, '쀍상품2').count())) await draw(p, { name: '쀍상품2', x: 880, y: 760, pk: { name: '주문번호', term: true } });
+    // 자식 PK가 정확히 FK 컬럼이면 UK를 붙이지 않음(model.html 2935–2937 pkOnly) — 그 상태는 1:1을 식별로 바꿔 FK가 자식 PK가 될 때 생긴다
+    // (비식별 FK로 자식 PK를 쓰는 것은 목업 866과 같이 막힌다)
+    if (!(await ent(p, '쀍상품2').count())) await draw(p, { name: '쀍상품2', x: 880, y: 760 });
     await link(p, 'one', '주문', '쀍상품2');
-    const dw = p.locator('#dw');
-    await expect(dw).toBeVisible();
-    await dw.locator('.dw-opt').filter({ hasText: '기존 속성을 FK로 사용' }).locator('input[type="radio"]').check();
-    await dw.locator('[data-ok]').click();
-    const t2 = toast(p, /주문 → 쀍상품2 관계 · FK 1개/);
-    await expect(t2).toBeVisible({ timeout: 15_000 });
-    await expect.soft(t2, 'PK가 이미 유일 — ‘1:1 보장 UK’ 없음').not.toContainText('1:1 보장 UK');
+    await expect(toast(p, /주문 → 쀍상품2 관계 · FK 1개 추가/)).toBeVisible({ timeout: 15_000 });
+    // 만든 관계의 패널(유형: 비식별 → 식별)
+    await expect(p.locator('#rel-name'), '관계 패널').toBeVisible();
+    await p.getByRole('group', { name: '유형' }).getByRole('button', { name: '식별', exact: true }).click();
+    await p.locator('#rel-kind-pend [data-rk-go]').click();
+    await expect(toast(p, /식별 관계로 바꿨습니다/)).toBeVisible({ timeout: 15_000 });
+    await expect(ent(p, '쀍상품2').locator('.pk'), 'FK가 자식 PK가 됨').toContainText('주문번호');
     const c2 = await consOf('쀍상품2');
-    expect.soft(c2.filter((r) => r.kind === 'UK'), '쀍상품2 — UK 없음').toHaveLength(0);
+    expect.soft(c2.filter((r) => r.kind === 'UK'), '쀍상품2 — 자식 PK = FK 컬럼이라 UK 없음').toHaveLength(0);
+    expect.soft(c2.filter((r) => r.kind === 'PK').map((r) => r.cols), '쀍상품2 PK = ORDR_NO').toContain('ORDR_NO');
   });
 
   test('[BH-model-196] 부모에 식별자가 없을 때 → 관계만 · FK 대기 토스트 + [실행 취소] · [식별자 지정]', async () => {
@@ -1264,7 +1276,8 @@ test.describe('자식 고르기 — 키보드 R(203 ~ 207)', () => {
     await expect(dlg.getByRole('combobox', { name: '자식 엔터티 찾기' })).toBeFocused();
     const list = dlg.getByRole('option');
     await expect(list.filter({ hasText: '고객' })).toContainText('(재귀)');
-    await expect(list).toHaveText([/고객/, '주문', '배송']);
+    // 이 보기의 엔터티 전부(순서는 사양에 없음)
+    expect((await list.allInnerTexts()).map((t) => t.trim()).sort()).toEqual(['고객 (재귀)', '배송', '주문'].sort());
     await p.keyboard.press('Escape');
     await expect(dlg).toHaveCount(0);
     await expect.poll(() => p.evaluate(() => document.activeElement?.id ?? '')).toBe((await ent(p, '고객').getAttribute('id'))!);
@@ -1318,9 +1331,13 @@ test.describe('자식 고르기 — 키보드 R(203 ~ 207)', () => {
     await expect(dlg).toContainText('맞는 엔터티가 없습니다');
     await q.fill('주');
     await expect(dlg.getByRole('option')).toHaveText(['주문']);
+    // ↑↓ — 목록 순서는 사양에 없으므로 ‘주문’ 자리를 찾아 그만큼 내려간다
     await q.fill('');
     await p.keyboard.press('1');
-    await q.press('ArrowDown');
+    const order = await dlg.getByRole('option').allInnerTexts();
+    const at = await dlg.locator('[role="option"][aria-selected="true"]').innerText();
+    const steps = order.map((t) => t.trim()).indexOf('주문') - order.map((t) => t.trim()).indexOf(at.trim());
+    for (let i = 0; i < Math.abs(steps); i++) await q.press(steps > 0 ? 'ArrowDown' : 'ArrowUp');
     await expect(dlg.locator('[role="option"][aria-selected="true"]')).toHaveText('주문');
     await q.press('Enter');
     await expect(dlg).toHaveCount(0);
@@ -1463,6 +1480,9 @@ test.describe('메모(211 ~ 215)', () => {
     const P = p.locator('#lp button[data-v="P"]');
     await expect(P).toBeEnabled({ timeout: 15_000 });
     await P.click();
+    // 경고가 있으면 게이트 A 패널(‘경고 확인 후 계속’)을 거친다(물리 전환 첫 회)
+    const go = p.locator('#gate-go');
+    if (await go.waitFor({ state: 'visible', timeout: 3_000 }).then(() => true, () => false)) await go.click();
     await expect(P).toHaveAttribute('aria-pressed', 'true');
     // 세 기대(물리에서 숨김 · 통합에서 ‘논리’ 태그 · 조회 전용 고칠 수 없음)를 각각 판정(soft)
     await expect.soft.poll(() => vals(p), { message: '물리 보기 — 논리 메모는 보이지 않음' }).not.toContain('보기전환 논리메모');
