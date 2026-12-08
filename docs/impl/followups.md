@@ -529,5 +529,8 @@
 | F-522 | D-049 | 2026-12-08 | 중간 | ERD 저장 규칙 Q-S1 ~ Q-S3 | 자동 시점 · 서버 저장 실패를 E2E에서 확인할 수단 없음 — 단위 · 통합 시험으로 덮였는지 확인 | 시험 계획 03 보강 | P2 G6 | 열림 |
 | F-523 | T-P2-501 리뷰 TP2501-08 | 2026-12-08 | 중간 | packages/db/src/judge-store.ts | 첫 구축 때 머리 행이 없어 두 작업자 동시 쓰기 시 PK 충돌 — 최초 생성 직렬화 · 동시 시험 없음 | 501 수정 1에서 풀리면 닫음, 아니면 502 |
 | F-524 | T-P2-501 리뷰 TP2501-09 | 2026-12-08 | 중간 | packages/db/migrations/0013 | attr_idx · entity_idx의 code · reason이 각각 허용 목록만 검사 — 행 종류별 사유 범위 · code→reason 대응 검사 없음 | 502 또는 P2 G6 전 |
+| F-525 | T-P2-602 리뷰 TP2602-07 | 2026-12-08 | 중간 | apps/api model-versions.service.ts | 신청 실패 감사가 기본값 ok · 신청 감사 sysCode 항상 null(§13.6) | 권한 감사 · G6 전 |
+| F-526 | T-P2-602 리뷰 TP2602-08 | 2026-12-08 | 중간 | apps/api model-versions · 조각 | 다음 버전 시작의 SERVER_AUDIT_FAILED가 조각 · 생성물 x-errors에 없음 | 603 전 |
+| F-527 | T-P2-602 리뷰 TP2602-09 | 2026-12-08 | 중간 | apps/api/test/integration/model-versions.test.ts | 결재 공백 409 시험 제목만 있고 공백 만들기 · 응답 단언 없음 | 602 수정 회차 또는 604 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
