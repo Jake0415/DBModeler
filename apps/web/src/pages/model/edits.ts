@@ -268,7 +268,14 @@ export function remoteGuard(doc: Y.Doc, um: Y.UndoManager): RemoteGuard {
   const onTx = (tx: Y.Transaction) => {
     seq += 1;
     if (tx.origin === LOCAL || tx.origin === um) return;
-    for (const k of touchedKeys(doc, tx.changed as unknown as Map<Y.AbstractType<unknown>, unknown>)) remoteAt.set(k, seq);
+    for (const k of touchedKeys(doc, tx.changed as unknown as Map<Y.AbstractType<unknown>, unknown>)) {
+      remoteAt.set(k, seq);
+      // 다른 사람이 건 관계는 양 끝 엔터티에도 닿은 것 — 그 엔터티를 만든 내 되돌리기가 관계를 매달린 채로 남기지 않게(F-474 — 서버 dangling-relation 거부)
+      if (k.startsWith('r:')) {
+        const r = relationsMap(doc).get(k.slice(2));
+        if (r instanceof Y.Map) for (const end of [r.get('from'), r.get('to')]) if (typeof end === 'string') remoteAt.set('e:' + end, seq);
+      }
+    }
   };
   um.on('stack-item-added', onAdded as never);
   doc.on('afterTransaction', onTx);

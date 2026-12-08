@@ -11,12 +11,19 @@ import { presenceLabel, saveLabel, verBadge, type EditAccess } from './modelRule
 import { useHold } from './registry';
 
 export function ModelHead({ me, area, system, state, access, onRetry }: { me: Me; area: Area; system: System; state: SessionState; access: EditAccess; onRetry(): void }) {
-  const badge = verBadge(area.version);
-  const ro = access.state === 'show' || state.lock ? null : { ver: area.version.ver, state: area.version.state, tip: access.state === 'hidden' ? access.tip : access.reason };
+  // 서버 state 알림으로 검토 중 · 확정이 되면(BH-model-028 · 033 · 037) 배지 · 머리를 그 상태로 — 못 저장한 편집이 있으면 머리는 그 이유(저장 안 됨 · 버전 잠김)
+  const lockedAs = state.lock?.reason === 'review' || state.lock?.reason === 'confirmed' ? state.lock.reason : null;
+  const badge = verBadge(lockedAs ? { ...area.version, state: lockedAs } : area.version);
+  const ro =
+    lockedAs && state.save.kind !== 'err' && state.save.kind !== 'kept'
+      ? { ver: area.version.ver, state: lockedAs, tip: null }
+      : access.state === 'show' || state.lock || (access.state === 'dim' && access.cause === 'port' && state.save.kind !== 'ok')
+        ? null
+        : { ver: area.version.ver, state: area.version.state, tip: access.state === 'hidden' ? access.tip : access.reason };
   const hold = useHold();
   // 중복 속성 해소 창이 열린 동안 = 저장 대기(목업 dupFlow setSave('run', …) — TP2406c-07)
   const save = hold?.save ? { text: hold.save, dot: 'run' as const, title: hold.save, retry: false } : saveLabel(state.save, ro);
-  const locked = area.version.state !== 'edit';
+  const locked = area.version.state !== 'edit' || lockedAs !== null;
   const myMode = access.state === 'show' ? 'edit' : 'view';
   const presence = presenceLabel(state.others, myMode, state.conn, locked);
   const a = encodeURIComponent(area.id);
