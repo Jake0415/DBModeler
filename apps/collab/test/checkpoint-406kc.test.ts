@@ -201,3 +201,88 @@ describe('[ARCH-13.1] 수정 2 — TP2406kc-R1-02', () => {
     expect(calls[0]).toContain('lock_timeout = 500');
   });
 });
+
+describe('[ARCH-13.1] 수정 3 — TP2406kc-R1-02 조회 도중 · 끝난 뒤', () => {
+  type Tx = { execute(q: unknown): Promise<{ rows: Record<string, unknown>[] }> };
+  /** 가짜 DB — 트랜잭션 결과(커밋 · 되돌림)를 남긴다 */
+  const fakeDb = (tx: Tx) => {
+    const ends: string[] = [];
+    const db = { transaction: async <T,>(cb: (t: Tx) => Promise<T>) => { try { const r = await cb(tx); ends.push('commit'); return r; } catch (e) { ends.push('rollback'); throw e; } } } as never;
+    return { db, ends };
+  };
+  const quietTx: Tx = { execute: async () => ({ rows: [] }) };
+  const reply = { seqFrom: 5, seqTo: 5, changeBatchId: 'cb-1', createdIds: [], linkedRelIds: [], replayed: true as const };
+  const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+  it('[ARCH-13.1] ① 조회가 기한을 넘겨 끝나면(시계 기준) 결과를 돌려주지 않고 503 — 트랜잭션도 되돌림', async () => {
+    let clock = 1000;
+    const { db, ends } = fakeDb(quietTx);
+    const h = { ...checkpointRestoreKind, replay: async () => { clock = 2500; return reply; } };
+    await expect(replayWithin(db, h, req({}), 2000, () => clock)).rejects.toMatchObject({ code: 'unavailable' });
+    expect(ends).toEqual(['rollback']);
+  });
+
+  it('[ARCH-13.1] ① 조회가 실제로 기한보다 늦게 끝나도 기한에 503으로 답한다(늦은 조회를 기다리지 않음) · 늦게 끝난 조회는 되돌림', async () => {
+    const { db, ends } = fakeDb(quietTx);
+    const h = { ...checkpointRestoreKind, replay: async () => { await wait(300); return reply; } };
+    const t0 = Date.now();
+    await expect(replayWithin(db, h, req({}), Date.now() + 50, Date.now)).rejects.toMatchObject({ code: 'unavailable' });
+    expect(Date.now() - t0).toBeLessThan(250);
+    await wait(320);
+    expect(ends).toEqual(['rollback']);
+  });
+
+  it('[ARCH-13.1] ② 조회 도중 종료 신호 → 바로 503(조회 끝을 기다리지 않음) · 끝나도 결과는 버리고 되돌림', async () => {
+    const { db, ends } = fakeDb(quietTx);
+    const h = { ...checkpointRestoreKind, replay: async () => { await wait(300); return reply; } };
+    const ac = new AbortController();
+    setTimeout(() => ac.abort(), 30);
+    const t0 = Date.now();
+    await expect(replayWithin(db, h, req({}), Date.now() + 10_000, Date.now, ac.signal)).rejects.toMatchObject({ code: 'unavailable' });
+    expect(Date.now() - t0).toBeLessThan(250);
+    await wait(320);
+    expect(ends).toEqual(['rollback']);
+  });
+
+  it('[ARCH-13.1] 처리기에 넘기는 트랜잭션은 execute 밖의 메서드 · 값을 원래 트랜잭션에 묶어 그대로 넘긴다', async () => {
+    const tx = { tag: 'tx-1', execute: async () => ({ rows: [] }), who(this: { tag: string }) { return this.tag; } };
+    const { db } = fakeDb(tx);
+    const h = { ...checkpointRestoreKind, replay: async (q: unknown) => { const t = q as typeof tx; return t.who() === 'tx-1' && t.tag === 'tx-1' ? reply : null; } };
+    expect(await replayWithin(db, h, req({}), 5000, () => 1000)).toEqual(reply);
+  });
+
+  // 실제 종류 처리기 세 개(같은 길) — 문장마다 시계가 600 흐른다. 문장 하나하나는 짧지만 합계가 기한(1000)을 넘는다
+  const kinds = [
+    { name: 'checkpoint_restore', h: checkpointRestoreKind, r: req({}), row: { id: 'cb-1', seq_from: '5', seq_to: '5', created_ids: [], linked_rel_ids: [], applied: '3' } },
+    { name: 'import_excel', h: importExcelKind, r: { ...req({}), kind: 'import_excel', expect: { importBatchId: 'ib-1', importBatchRev: 1 } } as BatchRequest,
+      row: { status: 'applied', rev: '2', change_batch_id: 'cb-1', id: 'cb-1', seq_from: '5', seq_to: '5', created_ids: [], linked_rel_ids: [] } },
+    { name: 'restore', h: restoreKind, r: { ...req({}), kind: 'restore', expect: { importBatchId: 'ib-1', importBatchRev: 1 }, payload: { changeBatchId: 'cb-0', removeIds: [] } } as unknown as BatchRequest,
+      row: { status: 'undone', rev: '2', undone_by: 'cb-1', id: 'cb-1', seq_from: '5', seq_to: '5', created_ids: [], linked_rel_ids: [] } },
+  ];
+  for (const k of kinds) {
+    it(`[ARCH-13.1] ③ ${k.name} 재응답 — 문장 합계가 기한을 넘으면 503 · 문장 기한은 매번 남은 시간`, async () => {
+      let clock = 0;
+      const sets: number[] = [];
+      const tx: Tx = { execute: async (q) => {
+        const s = JSON.stringify(q);
+        const m = /statement_timeout = (\d+)/.exec(s);
+        if (m) { sets.push(Number(m[1])); return { rows: [] }; }
+        clock += 600;
+        return { rows: [k.row] };
+      } };
+      const { db, ends } = fakeDb(tx);
+      await expect(replayWithin(db, k.h, k.r, 1000, () => clock)).rejects.toMatchObject({ code: 'unavailable' });
+      expect(ends).toEqual(['rollback']);
+      // 문장마다 남은 시간을 다시 건다 — 앞 문장이 쓴 만큼 줄어든다
+      expect(sets.slice(0, 3)).toEqual([1000, 1000, 400]);
+    });
+
+    it(`[ARCH-13.1] ③ ${k.name} 재응답 — 기한 안이면 그대로 첫 결과(replayed)`, async () => {
+      let clock = 0;
+      const tx: Tx = { execute: async (q) => { if (!/statement_timeout/.test(JSON.stringify(q))) clock += 10; return { rows: [k.row] }; } };
+      const { db, ends } = fakeDb(tx);
+      expect(await replayWithin(db, k.h, k.r, 1000, () => clock)).toMatchObject({ changeBatchId: 'cb-1', replayed: true });
+      expect(ends).toEqual(['commit']);
+    });
+  }
+});

@@ -11,7 +11,7 @@ import {
   type BatchErrorCode, type BatchFailure, type BatchKind, type BatchReply, type BatchRequest,
 } from '@neodb/model-doc';
 import { sql } from 'drizzle-orm';
-import type { Db } from '@neodb/db';
+import type { Db, DbTx } from '@neodb/db';
 import type { CollabConfig } from '../config.js';
 import { hasPending, incomplete } from '../complete.js';
 import type { Ctx, DocCtl } from '../doc-ctl.js';
@@ -64,8 +64,11 @@ async function gateOpened(deps: BatchDeps, name: string, deadline: number): Prom
 }
 
 /**
- * 계획 전 재응답 조회(TP2406kc-06) — 묶음의 남은 기한 · 종료 신호를 따른다(수정 2 R1-02 · tx.ts와 같은 방식: 문장 기한 = 남은 시간).
- * 이미 넘었거나 취소면 BatchError('unavailable')(503). 조회가 기한에 걸려 취소되면 DB 오류가 나고 runBatch가 503으로 답한다.
+ * 계획 전 재응답 조회(TP2406kc-06) — 조회 전체가 묶음의 남은 기한 · 종료 신호 안에서 끝나거나 BatchError('unavailable')(503)다(403b §4 · R1-02).
+ *  - DB 쪽: 처리기의 문장마다 그 직전에 statement_timeout · lock_timeout = 남은 시간을 다시 건다 — 문장 합계도 기한을 넘지 못한다.
+ *    다음 문장 전 · 조회가 끝난 뒤에도 기한 · 종료 신호를 다시 보고, 넘었으면 트랜잭션 안에서 던져 되돌린다.
+ *  - 응답 쪽: 조회 전체(연결 얻기 포함)를 기한 타이머 · 종료 신호와 경합시킨다 — 먼저 오면 늦게 끝나는 조회를 기다리지 않고 503.
+ *    남은 조회는 걸린 문장 기한(≤ 남은 시간) 안에 끝나 되돌려지고 연결을 놓는다. 커밋 뒤 결과를 돌려주기 전에 한 번 더 본다(늦은 200 금지).
  */
 export async function replayWithin(db: Db, h: BatchKindHandler, req: BatchRequest, deadline: number, now: () => number, signal?: AbortSignal): Promise<BatchReply | null> {
   const left = (): number => {
@@ -75,11 +78,41 @@ export async function replayWithin(db: Db, h: BatchKindHandler, req: BatchReques
     return Math.max(1, Math.floor(Math.min(ms, 2_147_483_647)));
   };
   left();
-  return db.transaction(async (tx) => {
-    const ms = left();
-    await tx.execute(sql.raw(`set local statement_timeout = ${ms}; set local lock_timeout = ${ms}`));
-    return h.replay(tx, req);
+  let stop = (): void => undefined;
+  const cut = new Promise<never>((_resolve, reject) => {
+    const expire = (): void => reject(new BatchError('unavailable', {}, '묶음 기한을 넘김'));
+    const cancel = (): void => reject(new BatchError('unavailable', {}, 'collab 종료 중 — 묶음 취소'));
+    const timer = setTimeout(expire, left());
+    signal?.addEventListener('abort', cancel, { once: true });
+    stop = () => { clearTimeout(timer); signal?.removeEventListener('abort', cancel); };
   });
+  const run = db.transaction(async (tx) => {
+    const limit = async (): Promise<void> => {
+      const ms = left();
+      await tx.execute(sql.raw(`set local statement_timeout = ${ms}; set local lock_timeout = ${ms}`));
+    };
+    await limit();
+    const execute = (async (q: Parameters<DbTx['execute']>[0]) => { await limit(); return tx.execute(q); }) as DbTx['execute'];
+    const guarded = new Proxy(tx, {
+      get(t, p) {
+        if (p === 'execute') return execute;
+        const v: unknown = Reflect.get(t, p, t);
+        return typeof v === 'function' ? (v as (...a: unknown[]) => unknown).bind(t) : v;
+      },
+    });
+    const r = await h.replay(guarded, req);
+    left();
+    return r;
+  });
+  // 기한 · 종료로 먼저 답한 뒤 늦게 끝나는 조회의 거부(되돌림)는 여기서 삼킨다
+  run.catch(() => undefined);
+  try {
+    const r = await Promise.race([run, cut]);
+    left();
+    return r;
+  } finally {
+    stop();
+  }
 }
 
 const fail = (code: BatchErrorCode, extra: Omit<BatchFailure, 'code'> = {}): RpcReply => ({ status: BATCH_HTTP[code], body: { code, ...extra } });
