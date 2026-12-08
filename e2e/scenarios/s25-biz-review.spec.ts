@@ -8,14 +8,15 @@
 // 데이터: tadm이 API로 시스템 · 영역을 만들고(D-043), tbiz 할당은 시드 명령(D-044 — seedAreas 한 곳). 모델 내용 · 결재는 화면으로, API는 확인(GET) · 거부 경로에만.
 // collab: 확정 신청은 collab 내부 RPC가 필요하다(Playwright webServer에는 collab이 없다). 조정자 결정(606 ask 답) — 이 파일이 collab을 띄우고,
 //   API · 웹은 실행 환경 변수 COLLAB_PORT · COLLAB_RPC_URL · COLLAB_RPC_SECRET_FILE(test-results/ 아래)을 받는다. 변수가 없으면 ① 단계가 ‘환경: collab RPC 미설정’으로 실패한다.
-import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { relative, resolve } from 'node:path';
 import { expect, test, type APIRequestContext, type Browser, type Page } from '@playwright/test';
 import { apiAs } from '../fixtures/dict-changes-data';
 import { resetScenarioBeforeAll } from '../fixtures/scenario-db';
-import { approveInPanel, auditRows, boxIds, boxRows, getDoc, lastToast, noteGap, openAs, openDoc, rejectInPanel, testPassword } from './support';
+import { stopCollab, type CollabHandle } from './collab-server';
+import { approveInPanel, auditRows, boxIds, boxRows, getDoc, lastToast, openAs, openDoc, rejectInPanel, testPassword } from './support';
 
 test.use({ trace: 'off', screenshot: 'off', video: 'off', viewport: { width: 1600, height: 1000 } });
 resetScenarioBeforeAll();
@@ -23,8 +24,8 @@ resetScenarioBeforeAll();
 const ROOT = resolve(__dirname, '../..');
 const SHOTS = resolve(ROOT, 'test-results/s25');
 
-// ── collab(이 파일 전용 — 407 collab-server.ts가 main에 오면 그 도우미로 바꾼다) ──
-interface Collab { proc: ChildProcess; secretFile: string }
+// ── collab — 끄기 · 핸들은 407 도우미(collab-server.ts) 그대로. 시작만 여기: 407 startCollab은 포트 0 · 임의 비밀 파일로 고정이라
+//    API가 시작 때 받는 COLLAB_RPC_URL · COLLAB_RPC_SECRET_FILE(고정 값)과 맞출 수 없다(collab-server.ts는 407 몫이라 고치지 않음 — 보고) ──
 /** 실행 환경 변수 확인 — 없거나 틀리면 이유 문장 */
 function collabEnvProblem(): string | null {
   const url = process.env.COLLAB_RPC_URL, file = process.env.COLLAB_RPC_SECRET_FILE, ws = process.env.COLLAB_PORT;
@@ -35,7 +36,7 @@ function collabEnvProblem(): string | null {
   if (rel.startsWith('..') || resolve(file) === resolve(ROOT, 'test-results')) return '환경: COLLAB_RPC_SECRET_FILE은 test-results/ 아래여야 합니다';
   return null;
 }
-async function startCollab(): Promise<Collab> {
+async function startFixedCollab(): Promise<CollabHandle> {
   const win = process.platform === 'win32';
   execFileSync(win ? 'npx.cmd' : 'npx', ['tsc', '-b', 'apps/collab'], { cwd: ROOT, stdio: 'ignore', shell: win });
   const secretFile = resolve(process.env.COLLAB_RPC_SECRET_FILE!);
@@ -65,35 +66,12 @@ async function startCollab(): Promise<Collab> {
       });
     });
   } catch (e) {
-    await stopCollab({ proc, secretFile });
+    await stopCollab({ proc, port: 0, url: '', secretFile });
     throw e;
   }
-  return { proc, secretFile };
+  const port = Number(process.env.COLLAB_PORT);
+  return { proc, port, url: `ws://127.0.0.1:${port}`, secretFile };
 }
-async function stopCollab(c: Collab | null): Promise<void> {
-  if (!c) return;
-  try {
-    if (c.proc.pid && c.proc.exitCode === null && c.proc.signalCode === null) {
-      const exited = new Promise<void>((ok) => {
-        const t = setTimeout(ok, 15_000);
-        c.proc.once('exit', () => {
-          clearTimeout(t);
-          ok();
-        });
-      });
-      try {
-        if (process.platform === 'win32') execFileSync('taskkill', ['/pid', String(c.proc.pid), '/T', '/F'], { stdio: 'ignore' });
-        else c.proc.kill('SIGTERM');
-      } catch {
-        // 이미 끝남
-      }
-      await exited;
-    }
-  } finally {
-    rmSync(c.secretFile, { force: true });
-  }
-}
-
 // ── 시험 데이터 · 계정 ──
 /** E2E 할당 시드(D-044) — 이 worktree DB에 npm run e2e:seed:areas(시드 명령 한 곳) */
 function seedAreas(user: string, areas: string[]) {
@@ -189,6 +167,22 @@ async function withdrawInPanel(page: Page, id: string, why: string): Promise<voi
   expect(res.status(), await res.text()).toBe(200);
 }
 
+/**
+ * 목업 · 동작 목록과 다른 점을 기록한다(support noteGap과 같은 뜻 — 색 코드를 빼고 기대 · 실제 줄을 함께 남긴다). 흐름 뒤 단계를 막지 않고 끝 판정 시험이 판정한다.
+ */
+async function noteDiff(list: string[], label: string, check: () => Promise<unknown>): Promise<boolean> {
+  try {
+    await check();
+    return true;
+  } catch (e) {
+    const plain = String((e as Error).message ?? e).replace(new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, 'g'), '');
+    const all = plain.split(/\r?\n/).map((l) => l.trim());
+    const lines = all.filter((l) => /^(Expected|Received|Error: element)/.test(l) || /^[-+] /.test(l));
+    list.push(`${label} — ${lines.slice(0, 8).join(' / ') || all[0]}`);
+    return false;
+  }
+}
+
 const NAMES: Record<string, string> = { tmod: '시험 모델러(외주)', tda: '시험 DA', tbiz: '시험 업무 담당자', town: '시험 기관 담당자' };
 /** 이력 who — 사용자 id 또는 이름 */
 const isWho = (who: string | undefined, id: string) => who === id || who === NAMES[id];
@@ -204,7 +198,7 @@ async function miniOf(page: Page, box: 'queue' | 'mine' | 'all', id: string): Pr
 
 test.describe.serial('S-25 업무 검토 결재(FB-7) — 신청 → DA → 업무 검토 → 최종 → 확정본 · 거부 경로', () => {
   test.setTimeout(240_000);
-  let collab: Collab | null = null;
+  let collab: CollabHandle | null = null;
   let adm: APIRequestContext;
   let mod: Page, da: Page, biz: Page, own: Page;
   let eHr = '', pay = '';
@@ -247,7 +241,7 @@ test.describe.serial('S-25 업무 검토 결재(FB-7) — 신청 → DA → 업�
   test('[S-25][BH-approvals-168][FB-7] ① tmod 인사관리 확정 신청(신청자 API — PN-38 화면은 끝 시험) → 문서 · 상세 결재선 4칸 · 목록 미니 스테퍼 ‘4단계 중 2단계’', async () => {
     const problem = collabEnvProblem();
     expect(problem, problem ?? '').toBeNull();
-    collab = await startCollab();
+    collab = await startFixedCollab();
     d1 = await submitApi(mod, eHr, 'S-25 인사관리 확정 신청');
     await shot(mod, 's25-1-tmod-submitted');
     const { doc } = await getDoc(mod, d1);
@@ -258,7 +252,7 @@ test.describe.serial('S-25 업무 검토 결재(FB-7) — 신청 → DA → 업�
     const line = pn.locator('ol.approval-line');
     await expect(line).toHaveAttribute('aria-label', '결재선 4단계');
     await expect(line.locator('.al-step b')).toHaveText(['신청', 'DA 승인', '업무 검토', '최종 승인']);
-    await noteGap(diffs, "[①] 목업 356 — 업무 검토 칸 아래 ‘업무 담당자(할당 영역)’", async () => expect(line.locator('.al-step').nth(2)).toContainText('업무 담당자(할당 영역)'));
+    await noteDiff(diffs, "[①] 목업 356 — 업무 검토 칸 아래 ‘업무 담당자(할당 영역)’", async () => expect(line.locator('.al-step').nth(2)).toContainText('업무 담당자(할당 영역)'));
     await expect(line.locator('.al-step').nth(1)).toHaveClass(/\bcur\b/);
     await shot(mod, 's25-1-tmod-detail');
     expect(await miniOf(mod, 'mine', d1)).toEqual({ dots: ['done', 'cur', 'wait', 'wait'], sr: '4단계 중 2단계,' });
@@ -278,16 +272,16 @@ test.describe.serial('S-25 업무 검토 결재(FB-7) — 신청 → DA → 업�
     await da.locator('#btn-apr').click();
     const dlg = da.locator('#mo-apr');
     await expect(dlg).toBeVisible();
-    await noteGap(diffs, "[②] 목업 756 — DA 승인 창 다음 단계 문구(BH-169)", async () => expect(dlg.locator('#apr-sum')).toContainText('승인하면 다음 단계 ‘업무 검토’(업무 담당자)로 넘어갑니다.'));
+    await noteDiff(diffs, "[②] 목업 756 — DA 승인 창 다음 단계 문구(BH-169)", async () => expect(dlg.locator('#apr-sum')).toContainText('승인하면 다음 단계 ‘업무 검토’(업무 담당자)로 넘어갑니다.'));
     await shot(da, 's25-2-tda-dialog');
     await dlg.locator('[data-close="mo-apr"], button:has-text("취소")').first().click();
     const res = await approveInPanel(da, d1);
     expect(res.status(), await res.text()).toBe(200);
     expect(((await res.json()) as { step: string }).step).toBe('biz');
-    await noteGap(diffs, "[②] 목업 912 — DA 승인 토스트 ‘업무 담당자 n명에게 알렸습니다’(BH-169)", async () => expect(await lastToast(da)).toContain('DA 승인. 업무 담당자 1명에게 알렸습니다'));
+    await noteDiff(diffs, "[②] 목업 912 — DA 승인 토스트 ‘업무 담당자 n명에게 알렸습니다’(BH-169)", async () => expect(await lastToast(da)).toContain('DA 승인. 업무 담당자 1명에게 알렸습니다'));
     const view = await openDoc(da, d1);
     await expect(view.locator('ol.approval-line .al-step').nth(2)).toHaveClass(/\bcur\b/);
-    await noteGap(diffs, "[②] 목업 708 — ‘지금은 업무 담당자 차례입니다’", async () => expect(view, '목업 708 — 업무 담당자 차례 · 조회만').toContainText('지금은 업무 담당자 차례입니다'));
+    await noteDiff(diffs, "[②] 목업 708 — ‘지금은 업무 담당자 차례입니다’", async () => expect(view, '목업 708 — 업무 담당자 차례 · 조회만').toContainText('지금은 업무 담당자 차례입니다'));
     await shot(da, 's25-2-tda-after');
     expect(await queues(d1), '대기함 — 업무 검토 단계는 tbiz만').toEqual({ tmod: false, tda: false, tbiz: true, town: false });
     const h = (await getDoc(da, d1)).doc!.history;
@@ -298,15 +292,15 @@ test.describe.serial('S-25 업무 검토 결재(FB-7) — 신청 → DA → 업�
   test('[S-25][BH-approvals-170][FB-7] ③ tbiz 대기함 ‘내 차례’ 1건 → [승인] → 최종 승인 · 토스트 · 이력 줄 · tbiz의 최종 승인 API 403', async () => {
     const q = await boxRows(biz, 'queue');
     expect(q, '대기함 = 이 문서 1건').toEqual([d1]);
-    await noteGap(diffs, "[③] 목업 docTag — 대기함 행 ‘내 차례’(BH-170)", async () => expect(biz.locator(`#rows tr[data-id="${d1}"]`)).toContainText('내 차례'));
+    await noteDiff(diffs, "[③] 목업 docTag — 대기함 행 ‘내 차례’(BH-170)", async () => expect(biz.locator(`#rows tr[data-id="${d1}"]`)).toContainText('내 차례'));
     await biz.locator(`#rows tr[data-id="${d1}"]`).click();
     const pn = biz.getByRole('complementary', { name: '결재 문서' });
-    await noteGap(diffs, "[③] 목업 354 — 상세 스테퍼 업무 검토 칸 ‘내 차례’(BH-170)", async () => expect(pn.locator('ol.approval-line .al-step').nth(2)).toContainText('내 차례'));
+    await noteDiff(diffs, "[③] 목업 354 — 상세 스테퍼 업무 검토 칸 ‘내 차례’(BH-170)", async () => expect(pn.locator('ol.approval-line .al-step').nth(2)).toContainText('내 차례'));
     await shot(biz, 's25-3-tbiz-queue');
     const res = await approveInPanel(biz, d1);
     expect(res.status(), await res.text()).toBe(200);
     expect(((await res.json()) as { step: string }).step).toBe('final');
-    await noteGap(diffs, "[③] 목업 917 — 업무 검토 승인 토스트 ‘최종 승인 담당자 n명에게 알렸습니다’(BH-170)", async () => expect(await lastToast(biz)).toMatch(/^업무 담당자 승인\. 최종 승인 담당자 \d+명에게 알렸습니다/));
+    await noteDiff(diffs, "[③] 목업 917 — 업무 검토 승인 토스트 ‘최종 승인 담당자 n명에게 알렸습니다’(BH-170)", async () => expect(await lastToast(biz)).toMatch(/^업무 담당자 승인\. 최종 승인 담당자 \d+명에게 알렸습니다/));
     const doc = (await getDoc(biz, d1)).doc!;
     const bh = doc.history.find((x) => x.step === 'biz' && x.act === 'approve');
     expect(isWho(bh?.who, 'tbiz'), `업무 검토 승인 이력 — ${JSON.stringify(doc.history)}`).toBe(true);
@@ -329,14 +323,14 @@ test.describe.serial('S-25 업무 검토 결재(FB-7) — 신청 → DA → 업�
     const res = await approveInPanel(own, d1);
     expect(res.status(), await res.text()).toBe(200);
     expect(((await res.json()) as { step: string }).step).toBe('done');
-    await noteGap(diffs, "[④] 목업 919 — 최종 승인 토스트 ‘확정본(v1)이 만들어졌습니다’", async () => expect(await lastToast(own)).toContain('최종 승인. 확정본(v1)이 만들어졌습니다'));
+    await noteDiff(diffs, "[④] 목업 919 — 최종 승인 토스트 ‘확정본(v1)이 만들어졌습니다’", async () => expect(await lastToast(own)).toContain('최종 승인. 확정본(v1)이 만들어졌습니다'));
     await shot(own, 's25-4-town-done');
     const v1 = (await versions(own, eHr)).find((x) => x.ver === 1);
     expect(v1?.state, '확정 버전').toBe('confirmed');
     expect(await queues(d1), '완료 — 누구의 대기함에도 없음').toEqual({ tmod: false, tda: false, tbiz: false, town: false });
     expect(await miniOf(mod, 'mine', d1)).toEqual({ dots: ['done', 'done', 'done', 'done'], sr: '4단계 모두 완료,' });
     await mod.goto(`/model?area=${eHr}&snap=${d1}`);
-    await noteGap(diffs, "[④] 확정본 보기 — 띠 ‘v1 확정본’", async () => expect(mod.locator('#ban-lock')).toContainText('v1 확정본', { timeout: 30_000 }));
+    await noteDiff(diffs, "[④] 확정본 보기 — 띠 ‘v1 확정본’", async () => expect(mod.locator('#ban-lock')).toContainText('v1 확정본', { timeout: 30_000 }));
     await shot(mod, 's25-4-tmod-snap');
     const ev = (await auditRows({ request: adm } as unknown as Page, d1)).filter((e) => e.target.includes(d1));
     const by = new Set(ev.map((e) => e.actor.id));
@@ -354,12 +348,12 @@ test.describe.serial('S-25 업무 검토 결재(FB-7) — 신청 → DA → 업�
     expect(await boxRows(da, 'queue')).toContain(d6);
     await da.locator(`#rows tr[data-id="${d6}"]`).click();
     await da.locator('#btn-apr').click();
-    await noteGap(diffs, "[⑥] 목업 756 — DA 승인 창 다음 단계 ‘최종 승인’(기관 담당자)", async () => expect(da.locator('#mo-apr #apr-sum')).toContainText('승인하면 다음 단계 ‘최종 승인’(기관 담당자)로 넘어갑니다.'));
+    await noteDiff(diffs, "[⑥] 목업 756 — DA 승인 창 다음 단계 ‘최종 승인’(기관 담당자)", async () => expect(da.locator('#mo-apr #apr-sum')).toContainText('승인하면 다음 단계 ‘최종 승인’(기관 담당자)로 넘어갑니다.'));
     await da.locator('#mo-apr').locator('[data-close="mo-apr"], button:has-text("취소")').first().click();
     const res = await approveInPanel(da, d6);
     expect(res.status(), await res.text()).toBe(200);
     expect(((await res.json()) as { step: string }).step, 'DA 승인 뒤 바로 최종').toBe('final');
-    await noteGap(diffs, "[⑥] 목업 917 — DA 승인 토스트 ‘최종 승인 담당자 n명에게 알렸습니다’", async () => expect(await lastToast(da)).toMatch(/^DA 승인\. 최종 승인 담당자 \d+명에게 알렸습니다/));
+    await noteDiff(diffs, "[⑥] 목업 917 — DA 승인 토스트 ‘최종 승인 담당자 n명에게 알렸습니다’", async () => expect(await lastToast(da)).toMatch(/^DA 승인\. 최종 승인 담당자 \d+명에게 알렸습니다/));
     expect(await queues(d6), '대기함 — 업무 검토 없이 town').toEqual({ tmod: false, tda: false, tbiz: false, town: true });
   });
 
@@ -409,12 +403,11 @@ test.describe.serial('S-25 업무 검토 결재(FB-7) — 신청 → DA → 업�
     await shot(biz, 's25-9-tbiz-rejected');
     expect((await versions(mod, eHr)).find((x) => x.ver === 2)?.state, '반려 = 잠금 해제(편집 복귀)').toBe('edit');
     await mod.goto(`/model?area=${eHr}`);
-    await mod.waitForTimeout(10000); await shot(mod, 'debug-rej'); console.log('DEBUG', (await mod.locator('body').innerText()).slice(0, 900));
-    await expect(mod.locator('[data-tool="entity"]'), '편집 도구 다시 보임').toBeVisible({ timeout: 30_000 });
+    await expect(mod.locator('[role=toolbar][aria-label="캔버스 도구"] button[data-edit][title^="엔터티"]:not([aria-disabled=true])'), '편집 도구 다시 보임').toBeVisible({ timeout: 30_000 });
     await shot(mod, 's25-9-tmod-edit-again');
     const m = await miniOf(mod, 'mine', d9r);
     test.info().annotations.push({ type: '⑨ 반려 미니 스테퍼(실제)', description: JSON.stringify(m) });
-    await noteGap(gaps, '[F-486] 업무 검토 반려 문서 미니 스테퍼 — 목업 docSteps: 앞 단계 완료 · 멈춘 위치 ✕ · ‘4단계 중 3단계’', async () =>
+    await noteDiff(gaps, '[F-486] 업무 검토 반려 문서 미니 스테퍼 — 목업 docSteps: 앞 단계 완료 · 멈춘 위치 ✕ · ‘4단계 중 3단계’', async () =>
       expect(m).toEqual({ dots: ['done', 'done', 'rej', 'skip'], sr: '4단계 중 3단계,' }),
     );
   });
@@ -432,7 +425,7 @@ test.describe.serial('S-25 업무 검토 결재(FB-7) — 신청 → DA → 업�
     await shot(mod, 's25-9-tmod-withdrawn');
     const m = await miniOf(mod, 'mine', d9w);
     test.info().annotations.push({ type: '⑨ 회수 미니 스테퍼(실제)', description: JSON.stringify(m) });
-    await noteGap(gaps, '[F-486] 업무 검토 중 회수 문서 미니 스테퍼 — 목업 docSteps: 앞 단계 완료 · 멈춘 위치 · ‘4단계 중 3단계’', async () =>
+    await noteDiff(gaps, '[F-486] 업무 검토 중 회수 문서 미니 스테퍼 — 목업 docSteps: 앞 단계 완료 · 멈춘 위치 · ‘4단계 중 3단계’', async () =>
       expect(m).toEqual({ dots: ['done', 'done', 'halt', 'skip'], sr: '4단계 중 3단계,' }),
     );
     test.info().annotations.push({ type: 'gaps(F-486 — 알려진 열린 결함)', description: gaps.join(' | ') || '없음' });
@@ -440,7 +433,7 @@ test.describe.serial('S-25 업무 검토 결재(FB-7) — 신청 → DA → 업�
 
   test('[S-25][FB-7] ⑦ 업무 담당자는 수정만 — tbiz 인사관리 모델(회수 뒤 v2 작업본): 편집 도구 있음(model.edit) · [확정 신청] DOM 없음(model.submit 역할 없음 R-17) · 신청 API 403', async () => {
     await biz.goto(`/model?area=${eHr}`);
-    await expect(biz.locator('[data-tool="entity"]'), '편집 도구(엔터티) 보임 — model.edit biz').toBeVisible({ timeout: 30_000 });
+    await expect(biz.locator('[role=toolbar][aria-label="캔버스 도구"] button[data-edit][title^="엔터티"]:not([aria-disabled=true])'), '편집 도구(엔터티) 보임 — model.edit biz').toBeVisible({ timeout: 30_000 });
     await expect(biz.locator('#confirm-btn'), '확정 신청 버튼은 숨김(흐리게 아님)').toHaveCount(0);
     await shot(biz, 's25-7-tbiz-model');
     const v = (await versions(biz, eHr)).find((x) => x.state === 'edit')!;
@@ -452,10 +445,12 @@ test.describe.serial('S-25 업무 검토 결재(FB-7) — 신청 → DA → 업�
   });
 
   test('[S-25][FB-7] ① 화면 경로 — tmod 모델 화면 머리 [확정 신청] → PN-38(사유 필수 · 결재선) → 신청 201(목업 model.html 45 · 162 ~ 184줄)', async () => {
-    // 지금 main에는 머리 버튼이 꽂혀 있지 않다(ModelHead #confirm-slot — T-P2-603w 대기). 기대는 목업 그대로 두고 실패를 보고한다.
-    const id = await submitInModel(mod, eHr, 'S-25 인사관리 v2 확정 신청(화면)');
+    // 지금 main에는 머리 버튼이 꽂혀 있지 않다(ModelHead #confirm-slot — T-P2-603w 대기). 기대는 목업 그대로 두고 차이로 모아 끝 판정에서 실패시킨다.
+    await noteDiff(diffs, '[① 화면] 목업 model.html 45 · 162 ~ 184 — 머리 [확정 신청] → PN-38 → 신청 201', async () => {
+      const id = await submitInModel(mod, eHr, 'S-25 인사관리 v2 확정 신청(화면)');
+      expect((await getDoc(mod, id)).doc!.line.steps).toEqual(['da', 'biz', 'final']);
+    });
     await shot(mod, 's25-1-tmod-pn38');
-    expect((await getDoc(mod, id)).doc!.line.steps).toEqual(['da', 'biz', 'final']);
   });
 
   test('[S-25][BH-approvals-168][BH-approvals-169][BH-approvals-170][FB-7] 판정 — 앞 단계에서 모은 목업 차이가 없어야 한다(F-486 제외)', async () => {
