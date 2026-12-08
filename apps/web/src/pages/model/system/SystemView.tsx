@@ -1,35 +1,107 @@
 /**
- * 시스템 전체 ERD(영역 묶음 보기 — 목업 #sysview 127줄 · 2015 ~ 2084) · ?sys=1 로 바로 열림(BH-model-010).
- * 영역 카드(이름 · ‘지금 영역’ · 담당 · 상태) — 두 번 클릭 · ‘열기’ = 그 영역 모델 화면(109). 조회 전용 — 편집 키는 토스트(112).
- * 확대 막대(30 ~ 200% · 맞춤 — 113). 카드 안 엔터티 목록 · 엔터티 수 · 미준수 수 · [참조로 가져오기]는 601 대기(다른 영역 확정본 조회 API 없음).
+ * 시스템 전체 ERD(영역 묶음 보기 — 목업 #sysview 127줄 · b-sys 2674 ~ 2690 · sysFit 2083 · miniSys 2045) · ?sys=1 로 바로 열림(BH-model-010).
+ * 영역 카드(이름 · ‘지금 영역’ · 담당 · 상태) — 3열 격자로 겹치지 않게 놓고, 두 번 클릭 · ‘열기’ = 그 영역 모델 화면(109). 조회 전용 — 편집 키 · 편집 단추는 토스트(112).
+ * 확대 막대(30 ~ 200% · ×1.2 · 배율 글 = 100% · 맞춤 = 모든 카드 경계 기준 — 113) · 휠 = 이동 · Ctrl+휠 = 포인터 기준 확대 · 미니맵(카드 · 보이는 범위, 누르면 그 점으로 · Home = 맞춤).
+ * 카드 안 엔터티 목록 · 엔터티 수 · 미준수 수 · [참조로 가져오기]는 601 대기(다른 영역 확정본 조회 API 없음).
  */
-import { useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router';
 import type { ModelCtx } from '../registry';
 import { useAreas } from '../../system/useCatalog';
 import { useRel } from '../relations/relStore';
+import { cardBox, centerOn, fitView, miniOf, zoomAt, zoomBy, type View } from './sysLayout';
 
 const STATE: Record<string, string> = { edit: '작업 중', review: '결재 중', confirmed: '확정' };
 export const SYS_RO = '시스템 전체 ERD는 조회 전용입니다 — 업무 영역으로 돌아가 편집하세요';
 
 export function SystemView({ ctx }: { ctx: ModelCtx }) {
   const st = useRel();
+  if (!st.sys) return null;
+  return <SysBody ctx={ctx} />;
+}
+
+function SysBody({ ctx }: { ctx: ModelCtx }) {
   const nav = useNavigate();
   const areas = (useAreas(ctx.system.code).data ?? []).filter((a) => !a.off);
-  const [zoom, setZoom] = useState(1);
-  if (!st.sys) return null;
+  const boxes = areas.map((_, i) => cardBox(i));
+  const [v, setV] = useState<View>({ z: 1, x: 0, y: 0 });
+  const host = useRef<HTMLDivElement>(null);
+  const ban = useRef<HTMLDivElement>(null);
+  const size = () => ({ W: host.current?.clientWidth ?? 0, H: host.current?.clientHeight ?? 0 });
+  const fit = () => {
+    const { W, H } = size();
+    const b = ban.current, top0 = b && b.offsetHeight ? b.offsetTop + b.offsetHeight + 12 : 112;
+    setV(fitView(boxes, W, H, top0));
+  };
+  // 열 때 · 카드 수가 바뀔 때 맞춤(목업 b-sys → sysFit)
+  useLayoutEffect(fit, [areas.length]);
+  useEffect(() => {
+    const el = host.current;
+    if (!el) return;
+    const onWheel = (ev: WheelEvent) => {
+      ev.preventDefault();
+      if (ev.ctrlKey) {
+        const r = el.getBoundingClientRect();
+        setV((o) => zoomAt(o, ev.clientX - r.left, ev.clientY - r.top, o.z * (ev.deltaY < 0 ? 1.1 : 0.9)));
+      } else setV((o) => ({ ...o, x: o.x - ev.deltaX, y: o.y - ev.deltaY }));
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, []);
   const open = (id: string) => void nav(`/model?area=${encodeURIComponent(id)}`);
-  const z = (v: number) => setZoom(Math.max(0.3, Math.min(2, Math.round(v * 10) / 10)));
+  const { W, H } = size();
+  const mini = miniOf(boxes, v, W, H);
+  const cv = typeof document !== 'undefined' ? document.getElementById('cv') : null;
+  const miniEl = mini && (
+    <div className="cv-mini" id="sys-mini-box" style={{ zIndex: 12 }}>
+      <svg
+        id="sys-mini"
+        width={180}
+        height={120}
+        tabIndex={0}
+        role="application"
+        aria-roledescription="미니맵"
+        aria-label={`미니맵 — 업무 영역 ${areas.length}개 · 테두리 = 지금 보이는 범위`}
+        onPointerDown={(ev) => {
+          const r = (ev.currentTarget as SVGSVGElement).getBoundingClientRect();
+          setV((o) => centerOn(o, mini, ev.clientX - r.left, ev.clientY - r.top, W, H));
+        }}
+        onKeyDown={(ev) => {
+          if (ev.key === 'Home') {
+            ev.preventDefault();
+            fit();
+          }
+        }}
+      >
+        {mini.rects.map((r, i) => (
+          <rect key={areas[i]!.id} data-area={areas[i]!.id} x={r.x} y={r.y} width={r.w} height={r.h} rx={1} opacity={0.6} fill={areas[i]!.id === ctx.area.id ? 'var(--ink)' : 'var(--border-strong)'} />
+        ))}
+        <rect data-frame="" x={mini.frame.x} y={mini.frame.y} width={mini.frame.w} height={mini.frame.h} fill="var(--ink)" fillOpacity={0.06} stroke="var(--ink)" strokeWidth={1} />
+      </svg>
+    </div>
+  );
   return (
-    <div id="sysview" role="region" aria-label="시스템 전체 ERD" style={{ display: 'block', background: 'var(--bg)', zIndex: 6 }}>
-      <div className="banner info sys-ban" id="sys-ban">
+    <div id="sysview" ref={host} role="region" aria-label="시스템 전체 ERD" style={{ display: 'block', background: 'var(--bg)', zIndex: 6, overflow: 'hidden' }}>
+      <div className="banner info sys-ban" id="sys-ban" ref={ban}>
         <div className="grow">
           <b>시스템 전체 ERD · 조회 전용</b> — {ctx.system.name}의 모든 업무 영역. 카드를 두 번 누르면 그 영역의 모델 화면으로 갑니다.
         </div>
       </div>
-      <div id="sys-world" style={{ transform: `scale(${zoom})`, transformOrigin: '0 0', display: 'flex', flexWrap: 'wrap', gap: 24, padding: '120px 24px 24px' }}>
-        {areas.map((a) => (
-          <div key={a.id} className="grp sys-area" data-area={a.id} tabIndex={0} role="group" aria-label={`${a.name} 영역`} onDoubleClick={() => open(a.id)} onKeyDown={(e) => e.key === 'Enter' && open(a.id)}>
+      <div id="sysworld" style={{ transform: `translate(${v.x}px,${v.y}px) scale(${v.z})` }}>
+        {areas.map((a, i) => (
+          <div
+            key={a.id}
+            className="grp sys-area"
+            data-area={a.id}
+            style={{ left: boxes[i]!.x, top: boxes[i]!.y }}
+            tabIndex={0}
+            role="group"
+            aria-label={`${a.name} 영역`}
+            title="더블클릭하면 이 업무 영역을 엽니다"
+            onDoubleClick={() => open(a.id)}
+            onKeyDown={(e) => e.key === 'Enter' && open(a.id)}
+          >
             <div className="flex">
               <b>{a.name}</b>
               {a.id === ctx.area.id && <span className="badge b-info">지금 영역</span>}
@@ -51,19 +123,20 @@ export function SystemView({ ctx }: { ctx: ModelCtx }) {
         ))}
       </div>
       <div className="cv-zoom" role="group" aria-label="확대 · 축소" style={{ zIndex: 7 }}>
-        <button type="button" id="sys-zo" aria-label="축소" onClick={() => z(zoom - 0.1)}>
+        <button type="button" id="sys-zo" aria-label="축소" onClick={() => setV((o) => zoomBy(o, 1 / 1.2))}>
           −
         </button>
-        <span className="mono" id="sys-zl">
-          {Math.round(zoom * 100)}%
-        </span>
-        <button type="button" id="sys-zi" aria-label="확대" onClick={() => z(zoom + 0.1)}>
+        <button type="button" className="mono" id="sys-zl" title="100%로" onClick={() => setV((o) => ({ ...o, z: 1 }))}>
+          {Math.round(v.z * 100)}%
+        </button>
+        <button type="button" id="sys-zi" aria-label="확대" onClick={() => setV((o) => zoomBy(o, 1.2))}>
           +
         </button>
-        <button type="button" id="sys-fit" onClick={() => z(1)}>
+        <button type="button" id="sys-fit" title="모든 영역 카드가 보이게" onClick={fit}>
           맞춤
         </button>
       </div>
+      {miniEl && (cv ? createPortal(miniEl, cv) : miniEl)}
     </div>
   );
 }

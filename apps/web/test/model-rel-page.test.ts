@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // 모델 화면 관계 · 키 · 물리(T-P2-406c) — 가짜 catalog + 메모리 포트로 관계 도구 · 해소 창 · 자식 고르기 · 관계 패널 · PK 끄기/지움 · 논리/물리/통합 · 게이트 A · 제약 탭 · 참조 · 시스템 전체 · 권한.
-import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { liveItems, type Snapshot } from '@neodb/model-doc';
 import { renderApp } from './render';
@@ -158,6 +158,23 @@ describe('중복 속성 해소 창(LG-R07)', () => {
     expect(ord.attrs.find((a) => a.name === '주문고객번호')!.phys).toBe('ORG_CUST_NO');
     expect(items(o).relations).toHaveLength(2);
     await waitFor(() => expect(document.activeElement).toBe($('#rp-title')));
+  });
+  it('[BH-model-201][LG-R07][TP2406c-03] 창이 열린 사이 부모 키 타입이 바뀌면 확정해도 문서 그대로 + 행 오류 · 다시 확정 = 새 타입', async () => {
+    const o = await open('/model?area=a1');
+    fireEvent.click($('#relbtn')!);
+    fireEvent.click(node('e-cust'));
+    fireEvent.click(node('e-ord'));
+    const dw = await waitFor(() => $('#dw')!);
+    const { setAttr } = await import('../src/pages/model/edits');
+    setAttr(o.doc(), 'e-cust', 'a-cno', { len: 20 });
+    const before = JSON.stringify(items(o));
+    fireEvent.keyDown(within(dw).getByRole('textbox'), { key: 'Enter' });
+    await waitFor(() => expect($('#dw')!.textContent).toContain('모델이 그사이 바뀌었습니다 — 항목을 다시 확인하고 확정하세요'));
+    expect(JSON.stringify(items(o))).toBe(before);
+    fireEvent.keyDown(within($('#dw')!).getByRole('textbox'), { key: 'Enter' });
+    await waitFor(() => expect($('#dw')).toBeNull());
+    expect(items(o).relations).toHaveLength(2);
+    expect(items(o).entities.find((e) => e.id === 'e-ord')!.attrs.find((a) => a.phys === 'ORG_CUST_NO')!.len).toBe(20);
   });
   it('[BH-model-202] ‘기존 관계 열기’ — 새 관계 없이 기존 관계 패널', async () => {
     const o = await open('/model?area=a1');
@@ -322,6 +339,34 @@ describe('관계 패널', () => {
     fireEvent.change($('[data-rmap="a-cno"]')!, { target: { value: 'a-ocno' } });
     expect(lastToast()).toBe('FK 짝을 맞췄습니다 · CUST_NO → CUST');
     expect(items(o).relations[0]!.fk).toEqual([{ child: 'a-ocno', parent: 'a-cno' }]);
+  });
+  it('[BH-model-310][TP2406c-02] 식별 관계 FK 짝 바꾸기 — 손자의 앞 키 FK는 지우고 새 짝을 손자에 전파(한 갱신)', async () => {
+    const seed = sampleSnapshot({
+      entities: [
+        ent('A', '고객', 'CUST', [at('a1', '고객번호', 'CUST_NO', { pk: true, nn: true })]),
+        ent('B', '계좌', 'ACCT', [at('b1', '계좌번호', 'ACCT_NO', { pk: true, nn: true }), at('ba', '고객번호', 'CUST_NO', { pk: true, nn: true }), at('b2', '대표고객번호', 'REP_CUST_NO')]),
+        ent('C', '거래', 'TRX', [at('c1', '거래번호', 'TRX_NO', { pk: true, nn: true }), at('cb', '계좌번호', 'ACCT_NO', { pk: true, nn: true }), at('ca', '고객번호', 'CUST_NO', { pk: true, nn: true })]),
+      ],
+      relations: [
+        { id: 'rab', from: 'A', to: 'B', kind: 'id', name: '', card: '0n', opt: 'must', onDelete: 'none', imp: null, fk: [{ child: 'ba', parent: 'a1' }] },
+        { id: 'rbc', from: 'B', to: 'C', kind: 'id', name: '', card: '0n', opt: 'must', onDelete: 'none', imp: null, fk: [{ child: 'cb', parent: 'b1' }, { child: 'ca', parent: 'ba' }] },
+      ],
+      views: [{ id: 'all', name: '전체', imp: null, pos: [{ entity: 'A', x: 40, y: 40 }, { entity: 'B', x: 400, y: 40 }, { entity: 'C', x: 760, y: 40 }] }],
+      memos: [],
+    });
+    const o = await open('/model?area=a1', 'tmod', seed);
+    await openRel('B', '고객 → 계좌');
+    let n = 0;
+    o.doc().on('update', () => n++);
+    fireEvent.change($('[data-rmap="a1"]')!, { target: { value: 'b2' } });
+    await waitFor(() => expect(toasts()).toContain('손자 엔터티의 FK 2개도 함께 맞췄습니다'));
+    expect(n).toBe(1);
+    const L = items(o);
+    const C = L.entities.find((e) => e.id === 'C')!;
+    expect(C.attrs.some((a) => a.id === 'ca')).toBe(false);
+    const nc = L.relations.find((r) => r.id === 'rbc')!.fk.find((f) => f.parent === 'b2')!;
+    expect(C.attrs.find((a) => a.id === nc.child)!.phys).toBe('REP_CUST_NO');
+    expect(L.relations.find((r) => r.id === 'rbc')!.fk.some((f) => f.child === 'ca')).toBe(false);
   });
   it('[BH-model-320][BH-model-321][BH-model-322][BH-model-323][BH-model-324] 관계 삭제 — 확인 띠(일반 컬럼으로 남김 · FK 컬럼도 삭제) · [이 컬럼도 지우기] · 취소 = 버튼으로 초점', async () => {
     const o = await open('/model?area=a1');
@@ -499,6 +544,23 @@ describe('논리 · 물리 · 통합 · 게이트 A', () => {
     fireEvent.keyDown(inp, { key: '1', altKey: true, code: 'Digit1' });
     expect(node('e-cust').className).toContain('tbl');
   });
+  it('[BH-model-012][BH-model-177][BH-model-178][TP2406c-06] ?mode=P · 마지막 보기 — 타입 매핑이 오기 전에는 바꾸지 않고, 온 뒤 물리 + 매핑 타입으로 그림', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const mp = useMemoryPort({ seed: sampleSnapshot() });
+    restores.push(mp.restore);
+    const f = fakeCatalog(meOf('tmod'), [ERP], [A1, R1]);
+    renderApp('/model?area=a1&mode=P', async (url, init) => {
+      if (url.includes('/type-map')) await gate;
+      return f.responder(url, init);
+    });
+    await waitFor(() => expect($('#world .react-flow__node')).toBeTruthy());
+    expect(node('e-cust').className).not.toContain('tbl');
+    release();
+    await waitFor(() => expect(node('e-cust').className).toContain('tbl'));
+    expect(node('e-cust').textContent).not.toContain('— 타입 미정');
+    expect(node('e-cust').textContent).toContain('VARCHAR2');
+  });
   it('[BH-model-291][BH-model-292][PH-R03][F-282] 제약·인덱스 탭(물리) — namesFor 이름 · 테이블명 없으면 경고', async () => {
     const seed = sampleSnapshot({ entities: [...sampleSnapshot().entities, ent('e-u', '미정', '', [])] });
     await open('/model?area=a1&mode=P', 'tmod', seed);
@@ -514,6 +576,10 @@ describe('논리 · 물리 · 통합 · 게이트 A', () => {
 });
 
 describe('시스템 전체 ERD', () => {
+  // 캔버스 크기 1600 × 900(jsdom은 0) — 맞춤이 카드 경계로 배율을 정하는지 본다
+  beforeEach(() => {
+    restores.push(vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1600).mockRestore, vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(900).mockRestore);
+  });
   it('[BH-model-010][BH-model-108][BH-model-112][BH-model-113][BH-model-109][DG-R01] ?sys=1 — 영역 카드 · 편집 키 막음 · 확대 · 열기', async () => {
     await open('/model?area=a1&sys=1');
     const sv = await waitFor(() => $('#sysview')!);
@@ -525,21 +591,40 @@ describe('시스템 전체 ERD', () => {
     expect(lastToast()).toBe('시스템 전체 ERD는 조회 전용입니다 — 업무 영역으로 돌아가 편집하세요');
     key('2', { altKey: true, code: 'Digit2' });
     expect(node('e-cust').className).not.toContain('tbl');
+    expect($('#sys-zl')!.textContent).toBe('120%');
+    fireEvent.click($('#sys-zl')!);
     fireEvent.click($('#sys-zi')!);
-    expect($('#sys-zl')!.textContent).toBe('110%');
+    expect($('#sys-zl')!.textContent).toBe('120%');
     fireEvent.doubleClick(sv.querySelector('[data-area="r1"]')!);
     await waitFor(() => expect(loc()).toBe('/model?area=r1'));
   });
-  it('[BH-model-108][BH-model-109][BH-model-113] [시스템 전체] — 축소 · 맞춤 · ‘열기’ 링크, 다시 누르면 캔버스로', async () => {
+  it('[BH-model-108][BH-model-109][BH-model-113][TP2406c-05] [시스템 전체] — 카드 격자 · 맞춤 · 휠 · 미니맵 · ‘열기’ 링크, 다시 누르면 캔버스로', async () => {
     await open('/model?area=a1');
     fireEvent.click($('#b-sys')!);
     const sv = await waitFor(() => $('#sysview')!);
     await waitFor(() => expect(sv.querySelectorAll('.sys-area')).toHaveLength(2));
     expect(sv.querySelector('[data-area="r1"]')!.textContent).toContain('v2 확정 · 담당 —');
+    // [TP2406c-05] 카드는 겹치지 않는 격자 · 맞춤 = 모든 카드 경계 기준(2장 → 1.2 상한) · 미니맵 사각형 2 + 보이는 범위
+    const [c1, c2] = [...sv.querySelectorAll<HTMLElement>('.sys-area')];
+    expect([c1!.style.left, c1!.style.top]).toEqual(['60px', '130px']);
+    expect([c2!.style.left, c2!.style.top]).toEqual(['360px', '130px']);
+    expect($('#sys-zl')!.textContent).toBe('120%');
+    const ty = () => { const t = $('#sysworld')!.style.transform; const h = 'translate(20px, '; return t.startsWith(h) && t.endsWith('scale(1.2)') ? parseFloat(t.slice(h.length)) : NaN; };
+    const y0 = ty();
+    expect(Number.isFinite(y0)).toBe(true);
+    expect(document.querySelectorAll('#sys-mini rect[data-area]')).toHaveLength(2);
+    expect($('#sys-mini rect[data-frame]')).toBeTruthy();
     fireEvent.click($('#sys-zo')!);
-    expect($('#sys-zl')!.textContent).toBe('90%');
-    fireEvent.click($('#sys-fit')!);
     expect($('#sys-zl')!.textContent).toBe('100%');
+    fireEvent.click($('#sys-fit')!);
+    expect($('#sys-zl')!.textContent).toBe('120%');
+    // 휠 = 이동 · Ctrl+휠 = 확대
+    fireEvent.wheel(sv, { deltaX: 0, deltaY: 100 });
+    expect(ty()).toBe(y0 - 100);
+    fireEvent.wheel(sv, { deltaY: 100, ctrlKey: true });
+    expect($('#sys-zl')!.textContent).toBe('108%');
+    fireEvent.keyDown($('#sys-mini')!, { key: 'Home' });
+    expect($('#sys-zl')!.textContent).toBe('120%');
     fireEvent.keyDown(sv.querySelector('[data-area="a1"]')!, { key: 'Enter' });
     fireEvent.click($('#b-sys')!);
     expect($('#sysview')).toBeNull();
@@ -553,5 +638,75 @@ describe('시스템 전체 ERD', () => {
     await waitFor(() => expect($('#sysview')).toBeTruthy());
     fireEvent.click($('#b-sys')!);
     expect($('#sysview')).toBeNull();
+  });
+});
+
+describe('[TP2406c-04][TP2406c-07] 쓰기 멈춤 — 시스템 전체 · 해소 창이 열린 동안 바깥 편집 단추', () => {
+  it('[BH-model-112][TP2406c-04] 편집 기록이 있어도 시스템 전체에서 [되돌리기] · [자동 배치]는 흐리게 + 눌러도 문서 그대로', async () => {
+    const o = await open('/model?area=a1');
+    fireEvent.click(node('e-cust'));
+    key('ArrowRight', { shiftKey: true });
+    const moved = JSON.stringify(items(o));
+    fireEvent.click($('#b-sys')!);
+    await waitFor(() => expect($('#sysview')).toBeTruthy());
+    const undo = $('#b-undo')!;
+    expect(undo.getAttribute('aria-disabled')).toBe('true');
+    expect($('#b-layout')!.getAttribute('aria-disabled')).toBe('true');
+    fireEvent.click(undo);
+    expect(lastToast()).toBe('시스템 전체 ERD는 조회 전용입니다 — 업무 영역으로 돌아가 편집하세요');
+    fireEvent.click($('#b-layout')!);
+    expect(JSON.stringify(items(o))).toBe(moved);
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    fireEvent.click($('#b-sys')!);
+    await waitFor(() => expect($('#b-undo')!.getAttribute('aria-disabled')).toBeNull());
+  });
+  it('[BH-model-036][BH-model-201][TP2406c-07] 팝오버가 열린 동안 — 머리 ‘저장 대기 · 중복 속성 확인 중’ · [되돌리기] 막음 · 취소 뒤 문서 · 저장 상태 그대로', async () => {
+    const o = await open('/model?area=a1');
+    fireEvent.click(node('e-cust'));
+    key('ArrowRight', { shiftKey: true });
+    const save0 = $('#savest')!.textContent;
+    const before = JSON.stringify(items(o));
+    let n = 0;
+    o.doc().on('update', () => n++);
+    fireEvent.click($('#relbtn')!);
+    fireEvent.click(node('e-cust'));
+    fireEvent.click(node('e-ord'));
+    await waitFor(() => expect($('#dw')).toBeTruthy());
+    expect($('#savest')!.textContent).toBe('저장 대기 · 중복 속성 확인 중');
+    fireEvent.click($('#b-undo')!);
+    expect(lastToast()).toBe('중복 속성 확인 중입니다 — 창에서 확정하거나 취소한 뒤 하세요');
+    expect($('#dw')).toBeTruthy();
+    expect(n).toBe(0);
+    fireEvent.keyDown(within($('#dw')!).getByRole('textbox'), { key: 'Escape' });
+    expect($('#dw')).toBeNull();
+    expect(n).toBe(0);
+    expect(JSON.stringify(items(o))).toBe(before);
+    await waitFor(() => expect($('#savest')!.textContent).toBe(save0));
+  });
+});
+
+describe('[TP2406c-08] 관계 종류 메뉴 키보드 · 도구 막대 초점에서 Alt+2', () => {
+  it('[BH-model-089][BH-model-100][BH-model-103] 메뉴 열기 = 고른 종류로 초점 · ↓ · Enter = 고름 + 버튼으로 초점 · Esc = 닫힘', async () => {
+    await open('/model?area=a1');
+    fireEvent.click($('#relbtn')!);
+    await waitFor(() => expect(document.activeElement).toBe($('#relmenu [data-rt="nonid"]')));
+    fireEvent.keyDown(document.activeElement!, { key: 'ArrowDown' });
+    expect(document.activeElement).toBe($('#relmenu [data-rt="id"]'));
+    fireEvent.keyDown(document.activeElement!, { key: 'Enter' });
+    expect($('#relmenu')).toBeNull();
+    expect($('#reltype')!.textContent).toBe('1:N 식별');
+    expect(document.activeElement).toBe($('#relbtn'));
+    fireEvent.click($('#relbtn')!);
+    await waitFor(() => expect(document.activeElement).toBe($('#relmenu [data-rt="id"]')));
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+    expect($('#relmenu')).toBeNull();
+    expect(document.activeElement).toBe($('#relbtn'));
+  });
+  it('[BH-model-100][BH-model-103] 도구 막대 단추에 초점이 있어도 Alt+2 = 물리', async () => {
+    await open('/model?area=a1');
+    await waitFor(() => expect(($('#lp [data-v="P"]') as HTMLButtonElement).disabled).toBe(false));
+    $('#b-sys')!.focus();
+    fireEvent.keyDown($('#b-sys')!, { key: '2', altKey: true, code: 'Digit2' });
+    await waitFor(() => expect(node('e-cust').className).toContain('tbl'));
   });
 });

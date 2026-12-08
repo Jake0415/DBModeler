@@ -3,7 +3,7 @@
  * 엔터티 탭(제약·인덱스 20 · 관계 50) · 겹침(해소 창 · 자식 고르기 · 시스템 전체) · 키(R · Alt+1/2/3 · 관계 Delete · 시스템 전체 편집 키) ·
  * 훅(keyOps · keyFlow · physOf · 엔터티 클릭 · 관계선 클릭 · 참조 태그).
  */
-import { useEffect } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { useSearchParams } from 'react-router';
 import { keyOps } from '../keys';
 import { ConstraintTab } from '../panel/ConstraintTab';
@@ -21,6 +21,7 @@ import {
   registerPanel,
   registerToolbar,
   setEntityClick,
+  setHold,
   setKeyFlow,
   setKeyOps,
   setOnRelationSelect,
@@ -34,7 +35,9 @@ import { PickerOverlay } from './ChildPicker';
 import { DupOverlay } from './DupDialog';
 import { enterMode, makeRel, setMode } from './flows';
 import { keyFlow } from './KeyBand';
-import { live, relState, resetRel, setRel } from './relStore';
+import { holdSource, live, relState, resetRel, setRel } from './relStore';
+
+const SYS_HOLD = { msg: SYS_RO };
 
 const pcLive: { pc: PhysCtx | null } = { pc: null };
 
@@ -43,11 +46,20 @@ function RelOverlay({ ctx }: { ctx: ModelCtx }) {
   live.ctx = ctx;
   const pc = usePhysCtx(ctx);
   pcLive.pc = pc;
-  setPhysOf(makePhysOf(pc));
+  const physOf = useMemo(() => makePhysOf(pc), [pc]);
+  useLayoutEffect(() => setPhysOf(physOf), [physOf]);
   const [sp] = useSearchParams();
+  const restored = useRef('');
   useEffect(() => {
+    resetRel({ sys: sp.get('sys') === '1' });
+    return () => resetRel();
+    // 영역이 바뀔 때만
+  }, [ctx.area.id]);
+  // 주소 · 기억한 보기 복원은 타입 매핑을 읽은 뒤에(TP2406c-06 — 읽는 동안 물리로 가면 타입 미정으로 그림)
+  useEffect(() => {
+    if (!pc.ready || restored.current === ctx.area.id) return;
+    restored.current = ctx.area.id;
     const sys = sp.get('sys') === '1';
-    resetRel({ sys });
     let m: Mode | null = parseMode(sp.get('mode'));
     if (!m) {
       try {
@@ -61,9 +73,20 @@ function RelOverlay({ ctx }: { ctx: ModelCtx }) {
       setRel({ gateSeen: true });
       setMode(ctx, m, true);
     }
-    return () => resetRel();
-    // 영역이 바뀔 때만
-  }, [ctx.area.id]);
+  }, [ctx.area.id, pc.ready]);
+  // Alt+1/2/3 — 문서 어디서나(도구 막대 초점 포함). 입력 칸 · 시스템 전체에서는 무시(목업 2200 · 103 — TP2406c-08)
+  useEffect(() => {
+    const f = (ev: KeyboardEvent) => {
+      const m = MODE_KEY[ev.code];
+      if (!ev.altKey || ev.ctrlKey || ev.metaKey || !m || ev.defaultPrevented || relState().sys) return;
+      const t = ev.target as HTMLElement | null;
+      if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+      ev.preventDefault();
+      if (live.ctx && pcLive.pc) enterMode(live.ctx, m, pcLive.pc);
+    };
+    document.addEventListener('keydown', f);
+    return () => document.removeEventListener('keydown', f);
+  }, []);
   useEffect(() => {
     if (relState().gate) setRel({ gate: null });
   }, [ctx.selected]);
@@ -87,6 +110,7 @@ export function registerRelExt() {
   if (done) return;
   done = true;
   setKeyOps(keyOps);
+  setHold(holdSource(SYS_HOLD));
   setKeyFlow(keyFlow);
   setRefLabel(RefTag);
   setOnRelationSelect((r) => {
@@ -133,12 +157,6 @@ export function registerRelExt() {
     handle: (e, ctx, single) => {
       const st = relState();
       const mod = e.ctrlKey || e.metaKey;
-      const m = MODE_KEY[e.code];
-      if (e.altKey && !mod && m) {
-        // 시스템 전체에서는 보기를 바꾸지 않음(103)
-        if (!st.sys && pcLive.pc) enterMode(ctx, m, pcLive.pc);
-        return true;
-      }
       if (st.sys) {
         if (EDIT_KEYS.has(e.key) || (single && !mod && !e.altKey && /^[emr]$/i.test(e.key)) || (mod && /^[zy]$/i.test(e.key))) {
           ctx.actions.toast(SYS_RO, 'info');

@@ -2,7 +2,7 @@
  * 도구 막대(406c) — 관계 버튼 + 종류 메뉴(#relmenu — 목업 77 ~ 86줄) · 논리/물리/통합(#lp 90줄) · [시스템 전체](93줄).
  * 관계 도구는 편집 도구(역할 없음 = 숨김 · 지금 못 함 = 흐리게 + 이유 — 406 EditButton). 배타 관계 묶기는 계약에 칸이 없어 메뉴에 두지 않는다(조정자 결정 ③).
  */
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, type KeyboardEvent } from 'react';
 import { EditButton } from '../ext/builtin';
 import type { ModelCtx } from '../registry';
 import { enterMode } from '../relations/flows';
@@ -31,6 +31,10 @@ export function startRelTool(ctx: ModelCtx) {
 export function RelToolButton({ ctx }: { ctx: ModelCtx }) {
   const st = useRel();
   const wrap = useRef<HTMLSpanElement>(null);
+  // 메뉴가 열리면 고른 종류로 초점(키보드로 고르기 — TP2406c-08)
+  useEffect(() => {
+    if (st.menu) wrap.current?.querySelector<HTMLElement>('#relmenu [aria-checked="true"]')?.focus();
+  }, [st.menu]);
   useEffect(() => {
     if (!st.menu) return;
     const f = (ev: MouseEvent) => {
@@ -41,6 +45,30 @@ export function RelToolButton({ ctx }: { ctx: ModelCtx }) {
   }, [st.menu]);
   if (st.sys) return null;
   const on = ctx.tool === 'rel';
+  const back = () => wrap.current?.querySelector<HTMLElement>('#relbtn')?.focus();
+  const pick = (k: RelType) => {
+    setRel({ relType: k, menu: false });
+    back();
+  };
+  const onMenuKey = (ev: KeyboardEvent<HTMLDivElement>) => {
+    const items = [...ev.currentTarget.querySelectorAll<HTMLElement>('[data-rt]')];
+    const i = items.indexOf(document.activeElement as HTMLElement);
+    const go = (j: number) => items[(j + items.length) % items.length]?.focus();
+    ev.stopPropagation();
+    if (ev.key === 'ArrowDown') go(i + 1);
+    else if (ev.key === 'ArrowUp') go(i - 1);
+    else if (ev.key === 'Home') go(0);
+    else if (ev.key === 'End') go(items.length - 1);
+    else if ((ev.key === 'Enter' || ev.key === ' ') && i >= 0) pick(items[i]!.dataset.rt as RelType);
+    else if (ev.key === 'Escape') {
+      setRel({ menu: false });
+      back();
+    } else if (ev.key === 'Tab') {
+      setRel({ menu: false });
+      return;
+    } else return;
+    ev.preventDefault();
+  };
   return (
     <span className="u-rel" ref={wrap}>
       <EditButton
@@ -56,7 +84,7 @@ export function RelToolButton({ ctx }: { ctx: ModelCtx }) {
         <span id="reltype">{REL_LABEL[st.relType]}</span> ▾ <kbd>R</kbd>
       </EditButton>
       {st.menu && ctx.access.state === 'show' && (
-        <div className="menu open" id="relmenu" role="menu" aria-label="관계 종류">
+        <div className="menu open" id="relmenu" role="menu" aria-label="관계 종류" onKeyDown={onMenuKey}>
           {KINDS.map(([k, t]) => (
             <div
               key={k}
@@ -65,7 +93,7 @@ export function RelToolButton({ ctx }: { ctx: ModelCtx }) {
               tabIndex={-1}
               className={`mi${st.relType === k ? ' on' : ''}`}
               data-rt={k}
-              onClick={() => setRel({ relType: k, menu: false })}
+              onClick={() => pick(k)}
             >
               {REL_LABEL[k]} <span className="faint">{t}</span>
             </div>

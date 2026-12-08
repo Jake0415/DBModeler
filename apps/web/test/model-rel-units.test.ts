@@ -1,7 +1,7 @@
 // 모델 화면 관계 · 키 · 물리(T-P2-406c) 순수 함수 — relOps 계획기 · keys(PK 끄기 = FK만 끊기) · physView(명명 · 타입 매핑) · gateA.
 import { describe, expect, it } from 'vitest';
 import * as Y from 'yjs';
-import { applyFkPlan, fromSnapshot, liveItems, toSnapshot, type EntitySnap, type LiveItems, type Snapshot } from '@neodb/model-doc';
+import { applyFkPlan, checkStructure, fromSnapshot, liveItems, toSnapshot, type EntitySnap, type LiveItems, type Snapshot } from '@neodb/model-doc';
 import { DEFAULT_NAMING_TEMPLATE } from '@neodb/domain';
 import { sampleSnapshot } from './modelFixtures';
 import { typeMap } from './catalogServer';
@@ -26,10 +26,15 @@ import {
   pkReach,
   tFam,
   relOf,
+  staleRows,
+  rebaseSeeds,
+  cloneDoc,
   type Choice,
 } from '../src/pages/model/relations/relOps';
 import { deleteKeyAttr, dropPlain, keyOps, pkKids, pkOff, pkOffText, deleteText, pkOn, pkSeeds, kidsNote } from '../src/pages/model/keys';
-import { consOf, makePhysOf, physTypeOf, modeKey, parseMode, type PhysCtx } from '../src/pages/model/phys/physView';
+import { deleteRel, remap, remapSeeds, setKind } from '../src/pages/model/relations/relEdits';
+import { consOf, fkNameOf, physFkMissing, makePhysOf, physTypeOf, modeKey, parseMode, type PhysCtx } from '../src/pages/model/phys/physView';
+import { cardBox, fitView, miniOf, zoomAt } from '../src/pages/model/system/sysLayout';
 import { gateA, gateBannerText, gatePanelText, unmappedIn } from '../src/pages/model/phys/gateA';
 
 const ent = (id: string, name: string, phys: string, attrs: EntitySnap['attrs'] = [], o: Partial<EntitySnap> = {}): EntitySnap => ({ id, name, phys, desc: '', ref: null, imp: null, attrs, ...o });
@@ -454,5 +459,163 @@ describe('물리 값(physView) · 게이트 A', () => {
     expect(gateBannerText(ok, 'P')).toBe('게이트 A · 통과 — 물리 반영 전 점검에서 남은 경고가 없습니다.');
     const long = gateA({ ...items, entities: [ent('e-l', '긴', 'X'.repeat(40), [])] }, sysCtx());
     expect(long.rows[0]).toMatchObject({ code: 'naming', level: 'warning' });
+  });
+});
+
+describe('[TP2406c-01] 속성 del 뒤 원본 Y.Doc 참조 무결성 — 살아 있는 관계에 지운 속성 짝이 남지 않음', () => {
+  const dangling = (doc: Y.Doc) => checkStructure(doc).filter((i) => i.code === 'dangling-fk' || i.code === 'dangling-relation');
+  /** 고객 →(식별) 상품 →(식별) 상품상세 — 손자까지 */
+  const chain = () => {
+    const doc = docOf(
+      snapOf({
+        entities: [
+          ent('A', '고객', 'CUST', [at('a1', '고객번호', 'CUST_NO', { pk: true, nn: true })]),
+          ent('B', '계좌', 'ACCT', [at('b1', '계좌번호', 'ACCT_NO', { pk: true, nn: true })]),
+          ent('C', '거래', 'TRX', [at('c1', '거래번호', 'TRX_NO', { pk: true, nn: true })]),
+        ],
+        relations: [],
+      }),
+    );
+    create(doc, 'A', 'B', 'id');
+    create(doc, 'B', 'C', 'id');
+    return doc;
+  };
+  it('[BH-model-271] [속성만 삭제 (관계 유지)] — 관계는 살고 그 FK 짝은 빠짐', () => {
+    const doc = docOf(sampleSnapshot());
+    deleteKeyAttr(doc, liveItems(doc), 'e-ord', 'a-ocno', 'u1', 'del');
+    const r = toSnapshot(doc).relations.find((x) => x.id === 'r-co')!;
+    expect(r.imp ?? null).toBeNull();
+    expect(liveItems(doc).relations.map((x) => x.id)).toEqual(['r-co']);
+    expect(r.fk).toEqual([]);
+    expect(dangling(doc)).toEqual([]);
+  });
+  it('[BH-model-322] 식별 관계 삭제(FK도) — 손자 관계의 짝도 정리', () => {
+    const doc = chain();
+    const L = liveItems(doc);
+    const rab = L.relations.find((x) => x.from === 'A')!;
+    deleteRel(doc, L, rab, 'del', 'u1');
+    expect(liveItems(doc).relations.map((x) => x.from)).toEqual(['B']);
+    expect(dangling(doc)).toEqual([]);
+  });
+  it('[BH-model-303] 식별 → 비식별 — 손자 FK 지움 뒤 짝 정리', () => {
+    const doc = chain();
+    const L = liveItems(doc);
+    const rab = L.relations.find((x) => x.from === 'A')!;
+    expect(setKind(doc, L, rab, false, [], 'u1').ok).toBe(true);
+    expect(dangling(doc)).toEqual([]);
+  });
+  it('[BH-model-273] PK 지움 — 손자까지 dangling 없음', () => {
+    const doc = chain();
+    deleteKeyAttr(doc, liveItems(doc), 'A', 'a1', 'u1', 'del');
+    expect(dangling(doc)).toEqual([]);
+  });
+});
+
+describe('[TP2406c-02] 식별 관계 FK 짝 바꾸기 — 손자 정리 · 새 키 전파(목업 relMap 3080 ~ 3104)', () => {
+  it('[BH-model-310] 앞 짝의 손자 FK는 지우고 새 짝을 손자에 FK로 전파 · 한 갱신 · dangling 없음', () => {
+    const doc = docOf(
+      snapOf({
+        entities: [
+          ent('A', '고객', 'CUST', [at('a1', '고객번호', 'CUST_NO', { pk: true, nn: true })]),
+          ent('B', '계좌', 'ACCT', [at('b1', '계좌번호', 'ACCT_NO', { pk: true, nn: true }), at('b2', '대표고객번호', 'REP_CUST_NO')]),
+          ent('C', '거래', 'TRX', [at('c1', '거래번호', 'TRX_NO', { pk: true, nn: true })]),
+        ],
+        relations: [],
+      }),
+    );
+    create(doc, 'A', 'B', 'id');
+    create(doc, 'B', 'C', 'id');
+    let L = liveItems(doc);
+    const rab = L.relations.find((x) => x.from === 'A')!;
+    const oldB = rab.fk[0]!.child;
+    const rbc = L.relations.find((x) => x.from === 'B')!;
+    const oldC = rbc.fk.find((f) => f.parent === oldB)!.child;
+    const seeds = remapSeeds(L, rab, 'b2');
+    expect(seeds).toHaveLength(1);
+    const plan = planFk(L, seeds, NO);
+    expect(needRows(plan.rows)).toHaveLength(0);
+    const n = updates(doc);
+    const res = remap(doc, L, rab, 'a1', 'b2', 'u1', plan.rows);
+    expect(res.ok).toBe(true);
+    expect(n()).toBe(1);
+    L = liveItems(doc);
+    expect(checkStructure(doc).filter((i) => i.code === 'dangling-fk')).toEqual([]);
+    const C = L.entities.find((e) => e.id === 'C')!;
+    expect(C.attrs.some((a) => a.id === oldC)).toBe(false);
+    const rbc2 = L.relations.find((x) => x.from === 'B')!;
+    const nc = rbc2.fk.find((f) => f.parent === 'b2');
+    expect(nc).toBeTruthy();
+    expect(C.attrs.find((a) => a.id === nc!.child)!.pk).toBe(true);
+    expect(res.gn).toBe(2);
+    expect(L.entities.find((e) => e.id === 'B')!.attrs.find((a) => a.id === 'b2')!.pk).toBe(true);
+  });
+});
+
+describe('[TP2406c-03] 해소 창 — 사용자가 본 미리보기 기준으로 확정 검사', () => {
+  it('[BH-model-201][LG-R07] 창을 연 뒤 부모 키 타입이 바뀌면 stale 행 오류 · 다시 맞춘 씨앗은 새 타입으로 미리보기', () => {
+    const doc = docOf(sampleSnapshot());
+    const base = cloneDoc(doc);
+    const L0 = liveItems(doc);
+    const o = relationCreate(L0, 'e-cust', 'e-ord', 'nonid', 'r2')!;
+    if (o.t !== 'plan') throw new Error('plan');
+    const p0 = planFk(L0, o.seeds, NO, createOpts(o));
+    expect(staleRows(base, doc, p0.rows).size).toBe(0);
+    ed.setAttr(doc, 'e-cust', 'a-cno', { len: 20 });
+    const L1 = liveItems(doc);
+    const p1 = planFk(L1, o.seeds, NO, createOpts(o));
+    const st = staleRows(base, doc, p1.rows);
+    expect([...st.values()]).toEqual(['모델이 그사이 바뀌었습니다 — 항목을 다시 확인하고 확정하세요']);
+    const seeds2 = rebaseSeeds(L1, o.seeds);
+    expect(seeds2[0]!.key.len).toBe(20);
+    expect(staleRows(cloneDoc(doc), doc, planFk(L1, seeds2, NO, createOpts(o)).rows).size).toBe(0);
+  });
+});
+
+describe('[TP2406c-05] 시스템 전체 카드 배치 · 맞춤 · 미니맵(sysLayout)', () => {
+  it('[BH-model-109][BH-model-113] 카드는 겹치지 않고, 맞춤은 모든 카드 경계 기준', () => {
+    const boxes = [0, 1, 2, 3, 4].map(cardBox);
+    for (let i = 0; i < boxes.length; i++)
+      for (let j = i + 1; j < boxes.length; j++) {
+        const a = boxes[i]!, b = boxes[j]!;
+        expect(a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y).toBe(true);
+      }
+    const v = fitView(boxes, 800, 500, 112);
+    expect(v.z).toBeCloseTo(Math.max(0.3, Math.min(1.2, 720 / 930, (500 - 112 - 110) / 320)));
+    expect(v.y).toBeCloseTo(112 - 130 * v.z);
+    expect(fitView(boxes, 0, 0, 112).z).toBe(0.3);
+    const z = zoomAt({ z: 1, x: 0, y: 0 }, 100, 100, 2);
+    expect(z).toEqual({ z: 2, x: -100, y: -100 });
+    const m = miniOf(boxes, v, 800, 500)!;
+    expect(m.rects).toHaveLength(5);
+    expect(m.frame.w).toBeGreaterThan(0);
+  });
+});
+
+describe('[TP2406c-09] 물리 FK 성립 판정 — 부모 테이블 · 부모 PK · 자식 FK 컬럼 물리명이 없으면 FK 누락(목업 fkOf)', () => {
+  const L = () => liveItems(docOf(sampleSnapshot()));
+  const withAttr = (items: LiveItems, eid: string, aid: string, o: Partial<EntitySnap['attrs'][number]>): LiveItems => ({
+    ...items,
+    entities: items.entities.map((e) => (e.id !== eid ? e : { ...e, attrs: e.attrs.map((a) => (a.id === aid ? { ...a, ...o } : a)) })),
+  });
+  const withEnt = (items: LiveItems, eid: string, o: Partial<EntitySnap>): LiveItems => ({ ...items, entities: items.entities.map((e) => (e.id === eid ? { ...e, ...o } : e)) });
+  const ordOf = (items: LiveItems) => items.entities.find((e) => e.id === 'e-ord')!;
+  const sysCtx = (): PhysCtx => ({ dbms: 'Oracle', naming: { ...DEFAULT_NAMING_TEMPLATE }, map: typeMap('ERP') });
+  it('[BH-model-291][BH-model-310][PH-R03] 자식 FK 컬럼 물리명 없음 → FK 누락 · 인덱스 없음 · 논리명이 제약 열에 들어가지 않음', () => {
+    const a = withAttr(L(), 'e-ord', 'a-ocno', { phys: '' });
+    const r = a.relations[0]!;
+    expect(physFkMissing(a, r)).toBe('FK 컬럼 물리명 없음');
+    const c = consOf(a, ordOf(a), sysCtx());
+    expect(c.rows.filter((x) => x.kind === 'FK')).toEqual([{ kind: 'FK', name: 'FK 누락', cols: '—', note: 'FK 컬럼 물리명 없음', warn: true }]);
+    expect(c.rows.some((x) => x.kind === 'IX')).toBe(false);
+    expect(fkNameOf(a, r, sysCtx())).toBeNull();
+  });
+  it('[BH-model-291] 부모 PK 물리명 없음 · 부모 테이블 물리명 없음 → FK 누락', () => {
+    const b = withAttr(L(), 'e-cust', 'a-cno', { phys: '' });
+    expect(physFkMissing(b, b.relations[0]!)).toBe('고객 PK 물리명 없음');
+    expect(consOf(b, ordOf(b), sysCtx()).rows.find((x) => x.kind === 'FK')).toMatchObject({ name: 'FK 누락', warn: true });
+    const t = withEnt(L(), 'e-cust', { phys: '' });
+    expect(physFkMissing(t, t.relations[0]!)).toBe('고객 테이블 물리명 없음');
+    expect(consOf(t, ordOf(t), sysCtx()).rows.find((x) => x.kind === 'FK')).toMatchObject({ name: 'FK 누락', note: '고객 테이블 물리명 없음' });
+    expect(physFkMissing(L(), L().relations[0]!)).toBeNull();
   });
 });

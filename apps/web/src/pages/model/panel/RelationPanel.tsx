@@ -8,9 +8,9 @@ import { liveItems, newId, type RelationSnap } from '@neodb/model-doc';
 import type { ModelCtx } from '../registry';
 import { dropLeft, eul, focusRel, startDup } from '../relations/flows';
 import * as re from '../relations/relEdits';
-import { cascadeBlockers, cascadeChain, childRelsOf, DELS, fkMissing, idLoop, issueText, KCARD, KOPT, loopMsg, mnPlan, nullable, pkReach, relCols, relOf, ukOf, type PlanRow } from '../relations/relOps';
+import { cascadeBlockers, cascadeChain, childRelsOf, DELS, fkMissing, idLoop, KCARD, KOPT, loopMsg, mnPlan, nullable, pkReach, relCols, relOf, ukOf, type PlanRow } from '../relations/relOps';
 import { setRel, useRel } from '../relations/relStore';
-import { fkNameOf } from '../phys/physView';
+import { fkNameOf, physFkMissing } from '../phys/physView';
 import { usePhysCtx } from '../phys/usePhys';
 
 const CHILD_END: Record<string, string> = { '0n': 'url(#m-many0)', '1n': 'url(#m-many)', '01': 'url(#m-one0)', '1': 'url(#m-one)' };
@@ -61,7 +61,8 @@ function RelBody({ ctx, r }: { ctx: ModelCtx; r: RelationSnap }) {
   const s = relOf(items, r), cols = relCols(items, r), self = r.from === r.to, ident = r.kind === 'id';
   const pN = self ? `상위 ${p.name}` : p.name, cN = self ? `하위 ${c.name}` : c.name;
   const pk = p.attrs.filter((a) => a.pk);
-  const miss = fkMissing(items, r);
+  // FK 반영 · 누락은 물리 성립 판정을 제약 탭과 함께 쓴다(목업 fkOf — TP2406c-09)
+  const miss = physFkMissing(items, r);
   const fkName = fkNameOf(items, r, pc);
   const uk = ukOf(items, r);
   const guard = () => !ro && ctx.actions.guard();
@@ -105,16 +106,35 @@ function RelBody({ ctx, r }: { ctx: ModelCtx; r: RelationSnap }) {
       const twin = r.fk.find((f) => f.child === x.id && f.parent !== pkId);
       if (twin) return ctx.actions.toast(`${x.name}은(는) 이미 ${p.attrs.find((a) => a.id === twin.parent)?.phys ?? ''}의 짝입니다 — 한 컬럼은 부모 키 하나만 받습니다`, 'info');
     }
-    const res = re.remap(ctx.doc, items, r, pkId, child, ctx.me.id);
-    if (!res.ok) return ctx.actions.toast(issueText(res.issues[0]!), 'danger');
-    const it2 = liveItems(ctx.doc);
-    const r2 = it2.relations.find((y) => y.id === r.id)!;
-    const m2 = fkMissing(it2, r2);
-    after(
-      (m2 ? `FK 짝을 바꿨습니다 — 아직 ${m2}` : `FK 짝을 맞췄습니다 · ${relCols(it2, r2).map((a) => a.phys || a.name).join(', ')} → ${p.phys}`) +
-        (res.fit ? ' · 타입 · 도메인을 부모 키에 맞춤' : '') +
-        (res.dropped ? ` · 자동으로 만든 ${res.dropped} 컬럼은 지웠습니다` : ''),
-    );
+    /* 식별 관계 = 새 짝이 키가 되므로 손자 전파를 해소 계획으로(겹침이 있으면 해소 창) — 확정 때 새 짝과 한 트랜잭션 */
+    const run = (rows: PlanRow[]) => {
+      if (!ctx.actions.guard()) return null;
+      const cur = liveItems(ctx.doc);
+      const cr = cur.relations.find((y) => y.id === r.id);
+      if (!cr) return null;
+      const res = re.remap(ctx.doc, cur, cr, pkId, child, ctx.me.id, rows);
+      if (!res.ok) return res.issues;
+      const it2 = liveItems(ctx.doc);
+      const r2 = it2.relations.find((y) => y.id === r.id)!;
+      const m2 = fkMissing(it2, r2);
+      if (res.gn) ctx.actions.toast(`손자 엔터티의 FK ${res.gn}개도 함께 맞췄습니다`, 'info');
+      after(
+        (m2 ? `FK 짝을 바꿨습니다 — 아직 ${m2}` : `FK 짝을 맞췄습니다 · ${relCols(it2, r2).map((a) => a.phys || a.name).join(', ')} → ${p.phys}`) +
+          (res.fit ? ' · 타입 · 도메인을 부모 키에 맞춤' : '') +
+          (res.dropped ? ` · 자동으로 만든 ${res.dropped} 컬럼은 지웠습니다` : ''),
+      );
+      return null;
+    };
+    startDup(ctx, {
+      seeds: re.remapSeeds(items, r, child),
+      opts: {},
+      twin: null,
+      anchor: c.id,
+      back: `#rp-body [data-rmap="${pkId}"]`,
+      cancelLabel: 'FK 짝 변경 취소',
+      cancelMsg: 'FK 짝 변경을 취소했습니다 — 모델은 그대로입니다',
+      done: run,
+    });
   };
   /* 유형 바꾸기 — 미리보기 → [적용](0.3초 뒤) → 손자에 겹침이 있으면 해소 창(446) */
   const applyKind = (k: 'id' | 'nonid') => {
@@ -511,7 +531,7 @@ function DelBand({ ctx, r, onCancel, onPick }: { ctx: ModelCtx; r: RelationSnap;
       ? [['keep', '일반 컬럼으로 남김'], ['del', '이 관계의 역할 컬럼만 삭제']]
       : [['keep', '일반 컬럼으로 남김'], ['del', 'FK 컬럼도 삭제']];
   const gt = [...new Set(grand.map((g) => g.ent.name))];
-  const miss = fkMissing(items, r);
+  const miss = physFkMissing(items, r);
   const cancel = () => {
     onCancel();
     requestAnimationFrame(() => document.getElementById('rel-del')?.focus());

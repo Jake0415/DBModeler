@@ -62,12 +62,30 @@ export interface ConsRow {
 const colsOf = (list: AttrSnap[]) => list.map((a) => a.phys || a.name).join(', ');
 const DEL_NOTE: Record<string, string> = { cascade: 'CASCADE', setnull: 'SET NULL' };
 
+/**
+ * 물리 FK 성립 판정(목업 fkOf — 관계 패널 · 제약 탭 · DDL이 함께 쓴다, TP2406c-09) — 논리 짝(fkMissing)이 맞아도
+ * 부모 · 자식 테이블 물리명, 부모 PK 물리명, 자식 FK 컬럼 물리명 중 하나라도 없으면 ‘FK 누락’. null = 성립.
+ */
+export function physFkMissing(items: LiveItems, r: RelationSnap): string | null {
+  const why = fkMissing(items, r);
+  if (why || r.kind === 'mn') return why;
+  const p = items.entities.find((x) => x.id === r.from), c = items.entities.find((x) => x.id === r.to);
+  if (!p || !c) return null;
+  if (!p.phys || !c.phys) return `${c.phys ? p.name : c.name} 테이블 물리명 없음`;
+  const pk = p.attrs.filter((a) => a.pk);
+  if (pk.some((a) => !a.phys)) return `${p.name} PK 물리명 없음`;
+  const cols = pk.map((k) => c.attrs.find((a) => a.id === r.fk.find((f) => f.parent === k.id)?.child));
+  const have = cols.filter((a) => a?.phys).length;
+  if (have === pk.length) return null;
+  return have ? `부모 PK ${pk.length}개 중 ${have}개만 대응 — 나머지 컬럼 지정 필요` : 'FK 컬럼 물리명 없음';
+}
+
 /** 제약 · 인덱스 탭(물리 · 통합) — 테이블명이 없으면 경고만 */
 export function consOf(items: LiveItems, e: EntitySnap, ctx: PhysCtx): { warn: string | null; rows: ConsRow[] } {
   if (!e.phys) return { warn: '테이블 물리명이 정해지지 않아 제약조건 이름을 만들 수 없습니다 — 게이트 A 경고', rows: [] };
   const byId = (id: string) => items.entities.find((x) => x.id === id);
   const fks = items.relations.filter((r) => r.to === e.id && r.kind !== 'mn');
-  const ok = fks.filter((r) => !fkMissing(items, r));
+  const ok = fks.filter((r) => !physFkMissing(items, r));
   const names = namesFor(ctx.naming, { entityStdName: e.phys, parents: ok.map((r) => byId(r.from)?.phys ?? ''), indexCount: ok.length }, ctx.dbms);
   const table = names.find((n) => n.kind === 'table')!.name;
   const fkNames = names.filter((n) => n.kind === 'fk');
@@ -78,7 +96,7 @@ export function consOf(items: LiveItems, e: EntitySnap, ctx: PhysCtx): { warn: s
     if (u) rows.push({ kind: 'UK', name: `${table}_UK${rows.filter((x) => x.kind === 'UK').length + 1}`, cols: u.join(', '), note: '' });
   });
   fks.forEach((r) => {
-    const why = fkMissing(items, r);
+    const why = physFkMissing(items, r);
     if (why) return rows.push({ kind: 'FK', name: 'FK 누락', cols: '—', note: why, warn: true });
     const i = ok.indexOf(r);
     const p = byId(r.from);
@@ -91,8 +109,8 @@ export function consOf(items: LiveItems, e: EntitySnap, ctx: PhysCtx): { warn: s
 /** 관계의 FK 제약 이름(관계 패널 · 통합 관계선) — 없으면 null */
 export function fkNameOf(items: LiveItems, r: RelationSnap, ctx: PhysCtx): string | null {
   const c = items.entities.find((x) => x.id === r.to);
-  if (!c || r.kind === 'mn' || fkMissing(items, r)) return null;
-  const ok = items.relations.filter((x) => x.to === c.id && x.kind !== 'mn' && !fkMissing(items, x));
+  if (!c || r.kind === 'mn' || physFkMissing(items, r)) return null;
+  const ok = items.relations.filter((x) => x.to === c.id && x.kind !== 'mn' && !physFkMissing(items, x));
   if (!c.phys) return null;
   const rows = consOf(items, c, ctx).rows.filter((x) => x.kind === 'FK' && !x.warn);
   return rows[ok.findIndex((x) => x.id === r.id)]?.name ?? null;

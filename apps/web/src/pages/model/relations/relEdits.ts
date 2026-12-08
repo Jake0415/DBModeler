@@ -8,7 +8,8 @@ import { addEntity, applyFkPlan, attrExpect, attrsOf, lastOrd, newId, relationsM
 import { LOCAL } from '../collabPort';
 import * as ed from '../edits';
 import { PlanFail } from '../keys';
-import { pkReach, relCols, relOf, toFkPlan, type PlanRow } from './relOps';
+import { prunePairs } from './prune';
+import { childRelsOf, pkReach, relCols, relOf, toFkPlan, type PlanRow, type Seed } from './relOps';
 
 const relY = (w: Y.Doc, id: string): YMap => {
   const r = relationsMap(w).get(id);
@@ -130,6 +131,7 @@ export function setKind(doc: Y.Doc, items: LiveItems, r: RelationSnap, toId: boo
       if (y.get('onDelete') === 'setnull') y.set('onDelete', 'none');
       applyIn(w, rows);
     }
+    prunePairs(w);
   });
   return res.ok ? { ...res, down } : res;
 }
@@ -139,7 +141,7 @@ export function setKind(doc: Y.Doc, items: LiveItems, r: RelationSnap, toId: boo
  * 앞 짝이 관계가 스스로 만든 역할 컬럼(ORG_ · UPR_ + 키 물리명)이고 새 짝이 있으면 그 컬럼은 지운다.
  * 돌려준 값: 지운 자동 컬럼 이름 · 맞춤 여부
  */
-export function remap(doc: Y.Doc, items: LiveItems, r: RelationSnap, pk: string, child: string, by: string): ApplyResult & { dropped?: string; fit?: boolean } {
+export function remap(doc: Y.Doc, items: LiveItems, r: RelationSnap, pk: string, child: string, by: string, rows: PlanRow[] = []): ApplyResult & { dropped?: string; fit?: boolean; gn?: number } {
   const p = items.entities.find((e) => e.id === r.from)!, c = items.entities.find((e) => e.id === r.to)!;
   const key = p.attrs.find((a) => a.id === pk)!;
   const prevPair = r.fk.find((f) => f.parent === pk);
@@ -148,14 +150,19 @@ export function remap(doc: Y.Doc, items: LiveItems, r: RelationSnap, pk: string,
   const bare = prev ? prev.phys.replace(/^(ORG_|UPR_)/, '') : '';
   const auto = !!prev && !!x && bare !== prev.phys && (bare === key.phys || bare.replace(/_\d+$/, '') === key.phys);
   const fit = !!x && (x.type !== key.type || x.len !== key.len || x.scale !== key.scale || (x.dom ?? null) !== (key.dom ?? null));
+  /* 식별 관계의 앞 짝이 자식 PK였으면 그 키가 닿은 손자 FK를 지운다(목업 relMap — pkReach) */
+  const grand = prev && prev.id !== child && r.kind === 'id' && prev.pk && r.from !== r.to ? pkReach(items, c.id, prev.id) : [];
   const res = atomic(doc, (w) => {
     const y = relY(w, r.id);
+    const grp = newId();
     dropPairs(y, (_c, par) => par === pk);
+    for (const g of grand) attrY(w, g.ent.id, g.attr.id)?.set('del', mark(by, grp));
     if (prev && prev.id !== child) {
       const pv = attrY(w, r.to, prev.id);
-      if (pv && auto) pv.set('del', mark(by, newId()));
+      if (pv && auto) pv.set('del', mark(by, grp));
       else if (pv && r.kind === 'id' && pv.get('pk') === true) pv.set('pk', false);
     }
+    prunePairs(w);
     if (!x) return;
     const plan = {
       rows: [
@@ -171,8 +178,19 @@ export function remap(doc: Y.Doc, items: LiveItems, r: RelationSnap, pk: string,
     };
     const a = applyFkPlan(w, plan);
     if (!a.ok) throw new PlanFail(a);
+    /* 새 짝이 식별 관계의 키가 됐으면 손자에 FK 전파(해소 계획 rows — 이름 겹침은 해소 창에서 정함) */
+    applyIn(w, rows);
   });
-  return res.ok ? { ...res, dropped: auto && prev ? prev.phys || prev.name : undefined, fit } : res;
+  return res.ok ? { ...res, dropped: auto && prev ? prev.phys || prev.name : undefined, fit, gn: grand.length + rows.length } : res;
+}
+/** FK 짝 바꾸기에서 손자로 내려보낼 씨앗 — 식별 관계에서 새 짝이 아직 PK가 아니면(목업 relMap dupFlow seeds) */
+export function remapSeeds(items: LiveItems, r: RelationSnap, child: string): Seed[] {
+  const c = items.entities.find((e) => e.id === r.to);
+  const x = child ? c?.attrs.find((a) => a.id === child) : undefined;
+  if (!c || !x || r.kind !== 'id' || x.pk || r.from === r.to) return [];
+  return childRelsOf(items.relations, c.id)
+    .filter((r2) => r2.id !== r.id)
+    .map((rel) => ({ rel, key: { ...x, pk: true } }));
 }
 
 /** 관계 삭제 — del: FK 컬럼도(식별이면 손자 FK까지) · keep: 컬럼은 남김(식별 자식은 PK 그대로) · plain: PK에서 빼고 일반 컬럼 */
@@ -191,6 +209,7 @@ export function deleteRel(doc: Y.Doc, items: LiveItems, r: RelationSnap, opt: 'd
         else if (opt === 'plain' && x.get('pk') === true) x.set('pk', false);
       }
       relY(w, r.id).set('del', mark(by, grp));
+      prunePairs(w);
     },
     LOCAL,
   );

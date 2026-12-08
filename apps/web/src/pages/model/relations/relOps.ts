@@ -4,7 +4,7 @@
  * 그래서 ‘이 관계가 이미 그 키를 나른다’ = 관계 fk 짝에 그 부모 키가 있음, ‘다른 관계의 FK’ = 다른 관계 fk 짝의 child.
  * 계획(PlanRow)은 해소 창이 그대로 그리고, 확정하면 toFkPlan으로 model-doc FkPlan(안정 id · 미리보기 expect)을 만들어 applyFkPlan 한 번에 적용한다(M-1 · LG-R07).
  */
-import type * as Y from 'yjs';
+import * as Y from 'yjs';
 import { attrExpect, newId, type AttrSnap, type EntitySnap, type FkPair, type FkPlan, type FkPlanRow, type LiveItems, type PlanIssue, type RelKind, type RelationInput, type RelationSnap } from '@neodb/model-doc';
 
 export type RelType = 'nonid' | 'id' | 'one' | 'mn';
@@ -393,3 +393,35 @@ export function mnPlan(items: LiveItems, r: RelationSnap): { name: string; phys:
 
 /** 관계 탭 · 목록의 종류 글(목업 299) */
 export const relKindText = (r: RelationSnap) => REL_LABEL[r.kind as RelType] ?? r.kind;
+
+/* ---------- 해소 창 미리보기 기준(TP2406c-03) ---------- */
+/** 창을 열 때 문서 사본 — 확정 때 사용자가 본 값과 지금 문서를 비교하는 기준 */
+export function cloneDoc(doc: Y.Doc): Y.Doc {
+  const d = new Y.Doc({ gc: doc.gc });
+  Y.applyUpdate(d, Y.encodeStateAsUpdate(doc));
+  return d;
+}
+const SEEN_KEYS = ['name', 'phys', 'type', 'len', 'scale', 'pk', 'dom'] as const;
+const sameAttr = (base: Y.Doc, now: Y.Doc, eid: string, aid: string) => {
+  const a = attrExpect(base, eid, aid);
+  if (!a) return true; // 창을 열 때 없던 것(계획이 만드는 엔터티 · 속성) — 비교할 미리보기 없음
+  const b = attrExpect(now, eid, aid);
+  return !!b && SEEN_KEYS.every((k) => a[k] === b[k]);
+};
+/** 미리보기 기준(base)과 지금 문서(now)가 다른 행 — 행 key → 오류 문구. 부모 키 · 사용할 속성의 이름 · 물리명 · 타입 · 길이 · 소수 · PK · 도메인 */
+export function staleRows(base: Y.Doc, now: Y.Doc, rows: PlanRow[]): Map<string, string> {
+  const out = new Map<string, string>();
+  const msg = issueText({ code: 'stale' } as PlanIssue);
+  for (const w of rows) {
+    const bad = (w.k.id && !sameAttr(base, now, w.rel.from, w.k.id)) || (w.choice === 'use' && w.x && !sameAttr(base, now, w.rel.to, w.x.id));
+    if (bad) out.set(w.key, msg);
+  }
+  return out;
+}
+/** 씨앗의 부모 키를 지금 문서 값으로(PK 표시는 씨앗 그대로 — PK 켜기는 같은 트랜잭션에서 켠다) */
+export function rebaseSeeds(items: LiveItems, seeds: Seed[]): Seed[] {
+  return seeds.map((s) => {
+    const cur = items.entities.find((e) => e.id === s.rel.from)?.attrs.find((a) => a.id === s.key.id);
+    return cur ? { ...s, key: { ...cur, pk: s.key.pk } } : s;
+  });
+}

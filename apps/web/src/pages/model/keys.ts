@@ -7,6 +7,7 @@ import * as Y from 'yjs';
 import { applyFkPlan, attrsOf, entitiesMap, lastOrd, newId, relationsMap, transactAtomic, type ApplyResult, type AttrSnap, type DelMark, type EntitySnap, type LiveItems, type RelationSnap, type YMap } from '@neodb/model-doc';
 import { LOCAL } from './collabPort';
 import type { KeyOps } from './registry';
+import { prunePairs } from './relations/prune';
 import { childRelsOf, keyOf, toFkPlan, type PlanRow, type Seed } from './relations/relOps';
 
 export interface Kid {
@@ -150,6 +151,7 @@ export function deleteKeyAttr(doc: Y.Doc, items: LiveItems, eid: string, aid: st
         relMap(w, r.id)!.set('del', mark(by, grp));
       }
       attrY(w, eid, aid).set('del', mark(by, grp));
+      prunePairs(w);
     },
     LOCAL,
   );
@@ -169,6 +171,7 @@ export function dropPlain(doc: Y.Doc, items: LiveItems, list: Array<{ eid: strin
       (w) => {
         const grp = newId();
         for (const { eid, aid } of ok) attrY(w, eid, aid).set('del', mark(by, grp));
+        prunePairs(w);
       },
       LOCAL,
     );

@@ -5,11 +5,11 @@
  * 확정 = spec.done(rows) → applyFkPlan 한 번. 문서와 어긋나면(PlanIssue) 그 행에 오류.
  */
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
-import type { PlanIssue } from '@neodb/model-doc';
+import { liveItems, type PlanIssue } from '@neodb/model-doc';
 import type { ModelCtx } from '../registry';
 import { focusNode, focusRel } from './flows';
-import { changeText, issueText, needRows, planFk, type Choice, type PlanRow } from './relOps';
-import { setRel, useRel, type DupSpec } from './relStore';
+import { changeText, cloneDoc, issueText, needRows, planFk, rebaseSeeds, staleRows, type Choice, type PlanRow } from './relOps';
+import { setRel, useRel, withoutHold, type DupSpec } from './relStore';
 
 export function DupOverlay({ ctx }: { ctx: ModelCtx }) {
   const st = useRel();
@@ -23,7 +23,11 @@ function DupDialog({ ctx, spec }: { ctx: ModelCtx; spec: DupSpec }) {
   const [rowErr, setRowErr] = useState<Map<string, string>>(new Map());
   const [msg, setMsg] = useState('');
   const box = useRef<HTMLDivElement>(null);
-  const plan = useMemo(() => planFk(ctx.items, spec.seeds, ch, spec.opts), [ctx.items, spec, ch]);
+  /* 사용자가 본 미리보기 기준(TP2406c-03) — 창을 연 때의 문서 사본과 씨앗. 확정 때 지금 문서와 다르면 문서는 그대로 두고 행 오류 · 기준을 새로 맞춤 */
+  const [base, setBase] = useState(() => cloneDoc(ctx.doc));
+  const [seeds, setSeeds] = useState(spec.seeds);
+  useEffect(() => () => base.destroy(), [base]);
+  const plan = useMemo(() => planFk(ctx.items, seeds, ch, spec.opts), [ctx.items, seeds, spec, ch]);
   const N = needRows(plan.rows);
   const [shown, setShown] = useState(() => new Set(N.map((w) => w.key)));
   const modal = shown.size > 1;
@@ -56,6 +60,13 @@ function DupDialog({ ctx, spec }: { ctx: ModelCtx; spec: DupSpec }) {
   };
   const ok = () => {
     if (plan.fail) return setMsg(plan.fail);
+    const st = staleRows(base, ctx.doc, plan.rows);
+    if (st.size) {
+      setRowErr(st);
+      setBase(cloneDoc(ctx.doc));
+      setSeeds(rebaseSeeds(liveItems(ctx.doc), seeds));
+      return setMsg(issueText({ code: 'stale' } as PlanIssue));
+    }
     if (!N.length) {
       close();
       spec.done(plan.rows);
@@ -70,7 +81,7 @@ function DupDialog({ ctx, spec }: { ctx: ModelCtx; spec: DupSpec }) {
       box.current?.querySelector<HTMLInputElement>(`[data-key="${CSS.escape(bad.key)}"] [data-newn]`)?.focus();
       return setMsg('새 이름을 확인하세요 — 겹치는 이름이 있습니다');
     }
-    const issues: PlanIssue[] | null = spec.done(plan.rows);
+    const issues: PlanIssue[] | null = withoutHold(() => spec.done(plan.rows));
     if (!issues?.length) return close();
     const m = new Map<string, string>();
     for (const i of issues) {

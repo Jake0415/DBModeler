@@ -36,7 +36,7 @@ import { ModelHead } from './ModelHead';
 import { editAccessOf, lockToast, parseModelSearch, runtimeBlock } from './modelRules';
 import { makePerfSnapshot } from './perfModel';
 import { RightPanel } from './panel/RightPanel';
-import { bannerItems, hooks, keyHandlers, overlays, toolbarItems, type ModelActions, type ModelCtx, type Tool } from './registry';
+import { bannerItems, holdNow, hooks, keyHandlers, overlays, toolbarItems, type ModelActions, type ModelCtx, type Tool } from './registry';
 import { ConfirmDialog } from '../../shell/ConfirmDialog';
 import '@xyflow/react/dist/base.css';
 import '../../styles/model.css';
@@ -247,7 +247,12 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
   };
   const guard = (): boolean => {
     const b = writeBlock();
-    if (!b) return true;
+    if (!b) {
+      const h = holdNow();
+      if (!h) return true;
+      toast(h.msg, 'info');
+      return false;
+    }
     const acts: ToastAction[] = b.lock ? [{ label: '새로고침', fn: reload }] : [];
     toast(b.msg, b.danger ? 'danger' : 'info', acts);
     return false;
