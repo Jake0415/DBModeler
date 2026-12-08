@@ -1,0 +1,460 @@
+/**
+ * 406g 연결 훅 — 모델 화면(ModelPage)이 부른다. 다이어그램 보기 · 표 보기 · 작은 창 · 왼쪽 사전 탭 · 트리 연동 · 끌어 놓기 · 트리 명령 이어받기를 한곳에.
+ * - 보기: ?view= → 이 사용자 · 영역의 마지막 보기(neodb-model-view-<사용자>-<영역>) → 전체(BH-model-011 · 115).
+ * - 표 보기: [표] · Ctrl+F(트리 안 제외 — 227) · 트리 ‘표 보기 · 일괄 편집’. 열 때 사전 탭이면 모델 탭으로(사전 칸 접힘), 닫으면 되돌리고 초점은 연 곳(없으면 [다이어그램]) — 369 · 370.
+ * - 끌어 놓기: 사전 용어 → 엔터티 위(075 ~ 077) · 트리 엔터티 → 캔버스(392 ~ 394). 다른 영역 엔터티는 601 대기라 받지 않는다(임시 문구 — 보고).
+ * - 모든 편집은 실행 순간 guard(406 규칙). 쓰기는 406 edits(엔터티 · 속성) · viewOps(views 맵)만.
+ */
+import { useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode, type RefObject } from 'react';
+import { createPortal } from 'react-dom';
+import { useLocation } from 'react-router';
+import type * as Y from 'yjs';
+import { liveItems, type LiveItems } from '@neodb/model-doc';
+import type { ApiClient, Area, DictSearchItem, Me } from '@neodb/api-client';
+import { canUser } from '@neodb/rules';
+import { meToActor, rulesCtxFor } from '../../../session/access';
+import { ConfirmDialog } from '../../../shell/ConfirmDialog';
+import type { ToastAction } from '../../../shell/Toast';
+import { ENT_MIME } from '../../../shell/ModelObjTree';
+import { bridgeState, leaveTree, openDictTab, publishTree, setTreeHandler, setTreeTab, takeTreeCmd, useTreeBridge, type TreeEvent } from '../../../shell/treeCmdBus';
+import { josa } from '../../system/areaRules';
+import type { CanvasHandle } from '../canvas/Canvas';
+import type { Layout } from '../canvas/toFlow';
+import { activeTerm, domainOfTerm } from '../dictPort';
+import * as ed from '../edits';
+import type { EditAccess } from '../modelRules';
+import { hooks } from '../registry';
+import { runTreeCmd, type TreeCmdDeps } from '../treeCmd';
+import { AttrGrid } from '../grid/AttrGrid';
+import { DictTab, TERM_MIME } from '../dict/DictTab';
+import { termAttrInput } from '../dict/dictModel';
+import type { GApi, ViewAsk } from './gApi';
+import { ViewPop } from './ViewPop';
+import { inView, initialView, isUserView, itemsInView, viewKey, viewList } from './viewModel';
+import * as vo from './viewOps';
+
+const jr = (w: string, p: '을/를' | '은/는') => josa(w, p).slice(w.length);
+const ALL = ed.ALL_VIEW;
+export const REF_LATER = '다른 업무 영역 엔터티는 아직 참조로 가져올 수 없습니다';
+export const HL_MS = 2400;
+
+const readStore = (k: string): string | null => {
+  try {
+    return localStorage.getItem(k);
+  } catch {
+    return null;
+  }
+};
+
+/** 지금 보기(주소 → 기억 → 전체) · 고르기(기억) — 편집기 앞쪽에서 부른다 */
+export function useViewState(uid: string, areaId: string, items: LiveItems) {
+  const loc = useLocation();
+  const key = viewKey(uid, areaId);
+  const [chosen, setChosen] = useState<string>(() => new URLSearchParams(loc.search).get('view') ?? readStore(key) ?? ALL);
+  const viewId = initialView(items, chosen, null);
+  const setViewId = (id: string) => {
+    setChosen(id);
+    try {
+      localStorage.setItem(key, id);
+    } catch {
+      /* 기억하지 못해도 보기는 바뀐다 */
+    }
+  };
+  return { viewId, setViewId };
+}
+
+export interface GDeps {
+  me: Me;
+  today: string;
+  area: Area;
+  api: ApiClient;
+  doc: Y.Doc;
+  items: LiveItems;
+  layout: Layout;
+  access: EditAccess;
+  selected: string | null;
+  viewId: string;
+  setViewId(id: string): void;
+  canvas: RefObject<CanvasHandle | null>;
+  guard(): boolean;
+  toast(text: string, type?: 'success' | 'info' | 'danger', actions?: ToastAction[]): void;
+  edited(text: string): void;
+  select(id: string | null): void;
+  selectAttr(aid: string | null): void;
+  openPanel(): void;
+  setTool(t: 'entity'): void;
+  startAttr(eid: string): void;
+  renameEnt(id: string): void;
+  renameAttr(eid: string, aid: string): void;
+  askDelete(id: string): void;
+}
+
+export function useModelG(d: GDeps) {
+  const L = useRef(d);
+  L.current = d;
+  const { items, viewId, access } = d;
+  const canEdit = access.state === 'show';
+  const [grid, setGrid] = useState(false);
+  const [ask, setAsk] = useState<ViewAsk | null>(null);
+  const [drop, setDrop] = useState(false);
+  const [live, setLive] = useState('');
+  const [attrDel, setAttrDel] = useState<{ eid: string; aid: string; why: string } | null>(null);
+  const gridFrom = useRef<HTMLElement | null>(null);
+  const tabWas = useRef<'m' | 'd'>('m');
+  const br = useTreeBridge();
+  const views = useMemo(() => viewList(items), [items]);
+  const curName = views.find((v) => v.id === viewId)?.name ?? '';
+
+  /* ----- 보기 ----- */
+  const setView = (id: string) => {
+    const x = L.current;
+    // 방금 만든 보기도 열 수 있게 지금 문서에서 확인(화면 값은 다음 그리기에 따라온다)
+    const now = liveItems(x.doc);
+    const to = id === ALL || isUserView(now, id) ? id : ALL;
+    x.setViewId(to);
+    closeGrid();
+    if (x.selected && !inView(now, to, x.selected)) x.select(null);
+    setTimeout(() => x.canvas.current?.fitAll(), 0);
+    setLive(`보기 ${viewList(now).find((v) => v.id === to)?.name ?? ''} 열림`);
+  };
+  const openAsk = (a: ViewAsk) => {
+    const x = L.current;
+    if (!x.guard()) return;
+    if ((a.kind === 'ren' || a.kind === 'del') && a.id === ALL) return x.toast(a.kind === 'ren' ? '전체 보기는 이름을 바꿀 수 없습니다' : '전체 보기는 지울 수 없습니다', 'info');
+    if (a.kind === 'place' && viewList(x.items).length < 2) return x.toast('전체 보기 말고 다른 보기가 없습니다 — 먼저 [새 보기]를 만드세요', 'info');
+    setAsk(a);
+  };
+  /** 지금 보기에 놓기(트리에서 끌어 놓기 — 393 · 394) */
+  const placeHere = (eid: string, at: { x: number; y: number }) => {
+    const x = L.current;
+    const e = x.items.entities.find((y) => y.id === eid);
+    if (!e) return x.toast('이 객체를 찾지 못했습니다 — 이름이 바뀌었거나 삭제됐습니다', 'danger');
+    if (x.viewId === ALL) {
+      x.select(eid);
+      x.openPanel();
+      return x.toast('전체 보기에는 모든 엔터티가 있습니다 — 다른 보기를 열고 끌어 놓으면 그 보기에 배치됩니다', 'info');
+    }
+    if (inView(x.items, x.viewId, eid)) {
+      x.select(eid);
+      x.openPanel();
+      return x.toast(`‘${e.name}’${jr(e.name, '은/는')} 이미 이 보기에 있습니다`, 'info');
+    }
+    if (!x.guard()) return;
+    vo.placeAt(x.doc, x.viewId, eid, at.x, at.y);
+    x.select(eid);
+    x.openPanel();
+    x.edited(`‘${e.name}’${jr(e.name, '을/를')} ‘${viewList(x.items).find((v) => v.id === x.viewId)?.name ?? ''}’ 보기에 배치했습니다 · 엔터티는 하나라 어느 보기에서 고쳐도 같이 바뀝니다`);
+  };
+  const unplace = (eid: string) => {
+    const x = L.current;
+    const e = x.items.entities.find((y) => y.id === eid);
+    if (!e) return;
+    if (x.viewId === ALL) return x.toast('전체 보기에서는 뺄 수 없습니다 — 엔터티를 지우려면 [삭제]를 쓰세요', 'info');
+    if (!inView(x.items, x.viewId, eid)) return x.toast('이 보기에 없습니다', 'info');
+    if (!x.guard()) return;
+    vo.unplace(x.doc, x.viewId, eid);
+    if (x.selected === eid) x.select(null);
+    x.edited(`‘${e.name}’${jr(e.name, '을/를')} ‘${viewList(x.items).find((v) => v.id === x.viewId)?.name ?? ''}’ 보기에서 뺐습니다 · 엔터티와 관계는 그대로입니다`);
+  };
+
+  /* ----- 표 보기 ----- */
+  const openGrid = () => {
+    if (!grid) {
+      const a = document.activeElement;
+      gridFrom.current = a instanceof HTMLElement && a !== document.body && !a.closest('#grid') ? a : null;
+      tabWas.current = bridgeState().tab;
+      if (tabWas.current === 'd') setTreeTab('m');
+      setGrid(true);
+    } else document.getElementById('g-find')?.focus();
+  };
+  function closeGrid() {
+    setGrid((g) => {
+      if (!g) return g;
+      if (tabWas.current === 'd' && bridgeState().onPage) setTreeTab('d');
+      const back = gridFrom.current;
+      gridFrom.current = null;
+      requestAnimationFrame(() => {
+        const t = back && back.isConnected && !back.closest('#vw') ? back : document.querySelector<HTMLElement>('#vw [data-v="erd"]');
+        t?.focus();
+      });
+      return false;
+    });
+  }
+  useEffect(() => {
+    document.body.classList.toggle('gridmode', grid);
+    // 표가 덮은 캔버스 본체(노드 · 선)는 탭 순서에서 뺀다(TP2406g-05)
+    const w = document.getElementById('world');
+    w?.toggleAttribute('inert', grid);
+    return () => {
+      document.body.classList.remove('gridmode');
+      w?.removeAttribute('inert');
+    };
+  }, [grid]);
+  // Ctrl+F — 왼쪽 열(트리 · 사전) 안에서는 그쪽이 키를 가진다(BH-model-227)
+  useEffect(() => {
+    const f = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 'f' || e.shiftKey || e.altKey) return;
+      if ((e.target as Element | null)?.closest?.('.mtree')) return;
+      e.preventDefault();
+      openGridRef.current();
+    };
+    document.addEventListener('keydown', f);
+    return () => document.removeEventListener('keydown', f);
+  }, []);
+  const openGridRef = useRef(openGrid);
+  openGridRef.current = openGrid;
+
+  /* ----- 사전 용어 → 속성(075 ~ 077 · MD-50) ----- */
+  const addTerm = async (t: DictSearchItem, eid: string) => {
+    const x = L.current;
+    const e = x.items.entities.find((y) => y.id === eid);
+    if (!e || !x.guard()) return;
+    if (e.ref) return x.toast(`‘${e.name}’${jr(e.name, '은/는')} 공통 영역의 참조 엔터티입니다 — 원본(공통)에서만 수정할 수 있습니다`, 'info');
+    // 폐기 용어는 약어 · 도메인을 쓰지 않는다 — 406 속성 입력과 같은 규칙(activeTerm · TP2406g-04)
+    const at = activeTerm(t);
+    const r = at?.domainName ? await domainOfTerm(x.api, at) : ({ ok: true, dt: null } as const);
+    const y = L.current;
+    if (!y.guard()) return; // 기다리는 사이 잠겼거나 권한이 회수됐으면 쓰지 않는다
+    if (!y.items.entities.some((z) => z.id === eid)) return y.toast('이 객체를 찾지 못했습니다 — 이름이 바뀌었거나 삭제됐습니다', 'danger');
+    // 도메인 조회 실패 — 타입 빈 속성을 만들지 않고 다시 시도할 수 있게(406 TP2406R1-03과 같은 처리)
+    if (!r.ok) return y.toast(`‘${t.name}’ 용어의 도메인을 읽지 못해 속성을 추가하지 않았습니다 — 다시 시도하세요`, 'danger', [{ label: '다시 시도', fn: () => void addTerm(t, eid) }]);
+    const aid = ed.addAttribute(y.doc, eid, at ? termAttrInput(at, r.dt) : { name: t.name, phys: '', dom: null, pk: false, nn: false });
+    y.select(eid);
+    y.openPanel();
+    y.selectAttr(aid);
+    if (at) y.toast(`‘${t.name}’${jr(t.name, '을/를')} ${e.name}에 속성으로 추가했습니다 · ${t.abbr}`, 'success');
+    else y.toast(`‘${t.name}’ 용어는 폐기돼 약어 · 도메인 없이 이름만 추가했습니다 — 미준수로 집계됩니다`, 'info');
+  };
+
+  /* ----- 트리 연동 ----- */
+  const highlight = (ids: string[]) =>
+    ids.forEach((id) => {
+      const n = document.getElementById(`n-${id}`);
+      if (!n) return;
+      n.classList.add('thl');
+      setTimeout(() => n.classList.remove('thl'), HL_MS);
+    });
+  const focusEnt = (id: string) => {
+    const x = L.current;
+    if (!inView(x.items, x.viewId, id)) setView(ALL);
+    x.select(id);
+    setTimeout(() => L.current.canvas.current?.center(id), 0);
+  };
+  const cmdDeps = (): TreeCmdDeps => {
+    const x = L.current;
+    return {
+      items: x.items,
+      viewId: x.viewId,
+      guard: x.guard,
+      toast: (t, ty) => x.toast(t, ty),
+      closeGrid,
+      openGrid: () => openGridRef.current(),
+      setTool: x.setTool,
+      focusEnt,
+      renameEnt: (id) => setTimeout(() => L.current.renameEnt(id), 0),
+      renameAttr: (eid, aid) => setTimeout(() => L.current.renameAttr(eid, aid), 0),
+      addAttr: (eid) => setTimeout(() => L.current.startAttr(eid), 0),
+      deleteEnt: x.askDelete,
+      deleteAttr: (eid, aid) => {
+        const y = L.current;
+        const e = y.items.entities.find((z) => z.id === eid)!;
+        const a = e.attrs.find((z) => z.id === aid)!;
+        if (e.ref) return y.toast(`‘${e.name}’${jr(e.name, '은/는')} 공통 영역의 참조 엔터티입니다 — 원본(공통)에서만 수정할 수 있습니다`, 'info');
+        y.selectAttr(aid);
+        const why = hooks.keyOps.deleteImpact(e, a, y.items);
+        if (why) return setAttrDel({ eid, aid, why });
+        ed.deleteAttr(y.doc, eid, aid, y.me.id);
+        y.selectAttr(null);
+        y.edited(`‘${a.name}’${jr(a.name, '을/를')} 삭제했습니다`);
+      },
+      setView,
+      newView: (copyOf) => openAsk({ kind: 'new', copyOf }),
+      renameView: (id) => openAsk({ kind: 'ren', id }),
+      deleteView: (id) => openAsk({ kind: 'del', id }),
+      placeIn: (eid) => openAsk({ kind: 'place', eid }),
+      unplace,
+    };
+  };
+  const onTree = (ev: TreeEvent): boolean => {
+    const x = L.current;
+    if (ev.type === 'drag') {
+      setDrop(ev.on && x.access.state === 'show');
+      return true;
+    }
+    if ((ev.type === 'cmd' ? ev.cmd.area : ev.area) !== x.area.id) return false;
+    if (ev.type === 'cmd') {
+      runTreeCmd(ev.cmd, cmdDeps());
+      return true;
+    }
+    if (ev.type === 'highlight') {
+      const ids = ev.ents.filter((id) => x.items.entities.some((e) => e.id === id));
+      highlight(ids);
+      x.toast(`${ev.msg} — 캔버스에 강조했습니다`, 'info');
+      return true;
+    }
+    if (ev.kind === 'view') {
+      if (ev.view) setView(ev.view);
+      return true;
+    }
+    if (ev.kind === 'term' || ev.kind === 'dom') {
+      openDictTab(ev.term ?? '', false);
+      return true;
+    }
+    const e = ev.id ? x.items.entities.find((y) => y.id === ev.id) : undefined;
+    if (!e) return false;
+    if (!inView(x.items, x.viewId, e.id)) {
+      x.select(e.id);
+      x.openPanel();
+      if (ev.aid) x.selectAttr(ev.aid);
+      x.toast(`‘${e.name}’${jr(e.name, '은/는')} 지금 보기(${viewList(x.items).find((v) => v.id === x.viewId)?.name ?? ''})에 없습니다 — 트리에서 캔버스로 끌어 놓으면 배치됩니다`, 'info', [{ label: '전체 보기에서 열기', fn: () => focusEnt(e.id) }]);
+      return true;
+    }
+    x.select(e.id);
+    x.openPanel();
+    if (ev.aid) x.selectAttr(ev.aid);
+    if (ev.fit && !grid) setTimeout(() => L.current.canvas.current?.center(e.id), 0);
+    return true;
+  };
+  const onTreeRef = useRef(onTree);
+  onTreeRef.current = onTree;
+  useEffect(() => {
+    setTreeHandler((ev) => onTreeRef.current(ev));
+    return () => setTreeHandler(null);
+  }, []);
+  // 트리 자료 올리기(캔버스 선택 → 트리 선택 표시 — 391) — 판정은 글자로 비교(매 그리기마다 새 객체라 되풀이하지 않게)
+  const editWhy = access.state === 'hidden' ? 'hidden' : access.state === 'dim' ? access.reason : null;
+  useEffect(() => {
+    const ids = new Set(itemsInView(items, viewId).entities.map((e) => e.id));
+    publishTree({
+      area: d.area.id,
+      areaName: d.area.name,
+      entities: items.entities,
+      rels: items.relations.map((r) => ({ from: r.from, to: r.to })),
+      views,
+      viewId,
+      inView: ids,
+      selected: d.selected,
+      editWhy,
+      user: d.me.id,
+      system: d.area.systemCode,
+    });
+  }, [items, viewId, d.selected, editWhy, views]);
+  // 떠나도 객체 행은 남긴다 — 다른 화면 트리에서도 명령을 고를 수 있게(사전 탭만 닫힘 · TP2406g-03)
+  useEffect(() => () => leaveTree(), []);
+  // 다른 화면 트리에서 고른 명령 — 도착해서 한 번(417). 실행 순간에 꺼낸다 — StrictMode의 effect 두 번 실행에서 첫 정리가 명령을 잃지 않게(TP2406g-03)
+  useEffect(() => {
+    const t = setTimeout(() => {
+      const tk = takeTreeCmd({ user: d.me.id, area: d.area.id });
+      if (tk) runTreeCmd(tk, cmdDeps(), { arrived: true });
+    }, 260);
+    return () => clearTimeout(t);
+  }, []);
+
+  /* ----- 캔버스 놓기 ----- */
+  const isOurs = (ev: DragEvent) => {
+    const ty = [...(ev.dataTransfer?.types ?? [])];
+    return ty.includes(TERM_MIME) || ty.includes(ENT_MIME);
+  };
+  const clearDropMark = () => document.querySelectorAll('#cv .drop').forEach((n) => n.classList.remove('drop'));
+  const cvDrop = {
+    onDragOver: (ev: DragEvent<HTMLDivElement>) => {
+      if (!isOurs(ev)) return;
+      ev.preventDefault();
+      clearDropMark();
+      (ev.target as Element).closest?.('[id^="n-"]')?.classList.add('drop');
+    },
+    onDragLeave: () => clearDropMark(),
+    onDrop: (ev: DragEvent<HTMLDivElement>) => {
+      if (!isOurs(ev)) return;
+      ev.preventDefault();
+      setDrop(false);
+      clearDropMark();
+      const x = L.current;
+      const ent = ev.dataTransfer.getData(ENT_MIME);
+      if (ent) {
+        let t: { area: string; id: string } | null = null;
+        try {
+          t = JSON.parse(ent) as { area: string; id: string };
+        } catch {
+          return;
+        }
+        if (!t) return;
+        if (t.area !== x.area.id) return x.toast(REF_LATER, 'info');
+        return placeHere(t.id, x.canvas.current?.toFlow(ev.clientX, ev.clientY) ?? { x: 40, y: 40 });
+      }
+      let term: DictSearchItem | null = null;
+      try {
+        term = JSON.parse(ev.dataTransfer.getData(TERM_MIME)) as DictSearchItem;
+      } catch {
+        return;
+      }
+      const n = (ev.target as Element).closest?.('[id^="n-"]');
+      if (!n) return x.toast('엔터티 위에 놓으세요', 'info');
+      void addTerm(term, n.id.slice(2));
+    },
+  };
+
+  /* ----- 그리기 ----- */
+  const actor = meToActor(d.me);
+  const canRequest = canUser(rulesCtxFor(actor, d.today), actor, 'dict.request');
+  const selEnt = d.selected ? items.entities.find((e) => e.id === d.selected) : undefined;
+  const g: GApi = { grid, openGrid, closeGrid, views, setView, ask: openAsk };
+  const emptyView = viewId !== ALL && !itemsInView(items, viewId).entities.length;
+  const delA = attrDel ? items.entities.find((e) => e.id === attrDel.eid)?.attrs.find((a) => a.id === attrDel.aid) : undefined;
+  const overlay: ReactNode = (
+    <>
+      {emptyView && !grid && (
+        <div className="vempty" id="vempty">
+          <b>‘{curName}’ 보기가 비어 있습니다</b>
+          <br />
+          왼쪽 트리에서 엔터티를 이 캔버스로 끌어 놓으면 배치됩니다.
+        </div>
+      )}
+      {grid && <AttrGrid items={items} layout={d.layout} doc={d.doc} api={d.api} canEdit={canEdit} guard={() => L.current.guard()} toast={(t, ty) => L.current.toast(t, ty)} edited={(t) => L.current.edited(t)} onClose={closeGrid} />}
+      {ask && (
+        <ViewPop ask={ask} items={items} viewId={viewId} selected={d.selected} doc={d.doc} uid={d.me.id} guard={() => L.current.guard()} toast={(t, ty) => L.current.toast(t, ty)} edited={(t) => L.current.edited(t)} setView={setView} onClose={() => setAsk(null)} />
+      )}
+      {attrDel && delA && (
+        <ConfirmDialog
+          title={`‘${delA.name}’${jr(delA.name, '을/를')} 삭제할까요?`}
+          body={<p>{attrDel.why}</p>}
+          ok="삭제"
+          onCancel={() => setAttrDel(null)}
+          onOk={() => {
+            const x = L.current;
+            setAttrDel(null);
+            if (!x.guard()) return;
+            ed.deleteAttr(x.doc, attrDel.eid, delA.id, x.me.id);
+            x.selectAttr(null);
+            x.edited(`‘${delA.name}’${jr(delA.name, '을/를')} 삭제했습니다`);
+          }}
+        />
+      )}
+      <div className="sr-only" aria-live="polite" id="view-live">
+        {live}
+      </div>
+    </>
+  );
+  const portal =
+    br.dictHost &&
+    createPortal(
+      <DictTab
+        api={d.api}
+        uid={d.me.id}
+        areaId={d.area.id}
+        areaName={d.area.name}
+        selected={selEnt ? { id: selEnt.id, name: selEnt.name } : null}
+        canRequest={canRequest}
+        request={br.dictQ}
+        toast={(t, ty, a) => L.current.toast(t, ty, a)}
+        onDrag={setDrop}
+        onPick={(t) => {
+          const x = L.current;
+          if (!x.selected) return x.toast('속성을 추가할 엔터티를 먼저 고르세요 — 캔버스에서 엔터티를 고른 뒤 Enter', 'info');
+          void addTerm(t, x.selected);
+        }}
+      />,
+      br.dictHost,
+    );
+  return { g, overlay, portal, cvDrop, dropping: drop };
+}
