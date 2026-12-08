@@ -563,5 +563,6 @@
 | F-556 | T-P2-406w 리뷰 TP2406w-08 | 2026-12-08 | 중간 | apps/web/src/pages/model/collab/session.ts:176 | 활동 요청 SESSION_REVOKED는 로그인 이동, WS session-revoked는 회수 잠금 — 같은 세션 종료 경로로 | 406r |
 | F-557 | D-055 ① | 2026-12-08 | 낮음 | apps/collab · packages/db | 502 판정 worker 깨우기 — collab 저장 NOTIFY 트리거(지금은 1분 cron + 5초 재예약 + LISTEN) | [속도] P6 |
 | F-558 | D-055 ③ | 2026-12-08 | 낮음 | packages/* | 판정 입력용 사전 읽기 함수가 602 · 502 · 503b에 따로 생김 — 공용 패키지로 모으기(계약) | P3 |
+| F-559 | T-P2-602m 보고(F-498 pm) | 2026-12-08 | 낮음 | packages/model-doc · apps/api | 마지막 반영 물리 모델 pm — 문서 칸이 아니라 반영 시점 스냅샷(체크포인트 · 해시 참조) 또는 meta 반영 순번으로. [물리에 반영] 기능과 함께 | P3([물리에 반영] 때) |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
