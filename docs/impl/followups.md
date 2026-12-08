@@ -593,5 +593,7 @@
 | F-586 | 중간 | 406kb HTTP 통합 시험이 묶음 · item_changes · 감사 행을 직접 단언하지 않음(같은 키 재요청 때 한 번만 기록 확인 없음) — TP2406kb-03, 실제 collab 통합 회차에서 단언 | BE | 열림 |
 | F-587 | 중간 | 406kc 요청 뒤 base_ver가 null로 바뀌면 409 stale 대신 404(prepare에도 같은 분기) — TP2406kc-08 | 공동 편집 | 열림 |
 | F-588 | 중간 | 406kc 재검토 행이 사라진 속성 · 관계 키도 kind entity로, 남은 행은 정렬 첫 id(속성 id일 수 있음)를 씀 — TP2406kc-09, 수정 1에서 같이 고칠 수 있음 | 공동 편집 | 열림 |
+| F-589 | 중간 | 406w 실제 세션이 첫 잠금 뒤 state 알림으로 잠금 사유 · 버전을 갱신하지 않음(session.ts 627 !state.lock 조건 · lockNow 버전 없음) — 603w lockKey 재조회가 메모리 포트 시험에서만 확인됨. TP2603w-R2-01 | FE | 열림 |
+| F-590 | 높음 | 406r 가져오기 취소 화면(BH-model-517 · 518) 숨김 — model-imports 이력(ModelImportHistoryEntry)에 버전 칸 · 현재 버전 취소 가능 판정이 없음. 계약(이력 행 ver 또는 undoableHere) + BE 보강 뒤 406r undoableInVersion이 그대로 켜짐 — TP2406r-08, 처리 시점 G6 전(P2) | 계약 · BE | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
