@@ -497,5 +497,7 @@
 | F-490 | T-P2-703b 리뷰 TP2703b-05 | 2026-12-08 | 중간 | apps/web/test/outputsServer.ts:323 | 가짜 목록 cursor가 ‘시각|UUID’ — 실제 702는 [마이크로초 UTC 시각, UUID] JSON 배열 base64url(exports.service.ts:44), 가짜 다음 cursor 늘 null | 인코딩 · 달력 검증 맞추고 왕복 · 거절 시험 | 704 | 열림 |
 | F-491 | T-P2-703b 리뷰 TP2703b-06 | 2026-12-08 | 중간 | apps/web/test/outputsServer.ts:295 | 가짜 준수율이 시스템 검사 정책 없이 속성 판정 상태만으로 위반 계산 — 실제는 정책 적용(outputs.service.ts:197 · rules compliance.ts:32) | 같은 정책 전달 · 판정 상태와 규칙 결과가 엇갈리는 사례 시험 | 704 | 열림 |
 | F-492 | T-P2-605 재리뷰 1 TP2605-01(조정자 판단) | 2026-12-08 | [속도] 높음 | scripts/e2e-seed-user-areas.mjs:102 · packages/db/src/user-areas.ts:32 | 시드가 변경 전 할당을 사용자 행 잠금보다 먼저 읽음 — 같은 사용자 시드가 겹치면 감사 before · ‘전 → 후’가 실제 교체 값과 다를 수 있음. 시험 전용 도구(직렬 실행)라 제품 경로 아님 — 조정자가 병합 막음에서 제외 | 잠금을 잡은 뒤 변경 전 값 읽기(replaceUserAreas가 이전 값을 돌려주게) | 606 | 열림 |
+| F-493 | T-P2-403 수정 4 작업자 보고 | 2026-12-08 | 중간 | packages/db createDb(풀 생성) | 네트워크가 반만 열린 채 끊긴 DB 연결은 서버 쪽 statement_timeout으로 풀리지 않음 — 클라이언트 query_timeout · keepAlive 없음 | createDb에 query_timeout · keepAlive 설정(환경 변수 · 기본값) | 602a2(다음 계약 작업) | 열림 |
+| F-494 | T-P2-403 수정 4 작업자 보고 | 2026-12-08 | 낮음 | infra(compose · 설치 묶음 환경 변수 목록) | 새 collab 환경 변수 COLLAB_DB_STATEMENT_TIMEOUT_MS(15000) · COLLAB_AUTH_VERIFY_TIMEOUT_MS(10000)가 infra 목록에 없음(기본값으로 동작) | infra 환경 변수 목록 · 문서에 추가 | P6 | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
