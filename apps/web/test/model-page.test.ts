@@ -11,7 +11,7 @@ import type { DictSearchItem } from '@neodb/api-client';
 import { renderApp } from './render';
 import { area, fakeCatalog, sys } from './catalogServer';
 import { meOf } from './fixtures';
-import { installFlowFakes, makePerfSnapshot, sampleSnapshot, useMemoryPort } from './modelFixtures';
+import { installFlowFakes, makePerfSnapshot, resetFlowSize, sampleSnapshot, setFlowSize, useMemoryPort } from './modelFixtures';
 import { setLayoutEngineFactory, type LayoutEngine } from '../src/pages/model/canvas/layout';
 import { IeMarkers } from '../src/pages/model/canvas/markers';
 import { SYS_RO as SYS_RO_MSG } from '../src/pages/model/system/SystemView';
@@ -21,6 +21,7 @@ beforeAll(() => installFlowFakes());
 let restores: Array<() => void> = [];
 afterEach(() => {
   cleanup();
+  resetFlowSize();
   restores.forEach((r) => r());
   restores = [];
   localStorage.clear();
@@ -112,8 +113,9 @@ describe('주소 · 머리(SC-31)', () => {
     await open('/model', 'tmod');
     await waitFor(() => expect(loc()).toBe('/model?area=a1'));
   });
-  it('[BH-model-001] 모르는 area = 첫 영역으로', async () => {
-    await open('/model?area=zz', 'tmod');
+  // F-469: 모르는 영역 = 404는 기관 전체 조회 계정만(범위 제한 계정 tmod는 403 — 아래 '없는 영역 판정')
+  it('[BH-model-001] 모르는 area = 첫 영역으로(기관 전체 조회 계정)', async () => {
+    await open('/model?area=zz', 'tmodin');
     await waitFor(() => expect(loc()).toBe('/model?area=a1'));
   });
   it('[BH-model-025][BH-model-028][BH-model-024][BH-model-026] 머리 — 영역 이름 · 브라우저 제목 · 버전 배지 · 경로 · 영역 화면', async () => {
@@ -150,12 +152,37 @@ describe('주소 · 머리(SC-31)', () => {
     expect($('tr[data-a="a-cnm"]')!.className).toBe('hl');
     expect($('#sel-info')!.textContent).toBe('선택: 고객');
   });
-  it('[BH-model-002][R-17] 조회 범위 밖 영역 = 403 오류 화면(필요 · 대상)', async () => {
-    await open('/model?area=r1', 'tmod', { setup: (f) => (f.queue.getArea = [{ status: 403, body: { code: 'FORBIDDEN_SCOPE', message: '조회 범위 밖' } }]) });
+  // F-469: 403을 직접 주입하지 않는다 — 가짜 catalog가 실제 areaGate(lookupDenyCode)처럼 판정한다(tmod = 외주 · 담당 ERP → RQMS 영역은 범위 밖)
+  it('[F-469][BH-model-002][R-17] 조회 범위 밖 영역 = 403 오류 화면(필요 · 대상)', async () => {
+    await open('/model?area=r1', 'tmod');
     await waitFor(() => expect(loc()).toMatch(/^\/error\?code=403/));
     const q = new URLSearchParams(loc()!.split('?')[1]);
     expect(q.get('need')).toBe('이 시스템 조회 범위');
     expect(q.get('what')).toContain('모델');
+  });
+});
+
+describe('없는 영역 판정(F-469 — 실제 areaGate와 같게)', () => {
+  it('[F-469] 범위 제한 계정(tmod 외주)이 모르는 영역 uuid를 열면 403(존재를 알리지 않음)', async () => {
+    let f!: ReturnType<typeof fakeCatalog>;
+    await open('/model?area=00000000-0000-4000-8000-000000000000', 'tmod', { setup: (x) => (f = x) });
+    expect(((await f.responder('/api/v1/areas/00000000-0000-4000-8000-000000000000', { method: 'GET' })) as { status: number }).status).toBe(403);
+    await waitFor(() => expect(loc()).toContain('/error?code=403'));
+  });
+  it('[F-469] 감리(taud)도 모르는 영역은 403', async () => {
+    await open('/model?area=00000000-0000-4000-8000-000000000000', 'taud');
+    await waitFor(() => expect(loc()).toContain('/error?code=403'));
+  });
+  it('[F-469][BH-model-001] 기관 전체 조회 계정(tmodin 내부)이 모르는 영역 uuid를 열면 404 → 모르는 영역 = 편집할 수 있는 첫 영역 · 담당 밖 시스템 영역도 열림', async () => {
+    const UNKNOWN = '00000000-0000-4000-8000-000000000000';
+    let f!: ReturnType<typeof fakeCatalog>;
+    await open(`/model?area=${UNKNOWN}`, 'tmodin', { setup: (x) => (f = x) });
+    await waitFor(() => expect(loc()).toBe('/model?area=a1'));
+    expect(((await f.responder(`/api/v1/areas/${UNKNOWN}`, { method: 'GET' })) as { status: number }).status).toBe(404);
+    cleanup();
+    await open('/model?area=r1', 'tmodin');
+    await ready();
+    expect(loc()).toBe('/model?area=r1');
   });
 });
 
@@ -750,6 +777,24 @@ describe('자동 배치 · 표시 · 크기', () => {
     expect($('#zl')!.textContent).toBe('120%');
     fireEvent.click($('#zl')!);
     expect($('#zl')!.textContent).toBe('100%');
+  });
+  // F-470: 캔버스 폭을 시험에서 바꾼다(ResizeObserver 가짜 너비) — 760px 미만이면 미니맵이 저절로 접힌다
+  it('[F-470][BH-model-237] 캔버스 폭 700 = 미니맵 저절로 접힘 · [미니맵] 툴팁 · 눌러서 펼침', async () => {
+    setFlowSize({ width: 700, height: 800 });
+    await open('/model?area=a1');
+    await ready();
+    await waitFor(() => expect($('#mini-open')).toBeTruthy());
+    expect($('#cv-mini')).toBeNull();
+    expect($('#mini-open')!.getAttribute('title')).toBe('캔버스가 좁아 미니맵을 접었습니다 — 눌러서 펼치기');
+    fireEvent.click($('#mini-open')!);
+    expect($('#cv-mini')).toBeTruthy();
+  });
+  it('[F-470][BH-model-237] 캔버스 폭 760(경계) = 미니맵 펼친 채', async () => {
+    setFlowSize({ width: 760, height: 800 });
+    await open('/model?area=a1');
+    await ready();
+    expect($('#cv-mini')).toBeTruthy();
+    expect($('#mini-open')).toBeNull();
   });
   it('[BH-model-233][BH-model-234][BH-model-236] 범례 [ⓘ] 열고 Esc = 닫힘 · 포커스 복귀 · 미니맵 접기 기억', async () => {
     await open('/model?area=a1');
