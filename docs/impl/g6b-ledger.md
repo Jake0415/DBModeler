@@ -154,6 +154,8 @@
 | G6B14 | BH-standardize-004 · BH-import-excel-011(수정 1) | FE — 진행 표시를 aria-busy/loading으로(구현은 data-busy만 — app.js 2628) · ①로 돌아갔을 때 올리기 영역 읽는 중 문구 | 미정 |
 | G6B15 | MS-ddl-1 · MS-import-excel-1 · 2 · MS-system-1(기본값 부분) | FE — 주소에 area/system이 없을 때 목업은 기본 영역 · 기본 시스템을 씀, 앱은 404(DdlPage) · 머리 없음 | 미정 |
 | G6B15 | MS 데이터 19건 · 리뷰 TPG6B15-07 ~ 10(MS 단언 강도 — 상세 패널 한정 · 목업과 같은 영역 · v4 사본 · 주소 조건 결과) | QA 준비 — 목업 예시 데이터 API 준비 + states 생성기 반영(결정 행) | 미정 |
+| G6B15 | BH-ddl-026 · 027(수정 1) | FE · BE — DDL 화면에 물리 · 읽기 전용 모델 트리 없음(목업 ddl.html 185 treeData) · 사본 DDL · ALTER가 지금 스키마를 씀(201 제출 당시 스키마 sysAt.schema — BE outputs) · 기준 선택에 이전 확정본 사본 선택지 없음(138 — FE basisOptionsOf) | 미정 |
+| G6B15 | BH-login-018(수정 1) | FE — 연결 끊김 중 쓴 메모가 복구 비교 창에서 ‘대상 없음’(compare.ts 새 메모 dead 판정) → 서버에 옮길 수 없음 | 미정 |
 | G6B13 | BH-dict-grid-002 · 007 · 041 · 042 · 045 · 077 · 082 · 084 외 약 45건 | FE **최우선** — model.css 170 전역 `#grid { display:none }`이 직접 등록 표 `<table id="grid">`를 숨김 → 모델 화면 범위로 좁힘(직접 등록 id는 목업과 같음). 고친 뒤 042 · 084 다시 확인 | 미정 |
 | G6B13 | BH-dict-grid-001 · 003 · 049 · 081 | FE — 배지 ‘바구니 표 편집’ · 권한 이름 하드코딩(PERMS dict.request 이름 사용) · [모두 지우기] · [담기] 흐리게(숨김 아님) · 붙임 · 빈 바구니 문구 | 미정 |
 | G6B13 | BH-dict-grid-004 · 005 · 006 · 046 · 055 · 078 · 080 · 083 | FE — 자동 저장 복원 띠 · [비우기] · 실행 취소 알림들 · 붙여넣기 안내 닫기 · 담기 알림 [바구니 열기] | 미정 |
