@@ -630,3 +630,6 @@
 | F-622 | 중간 · [속도] | T-P2-406r2 리뷰 TP2406r2-07 — apiCheckpointPort.ts:51 CONFLICT_FROZEN(일시 고정)에 ‘결재 신청 회수’ 문구 · CONFLICT_STATE collab_apply_pending을 확정본으로 표시. 코드 · detail.reason별 문구(고정 중 = 잠시 후 재시도) | 열림 · 처리 시점 = P2 G6 전 FE 묶음 |
 | F-623 | 중간 · [속도] | T-P2-503c 재리뷰 2 TP2503c-R2-01(리뷰 높음 → 조정자 중간: 시험 정리 견고성, 제품 결함 아님) — batch.bulk.test.ts:267 걸쇠에서 멈춘 뒤 pool.connect() 실패 시 finally 밖이라 걸쇠가 안 풀려 정리가 막힐 수 있음. 걸쇠 설치부터 try/finally | 열림 · 처리 시점 = 503b 실제 collab 연결 회차 |
 | F-624 | 치명 · [속도] | T-P2-406r2 TP2406r2-02(D-065) — 시점 비교 ‘지금’(Y.Doc)과 baseSeq(HTTP toSeq) 어긋남 → 전체 되돌리기가 받지 못한 동료 엔터티 삭제 위험. 지금 C(min(toSeq, ackSeq))로 막음 — 쓰지 않은 사용자 되돌리기 409 반복. 정식: T-P2-406s(collab 반영 순번 알림) + FE 연결 | 열림 · 처리 시점 = P2 G6 전 |
+| F-625 | 중간 · [속도] | T-P2-504r 리뷰 TP2504r-02(리뷰 높음 → 조정자 중간: 읽기 요청뿐, 뒤 미리보기 · 신청은 pinGate가 막음) — port.ts:185 findOpenTermDoc 안 후속 조회(문서 상세 · 다음 결재 단계 목록)가 await마다 pinGate 없이 이어짐 · building 중에도 조회 | 열림 · 처리 시점 = P2 G6 전 FE 묶음 |
+| F-626 | 중간 · [속도] | T-P2-504r 리뷰 TP2504r-03 — StandardizePage.tsx:457 일괄 선택 2,001건 이상이면 계약 maxItems 2,000을 넘는 미리보기 요청. 한도 넘으면 막고 안내 | 열림 · 처리 시점 = P2 G6 전 FE 묶음 |
+| F-627 | 중간 · [속도] | T-P2-504r 리뷰 TP2504r-04 — e2e/behaviors/standardize.spec.ts:100 hasStdApi가 200에서만 참이라 목록 API 403 · 500도 ‘미병합’으로 보고 칩 · 빈 목록 검사를 건너뜀(503b 병합됐으므로 200 단언으로) — 시험 계획 §0-2 건너뜀 = 관문 실패 | 열림 · 처리 시점 = P2 G6 전(관문 판정에 영향) |
