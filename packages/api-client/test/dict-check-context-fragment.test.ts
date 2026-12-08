@@ -5,7 +5,7 @@ import { join, resolve } from 'node:path';
 import ts from 'typescript';
 import { Ajv2020 } from 'ajv/dist/2020.js';
 import { DICT_KINDS, SYSTEM_CODE_RE, TEST_ACCOUNTS, defaultCheckPolicy, type ErrorCode } from '@neodb/domain';
-import { actorOf, checkItem, denyCodeOf, matrixCtx, type CheckCtxInput, type PermId } from '@neodb/rules';
+import { actorOf, checkItem, denyCodeOf, matrixCtx, openForKind, type CheckCtxInput, type PermId } from '@neodb/rules';
 import { main as checkMain } from '../src/cli/check.js';
 import { generateClient } from '../src/codegen.js';
 import { PACKAGE_ROOT } from '../src/cli/shared.js';
@@ -45,7 +45,9 @@ const sample = (): Required<Omit<CheckCtxInput, 'batch' | 'self'>> => ({
   ],
   open: [
     { doc: 'REQ-2026-0001', item: { key: 'k1', kind: 'word', op: 'add', name: '회원', abbr: 'MBR' } },
-    { doc: null, item: { kind: 'code', name: '상태코드', vals: [{ v: '01', nm: '사용' }], codeScope: 'system', sys: 'CRM' } },
+    { doc: 'REQ-2026-0002', item: { key: 'k2', kind: 'code', op: 'add', name: '등급코드', abbr: 'GRD_CD', vals: [{ v: '01', nm: '일반' }], codeScope: 'system', sys: 'CRM' } },
+    { doc: null, item: { kind: 'code', name: '상태코드' } },
+    { doc: null, item: { kind: 'word', name: '계약', abbr: 'CNTR' } },
   ],
   policy: defaultCheckPolicy(),
   classes: [{ name: '번호', fw: '번호', group: 'G1', active: true }],
@@ -106,6 +108,107 @@ describe('dict-check-context 계약 조각 — operation · 쿼리 · 응답', (
     expect(Array.isArray(r)).toBe(true);
   });
 
+  /* ---------- 수정 1 — TPG6F14-01 · 02 · 03 ---------- */
+  type OpenEx = { doc: string | null; item: Record<string, unknown> & { kind: string; name: string } };
+  const exOpen = () => Object.values(op.responses['200']!.content!['application/json']!.examples!).flatMap((e) => (e.value as { open: OpenEx[] }).open);
+  const HIDDEN_KEYS = ['kind', 'name', 'abbr'];
+  /** 볼 수 없는 문서 항목에 실리면 안 되는 칸 — 결재 원문(설명 · 코드값 · 의미 · 대상 시스템 …)과 서버 내부 칸 */
+  const HIDDEN_BANNED: Record<string, unknown> = {
+    key: 'i1', op: 'add', id: 'W00001', eng: 'Member', desc: '신청 설명', dom: '번호V20', isFormat: true, cls: '번호', syn: ['손님'], forbid: ['고갱'],
+    scope: 'CRM', dg: '식별', fw: '번호', group: 'G1', vals: [{ v: '01', nm: '사용' }], codeScope: 'system', sys: 'CRM', scopeRaw: 'CRM', chg: { name: '회원' }, requester: 'tmod', step: 'da',
+  };
+
+  it('TPG6F14-01 — open 항목은 볼 수 있는 문서 · 볼 수 없는 문서(doc null) 두 스키마로 갈린다. 볼 수 없는 문서는 kind · name · abbr만(허용 목록)', () => {
+    const o = S.DictCheckOpenItem as Schema & { oneOf?: Schema[] };
+    expect(o.oneOf!.map((x) => x.$ref)).toEqual(['#/components/schemas/DictCheckOpenVisible', '#/components/schemas/DictCheckOpenHidden']);
+    const vis = S.DictCheckOpenVisible!;
+    const hid = S.DictCheckOpenHidden!;
+    expect(vis.additionalProperties).toBe(false);
+    expect(vis.required).toEqual(['doc', 'item']);
+    expect(vis.properties!.doc!.type).toBe('string');
+    expect(vis.properties!.item!.$ref).toBe('#/components/schemas/DictCheckCtxItem');
+    expect(hid.additionalProperties).toBe(false);
+    expect(hid.required).toEqual(['doc', 'item']);
+    expect(hid.properties!.doc!.type).toBe('null');
+    expect(hid.properties!.item!.$ref).toBe('#/components/schemas/DictCheckHiddenItem');
+    const hi = S.DictCheckHiddenItem!;
+    expect(hi.additionalProperties).toBe(false);
+    expect(Object.keys(hi.properties!)).toEqual(HIDDEN_KEYS);
+    expect(hi.required).toEqual(['kind', 'name']);
+    expect(hi.description).toMatch(/dict-check\.ts/); // 근거 줄(충돌 · 분해)
+    expect(hi.description).toMatch(/§13\.2/);
+    expect(op.description).toMatch(/kind · name · abbr/);
+  });
+
+  it('TPG6F14-01 — 볼 수 없는 문서 항목에 금지 칸(설명 · 코드값 · 의미 · 대상 시스템 · scopeRaw …)이 하나라도 들면 실패', () => {
+    const hidden = (item: Record<string, unknown>) => ({ ...sample(), open: [{ doc: null, item }] });
+    expect(valid('DictCheckContext', hidden({ kind: 'word', name: '계약', abbr: 'CNTR' }))).toBe(true);
+    expect(valid('DictCheckContext', hidden({ kind: 'code', name: '상태코드' }))).toBe(true);
+    for (const [k, v] of Object.entries(HIDDEN_BANNED)) {
+      expect(valid('DictCheckContext', hidden({ kind: 'code', name: '상태코드', [k]: v })), `doc null 항목의 ${k}`).not.toBe(true);
+    }
+    expect(valid('DictCheckContext', hidden({ name: '상태코드' }))).not.toBe(true);
+    // 볼 수 없는 문서인데 볼 수 있는 문서의 항목 모양(신청 값 전체)을 실으면 실패
+    expect(valid('DictCheckContext', hidden({ key: 'k2', kind: 'code', op: 'add', name: '등급코드', vals: [{ v: '01', nm: '일반' }], codeScope: 'system', sys: 'CRM' }))).not.toBe(true);
+    expect(valid('DictCheckOpenItem', { doc: null, item: { kind: 'word', name: '계약' }, requester: 'tmod' })).not.toBe(true);
+  });
+
+  it('TPG6F14-01 — 볼 수 있는 문서 항목도 서버 내부 칸(scopeRaw · chg) · 문서 정보(신청자 · 단계)는 금지', () => {
+    const visible = (item: Record<string, unknown>, extra: Record<string, unknown> = {}) => ({ ...sample(), open: [{ doc: 'REQ-2026-0001', item, ...extra }] });
+    const full = { key: 'k2', kind: 'code', op: 'add', name: '등급코드', abbr: 'GRD_CD', desc: '등급', vals: [{ v: '01', nm: '일반' }], codeScope: 'system', sys: 'CRM' };
+    expect(valid('DictCheckContext', visible(full))).toBe(true);
+    expect(S.DictCheckCtxItem!.additionalProperties).toBe(false);
+    for (const k of ['scopeRaw', 'chg', 'requester', 'step']) {
+      expect(Object.keys(S.DictCheckCtxItem!.properties!)).not.toContain(k);
+      expect(valid('DictCheckContext', visible({ ...full, [k]: 'x' })), `항목의 ${k}`).not.toBe(true);
+    }
+    expect(valid('DictCheckContext', visible(full, { requester: 'tmod' }))).not.toBe(true);
+    expect(valid('DictCheckContext', visible(full, { step: 'da' }))).not.toBe(true);
+  });
+
+  it('TPG6F14-01 — 200 예시의 볼 수 없는 문서 항목은 허용 목록 칸만 싣는다', () => {
+    const hidden = exOpen().filter((o) => o.doc === null);
+    expect(hidden.length).toBeGreaterThan(0);
+    for (const o of hidden) expect(Object.keys(o.item).filter((k) => !HIDDEN_KEYS.includes(k))).toEqual([]);
+  });
+
+  it('TPG6F14-02 — GET은 이름 입력이 없으므로 결재 중 모든 종류의 추가 항목을 싣는다(단어만으로 줄이지 않는다) — 설명 · 예시로 고정', () => {
+    expect(op.description).toMatch(/모든 종류/);
+    expect(op.description).toMatch(/단어 · 용어 · 엔터티 용어 · 도메인 · 코드/);
+    expect(op.description).toMatch(/kind = 'word'/); // 기존 빌더의 이름 없는 경로 제한을 GET에는 쓰지 않는다
+    expect(S.DictCheckContext!.properties!.open!.description).toMatch(/모든 종류/);
+    const kinds = new Set(exOpen().map((o) => o.item.kind));
+    for (const k of ['word', 'term', 'entity-term', 'domain', 'code']) expect([...kinds], `예시 open의 ${k}`).toContain(k);
+    expect(exOpen().every((o) => o.item.op === undefined || o.item.op === 'add')).toBe(true);
+    // 단어 외 항목이 실제로 판정에 쓰인다 — 결재 중 도메인과 같은 이름의 도메인 추가는 충돌
+    const ex = Object.values(op.responses['200']!.content!['application/json']!.examples!)[0]!.value as unknown as CheckCtxInput;
+    const dom = exOpen().find((o) => o.item.kind === 'domain')!;
+    const msgs = checkItem({ kind: 'domain', name: dom.item.name, abbr: 'X' }, { ...ex, open: openForKind(ex.open!, 'domain') }).filter((p) => /신청/.test(p.msg)).map((p) => p.msg);
+    expect(msgs).toEqual([dom.doc ? `${dom.doc}에서 같은 이름을 신청 중` : '같은 이름으로 다른 신청이 진행 중입니다']);
+  });
+
+  it('TPG6F14-03 — 화면은 open을 검사 항목과 같은 종류만 골라(openForKind) checkItem에 넘긴다 — 같은 이름 두 종류가 섞인 예시에서 신청 번호 · 문구', () => {
+    expect(op.description).toMatch(/openForKind/);
+    expect(op.description).toMatch(/같은 종류/);
+    expect(S.DictCheckContext!.properties!.open!.description).toMatch(/openForKind/);
+    const ex = Object.values(op.responses['200']!.content!['application/json']!.examples!)[0]!.value as unknown as CheckCtxInput;
+    const open = ex.open!;
+    const names = open.map((o) => `${o.item.kind}:${o.item.name}`);
+    expect(names).toContain('term:회원');
+    expect(names).toContain('word:회원');
+    const docOf = (kind: string) => open.find((o) => o.item.kind === kind && o.item.name === '회원')!.doc;
+    expect(docOf('term')).not.toBe(docOf('word'));
+    const msg = (kind: 'word' | 'term' | 'code', o: CheckCtxInput['open']) => checkItem({ kind, name: '회원', abbr: 'MBR' }, { ...ex, open: o }).filter((p) => /신청/.test(p.msg)).map((p) => p.msg);
+    // 전체 open을 그대로 넘기면 다른 종류(먼저 실린 용어) 문서의 번호가 나온다 — 그래서 골라 넘긴다
+    expect(msg('word', open)).toEqual([`${docOf('term')}에서 같은 이름을 신청 중`]);
+    expect(msg('word', openForKind(open, 'word'))).toEqual([`${docOf('word')}에서 같은 이름을 신청 중`]);
+    expect(msg('term', openForKind(open, 'term'))).toEqual([`${docOf('term')}에서 같은 이름을 신청 중`]);
+    expect(msg('code', openForKind(open, 'code'))).toEqual([]);
+    // 볼 수 없는 문서의 같은 종류 — 번호 없는 문구
+    const hid = open.find((o) => o.doc === null && o.item.kind === 'code')!;
+    expect(checkItem({ kind: 'code', name: hid.item.name, abbr: 'X' }, { ...ex, open: openForKind(open, 'code') }).filter((p) => /신청/.test(p.msg)).map((p) => p.msg)).toEqual(['같은 이름으로 다른 신청이 진행 중입니다']);
+  });
+
   it('ETag · 304 — 200 · 304에 ETag, 304는 본문 없음, Cache-Control private · no-cache', () => {
     const h200 = op.responses['200']!.headers!;
     expect(Object.keys(h200).sort()).toEqual(['Cache-Control', 'ETag']);
@@ -144,21 +247,27 @@ describe('생성 형 ↔ CheckCtxInput — 조각과 domain 형이 같은 모양
     try {
       await generateClient(doc, dir);
       const assert = [
-        "import type { DictionaryGetCheckContextResponses, DictCheckContext } from './types.gen.js';",
+        "import type { DictionaryGetCheckContextResponses, DictCheckContext, DictCheckOpenVisible, DictCheckOpenHidden } from './types.gen.js';",
         "import type { CheckCtxInput } from '@neodb/rules';",
-        "import type { CheckDictEntry, CheckOpenItem, CheckPolicy, CheckClass, CheckGroup, CheckType } from '@neodb/domain';",
+        "import type { CheckDictEntry, CheckItem, CheckOpenItem, CheckPolicy, CheckClass, CheckGroup, CheckType } from '@neodb/domain';",
         'type Body = DictionaryGetCheckContextResponses[200];',
         'type Eq<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;',
         'const isCtx = (b: Body): CheckCtxInput => b;',
         'type El<A> = A extends ReadonlyArray<infer T> ? T : never;',
         'const e1 = (x: CheckDictEntry): El<DictCheckContext["dict"]> => x;',
-        'const e2 = (x: CheckOpenItem): El<DictCheckContext["open"]> => x;',
+        // open 항목 = 볼 수 있는 문서 | 볼 수 없는 문서(TPG6F14-01) — 둘 다 CheckOpenItem에 대입되고(isCtx), 볼 수 없는 문서 항목은 kind · name · abbr뿐
+        'const e2 = (x: { doc: string; item: CheckItem }): DictCheckOpenVisible => x;',
+        'const e2h = (x: { doc: null; item: Pick<CheckItem, "kind" | "name" | "abbr"> }): DictCheckOpenHidden => x;',
+        'const e2u = (x: El<DictCheckContext["open"]>): CheckOpenItem => x;',
+        'const hk: Eq<keyof DictCheckOpenHidden["item"], "kind" | "name" | "abbr"> = true;',
+        'const hd: Eq<DictCheckOpenHidden["doc"], null> = true;',
+        'const vd: Eq<DictCheckOpenVisible["doc"], string> = true;',
         'const e3 = (x: CheckPolicy): DictCheckContext["policy"] => x;',
         'const e4 = (x: CheckClass): El<DictCheckContext["classes"]> => x;',
         'const e5 = (x: CheckGroup): El<DictCheckContext["groups"]> => x;',
         'const e6 = (x: CheckType): El<DictCheckContext["types"]> => x;',
         'const k: Eq<keyof Body, Exclude<keyof CheckCtxInput, "batch" | "self">> = true;',
-        'export { isCtx, e1, e2, e3, e4, e5, e6, k };',
+        'export { isCtx, e1, e2, e2h, e2u, hk, hd, vd, e3, e4, e5, e6, k };',
         '',
       ].join('\n');
       writeFileSync(join(dir, 'assert.ts'), assert);
