@@ -517,6 +517,24 @@ export class DocCtl implements VersionGate {
     return { bad, grp };
   }
 
+  /**
+   * 반영 순번 알림 방송(T-P2-406s) — 쌓인 Y 갱신 방송(flushDelay 묶음)을 먼저 내보낸 뒤 seq 알림. 같은 WS 순서라 받는 쪽은 ‘Y 갱신 → seq’로 받는다.
+   * 내용 알림처럼 보내는 문을 지난다(asContent) — 닫은 연결 · 문서에서 떨어진 연결은 버리고, 열람 판정 중이면 앞의 내용과 함께 순서대로 붙든다.
+   */
+  announceSeq(): void {
+    this.document.flush();
+    const n = notice({ t: 'seq', seq: this.lastSeq });
+    asContent(() => this.document.broadcastStateless(n));
+  }
+
+  /** 반영 순번 알림을 그 연결에만(첫 동기화 응답 직후) — 서버가 닫은 연결(review-hidden 등)에는 보내지 않는다 */
+  sendSeq(c: Conn): void {
+    if (this.closedReason(c) !== null) return;
+    this.document.flush();
+    const n = notice({ t: 'seq', seq: this.lastSeq });
+    asContent(() => c.sendStateless(n));
+  }
+
   /** 내용 없는 알림 방송(save-failed · batch 등) — 문서 내용을 담는 알림은 broadcastContent로(F-553) */
   broadcast(n: Exclude<ServerNotice, ContentNotice>): void {
     this.document.broadcastStateless(notice(n));
@@ -652,6 +670,7 @@ export class DocCtl implements VersionGate {
           this.attempt = { first, n, rows, phase: 'retry', p: null, err: null, at: this.now(), v: null };
         }
       }
+      const committed = this.attempt !== null;
       if (this.attempt) {
         const rowsN = this.attempt.rows.length;
         const r = await this.commitAttempt();
@@ -670,6 +689,7 @@ export class DocCtl implements VersionGate {
         this.stats.acks += k;
         if (this.document.hasConnection(conn)) conn.sendStateless(notice({ t: 'ack', seq: this.lastSeq, n: k }));
       }
+      if (committed) this.announceSeq(); // 반영 순번 — 저장이 끝난 순번만(T-P2-406s)
     }
     this.maybePeriodic();
   }
@@ -891,7 +911,9 @@ export class DocCtl implements VersionGate {
     this.checkpointSeq = checkpointSeq;
     this.lastCheckpointAt = this.now();
     this.stats.stored += 1;
+    this.document.flush(); // 묶음 Y 갱신을 batch · seq 알림보다 먼저(T-P2-406s)
     this.broadcast(notice);
+    this.announceSeq();
   }
 
   // ── 유휴 내리기 재예약(F-395) ────────────────────────────────────────────────

@@ -10,7 +10,7 @@ import * as Y from 'yjs';
 import { COLLAB_RPC_PREFIX, defaultCheckPolicy } from '@neodb/domain';
 import {
   SCHEMA_VER, addEntity, addRelation, batchPath, batchRequestKey, checkpointDiff, checkpointStats, createDoc, defaultPick, deleteEntity, docName, entitiesMap, relationsMap, liveItems, toSnapshot,
-  type BatchRequest, type CheckpointRestorePayload, type Snapshot,
+  parseNotice, type BatchRequest, type CheckpointRestorePayload, type Snapshot,
 } from '@neodb/model-doc';
 import { checkpointRestoreRequestKey, submissionOf } from '@neodb/rules';
 import { startCollab, type CollabServer } from '../../src/server.js';
@@ -138,6 +138,68 @@ describe('통합: 작업본 시점으로 되돌리기(T-P2-406kc)', () => {
     expect(await count('model.item_changes', 'area_id = $1 and seq = $2 and batch_id = $3', [areaId, base + 1, cb])).toBe(2);
     // before_import(묶음 공통 흐름) 시점에도 stats
     expect((await w.sql<{ stats: unknown }>(`select stats from model.ydoc_checkpoints where area_id = $1 and kind = 'before_import'`, [areaId]))[0]!.stats).toEqual({ entities: 1, attrs: 1, relations: 0 });
+  });
+
+  it('[ARCH-13.1][T-P2-406s] 반영 순번 알림 — 첫 동기화 직후 = 그때 저장 순번 · 동료 편집 · 가져오기(batch) · 전체 되돌리기 뒤 Y 갱신 다음에 seq(받은 순간 그 순번까지 저장된 내용을 모두 가짐)', async () => {
+    const areaId = await existingArea('반영순번');
+    const grd = `grd-${areaId}`;
+    /** 받은 순간의 A 상태가 DB에 저장된 순번 seq까지의 체크포인트 · 갱신을 모두 담는가 */
+    const holdsUpTo = async (state: Uint8Array, seq: number) => {
+      const d = new Y.Doc();
+      Y.applyUpdate(d, state);
+      const snap = Y.snapshot(d);
+      const cps = await w.sql<{ state: Buffer }>(`select state from model.ydoc_checkpoints where area_id = $1 and ver = 1 and seq = 0`, [areaId]);
+      const ups = await w.sql<{ update: Buffer }>(`select update from model.ydoc_updates where area_id = $1 and ver = 1 and seq <= $2 order by seq`, [areaId, seq]);
+      return [...cps.map((r) => r.state), ...ups.map((r) => r.update)].every((u) => Y.snapshotContainsUpdate(snap, new Uint8Array(u)));
+    };
+    const a = await open('mod', areaId);
+    // 첫 동기화 직후 — 그때 저장 순번(seq 0 체크포인트만 = 0)
+    await waitFor(() => a.of('seq').length > 0, 10_000, '첫 동기화 seq');
+    expect(a.of('seq')[0]!.seq).toBe(await lastSeq(areaId));
+    // A가 받는 순서(Y 갱신 'u' · 알림) · seq를 받은 순간의 A 상태
+    const log: string[] = [];
+    const at = new Map<number, Uint8Array>();
+    a.doc.on('update', () => { log.push('u'); });
+    a.provider.on('stateless', ({ payload }: { payload: string }) => {
+      const n = parseNotice(payload);
+      if (n?.t === 'seq') { log.push(`seq:${n.seq}`); at.set(n.seq, Y.encodeStateAsUpdate(a.doc)); } else if (n) log.push(n.t);
+    });
+    const b = await open('mod2', areaId);
+    expect(b.of('seq')[0]!.seq).toBe(0);
+    // 1) 동료(B) 편집 → A는 그 Y 갱신을 받은 뒤 순번 알림
+    b.doc.transact(() => { entitiesMap(b.doc).get(grd)!.set('phys', 'GRD_Y'); });
+    await waitFor(() => b.lastAckSeq === 1, 10_000, 'B 저장');
+    await waitFor(() => log.includes('seq:1'), 10_000, 'A seq 1');
+    expect(log.indexOf('u')).toBeGreaterThanOrEqual(0);
+    expect(log.indexOf('u')).toBeLessThan(log.indexOf('seq:1'));
+    expect(await holdsUpTo(at.get(1)!, 1)).toBe(true);
+    // 2) 가져오기(서버 묶음) → Y 갱신 → batch → seq(seqTo)
+    log.length = 0;
+    const imp = await doImport(areaId, 1);
+    await waitFor(() => log.includes(`seq:${imp.seqTo}`), 10_000, 'A seq 가져오기');
+    const iu = log.indexOf('u'), ib = log.indexOf('batch'), is = log.indexOf(`seq:${imp.seqTo}`);
+    expect(iu).toBeGreaterThanOrEqual(0);
+    expect(iu).toBeLessThan(ib);
+    expect(ib).toBeLessThan(is);
+    expect(await holdsUpTo(at.get(imp.seqTo)!, imp.seqTo)).toBe(true);
+    // 3) 전체 되돌리기 → Y 갱신 → batch(checkpoint_restore) → seq
+    log.length = 0;
+    const cp = await cpSnapshot(areaId, imp.seqTo - 1, 'before_import');
+    const r = await post(areaId, await restoreReq(areaId, { source: cpSource(imp.seqTo - 1), mode: 'all', keys: [], label: '작업본 전체 되돌리기 전' }, { baseSeq: await lastSeq(areaId) }));
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    const restored = await lastSeq(areaId);
+    expect(restored).toBeGreaterThan(imp.seqTo);
+    await waitFor(() => log.includes(`seq:${restored}`), 10_000, 'A seq 되돌리기');
+    expect(log.indexOf('u')).toBeLessThan(log.indexOf('batch'));
+    expect(log.indexOf('batch')).toBeLessThan(log.indexOf(`seq:${restored}`));
+    expect(await holdsUpTo(at.get(restored)!, restored)).toBe(true);
+    const back = new Y.Doc();
+    Y.applyUpdate(back, at.get(restored)!);
+    expect(checkpointDiff(cp, back)).toEqual([]); // 받은 순간 이미 시점 값
+    // 4) 나중에 붙은 연결 — 첫 동기화 직후 seq = 그때 저장 순번
+    const c = await open('mod3', areaId);
+    await waitFor(() => c.of('seq').length > 0, 10_000, 'C 첫 seq');
+    expect(c.of('seq')[0]!.seq).toBe(restored);
   });
 
   it('[W-5] 전체 되돌리기 — 남이 바꾼 항목 포함 모두 시점 값 · 알림 mode all · 그 자체를 새 before_restore 시점에서 다시 되돌릴 수 있음', async () => {
