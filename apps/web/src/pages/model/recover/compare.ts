@@ -271,6 +271,48 @@ export function pickRows(rows: readonly Row[], keys: Iterable<string>, opt: { lo
 /** 기본 선택 — 양쪽 다 바뀜 · 대상 없음은 해제, 그 뒤 종속 규칙 */
 export const defaultKeys = (rows: readonly Row[]): string[] => pickRows(rows, rows.filter((r) => !r.both && !r.dead).map((r) => r.key)).keys;
 
+/** 사용자의 선택 — 고른 키 + 관계만 지우기로 직접 고른 관계(lone) */
+export interface Picked {
+  keys: string[];
+  lone: string[];
+}
+/** 두 비교 사이에 이 행이 바뀌었나(없어짐 · 새로 생김 · 서버 값 · 양쪽 다 바뀜 · 대상 없음 · 삭제 영향 관계) */
+export const rowMoved = (a: Row | undefined, b: Row | undefined): boolean =>
+  !a || !b || a.now !== b.now || a.both !== b.both || a.dead !== b.dead || a.guardIds.join(',') !== b.guardIds.join(',');
+
+/**
+ * 선택 다시 맞추기 불변식(수정 3 · TP2406r-R2-02 · R2-03) — 띠(적용 직전 대조)와 창(다시 그리기)이 같이 쓴다.
+ * - 사용자의 기존 선택(keys + lone)은 유지하고, 그사이 바뀐 행은 푼다.
+ * - 바뀐 행을 종속 규칙이 다시 강제로 고르면(양끝 엔터티 삭제 → 관계 · F-034 묶음) 그렇게 만드는 묶음 전체를 함께 푼다 — 사용자가 다시 보기 전에는 바뀐 행이 적용되지 않는다.
+ * - released = 실제로 풀린 사용자 선택 수(안내의 n).
+ */
+export function reconcilePick(prev: Picked, prevRows: readonly Row[], nowRows: readonly Row[]): Picked & { released: number } {
+  const was = new Map(prevRows.map((r) => [r.key, r]));
+  const by = new Map(nowRows.map((r) => [r.key, r]));
+  const moved = new Set(nowRows.filter((r) => rowMoved(was.get(r.key), r)).map((r) => r.key));
+  let keep = prev.keys.filter((k) => by.has(k) && !moved.has(k));
+  const lone = prev.lone.filter((k) => by.has(k) && !moved.has(k));
+  /** 바뀐 행 b를 강제로 고르게 만드는 행들 */
+  const forcers = (b: Row): string[] => {
+    const out = new Set<string>();
+    if (b.kind === 'R' && b.op === 'del') b.of.forEach((k) => by.get(k)?.kind === 'E' && by.get(k)!.op === 'del' && out.add(k));
+    if (b.group) nowRows.forEach((r) => r.group === b.group && r.key !== b.key && out.add(r.key));
+    return [...out];
+  };
+  let res = pickRows(nowRows, keep, { lone });
+  for (let i = 0, cap = nowRows.length + 1; i < cap; i++) {
+    const bad = res.keys.filter((k) => moved.has(k));
+    if (!bad.length) break;
+    const cut = new Set(bad.flatMap((k) => forcers(by.get(k)!)));
+    const next = keep.filter((k) => !cut.has(k));
+    // 강제한 행을 찾지 못하면(다른 규칙) 남은 선택을 모두 푼다 — 바뀐 행이 확인 없이 적용되지 않게
+    keep = next.length < keep.length ? next : [];
+    res = pickRows(nowRows, keep, { lone });
+  }
+  const on = new Set(res.keys);
+  return { keys: res.keys, lone: lone.filter((k) => on.has(k)), released: prev.keys.filter((k) => !on.has(k)).length };
+}
+
 /* ---------- 적용 ---------- */
 const ENT_OPT = ['xDiff', 'reqDoc', 'term', 'ix', 'uks'] as const;
 const ATTR_OPT = ['defaultValue', 'fkCand', 's', 'reqDoc', 'exReason', 'term'] as const;

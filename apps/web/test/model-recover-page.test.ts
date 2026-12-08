@@ -620,6 +620,49 @@ describe('수정 1 — 저장 증명 전에는 지우지도 놓지도 보관됐�
     expect($('tr[data-key="M:m-1"] input')!.matches(':checked')).toBe(true);
   });
 
+  it('[TP2406r-R2-02][BH-model-506] 관계만 지우기로 고른 뒤 다른 행이 바뀌어 재대조해도 창은 그 선택(lone)을 그대로 · n = 실제 해제 수', async () => {
+    const copy = clone(base);
+    copy.entities = copy.entities.filter((e) => e.id !== 'e-ord');
+    copy.relations = [];
+    copy.memos[0]!.text = '메모(내 것)';
+    const { control, doc } = await openCopy('/model?area=a1', copy);
+    await waitFor(() => expect($('#rec-cmp')).toBeTruthy());
+    fireEvent.click($('#rec-cmp')!);
+    const box = (k: string) => $(`tr[data-key="${k}"] input`) as HTMLInputElement;
+    fireEvent.click(box('E:e-ord')); // 엔터티는 남기고
+    fireEvent.click(box('R:r-co')); // 관계만 지움(직접 고름)
+    expect([box('E:e-ord').checked, box('R:r-co').checked, box('M:m-1').checked]).toEqual([false, true, true]);
+    act(() => control.remote((d) => (d.getMap('memos').get('m-1') as Y.Map<unknown>).set('text', '메모(동료)')));
+    fireEvent.click($('#rc-ok')!);
+    await waitFor(() => expect($('#rc-msg')!.textContent).toBe('그사이 서버에서 바뀐 항목 1개의 선택을 풀었습니다 — 다시 확인한 뒤 누르세요'));
+    expect([box('E:e-ord').checked, box('R:r-co').checked, box('M:m-1').checked]).toEqual([false, true, false]);
+    fireEvent.click($('#rc-ok')!);
+    await waitFor(() => expect(liveItems(doc()).relations.map((r) => r.id)).not.toContain('r-co'));
+    expect(liveItems(doc()).entities.map((e) => e.id)).toContain('e-ord');
+    expect(liveItems(doc()).memos[0]!.text).toBe('메모(동료)');
+  });
+
+  it('[TP2406r-R2-03][BH-model-506] 양끝 엔터티 삭제 + 관계를 고른 뒤 동료가 관계를 고치면 묶음이 풀리고 n ≥ 1 · 다시 고르기 전 적용에 그 관계 없음', async () => {
+    const copy = clone(base);
+    copy.entities = copy.entities.filter((e) => e.id !== 'e-cust' && e.id !== 'e-ord');
+    copy.relations = [];
+    copy.memos[0]!.text = '메모(내 것)';
+    const { control, doc } = await openCopy('/model?area=a1', copy);
+    await waitFor(() => expect($('#rec-cmp')).toBeTruthy());
+    fireEvent.click($('#rec-cmp')!);
+    const box = (k: string) => $(`tr[data-key="${k}"] input`) as HTMLInputElement;
+    expect([box('E:e-cust').checked, box('E:e-ord').checked, box('R:r-co').checked]).toEqual([true, true, true]);
+    act(() => control.remote((d) => (d.getMap('relations').get('r-co') as Y.Map<unknown>).set('name', '주문하다(동료)')));
+    fireEvent.click($('#rc-ok')!);
+    await waitFor(() => expect($('#rc-msg')!.textContent).toBe('그사이 서버에서 바뀐 항목 3개의 선택을 풀었습니다 — 다시 확인한 뒤 누르세요'));
+    expect([box('E:e-cust').checked, box('E:e-ord').checked, box('R:r-co').checked, box('M:m-1').checked]).toEqual([false, false, false, true]);
+    fireEvent.click($('#rc-ok')!); // 다시 고르지 않고 적용
+    await waitFor(() => expect(liveItems(doc()).memos[0]!.text).toBe('메모(내 것)'));
+    const live = liveItems(doc());
+    expect(live.relations.find((r) => r.id === 'r-co')!.name).toBe('주문하다(동료)');
+    expect(live.entities.map((e) => e.id)).toEqual(expect.arrayContaining(['e-cust', 'e-ord']));
+  });
+
   it('[TP2406r-R1-04][BH-model-506] 삭제 영향 표시가 붙은 엔터티를 고른 뒤 동료가 관계를 더하면 선택을 풀고 안내', async () => {
     const copy = clone(base);
     copy.entities = copy.entities.filter((e) => e.id !== 'e-prod');

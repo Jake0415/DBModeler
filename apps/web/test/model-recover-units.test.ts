@@ -1,5 +1,5 @@
 // T-P2-406r 순수 부분 — 복구 사본 저장소(메모리 어댑터) · 항목 3자 비교 · 종속 규칙 · 적용 · 지운 묶음 · 작업본 시점 포트.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
 import { deleteEntity, entitiesMap, fromSnapshot, liveItems, toSnapshot, type Snapshot } from '@neodb/model-doc';
 import { sampleSnapshot } from './modelFixtures';
@@ -42,11 +42,11 @@ function fakeIdb(o: { failOpen?: boolean } = {}): IDBFactory {
   } as unknown as IDBFactory;
 }
 import { docItems } from '../src/pages/model/recover/items';
-import { applyRows, compareRows, defaultKeys, pickRows } from '../src/pages/model/recover/compare';
+import { applyRows, compareRows, defaultKeys, pickRows, reconcilePick } from '../src/pages/model/recover/compare';
 import { delGroups, restoreTrash } from '../src/pages/model/trash/groups';
 import { checkpointRows, memoryCheckpointPort } from '../src/pages/model/history/checkpointPort';
 import { memoryPort } from '../src/pages/model/collabPort';
-import { attachKeep } from '../src/pages/model/recover/keep';
+import { PENDING_KEEP_MS, attachKeep } from '../src/pages/model/recover/keep';
 import { leaveBlocks } from '../src/pages/model/recover/leave';
 import { exitState } from '../src/session/sessionExit';
 
@@ -185,6 +185,81 @@ describe('수정 1 — 보관 증명 · 만료 근거 · 이동 판정(TP2406r-0
     k.destroy();
   });
 
+  it('[TP2406r-R2-01][BH-model-503] 서버 기준값으로 되돌린 뒤 이동 — 사본 삭제 중 새 편집이 오면 최신 사본을 보관한 뒤에야 flush가 끝난다', async () => {
+    const kv = memoryKv();
+    const del = kv.del.bind(kv);
+    let gate: Promise<void> | null = null;
+    let open: () => void = () => {};
+    kv.del = async (k) => {
+      if (gate) await gate;
+      return del(k);
+    };
+    const store = createRecoverStore(kv, { loadId: 'K' });
+    // 온라인 ACK 대기(자동 쓰기 예약 전) — 이동 전 보관(flush)만 사본을 쓰고 지운다
+    const port = memoryPort({ seed: sampleSnapshot(), ackDelay: 60_000 });
+    const s = port.open('model:a1:3', { systemCode: 'ERP', area: 'a1', ver: 3 }, null);
+    const edit = (desc: string) => s.doc.transact(() => (s.doc.getMap('entities').get('e-cust') as Y.Map<unknown>).set('desc', desc));
+    const orig = (s.doc.getMap('entities').get('e-cust') as Y.Map<unknown>).get('desc') as string;
+    const k = attachKeep(s, { store, user: 'u1', area: 'a1', areaName: '인사관리', ver: 3 });
+    await tick();
+    edit('하나');
+    expect(await k.flush('탭 닫기 전 보관')).toBe(1);
+    expect(await store.list('u1')).toHaveLength(1);
+    edit(orig); // 서버 기준값으로 되돌림 — 순변경 0
+    gate = new Promise((r) => (open = r));
+    const p = k.flush('이동 전 보관'); // 낡은 사본 삭제(대기)
+    await tick();
+    expect(s.getState().save.kind).toBe('run');
+    edit('셋'); // 삭제가 끝나기 전 새 편집
+    gate = null;
+    open();
+    const n = await p;
+    expect(n).toBeGreaterThan(0);
+    const L = await store.list('u1');
+    expect(L).toHaveLength(1);
+    expect(L[0]!.copy.entities.find((e) => e.id === 'e-cust')!.desc).toBe('셋');
+    k.destroy();
+  });
+
+  it('[TP2406r-R2-01][ERD-C] 온라인 ACK 대기 중 새 편집 — 확인 없이 세션이 닫혀도 사본에 남는다', async () => {
+    const store = createRecoverStore(memoryKv(), { loadId: 'K' });
+    const port = memoryPort({ seed: sampleSnapshot(), ackDelay: 60_000 });
+    const s = port.open('model:a1:3', { systemCode: 'ERP', area: 'a1', ver: 3 }, null);
+    const k = attachKeep(s, { store, user: 'u1', area: 'a1', areaName: '인사관리', ver: 3 });
+    await tick();
+    s.doc.transact(() => (s.doc.getMap('entities').get('e-cust') as Y.Map<unknown>).set('desc', 'ACK 대기 편집'));
+    expect(s.getState().save.kind).toBe('run');
+    // ModelPage 정리 순서 그대로 — 보관 손잡이 정리 뒤 세션 닫기
+    k.destroy();
+    s.close();
+    await k.settle();
+    const L = await store.list('u1');
+    expect(L).toHaveLength(1);
+    expect(L[0]!.copy.entities.find((e) => e.id === 'e-cust')!.desc).toBe('ACK 대기 편집');
+  });
+
+  it('[TP2406r-R2-01][ERD-C] 온라인 ACK 대기가 길어지면 자동 보관이 예약된다 · ACK가 오면 지운다', async () => {
+    vi.useFakeTimers();
+    try {
+      const store = createRecoverStore(memoryKv(), { loadId: 'K' });
+      const port = memoryPort({ seed: sampleSnapshot(), ackDelay: 60_000 });
+      const s = port.open('model:a1:3', { systemCode: 'ERP', area: 'a1', ver: 3 }, null);
+      const k = attachKeep(s, { store, user: 'u1', area: 'a1', areaName: '인사관리', ver: 3 });
+      await vi.advanceTimersByTimeAsync(0);
+      s.doc.transact(() => (s.doc.getMap('entities').get('e-cust') as Y.Map<unknown>).set('desc', '대기'));
+      await vi.advanceTimersByTimeAsync(PENDING_KEEP_MS + 10);
+      await k.settle();
+      expect((await store.list('u1')).map((c) => c.copy.entities.find((e) => e.id === 'e-cust')!.desc)).toEqual(['대기']);
+      await vi.advanceTimersByTimeAsync(60_000); // ACK
+      await k.settle();
+      expect(s.getState().unsaved).toBe(0);
+      expect(await store.list('u1')).toEqual([]);
+      k.destroy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('[TP2406r-04][BH-model-511] 다른 버전 사본은 확정 근거가 없으면 남긴다(v3 탭이 v4 사본을 지우지 않음)', async () => {
     const NOWX = Date.now();
     expect(recoverState({ at: NOWX, ver: 4 }, { now: NOWX, version: EDIT })).toBe('locked');
@@ -222,6 +297,54 @@ describe('수정 1 — 보관 증명 · 만료 근거 · 이동 판정(TP2406r-0
     expect(e.guard).toEqual(['구매하다']);
     expect(e.both).toBe(true);
     expect(defaultKeys(rows)).toEqual([]);
+  });
+
+  it('[TP2406r-R2-02][BH-model-506] 재대조 — 관계만 지우기(lone) 선택은 그대로, 다른 행만 바뀌면 그 행만 풀고 n = 실제 해제 수', () => {
+    const base = sampleSnapshot();
+    const copy = clone(base);
+    copy.entities = copy.entities.filter((e) => e.id !== 'e-ord');
+    copy.relations = [];
+    copy.memos[0]!.text = '메모(내 것)';
+    const prevRows = compareRows(base, copy, base);
+    // 사용자: 엔터티는 남기고 관계만 지움 + 메모
+    const p0 = pickRows(prevRows, ['R:r-co', 'M:m-1'], { lone: ['R:r-co'] });
+    expect(p0.keys).toEqual(['R:r-co', 'M:m-1']);
+    const server = clone(base);
+    server.memos[0]!.text = '메모(동료)';
+    const nowRows = compareRows(base, copy, server);
+    const r = reconcilePick({ keys: p0.keys, lone: ['R:r-co'] }, prevRows, nowRows);
+    expect(r.keys).toEqual(['R:r-co']);
+    expect(r.lone).toEqual(['R:r-co']);
+    expect(r.released).toBe(1);
+    // 바뀐 행이 없으면 그대로 · n = 0
+    expect(reconcilePick({ keys: p0.keys, lone: ['R:r-co'] }, prevRows, prevRows)).toEqual({ keys: p0.keys, lone: ['R:r-co'], released: 0 });
+  });
+
+  it('[TP2406r-R2-03][BH-model-506] 재대조 — 양끝 엔터티 삭제 + 관계를 고른 뒤 동료가 관계를 고치면 묶음 전체가 풀리고 적용에 그 관계가 없다', () => {
+    const base = sampleSnapshot();
+    const copy = clone(base);
+    copy.entities = copy.entities.filter((e) => e.id !== 'e-cust' && e.id !== 'e-ord');
+    copy.relations = [];
+    copy.memos[0]!.text = '메모(내 것)';
+    const prevRows = compareRows(base, copy, base);
+    const k0 = defaultKeys(prevRows);
+    expect(k0).toEqual(expect.arrayContaining(['E:e-cust', 'E:e-ord', 'R:r-co', 'M:m-1']));
+    const server = clone(base);
+    server.relations[0]!.name = '주문하다(동료)';
+    const nowRows = compareRows(base, copy, server);
+    const r = reconcilePick({ keys: k0, lone: [] }, prevRows, nowRows);
+    expect(r.keys).not.toContain('R:r-co');
+    expect(r.keys).not.toContain('E:e-cust');
+    expect(r.keys).not.toContain('E:e-ord');
+    expect(r.keys).toContain('M:m-1');
+    expect(r.released).toBe(k0.length - r.keys.length);
+    expect(r.released).toBeGreaterThanOrEqual(1);
+    // 다시 고르지 않고 적용 — 동료가 고친 관계는 그대로
+    const doc = fromSnapshot(server);
+    applyRows(doc, nowRows, r.keys, { by: 'u1', lone: r.lone });
+    const live = liveItems(doc);
+    expect(live.relations.map((x) => x.id)).toContain('r-co');
+    expect(live.memos[0]!.text).toBe('메모(내 것)');
   });
 });
 

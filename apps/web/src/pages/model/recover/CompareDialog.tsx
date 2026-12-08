@@ -4,7 +4,7 @@
  * 편집할 수 없으면 체크 칸 · 적용 버튼 없이 비교만. Esc = 닫기, 닫히면 연 곳으로 초점.
  */
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
-import { defaultKeys, pickRows, type Row } from './compare';
+import { defaultKeys, pickRows, type Picked, type Row } from './compare';
 
 export const KIND_LABEL: Record<Row['kind'], string> = { E: '엔터티', A: '속성', R: '관계', P: '배치', M: '메모', V: '보기' };
 const FIELD: Record<string, string> = { name: '이름', phys: '물리명', desc: '설명', type: '타입', len: '길이', scale: '소수점', pk: 'PK', nn: '필수', dom: '도메인', fk: 'FK', kind: '관계 종류', card: '카디널리티', opt: '선택성', text: '본문', x: '위치', y: '위치', ref: '참조', imp: '가져오기 표시' };
@@ -37,14 +37,14 @@ export interface CompareDialogProps {
   extra?: ReactNode;
   /** 처음 보일 안내(다시 대조해 선택을 풀었을 때 등) */
   note?: string;
-  /** 처음 선택(다시 대조해 그린 창 — 사용자의 기존 선택 유지, TP2406r-R1-03). 없으면 기본 선택 */
-  initial?: string[] | null;
+  /** 처음 선택(다시 대조해 그린 창 — reconcilePick 결과 keys + lone 그대로, TP2406r-R1-03 · R2-02). 없으면 기본 선택 */
+  initial?: Picked | null;
 }
 
 export function CompareDialog(p: CompareDialogProps) {
-  const ok0 = useMemo(() => (p.initial ? pickRows(p.rows, p.initial).keys : defaultKeys(p.rows)), [p.rows]);
+  const ok0 = useMemo(() => (p.initial ? p.initial.keys : defaultKeys(p.rows)), [p.rows]);
   const [keys, setKeys] = useState<string[]>(ok0);
-  const [lone, setLone] = useState<string[]>([]);
+  const [lone, setLone] = useState<string[]>(p.initial?.lone ?? []);
   const [msg, setMsg] = useState(p.note ?? '');
   const [busy, setBusy] = useState(false);
   const first = useRef<HTMLButtonElement>(null);
