@@ -266,5 +266,7 @@ export const histEntry = (o: Partial<ModelImportHistoryEntry> = {}): ModelImport
   status: 'applied',
   tables: 2,
   undoable: true,
+  ver: 1,
+  undoableHere: true,
   ...o,
 });
