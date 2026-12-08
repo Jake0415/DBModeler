@@ -14,6 +14,8 @@
 //   context.setOffline은 쓰지 않는다 — 이미 열린 WS를 닫지 않고 HTTP(API)까지 막아 ④ 이동 화면이 열리지 않는다.
 // 보관도 실패(⑪): page.addInitScript로 IDBObjectStore.prototype.put(구현 저장소 — recover/store.ts IndexedDB)을 QuotaExceededError로 만든다(제품 코드 그대로).
 // 서버 저장 실패(save-failed — BH-030)는 E2E에서 만들 방법이 없어 시험을 만들지 않는다(지시서 ‘미룬 칸’ — 406w 단위 시험 몫).
+// 배정 단계로 미룬 칸(시험을 만들지 않음): BH-model-504 [버리고 이동]의 감사 기록 — 화면 사건 감사 API가 구현에 없어 D-067로 P3(조정자 판정 2026-12-08).
+//   확인 창 · 이동 · 버린 편집이 서버에 없음은 ⑪에서 그대로 판정한다.
 // 판정: 흐름에 꼭 필요한 값은 그 자리에서 단언하고, 목업 · 문서와 다른 점은 gapExpect로 모아 파일 끝 시험이 한꺼번에 판정한다(s15 · s25와 같은 방식).
 import { execFileSync, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
@@ -21,12 +23,11 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { parseEnv } from 'node:util';
 import { expect, test, type APIRequestContext, type APIResponse, type Browser, type BrowserContext, type Locator, type Page, type WebSocketRoute } from '@playwright/test';
-import { TEST_ACCOUNTS } from '../../packages/domain/src/test-accounts';
 import { startImportWorker, stopImportWorker } from '../fixtures/import-worker';
 import { XLSX_MIME, defXlsx, okRows } from '../fixtures/model-def-data';
 import { resetScenarioBeforeAll } from '../fixtures/scenario-db';
 import { stopCollab, type CollabHandle } from './collab-server';
-import { auditRows, gapExpect, loginWith, testPassword } from './support';
+import { gapExpect, loginWith, testPassword } from './support';
 
 test.use({ trace: 'off', screenshot: 'off', video: 'off' });
 test.describe.configure({ mode: 'serial' });
@@ -453,7 +454,7 @@ test('[S-19][BH-mypage-067] ⑩ 남은 1건 [버리기] — tmod: 띠 사라짐 
   await shot(p, '10-cleared-tmod');
 });
 
-test('[S-19][BH-model-504][BH-model-029] ⑪ 보관도 실패 — tmod: 저장소 쓰기 실패 + 끊긴 채 편집 1건 → 링크 · Enter 두 경로 모두 이동하지 않고 확인 창 → [버리고 이동] · 감사', async () => {
+test('[S-19][BH-model-504][BH-model-029] ⑪ 보관도 실패 — tmod: 저장소 쓰기 실패 + 끊긴 채 편집 1건 → 링크 · Enter 두 경로 모두 이동하지 않고 확인 창 → [버리고 이동](감사는 D-067 미룬 칸)', async () => {
   const p = await C.tmod.newPage();
   await p.addInitScript(() => {
     IDBObjectStore.prototype.put = function () {
@@ -493,16 +494,11 @@ test('[S-19][BH-model-504][BH-model-029] ⑪ 보관도 실패 — tmod: 저장�
       }
     }
     await shot(p, '11-leave-ask-tmod');
-    const t0 = Date.now();
     await dlg.getByRole('button', { name: '버리고 이동', exact: true }).click();
     await expect(p).not.toHaveURL(at, { timeout: 10_000 });
     online();
     expect((await server()).e1, '⑪ 버린 편집은 서버에 없음').toBe(E1_NEW);
-    // BH-504 [버리고 이동](감사 기록)
-    const rows = await auditRows(P.tadm, HR);
-    const mine = rows.filter((r) => (r.actor.id === 'tmod' || r.actor.name === TEST_ACCOUNTS.find((a) => a.id === 'tmod')?.name) && Date.parse(r.at) >= t0 - 5_000);
-    note(`⑪ 버리고 이동 뒤 tmod 감사 행 = ${mine.map((r) => `${r.act}:${r.target}`).join(' · ') || '(없음)'}`);
-    await sx(mine.length, '⑪ [버리고 이동] 감사 기록 행(BH-504)').toBeGreaterThan(0);
+    // BH-504 [버리고 이동](감사 기록)은 배정 단계로 미룬 칸 — 화면 사건 감사 API가 구현에 없어 D-067로 P3(머리 주석 참고)
   } finally {
     online();
     await p.close().catch(() => undefined);
