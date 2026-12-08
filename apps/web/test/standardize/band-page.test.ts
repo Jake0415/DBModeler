@@ -6,6 +6,7 @@ import { renderApp } from '../render';
 import { meOf } from '../fixtures';
 import { area } from '../catalogServer';
 import { A1, A2, ROWS, fakeStd, row, type FakeStd } from './stdServer';
+// 준수율 조회(엔터티 수 — TP2505w-03)는 가짜 서버에 없으면 판정 행 기준으로 센다
 import type { StdAlignRow } from '../../src/pages/standardize/port';
 
 const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySelector<T>(s);
@@ -101,11 +102,71 @@ describe('처음 표준화 진행 띠', () => {
     await waitFor(() => expect($('#sd-n')!.textContent).toBe('1건 선택'));
     expect($('#sd-apply')!.classList.contains('primary')).toBe(true);
   });
-  it('[BH-standardize-054] 승인 띠 [반영]이 보이면 띠 버튼은 보조', async () => {
-    const rows = [...ROWS.filter((r) => r.st !== 'okapply'), row({ itemId: 'd1', st: 'okapply', code: 'T-DONE', actions: ['apply_term'], proposal: { termId: 'T-9', name: 'd1', phys: 'D1', domainId: null } })];
+  it('[BH-standardize-054] 승인 띠 [반영]이 보이면 띠 버튼은 보조 · [반영]이 주 버튼(TP2505w-05)', async () => {
+    const rows = [
+      ...ROWS.filter((r) => r.st !== 'okapply' && r.st !== 'req'),
+      row({ itemId: 'd1', st: 'ok', code: 'T-DONE', actions: ['apply_term'], proposal: { termId: 'T-9', name: 'd1', phys: 'D1', domainId: null } }),
+    ];
     await open('/standardize?area=a3', 'tmodin', rows);
     expect($('#done-band')).not.toBeNull();
     expect($('#flow-slot')!.nextElementSibling!.id).toBe('done-band');
+    expect($('#flow-slot .flowband')!.getAttribute('aria-label')).toBe('처음 표준화 진행 — 지금 3단계 남은 용어');
+    expect($('#done-apply')!.classList.contains('primary')).toBe(true);
+    const wiz = $('#flow-slot a[data-flow-act="wiz"]')!;
+    expect(wiz.classList.contains('btn')).toBe(true);
+    expect(wiz.classList.contains('primary')).toBe(false);
+  });
+  it('[BH-standardize-054] 같은 화면 링크 [검수 기준 위반 보기] — 칩 · 표시 행이 바뀐다(TP2505w-01)', async () => {
+    const rows = ROWS.filter((r) => ['rule', 'ok', 'ex'].includes(r.st));
+    await open('/standardize?area=a3', 'tmodin', rows);
+    expect($('#chips .chip.on')!.dataset.filter).toBe('');
+    fireEvent.click($('#flow-slot a[data-flow-act="rule"]')!);
+    await waitFor(() => expect($('#chips .chip.on')!.dataset.filter).toBe('rule'));
+    expect([...document.querySelectorAll<HTMLElement>('#rows tr[data-id]')].map((t) => t.dataset.id)).toEqual(['at4']);
+  });
+  it('[BH-standardize-054] 같은 화면 링크 [표준 맞추기에서 반영] — 할 일 칩으로(TP2505w-01)', async () => {
+    const rows = [...ROWS.filter((r) => r.st !== 'okapply' && r.st !== 'req'), row({ itemId: 'd1', st: 'ok', code: 'T-DONE', actions: ['apply_term'] })];
+    await open('/standardize?area=a3', 'tmodin', rows);
+    fireEvent.click($('#flow-slot a[data-flow-act="std"]')!);
+    await waitFor(() => expect($('#chips .chip.on')!.dataset.filter).toBe('todo'));
+    expect(trOf('at5' as string)).toBeNull();
+    expect(trOf('E2')).not.toBeNull();
+  });
+  it('[BH-standardize-054] [닫기] — [전체]가 아닌 칩이 켜져 있으면 그 칩으로 초점(TP2505w-02)', async () => {
+    await open('/standardize?area=a3&f=unreg');
+    expect($('#chips .chip.on')!.dataset.filter).toBe('unreg');
+    fireEvent.click($('[data-flow-x]')!);
+    await waitFor(() => expect($('.flowband')).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe($('#chips .chip.on')));
+    expect((document.activeElement as HTMLElement).dataset.filter).toBe('unreg');
+  });
+  it('[BH-standardize-054] 판정 행이 없는 등록 엔터티도 센다 — 모델 기준 엔터티 수(TP2505w-03)', async () => {
+    // 판정 행은 E1(속성 1)뿐, 모델에는 엔터티 3개(준수율 조회 entities — 작업본 기준)
+    const rows = [row({ itemId: 'x1', st: 'comb', code: 'T-COMB', s: 'comb', actions: ['request_term', 'keep_ex'] })];
+    const f = fakeStd(meOf('tmodin'), { areas: [A1, A2, NEW, REVIEW], rows });
+    const base = f.responder;
+    const asked: string[] = [];
+    const ent = (id: string) => ({ entityId: id, name: id, phys: id, tot: 0, bad: 0, violations: [] });
+    renderApp('/standardize?area=a3', (url, init) => {
+      const u = new URL(url, 'http://x');
+      if (u.pathname === '/api/v1/areas/a3/compliance') {
+        asked.push(u.search);
+        return { status: 200, body: { basis: {}, bad: 0, ex: 0, gone: 0, na: 0, off: 0, rate: null, req: 0, rule: 0, tot: 1, entities: [ent('E1'), ent('E8'), ent('E9')] } };
+      }
+      return base(url, init);
+    });
+    await waitFor(() => expect($('#flow-slot .flowband li')!.textContent).toBe('✓모델 등록 끝남엔터티 3 · 속성 1'));
+    expect(asked[0]).toBe('?basis=work');
+  });
+  it('[BH-standardize-054] 판정 행이 하나도 없어도 등록 엔터티가 있으면 ①이 아님(TP2505w-03)', async () => {
+    const f = fakeStd(meOf('tmodin'), { areas: [A1, A2, NEW, REVIEW], rows: [] });
+    const base = f.responder;
+    renderApp('/standardize?area=a3', (url, init) => {
+      if (new URL(url, 'http://x').pathname === '/api/v1/areas/a3/compliance')
+        return { status: 200, body: { basis: {}, bad: 0, ex: 0, gone: 0, na: 0, off: 0, rate: null, req: 0, rule: 0, tot: 0, entities: [{ entityId: 'E1', name: 'E1', phys: 'E1', tot: 0, bad: 0, violations: [] }] } };
+      return base(url, init);
+    });
+    await waitFor(() => expect($('#flow-slot .flowband')!.getAttribute('aria-label')).toBe('처음 표준화 진행 — 지금 4단계 검증 · 신청'));
   });
   it('[BH-standardize-054] 모델러가 아닌 사용자 — 조회 전용 띠 다음에 진행 띠, 버튼 대신 ‘모델러가 처리할 단계’', async () => {
     await open('/standardize?area=a3', 'tview');

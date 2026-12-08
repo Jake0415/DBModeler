@@ -3,6 +3,7 @@
  */
 import { Link } from 'react-router';
 import type { BandAct, BandStep } from './band';
+import type { ChipKey } from './rules';
 
 interface Props {
   steps: BandStep[];
@@ -11,6 +12,23 @@ interface Props {
   noRole: boolean;
   onClose: () => void;
   onDim: (why: string) => void;
+  /** 같은 화면(표준 맞추기) 링크 — 주소만 바꾸지 않고 칩을 바꾼다(TP2505w-01 · 목업 1878 ~ 1890줄은 그 필터로 진입) */
+  onSame: (f: ChipKey) => void;
+}
+
+/** 표준 맞추기 링크면 그 칩(f), 아니면 null */
+function sameChip(href: string): ChipKey | null {
+  const [path, q = ''] = href.split('?');
+  return path === '/standardize' ? ((new URLSearchParams(q).get('f') ?? '') as ChipKey) : null;
+}
+function sameClick(href: string, onSame: (f: ChipKey) => void) {
+  const f = sameChip(href);
+  return f === null
+    ? undefined
+    : (e: React.MouseEvent) => {
+        e.preventDefault();
+        onSame(f);
+      };
 }
 
 const FLOW_ACT: Record<string, string> = { '/term-wizard': 'wiz', '/model': 'check', '/import-excel': '' };
@@ -21,13 +39,13 @@ function flowAct(href: string): string {
   return FLOW_ACT[path!] ?? '';
 }
 
-function Act({ a, why, onDim }: { a: BandAct; why: string; onDim: (why: string) => void }) {
+function Act({ a, why, onDim, onSame }: { a: BandAct; why: string; onDim: (why: string) => void; onSame: (f: ChipKey) => void }) {
   if (a.t === 'note')
     return (
       <span className="fb-c">
         {a.text}
         {a.link && (
-          <Link to={a.link.href} data-flow-act={flowAct(a.link.href) || undefined}>
+          <Link to={a.link.href} data-flow-act={flowAct(a.link.href) || undefined} onClick={sameClick(a.link.href, onSame)}>
             {a.link.label}
           </Link>
         )}
@@ -52,13 +70,13 @@ function Act({ a, why, onDim }: { a: BandAct; why: string; onDim: (why: string) 
       </a>
     );
   return (
-    <Link className={`btn sm${a.primary ? ' primary' : ''}`} to={a.href} data-flow-act={flowAct(a.href) || undefined}>
+    <Link className={`btn sm${a.primary ? ' primary' : ''}`} to={a.href} data-flow-act={flowAct(a.href) || undefined} onClick={sameClick(a.href, onSame)}>
       {a.label}
     </Link>
   );
 }
 
-export function FlowBand({ steps, cur, why, noRole, onClose, onDim }: Props) {
+export function FlowBand({ steps, cur, why, noRole, onClose, onDim, onSame }: Props) {
   const now = steps[cur - 1]!;
   return (
     <div className="flowband" role="group" aria-label={`처음 표준화 진행 — 지금 ${cur}단계 ${now.name}`}>
@@ -75,7 +93,7 @@ export function FlowBand({ steps, cur, why, noRole, onClose, onDim }: Props) {
             </span>
             <span className="fb-c">{s.text}</span>
             {s.acts.map((a, i) => (
-              <Act key={i} a={a} why={why} onDim={onDim} />
+              <Act key={i} a={a} why={why} onDim={onDim} onSame={onSame} />
             ))}
           </li>
         ))}

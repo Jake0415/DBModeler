@@ -27,6 +27,7 @@ import { StdTable, type Recorded } from './StdTable';
 import { ApplyDialog, ExDialog, NaDialog, type ApplyPickView } from './StdDialogs';
 import { applyPrimary, bandClosed, bandCur, bandEnts, bandShown, bandSteps, closeBand } from './band';
 import { FlowBand } from './FlowBand';
+import { getCompliance } from '../ddl/outputsPort';
 
 export const STD_KEY = ['std-align'] as const;
 const POLL_MS = 3000;
@@ -224,7 +225,19 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
   const bandOn =
     !!head && head.state !== 'building' && head.state !== 'failed' && ver === v.ver && bandShown(v, area!.off, closedNow.has(areaId) || bandClosed(me.id, areaId));
   const bandCounts = head?.counts;
-  const bandBase = bandOn && bandCounts ? { ...bandEnts(rows), counts: bandCounts } : null;
+  // TP2505w-03: 엔터티 수는 모델 기준(목업 flowCounts own.length) — 판정 행이 없는 등록 엔터티도 센다. 준수율 조회 entities(작업본의 자기 엔터티)로,
+  // 못 읽으면 판정 행 기준
+  const entQ = useQuery({
+    queryKey: ['std-band-ents', areaId, v.ver, v.state],
+    enabled: bandOn,
+    retry: false,
+    queryFn: async ({ signal }) => {
+      const r = await getCompliance(api, areaId, v.state === 'edit' ? { basis: 'work' } : {}, signal);
+      return r.ok && Array.isArray(r.data.entities) ? r.data.entities.length : null;
+    },
+  });
+  const rowEnts = bandEnts(rows);
+  const bandBase = bandOn && bandCounts ? { ents: Math.max(rowEnts.ents, entQ.data ?? 0), attrs: rowEnts.attrs, counts: bandCounts } : null;
   const bandStepNo = bandBase ? bandCur({ ents: bandBase.ents, apply: bandBase.counts.okapply, left: bandBase.counts.left }) : null;
   /** [선택 적용] 주 버튼 모양(BH-060) · 켜져 있어 보이는 중인가(띠 noPrimary — 목업 applyMain) */
   const applyPri = applyPrimary(bandStepNo, bar);
@@ -243,7 +256,8 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
     closeBand(me.id, areaId);
     setClosedNow((s) => new Set([...s, areaId]));
     toast('‘처음 표준화’ 진행 띠를 닫았습니다 — 이 영역에서는 다시 보이지 않습니다. 마이페이지 › 환경에서 다시 켤 수 있습니다', 'info');
-    setTimeout(() => document.querySelector<HTMLElement>('#chips .chip.on, #chips .chip')?.focus(), 0);
+    // TP2505w-02: 켜진 칩 먼저, 없을 때만 첫 칩(목업 132줄 — 쉼표 선택자는 문서 순서라 [전체]가 먼저 잡힘)
+    setTimeout(() => (document.querySelector<HTMLElement>('#chips .chip.on') ?? document.querySelector<HTMLElement>('#chips .chip'))?.focus(), 0);
   };
 
   // ---- 창 ----
@@ -691,7 +705,7 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
       )}
       {band && (
         <div id="flow-slot">
-          <FlowBand steps={band.steps} cur={band.cur} why={band.why} noRole={!canEditPerm} onClose={closeFlowBand} onDim={(w) => toast(w, 'info')} />
+          <FlowBand steps={band.steps} cur={band.cur} why={band.why} noRole={!canEditPerm} onClose={closeFlowBand} onDim={(w) => toast(w, 'info')} onSame={changeChip} />
         </div>
       )}
       {doneRows.length > 0 && !readOnly && (
