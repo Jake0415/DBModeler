@@ -5075,6 +5075,18 @@
           },
           "undoable": {
             "type": "boolean"
+          },
+          "undoableHere": {
+            "description": "지금 작업 버전에서 이 가져오기를 취소할 수 있음 — 상태 applied · ver = 영역의 지금 버전(확정 아닌 최신, 없으면 최신 확정본) · 그 버전이 편집 중(결재 중 · 확정본이면 false) · 이미 취소 안 됨(26 §8-1 · F-590). 범위 · 권한은 취소 요청 때 다시 본다",
+            "type": "boolean"
+          },
+          "ver": {
+            "description": "그 가져오기가 반영된 모델 버전(변경 묶음 change_batches.ver). 변경 묶음을 찾지 못하면 null",
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
           }
         },
         "required": [
@@ -5087,7 +5099,9 @@
           "tables",
           "excluded",
           "changeBatchId",
-          "undoable"
+          "undoable",
+          "ver",
+          "undoableHere"
         ],
         "type": "object"
       },
@@ -7216,7 +7230,7 @@
       },
       "StdAlignImport": {
         "additionalProperties": false,
-        "description": "가져오기 묶음(model.change_batches import_excel · import_ddl) 요약 — 목업 standardize.html 118 ~ 123줄 진입 문구(&from=import&imp=<id>). 행을 거르지는 않는다",
+        "description": "가져오기(model_imports) 요약 — id = 가져오기 id, 수는 그 가져오기를 적용한 변경 묶음으로 센다. 목업 standardize.html 118 ~ 123줄 진입 문구(&from=import&imp=<id> — ‘테이블 n · 컬럼 n · 경고 n’). 행을 거르지는 않는다",
         "properties": {
           "at": {
             "format": "date-time",
@@ -7240,6 +7254,11 @@
           "tables": {
             "minimum": 0,
             "type": "integer"
+          },
+          "warnings": {
+            "description": "그 가져오기의 경고 수(문제 목록 lv = warn — 목업 ‘경고 n(모델 검증에서 처리)’)",
+            "minimum": 0,
+            "type": "integer"
           }
         },
         "required": [
@@ -7247,6 +7266,7 @@
           "src",
           "tables",
           "cols",
+          "warnings",
           "at"
         ],
         "type": "object"
@@ -7550,7 +7570,7 @@
       },
       "StdAlignResult": {
         "additionalProperties": false,
-        "description": "@neodb/domain StdAlignResult — 적용 0건이면 changeBatchId · seqFrom · seqTo null. counts = 적용 뒤 다시 판정한 상태별 수. 화면 문구(목업 463줄) ‘표준 맞추기 — 적용 n건 · 재검토로 남김 m건’",
+        "description": "@neodb/domain StdAlignResult — 적용 0건이면 changeBatchId · seqFrom · seqTo · checkpointId null. counts = 적용 뒤 다시 판정한 상태별 수. 화면 문구(목업 463줄) ‘표준 맞추기 — 적용 n건 · 재검토로 남김 m건’",
         "properties": {
           "applied": {
             "minimum": 0,
@@ -7558,6 +7578,13 @@
           },
           "changeBatchId": {
             "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "checkpointId": {
+            "description": "묶음 적용 직전 시점 id(`<seq>-before_bulk` — 시점 목록 modelCheckpointsList · 되돌리기 modelCheckpointsRestore의 id). collab bulk가 묶음 직전 순번(seqFrom - 1)에 남긴 시점이다. 화면 [실행 취소]가 이 시점으로 되돌린다(F-608). 적용 0건 · 시점 행이 없으면 null",
             "type": [
               "string",
               "null"
@@ -7591,6 +7618,7 @@
           "changeBatchId",
           "seqFrom",
           "seqTo",
+          "checkpointId",
           "applied",
           "review",
           "counts"
@@ -7637,7 +7665,7 @@
             "type": "array"
           },
           "cand": {
-            "description": "승인 대기 · 후보 단어(W-PEND · W-CAND)",
+            "description": "승인 대기 · 후보 · 미등록 단어(W-PEND · W-CAND · W-UNREG — W-UNREG는 판정 규칙 판 3부터, F-636)",
             "type": [
               "string",
               "null"
@@ -7645,6 +7673,10 @@
           },
           "code": {
             "$ref": "#/components/schemas/StdJudgeCode"
+          },
+          "doc": {
+            "description": "(선택) 진행 중 용어 신청 문서 id — 처리에 wait_term(신청 중 용어로 맞춤)이 있는 행만. 같은 종류(속성 = 용어 · 엔터티 = 엔터티 용어) · 같은 이름(속성은 제안 이름, 없으면 지금 이름)의 추가 항목을 반려되지 않은 채 품은 진행 중 사전 신청 가운데 호출자가 볼 수 있는 문서(결재 상세와 같은 열람 판정 — §13.2) 중 가장 먼저 올린 문서. 볼 수 있는 문서가 없으면 칸을 생략한다. 미리보기 · 적용 pick.docId로 그대로 보낸다(F-610)",
+            "type": "string"
           },
           "domainId": {
             "type": [
@@ -12701,7 +12733,7 @@
     },
     "/api/v1/areas/{areaId}/model-imports": {
       "get": {
-        "description": "권한: model.view + 그 영역 열람 범위(§13.2, 범위 밖이면 403 FORBIDDEN_SCOPE). 26 §8-1 더 보기 › 가져오기 이력(시각 · 파일 · 가져온 사람 · 테이블 n · 제외 n · 상태 적용/취소됨). applied · undone 묶음만 — F-026(파일 오류로 failed가 된 묶음 표시)은 302 · 303 화면 판단.",
+        "description": "권한: model.view + 그 영역 열람 범위(§13.2, 범위 밖이면 403 FORBIDDEN_SCOPE). 26 §8-1 더 보기 › 가져오기 이력(시각 · 파일 · 가져온 사람 · 테이블 n · 제외 n · 상태 적용/취소됨). applied · undone 묶음만 — F-026(파일 오류로 failed가 된 묶음 표시)은 302 · 303 화면 판단. 행마다 ver = 그 가져오기가 반영된 모델 버전, undoableHere = 지금 작업 버전(영역의 확정 아닌 최신 버전, 없으면 최신 확정본)에서 취소할 수 있음(적용 상태 · 같은 버전 · 그 버전이 편집 중 — 결재 중 · 확정본이면 false, F-590). 화면 띠 · 메뉴 · [가져오기 취소…]는 undoableHere로 그린다.",
         "operationId": "modelImportsListByArea",
         "parameters": [
           {
@@ -14430,7 +14462,7 @@
             }
           },
           {
-            "description": "가져오기 묶음 id(&imp=<id>) — 응답 import에 요약",
+            "description": "가져오기 id(model_imports — 가져오기 완료 화면 링크 &imp=<id> · GET /model-imports/{id}와 같은 id) — 응답 import에 요약",
             "in": "query",
             "name": "importId",
             "required": false,

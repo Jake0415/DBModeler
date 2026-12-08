@@ -83,7 +83,7 @@ describe('std-align 계약 조각 — operation · x-perm · x-errors', () => {
     for (const c of e.detail.changed) expect(ALIGN_BASIS_PARTS as readonly string[]).toContain(c);
     expect(S.AlignBasisChangedError!.properties!.detail!.properties!.changed!.items!.enum).toEqual([...ALIGN_BASIS_PARTS]);
     // 적용 0건이어도 200 · 결과 { changeBatchId · seqFrom · seqTo · applied · review · counts }
-    expect(S.StdAlignResult!.required).toEqual(['changeBatchId', 'seqFrom', 'seqTo', 'applied', 'review', 'counts']);
+    expect(S.StdAlignResult!.required).toEqual(['changeBatchId', 'seqFrom', 'seqTo', 'checkpointId', 'applied', 'review', 'counts']); // checkpointId = F-608
     expect(a.responses['200']!.content!['application/json']!.examples!.nothing!.value).toMatchObject({ changeBatchId: null, applied: 0 });
     for (const w of ['before_bulk', 'alignStale', "kind 'bulk'", 'approvalsCreate', '원본 seq가 달라도']) expect(a.description).toContain(w);
   });
@@ -106,6 +106,27 @@ describe('std-align 계약 조각 — operation · x-perm · x-errors', () => {
     expect(S.StdAlignList!.required).toEqual(['head', 'items', 'nextCursor', 'import']);
     expect(Object.keys(S.StdAlignRow!.properties!)).toEqual(expect.arrayContaining(['itemId', 'kind', 'st', 'code', 'reason', 'actions', 'proposal', 'gone', 'xt']));
     expect(l.description).toMatch(/조회용/);
+  });
+
+  it('[F-608][F-610][F-635][ARCH-13.3] T-P2-CB1 칸 보강 — 적용 결과 checkpointId · 목록 행 doc(선택) · 가져오기 요약 warnings · importId = model_imports(가져오기) id', () => {
+    const r = S.StdAlignResult!;
+    expect(r.required).toEqual(['changeBatchId', 'seqFrom', 'seqTo', 'checkpointId', 'applied', 'review', 'counts']);
+    expect(r.properties!.checkpointId).toMatchObject({ type: ['string', 'null'] });
+    expect(String((r.properties!.checkpointId as { description?: string }).description)).toMatch(/before_bulk/);
+    const row = S.StdAlignRow!;
+    expect(row.properties!.doc).toMatchObject({ type: 'string' });
+    expect(row.required).not.toContain('doc');
+    const imp = S.StdAlignImport!;
+    expect(imp.required).toEqual(['id', 'src', 'tables', 'cols', 'warnings', 'at']);
+    expect(imp.properties!.warnings).toMatchObject({ type: 'integer', minimum: 0 });
+    expect(String((imp as { description?: string }).description)).toMatch(/model_imports/);
+    expect(String((imp as { description?: string }).description)).not.toMatch(/change_batches/);
+    const p = op('stdAlignList').parameters!.find((x) => x.name === 'importId') as { description?: string };
+    expect(p.description).toMatch(/model_imports/);
+    // 적용 예시는 새 칸을 담는다
+    const ex = op('stdAlignApply').responses['200']!.content!['application/json']!;
+    const vals = ex.example !== undefined ? [ex.example] : Object.values(ex.examples ?? {}).map((x) => x.value);
+    for (const v of vals) expect(v).toHaveProperty('checkpointId');
   });
 
   it('[ARCH-13.3] 입력 즉시 판정은 선택 operation · 이름 최대 50개, 재구축은 settings · 202', () => {

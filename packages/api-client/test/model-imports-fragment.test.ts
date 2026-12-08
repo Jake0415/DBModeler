@@ -147,6 +147,14 @@ describe('model-imports 계약 조각 — operation · x-perm · x-errors', () =
     expect(changed?.detail?.changes?.length).toBeGreaterThan(0);
   });
 
+  it('[F-590][ARCH-13.7] 가져오기 이력 행 — 반영된 모델 버전 ver · 지금 작업 버전에서 취소 가능 undoableHere(26 §8-1)', () => {
+    const h = S.ModelImportHistoryEntry!;
+    expect(h.required).toEqual(expect.arrayContaining(['ver', 'undoableHere']));
+    expect(h.properties!.ver).toMatchObject({ type: ['integer', 'null'], minimum: 1 });
+    expect(h.properties!.undoableHere).toMatchObject({ type: 'boolean' });
+    expect(String((op('modelImportsListByArea') as { description?: string }).description)).toMatch(/undoableHere/);
+  });
+
   it('[ARCH-13.7] 모든 예시(요청 · 응답)가 자기 스키마에 맞고 오류 예시 code가 그 상태와 맞는다', () => {
     let n = 0;
     for (const o of ops) {

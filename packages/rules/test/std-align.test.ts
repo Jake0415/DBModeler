@@ -93,6 +93,20 @@ describe('alignActions — 행마다 고를 수 있는 처리(목업 procOpts + 
     expect(alignActions(row(rs, 'e3'), m)).toEqual(['wait_term', 'keep_ex']);
     expect(alignActions(row(rs, 'e5'), m)).toEqual(['request_term', 'keep_ex']);
   });
+
+  it('[F-601][ARCH-13.3] 속성 신청 연결은 실제 문서(reqDoc)로 — 표시 s req · reqDoc 없음 + 열린 신청 = 신청 중 용어로 맞춤 가능(목록 · 미리보기 같은 판정)', () => {
+    // 판정 표: (s, reqDoc) → wait_term 있음?  (없음, 없음) 있음 · (req, 없음) 있음 · (req, 있음) 없음
+    const m = model();
+    m.extra!.attrs!.b8 = { s: 'req' };
+    const rs = stdJudge(m, jdict, opts);
+    expect(row(rs, 'b8')).toMatchObject({ st: 'req', code: 'T-WAIT' });
+    expect(alignActions(row(rs, 'b8'), m)).toEqual(['wait_term', 'keep_ex', 'mark_na']);
+    const c = alignChanges(rs, m, adict, [pick('b8', 'wait_term', { docId: 'D8', proposal: { name: '주문번호코드', phys: 'ORD_NO_CD' } })])[0]!;
+    expect(c.skip).toBeUndefined();
+    expect(c.fields.doc).toEqual({ before: null, after: 'D8' });
+    // 연결된 신청(s req + reqDoc)은 그대로 고를 것 없음
+    expect(alignActions(row(rs, 'b6'), m)).toEqual([]);
+  });
 });
 
 describe('alignChanges — 고른 처리 → 바꿀 필드 전후', () => {

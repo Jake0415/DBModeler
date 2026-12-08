@@ -20,7 +20,7 @@ describe('판정 투영 상수', () => {
     expect(JUDGE_REF_KINDS).toEqual(['word', 'term', 'domain', 'entity_term', 'code', 'type_map', 'policy']);
     // 역참조 색인(judge_refs)에 들어가는 것은 사전 항목 다섯만 — 타입 매핑 · 정책은 영역 · 전체 단위로 다시 판정
     expect(JUDGE_ITEM_REF_KINDS).toEqual(['word', 'term', 'domain', 'entity_term', 'code']);
-    expect(JUDGE_RULES_VER).toBe(2); // TP2602s-05 — 문서 표시 확인(D-057)
+    expect(JUDGE_RULES_VER).toBe(3); // 2 = TP2602s-05 문서 표시 확인(D-057) · 3 = F-636 W-UNREG 행 cand(미등록 단어)
   });
 
   it('[ARCH-13.3] 참조 키 — id:<id> · name:<NFC · 앞뒤 공백 제거 · 라틴 소문자>(한글 · 다른 문자는 그대로)', () => {

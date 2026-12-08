@@ -9,7 +9,7 @@ import { Inject, Injectable, Optional } from '@nestjs/common';
 import { and, asc, desc, eq, sql } from 'drizzle-orm';
 import { insertAudit, markJudgeHead, schema, type DbTx } from '@neodb/db';
 import {
-  JUDGE_RULES_VER, STD_JUDGE_TODO, alignBasisChanged, freezeStateOf, stdReasonOf,
+  JUDGE_RULES_VER, STD_JUDGE_TODO, alignBasisChanged, checkpointIdOf, freezeStateOf, stdReasonOf,
   type Actor, type JudgeBasis, type StdAlignApplyPick, type StdAlignResult, type StdAlignReviewItem, type StdJudgeCounts,
 } from '@neodb/domain';
 import type { BatchReviewItem } from '@neodb/model-doc';
@@ -28,7 +28,9 @@ import type { BulkReply } from './bulk-payload.js';
 import { loadRulesCtx } from '../approvals/approvals.sql.js';
 import { docsOfSnapshots } from '../model-versions/model-versions.sql.js';
 import { snapshotDocAccess } from '../model-versions/visible-doc.js';
-import { alignTerms, basisNow, checkWaitDocs, ctxOf, domainIdsByName, judgeInput, loadAlignDict, loadWorkModel, systemDbms, versionRow, type VersionRow } from './context.js';
+import {
+  alignTerms, basisNow, checkWaitDocs, ctxOf, domainIdsByName, judgeInput, loadAlignDict, loadWorkModel, openDocKey, openTermDocs, systemDbms, versionRow, type VersionRow,
+} from './context.js';
 import {
   ALIGN_AUDIT_ACT, DOM_BY_LAST_NAMES, JUDGE_WAKE_CHANNEL, alignFailureError, alignInputPicks, alignFingerprint, alignRequestKey, applyChanges, estimateDomain, basisChangedError, bulkRequest, headOf, listRowOf, mergeReview, modelChangesOf,
   proposalOf, summaryOf, wakePayload, type HeadRow, type ProjRow,
@@ -36,6 +38,7 @@ import {
 import { areaIdOf, encodeCursor, parseApply, parseJudgeNames, parseListQuery, parsePreview, parseRebuild, parseVer } from './std-align-input.js';
 
 const JH = schema.judgeHeads, CB = schema.changeBatches, AE = schema.auditEvents, AREA = schema.areas, IB = schema.intakeBatches;
+const CP = schema.ydocCheckpoints, ISSUE = schema.intakeBatchIssues;
 const RR = { isolationLevel: 'repeatable read' } as const;
 const rowsOf = <T>(r: { rows: unknown[] }) => r.rows as T[];
 
@@ -118,7 +121,19 @@ export class StdAlignService {
     const terms = await alignTerms(this.db, names, [...new Set(page.map((r) => r.termId).filter((x): x is string => !!x))]);
     const ctx = ctxOf(ji);
     const domainOf = await this.domainOf(this.db, model);
-    return { head, items: page.map((r) => listRowOf(r, proposalOf(r, terms, ctx, domainOf), model.extra)), nextCursor: more ? encodeCursor(q.offset + q.limit) : null, import: imp };
+    const items = page.map((r) => listRowOf(r, proposalOf(r, terms, ctx, domainOf), model.extra));
+    // F-610 — wait_term 행에 진행 중 용어 신청 문서 id(속성 = 제안 이름, 없으면 지금 이름 · 엔터티 = 지금 이름 — checkWaitDocs와 같은 이름)
+    const waitKey = (i: (typeof items)[number]) => i.kind === 'entity'
+      ? { kind: 'entity-term' as const, name: i.name } : { kind: 'term' as const, name: i.proposal?.name || i.name };
+    const waits = items.filter((i) => i.actions.includes('wait_term'));
+    const docs = await openTermDocs(this.db, actor, waits.map(waitKey));
+    const withDoc = items.map((i) => {
+      if (!i.actions.includes('wait_term')) return i;
+      const k = waitKey(i);
+      const doc = docs.get(openDocKey(k.kind, k.name));
+      return doc ? { ...i, doc } : i;
+    });
+    return { head, items: withDoc, nextCursor: more ? encodeCursor(q.offset + q.limit) : null, import: imp };
   }
 
   /**
@@ -172,7 +187,9 @@ export class StdAlignService {
       if (created.has(e.id)) tables++;
       for (const a of e.attrs) if (created.has(a.id)) cols++;
     }
-    return { id, src: cb.kind === 'import_excel' ? ('excel' as const) : ('ddl' as const), tables, cols, at: cb.at.toISOString() };
+    // 경고 n(F-635 · 목업 121줄) — 그 가져오기 문제 중 lv warn 수
+    const [w] = await this.db.select({ n: sql<number>`count(*)::int` }).from(ISSUE).where(and(eq(ISSUE.batchId, id), eq(ISSUE.lv, 'warn')));
+    return { id, src: cb.kind === 'import_excel' ? ('excel' as const) : ('ddl' as const), tables, cols, warnings: Number(w?.n ?? 0), at: cb.at.toISOString() };
   }
 
   // ---- 미리보기 · 적용 공통(원본에서 다시 계산)
@@ -227,7 +244,7 @@ export class StdAlignService {
       const keep = await checkWaitDocs(tx, model, kept);
       const rows = this.judge(model, await judgeInput(tx, model), dbms);
       const mc = modelChangesOf(alignChanges(rows, model, await loadAlignDict(tx, model, keep, area.systemCode, dbms), alignInputPicks(keep)));
-      if (!mc.length) return { kind: 'done', result: { changeBatchId: null, seqFrom: null, seqTo: null, applied: 0, review, counts: judgeCounts(rows) } };
+      if (!mc.length) return { kind: 'done', result: { changeBatchId: null, seqFrom: null, seqTo: null, checkpointId: null, applied: 0, review, counts: judgeCounts(rows) } };
       const wasBy = new Map(keep.map((p) => [`${p.kind}:${p.itemId}`, p.was]));
       const req = bulkRequest({ areaId: area.id, ver, areaName: area.name, sysCode: area.systemCode, idemKey, actor, origin, basis: was, changes: mc, wasOf: (c) => wasBy.get(`${c.kind}:${c.itemId}`) ?? {}, fp, review });
       return { kind: 'send', review, n: mc.length, req };
@@ -279,7 +296,22 @@ export class StdAlignService {
     await this.markApplied(area.id, ver, res.seqTo);
     const review = mergeReview(apiReview, res.review);
     const applied = res.applied ?? Math.max(0, n - (review.length - apiReview.length));
-    return { changeBatchId: res.changeBatchId, seqFrom: res.seqFrom, seqTo: res.seqTo, applied, review, counts: await this.countsNow(area, ver, dbms) };
+    // TPCB1-02 — 최종 적용 0건(collab이 모두 재검토로 돌림)이면 되돌릴 것이 없다: collab이 before_bulk를 남겨도 null(계약 StdAlignResult)
+    return {
+      changeBatchId: res.changeBatchId, seqFrom: res.seqFrom, seqTo: res.seqTo, checkpointId: applied > 0 ? await this.checkpointOf(area.id, ver, res.seqFrom) : null,
+      applied, review, counts: await this.countsNow(area, ver, dbms),
+    };
+  }
+
+  /**
+   * 묶음 적용 직전 시점 id(F-608) — collab bulk는 묶음 트랜잭션에서 묶음 직전 순번(seqFrom - 1)에 before_bulk 시점을 남긴다(collab batch/tx.ts · run.ts cpSeq = seq - 1).
+   * 응답에 시점 id가 없어 그 행이 실제로 있는지 확인하고 id(checkpointIdOf — 시점 목록 · 되돌리기 API와 같은 꼴)를 만든다. 순번을 모르거나 행이 없으면 null
+   */
+  private async checkpointOf(areaId: string, ver: number, seqFrom: number | null): Promise<string | null> {
+    if (seqFrom === null || seqFrom < 1) return null;
+    const [cp] = await this.db.select({ seq: CP.seq }).from(CP)
+      .where(and(eq(CP.areaId, areaId), eq(CP.ver, ver), eq(CP.seq, seqFrom - 1), eq(CP.kind, 'before_bulk')));
+    return cp ? checkpointIdOf(cp.seq, 'before_bulk') : null;
   }
 
   /** collab 실패 대응 — stale은 지금 기준을 다시 읽어 ALIGN_BASIS_CHANGED(세대가 그대로면 CONFLICT_STATE collab_stale) */

@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { randomUUID } from 'node:crypto';
 import ExcelJS from 'exceljs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { and, eq, like } from 'drizzle-orm';
@@ -196,6 +197,54 @@ describe('통합: 엑셀 정의서 가져오기 BE(T-P2-302)', () => {
     expect(ar!.deletedAt).not.toBeNull();
     expect(ar!.purgeAt!.getTime() - ar!.deletedAt!.getTime()).toBeGreaterThan(29 * 86400_000);
     expect((await pg.db.select().from(B).where(eq(B.id, id)))[0]!.status).toBe('undone');
+  });
+
+  it('[F-590][RV-R02] 가져오기 이력 행 ver · undoableHere — 같은 편집 중 버전만 true(취소됨 · 결재 중 · 확정본 · 다른 버전 false) · 범위 밖 403 유지', async () => {
+    const areaId = await createArea(`이력 버전 ${Math.random().toString(16).slice(2, 8)}`);
+    const own = pg.owner.db;
+    const batch = async (ver: number, status: 'applied' | 'undone', at: string) => {
+      const cb = randomUUID(), id = randomUUID();
+      await own.insert(CB).values({ id: cb, areaId, ver, kind: 'import_excel', by: 'tmod', seqFrom: 1, seqTo: 1, createdIds: [] } as never);
+      await own.insert(B).values({
+        id, kind: 'model_def', systemCode: 'ERP', target: 'existing_area', areaId, status, by: 'tmod', changeBatchId: cb, appliedAt: new Date(at),
+        fileName: 'def.xlsx', fileKey: `uploads/2026/12/${id}.xlsx`, fileSha256: 'a'.repeat(64), fileBytes: 1, baseVer: ver, baseSeq: 0,
+      } as never);
+      return id;
+    };
+    const hist = async (who = 'tview') => {
+      const h = await req('GET', `/areas/${areaId}/model-imports`, { who });
+      expect(h.status, JSON.stringify(h.body)).toBe(200);
+      return Object.fromEntries((h.body.items as Array<{ id: string; ver: number | null; undoableHere: boolean }>).map((x) => [x.id, [x.ver, x.undoableHere]]));
+    };
+    const snap = async (ver: number) => {
+      const [s] = await own.insert(schema.snapshots).values({ areaId, ver, hash: randomUUID().replace(/-/g, '').padEnd(64, '0'), body: {}, seq: 1, by: 'tmod', checkVer: 3 } as never).returning({ id: schema.snapshots.id });
+      return s!.id;
+    };
+    const setVer = async (ver: number, state: 'edit' | 'review' | 'confirmed') =>
+      own.update(schema.modelVersions).set({ state, snapshotId: state === 'edit' ? null : await snap(ver) } as never).where(and(eq(schema.modelVersions.areaId, areaId), eq(schema.modelVersions.ver, ver)));
+    const a1 = await batch(1, 'applied', '2026-12-01T00:00:00Z');
+    const u1 = await batch(1, 'undone', '2026-12-02T00:00:00Z');
+    // 편집 중 v1 — 적용된 것만 true, 취소된 것은 false
+    expect(await hist()).toEqual({ [a1]: [1, true], [u1]: [1, false] });
+    // 결재 중 v1 — false
+    await setVer(1, 'review');
+    expect((await hist())[a1]).toEqual([1, false]);
+    // 확정본 v1 + 새 작업 버전 v2(편집 중) — v1 가져오기는 다른 버전이라 false, v2 가져오기는 true
+    await setVer(1, 'confirmed');
+    expect((await hist())[a1]).toEqual([1, false]);
+    await own.insert(schema.modelVersions).values({ areaId, ver: 2, state: 'edit', baseVer: 1 } as never);
+    const a2 = await batch(2, 'applied', '2026-12-03T00:00:00Z');
+    expect(await hist()).toEqual({ [a1]: [1, false], [u1]: [1, false], [a2]: [2, true] });
+    // 범위 밖(외주 조회 계정 — 다른 시스템만 담당) 403 FORBIDDEN_SCOPE — 새 칸으로 다른 버전 정보가 새지 않는다
+    if (!ck.toutx) {
+      await addUser(pg.db, { id: 'toutx', roles: [] });
+      await pg.owner.db.update(schema.users).set({ kind: 'out', until: '2099-12-31' } as never).where(eq(schema.users.id, 'toutx'));
+      await pg.db.insert(US).values({ userId: 'toutx', systemCode: 'HR' });
+      ck.toutx = (await api.login('toutx', PW)).cookie!;
+    }
+    const out = await req('GET', `/areas/${areaId}/model-imports`, { who: 'toutx' });
+    expect(out.status).toBe(403);
+    expect(out.body.code).toBe('FORBIDDEN_SCOPE');
   });
 
   it('[RV-R02] ② 기존 영역 ‘추가만’ — 같은 물리명은 건너뜀(EXISTING_SKIPPED), 적용은 403b 전이라 409 CONFLICT_STATE', async () => {

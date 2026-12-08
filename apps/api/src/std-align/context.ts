@@ -3,11 +3,12 @@
  * 미리보기 · 적용은 이 모든 것을 **한 REPEATABLE READ 트랜잭션**에서 읽는다(502와 같은 이유 — 기준과 데이터가 어긋나지 않게, 설계 §13.3 ‘원본에서 다시 계산’).
  * 사전(stdJudge dict)은 602 loadStdJudgeInput을 그대로 쓴다(D-055 ③). 처리 계산 사전(rules StdAlignDict)은 여기서: 이름 · id로 고른 용어 · 엔터티 용어 + 도메인 → 모델 타입.
  */
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq, inArray, ne, sql } from 'drizzle-orm';
 import { readJudgeGens, schema, type DbTx } from '@neodb/db';
-import { APPR_REVIEW_STEPS, JUDGE_RULES_VER, type JudgeBasis, type StdAlignPick } from '@neodb/domain';
+import { APPR_REVIEW_STEPS, JUDGE_RULES_VER, type Actor, type JudgeBasis, type StdAlignPick } from '@neodb/domain';
 import { toSnapshot } from '@neodb/model-doc';
-import { alignItemNow, type CheckCtxInput, type ModelCheckModel, type StdAlignDict, type StdAlignTerm, type StdJudgeDict, type StdJudgeDoc } from '@neodb/rules';
+import { DOC_COLS, loadHist, loadRulesCtx, toApprovalDoc, type DocRow } from '../approvals/approvals.sql.js';
+import { alignItemNow, canUserSeeDoc, type CheckCtxInput, type ModelCheckModel, type StdAlignDict, type StdAlignTerm, type StdJudgeDict, type StdJudgeDoc } from '@neodb/rules';
 import type { Db } from '../common/db.provider.js';
 import { loadDoc, systemTypeMap } from '../model-imports/plan-context.js';
 import { loadStdJudgeInput } from '../model-versions/model-check.ctx.js';
@@ -116,6 +117,40 @@ export async function checkWaitDocs<P extends StdAlignPick>(db: Q, model: ModelC
     const { docId: _skip, ...rest } = p;
     return rest as P;
   });
+}
+
+/** 열린 용어 신청 찾기 키 — 종류(term · entity-term) + 이름 */
+export const openDocKey = (kind: 'term' | 'entity-term', name: string): string => JSON.stringify([kind, name]);
+
+/**
+ * 진행 중 용어 신청 문서(F-610 — 목록 wait_term 행의 doc). checkWaitDocs와 같은 기준 — 진행 중(APPR_REVIEW_STEPS) 사전 신청 · 추가(op add) · 반려 안 된 항목 ·
+ * 같은 종류 · 같은 이름. 호출자가 볼 수 있는 문서만(TPCB1-01 · 설계 §13.2 — 결재 상세 approvals.service get과 같은 canUserSeeDoc) 그중 먼저 올린 것
+ * (created_at, id 순 — loadStdJudgeInput 열린 신청 순서와 같음). 볼 수 있는 문서가 없으면 그 키는 비운다(존재 숨김). 키 = openDocKey
+ */
+export async function openTermDocs(db: Q, actor: Actor, keys: ReadonlyArray<{ kind: 'term' | 'entity-term'; name: string }>): Promise<Map<string, string>> {
+  const names = [...new Set(keys.map((k) => k.name).filter(Boolean))];
+  if (!names.length) return new Map();
+  const D = schema.documents, I = schema.docItems;
+  const rows = (await db.select({ ...DOC_COLS, itemKind: I.kind, itemName: I.name }).from(I).innerJoin(D, eq(D.id, I.docId))
+    .where(and(eq(D.type, 'dict'), inArray(D.step, [...APPR_REVIEW_STEPS]), eq(I.op, 'add'), ne(I.status, 'rejected'), inArray(I.kind, ['term', 'entity-term']), inArray(I.name, names)))
+    .orderBy(D.createdAt, D.id)) as Array<DocRow & { itemKind: string; itemName: string }>;
+  if (!rows.length) return new Map();
+  const { ctx, users } = await loadRulesCtx(db);
+  // TPCB1-R1-01 — 지금 DB의 계정으로만 판정(결재 상세 approvals.service get과 같음). 인증 뒤 행이 사라졌으면 요청 시작 때 값으로 판정하지 않고 doc 생략
+  const me = users.get(actor.id);
+  if (!me) return new Map();
+  const hist = await loadHist(db, [...new Set(rows.map((r) => r.id))]);
+  const seen = new Map<string, boolean>();
+  const visible = (r: DocRow) => {
+    if (!seen.has(r.id)) seen.set(r.id, canUserSeeDoc(ctx, me, toApprovalDoc(r, hist.get(r.id) ?? [])));
+    return seen.get(r.id)!;
+  };
+  const out = new Map<string, string>();
+  for (const r of rows) {
+    const k = openDocKey(r.itemKind as 'term' | 'entity-term', r.itemName);
+    if (!out.has(k) && visible(r)) out.set(k, r.id);
+  }
+  return out;
 }
 
 /** 도메인 이름 → 지금 사전 id(도메인 추정 표 이름 — U-14) */
