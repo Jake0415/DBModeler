@@ -122,6 +122,21 @@ describe('[TP2302-R1-03] 가져오기 취소 — 최종 삭제 집합 하나', (
     expect(r.removed('E')).toBe(false);
     expect(r.relations).toBe(0);
   });
+  it('[F-648] 확인 창 요약 단위 — 지울 것 = 지울 엔터티 수 · 함께 지워지는 관계 = 지우는 엔터티에 닿은 관계(가져온 관계 포함) 수(목업 import-excel 727 · 733줄 pick.size · goes)', () => {
+    const rel = (id: string, from: string, to: string) => ({ id, from, to, kind: 'nonid' as const, name: '', card: '0n', opt: 'may', onDelete: 'none', imp: null, fk: [] });
+    const live3 = { ...live, relations: [rel('r1', 'OLD', 'E'), rel('rEF', 'E', 'F'), rel('rFF', 'F', 'E')] };
+    const created3 = new Set([...created, 'rEF', 'rFF']);
+    const all = undoRemoveSet({ created: created3, live: live3, edited: new Set(), alsoRemove: [] });
+    expect(all.entities).toBe(2); // E · F (속성 · 관계 id는 세지 않음)
+    expect(all.relations).toBe(3); // 가져온 관계 2 + 기존 OLD → E 1
+    // E를 고쳐 남기면 지울 것 = F 하나 · 관계 = F에 닿은 가져온 관계 2(OLD → E는 남는다)
+    const keepE = undoRemoveSet({ created: created3, live: live3, edited: new Set(['E']), alsoRemove: [] });
+    expect(keepE.entities).toBe(1);
+    expect(keepE.relations).toBe(2);
+    // 함께 지우기를 고르면 다시 2 · 3
+    const both = undoRemoveSet({ created: created3, live: live3, edited: new Set(['E']), alsoRemove: ['E'] });
+    expect([both.entities, both.relations]).toEqual([2, 3]);
+  });
 });
 
 describe('[BH-import-excel-068][T-P2-302c] 새 영역 설명', () => {

@@ -300,7 +300,9 @@ describe('통합: 가져오기 적용 · 취소 — collab 묶음 끝점 이음�
     expect(p.removeIds).toContain(a2!.id);
     expect(p.removeIds).not.toContain(a1!.id); // 고친 항목(고르지 않음)은 남김 — collab은 이 집합만 지운다(F-427)
     expect(p.removeIds).not.toContain(emp.id); // 남는 속성의 엔터티도 남김
-    expect(p.removeIds.length).toBe(dry2.body.remove);
+    // F-648: 요약의 지울 것 = 지우는 집합 중 엔터티 수
+    const ents = new Set(entitiesMap((await loadDoc(pg.db, areaId, 1))!.doc).keys());
+    expect(p.removeIds.filter((x) => ents.has(x)).length).toBe(dry2.body.remove);
     expect(run.body).toMatchObject({ dryRun: false, changeBatchId: expect.any(String) });
     const left = liveItems((await loadDoc(pg.db, areaId, 1))!.doc).entities.find((e) => e.id === emp.id)!;
     expect(left.attrs.map((a) => a.id)).toEqual([a1!.id]);
@@ -456,7 +458,9 @@ describe('통합: 가져오기 적용 · 취소 — collab 묶음 끝점 이음�
     expect(run.status, JSON.stringify(run.body)).toBe(200);
     const p = calls[n0]!.body.payload as RestorePayload;
     // 고치기 전: 상한 없는 이력 조회가 N+1 편집을 넣어 그 속성 · 엔터티를 남겼다(미리 보기보다 작은 집합) — 순번이 같아 비교도 건너뛰었다
-    expect(p.removeIds.length).toBe(dry.body.remove);
+    // F-648: 미리 보기 요약의 지울 것 = 엔터티 수 — 넘긴 집합의 엔터티 수와 같다
+    const ents = new Set(liveItems(cur.doc).entities.map((e) => e.id));
+    expect(p.removeIds.filter((x) => ents.has(x)).length).toBe(dry.body.remove);
     expect(p.removeIds).toEqual(expect.arrayContaining([emp.id, emp.attrs[0]!.id]));
     expect(run.body).toMatchObject({ remove: dry.body.remove, seq: dry.body.seq });
   });
