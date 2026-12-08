@@ -62,6 +62,12 @@ export function WorkPanel(p: WorkPanelProps) {
   seqNow.current = p.appliedSeq;
   /** 이 반영 순번으로 이력을 다시 받았다(같은 순번으로 되풀이해 받지 않음 — TP2406r3-01) */
   const refetchedFor = useRef<number | null>(null);
+  /** 시점 비교 요청 세대 — 새 비교를 열거나 창을 닫으면 오른다. 늦게 온 조회 응답은 세대가 같을 때만 반영(TP2406r3-R1-01 · 목업 cpCompare) */
+  const cmpGen = useRef(0);
+  const closeCmp = () => {
+    cmpGen.current += 1;
+    setCmp(null);
+  };
   useEffect(() => {
     if (!p.cps) return;
     let stop = false;
@@ -105,7 +111,10 @@ export function WorkPanel(p: WorkPanelProps) {
   };
   /** prev = 다시 비교일 때 이전 행 · 선택(그대로인 행의 선택을 잇는다 — TP2406r2-04) */
   const openCp = async (c: CheckpointMeta, note?: string, prev?: Parameters<typeof carryPick>[0]) => {
+    const gen = (cmpGen.current += 1);
     const cp = await loadCp(c.id);
+    // 그사이 창을 닫았거나 다른 비교를 열었다 — 늦은 응답은 버린다(다시 열거나 덮어쓰지 않음)
+    if (gen !== cmpGen.current) return;
     if (!cp) return setCmp(null);
     const h = historyCompare(cp, p.doc, p.me);
     const initial = prev ? carryPick(prev, h) : { keys: h.initial, lone: [] };
@@ -154,7 +163,7 @@ export function WorkPanel(p: WorkPanelProps) {
     }
     const label = cmp.cp.label;
     const total = cmp.h.rows.length;
-    setCmp(null);
+    closeCmp();
     setFull(0);
     if (keys === 'all') p.toast(`전체 되돌리기 — ${r.n}개 항목을 ‘${label}’ 시점으로 되돌렸습니다 · 직전 상태는 작업본 기록에 있습니다`, 'success');
     else p.toast(`시점으로 되돌리기 — ${r.n}개 항목을 ‘${label}’ 시점 값으로 고쳤습니다${total - r.n > 0 ? ` · 고르지 않은 ${total - r.n}개는 그대로` : ''}`, 'success');
@@ -331,7 +340,7 @@ export function WorkPanel(p: WorkPanelProps) {
           okLabel="고른 항목 되돌리기"
           emptyText="지금 작업본이 그 시점과 같습니다 — 되돌릴 것이 없습니다."
           onApply={(keys, lone) => restoreCp(keys, lone)}
-          onClose={() => setCmp(null)}
+          onClose={closeCmp}
           extra={
             p.act && cmp.h.rows.length ? (
               // 523 — 결재 중 · 확정본 · 동기화 중이면 흐리게 + aria-disabled + 이유(목업 cpCompare cp-all)
@@ -359,6 +368,8 @@ export function WorkPanel(p: WorkPanelProps) {
         <ConfirmDialog
           title="한 번 더 확인"
           ok="전체 되돌리기"
+          // 결재 중 · 확정본 · 동기화 중이면 확인 버튼도 흐리게 + 이유(누르면 restoreCp가 이유를 알림 — TP2406r3-R1-02)
+          okWhy={rwhy}
           onCancel={() => setFull(0)}
           onOk={() => void restoreCp('all')}
           body={
