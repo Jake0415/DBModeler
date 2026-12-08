@@ -8,9 +8,9 @@
  * 비교 · 종속 규칙은 서버와 같은 model-doc checkpointDiff · checkpointPick · defaultPick(D-053 ③ — 규칙이 다르면 409가 계속 남는다).
  * 비교 창(CompareDialog)은 web Row 꼴을 그리므로 historyCompare가 행을 옮기고, 체크 맞추기(pick)는 checkpointPick을 그대로 쓴다.
  */
-import type * as Y from 'yjs';
+import * as Y from 'yjs';
 import { MODEL_CHECKPOINT_LISTED, type ModelCheckpointListed } from '@neodb/domain';
-import { allPick, checkpointApply, checkpointDiff, checkpointPick, defaultPick, liveItems, newId, type CheckpointRow, type LiveItems, type Snapshot } from '@neodb/model-doc';
+import { allPick, checkpointApply, checkpointDiff, checkpointPick, defaultPick, entitiesMap, liveItems, memosMap, newId, relationsMap, viewsMap, type CheckpointRow, type LiveItems, type Snapshot } from '@neodb/model-doc';
 import type { Row } from '../recover/compare';
 import { docItems, type ItemKind } from '../recover/items';
 
@@ -172,13 +172,43 @@ export function carryPick(prev: { sigs: ReadonlyMap<string, string>; keys: reado
   return { keys: next.pick(want, lone).keys, lone };
 }
 
-/** 행 서명 — 종류 · 남이 바꿈 · 보관값 · 대상 없음 · 이름 · 칸 + 그 시점 값 · 지금 값(덮기 행은 안쪽 키의 값) */
+/**
+ * 지운 표시를 걷어 낸 사본의 항목 — 지운 항목의 보관값(지울 때 값). 덮기 행(W:)이 비교에 쓰는 값과 같다(model-doc checkpointDiff allItems).
+ * 원본 문서는 건드리지 않는다.
+ */
+function keptItems(doc: Y.Doc): Record<string, string> {
+  const tmp = new Y.Doc();
+  try {
+    Y.applyUpdate(tmp, Y.encodeStateAsUpdate(doc));
+    tmp.transact(() => {
+      const undel = (m: unknown): void => {
+        if (m instanceof Y.Map && m.get('del') !== undefined) m.delete('del');
+      };
+      entitiesMap(tmp).forEach((e) => {
+        undel(e);
+        const am = e instanceof Y.Map ? e.get('attrs') : undefined;
+        if (am instanceof Y.Map) am.forEach(undel);
+      });
+      for (const m of [relationsMap(tmp), viewsMap(tmp), memosMap(tmp)]) m.forEach(undel);
+    });
+    return docItems(liveItems(tmp));
+  } finally {
+    tmp.destroy();
+  }
+}
+
+/**
+ * 행 서명 — 종류 · 남이 바꿈 · 보관값 · 대상 없음 · 이름 · 칸 + 그 시점 값 · 지금 값.
+ * 덮기 행(W:)의 ‘지금 값’은 살아 있는 항목이 아니라 비교에 쓴 보관값(지운 항목 포함 — 목업 app.js 2271 · model.html 2535, TP2406r2-R1-03).
+ */
 function rowSigs(rows: readonly CheckpointRow[], cp: Snapshot, doc: Y.Doc): Map<string, string> {
   const C = docItems(cp), S = docItems(liveItems(doc));
+  const T = rows.some((r) => r.key.startsWith('W:')) ? keptItems(doc) : {};
   return new Map(
     rows.map((r) => {
-      const k = r.key.startsWith('W:') ? r.key.slice(2) : r.key;
-      return [r.key, [r.op, r.other ? 1 : 0, r.keep ? 1 : 0, r.dead ? 1 : 0, r.name, r.fields.join(','), C[k] ?? '', S[k] ?? ''].join('|')];
+      const w = r.key.startsWith('W:');
+      const k = w ? r.key.slice(2) : r.key;
+      return [r.key, [r.op, r.other ? 1 : 0, r.keep ? 1 : 0, r.dead ? 1 : 0, r.name, r.fields.join(','), C[k] ?? '', (w ? T[k] : S[k]) ?? ''].join('|')];
     }),
   );
 }

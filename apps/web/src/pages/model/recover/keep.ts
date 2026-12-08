@@ -7,7 +7,7 @@
  * 규칙(T-P2-406r2 수정 1 · TP2406r2-01 — 경우를 더하지 않고 규칙을 바꿈): 서버 ACK를 받지 못한 편집이 하나라도 있으면 순변경과 상관없이
  *   (기준본 = 마지막으로 서버가 확인한 상태, 내용 = 지금 화면, 잡은 항목 = 미확인 편집이 건드린 항목 키)을 쓴다. 되돌림 편집(값이 기준본과 같아짐)도
  *   잡은 항목으로 남아, 남은 편집이 서버에서 실패하면 복구 비교가 그 항목을 보인다. 순변경 0 건너뛰기는 미확인 편집 0일 때만이다.
- *   잡은 항목 = 이 탭의 로컬 트랜잭션이 바꾼 안정 id(itemKeysOfTransaction) — 미확인 편집 0이 되면 비운다.
+ *   잡은 항목 = 이 탭의 로컬 트랜잭션이 실제로 바꾼 항목 키(transaction.changed — itemKeysOfTx, 수정 3 · TP2406r2-R1-01 · R2-01) — 미확인 편집 0이 되면 비운다.
  *   잡은 항목도 없는 미확인 편집(드묾)만 이동이 서버 확인을 잠깐 기다리고, 그래도 안 되면 실패(null — 이동 안 함 · 확인 창, 수정 1 원칙).
  * 직렬 큐(수정 4 · R3-02): IndexedDB 쓰기 · 사본 삭제 · ACK 정리를 한 줄(queue)로 차례로. 쓰기 도중 ACK가 오면 정리를 그 뒤에 예약하고, 정리 차례에 미확인 편집을 다시 본다.
  * - 서버로 못 가는 상태(거부 · 잠김 · 저장 실패 · 끊김 중 편집 · 보관(parked))면 바로 보관한다. 온라인 ACK 대기도 PENDING_KEEP_MS 뒤 보관을 예약하고,
@@ -17,9 +17,9 @@
  * - 거부된 편집을 저장소에서 다시 보내지 않는다(D-040 ②) — 되살림은 복구 띠 [비교] · [적용]뿐.
  */
 import type * as Y from 'yjs';
-import { itemKeysOfTransaction, liveItems, toSnapshot, type LiveItems, type Snapshot } from '@neodb/model-doc';
-import type { ModelSession, SessionState } from '../collabPort';
-import { docItems, docKeys, keptCount, keysOfIds } from './items';
+import { liveItems, toSnapshot, type LiveItems, type Snapshot } from '@neodb/model-doc';
+import { LOCAL, type ModelSession, type SessionState } from '../collabPort';
+import { docItems, itemKeysOfTx, keptCount } from './items';
 import { recoveryKey, type RecoverStore } from './store';
 
 export interface KeepCtx {
@@ -81,8 +81,8 @@ export function attachKeep(session: ModelSession, ctx: KeepCtx): Keeper {
   let held: { base: Snapshot; baseSig: string; sig: string; touched: ReadonlySet<string> } | null = null;
   /** 큐에 든(예약 · 진행 중) 사본 삭제 수 — 0이 아니면 그 사본은 근거가 아니다(R4-02) */
   let dropping = 0;
-  /** 미확인 편집이 잡은 안정 id — 이 탭의 로컬 트랜잭션마다 더하고, 미확인 편집 0이면 비운다(TP2406r2-01) */
-  const ids = new Set<string>();
+  /** 미확인 편집이 실제로 바꾼 항목 키 — 이 탭의 로컬 트랜잭션마다 더하고, 미확인 편집 0이면 비운다(TP2406r2-01 · 수정 3 R1-01 · R2-01) */
+  const tkeys = new Set<string>();
   /** 저장소를 쓸 수 있나 — 확인 전 null */
   let usable: boolean | null = null;
   let dead = false;
@@ -104,11 +104,10 @@ export function attachKeep(session: ModelSession, ctx: KeepCtx): Keeper {
     const src = session.keepSource?.();
     if (!src || held.sig !== sigOf(liveItems(session.doc)) || held.baseSig !== sigOf(src.base)) return false;
     const h = held;
-    return touchedOf(src.base, liveItems(session.doc)).every((k) => h.touched.has(k));
+    return touchedOf().every((k) => h.touched.has(k));
   };
-  /** 지금 미확인 편집이 잡은 항목 키(기준본 · 화면 어느 쪽에든 있는 키) */
-  // 지운 항목까지 문서의 모든 키에서 찾는다 — 추가 뒤 지워 기준본 · 화면에 없는 항목도 잡는다(TP2406r2-R1-01)
-  const touchedOf = (base: LiveItems, live: LiveItems): string[] => (ids.size ? keysOfIds(ids, docItems(base), docItems(live), docKeys(session.doc)) : []);
+  /** 지금 미확인 편집이 잡은 항목 키 — 트랜잭션이 실제로 바꾼 키만(추가 뒤 지워 기준본 · 화면에 없는 항목 · 지운 배치 키 포함, 같은 보기의 다른 배치는 빼고) */
+  const touchedOf = (): string[] => [...tkeys].sort();
 
   /** 직렬 큐 — 쓰기 · 삭제 · ACK 정리를 들어온 차례대로 하나씩 */
   let queue: Promise<unknown> = Promise.resolve();
@@ -123,7 +122,7 @@ export function attachKeep(session: ModelSession, ctx: KeepCtx): Keeper {
     const src = session.keepSource?.();
     if (!src) return null;
     const live = liveItems(session.doc);
-    const touched = touchedOf(src.base, live);
+    const touched = touchedOf();
     return { base: src.base, update: src.update, copy: toSnapshot(session.doc), sig: sigOf(live), touched, n: keptCount(docItems(src.base), docItems(live), touched) };
   };
   const failKeep = () => {
@@ -234,14 +233,14 @@ export function attachKeep(session: ModelSession, ctx: KeepCtx): Keeper {
     schedulePending(session.getState());
   };
   session.doc.on('update', onDocUpdate);
-  /** 이 탭의 로컬 편집이 건드린 항목(원격 · 서버 반영은 빼고) */
+  /** 이 탭의 로컬 편집이 실제로 바꾼 항목 키(원격 · 서버 반영은 빼고) — 원자 편집(transactAtomic)은 LOCAL 출처의 applyUpdate라 tr.local이 거짓이어서 출처로도 본다 */
   const onTr = (tr: Y.Transaction) => {
-    if (!dead && tr.local) for (const id of itemKeysOfTransaction(tr)) ids.add(id);
+    if (!dead && (tr.local || tr.origin === LOCAL)) for (const k of itemKeysOfTx(tr)) tkeys.add(k);
   };
   session.doc.on('afterTransaction', onTr);
   let lastSig = '';
   const onState = (s: SessionState) => {
-    if (s.unsaved === 0) ids.clear(); // 미확인 편집 0 — 잡은 항목을 비운다
+    if (s.unsaved === 0) tkeys.clear(); // 미확인 편집 0 — 잡은 항목을 비운다
     if (dead || !session.keepSource || !usable) return;
     if (stuck(s)) {
       // 같은 상태 · 같은 화면이면 다시 쓰지 않는다(markKept가 부르는 갱신 포함)

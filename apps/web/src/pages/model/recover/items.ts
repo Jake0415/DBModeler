@@ -4,7 +4,7 @@
  * 목업의 MV(이동 이력) · S:(물리 반영) 키는 이 문서 형식에 없어 쓰지 않는다(물리 반영은 406c 몫).
  */
 import * as Y from 'yjs';
-import { entitiesMap, memosMap, relationsMap, viewsMap, type AttrSnap, type EntitySnap, type LiveItems, type MemoSnap, type RelationSnap, type ViewSnap } from '@neodb/model-doc';
+import { type AttrSnap, type EntitySnap, type LiveItems, type MemoSnap, type RelationSnap, type ViewSnap } from '@neodb/model-doc';
 
 export type Items = Record<string, string>;
 export type ItemKind = 'E' | 'A' | 'R' | 'P' | 'M' | 'V';
@@ -53,36 +53,59 @@ export function countChanged(a: Items, b: Items): number {
 /** 보관할 항목 수 — 바뀐 항목 수, 값이 모두 같으면 미확인 편집이 잡은 항목 수(되돌림 편집 — TP2406r2-01). 0 = 담을 것 없음 */
 export const keptCount = (a: Items, b: Items, touched: readonly string[] = []): number => countChanged(a, b) || touched.length;
 
-/**
- * 문서의 모든 항목 키(지운 항목 포함 — 값은 비움). 미확인 편집이 추가 뒤 지운 항목처럼 기준본 · 화면 어디에도 없는 항목의 키를 찾는 데만 쓴다(TP2406r2-R1-01).
- */
-export function docKeys(doc: Y.Doc): Items {
-  const out: Items = {};
-  entitiesMap(doc).forEach((e, id) => {
-    out[`E:${id}`] = '';
-    const attrs = e instanceof Y.Map ? e.get('attrs') : undefined;
-    if (attrs instanceof Y.Map) attrs.forEach((_a, aid) => (out[`A:${id}:${aid}`] = ''));
-  });
-  relationsMap(doc).forEach((_r, id) => (out[`R:${id}`] = ''));
-  viewsMap(doc).forEach((v, id) => {
-    out[`V:${id}`] = '';
-    const pos = v instanceof Y.Map ? v.get('pos') : undefined;
-    if (pos instanceof Y.Map) pos.forEach((_p, eid) => (out[`P:${id}:${eid}`] = ''));
-  });
-  memosMap(doc).forEach((_m, id) => (out[`M:${id}`] = ''));
-  return out;
+/** 공유 타입(Transaction.changed의 키와 같은 형) */
+type YType = Y.Transaction['changed'] extends Map<infer K, unknown> ? K : never;
+const TOPS = new Set(['entities', 'relations', 'views', 'memos']);
+
+/** 최상위 이름과 최상위에서 그 타입까지의 키 경로 — 배열 원소 자리는 '#'(그 배열이 속한 항목 키로 접는다) */
+function pathOf(doc: Y.Doc, type: YType): { top: string; path: string[] } | null {
+  const path: string[] = [];
+  let cur: YType = type;
+  while (cur._item !== null) {
+    path.unshift(cur._item.parentSub ?? '#');
+    cur = cur._item.parent as YType;
+  }
+  for (const [name, t] of doc.share) if (t === cur) return { top: name, path };
+  return null;
 }
 
 /**
- * 안정 id(model-doc itemKeysOfTransaction — 엔터티 · 속성 · 관계 · 보기 · 메모 id) → 이 문서 형식의 항목 키.
- * E · R · M · V = 두 번째 칸, A = 속성 id(세 번째 칸), P = 보기 id(두 번째 칸 — 위치는 보기 맵 안).
+ * Yjs 트랜잭션이 실제로 바꾼 항목 키(TP2406r2-R1-01 · R2-01 — 문서 전체 키에서 추측하지 않는다). 정렬 · 중복 없음.
+ * transaction.changed(바뀐 타입 → 바뀐 키, 지운 키 포함)의 경로를 이 문서 형식의 항목 키로 옮긴다:
+ *   entities/<e> 칸 → E:<e>, entities/<e>/attrs/<a>(…) → A:<e>:<a>, relations/<r>(…) → R:<r>, memos/<m>(…) → M:<m>,
+ *   views/<v> 칸 → V:<v>, views/<v>/pos/<e> → P:<v>:<e>(그 키만 — 같은 보기의 다른 배치는 넣지 않는다).
+ * 같은 트랜잭션에서 새로 넣은(통째로 바꾼) 엔터티 · 속성 맵 · 보기 · 위치 맵은 하위 변경이 changed에 따로 오지 않으므로 그 안의 지금 키를 함께 센다.
  */
-export function keysOfIds(ids: ReadonlySet<string>, ...tables: Items[]): string[] {
+export function itemKeysOfTx(tr: Y.Transaction): string[] {
   const out = new Set<string>();
-  for (const t of tables)
-    for (const k of Object.keys(t)) {
-      const id = kindOf(k) === 'A' ? subOf(k) : idOf(k);
-      if (ids.has(id)) out.add(k);
+  const sub = (m: unknown, k: string): unknown => (m instanceof Y.Map ? m.get(k) : undefined);
+  const each = (m: unknown, f: (k: string) => void) => {
+    if (m instanceof Y.Map) m.forEach((_v, k) => f(k));
+  };
+  for (const [type, keys] of tr.changed) {
+    const at = pathOf(tr.doc, type);
+    if (!at || !TOPS.has(at.top)) continue;
+    const top = tr.doc.getMap(at.top);
+    for (const k of keys.size ? keys : new Set<string | null>([null])) {
+      const full = k === null ? at.path : [...at.path, k];
+      const id = full[0];
+      if (!id) continue;
+      if (at.top === 'entities') {
+        if (full[1] === 'attrs' && full.length >= 3) out.add(`A:${id}:${full[2]}`);
+        else if (full[1] === 'attrs') each(sub(top.get(id), 'attrs'), (a) => out.add(`A:${id}:${a}`));
+        else {
+          out.add(`E:${id}`);
+          if (full.length === 1) each(sub(top.get(id), 'attrs'), (a) => out.add(`A:${id}:${a}`));
+        }
+      } else if (at.top === 'views') {
+        if (full[1] === 'pos' && full.length >= 3) out.add(`P:${id}:${full[2]}`);
+        else if (full[1] === 'pos') each(sub(top.get(id), 'pos'), (e) => out.add(`P:${id}:${e}`));
+        else {
+          out.add(`V:${id}`);
+          if (full.length === 1) each(sub(top.get(id), 'pos'), (e) => out.add(`P:${id}:${e}`));
+        }
+      } else out.add(`${at.top === 'relations' ? 'R' : 'M'}:${id}`);
     }
+  }
   return [...out].sort();
 }

@@ -7,7 +7,7 @@ import * as Y from 'yjs';
 import type { ApiClient, ApiResult } from '@neodb/api-client';
 import { deleteEntity, fromSnapshot, liveItems } from '@neodb/model-doc';
 import { apiCheckpointPort, CP_MSG, readErrorText, restoreErrorOf } from '../src/pages/model/history/apiCheckpointPort';
-import { CheckpointError, GONE_USER, historyCompare, NOTHING_RESTORED, restoreBaseSeq, type Checkpoint } from '../src/pages/model/history/checkpointPort';
+import { carryPick, CheckpointError, GONE_USER, historyCompare, NOTHING_RESTORED, restoreBaseSeq, type Checkpoint } from '../src/pages/model/history/checkpointPort';
 import { sampleSnapshot } from './modelFixtures';
 
 type Call = { id: string; args: Record<string, unknown> };
@@ -257,5 +257,25 @@ describe('시점 비교(서버와 같은 규칙) — historyCompare', () => {
     expect(w).toBeTruthy();
     expect([w!.kind, w!.op, w!.both, w!.keep, w!.cover]).toEqual(['E', 'mod', true, true, true]);
     expect(h.initial).not.toContain(w!.key);
+  });
+
+  it('[TP2406r2-R1-03][BH-model-521] 재비교 — 덮기 행(W:)은 지운 항목의 보관값으로 판정: 보관값 B → C(바뀐 칸 이름은 같음)면 이전 수동 선택을 잇지 않는다', () => {
+    const cp = sampleSnapshot();
+    const doc = fromSnapshot(cp);
+    const prodName = (v: string) => doc.transact(() => (doc.getMap('entities').get('e-prod') as Y.Map<unknown>).set('name', v));
+    prodName('상품B');
+    deleteEntity(doc, 'e-prod', { by: 'u1', grp: 'g' });
+    const mk = () => historyCompare({ id: 'c', kind: 'daily_first', kindLabel: '', label: '', at: null, by: null, byName: null, n: null, doc: cp, baseSeq: 1, changes: new Map() }, doc, 'u1');
+    const h1 = mk();
+    const W = 'W:E:e-prod';
+    expect(h1.initial).not.toContain(W);
+    const keys = h1.pick([...h1.initial, W], []).keys; // 수동으로 덮기 선택(보관값 B를 보고)
+    expect(keys).toContain(W);
+    // 같은 조건(보관값 그대로)이면 수동 선택을 잇는다
+    expect(carryPick({ sigs: h1.sigs, keys, lone: [] }, mk()).keys).toContain(W);
+    prodName('상품C'); // 지운 항목의 보관값이 B → C(바뀐 칸은 여전히 name)
+    const h2 = mk();
+    expect(h2.cpRows.find((r) => r.key === W)!.fields).toEqual(h1.cpRows.find((r) => r.key === W)!.fields);
+    expect(carryPick({ sigs: h1.sigs, keys, lone: [] }, h2).keys).not.toContain(W); // 다시 기본(해제)
   });
 });

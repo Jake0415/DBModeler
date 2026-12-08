@@ -48,6 +48,7 @@ import { historyCompare, memoryCheckpointPort } from '../src/pages/model/history
 import { memoryPort, type ModelSession, type SessionState } from '../src/pages/model/collabPort';
 import { PENDING_KEEP_MS, attachKeep } from '../src/pages/model/recover/keep';
 import { leaveBlocks } from '../src/pages/model/recover/leave';
+import { placeAt, unplace } from '../src/pages/model/views/viewOps';
 import { exitState } from '../src/session/sessionExit';
 
 /** put을 열쇠가 풀릴 때까지 늦추는 메모리 어댑터 */
@@ -601,6 +602,49 @@ describe('수정 1 — 보관 증명 · 만료 근거 · 이동 판정(TP2406r-0
     expect(L[0]!.touched).toContain(`E:${id}`);
     const rows = compareRows(L[0]!.base, L[0]!.copy, P.base(), L[0]!.touched);
     expect(rows.map((r) => [r.key, r.op])).toEqual([[`E:${id}`, 'del']]); // 속성 행은 엔터티 지움 행에 포함
+  });
+
+  it('[TP2406r2-R1-01][ERD-C] 기존 보기에 기존 엔터티 배치 → ACK 전 빼기 → 닫기 → 서버에 배치만 저장 → 복구 비교에 배치(P:) ‘지움’ 행', async () => {
+    const store = createRecoverStore(memoryKv(), { loadId: 'K' });
+    const P = partialSession();
+    const k = attachKeep(P.s, { store, user: 'u1', area: 'a1', areaName: '인사관리', ver: 3 });
+    await tick();
+    placeAt(P.s.doc, 'all', 'e-prod', 800, 40);
+    expect(unplace(P.s.doc, 'all', 'e-prod')).toBe(true); // 배치 키가 보기 맵에서 사라진다(Y.Map.delete)
+    expect(P.s.getState().unsaved).toBe(2);
+    k.destroy();
+    await k.settle();
+    P.ackOne(); // 서버에 배치만
+    P.failRest(); // 빼기는 실패
+    expect(P.base().views[0]!.pos.some((p) => p.entity === 'e-prod')).toBe(true);
+    const L = await store.list('u1');
+    expect(L).toHaveLength(1);
+    expect(L[0]!.touched).toEqual(['P:all:e-prod']); // 트랜잭션이 실제로 바꾼 키만
+    const rows = compareRows(L[0]!.base, L[0]!.copy, P.base(), L[0]!.touched);
+    expect(rows.map((r) => [r.key, r.op])).toEqual([['P:all:e-prod', 'del']]);
+  });
+
+  it('[TP2406r2-R2-01][ERD-C] 같은 보기에서 A 위치만 옮기면 잡은 항목은 A의 배치 키뿐 — 이미 지운 B의 배치는 들지 않고, 동료가 B를 되살려도 B 배치 행이 없다', async () => {
+    const store = createRecoverStore(memoryKv(), { loadId: 'K' });
+    const P = partialSession();
+    placeAt(P.s.doc, 'all', 'e-prod', 800, 40);
+    deleteEntity(P.s.doc, 'e-prod', { by: 'u2', grp: 'gp' }); // B = 지운 항목 · 배치는 보기 맵에 남는다
+    P.ackAll();
+    const k = attachKeep(P.s, { store, user: 'u1', area: 'a1', areaName: '인사관리', ver: 3 });
+    await tick();
+    placeAt(P.s.doc, 'all', 'e-cust', 120, 80); // A 위치만 옮김
+    k.destroy();
+    await k.settle();
+    P.failRest(); // 옮김 저장 실패
+    const L = await store.list('u1');
+    expect(L).toHaveLength(1);
+    expect(L[0]!.touched).toEqual(['P:all:e-cust']);
+    // 동료가 B를 되살림 — 서버에 B와 그 배치가 다시 보인다
+    const server = clone(P.base());
+    server.entities.push(sampleSnapshot().entities.find((e) => e.id === 'e-prod')!);
+    server.views[0]!.pos.push({ entity: 'e-prod', x: 800, y: 40 });
+    const rows = compareRows(L[0]!.base, L[0]!.copy, server, L[0]!.touched);
+    expect(rows.map((r) => r.key)).toEqual(['P:all:e-cust']);
   });
 
   it('[TP2406r2-01][ERD-C] 미확인 편집이 모두 서버에 가면(서버 = 화면) 잡은 항목이 있어도 비교 행이 없다', async () => {
