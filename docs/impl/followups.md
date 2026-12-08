@@ -485,5 +485,7 @@
 | F-478 | T-P2-406 재리뷰 4(TP2406R4-01) | 2026-12-08 | 중간 | apps/web/src/pages/model/ModelPage.tsx:609 | 값이 이미 모두 같은 속성에 같은 용어를 다시 확정 뒤 조회 중 떠나면 setAttr()이 false(갱신 없음)여도 반영 수 +1(수정 전부터) | setAttr() 반환값으로 집계 | P3 | 열림 |
 | F-479 | 조정자 G4(T-P2-702 병합) | 2026-12-08 | 중간 | apps/api/test/integration/login.fails.race.test.ts | [F-111] 동시 로그인 시험이 단독 실행에서도 1 / 3회 실패(AUTH_ACCOUNT_LOCKED 응답의 다른 칸 차이) — 불안정 시험, 잠금 우회 회귀인지 시험 단언 문제인지 원인 점검 | 원인 점검(BE 소작업) | G6 전 | 열림 |
 | F-480 | T-P2-702 G4 수정 작업자 보고 | 2026-12-08 | 낮음 | packages/api-client/contract/fragments/outputs.openapi.json | outputs 조각의 NamingTemplateRef가 catalog 조각과 모양이 다름(additionalProperties false · description 없음) — 문서는 catalog 정의 한 곳만 씀 | 계약 담당이 outputs 조각에서 빼거나 같은 모양으로 | 다음 계약 작업(602a 뒤) | 열림 |
+| F-481 | T-P2-602a 작업자 보고(조정자 결정 ③) | 2026-12-08 | 중간 | packages/model-doc · rules.modelCheck(opts.phys) | 물리 기준(phys — 동기화 비교 출처)이 model-doc에 없어 서버 재검사는 phys = null(syncBasis none, syncPend 판정 없음) | 물리 모델 동기화 기능 때 model-doc에 물리 기준 자리를 정하고 602 재검사에 연결 | P3 | 열림 |
+| F-482 | T-P2-602a 작업자 보고(조정자 결정 ④) | 2026-12-08 | 중간 | rules.stdJudgeMap(xt 입력) | xtype(표준 외 타입) 판정이 stdJudge 밖 — 타입 규칙 판정 함수 · 계산 위치 미정 | 602(재검사) · 501(표준 판정 화면)에서 한 함수로 — 602 지시서에 반영 | 602 | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
