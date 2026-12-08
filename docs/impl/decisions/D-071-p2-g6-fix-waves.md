@@ -28,6 +28,7 @@
    | G6F12 | 계약 → BE → FE | 작성 상태 FB-3 | model 528 · 530 ~ 534 · system 019 · 076 · 077 — **계약 1단계 결과 채택(2026-12-09)**: 경로는 기존 버전 규칙 PUT /areas/{areaId}/versions/{ver}/work(지시서의 /models/{id}/… 대체) · 오류는 있는 코드 CONFLICT_STALE_REVISION · LOCK_HELD · CONFLICT_STATE(새 코드 없음) · 권한 model.edit(PERMS 변경 없음) · 0017은 칸 5 + 제약만 더함(지우는 것 없음) · 읽기 칸(work · 테이블 수 · 담당 이름 · 결재 단계 · 신청 시각)은 새 조각 model-work에 ‘더할 칸’으로 두고 **기존 조각(model-versions · catalog) · 앱 사본 · types.gen으로 옮기는 일은 G6F12b가 맡는다 — 그 조각 파일에 한해 packages/api-client 쓰기 허용**(apps/api 대조 시험이 글자까지 비교해 계약 · BE를 한 작업에서 함께 바꿔야 G4가 안 깨짐. 되돌리기: 칸은 선택 칸이라 조각에서 빼면 됨) |
    | G6F13 | QA(도구) | e2e/states · 생성기 | MS 목업 예시 데이터 API 준비 + 생성기 P2 fixme 해제 · MS 단언 강도(TPG6B15-07 ~ 10) |
    | G6F14 | 계약 | api-client 조각 | 사전 검사 문맥 GET /dictionary/check-context(CheckCtxInput 모양 · dict.request · ETag) — G6F03 질문(msg_442a01177b8e) (A) 채택. BE 구현은 G6F11 7번, FE 연결은 F03 · F04 수정 회차 |
+   | G6F15 | 계약 | domain · db(0018) · api-client 조각 | G6F11 질문(msg_3fbd134ec5db) 추천안 채택 — ApprovalDetail.impact · warnAtSubmit · 이력 final_unassigned(제약만 다시 만드는 0018, 지우는 것 없음) + F-685 ①②③(DictSearchItem 칸 · 적용 범위 칸(칸이 있는 종류만 — 없으면 마이그레이션 없이 보고) · 결재선 미리보기는 수 · 여부만). PERMS 변경 없음. G6F12 병합 뒤 시작 |
 2. **합격 시험 = 보강 E2E**: 수정 작업은 보강 브랜치에서 시험 파일을 가져와 쓰되 커밋하지 않는다. 시험은 고치지 않는다(목업과 다르면 보고).
 3. **병합 순서**(D-027): 화면의 수정 작업 G4 → 병합 → 그 화면의 보강 브랜치 병합. 수정 뒤에도 남는 실패는 G6 판정에서 실패로 센다(숨기지 않음).
 4. **배정 재검토 추가**: G6B07 BH-model-500 · 501 · 508(논리 변경 대기 띠 · [물리에 반영] · 반영 전 값)은 model-doc `pm`이 602m에서 보류(F-498)돼 P3 — G6B15 ddl-042 · 044와 같은 처리.
