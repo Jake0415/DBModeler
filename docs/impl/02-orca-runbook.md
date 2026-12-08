@@ -95,6 +95,14 @@ orca worktree create --name try-be --no-parent --agent claude --model claude-opu
 | 지운 worktree의 DB가 남음 | main에서 `worktree-env.ps1 -Prune -Target <그 worktree 경로>`(지정한 하나만, 폴더가 이미 없을 때만) |
 | 보고 · 답장이 거부됨 | Windows에서는 `orca.exe orchestration send/reply`(`orca.cmd`는 거부) |
 
+
+## 7-1. 무한 대기 막기 (2026-12-08, 사용자 지시)
+> 근거: Codex 리뷰어(read-only 샌드박스)는 `orca orchestration brief` · `worker_done`이 `runtime_access_denied (EPERM)`으로 막혀 **끝나도 완료 알림이 오지 않는다**. 2026-12-08 리뷰 5건이 이미 끝났는데 조정자가 알림만 기다려 1시간 넘게 멈췄다.
+- **리뷰어는 감시 스크립트로만 띄운다**: `bash docs/impl/tools/rv.sh <worktree> "역할: reviewer" <spec> <effort>`를 **백그라운드로 실행**한다. 스크립트는 ① 지시 원문을 터미널로 직접 보내고 ② 1분마다 codex 세션 기록(`~/.codex/sessions/<오늘>/rollout-*.jsonl`)에서 첫 줄 ‘치명 n · 높음 n …’ 보고를 찾고(`rvx.js`) ③ 찾으면 보고를 `$TEMP/rvr_<작업>.md`로 저장 · 터미널 닫기 · 리뷰 작업 completed 후 끝난다 → 백그라운드 끝남 알림으로 조정자가 깨어난다. 90분(`RV_MAXMIN`) 넘거나 터미널이 보고 없이 끝나면 그 사실을 출력하고 끝난다(이때도 깨어남).
+- 리뷰어 첫 턴의 ‘Worker stopped without reporting … EPERM’ 알림은 정상(지시 원문을 받기 전 턴) — 무시한다. 리뷰어 터미널을 닫을 때 오는 같은 알림도 무시.
+- 보고 원문은 화면 읽기(`terminal read` · `worker-read`)로 뽑지 않는다 — 잘린다. 항상 `rvx.js` 결과 파일을 쓴다.
+- **심장 박동**: 작업자 · 리뷰어가 하나라도 돌고 있는데 조정자가 턴을 끝낼 때는 `bash docs/impl/tools/wd.sh 40`(40분 뒤 끝나지 않은 작업 목록 출력)을 백그라운드로 하나 띄워 둔다. 알림이 어떤 이유로 끊겨도 40분 안에 깨어나 점검한다. 이미 하나 돌고 있으면 새로 띄우지 않는다.
+- 깨어나면: 끝나지 않은 작업마다 터미널 상태를 본다 — 입력 대기(권한 확인 · 질문)면 답하고, 30분 넘게 출력이 없으면 원인을 보고 재시작한다.
 ## 8. 확인된 동작 (2026-11-25)
 - `orca worktree create --setup run`으로 만든 새 worktree: `node_modules`가 main과 접합 지점으로 공유, `.env` 복사, 설정 스크립트가 전용 DB 생성 · 마이그레이션 · 관리자 · 시험 계정 13개까지 성공.
 - `orca agent launch`가 `--model` · `--effort`를 그대로 넘김(Claude Opus 5.5 max · Fable 5.2 high, Codex GPT-6.2-Sol 확인).

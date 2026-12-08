@@ -507,5 +507,17 @@
 | F-500 | T-P2-403b 작업자 제안 ②⑥ | 2026-12-08 | 중간 | apps/collab auth · apps/api recheckActor | 재검사 판정(collab judgeBatchActor ↔ api recheckActor) · lowName 중복을 공용 패키지로 — 지금은 시험 표로 같은 답 고정. 중지 · 기한 지남 판정이 rev 같을 때 api는 FORBIDDEN_STALE_PERMISSION으로 답할 수 있음 | rules로 한 곳에 모으기 | 503 | 열림 |
 | F-501 | T-P2-403b 작업자 제안 ③④ | 2026-12-08 | 중간 | apps/collab/src/batch/kinds | revive(deleted)가 목업 WR-06 FK 표식 · 함께 돌아온 관계 유지(keepBack)를 옮기지 않음 · restore 재검토 why 'new-relation'이 기존 관계 수정도 같은 이유로 보임 | 목업 대조 후 보강 · 이유 구분 | 707 | 열림 |
 | F-502 | T-P2-704 수정 1(BH-ddl-001) | 2026-12-08 | 낮음 | apps/web/src/pages/ddl/DdlPage.tsx:77 · outputs/OutputsPage.tsx:32 · areasGet 계약 | 범위 밖 영역 403 화면 what이 ‘DDL’ · ‘산출물’ 고정 — 목업은 ‘<시스템> DDL’. 범위 오류 detail에 시스템 이름이 없음(계약이 범위 밖 존재를 숨김). 목업(이름 표시) vs 보안(존재 숨김) 결정 필요 — 표시하려면 FORBIDDEN_SCOPE detail.sysName 계약 | 조정자 결정 후 계약 · FE 또는 목업 문구 조정(UX) | P6 | 열림 |
+| F-503 | T-P2-406g 리뷰 TP2406g-06 | 2026-12-08 | 중간 | apps/web/src/shell/ModelObjTree.tsx:208 | Shift+F10 메뉴가 열려도 초점이 트리 행에 남아 Escape로 닫지 못함 · 메뉴 화살표 탐색 · 닫은 뒤 행 초점 복원 없음 | 접근성 보강 | 407 또는 P6 | 열림 |
+| F-504 | T-P2-406g 리뷰 TP2406g-07 | 2026-12-08 | 중간 | apps/web/src/shell/ModelTree.tsx:60 | [사전] 탭을 눌러도 검색창으로 초점이 가지 않음(BH-model-070, 목업 app.js:3486) · 시험은 탭 선택만 확인 | 초점 이동 + activeElement 단언 | 407 또는 P6 | 열림 |
+| F-505 | T-P2-602a2 리뷰 TP2602a2-06 | 2026-12-08 | 중간 | packages/rules/src/model-version.ts:56 | 최신이 확정 v3인데 요청이 v4면 not_confirmed와 state confirmed가 함께 반환 | 분기 정리(stale로 볼지) | 602 | 열림 |
+| F-506 | T-P2-602a2 리뷰 TP2602a2-07 | 2026-12-08 | 중간 | packages/db/src/index.ts:187 | 운영 앱 풀도 DB_QUERY_TIMEOUT_MS=0으로 제한을 끌 수 있음 · 연결 문자열 옵션이 검증한 기본값을 덮을 수 있음(높음 지적과 같은 곳이면 수정 1에서 함께 고쳐질 수 있음) | 0은 관리 스크립트 명시 호출만 | 602a2 수정 1 확인 → 602 | 열림 |
+| F-507 | T-P2-403b 리뷰 TP2403b-09 | 2026-12-08 | 중간 | apps/collab/src/batch/run.ts:62 | 묶음 기한이 사전 조회 · 적재 뒤 시작, 여러 문장이 SET LOCAL 예산 공유 · api는 헤더 받은 뒤 본문 읽기에 기한 없음 | 기한 시작점 · 본문 기한 | 503 | 열림 |
+| F-508 | T-P2-403b 리뷰 TP2403b-10 | 2026-12-08 | 중간 | apps/collab/src/batch/run.ts:49 | 빠른 멱등 응답이 실행자 재검사 · 결과 영역/버전 확인을 건너뜀 · 사용 기한만 지난 경우 api FORBIDDEN_STALE_PERMISSION vs collab SESSION_REVOKED(F-500과 연결) | 멱등 응답 전 재검사 | 503 | 열림 |
+| F-509 | T-P2-403b 리뷰 TP2403b-11 | 2026-12-08 | 중간 | packages/model-doc/src/batch-protocol.ts:115 | 가져오기 계획 원소 형식 검사 없음 → 형식 오류가 400 대신 422 | 원소 검사 | 503 | 열림 |
+| F-510 | T-P2-704 리뷰 TP2704-02 | 2026-12-08 | 중간 | apps/web/test/outputsServer.ts:472 | 실제 Export.at을 가짜 목록에 넣으면 가짜 서버가 자기 다음 커서를 400으로 거부 · 왕복 시험이 6자리 소수로 가림 | 가짜 서버 at 정밀도 맞춤 | 705 | 열림 |
+| F-511 | T-P2-704 리뷰 TP2704-03 | 2026-12-08 | 중간 | apps/web/test/outputsServer.ts:458 | 가짜 목록이 반복 limit · cursor 첫 값만 쓰고 권한을 먼저 검사(실제는 배열 400 · 쿼리 검증 먼저) | 순서 · 배열 처리 맞춤 | 705 | 열림 |
+| F-512 | T-P2-704 리뷰 TP2704-04 | 2026-12-08 | 중간 | e2e/scenarios/s08-ddl-gate-b.spec.ts:208 | 마지막 restoreSeed가 import worker 종료보다 먼저 · 준비 실패 시 worker 핸들 누수 | 종료 순서 · 핸들 정리 | G6 전 | 열림 |
+| F-513 | T-P2-704 리뷰 TP2704-05 | 2026-12-08 | 중간 | e2e/scenarios/s08-ddl-gate-b.spec.ts:463 | 단언 실패를 마지막 무태그 판정에 모아 동작 ID별 결과가 통과로 보일 수 있음 | 사례별 즉시 단언 | G6 전 | 열림 |
+| F-514 | T-P2-704 리뷰 TP2704-06 | 2026-12-08 | 중간 | e2e/scenarios/s08-ddl-gate-b.spec.ts:391 | F-488 UX 관찰 툴팁 문구를 정확 단언해 합격 조건화 · 실패 시 serial 뒤 DBMS 사례 건너뜀 | 관찰로 낮춤 | G6 전 | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
