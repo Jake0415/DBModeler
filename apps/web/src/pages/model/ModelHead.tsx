@@ -8,11 +8,14 @@ import { DropMenu } from '../../shell/DropMenu';
 import { AreaCrumbs, AreaNav } from '../ddl/AreaHead';
 import type { SessionState } from './collabPort';
 import { presenceLabel, saveLabel, verBadge, type EditAccess } from './modelRules';
+import { useHold } from './registry';
 
 export function ModelHead({ me, area, system, state, access, onRetry }: { me: Me; area: Area; system: System; state: SessionState; access: EditAccess; onRetry(): void }) {
   const badge = verBadge(area.version);
   const ro = access.state === 'show' || state.lock ? null : { ver: area.version.ver, state: area.version.state, tip: access.state === 'hidden' ? access.tip : access.reason };
-  const save = saveLabel(state.save, ro);
+  const hold = useHold();
+  // 중복 속성 해소 창이 열린 동안 = 저장 대기(목업 dupFlow setSave('run', …) — TP2406c-07)
+  const save = hold?.save ? { text: hold.save, dot: 'run' as const, title: hold.save, retry: false } : saveLabel(state.save, ro);
   const locked = area.version.state !== 'edit';
   const myMode = access.state === 'show' ? 'edit' : 'view';
   const presence = presenceLabel(state.others, myMode, state.conn, locked);

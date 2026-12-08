@@ -23,7 +23,8 @@ export function AttrTab({ ctx, entity: e }: { ctx: ModelCtx; entity: EntitySnap 
   const ro = ctx.access.state !== 'show' || !!e.ref;
   const fk = new Set(ctx.items.relations.filter((r) => r.to === e.id).flatMap((r) => r.fk.map((p) => p.child)));
   const sel = e.attrs.find((a) => a.id === ctx.selAttr) ?? null;
-  const [pend, setPend] = useState<{ aid: string; why: string } | null>(null);
+  const [pend, setPend] = useState<{ aid: string; why: string; kind?: 'pkoff' | 'del' } | null>(null);
+  const ask = (p: { kind: 'pkoff' | 'del'; aid: string }) => setPend({ aid: p.aid, why: '', kind: p.kind });
   const [live, setLive] = useState('');
   const tbody = useRef<HTMLTableSectionElement>(null);
   const domRef = useRef<HTMLSelectElement>(null);
@@ -39,6 +40,7 @@ export function AttrTab({ ctx, entity: e }: { ctx: ModelCtx; entity: EntitySnap 
   const guard = () => !ro && ctx.actions.guard();
   const del = (a: AttrSnap) => {
     if (!guard()) return;
+    if (hooks.keyFlow?.remove(ctx, e, a, ask)) return;
     const why = hooks.keyOps.deleteImpact(e, a, ctx.items);
     if (why) return setPend({ aid: a.id, why });
     doDel(a);
@@ -53,6 +55,7 @@ export function AttrTab({ ctx, entity: e }: { ctx: ModelCtx; entity: EntitySnap 
     if (!guard()) return;
     const why = hooks.keyOps.pkLock(e, a, ctx.items);
     if (why) return ctx.actions.toast(why, 'info');
+    if (hooks.keyFlow?.setPk(ctx, e, a, ask)) return;
     ed.setAttr(ctx.doc, e.id, a.id, a.pk ? { pk: false } : { pk: true, nn: true });
   };
   const toggleNn = (a: AttrSnap) => {
@@ -198,6 +201,8 @@ export function AttrTab({ ctx, entity: e }: { ctx: ModelCtx; entity: EntitySnap 
       {pend && (() => {
         const a = e.attrs.find((x) => x.id === pend.aid);
         if (!a) return null;
+        const KB = hooks.keyFlow?.Band;
+        if (pend.kind && KB) return <KB ctx={ctx} e={e} a={a} kind={pend.kind} close={() => setPend(null)} />;
         const cancel = () => {
           setPend(null);
           tbody.current?.querySelector<HTMLElement>(`tr[data-a="${CSS.escape(a.id)}"]`)?.focus();

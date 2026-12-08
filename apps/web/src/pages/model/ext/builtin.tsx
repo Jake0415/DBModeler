@@ -8,27 +8,28 @@ import { Link } from 'react-router';
 import { bigBanner, toolTip } from '../modelRules';
 import { AttrTab } from '../panel/AttrTab';
 import { AreaSummary, EntityInfoTab, EntityPanel } from '../panel/RightPanel';
-import { registerBanner, registerEntityTab, registerPanel, registerToolbar, type ModelCtx, type Tool } from '../registry';
+import { registerBanner, registerEntityTab, registerPanel, registerToolbar, useHold, type ModelCtx, type Tool } from '../registry';
 
 /** 편집 도구 단추 — 숨김 · 흐리게는 판정(access) 그대로 */
 export function EditButton(p: { ctx: ModelCtx; id?: string; title: string; on?: boolean; label?: string; onClick(): void; children: ReactNode; disabled?: boolean }) {
   const a = p.ctx.access;
+  const hold = useHold();
   if (a.state === 'hidden') return null;
-  const dim = a.state === 'dim' || !!p.disabled;
+  const dim = a.state === 'dim' || !!p.disabled || !!hold;
   return (
     <button
       type="button"
       id={p.id}
       className={`tb${p.on ? ' on' : ''}`}
       data-edit=""
-      title={toolTip(p.title, a)}
+      title={hold ? `${p.title} — ${hold.msg}` : toolTip(p.title, a)}
       aria-label={p.label}
       aria-pressed={p.on === undefined ? undefined : p.on}
       aria-disabled={dim || undefined}
       style={dim ? { opacity: 0.35 } : undefined}
       onClick={() => {
         if (!dim) p.onClick();
-        else if (a.state === 'dim') p.ctx.actions.guard();
+        else if (a.state === 'dim' || hold) p.ctx.actions.guard();
       }}
     >
       {p.children}
