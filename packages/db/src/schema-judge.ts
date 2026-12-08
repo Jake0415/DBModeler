@@ -205,3 +205,24 @@ export const judgeRefs = model.table(
     index('judge_refs_ref_idx').on(t.refKind, t.refKey),
   ],
 );
+
+/**
+ * 지운 항목 묘비(T-P2-501 수정 1 — TP2501-02). items 쓰기가 항목을 지울 때 그 기준(원본 seq · 세 세대)을 남긴다 — 늦게 도착한 옛 작업이
+ * 빈 자리를 새 항목으로 보고 되살리지 못하게, 다시 넣기 · full 교체도 이 기준과 견준다. full이 그 (영역, 버전)을 갈아 끼우면 묘비도 지운다(그 기준까지 반영됨).
+ * 머리 기준만으로는 막지 못한다 — items는 머리 세대를 올리지 않고(markJudgeHead 몫), 머리와 지운 기준 사이에 도착한 옛 작업이 머리 비교를 통과한다.
+ */
+export const judgeGone = model.table(
+  'judge_gone',
+  {
+    areaId: uuid('area_id').notNull(),
+    ver: integer('ver').notNull(),
+    itemId: text('item_id').notNull(),
+    ...rowBasis(),
+    at: timestamp('at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ name: 'judge_gone_pkey', columns: [t.areaId, t.ver, t.itemId] }),
+    foreignKey({ name: 'judge_gone_head_fk', columns: [t.areaId, t.ver], foreignColumns: [judgeHeads.areaId, judgeHeads.ver] }).onDelete('cascade'),
+    check('judge_gone_basis_ck', sql`(${t.srcSeq} is null or ${t.srcSeq} >= 0) and ${t.dictGen} >= 0 and ${t.typeGen} >= 0 and ${t.policyGen} >= 0`),
+  ],
+);

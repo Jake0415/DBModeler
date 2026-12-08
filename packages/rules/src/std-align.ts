@@ -1,5 +1,5 @@
 import {
-  STD_ALIGN_FIELDS, STD_JUDGE_STATES, STD_JUDGE_TODO, alignWatch, alignWrites, judgeIdKey, judgeNameKey,
+  STD_ALIGN_FIELDS, STD_JUDGE_STATES, STD_JUDGE_TODO, alignWasMissing, alignWatch, alignWrites, judgeIdKey, judgeNameKey,
   type JudgeItemRefKind, type StdAlignAction, type StdAlignChange, type StdAlignField, type StdAlignFieldChange, type StdAlignItemKind, type StdAlignPick,
   type StdAlignSkip, type StdAlignValue, type StdAlignValues, type StdJudgeCounts, type StdJudgeState,
 } from '@neodb/domain';
@@ -179,9 +179,12 @@ export function alignStaleFields(was: StdAlignValues | undefined, current: StdAl
 /**
  * 적용 직전 재검토(§13.1 316줄) — current = alignItemNow(최신본)로 찾은 같은 안정 id의 값(없으면 null = gone).
  * 그 행의 비교 필드(was)가 그대로면 ok — 원본 seq가 달라도(다른 항목 · 다른 필드의 저장은 재검토로 보내지 않는다, WR-16).
+ * 처리 방법을 아는 변경(kind · action — 미리보기 change · 적용 pick)은 비교 필드(alignWatch) 전체를 견준다: was에서 빠진 필드가 있으면 견줄 수 없으므로 changed(TP2501-07 —
+ * 적용 요청은 그 전에 alignWasMissing으로 400을 돌려준다, 이 판정은 그래도 지나온 값에 대한 안전장치).
  */
-export function alignStale(change: { was?: StdAlignValues }, current: StdAlignValues | null): 'ok' | 'changed' | 'gone' {
+export function alignStale(change: { kind?: StdAlignItemKind; action?: StdAlignAction; was?: StdAlignValues }, current: StdAlignValues | null): 'ok' | 'changed' | 'gone' {
   if (!current) return 'gone';
+  if (change.kind && change.action && alignWasMissing({ kind: change.kind, action: change.action, was: change.was }).length) return 'changed';
   return Object.keys(alignStaleFields(change.was, current)).length ? 'changed' : 'ok';
 }
 

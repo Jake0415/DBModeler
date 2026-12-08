@@ -2368,7 +2368,7 @@
           "action",
           "was"
         ],
-        "description": "StdAlignPick + was 필수 — 미리보기 응답 change.was 그대로(§13.1 316줄 ‘미리보기 당시 값’). 그 행의 비교 필드(@neodb/domain alignWatch)만 담는다",
+        "description": "StdAlignPick + was 필수 — 미리보기 응답 change.was 그대로(§13.1 316줄 ‘미리보기 당시 값’). was는 항목 종류 · 처리 방법별 비교 필드(@neodb/domain alignWatch) **전체**를 담아야 한다(값 null 허용 · 키 누락 = 400 VALIDATION_REQUIRED_INPUT, field picks[i].was — domain alignWasMissing). 빈 객체 · 일부 필드만이면 동료 편집을 견줄 수 없다(TP2501-07)",
         "properties": {
           "itemId": {
             "type": "string",
@@ -2399,7 +2399,498 @@
           "was": {
             "$ref": "#/components/schemas/StdAlignValues"
           }
-        }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "const": "attr"
+                },
+                "action": {
+                  "const": "apply_term"
+                }
+              },
+              "required": [
+                "kind",
+                "action"
+              ]
+            },
+            "then": {
+              "properties": {
+                "was": {
+                  "required": [
+                    "name",
+                    "phys",
+                    "t",
+                    "len",
+                    "scale",
+                    "domain",
+                    "term",
+                    "s",
+                    "doc",
+                    "cand"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "const": "attr"
+                },
+                "action": {
+                  "const": "wait_term"
+                }
+              },
+              "required": [
+                "kind",
+                "action"
+              ]
+            },
+            "then": {
+              "properties": {
+                "was": {
+                  "required": [
+                    "name",
+                    "phys",
+                    "t",
+                    "len",
+                    "scale",
+                    "domain",
+                    "s",
+                    "doc",
+                    "cand"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "const": "attr"
+                },
+                "action": {
+                  "const": "relink"
+                }
+              },
+              "required": [
+                "kind",
+                "action"
+              ]
+            },
+            "then": {
+              "properties": {
+                "was": {
+                  "required": [
+                    "name",
+                    "phys",
+                    "t",
+                    "len",
+                    "scale",
+                    "domain",
+                    "term",
+                    "s"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "const": "attr"
+                },
+                "action": {
+                  "const": "keep_ex"
+                }
+              },
+              "required": [
+                "kind",
+                "action"
+              ]
+            },
+            "then": {
+              "properties": {
+                "was": {
+                  "required": [
+                    "name",
+                    "s",
+                    "cand",
+                    "why"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "const": "attr"
+                },
+                "action": {
+                  "const": "mark_na"
+                }
+              },
+              "required": [
+                "kind",
+                "action"
+              ]
+            },
+            "then": {
+              "properties": {
+                "was": {
+                  "required": [
+                    "name",
+                    "s",
+                    "why"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "const": "attr"
+                },
+                "action": {
+                  "const": "request_term"
+                }
+              },
+              "required": [
+                "kind",
+                "action"
+              ]
+            },
+            "then": {
+              "properties": {
+                "was": {
+                  "required": [
+                    "name",
+                    "s"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "const": "attr"
+                },
+                "action": {
+                  "const": "decompose_request"
+                }
+              },
+              "required": [
+                "kind",
+                "action"
+              ]
+            },
+            "then": {
+              "properties": {
+                "was": {
+                  "required": [
+                    "name",
+                    "s"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "const": "attr"
+                },
+                "action": {
+                  "const": "cand_register"
+                }
+              },
+              "required": [
+                "kind",
+                "action"
+              ]
+            },
+            "then": {
+              "properties": {
+                "was": {
+                  "required": [
+                    "name",
+                    "s"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "const": "attr"
+                },
+                "action": {
+                  "const": "wait_prior"
+                }
+              },
+              "required": [
+                "kind",
+                "action"
+              ]
+            },
+            "then": {
+              "properties": {
+                "was": {
+                  "required": [
+                    "name",
+                    "s"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "const": "entity"
+                },
+                "action": {
+                  "const": "apply_term"
+                }
+              },
+              "required": [
+                "kind",
+                "action"
+              ]
+            },
+            "then": {
+              "properties": {
+                "was": {
+                  "required": [
+                    "name",
+                    "phys",
+                    "term"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "const": "entity"
+                },
+                "action": {
+                  "const": "wait_term"
+                }
+              },
+              "required": [
+                "kind",
+                "action"
+              ]
+            },
+            "then": {
+              "properties": {
+                "was": {
+                  "required": [
+                    "name",
+                    "phys",
+                    "doc"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "const": "entity"
+                },
+                "action": {
+                  "const": "relink"
+                }
+              },
+              "required": [
+                "kind",
+                "action"
+              ]
+            },
+            "then": {
+              "properties": {
+                "was": {
+                  "required": [
+                    "name"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "const": "entity"
+                },
+                "action": {
+                  "const": "keep_ex"
+                }
+              },
+              "required": [
+                "kind",
+                "action"
+              ]
+            },
+            "then": {
+              "properties": {
+                "was": {
+                  "required": [
+                    "name",
+                    "s",
+                    "why"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "const": "entity"
+                },
+                "action": {
+                  "const": "mark_na"
+                }
+              },
+              "required": [
+                "kind",
+                "action"
+              ]
+            },
+            "then": {
+              "properties": {
+                "was": {
+                  "required": [
+                    "name"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "const": "entity"
+                },
+                "action": {
+                  "const": "request_term"
+                }
+              },
+              "required": [
+                "kind",
+                "action"
+              ]
+            },
+            "then": {
+              "properties": {
+                "was": {
+                  "required": [
+                    "name"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "const": "entity"
+                },
+                "action": {
+                  "const": "decompose_request"
+                }
+              },
+              "required": [
+                "kind",
+                "action"
+              ]
+            },
+            "then": {
+              "properties": {
+                "was": {
+                  "required": [
+                    "name"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "const": "entity"
+                },
+                "action": {
+                  "const": "cand_register"
+                }
+              },
+              "required": [
+                "kind",
+                "action"
+              ]
+            },
+            "then": {
+              "properties": {
+                "was": {
+                  "required": [
+                    "name"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "const": "entity"
+                },
+                "action": {
+                  "const": "wait_prior"
+                }
+              },
+              "required": [
+                "kind",
+                "action"
+              ]
+            },
+            "then": {
+              "properties": {
+                "was": {
+                  "required": [
+                    "name"
+                  ]
+                }
+              }
+            }
+          }
+        ]
       },
       "StdAlignPreviewRequest": {
         "type": "object",

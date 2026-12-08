@@ -199,6 +199,16 @@ describe('alignStale — 동료 편집 보호(그 행이 쓰는 필드만 비교
     expect(alignStale({ was: { why: '', doc: null } }, now)).toBe('ok');
     expect(alignStale({}, now)).toBe('ok');
   });
+
+  it('[ARCH-13.3] TP2501-07 처리 방법을 아는 변경은 비교 필드(alignWatch) 전체를 견준다 — was에서 빠진 필드가 있으면 changed(동료 편집을 놓치지 않음)', () => {
+    const c = one(pick('a1', 'apply_term'));
+    const m = model();
+    expect(alignStale(c, alignItemNow(m, 'attr', 'a1'))).toBe('ok');
+    const { phys: _p, ...partial } = c.was;
+    m.entities[0]!.attrs[0]!.phys = 'CUST_NUM';
+    expect(alignStale({ ...c, was: partial }, alignItemNow(m, 'attr', 'a1'))).toBe('changed');
+    expect(alignStale({ kind: 'attr', action: 'apply_term', was: {} }, alignItemNow(model(), 'attr', 'a1'))).toBe('changed');
+  });
 });
 
 describe('judgeCounts — 진행 띠 · 칩 수(목업 flowCounts)', () => {

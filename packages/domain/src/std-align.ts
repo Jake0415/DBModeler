@@ -209,6 +209,17 @@ export function alignWatch(kind: StdAlignItemKind, action: StdAlignAction): StdA
   return STD_ALIGN_FIELDS.filter((x) => f.has(x));
 }
 
+/**
+ * 적용 요청 pick.was에서 빠진 비교 필드(TP2501-07) — alignWatch(kind, action) 중 was에 키가 없는 것(값 null은 있는 것). 하나라도 있으면
+ * 적용 요청은 400 VALIDATION_REQUIRED_INPUT(field picks[i].was) — 빠진 필드는 동료 편집을 견줄 수 없다. 조각 StdAlignApplyPick 스키마도 같은 키를 요구한다.
+ */
+export function alignWasMissing(pick: { kind: StdAlignItemKind; action: StdAlignAction; was?: StdAlignValues }): StdAlignField[] {
+  return alignWatch(pick.kind, pick.action).filter((k) => !pick.was || !Object.hasOwn(pick.was, k));
+}
+
+/** 적용 요청 고른 행 — was 필수(alignWasMissing이 빈 배열이어야 한다) */
+export type StdAlignApplyPick = StdAlignPick & { was: StdAlignValues };
+
 /** 바꿀 필드 하나의 전후 */
 export interface StdAlignFieldChange { before: StdAlignValue; after: StdAlignValue }
 

@@ -1,5 +1,5 @@
 -- T-P2-501 판정 투영(설계 §13.3 — §4.2 model.entity_idx · attr_idx) · 세대 · 바뀐 참조 · 역참조 색인. 데이터를 지우는 변경 없음(표 · 함수 · 트리거 · 권한 추가만).
--- ① drizzle 생성분(표 6개) ② 세대 세 행 ③ 이름 키 함수 · 세대 올리기(정의자 함수, 트랜잭션당 한 번) · 사전 · 타입 · 정책 표 트리거 ④ 표별 역할 권한(손으로 씀).
+-- ① drizzle 생성분(표 7개 — 지운 항목 묘비 judge_gone 포함) ② 세대 세 행 ③ 이름 키 함수 · 세대 올리기(정의자 함수, 트랜잭션당 한 번) · 사전 · 타입 · 정책 표 트리거 ④ 표별 역할 권한(손으로 씀).
 -- 투영(judge_heads · attr_idx · entity_idx · judge_refs)은 조회용이고 다시 만들 수 있다 — 쓰기 · 재구축 · 영향 범위 재판정은 502, 결정은 원본에서 다시 계산(§13.3).
 CREATE TABLE "model"."attr_idx" (
 	"area_id" uuid NOT NULL,
@@ -111,9 +111,23 @@ CREATE TABLE "model"."judge_refs" (
 	CONSTRAINT "judge_refs_ref_kind_ck" CHECK ("model"."judge_refs"."ref_kind" in ('word', 'term', 'domain', 'entity_term', 'code'))
 );
 --> statement-breakpoint
+CREATE TABLE "model"."judge_gone" (
+	"area_id" uuid NOT NULL,
+	"ver" integer NOT NULL,
+	"item_id" text NOT NULL,
+	"src_seq" bigint,
+	"dict_gen" bigint NOT NULL,
+	"type_gen" bigint NOT NULL,
+	"policy_gen" bigint NOT NULL,
+	"at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "judge_gone_pkey" PRIMARY KEY("area_id","ver","item_id"),
+	CONSTRAINT "judge_gone_basis_ck" CHECK (("model"."judge_gone"."src_seq" is null or "model"."judge_gone"."src_seq" >= 0) and "model"."judge_gone"."dict_gen" >= 0 and "model"."judge_gone"."type_gen" >= 0 and "model"."judge_gone"."policy_gen" >= 0)
+);
+--> statement-breakpoint
 ALTER TABLE "model"."attr_idx" ADD CONSTRAINT "attr_idx_head_fk" FOREIGN KEY ("area_id","ver") REFERENCES "model"."judge_heads"("area_id","ver") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "model"."entity_idx" ADD CONSTRAINT "entity_idx_head_fk" FOREIGN KEY ("area_id","ver") REFERENCES "model"."judge_heads"("area_id","ver") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "model"."entity_idx" ADD CONSTRAINT "entity_idx_system_fk" FOREIGN KEY ("system_code") REFERENCES "catalog"."systems"("code") ON DELETE cascade ON UPDATE restrict;--> statement-breakpoint
+ALTER TABLE "model"."judge_gone" ADD CONSTRAINT "judge_gone_head_fk" FOREIGN KEY ("area_id","ver") REFERENCES "model"."judge_heads"("area_id","ver") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "model"."judge_heads" ADD CONSTRAINT "judge_heads_version_fk" FOREIGN KEY ("area_id","ver") REFERENCES "model"."model_versions"("area_id","ver") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "model"."judge_refs" ADD CONSTRAINT "judge_refs_head_fk" FOREIGN KEY ("area_id","ver") REFERENCES "model"."judge_heads"("area_id","ver") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 CREATE INDEX "attr_idx_st_idx" ON "model"."attr_idx" USING btree ("area_id","ver","st");--> statement-breakpoint
@@ -213,14 +227,14 @@ CREATE TRIGGER judge_touch_truncate AFTER TRUNCATE ON appr.org_policies FOR EACH
 
 -- ④ 역할 권한 — model 스키마 기본 권한(0004)이 neodb_app에 SELECT · INSERT · UPDATE · DELETE, neodb_ro에 SELECT를 이미 붙였다. 표별로 좁힌다:
 --    세대 = 앱 · 읽기 SELECT만(쓰기는 정의자 함수) · 바뀐 참조 = 앱 SELECT · DELETE(502 정리 — 넣기는 트리거), 읽기 SELECT ·
---    투영 머리 · 행 · 역참조 색인 = 앱 SELECT · INSERT · UPDATE · DELETE(다시 만들 수 있는 조회용 — §13.3), 읽기 SELECT. 백업 역할 = 없음(0002 · 0007과 같음).
+--    투영 머리 · 행 · 역참조 색인 · 지운 항목 묘비 = 앱 SELECT · INSERT · UPDATE · DELETE(다시 만들 수 있는 조회용 — §13.3), 읽기 SELECT. 백업 역할 = 없음(0002 · 0007과 같음).
 --    정의자 함수 EXECUTE는 PUBLIC에서 회수(트리거 실행에는 EXECUTE 권한을 보지 않는다). 이름 키 함수는 앱 · 읽기 계정이 같은 키를 만들 수 있게 EXECUTE.
-REVOKE ALL ON model.judge_gens, model.judge_dirty, model.judge_heads, model.attr_idx, model.entity_idx, model.judge_refs FROM PUBLIC, neodb_app, neodb_ro, neodb_backup;--> statement-breakpoint
+REVOKE ALL ON model.judge_gens, model.judge_dirty, model.judge_heads, model.attr_idx, model.entity_idx, model.judge_refs, model.judge_gone FROM PUBLIC, neodb_app, neodb_ro, neodb_backup;--> statement-breakpoint
 GRANT SELECT ON model.judge_gens TO neodb_app, neodb_ro;--> statement-breakpoint
 GRANT SELECT, DELETE ON model.judge_dirty TO neodb_app;--> statement-breakpoint
 GRANT SELECT ON model.judge_dirty TO neodb_ro;--> statement-breakpoint
-GRANT SELECT, INSERT, UPDATE, DELETE ON model.judge_heads, model.attr_idx, model.entity_idx, model.judge_refs TO neodb_app;--> statement-breakpoint
-GRANT SELECT ON model.judge_heads, model.attr_idx, model.entity_idx, model.judge_refs TO neodb_ro;--> statement-breakpoint
+GRANT SELECT, INSERT, UPDATE, DELETE ON model.judge_heads, model.attr_idx, model.entity_idx, model.judge_refs, model.judge_gone TO neodb_app;--> statement-breakpoint
+GRANT SELECT ON model.judge_heads, model.attr_idx, model.entity_idx, model.judge_refs, model.judge_gone TO neodb_ro;--> statement-breakpoint
 REVOKE ALL ON FUNCTION model.judge_bump(text), model.judge_touch() FROM PUBLIC, neodb_app, neodb_ro, neodb_backup;--> statement-breakpoint
 REVOKE ALL ON FUNCTION model.judge_name_key(text) FROM PUBLIC;--> statement-breakpoint
 GRANT EXECUTE ON FUNCTION model.judge_name_key(text) TO neodb_app, neodb_ro;

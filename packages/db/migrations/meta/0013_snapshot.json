@@ -6716,6 +6716,99 @@
       },
       "isRLSEnabled": false
     },
+    "model.judge_gone": {
+      "name": "judge_gone",
+      "schema": "model",
+      "columns": {
+        "area_id": {
+          "name": "area_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "ver": {
+          "name": "ver",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "item_id": {
+          "name": "item_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "src_seq": {
+          "name": "src_seq",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "dict_gen": {
+          "name": "dict_gen",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "type_gen": {
+          "name": "type_gen",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "policy_gen": {
+          "name": "policy_gen",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "at": {
+          "name": "at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "judge_gone_head_fk": {
+          "name": "judge_gone_head_fk",
+          "tableFrom": "judge_gone",
+          "tableTo": "judge_heads",
+          "schemaTo": "model",
+          "columnsFrom": [
+            "area_id",
+            "ver"
+          ],
+          "columnsTo": [
+            "area_id",
+            "ver"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "judge_gone_pkey": {
+          "name": "judge_gone_pkey",
+          "columns": [
+            "area_id",
+            "ver",
+            "item_id"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "judge_gone_basis_ck": {
+          "name": "judge_gone_basis_ck",
+          "value": "(\"model\".\"judge_gone\".\"src_seq\" is null or \"model\".\"judge_gone\".\"src_seq\" >= 0) and \"model\".\"judge_gone\".\"dict_gen\" >= 0 and \"model\".\"judge_gone\".\"type_gen\" >= 0 and \"model\".\"judge_gone\".\"policy_gen\" >= 0"
+        }
+      },
+      "isRLSEnabled": false
+    },
     "model.judge_heads": {
       "name": "judge_heads",
       "schema": "model",

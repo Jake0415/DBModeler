@@ -2,12 +2,13 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
+import { sql } from 'drizzle-orm';
 import type { Pool } from 'pg';
 import { JUDGE_RULES_VER, judgeNameKey } from '@neodb/domain';
 import { startRolePg, type RolePg } from '../../../../apps/api/test/integration/pg.js';
 import { createDb, type Db } from '../../src/index.js';
 import { affectedItems, dirtySince, markJudgeHead, readJudgeGens, writeJudgeRows, type JudgeAttrRow, type JudgeHeadInput } from '../../src/judge-store.js';
-import { ensureArea, hashOf } from './snapshot-fixture.js';
+import { ensureArea, hashOf, insertSnapshot } from './snapshot-fixture.js';
 
 // T-P2-501 마이그레이션 0013 — 판정 투영(설계 §13.3): 세대 트리거(트랜잭션당 한 번 · 정의자 함수) · 바뀐 참조 키 · 신선도 쓰기 도우미 · 역참조 · 권한.
 const migrations = fileURLToPath(new URL('../../migrations', import.meta.url));
@@ -132,7 +133,7 @@ describe('판정 투영(0013)', () => {
     expect(await pgErr(app.pool.query("select model.judge_bump('dict')"))).toBe('42501');
     expect(await pgErr(app.pool.query("insert into model.judge_dirty (kind, gen, ref_kind, ref_key) values ('dict', 1, 'word', 'x')"))).toBe('42501');
     expect(await pgErr(app.pool.query("delete from model.judge_dirty where kind = 'dict' and gen < 0"))).toBe('ok');
-    for (const t of ['judge_heads', 'attr_idx', 'entity_idx', 'judge_refs', 'judge_dirty', 'judge_gens']) {
+    for (const t of ['judge_heads', 'attr_idx', 'entity_idx', 'judge_refs', 'judge_gone', 'judge_dirty', 'judge_gens']) {
       expect(await pgErr(ro.pool.query(`select 1 from model.${t} limit 1`)), t).toBe('ok');
       // 읽기 전용 계정은 읽기 전용 트랜잭션(25006)이 먼저 막고, 권한(42501)도 없다 — 권한은 아래 has_table_privilege로
       expect(['42501', '25006'], t).toContain(await pgErr(ro.pool.query(`delete from model.${t}`)));
@@ -140,8 +141,8 @@ describe('판정 투영(0013)', () => {
     }
     const q = (role: string, t: string, p: string) => `has_table_privilege('${role}', 'model.${t}', '${p}')`;
     const r = await owner.pool.query(`select ${q('neodb_app', 'attr_idx', 'INSERT')} a, ${q('neodb_app', 'judge_heads', 'UPDATE')} b, ${q('neodb_app', 'judge_gens', 'INSERT')} c,
-      ${q('neodb_app', 'judge_dirty', 'UPDATE')} d, ${q('neodb_backup', 'attr_idx', 'SELECT')} e, has_function_privilege('neodb_app', 'model.judge_name_key(text)', 'EXECUTE') f`);
-    expect(r.rows[0]).toEqual({ a: true, b: true, c: false, d: false, e: false, f: true });
+      ${q('neodb_app', 'judge_dirty', 'UPDATE')} d, ${q('neodb_app', 'judge_gone', 'INSERT')} g, ${q('neodb_backup', 'attr_idx', 'SELECT')} e, has_function_privilege('neodb_app', 'model.judge_name_key(text)', 'EXECUTE') f`);
+    expect(r.rows[0]).toEqual({ a: true, b: true, c: false, d: false, g: true, e: false, f: true });
   });
 
   const H = (o: Partial<JudgeHeadInput> = {}): JudgeHeadInput => ({
@@ -184,27 +185,158 @@ describe('판정 투영(0013)', () => {
     expect(await names()).toEqual(['a1=a1새', 'a2=이름a2', 'a4=이름a4']);
     expect((await app.pool.query("select ref_key from model.judge_refs where area_id = $1 and item_id = 'a1'", [area])).rows).toEqual([{ ref_key: 'id:T-1' }]);
     // 머리 올리기는 markJudgeHead — 올리기만(늦은 호출이 되돌리지 못함)
-    expect(await markJudgeHead(app.db, area, 1, { gens: { dict: 7, type: 3, policy: 3 }, counts: { total: 3 }, state: 'fresh', built: true })).toBe(true);
-    expect(await markJudgeHead(app.db, area, 1, { gens: { dict: 5, type: 1, policy: 1 }, srcSeq: 3 })).toBe(true);
-    expect(await head()).toMatchObject({ src_seq: 20, dict_gen: 7, type_gen: 3, policy_gen: 3, counts: { total: 3 } });
-    expect(await markJudgeHead(app.db, area, 1, { state: 'failed', errorCode: 'SERVER_INTERNAL' })).toBe(true);
+    const b7 = H({ srcSeq: 20, gens: { dict: 7, type: 3, policy: 3 } });
+    expect(await markJudgeHead(app.db, area, 1, { basis: b7, counts: { total: 3 }, state: 'fresh', built: true })).toBe(true);
+    // 늦게 온 옛 작업(낮은 세대 · 낮은 seq)의 머리 고침은 통째로 거부 — 상태 · 집계도 그대로(TP2501-04)
+    expect(await markJudgeHead(app.db, area, 1, { basis: H({ srcSeq: 3, gens: { dict: 5, type: 1, policy: 1 } }), state: 'stale', counts: { total: 0 } })).toBe(false);
+    expect(await head()).toMatchObject({ src_seq: 20, dict_gen: 7, type_gen: 3, policy_gen: 3, state: 'fresh', counts: { total: 3 } });
+    expect(await markJudgeHead(app.db, area, 1, { basis: b7, state: 'failed', errorCode: 'SERVER_INTERNAL' })).toBe(true);
     expect(await head()).toMatchObject({ state: 'failed' });
-    expect(await markJudgeHead(app.db, randomUUID(), 1, { state: 'stale' })).toBe(false);
+    expect(await markJudgeHead(app.db, randomUUID(), 1, { basis: b7, state: 'stale' })).toBe(false);
     // 머리 없는 (영역, 버전) items → 전부 skipped
     expect(await tx((t) => writeJudgeRows(t, H({ areaId: area2 }), { attrs: [attr('x1')] }, [], 'items'))).toEqual({ written: 0, skipped: 1, headMoved: false });
     // 규칙 판이 다르면 items는 쓰지 않는다(전체 재구축 몫)
     expect(await tx((t) => writeJudgeRows(t, H({ srcSeq: 30, gens: { dict: 9, type: 9, policy: 9 }, rulesVer: JUDGE_RULES_VER + 1 }), { attrs: [attr('a2', { name: 'x' })] }, [], 'items'))).toMatchObject({ written: 0 });
   });
 
-  it('[ARCH-13.3] 원본이 바뀜(작업본 → 제출본 스냅샷) — full은 세대가 같거나 크면 쓰고, 오래된 세대면 거부 · items는 쓰지 않음', async () => {
-    const snap = hashOf('snap-1');
-    const cur = await head();
-    const g = { dict: Number(cur.dict_gen), type: Number(cur.type_gen), policy: Number(cur.policy_gen) };
-    expect(await tx((t) => writeJudgeRows(t, H({ srcKind: 'snap', srcSeq: null, snapHash: snap, gens: g }), { attrs: [attr('s1')] }, [], 'items'))).toMatchObject({ written: 0 });
-    expect(await tx((t) => writeJudgeRows(t, H({ srcKind: 'snap', srcSeq: null, snapHash: snap, gens: { ...g, dict: g.dict - 1 } }), { attrs: [attr('s1')] }, [], 'full'))).toMatchObject({ written: 0, headMoved: false });
-    expect(await tx((t) => writeJudgeRows(t, H({ srcKind: 'snap', srcSeq: null, snapHash: snap, gens: g }), { attrs: [attr('s1')] }, [], 'full'))).toMatchObject({ written: 1, headMoved: true });
-    const h = (await app.pool.query('select src_kind, src_seq, snap_hash from model.judge_heads where area_id = $1', [area])).rows[0];
-    expect(h).toEqual({ src_kind: 'snap', src_seq: null, snap_hash: snap });
+  // ── 수정 1(TP2501-01 ~ 06 · 08): 역순 도착 · 원본 순서 · 머리 조건부 갱신 · TRUNCATE · 분해 바뀜 · 첫 구축 동시성 ──
+  const rowsOf = async (a: string) =>
+    (await app.pool.query<{ item_id: string; name: string; dict_gen: string }>('select item_id, name, dict_gen from model.attr_idx where area_id = $1 order by item_id', [a])).rows.map((r) => `${r.item_id}=${r.name}@${r.dict_gen}`);
+  const g = (dict: number, type = 3, policy = 2) => ({ dict, type, policy });
+
+  it('[ARCH-13.3] TP2501-01 full은 items가 먼저 올린 행을 되돌리지 못함 — 행 기준이 더 새것이면 통째로 skipped', async () => {
+    const a = await ensureArea(app.pool, { system: 'JG' });
+    const Ha = (o: Partial<JudgeHeadInput>) => H({ areaId: a, ...o });
+    await tx((t) => writeJudgeRows(t, Ha({ gens: g(5) }), { attrs: [attr('r1'), attr('r2')] }, [{ itemId: 'r1', refKind: 'word', refKey: 'name:가' }], 'full'));
+    expect(await tx((t) => writeJudgeRows(t, Ha({ gens: g(7) }), { attrs: [attr('r1', { name: '칠' })] }, [{ itemId: 'r1', refKind: 'word', refKey: 'name:칠' }], 'items'))).toMatchObject({ written: 1 });
+    // 사전 세대 6 full(늦게 끝난 전체 재구축) — 머리(5)보다는 새것이지만 r1 행(7)보다 오래됨 → 통째로 skipped
+    expect(await tx((t) => writeJudgeRows(t, Ha({ gens: g(6) }), { attrs: [attr('r1', { name: '육' }), attr('r2', { name: '육' })] }, [], 'full'))).toEqual({ written: 0, skipped: 2, headMoved: false });
+    expect(await rowsOf(a)).toEqual(['r1=칠@7', 'r2=이름r2@5']);
+    expect((await app.pool.query("select ref_key from model.judge_refs where area_id = $1 and item_id = 'r1'", [a])).rows).toEqual([{ ref_key: 'name:칠' }]);
+    // 행보다 새 full은 쓴다
+    expect(await tx((t) => writeJudgeRows(t, Ha({ gens: g(8) }), { attrs: [attr('r1', { name: '팔' })] }, [], 'full'))).toMatchObject({ written: 1, headMoved: true });
+    expect(await rowsOf(a)).toEqual(['r1=팔@8']);
+  });
+
+  it('[ARCH-13.3] TP2501-02 items가 지운 항목은 묘비로 남아 늦은 재삽입을 막음 · 머리가 최신이면 행 없는 자리도 옛 작업이 못 씀 · full이 묘비를 비움', async () => {
+    const a = await ensureArea(app.pool, { system: 'JG' });
+    const Ha = (o: Partial<JudgeHeadInput>) => H({ areaId: a, ...o });
+    await tx((t) => writeJudgeRows(t, Ha({ gens: g(5) }), { attrs: [attr('d1'), attr('d2')] }, [{ itemId: 'd2', refKind: 'word', refKey: 'name:둘' }], 'full'));
+    expect(await tx((t) => writeJudgeRows(t, Ha({ gens: g(7) }), {}, [], 'items', { removeItemIds: ['d2'] }))).toEqual({ written: 1, skipped: 0, headMoved: false });
+    // 늦게 끝난 세대 6 작업이 d2를 새 행처럼 다시 넣으려 함 → 묘비(7)보다 오래됨 → skipped, 역참조도 되살아나지 않음
+    expect(await tx((t) => writeJudgeRows(t, Ha({ gens: g(6) }), { attrs: [attr('d2', { name: '부활' })] }, [{ itemId: 'd2', refKind: 'word', refKey: 'name:둘' }], 'items'))).toEqual({ written: 0, skipped: 1, headMoved: false });
+    expect(await rowsOf(a)).toEqual(['d1=이름d1@5']);
+    expect((await app.pool.query("select count(*)::int n from model.judge_refs where area_id = $1 and item_id = 'd2'", [a])).rows[0].n).toBe(0);
+    // 세대 6 full도 묘비보다 오래됨 → skipped
+    expect(await tx((t) => writeJudgeRows(t, Ha({ gens: g(6) }), { attrs: [attr('d1'), attr('d2')] }, [], 'full'))).toMatchObject({ written: 0, headMoved: false });
+    // 머리가 최신(7)이면 처음 보는 항목 자리도 옛 작업(6)이 쓰지 못함
+    expect(await markJudgeHead(app.db, a, 1, { basis: Ha({ gens: g(7) }), state: 'fresh' })).toBe(true);
+    expect(await tx((t) => writeJudgeRows(t, Ha({ gens: g(6) }), { attrs: [attr('n1')] }, [], 'items'))).toEqual({ written: 0, skipped: 1, headMoved: false });
+    // 묘비보다 새 작업은 다시 넣고 묘비를 지운다 — full은 묘비를 모두 비운다
+    expect(await tx((t) => writeJudgeRows(t, Ha({ gens: g(8) }), { attrs: [attr('d2', { name: '다시' })] }, [], 'items'))).toMatchObject({ written: 1 });
+    await tx((t) => writeJudgeRows(t, Ha({ gens: g(8) }), {}, [], 'items', { removeItemIds: ['d1'] }));
+    expect((await app.pool.query('select item_id from model.judge_gone where area_id = $1', [a])).rows).toEqual([{ item_id: 'd1' }]);
+    expect(await tx((t) => writeJudgeRows(t, Ha({ gens: g(9) }), { attrs: [attr('d2')] }, [], 'full'))).toMatchObject({ written: 1, headMoved: true });
+    expect((await app.pool.query('select count(*)::int n from model.judge_gone where area_id = $1', [a])).rows[0].n).toBe(0);
+  });
+
+  it('[ARCH-13.3] TP2501-03 원본 순서 — 제출 뒤 늦은 작업본 · 이전 제출본 결과는 거부(버전 상태가 유효 원본), 반려 뒤 작업본은 스냅샷 순번 이상만', async () => {
+    const a = await ensureArea(app.pool, { system: 'JG' });
+    const Ha = (o: Partial<JudgeHeadInput>) => H({ areaId: a, ...o });
+    const st = async () => (await app.pool.query('select src_kind, src_seq::int, snap_hash from model.judge_heads where area_id = $1', [a])).rows[0];
+    await tx((t) => writeJudgeRows(t, Ha({ srcSeq: 10, gens: g(5) }), { attrs: [attr('w1')] }, [], 'full'));
+    // 제출(1차) — 스냅샷 H1(seq 12) · 버전 review
+    const s1 = await insertSnapshot(app.pool, { areaId: a, seq: 12 });
+    await owner.pool.query("update model.model_versions set state = 'review', snapshot_id = $2 where area_id = $1 and ver = 1", [a, s1.id]);
+    const snap1 = Ha({ srcKind: 'snap', srcSeq: null, snapHash: s1.hash, gens: g(5) });
+    expect(await tx((t) => writeJudgeRows(t, snap1, { attrs: [attr('w1', { name: '제출1' })] }, [], 'full'))).toMatchObject({ written: 1, headMoved: true });
+    // 늦게 끝난 작업본 결과(seq 11 · 세대 더 큼) — 지금 유효 원본이 아님 → full · items · 머리 고침 모두 거부
+    const late = Ha({ srcSeq: 11, gens: g(9) });
+    expect(await tx((t) => writeJudgeRows(t, late, { attrs: [attr('w1', { name: '늦은작업본' })] }, [], 'full'))).toEqual({ written: 0, skipped: 1, headMoved: false });
+    expect(await tx((t) => writeJudgeRows(t, late, { attrs: [attr('w1', { name: '늦은작업본' })] }, [], 'items'))).toMatchObject({ written: 0 });
+    expect(await markJudgeHead(app.db, a, 1, { basis: late, state: 'stale' })).toBe(false);
+    expect(await st()).toEqual({ src_kind: 'snap', src_seq: null, snap_hash: s1.hash });
+    // 반려 → 재신청(2차 H2) 뒤 1차 제출본 결과가 늦게 도착 → 거부
+    const s2 = await insertSnapshot(app.pool, { areaId: a, seq: 15 });
+    await owner.pool.query('update model.model_versions set snapshot_id = $2 where area_id = $1 and ver = 1', [a, s2.id]);
+    expect(await tx((t) => writeJudgeRows(t, Ha({ ...snap1, gens: g(9) }), { attrs: [attr('w1', { name: '옛제출' })] }, [], 'full'))).toMatchObject({ written: 0, headMoved: false });
+    expect(await tx((t) => writeJudgeRows(t, Ha({ srcKind: 'snap', srcSeq: null, snapHash: s2.hash, gens: g(6) }), { attrs: [attr('w1', { name: '제출2' })] }, [], 'full'))).toMatchObject({ written: 1 });
+    // 반려로 edit에 돌아감 — 제출 전에 시작한 작업본 결과(seq 14 < 스냅샷 15)는 거부, 그 뒤 작업본(seq 16)은 씀
+    await owner.pool.query("update model.model_versions set state = 'edit', snapshot_id = null where area_id = $1 and ver = 1", [a]);
+    expect(await tx((t) => writeJudgeRows(t, Ha({ srcSeq: 14, gens: g(6) }), { attrs: [attr('w1', { name: '반려전' })] }, [], 'full'))).toMatchObject({ written: 0 });
+    expect(await tx((t) => writeJudgeRows(t, Ha({ srcSeq: 16, gens: g(6) }), { attrs: [attr('w1', { name: '반려뒤' })] }, [], 'full'))).toMatchObject({ written: 1 });
+    expect(await st()).toEqual({ src_kind: 'work', src_seq: 16, snap_hash: null });
+    expect(await rowsOf(a)).toEqual(['w1=반려뒤@6']);
+  });
+
+  it('[ARCH-13.3] TP2501-04 markJudgeHead — 세대 · seq · 상태 · 집계를 한 번에 조건부로: 섞인 기준 · 다른 원본 · 다른 규칙 판은 아무것도 바꾸지 않음', async () => {
+    const a = await ensureArea(app.pool, { system: 'JG' });
+    const Ha = (o: Partial<JudgeHeadInput>) => H({ areaId: a, ...o });
+    const hd = async () => (await app.pool.query('select src_seq::int, dict_gen::int, type_gen::int, policy_gen::int, state, counts from model.judge_heads where area_id = $1', [a])).rows[0];
+    await tx((t) => writeJudgeRows(t, Ha({ srcSeq: 10, gens: g(5), counts: { total: 1 } }), { attrs: [attr('m1')] }, [], 'full'));
+    // 섞임(사전은 크고 타입은 작음) — 일부만 앞선 머리를 만들지 않는다
+    expect(await markJudgeHead(app.db, a, 1, { basis: Ha({ srcSeq: 10, gens: g(9, 1) }), state: 'stale', counts: { total: 9 } })).toBe(false);
+    // 낮은 seq
+    expect(await markJudgeHead(app.db, a, 1, { basis: Ha({ srcSeq: 9, gens: g(9) }), state: 'stale' })).toBe(false);
+    // 규칙 판 다름 · 원본 다름(스냅샷)
+    expect(await markJudgeHead(app.db, a, 1, { basis: Ha({ srcSeq: 10, gens: g(9), rulesVer: JUDGE_RULES_VER + 1 }), state: 'stale' })).toBe(false);
+    expect(await markJudgeHead(app.db, a, 1, { basis: Ha({ srcKind: 'snap', srcSeq: null, snapHash: hashOf('x'), gens: g(9) }), state: 'stale' })).toBe(false);
+    expect(await hd()).toEqual({ src_seq: 10, dict_gen: 5, type_gen: 3, policy_gen: 2, state: 'fresh', counts: { total: 1 } });
+    // 모두 같거나 큼 → 세대 · seq · 상태 · 집계가 함께 바뀜
+    expect(await markJudgeHead(app.db, a, 1, { basis: Ha({ srcSeq: 12, gens: g(6, 3, 4) }), state: 'fresh', counts: { total: 2 }, built: true })).toBe(true);
+    expect(await hd()).toEqual({ src_seq: 12, dict_gen: 6, type_gen: 3, policy_gen: 4, state: 'fresh', counts: { total: 2 } });
+  });
+
+  it('[ARCH-13.3] TP2501-05 사전 표 TRUNCATE → 바뀐 참조 * → 그 종류 키를 건 모든 항목(트리거부터 affectedItems까지)', async () => {
+    const a = await ensureArea(app.pool, { system: 'JG' });
+    await tx((t) => writeJudgeRows(t, H({ areaId: a, gens: g(5) }), { attrs: [attr('c1'), attr('c2'), attr('c3')] }, [
+      { itemId: 'c1', refKind: 'code', refKey: 'id:C-1' }, { itemId: 'c2', refKind: 'code', refKey: 'id:C-2' }, { itemId: 'c3', refKind: 'word', refKey: 'name:셋' },
+    ], 'full'));
+    const before = await readJudgeGens(app.db);
+    await owner.pool.query('truncate dict.code_values');
+    const since = await dirtySince(app.db, before);
+    expect(since.map((d) => `${d.refKind} ${d.refKey}`)).toEqual(['code *']);
+    const hit = (await affectedItems(app.db, since)).filter((x) => x.areaId === a).map((x) => x.itemId);
+    expect(hit).toEqual(['c1', 'c2']);
+    expect((await affectedItems(app.db, [{ refKind: 'word', refKey: '*' }])).filter((x) => x.areaId === a).map((x) => x.itemId)).toEqual(['c3']);
+  });
+
+  it('[ARCH-13.3] TP2501-06 단어 추가 · 이름 바꿈 — 그 단어를 부분 문자열로 품은 이름도 영향 범위(미등록 조각 고객번호 + 새 단어 고객) · 사전 200행 기준 시간', async () => {
+    const a = await ensureArea(app.pool, { system: 'JG' });
+    await tx((t) => writeJudgeRows(t, H({ areaId: a, gens: g(5) }), {
+      attrs: [attr('u1', { name: '고객번호', st: 'unreg', code: 'W-UNREG', s: 'unreg' }), attr('u2', { name: '주문일자' }), attr('u3', { name: '고객명', st: 'ok', code: 'OK', s: 'ok' })],
+      entities: [{ itemId: 'ue', systemCode: 'JG', name: '고객기본', phys: '', st: 'unreg', code: 'W-UNREG' }, { itemId: 'uf', systemCode: 'JG', name: '고객원장', phys: 'TB_CUST' }],
+    }, [{ itemId: 'u1', refKind: 'word', refKey: 'name:고객번호' }, { itemId: 'u2', refKind: 'word', refKey: 'name:주문' }], 'full'));
+    await word('W-NEW-고객', '고객');
+    const since = await dirtySince(app.db, { dict: (await readJudgeGens(app.db)).dict - 1, type: 1_000_000, policy: 1_000_000 });
+    expect(since.map((d) => d.refKey)).toEqual(expect.arrayContaining(['name:고객']));
+    expect((await affectedItems(app.db, since)).filter((x) => x.areaId === a).map((x) => x.itemId)).toEqual(['u1', 'ue']);
+    // 정규식 특수문자는 글자 그대로 · 용어로 판정한 행(u3 ok) · 테이블명 판정 행 없는 엔터티(uf)는 단어 바뀜과 무관
+    expect((await affectedItems(app.db, [{ refKind: 'word', refKey: 'name:.*' }])).filter((x) => x.areaId === a)).toEqual([]);
+    // 성능 근거 — 속성 투영 20,000행에서 단어 200개(사전 200행 한 번 반영) 영향 범위
+    const big = await ensureArea(app.pool, { system: 'JG' });
+    const many = Array.from({ length: 20_000 }, (_, i) => attr(`p${i}`, { name: `항목${i % 997}이름${i}` }));
+    await tx(async (t) => {
+      await writeJudgeRows(t, H({ areaId: big, gens: g(5) }), { attrs: many.slice(0, 1) }, [], 'full');
+      for (let i = 1; i < many.length; i += 2000) await t.execute(sql`insert into model.attr_idx (area_id, ver, item_id, ent_id, name, phys, st, code, s, src_seq, dict_gen, type_gen, policy_gen)
+        select ${big}, 1, x->>'itemId', 'e1', x->>'name', '', 'comb', 'T-COMB', 'comb', 10, 5, 3, 2 from jsonb_array_elements(${JSON.stringify(many.slice(i, i + 2000))}::jsonb) x`);
+    });
+    const keys = Array.from({ length: 200 }, (_, i) => ({ refKind: 'word', refKey: `name:단어${i}` }));
+    keys[0] = { refKind: 'word', refKey: 'name:항목5' };
+    const t0 = Date.now();
+    const hits = await affectedItems(app.db, keys);
+    const ms = Date.now() - t0;
+    console.log(`[judge] 단어 200개 영향 범위(속성 20,000행) ${ms}ms · ${hits.length}건`);
+    expect(hits.filter((x) => x.areaId === big).length).toBeGreaterThan(100);
+    expect(ms).toBeLessThan(10_000);
+  }, 120_000);
+
+  it('[ARCH-13.3] TP2501-08 첫 구축 동시성 — 머리가 없는 (영역, 버전)에 두 full이 함께 와도 기본 키 충돌 없이 하나만 씀', async () => {
+    const a = await ensureArea(app.pool, { system: 'JG' });
+    const run = (name: string) => tx((t) => writeJudgeRows(t, H({ areaId: a, gens: g(5) }), { attrs: [attr('f1', { name })] }, [], 'full'));
+    const rs = await Promise.all([run('하나'), run('둘')]);
+    expect(rs.map((r) => r.headMoved).sort()).toEqual([false, true]);
+    expect((await rowsOf(a)).length).toBe(1);
   });
 
   it('[ARCH-13.3] affectedItems — 단어 → 항목 · 도메인 → 항목(용어의 도메인 키를 함께 건 행) · 타입 매핑 sys → 그 시스템 속성, 다른 영역 키는 섞이지 않음', async () => {
@@ -214,8 +346,9 @@ describe('판정 투영(0013)', () => {
       { itemId: 'b2', refKind: 'domain', refKey: 'id:D-1' }, { itemId: 'b3', refKind: 'term', refKey: 'id:T-9' },
     ], 'full'));
     const a = await affectedItems(app.db, [{ refKind: 'word', refKey: 'name:고객' }]);
-    expect(a.map((x) => x.itemId).sort()).toEqual(['b1', 'b2']);
-    expect(a.every((x) => x.areaId === area2 && x.ver === 1)).toBe(true);
+    // 다른 영역의 이름 부분 일치(TP2501-06)는 섞여도 이 영역은 색인 키 둘만 — be1(고객기본)은 테이블명 판정 행이 없어(st null) 단어 바뀜과 무관
+    expect(a.filter((x) => x.areaId === area2).map((x) => x.itemId).sort()).toEqual(['b1', 'b2']);
+    expect(a.filter((x) => x.areaId === area2).every((x) => x.ver === 1)).toBe(true);
     expect((await affectedItems(app.db, [{ refKind: 'domain', refKey: 'id:D-1' }])).map((x) => x.itemId)).toEqual(['b2']);
     expect((await affectedItems(app.db, [{ refKind: 'type_map', refKey: 'sys:JH' }])).map((x) => x.itemId).sort()).toEqual(['b1', 'b2', 'b3']);
     expect(await affectedItems(app.db, [{ refKind: 'word', refKey: 'name:없음' }, { refKind: 'policy', refKey: '*' }])).toEqual([]);
@@ -245,6 +378,6 @@ describe('판정 투영(0013)', () => {
     const count = async (t: string) => (await owner.pool.query(`select count(*)::int n from model.${t} where area_id = $1`, [area2])).rows[0].n;
     expect(await count('attr_idx')).toBeGreaterThan(0);
     await owner.pool.query('delete from model.model_versions where area_id = $1', [area2]);
-    for (const t of ['judge_heads', 'attr_idx', 'entity_idx', 'judge_refs']) expect(await count(t), t).toBe(0);
+    for (const t of ['judge_heads', 'attr_idx', 'entity_idx', 'judge_refs', 'judge_gone']) expect(await count(t), t).toBe(0);
   });
 });

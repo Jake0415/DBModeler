@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import {
-  ALIGN_BASIS_PARTS, ERROR_CODES, JUDGE_HEAD_STATES, JUDGE_NAMES_MAX, STD_ALIGN_ACTIONS, STD_ALIGN_FIELDS, STD_ALIGN_REVIEW_WHY, STD_ALIGN_SKIPS, STD_JUDGE_CODES,
+  ALIGN_BASIS_PARTS, ERROR_CODES, alignWatch, JUDGE_HEAD_STATES, JUDGE_NAMES_MAX, STD_ALIGN_ACTIONS, STD_ALIGN_FIELDS, STD_ALIGN_REVIEW_WHY, STD_ALIGN_SKIPS, STD_JUDGE_CODES,
   STD_JUDGE_STATES, STD_REASONS, STD_STATUSES, httpStatusOf,
 } from '@neodb/domain';
 import { PERM_IDS } from '@neodb/rules';
@@ -148,6 +148,20 @@ describe('std-align 계약 조각 — operation · x-perm · x-errors', () => {
     expect(row({ ...good, actions: ['nope'] })).toBe(false);
     const pick = validate({ $ref: '#/components/schemas/StdAlignApplyPick' });
     expect(pick({ itemId: 'a1', kind: 'attr', action: 'apply_term' })).toBe(false); // was 없음
+    // TP2501-07 — was는 항목 종류 · 처리 방법별 비교 필드(alignWatch) 전체를 담아야 한다(빈 객체 · 일부만 = 400)
+    for (const kind of ['attr', 'entity'] as const) {
+      for (const action of STD_ALIGN_ACTIONS) {
+        const keys = alignWatch(kind, action);
+        const was = Object.fromEntries(keys.map((k) => [k, null]));
+        const base = { itemId: 'a1', kind, action, termId: 't1', docId: 'd1', why: '사유' };
+        expect(pick({ ...base, was }), `${kind} ${action} 전체`).toBe(true);
+        expect(pick({ ...base, was: {} }), `${kind} ${action} 빈 객체`).toBe(false);
+        for (const k of keys) {
+          const { [k]: _drop, ...rest } = was;
+          expect(pick({ ...base, was: rest }), `${kind} ${action} ${k} 빠짐`).toBe(false);
+        }
+      }
+    }
     const conflict = validate({ $ref: '#/components/schemas/AlignBasisChangedError' });
     expect(conflict({ code: 'ALIGN_BASIS_CHANGED', message: 'x', detail: { changed: ['seq'], basis: {} } })).toBe(false);
   });

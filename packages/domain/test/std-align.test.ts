@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   ALIGN_BASIS_PARTS, ERRORS, JUDGE_GEN_KINDS, JUDGE_HEAD_STATES, JUDGE_ITEM_REF_KINDS, JUDGE_REF_KINDS, JUDGE_RULES_VER, JUDGE_SRC_KINDS, MESSAGES,
   STD_ALIGN_ACTION_LABEL, STD_ALIGN_ACTIONS, STD_ALIGN_FIELDS, STD_ALIGN_MODEL_ACTIONS, STD_ALIGN_REVIEW_WHY, STD_JUDGE_CODES, STD_REASON_LABEL, STD_REASONS,
-  alignBasisChanged, alignWatch, alignWrites, apiError, checkMessage, httpStatusOf, judgeBasisNewer, judgeIdKey, judgeNameKey, stdReasonOf,
+  alignBasisChanged, alignWasMissing, alignWatch, alignWrites, apiError, checkMessage, httpStatusOf, judgeBasisNewer, judgeIdKey, judgeNameKey, stdReasonOf,
   type JudgeBasis,
 } from '../src/index.js';
 
@@ -126,5 +126,21 @@ describe('오류 코드 ALIGN_BASIS_CHANGED', () => {
     expect(checkMessage(ERRORS.ALIGN_BASIS_CHANGED.key)).toEqual([]);
     const e = apiError('ALIGN_BASIS_CHANGED', {}, { detail: { changed: ['dict'], basis: B() } });
     expect(e.message).toMatch(/^적용하지 않았습니다\./);
+  });
+});
+
+describe("적용 요청 was — 항목 종류 · 처리 방법별 비교 필드 전체 필수(TP2501-07)", () => {
+  it("[ARCH-13.3] alignWasMissing = alignWatch 중 was에 없는 필드(null 값은 있는 것) — 하나라도 빠지면 적용 요청 400", () => {
+    for (const kind of ["attr", "entity"] as const) {
+      for (const action of STD_ALIGN_ACTIONS) {
+        const keys = alignWatch(kind, action);
+        const full = Object.fromEntries(keys.map((k) => [k, null]));
+        expect(alignWasMissing({ kind, action, was: full }), `${kind} ${action}`).toEqual([]);
+        expect(alignWasMissing({ kind, action, was: {} }), `${kind} ${action}`).toEqual(keys);
+        const { [keys[0]!]: _drop, ...rest } = full;
+        expect(alignWasMissing({ kind, action, was: rest }), `${kind} ${action}`).toEqual([keys[0]]);
+      }
+    }
+    expect(alignWasMissing({ kind: "attr", action: "keep_ex" })).toEqual(["name", "s", "cand", "why"]);
   });
 });

@@ -66,8 +66,8 @@ describe('catalog · types · model 스키마(0004)', () => {
     expect(rows.map((r) => r.t)).toEqual([
       'catalog.areas', 'catalog.naming_templates', 'catalog.systems',
       // model 저장 표 4개는 0007(T-P2-402b) — 마이그레이션 전체를 적용하므로 함께 보이고, 소유도 같아야 한다
-      // 판정 투영 6개는 0013(T-P2-501 — attr_idx · entity_idx · judge_*)
-      'model.attr_idx', 'model.change_batches', 'model.entity_idx', 'model.item_changes', 'model.judge_dirty', 'model.judge_gens', 'model.judge_heads', 'model.judge_refs',
+      // 판정 투영 7개는 0013(T-P2-501 — attr_idx · entity_idx · judge_* · 묘비 judge_gone)
+      'model.attr_idx', 'model.change_batches', 'model.entity_idx', 'model.item_changes', 'model.judge_dirty', 'model.judge_gens', 'model.judge_gone', 'model.judge_heads', 'model.judge_refs',
       'model.model_versions', 'model.snapshots', 'model.ydoc_checkpoints', 'model.ydoc_updates', // snapshots = 0009(T-P2-601)
       'types.default_type_maps', 'types.logical_types', 'types.type_maps',
     ]);
