@@ -600,18 +600,25 @@ describe('작업본 기록(실제 포트 — 406kb API 어댑터 · T-P2-406r2)'
   });
 
   /** WorkPanel 단독 — 시점 c1(toSeq 42) · e-prod 지움 */
-  function panelOf(o: { why?: string | null } = {}) {
+  function panelOf(o: { why?: string | null; two?: boolean } = {}) {
     const cpDoc = sampleSnapshot();
     const reqs: RestoreReq[] = [];
     const toastsSeen: string[] = [];
     /** 시점 조회 응답 — toSeq = /changes가 읽은 순번 · changes = 그 이력 · gate = 응답을 늦춤 · gets = 조회 횟수 */
     const srv: { toSeq: number; changes: Map<string, { id: string; name: string | null }[]>; gate: Promise<void> | null; gets: number } = { toSeq: 42, changes: new Map(), gate: null, gets: 0 };
     const port: CheckpointPort = {
-      list: async () => [{ id: 'c1', kind: 'daily_first', kindLabel: '하루 첫 저장', label: '하루 첫 저장', at: null, by: null, byName: null, n: null }],
-      get: async () => {
+      list: async () => [
+        { id: 'c1', kind: 'daily_first', kindLabel: '하루 첫 저장', label: '하루 첫 저장', at: null, by: null, byName: null, n: null },
+        ...(o.two ? [{ id: 'c2', kind: 'daily_first' as const, kindLabel: '하루 첫 저장', label: '둘째 시점', at: null, by: null, byName: null, n: null }] : []),
+      ],
+      get: async (_a, _v, id) => {
         srv.gets += 1;
-        const res: Checkpoint = { id: 'c1', kind: 'daily_first', kindLabel: '하루 첫 저장', label: '하루 첫 저장', at: null, by: null, byName: null, n: null, doc: cpDoc, baseSeq: srv.toSeq, changes: new Map(srv.changes) };
-        if (srv.gate) await srv.gate;
+        const label = id === 'c2' ? '둘째 시점' : '하루 첫 저장';
+        const res: Checkpoint = { id, kind: 'daily_first', kindLabel: '하루 첫 저장', label, at: null, by: null, byName: null, n: null, doc: cpDoc, baseSeq: srv.toSeq, changes: new Map(srv.changes) };
+        // gate는 걸린 뒤 첫 조회 하나만 늦춘다
+        const g = srv.gate;
+        srv.gate = null;
+        if (g) await g;
         return res;
       },
       restore: async (r) => (reqs.push(r), { ok: true, n: 1 }),
@@ -733,6 +740,57 @@ describe('작업본 기록(실제 포트 — 406kb API 어댑터 · T-P2-406r2)'
     fireEvent.click($('#rc-ok')!);
     await waitFor(() => expect(reqs).toHaveLength(1));
     expect(reqs[0]!.baseSeq).toBe(40);
+  });
+
+  /** 순번 null로 c1 비교를 연 뒤, 이력을 43까지 다시 받는 자동 재조회를 걸어 두고(응답 늦춤) 놓아 줄 함수를 돌려준다 */
+  async function lateRefetch(o: { two?: boolean } = {}) {
+    const t = panelOf(o);
+    const v = render(createElement(WorkPanel, t.props(null)));
+    await waitFor(() => expect($('[data-wcp]')).toBeTruthy());
+    fireEvent.click($$('[data-wcp]')[0]!);
+    await waitFor(() => expect($('#rc-t')).toBeTruthy());
+    let release!: () => void;
+    t.srv.gate = new Promise<void>((r) => (release = r));
+    t.srv.toSeq = 43;
+    v.rerender(createElement(WorkPanel, t.props(43)));
+    await waitFor(() => expect(t.srv.gets).toBe(2));
+    return { ...t, v, release };
+  }
+
+  it('[TP2406r3-R1-01] 자동 재조회 응답이 오기 전에 닫으면 — 늦은 응답이 창을 다시 열지 않는다', async () => {
+    const { release } = await lateRefetch();
+    fireEvent.click($('#rc-no')!);
+    expect($('#rc-t')).toBeNull();
+    await act(async () => release());
+    await act(async () => new Promise((r) => setTimeout(r, 20)));
+    expect($('#rc-t')).toBeNull();
+  });
+
+  it('[TP2406r3-R1-01] 자동 재조회 응답이 오기 전에 다른 시점을 열면 — 늦은 응답이 그 비교를 덮어쓰지 않는다', async () => {
+    const { release } = await lateRefetch({ two: true });
+    fireEvent.click($$('[data-wcp]')[1]!);
+    await waitFor(() => expect($('#rc-t')!.textContent).toContain('둘째 시점'));
+    await act(async () => release());
+    await act(async () => new Promise((r) => setTimeout(r, 20)));
+    expect($('#rc-t')!.textContent).toContain('둘째 시점');
+  });
+
+  it('[TP2406r3-R1-02] 전체 되돌리기 최종 확인이 열린 채 세션 순번이 null이 되면 확인 버튼도 흐리게 + aria-disabled + 이유 · 요청 안 함', async () => {
+    const { reqs, props, toastsSeen } = panelOf();
+    const v = render(createElement(WorkPanel, props(42)));
+    await waitFor(() => expect($('[data-wcp]')).toBeTruthy());
+    fireEvent.click($('[data-wcp]')!);
+    await waitFor(() => expect($('#rc-t')).toBeTruthy());
+    fireEvent.click($('#cp-all')!);
+    fireEvent.click(screen.getByRole('button', { name: '계속' }));
+    v.rerender(createElement(WorkPanel, props(null)));
+    const okBtn = screen.getByRole('button', { name: '전체 되돌리기' });
+    expect(okBtn.className).toContain('disabled');
+    expect(okBtn.getAttribute('aria-disabled')).toBe('true');
+    expect(document.getElementById(okBtn.getAttribute('aria-describedby') ?? '')?.textContent).toBe(SYNCING);
+    fireEvent.click(okBtn);
+    expect(toastsSeen).toContain(SYNCING);
+    expect(reqs).toHaveLength(0);
   });
 
   it('[F-624][BH-model-523] 흐리게 이유가 둘이면 결재 중 · 확정본 이유가 먼저', async () => {
