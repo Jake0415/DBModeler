@@ -571,5 +571,6 @@
 | F-564 | T-P2-502a 리뷰 TP2502a-03 | 2026-12-08 | 중간 | judge.integration 같은 기준 동시 쓰기 시험이 두 번째 쓰기의 잠금 대기를 확인하지 않음. 첫 커밋 보류 + pg_locks 대기 확인. [속도] 처리 시점 = P2 G6 전 | 열림 |
 | F-565 | T-P2-602 재리뷰 3 TP2602-R3-02 | 2026-12-08 | 중간 | apps/api model-versions.service.ts 330 — 이어받기 뒤 recordFreeze가 현재 TTL로 만료를 다시 계산(중단 · 재시도 사이 TTL 변경 시 만료 이동). 이어받은 고정은 DB 만료 유지 + 시험. [속도] 처리 시점 = P2 G6 전 | 열림 |
 | F-566 | T-P2-602 재리뷰 3 TP2602-R3-03 | 2026-12-08 | 중간 | apps/api 통합 model-versions.test.ts 131 가짜 RPC — 버전 없음 unfreeze가 not_frozen(실제 not_found), 만료 고정을 계속 유효로 봄. 실제 602c FreezeService와 맞춤. [속도] 처리 시점 = P2 G6 전 | 열림 |
+| F-567 | T-P2-406w 재리뷰 1 TP2406w-R1-06 | 2026-12-08 | 중간 | apps/web/test/collabFake.ts 219 — 가짜 서버가 보류 ACK를 모두 보낸 뒤 조회 전용 해제(실제 doc-ctl은 배치 ACK 전에 해제 가능). 수정 2에서 배치 경계 반영하면 닫음. [속도] 처리 시점 = 406w 수정 2 | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
