@@ -66,6 +66,8 @@ export interface Feed {
   status(s: 'connecting' | 'connected' | 'disconnected'): void;
   synced(): void;
   notice(n: ServerNotice): void;
+  /** 이 연결로 반영한 서버 저장 순번이 커짐(seq 알림 — trackAppliedSeq onChange) */
+  applied(seq: number): void;
   /** 연결 닫힘 · 인증 거부 — 사유 글(DenyReason, 네트워크 끊김이면 빈 글) */
   closed(reason: string): void;
   /** 소켓으로 나가려는 원시 메시지 — false면 내보내지 않는다(송신 차단) */
@@ -257,6 +259,7 @@ export function createSession(init: SessionInit): { session: ModelSession; feed:
     others: [],
     pending: 0,
     ackSeq: 0,
+    appliedSeq: null,
     held: null,
   };
 
@@ -382,12 +385,15 @@ export function createSession(init: SessionInit): { session: ModelSession; feed:
       status: guard((s: 'connecting' | 'connected' | 'disconnected') => feed.status(s), undefined),
       synced: guard(() => feed.synced(), undefined),
       notice: guard((n: ServerNotice) => feed.notice(n), undefined),
+      applied: guard((seq: number) => feed.applied(seq), undefined),
       closed: guard((r: string) => feed.closed(r), undefined),
       sent: guard((raw: Uint8Array) => feed.sent(raw), false),
       afterSent: guard(() => feed.afterSent(), undefined),
       serverSv: guard((sv: Uint8Array) => feed.serverSv(sv), undefined),
       others: guard((l: Participant[]) => feed.others(l), undefined),
     };
+    // 새 provider = 새 Y.Doc — 그 연결의 seq 알림을 받을 때까지 반영 순번을 모른다(F-624)
+    if (state.appliedSeq !== null) set({ appliedSeq: null });
     handle = init.makeLink(f);
     const wire = handle.wire;
     const onWire = (u: Uint8Array, origin: unknown) => {
@@ -683,6 +689,10 @@ export function createSession(init: SessionInit): { session: ModelSession; feed:
     notice(n) {
       if (closed || ended) return;
       onNotice(n);
+    },
+    applied(seq) {
+      if (closed) return;
+      set({ appliedSeq: seq });
     },
     closed(reason) {
       if (closed || ended) return;

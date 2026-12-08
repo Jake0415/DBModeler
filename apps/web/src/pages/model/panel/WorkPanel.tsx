@@ -12,7 +12,7 @@ import type { ToastAction, ToastType } from '../../../shell/Toast';
 import { ConfirmDialog } from '../../../shell/ConfirmDialog';
 import { LOCAL } from '../collabPort';
 import { CompareDialog } from '../recover/CompareDialog';
-import { CheckpointError, PLAN_CHANGED_LAGGING, carryPick, historyCompare, restoreBaseSeq, type Checkpoint, type CheckpointMeta, type CheckpointPort, type HistoryCompare } from '../history/checkpointPort';
+import { CheckpointError, PLAN_CHANGED_LAGGING, RESTORE_SYNCING, carryPick, historyCompare, type Checkpoint, type CheckpointMeta, type CheckpointPort, type HistoryCompare } from '../history/checkpointPort';
 import { fmtAt } from '../recover/RecoverBand';
 import { impName } from '../imports/ImportUndo';
 import { countText, delGroups, restoreTrash } from '../trash/groups';
@@ -30,8 +30,8 @@ export interface WorkPanelProps {
   me: string;
   area: string;
   ver: number;
-  /** 이 세션의 마지막 저장 ACK 순번(되돌리기 baseSeq — D-065). 없으면 0으로 본다 */
-  ackSeq?: number;
+  /** 이 연결로 반영한 서버 저장 순번(세션 appliedSeq — collab seq 알림, F-624). null = 첫 알림 전 → 되돌리기 흐리게 */
+  appliedSeq: number | null;
   /** 편집 역할이 있나 — 없으면 하는 버튼 숨김(F-025) */
   act: boolean;
   /** 지금 못 하는 이유(523) — 있으면 흐리게 */
@@ -53,10 +53,21 @@ export function WorkPanel(p: WorkPanelProps) {
   const groups = delGroups(p.doc, { me: p.me, names: p.names });
   const [cpList, setCpList] = useState<CheckpointMeta[] | null>(null);
   /** 시점 비교 창 — dlg는 다시 비교해 그릴 때마다 올라 창을 새로 연다 */
-  const [cmp, setCmp] = useState<{ cp: Checkpoint; h: HistoryCompare; initial: { keys: string[]; lone: string[] }; baseSeq: number; note?: string; dlg: number } | null>(null);
+  const [cmp, setCmp] = useState<{ cp: Checkpoint; h: HistoryCompare; initial: { keys: string[]; lone: string[] }; baseSeq: number | null; note?: string; dlg: number } | null>(null);
   /** 비교 창의 지금 체크 상태 — 전체 되돌리기 409 재비교에도 넘긴다(TP2406r2-R1-03 · 목업 2569 D.picked()) */
   const picked = useRef<{ keys: string[]; lone: string[] }>({ keys: [], lone: [] });
   const [full, setFull] = useState<0 | 1 | 2>(0);
+  /** 지금 세션 반영 순번 — 비동기 조회가 끝난 뒤 읽는다(렌더 때 잡은 값 금지 — TP2406r3-02) */
+  const seqNow = useRef(p.appliedSeq);
+  seqNow.current = p.appliedSeq;
+  /** 이 반영 순번으로 이력을 다시 받았다(같은 순번으로 되풀이해 받지 않음 — TP2406r3-01) */
+  const refetchedFor = useRef<number | null>(null);
+  /** 시점 비교 요청 세대 — 새 비교를 열거나 창을 닫으면 오른다. 늦게 온 조회 응답은 세대가 같을 때만 반영(TP2406r3-R1-01 · 목업 cpCompare) */
+  const cmpGen = useRef(0);
+  const closeCmp = () => {
+    cmpGen.current += 1;
+    setCmp(null);
+  };
   useEffect(() => {
     if (!p.cps) return;
     let stop = false;
@@ -100,28 +111,48 @@ export function WorkPanel(p: WorkPanelProps) {
   };
   /** prev = 다시 비교일 때 이전 행 · 선택(그대로인 행의 선택을 잇는다 — TP2406r2-04) */
   const openCp = async (c: CheckpointMeta, note?: string, prev?: Parameters<typeof carryPick>[0]) => {
+    const gen = (cmpGen.current += 1);
     const cp = await loadCp(c.id);
+    // 그사이 창을 닫았거나 다른 비교를 열었다 — 늦은 응답은 버린다(다시 열거나 덮어쓰지 않음)
+    if (gen !== cmpGen.current) return;
     if (!cp) return setCmp(null);
     const h = historyCompare(cp, p.doc, p.me);
     const initial = prev ? carryPick(prev, h) : { keys: h.initial, lone: [] };
     picked.current = initial;
-    // baseSeq는 이 비교를 만들 때 정해 비교에 묶는다 — 보낼 때 ACK 순번을 다시 읽지 않는다(TP2406r2-R1-02 · D-065)
-    const baseSeq = restoreBaseSeq(cp.baseSeq, p.ackSeq);
+    // 비교의 세 가지(/changes 이력 · Y.Doc · baseSeq)는 같은 순번 기준 — 조회가 끝난 이 동기 구간에서 지금 반영 순번과 문서를 함께 읽어 묶는다(TP2406r3-02).
+    // 이력이 그 순번까지 오지 않았으면(toSeq < 순번) 문서의 동료 편집이 ‘남이 바꿈’으로 안 보이므로 묶지 않는다 = 동기화 중(TP2406r3-01).
+    // HTTP toSeq 자체는 baseSeq로 쓰지 않는다(F-624). 보낼 때 다시 읽지 않는다(TP2406r2-R1-02)
+    const seq = seqNow.current;
+    const baseSeq = seq !== null && cp.baseSeq >= seq ? seq : null;
     setCmp((was) => ({ cp, h, initial, baseSeq, note, dlg: (was?.dlg ?? 0) + 1 }));
   };
+  // 묶지 못한 비교 — 반영 순번이 생기거나 커지면 그 순번까지의 이력을 다시 받아 다시 비교한다(이전 /changes 재사용 금지 · 고른 것은 잇는다 — TP2406r3-01)
+  useEffect(() => {
+    if (!cmp || cmp.baseSeq !== null || p.appliedSeq === null || refetchedFor.current === p.appliedSeq) return;
+    refetchedFor.current = p.appliedSeq;
+    void openCp(cmp.cp, cmp.note, { sigs: cmp.h.sigs, keys: picked.current.keys, lone: picked.current.lone });
+  }, [cmp, p.appliedSeq]);
+  /** 비교 창의 되돌리기를 막는 이유 — 결재 중 · 확정본(why)이 먼저, 그다음 동기화 중(비교를 묶지 못함 · 지금 세션 순번 null — TP2406r3-03) */
+  const syncing = (c: typeof cmp, now: number | null) => !!c && (c.baseSeq === null || now === null);
+  const rwhy = p.why ?? (syncing(cmp, p.appliedSeq) ? RESTORE_SYNCING : null);
+  const rdim = !!rwhy;
   const restoreCp = async (keys: string[] | 'all', lone: string[] = []): Promise<string | null> => {
     if (!cmp || blocked()) return null;
+    if (syncing(cmp, seqNow.current) || cmp.baseSeq === null) {
+      p.toast(RESTORE_SYNCING, 'info');
+      return null;
+    }
     // 서버와 같은 종속 규칙으로 맞춘 키만 보낸다(서버가 다시 맞춰 다르면 409 — D-053 ③)
     const ks = keys === 'all' ? 'all' : cmp.h.pick(keys, lone).keys;
     if (ks !== 'all' && !ks.length) return '되돌릴 항목을 고르세요';
-    // baseSeq = 이 비교를 만들 때 정한 값(비교 문서가 반영했다고 확실한 순번 이하 — TP2406r2-02 · R1-02 · D-065)
+    // baseSeq = 이 비교를 만들 때 잡은 반영 순번 — 그 뒤 커졌어도 그대로(서버가 base 뒤 변경을 409로 막음 — F-624)
     const baseSeq = cmp.baseSeq;
     const r = await p.cps!.restore({ area: p.area, ver: p.ver, cp: cmp.cp, baseSeq, keys: ks, doc: p.doc, by: p.me, origin: LOCAL });
     if (!r.ok) {
       setFull(0);
       // 그사이 저장본이 바뀜 — 다시 읽어 비교해 보여 주고 멈춘다(BH-model-521)
       if (r.again) {
-        // 낮춘 baseSeq로 막혔으면 아직 받지 못한 동료 편집 때문일 수 있다
+        // 반영 순번이 toSeq보다 작아 막혔으면 아직 받지 못한 동료 편집 때문일 수 있다
         const note = r.plan && baseSeq < cmp.cp.baseSeq ? PLAN_CHANGED_LAGGING : r.why;
         const sel = keys === 'all' ? picked.current : { keys, lone };
         await openCp(cmp.cp, note, { sigs: cmp.h.sigs, keys: sel.keys, lone: sel.lone });
@@ -132,7 +163,7 @@ export function WorkPanel(p: WorkPanelProps) {
     }
     const label = cmp.cp.label;
     const total = cmp.h.rows.length;
-    setCmp(null);
+    closeCmp();
     setFull(0);
     if (keys === 'all') p.toast(`전체 되돌리기 — ${r.n}개 항목을 ‘${label}’ 시점으로 되돌렸습니다 · 직전 상태는 작업본 기록에 있습니다`, 'success');
     else p.toast(`시점으로 되돌리기 — ${r.n}개 항목을 ‘${label}’ 시점 값으로 고쳤습니다${total - r.n > 0 ? ` · 고르지 않은 ${total - r.n}개는 그대로` : ''}`, 'success');
@@ -297,23 +328,23 @@ export function WorkPanel(p: WorkPanelProps) {
         <CompareDialog
           key={cmp.dlg}
           title={`시점 비교 — ‘${cmp.cp.label}’ ↔ 지금 작업본 v${p.ver}`}
-          intro={<>그 시점으로 되돌리면 생길 변경입니다. 엔터티 행을 빼면 딸린 행(속성 · 관계 · 배치)도 함께 빠집니다.{p.act && !dim ? '' : <b> 지금은 되돌릴 수 없어 비교만 합니다.</b>}</>}
+          intro={<>그 시점으로 되돌리면 생길 변경입니다. 엔터티 행을 빼면 딸린 행(속성 · 관계 · 배치)도 함께 빠집니다.{p.act && !rdim ? '' : <b> 지금은 되돌릴 수 없어 비교만 합니다.</b>}</>}
           rows={cmp.h.rows}
           initial={cmp.initial}
           pick={cmp.h.pick}
           onPick={(keys, lone) => (picked.current = { keys, lone })}
           note={cmp.note}
           mode="history"
-          editable={p.act && !dim}
-          why={p.act && dim ? p.why : null}
+          editable={p.act && !rdim}
+          why={p.act && rdim ? rwhy : null}
           okLabel="고른 항목 되돌리기"
           emptyText="지금 작업본이 그 시점과 같습니다 — 되돌릴 것이 없습니다."
           onApply={(keys, lone) => restoreCp(keys, lone)}
-          onClose={() => setCmp(null)}
+          onClose={closeCmp}
           extra={
             p.act && cmp.h.rows.length ? (
-              // 523 — 결재 중 · 확정본이면 흐리게 + aria-disabled + 이유(목업 cpCompare cp-all)
-              <button type="button" className={`btn${dim ? ' disabled' : ''}`} id="cp-all" {...(dim ? { 'aria-disabled': true, 'aria-describedby': 'rc-why' } : {})} onClick={() => (dim ? p.toast(p.why!, 'info') : setFull(1))}>
+              // 523 — 결재 중 · 확정본 · 동기화 중이면 흐리게 + aria-disabled + 이유(목업 cpCompare cp-all)
+              <button type="button" className={`btn${rdim ? ' disabled' : ''}`} id="cp-all" {...(rdim ? { 'aria-disabled': true, 'aria-describedby': 'rc-why' } : {})} onClick={() => (rdim ? p.toast(rwhy!, 'info') : setFull(1))}>
                 전체 되돌리기…
               </button>
             ) : null
@@ -337,6 +368,8 @@ export function WorkPanel(p: WorkPanelProps) {
         <ConfirmDialog
           title="한 번 더 확인"
           ok="전체 되돌리기"
+          // 결재 중 · 확정본 · 동기화 중이면 확인 버튼도 흐리게 + 이유(누르면 restoreCp가 이유를 알림 — TP2406r3-R1-02)
+          okWhy={rwhy}
           onCancel={() => setFull(0)}
           onOk={() => void restoreCp('all')}
           body={

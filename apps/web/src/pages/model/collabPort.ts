@@ -58,6 +58,11 @@ export interface SessionState {
   /** 마지막 저장 ACK의 순번(서버 저장이 확인된 마지막 순번 — 603 신청 본문 expectedSeq) */
   ackSeq?: number;
   /**
+   * 이 연결로 브라우저가 반영한 서버 저장 순번(collab seq 알림 — T-P2-406s · trackAppliedSeq). 첫 알림 전 · 새 provider(새 Y.Doc)면 null.
+   * 시점 비교 · 되돌리기의 baseSeq(F-624) — null이면 되돌리기를 흐리게 둔다.
+   */
+  appliedSeq?: number | null;
+  /**
    * 서버에 들어가지 못한 편집을 떼어 둔 Yjs 갱신(거부 · 잠김 · 저장 실패 — Y.encodeStateAsUpdate(로컬, 서버 상태 벡터)).
    * 406w는 메모리에만 둔다 — T-P2-406r이 이것을 복구 사본 저장소(IndexedDB)로 옮기고 kept를 true로 바꾼다.
    */
@@ -167,6 +172,8 @@ export function eventHub(): { emit(e: SessionEvent): void; on(fn: (e: SessionEve
 
 /* ---------- 메모리 포트 ---------- */
 export interface MemoryPortOptions {
+  /** 세션 반영 순번(appliedSeq) — 기본 0(메모리 서버는 늘 다 반영). null = 첫 seq 알림 전 흉내 */
+  appliedSeq?: number | null;
   /** 시드 — 스냅숏 또는 문서를 채우는 함수 */
   seed?: Snapshot | ((doc: Y.Doc) => void);
   /** 저장 ACK 지연(ms) — 0이면 바로(같은 틱) */
@@ -232,6 +239,8 @@ export function memoryPort(opts: MemoryPortOptions = {}): CollabPort & { control
         kept: false,
         unsaved: 0,
         others: opts.conn === 'offline' ? [] : (opts.others ?? []),
+        // 메모리 서버는 문서를 함께 쓰므로 늘 다 반영됨 — 시험이 null(동기화 전)을 흉내 낼 수 있게 옵션
+        appliedSeq: opts.appliedSeq === undefined ? 0 : opts.appliedSeq,
       };
       const subs = new Set<(s: SessionState) => void>();
       const events = eventHub();

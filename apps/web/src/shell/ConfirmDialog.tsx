@@ -11,9 +11,11 @@ export interface ConfirmProps {
   onOk: () => void;
   onCancel: () => void;
   danger?: boolean;
+  /** 지금 확인할 수 없는 이유 — 있으면 확인 버튼을 흐리게 + aria-disabled + 이유(누름은 onOk가 받아 이유를 알린다) */
+  okWhy?: string | null;
 }
 
-export function ConfirmDialog({ title, body, ok, onOk, onCancel, danger = true }: ConfirmProps) {
+export function ConfirmDialog({ title, body, ok, onOk, onCancel, danger = true, okWhy = null }: ConfirmProps) {
   const id = useId();
   const cancelRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -40,7 +42,12 @@ export function ConfirmDialog({ title, body, ok, onOk, onCancel, danger = true }
           <button type="button" className="btn" ref={cancelRef} onClick={onCancel}>
             취소
           </button>
-          <button type="button" className={`btn ${danger ? 'danger' : 'primary'}`} onClick={onOk}>
+          {okWhy ? (
+            <span className="sr-only" id={`${id}-why`}>
+              {okWhy}
+            </span>
+          ) : null}
+          <button type="button" className={`btn ${danger ? 'danger' : 'primary'}${okWhy ? ' disabled' : ''}`} {...(okWhy ? { 'aria-disabled': true, 'aria-describedby': `${id}-why` } : {})} onClick={onOk}>
             {ok}
           </button>
         </div>
