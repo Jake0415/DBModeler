@@ -6,11 +6,14 @@
 // - 실제 API · 실제 DB. 파일 시작 · 끝에 DB를 시드 TEMPLATE에서 다시 만든다(resetScenarioBeforeAll).
 // - 시험 자료는 화면 · API로만 만든다(DB 직접 쓰기 없음): tmod 신청 → 결재선 승인(tda · tbiz · town) → 반영. 진행 중 신청은 승인하지 않고 둔다.
 // - 기대와 구현이 다르면 실패로 둔다(skip · fixme 없음).
+import type { ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { expect, request, type APIRequestContext, type Page } from '@playwright/test';
 import { TEST_ACCOUNTS } from '../../packages/domain/src/test-accounts';
 import { test } from '../fixtures/account-auth';
 import { testPassword } from '../fixtures/dict-data';
+import { startImportWorker, stopImportWorker } from '../fixtures/import-worker';
+import { XLSX_MIME, defXlsx } from '../fixtures/model-def-data';
 import { resetScenarioBeforeAll } from '../fixtures/scenario-db';
 
 test.use({ trace: 'off', screenshot: 'off', video: 'off', viewport: { width: 1920, height: 1080 } });
@@ -27,14 +30,20 @@ const WF = { name: `나${M}가`, abbr: 'GYPF' }; // 가운데 포함
 const WP = { name: `${M}라`, abbr: 'GYPD' }; // 승인 전(진행 중 추가 신청) 단어
 const WY = { name: `${M}형식`, abbr: 'GYPY' }; // 형식단어(Y)
 const TERM = { name: `${WA.name}${WB.name}`, abbr: `${WA.abbr}_${WB.abbr}` };
-const BULK = '팔량'; // 필터 결과가 한 번에 받는 200건보다 많을 때(BH-064) — 210건
-const BULK_N = 210;
+const WG = { name: `${M}마`, abbr: 'GYPG' };
+const WH = { name: `${M}바`, abbr: 'GYPH' };
+const TU = { name: `${WG.name}${WH.name}`, abbr: `${WG.abbr}_${WH.abbr}` }; // 작업 모델(엑셀 정의서 가져오기)에서 쓰는 용어(FB-4)
+const DOM = { name: '번호V77' }; // 기관 도메인(종류 섞기 — BH-069) — 도메인명 = 기존 도메인분류(번호) + 타입 + 길이
+const BULK = '팔량'; // 목업 CAP = 500(dictionary.html 297줄) — 필터 결과가 그린 500행보다 많을 때(BH-062 · 064)
+const BULK_N = 510;
+const CAP = 500;
+const USE_SYS = 'ERP'; // 사용처 모델을 둘 시스템 — tmod 담당 시스템 코드(test-accounts systems: ['ERP']), 시드에는 없어 tadm이 만든다
 
 type Step = 'da' | 'biz' | 'final';
 const APPROVER: Readonly<Record<Step, string>> = { da: 'tda', biz: 'tbiz', final: 'town' };
 interface Item {
   key: string;
-  kind: 'word' | 'term';
+  kind: 'word' | 'term' | 'domain';
   op: 'add' | 'change' | 'retire' | 'delete';
   name: string;
   abbr?: string;
@@ -119,8 +128,13 @@ test.beforeAll(async () => {
   if (!dom) throw new Error('공통 도메인이 없다');
   const word = (k: string, w: { name: string; abbr: string }): Item => ({ key: k, kind: 'word', op: 'add', name: w.name, abbr: w.abbr });
   await requestDict('G6B08 단어', [word('a', WA), word('b', WB), word('c', WC), word('e', WE), word('f', WF), { ...word('y', WY), after: { isFormat: true } }]);
-  await requestDict('G6B08 용어', [{ key: 't', kind: 'term', op: 'add', name: TERM.name, abbr: TERM.abbr, dom, parts: [WA.name, WB.name] }]);
-  ids = Object.fromEntries((await search(M, '&src=org')).map((f) => [f.name, f]));
+  await requestDict('G6B08 단어2', [word('g', WG), word('h', WH)]);
+  await requestDict('G6B08 용어', [
+    { key: 't', kind: 'term', op: 'add', name: TERM.name, abbr: TERM.abbr, dom, parts: [WA.name, WB.name] },
+    { key: 'u', kind: 'term', op: 'add', name: TU.name, abbr: TU.abbr, dom, parts: [WG.name, WH.name] },
+  ]);
+  await requestDict('G6B08 도메인', [{ key: 'm', kind: 'domain', op: 'add', name: DOM.name, after: { dataType: 'VARCHAR2', length: 77 } }]);
+  ids = Object.fromEntries([...(await search(M, '&src=org')), ...(await search(DOM.name, '&src=org'))].map((f) => [f.name, f]));
   const b = find(WB.name);
   pendingChg = await requestDict('G6B08 진행 중 변경', [{ key: 'p', kind: 'word', op: 'change', name: WB.name, abbr: WB.abbr, itemId: b.id, itemVer: b.ver, after: { description: '진행 중 변경' } }], false);
   pendingAdd = await requestDict('G6B08 진행 중 추가', [word('d', WP)], false);
@@ -191,7 +205,7 @@ test.describe('머리 · 바구니 버튼(PN-12)', () => {
     await expect(panel(page).getByRole('group', { name: '새 항목 종류' })).toBeHidden();
   });
 
-  test('[BH-dictionary-012] tmod — 다른 탭에서 tda로 바뀐 뒤 [신청하기]: 처리하지 않고 ‘다른 탭에서 사용자가 바뀌었습니다(지금 {이름})…’ 오류 + [새로고침]', async ({ page, accountAuth }) => {
+  test('[BH-dictionary-012] tmod — P2 분기 [신청하기]만(공표 · 영구 삭제 분기는 P3 배정 재검토) — 다른 탭에서 tda로 바뀐 뒤 [신청하기]: 처리하지 않고 ‘다른 탭에서 사용자가 바뀌었습니다(지금 {이름})…’ 오류 + [새로고침]', async ({ page, accountAuth }) => {
     // 새 단어 하나를 담는다(사용 중지 행은 행마다 사유가 따로 필요해 [신청하기]가 흐리다)
     await open(page, accountAuth, 'tmod', '/dictionary?basket=1');
     await panel(page).getByRole('group', { name: '새 항목 종류' }).getByRole('button', { name: '단어', exact: true }).click();
@@ -283,16 +297,51 @@ test.describe('검색 결과 목록(SC-10)', () => {
     await expect(page.locator('#tm-name')).toHaveValue(q);
   });
 
-  test('[BH-dictionary-046] tda — [필터 초기화]: 출처 조건이 처음으로(검색어는 그대로) · 상세가 닫힘', async ({ page, accountAuth }) => {
-    await open(page, accountAuth, 'tda', `/dictionary?q=${encodeURIComponent(M)}&src=${encodeURIComponent('기관')}&sel=${encodeURIComponent(`word/${find(WA.name).id}`)}`);
+  test('[BH-dictionary-046] tda — [필터 초기화]: 화면에 있는 필터 조건(출처 · 상태 · 그룹 · 적용 범위 · 변경일 · 길이 · 도메인 연결 · 원본 폐기)을 실제로 바꾼 뒤 모두 처음으로, 검색어는 그대로 · 상세 닫힘', async ({ page, accountAuth }) => {
+    await open(page, accountAuth, 'tda', `/dictionary?q=${encodeURIComponent(M)}&sel=${encodeURIComponent(`word/${find(WA.name).id}`)}`);
     await expect(detail(page)).toBeVisible();
     await page.locator('#f-btn').click();
-    await page.getByRole('dialog', { name: '상세 필터' }).getByRole('button', { name: '필터 초기화' }).click();
+    const pop = page.getByRole('dialog', { name: '상세 필터' });
+    await expect(pop).toBeVisible();
+    // 목업 필터 칸(dictionary.html 403줄 clearAll): 출처 칩 · 상태 칩 data-st · 선택 칸 dg · since · flen · fdom · fscope · fcha · 체크 fdisc
+    const missing: string[] = [];
+    // 출처 — ‘공통’을 끈다(화면 조작)
+    await pop.locator('[data-src="공통"]').click();
+    await expect(page).toHaveURL(/src=/);
+    await expect(pop.locator('[data-src="공통"]')).toHaveAttribute('aria-pressed', 'false');
+    // 상태 칩
+    const st = pop.locator('[data-st="신청 중"]');
+    if (await st.count()) await st.click();
+    else missing.push('상태 칩');
+    // 선택 칸 — 처음 값이 아닌 두 번째 선택지로
+    const selects: Array<[string, string]> = [['dg', '도메인 그룹'], ['fscope', '적용 범위'], ['since', '변경일'], ['flen', '길이'], ['fdom', '도메인 연결'], ['fcha', '제정 차수']];
+    const firstVal: Record<string, string> = {};
+    for (const [id, label] of selects) {
+      const s = pop.locator(`#${id}`);
+      if (!(await s.count())) {
+        missing.push(label);
+        continue;
+      }
+      firstVal[id] = await s.inputValue();
+      await s.selectOption({ index: 1 });
+      await expect(s).not.toHaveValue(firstVal[id]!);
+    }
+    const disc = pop.locator('#fdisc');
+    if (await disc.count()) await disc.check();
+    else missing.push('원본 폐기 포함');
+    test.info().annotations.push({ type: '화면에 없는 필터 칸(F-305 · P3로 옮김)', description: missing.join(' · ') || '없음' });
+    await expect(page.locator('#f-n')).toBeVisible();
+    // [필터 초기화]
+    await pop.getByRole('button', { name: '필터 초기화' }).click();
     await expect(page).not.toHaveURL(/src=/);
+    await expect(pop.locator('[data-src="공통"]')).toHaveAttribute('aria-pressed', 'true');
+    await expect(pop.locator('[data-src="기관"]')).toHaveAttribute('aria-pressed', 'true');
+    if (await st.count()) await expect(st).not.toHaveClass(/\bon\b/);
+    for (const [id] of selects) if (firstVal[id] !== undefined) await expect(pop.locator(`#${id}`)).toHaveValue(firstVal[id]!);
+    if (await disc.count()) await expect(disc).not.toBeChecked();
+    await expect(page.locator('#f-n')).toHaveCount(0);
     await expect(searchBox(page)).toHaveValue(M);
     await expect(page).toHaveURL(new RegExp(`q=${encodeURIComponent(M)}`));
-    await expect(page.locator('[data-src="공통"]')).toHaveAttribute('aria-pressed', 'true');
-    await expect(page.locator('[data-src="기관"]')).toHaveAttribute('aria-pressed', 'true');
     await expect(detail(page)).toBeHidden();
   });
 
@@ -393,17 +442,35 @@ test.describe('체크 칸 · 일괄 처리 막대(MD-16)', () => {
   });
 
   test('[BH-dictionary-069] tmod — [같은 값 일괄 변경…]: 창 · ‘{n}건 · {종류} — 공통 칸만 고를 수 있습니다’ · 바꿀 칸 = 고른 종류의 공통 편집 칸 · 값 칸 포커스', async ({ page, accountAuth }) => {
+    // 목업 app.js 1100줄 EDIT_FIELDS — 바꿀 칸 = 고른 종류 편집 칸의 교집합(코드값 제외, dictionary.html 746줄 sameFields)
+    const EDIT = {
+      word: ['단어명', '영문약어명', '영문명', '형식단어', '적용 범위', '설명', '이음동의어', '금칙어'],
+      term: ['용어명', '영문약어명', '도메인', '영문명', '적용 범위', '설명'],
+      domain: ['도메인명', '물리 타입', '허용 값', '도메인그룹', '보안 속성', '적용 범위', '설명'],
+    };
+    const inter = (...sets: string[][]) => sets[0]!.filter((f) => sets.every((s) => s.includes(f))).sort();
+    const cases: Array<{ names: string[]; sub: string; want: string[] }> = [
+      { names: [WA.name, WC.name], sub: '2건 · 단어 — 공통 칸만 고를 수 있습니다', want: [...EDIT.word].sort() },
+      { names: [WA.name, TERM.name], sub: '2건 · 단어 · 용어 — 공통 칸만 고를 수 있습니다', want: inter(EDIT.word, EDIT.term) },
+      { names: [WA.name, TERM.name, DOM.name], sub: '3건 · 단어 · 용어 · 도메인 — 공통 칸만 고를 수 있습니다', want: inter(EDIT.word, EDIT.term, EDIT.domain) },
+    ];
     await open(page, accountAuth, 'tmod', '/dictionary');
-    await typeSearch(page, M);
-    await ck(page, WA.name).check();
-    await ck(page, WC.name).check();
-    await bulk(page).getByRole('button', { name: '같은 값 일괄 변경…' }).click();
-    await expect(page.locator('#mo-same')).toBeVisible();
-    await expect(page.locator('#same-sub')).toHaveText('2건 · 단어 — 공통 칸만 고를 수 있습니다');
-    await expect(page.locator('#same-v')).toBeFocused();
-    // 바꿀 칸 = 단어 편집 칸(목업 app.js 1100줄 EDIT_FIELDS.word — 코드값 제외)
-    const fields = (await page.locator('#same-f option').allInnerTexts()).map((s) => s.trim());
-    expect(fields).toEqual(expect.arrayContaining(['영문약어명', '영문명', '형식단어', '적용 범위', '설명', '이음동의어', '금칙어']));
+    for (const c of cases) {
+      await page.goto('/dictionary');
+      await typeSearch(page, M);
+      for (const n of c.names) {
+        // 도메인은 다른 검색어로 찾아 고른다(고른 항목은 검색을 바꿔도 남는다 — BH-063)
+        if (n === DOM.name) await typeSearch(page, DOM.name);
+        await ck(page, n).check();
+      }
+      await bulk(page).getByRole('button', { name: '같은 값 일괄 변경…' }).click();
+      await expect(page.locator('#mo-same')).toBeVisible();
+      await expect(page.locator('#same-sub')).toHaveText(c.sub);
+      await expect(page.locator('#same-v')).toBeFocused();
+      const fields = (await page.locator('#same-f option').evaluateAll((os) => os.map((o) => (o.textContent ?? '').trim()))).sort();
+      expect(fields, `바꿀 칸 — ${c.names.join(' + ')}`).toEqual(c.want);
+      await page.keyboard.press('Escape');
+    }
   });
 
   test('[BH-dictionary-070][BH-dictionary-071][BH-dictionary-073] tmod — 같은 값 일괄 변경 창: 방식(찾아 바꾸기만 찾을 글자) · 미리보기 · 담을 행 없음 · 규칙 제외 · 취소', async ({ page, accountAuth }) => {
@@ -530,7 +597,80 @@ test.describe('체크 칸 · 일괄 처리 막대(MD-16)', () => {
   });
 });
 
-test.describe('필터에 맞는 전체 고르기(BH-064)', () => {
+// ─────────────────────────── 모델에서 쓰는 용어(FB-4) ───────────────────────────
+// 작업 모델 준비: tadm이 시스템을 만들고 tmod가 엑셀 정의서 가져오기 API로 TU 용어명 · 약어를 쓰는 컬럼이 든 영역 v1(작업 중)을 만든다(화면 · API만).
+test.describe('모델에서 쓰는 용어 — 삭제 담기 예외(FB-4)', () => {
+  let worker: ChildProcess | null = null;
+  test.beforeAll(async () => {
+    test.setTimeout(300_000);
+    worker = await startImportWorker();
+    const adm = await apiLogin('tadm');
+    try {
+      const r = await adm.post('/api/v1/systems', { headers: { 'idempotency-key': randomUUID() }, data: { code: USE_SYS, name: '통합ERP', dbms: 'Oracle', dbmsVersion: '19c', schema: USE_SYS } });
+      if (r.status() !== 201) throw new Error(`시스템 만들기 실패 ${r.status()} ${await r.text()}`);
+    } finally {
+      await adm.dispose();
+    }
+    const mod = await apiLogin('tmod');
+    try {
+      const xlsx = await defXlsx([{ table_name: 'GYP_USE', table_logical_name: '지육팔사용', column_name: TU.abbr, column_logical_name: TU.name, data_type: 'VARCHAR2(20)' }]);
+      const up = await mod.post(`/api/v1/systems/${USE_SYS}/model-imports`, {
+        headers: { 'idempotency-key': randomUUID() },
+        multipart: { target: 'new_area', areaName: '지육팔사용처', file: { name: 'g6b08.xlsx', mimeType: XLSX_MIME, buffer: xlsx } },
+      });
+      if (up.status() !== 202) throw new Error(`가져오기 올리기 실패 ${up.status()} ${await up.text()}`);
+      const id = ((await up.json()) as { id: string }).id;
+      let b = { status: 'reading', rev: 0 };
+      for (let i = 0; i < 60 && b.status !== 'ready'; i++) {
+        await new Promise((r) => setTimeout(r, 1_000));
+        b = ((await (await mod.get(`/api/v1/model-imports/${id}`)).json()) as { batch: typeof b }).batch;
+      }
+      if (b.status !== 'ready') throw new Error(`가져오기 읽기가 끝나지 않음(${b.status})`);
+      const plan = (await (await mod.get(`/api/v1/model-imports/${id}/plan`)).json()) as { planSeq: number };
+      const c = await mod.post(`/api/v1/model-imports/${id}/commit`, { headers: { 'if-match': String(b.rev), 'idempotency-key': randomUUID() }, data: { planSeq: plan.planSeq } });
+      if (c.status() !== 200) throw new Error(`가져오기 반영 실패 ${c.status()} ${await c.text()}`);
+    } finally {
+      await mod.dispose();
+    }
+  });
+  test.afterAll(() => {
+    stopImportWorker(worker);
+    worker = null;
+  });
+
+  test('[BH-dictionary-097] tmod — 모델에서 쓰는 용어: 상세 [삭제 담기]는 흐리지 않고 풍선 ‘모델에서 쓰는 용어 — 담기 전에 영향(작업본 · 결재 중 · 확정본)을 확인합니다’, 참조 남은 단어는 흐림 + 이유', async ({ page, accountAuth }) => {
+    await open(page, accountAuth, 'tmod', sel(find(TU.name)));
+    const del = detail(page).getByRole('button', { name: '삭제 담기' });
+    await expect(del).toBeEnabled();
+    await expect(del).toHaveAttribute('title', '모델에서 쓰는 용어 — 담기 전에 영향(작업본 · 결재 중 · 확정본)을 확인합니다');
+    await page.goto(sel(find(WG.name)));
+    const wdel = detail(page).getByRole('button', { name: '삭제 담기' });
+    await expect(wdel).toBeDisabled();
+    await expect(wdel).toHaveAttribute('title', '용어 1개가 이 단어를 써서 삭제할 수 없습니다(사용 중지를 쓰세요)');
+  });
+
+  test('[BH-dictionary-075][BH-dictionary-076] tmod — 모델에서 쓰는 용어 + 참조 남은 단어를 골라 [삭제 담기]: 용어는 빠지지 않고 삭제 행으로 담기며 ‘연결 끊김 경고’, 단어만 빠짐', async ({ page, accountAuth }) => {
+    await open(page, accountAuth, 'tmod', '/dictionary');
+    await typeSearch(page, M);
+    const del = bulk(page).getByRole('button', { name: '삭제 담기' });
+    // 용어만 — 모델에서 써도 막지 않는다(076 · FB-4)
+    await ck(page, TU.name).check();
+    await expect(del).toBeEnabled();
+    await expect(del).not.toHaveAttribute('title', /참조가 남은/);
+    // 참조 남은 단어를 더해도 누를 수 있다(단어의 빠짐 설명은 위 BH-076 시험이 본다)
+    await ck(page, WG.name).check();
+    await expect(del).toBeEnabled();
+    await del.click();
+    await expect(panel(page)).toBeVisible();
+    await expect(toastWith(page, /^삭제 1건을 바구니에 담았습니다/)).toBeVisible();
+    await expect(basketRows(page)).toHaveCount(1);
+    await expect(basketRow(page, TU.name)).toContainText('삭제');
+    await expect(basketRow(page, TU.name)).toContainText('연결 끊김 경고');
+    await expect(basketRow(page, WG.name)).toHaveCount(0);
+  });
+});
+
+test.describe('필터에 맞는 전체 고르기(BH-062 · 064)', () => {
   test.beforeAll(async () => {
     test.setTimeout(300_000);
     const items: Item[] = Array.from({ length: BULK_N }, (_, i) => {
@@ -540,16 +680,23 @@ test.describe('필터에 맞는 전체 고르기(BH-064)', () => {
     await requestDict('G6B08 대량', items);
   });
 
-  test('[BH-dictionary-064] tmod — 그린 행을 모두 골랐는데 필터 결과가 더 많으면 [필터에 맞는 전체 {n}건 고르기] → 모두 고르고 알림', async ({ page, accountAuth }) => {
+  test(`[BH-dictionary-062][BH-dictionary-064] tmod — 고를 수 있는 결과 ${BULK_N}건: 머리 체크는 그린 앞 ${CAP}행만 고르고(L-10), [필터에 맞는 전체 ${BULK_N}건 고르기]가 나머지까지 고른다`, async ({ page, accountAuth }) => {
     await open(page, accountAuth, 'tmod', '/dictionary');
     await typeSearch(page, BULK);
-    await page.getByRole('checkbox', { name: '보이는 기관 항목 모두 선택' }).check();
+    const all = page.getByRole('checkbox', { name: '보이는 기관 항목 모두 선택' });
+    await all.check();
+    // 머리 체크 = 화면에 그린 행(앞 500행 — 목업 dictionary.html 297 · 326 ~ 328줄) 중 고를 수 있는 것만
+    await expect(bulk(page).locator('#bulk-n')).toHaveText(`${CAP}건 선택`);
+    await expect(all).toBeChecked();
     const more = bulk(page).getByRole('button', { name: `필터에 맞는 전체 ${BULK_N}건 고르기` });
     await expect(more).toBeVisible();
     await more.click();
     await expect(toastWith(page, `필터에 맞는 기관 항목 ${BULK_N}건을 골랐습니다 — 화면에 그리지 않은 항목도 포함됩니다`)).toBeVisible();
-    await expect(bulk(page)).toContainText(`${BULK_N}건 선택`);
+    await expect(bulk(page).locator('#bulk-n')).toHaveText(`${BULK_N}건 선택`);
     await expect(more).toBeHidden();
+    // 머리 체크를 풀면 모두 풀린다
+    await all.uncheck();
+    await expect(bulk(page)).toBeHidden();
   });
 });
 
@@ -570,6 +717,13 @@ test.describe('상세 패널 하단(PN-11)', () => {
     const selected = await page.locator('#tm-name').evaluate((el: HTMLInputElement) => [el.selectionStart, el.selectionEnd]);
     expect(selected).toEqual([0, name.length]);
     await expect(toastWith(page, `‘${name}’ 값으로 새 신청을 시작합니다 — 이름을 바꾸고 [바구니에 담기]를 누르세요`)).toBeVisible();
+    // 도메인 값이 그대로(목업 573줄 setTmDom(d.dom)) · 복사 직후 분석이 돈다(analyse()) — 공통 용어는 공통 단어로 분해되어 약어가 원본과 같다
+    const src = (await search(name, '&kind=term&src=common')).find((f) => f.name === name) as (Found & { domainName: string | null }) | undefined;
+    expect(src?.domainName, '공통 용어의 도메인').toBeTruthy();
+    await expect(page.locator('#tm-dom')).toHaveValue(src!.domainName!);
+    await expect(page.locator('#tm-n')).toHaveText('후보 1');
+    await expect(page.locator('#tm-cands')).toContainText(' + ');
+    await expect(page.locator('#tm-abbr')).toHaveValue(src!.abbr);
   });
 
   test('[BH-dictionary-099] tmod — 기관 단어 [복사해서 신규]: 단어 폼에 단어명 · 약어가 채워짐', async ({ page, accountAuth }) => {
@@ -674,19 +828,31 @@ test.describe('변경 폼(MD-15)', () => {
     await expect(body).toContainText('의 이름도 같은 신청에 함께 담깁니다');
   });
 
-  test('[BH-dictionary-108][BH-dictionary-114] tmod — 단어 영문약어명 변경: 쓰는 용어 약어도 함께 담김 안내(예: 이전 → 이후) → [바구니에 반영]: 변경 행 + 용어 변경 행 자동 · 이전 폼 · 알림', async ({ page, accountAuth }) => {
+  test('[BH-dictionary-108] tmod — 단어 영문약어명을 바꾸면 ‘이 단어를 쓰는 용어 {n}건의 영문약어명도 같은 신청에 함께 담깁니다 — 예: {이전 → 이후}’', async ({ page, accountAuth }) => {
+    await open(page, accountAuth, 'tmod', sel(find(WA.name)));
+    await detail(page).getByRole('button', { name: '변경 담기' }).click();
+    await chgField(page, '영문약어명').fill('GYPZ');
+    await expect(page.locator('#chg-body')).toContainText(`이 단어를 쓰는 용어 1건의 영문약어명도 같은 신청에 함께 담깁니다 — 예: ${TERM.abbr} → GYPZ_${WB.abbr}`);
+  });
+
+  test('[BH-dictionary-114] tmod — 약어 변경 [바구니에 반영]: 단어 변경 행(영문약어명 GYPA → GYPZ만) + 쓰는 용어 변경 행 자동(영문약어명 GYPA_GYPB → GYPZ_GYPB만) · 이전 폼 · 알림', async ({ page, accountAuth }) => {
     await open(page, accountAuth, 'tmod', sel(find(WA.name)));
     await detail(page).getByRole('button', { name: '변경 담기' }).click();
     const body = page.locator('#chg-body');
     await chgField(page, '영문약어명').fill('GYPZ');
-    await expect(body).toContainText(`이 단어를 쓰는 용어 1건의 영문약어명도 같은 신청에 함께 담깁니다 — 예: ${TERM.abbr} → GYPZ_${WB.abbr}`);
+    const toastSeen = toastWith(page, `‘${WA.name}’ 변경 — 칸 1개를 바구니에 반영했습니다 · 이 단어를 쓰는 용어 1건도 함께 담김`).waitFor({ timeout: 10_000 }).then(() => true, () => false);
     await page.locator('#cf-ok').click();
-    await expect(toastWith(page, `‘${WA.name}’ 변경 — 칸 1개를 바구니에 반영했습니다 · 이 단어를 쓰는 용어 1건도 함께 담김`)).toBeVisible();
     await expect(basketRows(page)).toHaveCount(2);
+    // 변경 행의 칸 줄 = ‘<b>{칸}</b> <span class=old-v>{전}</span> → {후}’(목업 503줄) — 바뀐 칸만, 전 · 후 값까지 정확히
+    const diff = async (name: string) =>
+      basketRow(page, name).locator('.caption').filter({ has: page.locator('b') }).evaluateAll((els) => els.map((e) => (e.textContent ?? '').replace(/\s+/g, ' ').trim()));
+    await expect.poll(() => diff(WA.name)).toEqual([`영문약어명 ${WA.abbr} → GYPZ`]);
+    await expect.poll(() => diff(TERM.name)).toEqual([`영문약어명 ${TERM.abbr} → GYPZ_${WB.abbr}`]);
     await expect(basketRow(page, WA.name)).toContainText('변경');
-    await expect(basketRow(page, TERM.name)).toContainText('변경');
+    await expect(basketRow(page, TERM.name)).toContainText('변경 · 자동');
     await expect(body).toBeHidden();
     await expect(page.locator('#tm-name')).toBeVisible();
+    expect(await toastSeen, '알림 ‘… 칸 1개를 바구니에 반영했습니다 · 이 단어를 쓰는 용어 1건도 함께 담김’').toBe(true);
   });
 
   test('[BH-dictionary-110] tmod — 형식단어를 Y로(형식단어 아닌 단어) · N으로(형식단어) 바꾸면 각각 안내 문구', async ({ page, accountAuth }) => {
@@ -720,7 +886,7 @@ test.describe('변경 폼(MD-15)', () => {
 
 // ─────────────────────────── 바구니 · 신청 패널 ───────────────────────────
 test.describe('바구니 · 신청 패널(PN-12)', () => {
-  test('[BH-dictionary-116][BH-dictionary-117] tmod — ?basket=1: 제목 · [× 닫기] 풍선 · 비었을 때 ‘바구니가 비어 있습니다’ · 담은 뒤 ‘자동 저장됨 · {시각} …’, 종류 칩(처음은 용어)', async ({ page, accountAuth }) => {
+  test('[BH-dictionary-116][BH-dictionary-117] tmod — 117은 P2 칩(단어 · 도메인 · 용어 · 엔터티 용어)만(코드 · 코드값 칩은 P3 배정 재검토) — ?basket=1: 제목 · [× 닫기] 풍선 · 비었을 때 ‘바구니가 비어 있습니다’ · 담은 뒤 ‘자동 저장됨 · {시각} …’, 종류 칩(처음은 용어)', async ({ page, accountAuth }) => {
     await open(page, accountAuth, 'tmod', '/dictionary?basket=1');
     const p = panel(page);
     await expect(p).toBeVisible();
@@ -769,6 +935,12 @@ test.describe('바구니 · 신청 패널(PN-12)', () => {
     await page.locator('#add-word').click();
     await expect(basketRows(page)).toHaveCount(1);
     await expect(toastWith(page, `적용 범위 ${sys}`)).toBeVisible();
+    // 저장된 바구니를 다시 연다(새로 고침) — 행에 ‘{시스템} 전용’(목업 506줄)이 남아 있어야 한다
+    await page.reload();
+    await page.waitForLoadState('networkidle');
+    if (!(await panel(page).isVisible())) await page.locator('#b-req').click();
+    await expect(basketRows(page)).toHaveCount(1);
+    await expect(basketRow(page, `${M}범위`)).toContainText(`${sys} 전용`);
   });
 
   test('[BH-dictionary-119] tmod — 바구니에 항목이 있으면 ?basket=1은 폼을 접고 [＋ 새 항목 쓰기 …] → 누르면 폼 · 첫 칸 포커스, 비었으면 폼이 바로', async ({ page, accountAuth }) => {
@@ -800,30 +972,46 @@ test.describe('바구니 · 신청 패널(PN-12)', () => {
 
 // ─────────────────────────── 용어 폼 분석 ───────────────────────────
 test.describe('용어 폼 분석(MD-04)', () => {
-  test('[BH-dictionary-121] tmod — 입력 중에는 ‘분석 중…’ · 약어 빈칸, 0.5초 멈추면 분석, 비우면 결과 · 약어가 지워짐', async ({ page, accountAuth }) => {
+  test('[BH-dictionary-121] tmod — 용어명 입력: 0.5초 전에는 ‘분석 중…’ · 약어 빈칸 · 결과 없음, 0.5초 멈춘 뒤 분석 결과 · 약어, 비우면 결과 · 약어가 지워짐', async ({ page, accountAuth }) => {
     await open(page, accountAuth, 'tmod', '/dictionary?basket=1');
+    // 0.5초 경계를 실제 시간과 무관하게 보려고 페이지 시계를 멈춰 둔다(목업 655줄 setTimeout(analyse, 500))
+    await page.clock.install();
+    await page.clock.pauseAt(Date.now() + 1_000);
     const name = page.locator('#tm-name');
-    await name.pressSequentially(TERM.name.slice(0, 4), { delay: 50 });
-    await expect(page.locator('#tm-n')).toHaveText('분석 중…');
-    await expect(page.locator('#tm-abbr')).toHaveValue('');
     await name.fill(TERM.name);
     await expect(page.locator('#tm-n')).toHaveText('분석 중…');
-    await expect(page.locator('#tm-abbr')).toHaveValue(TERM.abbr, { timeout: 5_000 });
+    await expect(page.locator('#tm-abbr')).toHaveValue('');
+    await page.clock.runFor(400);
+    // 400ms — 아직 분석 전
+    await expect(page.locator('#tm-n')).toHaveText('분석 중…');
+    await expect(page.locator('#tm-abbr')).toHaveValue('');
+    await expect(page.locator('#tm-cands')).not.toContainText(TERM.abbr);
+    await page.clock.runFor(200);
+    // 600ms — 분석 끝
+    await expect(page.locator('#tm-n')).toHaveText('후보 1');
+    await expect(page.locator('#tm-abbr')).toHaveValue(TERM.abbr);
     await name.fill('');
+    await page.clock.runFor(600);
     await expect(page.locator('#tm-abbr')).toHaveValue('');
     await expect(page.locator('#tm-cands')).toHaveText('');
+    await expect(page.locator('#tm-n')).toHaveText('—');
   });
 
-  test('[BH-dictionary-122] tmod — 분석 결과: 단어를 ‘+’로 잇고 약어 · ‘후보 1’ ✓, 미등록 단어는 빨간 ‘{단어}?’ · ‘미등록 단어’, 승인 전 단어 · 바구니 새 단어 표시', async ({ page, accountAuth }) => {
+  test('[BH-dictionary-122] tmod — 분석 결과: ‘단어 + 단어’ · 약어 · ‘후보 1’ + 체크 아이콘, 1음절은 ‘? 의심 · 1음절’, 미등록 단어는 빨간 ‘{단어}?’ · ‘미등록 단어’, 승인 전 · 바구니 새 단어 표시', async ({ page, accountAuth }) => {
     await open(page, accountAuth, 'tmod', '/dictionary?basket=1');
     const name = page.locator('#tm-name');
     const cands = page.locator('#tm-cands');
-    // 정상
+    // 정상 — 구분자 ‘ + ’ · 체크 아이콘(목업 dictionary.html 646 · 648줄 · app.js 2571 아이콘 check)
     await name.fill(TERM.name);
     await expect(page.locator('#tm-n')).toHaveText('후보 1');
-    await expect(cands).toContainText(`${WA.name}+${WB.name}`);
-    await expect(cands).toContainText(TERM.abbr);
-    await expect(cands).toContainText('✓');
+    await expect(cands.locator('.cand .grow')).toHaveText(`${WA.name} + ${WB.name}`);
+    await expect(cands.locator('.cand .mono')).toHaveText(TERM.abbr);
+    await expect(cands.locator('[data-ic="check"]')).toHaveCount(1);
+    // 1음절 단어(공통 ‘명’)로 분해되면 ‘? 의심 · 1음절’ 배지(체크 대신)
+    await name.fill(`${WA.name}명`);
+    await expect(cands.locator('.cand .grow')).toHaveText(`${WA.name} + 명`);
+    await expect(cands).toContainText('? 의심 · 1음절');
+    await expect(cands.locator('[data-ic="check"]')).toHaveCount(0);
     // 승인 전 단어(진행 중 추가 신청)
     await name.fill(`${WA.name}${WP.name}`);
     await expect(cands).toContainText(`${WP.name}(승인 전 · ${pendingAdd})`);
