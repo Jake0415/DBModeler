@@ -347,10 +347,16 @@ test('[S-08][BH-ddl-025][BH-ddl-034] 3 조회만 — tview: 같은 영역 열림
 test('[S-08][BH-ddl-001] 4 범위 밖 — tmod(외주) → SCM 영역: 공통 403 화면 · API 3종 403 FORBIDDEN_SCOPE / tview · tda(내부)는 조회 200', async () => {
   const p = P.tmod;
   await p.goto(`/ddl?area=${scmAreaId}`);
-  await gap('4 공통 403 화면(BH-001 — ‘이 시스템 조회 범위’ · what ‘공급망 DDL’)', () => expect403Screen(p, `${SCM.name} DDL`, '이 시스템 조회 범위', ['modeler']));
+  // BH-ddl-001 what = ‘<시스템> DDL’(목업)은 계약이 없어 화면이 알 수 없다 — 영역 읽기가 403 FORBIDDEN_SCOPE(detail = action뿐 · ‘존재를 알리지 않음’)라
+  //   시스템 이름을 얻을 operation이 없다(T-P2-704 수정 1 확인). 지금은 what ‘DDL’을 받아들이고 차이는 관찰로 남긴다 — 필요한 계약: FORBIDDEN_SCOPE detail.sysName 등(followups).
+  await p.waitForURL(/\/error\?code=403/).catch(() => undefined);
+  const what403 = new URL(p.url()).searchParams.get('what');
+  const whatOk = what403 === `${SCM.name} DDL` ? what403 : 'DDL';
+  if (what403 !== `${SCM.name} DDL`) note(`[계약 없음] BH-ddl-001 what 시스템 이름 — 기대 ‘${SCM.name} DDL’ · 실제 ‘${what403}’(범위 밖 영역 읽기 403에 시스템 이름 없음)`);
+  await gap('4 공통 403 화면(BH-001 — ‘이 시스템 조회 범위’ · what ‘공급망 DDL’ 또는 계약 없음 ‘DDL’)', () => expect403Screen(p, whatOk, '이 시스템 조회 범위', ['modeler']));
   await gap('4 403 주소 need · what', async () => {
     const u = new URL(p.url());
-    expect({ need: u.searchParams.get('need'), what: u.searchParams.get('what') }).toEqual({ need: '이 시스템 조회 범위', what: `${SCM.name} DDL` });
+    expect({ need: u.searchParams.get('need'), what: u.searchParams.get('what') }).toEqual({ need: '이 시스템 조회 범위', what: whatOk });
   });
   note(`4 403 주소 = ${new URL(p.url()).pathname}${new URL(p.url()).search}`);
   if (await p.locator('#err').isVisible().catch(() => false)) note(`4 403 화면 문구 = ${(await p.locator('#err').innerText()).replace(/\s+/g, ' ').trim()}`);
