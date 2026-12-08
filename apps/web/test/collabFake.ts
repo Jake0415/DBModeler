@@ -35,6 +35,8 @@ export class FakeConn {
   /** provider가 끊긴 동안 쌓은 메시지(연결되면 먼저 나간다) */
   queued: Uint8Array[] = [];
   attempts: Attempt[] = [];
+  /** 이 연결이 인식 정보로 보낸 마지막 내 선택 · 편집 중 엔터티(setLocal) */
+  local: { selected: string | null; editing: string | null } | null = null;
   readonly origin = { provider: true };
   readonly wire = new Y.Doc();
   constructor(
@@ -78,7 +80,9 @@ export class FakeConn {
           this.destroyed = true;
           this.open = false;
         },
-        setLocal: () => {},
+        setLocal: (l) => {
+          this.local = l;
+        },
         sendRaw: (raw) => this.send(raw),
       },
       isRemote: (o) => o === this.origin,
