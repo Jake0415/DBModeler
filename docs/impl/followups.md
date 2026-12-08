@@ -628,3 +628,4 @@
 | F-620 | 낮음 · [속도] | apps/web/test/model-recover-page.test.ts [TP2406r-01][BH-model-503] ACK 대기 중 다른 영역 이동 — 전체 vitest 부하에서 1회 실패 · 단독 통과(504 병합 G4) | 열림 · 처리 시점 = 406r2 수정 회차 또는 G6 전 |
 | F-621 | 높음 · [속도] | T-P2-406r2 리뷰 TP2406r2-06 — 기본 E2E 실행에 collab 환경 변수 3개(COLLAB_PORT · COLLAB_RPC_URL · COLLAB_RPC_SECRET_FILE 절대 경로)가 없어 model-history · s25 · s06처럼 collab이 필요한 E2E가 준비 단계에서 실패. playwright.config 또는 시험 계획 G6 명령에 collab 준비를 넣는다(F-616과 함께) | 열림 · 처리 시점 = P2 G6 전(계약 · 도구 소작업) |
 | F-622 | 중간 · [속도] | T-P2-406r2 리뷰 TP2406r2-07 — apiCheckpointPort.ts:51 CONFLICT_FROZEN(일시 고정)에 ‘결재 신청 회수’ 문구 · CONFLICT_STATE collab_apply_pending을 확정본으로 표시. 코드 · detail.reason별 문구(고정 중 = 잠시 후 재시도) | 열림 · 처리 시점 = P2 G6 전 FE 묶음 |
+| F-623 | 중간 · [속도] | T-P2-503c 재리뷰 2 TP2503c-R2-01(리뷰 높음 → 조정자 중간: 시험 정리 견고성, 제품 결함 아님) — batch.bulk.test.ts:267 걸쇠에서 멈춘 뒤 pool.connect() 실패 시 finally 밖이라 걸쇠가 안 풀려 정리가 막힐 수 있음. 걸쇠 설치부터 try/finally | 열림 · 처리 시점 = 503b 실제 collab 연결 회차 |
