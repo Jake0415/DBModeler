@@ -30,6 +30,14 @@ export function useImportBatches(areaId: string, enabled = true) {
     select: (items: ModelImportHistoryEntry[]) => items.filter((b) => b.status === 'applied' && b.undoable).sort((a, b) => (a.appliedAt < b.appliedAt ? 1 : -1)),
   });
 }
+/**
+ * 이 버전에서 취소할 수 있는 묶음인가(TP2406r-08). 계약(model-imports 이력)에 아직 버전 칸이 없다 — 칸이 오면(ver) 그것으로 판정하고,
+ * 없으면 false: 다른 버전(확정본)의 묶음을 취소할 수 있다고 잘못 안내하지 않도록 띠 · 메뉴 · [가져오기 취소…]를 그리지 않는다(계약 보강은 조정자 몫).
+ */
+export const undoableInVersion = (b: ModelImportHistoryEntry, ver: number): boolean => {
+  const v = (b as ModelImportHistoryEntry & { ver?: unknown }).ver;
+  return b.status === 'applied' && b.undoable && typeof v === 'number' && v === ver;
+};
 export const impName = (b: ModelImportHistoryEntry) => `모델 엑셀 가져오기 · ${fmtAt(b.appliedAt)}`;
 const bandKey = (area: string, ver: number) => `dbm-imp-band:${area}:v${ver}`;
 

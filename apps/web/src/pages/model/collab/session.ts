@@ -332,7 +332,9 @@ export function createSession(init: SessionInit): { session: ModelSession; feed:
     state = { ...state, ...p, unsaved, pending: queue.length };
     if (keptOn && unsaved === 0 && !state.held) keptOn = false;
     // 보관됨이면 ‘저장 안 됨’ 대신 ‘브라우저에 보관됨 · <이유>’(02-flows 422 · BH-model-030 · 032 ~ 035의 보관 갈래)
-    state = { ...state, kept: keptOn, save: keptOn && state.save.kind === 'err' ? { ...state.save, kind: 'kept' } : state.save };
+    // 보관이 풀리면(쓰기 실패 · 서버 확인) ‘보관됨’도 ‘저장 안 됨’으로 되돌린다(TP2406r-05)
+    const k = state.save.kind;
+    state = { ...state, kept: keptOn, save: keptOn && k === 'err' ? { ...state.save, kind: 'kept' } : !keptOn && k === 'kept' ? { ...state.save, kind: 'err' } : state.save };
     subs.forEach((f) => f(state));
   };
   const save = (kind: SaveState['kind'], why: string | null = null, retry = false, at: Date | null = state.save.at): SaveState => ({ kind, at, why, retry });

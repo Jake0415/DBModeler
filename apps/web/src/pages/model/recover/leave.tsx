@@ -3,11 +3,12 @@
  * - 서버에 저장되지 않은 편집(보낸 수 > 0 또는 미확인)이 있을 때 앱 안의 모든 이동(링크 · 트리 Enter · 왼쪽 칸 · 영역 메뉴 · 전체 검색 · 뒤로)은 라우터 useBlocker 하나로 막는다.
  *   브라우저 보관 성공 → 묻지 않고 이동 + 다음 화면 토스트(flashState — 503 문구). 보관도 실패 → 이동하지 않고 확인 창 ‘저장 안 된 편집을 두고 이동’.
  * - 탭 닫기 · 새로 고침 = beforeunload — 보관을 먼저 시도하고 브라우저 기본 확인.
- * - 세션 종료 이동(로그아웃 · 만료)은 막지 않는다(leaveNeedsConfirm).
+ * - 세션 종료 이동(로그아웃 · 만료 — sessionExit 표지)은 막지 않는다. 같은 문서(경로 · 영역)를 벗어나는 이동은 경로가 같아도(/model?area=a1 → a2) · 뒤로 가기도 가로챈다(TP2406r-01).
+ * - 보관 전에 대기 중 입력(속성 입력 칸 등)을 먼저 확정하고, 쓰는 동안 생긴 편집까지 사본에 든 뒤에만 이동한다(TP2406r-02).
  */
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { useBlocker, useNavigate, type Location } from 'react-router';
-import { leaveNeedsConfirm } from '../../../session/sessionExit';
+import { isSessionExitNav } from '../../../session/sessionExit';
 import { flashState } from '../../../shell/Toast';
 import type { ModelSession } from '../collabPort';
 import { serverPending, type Keeper } from './keep';
@@ -35,19 +36,29 @@ export function destName(l: Pick<Location, 'pathname' | 'search'>, areaName: (id
 /** 503 다음 화면 토스트 */
 export const keptFlash = (n: number, place: string) => `서버에 저장되지 않은 편집 ${n}건을 이 브라우저에 보관했습니다 — 보관 위치: 마이페이지 › 복구 사본(${place})`;
 
+type Loc = Pick<Location, 'pathname' | 'search'>;
+/** 문서 식별자 — 모델 화면이면 영역(버전은 영역의 지금 작업 버전), 아니면 경로 */
+const docOf = (l: Loc) => (l.pathname === '/model' ? `model:${new URLSearchParams(l.search).get('area') ?? ''}` : l.pathname);
+/** 이 이동을 가로채야 하나 — 서버 미저장 편집이 있고, 이 문서를 벗어나고, 세션 종료 이동이 아닐 때 */
+export function leaveBlocks(pending: boolean, a: { currentLocation: Loc; nextLocation: Loc & { state?: unknown }; historyAction: string }): boolean {
+  return pending && docOf(a.currentLocation) !== docOf(a.nextLocation) && !isSessionExitNav(a.nextLocation.state, a.historyAction);
+}
+
 export interface LeaveGuardProps {
   session: ModelSession;
   keeper: Keeper | null;
   /** ‘<영역> · v<버전>’ */
   place: string;
   areaName(id: string): string | undefined;
+  /** 보관 전에 대기 중 입력을 확정(ModelPage beforeClose) */
+  beforeLeave?(): void;
 }
 
 /** 이동 가로채기 — 확인 창(필요할 때만)을 그린다 */
-export function LeaveGuard({ session, keeper, place, areaName }: LeaveGuardProps) {
+export function LeaveGuard({ session, keeper, place, areaName, beforeLeave }: LeaveGuardProps) {
   const nav = useNavigate();
   const leaving = useRef(false);
-  const blocker = useBlocker((args) => !leaving.current && leaveNeedsConfirm(serverPending(session.getState()), args) && !!keeper);
+  const blocker = useBlocker((args) => !leaving.current && !!keeper && leaveBlocks(serverPending(session.getState()), args));
   const [ask, setAsk] = useState<{ to: Location; n: number; why: string } | null>(null);
   const busy = useRef(false);
 
@@ -57,6 +68,7 @@ export function LeaveGuard({ session, keeper, place, areaName }: LeaveGuardProps
     nav({ pathname: to.pathname, search: to.search, hash: to.hash }, { state: n ? { ...st, ...flashState(keptFlash(n, place), 'info') } : to.state });
   };
   const attempt = async (to: Location): Promise<boolean> => {
+    beforeLeave?.();
     const s = session.getState();
     const n = await keeper!.flush(s.save.why ?? '이동 전 보관');
     if (n === null) return false;

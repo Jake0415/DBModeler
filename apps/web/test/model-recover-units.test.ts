@@ -45,6 +45,143 @@ import { docItems } from '../src/pages/model/recover/items';
 import { applyRows, compareRows, defaultKeys, pickRows } from '../src/pages/model/recover/compare';
 import { delGroups, restoreTrash } from '../src/pages/model/trash/groups';
 import { checkpointRows, memoryCheckpointPort } from '../src/pages/model/history/checkpointPort';
+import { memoryPort } from '../src/pages/model/collabPort';
+import { attachKeep } from '../src/pages/model/recover/keep';
+import { leaveBlocks } from '../src/pages/model/recover/leave';
+import { exitState } from '../src/session/sessionExit';
+
+/** put을 열쇠가 풀릴 때까지 늦추는 메모리 어댑터 */
+function gatedKv() {
+  const kv = memoryKv();
+  let open: () => void = () => {};
+  let gate: Promise<void> | null = null;
+  const put = kv.put.bind(kv);
+  kv.put = async (k, v) => {
+    if (gate) await gate;
+    return put(k, v);
+  };
+  return {
+    kv,
+    hold() {
+      gate = new Promise((r) => (open = r));
+    },
+    release() {
+      gate = null;
+      open();
+    },
+  };
+}
+const tick = () => new Promise((r) => setTimeout(r, 0));
+
+describe('수정 1 — 보관 증명 · 만료 근거 · 이동 판정(TP2406r-01 · 02 · 04 · 05 · 07)', () => {
+  const offlineSession = () => {
+    const port = memoryPort({ seed: sampleSnapshot(), conn: 'offline' });
+    const s = port.open('model:a1:3', { systemCode: 'ERP', area: 'a1', ver: 3 }, null);
+    const edit = (desc: string) => s.doc.transact(() => (s.doc.getMap('entities').get('e-cust') as Y.Map<unknown>).set('desc', desc));
+    return { s, edit };
+  };
+
+  it('[TP2406r-05][ERD-C] 보관됨은 사본 쓰기가 끝난 뒤에만 — 쓰는 중에는 아니다', async () => {
+    const g = gatedKv();
+    const store = createRecoverStore(g.kv, { loadId: 'K' });
+    const { s, edit } = offlineSession();
+    const k = attachKeep(s, { store, user: 'u1', area: 'a1', areaName: '인사관리', ver: 3 });
+    await tick();
+    g.hold();
+    edit('하나');
+    await tick();
+    expect(s.getState().kept).toBe(false);
+    expect(s.getState().save.kind).toBe('err');
+    g.release();
+    await k.settle();
+    expect(s.getState().kept).toBe(true);
+    expect(s.getState().save.kind).toBe('kept');
+    k.destroy();
+  });
+
+  it('[TP2406r-05] 쓰기 실패 = 보관됨 아님 · 저장 안 됨 그대로 · 실패 알림 한 번', async () => {
+    const kv = memoryKv();
+    const store = createRecoverStore(kv, { loadId: 'K' });
+    const { s, edit } = offlineSession();
+    let fails = 0;
+    const k = attachKeep(s, { store, user: 'u1', area: 'a1', areaName: '인사관리', ver: 3, onFail: () => (fails += 1) });
+    await tick();
+    kv.fail = true;
+    edit('하나');
+    await k.settle();
+    expect(s.getState().kept).toBe(false);
+    expect(s.getState().save.kind).toBe('err');
+    expect(fails).toBe(1);
+    k.destroy();
+  });
+
+  it('[TP2406r-05] markKept(false)는 이미 보관됨이던 저장 상태도 저장 안 됨으로 되돌린다', async () => {
+    const { s, edit } = offlineSession();
+    edit('하나');
+    s.markKept!(true);
+    expect(s.getState().save.kind).toBe('kept');
+    s.markKept!(false);
+    expect(s.getState().save.kind).toBe('err');
+  });
+
+  it('[TP2406r-02][BH-model-503] 쓰는 동안 생긴 편집도 사본에 들어간 뒤에야 flush가 끝난다', async () => {
+    const g = gatedKv();
+    const store = createRecoverStore(g.kv, { loadId: 'K' });
+    const { s, edit } = offlineSession();
+    const k = attachKeep(s, { store, user: 'u1', area: 'a1', areaName: '인사관리', ver: 3 });
+    await tick();
+    edit('하나');
+    await k.settle();
+    g.hold();
+    const p = k.flush('이동 전 보관');
+    await tick();
+    edit('둘'); // 쓰기 대기 중 편집
+    g.release();
+    expect(await p).toBeGreaterThan(0);
+    const L = await store.list('u1');
+    expect(L[0]!.copy.entities.find((e) => e.id === 'e-cust')!.desc).toBe('둘');
+    k.destroy();
+  });
+
+  it('[TP2406r-04][BH-model-511] 다른 버전 사본은 확정 근거가 없으면 남긴다(v3 탭이 v4 사본을 지우지 않음)', async () => {
+    const NOWX = Date.now();
+    expect(recoverState({ at: NOWX, ver: 4 }, { now: NOWX, version: EDIT })).toBe('locked');
+    const kv = memoryKv();
+    const st = createRecoverStore(kv, { loadId: 'K' });
+    const base = sampleSnapshot();
+    const copy = clone(base);
+    copy.memos = [];
+    await st.save({ user: 'u1', area: 'a1', areaName: '', ver: 4, why: '', base, copy, update: new Uint8Array() });
+    await st.save({ user: 'u1', area: 'a1', areaName: '', ver: 2, why: '', base, copy, update: new Uint8Array(), key: recoveryKey('u1', 'a1', 2, 'Z') });
+    expect(await st.purge('u1', 'a1', () => EDIT)).toBe(1); // v2(확정 v2 이하)만
+    expect((await st.list('u1')).map((c) => c.ver)).toEqual([4]);
+  });
+
+  it('[TP2406r-01][TP2406r-09] 이동 판정 — 같은 문서(영역 · 버전)만 통과, 영역 전환 · 뒤로 가기는 가로챔, 세션 종료 표지는 통과', () => {
+    const cur = { pathname: '/model', search: '?area=a1' };
+    const nx = (search: string, pathname = '/model', state: unknown = null) => ({ pathname, search, state });
+    expect(leaveBlocks(true, { currentLocation: cur, nextLocation: nx('?area=a1&focus=e-cust'), historyAction: 'PUSH' })).toBe(false);
+    expect(leaveBlocks(true, { currentLocation: cur, nextLocation: nx('?area=a2'), historyAction: 'PUSH' })).toBe(true);
+    expect(leaveBlocks(true, { currentLocation: cur, nextLocation: nx('', '/mypage'), historyAction: 'POP' })).toBe(true);
+    expect(leaveBlocks(true, { currentLocation: cur, nextLocation: nx('?area=a1', '/model'), historyAction: 'POP' })).toBe(false);
+    expect(leaveBlocks(true, { currentLocation: cur, nextLocation: nx('', '/login', exitState(null)), historyAction: 'PUSH' })).toBe(false);
+    expect(leaveBlocks(false, { currentLocation: cur, nextLocation: nx('?area=a2'), historyAction: 'PUSH' })).toBe(false);
+  });
+
+  it('[TP2406r-07][BH-model-506] 사본이 지운 엔터티에 동료가 새로 이은 관계 = 삭제 영향에 포함 · 기본 해제(확인 전 적용 안 함)', () => {
+    const base = sampleSnapshot();
+    const copy = clone(base);
+    copy.entities = copy.entities.filter((e) => e.id !== 'e-prod');
+    const server = clone(base);
+    server.relations.push({ id: 'r-new', from: 'e-cust', to: 'e-prod', kind: 'nonid', name: '구매하다', card: '0n', opt: 'must', onDelete: 'none', imp: null, fk: [] });
+    const rows = compareRows(base, copy, server);
+    const e = rows.find((r) => r.key === 'E:e-prod')!;
+    expect(e.op).toBe('del');
+    expect(e.guard).toEqual(['구매하다']);
+    expect(e.both).toBe(true);
+    expect(defaultKeys(rows)).toEqual([]);
+  });
+});
 
 const clone = (s: Snapshot): Snapshot => JSON.parse(JSON.stringify(s)) as Snapshot;
 const DAY = 864e5;

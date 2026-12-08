@@ -19,6 +19,7 @@ import { viewportWidth } from '../../shell/treeMin';
 import { useDocTitle } from '../useDocTitle';
 import { AreaFail, NEED_VIEW, useAreaSystem } from '../ddl/AreaHead';
 import { authRedirect, forbiddenPath } from '../../session/authRedirect';
+import { exitState } from '../../session/sessionExit';
 import { safeReturnTo } from '../../session/returnTo';
 import { CatalogError, areasKey, useSystems } from '../system/useCatalog';
 import { josa } from '../system/areaRules';
@@ -47,7 +48,7 @@ import { attachKeep, type Keeper } from './recover/keep';
 import { LeaveGuard } from './recover/leave';
 import { useRecoverBand } from './recover/RecoverBand';
 import { recoverStore } from './recover/store';
-import { ImportBand, ImportUndoDialog, useImportBatches } from './imports/ImportUndo';
+import { ImportBand, ImportUndoDialog, undoableInVersion, useImportBatches } from './imports/ImportUndo';
 import { historyKey } from '../import-excel/Done';
 import { WorkPanel, type WorkTab } from './panel/WorkPanel';
 import { checkpointPort } from './history/checkpointPort';
@@ -474,11 +475,16 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
   const here = useLocation();
   const hereRef = useRef(here.pathname + here.search);
   hereRef.current = here.pathname + here.search;
+  /** 보관 쓰기가 끝난 뒤의 kept로 문구를 정한다(TP2406r-05 — 쓰기 전에는 ‘보관했습니다’라고 말하지 않는다) */
+  const afterKeep = (fn: (kept: boolean, keep: string) => void) =>
+    void (open.keeper?.settle() ?? Promise.resolve()).then(() => {
+      if (open.closed) return;
+      const kept = session.getState().kept;
+      fn(kept, kept ? '이 브라우저에 복구 사본으로 보관했습니다(마이페이지 › 복구 사본)' : '이 브라우저에도 보관하지 못했습니다 — 편집은 이 화면에만 있습니다');
+    });
   useEffect(
     () =>
       session.onEvent((e) => {
-        const keptNow = session.getState().kept;
-        const keep = keptNow ? '이 브라우저에 복구 사본으로 보관했습니다(마이페이지 › 복구 사본)' : '이 브라우저에도 보관하지 못했습니다 — 편집은 이 화면에만 있습니다';
         switch (e.t) {
           case 'reconnected':
             if (!e.n) toast('다시 연결했습니다 — 끊긴 동안 내 편집이 없어 그대로입니다', 'info');
@@ -488,18 +494,19 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
               const c = open.keeper?.takeClear();
               if (!c) toast(head, 'success');
               else void c.then((ok) => toast(`${head} · ${ok ? '이 탭의 브라우저 보관본은 지웠습니다' : '이 탭의 브라우저 보관본은 지우지 못했습니다(마이페이지 › 복구 사본에서 지우세요)'}`, ok ? 'success' : 'info'));
-            } else toast(`다시 연결했지만 서버에 저장하지 못했습니다(${e.why ?? '서버 미저장'}) — 편집 ${e.n}건은 ${keep}${keptNow ? '. 새로고침하면 [비교]로 골라 적용합니다' : ''}`, 'danger');
+            } else afterKeep((kept, keep) => toast(`다시 연결했지만 서버에 저장하지 못했습니다(${e.why ?? '서버 미저장'}) — 편집 ${e.n}건은 ${keep}${kept ? '. 새로고침하면 [비교]로 골라 적용합니다' : ''}`, 'danger'));
             return;
           case 'saved':
             toast('저장했습니다', 'success');
             return;
           case 'rejected':
             // 목업 notSaved(2260) — 떼어 둔 편집은 다시 보내지 않는다(D-040 ②). 새로고침하면 새 문서로 서버본을 다시 받는다
-            toast(`이 편집은 화면에는 반영했지만 서버에 저장하지 못했습니다(${e.why}). ${keep} · 이력 · 감사 · 알림에는 남기지 않았습니다 — 새로고침한 뒤 다시 하세요`, 'danger', [{ label: '새로고침', fn: reload }]);
+            afterKeep((_k, keep) => toast(`이 편집은 화면에는 반영했지만 서버에 저장하지 못했습니다(${e.why}). ${keep} · 이력 · 감사 · 알림에는 남기지 않았습니다 — 새로고침한 뒤 다시 하세요`, 'danger', [{ label: '새로고침', fn: reload }]));
             return;
           case 'login': {
             const to = authRedirect(401, { code: e.code, message: '' }, safeReturnTo(hereRef.current));
-            if (to) nav(to.to, { replace: true });
+            // 세션 종료 표지(TP2406r-09) — 미저장 편집 · 보관 실패여도 이동 가로채기에 막히지 않고 로그인으로
+            if (to) nav(to.to, { replace: true, state: exitState(null) });
             return;
           }
           case 'gone':
@@ -532,15 +539,15 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
   useEffect(() => {
     if (!state.lock) return;
     // 서버가 확인하지 않은 내 편집이 있으면 그 편집의 처리(032 ~ 035), 없으면 상태가 바뀌었다는 안내(426 · 428)
-    const text = state.unsaved > 0 ? lockToast(state.lock, area.version.ver, state.kept) : runtimeBlock(access, state.lock)!;
-    toast(text, 'danger', [{ label: '새로고침', fn: reload }]);
+    const lock = state.lock;
+    if (state.unsaved > 0) afterKeep((kept) => toast(lockToast(lock, area.version.ver, kept), 'danger', [{ label: '새로고침', fn: reload }]));
+    else toast(runtimeBlock(access, lock)!, 'danger', [{ label: '새로고침', fn: reload }]);
     // 잠김 사유가 바뀔 때 한 번
   }, [lockKey]);
   const failed = state.save.retry;
   useEffect(() => {
     if (!failed) return;
-    const keep = state.kept ? '이 브라우저에 복구 사본으로 보관했습니다(마이페이지 › 복구 사본)' : '이 브라우저에도 보관하지 못했습니다 — 편집은 이 화면에만 있습니다';
-    toast(`서버에 저장하지 못했습니다 — 편집은 화면에 있고 ${keep}. [다시 시도]를 누르세요`, 'danger', [{ label: '다시 시도', fn: retrySave }]);
+    afterKeep((_k, keep) => toast(`서버에 저장하지 못했습니다 — 편집은 화면에 있고 ${keep}. [다시 시도]를 누르세요`, 'danger', [{ label: '다시 시도', fn: retrySave }]));
   }, [failed]);
   // 열 때 한 번 — 사용 중지 영역 안내(BH-model-003)
   const openToast = access.state === 'dim' ? access.openToast : undefined;
@@ -965,25 +972,27 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
         : null;
   const rec = useRecoverBand({ session, state, store: recoverStore(), ownKey: open.keeper?.key ?? null, me: me.id, area, editable, canRun: guard, focus: q.get('recover') === '1', rkey: q.get('rkey'), toast, onView: () => void nav('/mypage#recovery'), onCount: setCopies });
   const imps = useImportBatches(area.id, !perf).data ?? [];
-  const impBand = editable && !perf && imps[0] ? <ImportBand areaId={area.id} ver={area.version.ver} batch={imps[0]} onUndo={(b) => guard() && setUndoOf(b)} /> : null;
+  // 이 버전에서 취소할 수 있는 묶음만(TP2406r-08) — 계약에 버전 칸이 없으면 비어 띠 · 메뉴 · 패널 버튼이 숨는다
+  const undoImps = imps.filter((b) => undoableInVersion(b, area.version.ver));
+  const impBand = editable && !perf && undoImps[0] ? <ImportBand areaId={area.id} ver={area.version.ver} batch={undoImps[0]} onUndo={(b) => guard() && setUndoOf(b)} /> : null;
   const cps = checkpointPort();
-  const noImp = '취소할 가져오기가 없습니다 — 이 버전에서 가져온 엔터티가 남아 있지 않습니다';
+  const latestImp = undoImps[0];
   const workMenu = perf
     ? undefined
     : {
         work: cps ? () => setWork('cps') : null,
         trash: hasRole ? { n: delGroups(doc, { me: me.id }).length, fn: () => setWork('trash') } : null,
-        impundo: hasRole
-          ? {
-              label: imps[0] ? `가져오기 취소(${fmtAt(imps[0].appliedAt)} · ${imps[0].tables}개)…` : '가져오기 취소…',
-              why: imps[0] ? workWhy : noImp,
-              fn: () => {
-                const w = imps[0] ? workWhy : noImp;
-                if (w) return toast(w, 'info');
-                if (guard()) setUndoOf(imps[0]!);
-              },
-            }
-          : null,
+        impundo:
+          hasRole && latestImp
+            ? {
+                label: `가져오기 취소(${fmtAt(latestImp.appliedAt)} · ${latestImp.tables}개)…`,
+                why: workWhy,
+                fn: () => {
+                  if (workWhy) return toast(workWhy, 'info');
+                  if (guard()) setUndoOf(latestImp);
+                },
+              }
+            : null,
       };
   const nameOf = (id: string) => state.others.find((o) => o.id === id)?.name;
   const ctx: ModelCtx = { me, area, system, doc, session, state, items, access, layout, viewId, tool, selected, selAttr, layoutBusy, canUndo: um.undoStack.length > 0, canRedo: um.redoStack.length > 0, actions, g: G.g };
@@ -1126,6 +1135,7 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
             names={nameOf}
             imports={imps}
             onUndoImport={(b) => setUndoOf(b)}
+            canUndo={(b) => undoableInVersion(b, area.version.ver)}
             cps={cps}
             toast={toast}
           />
@@ -1134,7 +1144,7 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
       {G.portal}
       {rec.dialog}
       {undoOf && <ImportUndoDialog areaId={area.id} batch={undoOf} canRun={guard} onClose={() => setUndoOf(null)} />}
-      {!perf && <LeaveGuard session={session} keeper={open.keeper ?? null} place={`${area.name} · v${area.version.ver}`} areaName={(id) => (id === area.id ? area.name : undefined)} />}
+      {!perf && <LeaveGuard session={session} keeper={open.keeper ?? null} place={`${area.name} · v${area.version.ver}`} areaName={(id) => (id === area.id ? area.name : undefined)} beforeLeave={() => [...open.beforeClose].forEach((fn) => fn())} />}
       {delEnt && (
         <DeleteEntityDialog
           entity={delEnt}

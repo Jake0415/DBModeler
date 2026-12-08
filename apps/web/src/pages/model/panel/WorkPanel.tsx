@@ -40,6 +40,8 @@ export interface WorkPanelProps {
   names(id: string): string | undefined;
   imports: ModelImportHistoryEntry[];
   onUndoImport(b: ModelImportHistoryEntry): void;
+  /** 이 버전에서 취소할 수 있는 묶음인가(TP2406r-08 — 아니면 [가져오기 취소…]를 그리지 않음) */
+  canUndo(b: ModelImportHistoryEntry): boolean;
   /** 작업본 시점 포트 — 없으면 탭을 그리지 않는다 */
   cps: CheckpointPort | null;
   toast(text: string, type: ToastType, acts?: ToastAction[]): void;
@@ -153,7 +155,7 @@ export function WorkPanel(p: WorkPanelProps) {
                 {b.fileName ? `${b.fileName} · ` : ''}엔터티 {b.tables}개{b.excluded ? ` · 뺀 테이블 ${b.excluded}` : ''}
                 {b.byName ? ` · ${b.byName}` : ''}
               </div>
-              {p.act && (
+              {p.act && p.canUndo(b) && (
                 <div className="flex u-mt-4">
                   <button type="button" className={`btn sm${dim ? ' disabled' : ''}`} data-wiu={b.id} {...dis} onClick={() => !blocked() && p.onUndoImport(b)}>
                     가져오기 취소…

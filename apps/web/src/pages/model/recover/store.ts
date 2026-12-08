@@ -128,10 +128,11 @@ export interface VersionInfo {
 export function recoverState(c: { at: number; ver: number; base?: Snapshot }, ctx: { now: number; version: VersionInfo | null; server?: LiveItems }): RecoverStateName {
   const v = ctx.version;
   if (!v) return 'expired';
-  if (c.ver < v.ver || (v.baseVer !== null && c.ver <= v.baseVer) || c.ver > v.ver) return 'expired';
-  if (v.state === 'confirmed') return 'expired';
+  // 만료는 근거가 있을 때만(TP2406r-04): 보관 기간 지남 · 그 버전이 확정됨(확정 기준 버전 이하 · 지금 버전이 확정본)
   if (ctx.now - c.at > RECOVER_DAYS * DAY) return 'expired';
-  if (v.state !== 'edit') return 'locked';
+  if ((v.baseVer !== null && c.ver <= v.baseVer) || (c.ver === v.ver && v.state === 'confirmed')) return 'expired';
+  // 다른 버전이고 확정 여부를 모르면 남긴다 — 비교만
+  if (c.ver !== v.ver || v.state !== 'edit') return 'locked';
   if (ctx.server && c.base && countChanged(docItems(c.base), docItems(ctx.server)) > 0) return 'changed';
   return 'ok';
 }

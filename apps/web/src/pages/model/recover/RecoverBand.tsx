@@ -13,6 +13,7 @@ import type { ToastAction, ToastType } from '../../../shell/Toast';
 import { LOCAL, type ModelSession, type SessionState } from '../collabPort';
 import { applyRows, compareRows, type Row } from './compare';
 import { CompareDialog } from './CompareDialog';
+import { confirmedServer, serverPending } from './keep';
 import { recoverState, type RecoverCopy, type RecoverStateName, type RecoverStore } from './store';
 
 export const fmtAt = (t: number | string): string => {
@@ -72,6 +73,10 @@ export function useRecoverBand(p: RecoverBandProps): { band: ReactNode; dialog: 
   const [found, setFound] = useState<Found | null>(null);
   const [count, setCount] = useState(0);
   const [cmp, setCmp] = useState(false);
+  /** 창에 보인 행(실행 직전 대조의 기준 — TP2406r-06) · 창 다시 그리기 번호 · 창 안내 */
+  const [shown, setShown] = useState<Row[]>([]);
+  const [dlg, setDlg] = useState(0);
+  const [note, setNote] = useState('');
   const [tick, setTick] = useState(0);
   const ready = p.state.conn === 'online';
   const purged = useRef(false);
@@ -92,12 +97,14 @@ export function useRecoverBand(p: RecoverBandProps): { band: ReactNode; dialog: 
       const L = (await p.store.list(p.me, p.area.id)).filter((c) => c.key !== p.ownKey && recoverState(c, { now, version: versionOf(c) }) !== 'expired');
       const live: Found[] = [];
       for (const c of L) {
-        const rows = compareRows(c.base, c.copy, server());
+        // 사본을 지우는 판정은 저장이 확인된 서버본으로(TP2406r-03) — 미확인 편집이 남아 있으면 지우지 않는다
+        const sure = confirmedServer(p.session);
+        const rows = compareRows(c.base, c.copy, sure);
         if (!rows.length) {
-          await p.store.del(p.me, c.key); // 서버에 이미 다 있음 — 옮길 것 없음
+          if (!serverPending(p.session.getState())) await p.store.del(p.me, c.key); // 서버에 이미 다 있음 — 옮길 것 없음
           continue;
         }
-        live.push({ c, rows, state: recoverState(c, { now, version: versionOf(c), server: server() }), more: 0 });
+        live.push({ c, rows, state: recoverState(c, { now, version: versionOf(c), server: sure }), more: 0 });
       }
       if (stop) return;
       setCount(live.length);
@@ -117,10 +124,17 @@ export function useRecoverBand(p: RecoverBandProps): { band: ReactNode; dialog: 
     band.current?.scrollIntoView?.({ block: 'nearest' });
     const b = band.current?.querySelector<HTMLButtonElement>(applyOk(found) ? '#rec-apply' : '#rec-cmp');
     b?.focus();
-    if (found.state === 'locked') setCmp(true);
+    if (found.state === 'locked') openCmp(found.c);
   }, [found]);
 
   const applyOk = (f: Found) => p.editable && f.state === 'ok';
+  /** 비교 창 열기 — 지금 서버본과 다시 비교한 행으로 */
+  function openCmp(x: RecoverCopy, msg = '') {
+    setShown(compareRows(x.base, x.copy, server()));
+    setNote(msg);
+    setDlg((d) => d + 1);
+    setCmp(true);
+  }
   if (!found) return { band: null, dialog: null, count };
   const { c, rows, state, more } = found;
   const sameVer = c.ver === p.area.version.ver;
@@ -134,9 +148,17 @@ export function useRecoverBand(p: RecoverBandProps): { band: ReactNode; dialog: 
           : '지금은 이 영역을 편집할 수 없어 비교만 할 수 있습니다';
 
   /** 고른 행 옮기기 — 갱신 1회 · 서버 저장 확인 뒤 보관본 정리(남은 행은 그대로) */
-  const apply = async (keys: string[], lone: string[] = []): Promise<string | null> => {
+  const apply = async (keys: string[], lone: string[] = [], seen: Row[] = shown): Promise<string | null> => {
     if (!p.canRun()) return null;
     const cur = compareRows(c.base, c.copy, server());
+    // 실행 직전 대조(TP2406r-06) — 창에 보인 뒤 서버에서 바뀐(새로 충돌한) 고른 행은 선택을 풀고 다시 확인받는다
+    const was = new Map(seen.map((r) => [r.key, r]));
+    const now = new Map(cur.map((r) => [r.key, r]));
+    const moved = keys.filter((k) => { const a = was.get(k), b = now.get(k); return !a || !b || a.now !== b.now || a.both !== b.both || a.dead !== b.dead; });
+    if (moved.length) {
+      openCmp(c, `그사이 서버에서 바뀐 항목 ${moved.length}개의 선택을 풀었습니다 — 다시 확인한 뒤 누르세요`);
+      return null;
+    }
     const r = applyRows(p.session.doc, cur, keys, { by: p.me, origin: LOCAL, lone });
     if (!r.done.length) return '옮길 수 있는 항목이 없습니다 — 대상이 없어졌거나 함께 골라야 하는 항목이 빠졌습니다';
     const saved = await waitSaved(p.session);
@@ -146,7 +168,7 @@ export function useRecoverBand(p: RecoverBandProps): { band: ReactNode; dialog: 
       setTick((n) => n + 1);
       return null;
     }
-    const left = compareRows(c.base, c.copy, server()).length;
+    const left = compareRows(c.base, c.copy, confirmedServer(p.session)).length;
     const res = await p.store.rebase(p.me, c.key, left);
     p.toast(
       `보관본에서 ${r.done.length}개 항목을 옮겨 서버에 저장했습니다${res > 0 ? ` — 남은 ${res}개 항목은 보관본에 그대로 있습니다` : res < 0 ? ' — 보관본은 지우지 못했습니다(브라우저 저장소 확인)' : ' — 보관본은 지웠습니다'}`,
@@ -158,9 +180,11 @@ export function useRecoverBand(p: RecoverBandProps): { band: ReactNode; dialog: 
   const applyAll = () => {
     if (!p.canRun()) return;
     const cur = compareRows(c.base, c.copy, server());
-    // WR-05: 양쪽 다 바뀜 · 대상 없음이 하나라도 있으면 창을 열어 고르게 한다
-    if (cur.some((r) => r.both || r.dead)) return setCmp(true);
-    void apply(cur.map((r) => r.key));
+    // WR-05 · TP2406r-06: 실행 직전에 다시 대조 — 서버본이 base와 달라졌거나 양쪽 다 바뀜 · 대상 없음이 있으면 바로 덮지 않고 창을 연다
+    const st = recoverState(c, { now: Date.now(), version: versionOf(c), server: server() });
+    if (st !== 'ok' || cur.some((r) => r.both || r.dead)) return openCmp(c);
+    setShown(cur);
+    void apply(cur.map((r) => r.key), [], cur);
   };
   const drop = async () => {
     const ok = await p.store.del(p.me, c.key);
@@ -186,7 +210,7 @@ export function useRecoverBand(p: RecoverBandProps): { band: ReactNode; dialog: 
           {c.why ? ` · ${c.why}` : ''}
           {more > 0 ? ` · 보관본 ${more}개 더` : ''}) — {tail}
         </div>
-        <button type="button" className="btn sm" id="rec-cmp" onClick={() => setCmp(true)}>
+        <button type="button" className="btn sm" id="rec-cmp" onClick={() => openCmp(c)}>
           비교
         </button>
         {applyOk(found) && (
@@ -211,7 +235,9 @@ export function useRecoverBand(p: RecoverBandProps): { band: ReactNode; dialog: 
               {p.editable && state !== 'locked' ? '' : <b> 지금은 이 영역을 편집할 수 없어 비교만 합니다.</b>}
             </>
           }
-          rows={compareRows(c.base, c.copy, server())}
+          key={dlg}
+          note={note}
+          rows={shown}
           mode="recover"
           editable={p.editable && state !== 'locked'}
           okLabel="고른 항목 적용"

@@ -12,7 +12,10 @@ const FIELD: Record<string, string> = { name: '이름', phys: '물리명', desc:
 /** 행의 요약 — 시점 비교는 되살아남 · 지운 항목으로 · 값 되돌림 */
 export function rowDetail(r: Row, mode: 'recover' | 'history'): string {
   if (r.op === 'add') return mode === 'history' ? '되살아남' : '새로 만듦';
-  if (r.op === 'del') return mode === 'history' ? '지운 항목으로' : '지움';
+  if (r.op === 'del') {
+    const head = mode === 'history' ? '지운 항목으로' : '지움';
+    return r.guard.length ? `${head} — 동료가 새로 이은 관계 ${r.guard.map((g) => `‘${g}’`).join(' · ')}도 함께 지워집니다` : head;
+  }
   const f = [...new Set(r.fields.map((k) => FIELD[k] ?? k))].join(' · ');
   const head = mode === 'history' ? '값 되돌림' : '값 바꿈';
   return `${head}${f ? ` — ${f}` : ''}${r.both && r.nowName ? ` (서버: ${r.nowName})` : ''}`;
@@ -32,13 +35,15 @@ export interface CompareDialogProps {
   onClose(): void;
   /** 바닥 왼쪽 버튼(전체 되돌리기… · 보관본 버리기) */
   extra?: ReactNode;
+  /** 처음 보일 안내(다시 대조해 선택을 풀었을 때 등) */
+  note?: string;
 }
 
 export function CompareDialog(p: CompareDialogProps) {
   const ok0 = useMemo(() => defaultKeys(p.rows), [p.rows]);
   const [keys, setKeys] = useState<string[]>(ok0);
   const [lone, setLone] = useState<string[]>([]);
-  const [msg, setMsg] = useState('');
+  const [msg, setMsg] = useState(p.note ?? '');
   const [busy, setBusy] = useState(false);
   const first = useRef<HTMLButtonElement>(null);
   useEffect(() => {

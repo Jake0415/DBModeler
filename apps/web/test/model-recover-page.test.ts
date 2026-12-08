@@ -324,10 +324,12 @@ describe('지운 항목', () => {
 });
 
 describe('가져오기 취소', () => {
+  // 계약에 버전이 오면(현재 버전 묶음) — ver 칸이 있는 이력만 취소 대상(TP2406r-08)
+  const verEntry = (o: Parameters<typeof histEntry>[0] = {}) => ({ ...histEntry(o), ver: 3 }) as ReturnType<typeof histEntry>;
   it('[BH-model-517][BH-model-518][W-1] 띠 · dryRun 목록(가져온 뒤 고침 기본 남김 · 지움 · 다시 가져옴 못 고름) · 두 번 눌러 실행', async () => {
     const { imp } = await open('/model?area=a1', 'tmod', {
       imports: (f) => {
-        f.history = [histEntry({ id: 'imp-1', tables: 3, fileName: '인사.xlsx' })];
+        f.history = [verEntry({ id: 'imp-1', tables: 3, fileName: '인사.xlsx' })];
         f.undoPlan = { areaDeleted: false, changeBatchId: null, dryRun: true, relations: 1, remove: 2, seq: 7, edited: [
           { at: '2026-12-08T02:00:00.000Z', by: 'u2', byName: '박설계', itemId: 'e-x', name: '사원', removed: false },
           { at: '2026-12-08T02:00:00.000Z', by: 'u2', byName: '박설계', itemId: 'e-y', name: '부서', removed: true },
@@ -356,7 +358,7 @@ describe('가져오기 취소', () => {
   it('[BH-model-518][W-1] 403(서버 재검사) = 토스트 이유 · 창 닫힘 · [닫기] 띠 안내', async () => {
     await open('/model?area=a1', 'tmod', {
       imports: (f) => {
-        f.history = [histEntry()];
+        f.history = [verEntry()];
         f.queue.undo = [{ status: 403, body: { code: 'FORBIDDEN_ROLE', message: '권한이 없습니다. 이 작업을 할 수 없습니다. 관리자에게 문의하세요' } }];
       },
     });
@@ -370,7 +372,7 @@ describe('가져오기 취소', () => {
   });
 
   it('[BH-model-517][BH-model-523] 결재 중 = 띠 없음 · 더 보기 가져오기 취소 흐리게 + 이유', async () => {
-    await open('/model?area=a1', 'tmod', { state: 'review', imports: (f) => (f.history = [histEntry()]) });
+    await open('/model?area=a1', 'tmod', { state: 'review', imports: (f) => (f.history = [verEntry()]) });
     await act(async () => {
       await new Promise((r) => setTimeout(r, 10));
     });
@@ -497,5 +499,118 @@ describe('마이페이지 › 복구 사본', () => {
     await waitFor(() => expect(toasts()).toContain('복구 사본을 지웠습니다'));
     await waitFor(() => expect($('#rc-body')!.textContent).toBe('이 브라우저에 보관된 복구 사본이 없습니다 — 서버에 저장되지 않은 편집이 생기면 여기에 보관됩니다'));
     expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['프로필', '보안', '복구 사본']);
+  });
+});
+
+describe('수정 1 — 저장 증명 전에는 지우지도 놓지도 보관됐다고 말하지도 않는다', () => {
+  const base = sampleSnapshot();
+  const mine = () => {
+    const c = clone(base);
+    c.entities[0]!.desc = '보관본 설명';
+    return c;
+  };
+  async function openCopy(path: string, copy: Snapshot | null, o: { port?: MemoryPortOptions } = {}) {
+    const kv = memoryKv();
+    const store = createRecoverStore(kv, { loadId: 'T' });
+    if (copy) await createRecoverStore(kv, { loadId: 'OTHER' }).save({ user: 'tmod', area: 'a1', areaName: '인사관리', ver: 3, why: '연결 끊김', base, copy, update: new Uint8Array([1]) });
+    restores.push(installRecoverStore(store));
+    const mp = useMemoryPort({ seed: sampleSnapshot(), ...o.port });
+    restores.push(mp.restore);
+    const view = renderApp(path, fakeCatalog(meOf('tmod'), [ERP], [A1()]).responder);
+    await waitFor(() => expect($('#world .react-flow__node')).toBeTruthy());
+    await act(async () => {
+      await store.ready();
+    });
+    return { view, store, kv, control: mp.control, doc: () => mp.control.session!.doc };
+  }
+
+  it('[TP2406r-01][BH-model-503] ACK 대기 중 다른 영역으로 이동 = 가로채서 보관한 뒤 이동', async () => {
+    const { view, store, doc } = await openCopy('/model?area=a1', null, { port: { ackDelay: 100000 } });
+    edit(doc(), 'ACK 대기');
+    expect($('#savest')!.textContent).toBe('저장 중');
+    await view.go('/model?area=a2');
+    await waitFor(() => expect(loc()).toBe('/model?area=a2'));
+    const L = await store.list('tmod', 'a1');
+    expect(L).toHaveLength(1);
+    expect(L[0]!.copy.entities.find((e) => e.id === 'e-cust')!.desc).toBe('ACK 대기');
+  });
+
+  it('[TP2406r-01][BH-model-503] 뒤로 가기도 가로챈다', async () => {
+    const kv = memoryKv();
+    const store = createRecoverStore(kv, { loadId: 'T' });
+    restores.push(installRecoverStore(store));
+    const mp = useMemoryPort({ seed: sampleSnapshot(), ackDelay: 100000 });
+    restores.push(mp.restore);
+    const view = renderApp('/mypage', fakeCatalog(meOf('tmod'), [ERP], [A1()]).responder);
+    await view.go('/model?area=a1');
+    await waitFor(() => expect($('#world .react-flow__node')).toBeTruthy());
+    await act(async () => {
+      await store.ready();
+    });
+    edit(mp.control.session!.doc, '뒤로 전');
+    await view.go(-1);
+    await waitFor(() => expect(loc()).toBe('/mypage'));
+    expect(await store.list('tmod', 'a1')).toHaveLength(1);
+  });
+
+  it('[TP2406r-03][Q-S2] 적용이 서버 저장에 실패하고 새 보관까지 실패해도 원래 사본은 남는다', async () => {
+    const { store, kv, control } = await openCopy('/model?area=a1', mine());
+    await waitFor(() => expect($('#rec-apply')).toBeTruthy());
+    act(() => control.failNextSave());
+    kv.fail = true;
+    fireEvent.click($('#rec-apply')!);
+    await waitFor(() => expect(toasts()).toContain('보관본에서 1개 항목을 옮겼지만 아직 서버에 저장하지 못했습니다 — 보관본은 그대로 둡니다'));
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    kv.fail = false;
+    const L = await store.list('tmod');
+    expect(L.filter((c) => c.key.endsWith(':OTHER'))).toHaveLength(1);
+  });
+
+  it('[TP2406r-06][Q-S3] 띠가 뜬 뒤 동료가 같은 항목을 바꾸면 [적용]은 바로 덮지 않고 비교 창을 연다', async () => {
+    const { control, doc } = await openCopy('/model?area=a1', mine());
+    await waitFor(() => expect($('#rec-apply')).toBeTruthy());
+    act(() => control.remote((d) => (d.getMap('entities').get('e-cust') as Y.Map<unknown>).set('desc', '동료 설명')));
+    fireEvent.click($('#rec-apply')!);
+    await waitFor(() => expect($('#rc-t')).toBeTruthy());
+    expect($('tr[data-key="E:e-cust"] input')!.matches(':checked')).toBe(false);
+    expect(liveItems(doc()).entities.find((e) => e.id === 'e-cust')!.desc).toBe('동료 설명');
+  });
+
+  it('[TP2406r-06][BH-model-506] 비교 창이 열린 사이 새로 충돌한 행은 선택을 풀고 다시 확인받는다', async () => {
+    const { control, doc } = await openCopy('/model?area=a1', mine());
+    await waitFor(() => expect($('#rec-cmp')).toBeTruthy());
+    fireEvent.click($('#rec-cmp')!);
+    expect($('tr[data-key="E:e-cust"] input')!.matches(':checked')).toBe(true);
+    act(() => control.remote((d) => (d.getMap('entities').get('e-cust') as Y.Map<unknown>).set('desc', '동료 설명')));
+    fireEvent.click($('#rc-ok')!);
+    await waitFor(() => expect($('#rc-msg')!.textContent).toBe('그사이 서버에서 바뀐 항목 1개의 선택을 풀었습니다 — 다시 확인한 뒤 누르세요'));
+    expect($('tr[data-key="E:e-cust"] input')!.matches(':checked')).toBe(false);
+    expect($('tr[data-key="E:e-cust"]')!.textContent).toContain('양쪽 다 바뀜');
+    expect(liveItems(doc()).entities.find((e) => e.id === 'e-cust')!.desc).toBe('동료 설명');
+  });
+
+  it('[TP2406r-05] 보관 쓰기 실패 = 저장 안 됨 그대로 · 실패 안내', async () => {
+    const { kv, control, doc } = await openCopy('/model?area=a1', null);
+    kv.fail = true;
+    act(() => control.setConn('offline'));
+    edit(doc(), '하나');
+    await waitFor(() => expect(toasts()).toContain('이 브라우저에도 보관하지 못했습니다 — 편집은 이 화면에만 있습니다(저장 안 됨 · 브라우저 보관도 실패)'));
+    expect($('#savest')!.textContent).toBe('저장 안 됨 · 연결 끊김');
+    expect($('#ban-off')!.textContent).toContain('이 화면에만 있습니다');
+  });
+
+  it('[TP2406r-08][BH-model-517] 이력에 버전이 없으면(계약 부족) 가져오기 취소 띠 · 메뉴 · 패널 버튼을 숨긴다', async () => {
+    await open('/model?area=a1&trash=1', 'tmod', { imports: (f) => (f.history = [histEntry()]) });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 10));
+    });
+    expect($('#ban-imp')).toBeNull();
+    fireEvent.click($('#wk-tab-imp')!);
+    await waitFor(() => expect($('#wk-imp')!.textContent).toContain('인사.xlsx'));
+    expect($('[data-wiu]')).toBeNull();
+    more();
+    expect($('#mi-impundo')).toBeNull();
   });
 });

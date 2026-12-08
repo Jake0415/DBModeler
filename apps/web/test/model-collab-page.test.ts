@@ -271,6 +271,17 @@ describe('상태 알림 · 닫기 사유(BH-model-028 · 033 · 034 · 035 · 43
     fh.close('session-expired');
     await waitFor(() => expect(loc()).toBe(`/login?from=%2Fmodel%3Farea%3D${AREA}&expired=1`));
   });
+  it('[TP2406r-09][BH-model-034] 미저장 편집 + 브라우저 보관 실패여도 session-expired = 이동 확인 창 없이 로그인으로', async () => {
+    const { fh } = await open();
+    fh.accept();
+    await ready();
+    fh.run((s) => (s.deferAcks = true));
+    fireEvent.click(node('e-cust'));
+    key('ArrowDown', { shiftKey: true });
+    fh.close('session-expired');
+    await waitFor(() => expect(loc()).toBe(`/login?from=%2Fmodel%3Farea%3D${AREA}&expired=1`));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
   it('[BH-model-035] 처음 열 때 not-found(조회 범위 밖 · 없는 영역) = 406의 403 오류 화면', async () => {
     const { fh } = await open();
     fh.close('not-found');
