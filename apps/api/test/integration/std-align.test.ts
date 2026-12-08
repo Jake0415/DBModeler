@@ -9,11 +9,12 @@ import type { PoolClient } from 'pg';
 import * as Y from 'yjs';
 import { insertAudit, readJudgeGens, schema, writeJudgeRows, type JudgeAttrRow, type JudgeEntityRow } from '@neodb/db';
 import { COLLAB_RPC_PREFIX, COLLAB_RPC_SECRET_HEADER, JUDGE_RULES_VER, type Role } from '@neodb/domain';
-import { BATCH_HTTP, addEntity, attrsOf, initDoc, parseBatchPath, parseBatchRequest, setAttrStd, setEntityStd, type BatchErrorCode, type BatchRequest } from '@neodb/model-doc';
+import { BATCH_HTTP, SCHEMA_VER, addEntity, attrsOf, initDoc, parseBatchPath, parseBatchRequest, setAttrStd, setEntityStd, type BatchErrorCode, type BatchRequest } from '@neodb/model-doc';
 import { seedCatalogDefaults } from '../../../../packages/db/src/catalog-seed.js';
 import type { BulkAlignPayload } from '../../src/std-align/bulk-payload.js';
 import { MODEL_APPLY_PORT, type ModelApplyPort } from '../../src/model-imports/apply.js';
 import { StdAlignModule } from '../../src/std-align/std-align.module.js';
+import { openTermDocs } from '../../src/std-align/context.js';
 import { PW, addUser, appUrl, startApi, type Reply, type TestApi } from './api.js';
 import { startMigratedPg, type TestPg } from './pg.js';
 
@@ -36,7 +37,7 @@ const ACCOUNTS: Record<string, MkUser> = {
   taud: { roles: ['auditor'], systems: ['ERP'], kind: 'aud' },
 };
 const SECRET = 'rpc-secret-503b';
-type Mode = { kind: 'ok' } | { kind: 'review'; ids: string[] } | { kind: 'unknownCommitted' } | { kind: 'unknownNone' } | { kind: 'unknownCbOnly' } | { kind: 'unknownCommitAs'; first: BatchRequest } | { kind: 'fail'; code: BatchErrorCode } | { kind: 'commit'; built?: boolean };
+type Mode = { kind: 'ok' } | { kind: 'review'; ids: string[] } | { kind: 'unknownCommitted' } | { kind: 'unknownNone' } | { kind: 'unknownCbOnly' } | { kind: 'unknownCommitAs'; first: BatchRequest } | { kind: 'fail'; code: BatchErrorCode } | { kind: 'commit'; built?: boolean; cp?: boolean; record?: boolean; allReview?: boolean };
 
 describe('통합: 표준 맞추기(T-P2-503b)', () => {
   let pg: TestPg;
@@ -129,9 +130,26 @@ describe('통합: 표준 맞추기(T-P2-503b)', () => {
         if (mode.kind === 'commit') {
           // TP2505b-04 — 실제 저장(ydoc_updates 한 행)한 순번을 돌려준다. built = 응답 전에 502가 그 순번으로 먼저 다시 지음
           const at = parseBatchPath(COLLAB_RPC_PREFIX, rq.url!)!;
+          const before = Y.encodeStateAsUpdate(await replay(at.areaId, at.ver));
           const seq = await edit(at.areaId, (doc) => { attrsOf(doc, 'e2')!.get('b1')!.set('desc', `적용 ${id}`); }, at.ver);
+          // F-608 — collab tx.ts처럼 묶음 직전 순번(seq - 1)에 before_bulk 시점(label = payload.label)을 남긴다
+          if (mode.cp) {
+            await pg.owner.pool.query('insert into model.ydoc_checkpoints (area_id, ver, seq, kind, label, by, state, schema_ver) values ($1, $2, $3, $4, $5, $6, $7, $8) on conflict do nothing',
+              [at.areaId, at.ver, seq - 1, 'before_bulk', p.label, r.actor.id, Buffer.from(before), SCHEMA_VER]);
+          }
+          // allReview — collab 재검토가 모든 항목을 돌려줌(적용 0건 · 시점은 남김 — collab batch.bulk.test 377줄)
+          const review = mode.allReview ? p.items.map((x) => ({ id: x.itemId, kind: x.kind, why: 'changed' as const })) : [];
+          const applied = p.items.length - review.length;
+          // record — collab 묶음 트랜잭션이 남기는 멱등 근거(change_batches.request_key) · 감사 결과 칸(collab tx.ts 136 · 158줄 꼴)
+          if (mode.record) {
+            await pg.owner.db.transaction(async (tx) => {
+              await tx.insert(schema.changeBatches).values({ id, areaId: at.areaId, ver: at.ver, kind: 'bulk', by: r.actor.id, seqFrom: seq, seqTo: seq, requestKey: r.requestKey } as never);
+              await insertAudit(tx, { actor: { id: r.actor.id, name: r.actor.name }, ip: null, kind: 'work', act: r.audit.act, target: r.audit.target, why: r.audit.why, sysCode: r.audit.sysCode,
+                before: null, after: { ...(r.audit.after ?? {}), applied, review, changeBatchId: id, seqFrom: seq, seqTo: seq } as never });
+            });
+          }
           if (mode.built) await writeProjection(at.areaId);
-          return send(200, { seqFrom: seq, seqTo: seq, changeBatchId: id, createdIds: [], linkedRelIds: [], replayed: false });
+          return send(200, { seqFrom: seq, seqTo: seq, changeBatchId: id, createdIds: [], linkedRelIds: [], replayed: false, ...(mode.allReview ? { review, applied } : {}) });
         }
         if (mode.kind === 'review') {
           const ids = mode.ids;
@@ -289,8 +307,13 @@ describe('통합: 표준 맞추기(T-P2-503b)', () => {
     await pg.owner.db.insert(schema.changeBatches).values({ id: cb, areaId: eHr, ver: 1, kind: 'import_excel', by: 'tmod', seqFrom: 1, seqTo: 1, createdIds: ['e2', 'b1'] } as never);
     // T-P2-505b 버그 1 — 완료 화면 링크의 imp = 가져오기(model_imports = intake.batches) id. 그 가져오기가 만든 변경 묶음으로 요약한다
     const imp = await importRow(eHr, cb);
+    const i0 = await list('tmod', eHr, `?importId=${imp}`);
+    expect(i0.body.import).toMatchObject({ id: imp, src: 'excel', tables: 1, cols: 1, warnings: 0 });
+    // [F-635] 경고 n = 그 가져오기 문제 중 lv warn 수(오류 · 건너뜀은 세지 않음)
+    const issue = (n: number, lv: string) => pg.owner.db.insert(schema.intakeBatchIssues).values({ batchId: imp, n, lv, code: 'X', msg: '문제' } as never);
+    await issue(1, 'warn'); await issue(2, 'warn'); await issue(3, 'skip'); await issue(4, 'excluded');
     const i = await list('tmod', eHr, `?importId=${imp}`);
-    expect(i.body.import).toMatchObject({ id: imp, src: 'excel', tables: 1, cols: 1 });
+    expect(i.body.import).toMatchObject({ id: imp, src: 'excel', tables: 1, cols: 1, warnings: 2 });
     expect(ids(i)).toHaveLength(5);
     // 변경 묶음 id(옛 방식)는 가져오기 id가 아니다 → null
     expect((await list('tmod', eHr, `?importId=${cb}`)).body.import).toBeNull();
@@ -372,6 +395,55 @@ describe('통합: 표준 맞추기(T-P2-503b)', () => {
     const other = await apply('tmod', eHr, { ...body, picks: body.picks.slice(0, 1) }, key);
     expect(other).toMatchObject({ status: 409, body: { code: 'CONFLICT_DUPLICATE', field: 'Idempotency-Key' } });
     expect(calls.length).toBe(n0 + 1);
+  });
+
+  it('[F-608][MD-52] 적용 결과 checkpointId = collab bulk가 남긴 묶음 직전 시점(before_bulk) id — 시점 목록 API의 id와 같다 · 같은 키 재요청도 같다 · 시점 행 없음 · 0건이면 null', async () => {
+    // 시점 행이 없는 응답(가짜 collab ok — seqFrom 100) → null
+    const p0 = await preview('tmod', eHr, [PICKS[0]!]);
+    const r0 = await apply('tmod', eHr, applyBody(p0, [PICKS[0]!]));
+    expect(r0.status, JSON.stringify(r0.body)).toBe(200);
+    expect(r0.body.checkpointId).toBeNull();
+    // 바꿀 항목 0건(모델을 안 바꾸는 처리) → null
+    const pz = await preview('tmod', eHr, [PICKS[1]!]);
+    const rz = await apply('tmod', eHr, applyBody(pz, [PICKS[1]!]));
+    expect(rz.body).toMatchObject({ changeBatchId: null, checkpointId: null });
+    // collab이 묶음 직전 순번에 before_bulk 시점을 남김 → 그 시점 id
+    mode = { kind: 'commit', cp: true, record: true };
+    const p = await preview('tmod', eHr, [PICKS[0]!]);
+    const key = `k-${randomUUID()}`;
+    const r = await apply('tmod', eHr, applyBody(p, [PICKS[0]!]), key);
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    const seqFrom = r.body.seqFrom as number;
+    expect(r.body.checkpointId).toBe(`${seqFrom - 1}-before_bulk`);
+    const l = await req('GET', `/areas/${eHr}/versions/1/checkpoints`, { who: 'tmod' });
+    expect(l.status, JSON.stringify(l.body)).toBe(200);
+    const cp = (l.body.items as Array<{ id: string; kind: string; label: string | null }>).find((x) => x.id === r.body.checkpointId);
+    expect(cp).toMatchObject({ kind: 'before_bulk', label: '표준 맞추기 적용 직전 · 1건' });
+    // [TPCB1-03] 같은 키 재요청 — collab을 다시 부르지 않고(RPC 수 · 갱신 · 시점 행 수 그대로) 같은 결과 · 같은 시점 id(시험 계획 §1 T4)
+    const cpCount = async () => Number((await pg.owner.pool.query<{ n: string }>("select count(*) n from model.ydoc_checkpoints where area_id = $1 and kind = 'before_bulk'", [eHr])).rows[0]!.n);
+    const n0 = calls.length, u0 = await updCount(eHr), c0 = await cpCount();
+    const again = await apply('tmod', eHr, applyBody(p, [PICKS[0]!]), key);
+    expect(again.status, JSON.stringify(again.body)).toBe(200);
+    expect(again.body).toEqual(r.body);
+    expect([calls.length, await updCount(eHr), await cpCount()]).toEqual([n0, u0, c0]);
+    // 공용 멱등 기록이 없는 재시도(서비스의 커밋 재생 — change_batches.request_key · 감사 결과)도 collab을 부르지 않고 같은 시점 id
+    expect((await pg.owner.pool.query('delete from api.idempotency_keys where key = $1', [key])).rowCount).toBe(1);
+    const again2 = await apply('tmod', eHr, applyBody(p, [PICKS[0]!]), key);
+    expect(again2.status, JSON.stringify(again2.body)).toBe(200);
+    expect(again2.body).toMatchObject({ changeBatchId: r.body.changeBatchId, seqFrom, checkpointId: r.body.checkpointId });
+    expect([calls.length, await updCount(eHr), await cpCount()]).toEqual([n0, u0, c0]);
+  });
+
+  it('[TPCB1-02][F-608][MD-52] collab이 모든 항목을 재검토로 돌려 적용 0건이면 checkpointId null — before_bulk 시점 행이 남아도', async () => {
+    mode = { kind: 'commit', cp: true, allReview: true };
+    const p = await preview('tmod', eHr, [PICKS[0]!]);
+    const r = await apply('tmod', eHr, applyBody(p, [PICKS[0]!]));
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body).toMatchObject({ applied: 0, review: [{ itemId: 'a1', kind: 'attr', why: 'changed' }] });
+    const seqFrom = r.body.seqFrom as number;
+    // collab은 시점을 남겼다(되돌릴 변경이 없으니 화면 [실행 취소]는 없어야 한다)
+    expect((await pg.owner.pool.query("select 1 from model.ydoc_checkpoints where area_id = $1 and ver = 1 and seq = $2 and kind = 'before_bulk'", [eHr, seqFrom - 1])).rowCount).toBe(1);
+    expect(r.body.checkpointId).toBeNull();
   });
 
   it('[MD-52] T-P2-505b 버그 4 — 적용 200 직후 목록 머리는 stale(재판정 전 옛 수를 fresh로 주지 않음) · 재판정 뒤 fresh', async () => {
@@ -539,7 +611,8 @@ describe('통합: 표준 맞추기(T-P2-503b)', () => {
       { name: '고객번호', st: 'okapply', code: 'T-HAVE', reason: 'term_unset', cand: null, proposal: { termId: 'T-1', name: '고객번호', phys: 'CUST_NO', domainId: 'D-1' } },
       { entityId: 'e1', name: '번호고객', st: 'comb', code: 'T-COMB', reason: 'term_missing', cand: null, proposal: { termId: null, name: '번호고객', phys: 'NO_CUST', domainId: null } },
       // T-P2-505b 버그 3 — 미등록 단어 행은 제안 없음(목업 181줄) — 옛 기대 ‘회원_NO’는 한글 물리명 결함이었다
-      { name: '회원번호', st: 'unreg', code: 'W-UNREG', reason: 'term_missing', cand: null, proposal: { termId: null, name: '', phys: '', domainId: null } },
+      // F-636 — W-UNREG 행도 미등록 단어(cand)를 담는다(판정 규칙 판 3 · PN-33 ‘‘회원’ 미등록’)
+      { name: '회원번호', st: 'unreg', code: 'W-UNREG', reason: 'term_missing', cand: '회원', proposal: { termId: null, name: '', phys: '', domainId: null } },
     ]);
     expect(r.body.basis).toMatchObject({ rulesVer: JUDGE_RULES_VER });
     expect(await auditCount()).toBe(a0);
@@ -644,6 +717,52 @@ describe('통합: 표준 맞추기(T-P2-503b)', () => {
     expect(by('m5')).toEqual([]);
     expect(by('g1')).toEqual(['wait_term', 'keep_ex']);
     expect(by('g2')).toEqual([]);
+  });
+
+  it('[F-610][MD-52] 목록 wait_term 행의 doc = 진행 중 용어 신청 문서 id(같은 종류 · 같은 이름 · 반려 안 됨 · 먼저 올린 것) — 그 밖 행 · 끝난 · 반려 · 다른 종류 문서는 없음', async () => {
+    const a = await stdArea();
+    const doc = async (id: string, step: 'da' | 'done', kind: 'term' | 'entity-term', name: string, o: { rejected?: boolean; at?: string } = {}) => pg.owner.db.transaction(async (tx) => {
+      await tx.insert(schema.documents).values({ id, type: 'dict', step, line: ['da'], req: 'tmod', key: id, why: '용어 신청', ...(step === 'done' ? { doneAt: new Date() } : {}), ...(o.at ? { createdAt: new Date(o.at) } : {}) } as never);
+      await tx.insert(schema.docItems).values({ docId: id, key: `${id}-1`, seq: 1, kind, op: 'add', name, abbr: 'X', ...(o.rejected ? { status: 'rejected', rejectWhy: '중복', rejectedBy: 'tda', rejectedAt: new Date() } : {}) } as never);
+    });
+    await doc('DOC-F610-A', 'done', 'term', '주문고객', { at: '2026-12-01T00:00:00Z' }); // 끝남
+    await doc('DOC-F610-B', 'da', 'term', '주문고객', { rejected: true, at: '2026-12-01T01:00:00Z' }); // 항목 반려
+    await doc('DOC-F610-C', 'da', 'entity-term', '주문고객', { at: '2026-12-01T02:00:00Z' }); // 다른 종류
+    await doc('DOC-F610-E', 'da', 'term', '주문고객', { at: '2026-12-01T04:00:00Z' }); // 나중에 올린 것
+    await doc('DOC-F610-D', 'da', 'term', '주문고객', { at: '2026-12-01T03:00:00Z' }); // ← 이것
+    await doc('DOC-F610-G', 'da', 'entity-term', '거래처', { at: '2026-12-01T03:00:00Z' }); // ← 엔터티 g1
+    const r = await list('tmod', a);
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    const by = (id: string) => rows(r).find((x) => x.itemId === id)!;
+    expect(by('a0').doc).toBe('DOC-F610-D');
+    expect(by('g1').doc).toBe('DOC-F610-G');
+    // wait_term이 없는 행(연결된 신청 m5 · g2, 미등록 z9)에는 칸이 없다
+    for (const id of ['m5', 'g2', 'z9']) expect(by(id)).not.toHaveProperty('doc');
+    // [TPCB1-01] 모델은 보지만 그 신청 문서를 볼 수 없는 계정(신청자 · 결재선 아님) — doc 칸이 없다(§13.2 존재 숨김)
+    const hidden = await list('tview', a);
+    expect(hidden.status, JSON.stringify(hidden.body)).toBe(200);
+    for (const id of ['a0', 'g1']) {
+      const row = rows(hidden).find((x) => x.itemId === id)!;
+      expect(row.actions).toContain('wait_term');
+      expect(row).not.toHaveProperty('doc');
+    }
+    expect((await req('GET', '/approvals/DOC-F610-D', { who: 'tview' })).status).toBe(404);
+    // 받은 doc을 그대로 pick.docId로 — 미리보기가 받아들인다(no_doc 아님)
+    const p = await preview('tmod', a, [{ itemId: 'a0', kind: 'attr', action: 'wait_term', docId: by('a0').doc }]);
+    expect((p.body.changes as Array<Record<string, unknown>>)[0]!.skip).toBeUndefined();
+  });
+
+  it('[TPCB1-R1-01][F-610] 인증 뒤 사용자 행이 사라진 actor(삭제)는 요청 시작 때 값으로 판정하지 않는다 — 신청 문서 id 없음(결재 상세와 같음)', async () => {
+    await stdArea();
+    // 사라지기 전 요청 시작 시점의 actor — 그 문서의 신청자라 옛 값으로는 볼 수 있다
+    const ghost = { id: 'tghost', name: '사라진 계정', roles: ['modeler'], systems: ['ERP'], areas: [], status: 'active', kind: 'in', pwTemp: false } as never;
+    await pg.owner.db.transaction(async (tx) => {
+      await tx.insert(schema.documents).values({ id: 'DOC-R1-01', type: 'dict', step: 'da', line: ['da'], req: 'tghost', key: 'DOC-R1-01', why: '용어 신청', createdAt: new Date('2026-11-01T00:00:00Z') } as never);
+      await tx.insert(schema.docItems).values({ docId: 'DOC-R1-01', key: 'DOC-R1-01-1', seq: 1, kind: 'term', op: 'add', name: '고스트용어', abbr: 'X' } as never);
+    });
+    expect((await pg.db.select({ id: schema.users.id }).from(schema.users).where(eq(schema.users.id, 'tghost'))).length).toBe(0);
+    const got = await openTermDocs(pg.db as never, ghost, [{ kind: 'term', name: '고스트용어' }]);
+    expect(got.size).toBe(0);
   });
 
   it('[MD-52] TP2503b-06 사전에 없는 용어 제안의 도메인 — 분류어(명 → 명V100)로 추정해 지금 사전 id로', async () => {

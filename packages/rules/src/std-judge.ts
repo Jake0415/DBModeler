@@ -77,7 +77,7 @@ export interface StdJudgeRow {
   entRow?: true;
   st: StdJudgeState;
   code: StdJudgeCode;
-  /** 승인 대기 · 후보 단어(W-PEND · W-CAND) */
+  /** 승인 대기 · 후보 · 미등록 단어(W-PEND · W-CAND · W-UNREG — W-UNREG는 F-636, stdJudgeMap에는 넘기지 않음) */
   cand?: string;
   s: StdStatus;
   gone?: true;
@@ -156,7 +156,7 @@ export function stdJudge(model: ModelCheckModel, dict: StdJudgeDict, opts: StdJu
       const c = cands.find((x) => x === w || (pending[0] !== undefined && x === pending[0].w));
       if (pending[0]) push({ st: 'unreg', code: 'W-PEND', s: 'unreg', cand: pending[0].w });
       else if (c) push({ st: 'unreg', code: 'W-CAND', s: 'unreg', cand: c });
-      else push({ st: 'unreg', code: 'W-UNREG', s: 'unreg' });
+      else push({ st: 'unreg', code: 'W-UNREG', s: 'unreg', cand: w }); // F-636 — 미등록 단어(목업 표 ‘‘w’ 미등록’)
     }
   }
   return rows;
@@ -177,7 +177,8 @@ export function stdJudgeMap(rows: readonly StdJudgeRow[], o: { xt?: Readonly<Rec
     if (r.ai === null) continue;
     const j: StdAttrJudge = { s: r.s };
     if (r.gone) j.gone = true;
-    if (r.cand) j.cand = r.cand;
+    // cand는 승인 대기 · 후보 단어만(modelCheck 문구 ‘단어 ‘w’ 승인 대기’) — W-UNREG의 미등록 단어는 넘기지 않는다(F-636)
+    if (r.cand && r.code !== 'W-UNREG') j.cand = r.cand;
     const xt = ownGet(o.xt, r.ai);
     if (xt) j.xt = xt;
     attrs[r.ai] = j;

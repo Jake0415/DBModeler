@@ -3,7 +3,7 @@
 // 입력 타입은 필요한 칸만 적은 구조 타입이다 — @neodb/domain(ModelDefDraft · ModelDefPlan) · @neodb/rules(PlanEntity)를 가져오지 않는다(의존성 = yjs만).
 // 계획의 add 테이블 · revive 테이블 · new + take 관계만 쓴다. 살아 있는 기존 엔터티는 바꾸지 않는다(‘추가만’ — 목업 import-excel build M-4).
 import * as Y from 'yjs';
-import { addEntity, addRelation, attrsOf, entitiesMap, makeAttr, xDiffValue, type YMap } from './doc.js';
+import { addEntity, addRelation, attrsOf, entitiesMap, makeAttr, relationsMap, xDiffValue, type YMap } from './doc.js';
 import { reviveEntity } from './deletion.js';
 import { isLive } from './snapshot.js';
 import { newId as defaultNewId, type AttrInput, type DelMark, type FkCand, type RelKind } from './schema.js';
@@ -126,11 +126,14 @@ export function buildImport(doc: Y.Doc, input: ImportInput): BuiltImport {
   /** 물리명(정규형) → { 엔터티 id, 컬럼 물리명(정규형) → 속성 id, 초안 테이블 } */
   const placed = new Map<string, { id: string; attrs: Map<string, string>; t: ImportTable }>();
   let columns = 0, relations = 0, revived = 0;
+  /** 지운 항목에서 되살린 엔터티 → 지울 때의 삭제 묶음(grp) — 함께 지운 관계 되살리기(keepBack) 판정용 */
+  const delGrp = new Map<string, string>();
   doc.transact(() => {
     for (const t of tables) {
       const p = want.get(importLowName(t.phys))!;
       columns += t.columns.length;
       if (p.action === 'revive' && p.revive) {
+        if (p.revive.source === 'deleted') { const g = (ents.get(p.revive.entityId)?.get('del') as DelMark | undefined)?.grp; if (g) delGrp.set(p.revive.entityId, g); }
         const id = p.revive.source === 'deleted' ? reviveDeleted(doc, p.revive.entityId, t, input, nid) : reviveConfirmed(doc, getOf(input.reviveEntities, p.revive.entityId)!, t, input, nid);
         const attrs = new Map<string, string>();
         attrsOf(doc, id)!.forEach((a, aid) => { if (isLive(a)) attrs.set(importLowName(String(a.get('phys') ?? '')), aid); });
@@ -165,6 +168,7 @@ export function buildImport(doc: Y.Doc, input: ImportInput): BuiltImport {
       refs.set(key, ref);
       return ref;
     };
+    const reused = new Set<string>();
     for (const r of takes) {
       const child = placed.get(importLowName(r.child));
       if (!child) continue;
@@ -181,16 +185,83 @@ export function buildImport(doc: Y.Doc, input: ImportInput): BuiltImport {
       const kind: RelKind = self ? 'nonid' : cols.every((c) => c.pk) ? 'id' : 'nonid';
       const opt = self ? 'may' : cols.every((c) => c.required || c.pk) ? 'must' : 'may';
       const name = self && cols.some((c) => /^상위/.test(c.logical)) ? '상위' : '';
-      const rid = addRelation(doc, { id: nid(), from: parent.id, to: child.id, kind, name, opt, imp: input.batchId, fk });
+      // 살아 있는 같은 관계(같은 부모 · 자식 · FK 짝 — 26 §8 ‘이미 있음’)가 있으면 건너뛴다: 되살리거나 새로 만들지 않고, 기존 관계의 imp · 취소 대상도 그대로(TP2707f-03)
+      if (sameRelation(doc, parent.id, child.id, fk, true, reused)) continue;
+      // W-3 · WR-06(26 §8-2 · 목업 import-excel build): 같은 부모 · 자식 · FK 짝의 지운 관계가 있으면 그 id로 되살린다 — 없으면 새 id
+      const old = sameRelation(doc, parent.id, child.id, fk, false, reused);
+      let rid: string;
+      if (old) {
+        reused.add(old.id);
+        old.r.delete('del');
+        old.r.set('kind', kind);
+        old.r.set('opt', opt);
+        old.r.set('card', '0n');
+        old.r.set('imp', input.batchId);
+        if (!String(old.r.get('name') ?? '')) old.r.set('name', name);
+        rid = old.id;
+      } else rid = addRelation(doc, { id: nid(), from: parent.id, to: child.id, kind, name, opt, imp: input.batchId, fk });
       created.push(rid);
       if (r.parentKind === 'target') linked.push(rid);
       relations += 1;
     }
+    if (delGrp.size > 0) keepBack(doc, delGrp, new Set([...placed.values()].map((x) => x.id)), reused, input.batchId, created, linked);
   });
   return { createdIds: created, linkedRelIds: linked, counts: { tables: tables.length, columns, relations, revived }, review: [] };
 }
 
 const live = (m: unknown): boolean => isLive(m);
+
+/** FK 짝 집합의 비교 열쇠(자식 속성 id>부모 속성 id, 정렬) */
+const fkKey = (pairs: Iterable<readonly [string, string]>): string => [...pairs].map(([c, p]) => `${c}>${p}`).sort().join('|');
+
+/**
+ * 지운 관계 중 같은 부모 · 자식 · FK 짝(속성 id — 되살린 속성은 물리명으로 짝지어 원래 id를 쓰므로 같다)인 것 — 다시 가져오기 되살리기(F-501 · S-20).
+ * 같은 두 테이블 사이 FK가 둘이어도 짝으로 갈린다(WR-06). alive = true면 살아 있는 같은 관계(이번 묶음에 되살린 것 포함 — TP2707f-03),
+ * false면 지운 관계 중 이번 묶음에 아직 쓰지 않은(used 밖) 것. 없으면 null.
+ */
+function sameRelation(doc: Y.Doc, from: string, to: string, fk: ReadonlyArray<{ child: string; parent: string }>, alive: boolean, used: ReadonlySet<string>): { id: string; r: YMap } | null {
+  const want = fkKey(fk.map((x) => [x.child, x.parent] as const));
+  let hit: { id: string; r: YMap } | null = null;
+  relationsMap(doc).forEach((r, id) => {
+    if (hit || live(r) !== alive || (!alive && used.has(id)) || r.get('from') !== from || r.get('to') !== to) return;
+    const m = r.get('fk');
+    if (m instanceof Y.Map && fkKey((m as Y.Map<string>).entries()) === want) hit = { id, r };
+  });
+  return hit;
+}
+
+/**
+ * 함께 지운 관계 되살리기(목업 import-excel keepBack · assets/app.js modelRestore ‘엔터티만 되살릴 때 같은 grp 관계’ — TP2707f-01).
+ * 지운 항목에서 되살린 엔터티(delGrp)와 같은 삭제 묶음(grp)으로 지운 관계 중 파일 관계가 쓰지 않은 것을, 양 끝이 살아 있고 FK 속성이 살아 있으면
+ * (자식이 이번 파일로 채운 엔터티가 아니면 같은 grp로 함께 지운 자식 FK 속성도 함께 되살려) 같은 id로 되살리고 이 묶음(imp · createdIds)에 담는다.
+ * FK 속성이 다른 살아 있는 관계에 이미 쓰이면(파일이 그 컬럼을 다른 부모에 이음) 지운 채 둔다. 자식을 되살렸고 부모가 이 가져오기 밖이면 기존 부모 연결(linked).
+ */
+function keepBack(doc: Y.Doc, delGrp: ReadonlyMap<string, string>, placedIds: ReadonlySet<string>, used: Set<string>, batchId: string, created: string[], linked: string[]): void {
+  const ents = entitiesMap(doc), rels = relationsMap(doc);
+  const fkUsed = new Set<string>();
+  rels.forEach((r) => { const m = r.get('fk'); if (live(r) && m instanceof Y.Map) (m as Y.Map<string>).forEach((_p, c) => fkUsed.add(`${String(r.get('to'))}:${c}`)); });
+  rels.forEach((r, id) => {
+    if (live(r) || used.has(id)) return;
+    const g = (r.get('del') as DelMark | undefined)?.grp, from = String(r.get('from')), to = String(r.get('to'));
+    if (!g || (delGrp.get(from) !== g && delGrp.get(to) !== g)) return;
+    const pe = ents.get(from), ce = ents.get(to), m = r.get('fk');
+    if (!live(pe) || !live(ce) || !(m instanceof Y.Map) || m.size === 0) return;
+    const pa = pe!.get('attrs') as Y.Map<YMap>, ca = ce!.get('attrs') as Y.Map<YMap>;
+    const back: string[] = [];
+    for (const [c, p] of (m as Y.Map<string>).entries()) {
+      const a = ca.get(c);
+      if (!live(pa.get(p)) || !a || fkUsed.has(`${to}:${c}`)) return;
+      if (!live(a)) { if (delGrp.has(to) || (a.get('del') as DelMark | undefined)?.grp !== g) return; back.push(c); }
+    }
+    for (const c of back) ca.get(c)!.delete('del');
+    r.delete('del');
+    r.set('imp', batchId);
+    used.add(id);
+    for (const c of m.keys()) fkUsed.add(`${to}:${c}`);
+    created.push(id, ...back);
+    if (delGrp.has(to) && !placedIds.has(from)) linked.push(id);
+  });
+}
 
 /** 살아 있는 속성: 물리명(정규형) → 속성 id */
 function liveAttrsByName(e: unknown): Map<string, string> {
@@ -203,7 +274,8 @@ function liveAttrsByName(e: unknown): Map<string, string> {
 /**
  * revive · deleted — 같은 id를 되살리고 파일 컬럼으로 맞춘다(목업 import-excel revive): 같은 물리명 속성은 id를 지키고 칸을 파일 값으로,
  * 없으면 새 속성, 파일에 없는 살아 있는 속성은 새 grp로 지운다(‘다시 가져오기 · 파일에 없는 속성’). 이름 · 설명 · xDiff는 파일 값.
- * (목업의 WR-06 FK 표식 · 함께 돌아온 관계 유지(keepBack)는 옮기지 않았다 — 관계는 파일에서 다시 잇는다.)
+ * 관계는 파일에서 다시 잇되, 같은 부모 · 자식 · FK 짝의 지운 관계는 같은 id로 되살린다(deletedRelation — F-501). 모델 문서의 FK 연결은 관계의 fk 짝이라
+ * 목업의 WR-06 속성 FK 표식(fk · fkg · fkp · del.unfk) 옮기기는 따로 없다. reviveEntity가 관계를 함께 되살리지 않으므로 목업 keepBack(함께 돌아온 관계)도 해당 없음.
  */
 function reviveDeleted(doc: Y.Doc, id: string, t: ImportTable, input: ImportInput, nid: () => string): string {
   const e = entitiesMap(doc).get(id)!;

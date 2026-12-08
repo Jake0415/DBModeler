@@ -32,7 +32,9 @@ export const JUDGE_ITEM_REF_KINDS = ['word', 'term', 'domain', 'entity_term', 'c
 export type JudgeItemRefKind = (typeof JUDGE_ITEM_REF_KINDS)[number];
 
 /** 판정 규칙 판 — stdJudge · judgeRefs 결과가 달라지게 바꾸면 올린다(투영 머리 rules_ver보다 크면 전체 재구축 신호) */
-export const JUDGE_RULES_VER = 2; // 2 = 문서 표시(ok · ex · req) 확인 · 엔터티 간 같은 속성 id 표시 제외(T-P2-602s 수정 1 · D-057)
+// 2 = 문서 표시(ok · ex · req) 확인 · 엔터티 간 같은 속성 id 표시 제외(T-P2-602s 수정 1 · D-057)
+// 3 = W-UNREG 행에도 cand(미등록 단어)를 채움(F-636 · T-P2-CB1) — 투영 attr_idx.cand가 달라지므로 기존 머리(rules_ver 2)는 전체 재구축
+export const JUDGE_RULES_VER = 3;
 
 /** PN-33 입력 즉시 판정(stdAlignJudgeNames) 한 번에 받는 이름 수 */
 export const JUDGE_NAMES_MAX = 50;
@@ -284,11 +286,16 @@ export interface StdAlignSummary {
   physChanges: number;
 }
 
-/** 적용 결과(stdAlignApply 200) — changeBatchId · seq는 적용 0건이면 null */
+/** 적용 결과(stdAlignApply 200) — changeBatchId · seq · checkpointId는 적용 0건이면 null */
 export interface StdAlignResult {
   changeBatchId: string | null;
   seqFrom: number | null;
   seqTo: number | null;
+  /**
+   * 묶음 적용 직전 시점 id(`<seq>-before_bulk` — checkpointIdOf, 시점 목록 · 되돌리기 API의 id) — collab bulk가 묶음 직전 순번(seqFrom - 1)에 남긴 시점.
+   * 화면 [실행 취소]가 이 시점으로 되돌린다(F-608). 적용 0건 · 시점 행을 찾지 못하면 null
+   */
+  checkpointId: string | null;
   applied: number;
   review: StdAlignReviewItem[];
   counts: StdJudgeCounts;

@@ -545,7 +545,7 @@
 | F-538 | T-P2-602 수정 1 보고 | 2026-12-08 | 낮음 | packages/domain/src/collab-rpc.ts:48 | 주석 ‘같은 Idempotency-Key 재시도는 같은 고정을 돌려받는다’가 내부 고정 키(시도 UUID) 도입 뒤 맞지 않음 — 동작 영향 없음 | 다음 계약 작업(602m 등) |
 | F-539 | T-P2-F479 재리뷰 1 TP2F479-R1-01 | 2026-12-08 | 중간 | apps/api/test/integration/outputs.test.ts:563 | 단절 주입이 서버 세션 잠금 해제까지 보장하지 않음 — 정리 늦으면 다음 큐 실행 stale 0(불안정 가능) · 종료 대기 있는 pg_terminate_backend | P2 G6 전 |
 | F-540 | T-P2-602 재리뷰 1 TP2602-R1-02 | 2026-12-08 | 중간 | apps/api/src/openapi/document.ts:77 | 내보낸 422 · 409 오류 예시에 전용 스키마 필수 detail · 키 충돌 field 누락 | 603w 전 |
-| F-541 | D-052 ② | 2026-12-08 | 낮음 | docs/ux/mockups/model.html:2874 · BH-model-037 | 조회 전용 툴팁 ‘모델러 역할만’ — FB-7 뒤 PERMS model.edit = 모델러 · 업무 담당자. 목업 문구 낡음(UX 수정) | P2 UX 정리 |
+| F-541 | D-052 ② | 2026-12-08 | 낮음 | docs/ux/mockups/model.html:2874 · BH-model-037 | 조회 전용 툴팁 ‘모델러 역할만’ — FB-7 뒤 PERMS model.edit = 모델러 · 업무 담당자. 목업 문구 낡음(UX 수정) · **2026-12-08 넓힘(407b)**: 역할 없는 사용자(tview)는 편집 도구를 숨긴다(15-rbac:25 · 29-rbac-r2:78) — 목업 2873 · 2874의 흐린 편집 도구 · ‘모델러 역할만’ 툴팁도 낡음 | P2 UX 정리 |
 | F-542 | T-P2-602c 재리뷰 1 TP2602c-R1-03 | 2026-12-08 | 중간 | apps/collab/src/freeze/service.ts:150 | resync 재시도 타이머가 실패마다 추가 · stop() 뒤 예약 콜백 실행 · 다시 적재 시 옛 타이머가 새 인스턴스에 실행 | 602c 수정 2에서 풀리면 닫음, 아니면 G6 전 |
 | F-543 | D-053 ⑤ | 2026-12-08 | 낮음 | apps/web · apps/api | 전체 되돌리기 ‘알림 센터에도’ 남기기 — 알림 센터 없음, collab 묶음 알림 mode:all만 | P3(알림 센터 생길 때) |
 | F-544 | D-053 | 2026-12-08 | 낮음 | apps/collab · worker | 30일 넘은 자동 시점을 하루 하나로 줄이기 | [속도] P6 |
@@ -657,3 +657,7 @@
 | F-649 | 낮음 · [속도] | collab restore 재검토 why 'new-relation'이 기존 관계를 고친 경우에도 같은 이유로 보임(F-501 ④ 남김) — whyOf가 기준 순번 앞 존재를 알려면 item_changes 조회 필요(tx.ts · types.ts). 확정본 되살리기(source=confirmed) 관계 id를 확정본 관계 id로 잇기도 함께 | 열림 · 처리 시점 P3 |
 | F-650 | 낮음 · [속도] | 시드 멱등성 — worktree-env.ps1 -Seed를 이미 시드된 worktree DB에 다시 돌리면 공통 판(2025.11) 중복 키로 실패(-TestAccounts는 통과, T-P2-TL1 보고). 금지 포트 worktree 3개(t-p2-604 · 706 · 103b)는 다음 실행 때 다시 배정됨 | 열림 · 처리 시점 P6 |
 | F-651 | 낮음 · [속도] | S-06 시나리오 ① 기대(역할 없는 tview에 #ban-view 띠)가 목업과 다름 — 목업 model.css 106 · model.html 2869 ~ 2872는 조회 역할에 띠 없음(머리에서 한 번). ④ ‘v1는’은 목업 josa 출력(T-P2-FB1 보고). s06 시험 기대를 목업대로 고치고 다시 판정 | 열림 · 처리 시점 G6 전(시나리오 QA 소작업) |
+| F-652 | 중간 · [속도] | 토스트 appPath가 첫 파싱 출처만 확인 — 정규화 · 디코딩 뒤 경로(프로토콜 상대 · 인코딩 역슬래시 · 제어 문자) 재검사 필요, returnTo.ts 검사 재사용(TPFB1-02, 목업 app.js 3929) | FE | P2 G6 전 FE 묶음 다음 회 |
+| F-653 | 중간 · [속도] | 토스트 포인터 · 초점이 겹칠 때 하나만 벗어나도 타이머 재개 · 중복 등록 가능 — 둘 다 벗어났을 때 타이머 하나만(TPFB1-03, app.js 3732 E7) | FE | P2 G6 전 FE 묶음 다음 회 |
+| F-654 | 중간 · [속도] | F-620 시험이 이동 뒤 사본 생성을 기다려 “저장 전 이동” 회귀를 못 잡음 — 쓰기 대기 중 원래 영역 유지 단언 필요(TPFB1-04, BH-model-503) | FE | P3 |
+| F-655 | 낮음 · [속도] | S-05 시나리오 ⑧ 기대가 낡은 목업을 따름 — 툴팁은 PERMS 문구(‘모델러 · 업무 담당자’ · 지금 역할 ‘없음’), 역할 없는 tview는 편집 도구 숨김이 맞다(15-rbac:25 · 29-rbac-r2:78 · test-accounts tview). e2e/scenarios/s05-co-edit.spec.ts ⑧ 기대 고침 + F-541 목업 수정과 함께 | 역할 시나리오 QA | P2 G6 전 시나리오 작은 묶음(F-651과 함께) |

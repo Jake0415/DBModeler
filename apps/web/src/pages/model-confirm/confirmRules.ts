@@ -10,6 +10,7 @@ import { canUser, type RulesCtx } from '@neodb/rules';
 import { REASON_PW_TEMP, meToActor, type Access } from '../../session/access';
 import { failureSentence } from '../../session/failure';
 import { STEP_NAME } from '../approvals/apprRules';
+import { josaM } from '../system/areaRules';
 import { checkItemsOf, type ModelSnapshot, type ModelVersionSummary, type PortResult } from './modelVersionsPort';
 import type { ModelSaveState } from './types';
 
@@ -82,7 +83,8 @@ export function snapBadge(v: SnapView): string | null {
     case 'reviewHidden':
       return v.base ? `v${v.base} 확정본` : '열람 제한';
     case 'review':
-      return `v${v.ver} · 검토 중`;
+      // 목업 2842 · app.js 711 workLabel — ‘검토 중(결재 단계)’(F-614 ②)
+      return `v${v.ver} · 검토 중${v.step ? `(${STEP_NAME[v.step]})` : ''}`;
     case 'confirmed':
       return `확정 v${v.ver}`;
     case 'snap':
@@ -118,8 +120,9 @@ export function snapBanner(v: SnapView): SnapBannerView | null {
     case 'reviewHidden':
       return {
         tone: 'info',
-        head: `v${v.ver}는 결재 중`,
-        text: `이라 신청자와 결재 담당자만 볼 수 있습니다. ${v.base ? `마지막 확정본 v${v.base}을 조회 전용으로 보여 줍니다.` : '아직 확정본이 없어 내용을 보여 주지 않습니다.'}`,
+        // 목업 2831 — josa('v' + VER, '은/는') · 확정본이 없으면 ‘보여 줄 내용이 없습니다’(F-614 ④)
+        head: `${josaM(`v${v.ver}`, '은/는')} 결재 중`,
+        text: `이라 신청자와 결재 담당자만 볼 수 있습니다. ${v.base ? `마지막 확정본 v${v.base}을 조회 전용으로 보여 줍니다.` : '아직 확정본이 없어 보여 줄 내용이 없습니다.'}`,
         link: null,
       };
     case 'review':

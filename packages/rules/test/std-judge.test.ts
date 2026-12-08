@@ -158,6 +158,19 @@ describe('rules.stdJudge', () => {
     expect(std.some((x) => x.ai === 'b1' || x.ai === 'b2' || x.ai === 'b3' || x.ai === 'b6')).toBe(false);
     expect(complianceOf(m, map.attrs).na).toBe(2);
   });
+
+  it('[F-636][ARCH-13.3] W-UNREG 행도 미등록 단어(cand)를 담는다 — 모델 검사 문구는 그대로 ‘미등록 단어’(승인 대기 아님)', () => {
+    const m = model();
+    const rows = stdJudge(m, dict, { policy: defaultCheckPolicy(), docs });
+    expect(rows.find((r) => r.ai === 'a7')).toMatchObject({ code: 'W-UNREG', cand: '손님' });
+    expect(rows.find((r) => r.ai === 'a8')).toMatchObject({ code: 'W-UNREG', cand: '욕설' });
+    expect(rows.find((r) => r.ai === 'a6')!.cand).toBeTruthy();
+    const map = stdJudgeMap(rows);
+    expect(map.attrs.a7).toEqual({ s: 'unreg' });
+    const std = modelCheck(m, { policy: defaultCheckPolicy(), judge: map }).items.filter((x) => x.grp === 'std');
+    expect(std.find((x) => x.ai === 'a7')!.msg).toBe('미등록 단어');
+    expect(std.find((x) => x.ai === 'a4')!.msg).toBe('단어 ‘수령자’ 승인 대기');
+  });
 });
 
 describe('rules.stdJudge — F-483 연결 용어 삭제 + 속성 이름 규칙 위반', () => {

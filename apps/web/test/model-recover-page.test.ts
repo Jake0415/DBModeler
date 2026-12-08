@@ -982,14 +982,14 @@ describe('수정 1 — 저장 증명 전에는 지우지도 놓지도 보관됐�
     c.entities[0]!.desc = '보관본 설명';
     return c;
   };
-  async function openCopy(path: string, copy: Snapshot | null, o: { port?: MemoryPortOptions } = {}) {
+  async function openCopy(path: string, copy: Snapshot | null, o: { port?: MemoryPortOptions; areas?: ReturnType<typeof area>[] } = {}) {
     const kv = memoryKv();
     const store = createRecoverStore(kv, { loadId: 'T' });
     if (copy) await createRecoverStore(kv, { loadId: 'OTHER' }).save({ user: 'tmod', area: 'a1', areaName: '인사관리', ver: 3, why: '연결 끊김', base, copy, update: new Uint8Array([1]) });
     restores.push(installRecoverStore(store));
     const mp = useMemoryPort({ seed: sampleSnapshot(), ...o.port });
     restores.push(mp.restore);
-    const view = renderApp(path, fakeCatalog(meOf('tmod'), [ERP], [A1()]).responder);
+    const view = renderApp(path, fakeCatalog(meOf('tmod'), [ERP], o.areas ?? [A1()]).responder);
     await waitFor(() => expect($('#world .react-flow__node')).toBeTruthy());
     await act(async () => {
       await store.ready();
@@ -998,17 +998,20 @@ describe('수정 1 — 저장 증명 전에는 지우지도 놓지도 보관됐�
   }
 
   it('[TP2406r-01][BH-model-503] ACK 대기 중 다른 영역으로 이동 = 가로채서 보관한 뒤 이동', async () => {
-    const { view, store, doc } = await openCopy('/model?area=a1', null, { port: { ackDelay: 100000 } });
+    // F-620: 이동할 영역 a2를 카탈로그에 둔다 — 없으면 /model?area=a2가 영역 고르기 화면이 되어 곧 a1로 다시 옮겨 가,
+    // 부하에서 waitFor가 a2 주소를 한 번도 못 보고 실패했다(잠깐만 있는 상태를 기다리던 시험)
+    const A2 = area({ id: 'a2', name: '급여관리', systemCode: 'ERP', version: { ver: 1, state: 'edit', baseVer: null, rev: 1 } as never });
+    const { view, store, doc } = await openCopy('/model?area=a1', null, { port: { ackDelay: 100000 }, areas: [A1(), A2] });
     edit(doc(), 'ACK 대기');
     expect($('#savest')!.textContent).toBe('저장 중');
     await view.go('/model?area=a2');
     await waitFor(() => expect(loc()).toBe('/model?area=a2'));
+    await waitFor(async () => expect(await store.list('tmod', 'a1')).toHaveLength(1));
     const L = await store.list('tmod', 'a1');
-    expect(L).toHaveLength(1);
     expect(L[0]!.copy.entities.find((e) => e.id === 'e-cust')!.desc).toBe('ACK 대기');
-    // 503 다음 화면 토스트는 여기서 단언하지 않는다: 이 시험의 카탈로그에 a2가 없어 /model?area=a2는 영역 고르기 화면(AreaPicker)이 되고,
-    // 그 화면이 고를 영역으로 다시 이동하면서 FlashFromNav가 경로 변경으로 토스트를 닫는다(시험 자료 때문 — 제품 동작 아님).
-    // 같은 flash 경로의 토스트 문구는 ‘[BH-model-503][ERD-C] 끊김 중 편집 2건 → 이동’ 시험이 /mypage 이동으로 확인한다.
+    // 이동한 화면이 그대로 a2다(영역 고르기로 다시 옮겨 가지 않음)
+    await waitFor(() => expect($('h1.crumb')?.textContent).toBe('급여관리'));
+    expect(loc()).toBe('/model?area=a2');
   });
 
   it('[TP2406r-01][BH-model-503] 뒤로 가기도 가로챈다', async () => {

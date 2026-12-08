@@ -64,11 +64,16 @@ export function alignItemNow(model: ModelCheckModel, kind: StdAlignItemKind, ite
   return null;
 }
 
-/** 엔터티 행의 열린 엔터티 용어 신청을 기다리는 행인가 · 속성 행이 저장된 신청 연결 없이 열린 용어 신청으로 신청 중이 된 행인가(목업 toWait) */
+/**
+ * 엔터티 행의 열린 엔터티 용어 신청을 기다리는 행인가 · 속성 행이 저장된 신청 연결 없이 열린 용어 신청으로 신청 중이 된 행인가(목업 toWait).
+ * 연결 여부는 실제 신청 문서(reqDoc)로 본다 — 속성 표시 s req만 있고 reqDoc이 없으면 연결 전(F-601 · T-P2-503b 수정 2 03 · D-055 ⑧).
+ */
 function toWait(row: StdJudgeRow, model: ModelCheckModel): boolean {
   if (row.st !== 'req' || row.code !== 'T-WAIT') return false;
   const ex = model.extra ?? {};
-  return row.entRow ? !ex.entities?.[row.e]?.reqDoc : ex.attrs?.[row.ai ?? '']?.s !== 'req';
+  if (row.entRow) return !ex.entities?.[row.e]?.reqDoc;
+  const x = ex.attrs?.[row.ai ?? ''];
+  return !(x?.s === 'req' && x.reqDoc);
 }
 
 /**

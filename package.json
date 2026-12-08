@@ -26,7 +26,7 @@
     "scan:images": "node scripts/scan-images.mjs",
     "test:report": "node scripts/test-report.mjs",
     "release:bundle": "node scripts/release-bundle.mjs",
-    "typecheck": "tsc -b packages/domain packages/rules packages/model-doc packages/db packages/api-client apps/api apps/worker apps/collab",
+    "typecheck": "tsc -b packages/domain packages/rules packages/model-doc packages/db packages/api-client apps/api apps/worker apps/collab && tsc -p apps/web/tsconfig.json --noEmit",
     "db:up": "docker compose -f infra/docker-compose.dev.yml up -d",
     "db:down": "docker compose -f infra/docker-compose.dev.yml down",
     "db:generate": "npm run generate -w @neodb/db",
