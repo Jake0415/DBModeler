@@ -36,7 +36,7 @@ const ACCOUNTS: Record<string, MkUser> = {
   taud: { roles: ['auditor'], systems: ['ERP'], kind: 'aud' },
 };
 const SECRET = 'rpc-secret-503b';
-type Mode = { kind: 'ok' } | { kind: 'review'; ids: string[] } | { kind: 'unknownCommitted' } | { kind: 'unknownNone' } | { kind: 'unknownCbOnly' } | { kind: 'fail'; code: BatchErrorCode };
+type Mode = { kind: 'ok' } | { kind: 'review'; ids: string[] } | { kind: 'unknownCommitted' } | { kind: 'unknownNone' } | { kind: 'unknownCbOnly' } | { kind: 'unknownCommitAs'; first: BatchRequest } | { kind: 'fail'; code: BatchErrorCode };
 
 describe('통합: 표준 맞추기(T-P2-503b)', () => {
   let pg: TestPg;
@@ -141,10 +141,26 @@ describe('통합: 표준 맞추기(T-P2-503b)', () => {
         if (mode.kind === 'unknownCbOnly') {
           // 406kc 뒤 collab — 멱등 근거 change_batches.request_key를 남기고 응답을 잃음(감사 after에 결과 칸 없음)
           const at = parseBatchPath(COLLAB_RPC_PREFIX, rq.url!)!;
-          await pg.owner.db.insert(schema.changeBatches).values({ id, areaId: at.areaId, ver: at.ver, kind: 'bulk', by: r.actor.id, seqFrom: 102, seqTo: 102, requestKey: r.requestKey } as never);
+          // 감사 행은 같은 트랜잭션에 API가 보낸 after 그대로(지문 fp 포함 — 결과 칸 changeBatchId · seq는 없음)
+          await pg.owner.db.transaction(async (tx) => {
+            await tx.insert(schema.changeBatches).values({ id, areaId: at.areaId, ver: at.ver, kind: 'bulk', by: r.actor.id, seqFrom: 102, seqTo: 102, requestKey: r.requestKey } as never);
+            await insertAudit(tx, { actor: { id: r.actor.id, name: r.actor.name }, ip: null, kind: 'work', act: r.audit.act, target: r.audit.target, why: r.audit.why, sysCode: r.audit.sysCode,
+              before: null, after: (r.audit.after ?? {}) as never });
+          });
           return send(503, { code: 'unavailable' });
         }
         if (mode.kind === 'unknownNone') return send(503, { code: 'unavailable' });
+        if (mode.kind === 'unknownCommitAs') {
+          // 같은 키의 먼저 보낸 요청(다른 본문)이 이 요청을 받은 무렵 커밋된 경우 — 그 요청의 감사 after(지문)로 커밋을 남기고 응답을 잃음
+          const at = parseBatchPath(COLLAB_RPC_PREFIX, rq.url!)!;
+          const first = mode.first;
+          await pg.owner.db.transaction(async (tx) => {
+            await tx.insert(schema.changeBatches).values({ id, areaId: at.areaId, ver: at.ver, kind: 'bulk', by: first.actor.id, seqFrom: 120, seqTo: 120, requestKey: first.requestKey } as never);
+            await insertAudit(tx, { actor: { id: first.actor.id, name: first.actor.name }, ip: null, kind: 'work', act: first.audit.act, target: first.audit.target, why: first.audit.why, sysCode: first.audit.sysCode,
+              before: null, after: { ...(first.audit.after ?? {}), changeBatchId: id, seqFrom: 120, seqTo: 120 } as never });
+          });
+          return send(503, { code: 'unavailable' });
+        }
         return send(BATCH_HTTP[mode.code], { code: mode.code });
       });
     });
@@ -635,5 +651,59 @@ describe('통합: 표준 맞추기(T-P2-503b)', () => {
     } finally {
       await pg.owner.db.update(MV).set({ state: 'edit', snapshotId: null } as never).where(and(eq(MV.areaId, a), eq(MV.ver, 1)));
     }
+  });
+
+  /* ---------- 수정 2(TP2503b-01 ~ 04 — 재리뷰 1) ---------- */
+
+  it('[MD-52] 재리뷰 01 멱등 재생도 결재 중 버전 열람 판정 — 편집 중 적용 200 저장 → 결재 중 전환 → 결재선 밖 계정의 같은 키 재요청 404 · 신청자(결재선) 같은 키는 재생 200', async () => {
+    const pb = await preview('tbiz', eHr, [PICKS[3]]);
+    const pm = await preview('tmod', eHr, [PICKS[3]]);
+    const kb = `k-${randomUUID()}`, km = `k-${randomUUID()}`;
+    const rb = await apply('tbiz', eHr, applyBody(pb, [PICKS[3]!]), kb);
+    const rm = await apply('tmod', eHr, applyBody(pm, [PICKS[3]!]), km);
+    expect([rb.status, rm.status]).toEqual([200, 200]);
+    await setState(eHr, 'review'); // 신청자 tmod · 결재선 da
+    try {
+      const n0 = calls.length;
+      expect(await apply('tbiz', eHr, applyBody(pb, [PICKS[3]!]), kb)).toMatchObject({ status: 404, body: { code: 'NOT_FOUND' } });
+      const again = await apply('tmod', eHr, applyBody(pm, [PICKS[3]!]), km);
+      expect(again.status).toBe(200);
+      expect(again.body).toEqual(rm.body);
+      expect(calls.length).toBe(n0);
+    } finally { await setState(eHr, 'edit'); }
+  });
+
+  it('[MD-52] 재리뷰 02 결과 불명 분기도 지문 대조 — 사전 조회 직후 다른 본문의 첫 요청 커밋이 보이면 409 CONFLICT_DUPLICATE', async () => {
+    const p = await preview('tmod', eHr, [PICKS[0], PICKS[3]]);
+    const body1 = applyBody(p, [PICKS[0]!, PICKS[3]!]);
+    const body2 = applyBody(p, [PICKS[0]!]);
+    const key = `k-${randomUUID()}`;
+    mode = { kind: 'unknownNone' };
+    expect((await apply('tmod', eHr, body1, key)).status).toBe(409);
+    const first = calls[calls.length - 1]!;
+    mode = { kind: 'unknownCommitAs', first };
+    expect(await apply('tmod', eHr, body2, key)).toMatchObject({ status: 409, body: { code: 'CONFLICT_DUPLICATE', field: 'Idempotency-Key' } });
+    // 같은 본문(첫 요청)은 그 커밋 결과
+    mode = { kind: 'ok' };
+    expect(await apply('tmod', eHr, body1, key)).toMatchObject({ status: 200, body: { seqFrom: 120, seqTo: 120 } });
+  });
+
+  it('[MD-52] 재리뷰 04 엔터티 wait_term 문서는 지금 이름(적용 뒤에도 유지되는 이름)으로 검증 — 제안 이름이 달라도 지금 이름과 다른 신청은 no_doc', async () => {
+    const a = await stdArea();
+    const doc = (id: string, name: string) => pg.owner.db.transaction(async (tx) => {
+      await tx.insert(schema.documents).values({ id, type: 'dict', step: 'da', line: ['da'], req: 'tmod', key: id, why: '엔터티 용어 신청' } as never);
+      await tx.insert(schema.docItems).values({ docId: id, key: `${id}-1`, seq: 1, kind: 'entity-term', op: 'add', name, abbr: 'X' } as never);
+    });
+    await doc('DOC-E1', '거래처');
+    await doc('DOC-E2', '다른거래처');
+    const r = await preview('tmod', a, [
+      { itemId: 'g1', kind: 'entity', action: 'wait_term', docId: 'DOC-E1' },
+      { itemId: 'g1', kind: 'entity', action: 'wait_term', docId: 'DOC-E2', proposal: { name: '다른거래처' } },
+    ]);
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    const ch = r.body.changes as Array<Record<string, unknown>>;
+    expect(ch[0]).toMatchObject({ action: 'wait_term', fields: { doc: { before: null, after: 'DOC-E1' } } });
+    expect(ch[0]!.skip).toBeUndefined();
+    expect(ch[1]!.skip).toBe('no_doc');
   });
 });

@@ -64,7 +64,7 @@ export class StdAlignController {
   @ApiParam(p('stdAlignApply').areaId)
   @ApiParam(p('stdAlignApply').ver)
   @ApiHeader(p('stdAlignApply')['Idempotency-Key'])
-  @IdempotencyScope(({ moduleRef, req, actor }) => moduleRef.get(StdAlignService, { strict: false }).assertScope(actor, (req.params as { areaId: string }).areaId, 'model.edit'))
+  @IdempotencyScope(({ moduleRef, req, actor }) => moduleRef.get(StdAlignService, { strict: false }).assertScope(actor, (req.params as { areaId: string; ver: string }).areaId, 'model.edit', (req.params as { ver: string }).ver))
   @ApiBody({ required: true, schema: ref('StdAlignApplyRequest') })
   @ApiResponse({ status: 409, description: '충돌', schema: ref('StdAlignApplyConflict') })
   @ApiOkResponse({ description: OPS.stdAlignApply.ok.description, schema: ref('StdAlignResult') })

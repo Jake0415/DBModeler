@@ -56,8 +56,10 @@ export class StdAlignService {
   }
 
   /** 멱등 키 차지 · 재생 전 대상 범위(TP2011-01) — 담당을 잃은 사용자가 같은 키로 저장된 응답을 다시 받지 못한다 */
-  async assertScope(actor: Actor, rawAreaId: string, pid: PermId): Promise<void> {
-    await this.gate(actor, rawAreaId, pid, '표준 맞추기 적용');
+  async assertScope(actor: Actor, rawAreaId: string, pid: PermId, rawVer?: string): Promise<void> {
+    const area = await this.gate(actor, rawAreaId, pid, '표준 맞추기 적용');
+    // 재리뷰 01 — 공용 인터셉터가 저장된 응답을 서비스 전에 돌려주므로, 재생 전에도 버전 열람 판정(결재 중 = 신청자 · 결재선만, 아니면 404)
+    if (rawVer !== undefined) await this.version(this.db, actor, area.id, parseVer(rawVer));
   }
 
   /**
@@ -235,6 +237,8 @@ export class StdAlignService {
       // 결과 불명(시간 초과 · 연결 끊김 · 503) — 그 요청의 감사 행(collab 묶음 트랜잭션이 같이 커밋)이 있으면 커밋된 것
       const done = await this.committed(out.req.requestKey);
       if (!done) throw fail('CONFLICT_STATE', { action: '적용' }, { detail: { reason: 'collab_unavailable' } });
+      // 재리뷰 02 — 찾은 커밋이 같은 키의 다른 본문(사전 조회 직후 커밋된 첫 요청)일 수 있다: 지문이 다르면 409
+      if (done.fp !== fp) throw fail('CONFLICT_DUPLICATE', { label: '요청' }, { field: 'Idempotency-Key', detail: { reason: 'idempotency_key_reused' } });
       res = done;
     } else {
       throw await this.failure(o.status, o.failure, was, area.id, ver);

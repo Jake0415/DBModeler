@@ -332,6 +332,8 @@ describe('[MD-52] 수정 1 — 실제 신청 연결 · 도메인 추정 · 요�
   it('[MD-52] TP2503b-03 처리 목록은 투영 s가 아니라 문서 표시(신청 연결)로 — 속성 연결 전 wait_term · 연결 뒤 없음 · 엔터티 연결 전 wait_term · 연결 뒤 없음', () => {
     expect(listRowOf(P({}), null, X()).actions).toEqual(['wait_term', 'keep_ex', 'mark_na']);
     expect(listRowOf(P({}), null, X({ a1: { s: 'req', reqDoc: 'D-9' } })).actions).toEqual([]);
+    // 재리뷰 03 — 표시 s req만 있고 연결 문서(reqDoc)가 없으면 연결 전(wait_term 있음)
+    expect(listRowOf(P({}), null, X({ a1: { s: 'req' } })).actions).toEqual(['wait_term', 'keep_ex', 'mark_na']);
     const ent = P({ kind: 'entity', itemId: 'e1', name: '고객', s: null, t: null, len: null });
     expect(listRowOf(ent, null, X()).actions).toEqual(['wait_term', 'keep_ex']);
     expect(listRowOf(ent, null, X({}, { e1: { reqDoc: 'D-9' } })).actions).toEqual([]);

@@ -109,7 +109,9 @@ export async function checkWaitDocs<P extends StdAlignPick>(db: Q, model: ModelC
   const ok = new Set(rows.map((r) => JSON.stringify([r.doc_id, r.kind, r.name])));
   return picks.map((p) => {
     if (p.action !== 'wait_term' || !p.docId) return p;
-    const name = p.proposal?.name ?? String(alignItemNow(model, p.kind, p.itemId)?.name ?? '');
+    // 재리뷰 04 — 엔터티는 적용 뒤에도 이름이 그대로(wait_term은 phys · doc만 씀)라 지금 이름으로, 속성은 제안 이름(없으면 지금 이름)으로 견준다
+    const now = String(alignItemNow(model, p.kind, p.itemId)?.name ?? '');
+    const name = p.kind === 'entity' ? now : (p.proposal?.name ?? now);
     if (ok.has(JSON.stringify([p.docId, p.kind === 'entity' ? 'entity-term' : 'term', name]))) return p;
     const { docId: _skip, ...rest } = p;
     return rest as P;
