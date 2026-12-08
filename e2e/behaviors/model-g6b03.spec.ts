@@ -863,14 +863,17 @@ test.describe('관계 만들기 · 관계선(185 · 189 · 191 ~ 194 · 196)', (
   test('[BH-model-193][BH-model-185] 1:N 식별 → FK가 자식 식별자(PK)에 · 자식의 식별 관계 손자까지 FK가 이어짐 · 식별 = 실선', async () => {
     const p = mod!;
     await openModel(p, area);
+    await expect(ent(p, '사원')).toHaveCount(1);
+    await p.waitForTimeout(800); // 관계선은 노드 크기를 잰 뒤 그려진다
+    const solid = edges(p).filter({ has: p.locator('path.rel-path:not(.dash)') });
+    const s0 = await solid.count();
     await link(p, 'id', '사원', '가족');
     await expect(toast(p, '사원 → 가족 관계 · FK 1개 추가 (자식 식별자)')).toBeVisible({ timeout: 15_000 });
     await link(p, 'id', '부서', '사원');
     await expect(toast(p, /부서 → 사원 관계 · FK \d+개 추가 \(자식 식별자\)/)).toBeVisible({ timeout: 15_000 });
     await expect(ent(p, '사원').locator('.pk'), '자식 식별자에 부서코드').toContainText('부서코드 (FK)');
     await expect(ent(p, '가족').locator('.pk'), '손자 식별자까지 부서코드').toContainText('부서코드 (FK)');
-    const solid = edges(p).filter({ has: p.locator('path.rel-path:not(.dash)') });
-    await expect(solid, '식별 = 실선').toHaveCount(2);
+    await expect(solid, '식별 = 실선(새 관계 2개)').toHaveCount(s0 + 2);
   });
 
   test('[BH-model-194] 1:1 → 자식 FK 컬럼에 1:1 보장 UK', async () => {
