@@ -3,7 +3,44 @@ import { describe, expect, it } from 'vitest';
 import * as Y from 'yjs';
 import { deleteEntity, entitiesMap, fromSnapshot, liveItems, toSnapshot, type Snapshot } from '@neodb/model-doc';
 import { sampleSnapshot } from './modelFixtures';
-import { RECOVER_DAYS, createRecoverStore, memoryKv, recoverState, recoveryKey } from '../src/pages/model/recover/store';
+import { RECOVER_DAYS, createRecoverStore, idbKv, installRecoverStore, memoryKv, recoverState, recoverStore, recoveryKey } from '../src/pages/model/recover/store';
+import { confirmSaveOf } from '../src/pages/model/collab/session';
+
+/** 원시 IndexedDB 흉내(저장소 하나 · get · put · delete · getAllKeys(범위)) — fake-indexeddb 의존 없이 어댑터 경로만 확인 */
+function fakeIdb(o: { failOpen?: boolean } = {}): IDBFactory {
+  const data = new Map<string, unknown>();
+  const req = <T,>(fn: () => T) => {
+    const r: Record<string, unknown> = {};
+    queueMicrotask(() => {
+      r.result = fn();
+    });
+    return r as unknown as IDBRequest<T>;
+  };
+  const tx = () => {
+    const t: Record<string, unknown> = {};
+    const store = {
+      get: (k: string) => req(() => data.get(k)),
+      put: (v: unknown, k: string) => req(() => void data.set(k, structuredClone(v))),
+      delete: (k: string) => req(() => void data.delete(k)),
+      getAllKeys: (range: { lower: string; upper: string }) => req(() => [...data.keys()].filter((k) => k >= range.lower && k <= range.upper)),
+    };
+    t.objectStore = () => store;
+    queueMicrotask(() => queueMicrotask(() => (t.oncomplete as () => void)()));
+    return t;
+  };
+  return {
+    open: () => {
+      const r: Record<string, unknown> = {};
+      queueMicrotask(() => {
+        if (o.failOpen) return (r.onerror as () => void)();
+        r.result = { createObjectStore: () => undefined, transaction: tx };
+        (r.onupgradeneeded as () => void)();
+        (r.onsuccess as () => void)();
+      });
+      return r;
+    },
+  } as unknown as IDBFactory;
+}
 import { docItems } from '../src/pages/model/recover/items';
 import { applyRows, compareRows, defaultKeys, pickRows } from '../src/pages/model/recover/compare';
 import { delGroups, restoreTrash } from '../src/pages/model/trash/groups';
@@ -99,6 +136,56 @@ describe('복구 사본 저장소', () => {
     expect((await st.get('u1', key))!.n).toBe(1);
     expect(await st.rebase('u1', key, 0)).toBe(0);
     expect(await st.get('u1', key)).toBeNull();
+  });
+});
+
+describe('IndexedDB 어댑터 · 지금 저장소 · 603 값', () => {
+  it('[Q-S2] 원시 IndexedDB 어댑터 — 저장 · 읽기 · 목록 · 지우기 · ready', async () => {
+    const g = globalThis as unknown as { IDBKeyRange?: unknown };
+    const prev = g.IDBKeyRange;
+    g.IDBKeyRange = { bound: (lower: string, upper: string) => ({ lower, upper }) };
+    try {
+      const st = createRecoverStore(idbKv(fakeIdb()), { now: () => NOW, loadId: 'I' });
+      expect(await st.ready()).toBe(true);
+      const base = sampleSnapshot();
+      const copy = clone(base);
+      copy.memos[0]!.text = '바뀜';
+      const r = await st.save({ user: 'u1', area: 'a1', areaName: '인사관리', ver: 3, why: '연결 끊김', base, copy, update: new Uint8Array([9]) });
+      expect(r).toEqual({ ok: true, key: 'dbm-recover:u1:a1:v3:I', n: 1 });
+      expect((await st.list('u1', 'a1')).map((c) => c.n)).toEqual([1]);
+      expect(await st.del('u1', 'dbm-recover:u1:a1:v3:I')).toBe(true);
+      expect(await st.list('u1')).toEqual([]);
+    } finally {
+      g.IDBKeyRange = prev;
+    }
+  });
+
+  it('[Q-S2] IndexedDB를 열 수 없으면(사생활 모드 · 없음) ready false · 저장 ok:false · 목록 빈 값', async () => {
+    for (const kv of [idbKv(fakeIdb({ failOpen: true })), idbKv(undefined)]) {
+      const st = createRecoverStore(kv, { now: () => NOW, loadId: 'I' });
+      expect(await st.ready()).toBe(false);
+      const base = sampleSnapshot();
+      const copy = clone(base);
+      copy.memos = [];
+      expect(await st.save({ user: 'u1', area: 'a1', areaName: '', ver: 3, why: '', base, copy, update: new Uint8Array() })).toEqual({ ok: false, why: 'fail' });
+      expect(await st.list('u1')).toEqual([]);
+      expect(await st.get('u1', 'dbm-recover:u1:a1:v3:I')).toBeNull();
+      expect(await st.del('u1', 'dbm-recover:u1:a1:v3:I')).toBe(false);
+    }
+  });
+
+  it('[ERD-C] installRecoverStore로 바꿔 끼우고 되돌린다', () => {
+    const mine = createRecoverStore(memoryKv());
+    const back = installRecoverStore(mine);
+    expect(recoverStore()).toBe(mine);
+    back();
+    expect(recoverStore()).not.toBe(mine);
+  });
+
+  it('[BH-model-509] 603 꽂는 자리 — 이 탭 보관(kept) + 이 버전의 다른 보관본 수', () => {
+    const s = { conn: 'online' as const, save: { kind: 'ok' as const, at: null, why: null, retry: false }, readOnly: null, lock: null, kept: true, unsaved: 1, others: [] };
+    expect(confirmSaveOf(s, 2).localCopies).toBe(3);
+    expect(confirmSaveOf({ ...s, kept: false }).localCopies).toBe(0);
   });
 });
 
