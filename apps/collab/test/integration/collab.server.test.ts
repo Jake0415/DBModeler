@@ -506,14 +506,18 @@ describe('수정 4 — 끝나지 않는 재판정 조회(TP2403R3-01)', () => {
     const orig = pool.query;
     let open!: () => void;
     const gate = new Promise<void>((r) => { open = r; });
-    const st = { armed: false, reached: false };
+    // done = 끝난 이 세션 판정 조회 수(붙들지 않은 것 포함) — 첫 판정이 끝났는지 조건으로 기다린다(F-550)
+    const st = { armed: false, reached: false, done: 0 };
     pool.query = async function (this: unknown, text: unknown, params?: unknown[]) {
-      if (st.armed && typeof text === 'string' && /iam\.sessions/i.test(text) && JSON.stringify(params ?? []).includes(sid)) {
+      const mine = typeof text === 'string' && /iam\.sessions/i.test(text) && JSON.stringify(params ?? []).includes(sid);
+      if (mine && st.armed) {
         st.armed = false;
         st.reached = true;
         await gate;
       }
-      return orig.call(this, text, params);
+      const res = await orig.call(this, text, params);
+      if (mine) st.done += 1;
+      return res;
     } as Q;
     return { st, open: () => open(), restore: () => { pool.query = orig; } };
   }
@@ -523,6 +527,20 @@ describe('수정 4 — 끝나지 않는 재판정 조회(TP2403R3-01)', () => {
     await lock.query('lock table model.ydoc_checkpoints in access exclusive mode');
     let released = false;
     return async () => { if (!released) { released = true; await lock.query('commit'); lock.release(); } };
+  }
+  /** 이 DB에서 model.ydoc_checkpoints 잠금을 기다리는(받지 못한) 요청이 있을 때까지 — 적재가 잠금에서 멈췄다는 표지(F-550, 고정 대기 대신) */
+  async function waitCheckpointLockWaiter(ms = 15_000) {
+    const t0 = Date.now();
+    for (;;) {
+      const r = await w.pg.owner.pool.query(
+        `select count(*)::int as n from pg_locks
+          where not granted and database = (select oid from pg_database where datname = current_database())
+            and relation = 'model.ydoc_checkpoints'::regclass`,
+      );
+      if ((r.rows[0] as { n: number }).n > 0) return;
+      if (Date.now() - t0 > ms) throw new Error(`적재가 잠금에서 기다리는 상태를 ${ms}ms 안에 보지 못했습니다`);
+      await new Promise((res) => setTimeout(res, 20));
+    }
   }
 
   async function scenario(env: Record<string, string>, act: (c: TestClient) => Promise<void>, check: (c: TestClient) => void) {
@@ -536,7 +554,9 @@ describe('수정 4 — 끝나지 않는 재판정 조회(TP2403R3-01)', () => {
     let c: TestClient | undefined;
     try {
       c = TestClient.start({ url: own.url, name, cookie: tok, origin: `http://127.0.0.1:${own.port}` });
-      await new Promise((r) => setTimeout(r, 300)); // 첫 판정은 끝나고 적재(잠금)에서 기다리는 중
+      // 첫 판정은 끝나고 적재(잠금)에서 기다리는 중 — 고정 대기(300ms) 대신 두 조건을 직접 기다린다(F-550, 기계 부하에서도)
+      await waitFor(() => h.st.done >= 1, 15_000, '첫 판정 조회 끝');
+      await waitCheckpointLockWaiter();
       h.st.armed = true;
       await release();
       await waitFor(() => h.st.reached, 5000, '재판정 조회에서 멈춤');
