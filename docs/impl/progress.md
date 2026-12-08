@@ -65,6 +65,7 @@
 | [D-051](decisions/D-051-p2-406w-406r-open-questions.md) | 406w · 406r 확인 필요 14건 추천안 채택 · 406wd(의존 추가) · 406k(작업본 기록 계약) 신설 · F-528 ~ 530 | 확인 — 조정자 결정(위임 모드) · 사후 검토 대기 |
 | [D-052](decisions/D-052-p2-407-web-scope-defects.md) | S-07 웹 결함 → 407f · D4 툴팁은 PERMS 기준(목업 낡음 F-541) · 407은 407f 뒤 병합 | 확인 — 조정자 결정(위임 모드) · 사후 검토 대기 |
 | [D-053](decisions/D-053-p2-406k-checkpoint-history.md) | 작업본 기록 406k · 406kc · 406kb 세 작업 · 되돌리기 = collab 묶음 RPC checkpoint_restore · 0014 null 허용 열 2개 | 확인 — 조정자 결정(위임 모드) · 사후 검토 대기 |
+| [D-054](decisions/D-054-p2-407-system-switch-pull-forward.md) | S-07 ⑥ 시스템 바꾸기(BH-_shell-080) P3 → 407f에서 앞당겨 구현 | 확인 — 조정자 결정(위임 모드) · 사후 검토 대기 |
 | 모델 화면 담당 모델 변경 | 처음 표준화 흐름 수정 2회차(L3) | Fable 5.2 사용 한도(11/29 07시 재설정)로 중단 → **Opus 5.5 · high로 이어 감** | 아니오 | 확인됨 | 확인 — Opus 5.5로 이어 가기 (사용자 2026-11-26) |
 | [고객 모델 요청 M-1 ~ M-9](../ux/review/model-requests/01-summary.md) | 중복 속성 해소 · 엑셀 최소 검증 · ‘추가만’ · PK 삭제 · 모델 검증 · 승인본 DDL · 표기 · 우선순위(LG-R07 · LG-R05 → W1) | 목업 동작 변경 + 26 §6-1 · 6-2 결정 변경 + 우선순위 변경 | 아니오 | 확인됨 | 확인 — 9개 모두 권장안대로, 목업 반영 지시 (사용자 2026-11-25) |
 
@@ -224,8 +225,8 @@
 | T-P2-406k | 작업본 기록 계약(시점 목록 · 조회 · 변경자 · 되돌리기 operation · 0014 stats · request_key) | P2 | 계약 | L2 | 대기(501 병합 뒤) | D-053 | claude-opus-5-5 · medium | [지시서](specs/T-P2-406k.md) |
 | T-P2-406kc | 작업본 기록 collab — 묶음 종류 checkpoint_restore · model-doc 비교 · 적용 함수 · stats | P2 | 공동 편집 | L3 | 대기(406k 뒤) | D-053 | claude-opus-5-5 · medium | [지시서](specs/T-P2-406k.md) 406kc 절 |
 | T-P2-406kb | 작업본 기록 BE — 목록 · 조회 · 변경자 · 되돌리기(collab 묶음 RPC 호출 · 멱등 · 감사) | P2 | BE | L2 | 대기(406k 뒤) | D-053 | claude-opus-5-5 · medium | [지시서](specs/T-P2-406k.md) 406kb 절 |
-| T-P2-407 | 시나리오 S-07 · S-05 프로토콜 단계 · collab 시험 도우미 · F-469 · F-470 | P2 | 역할 시나리오 QA | L3 | 수정 1 | D-049 · Orca 재시작으로 끊김 → 다시 시작 ctx_3b16467a7fd6 · worker_done 0824a61 — E2E 13 통과 · S-07 판정 1 실패(웹 결함 D1 ~ D6 → D-052 · 407f) · 리뷰 Sol medium · 리뷰 높음 5 · 중간 2(F-546 · 547) → 수정 1 ctx_648b13032763 + D4 PERMS 기대 |
-| T-P2-407f | S-07이 찾은 웹 범위 밖 표시 결함 D1 · D2 · D3 · D5 · D6 | P2 | FE | L2 | 수정 1 | D-052 | claude-opus-5-5 · medium | [지시서](specs/T-P2-407f.md) · task_6445585aa3e6 · ctx_c41694641657 · worker_done 08c14c4 — 웹 1615 통과 · D1 · D3 what=이 시스템(존재 숨김) → 407 기대값 whatAlt 반영 필요 · 리뷰 sol medium · 리뷰 높음 2(area · system 다를 때 · 영역 조회 일반 오류) · 중간 1 → F-551 |
+| T-P2-407 | 시나리오 S-07 · S-05 프로토콜 단계 · collab 시험 도우미 · F-469 · F-470 | P2 | 역할 시나리오 QA | L3 | 407f 병합 대기 | D-049 · Orca 재시작으로 끊김 → 다시 시작 ctx_3b16467a7fd6 · worker_done 0824a61 — E2E 13 통과 · S-07 판정 1 실패(웹 결함 D1 ~ D6 → D-052 · 407f) · 리뷰 Sol medium · 리뷰 높음 5 · 중간 2(F-546 · 547) → 수정 1 ctx_648b13032763 + D4 PERMS 기대 · 수정 1 d31a712 — E2E 13 통과 · 판정 1 실패(D 항목 20 + 시스템 바꾸기 버튼 없음 → D-054 407f에서 구현) · 407f 병합 뒤 main 합쳐 다시 실행 |
+| T-P2-407f | S-07이 찾은 웹 범위 밖 표시 결함 D1 · D2 · D3 · D5 · D6 | P2 | FE | L2 | 수정 1 | D-052 | claude-opus-5-5 · medium | [지시서](specs/T-P2-407f.md) · task_6445585aa3e6 · ctx_c41694641657 · worker_done 08c14c4 — 웹 1615 통과 · D1 · D3 what=이 시스템(존재 숨김) → 407 기대값 whatAlt 반영 필요 · 리뷰 sol medium · 리뷰 높음 2(area · system 다를 때 · 영역 조회 일반 오류) · 중간 1 → F-551 · + D-054 시스템 바꾸기 버튼 |
 | T-P2-407b | 시나리오 S-05 화면 단계 ① ~ ⑧ | P2 | 역할 시나리오 QA | L3 | 대기(406w 뒤) | D-049 |
 | T-P2-706 | 시나리오 S-19 저장 실패 → 이동 → 복귀 → 복구 | P2 | 역할 시나리오 QA | L3 | 대기(406w · 406r · 407 뒤) | D-049 |
 | T-P2-707 | 시나리오 S-20 가져오기 → 취소 → 다시 가져오기 → 원복(API · collab 경로) | P2 | 역할 시나리오 QA | L3 | 대기(407 뒤) | D-049 |
