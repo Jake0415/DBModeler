@@ -1,0 +1,18 @@
+{
+  "kind": "import_excel",
+  "requestKey": "import_excel:33333333-3333-4333-8333-333333333333:2",
+  "baseSeq": 7,
+  "expect": { "importBatchId": "33333333-3333-4333-8333-333333333333", "importBatchRev": 2, "planSeq": 7 },
+  "actor": { "id": "tbiz", "name": "시험 tbiz", "sessRev": 1 },
+  "origin": { "ip": "127.0.0.1", "ua": "vitest", "requestId": "req-1" },
+  "audit": { "act": "모델 엑셀 가져오기", "kind": "work", "target": "정의서.xlsx (33333333-3333-4333-8333-333333333333)", "why": "기존 업무 영역 11111111-1111-4111-8111-111111111111 · 추가만 · 테이블 1", "sysCode": "ERP", "after": { "batchId": "33333333-3333-4333-8333-333333333333" } },
+  "payload": {
+    "batchId": "33333333-3333-4333-8333-333333333333",
+    "fileHash": "aa",
+    "fileName": "정의서.xlsx",
+    "draft": { "tables": [ { "phys": "DEPT_M", "logical": "부서", "desc": null, "logicalAlts": [], "descAlts": [], "columns": [ { "phys": "DEPT_CD", "logical": "부서코드", "t": "VARCHAR2", "len": "5", "scale": null, "pk": true, "required": true, "defaultValue": null, "desc": null, "fkCand": null } ] } ] },
+    "plan": { "tables": [ { "phys": "DEPT_M", "action": "add", "revive": null } ], "relations": [] },
+    "otherEntities": {},
+    "reviveEntities": {}
+  }
+}

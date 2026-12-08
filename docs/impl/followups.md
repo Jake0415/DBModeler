@@ -451,7 +451,7 @@
 | F-444 | T-P2-303 리뷰(TP2303-07) | 2026-12-08 | 중간 | import-excel uploadPort.ts:39 — 헤더 뒤 본문 전송이 끊기면 res.text() 예외로 공통 실패 안내를 건너뜀 | 본문 읽기 실패도 네트워크 결과로(같은 키 재시도) — F-435 공용화 때 | P3 | 열림 |
 | F-445 | T-P2-303 리뷰(TP2303-08) | 2026-12-08 | 중간 | import-excel E2E — UIR-04는 읽는 중 문구만, 완료 링크 imp 값을 실제 묶음 id와 비교 안 함 | 진행률 값 · imp 값 단언 | 504 E2E 때 | 열림 |
 | F-446 | T-P2-703 재리뷰 2(TP2703-R2-01 ~ 03) | 2026-12-08 | 높음→중간(조정자 하향) | ① DdlPage: 옵션 A → B → A 뒤 새 A 조회 500이면 캐시된 A 결과로 복사 · 내려받기가 다시 켜짐 ② OutputsPage: 사본 A → 주소 B(확인 실패) → A로 돌아오면 pickedSnap 때문에 확정본에 머묾 ③ 이미 선택한 사본의 재확인이 500이면 캐시로 사본이 기준 · DDL 링크에 남음 | 하향 이유: ①은 보이는 미리보기의 조건 · expectedHash로만 내려받고 서버가 해시를 다시 검사(409), ②는 안전 쪽(확정본)으로 떨어짐, ③은 한 번 허용된 사본이고 만들기 때 서버가 열람을 다시 판정(403 처리됨). 702 실제 계약으로 바꿀 때 함께 | 704 전 | 열림 |
-| F-447 | 조정자 G4(T-P2-206 병합) | 2026-12-08 | 중간 | 전체 vitest(3 forks) 부하에서 jsdom 시험이 번갈아 1건씩 실패 — dict-page.test.ts:122(주소 q 단언이 waitFor 밖) · dict-history-page.test.ts BH-015(포커스 단언). 둘 다 단독 실행은 통과 | 주소 · 포커스 단언을 waitFor 안으로(FE 소작업) — 불안정 시험으로 처리하고 병합 | [속도] G6 전 | 열림 |
+| F-447 | 조정자 G4(T-P2-206 병합) | 2026-12-08 | 중간 | 전체 vitest(3 forks) 부하에서 jsdom 시험이 번갈아 1건씩 실패 — dict-page.test.ts:122(주소 q 단언이 waitFor 밖) · dict-history-page.test.ts BH-015(포커스 단언). 둘 다 단독 실행은 통과 | 주소 · 포커스 단언을 waitFor 안으로(FE 소작업) — 불안정 시험으로 처리하고 병합 | [속도] G6 전 | 열림 | · 2026-12-08 406wd G4에서 login BH-login-010 포커스 단언 1회 실패(단독 3회 통과) — 같은 부류
 | F-448 | T-P2-303 재리뷰 1(TP2303-R1-01 ~ 03) | 2026-12-08 | 높음→중간(조정자 하향) | ① [다른 파일 올리기] 버리기 응답 전 [이전] 두 번 → 새 파일 고른 뒤 늦은 버리기 응답의 reset()이 새 선택을 지움(again()이 차례 검사 안 함) ② ②단계 대상 저장 뒤 계획 조회 실패는 토스트 + [다음]으로만 재시도([다시 시도]는 ③에만) ③ 반영 409(IMPORT_PLAN_CHANGED · STALE) 뒤 최신 묶음 조회까지 실패하면 옛 rev로 [가져오기]가 다시 켜짐 | 하향 이유: ①은 선택만 사라지고 데이터 영향 없음(다시 고름), ②는 재시도 경로 있음(UX 차이), ③은 서버가 옛 rev를 409로 다시 막음. 504(완료 화면 연결) 때 함께 | 504 전 | 열림 |
 | F-449 | T-P2-601 재리뷰 2(TP2601-R2-01) | 2026-12-08 | 높음 | snapshot 조회 계약 — 확정본에 결재 문서가 여럿 연결되면(0009 연결 규칙) 가장 최근 문서 docId를 돌려주게 돼 있어, 그 문서를 볼 수 없는 호출자에게 docId 노출 또는 정상 확정본 조회 막힘 | 확정본 조회 = model.view 범위로 허용, 응답 docId는 그 결재 문서를 열람할 수 있을 때만(아니면 생략), 여러 문서면 열람 가능한 것 중 최근 — 계약 설명은 T-P2-601b(계약 L1), 동작은 T-P2-602 필수 | 602 병합 전 | 열림 |
 | F-450 | T-P2-601 재리뷰 2(TP2601-R2-02) | 2026-12-08 | 낮음 | domain model-snapshot.ts:133 NOTIFY at 검증 — Date.UTC가 연도 0 ~ 99를 1900년대로 해석해 0000 ~ 0099년을 거부 | 입력 연도를 보존해 재구성(setUTCFullYear) — 601b에 함께 | 601b | 열림 |
@@ -524,5 +524,44 @@
 | F-517 | T-P2-406c 수정 1 보고 | 2026-12-08 | 낮음 | apps/web/src/pages/model/system · relations | 시스템 전체 미니맵 끌기 · 화살표 이동(목업 32 B) 없음 · 해소 창 중 쓰기 막음 토스트 ‘중복 속성 확인 중입니다 — 창에서 확정하거나 취소한 뒤 하세요’는 목업에 없는 새 문구 | UX 확인 · 미니맵 끌기 보강 | 407 또는 P6 | 열림 |
 | F-518 | T-P2-403b 수정 1 보고 | 2026-12-08 | 낮음 | apps/collab/src/batch/kinds/import-excel.ts · F-443 | import_excel guard가 같은 시스템 다른 영역 문서를 재생해 동명 테이블을 검사(비용) — 502 투영이 생기면 투영 조회로 바꿈 · 동료가 더한 속성이 취소 미리보기 edited[]에 안 보임(F-443 화면 몫과 함께) | 투영으로 교체 · edited 보강 | 502 · F-443 | 열림 |
 | F-519 | T-P2-602a2 G4 수정 보고 | 2026-12-08 | 중간 | apps/api/src/approvals · ApprovalDetailDto | 앱 문서 ApprovalDetail은 평평한 모양으로 맞췄지만 서비스는 새 모델 문서 칸(ver ~ diffCount · stepApprovers)을 아직 채우지 않음(모두 선택 칸이라 스키마 위반 아님) — 처리 시점 602 · 603w(실제 연결 확인) |
+| F-520 | T-P2-406c 병합 충돌 풀기 보고 | 2026-12-08 | 낮음 | apps/web/src/pages/model/ModelPage.tsx | 물리 배치 중 보기 선택 상자 value='phys'에 맞는 항목이 없어 첫 항목 ‘전체’로 보임 · 논리 ↔ 통합 전환 때 고른 보기 유지(406c는 전체로 강제)는 조정자 채택 — 처리 시점 P2 G6 UX 확인 |
+| F-521 | D-049 | 2026-12-08 | 중간 | 26 §8-1 · BH-import-excel-097 | 되살린 항목이 든 가져오기 묶음을 취소할 때 그 항목도 지우는지 근거 없음 — 707은 서버 답만 기록 | 정책 확인(UX · 설계) | P2 G6 | 열림 |
+| F-522 | D-049 | 2026-12-08 | 중간 | ERD 저장 규칙 Q-S1 ~ Q-S3 | 자동 시점 · 서버 저장 실패를 E2E에서 확인할 수단 없음 — 단위 · 통합 시험으로 덮였는지 확인 | 시험 계획 03 보강 | P2 G6 | 열림 |
+| F-523 | T-P2-501 리뷰 TP2501-08 | 2026-12-08 | 중간 | packages/db/src/judge-store.ts | 첫 구축 때 머리 행이 없어 두 작업자 동시 쓰기 시 PK 충돌 — 최초 생성 직렬화 · 동시 시험 없음 | 501 수정 1에서 풀리면 닫음, 아니면 502 |
+| F-524 | T-P2-501 리뷰 TP2501-09 | 2026-12-08 | 중간 | packages/db/migrations/0013 | attr_idx · entity_idx의 code · reason이 각각 허용 목록만 검사 — 행 종류별 사유 범위 · code→reason 대응 검사 없음 | 502 또는 P2 G6 전 |
+| F-525 | T-P2-602 리뷰 TP2602-07 | 2026-12-08 | 중간 | apps/api model-versions.service.ts | 신청 실패 감사가 기본값 ok · 신청 감사 sysCode 항상 null(§13.6) | 권한 감사 · G6 전 |
+| F-526 | T-P2-602 리뷰 TP2602-08 | 2026-12-08 | 중간 | apps/api model-versions · 조각 | 다음 버전 시작의 SERVER_AUDIT_FAILED가 조각 · 생성물 x-errors에 없음 | 603 전 |
+| F-527 | T-P2-602 리뷰 TP2602-09 | 2026-12-08 | 중간 | apps/api/test/integration/model-versions.test.ts | 결재 공백 409 시험 제목만 있고 공백 만들기 · 응답 단언 없음 | 602 수정 회차 또는 604 |
+| F-528 | D-051 406w ⑥ | 2026-12-08 | 높음 | infra/compose · nginx | 운영 compose · nginx에 erd-collab 서비스 · /collab 경로 없음 — 운영 배포에서 공동 편집이 동작하지 않음 | [속도] P6(운영 배포 전 최우선) |
+| F-529 | D-051 406r ③ | 2026-12-08 | 중간 | packages/model-doc · apps/collab | 지운 항목 영구 삭제(BH-model-516) 계약 · 감사 없음 — 406r은 숨김 | P3 또는 406k와 함께 |
+| F-530 | D-051 406r ④ | 2026-12-08 | 낮음 | apps/api · 조각 | 지운 사람 · 작업자 id → 이름 일반 조회 없음 — 지금은 나 · 접속자 · 다른 사용자로 표시 | P3 |
+| F-531 | T-P2-F447 리뷰 TP2F447-01 | 2026-12-08 | 중간 | apps/web/test/audit-page.test.ts:212 · dict-page.test.ts:716 | 동기 주소 단언 2곳 남음(같은 불안정 패턴) | G6 결과 보고 함께 |
+| F-532 | T-P2-F447 리뷰 TP2F447-02 | 2026-12-08 | 중간 | apps/web/test/settings.test.ts:665 | 이동 취소 뒤 주소 유지 시험이 waitFor 3초로 잘못 이동 → 복구 회귀를 통과시킬 수 있음 | P2 G6 전 |
+| F-533 | T-P2-F479 리뷰 TP2F479-02 | 2026-12-08 | 중간 | apps/api/test/integration/login.fails.race.test.ts | 시계 차이 시험이 실제 경과 시간 의존(5초 넘으면 회귀 놓침) — Date 고정 필요 | P2 G6 전 |
+| F-534 | T-P2-F479 리뷰 TP2F479-03 | 2026-12-08 | 중간 | apps/api/test/integration/outputs.test.ts | F-477 시험 단독 실행 시 복제할 done 행 없음(앞 시험 의존) | **닫음** — F479 수정 1 6a19134(시험이 자기 행을 API로 준비) |
+| F-535 | T-P2-F479 리뷰 TP2F479-04 | 2026-12-08 | 중간 | apps/worker/src/outputs/table-def.ts | rename 뒤 done 커밋 · 응답 전 단절 시 catch가 .xlsx 삭제 → done 행이 없는 파일을 가리킴 | P2 G6 전 |
+| F-536 | T-P2-602c 리뷰 TP2602c-06 | 2026-12-08 | 중간 | apps/collab/src/store.ts | 해제 뒤 편집 없이 새 key로 다시 고정하면 같은 순번 submit 체크포인트 충돌 · 삽입 무시 · RPC 성공 | 602 수정 회차 또는 604 |
+| F-537 | T-P2-602c 리뷰 TP2602c-07 | 2026-12-08 | 중간 | apps/collab/src/doc-ctl.ts | review 중 편집 거부 사유가 read-only — F-105는 frozen 요구(프로토콜 설명 · 시험 함께) | 406w 병합 전 |
+| F-538 | T-P2-602 수정 1 보고 | 2026-12-08 | 낮음 | packages/domain/src/collab-rpc.ts:48 | 주석 ‘같은 Idempotency-Key 재시도는 같은 고정을 돌려받는다’가 내부 고정 키(시도 UUID) 도입 뒤 맞지 않음 — 동작 영향 없음 | 다음 계약 작업(602m 등) |
+| F-539 | T-P2-F479 재리뷰 1 TP2F479-R1-01 | 2026-12-08 | 중간 | apps/api/test/integration/outputs.test.ts:563 | 단절 주입이 서버 세션 잠금 해제까지 보장하지 않음 — 정리 늦으면 다음 큐 실행 stale 0(불안정 가능) · 종료 대기 있는 pg_terminate_backend | P2 G6 전 |
+| F-540 | T-P2-602 재리뷰 1 TP2602-R1-02 | 2026-12-08 | 중간 | apps/api/src/openapi/document.ts:77 | 내보낸 422 · 409 오류 예시에 전용 스키마 필수 detail · 키 충돌 field 누락 | 603w 전 |
+| F-541 | D-052 ② | 2026-12-08 | 낮음 | docs/ux/mockups/model.html:2874 · BH-model-037 | 조회 전용 툴팁 ‘모델러 역할만’ — FB-7 뒤 PERMS model.edit = 모델러 · 업무 담당자. 목업 문구 낡음(UX 수정) | P2 UX 정리 |
+| F-542 | T-P2-602c 재리뷰 1 TP2602c-R1-03 | 2026-12-08 | 중간 | apps/collab/src/freeze/service.ts:150 | resync 재시도 타이머가 실패마다 추가 · stop() 뒤 예약 콜백 실행 · 다시 적재 시 옛 타이머가 새 인스턴스에 실행 | 602c 수정 2에서 풀리면 닫음, 아니면 G6 전 |
+| F-543 | D-053 ⑤ | 2026-12-08 | 낮음 | apps/web · apps/api | 전체 되돌리기 ‘알림 센터에도’ 남기기 — 알림 센터 없음, collab 묶음 알림 mode:all만 | P3(알림 센터 생길 때) |
+| F-544 | D-053 | 2026-12-08 | 낮음 | apps/collab · worker | 30일 넘은 자동 시점을 하루 하나로 줄이기 | [속도] P6 |
+| F-545 | T-P2-501 재리뷰 2 TP2501-R2-01 | 2026-12-08 | 중간 | packages/db/test/integration/judge.integration.ts | 제출 경합 시험이 300ms 대기에 기댐 — 버전 행 잠금 대기를 확인한 뒤 제출 커밋하도록 동기화 | 열 |
+| F-546 | T-P2-407 리뷰 TP2407-06 | 2026-12-08 | 중간 | e2e/scenarios/collab-server.ts | 자식 환경에 COLLAB_RPC_HOST=127.0.0.1도 지정(부모 .env 값이 새지 않게) | 열 |
+| F-547 | T-P2-407 리뷰 TP2407-07 | 2026-12-08 | 중간 | e2e/scenarios/s07-scope-403.spec.ts | 버전 목록 404를 모두 F-457로 처리 — 허용 계정 응답으로 미구현을 구분하고, 라우트가 있으면 범위 밖 403 FORBIDDEN_SCOPE 단언 | 열 |
+| F-548 | T-P2-602 재리뷰 2 TP2602-R2-01 (조정자가 높음→중간) | 2026-12-08 | 중간 | apps/api/src/model-versions/model-versions.service.ts:306 | 이어받기 중 DB 고정 칸을 비운 틈에 다른 키 요청이 사전 409 없이 freeze RPC를 부름 — collab 키 대조가 한쪽만 이기게 해 상태는 맞음(재시도가 경합에서 질 수 있을 뿐). 고칠 것: 비우지 말고 freeze_key 이전→새 키 원자 교체 · 끼워 넣기 시험 | 602 collab 연동 회차에서 함께 |
+| F-549 | T-P2-501 재리뷰 3 TP2501-R3-01 | 2026-12-08 | 낮음 | packages/db/test/integration/judge.integration.ts:383 | 시험 제목의 ‘상태 생략’ 호출이 없음 — 상태 생략 호출 추가 · 보존 · 갱신 단언 | 열 |
+| F-550 | F479 병합 G4 | 2026-12-08 | 낮음 | apps/collab/test/integration/collab.server.test.ts | [TP2403R3-01] 재판정 조회 기한 시험이 전체 통합 실행 부하에서 한 번 실패 · 단독 22 통과 — 기한 시간 의존 불안정 | 열 |
+| F-551 | T-P2-407f 리뷰 TP2407f-03 | 2026-12-08 | 중간 | apps/web/test/import-excel-page.test.ts:743 | D3 정상 경로 시험이 시스템 이름만 단언 — 편집 가능 영역 둘 이상 · 주소 영역 · 기존 영역 라디오 선택 단언 | 열 |
+| F-552 | T-P2-602c 수정 3 | 2026-12-08 | 중간 | apps/collab/src/send-gate.ts | 보내는 순간 문을 Connection 인스턴스 send 바꿔 끼우기로 걸음 — Hocuspocus 4.9.0 내부 구조(생성자가 addConnection 뒤 send)에 기댐. 올릴 때 다시 확인 · 계약 시험으로 고정 | Hocuspocus 올릴 때 |
+| F-553 | T-P2-602c 재리뷰 3 TP2602c-R3-01 | 2026-12-08 | 중간 | apps/collab/src/send-gate.ts:47 · server.ts:493 | 보내는 문이 Stateless(5) 방송을 내용 검사에서 빼먹음(BroadcastStateless(6)만 검사) — fixed 방송이 관계 id를 담으므로 숨긴 연결에 id가 나갈 수 있음. 내용 방송을 호출 지점에서 표시해 같은 문 적용 · 실제 방송 경로 시험 | 602m(다음 collab 작업)에서 함께 |
+| F-554 | T-P2-602c 재리뷰 3 TP2602c-R3-02 | 2026-12-08 | 중간 | apps/collab/src/freeze/service.ts:140 | 이전 인스턴스 타이머가 넣은 재시도가 교체된 인스턴스에서 실행될 수 있음 — 예약 당시 인스턴스를 넘기고 실행 때 비교 | 602m 또는 406kc |
+| F-555 | T-P2-406w 리뷰 TP2406w-07 | 2026-12-08 | 중간 | apps/web/src/pages/model/collab/session.ts:482 | [다시 시도]가 소켓 close 이벤트 전에 connect()를 불러 백오프까지 지연 — 종료 확인 뒤 즉시 한 번 연결 · 비동기 종료 순서 시험 | 406r |
+| F-556 | T-P2-406w 리뷰 TP2406w-08 | 2026-12-08 | 중간 | apps/web/src/pages/model/collab/session.ts:176 | 활동 요청 SESSION_REVOKED는 로그인 이동, WS session-revoked는 회수 잠금 — 같은 세션 종료 경로로 | 406r |
+| F-557 | D-055 ① | 2026-12-08 | 낮음 | apps/collab · packages/db | 502 판정 worker 깨우기 — collab 저장 NOTIFY 트리거(지금은 1분 cron + 5초 재예약 + LISTEN) | [속도] P6 |
+| F-558 | D-055 ③ | 2026-12-08 | 낮음 | packages/* | 판정 입력용 사전 읽기 함수가 602 · 502 · 503b에 따로 생김 — 공용 패키지로 모으기(계약) | P3 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).

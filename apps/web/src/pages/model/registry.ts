@@ -4,7 +4,7 @@
  * 새 파일에서 register*()를 부르고 `ext/index.ts`에 import 한 줄만 더한다(같은 파일 동시 수정 최소화).
  * 순서(order): 도구 막대 10 선택 · 20 엔터티 · 30 관계(406c) · 40 메모 · 50 보기/논리·물리(406c · 406g) · 60 자동 배치 · 70 시스템 전체(406c) · 80 보기 고르기(406g) · 90 되돌리기 · 다시 실행.
  */
-import type { ComponentType, ReactNode } from 'react';
+import { useSyncExternalStore, type ComponentType, type ReactNode } from 'react';
 import type * as Y from 'yjs';
 import type { AttrSnap, EntitySnap, LiveItems, RelationSnap } from '@neodb/model-doc';
 import type { Area, Me, System } from '@neodb/api-client';
@@ -58,6 +58,14 @@ export interface ModelActions {
   selectAttr(aid: string | null): void;
   /** 실행 취소 단추가 붙은 편집 토스트 */
   edited(text: string): void;
+  /** 단추가 붙은 토스트(406c — [이 컬럼도 지우기] · [식별자 지정] 등) */
+  toastActs(text: string, type: 'success' | 'info' | 'danger', acts: Array<{ label: string; fn(): void } | null>): void;
+  /** 실행 취소 + 단추 토스트(406c) */
+  editedActs(text: string, acts: Array<{ label: string; fn(): void } | null>): void;
+  /** 캔버스 안내(#hint — 406c 관계 도구) */
+  setHint(text: string): void;
+  /** 우측 패널 열기(406c 게이트 A 점검) */
+  openPanel(): void;
 }
 
 /* ---------- 도구 막대 ---------- */
@@ -112,6 +120,34 @@ export interface KeyOps {
 /** 물리 배치 6칸 값(406c가 명명 템플릿 · 타입 매핑으로 채움) — 기본은 속성 자기 칸 그대로 */
 export type PhysOf = (a: AttrSnap, e: EntitySnap) => { name: string; type: string; len: string; scale: string };
 export type OnRelationSelect = (r: RelationSnap) => void;
+/** 엔터티 클릭을 확장이 가로챔(406c 관계 도구) — 처리했으면 true */
+export type OnEntityClick = (id: string) => boolean;
+/** 캔버스 키(406c — R · Alt+1/2/3 · 시스템 전체의 편집 키). single = 한 글자 단축키 켜짐. 처리했으면 true */
+export interface KeyHandler {
+  id: string;
+  order: number;
+  handle: (e: KeyboardEvent, ctx: ModelCtx, single: boolean) => boolean;
+}
+/** 캔버스 위 겹침(406c — 해소 창 · 자식 고르기 · 시스템 전체) */
+export interface OverlayItem {
+  id: string;
+  order: number;
+  Component: ComponentType<{ ctx: ModelCtx }>;
+}
+/** PK 확인란 · 지움 확인 띠(406c) — AttrTab이 부른다 */
+export interface KeyPend {
+  kind: 'pkoff' | 'del';
+  aid: string;
+}
+export interface KeyFlow {
+  /** PK 켜기/끄기를 맡음 — 처리했으면 true(확인이 필요하면 ask) */
+  setPk(ctx: ModelCtx, e: EntitySnap, a: AttrSnap, ask: (p: KeyPend) => void): boolean;
+  /** 지움을 맡음 — 처리했으면 true(확인이 필요하면 ask) */
+  remove(ctx: ModelCtx, e: EntitySnap, a: AttrSnap, ask: (p: KeyPend) => void): boolean;
+  Band: ComponentType<{ ctx: ModelCtx; e: EntitySnap; a: AttrSnap; kind: KeyPend['kind']; close(): void }>;
+}
+/** 참조 엔터티 태그(406c — 원본 영역 이름을 읽어 그림) */
+export type RefLabel = ComponentType<{ e: EntitySnap }>;
 
 const fkParentOf = (e: EntitySnap, a: AttrSnap, items: LiveItems) => items.relations.find((r) => r.to === e.id && r.fk.some((p) => p.child === a.id));
 const pkKidsOf = (e: EntitySnap, a: AttrSnap, items: LiveItems) => items.relations.filter((r) => r.from === e.id && r.fk.some((p) => p.parent === a.id));
@@ -135,7 +171,16 @@ export const bannerItems: BannerItem[] = [];
 export const panelKinds: PanelKind[] = [];
 export const entityTabs: EntityTab[] = [];
 export const leftSlots: LeftSlot[] = [];
-export const hooks: { keyOps: KeyOps; physOf: PhysOf; onRelationSelect: OnRelationSelect | null } = { keyOps: defaultKeyOps, physOf: defaultPhysOf, onRelationSelect: null };
+export const overlays: OverlayItem[] = [];
+export const keyHandlers: KeyHandler[] = [];
+export const hooks: { keyOps: KeyOps; physOf: PhysOf; onRelationSelect: OnRelationSelect | null; entityClick: OnEntityClick | null; keyFlow: KeyFlow | null; refLabel: RefLabel | null } = {
+  keyOps: defaultKeyOps,
+  physOf: defaultPhysOf,
+  onRelationSelect: null,
+  entityClick: null,
+  keyFlow: null,
+  refLabel: null,
+};
 
 const add = <T extends { id: string; order: number }>(list: T[], item: T) => {
   const i = list.findIndex((x) => x.id === item.id);
@@ -149,5 +194,53 @@ export const registerPanel = (i: PanelKind) => add(panelKinds, i);
 export const registerEntityTab = (i: EntityTab) => add(entityTabs, i);
 export const registerLeft = (i: LeftSlot) => add(leftSlots, i);
 export const setKeyOps = (k: KeyOps) => (hooks.keyOps = k);
-export const setPhysOf = (f: PhysOf) => (hooks.physOf = f);
+const physSubs = new Set<() => void>();
+/** 물리 값 함수 교체 — 바뀌면 구독한 노드(usePhysOf)가 다시 그린다(TP2406c-06 · 타입 매핑 도착) */
+export const setPhysOf = (f: PhysOf) => {
+  if (hooks.physOf === f) return;
+  hooks.physOf = f;
+  physSubs.forEach((s) => s());
+};
+const subPhys = (f: () => void) => {
+  physSubs.add(f);
+  return () => physSubs.delete(f);
+};
+const getPhys = () => hooks.physOf;
+export const usePhysOf = (): PhysOf => useSyncExternalStore(subPhys, getPhys, getPhys);
 export const setOnRelationSelect = (f: OnRelationSelect | null) => (hooks.onRelationSelect = f);
+export const registerOverlay = (i: OverlayItem) => add(overlays, i);
+export const registerKey = (i: KeyHandler) => add(keyHandlers, i);
+export const setEntityClick = (f: OnEntityClick | null) => (hooks.entityClick = f);
+export const setKeyFlow = (f: KeyFlow | null) => (hooks.keyFlow = f);
+export const setRefLabel = (f: RefLabel | null) => (hooks.refLabel = f);
+
+/**
+ * 쓰기 멈춤(406c — TP2406c-04 · 07): 확장이 지금 로컬 쓰기를 멈춘 이유(시스템 전체 = 조회 전용 · 중복 속성 해소 창이 열림).
+ * guard()가 이 값을 보고 막고(토스트 msg), 편집 단추는 흐리게, 머리 저장 상태는 save 글로 바꾼다. get()은 같은 상태면 같은 객체를 돌려준다.
+ */
+export interface Hold {
+  msg: string;
+  save?: string;
+}
+export interface HoldSource {
+  get(): Hold | null;
+  subscribe(f: () => void): () => void;
+}
+let holdSrc: HoldSource | null = null;
+export const setHold = (s: HoldSource | null) => (holdSrc = s);
+export const holdNow = (): Hold | null => holdSrc?.get() ?? null;
+/** 쓰기 멈춤(조회 전용 · 저장 대기)이 풀릴 때까지 — 멈춤이 없으면 바로(TP2406c-R1-01) */
+export function waitHold(): Promise<void> {
+  const src = holdSrc;
+  if (!src || !src.get()) return Promise.resolve();
+  return new Promise((res) => {
+    const off = src.subscribe(() => {
+      if (src.get()) return;
+      off();
+      res();
+    });
+  });
+}
+const noSub = () => () => {};
+const noHold = () => null;
+export const useHold = (): Hold | null => useSyncExternalStore(holdSrc?.subscribe ?? noSub, holdSrc?.get ?? noHold, holdSrc?.get ?? noHold);

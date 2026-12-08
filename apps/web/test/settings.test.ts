@@ -191,7 +191,7 @@ describe('등록 · 임시 비밀번호 창 — settings.html 609 ~ 635 · 686 ~
     type($('#uf-mail'), 'racer@kda.or.kr');
     fireEvent.click(screen.getByRole('button', { name: '등록' }));
     await waitFor(() => expect($('#ue-id')!.textContent).toBe(formatMessage('error.conflict.duplicate', { label: 'ID' })));
-    expect(document.activeElement).toBe($('#uf-id'));
+    await waitFor(() => expect(document.activeElement).toBe($('#uf-id')));
     expect(sentOf(f, 'POST', '/api/v1/users')).toHaveLength(1);
   });
 
@@ -659,10 +659,10 @@ describe('수정 1 — TP109-04 뒤로 · 앞으로 이동 막기(useBlocker)', 
     type($('#uf-name'), '고치는 중');
     view.go(-1);
     await waitFor(() => expect(discardDlg()).not.toBeNull());
-    expect(location()).toBe('/settings?user=tmod');
+    await waitFor(() => expect(location()).toBe('/settings?user=tmod'));
     fireEvent.click(within(discardDlg()!).getByRole('button', { name: '취소' }));
     await waitFor(() => expect(discardDlg()).toBeNull());
-    expect(location()).toBe('/settings?user=tmod');
+    await waitFor(() => expect(location()).toBe('/settings?user=tmod'));
     expect($<HTMLInputElement>('#uf-name')!.value).toBe('고치는 중');
     view.go(-1);
     await waitFor(() => expect(discardDlg()).not.toBeNull());
@@ -682,7 +682,7 @@ describe('수정 1 — TP109-04 뒤로 · 앞으로 이동 막기(useBlocker)', 
     await waitFor(() => expect(discardDlg()).not.toBeNull());
     fireEvent.click(within(discardDlg()!).getByRole('button', { name: '취소' }));
     await waitFor(() => expect(discardDlg()).toBeNull());
-    expect(location()).toBe('/settings?user=tmod');
+    await waitFor(() => expect(location()).toBe('/settings?user=tmod'));
     expect($<HTMLInputElement>('#uf-name')!.value).toBe('고치는 중');
     view.go(1);
     await waitFor(() => expect(discardDlg()).not.toBeNull());
@@ -993,7 +993,7 @@ describe('수정 3 — 재리뷰 2 높음 TP109-13 ~ 15(발급 보관소 · 세�
     await waitFor(() => expect(discardDlg()).not.toBeNull());
     fireEvent.click(within(discardDlg()!).getByRole('button', { name: '취소' }));
     await waitFor(() => expect(discardDlg()).toBeNull());
-    expect(location()).toBe('/settings?user=tmod');
+    await waitFor(() => expect(location()).toBe('/settings?user=tmod'));
     expect($<HTMLInputElement>('#uf-name')!.value).toBe('고치는 중');
   });
 
@@ -1006,7 +1006,7 @@ describe('수정 3 — 재리뷰 2 높음 TP109-13 ~ 15(발급 보관소 · 세�
       await waitFor(() => expect(discardDlg()).not.toBeNull());
       fireEvent.click(within(discardDlg()!).getByRole('button', { name: '취소' }));
       await waitFor(() => expect(discardDlg()).toBeNull());
-      expect(location()).toBe('/settings?user=tmod');
+      await waitFor(() => expect(location()).toBe('/settings?user=tmod'));
     }
   });
 
@@ -1060,10 +1060,10 @@ describe('수정 3 — 재리뷰 2 높음 TP109-13 ~ 15(발급 보관소 · 세�
     fireEvent.click(within(dlg).getByRole('button', { name: '닫기' }));
     await waitFor(() => expect(tempDlg()).toBeNull());
     await waitFor(() => expect(discardDlg()).not.toBeNull());
-    expect(location()).toBe('/settings');
+    await waitFor(() => expect(location()).toBe('/settings'));
     fireEvent.click(within(discardDlg()!).getByRole('button', { name: '취소' }));
     await waitFor(() => expect(discardDlg()).toBeNull());
-    expect(location()).toBe('/settings');
+    await waitFor(() => expect(location()).toBe('/settings'));
     expect(panelTitle()).toBe('새 사람');
   });
 
@@ -1221,7 +1221,7 @@ describe('수정 4 — 재리뷰 3 TP109-16 ~ 19(보관소 수명 · 선택 우�
     await waitFor(() => expect(s.hit).toBe(true));
     await view.go(-1);
     await waitFor(() => expect(discardDlg()).not.toBeNull());
-    expect(location()).toBe('/settings?user=tmod');
+    await waitFor(() => expect(location()).toBe('/settings?user=tmod'));
     fireEvent.click(within(discardDlg()!).getByRole('button', { name: '버리고 이동' }));
     await waitFor(() => expect(location()).toBe('/'));
     await act(async () => s.release());
@@ -1243,7 +1243,7 @@ describe('수정 4 — 재리뷰 3 TP109-16 ~ 19(보관소 수명 · 선택 우�
       await waitFor(() => expect(discardDlg()).not.toBeNull());
       fireEvent.click(within(discardDlg()!).getByRole('button', { name: '취소' }));
       await waitFor(() => expect(discardDlg()).toBeNull());
-      expect(location()).toBe('/settings?user=tmod');
+      await waitFor(() => expect(location()).toBe('/settings?user=tmod'));
     }
     await act(async () => s.release());
     const dlg = await screen.findByRole('dialog', { name: '임시 비밀번호 · 시험 모델러(외주)' });
@@ -1270,6 +1270,6 @@ describe('수정 4 — 재리뷰 3 TP109-16 ~ 19(보관소 수명 · 선택 우�
     type($('#uf-phone'), '01099998888');
     fireEvent.click($('#uf-save')!);
     await waitFor(() => expect(toastText().some((t) => t.startsWith('저장하지 않았습니다'))).toBe(true));
-    expect(location()).toBe('/settings?user=tmod');
+    await waitFor(() => expect(location()).toBe('/settings?user=tmod'));
   });
 });

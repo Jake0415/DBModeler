@@ -1,0 +1,67 @@
+// 서버 묶음 종류 처리기 계약(T-P2-403b 할 일 2). 503(표준 맞추기)은 'bulk' 처리기 하나만 더하면 된다.
+//  build      — 작업용 사본(지금 문서의 복제) 위에서 묶음 내용을 쓴다(한 Y 트랜잭션 권장). review가 있으면 공통 흐름이 409 plan_changed로 답한다.
+//  watch      — 동료 편집 보호(§13.1 316줄) 대상 키(안정 id → 종류). 공통 흐름이 트랜잭션 안에서 baseSeq 뒤 item_changes와 맞춘다.
+//  replay     — 같은 requestKey의 첫 결과(DB 근거 — 멱등 재응답). 없으면 null.
+//  check      — 트랜잭션 안(업무 행 잠금 뒤)에서 업무 상태가 요청 기대값과 같은지. 다르면 BatchError('stale').
+//  businessTx — 같은 트랜잭션에서 업무 상태를 바꾼다(가져오기 묶음 행 · 원래 묶음의 undone_by 등).
+import type * as Y from 'yjs';
+import type { BatchKind, BatchReply, BatchRequest, BatchReviewItem } from '@neodb/model-doc';
+import type { DbTx } from '@neodb/db';
+
+export type ReviewKind = BatchReviewItem['kind'];
+
+export interface BatchCtx {
+  areaId: string;
+  ver: number;
+  /** 새 change_batches id(grp · 감사에 쓴다) */
+  changeBatchId: string;
+  /** 묶음 시각(ISO) */
+  at: string;
+}
+
+export interface BuildResult {
+  createdIds: string[];
+  linkedRelIds: string[];
+  review: BatchReviewItem[];
+  /** 동료 편집 보호 대상 — 안정 id → 종류 */
+  watch: Map<string, ReviewKind>;
+  /** 이 키가 baseSeq 뒤 바뀌었을 때의 이유(없으면 'changed') */
+  whyOf?: (id: string) => BatchReviewItem['why'];
+  fileHash: string | null;
+  checkpointLabel: string | null;
+}
+
+export interface BatchKindHandler {
+  kind: BatchKind;
+  checkpointKind: 'before_import' | 'before_restore' | 'before_bulk';
+  /** change_batches.kind */
+  batchKind: 'import_excel' | 'restore' | 'bulk';
+  replay(q: DbTx, req: BatchRequest): Promise<BatchReply | null>;
+  build(doc: Y.Doc, req: BatchRequest, ctx: BatchCtx): BuildResult;
+  check(tx: DbTx, req: BatchRequest, ctx: BatchCtx): Promise<void>;
+  businessTx(tx: DbTx, req: BatchRequest, ctx: BatchCtx & { seqFrom: number; seqTo: number }): Promise<void>;
+  /** (선택) 시스템 잠금 아래에서 문서 밖 최신 상태로 다시 판정(예: import_excel 시스템 전체 이름 충돌 — TP2403b-03). 항목이 있으면 409 plan_changed */
+  guard?(tx: DbTx, req: BatchRequest, ctx: BatchCtx): Promise<BatchReviewItem[]>;
+}
+
+/**
+ * 커밋 결과 불명(TP2403b-01) — 트랜잭션 본문은 끝났는데 COMMIT 응답을 받지 못했다(연결 끊김 등). DB가 커밋했을 수도 있다.
+ * 공통 흐름은 쓰기 문을 닫은 채 저장 행을 확인해 문서에 반영하고, 확인할 수 없으면 그 문서를 무효화(DB에서 다시 적재)한다.
+ */
+export class CommitUnknownError extends Error {
+  constructor(override readonly cause: unknown) {
+    super(`커밋 결과 불명 — ${(cause as Error)?.message ?? String(cause)}`);
+  }
+}
+
+/** 묶음 실패 — 공통 흐름이 HTTP 상태(BATCH_HTTP)로 답한다 */
+export class BatchError extends Error {
+  constructor(
+    readonly code: import('@neodb/model-doc').BatchErrorCode,
+    readonly extra: { review?: BatchReviewItem[]; issues?: { code: string; path: string }[]; ownerConflict?: boolean } = {},
+    message?: string,
+  ) {
+    super(message ?? code);
+  }
+}
+

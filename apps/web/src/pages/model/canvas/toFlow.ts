@@ -37,7 +37,9 @@ export const snap = (v: number, g = GRID): number => Math.round(v / g) * g;
 
 export function positionsOf(items: LiveItems, viewId: string): Map<string, { x: number; y: number }> {
   const view = items.views.find((v) => v.id === viewId);
-  const has = new Map((view?.pos ?? []).map((p) => [p.entity, { x: p.x, y: p.y }]));
+  // 물리 배치(예약 보기 phys — 406c)는 아직 옮기지 않은 엔터티를 논리(전체) 배치 자리에 둔다
+  const base = viewId === 'phys' ? (items.views.find((v) => v.id === 'all')?.pos ?? []) : [];
+  const has = new Map([...base, ...(view?.pos ?? [])].map((p) => [p.entity, { x: p.x, y: p.y }]));
   const out = new Map<string, { x: number; y: number }>();
   items.entities.forEach((e, i) => out.set(e.id, has.get(e.id) ?? autoPos(i, items.entities.length)));
   return out;

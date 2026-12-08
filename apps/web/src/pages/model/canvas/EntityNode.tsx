@@ -9,7 +9,7 @@ import { memo, useEffect, useId, useRef, useState, type KeyboardEvent } from 're
 import type { DictSearchItem } from '@neodb/api-client';
 import { Handle, Position, type NodeProps } from '@xyflow/react';
 import type { AttrSnap } from '@neodb/model-doc';
-import { hooks } from '../registry';
+import { hooks, usePhysOf } from '../registry';
 import { NameAssist } from './NameAssist';
 import { useNodeActions } from './nodeCtx';
 import type { EntityNodeData } from './toFlow';
@@ -106,6 +106,7 @@ function Title({ id, name }: { id: string; name: string }) {
 
 function EntityNodeView({ data }: NodeProps) {
   const d = data as EntityNodeData;
+  const physOf = usePhysOf();
   const act = useNodeActions();
   const e = d.entity;
   const fk = new Set(d.fk ? d.fk.split(',') : []);
@@ -124,7 +125,7 @@ function EntityNodeView({ data }: NodeProps) {
     const kc = <span className="kc">{a.pk ? 'PK' : P && isFk ? 'FK' : ''}</span>;
     const dbl = () => act.attrStart(e.id, a.id);
     if (P) {
-      const p = hooks.physOf(a, e);
+      const p = physOf(a, e);
       return (
         <div className={cls} key={a.id} data-a={a.id} onDoubleClick={dbl}>
           {kc}
@@ -141,7 +142,13 @@ function EntityNodeView({ data }: NodeProps) {
         </div>
       );
     }
-    const typeTxt = `${a.type ?? ''}${a.len !== null ? `(${a.len}${a.scale !== null ? `,${a.scale}` : ''})` : ''}`;
+    // 통합 타입 = 물리 타입(hooks.physOf — 406c가 시스템 매핑으로 계산, 매핑 없음은 빈 칸 → ‘— 타입 미정’)
+    const pt = A ? physOf(a, e) : null;
+    const typeTxt = pt
+      ? pt.type.startsWith('—')
+        ? ''
+        : `${pt.type}${pt.len ? `(${pt.len}${pt.scale ? `,${pt.scale}` : ''})` : ''}`
+      : `${a.type ?? ''}${a.len !== null ? `(${a.len}${a.scale !== null ? `,${a.scale}` : ''})` : ''}`;
     return (
       <div className={cls} key={a.id} data-a={a.id} onDoubleClick={dbl}>
         {kc}
@@ -159,6 +166,8 @@ function EntityNodeView({ data }: NodeProps) {
     );
   };
   const pk = e.attrs.filter((a) => a.pk), rest = e.attrs.filter((a) => !a.pk);
+  // 통합 머리 배지(BH-model-178) — 물리명 또는 타입이 없는 컬럼 수(타입 표시는 hooks.physOf 값)
+  const unmapped = A ? e.attrs.filter((a) => !a.phys || physOf(a, e).type.startsWith('—')).length + (e.phys ? 0 : 1) : 0;
   const label = `${e.name || '새 엔터티'}, 속성 ${e.attrs.length}개${d.sel ? ', 선택됨' : ''}`;
   return (
     <div
@@ -174,6 +183,7 @@ function EntityNodeView({ data }: NodeProps) {
     >
       <Handle type="target" position={Position.Left} isConnectable={false} />
       <Handle type="source" position={Position.Right} isConnectable={false} />
+      {e.ref && !d.remote && (hooks.refLabel ? <hooks.refLabel e={e} /> : <span className="rtag reft">참조</span>)}
       {d.remote && (
         <span className="rtag" style={{ background: d.remote.color }}>
           {d.remote.name} 편집 중
@@ -188,6 +198,11 @@ function EntityNodeView({ data }: NodeProps) {
           </span>
         )}
         {!P && e.phys && <span className="sub">{e.phys}</span>}
+        {A && unmapped > 0 && (
+          <span className="badge b-warning um-n" title="물리명 · 타입이 빠진 컬럼">
+            미매핑 {unmapped}
+          </span>
+        )}
       </div>
       <div className="pk">
         {pk.map(row)}

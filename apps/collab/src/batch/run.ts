@@ -1,0 +1,185 @@
+// 서버 묶음 공통 흐름(T-P2-403b 할 일 2 · D-038 ③-㉡ · §13.1). 순서:
+//  ① 형식 검사(본문 상한은 RPC 서버) → ② 문서 찾기 · 적재돼 있지 않으면 적재(연결 없는 문서도 — 직접 연결로 붙들고, 끝나면 놓아 유휴 내리기)
+//  → ③ 쓰기 문 닫기 · 구간 · 저장 대기열 비우기(DocCtl.batchBegin) → ④ 종류 처리기가 작업용 사본에서 갱신 만들기 →
+//     같은 게이트(통째 반영 incomplete · 쓰기 검증)로 검사 — 거부면 422 → ⑤ 한 DB 트랜잭션(tx.ts) →
+//  ⑥ 커밋 뒤에만 실제 문서에 서버 묶음 출처로 반영 · 방송 + batch 알림 → 쓰기 문 열기.
+// seqConflict(다른 쓰기 주인) = 그 문서 owner-conflict + 503. 그 밖 DB 오류 · 기한 넘김은 이 묶음만 되돌리고 503(재시도는 api 몫 — 자동 재시도 없음).
+import { randomUUID } from 'node:crypto';
+import * as Y from 'yjs';
+import {
+  BATCH_HTTP, docName, itemKeysOfTransaction, newIssuesSince, parseBatchRequest, structureBaseline,
+  type BatchErrorCode, type BatchFailure, type BatchKind, type BatchReply,
+} from '@neodb/model-doc';
+import type { CollabConfig } from '../config.js';
+import { hasPending, incomplete } from '../complete.js';
+import type { Ctx, DocCtl } from '../doc-ctl.js';
+import type { RpcReply } from '../rpc/server.js';
+import type { Store } from '../store.js';
+import { runBatchTx } from './tx.js';
+import { BatchError, CommitUnknownError, type BatchKindHandler } from './types.js';
+
+export interface BatchDeps {
+  store: Store;
+  cfg: CollabConfig;
+  ctls: Map<string, DocCtl>;
+  /** 문서를 적재(또는 이미 적재된 것)하고 직접 연결로 붙든다 — 놓으면 연결 수를 보고 내리기 판단 */
+  openDoc(name: string, ctx: Ctx): Promise<{ disconnect(): Promise<void> }>;
+  isShuttingDown(): boolean;
+  kinds: Map<BatchKind, BatchKindHandler>;
+  log(m: string): void;
+  now?: () => number;
+  /** 정상 종료 기한을 넘기면 취소(TP2403b-08) — 차례 · 쓰기 문 대기와 트랜잭션 단계 사이에서 되돌린다 */
+  signal?: AbortSignal;
+  /** 묶음 트랜잭션(시험이 커밋 결과 불명을 흉내 낸다) */
+  runTx?: typeof runBatchTx;
+}
+
+/** 재응답한 묶음이 열린 문서에 없다(문서 순번이 그 묶음보다 뒤처짐) — 메모리가 DB보다 뒤라 무효화한다(TP2403b-01) */
+function dropIfBehind(deps: BatchDeps, name: string, reply: BatchReply, tag: string): void {
+  const ctl = deps.ctls.get(name);
+  if (!ctl || ctl.dead || ctl.lastSeq >= reply.seqTo) return;
+  deps.log(`${tag} — 재응답한 묶음(순번 ${reply.seqTo})이 열린 문서(순번 ${ctl.lastSeq})에 없음 — 문서 무효화`);
+  ctl.invalidate(`재응답한 묶음 순번 ${reply.seqTo} > 문서 순번 ${ctl.lastSeq}`);
+}
+
+/** 그 문서에 진행 중인 묶음이 있으면 쓰기 문이 열릴 때까지(기한 · 종료 취소까지) 기다린다 — 열렸거나 없으면 true */
+async function gateOpened(deps: BatchDeps, name: string, deadline: number): Promise<boolean> {
+  const now = deps.now ?? Date.now;
+  for (;;) {
+    const gate = deps.ctls.get(name)?.writeGate;
+    if (!gate) return true;
+    const left = deadline - now();
+    if (left <= 0 || deps.signal?.aborted) return false;
+    let timer: NodeJS.Timeout | undefined;
+    let onAbort: (() => void) | undefined;
+    try {
+      await Promise.race([gate, new Promise<void>((r) => { const wake = (): void => r(); timer = setTimeout(wake, left); onAbort = wake; deps.signal?.addEventListener('abort', wake, { once: true }); })]);
+    } finally {
+      clearTimeout(timer);
+      if (onAbort) deps.signal?.removeEventListener('abort', onAbort);
+    }
+  }
+}
+
+const fail = (code: BatchErrorCode, extra: Omit<BatchFailure, 'code'> = {}): RpcReply => ({ status: BATCH_HTTP[code], body: { code, ...extra } });
+const ok = (r: BatchReply): RpcReply => ({ status: 200, body: r });
+
+export async function runBatch(deps: BatchDeps, areaId: string, ver: number, body: unknown, requestId: string | null): Promise<RpcReply> {
+  const now = deps.now ?? Date.now;
+  const req = parseBatchRequest(body);
+  if (!req) return fail('bad_request', { message: '요청 형식이 계약과 다릅니다' });
+  if (requestId && !req.origin.requestId) req.origin.requestId = requestId;
+  const h = deps.kinds.get(req.kind);
+  if (!h) return fail('bad_request', { message: `처리할 수 없는 묶음 종류입니다: ${req.kind}` });
+  if (deps.isShuttingDown()) return fail('unavailable', { message: 'collab 종료 중' });
+  const tag = `[collab] 묶음 ${req.kind} ${areaId}:${ver} ${req.requestKey}${req.origin.requestId ? ` (${req.origin.requestId})` : ''}`;
+  try {
+    const target = await deps.store.readTarget(areaId, ver);
+    if (!target) return fail('not_found');
+    // 빠른 멱등 재응답 · 업무 상태 확인(종결 상태는 바뀌지 않는다 — 묶음 트랜잭션 안에서 잠근 뒤 다시 본다). 묶음 행 rev가 다르면 문서를 보기 전에 409 stale
+    const replay = await deps.store.db.transaction(async (tx) => {
+      const r = await h.replay(tx, req);
+      if (!r) await h.check(tx, req, { areaId, ver, changeBatchId: '', at: '' });
+      return r;
+    });
+    const name = docName(areaId, ver);
+    if (replay) {
+      // 최초 요청이 DB 커밋 뒤 아직 문서에 반영하기 전일 수 있다(§13.1 — 커밋 → 반영 → 쓰기 문 열기). 진행 중인 묶음이 쓰기 문을 놓은 뒤에만
+      // 순번을 본다(TP2403b-R1-01). 기한 안에 안 열리면 그 묶음이 스스로 반영 · 무효화를 끝내므로 문서는 건드리지 않는다
+      if (await gateOpened(deps, name, now() + deps.cfg.batchTimeoutMs)) dropIfBehind(deps, name, replay, tag);
+      else deps.log(`${tag} — 재응답: 진행 중인 묶음이 기한 안에 끝나지 않아 문서 순번 확인을 그 묶음에 맡김`);
+      return ok(replay);
+    }
+    if (target.state === 'confirmed') return fail('confirmed');
+    if (target.state !== 'edit') return fail('locked');
+    if (deps.signal?.aborted) return fail('unavailable', { message: 'collab 종료 중' });
+    const conn = await deps.openDoc(name, { areaId, ver, systemCode: target.systemCode, state: target.state } as Ctx);
+    try {
+      const ctl = deps.ctls.get(name);
+      if (!ctl || ctl.dead) return fail('unavailable', { message: '문서를 받을 수 없는 상태' });
+      const deadline = now() + deps.cfg.batchTimeoutMs;
+      let end: () => void;
+      try {
+        end = await ctl.batchBegin(deadline, deps.signal);
+      } catch (e) {
+        deps.log(`${tag} — 시작 못 함: ${(e as Error).message}`);
+        return fail('unavailable', { message: (e as Error).message });
+      }
+      try {
+        // 확정 신청 고정 중(T-P2-602c — DB 칸이면 적재 때 · 메모리 고정이면 pin이 표시) — 묶음은 받지 않는다(423 locked). 고정은 쓰기 문이 열린 뒤에만 시작하므로
+        // 여기(문을 닫고 구간 · 대기열을 비운 뒤)서 고정이 아니면 이 묶음이 끝날 때까지 고정되지 않는다
+        if (ctl.isFrozen) return fail('locked', { message: '확정 신청 고정 중 — 고정이 풀린 뒤 다시' });
+        return await apply(deps, ctl, h, req, areaId, ver, deadline, now, tag);
+      } finally {
+        end();
+      }
+    } finally {
+      void conn.disconnect().catch(() => undefined);
+    }
+  } catch (e) {
+    if (e instanceof BatchError) return fail(e.code, { ...(e.extra.review ? { review: e.extra.review } : {}), ...(e.extra.issues ? { issues: e.extra.issues } : {}), message: e.message });
+    deps.log(`${tag} — 실패: ${(e as Error).message}`);
+    return fail('unavailable', { message: 'collab 처리 실패 — 다시 시도' });
+  }
+}
+
+async function apply(
+  deps: BatchDeps, ctl: DocCtl, h: BatchKindHandler, req: NonNullable<ReturnType<typeof parseBatchRequest>>,
+  areaId: string, ver: number, deadline: number, now: () => number, tag: string,
+): Promise<RpcReply> {
+  const changeBatchId = randomUUID();
+  const ctx = { areaId, ver, changeBatchId, at: new Date(now()).toISOString() };
+  // ④ 작업용 사본에서 갱신 만들기 — 실제 문서는 커밋 뒤에만 바뀐다
+  const before = ctl.encodeState();
+  const copy = new Y.Doc();
+  try {
+    Y.applyUpdate(copy, before);
+    const base = structureBaseline(copy);
+    const sv = Y.encodeStateVector(copy);
+    const keys = new Set<string>();
+    copy.on('afterTransaction', (tr: Y.Transaction) => { for (const k of itemKeysOfTransaction(tr)) keys.add(k); });
+    let built;
+    try {
+      built = h.build(copy, req, ctx);
+    } catch (e) {
+      return fail('rejected', { message: `묶음을 만들 수 없습니다 — ${(e as Error).message}` });
+    }
+    if (built.review.length > 0) return fail('plan_changed', { review: built.review });
+    const update = Y.encodeStateAsUpdate(copy, sv);
+    // 같은 게이트(403 — 사용자 쓰기와 같은 판정): 통째 반영 · 쓰기 검증(새로 생긴 손상 — 서버 묶음은 보정 없이 모두 거부)
+    if (incomplete(ctl.document, update) !== null || hasPending(copy)) return fail('rejected', { issues: [{ code: 'incomplete', path: '' }] });
+    const issues = newIssuesSince(base, copy);
+    if (issues.length > 0) return fail('rejected', { issues: issues.map((i) => ({ code: i.code, path: i.path })) });
+    // ⑤ 한 DB 트랜잭션
+    const cpSeq = ctl.lastSeq, seq = cpSeq + 1;
+    const applied = (): RpcReply => {
+      // ⑥ 커밋 뒤에만 실제 문서에 반영(대기열에 다시 넣지 않음) · 방송 · batch 알림
+      ctl.applyBatch(update, seq, cpSeq, { t: 'batch', kind: req.kind, changeBatchId, seqTo: seq });
+      deps.log(`${tag} — 반영 순번 ${seq} · 묶음 ${changeBatchId}`);
+      return ok({ seqFrom: seq, seqTo: seq, changeBatchId, createdIds: built.createdIds, linkedRelIds: built.linkedRelIds, replayed: false });
+    };
+    let res;
+    try {
+      res = await (deps.runTx ?? runBatchTx)({ db: deps.store.db, areaId, ver, req, handler: h, ctx, built, update, keys: [...keys], seq, cpSeq, cpState: before, deadline, now, signal: deps.signal });
+    } catch (e) {
+      if (e instanceof CommitUnknownError) {
+        // 커밋 결과 불명 — 쓰기 문을 닫은 채(end 전) 저장 행을 확인한다. 커밋됐으면 문서에 반영하고 성공, 확인할 수 없거나 없으면 문서를 무효화(DB에서 다시 적재)하고 503
+        const committed = await deps.store.batchCommitted(changeBatchId).catch(() => null);
+        if (committed === true) {
+          deps.log(`${tag} — 커밋 결과 불명 → 저장 행 확인됨, 반영`);
+          return applied();
+        }
+        deps.log(`${tag} — 커밋 결과 불명(${e.message}) → ${committed === false ? '저장 행 없음' : '확인 실패'}, 문서 무효화`);
+        ctl.invalidate('서버 묶음 커밋 결과 불명');
+        return fail('unavailable', { message: 'collab 커밋 결과 불명 — 다시 시도' });
+      }
+      if (e instanceof BatchError && e.extra.ownerConflict) ctl.ownerConflict();
+      if (!(e instanceof BatchError)) deps.log(`${tag} — 트랜잭션 되돌림: ${(e as Error).message}`);
+      throw e;
+    }
+    if (res.kind === 'replayed') { dropIfBehind(deps, ctl.name, res.reply, tag); return ok(res.reply); }
+    return applied();
+  } finally {
+    copy.destroy();
+  }
+}

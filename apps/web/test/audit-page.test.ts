@@ -177,7 +177,7 @@ describe('필터 조작 · 주소 상태', () => {
     act(() => vi.advanceTimersByTime(60));
     await waitFor(() => expect(last(s.audit).q).toBe('시험'));
     await waitFor(() => expect(listhead()).toContain('9건 중 1건'));
-    expect(location()).toBe('/audit?as=lee&q=%EC%8B%9C%ED%97%98');
+    await waitFor(() => expect(location()).toBe('/audit?as=lee&q=%EC%8B%9C%ED%97%98'));
     expect(screen.getByRole('button', { name: '검색: 시험 필터 지우기' })).toBeTruthy();
   });
 
@@ -193,7 +193,7 @@ describe('필터 조작 · 주소 상태', () => {
     expect(outer).not.toHaveBeenCalled();
     expect(search().value).toBe('');
     await waitFor(() => expect(last(s.audit).q).toBeUndefined());
-    expect(location()).toBe('/audit');
+    await waitFor(() => expect(location()).toBe('/audit'));
     fireEvent.keyDown(search(), { key: 'Escape' });
     expect(outer).toHaveBeenCalledTimes(1);
     document.removeEventListener('keydown', outer);
@@ -213,7 +213,7 @@ describe('필터 조작 · 주소 상태', () => {
     expect(listhead()).toContain('종류: 역할·권한');
     fireEvent.click(chip('전체'));
     await waitFor(() => expect(last(s.audit).kind).toBeUndefined());
-    expect(location()).toBe('/audit');
+    await waitFor(() => expect(location()).toBe('/audit'));
   });
 
   it('[BH-audit-013] 더보기에서 사전 반영 → 그 종류 · 칩 모두 꺼짐, 칩을 누르면 더보기는 ‘더보기…’로', async () => {
@@ -236,11 +236,11 @@ describe('필터 조작 · 주소 상태', () => {
     const per = screen.getByRole('combobox', { name: '기간' });
     fireEvent.change(per, { target: { value: '365' } });
     await waitFor(() => expect(last(s.audit).period).toBe('365'));
-    expect(location()).toBe('/audit?per=365');
+    await waitFor(() => expect(location()).toBe('/audit?per=365'));
     await waitFor(() => expect(listhead()).toContain('최근 1년'));
     fireEvent.change(per, { target: { value: '0' } });
     await waitFor(() => expect(last(s.audit).period).toBe('all'));
-    expect(location()).toBe('/audit?per=0');
+    await waitFor(() => expect(location()).toBe('/audit?per=0'));
   });
 
   it('[BH-audit-016] q · f · per 주소로 열면 그대로 — 모르는 f · per는 기본(API에 넘기지 않음)', async () => {
@@ -264,7 +264,7 @@ describe('필터 조작 · 주소 상태', () => {
     await screen.findByText('시험 DA');
     fireEvent.click(screen.getByRole('button', { name: '종류: 역할·권한 필터 지우기' }));
     await waitFor(() => expect(location()).toBe('/audit?q=abc&per=365'));
-    expect(document.activeElement).toBe(screen.getByRole('button', { name: '검색: abc 필터 지우기' }));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: '검색: abc 필터 지우기' })));
     fireEvent.click(chip('설정'));
     await waitFor(() => expect(location()).toBe('/audit?q=abc&f=set&per=365'));
     fireEvent.click(screen.getByRole('button', { name: '모두 지우기' }));
@@ -313,7 +313,7 @@ describe('빈 결과 세 가지 · 불러오기 실패', () => {
     expect(tr.textContent).toContain('필터에 맞는 기록이 없습니다');
     fireEvent.click(within(tr).getByRole('button', { name: '모두 지우기' }));
     await screen.findByText('시험 DA');
-    expect(location()).toBe('/audit');
+    await waitFor(() => expect(location()).toBe('/audit'));
   });
 
   it('[BH-audit-019] 기간 때문에 0건 → ‘최근 30일 기록이 없습니다’ + 오래된 수 + [전체 기간 보기] → per 0', async () => {
@@ -323,7 +323,7 @@ describe('빈 결과 세 가지 · 불러오기 실패', () => {
     expect(tr.textContent).toBe('최근 30일 기록이 없습니다더 오래된 기록 7건이 있습니다. 전체 기간 보기');
     fireEvent.click(screen.getByRole('button', { name: '전체 기간 보기' }));
     await screen.findByText('시험 DA');
-    expect(location()).toBe('/audit?per=0');
+    await waitFor(() => expect(location()).toBe('/audit?per=0'));
   });
 
   it('[L-6] 400(VALIDATION_MALFORMED) → er fail 서버 문구 · 필터 유지 · [다시 시도]', async () => {

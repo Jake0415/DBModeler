@@ -56,6 +56,10 @@ function isDelMark(v: unknown): boolean {
   return isStr(d.at) && isStr(d.by) && isStr(d.grp);
 }
 const isRef = (v: unknown) => v === null || (!!v && typeof v === 'object' && isStr((v as { area: unknown }).area) && isStr((v as { id: unknown }).id));
+/** F-417 선택 칸 형식 */
+const isStrList = (v: unknown) => Array.isArray(v) && v.every(isStr);
+const isXDiff = (v: unknown) => v === null || (!!v && typeof v === 'object' && isStrList((v as { n: unknown }).n) && isStrList((v as { d: unknown }).d));
+const isFkCand = (v: unknown) => v === null || (!!v && typeof v === 'object' && isStr((v as { table: unknown }).table) && isStrOrNull((v as { column?: unknown }).column ?? null));
 const isPoint = (v: unknown) => !!v && typeof v === 'object' && isNum((v as { x: unknown }).x) && isNum((v as { y: unknown }).y);
 const live = (m: YMap) => m.get('del') === undefined || m.get('del') === null;
 
@@ -105,6 +109,7 @@ export function checkStructure(doc: Y.Doc): Issue[] {
       c.opt(v, 'phys', isStr, p);
       c.opt(v, 'desc', isStr, p);
       c.opt(v, 'ref', isRef, p);
+      c.opt(v, 'xDiff', isXDiff, p);
       const attrIds = new Set<string>();
       ents.set(key, { live: live(v), attrs: attrIds });
       const attrs = v.get('attrs');
@@ -123,6 +128,8 @@ export function checkStructure(doc: Y.Doc): Issue[] {
         c.opt(a, 'scale', isSize, ap);
         c.opt(a, 'pk', isBool, ap);
         c.opt(a, 'nn', isBool, ap);
+        c.opt(a, 'defaultValue', isStrOrNull, ap);
+        c.opt(a, 'fkCand', isFkCand, ap);
         c.opt(a, 'dom', isStrOrNull, ap);
         c.opt(a, 'desc', isStr, ap);
       }

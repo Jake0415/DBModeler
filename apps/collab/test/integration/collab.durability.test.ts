@@ -74,7 +74,7 @@ describe('충돌 · 재시작 내구성(자식 프로세스)', () => {
   function startChild(env: Record<string, string>): Promise<{ ch: ChildProcess; port: number; log: string[] }> {
     const ch = spawn(process.execPath, ['--import', 'tsx', 'apps/collab/src/main.ts'], {
       cwd: ROOT,
-      env: { ...process.env, TSX_TSCONFIG_PATH: 'apps/collab/tsconfig.json', DATABASE_URL: w.appUrl, COLLAB_PORT: '0', COLLAB_HOST: '127.0.0.1', ...env },
+      env: { ...process.env, TSX_TSCONFIG_PATH: 'apps/collab/tsconfig.json', DATABASE_URL: w.appUrl, COLLAB_PORT: '0', COLLAB_HOST: '127.0.0.1', COLLAB_RPC_PORT: '0', COLLAB_RPC_HOST: '127.0.0.1', ...env },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     children.push(ch);

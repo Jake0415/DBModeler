@@ -73,3 +73,24 @@ export function restoreGroup(doc: Y.Doc, grp: string, origin?: unknown): Restore
   result.kept.sort((x, y) => (x.id < y.id ? -1 : 1));
   return result;
 }
+
+export type ReviveResult = { ok: true; attrs: string[] } | { ok: false; reason: 'not-found' | 'not-deleted' };
+
+/**
+ * 엔터티 하나 되살리기(T-P2-403b — 가져오기 revive · source = deleted). 엔터티의 지움 표시와, 같은 grp로 함께 지운 속성의 표시를 걷는다.
+ * restoreGroup과 달리 같은 grp의 다른 엔터티 · 관계는 건드리지 않는다(가져오기는 테이블 하나씩 되살리고 관계는 파일에서 다시 잇는다).
+ */
+export function reviveEntity(doc: Y.Doc, entityId: string, origin?: unknown): ReviveResult {
+  const e = entitiesMap(doc).get(entityId);
+  if (!(e instanceof Y.Map)) return { ok: false, reason: 'not-found' };
+  if (isLive(e)) return { ok: false, reason: 'not-deleted' };
+  const em = e as unknown as YMap;
+  const grp = (em.get('del') as DelMark | undefined)?.grp;
+  const attrs: string[] = [];
+  doc.transact(() => {
+    em.delete('del');
+    const am = em.get('attrs');
+    if (grp !== undefined && am instanceof Y.Map) (am as Y.Map<YMap>).forEach((a, aid) => { if (inGrp(a, grp)) { a.delete('del'); attrs.push(aid); } });
+  }, origin);
+  return { ok: true, attrs: sortIds(attrs) };
+}

@@ -119,7 +119,7 @@ describe('SC-10 검색 → 목록 · 건수 줄', () => {
     fireEvent.change(search(), { target: { value: '고객' } });
     await waitFor(() => expect(last(listCalls(s)).q).toBe('고객'));
     await waitFor(() => expect(listhead()).toContain('‘고객’ 검색 — 2글자 이하는 앞부분 일치로 찾습니다'));
-    expect(location()).toBe('/dictionary?q=%EA%B3%A0%EA%B0%9D');
+    await waitFor(() => expect(location()).toBe('/dictionary?q=%EA%B3%A0%EA%B0%9D'));
     expect(rowsText()).toHaveLength(2);
     expect(document.querySelector('#rows mark')?.textContent).toBe('고객');
   });
@@ -183,7 +183,7 @@ describe('SC-10 검색 → 목록 · 건수 줄', () => {
     await waitFor(() => expect(document.activeElement).toBe(within(pop).getByRole('button', { name: '공통' })));
     fireEvent.click(within(pop).getByRole('button', { name: '공통' }));
     await waitFor(() => expect(last(listCalls(s)).src).toBe('org'));
-    expect(location()).toBe('/dictionary?src=%EA%B8%B0%EA%B4%80');
+    await waitFor(() => expect(location()).toBe('/dictionary?src=%EA%B8%B0%EA%B4%80'));
     expect(document.querySelector('#f-n')?.textContent).toBe('1');
     fireEvent.click(within(pop).getByRole('button', { name: '기관' }));
     expect(await screen.findByText('출처는 하나 이상 골라야 합니다')).toBeTruthy();
@@ -259,7 +259,7 @@ describe('주소 복원(MD-36) · 상세(PN-11)', () => {
     await waitFor(() => expect(last(listCalls(s))).toEqual({ q: '고객번', kind: 'term', src: 'org', limit: '200' }));
     expect(search().value).toBe('고객번');
     await waitFor(() => expect(within(panel()).getByRole('heading', { name: '고객번호' })).toBeTruthy());
-    expect(location()).toContain('as=lee');
+    await waitFor(() => expect(location()).toContain('as=lee'));
   });
   it('[BH-dictionary-060] 꼴이 틀리거나 없는 sel은 ‘찾을 수 없거나 볼 권한이 없습니다’ + [목록으로]', async () => {
     const s = server();
@@ -281,7 +281,7 @@ describe('주소 복원(MD-36) · 상세(PN-11)', () => {
       within(panel()).getByRole('heading', { name: '고객번호' });
       return panel();
     });
-    expect(location()).toBe('/dictionary?sel=term%2FT-1');
+    await waitFor(() => expect(location()).toBe('/dictionary?sel=term%2FT-1'));
     expect(document.querySelector('#rows tr[data-id="term/T-1"]')!.className).toContain('sel');
     expect(p.textContent).toContain('기관용어유효');
     expect(p.textContent).toContain('CUST_NO · Customer Number · T-1');
@@ -522,7 +522,7 @@ describe('저장한 검색(MD-36 · BH-dictionary-053 ~ 057)', () => {
     (document.querySelector('#ss-name') as HTMLElement).focus();
     realClick(document.querySelector('#lh') as HTMLElement);
     await waitFor(() => expect(btn.getAttribute('aria-expanded')).toBe('false'));
-    expect(document.activeElement).toBe(btn);
+    await waitFor(() => expect(document.activeElement).toBe(btn));
   });
   it('[TP2103b-01] 키보드(Tab → Enter)로 바깥 컨트롤 활성화 → 닫힘 · 포커스 그 컨트롤 / mousedown만으로는 닫히지 않음', async () => {
     renderApp('/dictionary', server().responder);
@@ -537,7 +537,7 @@ describe('저장한 검색(MD-36 · BH-dictionary-053 ~ 057)', () => {
     fireEvent.keyDown(other, { key: 'Enter' });
     fireEvent.click(other, { detail: 0 });
     await waitFor(() => expect(btn.getAttribute('aria-expanded')).toBe('false'));
-    expect(document.activeElement).toBe(other);
+    await waitFor(() => expect(document.activeElement).toBe(other));
   });
   it('[BH-dictionary-053] 조건이 없으면 이름 칸 · [저장]이 흐리고 ‘저장할 조건이 없습니다’', async () => {
     renderApp('/dictionary', server().responder);
@@ -630,7 +630,7 @@ describe('SC-18 공통표준 보기', () => {
       if (!el || !el.textContent?.includes('성별코드')) throw new Error('없음');
       return el as HTMLElement;
     });
-    expect(location()).toBe('/std-common?sel=C-1');
+    await waitFor(() => expect(location()).toBe('/std-common?sel=C-1'));
     expect(p.textContent).toContain('공통행정표준코드');
     expect(p.textContent).toContain('소관기관행정안전부');
     expect([...p.querySelectorAll('table tbody tr')].map((tr) => tr.textContent)).toEqual(['1남자1사용', '9기타3미사용']);
@@ -695,7 +695,7 @@ describe('TP2103-01 같은 경로의 주소 → 화면 상태', () => {
     expect(within(screen.getByRole('group', { name: '종류' })).getByRole('button', { name: /^코드/ }).getAttribute('aria-pressed')).toBe('true');
     await waitFor(() => expect(s.gets).toContain('code/C-1'));
     await waitFor(() => expect(panel()?.textContent ?? '').toContain('성별코드'));
-    expect(location()).toBe('/dictionary?q=%EC%84%B1%EB%B3%84&kind=code&sel=code%2FC-1');
+    await waitFor(() => expect(location()).toBe('/dictionary?q=%EC%84%B1%EB%B3%84&kind=code&sel=code%2FC-1'));
   });
   it('[TP2103-01][L-3] 뒤로 · 앞으로 가기 — 앞 주소의 검색어 · 칩 · 선택을 되살리고 주소를 다시 덮어쓰지 않는다', async () => {
     const s = server();
@@ -709,7 +709,7 @@ describe('TP2103-01 같은 경로의 주소 → 화면 상태', () => {
     await waitFor(() => expect(last(listCalls(s)).q).toBe('고객'));
     expect(last(listCalls(s)).kind).toBeUndefined();
     await waitFor(() => expect(document.querySelector('#rows tr.sel')?.getAttribute('data-id')).toBe('term/T-1'));
-    expect(location()).toBe('/dictionary?q=%EA%B3%A0%EA%B0%9D&sel=term%2FT-1');
+    await waitFor(() => expect(location()).toBe('/dictionary?q=%EA%B3%A0%EA%B0%9D&sel=term%2FT-1'));
     go(1);
     await waitFor(() => expect(last(listCalls(s))).toEqual({ kind: 'word', limit: '200' }));
     expect(search().value).toBe('');
@@ -723,7 +723,7 @@ describe('TP2103-01 같은 경로의 주소 → 화면 상태', () => {
     await waitFor(() => expect(last(listCalls(s))).toMatchObject({ src: 'org' }));
     go('/dictionary');
     await waitFor(() => expect(last(listCalls(s)).src).toBeUndefined());
-    expect(location()).toBe('/dictionary');
+    await waitFor(() => expect(location()).toBe('/dictionary'));
   });
   it('[TP2103-01][L-3] 주소 정규화(별칭 · 빈 값 정리)는 replace — 기록을 쌓지 않아 뒤로 가기 한 번에 앞 화면으로', async () => {
     const s = server();
@@ -748,13 +748,13 @@ describe('TP2103-R1-02 공통표준 같은 경로의 주소 → 화면 상태', 
     go('/std-common?q=성별&sel=C-1');
     await waitFor(() => expect(last(listCalls(s)).q).toBe('성별'));
     await waitFor(() => expect(s.gets).toContain('code/C-1'));
-    expect(location()).toBe('/std-common?q=%EC%84%B1%EB%B3%84&sel=C-1');
+    await waitFor(() => expect(location()).toBe('/std-common?q=%EC%84%B1%EB%B3%84&sel=C-1'));
     go('/std-common?tab=hist');
     await waitFor(() => expect(screen.getByRole('tab', { name: /적재 이력/ }).getAttribute('aria-selected')).toBe('true'));
-    expect(location()).toBe('/std-common?tab=hist');
+    await waitFor(() => expect(location()).toBe('/std-common?tab=hist'));
     go(-1);
     await waitFor(() => expect(screen.getByRole('tab', { name: /행정표준코드/ }).getAttribute('aria-selected')).toBe('true'));
     await waitFor(() => expect(last(listCalls(s)).q).toBe('성별'));
-    expect(location()).toBe('/std-common?q=%EC%84%B1%EB%B3%84&sel=C-1');
+    await waitFor(() => expect(location()).toBe('/std-common?q=%EC%84%B1%EB%B3%84&sel=C-1'));
   });
 });

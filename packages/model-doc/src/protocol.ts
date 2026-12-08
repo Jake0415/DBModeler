@@ -11,11 +11,15 @@ export type DocState = 'edit' | 'review' | 'confirmed';
 /**
  * 쓰기를 받지 않은 이유(그 메시지만 — 연결은 유지). 받지 않은 쓰기는 반영 · 저장 · 방송 · 저장 ACK가 없고, 서버 상태로 재동기화된다(§13.1 ‘거부’ 1).
  *  · read-only: 편집 권한(model.edit · 담당 시스템) 없음 · 버전이 edit 아님 · 저장 실패로 잠김 · 서버 종료 중
+ *  · frozen: 확정 신청 고정 중(T-P2-602c · D-040 ①) — 편집 권한은 있지만 제출본을 만드는 동안 쓰기를 받지 않는다.
+ *    **고정이 풀려도(검증 실패 · 반려 · 회수) 서버는 거부한 편집을 자동으로 다시 반영하지 않는다(D-040 ② · F-105).** 클라이언트(T-P2-406)는
+ *    reject.sv로 서버에 없는 편집을 떼어 로컬 복구 사본(S-19)에만 남기고 문서를 서버 상태로 다시 받는다 — 되살리기는 사용자가 복구 사본에서 직접.
+ *    review(결재 중)로 넘어간 뒤의 쓰기는 read-only로 거부된다(같은 처리 — 복구 사본으로).
  *  · update-too-large: 갱신 1건이 크기 상한을 넘음 · rate-limited: 연결의 쓰기 빈도 상한을 넘음
  *  · incomplete: 서버에 없는 편집에 기대어 통째로 반영될 수 없음(보류가 생김) · invalid: 갱신을 읽을 수 없음
  *  · 그 밖: 쓰기 검증(validateUpdate)의 Issue 코드 — 구조 손상 · 참조 무결성
  */
-export type RejectReason = 'read-only' | 'update-too-large' | 'rate-limited' | 'incomplete' | 'invalid' | IssueCode;
+export type RejectReason = 'read-only' | 'frozen' | 'update-too-large' | 'rate-limited' | 'incomplete' | 'invalid' | IssueCode;
 
 /** 접속 거부 · 연결 끊김 사유 */
 export type DenyReason =
@@ -27,7 +31,12 @@ export type DenyReason =
   | 'rate-limited' // 빈도 상한을 짧은 시간에 거듭 넘음
   | 'owner-conflict' // 다른 쓰기 주인이 같은 문서에 저장함 — 다시 붙으면 DB에서 새로 적재
   | 'server-shutdown' // 서버가 내려감 — ACK 없는 편집은 다시 보낸다
-  | 'load-failed'; // 문서를 적재할 수 없음(지원하지 않는 schemaVer 등)
+  | 'load-failed' // 문서를 적재할 수 없음(지원하지 않는 schemaVer 등)
+  /**
+   * 결재 중(review) 버전의 열람 범위 밖(§13.2 — 결재 중 = 신청자 · 결재선만, T-P2-602c). 조회 범위 안이라 존재는 숨기지 않는다:
+   * 클라이언트는 이 사유를 받으면 다시 붙지 말고 마지막 확정본(이전 확정 버전)을 보여 준다. 반려 · 회수로 edit가 되면 다시 열 수 있다.
+   */
+  | 'review-hidden';
 
 /** 서버 → 클라이언트 알림 */
 export type ServerNotice =
@@ -45,8 +54,18 @@ export type ServerNotice =
   | { t: 'fixed'; ids: string[]; grp: string }
   /** 저장이 오래 실패해 문서를 조회 전용으로 잠금 — ACK 없는 편집은 복구 사본으로 */
   | { t: 'save-failed' }
-  /** 문서 상태 · 이 연결의 쓰기 가능 여부(접속 직후 · 바뀔 때) */
-  | { t: 'state'; state: DocState; readOnly: boolean };
+  /**
+   * 문서 상태 · 이 연결의 쓰기 가능 여부(접속 직후 · 바뀔 때).
+   * frozen(T-P2-602c) = 확정 신청 고정 중(state는 edit 그대로 — 고정 동안 쓰기는 reject 'frozen'). 고정 · 해제 때 모든 연결에 다시 온다. 없으면 false로 본다.
+   * review(결재 중)는 state: 'review'로 온다 — 열람 범위 안 연결(신청자 · 결재선)만 남고 모두 readOnly, 범위 밖은 'review-hidden'으로 닫힌다.
+   */
+  | { t: 'state'; state: DocState; readOnly: boolean; frozen?: boolean }
+  /**
+   * 서버 묶음 반영(T-P2-403b) — 서버가 한 트랜잭션으로 적용한 묶음(가져오기 · 가져오기 취소 · 표준 맞추기)이 문서에 반영됨.
+   * 내용은 보통 갱신으로 함께 온다. kind = 묶음 종류(batch-protocol BatchKind) · changeBatchId = model.change_batches id · seqTo = 그 묶음의 마지막 순번.
+   * 캔버스(T-P2-406)는 이 알림으로 ‘다른 사람이 가져옴’ 표시 · 되돌리기 목록을 고친다.
+   */
+  | { t: 'batch'; kind: 'import_excel' | 'restore' | 'bulk'; changeBatchId: string; seqTo: number };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const VER = /^[1-9][0-9]{0,8}$/;

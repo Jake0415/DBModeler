@@ -300,7 +300,7 @@ describe('로그인 성공 · 돌아갈 주소', () => {
     await waitFor(() => expect(view.queryClient.getQueryData(ME_QUERY_KEY)).toBeUndefined());
     submitLogin('tmod', LOGIN_PW);
     expect(await screen.findByRole('button', { name: '사용자 메뉴 · 시험 모델러(외주)' })).toBeTruthy();
-    expect(location()).toBe('/');
+    await waitFor(() => expect(location()).toBe('/'));
   });
 });
 
@@ -639,10 +639,10 @@ describe('화면을 떠난 뒤 도착한 응답 — 리뷰 TP108-03', () => {
     door.open();
     await waitFor(() => expect(sentTo(f, '/auth/login')).toHaveLength(1));
     await settle();
-    expect(location()).toBe('/error?code=404');
+    await waitFor(() => expect(location()).toBe('/error?code=404'));
     // 404 안내는 세션이 있으면 셸 안 — 바뀐 세션(tmod)을 다시 읽어 그린다
     expect(await screen.findByRole('button', { name: '사용자 메뉴 · 시험 모델러(외주)' })).toBeTruthy();
-    expect(location()).toBe('/error?code=404');
+    await waitFor(() => expect(location()).toBe('/error?code=404'));
   });
 
   it('[BH-login-035] 비밀번호 변경 응답이 화면을 떠난 뒤 오면 이동하지 않고, 보관값은 지운 채로 남는다', async () => {
@@ -660,7 +660,7 @@ describe('화면을 떠난 뒤 도착한 응답 — 리뷰 TP108-03', () => {
     door.open();
     await waitFor(() => expect(sentTo(f, '/auth/password')).toHaveLength(1));
     await settle();
-    expect(location()).toBe('/error?code=404');
+    await waitFor(() => expect(location()).toBe('/error?code=404'));
     expect(holder()?.get()).toBeNull();
     expect(setSpy).toHaveBeenCalledTimes(1);
     expectNoPasswordLeft(view, LOGIN_PW, NEW_PW);

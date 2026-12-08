@@ -143,7 +143,7 @@ describe('링크 · 권한', () => {
     expect(document.getElementById(item.getAttribute('aria-describedby')!)!.textContent).toBe('이 영역을 바꿀 권한이 없습니다(담당 모델러 · Admin)');
     fireEvent.click(item);
     expect(await screen.findByText('이 영역을 바꿀 권한이 없습니다(담당 모델러 · Admin)', { selector: '.toast *' })).toBeTruthy();
-    expect(document.activeElement).toBe(btn);
+    await waitFor(() => expect(document.activeElement).toBe(btn));
     expect(screen.queryByRole('dialog')).toBeNull();
   });
   it('조회 범위 밖 시스템 주소(403 FORBIDDEN_SCOPE) → 403 화면 · 없는 시스템(404) → 404 화면', async () => {
@@ -175,7 +175,7 @@ describe('새 업무 영역 창', () => {
   const name = () => document.querySelector<HTMLInputElement>('#ma-name')!;
   it('[BH-system-005][BH-system-010] 이름 칸 포커스 · 공백만이면 [만들기] 비활성', async () => {
     await openNew();
-    expect(document.activeElement).toBe(name());
+    await waitFor(() => expect(document.activeElement).toBe(name()));
     const go = screen.getByRole('button', { name: '만들기' }) as HTMLButtonElement;
     expect(go.disabled).toBe(true);
     fireEvent.change(name(), { target: { value: '   ' } });
@@ -254,7 +254,7 @@ describe('새 업무 영역 창', () => {
     await openNew();
     fireEvent.keyDown(name(), { key: 'Escape' });
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-    expect(document.activeElement).toBe(document.querySelector('#add-area'));
+    await waitFor(() => expect(document.activeElement).toBe(document.querySelector('#add-area')));
     fireEvent.click(document.querySelector('#add-area')!);
     fireEvent.click(await screen.findByRole('button', { name: '취소' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
@@ -338,7 +338,7 @@ describe('영역 정보 수정 창', () => {
     await openEdit();
     fireEvent.keyDown($('#ae-name'), { key: 'Escape' });
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-    expect(document.activeElement).toBe($('#area-a1 [data-menu-btn]'));
+    await waitFor(() => expect(document.activeElement).toBe($('#area-a1 [data-menu-btn]')));
   });
   it('[BH-system-052] ?area=<id>&act=edit → 그 영역 창이 바로 열림(주소의 area · act는 지움), 흐리면 이유 토스트만', async () => {
     await open('tmod', '/system?system=ERP&area=a2&act=edit');

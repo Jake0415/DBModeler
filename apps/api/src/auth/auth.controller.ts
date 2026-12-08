@@ -19,9 +19,12 @@ import { SESSION_COOKIE, SessionService, todayStr } from './session.service.js';
 /** 목업 app.js 58줄 AUTH0 — lockFails 5 · lockMin 10 */
 const LOCK_FAILS = 5, LOCK_MIN = 10;
 const cookieOpts = { path: '/', httpOnly: true, sameSite: 'lax' as const, secure: process.env.NODE_ENV === 'production' };
-/** 잠김 — 남은 분(올림, 목업 login.html 90줄). 화면(authError.ts)은 자리 값을 detail에서 읽는다 — 비밀번호 확인을 통과한 분기에서만 쓴다 */
+/**
+ * 잠김 — 남은 분(올림, 목업 login.html 90줄). 화면(authError.ts)은 자리 값을 detail에서 읽는다 — 비밀번호 확인을 통과한 분기에서만 쓴다.
+ * lock_until은 DB 시계(clock_timestamp() + 10분), 남은 분은 API 시계라 DB가 몇 ms라도 앞서면 방금 잠긴 행이 11분이 된다(F-479) — 잠금 시간을 넘지 않게 자른다.
+ */
 const locked = (until: Date) => {
-  const minutes = Math.max(1, Math.ceil((until.getTime() - Date.now()) / 60000));
+  const minutes = Math.min(LOCK_MIN, Math.max(1, Math.ceil((until.getTime() - Date.now()) / 60000)));
   return fail('AUTH_ACCOUNT_LOCKED', { minutes }, { detail: { minutes } });
 };
 /**

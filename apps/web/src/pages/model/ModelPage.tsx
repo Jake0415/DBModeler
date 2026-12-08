@@ -36,7 +36,7 @@ import { ModelHead } from './ModelHead';
 import { editAccessOf, lockToast, parseModelSearch, runtimeBlock } from './modelRules';
 import { makePerfSnapshot } from './perfModel';
 import { RightPanel } from './panel/RightPanel';
-import { bannerItems, toolbarItems, type ModelActions, type ModelCtx, type Tool } from './registry';
+import { bannerItems, holdNow, waitHold, hooks, keyHandlers, overlays, toolbarItems, type ModelActions, type ModelCtx, type Tool } from './registry';
 import { ConfirmDialog } from '../../shell/ConfirmDialog';
 import { useModelG, useViewState } from './views/useModelG';
 import { itemsInView } from './views/viewModel';
@@ -218,10 +218,18 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
   const narrow = viewportWidth() < 1920;
   const [panel, setPanel] = useState({ open: !narrow, pinned: false, wide: false });
   const [lodSel, setLodSel] = useState<LodSel>('auto');
-  const [layout] = useState<Layout>('L');
-  const { viewId, setViewId } = useViewState(me.id, area.id, items);
-  /** 지금 보기에 그릴 것(406g — 전체가 아니면 그 보기에 배치된 엔터티만) */
-  const shown = useMemo(() => itemsInView(items, viewId), [items, viewId]);
+  const [layout, setLayoutRaw] = useState<Layout>('L');
+  const { viewId: chosenView, setViewId: setChosenView } = useViewState(me.id, area.id, items);
+  // 물리 배치는 예약 보기 phys(조정자 결정 ⑥ — 406c). 406g 보기 상태(주소 · 기억)는 예약 보기를 전체로 돌리므로 따로 둔다
+  const [physView, setPhysView] = useState(false);
+  const viewId = physView ? 'phys' : chosenView;
+  /** 보기 고르기(406g) — 물리 배치 보기에서 벗어난다(406c에서도 보기를 고르면 그 보기로 바뀌었다) */
+  const setViewId = (id: string) => {
+    setPhysView(false);
+    setChosenView(id);
+  };
+  /** 지금 보기에 그릴 것(406g — 전체가 아니면 그 보기에 배치된 엔터티만, 물리 배치는 406c대로 모든 엔터티) */
+  const shown = useMemo(() => (viewId === 'phys' ? items : itemsInView(items, viewId)), [items, viewId]);
   const [delAsk, setDelAsk] = useState<string | null>(null);
   const [layoutAsk, setLayoutAsk] = useState(false);
   const [layoutBusy, setLayoutBusy] = useState(false);
@@ -252,7 +260,12 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
   };
   const guard = (): boolean => {
     const b = writeBlock();
-    if (!b) return true;
+    if (!b) {
+      const h = holdNow();
+      if (!h) return true;
+      toast(h.msg, 'info');
+      return false;
+    }
     const acts: ToastAction[] = b.lock ? [{ label: '새로고침', fn: reload }] : [];
     toast(b.msg, b.danger ? 'danger' : 'info', acts);
     return false;
@@ -271,7 +284,7 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
     return true;
   };
   /** 실행 취소 단추가 붙은 편집 토스트 — 그 편집이 아직 마지막일 때만 되돌린다(BH-model-120) */
-  const edited = (text: string) => {
+  const edited = (text: string, more: ToastAction[] = []) => {
     const item = um.undoStack[um.undoStack.length - 1];
     toast(text, 'success', [
       {
@@ -281,6 +294,7 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
           live$.current.step('undo');
         },
       },
+      ...more,
     ]);
   };
   const select = (id: string | null) => {
@@ -487,19 +501,23 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
   }, [perf]);
 
   /* ----- 노드 동작(값이 바뀌지 않는 문맥) ----- */
-  const live$ = useRef({ items, canEdit, tool, guard, select, startAttr, edited, attrEdit, rename, pending, open, step, viewId });
-  live$.current = { items, canEdit, tool, guard, select, startAttr, edited, attrEdit, rename, pending, open, step, viewId };
+  const live$ = useRef({ items, canEdit, tool, guard, writeBlock, select, startAttr, edited, attrEdit, rename, pending, open, step, viewId });
+  live$.current = { items, canEdit, tool, guard, writeBlock, select, startAttr, edited, attrEdit, rename, pending, open, step, viewId };
   // 속성 쓰기 대기열 — 엔터티마다 한 줄: 같은 엔터티 안에서만 확정 순서를 지키고 다른 엔터티는 기다리지 않는다(TP2406R1-02 · R2-01)
   const attrQ = useMemo(createAttrQueue, []);
-  /** 화면을 떠나며 — 조회 결과 없이 실제로 쓴 용어 속성 수 · 그 사이 다른 편집이 있어 건너뛴 속성 수(TP2406R3-02) */
-  const waited = useRef({ wrote: 0, skipped: 0 });
+  /** 화면을 떠나며 — 조회 결과 없이 실제로 쓴 용어 속성 수 · 그 사이 다른 편집이 있어 건너뛴 속성 수(TP2406R3-02) · 도메인 조회가 실패해 바꾸지 않은 용어(TP2406c-R3-01) */
+  const waited = useRef({ wrote: 0, skipped: 0, blocked: 0, why: '', failed: [] as string[] });
   // 화면을 떠날 때(영역 이동 · 닫기) — 기다리던 속성은 조회 결과 없이 반영하고 알린다(사용자가 확정한 입력이 말없이 사라지지 않게)
   useEffect(() => {
     const flush = () => {
       if (open.closed) return;
-      waited.current = { wrote: 0, skipped: 0 };
+      waited.current = { wrote: 0, skipped: 0, blocked: 0, why: '', failed: [] };
       attrQ.flush();
-      const { wrote, skipped } = waited.current;
+      const { wrote, skipped, blocked, why, failed } = waited.current;
+      // 도메인 조회 실패 — 속성은 그대로 두었다고 알린다(TP2406R1-03과 같은 동작 · 닫힌 문서라 [다시 시도] 대신 다시 열어 시도 — TP2406c-R3-01)
+      if (failed.length) toast(`${failed.map((n) => `‘${n}’`).join(' · ')} 용어의 도메인을 읽지 못해 속성 ${failed.length}개를 바꾸지 않았습니다 — 영역을 다시 열어 시도하세요`, 'danger');
+      // 잠김 · 권한 회수로 쓰지 못한 입력은 말없이 버리지 않고 알린다(TP2406c-R1-01)
+      if (blocked) toast(`${why} — 기다리던 속성 ${blocked}개를 반영하지 못했습니다`, 'danger');
       if (wrote) toast(`도메인을 기다리던 속성 ${wrote}개는 타입 · 길이 없이 반영했습니다 — 속성 상세에서 고르세요`, 'info');
       if (skipped) toast(`기다리는 사이 다른 편집이 있던 속성 ${skipped}개는 반영하지 않았습니다 — 다시 입력하세요`, 'info');
     };
@@ -564,6 +582,7 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
         if (id !== PENDING) L().select(id);
       },
       clickEntity: (id) => {
+        if (id !== PENDING && hooks.entityClick?.(id)) return;
         if (id !== PENDING && L().tool === 'select') L().select(id);
       },
       renameStart: (id) => {
@@ -627,27 +646,55 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
           else if (aid === null) toast('용어 없이 입력했습니다 — 미준수로 집계됩니다', 'info');
           return 'written';
         };
-        const job = (): AttrJob => ({
-          run: async (settled) => {
-            // 용어를 고르면 그 도메인의 타입 · 길이 · 소수점까지 한 번에(TP2406-07) — 용어가 없으면 기다리지 않고 그 자리에서 쓴다
-            const r = t ? await domainOfTerm(api, t) : { ok: true as const, dt: null };
-            if (settled()) return; // 기다리는 사이 화면을 떠나 이미 반영됨 — 닫힌 문서에 다시 쓰지 않는다(TP2406R2-01)
-            if (!L().guard()) return; // 기다리는 사이 잠겼거나 권한이 회수됐으면 쓰지 않는다(TP2406-02)
-            if (!r.ok) {
-              // 조회 실패 — 속성은 그대로 두고 다시 시도할 수 있게(TP2406R1-03)
-              return toast(`‘${t!.name}’ 용어의 도메인을 읽지 못해 속성을 바꾸지 않았습니다 — 다시 시도하세요`, 'danger', [{ label: '다시 시도', fn: () => attrQ.push(eid, job()) }]);
-            }
-            write(r.dt, false);
-          },
-          // 화면을 떠날 때 — 조회 결과 없이 이름 · 물리명 · 도메인 이름 반영, 타입 · 길이 · 소수점은 비움(용어 없는 입력은 그대로 전부)
-          fallback: () => {
-            if (!L().guard()) return;
-            const res = write(t ? 'clear' : null, true);
-            // 실제로 쓴 용어 속성만 반영 수로 · 건너뛴 것은 따로(TP2406R3-02)
-            if (res === 'stale') waited.current.skipped += 1;
-            else if (t) waited.current.wrote += 1;
-          },
-        });
+        const job = (): AttrJob => {
+          /**
+           * 도메인 조회 상태 — 한곳에 기록하고 멈춤 해제 뒤 쓰기(run) · 화면을 닫을 때(fallback)가 모두 이것만 본다(TP2406c-R3-01).
+           * wait = 응답 대기 · ok = 받은 도메인(null = 도메인 없는 용어 · 용어 없는 입력) · fail = 조회 실패(속성을 바꾸지 않음 — TP2406R1-03)
+           */
+          let look: { s: 'wait' } | { s: 'ok'; dt: DomainType | null } | { s: 'fail' } = t ? { s: 'wait' } : { s: 'ok', dt: null };
+          return {
+            run: async (settled) => {
+              // 용어를 고르면 그 도메인의 타입 · 길이 · 소수점까지 한 번에(TP2406-07) — 용어가 없으면 기다리지 않고 그 자리에서 쓴다
+              if (t && look.s === 'wait') {
+                const r = await domainOfTerm(api, t);
+                look = r.ok ? { s: 'ok', dt: r.dt } : { s: 'fail' };
+              }
+              if (settled()) return; // 기다리는 사이 화면을 떠나 이미 반영됨 — 닫힌 문서에 다시 쓰지 않는다(TP2406R2-01)
+              // 쓰기 멈춤(시스템 전체 · 해소 창) 동안은 확정한 입력을 버리지 않고, 풀린 뒤 아래에서 다시 검사(권한 · 잠김 · 지문)해 쓴다(TP2406c-R1-01)
+              while (holdNow()) {
+                await waitHold();
+                if (settled()) return;
+              }
+              if (!L().guard()) return; // 기다리는 사이 잠겼거나 권한이 회수됐으면 쓰지 않는다(TP2406-02)
+              const now = look;
+              if (now.s !== 'ok') {
+                // 조회 실패 — 속성은 그대로 두고 다시 시도할 수 있게(TP2406R1-03)
+                return toast(`‘${t!.name}’ 용어의 도메인을 읽지 못해 속성을 바꾸지 않았습니다 — 다시 시도하세요`, 'danger', [{ label: '다시 시도', fn: () => attrQ.push(eid, job()) }]);
+              }
+              write(now.dt, false);
+            },
+            // 화면을 떠날 때 — 조회 상태(look)대로: 대기 = 이름 · 물리명 · 도메인 이름 반영, 타입 · 길이 · 소수점은 비움(용어 없는 입력은 그대로 전부)
+            // 성공(쓰기 멈춤 중이던 일) = 받은 타입 · 길이 · 소수점 그대로 · 실패 = 쓰지 않고 알림(TP2406R1-03 · TP2406c-R3-01)
+            fallback: () => {
+              if (look.s === 'fail') {
+                waited.current.failed.push(t!.name);
+                return;
+              }
+              // 쓰기 멈춤(시스템 전체 · 해소 창)은 닫히는 화면과 함께 풀린다 — 멈춤은 보지 않고 잠김 · 권한(여기) · 지문(write)만 다시 검사(TP2406c-R1-01)
+              const b = L().writeBlock();
+              if (b) {
+                waited.current.blocked += 1;
+                waited.current.why = b.msg;
+                return;
+              }
+              const waiting = look.s === 'wait';
+              const res = write(look.s === 'ok' ? look.dt : 'clear', true);
+              // 조회 결과 없이 실제로 쓴 용어 속성만 반영 수로 · 건너뛴 것은 따로(TP2406R3-02)
+              if (res === 'stale') waited.current.skipped += 1;
+              else if (waiting) waited.current.wrote += 1;
+            },
+          };
+        };
         attrQ.push(eid, job());
       },
       attrCancel: () => setAttrEdit(null),
@@ -716,6 +763,7 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
   const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
     const t = e.target as HTMLElement;
     if (e.defaultPrevented || t.closest('input, textarea, select, button, a, [contenteditable="true"], .rpanel, .cv-toolbar, .cv-zoom, .menu, [role="dialog"]')) return;
+    for (const h of keyHandlers) if (h.handle(e.nativeEvent, ctx, singleKeysOn())) return e.preventDefault();
     const k = e.key, mod = e.ctrlKey || e.metaKey;
     if (k === 'Escape') {
       setToolRaw('select');
@@ -777,9 +825,17 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
     setTool,
     select,
     guard,
-    setLayout: () => {},
+    // 물리 배치는 예약 보기 phys(조정자 결정 ⑥), 논리 · 통합은 고른 보기(406g — 처음은 전체)
+    setLayout: (l) => {
+      setLayoutRaw(l);
+      setPhysView(l === 'P');
+    },
     setView: (id) => G.g.setView(id),
     toast: (t, type) => toast(t, type),
+    toastActs: (t, type, acts) => toast(t, type, acts.filter((a): a is ToastAction => !!a)),
+    editedActs: (t, acts) => edited(t, acts.filter((a): a is ToastAction => !!a)),
+    setHint,
+    openPanel: () => setPanel((p) => ({ ...p, open: true })),
     undo,
     redo,
     autoLayout,
@@ -791,7 +847,8 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
   };
   // 406g — 다이어그램 보기 · 표 보기 · 사전 탭 · 트리 연동 · 끌어 놓기(views/useModelG)
   const G = useModelG({
-    me, today, area, api, doc, items, layout, access, selected, viewId, setViewId, canvas, guard, edited, select,
+    // 물리 배치(phys)는 모든 엔터티를 그리므로 보기 기능(트리 표시 · 빈 보기 · 배치/빼기)에는 전체 보기로 보인다
+    me, today, area, api, doc, items, layout, access, selected, viewId: physView ? ed.ALL_VIEW : chosenView, setViewId, canvas, guard, edited, select,
     toast: (t, type, acts) => toast(t, type, acts),
     selectAttr: setSelAttr,
     openPanel: () => setPanel((p) => ({ ...p, open: true })),
@@ -914,6 +971,9 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf }: { open: Ope
               )}
             </div>
           )}
+          {overlays.map((o) => (
+            <o.Component key={o.id} ctx={ctx} />
+          ))}
           {G.overlay}
           <div className="sr-only" aria-live="polite" id="cv-live">
             {live}

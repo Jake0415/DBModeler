@@ -115,6 +115,13 @@ describe('[TP2302-R1-03] 가져오기 취소 — 최종 삭제 집합 하나', (
     expect(r.removed('E')).toBe(false);
     expect(r.remove.has('a3')).toBe(false);
   });
+  it('[TP2403b-05][F-427] 가져온 엔터티에 동료가 더한 속성(가져오기 밖 · 살아 있음)이 있으면 그 엔터티와 고르지 않은 가져온 속성을 남긴다 — 동료 속성이 함께 사라지지 않게', () => {
+    const live2 = { ...live, entities: [ent('E', ['a1', 'a2', 'a3', 'peer']), ent('F', ['f1']), ent('OLD', ['o1'])] };
+    const r = undoRemoveSet({ created, live: live2, edited: new Set(), alsoRemove: ['a3'] });
+    expect([...r.remove].sort()).toEqual(['F', 'a3', 'f1']); // 고치기 전: E · a1 · a2도 지워져 peer가 부모와 함께 사라졌다
+    expect(r.removed('E')).toBe(false);
+    expect(r.relations).toBe(0);
+  });
 });
 
 describe('[BH-import-excel-068][T-P2-302c] 새 영역 설명', () => {
@@ -126,5 +133,17 @@ describe('[BH-import-excel-068][T-P2-302c] 새 영역 설명', () => {
     expect([...d].length).toBe(AREA_DESC_MAX);
     expect(d.startsWith('엑셀 ‘가')).toBe(true);
     expect(d.endsWith('…’에서 가져옴')).toBe(true);
+  });
+  it('[F-465][TP2302c-02] 자르는 자리가 서로게이트 쌍(😀)이어도 가르지 않는다 — 코드포인트 단위 1000자', () => {
+    // 머리 4자 + 꼬리 7자 → 파일 이름 자리 989자, 잘라서 988자 + … — 988번째 글자가 😀이 되게
+    const d = importedAreaDescription(`${'a'.repeat(987)}😀${'b'.repeat(30)}.xlsx`);
+    expect([...d].length).toBe(AREA_DESC_MAX);
+    expect(d).toContain('a😀…’에서 가져옴');
+    const lone = (s: string) => [...s].some((ch) => ch.length === 1 && ch.charCodeAt(0) >= 0xd800 && ch.charCodeAt(0) <= 0xdfff);
+    expect(lone(d)).toBe(false);
+    const e = importedAreaDescription(`${'a'.repeat(988)}😀.xlsx`); // 😀이 자리 밖 — 통째로 빠진다(반쪽이 남지 않음)
+    expect([...e].length).toBe(AREA_DESC_MAX);
+    expect(lone(e)).toBe(false);
+    expect(e).not.toContain('😀');
   });
 });

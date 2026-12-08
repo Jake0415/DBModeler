@@ -139,3 +139,5 @@ export * from './schema-outputs.js';
 
 /** iam.user_areas — 할당 업무 영역(T-P2-605a, FB-7) */
 export * from './schema-user-areas.js';
+// T-P2-501 판정 투영(설계 §13.3) — 세대 · 바뀐 참조 · 머리 · attr_idx · entity_idx · 역참조 색인
+export * from './schema-judge.js';

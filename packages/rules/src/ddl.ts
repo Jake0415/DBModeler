@@ -31,11 +31,15 @@ export interface DdlRelation { id: string; from: string; to: string; kind: strin
 /** model-doc에 아직 없는 칸(공동 편집 후속 — 칸이 생기면 여기서 옮긴다). 없으면 생략 */
 export interface DdlExtra {
   /** 속성 id → 기본값(SQL 식 그대로) · 표준 상태 · 예외 사유 */
-  attrs?: Readonly<Record<string, { def?: string; s?: StdStatus; exReason?: string; /** 연결한 용어 신청 문서(s = req) — stdJudge 신청 상태 */ reqDoc?: string }>>;
+  attrs?: Readonly<Record<string, { def?: string; s?: StdStatus; exReason?: string; /** 연결한 용어 신청 문서(s = req) — stdJudge 신청 상태 */ reqDoc?: string;
+    /** T-P2-501 표준 맞추기 칸(model-doc 칸이 생기면 503이 옮긴다 — @neodb/domain STD_ALIGN_FIELDS): 연결 용어 id · 도메인 id · 후보 연결 · 비대상 사유 */
+    term?: string; domain?: string; cand?: boolean; naReason?: string }>>;
   /** 관계 id → FK 제외 사유 */
   relations?: Readonly<Record<string, { noFk?: string }>>;
   /** 엔터티 id → UK 열 묶음(속성 id 목록마다 UNIQUE 하나) */
-  entities?: Readonly<Record<string, { uks?: ReadonlyArray<readonly string[]>; /** 연결한 엔터티 용어 신청 문서 — stdJudge 엔터티 행 */ reqDoc?: string }>>;
+  entities?: Readonly<Record<string, { uks?: ReadonlyArray<readonly string[]>; /** 연결한 엔터티 용어 신청 문서 — stdJudge 엔터티 행 */ reqDoc?: string;
+    /** T-P2-501 표준 맞추기 칸: 엔터티 용어 id · 예외 표시 · 예외 사유 */
+    term?: string; ex?: boolean; exReason?: string }>>;
 }
 export interface DdlModel { entities: readonly DdlEntity[]; relations: readonly DdlRelation[]; extra?: DdlExtra }
 
