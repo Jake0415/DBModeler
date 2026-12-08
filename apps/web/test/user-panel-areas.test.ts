@@ -14,6 +14,7 @@ afterEach(() => cleanup());
 const E_HR = '11111111-1111-4111-8111-111111111111';
 const PAY = '22222222-2222-4222-8222-222222222222';
 const RQ = '33333333-3333-4333-8333-333333333333';
+const GONE = '55555555-5555-4555-8555-555555555555'; // 지운 영역 — 카탈로그 목록에 없고 사용자 할당에만 남음
 const OPTS = [
   { id: E_HR, name: '인사관리', systemCode: 'ERP', systemName: '통합ERP' },
   { id: PAY, name: '급여', systemCode: 'ERP', systemName: '통합ERP' },
@@ -21,10 +22,10 @@ const OPTS = [
 ];
 const area = (o: { id: string; name: string; systemCode: string }, off = false) => ({ ...o, description: '', off, owner: null, rev: 1, version: { ver: 1, state: 'edit' } });
 
-function open(path: string) {
+function open(path: string, tbizAreas: string[] = [E_HR]) {
   const f = fakeIam(meOf('tadm'), [
     userItem({ id: 'tadm', name: '시험 Admin', roles: ['admin'], systems: ['전체'] }),
-    userItem({ id: 'tbiz', name: '시험 업무 담당자', roles: ['biz'], systems: ['ERP'], areas: [E_HR] }),
+    userItem({ id: 'tbiz', name: '시험 업무 담당자', roles: ['biz'], systems: ['ERP'], areas: tbizAreas }),
     userItem({ id: 'tmod', name: '시험 모델러', roles: ['modeler'], systems: ['ERP'] }),
   ]);
   const base = f.responder;
@@ -129,5 +130,26 @@ describe('할당 업무 영역 — 화면(UserPanel)', () => {
     await waitFor(() => expect(sentOf(f, 'PATCH', '/api/v1/users/tbiz')).toHaveLength(2));
     expect(sentOf(f, 'PATCH', '/api/v1/users/tbiz')[1]!.body).toEqual({ areas: [] });
     await waitFor(() => expect(toastText().join()).toContain('정보를 저장했습니다'));
+  });
+it('[BH-settings-155][TP2605-03] 지운 영역 할당 — 체크된 칸 ‘삭제된 영역’으로 보이고 해제 · 저장(areas에서 뺌), 해제한 뒤에도 칸은 남는다', async () => {
+    const { f } = open('/settings?user=tbiz', [E_HR, GONE]);
+    await waitFor(() => expect(areaBox(PAY)).toBeTruthy());
+    const gone = areaBox(GONE);
+    expect(gone).toBeTruthy();
+    expect(gone.checked).toBe(true);
+    expect(gone.disabled).toBe(false);
+    expect(gone.closest('label')!.textContent).toContain('삭제된 영역');
+    fireEvent.click(gone);
+    expect(areaBox(GONE).checked).toBe(false);
+    save('시험 업무 담당자');
+    await waitFor(() => expect(sentOf(f, 'PATCH', '/api/v1/users/tbiz')).toHaveLength(1));
+    expect(sentOf(f, 'PATCH', '/api/v1/users/tbiz')[0]!.body).toEqual({ areas: [E_HR] });
+  });
+
+  it('[BH-settings-155][TP2605-03] 지운 영역은 할당이 없는 사용자에게 보이지 않는다(새로 추가 못 함)', async () => {
+    open('/settings?user=tbiz');
+    await waitFor(() => expect(areaBox(PAY)).toBeTruthy());
+    expect($(`#pn-acct input[data-area="${GONE}"]`)).toBeNull();
+    expect(document.querySelectorAll('#pn-acct input[data-area]')).toHaveLength(3);
   });
 });

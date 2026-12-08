@@ -308,6 +308,22 @@ describe('통합: 업무 검토 단계 · 할당 업무 영역 · 모델 부수 
       expect((await req('GET', '/users/tbiz', { who: 'tadm' })).body.phone).toBe('010-1234-5678');
     });
 
+    it('[BH-settings-155][TP2605-03] 지운 영역 — 새로 넣기 400(unknown_area) · 이미 할당된 지운 영역 빼기 200', async () => {
+      const gone = await mkArea('ERP', `지움-${++seq}`);
+      const other = await mkArea('ERP', `지움-${++seq}`);
+      await assign('tbiz', gone);
+      await pg.owner.db.update(schema.areas).set({ deletedAt: sql`now()` }).where(sql`${schema.areas.id} in (${gone}, ${other})`);
+      const before = await areasOf('tbiz');
+      expect(before).toContain(gone);
+      const add = await patch('tbiz', { areas: [...before, other] });
+      expect(add.status, JSON.stringify(add.body)).toBe(400);
+      expect(add.body).toMatchObject({ code: 'VALIDATION_FORMAT', field: 'areas', detail: { reason: 'unknown_area', areas: [other] } });
+      // 지운 영역을 그대로 둔 채 다른 칸을 바꿔도 된다(keep) — 빼기는 언제나 된다
+      const rm = await patch('tbiz', { areas: before.filter((a) => a !== gone) });
+      expect(rm.status, JSON.stringify(rm.body)).toBe(200);
+      expect(await areasOf('tbiz')).toEqual(before.filter((a) => a !== gone));
+    });
+
     it('[BH-settings-155][F7-03][F7-05] 줄이기 · 비우기는 바로 저장 + 세션 회수(sess_rev 오름) + 감사 ‘할당 업무 영역 전 → 후’', async () => {
       const keep = await mkArea('ERP', `유지-${++seq}`);
       await assign('tbiz', keep);

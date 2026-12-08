@@ -84,6 +84,8 @@ export function UserPanel({ user, users, meId, systems, onDirty, onCancel, vault
   const today = useToday();
   const failure = useIamFailure();
   const areaOpts = useAreaOptions();
+  // 지운(목록에 없는) 영역 할당 — 저장된 할당에만 남은 영역도 칸으로 보여 회수할 수 있게(TP2605-03). 새로 추가는 못 한다(저장된 할당에 있는 것만)
+  const goneAreas = areaOpts.data ? (user?.areas ?? []).filter((a) => !areaOpts.data.some((o) => o.id === a)) : [];
   const isNew = user === null;
   const self = !!user && user.id === meId;
   const lock = self; // 자기 계정 — 역할 · 소속 · 기한 · 조회 범위 · 담당을 흐리게
@@ -486,6 +488,12 @@ export function UserPanel({ user, users, meId, systems, onDirty, onCancel, vault
           {(areaOpts.data ?? []).map((a) => (
             <label className="flex caption" key={a.id}>
               <input type="checkbox" data-area={a.id} checked={form.areas.includes(a.id)} disabled={lock || !bizOn} onChange={(e) => toggleArea(a.id, e.target.checked)} /> {a.systemName} › {a.name}
+            </label>
+          ))}
+          {goneAreas.map((id) => (
+            <label className="flex caption" key={id} title={`영역 id ${id}`}>
+              <input type="checkbox" data-area={id} data-area-gone="" checked={form.areas.includes(id)} disabled={lock || !bizOn} onChange={(e) => toggleArea(id, e.target.checked)} /> 삭제된 영역{' '}
+              <span className="muted">({id.slice(0, 8)})</span>
             </label>
           ))}
           {areaOpts.isError && <span className="caption muted">업무 영역 목록을 불러오지 못했습니다</span>}
