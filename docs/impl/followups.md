@@ -576,5 +576,6 @@
 | F-569 | T-P2-406w 재리뷰 2 TP2406w-R2-03 | 2026-12-08 | 중간 | apps/web/test/collabFake.ts 191 — 배치를 호출자 개수로 자르고 항목마다 n:1 ACK. 실제 doc-ctl은 진행 중 배치 경계 유지 + 연결별 n>1 ACK. 가짜 서버 보강(F-567 이어서). [속도] 처리 시점 = P2 G6 전 | 열림 |
 | F-570 | T-P2-502 리뷰 TP2502-03 | 2026-12-08 | 중간 | apps/worker install.ts 155 — judge.scan 1분 cron이 singletonKey 없이 등록돼 exclusive 큐에서 다른 경로(scan 키) 훑기와 겹칠 수 있음. cron에도 같은 singletonKey. [속도] 처리 시점 = P2 G6 전 | 열림 |
 | F-571 | T-P2-502 리뷰 TP2502-04 | 2026-12-08 | 중간 | apps/worker judge/scan.ts 112 — 훑기 계획 뒤 빌드가 같은 세대 fresh를 커밋하면 늦은 훑기가 다시 stale 표시. 계획 당시 머리 기준 · 상태가 같을 때만 stale. [속도] 처리 시점 = P2 G6 전 | 열림 |
+| F-572 | 조정자(602m 병합 · 502 수정 1 보고) | 2026-12-08 | 높음 | 602m toDdlExtra를 표준 판정 입력에 연결하는 일이 남음 — apps/api 602 확정 신청 검증(model-check.ctx loadStdJudgeInput 쪽 extra)과 apps/worker 502 modelOfSnapshot. 연결 전에는 표준 표시(s · reqDoc · exReason · term)가 판정에 반영되지 않아 표준 미준수 속성이 있으면 확정 신청 422. [속도] 처리 시점 = 502 병합 뒤 별도 BE 작업(T-P2-602s) · P2 G6 전 | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
