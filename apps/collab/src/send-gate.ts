@@ -49,6 +49,23 @@ export function carriesContent(raw: Uint8Array): boolean {
 
 const isClose = (raw: Uint8Array): boolean => outgoingKind(raw)?.type === MSG_CLOSE;
 
+/** 내용 방송 표시 깊이 — asContent 안에서(동기) 나가는 메시지는 종류와 상관없이 내용이다 */
+let contentScope = 0;
+
+/**
+ * 문서 내용(항목 id 등)을 담은 서버 알림을 보내는 호출 지점이 감싼다(F-553 · TP2602c-R3-01) — 예: 보정 방송 fixed(관계 id).
+ * Hocuspocus의 broadcastStateless · sendStateless는 Connection.send를 같은 동기 구간에서 부르므로, 그 안의 메시지는 보내는 문에서 내용으로 판정된다.
+ * 판정은 send에 들어오는 순간 정해져 붙든 뒤에도 남는다.
+ */
+export function asContent<T>(fn: () => T): T {
+  contentScope++;
+  try {
+    return fn();
+  } finally {
+    contentScope--;
+  }
+}
+
 /** send = 지금 보냄 · hold = 판정이 끝날 때까지 붙듦 · drop = 버림(닫혔거나 문서에서 떨어진 연결) */
 export type SendVerdict = 'send' | 'hold' | 'drop';
 
@@ -71,8 +88,9 @@ export interface SendGate<C extends Connection = Connection> {
  */
 export function gateSends<C extends Connection>(c: C, gate: SendGate<C>): void {
   const raw = c.send.bind(c);
-  let held: Uint8Array[] | null = null;
-  const contentIn = (q: readonly Uint8Array[]): number => q.reduce((n, m) => n + (carriesContent(m) ? 1 : 0), 0);
+  /** 붙든 메시지 — 내용인지는 들어온 순간 정한다(asContent 표시는 그 동기 구간에만 있다) */
+  let held: { m: Uint8Array; content: boolean }[] | null = null;
+  const contentIn = (q: readonly { content: boolean }[]): number => q.reduce((n, x) => n + (x.content ? 1 : 0), 0);
   const discard = (): void => {
     const n = held ? contentIn(held) : 0;
     held = null;
@@ -80,17 +98,18 @@ export function gateSends<C extends Connection>(c: C, gate: SendGate<C>): void {
   };
 
   c.send = (m: Uint8Array): void => {
+    const content = contentScope > 0 || carriesContent(m);
     if (held !== null) {
       if (isClose(m)) { discard(); raw(m); return; }
-      held.push(m);
+      held.push({ m, content });
       if (held.length > gate.maxHeld) { discard(); gate.overflow(c); }
       return;
     }
-    if (!carriesContent(m)) { raw(m); return; }
+    if (!content) { raw(m); return; }
     const v = gate.verdict(c);
     if (v === 'send') { raw(m); return; }
     if (v === 'drop') { gate.dropped(c, 1); return; }
-    held = [m];
+    held = [{ m, content }];
     void drain();
   };
 
@@ -107,8 +126,8 @@ export function gateSends<C extends Connection>(c: C, gate: SendGate<C>): void {
       if (held !== q) return; // 기다리는 동안 닫힘 · 상한으로 버려졌다
       // 여기부터 동기 — 확인과 보내기 사이에 await가 없다
       while (q.length > 0) {
-        const m = q[0]!;
-        if (carriesContent(m)) {
+        const { m, content } = q[0]!;
+        if (content) {
           const v = gate.verdict(c);
           if (v === 'hold') break; // 다시 판정 중 — 남은 것은 그대로 붙든다
           if (v === 'drop') { discard(); return; }
