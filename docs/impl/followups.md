@@ -493,5 +493,8 @@
 | F-486 | T-P2-605 리뷰 TP2605-04 | 2026-12-08 | 중간 | apps/web/src/pages/approvals/apprRules.ts:331 | 업무 검토에서 반려 · 회수하면 결재함 미니 스테퍼가 DA 승인까지 ‘진행 안 함’ · 중단 단계 낭독 생략(목업 app.js:2662 docSteps는 앞 단계 완료 · 멈춘 위치 · ‘4단계 중 3단계’) | 목록 요약에 완료 · 중단 단계 정보 추가(계약) 후 기대값 목업대로 | 602a2(계약 칸) · 606 | 열림 |
 | F-487 | T-P2-605 리뷰 TP2605-05 | 2026-12-08 | 중간 | scripts/e2e-seed-user-areas.mjs:27 | 쉼표만 넣은 --area도 빈 목록 → 모든 할당 삭제, 중복 플래그는 마지막 값으로 덮음 | 명시적 빈 문자열만 전체 해제 허용, 빈 CSV 항목 · 중복 플래그 거부 | 606 | 열림 |
 | F-488 | T-P2-703b 작업자 보고 | 2026-12-08 | 낮음 | apps/web/src/pages/ddl/ReasonDialog.tsx · DdlPage.tsx | 목업에 없는 새 문구 2개: 사유 창 안내 앞 ‘개인정보 컬럼 N개가 들어 있습니다 — ’, 조회 실패 중 버튼 툴팁 ‘새 미리보기를 받지 못했습니다 — 다시 시도하세요’ | UX가 목업에 반영할지 판정(반영 안 하면 문구 제거) | 704 UX 비교 | 열림 |
+| F-489 | T-P2-703b 리뷰 TP2703b-04 | 2026-12-08 | 중간 | apps/web/src/pages/ddl/ddlRules.ts:205 | 검토용 DDL 내려받기 실패에서 일반 403 FORBIDDEN(out.export 거절 — detail.perm)도 결재 문서 열람 제한으로 안내 | 내려받기 실패 문구에도 snapshotDenied 적용, 일반 FORBIDDEN은 권한 변경 안내 | 704 | 열림 |
+| F-490 | T-P2-703b 리뷰 TP2703b-05 | 2026-12-08 | 중간 | apps/web/test/outputsServer.ts:323 | 가짜 목록 cursor가 ‘시각|UUID’ — 실제 702는 [마이크로초 UTC 시각, UUID] JSON 배열 base64url(exports.service.ts:44), 가짜 다음 cursor 늘 null | 인코딩 · 달력 검증 맞추고 왕복 · 거절 시험 | 704 | 열림 |
+| F-491 | T-P2-703b 리뷰 TP2703b-06 | 2026-12-08 | 중간 | apps/web/test/outputsServer.ts:295 | 가짜 준수율이 시스템 검사 정책 없이 속성 판정 상태만으로 위반 계산 — 실제는 정책 적용(outputs.service.ts:197 · rules compliance.ts:32) | 같은 정책 전달 · 판정 상태와 규칙 결과가 엇갈리는 사례 시험 | 704 | 열림 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
