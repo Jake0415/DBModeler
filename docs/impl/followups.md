@@ -604,5 +604,7 @@
 | F-598 | 중간 · [속도] | T-P2-603x 리뷰 TP2603x-03 — model-confirm-wire.test.ts 111 최초 검증 패널이 ‘사원’ · 건수 2만 단언. entDef(정의가 비어 있음) · noPk(PK 지정 필요) 행을 각각 단언 | 열림 · 처리 시점 = P2 G6 전 |
 | F-599 | 중간 · [속도] | T-P2-602s 수정 2 보고 — complianceOf · API ComplianceJudge(준수율 입력)가 속성 id 키라 두 엔터티에 같은 속성 id가 있으면 준수율 수가 섞임(막음 판정과는 무관). byEnt 키로 | 열림 · 처리 시점 = P2 G6 전 |
 | F-600 | 중간 · [속도] | T-P2-406r 수정 3 보고 — 모델 화면 안내 띠 순서: 연결 끊김 띠가 있을 때 구현 [lock(5) · view(30) · off(40) · rec · imp …] ↔ 목업 model.html 2634 BAN [off · rec · lock · view · sync · gate · left · imp · big]. registry order(builtin.tsx)를 목업 순서로 맞춤(603w · 406 공동). 재리뷰 2 R2-04(잠금 > 복구)는 목업과 반대라 기각 | 열림 · 처리 시점 = P2 G6 전 |
+| F-601 | 중간 · [속도] | T-P2-503b 수정 2 보고 — 미리보기 · 적용은 rules alignChanges가 원본 모델 s로 처리 허용을 봐서 s req · reqDoc 없음 속성의 wait_term이 not_allowed(목록만 정리됨). rules alignActions가 reqDoc을 보게 하는 계약 작업 | 열림 · 처리 시점 = P2 G6 전 |
+| F-602 | 중간 · [속도] | T-P2-406kc 수정 3 보고 — apps/collab/src/batch/run.ts 101줄 차례 얻기 전 빠른 재응답 조회에 묶음 기한이 없음. replayWithin으로 바꿈 | 열림 · 처리 시점 = P2 G6 전 |
 
 출처: 리뷰(Codex) · UX · QA · 권한 감사 · 범위 축소. 상태: 열림 · 처리됨(작업 ID) · 안 함(이유).
