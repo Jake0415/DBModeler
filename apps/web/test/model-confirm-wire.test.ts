@@ -146,6 +146,24 @@ describe('/model 화면에 꽂음(S-25 ① ④)', () => {
     });
     expect(sentOf(fv, 'POST', '/api/v1/areas/a1/versions/3/submit')).toHaveLength(0);
   });
+  it('[TP2603w-01] 잠금 전환 감지는 원본 사유 + 버전으로 — confirmed → next(같은 안내 문구) 재조회 1회 · 버전만 바뀌어도 재조회 · 그대로면 재조회 없음', async () => {
+    const fv = await open('/model?area=a1', 'tmod');
+    await confirmReady();
+    const n = () => sentOf(fv, 'GET', '/api/v1/areas/a1/versions').length;
+    const c0 = n();
+    act(() => fv.control.lock('confirmed'));
+    await waitFor(() => expect(n()).toBe(c0 + 1));
+    let c = n();
+    act(() => fv.control.lock('next', 4));
+    await waitFor(() => expect(n()).toBe(c + 1));
+    c = n();
+    act(() => fv.control.lock('next', 5));
+    await waitFor(() => expect(n()).toBe(c + 1));
+    c = n();
+    act(() => fv.control.lock('next', 5));
+    await new Promise((r) => setTimeout(r, 100));
+    expect(n()).toBe(c);
+  });
   it('[TP2603w-02][BH-model-004] 담당 모델러가 ?snap=<이전 확정본>을 열면 조회 전용 — 편집 도구 흐리게 · 키보드 지우기도 문서를 바꾸지 않음', async () => {
     const fv = await open(`/model?area=a1&snap=${DOC2}`, 'tmod');
     await waitFor(() => expect($('#ban-lock')).not.toBeNull());

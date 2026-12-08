@@ -41,6 +41,9 @@ export function lockReasonOf(lock: SessionState['lock'], ver: number): string | 
   }
 }
 
+/** 잠금 전환 감지 키 — 원본 사유 + 버전(안내 문구는 표시용, confirmed → next처럼 문구가 같아도 다른 키) */
+export const lockKeyOf = (lock: SessionState['lock']): string | null => (lock ? `${lock.reason}:${lock.ver ?? ''}` : null);
+
 /** 주소의 ?snap= — 없으면 null, 빈 값이면 '' */
 export const snapOf = (search: string): string | null => new URLSearchParams(search).get('snap');
 
@@ -67,6 +70,7 @@ export function confirmHostOf(i: HostInput): ModelConfirmHost {
     entityCount: i.entities.filter((e) => !e.ref).length,
     save: saveStateOf(i.state),
     lock: lockReasonOf(i.state.lock, i.area.version.ver),
+    lockKey: lockKeyOf(i.state.lock),
     snap: snapOf(i.search),
     onFocus: i.onFocus,
     onOpenPanel: i.onOpenPanel,

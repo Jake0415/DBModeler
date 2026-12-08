@@ -95,14 +95,15 @@ export function useConfirmCtl(host: ModelConfirmHost, o: { check?: ModelCheckPor
     },
     [onOpenPanel],
   );
-  // TP2603w-01: 실시간 잠금이 바뀌면 버전 목록을 다시 읽는다(검토 중 · 확정 전환을 버튼 · 패널에 반영)
+  // TP2603w-01: 실시간 잠금이 바뀌면 버전 목록을 다시 읽는다 — 감지는 원본 사유 + 버전(lockKey), 문구(lock)는 표시용
   const lock = host.lock ?? null;
-  const lockSeen = useRef(lock);
+  const lockKey = host.lockKey ?? lock;
+  const lockSeen = useRef(lockKey);
   useEffect(() => {
-    if (lockSeen.current === lock) return;
-    lockSeen.current = lock;
+    if (lockSeen.current === lockKey) return;
+    lockSeen.current = lockKey;
     void qc.invalidateQueries({ queryKey: versionsKey(host.areaId) });
-  }, [lock, qc, host.areaId]);
+  }, [lockKey, qc, host.areaId]);
   // TP2603w-02: 같은 영역에서 사본 주소로 옮기면 열린 신청 · 검증 패널을 닫는다
   useEffect(() => {
     if (host.snap !== null) setPanel(null);
